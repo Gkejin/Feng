@@ -55,7 +55,7 @@ test('截图：S28 接手提示 · 收着 / 展开提要 · 浅深两色 · 1280
   const shotDir = shotOutputDir();
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await groups(page, 'createGroup', {
       id: 's28-group',
       name: 'S28 接手群',

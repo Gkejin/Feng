@@ -69,7 +69,7 @@ test('O6 首次启动：测试数据目录下开关后建管家群并说第一�
     env: { FENG_FIRST_RUN: '1' },
   });
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
 
     await expect
       .poll(async () => {

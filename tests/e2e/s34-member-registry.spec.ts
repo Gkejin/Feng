@@ -18,7 +18,7 @@ type TestWindow = Window & {
   };
 };
 
-const CONNECTED = '连接状态：已连接';
+const CONNECTED = '.statusbar[data-connection="已连接"]';
 const SAMPLE = JSON.stringify({
   说明: 'S34 测试配置',
   派活名额: {
@@ -156,7 +156,7 @@ async function injectNullHealth(
 }
 
 async function openSettings(page: Page): Promise<void> {
-  await expect(page.getByText(CONNECTED)).toBeVisible();
+  await expect(page.locator(CONNECTED)).toBeVisible();
   await page.keyboard.press('Control+Comma');
   await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
   await expect
@@ -990,7 +990,7 @@ test('S34g：两个应用实例同时启动都能连上基座', async () => {
   const launched = await Promise.all([launchApp(), launchApp()]);
   try {
     for (const { page } of launched) {
-      await expect(page.getByText('连接状态：已连接')).toBeVisible();
+      await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     }
   } finally {
     for (const { electronApp } of launched) {

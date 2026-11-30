@@ -55,7 +55,7 @@ function latestState(debug: DebugState | undefined): GroupsStateProbe | undefine
 test('M16 后端：侧边提问不改主时间线、消息分叉互不影响、导出 Markdown 可读', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await groups(page, 'createSession', { id: 's-main', appTitle: '主会话' });
     for (const [id, text] of [
       ['m1', '第一条'],

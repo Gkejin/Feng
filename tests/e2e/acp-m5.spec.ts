@@ -83,7 +83,7 @@ test('ACP 驱动三轮来回、检查点还原、用量压缩与 attention 通�
     env: { FENG_TEST_NOTIFY: '1' },
   });
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.evaluate(async () => {
       await window.fengApp.controlPlugin('plugin:load', 'acp-driver');
     });
@@ -220,7 +220,7 @@ test('假成员的孙进程在父进程被杀后由作业对象清掉', async ()
   const { electronApp, page, dataDir } = await launchApp();
   const pidFile = join(dataDir ?? '', 'acp-grand.pid');
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.evaluate(async () => {
       await window.fengApp.controlPlugin('plugin:load', 'acp-driver');
     });

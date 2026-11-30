@@ -149,7 +149,7 @@ test('U27 时间线决策卡截图：没定 / 已定 · 浅深两色 · 1280 与
   await mkdir(shotDir, { recursive: true });
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await groups(page, 'createGroup', { id: GROUP_ID, name: 'U27 决策群' });
     await groups(page, 'createSession', { id: SESSION_ID, groupId: GROUP_ID });
     await groups(page, 'message', {
@@ -235,7 +235,7 @@ test('U27 时间线决策卡截图：一会话两张没定，整组入画', asyn
   await mkdir(shotDir, { recursive: true });
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await seedShotSession(page);
     await queueShotDecision(page, 't-multi-a', 'd-multi-a', 2000, '先改入口', '短版甲');
     await queueShotDecision(page, 't-multi-c', 'd-multi-c', 4000, '最后补测试', '短版丙');
@@ -263,7 +263,7 @@ test('U27 时间线决策卡截图：两张没定一条已定，整组入画', a
   await mkdir(shotDir, { recursive: true });
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await seedShotSession(page);
     await queueShotDecision(page, 't-multi-a', 'd-multi-a', 2000, '先改入口', '短版甲');
     await queueShotDecision(page, 't-multi-b', 'd-multi-b', 3000, '再改引用', '短版乙');
@@ -297,7 +297,7 @@ test('U27 时间线决策卡截图：长任务标题浅深各一张', async () =
   await mkdir(shotDir, { recursive: true });
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await seedShotSession(page);
     const longTitle =
       '把记忆系统规划里关于任务板、决策门、时间线归档和成员接手说明的旧文档全部逐项核对并同步到最新实现';

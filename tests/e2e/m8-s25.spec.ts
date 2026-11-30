@@ -233,7 +233,7 @@ test('S25 时间线各状态截图：浅深两色 × 1280/1024', async () => {
     await expect(page.locator('.flow .entry').first()).toBeVisible();
     await expect(page.locator('.flow-older')).toHaveCount(0);
     await page.reload();
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await groups(page, 'switchGroup', { groupId: 'g-shot' });
     await longSession.click();
     await expect(page.locator('.flow-older')).toContainText('往上翻');

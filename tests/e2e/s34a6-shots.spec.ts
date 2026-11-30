@@ -89,7 +89,9 @@ async function setHealth(
 }
 
 async function openSettings(page: Page): Promise<void> {
-  await expect(page.getByText('连接状态：已连接')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible({
+    timeout: 30_000,
+  });
   await page.keyboard.press('Control+Comma');
   await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
   await expect(page.locator('[data-member="claude"]')).toBeVisible();
@@ -243,11 +245,8 @@ async function captureState(
 test('S34a6 截图：正常', async () => {
   test.setTimeout(180_000);
   await captureState('正常', healthReport(), async (page) => {
-    await expect(page.locator('[data-member="antigravity"]')).toContainText(
-      '这一期还没接进来，暂时派不了活',
-    );
-    await expect(page.getByRole('switch', { name: 'Antigravity在岗' })).toHaveCount(0);
-    await expect(page.locator('[data-member="antigravity"]')).not.toContainText('在岗');
+    await expect(page.locator('[data-member="antigravity"]')).toContainText('现在能干活');
+    await expect(page.getByRole('switch', { name: 'Antigravity在岗' })).toHaveCount(1);
   });
 });
 
@@ -259,7 +258,7 @@ test('S34a6 截图：体检还没出结果', async () => {
     );
     await expect(
       page.locator('[data-member="antigravity"] .settings-member-description'),
-    ).toContainText('这一期还没接进来，暂时派不了活');
+    ).toContainText('正在查能不能干活');
   });
 });
 
@@ -271,12 +270,8 @@ test('S34a6 截图：有成员没装', async () => {
     await expect(codex.getByRole('button', { name: '看怎么装' })).toBeVisible();
     await expect(codex.getByRole('switch', { name: 'Codex在岗' })).toHaveCount(0);
     await expect(codex).not.toContainText('在岗');
-    await expect(page.locator('[data-member="antigravity"]')).toContainText(
-      '这一期还没接进来，暂时派不了活',
-    );
+    await expect(page.locator('[data-member="antigravity"]')).toContainText('现在能干活');
     await expect(page.locator('[data-member="antigravity"]')).not.toContainText('看怎么装');
-    await expect(page.getByRole('switch', { name: 'Antigravity在岗' })).toHaveCount(0);
-    await expect(page.locator('[data-member="antigravity"]')).not.toContainText('在岗');
   });
 });
 

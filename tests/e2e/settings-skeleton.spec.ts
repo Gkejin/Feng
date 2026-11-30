@@ -13,10 +13,10 @@ import {
 } from './helpers/appWindow';
 import { REAL_DISPATCH_CONFIG } from './helpers/realFiles.mjs';
 
-const CONNECTED = '连接状态：已连接';
+const CONNECTED = '.statusbar[data-connection="已连接"]';
 
 async function openSettingsAndWait(page: Page): Promise<void> {
-  await expect(page.getByText(CONNECTED)).toBeVisible();
+  await expect(page.locator(CONNECTED)).toBeVisible();
   await page.keyboard.press('Control+Comma');
   await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
   await expect(page.locator('[data-settings-key="reading.fontSize"]')).toBeVisible();
@@ -67,7 +67,7 @@ test('设置页：无结果时给三条建议，点建议可命中', async () =>
 test('设置页：深链 #/settings/<id> 直接打开并定位', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText(CONNECTED)).toBeVisible();
+    await expect(page.locator(CONNECTED)).toBeVisible();
     await page.evaluate(() => {
       window.location.hash = '#/settings/theme';
     });
@@ -83,7 +83,7 @@ test('设置页：深链 #/settings/<id> 直接打开并定位', async () => {
 test('设置页：Ctrl+, 打开设置、Ctrl+F 聚焦搜索；Ctrl+K 不占', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText(CONNECTED)).toBeVisible();
+    await expect(page.locator(CONNECTED)).toBeVisible();
     await page.keyboard.press('Control+Comma');
     await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
     await page.keyboard.press('Control+f');

@@ -8,7 +8,7 @@ test('U13b 1024 入口条带件数：文案、徽标与图标尺寸、浅深截�
   const { electronApp, page, stderrLines } = await launchApp();
   const out = test.info().outputPath();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
 
     // 造一条待批 = 任务板 1 件活，使入口条显出「任务板」和件数徽标。
     await page.evaluate(async () => {

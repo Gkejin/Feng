@@ -15,7 +15,7 @@ type TestWindow = Window & {
   };
 };
 
-const CONNECTED = '连接状态：已连接';
+const CONNECTED = '.statusbar[data-connection="已连接"]';
 const OFF_DUTY = { id: 'marvis', label: 'Marvis' };
 const ON_DUTY = { id: 'fake', label: '假成员甲（M5）' };
 
@@ -143,7 +143,7 @@ async function readDebug(
 }
 
 async function seedChat(page: Page): Promise<void> {
-  await expect(page.getByText(CONNECTED)).toBeVisible();
+  await expect(page.locator(CONNECTED)).toBeVisible();
   await groups(page, {
     op: 'createGroup',
     id: 'g-s34b2',

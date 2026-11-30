@@ -115,7 +115,7 @@ async function chooseAndSubmit(card: Locator, index = 0): Promise<void> {
 test('S27b 决策卡默认不预选，真点击与真命令完成决策', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
     await seedSession(page);
     await queueDecision(page, 't-dec', 'd-dec', 2000, [SESSION_ID]);
@@ -178,7 +178,7 @@ test('S27b 决策卡默认不预选，真点击与真命令完成决策', async 
 test('S27c 一个会话两件任务两张决策：未定逐张出，已定只留最近一条', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
     await seedSession(page);
     // 后提出的先入数组，断言必须靠 createdAt 排序，不能靠数组原序。
@@ -223,7 +223,7 @@ test('S27c 一个会话两件任务两张决策：未定逐张出，已定只留
 test('S27c 挂不上会话的决策走右栏对话框', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
     await seedSession(page);
     await queueDecision(page, 't-dialog', 'd-dialog', 4000, []);
@@ -249,7 +249,7 @@ test('S27c 挂不上会话的决策走右栏对话框', async () => {
 test('S27c 整板全空只出居中空态和去群里说', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
     // 还没有群：没有输入框可去，空态不给「去群里说」
     await expect(page.locator('.board-empty.is-all')).toContainText('还没有派过活');
@@ -272,7 +272,7 @@ test('S27c 整板全空只出居中空态和去群里说', async () => {
 test('S27c 临时新会话不借用群里上一张旧决策卡', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
     await seedSession(page);
     await queueDecision(page, 't-pending', 'd-pending', 2000, [SESSION_ID]);
@@ -288,7 +288,7 @@ test('S27c 临时新会话不借用群里上一张旧决策卡', async () => {
 test('S27c 没有 open 决策的 blocked 任务仍不算整板空', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
     await seedSession(page);
     await page.evaluate((sessionId) => {

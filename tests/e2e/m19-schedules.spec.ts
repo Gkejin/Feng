@@ -116,14 +116,16 @@ async function waitForConnected(page: Page, timeoutMs = 30_000): Promise<void> {
   for (;;) {
     if (
       await page
-        .getByText('连接状态：已连接')
+        .locator('.statusbar[data-connection="已连接"]')
         .isVisible()
         .catch(() => false)
     ) {
       return;
     }
     if (Date.now() >= deadline) {
-      await expect(page.getByText('连接状态：已连接')).toBeVisible({ timeout: 1_000 });
+      await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible({
+        timeout: 1_000,
+      });
     }
     await page.waitForTimeout(200);
   }

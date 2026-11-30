@@ -29,7 +29,7 @@ test('S18 执行条三档确定性标记', async () => {
   test.setTimeout(120000);
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await groups(page, { op: 'createGroup', id: 'g-s18', name: 'S18', members: [FAKE] });
     await say(page, 'm6-kinds compact');
     const work = page.locator('[data-kind="work"]').first();
@@ -100,7 +100,7 @@ test('S18 没成那一步：改这一步再跑的浮层和表单', async () => {
   test.setTimeout(240000);
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await groups(page, { op: 'createGroup', id: 'g-s18-fail', name: 'S18 没成', members: [FAKE] });
     await say(page, 's18-fail 跑一下报表的单测');
     const retry = page.getByRole('button', { name: '改这一步再跑' });

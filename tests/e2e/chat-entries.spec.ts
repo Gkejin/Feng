@@ -15,7 +15,7 @@ import { say } from './helpers/chat';
 const FAKE = { id: 'fake-member', label: '假成员（M5）' };
 
 async function ready(page: Page, electronApp: ElectronApplication): Promise<void> {
-  await expect(page.getByText('连接状态：已连接')).toBeVisible();
+  await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
   await prepareShot({ electronApp, page, theme: 'light', width: 1440 });
 }
 
@@ -133,15 +133,14 @@ test('打「/」挑提示词模板，正文换进输入框还能改；状态栏�
     await composer.pressSequentially('，周五前交');
     await expect(composer).toHaveValue('把这周做完的事列成周报，周五前交');
 
-    // 发出去，成员回完以后状态栏写「成员都就绪」。
+    // 发出去，成员回完以后都有空，状态栏不再写成员状态。
     await composer.press('Enter');
     await expect(
       page
         .getByRole('log', { name: '群聊消息' })
         .getByText('收到第 1 轮：把这周做完的事列成周报，周五前交'),
     ).toBeVisible();
-    await expect(page.locator('.overall-status')).toHaveAttribute('data-status', '就绪');
-    await expect(page.locator('.overall-status')).toContainText('成员都就绪');
+    await expect(page.locator('.overall-status')).toHaveCount(0);
   } finally {
     await electronApp.close();
   }

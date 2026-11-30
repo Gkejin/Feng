@@ -127,7 +127,7 @@ async function openUsage(page: Page): Promise<void> {
 test('S28b 假成员报用量：按群汇总、按时间切换、成员展开，只报花费不写 0', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
     await seed(page);
     await openUsage(page);
@@ -173,7 +173,7 @@ test('S28b 假成员报用量：按群汇总、按时间切换、成员展开，
 test('S28b 只报花费的群按花费排序并出进度条', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
     await groups(page, 'createGroup', { id: 'g-cost-a', name: '花费多的群' });
     await groups(page, 'createGroup', { id: 'g-cost-b', name: '花费少的群' });
@@ -223,7 +223,7 @@ test('S28b 只报花费的群按花费排序并出进度条', async () => {
 test('S28b 旧口径只在完全没有按群数据时兜底', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.evaluate(
       (detail) => {
         window.dispatchEvent(new CustomEvent('s25-test-event', { detail }));
@@ -263,7 +263,7 @@ test('S28b 旧口径只在完全没有按群数据时兜底', async () => {
 test('S28b 估算的数在群行和成员行标估算', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
     await groups(page, 'createGroup', { id: 'g-estimated', name: '估算群' });
     await injectBoard(page, [
@@ -300,7 +300,7 @@ test('S28b 用量截图：按群汇总与仅报花费 · 浅深两色 · 1280 �
   await mkdir(shotDir, { recursive: true });
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await seed(page);
     for (const theme of THEMES) {
       for (const width of SHOT_WIDTHS) {

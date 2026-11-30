@@ -22,7 +22,7 @@ for (const scenario of [
     const shotDir = await shotOutputDir('成员暂停');
     const { electronApp, page } = await launchShotApp();
     try {
-      await expect(page.getByText('连接状态：已连接')).toBeVisible();
+      await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
       const groupId = `g-pause-shot-${scenario.name}`;
       await createShotGroup(page, groupId);
       const [mainMember] = SHOT_MEMBERS;

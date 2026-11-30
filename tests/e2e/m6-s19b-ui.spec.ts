@@ -54,7 +54,7 @@ test('S19b 还原入口、附件、排队在界面上可用', async () => {
     env: { FAKE_AGENT_HOLD_FILE: release },
   });
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await command(page, 'groupsCommand', 'createGroup', {
       id: 'g-s19b',
       name: 'S19b',

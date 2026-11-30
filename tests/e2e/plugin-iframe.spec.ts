@@ -5,7 +5,7 @@ import { launchApp, setWindowWidth } from './helpers/appWindow';
 test('插件面板在真 iframe 里显示，且摸不到宿主 window 与口令', async () => {
   const { electronApp, page } = await launchApp({ samplePanel: true });
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await setWindowWidth(electronApp, 1320);
     await expect(page.locator('.app')).toHaveAttribute('data-layout', 'wide');
 

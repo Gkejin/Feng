@@ -123,7 +123,7 @@ test('M6 render-run 用 M5 假成员跑通七类事件、排队插话、三种�
   test.setTimeout(120000);
   const { electronApp, page, dataDir } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     expect(dataDir).toBeDefined();
     const logFile = join(dataDir ?? '', 'm6-fake-agent.log');
 

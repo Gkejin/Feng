@@ -233,7 +233,7 @@ describe('M9 MCP 最小服务', () => {
       value: { status: 'queued' },
     });
     const one = await call('query_task', { taskId: 'a' });
-    expect(one.value).toEqual({ tasks: [{ id: 'a', title: '甲' }], decisions: [] });
+    expect(one.value).toEqual({ task: { id: 'a', title: '甲' }, decisions: [] });
     expect(JSON.stringify(one.value)).not.toContain('groups/state');
     expect(await call('query_task', { taskId: 'none' })).toMatchObject({ isError: true });
   });

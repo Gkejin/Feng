@@ -50,7 +50,7 @@ async function dispatch(
 test('U15 接手提示跨群跳到上一位的目标会话', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
     await groups(page, 'createGroup', { id: 'u15-current', name: '当前群' });
     await groups(page, 'createGroup', { id: 'u15-target', name: '上一位的群' });
@@ -108,7 +108,7 @@ test('U15 接手提示跨群跳到上一位的目标会话', async () => {
 test('U15 会话不存在时刷新并提示，不静默', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
     await injectBoard(page, {
       tasks: [

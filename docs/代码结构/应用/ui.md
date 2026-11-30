@@ -69,6 +69,7 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
+| `HealthSettingsSection()` | 函数 | 设置页里的「体检」一块：平时从这里看各成员能不能干活、重新检测。 |
 | `HealthStatus()` | 函数 |  |
 
 ### `src/components/health/store.ts`
@@ -552,7 +553,7 @@
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `TitleBar({…})` | 函数 | 顶栏：应用名和一句全局状态（各插件各说一段）。系统标题栏已去掉，这一条就是拖动窗口的地方；最小化、最大化、关闭由 Windows 画在右侧，颜色跟着主题换。 |
-| `SideShortcut` | 接口 | 左栏底的一个入口：独立的几张页（记忆管理、知识中心、定时派活）从这里进。 |
+| `SideShortcut` | 接口 | 左栏底的一个入口：独立的几张页（记忆管理、知识中心、定时派活、设置）从这里进。 |
 | `Regions({…})` | 函数 |  |
 | `StatusBar({…})` | 函数 |  |
 
@@ -979,7 +980,7 @@
 | `NoticeBar、NoticeBarProps` | 转出 | 从 ../components/status/NoticeBar |
 | `ErrorNextSteps、NO_BUTLER_HINT、ErrorNextStepHandlers` | 转出 | 从 ../components/status/ErrorNextSteps |
 | `HealthCard` | 转出 | 从 ../components/health/HealthCard |
-| `HealthStatus` | 转出 | 从 ../components/health/HealthStatus |
+| `HealthSettingsSection、HealthStatus` | 转出 | 从 ../components/health/HealthStatus |
 | `useHealthCard` | 转出 | 从 ../components/health/useHealth |
 | `acceptProgress、acceptReport、beginCheck、createHealthStore、failCheck` | 转出 | 从 ../components/health/store |
 | `HostCommandUnavailableError` | 转出 | 从 ./contracts/dispatch |

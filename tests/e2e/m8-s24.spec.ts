@@ -26,7 +26,7 @@ test('S24 界面：会话列表、自动标题、当前会话、搜索、归档�
   const { electronApp, page } = await launchApp();
   try {
     await page.setViewportSize({ width: 1280, height: 800 });
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await cmd(page, 'createGroup', { id: 'g-doc', name: '文档站重构', members: [FAKE] });
     await cmd(page, 'switchGroup', { groupId: 'g-doc' });
     await cmd(page, 'createSession', { id: 's-1', text: '先把导航字段改名' });

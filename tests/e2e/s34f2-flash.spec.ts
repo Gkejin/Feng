@@ -24,7 +24,9 @@ async function runFlashCase(theme: Theme, label: string, width: number): Promise
   const launched = await launchApp({ env: { FENG_DISPATCH_CONFIG: file } });
   try {
     const { page, electronApp } = launched;
-    await expect(page.getByText('连接状态：已连接')).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible({
+      timeout: 30_000,
+    });
     await page.keyboard.press('Control+Comma');
     await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
     const row = page.locator('[data-settings-key="dispatch.feng.limit"]');

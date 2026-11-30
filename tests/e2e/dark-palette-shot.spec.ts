@@ -7,7 +7,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { launchApp, prepareShot, capturing, shotOutputDir } from './helpers/appWindow';
 import { REAL_DISPATCH_CONFIG } from './helpers/realFiles.mjs';
 
-const CONNECTED = '连接状态：已连接';
+const CONNECTED = '.statusbar[data-connection="已连接"]';
 const FAKE = { id: 'fake-member', label: '假成员（M5）' };
 
 async function groups(page: Page, payload: Record<string, unknown>) {
@@ -28,7 +28,7 @@ test('截图：S07d 深色 1280 四态', async () => {
     const launched = await launchApp({ env: { FENG_DISPATCH_CONFIG: config } });
     electronApp = launched.electronApp;
     const { page } = launched;
-    await expect(page.getByText(CONNECTED)).toBeVisible();
+    await expect(page.locator(CONNECTED)).toBeVisible();
 
     await prepareShot({ electronApp, page, theme: 'dark', width: 1280 });
     await page.screenshot({ path: join(directory, '深色-主界面-1280.png') });

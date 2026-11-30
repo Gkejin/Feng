@@ -11,7 +11,7 @@ import { approvals, say } from './helpers/chat';
 const FAKE = { id: 'fake-member', label: '假成员（M5）' };
 
 async function ready(page: Page, electronApp: Parameters<typeof prepareShot>[0]['electronApp']) {
-  await expect(page.getByText('连接状态：已连接')).toBeVisible();
+  await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
   await prepareShot({ electronApp, page, theme: 'light', width: 1280 });
 }
 
@@ -129,7 +129,7 @@ test('O3 重启不丢：同一个数据目录再开，群和对话都还在', as
     await expect(
       first.page.locator('[data-entry="turn"]').filter({ hasText: '：记住这句' }),
     ).toBeVisible();
-    await expect(first.page.locator('.titlebar-status')).toContainText('成员都空着');
+    await expect(first.page.locator('.titlebar-status')).not.toContainText('在回话');
   } finally {
     await first.electronApp.close();
   }

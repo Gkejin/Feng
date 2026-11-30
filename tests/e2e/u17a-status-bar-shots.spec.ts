@@ -22,8 +22,11 @@ async function clickAction(page: Page, name: string): Promise<void> {
     await direct.click();
     return;
   }
+  // 「更多」菜单点完一项可能还开着：已开着就别再点，再点会把它关上
   const more = page.getByTestId('statusbar-more');
-  if (await more.isVisible()) await more.click();
+  if ((await more.isVisible()) && !(await page.locator('.statusbar-more').isVisible())) {
+    await more.click();
+  }
   await page.locator('.statusbar-more').getByRole('button', { name, exact: true }).click();
 }
 
@@ -54,7 +57,7 @@ test('截图：S29 状态栏四态 · 浅深两色 · 1280 与 1024 · 字放大
   await mkdir(shotDir, { recursive: true });
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await groups(page, {
       op: 'createGroup',
       id: 'g-u17a',

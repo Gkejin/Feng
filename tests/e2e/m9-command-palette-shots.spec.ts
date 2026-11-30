@@ -16,7 +16,7 @@ test('截图：S29 命令面板 · 刚打开 / 筛选中 / 没有匹配 · 浅�
   const shotDir = shotOutputDir();
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     for (const theme of THEMES) {
       for (const width of SHOT_WIDTHS) {
         await prepareShot({ electronApp, page, theme, width });

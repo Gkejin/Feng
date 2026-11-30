@@ -24,7 +24,7 @@ test('S19d 头部尾点与输入提示', async () => {
   test.setTimeout(120000);
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await expect(page.locator('.composer')).toHaveCount(0);
     await expect(page.getByRole('button', { name: '建一个群' })).toHaveCount(1);
     await expect(page.getByRole('button', { name: '建一个群' })).toBeVisible();
@@ -75,7 +75,7 @@ test.describe('S19e 空状态截图', () => {
     test(state, async () => {
       const { electronApp, page } = await launchApp();
       try {
-        await expect(page.getByText('连接状态：已连接')).toBeVisible();
+        await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
         if (state === '群里没有成员') {
           await groups(page, { op: 'createGroup', id: 'g-empty', name: '接口联调', members: [] });
           await expect(page.getByRole('heading', { name: '这个群还没有成员' })).toBeVisible();

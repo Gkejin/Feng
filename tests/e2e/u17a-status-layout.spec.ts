@@ -5,7 +5,7 @@ import { launchApp } from './helpers/appWindow';
 test('U17a 状态栏右端操作组：顺序、尺寸、状态字与窄屏收起', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
 
     const layout = await page.evaluate(() => {

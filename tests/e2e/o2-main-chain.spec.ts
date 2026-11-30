@@ -57,7 +57,7 @@ for (const width of [1280, 1024]) {
     test.setTimeout(180_000);
     const { electronApp, page } = await launchApp();
     try {
-      await expect(page.getByText('连接状态：已连接')).toBeVisible();
+      await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
       await prepareShot({ electronApp, page, theme: 'light', width });
       await expect(page.locator('.app')).toHaveAttribute(
         'data-layout',
@@ -112,7 +112,8 @@ for (const width of [1280, 1024]) {
       await slip.getByRole('button', { name: '删除', exact: true }).click();
       await expect(first).toContainText('已经删掉，接着往下做。');
       await expect(first.locator('section.slip')).toHaveCount(0);
-      await expect(status).toContainText('没有待批准的事 · 成员都空着');
+      await expect(status).not.toContainText('待批准');
+      await expect(status).not.toContainText('在回话');
       await openBoard(page, width);
       await expect(page.getByRole('region', { name: '已完成' })).toContainText(
         `批了：${DELETE_TITLE}`,
@@ -158,7 +159,7 @@ for (const width of [1280, 1024]) {
       await say(page, 'm6-kinds compact');
       const kinds = page.locator('[data-entry="turn"]').filter({ hasText: '：m6-kinds compact' });
       await expect(kinds).toBeVisible();
-      await expect(status).toContainText('成员都空着');
+      await expect(status).not.toContainText('在回话');
       for (const kind of ['message', 'config', 'compaction', 'usage']) {
         await expect(kinds.locator(`[data-kind="${kind}"]`).first()).toBeVisible();
       }
@@ -180,7 +181,7 @@ test('O2 长对话：只画看得见的几行，往上翻按游标补，两个�
   test.setTimeout(180_000);
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await prepareShot({ electronApp, page, theme: 'light', width: 1280 });
 
     const start = Date.now() - 2 * 60 * 60_000;
@@ -222,7 +223,7 @@ test('O2 长对话：只画看得见的几行，往上翻按游标补，两个�
     await groups(page, { op: 'switchGroup', groupId: 'g-long' });
     // 界面看着 80 条一条条进来时已经都收下了；重新打开页面，才是「带着历史打开」：先只拿最近 30 条。
     await page.reload();
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
 
     const flow = page.getByRole('log', { name: '群聊消息' });
     await expect(page.getByRole('heading', { name: '长对话', level: 2 })).toBeVisible();

@@ -493,14 +493,15 @@ function boardOutcome(reply, taskId) {
   );
   if (wanted !== '' && tasks.length === 0)
     return { value: { error: `任务板上没有 ${wanted}` }, isError: true };
+  const decisions = (Array.isArray(state.decisions) ? state.decisions : []).filter(
+    (item) => wanted === '' || item?.taskId === wanted,
+  );
+  // 查一件：回 task（单数）；不带编号：回整张板上的 tasks 和各群用量。
   return {
-    value: {
-      tasks,
-      decisions: (Array.isArray(state.decisions) ? state.decisions : []).filter(
-        (item) => wanted === '' || item?.taskId === wanted,
-      ),
-      ...(wanted === '' ? { usageByGroup: state.usageByGroup ?? [] } : {}),
-    },
+    value:
+      wanted === ''
+        ? { tasks, decisions, usageByGroup: state.usageByGroup ?? [] }
+        : { task: tasks[0], decisions },
     isError: false,
   };
 }

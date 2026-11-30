@@ -179,13 +179,30 @@ async function createMcpMainBrain(page: Page, electronApp: ElectronApplication) 
         const commandPayload = { ...payload };
         delete commandPayload['op'];
         await dispatch(page, op, commandPayload).catch(() => undefined);
-        return { ok: true };
+        // 回包照真管道的样子：各插件的状态快照，MCP 只从里面挑自己那件。
+        return {
+          states: {
+            'dispatch/state': {
+              state: {
+                dispatchRecords: [],
+                dispatchFailures: [],
+                deferredTaskIds: [],
+              },
+            },
+          },
+        };
       }
       if (event === 'task-board/command') {
         const taskId = typeof payload['taskId'] === 'string' ? payload['taskId'] : '';
         await dispatch(page, 'state', { taskId }).catch(() => undefined);
         const task = taskOf(await readDebug(electronApp), taskId) ?? null;
-        return { ok: task !== null, task };
+        return {
+          states: {
+            'task-board/state': {
+              state: { tasks: task === null ? [] : [task], decisions: [] },
+            },
+          },
+        };
       }
       if (event === 'groups/command') {
         const commandPayload = { ...payload };
@@ -259,7 +276,7 @@ test('M9 后端：假成员派活、决策门、交接、按群用量、暂停�
   writeFileSync(badScript, "console.log('口吻不对：不要用标题'); process.exit(1);\n", 'utf8');
   writeFileSync(goodScript, 'process.exit(0);\n', 'utf8');
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.evaluate(async () => {
       await window.fengApp.controlPlugin('plugin:load', 'acp-driver');
     });
@@ -527,7 +544,7 @@ test('M9 后端：主脑经 MCP 派活给两个成员并汇总群消息', async 
     'utf8',
   );
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.evaluate(async () => {
       await window.fengApp.controlPlugin('plugin:load', 'acp-driver');
     });

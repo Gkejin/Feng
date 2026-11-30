@@ -34,7 +34,7 @@ test('示例插件空闲假信号驱动真实唤醒锁申请与释放', async ()
   // 假信号由示例插件发：它只在测试里按需装（4078326 起），不装就报「不在清单里」
   const { electronApp, page } = await launchApp({ samplePanel: true });
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.evaluate(async () => {
       await window.fengApp.patchSettings({ 'wakeLock.enabled': true });
     });

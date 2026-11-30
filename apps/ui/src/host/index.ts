@@ -87,7 +87,7 @@ export {
   type ErrorNextStepHandlers,
 } from '../components/status/ErrorNextSteps';
 export { HealthCard } from '../components/health/HealthCard';
-export { HealthStatus } from '../components/health/HealthStatus';
+export { HealthSettingsSection, HealthStatus } from '../components/health/HealthStatus';
 export { useHealthCard } from '../components/health/useHealth';
 export {
   acceptProgress,

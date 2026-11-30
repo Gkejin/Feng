@@ -127,7 +127,7 @@ test('S29c 左栏暂停一个假成员，另一个照常回话；恢复提示带
   const pidFileA = join(dataDir ?? '', 'member-pause-a-grand.pid');
   const pidFileB = join(dataDir ?? '', 'member-pause-b-grand.pid');
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
     await seed(page, pidFileA, pidFileB);
     await expect

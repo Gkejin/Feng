@@ -48,7 +48,7 @@ const task = (id: string, title: string, status: string, extra: Record<string, u
 test('S27 任务板四组接真实状态', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
     await expect(page.locator('.board')).toContainText('还没有派过活');
     await page.evaluate(async () => {

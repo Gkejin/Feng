@@ -33,7 +33,7 @@ test('截图：群聊页头副行 · 群名底下一行 / 状态不截 / 成员�
   const shotDir = await shotOutputDir('群聊页头');
   const { electronApp, page } = await launchShotApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
 
     await command(page, {
       op: 'createGroup',

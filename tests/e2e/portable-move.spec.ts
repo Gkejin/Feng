@@ -72,7 +72,7 @@ async function openAndCheck(exeDir: string, exeName: string): Promise<void> {
     productExePath: join(exeDir, exeName),
   });
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     const userData = await electronApp.evaluate(({ app }) => app.getPath('userData'));
     expect(userData.toLowerCase(), 'Electron 的 userData 要在 exe 旁边的 数据\\缓存\\应用').toBe(
       join(exeDir, '数据', '缓存', '应用').toLowerCase(),

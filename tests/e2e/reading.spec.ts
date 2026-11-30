@@ -7,7 +7,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { launchApp, prepareShot, capturing, shotOutputDir } from './helpers/appWindow';
 import { REAL_DISPATCH_CONFIG } from './helpers/realFiles.mjs';
 
-const CONNECTED = '连接状态：已连接';
+const CONNECTED = '.statusbar[data-connection="已连接"]';
 
 function tempDispatchConfig(): { root: string; config: string } {
   const root = mkdtempSync(join(tmpdir(), 's12-reading-'));
@@ -17,7 +17,7 @@ function tempDispatchConfig(): { root: string; config: string } {
 }
 
 async function open(page: Page): Promise<void> {
-  await expect(page.getByText(CONNECTED)).toBeVisible();
+  await expect(page.locator(CONNECTED)).toBeVisible();
   await page.keyboard.press('Control+Comma');
   await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
   await expect(page.locator('[data-settings-key="reading.fontSize"]')).toBeVisible();

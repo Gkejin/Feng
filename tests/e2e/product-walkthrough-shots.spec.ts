@@ -8,7 +8,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { capturing, launchApp, prepareShot, shotOutputDir } from './helpers/appWindow';
 import { REAL_DISPATCH_CONFIG } from './helpers/realFiles.mjs';
 
-const CONNECTED = '连接状态：已连接';
+const CONNECTED = '.statusbar[data-connection="已连接"]';
 const MEMBER = { id: 'fake-member', label: '风' };
 
 async function groups(page: Page, payload: Record<string, unknown>) {
@@ -39,7 +39,7 @@ test('走查截图：普通用户一路会看到的页面', async () => {
     const launched = await launchApp({ env: { FENG_DISPATCH_CONFIG: config } });
     electronApp = launched.electronApp;
     const { page } = launched;
-    await expect(page.getByText(CONNECTED)).toBeVisible();
+    await expect(page.locator(CONNECTED)).toBeVisible();
     await shot(page, '第一次打开');
 
     await groups(page, {

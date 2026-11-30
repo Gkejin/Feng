@@ -9,7 +9,7 @@ test('窗口显示中文占位与连接状态', async () => {
     await expect(page).toHaveTitle('风');
     await expect(page.getByRole('heading', { name: '风', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: '还没有群' })).toBeVisible();
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
   } finally {
     await electronApp.close();
   }
@@ -18,7 +18,7 @@ test('窗口显示中文占位与连接状态', async () => {
 test('关窗后基座仍在托盘运行', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     const before = await page.evaluate(() => window.fengApp.getHostStatus());
     expect(before.pid).toBeGreaterThan(0);
 
@@ -50,7 +50,7 @@ test('基座退出后 3 秒内重启并自动重连', async () => {
   const { electronApp, page } = await test.step('起应用', () => launchApp());
   try {
     const before = await test.step('等第一次连上', async () => {
-      await expect(page.getByText('连接状态：已连接')).toBeVisible();
+      await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
       const status = await page.evaluate(() => window.fengApp.getHostStatus());
       expect(status.pid).toBeGreaterThan(0);
       return status;
@@ -66,7 +66,7 @@ test('基座退出后 3 秒内重启并自动重连', async () => {
         .not.toBe(before.pid);
     });
     await test.step('等重新连上', async () => {
-      await expect(page.getByText('连接状态：已连接')).toBeVisible();
+      await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     });
   } finally {
     await test.step('关应用', () => electronApp.close());

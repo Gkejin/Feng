@@ -35,5 +35,6 @@ export function LiveStatus() {
     };
   }, [host]);
 
-  return <span>{live > 0 ? live + ' 个成员在回话' : '成员都空着'}</span>;
+  // 都空着时不说：成员旁边已经写着各自有没有空。
+  return live > 0 ? <span>{live} 个成员在回话</span> : null;
 }

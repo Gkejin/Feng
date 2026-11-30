@@ -32,6 +32,7 @@ import IconPlus from '@tabler/icons-react/icons/IconPlus';
 import IconRefresh from '@tabler/icons-react/icons/IconRefresh';
 import IconSearch from '@tabler/icons-react/icons/IconSearch';
 import IconSend from '@tabler/icons-react/icons/IconSend';
+import IconSettings from '@tabler/icons-react/icons/IconSettings';
 import IconShieldCheck from '@tabler/icons-react/icons/IconShieldCheck';
 import IconTerminal from '@tabler/icons-react/icons/IconTerminal';
 import IconTrash from '@tabler/icons-react/icons/IconTrash';
@@ -85,10 +86,11 @@ const ICONS = {
   move: IconArrowsMove,
   // 排队条每句左边的拖动柄（规格 01 第 86 行）
   grip: IconGripVertical,
-  // 左栏底的三个入口：记忆管理、知识中心、定时派活
+  // 左栏底的入口：记忆管理、知识中心、定时派活、设置
   brain: IconBrain,
   books: IconBooks,
   clock: IconClock,
+  settings: IconSettings,
 };
 
 export type IconName = keyof typeof ICONS;

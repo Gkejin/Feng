@@ -71,7 +71,7 @@ test.describe('S15 错误态截图', () => {
       const launch = state === '插件没开' ? { samplePanel: true } : { samplePanel: false };
       const { electronApp, page } = await launchApp(launch);
       try {
-        await expect(page.getByText('连接状态：已连接')).toBeVisible();
+        await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
         await arrange(page, electronApp, state);
         const dir = shotOutputDir();
         for (const theme of THEMES) {

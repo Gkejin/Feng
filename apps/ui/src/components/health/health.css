@@ -4,20 +4,12 @@
   white-space: nowrap;
 }
 
-.health-trigger--ok {
-  color: var(--c-fg-subtle);
-}
-
 .health-trigger--warn {
   color: var(--c-warning-fg);
 }
 
 .health-trigger--bad {
   color: var(--c-danger);
-}
-
-.health-trigger--checking {
-  color: var(--c-fg-muted);
 }
 
 .popover.health-popover {

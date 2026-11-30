@@ -106,7 +106,7 @@ test('S29b 状态栏全部暂停：进程树消失、排队任务保留，可恢
   const pidFile = join(dataDir ?? '', 's29b-pause.pid');
   const queuedLog = join(dataDir ?? '', 's29b-queued.log');
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
     const grand = await seed(page, electronApp, pidFile);
     expect(processState(grand)).toBe('ALIVE');
@@ -204,7 +204,7 @@ test('S29b 状态栏全部暂停：进程树消失、排队任务保留，可恢
 test('S29b 命令面板键盘全部暂停与恢复；S14 字号放大后状态栏入口收进更多', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1024, height: 800 });
     await expect(page.getByRole('button', { name: '全部暂停', exact: true })).toBeVisible();
     await page.getByRole('button', { name: '全部暂停', exact: true }).click();
@@ -232,7 +232,7 @@ test('S29b 命令面板键盘全部暂停与恢复；S14 字号放大后状态�
 test('点名派给 fake-member 时，派活规则默认顺序排在前面的 Marvis 不接活', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.evaluate(async () => {
       await (window as unknown as TestWindow).fengApp.dispatchRulesCommand({
         op: 'set',

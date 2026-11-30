@@ -41,7 +41,7 @@ test('成员组：上限与休息只读写派活配置.json 的临时副本', as
     const launched = await launchApp({ env: { FENG_DISPATCH_CONFIG: file } });
     electronApp = launched.electronApp;
     const { page } = launched;
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.keyboard.press('Control+Comma');
     await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
     await expect(page.locator('[data-settings-key="dispatch.feng.limit"]')).toBeVisible();
@@ -90,7 +90,7 @@ test('成员组：配置不在时显示原因，不给默认值', async () => {
     });
     electronApp = launched.electronApp;
     const { page } = launched;
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.keyboard.press('Control+Comma');
     await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
     await expect(page.getByText(/读不到派活配置/)).toBeVisible();
@@ -108,7 +108,7 @@ test('成员组：第一次打开在数据目录里照默认建派活配置，�
     env: { FENG_DISPATCH_CONFIG: '' },
   });
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     const file = join(dataDir!, '派活配置.json');
     expect(existsSync(file)).toBe(true);
     await page.keyboard.press('Control+Comma');

@@ -20,7 +20,7 @@ test.describe('界面截图', () => {
     const shotDir = shotOutputDir();
     const { electronApp, page } = await launchApp({ samplePanel: false });
     try {
-      await expect(page.getByText('连接状态：已连接')).toBeVisible();
+      await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
       await expect(page.getByText('没有已加载的插件面板')).toBeVisible();
 
       for (const theme of THEMES) {

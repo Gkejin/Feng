@@ -155,6 +155,10 @@ async function assertSettingsEntry(page: Page): Promise<void> {
   await page.getByTestId('safe-nav-settings').click();
   await expect.poll(() => page.evaluate(() => window.location.hash)).toBe('#/settings/theme');
   await expect(page.locator('.settings-page')).toBeVisible();
+  // 安全模式也留着体检：设置页里那一块要在，只断存在，不断具体几项。
+  await expect(
+    page.getByTestId('settings-health').locator('[data-kind="health-card"]'),
+  ).toBeAttached();
 }
 
 /**
@@ -235,15 +239,6 @@ test('normal 与 last-good 都起不来时，只剩安全模式的插件组', as
 
     await assertRecoveryLayout(page, status.skippedPlugins.length, '当前：安全模式');
     await captureAllSizes(electronApp, page, '安全模式三栏');
-
-    // 安全模式下顶栏体检入口和浮层也要撑住，只断存在，不断具体几项。
-    const healthTrigger = page.locator('[data-kind="health-trigger"]');
-    await expect(healthTrigger).toBeVisible();
-    await expect(healthTrigger).toContainText('体检');
-    await healthTrigger.click();
-    await expect(page.locator('[data-kind="health-popover"]')).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(page.locator('[data-kind="health-popover"]')).toBeHidden();
 
     // 安全模式只留 settings/ui-frame/health/butler：示例面板这类业务插件不该被装。
     await expect(page.locator('iframe[title="示例面板"]')).toHaveCount(0);

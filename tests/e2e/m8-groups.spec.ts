@@ -69,7 +69,7 @@ function latestState(debug: DebugState | undefined): GroupsStateProbe | undefine
 test('M8 后端：建群切换、消息分页、标题搜索归档、收件箱用量、预览复用与头像默认图标', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
 
     await groups(page, 'createGroup', { id: 'g-a', name: '甲群' });
     await groups(page, 'createGroup', { id: 'g-b', name: '乙群' });

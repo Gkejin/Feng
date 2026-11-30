@@ -13,7 +13,7 @@ import {
 } from './helpers/appWindow';
 import { REAL_DISPATCH_CONFIG } from './helpers/realFiles.mjs';
 
-const CONNECTED = '连接状态：已连接';
+const CONNECTED = '.statusbar[data-connection="已连接"]';
 
 function tempDispatchConfig(): { root: string; config: string } {
   const root = mkdtempSync(join(tmpdir(), 's14-wake-'));
@@ -63,7 +63,7 @@ async function reportLoggedOut(electronApp: ElectronApp): Promise<void> {
 }
 
 async function open(page: Page): Promise<void> {
-  await expect(page.getByText(CONNECTED)).toBeVisible();
+  await expect(page.locator(CONNECTED)).toBeVisible();
   await page.keyboard.press('Control+Comma');
   await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
   await expect(page.locator('[data-settings-key="wakeLock.enabled"]')).toBeVisible();
@@ -178,11 +178,11 @@ test('S14：字号 150/200 时状态栏收起次要项', async () => {
     const launched = await launchApp({ env: { FENG_DISPATCH_CONFIG: config } });
     electronApp = launched.electronApp;
     const page = launched.page;
-    await expect(page.getByText(CONNECTED)).toBeVisible();
+    await expect(page.locator(CONNECTED)).toBeVisible();
     await page.evaluate(() => window.fengApp.patchSettings({ 'reading.fontSize': 150 }));
     await expect(page.getByTestId('statusbar-more')).toBeVisible();
-    // 只剩连接状态一段文字；「更多」的外框只装那个按钮，不算
-    await expect(page.locator('.statusbar > span:not(.statusbar-more-anchor)')).toHaveCount(1);
+    // 连上时连接状态不占位，只剩「更多」；它的外框只装那个按钮，不算
+    await expect(page.locator('.statusbar > span:not(.statusbar-more-anchor)')).toHaveCount(0);
     await page.getByTestId('statusbar-more').click();
     await expect(page.locator('.statusbar-more')).toContainText('用量');
     await page.evaluate(() => window.fengApp.patchSettings({ 'reading.fontSize': 200 }));

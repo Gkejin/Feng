@@ -176,7 +176,7 @@ test('M12 三家成员各做一件活、并发上限、双方案合并', async (
   const { electronApp, page, dataDir } = await launchApp({ useTempDataDir: true });
   expect(dataDir).toBeTruthy();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.evaluate(async () => {
       await (window as unknown as TestWindow).fengApp.controlPlugin('plugin:load', 'acp-driver');
     });
@@ -361,7 +361,7 @@ test('M12 Marvis 假驱动完成一件活，确认卡批准和拒绝各走一遍
     env: { FENG_MARVIS_FAKE: '1' },
   });
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     for (const pluginId of ['approvals', 'member-marvis']) {
       const loadedIds = await page.evaluate(async (id) => {
         const entries = await (window as unknown as TestWindow).fengApp.controlPlugin(
@@ -454,7 +454,7 @@ test('M12 Marvis 假驱动完成一件活，确认卡批准和拒绝各走一遍
 test('E2E 派给 marvis 只到假驱动，真驱动一次都不构造', async () => {
   const { electronApp, page, stderrLines } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     for (const pluginId of ['approvals', 'member-marvis']) {
       const loadedIds = await page.evaluate(async (id) => {
         const entries = await (window as unknown as TestWindow).fengApp.controlPlugin(

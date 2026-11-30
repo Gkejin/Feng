@@ -99,13 +99,8 @@ export function TitleBar({
         </button>
       )}
       <p className="titlebar-status">
-        <Slot name="app.status" separator=" · " />
-        {jump !== undefined && (
-          <>
-            {' · '}
-            <ActivityInbox onJump={jump} />
-          </>
-        )}
+        <Slot name="app.status" />
+        {jump !== undefined && <ActivityInbox onJump={jump} />}
       </p>
       {narrow && <NarrowEntry region="right" label="任务板" icon="list" />}
     </header>
@@ -116,7 +111,7 @@ export function TitleBar({
  * 三栏：每栏一个插槽；中宽时右栏收成抽屉，抽屉条挂在中栏右缘。
  * 开了预览时宽档把右栏换成预览窗格（宽 = 内容宽 × 40%，夹在 420–720），中栏窄到 480 以下就改成盖住中栏。
  */
-/** 左栏底的一个入口：独立的几张页（记忆管理、知识中心、定时派活）从这里进。 */
+/** 左栏底的一个入口：独立的几张页（记忆管理、知识中心、定时派活、设置）从这里进。 */
 export interface SideShortcut {
   readonly id: string;
   readonly label: string;
@@ -266,6 +261,16 @@ function StatusMore({
   );
 }
 
+/** 连上了不占位置，只有断开时才说；状态记在状态栏的 data-connection 上，测试和辅助工具读那里。 */
+function ConnectionAlert({ connection }: { readonly connection: string }) {
+  if (connection === '已连接') return null;
+  return (
+    <span className="statusbar-alert" role="status">
+      连接状态：{connection}
+    </span>
+  );
+}
+
 export function StatusBar({
   connection,
   changedCount,
@@ -282,8 +287,8 @@ export function StatusBar({
   const view = useRecoveryView();
   if (compact) {
     return (
-      <footer className="statusbar is-compact">
-        <span>连接状态：{connection}</span>
+      <footer className="statusbar is-compact" data-connection={connection}>
+        <ConnectionAlert connection={connection} />
         <Slot name="app.statusbar" />
         <UpdateNotice />
         <DispatchReadOnlyState actions={dispatchPause} />
@@ -294,8 +299,8 @@ export function StatusBar({
     );
   }
   return (
-    <footer className="statusbar">
-      <span>连接状态：{connection}</span>
+    <footer className="statusbar" data-connection={connection}>
+      <ConnectionAlert connection={connection} />
       <Slot name="app.statusbar" />
       {changedCount > 0 ? (
         <span className="statusbar-secondary">已改 {changedCount} 项</span>

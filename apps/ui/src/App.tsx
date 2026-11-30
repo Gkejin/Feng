@@ -339,7 +339,7 @@ export function App() {
     [memoryOpen],
   );
 
-  // 左栏底三个入口：做的事和命令面板里打开这三张页的命令一样。
+  // 左栏底四个入口：做的事和命令面板里打开这几张页的命令一样。
   const sideShortcuts = useMemo<readonly SideShortcut[]>(
     () => [
       {
@@ -362,6 +362,13 @@ export function App() {
         icon: 'clock',
         testId: 'open-schedule-center',
         onOpen: () => setScheduleOpen(true),
+      },
+      {
+        id: 'settings',
+        label: '设置',
+        icon: 'settings',
+        testId: 'open-settings-page',
+        onOpen: () => setSettingsOpen(true),
       },
     ],
     [openMemory],

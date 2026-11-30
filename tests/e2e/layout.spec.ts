@@ -11,7 +11,7 @@ async function noHorizontalScroll(page: Page): Promise<boolean> {
 test('1280 三栏并排，1024 右栏收抽屉，两档都不横滚', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
 
     await setWindowWidth(electronApp, 1320);
     await expect(page.locator('.app')).toHaveAttribute('data-layout', 'wide');

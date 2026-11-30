@@ -6,6 +6,7 @@ import {
   definePlugin,
   failCheck,
   HEALTH,
+  HealthSettingsSection,
   HealthStatus,
   type Disposer,
   type PluginHost,
@@ -69,5 +70,8 @@ export default definePlugin({
   title: '体检',
   backend: 'health',
   activate: startHealth,
-  contributes: [{ slot: 'app.status', component: HealthStatus, order: 30 }],
+  contributes: [
+    { slot: 'app.status', component: HealthStatus, order: 30 },
+    { slot: 'settings.section', component: HealthSettingsSection, order: 0 },
+  ],
 });

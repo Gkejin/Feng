@@ -16,7 +16,7 @@ interface SettingsWindow extends Window {
 test('设置声明、分级恢复与基座重启通路都走后端接口', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
 
     const declarations = await page.evaluate(async () => {
       const response = await fetch('/settings/declarations');
@@ -90,7 +90,7 @@ test('设置声明、分级恢复与基座重启通路都走后端接口', async
 test('设置读写走窄接口，变更推给界面', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
 
     await page.evaluate(() => {
       const target = window as unknown as SettingsWindow;

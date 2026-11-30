@@ -85,7 +85,7 @@ async function queueLength(electronApp: ElectronApplication): Promise<number> {
 test('S29b2 全部只读：状态栏切换后写操作逐条进审批', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
 
     const before = await queueLength(electronApp);
@@ -167,7 +167,7 @@ test('S29b2 只读中群聊写文件与未知工具都出签条，批准后才�
   const chatFile = join(dataDir ?? '', 'u18-chat.txt');
   const unknownFile = join(dataDir ?? '', 'u18-unknown.txt');
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.getByRole('button', { name: '全部只读', exact: true }).click();
     await expect(page.getByRole('button', { name: '退出只读', exact: true })).toBeVisible();
     await groups(page, {
@@ -218,7 +218,7 @@ test('S29b2 只读中任务板写文件出签条，退出只读后仍待批', as
   const { electronApp, page, dataDir } = await launchApp();
   const taskFile = join(dataDir ?? '', 'u18-task.txt');
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.getByRole('button', { name: '全部只读', exact: true }).click();
     await expect(page.getByRole('button', { name: '退出只读', exact: true })).toBeVisible();
     await groups(page, {
@@ -263,7 +263,7 @@ test('S29b2 只读中任务板写文件出签条，退出只读后仍待批', as
 test('S29b2 命令面板键盘切换全部只读', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1024, height: 800 });
 
     await page.keyboard.press('Control+KeyK');
@@ -288,7 +288,7 @@ test('S29b2 命令面板键盘切换全部只读', async () => {
 test('S29b2 派活命令：危险字符一律送审，管道每段都只读才放行', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.getByRole('button', { name: '全部只读', exact: true }).click();
     await expect(page.getByRole('button', { name: '退出只读', exact: true })).toBeVisible();
     const before = await queueLength(electronApp);
@@ -346,7 +346,7 @@ test('S29b2 auto 成员切不成只读：先停成员，退出只读才恢复', 
   });
   const file = join(dataDir ?? '', 'u18b-auto.txt');
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await groups(page, {
       op: 'createGroup',
       id: 'g-u18b-auto',
@@ -392,7 +392,7 @@ test('S29b2 auto 成员切不成只读：先停成员，退出只读才恢复', 
 test('S29b2 窄窗只收按钮，暂停和只读状态字留在状态栏外层', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 700, height: 800 });
     await page.getByTestId('statusbar-more').click();
     await page.locator('.statusbar-more').getByRole('button', { name: '全部只读' }).click();
@@ -417,7 +417,7 @@ test('S29b2 窄窗只收按钮，暂停和只读状态字留在状态栏外层',
 test('S29b2 暂停中打开只读会排队，恢复后生效', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.getByRole('button', { name: '全部暂停', exact: true }).click();
     await expect(page.getByRole('button', { name: '恢复全部', exact: true })).toBeVisible();
     await page.getByRole('button', { name: '全部只读', exact: true }).click();

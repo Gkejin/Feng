@@ -718,6 +718,12 @@
   container-type: inline-size;
 }
 
+/* 连上了不显示；断开或重连中才出这一条，用警示色让人一眼看到。 */
+.statusbar-alert {
+  color: var(--c-warning-fg);
+  font-weight: 600;
+}
+
 .statusbar-actions {
   display: inline-flex;
   align-items: center;
@@ -763,8 +769,10 @@
   overflow: visible;
 }
 
+/* 「更多」贴右边：左边没有常驻文字时它会跑到最左，向左弹的菜单就出了窗口 */
 .statusbar.is-compact .statusbar-more-anchor {
   display: inline-flex;
+  margin-left: auto;
 }
 
 /* 从「更多」上方弹出、右边对齐它：状态栏一行高，放在行里会被窗口底边裁掉 */

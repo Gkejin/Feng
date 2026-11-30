@@ -222,6 +222,9 @@ export async function launchApp(
       (entry): entry is [string, string] => entry[1] !== undefined,
     ),
   );
+  // 任务中心管道每次起应用一个新名字：不和用户正开着的风、也不和别的用例抢同一个管道。
+  launchEnv['FENG_MCP_PIPE'] =
+    `\\\\.\\pipe\\feng-e2e-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   if (dataDir !== undefined) {
     launchEnv['FENG_DATA_DIR'] = dataDir;
   } else {
@@ -338,7 +341,9 @@ export async function launchApp(
     // 插件控制、发命令会撞上导航销毁上下文或「基座还没连上」——这正是几条用例偶发红的原因。
     // 在这里一次等稳，用例不必各自和握手抢时间。
     if (!(options.skipConnectionWait ?? false)) {
-      await expect(page.getByText('连接状态：已连接')).toBeVisible({ timeout: remaining() });
+      await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible({
+        timeout: remaining(),
+      });
     }
     spent.launchedMs += Date.now() - launchStartedAt;
     test.setTimeout(budget().afterStarted);
@@ -424,13 +429,16 @@ export async function setWindowWidth(
     },
     { width, height: SHOT_HEIGHT },
   );
+  // 去掉系统标题栏（titleBarStyle: 'hidden'）后，Windows 按物理像素取整，外框宽度会差 1 像素，差 1 以内算设好了。
   await expect
     .poll(async () =>
-      electronApp.evaluate(
-        ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getBounds().width ?? 0,
+      Math.abs(
+        (await electronApp.evaluate(
+          ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getBounds().width ?? 0,
+        )) - width,
       ),
     )
-    .toBe(width);
+    .toBeLessThanOrEqual(1);
 }
 
 export async function waitForFonts(page: Page): Promise<void> {

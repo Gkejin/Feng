@@ -46,7 +46,7 @@ test('真实启动时每个插件都起来：没有启动失败、缺服务被�
       })
       .toBe(true);
     await expect(page).toHaveTitle('风');
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.waitForTimeout(SETTLE_MS);
     // 最后半行也要算：基座猝死时那一行往往不带换行符。
     const failures = [...lines, stderrRest()].filter((line) =>

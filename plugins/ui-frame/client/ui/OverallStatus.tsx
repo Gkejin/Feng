@@ -4,11 +4,10 @@ import { useOverall, type OverallState } from './session';
 /** 名字多了只写头两个：状态栏一行放不下长名单。 */
 const NAMES_SHOWN = 2;
 
-const WORDS: Readonly<Record<OverallState, string>> = {
+const WORDS: Readonly<Record<Exclude<OverallState, '就绪'>, string>> = {
   需输入: '要你回话',
   阻塞: '有成员卡住了',
   运行中: '成员在干活',
-  就绪: '成员都就绪',
 };
 
 function namesText(names: readonly string[]): string {
@@ -17,8 +16,8 @@ function namesText(names: readonly string[]): string {
 }
 
 /**
- * 底部状态栏里成员的总体状态：要你回话 > 卡住了 > 在干活 > 都就绪，取最要紧的那一档。
- * 要你回话、卡住了点得开收件箱；还没有成员报过状态就不画。
+ * 底部状态栏里成员的总体状态：要你回话 > 卡住了 > 在干活，取最要紧的那一档。
+ * 要你回话、卡住了点得开收件箱；还没有成员报过状态、或都有空时不画。
  */
 export function OverallStatus() {
   const host = useHost();
@@ -29,22 +28,14 @@ export function OverallStatus() {
   const anyone = useOverall((data) =>
     Object.values(data.members).some((members) => members.length > 0),
   );
-  if (!ready || !anyone) return null;
+  // 都有空时不说：成员旁已经写着状态，状态栏只留要人管的事。
+  if (!ready || !anyone || status === '就绪') return null;
   const names = namesText(ids.map((id) => lookOf(id).label));
   const word =
     status === '需输入' || status === '阻塞'
       ? `${WORDS[status]}：${names}`
-      : status === '运行中'
-        ? `${WORDS[status]}：${ids.length} 个`
-        : WORDS[status];
-  const tone =
-    status === '需输入'
-      ? 'warn'
-      : status === '阻塞'
-        ? 'danger'
-        : status === '运行中'
-          ? 'info'
-          : 'idle';
+      : `${WORDS[status]}：${ids.length} 个`;
+  const tone = status === '需输入' ? 'warn' : status === '阻塞' ? 'danger' : 'info';
   const content = (
     <>
       <span className={`overall-dot is-${tone}`} aria-hidden="true" />

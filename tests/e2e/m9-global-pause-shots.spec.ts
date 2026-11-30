@@ -10,7 +10,7 @@ test('截图：S29b 全部暂停中 · 浅深两色 · 1280 与 1024', async () 
   await mkdir(shotDir, { recursive: true });
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     for (const theme of THEMES) {
       for (const width of SHOT_WIDTHS) {
         await prepareShot({ electronApp, page, theme, width });

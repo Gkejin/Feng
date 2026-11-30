@@ -108,30 +108,22 @@ async function sendHealthEvent(
 }
 
 async function openHealth(page: Page): Promise<void> {
-  const trigger = page.locator('[data-kind="health-trigger"]');
-  await expect(trigger).toBeVisible({ timeout: 60_000 });
-  const popover = page.locator('[data-kind="health-popover"]');
-  if (!(await popover.isVisible())) {
-    await trigger.click();
+  const section = page.getByTestId('settings-health');
+  if (!(await section.isVisible())) {
+    await page.keyboard.press('Control+Comma');
+    await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
   }
-  await expect(popover).toBeVisible();
+  await section.scrollIntoViewIfNeeded();
+  await expect(section.locator('[data-kind="health-card"]')).toBeVisible();
 }
 
-test('体检卡在顶栏打开，报告到了渲染进程，重新检测不崩', async () => {
+test('体检卡在设置页打开，报告到了渲染进程，重新检测不崩', async () => {
   test.setTimeout(120_000);
   const launched = await launchApp({});
   try {
     const { page } = launched;
     await prepareViewport(launched.electronApp, page);
-    const trigger = page.locator('[data-kind="health-trigger"]');
-    await expect(trigger).toBeVisible({ timeout: 60_000 });
-    await expect(trigger).toContainText('体检');
-    await trigger.click();
-    const popover = page.locator('[data-kind="health-popover"]');
-    await expect(popover).toBeVisible();
-    const box = await popover.boundingBox();
-    expect(box?.width ?? 0).toBeGreaterThan(0);
-    expect(box?.width ?? 999).toBeLessThanOrEqual(480);
+    await openHealth(page);
     await expect(page.locator('[data-kind="health-card"]')).toBeVisible();
     await expect(page.locator('[data-kind="health-card"]')).toContainText('本地体检');
     // 壳连上基座就查过一遍：卡一打开就有结果，界面开得比那次晚也从壳里补上，不停在「还没查」
@@ -154,7 +146,6 @@ test('体检卡在顶栏打开，报告到了渲染进程，重新检测不崩',
     await expect.poll(checks, { timeout: 30_000 }).toBeGreaterThan(before);
     await expect(meta).toContainText('查完', { timeout: 60_000 });
     await expect(page.locator('[data-kind="health-summary"]')).not.toContainText('没跑成');
-    await expect(trigger).toBeVisible();
     await expect(page.locator('body')).toBeVisible();
 
     // 用假报告验证 health/report 经预加载和渲染进程到达卡片；不断具体行的状态。
@@ -179,13 +170,11 @@ test('S36 截图：四种体检状态', async () => {
     const { page } = launched;
     await prepareViewport(launched.electronApp, page);
     // 先等壳的启动体检跑完：真结果晚到会盖掉下面摆的假报告
-    await expect(page.locator('[data-kind="health-trigger"]')).toHaveText(
-      /^体检(正常|：|没跑成)/u,
-      {
-        timeout: 60_000,
-      },
-    );
     await openHealth(page);
+    await expect(page.locator('[data-kind="health-card"] .health-head-meta')).toContainText(
+      /查完|没跑成/u,
+      { timeout: 60_000 },
+    );
     const showCard = async (): Promise<void> => {
       if (!(await page.locator('[data-kind="health-summary"]').isVisible())) await openHealth(page);
     };
@@ -197,7 +186,8 @@ test('S36 截图：四种体检状态', async () => {
       report: normal,
       at: normal.checkedAt,
     });
-    await expect(page.locator('[data-kind="health-trigger"]')).toHaveText('体检正常');
+    // 全正常时顶栏不占位置
+    await expect(page.locator('[data-kind="health-trigger"]')).toHaveCount(0);
     await expect(page.locator('[data-kind="health-summary"]')).toHaveText('都正常，可以干活');
     await reviewShots({
       electronApp: launched.electronApp,
@@ -214,7 +204,7 @@ test('S36 截图：四种体检状态', async () => {
       report: problem,
       at: problem.checkedAt,
     });
-    await expect(page.locator('[data-kind="health-trigger"]')).toContainText('2 项要处理');
+    await expect(page.locator('[data-kind="health-trigger"]')).toContainText('1 项要处理');
     await expect(page.locator('[data-kind="health-summary"]')).toContainText('项不处理也能用');
     await reviewShots({
       electronApp: launched.electronApp,
@@ -232,7 +222,9 @@ test('S36 截图：四种体检状态', async () => {
       row: problem.rows[1],
       at: Date.now(),
     });
-    await expect(page.locator('[data-kind="health-trigger"]')).toHaveText('正在查 3/8');
+    // 重查时顶栏照旧报上一份查出的问题，不闪掉；进度在设置页的卡里
+    await expect(page.locator('[data-kind="health-trigger"]')).toContainText('1 项要处理');
+    await expect(page.locator('[data-kind="health-card"] .health-head-meta')).toContainText('3/8');
     await reviewShots({
       electronApp: launched.electronApp,
       page,

@@ -132,7 +132,7 @@ async function settleHealth(electronApp: ElectronApplication): Promise<void> {
 }
 
 async function openFengRow(page: Page): Promise<Locator> {
-  await expect(page.getByText('连接状态：已连接')).toBeVisible();
+  await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
   await page.keyboard.press('Control+Comma');
   await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
   const row = page.locator('[data-member="feng"] [data-settings-key="dispatch.feng.rules"]');

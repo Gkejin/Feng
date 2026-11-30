@@ -110,7 +110,7 @@ async function save(
 
 async function launch(): Promise<{ electronApp: ElectronApplication; page: Page }> {
   const launched = await launchApp();
-  await expect(launched.page.getByText('连接状态：已连接')).toBeVisible();
+  await expect(launched.page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
   await seedChat(launched.page);
   return launched;
 }

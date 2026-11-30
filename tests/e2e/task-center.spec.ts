@@ -73,7 +73,7 @@ test('任务中心：发布后派给成员，说完自动交，调度验收通�
   test.setTimeout(180_000);
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await schedule(electronApp, 'publish', readOnlyTask('看一眼说明'));
     // 派活每 30 秒也会自己查一次；发布后任务板一变就派，不用等。
     await expect
@@ -101,7 +101,7 @@ test('任务中心：界面暂停领活后发布的不派，接着领活才派�
   test.setTimeout(180_000);
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await schedule(electronApp, 'publish', readOnlyTask('先等着'));
     await expect.poll(() => statusOf(electronApp, '先等着'), { timeout: 60_000 }).toBe('submitted');
     await setWindowWidth(electronApp, 1440);
@@ -147,7 +147,7 @@ test('任务中心：通过后排在后面的那件接着在同一个会话里�
   test.setTimeout(180_000);
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await schedule(electronApp, 'publish', readOnlyTask('先看甲', { id: 'jia' }));
     await schedule(
       electronApp,
@@ -175,7 +175,7 @@ test('任务中心审查截图：分组、在等前面、已交、作废、暂�
   test.setTimeout(240_000);
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await schedule(electronApp, 'publish', {
       id: 'zu',
       title: '把说明拆成两步',
@@ -237,7 +237,7 @@ test('任务中心：方案并行稿——几家各出一份、整合的那家�
   test.setTimeout(240_000);
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     // 方案类的活由 Claude Code 和 Codex 各出一份、Claude Code 整合：出稿的只认主力；端到端里驱动给真成员都换成假成员。
     await page.evaluate(async () => {
       const app = (

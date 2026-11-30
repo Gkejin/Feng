@@ -72,7 +72,7 @@ test('三套主题可切换、显示介绍、持久化并在刷新后保持，�
     }
 
     await page.reload();
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await expect(page.locator('html')).toHaveAttribute('data-theme-package', 'ink');
     await expect
       .poll(async () => page.evaluate(() => window.fengApp.getSettings()))

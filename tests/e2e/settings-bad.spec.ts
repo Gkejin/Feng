@@ -14,7 +14,7 @@ import {
 } from './helpers/appWindow';
 import { REAL_DISPATCH_CONFIG } from './helpers/realFiles.mjs';
 
-const CONNECTED = '连接状态：已连接';
+const CONNECTED = '.statusbar[data-connection="已连接"]';
 
 function tempDispatchConfig(): { root: string; config: string } {
   const root = mkdtempSync(join(tmpdir(), 's11-bad-'));
@@ -24,7 +24,7 @@ function tempDispatchConfig(): { root: string; config: string } {
 }
 
 async function open(page: Page): Promise<void> {
-  await expect(page.getByText(CONNECTED)).toBeVisible();
+  await expect(page.locator(CONNECTED)).toBeVisible();
   await page.keyboard.press('Control+Comma');
   await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
   await expect(page.locator('[data-settings-key="notify.quietHours"]')).toBeVisible();
@@ -120,7 +120,7 @@ test('S11：启动读到坏值时两处出横幅，定位后写清读到什么�
   try {
     const launched = await launchApp({ env: { FENG_DISPATCH_CONFIG: config } });
     first = launched.electronApp;
-    await expect(launched.page.getByText(CONNECTED)).toBeVisible();
+    await expect(launched.page.locator(CONNECTED)).toBeVisible();
     const dataDir = launched.dataDir;
     expect(dataDir).toBeTruthy();
     await first.close();

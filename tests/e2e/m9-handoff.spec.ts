@@ -82,7 +82,7 @@ async function handoffToSecondMember(page: Page): Promise<void> {
 test('S28 换成员接手：新成员那一轮第一块是接手提示，提要可就地展开看全文', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
     await handoffToSecondMember(page);
 

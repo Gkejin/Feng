@@ -114,7 +114,7 @@ test('M18 后端：@idle 组播只叫到空闲的假成员', async () => {
   const idleLog = join(root, 'm18-idle.log');
   const busyLog = join(root, 'm18-busy.log');
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.evaluate(async () => {
       await window.fengApp.controlPlugin('plugin:load', 'acp-driver');
     });

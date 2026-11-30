@@ -5,7 +5,7 @@ import { launchApp, setWindowWidth } from './helpers/appWindow';
 test('页面内导航与新窗口被拦，当前页不被劫持', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     const before = await page.evaluate(() => location.href);
     const windowCount = electronApp.windows().length;
 
@@ -15,7 +15,11 @@ test('页面内导航与新窗口被拦，当前页不被劫持', async () => {
     await expect.poll(async () => page.evaluate(() => document.readyState)).toBe('complete');
     await expect.poll(async () => page.evaluate(() => location.href)).toBe(before);
     await expect
-      .poll(async () => page.evaluate(() => document.body.innerText.includes('连接状态：已连接')))
+      .poll(async () =>
+        page.evaluate(
+          () => document.querySelector('.statusbar[data-connection="已连接"]') !== null,
+        ),
+      )
       .toBe(true);
 
     const blocked = await page.evaluate(() => window.open('https://example.com') === null);
@@ -36,7 +40,7 @@ test('整窗没有 CSP 违规报告', async () => {
         violations.push(message.text());
       }
     });
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await expect(
       page.frameLocator('iframe[title="示例面板"]').first().getByText('示例面板已就绪'),
     ).toBeVisible();

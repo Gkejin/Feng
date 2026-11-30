@@ -14,7 +14,7 @@ ui-frame 把 iframe 面板声明给宿主、提供插件侧消息桥 SDK，并�
 | 主题与宽度 | `createPanelBridge` 只接 `ui.theme`、`ui.width`，不重载 iframe；`onTheme(theme, style, packageId)` 收到的整份令牌挂在 `:root` 上，插件插进页面就生效，已含设置里「实时改设计」改的颜色、间距和圆角（字号是宿主界面自己的缩放，面板不跟着变）；宽度由宿主容器下发 |
 | 提示词模板库 | `templates.mjs` 把 `提示词模板.json` 存在插件 `dataDir`，经 `ui-frame/command` 提供列表、新建、改名、改正文、删除、搜索和使用计数；同目录临时文件再改名覆盖，坏文件留档后按空列表继续。改过模板的结果都带上整份列表和请求编号 |
 | 模板的界面 | 设置页「提示词模板」一节加、改、删（删要再点一次）；输入框里只打了「/…」时弹出挑选框，按名字开头、名字包含、正文包含排，常用的在前，回车放进框里、Esc 关掉；模板服务 `ui-frame.templates` 由这个插件的进程内界面提供 |
-| 总体状态 | `status.mjs` 收 `member/attention`、`member/activity`、`member/online`、`member/offline`，折成需输入、阻塞、运行中、就绪四态；只在快照真变了才发 `ui-frame/overall-status`，卸载时退订所有监听。底部状态栏连接状态右边画一段：要你回话、有成员卡住了点得开收件箱；还没有成员报过状态就不画 |
+| 总体状态 | `status.mjs` 收 `member/attention`、`member/activity`、`member/online`、`member/offline`，折成需输入、阻塞、运行中、就绪四态；只在快照真变了才发 `ui-frame/overall-status`，卸载时退订所有监听。底部状态栏画一段：要你回话、有成员卡住了点得开收件箱；成员都有空或还没有成员报过状态就不画，成员旁已经写着各自状态 |
 
 ## 边界
 

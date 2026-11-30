@@ -586,7 +586,7 @@ test('S26 不在预览范围：点路径交默认程序，窗格不开也不换�
   const samplePath = 'C:\\work\\note.txt';
   try {
     await mockExternalBrowser(electronApp);
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await control(page, 'groupsCommand', 'createGroup', {
       id: 'g-s26-txt',
       name: '预览范围',

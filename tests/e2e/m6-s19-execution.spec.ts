@@ -28,7 +28,7 @@ test('S19a2 执行条文案与详略开关', async () => {
   test.setTimeout(120000);
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await groups(page, { op: 'createGroup', id: 'g-s19a2', name: 'S19a2', members: [FAKE] });
     await say(page, 'm6-kinds compact');
     const work = page.locator('[data-kind="work"]').first();

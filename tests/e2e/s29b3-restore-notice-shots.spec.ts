@@ -74,7 +74,7 @@ test('截图：S29b3 恢复提示 · 浅深两色 · 1280 与 1024', async () =>
       // 每档用全新应用，排队任务和恢复提示不跨主题累积，浅深两色才是同一状态。
       const { electronApp, page } = await launchShotApp();
       try {
-        await expect(page.getByText('连接状态：已连接')).toBeVisible();
+        await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
         await prepareShot({ electronApp, page, theme, width });
 
         await page.getByRole('button', { name: '全部暂停', exact: true }).click();

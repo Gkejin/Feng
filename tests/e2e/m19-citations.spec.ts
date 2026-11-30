@@ -127,7 +127,7 @@ test('M19 假成员回答带引用，结果块记版本，按引用取回原文'
     env: { FAKE_AGENT_CITATION_REPLY: CITED_TEXT },
   });
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     expect(dataDir).toBeDefined();
 
     await memory(page, {

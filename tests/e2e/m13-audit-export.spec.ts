@@ -53,7 +53,7 @@ test('M13 审计导出：3 个文件删除的申请人、时间、批准人都�
   const exportDir = mkdtempSync(join(tmpdir(), 'm13-audit-export-'));
   let closed = false;
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
 
     const workCopy = join(dataDir, 'copy');
     const paths = FILE_NAMES.map((name) => join(workCopy, name));

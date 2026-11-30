@@ -12,7 +12,7 @@ import {
   waitForFonts,
 } from './helpers/appWindow';
 
-const CONNECTED_TEXT = '连接状态：已连接';
+const CONNECTED_TEXT = '.statusbar[data-connection="已连接"]';
 const FAKE = { id: 'fake-member', label: '假成员（M5）' };
 
 type TestWindow = Window & {
@@ -98,7 +98,7 @@ test.describe('视觉基线', () => {
         try {
           await pinHealthReport(electronApp, null);
           await prepareShot({ electronApp, page, theme, width });
-          await expect(page.getByText(CONNECTED_TEXT)).toBeVisible();
+          await expect(page.locator(CONNECTED_TEXT)).toBeVisible();
           await expect(page).toHaveScreenshot(shotFileName('主窗口', theme, width));
         } finally {
           await electronApp.close();
@@ -112,7 +112,7 @@ test.describe('视觉基线', () => {
     try {
       await pinHealthReport(electronApp, null);
       await prepareShot({ electronApp, page, theme: 'light', width: 1280 });
-      await expect(page.getByText(CONNECTED_TEXT)).toBeVisible();
+      await expect(page.locator(CONNECTED_TEXT)).toBeVisible();
       const light = await page.screenshot();
       await setTheme(page, 'dark');
       await waitForFonts(page);
@@ -132,7 +132,7 @@ test.describe('主链路基线', () => {
     try {
       await pinHealthReport(electronApp, null);
       await prepareShot({ electronApp, page, theme: 'light', width: 1280 });
-      await expect(page.getByText(CONNECTED_TEXT)).toBeVisible();
+      await expect(page.locator(CONNECTED_TEXT)).toBeVisible();
       await groups(page, { op: 'createGroup', id: 'g-shot', name: '文档站重构', members: [FAKE] });
       await say(page, 'o2-danger 把旧的构建目录清掉');
       await expect(page.locator('section.slip[data-approval-id]')).toBeVisible();
@@ -152,12 +152,12 @@ test.describe('主链路基线', () => {
     try {
       await pinHealthReport(electronApp, null);
       await prepareShot({ electronApp, page, theme: 'light', width: 1280 });
-      await expect(page.getByText(CONNECTED_TEXT)).toBeVisible();
+      await expect(page.locator(CONNECTED_TEXT)).toBeVisible();
       await groups(page, { op: 'createGroup', id: 'g-shot', name: '文档站重构', members: [FAKE] });
       await say(page, 'm6-kinds compact');
       const turn = page.locator('[data-entry="turn"]').filter({ hasText: '：m6-kinds compact' });
       await expect(turn.locator('[data-kind="usage"]')).toBeVisible();
-      await expect(page.locator('.titlebar-status')).toContainText('成员都空着');
+      await expect(page.locator('.titlebar-status')).not.toContainText('在回话');
       await turn.locator('.work-toggle').click();
       await expect(turn.locator('[data-kind="plan"]')).toBeInViewport();
       await timelineSettled(page);
@@ -175,7 +175,7 @@ test.describe('主链路基线', () => {
     try {
       await pinHealthReport(electronApp, null);
       await prepareShot({ electronApp, page, theme: 'light', width: 1280 });
-      await expect(page.getByText(CONNECTED_TEXT)).toBeVisible();
+      await expect(page.locator(CONNECTED_TEXT)).toBeVisible();
       const start = Date.now() - 60 * 60_000;
       await groups(page, {
         op: 'createGroup',

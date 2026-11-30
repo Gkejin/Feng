@@ -22,7 +22,7 @@ test('S19c 发言人栏、停写禁用与还原菜单位置', async () => {
   test.setTimeout(180000);
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await groups(page, { op: 'createGroup', id: 'g-s19c', name: 'S19c', members: [FAKE] });
     await expect(page.getByRole('heading', { name: 'S19c' })).toBeVisible();
     await groups(page, { op: 'createSession', groupId: 'g-s19c' });

@@ -24,7 +24,7 @@ async function focusedOf(page: Page): Promise<string> {
 test('S29 命令面板：只用键盘走通一条命令', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
 
     await openPalette(page);
@@ -53,7 +53,7 @@ test('S29 命令面板：只用键盘走通一条命令', async () => {
 test('S29 命令面板：结果条数变化时输入框顶边不动', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
 
     await openPalette(page);
@@ -83,7 +83,7 @@ test('S29 命令面板：结果条数变化时输入框顶边不动', async () =
 test('S29 命令面板：上下键选、没有匹配给中文说明、Esc 把焦点还回原处', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
 
     // 先用键盘落到一个已知控件上，关面板后要回到它。
@@ -118,7 +118,7 @@ test('S29 命令面板：上下键选、没有匹配给中文说明、Esc 把焦
 test('S29 命令面板：无障碍标注与文字对比度扫描', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.keyboard.press('Control+KeyK');
     await expect(page.getByTestId('command-palette')).toBeVisible();
 
@@ -184,7 +184,7 @@ test('S29 命令面板：无障碍标注与文字对比度扫描', async () => {
 test('S29 命令面板：鼠标点也能执行，收件箱从面板打开', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
 
     await openPalette(page);

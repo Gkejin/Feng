@@ -171,7 +171,7 @@ const fullCard = {
 test('M7 审批服务：五样字段、批准拒绝改一步、只读自动放行、计划先行、同类合并与节流', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
 
     await approval(page, 'dispatch', {
       sessionId: 'm7-service',
@@ -391,7 +391,7 @@ test('M7 闸门：五类越权开着全拦并留痕，关掉全放行', async ()
   const logDir = mkdtempSync(join(tmpdir(), 'm7-fake-agent-'));
   const logFile = join(logDir, 'prompt.log');
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await acp(page, 'start', { memberId: 'fake-member', logFile });
     await expect
       .poll(async () => (await readDebug(electronApp))?.acpEvents.length ?? 0)
@@ -439,7 +439,7 @@ test('M7 闸门：五类越权开着全拦并留痕，关掉全放行', async ()
 test('M7 哈希绑定：批准 A 执行 B 打回待批，批准 A 执行 A 放行', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     const request = {
       command: 'write C:\\work\\copy\\result.txt',
       paths: ['C:\\work\\copy\\result.txt'],
@@ -501,7 +501,7 @@ test('M7 哈希绑定：批准 A 执行 B 打回待批，批准 A 执行 A 放�
 test('M7 审批签条：影响范围、删除二次确认、改一步三选项与安全键位', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await groups(page, {
       op: 'createGroup',
       id: 'g-s21',
@@ -659,7 +659,7 @@ test('M7 审批签条：影响范围、删除二次确认、改一步三选项�
 test('M7 计划卡：没点按此执行前不放行写操作', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await groups(page, {
       op: 'createGroup',
       id: 'g-plan',
@@ -719,7 +719,7 @@ test('M7 计划卡：没点按此执行前不放行写操作', async () => {
 test('S22b 同类合并、打字时延后提示、成员退出留签条并入收件箱', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await groups(page, {
       op: 'createGroup',
       id: 'g-s22b',
@@ -819,7 +819,7 @@ test('S22b 同类合并、打字时延后提示、成员退出留签条并入收
 test('S22b 成员退出后签条留在时间线并进收件箱', async () => {
   const { electronApp, page } = await launchApp();
   try {
-    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await groups(page, {
       op: 'createGroup',
       id: 'g-s22b-exit',
