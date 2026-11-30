@@ -46,14 +46,14 @@ const HEALTH_TARGETS = {
   },
   antigravity: {
     command: 'agy',
-    // 只按 PATH 找文件，绝不执行 agy；版本、登录、额度都不交给第三方程序问。
+    // 只按 PATH 找文件；版本、登录、额度在 Antigravity 自己的窗口里看。
     versionUncheckable: true,
     versionDetail: '没法查：版本要在 Antigravity 自己的窗口里看',
     installFix: '按官方命令行安装页装好后重开风：https://antigravity.google/docs/cli/acp',
     installPage: 'https://antigravity.google/docs/cli/acp',
-    loginDetail: '没法查：登录要在 Antigravity 自己的窗口里看，官方条款不许别的程序去问',
-    quotaDetail: '没法查：额度要在 Antigravity 自己的窗口里看，官方条款不许别的程序去问',
-    installedLine: 'Antigravity 装了；登录和额度要在它自己的窗口里看，官方条款不许别的程序去问',
+    loginDetail: '没法查：登录在 Antigravity 自己的窗口里看',
+    quotaDetail: '没法查：额度在 Antigravity 自己的窗口里看',
+    installedLine: 'Antigravity 装了；登录和额度在它自己的窗口里看',
   },
   codex: {
     command: 'codex',

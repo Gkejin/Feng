@@ -290,14 +290,10 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
                         ...member,
                         role: memberRoleText(member.id, member.role, mainSession),
                       }}
-                      onDuty={
-                        member.id === 'antigravity' ? false : (config?.duty?.[member.id] ?? false)
-                      }
+                      onDuty={config?.duty?.[member.id] ?? false}
                       installed={installed}
-                      disabled={
-                        readFailure !== '' || config === null || member.id === 'antigravity'
-                      }
-                      dutyAvailable={installed !== false && member.id !== 'antigravity'}
+                      disabled={readFailure !== '' || config === null}
+                      dutyAvailable={installed !== false}
                       saveFailure={saveFailure?.name === member.name ? saveFailure.message : ''}
                       onDutyChange={(duty) =>
                         void apply({ name: member.name, id: member.id, duty })
@@ -335,7 +331,7 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
                     ) : null}
                     <p className="settings-member-description">
                       {memberDescription(member, row)}
-                      {installed === false && member.id !== 'antigravity' ? (
+                      {installed === false ? (
                         <>
                           {' '}
                           <button

@@ -12,7 +12,14 @@ describe('成员注册表最小版', () => {
     expect(registry.has('fake')).toBe(true);
     expect(registry.has('fake-member')).toBe(true);
     const ids = registry.list().map((member) => member.id);
-    expect(ids).toEqual(['claude', 'codex', 'fake', 'fake-member']);
+    expect(ids).toEqual([
+      'claude',
+      'codex',
+      'antigravity',
+      'antigravity-claude',
+      'fake',
+      'fake-member',
+    ]);
   });
 
   it('假成员标成只给测试用：正式用时报出的名单里没有它，端到端换假成员时才有', () => {
@@ -22,12 +29,14 @@ describe('成员注册表最小版', () => {
     expect(visibleMembers(registry, {}).map((member: { id: string }) => member.id)).toEqual([
       'claude',
       'codex',
+      'antigravity',
+      'antigravity-claude',
     ]);
     expect(
       visibleMembers(registry, { FENG_E2E_FAKE_MEMBERS: '1' }).map(
         (member: { id: string }) => member.id,
       ),
-    ).toEqual(['claude', 'codex', 'fake', 'fake-member']);
+    ).toEqual(['claude', 'codex', 'antigravity', 'antigravity-claude', 'fake', 'fake-member']);
   });
 
   it('真成员带启动参数与体检能力，不执行真实命令', () => {
@@ -40,6 +49,7 @@ describe('成员注册表最小版', () => {
     expect(claude?.buildAuthStatusArgs?.()).toEqual(['auth', 'status']);
     expect(codex?.buildLaunchArgs?.()).toContain('exec');
     expect(codex?.buildAuthStatusArgs?.()).toEqual(['login', 'status']);
+    expect(registry.resolveLaunch('antigravity')).toMatchObject({ command: 'agy', args: ['acp'] });
   });
 
   it('Claude 的 sessionMeta 透传 allowSubSessions', () => {
@@ -76,5 +86,17 @@ describe('成员注册表最小版', () => {
     expect(claudeLaunch?.args[0]).toMatch(/member-claude[\\/]agent[\\/]acp-agent\.mjs$/);
     expect(registry.resolveLaunch('codex')).toBeNull();
     expect(sharedRegistry.resolveLaunch('fake')).not.toBeNull();
+  });
+  it('Antigravity 分谷歌和 Claude 两个池：Claude 那池默认切 Sonnet 中档，点名的模型盖过默认', () => {
+    const registry = defaultRegistry();
+    expect(registry.resolveLaunchWithOverrides('antigravity', {}).configOverrides).toBeUndefined();
+    expect(registry.resolveLaunchWithOverrides('antigravity-claude', {})).toMatchObject({
+      launch: { command: 'agy', args: ['acp'] },
+      configOverrides: { model: 'claude-sonnet-5-5', thought_level: 'medium' },
+    });
+    expect(
+      registry.resolveLaunchWithOverrides('antigravity-claude', { model: 'claude-opus-5-5' })
+        .configOverrides,
+    ).toEqual({ model: 'claude-opus-5-5', thought_level: 'medium' });
   });
 });

@@ -101,14 +101,14 @@ describe('成员注册表视图', () => {
     expect(memberDescription(member, row)).toBe('这台电脑上还没装，装完就能一起派活');
   });
 
-  it('Antigravity 这一期不接群聊派活，体检没出或没装都不变话', () => {
+  it('Antigravity 和别的主力一样：装了能干活，没装提示去装', () => {
     const antigravity = REGISTRY_MEMBERS.find((member) => member.id === 'antigravity')!;
-    const normalRow = healthRowOf(report('antigravity', '正常'), antigravity);
-    const missingRow = healthRowOf(report('antigravity', '有问题'), antigravity);
-    const text = '这一期还没接进来，暂时派不了活';
-    expect(memberDescription(antigravity, normalRow)).toBe(text);
-    expect(memberDescription(antigravity, missingRow)).toBe(text);
-    expect(memberDescription(antigravity, null)).toBe(text);
+    expect(
+      memberDescription(antigravity, healthRowOf(report('antigravity', '正常'), antigravity)),
+    ).toBe(antigravity.duty + '；现在能干活');
+    expect(
+      memberDescription(antigravity, healthRowOf(report('antigravity', '有问题'), antigravity)),
+    ).toBe('这台电脑上还没装，装完就能一起派活');
   });
 
   it('没登录时保留职责并说明派不了活', () => {

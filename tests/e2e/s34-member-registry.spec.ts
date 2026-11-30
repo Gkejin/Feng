@@ -164,8 +164,6 @@ async function openSettings(page: Page): Promise<void> {
     .toBeGreaterThan(0);
   await expect(page.locator('[data-member="claude"]')).toBeVisible();
   await expect(page.getByRole('switch', { name: 'Claude Code在岗' })).toBeEnabled();
-  // Antigravity 不能派活，不放在岗开关（规格 05，ea46a05）
-  await expect(page.getByRole('switch', { name: 'Antigravity在岗' })).toHaveCount(0);
 }
 
 async function injectHealth(
@@ -354,10 +352,8 @@ test('S34：两层顺序固定，在岗开关重启保持，没装成员不可�
       'false',
     );
 
-    // Antigravity 这一期没接进来：固定一句，不放开关、不给装法
-    await expect(restarted.page.locator('[data-member="antigravity"]')).toContainText(
-      '这一期还没接进来，暂时派不了活',
-    );
+    // Antigravity 接进来以后和别的主力一样：装了就写能干活
+    await expect(restarted.page.locator('[data-member="antigravity"]')).toContainText('现在能干活');
     // 没装的成员不放在岗开关，说明写没装，「看怎么装」给装法
     await injectHealth(app, ['Codex']);
     await expect(restarted.page.getByRole('switch', { name: 'Codex在岗' })).toHaveCount(0);

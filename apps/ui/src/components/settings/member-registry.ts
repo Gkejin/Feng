@@ -36,7 +36,7 @@ export const REGISTRY_MEMBERS: readonly RegistryMember[] = [
     seal: 'A',
     role: '',
     tier: '主力层',
-    duty: '管文案，也做创意、方案规划和调研',
+    duty: '管文案，也做创意和方案规划；只查执行层查不到的资料（视频、论文文献）',
     color: 'var(--c-member-3)',
   },
   {
@@ -74,10 +74,6 @@ export function installedState(row: MemberHealthRowView | null): boolean | null 
 }
 
 export function memberDescription(member: RegistryMember, row: MemberHealthRowView | null): string {
-  // 条款里 Antigravity 被群聊调度即禁止：不管体检没出还是没装，都永久这一句。
-  if (member.id === 'antigravity') {
-    return '这一期还没接进来，暂时派不了活';
-  }
   if (row === null) {
     return '正在查能不能干活…';
   }

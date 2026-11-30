@@ -562,11 +562,9 @@ describe('S36 后端补齐', () => {
     expect(itemOf(row, 'version').status).toBe(STATUS_UNKNOWN);
     expect(itemOf(row, 'version').detail).toContain('自己的窗口');
     expect(itemOf(row, 'login').status).toBe(STATUS_UNKNOWN);
-    expect(itemOf(row, 'login').detail).toContain('官方条款不许别的程序去问');
-    expect(itemOf(row, 'quota').detail).toContain('官方条款不许别的程序去问');
-    expect(row.line).toBe(
-      'Antigravity 装了；登录和额度要在它自己的窗口里看，官方条款不许别的程序去问',
-    );
+    expect(itemOf(row, 'login').detail).toContain('在 Antigravity 自己的窗口里看');
+    expect(itemOf(row, 'quota').detail).toContain('在 Antigravity 自己的窗口里看');
+    expect(row.line).toBe('Antigravity 装了；登录和额度在它自己的窗口里看');
     expect(harness.calls.some((call) => call.argv[0] === 'agy')).toBe(false);
   });
 

@@ -107,7 +107,13 @@ export function defaultDispatchRules() {
         id: 'research',
         name: '调研',
         keywords: ['调研', '查资料', '调查', 'research', '资料', '搜集', '选型'],
-        note: '调研交给 Antigravity。',
+        note: '普通联网调研交给风，不占 Antigravity 的额度。',
+      },
+      {
+        id: 'deep-research',
+        name: '深度调研',
+        keywords: ['YouTube', '视频', '论文', '文献', '学术', '期刊'],
+        note: '执行层查不到的（YouTube 视频、专业论文文献）交给 Antigravity。',
       },
     ],
     members: [
@@ -203,9 +209,16 @@ export function defaultDispatchRules() {
         enabled: true,
       },
       {
-        id: 'copywriting-research-to-antigravity',
-        when: { tags: ['copywriting', 'research'] },
+        id: 'copywriting-deep-research-to-antigravity',
+        when: { tags: ['copywriting', 'deep-research'] },
         prefer: ['antigravity'],
+        exclusive: false,
+        enabled: true,
+      },
+      {
+        id: 'research-to-feng',
+        when: { tags: ['research'] },
+        prefer: ['feng'],
         exclusive: false,
         enabled: true,
       },

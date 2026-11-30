@@ -172,6 +172,7 @@ describe('dispatch-rules/server 存档与命令', () => {
       'scheduling',
       'copywriting',
       'research',
+      'deep-research',
     ];
     for (const id of roleTagIds) {
       const tag = taskTags.find((item) => item['id'] === id);
@@ -226,7 +227,7 @@ describe('dispatch-rules/server 存档与命令', () => {
     expect(plan['mode']).toBe('single');
   });
 
-  it('十个标签按职责派给对应主力', async () => {
+  it('十一个标签按职责派：普通调研给风，YouTube 和论文这类给 Antigravity', async () => {
     const harness = await makeHarness(makeStore());
     const cases = [
       ['security', 'codex'],
@@ -238,7 +239,8 @@ describe('dispatch-rules/server 存档与命令', () => {
       ['creative', 'claude'],
       ['plan', 'claude'],
       ['copywriting', 'antigravity'],
-      ['research', 'antigravity'],
+      ['research', 'feng'],
+      ['deep-research', 'antigravity'],
     ] as const;
 
     for (const [tagId, expectedMemberId] of cases) {

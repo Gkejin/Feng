@@ -86,10 +86,18 @@ export function createRegistry() {
     const base = baseResolveLaunch(id);
     const requests = overrideRequests(overrides);
     const keys = Object.keys(requests);
-    if (keys.length === 0) {
-      return { launch: base, unsupported: false, ignored: [], message: '' };
-    }
     const member = members.get(id);
+    // 成员自带的会话配置（比如 Antigravity 的 Claude 那池默认用 Sonnet）：本次点名的模型盖过它。
+    const defaults = isRecord(member?.configDefaults) ? { ...member.configDefaults } : {};
+    if (keys.length === 0) {
+      return {
+        launch: base,
+        unsupported: false,
+        ignored: [],
+        message: '',
+        ...(Object.keys(defaults).length > 0 ? { configOverrides: defaults } : {}),
+      };
+    }
     const supported = Array.isArray(member?.overrideKeys) ? member.overrideKeys : [];
     const ignored = keys.filter((key) => !supported.includes(key));
     if (member?.overrideVia === 'acp' && ignored.length === 0) {
@@ -98,7 +106,7 @@ export function createRegistry() {
         unsupported: false,
         ignored: [],
         message: '',
-        configOverrides: { ...requests },
+        configOverrides: { ...defaults, ...requests },
       };
     }
     if (
@@ -199,6 +207,24 @@ export function defaultRegistry() {
     checkAuth: codex.checkAuth,
     parseQuota: codex.parseQuota,
     checkQuota: codex.checkQuota,
+  });
+  // 拉起官方的 agy 命令行（它自带 ACP），用户在 Antigravity 里自己登录；风不碰它的登录和设置。
+  // 谷歌模型和 Claude 模型是 Antigravity 里两个额度池，各登记成一个成员、各占一个并发名额。
+  // 谷歌那池用 agy 自己设置里的默认模型；Claude 那池开会话时切到 Sonnet 5.5 中档。
+  registry.register('antigravity', {
+    label: 'Antigravity',
+    command: 'agy',
+    args: ['acp'],
+    overrideVia: 'acp',
+    overrideKeys: ['model', 'thought_level'],
+  });
+  registry.register('antigravity-claude', {
+    label: 'Antigravity · Claude',
+    command: 'agy',
+    args: ['acp'],
+    overrideVia: 'acp',
+    overrideKeys: ['model', 'thought_level'],
+    configDefaults: { model: 'claude-sonnet-5-5', thought_level: 'medium' },
   });
   // 测试与 e2e 里注册的是 M5 假成员：假成员脚本来自 M5，启动参数从这里取。
   // 标成只给测试用：名单只在端到端里报出它，正式用的人建群时看不到。
