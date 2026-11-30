@@ -34,7 +34,7 @@ export function useSelfRelease(): SelfReleaseView | null {
 export function selfReleaseText(view: SelfReleaseView, now = Date.now()): string {
   if (view.status === 'running') {
     const again = view.queued ? '；出完还会再出一次，带上刚并进来的改动' : '';
-    return `正在出新版：跑整轮检查再打包，${clock(view.startedAt, now)} 开始，一般要一个小时左右${again}`;
+    return `正在出新版：跑整轮检查再打包，${clock(view.startedAt, now)} 开始，一般要十几分钟${again}`;
   }
   if (view.status === 'done') {
     return `新版 ${view.version} 出好了（${clock(view.finishedAt, now)}），更新程序备好后点「重启完成更新」换上`;

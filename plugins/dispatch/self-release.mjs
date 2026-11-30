@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 /** 出新版的跑腿程序，经受控执行用风自己带的 Node 起。 */
 export const RUNNER = fileURLToPath(new URL('./self-release/runner.mjs', import.meta.url));
-/** 整轮检查加打包一般一个小时左右，三个小时还没完就当卡住了。 */
+/** 整轮检查加打包一般十几分钟，三个小时还没完就当卡住了。 */
 export const RELEASE_TIMEOUT_MS = 3 * 60 * 60 * 1000;
 /** 插件数据目录里存这一份状态的文件。 */
 export const STATE_FILE = '出新版.json';
@@ -164,10 +164,7 @@ export function createSelfRelease(deps) {
       taskIds: [...taskIds],
     };
     publish();
-    deps.emitNotice(
-      'self_release',
-      '改动并回去了，正在出新版：跑整轮检查再打包，一般要一个小时左右',
-    );
+    deps.emitNotice('self_release', '改动并回去了，正在出新版：跑整轮检查再打包，一般要十几分钟');
     deps.note(taskIds, '改动并回去了，开始出新版');
     const logFile = view.logFile;
     running = (async () => {

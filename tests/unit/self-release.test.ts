@@ -42,7 +42,7 @@ describe('认 Feng 的源码、读出发布的记录', () => {
       '$ node scripts/build-release.mjs',
       '== 清掉旧产物，从头编一遍',
       '$ tsc -p packages/contracts/tsconfig.json',
-      '== 整轮检查：类型、规范、单测、编译、端到端、视觉',
+      '== 整轮检查：类型、规范、单测、编译',
       '$ pnpm run typecheck && pnpm run lint',
       '$ tsc -p tsconfig.json --noEmit && tsc -p apps/shell/tsconfig.json --noEmit',
     ];

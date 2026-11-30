@@ -860,7 +860,7 @@ function onShellEvent(event: PluginEvent): void {
       event as unknown as Record<string, unknown>,
     );
     sendToWindow(HOST_DISPATCH_NOTICE_CHANNEL, event);
-    // 出新版要跑一个小时左右，出好、没出成都弹一条，人不在窗口前也知道；开始出只上提示条。
+    // 出新版要跑一阵，出好、没出成都弹一条，人不在窗口前也知道；开始出只上提示条。
     if (event.kind === 'self_release_done' || event.kind === 'self_release_failed') {
       notifier.notify({
         title: event.kind === 'self_release_done' ? '风的新版出好了' : '风的新版没出成',

@@ -19,7 +19,7 @@ const base: SelfReleaseView = {
 describe('「关于与更新」里出新版那一句', () => {
   it('在出：几点开始、大概多久；又并进来新改动的说出完再出一次', () => {
     expect(selfReleaseText(base, now)).toBe(
-      '正在出新版：跑整轮检查再打包，15:20 开始，一般要一个小时左右',
+      '正在出新版：跑整轮检查再打包，15:20 开始，一般要十几分钟',
     );
     expect(selfReleaseText({ ...base, queued: true }, now)).toMatch(
       /；出完还会再出一次，带上刚并进来的改动$/u,
