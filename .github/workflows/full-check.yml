@@ -1,0 +1,57 @@
+# 全量检查：每次推到 main 或开合并请求，在 GitHub 的 Windows 服务器上把类型、规范、全部单测和全部端到端跑一遍。
+# 本机出发布只跑受影响的测试（scripts/affected-checks.mjs），漏跑的由这里兜底。公开仓库用 GitHub 自带的服务器免费。
+name: 全量检查
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: full-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: 类型、规范、单测、编译
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck
+      - run: pnpm run lint
+      - run: pnpm run lint:tokens
+      - run: pnpm run test:unit
+      - run: pnpm run build
+
+  e2e:
+    name: 端到端（第 ${{ matrix.shard }} 份，共 4 份）
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      - run: pnpm exec playwright test --config config/playwright.config.ts --shard=${{ matrix.shard }}/4
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report-${{ matrix.shard }}
+          path: test-results/
+          retention-days: 7
