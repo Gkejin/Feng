@@ -215,7 +215,7 @@ describe('O3 群和消息落盘', () => {
     expect(second.latest()).toMatchObject({ groups: [], sessions: [], messages: [] });
   });
 
-  it('排队等发的话、输入框草稿、分叉来源、收件箱和用量重启后还在；排着的话不自己发', async () => {
+  it('排队等发的话、输入框草稿、分叉来源、通知和用量重启后还在；排着的话不自己发', async () => {
     const path = tempDb();
     const first = await startGroups(path);
     first.command({
@@ -316,7 +316,7 @@ describe('O3 群和消息落盘', () => {
     expect(drafts['new:g-q']).toBeDefined();
   });
 
-  it('重启时还在等你批的那一步改成已失效，收件箱记一条你没回复的', async () => {
+  it('重启时还在等你批的那一步改成已失效，通知记一条你没回复的', async () => {
     const path = tempDb();
     const first = await startGroups(path);
     first.command({

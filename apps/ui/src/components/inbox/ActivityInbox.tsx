@@ -1,5 +1,5 @@
 /**
- * S25 活动收件箱：等你回复 / 新回复 / 进展三栏，一键跳到那条消息，标看过可撤销。
+ * S25 活动通知：等你回复 / 新回复 / 进展三栏，一键跳到那条消息，标看过可撤销。
  * 入口在 app.status，件数只在浮层里写；有等你回复时圆点用强调色。
  */
 import {
@@ -47,7 +47,7 @@ export function ActivityInbox({ onJump }: { readonly onJump: (item: ActivityItem
     return () => window.clearInterval(tick);
   }, []);
 
-  // 命令面板的「收件箱」也是入口：数一涨就开浮层，和点按钮走同一条开法。
+  // 命令面板的「通知」也是入口：数一涨就开浮层，和点按钮走同一条开法。
   const openRequest = useActivityOpenRequest();
   useEffect(() => {
     if (openRequest > 0) {
@@ -89,10 +89,10 @@ export function ActivityInbox({ onJump }: { readonly onJump: (item: ActivityItem
         <button
           type="button"
           className="link-btn inbox-trigger"
-          aria-label={visible.length === 0 ? '收件箱' : '收件箱，' + visible.length + ' 件没看过'}
+          aria-label={visible.length === 0 ? '通知' : '通知，' + visible.length + ' 件没看过'}
           data-kind="inbox-trigger"
         >
-          收件箱
+          通知
           {dots && (
             <span className={'inbox-dot' + (waiting ? ' is-accent' : '')} aria-hidden="true" />
           )}
@@ -127,7 +127,7 @@ export function ActivityInbox({ onJump }: { readonly onJump: (item: ActivityItem
           <div
             className="inbox-tabs"
             role="tablist"
-            aria-label="收件箱分类"
+            aria-label="通知分类"
             onKeyDown={(event) => {
               if (event.key === 'ArrowRight') {
                 event.preventDefault();

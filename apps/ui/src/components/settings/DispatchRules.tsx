@@ -80,7 +80,7 @@ interface Preflight {
 const BUTLER = 'butler';
 const TIERS: readonly (readonly [MemberTier, string, string])[] = [
   ['main', '主力', '三家主力按职责接活，也能当主会话'],
-  ['swarm', '辅助蜂群', '只接调研、查资料、局部的杂活；活要拆小，一轮做完验过再派下一轮'],
+  ['swarm', '帮手', '只接调研、查资料、局部的杂活；活要拆小，一轮做完验过再派下一轮'],
 ];
 
 const EMPTY_RULES: Rules = {

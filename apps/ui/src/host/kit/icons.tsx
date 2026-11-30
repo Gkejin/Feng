@@ -50,7 +50,7 @@ const ICONS = {
   file: IconFile,
   undo: IconArrowBackUp,
   branch: IconGitBranch,
-  // 对话头：旁问一句、导出这个会话
+  // 对话头：顺便问一句、导出这个会话
   ask: IconMessageQuestion,
   export: IconFileExport,
   at: IconAt,
@@ -86,7 +86,7 @@ const ICONS = {
   move: IconArrowsMove,
   // 排队条每句左边的拖动柄（规格 01 第 86 行）
   grip: IconGripVertical,
-  // 左栏底的入口：记忆管理、知识中心、定时派活、设置
+  // 左栏底的入口：记忆管理、知识中心、定时任务、设置
   brain: IconBrain,
   books: IconBooks,
   clock: IconClock,

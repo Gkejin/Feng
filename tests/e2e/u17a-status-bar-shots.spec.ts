@@ -31,10 +31,10 @@ async function clickAction(page: Page, name: string): Promise<void> {
 }
 
 async function setState(page: Page, paused: boolean, readOnly: boolean): Promise<void> {
-  if ((await page.getByRole('button', { name: '退出只读', exact: true }).count()) > 0) {
-    if (!readOnly) await clickAction(page, '退出只读');
+  if ((await page.getByRole('button', { name: '允许改文件', exact: true }).count()) > 0) {
+    if (!readOnly) await clickAction(page, '允许改文件');
   } else if (readOnly) {
-    await clickAction(page, '全部只读');
+    await clickAction(page, '禁止改文件');
   }
   if ((await page.getByRole('button', { name: '恢复全部', exact: true }).count()) > 0) {
     if (!paused) await clickAction(page, '恢复全部');
@@ -45,7 +45,7 @@ async function setState(page: Page, paused: boolean, readOnly: boolean): Promise
     await expect(page.locator('.dispatch-state').filter({ hasText: '已暂停' })).toBeVisible();
   }
   if (readOnly) {
-    await expect(page.locator('.dispatch-state', { hasText: '只读中' })).toBeVisible();
+    await expect(page.locator('.dispatch-state', { hasText: '已禁止改文件' })).toBeVisible();
   }
   const notice = page.locator('.dispatch-pause-notice');
   if (await notice.isVisible()) await notice.getByRole('button', { name: '关上' }).click();
@@ -74,7 +74,7 @@ test('截图：S29 状态栏四态 · 浅深两色 · 1280 与 1024 · 字放大
     const states = [
       { key: '平时', paused: false, readOnly: false },
       { key: '暂停中', paused: true, readOnly: false },
-      { key: '只读中', paused: false, readOnly: true },
+      { key: '已禁止改文件', paused: false, readOnly: true },
       { key: '两个都开', paused: true, readOnly: true },
     ];
     for (const theme of THEMES) {
@@ -111,7 +111,7 @@ test('截图：S29 状态栏四态 · 浅深两色 · 1280 与 1024 · 字放大
       page.locator('.statusbar-more').getByRole('button', { name: '恢复全部', exact: true }),
     ).toBeVisible();
     await expect(
-      page.locator('.statusbar-more').getByRole('button', { name: '退出只读' }),
+      page.locator('.statusbar-more').getByRole('button', { name: '允许改文件' }),
     ).toBeVisible();
     await expect(
       page.locator('.statusbar-more').getByRole('button', { name: '用量', exact: true }),

@@ -115,7 +115,7 @@ describe('成员注册表视图', () => {
     const member = REGISTRY_MEMBERS[0]!;
     const row = healthRowOf(report('claude', '正常', '有问题'), member);
     expect(memberDescription(member, row)).toBe(
-      '管审美、创意、前端代码、方案规划和任务调度；没登录时派不了活',
+      '擅长做设计、写界面、出方案和拆解任务；没登录时派不了活',
     );
   });
 });

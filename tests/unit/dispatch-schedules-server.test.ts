@@ -99,7 +99,7 @@ async function makeHarness(store?: SchedulesStore): Promise<Harness> {
   }
   let tick: () => void = () => undefined;
   const timer = {
-    // 定时派活搬到递归 setTimeout 后，tick 改成跑当前挂着的调度节拍；每次重排都覆盖，最后一支总是最新的。
+    // 定时任务搬到递归 setTimeout 后，tick 改成跑当前挂着的调度节拍；每次重排都覆盖，最后一支总是最新的。
     setInterval: () => ({ dispose: () => undefined }),
     setTimeout: (callback: () => void) => {
       tick = callback;

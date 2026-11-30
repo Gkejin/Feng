@@ -15,7 +15,7 @@ afterEach(() => {
 });
 
 describe('M8 存储层迁移', () => {
-  it('建群、消息、会话元数据与头像引用表；收件箱、用量、压缩记录存进 group_extras', () => {
+  it('建群、消息、会话元数据与头像引用表；通知、用量、压缩记录存进 group_extras', () => {
     const dir = mkdtempSync(join(tmpdir(), 'm8-store-'));
     dirs.push(dir);
     const store = openStore(join(dir, 'settings.db'), migrationsDir);

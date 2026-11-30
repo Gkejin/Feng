@@ -117,7 +117,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
       setNodes(result.nodes);
       setLinks(result.links);
       // 篇数和连接数上面那行已经写着，这里只说做完了。
-      setNotice('重新关联好了');
+      setNotice('资料刷新好了');
     } catch {
       setNotice('笔记扫描没做成，请检查目录和读取权限');
     } finally {
@@ -172,7 +172,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
     const text = `# ${node.title}\n\n来源：${node.path}\n\n${node.text.slice(0, 4000)}`;
     try {
       await navigator.clipboard.writeText(text);
-      setNotice('任务卡已复制，粘贴到主脑对话即可发布');
+      setNotice('任务卡已复制，粘贴到主会话即可发布');
     } catch {
       setNotice('复制失败，请手动选择笔记正文');
     }
@@ -194,7 +194,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
         }),
       );
     } catch {
-      setRelatedError('相关笔记没算出来，请先点「重新关联」再试');
+      setRelatedError('相关笔记没算出来，请先点「刷新资料」再试');
     }
   };
 
@@ -272,7 +272,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
               disabled={loading}
               onClick={() => void scanNotes()}
             >
-              {loading ? '扫描中…' : '重新关联'}
+              {loading ? '扫描中…' : '刷新资料'}
             </button>
           </div>
           <p className="knowledge-hint">

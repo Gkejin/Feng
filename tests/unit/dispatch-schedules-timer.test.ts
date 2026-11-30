@@ -241,7 +241,7 @@ function baseRecord(id: string, overrides: Partial<ScheduleRecord> = {}): Schedu
   };
 }
 
-describe('dispatch/server 定时派活', () => {
+describe('dispatch/server 定时任务', () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -447,7 +447,7 @@ describe('dispatch/server 定时派活', () => {
   });
 });
 
-describe('dispatch/server 定时派活的任务板确认', () => {
+describe('dispatch/server 定时任务的任务板确认', () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -529,7 +529,7 @@ describe('dispatch/server 定时派活的任务板确认', () => {
   });
 });
 
-describe('dispatch/server 定时派活的节拍', () => {
+describe('dispatch/server 定时任务的节拍', () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -633,7 +633,7 @@ describe('dispatch/server 定时派活的节拍', () => {
     expect(scheduleTickOf(harness.timer).ms).toBe(60_000);
   });
 
-  it('另外两件照旧每 30 秒一次，定时派活不搭这班车', async () => {
+  it('另外两件照旧每 30 秒一次，定时任务不搭这班车', async () => {
     vi.setSystemTime(new Date('2026-11-19T00:00:00.000Z'));
     const harness = await makeHarness({
       seed: [baseRecord('beat-split', { cron: '*/1 * * * *', timezone: 'UTC', catchUp: 'skip' })],

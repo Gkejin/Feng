@@ -185,7 +185,7 @@ describe('M8 群、角色表与消息时间线', () => {
     expect(restoreSession(state, 's-2')?.archived).toBe(false);
   });
 
-  it('删会话连消息、收件箱、草稿一起删；成员还在回话时不删', () => {
+  it('删会话连消息、通知、草稿一起删；成员还在回话时不删', () => {
     const state = seededState();
     createSession(state, { id: 's-del', text: '要删的会话' });
     createSession(state, { id: 's-keep', text: '留着的会话' });
@@ -237,9 +237,9 @@ describe('M8 群、角色表与消息时间线', () => {
     expect(searchSessions(state, 'routing').map((session) => session.id)).toContain('s-en');
   });
 
-  it('活动收件箱接 attention，标已读后消失；用量与压缩数字不是 0', () => {
+  it('活动通知接 attention，标已读后消失；用量与压缩数字不是 0', () => {
     const state = seededState();
-    const session = createSession(state, { id: 's-inbox', appTitle: '收件箱' });
+    const session = createSession(state, { id: 's-inbox', appTitle: '通知' });
     const first = upsertInbox(state, {
       sessionId: session.id,
       memberId: 'fake-a',
@@ -257,7 +257,7 @@ describe('M8 群、角色表与消息时间线', () => {
     expect(viewInbox(state)).toHaveLength(2);
     const firstId = (first as { id?: unknown }).id;
     if (typeof firstId !== 'string') {
-      throw new Error('收件箱条目没有编号');
+      throw new Error('通知条目没有编号');
     }
     expect(markInboxRead(state, [firstId])).toBe(1);
     expect(viewInbox(state).map((item) => item['memberId'])).toEqual(['fake-b']);

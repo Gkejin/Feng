@@ -15,6 +15,7 @@ import { DispatchRules } from './DispatchRules';
 import { ThemeSettings } from './ThemeSettings';
 import { UpdateRows } from '../update/UpdateRows';
 import { LoginItemRow } from './LoginItemRow';
+import { SettingsNav } from './SettingsNav';
 import { Slot } from '../../host/react';
 import './settings-page.css';
 
@@ -326,7 +327,7 @@ export function SettingsPage({
   );
 
   const modified = useMemo(() => modifiedSettingKeys(values), [values]);
-  // 「只看已改」是过滤器：只留含已改项的组与项；搜索仍按 S09 的定位高亮，不在这里筛。
+  // 「只看我改过的」是过滤器：只留含已改项的组与项；搜索仍按 S09 的定位高亮，不在这里筛。
   const visibleDeclarations = useMemo(() => {
     if (!onlyModified) return formDeclarations;
     return formDeclarations
@@ -638,7 +639,7 @@ export function SettingsPage({
               onClick={() => setOnlyModified((current) => !current)}
             >
               {/* 规格 05 第 378 行：计数为零不显示 */}
-              只看已改{modified.size > 0 ? ` ${String(modified.size)}` : ''}
+              只看我改过的{modified.size > 0 ? ` ${String(modified.size)}` : ''}
             </button>
           </div>
           {startupProblems.length > 0 ? (
@@ -715,6 +716,7 @@ export function SettingsPage({
           {notifyToast}
         </div>
       ) : null}
+      <SettingsNav rootRef={rootRef} />
       <div className="settings-scroll">
         <div className="settings-inner">
           {matchCount === 0 ? (

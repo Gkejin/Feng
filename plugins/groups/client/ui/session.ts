@@ -348,7 +348,7 @@ export function startGroups(host: PluginHost): Disposer {
     },
   });
   host.commands.register('groups.openInbox', {
-    label: '收件箱',
+    label: '通知',
     keywords: ['等你回复', '未读', '活动'],
     run: () => requestOpenInbox(),
   });

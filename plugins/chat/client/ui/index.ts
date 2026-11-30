@@ -16,7 +16,7 @@ export function startChat(host: PluginHost): Disposer {
   const stopComposer = host.services.provide(CHAT_COMPOSER, createChatComposerService(host));
   // 命令面板里的两件和对话头上的按钮同名、做同一件事。
   const stopAside = host.commands.register('chat.askAside', {
-    label: '旁问一句',
+    label: '顺便问一句',
     keywords: ['旁问', '顺便问', '不写进会话'],
     run: () => setAsideOpen(true),
   });

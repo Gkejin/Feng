@@ -10,6 +10,12 @@ export interface RegistryMember {
   readonly color: string;
 }
 
+/** 分组在界面上的叫法：内部值沿用旧名（存在派活配置里），给人看的用大白话（挑刺 2026-12-01 第 4 条）。 */
+export const TIER_TITLE: Readonly<Record<RegistryMember['tier'], string>> = {
+  主力层: '主力成员',
+  辅助蜂群: '帮手',
+};
+
 /** 顺序是规格定下的，不随体检结果或配置顺序改变。 */
 export const REGISTRY_MEMBERS: readonly RegistryMember[] = [
   {
@@ -18,7 +24,7 @@ export const REGISTRY_MEMBERS: readonly RegistryMember[] = [
     seal: '主',
     role: '',
     tier: '主力层',
-    duty: '管审美、创意、前端代码、方案规划和任务调度',
+    duty: '擅长做设计、写界面、出方案和拆解任务',
     color: 'var(--c-member-1)',
   },
   {
@@ -27,7 +33,7 @@ export const REGISTRY_MEMBERS: readonly RegistryMember[] = [
     seal: 'C',
     role: '',
     tier: '主力层',
-    duty: '管安全、审计和后端',
+    duty: '擅长查安全问题、审代码、写后台程序',
     color: 'var(--c-member-2)',
   },
   {
@@ -36,7 +42,7 @@ export const REGISTRY_MEMBERS: readonly RegistryMember[] = [
     seal: 'A',
     role: '',
     tier: '主力层',
-    duty: '管文案，也做创意和方案规划；只查执行层查不到的资料（视频、论文文献）',
+    duty: '擅长写文案、出创意和方案，也查视频、论文这类难找的资料',
     color: 'var(--c-member-3)',
   },
   {
@@ -45,7 +51,7 @@ export const REGISTRY_MEMBERS: readonly RegistryMember[] = [
     seal: '风',
     role: '管家',
     tier: '辅助蜂群',
-    duty: '打下手：调研、上网查资料、跑项目命令和测试',
+    duty: '帮忙查资料、跑项目命令和测试',
     color: 'var(--c-member-4)',
   },
   {
@@ -54,7 +60,7 @@ export const REGISTRY_MEMBERS: readonly RegistryMember[] = [
     seal: 'M',
     role: '',
     tier: '辅助蜂群',
-    duty: '打下手：电脑系统环境、真实浏览器里的网页操作、看图',
+    duty: '帮忙装卸软件、查电脑环境，在浏览器里操作网页、看图',
     color: 'var(--c-member-5)',
   },
 ];

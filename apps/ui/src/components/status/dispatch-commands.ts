@@ -20,14 +20,14 @@ export function dispatchPaletteItems(actions: DispatchPauseActions): readonly Pa
     },
     {
       id: 'dispatch.readOnly',
-      label: '全部只读',
+      label: '禁止改文件',
       keywords: ['只读', '写操作', '送批'],
       disabled: actions.readOnly || actions.pending,
       run: () => void actions.setReadOnly(true),
     },
     {
       id: 'dispatch.exitReadOnly',
-      label: '退出只读',
+      label: '允许改文件',
       keywords: ['只读', '退出'],
       disabled: !actions.readOnly || actions.pending,
       run: () => void actions.setReadOnly(false),

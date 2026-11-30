@@ -3,7 +3,7 @@ import { expect, test, type ElectronApplication, type Page } from '@playwright/t
 import { launchApp } from './helpers/appWindow';
 
 /**
- * M19 定时派活的端到端验收：
+ * M19 定时任务的端到端验收：
  * 1. 建一个每分钟任务，派出一次后暂停，再等过一个该派活的整分钟，确认没有再派；
  * 2. catchUp=latest 的任务，关掉应用、过两个整分钟再起，确认只补跑一次。
  *
@@ -191,7 +191,7 @@ async function waitForSchedTaskCount(
   }
 }
 
-test('M19 定时派活：每分钟任务派出一次后暂停就不再派', async () => {
+test('M19 定时任务：每分钟任务派出一次后暂停就不再派', async () => {
   // 用例里有两段跨整分钟的等待，默认 60 秒的用例超时不够。
   test.setTimeout(180_000);
   const { electronApp, page } = await launchApp();
@@ -252,7 +252,7 @@ test('M19 定时派活：每分钟任务派出一次后暂停就不再派', asyn
   }
 });
 
-test('M19 定时派活：catchUp=latest 关掉应用过两个整分钟再启动只补跑一次', async () => {
+test('M19 定时任务：catchUp=latest 关掉应用过两个整分钟再启动只补跑一次', async () => {
   test.setTimeout(240_000);
   const first = await launchApp();
   const dataDir = first.dataDir ?? '';

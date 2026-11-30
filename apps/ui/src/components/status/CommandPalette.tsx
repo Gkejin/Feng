@@ -27,7 +27,7 @@ export interface PaletteItem {
 }
 
 /** 没有匹配时举的例子：只写界面上一定有入口的几条。 */
-const HINTS = ['新会话', '设置', '任务板', '收件箱'];
+const HINTS = ['新会话', '设置', '任务板', '通知'];
 
 /** 输入即筛：名字开头 > 名字里有 > 别名里有；同一档里保持登记顺序。 */
 export function matchCommands(

@@ -29,7 +29,7 @@ export interface ApprovalCard {
   readonly conversationId: string;
   readonly toolCallId: string;
   readonly title: string;
-  /** 全部只读期间送来的签条；退出后仍保留。 */
+  /** 禁止改文件期间送来的签条；退出后仍保留。 */
   readonly readOnly?: boolean;
   readonly readOnlyExited?: boolean;
   /** 风重启时还没定，读回来就标成已失效的卡。 */

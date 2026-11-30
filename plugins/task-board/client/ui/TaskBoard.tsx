@@ -91,7 +91,7 @@ export function TaskBoard() {
   const strayBlocked = board.tasks.some(
     (task) => task.status === 'blocked' && !decisionTasks.has(task.id),
   );
-  // 任务中心里有任务时不说「还没有派过活」：派活记录空着，任务中心那一组照样摆出来。
+  // 任务中心里有任务时不说「还没有任务」：派活记录空着，任务中心那一组照样摆出来。
   const isEmpty =
     total + completedTasks.length + decided.length === 0 &&
     !strayBlocked &&
@@ -363,12 +363,12 @@ export function TaskBoard() {
 
       {isEmpty && (
         <div className="board-empty is-all">
-          <p>还没有派过活</p>
-          <p>在群里说一句要做什么，主脑会把它拆成任务</p>
+          <p>还没有任务</p>
+          <p>要几步配合才做得完的事，主会话会拆成任务列在这里</p>
           {/* 还没有群就没有输入框可去：这时中栏只给「建一个群」一个动作 */}
           {workspace.groups.length > 0 && (
             <button type="button" className="btn" onClick={goToGroup}>
-              去群里说
+              写下要做的事
             </button>
           )}
         </div>

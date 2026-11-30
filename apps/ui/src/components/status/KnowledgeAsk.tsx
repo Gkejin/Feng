@@ -93,7 +93,7 @@ export function KnowledgeAsk({
       setAsked(text);
     } catch {
       setPassages(null);
-      setMessage('没找成：先点「笔记网络」里的「重新关联」扫一遍目录，再来问');
+      setMessage('没找成：先点「刷新资料」扫一遍文件夹，再来问');
     } finally {
       setBusy(false);
     }

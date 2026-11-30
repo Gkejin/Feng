@@ -2,22 +2,22 @@
 import { expect, test } from '@playwright/test';
 import { launchApp, reviewShots } from './helpers/appWindow';
 
-test('定时派活中心：新建、暂停、恢复、删除前确认', async () => {
+test('定时任务中心：新建、暂停、恢复、删除前确认', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await expect
       .poll(() => page.evaluate(() => window.fengApp.getHostStatus()))
       .toMatchObject({ connected: true });
-    // 逐屏审查截图：CAPTURE_UI_SHOTS 点名「定时派活」才拍，平时跑用例不拍。
+    // 逐屏审查截图：CAPTURE_UI_SHOTS 点名「定时任务」才拍，平时跑用例不拍。
     const shot = (subject: string) =>
-      reviewShots({ electronApp, page, screen: '定时派活', subject });
+      reviewShots({ electronApp, page, screen: '定时任务', subject });
     await page.keyboard.press('Control+k');
     await page.getByRole('combobox', { name: '搜命令' }).fill('定时');
-    await page.getByRole('option', { name: '打开定时派活' }).click();
+    await page.getByRole('option', { name: '打开定时任务' }).click();
     const panel = page.getByTestId('schedule-center');
     await expect(panel).toBeVisible();
-    await expect(panel).toContainText('还没有定时派活');
-    await shot('定时派活-空');
+    await expect(panel).toContainText('还没有定时任务');
+    await shot('定时任务-空');
 
     await panel.getByRole('button', { name: '新建定时' }).click();
     const form = panel.getByRole('form', { name: '新建定时' });
@@ -26,14 +26,14 @@ test('定时派活中心：新建、暂停、恢复、删除前确认', async ()
     await expect(form).toContainText('工作日 09:00，按本机时区');
     await form.getByRole('textbox', { name: 'cron 写法' }).fill('30 18 * * 1-5');
     await expect(form).toContainText('工作日 18:30');
-    await shot('定时派活-新建');
+    await shot('定时任务-新建');
     await form.getByRole('button', { name: '保存' }).click();
 
     const row = panel.getByRole('listitem').filter({ hasText: '把昨天交回的活汇总成日报' });
     await expect(row).toContainText('工作日 18:30');
     await expect(row).toContainText('下一次');
     await expect(form).toHaveCount(0);
-    await shot('定时派活-列表');
+    await shot('定时任务-列表');
 
     await row.getByRole('button', { name: '暂停' }).click();
     await expect(row).toContainText('已暂停');
@@ -43,7 +43,7 @@ test('定时派活中心：新建、暂停、恢复、删除前确认', async ()
     await row.getByRole('button', { name: '删除' }).click();
     const confirm = row.getByRole('group', { name: '确认删除' });
     await expect(confirm).toContainText('删掉就不再派了');
-    await shot('定时派活-删前确认');
+    await shot('定时任务-删前确认');
     await confirm.getByRole('button', { name: '不删' }).click();
     await expect(row).toBeVisible();
     await row.getByRole('button', { name: '删除' }).click();
@@ -51,7 +51,7 @@ test('定时派活中心：新建、暂停、恢复、删除前确认', async ()
       .getByRole('group', { name: '确认删除' })
       .getByRole('button', { name: '删除' })
       .click();
-    await expect(panel).toContainText('还没有定时派活');
+    await expect(panel).toContainText('还没有定时任务');
   } finally {
     await electronApp.close();
   }

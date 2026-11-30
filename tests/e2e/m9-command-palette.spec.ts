@@ -35,7 +35,7 @@ test('S29 命令面板：只用键盘走通一条命令', async () => {
     await expect(page.getByRole('option', { name: /新会话/ })).toContainText('Ctrl+N');
     await expect(page.getByRole('option', { name: /打开设置/ })).toContainText('Ctrl+,');
     await expect(page.getByRole('option', { name: /任务板/ })).toBeVisible();
-    await expect(page.getByRole('option', { name: /收件箱/ })).toBeVisible();
+    await expect(page.getByRole('option', { name: /通知/ })).toBeVisible();
 
     await page.keyboard.type('打开设置');
     await expect(page.getByRole('option')).toHaveCount(1);
@@ -181,14 +181,14 @@ test('S29 命令面板：无障碍标注与文字对比度扫描', async () => {
   }
 });
 
-test('S29 命令面板：鼠标点也能执行，收件箱从面板打开', async () => {
+test('S29 命令面板：鼠标点也能执行，通知从面板打开', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
 
     await openPalette(page);
-    await page.getByRole('option', { name: /收件箱/ }).click();
+    await page.getByRole('option', { name: /通知/ }).click();
     await expect(page.getByTestId('command-palette')).toBeHidden();
     await expect(page.locator('[data-kind="inbox-popover"]')).toBeVisible();
 

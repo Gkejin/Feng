@@ -495,7 +495,7 @@ describe('U14c ACP 暂停状态模型', () => {
   });
 });
 
-describe('U18b 全部只读边界', () => {
+describe('U18b 禁止改文件边界', () => {
   it('只放行 read/search/fetch/think，且只选 allow_once', async () => {
     const { driver, jobs, of } = harness();
     await driver.handle({ op: 'start', memberId: 'a', sessionId: 's-a' });
@@ -570,7 +570,7 @@ describe('U18b 全部只读边界', () => {
     }
   });
 
-  it('退出只读不放开人自己停下的成员', async () => {
+  it('允许改文件不放开人自己停下的成员', async () => {
     const { driver, of } = harness({ noMode: true });
     await driver.handle({ op: 'start', memberId: 'a', sessionId: 's-a' });
     await driver.handle({ op: 'pause-member', memberId: 'a' });
@@ -776,7 +776,7 @@ describe('U14d 暂停收尾回归', () => {
     });
   });
 });
-it('退出只读仍放回只因只读停下的成员，人工暂停不放', async () => {
+it('允许改文件仍放回只因只读停下的成员，人工暂停不放', async () => {
   const { driver, of } = harness({ noMode: true });
   await driver.handle({ op: 'start', memberId: 'fake-member', sessionId: 's-默认' });
   await driver.handle({ op: 'set-read-only', value: true });
@@ -843,7 +843,7 @@ describe('U14e 暂停恢复闸门回归', () => {
     await expect.poll(() => prompts).toEqual(['重放一', '重放二']);
   });
 
-  it('N3 全局退出只读不落进默认成员队，恢复别的成员时也会补做', async () => {
+  it('N3 全局允许改文件不落进默认成员队，恢复别的成员时也会补做', async () => {
     const { driver, of } = harness();
     await driver.handle({ op: 'start', memberId: 'fake-member', sessionId: 's-默认' });
     await driver.handle({ op: 'start', memberId: '甲', sessionId: 's-甲' });
@@ -876,7 +876,7 @@ describe('U18c 只读恢复与开关', () => {
     expect(state?.configOptions?.find((option) => option.id === 'mode')?.value).toBe('ask');
   });
 
-  it('R6 默认成员人工暂停时退出只读仍直接执行', async () => {
+  it('R6 默认成员人工暂停时允许改文件仍直接执行', async () => {
     const { driver, of } = harness();
     await driver.handle({ op: 'start', memberId: 'fake-member', sessionId: 's-默认' });
     await driver.handle({ op: 'set-read-only', value: true });
@@ -891,7 +891,7 @@ describe('U18c 只读恢复与开关', () => {
     ]);
   });
 
-  it('R6 恢复重放期间退出只读仍排队，重放完才生效', async () => {
+  it('R6 恢复重放期间允许改文件仍排队，重放完才生效', async () => {
     const { driver, of, firstPromptSeen, releaseFirstPrompt } = harness({
       holdFirstPrompt: true,
     });

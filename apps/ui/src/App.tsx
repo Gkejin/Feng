@@ -358,7 +358,7 @@ export function App() {
       },
       {
         id: 'schedule',
-        label: '定时派活',
+        label: '定时任务',
         icon: 'clock',
         testId: 'open-schedule-center',
         onOpen: () => setScheduleOpen(true),
@@ -470,7 +470,7 @@ export function App() {
       },
       {
         id: 'shell.openSchedules',
-        label: '打开定时派活',
+        label: '打开定时任务',
         keywords: ['定时', '计划', '每天', '每周', '自动派活', 'cron'],
         run: () => setScheduleOpen(true),
       },
@@ -795,7 +795,7 @@ export function App() {
       <Dialog.Root open={scheduleOpen} onOpenChange={setScheduleOpen}>
         <Dialog.Overlay className="dialog-overlay" />
         <Dialog.Content className="dialog dialog-wide" aria-describedby={undefined}>
-          <Dialog.Title className="dialog-title">定时派活</Dialog.Title>
+          <Dialog.Title className="dialog-title">定时任务</Dialog.Title>
           <ScheduleCenter />
           <div className="dialog-actions">
             <button className="btn" type="button" onClick={() => setScheduleOpen(false)}>

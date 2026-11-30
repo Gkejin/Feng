@@ -6,7 +6,7 @@ import { REGISTRY_MEMBERS } from '../settings/member-registry';
 import { CRON_PRESETS, cronText, nextRunLabel } from './cron-text';
 import './schedule-center.css';
 
-/** 定时派活中心：到点自动把一件活派给选定的成员。条目由派活后端存，这里只发命令、看状态。 */
+/** 定时任务中心：到点自动把一件活派给选定的成员。条目由派活后端存，这里只发命令、看状态。 */
 
 type CatchUp = 'latest' | 'skip';
 
@@ -103,7 +103,7 @@ export function ScheduleCenter() {
   return (
     <div className="schedule-center" data-testid="schedule-center">
       <div className="schedule-toolbar">
-        <p>到点自动把一件活派给选定的成员。电脑关着或睡着时错过的，按每条自己的规则补跑。</p>
+        <p>到点自动安排成员干活。当时电脑关着或睡着，下次开机按你的设置补做。</p>
         {draft === null ? (
           <button type="button" className="btn btn-primary" onClick={() => setDraft(EMPTY_DRAFT)}>
             新建定时
@@ -183,7 +183,7 @@ export function ScheduleCenter() {
             <div className="schedule-presets" role="radiogroup">
               {(
                 [
-                  ['latest', '醒来补跑最近一次'],
+                  ['latest', '醒来补做最近一次'],
                   ['skip', '不补，等下一次'],
                 ] as const
               ).map(([value, label]) => (
@@ -218,7 +218,9 @@ export function ScheduleCenter() {
       {!loaded ? (
         <p className="schedule-empty">正在读定时清单…</p>
       ) : schedules.length === 0 && draft === null ? (
-        <p className="schedule-empty">还没有定时派活。新建一条，到点就会自动派出去。</p>
+        <p className="schedule-empty">
+          还没有定时任务，比如：每天早上 9 点整理今日待办、每周五汇总这周的文件。
+        </p>
       ) : (
         <ul className="schedule-list" aria-label="定时清单">
           {schedules.map((entry) => (

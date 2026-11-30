@@ -1,5 +1,5 @@
 /**
- * S29b 全部暂停 / S29b2 全部只读：派活后端是唯一真源，状态栏与命令面板共用这一份动作。
+ * S29b 全部暂停 / S29b2 禁止改文件：派活后端是唯一真源，状态栏与命令面板共用这一份动作。
  * 不弹二次确认；恢复提示不自动消失，带「关上」。
  */
 import type { DispatchStateView } from '@feng/contracts';
@@ -142,7 +142,7 @@ export function DispatchReadOnlyState({ actions }: { readonly actions: DispatchP
   if (!actions.readOnly) return null;
   return (
     <span className="dispatch-state">
-      只读中
+      已禁止改文件
       {actions.readOnlyStoppedMembers.length > 0
         ? ` · 已停 ${actions.readOnlyStoppedMembers.length} 个`
         : ''}
@@ -202,37 +202,37 @@ export function DispatchReadOnlyButton({
     <button
       type="button"
       className="dispatch-pause-btn dispatch-readonly-btn is-exit"
-      aria-label={actions.readOnlyPending ? '已排队' : '退出只读'}
+      aria-label={actions.readOnlyPending ? '已排队' : '允许改文件'}
       aria-pressed="true"
       title={
         actions.readOnlyPending
           ? '已排队，恢复后生效'
           : actions.readOnlyStoppedMembers.length === 0
-            ? '退出只读'
-            : `退出只读；没法只读，已停：${actions.readOnlyStoppedMembers.join('、')}`
+            ? '允许改文件'
+            : `允许改文件；这几个成员没法禁止，已停：${actions.readOnlyStoppedMembers.join('、')}`
       }
       disabled={actions.pending || actions.readOnlyPending}
       onClick={() => void actions.setReadOnly(false)}
     >
-      {actions.readOnlyPending ? '已排队' : '退出只读'}
+      {actions.readOnlyPending ? '已排队' : '允许改文件'}
     </button>
   ) : (
     <button
       type="button"
       className="dispatch-pause-btn dispatch-readonly-btn"
-      aria-label={actions.readOnlyPending ? '已排队' : '全部只读'}
+      aria-label={actions.readOnlyPending ? '已排队' : '禁止改文件'}
       aria-pressed="false"
       title={
         actions.readOnlyPending
           ? '已排队，恢复后生效'
           : actions.readOnlyStoppedMembers.length === 0
             ? '让成员只能读，写操作一件件送你批'
-            : `让成员只能读，写操作一件件送你批；没法只读，已停：${actions.readOnlyStoppedMembers.join('、')}`
+            : `让成员只能读，写操作一件件送你批；这几个成员没法禁止，已停：${actions.readOnlyStoppedMembers.join('、')}`
       }
       disabled={actions.pending || actions.readOnlyPending}
       onClick={() => void actions.setReadOnly(true)}
     >
-      {actions.readOnlyPending ? '已排队' : '全部只读'}
+      {actions.readOnlyPending ? '已排队' : '禁止改文件'}
     </button>
   );
   if (compact) return button;
@@ -260,7 +260,7 @@ export function DispatchPauseNotice({
       {stoppedMembers.length > 0 ? (
         <NoticeBar
           className="dispatch-readonly-stopped"
-          text={`全部只读已打开；没法只读，已停：${stoppedMembers.join('、')}`}
+          text={`已禁止改文件；这几个成员没法禁止，已停：${stoppedMembers.join('、')}`}
           role="status"
         />
       ) : null}

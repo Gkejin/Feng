@@ -6,8 +6,8 @@ describe('暂停只读失败文案', () => {
   it('按操作出规格句式，不把原因写死在组件里', () => {
     expect(dispatchFailureLabel('pause')).toBe('没暂停成');
     expect(dispatchFailureLabel('resume')).toBe('没恢复成');
-    expect(dispatchFailureLabel('setReadOnly', true)).toBe('没切成只读');
-    expect(dispatchFailureLabel('setReadOnly', false)).toBe('没退出只读');
+    expect(dispatchFailureLabel('setReadOnly', true)).toBe('没能禁止改文件');
+    expect(dispatchFailureLabel('setReadOnly', false)).toBe('没能恢复改文件');
   });
 });
 

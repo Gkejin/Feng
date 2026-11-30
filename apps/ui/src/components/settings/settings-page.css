@@ -1140,3 +1140,60 @@
   max-width: 36em;
   color: var(--c-fg);
 }
+
+/* 左侧分类目录：放在内容列左边的空白里，从吸顶区下沿开始（top 由脚本按吸顶区实际高度给）。
+   内容列 760 宽居中，左边空白放得下 120 宽的目录才显示，窄了靠搜索找。 */
+.settings-nav {
+  position: fixed;
+  left: var(--space-4);
+  z-index: 1;
+  display: none;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 120px;
+  /* 节多时目录自己滚，不伸出窗口底边 */
+  bottom: 0;
+  overflow-y: auto;
+  padding: var(--space-3) 0 var(--space-4);
+}
+
+@media (min-width: 1040px) {
+  .settings-nav {
+    display: flex;
+  }
+}
+
+.settings-nav-item {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  padding: var(--space-1) var(--space-2);
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--c-fg-muted);
+  font: inherit;
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.settings-nav-item:hover {
+  background: var(--c-surface-hover);
+  color: var(--c-fg);
+}
+
+.settings-nav-item[aria-current='true'] {
+  background: var(--c-surface-selected);
+  color: var(--c-fg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.settings-nav-item:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}

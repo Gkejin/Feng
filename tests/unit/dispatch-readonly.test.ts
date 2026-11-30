@@ -171,7 +171,7 @@ describe('U18c 派活命令只读判读', () => {
     ).toEqual(commands.map(() => 'read'));
   });
 
-  it('退出只读提示时长、期间件数和明细', async () => {
+  it('允许改文件提示时长、期间件数和明细', async () => {
     const h = await harness();
     await h.readOnly({ enabled: true, announce: false });
     await h.emit('approvals/state', {
@@ -189,7 +189,7 @@ describe('U18c 派活命令只读判读', () => {
     });
     await h.emit('approvals/read-only-exited', { remaining: 1 });
     const notice = h.events.filter((event) => event.event === NOTICE_EVENT).at(-1);
-    expect(notice?.payload['message']).toContain('只读了不到 1 分钟');
+    expect(notice?.payload['message']).toContain('已允许改文件，之前禁止了不到 1 分钟');
     expect(notice?.payload['message']).toContain('期间来了 1 件事');
     expect(notice?.payload['message']).toContain('还有 1 条在等你批');
     expect(notice?.payload['details']).toEqual(['u18-write:报告']);
@@ -200,7 +200,7 @@ describe('U18c 派活命令只读判读', () => {
     await h.readOnly({ enabled: true, announce: false });
     await h.emit('approvals/read-only-exited', { remaining: 0 });
     const notice = h.events.filter((event) => event.event === NOTICE_EVENT).at(-1);
-    expect(notice?.payload['message']).toBe('只读了不到 1 分钟。');
+    expect(notice?.payload['message']).toBe('已允许改文件，之前禁止了不到 1 分钟。');
     expect(notice?.payload['details']).toBeUndefined();
   });
 
@@ -217,8 +217,8 @@ describe('U18c 派活命令只读判读', () => {
     };
     await h.readOnly(event);
     await h.readOnly(event);
-    expect(h.notices().filter((message) => message.includes('全部只读已打开'))).toEqual([
-      '全部只读已打开；没法只读，已停：假成员（M5）',
+    expect(h.notices().filter((message) => message.includes('已禁止改文件；'))).toEqual([
+      '已禁止改文件；这几个成员没法禁止，已停：假成员（M5）',
     ]);
   });
 

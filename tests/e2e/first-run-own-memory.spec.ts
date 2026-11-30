@@ -118,7 +118,7 @@ test('带着自己数据的新用户：第一次打开就接上「我的」，�
       // 知识中心：笔记扫得到。
       await page.getByTestId('open-knowledge-center').click();
       const panel = page.getByTestId('knowledge-center');
-      await panel.getByRole('button', { name: '重新关联' }).click();
+      await panel.getByRole('button', { name: '刷新资料' }).click();
       await expect(panel.getByRole('button', { name: '派活笔记' })).toBeVisible();
       await page.keyboard.press('Escape');
 

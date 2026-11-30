@@ -1,6 +1,6 @@
 /**
- * S25 活动收件箱与卡片的数据层：只从已有事件读字段，不自己编数字。
- * 线上只有 groups/state：收件箱三类、群后端记下的用量（报没报 token、估算、币种）和压缩次数都在里面。
+ * S25 活动通知与卡片的数据层：只从已有事件读字段，不自己编数字。
+ * 线上只有 groups/state：通知三类、群后端记下的用量（报没报 token、估算、币种）和压缩次数都在里面。
  * usage/updated、context/compacted 只从测试事件进来，跟群状态落同一段。已读是本地快照，标看过不删条目。
  */
 import type { PluginHost } from '../define';
@@ -43,7 +43,7 @@ export interface ActivityState {
   readonly undo: readonly string[];
   readonly names: Readonly<Record<string, string>>;
   readonly groupNames: Readonly<Record<string, string>>;
-  /** 有人从命令面板点了「收件箱」：加一次，浮层看见就开；关掉不再改这个数。 */
+  /** 有人从命令面板点了「通知」：加一次，浮层看见就开；关掉不再改这个数。 */
   readonly openRequest: number;
 }
 
@@ -268,7 +268,7 @@ export function discardUndo(): void {
   store.setState({ undo: [] });
 }
 
-/** 命令面板的「收件箱」：浮层自己订阅这个数，看见涨了就打开。 */
+/** 命令面板的「通知」：浮层自己订阅这个数，看见涨了就打开。 */
 export function requestOpenInbox(): void {
   store.setState((state) => ({ openRequest: state.openRequest + 1 }));
 }

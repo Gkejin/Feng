@@ -35,8 +35,8 @@ export function AsideButton({ sessionId }: { sessionId: string }) {
         <button
           type="button"
           className="icon-btn"
-          aria-label="旁问一句"
-          title="旁问一句"
+          aria-label="顺便问一句"
+          title="顺便问一句"
           disabled={disabled}
         >
           <Icon name="ask" />

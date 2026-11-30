@@ -23,7 +23,7 @@ async function open(page: Page): Promise<void> {
   await expect(page.locator('[data-settings-key="notify.sound"]')).toBeVisible();
 }
 
-test('S10：改了马上生效并留已改标记，计数与只看已改一致', async () => {
+test('S10：改了马上生效并留已改标记，计数与只看我改过的一致', async () => {
   const { root, config } = tempDispatchConfig();
   let electronApp: Awaited<ReturnType<typeof launchApp>>['electronApp'] | undefined;
   try {
@@ -37,7 +37,7 @@ test('S10：改了马上生效并留已改标记，计数与只看已改一致',
     await expect(sound).toHaveAttribute('aria-checked', 'false');
     await expect(page.getByTestId('settings-modified-notify.sound')).toHaveText('已改');
     await expect(page.getByTestId('settings-group-modified-通知')).toHaveText('本组已改 1 项');
-    await expect(page.getByTestId('settings-only-modified')).toHaveText('只看已改 1');
+    await expect(page.getByTestId('settings-only-modified')).toHaveText('只看我改过的 1');
     await expect
       .poll(() => page.evaluate(() => window.fengApp.getSettings()))
       .toMatchObject({ values: { 'notify.sound': false } });

@@ -4,7 +4,7 @@ import { jumpToSession, useWorkspace } from './session';
 
 let subscribed = false;
 
-/** 顶栏那句里关于成员的一段：几个在回话，或者都空着；后面接 S25 的收件箱和用量。 */
+/** 顶栏那句里关于成员的一段：几个在回话，或者都空着；后面接 S25 的通知和用量。 */
 export function LiveStatus() {
   const host = useHost();
   const live = useWorkspace((data) =>

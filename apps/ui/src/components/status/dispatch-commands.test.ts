@@ -24,8 +24,8 @@ describe('暂停只读命令表', () => {
     expect(dispatchPaletteItems(actions(false, false)).map((item) => item.label)).toEqual([
       '全部暂停',
       '恢复',
-      '全部只读',
-      '退出只读',
+      '禁止改文件',
+      '允许改文件',
     ]);
     expect(dispatchPaletteItems(actions(false, false)).map((item) => item.disabled)).toEqual([
       false,

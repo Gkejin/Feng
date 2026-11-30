@@ -1011,7 +1011,7 @@ test('S26 自测：按钮都有可读名字、焦点留在界面、正文对比�
   }
 });
 
-/** 收件箱里造一条没看过的：浮层里得有内容，截图才看得出压的是真东西。 */
+/** 通知里造一条没看过的：浮层里得有内容，截图才看得出压的是真东西。 */
 async function injectInboxItem(page: Page, id: string): Promise<void> {
   await page.evaluate((key) => {
     window.dispatchEvent(
@@ -1042,7 +1042,7 @@ async function injectInboxItem(page: Page, id: string): Promise<void> {
   }, id);
 }
 
-/** 收件箱浮层与预览窗格真的叠在一起：不叠就不算「压住」，截图也白拍。 */
+/** 通知浮层与预览窗格真的叠在一起：不叠就不算「压住」，截图也白拍。 */
 async function overlapArea(page: Page): Promise<number> {
   return await page.evaluate(() => {
     const read = (selector: string): { x: number; y: number; w: number; h: number } | null => {
@@ -1064,7 +1064,7 @@ async function overlapArea(page: Page): Promise<number> {
   });
 }
 
-test('S26 浮层压到预览：开收件箱时原生视图让位，关掉就回来', async () => {
+test('S26 浮层压到预览：开通知时原生视图让位，关掉就回来', async () => {
   const { electronApp, page } = await launchApp();
   const files = fixtures();
   try {
@@ -1081,7 +1081,7 @@ test('S26 浮层压到预览：开收件箱时原生视图让位，关掉就回�
     await expect(page.locator('[data-kind="inbox-item"]')).toHaveCount(1);
     // 先确认浮层与预览真的叠着，再说让位。
     expect(await overlapArea(page)).toBeGreaterThan(20000);
-    // 原生视图是独立一层，永远画在界面上层：它不让位，收件箱就被盖住。
+    // 原生视图是独立一层，永远画在界面上层：它不让位，通知就被盖住。
     await expect.poll(async () => (await viewInfo(electronApp)).visible).toBe(false);
 
     await page.keyboard.press('Escape');

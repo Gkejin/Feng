@@ -82,21 +82,21 @@ async function queueLength(electronApp: ElectronApplication): Promise<number> {
   );
 }
 
-test('S29b2 全部只读：状态栏切换后写操作逐条进审批', async () => {
+test('S29b2 禁止改文件：状态栏切换后写操作逐条进审批', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
 
     const before = await queueLength(electronApp);
-    await page.getByRole('button', { name: '全部只读', exact: true }).click();
-    await expect(page.getByRole('button', { name: '退出只读', exact: true })).toBeVisible();
-    await expect(page.locator('.statusbar')).toContainText('只读中');
+    await page.getByRole('button', { name: '禁止改文件', exact: true }).click();
+    await expect(page.getByRole('button', { name: '允许改文件', exact: true })).toBeVisible();
+    await expect(page.locator('.statusbar')).toContainText('已禁止改文件');
     await expect
       .poll(async () => (await readDebug(electronApp))?.dispatchStates.at(-1)?.readOnly)
       .toBe(true);
 
-    const readonlyButton = page.getByRole('button', { name: '退出只读', exact: true });
+    const readonlyButton = page.getByRole('button', { name: '允许改文件', exact: true });
     await expect(readonlyButton).toHaveAttribute('aria-pressed', 'true');
     const scan = await page.evaluate(() => {
       const channels = (value: string): number[] => {
@@ -152,8 +152,8 @@ test('S29b2 全部只读：状态栏切换后写操作逐条进审批', async ()
     expect(commands).toContain('write note.txt');
     expect(commands).toContain('write other.txt');
 
-    await page.getByRole('button', { name: '退出只读', exact: true }).click();
-    await expect(page.getByRole('button', { name: '全部只读', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '允许改文件', exact: true }).click();
+    await expect(page.getByRole('button', { name: '禁止改文件', exact: true })).toBeVisible();
     await expect
       .poll(async () => (await readDebug(electronApp))?.dispatchStates.at(-1)?.readOnly)
       .toBe(false);
@@ -162,14 +162,14 @@ test('S29b2 全部只读：状态栏切换后写操作逐条进审批', async ()
   }
 });
 
-test('S29b2 只读中群聊写文件与未知工具都出签条，批准后才写', async () => {
+test('S29b2 已禁止改文件群聊写文件与未知工具都出签条，批准后才写', async () => {
   const { electronApp, page, dataDir } = await launchApp();
   const chatFile = join(dataDir ?? '', 'u18-chat.txt');
   const unknownFile = join(dataDir ?? '', 'u18-unknown.txt');
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
-    await page.getByRole('button', { name: '全部只读', exact: true }).click();
-    await expect(page.getByRole('button', { name: '退出只读', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '禁止改文件', exact: true }).click();
+    await expect(page.getByRole('button', { name: '允许改文件', exact: true })).toBeVisible();
     await groups(page, {
       op: 'createGroup',
       id: 'g-u18-chat',
@@ -192,7 +192,7 @@ test('S29b2 只读中群聊写文件与未知工具都出签条，批准后才�
     expect(existsSync(chatFile)).toBe(false);
     const card = (await pendingCards(electronApp))[0];
     expect(card?.readOnly).toBe(true);
-    expect(card?.why).toBe('全部只读时，写操作一件件给你批');
+    expect(card?.why).toBe('禁止改文件时，写操作一件件给你批');
     await approval(page, 'approve', {
       sessionId: card?.approvalId === undefined ? '' : 's-u18-chat~fake-member',
       approvalId: card?.approvalId,
@@ -214,13 +214,13 @@ test('S29b2 只读中群聊写文件与未知工具都出签条，批准后才�
   }
 });
 
-test('S29b2 只读中任务板写文件出签条，退出只读后仍待批', async () => {
+test('S29b2 已禁止改文件任务板写文件出签条，允许改文件后仍待批', async () => {
   const { electronApp, page, dataDir } = await launchApp();
   const taskFile = join(dataDir ?? '', 'u18-task.txt');
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
-    await page.getByRole('button', { name: '全部只读', exact: true }).click();
-    await expect(page.getByRole('button', { name: '退出只读', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '禁止改文件', exact: true }).click();
+    await expect(page.getByRole('button', { name: '允许改文件', exact: true })).toBeVisible();
     await groups(page, {
       op: 'createGroup',
       id: 'g-u18-task',
@@ -242,14 +242,14 @@ test('S29b2 只读中任务板写文件出签条，退出只读后仍待批', as
     const card = (await pendingCards(electronApp))[0];
     expect(card?.readOnly).toBe(true);
 
-    await page.getByRole('button', { name: '退出只读', exact: true }).click();
-    await expect(page.getByRole('button', { name: '全部只读', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '允许改文件', exact: true }).click();
+    await expect(page.getByRole('button', { name: '禁止改文件', exact: true })).toBeVisible();
     await expect.poll(() => pendingCards(electronApp).then((cards) => cards.length)).toBe(1);
     expect((await pendingCards(electronApp))[0]?.readOnlyExited).toBe(true);
     expect(existsSync(taskFile)).toBe(false);
     await expect(page.getByText('只读已经退出，还等你批', { exact: true })).toBeVisible();
     const exitNotice = page.locator('.dispatch-pause-notice');
-    await expect(exitNotice).toContainText(/只读了.*分钟/);
+    await expect(exitNotice).toContainText(/禁止了.*分钟/);
     await expect(exitNotice).toContainText('期间来了 1 件事');
     await expect(exitNotice).toContainText('还有 1 条在等你批');
     await exitNotice.getByText('查看详情（1）').click();
@@ -260,7 +260,7 @@ test('S29b2 只读中任务板写文件出签条，退出只读后仍待批', as
   }
 });
 
-test('S29b2 命令面板键盘切换全部只读', async () => {
+test('S29b2 命令面板键盘切换禁止改文件', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
@@ -268,18 +268,18 @@ test('S29b2 命令面板键盘切换全部只读', async () => {
 
     await page.keyboard.press('Control+KeyK');
     await expect(page.getByTestId('command-palette')).toBeVisible();
-    await page.keyboard.type('全部只读');
-    await expect(page.getByRole('option', { name: '全部只读', exact: true })).toBeVisible();
+    await page.keyboard.type('禁止改文件');
+    await expect(page.getByRole('option', { name: '禁止改文件', exact: true })).toBeVisible();
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('command-palette')).toBeHidden();
-    await expect(page.getByRole('button', { name: '退出只读', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '允许改文件', exact: true })).toBeVisible();
 
     await page.keyboard.press('Control+KeyK');
-    await page.keyboard.type('退出只读');
-    await expect(page.getByRole('option', { name: '退出只读', exact: true })).toBeVisible();
+    await page.keyboard.type('允许改文件');
+    await expect(page.getByRole('option', { name: '允许改文件', exact: true })).toBeVisible();
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('command-palette')).toBeHidden();
-    await expect(page.getByRole('button', { name: '全部只读', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '禁止改文件', exact: true })).toBeVisible();
   } finally {
     await electronApp.close();
   }
@@ -289,8 +289,8 @@ test('S29b2 派活命令：危险字符一律送审，管道每段都只读才�
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
-    await page.getByRole('button', { name: '全部只读', exact: true }).click();
-    await expect(page.getByRole('button', { name: '退出只读', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '禁止改文件', exact: true }).click();
+    await expect(page.getByRole('button', { name: '允许改文件', exact: true })).toBeVisible();
     const before = await queueLength(electronApp);
     const commands = [
       'type note.txt > out.txt',
@@ -340,7 +340,7 @@ test('S29b2 派活命令：危险字符一律送审，管道每段都只读才�
   }
 });
 
-test('S29b2 auto 成员切不成只读：先停成员，退出只读才恢复', async () => {
+test('S29b2 auto 成员切不成只读：先停成员，允许改文件才恢复', async () => {
   const { electronApp, page, dataDir } = await launchApp({
     env: { FAKE_AGENT_NO_MODE: '1' },
   });
@@ -359,8 +359,8 @@ test('S29b2 auto 成员切不成只读：先停成员，退出只读才恢复', 
       groupId: 'g-u18b-auto',
       appTitle: 'auto 成员',
     });
-    await page.getByRole('button', { name: '全部只读', exact: true }).click();
-    await expect(page.getByRole('button', { name: '退出只读', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '禁止改文件', exact: true }).click();
+    await expect(page.getByRole('button', { name: '允许改文件', exact: true })).toBeVisible();
     await groups(page, {
       op: 'send',
       sessionId: 's-u18b-auto',
@@ -371,17 +371,17 @@ test('S29b2 auto 成员切不成只读：先停成员，退出只读才恢复', 
     const member = page.locator('[data-member-id="fake-member"]');
     await expect(member).toContainText('暂停中');
     expect(existsSync(file)).toBe(false);
-    await expect(page.getByRole('button', { name: '退出只读', exact: true })).toHaveAttribute(
+    await expect(page.getByRole('button', { name: '允许改文件', exact: true })).toHaveAttribute(
       'title',
-      /没法只读，已停：假成员（M5）/,
+      /没法禁止，已停：假成员（M5）/,
     );
-    await expect(page.locator('.dispatch-state')).toContainText('只读中 · 已停 1 个');
+    await expect(page.locator('.dispatch-state')).toContainText('已禁止改文件 · 已停 1 个');
     await expect(
-      page.getByText('全部只读已打开；没法只读，已停：假成员（M5）', { exact: true }),
+      page.getByText('已禁止改文件；这几个成员没法禁止，已停：假成员（M5）', { exact: true }),
     ).toBeVisible();
 
-    await page.getByRole('button', { name: '退出只读', exact: true }).click();
-    await expect(page.getByRole('button', { name: '全部只读', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '允许改文件', exact: true }).click();
+    await expect(page.getByRole('button', { name: '禁止改文件', exact: true })).toBeVisible();
     await expect(member).not.toContainText('已暂停');
     await expect.poll(() => existsSync(file)).toBe(true);
   } finally {
@@ -395,10 +395,10 @@ test('S29b2 窄窗只收按钮，暂停和只读状态字留在状态栏外层',
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 700, height: 800 });
     await page.getByTestId('statusbar-more').click();
-    await page.locator('.statusbar-more').getByRole('button', { name: '全部只读' }).click();
+    await page.locator('.statusbar-more').getByRole('button', { name: '禁止改文件' }).click();
     await expect(page.locator('.statusbar .dispatch-state')).toHaveCount(1);
     await expect(
-      page.locator('.statusbar-more').getByRole('button', { name: '退出只读' }),
+      page.locator('.statusbar-more').getByRole('button', { name: '允许改文件' }),
     ).toBeVisible();
     await page.locator('.statusbar-more').getByRole('button', { name: '全部暂停' }).click();
     await expect(page.locator('.statusbar .dispatch-state')).toHaveCount(2);
@@ -407,7 +407,7 @@ test('S29b2 窄窗只收按钮，暂停和只读状态字留在状态栏外层',
       page.locator('.statusbar-more').getByRole('button', { name: '恢复全部' }),
     ).toBeVisible();
     await expect(
-      page.locator('.statusbar-more').getByRole('button', { name: '退出只读' }),
+      page.locator('.statusbar-more').getByRole('button', { name: '允许改文件' }),
     ).toBeVisible();
   } finally {
     await electronApp.close();
@@ -420,11 +420,11 @@ test('S29b2 暂停中打开只读会排队，恢复后生效', async () => {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.getByRole('button', { name: '全部暂停', exact: true }).click();
     await expect(page.getByRole('button', { name: '恢复全部', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: '全部只读', exact: true }).click();
+    await page.getByRole('button', { name: '禁止改文件', exact: true }).click();
     await expect(page.getByRole('button', { name: '已排队', exact: true })).toBeVisible();
     await expect(page.getByText('已排队，恢复后生效', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: '恢复全部', exact: true }).click();
-    await expect(page.getByRole('button', { name: '退出只读', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '允许改文件', exact: true })).toBeVisible();
   } finally {
     await electronApp.close();
   }

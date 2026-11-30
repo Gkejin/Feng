@@ -359,7 +359,7 @@
 
 ### `src/components/schedule/cron-text.ts`
 
-定时派活的 cron 写法翻成一句人话：只认常见的几种，认不出的原样给出，不猜。
+定时任务的 cron 写法翻成一句人话：只认常见的几种，认不出的原样给出，不猜。
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
@@ -369,7 +369,7 @@
 
 ### `src/components/schedule/ScheduleCenter.tsx`
 
-定时派活中心：到点自动把一件活派给选定的成员。条目由派活后端存，这里只发命令、看状态。
+定时任务中心：到点自动把一件活派给选定的成员。条目由派活后端存，这里只发命令、看状态。
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
@@ -443,6 +443,7 @@
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `RegistryMember` | 接口 |  |
+| `TIER_TITLE` | 常量 | 分组在界面上的叫法：内部值沿用旧名（存在派活配置里），给人看的用大白话（挑刺 2026-12-01 第 4 条）。 |
 | `REGISTRY_MEMBERS` | 常量 | 顺序是规格定下的，不随体检结果或配置顺序改变。 |
 | `healthRowOf(report, member)` | 函数 |  |
 | `installedState(row)` | 函数 |  |
@@ -466,6 +467,12 @@
 | --- | --- | --- |
 | `isSettingModified(key, value)` | 函数 | 和出厂值不同的项才算「已改」；值还没读到时不算，免得加载中满屏标签。 |
 | `modifiedSettingKeys(values)` | 函数 |  |
+
+### `src/components/settings/SettingsNav.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `SettingsNav({…})` | 函数 | 设置页左侧的分类目录（挑刺 2026-12-01 第 15 条）：从页面里各节的标题现取，插件加的节也在；点一下滚到那一节，滚动时标出正在看的那节。窗口窄到左边放不下时不显示，靠搜索找。 |
 
 ### `src/components/settings/SettingsPage.tsx`
 
@@ -553,7 +560,7 @@
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `TitleBar({…})` | 函数 | 顶栏：应用名和一句全局状态（各插件各说一段）。系统标题栏已去掉，这一条就是拖动窗口的地方；最小化、最大化、关闭由 Windows 画在右侧，颜色跟着主题换。 |
-| `SideShortcut` | 接口 | 左栏底的一个入口：独立的几张页（记忆管理、知识中心、定时派活、设置）从这里进。 |
+| `SideShortcut` | 接口 | 左栏底的一个入口：独立的几张页（记忆管理、知识中心、定时任务、设置）从这里进。 |
 | `Regions({…})` | 函数 |  |
 | `StatusBar({…})` | 函数 |  |
 
@@ -815,7 +822,7 @@
 | --- | --- | --- |
 | `startActivity、requestOpenInbox` | 转出 | 从 ../kit/activity-store |
 | `ActivityItem` | 转出 | 从 ../kit/activity-store |
-| `ACTIVITY_JUMP` | 常量 | 群插件提供「跳到这条活动消息」的中性导航能力，宿主据此装配收件箱。 |
+| `ACTIVITY_JUMP` | 常量 | 群插件提供「跳到这条活动消息」的中性导航能力，宿主据此装配通知。 |
 
 ### `src/host/contracts/approvals.ts`
 
@@ -1028,7 +1035,7 @@
 | `markRead(ids)` | 函数 | 只写本地 read 快照，同时记住这一批 id 给撤销条。 |
 | `undoRead()` | 函数 |  |
 | `discardUndo()` | 函数 |  |
-| `requestOpenInbox()` | 函数 | 命令面板的「收件箱」：浮层自己订阅这个数，看见涨了就打开。 |
+| `requestOpenInbox()` | 函数 | 命令面板的「通知」：浮层自己订阅这个数，看见涨了就打开。 |
 | `formatCount(value)` | 函数 | 一万以上写「12.4 万」，末尾 .0 去掉，跟规格和时间线同一套写法。 |
 | `percent(row)` | 函数 |  |
 | `formatCost(row)` | 函数 | 金额只在成员真报时出现：前面写明是花费；没报币种就说清，不让人对着一个数字猜。 |

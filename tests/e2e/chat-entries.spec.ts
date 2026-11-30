@@ -7,7 +7,7 @@ import { launchApp, prepareShot } from './helpers/appWindow';
 import { say } from './helpers/chat';
 
 /**
- * 群聊里几样入口在真界面上点一遍：从一句话分出去、旁问一句、导出成 Markdown、打「/」挑提示词模板、
+ * 群聊里几样入口在真界面上点一遍：从一句话分出去、顺便问一句、导出成 Markdown、打「/」挑提示词模板、
  * 状态栏的成员总体状态。后端那半已有 m16-sessions 守着，这里守的是按钮在不在、点了去哪、结果写没写对。
  * 全程只用 M5 假成员，不启动真的 Claude Code、Codex。
  */
@@ -44,7 +44,7 @@ async function stubSaveDialog(electronApp: ElectronApplication, filePath: string
 }
 
 // 2026-11-30 全量里超时过一次、报告里只有「超时」；单跑都过。起应用、关应用包成步骤，下次超时写明卡在哪一步。
-test('群聊入口：从一句话分出去、旁问一句、导出 Markdown，都能回到原来的会话', async () => {
+test('群聊入口：从一句话分出去、顺便问一句、导出 Markdown，都能回到原来的会话', async () => {
   test.setTimeout(180_000);
   const exportDir = mkdtempSync(join(tmpdir(), 'feng-chat-export-'));
   const { electronApp, page } = await test.step('起应用', () => launchApp());
@@ -70,8 +70,8 @@ test('群聊入口：从一句话分出去、旁问一句、导出 Markdown，�
     await expect(forkLine).toHaveCount(0);
     await expect(topic).toHaveText(original);
 
-    // 旁问一句：分出一个「旁问：…」会话去问，原来的会话一个字不多。
-    await page.getByRole('button', { name: '旁问一句' }).click();
+    // 顺便问一句：分出一个「旁问：…」会话去问，原来的会话一个字不多。
+    await page.getByRole('button', { name: '顺便问一句' }).click();
     await page.getByPlaceholder('@ 一个成员，或直接问').fill('顺口问一句');
     await page.getByRole('button', { name: '去问' }).click();
     await expect(topic).toHaveText('旁问：顺口问一句');

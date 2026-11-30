@@ -724,9 +724,9 @@ export function createAcpDriver(ctx, resources, options = {}) {
     const card = permissionCard(session, { ...toolCall, toolCallId }, approvalId);
     if (readOnly) {
       card.readOnly = true;
-      card.why = '全部只读时，写操作一件件给你批';
+      card.why = '禁止改文件时，写操作一件件给你批';
       card.ifNot = '不批准，这一步就不会执行';
-      card.alternative = '先退出只读，或改成只看不改的操作';
+      card.alternative = '先允许改文件，或改成只看不改的操作';
     }
     projectUpdate(session, {
       ...toolCall,

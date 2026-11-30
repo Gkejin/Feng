@@ -716,7 +716,7 @@ test('M7 计划卡：没点按此执行前不放行写操作', async () => {
   }
 });
 
-test('S22b 同类合并、打字时延后提示、成员退出留签条并入收件箱', async () => {
+test('S22b 同类合并、打字时延后提示、成员退出留签条并入通知', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
@@ -816,7 +816,7 @@ test('S22b 同类合并、打字时延后提示、成员退出留签条并入收
   }
 });
 
-test('S22b 成员退出后签条留在时间线并进收件箱', async () => {
+test('S22b 成员退出后签条留在时间线并进通知', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();

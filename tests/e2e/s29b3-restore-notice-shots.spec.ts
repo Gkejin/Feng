@@ -63,7 +63,7 @@ async function waitForPendingCard(electronApp: ElectronApplication): Promise<voi
 test('截图：S29b3 恢复提示 · 浅深两色 · 1280 与 1024', async () => {
   test.setTimeout(600_000);
   const pauseShotDir = test.info().outputPath('全部暂停');
-  const readonlyShotDir = test.info().outputPath('全部只读');
+  const readonlyShotDir = test.info().outputPath('禁止改文件');
   await mkdir(pauseShotDir, { recursive: true });
   await mkdir(readonlyShotDir, { recursive: true });
   const pauseTextByTheme: Record<string, string> = {};
@@ -124,8 +124,8 @@ test('截图：S29b3 恢复提示 · 浅深两色 · 1280 与 1024', async () =>
         });
         await pauseNotice.getByRole('button', { name: '关上' }).click();
 
-        await page.getByRole('button', { name: '全部只读', exact: true }).click();
-        await expect(page.getByRole('button', { name: '退出只读', exact: true })).toBeVisible();
+        await page.getByRole('button', { name: '禁止改文件', exact: true }).click();
+        await expect(page.getByRole('button', { name: '允许改文件', exact: true })).toBeVisible();
         const groupId = `g-readonly-resume-${theme}-${width}`;
         await command(page, 'groupsCommand', {
           op: 'createGroup',
@@ -134,7 +134,7 @@ test('截图：S29b3 恢复提示 · 浅深两色 · 1280 与 1024', async () =>
           members: [shotMember.id],
         });
         await page.screenshot({
-          path: join(readonlyShotDir, shotFileName('全部只读中', theme, width)),
+          path: join(readonlyShotDir, shotFileName('禁止改文件中', theme, width)),
           animations: 'disabled',
         });
         await command(page, 'dispatchCommand', {
@@ -147,24 +147,24 @@ test('截图：S29b3 恢复提示 · 浅深两色 · 1280 与 1024', async () =>
           text: `u18-write:${join(test.info().outputDir, `readonly-${theme}-${width}.txt`)} 只读截图写文件`,
         });
         await waitForPendingCard(electronApp);
-        await page.getByRole('button', { name: '退出只读', exact: true }).click();
+        await page.getByRole('button', { name: '允许改文件', exact: true }).click();
         const readonlyNotice = page.locator('.dispatch-pause-notice');
-        await expect(readonlyNotice).toContainText(/只读了.*分钟/);
+        await expect(readonlyNotice).toContainText(/禁止了.*分钟/);
         await expect(readonlyNotice).toContainText('期间来了');
         expect(await readonlyNotice.locator('.app-notice-text').innerText()).toContain(
-          '只读了不到 1 分钟',
+          '已允许改文件，之前禁止了不到 1 分钟',
         );
         expect(await readonlyNotice.locator('.app-notice-text').innerText()).toContain(
           '期间来了 1 件事',
         );
         await page.screenshot({
-          path: join(readonlyShotDir, shotFileName('全部只读恢复提示', theme, width)),
+          path: join(readonlyShotDir, shotFileName('禁止改文件恢复提示', theme, width)),
           animations: 'disabled',
         });
         await readonlyNotice.locator('summary').click();
         await expectPanelAboveStatusbar(page, readonlyNotice);
         await page.screenshot({
-          path: join(readonlyShotDir, shotFileName('全部只读恢复提示展开', theme, width)),
+          path: join(readonlyShotDir, shotFileName('禁止改文件恢复提示展开', theme, width)),
           animations: 'disabled',
         });
         await readonlyNotice.getByRole('button', { name: '关上' }).click();

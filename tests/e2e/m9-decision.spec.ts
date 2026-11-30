@@ -128,7 +128,7 @@ test('S27b 决策卡默认不预选，真点击与真命令完成决策', async 
     await expect(
       page.getByRole('region', { name: '等你处理' }).getByText(/\d{2}:\d{2} 提出 · 等你定/),
     ).toBeVisible();
-    await expect(page.getByText('还没有派过活')).toHaveCount(0);
+    await expect(page.getByText('还没有任务')).toHaveCount(0);
     const rowPadding = await page.locator('.flow .decision-row').evaluate((row) => {
       const style = getComputedStyle(row);
       return { top: parseFloat(style.paddingTop), bottom: parseFloat(style.paddingBottom) };
@@ -252,15 +252,15 @@ test('S27c 整板全空只出居中空态和去群里说', async () => {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
     // 还没有群：没有输入框可去，空态不给「去群里说」
-    await expect(page.locator('.board-empty.is-all')).toContainText('还没有派过活');
+    await expect(page.locator('.board-empty.is-all')).toContainText('还没有任务');
     await expect(
-      page.locator('.board-empty.is-all').getByRole('button', { name: '去群里说' }),
+      page.locator('.board-empty.is-all').getByRole('button', { name: '写下要做的事' }),
     ).toHaveCount(0);
     await seedSession(page);
     await expect(page.locator('.board-empty.is-all')).toBeVisible();
-    await expect(page.locator('.board-empty.is-all')).toContainText('还没有派过活');
+    await expect(page.locator('.board-empty.is-all')).toContainText('还没有任务');
     await expect(
-      page.locator('.board-empty.is-all').getByRole('button', { name: '去群里说' }),
+      page.locator('.board-empty.is-all').getByRole('button', { name: '写下要做的事' }),
     ).toBeVisible();
     await expect(page.locator('.board-group')).toHaveCount(0);
     await expect(page.locator('.board-group .board-empty')).toHaveCount(0);

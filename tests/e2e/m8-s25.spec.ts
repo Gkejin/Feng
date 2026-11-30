@@ -344,12 +344,12 @@ test('S25 时间线各状态截图：浅深两色 × 1280/1024', async () => {
   }
 });
 
-test('S25 收件箱与用量卡三态截图：浅深两色 × 1280/1024', async () => {
+test('S25 通知与用量卡三态截图：浅深两色 × 1280/1024', async () => {
   test.setTimeout(420_000);
   const shotDir = shotOutputDir();
   const { electronApp, page } = await launchApp();
   try {
-    // 先真建群和会话：只往收件箱里灌状态的话，中栏背景是「还没有群」
+    // 先真建群和会话：只往通知里灌状态的话，中栏背景是「还没有群」
     await groups(page, 'createGroup', { id: 'g-shot', name: '截图群', members: SHOT_MEMBERS });
     await groups(page, 'createSession', { id: 's-shot', appTitle: '截图会话' });
     await groups(page, 'switchGroup', { groupId: 'g-shot' });
@@ -408,16 +408,16 @@ test('S25 收件箱与用量卡三态截图：浅深两色 × 1280/1024', async 
         await expect(page.locator('[data-kind="inbox-item"]').first()).toBeVisible();
         await page.mouse.move(-1, -1);
         await page.screenshot({
-          path: join(shotDir, shotFileName('收件箱-等你回复', theme, width)),
+          path: join(shotDir, shotFileName('通知-等你回复', theme, width)),
         });
         await page.getByRole('tab', { name: /新回复/ }).click();
         await expect(page.locator('[data-kind="inbox-item"]').first()).toContainText('写好了');
         await page.screenshot({
-          path: join(shotDir, shotFileName('收件箱-新回复', theme, width)),
+          path: join(shotDir, shotFileName('通知-新回复', theme, width)),
         });
         await page.getByRole('tab', { name: /进展/ }).click();
         await expect(page.locator('[data-kind="inbox-item"]').first()).toContainText('做完了');
-        await page.screenshot({ path: join(shotDir, shotFileName('收件箱-进展', theme, width)) });
+        await page.screenshot({ path: join(shotDir, shotFileName('通知-进展', theme, width)) });
         await page.keyboard.press('Escape');
         const states: readonly string[] = ['有值', '估算', '不可用'];
         for (const state of states) {
@@ -457,7 +457,7 @@ test('S25 收件箱与用量卡三态截图：浅深两色 × 1280/1024', async 
   }
 });
 
-test('S25 收件箱页签：点哪个显示哪栏', async () => {
+test('S25 通知页签：点哪个显示哪栏', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await inject(page, 'groups/state', {

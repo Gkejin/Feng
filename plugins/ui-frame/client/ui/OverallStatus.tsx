@@ -17,7 +17,7 @@ function namesText(names: readonly string[]): string {
 
 /**
  * 底部状态栏里成员的总体状态：要你回话 > 卡住了 > 在干活，取最要紧的那一档。
- * 要你回话、卡住了点得开收件箱；还没有成员报过状态、或都有空时不画。
+ * 要你回话、卡住了点得开通知；还没有成员报过状态、或都有空时不画。
  */
 export function OverallStatus() {
   const host = useHost();

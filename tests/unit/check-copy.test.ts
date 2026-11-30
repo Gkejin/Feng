@@ -18,7 +18,7 @@ describe('文案检查：数字两边留半角空格（规格 05 第 375 行）'
       'message += `排队的 ${state.queuedTasks.length} 件没动`;',
       '<span>已把{removedNotice.name}移出辅助蜂群</span>',
       "message += `${stopped.length > 0 ? '，' : '。'}排队的 ${n} 件没动`;",
-      "只看已改{modified.size > 0 ? ` ${String(modified.size)}` : ''}",
+      "只看我改过的{modified.size > 0 ? ` ${String(modified.size)}` : ''}",
       '// 改了3处，等会再拍',
       'run(); // 改了3处',
       ' * 第3步先读完',

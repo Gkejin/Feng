@@ -4,7 +4,7 @@ export type DispatchFailureOperation = 'pause' | 'resume' | 'setReadOnly';
 export function dispatchFailureLabel(op: DispatchFailureOperation, value?: boolean): string {
   if (op === 'pause') return '没暂停成';
   if (op === 'resume') return '没恢复成';
-  return value === true ? '没切成只读' : '没退出只读';
+  return value === true ? '没能禁止改文件' : '没能恢复改文件';
 }
 
 /**

@@ -76,7 +76,7 @@ test('走查截图：普通用户一路会看到的页面', async () => {
     await page.keyboard.press('Escape');
 
     await page.getByTestId('open-schedule-center').click();
-    await shot(page, '定时派活');
+    await shot(page, '定时任务');
   } finally {
     if (electronApp) await electronApp.close();
     rmSync(root, { recursive: true, force: true });

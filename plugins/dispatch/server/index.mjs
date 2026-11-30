@@ -556,7 +556,7 @@ export default async function apply(ctx, resources) {
         .catch((error) => {
           emitNotice(
             'schedule_error',
-            `定时派活出错：${error instanceof Error ? error.message : String(error)}`,
+            `定时任务出错：${error instanceof Error ? error.message : String(error)}`,
           );
         })
         .then(() => armScheduleTick(nextScheduleTickDelay()));
@@ -1460,9 +1460,9 @@ export default async function apply(ctx, resources) {
         workCopy: str(record['workCopy'], 'C:\\work\\copy'),
         reversible: false,
         readOnly: true,
-        why: '全部只读时，写操作一件件给你批',
+        why: '禁止改文件时，写操作一件件给你批',
         ifNot: '不批准，这一步就不会执行',
-        alternative: '先退出只读，或改成只看不改的操作',
+        alternative: '先允许改文件，或改成只看不改的操作',
       });
       recordOperation(state, { kind, command, allowed: false, approvalId });
     } else {
@@ -1735,12 +1735,12 @@ export default async function apply(ctx, resources) {
       const duration = durationText(readOnlyStartedAt);
       const arrived = readOnlyDetails.length;
       // 数是 0 的那半句不写：先落时长，再按有数的分句补，计数为 0 的半句整句省去。
-      let message = `只读了${duration}`;
+      let message = `已允许改文件，之前禁止了${duration}`;
       if (arrived > 0) {
         message += `。期间来了 ${arrived} 件事`;
       }
       if (remaining > 0) {
-        message += `，退出只读，还有 ${remaining} 条在等你批`;
+        message += `，还有 ${remaining} 条在等你批`;
       }
       message += '。';
       emitNotice('read_only', message, readOnlyDetails);
@@ -1788,7 +1788,7 @@ export default async function apply(ctx, resources) {
         const stopped = stoppedMembers.join('、');
         emitNotice(
           'read_only',
-          stopped === '' ? '全部只读已打开' : `全部只读已打开；没法只读，已停：${stopped}`,
+          stopped === '' ? '已禁止改文件' : `已禁止改文件；这几个成员没法禁止，已停：${stopped}`,
         );
       }
       if (!pending && (record['announce'] !== false || !enabled)) {
@@ -1798,7 +1798,7 @@ export default async function apply(ctx, resources) {
         ? record['modeFailures'].filter((member) => typeof member === 'string')
         : [];
       if (!enabled && modeFailures.length > 0) {
-        emitNotice('read_only', `退出只读后没能恢复原来的模式：${modeFailures.join('、')}`);
+        emitNotice('read_only', `允许改文件后没能恢复原来的模式：${modeFailures.join('、')}`);
       }
       emitState();
     });

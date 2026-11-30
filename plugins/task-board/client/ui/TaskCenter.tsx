@@ -331,7 +331,7 @@ function Detail({
         {task.mergeStatus === 'blocked' && (
           <>
             <dt>没并回去</dt>
-            <dd>{task.mergeError || '没说原因'}：到工作副本里解决后，让主脑再验收一次</dd>
+            <dd>{task.mergeError || '没说原因'}：到工作副本里解决后，让主会话再验收一次</dd>
           </>
         )}
       </dl>
@@ -481,7 +481,7 @@ export function TaskCenter() {
       </h3>
       <div className="center-bar">
         <span className={center.schedulerAway ? 'is-warn' : ''}>
-          {center.schedulerAway ? '主脑不在：在做的照做，交了的等它回来验' : '主脑在调度'}
+          {center.schedulerAway ? '主会话不在：在做的照做，交了的等它回来验' : '主会话在调度'}
         </span>
         <button type="button" className="center-pause" onClick={() => toggle(center.paused)}>
           {center.paused ? '接着领活' : '暂停领活'}

@@ -327,7 +327,7 @@ test('截图：S10 已改、三级恢复、快照与危险区', async () => {
       'aria-pressed',
       'true',
     );
-    await page.screenshot({ path: join(directory, '设置页-浅色-只看已改.png') });
+    await page.screenshot({ path: join(directory, '设置页-浅色-只看我改过的.png') });
     await page.getByTestId('settings-only-modified').click();
 
     await page.evaluate(() => {

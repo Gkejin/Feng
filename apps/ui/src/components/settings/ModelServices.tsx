@@ -237,7 +237,7 @@ export function ModelServices() {
                   >
                     改
                   </button>
-                  {/* 删除比「改」轻一档，和定时派活一样用文字按钮；点了还要再确认一次。 */}
+                  {/* 删除比「改」轻一档，和定时任务一样用文字按钮；点了还要再确认一次。 */}
                   <button
                     type="button"
                     className="link-btn"

@@ -33,7 +33,7 @@ test('U17a 状态栏右端操作组：顺序、尺寸、状态字与窄屏收起
         titles: buttons.map((button) => button.getAttribute('title')),
       };
     });
-    expect(layout.labels).toEqual(['全部只读', '全部暂停']);
+    expect(layout.labels).toEqual(['禁止改文件', '全部暂停']);
     expect(layout.usageCount).toBe(1);
     expect(layout.usageInStatusbar).toBe(true);
     expect(layout.usageBeforeReadonly).toBe(true);
@@ -65,8 +65,8 @@ test('U17a 状态栏右端操作组：顺序、尺寸、状态字与窄屏收起
     expect(popover.rightAligned).toBe(true);
     await page.locator('[data-kind="usage-trigger"]').click();
 
-    await page.getByRole('button', { name: '全部只读', exact: true }).click();
-    await expect(page.getByRole('button', { name: '退出只读', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '禁止改文件', exact: true }).click();
+    await expect(page.getByRole('button', { name: '允许改文件', exact: true })).toBeVisible();
     await page.getByRole('button', { name: '全部暂停', exact: true }).click();
     await expect(page.locator('.dispatch-state')).toHaveCount(2);
     expect(
@@ -81,7 +81,7 @@ test('U17a 状态栏右端操作组：顺序、尺寸、状态字与窄屏收起
     expect(colors.resume).toBe(colors.exit);
 
     const pauseFocus = page.getByRole('button', { name: '恢复全部', exact: true });
-    await page.getByRole('button', { name: '退出只读', exact: true }).focus();
+    await page.getByRole('button', { name: '允许改文件', exact: true }).focus();
     await page.keyboard.press('Tab');
     await expect(pauseFocus).toBeFocused();
     expect(await pauseFocus.evaluate((element) => getComputedStyle(element).outlineStyle)).not.toBe(
@@ -98,7 +98,7 @@ test('U17a 状态栏右端操作组：顺序、尺寸、状态字与窄屏收起
       page.locator('.statusbar-more').getByRole('button', { name: '恢复全部', exact: true }),
     ).toBeVisible();
     await expect(
-      page.locator('.statusbar-more').getByRole('button', { name: '退出只读' }),
+      page.locator('.statusbar-more').getByRole('button', { name: '允许改文件' }),
     ).toBeVisible();
     await expect(
       page.locator('.statusbar-more').getByRole('button', { name: '用量', exact: true }),

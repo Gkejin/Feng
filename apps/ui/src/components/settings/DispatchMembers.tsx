@@ -15,6 +15,7 @@ import {
   memberDescription,
   needsLogin,
   REGISTRY_MEMBERS,
+  TIER_TITLE,
   type RegistryMember,
 } from './member-registry';
 import { FengMcp } from './FengMcp';
@@ -196,7 +197,7 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
       seal: removeTarget.name.slice(0, 1),
       role: '',
       tier: '辅助蜂群' as const,
-      duty: '打下手：接拆细的小活',
+      duty: '帮忙接拆细的小活',
       color: 'var(--c-member-6)',
     };
     await removeMember(member);
@@ -220,7 +221,7 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
       )}
       {removedNotice === null ? null : (
         <div className="settings-member-removed-notice" role="status">
-          <span>已把{removedNotice.name}移出辅助蜂群</span>
+          <span>已把{removedNotice.name}移出帮手</span>
           <button
             type="button"
             className="link-btn"
@@ -252,7 +253,7 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
       >
         {(['主力层', '辅助蜂群'] as const).map((tier) => (
           <div className="settings-member-tier" key={tier} data-tier={tier}>
-            <h3 className="settings-member-tier-title">{tier}</h3>
+            <h3 className="settings-member-tier-title">{TIER_TITLE[tier]}</h3>
             <div className="settings-member-list">
               {(tier === '辅助蜂群'
                 ? [
@@ -271,7 +272,7 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
                         seal: member.name.slice(0, 1),
                         role: '',
                         tier: '辅助蜂群' as const,
-                        duty: '打下手：接拆细的小活',
+                        duty: '帮忙接拆细的小活',
                         color: 'var(--c-member-6)',
                       })),
                   ]
@@ -439,7 +440,7 @@ function ExecutionMemberCandidates({
   return (
     <div className="popover settings-member-candidates" role="dialog" aria-label="选择执行成员">
       {candidates.length === 0 ? (
-        <p className="settings-member-candidate-empty">暂时没有装好、还没在辅助蜂群的成员</p>
+        <p className="settings-member-candidate-empty">暂时没有装好、还没加进帮手的成员</p>
       ) : (
         candidates.map((row) => (
           <button
@@ -462,7 +463,7 @@ function ExecutionMemberCandidates({
                     seal: row.label.slice(0, 1),
                     role: '',
                     tier: '辅助蜂群',
-                    duty: '打下手：接拆细的小活',
+                    duty: '帮忙接拆细的小活',
                     color: 'var(--c-member-6)',
                   },
                   row,
@@ -512,7 +513,7 @@ function MemberHead({
         <div className="settings-member-duty">
           {onRemove === undefined ? null : (
             <button type="button" className="link-btn settings-member-remove" onClick={onRemove}>
-              移出辅助蜂群
+              移出帮手
             </button>
           )}
           <span className="settings-member-duty-label">在岗</span>

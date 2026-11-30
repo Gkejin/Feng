@@ -40,7 +40,7 @@ test('知识中心关联笔记、按颜色搜图，缩略图与受控文件动�
     await page.getByRole('option', { name: '打开知识中心' }).click();
     const panel = page.getByTestId('knowledge-center');
     await expect(panel).toBeVisible();
-    await panel.getByRole('button', { name: '重新关联' }).click();
+    await panel.getByRole('button', { name: '刷新资料' }).click();
     await expect(panel.locator('.knowledge-node')).toHaveCount(2);
     await expect(panel).toContainText('共享结论');
     const shot = (subject: string) =>

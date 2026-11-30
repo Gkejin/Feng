@@ -267,8 +267,10 @@ test('S34：两层顺序固定，在岗开关重启保持，没装成员不可�
       '管家 · 主会话',
     );
     await expect(page.locator('[data-member="claude"] .settings-member-role')).toHaveCount(0);
-    await expect(page.locator('[data-member="codex"]')).toContainText('管安全、审计和后端');
-    await expect(page.locator('[data-member="feng"]')).toContainText('打下手');
+    await expect(page.locator('[data-member="codex"]')).toContainText(
+      '擅长查安全问题、审代码、写后台程序',
+    );
+    await expect(page.locator('[data-member="feng"]')).toContainText('帮忙查资料');
 
     const accessibility = await page.evaluate(() => {
       const switches = [...document.querySelectorAll('[role="switch"]')];
@@ -319,7 +321,7 @@ test('S34：两层顺序固定，在岗开关重启保持，没装成员不可�
     await expect(page.getByRole('button', { name: '+ 加一个执行成员' })).toBeVisible();
     await page.getByRole('button', { name: '+ 加一个执行成员' }).click();
     await expect(page.getByRole('dialog', { name: '选择执行成员' })).toContainText(
-      '暂时没有装好、还没在辅助蜂群的成员',
+      '暂时没有装好、还没加进帮手的成员',
     );
     await page.getByRole('button', { name: '+ 加一个执行成员' }).click();
 
@@ -652,7 +654,7 @@ test('S34d：加一个假成员进辅助蜂群，重启后还在且 Haiku 不在
     await expect(page.locator('#dispatch-limit-fake-member')).toHaveValue('1');
     await page.getByRole('button', { name: '+ 加一个执行成员' }).click();
     await expect(page.getByRole('dialog', { name: '选择执行成员' })).toContainText(
-      '暂时没有装好、还没在辅助蜂群的成员',
+      '暂时没有装好、还没加进帮手的成员',
     );
     await page.getByRole('button', { name: '+ 加一个执行成员' }).click();
     await expect
@@ -757,7 +759,7 @@ test('S34e：没有在跑的直接移出，撤销恢复原配置', async () => {
     await showRemoveLink(page, 'feng');
     await removeLink(page, 'feng').click();
     await expect(page.locator('[data-member="feng"]')).toHaveCount(0);
-    const notice = page.getByRole('status').filter({ hasText: '已把风移出辅助蜂群' });
+    const notice = page.getByRole('status').filter({ hasText: '已把风移出帮手' });
     await expect(notice).toBeVisible();
     const removed = (
       JSON.parse(readFileSync(file, 'utf8')) as {

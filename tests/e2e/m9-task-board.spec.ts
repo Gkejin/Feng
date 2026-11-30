@@ -50,7 +50,7 @@ test('S27 任务板四组接真实状态', async () => {
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
-    await expect(page.locator('.board')).toContainText('还没有派过活');
+    await expect(page.locator('.board')).toContainText('还没有任务');
     await page.evaluate(async () => {
       const api = (window as unknown as TestWindow).fengApp;
       // 两个群都带成员：不然时间线里那几句的发言人写成「已移走的成员」
