@@ -1,3 +1,4 @@
+// 覆盖：plugins/dispatch plugins/dispatch-rules plugins/task-board
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { capturing, launchApp, reviewShots, setWindowWidth } from './helpers/appWindow';
 

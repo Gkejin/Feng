@@ -124,7 +124,7 @@
     "scan:secrets": "node scripts/scan-secrets.mjs",
     "gate:public": "node scripts/public-gate.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p apps/shell/tsconfig.json --noEmit && tsc -p apps/shell/tsconfig.preload.json --noEmit && tsc -p apps/base/tsconfig.json --noEmit && tsc -p apps/ui/tsconfig.json --noEmit && tsc -p plugins/tsconfig.json --noEmit && tsc -p packages/contracts/tsconfig.json --noEmit && tsc -p packages/store/tsconfig.json --noEmit && tsc -p tools/design-shot/tsconfig.json --noEmit && tsc -p apps/风/tsconfig.json --noEmit && tsc -p apps/知识库/tsconfig.json --noEmit",
-    "lint": "eslint -c config/eslint.config.js . && prettier --config config/.prettierrc --ignore-path config/.prettierignore --check . && node scripts/check-private-paths.mjs && node scripts/scan-secrets.mjs && node scripts/check-copy.mjs && node scripts/check-readme-status.mjs && node scripts/gen-code-docs.mjs --check",
+    "lint": "eslint -c config/eslint.config.js . && prettier --config config/.prettierrc --ignore-path config/.prettierignore --check . && node scripts/check-private-paths.mjs && node scripts/scan-secrets.mjs && node scripts/check-copy.mjs && node scripts/check-readme-status.mjs && node scripts/affected-checks.mjs --只查登记 && node scripts/gen-code-docs.mjs --check",
     "docs:gen": "node scripts/gen-code-docs.mjs",
     "docs:check": "node scripts/gen-code-docs.mjs --check",
     "licenses:gen": "node scripts/third-party-licenses.mjs",
@@ -152,7 +152,7 @@
     "verify:visual": "playwright test --config config/playwright.config.ts visual.spec.ts",
     "visual:update": "playwright test --config config/playwright.config.ts visual.spec.ts --update-snapshots",
     "verify": "pnpm run typecheck && pnpm run lint && pnpm run lint:tokens && pnpm run test:unit && pnpm run build && pnpm run verify:e2e",
-    "verify:发布": "pnpm run typecheck && pnpm run lint && pnpm run lint:tokens && pnpm run test:unit && pnpm run build"
+    "verify:发布": "node scripts/affected-checks.mjs"
   },
   "dependencies": {
     "@deepseek-ai/cordis": "workspace:~",

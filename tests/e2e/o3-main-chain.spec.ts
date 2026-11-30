@@ -1,3 +1,4 @@
+// 覆盖：plugins/approvals apps/ui/src/components/status
 import { expect, test, type Page } from '@playwright/test';
 import { launchApp, prepareShot } from './helpers/appWindow';
 import { approvals, say } from './helpers/chat';

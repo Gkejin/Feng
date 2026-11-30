@@ -1,3 +1,4 @@
+// 覆盖：全部
 import { execFileSync } from 'node:child_process';
 import { expect, test } from '@playwright/test';
 import { launchApp } from './helpers/appWindow';

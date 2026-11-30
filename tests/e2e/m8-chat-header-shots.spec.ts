@@ -1,3 +1,4 @@
+// 覆盖：plugins/dispatch apps/ui/src/components/status
 import { expect, test, type Page } from '@playwright/test';
 import { SHOT_WIDTHS, THEMES } from './helpers/appWindow';
 import { captureShot, launchShotApp, prepareShotFrame, shotOutputDir } from './helpers/shotFixture';

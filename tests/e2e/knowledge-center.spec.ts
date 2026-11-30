@@ -1,3 +1,4 @@
+// 覆盖：apps/ui/src/components/status apps/知识库
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';

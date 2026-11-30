@@ -1,3 +1,4 @@
+// 覆盖：plugins/sample-panel
 import { readFile, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';

@@ -1,3 +1,4 @@
+// 覆盖：plugins/dispatch apps/ui/src/components/status
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

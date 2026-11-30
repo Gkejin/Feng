@@ -1,3 +1,4 @@
+// 覆盖：全部
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { launchApp, prepareShot } from './helpers/appWindow';

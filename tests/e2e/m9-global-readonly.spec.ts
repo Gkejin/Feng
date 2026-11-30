@@ -1,3 +1,4 @@
+// 覆盖：plugins/dispatch
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';

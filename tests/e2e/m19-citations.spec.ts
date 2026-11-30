@@ -1,3 +1,4 @@
+// 覆盖：plugins/memory plugins/render-run
 import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { launchApp } from './helpers/appWindow';

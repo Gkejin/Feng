@@ -1,3 +1,4 @@
+// 覆盖：plugins/session-cleanup
 import {
   existsSync,
   mkdirSync,

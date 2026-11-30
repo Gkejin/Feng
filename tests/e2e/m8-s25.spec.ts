@@ -1,3 +1,4 @@
+// 覆盖：plugins/dispatch apps/ui/src/components/inbox
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import {

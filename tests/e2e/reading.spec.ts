@@ -1,3 +1,4 @@
+// 覆盖：apps/ui/src/components/preview apps/ui/src/components/reading
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

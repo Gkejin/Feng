@@ -1,3 +1,4 @@
+// 覆盖：apps/ui/src/components/status
 import { expect, test, type Page } from '@playwright/test';
 import { THEME_PACKAGES } from '../../packages/contracts/src/settings';
 import { launchApp } from './helpers/appWindow';

@@ -1,3 +1,4 @@
+// 覆盖：plugins/butler plugins/health plugins/sample-panel apps/ui/src/components/health apps/ui/src/components/status
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

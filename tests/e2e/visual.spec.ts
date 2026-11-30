@@ -1,3 +1,4 @@
+// 覆盖：全部
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   SHOT_WIDTHS,

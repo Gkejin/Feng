@@ -1,3 +1,4 @@
+// 覆盖：apps/ui/src/components/inbox
 import { expect, test, type Page } from '@playwright/test';
 import { launchApp } from './helpers/appWindow';
 

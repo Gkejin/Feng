@@ -1,3 +1,4 @@
+// 覆盖：全部
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

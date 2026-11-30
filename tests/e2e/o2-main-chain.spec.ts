@@ -1,3 +1,4 @@
+// 覆盖：apps/ui/src/components/status
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { launchApp, prepareShot, capturing, shotOutputDir } from './helpers/appWindow';

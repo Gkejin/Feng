@@ -1,3 +1,4 @@
+// 覆盖：plugins/dispatch
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';

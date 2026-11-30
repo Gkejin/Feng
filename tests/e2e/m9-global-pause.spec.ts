@@ -1,3 +1,4 @@
+// 覆盖：plugins/dispatch plugins/dispatch-rules plugins/task-board
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';

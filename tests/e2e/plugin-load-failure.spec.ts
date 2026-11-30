@@ -1,3 +1,4 @@
+// 覆盖：plugins/sample-panel
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';

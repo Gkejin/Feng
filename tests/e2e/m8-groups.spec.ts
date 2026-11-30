@@ -1,3 +1,4 @@
+// 覆盖：apps/ui/src/components/preview
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { launchApp } from './helpers/appWindow';
 

@@ -1,3 +1,4 @@
+// 覆盖：plugins/health apps/ui/src/components/health
 import { expect, test, type Page } from '@playwright/test';
 import { launchApp } from './helpers/appWindow';
 

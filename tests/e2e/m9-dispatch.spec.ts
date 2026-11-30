@@ -1,3 +1,4 @@
+// 覆盖：plugins/dispatch plugins/task-board apps/ui/src/components/status
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

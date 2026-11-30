@@ -1,3 +1,4 @@
+// 覆盖：plugins/sample-panel
 import { execFileSync } from 'node:child_process';
 import { readFile, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';

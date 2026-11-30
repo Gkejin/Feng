@@ -1,3 +1,4 @@
+// 覆盖：plugins/dispatch plugins/task-board
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';

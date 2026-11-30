@@ -1,3 +1,4 @@
+// 覆盖：plugins/dispatch plugins/dispatch-rules plugins/task-board apps/ui/src/components/schedule
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { launchApp } from './helpers/appWindow';
 

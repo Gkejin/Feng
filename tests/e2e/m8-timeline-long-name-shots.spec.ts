@@ -1,3 +1,4 @@
+// 覆盖：全部
 import { expect, test, type Page } from '@playwright/test';
 import { launchApp, SHOT_WIDTHS, THEMES } from './helpers/appWindow';
 import {

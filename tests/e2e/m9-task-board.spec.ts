@@ -1,3 +1,4 @@
+// 覆盖：plugins/dispatch plugins/task-board
 import { expect, test, type Page } from '@playwright/test';
 import { launchApp, reviewShots } from './helpers/appWindow';
 

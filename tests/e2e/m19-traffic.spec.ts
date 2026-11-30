@@ -1,3 +1,4 @@
+// 覆盖：plugins/dispatch apps/ui/src/components/update
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';

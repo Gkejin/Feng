@@ -1,3 +1,4 @@
+// 覆盖：plugins/dispatch plugins/health apps/ui/src/components/status apps/风
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';

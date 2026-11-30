@@ -1,3 +1,4 @@
+// 覆盖：plugins/member-feng apps/风
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';

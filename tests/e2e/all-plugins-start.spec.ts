@@ -1,3 +1,4 @@
+// 覆盖：全部
 import { expect, test } from '@playwright/test';
 import { launchApp } from './helpers/appWindow';
 

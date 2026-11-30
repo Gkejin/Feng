@@ -1,3 +1,4 @@
+// 覆盖：plugins/approvals plugins/dispatch plugins/dispatch-rules plugins/member-marvis plugins/task-board
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

@@ -1,3 +1,4 @@
+// 覆盖：apps/知识库
 import { expect, test } from '@playwright/test';
 import type { SettingsRestoreResult, SettingsView } from '../../packages/contracts/src/index';
 import { launchApp } from './helpers/appWindow';

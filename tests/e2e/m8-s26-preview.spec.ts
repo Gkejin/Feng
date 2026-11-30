@@ -1,3 +1,4 @@
+// 覆盖：plugins/dispatch apps/ui/src/components/inbox apps/ui/src/components/preview apps/ui/src/components/status
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import { mkdirSync, writeFileSync } from 'node:fs';

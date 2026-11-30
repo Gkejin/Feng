@@ -1,3 +1,4 @@
+// 覆盖：plugins/butler plugins/health apps/ui/src/components/health apps/ui/src/components/recovery
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

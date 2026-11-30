@@ -1,3 +1,4 @@
+// 覆盖：plugins/sample-panel
 import { expect, test, type ElectronApplication } from '@playwright/test';
 import { launchApp } from './helpers/appWindow';
 

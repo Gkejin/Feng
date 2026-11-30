@@ -1,3 +1,4 @@
+// 覆盖：plugins/dispatch plugins/memory apps/ui/src/components/memory apps/ui/src/components/status apps/知识库
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {

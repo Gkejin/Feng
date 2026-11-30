@@ -1,3 +1,4 @@
+// 覆盖：plugins/sample-panel
 import { expect, test } from '@playwright/test';
 import { launchApp, setWindowWidth } from './helpers/appWindow';
 
