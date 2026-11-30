@@ -102,6 +102,10 @@
 | `startNewSession()` | 函数 | 新会话：中栏换空白，左栏临时出一行；发出第一句才真建，一句不发切走就没了。 |
 | `renameSession(sessionId, title)` | 函数 |  |
 | `restoreSession(sessionId)` | 函数 |  |
+| `trashSessionAndSwitch(sessionId)` | 函数 | 删会话：先进「最近删除」，7 天内能恢复。删的是当前会话就先换到下一条。 |
+| `untrashSession(sessionId)` | 函数 | 从「最近删除」拿回来。 |
+| `purgeSession(sessionId)` | 函数 | 在「最近删除」里彻底删掉一个，连消息一起删，找不回。 |
+| `emptyTrash()` | 函数 | 清空「最近删除」。 |
 | `archiveSessionAndSwitch(sessionId)` | 函数 | 归档一个会话。归档的是当前会话时，先按「本群最近更新、未归档」挑下一条；一个不剩就进新会话。挑下一条这件事只能在前端按 currentSessionId 的口径算，后端的 activeGroupId 是另一个口径（见调研卡 S24 第 9 条）。 |
 | `searchSessions(keyword)` | 函数 |  |
 | `clearSearch()` | 函数 |  |
@@ -194,6 +198,11 @@ M18 组播点名解析（纯函数）。
 | `renameSession(state, sessionId, title)` | 函数 |  |
 | `searchSessions(state, keyword)` | 函数 |  |
 | `archiveSession(state, sessionId)` | 函数 |  |
+| `TRASH_KEEP_MS` | 常量 | 「最近删除」里留多久才彻底删：7 天，够回头找，又不让删掉的东西一直占着。 |
+| `trashSession(state, sessionId, now)` | 函数 | 删会话先进「最近删除」：列表里不显示，7 天内能恢复。成员还在回话时不删，返回 null。 |
+| `untrashSession(state, sessionId)` | 函数 | 从「最近删除」拿回来，回到原来所在的列表（归档的还在归档里）。 |
+| `expiredTrash(state, now, keepMs)` | 函数 | 「最近删除」里放满保留期的会话编号，到点彻底删。 |
+| `deleteSession(state, sessionId)` | 函数 | 彻底删掉一个会话：消息、收件箱、压缩记录、草稿和排队等发一起删，找不回。成员还在这个会话里回话时不删，返回 null。 |
 | `restoreSession(state, sessionId)` | 函数 |  |
 | `appendMessage(state, input)` | 函数 | 消息入库后按游标分页：取「早于 cursor」的最近 30 条，再按时间从小到大给出。 |
 | `appendHandoff(state, input)` | 函数 | S28：换成员接手时先落一条接手提示。它是新成员那一轮的第一块，提要原文与上一位是谁都带在 detail 里，界面照它画，不再另写一份摘要。 |

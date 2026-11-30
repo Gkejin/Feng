@@ -23,6 +23,8 @@ export interface SessionRecord {
   archived: boolean;
   /** S24：归档时刻，未归档或老会话没有。 */
   archivedAt?: number;
+  /** 进「最近删除」的时刻；没删没有。 */
+  deletedAt?: number;
   createdAt: number;
   updatedAt: number;
   sourceSessionId?: string | null;
@@ -95,6 +97,8 @@ export interface GroupState {
   queues?: Map<string, import('./queue.d.mts').QueuedSend[]>;
   /** 输入框里没发的草稿（drafts.mjs 用到才建）：草稿的键 → 正文和附件。 */
   drafts?: Map<string, import('./drafts.d.mts').ComposerDraft>;
+  /** 在回话的成员（timeline.mjs 用到才建）：会话号 → 成员 → 还压着几句。 */
+  running?: Map<string, Map<string, number>>;
 }
 
 export function createGroupState(now?: number): GroupState;
@@ -134,6 +138,20 @@ export function ensureSessionTitles(state: GroupState): boolean;
 export function searchSessions(state: GroupState, keyword: string): SessionRecord[];
 export function archiveSession(state: GroupState, sessionId: string): SessionRecord | null;
 export function restoreSession(state: GroupState, sessionId: string): SessionRecord | null;
+/** 「最近删除」保留多久（毫秒）。 */
+export const TRASH_KEEP_MS: number;
+/** 删会话先进「最近删除」；成员还在回话时返回 null。 */
+export function trashSession(
+  state: GroupState,
+  sessionId: string,
+  now?: number,
+): SessionRecord | null;
+/** 从「最近删除」拿回来。 */
+export function untrashSession(state: GroupState, sessionId: string): SessionRecord | null;
+/** 放满保留期、到点该彻底删的会话编号。 */
+export function expiredTrash(state: GroupState, now?: number, keepMs?: number): string[];
+/** 彻底删掉一个会话和它的消息、收件箱、草稿、排队；成员还在回话时返回 null 不删。 */
+export function deleteSession(state: GroupState, sessionId: string): SessionRecord | null;
 export function appendMessage(state: GroupState, input?: unknown): MessageRecord;
 export function listMessages(state: GroupState, options?: unknown): MessageRecord[];
 export function forkSession(

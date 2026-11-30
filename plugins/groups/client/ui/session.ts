@@ -420,6 +420,41 @@ export async function restoreSession(sessionId: string): Promise<void> {
   await live().command({ op: 'restoreSession', sessionId });
 }
 
+/** 当前会话要被拿走时挑下一条：本群最近更新、没归档、不是它自己；一个不剩就进新会话。 */
+function leaveSession(sessionId: string): () => void {
+  const data = live().store.getState();
+  if (shownSessionId(data) !== sessionId) return () => undefined;
+  const session = data.sessions.find((item) => item.id === sessionId);
+  const groupId = session?.groupId ?? data.activeGroupId;
+  const next =
+    data.sessions
+      .filter((item) => item.groupId === groupId && !item.archived && item.id !== sessionId)
+      .sort((left, right) => right.updatedAt - left.updatedAt)[0]?.id ?? '';
+  return () => (next !== '' ? openSession(next) : startNewSession());
+}
+
+/** 删会话：先进「最近删除」，7 天内能恢复。删的是当前会话就先换到下一条。 */
+export async function trashSessionAndSwitch(sessionId: string): Promise<void> {
+  const switchAway = leaveSession(sessionId);
+  switchAway();
+  await live().command({ op: 'trashSession', sessionId });
+}
+
+/** 从「最近删除」拿回来。 */
+export async function untrashSession(sessionId: string): Promise<void> {
+  await live().command({ op: 'untrashSession', sessionId });
+}
+
+/** 在「最近删除」里彻底删掉一个，连消息一起删，找不回。 */
+export async function purgeSession(sessionId: string): Promise<void> {
+  await live().command({ op: 'purgeSession', sessionId });
+}
+
+/** 清空「最近删除」。 */
+export async function emptyTrash(): Promise<void> {
+  await live().command({ op: 'emptyTrash' });
+}
+
 /**
  * 归档一个会话。归档的是当前会话时，先按「本群最近更新、未归档」挑下一条；
  * 一个不剩就进新会话。挑下一条这件事只能在前端按 currentSessionId 的口径算，

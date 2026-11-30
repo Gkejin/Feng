@@ -206,7 +206,10 @@ export function searchSessions(state, keyword) {
   // S24：中文不受影响，英文标题两侧转小写再匹配，搜大小写不敏感。
   const folded = needle.toLowerCase();
   return state.sessions
-    .filter((session) => session.title.toLowerCase().includes(folded))
+    .filter(
+      (session) =>
+        typeof session.deletedAt !== 'number' && session.title.toLowerCase().includes(folded),
+    )
     .sort((left, right) => right.updatedAt - left.updatedAt);
 }
 
@@ -219,6 +222,56 @@ export function archiveSession(state, sessionId) {
   // S24：记下归档时刻，界面「最近归档在前」和撤销排期都用它。
   session.archivedAt = Date.now();
   session.updatedAt = Date.now();
+  return session;
+}
+
+/** 「最近删除」里留多久才彻底删：7 天，够回头找，又不让删掉的东西一直占着。 */
+export const TRASH_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+
+function isRunningIn(state, sessionId) {
+  const running = state.running instanceof Map ? state.running.get(sessionId) : undefined;
+  return running !== undefined && running.size > 0;
+}
+
+/** 删会话先进「最近删除」：列表里不显示，7 天内能恢复。成员还在回话时不删，返回 null。 */
+export function trashSession(state, sessionId, now = Date.now()) {
+  const session = state.sessions.find((item) => item.id === sessionId);
+  if (session === undefined || isRunningIn(state, sessionId)) return null;
+  session.deletedAt = now;
+  session.updatedAt = now;
+  return session;
+}
+
+/** 从「最近删除」拿回来，回到原来所在的列表（归档的还在归档里）。 */
+export function untrashSession(state, sessionId) {
+  const session = state.sessions.find((item) => item.id === sessionId);
+  if (session === undefined || session.deletedAt === undefined) return null;
+  delete session.deletedAt;
+  session.updatedAt = Date.now();
+  return session;
+}
+
+/** 「最近删除」里放满保留期的会话编号，到点彻底删。 */
+export function expiredTrash(state, now = Date.now(), keepMs = TRASH_KEEP_MS) {
+  return state.sessions
+    .filter((item) => typeof item.deletedAt === 'number' && now - item.deletedAt >= keepMs)
+    .map((item) => item.id);
+}
+
+/**
+ * 彻底删掉一个会话：消息、收件箱、压缩记录、草稿和排队等发一起删，找不回。
+ * 成员还在这个会话里回话时不删，返回 null。
+ */
+export function deleteSession(state, sessionId) {
+  const index = state.sessions.findIndex((item) => item.id === sessionId);
+  if (index === -1 || isRunningIn(state, sessionId)) return null;
+  const [session] = state.sessions.splice(index, 1);
+  state.messages = state.messages.filter((message) => message.sessionId !== sessionId);
+  state.inbox = state.inbox.filter((entry) => entry.sessionId !== sessionId);
+  state.context = state.context.filter((row) => row.sessionId !== sessionId);
+  if (state.drafts instanceof Map) state.drafts.delete(sessionId);
+  if (state.queues instanceof Map) state.queues.delete(sessionId);
+  if (state.running instanceof Map) state.running.delete(sessionId);
   return session;
 }
 
@@ -396,8 +449,14 @@ export function searchHistory(state, keyword) {
     return [];
   }
   const folded = needle.toLowerCase();
+  // 进了「最近删除」的会话不出现在搜索里。
+  const trashed = new Set(
+    state.sessions.filter((item) => typeof item.deletedAt === 'number').map((item) => item.id),
+  );
   return sortedMessages(state)
-    .filter((message) => message.text.toLowerCase().includes(folded))
+    .filter(
+      (message) => !trashed.has(message.sessionId) && message.text.toLowerCase().includes(folded),
+    )
     .map((message) => {
       const text = message.text;
       const index = text.toLowerCase().indexOf(folded);

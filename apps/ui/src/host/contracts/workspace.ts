@@ -31,6 +31,8 @@ export interface SessionView {
   readonly updatedAt: number;
   /** S24：归档时刻；老会话没有这项，退回 updatedAt 排序。 */
   readonly archivedAt?: number;
+  /** 进「最近删除」的时刻；没删就没有这项。 */
+  readonly deletedAt?: number;
   /** 分叉、旁问分出来的会话：从哪个会话分出来的。 */
   readonly sourceSessionId?: string;
 }

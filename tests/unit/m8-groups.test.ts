@@ -6,6 +6,10 @@ const {
   appendMessage,
   archiveSession,
   avatarView,
+  deleteSession,
+  expiredTrash,
+  trashSession,
+  untrashSession,
   createGroup,
   createGroupState,
   createSession,
@@ -179,6 +183,42 @@ describe('M8 群、角色表与消息时间线', () => {
     expect(archiveSession(state, 's-2')?.archived).toBe(true);
     expect(searchSessions(state, '账单核对').map((session) => session.id)).toEqual(['s-2']);
     expect(restoreSession(state, 's-2')?.archived).toBe(false);
+  });
+
+  it('删会话连消息、收件箱、草稿一起删；成员还在回话时不删', () => {
+    const state = seededState();
+    createSession(state, { id: 's-del', text: '要删的会话' });
+    createSession(state, { id: 's-keep', text: '留着的会话' });
+    appendMessage(state, {
+      sessionId: 's-del',
+      text: '要删的消息',
+      memberId: 'user',
+      role: 'user',
+    });
+    appendMessage(state, {
+      sessionId: 's-keep',
+      text: '留着的消息',
+      memberId: 'user',
+      role: 'user',
+    });
+    state.running = new Map([['s-keep', new Map([['fake-member', 1]])]]);
+    expect(deleteSession(state, 's-keep')).toBeNull();
+    expect(deleteSession(state, 's-del')?.id).toBe('s-del');
+    expect(state.sessions.map((session) => session.id)).not.toContain('s-del');
+    expect(state.messages.some((message) => message.sessionId === 's-del')).toBe(false);
+    expect(state.messages.some((message) => message.sessionId === 's-keep')).toBe(true);
+    expect(deleteSession(state, 's-none')).toBeNull();
+  });
+
+  it('删会话先进最近删除：搜不到、能恢复，放满 7 天才算到期', () => {
+    const state = seededState();
+    createSession(state, { id: 's-t', text: '账单核对' });
+    expect(trashSession(state, 's-t', 1_000)?.deletedAt).toBe(1_000);
+    expect(searchSessions(state, '账单核对')).toEqual([]);
+    expect(expiredTrash(state, 1_000 + 6 * 86_400_000)).toEqual([]);
+    expect(expiredTrash(state, 1_000 + 7 * 86_400_000)).toEqual(['s-t']);
+    expect(untrashSession(state, 's-t')?.deletedAt).toBeUndefined();
+    expect(searchSessions(state, '账单核对').map((s) => s.id)).toEqual(['s-t']);
   });
 
   it('S24：改名截到 40 字、归档记时刻、按标题搜大小写不敏感', () => {

@@ -10,6 +10,10 @@ import {
   appendHandoff,
   appendMessage,
   archiveSession,
+  deleteSession,
+  expiredTrash,
+  trashSession,
+  untrashSession,
   avatarView,
   beginMemberPause,
   endMemberPause,
@@ -326,6 +330,31 @@ export default async function apply(ctx, resources) {
     return result;
   }
 
+  /** 彻底删一个会话：内存和库里连消息一起删。成员还在回话就不删，返回 false。 */
+  function purge(sessionId) {
+    const messageIds = state.messages
+      .filter((message) => message.sessionId === sessionId)
+      .map((message) => message.id);
+    if (deleteSession(state, sessionId) === null) return false;
+    persistence.deleteSession(sessionId, messageIds);
+    return true;
+  }
+
+  function busyNotice() {
+    state.noticeSeq += 1;
+    state.memberNotice = { id: state.noticeSeq, text: '这个会话里还有成员在回话，等它说完再删' };
+  }
+
+  /** 「最近删除」放满 7 天的到点彻底删：装好时清一次，之后每小时一次。 */
+  function purgeExpired() {
+    const ids = expiredTrash(state);
+    for (const id of ids) purge(id);
+    if (ids.length > 0) persistence.sync(state);
+  }
+  purgeExpired();
+  const trashTimer = globalThis.setInterval(purgeExpired, 60 * 60 * 1000);
+  ctx.effect(() => () => globalThis.clearInterval(trashTimer));
+
   ctx.effect(() => {
     const stopCommand = ctx.on(GROUPS_COMMAND_EVENT, async (payload) => {
       const record = isRecord(payload) ? payload : {};
@@ -360,6 +389,17 @@ export default async function apply(ctx, resources) {
         return;
       } else if (op === 'archiveSession') {
         archiveSession(state, str(record['sessionId']));
+      } else if (op === 'trashSession') {
+        if (trashSession(state, str(record['sessionId'])) === null) busyNotice();
+      } else if (op === 'untrashSession') {
+        untrashSession(state, str(record['sessionId']));
+      } else if (op === 'purgeSession') {
+        if (!purge(str(record['sessionId']))) busyNotice();
+      } else if (op === 'emptyTrash') {
+        for (const id of state.sessions
+          .filter((s) => typeof s.deletedAt === 'number')
+          .map((s) => s.id))
+          purge(id);
       } else if (op === 'restoreSession') {
         restoreSession(state, str(record['sessionId']));
       } else if (op === 'forkSession') {

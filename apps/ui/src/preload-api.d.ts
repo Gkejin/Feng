@@ -80,6 +80,7 @@ declare global {
   interface Window {
     fengApp: {
       getAppInfo(): { title: string };
+      setTitleBarColors?(colors: { color: string; symbolColor: string }): void;
       getHostStatus(): Promise<HostStatus>;
       onHostConnectionChange(callback: (connected: boolean) => void): () => void;
       onDaemonStatusChange(callback: (status: DaemonStatus) => void): () => void;

@@ -55,6 +55,7 @@ export function parseSession(value: unknown): SessionView | null {
     archived: record['archived'] === true,
     updatedAt: count(record['updatedAt'], count(record['createdAt'])),
     ...(record['archivedAt'] === undefined ? {} : { archivedAt: count(record['archivedAt']) }),
+    ...(typeof record['deletedAt'] === 'number' ? { deletedAt: count(record['deletedAt']) } : {}),
     ...(text(record['sourceSessionId']) === ''
       ? {}
       : { sourceSessionId: text(record['sourceSessionId']) }),

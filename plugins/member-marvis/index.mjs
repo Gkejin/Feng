@@ -66,8 +66,32 @@ function labelOf(memberId) {
   return memberId === MARVIS_MEMBER_ID ? 'Marvis' : String(memberId ?? '');
 }
 
-function isDone(status) {
-  return /complet|done|finish/i.test(String(status ?? ''));
+function isRunning(status) {
+  return /in_progress|running|generating/i.test(String(status ?? ''));
+}
+
+/** 连续几次看到没在跑才算这一轮跑完：点完确认卡、刚建好对话时会短暂没在跑。 */
+const IDLE_CHECKS_TO_FINISH = 2;
+/** 一次都没看到在跑（回得太快，两次轮询之间就跑完了）时，多等几次再算跑完。 */
+const IDLE_CHECKS_WITHOUT_RUNNING = 4;
+
+/**
+ * 记一次侧栏状态，返回这一轮跑完没有。旧版 Marvis 跑完标 completed；
+ * 1.60 起跑完回到 none（侧栏 dt-params 里 status=none），而 none 也是刚建好、刚点完确认卡的样子，
+ * 所以 none 要连续看到几次才算跑完。
+ */
+function observeDone(session, status) {
+  if (/complet|done|finish/i.test(String(status ?? ''))) return true;
+  if (isRunning(status)) {
+    session.sawRunning = true;
+    session.idleChecks = 0;
+    return false;
+  }
+  session.idleChecks = (session.idleChecks ?? 0) + 1;
+  return (
+    session.idleChecks >=
+    (session.sawRunning === true ? IDLE_CHECKS_TO_FINISH : IDLE_CHECKS_WITHOUT_RUNNING)
+  );
 }
 
 function defaultSleep(ms) {
@@ -314,6 +338,7 @@ export function createMarvisService(options = {}) {
                 'confirm',
               );
               autoRetries.delete(key);
+              session.idleChecks = 0;
               await withdrawAutoApproval(session, card);
               emit(AUDIT_ENTRY_EVENT, {
                 type: AUDIT_ENTRY_EVENT,
@@ -353,7 +378,7 @@ export function createMarvisService(options = {}) {
                     (item) => isRecord(item) && str(item['sessionId']) === session.conversationId,
                   )
                 : null;
-              if (row !== null && isDone(row['status'])) {
+              if (row !== null && observeDone(session, row['status'])) {
                 session.status = 'closed';
                 sessions.delete(session.id);
                 emitState(session.id, 'closed', session);
@@ -487,7 +512,7 @@ export function createMarvisService(options = {}) {
       const row = Array.isArray(list)
         ? list.find((item) => isRecord(item) && str(item['sessionId']) === session.conversationId)
         : null;
-      if (row !== null && isDone(row['status'])) {
+      if (row !== null && observeDone(session, row['status'])) {
         return true;
       }
       await sleep(pollMs);
@@ -512,8 +537,11 @@ export function createMarvisService(options = {}) {
       }
     }
     session.round += 1;
+    session.sawRunning = false;
+    session.idleChecks = 0;
     session.code = `code-${session.round}`;
     session.conversation.push({ role: 'user', text });
+    scheduleAutoConfirm();
     await waitDone(session);
     const reply = await driver.getReply(session.conversationId);
     session.conversation.push({ role: 'agent', text: reply });
@@ -623,6 +651,8 @@ export function createMarvisService(options = {}) {
     decidingApprovals.add(approvalId);
     try {
       await driver.clickCard(pending.conversationId, pending.cardId, choice);
+      const owner = sessions.get(pending.sessionId);
+      if (owner !== undefined) owner.idleChecks = 0;
     } finally {
       decidingApprovals.delete(approvalId);
     }

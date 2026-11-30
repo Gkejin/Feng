@@ -29,6 +29,8 @@ export interface GroupSessionRecord {
   readonly forkMessageId?: string | null;
   /** 最近一次归档的时刻；没归档过留空。 */
   readonly archivedAt?: number | null;
+  /** 进「最近删除」的时刻；没删是 null。 */
+  readonly deletedAt?: number | null;
 }
 
 /** 时间线上的一条：固定列之外的字段整份放进 extra，读回来原样摊开。 */
@@ -69,6 +71,8 @@ export interface GroupsStore {
   readonly putMessage: (record: GroupMessageRecord) => boolean;
   /** 存一份别的状态；payload 给 null 就删掉这一份。 */
   readonly putExtra: (kind: string, id: string, payload: unknown) => void;
+  /** 彻底删掉一个会话和它的消息，找不回来。 */
+  readonly deleteSession: (sessionId: string) => void;
 }
 
 interface GroupRow {
@@ -91,6 +95,7 @@ interface SessionRow {
   readonly source_session_id: string | null;
   readonly fork_message_id: string | null;
   readonly archived_at: number | null;
+  readonly deleted_at: number | null;
 }
 
 interface MessageRow {
@@ -149,7 +154,7 @@ export function createGroupsStore(store: Store): GroupsStore {
     'SELECT id, name, roles, members, created_at, updated_at FROM groups ORDER BY created_at, id',
   );
   const selectSessions = db.prepare(
-    'SELECT id, group_id, title, title_source, archived, created_at, updated_at, source_session_id, fork_message_id, archived_at FROM sessions ORDER BY created_at, id',
+    'SELECT id, group_id, title, title_source, archived, created_at, updated_at, source_session_id, fork_message_id, archived_at, deleted_at FROM sessions ORDER BY created_at, id',
   );
   const selectMessages = db.prepare(
     'SELECT id, session_id, group_id, text, member_id, role, at, seq, extra FROM messages ORDER BY at, seq, id',
@@ -168,8 +173,8 @@ export function createGroupsStore(store: Store): GroupsStore {
   `);
   const upsertSession = db.prepare(`
     INSERT INTO sessions (id, group_id, title, title_source, archived, created_at, updated_at,
-      source_session_id, fork_message_id, archived_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      source_session_id, fork_message_id, archived_at, deleted_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       group_id = excluded.group_id,
       title = excluded.title,
@@ -178,7 +183,8 @@ export function createGroupsStore(store: Store): GroupsStore {
       updated_at = excluded.updated_at,
       source_session_id = excluded.source_session_id,
       fork_message_id = excluded.fork_message_id,
-      archived_at = excluded.archived_at
+      archived_at = excluded.archived_at,
+      deleted_at = excluded.deleted_at
   `);
   const upsertMessage = db.prepare(`
     INSERT INTO messages (id, session_id, group_id, text, member_id, role, at, seq, extra)
@@ -198,6 +204,23 @@ export function createGroupsStore(store: Store): GroupsStore {
       updated_at = excluded.updated_at
   `);
   const deleteExtra = db.prepare('DELETE FROM group_extras WHERE kind = ? AND id = ?');
+  // 先删消息再删会话本身：消息的外键指向 sessions，顺序反了会删不掉。
+  // 收件箱、压缩记录这些挂在 group_extras 里，群服务按内存状态同步时自己删。
+  const deleteSessionStatements = [
+    db.prepare('DELETE FROM messages WHERE session_id = ?'),
+    db.prepare('DELETE FROM sessions WHERE id = ?'),
+  ];
+  /** node:sqlite 没有 .transaction()，事务边界手写：中途出错整次退回，不留半个会话。 */
+  function deleteSessionRows(sessionId: string): void {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const statement of deleteSessionStatements) statement.run(sessionId);
+      db.exec('COMMIT');
+    } catch (error: unknown) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
 
   return {
     load() {
@@ -220,6 +243,7 @@ export function createGroupsStore(store: Store): GroupsStore {
         sourceSessionId: textOrNull(row.source_session_id),
         forkMessageId: textOrNull(row.fork_message_id),
         archivedAt: row.archived_at === null ? null : Number(row.archived_at),
+        deletedAt: row.deleted_at === null ? null : Number(row.deleted_at),
       }));
       const messages = (selectMessages.all() as unknown as MessageRow[]).map((row) => {
         const extra = parseJson(row.extra);
@@ -268,6 +292,7 @@ export function createGroupsStore(store: Store): GroupsStore {
         textOrNull(record.sourceSessionId),
         textOrNull(record.forkMessageId),
         timeOrNull(record.archivedAt),
+        timeOrNull(record.deletedAt),
       );
       return true;
     },
@@ -294,6 +319,9 @@ export function createGroupsStore(store: Store): GroupsStore {
         return;
       }
       upsertExtra.run(kind, id, JSON.stringify(payload), Date.now());
+    },
+    deleteSession(sessionId) {
+      deleteSessionRows(sessionId);
     },
   };
 }

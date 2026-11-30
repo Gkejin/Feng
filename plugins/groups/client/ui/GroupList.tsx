@@ -16,8 +16,13 @@ import {
   type WorkspaceData,
 } from '@host';
 import { pendingInGroup } from './reducer';
+
 import {
   archiveSessionAndSwitch,
+  emptyTrash,
+  purgeSession,
+  trashSessionAndSwitch,
+  untrashSession,
   jumpToSession,
   openSession,
   renameSession,
@@ -114,6 +119,7 @@ function renderNoticeText(text: string): ReactNode[] {
 
 type Notice =
   | { readonly kind: 'archived'; readonly text: string; readonly undoId: string }
+  | { readonly kind: 'deleted'; readonly text: string; readonly undoId: string }
   | { readonly kind: 'resumed'; readonly text: string }
   | { readonly kind: 'error'; readonly text: string; readonly retry: () => void }
   | null;
@@ -132,6 +138,9 @@ export function GroupList() {
   const [expanded, setExpanded] = useState(false);
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [menuFor, setMenuFor] = useState<string | null>(null);
+  const [trashOpen, setTrashOpen] = useState(false);
+  /** 右键打开时菜单出在鼠标处；点「⋯」按钮打开时为 null，菜单贴着按钮。 */
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
   const now = Date.now();
@@ -167,11 +176,14 @@ export function GroupList() {
   }
 
   const groupSessions = active === null ? [] : data.sessions.filter((s) => s.groupId === active.id);
+  const trashedSessions = groupSessions
+    .filter((s) => s.deletedAt !== undefined)
+    .sort((left, right) => (right.deletedAt ?? 0) - (left.deletedAt ?? 0));
   const liveSessions = groupSessions
-    .filter((s) => !s.archived)
+    .filter((s) => !s.archived && s.deletedAt === undefined)
     .sort((left, right) => right.updatedAt - left.updatedAt);
   const archivedSessions = groupSessions
-    .filter((s) => s.archived)
+    .filter((s) => s.archived && s.deletedAt === undefined)
     .sort(
       (left, right) => (right.archivedAt ?? right.updatedAt) - (left.archivedAt ?? left.updatedAt),
     );
@@ -225,6 +237,62 @@ export function GroupList() {
       });
   }
 
+  /** 删除：先进「最近删除」，7 天内能恢复；提示条带撤销，过后去「最近删除」里也找得回。 */
+  function doDelete(session: SessionView): void {
+    setMenuFor(null);
+    void trashSessionAndSwitch(session.id)
+      .then(() => {
+        setNotice({
+          kind: 'deleted',
+          text: `已把「${session.title}」移到最近删除，7 天内可以恢复`,
+          undoId: session.id,
+        });
+      })
+      .catch((error: unknown) => {
+        setNotice({
+          kind: 'error',
+          text: `没删成：${String(error)}`,
+          retry: () => doDelete(session),
+        });
+      });
+  }
+
+  function undoDelete(sessionId: string): void {
+    void untrashSession(sessionId);
+    setNotice(null);
+  }
+
+  function doUntrash(session: SessionView): void {
+    setMenuFor(null);
+    void untrashSession(session.id).catch((error: unknown) => {
+      setNotice({
+        kind: 'error',
+        text: `没恢复成：${String(error)}`,
+        retry: () => doUntrash(session),
+      });
+    });
+  }
+
+  /** 彻底删找不回，先问一次。 */
+  function doPurge(session: SessionView): void {
+    setMenuFor(null);
+    if (!window.confirm(`彻底删除「${session.title}」？连同里面的消息一起删，删了找不回。`)) return;
+    void purgeSession(session.id).catch((error: unknown) => {
+      setNotice({ kind: 'error', text: `没删成：${String(error)}`, retry: () => doPurge(session) });
+    });
+  }
+
+  function doEmptyTrash(count: number): void {
+    if (!window.confirm(`清空最近删除的 ${count} 个会话？连同消息一起删，删了找不回。`)) return;
+    void emptyTrash().catch((error: unknown) => {
+      setNotice({
+        kind: 'error',
+        text: `没清空成：${String(error)}`,
+        retry: () => doEmptyTrash(count),
+      });
+    });
+  }
+
   function doRestore(session: SessionView): void {
     setMenuFor(null);
     void restoreSession(session.id).catch((error: unknown) => {
@@ -239,6 +307,47 @@ export function GroupList() {
   function undoArchive(sessionId: string): void {
     void restoreSession(sessionId).then(() => openSession(sessionId));
     setNotice(null);
+  }
+
+  /** 「最近删除」里的一行：只能看标题、恢复或彻底删，点开不进会话。 */
+  function trashRow(session: SessionView) {
+    return (
+      <li key={session.id} data-session-id={session.id}>
+        <div className="session-row">
+          <span className="session-item is-trashed" title={session.title}>
+            <span className="session-title">{session.title}</span>
+          </span>
+          <Popover.Root
+            open={menuFor === session.id}
+            onOpenChange={(open) => setMenuFor(open ? session.id : null)}
+          >
+            <Popover.Trigger asChild>
+              <button type="button" className="icon-btn session-menu-btn" aria-label="会话菜单">
+                <Icon name="list" small />
+              </button>
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content className="popover" side="right" align="start" sideOffset={4}>
+                <ul className="menu-list" aria-label="最近删除的会话操作">
+                  <li>
+                    <button type="button" onClick={() => doUntrash(session)}>
+                      <Icon name="undo" small />
+                      恢复
+                    </button>
+                  </li>
+                  <li>
+                    <button type="button" className="menu-danger" onClick={() => doPurge(session)}>
+                      <Icon name="trash" small />
+                      彻底删除
+                    </button>
+                  </li>
+                </ul>
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
+        </div>
+      </li>
+    );
   }
 
   function sessionRow(session: SessionView, archived: boolean) {
@@ -278,6 +387,7 @@ export function GroupList() {
               onClick={() => openSession(session.id)}
               onContextMenu={(event) => {
                 event.preventDefault();
+                setMenuAt({ x: event.clientX, y: event.clientY });
                 setMenuFor(session.id);
               }}
               onKeyDown={(event) => {
@@ -300,8 +410,17 @@ export function GroupList() {
           {!isRenaming && !archived && (
             <Popover.Root
               open={menuFor === session.id}
-              onOpenChange={(open) => setMenuFor(open ? session.id : null)}
+              onOpenChange={(open) => {
+                if (open) setMenuAt(null);
+                setMenuFor(open ? session.id : null);
+              }}
             >
+              {menuAt !== null && menuFor === session.id && (
+                <Popover.Anchor
+                  className="session-menu-anchor"
+                  style={{ left: menuAt.x, top: menuAt.y }}
+                />
+              )}
               <Popover.Trigger asChild>
                 <button type="button" className="icon-btn session-menu-btn" aria-label="会话菜单">
                   <Icon name="list" small />
@@ -322,6 +441,16 @@ export function GroupList() {
                         归档
                       </button>
                     </li>
+                    <li>
+                      <button
+                        type="button"
+                        className="menu-danger"
+                        onClick={() => doDelete(session)}
+                      >
+                        <Icon name="trash" small />
+                        删除
+                      </button>
+                    </li>
                   </ul>
                 </Popover.Content>
               </Popover.Portal>
@@ -330,8 +459,17 @@ export function GroupList() {
           {!isRenaming && archived && (
             <Popover.Root
               open={menuFor === session.id}
-              onOpenChange={(open) => setMenuFor(open ? session.id : null)}
+              onOpenChange={(open) => {
+                if (open) setMenuAt(null);
+                setMenuFor(open ? session.id : null);
+              }}
             >
+              {menuAt !== null && menuFor === session.id && (
+                <Popover.Anchor
+                  className="session-menu-anchor"
+                  style={{ left: menuAt.x, top: menuAt.y }}
+                />
+              )}
               <Popover.Trigger asChild>
                 <button type="button" className="icon-btn session-menu-btn" aria-label="会话菜单">
                   <Icon name="list" small />
@@ -344,6 +482,16 @@ export function GroupList() {
                       <button type="button" onClick={() => doRestore(session)}>
                         <Icon name="undo" small />
                         恢复
+                      </button>
+                    </li>
+                    <li>
+                      <button
+                        type="button"
+                        className="menu-danger"
+                        onClick={() => doDelete(session)}
+                      >
+                        <Icon name="trash" small />
+                        删除
                       </button>
                     </li>
                   </ul>
@@ -557,6 +705,33 @@ export function GroupList() {
                   )}
                 </li>
               )}
+              {trashedSessions.length > 0 && (
+                <li>
+                  <button
+                    type="button"
+                    className="archived-toggle"
+                    onClick={() => setTrashOpen(!trashOpen)}
+                  >
+                    最近删除 {trashedSessions.length} 个
+                    <Icon name={trashOpen ? 'chevronDown' : 'chevronRight'} small />
+                  </button>
+                  {trashOpen && (
+                    <>
+                      <p className="trash-hint">放满 7 天自动彻底删除</p>
+                      <ul className="session-list is-archived" aria-label="最近删除">
+                        {trashedSessions.map((session) => trashRow(session))}
+                      </ul>
+                      <button
+                        type="button"
+                        className="link-btn menu-danger"
+                        onClick={() => doEmptyTrash(trashedSessions.length)}
+                      >
+                        清空最近删除
+                      </button>
+                    </>
+                  )}
+                </li>
+              )}
             </ul>
           )}
 
@@ -581,11 +756,15 @@ export function GroupList() {
           {notice !== null && notice.kind !== 'resumed' ? (
             <div className="notice-bar" role="status">
               <span className="notice-bar-text">{renderNoticeText(notice.text)}</span>
-              {notice.kind === 'archived' ? (
+              {notice.kind === 'archived' || notice.kind === 'deleted' ? (
                 <button
                   type="button"
                   className="link-btn"
-                  onClick={() => undoArchive(notice.undoId)}
+                  onClick={() =>
+                    notice.kind === 'archived'
+                      ? undoArchive(notice.undoId)
+                      : undoDelete(notice.undoId)
+                  }
                 >
                   撤销
                 </button>

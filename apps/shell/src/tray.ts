@@ -20,30 +20,18 @@ export interface TrayHandlers {
   currentMode?: StartMode;
 }
 
-/** 菜单结构与文案在这里定型；三档单项始终可点，当前档打勾。 */
+/**
+ * 菜单只留普通用户用得上的：打开主窗口、退出。
+ * 「用上次能用的配置启动」「安全模式启动」不放：用户 2026-12-01 说这两项普通用户用不上；
+ * 启动出错时应用自己退回上次能用的配置、界面顶上给提示。只有正处在非正常档时多一项「回到正常启动」，免得困在里面。
+ */
 export function buildTrayMenuTemplate(handlers: TrayHandlers): MenuItemConstructorOptions[] {
   const currentMode = handlers.currentMode ?? 'normal';
   return [
     { label: '打开主窗口', click: handlers.onShow },
-    { type: 'separator' },
-    {
-      label: '正常启动',
-      type: 'radio',
-      checked: currentMode === 'normal',
-      click: () => handlers.onStartWith('normal'),
-    },
-    {
-      label: '用上次能用的配置启动',
-      type: 'radio',
-      checked: currentMode === 'last-good',
-      click: () => handlers.onStartWith('last-good'),
-    },
-    {
-      label: '安全模式启动',
-      type: 'radio',
-      checked: currentMode === 'safe',
-      click: () => handlers.onStartWith('safe'),
-    },
+    ...(currentMode === 'normal'
+      ? []
+      : [{ label: '回到正常启动', click: () => handlers.onStartWith('normal') }]),
     { type: 'separator' },
     { label: '退出', click: handlers.onQuit },
   ];

@@ -81,7 +81,13 @@ describe('群与消息落盘', () => {
       expect(loaded.groups).toEqual([GROUP]);
       // 不是分叉、没归档过的会话：来源和归档时刻读回来是空的。
       expect(loaded.sessions).toEqual([
-        { ...SESSION, sourceSessionId: null, forkMessageId: null, archivedAt: null },
+        {
+          ...SESSION,
+          sourceSessionId: null,
+          forkMessageId: null,
+          archivedAt: null,
+          deletedAt: null,
+        },
       ]);
       expect(loaded.messages.map((message) => message.id)).toEqual(['m-1', 'm-2']);
       expect(loaded.messages[1]).toEqual(TOOL_CALL);
@@ -161,6 +167,27 @@ describe('群与消息落盘', () => {
       expect(store.load().messages).toEqual([]);
     } finally {
       opened.close();
+    }
+  });
+
+  it('删会话连消息一起删，别的会话不受影响，删完关库再开也没有', () => {
+    const path = tempDb();
+    const first = openStore(path, migrationsDir);
+    const store = createGroupsStore(first);
+    store.putGroup(GROUP);
+    store.putSession(SESSION);
+    store.putSession({ ...SESSION, id: 's-2', title: '留着的会话' });
+    store.putMessage(TOOL_CALL);
+    store.putMessage({ ...TOOL_CALL, id: 'm-keep', sessionId: 's-2' });
+    store.deleteSession('s-1');
+    first.close();
+    const second = openStore(path, migrationsDir);
+    try {
+      const loaded = createGroupsStore(second).load();
+      expect(loaded.sessions.map((item) => item.id)).toEqual(['s-2']);
+      expect(loaded.messages.map((item) => item.id)).toEqual(['m-keep']);
+    } finally {
+      second.close();
     }
   });
 });

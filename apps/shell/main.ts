@@ -225,6 +225,7 @@ import {
   isTaskCenterUserAction,
 } from './src/plugin-command-whitelist';
 import { buildHostStatus, DAEMON_STATUS_CHANNEL, HOST_STATUS_CHANNEL } from './src/host-status';
+import { TITLE_BAR_COLORS_CHANNEL, TITLE_BAR_HEIGHT, titleBarColorsOf } from './src/title-bar';
 import {
   attachPluginProtocol,
   attachUiProtocol,
@@ -1021,6 +1022,18 @@ function quitApp(): void {
   refreshDebugState();
   app.quit();
 }
+
+ipcMain.on(TITLE_BAR_COLORS_CHANNEL, (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) return;
+  const colors = titleBarColorsOf(payload);
+  if (colors === null || mainWindow === null || mainWindow.isDestroyed()) return;
+  try {
+    mainWindow.setTitleBarOverlay({ ...colors, height: TITLE_BAR_HEIGHT });
+  } catch (error: unknown) {
+    // 只影响三个窗口按钮的颜色，不拦别的。
+    console.warn('窗口按钮颜色没换上：', error);
+  }
+});
 
 ipcMain.handle(HOST_STATUS_CHANNEL, (event) => {
   if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
@@ -2855,6 +2868,11 @@ async function createWindow(): Promise<void> {
       ? { width: firstWidth, height: firstHeight, useContentSize: true }
       : { x: saved.x, y: saved.y, width: saved.width, height: saved.height }),
     title: getAppInfo().title,
+    // 不要 Windows 那条浅蓝标题栏：风自己的顶栏就是拖动区，最小化、最大化、关闭三个按钮画在它右侧，
+    // 颜色跟着主题由页面报上来（TITLE_BAR_COLORS_CHANNEL）。
+    titleBarStyle: 'hidden',
+    // 页面报颜色之前先用默认主题（护眼浅色）的底色，首帧不出透明块或黑块。
+    titleBarOverlay: { color: '#f4f2ec', symbolColor: '#5f5a52', height: TITLE_BAR_HEIGHT },
     // 开发时窗口和任务栏用这张图；打包后 exe 自带的图标由安装包配置给（M15）。
     icon: APP_ICON_PATH,
     // 开机自动拉起时只进托盘、不弹窗口；点托盘图标或再打开一次风才显示。

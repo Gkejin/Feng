@@ -42,6 +42,12 @@
 
   /* 状态栏最小高：状态栏和贴在它上方的提示条共用，提示条不压住状态栏的按钮。 */
   --statusbar-height: 28px;
+  /* 顶栏高：系统标题栏去掉后这一条是拖动区，整页浮层从它下面开始，窗口按钮和拖动不被盖住。 */
+  --titlebar-height: 40px;
+  /* 顶栏右端留白：Windows 画的三个窗口按钮占的宽（窗口宽减去留给页面的那段），再空一格。 */
+  --titlebar-end-space: calc(
+    100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + var(--space-4)
+  );
   /* 成员组标题到主力层的固定空白：有体检时间行和没有时保持同距。 */
   --member-header-gap: calc(
     var(--space-1) + var(--text-caption) * var(--leading-label) + var(--space-6)

@@ -1,7 +1,7 @@
 /* S09r1 页面框架：全屏单列、吸顶区、760px 中列。颜色/字号/圆角只取 tokens.css 语义令牌。 */
 .settings-page {
   position: fixed;
-  inset: 0;
+  inset: var(--titlebar-height) 0 0;
   z-index: 50;
   overflow-y: auto;
   /* 有没有滚动条内容都不动，搜索无结果时不往右跳。 */

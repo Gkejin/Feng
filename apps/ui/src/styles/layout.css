@@ -13,15 +13,26 @@
   color: var(--c-fg);
 }
 
+/* 系统标题栏已去掉：顶栏就是拖动区，右侧留出 Windows 画的三个窗口按钮的宽度。 */
 .titlebar {
   flex: none;
-  height: 40px;
+  height: var(--titlebar-height);
   display: flex;
   align-items: center;
   gap: var(--space-4);
   padding: 0 var(--space-6);
+  padding-right: var(--titlebar-end-space);
   color: var(--c-fg-muted);
   user-select: none;
+  app-region: drag;
+}
+
+.titlebar button,
+.titlebar a,
+.titlebar input,
+.titlebar select,
+.titlebar [role='button'] {
+  app-region: no-drag;
 }
 
 .titlebar-name {

@@ -208,6 +208,10 @@ const isPluginHmrEvent = (value: unknown): value is HmrEventView => {
 
 contextBridge.exposeInMainWorld('fengApp', {
   getAppInfo: () => ({ title: '风' }),
+  /** 主题换了，把顶栏的底色和字色报给主进程，三个窗口按钮跟着换色。 */
+  setTitleBarColors: (colors: { color: string; symbolColor: string }): void => {
+    ipcRenderer.send('window:title-bar-colors', colors);
+  },
   getHostStatus: (): Promise<HostStatus> =>
     ipcRenderer.invoke('host:get-status') as Promise<HostStatus>,
   onHostConnectionChange: (callback: (connected: boolean) => void): (() => void) =>

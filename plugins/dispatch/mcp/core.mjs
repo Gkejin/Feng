@@ -451,6 +451,65 @@ function summarize(task) {
   };
 }
 
+/** 插件状态快照里取一个插件的 state；回复里装的是所有插件的状态，原样给模型只是一张插件名单。 */
+function pluginState(reply, key) {
+  const states = isRecord(reply?.states) ? reply.states : {};
+  const entry = states[key];
+  return isRecord(entry?.state) ? entry.state : null;
+}
+
+/** 派活的结果：派出去了、排着等名额，还是被规则拦下。 */
+function dispatchOutcome(reply, taskId) {
+  const state = pluginState(reply, 'dispatch/state');
+  if (state === null)
+    return {
+      value: { taskId, error: '没拿到派活程序的回执，应用可能没开派活插件' },
+      isError: true,
+    };
+  const pick = (list) =>
+    (Array.isArray(list) ? list : []).filter((item) => item?.taskId === taskId).at(-1) ?? null;
+  const failure = pick(state.dispatchFailures);
+  if (failure !== null) return { value: { taskId, status: 'failed', failure }, isError: true };
+  const queued = Array.isArray(state.deferredTaskIds) && state.deferredTaskIds.includes(taskId);
+  const record = pick(state.dispatchRecords);
+  return {
+    value: {
+      taskId,
+      status: queued ? 'queued' : record !== null ? 'dispatched' : 'sent',
+      ...(record === null ? {} : { record }),
+    },
+    isError: false,
+  };
+}
+
+/** 查任务：只回任务板里的任务和决策门，带 taskId 时只回那一件。 */
+function boardOutcome(reply, taskId) {
+  const state = pluginState(reply, 'task-board/state');
+  if (state === null)
+    return { value: { error: '没拿到任务板的回执，应用可能没开任务板' }, isError: true };
+  const wanted = typeof taskId === 'string' && taskId !== '' ? taskId : '';
+  const tasks = (Array.isArray(state.tasks) ? state.tasks : []).filter(
+    (task) => wanted === '' || task?.id === wanted,
+  );
+  if (wanted !== '' && tasks.length === 0)
+    return { value: { error: `任务板上没有 ${wanted}` }, isError: true };
+  return {
+    value: {
+      tasks,
+      decisions: (Array.isArray(state.decisions) ? state.decisions : []).filter(
+        (item) => wanted === '' || item?.taskId === wanted,
+      ),
+      ...(wanted === '' ? { usageByGroup: state.usageByGroup ?? [] } : {}),
+    },
+    isError: false,
+  };
+}
+
+/** 发群消息只报送到没有，不回整份插件快照。 */
+function groupOutcome(reply) {
+  return { ok: reply !== null && reply !== undefined };
+}
+
 let requestSeq = 0;
 
 export function createMcpServer(options = {}) {
@@ -606,8 +665,21 @@ export function createMcpServer(options = {}) {
           const { value, isError } = await callCenter(name, args);
           return ok(id, toolResult(value, isError));
         }
-        const result = await sendCommand(commandFor(name, args));
-        return ok(id, toolResult(result ?? {}));
+        if (name === 'dispatch_task') {
+          const taskId =
+            typeof args['taskId'] === 'string' && args['taskId'] !== ''
+              ? args['taskId']
+              : `mcp-${process.pid}-${Date.now()}`;
+          const reply = await sendCommand(commandFor(name, { ...args, taskId }));
+          const { value, isError } = dispatchOutcome(reply, taskId);
+          return ok(id, toolResult(value, isError));
+        }
+        const reply = await sendCommand(commandFor(name, args));
+        if (name === 'query_task') {
+          const { value, isError } = boardOutcome(reply, args['taskId']);
+          return ok(id, toolResult(value, isError));
+        }
+        return ok(id, toolResult(groupOutcome(reply)));
       } catch (error) {
         return ok(
           id,

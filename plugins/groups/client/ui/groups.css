@@ -293,6 +293,14 @@
 }
 
 /* 悬停或聚焦时右端日子换成会话菜单按钮。 */
+/* 右键菜单的锚点：一个落在鼠标处的零大小点。 */
+.session-menu-anchor {
+  position: fixed;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
 .session-menu-btn {
   position: absolute;
   top: 4px;
@@ -300,8 +308,10 @@
   display: none;
 }
 
+/* 菜单开着时按钮一直在：焦点移进菜单、鼠标移开后按钮若藏起来，菜单就没了锚点，会漂到窗口左上角。 */
 .session-row:hover .session-menu-btn,
-.session-row:focus-within .session-menu-btn {
+.session-row:focus-within .session-menu-btn,
+.session-menu-btn[data-state='open'] {
   display: inline-flex;
 }
 
@@ -410,4 +420,23 @@
   flex: 0 0 auto;
   align-self: flex-start;
   white-space: nowrap;
+}
+
+/* 菜单里会删东西的那一项用警示色，和改名、归档分开。 */
+.menu-list .menu-danger {
+  color: var(--c-danger-fg);
+}
+
+/* 「最近删除」：一句保留期说明；里面的行只是标题，不可点进。 */
+.trash-hint {
+  margin: 0;
+  padding: var(--space-1) var(--space-4);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg-muted);
+}
+
+.session-item.is-trashed {
+  cursor: default;
+  color: var(--c-fg-muted);
 }

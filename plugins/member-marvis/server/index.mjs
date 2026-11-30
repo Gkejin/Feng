@@ -123,8 +123,9 @@ export default async function apply(ctx, resources) {
     driver,
     emit,
     settings: () => ctx['settings:service'],
-    pollMs: 10,
-    pollAttempts: 30,
+    // 每 2 秒看一次侧栏，最多等一小时；之前 10 毫秒 × 30 次只等 0.3 秒，回复没出来就收尾了。
+    pollMs: 2000,
+    pollAttempts: 1800,
   });
 
   const stops = [];

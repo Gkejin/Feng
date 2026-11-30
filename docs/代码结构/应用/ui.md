@@ -551,7 +551,7 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `TitleBar({…})` | 函数 | 顶栏：应用名和一句全局状态（各插件各说一段），系统窗口按钮由 Windows 自己画。 |
+| `TitleBar({…})` | 函数 | 顶栏：应用名和一句全局状态（各插件各说一段）。系统标题栏已去掉，这一条就是拖动窗口的地方；最小化、最大化、关闭由 Windows 画在右侧，颜色跟着主题换。 |
 | `SideShortcut` | 接口 | 左栏底的一个入口：独立的几张页（记忆管理、知识中心、定时派活）从这里进。 |
 | `Regions({…})` | 函数 |  |
 | `StatusBar({…})` | 函数 |  |
@@ -716,6 +716,15 @@
 | `ThreadComponents` | 类型 | Optional component overrides for the thread. `AssistantMessage` and `Welcome` replace whole sections; the message slots override tool calls, part groups, and the pending indicator. Tool UIs registered by name (toolkit `render`, `useAssistantDataUI`) take precedence over `ToolFallback`. When `TaskGroup` is set, tool calls that carry a nested conversation and have no registered UI render through it instead of the tool group; without it they render like any other tool call. `ComposerExtra` renders in the composer's action row beside the attach button. |
 | `ThreadProps` | 类型 |  |
 | `Thread({…})` | 函数 |  |
+
+### `src/components/title-bar-colors.ts`
+
+顶栏右侧的三个窗口按钮由 Windows 画；主题一换，把顶栏的底色和字色报给主进程，按钮跟着换。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `reportTitleBarColors(titlebar)` | 函数 |  |
+| `watchTitleBarColors(titlebar)` | 函数 | 根元素的属性（主题、深浅色）或 <head> 里的样式表一变就重报；返回停止监听的函数。 |
 
 ### `src/components/tool-fallback.aui.tsx`
 

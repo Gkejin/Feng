@@ -616,6 +616,17 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `currentTaskMcpPipePath()` | 函数 |  |
 | `startTaskMcpPipe(sendCommand, options)` | 函数 |  |
 
+### `src/title-bar.ts`
+
+风自己画顶栏：系统那条标题栏去掉，只留三个窗口按钮叠在顶栏右侧。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `TITLE_BAR_COLORS_CHANNEL` | 常量 | 页面报顶栏颜色用的通道：主题一换，三个窗口按钮的底色和图标色跟着换。 |
+| `TITLE_BAR_HEIGHT` | 常量 | 和页面 .titlebar 的高度一致。 |
+| `TitleBarColors` | 接口 |  |
+| `titleBarColorsOf(payload)` | 函数 | 只收两个十六进制颜色；别的一概不认，页面传什么都不能让主进程出错。 |
+
 ### `src/tray.ts`
 
 | 导出 | 种类 | 说明 |
@@ -623,7 +634,7 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `TRAY_ICON_PATH` | 常量 | 托盘图标：tray.png 是 100% 缩放的 16 像素图，同目录带 |
 | `APP_ICON_PATH` | 常量 |  |
 | `TrayHandlers` | 接口 |  |
-| `buildTrayMenuTemplate(handlers)` | 函数 | 菜单结构与文案在这里定型；三档单项始终可点，当前档打勾。 |
+| `buildTrayMenuTemplate(handlers)` | 函数 | 菜单只留普通用户用得上的：打开主窗口、退出。「用上次能用的配置启动」「安全模式启动」不放：用户 2026-12-01 说这两项普通用户用不上；启动出错时应用自己退回上次能用的配置、界面顶上给提示。只有正处在非正常档时多一项「回到正常启动」，免得困在里面。 |
 | `createTray(handlers)` | 函数 |  |
 
 ### `src/ui-protocol.ts`

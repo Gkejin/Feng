@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ACTIVITY_JUMP } from '../host/contracts/activity';
 import { Icon, type IconName } from '../host/kit/icons';
 import type { RegionId } from '../host/contracts/slots';
@@ -11,6 +11,7 @@ import {
   useService,
 } from '../host/react';
 import { ActivityInbox } from './inbox/ActivityInbox';
+import { watchTitleBarColors } from './title-bar-colors';
 import './inbox/activity.css';
 import { UsageStatus } from './status/UsageCard';
 import { UpdateNotice } from './update/UpdateNotice';
@@ -71,7 +72,10 @@ function NarrowEntry({
   );
 }
 
-/** 顶栏：应用名和一句全局状态（各插件各说一段），系统窗口按钮由 Windows 自己画。 */
+/**
+ * 顶栏：应用名和一句全局状态（各插件各说一段）。系统标题栏已去掉，这一条就是拖动窗口的地方；
+ * 最小化、最大化、关闭由 Windows 画在右侧，颜色跟着主题换。
+ */
 export function TitleBar({
   notice,
   onNotice,
@@ -82,8 +86,10 @@ export function TitleBar({
   readonly narrow: boolean;
 }) {
   const jump = useService(ACTIVITY_JUMP);
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => watchTitleBarColors(ref.current), []);
   return (
-    <header className="titlebar">
+    <header className="titlebar" ref={ref}>
       {narrow && <NarrowEntry region="left" label="会话列表" icon="list" />}
       <h1 className="titlebar-name">风</h1>
       {notice !== '' && (

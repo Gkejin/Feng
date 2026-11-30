@@ -41,6 +41,7 @@ const migrationNames = [
   '014-worktree-undo.sql',
   '015-groups-extras.sql',
   '016-approval-cards.sql',
+  '017-session-trash.sql',
 ];
 
 describe('迁移脚本复制', () => {

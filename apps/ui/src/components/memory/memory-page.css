@@ -1,7 +1,7 @@
 /* 记忆管理独立页：宽档三栏 232 / 自适应 / 272；窄于 1280 右栏收成入口条，点开是抽屉。 */
 .memory-page {
   position: fixed;
-  inset: 0 0 var(--statusbar-height);
+  inset: var(--titlebar-height) 0 var(--statusbar-height);
   z-index: 100;
   display: flex;
   flex-direction: column;

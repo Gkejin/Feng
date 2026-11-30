@@ -81,6 +81,7 @@ function sessionRecord(session) {
     sourceSessionId: session.sourceSessionId ?? null,
     forkMessageId: session.forkMessageId ?? null,
     archivedAt: session.archivedAt ?? null,
+    deletedAt: session.deletedAt ?? null,
   };
 }
 
@@ -98,6 +99,7 @@ function sessionFromRecord(record) {
   if (typeof record.sourceSessionId === 'string') session.sourceSessionId = record.sourceSessionId;
   if (typeof record.forkMessageId === 'string') session.forkMessageId = record.forkMessageId;
   if (typeof record.archivedAt === 'number') session.archivedAt = record.archivedAt;
+  if (typeof record.deletedAt === 'number') session.deletedAt = record.deletedAt;
   return session;
 }
 
@@ -213,6 +215,7 @@ const IN_MEMORY = Object.freeze({
   restore() {},
   sync() {},
   saveItems() {},
+  deleteSession() {},
 });
 
 export function createGroupsPersistence(store) {
@@ -352,6 +355,12 @@ export function createGroupsPersistence(store) {
       }
       syncNewMessages(state);
       syncExtras(state);
+    },
+    /** 删会话：库里连消息一起删，记过的写入痕迹也清掉，免得下次当成没变。 */
+    deleteSession(sessionId, messageIds) {
+      if (typeof store.deleteSession === 'function') store.deleteSession(sessionId);
+      written.delete(`session:${sessionId}`);
+      for (const id of messageIds) settled.delete(id);
     },
   };
 }

@@ -176,4 +176,65 @@ describe('M9 MCP 最小服务', () => {
       }),
     ).toMatchObject({ result: { isError: true, content: [{ type: 'text' }] } });
   });
+  it('派活和查任务只回自己那件的结果，不回整份插件快照', async () => {
+    const { createMcpServer } = await loadCore();
+    const states = {
+      'dispatch/state': {
+        state: {
+          dispatchRecords: [{ taskId: 'a', memberId: 'feng' }],
+          dispatchFailures: [{ taskId: 'b', memberId: 'x', reasons: ['规则拦下'] }],
+          deferredTaskIds: ['c'],
+        },
+      },
+      'task-board/state': {
+        state: {
+          tasks: [
+            { id: 'a', title: '甲' },
+            { id: 'z', title: '乙' },
+          ],
+          decisions: [],
+          usageByGroup: [],
+        },
+      },
+      'groups/state': { state: { groups: [] } },
+    };
+    const server = createMcpServer({ sendCommand: () => Promise.resolve({ states }) });
+    await rpc(server, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-06-18' },
+    });
+    await rpc(server, { jsonrpc: '2.0', method: 'notifications/initialized' });
+    const call = async (name: string, args: Rpc) => {
+      const reply = (await rpc(server, {
+        jsonrpc: '2.0',
+        id: 9,
+        method: 'tools/call',
+        params: { name, arguments: args },
+      })) as {
+        result: { isError: boolean; content: { text: string }[] };
+      };
+      return {
+        isError: reply.result.isError,
+        value: JSON.parse(reply.result.content[0]!.text) as Rpc,
+      };
+    };
+    expect(await call('dispatch_task', { taskId: 'a', title: 't', text: 'x' })).toMatchObject({
+      isError: false,
+      value: { status: 'dispatched' },
+    });
+    expect(await call('dispatch_task', { taskId: 'b', title: 't', text: 'x' })).toMatchObject({
+      isError: true,
+      value: { status: 'failed' },
+    });
+    expect(await call('dispatch_task', { taskId: 'c', title: 't', text: 'x' })).toMatchObject({
+      isError: false,
+      value: { status: 'queued' },
+    });
+    const one = await call('query_task', { taskId: 'a' });
+    expect(one.value).toEqual({ tasks: [{ id: 'a', title: '甲' }], decisions: [] });
+    expect(JSON.stringify(one.value)).not.toContain('groups/state');
+    expect(await call('query_task', { taskId: 'none' })).toMatchObject({ isError: true });
+  });
 });
