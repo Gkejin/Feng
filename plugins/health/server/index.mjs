@@ -1,0 +1,218 @@
+/**
+ * 体检插件入口：启动时只登记服务 health:report 和命令 runHealthCheck，不开定时器。
+ * 体检只在被调用时跑一次，跑完把结果发成 health/report 事件。
+ */
+import { join } from 'node:path';
+import process from 'node:process';
+
+import {
+  HEALTH_COMMAND_EVENT,
+  HEALTH_PROGRESS_EVENT,
+  HEALTH_REPORT_EVENT,
+  HEALTH_SERVICE_NAME,
+  RUN_HEALTH_CHECK_OP,
+  runHealthCheck,
+} from '../check.mjs';
+import {
+  createHealthDependencies,
+  bindControlledFs,
+  readEnvironmentFromProcess,
+} from '../exec.mjs';
+import { createDataDirProbe } from '../data-dir.mjs';
+
+const PLUGIN_ID = 'health';
+const MEMBER_REGISTRY_COMMAND_EVENT = 'member-registry/command';
+const MEMBER_REGISTRY_STATE_EVENT = 'member-registry/state';
+
+/**
+ * 成员列表由成员注册表经 `member-registry/state` 报来，不写死，也不直接取它登记的服务：
+ * 没声明依赖就取会抛错，声明成依赖又会让注册表没装时体检也起不来。没收到名单就当没有成员，只查 Git。
+ */
+function membersOf(payload) {
+  const list = Array.isArray(payload?.members) ? payload.members : [];
+  return list
+    .filter((member) => typeof member?.id === 'string' && member.id !== '')
+    .map((member) => ({
+      id: member.id,
+      label: typeof member.label === 'string' && member.label !== '' ? member.label : member.id,
+    }));
+}
+
+/**
+ * 体检需要检查 PATH 上的可执行文件与常见安装位置。固定安装位置声明在清单的
+ * fengApp.readonlyPaths，由基座展开；这里只补清单声明不了的动态目录：
+ * PATH 各条目。一律走 ctx.fs 的只读放行，不给写权限；exec 走基座台账。
+ */
+function controlledHealthFs(ctx) {
+  if (typeof ctx?.fs !== 'function') {
+    return null;
+  }
+  const readonlyAllow = [];
+  const add = (value) => {
+    if (typeof value === 'string' && value !== '' && !readonlyAllow.includes(value)) {
+      readonlyAllow.push(value);
+    }
+  };
+  const rawPath = process.env['PATH'] ?? '';
+  const separator = rawPath.includes(';') || /^[A-Za-z]:[\\/]/u.test(rawPath) ? ';' : ':';
+  for (const entry of rawPath.split(separator)) {
+    add(entry.trim().replace(/^"(.*)"$/u, '$1'));
+  }
+  return readonlyAllow.length === 0 ? ctx.fs() : ctx.fs({ readonlyAllow });
+}
+
+/** 预热安装目录列表和 PATH 候选文件，让同步的 PATH 解析、Marvis 版本比较保持原行为。 */
+async function prewarmInstallDirectories(fs, env) {
+  const cache = new Map();
+  const fileCache = new Map();
+  if (fs === null || typeof fs.list !== 'function') {
+    return { cache, fileCache };
+  }
+  const dirs = [];
+  const add = (value) => {
+    if (typeof value === 'string' && value !== '' && !dirs.includes(value)) {
+      dirs.push(value);
+    }
+  };
+  const rawPath = typeof env.PATH === 'string' ? env.PATH : '';
+  const separator = rawPath.includes(';') || /^[A-Za-z]:[\\/]/u.test(rawPath) ? ';' : ':';
+  const pathDirs = rawPath
+    .split(separator)
+    .map((entry) => entry.trim().replace(/^"(.*)"$/u, '$1'))
+    .filter((dir) => dir !== '');
+  for (const dir of pathDirs) {
+    add(dir);
+  }
+  add(env.LOCALAPPDATA);
+  add(env.PROGRAMFILES);
+  add(env['PROGRAMFILES(X86)']);
+  for (const root of [env.PROGRAMFILES, env['PROGRAMFILES(X86)']]) {
+    if (typeof root === 'string' && root !== '') {
+      add(join(root, 'Tencent', 'Marvis', 'Application'));
+    }
+  }
+  await Promise.all(
+    dirs.map(async (dir) => {
+      try {
+        cache.set(dir, await fs.list(dir));
+      } catch {
+        cache.set(dir, []);
+      }
+    }),
+  );
+  if (typeof fs.exists === 'function') {
+    // 只为还在用的成员命令和 Git 预热；Qoder、CodeBuddy、DSH 已停用，不再找。
+    const commands = ['claude', 'codex', 'git'];
+    const extensions = [''];
+    for (const ext of (env.PATHEXT ?? '.EXE;.CMD;.BAT;.COM').split(';')) {
+      const value = ext.trim();
+      if (value !== '') {
+        extensions.push(value, value.toLowerCase());
+      }
+    }
+    const candidates = [];
+    for (const dir of pathDirs) {
+      for (const command of commands) {
+        for (const extension of extensions) {
+          candidates.push(join(dir, command + extension));
+        }
+      }
+    }
+    for (const root of [env.PROGRAMFILES, env['PROGRAMFILES(X86)']]) {
+      if (typeof root === 'string' && root !== '') {
+        for (const version of cache.get(join(root, 'Tencent', 'Marvis', 'Application')) ?? []) {
+          candidates.push(join(root, 'Tencent', 'Marvis', 'Application', version, 'Marvis.exe'));
+        }
+      }
+    }
+    await Promise.all(
+      candidates.map(async (path) => {
+        try {
+          fileCache.set(path, await fs.exists(path));
+        } catch {
+          fileCache.set(path, false);
+        }
+      }),
+    );
+  }
+  return { cache, fileCache };
+}
+
+export default function apply(ctx, resources) {
+  let members = [];
+  const stopRoster = ctx.on(MEMBER_REGISTRY_STATE_EVENT, (payload) => {
+    members = membersOf(payload);
+  });
+  // 比体检先装好的注册表已经报过一次名单，这里再要一份；注册表后装好时会自己报。
+  ctx.emit(MEMBER_REGISTRY_COMMAND_EVENT, { op: 'list' });
+  const controlledFs = controlledHealthFs(ctx);
+  bindControlledFs(controlledFs);
+  const controlledExec = resources?.exec ?? null;
+  const emitReport = (report) => {
+    ctx.emit(HEALTH_REPORT_EVENT, {
+      type: HEALTH_REPORT_EVENT,
+      pluginId: PLUGIN_ID,
+      report,
+      at: report.checkedAt,
+    });
+  };
+  const emitProgress = (row, done, total) => {
+    ctx.emit(HEALTH_PROGRESS_EVENT, {
+      type: HEALTH_PROGRESS_EVENT,
+      pluginId: PLUGIN_ID,
+      done,
+      total,
+      row,
+      at: Date.now(),
+    });
+  };
+
+  const service = {
+    async runHealthCheck(overrides = {}) {
+      const readEnvironment = overrides.readEnvironment ?? readEnvironmentFromProcess;
+      const env = await readEnvironment();
+      const { cache: listCache, fileCache } = await prewarmInstallDirectories(controlledFs, env);
+      const dependencies = {
+        ...createHealthDependencies({
+          fs: controlledFs,
+          exec: controlledExec,
+          listCache,
+          fileCache,
+          env,
+          ...overrides,
+          readEnvironment,
+        }),
+        members: [...members],
+        probeDataDir: overrides.probeDataDir ?? createDataDirProbe(ctx, resources),
+        onRow: emitProgress,
+      };
+      const report = await runHealthCheck(dependencies);
+      emitReport(report);
+      return report;
+    },
+  };
+
+  const provided = resources.provide(HEALTH_SERVICE_NAME, service);
+  const stopCommand = ctx.on(HEALTH_COMMAND_EVENT, (payload) => {
+    if (payload?.op !== RUN_HEALTH_CHECK_OP) {
+      return undefined;
+    }
+    return service.runHealthCheck(payload.options ?? {});
+  });
+
+  return () => {
+    if (typeof stopCommand === 'function') {
+      stopCommand();
+    }
+    if (typeof stopRoster === 'function') {
+      stopRoster();
+    }
+    if (
+      provided !== null &&
+      typeof provided === 'object' &&
+      typeof provided.dispose === 'function'
+    ) {
+      provided.dispose();
+    }
+  };
+}

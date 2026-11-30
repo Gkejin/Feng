@@ -1,0 +1,103 @@
+# agent-core
+
+<!-- 本页由 scripts/gen-code-docs.mjs 从代码生成，别手改；改了代码跑 pnpm docs:gen。 -->
+
+位置：`packages/agent-core`（包名 `@feng/agent-core`）
+
+Agent 循环内核：风的智能体循环与类型，从 pi 1.5.2 改出，供各应用共用。
+
+## 文件
+
+### `src/agent-loop.ts`
+
+Agent loop that works with AgentMessage throughout. Transforms to Message[] only at the LLM call boundary.
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `AgentEventSink` | 类型 |  |
+| `DEFAULT_AGENT_IDENTITY` | 常量 | Request identity of agent loops: pi-ai's defaults with provider attribution to pi. `AgentLoopConfig.identity` overrides it field by field. |
+| `agentLoop(prompts, context, config, signal, streamFn)` | 函数 | Start an agent loop with a new prompt message. The prompt is added to the context and events are emitted for it. |
+| `agentLoopContinue(context, config, signal, streamFn)` | 函数 | Continue an agent loop from the current context without adding a new message. Used for retries - context already has user message or tool results. |
+| `runAgentLoop(prompts, context, config, emit, signal, streamFn)` | 函数 |  |
+| `runAgentLoopContinue(context, config, emit, signal, streamFn)` | 函数 |  |
+| `ToolCallHooks` | 类型 | The `beforeToolCall` and `afterToolCall` hooks of {@link AgentLoopConfig}. |
+| `RunToolCallOptions` | 接口 | Options for {@link runToolCall}. |
+| `runToolCall(toolCall, options)` | 函数 | Run one tool call through the same steps as a model-issued call: argument preparation, schema validation, `beforeToolCall`, execution, and `afterToolCall`. Emits no events and adds no messages. Tools that call other tools use this so the hooks (for example permission checks) apply to those calls too. |
+
+### `src/agent.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `QueueMode` | 转出 | 从 ./types.ts |
+| `AgentInitialState` | 类型 | Initial state for {@link Agent}. `systemPrompt` and `tools` become the leading system message unless `messages` already starts with one. |
+| `AgentOptions` | 接口 | Options for constructing an {@link Agent}. |
+| `Agent` | 类 | Stateful wrapper around the low-level agent loop. |
+
+### `src/index.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `Agent` | 转出 | 从 ./agent.ts |
+| `agentLoop、agentLoopContinue、runAgentLoop、runAgentLoopContinue、runToolCall` | 转出 | 从 ./agent-loop.ts |
+| `streamProxy` | 转出 | 从 ./proxy.ts |
+| `getDefaultStreamFn、setDefaultStreamFn` | 转出 | 从 ./stream-fn.ts |
+| `AgentContext、AgentEvent、AgentLoopConfig、AgentMessage、AgentState、AgentTool、AgentToolResult、AgentToolUpdateCallback、AnyAgentTool、AnyApiModel、FinishTurn、PrepareRequest、QueueMode、StreamFn、ToolExecutionMode` | 转出 | 从 ./types.ts |
+
+### `src/proxy.ts`
+
+Proxy stream function for apps that route LLM calls through a server. The server manages auth and proxies requests to LLM providers.
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `ProxyAssistantMessageEvent` | 类型 | Proxy event types - server sends these with partial field stripped to reduce bandwidth. |
+| `ProxyStreamOptions` | 接口 |  |
+| `streamProxy(model, context, options)` | 函数 |  |
+
+### `src/stream-fn.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `setDefaultStreamFn(streamFn)` | 函数 | Configure the fallback used by Agent and low-level loops when callers omit streamFn. |
+| `getDefaultStreamFn()` | 函数 |  |
+
+### `src/truthy-or.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `truthyOr(value, fallback)` | 函数 | Preserve the original truthy-fallback behavior without `\|\|`. |
+
+### `src/types.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `AnyApiModel` | 类型 | Explicit, any-free replacements for pi's permissive generic defaults. |
+| `AnyToolResult` | 类型 |  |
+| `StreamFn` | 类型 | Stream function used by the agent loop. `Models.streamSimple` satisfies this shape. |
+| `ToolExecutionMode` | 类型 | Configuration for how tool calls from a single assistant message are executed. |
+| `QueueMode` | 类型 | Controls how many queued user messages are injected when the agent loop reaches a queue drain point. |
+| `AgentToolCall` | 类型 | A single tool call content block emitted by an assistant message. |
+| `BeforeToolCallResult` | 接口 | Result returned from `beforeToolCall`. |
+| `AfterToolCallResult` | 接口 | Partial override returned from `afterToolCall`. |
+| `BeforeToolCallContext` | 接口 | Context passed to `beforeToolCall`. |
+| `AfterToolCallContext` | 接口 | Context passed to `afterToolCall`. |
+| `AgentTurnContext` | 接口 | Context passed to completed-turn callbacks. |
+| `AgentTurnDecision` | 类型 | Decision returned by {@link FinishTurn}. Returning undefined preserves normal scheduling. |
+| `FinishTurn` | 类型 | Called after a completed assistant turn and all of its tool-result messages, but before `turn_end`. On a normal turn, `{ action: "continue" }` ensures one next provider request. Tool-result, steering, or follow-up scheduling can satisfy that request and adds no extra request; otherwise the loop continues once with the current context. Error and aborted responses remain hard exits. |
+| `AgentLoopTurnUpdate` | 接口 | Replacement runtime state used by the agent loop before starting another provider request. |
+| `PrepareRequestContext` | 接口 | Runtime state available immediately before a conversational provider request. |
+| `AgentRequestUpdate` | 类型 | Replacement runtime state for the provider request being prepared. |
+| `PrepareRequest` | 类型 | Called immediately before every conversational provider request, including the first. Pending messages have already been appended and emitted when this callback runs. |
+| `PrepareNextTurnContext` | 类型 |  |
+| `AgentLoopConfig` | 接口 |  |
+| `ThinkingLevel` | 类型 | Thinking/reasoning level for models that support it. Note: "xhigh" and "max" are only supported by selected model families. Use model thinking-level metadata from |
+| `CustomAgentMessages` | 接口 |  |
+| `AgentMessage` | 类型 |  |
+| `AgentState` | 接口 | Public agent state. |
+| `AgentToolResult` | 接口 | Final or partial result produced by a tool. |
+| `AgentToolCallOutcome` | 接口 | Final outcome of a tool call after hooks ran. |
+| `AgentToolUpdateCallback` | 类型 | Callback used by tools to stream partial execution updates. |
+| `AgentToolParams` | 类型 | The arguments type of a tool with parameter schema `TParameters`: pi-schema's `Static<TParameters>` (the builders' type, TypeBox's for the common TypeBox kinds, else `unknown`), and `unknown` for `AnyAgentTool`. |
+| `AgentTool` | 接口 | Tool definition used by the agent runtime. `parameters` is any JSON Schema object; see {@link AgentToolParams} for the type `execute` receives. |
+| `AnyAgentTool` | 接口 | A tool whose argument schema is opaque to the runtime; no `any` needed at call sites. |
+| `AgentContext` | 接口 | Context snapshot passed into the low-level agent loop. |
+| `AgentEvent` | 类型 | Events emitted by the Agent for UI updates. |

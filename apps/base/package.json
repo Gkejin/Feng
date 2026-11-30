@@ -1,0 +1,18 @@
+{
+  "name": "@feng/base",
+  "version": "0.0.0",
+  "license": "MIT",
+  "description": "基座：装卸插件、在插件之间传消息，给插件提供存档、定时器、受控执行这些共用服务",
+  "private": true,
+  "type": "commonjs",
+  "dependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@feng/contracts": "workspace:*",
+    "@feng/store": "workspace:*",
+    "ws": "catalog:",
+    "chokidar": "catalog:"
+  },
+  "devDependencies": {
+    "@types/ws": "catalog:"
+  }
+}

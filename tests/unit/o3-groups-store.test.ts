@@ -1,0 +1,166 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createGroupsStore, openStore } from '../../packages/store/src/index';
+
+const migrationsDir = fileURLToPath(new URL('../../packages/store/migrations', import.meta.url));
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function tempDb(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'o3-groups-store-'));
+  dirs.push(dir);
+  return join(dir, 'settings.db');
+}
+
+const GROUP = {
+  id: 'g-1',
+  name: '文档站重构',
+  roles: ['管家', '执行成员'],
+  roster: [{ id: 'fake-member', name: '假成员（M5）', status: 'idle', worktreeId: '' }],
+  createdAt: 1000,
+  updatedAt: 1000,
+};
+const SESSION = {
+  id: 's-1',
+  groupId: 'g-1',
+  title: '清掉旧的构建目录',
+  titleSource: 'first-message',
+  archived: false,
+  createdAt: 1100,
+  updatedAt: 1200,
+};
+const TOOL_CALL = {
+  id: 'm-2',
+  sessionId: 's-1',
+  groupId: 'g-1',
+  text: '删除旧的构建目录 build',
+  memberId: 'fake-member',
+  role: 'tool_call',
+  at: 1300,
+  seq: 2,
+  extra: {
+    round: 1,
+    updatedAt: 1350,
+    detail: { toolCallId: 'call-1', kind: 'delete', status: 'completed', approval: 'approved' },
+  },
+};
+
+describe('群与消息落盘', () => {
+  it('群、会话、带细节的时间线条目写进去，关库再开原样读回来', () => {
+    const path = tempDb();
+    const first = openStore(path, migrationsDir);
+    const store = createGroupsStore(first);
+    expect(store.putGroup(GROUP)).toBe(true);
+    expect(store.putSession(SESSION)).toBe(true);
+    expect(
+      store.putMessage({
+        id: 'm-1',
+        sessionId: 's-1',
+        groupId: 'g-1',
+        text: 'o2-danger 把旧的构建目录清掉',
+        memberId: 'user',
+        role: 'user',
+        at: 1200,
+        seq: 1,
+        extra: { recipients: ['fake-member'] },
+      }),
+    ).toBe(true);
+    expect(store.putMessage(TOOL_CALL)).toBe(true);
+    first.close();
+
+    const second = openStore(path, migrationsDir);
+    try {
+      const loaded = createGroupsStore(second).load();
+      expect(loaded.groups).toEqual([GROUP]);
+      // 不是分叉、没归档过的会话：来源和归档时刻读回来是空的。
+      expect(loaded.sessions).toEqual([
+        { ...SESSION, sourceSessionId: null, forkMessageId: null, archivedAt: null },
+      ]);
+      expect(loaded.messages.map((message) => message.id)).toEqual(['m-1', 'm-2']);
+      expect(loaded.messages[1]).toEqual(TOOL_CALL);
+      expect(loaded.messages[0]?.extra).toEqual({ recipients: ['fake-member'] });
+    } finally {
+      second.close();
+    }
+  });
+
+  it('同一编号再写就是覆盖：回复长了、群改了角色都只留最新一份', () => {
+    const opened = openStore(tempDb(), migrationsDir);
+    try {
+      const store = createGroupsStore(opened);
+      store.putGroup(GROUP);
+      store.putSession(SESSION);
+      store.putMessage(TOOL_CALL);
+      store.putGroup({ ...GROUP, roles: ['主脑'], updatedAt: 2000 });
+      store.putMessage({
+        ...TOOL_CALL,
+        text: '删除旧的构建目录 build（第二次）',
+        extra: { ...TOOL_CALL.extra, updatedAt: 2100 },
+      });
+      const loaded = store.load();
+      expect(loaded.groups).toHaveLength(1);
+      expect(loaded.groups[0]?.roles).toEqual(['主脑']);
+      expect(loaded.groups[0]?.updatedAt).toBe(2000);
+      expect(loaded.messages).toHaveLength(1);
+      expect(loaded.messages[0]?.text).toBe('删除旧的构建目录 build（第二次）');
+      expect(loaded.messages[0]?.extra['updatedAt']).toBe(2100);
+    } finally {
+      opened.close();
+    }
+  });
+
+  it('分叉来源和归档时刻跟着会话存；别的状态按类别和编号存，给 null 就删', () => {
+    const opened = openStore(tempDb(), migrationsDir);
+    try {
+      const store = createGroupsStore(opened);
+      store.putGroup(GROUP);
+      store.putSession({
+        ...SESSION,
+        id: 's-fork',
+        sourceSessionId: 's-1',
+        forkMessageId: 'm-2',
+        archived: true,
+        archivedAt: 1500,
+      });
+      store.putExtra('queue', 's-fork', [{ id: 'q-1', record: { text: '排着的' } }]);
+      store.putExtra('draft', 'new:g-1', { text: '没发的', attachments: [] });
+      const loaded = store.load();
+      expect(loaded.sessions[0]).toMatchObject({
+        sourceSessionId: 's-1',
+        forkMessageId: 'm-2',
+        archivedAt: 1500,
+      });
+      expect(loaded.extras).toEqual([
+        { kind: 'draft', id: 'new:g-1', payload: { text: '没发的', attachments: [] } },
+        { kind: 'queue', id: 's-fork', payload: [{ id: 'q-1', record: { text: '排着的' } }] },
+      ]);
+      store.putExtra('queue', 's-fork', null);
+      expect(store.load().extras.map((extra) => extra.kind)).toEqual(['draft']);
+    } finally {
+      opened.close();
+    }
+  });
+
+  it('没进群的临时会话和它的消息不落盘，也不报错', () => {
+    const opened = openStore(tempDb(), migrationsDir);
+    try {
+      const store = createGroupsStore(opened);
+      expect(store.putSession({ ...SESSION, id: 'idle', groupId: '' })).toBe(false);
+      expect(store.putMessage({ ...TOOL_CALL, sessionId: 'idle', groupId: '' })).toBe(false);
+      store.putGroup(GROUP);
+      store.putSession(SESSION);
+      // 会话在、但群号对不上：也不写，免得消息挂到别的群下面。
+      expect(store.putMessage({ ...TOOL_CALL, groupId: 'g-other' })).toBe(false);
+      expect(store.load().messages).toEqual([]);
+    } finally {
+      opened.close();
+    }
+  });
+});

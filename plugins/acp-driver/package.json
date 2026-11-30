@@ -1,0 +1,22 @@
+{
+  "name": "@feng/plugin-acp-driver",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "fengApp": {
+    "id": "acp-driver",
+    "title": "ACP 成员驱动",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [],
+    "requires": [
+      "member-registry:registry"
+    ],
+    "slots": [],
+    "permissions": []
+  },
+  "dependencies": {
+    "@feng/contracts": "workspace:*"
+  }
+}

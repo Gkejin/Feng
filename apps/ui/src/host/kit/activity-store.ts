@@ -1,0 +1,294 @@
+/**
+ * S25 活动收件箱与卡片的数据层：只从已有事件读字段，不自己编数字。
+ * 线上只有 groups/state：收件箱三类、群后端记下的用量（报没报 token、估算、币种）和压缩次数都在里面。
+ * usage/updated、context/compacted 只从测试事件进来，跟群状态落同一段。已读是本地快照，标看过不删条目。
+ */
+import type { PluginHost } from '../define';
+import { formatUsageCost } from '../../../../../packages/usage/src/index.mjs';
+import { asDict, count, list, text } from './read';
+import { createStore, useStore, type StoreApi } from './store';
+
+export type InboxKind = 'waiting_reply' | 'new_reply' | 'progress';
+
+export interface ActivityItem {
+  readonly id: string;
+  readonly sessionId: string;
+  readonly groupId: string;
+  readonly memberId: string;
+  readonly kind: InboxKind;
+  readonly reason: string;
+  readonly message: string;
+  readonly at: number;
+  readonly groupName: string;
+  readonly memberName: string;
+  readonly read: boolean;
+}
+
+export interface UsageRow {
+  readonly used: number;
+  readonly size: number;
+  readonly cost: number | null;
+  readonly currency: string;
+  readonly estimated: boolean;
+  readonly at: number;
+  readonly reported: boolean;
+}
+
+export interface ActivityState {
+  readonly items: readonly ActivityItem[];
+  readonly usage: Readonly<Record<string, UsageRow>>;
+  readonly compacts: Readonly<Record<string, number>>;
+  readonly lastCompactAt: Readonly<Record<string, number>>;
+  readonly noUsage: ReadonlySet<string>;
+  readonly undo: readonly string[];
+  readonly names: Readonly<Record<string, string>>;
+  readonly groupNames: Readonly<Record<string, string>>;
+  /** 有人从命令面板点了「收件箱」：加一次，浮层看见就开；关掉不再改这个数。 */
+  readonly openRequest: number;
+}
+
+const EMPTY: ActivityState = {
+  items: [],
+  usage: {},
+  compacts: {},
+  lastCompactAt: {},
+  noUsage: new Set<string>(),
+  undo: [],
+  names: {},
+  groupNames: {},
+  openRequest: 0,
+};
+
+const store: StoreApi<ActivityState> = createStore<ActivityState>(() => EMPTY);
+
+/**
+ * 一个成员的一条用量：报了 token 数就记数、移出「没报」；没报就记进「没报」，只报了钱也把钱留下。
+ * 群状态里后端记下的用量和测试事件都走这一段，e2e 摆出来的样子线上也真会出现。
+ */
+function applyUsage(
+  memberId: string,
+  record: Record<string, unknown>,
+  usage: Record<string, UsageRow>,
+  noUsage: Set<string>,
+): void {
+  const used = count(record['used'], -1);
+  const size = count(record['size'], -1);
+  const rawCost = record['cost'];
+  const costObject = asDict(rawCost);
+  const cost =
+    typeof rawCost === 'number'
+      ? rawCost
+      : costObject['amount'] !== undefined
+        ? count(costObject['amount'], -1)
+        : null;
+  const currency = text(record['currency'], text(costObject['currency']));
+  const hasTokens = record['tokenReported'] !== false && used >= 0 && size > 0;
+  if (hasTokens) noUsage.delete(memberId);
+  else noUsage.add(memberId);
+  const hasCost = cost !== null && cost >= 0;
+  if (!hasTokens && !hasCost) return;
+  usage[memberId] = {
+    used: hasTokens ? used : 0,
+    size: hasTokens ? size : 0,
+    cost: hasCost ? cost : null,
+    currency,
+    estimated: record['estimated'] === true,
+    at: count(record['at'], Date.now()),
+    reported: hasTokens,
+  };
+}
+
+/** 事件落地：真事件和测试事件走同一条路，保证 e2e 造出来的状态和线上一致。 */
+export function applyActivityEvent(type: string, event: Record<string, unknown>): void {
+  if (type === 'groups/state') {
+    const state = asDict(event['state']);
+    if (Object.keys(state).length === 0) return;
+    const names: Record<string, string> = {};
+    for (const member of list(state['availableMembers'])) {
+      const record = asDict(member);
+      const id = text(record['id']);
+      if (id !== '') names[id] = text(record['label'], id);
+    }
+    const groupNames: Record<string, string> = {};
+    for (const group of list(state['groups'])) {
+      const record = asDict(group);
+      const id = text(record['id']);
+      if (id !== '') groupNames[id] = text(record['name'], id);
+    }
+    const items = [...store.getState().items];
+    for (const raw of list(state['inbox'])) {
+      const record = asDict(raw);
+      const id = text(record['id']);
+      if (id === '') continue;
+      const item: ActivityItem = {
+        id,
+        sessionId: text(record['sessionId'], 'idle'),
+        groupId: text(record['groupId']),
+        memberId: text(record['memberId'], 'fake-member'),
+        kind: kindOf(text(record['kind'])),
+        reason: text(record['reason']),
+        message: text(record['message']),
+        at: count(record['at'], Date.now()),
+        groupName: groupNames[text(record['groupId'])] ?? '',
+        memberName: names[text(record['memberId'])] ?? '',
+        read: false,
+      };
+      const index = items.findIndex((entry) => entry.id === id);
+      if (index >= 0) items[index] = { ...item, read: items[index]?.read ?? false };
+      else items.push(item);
+    }
+    const usage = { ...store.getState().usage };
+    const noUsage = new Set(store.getState().noUsage);
+    const view = asDict(state['usage']);
+    for (const [memberId, raw] of Object.entries(asDict(view['byMember']))) {
+      applyUsage(memberId, asDict(raw), usage, noUsage);
+    }
+    const compacts = { ...store.getState().compacts };
+    const lastCompactAt = { ...store.getState().lastCompactAt };
+    for (const raw of list(view['context'])) {
+      const record = asDict(raw);
+      const memberId = text(record['memberId']);
+      if (memberId === '') continue;
+      compacts[memberId] = (store.getState().compacts[memberId] ?? 0) + 1;
+      lastCompactAt[memberId] = count(record['at'], Date.now());
+    }
+    store.setState({ items, usage, noUsage, names, groupNames, compacts, lastCompactAt });
+    return;
+  }
+  if (type === 'usage/updated') {
+    const memberId = text(event['memberId']);
+    if (memberId === '') return;
+    if (event['noUsage'] === true || text(event['reason']) === 'no-usage') {
+      const noUsage = new Set(store.getState().noUsage);
+      noUsage.add(memberId);
+      store.setState({ noUsage });
+      return;
+    }
+    const usage = { ...store.getState().usage };
+    const noUsage = new Set(store.getState().noUsage);
+    applyUsage(memberId, event, usage, noUsage);
+    store.setState({ usage, noUsage });
+    return;
+  }
+  if (type === 'context/compacted') {
+    const memberId = text(event['memberId']);
+    if (memberId === '') return;
+    const compacts = { ...store.getState().compacts };
+    const lastCompactAt = { ...store.getState().lastCompactAt };
+    compacts[memberId] = (store.getState().compacts[memberId] ?? 0) + 1;
+    lastCompactAt[memberId] = count(event['at'], Date.now());
+    store.setState({ compacts, lastCompactAt });
+  }
+}
+
+/** 只在插件装上时调一次；卸下时退订，避免热重载重复接事件。 */
+export function startActivity(host: PluginHost): () => void {
+  const onState = (event: Record<string, unknown>): void =>
+    applyActivityEvent('groups/state', event);
+  // 插件只能收自己后端的事件；用量和压缩由群后端记进 groups/state 的 usage 里转发过来。
+  const offs = [host.events.on('groups/state', onState)];
+  const onTest = (event: Event): void => {
+    const detail = (event as CustomEvent<{ type: string; payload: Record<string, unknown> }>)
+      .detail;
+    if (detail !== undefined && typeof detail.type === 'string')
+      applyActivityEvent(detail.type, detail.payload);
+  };
+  if (typeof window !== 'undefined') window.addEventListener('s25-test-event', onTest);
+  return () => {
+    offs.forEach((off) => off());
+    if (typeof window !== 'undefined') window.removeEventListener('s25-test-event', onTest);
+  };
+}
+
+export function kindOf(value: string): InboxKind {
+  if (value === 'waiting_reply' || value === 'waiting_approval' || value === 'waiting_answer')
+    return 'waiting_reply';
+  if (value === 'progress' || value === 'completed' || value === 'stopped') return 'progress';
+  return 'new_reply';
+}
+
+export function useActivityItems(): readonly ActivityItem[] {
+  return useStore(store, (state) => state.items);
+}
+
+export function useActivityUndo(): readonly string[] {
+  return useStore(store, (state) => state.undo);
+}
+
+export function useActivityOpenRequest(): number {
+  return useStore(store, (state) => state.openRequest);
+}
+
+export function useUsageRow(memberId: string): UsageRow | undefined {
+  return useStore(store, (state) => state.usage[memberId]);
+}
+
+export function useNoUsage(memberId: string): boolean {
+  return useStore(store, (state) => state.noUsage.has(memberId));
+}
+
+export function useCompactCount(memberId: string): number {
+  return useStore(store, (state) => state.compacts[memberId] ?? 0);
+}
+
+export function useUsageByMember(): ActivityState['usage'] {
+  return useStore(store, (state) => state.usage);
+}
+
+export function useNoUsageMembers(): ActivityState['noUsage'] {
+  return useStore(store, (state) => state.noUsage);
+}
+
+export function useGroupNames(): ActivityState['groupNames'] {
+  return useStore(store, (state) => state.groupNames);
+}
+
+export function activityState(): ActivityState {
+  return store.getState();
+}
+
+/** 只写本地 read 快照，同时记住这一批 id 给撤销条。 */
+export function markRead(ids: readonly string[]): void {
+  if (ids.length === 0) return;
+  const items = store
+    .getState()
+    .items.map((item) => (ids.includes(item.id) ? { ...item, read: true } : item));
+  store.setState({ items, undo: [...ids] });
+}
+
+export function undoRead(): void {
+  const ids = store.getState().undo;
+  const items = store
+    .getState()
+    .items.map((item) => (ids.includes(item.id) ? { ...item, read: false } : item));
+  store.setState({ items, undo: [] });
+}
+
+export function discardUndo(): void {
+  store.setState({ undo: [] });
+}
+
+/** 命令面板的「收件箱」：浮层自己订阅这个数，看见涨了就打开。 */
+export function requestOpenInbox(): void {
+  store.setState((state) => ({ openRequest: state.openRequest + 1 }));
+}
+
+/** 一万以上写「12.4 万」，末尾 .0 去掉，跟规格和时间线同一套写法。 */
+export function formatCount(value: number): string {
+  if (!Number.isFinite(value)) return '';
+  if (value < 10000) return String(Math.round(value));
+  const rounded = Math.round((value / 10000) * 10) / 10;
+  return (Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1)) + ' 万';
+}
+
+export function percent(row: UsageRow | undefined): number | null {
+  if (row === undefined || !row.reported || row.size <= 0) return null;
+  return Math.max(0, Math.min(100, Math.floor((row.used / row.size) * 100)));
+}
+
+/** 金额只在成员真报时出现：前面写明是花费；没报币种就说清，不让人对着一个数字猜。 */
+export function formatCost(row: UsageRow | undefined): string {
+  if (row === undefined || row.cost === null || !Number.isFinite(row.cost) || row.cost < 0)
+    return '';
+  return formatUsageCost(row.cost, row.currency);
+}

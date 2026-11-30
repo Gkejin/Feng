@@ -1,0 +1,8 @@
+{
+  "name": "@feng/plugin-host",
+  "version": "0.0.0",
+  "license": "MIT",
+  "description": "插件宿主进程：基座把每个插件的后端放进单独的进程里跑，进程被杀时插件开的东西跟着消失",
+  "private": true,
+  "type": "module"
+}

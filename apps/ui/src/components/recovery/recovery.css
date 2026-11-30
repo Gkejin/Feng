@@ -1,0 +1,206 @@
+.recovery-banner {
+  flex: none;
+  min-height: calc(var(--space-6) + var(--space-3));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  padding: 0 var(--space-6);
+  border-bottom: 1px solid var(--c-line);
+  background: var(--c-warning-soft);
+  color: var(--c-warning-fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.recovery-banner-title {
+  font-weight: var(--font-weight-semibold);
+}
+
+/* 第一排（标题连原因、按钮）固定 36 高：展开看是哪里坏了以后也不变矮（S37j 第 11 条） */
+.recovery-banner-reason,
+.recovery-banner-actions {
+  min-height: calc(var(--space-6) + var(--space-3));
+  display: flex;
+  align-items: center;
+}
+
+/* 中档右缘有 28 宽的入口条压在横幅上：横幅右边让出 48（入口条外再留 20），按钮不被裁（S37j 第 8 条） */
+.app[data-layout='medium'] .recovery-banner {
+  padding-right: var(--space-12);
+}
+
+.recovery-banner-actions .link-btn,
+.recovery-banner-detail .link-btn {
+  white-space: nowrap;
+}
+
+/* 插件名整名不拆，只在名字之间换行（S37j 第 9 条） */
+.recovery-skip-name {
+  white-space: nowrap;
+}
+
+.recovery-banner-reason {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.recovery-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.recovery-banner-actions .link-btn {
+  color: var(--c-warning-fg);
+}
+
+.recovery-banner-actions .link-btn:disabled {
+  color: var(--c-fg-disabled);
+  cursor: not-allowed;
+  text-decoration: none;
+}
+
+.recovery-banner-detail {
+  flex-basis: 100%;
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--c-line);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.recovery-banner-detail p {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.recovery-banner-detail .link-btn {
+  margin-left: var(--space-2);
+  color: var(--c-warning-fg);
+}
+
+.recovery-banner-error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--c-danger-fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.safe-center {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  min-height: 0;
+  overflow: auto;
+}
+
+.safe-butler {
+  padding: var(--space-4);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+}
+
+.safe-butler-title {
+  margin: 0;
+  font-size: var(--text-label);
+  font-weight: var(--font-weight-semibold);
+}
+
+.safe-butler-fallback {
+  margin: var(--space-2) 0 0;
+  color: var(--c-fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.safe-nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2);
+}
+
+.safe-nav-title {
+  margin: 0;
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  font-weight: var(--font-weight-semibold);
+}
+
+.safe-nav-row {
+  display: flex;
+  align-items: center;
+  min-height: var(--space-8);
+  gap: var(--icon-gap-to-text);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+}
+
+.safe-nav-row[aria-current='true'] {
+  background: var(--c-surface-secondary);
+}
+
+.safe-skipped {
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--c-line-subtle);
+}
+
+.safe-skipped-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.safe-skipped-summary {
+  margin: 0;
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.safe-skipped-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.safe-skipped-items li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.safe-skipped-state {
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.safe-skipped-note {
+  margin: 0;
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.safe-mode-chip {
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--c-warning-soft);
+  color: var(--c-warning-fg);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}

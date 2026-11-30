@@ -1,0 +1,48 @@
+/* S29b 全部暂停 / S29b2 全部只读：颜色、间距、字号只用令牌。 */
+.dispatch-control {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.dispatch-state {
+  color: var(--c-warning-fg);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  white-space: nowrap;
+}
+
+.dispatch-pause-btn {
+  flex: 0 0 auto;
+  min-height: 22px;
+  height: auto;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  cursor: pointer;
+}
+
+.dispatch-pause-btn:hover:not(:disabled) {
+  background: var(--c-surface-hover);
+}
+
+.dispatch-pause-btn:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.dispatch-pause-btn:disabled {
+  cursor: default;
+}
+
+.dispatch-pause-btn.is-resume,
+.dispatch-pause-btn.is-resume:hover:not(:disabled),
+.dispatch-readonly-btn.is-exit,
+.dispatch-readonly-btn.is-exit:hover:not(:disabled) {
+  background: var(--c-warning-soft);
+  color: var(--c-warning-fg);
+}

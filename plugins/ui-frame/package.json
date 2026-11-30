@@ -1,0 +1,26 @@
+{
+  "name": "@feng/plugin-ui-frame",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "fengApp": {
+    "id": "ui-frame",
+    "title": "界面框架",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [
+      "slots"
+    ],
+    "requires": [],
+    "slots": [
+      "sidebar.panel",
+      "settings.section",
+      "chat.card"
+    ],
+    "permissions": []
+  },
+  "dependencies": {
+    "@feng/contracts": "workspace:*"
+  }
+}

@@ -1,0 +1,387 @@
+import { mkdirSync } from 'node:fs';
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import type { Context } from '@deepseek-ai/cordis';
+import type {
+  PluginHost,
+  PluginHmrEvent,
+  PluginLoadedEvent,
+  PluginManifest,
+  PluginUnloadedEvent,
+} from '@feng/contracts';
+import {
+  parsePluginManifest,
+  PLUGIN_LOADED_EVENT,
+  PLUGIN_UNLOADED_EVENT,
+  PROTECTED_PLUGIN_IDS,
+} from '@feng/contracts';
+import {
+  createPluginCapabilities,
+  resolveReadonlyPaths,
+  type PluginCapabilities,
+} from './capabilities';
+import { createInProcessPluginHost } from './plugin-host';
+import { log as baseLog } from '../log';
+import type { SlotService } from './services';
+import type { PluginResources, ResourceCounts } from './resource-ledger';
+import { CONTEXT_BUILTIN_SERVICES } from './services';
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    'plugin/loaded'(event: PluginLoadedEvent): void;
+    'plugin/unloaded'(event: PluginUnloadedEvent): void;
+    'plugin/hmr'(event: PluginHmrEvent): void;
+  }
+}
+
+export interface LoadedPlugin {
+  readonly manifest: PluginManifest;
+  readonly host: PluginHost;
+  dispose(): Promise<void>;
+}
+
+export interface PluginLoader {
+  readonly loaded: readonly LoadedPlugin[];
+  loadAll(manifests: readonly PluginManifest[]): Promise<LoadedPlugin[]>;
+  load(manifests: readonly PluginManifest[], pluginId: string): Promise<LoadedPlugin | null>;
+  reload(manifests: readonly PluginManifest[], pluginId: string): Promise<LoadedPlugin | null>;
+  unload(pluginId: string, reason: string): Promise<boolean>;
+  unloadAll(reason: string): Promise<void>;
+  /** 运行中替换停用清单；受保护插件会被忽略。 */
+  setDisabledPluginIds(pluginIds: readonly string[]): void;
+  /** 查某个插件当前还挂着几项内核代管的资源。 */
+  resourceCounts(pluginId: string): Promise<ResourceCounts | null>;
+}
+
+export interface HostFactoryOptions {
+  readonly pluginId: string;
+  readonly ctx: Context;
+  readonly inject: readonly string[];
+  readonly provide: readonly string[];
+  readonly slots: SlotService;
+  readonly pluginDir: string;
+  readonly serverEntry: string;
+  readonly dataDir: string;
+  /** 清单展开后的只读路径；宿主据此补一份同进程能力。 */
+  readonly readonlyAllow?: readonly string[];
+  /** 本插件一套的收窄能力，由 loader 按 pluginId / 目录组装好再交给宿主。 */
+  readonly capabilities: PluginCapabilities;
+  readonly apply: (ctx: Context, resources: PluginResources) => unknown;
+  readonly log: (message: string) => void;
+}
+
+export interface LoaderOptions {
+  readonly ctx: Context;
+  readonly pluginsDir: string;
+  /**
+   * 插件在哪个文件夹：默认是 pluginsDir 下同名的那个；数据文件夹里的插件（风改自己）不在程序里，
+   * 由基座按编号告诉 loader 去哪找。
+   */
+  readonly pluginDirOf?: (pluginId: string) => string;
+  readonly slots: SlotService;
+  /** 插件运行数据根目录：由窗口壳算好、随启动参数传到基座，再按插件编号分下去。 */
+  readonly pluginDataDir: string;
+  readonly log?: (message: string) => void;
+  /** 正式停用清单里的插件编号；受保护的基础插件会被忽略。 */
+  readonly disabledPluginIds?: readonly string[];
+  /** 插入点：M4 换成每插件一个进程时只替这里，其余代码不动。 */
+  readonly hostFactory?: (options: HostFactoryOptions) => PluginHost;
+}
+
+function splitRequires(requires: readonly string[]): {
+  readonly gated: readonly string[];
+  readonly builtin: readonly string[];
+} {
+  const gated: string[] = [];
+  const builtin: string[] = [];
+  for (const name of requires) {
+    if (CONTEXT_BUILTIN_SERVICES.includes(name)) {
+      builtin.push(name);
+    } else {
+      gated.push(name);
+    }
+  }
+  return { gated, builtin };
+}
+
+function isServiceProvided(ctx: Context, name: string): boolean {
+  return ctx.reflect.props[name]?.type === 'service';
+}
+
+/**
+ * 装载顺序：提供服务的插件排在要这个服务的插件前面。清单 provides 里的名字前面加上插件编号就是
+ * 服务名（member-registry 的 provides: ['registry'] 对应 member-registry:registry）。
+ * 没有依赖关系的插件保持目录顺序；成环、或要的服务没人提供时也保持原顺序，照旧在装载时报缺服务。
+ */
+export function orderByDependencies(manifests: readonly PluginManifest[]): PluginManifest[] {
+  const providerOf = new Map<string, PluginManifest>();
+  for (const manifest of manifests) {
+    for (const name of manifest.provides) {
+      providerOf.set(`${manifest.id}:${name}`, manifest);
+    }
+  }
+  const ordered: PluginManifest[] = [];
+  const seen = new Set<string>();
+  const visit = (manifest: PluginManifest): void => {
+    if (seen.has(manifest.id)) {
+      return;
+    }
+    seen.add(manifest.id);
+    for (const service of manifest.requires) {
+      const provider = providerOf.get(service);
+      if (provider !== undefined) {
+        visit(provider);
+      }
+    }
+    ordered.push(manifest);
+  };
+  for (const manifest of manifests) {
+    visit(manifest);
+  }
+  return ordered;
+}
+
+async function readManifest(
+  dir: string,
+  pluginId: string,
+  onInvalid: (pluginId: string) => void,
+): Promise<PluginManifest | null> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8')) as unknown;
+  } catch {
+    onInvalid(pluginId);
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null) {
+    onInvalid(pluginId);
+    return null;
+  }
+  const manifest = parsePluginManifest((parsed as Record<string, unknown>)['fengApp']);
+  if (manifest === null) {
+    onInvalid(pluginId);
+    return null;
+  }
+  return manifest;
+}
+
+export async function scanPluginManifests(
+  pluginsDir: string,
+  onInvalid: (pluginId: string) => void = () => undefined,
+): Promise<PluginManifest[]> {
+  let entries;
+  try {
+    entries = await readdir(pluginsDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const manifests: PluginManifest[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) {
+      continue;
+    }
+    const manifest = await readManifest(join(pluginsDir, entry.name), entry.name, onInvalid);
+    if (manifest !== null) {
+      manifests.push(manifest);
+    }
+  }
+  return manifests;
+}
+
+export function createPluginLoader(options: LoaderOptions): PluginLoader {
+  const { ctx, pluginsDir, slots, pluginDataDir } = options;
+  const dirOf = options.pluginDirOf ?? ((pluginId: string): string => join(pluginsDir, pluginId));
+  const log = options.log ?? ((message: string): void => baseLog.warn('base:loader', message));
+  const hostFactory =
+    options.hostFactory ??
+    ((hostOptions: HostFactoryOptions): PluginHost => createInProcessPluginHost(hostOptions));
+  const disabledPluginIds = new Set(
+    (options.disabledPluginIds ?? []).filter((id) => !PROTECTED_PLUGIN_IDS.includes(id)),
+  );
+  function setDisabledPluginIds(pluginIds: readonly string[]): void {
+    disabledPluginIds.clear();
+    for (const id of pluginIds) {
+      if (!PROTECTED_PLUGIN_IDS.includes(id)) {
+        disabledPluginIds.add(id);
+      }
+    }
+  }
+  const loadedList: LoadedPlugin[] = [];
+
+  async function loadOne(manifest: PluginManifest): Promise<LoadedPlugin | null> {
+    if (disabledPluginIds.has(manifest.id)) {
+      log(`插件「${manifest.title}」在停用清单里，本次跳过。`);
+      return null;
+    }
+    // 已经在跑就别再装一遍：重复装载会叠出第二份定时器和端口，而一次卸载只能摘掉一条。
+    const running = loadedList.find((entry) => entry.manifest.id === manifest.id);
+    if (running !== undefined) {
+      log(`插件「${manifest.title}」已经在跑，本次不重复装载。`);
+      return running;
+    }
+
+    const { gated } = splitRequires(manifest.requires);
+    const missing = gated.filter((name: string) => !isServiceProvided(ctx, name));
+    if (missing.length > 0) {
+      log(`插件「${manifest.title}」缺少服务：${missing.join('、')}，本次不启动。`);
+      return null;
+    }
+
+    const entryPath = join(dirOf(manifest.id), manifest.server);
+    // ESM 模块缓存按 URL 命中，加文件修改时间做版本号，改过的代码才会拿到新实例。
+    let exported: unknown;
+    try {
+      // 读修改时间也放进 try：清单在、入口文件还没写出来（插件写到一半）时只跳过这一个插件，不拖垮基座。
+      const entryUrl = `${pathToFileURL(entryPath).href}?v=${(await stat(entryPath)).mtimeMs}`;
+      exported = (await import(entryUrl)) as unknown;
+    } catch (error: unknown) {
+      log(`插件「${manifest.title}」入口加载失败：${String(error)}`);
+      return null;
+    }
+    const record = exported as Record<string, unknown>;
+    const apply = record['default'] ?? record['apply'];
+    if (typeof apply !== 'function') {
+      log(`插件「${manifest.title}」的入口没有导出可执行的 apply。`);
+      return null;
+    }
+    const pluginApply = apply as (ctx: Context, config: unknown) => unknown;
+
+    // 插件的运行数据目录跟着应用走：装载前把这一层建出来，插件经 resources.dataDir 写自己的运行期数据。
+    const pluginDir = dirOf(manifest.id);
+    const dataDir = join(pluginDataDir, manifest.id);
+    mkdirSync(dataDir, { recursive: true });
+    // 清单声明的只读路径在这里统一展开；没设的环境变量只记提示，不拦插件装载。
+    const { paths: readonlyAllow, notices } = resolveReadonlyPaths(
+      manifest.id,
+      pluginDir,
+      manifest.readonlyPaths ?? [],
+    );
+    for (const notice of notices) {
+      log(notice);
+    }
+    const capabilities = createPluginCapabilities(manifest.id, {
+      pluginDir,
+      dataDir,
+      readonlyAllow,
+    });
+    const host = hostFactory({
+      pluginId: manifest.id,
+      ctx,
+      inject: gated,
+      provide: manifest.provides,
+      slots,
+      pluginDir,
+      serverEntry: entryPath,
+      dataDir,
+      readonlyAllow,
+      capabilities,
+      apply: (pluginCtx: Context, resources: PluginResources) => pluginApply(pluginCtx, resources),
+      log,
+    });
+    try {
+      await host.start(manifest);
+    } catch (error: unknown) {
+      log(`插件「${manifest.title}」启动失败：${String(error)}`);
+      return null;
+    }
+
+    const loadedPlugin: LoadedPlugin = {
+      manifest,
+      host,
+      dispose: () => host.dispose(),
+    };
+    loadedList.push(loadedPlugin);
+    ctx.emit(PLUGIN_LOADED_EVENT, { type: PLUGIN_LOADED_EVENT, pluginId: manifest.id });
+    return loadedPlugin;
+  }
+
+  /** 逐个卸载：单个失败只记日志并继续，最后把失败汇总抛出（调研卡硬结论 2）。 */
+  async function disposeEntries(entries: readonly LoadedPlugin[], reason: string): Promise<void> {
+    const errors: Error[] = [];
+    for (const entry of [...entries].reverse()) {
+      try {
+        await entry.dispose();
+        ctx.emit(PLUGIN_UNLOADED_EVENT, {
+          type: PLUGIN_UNLOADED_EVENT,
+          pluginId: entry.manifest.id,
+          reason,
+        });
+      } catch (error: unknown) {
+        const wrapped = error instanceof Error ? error : new Error(String(error));
+        errors.push(wrapped);
+        log(`插件 ${entry.manifest.id} 卸载失败：${wrapped.message}`);
+      }
+    }
+    if (errors.length > 0) {
+      throw new AggregateError(errors, `${errors.length} 个插件卸载失败`);
+    }
+  }
+
+  async function unloadById(pluginId: string, reason: string): Promise<boolean> {
+    const index = loadedList.findIndex((entry) => entry.manifest.id === pluginId);
+    if (index < 0) {
+      return false;
+    }
+    const [entry] = loadedList.splice(index, 1);
+    if (entry === undefined) {
+      return false;
+    }
+    await disposeEntries([entry], reason);
+    return true;
+  }
+
+  return {
+    get loaded(): readonly LoadedPlugin[] {
+      return loadedList;
+    },
+    loadAll: async (manifests: readonly PluginManifest[]) => {
+      const results: LoadedPlugin[] = [];
+      for (const manifest of orderByDependencies(manifests)) {
+        const loaded = await loadOne(manifest);
+        if (loaded !== null) {
+          results.push(loaded);
+        }
+      }
+      return results;
+    },
+    load: async (manifests: readonly PluginManifest[], pluginId: string) => {
+      const manifest = manifests.find((candidate) => candidate.id === pluginId);
+      if (manifest === undefined) {
+        log(`清单里找不到插件：${pluginId}，本次不启动。`);
+        return null;
+      }
+      return loadOne(manifest);
+    },
+    reload: async (manifests: readonly PluginManifest[], pluginId: string) => {
+      const manifest = manifests.find((candidate) => candidate.id === pluginId);
+      if (manifest === undefined) {
+        log(`清单里找不到插件：${pluginId}，本次不重载。`);
+        return null;
+      }
+      await unloadById(pluginId, '热重载');
+      return loadOne(manifest);
+    },
+    unload: async (pluginId: string, reason: string) => {
+      const unloaded = await unloadById(pluginId, reason);
+      if (!unloaded) {
+        log(`插件 ${pluginId} 本来就没在跑。`);
+      }
+      return unloaded;
+    },
+    unloadAll: async (reason: string) => {
+      const current = [...loadedList];
+      loadedList.length = 0;
+      await disposeEntries(current, reason);
+    },
+    setDisabledPluginIds,
+    resourceCounts: async (pluginId: string) => {
+      const entry = loadedList.find((candidate) => candidate.manifest.id === pluginId);
+      if (entry === undefined) {
+        return null;
+      }
+      const state = (await entry.host.invoke('resources')) as { counts: ResourceCounts };
+      return state.counts;
+    },
+  };
+}

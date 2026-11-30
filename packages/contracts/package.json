@@ -1,0 +1,10 @@
+{
+  "name": "@feng/contracts",
+  "version": "0.0.0",
+  "license": "MIT",
+  "description": "各部分共用的类型、事件名和服务名，改了这里就是改了插件之间的约定",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "src/index.ts"
+}

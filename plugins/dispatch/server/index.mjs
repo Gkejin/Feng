@@ -1,0 +1,2025 @@
+/** M9 派活插件：MCP 工具后端、口吻检查、决策门编排、暂停/只读开关与假成员交接。 */
+import {
+  ACP_DRIVER_PLUGIN_ID,
+  BUTLER_GROUP_ID,
+  EXTRA_SKILL_DIRS_ENV,
+  FENG_MODEL_LAUNCH_SERVICE,
+  HEALTH_REPORT_EVENT,
+  MEMORY_COMPOSE_SERVICE,
+  MEMORY_MCP_DIR_NAME,
+  MEMORY_SKILLS_DIR_NAME,
+  PLUGIN_TARGET_FIELD,
+  RELEASE_MANIFEST_NAME,
+  USER_MCP_DIR_ENV,
+  fengModelEnv,
+  parseDispatchQuota,
+  restStatusAt,
+} from '@feng/contracts';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import {
+  beginPause,
+  createDispatchState,
+  endPause,
+  recordDecisionRejection,
+  recordDispatchFailure,
+  recordDispatchPlan,
+  recordOperation,
+  setMcpServers,
+  setReadOnly,
+  setQueuedTasks,
+  setToneScript,
+  upsertRunningSession,
+  viewState,
+} from '../state.mjs';
+import { checkToneCard } from '../tone-check.mjs';
+import { wireCenterDispatcher } from '../center-wiring.mjs';
+import {
+  LOG_DIR as SELF_RELEASE_LOG_DIR,
+  RELEASE_TIMEOUT_MS,
+  RUNNER,
+  STATE_FILE as SELF_RELEASE_STATE_FILE,
+  createSelfRelease,
+  isFengSourceManifest,
+  logFileName,
+} from '../self-release.mjs';
+import { createScheduleTable } from '../schedules.mjs';
+import {
+  concurrencyLimit,
+  concurrencyBlockedMessage,
+  concurrencyMessage,
+  countRunningSessions,
+  buildDualPlanOptions,
+  restBlockedMessage,
+  restMessage,
+} from '../concurrency.mjs';
+import { FENG_LABEL, FENG_MEMBER_ID, registerFengMember } from '../../member-feng/register.mjs';
+import { normalizeGroupMembers, resolveMentions } from '../../groups/mentions.mjs';
+import { TASK_BOARD_HANDOFF_EVENT, validateDecision } from '../../task-board/state.mjs';
+
+const DISPATCH_COMMAND_EVENT = 'dispatch/command';
+const DISPATCH_STATE_EVENT = 'dispatch/state';
+const DISPATCH_NOTICE_EVENT = 'dispatch/notice';
+const TASK_BOARD_COMMAND_EVENT = 'task-board/command';
+const TASK_BOARD_STATE_EVENT = 'task-board/state';
+/** 任务板的「任务中心」服务：出新版的开始和结果记到那几件任务上。 */
+const TASK_CENTER_SERVICE = 'task-board:center';
+const ACP_COMMAND_EVENT = 'acp/command';
+const ACP_STATE_EVENT = 'acp/state';
+const ACP_PAUSE_EVENT = 'acp/pause';
+const ACP_READ_ONLY_EVENT = 'acp/read-only';
+const APPROVAL_READ_ONLY_EXITED_EVENT = 'approvals/read-only-exited';
+const APPROVAL_STATE_EVENT = 'approvals/state';
+const WORKTREES_COMMAND_EVENT = 'worktrees/command';
+const WORKTREES_STATE_EVENT = 'worktrees/state';
+/** 发话前打点后等多久回帧：没等到就收掉监听，不算失败也不挡活。 */
+const CHECKPOINT_WATCH_TIMEOUT_MS = 30_000;
+const APPROVAL_COMMAND_EVENT = 'approvals/command';
+const GROUPS_COMMAND_EVENT = 'groups/command';
+const GROUPS_STATE_EVENT = 'groups/state';
+const PLUGIN_ID = 'dispatch';
+const SCHEDULES_STORE_SERVICE = 'dispatch:schedules-store';
+const WORKTREES_STORE_SERVICE = 'worktrees:store';
+const DISPATCH_RULES_SERVICE = 'dispatch-rules:service';
+/** 成员注册表经服务取，不直接 import 注册表插件的文件；清单 requires 写了它，装载器先装注册表。 */
+const MEMBER_REGISTRY_SERVICE = 'member-registry:registry';
+
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function str(value, fallback = '') {
+  return typeof value === 'string' && value !== '' ? value : fallback;
+}
+
+const READ_FILTER =
+  /^(?:head|tail|wc|uniq|sort|cut|tr|column|more|select-object|select-string|measure-object)\b/i;
+const READ_COMMAND =
+  /^(?:type|cat|ls|dir|findstr|grep|rg|get-content|get-childitem|test-path|get-item|get-location|resolve-path|git (?:status|diff|log|show))\b/i;
+const SHELL_WRITE = /[><;&`\r\n]|\$\(/;
+const GIT_WRITE_OPTION =
+  /(?:^|\s)(?:--output(?:=|\s)|-o(?:=|\s|$)|--output-indicator-[^\s]+|--ext-diff|--textconv)/i;
+const SED_WRITE = /\b[0-9,]*w\s+/i;
+
+function isReadSegment(segment) {
+  const text = segment.trim();
+  if (READ_FILTER.test(text)) return true;
+  if (/^find\s/i.test(text)) {
+    return /^find\s+(?:"[^"]+"|'[^']+'|\S+)(?:\s+-(?:name|type|maxdepth)\s+(?:"[^"]+"|'[^']+'|\S+))*$/i.test(
+      text,
+    );
+  }
+  if (/^sed\s/i.test(text)) {
+    return /^sed\s+-n(?:\s|$)/i.test(text) && !SED_WRITE.test(text);
+  }
+  if (/^git\s+(?:diff|log|show)\b/i.test(text)) {
+    return READ_COMMAND.test(text) && !GIT_WRITE_OPTION.test(text);
+  }
+  return READ_COMMAND.test(text);
+}
+
+function isReadOnlyCommand(command, paths, requestedKind) {
+  if (requestedKind !== 'read' || paths.length > 0 || command === '') return false;
+  if (SHELL_WRITE.test(command)) return false;
+  return command.split('|').every(isReadSegment);
+}
+
+export default async function apply(ctx, resources) {
+  const state = createDispatchState();
+  // 风改自己：改 Feng 源码的活并回去以后排队出新版（self-release.mjs），状态跟着派活状态发出去。
+  const pluginDataDir =
+    isRecord(resources) && typeof resources.dataDir === 'string' ? resources.dataDir : '';
+  const selfRelease = createSelfRelease({
+    run: (repo, logFile) => {
+      if (typeof resources?.exec?.run !== 'function') {
+        return Promise.reject(new Error('基座没给受控执行'));
+      }
+      return resources.exec.run(process.execPath, [RUNNER, repo, logFile], {
+        cwd: repo,
+        env: { ELECTRON_RUN_AS_NODE: '1' },
+        timeoutMs: RELEASE_TIMEOUT_MS,
+      });
+    },
+    isFengSource: async (repo) => {
+      try {
+        const fs = ctx.fs({ readonlyAllow: [repo] });
+        return isFengSourceManifest(await fs.readText(join(repo, 'package.json')));
+      } catch {
+        return false;
+      }
+    },
+    readRelease: async (repo) => {
+      const fs = ctx.fs({ readonlyAllow: [repo] });
+      const manifest = JSON.parse(await fs.readText(join(repo, '发布', RELEASE_MANIFEST_NAME)));
+      const text = (key) =>
+        isRecord(manifest) && typeof manifest[key] === 'string' ? manifest[key] : '';
+      return { version: text('version'), builtAt: text('builtAt') };
+    },
+    readText: (path) => ctx.fs().readText(path),
+    readState: () => ctx.fs().readText(join(pluginDataDir, SELF_RELEASE_STATE_FILE)),
+    writeState: (text) =>
+      ctx.fs().writeTextAtomic(join(pluginDataDir, SELF_RELEASE_STATE_FILE), text),
+    logFile: (now) => join(pluginDataDir, SELF_RELEASE_LOG_DIR, logFileName(now)),
+    emitNotice: (kind, message, details) => emitNotice(kind, message, details),
+    note: (taskIds, text) => noteTasks(taskIds, text),
+    changed: () => emitState(),
+    now: () => Date.now(),
+  });
+
+  /** 往任务中心那几件任务上记一条：出新版开始了、出好了、没出成。任务中心没起来就不记。 */
+  function noteTasks(taskIds, text) {
+    let center;
+    try {
+      const reflect = ctx['reflect'];
+      center =
+        isRecord(reflect) && typeof reflect['get'] === 'function'
+          ? reflect['get'](TASK_CENTER_SERVICE)
+          : ctx[TASK_CENTER_SERVICE];
+    } catch {
+      return;
+    }
+    if (!isRecord(center) || typeof center['note'] !== 'function') return;
+    for (const taskId of taskIds) {
+      try {
+        center['note']({ role: 'dispatcher' }, { taskId, kind: 'self_release', text });
+      } catch {
+        // 任务删掉了、存不上：出新版照样出，只是任务上少一条记录。
+      }
+    }
+  }
+  const settings = ctx['settings:service'];
+  // 每次用时再取：注册表插件热重载后拿到的是新登记的那份。
+  const registry = () => ctx[MEMBER_REGISTRY_SERVICE] ?? null;
+  /** 成员显示名：注册表登记的名字优先；风、Marvis 没登记时也叫得出名字。 */
+  function memberLabel(memberId) {
+    const label = registry()?.get?.(memberId)?.label;
+    if (typeof label === 'string' && label !== '') return label;
+    if (memberId === FENG_MEMBER_ID) return FENG_LABEL;
+    return memberId === 'marvis' ? 'Marvis' : String(memberId ?? '');
+  }
+  // 风是常驻成员：装好就登记，建群时就勾得到；派活时再按群换成管家或风自己的模型。
+  const startupRegistry = registry();
+  if (startupRegistry !== null) {
+    registerFengMember(startupRegistry, () => ({
+      env: { ...fengModelEnv(fengModelLaunch('feng')), ...fengMemoryEnv() },
+    }));
+  }
+  // 口吻检查的临时任务卡与脚本执行都借用基座的受控能力，不在插件里直接用 fs / child_process。
+  const toneDeps =
+    typeof ctx?.fs === 'function' &&
+    resources?.exec !== null &&
+    typeof resources?.exec === 'object' &&
+    typeof resources.exec.run === 'function'
+      ? { fs: ctx.fs({ allow: [tmpdir()] }), exec: resources.exec }
+      : null;
+  const groupRosters = new Map();
+  let scheduleTable;
+  const scheduledDispatchTask =
+    typeof resources?.dispatchTask === 'function' ? resources.dispatchTask : null;
+  // 定时/补跑派活后，要等任务板回一帧含该任务的状态才算被接收；没回就不记 lastRun，下次照样补。
+  const BOARD_ACK_TIMEOUT_MS = 15_000;
+  const BOARD_ACK_MAX_PENDING = 64;
+  const awaitingBoardAck = new Map();
+  let startupCatchUpStarted = false;
+  let lastScheduleCatchUpAt = null;
+  let lastReadOnlySnapshot = '';
+  const queuedTaskTitles = new Map();
+  let readOnlyStartedAt = null;
+  let readOnlyDetails = [];
+  const seenReadOnlyCards = new Set();
+  const quotaBlockedMembers = new Set();
+  const deferredScheduleNotices = new Map();
+
+  function scheduleService() {
+    const service = ctx[SCHEDULES_STORE_SERVICE];
+    return service !== null && typeof service === 'object' ? service : null;
+  }
+
+  /** 用 worktrees 插件现有 store 服务把 worktree 编号/任务号解析成工作副本路径。 */
+  function worktreeCwdOf(worktree) {
+    if (worktree === undefined || worktree === null || worktree === '') {
+      return { ok: true, cwd: undefined };
+    }
+    const key = typeof worktree === 'string' ? worktree : '';
+    if (key === '') {
+      return { ok: false, message: '工作副本编号无效，任务未派发' };
+    }
+    const store = ctx[WORKTREES_STORE_SERVICE];
+    if (store === null || typeof store !== 'object') {
+      return { ok: false, message: `工作副本存档服务不可用，任务未派发：${key}` };
+    }
+    let row = null;
+    try {
+      if (typeof store.getById === 'function') {
+        row = store.getById(key);
+      }
+      if ((row === null || row === undefined) && typeof store.getByTask === 'function') {
+        row = store.getByTask(key);
+      }
+      if ((row === null || row === undefined) && typeof store.list === 'function') {
+        const rows = store.list();
+        if (Array.isArray(rows)) {
+          row =
+            rows.find(
+              (item) =>
+                isRecord(item) &&
+                (item['worktreePath'] === key || item['id'] === key || item['taskId'] === key),
+            ) ?? null;
+        }
+      }
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      return { ok: false, message: `查询工作副本失败：${reason}` };
+    }
+    if (!isRecord(row) || typeof row['worktreePath'] !== 'string' || row['worktreePath'] === '') {
+      return { ok: false, message: `找不到工作副本「${key}」，任务未派发` };
+    }
+    return { ok: true, cwd: row['worktreePath'] };
+  }
+
+  function writerOf(service) {
+    if (typeof service.put === 'function') {
+      return service.put.bind(service);
+    }
+    if (typeof service.upsert === 'function') {
+      return service.upsert.bind(service);
+    }
+    return null;
+  }
+
+  async function saveSchedule(service, id) {
+    const write = writerOf(service);
+    if (write === null) {
+      emitNotice('schedule_storage', '调度存档服务不能写入，调度指令未执行');
+      return false;
+    }
+    const record = scheduleTable.toJSON().find((item) => item.id === id);
+    if (record === undefined) {
+      emitNotice('schedule_error', `找不到调度条目：${String(id)}`);
+      return false;
+    }
+    await write({ ...record });
+    return true;
+  }
+  function scheduleInput(record) {
+    return {
+      ...record,
+      timezone: str(record['timezone'], 'Asia/Shanghai'),
+      sessionMode: str(record['sessionMode'], 'new'),
+      memberId: str(record['memberId'], 'fake-member'),
+      text: str(record['text'], ''),
+    };
+  }
+
+  function hasRunningSessionFor(memberId) {
+    return state.runningSessions.some(
+      (session) =>
+        session.memberId === memberId && session.status !== 'closed' && session.status !== 'idle',
+    );
+  }
+
+  function quotaBlocked(memberId) {
+    return quotaBlockedMembers.has(memberId);
+  }
+
+  function applyHealthReport(payload) {
+    const report = isRecord(payload?.['report']) ? payload['report'] : {};
+    const rows = Array.isArray(report['rows']) ? report['rows'] : [];
+    const blocked = new Set();
+    for (const row of rows) {
+      if (!isRecord(row) || typeof row['id'] !== 'string') continue;
+      const checks = Array.isArray(row['checks']) ? row['checks'] : [];
+      if (
+        checks.some(
+          (check) => isRecord(check) && check['name'] === 'quota' && check['status'] === '有问题',
+        )
+      ) {
+        blocked.add(row['id']);
+      }
+    }
+    quotaBlockedMembers.clear();
+    for (const memberId of blocked) quotaBlockedMembers.add(memberId);
+    for (const memberId of new Set(
+      [...blocked, ...state.deferredDispatches.values()].map((item) =>
+        typeof item === 'string' ? item : item.config.memberId,
+      ),
+    )) {
+      if (!quotaBlocked(memberId)) drainDeferred(memberId);
+    }
+    emitState();
+  }
+
+  function buildScheduledDispatchPayload(entry, at) {
+    const text = str(entry.text);
+    const memberId = str(entry.memberId, 'fake-member');
+    let sessionId;
+    if (entry.sessionMode === 'resume') {
+      sessionId = str(entry.sessionId);
+    } else {
+      sessionId = `sched-${entry.id}-${at.getTime()}`;
+    }
+    const title = `定时：${text.slice(0, 20)}`;
+    return {
+      taskId: `sched-${entry.id}-${at.getTime()}`,
+      sessionId,
+      memberId,
+      title,
+      text,
+      ...(entry.worktree === undefined || entry.worktree === null || entry.worktree === ''
+        ? {}
+        : { worktree: entry.worktree }),
+    };
+  }
+
+  async function dispatchScheduledEntry(entry, at) {
+    const memberId = str(entry.memberId, 'fake-member');
+    if (hasRunningSessionFor(memberId) || quotaBlocked(memberId)) {
+      const key = `${entry.id}|${at.toISOString()}`;
+      if (deferredScheduleNotices.get(entry.id) !== key) {
+        deferredScheduleNotices.set(entry.id, key);
+        emitNotice(
+          'schedule_running',
+          quotaBlocked(memberId)
+            ? `调度条目「${entry.id}」的成员额度有问题，等额度恢复或成员空闲再派`
+            : `调度条目「${entry.id}」的上一次还没结束，等成员空闲再派`,
+        );
+      }
+      return;
+    }
+    deferredScheduleNotices.delete(entry.id);
+    const payload = buildScheduledDispatchPayload(entry, at);
+    const runDispatch = scheduledDispatchTask ?? dispatchTask;
+    // 先登记再接派活：任务板可能在派活调用内同步回帧，晚登记会漏掉这次确认。
+    rememberBoardAck(payload['taskId'], entry.id, at);
+    try {
+      await runDispatch(payload);
+    } catch (error) {
+      awaitingBoardAck.delete(payload['taskId']);
+      emitNotice(
+        'schedule_error',
+        `调度派活「${entry.id}」失败：${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  function rememberBoardAck(taskId, entryId, at) {
+    const key = str(taskId);
+    if (key === '') {
+      return;
+    }
+    awaitingBoardAck.set(key, { entryId, at, deadline: Date.now() + BOARD_ACK_TIMEOUT_MS });
+    while (awaitingBoardAck.size > BOARD_ACK_MAX_PENDING) {
+      const oldest = awaitingBoardAck.keys().next();
+      if (oldest.done === true) {
+        break;
+      }
+      awaitingBoardAck.delete(oldest.value);
+    }
+  }
+
+  /** 任务板回帧时结账：含该任务就记 lastRun，超时仍没有就当没被接收、这次不记。 */
+  function settleBoardAcks(tasks) {
+    if (awaitingBoardAck.size === 0) {
+      return { recorded: false };
+    }
+    const now = Date.now();
+    const taskIds = new Set();
+    for (const task of tasks) {
+      if (isRecord(task)) {
+        const id = str(task['id']);
+        if (id !== '') {
+          taskIds.add(id);
+        }
+      }
+    }
+    let recorded = false;
+    for (const [taskId, ack] of [...awaitingBoardAck]) {
+      if (taskIds.has(taskId)) {
+        scheduleTable.markRun(ack.entryId, ack.at);
+        awaitingBoardAck.delete(taskId);
+        recorded = true;
+        continue;
+      }
+      if (now >= ack.deadline) {
+        awaitingBoardAck.delete(taskId);
+        emitNotice(
+          'schedule_error',
+          `调度条目「${ack.entryId}」派活后任务板没回状态，这次不记运行时间，下次照样补`,
+        );
+      }
+    }
+    return { recorded };
+  }
+
+  /** 首次拿到任务板状态再补跑；只跑一次，装载期不再直接跑。 */
+  function startStartupCatchUp() {
+    if (startupCatchUpStarted) {
+      return;
+    }
+    startupCatchUpStarted = true;
+    void runMissedOnStartup().catch((error) => {
+      emitNotice(
+        'schedule_error',
+        `启动补跑失败：${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
+  }
+
+  async function saveSchedules(service) {
+    if (service === null || service === undefined) {
+      return;
+    }
+    const write = writerOf(service);
+    if (write === null) {
+      return;
+    }
+    for (const record of scheduleTable.toJSON()) {
+      await write({ ...record });
+    }
+  }
+
+  async function runMissedOnStartup() {
+    if (state.paused) {
+      return;
+    }
+    const service = scheduleService();
+    if (service === null || typeof service.list !== 'function') {
+      return;
+    }
+    const now = new Date();
+    const missed = scheduleTable.missedOnStartup(now);
+    for (const missedRun of missed) {
+      await dispatchScheduledEntry(missedRun.entry, now);
+    }
+    await saveSchedules(service);
+    // 补跑挪了锚点，下一次到点变了，重排一次。
+    rescheduleScheduleTick();
+  }
+
+  async function runScheduledDispatch() {
+    if (state.paused) {
+      return;
+    }
+    const service = scheduleService();
+    if (service === null || typeof service.list !== 'function') {
+      return;
+    }
+    const now = new Date();
+    const due = scheduleTable.due(now);
+    if (due.length === 0) {
+      return;
+    }
+    for (const entry of due) {
+      await dispatchScheduledEntry(entry, now);
+    }
+    await saveSchedules(service);
+  }
+
+  // 定时派活的节拍按下一次到点算，不再 30 秒轮询：挂起一支递归 setTimeout，
+  // 间隔取「离最近一条到点还有多少毫秒」和 60 秒里小的那个；没有条目、全部暂停时 60 秒。
+  const SCHEDULE_TICK_MAX_MS = 60_000;
+  // 已经到点却没派成的（成员忙、任务板没回确认）会一直停在 overdue，
+  // 按 0 毫秒重排会原地打转，这种情况回落到老的 30 秒节拍重试。
+  const SCHEDULE_TICK_RETRY_MS = 30_000;
+  let scheduleTickHandle = null;
+  let scheduleTicksStopped = false;
+
+  /** 离最近一条到点还有多少毫秒；下一次到点用 scheduleTable 现有的 nextRun，不另算一套。 */
+  function nextScheduleTickDelay() {
+    const now = Date.now();
+    let earliest = null;
+    for (const view of scheduleTable.list()) {
+      if (view.nextRun === null || view.nextRun === undefined) continue;
+      const at = Date.parse(view.nextRun);
+      if (!Number.isFinite(at)) continue;
+      earliest = earliest === null ? at : Math.min(earliest, at);
+    }
+    if (earliest === null) return SCHEDULE_TICK_MAX_MS;
+    const delta = earliest - now;
+    if (delta <= 0) return SCHEDULE_TICK_RETRY_MS;
+    return Math.min(delta, SCHEDULE_TICK_MAX_MS);
+  }
+
+  function armScheduleTick(delay) {
+    if (scheduleTicksStopped) return;
+    scheduleTickHandle?.dispose();
+    const setTimeoutFn = resources.timer?.setTimeout;
+    if (typeof setTimeoutFn !== 'function') {
+      scheduleTickHandle = null;
+      return;
+    }
+    scheduleTickHandle = setTimeoutFn(() => {
+      scheduleTickHandle = null;
+      if (scheduleTicksStopped) return;
+      // 跑完再算下一次：链不能断，派活出错也要接着排。
+      void runScheduledDispatch()
+        .catch((error) => {
+          emitNotice(
+            'schedule_error',
+            `定时派活出错：${error instanceof Error ? error.message : String(error)}`,
+          );
+        })
+        .then(() => armScheduleTick(nextScheduleTickDelay()));
+    }, delay);
+  }
+
+  /** 条目新建、暂停、恢复、删除和补跑之后都重排一次，免得新条目要等满 60 秒。 */
+  function rescheduleScheduleTick() {
+    armScheduleTick(nextScheduleTickDelay());
+  }
+
+  async function handleScheduleCommand(op, record) {
+    try {
+      if (op === 'schedule-catch-up') {
+        if (!state.paused) {
+          const now = Date.now();
+          if (lastScheduleCatchUpAt === null || now - lastScheduleCatchUpAt >= 30_000) {
+            lastScheduleCatchUpAt = now;
+            await runMissedOnStartup();
+          }
+        }
+        emitState();
+        return;
+      }
+      const service = scheduleService();
+      if (service === null || typeof service.list !== 'function') {
+        emitNotice('schedule_storage', '调度存档服务不可用，调度指令未执行');
+        emitState();
+        return;
+      }
+      const needsWrite = op !== 'schedule-list' && op !== 'schedule-remove';
+      if (needsWrite && writerOf(service) === null) {
+        emitNotice('schedule_storage', '调度存档服务不能写入，调度指令未执行');
+        emitState();
+        return;
+      }
+      if (op === 'schedule-remove' && typeof service.remove !== 'function') {
+        emitNotice('schedule_storage', '调度存档服务不能删除，调度指令未执行');
+        emitState();
+        return;
+      }
+      if (op === 'schedule-add') {
+        const at = record['at'] === undefined ? undefined : new Date(String(record['at']));
+        const added = scheduleTable.add(scheduleInput(record), at);
+        await saveSchedule(service, added.id);
+        rescheduleScheduleTick();
+      } else if (op === 'schedule-pause') {
+        const id = str(record['id']);
+        scheduleTable.pause(id);
+        await saveSchedule(service, id);
+        rescheduleScheduleTick();
+      } else if (op === 'schedule-resume') {
+        const at = record['at'] === undefined ? undefined : new Date(String(record['at']));
+        const id = str(record['id']);
+        scheduleTable.resume(id, at);
+        await saveSchedule(service, id);
+        rescheduleScheduleTick();
+      } else if (op === 'schedule-remove') {
+        const id = str(record['id']);
+        scheduleTable.remove(id);
+        await service.remove(id);
+        rescheduleScheduleTick();
+      } else if (op !== 'schedule-list') {
+        return;
+      } else {
+        // 壳在握手后才接插件事件；启动补跑早于握手，任务板那帧状态到不了壳侧。
+        // 列表查询时让任务板重发一帧，保证补跑出来的任务在界面与调试快照里都看得到。
+        emitTaskBoard('state', {});
+      }
+    } catch (error) {
+      emitNotice(
+        'schedule_error',
+        `调度指令「${op}」失败：${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    emitState();
+  }
+  function emitState() {
+    ctx.emit(DISPATCH_STATE_EVENT, {
+      type: DISPATCH_STATE_EVENT,
+      pluginId: PLUGIN_ID,
+      state: {
+        ...viewState(state),
+        schedules: scheduleTable === undefined ? [] : scheduleTable.list(),
+        selfRelease: selfRelease.view(),
+      },
+    });
+  }
+
+  function emitNotice(kind, message, details = []) {
+    ctx.emit(DISPATCH_NOTICE_EVENT, {
+      type: DISPATCH_NOTICE_EVENT,
+      pluginId: PLUGIN_ID,
+      kind,
+      message,
+      ...(details.length > 0 ? { details } : {}),
+      at: Date.now(),
+    });
+  }
+
+  function durationText(startedAt, now = Date.now()) {
+    if (startedAt === null) return '不到 1 分钟';
+    const durationMs = Math.max(0, now - startedAt);
+    // 数字两侧留半角空格：恢复提示模板里的「只读了」紧贴本函数返回值。
+    return durationMs < 60_000
+      ? '不到 1 分钟'
+      : ` ${Math.max(1, Math.floor(durationMs / 60_000))} 分钟`;
+  }
+
+  function fileFor(value, memberId) {
+    if (isRecord(value)) {
+      return str(value[memberId]);
+    }
+    if (typeof value === 'string' && value !== '') {
+      return value.replaceAll('{memberId}', memberId).replaceAll('*', memberId);
+    }
+    return '';
+  }
+
+  /** 单次覆盖只交给注册表判断；不支持的成员照样启动，但参数一个都不加。 */
+  function launchOverridesFor(config, memberId) {
+    const requests = {};
+    const model = str(config.model);
+    const effort = str(config.effort);
+    if (model !== '') {
+      requests.model = model;
+    }
+    if (effort !== '') {
+      requests.effort = effort;
+    }
+    if (Object.keys(requests).length === 0) {
+      return {};
+    }
+    const resolved = registry()?.resolveLaunchWithOverrides(memberId, requests) ?? {};
+    if (resolved.unsupported) {
+      emitNotice('model_override', resolved.message);
+      return {};
+    }
+    const configOverrides = isRecord(resolved['configOverrides'])
+      ? resolved['configOverrides']
+      : {};
+    if (Object.keys(configOverrides).length > 0) {
+      return { configOverrides: { ...configOverrides } };
+    }
+    return requests;
+  }
+
+  /** 出方案稿的会话只出方案不动手：成员登记了出稿模式就切过去，没登记的照常起（话里也写明只出方案）。 */
+  function withDraftMode(overrides, config, memberId) {
+    if (config.draft !== true) return overrides;
+    const mode = registry()?.get?.(memberId)?.draftMode;
+    if (typeof mode !== 'string' || mode === '') return overrides;
+    const configOverrides = isRecord(overrides['configOverrides'])
+      ? overrides['configOverrides']
+      : {};
+    return { ...overrides, configOverrides: { ...configOverrides, mode } };
+  }
+
+  function emitTaskBoard(op, payload) {
+    ctx.emit(TASK_BOARD_COMMAND_EVENT, { ...payload, op });
+  }
+
+  function emitAcp(op, payload) {
+    ctx.emit(ACP_COMMAND_EVENT, {
+      ...payload,
+      type: ACP_COMMAND_EVENT,
+      [PLUGIN_TARGET_FIELD]: ACP_DRIVER_PLUGIN_ID,
+      op,
+    });
+  }
+
+  /** 发话前打点的回帧监听：挂着的都记在这，回帧、超时或卸载时收掉。 */
+  const checkpointWatches = new Set();
+
+  function emitWorktree(op, payload) {
+    ctx.emit(WORKTREES_COMMAND_EVENT, { ...payload, op });
+  }
+
+  /** 发话轮数按任务记：同一件活每发一次话就算一轮，退回重说、接着做都接着涨。 */
+  const promptRounds = new Map();
+  function nextPromptRound(taskId) {
+    const round = (promptRounds.get(taskId) ?? 0) + 1;
+    promptRounds.set(taskId, round);
+    return round;
+  }
+
+  /** 同一个目录在 Windows 上可能大小写、斜杠写法不同，比之前先规范一下。 */
+  function samePath(left, right) {
+    if (left === '' || right === '') return false;
+    const a = resolve(left);
+    const b = resolve(right);
+    return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+  }
+
+  /** 发话用的 cwd 是不是工作副本：按路径在 worktrees 存档里找那一行；原仓库、默认目录找不到，不打点。 */
+  function worktreeRowForCwd(cwd) {
+    if (cwd === '') return null;
+    const store = ctx[WORKTREES_STORE_SERVICE];
+    if (store === null || typeof store !== 'object') return null;
+    try {
+      if (typeof store.list === 'function') {
+        const rows = store.list();
+        if (Array.isArray(rows)) {
+          return (
+            rows.find((item) => isRecord(item) && samePath(str(item['worktreePath']), cwd)) ?? null
+          );
+        }
+      }
+      if (typeof store.getById === 'function') {
+        const row = store.getById(cwd);
+        if (isRecord(row)) return row;
+      }
+      if (typeof store.getByTask === 'function') {
+        const row = store.getByTask(cwd);
+        if (isRecord(row)) return row;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  /** 检查点成没成要等 worktrees 回帧：挂一支一次性监听，失败帧到了发通知；超时没回帧就收掉。 */
+  function watchCheckpointFailure(taskId, round) {
+    let stop = null;
+    let cancel = null;
+    const settle = () => {
+      cancel?.dispose?.();
+      if (stop !== null) {
+        checkpointWatches.delete(settle);
+        stop();
+        stop = null;
+      }
+    };
+    stop = ctx.on(WORKTREES_STATE_EVENT, (payload) => {
+      const state = isRecord(payload?.state) ? payload.state : {};
+      if (state.op !== 'checkpoint') return;
+      settle();
+      const errors = Array.isArray(state.errors) ? state.errors : [];
+      if (errors.length === 0) return;
+      emitNotice(
+        'checkpoint_failed',
+        `「第 ${round} 轮开始前」检查点没打上${taskId === '' ? '' : `（任务 ${taskId}）`}：${errors.join('；')}，这一轮照常发话`,
+      );
+    });
+    checkpointWatches.add(settle);
+    cancel = resources?.timer?.setTimeout?.(settle, CHECKPOINT_WATCH_TIMEOUT_MS);
+  }
+
+  /** 发话前给在工作副本里干活的成员打一个检查点；打不上不挡活，回帧说没打上再补一条通知。 */
+  function checkpointBeforePrompt(config) {
+    const taskId = str(config?.taskId);
+    const row = worktreeRowForCwd(str(config?.cwd));
+    if (taskId === '' || row === null) return;
+    const worktreeTaskId = str(row['taskId']);
+    if (worktreeTaskId === '') return;
+    const round = nextPromptRound(taskId);
+    emitWorktree('checkpoint', {
+      taskId: worktreeTaskId,
+      label: `第 ${round} 轮开始前`,
+      memberId: str(config?.memberId),
+    });
+    watchCheckpointFailure(taskId, round);
+  }
+
+  /** 任务中心续聊前也打点：轮数和普通派活记在同一处，按任务接着涨。 */
+  function promptCheckpoint(payload) {
+    checkpointBeforePrompt({
+      taskId: payload?.taskId,
+      cwd: payload?.worktreePath,
+      memberId: payload?.memberId,
+    });
+  }
+
+  /** 在不在岗：命令里带了（外壳从界面派活时带上）就照命令，没带就照外壳交来的名额；都没有算在岗。 */
+  function dutyOf(record) {
+    if (isRecord(record?.['duty'])) return record['duty'];
+    return state.memberQuota?.duty ?? {};
+  }
+
+  /** 这个成员此刻在不在休息：名额里给它设了休息时段、此刻落在里面，就给出休到几点；否则 null。 */
+  function restingUntil(memberId, now = Date.now()) {
+    const rule = state.memberQuota?.members?.[memberId]?.rest ?? null;
+    if (rule === null) return null;
+    const status = restStatusAt(rule, now);
+    return status?.resting === true ? status.until : null;
+  }
+
+  /** 交给任务中心挑成员用的在岗表：休息中的成员也当不在岗，这一件先给别人或等它休完。 */
+  function centerDuty() {
+    const duty = { ...(state.memberQuota?.duty ?? {}) };
+    for (const memberId of Object.keys(state.memberQuota?.members ?? {})) {
+      if (restingUntil(memberId) !== null) duty[memberId] = false;
+    }
+    return duty;
+  }
+
+  function emitTimelineNotice(sessionId, memberId, messageText, detail) {
+    if (sessionId === '' || sessionId === 'idle') return;
+    ctx.emit(GROUPS_COMMAND_EVENT, {
+      op: 'message',
+      sessionId,
+      groupId: groupRosters.has(sessionId) ? sessionId : undefined,
+      memberId,
+      role: 'concurrency',
+      text: messageText,
+      detail,
+      at: Date.now(),
+    });
+  }
+
+  /** 并发上限：先照外壳交来的派活配置，没写的照设置里的兜底（只有 Marvis 有），再没有就 2。 */
+  function limitOf(memberId) {
+    const configured = state.memberQuota?.members?.[memberId]?.limit;
+    if (Number.isInteger(configured) && configured > 0) return configured;
+    return concurrencyLimit(settings, memberId, 2);
+  }
+
+  /** 到上限就留排队并提示；提示里的数字来自设置，文案不写死 2。 */
+  function tryDispatch(config, prompt) {
+    const memberId = str(config.memberId, 'fake-member');
+    const duty = dutyOf(config);
+    if (duty[memberId] === false) {
+      state.deferredDispatches.delete(config.taskId);
+      emitNotice('duty_blocked', '点名的成员不在岗，这次没有派活');
+      return false;
+    }
+    // 休息时段里不派新活：先排着，每 30 秒那一拍会再试，休完就派出去。
+    const restUntil = restingUntil(memberId);
+    if (restUntil !== null) {
+      state.deferredDispatches.set(config.taskId, { config, prompt });
+      if (config['resting'] !== true) {
+        config['resting'] = true;
+        emitNotice('rest', restMessage(memberLabel(memberId), restUntil));
+        emitTimelineNotice(
+          config.sessionId,
+          memberId,
+          restBlockedMessage(memberLabel(memberId), restUntil),
+          { kind: 'rest', memberId, until: restUntil },
+        );
+      }
+      return false;
+    }
+    config['resting'] = false;
+    if (quotaBlocked(memberId)) {
+      state.deferredDispatches.set(config.taskId, { config, prompt });
+      if (config['quotaBlocked'] !== true) {
+        config['quotaBlocked'] = true;
+        emitNotice(
+          'quota_blocked',
+          `${memberLabel(memberId)} 的额度有问题，这件先排队，恢复后自动派`,
+        );
+      }
+      return false;
+    }
+    config['quotaBlocked'] = false;
+    const limit = limitOf(memberId);
+    if (countRunningSessions(state.runningSessions, memberId) >= limit) {
+      state.deferredDispatches.set(config.taskId, { config, prompt });
+      if (config['limited'] !== true) {
+        config['limited'] = true;
+        emitNotice('concurrency', concurrencyMessage(memberLabel(memberId), limit));
+        emitTimelineNotice(
+          config.sessionId,
+          memberId,
+          concurrencyBlockedMessage(memberLabel(memberId), limit),
+          { kind: 'concurrency', memberId, limit },
+        );
+      }
+      return false;
+    }
+    config['limited'] = false;
+    state.deferredDispatches.delete(config.taskId);
+    startAndPrompt(config, prompt);
+    return true;
+  }
+
+  /** 一个会话关闭后，把这家被挡下的任务按原顺序补派出去。 */
+  function drainDeferred(memberId) {
+    for (const [taskId, deferred] of [...state.deferredDispatches]) {
+      if (deferred.config.memberId !== memberId) {
+        continue;
+      }
+      if (!tryDispatch(deferred.config, deferred.prompt)) {
+        break;
+      }
+      state.deferredDispatches.delete(taskId);
+    }
+  }
+
+  function mcpServersFor(payload) {
+    const port = str(payload?.['basePort'], process.env['FENG_BASE_PORT'] ?? '');
+    const token = str(payload?.['baseToken'], process.env['FENG_BASE_TOKEN'] ?? '');
+    const executor = str(payload?.['mcpRole']) === 'executor';
+    // 管家群里的风是管家：多给它读日志、跑体检、改设置（要你确认）这些修复工具，卡挂在这个会话里。
+    const butler =
+      payload?.['groupId'] === BUTLER_GROUP_ID && str(payload?.['memberId']) === 'feng';
+    const servers = [
+      {
+        name: state.mcpServerName,
+        command: process.execPath,
+        args: [join(resources.pluginDir, 'mcp', 'server.mjs')],
+        env: {
+          FENG_BASE_PORT: port,
+          FENG_BASE_TOKEN: token,
+          // 任务中心派出去的会话只当辅助蜂群：工具只剩看任务卡、报卡住、报一声还在做。
+          ...(executor
+            ? {
+                FENG_TASK_ROLE: 'executor',
+                FENG_MEMBER_ID: str(payload?.['memberId']),
+                FENG_SESSION_ID: str(payload?.['sessionId']),
+              }
+            : {}),
+          ...(butler
+            ? {
+                FENG_BUTLER_TOOLS: '1',
+                FENG_SESSION_ID: str(payload?.['sessionId']),
+                FENG_CONVERSATION_ID: str(payload?.['conversationId']),
+              }
+            : {}),
+        },
+      },
+    ];
+    // 状态里亮出来的是主脑那一份；辅助蜂群那份只给它自己的会话，不盖掉主脑的。
+    if (!executor) setMcpServers(state, servers);
+    return servers;
+  }
+
+  /**
+   * 用户给风选的模型（基座内存里的那份）：管家群里的风先用管家那一位，没选再用风这个成员的；
+   * 都没选或取不到就是 null，风走默认。
+   */
+  function fengModelLaunch(role = 'feng') {
+    try {
+      const service = ctx[FENG_MODEL_LAUNCH_SERVICE];
+      if (typeof service?.get !== 'function') return null;
+      const own = service.get(role) ?? null;
+      return own ?? (role === 'butler' ? (service.get('feng') ?? null) : null);
+    } catch {
+      return null;
+    }
+  }
+
+  function startAndPrompt(config, prompt) {
+    const servers = mcpServersFor(config);
+    const memberId = str(config.memberId, 'fake-member');
+    const logFile =
+      fileFor(config.logFile, memberId) ||
+      (typeof config.logFile === 'string' ? config.logFile : '');
+    const pidFile =
+      fileFor(config.pidFile, memberId) ||
+      (typeof config.pidFile === 'string' ? config.pidFile : '');
+    const members = registry();
+    if (memberId === FENG_MEMBER_ID && members !== null) {
+      const role = config.groupId === BUTLER_GROUP_ID ? 'butler' : 'feng';
+      // 话和会话编号经 ACP 交给风，启动配置里只有它用哪个模型。
+      registerFengMember(members, () => ({
+        env: { ...fengModelEnv(fengModelLaunch(role)), ...fengMemoryEnv() },
+      }));
+    }
+    // 发话前给在工作副本里干活的成员打检查点：标签记第几轮；打不上不挡活。
+    checkpointBeforePrompt(config);
+    emitAcp('start', {
+      sessionId: config.sessionId,
+      memberId,
+      allowSubSessions: config.allowSubSessions === true,
+      logFile,
+      pidFile,
+      mcpServers: servers,
+      // 成员自己也挡并发（Marvis 插件），交给它同一个上限，两边不会一个放一个挡。
+      limit: limitOf(memberId),
+      ...(typeof config.cwd === 'string' && config.cwd !== '' ? { cwd: config.cwd } : {}),
+      ...withDraftMode(launchOverridesFor(config, memberId), config, memberId),
+    });
+    // 同一条成员会话只在头一件活带规则和记忆：后面接着在这条会话里做的，成员早读过，不再塞一遍。
+    const firstText = sessionsGivenMemory.has(config.sessionId)
+      ? null
+      : firstMessageWithMemory(config, memberId, prompt);
+    sessionsGivenMemory.add(config.sessionId);
+    emitAcp('prompt', {
+      sessionId: config.sessionId,
+      memberId,
+      text: prompt,
+      ...(firstText === null ? {} : { firstText }),
+    });
+  }
+
+  /** 这次运行里已经带过规则和记忆的成员会话（应用重启后，头一件活会再带一次）。 */
+  const sessionsGivenMemory = new Set();
+
+  /**
+   * 记忆插件拼的新对话第一条（勾了「新对话带上规则」就带规则，再带群记忆、成员私有记忆）。
+   * 装载顺序不按依赖排，运行时经 reflect 再取一次；记忆插件关着、取不到或什么都没带上，就是 null，照发原话。
+   */
+  /** 记忆插件给派活用的那份服务；记忆插件没装、没起来就是 undefined。 */
+  function memoryComposeService() {
+    let service = undefined;
+    const reflect = ctx['reflect'];
+    if (isRecord(reflect) && typeof reflect['get'] === 'function') {
+      try {
+        service = reflect['get'](MEMORY_COMPOSE_SERVICE);
+      } catch {
+        service = undefined;
+      }
+    }
+    if (service === undefined) {
+      try {
+        service = ctx[MEMORY_COMPOSE_SERVICE];
+      } catch {
+        service = undefined;
+      }
+    }
+    return service;
+  }
+
+  /**
+   * 交给风这个成员的「我的」：里面的「技能」进它的技能索引，「MCP」里打开着的接给它。
+   * 还没接上记忆文件夹、记忆插件没起来就什么都不带，风照旧只用自带的。
+   */
+  function fengMemoryEnv() {
+    const service = memoryComposeService();
+    if (!isRecord(service) || typeof service['homeDir'] !== 'function') return {};
+    let home;
+    try {
+      home = str(service['homeDir']());
+    } catch {
+      return {};
+    }
+    if (home === '') return {};
+    return {
+      [EXTRA_SKILL_DIRS_ENV]: join(home, MEMORY_SKILLS_DIR_NAME),
+      [USER_MCP_DIR_ENV]: join(home, MEMORY_MCP_DIR_NAME),
+    };
+  }
+
+  function firstMessageWithMemory(config, memberId, prompt) {
+    const service = memoryComposeService();
+    if (!isRecord(service) || typeof service['firstMessage'] !== 'function') return null;
+    try {
+      const text = service['firstMessage']({
+        groupId: str(config.groupId),
+        memberId,
+        taskText: prompt,
+      });
+      return typeof text === 'string' && text !== '' ? text : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * 派活规则服务；规则插件和派活插件的装载顺序不按依赖排序，所以运行时经 reflect 再取一次。
+   * 没有或不能用时返回 null，调用方照旧按请求里的成员和模型派活。
+   */
+  function dispatchRulesService() {
+    let service = undefined;
+    const reflect = ctx['reflect'];
+    if (isRecord(reflect) && typeof reflect['get'] === 'function') {
+      try {
+        service = reflect['get'](DISPATCH_RULES_SERVICE);
+      } catch {
+        service = undefined;
+      }
+    }
+    if (service === undefined) {
+      try {
+        service = ctx[DISPATCH_RULES_SERVICE];
+      } catch {
+        service = undefined;
+      }
+    }
+    return isRecord(service) && typeof service['plan'] === 'function' ? service : null;
+  }
+
+  /** 在跑数按成员数：已关闭或空闲的会话不算占名额。 */
+  function runningCountsByMember() {
+    const counts = {};
+    for (const session of state.runningSessions) {
+      if (!isRecord(session)) {
+        continue;
+      }
+      const status = str(session['status']);
+      if (status === 'closed' || status === 'idle') {
+        continue;
+      }
+      const memberId = str(session['memberId'], 'fake-member');
+      counts[memberId] = (counts[memberId] ?? 0) + 1;
+    }
+    return counts;
+  }
+
+  /** 把请求原样交给派活规则算方案；算不出来返回 null，由调用方回退到旧行为并提示。 */
+  function planOf(record, text) {
+    const service = dispatchRulesService();
+    if (service === null) {
+      emitNotice('dispatch_rules_missing', '派活规则服务不可用，这次照旧按请求里的成员和模型派活');
+      return null;
+    }
+    let result;
+    try {
+      result = service['plan'](
+        {
+          text,
+          tags: Array.isArray(record['tags']) ? record['tags'] : [],
+          memberId: str(record['memberId']),
+          model: str(record['model']),
+          effort: str(record['effort']),
+          duty: dutyOf(record),
+        },
+        runningCountsByMember(),
+      );
+    } catch (error) {
+      emitNotice(
+        'dispatch_rules_missing',
+        `派活规则服务算方案时出错，这次照旧派活：${error instanceof Error ? error.message : String(error)}`,
+      );
+      return null;
+    }
+    if (!isRecord(result)) {
+      emitNotice('dispatch_rules_missing', '派活规则服务没有给出方案，这次照旧派活');
+      return null;
+    }
+    return {
+      memberId: str(result['memberId']),
+      model: str(result['model']),
+      effort: str(result['effort']),
+      allowSubSessions: result['allowSameVendorSubSessions'] === true,
+      queued: result['queued'] === true,
+      ruleId: str(result['ruleId']),
+      reasons: Array.isArray(result['reasons'])
+        ? result['reasons'].filter((item) => typeof item === 'string' && item !== '')
+        : [],
+    };
+  }
+
+  function reasonTextOf(plan) {
+    return plan.reasons.join('；');
+  }
+
+  async function dispatchTask(payload) {
+    const record = isRecord(payload) ? payload : {};
+    const taskId = str(record['taskId'], `task-${Date.now()}`);
+    const sessionId = str(record['sessionId'], `m9-${taskId}`);
+    const text = str(record['text']);
+    const rulePlan = planOf(record, text);
+    const requestedMemberId = str(record['memberId']);
+    const ruleMemberId = rulePlan === null ? '' : rulePlan.memberId;
+    let failureReason = '';
+    if (rulePlan !== null && ruleMemberId === '') {
+      failureReason = `派活规则没有定下成员：${reasonTextOf(rulePlan)}`;
+    } else if (
+      requestedMemberId !== '' &&
+      rulePlan !== null &&
+      ruleMemberId !== requestedMemberId
+    ) {
+      failureReason = `点名成员 ${requestedMemberId} 不能被派活规则改派给 ${ruleMemberId}`;
+    }
+    if (failureReason !== '') {
+      recordDispatchFailure(state, {
+        taskId,
+        memberId: requestedMemberId,
+        ruleId: rulePlan?.ruleId ?? '',
+        reasons: rulePlan?.reasons ?? [],
+      });
+      emitTaskBoard('queue', {
+        taskId,
+        title: str(record['title'], '未命名任务'),
+        groupId: str(record['groupId'], 'unknown'),
+        memberIds: requestedMemberId === '' ? [] : [requestedMemberId],
+        sessionIds: [sessionId],
+        text,
+        createdAt: Date.now(),
+        status: 'failed',
+        failureReason,
+      });
+      emitNotice('dispatch_rules_blocked', failureReason);
+      emitState();
+      return;
+    }
+    const plannedMemberId =
+      requestedMemberId !== ''
+        ? requestedMemberId
+        : rulePlan === null
+          ? 'fake-member'
+          : ruleMemberId;
+    const plannedModel = rulePlan === null ? record['model'] : str(rulePlan.model) || undefined;
+    const plannedEffort = rulePlan === null ? record['effort'] : str(rulePlan.effort) || undefined;
+    const plannedAllowSubSessions =
+      requestedMemberId === '' && rulePlan !== null && rulePlan.allowSubSessions === true;
+    const worktreeCwd = worktreeCwdOf(record['worktree']);
+    if (!worktreeCwd.ok) {
+      emitNotice('worktree_missing', worktreeCwd.message);
+      emitState();
+      return;
+    }
+    const decisionInput = record['decision'];
+    const decisionRecord = isRecord(decisionInput) ? decisionInput : null;
+    const decisionId =
+      decisionRecord === null ? '' : str(decisionRecord['decisionId'], `gate-${taskId}`);
+    const tone = await checkToneCard(text, {
+      scriptPath: state.toneCheck.scriptPath,
+      ...(toneDeps === null ? {} : { deps: toneDeps }),
+    });
+    state.toneCheck.lastProblem = tone.problems.join('；');
+    if (!tone.ok) {
+      emitNotice('tone_blocked', `派活被口吻检查挡下：${state.toneCheck.lastProblem}`);
+      emitState();
+      return;
+    }
+    if (decisionInput !== undefined) {
+      const checked = validateDecision(decisionInput);
+      if (!checked.ok) {
+        recordDecisionRejection(state, checked.error);
+        emitNotice('decision_invalid', checked.error);
+        emitState();
+        return;
+      }
+      state.pendingDispatches.set(taskId, {
+        taskId,
+        sessionId,
+        memberId: plannedMemberId,
+        logFile: record['logFile'],
+        pidFile: record['pidFile'],
+        model: plannedModel,
+        effort: plannedEffort,
+        allowSubSessions: plannedAllowSubSessions,
+        title: str(record['title'], '未命名任务'),
+        text,
+        cwd: worktreeCwd.cwd,
+        basePort: record['basePort'],
+        baseToken: record['baseToken'],
+        decisionId,
+        waitingDecision: true,
+      });
+    }
+    emitTaskBoard('queue', {
+      taskId,
+      title: str(record['title'], '未命名任务'),
+      groupId: str(record['groupId'], 'unknown'),
+      memberIds: Array.isArray(record['memberIds']) ? record['memberIds'] : [],
+      sessionIds: [sessionId],
+      text,
+      createdAt: Date.now(),
+    });
+    emitTaskBoard('staticContext', { taskId, sessionId });
+    emitTaskBoard('dynamicContext', { taskId, sessionId, text: `派活前取动态层：${taskId}` });
+    if (decisionInput !== undefined) {
+      emitTaskBoard('decision', {
+        taskId,
+        decisionId,
+        ...decisionRecord,
+      });
+      emitNotice('decision_invalid', `任务 ${taskId} 的决策门未决，任务保持阻塞`);
+      emitState();
+      return;
+    }
+    const config = {
+      taskId,
+      sessionId,
+      memberId: plannedMemberId,
+      duty: record['duty'],
+      logFile: record['logFile'],
+      pidFile: record['pidFile'],
+      model: plannedModel,
+      effort: plannedEffort,
+      allowSubSessions: plannedAllowSubSessions,
+      cwd: worktreeCwd.cwd,
+      basePort: record['basePort'],
+      baseToken: record['baseToken'],
+    };
+    const prompt = `【任务卡】${str(record['title'], '未命名任务')}\n${text}`;
+    if (rulePlan !== null) {
+      recordDispatchPlan(state, {
+        taskId,
+        memberId: config.memberId,
+        model: str(config.model),
+        effort: str(config.effort),
+        ruleId: rulePlan.ruleId,
+        queued: rulePlan.queued,
+        reasons: rulePlan.reasons,
+      });
+    }
+    if (rulePlan !== null && rulePlan.queued) {
+      state.deferredDispatches.set(taskId, { config, prompt });
+      emitNotice(
+        'dispatch_rules_queued',
+        `派活规则判定排队，这次先不派：${reasonTextOf(rulePlan)}`,
+      );
+      emitState();
+      return;
+    }
+    tryDispatch(config, prompt);
+    emitState();
+  }
+
+  async function dualDispatch(payload) {
+    const record = isRecord(payload) ? payload : {};
+    const taskId = str(record['taskId'], `dual-${Date.now()}`);
+    const requested = Array.isArray(record['memberIds'])
+      ? record['memberIds'].filter((item) => typeof item === 'string' && item !== '')
+      : [];
+    const memberIds = [...new Set(requested)];
+    const duty = dutyOf(record);
+    if (memberIds.some((memberId) => duty[memberId] === false)) {
+      emitNotice('duty_blocked', '双方案需要两个在岗成员，这次没有派活');
+      emitState();
+      return;
+    }
+    const repoPath = str(record['repoPath']);
+    if (memberIds.length !== 2 || repoPath === '') {
+      emitNotice('decision_invalid', '双方案需要两个不同成员和一个仓库路径');
+      emitState();
+      return;
+    }
+    const title = str(record['title'], '未命名任务');
+    const text = str(record['text']);
+    const targetBranch = str(record['targetBranch'], 'main');
+    const decisionId = str(record['decisionId'], `dual-gate-${taskId}`);
+    const childTaskIds = memberIds.map((memberId) => `${taskId}-${memberId}`);
+    state.dualPlans.set(taskId, {
+      taskId,
+      decisionId,
+      memberIds,
+      childTaskIds,
+      title,
+      text,
+      targetBranch,
+      diffs: new Map(),
+    });
+    emitTaskBoard('queue', {
+      taskId,
+      title,
+      groupId: str(record['groupId'], 'unknown'),
+      memberIds,
+      sessionIds: memberIds.map((memberId) => `dual-${taskId}-${memberId}`),
+      text,
+      createdAt: Date.now(),
+    });
+    for (let index = 0; index < memberIds.length; index += 1) {
+      const memberId = memberIds[index];
+      const childTaskId = childTaskIds[index];
+      emitWorktree('create', {
+        taskId: childTaskId,
+        repoPath,
+        targetBranch,
+        memberId,
+      });
+      tryDispatch(
+        {
+          taskId: childTaskId,
+          sessionId: `dual-${taskId}-${memberId}`,
+          memberId,
+          duty,
+          logFile: record['logFile'],
+          pidFile: record['pidFile'],
+          model: record['model'],
+          effort: record['effort'],
+          basePort: record['basePort'],
+          baseToken: record['baseToken'],
+        },
+        `【双方案】${title}\n${text}\n请按 ${memberLabel(memberId)} 的思路做一版。`,
+      );
+    }
+    emitState();
+  }
+
+  function compareDualPlans(payload) {
+    const record = isRecord(payload) ? payload : {};
+    const taskId = str(record['taskId']);
+    const plan = state.dualPlans.get(taskId);
+    if (plan === undefined) {
+      emitNotice('decision_invalid', `找不到双方案任务：${taskId}`);
+      emitState();
+      return;
+    }
+    plan['targetBranch'] = str(record['targetBranch'], plan['targetBranch']);
+    for (const childTaskId of plan['childTaskIds']) {
+      emitWorktree('diff', { taskId: childTaskId, targetBranch: plan['targetBranch'] });
+    }
+    emitState();
+  }
+
+  function runOperation(payload) {
+    const record = isRecord(payload) ? payload : {};
+    const command = str(record['command']);
+    const paths = Array.isArray(record['paths']) ? record['paths'] : [];
+    // 不信调用方自报 kind：命令与管道过滤都只放行穷举出的只读子集，拿不准一律按写处理。
+    const kind = isReadOnlyCommand(command, paths, record['kind']) ? 'read' : 'write';
+    if (kind === 'write' && state.readOnly) {
+      const approvalId = `ap-m9-${state.seq + 1}`;
+      const approvalTaskId = `${str(record['taskId'], 'task-readonly')}-${approvalId}`;
+      ctx.emit(APPROVAL_COMMAND_EVENT, {
+        op: 'enqueue',
+        sessionId: str(record['sessionId'], 'm9-readonly'),
+        taskId: approvalTaskId,
+        approvalId,
+        source: 'dispatch',
+        category: 'write',
+        command,
+        paths: Array.isArray(record['paths']) ? record['paths'] : [],
+        workCopy: str(record['workCopy'], 'C:\\work\\copy'),
+        reversible: false,
+        readOnly: true,
+        why: '全部只读时，写操作一件件给你批',
+        ifNot: '不批准，这一步就不会执行',
+        alternative: '先退出只读，或改成只看不改的操作',
+      });
+      recordOperation(state, { kind, command, allowed: false, approvalId });
+    } else {
+      recordOperation(state, { kind, command, allowed: true, approvalId: '' });
+    }
+    emitState();
+  }
+
+  function resolveDualPlan(record) {
+    const decisionId = str(record['decisionId']);
+    const optionId = str(record['optionId']);
+    let plan = null;
+    for (const candidate of state.dualPlans.values()) {
+      if (candidate['decisionId'] === decisionId) {
+        plan = candidate;
+        break;
+      }
+    }
+    if (plan === null) {
+      return;
+    }
+    state.dualPlans.delete(plan['taskId']);
+    const selected = plan['memberIds'].includes(optionId) ? optionId : '';
+    if (selected === '') {
+      emitNotice('decision_invalid', '双方案没选中任何一份，工作副本原样保留');
+      return;
+    }
+    for (const memberId of plan['memberIds']) {
+      const childTaskId = `${plan['taskId']}-${memberId}`;
+      emitWorktree(memberId === selected ? 'merge' : 'discard', {
+        taskId: childTaskId,
+        targetBranch: plan['targetBranch'],
+      });
+    }
+    const discarded = plan['memberIds'].find((memberId) => memberId !== selected) ?? '';
+    emitNotice('plan_merged', `已合并 ${memberLabel(selected)} 的方案`);
+    emitNotice('plan_discarded', `${memberLabel(discarded)} 的方案已标成 discarded 并清理工作副本`);
+  }
+
+  /** 群消息先过点名解析；同一句去掉点名后的正文发给解析出来的每个成员。 */
+  async function groupMessage(payload) {
+    const record = isRecord(payload) ? payload : {};
+    const groupId = str(record['groupId']);
+    const text = str(record['text']);
+    const members = Array.isArray(record['members'])
+      ? record['members']
+      : (groupRosters.get(groupId) ?? []);
+    const parsed = resolveMentions(text, members);
+    ctx.emit(GROUPS_COMMAND_EVENT, {
+      op: 'message',
+      sessionId: str(record['sessionId'], 'idle'),
+      groupId,
+      text: parsed.text,
+      memberId: str(record['memberId'], 'main-brain'),
+      at: Date.now(),
+    });
+    const baseSessionId = str(record['sessionId'], `m18-${groupId || 'group'}`);
+    const duty = dutyOf(record);
+    const onDutyIds = parsed.memberIds.filter((memberId) => duty[memberId] !== false);
+    if (onDutyIds.length < parsed.memberIds.length) {
+      emitNotice('duty_blocked', '点名的成员不在岗，这次没有派活给他');
+    }
+    for (const [index, memberId] of onDutyIds.entries()) {
+      const sessionId =
+        baseSessionId.includes('{memberId}') || baseSessionId.includes('*')
+          ? baseSessionId.replaceAll('{memberId}', memberId).replaceAll('*', memberId)
+          : `${baseSessionId}-${memberId}`;
+      tryDispatch(
+        {
+          taskId: `m18-${groupId || 'group'}-${Date.now()}-${index}-${memberId}`,
+          sessionId,
+          memberId,
+          groupId,
+          conversationId: baseSessionId,
+          duty,
+          logFile: record['logFile'],
+          pidFile: record['pidFile'],
+          model: record['model'],
+          effort: record['effort'],
+          basePort: record['basePort'],
+          baseToken: record['baseToken'],
+        },
+        parsed.text,
+      );
+    }
+  }
+
+  async function handleCommand(payload) {
+    const record = isRecord(payload) ? payload : {};
+    const op = str(record['op']);
+
+    if (op.startsWith('schedule-')) {
+      await handleScheduleCommand(op, record);
+      return;
+    }
+
+    if (op === 'state' || op === 'summary') {
+      // 只读快照；带 taskId 时顺手问一次任务板，供 MCP query_task 走同一条壳侧白名单。
+      if (typeof record['taskId'] === 'string' && record['taskId'] !== '') {
+        emitTaskBoard('state', { taskId: record['taskId'] });
+      }
+    } else if (op === 'configure') {
+      setToneScript(state, record['toneCheckScript']);
+    } else if (op === 'queue') {
+      emitTaskBoard('queue', record);
+    } else if (op === 'decision') {
+      const checked = validateDecision(record);
+      if (!checked.ok) {
+        recordDecisionRejection(state, checked.error);
+        emitNotice('decision_invalid', checked.error);
+      } else {
+        emitTaskBoard('decision', record);
+      }
+    } else if (op === 'resolveDecision') {
+      for (const [taskId, config] of [...state.pendingDispatches]) {
+        if (config['decisionId'] === record['decisionId']) {
+          state.pendingDispatches.set(taskId, { ...config, waitingDecision: false });
+        }
+      }
+      resolveDualPlan(record);
+      emitTaskBoard('resolve', record);
+    } else if (op === 'dispatch') {
+      await dispatchTask(record);
+      return;
+    } else if (op === 'dualDispatch') {
+      await dualDispatch(record);
+      return;
+    } else if (op === 'compareDualPlans') {
+      compareDualPlans(record);
+      return;
+    } else if (op === 'handoff') {
+      const taskId = str(record['taskId']);
+      state.pendingHandoffs.set(taskId, {
+        taskId,
+        sessionId: str(record['sessionId'], `m9-handoff-${taskId}`),
+        memberId: str(record['memberId'], 'fake-member'),
+        logFile: record['logFile'],
+        pidFile: record['pidFile'],
+        title: str(record['title'], '接着上一位做'),
+        basePort: record['basePort'],
+        baseToken: record['baseToken'],
+      });
+      emitTaskBoard('handoff', { taskId, memberId: str(record['memberId'], 'fake-member') });
+    } else if (op === 'pause') {
+      beginPause(state);
+      emitAcp('pause-all');
+    } else if (op === 'resume') {
+      // 恢复提示由 driver 的 acp/pause 事件生成，那里带的是真杀掉的轮数。
+      emitAcp('resume-all');
+    } else if (op === 'setReadOnly') {
+      const enabled = record['value'] === true;
+      emitAcp('set-read-only', { value: enabled });
+      if (!enabled) {
+        ctx.emit(APPROVAL_COMMAND_EVENT, { op: 'mark-read-only-exited' });
+      }
+    } else if (op === 'operation') {
+      runOperation(record);
+      return;
+    } else if (op === 'groupMessage') {
+      await groupMessage(record);
+    } else if (op === 'mcpConfig') {
+      mcpServersFor(record);
+    } else if (op === 'selfRelease') {
+      // 「关于与更新」里点「再出一次」：用上次那份源码再出；正在出就不动。
+      selfRelease.retry();
+    } else if (op === 'memberQuota') {
+      // 外壳交来的名额：上限可能调高了、休息可能取消了，排着的活马上按新的再试一遍。
+      state.memberQuota = parseDispatchQuota(record['quota']);
+      for (const memberId of new Set(
+        [...state.deferredDispatches.values()].map((item) => item.config.memberId),
+      )) {
+        drainDeferred(memberId);
+      }
+    } else {
+      return;
+    }
+    emitState();
+  }
+
+  const startupService = scheduleService();
+  let storedSchedules = [];
+  if (startupService === null || typeof startupService.list !== 'function') {
+    emitNotice('schedule_storage', '调度存档服务不可用，已按空表启动；调度指令暂不可用');
+  } else {
+    try {
+      const listed = await startupService.list();
+      if (Array.isArray(listed)) {
+        storedSchedules = listed;
+      } else {
+        emitNotice('schedule_storage', '调度存档服务返回的数据不对，已按空表启动');
+      }
+    } catch (error) {
+      emitNotice(
+        'schedule_storage',
+        `调度存档读取失败，已按空表启动：${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+  scheduleTable = createScheduleTable({ initial: storedSchedules });
+  for (const skipped of scheduleTable.skipped) {
+    emitNotice('schedule_skipped', `调度存档条目「${skipped.id}」已跳过：${skipped.reason}`);
+  }
+  // 补跑不在这里跑：此时任务板插件还没订阅，补跑派出去的活会被丢掉（M19 用例二的根因）。
+  // 改为等任务板回第一帧状态再跑，见 startStartupCatchUp。
+  // 走基座登记的定时器，卸载时由基座收回，泄漏检查也数得到。
+  const startupCatchUpFallback = resources.timer?.setTimeout?.(
+    () => startStartupCatchUp(),
+    BOARD_ACK_TIMEOUT_MS,
+  );
+  // 任务中心：有能领的活、成员有空位就替它领一件起会话，说完交上去等调度验收。
+  // 上次风在出新版时被关掉的，接上来标成没出成，「关于与更新」里能再出一次。
+  if (pluginDataDir !== '' && typeof ctx?.fs === 'function') void selfRelease.restore();
+  const centerDispatcher = wireCenterDispatcher({
+    ctx,
+    resources,
+    startAndPrompt,
+    emitAcp,
+    emitWorktree,
+    promptCheckpoint,
+    // 改动并回去了：并回的是 Feng 的源码就排队出新版。
+    onMerged: (task, repo) => {
+      selfRelease.request(repo, task.id).catch((error) => {
+        emitNotice(
+          'self_release_failed',
+          `新版没排上：${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
+    },
+    dispatchRulesService,
+    runningCountsByMember,
+    limitOf,
+    duty: centerDuty,
+    resting: (memberId) => restingUntil(memberId) !== null,
+    labelOf: memberLabel,
+    paused: () => state.paused,
+    log: (message) =>
+      ctx.emit('plugin/log', { type: 'plugin/log', pluginId: 'dispatch', level: 'info', message }),
+  });
+  const runCenter = (job) => {
+    void Promise.resolve()
+      .then(job)
+      .catch((error) => {
+        emitNotice(
+          'task_center',
+          `任务中心派活出错：${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
+  };
+  // 另外两件照旧每 30 秒：按成员清欠着的派活、任务中心领活。定时派活不搭这班车，见 armScheduleTick。
+  const timer = resources.timer?.setInterval(() => {
+    for (const memberId of new Set(
+      [...state.deferredDispatches.values()].map((item) => item.config.memberId),
+    )) {
+      drainDeferred(memberId);
+    }
+    runCenter(() => centerDispatcher.tick());
+  }, 30_000);
+  // 定时派活单独走递归 setTimeout，同样走基座登记、卸载收回；装载完先排第一拍。
+  rescheduleScheduleTick();
+  ctx.effect(() => {
+    const stopCommand = ctx.on(DISPATCH_COMMAND_EVENT, (payload) => {
+      void handleCommand(payload).catch((error) => {
+        emitNotice('tone_blocked', error instanceof Error ? error.message : String(error));
+        emitState();
+      });
+    });
+    const stopReadOnlyExited = ctx.on(APPROVAL_READ_ONLY_EXITED_EVENT, (payload) => {
+      const record = isRecord(payload) ? payload : {};
+      const remaining = typeof record['remaining'] === 'number' ? record['remaining'] : 0;
+      const duration = durationText(readOnlyStartedAt);
+      const arrived = readOnlyDetails.length;
+      // 数是 0 的那半句不写：先落时长，再按有数的分句补，计数为 0 的半句整句省去。
+      let message = `只读了${duration}`;
+      if (arrived > 0) {
+        message += `。期间来了 ${arrived} 件事`;
+      }
+      if (remaining > 0) {
+        message += `，退出只读，还有 ${remaining} 条在等你批`;
+      }
+      message += '。';
+      emitNotice('read_only', message, readOnlyDetails);
+      readOnlyStartedAt = null;
+      readOnlyDetails = [];
+      seenReadOnlyCards.clear();
+    });
+    const stopApprovals = ctx.on(APPROVAL_STATE_EVENT, (payload) => {
+      if (!state.readOnly || readOnlyStartedAt === null) return;
+      const record = isRecord(payload) ? payload : {};
+      const view = isRecord(record['state']) ? record['state'] : {};
+      const queue = Array.isArray(view['queue']) ? view['queue'] : [];
+      for (const item of queue) {
+        if (!isRecord(item) || item['readOnly'] !== true) continue;
+        const id = str(item['approvalId'], str(item['id']));
+        if (id === '' || seenReadOnlyCards.has(id)) continue;
+        seenReadOnlyCards.add(id);
+        const command = str(item['command']).split(/\r?\n/)[0]?.trim() ?? '';
+        readOnlyDetails.push(
+          command === '' ? `待批：${str(item['taskId'], id)}` : command.slice(0, 160),
+        );
+      }
+    });
+    const stopReadOnly = ctx.on(ACP_READ_ONLY_EVENT, (payload) => {
+      const record = isRecord(payload) ? payload : {};
+      const enabled = record['enabled'] === true;
+      const pending = record['pending'] === true;
+      const stoppedMembers = Array.isArray(record['stoppedMembers'])
+        ? record['stoppedMembers'].filter((member) => typeof member === 'string')
+        : [];
+      const snapshot = JSON.stringify([enabled, stoppedMembers]);
+      const wasReadOnly = state.readOnly;
+      if (enabled && !wasReadOnly) {
+        readOnlyStartedAt = Date.now();
+        readOnlyDetails = [];
+        seenReadOnlyCards.clear();
+      }
+      setReadOnly(state, enabled);
+      if (!enabled && wasReadOnly) readOnlyStartedAt = null;
+      state.readOnlyPending = pending;
+      state.readOnlyStoppedMembers = stoppedMembers;
+      if (pending) {
+        emitNotice('read_only', '已排队，恢复后生效');
+      } else if (record['announce'] !== false && enabled && snapshot !== lastReadOnlySnapshot) {
+        const stopped = stoppedMembers.join('、');
+        emitNotice(
+          'read_only',
+          stopped === '' ? '全部只读已打开' : `全部只读已打开；没法只读，已停：${stopped}`,
+        );
+      }
+      if (!pending && (record['announce'] !== false || !enabled)) {
+        lastReadOnlySnapshot = snapshot;
+      }
+      const modeFailures = Array.isArray(record['modeFailures'])
+        ? record['modeFailures'].filter((member) => typeof member === 'string')
+        : [];
+      if (!enabled && modeFailures.length > 0) {
+        emitNotice('read_only', `退出只读后没能恢复原来的模式：${modeFailures.join('、')}`);
+      }
+      emitState();
+    });
+    const stopPause = ctx.on(ACP_PAUSE_EVENT, (payload) => {
+      const record = isRecord(payload) ? payload : {};
+      const wasPaused = state.paused;
+      const nextPaused = record['paused'] === true;
+      state.pauseStoppedRounds =
+        typeof record['stoppedRounds'] === 'number'
+          ? record['stoppedRounds']
+          : state.pauseStoppedRounds;
+      state.pauseBlockedPrompts =
+        typeof record['blockedPrompts'] === 'number'
+          ? record['blockedPrompts']
+          : state.pauseBlockedPrompts;
+      if (wasPaused && !nextPaused) {
+        const stoppedMembers = Array.isArray(record['stoppedMembers'])
+          ? record['stoppedMembers'].filter((member) => typeof member === 'string')
+          : [];
+        const details = Array.isArray(record['details'])
+          ? record['details'].filter((item) => typeof item === 'string')
+          : [];
+        for (const taskId of state.queuedTasks) {
+          details.push(`排队任务：${queuedTaskTitles.get(taskId) ?? '这件排队的活'}`);
+        }
+        const ended = endPause(state, Date.now(), { stoppedMembers, details });
+        emitNotice('resumed', ended.message, ended.details);
+      } else {
+        state.paused = nextPaused;
+        state.pauseStartedAt =
+          typeof record['startedAt'] === 'number' ? record['startedAt'] : state.pauseStartedAt;
+      }
+      emitState();
+    });
+    const stopAcpState = ctx.on(ACP_STATE_EVENT, (payload) => {
+      const record = isRecord(payload) ? payload : {};
+      const status = record['status'];
+      const session = {
+        sessionId: str(record['sessionId']),
+        memberId: str(record['memberId'], 'fake-member'),
+        status: status === 'closed' || status === 'idle' ? status : 'running',
+      };
+      upsertRunningSession(state, session);
+      if (session.status === 'closed') {
+        drainDeferred(session.memberId);
+      }
+      if (session.status === 'running') {
+        centerDispatcher.onAlive(session.sessionId);
+      } else {
+        // 有会话停下或关了，空出位置：看看任务中心有没有能派的。
+        runCenter(() => centerDispatcher.tick());
+      }
+      if (!state.paused) {
+        emitState();
+      }
+    });
+    const stopGroups = ctx.on(GROUPS_STATE_EVENT, (payload) => {
+      const record = isRecord(payload) ? payload : {};
+      const view = isRecord(record['state']) ? record['state'] : {};
+      if (!Array.isArray(view['groups'])) {
+        return;
+      }
+      for (const group of view['groups']) {
+        if (!isRecord(group) || str(group['id']) === '') {
+          continue;
+        }
+        const roster = Array.isArray(group['roster'])
+          ? group['roster']
+          : Array.isArray(group['members'])
+            ? group['members']
+            : [];
+        groupRosters.set(str(group['id']), normalizeGroupMembers(roster));
+      }
+    });
+    const stopHealth = ctx.on(HEALTH_REPORT_EVENT, applyHealthReport);
+    const stopBoard = ctx.on(TASK_BOARD_STATE_EVENT, (payload) => {
+      // 任务板第一次回状态说明它已经订阅好了，这时才补跑，补跑事件不会再丢。
+      startStartupCatchUp();
+      const record = isRecord(payload) ? payload : {};
+      // ACK 必须来自任务板自身：派活状态里也有完整的 schedules/tasks 快照，
+      // 拿它当回帧会让派出去却没进任务板的任务被当成已接收。
+      if (str(record['pluginId']) !== 'task-board') {
+        return;
+      }
+      const board = isRecord(record['state']) ? record['state'] : {};
+      if (isRecord(board['center'])) {
+        runCenter(() => centerDispatcher.onCenterChanged());
+      }
+      const tasks = Array.isArray(board['tasks']) ? board['tasks'] : [];
+      for (const task of tasks) {
+        if (isRecord(task) && str(task['id']) !== '') {
+          queuedTaskTitles.set(str(task['id']), str(task['title'], str(task['id'])));
+        }
+      }
+      setQueuedTasks(state, tasks);
+      if (settleBoardAcks(tasks).recorded) {
+        void saveSchedules(scheduleService());
+      }
+      for (const [taskId, config] of [...state.pendingDispatches]) {
+        const task = tasks.find((item) => isRecord(item) && item['id'] === taskId);
+        if (!isRecord(task) || task['status'] !== 'queued' || config['waitingDecision'] === true) {
+          continue;
+        }
+        state.pendingDispatches.delete(taskId);
+        if (!state.paused) {
+          tryDispatch(config, `【任务卡】${config.title}\n${config.text}`);
+        }
+      }
+    });
+    const stopWorktrees = ctx.on(WORKTREES_STATE_EVENT, (payload) => {
+      const record = isRecord(payload) ? payload : {};
+      const view = isRecord(record['state']) ? record['state'] : {};
+      if (
+        str(view['op']) !== 'diff' ||
+        (Array.isArray(view['errors']) && view['errors'].length > 0)
+      ) {
+        return;
+      }
+      const merge = isRecord(view['merge']) ? view['merge'] : null;
+      if (merge === null) {
+        return;
+      }
+      const childTaskId = str(merge['taskId']);
+      let plan = null;
+      for (const candidate of state.dualPlans.values()) {
+        if (candidate['childTaskIds'].includes(childTaskId)) {
+          plan = candidate;
+          break;
+        }
+      }
+      if (plan === null || plan['decisionId'] === '') {
+        return;
+      }
+      plan['diffs'].set(childTaskId, {
+        stat: str(merge['stat']),
+        files: Array.isArray(merge['files'])
+          ? merge['files'].filter((item) => typeof item === 'string')
+          : [],
+      });
+      if (plan['diffs'].size !== plan['memberIds'].length) {
+        return;
+      }
+      const options = buildDualPlanOptions({
+        memberIds: plan['memberIds'],
+        diffs: Object.fromEntries(
+          plan['childTaskIds'].map((id, index) => [
+            plan['memberIds'][index],
+            plan['diffs'].get(id),
+          ]),
+        ),
+        labelOf: memberLabel,
+      });
+      emitTaskBoard('decision', {
+        taskId: plan['taskId'],
+        decisionId: plan['decisionId'],
+        options,
+      });
+      emitNotice('plan_merged', '双方案并排放好，等用户选一份');
+      emitState();
+    });
+    const stopHandoff = ctx.on(TASK_BOARD_HANDOFF_EVENT, (payload) => {
+      const event = isRecord(payload) ? payload : {};
+      const taskId = str(event['taskId']);
+      const config = state.pendingHandoffs.get(taskId);
+      if (config === undefined) {
+        return;
+      }
+      state.pendingHandoffs.delete(taskId);
+      const memberId = str(event['memberId'], config.memberId);
+      const recap = str(event['recap']);
+      // S28：接手提示先落进会话（在成员回话之前），界面照它画提示和提要；
+      // 提要原文只有这里和任务板有，不让界面自己再编一份摘要。
+      ctx.emit(GROUPS_COMMAND_EVENT, {
+        op: 'handoff',
+        sessionId: config.sessionId,
+        memberId,
+        text: recap,
+        taskTitle: str(event['taskTitle'], config.title),
+        detail: {
+          taskId,
+          taskTitle: str(event['taskTitle'], config.title),
+          previousMemberId: str(event['previousMemberId']),
+          previousSessionId: str(event['previousSessionId']),
+          recap,
+        },
+        at: Date.now(),
+      });
+      startAndPrompt({ ...config, memberId }, `${recap}\n请接着做：${config.title}`);
+    });
+
+    const stopMemberUpdate = ctx.on('member/update', (payload) => {
+      centerDispatcher.onUpdate(payload);
+    });
+    const stopMemberAttention = ctx.on('member/attention', (payload) => {
+      runCenter(() => centerDispatcher.onAttention(payload));
+    });
+
+    return () => {
+      // 卸载后不再排下一次：挂起的这支当场收回，回掉里再进来也直接返回。
+      scheduleTicksStopped = true;
+      scheduleTickHandle?.dispose();
+      startupCatchUpFallback?.dispose();
+      // 发话前打点的回帧监听还在等的，卸载时一并收掉。
+      for (const settle of [...checkpointWatches]) settle();
+      stopMemberUpdate?.();
+      stopMemberAttention?.();
+      stopCommand?.();
+      stopReadOnlyExited?.();
+      stopApprovals?.();
+      stopReadOnly?.();
+      stopPause?.();
+      stopAcpState?.();
+      stopGroups?.();
+      stopHealth?.();
+      stopBoard?.();
+      stopWorktrees?.();
+      stopHandoff?.();
+      timer?.dispose();
+    };
+  }, 'dispatch:events');
+
+  emitState();
+  return undefined;
+}

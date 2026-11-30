@@ -1,0 +1,204 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Icon, Slot, shownSessionId, useHost, useMemberLook } from '@host';
+import { Composer } from './Composer';
+import { AsideButton, ExportButton, ForkSource, SessionNotice } from './SessionTools';
+import { sheetMetaTier, shortMembersLabel, type SheetMetaTier } from './sheet-meta';
+import { Timeline } from './Timeline';
+import { useWorkspace, useWorkspaceService } from './workspace';
+
+const NO_MEMBERS: readonly string[] = [];
+
+/** 中栏那张纸：群名和成员、时间线、输入框。没有群时整张纸只给一个动作：建一个群。 */
+export function ChatSheet() {
+  const ready = useWorkspace((store) => store.ready);
+  const group = useWorkspace(
+    (store) => store.groups.find((item) => item.id === store.activeGroupId) ?? null,
+  );
+  const sessionId = useWorkspace((store) => shownSessionId(store));
+  const title = useWorkspace((store) => {
+    if (store.newSessionPending) {
+      return '新会话';
+    }
+    const id = shownSessionId(store);
+    return id === '' ? '' : (store.sessions.find((item) => item.id === id)?.title ?? '新会话');
+  });
+  const archived = useWorkspace((store) => {
+    const id = shownSessionId(store);
+    return id === '' ? false : (store.sessions.find((item) => item.id === id)?.archived ?? false);
+  });
+  const newSessionPending = useWorkspace((store) => store.newSessionPending);
+  const running = useWorkspace((store) =>
+    sessionId === '' ? NO_MEMBERS : (store.running[sessionId] ?? NO_MEMBERS),
+  );
+  const host = useHost();
+  const lookOf = useMemberLook(useWorkspaceService());
+
+  // 副行三段：话题、成员、状态；状态永不截，先收成员名，最后才让话题出省略号。
+  // 量「完整副行」的自然宽决定要不要收成员名；量不到（首帧、无 DOM）时按全列起，随后纠正。
+  const metaRef = useRef<HTMLSpanElement>(null);
+  const measureRef = useRef<HTMLSpanElement>(null);
+  const [tier, setTier] = useState<SheetMetaTier>('roomy');
+  const memberLabels = group === null ? [] : group.members.map((member) => lookOf(member.id).label);
+  const memberNames = memberLabels.join('、');
+  const shortNames = shortMembersLabel(memberLabels);
+  const liveText = running.length > 0 ? `${running.length} 个在回话` : '';
+
+  useLayoutEffect(() => {
+    const meta = metaRef.current;
+    const measure = measureRef.current;
+    if (meta === null || measure === null) return;
+    const update = (): void => {
+      setTier(sheetMetaTier(meta.clientWidth, measure.offsetWidth));
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(meta);
+    return () => observer.disconnect();
+  }, [title, memberNames, liveText]);
+
+  // S24：Ctrl+N 在任何输入法状态下都开新会话；输入框本体的按键先处理，不在这里拦。
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') {
+        event.preventDefault();
+        host.commands.run('groups.newSession');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [host]);
+
+  if (!ready || group === null) {
+    return (
+      <>
+        <div className="sheet-empty">
+          {ready ? (
+            <>
+              <h2 className="sheet-empty-title">还没有群</h2>
+              <p className="flow-hint">
+                建一个群，把要一起干活的成员拉进来，就能在这里跟他们说话。
+              </p>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => host.commands.run('groups.newGroup')}
+              >
+                <Icon name="plus" small />
+                建一个群
+              </button>
+            </>
+          ) : (
+            <p className="flow-hint">正在连上基座…</p>
+          )}
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <header className="sheet-head">
+        <div className="sheet-heading">
+          <h2 className="sheet-title">{group.name}</h2>
+          <span className="sheet-meta" ref={metaRef}>
+            {title !== '' && (
+              <>
+                <span className="meta-topic" title={title}>
+                  {title}
+                </span>
+                {(memberNames !== '' || liveText !== '') && (
+                  <span className="meta-sep" aria-hidden="true">
+                    {' · '}
+                  </span>
+                )}
+              </>
+            )}
+            {memberNames !== '' && (
+              <>
+                <span className="meta-members">{tier === 'roomy' ? memberNames : shortNames}</span>
+                {liveText !== '' && (
+                  <span className="meta-sep" aria-hidden="true">
+                    {' · '}
+                  </span>
+                )}
+              </>
+            )}
+            {liveText !== '' && <span className="meta-status">{liveText}</span>}
+          </span>
+          <span className="sheet-meta-measure" ref={measureRef} aria-hidden="true">
+            {[title, memberNames, liveText].filter((part) => part !== '').join(' · ')}
+          </span>
+        </div>
+        <div className="sheet-head-actions">
+          <Slot name="chat.header-actions" props={{}} />
+          <AsideButton sessionId={sessionId} />
+          <ExportButton sessionId={sessionId} />
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="新会话"
+            title="新会话（Ctrl+N）"
+            onClick={() => host.commands.run('groups.newSession')}
+          >
+            <Icon name="plus" />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="群设置"
+            title="群设置"
+            onClick={() => host.commands.run('groups.openSettings')}
+          >
+            <Icon name="users" />
+          </button>
+        </div>
+      </header>
+      <ForkSource sessionId={sessionId} />
+      <SessionNotice />
+      {/* 群里没成员时，新会话也先说缺成员：不然发不出去却看不到原因 */}
+      {group.members.length === 0 && (sessionId === '' || newSessionPending) ? (
+        <div className="sheet-empty">
+          <h2 className="sheet-empty-title">这个群还没有成员</h2>
+          <p className="flow-hint">把要一起干活的成员拉进来，就能在这里跟他们说话。</p>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => host.commands.run('groups.openSettings')}
+          >
+            <Icon name="users" small />
+            去加成员
+          </button>
+        </div>
+      ) : newSessionPending ? (
+        <div className="flow">
+          <div className="flow-empty">
+            <p className="flow-empty-title">新会话</p>
+            <p className="flow-hint">说一句要做什么，第一句话就是这个会话的名字</p>
+          </div>
+        </div>
+      ) : sessionId === '' ? (
+        <div className="flow">
+          <div className="flow-empty">
+            <p className="flow-empty-title">这个群还没有消息</p>
+            <p className="flow-hint">说一句要做什么，成员会在这里回话</p>
+          </div>
+        </div>
+      ) : (
+        <Timeline
+          key={sessionId}
+          sessionId={sessionId}
+          lookOf={lookOf}
+          noMembers={group.members.length === 0}
+        />
+      )}
+      <Composer
+        group={group}
+        sessionId={sessionId}
+        running={running}
+        lookOf={lookOf}
+        archived={archived}
+        autoFocus={newSessionPending}
+      />
+    </>
+  );
+}

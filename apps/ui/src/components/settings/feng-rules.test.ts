@@ -1,0 +1,87 @@
+import { describe, expect, it } from 'vitest';
+import type { FengPromptSection } from '@feng/contracts';
+import {
+  changedStamp,
+  changeText,
+  fengRulesFrom,
+  lineChange,
+  lineDiff,
+  mergedRules,
+  MINE_SECTION,
+} from './feng-rules';
+
+const section = (
+  name: string,
+  text: string,
+  extra: Partial<FengPromptSection> = {},
+): FengPromptSection => ({
+  name,
+  path: 'C:/风/' + name,
+  text,
+  chars: text.length,
+  digest: 'd-' + name,
+  ...extra,
+});
+
+describe('风的固定规矩：设置页那一块', () => {
+  it('派活固定规矩算你加的，其余各段拼成内置；技能索引一起带上', () => {
+    const state = fengRulesFrom(
+      [section('风的工作方式', '先想清楚\r\n再动手\n'), section(MINE_SECTION, '中文报告')],
+      { text: '', chars: 0, digest: '', skillIndex: '可用技能：甲' },
+    );
+    expect(state.kind).toBe('ready');
+    if (state.kind !== 'ready') return;
+    expect(state.builtIn).toBe('先想清楚\n再动手');
+    expect(state.mine.name).toBe(MINE_SECTION);
+    expect(state.skillIndex).toBe('可用技能：甲');
+  });
+
+  it('缺你加的那段、文件不在，都算读不到并写明原因', () => {
+    expect(fengRulesFrom([section('风的工作方式', 'x')])).toEqual({
+      kind: 'failed',
+      reason: '清单里没有「派活固定规矩」这一段',
+    });
+    expect(
+      fengRulesFrom([section('风的工作方式', '', { missing: true }), section(MINE_SECTION, 'y')]),
+    ).toEqual({ kind: 'failed', reason: '「风的工作方式」那份文件不在了' });
+  });
+
+  it('最后发给风的样子：按清单顺序拼，你加的换成稿子，空段不拼，技能索引接在最后', () => {
+    const order = [section('风的工作方式', '内置一'), section(MINE_SECTION, '旧的')];
+    expect(mergedRules(order, MINE_SECTION, '新的\n', '可用技能：甲')).toBe(
+      '内置一\n\n新的\n\n可用技能：甲',
+    );
+    expect(mergedRules(order, MINE_SECTION, '  ', '')).toBe('内置一');
+  });
+
+  it('逐行比：没变的、少了的、多了的按顺序列；改一行算少一行多一行', () => {
+    expect(lineDiff('a\nb\nc', 'a\nx\nc\ny')).toEqual([
+      { kind: 'same', text: 'a' },
+      { kind: 'removed', text: 'b' },
+      { kind: 'added', text: 'x' },
+      { kind: 'same', text: 'c' },
+      { kind: 'added', text: 'y' },
+    ]);
+    expect(lineDiff('', 'a')).toEqual([{ kind: 'added', text: 'a' }]);
+    expect(lineDiff('a\r\nb', 'a\nb\n')).toEqual([
+      { kind: 'same', text: 'a' },
+      { kind: 'same', text: 'b' },
+    ]);
+  });
+
+  it('按行比多几行少几行；没改写什么时候生效', () => {
+    expect(lineChange('a\nb\nc', 'a\nb\nc')).toEqual({ added: 0, removed: 0 });
+    expect(lineChange('a\nb', 'a\nb\nc\nd\ne')).toEqual({ added: 3, removed: 0 });
+    expect(lineChange('a\nb\nc', 'a\nx\nc\ny')).toEqual({ added: 2, removed: 1 });
+    expect(lineChange('a\r\nb', 'a\nb\n')).toEqual({ added: 0, removed: 0 });
+    expect(changeText({ added: 0, removed: 0 })).toBe('从下一条消息起生效');
+    expect(changeText({ added: 3, removed: 1 })).toBe('比原来多 3 行、少 1 行');
+    expect(changeText({ added: 0, removed: 2 })).toBe('比原来少 2 行');
+  });
+
+  it('改过的时刻写成月日时分', () => {
+    const iso = new Date(2026, 10, 24, 14, 20).toISOString();
+    expect(changedStamp(iso)).toBe('11-24 14:20');
+    expect(changedStamp('不是时间')).toBe('');
+  });
+});

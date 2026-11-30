@@ -1,0 +1,183 @@
+import { useEffect, useRef, useState } from 'react';
+import { isNewerBuild, type PortableReleaseChoice } from '@feng/contracts';
+import { SelfReleaseRow, useSelfRelease } from './SelfReleaseRow';
+import { buildTime, megabytes, usePortableUpdate } from './use-portable-update';
+import './update.css';
+
+/** 路径只留头尾，中段用省略号；完整路径在悬停提示里。 */
+function shortPath(path: string): string {
+  return path.length <= 40 ? path : `${path.slice(0, 22)}…${path.slice(-15)}`;
+}
+
+interface UpdateRowsProps {
+  /** 主进程还没推状态时显示的版本号。 */
+  readonly fallbackVersion: string;
+  /** 设置里的「怎么更新」，只用来写没查过时的那句提示。 */
+  readonly mode: 'auto' | 'manual';
+  /** 「更新来源」在通用设置里改：点「改」跳过去。 */
+  readonly onEditSource: () => void;
+}
+
+/** 设置页「关于与更新」里和更新有关的几行：版本、更新、更新来源、别的版本。 */
+export function UpdateRows({ fallbackVersion, mode, onEditSource }: UpdateRowsProps) {
+  const { state, check, apply, install, releases } = usePortableUpdate();
+  const [choices, setChoices] = useState<readonly PortableReleaseChoice[] | null>(null);
+  const [listing, setListing] = useState('');
+  const release = useSelfRelease();
+  // 新版刚出好就查一次更新，更新程序在后台备好，用户只用点「重启完成更新」；同一版只查一次。
+  const checkedRelease = useRef<number | null>(null);
+  const doneAt = release?.status === 'done' ? release.finishedAt : null;
+  useEffect(() => {
+    if (doneAt === null || checkedRelease.current === doneAt || !state.canUpdate) return;
+    checkedRelease.current = doneAt;
+    check();
+  }, [doneAt, state.canUpdate, check]);
+  const busy =
+    state.phase === 'checking' || state.phase === 'downloading' || state.phase === 'applying';
+  const newer =
+    state.canUpdate &&
+    state.latestVersion !== '' &&
+    isNewerBuild(
+      { version: state.latestVersion, builtAt: state.latestBuiltAt },
+      { version: state.currentVersion, builtAt: state.currentBuiltAt },
+    );
+  const built = buildTime(state.currentBuiltAt);
+  const idleText =
+    mode === 'manual' ? '手动更新：要查新版就点「检查更新」' : '还没查过，打开风半分钟后会自己查';
+  const text = state.message !== '' ? state.message : state.canUpdate ? idleText : '';
+  const progress =
+    state.phase === 'downloading' && state.totalBytes > 0
+      ? `${megabytes(state.receivedBytes)} / ${megabytes(state.totalBytes)}`
+      : '';
+
+  const loadChoices = (): void => {
+    setListing('正在列…');
+    void releases()
+      .then((list) => {
+        setChoices(list);
+        setListing(list.length === 0 ? '没有别的版本' : '');
+      })
+      .catch((error: unknown) => {
+        setListing(`列不出来：${error instanceof Error ? error.message : String(error)}`);
+      });
+  };
+
+  return (
+    <>
+      <div className="settings-about-row">
+        <dt>版本</dt>
+        <dd>
+          <span className="settings-about-version" data-testid="settings-about-version">
+            {state.currentVersion || fallbackVersion}
+          </span>
+          {built === '' ? null : <span className="settings-update-muted">{built} 打包</span>}
+        </dd>
+      </div>
+      <div className="settings-about-row" data-settings-key="about.update">
+        <dt>更新</dt>
+        <dd className="settings-update">
+          <span className="settings-update-line">
+            <span
+              className="settings-update-text"
+              data-tone={state.phase === 'error' ? 'error' : undefined}
+              role="status"
+              data-testid="settings-update-text"
+            >
+              {text}
+              {progress === '' ? null : <span className="settings-update-muted"> {progress}</span>}
+            </span>
+            {!state.canUpdate ? null : state.phase === 'staged' ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                data-testid="settings-update-apply"
+                onClick={apply}
+              >
+                重启完成更新
+              </button>
+            ) : newer && !busy ? (
+              <button
+                type="button"
+                className="link-btn"
+                data-testid="settings-update-install"
+                onClick={() => install('latest')}
+              >
+                更新到 {state.latestVersion}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="link-btn"
+                data-testid="settings-update-check"
+                disabled={busy}
+                onClick={check}
+              >
+                检查更新
+              </button>
+            )}
+          </span>
+          {(newer || state.phase === 'staged') && state.notes !== '' ? (
+            <span className="settings-update-notes">{state.notes}</span>
+          ) : null}
+        </dd>
+      </div>
+      {release === null ? null : <SelfReleaseRow view={release} />}
+      <div className="settings-about-row">
+        <dt>更新来源</dt>
+        <dd>
+          <span className="settings-about-path" title={state.source}>
+            {state.source === '' ? '没填对' : shortPath(state.source)}
+          </span>
+          <button type="button" className="link-btn" onClick={onEditSource}>
+            改
+          </button>
+        </dd>
+      </div>
+      {state.canUpdate ? (
+        <div className="settings-about-row">
+          <dt>别的版本</dt>
+          <dd className="settings-update">
+            {choices === null || listing !== '' ? (
+              <span className="settings-update-line">
+                {listing === '' ? null : <span className="settings-update-muted">{listing}</span>}
+                <button
+                  type="button"
+                  className="link-btn"
+                  data-testid="settings-update-releases"
+                  disabled={listing === '正在列…'}
+                  onClick={loadChoices}
+                >
+                  {choices === null ? '列出来' : '再列一次'}
+                </button>
+              </span>
+            ) : null}
+            {choices === null || choices.length === 0 ? null : (
+              <ul className="settings-releases">
+                {choices.map((choice) => (
+                  <li key={choice.id}>
+                    <span className="settings-about-version">{choice.version}</span>
+                    <span className="settings-update-muted">
+                      {buildTime(choice.builtAt === '' ? choice.date : choice.builtAt)}
+                    </span>
+                    {choice.current ? (
+                      <span className="settings-update-muted">正在用</span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="link-btn"
+                        disabled={busy}
+                        onClick={() => install(choice.id)}
+                      >
+                        装这个
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </dd>
+        </div>
+      ) : null}
+    </>
+  );
+}

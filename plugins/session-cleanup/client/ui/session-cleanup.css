@@ -1,0 +1,137 @@
+/* S04 辅助蜂群会话：跟成员、记忆、安全、通用一样用组标题和组内行，不画外框。 */
+.s04-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+
+.s04-count {
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.s04-actions {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.s04-btn {
+  min-height: var(--space-8);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+  color: var(--c-fg);
+  font-size: var(--text-label);
+  cursor: pointer;
+}
+
+.s04-btn.is-danger {
+  border-color: var(--c-danger-fg);
+  color: var(--c-danger-fg);
+}
+
+.s04-btn:disabled {
+  color: var(--c-fg-disabled);
+  border-color: var(--c-fg-disabled);
+  cursor: not-allowed;
+}
+
+.s04-note,
+.s04-hint {
+  margin: var(--space-1) 0 0;
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.s04-hint {
+  margin-top: var(--space-3);
+}
+
+/* 清理后的结果是普通正文，不用链接色；没做成写原因用红字，勾选和按钮照常能用、能再试。 */
+.s04-done,
+.s04-error {
+  margin: var(--space-3) 0 0;
+  color: var(--c-fg);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+}
+
+.s04-error {
+  color: var(--c-danger-fg);
+}
+
+/* 选了却按保护规则留下的：一条一行写原因，次一级字色。 */
+.s04-kept {
+  margin: var(--space-1) 0 0;
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.s04-kept p,
+.s04-kept ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.s04-row {
+  /* 行内自己占满：勾选框 + 两行正文。 */
+  justify-content: flex-start;
+}
+
+.s04-row-label {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+  color: var(--c-fg);
+}
+
+.s04-row-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  gap: var(--space-1);
+}
+
+.s04-row-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.s04-row-name {
+  overflow: hidden;
+  color: var(--c-fg);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.s04-row-time,
+.s04-row-size {
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--leading-caption);
+  white-space: nowrap;
+}
+
+.s04-row-id {
+  overflow: hidden;
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

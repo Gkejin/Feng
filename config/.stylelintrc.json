@@ -1,0 +1,33 @@
+{
+  "ignoreFiles": ["**/node_modules/**", "**/dist/**", "../vendor/**"],
+  "rules": {
+    "color-no-hex": true,
+    "declaration-property-value-allowed-list": {
+      "font-size": ["/^var\\(--text-/", "0"],
+      "line-height": ["/^var\\(--leading-/", "0"],
+      "/^(padding|margin|gap|row-gap|column-gap)/": [
+        "/^(0|auto|var\\(--[\\w-]+\\))( (0|auto|var\\(--[\\w-]+\\))){0,3}$/"
+      ],
+      "border-radius": ["/^var\\(--radius-/", "0", "999px"],
+      "outline": ["/^var\\(--focus-ring\\)$/"],
+      "outline-color": ["/^var\\(--c-focus-ring\\)$/"],
+      "outline-width": ["/^var\\(--focus-ring-width\\)$/"],
+      "outline-offset": ["/^var\\(--focus-ring-offset\\)$/"]
+    }
+  },
+  "overrides": [
+    {
+      "files": ["../apps/ui/src/styles/tokens.css", "../apps/ui/src/styles/themes/*.css"],
+      "rules": {
+        "color-no-hex": null
+      }
+    },
+    {
+      "files": ["../apps/风/技能/改风/**/*.css"],
+      "rules": {
+        "color-no-hex": null,
+        "declaration-property-value-allowed-list": null
+      }
+    }
+  ]
+}

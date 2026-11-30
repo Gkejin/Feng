@@ -1,0 +1,17 @@
+{
+  "name": "@feng/shell",
+  "version": "0.0.0",
+  "license": "MIT",
+  "description": "Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命令按白名单转给插件",
+  "private": true,
+  "type": "commonjs",
+  "dependencies": {
+    "@feng/contracts": "workspace:*",
+    "@feng/redact": "workspace:*",
+    "ws": "catalog:"
+  },
+  "devDependencies": {
+    "@types/ws": "catalog:",
+    "electron": "catalog:"
+  }
+}

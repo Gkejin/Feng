@@ -1,0 +1,104 @@
+import {
+  AppError,
+  type CommandFailure,
+  type PluginClientEntry,
+  type PluginManifest,
+} from '@feng/contracts';
+import { describe, expect, it, vi } from 'vitest';
+import { executePluginCommand, toCommandFailure, type CommandHandlerDeps } from './command-handler';
+import { createLog } from './log';
+
+const PLUGINS: readonly PluginClientEntry[] = [
+  { pluginId: 'sample-panel', title: '示例面板', url: '/plugins/sample-panel/client/index.js' },
+];
+
+const MANIFESTS: readonly PluginManifest[] = [
+  {
+    id: 'sample-panel',
+    title: '示例面板',
+    server: 'server/index.js',
+    client: 'client/index.js',
+    provides: [],
+    requires: [],
+    slots: [],
+    permissions: [],
+  },
+];
+
+interface Reply {
+  plugins: readonly PluginClientEntry[];
+  requestId: string;
+  error?: CommandFailure;
+}
+
+function deps(overrides: Partial<CommandHandlerDeps> = {}) {
+  const lines: string[] = [];
+  const replies: Reply[] = [];
+  const load = vi.fn(() => Promise.resolve());
+  const unload = vi.fn(() => Promise.resolve());
+  const value: CommandHandlerDeps = {
+    manifests: () => MANIFESTS,
+    emit: () => undefined,
+    load,
+    unload,
+    entries: () => PLUGINS,
+    reply: (plugins, requestId, error) => {
+      replies.push({ plugins, requestId, ...(error === undefined ? {} : { error }) });
+    },
+    logger: createLog((line) => lines.push(line)),
+    ...overrides,
+  };
+  return { lines, replies, load, unload, value };
+}
+
+describe('基座插件命令处理', () => {
+  it('卸载失败仍按 requestId 回状态，失败原因经脱敏后带给壳', async () => {
+    const secret = 'sk-TESTABCDEF123456';
+    const harness = deps({
+      unload: vi.fn(() => Promise.reject(new Error(`插件坏了：${secret}`))),
+    });
+
+    await expect(
+      executePluginCommand(
+        { type: 'plugin:unload', pluginId: 'sample-panel', requestId: 'req-fail' },
+        harness.value,
+      ),
+    ).resolves.toBeUndefined();
+
+    expect(harness.replies).toHaveLength(1);
+    expect(harness.replies[0]?.requestId).toBe('req-fail');
+    expect(harness.replies[0]?.plugins).toEqual(PLUGINS);
+    expect(harness.replies[0]?.error?.code).toBe('COMMAND_FAILED');
+    expect(harness.replies[0]?.error?.message).not.toContain(secret);
+    expect(harness.lines.join('\n')).toContain('sample-panel');
+    expect(harness.lines.join('\n')).not.toContain(secret);
+  });
+
+  it('白名单外插件按失败回包，不再静默当成功', async () => {
+    const harness = deps();
+    await executePluginCommand(
+      { type: 'plugin:unload', pluginId: 'not-installed', requestId: 'req-missing' },
+      harness.value,
+    );
+    expect(harness.replies[0]?.requestId).toBe('req-missing');
+    expect(harness.replies[0]?.error?.code).toBe('PLUGIN_NOT_FOUND');
+    expect(harness.replies[0]?.error?.message).toContain('not-installed');
+  });
+
+  it('成功路径按 requestId 回状态且不带错误', async () => {
+    const harness = deps();
+    await executePluginCommand(
+      { type: 'plugin:load', pluginId: 'sample-panel', requestId: 'req-ok' },
+      harness.value,
+    );
+    expect(harness.load).toHaveBeenCalledWith(MANIFESTS, 'sample-panel');
+    expect(harness.replies).toEqual([{ plugins: PLUGINS, requestId: 'req-ok' }]);
+  });
+
+  it('AppError 的码和文案都保留到失败回包', () => {
+    expect(toCommandFailure(new AppError('UNLOAD_BLOCKED', '还有成员在用'))).toEqual({
+      code: 'UNLOAD_BLOCKED',
+      message: '还有成员在用',
+    });
+  });
+});

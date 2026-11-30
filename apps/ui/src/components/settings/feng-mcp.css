@@ -1,0 +1,33 @@
+/* 风那块的「外部工具」：上面是名字和说明，下面每台一行，左边写它做什么、右边开关。 */
+.settings-feng-mcp {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.settings-feng-mcp-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-feng-mcp-item {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  border-top: 1px solid var(--c-line-subtle);
+}
+
+.settings-feng-mcp-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--c-fg);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

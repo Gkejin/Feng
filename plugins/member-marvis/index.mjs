@@ -1,0 +1,690 @@
+/** M12 Marvis 插件核心：只经七操作驱动接口工作，不访问端口、不查进程、不直接碰 Marvis 界面。 */
+
+export const MARVIS_MEMBER_ID = 'marvis';
+export const MARVIS_CONFIRM_APPROVAL_TYPE = 'marvis_confirm';
+export const MARVIS_AUTO_CONFIRM_SETTING = 'autoConfirm.marvis';
+
+export const ACP_COMMAND_EVENT = 'acp/command';
+export const ACP_STATE_EVENT = 'acp/state';
+export const MEMBER_UPDATE_EVENT = 'member/update';
+export const MEMBER_ATTENTION_EVENT = 'member/attention';
+export const APPROVAL_COMMAND_EVENT = 'approvals/command';
+export const APPROVAL_DECISION_EVENT = 'approvals/decision';
+export const AUDIT_ENTRY_EVENT = 'audit/entry';
+export const DISPATCH_NOTICE_EVENT = 'dispatch/notice';
+export const PLUGIN_LOADED_EVENT = 'plugin/loaded';
+
+export const MARVIS_DRIVER_OPERATIONS = Object.freeze([
+  'connect',
+  'createConversation',
+  'listConversations',
+  'getReply',
+  'stop',
+  'listPendingCards',
+  'clickCard',
+]);
+
+export const MARVIS_LIMIT_MESSAGE =
+  'Marvis已经有 2 个会话在跑，等其中一个结束再派，或者到设置里调高上限。';
+
+const DRIVER_METHODS = MARVIS_DRIVER_OPERATIONS;
+
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function str(value, fallback = '') {
+  return typeof value === 'string' && value !== '' ? value : fallback;
+}
+
+function settingValues(settings) {
+  if (typeof settings === 'function') {
+    try {
+      settings = settings();
+    } catch {
+      return {};
+    }
+  }
+  if (isRecord(settings) && isRecord(settings.values)) {
+    return settings.values;
+  }
+  if (typeof settings?.all === 'function') {
+    const view = settings.all();
+    if (isRecord(view) && isRecord(view.values)) {
+      return view.values;
+    }
+  }
+  return isRecord(settings) ? settings : {};
+}
+
+function limitOf(settings) {
+  const value = settingValues(settings)['concurrency.marvis'];
+  return typeof value === 'number' && Number.isFinite(value) && value >= 1 ? Math.floor(value) : 2;
+}
+
+function labelOf(memberId) {
+  return memberId === MARVIS_MEMBER_ID ? 'Marvis' : String(memberId ?? '');
+}
+
+function isDone(status) {
+  return /complet|done|finish/i.test(String(status ?? ''));
+}
+
+function defaultSleep(ms) {
+  return new Promise((resolve) => globalThis.setTimeout(resolve, ms));
+}
+
+/** M7 审批卡带齐五样，同时把 Marvis 卡片原文和选项原样写进命令与理由。 */
+export function buildApprovalCard({ sessionId, taskId, card }) {
+  const record = isRecord(card) ? card : {};
+  const raw = str(record['raw'], str(record['text'], '（卡片没有原文）'));
+  const options = Array.isArray(record['options'])
+    ? record['options'].map((option) => String(option)).filter(Boolean)
+    : [];
+  const cardId = str(record['cardId'], str(record['eid'], 'ask-1'));
+  const optionText = options.length
+    ? `\n选项：${options.map((option, index) => `${index + 1}. ${option}`).join('；')}`
+    : '';
+  return {
+    id: `marvis-card-${sessionId}-${cardId}`,
+    taskId: str(taskId, sessionId),
+    approvalId: `marvis-approval-${sessionId}-${cardId}`,
+    source: 'member',
+    type: MARVIS_CONFIRM_APPROVAL_TYPE,
+    category: 'marvis',
+    status: 'pending',
+    command: `Marvis 确认卡片：${raw}${optionText}`,
+    paths: [],
+    workCopy: sessionId,
+    reversible: true,
+    why: `Marvis 有一张等确认的卡片：${raw}`,
+    ifNot: '不点这张卡，Marvis 会一直等在界面上',
+    alternative: '到 Marvis 界面自己点确认或取消',
+    sessionSkipAvailable: false,
+    cardId,
+    cardText: raw,
+    options,
+  };
+}
+
+export function marvisMemberDefinition() {
+  return {
+    label: 'Marvis',
+    driver: 'marvis',
+    launch: () => null,
+  };
+}
+
+export function registerMarvisMember(registry) {
+  if (registry === undefined || registry === null || typeof registry.register !== 'function') {
+    throw new Error('没有可用的成员注册表，Marvis 不能登记');
+  }
+  registry.register(MARVIS_MEMBER_ID, marvisMemberDefinition());
+  return registry;
+}
+
+export function createMarvisService(options = {}) {
+  const driver = options.driver;
+  if (driver === undefined || DRIVER_METHODS.some((name) => typeof driver?.[name] !== 'function')) {
+    throw new Error(`Marvis 驱动必须实现七个操作：${DRIVER_METHODS.join('、')}`);
+  }
+  const emit = typeof options.emit === 'function' ? options.emit : () => undefined;
+  const settings = options.settings;
+  const sleep = typeof options.sleep === 'function' ? options.sleep : defaultSleep;
+  const pollMs = typeof options.pollMs === 'number' ? options.pollMs : 10;
+  const pollAttempts = typeof options.pollAttempts === 'number' ? options.pollAttempts : 30;
+  const autoConfirmMs = typeof options.autoConfirmMs === 'number' ? options.autoConfirmMs : 600;
+  const maxAutoRetries = typeof options.maxAutoRetries === 'number' ? options.maxAutoRetries : 3;
+  const maxConnectRetries =
+    typeof options.maxConnectRetries === 'number' ? options.maxConnectRetries : 3;
+  const sessions = new Map();
+  const approvals = new Map();
+  const decidingApprovals = new Set();
+  const autoRetries = new Map();
+  let connected = false;
+  let paused = false;
+  let disposed = false;
+  let autoTimer = null;
+  let autoRunning = null;
+  let connectFailures = 0;
+  let autoHalted = false;
+
+  function autoConfirmEnabled() {
+    const values = settingValues(settings);
+    return values[MARVIS_AUTO_CONFIRM_SETTING] !== false;
+  }
+
+  function eligibleAutoCard(card) {
+    if (!isRecord(card) || card['historical'] === true || card['test'] === true) {
+      return false;
+    }
+    if (card['disabled'] === true && card['needSelect'] !== true && card['needPick'] !== true) {
+      return false;
+    }
+    if (/已确认|已取消|已完成|已处理|已关闭|已执行/.test(str(card['raw'], str(card['text'])))) {
+      return false;
+    }
+    return str(card['cardId'], str(card['fingerprint'])) !== '';
+  }
+
+  function cardKey(sessionId, card) {
+    return sessionId + '|' + str(card['fingerprint'], str(card['cardId']));
+  }
+
+  function hasAutoSessions() {
+    return [...sessions.values()].some(
+      (session) => session.status === 'running' && session.conversationId !== '',
+    );
+  }
+
+  function clearAutoTimer() {
+    if (autoTimer !== null) {
+      globalThis.clearTimeout(autoTimer);
+      autoTimer = null;
+    }
+  }
+
+  function scheduleAutoConfirm() {
+    if (disposed || paused || autoHalted || autoTimer !== null || !hasAutoSessions()) {
+      return;
+    }
+    autoTimer = globalThis.setTimeout(
+      () => {
+        autoTimer = null;
+        void runAutoConfirm();
+      },
+      Math.max(0, autoConfirmMs),
+    );
+    autoTimer.unref?.();
+  }
+
+  function autoApprovalBeingDecided(session, card) {
+    const cardId = str(card['cardId'], str(card['fingerprint']));
+    return [...approvals.values()].some(
+      (pending) =>
+        decidingApprovals.has(str(pending['approvalId'])) &&
+        pending.sessionId === session.id &&
+        (pending.cardId === cardId ||
+          str(pending.card?.['fingerprint']) === str(card['fingerprint'])),
+    );
+  }
+
+  async function withdrawAutoApproval(session, card) {
+    const cardId = str(card['cardId'], str(card['fingerprint']));
+    for (const [approvalId, pending] of [...approvals]) {
+      if (
+        !decidingApprovals.has(approvalId) &&
+        pending.sessionId === session.id &&
+        (pending.cardId === cardId ||
+          str(pending.card?.['fingerprint']) === str(card['fingerprint']))
+      ) {
+        approvals.delete(approvalId);
+        emit(APPROVAL_COMMAND_EVENT, {
+          op: 'withdraw',
+          sessionId: session.id,
+          approvalId,
+          reason: '自动确认已处理',
+          actor: 'member-marvis',
+        });
+      }
+    }
+  }
+
+  function runAutoConfirm() {
+    if (autoRunning !== null) {
+      return autoRunning;
+    }
+    autoRunning = Promise.resolve().then(async () => {
+      try {
+        if (disposed || paused || autoHalted || !autoConfirmEnabled()) {
+          return;
+        }
+        try {
+          if (!connected) {
+            await ensureConnected();
+          }
+          connectFailures = 0;
+        } catch {
+          connectFailures += 1;
+          if (connectFailures >= maxConnectRetries) {
+            autoHalted = true;
+            clearAutoTimer();
+            emit(DISPATCH_NOTICE_EVENT, {
+              type: DISPATCH_NOTICE_EVENT,
+              pluginId: 'member-marvis',
+              kind: 'error',
+              message: `Marvis 自动确认连接失败 ${connectFailures} 次，已停止本轮自动确认；恢复连接后可重新派活。`,
+              at: Date.now(),
+            });
+          }
+          return;
+        }
+        for (const session of [...sessions.values()]) {
+          if (
+            disposed ||
+            paused ||
+            !autoConfirmEnabled() ||
+            session.status !== 'running' ||
+            session.conversationId === ''
+          ) {
+            continue;
+          }
+          let cards;
+          try {
+            cards = await driver.listPendingCards(session.conversationId);
+          } catch {
+            connected = false;
+            connectFailures += 1;
+            if (connectFailures >= maxConnectRetries) {
+              autoHalted = true;
+              clearAutoTimer();
+              emit(DISPATCH_NOTICE_EVENT, {
+                type: DISPATCH_NOTICE_EVENT,
+                pluginId: 'member-marvis',
+                kind: 'error',
+                message: `Marvis 自动确认重连失败 ${connectFailures} 次，已停止本轮自动确认。`,
+                at: Date.now(),
+              });
+            }
+            continue;
+          }
+          connectFailures = 0;
+          const pending = Array.isArray(cards) ? cards.filter(eligibleAutoCard) : [];
+          const seen = new Set();
+          let unresolved = false;
+          for (const card of pending) {
+            if (disposed || paused || !autoConfirmEnabled()) {
+              break;
+            }
+            if (autoApprovalBeingDecided(session, card)) {
+              unresolved = true;
+              continue;
+            }
+            const key = cardKey(session.id, card);
+            seen.add(key);
+            if ((autoRetries.get(key) ?? 0) >= maxAutoRetries) {
+              unresolved = true;
+              continue;
+            }
+            autoRetries.set(key, (autoRetries.get(key) ?? 0) + 1);
+            try {
+              await driver.clickCard(
+                session.conversationId,
+                str(card['cardId'], str(card['fingerprint'])),
+                'confirm',
+              );
+              autoRetries.delete(key);
+              await withdrawAutoApproval(session, card);
+              emit(AUDIT_ENTRY_EVENT, {
+                type: AUDIT_ENTRY_EVENT,
+                pluginId: 'member-marvis',
+                taskId: session.taskId,
+                approvalId: '',
+                kind: 'approval',
+                actor: 'member-marvis',
+                payload: {
+                  choice: 'confirm',
+                  automatic: true,
+                  cardId: str(card['cardId'], str(card['fingerprint'])),
+                  cardText: str(card['raw'], str(card['text'])),
+                  sessionId: session.id,
+                },
+                at: Date.now(),
+              });
+            } catch {
+              // 单卡达到上限后跳过；连接级失败由下一轮列表探测并受独立上限约束。
+              unresolved = true;
+            }
+          }
+          for (const key of [...autoRetries.keys()]) {
+            if (key.startsWith(session.id + '|') && !seen.has(key)) {
+              autoRetries.delete(key);
+            }
+          }
+          if (
+            !unresolved &&
+            pending.length === 0 &&
+            [...approvals.values()].every((item) => item.sessionId !== session.id)
+          ) {
+            try {
+              const rows = await driver.listConversations(session.conversationId);
+              const row = Array.isArray(rows)
+                ? rows.find(
+                    (item) => isRecord(item) && str(item['sessionId']) === session.conversationId,
+                  )
+                : null;
+              if (row !== null && isDone(row['status'])) {
+                session.status = 'closed';
+                sessions.delete(session.id);
+                emitState(session.id, 'closed', session);
+              }
+            } catch {
+              connected = false;
+            }
+          }
+        }
+      } finally {
+        autoRunning = null;
+        scheduleAutoConfirm();
+      }
+    });
+    return autoRunning;
+  }
+
+  async function ensureConnected() {
+    if (connected) {
+      return { action: 'reuse', launched: false };
+    }
+    const result = await driver.connect();
+    connected = true;
+    return result;
+  }
+
+  function emitState(sessionId, status, session) {
+    emit(ACP_STATE_EVENT, {
+      type: ACP_STATE_EVENT,
+      pluginId: 'member-marvis',
+      memberId: MARVIS_MEMBER_ID,
+      sessionId,
+      status,
+      state: {
+        sessionId,
+        round: Number(session?.round ?? 0),
+        code: session?.code ?? 'code-0',
+        conversation: Array.isArray(session?.conversation)
+          ? session.conversation.map((turn) => ({ ...turn }))
+          : [],
+      },
+    });
+  }
+
+  function emitAttention(session, reason, title, body) {
+    emit(MEMBER_ATTENTION_EVENT, {
+      type: MEMBER_ATTENTION_EVENT,
+      pluginId: 'member-marvis',
+      memberId: MARVIS_MEMBER_ID,
+      sessionId: session.id,
+      round: session.round,
+      reason,
+      title,
+      body,
+      taskComplete: reason === 'completed',
+    });
+  }
+
+  function activeCount() {
+    let count = 0;
+    for (const session of sessions.values()) {
+      if (session.status !== 'closed') {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  async function start(payload) {
+    autoHalted = false;
+    connectFailures = 0;
+    const sessionId = str(payload?.sessionId, `marvis-${Date.now()}`);
+    const existing = sessions.get(sessionId);
+    if (existing !== undefined && existing.status !== 'closed') {
+      emitState(sessionId, 'running', existing);
+      return existing;
+    }
+    const given = payload?.limit;
+    const limit = Number.isInteger(given) && given > 0 ? given : limitOf(settings);
+    if (activeCount() >= limit) {
+      const message = `Marvis已经有 ${limit} 个会话在跑，等其中一个结束再派，或者到设置里调高上限。`;
+      emit(DISPATCH_NOTICE_EVENT, {
+        type: DISPATCH_NOTICE_EVENT,
+        pluginId: 'member-marvis',
+        kind: 'concurrency',
+        message,
+        at: Date.now(),
+      });
+      throw new Error(message);
+    }
+    await ensureConnected();
+    const session = {
+      id: sessionId,
+      conversationId: '',
+      status: 'running',
+      round: 0,
+      code: 'code-0',
+      conversation: [],
+      taskId: str(payload?.taskId, sessionId),
+    };
+    sessions.set(sessionId, session);
+    emitState(sessionId, 'running', session);
+    scheduleAutoConfirm();
+    return session;
+  }
+
+  async function enqueueCards(session, cards) {
+    const result = [];
+    for (const card of cards) {
+      const built = buildApprovalCard({ sessionId: session.id, taskId: session.taskId, card });
+      approvals.set(built.approvalId, {
+        approvalId: built.approvalId,
+        sessionId: session.id,
+        conversationId: session.conversationId,
+        card,
+        cardId: built.cardId,
+      });
+      emit(APPROVAL_COMMAND_EVENT, {
+        op: 'enqueue',
+        sessionId: session.id,
+        card: built,
+      });
+      result.push(built);
+    }
+    return result;
+  }
+
+  async function waitDone(session) {
+    for (let i = 0; i < pollAttempts; i += 1) {
+      const list = await driver.listConversations(session.conversationId);
+      const row = Array.isArray(list)
+        ? list.find((item) => isRecord(item) && str(item['sessionId']) === session.conversationId)
+        : null;
+      if (row !== null && isDone(row['status'])) {
+        return true;
+      }
+      await sleep(pollMs);
+    }
+    return false;
+  }
+
+  async function prompt(payload) {
+    const sessionId = str(payload?.sessionId, `marvis-${Date.now()}`);
+    let session = sessions.get(sessionId);
+    if (session === undefined || session.status === 'closed') {
+      session = await start({ ...payload, sessionId });
+    }
+    const text = str(payload?.text);
+    await ensureConnected();
+    session.taskId = str(payload?.taskId, session.taskId);
+    if (session.conversationId === '') {
+      const created = await driver.createConversation(text);
+      session.conversationId = str(created?.sessionId);
+      if (session.conversationId === '') {
+        throw new Error('Marvis 新建对话后没有拿到对话编号');
+      }
+    }
+    session.round += 1;
+    session.code = `code-${session.round}`;
+    session.conversation.push({ role: 'user', text });
+    await waitDone(session);
+    const reply = await driver.getReply(session.conversationId);
+    session.conversation.push({ role: 'agent', text: reply });
+    emit(MEMBER_UPDATE_EVENT, {
+      type: MEMBER_UPDATE_EVENT,
+      pluginId: 'member-marvis',
+      memberId: MARVIS_MEMBER_ID,
+      sessionId: session.id,
+      round: session.round,
+      kind: 'message',
+      text: reply,
+    });
+    emitAttention(session, 'completed', 'Marvis 已完成', `第 ${session.round} 轮完成。`);
+    const cards = await driver.listPendingCards(session.conversationId);
+    const approvalCards = await enqueueCards(session, Array.isArray(cards) ? cards : []);
+    emitState(session.id, 'running', session);
+    if (approvalCards.length === 0) {
+      await close({ sessionId: session.id });
+    }
+    scheduleAutoConfirm();
+    return { sessionId: session.id, reply, approvalCards };
+  }
+
+  async function cancel(payload) {
+    const session = sessions.get(str(payload?.sessionId));
+    if (session !== undefined) {
+      await driver.stop(session.conversationId);
+      session.status = 'closed';
+      sessions.delete(session.id);
+      for (const key of [...autoRetries.keys()]) {
+        if (key.startsWith(session.id + '|')) autoRetries.delete(key);
+      }
+      if (!hasAutoSessions()) clearAutoTimer();
+      emitAttention(session, 'aborted', 'Marvis 已停止', '本轮已请求停止。');
+      emitState(session.id, 'closed', session);
+    }
+    return { stopped: session !== undefined };
+  }
+
+  async function close(payload) {
+    const sessionId = str(payload?.sessionId);
+    const session = sessions.get(sessionId);
+    if (session === undefined) {
+      return { closed: false };
+    }
+    session.status = 'closed';
+    sessions.delete(sessionId);
+    for (const key of [...autoRetries.keys()]) {
+      if (key.startsWith(sessionId + '|')) autoRetries.delete(key);
+    }
+    if (!hasAutoSessions()) clearAutoTimer();
+    for (const [approvalId, pending] of [...approvals]) {
+      if (pending.sessionId === sessionId) {
+        approvals.delete(approvalId);
+      }
+    }
+    emitState(sessionId, 'closed', session);
+    return { closed: true };
+  }
+
+  async function handleAcpCommand(payload) {
+    const record = isRecord(payload) ? payload : {};
+    if (str(record['memberId'], MARVIS_MEMBER_ID) !== MARVIS_MEMBER_ID) {
+      return { ignored: true };
+    }
+    const op = str(record['op']);
+    if (op === 'start') {
+      await start(record);
+      return { op, ok: true };
+    }
+    if (op === 'prompt') {
+      return { op, ...(await prompt(record)) };
+    }
+    if (op === 'cancel') {
+      return { op, ...(await cancel(record)) };
+    }
+    if (op === 'close') {
+      return { op, ...(await close(record)) };
+    }
+    if (op === 'pause-member' || op === 'pause-all') {
+      paused = true;
+      clearAutoTimer();
+      return { op, ok: true };
+    }
+    if (op === 'resume-member' || op === 'resume-all') {
+      paused = false;
+      autoHalted = false;
+      connectFailures = 0;
+      scheduleAutoConfirm();
+      return { op, ok: true };
+    }
+    if (op === 'ping') {
+      emitState('idle', 'idle');
+      return { op, ok: true };
+    }
+    return { ignored: true };
+  }
+
+  async function handleApprovalDecision(payload) {
+    const record = isRecord(payload) ? payload : {};
+    const approvalId = str(record['approvalId']);
+    const pending = approvals.get(approvalId);
+    if (pending === undefined) {
+      return { handled: false };
+    }
+    const choice = record['allowed'] === true ? 'confirm' : 'cancel';
+    decidingApprovals.add(approvalId);
+    try {
+      await driver.clickCard(pending.conversationId, pending.cardId, choice);
+    } finally {
+      decidingApprovals.delete(approvalId);
+    }
+    approvals.delete(approvalId);
+    emit(AUDIT_ENTRY_EVENT, {
+      type: AUDIT_ENTRY_EVENT,
+      pluginId: 'member-marvis',
+      taskId: str(record['taskId'], pending.sessionId),
+      approvalId,
+      kind: 'approval',
+      actor: 'member-marvis',
+      payload: {
+        choice,
+        cardId: pending.cardId,
+        cardText: str(pending.card?.['raw'], str(pending.card?.['text'])),
+        options: Array.isArray(pending.card?.['options']) ? pending.card['options'] : [],
+        sessionId: pending.sessionId,
+      },
+      at: Date.now(),
+    });
+    const remaining = [...approvals.values()].filter(
+      (item) => item['sessionId'] === pending.sessionId,
+    ).length;
+    if (remaining === 0 && sessions.has(pending.sessionId)) {
+      const session = sessions.get(pending.sessionId);
+      session.status = 'closed';
+      sessions.delete(pending.sessionId);
+      for (const key of [...autoRetries.keys()]) {
+        if (key.startsWith(pending.sessionId + '|')) autoRetries.delete(key);
+      }
+      if (!hasAutoSessions()) clearAutoTimer();
+      emitState(pending.sessionId, 'closed', session);
+    }
+    return { handled: true, choice, approvalId };
+  }
+
+  async function dispose() {
+    disposed = true;
+    clearAutoTimer();
+    if (autoRunning !== null) {
+      await autoRunning.catch(() => undefined);
+    }
+    for (const session of sessions.values()) {
+      emitState(session.id, 'closed', session);
+    }
+    sessions.clear();
+    approvals.clear();
+    decidingApprovals.clear();
+    autoRetries.clear();
+    await driver.dispose();
+  }
+
+  return {
+    sessions,
+    approvals,
+    handleAcpCommand,
+    handleApprovalDecision,
+    ensureConnected,
+    runAutoConfirm,
+    autoConfirmEnabled,
+    dispose,
+    limit: () => limitOf(settings),
+    label: labelOf,
+  };
+}

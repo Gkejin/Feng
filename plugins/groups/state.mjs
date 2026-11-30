@@ -1,0 +1,769 @@
+/**
+ * M8 群与消息时间线纯逻辑。
+ *
+ * 这里只处理数据与规则：建群来回切、角色表、消息排序与游标分页、会话标题/搜索/归档、
+ * 活动收件箱、用量与占用、预览实例复用、头像引用。不画界面、不执行成员命令。
+ */
+import {
+  DEFAULT_AVATAR_ICONS,
+  createAvatarState,
+  getAvatar,
+  setAvatar,
+  validateAvatarUpload,
+} from './avatar.mjs';
+import { normalizeGroupMembers } from './mentions.mjs';
+
+export { createAvatarState, getAvatar, setAvatar, validateAvatarUpload };
+
+export const PAGE_SIZE = 30;
+export const ROLE_TABLE = Object.freeze(['管家', '主脑', '执行成员', '审阅成员', '观察成员']);
+export const ACTIVITY_STATES = Object.freeze(['unread', 'running', 'waiting_reply', 'read']);
+export const MESSAGE_SORTS = Object.freeze(['time', 'reverse']);
+export const AVATAR_KINDS = Object.freeze(['guardian', 'official', 'custom-member', 'group']);
+
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function str(value, fallback = '') {
+  return typeof value === 'string' && value !== '' ? value : fallback;
+}
+
+function number(value, fallback = 0) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+const TITLE_SEGMENTER = new Intl.Segmenter('zh-CN', { granularity: 'grapheme' });
+
+/** 自动标题按字形簇取前 24 段，截断了在末尾补「…」，省略号不占这 24 段。 */
+const ATTACHMENT_LINE = /^\[附件:([^:\]\r\n]+):[^\]\r\n]+\]$/u;
+
+function firstLineTitle(text) {
+  const line = text.split(/[\r\n]/)[0]?.trim() ?? '';
+  if (line === '') return '';
+  // 只发了附件：标题写文件名，不拿整段位置标记当标题
+  const firstLine = ATTACHMENT_LINE.exec(line)?.[1] ?? line;
+  const parts = [...TITLE_SEGMENTER.segment(firstLine)].map((part) => part.segment);
+  return parts.length > 24 ? `${parts.slice(0, 24).join('')}…` : firstLine;
+}
+
+/** 标题只从应用自己写的 source 或用户正文首句取；成员 title 字段永不作为真源。 */
+function appTitle(input) {
+  const record = isRecord(input) ? input : {};
+  const own = str(record['appTitle']);
+  if (own !== '') {
+    return own;
+  }
+  const text = str(record['text']);
+  if (text === '') {
+    return '';
+  }
+  return firstLineTitle(text) || '新会话';
+}
+
+function isUserMessage(message) {
+  return message.role === 'user' || message.memberId === 'user';
+}
+
+/** 老数据里没有标题的会话，读取时按用户首句补一次；没有用户首句就写「新会话」。 */
+export function ensureSessionTitles(state) {
+  const firstUser = new Map();
+  for (const message of sortedMessages(state)) {
+    if (isUserMessage(message) && !firstUser.has(message.sessionId)) {
+      firstUser.set(message.sessionId, message);
+    }
+  }
+  let changed = false;
+  for (const session of state.sessions) {
+    if (session.title !== '' || session.titleSource === 'renamed') continue;
+    const message = firstUser.get(session.id);
+    session.title = message === undefined ? '新会话' : firstLineTitle(message.text) || '新会话';
+    session.titleSource = 'first-message';
+    changed = true;
+  }
+  return changed;
+}
+
+function messageRank(message) {
+  return `${String(message.at).padStart(16, '0')}|${String(message.seq).padStart(12, '0')}`;
+}
+
+let seq = 0;
+function nextId(prefix) {
+  seq += 1;
+  return `${prefix}-${Date.now().toString(36)}-${seq.toString(36)}`;
+}
+
+export function createGroupState(now = Date.now()) {
+  return {
+    groups: [],
+    activeGroupId: '',
+    sessions: [],
+    messages: [],
+    inbox: [],
+    usage: [],
+    context: [],
+    previews: { instanceId: '', sources: [], opens: 0 },
+    avatars: createAvatarState(),
+    sideQuestions: new Map(),
+    // 单成员暂停与运行态一样是临时状态：不落盘，重启后由成员重新上线恢复。
+    memberPauses: new Map(),
+    availableMembers: [],
+    allPaused: false,
+    memberNotice: null,
+    noticeSeq: 0,
+    createdAt: now,
+  };
+}
+
+export function createGroup(state, input) {
+  const record = isRecord(input) ? input : {};
+  const roles = Array.isArray(record['roles'])
+    ? record['roles'].filter((item) => ROLE_TABLE.includes(str(item)))
+    : [];
+  const roster = normalizeGroupMembers(record['members']);
+  const group = {
+    id: str(record['id'], nextId('group')),
+    name: str(record['name'], '新群'),
+    members: roster.map((member) => member.id),
+    roster,
+    roles: roles.length > 0 ? [...new Set(roles)] : ['管家', '执行成员'],
+    createdAt: number(record['createdAt'], Date.now()),
+  };
+  state.groups.push(group);
+  if (state.activeGroupId === '') {
+    state.activeGroupId = group.id;
+  }
+  return group;
+}
+
+/** 切群只是改当前指针，两个群的数据互不影响，来回切不重开服务。 */
+export function switchGroup(state, groupId) {
+  const group = state.groups.find((item) => item.id === groupId);
+  if (group === undefined) {
+    return null;
+  }
+  state.activeGroupId = group.id;
+  return group;
+}
+
+export function activeGroup(state) {
+  return state.groups.find((group) => group.id === state.activeGroupId) ?? null;
+}
+
+export function setGroupRoles(state, groupId, roles) {
+  const group = state.groups.find((item) => item.id === groupId);
+  if (group === undefined) {
+    return null;
+  }
+  const nextRoles = Array.isArray(roles)
+    ? roles.filter((item) => ROLE_TABLE.includes(str(item)))
+    : [];
+  group.roles = nextRoles.length > 0 ? [...new Set(nextRoles)] : ['管家', '执行成员'];
+  group.updatedAt = Date.now();
+  return group;
+}
+
+export function createSession(state, input) {
+  const record = isRecord(input) ? input : {};
+  // 成员传来的 title 一眼都不看：标题真源只能是应用自产字段或正文首句。
+  const title = appTitle(record);
+  const session = {
+    id: str(record['id'], nextId('session')),
+    groupId: str(record['groupId'], state.activeGroupId),
+    title,
+    titleSource: str(record['appTitle']) !== '' ? 'app-generated' : 'first-message',
+    archived: false,
+    createdAt: number(record['createdAt'], Date.now()),
+    updatedAt: number(record['updatedAt'], number(record['createdAt'], Date.now())),
+  };
+  state.sessions.push(session);
+  return session;
+}
+
+export function renameSession(state, sessionId, title) {
+  const session = state.sessions.find((item) => item.id === sessionId);
+  if (session === undefined) {
+    return null;
+  }
+  const next = str(title);
+  if (next === '') {
+    return null;
+  }
+  // S24：改名也按界面规范的 40 字上限截断，光靠前端 maxLength 挡不住直接发命令。
+  session.title = next.slice(0, 40);
+  session.titleSource = 'renamed';
+  session.updatedAt = Date.now();
+  return session;
+}
+
+export function searchSessions(state, keyword) {
+  const needle = str(keyword);
+  if (needle === '') {
+    return [];
+  }
+  ensureSessionTitles(state);
+  // S24：中文不受影响，英文标题两侧转小写再匹配，搜大小写不敏感。
+  const folded = needle.toLowerCase();
+  return state.sessions
+    .filter((session) => session.title.toLowerCase().includes(folded))
+    .sort((left, right) => right.updatedAt - left.updatedAt);
+}
+
+export function archiveSession(state, sessionId) {
+  const session = state.sessions.find((item) => item.id === sessionId);
+  if (session === undefined) {
+    return null;
+  }
+  session.archived = true;
+  // S24：记下归档时刻，界面「最近归档在前」和撤销排期都用它。
+  session.archivedAt = Date.now();
+  session.updatedAt = Date.now();
+  return session;
+}
+
+export function restoreSession(state, sessionId) {
+  const session = state.sessions.find((item) => item.id === sessionId);
+  if (session === undefined) {
+    return null;
+  }
+  session.archived = false;
+  session.updatedAt = Date.now();
+  return session;
+}
+
+/** 消息入库后按游标分页：取「早于 cursor」的最近 30 条，再按时间从小到大给出。 */
+export function appendMessage(state, input) {
+  const record = isRecord(input) ? input : {};
+  const at = number(record['at'], Date.now());
+  const message = {
+    id: str(record['id'], nextId('msg')),
+    sessionId: str(record['sessionId'], 'idle'),
+    groupId: str(record['groupId'], state.activeGroupId),
+    text: str(record['text']),
+    memberId: str(record['memberId'], 'fake-member'),
+    role: str(record['role'], 'member'),
+    at,
+    seq: number(record['seq'], ++seq),
+  };
+  if (isRecord(record['detail'])) message.detail = record['detail'];
+  state.messages.push(message);
+  state.messages.sort((left, right) => messageRank(left).localeCompare(messageRank(right)));
+  const session = state.sessions.find((item) => item.id === message.sessionId);
+  if (session !== undefined) {
+    if (session.title === '' && session.titleSource !== 'renamed' && isUserMessage(message)) {
+      session.title = appTitle(message) || '新会话';
+      session.titleSource = 'first-message';
+    }
+    session.updatedAt = Math.max(session.updatedAt, at);
+  }
+  return message;
+}
+
+/**
+ * S28：换成员接手时先落一条接手提示。它是新成员那一轮的第一块，
+ * 提要原文与上一位是谁都带在 detail 里，界面照它画，不再另写一份摘要。
+ */
+export function appendHandoff(state, input) {
+  const record = isRecord(input) ? input : {};
+  const message = appendMessage(state, { ...record, role: 'handoff' });
+  const detail = isRecord(record['detail']) ? record['detail'] : {};
+  message.detail = detail;
+  message.round = number(record['round'], 1);
+  message.updatedAt = message.at;
+  return message;
+}
+
+function sortedMessages(state) {
+  return [...state.messages].sort((left, right) =>
+    messageRank(left).localeCompare(messageRank(right)),
+  );
+}
+
+export function listMessages(state, options = {}) {
+  const record = isRecord(options) ? options : {};
+  const sessionId = str(record['sessionId']);
+  let rows = sortedMessages(state);
+  if (sessionId !== '') {
+    rows = rows.filter((message) => message.sessionId === sessionId);
+  }
+  if (str(record['sort']) === 'reverse') {
+    rows = rows.reverse();
+  }
+  return rows.map((message) => ({ ...message, content: message.text }));
+}
+
+/** 复制过去的工具调用不带审批：那张卡挂在原会话里，分出去的会话不再显示签条。 */
+function forkedDetail(detail) {
+  if (!isRecord(detail)) return undefined;
+  const rest = { ...detail };
+  delete rest.approval;
+  delete rest.approvalId;
+  delete rest.approvalExpiredBy;
+  return rest;
+}
+
+/**
+ * M16：从指定消息（含）之前复制出新会话，消息另编号，两边之后互不影响。
+ * 轮次和细节跟着复制，时间线照旧按轮分块；成员那边是新会话，头一句话由 fork-context.mjs 带上前情。
+ */
+export function forkSession(state, input) {
+  const record = isRecord(input) ? input : {};
+  const source = state.sessions.find((item) => item.id === str(record['sessionId']));
+  if (source === undefined) {
+    return null;
+  }
+  const fromMessageId = str(record['fromMessageId']);
+  const ordered = listMessages(state, { sessionId: source.id });
+  const at =
+    fromMessageId === ''
+      ? ordered.length - 1
+      : ordered.findIndex((item) => item.id === fromMessageId);
+  if (at < 0 || at >= ordered.length) {
+    return null;
+  }
+  const copied = ordered.slice(0, at + 1);
+  const title = str(record['title']);
+  const fork = createSession(state, {
+    id: str(record['id']),
+    appTitle: title === '' ? `${source.title}（分叉）` : title,
+    groupId: source.groupId,
+  });
+  fork.sourceSessionId = source.id;
+  fork.forkMessageId = copied.at(-1)?.id ?? null;
+  for (const message of copied) {
+    const copy = appendMessage(state, {
+      sessionId: fork.id,
+      groupId: source.groupId,
+      text: message.text,
+      memberId: message.memberId,
+      role: message.role,
+      at: message.at,
+      detail: forkedDetail(message.detail),
+    });
+    if (typeof message.round === 'number') copy.round = message.round;
+  }
+  fork.updatedAt = copied.reduce((latest, message) => Math.max(latest, message.at), fork.updatedAt);
+  return fork;
+}
+
+/** M16：从调用方给的摘要新开会话，只放一条系统消息，不调模型。 */
+export function forkSessionFromSummary(state, input) {
+  const record = isRecord(input) ? input : {};
+  const source = state.sessions.find((item) => item.id === str(record['sessionId']));
+  if (source === undefined) {
+    return null;
+  }
+  const title = str(record['title']);
+  const fork = createSession(state, {
+    id: str(record['id']),
+    appTitle: title === '' ? `${source.title}（摘要）` : title,
+    groupId: source.groupId,
+  });
+  fork.sourceSessionId = source.id;
+  fork.forkMessageId = null;
+  // 摘要算分出来之前的话：落在新会话建成那一刻，成员头一句话会带上它。
+  const message = appendMessage(state, {
+    sessionId: fork.id,
+    groupId: source.groupId,
+    text: str(record['summary']),
+    memberId: 'system',
+    role: 'system',
+    at: fork.createdAt,
+  });
+  fork.updatedAt = message.at;
+  return fork;
+}
+
+/** M16：按成员列出其说过话的会话，最近更新的排前面。 */
+export function listSessionsByMember(state, memberId) {
+  const id = str(memberId);
+  if (id === '') {
+    return [];
+  }
+  const ids = new Set(
+    state.messages.filter((message) => message.memberId === id).map((message) => message.sessionId),
+  );
+  return state.sessions
+    .filter((session) => ids.has(session.id))
+    .sort((left, right) => right.updatedAt - left.updatedAt);
+}
+
+/** M16：按消息正文关键字搜索，命中处前后各留一小段原文。 */
+export function searchHistory(state, keyword) {
+  const needle = str(keyword);
+  if (needle === '') {
+    return [];
+  }
+  const folded = needle.toLowerCase();
+  return sortedMessages(state)
+    .filter((message) => message.text.toLowerCase().includes(folded))
+    .map((message) => {
+      const text = message.text;
+      const index = text.toLowerCase().indexOf(folded);
+      const from = Math.max(0, index - 20);
+      const to = Math.min(text.length, index + needle.length + 20);
+      return {
+        sessionId: message.sessionId,
+        messageId: message.id,
+        snippet: `${from > 0 ? '…' : ''}${text.slice(from, to)}${to < text.length ? '…' : ''}`,
+      };
+    });
+}
+
+/** M16：侧边提问只快照主会话到此刻的消息，不写回、不落盘。 */
+export function sideQuestion(state, input) {
+  const record = isRecord(input) ? input : {};
+  const sessionId = str(record['sessionId'], state.activeGroupId);
+  if (!(state.sideQuestions instanceof Map)) {
+    state.sideQuestions = new Map();
+  }
+  const messages = listMessages(state, { sessionId }).map((message) => ({ ...message }));
+  const entry = { sessionId, question: str(record['question']), messages, at: Date.now() };
+  state.sideQuestions.set(sessionId, entry);
+  return { ...entry, messageCount: messages.length };
+}
+
+/** M16：清掉侧边提问在内存里的快照；不给会话号就全清，返回清掉的个数。 */
+export function closeSideQuestion(state, sessionId) {
+  if (!(state.sideQuestions instanceof Map)) {
+    state.sideQuestions = new Map();
+    return 0;
+  }
+  if (sessionId === undefined || str(sessionId) === '') {
+    const count = state.sideQuestions.size;
+    state.sideQuestions.clear();
+    return count;
+  }
+  return state.sideQuestions.delete(str(sessionId)) ? 1 : 0;
+}
+
+export function pageMessages(state, options = {}) {
+  const record = isRecord(options) ? options : {};
+  const sessionId = str(record['sessionId']);
+  const cursor = str(record['cursor']);
+  let rows = sortedMessages(state);
+  if (sessionId !== '') {
+    rows = rows.filter((message) => message.sessionId === sessionId);
+  }
+  const hasCursor = cursor !== '';
+  const page = (hasCursor ? rows.filter((message) => messageRank(message) < cursor) : rows).slice(
+    -PAGE_SIZE,
+  );
+  const summary = {
+    count: page.length,
+    total: rows.length,
+    from: page[0]?.id ?? null,
+    to: page.at(-1)?.id ?? null,
+  };
+  return {
+    // 请求带的游标原样带回：前端靠它分清这是往上翻到的一页，还是重开会话时要的最新一页
+    cursor,
+    messages: page.map((message) => ({ ...message, content: message.text })),
+    nextCursor: page.length > 0 ? messageRank(page[0]) : null,
+    hasMore: hasCursor
+      ? rows.filter((message) => messageRank(message) < cursor).length > page.length
+      : rows.length > page.length,
+    summary,
+  };
+}
+
+export function upsertInbox(state, input) {
+  const record = isRecord(input) ? input : {};
+  const kind = ACTIVITY_STATES.includes(str(record['kind'])) ? str(record['kind']) : 'unread';
+  const entry = {
+    id: str(record['id'], nextId('inbox')),
+    sessionId: str(record['sessionId'], 'idle'),
+    groupId: str(record['groupId'], state.activeGroupId),
+    memberId: str(record['memberId'], 'fake-member'),
+    kind,
+    reason: str(record['reason'], kind),
+    message: str(record['message'], ''),
+    read: false,
+    at: number(record['at'], Date.now()),
+  };
+  const existing = state.inbox.find(
+    (item) =>
+      item.sessionId === entry.sessionId &&
+      item.memberId === entry.memberId &&
+      item.kind === entry.kind,
+  );
+  if (existing !== undefined) {
+    Object.assign(existing, entry, { id: existing.id, read: false });
+    return existing;
+  }
+  state.inbox.push(entry);
+  return entry;
+}
+
+export function markInboxRead(state, ids) {
+  const wanted = Array.isArray(ids)
+    ? new Set(ids.filter((item) => typeof item === 'string'))
+    : null;
+  let count = 0;
+  for (const entry of state.inbox) {
+    if (entry.read) {
+      continue;
+    }
+    if (wanted === null || wanted.has(entry.id) || wanted.has(entry.sessionId)) {
+      entry.read = true;
+      count += 1;
+    }
+  }
+  return count;
+}
+
+export function viewInbox(state) {
+  return state.inbox.filter((entry) => !entry.read).sort((left, right) => left.at - right.at);
+}
+
+export function recordUsage(state, input) {
+  const record = isRecord(input) ? input : {};
+  const day = str(
+    record['day'],
+    new Date(number(record['at'], Date.now())).toISOString().slice(0, 10),
+  );
+  const memberId = str(record['memberId'], 'fake-member');
+  // 成员没报 token 数就记「没报」、数留空，不拿 0 充数：界面照这个写「没报 token 数」，不出 0%
+  const used = record['used'];
+  const size = record['size'];
+  const tokenReported =
+    record['tokenReported'] !== false &&
+    typeof used === 'number' &&
+    Number.isFinite(used) &&
+    typeof size === 'number' &&
+    Number.isFinite(size) &&
+    size > 0;
+  const entry = {
+    day,
+    memberId,
+    used: tokenReported ? used : null,
+    size: tokenReported ? size : null,
+    cost: typeof record['cost'] === 'number' ? record['cost'] : null,
+    currency: str(record['currency'], ''),
+    estimated: record['estimated'] === true,
+    tokenReported,
+    at: number(record['at'], Date.now()),
+  };
+  const existing = state.usage.find((row) => row.day === day && row.memberId === memberId);
+  if (existing !== undefined) {
+    Object.assign(existing, entry);
+    return existing;
+  }
+  state.usage.push(entry);
+  return entry;
+}
+
+export function recordCompaction(state, input) {
+  const record = isRecord(input) ? input : {};
+  const entry = {
+    id: str(record['id'], str(record['compactionId'], nextId('compact'))),
+    sessionId: str(record['sessionId'], 'idle'),
+    memberId: str(record['memberId'], 'fake-member'),
+    status: str(record['status'], 'completed'),
+    summary: str(record['summary']),
+    at: number(record['at'], Date.now()),
+  };
+  state.context.push(entry);
+  return entry;
+}
+
+export function usageView(state) {
+  const byMember = {};
+  for (const row of state.usage) {
+    byMember[row.memberId] = {
+      used: row.used,
+      size: row.size,
+      cost: row.cost,
+      currency: row.currency ?? '',
+      estimated: row.estimated === true,
+      tokenReported: row.tokenReported !== false,
+    };
+  }
+  return {
+    byMember,
+    byDay: state.usage.map((row) => ({ ...row })),
+    context: state.context.map((row) => ({ ...row })),
+  };
+}
+
+/** 预览窗格只认一个实例：多次 open 换源，不 new 第二个，也不崩。 */
+export function openPreview(state, input) {
+  const record = isRecord(input) ? input : {};
+  if (state.previews.instanceId === '') {
+    state.previews.instanceId = str(record['instanceId'], 'preview-instance-1');
+  }
+  const source = {
+    id: str(record['id'], nextId('preview')),
+    type: str(record['type'], 'html'),
+    name: str(record['name'], '预览'),
+    reference: str(record['reference'], ''),
+    at: number(record['at'], Date.now()),
+  };
+  state.previews.sources.push(source);
+  state.previews.opens += 1;
+  return { instanceId: state.previews.instanceId, source, opens: state.previews.opens };
+}
+
+export function previewView(state) {
+  return {
+    instanceId: state.previews.instanceId,
+    opens: state.previews.opens,
+    sources: state.previews.sources.map((source) => ({ ...source })),
+  };
+}
+
+export function uploadAvatar(state, input) {
+  const verdict = validateAvatarUpload(input);
+  if (!verdict.ok) {
+    return { ok: false, error: verdict.error };
+  }
+  const record = isRecord(input) ? input : {};
+  const reference = str(record['reference']);
+  if (reference === '') {
+    return { ok: false, error: '头像引用不能为空' };
+  }
+  const avatar = setAvatar(state.avatars, {
+    kind: verdict.kind,
+    id: verdict.id,
+    name: str(record['name'], '头像'),
+    reference,
+    mimeType: verdict.mime,
+    bytes: record['bytes'].byteLength,
+    updatedAt: Date.now(),
+  });
+  return { ok: true, avatar };
+}
+
+export function avatarView(state, kind, id) {
+  return getAvatar(state.avatars, kind, id);
+}
+
+function memberPauseMap(state) {
+  if (!(state.memberPauses instanceof Map)) {
+    state.memberPauses = new Map();
+  }
+  return state.memberPauses;
+}
+
+export function isMemberPaused(state, memberId) {
+  return memberPauseMap(state).has(memberId);
+}
+
+function otherMembersRunning(state, memberId) {
+  // 每个会话一份「成员 → 还压着几句」，回完的已经删掉，剩下的键就是在回话的
+  const perSession = state.running instanceof Map ? [...state.running.values()] : [];
+  return perSession.some((counts) =>
+    [...counts.keys()].some((runningId) => runningId !== memberId),
+  );
+}
+
+export function beginMemberPause(state, memberId, now = Date.now()) {
+  if (memberId === '') {
+    return null;
+  }
+  const pauses = memberPauseMap(state);
+  const previous = pauses.get(memberId);
+  if (previous !== undefined) {
+    return { ...previous, alreadyPaused: true };
+  }
+  const pause = {
+    memberId,
+    startedAt: now,
+    stoppedRounds: 0,
+    blockedPrompts: 0,
+    // 暂停那会儿有没有别的成员在跑，恢复文案要按当时的实情说。
+    othersRunning: otherMembersRunning(state, memberId),
+  };
+  pauses.set(memberId, pause);
+  return { ...pause, alreadyPaused: false };
+}
+
+export function recordMemberPauseStop(state, memberId) {
+  const pause = memberPauseMap(state).get(memberId);
+  if (pause !== undefined) {
+    pause.stoppedRounds += 1;
+  }
+}
+
+export function recordMemberPauseBlocked(state, memberId) {
+  const pause = memberPauseMap(state).get(memberId);
+  if (pause !== undefined) {
+    pause.blockedPrompts += 1;
+  }
+}
+
+// 文案照规格原样写；「N 分钟」「N 条」整体不拆行由界面上的不换行元素保证。
+function pauseDurationText(durationMs) {
+  if (durationMs < 60_000) {
+    return '不到 1 分钟';
+  }
+  // 数字两侧留半角空格：模板里的「停了」紧贴本函数返回值，这里补前导空格。
+  return ` ${Math.max(1, Math.floor(durationMs / 60_000))} 分钟`;
+}
+
+// 恢复提示、分出去的会话带的前情要写成员名；名册里没有就退回 memberId，不把 id 之外的信息塞进文案。
+export function memberLabelOf(state, memberId) {
+  // 和左栏同一套优先顺序：注册报名册的名字优先，其次群名单，最后才退回编号。
+  for (const member of Array.isArray(state.availableMembers) ? state.availableMembers : []) {
+    if (member.id === memberId && str(member.label) !== '') {
+      return str(member.label);
+    }
+  }
+  for (const group of state.groups) {
+    const member = group.roster.find((item) => item.id === memberId);
+    if (member !== undefined && str(member.label) !== '') {
+      return str(member.label);
+    }
+  }
+  return memberId;
+}
+
+export function endMemberPause(state, memberId, now = Date.now()) {
+  const pause = memberPauseMap(state).get(memberId);
+  if (pause === undefined) {
+    return null;
+  }
+  const durationMs = Math.max(0, now - pause.startedAt);
+  memberPauseMap(state).delete(memberId);
+  // 文案按规格：{成员名}已恢复，停了 N 分钟；停时那一轮在不在、期间拦下几条，用 U14a 记下的数。
+  let message = `${memberLabelOf(state, memberId)}已恢复，停了${pauseDurationText(durationMs)}`;
+  if (pause.stoppedRounds > 0) {
+    message += '。暂停时那一轮没回完';
+  }
+  if (pause.blockedPrompts > 0) {
+    message += `${pause.stoppedRounds > 0 ? '，' : '。'}等着的 ${pause.blockedPrompts} 条现在发给它`;
+  }
+  message += '。';
+  state.noticeSeq += 1;
+  state.memberNotice = { id: state.noticeSeq, text: message };
+  return {
+    durationMs,
+    stoppedRounds: pause.stoppedRounds,
+    blockedPrompts: pause.blockedPrompts,
+    message,
+  };
+}
+
+export function viewState(state, sessionId = state.activeGroupId) {
+  return {
+    sessionId,
+    groups: state.groups.map((group) => ({
+      ...group,
+      roles: [...group.roles],
+      members: [...group.members],
+      roster: Array.isArray(group.roster) ? group.roster.map((member) => ({ ...member })) : [],
+    })),
+    activeGroupId: state.activeGroupId,
+    sessions: state.sessions.map((session) => ({ ...session })),
+    messages: listMessages(state, { sessionId }),
+    page: pageMessages(state, { sessionId }),
+    inbox: viewInbox(state),
+    usage: usageView(state),
+    preview: previewView(state),
+    memberPauses: [...memberPauseMap(state).values()].map((pause) => ({ ...pause })),
+    allPaused: state.allPaused === true,
+    memberNotice: state.memberNotice === null ? null : { ...state.memberNotice },
+    defaultAvatarIcons: { ...DEFAULT_AVATAR_ICONS },
+  };
+}

@@ -1,0 +1,357 @@
+/**
+ * 群和消息落盘：基座提供的 groups:store 服务（存储包里 004、008、012、015 几个迁移的表）。
+ * 装好时整份读回来；之后每次往外推群状态、推时间线之前，把变了的群和会话、这次动到的消息、
+ * 别的状态（排队等发、草稿、收件箱、用量、压缩记录、预览）写进去。
+ * 没有这个服务（单测里的假上下文）就只在内存里，跟落盘之前一样。
+ */
+import { draftEntries, normalizeDraft, setDraft } from './drafts.mjs';
+import { queueEntries, restoreQueue } from './queue.mjs';
+import { upsertInbox } from './state.mjs';
+
+/** 和存储包的 GROUPS_STORE_SERVICE 同值；群服务的清单 requires 里写了它。 */
+export const GROUPS_STORE_SERVICE = 'groups:store';
+
+/** 重启时还挂着等你批的那一步：提它的成员那一轮已经断了，签条改成已失效，记下是重启弄的，界面照它说。 */
+export const EXPIRED_BY_RESTART = 'restart';
+
+/** 读回来最多留这么多条压缩记录：界面只看最近的。 */
+const MAX_COMPACTIONS = 200;
+
+/** 消息表的固定列；其余字段（轮次、工具调用细节、发给谁、回的是哪张审批卡）整份进 extra。 */
+const FIXED_MESSAGE_FIELDS = new Set([
+  'id',
+  'sessionId',
+  'groupId',
+  'text',
+  'memberId',
+  'role',
+  'at',
+  'seq',
+]);
+
+/**
+ * 群服务别的状态：类别 → 从内存里取出这一类的全部「编号、内容」。
+ * 收件箱只存没读的；读过的从库里删掉，重启后也用不上。
+ */
+const EXTRA_KINDS = Object.freeze({
+  queue: (state) => queueEntries(state),
+  draft: (state) => draftEntries(state),
+  inbox: (state) => state.inbox.filter((entry) => !entry.read).map((entry) => [entry.id, entry]),
+  usage: (state) => state.usage.map((row) => [`${row.day}|${row.memberId}`, row]),
+  compaction: (state) => state.context.map((row) => [row.id, row]),
+  preview: (state) => (state.previews.sources.length > 0 ? [['state', state.previews]] : []),
+});
+
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isGroupsStore(value) {
+  return (
+    isRecord(value) &&
+    typeof value['load'] === 'function' &&
+    typeof value['putGroup'] === 'function' &&
+    typeof value['putSession'] === 'function' &&
+    typeof value['putMessage'] === 'function' &&
+    typeof value['putExtra'] === 'function'
+  );
+}
+
+function groupRecord(group) {
+  const roster = Array.isArray(group.roster) ? group.roster : group.members.map((id) => ({ id }));
+  return {
+    id: group.id,
+    name: group.name,
+    roles: [...group.roles],
+    roster: roster.map((member) => ({ ...member })),
+    createdAt: group.createdAt,
+    updatedAt: group.updatedAt ?? group.createdAt,
+  };
+}
+
+function sessionRecord(session) {
+  return {
+    id: session.id,
+    groupId: session.groupId,
+    title: session.title,
+    titleSource: session.titleSource,
+    archived: session.archived === true,
+    createdAt: session.createdAt,
+    updatedAt: session.updatedAt,
+    sourceSessionId: session.sourceSessionId ?? null,
+    forkMessageId: session.forkMessageId ?? null,
+    archivedAt: session.archivedAt ?? null,
+  };
+}
+
+/** 库里读回的会话：空着的几项不放进内存，界面照旧当「没有」。 */
+function sessionFromRecord(record) {
+  const session = {
+    id: record.id,
+    groupId: record.groupId,
+    title: record.title,
+    titleSource: record.titleSource,
+    archived: record.archived,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+  };
+  if (typeof record.sourceSessionId === 'string') session.sourceSessionId = record.sourceSessionId;
+  if (typeof record.forkMessageId === 'string') session.forkMessageId = record.forkMessageId;
+  if (typeof record.archivedAt === 'number') session.archivedAt = record.archivedAt;
+  return session;
+}
+
+function messageRecord(message) {
+  const extra = {};
+  for (const [key, value] of Object.entries(message)) {
+    if (!FIXED_MESSAGE_FIELDS.has(key) && value !== undefined) {
+      extra[key] = value;
+    }
+  }
+  return {
+    id: message.id,
+    sessionId: message.sessionId,
+    groupId: message.groupId,
+    text: message.text,
+    memberId: message.memberId,
+    role: message.role,
+    at: message.at,
+    seq: message.seq,
+    extra,
+  };
+}
+
+/** 打开时停在最近有动静的群：群自己改过的时刻和它各会话的最近动静取最晚的那个。 */
+function latestGroupId(state) {
+  let latest = '';
+  let latestAt = -Infinity;
+  for (const group of state.groups) {
+    let at = group.updatedAt ?? group.createdAt;
+    for (const session of state.sessions) {
+      if (session.groupId === group.id) {
+        at = Math.max(at, session.updatedAt);
+      }
+    }
+    if (at > latestAt) {
+      latest = group.id;
+      latestAt = at;
+    }
+  }
+  return latest;
+}
+
+/** 别的状态读回内存：只收形状对得上的；会话不在了的排队、收件箱不要。 */
+function restoreExtras(state, extras) {
+  const sessionIds = new Set(state.sessions.map((session) => session.id));
+  const compactions = [];
+  for (const extra of extras) {
+    const payload = extra.payload;
+    if (extra.kind === 'queue') {
+      if (sessionIds.has(extra.id)) restoreQueue(state, extra.id, payload);
+    } else if (extra.kind === 'draft') {
+      const draft = normalizeDraft(payload);
+      if (draft !== null) setDraft(state, extra.id, draft);
+    } else if (extra.kind === 'inbox') {
+      // 「在跑」是重启前的样子，现在没人在跑了，不读回来。
+      if (
+        isRecord(payload) &&
+        payload['kind'] !== 'running' &&
+        sessionIds.has(payload['sessionId'])
+      ) {
+        state.inbox.push({ ...payload, read: false });
+      }
+    } else if (extra.kind === 'usage') {
+      if (isRecord(payload)) state.usage.push({ ...payload });
+    } else if (extra.kind === 'compaction') {
+      if (isRecord(payload)) compactions.push({ ...payload });
+    } else if (extra.kind === 'preview') {
+      if (isRecord(payload) && Array.isArray(payload['sources'])) {
+        state.previews = {
+          instanceId: typeof payload['instanceId'] === 'string' ? payload['instanceId'] : '',
+          sources: payload['sources'].filter(isRecord).map((source) => ({ ...source })),
+          opens: typeof payload['opens'] === 'number' ? payload['opens'] : 0,
+        };
+      }
+    }
+  }
+  compactions.sort((left, right) => Number(left['at'] ?? 0) - Number(right['at'] ?? 0));
+  state.context.push(...compactions.slice(-MAX_COMPACTIONS));
+}
+
+/**
+ * 重启时还挂着等你批的那几步：成员进程跟着应用一起没了，没人再等这张卡。
+ * 签条改成已失效、写明原因，收件箱「等你回复」里记一条你没回复的；返回改过的消息，好写回库里。
+ */
+function expireWaitingApprovals(state) {
+  const changed = [];
+  for (const message of state.messages) {
+    const detail = message.detail;
+    if (message.role !== 'tool_call' || !isRecord(detail) || detail['approval'] !== 'pending') {
+      continue;
+    }
+    message.detail = {
+      ...detail,
+      approval: 'expired',
+      approvalExpiredBy: EXPIRED_BY_RESTART,
+      ...(detail['kind'] === 'question' ? { status: 'completed' } : {}),
+    };
+    changed.push(message);
+    upsertInbox(state, {
+      sessionId: message.sessionId,
+      groupId: message.groupId,
+      memberId: message.memberId,
+      kind: 'waiting_reply',
+      reason: 'missed_approval',
+      message: `你没回复：${message.text}`,
+      at: message.at,
+    });
+  }
+  return changed;
+}
+
+const IN_MEMORY = Object.freeze({
+  restore() {},
+  sync() {},
+  saveItems() {},
+});
+
+export function createGroupsPersistence(store) {
+  if (!isGroupsStore(store)) {
+    return IN_MEMORY;
+  }
+  /** 群和会话上次写进去的那份，没变就不再写。 */
+  const written = new Map();
+  /** 别的状态按类别各记一份「编号 → 上次写进去的」，没变就不再写，没了就删。 */
+  const extrasWritten = new Map(Object.keys(EXTRA_KINDS).map((kind) => [kind, new Map()]));
+  /** 写过的消息；没写成的（临时会话不在库里）记下不再试，它所属的会话不会再变。 */
+  const settled = new Set();
+
+  function syncStructure(state) {
+    for (const group of state.groups) {
+      const record = groupRecord(group);
+      const key = `group:${group.id}`;
+      const json = JSON.stringify(record);
+      if (written.get(key) !== json) {
+        store.putGroup(record);
+        written.set(key, json);
+      }
+    }
+    for (const session of state.sessions) {
+      const record = sessionRecord(session);
+      const key = `session:${session.id}`;
+      const json = JSON.stringify(record);
+      if (written.get(key) !== json) {
+        // 没进群的临时会话写不进去（库里没有它的群），照样记下，免得每次都再试。
+        store.putSession(record);
+        written.set(key, json);
+      }
+    }
+  }
+
+  /** 别的状态：变了的写、没了的删。 */
+  function syncExtras(state) {
+    for (const [kind, entriesOf] of Object.entries(EXTRA_KINDS)) {
+      const before = extrasWritten.get(kind);
+      const seen = new Set();
+      for (const [id, payload] of entriesOf(state)) {
+        seen.add(id);
+        const json = JSON.stringify(payload);
+        if (before.get(id) !== json) {
+          store.putExtra(kind, id, payload);
+          before.set(id, json);
+        }
+      }
+      for (const id of [...before.keys()]) {
+        if (!seen.has(id)) {
+          store.putExtra(kind, id, null);
+          before.delete(id);
+        }
+      }
+    }
+  }
+
+  function saveMessage(message) {
+    store.putMessage(messageRecord(message));
+    settled.add(message.id);
+  }
+
+  function syncNewMessages(state) {
+    for (const message of state.messages) {
+      if (!settled.has(message.id)) {
+        saveMessage(message);
+      }
+    }
+  }
+
+  return {
+    /**
+     * 装好时调一次：库里的群、会话、消息、别的状态放回内存。还在长的回复一律当已经说完，
+     * 还在等你批的签条一律当已失效（成员那一轮跟着应用一起断了）。
+     */
+    restore(state) {
+      const snapshot = store.load();
+      for (const record of snapshot.groups) {
+        const roster = record.roster.map((member) => ({ ...member }));
+        state.groups.push({
+          id: record.id,
+          name: record.name,
+          members: roster.map((member) => String(member['id'] ?? '')).filter((id) => id !== ''),
+          roster,
+          roles: [...record.roles],
+          createdAt: record.createdAt,
+          updatedAt: record.updatedAt,
+        });
+      }
+      for (const record of snapshot.sessions) {
+        state.sessions.push(sessionFromRecord(record));
+      }
+      for (const record of snapshot.messages) {
+        state.messages.push({
+          ...record.extra,
+          id: record.id,
+          sessionId: record.sessionId,
+          groupId: record.groupId,
+          text: record.text,
+          memberId: record.memberId,
+          role: record.role,
+          at: record.at,
+          seq: record.seq,
+          streaming: false,
+        });
+        settled.add(record.id);
+      }
+      for (const group of state.groups) {
+        written.set(`group:${group.id}`, JSON.stringify(groupRecord(group)));
+      }
+      for (const session of state.sessions) {
+        written.set(`session:${session.id}`, JSON.stringify(sessionRecord(session)));
+      }
+      // 库里有的先记成「写过」：读回时丢掉的（会话不在了、读过的收件箱）下一次同步会从库里删掉。
+      for (const extra of snapshot.extras ?? []) {
+        extrasWritten.get(extra.kind)?.set(extra.id, JSON.stringify(extra.payload));
+      }
+      restoreExtras(state, snapshot.extras ?? []);
+      for (const message of expireWaitingApprovals(state)) {
+        settled.delete(message.id);
+      }
+      if (state.activeGroupId === '') {
+        state.activeGroupId = latestGroupId(state);
+      }
+    },
+    /** 推群状态前：变了的群和会话、还没写过的消息、别的状态写进去。 */
+    sync(state) {
+      syncStructure(state);
+      syncNewMessages(state);
+      syncExtras(state);
+    },
+    /** 推时间线前：这次动到的条目（回复变长、工具调用更新、定稿）再写一遍。 */
+    saveItems(state, items) {
+      syncStructure(state);
+      for (const item of items) {
+        saveMessage(item);
+      }
+      syncNewMessages(state);
+      syncExtras(state);
+    },
+  };
+}

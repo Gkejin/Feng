@@ -1,0 +1,515 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { PluginEvent } from '@feng/contracts';
+import { createKernel } from './index';
+import { createPluginLoader, scanPluginManifests } from './loader';
+import { createKernelServices } from './services';
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    'sample:tick'(): void;
+  }
+}
+
+interface SampleCounters {
+  timers: number;
+  ticks: number;
+}
+
+declare global {
+  var sampleCounters: SampleCounters | undefined;
+  var dupApplies: number | undefined;
+  var dupTicks: number | undefined;
+}
+
+const FIXTURE_SERVER = `
+globalThis.sampleCounters ??= { timers: 0, ticks: 0 };
+export default function apply(ctx) {
+  ctx.effect(() => {
+    globalThis.sampleCounters.timers += 1;
+    const id = setInterval(() => {}, 1000);
+    return () => {
+      clearInterval(id);
+      globalThis.sampleCounters.timers -= 1;
+    };
+  }, 'sample-timer');
+  ctx.on('sample:tick', () => {
+    globalThis.sampleCounters.ticks += 1;
+  });
+}
+`;
+
+const NOOP_SERVER = `
+export default function apply() {}
+`;
+
+function manifestJson(overrides: Record<string, unknown> = {}): string {
+  return JSON.stringify({
+    name: '示例面板',
+    fengApp: {
+      id: 'sample-panel',
+      title: '示例面板',
+      server: 'server/index.mjs',
+      client: 'client/index.mjs',
+      provides: [],
+      requires: [],
+      slots: ['sidebar'],
+      permissions: ['timer'],
+      ...overrides,
+    },
+  });
+}
+
+let pluginsDir: string;
+let pluginDataDir: string;
+
+beforeAll(async () => {
+  pluginsDir = await mkdtemp(join(tmpdir(), 'assistant-plugins-'));
+  pluginDataDir = await mkdtemp(join(tmpdir(), 'assistant-plugin-data-'));
+  await mkdir(join(pluginsDir, 'sample-panel', 'server'), { recursive: true });
+  await writeFile(join(pluginsDir, 'sample-panel', 'package.json'), manifestJson());
+  await writeFile(join(pluginsDir, 'sample-panel', 'server', 'index.mjs'), FIXTURE_SERVER);
+});
+
+afterEach(() => {
+  if (globalThis.sampleCounters !== undefined) {
+    globalThis.sampleCounters.timers = 0;
+    globalThis.sampleCounters.ticks = 0;
+  }
+});
+
+afterAll(async () => {
+  await rm(pluginsDir, { recursive: true, force: true });
+  await rm(pluginDataDir, { recursive: true, force: true });
+});
+
+describe('scanPluginManifests', () => {
+  it('读出合法清单', async () => {
+    const manifests = await scanPluginManifests(pluginsDir);
+    expect(manifests).toHaveLength(1);
+    expect(manifests[0]?.id).toBe('sample-panel');
+  });
+
+  it('目录不存在时返回空数组', async () => {
+    const manifests = await scanPluginManifests(join(pluginsDir, '不存在'));
+    expect(manifests).toEqual([]);
+  });
+
+  it('清单不合法只记日志，不抛错', async () => {
+    const brokenDir = join(pluginsDir, 'broken-plugin');
+    await mkdir(brokenDir, { recursive: true });
+    await writeFile(join(brokenDir, 'package.json'), manifestJson({ title: '' }));
+    const skipped: string[] = [];
+    const manifests = await scanPluginManifests(brokenDir.slice(0, pluginsDir.length), (id) => {
+      skipped.push(id);
+    });
+    expect(skipped).toContain('broken-plugin');
+    expect(manifests.map((manifest) => manifest.id)).not.toContain('broken-plugin');
+  });
+});
+
+describe('createPluginLoader', () => {
+  it('装卸 3 次后定时器与订阅都归零', async () => {
+    const kernel = await createKernel();
+    const loader = createPluginLoader({
+      ctx: kernel.ctx,
+      pluginsDir,
+      pluginDataDir,
+      slots: createKernelServices().slots,
+    });
+    const manifests = await scanPluginManifests(pluginsDir);
+
+    for (let round = 0; round < 3; round += 1) {
+      const loaded = await loader.loadAll(manifests);
+      expect(loaded).toHaveLength(1);
+      expect(globalThis.sampleCounters?.timers).toBe(1);
+
+      kernel.ctx.emit('sample:tick');
+      expect(globalThis.sampleCounters?.ticks).toBe(round + 1);
+
+      await loader.unloadAll('测试装卸');
+      expect(globalThis.sampleCounters?.timers).toBe(0);
+      expect(loader.loaded).toHaveLength(0);
+    }
+
+    kernel.ctx.emit('sample:tick');
+    expect(globalThis.sampleCounters?.ticks).toBe(3);
+    await kernel.dispose();
+  });
+
+  it('清单在、入口文件还没写出来的插件只跳过它，不抛错拖垮基座', async () => {
+    const kernel = await createKernel();
+    const logs: string[] = [];
+    const loader = createPluginLoader({
+      ctx: kernel.ctx,
+      pluginsDir,
+      pluginDataDir,
+      slots: createKernelServices().slots,
+      log: (message: string) => logs.push(message),
+    });
+    const manifests = await scanPluginManifests(pluginsDir);
+    const real = manifests[0];
+    expect(real).toBeDefined();
+    if (real === undefined) return;
+    const ghost = {
+      ...real,
+      id: 'ghost-plugin',
+      title: '写到一半的插件',
+      server: 'server/没有这个文件.mjs',
+    };
+
+    const loaded = await loader.loadAll([ghost, ...manifests]);
+    expect(loaded.map((entry) => entry.manifest.id)).toEqual([real.id]);
+    expect(
+      logs.some((line) => line.includes('写到一半的插件') && line.includes('入口加载失败')),
+    ).toBe(true);
+
+    await loader.unloadAll('测试装卸');
+    await kernel.dispose();
+  });
+
+  it('装卸会发出插件事件', async () => {
+    const kernel = await createKernel();
+    const events: PluginEvent[] = [];
+    kernel.ctx.on('plugin/loaded', (event) => {
+      events.push(event);
+    });
+    kernel.ctx.on('plugin/unloaded', (event) => {
+      events.push(event);
+    });
+    const loader = createPluginLoader({
+      ctx: kernel.ctx,
+      pluginsDir,
+      pluginDataDir,
+      slots: createKernelServices().slots,
+    });
+
+    await loader.loadAll(await scanPluginManifests(pluginsDir));
+    await loader.unloadAll('测试装卸');
+
+    expect(events.map((event) => event.type)).toEqual(['plugin/loaded', 'plugin/unloaded']);
+    expect(events[0]?.pluginId).toBe('sample-panel');
+    await kernel.dispose();
+  });
+
+  it('卸载后内核效果账本回到基线', async () => {
+    const kernel = await createKernel();
+    const baseline = kernel.ctx.fiber.getEffects();
+    const loader = createPluginLoader({
+      ctx: kernel.ctx,
+      pluginsDir,
+      pluginDataDir,
+      slots: createKernelServices().slots,
+    });
+
+    await loader.loadAll(await scanPluginManifests(pluginsDir));
+    expect(kernel.ctx.fiber.getEffects().length).toBeGreaterThan(baseline.length);
+
+    await loader.unloadAll('测试装卸');
+    expect(kernel.ctx.fiber.getEffects()).toEqual(baseline);
+    await kernel.dispose();
+  });
+});
+
+describe('按 id 装卸', () => {
+  it('只装卸指定插件，失败时给人话提示', async () => {
+    const kernel = await createKernel();
+    const logs: string[] = [];
+    const loader = createPluginLoader({
+      ctx: kernel.ctx,
+      pluginsDir,
+      pluginDataDir,
+      slots: createKernelServices().slots,
+      log: (message: string) => logs.push(message),
+    });
+    const manifests = await scanPluginManifests(pluginsDir);
+
+    const loaded = await loader.load(manifests, 'sample-panel');
+    expect(loaded?.manifest.id).toBe('sample-panel');
+    expect(loader.loaded).toHaveLength(1);
+
+    await loader.unload('sample-panel', '按 id 卸载');
+    expect(loader.loaded).toHaveLength(0);
+    expect(globalThis.sampleCounters?.timers).toBe(0);
+
+    await expect(loader.load(manifests, 'not-installed')).resolves.toBeNull();
+    expect(logs.join('\n')).toContain('not-installed');
+    await kernel.dispose();
+  });
+
+  it('已经在跑的插件不重复装载，不会叠出两份定时器', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'assistant-dedup-'));
+    const kernel = await createKernel();
+    const services = createKernelServices();
+    try {
+      const id = 'dupler';
+      await mkdir(join(root, id, 'server'), { recursive: true });
+      await writeFile(
+        join(root, id, 'package.json'),
+        JSON.stringify({
+          name: id,
+          fengApp: {
+            id,
+            title: '重复装载探针',
+            server: 'server/index.mjs',
+            client: 'client/index.js',
+            provides: [],
+            requires: [],
+            slots: [],
+            permissions: [],
+          },
+        }),
+      );
+      // 不声明 provides，重复装载不会被 cordis 的同名服务挡住，只能靠加载器自己判重
+      await writeFile(
+        join(root, id, 'server', 'index.mjs'),
+        `export default function apply(ctx, resources) {
+  globalThis.dupApplies = (globalThis.dupApplies ?? 0) + 1;
+  resources.timer.setInterval(() => {
+    globalThis.dupTicks = (globalThis.dupTicks ?? 0) + 1;
+  }, 20);
+}
+`,
+      );
+      const logs: string[] = [];
+      const loader = createPluginLoader({
+        ctx: kernel.ctx,
+        pluginsDir: root,
+        pluginDataDir,
+        slots: services.slots,
+        log: (message: string) => logs.push(message),
+      });
+      const manifests = await scanPluginManifests(root);
+
+      const first = await loader.load(manifests, id);
+      const second = await loader.load(manifests, id);
+      expect(second).toBe(first);
+      expect(loader.loaded).toHaveLength(1);
+      expect(globalThis.dupApplies).toBe(1);
+      expect(logs.join('\n')).toContain('不重复装载');
+      expect(await loader.resourceCounts(id)).toMatchObject({ timer: 1, total: 1 });
+
+      // 卸一次就该彻底停，不该留下第二份还在跑的定时器
+      await loader.unload(id, '测试幂等');
+      const frozen = globalThis.dupTicks ?? 0;
+      await new Promise<void>((resolve) => setTimeout(resolve, 80));
+      expect(globalThis.dupTicks ?? 0).toBe(frozen);
+    } finally {
+      globalThis.dupApplies = 0;
+      globalThis.dupTicks = 0;
+      await kernel.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('模块缓存失效', () => {
+  it('改了入口文件再加载会拿到新版本', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'assistant-module-cache-'));
+    const kernel = await createKernel();
+    try {
+      const id = 'versioned';
+      await mkdir(join(root, id, 'server'), { recursive: true });
+      await writeFile(
+        join(root, id, 'package.json'),
+        JSON.stringify({
+          name: id,
+          fengApp: {
+            id,
+            title: '版本化插件',
+            server: 'server/index.mjs',
+            client: 'client/index.js',
+            provides: ['versioned'],
+            requires: [],
+            slots: [],
+            permissions: [],
+          },
+        }),
+      );
+      const entry = join(root, id, 'server', 'index.mjs');
+      const source = (version: string): string => `
+export default function apply(ctx) {
+  ctx.effect(() => {
+    const stop = ctx.provide('versioned', { version: '${version}' });
+    return stop;
+  }, 'versioned-service');
+}
+`;
+      await writeFile(entry, source('v1'));
+      const manifests = await scanPluginManifests(root);
+      const loader = createPluginLoader({
+        ctx: kernel.ctx,
+        pluginsDir: root,
+        pluginDataDir,
+        slots: createKernelServices().slots,
+      });
+      const first = await loader.load(manifests, id);
+      expect(
+        (kernel.ctx as unknown as Record<string, { version: string }>)['versioned']?.version,
+      ).toBe('v1');
+
+      await loader.unload(id, '更新代码');
+      await writeFile(entry, source('v2'));
+      const second = await loader.load(manifests, id);
+      expect(first).not.toBeNull();
+      expect(second).not.toBeNull();
+      expect(
+        (kernel.ctx as unknown as Record<string, { version: string }>)['versioned']?.version,
+      ).toBe('v2');
+    } finally {
+      await kernel.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('卸载错误隔离', () => {
+  it('一个插件卸载抛错不中断其余，最后汇总抛出', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'assistant-unload-error-'));
+    const kernel = await createKernel();
+    try {
+      for (const id of ['bad', 'good']) {
+        await mkdir(join(root, id, 'server'), { recursive: true });
+        await writeFile(
+          join(root, id, 'package.json'),
+          JSON.stringify({
+            name: id,
+            fengApp: {
+              id,
+              title: id,
+              server: 'server/index.mjs',
+              client: 'client/index.js',
+              provides: [],
+              requires: [],
+              slots: [],
+              permissions: [],
+            },
+          }),
+        );
+        await writeFile(
+          join(root, id, 'server', 'index.mjs'),
+          'export default function apply() {}\n',
+        );
+      }
+      const disposed: string[] = [];
+      const logs: string[] = [];
+      const loader = createPluginLoader({
+        ctx: kernel.ctx,
+        pluginsDir: root,
+        pluginDataDir,
+        slots: createKernelServices().slots,
+        log: (message: string) => logs.push(message),
+        hostFactory: (options) => ({
+          pluginId: options.pluginId,
+          start: () => Promise.resolve(),
+          invoke: () => Promise.resolve(null),
+          dispose: () => {
+            if (options.pluginId === 'bad') {
+              return Promise.reject(new Error('卸载炸了'));
+            }
+            disposed.push(options.pluginId);
+            return Promise.resolve();
+          },
+          onCrash: () => () => undefined,
+        }),
+      });
+
+      await loader.loadAll(await scanPluginManifests(root));
+      await expect(loader.unloadAll('测试卸载')).rejects.toBeInstanceOf(AggregateError);
+      expect(disposed).toEqual(['good']);
+      expect(logs.join('\n')).toContain('bad');
+      expect(loader.loaded).toHaveLength(0);
+    } finally {
+      await kernel.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('停用清单里的插件不装载，受保护的基础插件不受清单影响', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'assistant-disabled-'));
+    const kernel = await createKernel();
+    const logs: string[] = [];
+    const protectedIds = ['butler', 'health', 'settings', 'ui-frame'];
+    try {
+      for (const id of ['sample-panel', ...protectedIds]) {
+        await mkdir(join(root, id, 'server'), { recursive: true });
+        await writeFile(
+          join(root, id, 'package.json'),
+          manifestJson({ id, title: id === 'sample-panel' ? '示例面板' : `受保护-${id}` }),
+        );
+        await writeFile(join(root, id, 'server', 'index.mjs'), NOOP_SERVER);
+      }
+      const loader = createPluginLoader({
+        ctx: kernel.ctx,
+        pluginsDir: root,
+        pluginDataDir,
+        slots: createKernelServices().slots,
+        disabledPluginIds: ['sample-panel', ...protectedIds],
+        log: (message: string) => logs.push(message),
+      });
+
+      const loaded = await loader.loadAll(await scanPluginManifests(root));
+
+      expect(loaded.map((entry) => entry.manifest.id).sort()).toEqual([...protectedIds].sort());
+      expect(logs.join('\n')).toContain('插件「示例面板」在停用清单里，本次跳过。');
+      await loader.unloadAll('测试停用清单');
+    } finally {
+      await kernel.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('资源记账查询', () => {
+  it('loader 能查出插件挂着的资源数，卸载后查不到', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'assistant-ledger-loader-'));
+    const kernel = await createKernel();
+    try {
+      const kernelSlots = createKernelServices().slots;
+      const id = 'sample-panel';
+      await mkdir(join(root, id, 'server'), { recursive: true });
+      await writeFile(
+        join(root, id, 'package.json'),
+        JSON.stringify({
+          name: id,
+          fengApp: {
+            id,
+            title: '示例面板',
+            server: 'server/index.mjs',
+            client: 'client/index.js',
+            provides: [],
+            requires: [],
+            slots: ['sidebar'],
+            permissions: ['timer'],
+          },
+        }),
+      );
+      await writeFile(
+        join(root, id, 'server', 'index.mjs'),
+        'export default function apply(ctx, resources) {\n' +
+          '  resources.timer.setInterval(() => {}, 1000);\n' +
+          "  resources.slot.inject('sidebar', () => {});\n" +
+          '}\n',
+      );
+      const loader = createPluginLoader({
+        ctx: kernel.ctx,
+        pluginsDir: root,
+        pluginDataDir,
+        slots: kernelSlots,
+      });
+      await loader.loadAll(await scanPluginManifests(root));
+
+      expect(await loader.resourceCounts(id)).toMatchObject({ timer: 1, slot: 1, total: 2 });
+      expect(kernelSlots.count()).toBe(1);
+
+      await loader.unloadAll('测试卸载');
+      expect(await loader.resourceCounts(id)).toBeNull();
+      expect(kernelSlots.count()).toBe(0);
+    } finally {
+      await kernel.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});

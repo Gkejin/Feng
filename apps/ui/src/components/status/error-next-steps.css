@@ -1,0 +1,5 @@
+.error-next-hint {
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-muted);
+}

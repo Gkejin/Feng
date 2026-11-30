@@ -1,0 +1,341 @@
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { capturing, launchApp, reviewShots, setWindowWidth } from './helpers/appWindow';
+
+/**
+ * 任务中心走一遍：调度发布 → 派活替假成员领走、起会话 → 成员说完自动交 → 调度验收通过；
+ * 暂停时发布的不派，接着领活后才派。改任务只有调度能做，界面只有暂停和接着领。
+ */
+
+interface CenterTaskProbe {
+  readonly id: string;
+  readonly title: string;
+  readonly status: string;
+  readonly submission?: {
+    readonly summary: string;
+    readonly drafts?: readonly { readonly memberId: string; readonly ok: boolean }[];
+  } | null;
+  readonly lastSessionId?: string;
+}
+
+interface CenterProbe {
+  readonly tasks?: readonly CenterTaskProbe[];
+  readonly paused?: boolean;
+}
+
+interface DebugProbe {
+  readonly taskBoardStates?: readonly { readonly center?: CenterProbe }[];
+  readonly taskCenterCommand?: (payload: Record<string, unknown>) => Promise<unknown>;
+}
+
+const SCHEDULER = { role: 'scheduler', memberId: 'main-brain' };
+
+function readOnlyTask(title: string, extra: Record<string, unknown> = {}) {
+  return {
+    title,
+    goal: '读一遍说说看',
+    readOnly: true,
+    steps: ['看一眼', '说一句看到了什么'],
+    verify: '回复里说了看到什么',
+    pinnedMember: 'fake-member',
+    ...extra,
+  };
+}
+
+async function schedule(electronApp: ElectronApplication, action: string, input: object) {
+  await electronApp.evaluate(
+    async (_electron, payload) => {
+      const debug = (globalThis as typeof globalThis & { __fengAppDebug?: DebugProbe })
+        .__fengAppDebug;
+      await debug?.taskCenterCommand?.(payload);
+    },
+    { action, actor: SCHEDULER, input },
+  );
+}
+
+async function center(electronApp: ElectronApplication): Promise<CenterProbe> {
+  return await electronApp.evaluate(() => {
+    const debug = (globalThis as typeof globalThis & { __fengAppDebug?: DebugProbe })
+      .__fengAppDebug;
+    return debug?.taskBoardStates?.at(-1)?.center ?? {};
+  });
+}
+
+async function statusOf(electronApp: ElectronApplication, title: string): Promise<string> {
+  return (await center(electronApp)).tasks?.find((task) => task.title === title)?.status ?? '';
+}
+
+function board(page: Page) {
+  return page.getByRole('region', { name: '任务中心' });
+}
+
+test('任务中心：发布后派给成员，说完自动交，调度验收通过；界面看得到每一步', async () => {
+  test.setTimeout(180_000);
+  const { electronApp, page } = await launchApp();
+  try {
+    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await schedule(electronApp, 'publish', readOnlyTask('看一眼说明'));
+    // 派活每 30 秒也会自己查一次；发布后任务板一变就派，不用等。
+    await expect
+      .poll(() => statusOf(electronApp, '看一眼说明'), { timeout: 60_000 })
+      .toBe('submitted');
+    const task = (await center(electronApp)).tasks?.find((item) => item.title === '看一眼说明');
+    expect(task?.submission?.summary).not.toBe('');
+
+    // 页面宽 1280 起三栏并排；窗口 1280 时页面不到 1280，右栏收进抽屉，所以拉到 1440。
+    await setWindowWidth(electronApp, 1440);
+    const region = board(page);
+    await expect(region.getByText('已交')).toBeVisible();
+    await expect(region.getByText('看一眼说明')).toBeVisible();
+
+    await schedule(electronApp, 'accept', { taskId: task?.id, note: '看过了' });
+    await expect.poll(() => statusOf(electronApp, '看一眼说明')).toBe('accepted');
+    // 做完的收起来，点开才看。
+    await expect(region.getByRole('button', { name: '做完的 1 件' })).toBeVisible();
+  } finally {
+    await electronApp.close();
+  }
+});
+
+test('任务中心：界面暂停领活后发布的不派，接着领活才派；界面改不了任务', async () => {
+  test.setTimeout(180_000);
+  const { electronApp, page } = await launchApp();
+  try {
+    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await schedule(electronApp, 'publish', readOnlyTask('先等着'));
+    await expect.poll(() => statusOf(electronApp, '先等着'), { timeout: 60_000 }).toBe('submitted');
+    await setWindowWidth(electronApp, 1440);
+    const region = board(page);
+    await region.getByRole('button', { name: '暂停领活' }).click();
+    await expect.poll(async () => (await center(electronApp)).paused).toBe(true);
+    await expect(region.getByText('已暂停：在做的停在原地，不再领新的')).toBeVisible();
+
+    await schedule(electronApp, 'publish', readOnlyTask('暂停时发的'));
+    await page.waitForTimeout(3_000);
+    expect(await statusOf(electronApp, '暂停时发的')).toBe('open');
+
+    // 界面那条路只认用户：冒充调度发布会被主进程挡下。
+    const forged = await page.evaluate(async () => {
+      try {
+        await (
+          window as unknown as {
+            fengApp: { taskBoardCommand(payload: object): Promise<unknown> };
+          }
+        ).fengApp.taskBoardCommand({
+          op: 'center',
+          action: 'publish',
+          actor: { role: 'scheduler', memberId: 'main-brain' },
+          input: { title: '冒充' },
+        });
+        return 'sent';
+      } catch (error) {
+        return String(error);
+      }
+    });
+    expect(forged).toContain('任务中心里界面只能暂停领活、接着领活');
+
+    await region.getByRole('button', { name: '接着领活' }).click();
+    await expect
+      .poll(() => statusOf(electronApp, '暂停时发的'), { timeout: 60_000 })
+      .toBe('submitted');
+  } finally {
+    await electronApp.close();
+  }
+});
+
+test('任务中心：通过后排在后面的那件接着在同一个会话里做', async () => {
+  test.setTimeout(180_000);
+  const { electronApp, page } = await launchApp();
+  try {
+    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await schedule(electronApp, 'publish', readOnlyTask('先看甲', { id: 'jia' }));
+    await schedule(
+      electronApp,
+      'publish',
+      readOnlyTask('接着看乙', { dependsOn: ['jia'], sessionPolicy: 'continue' }),
+    );
+    await expect.poll(() => statusOf(electronApp, '先看甲'), { timeout: 60_000 }).toBe('submitted');
+    expect(await statusOf(electronApp, '接着看乙')).toBe('open');
+    await schedule(electronApp, 'accept', { taskId: 'jia', note: '看过了' });
+    await expect
+      .poll(() => statusOf(electronApp, '接着看乙'), { timeout: 60_000 })
+      .toBe('submitted');
+    const tasks = (await center(electronApp)).tasks ?? [];
+    const first = tasks.find((task) => task.title === '先看甲');
+    const second = tasks.find((task) => task.title === '接着看乙');
+    expect(second?.lastSessionId).not.toBe('');
+    expect(second?.lastSessionId).toBe(first?.lastSessionId);
+  } finally {
+    await electronApp.close();
+  }
+});
+
+test('任务中心审查截图：分组、在等前面、已交、作废、暂停、点开详情', async () => {
+  test.skip(!capturing('S27'), '只在拍审查截图时跑：CAPTURE_UI_SHOTS 写 S27');
+  test.setTimeout(240_000);
+  const { electronApp, page } = await launchApp();
+  try {
+    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    await schedule(electronApp, 'publish', {
+      id: 'zu',
+      title: '把说明拆成两步',
+      goal: '说明分两步写完',
+      container: true,
+    });
+    await schedule(
+      electronApp,
+      'publish',
+      readOnlyTask('第一步：读一遍说明', { id: 'yi', parentId: 'zu' }),
+    );
+    await schedule(
+      electronApp,
+      'publish',
+      readOnlyTask('第二步：写一句总结', {
+        parentId: 'zu',
+        dependsOn: ['yi'],
+        pinnedMember: '没人',
+      }),
+    );
+    await schedule(electronApp, 'publish', readOnlyTask('看一眼更新日志', { id: 'kan' }));
+    await schedule(
+      electronApp,
+      'publish',
+      readOnlyTask('旧需求：改标题', { id: 'jiu', pinnedMember: '没人' }),
+    );
+    await schedule(electronApp, 'cancel', { taskId: 'jiu', reason: '需求改了，不做了' });
+    await expect
+      .poll(() => statusOf(electronApp, '看一眼更新日志'), { timeout: 60_000 })
+      .toBe('submitted');
+    await expect
+      .poll(() => statusOf(electronApp, '第一步：读一遍说明'), { timeout: 60_000 })
+      .toBe('submitted');
+    await schedule(electronApp, 'accept', { taskId: 'yi', note: '读过了' });
+    await setWindowWidth(electronApp, 1440);
+    const show = async (): Promise<void> => {
+      const app = page.locator('.app');
+      if (
+        (await app.getAttribute('data-layout')) !== 'wide' &&
+        (await app.getAttribute('data-drawer')) !== 'open'
+      ) {
+        await page.locator('.rail').click();
+        await expect(app).toHaveAttribute('data-drawer', 'open');
+      }
+      const region = board(page);
+      const row = region.getByRole('button', { name: /看一眼更新日志/u });
+      if ((await row.getAttribute('aria-expanded')) !== 'true') await row.click();
+      await expect(region.locator('.center-detail')).toBeVisible();
+      await page.mouse.move(-1, -1);
+    };
+    await board(page).getByRole('button', { name: '暂停领活' }).click();
+    await reviewShots({ electronApp, page, screen: 'S27', subject: 'S27-任务中心', arrange: show });
+  } finally {
+    await electronApp.close();
+  }
+});
+
+test('任务中心：方案并行稿——几家各出一份、整合的那家合成一份交上来，详情里并排看几份原稿', async () => {
+  test.setTimeout(240_000);
+  const { electronApp, page } = await launchApp();
+  try {
+    await expect(page.getByText('连接状态：已连接')).toBeVisible();
+    // 方案类的活由 Claude Code 和 Codex 各出一份、Claude Code 整合：出稿的只认主力；端到端里驱动给真成员都换成假成员。
+    await page.evaluate(async () => {
+      const app = (
+        window as unknown as {
+          fengApp: { dispatchRulesCommand(payload: Record<string, unknown>): Promise<unknown> };
+        }
+      ).fengApp;
+      await app.dispatchRulesCommand({
+        op: 'set',
+        data: {
+          members: ['claude', 'codex', 'fake-member'].map((memberId) => ({
+            memberId,
+            enabled: true,
+            tags: [],
+            maxConcurrent: 2,
+            keepSession: true,
+            modelSelectable: false,
+          })),
+          defaultMemberOrder: ['fake-member'],
+          // 规则整份替换：标签也要给，不然没有「方案」这个标签可命中。
+          taskTags: [{ id: 'plan', name: '方案', keywords: ['方案'] }],
+          proposalRules: [
+            {
+              id: 'e2e-plan',
+              when: { tags: ['plan'] },
+              drafters: ['claude', 'codex'],
+              integrator: 'claude',
+              enabled: true,
+            },
+          ],
+        },
+      });
+    });
+    await schedule(electronApp, 'publish', {
+      title: '出一份整理说明的方案',
+      goal: '方案写清怎么整理',
+      readOnly: true,
+      steps: ['看现状', '写出做法'],
+      verify: '方案写清了改什么、怎么验',
+    });
+    await expect
+      .poll(() => statusOf(electronApp, '出一份整理说明的方案'), { timeout: 150_000 })
+      .toBe('submitted');
+    const task = (await center(electronApp)).tasks?.find(
+      (item) => item.title === '出一份整理说明的方案',
+    );
+    expect(task?.submission?.drafts?.map((draft) => draft.memberId)).toEqual(['claude', 'codex']);
+    expect(task?.submission?.drafts?.every((draft) => draft.ok)).toBe(true);
+
+    await setWindowWidth(electronApp, 1440);
+    const region = board(page);
+    const row = region.getByRole('button', { name: /出一份整理说明的方案/u });
+    if ((await row.getAttribute('aria-expanded')) !== 'true') await row.click();
+    await expect(region.getByRole('heading', { name: '整合前几家的原稿' })).toBeVisible();
+    await expect(region.getByRole('region', { name: 'Claude Code的原稿' })).toBeVisible();
+    await expect(region.locator('.center-draft')).toHaveCount(2);
+    // 中宽时任务板收在抽屉里，截图前先打开。
+    const openBoard = async (): Promise<void> => {
+      const app = page.locator('.app');
+      if (
+        (await app.getAttribute('data-layout')) !== 'wide' &&
+        (await app.getAttribute('data-drawer')) !== 'open'
+      ) {
+        await page.locator('.rail').click();
+        await expect(app).toHaveAttribute('data-drawer', 'open');
+      }
+      if ((await row.getAttribute('aria-expanded')) !== 'true') await row.click();
+    };
+    await reviewShots({
+      electronApp,
+      page,
+      screen: '任务中心原稿',
+      subject: '任务中心-原稿',
+      arrange: async () => {
+        await openBoard();
+        await region.getByRole('heading', { name: '整合前几家的原稿' }).scrollIntoViewIfNeeded();
+      },
+    });
+    // 并排看：整合后的放第一栏，几家原稿跟在后面。
+    await region.getByRole('button', { name: '并排看' }).click();
+    const compare = page.getByRole('dialog', { name: /并排看原稿/u });
+    await expect(compare.locator('.center-compare-column')).toHaveCount(3);
+    await expect(compare.getByRole('region', { name: 'Codex出的方案' })).toBeVisible();
+    await reviewShots({
+      electronApp,
+      page,
+      screen: '任务中心原稿',
+      subject: '任务中心-并排看',
+      arrange: async () => {
+        if (!(await compare.isVisible())) {
+          await openBoard();
+          await region.getByRole('button', { name: '并排看' }).click();
+        }
+        await expect(compare).toBeVisible();
+      },
+    });
+    await compare.getByRole('button', { name: '关闭' }).click();
+    await expect(compare).toHaveCount(0);
+  } finally {
+    await electronApp.close();
+  }
+});

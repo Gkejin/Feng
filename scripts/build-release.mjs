@@ -1,0 +1,339 @@
+/**
+ * 出发布：npx pnpm pack:发布。
+ * 清掉旧产物从头编 → electron-builder 出程序 → 编启动器放进「程序/启动器」→ 写版本文件 → 打包验收 → 整轮检查全过 →
+ * 完整包、差量包、更新清单放进源码的「发布」。完整包第一层是「风」文件夹（「风/风.exe」「风/程序/…」），差量包不加这一层。
+ * 包先出、先验，包的毛病几分钟就暴露；整轮检查要一个小时，放在后面。没出成退出码是 1。
+ * 只往 dist 和「发布」写，不碰任何使用目录：使用目录只有更新程序动。
+ * 带 --跳过检查 只出包、不跑整轮检查，调打包本身时用。
+ */
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { extname, join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { acquireBuildLock, unpackedDirOf } from './build-output.mjs';
+import { buildLauncher, LAUNCHER_MAX_BYTES } from './build-launcher.mjs';
+
+const root = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/u, '');
+const publishDir = join(root, '发布');
+const unpacked = unpackedDirOf(root);
+const skipChecks = process.argv.includes('--跳过检查');
+const rootManifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+const version = rootManifest.version;
+const SMOKE_TIMEOUT_MS = 90_000;
+const TEXT_EXTENSIONS = new Set([
+  '.json',
+  '.js',
+  '.cjs',
+  '.mjs',
+  '.txt',
+  '.html',
+  '.css',
+  '.yml',
+  '.yaml',
+  '.ps1',
+  '.cmd',
+  '.bat',
+  '.xml',
+  '.ini',
+]);
+
+function step(title) {
+  console.log(`\n== ${title}`);
+}
+
+/** 用跑这个脚本的同一个 pnpm 跑项目脚本；直接用 node 跑时退回 npx pnpm。 */
+function runScript(name) {
+  const execPath = process.env['npm_execpath'];
+  const viaPnpm = execPath !== undefined && /pnpm/iu.test(execPath);
+  // pnpm 有的版本给的是 JS 入口（用 node 跑），新版给的是独立的 pnpm.exe（直接跑，用 node 跑会报不认识 .exe）。
+  const result = !viaPnpm
+    ? spawnSync('npx', ['pnpm', 'run', name], { cwd: root, stdio: 'inherit', shell: true })
+    : /\.(?:exe|cmd)$/iu.test(execPath)
+      ? spawnSync(execPath, ['run', name], {
+          cwd: root,
+          stdio: 'inherit',
+          shell: /\.cmd$/iu.test(execPath),
+        })
+      : spawnSync(process.execPath, [execPath, 'run', name], { cwd: root, stdio: 'inherit' });
+  if (result.status !== 0) throw new Error(`${name} 没过，不出发布`);
+}
+
+function runNode(script, args = []) {
+  const result = spawnSync(process.execPath, [join(root, 'scripts', script), ...args], {
+    cwd: root,
+    stdio: 'inherit',
+  });
+  if (result.status !== 0) throw new Error(`${script} 没过，不出发布`);
+}
+
+function git(args) {
+  try {
+    return execFileSync('git', args, {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    return '';
+  }
+}
+
+/** 这几份编译产物会整份进包；tsc 增量编译只管写，不删已删源码留下的旧文件。 */
+const BUILD_OUTPUTS = [
+  'packages/contracts/dist',
+  'packages/store/dist',
+  'apps/base/dist',
+  'apps/shell/dist',
+  'apps/ui/dist',
+  'tools/design-shot/dist',
+];
+
+/**
+ * 出发布从头编：先清掉产物和增量编译记录，只清产物不清记录的话，tsc 以为都是新的，一个文件都不写。
+ * 2026-11-30 查到壳和基座的产物里还留着删了源码的旧文件（不做了的朗读模块、改名前的握手模块），照旧会进包。
+ */
+function cleanBuildOutputs() {
+  for (const rel of [...BUILD_OUTPUTS, '.cache/tsbuildinfo']) {
+    rmSync(join(root, rel), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+}
+
+/** 管家服务端 import @feng/agent-core，这个包只发 TS 源码，Node 不在 node_modules 下剥类型：出包时临时编成 JS。 */
+async function withAgentCoreBuilt(action) {
+  const pkgPath = join(root, 'packages', 'agent-core', 'package.json');
+  const distDir = join(root, 'packages', 'agent-core', 'dist');
+  const original = readFileSync(pkgPath, 'utf8');
+  try {
+    rmSync(distDir, { recursive: true, force: true });
+    execFileSync(
+      process.execPath,
+      [
+        join(root, 'node_modules', 'typescript', 'bin', 'tsc'),
+        '-p',
+        join(root, 'packages', 'agent-core', 'tsconfig.json'),
+        '--noEmit',
+        'false',
+        '--rootDir',
+        join(root, 'packages', 'agent-core', 'src'),
+        '--outDir',
+        distDir,
+        '--rewriteRelativeImportExtensions',
+      ],
+      { stdio: 'inherit' },
+    );
+    const manifest = JSON.parse(original);
+    manifest.exports = { '.': { types: './src/index.ts', import: './dist/index.js' } };
+    writeFileSync(pkgPath, `${JSON.stringify(manifest, null, 2)}\n`);
+    await action();
+  } finally {
+    // electron-builder 收尾时可能还占着包入口，几次重试后再放弃；还原不了就大声报，别让改过的包入口被提交。
+    let restored = false;
+    for (let attempt = 0; attempt < 6 && !restored; attempt += 1) {
+      try {
+        writeFileSync(pkgPath, original);
+        restored = true;
+      } catch {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+      }
+    }
+    if (!restored) console.error(`agent-core 的包入口没还原成，手工把 ${pkgPath} 改回原样`);
+    rmSync(distDir, { recursive: true, force: true });
+  }
+}
+
+/** 包里不能带本机的私人路径：仓库位置、用户目录。查 asar 外的文本文件和 asar 里的文本文件。 */
+function assertNoPrivatePaths() {
+  const needles = [root, homedir()]
+    .flatMap((path) => [path, path.replaceAll('\\', '/'), path.replaceAll('\\', '\\\\')])
+    .filter((needle) => needle.length > 3)
+    .map((needle) => needle.toLowerCase());
+  const leaks = [];
+  const check = (label, text) => {
+    const lower = text.toLowerCase();
+    if (needles.some((needle) => lower.includes(needle))) leaks.push(label);
+  };
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (
+        TEXT_EXTENSIONS.has(extname(entry.name).toLowerCase()) &&
+        statSync(full).size <= 2 * 1024 * 1024
+      ) {
+        check(relative(unpacked, full), readFileSync(full, 'utf8'));
+      }
+    }
+  };
+  walk(unpacked);
+  const builderRequire = createRequire(createRequire(import.meta.url).resolve('electron-builder'));
+  const asar = builderRequire('@electron/asar');
+  const archive = join(unpacked, 'resources', 'app.asar');
+  for (const file of asar.listPackage(archive)) {
+    const name = file.replace(/^[\\/]/u, '');
+    if (!TEXT_EXTENSIONS.has(extname(name).toLowerCase())) continue;
+    let buffer;
+    try {
+      buffer = asar.extractFile(archive, name);
+    } catch {
+      continue;
+    }
+    if (buffer.length <= 2 * 1024 * 1024)
+      check(`app.asar/${name.split(sep).join('/')}`, buffer.toString('utf8'));
+  }
+  if (leaks.length > 0) {
+    throw new Error(
+      `包里带了本机私人路径（${leaks.length} 个文件），先改掉再出发布：\n  ${leaks.slice(0, 20).join('\n  ')}`,
+    );
+  }
+}
+
+/** 出好的程序能起：用临时数据目录、藏着窗口起一次，等到基座握上手就关掉。 */
+async function smokeStart(exe) {
+  const dataDir = mkdtempSync(join(tmpdir(), 'feng-release-smoke-'));
+  const child = spawn(exe, [], {
+    env: {
+      ...process.env,
+      FENG_DATA_DIR: dataDir,
+      FENG_E2E_HIDDEN: '1',
+      ELECTRON_ENABLE_LOGGING: '1',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+  let output = '';
+  try {
+    await new Promise((resolveStart, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error(`出好的程序 ${SMOKE_TIMEOUT_MS / 1000} 秒内没连上基座`)),
+        SMOKE_TIMEOUT_MS,
+      );
+      const onData = (chunk) => {
+        output += chunk.toString('utf8');
+        if (output.includes('基座握上手')) {
+          clearTimeout(timer);
+          resolveStart();
+        }
+      };
+      child.stdout.on('data', onData);
+      child.stderr.on('data', onData);
+      child.once('exit', (code) => {
+        clearTimeout(timer);
+        reject(new Error(`出好的程序一起来就退出了（退出码 ${code}）`));
+      });
+    });
+  } catch (error) {
+    console.error(output.slice(-4000));
+    throw error;
+  } finally {
+    if (child.exitCode === null)
+      spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+    await new Promise((resolveWait) => setTimeout(resolveWait, 1500));
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  }
+}
+
+/** 更新说明：上一版以来的提交标题；有没提交的改动也写一句。 */
+function releaseNotes(previousCommit, dirty) {
+  const range = previousCommit === '' ? ['-n', '10'] : [`${previousCommit}..HEAD`];
+  const subjects = git(['log', '--format=%s', ...range])
+    .split(/\r?\n/u)
+    .filter(Boolean);
+  const lines = subjects.slice(0, 30).map((subject) => `- ${subject}`);
+  if (dirty) lines.push('- 含还没提交的改动');
+  const text = lines.join('\n');
+  return text.length > 3900 ? `${text.slice(0, 3900)}\n- ……` : text;
+}
+
+const lock = await acquireBuildLock(root);
+let failed = false;
+try {
+  step('清掉旧产物，从头编一遍');
+  cleanBuildOutputs();
+  runScript('build');
+
+  // 先出程序、验包，再跑整轮检查：包本身的毛病（熔丝、缺文件、私人路径、起不来）几分钟就暴露，
+  // 不用等一个小时的整轮检查跑完才知道。整轮检查没过照样不写进「发布」。
+  step('electron-builder 出程序');
+  await withAgentCoreBuilt(async () => {
+    const builderRequire = createRequire(import.meta.url);
+    const { build } = builderRequire('electron-builder');
+    await build({ dir: true, x64: true, config: { directories: { output: join(root, 'dist') } } });
+  });
+  const mainExe = join(unpacked, `${rootManifest.build.productName}.exe`);
+
+  step('出包后核对：熔丝、插件文件、预加载');
+  runNode('check-fuses.mjs', ['--app', mainExe]);
+  runNode('check-packaged-plugins.mjs');
+  runNode('check-preload-requires.mjs', [join(root, 'apps', 'shell', 'dist', 'preload.js')]);
+
+  step('编启动器、写版本文件');
+  const launcher = buildLauncher({ out: join(unpacked, '启动器', '风.exe'), version }).out;
+  if (statSync(launcher).size >= LAUNCHER_MAX_BYTES) throw new Error('启动器超过 1 MB');
+  const builtAt = new Date().toISOString();
+  const commit = git(['rev-parse', '--short=12', 'HEAD']);
+  const dirty = git(['status', '--porcelain']) !== '';
+  writeFileSync(
+    join(unpacked, '版本.json'),
+    `${JSON.stringify({ product: '风', version, builtAt, commit, dirty }, null, 2)}\n`,
+  );
+
+  step('打包验收：没有数据文件夹、没有私人路径、出好的程序能起');
+  if (existsSync(join(unpacked, '数据'))) throw new Error('程序文件夹里有「数据」，不能进包');
+  assertNoPrivatePaths();
+  await smokeStart(mainExe);
+
+  if (!skipChecks) {
+    step('整轮检查：类型、规范、单测、编译、端到端、视觉');
+    runScript('verify');
+  }
+
+  step('写进「发布」');
+  const { writeRelease } = await import('./release-files.mjs');
+  let previousCommit = '';
+  try {
+    previousCommit =
+      JSON.parse(readFileSync(join(publishDir, 'feng-update.json'), 'utf8')).commit ?? '';
+  } catch {
+    previousCommit = '';
+  }
+  mkdirSync(publishDir, { recursive: true });
+  const manifest = await writeRelease({
+    programDir: unpacked,
+    publishDir,
+    info: { version, builtAt, commit, dirty },
+    notes: releaseNotes(previousCommit, dirty),
+  });
+  const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  console.log(`\n出好了：风 ${manifest.version}（${manifest.builtAt}）`);
+  console.log(`  完整包 ${manifest.full.name} ${mb(manifest.full.size)}`);
+  console.log(
+    manifest.delta === null
+      ? '  没有差量包：「发布」里还没有上一版'
+      : `  差量包 ${manifest.delta.name} ${mb(manifest.delta.size)}（从 ${manifest.delta.from} 来）`,
+  );
+  console.log(`  放在 ${publishDir}`);
+} catch (error) {
+  console.error(`\n没出成：${error instanceof Error ? error.message : String(error)}`);
+  failed = true;
+} finally {
+  // 放锁出错只记一笔，不改出没出成的结论：命名管道随进程退出自己会没，锁不会一直占着。
+  try {
+    await lock.release();
+  } catch (error) {
+    console.error(`打包锁没放掉：${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+// electron-builder 用的 temp-file 在 beforeExit 上挂了 async-exit-hook，事件循环一空就 process.exit(0)：
+// 只设 process.exitCode 会被盖成 0，出新版就把没出成当成出好了。没出成自己退出，带上 1。
+if (failed) process.exit(1);

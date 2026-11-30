@@ -1,0 +1,25 @@
+{
+  "name": "@feng/plugin-health",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "server/index.mjs",
+  "fengApp": {
+    "id": "health",
+    "title": "体检",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [
+      "report"
+    ],
+    "requires": [],
+    "slots": [],
+    "permissions": [],
+    "readonlyPaths": [
+      "%LOCALAPPDATA%",
+      "%PROGRAMFILES%/Tencent/Marvis/Application",
+      "%PROGRAMFILES(X86)%/Tencent/Marvis/Application"
+    ]
+  }
+}

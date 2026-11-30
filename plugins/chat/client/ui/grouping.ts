@@ -1,0 +1,159 @@
+/**
+ * 时间线分组（纯函数）：你说的每句话一行，成员每一轮一行。
+ *
+ * - 成员的同一轮（成员 + 轮次）收成一行，别的成员插进来也不打散，避免两路输出交错；
+ * - 换成员接手时的提示排在新成员那一轮的最前面，他真开口说的话接在同一轮里；
+ * - 一轮里的工具调用和计划收进一段执行条，放在第一次动手的位置；
+ * - 用量挂在这一轮末尾，配置变化和上下文压缩各占一行提示。
+ */
+import { isUserItem, type TimelineItem, type WorkBlock } from '@host';
+
+export type Block =
+  | { readonly kind: 'text'; readonly item: TimelineItem }
+  | { readonly kind: 'thought'; readonly item: TimelineItem }
+  | { readonly kind: 'notice'; readonly item: TimelineItem }
+  | { readonly kind: 'handoff'; readonly item: TimelineItem }
+  | WorkBlock;
+
+export interface UserEntry {
+  readonly kind: 'user';
+  readonly key: string;
+  readonly at: number;
+  readonly item: TimelineItem;
+}
+
+export interface AppEntry {
+  readonly kind: 'app';
+  readonly key: string;
+  readonly at: number;
+  readonly item: TimelineItem;
+}
+
+export interface TurnEntry {
+  readonly kind: 'turn';
+  readonly key: string;
+  readonly memberId: string;
+  readonly round: number;
+  readonly at: number;
+  readonly blocks: readonly Block[];
+  readonly usage: TimelineItem | null;
+}
+
+export type Entry = UserEntry | AppEntry | TurnEntry;
+
+interface TurnDraft {
+  key: string;
+  memberId: string;
+  round: number;
+  at: number;
+  blocks: Block[];
+  usage: TimelineItem | null;
+  work: { steps: TimelineItem[]; plan: TimelineItem | null } | null;
+  workIndex: number;
+}
+
+/** 排好序的条目分成时间线的行：你说的每句话一行，成员每一轮一行。 */
+export function buildEntries(items: readonly TimelineItem[]): readonly Entry[] {
+  const rows: (UserEntry | AppEntry | TurnDraft)[] = [];
+  const turns = new Map<string, TurnDraft>();
+  /** 各成员最近一条接手提示所在的轮：成员随后开口时并进这一轮，不另起一行。 */
+  const handoffs = new Map<string, TurnDraft>();
+  /** 只有接手提示的那些轮：成员真开口前，轮次口径可能对不上（0 与 1），照样并进来。 */
+  const noticeOnly = (turn: TurnDraft): boolean =>
+    turn.blocks.length > 0 && turn.blocks.every((block) => block.kind === 'handoff');
+  const startTurn = (key: string, memberId: string, round: number, at: number): TurnDraft => {
+    const turn: TurnDraft = {
+      key,
+      memberId,
+      round,
+      at,
+      blocks: [],
+      usage: null,
+      work: null,
+      workIndex: -1,
+    };
+    rows.push(turn);
+    return turn;
+  };
+  let spoken = 0;
+  for (const item of items) {
+    if (isUserItem(item)) {
+      spoken += 1;
+      rows.push({ kind: 'user', key: item.id, at: item.at, item });
+      continue;
+    }
+    // 应用以自己的名义说的话单独一行：左列写「风」，不冒充任何成员。
+    if (item.memberId === 'app') {
+      rows.push({ kind: 'app', key: item.id, at: item.at, item });
+      continue;
+    }
+    // 不知道是第几轮的老消息（round 为 0）只和同一句话之后的连在一起，不跨过你说的话往回并。
+    const turnKey =
+      item.round > 0 ? `${item.memberId}:${item.round}` : `${item.memberId}:0:${spoken}`;
+    let turn = turns.get(turnKey);
+    if (turn === undefined) {
+      // 接手提示先建了轮、成员这一轮的号又对不上时，把话接进提示那一轮。
+      const pending = handoffs.get(item.memberId);
+      if (pending !== undefined && noticeOnly(pending)) {
+        turn = pending;
+        turns.set(turnKey, turn);
+      }
+    }
+    if (turn === undefined) {
+      turn = startTurn(`turn:${turnKey}`, item.memberId, item.round, item.at);
+      turns.set(turnKey, turn);
+    }
+    if (item.role === 'handoff') {
+      turn.blocks.push({ kind: 'handoff', item });
+      handoffs.set(item.memberId, turn);
+      turns.set(turnKey, turn);
+      continue;
+    }
+    if (noticeOnly(turn)) {
+      handoffs.delete(item.memberId);
+    }
+    if (item.role === 'tool_call' || item.role === 'plan') {
+      if (turn.work === null) {
+        turn.work = { steps: [], plan: null };
+        turn.workIndex = turn.blocks.length;
+        turn.blocks.push({ kind: 'work', key: `${turn.key}:work`, steps: [], plan: null });
+      }
+      if (item.role === 'plan') {
+        turn.work.plan = item;
+      } else {
+        turn.work.steps.push(item);
+      }
+      turn.blocks[turn.workIndex] = {
+        kind: 'work',
+        key: `${turn.key}:work`,
+        steps: [...turn.work.steps],
+        plan: turn.work.plan,
+      };
+    } else if (item.role === 'usage') {
+      turn.usage = item;
+    } else if (item.role === 'thought') {
+      turn.blocks.push({ kind: 'thought', item });
+    } else if (
+      item.role === 'config' ||
+      item.role === 'compaction' ||
+      item.role === 'concurrency'
+    ) {
+      turn.blocks.push({ kind: 'notice', item });
+    } else {
+      turn.blocks.push({ kind: 'text', item });
+    }
+  }
+  return rows.map((row) =>
+    'item' in row
+      ? row
+      : {
+          kind: 'turn',
+          key: row.key,
+          memberId: row.memberId,
+          round: row.round,
+          at: row.at,
+          blocks: row.blocks,
+          usage: row.usage,
+        },
+  );
+}

@@ -1,0 +1,121 @@
+/** 主界面插件事件按类型登记归属；base、shell 和 renderer 共用这份来源口径。 */
+export const PLUGIN_EVENT_OWNERS: Readonly<Record<string, string>> = {
+  'groups/state': 'groups',
+  'groups/timeline': 'groups',
+  'approvals/state': 'approvals',
+  'approvals/decision': 'approvals',
+  'approvals/notice': 'approvals',
+  'render-run/state': 'render-run',
+  'session-cleanup/state': 'session-cleanup',
+  'dispatch/state': 'dispatch',
+  'dispatch/notice': 'dispatch',
+  'task-board/state': 'task-board',
+  'health/report': 'health',
+  'health/progress': 'health',
+  'member-feng/state': 'member-feng',
+  'dispatch-rules/state': 'dispatch-rules',
+  'memory/state': 'memory',
+  'worktrees/state': 'worktrees',
+  'ui-frame/templates': 'ui-frame',
+  'ui-frame/overall-status': 'ui-frame',
+};
+
+/**
+ * 基座广播事件的唯一注册表：键是监听的事件类型，值是允许的真实来源插件。
+ * 渲染进程只放行上面的 PLUGIN_EVENT_OWNERS，两张表职责不同、互不冒充。
+ */
+export const BASE_PLUGIN_EVENT_OWNERS: Readonly<Record<string, readonly string[]>> = {
+  'notify/test': ['sample-panel'],
+  'member/activity': ['sample-panel'],
+  'render-run/state': ['render-run'],
+  'groups/state': ['groups'],
+  'groups/timeline': ['groups'],
+  'groups/preview': ['groups'],
+  'avatar/updated': ['groups'],
+  'approvals/state': ['approvals'],
+  'approvals/decision': ['approvals'],
+  'approvals/notice': ['approvals'],
+  'guard/hit': ['guard'],
+  'audit/entry': ['approvals', 'guard', 'member-marvis', 'worktrees'],
+  'dispatch/state': ['dispatch'],
+  'dispatch/notice': ['dispatch', 'member-marvis'],
+  'task-board/state': ['task-board'],
+  'task-board/log': ['task-board'],
+  'health/report': ['health'],
+  'health/progress': ['health'],
+  'worktrees/state': ['worktrees'],
+  'worktrees/path': ['worktrees'],
+  'memory/state': ['memory'],
+  'dispatch-rules/state': ['dispatch-rules'],
+  'member-feng/state': ['member-feng'],
+  'session-cleanup/state': ['session-cleanup'],
+  // 管家群里的风经 MCP 调管家的工具，结果在管家的状态里；MCP 连的是基座，所以基座得广播它。
+  'butler/state': ['butler'],
+  'ui-frame/templates': ['ui-frame'],
+  'ui-frame/overall-status': ['ui-frame'],
+  'member/update': ['acp-driver', 'member-marvis'],
+  'member/attention': ['acp-driver', 'member-marvis'],
+  'usage/updated': ['acp-driver'],
+  'context/compacted': ['acp-driver'],
+  'checkpoint/created': ['acp-driver'],
+  'checkpoint/restored': ['acp-driver'],
+  'acp/state': ['acp-driver', 'member-marvis'],
+  'acp/traffic': ['acp-driver'],
+};
+
+/** 发给插件的命令用独立目标字段；pluginId 始终只表示真实发出者。 */
+export const PLUGIN_TARGET_FIELD = 'targetPluginId';
+export const ACP_DRIVER_PLUGIN_ID = 'acp-driver';
+
+export interface PluginCommandRoute {
+  readonly target: string;
+  readonly sources: readonly string[];
+}
+
+/** 命令按「目标 + 允许来源」登记，不沿用单归属的事件表。 */
+export const PLUGIN_COMMAND_ROUTES: Readonly<Record<string, PluginCommandRoute>> = {
+  'acp/command': {
+    target: ACP_DRIVER_PLUGIN_ID,
+    sources: ['dispatch', 'groups', 'render-run'],
+  },
+};
+
+export function pluginEventOwner(type: unknown): string | undefined {
+  return typeof type === 'string' ? PLUGIN_EVENT_OWNERS[type] : undefined;
+}
+
+export function isBasePluginEvent(type: unknown, pluginId: unknown): boolean {
+  if (typeof type !== 'string' || typeof pluginId !== 'string') {
+    return false;
+  }
+  return BASE_PLUGIN_EVENT_OWNERS[type]?.includes(pluginId) === true;
+}
+
+export function pluginCommandRoute(type: unknown): PluginCommandRoute | undefined {
+  return typeof type === 'string' ? PLUGIN_COMMAND_ROUTES[type] : undefined;
+}
+
+export function isPluginCommandForTarget(
+  type: unknown,
+  record: Readonly<Record<string, unknown>>,
+  target: unknown,
+): boolean {
+  const route = pluginCommandRoute(type);
+  const source = record['pluginId'];
+  return (
+    route !== undefined &&
+    route.target === target &&
+    record[PLUGIN_TARGET_FIELD] === target &&
+    typeof source === 'string' &&
+    route.sources.includes(source)
+  );
+}
+
+/** 基座只改来源，不碰调用方写明的目标。 */
+export function withPluginSource(payload: unknown, pluginId: string): Record<string, unknown> {
+  const record =
+    typeof payload === 'object' && payload !== null && !Array.isArray(payload)
+      ? (payload as Record<string, unknown>)
+      : { value: payload };
+  return { ...record, pluginId };
+}

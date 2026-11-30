@@ -1,0 +1,131 @@
+import { createServer, type Server, type Socket } from 'node:net';
+import { hostname, userInfo } from 'node:os';
+import {
+  TASK_MCP_PROTOCOL,
+  isTaskMcpCommand,
+  isTaskMcpKnowledgeCommand,
+  taskMcpPipeName,
+  type TaskMcpKnowledgeCommand,
+} from '@feng/contracts';
+import type { ShellCommand } from './base-events';
+
+const MAX_MESSAGE_BYTES = 1024 * 1024;
+
+export interface TaskMcpPipe {
+  readonly path: string;
+  close(): Promise<void>;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function currentTaskMcpPipePath(): string {
+  return taskMcpPipeName(`${hostname()}\\${userInfo().username}`);
+}
+
+export async function startTaskMcpPipe(
+  sendCommand: (command: ShellCommand) => Promise<unknown>,
+  options: {
+    path?: string;
+    platform?: NodeJS.Platform;
+    /** 搜索笔记、读原文：外壳自己答，不转给插件。 */
+    knowledge?: (command: TaskMcpKnowledgeCommand) => Promise<unknown>;
+  } = {},
+): Promise<TaskMcpPipe> {
+  const platform = options.platform ?? process.platform;
+  if (platform !== 'win32') {
+    throw new Error('任务中心 MCP 管道只支持 Windows');
+  }
+  const path = options.path ?? currentTaskMcpPipePath();
+  const sockets = new Set<Socket>();
+  const server: Server = createServer((socket) => {
+    sockets.add(socket);
+    socket.setEncoding('utf8');
+    let buffer = '';
+    let queue = Promise.resolve();
+    socket.on('data', (chunk: string) => {
+      buffer += chunk;
+      if (Buffer.byteLength(buffer) > MAX_MESSAGE_BYTES) {
+        socket.destroy();
+        return;
+      }
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      queue = queue.then(async () => {
+        for (const line of lines) {
+          if (socket.destroyed) return;
+          if (line.trim() === '') continue;
+          let request: unknown;
+          try {
+            request = JSON.parse(line);
+          } catch {
+            socket.write(
+              `${JSON.stringify({ protocol: TASK_MCP_PROTOCOL, id: '', ok: false, error: 'JSON 格式不对' })}\n`,
+            );
+            continue;
+          }
+          const record = isRecord(request) ? request : {};
+          const id = typeof record['id'] === 'string' ? record['id'] : '';
+          const command = record['command'];
+          const knowledge = isTaskMcpKnowledgeCommand(command) ? command : null;
+          if (
+            record['protocol'] !== TASK_MCP_PROTOCOL ||
+            id === '' ||
+            (knowledge === null && !isTaskMcpCommand(command))
+          ) {
+            socket.write(
+              `${JSON.stringify({ protocol: TASK_MCP_PROTOCOL, id, ok: false, error: '不是允许的任务中心命令' })}\n`,
+            );
+            continue;
+          }
+          try {
+            if (knowledge !== null && options.knowledge === undefined) {
+              throw new Error('这个版本的风还查不了知识库');
+            }
+            const result =
+              knowledge !== null && options.knowledge !== undefined
+                ? await options.knowledge(knowledge)
+                : await sendCommand(command as ShellCommand);
+            socket.write(
+              `${JSON.stringify({ protocol: TASK_MCP_PROTOCOL, id, ok: true, result })}\n`,
+            );
+          } catch (error) {
+            socket.write(
+              `${JSON.stringify({
+                protocol: TASK_MCP_PROTOCOL,
+                id,
+                ok: false,
+                error: error instanceof Error ? error.message : String(error),
+              })}\n`,
+            );
+          }
+        }
+      });
+    });
+    socket.on('error', () => socket.destroy());
+    socket.on('close', () => sockets.delete(socket));
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(path, () => {
+        server.off('error', reject);
+        resolve();
+      });
+    });
+  } catch (error) {
+    if (isRecord(error) && error['code'] === 'EADDRINUSE') {
+      return { path, close: () => Promise.resolve() };
+    }
+    throw error;
+  }
+  return {
+    path,
+    async close() {
+      for (const socket of sockets) socket.destroy();
+      sockets.clear();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}

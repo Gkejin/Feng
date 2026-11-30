@@ -1,0 +1,96 @@
+/** ACP 驱动插件：命令与结果都走事件，不向独立进程宿主暴露函数服务。 */
+import { createAcpDriver, defaultAgentArgs } from '../driver.mjs';
+
+/** 成员注册表经服务取，不直接 import 别的插件的文件；清单 requires 写了它，装载器先装注册表。 */
+const MEMBER_REGISTRY_SERVICE = 'member-registry:registry';
+const ACP_COMMAND_EVENT = 'acp/command';
+const ACP_TRAFFIC_EVENT = 'acp/traffic';
+const ACP_DRIVER_TRAFFIC_EVENT = 'acp-driver/traffic';
+const PLUGIN_ID = 'acp-driver';
+
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function finiteLimit(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) {
+    return Number(value);
+  }
+  return undefined;
+}
+
+export default async function apply(ctx, resources, options = {}) {
+  // e2e 给所有真成员换假命令行；注册表里 claude、feng 这些真成员的启动配置只给真机用。
+  const e2eFakeMembers = process.env['FENG_E2E_FAKE_MEMBERS'] === '1';
+  const fakeReported = new Set();
+  // 每次用时再取服务：注册表插件热重载后拿到的是新登记的那份；取不到就按没登记处理。
+  const registry = () => ctx[MEMBER_REGISTRY_SERVICE] ?? null;
+  const driver = createAcpDriver(ctx, resources, {
+    cwd: process.cwd(),
+    resolveLaunch: (memberId, overrides) => {
+      if (e2eFakeMembers && memberId !== 'fake-member') {
+        if (!fakeReported.has(memberId)) {
+          process.stderr.write(`[e2e] 成员 ${memberId} 的真驱动拒绝启动，已换假驱动\n`);
+          fakeReported.add(memberId);
+        }
+        return { command: process.execPath, args: defaultAgentArgs() };
+      }
+      return registry()?.resolveLaunchWithOverrides(memberId, overrides) ?? null;
+    },
+    resolveMember: (memberId) => registry()?.get(memberId),
+    onTrafficFrame: (frame) => {
+      ctx.emit(ACP_TRAFFIC_EVENT, {
+        type: ACP_TRAFFIC_EVENT,
+        pluginId: PLUGIN_ID,
+        memberId: frame.memberId,
+        sessionId: frame.sessionId,
+        frame,
+      });
+    },
+    ...options,
+    e2eFakeMembers,
+  });
+
+  function emitTrafficResult(sessionId, frames) {
+    ctx.emit(ACP_DRIVER_TRAFFIC_EVENT, {
+      type: ACP_DRIVER_TRAFFIC_EVENT,
+      pluginId: PLUGIN_ID,
+      sessionId,
+      frames,
+    });
+  }
+
+  function handleTrafficCommand(record) {
+    const op = typeof record['op'] === 'string' ? record['op'] : '';
+    if (op !== 'listTraffic' && op !== 'clearTraffic') {
+      return false;
+    }
+    const sessionId = typeof record['sessionId'] === 'string' ? record['sessionId'] : '';
+    if (op === 'clearTraffic') {
+      driver.clearTraffic(sessionId === '' ? undefined : sessionId);
+      emitTrafficResult(sessionId, []);
+      return true;
+    }
+    const options = {};
+    const limit = finiteLimit(record['limit']);
+    if (limit !== undefined) {
+      options.limit = limit;
+    }
+    if (typeof record['kind'] === 'string' && record['kind'] !== '') {
+      options.kind = record['kind'];
+    }
+    emitTrafficResult(sessionId, driver.listTraffic(sessionId, options));
+    return true;
+  }
+
+  // 基座和壳都从这个事件发命令，改名要两头一起改。
+  driver.apply(ACP_COMMAND_EVENT, (payload) =>
+    handleTrafficCommand(isRecord(payload) ? payload : {}),
+  );
+  return async () => {
+    await driver.dispose();
+  };
+}

@@ -1,0 +1,21 @@
+{
+  "name": "@feng/member-registry",
+  "version": "0.0.0",
+  "license": "MIT",
+  "description": "成员注册表：登记有哪些成员、各自怎么启动，派活和设置页都从这里认成员",
+  "private": true,
+  "type": "module",
+  "fengApp": {
+    "id": "member-registry",
+    "title": "成员注册表",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [
+      "registry"
+    ],
+    "requires": [],
+    "slots": [],
+    "permissions": []
+  },
+  "dependencies": {}
+}

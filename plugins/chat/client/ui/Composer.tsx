@@ -1,0 +1,476 @@
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  CHAT_COMPOSER,
+  createStore,
+  draftKeyOf,
+  EMPTY_CHAT_COMPOSER,
+  fileSizeText,
+  Icon,
+  pathForFile,
+  Popover,
+  sealText,
+  useHost,
+  usePortableState,
+  useService,
+  useStore,
+  withAttachments,
+  type Attachment,
+  type ChatComposerData,
+  type ComposerDraft,
+  type GroupView,
+  type MemberLook,
+} from '@host';
+import { composerValue, DRAFT_SAVE_DELAY_MS } from './composer-draft';
+import { QueueBar } from './QueueBar';
+import { useSlashPicker } from './SlashPicker';
+import { useWorkspace, useWorkspaceService } from './workspace';
+
+const EMPTY_COMPOSER_STORE = createStore<ChatComposerData>(() => EMPTY_CHAT_COMPOSER);
+const NO_CHIPS: readonly Attachment[] = [];
+
+/** 选的、拖进来的文件记成芯片：名字、本机位置、大小；位置拿不到的芯片标红，发之前要移除。 */
+function chipsOf(files: FileList | null | undefined): readonly Attachment[] {
+  return Array.from(files ?? []).map((file) => ({
+    name: file.name,
+    path: pathForFile(file),
+    size: file.size,
+  }));
+}
+
+/**
+ * 输入框：成员回话时回车排队、Ctrl+回车下一步就发。附件不上传，把它在本机的位置跟着这句话一起发给成员；
+ * 点回形针选，或者把文件拖到中栏任意处（规格 01 第 88–90 行）。
+ * 没发的字和附件按会话各留一份草稿：切走再切回来、重启以后都还在，发出去才清掉。
+ */
+export function Composer({
+  group,
+  sessionId,
+  running,
+  lookOf,
+  archived,
+  autoFocus,
+}: {
+  group: GroupView | null;
+  sessionId: string;
+  running: readonly string[];
+  lookOf: (memberId: string) => MemberLook;
+  archived: boolean;
+  autoFocus: boolean;
+}) {
+  // 你动过之前，正文和附件跟着这个会话存着的草稿走；一动就换成你手上的这份。
+  const [localValue, setLocalValue] = useState<string | null>(null);
+  const [localChips, setLocalChips] = useState<readonly Attachment[] | null>(null);
+  const [mentionOpen, setMentionOpen] = useState(false);
+  const [dropping, setDropping] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const sendError = useWorkspace((store) => store.sendError);
+  const allPaused = useWorkspace((store) => store.allPaused);
+  const noMembers = group !== null && group.members.length === 0;
+  const hasMessages = useWorkspace(
+    (store) => sessionId !== '' && (store.timelines[sessionId]?.items.length ?? 0) > 0,
+  );
+  // 没成员且一条消息都没有：中栏空状态已经说了原因和去处，框下不再重复挂提示。
+  const emptyNoMembers = noMembers && !hasMessages;
+  const ws = useWorkspaceService();
+  const composer = useService(CHAT_COMPOSER);
+  const pushed = useStore(
+    composer?.store ?? EMPTY_COMPOSER_STORE,
+    (state) => state.bySession[sessionId],
+  );
+  const draftKey = draftKeyOf(sessionId, group?.id ?? '');
+  const saved = useWorkspace((store) => (draftKey === '' ? undefined : store.drafts[draftKey]));
+  const value = composerValue(localValue, pushed, saved);
+  const chips = localChips ?? saved?.attachments ?? NO_CHIPS;
+  const host = useHost();
+  const portable = usePortableState();
+  const storageBlocked = portable?.storageFault !== null && portable?.storageFault !== undefined;
+  const field = useRef<HTMLTextAreaElement>(null);
+  const file = useRef<HTMLInputElement>(null);
+
+  // S24：新会话一开就把光标放进输入框；换会话时不抢焦点。
+  useEffect(() => {
+    if (autoFocus) {
+      field.current?.focus();
+    }
+  }, [autoFocus, sessionId]);
+
+  /** 还没交后端的那份草稿：停手一会儿再交；切会话、发出去、关掉时当场交或作废。 */
+  const pending = useRef<{ key: string; draft: ComposerDraft } | null>(null);
+  const timer = useRef<number | null>(null);
+  const cancelSave = useCallback((): void => {
+    if (timer.current !== null) {
+      window.clearTimeout(timer.current);
+      timer.current = null;
+    }
+    pending.current = null;
+  }, []);
+  const flushSave = useCallback((): void => {
+    const next = pending.current;
+    cancelSave();
+    if (next !== null) {
+      ws.saveDraft(next.key, next.draft);
+    }
+  }, [cancelSave, ws]);
+  const remember = useCallback(
+    (text: string, attachments: readonly Attachment[]): void => {
+      if (draftKey === '' || archived) return;
+      pending.current = { key: draftKey, draft: { text, attachments } };
+      if (timer.current !== null) window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(flushSave, DRAFT_SAVE_DELAY_MS);
+    },
+    [archived, draftKey, flushSave],
+  );
+  // 拖放的监听、塞进来的话要用此刻的正文和附件：经这个引用取，不必跟着每个字重挂。
+  const latest = useRef({ value, chips });
+  useEffect(() => {
+    latest.current = { value, chips };
+  });
+  const setText = (next: string): void => {
+    setLocalValue(next);
+    remember(next, chips);
+  };
+  // 框里只打了「/…」时弹出提示词模板；挑中的正文换掉「/…」。
+  const slash = useSlashPicker(value, archived, (body) => {
+    setText(body);
+    field.current?.focus();
+  });
+  const setAttachments = useCallback(
+    (next: readonly Attachment[]): void => {
+      setLocalChips(next);
+      remember(latest.current.value, next);
+    },
+    [remember],
+  );
+
+  // 换会话：上一个会话没交的草稿当场交，框里换成这个会话的。
+  useEffect(() => {
+    setLocalValue(null);
+    setLocalChips(null);
+    return flushSave;
+  }, [draftKey, flushSave]);
+
+  // 别的地方塞进来的话（比如「问管家」）：放进框里，也当草稿存起来。
+  useEffect(() => {
+    if (pushed === undefined) return;
+    setLocalValue(pushed.text);
+    if (draftKey !== '') {
+      pending.current = {
+        key: draftKey,
+        draft: { text: pushed.text, attachments: latest.current.chips },
+      };
+      flushSave();
+    }
+    field.current?.focus();
+    composer?.clearDraft(sessionId);
+  }, [composer, pushed, sessionId, draftKey, flushSave]);
+
+  // 拖文件到中栏任意处：输入框外圈出虚线，松手就放进这条消息。已归档的会话不收。
+  useEffect(() => {
+    const area = root.current?.closest('.sheet');
+    if (area === null || area === undefined || archived) {
+      return undefined;
+    }
+    let depth = 0;
+    const carriesFiles = (event: DragEvent): boolean =>
+      event.dataTransfer?.types.includes('Files') === true;
+    const enter = (event: DragEvent): void => {
+      if (!carriesFiles(event)) return;
+      event.preventDefault();
+      depth += 1;
+      setDropping(true);
+    };
+    const over = (event: DragEvent): void => {
+      if (carriesFiles(event)) event.preventDefault();
+    };
+    const leave = (event: DragEvent): void => {
+      if (!carriesFiles(event)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) setDropping(false);
+    };
+    const drop = (event: DragEvent): void => {
+      if (!carriesFiles(event)) return;
+      event.preventDefault();
+      depth = 0;
+      setDropping(false);
+      const picked = chipsOf(event.dataTransfer?.files);
+      setAttachments([...latest.current.chips, ...picked]);
+      field.current?.focus();
+    };
+    const target = area as HTMLElement;
+    target.addEventListener('dragenter', enter);
+    target.addEventListener('dragover', over);
+    target.addEventListener('dragleave', leave);
+    target.addEventListener('drop', drop);
+    return () => {
+      target.removeEventListener('dragenter', enter);
+      target.removeEventListener('dragover', over);
+      target.removeEventListener('dragleave', leave);
+      target.removeEventListener('drop', drop);
+    };
+  }, [archived, setAttachments]);
+
+  const blocked = storageBlocked
+    ? '移动硬盘断开了，暂时发不出去'
+    : noMembers
+      ? '这个群还没有成员，发了也没人接'
+      : '';
+  // 位置拿不到的附件发出去成员也读不到：先移除它再发
+  const unreadable = chips.filter((chip) => chip.path === '');
+  // S24：已归档会话只读，恢复后才能接着说。
+  const canSend =
+    !archived &&
+    !storageBlocked &&
+    blocked === '' &&
+    unreadable.length === 0 &&
+    (value.trim() !== '' || chips.length > 0);
+
+  /** 有成员在回话时回车先排队，成员都回完了按顺序自动发；Ctrl+回车不排队，下一步就交给成员。 */
+  async function send(now: boolean): Promise<void> {
+    if (!canSend) {
+      return;
+    }
+    const typed = value;
+    const files = chips;
+    const body = withAttachments(typed, files);
+    // 发出去之前把没交的草稿作废：不然它晚一步交上去，刚发出去的话又回到框里。
+    cancelSave();
+    setLocalValue('');
+    setLocalChips([]);
+    const sent = running.length > 0 && !now ? await ws.enqueue(body) : await ws.send(body);
+    if (!sent) {
+      setLocalValue(typed);
+      setLocalChips(files);
+      remember(typed, files);
+    }
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void {
+    if (slash.onKeyDown(event)) {
+      return;
+    }
+    if (event.key === 'Enter' && event.shiftKey) {
+      return;
+    }
+    if (event.key !== 'Enter' || event.nativeEvent.isComposing) {
+      return;
+    }
+    event.preventDefault();
+    void send(event.ctrlKey);
+  }
+
+  function mention(memberId: string): void {
+    const element = field.current;
+    const at = element?.selectionStart ?? value.length;
+    const before = value.slice(0, at);
+    const spacer = before === '' || /\s$/.test(before) ? '' : ' ';
+    const inserted = spacer + '@' + memberId + ' ';
+    setText(before + inserted + value.slice(at));
+    setMentionOpen(false);
+    window.requestAnimationFrame(() => {
+      element?.focus();
+      element?.setSelectionRange(at + inserted.length, at + inserted.length);
+    });
+  }
+
+  const hintId = 'composer-hint';
+  // 停写横幅和占位字已经说了原因，框下不再重复；入口也不跟着停写乱配。
+  const notice = !emptyNoMembers && !storageBlocked && blocked !== '';
+  const hint = allPaused
+    ? '全部暂停中，发出去的话等恢复后才有人接'
+    : notice
+      ? blocked
+      : sendError !== ''
+        ? sendError
+        : unreadable.length > 0
+          ? '有附件拿不到它在电脑上的位置，成员读不到；先移除它再发'
+          : running.length > 0
+            ? '成员还在回话：回车排队，Ctrl+回车下一步就发'
+            : '';
+  const hintAction =
+    !allPaused && !storageBlocked && noMembers && !emptyNoMembers
+      ? { label: '去加成员', run: () => host.commands.run('groups.openSettings') }
+      : null;
+  return (
+    <div ref={root} className="composer">
+      <QueueBar sessionId={sessionId} />
+      <Popover.Root open={slash.open} onOpenChange={slash.onOpenChange}>
+        <Popover.Anchor asChild>
+          <div className={dropping ? 'composer-box is-drop' : 'composer-box'}>
+            {dropping && <p className="composer-drop">松手就放进这条消息</p>}
+            {chips.length > 0 && (
+              <div className="attachment-chips" data-kind="attachment-chips">
+                {chips.map((chip, index) => (
+                  <span
+                    key={chip.path + chip.name + String(index)}
+                    className={chip.path === '' ? 'attachment-chip is-bad' : 'attachment-chip'}
+                    title={chip.path === '' ? chip.name : chip.path}
+                  >
+                    <Icon name="file" small />
+                    <span className="attachment-name">{chip.name}</span>
+                    {chip.size !== undefined && (
+                      <span className="attachment-size">{fileSizeText(chip.size)}</span>
+                    )}
+                    <button
+                      type="button"
+                      className="attachment-remove"
+                      aria-label={'移除' + chip.name}
+                      onClick={() => setAttachments(chips.filter((item) => item !== chip))}
+                    >
+                      <Icon name="x" small />
+                    </button>
+                  </span>
+                ))}
+                {unreadable.length > 0 && (
+                  <p className="attachment-error">
+                    拿不到「{unreadable.map((chip) => chip.name).join('、')}
+                    」在电脑上的位置，成员读不到
+                  </p>
+                )}
+              </div>
+            )}
+            <textarea
+              ref={field}
+              className="composer-field"
+              disabled={archived}
+              aria-label="消息输入框"
+              aria-describedby={hint === '' ? undefined : hintId}
+              aria-activedescendant={slash.activeId}
+              placeholder={
+                storageBlocked ? '移动硬盘断开了，暂时发不出去' : '@ 一个成员，或直接说要做什么'
+              }
+              rows={1}
+              value={value}
+              onChange={(event) => {
+                setText(event.target.value);
+                if (sendError !== '') {
+                  ws.clearSendError();
+                }
+              }}
+              onKeyDown={onKeyDown}
+            />
+            <input
+              ref={file}
+              className="visually-hidden"
+              type="file"
+              multiple
+              aria-label="选择附件"
+              onChange={(event) => {
+                const picked = chipsOf(event.target.files);
+                setAttachments([...chips, ...picked]);
+                event.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="放附件"
+              title="放附件"
+              disabled={archived}
+              onClick={() => file.current?.click()}
+            >
+              <Icon name="paperclip" small />
+            </button>
+            <Popover.Root open={mentionOpen} onOpenChange={setMentionOpen}>
+              <Popover.Trigger asChild>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="点名一个成员"
+                  disabled={group === null || group.members.length === 0}
+                >
+                  <Icon name="at" />
+                </button>
+              </Popover.Trigger>
+              <Popover.Portal>
+                <Popover.Content className="popover" side="top" align="end" sideOffset={8}>
+                  <ul className="mention-list" aria-label="点名谁">
+                    {group?.members.map((member) => (
+                      <li key={member.id}>
+                        <button
+                          type="button"
+                          className={
+                            'mention-item' + (member.onDuty === false ? ' is-off-duty' : '')
+                          }
+                          disabled={member.onDuty === false}
+                          onClick={() => mention(member.id)}
+                        >
+                          <span className="seal" style={{ background: lookOf(member.id).color }}>
+                            {sealText(member.label)}
+                          </span>
+                          {member.label}
+                          {member.onDuty === false ? (
+                            <span className="mention-duty">不在岗</span>
+                          ) : null}
+                        </button>
+                      </li>
+                    ))}
+                    <li>
+                      <button type="button" className="mention-item" onClick={() => mention('all')}>
+                        <span className="seal is-all">全</span>
+                        所有成员
+                        <span className="mention-id">@all</span>
+                      </button>
+                    </li>
+                  </ul>
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
+            {running.length > 0 && (
+              <button type="button" className="btn" onClick={() => void ws.stop(sessionId)}>
+                <Icon name="stop" small />
+                停止
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-primary"
+              aria-disabled={!canSend}
+              aria-describedby={hint === '' ? undefined : hintId}
+              onClick={() => void send(false)}
+            >
+              <Icon name="send" small />
+              发送
+            </button>
+          </div>
+        </Popover.Anchor>
+        {slash.content}
+      </Popover.Root>
+      {archived ? (
+        <p id={hintId} className="composer-hint">
+          这个会话已归档，恢复后才能接着说{' '}
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() => host.commands.run('groups.restoreCurrent')}
+          >
+            恢复
+          </button>
+        </p>
+      ) : (
+        hint !== '' && (
+          <p
+            id={hintId}
+            className={
+              sendError !== ''
+                ? 'composer-hint is-error'
+                : notice
+                  ? 'composer-hint is-notice'
+                  : 'composer-hint'
+            }
+            role={sendError !== '' ? 'alert' : allPaused ? 'status' : undefined}
+          >
+            {hint}
+            {notice && hintAction !== null && (
+              <>
+                {' '}
+                <button type="button" className="link-btn" onClick={hintAction.run}>
+                  {hintAction.label}
+                </button>
+              </>
+            )}
+          </p>
+        )
+      )}
+    </div>
+  );
+}

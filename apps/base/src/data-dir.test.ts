@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest';
+import { AppError } from '@feng/contracts';
+import { resolveDataDirs, resolveProgramRoot } from './data-dir';
+
+describe('resolveDataDirs', () => {
+  it('取 --data-dir 后面的值作为数据根目录', () => {
+    const dir = 'D:\\安装\\风\\数据';
+    expect(resolveDataDirs(['node', 'main.js', '--data-dir', dir]).root).toBe(dir);
+  });
+
+  it('参数在中间也不影响取值', () => {
+    const dir = 'D:\\安装\\风\\数据';
+    expect(
+      resolveDataDirs(['node', 'main.js', '--other', 'x', '--data-dir', dir, '--more']).root,
+    ).toBe(dir);
+  });
+
+  it('设置与插件数据目录由窗口壳一起传下来', () => {
+    const argv = [
+      'node',
+      'main.js',
+      '--data-dir',
+      'D:\\数据根',
+      '--settings-dir',
+      'D:\\数据根\\设置',
+      '--plugin-data-dir',
+      'D:\\数据根\\插件数据',
+    ];
+    expect(resolveDataDirs(argv)).toEqual({
+      root: 'D:\\数据根',
+      settings: 'D:\\数据根\\设置',
+      pluginData: 'D:\\数据根\\插件数据',
+    });
+  });
+
+  it('只传了根目录时，设置与插件数据退化用根目录', () => {
+    const dir = 'D:\\数据根';
+    expect(resolveDataDirs(['node', 'main.js', '--data-dir', dir])).toEqual({
+      root: dir,
+      settings: dir,
+      pluginData: dir,
+    });
+  });
+
+  it('缺参数或值空着都抛 AppError，启动即校验不带着坏配置跑', () => {
+    expect(() => resolveDataDirs(['node', 'main.js'])).toThrow(AppError);
+    expect(() => resolveDataDirs(['node', 'main.js', '--data-dir'])).toThrow(AppError);
+    expect(() => resolveDataDirs(['node', 'main.js', '--data-dir', '  '])).toThrow(AppError);
+    try {
+      resolveDataDirs(['node', 'main.js']);
+    } catch (error: unknown) {
+      expect((error as AppError).code).toBe('data-dir-missing');
+    }
+  });
+});
+
+describe('resolveProgramRoot', () => {
+  it('取 --program-root；没传就按「缓存」的上两层算', () => {
+    expect(
+      resolveProgramRoot(['node', 'main.js', '--program-root', 'E:\\风'], 'E:\\风\\数据\\缓存'),
+    ).toBe('E:\\风');
+    expect(resolveProgramRoot(['node', 'main.js'], 'E:\\风\\数据\\缓存')).toBe('E:\\风');
+  });
+});

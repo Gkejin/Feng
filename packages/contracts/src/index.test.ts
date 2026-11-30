@@ -1,0 +1,340 @@
+import { describe, expect, it } from 'vitest';
+import {
+  isServiceDefinition,
+  isShutdownMessage,
+  HANDSHAKE_MESSAGE_TYPE,
+  parseHandshakeMessage,
+  parsePluginClientList,
+  parsePluginCommand,
+  parsePluginControl,
+  parsePluginEvent,
+  parsePluginManifest,
+  parsePluginStateMessage,
+  SHUTDOWN_MESSAGE_TYPE,
+} from './index';
+
+describe('关停消息契约', () => {
+  it('关停类型是固定的 shutdown', () => {
+    expect(SHUTDOWN_MESSAGE_TYPE).toBe('shutdown');
+  });
+
+  it('识别关停消息', () => {
+    expect(isShutdownMessage({ type: SHUTDOWN_MESSAGE_TYPE })).toBe(true);
+  });
+
+  it.each([[null], [undefined], ['shutdown'], [{ type: 'ping' }]])(
+    '其他取值不算关停消息：%j',
+    (value) => {
+      expect(isShutdownMessage(value)).toBe(false);
+    },
+  );
+});
+
+describe('parseHandshakeMessage', () => {
+  const message = {
+    type: HANDSHAKE_MESSAGE_TYPE,
+    version: '0.1.0',
+    port: 52134,
+    token: 'abc123',
+  };
+
+  it('解析合法握手消息', () => {
+    expect(parseHandshakeMessage(message)).toEqual(message);
+  });
+
+  it('保留降档原因和上次可用配置时间', () => {
+    const downgraded = {
+      ...message,
+      startMode: 'last-good' as const,
+      skippedPlugins: ['task-board'],
+      startModeReason: '插件「task-board」不在上次可用配置里，本次跳过',
+      lastGoodAt: '2026-11-20T06:03:00.000Z',
+    };
+
+    expect(parseHandshakeMessage(downgraded)).toEqual(downgraded);
+  });
+
+  it('忽略老基座没有的档位扩展字段', () => {
+    const parsed = parseHandshakeMessage({
+      ...message,
+      startModeReason: 42,
+      lastGoodAt: null,
+    });
+
+    expect(parsed).toEqual(message);
+  });
+
+  it.each([
+    { ...message, type: 'other' },
+    { ...message, port: '52134' },
+    { ...message, token: '' },
+    { ...message, version: 1 },
+    { ...message, port: 52134.5 },
+    null,
+    [],
+  ])('非法消息返回 null：%j', (value) => {
+    expect(parseHandshakeMessage(value)).toBeNull();
+  });
+});
+
+const VALID_MANIFEST = {
+  id: 'sample-panel',
+  title: '示例面板',
+  server: 'server/index.js',
+  client: 'client/index.js',
+  provides: ['sample'],
+  requires: ['logger'],
+  slots: ['sidebar'],
+  permissions: ['timer'],
+};
+
+describe('parsePluginManifest', () => {
+  it('解析合法清单', () => {
+    expect(parsePluginManifest(VALID_MANIFEST)).toEqual(VALID_MANIFEST);
+  });
+
+  it('解析声明的只读路径', () => {
+    const withPaths = {
+      ...VALID_MANIFEST,
+      readonlyPaths: ['cross-spawn', '%ProgramFiles%/Tencent/Marvis'],
+    };
+    expect(parsePluginManifest(withPaths)).toEqual(withPaths);
+  });
+
+  it.each([
+    [null],
+    [[]],
+    ['sample-panel'],
+    [{ ...VALID_MANIFEST, id: 1 }],
+    [{ ...VALID_MANIFEST, title: '' }],
+    [{ ...VALID_MANIFEST, server: null }],
+    [{ ...VALID_MANIFEST, requires: ['logger', 2] }],
+    [{ ...VALID_MANIFEST, slots: 'sidebar' }],
+    [{ ...VALID_MANIFEST, permissions: undefined }],
+    [{ ...VALID_MANIFEST, readonlyPaths: 'package.json' }],
+    [{ ...VALID_MANIFEST, readonlyPaths: [42] }],
+  ])('非法清单返回 null：%j', (value) => {
+    expect(parsePluginManifest(value)).toBeNull();
+  });
+});
+
+describe('isServiceDefinition', () => {
+  it('认得合法的服务声明', () => {
+    expect(isServiceDefinition({ name: 'sample', dependencies: ['logger'] })).toBe(true);
+    expect(isServiceDefinition({ name: 'sample', dependencies: [] })).toBe(true);
+  });
+
+  it.each([[null], [[]], ['sample'], [{ name: 'sample' }], [{ name: '', dependencies: [] }]])(
+    '其他取值不是服务声明：%j',
+    (value) => {
+      expect(isServiceDefinition(value)).toBe(false);
+    },
+  );
+});
+
+describe('parsePluginEvent', () => {
+  it('管家状态、模板库结果、总体状态原样放过：以前守卫不认，基座广播时整条丢掉', () => {
+    for (const event of [
+      { type: 'butler/state', pluginId: 'butler', state: { toolResults: [] } },
+      { type: 'ui-frame/templates', pluginId: 'ui-frame', op: 'listTemplates', templates: [] },
+      { type: 'ui-frame/overall-status', pluginId: 'ui-frame', status: '就绪', members: {} },
+    ]) {
+      expect(parsePluginEvent(event)).toEqual(event);
+    }
+  });
+  it('体检报告作为主进程插件事件解析，字段原样保留', () => {
+    const report = { checkedAt: 1, rows: [] };
+    const parsed = parsePluginEvent({
+      type: 'health/report',
+      pluginId: 'health',
+      report,
+      at: 1,
+    });
+    expect(parsed).toEqual({ type: 'health/report', pluginId: 'health', report, at: 1 });
+  });
+  it('解析插件和壳侧事件', () => {
+    expect(parsePluginEvent({ type: 'plugin/loaded', pluginId: 'sample-panel' })).toEqual({
+      type: 'plugin/loaded',
+      pluginId: 'sample-panel',
+    });
+    expect(
+      parsePluginEvent({ type: 'plugin/unloaded', pluginId: 'sample-panel', reason: '用户关闭' }),
+    ).toEqual({
+      type: 'plugin/unloaded',
+      pluginId: 'sample-panel',
+      reason: '用户关闭',
+    });
+    expect(
+      parsePluginEvent({
+        type: 'plugin/hmr',
+        pluginId: 'sample-panel',
+        file: 'server/index.js',
+      }),
+    ).toEqual({
+      type: 'plugin/hmr',
+      pluginId: 'sample-panel',
+      file: 'server/index.js',
+      kind: 'server',
+    });
+    expect(
+      parsePluginEvent({
+        type: 'notify/test',
+        pluginId: 'sample-panel',
+        title: '任务完成',
+        body: '示例任务已完成',
+        taskComplete: true,
+      }),
+    ).toEqual({
+      type: 'notify/test',
+      pluginId: 'sample-panel',
+      title: '任务完成',
+      body: '示例任务已完成',
+      taskComplete: true,
+    });
+    expect(
+      parsePluginEvent({
+        type: 'member/activity',
+        pluginId: 'sample-panel',
+        memberId: 'm1',
+        active: true,
+      }),
+    ).toEqual({
+      type: 'member/activity',
+      pluginId: 'sample-panel',
+      memberId: 'm1',
+      active: true,
+    });
+  });
+
+  it.each([
+    [null],
+    [{ type: 'plugin/loaded' }],
+    [{ type: 'plugin/loaded', pluginId: '' }],
+    [{ type: 'plugin/unknown', pluginId: 'sample-panel' }],
+    [{ type: 'plugin/unloaded', pluginId: 'sample-panel' }],
+    [{ type: 'plugin/hmr', pluginId: 'sample-panel', file: 1 }],
+    [{ type: 'notify/test', pluginId: 'sample-panel', title: '', body: 'x', taskComplete: true }],
+    [{ type: 'member/activity', pluginId: 'sample-panel', memberId: 'm1', active: 'yes' }],
+  ])('非法事件载荷返回 null：%j', (value) => {
+    expect(parsePluginEvent(value)).toBeNull();
+  });
+});
+
+describe('插件装卸命令与状态消息', () => {
+  it('解析合法装卸命令与插件假事件命令', () => {
+    const command = {
+      type: 'plugin:load',
+      pluginId: 'sample-panel',
+      requestId: 'req-1',
+    };
+    expect(parsePluginCommand(command)).toEqual(command);
+    const eventCommand = {
+      type: 'plugin:event',
+      pluginId: 'sample-panel',
+      requestId: 'req-2',
+      event: 'sample/notify',
+      payload: { title: '任务完成' },
+    };
+    expect(parsePluginCommand(eventCommand)).toEqual(eventCommand);
+  });
+
+  it.each([
+    [null],
+    [{ type: 'plugin:load', pluginId: 'sample-panel' }],
+    [{ type: 'plugin:unknown', pluginId: 'sample-panel', requestId: 'req-1' }],
+    [{ type: 'plugin:load', pluginId: '', requestId: 'req-1' }],
+    [{ type: 'plugin:unload', pluginId: 'sample-panel', requestId: 1 }],
+    [{ type: 'plugin:event', pluginId: 'sample-panel', requestId: 'req-3', event: 'anything' }],
+    [
+      {
+        type: 'plugin:event',
+        pluginId: 'sample-panel',
+        requestId: 'req-3',
+        event: 'sample/notify',
+        payload: [],
+      },
+    ],
+  ])('非法装卸命令返回 null：%j', (value) => {
+    expect(parsePluginCommand(value)).toBeNull();
+  });
+
+  it('解析插件清单状态消息', () => {
+    const message = {
+      type: 'plugins:state',
+      requestId: null,
+      plugins: [
+        {
+          pluginId: 'sample-panel',
+          title: '示例面板',
+          url: '/plugins/sample-panel/client/index.js',
+        },
+      ],
+    };
+    expect(parsePluginStateMessage(message)).toEqual(message);
+  });
+
+  it.each([
+    [null],
+    [{ type: 'plugins:state', plugins: [] }],
+    [{ type: 'plugins:state', requestId: null, plugins: [{ pluginId: 'sample-panel' }] }],
+    [{ type: 'other', requestId: null, plugins: [] }],
+  ])('非法状态消息返回 null：%j', (value) => {
+    expect(parsePluginStateMessage(value)).toBeNull();
+  });
+});
+
+describe('parsePluginClientList', () => {
+  it('解析客户端入口清单', () => {
+    const entries = [
+      { pluginId: 'sample-panel', title: '示例面板', url: '/plugins/sample-panel/client/index.js' },
+    ];
+    expect(parsePluginClientList(entries)).toEqual(entries);
+  });
+
+  it('空清单合法', () => {
+    expect(parsePluginClientList([])).toEqual([]);
+  });
+
+  it.each([[null], [{}], [[{ pluginId: 'sample-panel' }]]])('非法清单返回 null：%j', (value) => {
+    expect(parsePluginClientList(value)).toBeNull();
+  });
+});
+
+describe('带失败原因的插件状态消息', () => {
+  const message = {
+    type: 'plugins:state',
+    requestId: 'req-1',
+    plugins: [],
+    error: { code: 'COMMAND_FAILED', message: '插件命令失败' },
+  };
+
+  it('解析时保留失败码与文案', () => {
+    expect(parsePluginStateMessage(message)).toEqual(message);
+  });
+
+  it.each([
+    { ...message, error: { code: 'X' } },
+    { ...message, error: { message: 'X' } },
+    { ...message, error: 'X' },
+  ])('失败字段形状不对返回 null：%j', (value) => {
+    expect(parsePluginStateMessage(value)).toBeNull();
+  });
+});
+
+describe('parsePluginControl', () => {
+  it('解析界面发起的装卸请求', () => {
+    expect(parsePluginControl({ type: 'plugin:unload', pluginId: 'sample-panel' })).toEqual({
+      type: 'plugin:unload',
+      pluginId: 'sample-panel',
+    });
+  });
+
+  it.each([
+    [null],
+    [{ type: 'plugin:unload' }],
+    [{ type: 'plugin:other', pluginId: 'sample-panel' }],
+    [{ type: 'plugin:load', pluginId: ' ' }],
+  ])('非法装卸请求返回 null：%j', (value) => {
+    expect(parsePluginControl(value)).toBeNull();
+  });
+});

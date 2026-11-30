@@ -1,0 +1,604 @@
+/* global process, setTimeout, clearTimeout */
+/**
+ * M12 Marvis 真驱动：照 派Marvis.cjs 的做法，用 Node 自带 fetch 和全局 WebSocket
+ * 连本机调试端口，在界面里新建对话、读侧栏、取回复、点停止、找确认卡、点确认或取消。
+ * 真机运行要先经用户同意；本模块在 import 时不访问端口、不查进程、不启动 Marvis。
+ * 不依赖任何第三方包，也不引用记忆仓库的脚本路径。
+ */
+import { MARVIS_CDP_URL, MARVIS_SILENT_ARGS, resolveMarvisConnection } from './connection.mjs';
+
+const PAGE_PRELUDE = String.raw`
+globalThis.keyOf = (e) => {
+  const fk = Object.keys(e).find((k) => k.startsWith('__reactFiber'));
+  for (let f = fk ? e[fk] : null, i = 0; f && i < 6; i++, f = f.return) {
+    if (f.key && String(f.key).startsWith('conv_')) return String(f.key);
+  }
+  return '';
+};
+globalThis.activeItem = () => [...document.querySelectorAll('[dt-eid="sidebar_conversation_item"]')].find((e) => /(^|\s)_active_/.test(String(e.className))) || null;
+globalThis.inputArea = () => document.querySelector('[dt-eid="chat_input"]') || document.querySelector('.semi-aiChatInput');
+globalThis.parseStatus = (params) => {
+  const m = /(?:^|&)status=([^&]*)/.exec(String(params || ''));
+  if (!m) return '';
+  try { return decodeURIComponent(m[1]); } catch { return m[1]; }
+};
+globalThis.normalizeStatus = (s) => /in_progress|running|generating/i.test(String(s)) ? 'running' : /complet|done|finish/i.test(String(s)) ? 'completed' : String(s || 'unknown');
+globalThis.writeEditor = (ed, text) => {
+  if (ed.editor && ed.editor.commands && typeof ed.editor.commands.setContent === 'function') {
+    const content = String(text).replace(/\r\n/g, '\n').split('\n').map((line) => (line ? { type: 'paragraph', content: [{ type: 'text', text: line }] } : { type: 'paragraph' }));
+    ed.editor.commands.setContent({ type: 'doc', content });
+    return ed.editor.getText().trim() ? '' : '写入后输入框还是空的';
+  }
+  ed.focus();
+  document.execCommand('selectAll', false, null);
+  document.execCommand('insertText', false, text);
+  return '';
+};
+globalThis.userText = (u) => {
+  const direct = String((u && (u.innerText || u.textContent)) || '').trim();
+  if (direct) return direct;
+  const fk = Object.keys(u).find((k) => k.startsWith('__reactFiber'));
+  for (let f = fk ? u[fk] : null, i = 0; f && i < 15; i++, f = f.return) {
+    const p = f.memoizedProps;
+    if (p && p.message && Array.isArray(p.message.content)) {
+      return p.message.content.filter((c) => c && c.type === 'message').map((c) => (Array.isArray(c.content) ? c.content : []).map((x) => (typeof x.text === 'string' ? x.text : '')).join('')).join('').trim();
+    }
+  }
+  return '';
+};
+globalThis.findTurn = (taskKey) => {
+  const users = [...document.querySelectorAll('[dt-eid="xiaobao_user_message_content"]')];
+  const rawKey = String(taskKey || '');
+  // 对话编号是 conv_xxx 时已经切到那一轮，不用再拿任务文字前 40 字认领。
+  if (rawKey.startsWith('conv_')) {
+    if (!users.length) return null;
+    return { all: (sel) => [...document.querySelectorAll(sel)] };
+  }
+  const key = rawKey.replace(/\s+/g, ' ').trim().slice(0, 40);
+  const mine = users.filter((u) => userText(u).replace(/\s+/g, ' ').trim().startsWith(key));
+  const me = mine.at(-1) || null;
+  if (!me) return null;
+  const next = users[users.indexOf(me) + 1] || null;
+  const inTurn = (e) => !!(me.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING) && (!next || !!(next.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_PRECEDING));
+  return { all: (sel) => [...document.querySelectorAll(sel)].filter(inTurn) };
+};
+globalThis.askText = (e) => String((e && (e.innerText || e.textContent)) || '').replace(/\u200b/g, '').trim();
+globalThis.askCls = (e) => String((e && e.className && e.className.baseVal !== undefined) ? e.className.baseVal : (e && e.className) || '');
+globalThis.askTestNode = (e) => {
+  for (let n = e, i = 0; n && i < 14; n = n.parentElement, i += 1) {
+    if (n.getAttribute && n.getAttribute('data-mac-test') !== null) return true;
+    if (n.id && String(n.id).startsWith('mac_dup_')) return true;
+  }
+  return false;
+};
+globalThis.askDisabled = (e) => {
+  if (!e) return true;
+  if (e.disabled === true || e.getAttribute('aria-disabled') === 'true') return true;
+  for (let n = e, i = 0; n && i < 4; n = n.parentElement, i += 1) {
+    if (/_?Disabled/i.test(askCls(n))) return true;
+  }
+  return false;
+};
+globalThis.askDone = (e) => /已确认|已取消|已完成|已处理|已关闭|已执行/.test(askText(e));
+globalThis.askCards = (root) => Array.isArray(root)
+  ? root.filter((e) => /^xiaobao_ask_user_(confirm|file|text)$/.test(String(e.getAttribute('dt-eid') || '')))
+  : [...root.querySelectorAll('[dt-eid="xiaobao_ask_user_confirm"], [dt-eid="xiaobao_ask_user_file"], [dt-eid="xiaobao_ask_user_text"]')];
+globalThis.askType = (eid) => eid === 'xiaobao_ask_user_file' ? 'file' : eid === 'xiaobao_ask_user_text' ? 'text' : 'confirm';
+globalThis.askAction = (card, confirm) => [...card.querySelectorAll('[dt-eid]')].find((e) => {
+  const eid = String(e.getAttribute('dt-eid') || '');
+  return confirm ? (/_yes_btn$/.test(eid) || /_confirm_btn$/.test(eid)) && !/_cancel_btn$/.test(eid) : /_cancel_btn$/.test(eid);
+}) || null;
+globalThis.askOptionEls = (card) => [...card.querySelectorAll('[role="radio"], [role="option"], [class*="option"], [class*="Option"]')].filter((e) => e.getAttribute('dt-eid') !== 'xiaobao_ask_user_file_select_all' && askText(e) && !askDisabled(e) && !askTestNode(e) && !askDone(e));
+globalThis.askInputOf = (card) => card.querySelector('.ProseMirror, textarea, input[type="text"], [contenteditable="true"]');
+globalThis.askHead = (card) => askText(card).replace(/\s+/g, ' ').slice(0, 80);
+globalThis.askFingerprint = (card, index) => askType(card.getAttribute('dt-eid')) + '|' + index + '|' + askHead(card);
+globalThis.askInfo = (card, index) => {
+  const raw = askText(card);
+  const yes = askAction(card, true);
+  const cancel = askAction(card, false);
+  const type = askType(card.getAttribute('dt-eid'));
+  const disabled = askDisabled(yes);
+  const selectAll = card.querySelector('[dt-eid="xiaobao_ask_user_file_select_all"]');
+  const options = askOptionEls(card);
+  // 历史卡、测试卡和没有前置动作可做的禁用卡都不进入待确认列表。
+  if (!yes || askTestNode(card) || askTestNode(yes) || askDone(yes)) return null;
+  if (cancel && askDisabled(cancel)) return null;
+  const needSelect = type === 'file' && disabled && !!selectAll && !askDisabled(selectAll) && !askTestNode(selectAll);
+  const needPick = type === 'text' && disabled && options.length > 0;
+  if (disabled && !needSelect && !needPick) return null;
+  const eid = card.getAttribute('dt-eid') || '';
+  const fingerprint = askFingerprint(card, index);
+  return {
+    eid,
+    cardId: eid + '#' + fingerprint,
+    fingerprint,
+    type,
+    head: askHead(card),
+    needSelect,
+    needPick,
+    raw,
+    question: raw,
+    options: options.map(askText),
+    hasInput: !!askInputOf(card),
+  };
+};
+globalThis.clickConv = (key) => {
+  const item = [...document.querySelectorAll('[dt-eid="sidebar_conversation_item"]')].find((e) => keyOf(e) === key);
+  if (!item) return '侧栏里找不到这个对话';
+  if (!/(^|\s)_active_/.test(String(item.className))) item.click();
+  return '';
+};
+globalThis.replyOf = (taskKey) => {
+  const turn = findTurn(taskKey);
+  if (!turn) return '';
+  const cards = turn.all('[dt-eid="xiaobao_agent_card"]');
+  const card = cards.at(-1);
+  if (!card) return '';
+  let msg = null;
+  const fk = Object.keys(card).find((k) => k.startsWith('__reactFiber'));
+  for (let f = fk ? card[fk] : null, i = 0; f && i < 15; i++, f = f.return) {
+    const p = f.memoizedProps;
+    if (p && p.message && Array.isArray(p.message.content)) { msg = p.message; break; }
+  }
+  const said = msg ? msg.content.filter((c) => c && c.type === 'message').map((c) => (Array.isArray(c.content) ? c.content : []).map((x) => (typeof x.text === 'string' ? x.text : '')).join('').trim()).filter(Boolean) : [];
+  return said.length ? said.at(-1) : (card.querySelector('.agent-card-content')?.innerText || card.innerText || '').trim();
+};
+`;
+
+class CdpPage {
+  constructor(ws) {
+    this.ws = ws;
+    this.id = 0;
+    this.wait = new Map();
+    this.closed = false;
+    ws.onmessage = (event) => {
+      let message;
+      try {
+        message = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      const waiter = this.wait.get(message.id);
+      if (waiter !== undefined) {
+        this.wait.delete(message.id);
+        waiter(message);
+      }
+    };
+    ws.onclose = () => {
+      this.closed = true;
+      for (const waiter of this.wait.values()) {
+        waiter({ error: { message: '和 Marvis 页面的调试连接断了' } });
+      }
+      this.wait.clear();
+    };
+  }
+
+  static async open(fetchImpl, WebSocketImpl) {
+    const response = await fetchImpl(`${MARVIS_CDP_URL}/json/list`);
+    const list = await response.json();
+    const target = list.find((item) => item.type === 'page' && /marvis/i.test(String(item.url)));
+    if (target === undefined) {
+      throw new Error('调试端口通了，但找不到 Marvis 主页面');
+    }
+    const ws = new WebSocketImpl(target.webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => {
+      ws.onopen = resolve;
+      ws.onerror = () => reject(new Error('连不上 Marvis 页面的调试通道'));
+    });
+    const page = new CdpPage(ws);
+    await page.call('Emulation.setFocusEmulationEnabled', { enabled: true });
+    return page;
+  }
+
+  send(payload) {
+    if (this.closed) {
+      return Promise.resolve({ error: { message: '和 Marvis 页面的调试连接已经断了' } });
+    }
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (this.wait.delete(payload.id)) {
+          this.closed = true;
+          try {
+            this.ws.close();
+          } catch {
+            // 超时后强制废弃旧连接，下一次操作重新连。
+          }
+          resolve({ error: { message: 'Marvis 页面没有回应，已断开旧连接，请重试' } });
+        }
+      }, 60000);
+      this.wait.set(payload.id, (message) => {
+        clearTimeout(timer);
+        resolve(message);
+      });
+      this.ws.send(JSON.stringify(payload));
+    });
+  }
+
+  async call(method, params) {
+    const response = await this.send({ id: ++this.id, method, params });
+    if (response.error !== undefined) {
+      throw new Error(`调试命令 ${method} 出错：${String(response.error.message)}`);
+    }
+    return response.result;
+  }
+
+  async evaluate(expression) {
+    const response = await this.send({
+      id: ++this.id,
+      method: 'Runtime.evaluate',
+      params: {
+        expression: `${PAGE_PRELUDE}\n${expression}`,
+        awaitPromise: true,
+        returnByValue: true,
+      },
+    });
+    if (response.error !== undefined) {
+      throw new Error(`页面脚本出错：${String(response.error.message)}`);
+    }
+    if (response.result?.exceptionDetails !== undefined) {
+      throw new Error(
+        `页面脚本出错：${JSON.stringify(response.result.exceptionDetails).slice(0, 300)}`,
+      );
+    }
+    return response.result?.result?.value;
+  }
+
+  close() {
+    try {
+      this.ws.close();
+    } catch {
+      // 已经断了。
+    }
+  }
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => globalThis.setTimeout(resolve, ms));
+}
+
+/** 创建真驱动；launcher / hasProcess 必须由调用方注入，真机跑之前要先取得用户同意。 */
+export function createMarvisDriver(options = {}) {
+  if (process.env['FENG_E2E_FAKE_MEMBERS'] === '1') {
+    throw new Error('e2e 环境拒绝构造成员 marvis 的 Marvis 真驱动');
+  }
+  const fetchImpl = options.fetch ?? globalThis.fetch;
+  const WebSocketImpl = options.WebSocket ?? globalThis.WebSocket;
+  const launcher = options.launcher;
+  const hasProcess = options.hasProcess ?? (() => Promise.resolve(false));
+  const waitMs = options.waitMs ?? 1000;
+  const waitAttempts = options.waitAttempts ?? 60;
+  const pollMs = options.pollMs ?? 1000;
+  const pollAttempts = options.pollAttempts ?? 30;
+  let page = null;
+  let uiChain = Promise.resolve();
+
+  if (typeof fetchImpl !== 'function' || typeof WebSocketImpl !== 'function') {
+    throw new Error('当前 Node 没有内置 fetch / WebSocket，不能驱动 Marvis 调试端口');
+  }
+
+  async function cdpUp() {
+    try {
+      const response = await fetchImpl(`${MARVIS_CDP_URL}/json/version`);
+      return response.ok === true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function waitForPort() {
+    for (let i = 0; i < waitAttempts; i += 1) {
+      if (await cdpUp()) {
+        return true;
+      }
+      await sleep(waitMs);
+    }
+    return false;
+  }
+
+  async function connect() {
+    if (page !== null && page.closed !== true) {
+      return { action: 'reuse', launched: false };
+    }
+    page?.close();
+    page = null;
+    const result = await resolveMarvisConnection({
+      portUp: await cdpUp(),
+      hasProcess: await hasProcess(),
+      launch: launcher,
+      waitForPort,
+      args: MARVIS_SILENT_ARGS,
+    });
+    page = await CdpPage.open(fetchImpl, WebSocketImpl);
+    return result;
+  }
+
+  /** 切界面、填字、点按钮都必须排队；两件活并行时不能同时抢输入框。 */
+  function withUiLock(fn) {
+    const next = uiChain.then(fn);
+    uiChain = next.catch(() => undefined);
+    return next;
+  }
+
+  async function ensurePage() {
+    if (page === null || page.closed === true) {
+      await connect();
+    }
+    return page;
+  }
+
+  async function createConversation(text) {
+    await ensurePage();
+    return withUiLock(async () => {
+      const known = await page.evaluate(
+        `(() => [...document.querySelectorAll('[dt-eid="sidebar_conversation_item"]')].map((e) => keyOf(e)).filter(Boolean))()`,
+      );
+      const knownKeys = new Set(Array.isArray(known) ? known : []);
+      const clickError = await page.evaluate(`(() => {
+        const b = document.querySelector('[dt-eid="sidebar_new_chat_btn"]');
+        if (!b) return '找不到新建对话按钮';
+        b.click();
+        return '';
+      })()`);
+      if (typeof clickError === 'string' && clickError.length > 0) {
+        throw new Error(clickError);
+      }
+      let editorReady = false;
+      for (let i = 0; i < 20; i += 1) {
+        await sleep(300);
+        editorReady =
+          (await page.evaluate(
+            `(() => !!document.querySelector('[dt-eid="chat_input_editor"] .ProseMirror, [dt-eid="chat_input_editor"].ProseMirror, .ProseMirror'))()`,
+          )) === true;
+        if (editorReady) {
+          break;
+        }
+      }
+      if (!editorReady) {
+        throw new Error('新建对话后等不到输入框');
+      }
+      const activeKey = String(
+        (await page.evaluate(
+          `(() => { const active = activeItem(); return active ? keyOf(active) : ''; })()`,
+        )) ?? '',
+      );
+      const fillText = String(text ?? '');
+      const fill = await page.evaluate(`(() => {
+        const activeKey = ${JSON.stringify(activeKey)};
+        if (activeKey) {
+          const active = activeItem();
+          if (!active || keyOf(active) !== activeKey) return '侧栏当前项不是自己的对话，不填字';
+        }
+        const ed = (inputArea() && inputArea().querySelector('.ProseMirror')) || document.querySelector('[dt-eid="chat_input_editor"] .ProseMirror') || document.querySelector('.ProseMirror');
+        if (!ed) return '找不到输入框';
+        return writeEditor(ed, ${JSON.stringify(fillText)});
+      })()`);
+      if (typeof fill === 'string' && fill.length > 0) {
+        throw new Error(fill);
+      }
+      let sent = false;
+      for (let i = 0; i < 40; i += 1) {
+        await sleep(250);
+        const clicked = await page.evaluate(`(() => {
+          const activeKey = ${JSON.stringify(activeKey)};
+          if (activeKey) {
+            const active = activeItem();
+            if (!active || keyOf(active) !== activeKey) return '侧栏当前项不是自己的对话，不发送';
+          }
+          const area = inputArea();
+          const btn = area ? area.querySelector('button.semi-aiChatInput-footer-action-button') : null;
+          if (btn && !/send-disabled/.test(String(btn.className)) && !btn.disabled) {
+            btn.click();
+            return true;
+          }
+          return false;
+        })()`);
+        if (clicked === true) {
+          sent = true;
+          break;
+        }
+        if (typeof clicked === 'string') {
+          throw new Error(clicked);
+        }
+        const empty = await page.evaluate(`(() => {
+          const area = inputArea();
+          const ed = area ? area.querySelector('.ProseMirror') : null;
+          if (!ed) return false;
+          const value = ed.editor && typeof ed.editor.getText === 'function' ? ed.editor.getText() : ed.innerText || '';
+          return !String(value).trim();
+        })()`);
+        if (empty === true) {
+          const refilled = await page.evaluate(`(() => {
+            const activeKey = ${JSON.stringify(activeKey)};
+            if (activeKey) {
+              const active = activeItem();
+              if (!active || keyOf(active) !== activeKey) return '侧栏当前项不是自己的对话，不填字';
+            }
+            const ed = (inputArea() && inputArea().querySelector('.ProseMirror')) || document.querySelector('[dt-eid="chat_input_editor"] .ProseMirror') || document.querySelector('.ProseMirror');
+            if (!ed) return '找不到输入框';
+            return writeEditor(ed, ${JSON.stringify(fillText)});
+          })()`);
+          if (typeof refilled === 'string' && refilled.length > 0) {
+            throw new Error(refilled);
+          }
+        }
+      }
+      if (!sent) {
+        throw new Error('文字填进去了，但发送按钮一直不可点');
+      }
+      for (let i = 0; i < 30; i += 1) {
+        await sleep(500);
+        const rows =
+          await page.evaluate(`(() => [...document.querySelectorAll('[dt-eid="sidebar_conversation_item"]')].map((e) => ({
+          sessionId: keyOf(e),
+          active: /(^|\\s)_active_/.test(String(e.className)),
+        })).filter((item) => item.sessionId))()`);
+        const fresh = (Array.isArray(rows) ? rows : []).filter(
+          (item) => item.sessionId && !knownKeys.has(item.sessionId),
+        );
+        if (fresh.length > 0) {
+          const mine = fresh.find((item) => item.active === true) ?? fresh[0];
+          return { sessionId: mine.sessionId };
+        }
+      }
+      throw new Error('发出去了，但 15 秒内侧栏没出现新对话，认不出是哪一个；到 Marvis 界面看一眼');
+    });
+  }
+
+  async function listConversations() {
+    const current = await ensurePage();
+    return current.evaluate(`(() => [...document.querySelectorAll('[dt-eid="sidebar_conversation_item"]')].map((e) => ({
+      sessionId: keyOf(e),
+      status: normalizeStatus(parseStatus(e.getAttribute('dt-params'))),
+    })).filter((item) => item.sessionId))()`);
+  }
+
+  async function openConversation(pageRef, sessionId) {
+    const opened = await pageRef.evaluate(`(async () => {
+      const err = clickConv(${JSON.stringify(sessionId)});
+      if (err) return { error: err };
+      for (let i = 0; i < 40; i++) {
+        await new Promise((r) => setTimeout(r, 100));
+        const active = activeItem();
+        if (active && keyOf(active) === ${JSON.stringify(sessionId)} && (inputArea() || document.querySelector('[dt-eid="xiaobao_agent_card"]'))) return { ok: true };
+      }
+      return { error: '切到对话后 4 秒还没显示出来' };
+    })()`);
+    if (opened?.ok !== true) {
+      throw new Error(String(opened?.error ?? '切不过去'));
+    }
+  }
+
+  async function getReply(sessionId) {
+    await ensurePage();
+    return withUiLock(async () => {
+      await openConversation(page, sessionId);
+      return String((await page.evaluate(`replyOf(${JSON.stringify(sessionId)})`)) ?? '');
+    });
+  }
+
+  async function stop(sessionId) {
+    await ensurePage();
+    return withUiLock(async () => {
+      await openConversation(page, sessionId);
+      const result = await page.evaluate(`(() => {
+        const active = activeItem();
+        if (!active || keyOf(active) !== ${JSON.stringify(sessionId)}) return { error: '侧栏当前项不是自己的对话' };
+        const btn = inputArea()?.querySelector('button.semi-aiChatInput-footer-action-button');
+        if (btn && /stop|pause|cancel/i.test(String(btn.className))) { btn.click(); return { stopped: true }; }
+        return { stopped: false };
+      })()`);
+      return { stopped: result?.stopped === true };
+    });
+  }
+
+  async function listPendingCards(sessionId) {
+    await ensurePage();
+    return withUiLock(async () => {
+      await openConversation(page, sessionId);
+      const cards = await page.evaluate(`(() => {
+        const turn = findTurn(${JSON.stringify(sessionId)});
+        if (!turn) return [];
+        const cards = askCards(turn.all('*'));
+        return cards.map((card) => {
+          const eid = card.getAttribute('dt-eid');
+          const indexOfType = cards.filter((item) => askType(item.getAttribute('dt-eid')) === askType(eid)).indexOf(card);
+          return askInfo(card, indexOfType);
+        }).filter(Boolean);
+      })()`);
+      return Array.isArray(cards) ? cards : [];
+    });
+  }
+
+  async function clickCard(sessionId, cardId, choice) {
+    await ensurePage();
+    return withUiLock(async () => {
+      await openConversation(page, sessionId);
+      const result = await page.evaluate(`(async () => {
+        const active = activeItem();
+        if (!active || keyOf(active) !== ${JSON.stringify(sessionId)}) return { error: '侧栏当前项不是自己的对话' };
+        const turn = findTurn(${JSON.stringify(sessionId)});
+        const cards = turn ? askCards(turn.all('*')) : [];
+        let card = cards.find((item) => {
+          const index = cards.filter((other) => askType(other.getAttribute('dt-eid')) === askType(item.getAttribute('dt-eid'))).indexOf(item);
+          return item.getAttribute('dt-eid') === ${JSON.stringify(cardId)} || askFingerprint(item, index) === ${JSON.stringify(cardId)} || item.getAttribute('dt-eid') + '#' + askFingerprint(item, index) === ${JSON.stringify(cardId)};
+        });
+        if (!card) return { error: '找不到那张等确认的卡片' };
+        const index = cards.filter((other) => askType(other.getAttribute('dt-eid')) === askType(card.getAttribute('dt-eid'))).indexOf(card);
+        const type = askType(card.getAttribute('dt-eid'));
+        const info = askInfo(card, index);
+        if (!info) return { error: '这张卡已完成、禁用或带测试标记' };
+        if (${JSON.stringify(choice)} === 'confirm') {
+          if (info.needSelect) {
+            const selectAll = card.querySelector('[dt-eid="xiaobao_ask_user_file_select_all"]');
+            if (!selectAll || askDisabled(selectAll) || askTestNode(selectAll)) return { error: '文件卡没有可点的全选' };
+            selectAll.click();
+          }
+          if (info.needPick) {
+            const option = askOptionEls(card)[0];
+            if (!option) return { error: '选项卡没有可选项目' };
+            option.click();
+          }
+        }
+        let wanted = ${JSON.stringify(choice)} === 'confirm' ? askAction(card, true) : askAction(card, false);
+        for (let i = 0; i < 12 && wanted && askDisabled(wanted) && ${JSON.stringify(choice)} === 'confirm'; i += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          const currentCards = turn ? askCards(turn.all('*')) : [];
+          const current = currentCards[index];
+          if (!current || askType(current.getAttribute('dt-eid')) !== type) return { error: '卡片已变化，本轮不点' };
+          card = current;
+          wanted = askAction(card, true);
+        }
+        const activeNow = activeItem();
+        if (!activeNow || keyOf(activeNow) !== ${JSON.stringify(sessionId)}) return { error: '点击前会话已切走，本轮不点' };
+        if (!wanted) return { error: '卡片上没有所需按钮' };
+        if (askDisabled(wanted) || askTestNode(wanted) || askDone(wanted)) return { error: '按钮仍不可点' };
+        const cancel = askAction(card, false);
+        if (cancel && askDisabled(cancel)) return { error: '卡片已经完成' };
+        wanted.click();
+        return { ok: true, option: askText(wanted) };
+      })()`);
+      if (result?.ok !== true) {
+        throw new Error(String(result?.error ?? '没点上确认卡片'));
+      }
+      return result;
+    });
+  }
+
+  async function waitDone(sessionId) {
+    for (let i = 0; i < pollAttempts; i += 1) {
+      const rows = await listConversations();
+      const row = rows.find((item) => item.sessionId === sessionId);
+      if (row?.status === 'completed') {
+        return true;
+      }
+      await sleep(pollMs);
+    }
+    return false;
+  }
+
+  async function dispose() {
+    page?.close();
+    page = null;
+  }
+
+  return {
+    operations: Object.freeze([
+      'connect',
+      'createConversation',
+      'listConversations',
+      'getReply',
+      'stop',
+      'listPendingCards',
+      'clickCard',
+    ]),
+    connect,
+    createConversation,
+    listConversations,
+    getReply,
+    stop,
+    listPendingCards,
+    clickCard,
+    waitDone,
+    dispose,
+  };
+}

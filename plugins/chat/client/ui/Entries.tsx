@@ -1,0 +1,462 @@
+import { Fragment, useState } from 'react';
+import {
+  asDict,
+  clock,
+  count,
+  elapsed,
+  HealthCard,
+  Icon,
+  list,
+  Markdown,
+  messageOf,
+  PathLink,
+  senderNameParts,
+  shortName,
+  Slot,
+  splitAttachments,
+  text,
+  useDisclosure,
+  useHealthCard,
+  useHost,
+  useNow,
+  withAttachments,
+  type MemberLook,
+  type TimelineItem,
+} from '@host';
+import type { AppEntry, Block, TurnEntry, UserEntry } from './grouping';
+import { showNotice } from './session-tools';
+import { useWorkspaceService } from './workspace';
+
+/**
+ * 左栏名字：英文词各成一块、比列宽就在词尾省略，词和词之间可换行；中文字间换行。
+ * 整体最多两行由 chat.css 收；全名在外层 title，读屏读的是完整文字。
+ */
+function SenderName({ name }: { readonly name: string }) {
+  const parts = senderNameParts(name);
+  return (
+    <>
+      {parts.map((part, index) =>
+        part.word ? (
+          <Fragment key={index}>
+            {index > 0 && parts[index - 1]?.word === true ? <wbr /> : null}
+            <span className="entry-name-word">{part.text}</span>
+          </Fragment>
+        ) : (
+          <Fragment key={index}>{part.text}</Fragment>
+        ),
+      )}
+    </>
+  );
+}
+
+function amount(value: number): string {
+  return value >= 10000 ? `${(value / 10000).toFixed(1)} 万` : String(value);
+}
+
+/** S25：长消息收成 8 行，展开后才全露；纯文本和 Markdown 各给一层，样式只走令牌。 */
+function Foldable({ text, markdown }: { readonly text: string; readonly markdown: boolean }) {
+  const [open, setOpen] = useState(false);
+  const long = text.split('\n').length > 8;
+  return (
+    <>
+      <div className={'entry-text' + (long && !open ? ' is-folded' : '')} data-kind="message">
+        {markdown ? <Markdown source={text} /> : text}
+      </div>
+      {long && (
+        <button
+          type="button"
+          className="link-btn entry-fold"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? '收起' : '展开全文'}
+        </button>
+      )}
+    </>
+  );
+}
+
+function Thought({ item }: { item: TimelineItem }) {
+  const thought = useDisclosure<HTMLParagraphElement>(false);
+  const now = useNow(item.streaming);
+  const ms = (item.streaming ? now : item.updatedAt) - item.at;
+  // 不到 1 秒的思考不占一行，免得「想了 0 秒」刷屏。
+  if (!item.streaming && ms < 1000) {
+    return null;
+  }
+  const spent = elapsed(ms);
+  return (
+    <div className="thought" data-kind="thought">
+      <button
+        type="button"
+        className="thought-head"
+        aria-expanded={thought.open}
+        onClick={thought.toggle}
+      >
+        <Icon name="bulb" small />
+        {item.streaming ? `在想 · ${spent}` : `想了 ${spent}`}
+        <Icon name={thought.open ? 'chevronDown' : 'chevronRight'} small />
+      </button>
+      {thought.open && (
+        <p ref={thought.ref} className="thought-text">
+          {item.text}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Notice({ item }: { item: TimelineItem }) {
+  const host = useHost();
+  const body = item.role === 'compaction' ? `上下文压缩过一次：${item.text}` : item.text;
+  const detail = asDict(item.detail);
+  const memberId = text(detail['memberId']);
+  // 挡活提示有两种：并发满了去改上限，在休息去改休息时段；都直达设置里那个成员的那一项。
+  const resting = text(detail['kind']) === 'rest';
+  return (
+    <div className="entry-notice" data-kind={item.role}>
+      <span>{body}</span>
+      {item.role === 'concurrency' && memberId !== '' ? (
+        <button
+          type="button"
+          className="link-btn"
+          onClick={() =>
+            host.navigation.request('settings', {
+              targetId: `dispatch.${memberId}.${resting ? 'rest' : 'limit'}`,
+            })
+          }
+        >
+          {resting ? '去改休息' : '去改上限'}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * S28：换成员接手时新成员那一轮的第一块。写清接的是哪件活、上一位是谁；
+ * 「看前情提要」就地展开成员收到的那段话（代码底、超 8 行先露 8 行），不另写摘要。
+ */
+function HandoffNotice({
+  item,
+  lookOf,
+}: {
+  readonly item: TimelineItem;
+  readonly lookOf: (memberId: string) => MemberLook;
+}) {
+  const host = useHost();
+  const detail = asDict(item.detail);
+  const recap = text(detail['recap']) || item.text;
+  const title = text(detail['taskTitle']);
+  const previousId = text(detail['previousMemberId']);
+  const previousSessionId = text(detail['previousSessionId']);
+  const [open, setOpen] = useState(false);
+  const [all, setAll] = useState(false);
+  const previous = previousId === '' ? '' : lookOf(previousId).label;
+  const long = recap.split('\n').length > 8;
+  return (
+    <div className="entry-handoff" data-kind="handoff">
+      <p className="entry-notice">
+        {title === '' ? '接手上一件活' : `接手「${title}」`}
+        {previous === '' ? '' : `，上一位是${previous}`}
+      </p>
+      <div className="entry-handoff-actions">
+        {recap !== '' && (
+          <button
+            type="button"
+            className="link-btn"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            看前情提要
+          </button>
+        )}
+        {previousSessionId !== '' && (
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() => host.navigation.request('session', { sessionId: previousSessionId })}
+          >
+            看上一位的记录
+          </button>
+        )}
+      </div>
+      {open && recap !== '' && (
+        <>
+          <div
+            className={'entry-text entry-handoff-recap' + (long && !all ? ' is-folded' : '')}
+            data-kind="handoff-recap"
+          >
+            {recap}
+          </div>
+          {long && (
+            <button
+              type="button"
+              className="link-btn entry-fold"
+              aria-expanded={all}
+              onClick={() => setAll(!all)}
+            >
+              {all ? '收起' : '展开全部'}
+            </button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function planSteps(item: TimelineItem): string[] {
+  const detail = asDict(item.detail);
+  const raw = Array.isArray(detail['entries']) ? detail['entries'] : detail['plan'];
+  return Array.isArray(raw)
+    ? raw
+        .map((step) => (typeof step === 'string' ? step : text(asDict(step)['text'])))
+        .filter((step) => step !== '')
+    : [];
+}
+
+function WorkBlock({
+  block,
+  live,
+  look,
+  onStop,
+}: {
+  block: Extract<Block, { kind: 'work' }>;
+  live: boolean;
+  look: MemberLook;
+  onStop?: (() => void) | undefined;
+}) {
+  // 批了/拒了的收走；成员退出而撤回或失效的留在原处，让人看得到它被撤回了。
+  const waiting = block.steps.filter((step) =>
+    ['pending', 'expired', 'withdrawn'].includes(text(step.detail['approval'])),
+  );
+  return (
+    <>
+      <Slot name="timeline.work" props={{ block, live, memberLabel: look.label, onStop }} />
+      {waiting.map((step) => (
+        <Slot
+          key={step.id}
+          name="timeline.approval"
+          props={{
+            approvalId: text(step.detail['approvalId']),
+            title: step.text,
+            status: text(step.detail['approval']),
+            expiredBy: text(step.detail['approvalExpiredBy']),
+          }}
+        />
+      ))}
+      {block.plan !== null && (
+        <Slot
+          name="timeline.plan"
+          props={{
+            taskId: text(asDict(block.plan.detail)['taskId']),
+            memberLabel: look.label,
+            steps: planSteps(block.plan),
+            live,
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** 应用以自己的名义说的第一句：左列写「风」，不用成员色，也不冒充管家。 */
+export function AppRow({ entry }: { readonly entry: AppEntry }) {
+  return (
+    <article className="entry is-app" data-entry="app" aria-label="风说的话">
+      <div className="entry-side">
+        <b>风</b>
+        <span>{clock(entry.at)}</span>
+      </div>
+      <div className="entry-body">
+        <p className="entry-text is-plain" data-kind="app">
+          {entry.item.text}
+        </p>
+        {entry.item.id.startsWith('app-health-') && <AppHealthCard />}
+      </div>
+    </article>
+  );
+}
+
+/** 第一次打开时贴在应用那句话下面的体检卡：跟顶栏「体检」同一份结果，查完一行填一行。 */
+function AppHealthCard() {
+  const { state, recheck, askButler } = useHealthCard();
+  return (
+    <div className="app-health-card" data-kind="health">
+      <HealthCard state={state} onRecheck={recheck} onAskButler={askButler} />
+    </div>
+  );
+}
+
+/** 成员的一轮：回复、思考、执行条（含等你批准的签条）、配置和压缩提示，末尾一行用量。 */
+export function TurnRow({
+  entry,
+  live,
+  look,
+  lookOf,
+  onStop,
+}: {
+  entry: TurnEntry;
+  live: boolean;
+  look: MemberLook;
+  lookOf: (memberId: string) => MemberLook;
+  onStop?: (() => void) | undefined;
+}) {
+  const usage = entry.usage === null ? null : asDict(entry.usage.detail);
+  return (
+    <article className="entry" data-entry="turn" aria-label={`${look.label}的回复`}>
+      <div className="entry-side">
+        <b style={{ color: look.color }} title={look.label}>
+          <SenderName name={shortName(look.label)} />
+        </b>
+        <span>{clock(entry.at)}</span>
+      </div>
+      <div className="entry-body">
+        {entry.blocks.map((block) => {
+          if (block.kind === 'work') {
+            return (
+              <WorkBlock key={block.key} block={block} live={live} look={look} onStop={onStop} />
+            );
+          }
+          if (block.kind === 'thought') {
+            return <Thought key={block.item.id} item={block.item} />;
+          }
+          if (block.kind === 'notice') {
+            return <Notice key={block.item.id} item={block.item} />;
+          }
+          if (block.kind === 'handoff') {
+            return <HandoffNotice key={block.item.id} item={block.item} lookOf={lookOf} />;
+          }
+          return (
+            <div key={block.item.id} aria-busy={block.item.streaming}>
+              <Foldable text={block.item.text} markdown />
+            </div>
+          );
+        })}
+        {usage !== null && (
+          <p className="entry-usage" data-kind="usage">
+            这一轮占用上下文 {amount(count(usage['used']))} / {amount(count(usage['size']))}
+          </p>
+        )}
+      </div>
+    </article>
+  );
+}
+
+/** 改了重发的那句话开头带「改自 14:26 那句：」，成员看得懂；界面上拆成正文下面一行小字（规格 01 第 85 行）。 */
+const EDITED = /^改自 (\d{1,2}:\d{2}) 那句：/u;
+
+/** 你说的一句话；发给谁写在下面一行，拒绝理由标明是哪一步的；附件挂在正文下面，点得开。 */
+export function UserRow({
+  entry,
+  lookOf,
+  isLast,
+  laterCount,
+}: {
+  entry: UserEntry;
+  lookOf: (memberId: string) => MemberLook;
+  isLast: boolean;
+  laterCount: number;
+}) {
+  const [editing, setEditing] = useState(false);
+  const { body: said, files } = splitAttachments(entry.item.text);
+  const edited = EDITED.exec(said);
+  const body = edited === null ? said : said.slice(edited[0].length);
+  const [draft, setDraft] = useState(body);
+  const ws = useWorkspaceService();
+  const detail = entry.item.detail;
+  // 空稿等于不改了；附件原样跟着重发
+  const resend = (): void => {
+    setEditing(false);
+    if (draft.trim() === '') {
+      return;
+    }
+    void ws.send(withAttachments('改自 ' + clock(entry.at) + ' 那句：' + draft, files));
+  };
+  const to = list(detail['to'])
+    .filter((id): id is string => typeof id === 'string')
+    .map((id) => lookOf(id).label);
+  const replyTo = text(asDict(detail['replyTo'])['title']);
+  return (
+    <article className="entry is-user" data-entry="user" aria-label="你说的话">
+      <div className="entry-side">
+        <b>你</b>
+        <span>{clock(entry.at)}</span>
+      </div>
+      <div className="entry-body">
+        {replyTo !== '' && <p className="entry-meta">没批准「{replyTo}」的理由</p>}
+        {editing ? (
+          <div className="user-edit" data-kind="user-edit">
+            <textarea
+              className="field-input"
+              aria-label="改这句"
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  // 只撤这次修改：标记这次 Esc 用掉了，别的层不跟着关
+                  event.preventDefault();
+                  setEditing(false);
+                } else if (
+                  event.key === 'Enter' &&
+                  !event.shiftKey &&
+                  !event.nativeEvent.isComposing
+                ) {
+                  // 回车重发，Shift+回车换行
+                  event.preventDefault();
+                  resend();
+                }
+              }}
+            />
+            <div className="user-edit-actions">
+              <button type="button" className="btn" onClick={resend}>
+                重发
+              </button>
+              <button type="button" className="link-btn" onClick={() => setEditing(false)}>
+                不改了
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            {body !== '' && <Foldable text={body} markdown={false} />}
+            {files.length > 0 && (
+              <p className="attachment-chips is-sent" aria-label="附件">
+                {files.map((file, index) => (
+                  <PathLink
+                    key={file.path + String(index)}
+                    path={file.path}
+                    className="attachment-chip"
+                  >
+                    <Icon name="file" small />
+                    <span className="attachment-name">{file.name}</span>
+                  </PathLink>
+                ))}
+              </p>
+            )}
+          </>
+        )}
+        {edited !== null && <p className="entry-meta">改自 {edited[1]} 那句</p>}
+        {to.length > 0 && <p className="entry-meta">发给 {to.join('、')}</p>}
+        <Slot
+          name="timeline.user-actions"
+          props={{
+            userId: entry.item.id,
+            at: entry.at,
+            isLast,
+            laterCount,
+            onEdit: () => {
+              setDraft(body);
+              setEditing(true);
+            },
+            onFork: () => {
+              ws.fork(entry.item.sessionId, entry.item.id).catch((error: unknown) => {
+                showNotice('error', `没分出去：${messageOf(error)}`);
+              });
+            },
+          }}
+        />
+      </div>
+    </article>
+  );
+}

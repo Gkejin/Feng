@@ -1,0 +1,288 @@
+/*
+ * 整窗骨架（纸面编辑稿）：顶栏 40、三栏 232 / 自适应 / 272、栏间 1px 分隔、底下一行状态。
+ * 1024–1280 右栏收成抽屉，窗口右缘留一条 28 宽的入口；
+ * 更窄时只留中栏，左右栏收成标题栏入口、以浮层展开（规格 3.2）。
+ */
+.app {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--c-canvas);
+  color: var(--c-fg);
+}
+
+.titlebar {
+  flex: none;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: 0 var(--space-6);
+  color: var(--c-fg-muted);
+  user-select: none;
+}
+
+.titlebar-name {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.04em;
+  color: var(--c-fg);
+}
+
+.titlebar-status {
+  margin: 0 0 0 auto;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.titlebar-status b {
+  font-weight: var(--font-weight-semibold);
+  color: var(--c-accent-fg);
+}
+
+.main {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  gap: 0;
+  padding: 0 0 var(--space-2);
+}
+
+.app[data-layout='wide'] .main {
+  grid-template-columns: 232px minmax(0, 1fr) 272px;
+}
+
+.app[data-layout='medium'] .main {
+  grid-template-columns: 232px minmax(0, 1fr);
+  /* 28 入口条 + 中栏右让位 12 = 40 */
+  padding-right: var(--space-10);
+}
+
+.app[data-layout='narrow'] .main {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.col-left,
+.col-center,
+.col-right {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.statusbar {
+  flex: none;
+  min-height: var(--statusbar-height);
+  height: auto;
+  padding-top: 0;
+  padding-bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: 0 var(--space-6);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+}
+
+/* 中档：右栏是盖在内容上的抽屉，收起时不可见、也进不了 Tab 顺序。 */
+.app[data-layout='medium'] .col-right {
+  position: fixed;
+  top: 40px;
+  right: 0;
+  bottom: 0;
+  z-index: 200;
+  width: 320px;
+  padding: var(--space-3);
+  background: var(--c-surface);
+  border-left: 1px solid var(--c-line);
+  box-shadow: var(--shadow-lg);
+  transform: translateX(100%);
+  visibility: hidden;
+  transition:
+    transform var(--duration-2) var(--ease-exit),
+    visibility 0s linear var(--duration-2);
+}
+
+.app[data-layout='medium'][data-drawer='open'] .col-right {
+  transform: translateX(0);
+  visibility: visible;
+  transition: transform var(--duration-2) var(--ease-enter);
+}
+
+.drawer-overlay {
+  display: none;
+}
+
+.app[data-layout='medium'][data-drawer='open'] .drawer-overlay {
+  display: block;
+  position: fixed;
+  inset: 40px 0 0;
+  z-index: 199;
+  background: var(--c-overlay-drawer);
+}
+
+/* 抽屉入口：窗口右缘一条竖条，写「任务板」，有待批准时带件数。 */
+.rail {
+  display: none;
+}
+
+.app[data-layout='medium'] .rail {
+  position: fixed;
+  top: 52px;
+  right: 0;
+  bottom: 40px;
+  width: 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) 0;
+  border: 1px solid var(--c-line-subtle);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+  color: var(--c-fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  transition: background-color var(--duration-1) var(--ease-enter);
+}
+
+.app[data-layout='medium'] .rail:hover {
+  background: var(--c-surface-hover);
+  color: var(--c-fg);
+}
+
+.rail-icon {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+}
+
+.rail-icon .i {
+  width: 20px;
+  height: 20px;
+}
+
+.rail-text {
+  writing-mode: vertical-rl;
+  letter-spacing: 0.2em;
+}
+
+.rail-count {
+  min-width: 18px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--c-accent);
+  color: var(--c-fg-on-solid);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* 窄档：标题栏两个入口（图标 + 件数），左右栏以浮层展开，中栏始终占满内容列（规格 3.2）。 */
+.tb-entry {
+  app-region: no-drag;
+  height: 24px;
+  min-width: 24px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  color: var(--c-fg-muted);
+  transition:
+    background-color var(--duration-1) var(--ease-enter),
+    color var(--duration-1) var(--ease-enter);
+}
+
+.tb-entry:hover {
+  background: var(--c-surface-hover);
+  color: var(--c-fg);
+}
+
+.tb-entry .i {
+  width: 20px;
+  height: 20px;
+}
+
+.tb-entry-count {
+  min-width: 18px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--c-accent);
+  color: var(--c-fg-on-solid);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  font-weight: var(--font-weight-semibold);
+}
+
+.app[data-layout='narrow'] .col-left,
+.app[data-layout='narrow'] .col-right {
+  position: fixed;
+  top: 40px;
+  bottom: 0;
+  z-index: 200;
+  width: 320px;
+  max-width: calc(100vw - 40px);
+  padding: var(--space-3);
+  background: var(--c-surface);
+  box-shadow: var(--shadow-lg);
+  visibility: hidden;
+  transition:
+    transform var(--duration-2) var(--ease-exit),
+    visibility 0s linear var(--duration-2);
+}
+
+.app[data-layout='narrow'] .col-left {
+  left: 0;
+  border-right: 1px solid var(--c-line);
+  transform: translateX(-100%);
+}
+
+.app[data-layout='narrow'] .col-right {
+  right: 0;
+  border-left: 1px solid var(--c-line);
+  transform: translateX(100%);
+}
+
+.app[data-layout='narrow'][data-tab='left'] .col-left,
+.app[data-layout='narrow'][data-tab='right'] .col-right {
+  transform: translateX(0);
+  visibility: visible;
+  transition: transform var(--duration-2) var(--ease-enter);
+}
+
+.app[data-layout='narrow'][data-tab='left'] .drawer-overlay,
+.app[data-layout='narrow'][data-tab='right'] .drawer-overlay {
+  display: block;
+  position: fixed;
+  inset: 40px 0 0;
+  z-index: 199;
+  background: var(--c-overlay-drawer);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app[data-layout='medium'] .col-right,
+  .app[data-layout='medium'][data-drawer='open'] .col-right,
+  .app[data-layout='narrow'] .col-left,
+  .app[data-layout='narrow'] .col-right,
+  .app[data-layout='narrow'][data-tab='left'] .col-left,
+  .app[data-layout='narrow'][data-tab='right'] .col-right {
+    transition: none;
+  }
+}

@@ -1,0 +1,68 @@
+#!/bin/sh
+# 提交门禁只查本次暂存的文件：样式令牌、Prettier、ESLint。
+# 暂存了 .ts/.tsx 时再跑一次增量类型检查；单测和 e2e 仍由执行者提交前自行跑。
+css_files=$(git diff --cached --name-only --diff-filter=ACM | grep -E '\.css$' || true)
+files=$(git diff --cached --name-only --diff-filter=ACM | grep -E '\.(ts|tsx|mts|cts|js|mjs|cjs)$' || true)
+ts_files=$(git diff --cached --name-only --diff-filter=ACM | grep -E '\.(ts|tsx)$' || true)
+# 改了 tsconfig 或 eslint 配置，没暂存的文件也可能跟着查不了，到最后整仓再查一遍
+config_files=$(git diff --cached --name-only --diff-filter=ACMD | grep -E '(^|/)tsconfig[^/]*\.json$|(^|/)eslint\.config\.' || true)
+prettier_files=$({ echo "$files"; echo "$css_files"; } | sed '/^$/d')
+[ -z "$prettier_files" ] && [ -z "$ts_files" ] && [ -z "$config_files" ] && exit 0
+
+if [ -n "$css_files" ]; then
+  echo "$css_files" | tr '\n' '\0' | xargs -0 node_modules/.bin/stylelint --config config/.stylelintrc.json --allow-empty-input || { echo "css 令牌检查没过，提交已拦下（照 npx pnpm lint:tokens 的报错改）"; exit 1; }
+  echo "$prettier_files" | tr '\n' '\0' | xargs -0 node scripts/check-tokens.mjs --staged || { echo "css 令牌检查没过，提交已拦下（照 npx pnpm lint:tokens 的报错改）"; exit 1; }
+fi
+
+if [ -n "$prettier_files" ]; then
+  echo "$prettier_files" | tr '\n' '\0' | xargs -0 node_modules/.bin/prettier --config config/.prettierrc --ignore-path config/.prettierignore --check > /dev/null || { echo "prettier 没过，提交已拦下（npx prettier --write 改好再提交）"; exit 1; }
+fi
+if [ -n "$ts_files" ]; then
+  tsc_entry=node_modules/typescript/bin/tsc
+  [ -f "$tsc_entry" ] || tsc_entry=node_modules/typescript/lib/tsc.js
+  # 工程清单只认 package.json 的 typecheck 一处：这里原先另抄一份，漏了 tsconfig.preload.json
+  projects=$(node -e "for (const m of require('./package.json').scripts.typecheck.matchAll(/-p (\S+)/g)) console.log(m[1])")
+  tc_output=$(
+    {
+      for p in $projects; do
+        node "$tsc_entry" -p "$p" --noEmit || exit $?
+      done
+    } 2>&1
+  )
+  tc_status=$?
+  if [ "$tc_status" -ne 0 ]; then
+    error_files=$(printf '%s\n' "$tc_output" | sed -nE 's/^([^(: ]+\.(ts|tsx|mts|cts))\([0-9]+,[0-9]+\): error .*/\1/p' | sed 's#\\#/#g; s#^\./##' | sort -u)
+    blocking=0
+    warn_files=""
+    while IFS= read -r f; do
+      [ -z "$f" ] && continue
+      if printf '%s\n' "$ts_files" | grep -qxF "$f" || ! git diff --cached --quiet -- "$f"; then
+        blocking=1
+        continue
+      fi
+      if git ls-files --error-unmatch -- "$f" >/dev/null 2>&1 && git diff --quiet -- "$f"; then
+        blocking=1
+      else
+        warn_files="$warn_files $f"
+      fi
+    done <<EOF
+$error_files
+EOF
+    [ -z "$error_files" ] && blocking=1
+    if [ "$blocking" -eq 1 ]; then
+      printf '%s\n' "$tc_output"
+      echo "类型检查没过，提交已拦下（npx pnpm typecheck 看详情）"
+      exit 1
+    fi
+    echo "警告：类型检查有错，但错误文件都没在本次暂存里且有未暂存改动（别人正在改），本次不拦：$warn_files"
+    printf '%s\n' "$tc_output"
+  fi
+fi
+if [ -n "$files" ]; then
+  echo "$files" | tr '\n' '\0' | xargs -0 node_modules/.bin/eslint -c config/eslint.config.js --no-warn-ignored || { echo "eslint 没过，提交已拦下"; exit 1; }
+fi
+# 2026-11-26 壳的 tsconfig 拿掉 preload 以后，preload.ts 一直过不了 eslint，到下回有人改它才暴露
+if [ -n "$config_files" ]; then
+  node_modules/.bin/eslint -c config/eslint.config.js . || { echo "改了 tsconfig 或 eslint 配置，整仓 eslint 没过，提交已拦下"; exit 1; }
+fi
+exit 0

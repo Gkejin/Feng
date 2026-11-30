@@ -1,0 +1,98 @@
+.model-service-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.model-service-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+}
+
+.model-service-list li.is-off strong {
+  color: var(--c-fg-muted);
+}
+
+.model-service-main {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-1);
+}
+
+.model-service-main span,
+.model-service-actions span {
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.model-service-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.model-service-dialog {
+  width: min(560px, calc(100% - 2 * var(--space-4)));
+}
+
+.model-service-form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.model-service-form fieldset {
+  border: 0;
+}
+
+.model-service-connect {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* 字段是竖排的弹性盒，分段选择按内容定宽，不拉满一行。 */
+.model-service-form .settings-segmented {
+  align-self: flex-start;
+}
+
+/* 地址一行：当前地址用说明字号，后面跟「改地址」。 */
+.model-service-url {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin: 0;
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  overflow-wrap: anywhere;
+}
+
+.model-service-result {
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.model-service-result.is-failed {
+  color: var(--c-danger-fg);
+}
+
+.model-service-models {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--space-1) var(--space-3);
+  max-height: 240px;
+  overflow: auto;
+}

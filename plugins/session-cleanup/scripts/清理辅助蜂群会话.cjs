@@ -1,0 +1,1820 @@
+#!/usr/bin/env node
+/* global process, __dirname, Buffer, console */
+'use strict';
+// 清理辅助蜂群会话：把派活用过、已经不用的辅助蜂群会话删掉。
+// 只认登记表里的会话和风的会话目录里的会话，用户自己开的会话一律不碰。
+// Marvis 对话走它自己的界面删除；侧栏在跑、交接回执还指着、界面读不到都不删。
+// 台账只认固定位置：<台账根目录>\<项目名>\交接\<批次名>\台账.md，不递归别处。
+// --交回后分钟：交回不到 N 分钟的会话先留着，给主会话验收和排返工续用；风的编号取简报.txt 里的 session_id，Marvis 取运行信息.json 里的对话编号，交回时间取简报.txt 的修改时间。
+// 待派卡 --resume 指着的会话不删（给的是回执目录时从它的简报.txt 读 session_id）；其余只删 7 天以前的。
+// 用法：
+//   node 清理辅助蜂群会话.cjs --list
+//   node 清理辅助蜂群会话.cjs --clean [--交回后分钟 <N>] [--dry-run] [--json]
+//   node 清理辅助蜂群会话.cjs <会话编号> [更多会话编号] [--force] [--交回后分钟 <N>] [--dry-run] [--json]
+//   node 清理辅助蜂群会话.cjs --selftest
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const cp = require('child_process');
+
+const FRESH_MS = 15 * 60 * 1000;
+// 风会话交回后 6 小时内不删：交回后常驻还要验收、排返工续用，两小时就要续也可能发生（W36）。
+const FENG_HANDBACK_KEEP_MS = 6 * 60 * 60 * 1000;
+// 回执还写着「等回答」的 Marvis 对话不删（没被回答也没被停掉，删了就无法 --answer 接手）；超过 24 小时照删并在计划里写明。
+const ASK_HANDBACK_KEEP_MS = 24 * 60 * 60 * 1000;
+// 其余会话只删 7 天以前的：待派卡没指着的也留够一周，免得把还要续用的旧会话清掉（2026-11-24 W56c 事故）。
+const SESSION_DELETE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const HOME_DIRS = {
+  codebuddy: '.codebuddy',
+  qoderclicn: '.qoder-cn',
+  // Claude 命令行会话同样在用户目录下的 .claude 里（2026-11-22 加的 Haiku 并发位）
+  claude: '.claude',
+};
+
+// 临时目录清理配置：按名字前缀认我们留下的临时项，名单集中在这里，不散落在判断里。
+// 前六项来自任务卡；后面是各脚本自测在 %TEMP% 建的临时目录前缀（从仓库脚本 --selftest 归纳）。
+const TEMP_CLEAN_CONFIG = {
+  前缀: [
+    '派子代理-',
+    '派Marvis信号-',
+    '收尾清理锁-',
+    '迭代信号-',
+    'chat-hooks-',
+    'feng-',
+    // 以下都是单测建的临时目录前缀
+    '派子代理信号-',
+    '派子代理-收尾锁-',
+    '派Marvis自检-',
+    '派Marvis自测-',
+    '派Marvis资产-',
+    '派Marvis资产跳过-',
+    '派Marvis规矩-',
+    '派Marvis退出-',
+    '派Marvis拒派-',
+    '派Marvis-收尾锁-',
+    '续接-',
+    '仓库改动对照-',
+    '调用方-',
+    '清理辅助蜂群会话-',
+    '资产对照-',
+    'git提交-自测-',
+    '参考源码新旧-',
+    '巡检自测-',
+    'chat-hooks-dispatch-',
+    'chat-hooks-narration-',
+    'chat-hooks-signal-',
+    'chat-hooks-ledger-',
+  ],
+  // 不动：30 分钟内改动过的
+  新鲜期毫秒: 30 * 60 * 1000,
+  // 不动：%TEMP%\claude\
+  受保护目录: 'claude',
+  // 不动：程序运行时文件
+  运行时文件: [/_MEI\d/i, /\.dll$/i, /\.node$/i, /\.exe$/i, /\.so$/i, /\.dylib$/i],
+  // 调研抓取的网页副本和截图：不在前缀名单里，先不动，列出来。
+  // 网页副本认 .html/.htm/.mhtml；截图认 ScreenShot_* 和 magpie* 开头的图片，避免把程序临时图片也算进来。
+  调研网页副本: [/\.(html|htm|mhtml)$/i],
+  调研截图: [/^(ScreenShot_|magpie).*\.(png|jpe?g|webp|gif|bmp)$/i],
+};
+
+function cfgFromEnv() {
+  return {
+    home: process.env.PAI_CLEAN_HOME || os.homedir(),
+    // 风的会话是 sessions 目录下的「会话编号.jsonl」，整个目录都是派活用的
+    fengDir:
+      process.env.PAI_CLEAN_FENG ||
+      path.join(
+        process.env.FENG_HOME || path.join(__dirname, '..', '..', '..', 'apps', '风'),
+        'sessions',
+      ),
+    ledgerRoot: process.env.PAI_CLEAN_LEDGER_ROOT || process.cwd(),
+    registry: process.env.PAI_CLEAN_REGISTRY || path.join(os.tmpdir(), '派子代理会话目录.json'),
+    trash: process.env.PAI_CLEAN_TRASH || '',
+    // 临时目录：默认系统临时目录；自测时注入假的。
+    tempDir: process.env.PAI_CLEAN_TEMP || '',
+    // Marvis 只走它自己的界面删除；--list-convs 只读侧栏，不拉起界面，删的时候也不拉起。
+    marvisScript: process.env.PAI_CLEAN_MARVIS || path.join(__dirname, '派Marvis.cjs'),
+    // 派活常驻的待派队列：还要 --resume / --continue 接着用的会话不清
+    queueFile:
+      process.env.PAI_CLEAN_QUEUE ||
+      path.resolve(__dirname, '..', '..', '..', '交接', '派活队列', '待派.json'),
+    // 派活队列回执：交回不到 --交回后分钟 的会话先留着验收、排返工
+    receiptRoot:
+      process.env.PAI_CLEAN_RECEIPTS ||
+      path.resolve(__dirname, '..', '..', '..', '交接', '派活队列', '回执'),
+    // Marvis 每个对话在账号目录的 workspace 下有个同名文件夹；侧栏只画最近一页，没画出来的靠它判还在不在
+    marvisUserRoot:
+      process.env.PAI_CLEAN_MARVIS_USER ||
+      path.join(
+        process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'),
+        'Tencent',
+        'Marvis',
+        'User',
+      ),
+  };
+}
+
+function parseArgs(argv) {
+  const o = {
+    ids: [],
+    list: false,
+    clean: false,
+    listResearch: false,
+    dryRun: false,
+    json: false,
+    force: false,
+    selftest: false,
+    交回后分钟: 0,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--list') o.list = true;
+    else if (a === '--clean') o.clean = true;
+    else if (a === '--list-research') o.listResearch = true;
+    else if (a === '--dry-run') o.dryRun = true;
+    else if (a === '--json') o.json = true;
+    else if (a === '--force') o.force = true;
+    else if (a === '--selftest') o.selftest = true;
+    else if (a === '--交回后分钟') {
+      const n = Number(argv[++i]);
+      if (!Number.isFinite(n) || n <= 0) throw new Error('--交回后分钟 要正数分钟');
+      o.交回后分钟 = n;
+    } else if (a.startsWith('--')) throw new Error(`不认识的选项：${a}`);
+    else o.ids.push(a);
+  }
+  if (!o.list && !o.clean && !o.listResearch && !o.ids.length && !o.selftest) o.list = true;
+  return o;
+}
+
+function usage() {
+  return [
+    '用法：node 清理辅助蜂群会话.cjs [--list | --clean | <会话编号>...] [--force] [--交回后分钟 N] [--dry-run] [--json]',
+    '  --list       列出所有会话及临时目录命中项及状态',
+    '  --clean      删掉所有「可清理」的会话，顺带清 %TEMP% 里按前缀认出来的东西',
+    '  --交回后分钟 <N>  交回不到 N 分钟的会话先不删，留着验收和排返工续用',
+    '  --list-research  列出临时目录里调研抓取的网页副本和截图（不动，只列）',
+    '  <会话编号>   只删指定会话；在跑的不删，在用的要加 --force',
+    '  --force      允许删「在用」的会话（不影响「在跑」）',
+    '  --dry-run    只列出会删的路径，不真删',
+    '  --json       每个结果输出一行 JSON',
+    '  --selftest   在临时目录造假设施自测',
+  ].join('\n');
+}
+
+// 只按名字找，不打开任何会话记录读内容。
+function entriesUnder(dir, id, match, out) {
+  let list;
+  try {
+    list = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const e of list) if (match(e.name, id)) out(path.join(dir, e.name));
+}
+
+function entriesInChildren(dir, id, match, out) {
+  let list;
+  try {
+    list = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const e of list) if (e.isDirectory()) entriesUnder(path.join(dir, e.name), id, match, out);
+}
+
+function findPaths(s, cfg) {
+  const out = [];
+  const seen = new Set();
+  const add = (p) => {
+    if (!seen.has(p)) {
+      seen.add(p);
+      out.push(p);
+    }
+  };
+  const starts = (name, id) => name.startsWith(id);
+  if (s.cli === '风') {
+    const p = path.join(cfg.fengDir, `${s.id}.jsonl`);
+    if (fs.existsSync(p)) add(p);
+  } else {
+    const root = path.join(cfg.home, HOME_DIRS[s.cli] || '');
+    if (!HOME_DIRS[s.cli]) return out;
+    for (const rel of ['file-history', 'tasks', 'todos'])
+      entriesUnder(path.join(root, rel), s.id, starts, add);
+    entriesInChildren(path.join(root, 'projects'), s.id, starts, add);
+    entriesInChildren(path.join(root, 'logs', 'sessions'), s.id, starts, add);
+  }
+  return out;
+}
+
+function sizeOf(p) {
+  let st;
+  try {
+    st = fs.statSync(p);
+  } catch {
+    return 0;
+  }
+  if (!st.isDirectory()) return st.size;
+  let total = 0;
+  let names;
+  try {
+    names = fs.readdirSync(p);
+  } catch {
+    return 0;
+  }
+  for (const n of names) total += sizeOf(path.join(p, n));
+  return total;
+}
+
+function statPaths(paths) {
+  let bytes = 0;
+  let lastMs = 0;
+  for (const p of paths) {
+    try {
+      const st = fs.statSync(p);
+      bytes += sizeOf(p);
+      if (st.mtimeMs > lastMs) lastMs = st.mtimeMs;
+    } catch {
+      /* 路径刚被别人删掉，跳过 */
+    }
+  }
+  return { bytes, lastMs };
+}
+
+function readRegistry(file) {
+  try {
+    const o = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return o && typeof o === 'object' && !Array.isArray(o) ? o : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeRegistry(cfg, registry) {
+  fs.writeFileSync(cfg.registry, JSON.stringify(registry, null, 1) + '\n');
+}
+
+// 回执目录指着的对话：运行信息.json 优先，没写就倒着翻日志里的「已发出」那一步。
+// 和 派Marvis.cjs --continue 认对话用的是同一份数据，交接目录送进回收站后就不再指着。
+function convKeyIn(dir) {
+  try {
+    const k = JSON.parse(fs.readFileSync(path.join(dir, '运行信息.json'), 'utf8')).对话编号;
+    if (k) return String(k);
+  } catch {
+    /* 往下找 */
+  }
+  try {
+    for (const line of fs
+      .readFileSync(path.join(dir, '日志.jsonl'), 'utf8')
+      .split('\n')
+      .reverse()) {
+      if (!line.trim()) continue;
+      try {
+        const o = JSON.parse(line);
+        if (o.对话编号) return String(o.对话编号);
+      } catch {
+        /* 坏行跳过 */
+      }
+    }
+  } catch {
+    /* 没有日志 */
+  }
+  return '';
+}
+
+// 交回时间取简报.txt 的修改时间；简报还没写出来时，退回运行信息.json 的结束时间，免得交回后到写简报之间这段没保护。
+// 风的编号取自简报里的 session_id，Marvis 取自运行信息.json 的对话编号。
+function sessionIdFromBrief(text) {
+  const m = /(?:^|\r?\n)[ \t]*session_id[ \t]*[:：][ \t]*([^\s\r\n]+)/.exec(String(text || ''));
+  return m ? m[1] : '';
+}
+
+function convKeyFromInfo(dir) {
+  try {
+    const k = JSON.parse(fs.readFileSync(path.join(dir, '运行信息.json'), 'utf8')).对话编号;
+    return k ? String(k) : '';
+  } catch {
+    return '';
+  }
+}
+
+// 所有回执的会话保护信息，不受 --交回后分钟 过滤：等回答 24 小时、风 6 小时这两条要靠它。
+// 等回答只看简报首行还写不写着「状态：等回答」：被 --answer 回答或被 --stop 停掉后首行会改写，就不再算等回答。
+function allHandbackInfo(cfg) {
+  const out = new Map();
+  if (!cfg.receiptRoot) return out;
+  let dirs;
+  try {
+    dirs = fs.readdirSync(cfg.receiptRoot, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const d of dirs) {
+    if (!d.isDirectory()) continue;
+    const dir = path.join(cfg.receiptRoot, d.name);
+    const brief = path.join(dir, '简报.txt');
+    let text = '',
+      atMs = 0;
+    try {
+      text = fs.readFileSync(brief, 'utf8');
+      atMs = fs.statSync(brief).mtimeMs;
+    } catch {
+      /* 简报还没写，往下找运行信息 */
+    }
+    if (!atMs) {
+      try {
+        const ended = Date.parse(
+          JSON.parse(fs.readFileSync(path.join(dir, '运行信息.json'), 'utf8')).结束,
+        );
+        if (Number.isFinite(ended)) atMs = ended;
+      } catch {
+        /* 运行信息也没有，不保护 */
+      }
+    }
+    if (!atMs) continue;
+    const 等回答 = /(?:^|\r?\n)[ \t]*状态[ \t]*[:：][ \t]*等回答/.test(text);
+    const sid = text ? sessionIdFromBrief(text) : '';
+    const conv = convKeyFromInfo(dir);
+    if (sid) out.set(sid, { atMs, 等回答, 来源: '风', 回执: dir });
+    if (conv) out.set(conv, { atMs, 等回答, 来源: 'Marvis', 回执: dir });
+  }
+  return out;
+}
+
+// 交回不到 minutes 分钟的会话（兼容原有 --交回后分钟 语义：Marvis 普通交回仍按它保护）。
+function recentHandbackIds(cfg, minutes, now = Date.now()) {
+  const out = new Map();
+  if (!(minutes > 0)) return out;
+  for (const [id, info] of allHandbackInfo(cfg, now)) {
+    if (now - info.atMs < minutes * 60000) out.set(id, info.atMs);
+  }
+  return out;
+}
+
+function handoffRoots(cfg) {
+  if (cfg.handoffRoots) return cfg.handoffRoots;
+  const roots = [];
+  const add = (p) => {
+    if (fs.existsSync(p)) roots.push(p);
+  };
+  add(path.join(cfg.ledgerRoot, '交接'));
+  let projects;
+  try {
+    projects = fs.readdirSync(cfg.ledgerRoot, { withFileTypes: true });
+  } catch {
+    return roots;
+  }
+  for (const proj of projects)
+    if (proj.isDirectory()) add(path.join(cfg.ledgerRoot, proj.name, '交接'));
+  return roots;
+}
+
+function referencedConvIds(cfg) {
+  const out = new Set();
+  for (const root of handoffRoots(cfg)) {
+    let batches;
+    try {
+      batches = fs.readdirSync(root, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const batch of batches) {
+      if (!batch.isDirectory()) continue;
+      const batchDir = path.join(root, batch.name);
+      const direct = convKeyIn(batchDir);
+      if (direct) out.add(direct);
+      let receipts;
+      try {
+        receipts = fs.readdirSync(batchDir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const r of receipts) {
+        if (!r.isDirectory()) continue;
+        const k = convKeyIn(path.join(batchDir, r.name));
+        if (k) out.add(k);
+      }
+    }
+  }
+  return out;
+}
+
+// --resume 的值是回执目录时，从它的简报.txt 读 session_id；是会话编号就原样返回。
+// 和风 cli 的 resolveResumeDir 认法一致：待派卡要续哪个会话，就按会话编号保护哪个会话。
+function resumeSessionId(value) {
+  const v = String(value == null ? '' : value).trim();
+  if (!v) return '';
+  // 待派卡里 --resume 大多给回执目录（D:/.../回执-W69b），直接当会话编号会永远匹配不上。
+  const looksDir =
+    path.isAbsolute(v) || v.includes('/') || v.includes('\\') || /^\.{1,2}[\\/]/.test(v);
+  if (!looksDir) return v;
+  try {
+    const sid = sessionIdFromBrief(fs.readFileSync(path.join(path.resolve(v), '简报.txt'), 'utf8'));
+    if (sid) return sid;
+  } catch {
+    /* 回执还没写简报，接不上也没法按编号保护 */
+  }
+  return '';
+}
+
+// 待派队列里还要接着用的会话：风的 --resume（编号或回执目录）、Marvis 的 --continue 回执目录指着的对话。
+function queuedRefs(cfg) {
+  const out = new Set();
+  if (!cfg.queueFile) return out;
+  let q;
+  try {
+    q = JSON.parse(fs.readFileSync(cfg.queueFile, 'utf8'));
+  } catch {
+    return out;
+  }
+  const items = Array.isArray(q) ? q : q && Array.isArray(q.items) ? q.items : [];
+  for (const it of items) {
+    const args = Array.isArray(it && it.参数) ? it.参数.map(String) : [];
+    for (let i = 0; i + 1 < args.length; i++) {
+      if (args[i] === '--resume') {
+        const sid = resumeSessionId(args[i + 1]);
+        if (sid) out.add(sid);
+      } else if (args[i] === '--continue') {
+        const k = convKeyIn(args[i + 1]);
+        if (k) out.add(k);
+      }
+    }
+  }
+  return out;
+}
+
+// Marvis 对话在账号目录 workspace 下的同名文件夹；找不到返回空串。
+function marvisWorkspaceDir(cfg, id) {
+  if (!cfg.marvisUserRoot) return '';
+  let users;
+  try {
+    users = fs.readdirSync(cfg.marvisUserRoot, { withFileTypes: true });
+  } catch {
+    return '';
+  }
+  for (const u of users) {
+    if (!u.isDirectory()) continue;
+    const p = path.join(cfg.marvisUserRoot, u.name, 'workspace', id);
+    if (fs.existsSync(p)) return p;
+  }
+  return '';
+}
+
+function marvisStatusOf(u) {
+  if (!u) return '';
+  if (u.status) return String(u.status);
+  const m = /(?:^|&)status=([^&]*)/.exec(String(u.params || ''));
+  return m ? decodeURIComponent(m[1]) : '';
+}
+
+function defaultReadMarvis(cfg) {
+  let r;
+  try {
+    r = cp.spawnSync(process.execPath, [cfg.marvisScript, '--list-convs'], {
+      encoding: 'utf8',
+      timeout: 30000,
+      windowsHide: true,
+      env: { ...process.env, PAI_MARVIS_NO_LAUNCH: '1' },
+    });
+  } catch {
+    return { ok: false, convs: [] };
+  }
+  if (r.error || r.status !== 0) return { ok: false, convs: [] };
+  const line =
+    String(r.stdout || '')
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .pop() || '';
+  try {
+    const o = JSON.parse(line);
+    return { ok: o.ok !== false, convs: Array.isArray(o.convs) ? o.convs : [] };
+  } catch {
+    return { ok: false, convs: [] };
+  }
+}
+
+function readMarvisState(cfg, deps) {
+  const v = typeof deps.readMarvis === 'function' ? deps.readMarvis() : defaultReadMarvis(cfg);
+  if (Array.isArray(v)) return { ok: true, convs: v };
+  if (v && Array.isArray(v.convs)) return { ok: v.ok !== false, convs: v.convs };
+  return { ok: false, convs: [] };
+}
+
+function deleteMarvisConv(cfg, id, deps) {
+  if (typeof deps.deleteMarvis === 'function') return deps.deleteMarvis(id);
+  const r = cp.spawnSync(process.execPath, [cfg.marvisScript, '--delete', id], {
+    encoding: 'utf8',
+    timeout: 120000,
+    windowsHide: true,
+    env: { ...process.env, PAI_MARVIS_NO_LAUNCH: '1' },
+  });
+  if (r.error || r.status !== 0) {
+    throw new Error(
+      `Marvis 界面删除失败：${String(r.stderr || r.stdout || r.error || '').slice(0, 300)}`,
+    );
+  }
+  return true;
+}
+
+function ledgerSections(root) {
+  const found = [];
+  let projects;
+  try {
+    projects = fs.readdirSync(root, { withFileTypes: true });
+  } catch {
+    return found;
+  }
+  for (const proj of projects) {
+    if (!proj.isDirectory()) continue;
+    const handoff = path.join(root, proj.name, '交接');
+    let batches;
+    try {
+      batches = fs.readdirSync(handoff, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const batch of batches) {
+      if (!batch.isDirectory()) continue;
+      const p = path.join(handoff, batch.name, '台账.md');
+      try {
+        const lines = fs.readFileSync(p, 'utf8').split(/\r?\n/);
+        const body = [];
+        let inside = false;
+        for (const line of lines) {
+          if (!inside && line.includes('在用的辅助蜂群会话')) {
+            inside = true;
+            continue;
+          }
+          if (inside && /^##\s/.test(line)) break;
+          if (inside) body.push(line);
+        }
+        if (inside) found.push(body.join('\n'));
+      } catch {
+        /* 读不到就当没写 */
+      }
+    }
+  }
+  return found;
+}
+
+function collect(cfg, deps = {}) {
+  const registry = readRegistry(cfg.registry);
+  const all = new Map();
+  for (const [id, v] of Object.entries(registry)) {
+    const rec = v && typeof v === 'object' ? v : {};
+    all.set(id, {
+      id,
+      cli: String(rec.cli || ''),
+      cwd: String(rec.cwd || ''),
+      at: String(rec.at || ''),
+      registered: true,
+    });
+  }
+  let fengFiles = [];
+  try {
+    fengFiles = fs.readdirSync(cfg.fengDir).filter((n) => n.endsWith('.jsonl'));
+  } catch {
+    /* 还没有会话 */
+  }
+  for (const n of fengFiles) {
+    const id = n.slice(0, -'.jsonl'.length);
+    if (!all.has(id)) all.set(id, { id, cli: '风', cwd: '', at: '', registered: false });
+  }
+  const sections = ledgerSections(cfg.ledgerRoot);
+  // 登记表里没有 Marvis 对话时，连侧栏都不去读；避免为了清风会话去碰用户正在用的 Marvis。
+  const hasMarvis = [...all.values()].some((s) => String(s.cli).toLowerCase() === 'marvis');
+  const marvis = hasMarvis ? readMarvisState(cfg, deps) : { ok: true, convs: [] };
+  const marvisById = new Map(marvis.convs.map((u) => [String(u.key || u.id || ''), u]));
+  const referenced = hasMarvis ? referencedConvIds(cfg) : new Set();
+  const queued = queuedRefs(cfg);
+  const now = Date.now();
+  const out = [];
+  for (const s of all.values()) {
+    s.queued = queued.has(s.id); // 待派队列里还要 --resume / --continue 接着用的，--force 也不删
+    if (String(s.cli).toLowerCase() === 'marvis') {
+      s.paths = [];
+      s.bytes = 0;
+      s.lastMs = 0;
+      s.marvis = true;
+      const ui = marvisById.get(s.id);
+      s.uiStatus = marvisStatusOf(ui);
+      if (!marvis.ok) s.status = '读不到界面';
+      else if (ui && /in_progress|running|requires_action/i.test(s.uiStatus)) s.status = '在跑';
+      else if (referenced.has(s.id) || queued.has(s.id)) s.status = '在用';
+      else if (ui) s.status = '可清理';
+      // 侧栏只画最近一页：没画出来但 workspace 文件夹还在，对话就还在，删的时候往下滚着找
+      else if (marvisWorkspaceDir(cfg, s.id)) s.status = '侧栏下面';
+      else s.status = '已不在';
+      out.push(s);
+      continue;
+    }
+    s.paths = findPaths(s, cfg);
+    const stat = statPaths(s.paths);
+    s.bytes = stat.bytes;
+    s.lastMs = stat.lastMs;
+    // Claude 的会话由用户自己删（用户 2026-11-23：「claude的会话我自己删」），只列不删
+    if (String(s.cli).toLowerCase() === 'claude') s.status = '用户自己删';
+    else if (stat.lastMs && now - stat.lastMs < FRESH_MS) s.status = '在跑';
+    else if (queued.has(s.id) || sections.some((text) => text.includes(s.id))) s.status = '在用';
+    else if (!s.paths.length) s.status = '已不在';
+    else s.status = '可清理';
+    out.push(s);
+  }
+  out.sort((a, b) => (a.cli + a.id).localeCompare(b.cli + b.id));
+  return out;
+}
+
+// 明确指定的会话：在跑一律不删；在用只有 --force 才放行；找不到文件的没东西可删。
+// 交回不到 N 分钟的也不删：留着给主会话验收、排返工续用，这条不受 --force 影响。
+// 另外两条硬保护：回执还写着「等回答」的对话不删（超 24 小时照删，并在原因里写明）；风会话交回 6 小时内不删。
+// 待派队列里还要接着用的（s.queued），连 --force 也不删。
+// 其余只删 7 天以前的：文件最后改动不到 7 天就留着，这条也不受 --force 影响。
+function plan(sessions, o, handbacks = new Map(), allHandbacks = new Map(), now = Date.now()) {
+  // 保留原因：优先等回答、风 6 小时，其次原来的「交回不到 N 分钟」；没命中就用原来的 handbacks 口径，保持旧调用兼容。
+  const holdReason = (s) => {
+    const info = allHandbacks.get(s.id);
+    if (!info) return handbacks.has(s.id) ? `交回不到 ${o.交回后分钟} 分钟，留着验收或返工` : '';
+    const age = now - info.atMs;
+    if (info.等回答 && age < ASK_HANDBACK_KEEP_MS) return '回执还写着等回答，没被回答或停掉，不删';
+    if (info.来源 === '风' && age < Math.max(FENG_HANDBACK_KEEP_MS, (o.交回后分钟 || 0) * 60000))
+      return '风会话交回不到 6 小时，留着续用';
+    if (info.来源 === 'Marvis' && age < (o.交回后分钟 || 0) * 60000)
+      return `交回不到 ${o.交回后分钟} 分钟，留着验收或返工`;
+    return '';
+  };
+  // 等回答超过 24 小时照删，把原因写进计划（emitPlan 会输出，就是日志）。
+  const deleteLog = (s) => {
+    const info = allHandbacks.get(s.id);
+    return info && info.等回答 && now - info.atMs >= ASK_HANDBACK_KEEP_MS
+      ? '等回答已超 24 小时，照删'
+      : '';
+  };
+  // 7 天门槛：s.lastMs 是会话文件最后改动时刻，不到 7 天一律留着（不受 --force 影响）。
+  const tooNew = (s) =>
+    s.lastMs && now - s.lastMs < SESSION_DELETE_AGE_MS ? '不到 7 天，留着续用' : '';
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  const picked = [];
+  if (o.ids.length) {
+    for (const id of o.ids) {
+      const s = byId.get(id);
+      if (!s)
+        picked.push({
+          cli: '',
+          id,
+          at: '',
+          lastMs: 0,
+          bytes: 0,
+          paths: [],
+          status: '已不在',
+          action: 'skip',
+          reason: '登记的会话表里没有这个编号',
+        });
+      else if (s.marvis) {
+        if (s.status === '在跑')
+          picked.push({ ...s, action: 'skip', reason: '侧栏显示还在跑或等确认，不删' });
+        else if (s.status === '读不到界面')
+          picked.push({ ...s, action: 'skip', reason: 'Marvis 界面读不到，不猜它跑没跑' });
+        else if (s.status === '已不在')
+          picked.push({ ...s, action: 'skip', reason: 'Marvis 侧栏里已经没有这个对话' });
+        else if (s.queued)
+          picked.push({ ...s, action: 'skip', reason: '待派队列里还要接着用，不删' });
+        else if (s.status === '在用' && !o.force)
+          picked.push({
+            ...s,
+            action: 'skip',
+            reason: '交接回执或待派队列还指着这个对话，要删就加 --force',
+          });
+        else if (holdReason(s)) picked.push({ ...s, action: 'skip', reason: holdReason(s) });
+        else picked.push({ ...s, action: 'delete', reason: deleteLog(s) });
+      } else if (s.status === '用户自己删')
+        picked.push({ ...s, action: 'skip', reason: 'Claude 的会话由用户自己删' });
+      else if (s.status === '在跑')
+        picked.push({ ...s, action: 'skip', reason: '最近 15 分钟有改动，还在跑' });
+      else if (s.queued)
+        picked.push({ ...s, action: 'skip', reason: '待派队列里还要接着用，不删' });
+      else if (s.status === '在用' && !o.force)
+        picked.push({ ...s, action: 'skip', reason: '台账或待派队列标着在用，要删就加 --force' });
+      else if (!s.paths.length)
+        picked.push({ ...s, action: 'skip', reason: '按名字找不到会话文件' });
+      else if (holdReason(s)) picked.push({ ...s, action: 'skip', reason: holdReason(s) });
+      else if (tooNew(s)) picked.push({ ...s, action: 'skip', reason: tooNew(s) });
+      else picked.push({ ...s, action: 'delete', reason: deleteLog(s) });
+    }
+  } else {
+    for (const s of sessions) {
+      const cleanable = s.status === '可清理' || s.status === '侧栏下面';
+      if (!cleanable) picked.push({ ...s, action: 'skip', reason: `状态是${s.status}` });
+      else if (s.queued)
+        picked.push({ ...s, action: 'skip', reason: '待派队列里还要接着用，不删' });
+      else if (holdReason(s)) picked.push({ ...s, action: 'skip', reason: holdReason(s) });
+      else if (tooNew(s)) picked.push({ ...s, action: 'skip', reason: tooNew(s) });
+      else picked.push({ ...s, action: 'delete', reason: deleteLog(s) });
+    }
+  }
+  return picked;
+}
+
+function humanSize(n) {
+  if (!n) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let v = n;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${i === 0 ? v : v.toFixed(1)} ${units[i]}`;
+}
+
+function timeText(ms) {
+  return ms ? new Date(ms).toISOString() : '（无文件）';
+}
+
+function emitList(sessions, out, json) {
+  for (const s of sessions) {
+    if (json)
+      out(
+        JSON.stringify({
+          家名: s.cli,
+          会话编号: s.id,
+          登记时间: s.at || '（未登记）',
+          最后改动时间: timeText(s.lastMs),
+          占用大小: humanSize(s.bytes),
+          字节: s.bytes,
+          状态: s.status,
+          路径: s.paths,
+        }),
+      );
+    else
+      out(
+        [s.cli, s.id, s.at || '（未登记）', timeText(s.lastMs), humanSize(s.bytes), s.status].join(
+          '\t',
+        ),
+      );
+  }
+}
+
+function emitPlan(items, out, json) {
+  for (const it of items) {
+    const row = {
+      家名: it.cli,
+      会话编号: it.id,
+      状态: it.status,
+      动作: it.action,
+      原因: it.reason,
+      路径: it.paths,
+    };
+    if (json) out(JSON.stringify(row));
+    else
+      out(
+        `${it.action === 'delete' ? '删' : '留'}\t${it.cli}\t${it.id}\t${it.status}${it.reason ? `\t${it.reason}` : ''}\n  ${it.paths.join('\n  ')}`,
+      );
+  }
+}
+
+function recycleBatch(paths, progress) {
+  if (progress) process.stderr.write(`送回收站 ${paths.length} 项...\n`);
+  const quoted = paths.map((p) => `  '${p.replace(/'/g, "''")}'`).join(',\n');
+  const script = [
+    'Add-Type -AssemblyName Microsoft.VisualBasic',
+    '$paths = @(',
+    quoted,
+    ')',
+    'foreach ($p in $paths) {',
+    '  if (Test-Path -LiteralPath $p -PathType Leaf) {',
+    '    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs, [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin)',
+    '  } elseif (Test-Path -LiteralPath $p -PathType Container) {',
+    '    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs, [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin)',
+    '  }',
+    '}',
+  ].join('\n');
+  const encoded = Buffer.from(script, 'utf16le').toString('base64');
+  const r = cp.spawnSync(
+    'powershell',
+    ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+    { encoding: 'utf8', timeout: 120000, windowsHide: true },
+  );
+  if (r.error || r.status !== 0)
+    throw new Error(
+      `删进回收站失败：${(r.stderr || r.error || r.stdout || '').toString().slice(0, 500)}`,
+    );
+}
+
+// 分批：一批最多 200 项，路径总字数不过 maxChars。-EncodedCommand 是脚本转 UTF-16 再 base64，
+// 字数约乘 2.7，Windows 一条命令行上限 32767 字，按 10000 字切才不报 ENAMETOOLONG（2026-11-23 临时目录 209 项实测超过）。
+function splitBatches(paths, maxChars = 10000, maxCount = 200) {
+  const out = [];
+  let batch = [];
+  let size = 0;
+  for (const p of paths) {
+    const len = String(p).length + 6;
+    if (batch.length && (batch.length >= maxCount || size + len > maxChars)) {
+      out.push(batch);
+      batch = [];
+      size = 0;
+    }
+    batch.push(p);
+    size += len;
+  }
+  if (batch.length) out.push(batch);
+  return out;
+}
+
+// 量大时分批送，不弹确认；进度写 stderr。
+function recycle(paths) {
+  const debug = !!process.env.PAI_CLEAN_PROGRESS;
+  for (const batch of splitBatches(paths)) recycleBatch(batch, debug);
+}
+
+// === 临时目录清理：按前缀认我们留下的东西，豁免规则集中在这里 ===
+
+// .lock 文件里记的进程还活着就不动。lock 内容是 JSON（pid / until / token 之类）。
+function lockOwnerAlive(p) {
+  let o;
+  try {
+    o = JSON.parse(fs.readFileSync(p, 'utf8'));
+  } catch {
+    return false;
+  }
+  const pid = Number(o.pid || o.进程号 || 0);
+  if (!pid || !Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e && e.code === 'EPERM';
+  }
+}
+
+// 一个顶层临时项是不是程序运行时文件：_MEI*、.dll、.node 这类。
+function isRuntimeFile(name) {
+  return TEMP_CLEAN_CONFIG.运行时文件.some((re) => re.test(name));
+}
+
+// 判断某个临时项为什么要留下；返回空串表示可清。
+function tempKeepReason(e, full, cfg, sec) {
+  const name = e.name;
+  const tmp = path.resolve(cfg.tempDir || os.tmpdir());
+  // 受保护：%TEMP%\claude\ 整个目录
+  if (path.resolve(full) === path.join(tmp, TEMP_CLEAN_CONFIG.受保护目录))
+    return '受保护目录（临时目录里的 claude）';
+  // 程序运行时文件
+  if (isRuntimeFile(name)) return '程序运行时文件（_MEI*/.dll/.node 这类）';
+  // 30 分钟内改动过
+  if (sec.now - sec.mtimeMs < TEMP_CLEAN_CONFIG.新鲜期毫秒) return '30 分钟内改动过';
+  // lock 文件里记的进程还活着
+  if (name.endsWith('.lock') && lockOwnerAlive(full)) return 'lock 文件里记的进程还活着';
+  // 目录里带活进程 lock（例如 收尾清理锁-* 里有 pai-marvis-*.lock）
+  if (e.isDirectory()) {
+    let alive = false;
+    try {
+      for (const sub of fs.readdirSync(full))
+        if (sub.endsWith('.lock') && lockOwnerAlive(path.join(full, sub))) {
+          alive = true;
+          break;
+        }
+    } catch {
+      /* 读不到就不据此豁免 */
+    }
+    if (alive) return '目录里有 lock 记的进程还活着';
+  }
+  return '';
+}
+
+// 扫描临时目录顶层，分出「按前缀命中的」和「调研抓取的网页副本/截图」。
+function scanTemp(cfg) {
+  const tmp = path.resolve(cfg.tempDir || os.tmpdir());
+  const now = Date.now();
+  const hits = [];
+  const research = [];
+  let entries;
+  try {
+    entries = fs.readdirSync(tmp, { withFileTypes: true });
+  } catch {
+    return { hits, research, tmp };
+  }
+  for (const e of entries) {
+    const full = path.join(tmp, e.name);
+    // 受保护目录 %TEMP%\claude\ 单独列出来（即便不命中前缀），让人看见它被保护。
+    if (path.resolve(full) === path.join(tmp, TEMP_CLEAN_CONFIG.受保护目录)) {
+      hits.push({
+        name: e.name,
+        path: full,
+        prefix: '',
+        bytes: sizeOf(full),
+        mtimeMs: 0,
+        action: 'skip',
+        reason: '受保护目录（临时目录里的 claude）',
+      });
+      continue;
+    }
+    const prefix = TEMP_CLEAN_CONFIG.前缀.find((p) => e.name.startsWith(p));
+    if (prefix) {
+      let st,
+        mtimeMs = 0;
+      try {
+        st = fs.statSync(full);
+        mtimeMs = st.mtimeMs;
+      } catch {
+        /* 刚被别人删掉 */
+      }
+      const keepReason = tempKeepReason(e, full, cfg, { now, mtimeMs });
+      hits.push({
+        name: e.name,
+        path: full,
+        prefix,
+        bytes: sizeOf(full),
+        mtimeMs,
+        action: keepReason ? 'skip' : 'delete',
+        reason: keepReason,
+      });
+      continue;
+    }
+    // 调研抓取的网页副本和截图：不在前缀名单里，先不动，列出来。
+    if (
+      TEMP_CLEAN_CONFIG.调研网页副本.some((re) => re.test(e.name)) ||
+      TEMP_CLEAN_CONFIG.调研截图.some((re) => re.test(e.name))
+    ) {
+      let bytes = 0,
+        mtimeMs = 0;
+      try {
+        const st = fs.statSync(full);
+        bytes = sizeOf(full);
+        mtimeMs = st.mtimeMs;
+      } catch {
+        /* 跳过 */
+      }
+      research.push({ name: e.name, path: full, bytes, mtimeMs });
+    }
+  }
+  hits.sort((a, b) => a.prefix.localeCompare(b.prefix, 'zh') || a.name.localeCompare(b.name, 'zh'));
+  research.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+  return { hits, research, tmp };
+}
+
+function emitTemp(items, out, json) {
+  for (const it of items) {
+    if (json)
+      out(
+        JSON.stringify({
+          类别: '临时目录',
+          前缀: it.prefix,
+          名称: it.name,
+          动作: it.action,
+          原因: it.reason,
+          字节: it.bytes,
+          路径: it.path,
+        }),
+      );
+    else
+      out(
+        `${it.action === 'delete' ? '删' : '留'}\t临时\t${it.prefix}\t${it.name}\t${humanSize(it.bytes)}${it.reason ? `\t${it.reason}` : ''}`,
+      );
+  }
+}
+
+function tempSummary(items) {
+  const del = items.filter((i) => i.action === 'delete');
+  const keep = items.filter((i) => i.action === 'skip');
+  const byPrefix = {};
+  for (const it of del) {
+    const k = it.prefix;
+    if (!byPrefix[k]) byPrefix[k] = { count: 0, bytes: 0 };
+    byPrefix[k].count++;
+    byPrefix[k].bytes += it.bytes;
+  }
+  const byReason = {};
+  for (const it of keep) byReason[it.reason] = (byReason[it.reason] || 0) + 1;
+  return {
+    deleted: del.length,
+    deletedBytes: del.reduce((a, b) => a + b.bytes, 0),
+    kept: keep.length,
+    keptBytes: keep.reduce((a, b) => a + b.bytes, 0),
+    byPrefix,
+    byReason,
+  };
+}
+
+function apply(paths, cfg) {
+  if (!paths.length) return;
+  if (cfg.trash) {
+    fs.mkdirSync(cfg.trash, { recursive: true });
+    for (const p of paths) {
+      const name = `${path.basename(p)}-${Date.now()}-${Math.floor(Math.random() * 100000)}`;
+      fs.renameSync(p, path.join(cfg.trash, name));
+    }
+    return;
+  }
+  recycle(paths);
+}
+
+function run(cfg, o, out, deps = {}) {
+  const sessions = collect(cfg, deps);
+  const now = Date.now();
+  const handbacks = recentHandbackIds(cfg, o.交回后分钟, now);
+  const allHandbacks = allHandbackInfo(cfg, now);
+  // 临时目录扫描：--clean / --list 都认一遍（--list 只列不删）
+  const scanned = scanTemp(cfg);
+  const temp = scanned.hits;
+  const tempStat = tempSummary(temp);
+  if (o.list) {
+    emitList(sessions, out, o.json);
+    emitTemp(temp, out, o.json);
+    return { sessions, items: [], temp, tempStat, research: scanned.research, deletedIds: [] };
+  }
+  const items = plan(sessions, o, handbacks, allHandbacks, now);
+  emitPlan(items, out, o.json);
+  emitTemp(temp, out, o.json);
+  if (o.dryRun)
+    return { sessions, items, temp, tempStat, research: scanned.research, deletedIds: [] };
+  const paths = [];
+  const ids = [];
+  const marvisIds = [];
+  const hiddenIds = [];
+  for (const it of items) {
+    if (it.action !== 'delete') continue;
+    if (String(it.cli).toLowerCase() === 'marvis')
+      (it.status === '侧栏下面' ? hiddenIds : marvisIds).push(it.id);
+    else {
+      paths.push(...it.paths);
+      ids.push(it.id);
+    }
+  }
+  // 侧栏上看得见的先删，删完更早的那页才会露出来
+  marvisIds.push(...hiddenIds);
+  apply(paths, cfg);
+  // 顺带清 %TEMP% 里按前缀认出来的东西：一律送回收站，分批循环送，不弹确认。
+  apply(
+    temp.filter((t) => t.action === 'delete').map((t) => t.path),
+    cfg,
+  );
+  // Marvis 对话走它界面里的删除，不留副本（用户 2026-11-23：「不要弄副本，直接进回收站。用完即删」）
+  for (const id of marvisIds) {
+    try {
+      deleteMarvisConv(cfg, id, deps);
+      ids.push(id);
+    } catch (e) {
+      out(`留\tMarvis\t${id}\t删除失败\t${e.message}`);
+    }
+  }
+  // 文件已经没了的登记也一并划掉，免得登记表越积越长；Marvis 读不到界面时不算已不在。
+  const gone = sessions.filter((s) => s.status === '已不在').map((s) => s.id);
+  if (ids.length || gone.length) {
+    const registry = readRegistry(cfg.registry);
+    for (const id of [...ids, ...gone]) delete registry[id];
+    writeRegistry(cfg, registry);
+  }
+  return { sessions, items, temp, tempStat, research: scanned.research, deletedIds: ids };
+}
+
+let selftestPrefixRank = [];
+function selftest() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), '清理辅助蜂群会话-'));
+  const fails = [];
+  const ok = (name, cond) => {
+    if (!cond) fails.push(name);
+  };
+  const mk = (rel) => fs.mkdirSync(path.join(root, rel), { recursive: true });
+  const file = (rel) => {
+    const p = path.join(root, rel);
+    fs.writeFileSync(p, '假内容，不看内容');
+    return p;
+  };
+  const old = (t) => {
+    fs.utimesSync(t, new Date(Date.now() - 10 * 86400000), new Date(Date.now() - 10 * 86400000));
+  };
+  const ageMs = (t, ms) => {
+    fs.utimesSync(t, new Date(Date.now() - ms), new Date(Date.now() - ms));
+  };
+  const snapshot = () => {
+    const out = [];
+    const walk = (d) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        const p = path.join(d, e.name);
+        if (e.isDirectory()) walk(p);
+        else out.push(path.relative(root, p));
+      }
+    };
+    walk(root);
+    return out.sort().join('\n');
+  };
+  try {
+    const cfg = {
+      home: path.join(root, 'home'),
+      fengDir: path.join(root, '风', 'sessions'),
+      ledgerRoot: path.join(root, '项目'),
+      registry: path.join(root, '登记表.json'),
+      trash: path.join(root, '回收站'),
+      // 自测：临时目录也造假，绝不扫真实的 %TEMP%
+      tempDir: path.join(root, '临时目录'),
+      handoffRoots: [path.join(root, '项目/projX/交接')],
+      queueFile: path.join(root, '待派.json'),
+      receiptRoot: path.join(root, '回执'),
+      marvisUserRoot: path.join(root, 'MarvisUser'),
+    };
+    for (const rel of [
+      'home/.codebuddy/projects/projA',
+      'home/.codebuddy/file-history',
+      'home/.codebuddy/tasks',
+      'home/.codebuddy/todos',
+      'home/.codebuddy/logs/sessions/projA',
+      'home/.qoder-cn/projects/projB',
+      'home/.qoder-cn/file-history',
+      'home/.qoder-cn/tasks',
+      'home/.qoder-cn/todos',
+      'home/.qoder-cn/logs/sessions/projB',
+      'home/.claude/projects/projC',
+      'home/.claude/file-history',
+      'home/.claude/tasks',
+      'home/.claude/todos',
+      'home/.claude/logs/sessions/projC',
+      '风/sessions',
+      '项目/projX/交接/批次A',
+      '项目/projY/交接/批次B/更深',
+      'MarvisUser/u1/workspace/marvis-clean',
+      'MarvisUser/u1/workspace/marvis-hidden',
+      '队列回执/回执-续',
+      '回执/回执-新',
+      '回执/回执-新马',
+      '回执/回执-旧',
+      '回执/回执-未写简报',
+      '回执/回执-未写简报旧',
+      '回执/回执-等回答',
+      '回执/回执-等回答旧',
+      '回执/回执-风新',
+      '回执/回执-风旧',
+      '回执/回执-续风',
+      '回执/回执-风周',
+    ])
+      mk(rel);
+    const runPath = file('home/.codebuddy/projects/projA/sess-run.jsonl');
+    const usedPath = file('home/.qoder-cn/file-history/sess-used.json');
+    const cleanPath = file('home/.codebuddy/tasks/sess-clean.json');
+    const deepPath = file('home/.codebuddy/tasks/sess-deep.json');
+    const piPath = file('风/sessions/sess-pi.jsonl');
+    const claudePath = file('home/.claude/projects/projC/sess-claude-clean.jsonl');
+    const configPath = file('home/.codebuddy/projects/projA/config.json');
+    const queuedPath = file('风/sessions/sess-queued.jsonl');
+    const freshPath = file('风/sessions/sess-fresh.jsonl');
+    const oldHandPath = file('风/sessions/sess-oldhand.jsonl');
+    const windNewPath = file('风/sessions/sess-wind-new.jsonl');
+    const windOldPath = file('风/sessions/sess-wind-old.jsonl');
+    const windWeekPath = file('风/sessions/sess-wind-week.jsonl');
+    const queuedDirPath = file('风/sessions/sess-queued-dir.jsonl');
+    const threeDayPath = file('风/sessions/sess-three-days.jsonl');
+    old(windNewPath);
+    old(windOldPath);
+    old(windWeekPath);
+    old(queuedDirPath);
+    ageMs(threeDayPath, 3 * 86400000);
+    file('MarvisUser/u1/workspace/marvis-clean/产物.txt');
+    file('MarvisUser/u1/workspace/marvis-hidden/产物.txt');
+    for (const p of [
+      usedPath,
+      cleanPath,
+      deepPath,
+      piPath,
+      claudePath,
+      configPath,
+      queuedPath,
+      freshPath,
+      oldHandPath,
+    ])
+      old(p);
+    fs.writeFileSync(
+      cfg.registry,
+      JSON.stringify(
+        {
+          'sess-run': { cli: 'codebuddy', cwd: '/a', at: '2026-11-19T10:00:00.000Z' },
+          'sess-used': { cli: 'qoderclicn', cwd: '/b', at: '2026-11-19T11:00:00.000Z' },
+          'sess-clean': { cli: 'codebuddy', cwd: '/c', at: '2026-11-19T12:00:00.000Z' },
+          'sess-pi': { cli: '风', cwd: '/d', at: '2026-11-19T13:00:00.000Z' },
+          'sess-claude-clean': { cli: 'claude', cwd: '/dc', at: '2026-11-22T13:00:00.000Z' },
+          'sess-deep': { cli: 'codebuddy', cwd: '/f', at: '2026-11-19T14:30:00.000Z' },
+          'sess-missing': { cli: 'codebuddy', cwd: '/e', at: '2026-11-19T14:00:00.000Z' },
+          'sess-fresh': { cli: '风', cwd: '/hf', at: '2026-11-19T15:00:00.000Z' },
+          'sess-oldhand': { cli: '风', cwd: '/ho', at: '2026-11-19T15:30:00.000Z' },
+          'marvis-run': { cli: 'Marvis', cwd: '/m1', at: '2026-11-20T10:00:00.000Z' },
+          'marvis-used': { cli: 'Marvis', cwd: '/m2', at: '2026-11-20T11:00:00.000Z' },
+          'marvis-clean': { cli: 'Marvis', cwd: '/m3', at: '2026-11-20T12:00:00.000Z' },
+          'marvis-gone': { cli: 'Marvis', cwd: '/m4', at: '2026-11-20T13:00:00.000Z' },
+          'marvis-hidden': { cli: 'Marvis', cwd: '/m5', at: '2026-11-20T14:00:00.000Z' },
+          'marvis-queued': { cli: 'Marvis', cwd: '/m6', at: '2026-11-20T15:00:00.000Z' },
+          'marvis-fresh': { cli: 'Marvis', cwd: '/m7', at: '2026-11-20T15:30:00.000Z' },
+          'marvis-pending': { cli: 'Marvis', cwd: '/m8', at: '2026-11-20T15:40:00.000Z' },
+          'marvis-pending-old': { cli: 'Marvis', cwd: '/m9', at: '2026-11-20T15:45:00.000Z' },
+          'marvis-ask': { cli: 'Marvis', cwd: '/ma', at: '2026-11-20T16:00:00.000Z' },
+          'marvis-ask-old': { cli: 'Marvis', cwd: '/mb', at: '2026-11-20T16:05:00.000Z' },
+        },
+        null,
+        1,
+      ),
+    );
+    // 待派队列：风要 --resume sess-queued，Marvis 要 --continue 一个指着 marvis-queued 的回执目录
+    fs.writeFileSync(
+      path.join(root, '队列回执/回执-续/运行信息.json'),
+      JSON.stringify({ 对话编号: 'marvis-queued' }),
+    );
+    fs.writeFileSync(
+      cfg.queueFile,
+      JSON.stringify([
+        { 辅助蜂群: '风', 参数: ['--cli', '风', '--resume', 'sess-queued', '--out', 'x'] },
+        {
+          辅助蜂群: '风',
+          参数: ['--cli', '风', '--resume', path.join(root, '回执/回执-续风'), '--out', 'z'],
+        },
+        {
+          辅助蜂群: 'Marvis',
+          参数: ['--out', 'y', '--continue', path.join(root, '队列回执/回执-续')],
+        },
+      ]),
+    );
+    fs.writeFileSync(
+      path.join(root, '项目/projX/交接/批次A/台账.md'),
+      '# 台账\n\n## 在用的辅助蜂群会话\n- sess-used\n\n## 别的\nsess-clean\n',
+    );
+    fs.writeFileSync(
+      path.join(root, '项目/projY/交接/批次B/更深/台账.md'),
+      '# 台账\n\n## 在用的辅助蜂群会话\n- sess-deep\n',
+    );
+    mk('项目/projX/交接/批次M/回执-用');
+    fs.writeFileSync(
+      path.join(root, '项目/projX/交接/批次M/回执-用/运行信息.json'),
+      JSON.stringify({ 对话编号: 'marvis-used' }),
+    );
+    fs.writeFileSync(
+      path.join(root, '回执/回执-新/简报.txt'),
+      '状态：做完\nsession_id：sess-fresh\n',
+    );
+    fs.writeFileSync(path.join(root, '回执/回执-新马/简报.txt'), '状态：做完\n');
+    fs.writeFileSync(
+      path.join(root, '回执/回执-新马/运行信息.json'),
+      JSON.stringify({ 对话编号: 'marvis-fresh' }),
+    );
+    fs.writeFileSync(
+      path.join(root, '回执/回执-旧/简报.txt'),
+      '状态：做完\nsession_id：sess-oldhand\n',
+    );
+    old(path.join(root, '回执/回执-旧/简报.txt'));
+    fs.writeFileSync(
+      path.join(root, '回执/回执-未写简报/运行信息.json'),
+      JSON.stringify({ 对话编号: 'marvis-pending', 结束: new Date().toISOString() }),
+    );
+    fs.writeFileSync(
+      path.join(root, '回执/回执-未写简报旧/运行信息.json'),
+      JSON.stringify({
+        对话编号: 'marvis-pending-old',
+        结束: new Date(Date.now() - 2 * 3600000).toISOString(),
+      }),
+    );
+    // 等回答回执：没被回答也没被停掉不删；超过 24 小时照删并写明原因
+    fs.writeFileSync(
+      path.join(root, '回执/回执-等回答/简报.txt'),
+      '状态：等回答；耗时 3 分；回执目录：等回答\n',
+    );
+    fs.writeFileSync(
+      path.join(root, '回执/回执-等回答/运行信息.json'),
+      JSON.stringify({ 对话编号: 'marvis-ask', 结束: new Date().toISOString() }),
+    );
+    fs.writeFileSync(
+      path.join(root, '回执/回执-等回答旧/简报.txt'),
+      '状态：等回答；耗时 3 分；回执目录：等回答旧\n',
+    );
+    fs.writeFileSync(
+      path.join(root, '回执/回执-等回答旧/运行信息.json'),
+      JSON.stringify({ 对话编号: 'marvis-ask-old', 结束: new Date().toISOString() }),
+    );
+    ageMs(path.join(root, '回执/回执-等回答旧/简报.txt'), 25 * 3600000);
+    // 风会话交回：不到 6 小时留着续用，超过 6 小时照删
+    fs.writeFileSync(
+      path.join(root, '回执/回执-风新/简报.txt'),
+      '状态：做完\nsession_id：sess-wind-new\n',
+    );
+    fs.writeFileSync(
+      path.join(root, '回执/回执-风旧/简报.txt'),
+      '状态：做完\nsession_id：sess-wind-old\n',
+    );
+    ageMs(path.join(root, '回执/回执-风旧/简报.txt'), 7 * 3600000);
+    // 待派卡 --resume 给回执目录：会话编号在简报里，不在 --resume 的值里（W56c 事故）
+    fs.writeFileSync(
+      path.join(root, '回执/回执-续风/简报.txt'),
+      '状态：做完\nsession_id：sess-queued-dir\n',
+    );
+    fs.writeFileSync(
+      path.join(root, '回执/回执-风周/简报.txt'),
+      '状态：做完\nsession_id：sess-wind-week\n',
+    );
+    ageMs(path.join(root, '回执/回执-风周/简报.txt'), 8 * 86400000);
+
+    // === 临时目录造假：造各前缀的旧项、四类豁免项、调研项，统计各前缀留下多少 ===
+    const fakeTmp = cfg.tempDir;
+    mk('临时目录');
+    const tfile = (name, ageDays = 10) => {
+      const p = path.join(fakeTmp, name);
+      fs.writeFileSync(p, '假临时内容');
+      if (ageDays) old(p);
+      return p;
+    };
+    const tdir = (name, ageDays = 10) => {
+      const p = path.join(fakeTmp, name);
+      fs.mkdirSync(p, { recursive: true });
+      fs.writeFileSync(path.join(p, '内容.txt'), '假');
+      if (ageDays) old(p);
+      return p;
+    };
+    // 各前缀都造旧项（应清）
+    tfile('派子代理-旧.json');
+    tdir('派子代理-旧目录');
+    tfile('派Marvis信号-旧.json');
+    tdir('收尾清理锁-旧');
+    tfile('迭代信号-旧.json');
+    tdir('chat-hooks-旧');
+    tfile('feng-旧.log');
+    tfile('清理辅助蜂群会话-旧.json'); // 单测临时目录
+    tfile('git提交-自测-旧.json'); // 单测临时目录
+    tfile('资产对照-旧.json'); // 单测临时目录
+    // 豁免：30 分钟内改动过
+    tfile('派子代理-新鲜.json', 0);
+    // 豁免：lock 文件里进程还活着（当前进程一定活）
+    const liveLock = path.join(fakeTmp, '派子代理-活锁.lock');
+    fs.writeFileSync(liveLock, JSON.stringify({ pid: process.pid, until: Date.now() + 60000 }));
+    old(liveLock);
+    // 豁免：目录里有活进程的 lock
+    const liveDir = path.join(fakeTmp, '收尾清理锁-活');
+    fs.mkdirSync(liveDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(liveDir, 'pai-marvis-1.lock'),
+      JSON.stringify({ pid: process.pid, until: Date.now() + 60000 }),
+    );
+    old(liveDir);
+    // 豁免：%TEMP%\claude\（受保护目录，即便名字带前缀也不动）
+    tdir('claude');
+    // 豁免：程序运行时文件（_MEI*/.dll/.node），即便名字带前缀也不动
+    tfile('feng-_MEI1234');
+    tfile('feng-运行.dll');
+    tfile('feng-运行.node');
+    // 调研抓取的网页副本和截图：不在前缀名单，只列不删
+    tfile('调研页.html');
+    tfile('ScreenShot_2026-11-22_测试.png');
+    // 完全无关的项
+    tfile('别人家的东西.txt');
+
+    // === 临时目录清理自测（造完假项立刻扫，run 真删后文件就没了）===
+    const scanned = scanTemp(cfg);
+    const hitByName = Object.fromEntries(scanned.hits.map((h) => [h.name, h]));
+    ok(
+      '临时目录按前缀认，不认无关项',
+      !!hitByName['派子代理-旧.json'] &&
+        !!hitByName['派Marvis信号-旧.json'] &&
+        !!hitByName['收尾清理锁-旧'] &&
+        !!hitByName['迭代信号-旧.json'] &&
+        !!hitByName['chat-hooks-旧'] &&
+        !!hitByName['feng-旧.log'] &&
+        !!hitByName['清理辅助蜂群会话-旧.json'] &&
+        !!hitByName['git提交-自测-旧.json'] &&
+        !('别人家的东西.txt' in hitByName) &&
+        !('调研页.html' in hitByName),
+    );
+    ok(
+      '30 分钟内改动过的不动',
+      hitByName['派子代理-新鲜.json'] &&
+        hitByName['派子代理-新鲜.json'].action === 'skip' &&
+        hitByName['派子代理-新鲜.json'].reason.includes('30 分钟'),
+    );
+    ok(
+      'lock 里进程还活着的不动（文件）',
+      hitByName['派子代理-活锁.lock'] && hitByName['派子代理-活锁.lock'].action === 'skip',
+    );
+    ok(
+      'lock 里进程还活着的不动（目录）',
+      hitByName['收尾清理锁-活'] && hitByName['收尾清理锁-活'].action === 'skip',
+    );
+    ok('claude 目录不动', hitByName['claude'] && hitByName['claude'].action === 'skip');
+    ok(
+      '运行时文件不动',
+      hitByName['feng-_MEI1234'].action === 'skip' &&
+        hitByName['feng-运行.dll'].action === 'skip' &&
+        hitByName['feng-运行.node'].action === 'skip',
+    );
+    ok(
+      '调研网页截图单列、不进清理命中',
+      scanned.research.length === 2 &&
+        scanned.research.some((r) => r.name === '调研页.html') &&
+        scanned.research.some((r) => r.name === 'ScreenShot_2026-11-22_测试.png'),
+    );
+    const ts = tempSummary(scanned.hits);
+    ok(
+      '临时汇总数得对',
+      ts.deleted === 10 &&
+        ts.kept === 7 &&
+        ts.byPrefix['派子代理-'].count === 2 &&
+        ts.byReason['30 分钟内改动过'] === 1,
+    );
+    // 交回用：按前缀数一数自测造的项，看哪几个前缀留得最多
+    const byPrefix = {};
+    for (const h of scanned.hits) if (h.prefix) byPrefix[h.prefix] = (byPrefix[h.prefix] || 0) + 1;
+    selftestPrefixRank = Object.entries(byPrefix)
+      .sort((a, b) => b[1] - a[1])
+      .map(([p, n]) => `${p}:${n}`);
+
+    const sections = ledgerSections(cfg.ledgerRoot);
+    const sectionText = sections.join('\n');
+    ok(
+      '台账只认固定三层',
+      sections.length === 1 &&
+        sectionText.includes('sess-used') &&
+        !sectionText.includes('sess-deep'),
+    );
+
+    // 假界面只读侧栏；用户自己开的 conv_user 不在登记表里，清理连列都不列它
+    const marvisUI = {
+      ok: true,
+      convs: [
+        { key: 'marvis-run', status: 'in_progress' },
+        { key: 'marvis-used', status: 'completed' },
+        { key: 'marvis-clean', status: 'completed' },
+        { key: 'marvis-queued', status: 'completed' },
+        { key: 'marvis-fresh', status: 'completed' },
+        { key: 'marvis-pending', status: 'completed' },
+        { key: 'marvis-pending-old', status: 'completed' },
+        { key: 'marvis-ask', status: 'completed' },
+        { key: 'marvis-ask-old', status: 'completed' },
+        { key: 'conv_user', status: 'completed' },
+      ],
+    };
+    const marvisDeleted = [];
+    const deps = {
+      readMarvis: () => marvisUI,
+      deleteMarvis: (id) => {
+        marvisDeleted.push(id);
+        return true;
+      },
+    };
+
+    const sessions = collect(cfg, deps);
+    const status = Object.fromEntries(sessions.map((s) => [s.id, s.status]));
+    ok(
+      '交回清单按简报编号和对话编号认，时间取简报修改时间',
+      recentHandbackIds(cfg, 30).has('sess-fresh') &&
+        recentHandbackIds(cfg, 30).has('marvis-fresh') &&
+        !recentHandbackIds(cfg, 30).has('sess-oldhand'),
+    );
+    ok(
+      '简报还没写出来时用运行信息的结束时间兜底，交回久的照删',
+      recentHandbackIds(cfg, 30).has('marvis-pending') &&
+        !recentHandbackIds(cfg, 30).has('marvis-pending-old'),
+    );
+    const heldPlan = plan(
+      sessions,
+      { ids: [], clean: true, force: false, 交回后分钟: 30 },
+      recentHandbackIds(cfg, 30),
+    );
+    const openPlan = plan(sessions, { ids: [], clean: true, force: false }, new Map());
+    const held = (items, id) => items.find((i) => i.id === id);
+    const allInfo = allHandbackInfo(cfg);
+    const askPlan = plan(
+      sessions,
+      { ids: [], clean: true, force: false, 交回后分钟: 0 },
+      new Map(),
+      allInfo,
+    );
+    ok(
+      '等回答状态从简报首行认出，风和 Marvis 分开记',
+      allInfo.get('marvis-ask').等回答 === true &&
+        allInfo.get('marvis-ask').来源 === 'Marvis' &&
+        allInfo.get('sess-wind-new').来源 === '风' &&
+        allInfo.get('sess-wind-new').等回答 === false,
+    );
+    ok(
+      '等回答没被回答或停掉不删，超 24 小时照删并写明原因',
+      held(askPlan, 'marvis-ask').action === 'skip' &&
+        held(askPlan, 'marvis-ask').reason.includes('等回答') &&
+        held(askPlan, 'marvis-ask-old').action === 'delete' &&
+        held(askPlan, 'marvis-ask-old').reason.includes('24 小时'),
+    );
+    ok(
+      '风会话交回 6 小时内不删，超过 6 小时照删',
+      held(askPlan, 'sess-wind-new').action === 'skip' &&
+        held(askPlan, 'sess-wind-new').reason.includes('6 小时') &&
+        held(askPlan, 'sess-wind-old').action === 'delete',
+    );
+    const forceQueued = plan(
+      sessions,
+      { ids: ['sess-queued', 'marvis-queued'], clean: false, force: true },
+      new Map(),
+      allInfo,
+    );
+    ok(
+      '待派队列还要接着用的会话加 --force 也不删',
+      forceQueued.every((i) => i.action === 'skip' && i.reason.includes('接着用')),
+    );
+    const dirQueued = plan(
+      sessions,
+      { ids: ['sess-queued-dir'], clean: false, force: true },
+      new Map(),
+      allInfo,
+    );
+    ok(
+      '待派卡 --resume 给回执目录时按简报 session_id 保护那个会话，加 --force 也不删',
+      dirQueued[0].action === 'skip' && dirQueued[0].reason.includes('接着用'),
+    );
+    ok(
+      '7 天以内的会话不删，7 天以前的照删',
+      held(askPlan, 'sess-three-days').action === 'skip' &&
+        held(askPlan, 'sess-three-days').reason.includes('7 天') &&
+        held(askPlan, 'sess-wind-week').action === 'delete',
+    );
+    ok(
+      '交回不到 30 分钟的风和 Marvis 会话先留着，交回久的照删',
+      held(heldPlan, 'sess-fresh').action === 'skip' &&
+        held(heldPlan, 'sess-fresh').reason.includes('交回不到') &&
+        held(heldPlan, 'marvis-fresh').action === 'skip' &&
+        held(heldPlan, 'marvis-pending').action === 'skip' &&
+        held(heldPlan, 'sess-oldhand').action === 'delete' &&
+        held(heldPlan, 'marvis-pending-old').action === 'delete' &&
+        held(openPlan, 'sess-fresh').action === 'delete',
+    );
+    const heldById = plan(
+      sessions,
+      { ids: ['sess-fresh', 'marvis-fresh'], force: true, 交回后分钟: 30 },
+      recentHandbackIds(cfg, 30),
+    );
+    ok(
+      '指定编号加 --force 也留着刚交回的会话',
+      heldById.every((i) => i.action === 'skip'),
+    );
+    ok(
+      '状态判得对',
+      status['sess-run'] === '在跑' &&
+        status['sess-used'] === '在用' &&
+        status['sess-clean'] === '可清理' &&
+        status['sess-pi'] === '可清理' &&
+        status['sess-claude-clean'] === '用户自己删' &&
+        status['sess-deep'] === '可清理' &&
+        status['sess-missing'] === '已不在' &&
+        status['sess-queued'] === '在用',
+    );
+    ok(
+      'Marvis 状态判得对，用户自己开的对话不进表',
+      status['marvis-run'] === '在跑' &&
+        status['marvis-used'] === '在用' &&
+        status['marvis-clean'] === '可清理' &&
+        status['marvis-gone'] === '已不在' &&
+        !('conv_user' in status),
+    );
+    ok(
+      '侧栏没画出来但文件夹还在的算侧栏下面，待派队列要续的算在用',
+      status['marvis-hidden'] === '侧栏下面' && status['marvis-queued'] === '在用',
+    );
+    const longPaths = Array.from(
+      { length: 500 },
+      (_, i) => `C:\\Users\\某人\\AppData\\Local\\Temp\\feng-stats-${i}-${'甲'.repeat(60)}`,
+    );
+    const batches = splitBatches(longPaths);
+    ok(
+      '送回收站按命令行长度分批，一项不漏',
+      batches.length > 1 &&
+        batches.reduce((n, b) => n + b.length, 0) === 500 &&
+        batches.every((b) => b.length <= 200 && b.reduce((n, p) => n + p.length + 6, 0) <= 10000),
+    );
+
+    const blind = collect(cfg, { readMarvis: () => ({ ok: false, convs: [] }) });
+    const blindClean = blind.find((s) => s.id === 'marvis-clean');
+    const blindPlan = plan(blind, { ids: [], force: false });
+    ok(
+      'Marvis 界面读不到时一个都不删',
+      blindClean.status === '读不到界面' &&
+        blindPlan.find((i) => i.id === 'marvis-clean').action === 'skip',
+    );
+
+    const marvisRefused = plan(sessions, { ids: ['marvis-run', 'marvis-used'], force: false });
+    ok(
+      'Marvis 在跑和回执在用的都拒删',
+      marvisRefused.every((i) => i.action === 'skip'),
+    );
+
+    const before = snapshot();
+    const heldDry = run(
+      cfg,
+      {
+        ids: [],
+        list: false,
+        clean: true,
+        dryRun: true,
+        json: false,
+        force: false,
+        交回后分钟: 30,
+      },
+      () => {},
+      deps,
+    );
+    ok(
+      '--dry-run 后一个文件都没少，Marvis 界面也没动',
+      snapshot() === before && marvisDeleted.length === 0,
+    );
+    ok(
+      '--dry-run 也把刚交回的会话列成留',
+      heldDry.items.find((i) => i.id === 'sess-fresh').action === 'skip',
+    );
+
+    const removed = run(
+      cfg,
+      {
+        ids: [],
+        list: false,
+        clean: true,
+        dryRun: false,
+        json: false,
+        force: false,
+        交回后分钟: 30,
+      },
+      () => {},
+      deps,
+    );
+    ok(
+      '删除只动带会话编号的路径，假配置文件还在',
+      removed.deletedIds.includes('sess-clean') &&
+        removed.deletedIds.includes('sess-pi') &&
+        !removed.deletedIds.includes('sess-claude-clean') &&
+        !removed.deletedIds.includes('sess-fresh') &&
+        removed.deletedIds.includes('sess-oldhand') &&
+        !fs.existsSync(cleanPath) &&
+        !fs.existsSync(piPath) &&
+        fs.existsSync(claudePath) &&
+        fs.existsSync(freshPath) &&
+        !fs.existsSync(oldHandPath) &&
+        fs.existsSync(windNewPath) &&
+        !fs.existsSync(windOldPath) &&
+        fs.existsSync(configPath) &&
+        fs.existsSync(runPath) &&
+        fs.existsSync(usedPath) &&
+        fs.existsSync(queuedPath) &&
+        fs.existsSync(queuedDirPath) &&
+        fs.existsSync(threeDayPath),
+    );
+    ok(
+      'Marvis 只删登记且可清理的，等回答没超时的不删、超时的照删',
+      JSON.stringify(marvisDeleted) ===
+        JSON.stringify(['marvis-ask-old', 'marvis-clean', 'marvis-pending-old', 'marvis-hidden']),
+    );
+    ok('删 Marvis 对话不留副本', !fs.readdirSync(cfg.trash).some((n) => n.includes('副本')));
+
+    const refused = run(
+      cfg,
+      {
+        ids: ['sess-run', 'sess-used'],
+        list: false,
+        clean: false,
+        dryRun: true,
+        json: false,
+        force: false,
+      },
+      () => {},
+      deps,
+    );
+    const forced = run(
+      cfg,
+      {
+        ids: ['sess-run', 'sess-used'],
+        list: false,
+        clean: false,
+        dryRun: true,
+        json: false,
+        force: true,
+      },
+      () => {},
+      deps,
+    );
+    const pick = (items, id) => items.find((i) => i.id === id);
+    ok(
+      '在跑的拒删，在用的要 --force 才放行',
+      pick(refused.items, 'sess-run').action === 'skip' &&
+        pick(refused.items, 'sess-used').action === 'skip' &&
+        pick(forced.items, 'sess-run').action === 'skip' &&
+        pick(forced.items, 'sess-used').action === 'delete',
+    );
+
+    const registry = JSON.parse(fs.readFileSync(cfg.registry, 'utf8'));
+    ok(
+      '删掉的和文件已不在的会话从登记表里没了',
+      !registry['sess-clean'] &&
+        !registry['sess-pi'] &&
+        registry['sess-claude-clean'] &&
+        !registry['sess-deep'] &&
+        !registry['sess-missing'] &&
+        registry['sess-run'] &&
+        registry['sess-used'] &&
+        registry['sess-fresh'] &&
+        !registry['sess-oldhand'],
+    );
+    ok(
+      'Marvis 删掉和已不在的从登记表里没了，在用在跑的还在',
+      !registry['marvis-clean'] &&
+        !registry['marvis-gone'] &&
+        !registry['marvis-hidden'] &&
+        registry['marvis-run'] &&
+        registry['marvis-used'] &&
+        registry['marvis-queued'] &&
+        registry['marvis-fresh'] &&
+        registry['marvis-pending'] &&
+        !registry['marvis-pending-old'] &&
+        registry['marvis-ask'] &&
+        !registry['marvis-ask-old'],
+    );
+
+    // 真删那次 run 已把可清的临时项送进假回收站；验证原位置没了、回收站在、豁免项还在。
+    const inTrash = (name) => fs.readdirSync(cfg.trash).some((n) => n.startsWith(name));
+    ok(
+      '前缀命中的临时项送进回收站，豁免项原样留着',
+      !fs.existsSync(path.join(fakeTmp, '派子代理-旧.json')) &&
+        !fs.existsSync(path.join(fakeTmp, 'feng-旧.log')) &&
+        inTrash('派子代理-旧.json') &&
+        inTrash('feng-旧.log') &&
+        fs.existsSync(path.join(fakeTmp, '派子代理-新鲜.json')) &&
+        fs.existsSync(path.join(fakeTmp, '派子代理-活锁.lock')) &&
+        fs.existsSync(path.join(fakeTmp, 'claude')) &&
+        fs.existsSync(path.join(fakeTmp, 'feng-运行.dll')) &&
+        fs.existsSync(path.join(fakeTmp, '调研页.html')) &&
+        fs.existsSync(path.join(fakeTmp, 'ScreenShot_2026-11-22_测试.png')) &&
+        fs.existsSync(path.join(fakeTmp, '别人家的东西.txt')),
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+  if (fails.length) {
+    console.error(`自测不过：${fails.join('；')}`);
+    return 1;
+  }
+  console.log(
+    '自测通过：34 项（状态、台账、Marvis 假界面、dry-run、删除与登记，临时目录的前缀/豁免/分批/回收站，交回后分钟的简报编号、对话编号、简报未写时按运行信息兜底和旧交回照删，等回答不删/超时照删、风会话 6 小时、队列续用加 --force 也不删、待派 --resume 回执目录按简报编号保护、7 天门槛）',
+  );
+  console.log('自测按前缀造项排名（留得最多在前）：' + selftestPrefixRank.join('，'));
+  return 0;
+}
+
+module.exports = {
+  run,
+  collect,
+  plan,
+  selftest,
+  scanTemp,
+  tempSummary,
+  recentHandbackIds,
+  allHandbackInfo,
+  TEMP_CLEAN_CONFIG,
+  FENG_HANDBACK_KEEP_MS,
+  ASK_HANDBACK_KEEP_MS,
+  SESSION_DELETE_AGE_MS,
+};
+
+function emitSummary(res, o, out) {
+  if (!res.tempStat) return;
+  const s = res.tempStat;
+  out(
+    `【临时目录清理汇总】删 ${s.deleted} 项 / ${humanSize(s.deletedBytes)}；留 ${s.kept} 项 / ${humanSize(s.keptBytes)}`,
+  );
+  if (Object.keys(s.byPrefix).length) {
+    out(
+      '  按前缀删：' +
+        Object.entries(s.byPrefix)
+          .sort((a, b) => b[1].count - a[1].count)
+          .map(([p, v]) => `${p} ${v.count} 项/${humanSize(v.bytes)}`)
+          .join('；'),
+    );
+  }
+  if (Object.keys(s.byReason).length)
+    out(
+      '  留下原因：' +
+        Object.entries(s.byReason)
+          .map(([r, n]) => `${r} ${n} 项`)
+          .join('；'),
+    );
+}
+
+if (require.main === module)
+  (async () => {
+    let o;
+    try {
+      o = parseArgs(process.argv.slice(2));
+    } catch (e) {
+      console.error(e.message + '\n' + usage());
+      process.exit(1);
+    }
+    if (o.selftest) process.exit(selftest());
+    try {
+      const cfg = cfgFromEnv();
+      if (o.listResearch) {
+        const scanned = scanTemp(cfg);
+        for (const r of scanned.research)
+          console.log(JSON.stringify({ 名称: r.name, 字节: r.bytes, 路径: r.path }));
+        console.log(`共 ${scanned.research.length} 项调研网页副本/截图，均不在前缀名单里，未动。`);
+        return;
+      }
+      const res = run(cfg, o, (line) => console.log(line));
+      emitSummary(res, o, (line) => console.log(line));
+    } catch (e) {
+      console.error(`出错：${e.message}`);
+      process.exit(1);
+    }
+  })();

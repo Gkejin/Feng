@@ -1,0 +1,792 @@
+/*
+ * 界面插件共用的样式：图标、按钮、印章、三栏容器、Markdown 正文、对话框。
+ * 各插件自己的样式和插件放在一起（plugins/<编号>/client/ui/）。
+ * 宋体只给页面和分区标题；朱红只在要你动手的地方成块（主按钮、审批）；
+ * 链接、焦点、执行中用墨蓝；控件外框用 3:1 的 --c-border，分隔线用浅档。
+ */
+
+/* ── 共用：图标、按钮 ── */
+.i {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 紧凑档：规范 2.8 的尺寸只有 12/16/20/24/32，小图标对齐 16 档（原 14 不在表里）。 */
+.i-small {
+  width: 16px;
+  height: 16px;
+}
+
+/*
+ * 描边按显示尺寸档定（规范 2.8 尺寸表）：16 档两色都是 1.5（见 .i）；
+ * 20 档（侧栏、窄栏入口、工具栏、菜单）浅色 2，深色底亮图标降一档到 1.5。
+ * 12 档如有也按 2/1.5；本项目当前没有 12 档图标。
+ * 只按尺寸档与主题覆盖，不碰组件写法。
+ */
+.rail-icon .i,
+.tb-entry .i {
+  stroke-width: 2;
+}
+
+:root[data-theme='dark'] .rail-icon .i,
+:root[data-theme='dark'] .tb-entry .i {
+  stroke-width: 1.5;
+}
+
+.btn {
+  min-height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface-raised);
+  color: var(--c-fg);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  white-space: nowrap;
+  transition:
+    background-color var(--duration-1) var(--ease-enter),
+    border-color var(--duration-1) var(--ease-enter),
+    color var(--duration-1) var(--ease-enter);
+}
+
+.btn:hover {
+  background: var(--c-surface-hover);
+}
+
+.btn:active {
+  background: var(--c-surface-selected);
+}
+
+.btn-primary {
+  border-color: var(--c-accent);
+  background: var(--c-accent);
+  color: var(--c-fg-on-solid);
+  font-weight: var(--font-weight-semibold);
+}
+
+.btn-primary:hover {
+  border-color: var(--c-accent-hover);
+  background: var(--c-accent-hover);
+}
+
+.btn-primary:active {
+  background: var(--c-accent-hover);
+}
+
+.btn-danger {
+  border-color: var(--c-danger);
+  background: var(--c-danger);
+  color: var(--c-fg-on-solid);
+  font-weight: var(--font-weight-semibold);
+}
+
+.btn-danger:hover,
+.btn-danger:active {
+  border-color: var(--c-danger-hover);
+  background: var(--c-danger-hover);
+}
+
+.btn:disabled,
+.btn[aria-disabled='true'] {
+  border-color: var(--c-line);
+  background: var(--c-surface-secondary);
+  color: var(--c-fg-disabled);
+  font-weight: var(--font-weight-normal);
+}
+
+.icon-btn {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  color: var(--c-fg-muted);
+  transition:
+    background-color var(--duration-1) var(--ease-enter),
+    color var(--duration-1) var(--ease-enter);
+}
+
+.icon-btn:hover {
+  background: var(--c-surface-hover);
+  color: var(--c-fg);
+}
+
+.icon-btn:active {
+  background: var(--c-surface-selected);
+}
+
+.icon-btn:disabled {
+  color: var(--c-fg-disabled);
+  background: transparent;
+}
+
+.link-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  color: var(--c-info);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.link-btn:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/*
+ * 共用浮层：菜单、小浮层、用量卡都用它。放在宿主这里，关掉哪个插件都不缺底样式；
+ * 外框留 4，项内再留 8，字离边 12。哪个浮层要别的内边距写 .popover.xxx，不靠样式表先后。
+ */
+.popover {
+  z-index: 310;
+  min-width: 220px;
+  padding: var(--space-1);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+  box-shadow: var(--shadow-overlay);
+}
+
+.popover-arrow {
+  fill: var(--c-surface-raised);
+  stroke: var(--c-line);
+  stroke-width: 1px;
+}
+
+/* 路径菜单：在预览里看、打开、在文件夹中显示、复制路径，每项一行 32 高 */
+.popover.path-menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+}
+
+.path-menu-item {
+  min-height: 32px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-xs);
+  color: var(--c-fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  text-align: left;
+}
+
+.path-menu-item:hover,
+.path-menu-item:focus-visible {
+  background: var(--c-surface-hover);
+}
+
+/* 按根字号走（22px ÷ 16）：阅读模式放大字号时圈跟字一起变大，字不会撑出圈外 */
+.seal {
+  width: 1.375rem;
+  height: 1.375rem;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  color: var(--c-fg-on-solid);
+  font-family: var(--font-serif);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  font-weight: var(--font-weight-semibold);
+}
+
+.seal.is-all {
+  background: var(--c-fg-muted);
+}
+
+.flow,
+.side-scroll,
+.index-scroll,
+.evidence-block {
+  scrollbar-width: thin;
+  scrollbar-color: var(--c-line) transparent;
+}
+
+/* ── 左栏：目录感，没有底色块，当前那个群靠墨色竖线和字重 ── */
+.side {
+  padding-top: var(--space-2);
+}
+
+.side-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* 左栏底：几张独立页的入口，一行一个，32 高；群再多也压不掉它们。和群那几行一样通栏、左边对齐。 */
+.side-foot {
+  display: grid;
+  flex: none;
+  padding: var(--space-2) 0 var(--space-3);
+  border-top: 1px solid var(--c-line-subtle);
+}
+
+.side-foot-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 32px;
+  padding: 0 var(--space-3);
+  border: 0;
+  background: transparent;
+  color: var(--c-fg-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.side-foot-item:hover {
+  background: var(--c-surface-hover);
+  color: var(--c-fg);
+}
+
+.side-sec {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-6) var(--space-3) var(--space-2);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.08em;
+  color: var(--c-fg-subtle);
+}
+
+.side-panels {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: 0 var(--space-1) var(--space-3);
+}
+
+/* ── 中栏：一张纸 ── */
+.sheet {
+  position: relative;
+  background: var(--c-surface);
+  border: 1px solid var(--c-line-subtle);
+  border-radius: var(--radius-lg);
+}
+
+.plugin-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) 0 var(--space-4);
+}
+
+/* 成员回复的 Markdown：只排正文要用的几种块。 */
+.md p,
+.md ul,
+.md ol,
+.md pre,
+.md blockquote,
+.md table {
+  margin: 0 0 var(--space-2);
+}
+
+.md > :last-child {
+  margin-bottom: 0;
+}
+
+.md ul,
+.md ol {
+  padding-left: var(--space-6);
+}
+
+.md ul {
+  list-style: disc;
+}
+
+.md ol {
+  list-style: decimal;
+}
+
+.md h1,
+.md h2,
+.md h3,
+.md h4 {
+  margin: var(--space-3) 0 var(--space-1);
+  font-size: var(--text-lg);
+  line-height: var(--leading-lg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.md code {
+  padding: 0 var(--space-1);
+  background: var(--c-code-bg);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+.md pre {
+  padding: var(--space-2) var(--space-3);
+  overflow-x: auto;
+  border-left: 3px solid var(--c-line);
+  background: var(--c-code-bg);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.md pre code {
+  padding: 0;
+  background: none;
+}
+
+.md a {
+  color: var(--c-info);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.md blockquote {
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--c-line);
+  color: var(--c-fg-muted);
+}
+
+.md table {
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.md th,
+.md td {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--c-line-subtle);
+  text-align: left;
+}
+
+.md hr {
+  margin: var(--space-3) 0;
+  border-top: 1px solid var(--c-line-subtle);
+}
+
+/* ── 右栏容器：像书末的索引 ── */
+.index {
+  padding-top: var(--space-2);
+}
+
+.index-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 var(--space-1);
+}
+
+.index-panels {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+/* ── 对话框：新建群、群设置 ── */
+.dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  background: var(--c-overlay);
+  animation: fade-in var(--duration-2) var(--ease-enter);
+}
+
+.dialog {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 301;
+  width: min(480px, calc(100vw - 48px));
+  max-height: calc(100vh - 96px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-6);
+  overflow-y: auto;
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-lg);
+  background: var(--c-surface-raised);
+  box-shadow: var(--shadow-overlay);
+  transform: translate(-50%, -50%);
+  animation: dialog-in var(--duration-2) var(--ease-enter);
+}
+
+/* 宽弹窗：知识中心、定时派活、撤回中心、并排看原稿这类要摊开看的；比 .dialog 多一个类，不靠样式表先后。 */
+.dialog.dialog-wide {
+  width: min(1080px, calc(100vw - 48px));
+}
+
+.dialog form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.dialog-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--text-2xl);
+  line-height: var(--leading-2xl);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* 弹窗里标题下面那段说明：正文字号，比标题弱一档。 */
+.dialog-text {
+  margin: 0;
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  color: var(--c-fg-muted);
+}
+
+.field {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+}
+
+.field-label {
+  padding: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--c-fg-muted);
+}
+
+.field-input {
+  height: 36px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface-raised);
+  color: var(--c-fg);
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+}
+
+.field-input::placeholder {
+  color: var(--c-fg-subtle);
+}
+
+.check-list {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.check {
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+}
+
+.check input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--c-accent);
+}
+
+.field-hint {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+}
+
+.field-error {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-danger-fg);
+}
+
+.dialog-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.dialog-actions .field-hint {
+  margin-right: auto;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -48%);
+  }
+}
+
+/* 首次启动：顶栏的全局提示与通栏停写横幅。 */
+.titlebar-notice {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0 var(--space-3) 0 auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-warning-fg);
+  cursor: pointer;
+}
+
+.notice-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-md);
+  background: var(--c-warning);
+}
+
+.app-storage-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  background: var(--c-warning-soft);
+  color: var(--c-warning-fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+/* 窗口内共用提示条：底部居中、读完后要关的播报不自己消失；状态与失败只换语义令牌。 */
+.app-notice {
+  position: fixed;
+  left: 50%;
+  /* 贴在状态栏上方 8：离窗底 16 会压住状态栏中间的按钮（150% 字号时「全部暂停」点不到） */
+  bottom: calc(var(--statusbar-height) + var(--space-2));
+  z-index: 40;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: max-content;
+  max-width: min(480px, calc(100vw - 32px));
+  transform: translateX(-50%);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+  box-shadow: var(--shadow-overlay);
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.app-notice.is-danger {
+  background: var(--c-danger-soft);
+  color: var(--c-danger-fg);
+}
+
+.app-notice.is-warning {
+  background: var(--c-warning-soft);
+  color: var(--c-warning-fg);
+}
+
+.app-notice-text {
+  flex: 1;
+  min-width: 0;
+  text-wrap: pretty;
+  word-break: keep-all;
+  overflow-wrap: normal;
+  line-break: strict;
+}
+
+/* 数字连单位（N 分钟 / N 个 / N 件 / N 条）整块不拆行，避免末行只剩一两个字。 */
+.app-notice-num {
+  white-space: nowrap;
+}
+
+.app-notice-details {
+  position: relative;
+  flex: none;
+  font-size: var(--text-caption);
+}
+
+.app-notice-details summary {
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.app-notice-details ul {
+  position: absolute;
+  top: auto;
+  bottom: calc(100% + var(--space-2));
+  right: 0;
+  z-index: 20;
+  min-width: 240px;
+  max-width: min(480px, 70vw);
+  max-height: min(240px, 50vh);
+  overflow: auto;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface);
+  color: var(--c-fg);
+  list-style: none;
+  box-shadow: var(--shadow-overlay);
+}
+
+.app-notice-details li + li {
+  margin-top: var(--space-1);
+}
+
+.app-notice-close {
+  flex: none;
+  min-width: calc(2em + var(--space-2) * 2);
+  padding-inline: var(--space-2);
+  white-space: nowrap;
+}
+
+.app-notice-detail {
+  color: var(--c-fg-muted);
+  white-space: nowrap;
+}
+
+/* S15：命令失败是整窗顶部横幅，带错误码和重试；与「没有已加载的插件面板」分开。 */
+.app-command-banner {
+  min-height: 40px;
+  margin: 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--c-line);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+/* S15：没有已加载的插件面板按错误态呈现，不冒成空状态。 */
+.no-plugin-panel {
+  max-width: 320px;
+  margin: var(--space-6) var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-secondary);
+}
+
+.no-plugin-panel-title {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  font-weight: var(--font-weight-semibold);
+  color: var(--c-fg);
+}
+
+.statusbar .portable-actions {
+  display: inline-flex;
+  gap: var(--space-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dialog,
+  .dialog-overlay {
+    animation: none;
+  }
+}
+
+/* S29：右端操作组贴状态栏右边，按钮间 8。 */
+.statusbar {
+  container-type: inline-size;
+}
+
+.statusbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.statusbar .usage-trigger {
+  min-height: 22px;
+  padding: 0 var(--space-2);
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+/* 「更多」连外框一起藏：只藏按钮，空外框还会在状态栏里多占一格间距 */
+.statusbar-more-anchor {
+  position: relative;
+  display: none;
+}
+
+/* S14：放不下时只收按钮，暂停/只读状态字仍留在状态栏外层。 */
+@container (max-width: 760px) {
+  .statusbar-secondary,
+  .statusbar-actions .dispatch-pause-btn {
+    display: none;
+  }
+
+  /* 状态字留在外层，只有按钮收进「更多」。 */
+  .statusbar-actions .dispatch-state {
+    display: inline;
+  }
+
+  .statusbar-more-anchor {
+    display: inline-flex;
+  }
+}
+
+/* S14：字号放大后状态栏只留连接与体检，其余收进「更多」。 */
+.statusbar.is-compact {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow: visible;
+}
+
+.statusbar.is-compact .statusbar-more-anchor {
+  display: inline-flex;
+}
+
+/* 从「更多」上方弹出、右边对齐它：状态栏一行高，放在行里会被窗口底边裁掉 */
+.statusbar-more {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + var(--space-2));
+  z-index: 310;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+  box-shadow: var(--shadow-overlay);
+  color: var(--c-fg);
+  white-space: nowrap;
+}
+
+.statusbar.is-compact .link-btn:focus-visible,
+.statusbar-more:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}

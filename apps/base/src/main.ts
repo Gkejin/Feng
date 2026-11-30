@@ -1,0 +1,513 @@
+import { existsSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  AUDIT_ENTRY_EVENT,
+  MEMBER_UPDATE_EVENT,
+  MEMORY_RULES_READER_SERVICE,
+  SCHEDULES_STORE_SERVICE,
+  parseAuditEntryEvent,
+  parsePluginEvent,
+  parsePluginLogEvent,
+  withPluginSource,
+  BASE_PLUGIN_EVENT_OWNERS,
+  PLUGIN_HMR_EVENT,
+  PLUGIN_LOG_EVENT,
+  AVATAR_UPDATED_EVENT,
+  BUTLER_SECRET_SERVICE,
+  FENG_MODEL_LAUNCH_SERVICE,
+  parseFengModelLaunchRole,
+  DISABLED_PLUGINS_SETTING_KEY,
+  USER_PLUGINS_APPROVED_SETTING_KEY,
+  USER_PLUGINS_DIR_NAME,
+  normalizeDisabledPluginIds,
+  type SettingsDeclarationsView,
+  type SettingsView,
+  type AnyPluginCommand,
+  type IframePanelDeclaration,
+  type PluginManifest,
+} from '@feng/contracts';
+import { createAuditWriter } from './audit';
+import { createAvatarStore } from './avatar-store';
+import { createButlerSecretVault } from './butler-secret-vault';
+import { createFengModelLaunchStore } from './feng-model-launch';
+import { readRulesText } from './memory-rules';
+import {
+  APPROVALS_STORE_SERVICE,
+  createApprovalsStore,
+  createGroupsStore,
+  createMemoryStore,
+  createSchedulesStore,
+  createDispatchRulesStore,
+  createTaskCenterStore,
+  DISPATCH_RULES_STORE_SERVICE,
+  GROUPS_STORE_SERVICE,
+  createSettingsService,
+  createWorktreeStore,
+  MEMORY_STORE_SERVICE,
+  openStore,
+  TASK_CENTER_STORE_SERVICE,
+  WORKTREES_STORE_SERVICE,
+} from '@feng/store';
+import { createKernel, type Kernel } from './kernel';
+import { createRuntimeErrorGuard, installProcessErrorHandlers } from './kernel/error-attribution';
+import { createHotReloader } from './kernel/hmr';
+import { executePluginCommand } from './command-handler';
+import { STARTUP_STAGE_FILE_NAME, type StartupStage } from '@feng/contracts';
+import { createPluginLoader, scanPluginManifests, type PluginLoader } from './kernel/loader';
+import { createUtilityProcessHost } from './kernel/host/utility-process-host';
+import { createKernelServices } from './kernel/services';
+import { resolveDataDirs, resolveProgramRoot } from './data-dir';
+import { withExternalPaths } from './settings-external-paths';
+import { reportStoreFault } from './store-fault';
+import { createRateLimiter } from './rate-limit';
+import { sendHandshake } from './handshake';
+import {
+  TEST_CRASH_EXIT_CODE,
+  lastGoodConfigPath,
+  readStartMode,
+  scheduleLastGoodWrite,
+  selectStartPlugins,
+  shouldCrashForTest,
+  summarizeStartModeReason,
+} from './start-mode';
+import { startBaseServer } from './http';
+import { pluginClientEntries } from './plugins-routes';
+import { watchParentPortForShutdown, type ParentPortLike } from './parent-port-shutdown';
+import { log } from './log';
+import { createSettingsChangeNotifier } from './settings-change';
+import { createDisabledPluginSync } from './plugin-disabled-sync';
+import { createUserPluginManager, type UserPluginManager } from './user-plugins';
+import { createShutdownHandler } from './shutdown';
+import { createToken } from './token';
+import {
+  attachWebSocket,
+  broadcastPluginEvent,
+  broadcastPluginState,
+  broadcastSettingsChange,
+  closeWebSocketServer,
+} from './ws';
+import { clearStartupStage, writeStartupStage } from './startup-stage';
+
+let startupStageFile = '';
+let startupStage: StartupStage = '读设置';
+let startupSettled = false;
+
+function markStartupStage(stage: StartupStage): void {
+  startupStage = stage;
+  if (startupStageFile !== '') {
+    writeStartupStage(startupStageFile, stage);
+  }
+}
+
+async function main(): Promise<void> {
+  const token = createToken();
+  const staticRoot = join(__dirname, '../../ui/dist');
+  const pluginsDir = join(__dirname, '../../../plugins');
+  // 设置与插件数据目录都由窗口壳算好后随启动参数传下来，基座不自己算用户目录。
+  const dirs = resolveDataDirs(process.argv);
+  startupStageFile = join(dirs.root, STARTUP_STAGE_FILE_NAME);
+  markStartupStage('读设置');
+  const programRoot = resolveProgramRoot(process.argv, dirs.root);
+  // 数据盘读写出错（移动硬盘拔了、盘满、只读）就停写并告诉壳，接着写只会把库写坏。
+  const store = openStore(join(dirs.settings, 'settings.db'), undefined, {
+    onDiskFault: (fault) => {
+      reportStoreFault(fault, (message) => {
+        log.error('base:store', message);
+      });
+    },
+  });
+  const { findSecrets, redact } = await import('../../../packages/redact/index.mjs');
+  const audit = createAuditWriter(store);
+  const settingsChangeHolder: {
+    current: ((view: SettingsView, requestId: string | null) => void) | undefined;
+  } = { current: undefined };
+  let syncChain: Promise<void> = Promise.resolve();
+  // 外部路径存成两段、按这台电脑解析：换了盘符，设置里的路径照样能用。
+  const pathAwareSettings = withExternalPaths(createSettingsService(store), {
+    programRoot,
+    exists: existsSync,
+  });
+  const settings = createSettingsChangeNotifier(pathAwareSettings, (view) => {
+    settingsChangeHolder.current?.(view, null);
+  });
+  const butlerSecretVault = createButlerSecretVault();
+  const fengModelLaunch = createFengModelLaunchStore();
+  const startupReport = settings.startupReport();
+  if (startupReport !== null) {
+    log.error('base:settings', startupReport.message);
+  }
+  let loadedManifests: readonly PluginManifest[] = [];
+  interface SlotServiceView {
+    readonly declarations?: readonly IframePanelDeclaration[];
+  }
+  const slotHolder: { current: SlotServiceView | undefined } = { current: undefined };
+  const settingsDeclarationsHolder: {
+    current: SettingsDeclarationsView | undefined;
+  } = { current: undefined };
+
+  const avatarStore = createAvatarStore(store, dirs.pluginData);
+  // 数据文件夹里的插件（风改自己）：「数据\设置\插件\<编号>\」，装完内置插件、握手以后再管它们。
+  const userPluginsDir = join(dirs.settings, USER_PLUGINS_DIR_NAME);
+  mkdirSync(userPluginsDir, { recursive: true });
+  const userPluginsHolder: { current: UserPluginManager | null } = { current: null };
+  markStartupStage('启动基座');
+  const started = await startBaseServer(
+    token,
+    staticRoot,
+    {
+      dir: pluginsDir,
+      list: () => loadedManifests,
+      userPluginDirOf: (pluginId: string) => userPluginsHolder.current?.dirOf(pluginId),
+      userPlugins: () => userPluginsHolder.current?.views() ?? [],
+    },
+    {
+      settings,
+      snapshotDir: join(dirs.settings, 'snapshots'),
+      rateLimiter: createRateLimiter(),
+      onChange: (view, requestId) => broadcastSettingsChange(webSocketServer, view, requestId),
+    },
+    {
+      // 数据文件夹里装着的插件在清单里写了面板，接在内置面板后面。
+      list: () => [
+        ...(slotHolder.current?.declarations ?? []),
+        ...(userPluginsHolder.current?.panelDeclarations() ?? []),
+      ],
+    },
+    {
+      settingsDeclarations: {
+        list: () => settingsDeclarationsHolder.current ?? { groups: [], index: [] },
+      },
+      audit,
+      avatar: avatarStore,
+      butlerSecretVault,
+      fengModelLaunch,
+    },
+  );
+  const kernel: Kernel = await createKernel();
+  const kernelServices = createKernelServices();
+  kernel.ctx.provide(WORKTREES_STORE_SERVICE, createWorktreeStore(store));
+  kernel.ctx.provide(SCHEDULES_STORE_SERVICE, createSchedulesStore(store));
+  kernel.ctx.provide(DISPATCH_RULES_STORE_SERVICE, createDispatchRulesStore(store));
+  kernel.ctx.provide(TASK_CENTER_STORE_SERVICE, createTaskCenterStore(store));
+  kernel.ctx.provide(GROUPS_STORE_SERVICE, createGroupsStore(store));
+  kernel.ctx.provide(APPROVALS_STORE_SERVICE, createApprovalsStore(store));
+  kernel.ctx.provide(MEMORY_STORE_SERVICE, createMemoryStore(store, { redact, findSecrets }));
+  kernel.ctx.provide('settings:service', settings);
+  kernel.ctx.provide(FENG_MODEL_LAUNCH_SERVICE, {
+    get: (role?: unknown) => fengModelLaunch.get(parseFengModelLaunchRole(role) ?? 'feng'),
+  });
+  kernel.ctx.provide(BUTLER_SECRET_SERVICE, {
+    take: (nonce: string) => butlerSecretVault.take(nonce),
+  });
+  // 规则路径可以是文件，也可以是「我的」这样的记忆文件夹（读最外层的通用记忆.md）。
+  kernel.ctx.provide(MEMORY_RULES_READER_SERVICE, (path: string): string => readRulesText(path));
+  // 默认仍是 M2 的同进程兜底；M4-隔3 的跨进程路径由环境变量显式开启，
+  // spike 数字达标且独立 verify:isolation 验过三类探针后才切，不带病切换。
+  const useProcessHost = process.env['FENG_PLUGIN_HOST'] === 'process';
+  const eventBridgeHolder: {
+    current: { emit(event: string, payload: Record<string, unknown>): void } | null;
+  } = { current: null };
+  // 停用清单启动时读一次装出初始状态；运行中由设置变更同步器继续装卸。
+  const disabledPluginIds = normalizeDisabledPluginIds(settings.get(DISABLED_PLUGINS_SETTING_KEY));
+  const loader: PluginLoader = createPluginLoader({
+    ctx: kernel.ctx,
+    pluginsDir,
+    pluginDirOf: (pluginId: string) =>
+      userPluginsHolder.current?.dirOf(pluginId) ?? join(pluginsDir, pluginId),
+    slots: kernelServices.slots,
+    pluginDataDir: dirs.pluginData,
+    disabledPluginIds,
+    log: (message: string) => log.warn('base:loader', message),
+    ...(useProcessHost
+      ? {
+          hostFactory: (options) =>
+            createUtilityProcessHost({
+              pluginId: options.pluginId,
+              pluginDir: options.pluginDir,
+              serverEntry: options.serverEntry,
+              dataDir: options.dataDir,
+              inject: options.inject,
+              onEvent: (event, payload) => {
+                eventBridgeHolder.current?.emit(event, withPluginSource(payload, options.pluginId));
+              },
+              log: (message: string) => log.warn('base:process-host', message),
+            }),
+        }
+      : {}),
+  });
+  // 档位由窗口壳经环境变量传下来：normal 全装，last-good 只装验过的那组，safe 只留最小集合。
+  markStartupStage('装插件');
+  const startMode = readStartMode();
+  const builtinManifests = await scanPluginManifests(pluginsDir);
+  const selection = await selectStartPlugins({
+    mode: startMode,
+    pluginsDir,
+    manifests: builtinManifests,
+    configPath: lastGoodConfigPath(dirs.root),
+  });
+  for (const reason of selection.skipReasons) {
+    log.warn('base:start-mode', reason);
+  }
+  // 示例面板是装卸/热重载的测试夹具，正式启动不装；e2e 由环境变量显式打开。
+  const testFixtures = process.env['FENG_TEST_PLUGINS'] === '1';
+  const manifests = testFixtures
+    ? selection.manifests
+    : selection.manifests.filter((manifest) => manifest.id !== 'sample-panel');
+  await loader.loadAll(manifests);
+  loadedManifests = loader.loaded.map((entry) => entry.manifest);
+  slotHolder.current = (kernel.ctx as unknown as Record<string, SlotServiceView | undefined>)[
+    'ui-frame:slots'
+  ];
+  const settingsService = (
+    kernel.ctx as unknown as Record<string, SettingsDeclarationsView | undefined>
+  )['settings:declarations'];
+  if (settingsService !== undefined) {
+    settingsDeclarationsHolder.current = settingsService;
+  }
+
+  const webSocketServer = attachWebSocket(started.server, token, {
+    snapshot: () => pluginClientEntries(loadedManifests),
+    onCommand: (command: AnyPluginCommand) => {
+      void executePluginCommand(command, {
+        manifests: () => manifests,
+        emit: (event, payload) => eventBridge.emit(event, payload),
+        load: async (all, pluginId) => {
+          await loader.load(all, pluginId);
+        },
+        unload: async (pluginId, reason) => {
+          await loader.unload(pluginId, reason);
+        },
+        entries: () => {
+          loadedManifests = loader.loaded.map((entry) => entry.manifest);
+          return pluginClientEntries(loadedManifests);
+        },
+        reply: (plugins, requestId, error) =>
+          broadcastPluginState(webSocketServer, plugins, requestId, error),
+      });
+    },
+  });
+
+  const syncDisabledPlugins = createDisabledPluginSync({
+    manifests: () => manifests,
+    loader,
+    initialDisabledPluginIds: disabledPluginIds,
+    owns: (pluginId: string) => userPluginsHolder.current?.isUserPlugin(pluginId) !== true,
+    onStateChanged: () => {
+      loadedManifests = loader.loaded.map((entry) => entry.manifest);
+      broadcastPluginState(webSocketServer, pluginClientEntries(loadedManifests));
+    },
+    onFailure: ({ pluginId, action, reason, requestId }) => {
+      loadedManifests = loader.loaded.map((entry) => entry.manifest);
+      log.error(
+        'base:plugin-toggle',
+        `插件「${pluginId}」${action === 'load' ? '装载' : '卸载'}失败：${reason}`,
+      );
+      broadcastPluginState(webSocketServer, pluginClientEntries(loadedManifests), requestId, {
+        code: action === 'load' ? 'PLUGIN_LOAD_FAILED' : 'PLUGIN_UNLOAD_FAILED',
+        message: reason,
+      });
+    },
+  });
+  settingsChangeHolder.current = (view, requestId) => {
+    syncChain = syncChain
+      .then(() => syncDisabledPlugins(view, requestId))
+      .then(() => userPluginsHolder.current?.reconcile())
+      .catch((error: unknown) => log.error('base:plugin-toggle', error));
+  };
+
+  // 示例插件产出的假事件由基座原样广播给壳；事件形状先过契约守卫。
+  const eventBridge = kernel.ctx as unknown as {
+    on(event: string, listener: (payload: unknown) => void): () => void;
+    emit(event: string, payload: Record<string, unknown>): void;
+  };
+  eventBridgeHolder.current = eventBridge;
+  for (const [eventName, allowedOwners] of Object.entries(BASE_PLUGIN_EVENT_OWNERS)) {
+    eventBridge.on(eventName, (payload: unknown) => {
+      const event = parsePluginEvent(payload);
+      if (event !== null && event.type === eventName && allowedOwners.includes(event.pluginId)) {
+        if (event.type === AVATAR_UPDATED_EVENT && event.avatar !== undefined) {
+          avatarStore.upsert(event.avatar);
+        }
+        broadcastPluginEvent(webSocketServer, event);
+      }
+    });
+  }
+
+  // 插件不许直接用 console：要留痕就发 plugin/log，基座按级别写进自己的日志（照常抹掉密钥）。
+  eventBridge.on(PLUGIN_LOG_EVENT, (payload: unknown) => {
+    const entry = parsePluginLogEvent(payload);
+    if (entry !== null) {
+      log[entry.level](`plugin:${entry.pluginId}`, entry.message);
+    }
+  });
+  // 审计唯一写入口：插件只发 audit/entry，基座在这里统一 append。
+  eventBridge.on(AUDIT_ENTRY_EVENT, (payload: unknown) => {
+    const entry = parseAuditEntryEvent(payload);
+    if (entry !== null) {
+      audit.append(entry);
+    }
+  });
+  // 成员自主执行的命令即使闸门关掉也要留痕，任务 id 从事件体里取，取不到归到 unknown。
+  eventBridge.on(MEMBER_UPDATE_EVENT, (payload: unknown) => {
+    const event = parsePluginEvent(payload);
+    if (event?.type !== MEMBER_UPDATE_EVENT) {
+      return;
+    }
+    if (event.kind !== 'tool_call') {
+      return;
+    }
+    let detail: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = JSON.parse(event.text);
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        detail = parsed as Record<string, unknown>;
+      }
+    } catch {
+      return;
+    }
+    const command = typeof detail['command'] === 'string' ? detail['command'] : '';
+    if (command === '') {
+      return;
+    }
+    audit.append({
+      type: AUDIT_ENTRY_EVENT,
+      pluginId: 'base',
+      taskId: typeof detail['taskId'] === 'string' ? detail['taskId'] : 'task-unknown',
+      approvalId: '',
+      kind: 'command',
+      actor: event.memberId,
+      payload: {
+        command,
+        paths: Array.isArray(detail['paths']) ? detail['paths'] : [],
+        sessionId: event.sessionId,
+        source: 'member',
+      },
+      at: Date.now(),
+    });
+  });
+
+  const stopErrorHandlers = installProcessErrorHandlers(
+    createRuntimeErrorGuard({
+      unload: (pluginId: string, reason: string) => loader.unload(pluginId, reason),
+      log: (message: string) => log.warn('base:errors', message),
+    }),
+  );
+
+  const reloader = createHotReloader({
+    pluginsDir,
+    onPluginChanged: (pluginId: string, file: string, kind) => {
+      void (async () => {
+        // 只有服务端文件变动才重建插件；界面与纯数据探针只换界面那一侧。
+        if (kind === 'server') {
+          await loader.reload(manifests, pluginId);
+          loadedManifests = loader.loaded.map((entry) => entry.manifest);
+        }
+        broadcastPluginEvent(webSocketServer, {
+          type: PLUGIN_HMR_EVENT,
+          pluginId,
+          file,
+          kind,
+        });
+        broadcastPluginState(webSocketServer, pluginClientEntries(loadedManifests));
+      })().catch((error: unknown) => {
+        log.error('base:hmr', error);
+      });
+    },
+  });
+  await reloader.ready;
+
+  // e2e 造崩点：装完插件、还没握手就退出。必须早于握手消息发出，否则壳会先收到握手，
+  // 这一趟就被当成「起来了又崩」，不算降档的失败，降档路径也就测不到了。
+  if (shouldCrashForTest(startMode)) {
+    log.warn('base:start-mode', `测试造崩：${startMode} 档装完插件后直接退出。`);
+    process.exit(TEST_CRASH_EXIT_CODE);
+  }
+  // 握手把档位和跳过清单一起报给壳，界面才知道这次是不是退到了更小的插件组。
+  sendHandshake(started.port, token, {
+    startMode,
+    skippedPlugins: selection.skippedPlugins,
+    startModeReason: summarizeStartModeReason(selection),
+    lastGoodAt: selection.lastGoodAt,
+  });
+  // 握手已经发出去，这一趟启动成功；阶段文件不再需要，失败详情也不该留到下一趟。
+  clearStartupStage(startupStageFile);
+  startupSettled = true;
+  // 只有 normal 档才记「上次可用配置」：握手之后才开始计时，稳定跑满才落盘；
+  // 降档装出的残缺组合不许当基线，所以 last-good 与 safe 档一律不写。
+  const cancelLastGoodWrite = scheduleLastGoodWrite({
+    mode: startMode,
+    configPath: lastGoodConfigPath(dirs.root),
+    pluginsDir,
+    pluginIds: loadedManifests.map((manifest) => manifest.id),
+    onError: (error: unknown) => {
+      log.error('base:start-mode', error);
+    },
+  });
+  const userPlugins = createUserPluginManager({
+    root: userPluginsDir,
+    builtinIds: new Set(builtinManifests.map((manifest) => manifest.id)),
+    loader,
+    settings: () => ({
+      approved: normalizeDisabledPluginIds(settings.get(USER_PLUGINS_APPROVED_SETTING_KEY)),
+      disabled: normalizeDisabledPluginIds(settings.get(DISABLED_PLUGINS_SETTING_KEY)),
+    }),
+    enabled: startMode === 'normal',
+    onStateChanged: () => {
+      loadedManifests = loader.loaded.map((entry) => entry.manifest);
+      broadcastPluginState(webSocketServer, pluginClientEntries(loadedManifests));
+    },
+    onClientChanged: (pluginId: string, file: string) => {
+      broadcastPluginEvent(webSocketServer, {
+        type: PLUGIN_HMR_EVENT,
+        pluginId,
+        file,
+        kind: 'client',
+      });
+    },
+    log: (message: string) => log.warn('base:user-plugins', message),
+  });
+  userPluginsHolder.current = userPlugins;
+  await userPlugins.start();
+  const shutdown = createShutdownHandler(
+    started.server,
+    (code) => {
+      process.exit(code);
+    },
+    async () => {
+      cancelLastGoodWrite();
+      await reloader.close();
+      await userPlugins.close();
+      try {
+        await loader.unloadAll('基座关闭');
+      } catch (error: unknown) {
+        // 卸载汇总错误不能挡住后面的内核释放与服务关闭。
+        log.error('base:shutdown', error);
+      }
+      stopErrorHandlers();
+      await kernel.dispose();
+      closeWebSocketServer(webSocketServer);
+      store.close();
+    },
+  );
+  const gracefulStop = (): void => {
+    void shutdown().catch((error: unknown) => {
+      log.error('base:shutdown', error);
+      process.exit(1);
+    });
+  };
+  // utilityProcess 没有 stdin，壳改由 parentPort 发关停消息；SIGTERM 留给独立 Node 调试。
+  const parentPort = (process as NodeJS.Process & { parentPort?: ParentPortLike | null })
+    .parentPort;
+  if (parentPort !== undefined && parentPort !== null) {
+    watchParentPortForShutdown(parentPort, gracefulStop);
+  }
+  process.once('SIGTERM', gracefulStop);
+}
+
+void main().catch((error: unknown) => {
+  if (!startupSettled && startupStageFile !== '') {
+    writeStartupStage(startupStageFile, startupStage, error);
+  }
+  log.error('base:main', error);
+  process.exit(1);
+});

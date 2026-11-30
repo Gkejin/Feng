@@ -1,0 +1,152 @@
+/*
+ * 边看边改：贴在窗口一侧的浮动面板，宽 320，高跟着内容走、到顶栏和状态栏之间为止。
+ * 层级 250：盖得住设置页（50）、记忆页（100）和中宽右栏抽屉（200），让开命令面板和菜单（300 起）。
+ */
+.design-panel {
+  position: fixed;
+  top: calc(40px + var(--space-3));
+  right: var(--space-3);
+  z-index: 250;
+  display: flex;
+  flex-direction: column;
+  width: min(320px, calc(100vw - 2 * var(--space-3)));
+  max-height: calc(100vh - 40px - var(--statusbar-height) - 2 * var(--space-3));
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-lg);
+  background: var(--c-surface-raised);
+  box-shadow: var(--shadow-lg);
+  color: var(--c-fg);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  animation: design-panel-in var(--duration-2) var(--ease-enter);
+}
+
+.design-panel[data-side='left'] {
+  right: auto;
+  left: var(--space-3);
+}
+
+/* 打开时焦点落在面板本身：用键盘打开的才画焦点框，点鼠标打开的不画。 */
+.design-panel:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.design-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--c-line-subtle);
+}
+
+.design-panel-title {
+  margin: 0;
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  font-weight: var(--font-weight-semibold);
+}
+
+.design-panel-body {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--c-border) transparent;
+}
+
+.design-panel-section {
+  margin: var(--space-2) 0 0;
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* 一行一项：名字在左、控件或当前值在右；滑杆单占下一行，拖起来有整条宽度。 */
+.design-panel-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.design-panel-field > .settings-range {
+  grid-column: 1 / -1;
+  width: 100%;
+}
+
+.design-panel-value {
+  color: var(--c-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.design-panel-select {
+  min-width: 128px;
+}
+
+.design-panel-color {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.design-panel-color input[type='color'] {
+  width: calc(var(--space-8) + var(--space-1));
+  height: calc(var(--space-8) + var(--space-1));
+  padding: var(--space-1);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface);
+  cursor: pointer;
+}
+
+.design-panel-hex {
+  width: 96px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.design-panel-color input[type='color']:focus-visible,
+.design-panel .settings-segment:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.design-panel-warning {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--c-warning-soft);
+  color: var(--c-warning-fg);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.design-panel-reset {
+  justify-self: start;
+}
+
+.design-panel-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--c-line-subtle);
+}
+
+@keyframes design-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .design-panel {
+    animation: none;
+  }
+}

@@ -1,0 +1,1265 @@
+// 用假流函数验证催促重试与看门狗，不真的调接口。
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  createAssistantMessageEventStream,
+  formatUserAgent,
+  type AssistantMessage,
+  type AssistantMessageEventStream,
+  type Message as MessageParam,
+} from '@earendil-works/pi-ai';
+import { FENG_MODEL_ENV } from '@feng/contracts';
+import { runCli, type Settings } from './cli.ts';
+import type { AgentEvent, StreamFn } from '@feng/agent-core';
+
+/** runCli 与智能体写回日志行里的事件，测试按 type 过滤、读 reason。 */
+type LogEvent =
+  | { type: 'session'; id: string; cwd: string; tools: string[] }
+  | { type: 'timeout' }
+  | { type: 'retry'; reason: string }
+  | { type: 'nudge'; reason: string }
+  | { type: 'report_nudge'; reason: string; 原回复: string }
+  | {
+      type: 'intent_only_nudge';
+      reason: string;
+      attempt: number;
+      limit: number;
+      原回复: string;
+    }
+  | { type: 'intent_only_stop'; reason: string; nudges: number; 原回复: string }
+  | { type: 'empty_reply_limit'; reason: string; consecutive: number; total: number }
+  | {
+      type: 'repeat_interrupt';
+      reason: string;
+      attempt: number;
+      limit: number;
+      kind?: string;
+      samples?: string[];
+      repeats?: number;
+    }
+  | { type: 'error'; message: string; reason?: string }
+  | { type: 'request_budget'; level: string; 请求次数: number }
+  | AgentEvent;
+
+function parseLog(line: string): LogEvent {
+  return JSON.parse(line) as LogEvent;
+}
+
+const isNudgeEvent = (event: LogEvent): event is Extract<LogEvent, { type: 'nudge' }> =>
+  event.type === 'nudge';
+
+const isReportNudgeEvent = (
+  event: LogEvent,
+): event is Extract<LogEvent, { type: 'report_nudge' }> => event.type === 'report_nudge';
+
+const isIntentOnlyNudgeEvent = (
+  event: LogEvent,
+): event is Extract<LogEvent, { type: 'intent_only_nudge' }> => event.type === 'intent_only_nudge';
+
+const isIntentOnlyStopEvent = (
+  event: LogEvent,
+): event is Extract<LogEvent, { type: 'intent_only_stop' }> => event.type === 'intent_only_stop';
+
+const isEmptyReplyLimitEvent = (
+  event: LogEvent,
+): event is Extract<LogEvent, { type: 'empty_reply_limit' }> => event.type === 'empty_reply_limit';
+
+const isRepeatInterruptEvent = (
+  event: LogEvent,
+): event is Extract<LogEvent, { type: 'repeat_interrupt' }> => event.type === 'repeat_interrupt';
+
+const isErrorEvent = (event: LogEvent): event is Extract<LogEvent, { type: 'error' }> =>
+  event.type === 'error';
+
+const settings: Settings = {
+  模型: {
+    服务: 'magpie',
+    接口: 'anthropic-messages',
+    地址: 'http://127.0.0.1:3425',
+    模型名: 'group/group',
+    密钥: 'test-key-not-real',
+    上下文窗口: 200000,
+    单次最多输出: 32000,
+  },
+  工具: {},
+};
+
+function message(overrides: Partial<AssistantMessage> = {}): AssistantMessage {
+  return {
+    role: 'assistant',
+    content: [{ type: 'text', text: 'done' }],
+    api: 'anthropic-messages',
+    provider: 'magpie',
+    model: 'group/group',
+    usage: {
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 0,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+    stopReason: 'stop',
+    timestamp: Date.now(),
+    ...overrides,
+  };
+}
+
+function streamOf(
+  final: AssistantMessage,
+  kind: 'done' | 'error' = 'done',
+): AssistantMessageEventStream {
+  const stream = createAssistantMessageEventStream();
+  queueMicrotask(() => {
+    stream.push({ type: 'start', partial: message({ content: [], stopReason: 'stop' }) });
+    if (kind === 'done') {
+      stream.push({ type: 'done', reason: 'stop', message: final });
+    } else {
+      stream.push({
+        type: 'error',
+        reason: final.stopReason === 'aborted' ? 'aborted' : 'error',
+        error: final,
+      });
+    }
+  });
+  return stream;
+}
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  while (cleanups.length > 0) cleanups.pop()?.();
+  vi.useRealTimers();
+});
+
+function tempSessionsDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'feng-test-'));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+describe('对外身份与版本', () => {
+  it('请求头 User-Agent 以 feng 开头，不含 pi', async () => {
+    let userAgent = '';
+    const streamFn: StreamFn = (_model, _context, options) => {
+      userAgent = formatUserAgent(options?.identity);
+      return streamOf(message());
+    };
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '检查请求头' },
+      { settings, streamFn, sessionsDir: tempSessionsDir(), log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(0);
+    expect(userAgent.startsWith('feng/')).toBe(true);
+    expect(userAgent.includes('pi/')).toBe(false);
+  });
+
+  it('--version 输出含 feng 的文字标志', async () => {
+    const lines: string[] = [];
+    const code = await runCli({ version: true }, { log: (line) => lines.push(line) });
+
+    expect(code).toBe(0);
+    expect(lines.join('\n')).toContain('feng');
+  });
+
+  it('任务原文只有空白时直接报错，不白起一轮模型', async () => {
+    const streamFn = vi.fn<StreamFn>(() => streamOf(message()));
+    await expect(
+      runCli(
+        { task: ' \n ' },
+        { settings, streamFn, sessionsDir: tempSessionsDir(), log: () => undefined },
+      ),
+    ).rejects.toThrow('缺少任务文字');
+    expect(streamFn).not.toHaveBeenCalled();
+  });
+});
+
+describe('会话标识与缓存键', () => {
+  const sessionIdFrom = (lines: string[]): string => {
+    const event = lines.map(parseLog).find((item) => item.type === 'session');
+    if (event?.type !== 'session') throw new Error('没有 session 事件');
+    return event.id;
+  };
+
+  it('每个请求都带两个会话头；OpenAI 兼容接口再带 prompt_cache_key', async () => {
+    const headers: Record<string, unknown>[] = [];
+    const keys: unknown[] = [];
+    const sessionIds: unknown[] = [];
+    const openAISettings: Settings = {
+      ...settings,
+      模型: { ...settings.模型, 接口: 'openai-completions' },
+    };
+    const streamFn: StreamFn = (model, _context, options) => {
+      headers.push({ ...(options?.headers as Record<string, unknown> | undefined) });
+      keys.push(options?.samplingParams?.prompt_cache_key);
+      sessionIds.push(options?.sessionId);
+      return streamOf(message({ api: model.api }));
+    };
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '检查会话头' },
+      {
+        settings: openAISettings,
+        streamFn,
+        sessionsDir: tempSessionsDir(),
+        log: (line) => lines.push(line),
+      },
+    );
+
+    expect(code).toBe(0);
+    const id = sessionIdFrom(lines);
+    expect(headers.length).toBeGreaterThan(0);
+    for (const h of headers) {
+      expect(h['x-session-affinity']).toBe(id);
+      expect(h['X-Magpie-Session']).toBe(id);
+    }
+    for (const key of keys) expect(key).toBe(id);
+    for (const sid of sessionIds) expect(sid).toBe(id);
+  });
+
+  it('Anthropic 接口不带 prompt_cache_key，续会话时两个头的值不变', async () => {
+    const sessionsDir = tempSessionsDir();
+    const firstHeaders: Record<string, unknown>[] = [];
+    const firstStream: StreamFn = (_model, _context, options) => {
+      firstHeaders.push({ ...(options?.headers as Record<string, unknown> | undefined) });
+      expect(options?.samplingParams?.prompt_cache_key).toBeUndefined();
+      return streamOf(message());
+    };
+    const firstLines: string[] = [];
+    const firstCode = await runCli(
+      { task: '第一轮' },
+      { settings, streamFn: firstStream, sessionsDir, log: (line) => firstLines.push(line) },
+    );
+    expect(firstCode).toBe(0);
+    const id = sessionIdFrom(firstLines);
+
+    const resumedHeaders: Record<string, unknown>[] = [];
+    const resumedStream: StreamFn = (_model, _context, options) => {
+      resumedHeaders.push({ ...(options?.headers as Record<string, unknown> | undefined) });
+      return streamOf(message());
+    };
+    const resumedCode = await runCli(
+      { task: '第二轮', session: id },
+      { settings, streamFn: resumedStream, sessionsDir, log: () => undefined },
+    );
+    expect(resumedCode).toBe(0);
+    expect(resumedHeaders.length).toBeGreaterThan(0);
+    for (const h of resumedHeaders) {
+      expect(h['x-session-affinity']).toBe(id);
+      expect(h['X-Magpie-Session']).toBe(id);
+    }
+    expect(firstHeaders.length).toBeGreaterThan(0);
+  });
+});
+
+describe('--session-id：有这段会话就接着做，没有就用这个编号新开', () => {
+  const sessionLine = (lines: string[]) => {
+    const event = lines.map(parseLog).find((item) => item.type === 'session');
+    if (event?.type !== 'session') throw new Error('没有 session 事件');
+    return event as { id: string; systemPrompt?: { resumed?: boolean } };
+  };
+
+  it('第一次新开、带上系统提示词；第二次接着同一段，不再拼提示词', async () => {
+    const sessionsDir = tempSessionsDir();
+    let loads = 0;
+    const loadSystemPrompt = () => {
+      loads += 1;
+      return { text: '风的规矩', sections: [], digest: 'abc' };
+    };
+    const streamFn: StreamFn = () => streamOf(message());
+    const first: string[] = [];
+    const firstCode = await runCli(
+      { task: '第一轮', sessionId: 'gs-1' },
+      { settings, streamFn, sessionsDir, loadSystemPrompt, log: (line) => first.push(line) },
+    );
+    expect(firstCode).toBe(0);
+    expect(sessionLine(first).id).toBe('gs-1');
+    expect(readdirSync(sessionsDir)).toEqual(['gs-1.jsonl']);
+
+    const second: string[] = [];
+    const secondCode = await runCli(
+      { task: '第二轮', sessionId: 'gs-1' },
+      { settings, streamFn, sessionsDir, loadSystemPrompt, log: (line) => second.push(line) },
+    );
+    expect(secondCode).toBe(0);
+    expect(loads).toBe(1);
+    expect(sessionLine(second)).toMatchObject({ id: 'gs-1', systemPrompt: { resumed: true } });
+    const saved = readFileSync(join(sessionsDir, 'gs-1.jsonl'), 'utf8');
+    expect(saved).toContain('第一轮');
+    expect(saved).toContain('第二轮');
+  });
+
+  it('编号里有路径符号就报错，不建会话文件', async () => {
+    const sessionsDir = tempSessionsDir();
+    await expect(
+      runCli(
+        { task: '做事', sessionId: '..\\别处' },
+        { settings, streamFn: () => streamOf(message()), sessionsDir, log: () => undefined },
+      ),
+    ).rejects.toThrow('--session-id 只能用');
+    expect(readdirSync(sessionsDir)).toEqual([]);
+  });
+
+  it('--session 和 --session-id 一起给就报错', async () => {
+    await expect(
+      runCli(
+        { task: '做事', session: 'a', sessionId: 'b' },
+        {
+          settings,
+          streamFn: () => streamOf(message()),
+          sessionsDir: tempSessionsDir(),
+          log: () => undefined,
+        },
+      ),
+    ).rejects.toThrow('只能给一个');
+  });
+});
+
+describe('调用方交来的 MCP 服务器', () => {
+  it('总是接上；和配置文件里重名的用调用方那份；它的环境变量不进日志', async () => {
+    const connected: string[] = [];
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '用一下派活的工具' },
+      {
+        settings,
+        streamFn: () => streamOf(message()),
+        sessionsDir: tempSessionsDir(),
+        log: (line) => lines.push(line),
+        mcpConfig: {
+          servers: [
+            { name: 'tasks', url: 'http://127.0.0.1:1/mcp', enabled: true },
+            { name: 'web', url: 'http://127.0.0.1:2/mcp', enabled: true },
+            { name: 'off', url: 'http://127.0.0.1:3/mcp', enabled: false },
+          ],
+        },
+        extraMcpServers: [
+          {
+            name: 'tasks',
+            command: 'node',
+            args: ['tasks.mjs'],
+            env: { FENG_BASE_TOKEN: 'token-not-for-logs' },
+            enabled: true,
+          },
+        ],
+        connectMcp: (server) => {
+          connected.push('command' in server ? `${server.name}:本机程序` : `${server.name}:网址`);
+          return Promise.resolve({
+            connected: true,
+            listTools: () => Promise.resolve([]),
+            callTool: () => Promise.resolve({ content: [] }),
+            close: () => Promise.resolve(),
+          });
+        },
+      },
+    );
+    expect(code).toBe(0);
+    expect(connected).toEqual(['web:网址', 'tasks:本机程序']);
+    expect(lines.join('\n')).not.toContain('token-not-for-logs');
+  });
+});
+
+describe('空回复与思考超额重试', () => {
+  it('思考吃光输出额度时换针对性催促重试', async () => {
+    const emptyReasoning = message({
+      content: [{ type: 'thinking', thinking: 'x' }] as AssistantMessage['content'],
+      stopReason: 'error',
+      errorMessage:
+        "an empty reply (the model answered nothing; try again) — cut at its length, the whole output spent on reasoning (the request's limit was 32000 tokens: raise max_tokens in the agent, or ask for less reasoning)",
+    });
+    const calls: string[] = [];
+    const streamFn: StreamFn = () => {
+      calls.push('call');
+      return streamOf(
+        calls.length === 1
+          ? emptyReasoning
+          : message({ content: [{ type: 'text', text: '答案' }] }),
+      );
+    };
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '读文件' },
+      { settings, streamFn, sessionsDir: tempSessionsDir(), log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(0);
+    expect(calls).toHaveLength(2);
+    const nudges = lines.map(parseLog).filter(isNudgeEvent);
+    expect(nudges).toHaveLength(1);
+    expect(nudges[0].reason).toContain('思考用光');
+  });
+
+  it('两次都失败时退出码非 0，且会话已写回', async () => {
+    const emptyReasoning = message({
+      content: [{ type: 'thinking', thinking: 'x' }] as AssistantMessage['content'],
+      stopReason: 'error',
+      errorMessage:
+        'empty reply — cut at its length, the whole output spent on reasoning; raise max_tokens',
+    });
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      return streamOf(emptyReasoning, 'error');
+    };
+    const sessionsDir = tempSessionsDir();
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '读文件' },
+      { settings, streamFn, sessionsDir, log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(1);
+    expect(calls).toBe(3); // 首次 + 两次催促
+    expect(lines.map(parseLog).filter((event) => event.type === 'nudge')).toHaveLength(2);
+    expect(
+      lines.map(parseLog).filter((event) => event.type === 'message_end').length,
+    ).toBeGreaterThan(0);
+  });
+});
+
+describe('助手正文思考清洗', () => {
+  it('stdout 和落盘会话剥掉 text 块里的思考，保留独立 thinking 与代码块示例', async () => {
+    const thought = '这段内部思考不该出现在正文';
+    const codeExample = '<think>代码块示例</think>';
+    const dirtyText =
+      '<think>' + thought + '</think>正式正文：已剥掉思考。\n\n```html\n' + codeExample + '\n```';
+    const finalMessage = message({
+      content: [
+        { type: 'thinking', thinking: '独立思考块' },
+        { type: 'text', text: dirtyText },
+      ] as AssistantMessage['content'],
+    });
+    const sessionsDir = tempSessionsDir();
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '检查输出' },
+      {
+        settings,
+        streamFn: () => streamOf(finalMessage),
+        sessionsDir,
+        log: (line) => lines.push(line),
+      },
+    );
+
+    const expectedContent = [
+      { type: 'thinking', thinking: '独立思考块' },
+      {
+        type: 'text',
+        text: '正式正文：已剥掉思考。\n\n```html\n<think>代码块示例</think>\n```',
+      },
+    ];
+    expect(code).toBe(0);
+    const outputEvent = lines
+      .map(
+        (line) =>
+          JSON.parse(line) as {
+            type?: string;
+            message?: { role?: string; content?: unknown };
+          },
+      )
+      .find((event) => event.type === 'message_end' && event.message?.role === 'assistant');
+    expect(outputEvent?.message?.content).toEqual(expectedContent);
+
+    const session = readdirSync(sessionsDir)
+      .map((name) => readFileSync(join(sessionsDir, name), 'utf8'))
+      .join('\n');
+    const persisted = session
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { role?: string; content?: unknown });
+    expect(persisted.find((item) => item.role === 'assistant')?.content).toEqual(expectedContent);
+    expect(session).not.toContain(thought);
+    expect(session).toContain(codeExample);
+  });
+});
+
+describe('空回复处理', () => {
+  function blank(stopReason: AssistantMessage['stopReason'] = 'stop'): AssistantMessage {
+    return message({
+      content: [{ type: 'thinking', thinking: 'x' }] as AssistantMessage['content'],
+      stopReason,
+    });
+  }
+
+  function toolProgress(): AssistantMessage {
+    return message({
+      stopReason: 'toolUse',
+      content: [
+        { type: 'toolCall', id: 'tc-progress', name: 'progress-tool', arguments: {} },
+      ] as AssistantMessage['content'],
+    });
+  }
+
+  it('空回复从会话去掉后原样重来，不追加催促话', async () => {
+    const contexts: MessageParam[][] = [];
+    const streamFn: StreamFn = (_model, context) => {
+      contexts.push(context.messages ?? []);
+      return streamOf(
+        contexts.length === 1
+          ? blank()
+          : message({ content: [{ type: 'text', text: '接着做完' }] }),
+      );
+    };
+    const lines: string[] = [];
+    const sessionsDir = tempSessionsDir();
+    const code = await runCli(
+      { task: '读文件' },
+      { settings, streamFn, sessionsDir, log: (line) => lines.push(line) },
+    );
+
+    const events = lines.map(parseLog);
+    const saved = readFileSync(join(sessionsDir, readdirSync(sessionsDir)[0]), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as AssistantMessage);
+    expect(code).toBe(0);
+    expect(contexts).toHaveLength(2);
+    expect(JSON.stringify(contexts[1])).not.toContain('活还没做完');
+    expect(events.filter((event) => event.type === 'retry')).toHaveLength(1);
+    expect(events.filter((event) => event.type === 'nudge')).toHaveLength(0);
+    expect(
+      saved.filter(
+        (part) =>
+          part.role === 'assistant' && JSON.stringify(part.content).includes('"thinking":"x"'),
+      ),
+    ).toHaveLength(0);
+  });
+
+  it('连续两次空回复才催，error 空回复也照此处理', async () => {
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      const empty = calls <= 3;
+      const final = empty
+        ? blank('error')
+        : message({ content: [{ type: 'text', text: '真正结果' }] });
+      return streamOf(final, empty ? 'error' : 'done');
+    };
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '读文件' },
+      { settings, streamFn, sessionsDir: tempSessionsDir(), log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(0);
+    expect(calls).toBe(4);
+    const events = lines.map(parseLog);
+    expect(events.filter((event) => event.type === 'retry')).toHaveLength(2);
+    expect(events.filter((event) => event.type === 'nudge')).toHaveLength(1);
+    expect(events.find(isNudgeEvent)?.reason).toContain('空回复');
+  });
+
+  it('中间有工具调用后连续计数清零', async () => {
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      const final =
+        calls === 3
+          ? toolProgress()
+          : calls === 5
+            ? message({ content: [{ type: 'text', text: '完成' }] })
+            : blank();
+      return streamOf(final);
+    };
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '读文件' },
+      { settings, streamFn, sessionsDir: tempSessionsDir(), log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(0);
+    expect(calls).toBe(5);
+    const events = lines.map(parseLog);
+    expect(events.filter((event) => event.type === 'retry')).toHaveLength(3);
+    expect(events.filter((event) => event.type === 'nudge')).toHaveLength(0);
+  });
+
+  it('空回复达到整次运行总上限时退出码非 0，会话仍写回', async () => {
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      return streamOf(calls % 4 === 0 ? toolProgress() : blank());
+    };
+    const lines: string[] = [];
+    const sessionsDir = tempSessionsDir();
+    const code = await runCli(
+      { task: '读文件' },
+      { settings, streamFn, sessionsDir, log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(1);
+    expect(calls).toBe(17); // 12 次重试 + 最后触发上限的那次回复
+    const events = lines.map(parseLog);
+    expect(events.filter((event) => event.type === 'retry')).toHaveLength(8);
+    expect(events.filter((event) => event.type === 'nudge')).toHaveLength(4);
+    expect(events.find(isEmptyReplyLimitEvent)?.reason).toContain('空回复太多');
+    expect(readdirSync(sessionsDir)).toHaveLength(1);
+  });
+});
+
+describe('看门狗', () => {
+  it('5 分钟没有流事件就中止并重试一次', async () => {
+    let calls = 0;
+    let aborted = false;
+    const streamFn: StreamFn = (_model, _context, options) => {
+      calls += 1;
+      if (calls === 1) {
+        options?.signal?.addEventListener('abort', () => {
+          aborted = true;
+        });
+        // 永远不发事件，等看门狗掐断。
+        return createAssistantMessageEventStream();
+      }
+      return streamOf(message({ content: [{ type: 'text', text: '重试成功' }] }));
+    };
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '读文件' },
+      {
+        settings,
+        streamFn,
+        sessionsDir: tempSessionsDir(),
+        log: (line) => lines.push(line),
+        timeoutMs: 10,
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(calls).toBe(2);
+    const events = lines.map(parseLog);
+    expect(events.filter((event) => event.type === 'timeout')).toHaveLength(1);
+    expect(events.filter((event) => event.type === 'nudge')).toHaveLength(1);
+    expect(aborted).toBe(true);
+  });
+
+  it('看门狗两次都超时时退出码非 0', async () => {
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      return createAssistantMessageEventStream();
+    };
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '读文件' },
+      {
+        settings,
+        streamFn,
+        sessionsDir: tempSessionsDir(),
+        log: (line) => lines.push(line),
+        timeoutMs: 10,
+      },
+    );
+
+    expect(code).toBe(1);
+    expect(calls).toBe(2);
+    const events = lines.map(parseLog);
+    expect(events.filter((event) => event.type === 'timeout')).toHaveLength(2);
+    expect(events.filter((event) => event.type === 'nudge')).toHaveLength(1);
+  });
+});
+
+describe('复读死循环', () => {
+  /** 现场那种复读流：思考里一行几个词来回念，一直不发工具调用。 */
+  function streamOfRepeatLoop(): AssistantMessageEventStream {
+    const stream = createAssistantMessageEventStream();
+    const partial = message({ content: [], stopReason: 'stop' });
+    queueMicrotask(() => {
+      stream.push({ type: 'start', partial });
+      for (let i = 0; i < 40; i++) {
+        stream.push({
+          type: 'thinking_delta',
+          contentIndex: 0,
+          delta: 'Call.\nNow.\nOutput.\n(End analysis.)\n',
+          partial,
+        });
+      }
+      stream.push({ type: 'done', reason: 'stop', message: message() });
+    });
+    return stream;
+  }
+
+  const sessionText = (dir: string): string =>
+    readdirSync(dir)
+      .map((name) => readFileSync(join(dir, name), 'utf8'))
+      .join('\n');
+
+  it('复读流被中断后重发，第二次正常就收工', async () => {
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      return calls === 1
+        ? streamOfRepeatLoop()
+        : streamOf(message({ content: [{ type: 'text', text: '改完了' }] }));
+    };
+    const sessionsDir = tempSessionsDir();
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '改文件' },
+      { settings, streamFn, sessionsDir, log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(0);
+    expect(calls).toBe(2);
+    const repeats = lines.map(parseLog).filter(isRepeatInterruptEvent);
+    expect(repeats).toHaveLength(1);
+    expect(repeats[0].reason).toBe('复读中断');
+    expect(repeats[0].attempt).toBe(1);
+    expect(repeats[0].limit).toBe(2);
+    // 被打断的那条回复已从会话删掉，写回的文件里没有它；成功那轮照常留下。
+    expect(sessionText(sessionsDir)).not.toContain('repeat-loop');
+    expect(sessionText(sessionsDir)).toContain('改完了');
+  });
+
+  it('第二次复读就带原因结束，不报完成', async () => {
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      return streamOfRepeatLoop();
+    };
+    const sessionsDir = tempSessionsDir();
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '改文件' },
+      { settings, streamFn, sessionsDir, log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(1);
+    expect(calls).toBe(2);
+    expect(lines.map(parseLog).filter(isRepeatInterruptEvent)).toHaveLength(2);
+    const failure = lines
+      .map(parseLog)
+      .filter(isErrorEvent)
+      .find((event) => event.reason === 'repeat-loop');
+    expect(failure?.message).toContain('复读');
+    expect(failure?.message).toContain('未完成');
+    // 复读的回复都被删掉了，会话里没留下一条「done」。
+    expect(sessionText(sessionsDir)).not.toContain('repeat-loop');
+    expect(sessionText(sessionsDir)).not.toContain('"text":"done"');
+  });
+});
+
+describe('收尾催写中文报告', () => {
+  const NUDGE_TEXT = '请用中文写出最终报告，只写报告本身，不写思考过程。';
+  const properReport =
+    '已完成修改：cli.ts 加了收尾检查，cli.test.ts 补了单测，四条命令退出码都是 0。';
+  const sessionText = (dir: string): string =>
+    readdirSync(dir)
+      .map((name) => readFileSync(join(dir, name), 'utf8'))
+      .join('\n');
+
+  it('英文草稿开头的回复会被催一次，第二次正式报告照常结束', async () => {
+    const draft =
+      'Need maybe line numbers and exact paths before writing the final answer in Chinese, ' +
+      'because the reviewer asked for command output and verification details in the report.';
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      return streamOf(
+        message({
+          content: [{ type: 'text', text: calls === 1 ? draft : properReport }],
+        }),
+      );
+    };
+    const lines: string[] = [];
+    const sessionsDir = tempSessionsDir();
+    const code = await runCli(
+      { task: '改文件' },
+      { settings, streamFn, sessionsDir, log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(0);
+    expect(calls).toBe(2);
+    const nudges = lines.map(parseLog).filter(isReportNudgeEvent);
+    expect(nudges).toHaveLength(1);
+    expect(nudges[0].原回复).toBe(draft.slice(0, 80));
+    // 催促文案作为用户消息真的进了对话，并写回了会话。
+    expect(sessionText(sessionsDir)).toContain(NUDGE_TEXT);
+  });
+
+  it('催过一次后再命中也不再催，照常结束', async () => {
+    const draft = 'Need final answer in Chinese.';
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      return streamOf(message({ content: [{ type: 'text', text: draft }] }));
+    };
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '改文件' },
+      { settings, streamFn, sessionsDir: tempSessionsDir(), log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(0);
+    expect(calls).toBe(2);
+    expect(lines.map(parseLog).filter(isReportNudgeEvent)).toHaveLength(1);
+  });
+
+  it('中文正式报告不催，直接结束', async () => {
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      return streamOf(message({ content: [{ type: 'text', text: properReport }] }));
+    };
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '改文件' },
+      { settings, streamFn, sessionsDir: tempSessionsDir(), log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(0);
+    expect(calls).toBe(1);
+    expect(lines.map(parseLog).filter(isReportNudgeEvent)).toHaveLength(0);
+  });
+
+  it('中文报告夹着英文命令和路径，不催', async () => {
+    const report =
+      '已按要求修改 apps/风/src/cli.ts 与 apps/风/src/cli.test.ts 两个文件：新增 report_nudge 日志，并补齐收尾检查的单测。' +
+      '验证命令是 npx vitest run apps/风 --coverage=false，另外三条命令也一并跑过，退出码全部为 0，检查全部通过。';
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      return streamOf(message({ content: [{ type: 'text', text: report }] }));
+    };
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '改文件' },
+      { settings, streamFn, sessionsDir: tempSessionsDir(), log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(0);
+    expect(calls).toBe(1);
+    expect(lines.map(parseLog).filter(isReportNudgeEvent)).toHaveLength(0);
+  });
+
+  it('没有中文的英文正文会被催一次', async () => {
+    const draft =
+      'Done. All four commands passed with exit code zero and no remaining errors in the project.';
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      return streamOf(
+        message({ content: [{ type: 'text', text: calls === 1 ? draft : properReport }] }),
+      );
+    };
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '改文件' },
+      { settings, streamFn, sessionsDir: tempSessionsDir(), log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(0);
+    expect(calls).toBe(2);
+    const nudges = lines.map(parseLog).filter(isReportNudgeEvent);
+    expect(nudges).toHaveLength(1);
+    expect(nudges[0].原回复).toBe(draft.slice(0, 80));
+  });
+
+  it('中文报告带文件名表格、贴的测试输出和路径，不催', async () => {
+    const fence = '```';
+    const report = [
+      '## 报告',
+      '',
+      '只读任务，没有改文件。`apps/风/src/ptc/` 下各源文件的行数：',
+      '',
+      '| 文件 | 行数 |',
+      '|---|---|',
+      '| fake-runtime.ts | 280 |',
+      '| quickjs-runtime.ts | 231 |',
+      '| run-code.ts | 330 |',
+      '| type-declarations.ts | 123 |',
+      '',
+      '没有同名测试的：fake-runtime.ts、index.ts、mode.ts、types.ts。测试最后几行：',
+      '',
+      fence,
+      ' Test Files  4 passed (4)',
+      '      Tests  36 passed (36)',
+      '   Duration  1.58s (import 63%, transform 25%, tests 12%, worker 1%)',
+      fence,
+    ].join('\n');
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      return streamOf(message({ content: [{ type: 'text', text: report }] }));
+    };
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '只读' },
+      { settings, streamFn, sessionsDir: tempSessionsDir(), log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(0);
+    expect(calls).toBe(1);
+    expect(lines.map(parseLog).filter(isReportNudgeEvent)).toHaveLength(0);
+  });
+
+  it('英文正文里的中文路径不算中文，照样催一次', async () => {
+    const draft =
+      'All checks passed. Updated D:/repo/feng/数据/我的/项目/风/方案/派活/风少发请求和提高缓存命中.md and committed it.';
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      return streamOf(
+        message({ content: [{ type: 'text', text: calls === 1 ? draft : properReport }] }),
+      );
+    };
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '改文件' },
+      { settings, streamFn, sessionsDir: tempSessionsDir(), log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(0);
+    expect(calls).toBe(2);
+    expect(lines.map(parseLog).filter(isReportNudgeEvent)).toHaveLength(1);
+  });
+});
+
+describe('早停判定：只说下一步打算不真动手', () => {
+  const properReport = '已完成修改：改了 cli.ts，补了单测，命令退出码都是 0，报告写好了。';
+  const sessionText = (dir: string): string =>
+    readdirSync(dir)
+      .map((name) => readFileSync(join(dir, name), 'utf8'))
+      .join('\n');
+
+  it('只说打算被补一次后接着干，催促话进会话', async () => {
+    const intent = '我先读取任务卡内容，看看里面有什么具体要求';
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      return streamOf(
+        message({ content: [{ type: 'text', text: calls === 1 ? intent : properReport }] }),
+      );
+    };
+    const lines: string[] = [];
+    const sessionsDir = tempSessionsDir();
+    const code = await runCli(
+      { task: '改文件' },
+      { settings, streamFn, sessionsDir, log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(0);
+    expect(calls).toBe(2);
+    const nudges = lines.map(parseLog).filter(isIntentOnlyNudgeEvent);
+    expect(nudges).toHaveLength(1);
+    expect(nudges[0].attempt).toBe(1);
+    expect(nudges[0].limit).toBe(2);
+    expect(nudges[0].原回复).toBe(intent.slice(0, 80));
+    expect(lines.map(parseLog).filter(isIntentOnlyStopEvent)).toHaveLength(0);
+    // 催促文案作为用户消息真的进了对话，并写回了会话。
+    expect(sessionText(sessionsDir)).toContain('直接调用工具把这一步做完');
+  });
+
+  it('正常交报告的回复不被补，也不标记', async () => {
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      return streamOf(message({ content: [{ type: 'text', text: properReport }] }));
+    };
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '改文件' },
+      { settings, streamFn, sessionsDir: tempSessionsDir(), log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(0);
+    expect(calls).toBe(1);
+    const events = lines.map(parseLog);
+    expect(events.filter(isIntentOnlyNudgeEvent)).toHaveLength(0);
+    expect(events.filter(isIntentOnlyStopEvent)).toHaveLength(0);
+    expect(events.filter(isReportNudgeEvent)).toHaveLength(0);
+  });
+
+  it('连续三次只说打算：补满两次后照常结束，并在结果里标明', async () => {
+    const intent = '我先读取任务卡内容，看看里面有什么具体要求';
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      return streamOf(message({ content: [{ type: 'text', text: intent }] }));
+    };
+    const lines: string[] = [];
+    const sessionsDir = tempSessionsDir();
+    const code = await runCli(
+      { task: '改文件' },
+      { settings, streamFn, sessionsDir, log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(0);
+    expect(calls).toBe(3); // 首次 + 两次催促
+    const events = lines.map(parseLog);
+    const nudges = events.filter(isIntentOnlyNudgeEvent);
+    expect(nudges).toHaveLength(2);
+    expect(nudges.map((event) => event.attempt)).toEqual([1, 2]);
+    const stops = events.filter(isIntentOnlyStopEvent);
+    expect(stops).toHaveLength(1);
+    expect(stops[0].nudges).toBe(2);
+    expect(stops[0].reason).toContain('照常结束');
+    // 三次只说打算都留在会话里，标明是哪一轮停的。
+    expect(sessionText(sessionsDir).split(intent).length - 1).toBe(3);
+  });
+});
+
+describe('系统提示词', () => {
+  const prompt = (text: string) => ({
+    text,
+    sections: [{ 名称: '规矩', 文件: 'D:/x/规矩.txt', 字数: text.length }],
+    digest: `d-${text.length}`,
+  });
+  const leadingSystem = (context: { messages: readonly unknown[] }) =>
+    context.messages[0] as { role?: string; content?: unknown };
+  const sessionEventOf = (lines: string[]) =>
+    lines
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+      .find((e) => e.type === 'session');
+
+  it('新开会话：照清单拼的提示词放进开头的系统消息，日志写版本号和段落', async () => {
+    const sessionsDir = tempSessionsDir();
+    const systems: unknown[] = [];
+    const streamFn: StreamFn = (_model, context) => {
+      systems.push(leadingSystem(context));
+      return streamOf(message());
+    };
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '干活' },
+      {
+        settings,
+        streamFn,
+        sessionsDir,
+        loadSystemPrompt: () => prompt('删东西进回收站。'),
+        log: (line) => lines.push(line),
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(systems[0]).toMatchObject({ role: 'system', content: '删东西进回收站。' });
+    const event = sessionEventOf(lines);
+    expect(event?.systemPrompt).toMatchObject({ chars: 8, sections: ['规矩'] });
+    expect((event?.systemPrompt as { digest: string }).digest).toMatch(/^[0-9a-f]{12}$/);
+    // 会话文件第一行就是这条系统消息，续接时原样拿回来。
+    const first = JSON.parse(
+      readFileSync(join(sessionsDir, readdirSync(sessionsDir)[0]), 'utf8').split('\n')[0],
+    ) as { role: string; content: string };
+    expect(first).toMatchObject({ role: 'system', content: '删东西进回收站。' });
+  });
+
+  it('续接会话沿用开头那份，不重新拼：提示词改了也不打掉缓存', async () => {
+    const sessionsDir = tempSessionsDir();
+    const firstLines: string[] = [];
+    await runCli(
+      { task: '第一轮' },
+      {
+        settings,
+        streamFn: () => streamOf(message()),
+        sessionsDir,
+        loadSystemPrompt: () => prompt('旧规矩'),
+        log: (line) => firstLines.push(line),
+      },
+    );
+    const id = String(sessionEventOf(firstLines)?.id);
+
+    const loader = vi.fn(() => prompt('新规矩'));
+    const systems: unknown[] = [];
+    const resumedLines: string[] = [];
+    const code = await runCli(
+      { task: '第二轮', session: id },
+      {
+        settings,
+        streamFn: (_model, context) => {
+          systems.push(leadingSystem(context));
+          return streamOf(message());
+        },
+        sessionsDir,
+        loadSystemPrompt: loader,
+        log: (line) => resumedLines.push(line),
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(loader).not.toHaveBeenCalled();
+    expect(systems[0]).toMatchObject({ role: 'system', content: '旧规矩' });
+    expect(sessionEventOf(resumedLines)?.systemPrompt).toMatchObject({ chars: 3, resumed: true });
+  });
+
+  it('拼提示词出错就不开工，也不留会话文件', async () => {
+    const sessionsDir = tempSessionsDir();
+    const streamFn = vi.fn(() => streamOf(message()));
+    await expect(
+      runCli(
+        { task: '干活' },
+        {
+          settings,
+          streamFn,
+          sessionsDir,
+          loadSystemPrompt: () => {
+            throw new Error('系统提示词缺一段：「派活固定规矩」的文件不存在');
+          },
+          log: () => undefined,
+        },
+      ),
+    ).rejects.toThrow('系统提示词缺一段');
+    expect(streamFn).not.toHaveBeenCalled();
+    expect(readdirSync(sessionsDir)).toHaveLength(0);
+  });
+});
+
+describe('请求上限', () => {
+  /** 每次都调一个不存在的工具，参数各不相同，免得被当成工具调用死循环。 */
+  function toolCall(n: number): AssistantMessage {
+    return message({
+      stopReason: 'toolUse',
+      content: [
+        { type: 'toolCall', id: `tc-${n}`, name: 'progress-tool', arguments: { n } },
+      ] as AssistantMessage['content'],
+    });
+  }
+  const small: Settings = { ...settings, 请求上限: { 收尾提醒: 2, 停下: 4 } };
+
+  it('到点先提醒收尾、再要求停手；照做写了报告就照常结束', async () => {
+    const contexts: string[] = [];
+    const streamFn: StreamFn = (_model, context) => {
+      const text = JSON.stringify(context.messages ?? []);
+      contexts.push(text);
+      return streamOf(
+        text.includes('不要再调用工具')
+          ? message({ content: [{ type: 'text', text: '交回报告：做到第四步，还差验证。' }] })
+          : toolCall(contexts.length),
+      );
+    };
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '改文件' },
+      {
+        settings: small,
+        streamFn,
+        sessionsDir: tempSessionsDir(),
+        log: (line) => lines.push(line),
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(contexts).toHaveLength(5);
+    expect(contexts[2]).toContain('已用 2 次请求，上限是 4 次');
+    const levels = lines
+      .map(parseLog)
+      .flatMap((event) => (event.type === 'request_budget' ? [event.level] : []));
+    expect(levels).toEqual(['收尾提醒', '停下']);
+  });
+
+  it('要求停手后还接着调工具，再过 3 次就强行结束、不报完成', async () => {
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      return streamOf(toolCall(calls));
+    };
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '改文件' },
+      {
+        settings: small,
+        streamFn,
+        sessionsDir: tempSessionsDir(),
+        log: (line) => lines.push(line),
+      },
+    );
+
+    expect(code).toBe(1);
+    expect(calls).toBe(7);
+    const failure = lines
+      .map(parseLog)
+      .filter(isErrorEvent)
+      .find((event) => event.reason === 'request-budget');
+    expect(failure?.message).toContain('没做完');
+  });
+});
+
+describe('模型环境变量接入', () => {
+  it('四个变量齐全时按覆盖后的模型和密钥请求，日志与会话都不泄露密钥', async () => {
+    const secret = 'env-secret-must-not-leak';
+    const lines: string[] = [];
+    const sessionsDir = tempSessionsDir();
+    let seenModel: Parameters<StreamFn>[0] | undefined;
+    let keyMatched = false;
+    const streamFn: StreamFn = (model, _context, options) => {
+      seenModel = model;
+      keyMatched = options?.apiKey === secret;
+      throw new Error(`上游请求失败：${secret}`);
+    };
+
+    const code = await runCli(
+      { task: '检查模型覆盖' },
+      {
+        settings,
+        env: {
+          [FENG_MODEL_ENV.api]: 'openai-completions',
+          [FENG_MODEL_ENV.baseUrl]: 'https://example.invalid/v1',
+          [FENG_MODEL_ENV.model]: 'custom-model',
+          [FENG_MODEL_ENV.apiKey]: secret,
+        },
+        streamFn,
+        sessionsDir,
+        log: (line) => lines.push(line),
+      },
+    );
+
+    expect(code).toBe(1);
+    expect(seenModel).toMatchObject({
+      id: 'custom-model',
+      api: 'openai-completions',
+      provider: 'custom',
+      baseUrl: 'https://example.invalid/v1',
+      maxTokens: 16000,
+    });
+    expect(keyMatched).toBe(true);
+    const output = lines.join('\n');
+    const session = readdirSync(sessionsDir)
+      .map((name) => readFileSync(join(sessionsDir, name), 'utf8'))
+      .join('\n');
+    expect(output).not.toContain(secret);
+    expect(session).not.toContain(secret);
+    expect(output).toContain('[已脱敏]');
+  });
+
+  it('缺一个变量时第一行说明原因，仍按设置里的模型请求', async () => {
+    const secret = 'env-secret-must-not-leak';
+    const lines: string[] = [];
+    const sessionsDir = tempSessionsDir();
+    let seenModel: Parameters<StreamFn>[0] | undefined;
+    const streamFn: StreamFn = (model) => {
+      seenModel = model;
+      return streamOf(message({ api: model.api, provider: model.provider, model: model.id }));
+    };
+
+    const code = await runCli(
+      { task: '检查缺变量回退' },
+      {
+        settings,
+        env: {
+          [FENG_MODEL_ENV.api]: 'openai-completions',
+          [FENG_MODEL_ENV.baseUrl]: 'https://example.invalid/v1',
+          [FENG_MODEL_ENV.apiKey]: secret,
+        },
+        streamFn,
+        sessionsDir,
+        log: (line) => lines.push(line),
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(lines[0]).toContain(FENG_MODEL_ENV.model);
+    expect(seenModel).toMatchObject({
+      id: settings.模型.模型名,
+      api: settings.模型.接口,
+      provider: settings.模型.服务,
+      maxTokens: settings.模型.单次最多输出,
+    });
+    const output = lines.join('\n');
+    const session = readdirSync(sessionsDir)
+      .map((name) => readFileSync(join(sessionsDir, name), 'utf8'))
+      .join('\n');
+    expect(output).not.toContain(secret);
+    expect(session).not.toContain(secret);
+  });
+});

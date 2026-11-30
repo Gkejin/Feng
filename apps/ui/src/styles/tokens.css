@@ -1,0 +1,113 @@
+@import './themes/eye-care.css';
+@import './themes/paper.css';
+@import './themes/ink.css';
+
+:root {
+  --font-sans:
+    'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', 'PingFang SC', 'Noto Sans SC',
+    sans-serif;
+  /* 宋体只给页面标题和分区标题，正文一律黑体（纸面编辑稿）。 */
+  --font-serif: 'Noto Serif SC', 'Source Han Serif SC', 'SimSun', serif;
+  --font-mono: 'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace;
+  --ui-font-sans: var(--font-sans);
+  --ui-font-mono: var(--font-mono);
+
+  /* assistant-ui 组件直接引用的别名，仍指向上面的语义令牌。 */
+  --color-background: var(--background);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --animation-duration: var(--duration-2);
+  --composer-radius: var(--radius-md);
+  --composer-padding: var(--space-3);
+
+  /* Radix 浮层在运行时按可用空间改写这两个值；这里只给静态回退，避免令牌检查把它们当未定义。 */
+  --radix-popover-content-available-height: 280px;
+  --radix-popover-content-available-width: 420px;
+
+  /* 滑杆已走过的比例：组件在每个滑杆的行内改写，这里只给回退。 */
+  --range-fill: 0%;
+
+  /* 记忆页那张纸的左右边距：纸面里按中栏宽度重算，这里只给回退。 */
+  --sheet-inline: var(--space-8);
+
+  /* 用户阅读偏好不属于主题包；字号、间距、圆角的主题基线放在下面六个完整变体里。 */
+  --text-root: 100%;
+  --reading-scale: 1;
+  --reading-leading: 1.7;
+  --reading-measure: 32em;
+  --reading-focus: 0;
+  --leading-reading: var(--reading-leading);
+  --text-reading: calc(var(--text-root) * var(--reading-scale));
+  --reading-paragraph-gap: calc(1.5 * var(--leading-reading) * 1em);
+
+  /* 状态栏最小高：状态栏和贴在它上方的提示条共用，提示条不压住状态栏的按钮。 */
+  --statusbar-height: 28px;
+  /* 成员组标题到主力层的固定空白：有体检时间行和没有时保持同距。 */
+  --member-header-gap: calc(
+    var(--space-1) + var(--text-caption) * var(--leading-label) + var(--space-6)
+  );
+
+  --measure-text: 480px;
+
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+  --focus-ring: var(--focus-ring-width) solid var(--c-focus-ring);
+
+  --overlay-blur: 16px;
+  --overlay-opacity: 0.72;
+  --overlay-border: rgba(255, 255, 255, 0.1);
+  --overlay-highlight: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+
+  --icon-stroke: 2px;
+  --icon-gap-to-text: 6px;
+
+  /* 只用一条缓动：悬停、按下 120ms，面板 200ms。 */
+  --ease-enter: cubic-bezier(0.2, 0, 0, 1);
+  --ease-exit: cubic-bezier(0.2, 0, 0, 1);
+  --ease-move: cubic-bezier(0.2, 0, 0, 1);
+
+  --duration-1: 120ms;
+  --duration-2: 200ms;
+  --duration-3: 320ms;
+
+  /* shadcn/ui 与 assistant-ui 的变量：所有主题共用映射，值随当前主题包解析。 */
+  --background: var(--c-canvas);
+  --foreground: var(--c-fg);
+  --card: var(--c-surface);
+  --card-foreground: var(--c-fg);
+  --popover: var(--c-surface-raised);
+  --popover-foreground: var(--c-fg);
+  --primary: var(--c-accent);
+  --primary-foreground: var(--c-fg-on-solid);
+  --secondary: var(--c-surface-secondary);
+  --secondary-foreground: var(--c-fg);
+  --muted: var(--c-surface-sunken);
+  --muted-foreground: var(--c-fg-muted);
+  --accent: var(--c-surface-hover);
+  --accent-foreground: var(--c-fg);
+  --destructive: var(--c-danger);
+  --destructive-foreground: var(--c-fg-on-solid);
+  --border: var(--c-line);
+  --input: var(--c-border);
+  --ring: var(--c-focus-ring);
+  --radius: var(--radius-md);
+
+  /* 设置页主题卡片的固定预览色：不跟随当前主题，三张卡才能同时显示各自风格。 */
+  --theme-preview-eye-canvas: #f4f2ec;
+  --theme-preview-eye-surface: #fbfaf6;
+  --theme-preview-eye-ink: #1e1d1a;
+  --theme-preview-eye-accent: #b4432c;
+  --theme-preview-paper-canvas: #f3ecdf;
+  --theme-preview-paper-surface: #fffaf0;
+  --theme-preview-paper-ink: #2b241c;
+  --theme-preview-paper-accent: #8f3f2d;
+  --theme-preview-ink-canvas: #0a0a0a;
+  --theme-preview-ink-surface: #121212;
+  --theme-preview-ink-ink: #f2f2ef;
+  --theme-preview-ink-accent: #e6e6e1;
+
+  --theme-card-canvas: var(--theme-preview-eye-canvas);
+  --theme-card-surface: var(--theme-preview-eye-surface);
+  --theme-card-ink: var(--theme-preview-eye-ink);
+  --theme-card-accent: var(--theme-preview-eye-accent);
+}

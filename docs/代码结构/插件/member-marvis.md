@@ -1,0 +1,83 @@
+# member-marvis
+
+<!-- 本页由 scripts/gen-code-docs.mjs 从代码生成，别手改；改了代码跑 pnpm docs:gen。 -->
+
+位置：`plugins/member-marvis`（包名 `@feng/member-marvis`）
+
+Marvis 专用成员
+
+## 插件清单
+
+| 项 | 值 |
+| --- | --- |
+| 名称 | Marvis 专用成员 |
+| 后端入口 | `server/index.mjs` |
+| 前端入口 | `client/index.mjs` |
+| 提供的服务 | 无 |
+| 要用的服务 | `settings:service` |
+| 权限 | 无 |
+| 插槽 | 无 |
+| 派活命令 | 无 |
+
+## 文件
+
+### `client/index.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `default()` | 函数 | M12 Marvis 没有独立界面；成员状态和确认卡都走基座成员栏与 M7 审批队列。 |
+
+### `connection.mjs`
+
+Marvis 启动策略：不访问端口、不查进程、不拉起程序。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `MARVIS_CDP_URL` | 常量 | Marvis 启动策略：不访问端口、不查进程、不拉起程序。 |
+| `MARVIS_SILENT_ARGS` | 常量 |  |
+| `USER_MARVIS_MESSAGE` | 常量 |  |
+| `findMarvisExe(explicitPath, installDir, fs)` | 函数 | 指定了路径就用指定路径；否则在安装目录里取版本号最大且含 Marvis.exe 的版本。 fs 为注入的 ctx.fs(scope)，只用 list / exists；本函数始终异步，不做内建模块兜底。 |
+| `resolveMarvisConnection(options)` | 函数 | 第一次派活时怎么对待 Marvis： 1. 调试端口通就直接用； 2. 端口不通且没有进程时，交给注入的启动器静默拉起； 3. 端口不通但已有用户开的 Marvis，绝不碰它，按原文报错。 |
+
+### `driver.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `createMarvisDriver(options)` | 函数 | 创建真驱动；launcher / hasProcess 必须由调用方注入，真机跑之前要先取得用户同意。 |
+
+### `fake-driver.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `createFakeMarvisDriver(options)` | 函数 |  |
+
+### `index.mjs`
+
+M12 Marvis 插件核心：只经七操作驱动接口工作，不访问端口、不查进程、不直接碰 Marvis 界面。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `MARVIS_MEMBER_ID` | 常量 | M12 Marvis 插件核心：只经七操作驱动接口工作，不访问端口、不查进程、不直接碰 Marvis 界面。 |
+| `MARVIS_CONFIRM_APPROVAL_TYPE` | 常量 |  |
+| `MARVIS_AUTO_CONFIRM_SETTING` | 常量 |  |
+| `ACP_COMMAND_EVENT` | 常量 |  |
+| `ACP_STATE_EVENT` | 常量 |  |
+| `MEMBER_UPDATE_EVENT` | 常量 |  |
+| `MEMBER_ATTENTION_EVENT` | 常量 |  |
+| `APPROVAL_COMMAND_EVENT` | 常量 |  |
+| `APPROVAL_DECISION_EVENT` | 常量 |  |
+| `AUDIT_ENTRY_EVENT` | 常量 |  |
+| `DISPATCH_NOTICE_EVENT` | 常量 |  |
+| `PLUGIN_LOADED_EVENT` | 常量 |  |
+| `MARVIS_DRIVER_OPERATIONS` | 常量 |  |
+| `MARVIS_LIMIT_MESSAGE` | 常量 |  |
+| `buildApprovalCard({…})` | 函数 | M7 审批卡带齐五样，同时把 Marvis 卡片原文和选项原样写进命令与理由。 |
+| `marvisMemberDefinition()` | 函数 |  |
+| `registerMarvisMember(registry)` | 函数 |  |
+| `createMarvisService(options)` | 函数 |  |
+
+### `server/index.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `default(ctx, resources)` | 函数 |  |

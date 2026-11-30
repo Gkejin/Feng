@@ -1,0 +1,372 @@
+/**
+ * 群聊时间线（O2）：把成员一路推来的 member/update 归并成时间线条目，并管「发给谁、谁还在回话」。
+ *
+ * - 同一成员同一轮的文字分片并成一条回复（思考同理），回复边生成边长；
+ * - 同一次工具调用按 toolCallId 并成一条，状态、输出、审批进度跟着更新；
+ * - 计划和用量每轮只留最新一条；配置与压缩各记一条；成员启动时报的可用命令清单不进时间线。
+ *
+ * 纯逻辑：不发事件、不碰文件，服务端拿返回的条目去推增量。
+ */
+import { appendMessage, createSession, isMemberPaused } from './state.mjs';
+import { normalizeGroupMembers, resolveMentions } from './mentions.mjs';
+
+const TEXT_ROLES = new Set(['message', 'thought']);
+const PER_ROUND_ROLES = new Set(['plan', 'usage']);
+/** 每轮都报、对人没用的配置推送，不进时间线。 */
+const SILENT_CONFIG_UPDATES = new Set(['available_commands_update']);
+/** 成员这几类条目算「回过话」，没点名时默认接着找它。 */
+const REPLY_ROLES = new Set(['message', 'thought', 'tool_call', 'plan']);
+
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function str(value, fallback = '') {
+  return typeof value === 'string' && value !== '' ? value : fallback;
+}
+
+function number(value, fallback = 0) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function parseDetail(text) {
+  try {
+    const parsed = JSON.parse(text);
+    return isRecord(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/** 群聊里一句话发给某个成员时，驱动那边的会话编号：同一群会话里每个成员各占一条。 */
+export function memberSessionKey(conversationId, memberId) {
+  return `${conversationId}~${memberId}`;
+}
+
+function runningMap(state) {
+  if (!(state.running instanceof Map)) {
+    state.running = new Map();
+  }
+  return state.running;
+}
+
+/** 这个群会话里还在回话的成员编号（发出去还没收到完成或停止的）。 */
+export function runningMembers(state, sessionId) {
+  return [...(runningMap(state).get(sessionId)?.keys() ?? [])];
+}
+
+/**
+ * 这个成员在这个群会话里用过的最大轮次。驱动每次起成员都从 0 数，发话时带上它，
+ * 让驱动接着往后数：重启应用后的新回话不会跟库里的旧轮次撞号、并进旧块。
+ */
+export function lastRound(state, sessionId, memberId) {
+  let max = 0;
+  for (const item of state.messages) {
+    if (item.sessionId === sessionId && item.memberId === memberId) {
+      max = Math.max(max, number(item.round));
+    }
+  }
+  return max;
+}
+
+/**
+ * 发出去一句记一笔：同一成员手上可能压着好几句（Ctrl+回车不排队，成员按到达顺序一句句回），
+ * 回完或停下一句减一笔，减到 0 才算回完，排着的话这时才接着发。
+ */
+export function markRunning(state, sessionId, memberIds) {
+  const map = runningMap(state);
+  const counts = map.get(sessionId) ?? new Map();
+  for (const memberId of memberIds) {
+    counts.set(memberId, (counts.get(memberId) ?? 0) + 1);
+  }
+  map.set(sessionId, counts);
+}
+
+function findLast(state, predicate) {
+  for (let index = state.messages.length - 1; index >= 0; index -= 1) {
+    const item = state.messages[index];
+    if (predicate(item)) {
+      return item;
+    }
+  }
+  return null;
+}
+
+function touch(state, item, at) {
+  item.updatedAt = at;
+  const session = state.sessions.find((entry) => entry.id === item.sessionId);
+  if (session !== undefined) {
+    session.updatedAt = Math.max(session.updatedAt, at);
+  }
+}
+
+function groupOf(state, sessionId) {
+  return state.sessions.find((entry) => entry.id === sessionId)?.groupId ?? state.activeGroupId;
+}
+
+/** ACP 的 tool_call_update 只带变了的字段；content 和 locations 按规范整份替换。 */
+function mergeToolCall(previous, update) {
+  const merged = { ...previous };
+  for (const [key, value] of Object.entries(update)) {
+    if (key === 'sessionUpdate' || value === undefined || value === null) {
+      continue;
+    }
+    merged[key] = value;
+  }
+  return merged;
+}
+
+function toolTitle(detail) {
+  const rawInput = isRecord(detail['rawInput']) ? detail['rawInput'] : {};
+  return (
+    str(detail['title']) || str(rawInput['description']) || str(rawInput['command']) || '工具调用'
+  );
+}
+
+function planEntries(detail) {
+  if (Array.isArray(detail['entries'])) {
+    return detail['entries'];
+  }
+  return Array.isArray(detail['plan']) ? detail['plan'] : [];
+}
+
+function summaryOf(kind, detail, rawText) {
+  if (kind === 'plan') {
+    return `计划 ${planEntries(detail).length} 步`;
+  }
+  if (kind === 'usage') {
+    return `上下文 ${number(detail['used'])}/${number(detail['size'])}`;
+  }
+  if (kind === 'compaction') {
+    return str(detail['summary'], '上下文已压缩');
+  }
+  const update = str(detail['sessionUpdate']);
+  if (update === 'current_mode_update') {
+    return `切换到「${modeLabel(detail['currentModeId'])}」模式`;
+  }
+  if (update === 'mode_update') {
+    return `工作模式：${modeLabel(detail['mode'])}`;
+  }
+  if (update !== '') {
+    return '成员配置已更新';
+  }
+  return rawText;
+}
+
+const MODE_LABELS = Object.freeze({
+  normal: '普通',
+  plan: '计划',
+  acceptEdits: '允许改文件',
+  default: '默认',
+});
+
+/** 界面上不露模式原始取值；没认出来的只说「自定义」。配置里存的仍是原值。 */
+function modeLabel(value) {
+  const key = typeof value === 'string' ? value : '';
+  return MODE_LABELS[key] ?? '自定义';
+}
+
+function newItem(state, base, role, text, extra) {
+  const item = appendMessage(state, { ...base, role, text });
+  Object.assign(item, { round: base.round, updatedAt: base.at, ...extra });
+  return item;
+}
+
+/**
+ * 归并一条 member/update，返回新建或改动的条目；不该进时间线的返回 null。
+ * 群会话编号取 conversationId，没有时退回 ACP 会话号（不经群聊发起的老路子）。
+ */
+export function applyMemberUpdate(state, input, now = Date.now()) {
+  const record = isRecord(input) ? input : {};
+  const sessionId = str(record['conversationId']) || str(record['sessionId'], 'idle');
+  const memberId = str(record['memberId'], 'fake-member');
+  const kind = str(record['kind'], 'message');
+  const round = number(record['round']);
+  const text = typeof record['text'] === 'string' ? record['text'] : '';
+  const base = {
+    sessionId,
+    groupId: str(record['groupId'], groupOf(state, sessionId)),
+    memberId,
+    round,
+    at: now,
+  };
+
+  if (TEXT_ROLES.has(kind)) {
+    if (text === '') {
+      return null;
+    }
+    const last = findLast(
+      state,
+      (item) => item.sessionId === sessionId && item.memberId === memberId,
+    );
+    if (last !== null && last.role === kind && last.round === round && last.streaming === true) {
+      last.text += text;
+      touch(state, last, now);
+      return last;
+    }
+    return newItem(state, base, kind, text, { streaming: true });
+  }
+
+  const detail = parseDetail(text);
+  if (kind === 'tool_call') {
+    const toolCallId = str(detail['toolCallId']);
+    const existing =
+      toolCallId === ''
+        ? null
+        : findLast(
+            state,
+            (item) =>
+              item.role === 'tool_call' &&
+              item.sessionId === sessionId &&
+              item.memberId === memberId &&
+              item.detail?.toolCallId === toolCallId,
+          );
+    if (existing !== null) {
+      existing.detail = mergeToolCall(existing.detail, detail);
+      existing.text = toolTitle(existing.detail);
+      touch(state, existing, now);
+      return existing;
+    }
+    const merged = mergeToolCall({}, detail);
+    return newItem(state, base, 'tool_call', toolTitle(merged), { detail: merged });
+  }
+
+  if (PER_ROUND_ROLES.has(kind)) {
+    const existing = findLast(
+      state,
+      (item) =>
+        item.role === kind &&
+        item.sessionId === sessionId &&
+        item.memberId === memberId &&
+        item.round === round,
+    );
+    if (existing !== null) {
+      existing.detail = detail;
+      existing.text = summaryOf(kind, detail, text);
+      touch(state, existing, now);
+      return existing;
+    }
+    return newItem(state, base, kind, summaryOf(kind, detail, text), { detail });
+  }
+
+  if (SILENT_CONFIG_UPDATES.has(str(detail['sessionUpdate']))) {
+    return null;
+  }
+  return newItem(state, base, kind, summaryOf(kind, detail, text), { detail });
+}
+
+/** 成员这一轮完成或停下：它在这个会话里还在长的条目定稿，并从「在回话」里拿掉。 */
+export function finishMemberTurn(state, input) {
+  const record = isRecord(input) ? input : {};
+  const sessionId = str(record['conversationId']) || str(record['sessionId'], 'idle');
+  const memberId = str(record['memberId'], 'fake-member');
+  const changed = state.messages.filter(
+    (item) => item.sessionId === sessionId && item.memberId === memberId && item.streaming === true,
+  );
+  for (const item of changed) {
+    item.streaming = false;
+  }
+  const counts = runningMap(state).get(sessionId);
+  const left = (counts?.get(memberId) ?? 0) - 1;
+  if (left > 0) {
+    counts?.set(memberId, left);
+  } else {
+    counts?.delete(memberId);
+  }
+  return { sessionId, items: changed };
+}
+
+/** 收件人：先看点名；没点名用调用方给的；再没有就接着找这个会话里上一个回话的成员，最后是群里第一个成员。 */
+export function recipientsFor(state, input) {
+  const record = isRecord(input) ? input : {};
+  const sessionId = str(record['sessionId']);
+  const text = typeof record['text'] === 'string' ? record['text'] : '';
+  const group =
+    state.groups.find((item) => item.id === str(record['groupId'])) ??
+    state.groups.find((item) => item.id === state.activeGroupId) ??
+    null;
+  const roster = normalizeGroupMembers(
+    Array.isArray(group?.roster) && group.roster.length > 0 ? group.roster : (group?.members ?? []),
+  );
+  const parsed = resolveMentions(text, roster);
+  if (parsed.memberIds.length > 0) {
+    return parsed;
+  }
+  const explicit = Array.isArray(record['memberIds'])
+    ? record['memberIds'].filter((item) => typeof item === 'string' && item !== '')
+    : [];
+  if (explicit.length > 0) {
+    return { memberIds: [...new Set(explicit)], text: parsed.text };
+  }
+  const last = findLast(
+    state,
+    (item) =>
+      item.sessionId === sessionId && REPLY_ROLES.has(item.role) && item.memberId !== 'user',
+  );
+  if (last !== null) {
+    return { memberIds: [last.memberId], text: parsed.text };
+  }
+  return { memberIds: roster.length > 0 ? [roster[0].id] : [], text: parsed.text };
+}
+
+/**
+ * 用户在输入框发一句话：没有会话就按这句话新开一个；记下用户这条，算出发给谁。
+ * 返回 null 表示没有可发的正文或没有收件人，调用方据此提示，不发命令。
+ */
+export function sendMessage(state, input, now = Date.now()) {
+  const record = isRecord(input) ? input : {};
+  const text = typeof record['text'] === 'string' ? record['text'].trim() : '';
+  if (text === '') {
+    return null;
+  }
+  const existing = state.sessions.find((item) => item.id === str(record['sessionId'])) ?? null;
+  const groupId = existing?.groupId ?? str(record['groupId'], state.activeGroupId);
+  const recipients = recipientsFor(state, {
+    sessionId: existing?.id ?? '',
+    groupId,
+    text,
+    memberIds: record['memberIds'],
+  });
+  if (recipients.memberIds.length === 0 || recipients.text === '') {
+    return null;
+  }
+  // 暂停判断只留在 driver；这里把原收件人完整交出去，暂停时由 driver 按序存起来。
+  const memberIds = recipients.memberIds;
+  const session =
+    existing ??
+    createSession(state, {
+      ...(str(record['sessionId']) === '' ? {} : { id: str(record['sessionId']) }),
+      groupId,
+      text,
+      createdAt: now,
+    });
+  const message = appendMessage(state, {
+    sessionId: session.id,
+    groupId: session.groupId,
+    text,
+    memberId: 'user',
+    role: 'user',
+    at: now,
+  });
+  message.updatedAt = now;
+  message.detail = {
+    to: memberIds,
+    ...(memberIds.length === 0 ? { paused: recipients.memberIds } : {}),
+    ...(isRecord(record['replyTo']) ? { replyTo: record['replyTo'] } : {}),
+  };
+  markRunning(
+    state,
+    session.id,
+    memberIds.filter((memberId) => state.allPaused !== true && !isMemberPaused(state, memberId)),
+  );
+  return { session, message, memberIds, text: recipients.text };
+}
+
+/** 审批卡对应的那次工具调用：拒绝时把理由发回给提这件事的成员要用。 */
+export function approvalItem(state, approvalId) {
+  const id = str(approvalId);
+  if (id === '') {
+    return null;
+  }
+  return findLast(state, (item) => item.role === 'tool_call' && item.detail?.approvalId === id);
+}

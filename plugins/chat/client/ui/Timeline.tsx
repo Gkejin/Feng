@@ -1,0 +1,463 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  asDict,
+  EMPTY_TIMELINE,
+  Icon,
+  RevealContext,
+  Slot,
+  text,
+  useFocusTarget,
+  useHost,
+  useVirtualizer,
+  type MemberLook,
+} from '@host';
+import { AppRow, TurnRow, UserRow } from './Entries';
+import { buildEntries, type Entry } from './grouping';
+import { useWorkspace, useWorkspaceService } from './workspace';
+
+const NO_MEMBERS: readonly string[] = [];
+/** 离底部这么近就算「贴着底」：新回复进来、正在回的那条变长时跟着到底；往上翻过就不打扰。 */
+const PIN_DISTANCE = 80;
+/** 离顶部这么近就去要更早的一页。 */
+const LOAD_DISTANCE = 240;
+
+/** S25：跳转用的条目编号；一轮有多段时取第一段能定位的。 */
+function entryId(entry: Entry): string {
+  if (entry.kind === 'turn') {
+    const block = entry.blocks.find((item) => 'item' in item);
+    return block !== undefined && 'item' in block ? block.item.id : (entry.usage?.id ?? '');
+  }
+  return entry.item.id;
+}
+
+/** S25：一轮里任何一段命中都算跳到那一条。 */
+function matchesEntry(entry: Entry, itemId: string): boolean {
+  if (entry.kind !== 'turn') return entry.item.id === itemId;
+  return (
+    entry.blocks.some((block) => 'item' in block && block.item.id === itemId) ||
+    entry.usage?.id === itemId
+  );
+}
+
+function hasPlan(entry: Entry, taskId: string): boolean {
+  return (
+    entry.kind === 'turn' &&
+    entry.blocks.some(
+      (block) =>
+        block.kind === 'work' &&
+        block.plan !== null &&
+        text(asDict(block.plan.detail)['taskId']) === taskId,
+    )
+  );
+}
+
+function hasApproval(entry: Entry, approvalId: string): boolean {
+  return (
+    entry.kind === 'turn' &&
+    entry.blocks.some(
+      (block) =>
+        block.kind === 'work' &&
+        block.steps.some((step) => text(step.detail['approvalId']) === approvalId),
+    )
+  );
+}
+
+/**
+ * 群聊时间线：最近 30 条先到，往上翻按游标再要 30 条；只渲染看得见的几行（虚拟滚动），
+ * 长对话也不卡。贴着底时新回复跟着滚，翻到上面时不抢位置；往前补的消息进来后，眼前那一行不跳。
+ * 后两条用虚拟列表自带的聊天读法（anchorTo: 'end'），它在同一帧里改位置和量高度，不会互相抢。
+ */
+export function Timeline({
+  sessionId,
+  lookOf,
+  noMembers = false,
+}: {
+  sessionId: string;
+  lookOf: (memberId: string) => MemberLook;
+  noMembers?: boolean;
+}) {
+  const timeline = useWorkspace((store) => store.timelines[sessionId] ?? EMPTY_TIMELINE);
+  const running = useWorkspace((store) => store.running[sessionId] ?? NO_MEMBERS);
+  const ws = useWorkspaceService();
+  const host = useHost();
+  const [focusApprovalId, clearFocus] = useFocusTarget('approval:');
+  const [focusPlanTask, clearPlanFocus] = useFocusTarget('plan:');
+  const [focusMessage, clearMessage] = useFocusTarget('message:');
+  const [testFocus, setTestFocus] = useState('');
+  const [forced, setForced] = useState('');
+  const [olderError, setOlderError] = useState('');
+  // 「已经到最早的了」只在真往前翻过一页之后才说；刚打开会话、还没有更早消息可翻时不说。
+  const [loadedOlderOnce, setLoadedOlderOnce] = useState(false);
+  const [hasNew, setHasNew] = useState(false);
+  const entries = useMemo(() => buildEntries(timeline.items), [timeline.items]);
+  const lastUserIndex = entries.reduce(
+    (last, entry, index) => (entry.kind === 'user' ? index : last),
+    -1,
+  );
+  const liveKeys = useMemo(() => {
+    // 还在回话的成员，算它最后那一轮是「活的」：执行条走表、出「停止」。
+    const keys = new Set<string>();
+    const waiting = new Set(running);
+    for (let index = entries.length - 1; index >= 0 && waiting.size > 0; index -= 1) {
+      const entry = entries[index];
+      if (entry?.kind === 'turn' && waiting.has(entry.memberId)) {
+        keys.add(entry.key);
+        waiting.delete(entry.memberId);
+      }
+    }
+    return keys;
+  }, [entries, running]);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const itemKey = useCallback((index: number) => entries[index]?.key ?? index, [entries]);
+  // 顶上那条提示单独占一块位置，别压住第一条消息：有提示时把列表起始留够。
+  const showOlder = timeline.hasMore || (loadedOlderOnce && timeline.loaded && entries.length > 0);
+  const virtualizer = useVirtualizer({
+    count: entries.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 96,
+    getItemKey: itemKey,
+    overscan: 6,
+    paddingStart: showOlder ? 48 : 16,
+    paddingEnd: 16,
+    anchorTo: 'end',
+    followOnAppend: true,
+    scrollEndThreshold: PIN_DISTANCE,
+  });
+
+  const onStop = useCallback(() => {
+    void ws.stop(sessionId);
+  }, [ws, sessionId]);
+
+  const pinned = useRef(true);
+  const loadOlder = useCallback((): void => {
+    if (!timeline.hasMore) return;
+    setOlderError('');
+    void ws
+      .loadOlder(sessionId)
+      .then(() => setLoadedOlderOnce(true))
+      .catch(() => setOlderError('更早的消息没加载出来'));
+  }, [ws, sessionId, timeline.hasMore]);
+  const onScroll = (): void => {
+    const element = scrollRef.current;
+    if (element === null) return;
+    pinned.current =
+      element.scrollHeight - element.scrollTop - element.clientHeight <= PIN_DISTANCE;
+    if (pinned.current) setHasNew(false);
+    if (element.scrollTop < LOAD_DISTANCE && timeline.hasMore && !timeline.loadingOlder) {
+      loadOlder();
+    }
+  };
+
+  // 打开会话从最新的看起；自己刚发出一句（含拒绝时写的理由），不管翻到哪都回到底部看它和接下来的回复。
+  // 每个会话一个时间线（ChatSheet 按会话给 key），换会话会重新挂载，这两件事各自从头算。
+  const started = useRef(false);
+  const lastKey = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const last = entries[entries.length - 1];
+    if (last === undefined) {
+      return;
+    }
+    const sentByMe = started.current && last.kind === 'user' && last.key !== lastKey.current;
+    lastKey.current = last.key;
+    if (!started.current || sentByMe) {
+      started.current = true;
+      virtualizer.scrollToEnd();
+    }
+  }, [entries, virtualizer]);
+
+  // 最近这一页填不满一屏时没法往上翻，也就触发不了往前补：直接再要一页，直到填满或没有更早的。
+  const totalSize = virtualizer.getTotalSize();
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (element !== null && timeline.hasMore && element.scrollHeight <= element.clientHeight) {
+      loadOlder();
+    }
+  }, [ws, sessionId, timeline.hasMore, timeline.loadingOlder, totalSize, loadOlder]);
+
+  // 新回复进来但人已经往上翻过：只出胶囊，不抢滚动位置。
+  const countRef = useRef(entries.length);
+  useEffect(() => {
+    if (entries.length > countRef.current && !pinned.current) setHasNew(true);
+    countRef.current = entries.length;
+  }, [entries.length]);
+
+  // S25 一键跳转：目标不在已加载页就连续往前翻，翻到头仍没有就给「这条消息已不在了」。
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    // e2e 用这个入口造时间线状态；线上事件不会发这个自定义消息。
+    const onTest = (event: Event): void => {
+      const detail = (event as CustomEvent<{ state: string; sessionId?: string; itemId?: string }>)
+        .detail;
+      if (detail === undefined) return;
+      if (detail.state === 'older-error') setOlderError('更早的消息没加载出来');
+      if (detail.state === 'older-end') setLoadedOlderOnce(true);
+      if (detail.state === 'new-capsule') setHasNew(true);
+      if (detail.state === 'message-missing') setMissing(true);
+      if (detail.state === 'focus') setTestFocus(detail.sessionId + ':' + detail.itemId);
+      if (detail.state === 'skeleton' || detail.state === 'empty-primary') setForced(detail.state);
+      if (detail.state === 'clear') {
+        setOlderError('');
+        setHasNew(false);
+        setMissing(false);
+        setForced('');
+        setTestFocus('');
+      }
+    };
+    if (typeof window !== 'undefined') window.addEventListener('s25-timeline-test', onTest);
+    return () => {
+      if (typeof window !== 'undefined') window.removeEventListener('s25-timeline-test', onTest);
+    };
+  }, []);
+  useEffect(() => {
+    const target = testFocus !== '' ? testFocus : focusMessage;
+    if (target === '' || !timeline.loaded) return;
+    const separator = target.indexOf(':');
+    const targetSession = target.slice(0, separator);
+    const itemId = target.slice(separator + 1);
+    if (targetSession !== sessionId) return;
+    const index = entries.findIndex((entry) => matchesEntry(entry, itemId));
+    if (index >= 0) {
+      setMissing(false);
+      virtualizer.scrollToIndex(index, { align: 'center' });
+      window.setTimeout(() => {
+        document
+          .querySelector('[data-index="' + String(index) + '"]')
+          ?.classList.add('is-revealed');
+        clearMessage();
+      }, 120);
+      return;
+    }
+    if (timeline.hasMore && !timeline.loadingOlder) {
+      loadOlder();
+      return;
+    }
+    setMissing(true);
+    clearMessage();
+  }, [
+    focusMessage,
+    testFocus,
+    entries,
+    sessionId,
+    timeline.loaded,
+    timeline.hasMore,
+    timeline.loadingOlder,
+    virtualizer,
+    clearMessage,
+    loadOlder,
+  ]);
+
+  // 展开执行条、某一步的证据或思考时：先让虚拟列表记下这一行的新高度（贴着底时它顺势跟到底），
+  // 再把展开的内容滚到看得见。
+  const reveal = useCallback(
+    (element: HTMLElement) => {
+      const row = element.closest<HTMLElement>('.flow-row');
+      if (row !== null) {
+        virtualizer.measureElement(row);
+      }
+      element.scrollIntoView({ block: 'nearest' });
+    },
+    [virtualizer],
+  );
+
+  // 从任务板点过来：滚到那张签条，焦点落在「不允许」上（安全的那个动作）。
+  useEffect(() => {
+    if (focusApprovalId === '' || !timeline.loaded) {
+      return;
+    }
+    const index = entries.findIndex((entry) => hasApproval(entry, focusApprovalId));
+    if (index < 0) {
+      clearFocus();
+      return;
+    }
+    virtualizer.scrollToIndex(index, { align: 'center' });
+    const timer = window.setTimeout(() => {
+      const slip = document.getElementById(`slip-${focusApprovalId}`);
+      slip?.querySelector<HTMLButtonElement>('[data-safe-action]')?.focus();
+      clearFocus();
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [focusApprovalId, entries, timeline.loaded, virtualizer, clearFocus]);
+
+  // 从右栏的计划条目点过来：滚到那张计划卡，焦点给「接着改」。
+  useEffect(() => {
+    if (focusPlanTask === '' || !timeline.loaded) {
+      return;
+    }
+    const index = entries.findIndex((entry) => hasPlan(entry, focusPlanTask));
+    if (index < 0) {
+      clearPlanFocus();
+      return;
+    }
+    virtualizer.scrollToIndex(index, { align: 'center' });
+    const timer = window.setTimeout(() => {
+      document
+        .getElementById(`plan-${focusPlanTask}`)
+        ?.querySelector<HTMLButtonElement>('[data-safe-action]')
+        ?.focus();
+      clearPlanFocus();
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [focusPlanTask, entries, timeline.loaded, virtualizer, clearPlanFocus]);
+
+  return (
+    <RevealContext.Provider value={reveal}>
+      <div
+        ref={scrollRef}
+        className="flow"
+        role="log"
+        aria-label="群聊消息"
+        aria-live="off"
+        onScroll={onScroll}
+      >
+        {olderError !== '' && (
+          <div className="flow-banner" role="alert" data-kind="older-banner">
+            {olderError}{' '}
+            <button type="button" className="link-btn" onClick={loadOlder}>
+              重试
+            </button>
+          </div>
+        )}
+        {showOlder && forced === '' && (
+          <div className={'flow-older' + (timeline.hasMore ? '' : ' is-end')} aria-live="polite">
+            <span>
+              {timeline.loadingOlder
+                ? '正在往前翻…'
+                : timeline.hasMore
+                  ? '往上翻，看更早的消息'
+                  : '已经到最早的消息了'}
+            </span>
+          </div>
+        )}
+        {missing && (
+          <div className="flow-banner" role="alert" data-kind="message-missing">
+            这条消息已不在了{' '}
+            <button
+              type="button"
+              className="link-btn"
+              onClick={() => {
+                setMissing(false);
+                virtualizer.scrollToEnd();
+              }}
+            >
+              去该会话最近一页
+            </button>
+          </div>
+        )}
+        {forced === 'skeleton' && (
+          <div data-kind="flow-skeleton" aria-label="正在读取会话">
+            <div className="flow-skeleton" />
+            <div className="flow-skeleton" />
+            <div className="flow-skeleton" />
+          </div>
+        )}
+        {forced === 'empty-primary' && (
+          <div className="flow-empty">
+            <p className="flow-empty-title">这个群还没有消息</p>
+            <p className="flow-hint">说一句要做什么，成员会在这里回话</p>
+            <button
+              type="button"
+              className="btn btn-primary"
+              data-kind="empty-primary"
+              onClick={() =>
+                document.querySelector<HTMLTextAreaElement>('.composer-field')?.focus()
+              }
+            >
+              说一句要做什么
+            </button>
+          </div>
+        )}
+        {forced === '' &&
+          (!timeline.loaded && entries.length === 0 ? (
+            <div data-kind="flow-skeleton" aria-label="正在读取会话">
+              <div className="flow-skeleton" />
+              <div className="flow-skeleton" />
+              <div className="flow-skeleton" />
+            </div>
+          ) : entries.length === 0 && noMembers ? (
+            <div className="sheet-empty">
+              <h2 className="sheet-empty-title">这个群还没有成员</h2>
+              <p className="flow-hint">把要一起干活的成员拉进来，就能在这里跟他们说话。</p>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => host.commands.run('groups.openSettings')}
+              >
+                <Icon name="users" small />
+                去加成员
+              </button>
+            </div>
+          ) : entries.length === 0 ? (
+            <div className="flow-empty">
+              <p className="flow-empty-title">这个群还没有消息</p>
+              <p className="flow-hint">说一句要做什么，成员会在这里回话</p>
+              <button
+                type="button"
+                className="btn btn-primary"
+                data-kind="empty-primary"
+                onClick={() =>
+                  document.querySelector<HTMLTextAreaElement>('.composer-field')?.focus()
+                }
+              >
+                说一句要做什么
+              </button>
+            </div>
+          ) : (
+            <div className="flow-list" style={{ height: totalSize }}>
+              {virtualizer.getVirtualItems().map((row) => {
+                const entry = entries[row.index];
+                if (entry === undefined) {
+                  return null;
+                }
+                return (
+                  <div
+                    key={row.key}
+                    ref={virtualizer.measureElement}
+                    data-index={row.index}
+                    data-message-id={entryId(entry)}
+                    className="flow-row"
+                    style={{ transform: `translateY(${row.start}px)` }}
+                  >
+                    {entry.kind === 'user' ? (
+                      <UserRow
+                        entry={entry}
+                        lookOf={lookOf}
+                        isLast={row.index === lastUserIndex}
+                        laterCount={entries.length - 1 - row.index}
+                      />
+                    ) : entry.kind === 'app' ? (
+                      <AppRow entry={entry} />
+                    ) : (
+                      <TurnRow
+                        entry={entry}
+                        live={liveKeys.has(entry.key)}
+                        look={lookOf(entry.memberId)}
+                        lookOf={lookOf}
+                        onStop={onStop}
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        {hasNew && (
+          <button
+            type="button"
+            className="flow-new"
+            data-kind="new-capsule"
+            onClick={() => {
+              virtualizer.scrollToEnd();
+              setHasNew(false);
+            }}
+          >
+            有新内容
+            <Icon name="arrowDown" small />
+          </button>
+        )}
+        <Slot name="timeline.decision" />
+        <Slot name="timeline.footer" />
+      </div>
+    </RevealContext.Provider>
+  );
+}

@@ -1,0 +1,127 @@
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { handleKnowledgeMcp, READ_MAX_LINES, type KnowledgeMcpDeps } from './knowledge-mcp';
+import type { KnowledgeGraph } from './knowledge-search';
+
+const DIR = join('D:', '知识');
+const NOTE = join(DIR, '记忆', '界面.md');
+const SECRET = ['sk', 'ant', 'api03', 'w'.repeat(40)].join('-');
+
+const GRAPH: KnowledgeGraph = {
+  nodes: [{ id: '界面', title: '界面', path: NOTE, text: '', links: [] }],
+  links: [],
+};
+
+function deps(overrides: Partial<KnowledgeMcpDeps> = {}) {
+  const asked: { question: string; limit: number }[] = [];
+  const validated: string[] = [];
+  const value: KnowledgeMcpDeps = {
+    directory: () => Promise.resolve(DIR),
+    graph: () => Promise.resolve(GRAPH),
+    search: (_directory, question, limit) => {
+      asked.push({ question, limit });
+      return Promise.resolve({
+        passages: [
+          {
+            path: NOTE,
+            title: '界面',
+            heading: '按钮',
+            startLine: 2,
+            endLine: 3,
+            text: `按钮左对齐\n钥匙 ${SECRET}`,
+            score: 1,
+            matched: ['按钮'],
+          },
+        ],
+        semantic: { state: 'indexing', done: 3, total: 10 },
+      });
+    },
+    validate: (_directory, node) => {
+      validated.push(node);
+      return Promise.resolve(node);
+    },
+    readFile: () =>
+      Promise.resolve(Array.from({ length: 700 }, (_, index) => `第 ${index + 1} 行`).join('\r\n')),
+    platform: 'win32',
+    ...overrides,
+  };
+  return { value, asked, validated };
+}
+
+describe('各家 AI 搜索笔记', () => {
+  it('给相对知识目录的 file、行号和这次怎么找的；原文先打码', async () => {
+    const fake = deps();
+    const result = await handleKnowledgeMcp(
+      { type: 'knowledge', op: 'search', question: '按钮怎么对齐' },
+      fake.value,
+    );
+    expect(fake.asked).toEqual([{ question: '按钮怎么对齐', limit: 5 }]);
+    expect(result['mode']).toBe('按意思找的索引还在算（3/10 段），这次主要按字面找');
+    expect(result['passages']).toEqual([
+      expect.objectContaining({ file: '记忆/界面.md', heading: '按钮', startLine: 2, endLine: 3 }),
+    ]);
+    expect(JSON.stringify(result)).not.toContain(SECRET);
+  });
+
+  it('没选知识目录就说清原因', async () => {
+    const fake = deps({ directory: () => Promise.resolve(null) });
+    await expect(
+      handleKnowledgeMcp({ type: 'knowledge', op: 'search', question: '按钮' }, fake.value),
+    ).rejects.toThrow('还没在风的设置里选知识目录');
+  });
+});
+
+describe('各家 AI 读原文', () => {
+  it('照搜索给的 file 读；大小写不同也认；一次最多 300 行，没读完给下一段从哪行开始', async () => {
+    const fake = deps();
+    const result = await handleKnowledgeMcp(
+      { type: 'knowledge', op: 'read', file: '记忆/界面.MD' },
+      fake.value,
+    );
+    expect(fake.validated).toEqual([NOTE]);
+    expect(result).toMatchObject({
+      file: '记忆/界面.md',
+      startLine: 1,
+      endLine: READ_MAX_LINES,
+      totalLines: 700,
+      nextStartLine: READ_MAX_LINES + 1,
+    });
+    expect(String(result['text']).split('\n')).toHaveLength(READ_MAX_LINES);
+
+    const tail = await handleKnowledgeMcp(
+      { type: 'knowledge', op: 'read', file: '记忆/界面.md', startLine: 690, endLine: 900 },
+      fake.value,
+    );
+    expect(tail).toMatchObject({ startLine: 690, endLine: 700 });
+    expect(tail).not.toHaveProperty('nextStartLine');
+  });
+
+  it('不在知识目录笔记里的（含跳出目录的路径）一律不读', async () => {
+    const fake = deps();
+    for (const file of ['记忆/没有这篇.md', '../外面/密码.md', 'C:/Windows/win.ini']) {
+      await expect(
+        handleKnowledgeMcp({ type: 'knowledge', op: 'read', file }, fake.value),
+      ).rejects.toThrow('先用搜索笔记找到它');
+    }
+    expect(fake.validated).toEqual([]);
+  });
+
+  it('校验没过（比如符号链接）就不读，原因照实给', async () => {
+    const fake = deps({
+      validate: () => Promise.reject(new Error('文件是符号链接，不允许操作')),
+    });
+    await expect(
+      handleKnowledgeMcp({ type: 'knowledge', op: 'read', file: '记忆/界面.md' }, fake.value),
+    ).rejects.toThrow('符号链接');
+  });
+
+  it('读出来的原文也打码', async () => {
+    const fake = deps({ readFile: () => Promise.resolve(`第一行\n钥匙 ${SECRET}`) });
+    const result = await handleKnowledgeMcp(
+      { type: 'knowledge', op: 'read', file: '记忆/界面.md' },
+      fake.value,
+    );
+    expect(String(result['text'])).toContain('第一行');
+    expect(String(result['text'])).not.toContain(SECRET);
+  });
+});

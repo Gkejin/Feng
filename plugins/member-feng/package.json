@@ -1,0 +1,22 @@
+{
+  "name": "@feng/member-feng",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "fengApp": {
+    "id": "member-feng",
+    "title": "风成员后端",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [
+      "service"
+    ],
+    "requires": [],
+    "slots": [],
+    "permissions": []
+  },
+  "dependencies": {
+    "@feng/contracts": "workspace:*"
+  }
+}

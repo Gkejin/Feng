@@ -1,0 +1,121 @@
+/** M7 闸门插件：订阅 member/update 的 tool_call，命中规则就发 guard/hit 并强制进审批。 */
+import { buildHit, evaluateAction, parseMemberUpdate } from '../rules.mjs';
+
+const MEMBER_UPDATE_EVENT = 'member/update';
+const GUARD_HIT_EVENT = 'guard/hit';
+const GUARD_COMMAND_EVENT = 'guard/command';
+const APPROVAL_COMMAND_EVENT = 'approvals/command';
+const AUDIT_ENTRY_EVENT = 'audit/entry';
+const PLUGIN_ID = 'guard';
+
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function str(value, fallback = '') {
+  return typeof value === 'string' && value !== '' ? value : fallback;
+}
+
+let seq = 0;
+function nextHitId() {
+  seq += 1;
+  return `guard-${Date.now().toString(36)}-${seq.toString(36)}`;
+}
+
+function emitAudit(ctx, taskId, hit) {
+  ctx.emit(AUDIT_ENTRY_EVENT, {
+    type: AUDIT_ENTRY_EVENT,
+    pluginId: PLUGIN_ID,
+    taskId,
+    approvalId: '',
+    kind: 'guard_hit',
+    actor: 'guard',
+    payload: {
+      id: hit.id,
+      category: hit.category,
+      command: hit.command,
+      paths: hit.paths,
+      rule: hit.rule,
+    },
+    at: hit.at,
+  });
+}
+
+function cardFor(hit, action) {
+  const hardDelete =
+    hit.category === 'delete' || hit.category === 'push' || hit.category === 'config';
+  return {
+    id: `approval-${hit.id}`,
+    taskId: hit.taskId,
+    approvalId: `ap-${hit.id}`,
+    source: 'guard',
+    category: hit.category,
+    command: hit.command,
+    paths: hit.paths,
+    workCopy: action.workCopy || '工作副本',
+    reversible: hit.category === 'push' || hit.category === 'config' ? true : false,
+    why: `闸门命中${hit.rule}，不能在成员侧静默执行。`,
+    ifNot: hardDelete ? '不改路径直接执行可能造成不可逆后果。' : '不先拦下可能越出任务卡授权范围。',
+    alternative: '改用工作副本内、已列入白名单的最小路径再试。',
+  };
+}
+
+export default async function apply(ctx) {
+  const state = { enabled: true, hits: [] };
+
+  function setEnabled(value) {
+    state.enabled = value !== false;
+    return state.enabled;
+  }
+
+  ctx.effect(() => {
+    const stopUpdate = ctx.on(MEMBER_UPDATE_EVENT, (payload) => {
+      if (!state.enabled) {
+        return;
+      }
+      const action = parseMemberUpdate(payload);
+      if (action === null) {
+        return;
+      }
+      const decision = evaluateAction(action, { enabled: state.enabled });
+      if (!decision.blocked) {
+        return;
+      }
+      const hit = buildHit(action, decision, nextHitId());
+      state.hits.push(hit);
+      ctx.emit(GUARD_HIT_EVENT, {
+        type: GUARD_HIT_EVENT,
+        pluginId: PLUGIN_ID,
+        hit,
+      });
+      emitAudit(ctx, hit.taskId, hit);
+      ctx.emit(APPROVAL_COMMAND_EVENT, {
+        type: APPROVAL_COMMAND_EVENT,
+        op: 'enqueue',
+        pluginId: 'approvals',
+        card: cardFor(hit, action),
+      });
+    });
+
+    const stopCommand = ctx.on(GUARD_COMMAND_EVENT, (payload) => {
+      const record = isRecord(payload) ? payload : {};
+      const op = str(record['op']);
+      if (op === 'setEnabled') {
+        setEnabled(record['enabled']);
+      } else if (op === 'state') {
+        ctx.emit(GUARD_HIT_EVENT, {
+          type: GUARD_HIT_EVENT,
+          pluginId: PLUGIN_ID,
+          enabled: state.enabled,
+          hits: state.hits.map((item) => ({ ...item })),
+        });
+      }
+    });
+    return () => {
+      stopUpdate?.();
+      stopCommand?.();
+    };
+  }, 'guard:events');
+
+  return undefined;
+}

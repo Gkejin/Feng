@@ -1,0 +1,85 @@
+# health
+
+<!-- 本页由 scripts/gen-code-docs.mjs 从代码生成，别手改；改了代码跑 pnpm docs:gen。 -->
+
+位置：`plugins/health`（包名 `@feng/plugin-health`）
+
+按需检查应用、数据目录、Git、注册表中的已知成员和管家模型，逐行返回结论、修法与原始输出。
+
+为什么这么做、怎么用：[README](../../../plugins/health/README.md)
+
+## 插件清单
+
+| 项 | 值 |
+| --- | --- |
+| 名称 | 体检 |
+| 后端入口 | `server/index.mjs` |
+| 前端入口 | `client/index.mjs` |
+| 提供的服务 | `report` |
+| 要用的服务 | 无 |
+| 权限 | 无 |
+| 插槽 | 无 |
+| 派活命令 | 无 |
+
+## 文件
+
+### `check.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `HEALTH_SERVICE_NAME` | 常量 |  |
+| `HEALTH_COMMAND_EVENT` | 常量 |  |
+| `HEALTH_REPORT_EVENT` | 常量 |  |
+| `HEALTH_PROGRESS_EVENT` | 常量 | 每查完一行广播一次，字段为 done/total/row；报告仍在全部查完后广播一次。 |
+| `RUN_HEALTH_CHECK_OP` | 常量 |  |
+| `VERSION_TIMEOUT_MS` | 常量 | 版本命令的等待上限：10 秒，超时按跑不通处理。 |
+| `STATUS_OK` | 常量 |  |
+| `STATUS_PROBLEM` | 常量 |  |
+| `STATUS_UNKNOWN` | 常量 |  |
+| `LEVEL_REQUIRED` | 常量 | 级别按规格 L56-103 与施工底稿 §4.1 定，放在后端，前端不再按 id 猜。 |
+| `LEVEL_SUGGESTED` | 常量 |  |
+| `LEVEL_OPTIONAL` | 常量 |  |
+| `findExecutable({…})` | 函数 | 按 PATH 和 PATHEXT 自己拼路径找可执行文件，不运行 where。 |
+| `parseRegQueryInstallPath(stdout)` | 函数 | 从 `reg query ... /v InstallPath` 的输出里取安装路径，读不到返回 null。 |
+| `dataDirFailureSummary(error)` | 函数 | 文件系统错误只翻译成后果；原始 message 留给 checks[].detail 的原始输出。 |
+| `runHealthCheck(dependencies)` | 函数 | 跑一遍体检。成员列表由调用方从成员注册表读来，体检只认收录了官方查询办法的成员，注册表里没有的不查；Git 不是成员，但工作副本靠它，单独查一项。 |
+
+### `client/index.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `default` | 转出 | 从 ./ui/index.ts |
+
+### `client/ui/index.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `default` | 默认导出 |  |
+
+### `data-dir.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `createDataDirProbe(ctx, resources)` | 函数 |  |
+
+### `exec.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `bindControlledFs(fs)` | 函数 | 供插件入口在 apply 时绑定：之后本模块的默认 fs 读取一律走它，不再碰内建 fs。 |
+| `readEnvironmentFromProcess()` | 函数 | 只是读 PATH / PATHEXT，不读任何登录文件或配置。 |
+| `fileExists(path, fs)` | 函数 | 判文件存在：敏感路径只读取自注入的 `fs.exists`。 |
+| `resolveWindowsExecutable(command, env, isFile)` | 函数 | 把命令名换成磁盘上的真文件：裸名按 PATH × PATHEXT 找（`codex` → `...\codex.cmd`），带路径的按 PATHEXT 补扩展名；找不到原样返回，交给执行器照常报「没装」。 isFile 可以是同步或异步判定，保留原有 PATH 匹配行为。 |
+| `planWindowsCommand(argv, options)` | 函数 | 纯函数：算出真正要交给执行器的命令形态。找到的是 .cmd/.bat 就走 `cmd.exe /d /s /c "<路径>" <参数>`，参数按 quoteCommandPart 加引号。最外层那对引号是 /s 的硬要求（cmd 去掉首尾引号后才是真命令行），少了会报「'C:\Program' 不是内部或外部命令」——真机实测过。 |
+| `createProcessExecutor(options)` | 函数 | 执行器：不经过 shell（.cmd/.bat 例外，按 planWindowsCommand 套 cmd.exe），超时到点终止，超时与退出码都如实回报。只在体检被调用时执行命令，且不追加任何写操作参数。真机走基座 exec.run；只有测试显式传 spawn 时保留旧适配，不在本模块顶层导入子进程模块。 |
+| `compareVersionNames(left, right)` | 函数 | 版本号文件夹名比较：按数字段比，1.10.0 排在 1.2.0 后面（不按字符串比）。 |
+| `readDirectoryNames(path, options)` | 函数 | 列目录里的子文件夹名；目录不存在或读不了都当空。 |
+| `marvisInstallCandidates(env, options)` | 函数 | Marvis 本体装在哪：`%ProgramFiles%\Tencent\Marvis\Application\<版本号>\Marvis.exe` （真机核实位置，版本号是 Application 下的子文件夹名，`PROGRAMFILES(X86)` 也试一遍）。版本号从大到小排，调用方取第一个存在的那份就是最新版本。 |
+| `createMarvisFinder(dependencies)` | 函数 | 找 Marvis.exe：只看 `Application\<版本号>\Marvis.exe`，按版本号从大到小取第一个存在的。只看文件，不跑 tasklist、不连 9222 端口，也不碰 Marvis 本体。 |
+| `createHealthDependencies(overrides)` | 函数 | 组装体检用的整套真机依赖。插件入口传 fs/exe 时走基座受控接口；单测仍可只传 executor/readEnvironment/isFile/findMarvis 等假件，不跑真实命令。 |
+
+### `server/index.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `default(ctx, resources)` | 函数 |  |

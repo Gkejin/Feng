@@ -1,0 +1,154 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import {
+  BUTLER_COMMAND_OPS,
+  DISPATCH_RULES_COMMAND_OPS,
+  HEALTH_COMMAND_OPS,
+  isButlerCommandOp,
+  isDispatchRulesCommandOp,
+  isHealthCommandOp,
+  isMemberFengCommandOp,
+  isTaskBoardCommandOp,
+  isTaskCenterUserAction,
+  TASK_CENTER_USER_ACTIONS,
+  MEMBER_FENG_COMMAND_OPS,
+  TASK_BOARD_COMMAND_OPS,
+} from './plugin-command-whitelist';
+
+const preloadSource = readFileSync(
+  fileURLToPath(new URL('../preload.ts', import.meta.url)),
+  'utf8',
+);
+const mainSource = readFileSync(fileURLToPath(new URL('../main.ts', import.meta.url)), 'utf8');
+
+describe('派活规则命令白名单', () => {
+  it.each(DISPATCH_RULES_COMMAND_OPS)('放行白名单指令：%s', (op) => {
+    expect(isDispatchRulesCommandOp(op)).toBe(true);
+  });
+
+  it.each(['', 'GET', 'get-all', 'plan:dry', 'schedule-add', 1, null, undefined, {}, []])(
+    '拦掉白名单外指令：%s',
+    (op) => {
+      expect(isDispatchRulesCommandOp(op)).toBe(false);
+    },
+  );
+
+  it('插件契约声明的四个指令与外壳白名单一致', () => {
+    expect([...DISPATCH_RULES_COMMAND_OPS]).toEqual(['get', 'set', 'plan', 'preflight']);
+  });
+});
+
+describe('管家命令白名单', () => {
+  it.each(BUTLER_COMMAND_OPS)('放行白名单指令：%s', (op) => {
+    expect(isButlerCommandOp(op)).toBe(true);
+  });
+
+  it.each(['', 'ASK', 'confirm-all', 'cancel:all', 'state', 'summary', 1, null, undefined, {}, []])(
+    '拦掉白名单外指令：%s',
+    (op) => {
+      expect(isButlerCommandOp(op)).toBe(false);
+    },
+  );
+
+  it('只放 ask/confirm/cancel 三个指令', () => {
+    expect([...BUTLER_COMMAND_OPS]).toEqual(['ask', 'confirm', 'cancel']);
+  });
+});
+
+describe('外壳注册的转发通道', () => {
+  it('主进程注册了两条新通道并带上来源校验', () => {
+    expect(mainSource).toContain(
+      "const HOST_DISPATCH_RULES_COMMAND_CHANNEL = 'host:dispatch-rules-command';",
+    );
+    expect(mainSource).toContain("const HOST_BUTLER_COMMAND_CHANNEL = 'host:butler-command';");
+    expect(mainSource).toContain('isDispatchRulesCommandOp(op)');
+    expect(mainSource).toContain('isButlerCommandOp(op)');
+    expect(mainSource).toContain('DISPATCH_RULES_COMMAND_EVENT');
+  });
+
+  it('preload 暴露了对应的两个转发方法', () => {
+    expect(preloadSource).toContain('dispatchRulesCommand:');
+    expect(preloadSource).toContain("ipcRenderer.invoke('host:dispatch-rules-command'");
+    expect(preloadSource).toContain('butlerCommand:');
+    expect(preloadSource).toContain("ipcRenderer.invoke('host:butler-command'");
+  });
+
+  it('派活白名单放行了五个 schedule-* 指令', () => {
+    for (const op of [
+      'schedule-add',
+      'schedule-pause',
+      'schedule-resume',
+      'schedule-remove',
+      'schedule-list',
+    ]) {
+      expect(mainSource).toContain(`'${op}',`);
+    }
+  });
+});
+
+describe('体检命令白名单', () => {
+  it('只放重查和取最近一份两个指令', () => {
+    expect([...HEALTH_COMMAND_OPS]).toEqual(['runHealthCheck', 'latest']);
+    for (const op of ['', 'run', 'clear', null, undefined]) {
+      expect(isHealthCommandOp(op)).toBe(false);
+    }
+  });
+
+  it('主进程注册了通道并带来源校验，preload 暴露了转发方法', () => {
+    expect(mainSource).toContain("const HOST_HEALTH_COMMAND_CHANNEL = 'host:health-command';");
+    expect(mainSource).toContain('isHealthCommandOp(op)');
+    expect(preloadSource).toContain('healthCommand:');
+    expect(preloadSource).toContain("ipcRenderer.invoke('host:health-command'");
+  });
+});
+
+describe('任务板命令白名单', () => {
+  it('界面只能要快照，任务中心里只能暂停领活、接着领活', () => {
+    expect([...TASK_BOARD_COMMAND_OPS]).toEqual(['state', 'center']);
+    for (const op of ['queue', 'accept', 'finish', '', null]) {
+      expect(isTaskBoardCommandOp(op)).toBe(false);
+    }
+    expect([...TASK_CENTER_USER_ACTIONS]).toEqual(['state', 'pause', 'resume']);
+    for (const action of ['publish', 'edit', 'cancel', 'accept', 'reject', 'claim', 'submit', '']) {
+      expect(isTaskCenterUserAction(action)).toBe(false);
+    }
+  });
+
+  it('主进程转任务中心动作时自己拼载荷、不带身份，界面冒充不了调度', () => {
+    expect(mainSource).toContain('isTaskCenterUserAction(action)');
+    expect(mainSource).toMatch(/op: 'center',\s*action,/u);
+  });
+
+  it('主进程注册了通道并带来源校验，preload 暴露了转发方法', () => {
+    expect(mainSource).toContain(
+      "const HOST_TASK_BOARD_COMMAND_CHANNEL = 'host:task-board-command';",
+    );
+    expect(mainSource).toContain('isTaskBoardCommandOp(op)');
+    expect(preloadSource).toContain('taskBoardCommand:');
+    expect(preloadSource).toContain("ipcRenderer.invoke('host:task-board-command'");
+  });
+});
+
+describe('风成员命令白名单', () => {
+  it('只放提示词的读、改一段、恢复默认、回到上一版，和 MCP 服务器的列出、开关', () => {
+    const ops = ['get', 'set', 'reset', 'restore', 'mcpGet', 'mcpSet'];
+    expect([...MEMBER_FENG_COMMAND_OPS]).toEqual(ops);
+    for (const op of ops) {
+      expect(isMemberFengCommandOp(op)).toBe(true);
+    }
+    for (const op of ['delete', 'clear', '', null, undefined]) {
+      expect(isMemberFengCommandOp(op)).toBe(false);
+    }
+  });
+
+  it('主进程注册了通道并带来源校验，preload 暴露了转发方法', () => {
+    expect(mainSource).toContain(
+      "const HOST_MEMBER_FENG_COMMAND_CHANNEL = 'host:member-feng-command';",
+    );
+    expect(mainSource).toContain('isMemberFengCommandOp(op)');
+    expect(mainSource).toContain('MEMBER_FENG_COMMAND_EVENT');
+    expect(preloadSource).toContain('memberFengCommand:');
+    expect(preloadSource).toContain("ipcRenderer.invoke('host:member-feng-command'");
+  });
+});

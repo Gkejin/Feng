@@ -1,0 +1,19 @@
+{
+  "name": "@feng/member-claude",
+  "version": "0.0.0",
+  "license": "MIT",
+  "description": "Claude 成员：风自己的 ACP 端拉起原样不改的官方 claude，登录体检命令和输出解析",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "cross-spawn": "7.0.6"
+  },
+  "fengApp": {
+    "id": "member-claude",
+    "title": "Claude 专用成员",
+    "provides": [],
+    "requires": [],
+    "slots": [],
+    "permissions": []
+  }
+}

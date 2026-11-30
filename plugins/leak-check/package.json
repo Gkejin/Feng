@@ -1,0 +1,21 @@
+{
+  "name": "@feng/plugin-leak-check",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "fengApp": {
+    "id": "leak-check",
+    "title": "卸载验收探针",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [],
+    "requires": [],
+    "slots": [],
+    "permissions": [
+      "timer",
+      "file",
+      "net"
+    ]
+  }
+}

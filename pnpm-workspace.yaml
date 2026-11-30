@@ -1,0 +1,42 @@
+packages:
+  - apps/*
+  - packages/*
+  - plugins/*
+  - vendor/cordis/*
+
+catalog:
+  '@babel/code-frame': 7.29.0
+  '@standard-schema/spec': 1.1.0
+  chokidar: 4.0.3
+  electron: 45.3.4
+  picomatch: 4.0.3
+  stylelint: 18.0.0
+  supports-color: 9.4.0
+  typescript: 6.0.3
+  yaml: 2.9.0
+  '@types/node': 24.19.2
+  '@types/ws': 8.18.2
+  ws: 8.23.0
+
+allowBuilds:
+  electron: true
+  esbuild: false
+  # 风依赖的 pi-ai 带进来的，安装脚本用不上（2026-11-19）
+  '@google/genai': false
+  protobufjs: false
+  # electron-builder 的 squirrel-windows 目标带进来的；打包只出 --win --dir 文件夹，用不到安装器脚本（2026-11-24）
+  electron-winstaller: false
+
+disallowWorkspaceCycles: true
+
+minimumReleaseAgeExclude:
+  - '@vitest/coverage-v8@5.1.1'
+  - '@vitest/mocker@5.1.1'
+  - '@vitest/spy@5.1.1'
+  - electron@45.3.4
+  - vitest@5.1.1
+  - '@assistant-ui/core@0.3.38'
+  - '@assistant-ui/react@0.15.38'
+  - '@assistant-ui/store@0.3.25'
+  - '@assistant-ui/tap@0.9.27'
+  - assistant-stream@0.3.59

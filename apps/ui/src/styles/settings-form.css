@@ -1,0 +1,271 @@
+/* 统一 Schema 渲染器的三段式样式：颜色、字号、圆角只取 tokens.css 语义令牌。 */
+.settings-form {
+  width: 100%;
+}
+
+.settings-group-title {
+  /* 节与节之间：48px（--space-12）；标题上下都不画线。 */
+  margin: var(--space-12) 0 0;
+  padding: 0;
+  border: 0;
+  color: var(--c-fg);
+  font-family: var(--font-serif);
+  font-size: var(--text-xl);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-xl);
+}
+
+.settings-group-fields {
+  display: flex;
+  flex-direction: column;
+}
+
+/* 组内各项之间一道细线，最后一项下面不画。 */
+.settings-group-row + .settings-group-row {
+  border-top: 1px solid var(--c-line-subtle);
+}
+
+.settings-field {
+  display: flex;
+  /* 左边名字（连同说明）与右边控件上下居中。 */
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-6);
+  padding: var(--space-4) 0;
+}
+
+.settings-field-stacked {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.settings-field-text {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.settings-field-label {
+  display: block;
+  color: var(--c-fg);
+  font-size: var(--text-label);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-label);
+}
+
+.settings-field-description {
+  margin: var(--space-1) 0 0;
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.settings-field-error {
+  margin: var(--space-1) 0 0;
+  color: var(--c-danger-fg);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.settings-field-control {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.settings-field-stacked .settings-field-control {
+  width: 100%;
+}
+
+.settings-control {
+  height: calc(var(--space-8) + var(--space-1));
+  padding: 0 var(--space-2);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+  color: var(--c-fg);
+  font: inherit;
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+}
+
+.settings-control:focus-visible,
+.settings-switch:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.settings-control:disabled {
+  color: var(--c-fg-disabled);
+}
+
+.settings-control-number {
+  width: 96px;
+}
+
+/* 24 小时制「时:分」：与数字框同宽，自绘输入不受系统语言影响。 */
+.settings-control-clock {
+  width: 96px;
+}
+
+.settings-control-select {
+  width: 100%;
+  max-width: 240px;
+}
+
+.settings-control-text {
+  width: 100%;
+  max-width: 320px;
+}
+
+.settings-control-textarea {
+  width: 100%;
+  min-height: var(--space-12);
+  padding: var(--space-2);
+  resize: vertical;
+}
+
+/*
+ * 滑杆（设置页规格「控件规矩」）：轨道 4 高 --c-line，已走过的一段 --c-info，圆钮 16、浮起面底、1px --c-border。
+ * 已走过的比例由组件写进行内的 --range-fill；朱红只给主按钮和审批，滑杆不用。
+ */
+.settings-range {
+  width: 240px;
+  height: var(--space-4);
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  appearance: none;
+}
+
+/* 轨道和圆钮一样高 16，4 高的那条画在正中：圆钮不用负外边距就居中。 */
+.settings-range::-webkit-slider-runnable-track {
+  height: 16px;
+  background: linear-gradient(
+      to right,
+      var(--c-info) var(--range-fill),
+      var(--c-line) var(--range-fill)
+    )
+    center / 100% 4px no-repeat;
+}
+
+.settings-range::-webkit-slider-thumb {
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-pill);
+  background: var(--c-surface-raised);
+  appearance: none;
+}
+
+.settings-range:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+/* 开关：关时轨道透明只描边框、圆钮次要文字色；开时轨道链接色、圆钮白色；120ms。 */
+.settings-switch {
+  position: relative;
+  width: calc(var(--space-8) + var(--space-2));
+  height: var(--space-6);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-pill);
+  background: var(--c-switch-off-track);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-1) var(--ease-enter),
+    border-color var(--duration-1) var(--ease-enter);
+}
+
+.settings-switch.is-on {
+  border-color: var(--c-info);
+  background: var(--c-info);
+}
+
+.settings-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: var(--space-4);
+  height: var(--space-4);
+  border-radius: var(--radius-pill);
+  background: var(--c-fg-on-solid);
+  transition:
+    transform var(--duration-1) var(--ease-enter),
+    background-color var(--duration-1) var(--ease-enter);
+}
+
+.settings-switch.is-on .settings-switch-thumb {
+  background: var(--c-fg-on-solid);
+  transform: translateX(18px);
+}
+
+/* 依赖设置关着时整行变灰禁用。 */
+.settings-field-disabled .settings-field-label,
+.settings-field-disabled .settings-field-description,
+.settings-field-disabled .settings-file-name {
+  color: var(--c-fg-disabled);
+}
+
+/* 规则文本路径：选择文件按钮 + 文件名 + 清除。 */
+.settings-file-control {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.settings-file-button {
+  flex: 0 0 auto;
+  width: auto;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.settings-file-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-file-clear {
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  color: var(--c-info);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.settings-file-clear:hover {
+  text-decoration: underline;
+}
+
+.settings-file-clear:focus-visible,
+.settings-file-button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.settings-field-hidden,
+.settings-field-item {
+  min-width: 0;
+}
+
+/* S11：坏值只让这一项的控件变红，别项照常。 */
+.settings-control[aria-invalid='true'],
+.settings-switch[aria-invalid='true'] {
+  border-color: var(--c-danger);
+}
+
+.settings-field-startup {
+  margin: var(--space-1) 0 0;
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}

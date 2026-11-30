@@ -1,0 +1,27 @@
+{
+  "name": "@feng/dispatch",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "fengApp": {
+    "id": "dispatch",
+    "title": "主脑派活后端",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [],
+    "requires": [
+      "member-registry:registry",
+      "settings:service",
+      "dispatch:schedules-store",
+      "worktrees:store"
+    ],
+    "slots": [],
+    "permissions": []
+  },
+  "dependencies": {
+    "@feng/contracts": "workspace:*",
+    "croner": "11.0.1",
+    "ws": "8.23.0"
+  }
+}

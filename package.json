@@ -1,0 +1,193 @@
+{
+  "name": "feng",
+  "version": "0.1.4",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "packageManager": "pnpm@12.21.0",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "main": "apps/shell/dist/main.js",
+  "build": {
+    "appId": "com.feng.desktop",
+    "productName": "风",
+    "electronDist": "node_modules/electron/dist",
+    "win": {
+      "icon": "apps/shell/assets/icons/app.ico"
+    },
+    "electronFuses": {
+      "runAsNode": true,
+      "enableNodeCliInspectArguments": false,
+      "onlyLoadAppFromAsar": true
+    },
+    "extraResources": [
+      {
+        "from": "packages/contracts",
+        "to": "node_modules/@feng/contracts",
+        "filter": [
+          "package.json",
+          "dist/**/*"
+        ]
+      },
+      {
+        "from": "packages/store",
+        "to": "node_modules/@feng/store",
+        "filter": [
+          "package.json",
+          "*.cjs",
+          "dist/**/*"
+        ]
+      },
+      {
+        "from": "vendor/cordis/cordis",
+        "to": "node_modules/@deepseek-ai/cordis",
+        "filter": [
+          "package.json",
+          "lib/**/*"
+        ]
+      },
+      {
+        "from": "vendor/cordis/cosmokit",
+        "to": "node_modules/@deepseek-ai/cosmokit",
+        "filter": [
+          "package.json",
+          "lib/**/*"
+        ]
+      },
+      {
+        "from": "node_modules/.pnpm/@standard-schema+spec@1.1.0/node_modules/@standard-schema/spec",
+        "to": "node_modules/@standard-schema/spec",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "node_modules/.pnpm/ws@8.23.0/node_modules/ws",
+        "to": "node_modules/ws",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "node_modules/.pnpm/chokidar@4.0.3/node_modules/chokidar",
+        "to": "node_modules/chokidar",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "node_modules/.pnpm/readdirp@4.1.2/node_modules/readdirp",
+        "to": "node_modules/readdirp",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "files": [
+      "package.json",
+      "apps/**/package.json",
+      "apps/shell/assets/**/*",
+      "apps/shell/dist/**/*",
+      "apps/base/dist/**/*",
+      "apps/ui/dist/**/*",
+      "apps/风/src/**/*.ts",
+      "!apps/风/src/**/*.test.ts",
+      "!apps/风/src/mcp-fake-server.ts",
+      "apps/风/设置.json",
+      "apps/风/系统提示词.json",
+      "apps/风/系统提示词/**/*",
+      "apps/风/技能/改风/**/*",
+      "apps/风/MCP服务器.json",
+      "apps/风/LICENSE-pi",
+      "!运行数据/**",
+      "!apps/风/sessions/**",
+      "!.cache/**",
+      "packages/contracts/dist/**/*",
+      "packages/store/*.cjs",
+      "packages/store/dist/**/*",
+      "packages/redact/**/*",
+      "packages/job-object/**/*",
+      "packages/usage/**/*",
+      "plugins/**/*",
+      "vendor/**/*",
+      "node_modules/**/*",
+      "!**/*.map",
+      "!node_modules/**/*.ts",
+      "!node_modules/**/*.md",
+      "!node_modules/**/{test,tests,__tests__}/**"
+    ]
+  },
+  "scripts": {
+    "audit:verify": "node scripts/audit-verify.mjs",
+    "audit:export": "node scripts/audit-export.mjs",
+    "scan:secrets": "node scripts/scan-secrets.mjs",
+    "gate:public": "node scripts/public-gate.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p apps/shell/tsconfig.json --noEmit && tsc -p apps/shell/tsconfig.preload.json --noEmit && tsc -p apps/base/tsconfig.json --noEmit && tsc -p apps/ui/tsconfig.json --noEmit && tsc -p plugins/tsconfig.json --noEmit && tsc -p packages/contracts/tsconfig.json --noEmit && tsc -p packages/store/tsconfig.json --noEmit && tsc -p tools/design-shot/tsconfig.json --noEmit && tsc -p apps/风/tsconfig.json --noEmit && tsc -p apps/知识库/tsconfig.json --noEmit",
+    "lint": "eslint -c config/eslint.config.js . && prettier --config config/.prettierrc --ignore-path config/.prettierignore --check . && node scripts/check-private-paths.mjs && node scripts/scan-secrets.mjs && node scripts/check-copy.mjs && node scripts/check-readme-status.mjs && node scripts/gen-code-docs.mjs --check",
+    "docs:gen": "node scripts/gen-code-docs.mjs",
+    "docs:check": "node scripts/gen-code-docs.mjs --check",
+    "licenses:gen": "node scripts/third-party-licenses.mjs",
+    "licenses:check": "node scripts/third-party-licenses.mjs --check",
+    "lint:copy": "node scripts/check-copy.mjs",
+    "check:spec-copy": "node scripts/check-spec-copy.mjs",
+    "lint:tokens": "stylelint \"apps/ui/src/**/*.css\" \"plugins/**/*.css\" --config config/.stylelintrc.json --allow-empty-input && node scripts/check-tokens.mjs",
+    "test:unit": "vitest run --config config/vitest.config.ts --coverage",
+    "build:ui": "vite build --config apps/ui/vite.config.ts",
+    "build:tools": "tsc -p tools/design-shot/tsconfig.json",
+    "build:vendor": "pnpm -r --workspace-concurrency=1 --filter \"@deepseek-ai/*\" run build && node vendor/cordis/scripts/check-build.mjs",
+    "build:contracts": "tsc -p packages/contracts/tsconfig.json",
+    "build:store": "tsc -p packages/store/tsconfig.json && node packages/store/scripts/copy-migrations.mjs packages/store/migrations packages/store/dist/migrations",
+    "build:base": "tsc -p apps/base/tsconfig.json",
+    "build:shell": "tsc -p apps/shell/tsconfig.json && node scripts/build-shell-preload.mjs",
+    "build": "pnpm run build:contracts && pnpm run build:ui && pnpm run build:tools && pnpm run build:vendor && pnpm run build:store && pnpm run build:base && pnpm run build:shell",
+    "设计稿截图": "pnpm run build:tools && electron tools/design-shot/dist/main.js",
+    "verify:e2e": "playwright test --config config/playwright.config.ts",
+    "verify:e2e:产物": "node scripts/verify-e2e-product.mjs",
+    "verify:isolation": "vitest run --config config/vitest.config.ts apps/base/src/kernel/host/isolation.test.ts --coverage=false",
+    "verify:leak": "node scripts/verify-leak.mjs",
+    "verify:fuses": "node scripts/check-fuses.mjs",
+    "verify:plugins": "node scripts/check-packaged-plugins.mjs",
+    "pack:发布": "node scripts/build-release.mjs",
+    "verify:visual": "playwright test --config config/playwright.config.ts visual.spec.ts",
+    "visual:update": "playwright test --config config/playwright.config.ts visual.spec.ts --update-snapshots",
+    "verify": "pnpm run typecheck && pnpm run lint && pnpm run lint:tokens && pnpm run test:unit && pnpm run build && pnpm run verify:e2e"
+  },
+  "dependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@earendil-works/pi-ai": "1.5.2",
+    "@earendil-works/pi-schema": "1.5.2",
+    "@feng/agent-core": "workspace:*",
+    "@feng/contracts": "workspace:*",
+    "@feng/redact": "workspace:*",
+    "@feng/store": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "chokidar": "4.0.3",
+    "croner": "11.0.1",
+    "cross-spawn": "7.0.6",
+    "diff": "8.0.4",
+    "quickjs-emscripten": "0.32.0",
+    "typebox": "1.3.27",
+    "typescript": "catalog:",
+    "ws": "8.23.0"
+  },
+  "devDependencies": {
+    "@agentclientprotocol/sdk": "2.8.0",
+    "@electron/fuses": "1.8.0",
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "1.65.1",
+    "@types/node": "catalog:",
+    "@types/ws": "catalog:",
+    "@vitest/coverage-v8": "5.1.1",
+    "electron": "catalog:",
+    "electron-builder": "^26.18.0",
+    "esbuild": "0.28.2",
+    "eslint": "10.15.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "17.14.0",
+    "prettier": "3.10.1",
+    "stylelint": "catalog:",
+    "typescript-eslint": "8.73.0",
+    "vitest": "5.1.1"
+  }
+}

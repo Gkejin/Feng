@@ -1,0 +1,844 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  definitionOf,
+  validateSettingValue,
+  type SettingProblem,
+  type SettingsRestoreResult,
+  type SettingsRestoreTarget,
+} from '@feng/contracts';
+import { fixHintFor, settingTitleOf, type RejectedSetting } from '../SettingsForm';
+import { modifiedSettingKeys } from './settings-changes';
+import { SettingsForm, type SettingsDeclarationLike } from '../SettingsForm';
+import { DispatchMembers } from './DispatchMembers';
+import { ModelServices } from './ModelServices';
+import { DispatchRules } from './DispatchRules';
+import { ThemeSettings } from './ThemeSettings';
+import { UpdateRows } from '../update/UpdateRows';
+import { LoginItemRow } from './LoginItemRow';
+import { Slot } from '../../host/react';
+import './settings-page.css';
+
+/** 路径只留头尾，中段用省略号；完整路径仍保留在元素的悬停提示里。 */
+function middleEllipsis(path: string): string {
+  if (path.length <= 40) return path;
+  return path.slice(0, 22) + '…' + path.slice(-15);
+}
+
+/** 建议词只从现有设置项里挑；挑不出就不显示。 */
+const PREFERRED_SUGGESTIONS = ['字号', '主题', '免打扰'] as const;
+const THEME_KEYS = new Set(['theme', 'theme.package', 'theme.custom']);
+const FLASH_MS = 1500;
+
+/** 试发失败只按错误码给用户后果话，原始报错不进界面。 */
+function notifyFailureReason(error: unknown): string {
+  const raw = error instanceof Error ? error.message : '';
+  const maybeCode =
+    error instanceof Error && 'code' in error ? (error as { code?: unknown }).code : undefined;
+  const directCode = typeof maybeCode === 'string' ? maybeCode : '';
+  const code =
+    directCode ||
+    (raw.includes('[PLUGIN_NOT_FOUND]')
+      ? 'PLUGIN_NOT_FOUND'
+      : raw.includes('[COMMAND_TIMEOUT]')
+        ? 'COMMAND_TIMEOUT'
+        : raw.includes('[BASE_NOT_READY]') || raw.includes('[BASE_DISCONNECTED]')
+          ? 'BASE_DISCONNECTED'
+          : '');
+  if (code === 'BASE_NOT_READY' || code === 'BASE_DISCONNECTED') {
+    return '试发没成功：提醒通道还没连上，请稍后再试';
+  }
+  if (code === 'COMMAND_TIMEOUT') {
+    return '试发没成功：提醒通道响应超时，请再试一次';
+  }
+  if (code === 'PLUGIN_NOT_FOUND') {
+    return '试发没成功：提醒组件暂时不可用，请稍后再试';
+  }
+  return '试发没成功：提醒通道暂时用不了，请再试一次';
+}
+
+/** 免打扰跨夜：结束早于开始也算在时段里，和壳侧判定一致。 */
+function isQuietNow(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const match = /^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$/.exec(value);
+  if (match === null) return false;
+  const minute = new Date().getHours() * 60 + new Date().getMinutes();
+  const start = Number(match[1]) * 60 + Number(match[2]);
+  const end = Number(match[3]) * 60 + Number(match[4]);
+  return start <= end ? minute >= start && minute < end : minute >= start || minute < end;
+}
+
+/** 成员组由派活配置.json 支撑，不在通用声明的 schema 里，搜索单列。 */
+const DISPATCH_INDEX = [
+  {
+    key: 'dispatch.feng.limit',
+    groupName: '成员',
+    name: '并发上限',
+    aliases: ['风上限', '风并发', '风的并发上限'],
+  },
+  {
+    key: 'dispatch.feng.rest',
+    groupName: '成员',
+    name: '定时休息',
+    aliases: ['风休息', '风休息时间', '风的休息'],
+  },
+  {
+    key: 'dispatch.feng.mcp',
+    groupName: '成员',
+    name: '外部工具',
+    aliases: ['MCP', 'MCP 服务器', '风的工具', '联网搜索', '看图', 'deepwiki'],
+  },
+  {
+    key: 'dispatch.feng.rules',
+    groupName: '成员',
+    name: '固定规矩',
+    aliases: ['风的规矩', '风的固定规矩', '系统提示词', '风的提示词'],
+  },
+  {
+    key: 'dispatch.rules',
+    groupName: '派活规则',
+    name: '先派给谁、用哪个模型',
+    aliases: ['派活规则', '成员擅长', '模型路由', '派活预检'],
+  },
+  {
+    key: 'dispatch.marvis.limit',
+    groupName: '成员',
+    name: '并发上限',
+    aliases: ['Marvis上限', 'Marvis并发'],
+  },
+  {
+    key: 'dispatch.marvis.rest',
+    groupName: '成员',
+    name: '定时休息',
+    aliases: ['Marvis休息', 'Marvis休息时间'],
+  },
+  {
+    key: 'models.services',
+    groupName: '模型服务',
+    name: '自己接入的模型',
+    aliases: ['第三方模型', '接入模型', '服务商', 'API 密钥', 'Anthropic', 'OpenAI', '额度'],
+  },
+  {
+    key: 'butler.model',
+    groupName: '模型服务',
+    name: '管家用的模型',
+    aliases: ['管家模型', '管家服务商'],
+  },
+  {
+    key: 'feng.model',
+    groupName: '模型服务',
+    name: '风用的模型',
+    aliases: ['风的模型', '风成员模型', '路由组'],
+  },
+  {
+    key: 'knowledge.embeddingModel',
+    groupName: '模型服务',
+    name: '知识问答按意思找用的模型',
+    aliases: ['按意思找', '嵌入模型', '向量模型'],
+  },
+  // 风改自己的两处：各有专门的界面，不在通用声明里，搜索单列。
+  {
+    key: 'theme.custom',
+    groupName: '外观',
+    name: '自己的主题',
+    aliases: ['自定义主题', '主题文件夹', '配色文件', '改颜色'],
+  },
+  {
+    key: 'plugins.userApproved',
+    groupName: '通用',
+    name: '数据文件夹里的插件',
+    aliases: ['自己的插件', '插件文件夹', '装插件', '风做的插件'],
+  },
+] as const;
+
+interface IndexItem {
+  readonly key: string;
+  readonly groupName: string;
+  readonly name: string;
+  readonly aliases: readonly string[];
+}
+
+export interface SettingsPageProps {
+  readonly values: Readonly<Record<string, unknown>>;
+  /** 当前版本号，只在「关于」区块显示。 */
+  readonly version: string;
+  /** 深链 #/settings/<id> 的 id；为 null 时不定位。 */
+  readonly deepLinkId: string | null;
+  readonly onClose: () => void;
+  readonly onChange: (values: Readonly<Record<string, unknown>>) => void;
+  readonly onRestore: (target: SettingsRestoreTarget) => Promise<SettingsRestoreResult>;
+  readonly onRestart: () => Promise<boolean>;
+  readonly securityOff: boolean;
+  readonly onSecurityReenable: () => void;
+  /** 启动时从盘上读到的坏值，已经退回上一个能用的值。 */
+  readonly startupProblems: readonly SettingProblem[];
+  readonly onOpenMemory?: () => void;
+  /** 打开「边看边改」面板：设置页先收起，面板贴在窗口一侧。 */
+  readonly onOpenDesignPanel?: () => void;
+  readonly startMenuPresent: boolean;
+  readonly onToggleShortcut: () => void;
+  readonly onOpenLogin: (member: 'claude' | 'codex') => void;
+}
+
+/** S09 设置页骨架：全屏单列、顶部搜索、别名定位、深链直达。渲染器沿用 S08。 */
+export function SettingsPage({
+  values,
+  version,
+  deepLinkId,
+  onClose,
+  onChange,
+  onRestore,
+  onRestart,
+  securityOff,
+  onSecurityReenable,
+  startupProblems,
+  onOpenMemory,
+  onOpenDesignPanel,
+  startMenuPresent,
+  onToggleShortcut,
+  onOpenLogin,
+}: SettingsPageProps) {
+  const [declarations, setDeclarations] = useState<readonly SettingsDeclarationLike[]>([]);
+  const [query, setQuery] = useState('');
+  const [matchCount, setMatchCount] = useState<number | null>(null);
+  const [onlyModified, setOnlyModified] = useState(false);
+  const [snapshotPath, setSnapshotPath] = useState('');
+  const [restoreError, setRestoreError] = useState('');
+  const [restoreEpoch, setRestoreEpoch] = useState(0);
+  const [rejected, setRejected] = useState<readonly RejectedSetting[]>([]);
+  const [focusedProblemKey, setFocusedProblemKey] = useState('');
+  const [notifyResult, setNotifyResult] = useState('');
+  const [notifyToast, setNotifyToast] = useState('');
+  const [notifyWarning, setNotifyWarning] = useState('');
+  const [plugins, setPlugins] = useState<readonly { pluginId: string; title: string }[]>([]);
+  const [activeMembers, setActiveMembers] = useState<readonly string[]>([]);
+  const [aboutPaths, setAboutPaths] = useState<{ program: string; data: string; logs: string }>({
+    program: '',
+    data: '',
+    logs: '',
+  });
+  const toastTimer = useRef<number | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const flashTimer = useRef<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void fetch('/settings/declarations')
+      .then(
+        (response) => response.json() as Promise<{ groups?: readonly SettingsDeclarationLike[] }>,
+      )
+      .then((view) => {
+        if (active) setDeclarations(Array.isArray(view.groups) ? view.groups : []);
+      })
+      .catch(() => {
+        if (active) setDeclarations([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const index = useMemo<readonly IndexItem[]>(
+    () => [
+      ...DISPATCH_INDEX,
+      ...declarations.flatMap((declaration) =>
+        Object.keys(declaration.schema?.properties ?? {}).map((key) => {
+          const definition = definitionOf(key);
+          return {
+            key,
+            groupName: declaration.group,
+            name: settingTitleOf(key),
+            aliases: definition?.aliases ?? [],
+          };
+        }),
+      ),
+    ],
+    [declarations],
+  );
+
+  const locate = useCallback((key: string) => {
+    const root = rootRef.current;
+    if (root === null) return;
+    const target = root.querySelector<HTMLElement>('[data-settings-key="' + key + '"]');
+    if (target === null) return;
+    target.scrollIntoView({ behavior: 'auto', block: 'center' });
+    // 深链落点常在长组中部：组标题会被吸顶搜索栏压住，额外让出吸顶栏的高度。
+    const sticky = root.querySelector<HTMLElement>('.settings-sticky');
+    const groupTitle = target
+      .closest<HTMLElement>('.settings-group')
+      ?.querySelector<HTMLElement>('.settings-group-title');
+    if (sticky !== null && groupTitle !== null && groupTitle !== undefined) {
+      const overlap =
+        sticky.getBoundingClientRect().bottom - groupTitle.getBoundingClientRect().top;
+      if (overlap > 0) root.scrollTop -= overlap + 8;
+    }
+    // 「去改上限」落点就是数字输入框；主题卡落点是单选按钮，跳过去后都能直接改。
+    // 一项里有好几个按钮时，标了 data-deeplink-focus 的那个接焦点（比如关面板回来落在「边看边改」上）。
+    (
+      target.querySelector<HTMLElement>('[data-deeplink-focus]') ??
+      target.querySelector<HTMLElement>('input, select, button')
+    )?.focus({ preventScroll: true });
+    target.classList.remove('is-flash');
+    // 强制回流：连续命中同一项时动画也能重新播一遍。
+    void target.offsetWidth;
+    target.classList.add('is-flash');
+    if (flashTimer.current !== null) window.clearTimeout(flashTimer.current);
+    flashTimer.current = window.setTimeout(() => {
+      target.classList.remove('is-flash');
+      flashTimer.current = null;
+    }, FLASH_MS);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (flashTimer.current !== null) window.clearTimeout(flashTimer.current);
+    },
+    [],
+  );
+
+  // 搜索按名称与别名命中，命中后滚到第一项并闪一下；没命中给三条建议。
+  useEffect(() => {
+    const term = query.trim().toLowerCase();
+    if (term === '') {
+      setMatchCount(null);
+      return;
+    }
+    const hits = index.filter((item) =>
+      [item.name, ...item.aliases, item.groupName].some((text) =>
+        text.toLowerCase().includes(term),
+      ),
+    );
+    setMatchCount(hits.length);
+    if (hits.length === 0) return;
+    const frame = window.requestAnimationFrame(() => locate(hits[0]!.key));
+    return () => window.cancelAnimationFrame(frame);
+  }, [query, index, locate]);
+
+  // 深链：#/settings/<id> 打开后直接定位到那一项。成员组异步读配置，多给一帧。
+  useEffect(() => {
+    if (deepLinkId === null || declarations.length === 0) return;
+    const frame = window.requestAnimationFrame(() => locate(deepLinkId));
+    return () => window.cancelAnimationFrame(frame);
+  }, [deepLinkId, declarations, locate]);
+
+  const formDeclarations = declarations.filter((declaration) => declaration.id !== 'members');
+  const suggestions = PREFERRED_SUGGESTIONS.filter((term) =>
+    index.some((item) => item.name === term),
+  );
+
+  const modified = useMemo(() => modifiedSettingKeys(values), [values]);
+  // 「只看已改」是过滤器：只留含已改项的组与项；搜索仍按 S09 的定位高亮，不在这里筛。
+  const visibleDeclarations = useMemo(() => {
+    if (!onlyModified) return formDeclarations;
+    return formDeclarations
+      .map((declaration) => ({
+        ...declaration,
+        schema: {
+          ...declaration.schema,
+          properties: Object.fromEntries(
+            Object.entries(declaration.schema.properties ?? {}).filter(([key]) =>
+              modified.has(key),
+            ),
+          ),
+        },
+      }))
+      .filter((declaration) => Object.keys(declaration.schema.properties ?? {}).length > 0);
+  }, [formDeclarations, onlyModified, modified]);
+
+  // 主题两项由 ThemeSettings 渲染；阅读项仍走统一 SettingsForm，组顺序与恢复范围不变。
+  const appearanceIndex = formDeclarations.findIndex((item) => item.id === 'appearance');
+  const leadingIds = new Set(
+    appearanceIndex < 0
+      ? []
+      : formDeclarations.slice(0, appearanceIndex).map((declaration) => declaration.id),
+  );
+  const trailingIds = new Set(
+    appearanceIndex < 0
+      ? formDeclarations.map((declaration) => declaration.id)
+      : formDeclarations.slice(appearanceIndex + 1).map((declaration) => declaration.id),
+  );
+  const leadingDeclarations = visibleDeclarations.filter((item) => leadingIds.has(item.id));
+  const trailingDeclarations = visibleDeclarations.filter((item) => trailingIds.has(item.id));
+  const appearanceDeclaration = visibleDeclarations.find((item) => item.id === 'appearance');
+  const appearanceReadingDeclarations = useMemo(() => {
+    if (appearanceDeclaration === undefined) return [];
+    const properties = Object.fromEntries(
+      Object.entries(appearanceDeclaration.schema.properties ?? {}).filter(
+        ([key]) => !THEME_KEYS.has(key),
+      ),
+    );
+    if (Object.keys(properties).length === 0) return [];
+    return [
+      {
+        ...appearanceDeclaration,
+        group: '',
+        schema: { ...appearanceDeclaration.schema, properties },
+      },
+    ];
+  }, [appearanceDeclaration]);
+
+  const startupByKey = useMemo(
+    () => new Map(startupProblems.map((problem) => [problem.key, problem] as const)),
+    [startupProblems],
+  );
+  const fieldErrors = useMemo(
+    () => new Map(rejected.map((item) => [item.key, item.message] as const)),
+    [rejected],
+  );
+  // 主界面横幅的「定位」走深链进来，那一项要把坏值与现值写清楚。
+  useEffect(() => {
+    if (deepLinkId !== null && startupByKey.has(deepLinkId)) setFocusedProblemKey(deepLinkId);
+  }, [deepLinkId, startupByKey]);
+  const validateField = useCallback((key: string, value: unknown): void => {
+    const verdict = validateSettingValue(key, value);
+    setRejected((current) => {
+      const rest = current.filter((item) => item.key !== key);
+      return verdict.ok ? rest : [...rest, { key, message: fixHintFor(key, verdict.message) }];
+    });
+  }, []);
+  // 开始菜单入口不在时系统通知弹不出来，给就地补救入口。
+  useEffect(() => {
+    let active = true;
+    void window.fengApp
+      .getPortableState()
+      .then((state) => {
+        if (active) {
+          if (state.startMenu !== 'present') {
+            setNotifyWarning('这台电脑上没放开始菜单入口，系统通知弹不出来');
+          }
+          setAboutPaths({
+            program: state.programRoot,
+            data: state.dataRoot.replace(/[\\/]+$/, ''),
+            logs: state.logsDir,
+          });
+        }
+      })
+      .catch(() => {
+        // 取不到便携状态时先不提示，设置页其余部分照常用。
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void fetch('/plugins')
+      .then(
+        (response) =>
+          response.json() as Promise<{ plugins?: readonly { pluginId: string; title: string }[] }>,
+      )
+      .then((view) => {
+        if (active) setPlugins(Array.isArray(view.plugins) ? view.plugins : []);
+      })
+      .catch(() => {
+        // 插件列表暂时读不到就只显示基础插件，不影响设置页其余部分。
+      });
+    const sync = (): void => {
+      void window.fengApp
+        .getWakeLockStatus()
+        .then((status) => {
+          if (active) setActiveMembers(status.activeMembers);
+        })
+        .catch(() => {
+          // 基座暂时读不到状态时保持上一次的值，下一拍再试。
+        });
+    };
+    sync();
+    const timer = window.setInterval(sync, 400);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const togglePlugin = useCallback((pluginId: string, off: boolean): void => {
+    void window.fengApp.getSettings().then((view) => {
+      const current = view.values['plugins.disabled'];
+      const ids = Array.isArray(current)
+        ? current.filter((id): id is string => typeof id === 'string')
+        : [];
+      const next = off
+        ? [...ids.filter((id) => id !== pluginId), pluginId]
+        : ids.filter((id) => id !== pluginId);
+      return window.fengApp.patchSettings({ 'plugins.disabled': next });
+    });
+  }, []);
+
+  const wakeEnabled = values['wakeLock.enabled'] === true;
+  const wakeStatus = !wakeEnabled
+    ? '现在：电脑照常睡'
+    : activeMembers.length > 0
+      ? '现在：' + activeMembers.length + ' 个成员在干活，电脑不会睡'
+      : '现在：都空闲，电脑照常睡';
+
+  const placeShortcut = useCallback(() => {
+    void window.fengApp.placeStartMenuShortcut().then((result) => {
+      if (result.ok) setNotifyWarning('');
+    });
+  }, []);
+
+  const tryNotify = useCallback(() => {
+    const mode = values['notify.mode'];
+    const background = !document.hasFocus();
+    void (async () => {
+      try {
+        await window.fengApp.firePluginTestEvent('sample/notify', {
+          title: '试试的提醒',
+          body: '这是一条试试的提醒',
+          taskComplete: false,
+        });
+        // 壳侧同一套判定（永不 / 后台才弹 / 免打扰），测试环境只记假通知，不真弹。
+        const blocked =
+          mode === 'never' ||
+          (mode === 'background' && !background) ||
+          isQuietNow(values['notify.quietHours']);
+        setNotifyResult(
+          blocked
+            ? mode === 'never'
+              ? '没弹：设成了从不'
+              : '没弹：现在是免打扰时段'
+            : values['notify.sound'] === true
+              ? '弹了系统通知，响了一声'
+              : '弹了系统通知，没响',
+        );
+        setNotifyToast('这是一条试试的提醒');
+        if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+        toastTimer.current = window.setTimeout(() => {
+          setNotifyToast('');
+          toastTimer.current = null;
+        }, 6000);
+      } catch (error: unknown) {
+        const reason = notifyFailureReason(error);
+        setNotifyResult(reason);
+        setNotifyToast(reason);
+        if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+        toastTimer.current = window.setTimeout(() => {
+          setNotifyToast('');
+          toastTimer.current = null;
+        }, 6000);
+      }
+    })();
+  }, [values]);
+
+  const locateProblem = useCallback(
+    (problem: SettingProblem): void => {
+      setFocusedProblemKey(problem.key);
+      locate(problem.key);
+    },
+    [locate],
+  );
+
+  const runRestore = useCallback(
+    async (
+      target: SettingsRestoreTarget,
+      announce = false,
+    ): Promise<SettingsRestoreResult | null> => {
+      try {
+        const result = await onRestore(target);
+        setRestoreError('');
+        setRestoreEpoch((epoch) => epoch + 1);
+        if (announce) setSnapshotPath(result.snapshotPath);
+        else if ('from' in target) setSnapshotPath('');
+        return result;
+      } catch (cause: unknown) {
+        setRestoreError(cause instanceof Error ? cause.message : String(cause));
+        return null;
+      }
+    },
+    [onRestore],
+  );
+
+  const renderSettingsForm = (items: readonly SettingsDeclarationLike[]) =>
+    items.length === 0 ? null : (
+      <SettingsForm
+        key={'settings-' + items.map((item) => item.id).join(',') + '-' + restoreEpoch}
+        declarations={items}
+        values={values}
+        onChange={onChange}
+        modified={modified}
+        onRestoreKey={(key) => {
+          void runRestore({ scope: 'key', key });
+        }}
+        onRestoreGroup={(group) => {
+          void runRestore({ scope: 'group', group });
+        }}
+        onRestart={() => {
+          void onRestart();
+        }}
+        resetToken={restoreEpoch}
+        fieldErrors={fieldErrors}
+        onFieldBlur={validateField}
+        startupProblems={startupByKey}
+        focusedProblemKey={focusedProblemKey}
+        notifyResult={notifyResult}
+        onTryNotify={tryNotify}
+        notifyWarning={notifyWarning}
+        onPlaceShortcut={placeShortcut}
+        wakeStatus={wakeStatus}
+        plugins={plugins}
+        onTogglePlugin={togglePlugin}
+        startMenuPresent={startMenuPresent}
+        onToggleShortcut={onToggleShortcut}
+      />
+    );
+
+  return (
+    <div className="settings-page" role="dialog" aria-modal="true" aria-label="设置" ref={rootRef}>
+      {/* 顶栏与搜索合成一个吸顶区；标题、搜索框、内容列共用同一条 760px 中列。 */}
+      <div className="settings-sticky">
+        <div className="settings-inner">
+          <header className="settings-topbar">
+            <span className="settings-page-title">设置</span>
+            <button
+              type="button"
+              className="settings-close"
+              aria-label="关闭设置"
+              onClick={onClose}
+            >
+              ×
+            </button>
+          </header>
+          <div className="settings-searchbar">
+            <div className="settings-search-wrap">
+              <svg className="settings-search-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" />
+                <path d="M16.5 16.5L21 21" />
+              </svg>
+              <input
+                className="settings-search"
+                type="search"
+                data-testid="settings-search"
+                aria-label="搜索设置"
+                placeholder="搜索设置"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+              {query !== '' ? (
+                <button
+                  type="button"
+                  className="settings-search-clear"
+                  data-testid="settings-search-clear"
+                  aria-label="清空搜索"
+                  onClick={() => setQuery('')}
+                >
+                  清空
+                </button>
+              ) : null}
+            </div>
+            {matchCount !== null && matchCount > 0 ? (
+              <span className="settings-match-count" data-testid="settings-match-count">
+                找到 {matchCount} 项
+              </span>
+            ) : null}
+            <button
+              type="button"
+              className="settings-modified-toggle"
+              data-testid="settings-only-modified"
+              aria-pressed={onlyModified}
+              onClick={() => setOnlyModified((current) => !current)}
+            >
+              {/* 规格 05 第 378 行：计数为零不显示 */}
+              只看已改{modified.size > 0 ? ` ${String(modified.size)}` : ''}
+            </button>
+          </div>
+          {startupProblems.length > 0 ? (
+            <div className="settings-startup-banner" role="alert">
+              有 {startupProblems.length} 项设置没存上，已退回上次能用的值
+              {startupProblems.map((problem) => (
+                <button
+                  key={problem.key}
+                  type="button"
+                  className="link-btn"
+                  data-testid={'settings-bad-locate-' + problem.key}
+                  onClick={() => locateProblem(problem)}
+                >
+                  定位
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {rejected.length > 0 ? (
+            <div
+              className="settings-error-summary"
+              role="alert"
+              data-testid="settings-error-summary"
+            >
+              <span>有 {rejected.length} 项没存上</span>
+              {rejected.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  className="link-btn"
+                  data-testid={'settings-error-link-' + item.key}
+                  onClick={() => locate(item.key)}
+                >
+                  {settingTitleOf(item.key)}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {securityOff ? (
+            <div className="settings-security-banner" role="status">
+              危险动作现在不拦了，删文件、改系统都会直接做
+              <button type="button" className="link-btn" onClick={onSecurityReenable}>
+                重新打开
+              </button>
+            </div>
+          ) : null}
+          {restoreError !== '' ? (
+            <p className="settings-field-error" role="alert">
+              没存上：{restoreError}
+            </p>
+          ) : null}
+          {snapshotPath !== '' ? (
+            <div className="settings-restore-bar" role="status" data-testid="settings-restore-bar">
+              <span>已恢复全部默认，原来的设置存在 {snapshotPath}</span>
+              <button
+                type="button"
+                className="link-btn"
+                data-testid="settings-snapshot-restore"
+                onClick={() => {
+                  void runRestore({ from: snapshotPath });
+                }}
+              >
+                还原
+              </button>
+              <button type="button" className="link-btn" onClick={() => setSnapshotPath('')}>
+                关上
+              </button>
+            </div>
+          ) : null}
+        </div>
+      </div>
+      {notifyToast !== '' ? (
+        <div className="settings-try-toast" role="status" data-testid="settings-try-toast">
+          {notifyToast}
+        </div>
+      ) : null}
+      <div className="settings-scroll">
+        <div className="settings-inner">
+          {matchCount === 0 ? (
+            <div className="settings-no-result" data-testid="settings-no-result">
+              <p className="settings-no-result-text">没有找到相关设置，试试：</p>
+              <div className="settings-suggestions">
+                {suggestions.map((suggestion) => (
+                  <button
+                    key={suggestion}
+                    type="button"
+                    className="settings-suggestion"
+                    onClick={() => setQuery(suggestion)}
+                  >
+                    {suggestion}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          {matchCount === 0 ? null : declarations.length === 0 ? (
+            <p className="settings-loading">设置项加载中…</p>
+          ) : (
+            <>
+              <DispatchMembers deepLinkId={deepLinkId} onOpenLogin={onOpenLogin} />
+              {onOpenMemory === undefined ? null : (
+                <button
+                  type="button"
+                  className="settings-memory-entry"
+                  data-testid="settings-memory-entry"
+                  onClick={onOpenMemory}
+                >
+                  <span>记忆管理</span>
+                  <span>规则、记忆块和项目资料</span>
+                </button>
+              )}
+              <DispatchRules />
+              <ModelServices />
+              {renderSettingsForm(leadingDeclarations)}
+              {appearanceDeclaration === undefined ? null : (
+                <ThemeSettings
+                  values={values}
+                  modified={modified}
+                  onChange={onChange}
+                  onRestoreKey={(key) => {
+                    void runRestore({ scope: 'key', key });
+                  }}
+                  onRestoreGroup={() => {
+                    void runRestore({ scope: 'group', group: '外观' });
+                  }}
+                  fieldErrors={fieldErrors}
+                  startupProblems={startupByKey}
+                  focusedProblemKey={focusedProblemKey}
+                  {...(onOpenDesignPanel === undefined ? {} : { onOpenDesignPanel })}
+                />
+              )}
+              <div className="settings-theme-reading">
+                {renderSettingsForm(appearanceReadingDeclarations)}
+              </div>
+              {renderSettingsForm(trailingDeclarations)}
+              <Slot name="settings.section" />
+              <section className="settings-danger" data-testid="settings-danger-zone">
+                <h2 className="settings-danger-title">恢复全部默认</h2>
+                <p className="settings-danger-note">会先把现在的设置存一份快照，能一键还原</p>
+                <button
+                  type="button"
+                  className="settings-danger-button"
+                  data-testid="settings-restore-all"
+                  onClick={() => {
+                    void runRestore({ scope: 'all' }, true);
+                  }}
+                >
+                  恢复全部默认
+                </button>
+              </section>
+              <section className="settings-about" data-testid="settings-about">
+                <h2 className="settings-about-title">关于与更新</h2>
+                <dl className="settings-about-list">
+                  <UpdateRows
+                    fallbackVersion={version}
+                    mode={values['update.mode'] === 'manual' ? 'manual' : 'auto'}
+                    onEditSource={() => locate('update.source')}
+                  />
+                  <LoginItemRow />
+                  {[
+                    {
+                      label: '程序在哪',
+                      path: aboutPaths.program,
+                      testId: 'settings-about-program',
+                    },
+                    { label: '数据在哪', path: aboutPaths.data, testId: 'settings-about-data' },
+                    { label: '日志在哪', path: aboutPaths.logs, testId: 'settings-about-logs' },
+                  ].map((row) => (
+                    <div className="settings-about-row" key={row.testId}>
+                      <dt>{row.label}</dt>
+                      <dd>
+                        <span className="settings-about-path" title={row.path}>
+                          {row.path === '' ? '现在读不到' : middleEllipsis(row.path)}
+                        </span>
+                        <button
+                          type="button"
+                          className="link-btn"
+                          data-testid={
+                            'settings-about-open-' + row.testId.slice('settings-about-'.length)
+                          }
+                          disabled={row.path === ''}
+                          onClick={() => {
+                            if (row.testId === 'settings-about-logs') {
+                              void window.fengApp.openLogsFolder();
+                            } else {
+                              void window.fengApp.previewOpenExternal({ path: row.path });
+                            }
+                          }}
+                        >
+                          打开
+                        </button>
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

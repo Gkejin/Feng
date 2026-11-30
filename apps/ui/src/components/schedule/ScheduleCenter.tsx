@@ -1,0 +1,282 @@
+import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
+import type { ScheduleView } from '@feng/contracts';
+import { messageOf } from '@host';
+import { NoticeBar } from '../status/NoticeBar';
+import { REGISTRY_MEMBERS } from '../settings/member-registry';
+import { CRON_PRESETS, cronText, nextRunLabel } from './cron-text';
+import './schedule-center.css';
+
+/** 定时派活中心：到点自动把一件活派给选定的成员。条目由派活后端存，这里只发命令、看状态。 */
+
+type CatchUp = 'latest' | 'skip';
+
+interface Draft {
+  readonly text: string;
+  readonly memberId: string;
+  readonly cron: string;
+  readonly catchUp: CatchUp;
+}
+
+const LOCAL_TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
+const DEFAULT_MEMBER = REGISTRY_MEMBERS.find((member) => member.id === 'feng')?.id ?? 'feng';
+const EMPTY_DRAFT: Draft = {
+  text: '',
+  memberId: DEFAULT_MEMBER,
+  cron: CRON_PRESETS[0]?.cron ?? '0 9 * * *',
+  catchUp: 'latest',
+};
+
+function memberName(id: string): string {
+  return REGISTRY_MEMBERS.find((member) => member.id === id)?.name ?? id;
+}
+
+function nextRunText(entry: ScheduleView): string {
+  if (entry.paused) return '已暂停';
+  const at = entry.nextRun === null ? Number.NaN : Date.parse(entry.nextRun);
+  if (Number.isNaN(at)) return '算不出下一次';
+  return `下一次 ${nextRunLabel(at, Date.now())}`;
+}
+
+export function ScheduleCenter() {
+  const [schedules, setSchedules] = useState<readonly ScheduleView[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [problem, setProblem] = useState('');
+  const [busy, setBusy] = useState('');
+  const [confirmRemove, setConfirmRemove] = useState('');
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const formId = useId();
+
+  useEffect(() => {
+    let active = true;
+    const offState = window.fengApp.onDispatchState((view) => {
+      if (!active) return;
+      setSchedules(view.schedules ?? []);
+      setLoaded(true);
+    });
+    const offNotice = window.fengApp.onDispatchNotice((event) => {
+      if (active && (event.kind === 'schedule_error' || event.kind === 'schedule_storage')) {
+        setProblem(event.message);
+      }
+    });
+    void window.fengApp.dispatchCommand({ op: 'schedule-list' }).catch((error: unknown) => {
+      if (active) setProblem(`定时清单没读到：${messageOf(error)}`);
+    });
+    return () => {
+      active = false;
+      offState();
+      offNotice();
+    };
+  }, []);
+
+  const send = useCallback(async (key: string, payload: Record<string, unknown>) => {
+    setBusy(key);
+    setProblem('');
+    try {
+      await window.fengApp.dispatchCommand(payload);
+      return true;
+    } catch (error: unknown) {
+      setProblem(`没做成：${messageOf(error)}`);
+      return false;
+    } finally {
+      setBusy('');
+    }
+  }, []);
+
+  async function save(event: FormEvent): Promise<void> {
+    event.preventDefault();
+    if (draft === null || draft.text.trim() === '' || draft.cron.trim() === '') return;
+    const ok = await send('add', {
+      op: 'schedule-add',
+      text: draft.text.trim(),
+      memberId: draft.memberId,
+      cron: draft.cron.trim(),
+      timezone: LOCAL_TIMEZONE,
+      sessionMode: 'new',
+      catchUp: draft.catchUp,
+    });
+    if (ok) setDraft(null);
+  }
+
+  const human = draft === null ? '' : cronText(draft.cron);
+  const understood = draft !== null && human !== draft.cron.trim();
+
+  return (
+    <div className="schedule-center" data-testid="schedule-center">
+      <div className="schedule-toolbar">
+        <p>到点自动把一件活派给选定的成员。电脑关着或睡着时错过的，按每条自己的规则补跑。</p>
+        {draft === null ? (
+          <button type="button" className="btn btn-primary" onClick={() => setDraft(EMPTY_DRAFT)}>
+            新建定时
+          </button>
+        ) : null}
+      </div>
+
+      {problem !== '' ? (
+        <NoticeBar text={problem} tone="warning" role="alert" onClose={() => setProblem('')} />
+      ) : null}
+
+      {draft !== null ? (
+        <form
+          className="schedule-form"
+          aria-label="新建定时"
+          onSubmit={(event) => void save(event)}
+        >
+          <label className="field" htmlFor={`${formId}-text`}>
+            <span className="field-label">到点做什么</span>
+            <textarea
+              id={`${formId}-text`}
+              className="field-input schedule-text-input"
+              rows={3}
+              required
+              placeholder="比如：把昨天各成员交回的活汇总成一页日报"
+              value={draft.text}
+              onChange={(event) => setDraft({ ...draft, text: event.target.value })}
+            />
+          </label>
+          <label className="field" htmlFor={`${formId}-member`}>
+            <span className="field-label">派给谁</span>
+            <select
+              id={`${formId}-member`}
+              className="field-input"
+              value={draft.memberId}
+              onChange={(event) => setDraft({ ...draft, memberId: event.target.value })}
+            >
+              {REGISTRY_MEMBERS.map((member) => (
+                <option key={member.id} value={member.id}>
+                  {member.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <fieldset className="field">
+            <legend className="field-label">什么时候</legend>
+            <div className="schedule-presets">
+              {CRON_PRESETS.map((preset) => (
+                <button
+                  key={preset.cron}
+                  type="button"
+                  className={
+                    'schedule-segment' + (draft.cron === preset.cron ? ' is-selected' : '')
+                  }
+                  aria-pressed={draft.cron === preset.cron}
+                  onClick={() => setDraft({ ...draft, cron: preset.cron })}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+            <input
+              className="field-input schedule-cron-input"
+              aria-label="cron 写法"
+              spellCheck={false}
+              value={draft.cron}
+              onChange={(event) => setDraft({ ...draft, cron: event.target.value })}
+            />
+            <p className="field-hint" aria-live="polite">
+              {understood
+                ? `${human}，按本机时区 ${LOCAL_TIMEZONE}`
+                : `按 cron 写法：分 时 日 月 星期；保存时会核对写法，按本机时区 ${LOCAL_TIMEZONE}`}
+            </p>
+          </fieldset>
+          <fieldset className="field">
+            <legend className="field-label">电脑关着或睡着错过了</legend>
+            <div className="schedule-presets" role="radiogroup">
+              {(
+                [
+                  ['latest', '醒来补跑最近一次'],
+                  ['skip', '不补，等下一次'],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={draft.catchUp === value}
+                  className={'schedule-segment' + (draft.catchUp === value ? ' is-selected' : '')}
+                  onClick={() => setDraft({ ...draft, catchUp: value })}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+          <div className="dialog-actions">
+            <button type="button" className="btn" onClick={() => setDraft(null)}>
+              取消
+            </button>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={busy === 'add' || draft.text.trim() === '' || draft.cron.trim() === ''}
+            >
+              {busy === 'add' ? '正在保存…' : '保存'}
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      {!loaded ? (
+        <p className="schedule-empty">正在读定时清单…</p>
+      ) : schedules.length === 0 && draft === null ? (
+        <p className="schedule-empty">还没有定时派活。新建一条，到点就会自动派出去。</p>
+      ) : (
+        <ul className="schedule-list" aria-label="定时清单">
+          {schedules.map((entry) => (
+            <li key={entry.id} className={entry.paused ? 'is-paused' : undefined}>
+              <div className="schedule-main">
+                <p className="schedule-title">{entry.text || '（没写做什么）'}</p>
+                <span className="schedule-meta">
+                  {cronText(entry.cron)} · 派给 {memberName(entry.memberId)} · {nextRunText(entry)}
+                </span>
+              </div>
+              {confirmRemove === entry.id ? (
+                <div className="schedule-actions" role="group" aria-label="确认删除">
+                  <span className="schedule-confirm">删掉就不再派了</span>
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    disabled={busy !== ''}
+                    onClick={() =>
+                      void send(`remove:${entry.id}`, { op: 'schedule-remove', id: entry.id }).then(
+                        () => setConfirmRemove(''),
+                      )
+                    }
+                  >
+                    删除
+                  </button>
+                  <button type="button" className="btn" onClick={() => setConfirmRemove('')}>
+                    不删
+                  </button>
+                </div>
+              ) : (
+                <div className="schedule-actions">
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={busy !== ''}
+                    onClick={() =>
+                      void send(`toggle:${entry.id}`, {
+                        op: entry.paused ? 'schedule-resume' : 'schedule-pause',
+                        id: entry.id,
+                      })
+                    }
+                  >
+                    {entry.paused ? '恢复' : '暂停'}
+                  </button>
+                  <button
+                    type="button"
+                    className="link-btn"
+                    disabled={busy !== ''}
+                    onClick={() => setConfirmRemove(entry.id)}
+                  >
+                    删除
+                  </button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

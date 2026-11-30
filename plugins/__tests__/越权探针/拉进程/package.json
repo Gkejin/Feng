@@ -1,0 +1,17 @@
+{
+  "name": "@feng/plugin-probe-child-process",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "fengApp": {
+    "id": "child-process",
+    "title": "越权探针：node:child_process 拉进程",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [],
+    "requires": [],
+    "slots": [],
+    "permissions": []
+  }
+}

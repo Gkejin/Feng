@@ -1,0 +1,14 @@
+{
+  "name": "@feng/usage",
+  "version": "0.0.0",
+  "license": "MIT",
+  "description": "用量口径共用的纯函数：按本地日期归日、金额文案",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.mts",
+      "default": "./src/index.mjs"
+    }
+  }
+}

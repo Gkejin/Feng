@@ -1,0 +1,953 @@
+/**
+ * 任务中心派活：有能领的活、有空位的成员，就替成员领一件、给它备好工作目录、起会话；
+ * 会话说完就把改动交上去等调度验收，出错就按原因记失败、下回换人换模型；通过了就并回去，再看后面那件能不能接着在同一个会话里做。
+ * 命中方案规则的活（方案并行稿）：先由几家各出一份方案（只出方案不动手），稿齐了交给整合的那家合成一份，原稿跟着交付留着。
+ * 只经任务板的「任务中心」服务读写任务，不碰它的内部数据；起会话、建工作副本、跑 git 都由插件注入。
+ */
+
+/** 成员会话出错的几类：起不来、没登录、额度用完、被人叫停、中途崩。照原因文字认，认不出的算中途崩。 */
+const FAILURE_PATTERNS = [
+  ['paused', /已暂停|已停下|请求停止|cancelled by user|用户取消/iu],
+  [
+    'not_logged_in',
+    /未登录|没登录|登录过期|重新登录|not logged in|unauthori[sz]ed|\b401\b|authentication|log ?in required/iu,
+  ],
+  [
+    'quota',
+    /额度|用量上限|限额|quota|rate.?limit|\b429\b|usage limit|credit|insufficient.?balance|余额不足/iu,
+  ],
+  [
+    'cannot_start',
+    /ENOENT|not found|找不到命令|启动失败|起不来|spawn|无法启动|不是内部或外部命令|cannot find|工作目录/iu,
+  ],
+];
+
+export function classifyFailure(title, body) {
+  const text = `${title ?? ''}\n${body ?? ''}`;
+  for (const [kind, pattern] of FAILURE_PATTERNS) {
+    if (pattern.test(text)) return kind;
+  }
+  return 'crashed';
+}
+
+/**
+ * 回复里单独一行写「卡住：原因」就当报卡住。弱模型常在前面加列表、引用、加粗记号，或写成「卡住了：」，都认；
+ * 写「卡住：无」「卡住：没有」的是说没卡住。
+ */
+export function stuckReasonOf(reply) {
+  for (const raw of String(reply ?? '').split(/\r?\n/u)) {
+    const line = raw.trim().replace(/^(?:[>#\-+•*\s]|\[[ xX]?\]|\d+[.、)）])+/u, '');
+    const match = /^\**卡住了?\**\s*[:：]\s*(.*)$/u.exec(line);
+    if (match === null) continue;
+    const reason = (match[1] ?? '').replace(/\**\s*$/u, '').trim();
+    if (/^(无|没有|否|none|n\/?a)[。.]?$/iu.test(reason)) return '';
+    return reason === '' ? '没写原因' : reason;
+  }
+  return '';
+}
+
+const RULES = [
+  '规矩：',
+  '1. 只改上面写的文件或目录，路径都相对仓库根；不在范围外新建文件，不切到别的目录或仓库去改，不装依赖，测试和临时文件写到系统临时目录。',
+  '2. 改动留在当前目录：不要推送、不要切分支、不要提交。',
+  '3. 做不下去（缺信息、非得改范围外的文件、步骤和实际对不上）：单独写一行「卡住：原因」，不加粗、不放进列表，然后停下。',
+  '4. 照上面「怎么验」验过再停，最后一句写「已完成：做了什么、怎么验的」。系统会把这一轮的回复自动交上去等验收。',
+  '5. 记不清任务卡写了什么，就调 task_card 工具再看一遍；要跑很久、一时没有输出时调 task_renew 报一声，免得被当成失联。',
+  '6. 想知道用户定过什么规矩、有没有现成做法和踩过的坑，调 knowledge_search 搜用户的笔记，要看全文再照返回的 file 调 knowledge_read。',
+];
+
+/**
+ * 交给成员的整段话：任务卡加上规矩。思考能力弱的模型照着也能做。
+ * continued：上一件通过了、这件接着在同一个会话里做，开头先说清上一件已经结束。
+ */
+export function executorPrompt(card, continued = false) {
+  return [
+    continued
+      ? '【任务中心】上一件验收通过、已经并回去了，别再动它。下面这件接着在这个会话里做，做完就停下。'
+      : '【任务中心】下面这件活派给你，做完就停下。',
+    '',
+    card,
+    '',
+    ...RULES,
+  ].join('\n');
+}
+
+const DRAFT_RULES = [
+  '规矩：',
+  '1. 只出方案，不改任何文件，不跑会改东西的命令；要看代码、查资料照常看。',
+  '2. 方案写清：改什么、怎么改、为什么这么改、风险和代价、怎么验。',
+  '3. 做不下去（缺信息、看不到要看的东西）：单独写一行「卡住：原因」，然后停下。',
+  '4. 写完就停下。系统会把这一轮的回复收走，和别家的方案放在一起交给整合的那家。',
+];
+
+/** 交给出稿成员的话：几家各出一份，只出方案不动手。 */
+export function draftPrompt(card) {
+  return [
+    '【任务中心】这件活先由几家各出一份方案，你是其中一家：只出方案，不动手改。',
+    '',
+    card,
+    '',
+    ...DRAFT_RULES,
+  ].join('\n');
+}
+
+/**
+ * 交给整合成员的话：几家的方案原样附上，先并排比各自的好处和代价，再取长补短合成一份。
+ * drafts：[{ label, ok, text }]，没出成的那家写明原因，整合时知道少了谁。
+ */
+export function integratePrompt(card, drafts) {
+  const parts = drafts.flatMap((draft) => [
+    draft.ok ? `### ${draft.label} 的方案` : `### ${draft.label} 没出成方案`,
+    '',
+    draft.text,
+    '',
+  ]);
+  return [
+    '【任务中心】这件活由几家各出了一份方案，原样附在任务卡后面。你来整合：',
+    '1. 先把几份并排比一比：各自好在哪、代价是什么、谁漏了什么，列成一张表。',
+    '2. 再取长补短合成一份完整的方案；任务卡要你动手的，照合成的方案做完。',
+    '',
+    card,
+    '',
+    ...parts,
+    ...RULES,
+  ].join('\n');
+}
+
+/** 退回时连任务卡再给一遍：上下文压缩过的也知道原本要改什么。 */
+export function returnPrompt(reason, card = '') {
+  return [
+    `【任务中心】上次交的被退回：${reason}`,
+    '照这个改好、再按「怎么验」验一遍，然后停下说做了什么。',
+    ...(card === '' ? [] : ['', '任务卡（再给一遍）：', card]),
+  ].join('\n');
+}
+
+function crashesOf(task, memberId) {
+  return task.failures.filter(
+    (failure) => failure.memberId === memberId && failure.kind === 'crashed',
+  ).length;
+}
+
+/** 同一件活同一个成员崩过几次，就换它的第几个备用模型；备用用完了就交给规则换人。 */
+function modelFor(task, plan) {
+  const crashes = crashesOf(task, plan.memberId);
+  if (crashes === 0) return plan.model ?? '';
+  return plan.fallbacks?.[crashes - 1] ?? '';
+}
+
+function messageOf(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+const DISPATCHER = Object.freeze({ role: 'dispatcher' });
+const RENEW_EVERY_MS = 60_000;
+const SUMMARY_LIMIT = 2000;
+/** 整合出的方案本身就是交付，比普通交付的摘要放得长。 */
+const PROPOSAL_SUMMARY_LIMIT = 20_000;
+/** 一份方案稿最多收这么长：几家放在一起交给整合的那家，太长会挤爆它的上下文。 */
+const DRAFT_LIMIT = 12_000;
+/** 挑成员时最多排除几轮：挑出的崩得太多就排除再挑。 */
+const MAX_PLAN_ROUNDS = 6;
+/** 离手的任务状态：会话放掉、名额让出来。 */
+const RELEASED = new Set(['cancelled', 'stuck', 'replan', 'lost', 'open']);
+
+export function createCenterDispatcher(deps) {
+  /** 会话编号 → 这个会话在做的任务、谁、这一轮的回复、已经提醒过的版本和退回。 */
+  const sessions = new Map();
+  /** 领了、还在备工作目录和起会话的任务：这时还没进 sessions，别当成丢了会话的。 */
+  const starting = new Set();
+  /** 正在并回去的任务。 */
+  const merging = new Set();
+  /** 没成员能接时已经记过一笔的任务（编号 → 记的时候失败几次），同样的情况不重复记。 */
+  const noMemberNoted = new Map();
+  /**
+   * 方案并行稿：任务编号 → 整合的那家和它的会话编号、任务卡、备好的工作目录、还在出稿的会话、交上来的稿。
+   * 整合会话起来之前这件也算在做，不当成丢了会话。
+   */
+  const proposals = new Map();
+  /** 出稿会话：会话编号 → 哪件任务、哪家、这一轮攒着的回复。也占名额，说完的话不当交付。 */
+  const drafts = new Map();
+  let ticking = false;
+  let again = false;
+
+  function service() {
+    const center = deps.center();
+    return center !== null && typeof center?.view === 'function' ? center : null;
+  }
+
+  /**
+   * 这个成员还能再开几个会话。运行计数要等会话起来才报上来，刚起的先自己数上；
+   * 等验收的会话也占名额，主脑不在时会话不会越积越多。
+   */
+  function freeSlots(memberId) {
+    const own = [...sessions.values(), ...drafts.values()].filter(
+      (entry) => entry.memberId === memberId,
+    );
+    const unseen = own.filter((entry) => !entry.seenRunning).length;
+    const byLimit =
+      typeof deps.limitOf === 'function' ? Number(deps.limitOf(memberId)) - own.length : Infinity;
+    const free = Math.min(Number(deps.freeSlots(memberId)) - unseen, byLimit);
+    // 上限读不出数（成员刚加、设置没读到）就当没名额，不放成无限派。
+    return Number.isNaN(free) ? 0 : free;
+  }
+
+  /** 挑成员：没登录、额度用完、起不来的不派；崩的次数超过它的备用模型数的排除再挑。 */
+  function pick(card, task) {
+    const duty = {};
+    for (const failure of task.failures) {
+      if (failure.final || failure.kind === 'cannot_start') duty[failure.memberId] = false;
+    }
+    for (let round = 0; round < MAX_PLAN_ROUNDS; round += 1) {
+      const plan = deps.plan(card, { memberId: task.pinnedMember, duty: { ...duty }, task });
+      if (!plan?.memberId || duty[plan.memberId] === false) break;
+      if (crashesOf(task, plan.memberId) > (plan.fallbacks?.length ?? 0)) {
+        duty[plan.memberId] = false;
+        continue;
+      }
+      return { plan, excluded: Object.keys(duty) };
+    }
+    return { plan: null, excluded: Object.keys(duty) };
+  }
+
+  /** 失败过、现在谁都接不了的：在任务里记一笔原因，让主脑看得到，不每轮重复记。 */
+  function noteNoMember(center, task, excluded) {
+    if (task.failures.length === 0 || noMemberNoted.get(task.id) === task.failures.length) return;
+    noMemberNoted.set(task.id, task.failures.length);
+    center.note(DISPATCHER, {
+      taskId: task.id,
+      kind: 'no_member',
+      text: `没有成员能接：${excluded.join('、') || '能接的'}在这件上失败过，等主脑换人或拆细`,
+    });
+  }
+
+  function labelOf(memberId) {
+    return typeof deps.labelOf === 'function' ? deps.labelOf(memberId) : memberId;
+  }
+
+  async function startOne(center, task) {
+    const card = center.card(task.id);
+    const { plan, excluded } = pick(card, task);
+    if (plan === null) {
+      noteNoMember(center, task, excluded);
+      return false;
+    }
+    if (plan.mode === 'proposal' && Array.isArray(plan.drafters) && plan.drafters.length >= 2) {
+      return startProposal(center, task, card, plan);
+    }
+    if (freeSlots(plan.memberId) <= 0) return false;
+    const model = modelFor(task, plan);
+    const sessionId = deps.newSessionId(plan.memberId, task.id);
+    const claimed = center.claim(DISPATCHER, {
+      memberId: plan.memberId,
+      sessionId,
+      taskId: task.id,
+      model,
+    });
+    if (!claimed.ok) return false;
+    starting.add(task.id);
+    try {
+      const workspace = await deps.prepareWorkspace(claimed.task, plan.memberId);
+      if (workspace.error) {
+        center.sessionFailed(DISPATCHER, {
+          taskId: task.id,
+          kind: 'cannot_start',
+          message: `工作目录没备好：${workspace.error}`,
+        });
+        return true;
+      }
+      if (workspace.worktreePath) {
+        center.attachWorktree(DISPATCHER, {
+          taskId: task.id,
+          worktreePath: workspace.worktreePath,
+          targetBranch: workspace.targetBranch ?? '',
+        });
+      }
+      sessions.set(sessionId, {
+        taskId: task.id,
+        memberId: plan.memberId,
+        model,
+        worktreePath: workspace.worktreePath ?? '',
+        targetBranch: workspace.targetBranch ?? '',
+        baseline: workspace.baseline ?? null,
+        reply: '',
+        round: null,
+        version: claimed.task.version,
+        reviewAt: claimed.task.review?.at ?? 0,
+        renewedAt: deps.now(),
+        busy: true,
+        seenRunning: false,
+        settling: false,
+      });
+      deps.log?.(`任务中心：${task.id} 派给 ${plan.memberId}${model === '' ? '' : `（${model}）`}`);
+      // 起会话可能是异步的：等它落地，出错照下面那套记成起不来，不让名额白占着。
+      await deps.start(
+        {
+          memberId: plan.memberId,
+          sessionId,
+          cwd: workspace.cwd,
+          model: model === '' ? undefined : model,
+          effort: plan.effort ?? undefined,
+          title: task.title,
+          mcpRole: 'executor',
+        },
+        executorPrompt(card),
+      );
+      return true;
+    } catch (error) {
+      // 起会话半路出错：放掉会话、记成起不来，这件不再卡在「在做」里占着文件。
+      if (sessions.delete(sessionId)) deps.close({ memberId: plan.memberId, sessionId });
+      center.sessionFailed(DISPATCHER, {
+        taskId: task.id,
+        kind: 'cannot_start',
+        message: `起会话出错：${messageOf(error)}`,
+      });
+      return true;
+    } finally {
+      starting.delete(task.id);
+    }
+  }
+
+  /**
+   * 方案并行稿开头：几家出稿的都有空位才开（整合的那家等稿齐了才起，到时再占位置）；
+   * 这件先记在整合的那家名下，工作目录照常备好，出稿的都在里面只看不改。
+   */
+  async function startProposal(center, task, card, plan) {
+    const drafters = [...new Set(plan.drafters)];
+    const integrator =
+      typeof plan.integrator === 'string' && plan.integrator !== ''
+        ? plan.integrator
+        : plan.memberId;
+    if (drafters.some((memberId) => freeSlots(memberId) <= 0)) return false;
+    const sessionId = deps.newSessionId(integrator, task.id);
+    const claimed = center.claim(DISPATCHER, {
+      memberId: integrator,
+      sessionId,
+      taskId: task.id,
+      model: '',
+    });
+    if (!claimed.ok) return false;
+    starting.add(task.id);
+    try {
+      const workspace = await deps.prepareWorkspace(claimed.task, integrator);
+      if (workspace.error) {
+        center.sessionFailed(DISPATCHER, {
+          taskId: task.id,
+          kind: 'cannot_start',
+          message: `工作目录没备好：${workspace.error}`,
+        });
+        return true;
+      }
+      if (workspace.worktreePath) {
+        center.attachWorktree(DISPATCHER, {
+          taskId: task.id,
+          worktreePath: workspace.worktreePath,
+          targetBranch: workspace.targetBranch ?? '',
+        });
+      }
+      const proposal = {
+        taskId: task.id,
+        title: task.title,
+        integrator,
+        sessionId,
+        workspace,
+        pending: new Set(),
+        results: new Map(),
+      };
+      proposals.set(task.id, proposal);
+      deps.log?.(
+        `任务中心：${task.id} 先由 ${drafters.join('、')} 各出一份方案，${integrator} 整合`,
+      );
+      center.note(DISPATCHER, {
+        taskId: task.id,
+        kind: 'drafting',
+        text: `先由 ${drafters.map(labelOf).join('、')} 各出一份方案，稿齐了交给 ${labelOf(integrator)} 整合`,
+      });
+      for (const memberId of drafters) {
+        const draftSessionId = deps.newSessionId(memberId, `${task.id}-draft`);
+        drafts.set(draftSessionId, {
+          taskId: task.id,
+          memberId,
+          reply: '',
+          round: null,
+          renewedAt: deps.now(),
+          seenRunning: false,
+          paused: false,
+        });
+        proposal.pending.add(draftSessionId);
+      }
+      for (const [draftSessionId, entry] of [...drafts].filter(
+        ([, item]) => item.taskId === task.id,
+      )) {
+        try {
+          await deps.start(
+            {
+              memberId: entry.memberId,
+              sessionId: draftSessionId,
+              cwd: workspace.cwd,
+              title: `${task.title}（${labelOf(entry.memberId)}出方案）`,
+              mcpRole: 'executor',
+              draft: true,
+            },
+            draftPrompt(card),
+          );
+        } catch (error) {
+          await finishDraft(center, draftSessionId, {
+            ok: false,
+            text: `起会话出错：${messageOf(error)}`,
+          });
+        }
+      }
+      return true;
+    } catch (error) {
+      dropProposal(task.id);
+      center.sessionFailed(DISPATCHER, {
+        taskId: task.id,
+        kind: 'cannot_start',
+        message: `起出稿会话出错：${messageOf(error)}`,
+      });
+      return true;
+    } finally {
+      starting.delete(task.id);
+    }
+  }
+
+  /** 方案并行稿不往下走了（作废、换人、改派、出错）：关掉还在出稿的会话，丢掉这件的进度。 */
+  function dropProposal(taskId) {
+    proposals.delete(taskId);
+    for (const [sessionId, entry] of [...drafts]) {
+      if (entry.taskId !== taskId) continue;
+      drafts.delete(sessionId);
+      deps.close({ memberId: entry.memberId, sessionId });
+    }
+  }
+
+  /**
+   * 一家的稿交上来了（或没出成）：记进这件、关掉它的会话；几家都交齐了就起整合会话。
+   * 原稿记一笔进事件只写谁交了多少字，全文跟着交付留着，任务详情里并排看。
+   */
+  async function finishDraft(center, sessionId, result) {
+    const entry = drafts.get(sessionId);
+    if (entry === undefined) return;
+    drafts.delete(sessionId);
+    deps.close({ memberId: entry.memberId, sessionId });
+    const proposal = proposals.get(entry.taskId);
+    if (proposal === undefined) return;
+    proposal.pending.delete(sessionId);
+    const draftText = String(result.text ?? '')
+      .trim()
+      .slice(0, DRAFT_LIMIT);
+    proposal.results.set(entry.memberId, {
+      memberId: entry.memberId,
+      ok: result.ok === true && draftText !== '',
+      text: draftText === '' ? '没写内容' : draftText,
+    });
+    center.note(DISPATCHER, {
+      taskId: entry.taskId,
+      kind: 'draft',
+      text:
+        result.ok === true && draftText !== ''
+          ? `${labelOf(entry.memberId)} 交了方案（${draftText.length} 字）`
+          : `${labelOf(entry.memberId)} 没出成方案：${draftText || '没写内容'}`,
+    });
+    if (proposal.pending.size > 0) return;
+    await startIntegration(center, proposal);
+  }
+
+  /** 稿齐了：一份都没出成就记失败交回调度；有出成的就起整合会话，往后照普通会话收尾、交付。 */
+  async function startIntegration(center, proposal) {
+    proposals.delete(proposal.taskId);
+    const task = center.view().tasks.find((item) => item.id === proposal.taskId);
+    // 等稿的时候这件被作废、换人或改派了：不再整合。
+    if (
+      task === undefined ||
+      task.status !== 'claimed' ||
+      task.claim?.sessionId !== proposal.sessionId
+    ) {
+      return;
+    }
+    const results = [...proposal.results.values()];
+    if (!results.some((item) => item.ok)) {
+      center.sessionFailed(DISPATCHER, {
+        taskId: proposal.taskId,
+        kind: 'crashed',
+        message: `几家都没出成方案：${results
+          .map((item) => `${labelOf(item.memberId)}：${item.text}`)
+          .join('；')}`,
+      });
+      return;
+    }
+    const { workspace } = proposal;
+    sessions.set(proposal.sessionId, {
+      taskId: proposal.taskId,
+      memberId: proposal.integrator,
+      model: '',
+      worktreePath: workspace.worktreePath ?? '',
+      targetBranch: workspace.targetBranch ?? '',
+      baseline: workspace.baseline ?? null,
+      reply: '',
+      round: null,
+      version: task.version,
+      reviewAt: task.review?.at ?? 0,
+      renewedAt: deps.now(),
+      busy: true,
+      seenRunning: false,
+      settling: false,
+      drafts: results,
+    });
+    try {
+      await deps.start(
+        {
+          memberId: proposal.integrator,
+          sessionId: proposal.sessionId,
+          cwd: workspace.cwd,
+          title: proposal.title,
+          mcpRole: 'executor',
+        },
+        integratePrompt(
+          center.card(proposal.taskId),
+          results.map((item) => ({ label: labelOf(item.memberId), ok: item.ok, text: item.text })),
+        ),
+      );
+    } catch (error) {
+      if (sessions.delete(proposal.sessionId)) {
+        deps.close({ memberId: proposal.integrator, sessionId: proposal.sessionId });
+      }
+      center.sessionFailed(DISPATCHER, {
+        taskId: proposal.taskId,
+        kind: 'cannot_start',
+        message: `起整合会话出错：${messageOf(error)}`,
+      });
+    }
+  }
+
+  /** 出稿会话的动静：续这件的租、攒这一轮的回复。 */
+  function onDraftUpdate(sessionId, entry, payload) {
+    entry.paused = false;
+    renewDraftIfDue(entry);
+    if (payload?.kind !== 'message') return;
+    if (typeof payload.round === 'number' && payload.round !== entry.round) {
+      entry.round = payload.round;
+      entry.reply = '';
+    }
+    entry.reply += String(payload.text ?? '');
+    void sessionId;
+  }
+
+  function renewDraftIfDue(entry) {
+    const now = deps.now();
+    if (now - entry.renewedAt < RENEW_EVERY_MS) return;
+    entry.renewedAt = now;
+    service()?.renew(DISPATCHER, { taskId: entry.taskId });
+  }
+
+  /** 出稿会话说完一轮：报卡住的算没出成；被叫停的停在原地等；别的出错也算没出成。 */
+  async function onDraftAttention(center, sessionId, entry, payload) {
+    const reason = payload?.reason;
+    if (reason === 'waiting_approval' || reason === 'waiting_answer') {
+      entry.seenRunning = true;
+      renewDraftIfDue(entry);
+      return;
+    }
+    if (reason === 'aborted') {
+      const kind = classifyFailure(payload?.title, payload?.body);
+      if (kind === 'paused') {
+        entry.paused = true;
+        return;
+      }
+      await finishDraft(center, sessionId, {
+        ok: false,
+        text: [payload?.title, payload?.body].filter(Boolean).join('：') || '会话出错',
+      });
+      await tick();
+      return;
+    }
+    if (reason !== 'completed') return;
+    const stuckReason = stuckReasonOf(entry.reply);
+    await finishDraft(
+      center,
+      sessionId,
+      stuckReason === ''
+        ? { ok: true, text: entry.reply }
+        : { ok: false, text: `卡住：${stuckReason}` },
+    );
+    await tick();
+  }
+
+  /** 在做却没有会话跟着的（应用重启过、会话被关掉），放回队里重派，不算谁失败。 */
+  function requeueOrphans(center, view) {
+    for (const task of view.tasks) {
+      if (task.status !== 'claimed' || starting.has(task.id) || proposals.has(task.id)) continue;
+      if (sessions.has(task.claim?.sessionId ?? '')) continue;
+      center.requeue(DISPATCHER, {
+        taskId: task.id,
+        reason: '会话不在了（应用重启过或会话被关掉），放回队里重派',
+      });
+    }
+  }
+
+  /** 被叫停的会话停在原地：替它续租，免得暂停久了被当成失联、文件被放开给别人改。 */
+  function renewPaused(center) {
+    for (const [sessionId, entry] of sessions) {
+      if (entry.paused || deps.paused()) renewIfDue(sessionId, entry);
+    }
+    for (const entry of drafts.values()) {
+      if (entry.paused || deps.paused()) renewDraftIfDue(entry);
+    }
+    void center;
+  }
+
+  /** 有能领的、成员有空位就派；派的过程中状态变了就再来一轮。 */
+  async function tick() {
+    if (ticking) {
+      again = true;
+      return;
+    }
+    ticking = true;
+    try {
+      do {
+        again = false;
+        const center = service();
+        if (center === null) return;
+        renewPaused(center);
+        if (deps.paused()) return;
+        requeueOrphans(center, center.view());
+        const view = center.view();
+        if (view.paused) return;
+        for (const task of view.tasks) {
+          if (task.status !== 'open' || task.blocked !== '') continue;
+          if (await startOne(center, task)) again = true;
+        }
+        followReturns(center, center.view());
+      } while (again);
+    } finally {
+      ticking = false;
+    }
+  }
+
+  /** 退回原人原会话：需求改了或验收没过，就在同一个会话里接着说，连任务卡再给一遍。 */
+  function followReturns(center, view) {
+    for (const [sessionId, entry] of sessions) {
+      const task = view.tasks.find((item) => item.id === entry.taskId);
+      if (task === undefined || task.status !== 'claimed' || task.claim?.sessionId !== sessionId) {
+        continue;
+      }
+      // 被叫停的不催：改了需求也等它接着做时再说，不替人把停下的会话叫起来。
+      if (entry.busy || entry.paused) continue;
+      let reason = '';
+      if (task.version > entry.version) {
+        reason = `需求改了（第 ${task.version} 版）：${task.versionNote}`;
+      } else if (task.review?.verdict === 'rejected' && task.review.at > entry.reviewAt) {
+        reason =
+          task.review.output === ''
+            ? task.review.note
+            : `${task.review.note}\n${task.review.output}`;
+      }
+      if (reason === '') continue;
+      entry.version = task.version;
+      entry.reviewAt = task.review?.at ?? entry.reviewAt;
+      entry.busy = true;
+      entry.reply = '';
+      deps.prompt({
+        memberId: entry.memberId,
+        sessionId,
+        taskId: entry.taskId,
+        worktreePath: entry.worktreePath,
+        text: returnPrompt(reason, center.card(task.id)),
+      });
+      center.renew(DISPATCHER, { taskId: task.id });
+    }
+  }
+
+  /** 这件活离手了（过了、作废、卡住、失败）：不再跟这个会话，关掉它把成员的位置让出来。 */
+  function release(sessionId, entry) {
+    sessions.delete(sessionId);
+    deps.close({ memberId: entry.memberId, sessionId });
+  }
+
+  function renewIfDue(sessionId, entry) {
+    const now = deps.now();
+    if (now - entry.renewedAt < RENEW_EVERY_MS) return;
+    entry.renewedAt = now;
+    service()?.renew(DISPATCHER, { taskId: entry.taskId });
+  }
+
+  /**
+   * 成员有动静（说话、调工具、想事情）就续租，免得埋头干活被当成失联；
+   * 说的话攒起来，交的时候当做了什么。新一轮开始时重新攒。
+   */
+  function onUpdate(payload) {
+    const draft = drafts.get(payload?.sessionId);
+    if (draft !== undefined) {
+      onDraftUpdate(payload.sessionId, draft, payload);
+      return;
+    }
+    const entry = sessions.get(payload?.sessionId);
+    if (entry === undefined) return;
+    entry.paused = false;
+    renewIfDue(payload.sessionId, entry);
+    if (payload?.kind !== 'message') return;
+    if (typeof payload.round === 'number' && payload.round !== entry.round) {
+      entry.round = payload.round;
+      entry.reply = '';
+    }
+    entry.reply += String(payload.text ?? '');
+  }
+
+  /** 会话还在跑（含等用户批准、等回答）就续租；第一次报上来时它才算进运行计数。 */
+  function onAlive(sessionId) {
+    const draft = drafts.get(sessionId);
+    if (draft !== undefined) {
+      draft.seenRunning = true;
+      renewDraftIfDue(draft);
+      return;
+    }
+    const entry = sessions.get(sessionId);
+    if (entry === undefined) return;
+    entry.seenRunning = true;
+    renewIfDue(sessionId, entry);
+  }
+
+  async function onAttention(payload) {
+    const sessionId = payload?.sessionId;
+    const draft = drafts.get(sessionId);
+    if (draft !== undefined) {
+      const center = service();
+      if (center !== null) await onDraftAttention(center, sessionId, draft, payload);
+      return;
+    }
+    const entry = sessions.get(sessionId);
+    if (entry === undefined) return;
+    const center = service();
+    if (center === null) return;
+    const reason = payload?.reason;
+    if (reason === 'waiting_approval' || reason === 'waiting_answer') {
+      onAlive(sessionId);
+      return;
+    }
+    if (reason === 'aborted') {
+      const kind = classifyFailure(payload?.title, payload?.body);
+      entry.busy = false;
+      if (kind === 'paused') {
+        // 被人叫停：停在原地等接着做，派活替它续着租，不算失联；有了动静就当接着做了。
+        entry.paused = true;
+        center.note(DISPATCHER, {
+          taskId: entry.taskId,
+          kind: 'paused',
+          text: '会话被叫停，停在原地等接着做',
+        });
+        return;
+      }
+      center.sessionFailed(DISPATCHER, {
+        taskId: entry.taskId,
+        kind,
+        message: [payload?.title, payload?.body].filter(Boolean).join('：'),
+      });
+      release(sessionId, entry);
+      await tick();
+      return;
+    }
+    if (reason !== 'completed') return;
+    entry.busy = false;
+    entry.paused = false;
+    try {
+      await settleTurn(center, sessionId, entry);
+    } catch (error) {
+      // 收尾这一段出错（存档写不进、git 卡住）：记成崩了、放掉会话，不让这件挂在「在做」里。
+      try {
+        center.sessionFailed(DISPATCHER, {
+          taskId: entry.taskId,
+          kind: 'crashed',
+          message: `交的时候出错：${messageOf(error)}`,
+        });
+      } finally {
+        release(sessionId, entry);
+      }
+    }
+    await tick();
+  }
+
+  /** 成员说完一轮：报了卡住就交回调度；否则收改动交上去，退回的在原会话接着说。 */
+  async function settleTurn(center, sessionId, entry) {
+    const stuckReason = stuckReasonOf(entry.reply);
+    if (stuckReason !== '') {
+      center.stuck(DISPATCHER, { taskId: entry.taskId, reason: stuckReason });
+      release(sessionId, entry);
+      return;
+    }
+    const task = center.view().tasks.find((item) => item.id === entry.taskId);
+    if (task === undefined || task.status !== 'claimed') return;
+    const changes = await deps.collectChanges(task, entry.baseline);
+    if (changes.error) {
+      // 只读的活往仓库里提交了：重派也回退不了，交回调度让人处理。
+      if (changes.stuck === true) {
+        center.stuck(DISPATCHER, { taskId: entry.taskId, reason: changes.error });
+      } else {
+        center.sessionFailed(DISPATCHER, {
+          taskId: entry.taskId,
+          kind: 'crashed',
+          message: `收改动没成：${changes.error}`,
+        });
+      }
+      release(sessionId, entry);
+      return;
+    }
+    // 方案并行稿：整合出的方案就是交付，放得长些；几家的原稿跟着交上去，任务详情里并排看。
+    const proposal = Array.isArray(entry.drafts);
+    const result = center.submit(DISPATCHER, {
+      taskId: entry.taskId,
+      summary: entry.reply.trim().slice(0, proposal ? PROPOSAL_SUMMARY_LIMIT : SUMMARY_LIMIT),
+      changedFiles: changes.changedFiles,
+      artifacts: changes.artifacts,
+      diffs: changes.diffs,
+      ...(proposal ? { drafts: entry.drafts } : {}),
+    });
+    if (result.returned) {
+      entry.version = result.task?.version ?? entry.version;
+      entry.busy = true;
+      entry.reply = '';
+      deps.prompt({
+        memberId: entry.memberId,
+        sessionId,
+        taskId: entry.taskId,
+        worktreePath: entry.worktreePath,
+        text: returnPrompt(result.error, center.card(entry.taskId)),
+      });
+    }
+  }
+
+  /**
+   * 通过了的会话接着做排在后面的那件：哪件接、接不接由任务中心按调度定的会话策略判（followUp）。
+   * 接着做的用同一份工作目录：工作副本从现在的提交算改动，在仓库里只读的重新记一份起点。接不上返回 false，由调用方关会话。
+   */
+  async function continueWith(center, finished, sessionId, entry) {
+    if (deps.paused()) return false;
+    const nextId = center.followUp(finished.id, entry.memberId);
+    const next = center.view().tasks.find((item) => item.id === nextId);
+    if (next === undefined || (!next.readOnly && entry.worktreePath === '')) return false;
+    // 领和前面的判断之间不让出执行权：后面那件这一刻刚变成能领，不能被新会话抢走。
+    const claimed = center.claim(DISPATCHER, {
+      memberId: entry.memberId,
+      sessionId,
+      taskId: next.id,
+      model: entry.model,
+    });
+    if (!claimed.ok) return false;
+    const previousTaskId = entry.taskId;
+    try {
+      entry.taskId = next.id;
+      if (entry.worktreePath !== '') {
+        // 读不到现在的提交就不接：从副本建时算会把上一件的改动也算进这一件。
+        const baseCommit = await deps.headOf(entry.worktreePath);
+        if (baseCommit === '') throw new Error('读不到工作副本现在的提交');
+        center.attachWorktree(DISPATCHER, {
+          taskId: next.id,
+          worktreePath: entry.worktreePath,
+          baseCommit,
+          targetBranch: entry.targetBranch ?? '',
+        });
+      } else {
+        entry.baseline = next.repoPath === '' ? null : await deps.snapshot(next.repoPath);
+      }
+      Object.assign(entry, {
+        reply: '',
+        round: null,
+        version: claimed.task.version,
+        reviewAt: claimed.task.review?.at ?? 0,
+        renewedAt: deps.now(),
+        busy: true,
+      });
+      deps.log?.(`任务中心：${next.id} 接着在 ${entry.memberId} 的会话里做`);
+      deps.prompt({
+        memberId: entry.memberId,
+        sessionId,
+        taskId: entry.taskId,
+        worktreePath: entry.worktreePath,
+        text: executorPrompt(center.card(next.id), true),
+      });
+      return true;
+    } catch (error) {
+      entry.taskId = previousTaskId;
+      center.requeue(DISPATCHER, { taskId: next.id, reason: `接着做没接上：${messageOf(error)}` });
+      return false;
+    }
+  }
+
+  /** 通过了、并完了（或不用并）的会话：接着做后面那件，接不上就关掉。并没成的也关掉。 */
+  async function settleSession(center, task, sessionId, entry) {
+    if (entry.settling) return;
+    entry.settling = true;
+    try {
+      const continued =
+        task.merge?.status !== 'blocked' && (await continueWith(center, task, sessionId, entry));
+      if (!continued) release(sessionId, entry);
+    } catch {
+      release(sessionId, entry);
+    } finally {
+      entry.settling = false;
+    }
+  }
+
+  /** 并回去，记下结果；并完当场看原会话接不接后面那件，免得后面那件被新会话抢走。 */
+  async function mergeTask(center, task) {
+    merging.add(task.id);
+    try {
+      let result;
+      try {
+        result = await deps.merge(task);
+      } catch (error) {
+        result = { ok: false, error: messageOf(error) };
+      }
+      const recorded = center.mergeDone(DISPATCHER, {
+        taskId: task.id,
+        ok: result.ok === true,
+        error: result.error ?? '',
+      });
+      const settledTask = recorded.task ?? task;
+      for (const [sessionId, entry] of sessions) {
+        if (entry.taskId === task.id) await settleSession(center, settledTask, sessionId, entry);
+      }
+    } finally {
+      merging.delete(task.id);
+    }
+  }
+
+  /** 任务中心一变：通过了还没并回去的并掉（重启后也接着并）；离手的放掉会话；再看看有没有能派的。 */
+  async function onCenterChanged() {
+    const center = service();
+    if (center === null) return;
+    for (const task of center.view().tasks) {
+      if (task.status === 'accepted' && task.merge?.status === 'pending' && !merging.has(task.id)) {
+        await mergeTask(center, task);
+      }
+    }
+    const view = center.view();
+    // 出稿中的那几件：作废了、卡住了、被改派给别的会话了，就关掉出稿会话不再整合。
+    for (const [taskId, proposal] of [...proposals]) {
+      const task = view.tasks.find((item) => item.id === taskId);
+      if (
+        task === undefined ||
+        task.status !== 'claimed' ||
+        task.claim?.sessionId !== proposal.sessionId
+      ) {
+        dropProposal(taskId);
+      }
+    }
+    for (const [sessionId, entry] of sessions) {
+      const task = view.tasks.find((item) => item.id === entry.taskId);
+      if (task === undefined || entry.settling) continue;
+      if (task.status === 'accepted') {
+        if (task.merge?.status === 'pending') continue;
+        await settleSession(center, task, sessionId, entry);
+      } else if (
+        RELEASED.has(task.status) ||
+        (task.status === 'claimed' && task.claim?.sessionId !== sessionId)
+      ) {
+        release(sessionId, entry);
+      }
+    }
+    await tick();
+  }
+
+  return { tick, onUpdate, onAlive, onAttention, onCenterChanged, sessions, drafts };
+}

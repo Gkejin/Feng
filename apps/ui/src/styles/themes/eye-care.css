@@ -1,0 +1,224 @@
+/*
+ * 主题包一：护眼。保留现有草稿的色板与密度，作为默认包，保证旧 light/dark/system 设置不换风格。
+ * 每个变体都完整声明颜色、字号、间距、圆角；改一套不用借另一套的值。
+ */
+:root,
+:root[data-theme='light'],
+:root[data-theme-package='eye-care'][data-theme='light'] {
+  color-scheme: light;
+
+  --c-canvas: #f4f2ec;
+  --c-surface: #fbfaf6;
+  --c-surface-raised: #ffffff;
+  --c-preview-paper: #ffffff;
+  --c-surface-secondary: #f0ede6;
+  --c-surface-sunken: #efece4;
+  --c-code-bg: #f4f2ec;
+  --c-surface-hover: #f0ede6;
+  --c-surface-selected: #ece8de;
+
+  --c-line-subtle: #e3dfd4;
+  --c-line: #d2cdbf;
+  --c-border: #857e6d;
+
+  --c-fg: #1e1d1a;
+  --c-fg-muted: #55524a;
+  --c-fg-subtle: #6f6a5d;
+  --c-fg-disabled: #a8a294;
+  --c-fg-on-solid: #ffffff;
+
+  --c-accent: #b4432c;
+  --c-accent-hover: #9c3925;
+  --c-accent-fg: #9c3925;
+  --c-accent-soft: #f6e4dc;
+
+  --c-danger: #8f2a1c;
+  --c-danger-hover: #7a2317;
+  --c-danger-fg: #8f2a1c;
+  --c-danger-soft: #f5e1dc;
+
+  --c-success: #3d7a52;
+  --c-success-fg: #3d7a52;
+  --c-success-soft: #e2ede5;
+
+  --c-warning: #7a4a00;
+  --c-warning-fg: #7a4a00;
+  --c-warning-soft: #f6ecd6;
+
+  --c-info: #2f6aa3;
+  --c-info-soft: #e8eefb;
+  --c-switch-off-track: var(--c-border);
+  --disabled-opacity: 0.5;
+
+  --c-focus-ring: #2f6aa3;
+
+  --c-member-1: #8a5f14;
+  --c-member-2: #2f6aa3;
+  --c-member-3: #3d7a52;
+  --c-member-4: #6f6a12;
+  --c-member-5: #5154d4;
+  --c-member-6: #a54b0f;
+  --c-member-7: #965078;
+  --c-member-8: #6e6a62;
+
+  --c-overlay: rgba(30, 29, 26, 0.32);
+  --c-overlay-drawer: rgba(0, 0, 0, 0.45);
+
+  --font-serif: 'Noto Serif SC', 'Source Han Serif SC', 'SimSun', serif;
+
+  --text-caption: 0.75rem;
+  --leading-caption: 1.667;
+  --text-label: 0.875rem;
+  --leading-label: 1.571;
+  --text-sm: 0.8125rem;
+  --leading-sm: 1.538;
+  --text-base: 0.9375rem;
+  --leading-base: 1.733;
+  --text-lg: 1rem;
+  --leading-lg: 1.5;
+  --text-xl: 1.125rem;
+  --leading-xl: 1.556;
+  --text-2xl: 1.25rem;
+  --leading-2xl: 1.4;
+  --text-3xl: 1.5rem;
+  --leading-3xl: 1.333;
+  --text-4xl: 1.75rem;
+  --leading-4xl: 1.286;
+
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+
+  --radius-xs: 8px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+
+  --shadow-sm: none;
+  --shadow-md: 0 1px 2px rgba(60, 50, 30, 0.06), 0 6px 20px rgba(60, 50, 30, 0.06);
+  --shadow-lg: 0 1px 2px rgba(60, 50, 30, 0.06), 0 6px 20px rgba(60, 50, 30, 0.06);
+  --shadow-overlay: 0 1px 2px rgba(60, 50, 30, 0.06), 0 6px 20px rgba(60, 50, 30, 0.06);
+}
+
+:root[data-theme='dark'],
+:root[data-theme-package='eye-care'][data-theme='dark'] {
+  color-scheme: dark;
+
+  --c-canvas: #1c1a17;
+  --c-surface: #24211d;
+  --c-surface-raised: #2c2924;
+  --c-preview-paper: #ffffff;
+  --c-surface-secondary: #2c2924;
+  --c-surface-sunken: #1a1815;
+  --c-code-bg: #27231e;
+  --c-surface-hover: #332f29;
+  --c-surface-selected: #3a342b;
+
+  --c-line-subtle: #3f3a33;
+  --c-line: #575047;
+  --c-border: #867d70;
+
+  --c-fg: #ece6da;
+  --c-fg-muted: #b3ab9d;
+  --c-fg-subtle: #a89f91;
+  --c-fg-disabled: #6d655a;
+  --c-fg-on-solid: #1c1a17;
+
+  --c-accent: #d97056;
+  --c-accent-hover: #dc6650;
+  --c-accent-fg: #ffb5a3;
+  --c-accent-soft: #3a2a25;
+
+  --c-danger: #d65c47;
+  --c-danger-hover: #dc6650;
+  --c-danger-fg: #ff9c8f;
+  --c-danger-soft: #3a2321;
+
+  --c-success: #3d9c6a;
+  --c-success-fg: #7fd6a5;
+  --c-success-soft: #16302a;
+
+  --c-warning: #c08a2e;
+  --c-warning-fg: #f0c06a;
+  --c-warning-soft: #33280f;
+
+  --c-info: #8ab6e6;
+  --c-info-soft: #1e2a42;
+  --c-switch-off-track: var(--c-border);
+  --disabled-opacity: 0.5;
+
+  --c-focus-ring: #a9c9f5;
+
+  --c-member-1: #e69f00;
+  --c-member-2: #56b4e9;
+  --c-member-3: #2bbb8a;
+  --c-member-4: #f0e442;
+  --c-member-5: #8b90ff;
+  --c-member-6: #e87a2a;
+  --c-member-7: #cc79a7;
+  --c-member-8: #b9b3a6;
+
+  --c-overlay: rgba(0, 0, 0, 0.6);
+  --c-overlay-drawer: rgba(0, 0, 0, 0.45);
+
+  --font-serif: 'Noto Serif SC', 'Source Han Serif SC', 'SimSun', serif;
+
+  --text-caption: 0.75rem;
+  --leading-caption: 1.667;
+  --text-label: 0.875rem;
+  --leading-label: 1.571;
+  --text-sm: 0.8125rem;
+  --leading-sm: 1.538;
+  --text-base: 0.9375rem;
+  --leading-base: 1.733;
+  --text-lg: 1rem;
+  --leading-lg: 1.5;
+  --text-xl: 1.125rem;
+  --leading-xl: 1.556;
+  --text-2xl: 1.25rem;
+  --leading-2xl: 1.4;
+  --text-3xl: 1.5rem;
+  --leading-3xl: 1.333;
+  --text-4xl: 1.75rem;
+  --leading-4xl: 1.286;
+
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+
+  --radius-xs: 8px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md:
+    0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shadow-lg:
+    0 2px 4px rgba(0, 0, 0, 0.45), 0 16px 40px rgba(0, 0, 0, 0.45),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shadow-overlay:
+    0 4px 8px rgba(0, 0, 0, 0.5), 0 24px 64px rgba(0, 0, 0, 0.55),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}

@@ -1,0 +1,413 @@
+/* 群插件：左栏的搜索、群列表、成员。像目录，没有底色块，当前那个群靠墨色竖线和字重。 */
+
+/* 左右让出 12：框的左右边和下面「群」「+ 新建」对齐，不贴窗口边、不顶中栏那张纸 */
+.side-search {
+  position: relative;
+  display: block;
+  margin: 0 var(--space-3);
+  color: var(--c-fg-subtle);
+}
+
+.side-search .i {
+  position: absolute;
+  top: 9px;
+  left: 12px;
+  pointer-events: none;
+}
+
+.side-search input {
+  width: 100%;
+  height: 34px;
+  padding: 0 var(--space-3) 0 var(--space-8);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface);
+  color: var(--c-fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.side-search input::placeholder {
+  color: var(--c-fg-subtle);
+}
+
+.side-add {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 24px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  color: var(--c-fg-muted);
+  letter-spacing: 0;
+  transition: color var(--duration-1) var(--ease-enter);
+}
+
+.side-add:hover {
+  color: var(--c-fg);
+  background: var(--c-surface-hover);
+}
+
+.side-empty {
+  margin: 0;
+  padding: 0 var(--space-3);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg-subtle);
+}
+
+.group-item {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-left: 2px solid transparent;
+  text-align: left;
+  transition: background-color var(--duration-1) var(--ease-enter);
+}
+
+.group-item:hover {
+  background: var(--c-surface-hover);
+}
+
+.group-item[aria-current='true'] {
+  border-left-color: var(--c-fg);
+}
+
+.group-name {
+  overflow: hidden;
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  color: var(--c-fg);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.group-item[aria-current='true'] .group-name {
+  font-weight: var(--font-weight-semibold);
+}
+
+/* 时刻用等宽数字：一列群的时间右缘对齐，数字变了宽度也不变。 */
+.group-badge {
+  font-size: var(--text-caption);
+  line-height: var(--leading-label);
+  color: var(--c-fg-subtle);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.group-badge.is-hot {
+  color: var(--c-accent-fg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.group-badge.is-live {
+  color: var(--c-info);
+}
+
+.group-preview {
+  grid-column: 1 / 3;
+  overflow: hidden;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.group-item[aria-current='true'] .group-preview {
+  color: var(--c-fg-muted);
+}
+
+.person {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+}
+
+.person-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* S29c：右端状态槽。状态词在流里占位撑宽，图标按钮绝对定位叠在同一位置：
+   平时只有印章、名字、状态词三样；悬停这一行或键盘焦点进来才换成图标按钮。
+   按钮不占布局宽度，槽宽由状态词定，切换前后宽度不变、不挤短名字。 */
+.person-end {
+  position: relative;
+  margin-left: auto;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.person em {
+  font-style: normal;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+  white-space: nowrap;
+  transition: opacity var(--duration-1) var(--ease-enter);
+}
+
+.person em.is-hot {
+  color: var(--c-accent-fg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.person em.is-live {
+  color: var(--c-info);
+}
+
+.person em.is-paused {
+  color: var(--c-warning-fg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.person-end .member-pause {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  opacity: 0;
+  transition: opacity var(--duration-1) var(--ease-enter);
+}
+
+.person:hover .person-end em,
+.person:focus-within .person-end em {
+  opacity: 0;
+}
+
+.person:hover .person-end .member-pause,
+.person:focus-within .person-end .member-pause,
+.person-end .member-pause:focus-visible {
+  opacity: 1;
+}
+
+/* S24：当前群下的会话列。当前群仍靠墨色竖线；当前会话改用选中底色加字重，不叠竖线。 */
+.session-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.session-list.is-archived {
+  padding-left: var(--space-3);
+}
+
+.session-row {
+  position: relative;
+}
+
+.session-item {
+  width: 100%;
+  height: 32px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--space-2);
+  padding: 0 var(--space-3) 0 var(--space-6);
+  border: 0;
+  border-left: 2px solid transparent;
+  background: transparent;
+  color: var(--c-fg-muted);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-1) var(--ease-enter);
+}
+
+.session-item:hover {
+  background: var(--c-surface-hover);
+}
+
+.session-item[aria-current='true'],
+.session-item.is-new {
+  background: var(--c-surface-selected);
+  border-left-color: transparent;
+}
+
+.session-title {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  color: var(--c-fg-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.session-item[aria-current='true'] .session-title,
+.session-item.is-new .session-title,
+.session-title .hit {
+  color: var(--c-fg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.session-day,
+.session-tag,
+.session-group {
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.session-tag {
+  color: var(--c-fg-subtle);
+}
+
+.session-group {
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 消息命中：上面一行是命中的那句，下面一行是它在哪个会话。 */
+.session-item.message-match {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+}
+
+.session-item.message-match .session-title,
+.session-item.message-match .session-group {
+  max-width: 100%;
+}
+
+.session-live {
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-info);
+  white-space: nowrap;
+}
+
+/* 悬停或聚焦时右端日子换成会话菜单按钮。 */
+.session-menu-btn {
+  position: absolute;
+  top: 4px;
+  right: var(--space-1);
+  display: none;
+}
+
+.session-row:hover .session-menu-btn,
+.session-row:focus-within .session-menu-btn {
+  display: inline-flex;
+}
+
+.session-row:hover .session-day,
+.session-row:hover .session-live,
+.session-row:hover .session-tag,
+.session-row:focus-within .session-day,
+.session-row:focus-within .session-live,
+.session-row:focus-within .session-tag {
+  visibility: hidden;
+}
+
+.session-rename {
+  width: calc(100% - var(--space-3));
+  height: 28px;
+  margin: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface);
+  color: var(--c-fg);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+}
+
+.more-sessions,
+.archived-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 28px;
+  padding: 0 var(--space-3) 0 var(--space-6);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+}
+
+.archived-toggle {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.archived-toggle:hover {
+  color: var(--c-fg);
+  background: var(--c-surface-hover);
+}
+
+.menu-list {
+  margin: 0;
+  padding: var(--space-1);
+  list-style: none;
+  min-width: 120px;
+}
+
+.menu-list button {
+  width: 100%;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--c-fg);
+  font-size: var(--text-label);
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu-list button:hover {
+  background: var(--c-surface-hover);
+}
+
+.notice-bar {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: var(--space-1) var(--space-3);
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface-hover);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-muted);
+}
+
+/* 正文不截断：放不下就继续折行；text-wrap: pretty 让末行不至于只剩一两个字。 */
+.notice-bar-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+/* 「N 分钟」「N 条」整体不拆行，中文字之间也不断。 */
+.notice-bar-keep {
+  white-space: nowrap;
+}
+
+.notice-bar .link-btn {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  white-space: nowrap;
+}

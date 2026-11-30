@@ -1,0 +1,9 @@
+{
+  "extends": "../../config/tsconfig.base.json",
+  "compilerOptions": {
+    "incremental": true,
+    "tsBuildInfoFile": "../../.cache/tsbuildinfo/apps-ui.tsbuildinfo",
+    "paths": { "@/*": ["./src/*"], "@host": ["./src/host/index.ts"] }
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx", "vite.config.ts"]
+}

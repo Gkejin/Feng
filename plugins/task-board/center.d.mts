@@ -1,0 +1,198 @@
+export type TaskStatus =
+  'open' | 'claimed' | 'submitted' | 'accepted' | 'stuck' | 'replan' | 'lost' | 'cancelled';
+
+export type ActorRole = 'scheduler' | 'executor' | 'dispatcher' | 'user' | 'system';
+
+export interface Actor {
+  readonly role: ActorRole;
+  readonly memberId?: string;
+  readonly sessionId?: string;
+}
+
+export interface TaskClaim {
+  memberId: string;
+  sessionId: string;
+  version: number;
+  claimedAt: number;
+  leaseUntil: number;
+  model?: string;
+  worktreePath?: string;
+}
+
+export interface TaskFailure {
+  at: number;
+  memberId: string;
+  model: string;
+  kind: string;
+  message: string;
+  final: boolean;
+}
+
+export interface DeliveryArtifact {
+  readonly path: string;
+  readonly absolutePath: string;
+  readonly type: string;
+  readonly description: string;
+}
+
+export interface CenterTask {
+  id: string;
+  parentId: string;
+  title: string;
+  goal: string;
+  repoPath: string;
+  writeScope: string[];
+  readOnly: boolean;
+  steps: string[];
+  verify: string;
+  stopWhen: string;
+  notes: string;
+  dependsOn: string[];
+  order: number;
+  pinnedMember: string;
+  sessionPolicy: 'auto' | 'new' | 'continue';
+  taskType: string;
+  container?: boolean;
+  status: TaskStatus;
+  version: number;
+  versionNote: string;
+  attempt: number;
+  failures: TaskFailure[];
+  claim: TaskClaim | null;
+  workspace?: { path: string; baseCommit: string; targetBranch?: string } | null;
+  merge?: { status: 'pending' | 'merged' | 'blocked'; error: string; at: number } | null;
+  lastMemberId: string;
+  lastSessionId: string;
+  submission: {
+    at: number;
+    version: number;
+    summary: string;
+    changedFiles: string[];
+    /** 程序从工作目录收集到的新文件；路径已核对在写范围内。 */
+    artifacts?: DeliveryArtifact[];
+    /** 相对路径 → 提交时的差异文本，超过上限会明确截断。 */
+    diffs?: Record<string, string>;
+    memberId: string;
+    /** 方案并行稿整合前几家的原稿；不是并行稿的没有这一项。 */
+    drafts?: { memberId: string; ok: boolean; text: string }[];
+  } | null;
+  review: { at: number; verdict: 'accepted' | 'rejected'; note: string; output: string } | null;
+  stuckReason: string;
+  cancelReason: string;
+  createdAt: number;
+  updatedAt: number;
+  startedAt: number | null;
+  finishedAt: number | null;
+  segmentStartedAt: number | null;
+  activeMs: number;
+  usage: {
+    input: number;
+    contextSize: number;
+    cost: number;
+    currency: string;
+    tokenReported: boolean;
+    costReported: boolean;
+    estimated: boolean;
+  };
+}
+
+export interface CenterEvent {
+  taskId: string;
+  actor: string;
+  kind: string;
+  text: string;
+  at: number;
+}
+
+export interface Center {
+  seq: number;
+  reservedIds: Set<string>;
+  tasks: Map<string, CenterTask>;
+  paused: boolean;
+  schedulerSeenAt: number;
+}
+
+export interface CenterSnapshot {
+  seq?: number;
+  reservedIds?: string[];
+  tasks?: CenterTask[];
+  paused?: boolean;
+  schedulerSeenAt?: number;
+}
+
+export interface ActionResult {
+  ok: boolean;
+  error: string;
+  task?: CenterTask;
+  events: CenterEvent[];
+  changed: string[];
+  returned?: boolean;
+  empty?: boolean;
+}
+
+export interface CenterTaskView extends CenterTask {
+  statusLabel: string;
+  children: string[];
+  blocked: string;
+  leaseLeftMs: number | null;
+}
+
+export interface CenterView {
+  tasks: CenterTaskView[];
+  paused: boolean;
+  schedulerAway: boolean;
+  counts: Record<TaskStatus, number>;
+}
+
+export const STATUS: Readonly<Record<TaskStatus, TaskStatus>>;
+export const STATUS_LABELS: Readonly<Record<TaskStatus, string>>;
+export const LEASE_MS: number;
+export const MAX_REJECTS: number;
+export const MAX_SESSION_FAILURES: number;
+export const SCHEDULER_AWAY_MS: number;
+
+export function normalizeScopePath(path: string): string;
+export function scopesOverlap(
+  a: { repoPath?: string; writeScope?: string[] },
+  b: { repoPath?: string; writeScope?: string[] },
+): boolean;
+export function outOfScope(task: { writeScope?: string[] }, changedFiles: string[]): string[];
+export function createCenter(snapshot?: CenterSnapshot): Center;
+export function snapshotOf(center: Center): Required<Omit<CenterSnapshot, 'reservedIds'>>;
+export function blockedReason(center: Center, task: CenterTask, memberId?: string): string;
+export function publish(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
+export function edit(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
+export function cancel(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
+export function claim(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
+export function renew(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
+export function attachWorktree(
+  center: Center,
+  actor: Actor,
+  input: unknown,
+  now: number,
+): ActionResult;
+export function submit(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
+export function stuck(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
+export function accept(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
+export function reject(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
+export function reassign(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
+export function sessionFailed(
+  center: Center,
+  actor: Actor,
+  input: unknown,
+  now: number,
+): ActionResult;
+export function sweep(center: Center, now: number): ActionResult;
+export function setPaused(center: Center, actor: Actor, paused: boolean, now: number): ActionResult;
+export function current(center: Center, actor: Actor, input: unknown): ActionResult;
+export function requeue(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
+export function recordUsage(
+  center: Center,
+  actor: Actor,
+  input: unknown,
+  now: number,
+): ActionResult;
+export function mergeDone(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
+export function followUpOf(center: Center, taskId: string, memberId: string): CenterTask | null;
+export function viewCenter(center: Center, now: number): CenterView;
+export function taskCard(task: CenterTask): string;

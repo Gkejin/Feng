@@ -1,0 +1,27 @@
+{
+  "name": "@feng/plugin-sample-panel",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "fengApp": {
+    "id": "sample-panel",
+    "title": "示例面板",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [
+      "samplePanel"
+    ],
+    "requires": [],
+    "slots": [
+      "sidebar"
+    ],
+    "permissions": [
+      "timer"
+    ]
+  },
+  "dependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@feng/contracts": "workspace:*"
+  }
+}

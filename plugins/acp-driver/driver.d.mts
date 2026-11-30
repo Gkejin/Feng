@@ -1,0 +1,87 @@
+import type { AcpTrafficFrame, AcpTrafficReadOptions, AcpTrafficRecorder } from './traffic.mjs';
+
+export interface AcpDriverJobStdout {
+  setEncoding?(encoding: string): void;
+  on?(event: string, listener: (chunk: unknown) => void): void;
+}
+
+export interface AcpDriverJob {
+  stdin: { write(text: string): unknown } | null;
+  stdout: AcpDriverJobStdout | null;
+  dispose(): Promise<void> | void;
+  killParent(): void;
+}
+
+export interface AcpDriverResources {
+  job: {
+    spawn(
+      command: string,
+      args: readonly string[],
+      options: { cwd: string; env: Record<string, string | undefined> },
+    ): Promise<AcpDriverJob>;
+  };
+  provide?(name: string, value: unknown): { dispose(): void } | undefined;
+}
+
+export interface AcpDriverFsScope {
+  readonly allow?: readonly string[];
+}
+
+export interface AcpDriverScopedFs {
+  list(path: string): Promise<string[]>;
+}
+
+export interface AcpDriverContext {
+  emit(event: string, payload: Record<string, unknown>): void;
+  on(event: string, listener: (payload: unknown) => void): { dispose(): void };
+  fs?: (scope?: AcpDriverFsScope) => AcpDriverScopedFs;
+}
+
+export interface AcpDriverLaunch {
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly env?: Readonly<Record<string, string>>;
+}
+
+export interface AcpDriverLaunchResolution {
+  readonly launch: AcpDriverLaunch | null;
+  readonly configOverrides?: Readonly<Record<string, string>>;
+}
+
+export interface AcpDriverMemberDefinition {
+  readonly sessionMeta?: () => unknown;
+  /** 成员显示名，审批卡和提醒里用；没有就用成员编号。 */
+  readonly label?: string;
+}
+
+export interface CreateAcpDriverOptions {
+  readonly cwd?: string;
+  readonly agentCommand?: string;
+  readonly agentArgs?: readonly string[];
+  /** 会话建好后要覆盖的 config option 值，按 configId 逐项下发 session/set_config_option。 */
+  readonly configOverrides?: Readonly<Record<string, string>>;
+  readonly resolveLaunch?: (
+    memberId: string,
+    overrides: Record<string, unknown>,
+  ) => AcpDriverLaunch | AcpDriverLaunchResolution | null;
+  readonly resolveMember?: (memberId: string) => AcpDriverMemberDefinition | null | undefined;
+  readonly traffic?: AcpTrafficRecorder;
+  readonly trafficLimit?: number;
+  readonly onTrafficFrame?: (frame: AcpTrafficFrame) => void;
+}
+
+export interface AcpDriver {
+  apply(commandEvent?: string, intercept?: (payload: Record<string, unknown>) => boolean): void;
+  dispose(): Promise<void>;
+  handle(commandPayload: Record<string, unknown>): Promise<void>;
+  listTraffic(sessionId: string, options?: AcpTrafficReadOptions): readonly AcpTrafficFrame[];
+  clearTraffic(sessionId?: string): void;
+}
+
+export declare function createAcpDriver(
+  ctx: AcpDriverContext,
+  resources: AcpDriverResources,
+  options?: CreateAcpDriverOptions,
+): AcpDriver;
+
+export declare function defaultAgentArgs(): readonly string[];

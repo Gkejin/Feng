@@ -1,0 +1,61 @@
+export interface MemberLaunch {
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly env?: Readonly<Record<string, string>>;
+}
+
+export interface MemberDefinition {
+  readonly label?: string;
+  /** 只给测试和端到端用的成员（M5 假成员）：正式用时报出去的名单里没有它。 */
+  readonly testOnly?: boolean;
+  /** 出方案稿时切到的模式编号（ACP 配置项 mode 的值）：只出方案、不改文件。 */
+  readonly draftMode?: string;
+  readonly command?: string;
+  readonly args?: readonly string[];
+  readonly overrideCommand?: string;
+  readonly overrideKeys?: readonly string[];
+  readonly overrideVia?: 'acp';
+  readonly launch?: () => MemberLaunch | null;
+  readonly sessionMeta?: () => unknown;
+  readonly buildLaunchArgs?: (options?: Record<string, unknown>) => readonly string[];
+  readonly buildAuthStatusArgs?: () => readonly string[];
+  readonly parseAuthStatus?: (stdout: string, exitCode?: number) => unknown;
+  readonly checkAuth?: (
+    executor: (argv: readonly string[]) => Promise<unknown>,
+  ) => Promise<unknown>;
+  readonly parseQuota?: (...args: readonly unknown[]) => unknown;
+  readonly checkQuota?: (...args: readonly unknown[]) => Promise<unknown>;
+}
+
+export interface LaunchOverrideResult {
+  readonly launch: MemberLaunch | null;
+  readonly unsupported: boolean;
+  readonly ignored: string[];
+  readonly message: string;
+  readonly configOverrides?: Readonly<Record<string, string>>;
+}
+
+export interface RegisteredMember {
+  readonly id: string;
+  readonly label: string;
+}
+
+export interface Registry {
+  register(id: string, definition: MemberDefinition): void;
+  /** 名单每变一次调一次 listener；返回的函数取消订阅。 */
+  onChange(listener: () => void): () => void;
+  get(id: string): (MemberDefinition & { readonly id: string }) | null;
+  has(id: string): boolean;
+  list(): RegisteredMember[];
+  resolveLaunch(id: string, overrides?: Record<string, unknown>): MemberLaunch | null;
+  resolveLaunchWithOverrides(id: string, overrides?: Record<string, unknown>): LaunchOverrideResult;
+}
+
+export function fakeMemberLaunch(): MemberLaunch;
+/** 插件入口经基座受控接口查到本机 claude 路径后注入；空值按未注入处理。 */
+export function configureClaudeExecutable(value: unknown): void;
+/** `where claude` 的原样输出交进来，挑能直接起的那个（先 .exe 再 .cmd）。 */
+export function configureClaudeFromWhere(stdout: string): void;
+export function createRegistry(): Registry;
+export function defaultRegistry(): Registry;
+export const sharedRegistry: Registry;

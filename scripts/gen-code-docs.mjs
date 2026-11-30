@@ -1,0 +1,554 @@
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, extname, join, relative, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import ts from 'typescript';
+
+// 讲代码结构、模块、接口的文档由程序从代码生成，放在 docs/代码结构/；改了代码跑 `pnpm docs:gen` 重新生成。
+// `pnpm lint` 里跑 `--check`：生成的和仓库里的不一样就报，文档不会悄悄过期。
+// 做法照 cherry-studio 的文档索引生成器加 --check。没用 TypeDoc：插件的注释写在 .mjs 里、类型另放 .d.mts，
+// 插件清单（提供、依赖、权限）也不在 TypeScript 里；仓库用的 TypeScript 6.0 它支不支持也没核实。
+// 只用仓库已有的 TypeScript 解析器逐个文件读，不做类型检查，几百个文件一两秒跑完。
+
+export const OUT_DIR = 'docs/代码结构';
+
+const GENERATED_NOTE =
+  '<!-- 本页由 scripts/gen-code-docs.mjs 从代码生成，别手改；改了代码跑 pnpm docs:gen。 -->';
+
+/** 三类单元：每个子目录一个，有 package.json 才算。 */
+const GROUPS = [
+  { dir: 'apps', title: '应用', folder: '应用' },
+  { dir: 'packages', title: '包', folder: '包' },
+  { dir: 'plugins', title: '插件', folder: '插件' },
+];
+
+const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.mjs', '.js', '.cjs']);
+/** 这些目录里不是给人读的源码：依赖、产物、测试、运行时数据、风执行器的会话和技能。 */
+const SKIP_DIRS = new Set([
+  'node_modules',
+  'dist',
+  '.cache',
+  'coverage',
+  '__tests__',
+  'fixtures',
+  'tests',
+  'sessions',
+  '运行数据',
+  '技能',
+  'vendor',
+]);
+const SKIP_FILE = /\.(test|spec)\.[cm]?[jt]sx?$|\.d\.[cm]?ts$/u;
+
+const KIND_LABELS = {
+  function: '函数',
+  const: '常量',
+  class: '类',
+  interface: '接口',
+  type: '类型',
+  enum: '枚举',
+  default: '默认导出',
+  reexport: '转出',
+};
+
+function posix(path) {
+  return path.split(sep).join('/');
+}
+
+function readJson(path) {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+/** 中文标点、汉字、全角符号。 */
+const CJK = /[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/u;
+
+/** 断开的几行并成一行：中文接中文不加空格，其余照常空一格。 */
+function joinLines(parts) {
+  let text = '';
+  for (const part of parts) {
+    if (text === '') text = part;
+    else if (CJK.test(text.at(-1) ?? '') && CJK.test(part[0] ?? '')) text += part;
+    else text += ` ${part}`;
+  }
+  return text;
+}
+
+/** 表格单元格里不能有换行和竖线。 */
+function cell(text) {
+  return String(text).replace(/\s+/gu, ' ').replaceAll('|', '\\|').trim();
+}
+
+/** 去掉注释记号，按空行分段，取第一段并成一行。 */
+export function commentSummary(raw) {
+  const text = raw
+    .replace(/^\/\*\*?/u, '')
+    .replace(/\*\/$/u, '')
+    .split(/\r?\n/u)
+    .map((line) =>
+      line
+        .replace(/^\s*\/\/\s?/u, '')
+        .replace(/^\s*\*\s?/u, '')
+        .trimEnd(),
+    );
+  const paragraph = [];
+  for (const line of text) {
+    if (line.trim() === '') {
+      if (paragraph.length > 0) break;
+      continue;
+    }
+    if (/^\s*@/u.test(line)) break;
+    paragraph.push(line.trim());
+  }
+  return joinLines(paragraph).trim();
+}
+
+/** 一串注释区间里，挨着的单行注释并成一块。 */
+function commentBlocks(text, ranges) {
+  const blocks = [];
+  for (const range of ranges) {
+    const last = blocks.at(-1);
+    const between = last === undefined ? '' : text.slice(last.end, range.pos);
+    if (
+      last !== undefined &&
+      last.kind === ts.SyntaxKind.SingleLineCommentTrivia &&
+      range.kind === ts.SyntaxKind.SingleLineCommentTrivia &&
+      !/\n\s*\n/u.test(between)
+    ) {
+      last.end = range.end;
+      continue;
+    }
+    blocks.push({ pos: range.pos, end: range.end, kind: range.kind });
+  }
+  return blocks;
+}
+
+/**
+ * 文件开头那段说明：import 前后第一块后面空了一行的注释（贴着声明的是那个声明的说明，不算）。
+ */
+function fileSummary(source) {
+  const text = source.getFullText();
+  const statements = source.statements;
+  const firstCode = statements.find((statement) => !ts.isImportDeclaration(statement));
+  const positions = [0];
+  if (firstCode !== undefined && firstCode.pos !== 0) positions.push(firstCode.pos);
+  for (const position of positions) {
+    const ranges = ts.getLeadingCommentRanges(text, position) ?? [];
+    for (const block of commentBlocks(text, ranges)) {
+      const next = text.slice(block.end).match(/^[ \t]*\r?\n([ \t]*\r?\n)?/u);
+      const detached = next?.[1] !== undefined || text.slice(block.end).trim() === '';
+      if (!detached) continue;
+      const raw = text.slice(block.pos, block.end);
+      if (raw.startsWith('#!') || /eslint-disable|@ts-|prettier-ignore/u.test(raw)) continue;
+      const summary = commentSummary(raw);
+      if (summary !== '') return summary;
+    }
+  }
+  return '';
+}
+
+function jsDocSummary(node) {
+  const docs = ts.getJSDocCommentsAndTags(node).filter((item) => ts.isJSDoc(item));
+  const last = docs.at(-1);
+  if (last === undefined) return '';
+  const comment = ts.getTextOfJSDocComment(last.comment) ?? '';
+  return commentSummary(comment);
+}
+
+function isExported(node) {
+  return (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export) !== 0;
+}
+
+function isDefault(node) {
+  return (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Default) !== 0;
+}
+
+function params(node) {
+  return node.parameters
+    .map((param) => (ts.isIdentifier(param.name) ? param.name.text : '{…}'))
+    .join(', ');
+}
+
+/** 一个文件导出了什么：名字、种类、一句说明；函数带上参数名。 */
+export function exportsOf(source) {
+  const items = [];
+  for (const statement of source.statements) {
+    if (ts.isExportDeclaration(statement)) {
+      const from = statement.moduleSpecifier?.getText(source).replace(/^['"]|['"]$/gu, '') ?? '';
+      const names =
+        statement.exportClause !== undefined && ts.isNamedExports(statement.exportClause)
+          ? statement.exportClause.elements.map((element) => element.name.text)
+          : ['*'];
+      if (from !== '') {
+        items.push({ name: names.join('、'), kind: 'reexport', doc: `从 ${from}` });
+      }
+      continue;
+    }
+    if (ts.isExportAssignment(statement)) {
+      items.push({ name: 'default', kind: 'default', doc: jsDocSummary(statement) });
+      continue;
+    }
+    if (!isExported(statement)) continue;
+    const doc = jsDocSummary(statement);
+    if (ts.isFunctionDeclaration(statement)) {
+      const name = isDefault(statement) ? 'default' : (statement.name?.text ?? 'default');
+      items.push({ name: `${name}(${params(statement)})`, kind: 'function', doc });
+    } else if (ts.isClassDeclaration(statement)) {
+      items.push({ name: statement.name?.text ?? 'default', kind: 'class', doc });
+    } else if (ts.isInterfaceDeclaration(statement)) {
+      items.push({ name: statement.name.text, kind: 'interface', doc });
+    } else if (ts.isTypeAliasDeclaration(statement)) {
+      items.push({ name: statement.name.text, kind: 'type', doc });
+    } else if (ts.isEnumDeclaration(statement)) {
+      items.push({ name: statement.name.text, kind: 'enum', doc });
+    } else if (ts.isVariableStatement(statement)) {
+      for (const declaration of statement.declarationList.declarations) {
+        if (!ts.isIdentifier(declaration.name)) continue;
+        const init = declaration.initializer;
+        const callable =
+          init !== undefined && (ts.isArrowFunction(init) || ts.isFunctionExpression(init));
+        items.push({
+          name: callable ? `${declaration.name.text}(${params(init)})` : declaration.name.text,
+          kind: callable ? 'function' : 'const',
+          doc,
+        });
+      }
+    }
+  }
+  return items;
+}
+
+function scriptKind(file) {
+  const ext = extname(file);
+  if (ext === '.tsx') return ts.ScriptKind.TSX;
+  if (ext === '.ts' || ext === '.mts') return ts.ScriptKind.TS;
+  return ts.ScriptKind.JS;
+}
+
+export function describeSource(file, text) {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(file));
+  return { summary: fileSummary(source), exports: exportsOf(source) };
+}
+
+function sourceFiles(dir) {
+  const found = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (!SKIP_DIRS.has(entry.name) && !entry.name.startsWith('.')) {
+        found.push(...sourceFiles(join(dir, entry.name)));
+      }
+    } else if (SOURCE_EXTENSIONS.has(extname(entry.name)) && !SKIP_FILE.test(entry.name)) {
+      found.push(join(dir, entry.name));
+    }
+  }
+  return found;
+}
+
+/** README 里第一段正文（标题和空行之后那段）。 */
+function readmeSummary(path) {
+  if (!existsSync(path)) return '';
+  const paragraph = [];
+  for (const line of readFileSync(path, 'utf8').split(/\r?\n/u)) {
+    if (line.startsWith('#') || line.startsWith('<!--')) {
+      if (paragraph.length > 0) break;
+      continue;
+    }
+    if (line.trim() === '') {
+      if (paragraph.length > 0) break;
+      continue;
+    }
+    paragraph.push(line.trim());
+  }
+  return joinLines(paragraph);
+}
+
+function firstSentence(text) {
+  const match = text.match(/^.*?[。！？]/u);
+  return (match?.[0] ?? text).trim();
+}
+
+/** 行首代码围栏：``` 或 ~~~，返回标记和长度；不在围栏里返回 null。 */
+function fenceRun(line) {
+  const match = line.match(/^\s{0,3}(`{3,}|~{3,})/u);
+  return match === null ? null : { char: match[1][0], len: match[1].length };
+}
+
+/** 去掉一行里的 HTML 注释；跨行注释用 open 传给下一行，返回去掉注释后的可见文字。 */
+function stripComments(line, open) {
+  let text = '';
+  let rest = line;
+  let inComment = open;
+  for (;;) {
+    if (inComment) {
+      const end = rest.indexOf('-->');
+      if (end === -1) return { text, open: true };
+      rest = rest.slice(end + 3);
+      inComment = false;
+      continue;
+    }
+    const start = rest.indexOf('<!--');
+    if (start === -1) return { text: text + rest, open: false };
+    text += rest.slice(0, start);
+    rest = rest.slice(start + 4);
+    inComment = true;
+  }
+}
+
+/**
+ * 取 README 的「## 标题」小节正文，给代码结构总览和 README 检查共用。
+ * 围栏里的伪标题既不能当小节开头，也不能截断小节；HTML 注释不算可见正文，
+ * 所以只有注释的小节等于没内容。
+ */
+export function readmeSectionText(text, title) {
+  const heading = `## ${title}`;
+  const lines = [];
+  let fence = null;
+  let commentOpen = false;
+  for (const raw of text.split(/\r?\n/u)) {
+    if (fence !== null) {
+      lines.push({ text: raw, heading: false });
+      const run = fenceRun(raw);
+      if (run !== null && run.char === fence.char && run.len >= fence.len) fence = null;
+      continue;
+    }
+    const stripped = stripComments(raw, commentOpen);
+    commentOpen = stripped.open;
+    const run = commentOpen ? null : fenceRun(stripped.text);
+    lines.push({
+      text: stripped.text,
+      heading: run === null && /^##\s/u.test(stripped.text.trim()),
+    });
+    if (run !== null) fence = run;
+  }
+  const start = lines.findIndex((line) => line.heading && line.text.trim() === heading);
+  if (start === -1) return '';
+  let end = lines.length;
+  for (let index = start + 1; index < lines.length; index += 1) {
+    if (lines[index].heading) {
+      end = index;
+      break;
+    }
+  }
+  return lines
+    .slice(start + 1, end)
+    .map((line) => line.text)
+    .join('\n')
+    .trim();
+}
+
+function readmeSection(repoRoot, title) {
+  const path = join(repoRoot, 'README.md');
+  if (!existsSync(path)) return '';
+  return readmeSectionText(readFileSync(path, 'utf8'), title);
+}
+
+/** 扫一个单元：清单、说明、每个源码文件的开头说明和导出。 */
+function readUnit(repoRoot, group, name) {
+  const root = join(repoRoot, group.dir, name);
+  const pkg = readJson(join(root, 'package.json'));
+  if (pkg === null) return null;
+  const readme = join(root, 'README.md');
+  const files = sourceFiles(root)
+    .map((file) => {
+      const text = readFileSync(file, 'utf8');
+      return { path: posix(relative(root, file)), ...describeSource(file, text) };
+    })
+    .sort((a, b) => a.path.localeCompare(b.path, 'en'));
+  const manifest = pkg.fengApp ?? null;
+  const description =
+    (typeof pkg.description === 'string' ? pkg.description : '') ||
+    firstSentence(readmeSummary(readme)) ||
+    (typeof manifest?.title === 'string' ? manifest.title : '');
+  return {
+    group,
+    name,
+    title: typeof manifest?.id === 'string' ? manifest.id : name,
+    packageName: typeof pkg.name === 'string' ? pkg.name : name,
+    location: `${group.dir}/${name}`,
+    hasReadme: existsSync(readme),
+    description,
+    manifest,
+    files,
+  };
+}
+
+export function readUnits(repoRoot) {
+  const units = [];
+  for (const group of GROUPS) {
+    const dir = join(repoRoot, group.dir);
+    if (!existsSync(dir)) continue;
+    const names = readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort((a, b) => a.localeCompare(b, 'en'));
+    for (const name of names) {
+      const unit = readUnit(repoRoot, group, name);
+      if (unit !== null) units.push(unit);
+    }
+  }
+  return units;
+}
+
+function list(value) {
+  if (!Array.isArray(value) || value.length === 0) return '无';
+  return value
+    .map((item) =>
+      typeof item === 'string' ? `\`${item}\`` : `\`${cell(item?.id ?? JSON.stringify(item))}\``,
+    )
+    .join('、');
+}
+
+function pageName(unit) {
+  return `${unit.name}.md`;
+}
+
+function unitPage(unit) {
+  const lines = [`# ${unit.title}`, '', GENERATED_NOTE, ''];
+  lines.push(`位置：\`${unit.location}\`（包名 \`${unit.packageName}\`）`, '');
+  if (unit.description !== '') lines.push(unit.description, '');
+  if (unit.hasReadme) {
+    lines.push(`为什么这么做、怎么用：[README](../../../${unit.location}/README.md)`, '');
+  }
+  if (unit.manifest !== null) {
+    const manifest = unit.manifest;
+    lines.push(
+      '## 插件清单',
+      '',
+      '| 项 | 值 |',
+      '| --- | --- |',
+      `| 名称 | ${cell(manifest.title ?? '')} |`,
+      `| 后端入口 | ${manifest.server ? `\`${manifest.server}\`` : '无'} |`,
+      `| 前端入口 | ${manifest.client ? `\`${manifest.client}\`` : '无'} |`,
+      `| 提供的服务 | ${list(manifest.provides)} |`,
+      `| 要用的服务 | ${list(manifest.requires)} |`,
+      `| 权限 | ${list(manifest.permissions)} |`,
+      `| 插槽 | ${list(manifest.slots)} |`,
+      `| 派活命令 | ${list(manifest.dispatchCommands)} |`,
+      '',
+    );
+  }
+  lines.push('## 文件', '');
+  if (unit.files.length === 0) lines.push('没有源码文件。', '');
+  for (const file of unit.files) {
+    lines.push(`### \`${file.path}\``, '');
+    if (file.summary !== '') lines.push(file.summary, '');
+    if (file.exports.length > 0) {
+      lines.push('| 导出 | 种类 | 说明 |', '| --- | --- | --- |');
+      for (const item of file.exports) {
+        lines.push(`| \`${cell(item.name)}\` | ${KIND_LABELS[item.kind]} | ${cell(item.doc)} |`);
+      }
+      lines.push('');
+    }
+  }
+  return `${lines.join('\n').trimEnd()}\n`;
+}
+
+function overviewPage(units, repoRoot) {
+  const lines = [
+    '# 代码结构',
+    '',
+    GENERATED_NOTE,
+    '',
+    '风是 Electron 桌面应用：主进程（壳）拉起基座，基座按插件清单装插件，插件之间只经服务和事件往来；界面是 React，插件的界面在里面占位。下面按应用、包、插件列出每一块做什么，点进去看每个文件的说明和导出。',
+    '',
+  ];
+  for (const title of ['已实现', '计划开发']) {
+    lines.push(
+      `## ${title}`,
+      '',
+      readmeSection(repoRoot, title) || `未提供；请在仓库根 README.md 的「${title}」小节维护。`,
+      '',
+    );
+  }
+  for (const group of GROUPS) {
+    const members = units.filter((unit) => unit.group === group);
+    if (members.length === 0) continue;
+    lines.push(`## ${group.title}`, '');
+    if (group.dir === 'plugins') {
+      lines.push('| 插件 | 做什么 | 提供的服务 | 要用的服务 |', '| --- | --- | --- | --- |');
+      for (const unit of members) {
+        lines.push(
+          `| [${unit.title}](${group.folder}/${pageName(unit)}) | ${cell(unit.description)} | ${list(unit.manifest?.provides)} | ${list(unit.manifest?.requires)} |`,
+        );
+      }
+    } else {
+      lines.push('| 名称 | 位置 | 做什么 |', '| --- | --- | --- |');
+      for (const unit of members) {
+        lines.push(
+          `| [${unit.title}](${group.folder}/${pageName(unit)}) | \`${unit.location}\` | ${cell(unit.description)} |`,
+        );
+      }
+    }
+    lines.push('');
+  }
+  return `${lines.join('\n').trimEnd()}\n`;
+}
+
+/** 要生成的全部页面：相对 docs/代码结构/ 的路径 → 正文。 */
+export function renderDocs(repoRoot) {
+  const units = readUnits(repoRoot);
+  const pages = new Map([['README.md', overviewPage(units, repoRoot)]]);
+  for (const unit of units) pages.set(`${unit.group.folder}/${pageName(unit)}`, unitPage(unit));
+  return pages;
+}
+
+function existingPages(outRoot) {
+  if (!existsSync(outRoot)) return [];
+  const found = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else found.push(posix(relative(outRoot, path)));
+    }
+  };
+  walk(outRoot);
+  return found;
+}
+
+/** 生成的和仓库里的哪些对不上：缺的、内容不同的、多出来的。 */
+export function staleDocs(repoRoot) {
+  const outRoot = join(repoRoot, OUT_DIR);
+  const pages = renderDocs(repoRoot);
+  const stale = [];
+  for (const [path, text] of pages) {
+    const file = join(outRoot, path);
+    if (!existsSync(file)) stale.push(`缺 ${path}`);
+    else if (readFileSync(file, 'utf8').replace(/\r\n/gu, '\n') !== text)
+      stale.push(`过期 ${path}`);
+  }
+  for (const path of existingPages(outRoot)) {
+    if (!pages.has(path)) stale.push(`多出 ${path}`);
+  }
+  return stale;
+}
+
+export function writeDocs(repoRoot) {
+  const outRoot = join(repoRoot, OUT_DIR);
+  const pages = renderDocs(repoRoot);
+  // 删掉对不上任何单元的旧页：单元改名或删了，旧页跟着走。
+  for (const path of existingPages(outRoot)) {
+    if (!pages.has(path)) rmSync(join(outRoot, path));
+  }
+  for (const [path, text] of pages) {
+    const file = join(outRoot, path);
+    mkdirSync(dirname(file), { recursive: true });
+    if (!existsSync(file) || readFileSync(file, 'utf8') !== text) writeFileSync(file, text);
+  }
+  return pages.size;
+}
+
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
+  if (process.argv.includes('--check')) {
+    const stale = staleDocs(repoRoot);
+    if (stale.length > 0) {
+      console.error(stale.join('\n'));
+      console.error(`代码结构文档和代码对不上 ${stale.length} 处：跑 pnpm docs:gen 重新生成再提交`);
+      process.exit(1);
+    }
+  } else {
+    console.log(`代码结构文档：生成 ${writeDocs(repoRoot)} 页，在 ${OUT_DIR}/`);
+  }
+}

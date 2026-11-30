@@ -1,0 +1,26 @@
+node_modules/
+dist/
+build/
+*.log
+.env
+.env.*
+.vitest/
+# 开发时生成的缓存：类型检查增量记录（每个项目单独一份，避免并发互相覆盖）、端到端测试产物
+.cache/
+# 不带 --config 直接跑 playwright 时产物落在根目录；里面的页面快照可能带本机私人数据，绝不进 Git
+/test-results/
+/playwright-report/
+*.tsbuildinfo
+coverage/
+plugins/**/panel.log
+vendor/cordis/*/lib/
+
+# 开发时的运行数据根目录（数据跟着应用走，不进 Git）
+运行数据/
+
+# 本地技能链接只用于开发，不进公开仓库；风自带的「改风」进仓库，也只有它进包
+apps/风/技能/*
+!apps/风/技能/改风/
+
+# 出发布的产物：完整包、差量包、更新清单和「历史」，不进 Git（往 GitHub 发布时另传）
+发布/

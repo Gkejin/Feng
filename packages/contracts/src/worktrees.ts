@@ -1,0 +1,358 @@
+/** 工作副本契约：建、列、删、路径校验、写入撤销快照命令与状态/路径事件。 */
+
+export const WORKTREES_STORE_SERVICE = 'worktrees:store';
+export const WORKTREES_COMMAND_EVENT = 'worktrees/command';
+export const WORKTREES_STATE_EVENT = 'worktrees/state';
+export const WORKTREES_PATH_EVENT = 'worktrees/path';
+
+export type WorktreeStatus = 'active' | 'missing' | 'needs_decision' | 'merged' | 'discarded';
+export type WorktreePathResult = 'allowed' | 'blocked' | 'outside' | 'disclosed';
+
+/** 工作副本动作的撤销记录；external 只登记明确不可撤回的动作。 */
+export type WorktreeUndoKind = 'create' | 'overwrite' | 'delete' | 'external';
+export type WorktreeUndoRisk = 'danger';
+export type WorktreeUndoState = 'available' | 'merged' | 'undone' | 'stale';
+
+export interface WorktreeUndoItem {
+  readonly id: string;
+  readonly worktreeId: string;
+  readonly taskId: string;
+  readonly memberId: string;
+  /** 作用域内的绝对路径，界面只拿它显示对象，不拿它发文件操作。 */
+  readonly path: string;
+  readonly relativePath: string;
+  /** 「新建 src/a.ts」这类一句话对象，界面直接显示，不在渲染层重算。 */
+  readonly label: string;
+  readonly kind: WorktreeUndoKind;
+  /** 现在只有危险档：恢复会覆盖或删除当前文件，必须走审批。 */
+  readonly risk: WorktreeUndoRisk;
+  readonly state: WorktreeUndoState;
+  /** 失效原因：已合并、已撤销、副本已删、文件被改过等。 */
+  readonly reason: string;
+  readonly impact: string;
+  readonly beforePreview: string;
+  readonly afterPreview: string;
+  readonly createdAt: number;
+  /** 撤销截止时间；到点后只能从版本历史另找路，不在这里假装还能撤。 */
+  readonly deadline: number;
+  readonly undoneAt: number | null;
+  /** 产生动作的工具；检查点和不可撤回动作也带这个名字，界面按它筛选/说明。 */
+  readonly tool?: string;
+  /** 不可撤回动作固定为 false；普通写入记录是否可撤仍由 state/窗口/副本状态共同决定。 */
+  readonly undoable?: boolean;
+}
+
+/** 开工或受控工具调用前的 git tree 检查点；选中它会把后续步骤一起撤回去。 */
+export interface WorktreeCheckpointItem {
+  readonly id: string;
+  readonly worktreeId: string;
+  readonly taskId: string;
+  readonly memberId: string;
+  readonly label: string;
+  readonly tool: string;
+  readonly tree: string;
+  readonly state: WorktreeUndoState;
+  readonly reason: string;
+  readonly createdAt: number;
+  readonly deadline: number;
+  readonly undoneAt: number | null;
+}
+
+/** 撤销检查点前的预览：文件清单、审批闸门和预览后版本校验值。 */
+export interface WorktreeUndoPreview {
+  readonly checkpointId: string;
+  readonly taskId: string;
+  readonly memberId: string;
+  readonly label: string;
+  readonly files: readonly string[];
+  readonly paths: readonly string[];
+  readonly requiresApproval: boolean;
+  readonly blocked: boolean;
+  readonly reason: string;
+  readonly expectedCurrentTree: string;
+  readonly createdAt: number;
+}
+
+export interface WorktreeRecord {
+  readonly id: string;
+  readonly taskId: string;
+  readonly memberId: string;
+  readonly repoPath: string;
+  readonly worktreePath: string;
+  readonly branch: string;
+  readonly baseRef: string;
+  readonly allowedPaths: readonly string[];
+  readonly status: WorktreeStatus;
+  readonly createdAt: number;
+  /** 合并/撤销写入；第一半始终为 null。 */
+  readonly mergedCommit: string | null;
+  readonly preMergeHead: string | null;
+  readonly mergedAt: number | null;
+  readonly undoDeadline: number | null;
+}
+
+export interface WorktreeMergeInfo {
+  readonly taskId: string;
+  readonly targetBranch: string;
+  readonly branch: string;
+  readonly clean: boolean;
+  readonly tree: string;
+  readonly conflicts: readonly string[];
+  readonly stat: string;
+  readonly files: readonly string[];
+  readonly message?: string;
+}
+
+export interface WorktreesStateView {
+  readonly rows: readonly WorktreeRecord[];
+  readonly op: string;
+  readonly errors: readonly string[];
+  readonly merge?: WorktreeMergeInfo;
+  /** 撤回中心读到的撤销清单；已合并、已撤销、已失效的条目也留着，但都不给撤销按钮。 */
+  readonly undoHistory?: readonly WorktreeUndoItem[];
+  /** 开工和受控工具调用前的检查点，按时间倒序由插件给出。 */
+  readonly checkpoints?: readonly WorktreeCheckpointItem[];
+  /** 选中检查点后、真正撤销前的文件清单与闸门说明。 */
+  readonly undoPreview?: WorktreeUndoPreview;
+  /** 一次操作的结果说明，跟 merge 分开，免得把普通提示伪装成合并预演。 */
+  readonly notice?: string;
+}
+
+export interface WorktreesStateEvent {
+  readonly type: typeof WORKTREES_STATE_EVENT;
+  readonly pluginId: string;
+  readonly state: WorktreesStateView;
+}
+
+export interface WorktreesPathEvent {
+  readonly type: typeof WORKTREES_PATH_EVENT;
+  readonly pluginId: string;
+  readonly taskId: string;
+  readonly path: string;
+  readonly result: WorktreePathResult;
+  readonly normalizedPath: string;
+  readonly relativePath: string;
+  readonly reason: string;
+  readonly approvalId?: string;
+  readonly at: number;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== '';
+}
+
+function isStringArray(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.every((item: unknown) => typeof item === 'string');
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === 'string';
+}
+
+function isNullableNumber(value: unknown): value is number | null {
+  return value === null || (typeof value === 'number' && Number.isFinite(value));
+}
+
+function isWorktreeStatus(value: unknown): value is WorktreeStatus {
+  return (
+    value === 'active' ||
+    value === 'missing' ||
+    value === 'needs_decision' ||
+    value === 'merged' ||
+    value === 'discarded'
+  );
+}
+
+function isWorktreePathResult(value: unknown): value is WorktreePathResult {
+  return value === 'allowed' || value === 'blocked' || value === 'outside' || value === 'disclosed';
+}
+
+function isWorktreeMergeInfo(value: unknown): value is WorktreeMergeInfo {
+  if (!isRecord(value)) {
+    return false;
+  }
+  return (
+    isNonEmptyString(value['taskId']) &&
+    isNonEmptyString(value['targetBranch']) &&
+    isNonEmptyString(value['branch']) &&
+    typeof value['clean'] === 'boolean' &&
+    typeof value['tree'] === 'string' &&
+    isStringArray(value['conflicts']) &&
+    typeof value['stat'] === 'string' &&
+    isStringArray(value['files']) &&
+    (value['message'] === undefined || typeof value['message'] === 'string')
+  );
+}
+
+function isWorktreeUndoKind(value: unknown): value is WorktreeUndoKind {
+  return value === 'create' || value === 'overwrite' || value === 'delete' || value === 'external';
+}
+
+function isWorktreeUndoState(value: unknown): value is WorktreeUndoState {
+  return value === 'available' || value === 'merged' || value === 'undone' || value === 'stale';
+}
+
+function isWorktreeUndoItem(value: unknown): value is WorktreeUndoItem {
+  if (!isRecord(value)) {
+    return false;
+  }
+  return (
+    isNonEmptyString(value['id']) &&
+    isNonEmptyString(value['worktreeId']) &&
+    isNonEmptyString(value['taskId']) &&
+    typeof value['memberId'] === 'string' &&
+    isNonEmptyString(value['path']) &&
+    isNonEmptyString(value['relativePath']) &&
+    isNonEmptyString(value['label']) &&
+    isWorktreeUndoKind(value['kind']) &&
+    value['risk'] === 'danger' &&
+    isWorktreeUndoState(value['state']) &&
+    typeof value['reason'] === 'string' &&
+    typeof value['impact'] === 'string' &&
+    typeof value['beforePreview'] === 'string' &&
+    typeof value['afterPreview'] === 'string' &&
+    typeof value['createdAt'] === 'number' &&
+    typeof value['deadline'] === 'number' &&
+    isNullableNumber(value['undoneAt']) &&
+    (value['tool'] === undefined || typeof value['tool'] === 'string') &&
+    (value['undoable'] === undefined || typeof value['undoable'] === 'boolean')
+  );
+}
+
+function isWorktreeCheckpointItem(value: unknown): value is WorktreeCheckpointItem {
+  if (!isRecord(value)) {
+    return false;
+  }
+  return (
+    isNonEmptyString(value['id']) &&
+    isNonEmptyString(value['worktreeId']) &&
+    isNonEmptyString(value['taskId']) &&
+    typeof value['memberId'] === 'string' &&
+    isNonEmptyString(value['label']) &&
+    typeof value['tool'] === 'string' &&
+    isNonEmptyString(value['tree']) &&
+    isWorktreeUndoState(value['state']) &&
+    typeof value['reason'] === 'string' &&
+    typeof value['createdAt'] === 'number' &&
+    typeof value['deadline'] === 'number' &&
+    isNullableNumber(value['undoneAt'])
+  );
+}
+
+function isWorktreeUndoPreview(value: unknown): value is WorktreeUndoPreview {
+  if (!isRecord(value)) {
+    return false;
+  }
+  return (
+    isNonEmptyString(value['checkpointId']) &&
+    isNonEmptyString(value['taskId']) &&
+    typeof value['memberId'] === 'string' &&
+    isNonEmptyString(value['label']) &&
+    isStringArray(value['files']) &&
+    isStringArray(value['paths']) &&
+    typeof value['requiresApproval'] === 'boolean' &&
+    typeof value['blocked'] === 'boolean' &&
+    typeof value['reason'] === 'string' &&
+    isNonEmptyString(value['expectedCurrentTree']) &&
+    typeof value['createdAt'] === 'number'
+  );
+}
+
+function isWorktreeRecord(value: unknown): value is WorktreeRecord {
+  if (!isRecord(value)) {
+    return false;
+  }
+  return (
+    isNonEmptyString(value['id']) &&
+    isNonEmptyString(value['taskId']) &&
+    typeof value['memberId'] === 'string' &&
+    isNonEmptyString(value['repoPath']) &&
+    isNonEmptyString(value['worktreePath']) &&
+    isNonEmptyString(value['branch']) &&
+    isNonEmptyString(value['baseRef']) &&
+    isStringArray(value['allowedPaths']) &&
+    isWorktreeStatus(value['status']) &&
+    typeof value['createdAt'] === 'number' &&
+    isNullableString(value['mergedCommit']) &&
+    isNullableString(value['preMergeHead']) &&
+    isNullableNumber(value['mergedAt']) &&
+    isNullableNumber(value['undoDeadline'])
+  );
+}
+
+export function parseWorktreesStateEvent(value: unknown): WorktreesStateEvent | null {
+  if (!isRecord(value) || value['type'] !== WORKTREES_STATE_EVENT) {
+    return null;
+  }
+  const { pluginId, state } = value;
+  if (!isNonEmptyString(pluginId) || !isRecord(state)) {
+    return null;
+  }
+  const { rows, op, errors, merge, undoHistory, checkpoints, undoPreview, notice } = state;
+  if (
+    !Array.isArray(rows) ||
+    !rows.every(isWorktreeRecord) ||
+    typeof op !== 'string' ||
+    !isStringArray(errors) ||
+    (merge !== undefined && !isWorktreeMergeInfo(merge)) ||
+    (undoHistory !== undefined &&
+      (!Array.isArray(undoHistory) || !undoHistory.every(isWorktreeUndoItem))) ||
+    (checkpoints !== undefined &&
+      (!Array.isArray(checkpoints) || !checkpoints.every(isWorktreeCheckpointItem))) ||
+    (undoPreview !== undefined && !isWorktreeUndoPreview(undoPreview)) ||
+    (notice !== undefined && typeof notice !== 'string')
+  ) {
+    return null;
+  }
+  return {
+    type: WORKTREES_STATE_EVENT,
+    pluginId,
+    state: {
+      rows,
+      op,
+      errors: [...errors],
+      ...(merge === undefined ? {} : { merge }),
+      ...(undoHistory === undefined ? {} : { undoHistory: [...undoHistory] }),
+      ...(checkpoints === undefined ? {} : { checkpoints: [...checkpoints] }),
+      ...(undoPreview === undefined ? {} : { undoPreview }),
+      ...(notice === undefined ? {} : { notice }),
+    },
+  };
+}
+
+export function parseWorktreesPathEvent(value: unknown): WorktreesPathEvent | null {
+  if (!isRecord(value) || value['type'] !== WORKTREES_PATH_EVENT) {
+    return null;
+  }
+  const { pluginId, taskId, path, result, normalizedPath, relativePath, reason, approvalId, at } =
+    value;
+  if (
+    !isNonEmptyString(pluginId) ||
+    !isNonEmptyString(taskId) ||
+    typeof path !== 'string' ||
+    !isWorktreePathResult(result) ||
+    typeof normalizedPath !== 'string' ||
+    typeof relativePath !== 'string' ||
+    typeof reason !== 'string' ||
+    (approvalId !== undefined && !isNonEmptyString(approvalId)) ||
+    typeof at !== 'number'
+  ) {
+    return null;
+  }
+  return {
+    type: WORKTREES_PATH_EVENT,
+    pluginId,
+    taskId,
+    path,
+    result,
+    normalizedPath,
+    relativePath,
+    reason,
+    ...(approvalId === undefined ? {} : { approvalId }),
+    at,
+  };
+}

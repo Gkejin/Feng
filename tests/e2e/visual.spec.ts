@@ -1,0 +1,258 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import {
+  SHOT_WIDTHS,
+  THEMES,
+  launchApp,
+  pinHealthReport,
+  prepareShot,
+  setTheme,
+  shotFileName,
+  themeLabel,
+  waitForFonts,
+} from './helpers/appWindow';
+
+const CONNECTED_TEXT = '连接状态：已连接';
+const FAKE = { id: 'fake-member', label: '假成员（M5）' };
+
+type TestWindow = Window & {
+  fengApp: Window['fengApp'] & {
+    groupsCommand(payload: Record<string, unknown>): Promise<unknown>;
+  };
+};
+
+/**
+ * 时刻、用时、相对日期每次都不一样：这几处在基线里盖住，其余像素都要对得上。
+ * 体检结果跟着这台电脑走，每次起应用后先钉成「还没出结果」（pinHealthReport）。
+ */
+function movingParts(page: Page): Locator[] {
+  return [
+    '.entry-side span',
+    '.session-day',
+    '.work-time',
+    '.step-time',
+    '.thought-head',
+    '.group-badge',
+    '.board-item-meta',
+  ].map((selector) => page.locator(selector));
+}
+
+/**
+ * 审批卡「影响」那一项是成员的工作目录名：假成员没给目录，用的是启动时所在的文件夹，也就是源码文件夹叫什么。
+ * 2026-11-30 源码文件夹从「风」改名「Feng」，这张基线就对不上了；别人把源码放在别的文件夹里也一样。
+ * 拍之前钉回基线里的「风」，别的像素照常比。
+ */
+async function pinWorkCopyName(page: Page): Promise<void> {
+  await page
+    .locator('section.slip .slip-facts > span')
+    .filter({ hasText: '影响：' })
+    .evaluate((element) => {
+      const texts = [...element.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE);
+      texts.forEach((node, index) => {
+        node.textContent = index === 0 ? '影响：风' : '';
+      });
+    });
+}
+
+async function groups(page: Page, payload: Record<string, unknown>): Promise<void> {
+  await page.evaluate(async (body) => {
+    await (window as unknown as TestWindow).fengApp.groupsCommand(body);
+  }, payload);
+}
+
+async function say(page: Page, words: string): Promise<void> {
+  const composer = page.getByRole('textbox', { name: '消息输入框' });
+  await composer.fill(words);
+  await composer.press('Enter');
+  await expect(composer).toHaveValue('');
+}
+
+/**
+ * 时间线停稳再拍：测试用的隐藏窗口里，量行高和滚动事件大约一秒才轮一次，刚出来的几行会挪几下。
+ * 连着两次读到的滚动位置和总高都一样才算停稳。
+ */
+async function timelineSettled(page: Page): Promise<void> {
+  const flow = page.getByRole('log', { name: '群聊消息' });
+  let last = '';
+  await expect
+    .poll(
+      async () => {
+        const now = await flow.evaluate(
+          (element) => `${element.scrollTop}/${element.scrollHeight}`,
+        );
+        const same = now === last;
+        last = now;
+        return same;
+      },
+      { intervals: [1500], timeout: 30_000 },
+    )
+    .toBe(true);
+}
+
+// 门禁用例：只比对基线，不写给人看的示意图（那份在 screenshots.spec.ts）。
+test.describe('视觉基线', () => {
+  for (const theme of THEMES) {
+    for (const width of SHOT_WIDTHS) {
+      test(`主窗口 ${themeLabel(theme)} ${width}`, async () => {
+        const { electronApp, page } = await launchApp({ samplePanel: false });
+        try {
+          await pinHealthReport(electronApp, null);
+          await prepareShot({ electronApp, page, theme, width });
+          await expect(page.getByText(CONNECTED_TEXT)).toBeVisible();
+          await expect(page).toHaveScreenshot(shotFileName('主窗口', theme, width));
+        } finally {
+          await electronApp.close();
+        }
+      });
+    }
+  }
+
+  test('浅色与深色的整窗截图不得相同', async () => {
+    const { electronApp, page } = await launchApp({ samplePanel: false });
+    try {
+      await pinHealthReport(electronApp, null);
+      await prepareShot({ electronApp, page, theme: 'light', width: 1280 });
+      await expect(page.getByText(CONNECTED_TEXT)).toBeVisible();
+      const light = await page.screenshot();
+      await setTheme(page, 'dark');
+      await waitForFonts(page);
+      const dark = await page.screenshot();
+      // 专抓「切了 data-theme 但界面没变」：两套主题必须是两张不同的图。
+      expect(light.equals(dark)).toBe(false);
+    } finally {
+      await electronApp.close();
+    }
+  });
+});
+
+// S06、S17、S23 的基线：只用 M5 假成员，宽 1280 浅色各一张。
+test.describe('主链路基线', () => {
+  test('审批卡 浅色 1280', async () => {
+    const { electronApp, page } = await launchApp();
+    try {
+      await pinHealthReport(electronApp, null);
+      await prepareShot({ electronApp, page, theme: 'light', width: 1280 });
+      await expect(page.getByText(CONNECTED_TEXT)).toBeVisible();
+      await groups(page, { op: 'createGroup', id: 'g-shot', name: '文档站重构', members: [FAKE] });
+      await say(page, 'o2-danger 把旧的构建目录清掉');
+      await expect(page.locator('section.slip[data-approval-id]')).toBeVisible();
+      await timelineSettled(page);
+      await pinWorkCopyName(page);
+      await expect(page).toHaveScreenshot('主链路-审批卡-浅色-1280.png', {
+        mask: movingParts(page),
+        timeout: 30_000,
+      });
+    } finally {
+      await electronApp.close();
+    }
+  });
+
+  test('执行条七类事件 浅色 1280', async () => {
+    const { electronApp, page } = await launchApp();
+    try {
+      await pinHealthReport(electronApp, null);
+      await prepareShot({ electronApp, page, theme: 'light', width: 1280 });
+      await expect(page.getByText(CONNECTED_TEXT)).toBeVisible();
+      await groups(page, { op: 'createGroup', id: 'g-shot', name: '文档站重构', members: [FAKE] });
+      await say(page, 'm6-kinds compact');
+      const turn = page.locator('[data-entry="turn"]').filter({ hasText: '：m6-kinds compact' });
+      await expect(turn.locator('[data-kind="usage"]')).toBeVisible();
+      await expect(page.locator('.titlebar-status')).toContainText('成员都空着');
+      await turn.locator('.work-toggle').click();
+      await expect(turn.locator('[data-kind="plan"]')).toBeInViewport();
+      await timelineSettled(page);
+      await expect(page).toHaveScreenshot('主链路-执行条七类-浅色-1280.png', {
+        mask: movingParts(page),
+        timeout: 30_000,
+      });
+    } finally {
+      await electronApp.close();
+    }
+  });
+
+  test('两个群 浅色 1280', async () => {
+    const { electronApp, page } = await launchApp();
+    try {
+      await pinHealthReport(electronApp, null);
+      await prepareShot({ electronApp, page, theme: 'light', width: 1280 });
+      await expect(page.getByText(CONNECTED_TEXT)).toBeVisible();
+      const start = Date.now() - 60 * 60_000;
+      await groups(page, {
+        op: 'createGroup',
+        id: 'g-quiet',
+        name: '周报自动化',
+        members: [FAKE],
+        createdAt: start,
+      });
+      await groups(page, {
+        op: 'createGroup',
+        id: 'g-docs',
+        name: '文档站重构',
+        members: [FAKE],
+        createdAt: start + 1000,
+      });
+      await groups(page, {
+        op: 'createSession',
+        id: 's-docs',
+        groupId: 'g-docs',
+        appTitle: '重排侧边栏导航',
+        createdAt: start + 2000,
+      });
+      const lines = [
+        ['user', '重排侧边栏导航，失效内链一并清掉，改完给我看改动。'],
+        [FAKE.id, '先读导航配置，再按目录层级重排，内链清理放在最后一步。'],
+        ['user', '内链清理前先列个清单给我。'],
+        [FAKE.id, '好，清单列出来之前不动任何文件。'],
+      ];
+      for (const [index, [memberId, text]] of lines.entries()) {
+        await groups(page, {
+          op: 'message',
+          id: `docs-${index}`,
+          sessionId: 's-docs',
+          groupId: 'g-docs',
+          memberId,
+          role: memberId === 'user' ? 'user' : 'message',
+          text,
+          at: start + 60_000 * (index + 1),
+          seq: index + 1,
+        });
+      }
+      await groups(page, { op: 'switchGroup', groupId: 'g-docs' });
+      await expect(page.getByRole('heading', { name: '文档站重构', level: 2 })).toBeVisible();
+      await expect(
+        page.getByRole('log', { name: '群聊消息' }).getByText('好，清单列出来之前不动任何文件。'),
+      ).toBeVisible();
+      await timelineSettled(page);
+      await expect(page).toHaveScreenshot('主链路-两个群-浅色-1280.png', {
+        mask: movingParts(page),
+        timeout: 30_000,
+      });
+    } finally {
+      await electronApp.close();
+    }
+  });
+});
+
+// S10：设置页四张基线（浅/深 × 1280/1024）。滚到主题组，让新主题卡进入基线而不是只拍成员区。
+test.describe('设置页基线', () => {
+  for (const theme of THEMES) {
+    for (const width of SHOT_WIDTHS) {
+      test(`设置页 ${themeLabel(theme)} ${width}`, async () => {
+        const { electronApp, page } = await launchApp();
+        try {
+          await pinHealthReport(electronApp, null);
+          await prepareShot({ electronApp, page, theme, width });
+          await page.keyboard.press('Control+Comma');
+          await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
+          await expect(page.locator('[data-settings-key="reading.fontSize"]')).toBeVisible();
+          await page.locator('.settings-theme-group').evaluate((element) => {
+            element.scrollIntoView({ block: 'start' });
+          });
+          await expect(page.locator('.settings-theme-card').first()).toBeInViewport();
+          await expect(page).toHaveScreenshot(shotFileName('设置页', theme, width));
+        } finally {
+          await electronApp.close();
+        }
+      });
+    }
+  }
+});

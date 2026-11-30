@@ -1,0 +1,1223 @@
+import { join } from 'node:path';
+import {
+  addWorktree,
+  configureGitDeps,
+  diffChanges,
+  diffWorktreeTrees,
+  gitHead,
+  gitTreeExists,
+  listBranches,
+  listWorktrees,
+  linkWorktreeDependencies,
+  mergeWorktree,
+  previewMerge,
+  removeWorktree,
+  restoreWorktreeCheckpoint,
+  snapshotWorktree,
+  undoMerge,
+  worktreeHasConflicts,
+} from '../git.mjs';
+import {
+  branchNameFor,
+  checkWritePath,
+  configurePathDeps,
+  normalizePath,
+  resolvePathForRepo,
+  taskDirectory,
+} from '../paths.mjs';
+import {
+  buildCheckpointApprovalCard,
+  buildUndoApprovalCard,
+  canUndoWrite,
+  CHECKPOINT_RECORD_MARKER,
+  classifyWrite,
+  isCheckpointRecord,
+  isNonUndoableRecord,
+  isTextSnapshotSafe,
+  NON_UNDOABLE_RECORD_MARKER,
+  sha256,
+  snapshotTooLarge,
+  toCheckpointItem,
+  toUndoItem,
+  UNDO_WINDOW_MS,
+} from '../undo.mjs';
+import { formatErrors, configureStateDeps, reconcileRecords } from '../state.mjs';
+
+const WORKTREES_COMMAND_EVENT = 'worktrees/command';
+const WORKTREES_STATE_EVENT = 'worktrees/state';
+const WORKTREES_PATH_EVENT = 'worktrees/path';
+const APPROVAL_COMMAND_EVENT = 'approvals/command';
+const APPROVAL_STATE_EVENT = 'approvals/state';
+const APPROVAL_DECISION_EVENT = 'approvals/decision';
+const AUDIT_ENTRY_EVENT = 'audit/entry';
+const DISCLOSURE_APPROVAL_TYPE = 'disclosure';
+const APPROVAL_SESSION = 'worktrees';
+const DAY_MS = 24 * 60 * 60 * 1000;
+const PLUGIN_ID = 'worktrees';
+
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function str(value, fallback = '') {
+  return typeof value === 'string' && value !== '' ? value : fallback;
+}
+
+function stringArray(value) {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.filter((item) => typeof item === 'string');
+}
+
+function messageOf(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** resolvePathForRepo 的结果原样带进事件，false 就明说没规范化。 */
+function pathInfo(resolution) {
+  return {
+    path: resolution.path,
+    originalPath: resolution.originalPath,
+    normalized: resolution.normalized,
+    exists: resolution.exists,
+  };
+}
+
+function newId() {
+  return `wt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function newUndoId() {
+  return `wtu-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+// 同一毫秒里连续打检查点也要有稳定先后；撤回栈按 created_at 排序，不能靠随机 id 猜顺序。
+let lastUndoAt = 0;
+function nextUndoTimestamp() {
+  lastUndoAt = Math.max(Date.now(), lastUndoAt + 1);
+  return lastUndoAt;
+}
+
+function formatTime(timestamp) {
+  const date = new Date(timestamp);
+  const pad = (value) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function mergeNotice(fileCount, deadline) {
+  return `已合并 ${fileCount} 个文件。撤销截止 ${formatTime(deadline)}，之前目标分支有新提交也不能撤销。`;
+}
+
+export default async function apply(ctx, resources) {
+  const store = ctx['worktrees:store'];
+  if (
+    store === undefined ||
+    typeof store.list !== 'function' ||
+    typeof store.updateMerge !== 'function' ||
+    typeof store.insertUndo !== 'function' ||
+    typeof store.listUndo !== 'function' ||
+    typeof store.getUndo !== 'function' ||
+    typeof store.updateUndo !== 'function' ||
+    typeof store.markUndoByWorktree !== 'function'
+  ) {
+    throw new Error('worktrees 插件缺少带撤销记录的 worktrees:store 服务');
+  }
+
+  // 基座把受控执行和作用域文件接口都放在入口参数里；缺一个就不加载插件。
+  let scopedFs = null;
+  try {
+    scopedFs = typeof ctx?.fs === 'function' ? ctx.fs() : null;
+  } catch {
+    scopedFs = null;
+  }
+  const exec = resources?.exec;
+  const hasControlledDeps =
+    exec !== null &&
+    typeof exec?.run === 'function' &&
+    scopedFs !== null &&
+    typeof scopedFs.exists === 'function' &&
+    typeof scopedFs.mkdir === 'function' &&
+    typeof scopedFs.remove === 'function' &&
+    typeof scopedFs.linkDirectory === 'function';
+  if (!hasControlledDeps) {
+    throw new Error('worktrees 插件需要 resources.exec.run 与 ctx.fs() 的受控接口');
+  }
+  const deps = { exec, fs: scopedFs, timer: resources?.timer ?? null };
+  configureGitDeps(deps);
+  configurePathDeps(deps);
+  configureStateDeps({ exists: scopedFs.exists });
+
+  const pathExists = async (path) => {
+    try {
+      return await scopedFs.exists(path);
+    } catch {
+      return false;
+    }
+  };
+
+  const pendingDisclosures = new Map();
+  const pendingUndoApprovals = new Map();
+  const pendingActionApprovals = new Map();
+
+  ctx.effect(() => {
+    const stopState = ctx.on(APPROVAL_STATE_EVENT, (payload) => {
+      const record = isRecord(payload) ? payload : {};
+      const view = isRecord(record['state']) ? record['state'] : {};
+      const queue = Array.isArray(view['queue']) ? view['queue'] : [];
+      for (const item of queue) {
+        if (!isRecord(item)) continue;
+        const approvalId = str(item['approvalId'], str(item['id']));
+        if (approvalId === '') continue;
+        const source = str(item['source']);
+        if (source !== '' && source !== 'member') continue;
+        const status = str(item['status']);
+        if (status !== '' && status !== 'pending') {
+          pendingActionApprovals.delete(approvalId);
+          continue;
+        }
+        pendingActionApprovals.set(approvalId, {
+          workCopy: str(item['workCopy']),
+          title: str(item['title']),
+          command: str(item['command']),
+          reversible: item['reversible'] !== false,
+          toolKind: str(item['toolKind']),
+          memberId: str(item['memberId']),
+        });
+      }
+    });
+    const stop = ctx.on(APPROVAL_DECISION_EVENT, async (payload) => {
+      const record = isRecord(payload) ? payload : {};
+      const approvalId = str(record['approvalId']);
+      const decision = { allowed: record['allowed'] === true, reason: str(record['reason']) };
+      const action = pendingActionApprovals.get(approvalId);
+      pendingActionApprovals.delete(approvalId);
+      const disclosure = pendingDisclosures.get(approvalId);
+      if (disclosure !== undefined) {
+        pendingDisclosures.delete(approvalId);
+        disclosure(decision);
+        return;
+      }
+      const undo = pendingUndoApprovals.get(approvalId);
+      if (undo !== undefined) {
+        pendingUndoApprovals.delete(approvalId);
+        undo(decision);
+        return;
+      }
+      if (action !== undefined && decision.allowed) {
+        try {
+          await enqueueCommand(() => applyApprovedAction(action));
+        } catch (error) {
+          emitState('approval', [messageOf(error)]);
+        }
+      }
+    });
+    // 卸载时把等审批的 promise 和待处理卡都收掉：不留悬挂等待，也不留监听。
+    return () => {
+      stop();
+      stopState();
+      for (const resolve of pendingDisclosures.values()) {
+        resolve({ allowed: false, reason: '插件已卸载' });
+      }
+      pendingDisclosures.clear();
+      for (const resolve of pendingUndoApprovals.values()) {
+        resolve({ allowed: false, reason: '插件已卸载' });
+      }
+      pendingUndoApprovals.clear();
+      pendingActionApprovals.clear();
+    };
+  }, 'worktrees:approvals');
+
+  const emitState = (
+    op,
+    errors = [],
+    merge = null,
+    pathResolution = null,
+    notice = '',
+    undoPreview = null,
+  ) => {
+    const undoEntries = store.listUndo();
+    ctx.emit(WORKTREES_STATE_EVENT, {
+      type: WORKTREES_STATE_EVENT,
+      pluginId: PLUGIN_ID,
+      state: {
+        rows: store.list(),
+        op,
+        errors: [...errors],
+        ...(merge === null ? {} : { merge }),
+        ...(pathResolution === null ? {} : { pathResolution }),
+        undoHistory: undoEntries.filter((entry) => !isCheckpointRecord(entry)).map(toUndoItem),
+        checkpoints: undoEntries.map(toCheckpointItem).filter((item) => item !== null),
+        ...(undoPreview === null ? {} : { undoPreview }),
+        ...(notice === '' ? {} : { notice }),
+      },
+    });
+  };
+
+  const emitPath = (event) => {
+    ctx.emit(WORKTREES_PATH_EVENT, {
+      type: WORKTREES_PATH_EVENT,
+      pluginId: PLUGIN_ID,
+      ...event,
+      at: Date.now(),
+    });
+  };
+
+  const audit = (taskId, approvalId, kind, payload) => {
+    ctx.emit(AUDIT_ENTRY_EVENT, {
+      type: AUDIT_ENTRY_EVENT,
+      pluginId: PLUGIN_ID,
+      taskId,
+      approvalId,
+      kind,
+      actor: PLUGIN_ID,
+      payload,
+      at: Date.now(),
+    });
+  };
+
+  const auditBlocked = (taskId, path, normalizedPath, reason) => {
+    audit(taskId, `worktree-blocked-${taskId}`, 'worktree_blocked', {
+      taskId,
+      path,
+      normalizedPath,
+      reason,
+    });
+  };
+
+  /** 读写副本里的文件用运行时白名单，路径已由 checkWritePath 判在副本内。 */
+  const worktreeFs = (row) => ctx.fs({ allow: [row.worktreePath] });
+  const readCurrentText = async (row, path) => {
+    try {
+      const fs = worktreeFs(row);
+      if (!(await fs.exists(path))) return null;
+      return await fs.readText(path);
+    } catch {
+      return null;
+    }
+  };
+
+  const findRecord = (payload) => {
+    const id = str(payload['id']);
+    const taskId = str(payload['taskId']);
+    if (id !== '') {
+      return store.getById(id);
+    }
+    return taskId === '' ? null : store.getByTask(taskId);
+  };
+
+  /** 开工和受控工具调用前共用：tree 对象进 git，元数据借现有 undo 表持久化。 */
+  const createCheckpointRecord = async (row, payload = {}) => {
+    const tree = await snapshotWorktree(row.worktreePath);
+    const tool = str(payload['tool'], 'controlled-tool');
+    const label = str(payload['label'], `${tool} 调用前检查点`);
+    const memberId = str(payload['memberId'], row.memberId);
+    const createdAt = nextUndoTimestamp();
+    const id = newUndoId();
+    store.insertUndo({
+      id,
+      worktreeId: row.id,
+      taskId: row.taskId,
+      memberId,
+      path: row.worktreePath,
+      relativePath: CHECKPOINT_RECORD_MARKER,
+      kind: 'overwrite',
+      risk: 'danger',
+      state: 'available',
+      reason: '',
+      beforeText: JSON.stringify({ tree, tool, label }),
+      afterText: tree,
+      beforeHash: null,
+      afterHash: sha256(tree),
+      createdAt,
+      deadline: createdAt + UNDO_WINDOW_MS,
+      undoneAt: null,
+    });
+    return id;
+  };
+
+  /** 推送、发消息、越界写等没有副本快照的动作：只登记，绝不给撤销按钮。 */
+  const recordNonUndoableRecord = (row, payload = {}) => {
+    const label = str(payload['label'], '不可撤回动作');
+    const reason = str(payload['reason'], '不可撤回：这个动作没有工作副本检查点可以恢复');
+    const tool = str(payload['tool'], 'external');
+    const paths = stringArray(payload['paths']);
+    const relativePath = str(payload['relativePath'], paths[0] ?? '');
+    const createdAt = nextUndoTimestamp();
+    const id = newUndoId();
+    store.insertUndo({
+      id,
+      worktreeId: row.id,
+      taskId: row.taskId,
+      memberId: str(payload['memberId'], row.memberId),
+      path: paths[0] ?? row.worktreePath,
+      relativePath: NON_UNDOABLE_RECORD_MARKER,
+      kind: 'overwrite',
+      risk: 'danger',
+      state: 'stale',
+      reason,
+      beforeText: JSON.stringify({ label, tool, relativePath, paths }),
+      afterText: '',
+      beforeHash: null,
+      afterHash: sha256(''),
+      createdAt,
+      deadline: createdAt + UNDO_WINDOW_MS,
+      undoneAt: null,
+    });
+    return id;
+  };
+
+  const applyApprovedAction = async (card) => {
+    if (card.workCopy === '') return;
+    const normalizedWorkCopy = normalizePath(card.workCopy, process.cwd(), true);
+    const row = store
+      .list()
+      .find((item) => normalizePath(item.worktreePath, process.cwd(), true) === normalizedWorkCopy);
+    if (row === undefined) return;
+    const detail = card.title === '' ? card.command.slice(0, 30) : card.title;
+    const label = `审批通过前：${detail}`;
+    await createCheckpointRecord(row, {
+      label,
+      tool: card.toolKind,
+      memberId: card.memberId,
+    });
+    if (!card.reversible) {
+      recordNonUndoableRecord(row, {
+        label,
+        tool: card.toolKind,
+        memberId: card.memberId,
+      });
+    }
+    emitState('approval');
+  };
+
+  const checkpointProblem = (entry, row, checkpoint, now = Date.now()) => {
+    if (entry.state !== 'available') {
+      return entry.reason || '这条检查点已经失效';
+    }
+    if (row.status !== 'active') {
+      return '工作副本已合并或弃用，不能从这里撤销';
+    }
+    if (now >= entry.deadline) {
+      return '已过撤销窗口，请从版本历史另找路';
+    }
+    if (checkpoint === null) {
+      return '检查点元数据损坏，不能撤销';
+    }
+    return '';
+  };
+
+  const buildCheckpointPreview = async (entry, row) => {
+    const checkpoint = toCheckpointItem(entry);
+    const problem = checkpointProblem(entry, row, checkpoint);
+    if (problem !== '') {
+      throw new Error(problem);
+    }
+    if (await worktreeHasConflicts(row.worktreePath)) {
+      throw new Error('工作副本有未解决冲突，拒绝撤销');
+    }
+    if (!(await gitTreeExists(row.worktreePath, checkpoint.tree))) {
+      throw new Error('检查点对应的 git 对象已不存在，不能撤销');
+    }
+    const currentTree = await snapshotWorktree(row.worktreePath);
+    const files = await diffWorktreeTrees(row.worktreePath, checkpoint.tree, currentTree);
+    const irreversible = store
+      .listUndo(row.id)
+      .find((item) => isNonUndoableRecord(item) && item.createdAt > entry.createdAt);
+    const blocked = irreversible !== undefined;
+    return {
+      checkpointId: entry.id,
+      taskId: entry.taskId,
+      memberId: entry.memberId,
+      label: checkpoint.label,
+      files,
+      paths: files.map((file) => join(row.worktreePath, file)),
+      requiresApproval: true,
+      blocked,
+      reason: blocked ? irreversible.reason : '',
+      expectedCurrentTree: currentTree,
+      createdAt: entry.createdAt,
+    };
+  };
+
+  const undoCheckpointRecord = async (payload) => {
+    const id = str(payload['id']);
+    const entry = id === '' ? null : store.getUndo(id);
+    if (entry === null || !isCheckpointRecord(entry)) {
+      emitState('undoCheckpoint', ['找不到这条检查点']);
+      return;
+    }
+    const row = store.getById(entry.worktreeId);
+    if (row === null) {
+      emitState('undoCheckpoint', ['工作副本已删除，这条检查点不能撤销']);
+      return;
+    }
+    const expectedCurrentTree = str(payload['expectedCurrentTree']);
+    if (expectedCurrentTree === '') {
+      emitState('undoCheckpoint', ['缺少预览时的版本校验，请先预览再撤销']);
+      return;
+    }
+    let preview;
+    try {
+      preview = await buildCheckpointPreview(entry, row);
+    } catch (error) {
+      emitState('undoCheckpoint', [messageOf(error)]);
+      return;
+    }
+    if (preview.blocked) {
+      emitState('undoCheckpoint', [preview.reason]);
+      return;
+    }
+    if (preview.expectedCurrentTree !== expectedCurrentTree) {
+      emitState('undoCheckpoint', ['文件已被改过，撤销会覆盖新改动，已拒绝']);
+      return;
+    }
+    const checkpoint = toCheckpointItem(entry);
+    const approvalId = `wt-checkpoint-${entry.id}-${newUndoId()}`;
+    ctx.emit(APPROVAL_COMMAND_EVENT, {
+      type: APPROVAL_COMMAND_EVENT,
+      pluginId: PLUGIN_ID,
+      op: 'enqueue',
+      sessionId: APPROVAL_SESSION,
+      taskId: entry.taskId,
+      approvalId,
+      card: buildCheckpointApprovalCard(checkpoint, row, approvalId, preview.paths),
+    });
+    const decision = await new Promise((resolveDecision) => {
+      pendingUndoApprovals.set(approvalId, resolveDecision);
+    });
+    if (!decision.allowed) {
+      audit(entry.taskId, approvalId, 'path', {
+        action: 'worktree_checkpoint_undo_denied',
+        entryId: entry.id,
+        reason: decision.reason,
+      });
+      emitState('undoCheckpoint', [], null, null, '撤销没成：审批没通过，文件保持原样');
+      return;
+    }
+    try {
+      const checked = await buildCheckpointPreview(entry, row);
+      if (checked.blocked) {
+        emitState('undoCheckpoint', [checked.reason]);
+        return;
+      }
+      if (checked.expectedCurrentTree !== expectedCurrentTree) {
+        emitState('undoCheckpoint', ['文件已被改过，撤销会覆盖新改动，已拒绝']);
+        return;
+      }
+      await restoreWorktreeCheckpoint(row.worktreePath, checkpoint.tree);
+    } catch (error) {
+      emitState('undoCheckpoint', [messageOf(error)]);
+      return;
+    }
+    const undoneAt = Date.now();
+    for (const later of store.listUndo(row.id)) {
+      if (later.createdAt > entry.createdAt && later.state === 'available') {
+        store.updateUndo(later.id, {
+          state: 'undone',
+          reason: `已回到检查点：${checkpoint.label}`,
+          undoneAt,
+        });
+      }
+    }
+    audit(entry.taskId, approvalId, 'path', {
+      action: 'worktree_checkpoint_undo',
+      entryId: entry.id,
+      tree: checkpoint.tree,
+      files: preview.files,
+    });
+    emitState(
+      'undoCheckpoint',
+      [],
+      null,
+      null,
+      `已回到检查点：${checkpoint.label}，共撤销 ${preview.files.length} 个文件`,
+    );
+  };
+
+  const createRecord = async (payload) => {
+    const taskId = str(payload['taskId']);
+    const repoPath = str(payload['repoPath']);
+    if (taskId === '' || repoPath === '') {
+      throw new Error('建工作副本需要 taskId 和 repoPath');
+    }
+    const existing = store.getByTask(taskId);
+    if (existing !== null) {
+      return existing;
+    }
+    const memberId = str(payload['memberId'], 'unknown');
+    const allowedPaths = stringArray(payload['allowedPaths']);
+    // 用户给的 repoPath 可能在插件作用域外，也可能带 8.3 短名；先解成长路径再存。
+    const repoResolution = await resolvePathForRepo(repoPath);
+    const resolvedRepoPath = repoResolution.path;
+    const baseRef = str(payload['baseRef']) || (await gitHead(resolvedRepoPath));
+    const usedBranches = [
+      ...store.list().map((record) => record.branch),
+      ...(await listBranches(resolvedRepoPath)),
+    ];
+    const branch = branchNameFor(taskId, usedBranches);
+    const worktreePath = join(resources.dataDir, '工作副本', taskDirectory(taskId));
+    await addWorktree({ repoPath: resolvedRepoPath, worktreePath, branch, baseRef });
+    try {
+      await linkWorktreeDependencies({
+        repoPath: resolvedRepoPath,
+        worktreePath,
+        fs: ctx.fs({ readonlyAllow: [resolvedRepoPath] }),
+      });
+    } catch (error) {
+      await removeWorktree({
+        repoPath: resolvedRepoPath,
+        worktreePath,
+        fsPath: worktreePath,
+        branch,
+      });
+      throw new Error(`工作副本依赖没接好：${messageOf(error)}`, { cause: error });
+    }
+    const worktreeResolution = await resolvePathForRepo(worktreePath);
+    const resolvedWorktreePath = worktreeResolution.path;
+    const row = {
+      id: newId(),
+      taskId,
+      memberId,
+      repoPath: resolvedRepoPath,
+      worktreePath: resolvedWorktreePath,
+      branch,
+      baseRef,
+      allowedPaths,
+      status: 'active',
+      createdAt: Date.now(),
+      mergedCommit: null,
+      preMergeHead: null,
+      mergedAt: null,
+      undoDeadline: null,
+    };
+    store.insert(row);
+    await createCheckpointRecord(row, { tool: 'task-start', label: '任务开工检查点' });
+    const pathResolution = {
+      repoPath: pathInfo(repoResolution),
+      worktreePath: pathInfo(worktreeResolution),
+    };
+    emitState('create', [], null, pathResolution);
+    return { ...row, pathResolution };
+  };
+
+  const listRecords = async () => {
+    const rows = store.list();
+    const grouped = new Map();
+    for (const row of rows) {
+      const group = grouped.get(row.repoPath) ?? [];
+      grouped.set(row.repoPath, [...group, row]);
+    }
+    const errors = [];
+    const pathResolutions = [];
+    for (const [repoPath, group] of grouped) {
+      try {
+        const repoResolution = await resolvePathForRepo(repoPath);
+        const resolvedRepoPath = repoResolution.path;
+        const gitRows = await listWorktrees(resolvedRepoPath);
+        const existing = new Map();
+        for (const row of group) {
+          const worktreeResolution = await resolvePathForRepo(row.worktreePath);
+          pathResolutions.push({
+            repoPath: pathInfo(repoResolution),
+            worktreePath: pathInfo(worktreeResolution),
+          });
+          existing.set(row.worktreePath, await pathExists(worktreeResolution.path));
+        }
+        const reconciled = reconcileRecords(
+          group,
+          gitRows,
+          undefined,
+          (path) => existing.get(path) === true,
+        );
+        for (let index = 0; index < reconciled.length; index += 1) {
+          const next = reconciled[index];
+          if (
+            isRecord(next) &&
+            typeof next['status'] === 'string' &&
+            next['status'] !== group[index]?.status
+          ) {
+            store.setStatus(group[index].id, next['status']);
+          }
+        }
+      } catch (error) {
+        errors.push(`${repoPath}: ${messageOf(error)}`);
+      }
+    }
+    emitState('list', errors, null, pathResolutions.length > 0 ? pathResolutions : null);
+    return store.list();
+  };
+
+  const removeRecord = async (payload) => {
+    const row = findRecord(payload);
+    if (row === null) {
+      emitState('remove', ['找不到要删除的工作副本']);
+      return;
+    }
+    const deadline = row.undoDeadline ?? (row.mergedAt === null ? null : row.mergedAt + DAY_MS);
+    if (row.status === 'merged' && deadline !== null && Date.now() < deadline) {
+      emitState('remove', [
+        `合并后 24 小时撤销窗口内不能删除副本；撤销截止 ${formatTime(deadline)}`,
+      ]);
+      return;
+    }
+    const result = await removeWorktree({
+      repoPath: row.repoPath,
+      worktreePath: row.worktreePath,
+      // 文件接口删目录必须用基座授权作用域内的路径（git 解出的长路径是同一目录的另一个字面，
+      // 核 scope 会被判越界）；作用域内路径由插件私有数据目录 + 任务名重建。
+      fsPath: join(resources.dataDir, '工作副本', taskDirectory(row.taskId)),
+      branch: row.branch,
+    });
+    // 真副本没清干净就保留登记：之前删失败也照删记录，界面上“删了”，分支和目录还在。
+    if (result.errors.length > 0) {
+      emitState(
+        'remove',
+        result.errors.map((error) => formatErrors([error])),
+      );
+      return;
+    }
+    store.markUndoByWorktree(row.id, {
+      state: 'stale',
+      reason: '工作副本已删除，改动不在副本里',
+    });
+    store.remove(row.id);
+    emitState('remove');
+  };
+
+  // 双方案未选中的那份：保留登记记录用于回放，但按 M10 删除流程清掉真 worktree。
+  const discardRecord = async (payload) => {
+    const row = findRecord(payload);
+    if (row === null) {
+      emitState('discard', ['找不到要弃用的工作副本']);
+      return;
+    }
+    const result = await removeWorktree({
+      repoPath: row.repoPath,
+      worktreePath: row.worktreePath,
+      fsPath: join(resources.dataDir, '工作副本', taskDirectory(row.taskId)),
+      branch: row.branch,
+    });
+    if (result.errors.length > 0) {
+      emitState(
+        'discard',
+        result.errors.map((error) => formatErrors([error])),
+      );
+      return;
+    }
+    store.setStatus(row.id, 'discarded');
+    store.markUndoByWorktree(row.id, {
+      state: 'stale',
+      reason: '工作副本已弃用，改动不在副本里',
+    });
+    emitState('discard');
+  };
+
+  const setNoteRecord = (payload) => {
+    const row = findRecord(payload);
+    if (row === null) {
+      emitState('setNote', ['找不到工作副本']);
+      return;
+    }
+    store.setNote(row.id, str(payload['note']));
+    emitState('setNote');
+  };
+
+  const buildMergeInfo = (row, targetBranch, preview, diff, message) => ({
+    taskId: row.taskId,
+    targetBranch,
+    branch: row.branch,
+    clean: preview.clean,
+    tree: preview.tree,
+    conflicts: [...preview.conflicts],
+    stat: diff.stat,
+    files: [...diff.files],
+    ...(message === undefined ? {} : { message }),
+  });
+
+  const previewRecord = async (payload, op) => {
+    const row = findRecord(payload);
+    if (row === null) {
+      emitState(op, ['找不到工作副本']);
+      return null;
+    }
+    const targetBranch = str(payload['targetBranch'], 'main');
+    const preview = await previewMerge(row.repoPath, targetBranch, row.branch);
+    const diff = await diffChanges(row.repoPath, targetBranch, row.branch);
+    const info = buildMergeInfo(row, targetBranch, preview, diff);
+    const errors = preview.clean
+      ? []
+      : [`预演有冲突，未合并；冲突文件：${preview.conflicts.join('、')}`];
+    if (!preview.clean) {
+      store.setStatus(row.id, 'needs_decision');
+    }
+    emitState(op, errors, info);
+    return { row, targetBranch, preview, diff, info };
+  };
+
+  const mergeRecord = async (payload) => {
+    const prepared = await previewRecord(payload, 'merge');
+    if (prepared === null || !prepared.preview.clean) {
+      return;
+    }
+    const { row, targetBranch, preview, diff } = prepared;
+    const result = await mergeWorktree({
+      repoPath: row.repoPath,
+      targetBranch,
+      branch: row.branch,
+      taskId: row.taskId,
+    });
+    const mergedAt = Date.now();
+    const undoDeadline = mergedAt + DAY_MS;
+    store.updateMerge(row.id, {
+      status: 'merged',
+      preMergeHead: result.preMergeHead,
+      mergedCommit: result.mergedCommit,
+      mergedAt,
+      undoDeadline,
+    });
+    // 任务通过后，副本里的写入已经进了主线：这些快照不再是可回滚的按钮。
+    store.markUndoByWorktree(row.id, {
+      state: 'merged',
+      reason: '任务已通过并合并，改动已并入主线',
+    });
+    const notice = mergeNotice(diff.files.length, undoDeadline);
+    emitState('merge', [], buildMergeInfo(row, targetBranch, preview, diff, notice));
+  };
+
+  const undoRecord = async (payload) => {
+    const row = findRecord(payload);
+    if (row === null) {
+      emitState('undo', ['找不到工作副本']);
+      return;
+    }
+    const targetBranch = str(payload['targetBranch'], 'main');
+    const result = await undoMerge({
+      repoPath: row.repoPath,
+      targetBranch,
+      preMergeHead: row.preMergeHead,
+      mergedCommit: row.mergedCommit,
+      mergedAt: row.mergedAt,
+    });
+    store.updateMerge(row.id, {
+      status: 'active',
+      preMergeHead: null,
+      mergedCommit: null,
+      mergedAt: null,
+      undoDeadline: null,
+    });
+    emitState('undo', [], {
+      taskId: row.taskId,
+      targetBranch,
+      branch: row.branch,
+      clean: true,
+      tree: result.head,
+      conflicts: [],
+      stat: '',
+      files: [],
+      message: `已撤销合并，目标分支回到 ${result.head}`,
+    });
+  };
+
+  /**
+   * 撤销单条写入：快照、路径、内容哈希三样都对上才动文件；恢复会覆盖或删除，先走审批卡。
+   * 合并过的条目状态已是 merged，这里不会再给按钮，避免把主线改动假装能回滚。
+   */
+  const undoWriteRecord = async (payload) => {
+    const id = str(payload['id']);
+    const entry = id === '' ? null : store.getUndo(id);
+    if (entry === null) {
+      emitState('undoWrite', ['找不到这条撤销记录']);
+      return;
+    }
+    const row = store.getById(entry.worktreeId);
+    if (row === null) {
+      emitState('undoWrite', ['工作副本已删除，这条记录不能撤销']);
+      return;
+    }
+    const validate = async () =>
+      canUndoWrite({
+        entry,
+        row,
+        currentText: await readCurrentText(row, entry.path),
+        now: Date.now(),
+      });
+    let checked = await validate();
+    if (!checked.ok) {
+      emitState('undoWrite', [checked.reason]);
+      return;
+    }
+    if (entry.risk === 'danger') {
+      const approvalId = `wt-undo-${entry.id}-${newUndoId()}`;
+      ctx.emit(APPROVAL_COMMAND_EVENT, {
+        type: APPROVAL_COMMAND_EVENT,
+        pluginId: PLUGIN_ID,
+        op: 'enqueue',
+        sessionId: APPROVAL_SESSION,
+        taskId: entry.taskId,
+        approvalId,
+        card: buildUndoApprovalCard(entry, row, approvalId),
+      });
+      const decision = await new Promise((resolveDecision) => {
+        pendingUndoApprovals.set(approvalId, resolveDecision);
+      });
+      if (!decision.allowed) {
+        audit(entry.taskId, approvalId, 'path', {
+          action: 'worktree_undo_denied',
+          entryId: entry.id,
+          path: entry.path,
+          reason: decision.reason,
+        });
+        emitState('undoWrite', [], null, null, '撤销没成：审批没通过，文件保持原样');
+        return;
+      }
+      // 批准到执行之间用户可能又改了文件，执行前再核一次，不能拿旧哈希覆盖新内容。
+      checked = await validate();
+      if (!checked.ok) {
+        emitState('undoWrite', [checked.reason]);
+        return;
+      }
+    }
+    const fs = worktreeFs(row);
+    if (entry.beforeText === null) {
+      await fs.remove(entry.path);
+    } else {
+      await fs.writeTextAtomic(entry.path, entry.beforeText);
+    }
+    store.updateUndo(entry.id, { state: 'undone', reason: '已撤销', undoneAt: Date.now() });
+    audit(entry.taskId, `wt-undo-${entry.id}`, 'path', {
+      action: 'worktree_undo',
+      entryId: entry.id,
+      path: entry.path,
+      kind: entry.kind,
+      beforeHash: entry.beforeHash,
+      afterHash: entry.afterHash,
+    });
+    emitState('undoWrite', [], null, null, `已撤销：${entry.relativePath}`);
+  };
+
+  /** 越界披露才用无作用域的受控文件句柄；副本内的写入一律走 ctx.fs(scope)。 */
+  const writeResourceFile = async (path, text) => {
+    const handle = await resources.file.open(path);
+    try {
+      await handle.write(text);
+    } finally {
+      handle.dispose();
+    }
+  };
+
+  const requestDisclosure = async (
+    row,
+    originalPath,
+    target,
+    targetResolution,
+    check,
+    text,
+    approvalId,
+  ) => {
+    const card = {
+      id: `card-${approvalId}`,
+      taskId: row.taskId,
+      approvalId,
+      source: 'member',
+      type: DISCLOSURE_APPROVAL_TYPE,
+      category: DISCLOSURE_APPROVAL_TYPE,
+      command: `write ${target}`,
+      paths: [originalPath, check.normalizedPath],
+      workCopy: row.worktreePath,
+      reversible: true,
+      why: '写操作落在工作副本外，需要披露后执行',
+      ifNot: '不披露直接写可能改到工作副本外的文件',
+      alternative: '撤销方式：这次越界写入不进撤回中心，需按审批记录手工处理，别自动猜用户文件',
+      sessionSkipAvailable: false,
+    };
+    ctx.emit(APPROVAL_COMMAND_EVENT, {
+      type: APPROVAL_COMMAND_EVENT,
+      pluginId: PLUGIN_ID,
+      op: 'enqueue',
+      sessionId: APPROVAL_SESSION,
+      taskId: row.taskId,
+      approvalId,
+      card,
+    });
+
+    const decision = await new Promise((resolveDecision) => {
+      pendingDisclosures.set(approvalId, resolveDecision);
+    });
+    if (decision.allowed) {
+      await writeResourceFile(target, text);
+      recordNonUndoableRecord(row, {
+        tool: 'worktree-write-outside',
+        label: `写入工作副本外 ${check.relativePath}`,
+        reason: '不可撤回：文件在工作副本外，没有副本检查点可以恢复',
+        paths: [target],
+        relativePath: check.relativePath,
+      });
+      audit(row.taskId, approvalId, 'disclosure', {
+        allowed: true,
+        path: originalPath,
+        normalizedPath: check.normalizedPath,
+        workCopy: row.worktreePath,
+        reason: decision.reason,
+      });
+      emitPath({
+        taskId: row.taskId,
+        path: originalPath,
+        result: 'disclosed',
+        normalizedPath: check.normalizedPath,
+        relativePath: check.relativePath,
+        reason: '披露批准后已执行',
+        pathResolution: pathInfo(targetResolution),
+        normalized: targetResolution.normalized,
+        approvalId,
+      });
+    } else {
+      audit(row.taskId, approvalId, 'disclosure', {
+        allowed: false,
+        path: originalPath,
+        normalizedPath: check.normalizedPath,
+        workCopy: row.worktreePath,
+        reason: decision.reason,
+      });
+      emitPath({
+        taskId: row.taskId,
+        path: originalPath,
+        result: 'outside',
+        normalizedPath: check.normalizedPath,
+        relativePath: check.relativePath,
+        reason: '披露被拒绝，未执行',
+        pathResolution: pathInfo(targetResolution),
+        normalized: targetResolution.normalized,
+        approvalId,
+      });
+    }
+    emitState('write');
+  };
+
+  const checkRecordPath = async (payload, shouldWrite) => {
+    const row = findRecord(payload);
+    if (row === null) {
+      emitState(shouldWrite ? 'write' : 'checkPath', ['找不到工作副本']);
+      return;
+    }
+    const path = str(payload['path']);
+    if (path === '') {
+      emitState(shouldWrite ? 'write' : 'checkPath', ['缺少 path']);
+      return;
+    }
+    // 命令层是 async：先把用户给的（可能带短名的）路径解成长路径，再交给同步白名单判断。
+    const targetResolution = await resolvePathForRepo(path, row.worktreePath);
+    const target = targetResolution.path;
+    const check = checkWritePath({
+      worktreePath: row.worktreePath,
+      candidatePath: target,
+      allowedPaths: row.allowedPaths,
+    });
+    const approvalId =
+      shouldWrite && check.result === 'outside'
+        ? `wt-disclosure-${row.id}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+        : undefined;
+    emitPath({
+      taskId: row.taskId,
+      path,
+      ...check,
+      pathResolution: pathInfo(targetResolution),
+      normalized: targetResolution.normalized,
+      ...(approvalId === undefined ? {} : { approvalId }),
+    });
+    if (check.result === 'blocked') {
+      auditBlocked(row.taskId, path, check.normalizedPath, check.reason);
+    }
+    if (shouldWrite && check.result === 'allowed') {
+      const text = str(payload['text']);
+      const beforeText = await readCurrentText(row, target);
+      if (
+        !isTextSnapshotSafe(text) ||
+        snapshotTooLarge(text) ||
+        !isTextSnapshotSafe(beforeText ?? '') ||
+        snapshotTooLarge(beforeText)
+      ) {
+        emitState('write', [
+          '目标文件不是可留快照的纯文本或超过 256 KB，这次没写；不能留假撤销记录',
+        ]);
+        return;
+      }
+      await createCheckpointRecord(row, {
+        tool: 'worktree-write',
+        label: `写入 ${check.relativePath} 前检查点`,
+      });
+      const afterText = await worktreeFs(row)
+        .writeText(target, text)
+        .then(() => readCurrentText(row, target));
+      if (afterText === null) {
+        emitState('write', ['文件写完读不回来，没留下撤销快照']);
+        return;
+      }
+      const { kind, risk } = classifyWrite(beforeText);
+      const createdAt = nextUndoTimestamp();
+      store.insertUndo({
+        id: newUndoId(),
+        worktreeId: row.id,
+        taskId: row.taskId,
+        memberId: row.memberId,
+        path: target,
+        relativePath: check.relativePath,
+        kind,
+        risk,
+        state: 'available',
+        reason: '',
+        beforeText,
+        afterText,
+        beforeHash: beforeText === null ? null : sha256(beforeText),
+        afterHash: sha256(afterText),
+        createdAt,
+        deadline: createdAt + UNDO_WINDOW_MS,
+        undoneAt: null,
+      });
+      emitState('write');
+      return;
+    }
+    if (shouldWrite && check.result === 'outside') {
+      await requestDisclosure(
+        row,
+        path,
+        target,
+        targetResolution,
+        check,
+        str(payload['text']),
+        approvalId,
+      );
+      return;
+    }
+    emitState(shouldWrite ? 'write' : 'checkPath');
+  };
+
+  // 命令入口是事件回调，基座不 await：连点两下删除会两条命令同时跑 git，抢
+  // .git/packed-refs.lock 后 branch -D 报 "could not delete reference"，分支留在仓库里。
+  // 统一排队串行执行，同一个仓库的命令不会互相踩。
+  let commandQueue = Promise.resolve();
+  const enqueueCommand = (run) => {
+    const next = commandQueue.then(run, run);
+    commandQueue = next.catch(() => undefined);
+    return next;
+  };
+
+  // requestDisclosure 与路径事件共用同一个 approvalId，界面据此把披露卡和写操作对上。
+  ctx.effect(() => {
+    const stop = ctx.on(WORKTREES_COMMAND_EVENT, async (payload) => {
+      if (!isRecord(payload)) {
+        return;
+      }
+      await enqueueCommand(async () => {
+        const op = str(payload['op']);
+        try {
+          switch (op) {
+            case 'state':
+            case 'undoHistory':
+              emitState('state');
+              return;
+            case 'create':
+              await createRecord(payload);
+              return;
+            case 'list':
+              await listRecords();
+              return;
+            case 'remove':
+              await removeRecord(payload);
+              return;
+            case 'discard':
+              await discardRecord(payload);
+              return;
+            case 'setNote':
+              setNoteRecord(payload);
+              return;
+            case 'write':
+              await checkRecordPath(payload, true);
+              return;
+            case 'checkPath':
+              await checkRecordPath(payload, false);
+              return;
+            case 'previewMerge':
+              await previewRecord(payload, 'previewMerge');
+              return;
+            case 'diff': {
+              const row = findRecord(payload);
+              if (row === null) {
+                emitState('diff', ['找不到工作副本']);
+                return;
+              }
+              const targetBranch = str(payload['targetBranch'], 'main');
+              const diff = await diffChanges(row.repoPath, targetBranch, row.branch);
+              emitState('diff', [], {
+                taskId: row.taskId,
+                targetBranch,
+                branch: row.branch,
+                clean: true,
+                tree: '',
+                conflicts: [],
+                stat: diff.stat,
+                files: [...diff.files],
+              });
+              return;
+            }
+            case 'merge':
+              await mergeRecord(payload);
+              return;
+            case 'undo':
+              await undoRecord(payload);
+              return;
+            case 'checkpoint': {
+              const row = findRecord(payload);
+              if (row === null) {
+                emitState('checkpoint', ['找不到工作副本']);
+                return;
+              }
+              await createCheckpointRecord(row, payload);
+              emitState('checkpoint');
+              return;
+            }
+            case 'recordNonUndoable': {
+              const row = findRecord(payload);
+              if (row === null) {
+                emitState('recordNonUndoable', ['找不到工作副本']);
+                return;
+              }
+              recordNonUndoableRecord(row, payload);
+              emitState('recordNonUndoable');
+              return;
+            }
+            case 'previewUndoCheckpoint': {
+              const id = str(payload['id']);
+              const entry = id === '' ? null : store.getUndo(id);
+              const row = entry === null ? null : store.getById(entry.worktreeId);
+              if (entry === null || row === null || !isCheckpointRecord(entry)) {
+                emitState('previewUndoCheckpoint', ['找不到这条检查点']);
+                return;
+              }
+              try {
+                const preview = await buildCheckpointPreview(entry, row);
+                emitState('previewUndoCheckpoint', [], null, null, '', preview);
+              } catch (error) {
+                emitState('previewUndoCheckpoint', [messageOf(error)]);
+              }
+              return;
+            }
+            case 'undoCheckpoint':
+              await undoCheckpointRecord(payload);
+              return;
+            case 'undoWrite':
+              await undoWriteRecord(payload);
+              return;
+            default:
+              emitState(op, [`未知工作副本命令：${op}`]);
+          }
+        } catch (error) {
+          emitState(op, [messageOf(error)]);
+        }
+      });
+    });
+    return stop;
+  }, 'worktrees:commands');
+
+  emitState('ready');
+}

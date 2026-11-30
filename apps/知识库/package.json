@@ -1,0 +1,12 @@
+{
+  "name": "@feng/knowledge-base",
+  "version": "0.1.0",
+  "license": "MIT",
+  "private": true,
+  "description": "本地知识库的索引引擎：扫描 Markdown、按标题切块、写入 SQLite FTS5",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "index": "node --experimental-strip-types src/cli.ts --config src/范围.默认.json"
+  }
+}

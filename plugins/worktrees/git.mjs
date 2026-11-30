@@ -1,0 +1,469 @@
+import { dirname, join } from 'node:path';
+import { normalizePath, resolvePathForRepo } from './paths.mjs';
+
+const UNDO_WINDOW_MS = 24 * 60 * 60 * 1000;
+const EXEC_TIMEOUT_MS = 30_000;
+
+/** 每条 git 命令都必须带的跨平台配置。 */
+export const GIT_PREFIX = ['-c', 'core.longpaths=true', '-c', 'core.autocrlf=false'];
+
+let gitDeps = null;
+
+/**
+ * 插件入口把基座的 resources.exec / ctx.fs 注入进来；没有受控接口就不跑 git。
+ */
+export function configureGitDeps(deps = {}) {
+  const exec = deps.exec;
+  const fs = deps.fs;
+  if (exec === null || typeof exec?.run !== 'function') {
+    throw new Error('git 模块缺少受控 exec.run 接口');
+  }
+  if (
+    fs === null ||
+    typeof fs?.mkdir !== 'function' ||
+    typeof fs?.exists !== 'function' ||
+    typeof fs?.remove !== 'function'
+  ) {
+    throw new Error('git 模块缺少受控文件接口');
+  }
+  gitDeps = { exec, fs, timer: deps.timer ?? null };
+}
+
+function requireGitDeps() {
+  if (gitDeps === null) {
+    throw new Error('git 模块尚未注入受控接口');
+  }
+  return gitDeps;
+}
+
+async function ensureDir(path) {
+  await requireGitDeps().fs.mkdir(path, { recursive: true });
+}
+
+async function pathExists(path) {
+  return await requireGitDeps().fs.exists(path);
+}
+
+async function removePath(path) {
+  await requireGitDeps().fs.remove(path, { recursive: true, force: true });
+}
+
+export function formatCommand(args) {
+  return `git ${args.map((arg) => JSON.stringify(arg)).join(' ')}`;
+}
+
+function stderrTail(value) {
+  const lines = String(value ?? '')
+    .split(/\r?\n/)
+    .filter((line) => line.trim() !== '');
+  return lines.slice(-20).join('\n');
+}
+
+function gitError(args, code, stderr, cause) {
+  return new Error(
+    `git 命令失败\n命令: ${formatCommand(args)}\n退出码: ${code}\nstderr（末 20 行）:\n${stderrTail(stderr) || '(空)'}`,
+    cause === undefined ? undefined : { cause },
+  );
+}
+
+/**
+ * Windows 上同一仓库并发跑 git 会抢 .git/*.lock：packed-refs.lock / index.lock 被占时
+ * git 直接以 1 退出（stderr 里是 could not delete reference / Another git process）。
+ * 这类失败是瞬时的，等锁释放重跑即可，不属于真错误。
+ */
+const LOCK_CONTENTION_PATTERN =
+  /could not delete reference|packed-refs\.lock|index\.lock|shallow\.lock|Another git process seems to be running|File exists/i;
+const LOCK_RETRY_DELAYS_MS = [60, 150, 320, 640];
+
+/** 走基座的 resources.timer（卸载时随插件释放）；没注入就不等，直接重试。 */
+function delay(ms) {
+  const timer = gitDeps?.timer;
+  if (typeof timer?.setTimeout !== 'function') {
+    return Promise.resolve();
+  }
+  return new Promise((resolveDelay) => {
+    timer.setTimeout(resolveDelay, ms);
+  });
+}
+
+function isLockContention(result) {
+  if (result.code === 0 || result.timedOut === true) {
+    return false;
+  }
+  return LOCK_CONTENTION_PATTERN.test(result.stderr);
+}
+
+/** 保留退出码，给 merge-tree 的 0/1/其他三种结果分别处理。 */
+export async function runGitWithStatus(args, options = {}) {
+  const { exec } = requireGitDeps();
+  const fullArgs = [...GIT_PREFIX, ...args];
+  const cwd = options.cwd === undefined ? undefined : (await resolvePathForRepo(options.cwd)).path;
+  const retries = options.lockRetries ?? LOCK_RETRY_DELAYS_MS.length;
+  let result;
+  for (let attempt = 0; ; attempt += 1) {
+    result = await exec.run('git', fullArgs, {
+      ...(cwd === undefined ? {} : { cwd }),
+      timeoutMs: options.timeoutMs ?? EXEC_TIMEOUT_MS,
+    });
+    if (attempt >= retries || !isLockContention(result)) {
+      break;
+    }
+    await delay(LOCK_RETRY_DELAYS_MS[Math.min(attempt, LOCK_RETRY_DELAYS_MS.length - 1)]);
+  }
+  const stderr = result.stderr ?? '';
+  if (result.timedOut === true) {
+    return { code: 'unknown', stdout: result.stdout ?? '', stderr: `${stderr}\n命令超时` };
+  }
+  return {
+    code: result.code === null ? 'unknown' : result.code,
+    stdout: result.stdout ?? '',
+    stderr,
+  };
+}
+
+/** 不经过 shell，直接调用系统 git；失败时带命令参数、退出码和 stderr 末 20 行。 */
+export async function runGit(args, options = {}) {
+  const fullArgs = [...GIT_PREFIX, ...args];
+  const result = await runGitWithStatus(args, options);
+  if (result.code !== 0) {
+    throw gitError(fullArgs, result.code, result.stderr);
+  }
+  return result.stdout;
+}
+
+export async function gitHead(repoPath) {
+  return (await runGit(['rev-parse', 'HEAD'], { cwd: repoPath })).trim();
+}
+
+export async function currentBranch(repoPath) {
+  return (await runGit(['symbolic-ref', '--short', 'HEAD'], { cwd: repoPath })).trim();
+}
+
+export async function listBranches(repoPath) {
+  const output = await runGit(['for-each-ref', '--format=%(refname:short)', 'refs/heads/'], {
+    cwd: repoPath,
+  });
+  return output
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+}
+
+export function parseWorktreeList(output) {
+  const blocks = output.split(/\r?\n\r?\n/);
+  const result = [];
+  for (const block of blocks) {
+    let path = '';
+    let head = '';
+    let branch = '';
+    let prunable = false;
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith('worktree ')) {
+        path = line.slice('worktree '.length).trim();
+      } else if (line.startsWith('HEAD ')) {
+        head = line.slice('HEAD '.length).trim();
+      } else if (line.startsWith('branch ')) {
+        branch = line.slice('branch refs/heads/'.length);
+      } else if (line.startsWith('prunable ')) {
+        prunable = true;
+      }
+    }
+    if (path !== '') {
+      result.push({ path, head, branch, prunable });
+    }
+  }
+  return result;
+}
+
+export async function listWorktrees(repoPath) {
+  return parseWorktreeList(await runGit(['worktree', 'list', '--porcelain'], { cwd: repoPath }));
+}
+
+export async function addWorktree(options) {
+  const worktreePath = (await resolvePathForRepo(options.worktreePath)).path;
+  await ensureDir(dirname(options.worktreePath));
+  await runGit(['worktree', 'add', '-b', options.branch, worktreePath, options.baseRef], {
+    cwd: options.repoPath,
+  });
+  // 建好后再解一次：新 worktree 已是 git 工作树，能把短路径映射成长路径。
+  await resolvePathForRepo(options.worktreePath);
+}
+
+/** 把主仓库各包已装的依赖链进工作副本，避免每次派活离线安装一遍。 */
+export async function linkWorktreeDependencies(options) {
+  const manifests = await runGit(
+    ['ls-files', '-z', '--', 'package.json', ':(glob)**/package.json'],
+    { cwd: options.repoPath },
+  );
+  const directories = new Set(['']);
+  for (const manifest of manifests.split('\0').filter(Boolean)) {
+    if (manifest.includes('/node_modules/')) continue;
+    const slash = manifest.lastIndexOf('/');
+    directories.add(slash === -1 ? '' : manifest.slice(0, slash));
+  }
+  const linked = [];
+  for (const directory of directories) {
+    const source = join(options.repoPath, directory, 'node_modules');
+    if (!(await options.fs.exists(source))) continue;
+    const target = join(options.worktreePath, directory, 'node_modules');
+    await options.fs.linkDirectory(target, source);
+    linked.push(directory === '' ? '.' : directory);
+  }
+  return linked;
+}
+
+const REMOVE_DIR_RETRY_DELAYS_MS = [80, 200, 400];
+
+/**
+ * git worktree remove --force 在 Windows 上会把目录留在原地（文件句柄未释放、杀软/索引
+ * 服务正扫），这时只能自己删；删不掉就等一小会儿再删一次，别把“没删干净”当成功。
+ */
+async function removeDirectoryWithRetry(path) {
+  for (let attempt = 0; ; attempt += 1) {
+    if (!(await pathExists(path))) {
+      return;
+    }
+    try {
+      await removePath(path);
+    } catch (error) {
+      if (attempt >= REMOVE_DIR_RETRY_DELAYS_MS.length) {
+        throw error;
+      }
+      await delay(
+        REMOVE_DIR_RETRY_DELAYS_MS[Math.min(attempt, REMOVE_DIR_RETRY_DELAYS_MS.length - 1)],
+      );
+      continue;
+    }
+    if (!(await pathExists(path))) {
+      return;
+    }
+    if (attempt >= REMOVE_DIR_RETRY_DELAYS_MS.length) {
+      throw new Error(`目录删不掉：${path}`);
+    }
+    await delay(
+      REMOVE_DIR_RETRY_DELAYS_MS[Math.min(attempt, REMOVE_DIR_RETRY_DELAYS_MS.length - 1)],
+    );
+  }
+}
+
+/** 目录/登记本来就不在了不算失败：这种“不用删”的报错不能混进 errors。 */
+const ALREADY_GONE_PATTERN =
+  /is not a working tree|not a git repository|No such file or directory|系统找不到指定的路径|fatal: '.*' is not a working tree/i;
+
+function isAlreadyGone(error) {
+  return ALREADY_GONE_PATTERN.test(error instanceof Error ? error.message : String(error));
+}
+
+export async function removeWorktree(options) {
+  const errors = [];
+  const step = async (name, action) => {
+    try {
+      await action();
+    } catch (error) {
+      if (isAlreadyGone(error)) {
+        return;
+      }
+      errors.push({ step: name, message: error instanceof Error ? error.message : String(error) });
+    }
+  };
+  const worktreePath = (await resolvePathForRepo(options.worktreePath)).path;
+
+  await step('git worktree remove', async () => {
+    await runGit(['worktree', 'remove', '--force', worktreePath], {
+      cwd: options.repoPath,
+    });
+  });
+
+  // 文件接口按基座授权作用域内的路径走：git 解出来的长路径和基座授的短路径（8.3）字面不同，
+  // 拿长路径核 scope 会被判越界，兜底删除就永远落空；服务端删副本时把作用域内路径传进来。
+  try {
+    await removeDirectoryWithRetry(options.fsPath ?? options.worktreePath);
+  } catch (error) {
+    errors.push({
+      step: '删除目录',
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+
+  // 先把已消失的工作树登记清掉，再删分支：分支还挂在登记上时 branch -D 会被 git 拒。
+  await step('git worktree prune', async () => {
+    await runGit(['worktree', 'prune'], { cwd: options.repoPath });
+  });
+
+  if (options.branch.startsWith('pa/')) {
+    await step('git branch -D', async () => {
+      await runGit(['branch', '-D', options.branch], { cwd: options.repoPath });
+    });
+    // 以“分支真没了”为准收口，别只信某一步的退出码。
+    if (!errors.some((error) => error.step === 'git branch -D')) {
+      try {
+        const branches = await listBranches(options.repoPath);
+        if (branches.includes(options.branch)) {
+          errors.push({ step: 'git branch -D', message: `分支仍在：${options.branch}` });
+        }
+      } catch (error) {
+        errors.push({
+          step: '核对分支',
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+  }
+
+  return { errors };
+}
+
+/**
+ * 合并前预演：0 干净，1 冲突，其他退出码按出错处理。
+ * --name-only 下，冲突文件在第一行 tree 之后、第一个空行之前。
+ */
+export async function previewMerge(repoPath, targetBranch, worktreeBranch, options = {}) {
+  const args = ['merge-tree', '--write-tree', '--name-only', targetBranch, worktreeBranch];
+  const fullArgs = [...GIT_PREFIX, ...args];
+  const result = await runGitWithStatus(args, { cwd: repoPath, ...options });
+  const lines = result.stdout.split(/\r?\n/).map((line) => line.trim());
+  const tree = lines[0] ?? '';
+  if (result.code === 0) {
+    return { clean: true, tree, conflicts: [] };
+  }
+  if (result.code === 1) {
+    const conflicts = [];
+    for (const line of lines.slice(1)) {
+      if (line === '') {
+        break;
+      }
+      conflicts.push(line);
+    }
+    return { clean: false, tree, conflicts };
+  }
+  throw gitError(fullArgs, result.code, result.stderr);
+}
+
+/** 主仓库工作区未提交文件； porcelain 的每一行就是一个条目。 */
+export async function workingTreeChanges(repoPath) {
+  const output = await runGit(['status', '--porcelain'], { cwd: repoPath });
+  return output
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+}
+
+/** 改动对比：文件清单和逐文件增删行数，交主脑看，不改工作区。 */
+export async function diffChanges(repoPath, targetBranch, worktreeBranch) {
+  const range = `${targetBranch}...${worktreeBranch}`;
+  const [stat, names] = await Promise.all([
+    runGit(['diff', '--stat', range], { cwd: repoPath }),
+    runGit(['diff', '--name-only', range], { cwd: repoPath }),
+  ]);
+  const files = names
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+  return { stat: stat.trimEnd(), files };
+}
+
+/** 真合并：只在不脏且预演干净时调用，不替用户提交或暂存。 */
+export async function mergeWorktree(options) {
+  const { repoPath, targetBranch, branch, taskId } = options;
+  const activeBranch = await currentBranch(repoPath);
+  if (activeBranch !== targetBranch) {
+    throw new Error(`主仓库当前分支是 ${activeBranch}，不是目标分支 ${targetBranch}，拒绝合并`);
+  }
+  const changes = await workingTreeChanges(repoPath);
+  if (changes.length > 0) {
+    const firstTen = changes
+      .slice(0, 10)
+      .map((line) => `  ${line}`)
+      .join('\n');
+    throw new Error(`主仓库工作区不干净，拒绝合并；未提交文件（前 10 个）：\n${firstTen}`);
+  }
+  const preMergeHead = await gitHead(repoPath);
+  await runGit(['merge', '--no-ff', '-m', `合并 ${taskId}`, branch], { cwd: repoPath });
+  const mergedCommit = await gitHead(repoPath);
+  return { preMergeHead, mergedCommit };
+}
+
+/** 撤销：24 小时窗口内且目标分支没有新提交，才 reset --keep 回合并前。 */
+export async function undoMerge(options) {
+  const {
+    repoPath,
+    targetBranch,
+    preMergeHead,
+    mergedCommit,
+    mergedAt,
+    now = Date.now(),
+  } = options;
+  if (
+    typeof mergedAt !== 'number' ||
+    !Number.isFinite(mergedAt) ||
+    now < mergedAt ||
+    now - mergedAt > UNDO_WINDOW_MS
+  ) {
+    throw new Error('已过合并后 24 小时撤销窗口，拒绝撤销');
+  }
+  if (typeof preMergeHead !== 'string' || preMergeHead === '') {
+    throw new Error('缺少合并前 HEAD，拒绝撤销');
+  }
+  const activeBranch = await currentBranch(repoPath);
+  if (activeBranch !== targetBranch) {
+    throw new Error(`主仓库当前分支是 ${activeBranch}，不是目标分支 ${targetBranch}，拒绝撤销`);
+  }
+  const head = await gitHead(repoPath);
+  if (typeof mergedCommit !== 'string' || mergedCommit === '' || head !== mergedCommit) {
+    throw new Error('目标分支在合并后已有新提交，拒绝撤销');
+  }
+  await runGit(['reset', '--keep', preMergeHead], { cwd: repoPath });
+  return { head: await gitHead(repoPath) };
+}
+
+/**
+ * 把工作副本当前内容写成一棵 git tree：暂存区、已修改和未跟踪文件都收，忽略文件不收。
+ * 先记下原索引再 add -A，写完 finally 读回原索引；检查点不偷改成员本来准备提交的暂存状态。
+ */
+export async function snapshotWorktree(worktreePath) {
+  const indexTree = (await runGit(['write-tree'], { cwd: worktreePath })).trim();
+  try {
+    await runGit(['add', '-A'], { cwd: worktreePath });
+    return (await runGit(['write-tree'], { cwd: worktreePath })).trim();
+  } finally {
+    await runGit(['read-tree', indexTree], { cwd: worktreePath });
+  }
+}
+
+/** 两棵工作副本快照的差异文件；-z 避免空格和中文路径被截断。 */
+export async function diffWorktreeTrees(worktreePath, leftTree, rightTree) {
+  const output = await runGit(['diff', '--name-only', '-z', leftTree, rightTree], {
+    cwd: worktreePath,
+  });
+  return output
+    .split('\0')
+    .map((path) => path.trim())
+    .filter((path) => path !== '')
+    .sort();
+}
+
+/**
+ * 回到检查点：工作区换成检查点那棵树，之后新建、没被忽略的文件删掉，被忽略的不动；
+ * 最后把暂存区退回 HEAD，免得检查点里原本没跟踪的文件变成「已暂存」。
+ */
+export async function restoreWorktreeCheckpoint(worktreePath, tree) {
+  await runGit(['read-tree', '--reset', '-u', tree], { cwd: worktreePath });
+  await runGit(['clean', '-fd'], { cwd: worktreePath });
+  await runGit(['reset', '-q'], { cwd: worktreePath });
+}
+
+export async function worktreeHasConflicts(worktreePath) {
+  const output = await runGit(['ls-files', '-u'], { cwd: worktreePath });
+  return output.trim() !== '';
+}
+
+export async function gitTreeExists(worktreePath, tree) {
+  const result = await runGitWithStatus(['cat-file', '-e', `${tree}^{tree}`], {
+    cwd: worktreePath,
+  });
+  return result.code === 0;
+}
+
+export function sameGitPath(left, right) {
+  return normalizePath(left) === normalizePath(right);
+}

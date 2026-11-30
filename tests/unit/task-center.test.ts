@@ -1,0 +1,618 @@
+import { describe, expect, it } from 'vitest';
+import {
+  accept,
+  attachWorktree,
+  cancel,
+  claim,
+  createCenter,
+  current,
+  edit,
+  followUpOf,
+  LEASE_MS,
+  mergeDone,
+  publish,
+  reassign,
+  reject,
+  requeue,
+  scopesOverlap,
+  sessionFailed,
+  setPaused,
+  SCHEDULER_AWAY_MS,
+  snapshotOf,
+  stuck,
+  submit,
+  sweep,
+  taskCard,
+  viewCenter,
+  type Center,
+  type CenterSnapshot,
+} from '../../plugins/task-board/center.mjs';
+
+const scheduler = { role: 'scheduler', memberId: 'main-brain' } as const;
+const dispatcher = { role: 'dispatcher' } as const;
+const user = { role: 'user' } as const;
+const NOW = 1_000_000;
+
+function leaf(extra: Record<string, unknown> = {}) {
+  return {
+    title: '改登录页',
+    goal: '登录按钮点了有反应',
+    repoPath: 'D:/仓库',
+    writeScope: ['src/login'],
+    steps: ['改 src/login/Button.tsx 的点击处理', '跑单测'],
+    verify: 'npx vitest run src/login',
+    ...extra,
+  };
+}
+
+function published(center: Center, extra: Record<string, unknown> = {}): string {
+  const result = publish(center, scheduler, leaf(extra), NOW);
+  expect(result.error).toBe('');
+  return result.task!.id;
+}
+
+function claimFor(center: Center, memberId: string, sessionId = `${memberId}-s1`) {
+  return claim(center, dispatcher, { memberId, sessionId }, NOW);
+}
+
+describe('任务中心：发布和改', () => {
+  it('写得不够清楚的不让发布：缺什么写什么', () => {
+    const center = createCenter();
+    const result = publish(center, scheduler, { title: '改一下', writeScope: [] }, NOW);
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('要做成什么');
+    expect(result.error).toContain('步骤');
+    expect(result.error).toContain('怎么验');
+    expect(result.error).toContain('改哪些文件');
+    // 只读的活不用写范围。
+    expect(publish(center, scheduler, leaf({ writeScope: [], readOnly: true }), NOW).ok).toBe(true);
+  });
+
+  it('只有调度能发布和改，辅助蜂群、派活程序、用户都不行', () => {
+    const center = createCenter();
+    expect(publish(center, { role: 'executor', memberId: 'feng' }, leaf(), NOW).error).toContain(
+      '执行不能做这件事',
+    );
+    expect(publish(center, { role: 'dispatcher' }, leaf(), NOW).ok).toBe(false);
+    expect(publish(center, user, leaf(), NOW).ok).toBe(false);
+    expect(publish(center, scheduler, leaf(), NOW).ok).toBe(true);
+  });
+
+  it('往下拆：上级变成分组不能领，领的是下级', () => {
+    const center = createCenter();
+    const parent = published(center);
+    const child = publish(center, scheduler, leaf({ parentId: parent, title: '下级' }), NOW);
+    expect(child.changed).toContain(parent);
+    const got = claimFor(center, 'feng');
+    expect(got.task?.id).toBe(child.task!.id);
+    expect(viewCenter(center, NOW).tasks.find((task) => task.id === parent)?.blocked).toBe(
+      '有下级，领下级',
+    );
+  });
+
+  it('依赖不许成环', () => {
+    const center = createCenter();
+    const a = published(center);
+    const b = published(center, { dependsOn: [a], writeScope: ['src/b'] });
+    const result = edit(
+      center,
+      scheduler,
+      { taskId: a, changes: { dependsOn: [b] }, note: '倒过来' },
+      NOW,
+    );
+    expect(result.error).toContain('成了环');
+  });
+
+  it('作废连下级一起作废，放开占着的文件', () => {
+    const center = createCenter();
+    const parent = published(center, { container: true });
+    const child = published(center, { parentId: parent });
+    claimFor(center, 'feng');
+    const result = cancel(center, scheduler, { taskId: parent, reason: '需求没了' }, NOW);
+    expect(result.changed.sort()).toEqual([child, parent].sort());
+    expect(center.tasks.get(child)?.claim).toBeNull();
+    expect(cancel(center, scheduler, { taskId: parent, reason: '' }, NOW).error).toContain('原因');
+  });
+});
+
+describe('任务中心：领', () => {
+  it('同一批文件同时只有一件在做：撞了就领下一件，前一件交了验收过才放开', () => {
+    const center = createCenter();
+    const first = published(center, { writeScope: ['src/login'] });
+    const clash = published(center, { writeScope: ['src/login/Button.tsx'] });
+    const other = published(center, { writeScope: ['src/home'] });
+    expect(claimFor(center, 'feng', 's1').task?.id).toBe(first);
+    expect(claimFor(center, 'feng', 's2').task?.id).toBe(other);
+    expect(claimFor(center, 'feng', 's3').empty).toBe(true);
+    expect(viewCenter(center, NOW).tasks.find((task) => task.id === clash)?.blocked).toContain(
+      '文件被',
+    );
+    submit(
+      center,
+      dispatcher,
+      { taskId: first, summary: '改好了', changedFiles: ['src/login/Button.tsx'] },
+      NOW,
+    );
+    // 交了还占着：等验收。
+    expect(claimFor(center, 'feng', 's3').empty).toBe(true);
+    accept(center, scheduler, { taskId: first }, NOW);
+    expect(claimFor(center, 'feng', 's3').task?.id).toBe(clash);
+  });
+
+  it('不同仓库的同名路径不算撞；整仓的写范围和谁都撞', () => {
+    expect(
+      scopesOverlap(
+        { repoPath: 'D:/甲', writeScope: ['src'] },
+        { repoPath: 'D:/乙', writeScope: ['src'] },
+      ),
+    ).toBe(false);
+    expect(
+      scopesOverlap(
+        { repoPath: 'D:/甲', writeScope: [''] },
+        { repoPath: 'd:\\甲', writeScope: ['docs/a.md'] },
+      ),
+    ).toBe(true);
+    expect(
+      scopesOverlap(
+        { repoPath: '', writeScope: ['src\\Login'] },
+        { repoPath: '', writeScope: ['src/login/x.ts'] },
+      ),
+    ).toBe(true);
+    expect(
+      scopesOverlap(
+        { repoPath: '', writeScope: ['src/log'] },
+        { repoPath: '', writeScope: ['src/login'] },
+      ),
+    ).toBe(false);
+  });
+
+  it('有先后的：前一件通过才能领后一件', () => {
+    const center = createCenter();
+    const first = published(center, { writeScope: ['a'] });
+    const second = published(center, { writeScope: ['b'], dependsOn: [first] });
+    expect(claimFor(center, 'feng', 's1').task?.id).toBe(first);
+    expect(claimFor(center, 'feng', 's2').empty).toBe(true);
+    expect(viewCenter(center, NOW).tasks.find((task) => task.id === second)?.blocked).toContain(
+      '等前面',
+    );
+    submit(center, dispatcher, { taskId: first, changedFiles: ['a/x'] }, NOW);
+    accept(center, scheduler, { taskId: first }, NOW);
+    expect(claimFor(center, 'feng', 's2').task?.id).toBe(second);
+  });
+
+  it('接着同一个会话：排在后面的、调度说接着或读写同一批文件的才接；要新会话、点名别人的不接', () => {
+    const center = createCenter();
+    const first = published(center, { writeScope: ['src/login'] });
+    const same = published(center, { writeScope: ['src/login/Form.tsx'], dependsOn: [first] });
+    const other = published(center, { writeScope: ['docs'], dependsOn: [first] });
+    const told = published(center, {
+      writeScope: ['docs/b'],
+      dependsOn: [first],
+      sessionPolicy: 'continue',
+    });
+    const fresh = published(center, {
+      writeScope: ['src/login/x'],
+      dependsOn: [first],
+      sessionPolicy: 'new',
+    });
+    expect(followUpOf(center, first, 'feng')).toBeNull();
+    claimFor(center, 'feng');
+    submit(center, dispatcher, { taskId: first, changedFiles: ['src/login/a.ts'] }, NOW);
+    accept(center, scheduler, { taskId: first }, NOW);
+    // 写同一批文件的先接；它领走以后，调度说了接着的接，没说又不沾边的、要新会话的不接。
+    expect(followUpOf(center, first, 'feng')?.id).toBe(same);
+    claim(center, dispatcher, { memberId: 'feng', sessionId: 'feng-s1', taskId: same }, NOW);
+    expect(followUpOf(center, first, 'feng')?.id).toBe(told);
+    edit(
+      center,
+      scheduler,
+      { taskId: told, changes: { pinnedMember: 'marvis' }, note: '换给 marvis' },
+      NOW,
+    );
+    expect(followUpOf(center, first, 'feng')).toBeNull();
+    expect(center.tasks.get(other)?.status).toBe('open');
+    expect(center.tasks.get(fresh)?.status).toBe('open');
+  });
+
+  it('工作副本的位置验收后还留着，接着做的带上从哪个提交开始', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng');
+    attachWorktree(
+      center,
+      dispatcher,
+      { taskId: id, worktreePath: 'D:/副本/t1', baseCommit: 'abc' },
+      NOW,
+    );
+    submit(center, dispatcher, { taskId: id, changedFiles: ['src/login/a.ts'] }, NOW);
+    accept(center, scheduler, { taskId: id }, NOW);
+    expect(center.tasks.get(id)?.claim).toBeNull();
+    expect(center.tasks.get(id)?.workspace).toEqual({
+      path: 'D:/副本/t1',
+      baseCommit: 'abc',
+      targetBranch: '',
+    });
+  });
+
+  it('一个会话手上有活就不能再领；点名的只给点名的人；暂停时谁都不领', () => {
+    const center = createCenter();
+    published(center, { writeScope: ['a'] });
+    const pinned = published(center, { writeScope: ['b'], pinnedMember: 'marvis' });
+    expect(claimFor(center, 'feng', 's1').ok).toBe(true);
+    expect(claimFor(center, 'feng', 's1').error).toContain('先交了再领');
+    expect(claimFor(center, 'feng', 's2').empty).toBe(true);
+    expect(setPaused(center, user, true, NOW).ok).toBe(true);
+    expect(claimFor(center, 'marvis', 'm1').error).toContain('暂停');
+    setPaused(center, user, false, NOW);
+    expect(claimFor(center, 'marvis', 'm1').task?.id).toBe(pinned);
+  });
+});
+
+describe('任务中心：交、验收、退回', () => {
+  it('需求改了：按旧版本交的当场退回，告诉它改了什么，补做后再交就收', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng');
+    edit(
+      center,
+      scheduler,
+      { taskId: id, changes: { verify: '再加端到端' }, note: '用户要求加端到端' },
+      NOW,
+    );
+    const stale = submit(center, dispatcher, { taskId: id, changedFiles: ['src/login/a.ts'] }, NOW);
+    expect(stale).toMatchObject({ ok: false, returned: true });
+    expect(stale.error).toContain('用户要求加端到端');
+    expect(center.tasks.get(id)?.status).toBe('claimed');
+    expect(
+      submit(center, dispatcher, { taskId: id, changedFiles: ['src/login/a.ts'] }, NOW).ok,
+    ).toBe(true);
+  });
+
+  it('已经交了再改需求：退回原人原会话照新版本补做', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng', 's9');
+    submit(center, dispatcher, { taskId: id, changedFiles: [] }, NOW);
+    const result = edit(
+      center,
+      scheduler,
+      { taskId: id, changes: { goal: '还要记住我' }, note: '加记住我' },
+      NOW,
+    );
+    expect(result.events.map((item) => item.kind)).toContain('returned_stale');
+    expect(center.tasks.get(id)).toMatchObject({
+      status: 'claimed',
+      claim: { sessionId: 's9', version: 2 },
+    });
+  });
+
+  it('改了写范围以外的文件当场退回；只读的活改了文件也退回', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng');
+    const outside = submit(
+      center,
+      dispatcher,
+      { taskId: id, changedFiles: ['src/login/a.ts', 'package.json'] },
+      NOW,
+    );
+    expect(outside.returned).toBe(true);
+    expect(outside.error).toContain('package.json');
+    const readOnly = published(center, { writeScope: [], readOnly: true });
+    claimFor(center, 'marvis');
+    expect(
+      submit(center, dispatcher, { taskId: readOnly, changedFiles: ['x.md'] }, NOW).error,
+    ).toContain('只读');
+  });
+
+  it('交了自动留下程序核过的产物、位置和差异；产物越界或位置不符当场退回', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng');
+    attachWorktree(
+      center,
+      dispatcher,
+      {
+        taskId: id,
+        memberId: 'feng',
+        sessionId: 'feng-s1',
+        worktreePath: 'D:/副本/t1',
+        baseCommit: 'base',
+      },
+      NOW,
+    );
+    const result = submit(
+      center,
+      dispatcher,
+      {
+        taskId: id,
+        changedFiles: ['src/login/a.ts', 'src/login/交付.md'],
+        artifacts: [
+          {
+            path: 'src/login/交付.md',
+            absolutePath: 'D:/副本/t1/src/login/交付.md',
+            type: '文档',
+            description: '程序从工作目录收集的新文档',
+          },
+        ],
+        diffs: { 'src/login/a.ts': '@@ -1 +1 @@\n-old\n+new' },
+      },
+      NOW,
+    );
+    expect(result.ok).toBe(true);
+    expect(center.tasks.get(id)?.submission).toMatchObject({
+      changedFiles: ['src/login/a.ts', 'src/login/交付.md'],
+      artifacts: [{ path: 'src/login/交付.md', absolutePath: 'D:/副本/t1/src/login/交付.md' }],
+      diffs: { 'src/login/a.ts': '@@ -1 +1 @@\n-old\n+new' },
+    });
+
+    const outside = published(center, { writeScope: ['docs'] });
+    claimFor(center, 'marvis');
+    const rejected = submit(
+      center,
+      dispatcher,
+      {
+        taskId: outside,
+        changedFiles: ['src/login/交付.md'],
+        artifacts: [
+          {
+            path: 'src/login/交付.md',
+            absolutePath: 'D:/仓库/src/login/交付.md',
+            type: '文档',
+            description: '新文档',
+          },
+        ],
+      },
+      NOW,
+    );
+    expect(rejected.returned).toBe(true);
+    expect(rejected.error).toContain('写范围');
+
+    const wrongLocation = published(center, { writeScope: ['src/other'] });
+    claimFor(center, 'feng');
+    const wrong = submit(
+      center,
+      dispatcher,
+      {
+        taskId: wrongLocation,
+        changedFiles: ['src/other/a.md'],
+        artifacts: [
+          {
+            path: 'src/other/a.md',
+            absolutePath: 'D:/别处/a.md',
+            type: '文档',
+            description: '新文档',
+          },
+        ],
+      },
+      NOW,
+    );
+    expect(wrong.returned).toBe(true);
+    expect(wrong.error).toContain('位置和工作目录不一致');
+  });
+
+  it('验收不过退回原人原会话，附检查输出；两次不过等调度换人或拆细', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng', 's1');
+    submit(center, dispatcher, { taskId: id, changedFiles: [] }, NOW);
+    reject(center, scheduler, { taskId: id, reason: '单测没过', output: 'FAIL a.test.ts' }, NOW);
+    expect(center.tasks.get(id)).toMatchObject({
+      status: 'claimed',
+      claim: { sessionId: 's1' },
+      attempt: 1,
+    });
+    expect(taskCard(center.tasks.get(id)!)).toContain('FAIL a.test.ts');
+    submit(center, dispatcher, { taskId: id, changedFiles: [] }, NOW);
+    reject(center, scheduler, { taskId: id, reason: '还是没过' }, NOW);
+    expect(center.tasks.get(id)).toMatchObject({ status: 'replan', claim: null, attempt: 2 });
+    reassign(center, scheduler, { taskId: id, memberId: 'marvis' }, NOW);
+    expect(center.tasks.get(id)).toMatchObject({
+      status: 'open',
+      pinnedMember: 'marvis',
+      attempt: 0,
+    });
+  });
+
+  it('下级都通过了，上级跟着通过', () => {
+    const center = createCenter();
+    const parent = published(center, { container: true });
+    const a = published(center, { parentId: parent, writeScope: ['a'] });
+    const b = published(center, { parentId: parent, writeScope: ['b'] });
+    for (const id of [a, b]) {
+      claim(center, dispatcher, { memberId: 'feng', sessionId: id, taskId: id }, NOW);
+      submit(center, dispatcher, { taskId: id, changedFiles: [] }, NOW);
+    }
+    accept(center, scheduler, { taskId: a }, NOW);
+    expect(center.tasks.get(parent)?.status).toBe('open');
+    const last = accept(center, scheduler, { taskId: b }, NOW);
+    expect(last.changed).toContain(parent);
+    expect(center.tasks.get(parent)?.status).toBe('accepted');
+  });
+
+  it('卡住交回调度，调度改写后放回队里', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng');
+    expect(stuck(center, dispatcher, { taskId: id, reason: '' }, NOW).error).toContain('卡在哪');
+    stuck(center, dispatcher, { taskId: id, reason: '找不到 Button.tsx' }, NOW);
+    expect(center.tasks.get(id)).toMatchObject({ status: 'stuck', claim: null });
+    edit(
+      center,
+      scheduler,
+      { taskId: id, changes: { steps: ['改 src/login/LoginButton.tsx'] }, note: '补了文件位置' },
+      NOW,
+    );
+    expect(center.tasks.get(id)?.status).toBe('open');
+  });
+
+  it('领和交只由派活做；辅助蜂群只能动自己领的那件', () => {
+    const center = createCenter();
+    const id = published(center);
+    const executor = { role: 'executor', memberId: 'feng' } as const;
+    expect(claim(center, executor, { memberId: 'feng' }, NOW).ok).toBe(false);
+    claimFor(center, 'feng');
+    expect(submit(center, executor, { taskId: id }, NOW).ok).toBe(false);
+    const result = stuck(
+      center,
+      { role: 'executor', memberId: 'marvis' },
+      { taskId: id, reason: '看不懂' },
+      NOW,
+    );
+    expect(result.error).toContain('是 feng 领的');
+  });
+});
+
+describe('任务中心：断线、失败、调度不在', () => {
+  it('到点没续租的标失联，放开文件，撞范围的那件就能领了', () => {
+    const center = createCenter();
+    const first = published(center, { writeScope: ['src'] });
+    const second = published(center, { writeScope: ['src/a'] });
+    claimFor(center, 'feng', 's1');
+    expect(sweep(center, NOW + LEASE_MS - 1).changed).toEqual([]);
+    const result = sweep(center, NOW + LEASE_MS + 1);
+    expect(result.changed).toEqual([first]);
+    expect(center.tasks.get(first)).toMatchObject({ status: 'lost', lastMemberId: 'feng' });
+    expect(
+      claim(center, dispatcher, { memberId: 'marvis', sessionId: 'm1' }, NOW + LEASE_MS + 2).task
+        ?.id,
+    ).toBe(second);
+  });
+
+  it('会话失败放回队里换人；没登录、额度用完的不再派给同一个人；失败满三次等重排', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng', 's1');
+    sessionFailed(center, dispatcher, { taskId: id, kind: 'quota', message: '额度用完' }, NOW);
+    expect(center.tasks.get(id)?.status).toBe('open');
+    expect(claimFor(center, 'feng', 's2').empty).toBe(true);
+    claimFor(center, 'marvis', 'm1');
+    sessionFailed(center, dispatcher, { taskId: id, kind: 'crashed' }, NOW);
+    claimFor(center, 'marvis', 'm2');
+    const third = sessionFailed(center, dispatcher, { taskId: id, kind: 'crashed' }, NOW);
+    expect(third.events[0]?.kind).toBe('replan');
+    expect(center.tasks.get(id)?.status).toBe('replan');
+  });
+
+  it('调度太久没动静界面标「调度不在」；在做的照做', () => {
+    const center = createCenter();
+    published(center);
+    claimFor(center, 'feng');
+    expect(viewCenter(center, NOW).schedulerAway).toBe(false);
+    expect(viewCenter(center, NOW + SCHEDULER_AWAY_MS + 1).schedulerAway).toBe(true);
+    expect(viewCenter(center, NOW + SCHEDULER_AWAY_MS + 1).counts.claimed).toBe(1);
+  });
+
+  it('通过后要并回去：并完之前排在后面的不开工；没并成的标出来，再验收一次就再并', () => {
+    const center = createCenter();
+    const first = published(center);
+    const second = published(center, { writeScope: ['docs'], dependsOn: [first] });
+    claimFor(center, 'feng');
+    attachWorktree(center, dispatcher, { taskId: first, worktreePath: 'D:/副本/t1' }, NOW);
+    submit(center, dispatcher, { taskId: first, changedFiles: ['src/login/a.ts'] }, NOW);
+    accept(center, scheduler, { taskId: first }, NOW);
+    expect(center.tasks.get(first)?.merge?.status).toBe('pending');
+    expect(viewCenter(center, NOW).tasks.find((task) => task.id === second)?.blocked).toContain(
+      '并回去',
+    );
+    expect(mergeDone(center, scheduler, { taskId: first, ok: true }, NOW).ok).toBe(false);
+    mergeDone(center, dispatcher, { taskId: first, ok: false, error: '冲突 src/login/a.ts' }, NOW);
+    expect(center.tasks.get(first)?.merge).toMatchObject({
+      status: 'blocked',
+      error: '冲突 src/login/a.ts',
+    });
+    expect(claimFor(center, 'marvis', 'm1').empty).toBe(true);
+    // 冲突解决后再验收一次：再并一次，并成了后面那件才能领。
+    expect(accept(center, scheduler, { taskId: first }, NOW).events[0]?.kind).toBe('merge_retry');
+    mergeDone(center, dispatcher, { taskId: first, ok: true }, NOW);
+    expect(claimFor(center, 'marvis', 'm1').task?.id).toBe(second);
+  });
+
+  it('验收过的再点验收：在并的说在并，并完的说已经通过；前面作废了的写明等主脑改依赖', () => {
+    const center = createCenter();
+    const first = published(center);
+    const second = published(center, { writeScope: ['docs'], dependsOn: [first] });
+    claimFor(center, 'feng');
+    attachWorktree(center, dispatcher, { taskId: first, worktreePath: 'D:/副本/t1' }, NOW);
+    submit(center, dispatcher, { taskId: first, changedFiles: ['src/login/a.ts'] }, NOW);
+    accept(center, scheduler, { taskId: first }, NOW);
+    expect(accept(center, scheduler, { taskId: first }, NOW).error).toBe(
+      '这件正在把改动并回去，等结果',
+    );
+    mergeDone(center, dispatcher, { taskId: first, ok: true }, NOW);
+    expect(accept(center, scheduler, { taskId: first }, NOW).error).toBe('这件已经验收通过了');
+    const third = published(center, { writeScope: ['lib'] });
+    const fourth = published(center, { writeScope: ['etc'], dependsOn: [third] });
+    cancel(center, scheduler, { taskId: third, reason: '不要了' }, NOW);
+    expect(viewCenter(center, NOW).tasks.find((task) => task.id === fourth)?.blocked).toContain(
+      '作废了',
+    );
+    expect(viewCenter(center, NOW).tasks.find((task) => task.id === second)?.blocked).toBe('');
+  });
+
+  it('只读的、没有工作副本的通过了不用并', () => {
+    const center = createCenter();
+    const id = published(center, { writeScope: [], readOnly: true });
+    claimFor(center, 'feng');
+    submit(center, dispatcher, { taskId: id, changedFiles: [] }, NOW);
+    accept(center, scheduler, { taskId: id }, NOW);
+    expect(center.tasks.get(id)?.merge).toBeNull();
+  });
+
+  it('会话不在了放回队里不算谁失败；退回次数照留', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng');
+    submit(center, dispatcher, { taskId: id, changedFiles: ['src/login/a.ts'] }, NOW);
+    reject(center, scheduler, { taskId: id, reason: '单测没过' }, NOW);
+    const result = requeue(center, dispatcher, { taskId: id, reason: '应用重启过' }, NOW);
+    expect(result.events[0]?.kind).toBe('requeued');
+    expect(center.tasks.get(id)).toMatchObject({ status: 'open', attempt: 1, failures: [] });
+    expect(taskCard(center.tasks.get(id)!)).toContain('上次没过：单测没过');
+    expect(requeue(center, scheduler, { taskId: id }, NOW).ok).toBe(false);
+  });
+
+  it('辅助蜂群按会话找手上那件，看任务卡不用写编号；别的会话的动不了', () => {
+    const center = createCenter();
+    const id = published(center);
+    claim(center, dispatcher, { memberId: 'feng', sessionId: 's1' }, NOW);
+    const mine = { role: 'executor', memberId: 'feng', sessionId: 's1' } as const;
+    expect(current(center, mine, {}).task?.id).toBe(id);
+    expect(current(center, { ...mine, sessionId: 's2' }, {}).error).toBe('你手上没有在做的任务');
+    expect(
+      stuck(center, { ...mine, sessionId: 's2' }, { taskId: id, reason: '看不懂' }, NOW).error,
+    ).toBe('这件是别的会话在做，不是你这个会话');
+    expect(stuck(center, mine, { reason: '看不懂' }, NOW).ok).toBe(true);
+  });
+
+  it('主脑点名换给谁，他在这件上的失败记录清掉，能再派给他', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng');
+    sessionFailed(
+      center,
+      dispatcher,
+      { taskId: id, kind: 'not_logged_in', message: '没登录' },
+      NOW,
+    );
+    expect(claimFor(center, 'feng', 's2').ok).toBe(false);
+    reassign(center, scheduler, { taskId: id, memberId: 'feng' }, NOW);
+    expect(center.tasks.get(id)?.failures).toEqual([]);
+    expect(claimFor(center, 'feng', 's2').task?.id).toBe(id);
+  });
+
+  it('存档里读不出来的编号不再用，序号丢了也不撞号', () => {
+    const center = createCenter({ tasks: [], reservedIds: ['t1', 't7'] });
+    expect(published(center)).toBe('t8');
+    const again = createCenter({ seq: 0, tasks: [{ ...center.tasks.get('t8')! }] });
+    expect(published(again)).toBe('t9');
+  });
+
+  it('存盘再读回来一模一样', () => {
+    const center = createCenter();
+    published(center);
+    claimFor(center, 'feng');
+    const again = createCenter(JSON.parse(JSON.stringify(snapshotOf(center))) as CenterSnapshot);
+    expect(viewCenter(again, NOW)).toEqual(viewCenter(center, NOW));
+  });
+});

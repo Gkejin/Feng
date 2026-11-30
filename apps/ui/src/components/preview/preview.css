@@ -1,0 +1,212 @@
+/*
+ * S26 预览窗格：外形同中栏那张纸，身是原生预览视图的占位格。
+ * 界面只在它上面画头、进度线和打不开时的人话；点击与画面都归原生视图。
+ */
+.preview-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--c-line-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--c-surface);
+}
+
+/* 中档、窄档：盖住中栏那张纸，同位置同大小。 */
+.preview-pane.is-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 120;
+}
+
+.preview-head {
+  flex: none;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--c-line-subtle);
+  color: var(--c-fg);
+}
+
+.preview-name {
+  flex: none;
+  max-width: 40%;
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.preview-path {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.preview-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* 置灰但仍能 Tab 到：禁用只写在语义上，不把按钮从焦点序列里拿掉。 */
+.preview-pane .icon-btn[aria-disabled='true'],
+.preview-pane .icon-btn[aria-disabled='true']:hover {
+  color: var(--c-fg) !important;
+  opacity: 0.5;
+  background: transparent;
+  transition: none;
+}
+
+.preview-back {
+  min-height: 28px;
+  padding: 0 var(--space-3);
+}
+
+.preview-recents {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-xs);
+  color: var(--c-fg-subtle);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+}
+
+.preview-recents:hover {
+  background: var(--c-surface-hover);
+  color: var(--c-fg);
+}
+
+.preview-recent-list {
+  position: absolute;
+  top: 44px;
+  left: var(--space-3);
+  z-index: 140;
+  width: min(320px, 86%);
+  margin: 0;
+  padding: var(--space-1);
+  list-style: none;
+  border: 1px solid var(--c-line-subtle);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+  box-shadow: var(--shadow-lg);
+}
+
+.preview-recent-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-xs);
+  color: var(--c-fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  text-align: left;
+}
+
+.preview-recent-item:hover {
+  background: var(--c-surface-hover);
+}
+
+/* 加载进度线：300 毫秒起在头部下沿来回走，加载完就撤掉。 */
+.preview-progress {
+  position: absolute;
+  top: 40px;
+  left: 0;
+  width: 40%;
+  height: 2px;
+  background: var(--c-info);
+  animation: preview-progress-move 1.2s var(--ease-move) infinite;
+}
+
+@keyframes preview-progress-move {
+  from {
+    transform: translateX(-40%);
+  }
+
+  to {
+    transform: translateX(250%);
+  }
+}
+
+.preview-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: var(--c-surface-raised);
+  border-bottom-left-radius: var(--radius-lg);
+  border-bottom-right-radius: var(--radius-lg);
+}
+
+.preview-hint {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg-subtle);
+}
+
+.preview-failure {
+  max-width: var(--measure-text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-6);
+  text-align: center;
+}
+
+.preview-failure-title {
+  margin: 0;
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  color: var(--c-fg);
+}
+
+.preview-failure-message {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.preview-failure-actions {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* 浮层要压上来时，原生视图先藏起来，占位格里换成它最后那张画面。
+   原生查看器本来铺的是白底，快照里透明的地方也照白底摆。 */
+.preview-snapshot {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* 靠左上对齐：尺寸对不上时只裁右下，不把页面左边裁掉 */
+  object-position: left top;
+  background: var(--c-preview-paper);
+}

@@ -1,0 +1,18 @@
+{
+  "name": "@feng/job-object",
+  "version": "0.0.0",
+  "license": "MIT",
+  "description": "Windows 作业对象：成员和插件拉起的子进程跟着父进程一起结束，不留孤儿进程",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.mts",
+      "import": "./index.mjs"
+    }
+  },
+  "files": [
+    "index.mjs",
+    "index.d.mts"
+  ]
+}

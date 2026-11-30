@@ -1,0 +1,1142 @@
+/* S09r1 页面框架：全屏单列、吸顶区、760px 中列。颜色/字号/圆角只取 tokens.css 语义令牌。 */
+.settings-page {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  overflow-y: auto;
+  /* 有没有滚动条内容都不动，搜索无结果时不往右跳。 */
+  scrollbar-gutter: stable;
+  background: var(--c-canvas);
+  color: var(--c-fg);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  /* 细款滚动条：Firefox 一侧，Chromium 见下方 ::-webkit-scrollbar。 */
+  scrollbar-width: thin;
+  scrollbar-color: var(--c-border) var(--c-canvas);
+}
+
+.settings-page::-webkit-scrollbar {
+  width: var(--space-2);
+  height: var(--space-2);
+}
+
+.settings-page::-webkit-scrollbar-track {
+  background: var(--c-canvas);
+}
+
+.settings-page::-webkit-scrollbar-thumb {
+  border-radius: var(--radius-pill);
+  background: var(--c-border);
+}
+
+/* 不要两端的箭头。 */
+.settings-page::-webkit-scrollbar-button {
+  display: none;
+}
+
+.settings-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--c-canvas);
+  border-bottom: 1px solid var(--c-line-subtle);
+}
+
+.settings-inner {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 0 var(--space-4);
+}
+
+.settings-topbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--space-12);
+}
+
+.settings-page-title {
+  font-family: var(--font-serif);
+  font-size: var(--text-xl);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-xl);
+}
+
+.settings-close {
+  width: var(--space-8);
+  height: var(--space-8);
+  margin-left: auto;
+  border-radius: var(--radius-md);
+  color: var(--c-fg-muted);
+  font-size: var(--text-xl);
+  line-height: var(--leading-xl);
+}
+
+.settings-close:hover {
+  background: var(--c-surface-hover);
+  color: var(--c-fg);
+}
+
+.settings-close:focus-visible,
+.settings-search:focus-visible,
+.settings-search-clear:focus-visible,
+.settings-suggestion:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.settings-searchbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding-bottom: var(--space-4);
+}
+
+.settings-search-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.settings-search-icon {
+  position: absolute;
+  top: 50%;
+  left: var(--space-3);
+  width: var(--space-4);
+  height: var(--space-4);
+  transform: translateY(-50%);
+  fill: none;
+  stroke: var(--c-fg-subtle);
+  /* 16px 显示档描边 1.5（规格 2.8 尺寸表），--icon-stroke 是 24 网格源文件的 2px */
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.settings-search {
+  width: 100%;
+  /* 36px：由令牌相加得到，不写裸像素。 */
+  height: calc(var(--space-8) + var(--space-1));
+  padding: 0 var(--space-8) 0 var(--space-8);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+  color: var(--c-fg);
+  font: inherit;
+  font-size: var(--text-base);
+}
+
+.settings-search::placeholder {
+  color: var(--c-fg-subtle);
+}
+
+/* 原生清空按钮藏掉，用下面自绘的：次要文字色、常规粗细、悬停加深。 */
+.settings-search::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
+.settings-search-clear {
+  position: absolute;
+  top: 50%;
+  right: var(--space-3);
+  transform: translateY(-50%);
+  color: var(--c-fg-muted);
+  font-size: var(--text-label);
+  font-weight: var(--font-weight-normal);
+  line-height: var(--leading-label);
+}
+
+.settings-search-clear:hover {
+  color: var(--c-fg);
+}
+
+/* 聚焦时出焦点框；边框转链接色（浅色令牌下焦点环即链接墨蓝）。 */
+.settings-search:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+  border-color: var(--c-info);
+}
+
+.settings-match-count {
+  flex: 0 0 auto;
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+}
+
+.settings-scroll {
+  padding: 0 0 var(--space-12);
+}
+
+/* 仅首节标题离吸顶区底线 32px（--space-8）；表单内各节用 48px（--space-12）。 */
+.settings-inner > .settings-group:first-child .settings-group-title {
+  margin-top: var(--space-8);
+}
+
+.settings-loading {
+  color: var(--c-fg-muted);
+}
+
+.settings-no-result {
+  padding: var(--space-8) 0 0;
+}
+
+.settings-no-result-text {
+  margin: 0 0 var(--space-3);
+  color: var(--c-fg-muted);
+}
+
+.settings-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* 建议词是链接色文字按钮，不用朱红；朱红只给必须处理的地方。 */
+.settings-suggestion {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  color: var(--c-info);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+}
+
+.settings-suggestion:hover {
+  text-decoration: underline;
+}
+
+/* 吸顶区比字段高，滚动定位时留出空间；命中闪一下。 */
+.settings-field {
+  scroll-margin-top: calc(var(--space-12) + var(--space-8) + var(--space-4));
+}
+
+/*
+ * 闪一下：行本身左右没有内边距，底板画在行外、左右各让出 12，字不挪、竖条不压字。
+ * 凡是带 data-settings-key 的行都能被定位（普通项、成员组的并发上限、定时休息、固定规矩）。
+ * 亮着时立刻全亮；1.5 秒后撤类，再用 0.5 秒淡出，和 SettingsPage 的 FLASH_MS 对齐。
+ */
+[data-settings-key] {
+  position: relative;
+  isolation: isolate;
+}
+
+[data-settings-key]::after {
+  content: '';
+  position: absolute;
+  inset: 0 calc(-1 * var(--space-3));
+  z-index: -1;
+  border-radius: var(--radius-md);
+  background-color: var(--c-info-soft);
+  box-shadow: inset 3px 0 0 var(--c-info);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.5s var(--ease-exit);
+}
+
+[data-settings-key].is-flash::after {
+  opacity: 1;
+  transition: none;
+}
+
+/* S34 注册表：两层标题、固定顺序成员块；1024 宽沿用设置页单列。 */
+.settings-member-health-time {
+  margin: var(--space-1) 0 var(--space-6);
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-label);
+}
+.settings-group-fields > .settings-member-tier:first-child {
+  /* 没有体检时间行时，补出同样的标题下空白，不让「主力层」贴上来。 */
+  margin-top: var(--member-header-gap);
+}
+
+.settings-group-fields-has-health-time > .settings-member-tier:first-child {
+  margin-top: 0;
+}
+
+.settings-member-tier + .settings-member-tier {
+  margin-top: var(--space-6);
+}
+
+.settings-member-tier-title {
+  margin: 0 0 var(--space-2);
+  padding-left: var(--space-4);
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-label);
+  letter-spacing: 0.08em;
+}
+
+.settings-member-list {
+  border: 1px solid var(--c-line-subtle);
+  border-radius: var(--radius-md);
+}
+
+.settings-member-block {
+  padding: var(--space-3) var(--space-4);
+}
+
+.settings-member-block + .settings-member-block {
+  border-top: 1px solid var(--c-line-subtle);
+}
+
+.settings-member-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+}
+
+.settings-member-identity {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.settings-member-name {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--c-fg-muted);
+  font-family: var(--font-serif);
+  font-size: var(--text-label);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-label);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-member-role,
+.settings-member-duty-label {
+  color: var(--c-fg-subtle);
+  font-family: var(--font-sans);
+  font-size: var(--text-caption);
+  font-weight: var(--font-weight-normal);
+  line-height: var(--leading-label);
+}
+
+.settings-member-duty {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.settings-member-remove {
+  opacity: 0;
+}
+
+.settings-member-head:hover .settings-member-remove,
+.settings-member-head:focus-within .settings-member-remove,
+.settings-member-remove:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.settings-member-removed-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--c-info-soft);
+  color: var(--c-fg);
+  font-size: var(--text-caption);
+  line-height: var(--leading-label);
+}
+
+.settings-member-remove-confirm {
+  margin-top: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--c-danger);
+  border-radius: var(--radius-sm);
+  background: var(--c-danger-soft);
+}
+
+.settings-member-remove-confirm p {
+  margin: 0;
+  color: var(--c-fg);
+  font-size: var(--text-caption);
+  line-height: var(--leading-label);
+}
+
+.settings-member-remove-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.settings-member-description,
+.settings-member-install-help {
+  margin: var(--space-1) 0 0;
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-label);
+}
+
+.settings-member-install-link {
+  padding: 0;
+  font: inherit;
+}
+
+.settings-member-login-inline {
+  margin-top: var(--space-2);
+  margin-left: var(--space-8);
+}
+
+.settings-member-running {
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-label);
+  white-space: nowrap;
+}
+
+.settings-member-limit-warning {
+  margin: 0;
+  color: var(--c-warning-fg);
+  font-size: var(--text-caption);
+  line-height: var(--leading-label);
+}
+
+.settings-member-block + .settings-member-add {
+  border-top: 1px solid var(--c-line-subtle);
+}
+
+.settings-member-add {
+  position: relative;
+  padding: var(--space-3) var(--space-4);
+}
+
+.popover.settings-member-candidates {
+  position: absolute;
+  z-index: 2;
+  top: calc(100% - var(--space-1));
+  left: var(--space-4);
+  width: min(360px, calc(100% - var(--space-8)));
+  padding: var(--space-2);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+  box-shadow: var(--shadow-md);
+}
+
+.settings-member-candidate {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--c-fg);
+  text-align: left;
+}
+
+.settings-member-candidate:hover,
+.settings-member-candidate:focus-visible {
+  background: var(--c-surface-hover);
+}
+
+.settings-member-candidate strong,
+.settings-member-candidate small {
+  display: block;
+}
+
+.settings-member-candidate small {
+  margin-top: var(--space-1);
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-label);
+}
+
+.settings-member-candidate-empty {
+  margin: 0;
+  padding: var(--space-2);
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-label);
+}
+
+.settings-member-save-error {
+  /* 排在成员说明下面，和说明同样上留 4px */
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-caption);
+  line-height: var(--leading-label);
+}
+
+.settings-member-duty .settings-switch:disabled {
+  cursor: not-allowed;
+  opacity: var(--disabled-opacity);
+  pointer-events: none;
+  border-color: var(--c-border);
+  background: var(--c-switch-off-track);
+}
+
+.settings-member-duty .settings-switch:disabled .settings-switch-thumb {
+  background: var(--c-fg-on-solid);
+}
+
+.settings-member-execution {
+  margin-top: var(--space-2);
+  margin-left: var(--space-8);
+}
+
+.settings-member-execution > .settings-group-row:first-child {
+  padding-top: var(--space-2);
+}
+
+.settings-dispatch-rest-row .settings-field {
+  padding-bottom: var(--space-2);
+}
+
+.settings-dispatch-rest-row .settings-field-text {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.settings-dispatch-rest-row .settings-field-description {
+  margin: 0;
+  white-space: nowrap;
+}
+
+/* 成员组：并发上限与休息读派活配置.json，不进通用表单。 */
+.settings-dispatch-error {
+  padding: var(--space-3) 0;
+}
+
+.settings-dispatch-rest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-4);
+  width: 100%;
+}
+
+.settings-dispatch-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.settings-dispatch-field input[type='time'] {
+  width: 96px;
+}
+
+.settings-dispatch-next {
+  flex: 1 1 100%;
+  margin: 0;
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+/* 深链定位时的闪一下沿用 settings-field.is-flash 的动画。 */
+
+/* S10 已改标记与三级恢复：只用令牌；标签带文字，不只靠颜色。 */
+.settings-modified-tag {
+  display: inline-flex;
+  align-items: center;
+  height: calc(var(--space-4) + var(--space-1));
+  margin-left: var(--space-2);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface-selected);
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-caption);
+  vertical-align: middle;
+}
+
+.settings-restore-link,
+.settings-restore-group {
+  margin-left: var(--space-2);
+  white-space: nowrap;
+}
+
+.settings-group-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+}
+
+.settings-group-modified {
+  color: var(--c-fg-subtle);
+  font-family: var(--font-sans);
+  font-size: var(--text-caption);
+  font-weight: var(--font-weight-normal);
+  line-height: var(--leading-caption);
+}
+
+.settings-restart-note {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: var(--space-1) 0 0;
+  color: var(--c-warning-fg);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.settings-modified-toggle {
+  flex: 0 0 auto;
+  min-height: var(--space-8);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  white-space: nowrap;
+}
+
+.settings-modified-toggle[aria-pressed='true'] {
+  border-color: var(--c-info);
+  background: var(--c-info-soft);
+  color: var(--c-info);
+}
+
+.settings-security-banner,
+.settings-restore-bar,
+.app-security-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin-top: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--c-warning-fg);
+  border-radius: var(--radius-md);
+  background: var(--c-warning-soft);
+  color: var(--c-warning-fg);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.settings-restore-bar {
+  border-color: var(--c-line);
+  background: var(--c-surface-raised);
+  color: var(--c-fg);
+}
+
+.app-security-banner {
+  margin: 0 var(--space-6) var(--space-2);
+}
+
+/* 危险区与普通项物理分开：抬起底、危险色描边，按钮文字写清动作与对象。 */
+.settings-danger {
+  margin-top: var(--space-12);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--c-danger);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+}
+
+.settings-danger-title {
+  margin: 0;
+  color: var(--c-danger-fg);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-sm);
+}
+
+.settings-danger-note {
+  margin: var(--space-1) 0 var(--space-3);
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+/* 平时描边，悬停才换实心：危险按钮不抢眼，真要按时看得清 */
+.settings-danger-button {
+  min-height: calc(var(--space-6) + var(--space-1));
+  padding: 0 var(--space-3);
+  border: 1px solid var(--c-danger-fg);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+  color: var(--c-danger-fg);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.settings-danger-button:hover,
+.settings-danger-button:focus-visible {
+  border-color: var(--c-danger);
+  background: var(--c-danger);
+  color: var(--c-fg-on-solid);
+}
+
+.settings-modified-toggle:focus-visible,
+.settings-danger-button:focus-visible,
+.settings-restore-link:focus-visible,
+.settings-restore-group:focus-visible,
+.settings-restore-bar .link-btn:focus-visible,
+.settings-security-banner .link-btn:focus-visible,
+.app-security-banner .link-btn:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+/* S11：坏值摘要与启动退档横幅；含撤销信息的提示常驻，不自动消失。 */
+.settings-error-summary,
+.settings-startup-banner,
+.app-settings-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin-top: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--c-danger);
+  border-radius: var(--radius-md);
+  background: var(--c-danger-soft);
+  color: var(--c-danger-fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.app-settings-banner {
+  margin: 0 var(--space-6) var(--space-2);
+}
+
+.settings-error-summary .link-btn,
+.settings-startup-banner .link-btn,
+.app-settings-banner .link-btn {
+  color: var(--c-danger-fg);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.settings-startup-banner:focus-visible,
+.settings-error-summary:focus-visible,
+.app-settings-banner .link-btn:focus-visible,
+.settings-error-summary .link-btn:focus-visible,
+.settings-startup-banner .link-btn:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+/* 免打扰：关时不露原始 off，开时是「从 … 到 …」两个 24 小时框。 */
+.settings-quiet {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.settings-quiet-off {
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.settings-quiet-error {
+  display: block;
+  color: var(--c-danger-fg);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+/* S13 通知：三段选择、试发按钮与底部提示条。 */
+.settings-segmented {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.settings-segment {
+  min-height: calc(var(--space-8) + var(--space-1));
+  padding: 0 var(--space-3);
+  border: 0;
+  border-right: 1px solid var(--c-border);
+  background: var(--c-surface);
+  color: var(--c-fg-muted);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+}
+
+.settings-segment:last-child {
+  border-right: 0;
+}
+
+.settings-segment.is-selected {
+  background: var(--c-surface-selected);
+  color: var(--c-fg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.settings-segment:focus-visible,
+.settings-notify-try .btn:focus-visible,
+.settings-notify-warning .link-btn:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.settings-notify-try {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-4) 0;
+}
+
+/* 这次的结果写在按钮右边，跟按钮上下居中，窄了换到下一行 */
+.settings-notify-try .settings-field-text {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+}
+
+.settings-notify-try .settings-field-description {
+  margin: 0;
+}
+
+.settings-notify-result {
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.settings-notify-warning {
+  flex: 1 1 100%;
+  margin: 0;
+  color: var(--c-warning-fg);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.settings-try-toast {
+  position: fixed;
+  /* 同 .app-notice：提示条一律贴在状态栏上方 */
+  bottom: calc(var(--statusbar-height) + var(--space-2));
+  left: 50%;
+  z-index: 60;
+  transform: translateX(-50%);
+  max-width: min(480px, 100%);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+  color: var(--c-fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  box-shadow: var(--shadow-overlay);
+}
+
+/* S14 通用组：插件清单、成员登录与开始菜单入口。 */
+.settings-plugin-list {
+  width: 100%;
+}
+
+.settings-plugin-row,
+.settings-shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-6);
+  padding: var(--space-3) 0;
+}
+
+/* 每行名字和说明占满开关左边的宽度；开关只按自身宽度靠右。外层字段的
+   「.settings-field-stacked .settings-field-control 宽 100%」会连行内这个
+   开关容器一起命中，把名字挤成一字宽，这里限定只取自身宽度。 */
+.settings-plugin-list .settings-plugin-row > .settings-field-control {
+  width: auto;
+  flex: 0 0 auto;
+}
+
+/* 固定插件的开关点不动：轨道、圆钮和指针态都用已有禁用令牌，跟能改的开关一眼分开。 */
+.settings-plugin-row .settings-switch:disabled {
+  border-color: var(--c-fg-disabled);
+  background: var(--c-surface-secondary);
+  cursor: not-allowed;
+}
+
+.settings-plugin-row .settings-switch:disabled .settings-switch-thumb {
+  background: var(--c-fg-disabled);
+}
+
+.settings-plugin-row + .settings-plugin-row {
+  border-top: 1px solid var(--c-line-subtle);
+}
+
+/* 插件那一项：内置插件和数据文件夹里的插件上下两段，各占满整行，不在控件区里并排。 */
+.settings-plugin-groups {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+/* 数据文件夹里的插件（风改自己）：接在内置插件下面，上面一条分隔线，标题行右边是「打开插件文件夹」。 */
+.settings-user-plugins {
+  width: 100%;
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--c-line);
+}
+
+.settings-user-plugins-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-6);
+}
+
+.settings-user-plugins-head .link-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* 外观里「自己的主题」：和别的行一样左说明右控件，右边是下拉和「打开主题文件夹」。 */
+.settings-user-theme-control .link-btn {
+  white-space: nowrap;
+}
+
+.settings-user-theme-problems {
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-danger-fg);
+}
+
+.settings-shortcut-row .settings-field-label {
+  display: block;
+}
+
+/* 「关于」区块：同设置组样式，四项一行一项，左标题右内容。 */
+.settings-about {
+  margin-top: var(--space-12);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+}
+
+.settings-about-title {
+  margin: 0;
+  color: var(--c-fg);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-sm);
+}
+
+.settings-about-list {
+  margin: var(--space-1) 0 0;
+}
+
+.settings-about-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-1) 0;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.settings-about-row dt {
+  flex: none;
+  color: var(--c-fg-muted);
+}
+
+.settings-about-row dd {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  text-align: right;
+}
+
+.settings-about-version,
+.settings-about-path {
+  color: var(--c-fg);
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  overflow-wrap: anywhere;
+}
+
+.settings-about-path {
+  min-width: 0;
+}
+
+/* 主题包：三张卡各自显示固定预览色与介绍；选中态同时有边框、底色和“已选”文字。 */
+.settings-theme-group .settings-group-title {
+  margin-top: var(--space-8);
+}
+
+.settings-theme-group {
+  scroll-margin-top: calc(var(--space-12) + var(--space-8) + var(--space-4));
+}
+
+.settings-theme-cards {
+  display: grid;
+  flex: 1 1 100%;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.settings-theme-card {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+  color: var(--c-fg);
+  cursor: pointer;
+}
+
+.settings-theme-card:has(input:checked) {
+  border-color: var(--c-info);
+  background: var(--c-info-soft);
+}
+
+.settings-theme-card:focus-within {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.settings-theme-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.settings-theme-card[data-preview='eye-care'] {
+  --theme-card-canvas: var(--theme-preview-eye-canvas);
+  --theme-card-surface: var(--theme-preview-eye-surface);
+  --theme-card-ink: var(--theme-preview-eye-ink);
+  --theme-card-accent: var(--theme-preview-eye-accent);
+}
+
+.settings-theme-card[data-preview='paper'] {
+  --theme-card-canvas: var(--theme-preview-paper-canvas);
+  --theme-card-surface: var(--theme-preview-paper-surface);
+  --theme-card-ink: var(--theme-preview-paper-ink);
+  --theme-card-accent: var(--theme-preview-paper-accent);
+}
+
+.settings-theme-card[data-preview='ink'] {
+  --theme-card-canvas: var(--theme-preview-ink-canvas);
+  --theme-card-surface: var(--theme-preview-ink-surface);
+  --theme-card-ink: var(--theme-preview-ink-ink);
+  --theme-card-accent: var(--theme-preview-ink-accent);
+}
+
+.settings-theme-swatch {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-1);
+  min-height: var(--space-8);
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--theme-card-canvas);
+}
+
+.settings-theme-swatch span {
+  display: block;
+  width: var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--theme-card-ink);
+}
+
+.settings-theme-swatch span:nth-child(1) {
+  height: var(--space-2);
+}
+
+.settings-theme-swatch span:nth-child(2) {
+  height: var(--space-3);
+  background: var(--theme-card-surface);
+}
+
+.settings-theme-swatch span:nth-child(3) {
+  height: var(--space-4);
+  background: var(--theme-card-accent);
+}
+
+.settings-theme-card-text,
+.settings-theme-name {
+  display: block;
+  min-width: 0;
+}
+
+.settings-theme-name {
+  color: var(--c-fg);
+  font-size: var(--text-label);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-label);
+}
+
+.settings-theme-name span {
+  margin-left: var(--space-2);
+  color: var(--c-info);
+  font-size: var(--text-caption);
+  font-weight: var(--font-weight-normal);
+  line-height: var(--leading-caption);
+}
+
+.settings-theme-description {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  overflow-wrap: anywhere;
+}
+
+.settings-theme-control {
+  flex-wrap: wrap;
+}
+
+.settings-theme-mode {
+  flex-wrap: wrap;
+}
+
+.settings-theme-reading .settings-group-row:first-child {
+  border-top: 1px solid var(--c-line-subtle);
+}
+
+/* 开机启动：不可用时的原因用正文字体；打开前的确认整段靠右换行，按钮跟在说明后面。 */
+.settings-login-note {
+  color: var(--c-fg-muted);
+}
+
+.settings-login-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  max-width: 36em;
+  color: var(--c-fg);
+}

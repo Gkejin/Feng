@@ -1,0 +1,501 @@
+import { useCallback, useEffect, useState } from 'react';
+import { KnowledgeAsk } from './KnowledgeAsk';
+import './knowledge-center.css';
+
+interface NoteNode {
+  readonly id: string;
+  readonly title: string;
+  readonly path: string;
+  readonly text: string;
+  readonly links: readonly string[];
+}
+
+interface NoteLink {
+  readonly source: string;
+  readonly target: string;
+}
+
+interface ImageRow {
+  readonly path: string;
+  readonly name: string;
+  readonly kind: 'image' | 'design';
+  readonly width: number;
+  readonly height: number;
+  readonly color: string;
+  readonly style: string;
+  readonly thumbnail: string;
+}
+
+type FileAction = 'open' | 'reveal' | 'copyPath' | 'drag';
+
+interface RelatedNote {
+  readonly path: string;
+  readonly title: string;
+  readonly reasons: readonly string[];
+}
+
+/** 一篇笔记旁边最多列几篇相关的。 */
+const RELATED_LIMIT = 8;
+
+/** 摘要：去掉就是标题的那行一级标题，标题不重复显示。 */
+function excerptOf(node: NoteNode, limit: number): string {
+  const lines = node.text.split(/\r?\n/u);
+  const at = lines.findIndex(
+    (line) => /^#[ \t]+/u.test(line) && line.replace(/^#[ \t]+|[ \t#]+$/gu, '') === node.title,
+  );
+  if (at >= 0) lines.splice(at, 1);
+  return lines.join('\n').trim().slice(0, limit);
+}
+
+/** 受控文件命令里知识库这个来源的名字，和壳里登记的一致。 */
+const KNOWLEDGE_FILE_SOURCE = '知识库';
+
+const COLORS = [
+  'red',
+  'orange',
+  'yellow',
+  'green',
+  'cyan',
+  'blue',
+  'purple',
+  'pink',
+  'black',
+  'white',
+  'gray',
+];
+const STYLES = ['鲜艳', '柔和', '明亮', '暗色', '黑白'];
+
+const extensionLabel = (name: string): string => {
+  const dot = name.lastIndexOf('.');
+  const ext = dot === -1 ? '' : name.slice(dot + 1).toUpperCase();
+  return ext === '' ? '文件' : ext;
+};
+
+const dimensionLabel = (image: ImageRow): string =>
+  image.width > 0 && image.height > 0 ? `${image.width} × ${image.height}` : '尺寸未知';
+
+const colorLabel = (value: string): string => (value === '' ? '—' : value);
+
+const styleLabel = (value: string): string => (value === '' ? '—' : value);
+
+/** onNavigate：从知识中心跳去别处（比如管家对话）时，由外面关掉知识中心。 */
+export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => void } = {}) {
+  const [directory, setDirectory] = useState('');
+  const [tab, setTab] = useState<'notes' | 'ask' | 'images'>('notes');
+  const [nodes, setNodes] = useState<readonly NoteNode[]>([]);
+  const [links, setLinks] = useState<readonly NoteLink[]>([]);
+  const [images, setImages] = useState<readonly ImageRow[]>([]);
+  const [query, setQuery] = useState('');
+  const [color, setColor] = useState('');
+  const [style, setStyle] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [notice, setNotice] = useState('');
+  /** 正在看的那篇；null 是在看全部笔记的列表。 */
+  const [openId, setOpenId] = useState<string | null>(null);
+  /** 从哪几篇一路点过来的，「返回」按这个往回走。 */
+  const [trail, setTrail] = useState<readonly string[]>([]);
+  const [related, setRelated] = useState<readonly RelatedNote[] | null>(null);
+  const [relatedError, setRelatedError] = useState('');
+
+  useEffect(() => {
+    void window.fengApp.getSettings().then((view) => {
+      const value = view.values['knowledge.directory'];
+      if (typeof value === 'string') setDirectory(value);
+    });
+  }, []);
+
+  const scanNotes = useCallback(async (): Promise<void> => {
+    if (directory === '') return;
+    setLoading(true);
+    setNotice('');
+    try {
+      await window.fengApp.patchSettings({ 'knowledge.directory': directory });
+      const result = (await window.fengApp.knowledgeCommand({ op: 'graph', directory })) as {
+        nodes: NoteNode[];
+        links: NoteLink[];
+      };
+      setNodes(result.nodes);
+      setLinks(result.links);
+      // 篇数和连接数上面那行已经写着，这里只说做完了。
+      setNotice('重新关联好了');
+    } catch {
+      setNotice('笔记扫描没做成，请检查目录和读取权限');
+    } finally {
+      setLoading(false);
+    }
+  }, [directory]);
+
+  const scanImages = useCallback(async (): Promise<void> => {
+    if (directory === '') return;
+    setLoading(true);
+    setNotice('');
+    try {
+      await window.fengApp.patchSettings({ 'knowledge.directory': directory });
+      const result = (await window.fengApp.knowledgeCommand({
+        op: 'images',
+        directory,
+        query,
+        color,
+        style,
+      })) as ImageRow[];
+      setImages(result);
+      setNotice(`找到 ${result.length} 个图片和设计稿`);
+    } catch {
+      setNotice('图片扫描没做成，请检查目录和读取权限');
+    } finally {
+      setLoading(false);
+    }
+  }, [directory, query, color, style]);
+
+  const runFileAction = async (id: string, action: FileAction, done: string): Promise<void> => {
+    try {
+      const result = await window.fengApp.controlledFileCommand({
+        source: KNOWLEDGE_FILE_SOURCE,
+        id,
+        action,
+      });
+      setNotice(result.ok ? done : `没做成：${result.reason ?? '原因不明'}`);
+    } catch {
+      setNotice('操作没做成，请确认文件还在知识目录里');
+    }
+  };
+
+  const remember = (node: NoteNode): void => {
+    window.dispatchEvent(
+      new CustomEvent('feng-memory-draft', {
+        detail: { text: node.text.slice(0, 4000), label: node.title.slice(0, 24) },
+      }),
+    );
+  };
+
+  const taskCard = async (node: NoteNode): Promise<void> => {
+    const text = `# ${node.title}\n\n来源：${node.path}\n\n${node.text.slice(0, 4000)}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      setNotice('任务卡已复制，粘贴到主脑对话即可发布');
+    } catch {
+      setNotice('复制失败，请手动选择笔记正文');
+    }
+  };
+
+  const showNote = async (id: string, from: string | null): Promise<void> => {
+    const node = nodes.find((item) => item.id === id);
+    if (node === undefined) return;
+    setTrail((current) => (from === null ? current : [...current, from]));
+    setOpenId(id);
+    setRelated(null);
+    setRelatedError('');
+    try {
+      setRelated(
+        await window.fengApp.knowledgeRecommendCommand({
+          directory,
+          path: node.path,
+          limit: RELATED_LIMIT,
+        }),
+      );
+    } catch {
+      setRelatedError('相关笔记没算出来，请先点「重新关联」再试');
+    }
+  };
+
+  const goBack = (): void => {
+    const previous = trail.at(-1);
+    if (previous === undefined) {
+      setOpenId(null);
+      return;
+    }
+    setTrail(trail.slice(0, -1));
+    void showNote(previous, null);
+  };
+
+  const closeNote = (): void => {
+    setOpenId(null);
+    setTrail([]);
+  };
+
+  const openNode = openId === null ? undefined : nodes.find((node) => node.id === openId);
+
+  const visibleNodes = nodes.filter((node) => {
+    const needle = query.trim().toLocaleLowerCase();
+    return needle === '' || `${node.title}\n${node.text}`.toLocaleLowerCase().includes(needle);
+  });
+
+  return (
+    <section className="knowledge-center" data-testid="knowledge-center">
+      <label className="knowledge-directory">
+        知识目录
+        <input
+          className="settings-control"
+          value={directory}
+          onChange={(event) => setDirectory(event.target.value)}
+          placeholder="本机绝对路径"
+        />
+      </label>
+      <div className="knowledge-tabs" role="tablist" aria-label="知识工具">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'notes'}
+          onClick={() => setTab('notes')}
+        >
+          笔记网络
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'ask'}
+          onClick={() => setTab('ask')}
+        >
+          问答
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'images'}
+          onClick={() => setTab('images')}
+        >
+          图片搜索
+        </button>
+      </div>
+      {tab === 'notes' ? (
+        <>
+          <div className="knowledge-actions">
+            <input
+              className="settings-control"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="搜标题或正文"
+            />
+            <button
+              className="ctl"
+              type="button"
+              disabled={loading}
+              onClick={() => void scanNotes()}
+            >
+              {loading ? '扫描中…' : '重新关联'}
+            </button>
+          </div>
+          <p className="knowledge-hint">
+            共 {nodes.length} 篇笔记、{links.length} 条连接；只读取 Markdown，不修改原文。
+          </p>
+          {openNode !== undefined ? (
+            <article className="knowledge-detail" aria-label={openNode.title}>
+              <div className="knowledge-detail-head">
+                <button type="button" className="link-btn" onClick={goBack}>
+                  {trail.length > 0 ? '返回上一篇' : '返回列表'}
+                </button>
+                {trail.length > 0 ? (
+                  <button type="button" className="link-btn" onClick={closeNote}>
+                    回到列表
+                  </button>
+                ) : null}
+              </div>
+              <h3>{openNode.title}</h3>
+              <p className="knowledge-hint">{openNode.path}</p>
+              <p className="knowledge-excerpt">{excerptOf(openNode, 300)}</p>
+              <div className="knowledge-actions">
+                <button
+                  className="ctl"
+                  type="button"
+                  onClick={() =>
+                    void runFileAction(openNode.path, 'open', '已打开「' + openNode.title + '」')
+                  }
+                >
+                  打开原文
+                </button>
+                <button
+                  className="ctl"
+                  type="button"
+                  onClick={() => void runFileAction(openNode.path, 'reveal', '已在文件夹中显示')}
+                >
+                  在文件夹中显示
+                </button>
+                <button className="ctl" type="button" onClick={() => remember(openNode)}>
+                  记为记忆
+                </button>
+                <button className="ctl" type="button" onClick={() => void taskCard(openNode)}>
+                  复制为任务
+                </button>
+              </div>
+              <h4>相关笔记</h4>
+              {relatedError !== '' ? (
+                <p className="knowledge-hint" role="alert">
+                  {relatedError}
+                </p>
+              ) : related === null ? (
+                <p className="knowledge-hint">正在找相关的笔记…</p>
+              ) : related.length === 0 ? (
+                <p className="knowledge-hint">
+                  没找到相关的笔记：没有互相链接，也没有少见的共同词。
+                </p>
+              ) : (
+                <ul className="knowledge-related">
+                  {related.map((item) => {
+                    const target = nodes.find((node) => node.path === item.path);
+                    return (
+                      <li key={item.path}>
+                        {target === undefined ? (
+                          <strong>{item.title}</strong>
+                        ) : (
+                          <button
+                            type="button"
+                            className="link-btn"
+                            onClick={() => void showNote(target.id, openNode.id)}
+                          >
+                            {item.title}
+                          </button>
+                        )}
+                        <span>{item.reasons.join('；')}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </article>
+          ) : null}
+          <div className="knowledge-nodes" hidden={openNode !== undefined}>
+            {visibleNodes.map((node) => {
+              const backlinks = links.filter((link) => link.target === node.id).length;
+              return (
+                <article key={node.id} className="knowledge-node">
+                  <h3>
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={() => void showNote(node.id, null)}
+                    >
+                      {node.title}
+                    </button>
+                  </h3>
+                  <p>{excerptOf(node, 120)}</p>
+                  <p>{node.path}</p>
+                  <span className="knowledge-node-stats">
+                    连出 {node.links.length} · 被连 {backlinks}
+                  </span>
+                  <div className="knowledge-actions">
+                    <button className="ctl" type="button" onClick={() => remember(node)}>
+                      记为记忆
+                    </button>
+                    <button className="ctl" type="button" onClick={() => void taskCard(node)}>
+                      复制为任务
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </>
+      ) : tab === 'ask' ? (
+        <KnowledgeAsk
+          directory={directory}
+          onFileAction={runFileAction}
+          {...(onNavigate === undefined ? {} : { onNavigate })}
+        />
+      ) : (
+        <>
+          <div className="knowledge-actions">
+            <input
+              className="settings-control"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="文件名或关键词"
+            />
+            <select
+              className="settings-control"
+              value={color}
+              onChange={(event) => setColor(event.target.value)}
+            >
+              <option value="">全部颜色</option>
+              {COLORS.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+            </select>
+            <select
+              className="settings-control"
+              value={style}
+              onChange={(event) => setStyle(event.target.value)}
+            >
+              <option value="">全部风格</option>
+              {STYLES.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+            </select>
+            <button
+              className="ctl"
+              type="button"
+              disabled={loading}
+              onClick={() => void scanImages()}
+            >
+              {loading ? '搜索中…' : '搜索图片'}
+            </button>
+          </div>
+          <p className="knowledge-hint">
+            颜色和风格由图片像素自动分析；svg 和 pdf、设计源文件按文件名或所在文件夹搜索；
+            只读取指定目录，不上传。
+          </p>
+          <div className="knowledge-images">
+            {images.map((image) => (
+              <article key={image.path} className="knowledge-image">
+                <div
+                  className="knowledge-thumb"
+                  draggable
+                  title="拖出去直接用"
+                  onDragStart={(event) => {
+                    event.preventDefault();
+                    void runFileAction(image.path, 'drag', `已开始拖出「${image.name}」`);
+                  }}
+                >
+                  {image.thumbnail !== '' ? (
+                    <img src={image.thumbnail} alt={image.name} />
+                  ) : (
+                    <span className="knowledge-thumb-icon">{extensionLabel(image.name)}</span>
+                  )}
+                </div>
+                <strong>{image.name}</strong>
+                <span>
+                  {image.kind === 'design' ? '设计稿 · ' : ''}
+                  {dimensionLabel(image)} · {colorLabel(image.color)} · {styleLabel(image.style)}
+                </span>
+                <small>{image.path}</small>
+                <div className="knowledge-actions">
+                  <button
+                    className="ctl"
+                    type="button"
+                    onClick={() =>
+                      void runFileAction(image.path, 'open', `已打开「${image.name}」`)
+                    }
+                  >
+                    打开
+                  </button>
+                  <button
+                    className="ctl"
+                    type="button"
+                    onClick={() => void runFileAction(image.path, 'reveal', '已在文件夹中显示')}
+                  >
+                    在文件夹中显示
+                  </button>
+                  <button
+                    className="ctl"
+                    type="button"
+                    onClick={() => void runFileAction(image.path, 'copyPath', '路径已复制')}
+                  >
+                    复制路径
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+        </>
+      )}
+      {notice !== '' ? (
+        <p className="knowledge-notice" role="status">
+          {notice}
+        </p>
+      ) : null}
+    </section>
+  );
+}

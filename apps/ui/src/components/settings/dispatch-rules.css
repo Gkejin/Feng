@@ -1,0 +1,95 @@
+.dispatch-rules-dialog {
+  width: min(760px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+}
+
+.dispatch-rules-dialog details {
+  margin-top: var(--space-4);
+  border-top: 1px solid var(--c-line-subtle);
+  padding-top: var(--space-3);
+}
+
+.dispatch-rules-dialog summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.dispatch-rule-card {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-md);
+}
+
+.dispatch-rule-card label,
+.dispatch-rules-dialog > details > label {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.dispatch-rule-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.dispatch-rule-card input:not([type='checkbox']),
+.dispatch-rule-card select,
+.dispatch-rules-dialog > details > label input,
+.dispatch-rules-dialog > details > label select,
+.dispatch-rules-dialog > details > label textarea {
+  width: 100%;
+}
+
+/* 成员按主力、辅助蜂群分两组：小标题照左栏分区标题的字级，组和组之间多空一档。 */
+.dispatch-tier + .dispatch-tier {
+  margin-top: var(--space-6);
+}
+
+.dispatch-tier-title {
+  margin: var(--space-3) 0 var(--space-1);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--c-fg-subtle);
+}
+
+.dispatch-tier > .settings-field-description {
+  margin: 0;
+}
+
+.dispatch-check {
+  display: inline-flex !important;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.dispatch-rule-card fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  border: 0;
+}
+
+.dispatch-preflight {
+  display: grid;
+  gap: var(--space-1);
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  background: var(--c-surface-raised);
+  border-radius: var(--radius-md);
+}
+
+.dispatch-preflight p {
+  margin: 0;
+}
+
+@media (max-width: 640px) {
+  .dispatch-rule-grid {
+    grid-template-columns: 1fr;
+  }
+}

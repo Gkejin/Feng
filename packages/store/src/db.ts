@@ -1,0 +1,193 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { AppError } from '@feng/contracts';
+import { auditRowHash } from '../audit-chain.cjs';
+import { createWriteGuard, type DiskFault } from './write-guard';
+
+export interface Store {
+  readonly db: DatabaseSync;
+  readonly path: string;
+  close(): void;
+}
+
+export interface OpenStoreOptions {
+  /** 数据盘读写出错、停下写入时调一次；基座拿它告诉壳出横幅。 */
+  readonly onDiskFault?: (fault: DiskFault) => void;
+}
+
+interface Migration {
+  readonly version: number;
+  readonly name: string;
+  readonly sql: string;
+}
+
+const MIGRATION_PATTERN = /^(\d+)-[\w-]*\.sql$/;
+const BUSY_TIMEOUT_MS = 5000;
+
+function defaultMigrationsDir(): string {
+  return join(__dirname, 'migrations');
+}
+
+function pragmaValue(db: DatabaseSync, pragma: string): string {
+  const row = db.prepare(`PRAGMA ${pragma}`).get() as Record<string, unknown> | undefined;
+  if (row === undefined) {
+    return '';
+  }
+  const value = Object.values(row)[0];
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (typeof value === 'number' || typeof value === 'bigint') {
+    return value.toString();
+  }
+  return '';
+}
+
+/**
+ * M13 安全补项 1：007 迁移要在 SQL 里给旧审计记录补算哈希，而 SQLite 没有内置 SHA-256，
+ * 纯 SQL 算不出来，所以每条连接开库时注册一个 SQL 函数，转手调用同一份算法实现
+ * （../audit-chain.cjs，与写入路径、audit:verify/audit:export 共用）。
+ * 这个函数只给迁移用；审计写入仍然只走 apps/base/src/audit.ts 的 append()。
+ */
+function registerAuditHash(db: DatabaseSync): void {
+  const text = (args: readonly unknown[], index: number): string => {
+    const value = args[index];
+    if (typeof value === 'string') {
+      return value;
+    }
+    if (typeof value === 'number' || typeof value === 'bigint') {
+      return value.toString();
+    }
+    return '';
+  };
+  // 参数个数由 SQL 决定（8 个），所以要 varargs，否则会按函数 length 注册成 0 参函数。
+  db.function(
+    'audit_row_hash',
+    { deterministic: true, varargs: true },
+    (...args: unknown[]): string =>
+      auditRowHash({
+        prevHash: text(args, 0),
+        id: Number(args[1]),
+        createdAt: Number(args[2]),
+        taskId: text(args, 3),
+        approvalId: text(args, 4),
+        kind: text(args, 5),
+        actor: text(args, 6),
+        payload: text(args, 7),
+      }),
+  );
+}
+
+function applyPragmas(db: DatabaseSync): void {
+  db.exec('PRAGMA journal_mode = WAL;');
+  db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS};`);
+  db.exec('PRAGMA foreign_keys = ON;');
+  if (pragmaValue(db, 'foreign_keys') !== '1') {
+    throw new AppError('store-pragma-failed', '数据库没能打开外键约束');
+  }
+}
+
+function readMigrations(dir: string): Migration[] {
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch (error: unknown) {
+    throw new AppError('store-migrations-missing', `找不到迁移目录：${dir}`, error);
+  }
+  const migrations: Migration[] = [];
+  for (const name of names) {
+    const match = MIGRATION_PATTERN.exec(name);
+    if (match === null) {
+      continue;
+    }
+    migrations.push({
+      version: Number(match[1]),
+      name,
+      sql: readFileSync(join(dir, name), 'utf8'),
+    });
+  }
+  return migrations.sort((left, right) => left.version - right.version);
+}
+
+/** 迁移目录里最新一份迁移的编号：跑完迁移，库的 user_version 就是它。测试拿它核对，不在各处写死编号。 */
+export function latestMigrationVersion(migrationsDir: string = defaultMigrationsDir()): number {
+  return readMigrations(migrationsDir).reduce(
+    (latest, migration) => Math.max(latest, migration.version),
+    0,
+  );
+}
+
+/** 底层错误的一句话：SQLite 的 code 比 message 更能说明是锁、语法还是磁盘问题。 */
+function errorSummary(error: unknown): string {
+  if (error instanceof Error) {
+    const code = (error as { code?: unknown }).code;
+    return typeof code === 'string' ? `${code}: ${error.message}` : error.message;
+  }
+  return String(error);
+}
+
+function migrationFailure(migration: Migration, error: unknown): AppError {
+  return new AppError(
+    'store-migration-failed',
+    `迁移脚本执行失败：${migration.name}（${errorSummary(error)}）`,
+    error,
+  );
+}
+
+function runMigrations(db: DatabaseSync, dir: string): void {
+  const current = Number(pragmaValue(db, 'user_version') || '0');
+  for (const migration of readMigrations(dir)) {
+    if (migration.version <= current) {
+      continue;
+    }
+    try {
+      // node:sqlite 没有 better-sqlite3 的 .transaction()，事务边界只能手写。
+      db.exec('BEGIN IMMEDIATE');
+      // 拿到写锁后再读一次版本：另一个实例可能在这期间已经执行并提交了同一份迁移。
+      // 只按循环外读到的版本判断，会让第二者重复执行 007，撞上 duplicate column name。
+      const lockedCurrent = Number(pragmaValue(db, 'user_version') || '0');
+      if (migration.version <= lockedCurrent) {
+        db.exec('COMMIT');
+        continue;
+      }
+      db.exec(migration.sql);
+      db.exec(`PRAGMA user_version = ${migration.version}`);
+      db.exec('COMMIT');
+    } catch (error: unknown) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // 事务可能已经被 SQLite 自己回滚。
+      }
+      throw migrationFailure(migration, error);
+    }
+  }
+}
+
+export function openStore(
+  path: string,
+  migrationsDir: string = defaultMigrationsDir(),
+  options: OpenStoreOptions = {},
+): Store {
+  const db = new DatabaseSync(path);
+  try {
+    registerAuditHash(db);
+    applyPragmas(db);
+    runMigrations(db, migrationsDir);
+  } catch (error: unknown) {
+    db.close();
+    throw error;
+  }
+  // 开库和迁移阶段的错照常抛给调用方；开好以后的读写才过停写守卫。
+  const guard = createWriteGuard(
+    options.onDiskFault === undefined ? {} : { onFault: options.onDiskFault },
+  );
+  return {
+    db: guard.wrap(db),
+    path,
+    close: () => {
+      db.close();
+    },
+  };
+}

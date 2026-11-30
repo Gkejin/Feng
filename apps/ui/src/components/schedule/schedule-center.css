@@ -1,0 +1,125 @@
+.schedule-center {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.schedule-toolbar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.schedule-toolbar p,
+.schedule-empty {
+  margin: 0;
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.schedule-toolbar .btn {
+  flex-shrink: 0;
+}
+
+.schedule-form {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+}
+
+.schedule-form fieldset {
+  border: 0;
+}
+
+.schedule-text-input {
+  height: auto;
+  padding: var(--space-2) var(--space-3);
+  resize: vertical;
+}
+
+.schedule-cron-input {
+  font-family: var(--font-mono);
+}
+
+.schedule-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.schedule-segment {
+  min-height: calc(var(--space-8) + var(--space-1));
+  padding: 0 var(--space-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface);
+  color: var(--c-fg-muted);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+}
+
+/* 选中只换底色、字加粗，和设置页的分段选择一样；朱红只给主按钮和审批。 */
+.schedule-segment.is-selected {
+  background: var(--c-surface-selected);
+  color: var(--c-fg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.schedule-segment:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.schedule-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.schedule-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+}
+
+.schedule-list li.is-paused .schedule-title {
+  color: var(--c-fg-muted);
+}
+
+.schedule-main {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-1);
+}
+
+.schedule-title {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.schedule-meta,
+.schedule-confirm {
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.schedule-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-2);
+}

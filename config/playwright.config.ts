@@ -1,0 +1,45 @@
+import { defineConfig } from '@playwright/test';
+
+// 每个 worker 起一个 Electron 实例；不设上限时 Playwright 按逻辑核数开，同一台机器上两套 e2e 并行就把处理器占满。
+// 默认 2 个 worker；要临时加压设 FENG_E2E_WORKERS。
+// 视觉基线绑时序：出现零星红点先把这个值降到 1，再查真实抖动。
+const DEFAULT_WORKERS = 2;
+const workers = Number(process.env['FENG_E2E_WORKERS'] ?? DEFAULT_WORKERS) || DEFAULT_WORKERS;
+
+export default defineConfig({
+  testDir: '../tests/e2e',
+  // 路径都相对本文件所在的 config/；测试产物和类型检查增量记录一起放进仓库根的 .cache/，不在根目录另占一格
+  outputDir: '../.cache/test-results',
+  forbidOnly: true,
+  timeout: 60_000,
+  expect: {
+    timeout: 10_000,
+    // 颜色容差固定 0.1；数量容差按同机连跑三次的底噪定——实测三次都是 0 个差异像素，故定 0。
+    // 两者都不许为了让门禁变绿而放大；出现零星红点先找抖动源。
+    toHaveScreenshot: {
+      animations: 'disabled',
+      caret: 'hide',
+      scale: 'css',
+      threshold: 0.1,
+      maxDiffPixelRatio: 0,
+    },
+  },
+  // 基线与生成它的环境绑定：{platform} 在本机展开成 win32，换机器要重新人工建基线。
+  snapshotPathTemplate: '{testDir}/视觉基线/{testFilePath}-snapshots/{arg}-{platform}{ext}',
+  retries: 0,
+  workers,
+  // 先跑「预热」：构建以后先冷启动一次应用再开始并行，见 tests/e2e/warmup.setup.ts。单跑哪几条也会带上它，
+  // 产物没变过它自己跳过；真不想等就加 --no-deps。
+  projects: [
+    { name: '预热', testMatch: /warmup\.setup\.ts$/u },
+    { name: '端到端', testIgnore: /warmup\.setup\.ts$/u, dependencies: ['预热'] },
+  ],
+  // 编好的产物不让 Playwright 转译。契约包经 pnpm 链接，真实路径不在 node_modules 下，Playwright 会把它的 dist
+  // 当成用户代码转成 CommonJS：同一个 worker 里先有用例从 TS 源码间接导入它（m13-safe-mode 导入基座的
+  // start-mode.ts），后面在测试进程里直接导入插件的用例（m19-traffic）就拿到这份转过的，具名导出认不全，
+  // 报「does not provide an export named」。单跑永远绿，全量按 worker 分配时才红（2026-11-30 复现并确认）。
+  build: { external: ['**/dist/**'] },
+  reporter: 'line',
+  globalSetup: '../tests/e2e/helpers/e2eGlobalSetup.mjs',
+  globalTeardown: '../tests/e2e/helpers/e2eGlobalTeardown.mjs',
+});

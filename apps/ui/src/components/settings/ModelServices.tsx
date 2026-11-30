@@ -1,0 +1,589 @@
+import { useCallback, useEffect, useId, useState } from 'react';
+import {
+  MODEL_SERVICE_TYPE_INFO,
+  MODEL_SERVICE_TYPES,
+  modelChoice,
+  parseModelServices,
+  type ModelService,
+  type ModelServiceType,
+} from '@feng/contracts';
+import { Dialog, messageOf } from '@host';
+import './model-services.css';
+
+/**
+ * 设置页「模型服务」一节：像同类桌面 AI 产品一样，用户自己接入 Anthropic、OpenAI 兼容的服务，
+ * 填密钥、测连通、勾模型，再给管家和风选用。密钥只经壳的主进程加密保存，界面拿不到明文。
+ */
+
+type KeyState = 'available' | 'undecryptable' | 'unconfigured';
+
+interface KeyView {
+  readonly state: KeyState;
+  readonly maskedTail: string;
+}
+
+interface ListView {
+  readonly services: readonly ModelService[];
+  readonly problems: readonly string[];
+  readonly keys: Readonly<Record<string, KeyView>>;
+  readonly butlerModel: string;
+  readonly fengModel: string;
+  readonly knowledgeModel: string;
+}
+
+const EMPTY: ListView = {
+  services: [],
+  problems: [],
+  keys: {},
+  butlerModel: '',
+  fengModel: '',
+  knowledgeModel: '',
+};
+
+function record(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+/** 壳回来的清单按契约再过一遍，坏数据不进界面。 */
+export function listViewFrom(value: unknown): ListView {
+  const raw = record(value);
+  const { services, problems } = parseModelServices(raw['services'] ?? []);
+  const keys: Record<string, KeyView> = {};
+  for (const [id, item] of Object.entries(record(raw['keys']))) {
+    const key = record(item);
+    const state = key['state'];
+    keys[id] = {
+      state: state === 'available' || state === 'undecryptable' ? state : 'unconfigured',
+      // 壳给的末四位前面已经带着遮挡点（「••••1234」），界面显示时自己加一层，这里只留末四位。
+      maskedTail: text(key['maskedTail']).replace(/^[•·*]+/u, ''),
+    };
+  }
+  return {
+    services,
+    problems: [
+      ...problems,
+      ...(Array.isArray(raw['problems'])
+        ? raw['problems'].filter((item): item is string => typeof item === 'string')
+        : []),
+    ],
+    keys,
+    butlerModel: text(raw['butlerModel']),
+    fengModel: text(raw['fengModel']),
+    knowledgeModel: text(raw['knowledgeModel']),
+  };
+}
+
+export function keyStateText(key: KeyView | undefined): string {
+  if (key === undefined || key.state === 'unconfigured') return '还没存密钥';
+  if (key.state === 'undecryptable') return '密钥解不开，重新填一次';
+  return key.maskedTail === '' ? '密钥已存' : `密钥已存 ····${key.maskedTail}`;
+}
+
+/** 桥的类型按 op 分了几个重载；这里统一收成一个入口，返回值都按 unknown 再逐项读。 */
+async function command(payload: Record<string, unknown>): Promise<unknown> {
+  return await window.fengApp.modelServicesCommand(payload as never);
+}
+
+interface Draft {
+  readonly id: string;
+  readonly type: ModelServiceType;
+  readonly name: string;
+  readonly baseUrl: string;
+  readonly apiKey: string;
+  readonly models: readonly string[];
+  readonly enabled: boolean;
+}
+
+function draftOf(service: ModelService | null): Draft {
+  if (service === null) {
+    return {
+      id: '',
+      type: 'anthropic',
+      name: MODEL_SERVICE_TYPE_INFO.anthropic.label,
+      baseUrl: MODEL_SERVICE_TYPE_INFO.anthropic.baseUrl,
+      apiKey: '',
+      models: [],
+      enabled: true,
+    };
+  }
+  return { ...service, apiKey: '' };
+}
+
+export function ModelServices() {
+  const [view, setView] = useState<ListView>(EMPTY);
+  const [loaded, setLoaded] = useState(false);
+  const [problem, setProblem] = useState('');
+  const [editing, setEditing] = useState<Draft | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState('');
+
+  const refresh = useCallback(async (): Promise<ListView> => {
+    try {
+      const next = listViewFrom(await command({ op: 'list' }));
+      setView(next);
+      setProblem('');
+      return next;
+    } catch (error: unknown) {
+      setProblem(`模型服务清单没读到：${messageOf(error)}`);
+      return EMPTY;
+    } finally {
+      setLoaded(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  async function run(payload: Record<string, unknown>): Promise<boolean> {
+    try {
+      await command(payload);
+      await refresh();
+      return true;
+    } catch (error: unknown) {
+      setProblem(`没做成：${messageOf(error)}`);
+      return false;
+    }
+  }
+
+  const choices = view.services
+    .filter((service) => service.enabled)
+    .flatMap((service) =>
+      service.models.map((model) => ({
+        value: modelChoice(service.id, model),
+        label: `${service.name} · ${model}`,
+      })),
+    );
+  // 算向量只有 OpenAI 兼容接口有，Anthropic 的模型不进这个下拉。
+  const embeddingChoices = view.services
+    .filter((service) => service.enabled && service.type === 'openai-compatible')
+    .flatMap((service) =>
+      service.models.map((model) => ({
+        value: modelChoice(service.id, model),
+        label: `${service.name} · ${model}`,
+      })),
+    );
+
+  return (
+    <section className="settings-group model-services" data-group="模型服务">
+      <h2 className="settings-group-title">模型服务</h2>
+      <div className="settings-group-row settings-field" data-settings-key="models.services">
+        <div className="settings-field-text">
+          <span className="settings-field-label">自己接入的模型</span>
+          <p className="settings-field-description">密钥加密存在这台电脑上</p>
+          {problem === '' ? null : (
+            <p className="settings-field-error" role="alert">
+              {problem}
+            </p>
+          )}
+          {view.problems.map((item) => (
+            <p key={item} className="settings-field-error">
+              {item}
+            </p>
+          ))}
+        </div>
+        <div className="settings-field-control">
+          <button
+            type="button"
+            className="btn"
+            disabled={!loaded}
+            onClick={() => setEditing(draftOf(null))}
+          >
+            添加服务
+          </button>
+        </div>
+      </div>
+      {view.services.length === 0 ? null : (
+        <ul className="model-service-list" aria-label="已接入的模型服务">
+          {view.services.map((service) => (
+            <li key={service.id} className={service.enabled ? undefined : 'is-off'}>
+              <div className="model-service-main">
+                <strong>{service.name}</strong>
+                <span>
+                  {MODEL_SERVICE_TYPE_INFO[service.type].label} ·{' '}
+                  {keyStateText(view.keys[service.id])}
+                  {' · '}
+                  {service.models.length === 0 ? '还没选模型' : `${service.models.length} 个模型`}
+                  {service.enabled ? '' : ' · 已停用'}
+                </span>
+              </div>
+              {confirmRemove === service.id ? (
+                <div className="model-service-actions" role="group" aria-label="确认删除">
+                  <span>密钥一起删掉</span>
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    onClick={() =>
+                      void run({ op: 'remove', id: service.id }).then(() => setConfirmRemove(''))
+                    }
+                  >
+                    删除
+                  </button>
+                  <button type="button" className="btn" onClick={() => setConfirmRemove('')}>
+                    不删
+                  </button>
+                </div>
+              ) : (
+                <div className="model-service-actions">
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => setEditing(draftOf(service))}
+                  >
+                    改
+                  </button>
+                  {/* 删除比「改」轻一档，和定时派活一样用文字按钮；点了还要再确认一次。 */}
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => setConfirmRemove(service.id)}
+                  >
+                    删除
+                  </button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <ModelPicker
+        settingKey="feng.model"
+        label="风用的模型"
+        description="不选就照风自己的设置走"
+        defaultLabel="默认（风自己的设置）"
+        value={view.fengModel}
+        choices={choices}
+        onChange={(choice) => void run({ op: 'choose', target: 'feng', choice })}
+      />
+      <ModelPicker
+        settingKey="butler.model"
+        label="管家用的模型"
+        description="不选就和风用的一样"
+        defaultLabel="和风一样"
+        value={view.butlerModel}
+        choices={choices}
+        onChange={(choice) => void run({ op: 'choose', target: 'butler', choice })}
+      />
+      <ModelPicker
+        settingKey="knowledge.embeddingModel"
+        label="按意思找笔记用的模型"
+        description="选了，笔记会分段发给它算"
+        defaultLabel="不用，只按词找"
+        value={view.knowledgeModel}
+        choices={embeddingChoices}
+        onChange={(choice) => void run({ op: 'choose', target: 'knowledge', choice })}
+      />
+      {editing === null ? null : (
+        <ServiceEditor
+          draft={editing}
+          keyView={editing.id === '' ? undefined : view.keys[editing.id]}
+          onClose={() => setEditing(null)}
+          onSaved={refresh}
+        />
+      )}
+    </section>
+  );
+}
+
+function ModelPicker({
+  settingKey,
+  label,
+  description,
+  defaultLabel,
+  value,
+  choices,
+  onChange,
+}: {
+  readonly settingKey: string;
+  readonly label: string;
+  readonly description: string;
+  readonly defaultLabel: string;
+  readonly value: string;
+  readonly choices: readonly { readonly value: string; readonly label: string }[];
+  readonly onChange: (choice: string) => void;
+}) {
+  const id = useId();
+  const known = value === '' || choices.some((choice) => choice.value === value);
+  return (
+    <div className="settings-group-row settings-field" data-settings-key={settingKey}>
+      <div className="settings-field-text">
+        <label className="settings-field-label" htmlFor={id}>
+          {label}
+        </label>
+        <p className="settings-field-description">
+          {known ? description : '选的模型已经停用或删掉了，现在用默认'}
+        </p>
+      </div>
+      <div className="settings-field-control">
+        <select
+          id={id}
+          className="settings-control"
+          value={known ? value : ''}
+          onChange={(event) => onChange(event.target.value)}
+        >
+          <option value="">{defaultLabel}</option>
+          {choices.map((choice) => (
+            <option key={choice.value} value={choice.value}>
+              {choice.label}
+            </option>
+          ))}
+        </select>
+      </div>
+    </div>
+  );
+}
+
+/** 添加或修改一个服务：先连上、取到模型列表，再勾要用的模型保存。 */
+function ServiceEditor({
+  draft: initial,
+  keyView,
+  onClose,
+  onSaved,
+}: {
+  readonly draft: Draft;
+  readonly keyView: KeyView | undefined;
+  readonly onClose: () => void;
+  readonly onSaved: () => Promise<ListView>;
+}) {
+  const [draft, setDraft] = useState<Draft>(initial);
+  const [showUrl, setShowUrl] = useState(
+    initial.baseUrl !== MODEL_SERVICE_TYPE_INFO[initial.type].baseUrl,
+  );
+  const [available, setAvailable] = useState<readonly string[]>(initial.models);
+  const [busy, setBusy] = useState('');
+  const [result, setResult] = useState('');
+  const [failed, setFailed] = useState(false);
+  const formId = useId();
+
+  const patch = (next: Partial<Draft>): void => setDraft((current) => ({ ...current, ...next }));
+
+  const changeType = (type: ModelServiceType): void => {
+    const info = MODEL_SERVICE_TYPE_INFO[type];
+    const previous = MODEL_SERVICE_TYPE_INFO[draft.type];
+    patch({
+      type,
+      // 名字和地址还是上一类的默认值，就跟着换；用户改过的不动。
+      ...(draft.name === previous.label ? { name: info.label } : {}),
+      ...(draft.baseUrl === previous.baseUrl ? { baseUrl: info.baseUrl } : {}),
+    });
+  };
+
+  /** 存一次服务（新建时拿到编号），有新密钥就存密钥，返回服务编号。 */
+  async function persist(models: readonly string[]): Promise<string> {
+    // 存完壳回整份清单；新建的那条密钥编号最大（比已有的都大一）。
+    const saved = listViewFrom(
+      await command({
+        op: 'save',
+        service: {
+          ...(draft.id === '' ? {} : { id: draft.id }),
+          name: draft.name.trim(),
+          type: draft.type,
+          baseUrl: draft.baseUrl.trim(),
+          models,
+          enabled: draft.enabled,
+        },
+      }),
+    );
+    let id = draft.id;
+    if (id === '') {
+      id = [...saved.services].sort((left, right) => right.secretRef - left.secretRef)[0]?.id ?? '';
+      if (id === '') throw new Error('服务存上了，但没拿到它的编号，请刷新后再试');
+      patch({ id });
+    }
+    if (draft.apiKey.trim() !== '') {
+      await command({ op: 'setKey', id, apiKey: draft.apiKey.trim() });
+      patch({ apiKey: '' });
+    }
+    return id;
+  }
+
+  async function connect(): Promise<void> {
+    setBusy('connect');
+    setResult('');
+    try {
+      const id = await persist(draft.models);
+      const test = record(await command({ op: 'test', id }));
+      if (test['ok'] === true) {
+        const models = Array.isArray(test['models'])
+          ? test['models'].filter((item): item is string => typeof item === 'string')
+          : [];
+        setAvailable([...new Set([...models, ...draft.models])]);
+        setFailed(false);
+        setResult(`连上了，取到 ${models.length} 个模型，勾上要用的再保存`);
+      } else {
+        setFailed(true);
+        setResult(text(test['reason']) || '没连上，原因不明');
+      }
+      await onSaved();
+    } catch (error: unknown) {
+      setFailed(true);
+      setResult(`没做成：${messageOf(error)}`);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function save(): Promise<void> {
+    setBusy('save');
+    try {
+      await persist(draft.models);
+      await onSaved();
+      onClose();
+    } catch (error: unknown) {
+      setFailed(true);
+      setResult(`没存上：${messageOf(error)}`);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  const info = MODEL_SERVICE_TYPE_INFO[draft.type];
+  const hasKey = keyView?.state === 'available';
+  return (
+    <Dialog.Root
+      open
+      onOpenChange={(next) => {
+        if (!next && busy === '') onClose();
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Overlay className="dialog-overlay" />
+        <Dialog.Content className="dialog model-service-dialog" aria-describedby={undefined}>
+          <Dialog.Title className="dialog-title">
+            {initial.id === '' ? '添加模型服务' : `改「${initial.name}」`}
+          </Dialog.Title>
+          <form
+            className="model-service-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void save();
+            }}
+          >
+            <fieldset className="field">
+              <legend className="field-label">类型</legend>
+              <div className="settings-segmented" role="radiogroup" aria-label="类型">
+                {MODEL_SERVICE_TYPES.map((type) => (
+                  <button
+                    key={type}
+                    type="button"
+                    role="radio"
+                    aria-checked={draft.type === type}
+                    disabled={initial.id !== ''}
+                    className={'settings-segment' + (draft.type === type ? ' is-selected' : '')}
+                    onClick={() => changeType(type)}
+                  >
+                    {MODEL_SERVICE_TYPE_INFO[type].label}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+            <label className="field" htmlFor={`${formId}-name`}>
+              <span className="field-label">名字</span>
+              <input
+                id={`${formId}-name`}
+                className="field-input"
+                value={draft.name}
+                onChange={(event) => patch({ name: event.target.value })}
+              />
+            </label>
+            <label className="field" htmlFor={`${formId}-key`}>
+              <span className="field-label">API 密钥</span>
+              <input
+                id={`${formId}-key`}
+                className="field-input"
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder={hasKey ? `已存 ····${keyView.maskedTail}，不改就空着` : '粘贴密钥'}
+                value={draft.apiKey}
+                onChange={(event) => patch({ apiKey: event.target.value })}
+              />
+              <span className="field-hint">{info.keyHint}</span>
+            </label>
+            {showUrl ? (
+              <label className="field" htmlFor={`${formId}-url`}>
+                <span className="field-label">地址</span>
+                <input
+                  id={`${formId}-url`}
+                  className="field-input"
+                  spellCheck={false}
+                  value={draft.baseUrl}
+                  onChange={(event) => patch({ baseUrl: event.target.value })}
+                />
+              </label>
+            ) : (
+              <p className="model-service-url">
+                <span>地址 {draft.baseUrl}</span>
+                <button type="button" className="link-btn" onClick={() => setShowUrl(true)}>
+                  改地址
+                </button>
+              </p>
+            )}
+            <div className="model-service-connect">
+              <button
+                type="button"
+                className="btn"
+                disabled={busy !== '' || (!hasKey && draft.apiKey.trim() === '')}
+                onClick={() => void connect()}
+              >
+                {busy === 'connect' ? '正在连…' : '连接并取模型列表'}
+              </button>
+              {result === '' ? null : (
+                <span
+                  className={'model-service-result' + (failed ? ' is-failed' : '')}
+                  role={failed ? 'alert' : 'status'}
+                >
+                  {result}
+                </span>
+              )}
+            </div>
+            {available.length === 0 ? null : (
+              <fieldset className="field">
+                <legend className="field-label">要用的模型</legend>
+                <div className="model-service-models">
+                  {available.map((model) => (
+                    <label key={model} className="check">
+                      <input
+                        type="checkbox"
+                        checked={draft.models.includes(model)}
+                        onChange={(event) =>
+                          patch({
+                            models: event.target.checked
+                              ? [...draft.models, model]
+                              : draft.models.filter((item) => item !== model),
+                          })
+                        }
+                      />
+                      {model}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            )}
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={draft.enabled}
+                onChange={(event) => patch({ enabled: event.target.checked })}
+              />
+              启用这个服务
+            </label>
+            <div className="dialog-actions">
+              <button type="button" className="btn" disabled={busy !== ''} onClick={onClose}>
+                取消
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={busy !== ''}>
+                {busy === 'save' ? '正在保存…' : '保存'}
+              </button>
+            </div>
+          </form>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

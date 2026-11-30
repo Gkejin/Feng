@@ -1,0 +1,25 @@
+{
+  "name": "@feng/dispatch-rules",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "fengApp": {
+    "id": "dispatch-rules",
+    "title": "派活规则后端",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [
+      "service"
+    ],
+    "requires": [
+      "dispatch-rules:store"
+    ],
+    "slots": [],
+    "permissions": []
+  },
+  "dependencies": {
+    "@feng/contracts": "workspace:*",
+    "@feng/store": "workspace:*"
+  }
+}

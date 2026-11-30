@@ -1,0 +1,24 @@
+{
+  "name": "hello-panel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "fengApp": {
+    "id": "hello-panel",
+    "title": "你好面板",
+    "server": "server/index.mjs",
+    "client": "client/index.html",
+    "provides": [],
+    "requires": [],
+    "slots": [],
+    "permissions": [],
+    "panels": [
+      {
+        "slot": "sidebar.panel",
+        "title": "你好面板",
+        "page": "client/index.html",
+        "maxHeight": 240
+      }
+    ]
+  }
+}

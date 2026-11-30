@@ -1,0 +1,128 @@
+# store
+
+<!-- 本页由 scripts/gen-code-docs.mjs 从代码生成，别手改；改了代码跑 pnpm docs:gen。 -->
+
+位置：`packages/store`（包名 `@feng/store`）
+
+SQLite 存档和迁移：群、审批、设置、记忆、派活规则、工作副本、任务中心各表的读写
+
+## 文件
+
+### `audit-chain.cjs`
+
+### `scripts/copy-migrations.mjs`
+
+### `src/approvals.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `APPROVALS_STORE_SERVICE` | 常量 | 审批卡和计划落盘：基座按 002、016 两个迁移的表存，审批插件经这个服务读写。重启后读回最近的若干张，更早的留在库里备查，不读进内存。 |
+| `StoredApprovalCard` | 接口 | 一张卡或一份计划，连同它所在的成员会话；卡和计划的形状由审批插件定，原样存、原样读回。「最近」按最后写入的时刻算：没变的卡不要重写，不然会排到前面去。 |
+| `StoredApprovalPlan` | 接口 |  |
+| `ApprovalsSnapshot` | 接口 |  |
+| `ApprovalsLoadOptions` | 接口 |  |
+| `ApprovalsStore` | 接口 |  |
+| `createApprovalsStore(store)` | 函数 |  |
+
+### `src/db.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `Store` | 接口 |  |
+| `OpenStoreOptions` | 接口 |  |
+| `latestMigrationVersion(migrationsDir)` | 函数 | 迁移目录里最新一份迁移的编号：跑完迁移，库的 user_version 就是它。测试拿它核对，不在各处写死编号。 |
+| `openStore(path, migrationsDir, options)` | 函数 |  |
+
+### `src/dispatch-rules.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `createDispatchRulesStore(store)` | 函数 |  |
+
+### `src/groups.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `GROUPS_STORE_SERVICE` | 常量 | 群与消息落盘：基座按 004、008、012、015 几个迁移的表存群、会话、消息和群服务别的状态，群服务经这个服务读写，重启不丢。 |
+| `GroupRecord` | 接口 | 群：roster 是成员名单原样（编号、显示名、状态等），roles 是群里启用的角色。时间都是毫秒时间戳。 |
+| `GroupSessionRecord` | 接口 |  |
+| `GroupMessageRecord` | 接口 | 时间线上的一条：固定列之外的字段整份放进 extra，读回来原样摊开。 |
+| `GroupExtraRecord` | 接口 | 群服务别的状态（排队等发、草稿、收件箱、用量、压缩记录、预览）：按类别和编号各存一份，形状由群服务定。 |
+| `GroupsSnapshot` | 接口 |  |
+| `GroupsStore` | 接口 | 写入一律按编号覆盖。会话所属的群、消息所属的会话还不在库里时不写，返回 false：没进群的临时会话（派活等老路子）只留在内存里，跟落盘之前一样。 |
+| `createGroupsStore(store)` | 函数 |  |
+
+### `src/index.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `openStore、OpenStoreOptions、Store` | 转出 | 从 ./db |
+| `createWriteGuard、diskFaultCode、STORE_HALTED_CODE、DiskFault、WriteGuard` | 转出 | 从 ./write-guard |
+| `createSettingsService、SettingsService、SettingsServiceOptions、SettingResult、SetManyResult、StartupReport` | 转出 | 从 ./settings |
+| `createWorktreeStore、WORKTREES_STORE_SERVICE、WorktreeStore、WorktreeMergeUpdate、WorktreeUndoRecord、WorktreeUndoStateUpdate` | 转出 | 从 ./worktrees |
+| `createMemoryStore、MEMORY_STORE_SERVICE、DEFAULT_MEMORY_LIMIT_BYTES、DEFAULT_MEMORY_LIMIT_LINES、MemoryStore、MemoryStoreDependencies、MemoryRedactor、MemorySecretFinder` | 转出 | 从 ./memory |
+| `createSchedulesStore、SCHEDULES_STORE_SERVICE、ScheduleRecord、SchedulesStore` | 转出 | 从 ./schedules |
+| `createDispatchRulesStore、DISPATCH_RULES_STORE_SERVICE、DispatchRulesRecord、DispatchRulesStore` | 转出 | 从 ./dispatch-rules |
+| `createTaskCenterStore、TASK_CENTER_STORE_SERVICE、TaskCenterEventRecord、TaskCenterLoaded、TaskCenterStore` | 转出 | 从 ./task-center |
+| `createGroupsStore、GROUPS_STORE_SERVICE、GroupExtraRecord、GroupRecord、GroupSessionRecord、GroupMessageRecord、GroupsSnapshot、GroupsStore` | 转出 | 从 ./groups |
+| `APPROVALS_STORE_SERVICE、createApprovalsStore、ApprovalsLoadOptions、ApprovalsSnapshot、ApprovalsStore、StoredApprovalCard、StoredApprovalPlan` | 转出 | 从 ./approvals |
+
+### `src/memory.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `MEMORY_STORE_SERVICE` | 常量 |  |
+| `DEFAULT_MEMORY_LIMIT_BYTES` | 常量 |  |
+| `DEFAULT_MEMORY_LIMIT_LINES` | 常量 |  |
+| `MemoryRedactor` | 类型 |  |
+| `MemorySecretFinder` | 类型 |  |
+| `MemoryStore` | 接口 |  |
+| `MemoryStoreDependencies` | 接口 |  |
+| `createMemoryStore(store, dependencies)` | 函数 |  |
+
+### `src/schedules.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `createSchedulesStore(store)` | 函数 |  |
+
+### `src/settings.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `SettingResult` | 接口 |  |
+| `SetManyResult` | 接口 |  |
+| `StartupReport` | 接口 |  |
+| `SettingsService` | 接口 |  |
+| `SettingsServiceOptions` | 接口 |  |
+| `createSettingsService(store, options)` | 函数 |  |
+
+### `src/task-center.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `createTaskCenterStore(store)` | 函数 |  |
+
+### `src/worktrees.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `WorktreeRecordWithNote` | 类型 | M18：列表记录附带工作副本备注。 |
+| `WorktreeUndoRecord` | 类型 | 落盘的是完整快照；给界面的 WorktreeUndoItem 只带预览和影响说明。 |
+| `WorktreeUndoStateUpdate` | 接口 |  |
+| `WorktreeMergeUpdate` | 接口 |  |
+| `WorktreeStore` | 接口 |  |
+| `createWorktreeStore(store)` | 函数 |  |
+
+### `src/write-guard.ts`
+
+数据盘读写出错就停写：移动硬盘中途拔掉、盘满、变成只读时，SQLite 每条写都会再报一次错，接着往里写只会把库写坏。这里在库连接外包一层：头一次碰到「盘出了问题」的错就记下、通知一次，之后所有写（run、exec）直接拒掉不碰盘；读照常试，内存里已有的内容不受影响。停写后不自己恢复：等壳确认盘回来了，整个基座重拉，换一条新连接。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `DiskFault` | 接口 |  |
+| `diskFaultCode(error)` | 函数 | 是盘出了问题就给出错误码名，不是（语法错、约束冲突、忙）给 null。 |
+| `STORE_HALTED_CODE` | 常量 |  |
+| `WriteGuard` | 接口 |  |
+| `WriteGuardOptions` | 接口 |  |
+| `createWriteGuard(options)` | 函数 |  |

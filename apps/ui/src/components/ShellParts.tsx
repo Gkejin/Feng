@@ -1,0 +1,307 @@
+import { useEffect, useState } from 'react';
+import { ACTIVITY_JUMP } from '../host/contracts/activity';
+import { Icon, type IconName } from '../host/kit/icons';
+import type { RegionId } from '../host/contracts/slots';
+import {
+  RegionBadge,
+  Slot,
+  useRegion,
+  useRuntime,
+  useRuntimeState,
+  useService,
+} from '../host/react';
+import { ActivityInbox } from './inbox/ActivityInbox';
+import './inbox/activity.css';
+import { UsageStatus } from './status/UsageCard';
+import { UpdateNotice } from './update/UpdateNotice';
+import { PreviewPane } from './preview/PreviewPane';
+import {
+  DispatchPauseButton,
+  DispatchPauseState,
+  DispatchReadOnlyButton,
+  DispatchReadOnlyState,
+  type DispatchPauseActions,
+} from './status/DispatchPause';
+import { useOverlayLayer } from './preview/overlay-layers';
+import { usePreview } from './preview/store';
+import { useRecoveryView } from './recovery/recovery-state';
+import {
+  SafeModeCenter,
+  SafeModeLeftNav,
+  SafeModeSkippedList,
+  SafeModeStatusChip,
+} from './recovery/SafeModeLayout';
+
+/** 左栏宽度和中栏最窄宽度：规格里预览放哪一档就按这两个数算。 */
+const LEFT_COLUMN_WIDTH = 232;
+const CENTER_MIN_WITH_PREVIEW = 480;
+const PREVIEW_MIN_WIDTH = 420;
+const PREVIEW_MAX_WIDTH = 720;
+
+/** 窄档标题栏入口：图标 + 件数，点开以浮层展开对应栏，同一时刻只展开一栏（规格 3.2）。 */
+function NarrowEntry({
+  region,
+  label,
+  icon,
+}: {
+  readonly region: RegionId;
+  readonly label: string;
+  readonly icon: IconName;
+}) {
+  const runtime = useRuntime();
+  const tab = useRuntimeState((state) => state.tab);
+  const expanded = tab === region;
+  return (
+    <button
+      type="button"
+      className="tb-entry"
+      aria-label={`${expanded ? '收起' : '展开'}${label}`}
+      aria-expanded={expanded}
+      onClick={() => runtime.show(expanded ? 'center' : region)}
+    >
+      <Icon name={icon} />
+      <RegionBadge region={region}>
+        {(badge) =>
+          badge === null || badge.count === 0 ? null : (
+            <span className="tb-entry-count">{badge.count}</span>
+          )
+        }
+      </RegionBadge>
+    </button>
+  );
+}
+
+/** 顶栏：应用名和一句全局状态（各插件各说一段），系统窗口按钮由 Windows 自己画。 */
+export function TitleBar({
+  notice,
+  onNotice,
+  narrow,
+}: {
+  readonly notice: string;
+  readonly onNotice: () => void;
+  readonly narrow: boolean;
+}) {
+  const jump = useService(ACTIVITY_JUMP);
+  return (
+    <header className="titlebar">
+      {narrow && <NarrowEntry region="left" label="会话列表" icon="list" />}
+      <h1 className="titlebar-name">风</h1>
+      {notice !== '' && (
+        <button type="button" className="titlebar-notice" onClick={onNotice}>
+          <span className="notice-dot" aria-hidden="true" />
+          {notice}
+        </button>
+      )}
+      <p className="titlebar-status">
+        <Slot name="app.status" separator=" · " />
+        {jump !== undefined && (
+          <>
+            {' · '}
+            <ActivityInbox onJump={jump} />
+          </>
+        )}
+      </p>
+      {narrow && <NarrowEntry region="right" label="任务板" icon="list" />}
+    </header>
+  );
+}
+
+/**
+ * 三栏：每栏一个插槽；中宽时右栏收成抽屉，抽屉条挂在中栏右缘。
+ * 开了预览时宽档把右栏换成预览窗格（宽 = 内容宽 × 40%，夹在 420–720），中栏窄到 480 以下就改成盖住中栏。
+ */
+/** 左栏底的一个入口：独立的几张页（记忆管理、知识中心、定时派活）从这里进。 */
+export interface SideShortcut {
+  readonly id: string;
+  readonly label: string;
+  readonly icon: IconName;
+  readonly testId: string;
+  readonly onOpen: () => void;
+}
+
+export function Regions({ shortcuts = [] }: { readonly shortcuts?: readonly SideShortcut[] }) {
+  const runtime = useRuntime();
+  const left = useRegion('left').meta;
+  const center = useRegion('center').meta;
+  const right = useRegion('right').meta;
+  const drawerOpen = useRuntimeState((state) => state.drawerOpen);
+  const previewOpen = usePreview((state) => state.open);
+  const view = useRecoveryView();
+  const [viewWidth, setViewWidth] = useState(() => document.documentElement.clientWidth);
+  // 中档的右栏是抽屉，展开时也压到预览：跟浮层记同一本账。
+  useOverlayLayer(drawerOpen);
+  // 安全模式下没有插件给右栏起名，右栏只放这次没加载的插件清单：入口条写清是什么，不写泛称「副栏」
+  const safeRight = view !== null && view.kind === 'safe' && right.name === '副栏';
+  const rightName = safeRight ? '这次没加载的插件' : right.name;
+  const railText = safeRight ? '没加载的插件' : (right.rail ?? right.name);
+
+  useEffect(() => {
+    const measure = (): void => setViewWidth(document.documentElement.clientWidth);
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, []);
+
+  const previewWidth = Math.min(
+    PREVIEW_MAX_WIDTH,
+    Math.max(PREVIEW_MIN_WIDTH, Math.round(viewWidth * 0.4)),
+  );
+  const centerKeepsWidth = viewWidth - LEFT_COLUMN_WIDTH - previewWidth >= CENTER_MIN_WITH_PREVIEW;
+  // 宽档才把预览放进右栏；中栏会窄到 480 以下时改成盖住中栏。
+  const previewInRail = previewOpen && centerKeepsWidth;
+  return (
+    <div
+      className="main"
+      style={
+        previewInRail
+          ? {
+              gridTemplateColumns: `${LEFT_COLUMN_WIDTH}px minmax(0, 1fr) ${previewWidth}px`,
+            }
+          : undefined
+      }
+    >
+      <aside className="col-left side" aria-label={left.name}>
+        <div className="side-scroll">
+          <Slot name="region.left" />
+          {view !== null && view.kind === 'safe' && <SafeModeLeftNav view={view} />}
+        </div>
+        {shortcuts.length === 0 ? null : (
+          <nav className="side-foot" aria-label="记忆、知识和定时">
+            {shortcuts.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="side-foot-item"
+                data-testid={item.testId}
+                onClick={item.onOpen}
+              >
+                <Icon name={item.icon} />
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </nav>
+        )}
+      </aside>
+      <section className="col-center sheet" aria-label={center.name}>
+        <Slot name="region.center" />
+        {view !== null && view.kind === 'safe' && <SafeModeCenter view={view} />}
+        {previewOpen && !previewInRail && <PreviewPane mode="overlay" />}
+        <RegionBadge region="right">
+          {(badge) => (
+            <button
+              type="button"
+              className="rail"
+              aria-label={badge?.label ?? railText}
+              aria-expanded={drawerOpen}
+              onClick={() => runtime.setDrawer(!drawerOpen)}
+            >
+              <span className="rail-icon" aria-hidden="true">
+                <Icon name="list" />
+              </span>
+              <span className="rail-text">{railText}</span>
+              {badge !== null && badge.count > 0 && (
+                <span className="rail-count">{badge.count}</span>
+              )}
+            </button>
+          )}
+        </RegionBadge>
+      </section>
+      <div className="drawer-overlay" onClick={() => runtime.show('center')} />
+      {previewInRail ? (
+        <PreviewPane mode="rail" />
+      ) : (
+        <aside className="col-right index" aria-label={rightName}>
+          <div className="index-scroll">
+            <Slot name="region.right" />
+            {view !== null && view.kind === 'safe' && <SafeModeSkippedList view={view} />}
+          </div>
+        </aside>
+      )}
+    </div>
+  );
+}
+
+/** 状态栏放不下的按钮收进「更多」：点开从「更多」上方弹出，再点一次或按 Esc 收起。 */
+function StatusMore({
+  changedCount,
+  dispatchPause,
+}: {
+  changedCount: number;
+  dispatchPause: DispatchPauseActions;
+}) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open]);
+  return (
+    <span className="statusbar-more-anchor">
+      <button
+        type="button"
+        className="link-btn statusbar-more-toggle"
+        aria-expanded={open}
+        data-testid="statusbar-more"
+        onClick={() => setOpen((value) => !value)}
+      >
+        更多
+      </button>
+      {open ? (
+        <span className="statusbar-more" role="group">
+          {changedCount > 0 ? <span>已改 {changedCount} 项</span> : null}
+          <UsageStatus />
+          <DispatchReadOnlyButton actions={dispatchPause} compact />
+          <DispatchPauseButton actions={dispatchPause} compact />
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+export function StatusBar({
+  connection,
+  changedCount,
+  compact,
+  dispatchPause,
+}: {
+  connection: string;
+  version: string;
+  status: string;
+  changedCount: number;
+  compact: boolean;
+  dispatchPause: DispatchPauseActions;
+}) {
+  const view = useRecoveryView();
+  if (compact) {
+    return (
+      <footer className="statusbar is-compact">
+        <span>连接状态：{connection}</span>
+        <Slot name="app.statusbar" />
+        <UpdateNotice />
+        <DispatchReadOnlyState actions={dispatchPause} />
+        <DispatchPauseState actions={dispatchPause} />
+        <StatusMore changedCount={changedCount} dispatchPause={dispatchPause} />
+        {view !== null && <SafeModeStatusChip view={view} compact={compact} />}
+      </footer>
+    );
+  }
+  return (
+    <footer className="statusbar">
+      <span>连接状态：{connection}</span>
+      <Slot name="app.statusbar" />
+      {changedCount > 0 ? (
+        <span className="statusbar-secondary">已改 {changedCount} 项</span>
+      ) : null}
+      <span className="statusbar-actions">
+        <UpdateNotice />
+        <UsageStatus />
+        <DispatchReadOnlyButton actions={dispatchPause} />
+        <DispatchPauseButton actions={dispatchPause} />
+      </span>
+      <StatusMore changedCount={changedCount} dispatchPause={dispatchPause} />
+      {view !== null && <SafeModeStatusChip view={view} compact={compact} />}
+    </footer>
+  );
+}

@@ -1,0 +1,15 @@
+{
+  "extends": "../config/tsconfig.base.json",
+  "compilerOptions": {
+    "incremental": true,
+    "tsBuildInfoFile": "../.cache/tsbuildinfo/plugins.tsbuildinfo",
+    "paths": {
+      "@host": ["../apps/ui/src/host/index.ts"],
+      "react": ["../apps/ui/node_modules/@types/react"],
+      "react/*": ["../apps/ui/node_modules/@types/react/*"]
+    },
+    "types": [],
+    "typeRoots": []
+  },
+  "include": ["*/client/**/*.ts", "*/client/**/*.tsx", "../apps/ui/src/vite-env.d.ts"]
+}

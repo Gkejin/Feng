@@ -1,0 +1,462 @@
+/**
+ * 群插件装上时建的那一份：工作区仓库、对话框开关、发给后端的命令。
+ * 卸下就整份丢掉（不留旧状态），下次装上重新要。组件只在装着时挂着，所以拿得到。
+ */
+import { useMemo } from 'react';
+import {
+  APPROVALS,
+  createStore,
+  draftKeyOf,
+  EMPTY_DRAFT,
+  EMPTY_APPROVALS_STORE,
+  EMPTY_TIMELINE,
+  EMPTY_WORKSPACE,
+  messageOf,
+  pendingCards,
+  requestOpenInbox,
+  shownSessionId,
+  useMemberLook,
+  useService,
+  useStore,
+  WORKSPACE,
+  type ApprovalCard,
+  type ComposerDraft,
+  type Disposer,
+  type MemberLook,
+  type MemberOption,
+  type PluginHost,
+  type StoreApi,
+  type TimelineState,
+  type WorkspaceData,
+  type WorkspaceService,
+} from '@host';
+import { applyEvent } from './reducer';
+
+export type GroupDialog = 'new' | 'settings' | null;
+
+export interface UiState {
+  readonly dialog: GroupDialog;
+  readonly openDialog: (dialog: GroupDialog) => void;
+  readonly sessionNotice: string;
+  readonly showSessionNotice: (message: string) => void;
+  readonly clearSessionNotice: () => void;
+}
+
+interface Session {
+  readonly store: StoreApi<WorkspaceData>;
+  readonly ui: StoreApi<UiState>;
+  readonly service: WorkspaceService;
+  readonly command: (payload: Record<string, unknown>) => Promise<unknown>;
+  readonly host: PluginHost;
+  readonly jumpToSession: (sessionId: string) => Promise<boolean>;
+  /** 每个群最后打开的会话：切走再切回来，中栏回到你刚才看的那一条。 */
+  readonly lastOpened: Map<string, string>;
+}
+
+let current: Session | null = null;
+
+function live(): Session {
+  if (current === null) {
+    throw new Error('群插件还没装上');
+  }
+  return current;
+}
+
+export function newId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function useWorkspace(): WorkspaceData;
+export function useWorkspace<T>(selector: (data: WorkspaceData) => T): T;
+export function useWorkspace<T>(selector?: (data: WorkspaceData) => T): T | WorkspaceData {
+  const pick: (data: WorkspaceData) => T | WorkspaceData = selector ?? ((data) => data);
+  return useStore(live().store, pick);
+}
+
+export function useWorkspaceService(): WorkspaceService {
+  return live().service;
+}
+
+export function useUi<T>(selector: (ui: UiState) => T): T {
+  return useStore(live().ui, selector);
+}
+
+export function useLookOf(): (memberId: string) => MemberLook {
+  return useMemberLook(live().service);
+}
+
+/** 审批插件装着时的待批卡（新来的在上）；没装就是空的。 */
+export function usePendingCards(): readonly ApprovalCard[] {
+  const approvals = useService(APPROVALS);
+  const data = useStore(approvals?.store ?? EMPTY_APPROVALS_STORE);
+  return useMemo(() => pendingCards(data), [data]);
+}
+
+/**
+ * 换到别的群：中栏回到那个群里你最后打开的会话（还在、没归档才算），没有就是它最近的那条；
+ * 上一个群里点开的、新建到一半的会话不带过去。
+ */
+export async function switchGroup(groupId: string): Promise<void> {
+  const { store, command, lastOpened } = live();
+  const data = store.getState();
+  if (data.activeGroupId !== groupId) {
+    const remembered = lastOpened.get(groupId) ?? '';
+    const usable = data.sessions.some(
+      (session) => session.id === remembered && session.groupId === groupId && !session.archived,
+    );
+    store.setState({ activeSessionId: usable ? remembered : '', newSessionPending: false });
+  }
+  await command({ op: 'switchGroup', groupId });
+}
+
+export async function createGroup(name: string, members: readonly MemberOption[]): Promise<void> {
+  const { command } = live();
+  const id = newId('g');
+  await command({
+    op: 'createGroup',
+    id,
+    name: name.trim(),
+    members: members.map((member) => ({ id: member.id, label: member.label })),
+  });
+  await switchGroup(id);
+}
+
+export async function setRoles(groupId: string, roles: readonly string[]): Promise<void> {
+  await live().command({ op: 'setRoles', groupId, roles: [...roles] });
+}
+
+/** 装上：建仓库、登记工作区服务和两个对话框命令、接群事件，再向后端要一次全量状态。 */
+export function startGroups(host: PluginHost): Disposer {
+  const store = createStore<WorkspaceData>(() => EMPTY_WORKSPACE);
+  const ui = createStore<UiState>((set) => ({
+    dialog: null,
+    openDialog: (dialog) => set({ dialog }),
+    sessionNotice: '',
+    showSessionNotice: (sessionNotice) => set({ sessionNotice }),
+    clearSessionNotice: () => set({ sessionNotice: '' }),
+  }));
+  const command = (payload: Record<string, unknown>): Promise<unknown> =>
+    host.backend.command(payload);
+  /** 已经要过最近一页的会话，免得每来一条状态就再要一遍。 */
+  const requested = new Set<string>();
+
+  const patchTimeline = (sessionId: string, change: Partial<TimelineState>): void => {
+    store.setState((data) => ({
+      timelines: {
+        ...data.timelines,
+        [sessionId]: { ...(data.timelines[sessionId] ?? EMPTY_TIMELINE), ...change },
+      },
+    }));
+  };
+
+  /** 中栏正在看的那条还没要过消息页就要一次：切回某个群时回到的可能是它较早的会话。 */
+  function ensureCurrentLoaded(): void {
+    const data = store.getState();
+    const sessionId = shownSessionId(data);
+    if (
+      sessionId === '' ||
+      requested.has(sessionId) ||
+      data.timelines[sessionId]?.loaded === true
+    ) {
+      return;
+    }
+    requested.add(sessionId);
+    command({ op: 'pageMessages', sessionId }).catch(() => {
+      requested.delete(sessionId);
+    });
+  }
+
+  function refresh(): void {
+    requested.clear();
+    command({ op: 'state' }).catch(() => undefined);
+  }
+
+  const lastOpened = new Map<string, string>();
+
+  /** 界面这边先记下草稿，输入框切走再切回来就是它；后端那份由 saveDraft 命令存。 */
+  const keepDraft = (key: string, draft: ComposerDraft): void => {
+    if (key === '') return;
+    store.setState((data) => ({ drafts: { ...data.drafts, [key]: draft } }));
+  };
+
+  const service: WorkspaceService = {
+    store,
+    send: async (body) => {
+      const data = store.getState();
+      const groupId = data.activeGroupId;
+      if (groupId === '' || body.trim() === '') {
+        return false;
+      }
+      // 发进中栏正在看的那个会话；临时新会话、群里还没有会话时新开一个，发出去就停在它上面。
+      const shown = shownSessionId(data);
+      const sessionId = shown === '' ? newId('s') : shown;
+      const draftKey = draftKeyOf(shown, groupId);
+      store.setState({ sendError: '' });
+      try {
+        await command({ op: 'send', groupId, sessionId, draftKey, text: body });
+        keepDraft(draftKey, EMPTY_DRAFT);
+        if (shown === '') {
+          lastOpened.set(groupId, sessionId);
+          store.setState({ activeSessionId: sessionId, newSessionPending: false });
+        }
+        return true;
+      } catch (error: unknown) {
+        store.setState({ sendError: `没发出去：${messageOf(error)}` });
+        return false;
+      }
+    },
+    enqueue: async (body) => {
+      const data = store.getState();
+      const sessionId = shownSessionId(data);
+      if (sessionId === '') {
+        return service.send(body);
+      }
+      if (body.trim() === '') {
+        return false;
+      }
+      store.setState({ sendError: '' });
+      try {
+        await command({
+          op: 'enqueue',
+          groupId: data.activeGroupId,
+          sessionId,
+          draftKey: sessionId,
+          text: body,
+        });
+        keepDraft(sessionId, EMPTY_DRAFT);
+        return true;
+      } catch (error: unknown) {
+        store.setState({ sendError: `没发出去：${messageOf(error)}` });
+        return false;
+      }
+    },
+    saveDraft: (key, draft) => {
+      if (key === '') return;
+      keepDraft(key, draft);
+      const data = store.getState();
+      const sessionId = key.startsWith('new:') ? '' : key;
+      const groupId = key.startsWith('new:') ? key.slice(4) : data.activeGroupId;
+      command({ op: 'saveDraft', sessionId, groupId, draft }).catch((error: unknown) => {
+        host.log.error('草稿没存上', error);
+      });
+    },
+    sendQueued: async (sessionId, id) => {
+      await command({ op: 'sendQueued', sessionId, id });
+    },
+    editQueued: async (sessionId, id, text) => {
+      await command({ op: 'editQueued', sessionId, id, text });
+    },
+    removeQueued: async (sessionId, id) => {
+      await command({ op: 'removeQueued', sessionId, id });
+    },
+    moveQueued: async (sessionId, id, to) => {
+      await command({ op: 'moveQueued', sessionId, id, to });
+    },
+    clearSendError: () => store.setState({ sendError: '' }),
+    stop: async (sessionId) => {
+      if (sessionId !== '') {
+        await command({ op: 'cancel', sessionId });
+      }
+    },
+    pauseMember: async (memberId) => {
+      if (memberId !== '') {
+        await command({ op: 'pauseMember', memberId });
+      }
+    },
+    resumeMember: async (memberId) => {
+      if (memberId !== '') {
+        await command({ op: 'resumeMember', memberId });
+      }
+    },
+    fork: async (sessionId, fromMessageId) => {
+      const id = newId('s');
+      await command({ op: 'forkSession', id, sessionId, fromMessageId });
+      openSession(id);
+      return id;
+    },
+    askAside: async (sessionId, question) => {
+      const text = question.trim();
+      const data = store.getState();
+      if (text === '' || data.activeGroupId === '') return false;
+      // 标题取问题的第一行：左栏一眼看得出这是旁问，问的什么。
+      const first = text.split(/\r?\n/u)[0] ?? text;
+      const title = '旁问：' + (first.length > 24 ? first.slice(0, 24) + '…' : first);
+      const id = newId('s');
+      await command({ op: 'forkSession', id, sessionId, title });
+      openSession(id);
+      await command({ op: 'send', groupId: data.activeGroupId, sessionId: id, text });
+      return true;
+    },
+    loadOlder: async (sessionId) => {
+      const timeline = store.getState().timelines[sessionId];
+      if (
+        timeline === undefined ||
+        !timeline.hasMore ||
+        timeline.loadingOlder ||
+        timeline.nextCursor === null
+      ) {
+        return;
+      }
+      patchTimeline(sessionId, { loadingOlder: true });
+      try {
+        await command({ op: 'pageMessages', sessionId, cursor: timeline.nextCursor });
+      } catch {
+        patchTimeline(sessionId, { loadingOlder: false });
+      }
+    },
+  };
+
+  current = { store, ui, service, command, host, jumpToSession, lastOpened };
+  host.services.provide(WORKSPACE, service);
+  host.events.on('groups/state', (event) => {
+    store.setState((data) => applyEvent(data, event));
+    ensureCurrentLoaded();
+  });
+  host.events.on('groups/timeline', (event) => {
+    store.setState((data) => applyEvent(data, event));
+  });
+  host.connection.on((connected) => {
+    if (connected) {
+      refresh();
+    }
+  });
+  // 命令都带上界面上的名字：命令面板照它列，名字与菜单、按钮同名。
+  host.commands.register('groups.newGroup', {
+    label: '建一个群',
+    keywords: ['新建群', '起个群'],
+    run: () => ui.getState().openDialog('new'),
+  });
+  host.commands.register('groups.openSettings', {
+    label: '群设置',
+    keywords: ['成员', '角色'],
+    run: () => ui.getState().openDialog('settings'),
+  });
+  host.commands.register('groups.newSession', {
+    label: '新会话',
+    shortcut: 'Ctrl+N',
+    keywords: ['新对话', '开一个会话'],
+    run: () => startNewSession(),
+  });
+  host.commands.register('groups.restoreCurrent', {
+    label: '回到上次的会话',
+    keywords: ['恢复', '返回'],
+    run: () => {
+      const id = shownSessionId(store.getState());
+      if (id !== '') {
+        void restoreSession(id);
+      }
+    },
+  });
+  host.commands.register('groups.openInbox', {
+    label: '收件箱',
+    keywords: ['等你回复', '未读', '活动'],
+    run: () => requestOpenInbox(),
+  });
+  host.navigation.handle('session', ({ sessionId }) => {
+    void jumpToSession(sessionId);
+  });
+  refresh();
+  return () => {
+    current = null;
+  };
+}
+
+/* ---------------- S24：会话的打开、新建、改名、归档恢复、按标题搜 ---------------- */
+
+/** 打开某个会话（含已归档的）：中栏跟过去，并向后端要这一条的消息页。 */
+export function openSession(sessionId: string): void {
+  const { store, command, lastOpened } = live();
+  const groupId = store.getState().sessions.find((session) => session.id === sessionId)?.groupId;
+  if (groupId !== undefined) lastOpened.set(groupId, sessionId);
+  store.setState({
+    activeSessionId: sessionId,
+    newSessionPending: false,
+    matches: [],
+    messageMatches: [],
+  });
+  if (sessionId !== '') {
+    void command({ op: 'pageMessages', sessionId }).catch(() => undefined);
+  }
+}
+
+/** 跨群也先等切群完成，再打开目标会话；找不到时刷新快照并出提示条。 */
+export async function jumpToSession(sessionId: string): Promise<boolean> {
+  const { store, command, ui } = live();
+  const data = store.getState();
+  const session = data.sessions.find((item) => item.id === sessionId);
+  if (session === undefined) {
+    live().host.log.error('这个会话不在了', { sessionId });
+    void command({ op: 'state' }).catch(() => undefined);
+    ui.getState().showSessionNotice('这个会话不在了');
+    return false;
+  }
+  if (session.groupId !== data.activeGroupId) {
+    try {
+      await command({ op: 'switchGroup', groupId: session.groupId });
+    } catch (error: unknown) {
+      live().host.log.error('跳到那个群没成', error);
+      return false;
+    }
+  }
+  openSession(sessionId);
+  return true;
+}
+
+/** 新会话：中栏换空白，左栏临时出一行；发出第一句才真建，一句不发切走就没了。 */
+export function startNewSession(): void {
+  live().store.setState({
+    activeSessionId: '',
+    newSessionPending: true,
+    matches: [],
+    messageMatches: [],
+  });
+}
+
+export async function renameSession(sessionId: string, title: string): Promise<void> {
+  await live().command({ op: 'renameSession', sessionId, title });
+}
+
+export async function restoreSession(sessionId: string): Promise<void> {
+  await live().command({ op: 'restoreSession', sessionId });
+}
+
+/**
+ * 归档一个会话。归档的是当前会话时，先按「本群最近更新、未归档」挑下一条；
+ * 一个不剩就进新会话。挑下一条这件事只能在前端按 currentSessionId 的口径算，
+ * 后端的 activeGroupId 是另一个口径（见调研卡 S24 第 9 条）。
+ */
+export async function archiveSessionAndSwitch(sessionId: string): Promise<void> {
+  const { store, command } = live();
+  const data = store.getState();
+  const session = data.sessions.find((item) => item.id === sessionId);
+  const groupId = session?.groupId ?? data.activeGroupId;
+  const wasCurrent = shownSessionId(data) === sessionId;
+  let next = '';
+  if (wasCurrent) {
+    const rest = data.sessions
+      .filter((item) => item.groupId === groupId && !item.archived && item.id !== sessionId)
+      .sort((left, right) => right.updatedAt - left.updatedAt);
+    next = rest[0]?.id ?? '';
+  }
+  await command({ op: 'archiveSession', sessionId });
+  if (wasCurrent) {
+    if (next !== '') {
+      openSession(next);
+    } else {
+      startNewSession();
+    }
+  }
+}
+
+export async function searchSessions(keyword: string): Promise<void> {
+  const needle = keyword.trim();
+  if (needle === '') {
+    live().store.setState({ matches: [], messageMatches: [] });
+    return;
+  }
+  await live().command({ op: 'searchSessions', keyword: needle });
+}
+
+export function clearSearch(): void {
+  live().store.setState({ matches: [], messageMatches: [] });
+}

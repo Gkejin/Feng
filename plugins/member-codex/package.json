@@ -1,0 +1,8 @@
+{
+  "name": "@feng/member-codex",
+  "version": "0.0.0",
+  "license": "MIT",
+  "description": "Codex 成员：生成 codex exec 的无界面启动参数、登录体检命令，解析命令输出",
+  "private": true,
+  "type": "module"
+}

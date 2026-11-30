@@ -1,0 +1,146 @@
+/* S29 命令面板：固定在窗口上方，颜色、间距、字号只用令牌。 */
+.command-palette {
+  position: fixed;
+  top: 20vh;
+  left: 50%;
+  z-index: 301;
+  width: min(560px, calc(100vw - 48px));
+  max-height: calc(80vh - 48px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  overflow: hidden;
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--c-surface-raised) 88%, transparent);
+  box-shadow: var(--shadow-overlay), var(--overlay-highlight);
+  backdrop-filter: blur(16px);
+  transform: translateX(-50%);
+  transform-origin: center top;
+  animation: command-palette-in var(--duration-2) var(--ease-enter);
+}
+
+@keyframes command-palette-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) scale(1);
+  }
+}
+
+.command-palette-input {
+  flex: 0 0 auto;
+  width: 100%;
+  height: 40px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-bottom: 1px solid var(--c-line-subtle);
+  background: none;
+  color: var(--c-fg);
+  font-size: var(--text-lg);
+  line-height: var(--leading-lg);
+}
+
+.command-palette-input::placeholder {
+  color: var(--c-fg-subtle);
+}
+
+.command-palette-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 320px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.command-palette-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  height: 32px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-md);
+  color: var(--c-fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  cursor: pointer;
+}
+
+.command-palette-item.is-active:not(.is-disabled) {
+  background: var(--c-surface-hover);
+}
+
+.command-palette-item.is-disabled {
+  color: var(--c-fg-subtle);
+  cursor: default;
+}
+
+.command-palette-shortcut {
+  flex: 0 0 auto;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--c-line-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.command-palette-empty {
+  margin: 0;
+  padding: var(--space-3) var(--space-2);
+  color: var(--c-fg-subtle);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+/* 需要填一项的命令：顶上那行换成命令名（和搜索框同高同线，面板不跳），下面只留输入框；
+   填的不能用就在输入框下面出一行红字，改了输入就收起。 */
+.command-palette-prompt-title {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  height: 40px;
+  margin: 0;
+  padding: 0 var(--space-2);
+  border-bottom: 1px solid var(--c-line-subtle);
+  color: var(--c-fg);
+  font-size: var(--text-lg);
+  line-height: var(--leading-lg);
+}
+
+.command-palette-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: 0 var(--space-2) var(--space-2);
+}
+
+.command-palette-prompt-error {
+  margin: 0;
+  color: var(--c-danger-fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.command-palette-prompt-input {
+  min-width: 0;
+  height: 32px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+  color: var(--c-fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.command-palette-prompt-input::placeholder {
+  color: var(--c-fg-subtle);
+}

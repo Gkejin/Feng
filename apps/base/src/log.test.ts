@@ -1,0 +1,127 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it, vi } from 'vitest';
+import { createLog, redactSecrets } from './log';
+
+const SECRET = 'sk-TESTABCDEF123456';
+
+function substrings(value: string, size = 4): string[] {
+  const result: string[] = [];
+  for (let index = 0; index + size <= value.length; index += 1) {
+    result.push(value.slice(index, index + size));
+  }
+  return result;
+}
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      return sourceFiles(path);
+    }
+    return entry.name.endsWith('.ts') || entry.name.endsWith('.mjs') ? [path] : [];
+  });
+}
+
+describe('统一日志出口与脱敏', () => {
+  it('假密钥的任一连续 4 字符都不许落盘', () => {
+    const lines: string[] = [];
+    const log = createLog((line) => lines.push(line));
+    log.error('probe', `用 ${SECRET} 造一行日志`);
+    const output = lines.join('\n');
+    for (const fragment of substrings(SECRET)) {
+      expect(output).not.toContain(fragment);
+    }
+    expect(output).toContain('sk');
+    expect(output).toContain('56');
+  });
+
+  it.each([
+    ['ghp_abcdefghijklmnopqrstuvwxyz', 'ghp_abcdefghijklmnopqrstuvwxyz'],
+    ['AKIAIOSFODNN7EXAMPLE', 'AKIAIOSFODNN7EXAMPLE'],
+    ['password=hunter2secret', 'hunter2secret'],
+    ['Authorization: Bearer eyJhbGciOi.secret.token', 'eyJhbGciOi.secret.token'],
+  ])('常见凭据格式都打码：%s', (input, value) => {
+    const output = redactSecrets(`开头 ${input} 结尾`);
+    for (const fragment of substrings(value)) {
+      expect(output).not.toContain(fragment);
+    }
+    expect(output).toContain('***');
+  });
+
+  it('私钥块整块替换，不保留任何块内文本', () => {
+    const key = [
+      '-----BEGIN RSA PRIVATE KEY-----',
+      'MIIEowIBAAKCAQEAunusedsecretmaterial',
+      '-----END RSA PRIVATE KEY-----',
+    ].join('\n');
+    const output = redactSecrets(`证书：${key} 完`);
+    expect(output).not.toContain('MIIEow');
+    expect(output).not.toContain('PRIVATE KEY');
+    expect(output).toContain('[PRIVATE_KEY_REDACTED]');
+  });
+
+  it('基座与插件源码不再直接使用 console 写日志', () => {
+    const root = fileURLToPath(new URL('.', import.meta.url));
+    const files = [
+      ...sourceFiles(join(root, '..', '..', 'base', 'src')),
+      ...sourceFiles(join(root, '..', '..', '..', 'plugins')),
+    ].filter(
+      (path) =>
+        !path.endsWith(`${'log'}.test.ts`) &&
+        !path.includes(`${'\\'}dist${'\\'}`) &&
+        !path.includes(`${'/'}dist${'/'}`),
+    );
+    const offenders: string[] = [];
+    for (const file of files) {
+      if (file.endsWith(`${'\\'}log.ts`) || file.endsWith(`${'/'}log.ts`)) {
+        continue;
+      }
+      if (/console\.(log|info|warn|error)\(/.test(readFileSync(file, 'utf8'))) {
+        offenders.push(file);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe('日志输入的兜底分支', () => {
+  it('短值整段打码，不留下 4 位原文', () => {
+    expect(redactSecrets('password=abc')).not.toContain('abc');
+  });
+
+  it('Error、普通对象和函数都转成可写文本', () => {
+    const lines: string[] = [];
+    const log = createLog((line) => lines.push(line));
+    log.warn('probe', new Error('普通错误'));
+    log.info('probe', { a: 1 });
+    log.info('probe', () => undefined);
+    const output = lines.join('\n');
+    expect(output).toContain('Error: 普通错误');
+    expect(output).toContain('{"a":1}');
+    expect(output).toContain('() => undefined');
+  });
+
+  it('序列化失败时退回 String', () => {
+    const lines: string[] = [];
+    const log = createLog((line) => lines.push(line));
+    const bad = {
+      toJSON(): undefined {
+        throw new Error('不可序列化');
+      },
+    };
+    log.error('probe', bad);
+    expect(lines.join('\n')).toContain('[object Object]');
+  });
+
+  it('默认出口写 stderr', () => {
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      createLog().info('probe', '默认出口');
+      expect(write).toHaveBeenCalled();
+    } finally {
+      write.mockRestore();
+    }
+  });
+});

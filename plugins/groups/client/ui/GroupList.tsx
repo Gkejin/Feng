@@ -1,0 +1,645 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  currentSessionId,
+  dayLabel,
+  Icon,
+  isUserItem,
+  messageOf,
+  NoticeBar,
+  Popover,
+  runningInGroup,
+  sealText,
+  shownSessionId,
+  useHost,
+  type GroupView,
+  type SessionView,
+  type WorkspaceData,
+} from '@host';
+import { pendingInGroup } from './reducer';
+import {
+  archiveSessionAndSwitch,
+  jumpToSession,
+  openSession,
+  renameSession,
+  restoreSession,
+  searchSessions,
+  switchGroup,
+  useLookOf,
+  usePendingCards,
+  useUi,
+  useWorkspace,
+  useWorkspaceService,
+} from './session';
+
+function lastActive(data: WorkspaceData, group: GroupView): number {
+  let latest = group.createdAt;
+  for (const session of data.sessions) {
+    if (session.groupId === group.id) {
+      latest = Math.max(latest, session.updatedAt);
+    }
+  }
+  return latest;
+}
+
+function previewOf(
+  data: WorkspaceData,
+  group: GroupView,
+  labelOf: (memberId: string) => string,
+): string {
+  const sessionId = currentSessionId(data, group.id);
+  if (sessionId === '') {
+    return '还没说过话';
+  }
+  const items = data.timelines[sessionId]?.items ?? [];
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index];
+    if (item !== undefined && ['user', 'message', 'member'].includes(item.role)) {
+      const who = isUserItem(item) ? '你' : labelOf(item.memberId);
+      return `${who}：${item.text.replace(/\s+/g, ' ')}`;
+    }
+  }
+  const title = data.sessions.find((session) => session.id === sessionId)?.title ?? '';
+  return title === '' ? '还没说过话' : title;
+}
+
+/** 命中片段加字重，按大小写不敏感切分；没有命中就原样给文字。 */
+function highlight(text: string, needle: string) {
+  if (needle === '') {
+    return text;
+  }
+  const lower = text.toLowerCase();
+  const folded = needle.toLowerCase();
+  const parts: ReactNode[] = [];
+  let from = 0;
+  let at = lower.indexOf(folded, from);
+  while (at >= 0) {
+    if (at > from) {
+      parts.push(text.slice(from, at));
+    }
+    parts.push(
+      <strong className="hit" key={at}>
+        {text.slice(at, at + folded.length)}
+      </strong>,
+    );
+    from = at + folded.length;
+    at = lower.indexOf(folded, from);
+  }
+  if (from < text.length) {
+    parts.push(text.slice(from));
+  }
+  return parts;
+}
+
+/** 正文里的「N 分钟」「N 条」整体不拆行：包进一个不换行元素，中文字之间也不断。 */
+const NOTICE_KEEP = /(\d+\s*(?:分钟|条))/g;
+
+function renderNoticeText(text: string): ReactNode[] {
+  const parts: ReactNode[] = [];
+  let last = 0;
+  let index = 0;
+  for (const match of text.matchAll(NOTICE_KEEP)) {
+    const at = match.index ?? 0;
+    if (at > last) parts.push(text.slice(last, at));
+    parts.push(
+      <span className="notice-bar-keep" key={'keep-' + index}>
+        {match[0]}
+      </span>,
+    );
+    index += 1;
+    last = at + match[0].length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
+
+type Notice =
+  | { readonly kind: 'archived'; readonly text: string; readonly undoId: string }
+  | { readonly kind: 'resumed'; readonly text: string }
+  | { readonly kind: 'error'; readonly text: string; readonly retry: () => void }
+  | null;
+
+/** 左栏：搜索、群、当前群下的会话、成员。当前群靠墨色竖线，当前会话靠底色加字重。 */
+export function GroupList() {
+  const data = useWorkspace();
+  const host = useHost();
+  const openDialog = useUi((store) => store.openDialog);
+  const sessionNotice = useUi((store) => store.sessionNotice);
+  const clearSessionNotice = useUi((store) => store.clearSessionNotice);
+  const lookOf = useLookOf();
+  const waitingCards = usePendingCards();
+  const workspace = useWorkspaceService();
+  const [keyword, setKeyword] = useState('');
+  const [expanded, setExpanded] = useState(false);
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  const [menuFor, setMenuFor] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
+  const [notice, setNotice] = useState<Notice>(null);
+  const now = Date.now();
+  const needle = keyword.trim();
+  const current = shownSessionId(data);
+  const groups = [...data.groups].sort(
+    (left, right) => lastActive(data, right) - lastActive(data, left),
+  );
+  const groupResults = groups.filter((group) => needle === '' || group.name.includes(needle));
+  const active = data.groups.find((group) => group.id === data.activeGroupId) ?? null;
+  const busy = active === null ? [] : runningInGroup(data, active.id);
+  const paused = data.memberPauses;
+  const shownNoticeId = useRef<number | null>(null);
+
+  // 恢复提示不自动消失；同一条只展示一次，用户关上后不被下一份状态带回来。
+  useEffect(() => {
+    const next = data.memberNotice;
+    if (next === null || shownNoticeId.current === next.id) return;
+    shownNoticeId.current = next.id;
+    setNotice({ kind: 'resumed', text: next.text });
+  }, [data.memberNotice]);
+
+  function toggleMemberPause(memberId: string, label: string): void {
+    const isPaused = paused[memberId] !== undefined;
+    const action = isPaused ? workspace.resumeMember : workspace.pauseMember;
+    void action(memberId).catch((error: unknown) => {
+      setNotice({
+        kind: 'error',
+        text: `${isPaused ? '恢复' : '暂停'}没成：${messageOf(error)}`,
+        retry: () => toggleMemberPause(memberId, label),
+      });
+    });
+  }
+
+  const groupSessions = active === null ? [] : data.sessions.filter((s) => s.groupId === active.id);
+  const liveSessions = groupSessions
+    .filter((s) => !s.archived)
+    .sort((left, right) => right.updatedAt - left.updatedAt);
+  const archivedSessions = groupSessions
+    .filter((s) => s.archived)
+    .sort(
+      (left, right) => (right.archivedAt ?? right.updatedAt) - (left.archivedAt ?? left.updatedAt),
+    );
+  const activeSessions = new Set(groupSessions.map((session) => session.id));
+  const asking = new Set(
+    waitingCards
+      .filter((card) => activeSessions.has(card.conversationId))
+      .map((card) => card.memberId),
+  );
+
+  function onKeyword(value: string): void {
+    setKeyword(value);
+    void searchSessions(value);
+  }
+
+  function startRename(session: SessionView): void {
+    setMenuFor(null);
+    setRenaming({ id: session.id, value: session.title });
+  }
+
+  function commitRename(session: SessionView): void {
+    const state = renaming;
+    setRenaming(null);
+    if (state?.id !== session.id || !state.value.trim()) {
+      return;
+    }
+    if (state.value.trim() === session.title) {
+      return;
+    }
+    void renameSession(session.id, state.value.trim()).catch((error: unknown) => {
+      setNotice({
+        kind: 'error',
+        text: `改名没存上：${String(error)}`,
+        retry: () => void renameSession(session.id, state.value.trim()).catch(() => undefined),
+      });
+    });
+  }
+
+  function doArchive(session: SessionView): void {
+    setMenuFor(null);
+    void archiveSessionAndSwitch(session.id)
+      .then(() => {
+        setNotice({ kind: 'archived', text: `已归档「${session.title}」`, undoId: session.id });
+      })
+      .catch((error: unknown) => {
+        setNotice({
+          kind: 'error',
+          text: `没归档成：${String(error)}`,
+          retry: () => void archiveSessionAndSwitch(session.id).catch(() => undefined),
+        });
+      });
+  }
+
+  function doRestore(session: SessionView): void {
+    setMenuFor(null);
+    void restoreSession(session.id).catch((error: unknown) => {
+      setNotice({
+        kind: 'error',
+        text: `没恢复成：${String(error)}`,
+        retry: () => void restoreSession(session.id).catch(() => undefined),
+      });
+    });
+  }
+
+  function undoArchive(sessionId: string): void {
+    void restoreSession(sessionId).then(() => openSession(sessionId));
+    setNotice(null);
+  }
+
+  function sessionRow(session: SessionView, archived: boolean) {
+    const selected = !data.newSessionPending && session.id === current;
+    const title = session.title;
+    const runningHere = data.running[session.id] ?? [];
+    const isRenaming = renaming?.id === session.id;
+    return (
+      <li key={session.id} data-session-id={session.id}>
+        <div className="session-row">
+          {isRenaming ? (
+            <input
+              className="session-rename"
+              aria-label="会话新名字"
+              maxLength={40}
+              autoFocus
+              value={renaming?.value ?? ''}
+              onFocus={(event) => event.currentTarget.select()}
+              onChange={(event) => setRenaming({ id: session.id, value: event.target.value })}
+              onBlur={() => commitRename(session)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  commitRename(session);
+                } else if (event.key === 'Escape') {
+                  event.preventDefault();
+                  setRenaming(null);
+                }
+              }}
+            />
+          ) : (
+            <button
+              type="button"
+              className="session-item"
+              aria-current={selected ? 'true' : undefined}
+              title={title}
+              onClick={() => openSession(session.id)}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                setMenuFor(session.id);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'F2') {
+                  event.preventDefault();
+                  startRename(session);
+                }
+              }}
+            >
+              <span className="session-title">{archived ? title : highlight(title, needle)}</span>
+              {archived ? (
+                <span className="session-tag">已归档</span>
+              ) : runningHere.length > 0 ? (
+                <span className="session-live">在回话</span>
+              ) : (
+                <span className="session-day">{dayLabel(session.updatedAt, now)}</span>
+              )}
+            </button>
+          )}
+          {!isRenaming && !archived && (
+            <Popover.Root
+              open={menuFor === session.id}
+              onOpenChange={(open) => setMenuFor(open ? session.id : null)}
+            >
+              <Popover.Trigger asChild>
+                <button type="button" className="icon-btn session-menu-btn" aria-label="会话菜单">
+                  <Icon name="list" small />
+                </button>
+              </Popover.Trigger>
+              <Popover.Portal>
+                <Popover.Content className="popover" side="right" align="start" sideOffset={4}>
+                  <ul className="menu-list" aria-label="会话操作">
+                    <li>
+                      <button type="button" onClick={() => startRename(session)}>
+                        <Icon name="pencil" small />
+                        改名
+                      </button>
+                    </li>
+                    <li>
+                      <button type="button" onClick={() => doArchive(session)}>
+                        <Icon name="file" small />
+                        归档
+                      </button>
+                    </li>
+                  </ul>
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
+          )}
+          {!isRenaming && archived && (
+            <Popover.Root
+              open={menuFor === session.id}
+              onOpenChange={(open) => setMenuFor(open ? session.id : null)}
+            >
+              <Popover.Trigger asChild>
+                <button type="button" className="icon-btn session-menu-btn" aria-label="会话菜单">
+                  <Icon name="list" small />
+                </button>
+              </Popover.Trigger>
+              <Popover.Portal>
+                <Popover.Content className="popover" side="right" align="start" sideOffset={4}>
+                  <ul className="menu-list" aria-label="会话操作">
+                    <li>
+                      <button type="button" onClick={() => doRestore(session)}>
+                        <Icon name="undo" small />
+                        恢复
+                      </button>
+                    </li>
+                  </ul>
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
+          )}
+        </div>
+      </li>
+    );
+  }
+
+  const searching = needle !== '';
+  const nothingFound =
+    searching &&
+    groupResults.length === 0 &&
+    data.matches.length === 0 &&
+    data.messageMatches.length === 0;
+
+  return (
+    <>
+      <label className="side-search">
+        <Icon name="search" />
+        <input
+          type="search"
+          aria-label="搜索群和会话"
+          placeholder="搜索群和会话"
+          value={keyword}
+          onChange={(event) => onKeyword(event.target.value)}
+        />
+      </label>
+      {!searching && (
+        <div className="side-sec">
+          <span>群</span>
+          <button type="button" className="side-add" onClick={() => openDialog('new')}>
+            <Icon name="plus" small />
+            新建
+          </button>
+        </div>
+      )}
+      {data.ready && data.groups.length === 0 && !searching && (
+        <p className="side-empty">还没有群</p>
+      )}
+      {nothingFound && <p className="side-empty">没找到含「{needle}」的群、会话或消息</p>}
+
+      {searching ? (
+        <>
+          {groupResults.length > 0 && (
+            <>
+              <div className="side-sec">
+                <span>群</span>
+              </div>
+              <ul className="group-list" aria-label="群的搜索结果">
+                {groupResults.map((group) => (
+                  <li key={group.id}>
+                    <button
+                      type="button"
+                      className="group-item"
+                      onClick={() => {
+                        void switchGroup(group.id);
+                        onKeyword('');
+                      }}
+                    >
+                      <span className="group-name">{highlight(group.name, needle)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {data.matches.length > 0 && (
+            <>
+              <div className="side-sec">
+                <span>会话</span>
+              </div>
+              <ul className="group-list" aria-label="会话的搜索结果">
+                {data.matches.map((session) => {
+                  const group = data.groups.find((item) => item.id === session.groupId);
+                  return (
+                    <li key={session.id}>
+                      <button
+                        type="button"
+                        className="session-item search-match"
+                        onClick={() => {
+                          void jumpToSession(session.id);
+                          onKeyword('');
+                        }}
+                      >
+                        <span className="session-title">{highlight(session.title, needle)}</span>
+                        <span className="session-group">
+                          {session.archived ? '已归档 · ' : ''}
+                          {group?.name ?? ''}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
+          {data.messageMatches.length > 0 && (
+            <>
+              <div className="side-sec">
+                <span>消息</span>
+              </div>
+              <ul className="group-list" aria-label="消息的搜索结果">
+                {data.messageMatches.map((hit) => {
+                  const session = data.sessions.find((item) => item.id === hit.sessionId);
+                  return (
+                    <li key={hit.messageId}>
+                      <button
+                        type="button"
+                        className="session-item search-match message-match"
+                        onClick={() => {
+                          host.navigation.request('message', {
+                            sessionId: hit.sessionId,
+                            itemId: hit.messageId,
+                          });
+                          onKeyword('');
+                        }}
+                      >
+                        <span className="session-title">{highlight(hit.snippet, needle)}</span>
+                        <span className="session-group">{session?.title ?? ''}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
+        </>
+      ) : (
+        <>
+          <ul className="group-list" aria-label="群列表">
+            {groups.map((group) => {
+              const pending = pendingInGroup(data, waitingCards, group.id);
+              const replying = runningInGroup(data, group.id).length;
+              return (
+                <li key={group.id}>
+                  <button
+                    type="button"
+                    className="group-item"
+                    aria-current={group.id === data.activeGroupId ? 'true' : undefined}
+                    onClick={() => void switchGroup(group.id)}
+                  >
+                    <span className="group-name">{group.name}</span>
+                    {pending > 0 ? (
+                      <span className="group-badge is-hot">{pending} 件待批</span>
+                    ) : replying > 0 ? (
+                      <span className="group-badge is-live">在回话</span>
+                    ) : (
+                      <span className="group-badge">{dayLabel(lastActive(data, group), now)}</span>
+                    )}
+                    <span className="group-preview">
+                      {previewOf(data, group, (memberId) => lookOf(memberId).label)}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+
+          {active !== null && (
+            <ul className="session-list" aria-label={`${active.name}的会话`}>
+              {data.newSessionPending && (
+                <li>
+                  <div className="session-item is-new" aria-current="true">
+                    <span className="session-title">新会话</span>
+                  </div>
+                </li>
+              )}
+              {liveSessions
+                .slice(0, expanded ? undefined : 5)
+                .map((session) => sessionRow(session, false))}
+              {!expanded && liveSessions.length > 5 && (
+                <li>
+                  <button
+                    type="button"
+                    className="link-btn more-sessions"
+                    onClick={() => setExpanded(true)}
+                  >
+                    还有 {liveSessions.length - 5} 个会话
+                  </button>
+                </li>
+              )}
+              {expanded && liveSessions.length > 5 && (
+                <li>
+                  <button
+                    type="button"
+                    className="link-btn more-sessions"
+                    onClick={() => setExpanded(false)}
+                  >
+                    收起
+                  </button>
+                </li>
+              )}
+              {archivedSessions.length > 0 && (
+                <li>
+                  <button
+                    type="button"
+                    className="archived-toggle"
+                    onClick={() => setArchivedOpen(!archivedOpen)}
+                  >
+                    已归档 {archivedSessions.length} 个
+                    <Icon name={archivedOpen ? 'chevronDown' : 'chevronRight'} small />
+                  </button>
+                  {archivedOpen && (
+                    <ul className="session-list is-archived">
+                      {archivedSessions.map((session) => sessionRow(session, true))}
+                    </ul>
+                  )}
+                </li>
+              )}
+            </ul>
+          )}
+
+          {sessionNotice !== '' && (
+            <div className="notice-bar" role="status">
+              <span className="notice-bar-text">{sessionNotice}</span>
+              <button type="button" className="link-btn" onClick={clearSessionNotice}>
+                关上
+              </button>
+            </div>
+          )}
+
+          {notice !== null && notice.kind === 'resumed' ? (
+            <NoticeBar
+              className="member-resume-notice"
+              text={notice.text}
+              role="status"
+              onClose={() => setNotice(null)}
+            />
+          ) : null}
+
+          {notice !== null && notice.kind !== 'resumed' ? (
+            <div className="notice-bar" role="status">
+              <span className="notice-bar-text">{renderNoticeText(notice.text)}</span>
+              {notice.kind === 'archived' ? (
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => undoArchive(notice.undoId)}
+                >
+                  撤销
+                </button>
+              ) : (
+                <button type="button" className="link-btn" onClick={notice.retry}>
+                  重试
+                </button>
+              )}
+            </div>
+          ) : null}
+
+          {active !== null && active.members.length > 0 && (
+            <>
+              <div className="side-sec">
+                <span>成员</span>
+              </div>
+              <ul className="person-list" aria-label={`${active.name}的成员`}>
+                {active.members.map((member) => {
+                  const look = lookOf(member.id);
+                  const isPaused = paused[member.id] !== undefined;
+                  const state = isPaused
+                    ? { text: '暂停中', tone: 'is-paused' }
+                    : asking.has(member.id)
+                      ? { text: '等你批准', tone: 'is-hot' }
+                      : busy.includes(member.id)
+                        ? { text: '在回话', tone: 'is-live' }
+                        : { text: '空闲', tone: '' };
+                  return (
+                    <li key={member.id} className="person" data-member-id={member.id}>
+                      <span className="seal" style={{ background: look.color }} aria-hidden="true">
+                        {sealText(look.label)}
+                      </span>
+                      <span className="person-name">{look.label}</span>
+                      <span className="person-end">
+                        <em className={state.tone}>{state.text}</em>
+                        <button
+                          type="button"
+                          className="icon-btn member-pause"
+                          aria-label={isPaused ? `恢复 ${look.label}` : `暂停 ${look.label} 这一轮`}
+                          aria-pressed={isPaused}
+                          title={isPaused ? '恢复' : '暂停这一轮'}
+                          onClick={() => toggleMemberPause(member.id, look.label)}
+                        >
+                          <Icon name={isPaused ? 'play' : 'pause'} small />
+                        </button>
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
+        </>
+      )}
+    </>
+  );
+}

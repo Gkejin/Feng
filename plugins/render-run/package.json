@@ -1,0 +1,21 @@
+{
+  "name": "@feng/render-run",
+  "version": "0.0.0",
+  "license": "MIT",
+  "description": "执行条的数据：把成员的 ACP 事件整理成一步步的执行记录，带还原、编辑重发、按步重跑",
+  "private": true,
+  "type": "module",
+  "fengApp": {
+    "id": "render-run",
+    "title": "执行条渲染后端",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [],
+    "requires": [],
+    "slots": [],
+    "permissions": []
+  },
+  "dependencies": {
+    "@feng/contracts": "workspace:*"
+  }
+}

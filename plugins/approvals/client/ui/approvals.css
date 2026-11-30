@@ -1,0 +1,517 @@
+/* 审批插件：时间线里的签条和右栏任务板。 */
+
+/* ── 审批签条：夹在纸上的一张条，朱红只在这里成块 ── */
+.slip {
+  overflow: hidden;
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+  box-shadow: var(--shadow-md);
+}
+
+.slip-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  background: var(--c-accent-soft);
+  color: var(--c-accent-fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.slip.is-danger .slip-head {
+  background: var(--c-danger-soft);
+  color: var(--c-danger-fg);
+}
+
+.slip-head-note {
+  margin-left: auto;
+  font-weight: var(--font-weight-normal);
+}
+
+.slip-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+}
+
+.slip-why {
+  margin: 0;
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  color: var(--c-fg);
+}
+
+.slip-note {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg-muted);
+}
+
+.slip-cmd {
+  align-self: stretch;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--c-line);
+  background: var(--c-code-bg);
+  color: var(--c-fg);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* 合并卡：每一件的命令和对象各占一行，前 3 条默认展开。 */
+.slip-merged {
+  align-self: stretch;
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.slip-merged li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.slip-merged code {
+  color: var(--c-fg);
+  font-family: var(--font-mono);
+  word-break: break-all;
+}
+
+.slip-merged span {
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+/* 失效/撤回：整张卡退成中性色，不再像一张等你操作的签条。 */
+.slip.is-settled {
+  border-color: var(--c-line);
+  background: var(--c-surface-secondary);
+  box-shadow: none;
+}
+
+.slip.is-settled .slip-head {
+  background: var(--c-surface-secondary);
+  color: var(--c-fg-muted);
+}
+
+.slip.is-settled .slip-why,
+.slip.is-settled .slip-cmd,
+.slip.is-settled .slip-facts,
+.slip.is-settled .slip-merged code,
+.slip.is-settled .slip-merged span {
+  color: var(--c-fg-muted);
+}
+
+.slip-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-muted);
+}
+
+.slip-facts span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.slip-facts .is-ok {
+  color: var(--c-success-fg);
+}
+
+.slip-facts .is-danger {
+  color: var(--c-danger-fg);
+}
+
+.slip-actions {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.slip-reason {
+  flex: 1;
+  min-width: 120px;
+  height: 34px;
+  padding: 0 var(--space-1);
+  border-bottom: 1px solid var(--c-border);
+  background: transparent;
+  color: var(--c-fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.slip-reason::placeholder {
+  color: var(--c-fg-subtle);
+}
+
+/* S22 不打扰：忙完停手 3 秒才浮一条汇总，不用模态、不抢焦点。
+   跟共用提示条同一条底边：贴在状态栏上方 8，不压住状态栏里的按钮。 */
+.approval-notice {
+  position: fixed;
+  bottom: calc(var(--statusbar-height) + var(--space-2));
+  left: 50%;
+  z-index: 30;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: max-content;
+  /* 固定定位时百分比按视口宽算，和共用提示条一样宽：两边各留一档 space-4。 */
+  max-width: min(480px, calc(100% - 2 * var(--space-4)));
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+  box-shadow: var(--shadow-overlay);
+  color: var(--c-fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  transform: translateX(-50%);
+}
+
+.approval-notice > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.approval-notice .link-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* S22 计划卡：签条同款外形，步骤按序列，写操作被拦的数单独一行。 */
+.plan-steps {
+  margin: 0;
+  padding-left: var(--space-6);
+  color: var(--c-fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.plan-steps li {
+  padding-left: var(--space-1);
+}
+
+.plan-held {
+  margin: 0;
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.plan-actions {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 1100px) {
+  .plan-actions .slip-reason {
+    flex-basis: 100%;
+  }
+}
+
+.slip-error {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-danger-fg);
+}
+
+/* 不可逆删除：就地复述路径，两个按钮都不抢批准那一侧的默认键。 */
+.slip-confirm {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--c-line);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-danger-fg);
+}
+
+.slip-confirm span {
+  flex: 1;
+  min-width: 0;
+  word-break: break-all;
+}
+
+/* 改一步再批准：固定三选项，按钮上方开，输入已经填好原值。 */
+.popover.slip-edit-popover {
+  width: 320px;
+}
+
+.slip-edit-options,
+.slip-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* 表单里的字离边 12（外框 4 + 表单 8），跟三个选项的字对齐。 */
+.slip-edit-form {
+  padding: var(--space-2);
+}
+
+.slip-edit-option {
+  min-height: 32px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  text-align: left;
+}
+
+.slip-edit-option:hover {
+  background: var(--c-surface-hover);
+}
+
+.slip-edit-input {
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.slip-edit-files {
+  display: grid;
+  gap: var(--space-1);
+  max-height: 160px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.slip-edit-files label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.slip-edit-files span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.slip-edit-hint {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+}
+
+.slip-edit-buttons {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.board-title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-1) var(--space-1) 0;
+  font-family: var(--font-serif);
+  font-size: var(--text-lg);
+  line-height: var(--leading-lg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.board-title span {
+  font-family: var(--font-sans);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  font-weight: var(--font-weight-normal);
+  color: var(--c-fg-subtle);
+}
+
+.board-group {
+  margin-top: var(--space-4);
+}
+
+.board-head {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  padding: 0 var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--c-line);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.08em;
+  color: var(--c-fg-subtle);
+}
+
+.board-head.is-hot {
+  border-color: var(--c-accent);
+  color: var(--c-accent-fg);
+}
+
+.board-item {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-2) var(--space-1);
+  border-bottom: 1px solid var(--c-line-subtle);
+  text-align: left;
+  transition: background-color var(--duration-1) var(--ease-enter);
+}
+
+button.board-item:hover {
+  background: var(--c-surface-hover);
+}
+
+.board-item-title {
+  overflow: hidden;
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  color: var(--c-fg);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.board-item-meta {
+  overflow: hidden;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.board-item-meta b {
+  font-weight: var(--font-weight-semibold);
+  color: var(--c-fg-muted);
+}
+
+.board-empty {
+  padding: var(--space-3) var(--space-1);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+}
+
+.board-empty p {
+  margin: 0;
+}
+
+/* 成员问你的几个问题：一栏一个问题，选项一行一个、说明跟在下面，选中的那项描边加深。 */
+.slip-question {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.slip-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.slip-field-title {
+  padding: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: 600;
+  color: var(--c-fg);
+}
+
+.slip-field-optional,
+.slip-field-note {
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  font-weight: 400;
+  color: var(--c-fg-muted);
+}
+
+.slip-field-note {
+  margin: 0;
+}
+
+.slip-options {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.slip-option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.slip-option:hover {
+  background: var(--c-surface-hover);
+}
+
+.slip-option.is-picked {
+  border-color: var(--c-accent);
+  background: var(--c-accent-soft);
+}
+
+.slip-option input {
+  /* 选框和第一行字的中线对齐。 */
+  margin-top: var(--space-1);
+  accent-color: var(--c-accent);
+}
+
+.slip-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.slip-option-label {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg);
+}
+
+.slip-option-note {
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-muted);
+}
+
+.slip-other,
+.slip-answer {
+  align-self: stretch;
+}

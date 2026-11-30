@@ -1,0 +1,68 @@
+/* S12 阅读模式：根字号倍率与正文令牌覆盖，只在这里落一次。 */
+html:root {
+  font-size: var(--text-reading);
+}
+
+html,
+body {
+  min-width: 0;
+  overflow-anchor: none;
+}
+
+/* 时间线正文：行宽、行高随档位走，段距按 1.5 × 行高。 */
+.reading-body {
+  max-width: min(var(--reading-measure), 40em, 100%);
+  line-height: var(--leading-reading);
+}
+
+.reading-body p {
+  margin-block-end: var(--reading-paragraph-gap);
+}
+
+/* 时间线正文跟随阅读档位；选择器压过 chat.css 的 .entry-text / .is-plain。 */
+.entry .entry-text,
+.entry .entry-text.is-plain {
+  line-height: var(--leading-reading);
+  max-width: min(var(--reading-measure), 40em, 100%);
+}
+
+.entry.is-dim .entry-text {
+  opacity: 0.5;
+}
+
+/* 行聚焦只压暗不在焦点的正文行，偏移动画关掉。 */
+.reading-body[data-focus]:not([data-focus='0']) .reading-line:not(.is-focus) {
+  opacity: 0.5;
+}
+
+.reading-body .reading-line {
+  transition: none;
+}
+
+/* 200% 时侧栏收窄，容器不再撑出横向滚动。 */
+:root[data-scale='large'] .app[data-layout='wide'] .main {
+  grid-template-columns: clamp(12rem, 18vw, 15rem) minmax(0, 1fr) clamp(12rem, 18vw, 15rem);
+}
+
+:root[data-scale='large'] .app[data-layout='medium'] .main {
+  grid-template-columns: clamp(12rem, 18vw, 15rem) minmax(0, 1fr);
+}
+
+/* 设置页行聚焦预览块。 */
+.settings-reading-preview {
+  margin-top: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+}
+
+.settings-reading-preview-line {
+  color: var(--c-fg);
+  font-size: var(--text-base);
+  line-height: var(--leading-reading);
+}
+
+.settings-reading-preview-line.is-dim {
+  color: var(--c-fg-disabled);
+  opacity: 0.5;
+}

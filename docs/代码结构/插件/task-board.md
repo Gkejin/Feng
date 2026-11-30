@@ -1,0 +1,170 @@
+# task-board
+
+<!-- 本页由 scripts/gen-code-docs.mjs 从代码生成，别手改；改了代码跑 pnpm docs:gen。 -->
+
+位置：`plugins/task-board`（包名 `@feng/task-board`）
+
+右栏任务板和它顶上的「任务中心」：所有任务在一处看，排队、谁在做、做到哪、改哪些文件都实时。
+
+为什么这么做、怎么用：[README](../../../plugins/task-board/README.md)
+
+## 插件清单
+
+| 项 | 值 |
+| --- | --- |
+| 名称 | 任务板后端 |
+| 后端入口 | `server/index.mjs` |
+| 前端入口 | `client/index.mjs` |
+| 提供的服务 | `center` |
+| 要用的服务 | `task-center:store`、`settings:service` |
+| 权限 | 无 |
+| 插槽 | 无 |
+| 派活命令 | `resolveDecision` |
+
+## 文件
+
+### `center-service.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `RECENT_EVENT_LIMIT` | 常量 | 界面上看最近多少条事件；存档里全都留着。 |
+| `createCenterService({…})` | 函数 | store：任务中心存档（task-center:store），没有就只在内存里（单测和存档坏了时）。 onChange(view, result)：每次动作后调用，插件拿它发状态事件。 |
+
+### `center.mjs`
+
+任务中心的状态机：纯函数，不碰文件、不起进程。插件层负责存盘、发事件、接派活和工作副本。调度拆活、辅助蜂群一次领一件、交了验收过才算完；只有调度能改任务，辅助蜂群只能领、续、交、报卡住；同一批文件同时只有一件在做。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `STATUS` | 常量 | 状态：待领、在做、已交（等验收）、通过、卡住、待重排、失联、作废。 |
+| `STATUS_LABELS` | 常量 |  |
+| `LEASE_MS` | 常量 | 领到以后多久没续就算失联：续租由辅助蜂群的任何一次调用、或派活看到会话还在跑时自动做。 |
+| `MAX_REJECTS` | 常量 | 验收不过几次就不再退回原人，等调度换人或拆细（用户 2026-11-28 定的特殊情况表：两次）。 |
+| `MAX_SESSION_FAILURES` | 常量 | 会话起不来、没登录、额度用完、中途崩这类失败，换人换模型重试几次后等调度重排。 |
+| `SCHEDULER_AWAY_MS` | 常量 | 调度（群里的主脑）多久没动静就在界面上标「主脑不在」：在做的照做，交了的排着等它回来验。 |
+| `normalizeScopePath(path)` | 函数 | 路径统一成正斜杠、去掉开头的 ./ 和结尾的 /、Windows 上不分大小写；空串表示整个仓库。 |
+| `scopesOverlap(a, b)` | 函数 | 两份写范围有没有交集：同一个仓库里，一方是另一方本身或上级目录就算撞。 |
+| `outOfScope(task, changedFiles)` | 函数 | 改了的文件里，哪些不在写范围内。 |
+| `createCenter(snapshot)` | 函数 | 从存档建任务中心。reservedIds：存档里读不出来的那几件的编号，新任务不许再用，免得盖掉它们。序号取存的序号和已有编号里最大的那个，存的序号丢了也不会撞号。 |
+| `snapshotOf(center)` | 函数 | 存盘用的整份快照：任务、序号、暂停、调度最后一次露面。 |
+| `publish(center, actor, input, now)` | 函数 |  |
+| `edit(center, actor, input, now)` | 函数 |  |
+| `cancel(center, actor, input, now)` | 函数 |  |
+| `blockedReason(center, task, memberId)` | 函数 | 依赖都做完了、写范围没被占、没暂停、点名点的是它，才轮得到它领。 |
+| `followUpOf(center, taskId, memberId)` | 函数 | 刚通过的这件之后，哪件接着在同一个会话里做：排在它后面（依赖它）、轮得到这个成员、调度没要新会话。「接着」（continue）一律接；「看情况」（auto）要同一个仓库、都只读或写同一批文件，上下文缓存才用得上。 |
+| `claim(center, actor, input, now)` | 函数 | 领一件：派活程序替成员领。同一个会话手上有活就不能再领。 |
+| `current(center, actor, input)` | 函数 | 辅助蜂群再看一遍手上这件的任务卡：上下文压缩过、记不清要改哪里时用。不改任何东西。 |
+| `requeue(center, actor, input, now)` | 函数 | 派活把在做的放回队里，不算谁失败：会话不在了（应用重启过、会话被关）、接着做没接上。退回次数照留，下一个领到的人从任务卡里看得到上次没过的原因。 |
+| `renew(center, actor, input, now)` | 函数 |  |
+| `attachWorktree(center, actor, input, now)` | 函数 | 补上工作副本的位置：领的时候还没建好，建好后由派活程序填。验收后领取记录清掉，位置还留在 workspace 里，合并时靠它找到副本；接着上一件做的没有自己的副本，baseCommit 记这一件从哪个提交开始，收改动只算这之后的。 |
+| `submit(center, actor, input, now)` | 函数 | 交：按旧版本交的、改了写范围以外文件的都当场退回，原人原会话接着改。退回时 ok 为 false、returned 为 true，error 里是给辅助蜂群看的退回原因。 |
+| `stuck(center, actor, input, now)` | 函数 |  |
+| `accept(center, actor, input, now)` | 函数 |  |
+| `reject(center, actor, input, now)` | 函数 | 验收不过：退回原人原会话改，附没过的检查输出；退回满两次就等调度换人或拆细。 |
+| `mergeDone(center, actor, input, now)` | 函数 | 并回去的结果，由派活记：并成了排在后面的才开工；没并成留在通过里、标「改动没并回去」，冲突在工作副本里解决后，主脑再验收一次就再并一次。 |
+| `reassign(center, actor, input, now)` | 函数 | 卡住、待重排、失联的放回队里，可以点名换给谁；换人从头算退回次数，点名的人在这件上的失败记录清掉。 |
+| `sessionFailed(center, actor, input, now)` | 函数 | 会话出了毛病（起不来、没登录、额度用完、中途崩）：放开这件、记下谁在哪个模型上失败，派活下回换人换模型；失败满三次等调度重排。没登录、额度用完这两种同一个人再派也没用，记成不再派给他。 |
+| `recordUsage(center, actor, input, now)` | 函数 | 成员上报的用量按会话记到任务上；没上报的字段保持未上报，不当成 0。 |
+| `sweep(center, now)` | 函数 | 到点没续租的标失联，放开文件占用，等调度定放回还是换人。 |
+| `setPaused(center, actor, paused, now)` | 函数 |  |
+| `viewCenter(center, now)` | 函数 | 给界面和 MCP 看的整份：每件带上下级、能不能领、为什么领不了、续租还剩多久。 |
+| `taskCard(task)` | 函数 | 给辅助蜂群的任务卡：最小那层写清改哪、每一步、怎么验、什么情况停下交回。 |
+
+### `client/index.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `mount()` | 函数 | M9 任务板后端阶段不做界面；任务板与决策门卡留给前端阶段。 |
+
+### `client/ui/decision-command.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `submitDecision(payload, send)` | 函数 | task-board 自己的提交：只挑两个业务字段，op 写死，不接受调用方覆盖。 |
+| `resolveTaskBoardDecision(payload, host)` | 函数 | 测试钩子由宿主在测试模式经插件接口递进；线上命令走本插件声明过的能力。 |
+
+### `client/ui/decision-order.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `DecisionOrderItem` | 类型 |  |
+| `selectSessionDecisions(decisions, inSession)` | 函数 | 当前会话的时间线决策行：未定按提出先后逐张出，已定只取最近一条放最前。同刻按 resolvedSeq 定先后，不能用数组位置代替后定下的那条。 |
+
+### `client/ui/DecisionCard.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `selectSessionDecisions` | 转出 | 从 ./decision-order |
+| `DecisionOrderItem` | 转出 | 从 ./decision-order |
+| `DecisionCard({…})` | 函数 | S27b 任务级决策门卡：选项三排 + 不预选；可撤项回车直出，不可撤项回车只聚焦按钮。 |
+| `DecisionSlot()` | 函数 | 时间线末尾：当前会话挂着的决策门。未定逐张按提出先后出；已定只取该会话最近一条，放在未定之前。会话挂不上时只走右栏对话框，这里不按群兜底。 |
+
+### `client/ui/index.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `default` | 默认导出 | 任务板：右栏四组，跨所有群列出要你处理的、在做的、排队的和做完的。 |
+
+### `client/ui/session.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `TaskItem` | 接口 |  |
+| `DecisionOptionItem` | 接口 |  |
+| `DecisionItem` | 接口 |  |
+| `UsageByGroupItem` | 接口 |  |
+| `CenterTaskItem` | 接口 | 任务中心的一件任务：界面只读，改任务只有调度能做。 |
+| `CenterDraftItem` | 接口 | 方案并行稿的一份原稿：谁出的、出没出成、原文。 |
+| `CenterArtifactItem` | 接口 |  |
+| `CenterEventItem` | 接口 |  |
+| `CenterData` | 接口 |  |
+| `TaskBoardData` | 接口 |  |
+| `parseTaskBoardState(value)` | 函数 |  |
+| `TASK_BOARD_USAGE` | 常量 | 顶栏用量浮层经服务读同一份任务板账，不 import 插件内部文件。 |
+| `useTaskBoard()` | 函数 |  |
+| `startTaskBoard(host)` | 函数 |  |
+
+### `client/ui/TaskBoard.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `useWaitingBadge()` | 函数 | 抽屉条上的件数：等你处理那组有多少件。 |
+| `TaskBoard()` | 函数 | 右栏总任务板：等你处理、执行中、排队、已完成四组。 |
+
+### `client/ui/TaskCenter.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `TaskCenter()` | 函数 | 任务中心：你和各个 AI 在同一处看所有任务——排队、谁在做、做到哪、改哪些文件。改任务只有调度能做；这里只能暂停领活、接着领活。 |
+
+### `report.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `buildDailyDiary(center, date)` | 函数 |  |
+| `buildTaskReports(center, now)` | 函数 |  |
+
+### `server/index.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `usageSessionId(record)` | 函数 | 用量归群只认派活时登记的 sessionId；conversationId 只是兼容备用键。 |
+| `default(ctx, resources)` | 函数 |  |
+
+### `state.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `TASK_BOARD_HANDOFF_EVENT` | 常量 |  |
+| `createTaskBoardState()` | 函数 |  |
+| `viewState(state)` | 函数 |  |
+| `queueTask(state, payload)` | 函数 |  |
+| `validateDecision(payload)` | 函数 | 决策门选项缺「改哪些文件 / 多久 / 能不能撤」任一项都不给出可提交状态。 |
+| `createDecision(state, payload)` | 函数 |  |
+| `resolveDecision(state, payload)` | 函数 |  |
+| `acceptTask(state, payload)` | 函数 | 接手：任务从排队进入执行中，记下谁在做、做到第几步。 |
+| `finishTask(state, payload)` | 函数 | 收工：任务从执行中进入已完成；带失败原因时落到「没做成」。 |
+| `loadStaticContext(state, payload)` | 函数 |  |
+| `loadDynamicContext(state, payload)` | 函数 |  |
+| `buildRecap(state, payload)` | 函数 |  |
+| `recordUsageForGroup(state, payload)` | 函数 |  |

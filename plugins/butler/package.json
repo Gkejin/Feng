@@ -1,0 +1,26 @@
+{
+  "name": "@feng/plugin-butler",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "server/index.mjs",
+  "dependencies": {
+    "@feng/agent-core": "workspace:*"
+  },
+  "fengApp": {
+    "id": "butler",
+    "title": "管家",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [
+      "allowlist"
+    ],
+    "requires": [
+      "settings:service",
+      "butler:secret"
+    ],
+    "slots": [],
+    "permissions": []
+  }
+}

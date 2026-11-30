@@ -1,0 +1,20 @@
+{
+  "name": "@feng/approvals",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "fengApp": {
+    "id": "approvals",
+    "title": "审批队列后端",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [],
+    "requires": [
+      "approvals:store"
+    ],
+    "slots": [],
+    "permissions": []
+  },
+  "dependencies": {}
+}

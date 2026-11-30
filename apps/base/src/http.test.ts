@@ -1,0 +1,265 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { Agent, request as httpRequest, type Server } from 'node:http';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { afterEach, describe, expect, it } from 'vitest';
+import { APP_CSP, AppError } from '@feng/contracts';
+import { startBaseServer, TOKEN_HEADER } from './http';
+import { REQUEST_TIMEOUT_MS } from './request-guard';
+import { BASE_VERSION } from './version';
+
+const TOKEN = 'a'.repeat(64);
+let server: Server | undefined;
+let pluginsRoot: string | undefined;
+
+afterEach(async () => {
+  if (pluginsRoot !== undefined) {
+    await rm(pluginsRoot, { recursive: true, force: true });
+    pluginsRoot = undefined;
+  }
+  if (!server) {
+    return;
+  }
+  await new Promise<void>((resolve, reject) => {
+    server?.close((error) => (error ? reject(error) : resolve()));
+  });
+  server = undefined;
+});
+
+describe('CSP 响应头', () => {
+  it('每个响应都带回完整的 CSP 指令', async () => {
+    const started = await startBaseServer(TOKEN);
+    server = started.server;
+    const response = await fetch(`http://127.0.0.1:${started.port}/version`, {
+      headers: { [TOKEN_HEADER]: TOKEN },
+    });
+    const csp = response.headers.get('content-security-policy') ?? '';
+    for (const directive of [
+      "default-src 'self'",
+      "script-src 'self'",
+      "style-src 'self'",
+      "img-src 'self' data:",
+      "object-src 'none'",
+      "base-uri 'none'",
+      "frame-ancestors 'none'",
+      "form-action 'none'",
+      "connect-src 'self'",
+      'frame-src plugin:',
+    ]) {
+      expect(csp, `缺 ${directive}`).toContain(directive);
+    }
+    expect(csp).toBe(APP_CSP);
+  });
+});
+
+describe('基座 HTTP 接口', () => {
+  it('无口令返回 401', async () => {
+    const started = await startBaseServer(TOKEN);
+    server = started.server;
+    const response = await fetch(`http://127.0.0.1:${started.port}/version`);
+    expect(response.status).toBe(401);
+  });
+
+  it('口令错误返回 401', async () => {
+    const started = await startBaseServer(TOKEN);
+    server = started.server;
+    const response = await fetch(`http://127.0.0.1:${started.port}/version`, {
+      headers: { [TOKEN_HEADER]: 'wrong' },
+    });
+    expect(response.status).toBe(401);
+  });
+
+  it('口令正确返回版本号', async () => {
+    const started = await startBaseServer(TOKEN);
+    server = started.server;
+    const response = await fetch(`http://127.0.0.1:${started.port}/version`, {
+      headers: { [TOKEN_HEADER]: TOKEN },
+    });
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(JSON.stringify({ version: BASE_VERSION }));
+  });
+
+  it('只监听 127.0.0.1', async () => {
+    const started = await startBaseServer(TOKEN);
+    server = started.server;
+    expect(started.address).toBe('127.0.0.1');
+  });
+
+  it('其他路径返回 404', async () => {
+    const started = await startBaseServer(TOKEN);
+    server = started.server;
+    const response = await fetch(`http://127.0.0.1:${started.port}/unknown`, {
+      headers: { [TOKEN_HEADER]: TOKEN },
+    });
+    expect(response.status).toBe(404);
+  });
+});
+
+describe('插件清单与客户端脚本接口', () => {
+  const manifest = {
+    id: 'sample-panel',
+    title: '示例面板',
+    server: 'dist/server/index.js',
+    client: 'dist/client/index.js',
+    provides: ['samplePanel'],
+    requires: [],
+    slots: ['sidebar'],
+    permissions: [],
+  };
+
+  async function startWithPlugins(): Promise<number> {
+    pluginsRoot = await mkdtemp(join(tmpdir(), 'assistant-plugins-http-'));
+    const clientDir = join(pluginsRoot, 'sample-panel', 'dist', 'client');
+    await mkdir(clientDir, { recursive: true });
+    await writeFile(
+      join(clientDir, 'index.js'),
+      'export const panel = { text: "示例面板已就绪" };\n',
+    );
+    const started = await startBaseServer(TOKEN, undefined, {
+      dir: pluginsRoot,
+      list: () => [manifest],
+    });
+    server = started.server;
+    return started.port;
+  }
+
+  it('GET /plugins 返回已加载插件的客户端入口', async () => {
+    const port = await startWithPlugins();
+    const response = await fetch(`http://127.0.0.1:${port}/plugins`, {
+      headers: { [TOKEN_HEADER]: TOKEN },
+    });
+    expect(response.status).toBe(200);
+    expect(JSON.parse(await response.text()) as unknown).toEqual([
+      {
+        pluginId: 'sample-panel',
+        title: '示例面板',
+        url: '/plugins/sample-panel/client/index.js',
+      },
+    ]);
+  });
+
+  it('客户端脚本能取到，越界路径拒绝', async () => {
+    const port = await startWithPlugins();
+    const ok = await fetch(`http://127.0.0.1:${port}/plugins/sample-panel/client/index.js`, {
+      headers: { [TOKEN_HEADER]: TOKEN },
+    });
+    expect(ok.status).toBe(200);
+    expect(await ok.text()).toContain('示例面板已就绪');
+
+    const bad = await fetch(`http://127.0.0.1:${port}/plugins/sample-panel/server/index.js`, {
+      headers: { [TOKEN_HEADER]: TOKEN },
+    });
+    expect(bad.status).toBe(400);
+  });
+});
+
+function rawStatus(
+  port: number,
+  headers: Record<string, string>,
+  options: { method?: string; body?: string; agent?: Agent } = {},
+): Promise<number> {
+  return new Promise<number>((resolve, reject) => {
+    const request = httpRequest(
+      {
+        host: '127.0.0.1',
+        port,
+        path: '/version',
+        method: options.method ?? 'GET',
+        agent: options.agent,
+        headers,
+      },
+      (response) => {
+        response.resume();
+        response.on('end', () => resolve(response.statusCode ?? 0));
+      },
+    );
+    request.on('error', reject);
+    request.end(options.body);
+  });
+}
+
+describe('请求来源与限流（第 21 步）', () => {
+  it('Origin 不是 app://local 被拒，回 403 bad-origin', async () => {
+    const started = await startBaseServer(TOKEN);
+    server = started.server;
+    const response = await fetch(`http://127.0.0.1:${started.port}/version`, {
+      headers: { [TOKEN_HEADER]: TOKEN, origin: 'https://evil.example' },
+    });
+    expect(response.status).toBe(403);
+    expect(((await response.json()) as { error: { code: string } }).error.code).toBe('bad-origin');
+  });
+
+  it('Origin 是 app://local 时放行', async () => {
+    const started = await startBaseServer(TOKEN);
+    server = started.server;
+    const response = await fetch(`http://127.0.0.1:${started.port}/version`, {
+      headers: { [TOKEN_HEADER]: TOKEN, origin: 'app://local' },
+    });
+    expect(response.status).toBe(200);
+  });
+
+  it('Host 不是 127.0.0.1 被拒，回 403 bad-host', async () => {
+    const started = await startBaseServer(TOKEN);
+    server = started.server;
+    const status = await rawStatus(started.port, {
+      host: 'evil.example:1234',
+      [TOKEN_HEADER]: TOKEN,
+    });
+    expect(status).toBe(403);
+  });
+
+  it('Host 端口和实际监听端口不一致被拒', async () => {
+    const started = await startBaseServer(TOKEN);
+    server = started.server;
+    const status = await rawStatus(started.port, {
+      host: `127.0.0.1:${started.port + 1}`,
+      [TOKEN_HEADER]: TOKEN,
+    });
+    expect(status).toBe(403);
+  });
+
+  it('同一条连接上第 31 个请求回 429', async () => {
+    const started = await startBaseServer(TOKEN);
+    server = started.server;
+    const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+    try {
+      const statuses: number[] = [];
+      for (let index = 0; index < 31; index += 1) {
+        statuses.push(await rawStatus(started.port, { [TOKEN_HEADER]: TOKEN }, { agent }));
+      }
+      expect(statuses.slice(0, 30).every((status) => status === 200)).toBe(true);
+      expect(statuses[30]).toBe(429);
+    } finally {
+      agent.destroy();
+    }
+  });
+
+  it('单个请求的超时是 10 秒', async () => {
+    const started = await startBaseServer(TOKEN);
+    server = started.server;
+    expect(REQUEST_TIMEOUT_MS).toBe(10_000);
+    expect(started.server.requestTimeout).toBe(REQUEST_TIMEOUT_MS);
+    expect(started.server.headersTimeout).toBe(REQUEST_TIMEOUT_MS);
+  });
+});
+
+describe('监听强制回环（第 22 步）', () => {
+  it('传非回环地址直接抛 AppError，一个端口都不开', async () => {
+    for (const listenAddress of ['0.0.0.0', '::', '192.168.1.10', 'localhost']) {
+      await expect(
+        startBaseServer(TOKEN, undefined, undefined, undefined, undefined, { listenAddress }),
+      ).rejects.toThrow(AppError);
+      await expect(
+        startBaseServer(TOKEN, undefined, undefined, undefined, undefined, { listenAddress }),
+      ).rejects.toMatchObject({ code: 'base-listen-not-loopback' });
+    }
+  });
+
+  it('127.0.0.1 被接受，监听地址只有回环', async () => {
+    const started = await startBaseServer(TOKEN, undefined, undefined, undefined, undefined, {
+      listenAddress: '127.0.0.1',
+    });
+    server = started.server;
+    expect(started.address).toBe('127.0.0.1');
+  });
+});

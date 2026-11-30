@@ -1,0 +1,173 @@
+/* 风的固定规矩（规格 07）：设置行右边的「改过」，和对话框里的三块。 */
+.settings-feng-rules-changed {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+/* 宽 720，窗口窄时左右各留 24；高 = 窗口高 - 96，最高 760 */
+.dialog.feng-rules-dialog {
+  width: min(720px, calc(100vw - 48px));
+  height: min(760px, calc(100vh - 96px));
+}
+
+.feng-rules-block {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+/* 「你加的规矩」占满剩下的高度；别的块展开挤不下时整框滚动，编辑框不压扁 */
+.feng-rules-mine {
+  flex: 1 1 auto;
+}
+
+.feng-rules-head {
+  min-height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.feng-rules-heading {
+  margin: 0;
+  color: var(--c-fg);
+  font-size: var(--text-label);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-label);
+}
+
+.feng-rules-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.feng-rules-builtin {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--c-fg-muted);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  white-space: pre-wrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+/* 展开后最多 10 行，再长在块里滚，不把编辑框挤出对话框 */
+.feng-rules-builtin.is-open {
+  display: block;
+  max-height: calc(var(--leading-label) * 10);
+  overflow-y: auto;
+  -webkit-line-clamp: none;
+}
+
+.feng-rules-note {
+  margin: 0;
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.feng-rules-editor {
+  flex: 1 1 auto;
+  min-height: calc(var(--leading-sm) * 6);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+  color: var(--c-fg);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  resize: none;
+}
+
+.feng-rules-editor:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+/* 和默认比：逐行，多了的绿底加「+」，少了的红底加「−」划掉，没变的照常；最多 8 行，再长在块里滚 */
+.feng-rules-diff {
+  flex: 0 0 auto;
+  max-height: calc(var(--leading-sm) * 8 + var(--space-2));
+  margin: 0;
+  padding: var(--space-1) 0;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--c-line-subtle);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.feng-rules-diff-line {
+  display: grid;
+  grid-template-columns: var(--space-6) 1fr;
+  padding-right: var(--space-3);
+  color: var(--c-fg-muted);
+  white-space: pre-wrap;
+}
+
+.feng-rules-diff-line.is-added {
+  background: var(--c-success-soft);
+  color: var(--c-fg);
+}
+
+.feng-rules-diff-line.is-removed {
+  background: var(--c-danger-soft);
+  color: var(--c-fg);
+}
+
+.feng-rules-diff-line.is-removed .feng-rules-diff-text {
+  text-decoration: line-through;
+}
+
+.feng-rules-diff-mark {
+  color: var(--c-fg-subtle);
+  text-align: center;
+}
+
+.feng-rules-diff-line.is-added .feng-rules-diff-mark {
+  color: var(--c-success-fg);
+}
+
+.feng-rules-diff-line.is-removed .feng-rules-diff-mark {
+  color: var(--c-danger-fg);
+}
+
+.feng-rules-preview {
+  max-height: calc(var(--leading-sm) * 12);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  overflow-y: auto;
+  border: 1px solid var(--c-line-subtle);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+  color: var(--c-fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  white-space: pre-wrap;
+}
+
+.feng-rules-status {
+  margin: 0;
+  margin-right: auto;
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.feng-rules-status.is-error {
+  color: var(--c-danger-fg);
+}

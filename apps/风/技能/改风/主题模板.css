@@ -1,0 +1,17 @@
+/* 主题模板：文件另存成「<名字>.css」放进数据文件夹的「设置\主题」，把下面两处「暖纸」换成同一个名字。
+   只写要改的颜色变量，没写的用设置里选的那套主题的；浅色、深色分开写。 */
+:root[data-theme-custom='暖纸'][data-theme='light'] {
+  --c-canvas: #f1ebde;
+  --c-surface: #f8f3e8;
+  --c-accent: #9a5b25;
+  --c-accent-hover: #7f4a1d;
+  --c-accent-soft: #eadcc6;
+}
+
+:root[data-theme-custom='暖纸'][data-theme='dark'] {
+  --c-canvas: #1d1a16;
+  --c-surface: #26221d;
+  --c-accent: #d49a5f;
+  --c-accent-hover: #e2ad74;
+  --c-accent-soft: #3a3027;
+}

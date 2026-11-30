@@ -1,0 +1,13 @@
+{
+  "name": "@feng/store",
+  "version": "0.0.0",
+  "license": "MIT",
+  "description": "SQLite 存档和迁移：群、审批、设置、记忆、派活规则、工作副本、任务中心各表的读写",
+  "private": true,
+  "type": "commonjs",
+  "main": "dist/index.js",
+  "types": "src/index.ts",
+  "dependencies": {
+    "@feng/contracts": "workspace:*"
+  }
+}

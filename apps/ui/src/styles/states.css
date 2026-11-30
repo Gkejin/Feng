@@ -1,0 +1,108 @@
+/* 控件 7 态：default / hover / focus / active / disabled / error / readonly */
+.ctl {
+  background: var(--c-surface);
+  color: var(--c-fg);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.ctl:hover {
+  background: var(--c-surface-hover);
+}
+
+.ctl:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.ctl:active {
+  background: var(--c-surface-selected);
+}
+
+.ctl[aria-disabled='true'] {
+  color: var(--c-fg-disabled);
+}
+
+.ctl[aria-invalid='true'] {
+  border-color: var(--c-danger);
+}
+
+.ctl[readonly] {
+  color: var(--c-fg-muted);
+}
+
+.state-reason {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg-muted);
+}
+
+.state-code {
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+}
+
+/* 容器 5 态：selected / loading / empty / error / readonly */
+.row[aria-selected='true'] {
+  background: var(--c-surface-selected);
+  font-weight: var(--font-weight-semibold);
+}
+
+.is-loading[aria-busy='true'] {
+  background: var(--c-surface-secondary);
+  color: var(--c-fg-muted);
+}
+
+.is-empty {
+  background: var(--c-surface);
+  color: var(--c-fg-muted);
+}
+
+.is-error {
+  background: var(--c-danger-soft);
+  color: var(--c-danger-fg);
+}
+
+.is-readonly {
+  background: var(--c-surface-sunken);
+  color: var(--c-fg-muted);
+}
+
+/* 界面插件出错：一块坏了只换掉那一块，别的照常 */
+.plugin-fault {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+}
+
+span.plugin-fault {
+  display: inline;
+  padding: 0;
+  color: var(--c-danger-fg);
+}
+
+.plugin-fault-toast {
+  position: fixed;
+  right: var(--space-4);
+  /* 同 .app-notice：贴在状态栏上方，不压住状态栏右端的按钮 */
+  bottom: calc(var(--statusbar-height) + var(--space-2));
+  z-index: 320;
+  max-width: 360px;
+  box-shadow: var(--shadow-overlay);
+}
+
+.app-fault {
+  display: grid;
+  gap: var(--space-2);
+  place-content: center;
+  justify-items: start;
+  height: 100vh;
+  padding: var(--space-8);
+}

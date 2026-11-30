@@ -1,0 +1,210 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { launchApp, prepareShot, setWindowWidth, shotFileName, THEMES } from './helpers/appWindow';
+
+/**
+ * U47a4：中档抽屉打开、真实窄档（1024 宽 + 文字放大 150%）两组截图，用有群、有消息、有任务的数据拍。
+ * 规格：08-七、验收 第 2 条；01 主界面布局。截图存在用例输出目录的「截图」里，挑好的拷进设计稿目录。
+ */
+type TestWindow = Window & {
+  fengApp: Window['fengApp'] & {
+    groupsCommand(payload: Record<string, unknown>): Promise<unknown>;
+  };
+};
+
+const GROUP = 'g-u47a4';
+const SESSION = 's-u47a4';
+const LONG_TITLE = '核对文档站导航字段和路由相关的几处，再把截图和改法一起写进交回';
+
+const task = (id: string, title: string, status: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  title,
+  status,
+  groupId: GROUP,
+  memberIds: ['fake-member'],
+  memberId: 'fake-member',
+  sessionIds: [SESSION],
+  createdAt: Date.now(),
+  ...extra,
+});
+
+async function seedChat(page: Page): Promise<void> {
+  await page.evaluate(
+    async ({ group, session }) => {
+      const api = (window as unknown as TestWindow).fengApp;
+      await api.groupsCommand({
+        op: 'createGroup',
+        id: group,
+        name: '文档站重构',
+        members: [{ id: 'fake-member', label: '假成员（M5）' }],
+      });
+      await api.groupsCommand({
+        op: 'createSession',
+        id: session,
+        groupId: group,
+        appTitle: '导航字段核对',
+      });
+      const lines = [
+        '导航字段我先列了一遍，有三处要改。',
+        '路由那边有两条重定向要跟着一起动。',
+        '改完我跑一遍内链检查再回你。',
+      ];
+      for (const [index, text] of lines.entries()) {
+        await api.groupsCommand({
+          op: 'message',
+          id: 'u47a4-m' + String(index),
+          sessionId: session,
+          memberId: 'fake-member',
+          role: 'message',
+          text,
+          at: Date.now() - (lines.length - index) * 60_000,
+        });
+      }
+      await api.groupsCommand({ op: 'switchGroup', groupId: group });
+    },
+    { group: GROUP, session: SESSION },
+  );
+  await expect(page.locator('.sheet-title')).toHaveText('文档站重构');
+}
+
+/** 任务板三件：一件在跑、一件排队、一件标题长到要省略。 */
+async function seedBoard(page: Page): Promise<void> {
+  await page.evaluate(
+    (detail) => {
+      window.dispatchEvent(new CustomEvent('task-board-test-state', { detail }));
+    },
+    {
+      tasks: [
+        task('run', '改三处内链', 'running', {
+          currentStep: 2,
+          totalSteps: 5,
+          startedAt: Date.now() - 90_000,
+        }),
+        task('queue', '补导航文档', 'queued'),
+        task('queue-long', LONG_TITLE, 'queued'),
+      ],
+    },
+  );
+}
+
+async function save(
+  page: Page,
+  subject: string,
+  theme: 'light' | 'dark',
+  width: number,
+): Promise<void> {
+  // 抽屉有进出场动画：等两帧再停一下，拍的是停稳的样子
+  await page.evaluate(
+    async () =>
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
+  await page.waitForTimeout(400);
+  const dir = test.info().outputPath('截图');
+  mkdirSync(dir, { recursive: true });
+  await page.screenshot({ path: join(dir, shotFileName(subject, theme, width)) });
+}
+
+async function launch(): Promise<{ electronApp: ElectronApplication; page: Page }> {
+  const launched = await launchApp();
+  await expect(launched.page.getByText('连接状态：已连接')).toBeVisible();
+  await seedChat(launched.page);
+  return launched;
+}
+
+test('U47a4 中档抽屉打开：1263 与 1024，浅深两色，三件任务、长标题单行省略', async () => {
+  test.setTimeout(240_000);
+  const { electronApp, page } = await launch();
+  try {
+    for (const theme of THEMES) {
+      for (const width of [1263, 1024]) {
+        // 窗口外框比视口宽就行；奇数宽在这台机器上会被取整成 +1，固定用 1320
+        await setWindowWidth(electronApp, 1320);
+        await prepareShot({ electronApp, page, theme, width });
+        await expect(page.locator('.app')).toHaveAttribute('data-layout', 'medium');
+        await seedBoard(page);
+        // 竖条上的数只数等你处理的；这三件都不用你管，所以不等那个数，开抽屉后等长标题出来
+        const rail = page.locator('.rail');
+        await expect(rail).toBeVisible();
+        if ((await page.locator('.app').getAttribute('data-drawer')) !== 'open') {
+          await rail.click();
+        }
+        await expect(page.locator('.app')).toHaveAttribute('data-drawer', 'open');
+        await page.mouse.move(-1, -1);
+
+        // 抽屉 320 宽贴右边；遮罩从标题栏下沿起，不盖标题栏
+        const drawer = page.locator('.col-right');
+        await expect
+          .poll(async () => {
+            const box = await drawer.boundingBox();
+            return box === null ? -1 : Math.round(box.x + box.width);
+          })
+          .toBe(width);
+        const drawerBox = await drawer.boundingBox();
+        expect(Math.round(drawerBox?.width ?? 0)).toBe(320);
+        const overlayTop = await page
+          .locator('.drawer-overlay')
+          .evaluate((node) => node.getBoundingClientRect().top);
+        expect(Math.round(overlayTop)).toBe(40);
+
+        // 长标题一行放不下就省略，不折第二行、不出半截字
+        const long = drawer.getByText(LONG_TITLE, { exact: true });
+        await expect(long).toBeVisible();
+        const line = await long.evaluate((node) => ({
+          rows: node.getClientRects().length,
+          clipped: node.scrollWidth > node.clientWidth,
+          ellipsis: getComputedStyle(node).textOverflow,
+        }));
+        expect(line.rows).toBe(1);
+        expect(line.clipped).toBe(true);
+        expect(line.ellipsis).toBe('ellipsis');
+
+        await save(page, '主界面-中档抽屉', theme, width);
+      }
+    }
+  } finally {
+    await electronApp.close();
+  }
+});
+
+test('U47a4 真实窄档：1024 宽、文字放大 150%，收起、开左栏、开右栏，浅深两色', async () => {
+  test.setTimeout(240_000);
+  const { electronApp, page } = await launch();
+  try {
+    await page.evaluate(() => window.fengApp.patchSettings({ 'reading.fontSize': 150 }));
+    for (const theme of THEMES) {
+      await setWindowWidth(electronApp, 1064);
+      await prepareShot({ electronApp, page, theme, width: 1024 });
+      await expect(page.locator('.app')).toHaveAttribute('data-layout', 'narrow');
+      await seedBoard(page);
+      const shots = [
+        { state: '收起', open: null },
+        { state: '开左栏', open: '展开会话列表' },
+        { state: '开右栏', open: '展开任务板' },
+      ] as const;
+      for (const shot of shots) {
+        await page.keyboard.press('Escape');
+        await expect(page.locator('.app')).not.toHaveAttribute('data-tab', /left|right/);
+        if (shot.open !== null) {
+          await page.getByRole('button', { name: shot.open }).click();
+          await expect(page.locator('.app')).toHaveAttribute(
+            'data-tab',
+            shot.open === '展开会话列表' ? 'left' : 'right',
+          );
+        }
+        await page.mouse.move(-1, -1);
+        // 单栏时内容列不横滚
+        expect(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+          ),
+        ).toBe(true);
+        await save(page, '主界面-窄档150-' + shot.state, theme, 1024);
+      }
+    }
+  } finally {
+    await electronApp.close();
+  }
+});

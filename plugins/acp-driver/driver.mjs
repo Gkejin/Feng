@@ -1,0 +1,1952 @@
+/* global process, URL, setTimeout, clearTimeout */
+/** ACP 驱动核心（M5）：stdio JSON-RPC + 会话生命周期 + 事件投影 + 检查点。只依赖插件宿主下发的 job/stdio 能力。 */
+import { isAbsolute } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  ACP_DRIVER_PLUGIN_ID,
+  isPluginCommandForTarget,
+  questionAnswers,
+  questionFieldsFrom,
+} from '@feng/contracts';
+import { applyCheckpoint, createCheckpoint } from './checkpoint.ts';
+import { createTrafficRecorder } from './traffic.mjs';
+
+const ACP_COMMAND_EVENT = 'acp/command';
+
+const MEMBER_UPDATE_EVENT = 'member/update';
+const MEMBER_ATTENTION_EVENT = 'member/attention';
+const USAGE_UPDATED_EVENT = 'usage/updated';
+const CONTEXT_COMPACTED_EVENT = 'context/compacted';
+const CHECKPOINT_CREATED_EVENT = 'checkpoint/created';
+const CHECKPOINT_RESTORED_EVENT = 'checkpoint/restored';
+const ACP_STATE_EVENT = 'acp/state';
+const ACP_PAUSE_EVENT = 'acp/pause';
+const ACP_READ_ONLY_EVENT = 'acp/read-only';
+const APPROVAL_COMMAND_EVENT = 'approvals/command';
+const APPROVAL_DECISION_EVENT = 'approvals/decision';
+/** 和契约包的 PLUGIN_LOG_EVENT 同值：插件不许直接用 console，要留痕就经这个事件交给基座写日志。 */
+const PLUGIN_LOG_EVENT = 'plugin/log';
+const PLUGIN_ID = ACP_DRIVER_PLUGIN_ID;
+const DEFAULT_MEMBER_ID = 'fake-member';
+/** 只在 driver 内部重放时带上；外部 JSON 载荷无法伪造这个符号。 */
+const REPLAY = Symbol('acp-driver-replay');
+const REQUEST_TIMEOUT_MS = 10000;
+
+/** ACP 工具类别的中文动词，用在审批卡「为什么」那一行。 */
+const TOOL_KIND_VERBS = Object.freeze({
+  read: '读取文件',
+  edit: '修改文件',
+  delete: '删除',
+  move: '移动或改名',
+  search: '搜索',
+  execute: '执行命令',
+  think: '思考',
+  fetch: '联网读取',
+  switch_mode: '切换工作模式',
+  other: '使用工具',
+});
+/** 只读类工具不改任何东西，批准后也谈不上撤回，记成「能撤」。 */
+const READ_ONLY_TOOL_KINDS = new Set(['read', 'search', 'think', 'fetch']);
+
+/**
+ * 一轮怎么结束（ACP stopReason）→ 给人的提醒。只有正常说完才算 completed，
+ * 其余一律按「没做完」提醒，不把半截的结果报成完成。
+ */
+const STOP_NOTICES = Object.freeze({
+  cancelled: ['成员已停下', '这一轮已停止。'],
+  max_tokens: ['成员没说完', '回复长度到了上限，这一轮停在半截。'],
+  max_turn_requests: ['成员没做完', '这一轮的调用次数到了上限。'],
+  refusal: ['成员拒绝了这一轮', '成员没有执行这一轮的要求。'],
+});
+
+export function defaultAgentArgs() {
+  return [fileURLToPath(new URL('../../tools/fake-agent/index.mjs', import.meta.url))];
+}
+
+function asRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : {};
+}
+
+function configOverridesFrom(value) {
+  const result = {};
+  for (const [key, item] of Object.entries(asRecord(value))) {
+    if (key !== '' && typeof item === 'string' && item !== '') {
+      result[key] = item;
+    }
+  }
+  return result;
+}
+
+/** 启动配置里的 env 并入基座已有环境；PATH 始终保留基座值。 */
+function mergeLaunchEnv(baseEnv, launch) {
+  const merged = { ...baseEnv };
+  const extra = asRecord(launch?.env);
+  for (const [key, value] of Object.entries(extra)) {
+    if (key.toLowerCase() === 'path') {
+      continue;
+    }
+    if (value !== undefined && value !== null) {
+      merged[key] = String(value);
+    }
+  }
+  return merged;
+}
+
+function textOfContent(content) {
+  if (typeof content === 'string') {
+    return content;
+  }
+  if (Array.isArray(content)) {
+    return content
+      .map((block) => {
+        const record = asRecord(block);
+        return typeof record['text'] === 'string' ? record['text'] : '';
+      })
+      .join('');
+  }
+  const record = asRecord(content);
+  return typeof record['text'] === 'string' ? record['text'] : JSON.stringify(content ?? '');
+}
+
+function view(state) {
+  return {
+    sessionId: state.sessionId,
+    round: state.round,
+    code: state.code,
+    conversation: state.conversation.map((turn) => ({ ...turn })),
+    ...(Array.isArray(state.mcpServers) ? { mcpServers: mcpServerViews(state.mcpServers) } : {}),
+    ...(Array.isArray(state.configOptions)
+      ? { configOptions: state.configOptions.map((option) => ({ ...asRecord(option) })) }
+      : {}),
+  };
+}
+
+/** 配置里的 env 值不进 ACP 状态事件，只留键名让人能核对确实传了哪些变量。 */
+function mcpServerViews(servers) {
+  return servers.map((server) => {
+    const record = asRecord(server);
+    return {
+      name: String(record.name ?? ''),
+      command: String(record.command ?? ''),
+      args: Array.isArray(record.args) ? record.args.map(String) : [],
+      envKeys: Object.keys(asRecord(record.env)).map(String),
+    };
+  });
+}
+
+function mcpServersForRpc(payload) {
+  if (!Array.isArray(payload?.mcpServers)) {
+    return [];
+  }
+  return payload.mcpServers
+    .map((server) => asRecord(server))
+    .filter((server) => server['name'] !== '' && server['command'] !== '')
+    .map((server) => ({
+      name: String(server['name']),
+      command: String(server['command']),
+      args: Array.isArray(server['args']) ? server['args'].map(String) : [],
+      ...(Object.keys(asRecord(server['env'])).length > 0
+        ? { env: { ...asRecord(server['env']) } }
+        : {}),
+    }));
+}
+
+/**
+ * 同意成员的问题时回的表单：有默认值的用默认值，是非题填「是」，别的项不填。
+ * 要你填字、选项的问题，这里不替你编，答案经「不同意」的理由发给成员。
+ */
+function acceptContent(schema) {
+  const content = {};
+  for (const [name, field] of Object.entries(asRecord(asRecord(schema)['properties']))) {
+    const record = asRecord(field);
+    if (Object.hasOwn(record, 'default')) {
+      content[name] = record['default'];
+    } else if (record['type'] === 'boolean') {
+      content[name] = true;
+    }
+  }
+  return content;
+}
+
+/**
+ * onClose：成员的 stdout 断了（进程退出）时先调它，再让还在等答复的调用失败。
+ * 先后不能反：调用一失败，这一轮就收尾、把挂着的卡当「撤回」结清，进程退出要记成「已失效」。
+ */
+function createRpc(
+  stdin,
+  stdout,
+  onRequest,
+  recordTraffic = () => undefined,
+  onClose = () => undefined,
+) {
+  let nextId = 1;
+  let buffer = '';
+  let closed = false;
+  const pending = new Map();
+
+  function send(message) {
+    // 会话关掉后还在路上的答复（比如刚结清的权限请求）直接丢掉，不往已关的管道里写。
+    if (closed) {
+      return;
+    }
+    if (stdin === null) {
+      throw new Error('假成员没有可写 stdin');
+    }
+    const line = JSON.stringify(message);
+    stdin.write(`${line}\n`);
+    recordTraffic('发出', line);
+  }
+
+  stdout?.setEncoding?.('utf8');
+  stdout?.on?.('data', (chunk) => {
+    buffer += String(chunk);
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+    for (const line of lines) {
+      if (line.trim() === '') {
+        continue;
+      }
+      recordTraffic('收到', line);
+      let message;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        const waiter = pending.get(0);
+        if (waiter !== undefined) {
+          pending.delete(0);
+          waiter.reject(new Error('假成员输出了非法 JSON-RPC 行'));
+        }
+        continue;
+      }
+      if (typeof message?.method === 'string') {
+        void Promise.resolve(onRequest(message))
+          .then((result) => {
+            if (typeof message.id === 'number') {
+              send({ jsonrpc: '2.0', id: message.id, result: result ?? {} });
+            }
+          })
+          .catch((error) => {
+            if (typeof message.id === 'number') {
+              send({
+                jsonrpc: '2.0',
+                id: message.id,
+                error: {
+                  code: -32603,
+                  message: error instanceof Error ? error.message : String(error),
+                },
+              });
+            }
+          });
+        continue;
+      }
+      const waiter = pending.get(message?.id);
+      if (waiter === undefined) {
+        continue;
+      }
+      pending.delete(message.id);
+      clearTimeout(waiter.timer);
+      if (message.error !== undefined) {
+        waiter.reject(new Error(String(message.error?.message ?? 'ACP 调用失败')));
+      } else {
+        waiter.resolve(message.result ?? {});
+      }
+    }
+  });
+  stdout?.on?.('close', () => {
+    // 成员不在了：之后的答复（包括下面结清时答的「取消」）都不再往已断的管道里写。
+    closed = true;
+    onClose();
+    for (const waiter of pending.values()) {
+      clearTimeout(waiter.timer);
+      waiter.reject(new Error('假成员 stdout 已关闭'));
+    }
+    pending.clear();
+  });
+
+  return {
+    notify(method, params) {
+      send({ jsonrpc: '2.0', method, params });
+    },
+    /** timeoutMs 传 null 表示不限时：一轮对话可能等人批准，长短由人定，停下靠 session/cancel。 */
+    request(method, params, timeoutMs = REQUEST_TIMEOUT_MS) {
+      const id = nextId++;
+      return new Promise((resolve, reject) => {
+        const timer =
+          timeoutMs === null
+            ? undefined
+            : setTimeout(() => {
+                pending.delete(id);
+                reject(new Error(`ACP 调用超时：${method}`));
+              }, timeoutMs);
+        pending.set(id, { resolve, reject, timer });
+        send({ jsonrpc: '2.0', id, method, params });
+      });
+    },
+    close() {
+      closed = true;
+      for (const waiter of pending.values()) {
+        clearTimeout(waiter.timer);
+        waiter.reject(new Error('ACP 会话已关闭'));
+      }
+      pending.clear();
+    },
+  };
+}
+
+function updateKind(sessionUpdate) {
+  switch (sessionUpdate) {
+    case 'agent_message_chunk':
+    case 'user_message_chunk':
+    case 'agent_message':
+    case 'user_message':
+      return 'message';
+    case 'agent_thought_chunk':
+      return 'thought';
+    case 'tool_call':
+    case 'tool_call_update':
+      return 'tool_call';
+    case 'plan':
+      return 'plan';
+    case 'usage_update':
+      return 'usage';
+    case 'compaction_update':
+    case 'compaction_summary_chunk':
+      return 'compaction';
+    default:
+      return 'config';
+  }
+}
+
+export function createAcpDriver(ctx, resources, options = {}) {
+  const sessions = new Map();
+  // 所有起进程/发话路径的唯一暂停权威。UI 插件只保留这份状态的投影。
+  let readOnly = false;
+  /** 只读前的模式按成员记，暂停重开后仍能恢复。 */
+  const readOnlyPreviousModes = new Map();
+  let readOnlyModeFailures = new Set();
+  const pauseState = {
+    all: false,
+    startedAt: null,
+    stoppedRounds: 0,
+    blockedPrompts: 0,
+    stoppedMembers: new Set(),
+    details: [],
+    members: new Map(),
+    pending: new Map(),
+    resuming: new Set(),
+    pendingReadOnly: null,
+  };
+  /** 会话号 → 成员：只带会话号的 prompt/restore 也靠它定成员。 */
+  const sessionOwner = new Map();
+  /** 正在起的会话：pause 先标叫停，start 在每个 await 后检查。 */
+  const starting = new Map();
+  /** 因暂停被杀的会话：恢复后允许用原会话号重开。 */
+  const pausedSessions = new Map();
+  /** 进程自己退出过的会话编号：再按这个编号发话要明确报错，不静默重连丢掉上下文。 */
+  const deadSessions = new Set();
+  let active = null;
+  let commandDispose = null;
+  let decisionDispose = null;
+  let permissionSeq = 0;
+  const traffic =
+    options.traffic ??
+    createTrafficRecorder({
+      limit: options.trafficLimit,
+      onFrame: options.onTrafficFrame,
+    });
+
+  function emit(event, payload) {
+    ctx.emit(event, payload);
+  }
+
+  function log(level, message) {
+    emit(PLUGIN_LOG_EVENT, { type: PLUGIN_LOG_EVENT, pluginId: PLUGIN_ID, level, message });
+  }
+
+  /** 群聊发起的会话带群会话编号，事件都捎上它，群服务据此把回复落回原会话。 */
+  function conversationOf(session) {
+    return typeof session.conversationId === 'string' && session.conversationId !== ''
+      ? { conversationId: session.conversationId }
+      : {};
+  }
+
+  function memberLabel(memberId) {
+    if (typeof options.resolveMember !== 'function') {
+      return memberId;
+    }
+    const label = asRecord(options.resolveMember(memberId))['label'];
+    return typeof label === 'string' && label !== '' ? label : memberId;
+  }
+
+  function stopListening(dispose) {
+    if (typeof dispose === 'function') {
+      dispose();
+    } else {
+      dispose?.dispose?.();
+    }
+  }
+
+  /** 工作目录不合法时先发中文提示，再中断本次启动；cwdNotified 避免 apply 的兜底提示重复播报。 */
+  function cwdError(message, payload) {
+    const error = new Error(message);
+    error.cwdNotified = true;
+    emit(MEMBER_ATTENTION_EVENT, {
+      type: MEMBER_ATTENTION_EVENT,
+      pluginId: PLUGIN_ID,
+      memberId:
+        typeof payload?.memberId === 'string' && payload.memberId !== ''
+          ? payload.memberId
+          : DEFAULT_MEMBER_ID,
+      sessionId:
+        typeof payload?.sessionId === 'string' && payload.sessionId !== ''
+          ? payload.sessionId
+          : 'idle',
+      round: 0,
+      reason: 'aborted',
+      title: '工作目录无效',
+      body: message,
+      taskComplete: false,
+    });
+    return error;
+  }
+
+  function scopedFsFor(cwd) {
+    if (typeof ctx?.fs !== 'function') {
+      return null;
+    }
+    try {
+      const scoped = ctx.fs({ allow: [cwd] });
+      return scoped !== null && typeof scoped === 'object' && typeof scoped.list === 'function'
+        ? scoped
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function errorReason(error) {
+    if (error instanceof Error && error.message !== '') {
+      return error.message;
+    }
+    return typeof error === 'string' && error !== '' ? error : '未知错误';
+  }
+
+  async function resolveStartCwd(payload) {
+    const requested = payload?.['cwd'];
+    if (requested === undefined || requested === null || requested === '') {
+      return { cwd: options.cwd ?? process.cwd(), checked: false, requested: false };
+    }
+    if (typeof requested !== 'string' || !isAbsolute(requested)) {
+      throw cwdError('工作目录必须是绝对路径', payload);
+    }
+    const scoped = scopedFsFor(requested);
+    if (scoped === null) {
+      return { cwd: requested, checked: false, requested: true };
+    }
+    try {
+      await scoped.list(requested);
+    } catch {
+      throw cwdError(`工作目录不存在、不可访问或不是文件夹：${requested}`, payload);
+    }
+    return { cwd: requested, checked: true, requested: true };
+  }
+
+  function emitState(session, status = 'running') {
+    emit(ACP_STATE_EVENT, {
+      type: ACP_STATE_EVENT,
+      pluginId: PLUGIN_ID,
+      memberId: session.memberId,
+      sessionId: session.sessionId,
+      ...conversationOf(session),
+      status,
+      state: view(session),
+    });
+  }
+
+  function chooseActive() {
+    active = [...sessions.values()].at(-1) ?? null;
+  }
+
+  function sessionMetaForMember(memberId, launchOptions = {}) {
+    if (typeof options.resolveMember !== 'function') {
+      return undefined;
+    }
+    const member = asRecord(options.resolveMember(memberId));
+    if (typeof member['sessionMeta'] !== 'function') {
+      return undefined;
+    }
+    return member['sessionMeta']({
+      allowSubSessions: launchOptions.allowSubSessions === true,
+    });
+  }
+
+  function configOptionIds(session) {
+    return new Set(
+      session.configOptions
+        .map((option) => asRecord(option)['id'])
+        .filter((configId) => typeof configId === 'string' && configId !== ''),
+    );
+  }
+
+  function warnConfigOverride(session, configId) {
+    emit(MEMBER_UPDATE_EVENT, {
+      type: MEMBER_UPDATE_EVENT,
+      pluginId: PLUGIN_ID,
+      memberId: session.memberId,
+      sessionId: session.sessionId,
+      ...conversationOf(session),
+      round: session.round,
+      kind: 'config',
+      text: `警告：成员未报告配置项 ${configId}，跳过覆盖。`,
+    });
+  }
+
+  async function applyConfigOverrides(session) {
+    const overrides = configOverridesFrom(session.configOverrides);
+    const entries = Object.entries(overrides).filter(
+      ([configId, value]) => configId !== '' && typeof value === 'string' && value !== '',
+    );
+    if (entries.length === 0) {
+      return;
+    }
+    const reportedIds = configOptionIds(session);
+    for (const [configId, value] of entries) {
+      if (!reportedIds.has(configId)) {
+        warnConfigOverride(session, configId);
+        continue;
+      }
+      const setResult = await session.rpc.request('session/set_config_option', {
+        sessionId: session.acpSessionId,
+        configId,
+        ...(session.protocol === 'v2' ? { type: 'id' } : {}),
+        value,
+      });
+      const setRecord = asRecord(setResult);
+      if (Array.isArray(setRecord['configOptions'])) {
+        session.configOptions = setRecord['configOptions'].map((option) => ({
+          ...asRecord(option),
+        }));
+        emitState(session);
+      }
+    }
+  }
+
+  function attention(session, reason, title, body, taskComplete) {
+    if (reason === 'completed' && session.attentionSent.has(session.round)) {
+      return;
+    }
+    if (reason === 'completed') {
+      session.attentionSent.add(session.round);
+    }
+    emit(MEMBER_ATTENTION_EVENT, {
+      type: MEMBER_ATTENTION_EVENT,
+      pluginId: PLUGIN_ID,
+      memberId: session.memberId,
+      sessionId: session.sessionId,
+      ...conversationOf(session),
+      round: session.round,
+      reason,
+      title,
+      body,
+      taskComplete,
+    });
+  }
+
+  function projectUpdate(session, update) {
+    const record = asRecord(update);
+    const kind = updateKind(record['sessionUpdate']);
+    const text =
+      kind === 'message' || kind === 'thought'
+        ? textOfContent(record['content'] ?? record['text'])
+        : JSON.stringify(record);
+    emit(MEMBER_UPDATE_EVENT, {
+      type: MEMBER_UPDATE_EVENT,
+      pluginId: PLUGIN_ID,
+      memberId: session.memberId,
+      sessionId: session.sessionId,
+      ...conversationOf(session),
+      round: session.round,
+      kind,
+      text,
+    });
+    if (kind === 'message' && text !== '') {
+      session.conversation.push({ role: 'agent', text });
+    }
+    if (kind === 'usage') {
+      const costValue = record['cost'];
+      const costObject = asRecord(costValue);
+      const amount = typeof costObject['amount'] === 'string' ? Number(costObject['amount']) : null;
+      const hasTokens = record['used'] !== undefined && record['size'] !== undefined;
+      emit(USAGE_UPDATED_EVENT, {
+        type: USAGE_UPDATED_EVENT,
+        pluginId: PLUGIN_ID,
+        memberId: session.memberId,
+        sessionId: session.sessionId,
+        ...conversationOf(session),
+        round: session.round,
+        size: hasTokens ? Number(record['size']) : null,
+        used: hasTokens ? Number(record['used']) : null,
+        cost: amount === null || !Number.isFinite(amount) ? null : amount,
+        currency: typeof costObject['currency'] === 'string' ? costObject['currency'] : '',
+        estimated: record['estimated'] === true,
+        tokenReported: hasTokens,
+        costReported: amount !== null && Number.isFinite(amount),
+      });
+    }
+    if (kind === 'compaction') {
+      emit(CONTEXT_COMPACTED_EVENT, {
+        type: CONTEXT_COMPACTED_EVENT,
+        pluginId: PLUGIN_ID,
+        memberId: session.memberId,
+        sessionId: session.sessionId,
+        ...conversationOf(session),
+        round: session.round,
+        compactionId: String(record['compactionId'] ?? `compact-${session.round}`),
+        status: String(record['status'] ?? 'completed'),
+        summary: String(record['summary'] ?? text),
+      });
+    }
+  }
+
+  async function handleAgentRequest(session, message) {
+    const method = String(message.method);
+    if (method === 'session/update') {
+      projectUpdate(session, asRecord(asRecord(message.params)['update']));
+      return {};
+    }
+    if (method === 'session/request_permission') {
+      return requestPermission(session, asRecord(message.params));
+    }
+    if (method === 'elicitation/create') {
+      return requestAnswer(session, asRecord(message.params));
+    }
+    return {};
+  }
+
+  function firstText(...values) {
+    for (const value of values) {
+      if (typeof value === 'string' && value.trim() !== '') {
+        return value.trim();
+      }
+    }
+    return '';
+  }
+
+  /** 成员要跑的原始命令：ACP 放在 rawInput 里，各家字段名不一，取得到哪个用哪个。 */
+  function commandOf(rawInput) {
+    const command = rawInput['command'] ?? rawInput['cmd'];
+    if (Array.isArray(command)) {
+      return command.map(String).join(' ');
+    }
+    return firstText(command, rawInput['script'], rawInput['query'], rawInput['url']);
+  }
+
+  function pathsOf(toolCall, rawInput) {
+    const found = [];
+    for (const location of Array.isArray(toolCall['locations']) ? toolCall['locations'] : []) {
+      found.push(asRecord(location)['path']);
+    }
+    for (const key of ['file_path', 'path', 'notebook_path', 'old_path', 'new_path', 'target']) {
+      found.push(rawInput[key]);
+    }
+    if (Array.isArray(rawInput['paths'])) {
+      found.push(...rawInput['paths']);
+    }
+    return [...new Set(found.filter((item) => typeof item === 'string' && item.trim() !== ''))];
+  }
+
+  /** 权限请求 → 审批卡五样。成员没说清的项按保守口径填：不知道能不能撤就记「不能撤」。 */
+  function permissionCard(session, toolCall, approvalId) {
+    const rawInput = asRecord(toolCall['rawInput']);
+    const kind = firstText(toolCall['kind']) || 'other';
+    const title = firstText(toolCall['title'], rawInput['description']) || '成员没有说明这一步';
+    const verb = TOOL_KIND_VERBS[kind] ?? TOOL_KIND_VERBS.other;
+    return {
+      id: approvalId,
+      approvalId,
+      taskId: session.conversationId || session.sessionId,
+      source: 'member',
+      type: 'approval',
+      category: kind === 'delete' ? 'delete' : `acp-${kind}`,
+      command: commandOf(rawInput) || title,
+      paths: pathsOf(toolCall, rawInput),
+      workCopy: session.cwd,
+      reversible: READ_ONLY_TOOL_KINDS.has(kind),
+      why: title.startsWith(verb)
+        ? `${memberLabel(session.memberId)}要${title}`
+        : `${memberLabel(session.memberId)}要${verb}：${title}`,
+      ifNot: '不允许的话，成员会换个做法或停下来问你。',
+      alternative: '成员会换个做法或停下来问你。',
+      merge: false,
+      memberId: session.memberId,
+      ...conversationOf(session),
+      toolCallId: firstText(toolCall['toolCallId']),
+      title,
+      toolKind: kind,
+    };
+  }
+
+  /** 把审批进度并进执行条里那次工具调用，时间线上的卡和右栏队列看的是同一件事。 */
+  function projectApproval(session, toolCallId, approvalId, approval) {
+    if (toolCallId === '') {
+      return;
+    }
+    projectUpdate(session, {
+      sessionUpdate: 'tool_call_update',
+      toolCallId,
+      approvalId,
+      approval,
+    });
+  }
+
+  /**
+   * 成员要做需要批准的动作：先停下，卡片进审批队列，等人批了或拒了再按成员给的选项答复。
+   * 只回成员给过的 optionId；批准只用「这一次允许」，不替人点「总是允许」。
+   */
+  function requestPermission(session, params) {
+    const toolCall = asRecord(params['toolCall']);
+    const options = (Array.isArray(params['options']) ? params['options'] : []).map(asRecord);
+    const kind = firstText(toolCall['kind']) || 'other';
+    // kind 由成员自己的适配代码按真实工具生成，模型改不了，可以信；但只读门只放行这四种。
+    // 切模式（switch_mode）和其余工具一律出签条，未知 kind 也走这里。
+    if (readOnly && READ_ONLY_TOOL_KINDS.has(kind)) {
+      const once = options.find(
+        (option) => option['kind'] === 'allow_once' && typeof option['optionId'] === 'string',
+      );
+      // 不选 allow_always：否则退出只读后成员仍会“不问就动手”。
+      return once === undefined
+        ? { outcome: { outcome: 'cancelled' } }
+        : { outcome: { outcome: 'selected', optionId: once['optionId'] } };
+    }
+    permissionSeq += 1;
+    const toolCallId = firstText(toolCall['toolCallId']) || `permission-${permissionSeq}`;
+    const approvalId = `acp-${session.sessionId}-${toolCallId}-${permissionSeq.toString(36)}`;
+    const card = permissionCard(session, { ...toolCall, toolCallId }, approvalId);
+    if (readOnly) {
+      card.readOnly = true;
+      card.why = '全部只读时，写操作一件件给你批';
+      card.ifNot = '不批准，这一步就不会执行';
+      card.alternative = '先退出只读，或改成只看不改的操作';
+    }
+    projectUpdate(session, {
+      ...toolCall,
+      sessionUpdate: 'tool_call_update',
+      toolCallId,
+      approvalId,
+      approval: 'pending',
+    });
+    attention(session, 'waiting_approval', '成员等你批准', card.why, false);
+    return new Promise((resolve) => {
+      session.permissions.set(approvalId, {
+        resolve,
+        toolCallId,
+        question: false,
+        reply: (allowed) => {
+          const optionId = optionFor(options, allowed);
+          return optionId === null
+            ? { outcome: { outcome: 'cancelled' } }
+            : { outcome: { outcome: 'selected', optionId } };
+        },
+        cancelled: { outcome: { outcome: 'cancelled' } },
+      });
+      emit(APPROVAL_COMMAND_EVENT, {
+        type: APPROVAL_COMMAND_EVENT,
+        pluginId: 'approvals',
+        op: 'enqueue',
+        sessionId: session.sessionId,
+        card,
+      });
+    });
+  }
+
+  /**
+   * 成员问你一个问题（ACP 的 elicitation/create）：和危险动作一样进审批，不替你答，也不限时。
+   * 同意回 accept，按成员要的表单填：有默认值的用默认值，是非题填「是」，别的不填；
+   * 不同意回 decline，写了理由的由群服务作为你的下一句话发给成员。
+   * 问题不是工具调用，执行条里没有现成的那一步，这里补画一步，签条挂在它下面。
+   */
+  function requestAnswer(session, params) {
+    const fields = questionFieldsFrom(params['requestedSchema']);
+    permissionSeq += 1;
+    const toolCallId = `ask-${permissionSeq.toString(36)}`;
+    const approvalId = `acp-${session.sessionId}-${toolCallId}`;
+    const question = firstText(params['message']) || '成员没有写清要问什么';
+    const card = {
+      id: approvalId,
+      approvalId,
+      taskId: session.conversationId || session.sessionId,
+      source: 'member',
+      type: 'approval',
+      category: 'question',
+      command: question,
+      paths: [],
+      workCopy: session.cwd,
+      reversible: false,
+      why: `${memberLabel(session.memberId)}问你：${question}`,
+      ifNot: '不同意就回成员「不答应」：成员可能换个做法，也可能停下来再问你。',
+      alternative:
+        '要答的不止是或否：选「不同意」，把你的回答写在理由里，理由会作为你的下一句话发给成员。',
+      merge: false,
+      memberId: session.memberId,
+      ...conversationOf(session),
+      toolCallId,
+      title: question,
+      toolKind: 'question',
+      ...(fields.length > 0 ? { questionFields: fields } : {}),
+    };
+    projectUpdate(session, {
+      sessionUpdate: 'tool_call',
+      toolCallId,
+      title: question,
+      kind: 'question',
+      status: 'pending',
+      approvalId,
+      approval: 'pending',
+    });
+    attention(session, 'waiting_answer', '成员等你回答', card.why, false);
+    return new Promise((resolve) => {
+      session.permissions.set(approvalId, {
+        resolve,
+        toolCallId,
+        question: true,
+        reply: (allowed, answers) => {
+          if (!allowed) return { action: 'decline' };
+          // 签条上填了就照填的交；没填（老界面、规则代答）或核不过，就照旧交默认值。
+          const checked = answers === undefined ? null : questionAnswers(fields, answers);
+          return {
+            action: 'accept',
+            content:
+              checked !== null && checked.ok
+                ? checked.content
+                : acceptContent(params['requestedSchema']),
+          };
+        },
+        cancelled: { action: 'cancel' },
+      });
+      emit(APPROVAL_COMMAND_EVENT, {
+        type: APPROVAL_COMMAND_EVENT,
+        pluginId: 'approvals',
+        op: 'enqueue',
+        sessionId: session.sessionId,
+        card,
+      });
+    });
+  }
+
+  /** 审批进度并进执行条那一步。问你的那一步是驱动补画的，成员不会再更新它，定下来就收尾。 */
+  function settleStep(session, pending, approvalId, approval) {
+    if (pending.question) {
+      projectUpdate(session, {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: pending.toolCallId,
+        approvalId,
+        approval,
+        status: 'completed',
+      });
+      return;
+    }
+    projectApproval(session, pending.toolCallId, approvalId, approval);
+  }
+
+  function optionFor(options, allowed) {
+    const kinds = allowed ? ['allow_once', 'allow_always'] : ['reject_once', 'reject_always'];
+    for (const kind of kinds) {
+      const option = options.find((item) => item['kind'] === kind);
+      if (option !== undefined && typeof option['optionId'] === 'string') {
+        return option['optionId'];
+      }
+    }
+    return null;
+  }
+
+  /** 审批插件发来决定：找到在等的那次请求，按成员给的选项答复，让成员接着跑。 */
+  function resolveDecision(payload) {
+    const record = asRecord(payload);
+    const approvalId = typeof record['approvalId'] === 'string' ? record['approvalId'] : '';
+    const wantedMember = typeof record['memberId'] === 'string' ? record['memberId'] : '';
+    const wantedSession = typeof record['sessionId'] === 'string' ? record['sessionId'] : '';
+    for (const session of sessions.values()) {
+      const pending = session.permissions.get(approvalId);
+      if (pending === undefined) {
+        continue;
+      }
+      if (wantedMember !== '' && wantedMember !== session.memberId) {
+        continue;
+      }
+      if (wantedSession !== '' && wantedSession !== session.sessionId) {
+        continue;
+      }
+      session.permissions.delete(approvalId);
+      if (pauseState.all || pauseState.members.has(session.memberId)) {
+        pending.resolve(pending.cancelled);
+        emit(APPROVAL_COMMAND_EVENT, {
+          type: APPROVAL_COMMAND_EVENT,
+          pluginId: 'approvals',
+          op: 'withdraw',
+          memberId: session.memberId,
+          sessionId: session.sessionId,
+          approvalId,
+          reason: '这个成员停着，签条已撤回',
+        });
+        settleStep(session, pending, approvalId, 'withdrawn');
+        attention(
+          session,
+          'aborted',
+          '这个成员停着，签条已撤回',
+          '这个成员停着，签条已撤回',
+          false,
+        );
+        emitState(session);
+        return;
+      }
+      const allowed = record['allowed'] === true;
+      pending.resolve(pending.reply(allowed, record['answers']));
+      const approval = !allowed ? 'rejected' : record['auto'] === true ? 'auto' : 'approved';
+      settleStep(session, pending, approvalId, approval);
+      emitState(session);
+      return;
+    }
+  }
+
+  /**
+   * 成员不再等了：挂着的请求一律答「取消」，卡片留作记录。本轮结束、停止、关会话记「撤回」（withdrawn）；
+   * 成员进程自己退了记「已失效」（expired）。两种都移出等你批准的队列，不能再批。
+   */
+  function settlePermissions(session, reason, outcome = 'withdrawn') {
+    for (const [approvalId, pending] of [...session.permissions]) {
+      session.permissions.delete(approvalId);
+      pending.resolve(pending.cancelled);
+      emit(APPROVAL_COMMAND_EVENT, {
+        type: APPROVAL_COMMAND_EVENT,
+        pluginId: 'approvals',
+        op: outcome === 'expired' ? 'expire' : 'withdraw',
+        sessionId: session.sessionId,
+        approvalId,
+        reason,
+      });
+      settleStep(session, pending, approvalId, outcome);
+    }
+  }
+
+  /** 成员进程自己退了（崩溃、被外面杀掉）：我们关的会话先标了 closed，不算。 */
+  function memberExited(session) {
+    if (session.closed) {
+      return;
+    }
+    if (session.permissions.size > 0) {
+      log(
+        'warn',
+        `成员 ${session.memberId} 的进程退出了，挂着的 ${session.permissions.size} 张审批卡标成已失效`,
+      );
+      settlePermissions(session, '成员进程已退出，这张卡没人等了', 'expired');
+    }
+    // 进程没了，会话就失效：从 sessions 清掉并记下编号。之后按这个编号发话会明确报错，
+    // 既不会把话写进已断的管道，也不会悄悄重开一个进程、把这一会话的上下文丢掉。
+    sessions.delete(session.sessionId);
+    deadSessions.add(session.sessionId);
+    if (active === session) {
+      chooseActive();
+    }
+  }
+
+  function memberOf(payload) {
+    if (typeof payload?.memberId === 'string' && payload.memberId !== '') {
+      return payload.memberId;
+    }
+    const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId : '';
+    return sessionOwner.get(sessionId) ?? DEFAULT_MEMBER_ID;
+  }
+
+  function canMove(memberId, payload) {
+    // 暂停判定先于内部重放直通：重放到一半再按暂停，后续命令必须停下。
+    if (pauseState.all || pauseState.members.has(memberId)) return false;
+    if (payload?.[REPLAY] === true) return true;
+    // 闸门按成员记：恢复甲时，乙丙的新命令照常发，不塞进甲的重放队。
+    return !pauseState.resuming.has(memberId);
+  }
+
+  function emitReadOnly(options = {}) {
+    ctx.emit(ACP_READ_ONLY_EVENT, {
+      type: ACP_READ_ONLY_EVENT,
+      pluginId: PLUGIN_ID,
+      enabled: readOnly,
+      pending: options.pending === true,
+      announce: options.announce !== false,
+      stoppedMembers: [...pauseState.members.entries()]
+        .filter(([, pause]) => pause.reason === 'readonly')
+        .map(([memberId]) => memberLabel(memberId)),
+      modeFailures: [...readOnlyModeFailures].map((memberId) => memberLabel(memberId)),
+    });
+  }
+
+  function permissionModeOption(session) {
+    // 只认成员明确上报的 mode 配置 id，不靠 permission/approval 等模糊猜测。
+    return session.configOptions.find((option) => asRecord(option)['id'] === 'mode');
+  }
+
+  function permissionModeValue(option) {
+    const record = asRecord(option);
+    return firstText(record['value'], record['currentValue'], record['current']);
+  }
+
+  function askEveryTimeValue(option) {
+    const record = asRecord(option);
+    const choices = Array.isArray(record['options']) ? record['options'].map(asRecord) : [];
+    // 只精确认成员给出的模式 id/value 为 ask；always、prompt 等名字一律不猜。
+    const asked = choices.find((choice) => {
+      const id = firstText(choice['id']);
+      const value = firstText(choice['value']);
+      return id === 'ask' || value === 'ask';
+    });
+    return asked === undefined ? '' : firstText(asked['value'], asked['id']);
+  }
+
+  async function setPermissionMode(session, value) {
+    const option = permissionModeOption(session);
+    const configId = firstText(asRecord(option)['id']);
+    if (configId === '' || value === '') return;
+    if (permissionModeValue(option) === value) return;
+    const result = await session.rpc.request('session/set_config_option', {
+      sessionId: session.acpSessionId,
+      configId,
+      ...(session.protocol === 'v2' ? { type: 'id' } : {}),
+      value,
+    });
+    const next = asRecord(result);
+    if (Array.isArray(next['configOptions'])) {
+      session.configOptions = next['configOptions'].map(asRecord);
+    } else {
+      session.configOptions = session.configOptions.map((item) =>
+        asRecord(item)['id'] === configId ? { ...asRecord(item), value } : item,
+      );
+    }
+    // 不在这里推状态：新会话还没登记进 sessions，避免先推一份“不存在”的运行态。
+  }
+
+  async function applyReadOnlyToSession(session) {
+    const option = permissionModeOption(session);
+    const askValue = askEveryTimeValue(option);
+    if (readOnly) {
+      if (askValue === '') {
+        throw new Error('没法只读：成员没有每次都问的模式');
+      }
+      if (!readOnlyPreviousModes.has(session.memberId)) {
+        readOnlyPreviousModes.set(session.memberId, permissionModeValue(option));
+      }
+      await setPermissionMode(session, askValue);
+      return true;
+    }
+    if (!readOnlyPreviousModes.has(session.memberId)) return true;
+    const previous = readOnlyPreviousModes.get(session.memberId);
+    if (option === undefined) {
+      readOnlyModeFailures.add(session.memberId);
+      log('warn', `成员 ${session.memberId} 退出只读后没能恢复原来的模式：成员没有上报模式项`);
+      return false;
+    }
+    // 只读期间用户自己改过模式就不强行改回；否则按成员记下的原值恢复。
+    if (permissionModeValue(option) === askValue) {
+      await setPermissionMode(session, previous);
+    }
+    readOnlyPreviousModes.delete(session.memberId);
+    return true;
+  }
+
+  async function flushPendingReadOnly() {
+    if (pauseState.pendingReadOnly === null) return;
+    const value = pauseState.pendingReadOnly;
+    pauseState.pendingReadOnly = null;
+    emitReadOnly({ pending: false, announce: false });
+    await setReadOnly(value);
+  }
+
+  async function setReadOnly(value) {
+    readOnly = value === true;
+    readOnlyModeFailures = new Set();
+    const failedMembers = new Set();
+    emitReadOnly({ announce: false });
+    for (const session of [...sessions.values()]) {
+      try {
+        const restored = await applyReadOnlyToSession(session);
+        if (!restored) failedMembers.add(session.memberId);
+        // 已登记会话的模式值变了就推新状态；新会话仍等 sessions.set 后统一推。
+        emitState(session);
+      } catch (error) {
+        failedMembers.add(session.memberId);
+        if (!readOnly) readOnlyModeFailures.add(session.memberId);
+        log('warn', `成员 ${session.memberId} 没法只读：${errorReason(error)}`);
+      }
+    }
+    if (readOnly) {
+      for (const memberId of failedMembers) {
+        await pauseMember(memberId, 'readonly');
+      }
+    } else {
+      const readonlyMembers = [...pauseState.members.entries()]
+        .filter(([, pause]) => pause.reason === 'readonly')
+        .map(([memberId]) => memberId);
+      for (const memberId of readonlyMembers) {
+        await resumeMember(memberId);
+      }
+    }
+    emitReadOnly();
+  }
+
+  function emitPause(summary = null) {
+    const pendingCount = [...pauseState.pending.values()].reduce(
+      (count, queue) => count + queue.filter((item) => item['op'] === 'prompt').length,
+      0,
+    );
+    ctx.emit(ACP_PAUSE_EVENT, {
+      type: ACP_PAUSE_EVENT,
+      pluginId: PLUGIN_ID,
+      paused: pauseState.all,
+      startedAt: pauseState.startedAt,
+      stoppedRounds: summary?.stoppedRounds ?? pauseState.stoppedRounds,
+      blockedPrompts: summary?.blockedPrompts ?? pauseState.blockedPrompts,
+      stoppedMembers: [...pauseState.stoppedMembers],
+      details: [...pauseState.details],
+      members: [...pauseState.members.entries()].map(([memberId, pause]) => ({
+        memberId,
+        startedAt: pause.startedAt,
+        stoppedRounds: pause.stoppedRounds,
+        blockedPrompts: pause.blockedPrompts,
+        reason: pause.reason,
+      })),
+      pendingCount,
+    });
+  }
+
+  function queueWhilePaused(payload) {
+    const memberId = memberOf(payload);
+    const queue = pauseState.pending.get(memberId) ?? [];
+    queue.push({ ...payload, memberId });
+    pauseState.pending.set(memberId, queue);
+    if (payload['op'] === 'prompt') {
+      if (pauseState.all) {
+        pauseState.blockedPrompts += 1;
+        const text = typeof payload['text'] === 'string' ? payload['text'].trim() : '';
+        pauseState.details.push(
+          `${memberLabel(memberId)}：${text === '' ? '一条消息在等恢复' : text.slice(0, 120)}`,
+        );
+      }
+      const pause = pauseState.members.get(memberId);
+      if (pause !== undefined) pause.blockedPrompts += 1;
+    }
+    emitPause();
+  }
+
+  function requeueAtFront(payload) {
+    const memberId = memberOf(payload);
+    const queue = pauseState.pending.get(memberId) ?? [];
+    queue.unshift({ ...payload, memberId });
+    pauseState.pending.set(memberId, queue);
+  }
+
+  function requeueReplayRemainder(memberId, items) {
+    if (items.length === 0) return;
+    const queue = pauseState.pending.get(memberId) ?? [];
+    // 启动中被叫停的原命令已经由 abortStarting 放回队首；剩余条接在它后面、新命令前面。
+    const replayPrefix = queue[0]?.[REPLAY] === true ? 1 : 0;
+    pauseState.pending.set(memberId, [
+      ...queue.slice(0, replayPrefix),
+      ...items,
+      ...queue.slice(replayPrefix),
+    ]);
+    emitPause();
+  }
+
+  /** 叫停正在起的会话：置状态、杀进程、清 starting、结清签条、发 attention、原命令回队。 */
+  async function abortStarting(startEntry, session) {
+    starting.delete(startEntry.sessionId);
+    let killed = false;
+    if (session !== undefined) {
+      session.closed = true;
+      settlePermissions(session, '成员进程已暂停');
+      session.job.killParent();
+      await session.job.dispose();
+      attention(session, 'aborted', '成员已暂停', '这一轮已停止。', false);
+      killed = true;
+    } else if (startEntry.job !== undefined) {
+      startEntry.job.killParent();
+      await startEntry.job.dispose();
+      killed = true;
+    }
+    requeueAtFront(startEntry.command);
+    // 真杀掉之后才计停下轮数，杀之前被叫停的不算。
+    if (killed) countStoppedRound(startEntry.memberId);
+    emitPause();
+    return null;
+  }
+
+  function countStoppedRound(memberId) {
+    if (pauseState.all) {
+      pauseState.stoppedRounds += 1;
+      pauseState.stoppedMembers.add(memberId);
+      pauseState.details.push(`${memberLabel(memberId)}：停下了在回的那一轮`);
+    }
+    const pause = pauseState.members.get(memberId);
+    if (pause !== undefined) pause.stoppedRounds += 1;
+  }
+
+  async function killSession(session, reason = 'closed') {
+    if (session === null || session.closed) return false;
+    session.closed = true;
+    settlePermissions(session, reason === 'pause' ? '成员进程已暂停' : '成员进程已结束');
+    session.job.killParent();
+    await session.job.dispose();
+    emitState(session, 'closed');
+    traffic.clearTraffic(session.sessionId);
+    sessions.delete(session.sessionId);
+    if (reason === 'pause') {
+      pausedSessions.set(session.sessionId, session.memberId);
+      attention(session, 'aborted', '成员已暂停', '这一轮已停止。', false);
+    } else {
+      deadSessions.add(session.sessionId);
+    }
+    if (active === session) chooseActive();
+    return true;
+  }
+
+  function markStartingStopped(memberIds) {
+    for (const entry of starting.values()) {
+      if (memberIds === null || memberIds.has(entry.memberId)) {
+        entry.stopRequested = true;
+      }
+    }
+  }
+
+  async function pauseAll() {
+    if (pauseState.all) return;
+    pauseState.all = true;
+    pauseState.startedAt = Date.now();
+    pauseState.blockedPrompts = 0;
+    pauseState.stoppedRounds = 0;
+    pauseState.stoppedMembers.clear();
+    pauseState.details = [];
+    markStartingStopped(null);
+    for (const session of [...sessions.values()]) {
+      if (await killSession(session, 'pause')) {
+        countStoppedRound(session.memberId);
+      }
+    }
+    emitPause();
+  }
+
+  async function pauseMember(memberId, reason = 'manual') {
+    if (memberId === '') return;
+    const previous = pauseState.members.get(memberId);
+    if (previous !== undefined) {
+      // 人主动暂停优先级更高：退出只读不能把人自己停的成员放走。
+      if (reason === 'manual' && previous.reason !== 'manual') {
+        previous.reason = 'manual';
+        emitPause();
+        emitReadOnly({ announce: false });
+      }
+      return;
+    }
+    const pause = { startedAt: Date.now(), stoppedRounds: 0, blockedPrompts: 0, reason };
+    pauseState.members.set(memberId, pause);
+    markStartingStopped(new Set([memberId]));
+    for (const session of [...sessions.values()]) {
+      if (session.memberId === memberId && (await killSession(session, 'pause'))) {
+        countStoppedRound(memberId);
+      }
+    }
+    emitPause();
+    if (reason === 'readonly') emitReadOnly({ announce: false });
+  }
+
+  async function waitStarting(memberIds) {
+    const entries = [...starting.values()].filter(
+      (entry) => memberIds === null || memberIds.has(entry.memberId),
+    );
+    await Promise.all(entries.map((entry) => entry.done));
+  }
+
+  function clearPausedSessions(memberId) {
+    for (const [sessionId, owner] of [...pausedSessions]) {
+      if (owner === memberId) pausedSessions.delete(sessionId);
+    }
+  }
+
+  function reportReplayFailure(memberId, item, error) {
+    attention(
+      {
+        memberId,
+        sessionId: typeof item['sessionId'] === 'string' ? item['sessionId'] : '',
+        conversationId: typeof item['conversationId'] === 'string' ? item['conversationId'] : '',
+        round: 0,
+        attentionSent: new Set(),
+      },
+      'aborted',
+      '恢复后这句没发出去',
+      `请重新发一次：${errorReason(error)}`,
+      false,
+    );
+  }
+
+  async function replayMember(memberId) {
+    const queue = pauseState.pending.get(memberId) ?? [];
+    pauseState.pending.delete(memberId);
+    emitPause();
+    try {
+      for (let index = 0; index < queue.length; index += 1) {
+        if (pauseState.all || pauseState.members.has(memberId)) {
+          requeueReplayRemainder(memberId, queue.slice(index));
+          break;
+        }
+        const item = queue[index];
+        try {
+          await handle({ ...item, memberId, [REPLAY]: true });
+        } catch (error) {
+          reportReplayFailure(memberId, item, error);
+        }
+      }
+    } finally {
+      // 完整重开、失败、没得重开都清旧号；中途再暂停的会话要留给下一次恢复。
+      if (!pauseState.all && !pauseState.members.has(memberId)) {
+        clearPausedSessions(memberId);
+      }
+    }
+  }
+
+  async function resumePaused() {
+    await waitStarting(null);
+    const members = new Set([...pauseState.pending.keys(), ...pausedSessions.values()]);
+    for (const memberId of members) {
+      if (!pauseState.members.has(memberId)) pauseState.resuming.add(memberId);
+    }
+    pauseState.all = false;
+    pauseState.startedAt = null;
+    emitPause();
+    try {
+      // 重放时新命令继续入队；循环排到各队为空，原队先、新队后。
+      while (!pauseState.all && pauseState.pending.size > 0) {
+        const next = [...pauseState.pending.keys()].filter(
+          (memberId) => !pauseState.members.has(memberId),
+        );
+        if (next.length === 0) break;
+        for (const memberId of next) {
+          await replayMember(memberId);
+        }
+      }
+    } finally {
+      pauseState.resuming.clear();
+      emitPause();
+    }
+    if (!pauseState.all && pauseState.resuming.size === 0) await flushPendingReadOnly();
+  }
+
+  async function resumeMember(memberId) {
+    const pause = pauseState.members.get(memberId);
+    if (pause === undefined) return;
+    pauseState.members.delete(memberId);
+    emitPause();
+    if (pause.reason === 'readonly') emitReadOnly({ announce: false });
+    if (!pauseState.all) {
+      await waitStarting(new Set([memberId]));
+      pauseState.resuming.add(memberId);
+      emitPause();
+      try {
+        while (
+          !pauseState.all &&
+          !pauseState.members.has(memberId) &&
+          pauseState.pending.has(memberId)
+        ) {
+          await replayMember(memberId);
+        }
+        if (!pauseState.all && !pauseState.members.has(memberId)) {
+          clearPausedSessions(memberId);
+        }
+      } finally {
+        pauseState.resuming.delete(memberId);
+        emitPause({
+          stoppedRounds: pause.stoppedRounds,
+          blockedPrompts: pause.blockedPrompts,
+        });
+      }
+    }
+    if (!pauseState.all && pauseState.resuming.size === 0) await flushPendingReadOnly();
+  }
+
+  async function ensureSession(payload) {
+    const memberId = memberOf(payload);
+    if (!canMove(memberId, payload)) {
+      if (payload[REPLAY] !== true) {
+        queueWhilePaused({
+          ...payload,
+          memberId,
+          op: typeof payload?.['op'] === 'string' ? payload['op'] : 'start',
+        });
+      }
+      return null;
+    }
+    const requested =
+      typeof payload?.sessionId === 'string' && payload.sessionId !== '' ? payload.sessionId : null;
+    if (requested !== null && deadSessions.has(requested)) {
+      throw new Error(`成员进程已退出，会话 ${requested} 已失效，请重新发起`);
+    }
+    if (requested === null && active !== null) {
+      // active 只属于启动它的成员，不能把别人的话塞进去。
+      return active.memberId === memberId ? active : await start(payload);
+    }
+    if (requested !== null && sessions.has(requested)) {
+      active = sessions.get(requested);
+      return active;
+    }
+    return await start(payload);
+  }
+
+  async function start(payload) {
+    const memberId = memberOf(payload);
+    if (!canMove(memberId, payload)) {
+      if (payload[REPLAY] !== true) queueWhilePaused({ ...payload, memberId });
+      return null;
+    }
+    const requestedSessionId =
+      typeof payload?.sessionId === 'string' && payload.sessionId !== '' ? payload.sessionId : null;
+    const sessionId = requestedSessionId ?? `${memberId}@未命名`;
+    sessionOwner.set(sessionId, memberId);
+    let finishStarting;
+    const done = new Promise((resolve) => {
+      finishStarting = resolve;
+    });
+    const startEntry = {
+      memberId,
+      sessionId,
+      stopRequested: false,
+      command: { ...payload, memberId },
+      done,
+      finish: finishStarting,
+    };
+    starting.set(sessionId, startEntry);
+
+    try {
+      const cwdResolution = await resolveStartCwd(payload);
+      if (startEntry.stopRequested) {
+        return await abortStarting(startEntry);
+      }
+      const cwd = cwdResolution.cwd;
+      const sessionMeta = sessionMetaForMember(memberId, payload);
+      if (requestedSessionId !== null && sessions.has(requestedSessionId)) {
+        await close({ sessionId: requestedSessionId });
+        if (startEntry.stopRequested) {
+          return await abortStarting(startEntry);
+        }
+      }
+      const pidFile =
+        typeof payload?.pidFile === 'string' && payload.pidFile !== '' ? payload.pidFile : null;
+      const env = { ...process.env };
+      // 基座跑在 Electron 主进程，process.execPath 是 electron.exe；
+      // 假成员是 Node 脚本，必须让同一个可执行文件按纯 Node 模式启动。
+      env['ELECTRON_RUN_AS_NODE'] = '1';
+      if (pidFile !== null) {
+        env['FAKE_AGENT_PID_FILE'] = pidFile;
+      }
+      const logFile =
+        typeof payload?.logFile === 'string' && payload.logFile !== '' ? payload.logFile : null;
+      if (logFile !== null) {
+        env['FAKE_AGENT_LOG_FILE'] = logFile;
+      }
+      // 启动参数从成员注册表取；注册表没登记时才回退到 M5 默认假成员。
+      // 单次覆盖只来自本次 acp/start 载荷，不写回注册表默认值。
+      const launchOverrides = {};
+      if (typeof payload?.model === 'string' && payload.model !== '') {
+        launchOverrides.model = payload.model;
+      }
+      if (typeof payload?.effort === 'string' && payload.effort !== '') {
+        launchOverrides.effort = payload.effort;
+      }
+      const payloadOverrides = configOverridesFrom(payload?.configOverrides);
+      Object.assign(launchOverrides, payloadOverrides);
+      const resolvedRaw =
+        typeof options.resolveLaunch === 'function'
+          ? options.resolveLaunch(memberId, launchOverrides)
+          : null;
+      const resolvedRecord = asRecord(resolvedRaw);
+      const resolvedLaunch =
+        'launch' in resolvedRecord ? asRecord(resolvedRecord['launch']) : resolvedRecord;
+      const sessionConfigOverrides = {
+        ...configOverridesFrom(options.configOverrides),
+        ...payloadOverrides,
+        ...configOverridesFrom(resolvedRecord['configOverrides']),
+      };
+      const agentCommand =
+        typeof resolvedLaunch.command === 'string'
+          ? resolvedLaunch.command
+          : typeof options.agentCommand === 'string'
+            ? options.agentCommand
+            : process.execPath;
+      const agentArgs = Array.isArray(resolvedLaunch.args)
+        ? resolvedLaunch.args
+        : Array.isArray(options.agentArgs)
+          ? options.agentArgs
+          : defaultAgentArgs();
+      if (options.e2eFakeMembers === true) {
+        const fakeArgs = defaultAgentArgs();
+        const isFakeLaunch =
+          agentCommand === process.execPath &&
+          Array.isArray(agentArgs) &&
+          fakeArgs.every((arg, index) => agentArgs[index] === arg);
+        if (!isFakeLaunch) {
+          throw new Error(`e2e 环境拒绝启动成员 ${memberId} 的真驱动：${agentCommand}`);
+        }
+      }
+      const childEnv = mergeLaunchEnv(env, resolvedLaunch);
+      let job;
+      try {
+        job = await resources.job.spawn(agentCommand, agentArgs, {
+          cwd,
+          env: childEnv,
+        });
+      } catch (error) {
+        if (cwdResolution.requested === true && cwdResolution.checked === false) {
+          throw cwdError(
+            `成员进程无法在指定工作目录启动：${cwd}（${errorReason(error)}）`,
+            payload,
+          );
+        }
+        throw error;
+      }
+      if (startEntry.stopRequested) {
+        startEntry.job = job;
+        return await abortStarting(startEntry);
+      }
+      const session = {
+        memberId,
+        // sessionId 是调用方用来找这条会话的编号；acpSessionId 是成员自己给的，只在 ACP 调用里用。
+        // 真成员续不上旧会话时会另给新号，两者分开存，调用方原来的编号照样找得到。
+        sessionId,
+        acpSessionId: requestedSessionId ?? 'fake-session',
+        conversationId: typeof payload?.conversationId === 'string' ? payload.conversationId : '',
+        cwd,
+        round: 0,
+        code: 'code-0',
+        conversation: [],
+        checkpoints: [],
+        attentionSent: new Set(),
+        mcpServers: mcpServersForRpc(payload),
+        job,
+        rpc: null,
+        protocol: 'v2',
+        configOptions: [],
+        configOverrides: sessionConfigOverrides,
+        permissions: new Map(),
+        turns: Promise.resolve(),
+        closed: false,
+        cancelRequested: false,
+      };
+      session.rpc = createRpc(
+        job.stdin,
+        job.stdout,
+        (message) => handleAgentRequest(session, message),
+        (direction, raw) => {
+          try {
+            traffic.record(session.sessionId, direction, raw, { memberId: session.memberId });
+          } catch {
+            // 流量记录失败不能影响 ACP 收发。
+          }
+        },
+        () => memberExited(session),
+      );
+      const init = await session.rpc.request('initialize', {
+        protocolVersion: 1,
+        clientCapabilities: {},
+        clientInfo: { name: 'feng', version: '0.0.0' },
+      });
+      if (startEntry.stopRequested) {
+        return await abortStarting(startEntry, session);
+      }
+      session.protocol = asRecord(init)['protocolVersion'] === 1 ? 'v1' : 'v2';
+      let created = null;
+      if (requestedSessionId !== null) {
+        if (session.protocol === 'v1') {
+          created = await session.rpc
+            .request('session/load', {
+              sessionId: requestedSessionId,
+              mcpServers: session.mcpServers,
+            })
+            .catch(() => null);
+        }
+        if (startEntry.stopRequested) {
+          return await abortStarting(startEntry, session);
+        }
+        created ??= await session.rpc
+          .request('session/resume', {
+            sessionId: requestedSessionId,
+            mcpServers: session.mcpServers,
+          })
+          .catch(() => null);
+      }
+      if (startEntry.stopRequested) {
+        return await abortStarting(startEntry, session);
+      }
+      created ??= await session.rpc.request('session/new', {
+        cwd,
+        mcpServers: session.mcpServers,
+        ...(sessionMeta !== undefined ? { _meta: sessionMeta } : {}),
+      });
+      if (startEntry.stopRequested) {
+        return await abortStarting(startEntry, session);
+      }
+      const createdRecord = asRecord(created);
+      session.acpSessionId = String(createdRecord['sessionId'] ?? session.acpSessionId);
+      session.sessionId = requestedSessionId ?? session.acpSessionId;
+      // 成员没给会话号时，对外真正用的是它自己报的号；这里补齐归属，稍后只带会话号的命令才判得准。
+      sessionOwner.set(session.sessionId, memberId);
+      if (Array.isArray(createdRecord['configOptions'])) {
+        session.configOptions = createdRecord['configOptions'].map((option) => ({
+          ...asRecord(option),
+        }));
+      }
+      await applyConfigOverrides(session);
+      if (startEntry.stopRequested) {
+        return await abortStarting(startEntry, session);
+      }
+      try {
+        const restored = await applyReadOnlyToSession(session);
+        if (!restored) {
+          log('warn', `成员 ${memberId} 退出只读后没能恢复原来的模式：成员没有上报模式项`);
+        }
+      } catch (error) {
+        if (readOnly) {
+          // 新会话切不成只读：进程不起账，原命令回队，成员按“没法只读”停下。
+          await pauseMember(memberId, 'readonly');
+          return await abortStarting(startEntry, session);
+        }
+        readOnlyModeFailures.add(memberId);
+        log('warn', `成员 ${memberId} 退出只读后没能恢复原来的模式：${errorReason(error)}`);
+      }
+      if (startEntry.stopRequested) {
+        return await abortStarting(startEntry, session);
+      }
+      starting.delete(sessionId);
+      sessions.set(session.sessionId, session);
+      pausedSessions.delete(session.sessionId);
+      deadSessions.delete(session.sessionId);
+      active = session;
+      emitState(session);
+      return session;
+    } finally {
+      starting.delete(sessionId);
+      startEntry.finish?.();
+    }
+  }
+
+  /**
+   * 同一会话里的轮次与还原按到达顺序排队；不同会话互不等待，
+   * 一个成员停下等批准时，别的成员照样能接话。
+   */
+  function queueOnSession(session, job, failTitle = '成员出错了') {
+    session.turns = session.turns
+      .then(() => (session.closed ? undefined : job()))
+      .catch((error) => {
+        if (session.closed) {
+          return;
+        }
+        attention(session, 'aborted', failTitle, errorReason(error), false);
+        emitState(session);
+      });
+    return session.turns;
+  }
+
+  async function prompt(payload) {
+    if (!canMove(memberOf(payload), payload)) {
+      if (payload[REPLAY] !== true) queueWhilePaused(payload);
+      return;
+    }
+    const session = await ensureSession(payload);
+    if (session === null) return;
+    if (session.conversationId === '' && typeof payload?.conversationId === 'string') {
+      session.conversationId = payload.conversationId;
+    }
+    const text = typeof payload?.text === 'string' ? payload.text : '';
+    // 发起方判定是新对话时备好的第一条（带着规则和记忆）：交给成员的是它，记录和显示仍是原话。
+    const firstText =
+      typeof payload?.firstText === 'string' && payload.firstText !== '' ? payload.firstText : null;
+    // 调用方记得这条会话以前到过第几轮（驱动重启后从 0 数），从它后面接着数，新一轮不跟旧的撞号。
+    const after = typeof payload?.afterRound === 'number' ? payload.afterRound : 0;
+    void queueOnSession(session, () => runTurn(session, text, after, firstText));
+  }
+
+  /** 一轮结束后按 stopReason 提醒；只有正常说完才报完成。 */
+  function finishTurn(session, stopReason) {
+    if (stopReason === undefined || stopReason === null || stopReason === 'end_turn') {
+      attention(session, 'completed', '成员已完成', `第 ${session.round} 轮完成。`, true);
+      return;
+    }
+    if (stopReason === 'cancelled' && session.cancelRequested) {
+      return;
+    }
+    const [title, body] = STOP_NOTICES[stopReason] ?? ['成员停下了', `停止原因：${stopReason}`];
+    attention(session, 'aborted', title, body, false);
+  }
+
+  async function runTurn(session, text, after = 0, firstText = null) {
+    const outgoing = firstText ?? text;
+    session.round = Math.max(session.round, after);
+    const checkpoint = createCheckpoint(view(session), 'both');
+    session.checkpoints.push(checkpoint);
+    emit(CHECKPOINT_CREATED_EVENT, {
+      type: CHECKPOINT_CREATED_EVENT,
+      pluginId: PLUGIN_ID,
+      memberId: session.memberId,
+      sessionId: session.sessionId,
+      id: checkpoint.id,
+      round: checkpoint.state.round,
+      state: checkpoint.state,
+    });
+    session.round += 1;
+    session.code = `code-${session.round}`;
+    session.conversation.push({ role: 'user', text });
+    session.cancelRequested = false;
+    let result;
+    try {
+      result = await session.rpc.request(
+        'session/prompt',
+        { sessionId: session.acpSessionId, prompt: [{ type: 'text', text: outgoing }] },
+        null,
+      );
+    } finally {
+      settlePermissions(session, '这一轮已经结束，成员不再等这张卡');
+    }
+    finishTurn(session, asRecord(result)['stopReason']);
+    emitState(session);
+  }
+
+  function existingSession(payload) {
+    const requested =
+      typeof payload?.sessionId === 'string' && payload.sessionId !== '' ? payload.sessionId : null;
+    return requested === null ? active : (sessions.get(requested) ?? null);
+  }
+
+  /** 停止立刻生效，不排在正跑着的这一轮后面：先结清挂着的权限请求，再通知成员停下。 */
+  function cancel(payload) {
+    const session = existingSession(payload);
+    if (session === null || session.closed) {
+      return;
+    }
+    settlePermissions(session, '已停止这一轮');
+    session.cancelRequested = true;
+    session.rpc.notify('session/cancel', { sessionId: session.acpSessionId });
+    attention(session, 'aborted', '成员已停下', '这一轮已请求停止。', false);
+    emitState(session);
+  }
+
+  async function restore(payload) {
+    const session = await ensureSession(payload);
+    if (session === null) return;
+    void queueOnSession(session, () => restoreNow(session, payload), '还原失败');
+  }
+
+  function restoreNow(session, payload) {
+    const id = typeof payload?.id === 'string' ? payload.id : '';
+    const mode = ['code', 'conversation', 'both'].includes(payload?.mode) ? payload.mode : 'both';
+    const checkpoint = session.checkpoints.find((item) => item.id === id);
+    if (checkpoint === undefined) {
+      throw new Error(`找不到检查点：${id}`);
+    }
+    // 轮次不跟着回退：它是每一轮的编号，退回去新一轮会跟收起的旧轮撞号，回话并进旧块
+    const restored = applyCheckpoint(checkpoint, session, mode);
+    session.code = restored.code;
+    session.conversation = restored.conversation.map((turn) => ({ ...turn }));
+    emit(CHECKPOINT_RESTORED_EVENT, {
+      type: CHECKPOINT_RESTORED_EVENT,
+      pluginId: PLUGIN_ID,
+      memberId: session.memberId,
+      sessionId: session.sessionId,
+      id: checkpoint.id,
+      round: checkpoint.state.round,
+      mode,
+      state: view(session),
+    });
+    emitState(session);
+  }
+
+  /** 不带编号关当前会话；带了编号只关那一个，认不出就不动当前会话，只记一条日志。 */
+  async function close(payload) {
+    const requested = payload?.sessionId;
+    const named = requested !== undefined && requested !== null && requested !== '';
+    const session = named
+      ? ((typeof requested === 'string' ? sessions.get(requested) : undefined) ?? null)
+      : active;
+    if (session === null) {
+      if (named) {
+        log('warn', `关会话时收到不认识的会话编号「${String(requested)}」，当前会话没动`);
+      }
+      return;
+    }
+    session.closed = true;
+    settlePermissions(session, '成员会话已关闭');
+    try {
+      session.rpc?.notify('session/close', { sessionId: session.acpSessionId });
+    } catch {
+      // stdout 已断时不需要再打招呼。
+    }
+    session.rpc?.close();
+    await session.job.dispose();
+    emitState(session, 'closed');
+    traffic.clearTraffic(session.sessionId);
+    sessions.delete(session.sessionId);
+    pausedSessions.delete(session.sessionId);
+    chooseActive();
+  }
+
+  async function handleNow(commandPayload) {
+    const payload = asRecord(commandPayload);
+    const op = String(payload['op'] ?? '');
+    const moving = op === 'start' || op === 'prompt' || op === 'restore' || op === 'checkpoints';
+    if (moving) {
+      const memberId = memberOf(payload);
+      if (!canMove(memberId, payload)) {
+        if (payload[REPLAY] !== true) queueWhilePaused({ ...payload, memberId, op });
+        return;
+      }
+    }
+    if (op === 'set-read-only') {
+      const value = payload['value'] === true;
+      // 退出只读不受暂停挡；只有恢复重放期间仍排队。打开只读遇暂停也排队。
+      const shouldQueue =
+        pauseState.resuming.size > 0 || (value && (pauseState.all || pauseState.members.size > 0));
+      if (shouldQueue) {
+        pauseState.pendingReadOnly = value;
+        emitReadOnly({ pending: true });
+        return;
+      }
+      await setReadOnly(value);
+      return;
+    }
+    if (op === 'start') {
+      await start(payload);
+    } else if (op === 'prompt') {
+      await prompt(payload);
+    } else if (op === 'cancel') {
+      await cancel(payload);
+    } else if (op === 'restore') {
+      await restore(payload);
+    } else if (op === 'close') {
+      await close(payload);
+    } else if (op === 'checkpoints') {
+      const session = await ensureSession(payload);
+      if (session === null) return;
+      for (const checkpoint of session.checkpoints) {
+        emit(CHECKPOINT_CREATED_EVENT, {
+          type: CHECKPOINT_CREATED_EVENT,
+          pluginId: PLUGIN_ID,
+          memberId: session.memberId,
+          sessionId: session.sessionId,
+          id: checkpoint.id,
+          round: checkpoint.state.round,
+          state: checkpoint.state,
+        });
+      }
+      emitState(session);
+    } else if (op === 'kill-parent') {
+      const requested = typeof payload['sessionId'] === 'string' ? payload['sessionId'] : '';
+      if (requested === '') return;
+      const session = sessions.get(requested) ?? null;
+      if (session === null) return;
+      await killSession(session);
+      return;
+    } else if (op === 'pause-all') {
+      await pauseAll();
+      return;
+    } else if (op === 'pause-member') {
+      await pauseMember(memberOf(payload));
+      return;
+    } else if (op === 'resume-all') {
+      await resumePaused();
+      return;
+    } else if (op === 'resume-member') {
+      await resumeMember(memberOf(payload));
+      return;
+    } else if (op === 'ping') {
+      const session = active ?? {
+        memberId: DEFAULT_MEMBER_ID,
+        sessionId: 'idle',
+        round: 0,
+        code: 'code-0',
+        conversation: [],
+      };
+      emitState(session, active !== null ? 'running' : 'idle');
+      return;
+    } else {
+      throw new Error(`未知的 ACP 命令：${op}`);
+    }
+  }
+
+  // 壳侧命令只保证事件已投递；三轮提示、启动与杀进程必须按到达顺序落地。
+  // 提示只在这里排到「交给会话」为止，轮次本身在会话自己的队列里跑；停止不排队。
+  let queue = Promise.resolve();
+  function handle(commandPayload) {
+    const op = asRecord(commandPayload)['op'];
+    if (
+      op === 'cancel' ||
+      op === 'kill-parent' ||
+      op === 'pause-all' ||
+      op === 'pause-member' ||
+      op === 'resume-all' ||
+      op === 'resume-member' ||
+      op === 'set-read-only'
+    ) {
+      // 停止不排队：成员可能正在等问题，杀进程必须立刻落地。
+      return Promise.resolve().then(() => handleNow(commandPayload));
+    }
+    const next = queue.then(() => handleNow(commandPayload));
+    queue = next.catch(() => undefined);
+    return next;
+  }
+
+  function apply(commandEvent = ACP_COMMAND_EVENT, intercept = null) {
+    decisionDispose = ctx.on(APPROVAL_DECISION_EVENT, resolveDecision);
+    commandDispose = ctx.on(commandEvent, (payload) => {
+      const record = asRecord(payload);
+      // 插件自定义命令先分派；返回 true 表示已经处理完，不再进 ACP 命令队列。
+      if (typeof intercept === 'function' && intercept(record) === true) {
+        return;
+      }
+      // Marvis 没有 ACP，命令由 member-marvis 的调试端口驱动接走，避免两家同时响应。
+      if (record['memberId'] === 'marvis') {
+        return;
+      }
+      if (!isPluginCommandForTarget(record['type'], record, PLUGIN_ID)) {
+        return;
+      }
+      void handle(record).catch((error) => {
+        if (error instanceof Error && error.cwdNotified === true) {
+          return;
+        }
+        emit(MEMBER_ATTENTION_EVENT, {
+          type: MEMBER_ATTENTION_EVENT,
+          pluginId: PLUGIN_ID,
+          memberId: DEFAULT_MEMBER_ID,
+          sessionId: typeof record['sessionId'] === 'string' ? record['sessionId'] : 'idle',
+          round: 0,
+          reason: 'aborted',
+          title: 'ACP 命令失败',
+          body: error instanceof Error ? error.message : String(error),
+          taskComplete: false,
+        });
+      });
+    });
+  }
+
+  async function dispose() {
+    stopListening(commandDispose);
+    commandDispose = null;
+    stopListening(decisionDispose);
+    decisionDispose = null;
+    for (const session of [...sessions.values()]) {
+      await close({ sessionId: session.sessionId });
+    }
+    traffic.clearTraffic();
+  }
+
+  return {
+    apply,
+    dispose,
+    handle,
+    listTraffic: traffic.listTraffic,
+    clearTraffic: traffic.clearTraffic,
+  };
+}

@@ -1,0 +1,208 @@
+/**
+ * 工作副本写入撤销的纯判据：只认风留下的快照，不扫目录、不猜用户文件。
+ * 这里不碰 fs、不跑命令；真正落盘和审批由 server/index.mjs 调受控接口完成。
+ */
+import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
+import { isInside } from './paths.mjs';
+
+export const UNDO_WINDOW_MS = 24 * 60 * 60 * 1000;
+export const MAX_UNDO_SNAPSHOT_BYTES = 256 * 1024;
+/** 复用现有 undo 表存检查点与不可撤回动作；这两个哨兵只存在于 relative_path，不进界面。 */
+export const CHECKPOINT_RECORD_MARKER = '__worktree_checkpoint_v1__';
+export const NON_UNDOABLE_RECORD_MARKER = '__worktree_non_undoable_v1__';
+const PREVIEW_LENGTH = 120;
+
+export function sha256(text) {
+  return createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+/** 二进制或被替换字符污染的内容不能按文本快照恢复，宁可不写也不留假快照。 */
+export function isTextSnapshotSafe(text) {
+  return !text.includes('\uFFFD');
+}
+
+export function snapshotTooLarge(text) {
+  return text !== null && Buffer.byteLength(text, 'utf8') > MAX_UNDO_SNAPSHOT_BYTES;
+}
+
+/** 现有文件被覆盖才留上一版；新建文件记为 create，撤销时删掉本次新建的那一版。 */
+export function classifyWrite(beforeText) {
+  return { kind: beforeText === null ? 'create' : 'overwrite', risk: 'danger' };
+}
+
+export function undoLabel(entry) {
+  const verb = entry.kind === 'create' ? '新建' : entry.kind === 'delete' ? '删除' : '覆盖';
+  return `${verb} ${entry.relativePath}`;
+}
+
+export function undoImpact(entry) {
+  if (entry.kind === 'create') {
+    return '撤销会删除本次新建的文件，回到没有这个文件的状态';
+  }
+  if (entry.kind === 'delete') {
+    return '撤销会恢复本次删除的文件';
+  }
+  return '撤销会用写入前的版本覆盖当前文件，当前内容会被替换';
+}
+
+/**
+ * 撤销前的门槛：记录可用、副本还在且未合并、没过窗口、文件还在、当前内容还是风刚写的那一版。
+ * 任何一条不满足都报错，不用 git 猜、也不碰用户未跟踪的文件。
+ */
+export function canUndoWrite({ entry, row, currentText, now = Date.now() }) {
+  if (entry.state !== 'available') {
+    return { ok: false, reason: entry.reason || '这条撤销记录已经失效' };
+  }
+  if (row.status !== 'active') {
+    return { ok: false, reason: '工作副本已合并或弃用，改动已不在副本里，不能从这里撤销' };
+  }
+  if (now >= entry.deadline) {
+    return { ok: false, reason: '已过撤销窗口，请从版本历史另找路' };
+  }
+  if (!isInside(row.worktreePath, entry.path)) {
+    return { ok: false, reason: '撤销记录的路径不在当前工作副本内' };
+  }
+  if (currentText === null) {
+    return { ok: false, reason: '文件已经不在了，不能撤销' };
+  }
+  if (sha256(currentText) !== entry.afterHash) {
+    return { ok: false, reason: '文件已被改过，撤销会覆盖别人的改动，已拒绝' };
+  }
+  return { ok: true, reason: '' };
+}
+
+/** 危险档走现有审批队列：卡上写清对象、路径、影响和不批的后果。 */
+export function buildUndoApprovalCard(entry, row, approvalId) {
+  return {
+    id: `card-${approvalId}`,
+    taskId: entry.taskId,
+    approvalId,
+    source: 'guard',
+    type: 'approval',
+    category: 'delete',
+    command: `恢复工作副本文件 ${entry.relativePath}`,
+    paths: [entry.path],
+    workCopy: row.worktreePath,
+    reversible: true,
+    why: '撤回中心要恢复成员在工作副本里的改动，可能覆盖或删除当前文件',
+    ifNot: '不批准就保留当前内容，这次撤销不执行',
+    alternative: '不撤销；先把当前文件另存一份，再从撤回中心重试',
+    sessionSkipAvailable: false,
+  };
+}
+
+function metadataOf(entry, marker) {
+  if (entry.relativePath !== marker || typeof entry.beforeText !== 'string') {
+    return null;
+  }
+  try {
+    const value = JSON.parse(entry.beforeText);
+    return isRecord(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function isCheckpointRecord(entry) {
+  return metadataOf(entry, CHECKPOINT_RECORD_MARKER) !== null;
+}
+
+export function isNonUndoableRecord(entry) {
+  return metadataOf(entry, NON_UNDOABLE_RECORD_MARKER) !== null;
+}
+
+/** 检查点条目给界面只带 tree 哈希和说明，不把快照内容推过 IPC。 */
+export function toCheckpointItem(entry) {
+  const meta = metadataOf(entry, CHECKPOINT_RECORD_MARKER);
+  if (meta === null || typeof meta['tree'] !== 'string' || meta['tree'] === '') {
+    return null;
+  }
+  return {
+    id: entry.id,
+    worktreeId: entry.worktreeId,
+    taskId: entry.taskId,
+    memberId: entry.memberId,
+    label: typeof meta['label'] === 'string' ? meta['label'] : '工具调用前检查点',
+    tool: typeof meta['tool'] === 'string' ? meta['tool'] : 'controlled-tool',
+    tree: meta['tree'],
+    state: entry.state,
+    reason: entry.reason,
+    createdAt: entry.createdAt,
+    deadline: entry.deadline,
+    undoneAt: entry.undoneAt,
+  };
+}
+
+/** 给界面的条目只带预览和影响，不把整份文件内容推过 IPC。 */
+export function toUndoItem(entry) {
+  const external = metadataOf(entry, NON_UNDOABLE_RECORD_MARKER);
+  if (external !== null) {
+    return {
+      id: entry.id,
+      worktreeId: entry.worktreeId,
+      taskId: entry.taskId,
+      memberId: entry.memberId,
+      path: entry.path,
+      relativePath: typeof external['relativePath'] === 'string' ? external['relativePath'] : '',
+      label: typeof external['label'] === 'string' ? external['label'] : '不可撤回动作',
+      kind: 'external',
+      risk: 'danger',
+      state: 'stale',
+      reason: entry.reason,
+      impact: '不可撤回：这个动作没有工作副本检查点可以恢复',
+      beforePreview: '',
+      afterPreview: '',
+      createdAt: entry.createdAt,
+      deadline: entry.deadline,
+      undoneAt: entry.undoneAt,
+      tool: typeof external['tool'] === 'string' ? external['tool'] : 'external',
+      undoable: false,
+    };
+  }
+  return {
+    id: entry.id,
+    worktreeId: entry.worktreeId,
+    taskId: entry.taskId,
+    memberId: entry.memberId,
+    path: entry.path,
+    relativePath: entry.relativePath,
+    label: undoLabel(entry),
+    kind: entry.kind,
+    risk: entry.risk,
+    state: entry.state,
+    reason: entry.reason,
+    impact: undoImpact(entry),
+    beforePreview: (entry.beforeText ?? '').slice(0, PREVIEW_LENGTH),
+    afterPreview: entry.afterText.slice(0, PREVIEW_LENGTH),
+    createdAt: entry.createdAt,
+    deadline: entry.deadline,
+    undoneAt: entry.undoneAt,
+    tool: 'worktree-write',
+    undoable: entry.state === 'available',
+  };
+}
+
+/** 检查点恢复也走现有危险档审批；卡上列出预览出来的全部绝对路径。 */
+export function buildCheckpointApprovalCard(checkpoint, row, approvalId, paths) {
+  return {
+    id: `card-${approvalId}`,
+    taskId: checkpoint.taskId,
+    approvalId,
+    source: 'guard',
+    type: 'approval',
+    category: 'delete',
+    command: `回到工作副本检查点：${checkpoint.label}`,
+    paths,
+    workCopy: row.worktreePath,
+    reversible: true,
+    why: `撤回中心要撤销检查点后的 ${paths.length} 个文件，可能覆盖或删除当前内容`,
+    ifNot: '不批准就保留当前内容，这次撤销不执行',
+    alternative: '不撤销；先保存当前改动，再从撤回中心重试',
+    sessionSkipAvailable: false,
+  };
+}

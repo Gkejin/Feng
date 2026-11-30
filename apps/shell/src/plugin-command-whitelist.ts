@@ -1,0 +1,71 @@
+/**
+ * 外壳的派活规则 / 管家插件命令白名单。
+ * 纯校验放在这里，主进程用它挡非法 op，单测直接测这两份清单，避免白名单与插件指令集走散。
+ */
+import type { DispatchRulesOp, MemberFengOp } from '@feng/contracts';
+
+export const DISPATCH_RULES_COMMAND_OPS: readonly DispatchRulesOp[] = [
+  'get',
+  'set',
+  'plan',
+  'preflight',
+];
+
+export type DispatchRulesCommandOp = (typeof DISPATCH_RULES_COMMAND_OPS)[number];
+
+export function isDispatchRulesCommandOp(value: unknown): value is DispatchRulesCommandOp {
+  return DISPATCH_RULES_COMMAND_OPS.some((op) => op === value);
+}
+
+/** 风成员插件：读系统提示词、改其中一段、恢复默认、回到上一版；列出 MCP 服务器、开关其中一台。 */
+export const MEMBER_FENG_COMMAND_OPS: readonly MemberFengOp[] = [
+  'get',
+  'set',
+  'reset',
+  'restore',
+  'mcpGet',
+  'mcpSet',
+];
+
+export function isMemberFengCommandOp(value: unknown): value is MemberFengOp {
+  return MEMBER_FENG_COMMAND_OPS.some((op) => op === value);
+}
+
+/** 体检插件：runHealthCheck 重查，latest 取壳里存的最近一份。 */
+export const HEALTH_COMMAND_OPS = ['runHealthCheck', 'latest'] as const;
+
+export type HealthCommandOp = (typeof HEALTH_COMMAND_OPS)[number];
+
+export function isHealthCommandOp(value: unknown): value is HealthCommandOp {
+  return HEALTH_COMMAND_OPS.some((op) => op === value);
+}
+
+/**
+ * 任务板：界面要快照，再加任务中心里用户能做的两件（暂停领活、接着领活）。
+ * 排活、定夺、改任务由别的插件和调度发，不从界面直接发（用户 2026-11-28：只有指定的 AI 能改任务）。
+ */
+export const TASK_BOARD_COMMAND_OPS = ['state', 'center'] as const;
+
+/** 任务中心里界面能发的动作；主进程只转这几个，并且不带身份，任务板一律当用户。 */
+export const TASK_CENTER_USER_ACTIONS = ['state', 'pause', 'resume'] as const;
+
+export type TaskCenterUserAction = (typeof TASK_CENTER_USER_ACTIONS)[number];
+
+export function isTaskCenterUserAction(value: unknown): value is TaskCenterUserAction {
+  return TASK_CENTER_USER_ACTIONS.some((action) => action === value);
+}
+
+export type TaskBoardCommandOp = (typeof TASK_BOARD_COMMAND_OPS)[number];
+
+export function isTaskBoardCommandOp(value: unknown): value is TaskBoardCommandOp {
+  return TASK_BOARD_COMMAND_OPS.some((op) => op === value);
+}
+
+/** 管家插件的三个指令；带密钥的问话仍走 HOST_BUTLER_ASK_CHANNEL，不经过本白名单。 */
+export const BUTLER_COMMAND_OPS = ['ask', 'confirm', 'cancel'] as const;
+
+export type ButlerCommandOp = (typeof BUTLER_COMMAND_OPS)[number];
+
+export function isButlerCommandOp(value: unknown): value is ButlerCommandOp {
+  return BUTLER_COMMAND_OPS.some((op) => op === value);
+}

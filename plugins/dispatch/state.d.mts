@@ -1,0 +1,19 @@
+export declare function createDispatchState(options?: Record<string, unknown>): any;
+export declare function viewState(state: any): Record<string, unknown>;
+export declare function setToneScript(state: any, scriptPath: unknown): string;
+export declare function setRunningSessions(state: any, sessions: readonly unknown[]): void;
+export declare function setQueuedTasks(state: any, tasks: readonly unknown[]): void;
+export declare function beginPause(
+  state: any,
+  now?: number,
+): { alreadyPaused: boolean; durationMs: number; message: string };
+export declare function recordPauseKill(state: any, sessionId: string): void;
+export declare function endPause(
+  state: any,
+  now?: number,
+  options?: { stoppedMembers?: readonly string[]; details?: readonly string[] },
+): { durationMs: number; message: string; details: string[] };
+export declare function setReadOnly(state: any, value: unknown): boolean;
+export declare function recordOperation(state: any, payload: unknown): any;
+export declare function recordDecisionRejection(state: any, message: unknown): string;
+export declare function setMcpServers(state: any, servers: unknown): readonly unknown[];

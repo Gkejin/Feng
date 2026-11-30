@@ -1,0 +1,486 @@
+/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return */
+import { createContext, runInContext } from 'node:vm';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const driverPromise = import('../../plugins/member-marvis/fake-driver.mjs');
+const corePromise = import('../../plugins/member-marvis/index.mjs');
+
+type Card = Record<string, any>;
+
+class OfflineElement {
+  parentElement: OfflineElement | null = null;
+  children: OfflineElement[] = [];
+  attributes: Record<string, string> = {};
+  className = '';
+  disabled = false;
+  clicks = 0;
+  onClick: (() => void) | null = null;
+  id: string;
+
+  constructor(
+    readonly tagName: string,
+    text = '',
+    attributes: Record<string, string> = {},
+    parent: OfflineElement | null = null,
+  ) {
+    this.text = text;
+    this.attributes = attributes;
+    this.parentElement = parent;
+    this.id = attributes['id'] ?? '';
+    parent?.children.push(this);
+  }
+
+  text: string;
+
+  get textContent(): string {
+    return this.text + this.children.map((child) => child.textContent).join('');
+  }
+
+  get innerText(): string {
+    return this.textContent;
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attributes[name] ?? null;
+  }
+
+  matches(selector: string): boolean {
+    return selector.split(',').some((part) => {
+      const item = part.trim();
+      if (item === '*') return true;
+      if (item.startsWith('[dt-eid='))
+        return this.getAttribute('dt-eid') === /"([^"]+)"/.exec(item)?.[1];
+      if (item === '[dt-eid]') return this.getAttribute('dt-eid') !== null;
+      if (item.startsWith('[role='))
+        return this.getAttribute('role') === /"([^"]+)"/.exec(item)?.[1];
+      if (item.startsWith('[class*='))
+        return this.className.includes(/"([^"]+)"/.exec(item)?.[1] ?? '\0');
+      if (item.startsWith('.')) return this.className.split(/\s+/).includes(item.slice(1));
+      return item.toUpperCase() === this.tagName;
+    });
+  }
+
+  descendants(): OfflineElement[] {
+    return this.children.flatMap((child) => [child, ...child.descendants()]);
+  }
+
+  querySelectorAll(selector: string): OfflineElement[] {
+    return this.descendants().filter((element) => element.matches(selector));
+  }
+
+  querySelector(selector: string): OfflineElement | null {
+    return this.querySelectorAll(selector)[0] ?? null;
+  }
+
+  click() {
+    this.clicks += 1;
+    this.onClick?.();
+  }
+}
+
+function card(cardId: string, extra: Card = {}): Card {
+  return {
+    cardId,
+    fingerprint: `confirm|0|${cardId}`,
+    type: 'confirm',
+    text: `是否确认 ${cardId}`,
+    raw: `是否确认 ${cardId}`,
+    options: ['确认', '取消'],
+    ...extra,
+  };
+}
+
+async function harness(values: Record<string, unknown> = {}, options: Card = {}) {
+  const [driverModule, coreModule] = await Promise.all([driverPromise, corePromise]);
+  const driver = (driverModule.createFakeMarvisDriver as any)();
+  const events: { event: string; payload: any }[] = [];
+  const service = (coreModule.createMarvisService as any)({
+    driver,
+    settings: { values },
+    emit(event: string, payload: any) {
+      events.push({ event, payload });
+    },
+    autoConfirmMs: 20,
+    maxAutoRetries: 2,
+    maxConnectRetries: 2,
+    ...options,
+  });
+  return { driver, service, events };
+}
+
+async function runningSession(driver: any, service: any, cards: Card[]) {
+  await service.handleAcpCommand({ op: 'start', memberId: 'marvis', sessionId: 'mine' });
+  const created = await driver.createConversation('offline');
+  driver.conversations.get(created.sessionId).cards = cards;
+  service.sessions.get('mine').conversationId = created.sessionId;
+  return created.sessionId as string;
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('member-marvis 自动确认（fake driver 与离线 DOM）', () => {
+  it('默认开启：文件全选、选项首项、普通卡均自动确认并留审计', async () => {
+    const { driver, service, events } = await harness();
+    try {
+      const conversationId = await runningSession(driver, service, [
+        card('file', {
+          type: 'file',
+          fingerprint: 'file|0|删除文件',
+          disabled: true,
+          needSelect: true,
+        }),
+        card('text', {
+          type: 'text',
+          fingerprint: 'text|0|选择方式',
+          disabled: true,
+          needPick: true,
+          options: ['方式甲', '方式乙'],
+        }),
+        card('plain'),
+      ]);
+      await service.runAutoConfirm();
+      expect(driver.actions).toEqual([
+        { sessionId: conversationId, cardId: 'file', action: 'select-all' },
+        { sessionId: conversationId, cardId: 'text', action: 'pick-option', option: '方式甲' },
+      ]);
+      expect(driver.clicks.map((item: { cardId: string }) => item.cardId)).toEqual([
+        'file',
+        'text',
+        'plain',
+      ]);
+      const audits = events.filter((item) => item.event === 'audit/entry');
+      expect(audits).toHaveLength(3);
+      expect(audits.every((item) => item.payload.payload.automatic === true)).toBe(true);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it('自动确认复用并撤回原审批，不另建审批队列', async () => {
+    const { driver, service, events } = await harness();
+    try {
+      const answer = await service.handleAcpCommand({
+        op: 'prompt',
+        memberId: 'marvis',
+        sessionId: 'mine',
+        text: '确认-批准',
+      });
+      expect(answer.approvalCards).toHaveLength(1);
+      const approvalId = answer.approvalCards[0].approvalId as string;
+      await service.runAutoConfirm();
+      expect(service.approvals.has(approvalId)).toBe(false);
+      expect(
+        events.some(
+          (item) =>
+            item.event === 'approvals/command' &&
+            item.payload.op === 'withdraw' &&
+            item.payload.approvalId === approvalId,
+        ),
+      ).toBe(true);
+      expect(driver.clicks).toHaveLength(1);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it('设置关闭时不列表、不点击，原有审批仍保留', async () => {
+    const values = { 'autoConfirm.marvis': false };
+    // 宿主传入的是 settings:service 提供函数，不能只支持普通对象。
+    const { driver, service } = await harness(
+      {},
+      { settings: () => ({ all: () => ({ values }) }) },
+    );
+    expect(service.autoConfirmEnabled()).toBe(false);
+    try {
+      await service.handleAcpCommand({
+        op: 'prompt',
+        memberId: 'marvis',
+        sessionId: 'mine',
+        text: '确认-批准',
+      });
+      const list = vi.spyOn(driver, 'listPendingCards');
+      await service.runAutoConfirm();
+      expect(driver.clicks).toEqual([]);
+      expect(list).not.toHaveBeenCalled();
+      expect(service.approvals.size).toBe(1);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it('历史、禁用、测试标记卡不点，也不误关本成员会话', async () => {
+    const { driver, service } = await harness();
+    try {
+      const conversationId = await runningSession(driver, service, [
+        card('history', { historical: true }),
+        card('done', { raw: '已确认：旧卡' }),
+        card('disabled', { disabled: true }),
+        card('test', { test: true }),
+      ]);
+      driver.conversations.get(conversationId).status = 'running';
+      await service.runAutoConfirm();
+      expect(driver.clicks).toEqual([]);
+      expect(driver.actions).toEqual([]);
+      expect(service.sessions.has('mine')).toBe(true);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it('单卡点击失败最多重试两次，不无限点', async () => {
+    const { driver, service } = await harness();
+    try {
+      await runningSession(driver, service, [card('stuck')]);
+      const click = vi.spyOn(driver, 'clickCard').mockRejectedValue(new Error('offline failure'));
+      await service.runAutoConfirm();
+      await service.runAutoConfirm();
+      await service.runAutoConfirm();
+      expect(click).toHaveBeenCalledTimes(2);
+      expect(service.sessions.has('mine')).toBe(true);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it('连接失败达到上限后停止自动确认', async () => {
+    const { driver, service, events } = await harness();
+    try {
+      service.sessions.set('mine', {
+        id: 'mine',
+        conversationId: 'conv_offline',
+        status: 'running',
+        taskId: 'mine',
+      });
+      const connect = vi
+        .spyOn(driver, 'connect')
+        .mockRejectedValue(new Error('offline disconnected'));
+      await service.runAutoConfirm();
+      await service.runAutoConfirm();
+      await service.runAutoConfirm();
+      expect(connect).toHaveBeenCalledTimes(2);
+      expect(
+        events.some(
+          (item) =>
+            item.event === 'dispatch/notice' && item.payload.message.includes('连接失败 2 次'),
+        ),
+      ).toBe(true);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it('自动确认不会抢人工审批，也不操作无关会话', async () => {
+    const { driver, service } = await harness();
+    try {
+      await service.handleAcpCommand({
+        op: 'prompt',
+        memberId: 'marvis',
+        sessionId: 'mine',
+        text: '确认-批准',
+      });
+      const conversationId = [...driver.conversations.keys()][0] as string;
+      const other = await driver.createConversation('确认-批准');
+      driver.conversations.set('conv_unrelated', {
+        sessionId: 'conv_unrelated',
+        status: 'running',
+        cards: [card('other')],
+      });
+      let release: (() => void) | undefined;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const originalClick = driver.clickCard.bind(driver);
+      // eslint-disable-next-line @typescript-eslint/no-misused-promises
+      const click = vi.spyOn(driver, 'clickCard').mockImplementation(async (...args: any[]) => {
+        await gate;
+        return originalClick(...args);
+      });
+      const approvalId = [...service.approvals.keys()][0] as string;
+      const decision = service.handleApprovalDecision({ approvalId, allowed: false });
+      await Promise.resolve();
+      await service.runAutoConfirm();
+      expect(click).toHaveBeenCalledTimes(1);
+      expect(click).toHaveBeenCalledWith(conversationId, 'ask-1', 'cancel');
+      release?.();
+      await decision;
+      expect(driver.clicks).toEqual([
+        { sessionId: conversationId, cardId: 'ask-1', choice: 'cancel' },
+      ]);
+      expect(driver.conversations.get(String(other.sessionId)).cards[0].answered).not.toBe(true);
+      expect(driver.conversations.get('conv_unrelated').cards[0].answered).not.toBe(true);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it('同一轮只允许一个自动确认任务，关闭后开启可继续', async () => {
+    const values: Record<string, unknown> = { 'autoConfirm.marvis': false };
+    const { driver, service } = await harness(values);
+    try {
+      await runningSession(driver, service, [card('plain')]);
+      await service.runAutoConfirm();
+      values['autoConfirm.marvis'] = true;
+      const first = service.runAutoConfirm();
+      const second = service.runAutoConfirm();
+      expect(first).toBe(second);
+      await first;
+      expect(driver.clicks).toHaveLength(1);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it('真驱动的离线 DOM 样本排除历史/禁用/测试卡，并先全选或选项再确认', async () => {
+    const { createMarvisDriver } = await import('../../plugins/member-marvis/driver.mjs');
+    const body = new OfflineElement('body');
+    const document = {
+      querySelectorAll: (selector: string) => body.querySelectorAll(selector),
+      querySelector: (selector: string) => body.querySelector(selector),
+    };
+    const sidebar = new OfflineElement('div', '', { 'dt-eid': 'sidebar_conversation_item' }, body);
+    sidebar.className = '_active_';
+    (sidebar as any).__reactFiber = { key: 'conv_offline', return: null };
+    new OfflineElement('div', '', { 'dt-eid': 'chat_input' }, body);
+    new OfflineElement('div', '', { 'dt-eid': 'xiaobao_user_message_content' }, body);
+    new OfflineElement('div', '', { 'dt-eid': 'xiaobao_agent_card' }, body);
+
+    const makeCard = (
+      type: string,
+      text: string,
+      yesText = '确认',
+      parent: OfflineElement = body,
+    ) => {
+      const element = new OfflineElement(
+        'div',
+        '',
+        { 'dt-eid': `xiaobao_ask_user_${type}` },
+        parent,
+      );
+      new OfflineElement('div', text, {}, element);
+      const yes = new OfflineElement(
+        'button',
+        yesText,
+        { 'dt-eid': `xiaobao_ask_user_${type}_${type === 'confirm' ? 'yes' : 'confirm'}_btn` },
+        element,
+      );
+      const cancel = new OfflineElement(
+        'button',
+        '取消',
+        { 'dt-eid': `xiaobao_ask_user_${type}_cancel_btn` },
+        element,
+      );
+      return { element, yes, cancel };
+    };
+    makeCard('confirm', '历史卡', '已确认').cancel.disabled = true;
+    makeCard('confirm', '禁用卡').yes.disabled = true;
+    const testRoot = new OfflineElement('div', '', { 'data-mac-test': '1' }, body);
+    makeCard('confirm', '测试卡', '确认', testRoot);
+    const file = makeCard('file', '删除文件');
+    file.yes.disabled = true;
+    const selectAll = new OfflineElement(
+      'button',
+      '已选0个文件',
+      { 'dt-eid': 'xiaobao_ask_user_file_select_all' },
+      file.element,
+    );
+    selectAll.onClick = () => {
+      file.yes.disabled = false;
+    };
+    const choice = makeCard('text', '选择方式');
+    choice.yes.disabled = true;
+    const option = new OfflineElement('div', '方式甲', { role: 'option' }, choice.element);
+    option.onClick = () => {
+      choice.yes.disabled = false;
+    };
+    const plain = makeCard('confirm', '普通卡');
+
+    const context = createContext({
+      document,
+      window: { innerHeight: 800 },
+      Node: { DOCUMENT_POSITION_FOLLOWING: 4, DOCUMENT_POSITION_PRECEDING: 2 },
+      setTimeout,
+    });
+    class FakeWebSocket {
+      onopen: (() => void) | null = null;
+      onmessage: ((event: { data: string }) => void) | null = null;
+      onclose: (() => void) | null = null;
+      constructor() {
+        setTimeout(() => this.onopen?.(), 0);
+      }
+      send(raw: string) {
+        const message = JSON.parse(raw) as { id: number; params?: { expression?: string } };
+        setTimeout(() => {
+          const value =
+            message.params?.expression === '1+1'
+              ? 2
+              : runInContext(String(message.params?.expression ?? ''), context);
+          void Promise.resolve(value).then((result) => {
+            this.onmessage?.({
+              data: JSON.stringify({ id: message.id, result: { result: { value: result } } }),
+            });
+          });
+        }, 0);
+      }
+      close() {
+        this.onclose?.();
+      }
+    }
+    const driver = createMarvisDriver({
+      fetch: ((url: string) =>
+        Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve(
+              String(url).endsWith('/json/list')
+                ? [
+                    {
+                      type: 'page',
+                      url: 'https://marvis.invalid/',
+                      webSocketDebuggerUrl: 'ws://offline',
+                    },
+                  ]
+                : {},
+            ),
+        })) as unknown as typeof fetch,
+      WebSocket: FakeWebSocket as unknown as typeof WebSocket,
+    });
+    try {
+      const cards = await driver.listPendingCards('conv_offline');
+      expect(cards.map((item) => item['type'])).toEqual(['file', 'text', 'confirm']);
+      const fileCard = cards.find((item) => item['type'] === 'file')!;
+      const textCard = cards.find((item) => item['type'] === 'text')!;
+      const plainCard = cards.find((item) => item['type'] === 'confirm')!;
+      await driver.clickCard('conv_offline', String(fileCard['cardId']), 'confirm');
+      await driver.clickCard('conv_offline', String(textCard['cardId']), 'confirm');
+      await driver.clickCard('conv_offline', String(plainCard['cardId']), 'confirm');
+      expect(selectAll.clicks).toBe(1);
+      expect(option.clicks).toBe(1);
+      expect(file.yes.clicks).toBe(1);
+      expect(choice.yes.clicks).toBe(1);
+      expect(plain.yes.clicks).toBe(1);
+    } finally {
+      await driver.dispose?.();
+    }
+  });
+
+  it('暂停不点，恢复后继续；热卸载清理定时器且不再轮询', async () => {
+    vi.useFakeTimers();
+    const { driver, service } = await harness();
+    const conversationId = await runningSession(driver, service, [card('plain')]);
+    const list = vi.spyOn(driver, 'listPendingCards');
+    await service.handleAcpCommand({ op: 'pause-member', memberId: 'marvis' });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(list).not.toHaveBeenCalled();
+    await service.handleAcpCommand({ op: 'resume-member', memberId: 'marvis' });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(driver.clicks).toEqual([
+      { sessionId: conversationId, cardId: 'plain', choice: 'confirm' },
+    ]);
+    await service.dispose();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+});

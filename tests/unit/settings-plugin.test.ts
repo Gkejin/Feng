@@ -1,0 +1,57 @@
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import {
+  isSettingsDeclarationsView,
+  type SettingsDeclarationsView,
+} from '../../packages/contracts/src/index';
+
+interface SettingsPluginModule {
+  readonly SETTINGS_DECLARATIONS_VIEW: SettingsDeclarationsView;
+}
+
+const clientSource = fileURLToPath(
+  new URL('../../plugins/settings/client/index.mjs', import.meta.url),
+);
+
+describe('设置插件声明', () => {
+  it('服务端声明完整分组与深链索引，每组一级项不超过五项', async () => {
+    const module = (await import(
+      // @ts-expect-error 插件入口是普通 .mjs，没有单独的声明文件。
+      '../../plugins/settings/server/index.mjs'
+    )) as SettingsPluginModule;
+    const view = module.SETTINGS_DECLARATIONS_VIEW;
+    expect(isSettingsDeclarationsView(view)).toBe(true);
+    expect(view.groups.map((group) => group.group)).toEqual([
+      '成员',
+      '记忆',
+      '记忆同步',
+      '远程同步',
+      '技能同步',
+      '会话复盘',
+      '外观',
+      '阅读',
+      '通知',
+      '安全',
+      '通用',
+      '任务中心',
+      '知识',
+    ]);
+    for (const group of view.groups) {
+      const schema = group.schema as { properties?: Record<string, unknown> };
+      expect(Object.keys(schema.properties ?? {}).length).toBeLessThanOrEqual(5);
+    }
+    expect(view.index.map((entry) => entry.id)).toContain('reading.fontSize');
+    expect(view.index).toContainEqual({
+      id: 'reading.fontSize',
+      route: '#/settings/reading.fontSize',
+    });
+  });
+
+  it('客户端只写描述，不碰宿主接口', async () => {
+    const source = await readFile(clientSource, 'utf8');
+    expect(source).toContain('CLIENT_DESCRIPTIONS');
+    expect(source).not.toContain('fengApp');
+    expect(source).not.toContain('React');
+  });
+});

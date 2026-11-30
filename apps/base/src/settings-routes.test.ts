@@ -1,0 +1,306 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, describe, expect, it } from 'vitest';
+import { WebSocket, type WebSocketServer } from 'ws';
+import { TOKEN_HEADER, type SettingsView } from '@feng/contracts';
+import { startBaseServer, type SettingsRouteOptions } from './http';
+import { openStore } from '../../../packages/store/src/db';
+import { createSettingsService } from '../../../packages/store/src/settings';
+import { attachWebSocket, broadcastSettingsChange } from './ws';
+import { createRateLimiter } from './rate-limit';
+
+const TOKEN = 'unit-test-token';
+const migrationsDir = fileURLToPath(
+  new URL('../../../packages/store/migrations/', import.meta.url),
+);
+const temporaryDirs: string[] = [];
+const temporaryStores: ReturnType<typeof openStore>[] = [];
+
+function tempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'settings-routes-'));
+  temporaryDirs.push(dir);
+  return dir;
+}
+
+function harness(): SettingsRouteOptions {
+  const dir = tempDir();
+  const store = openStore(join(dir, 'settings.db'), migrationsDir);
+  temporaryStores.push(store);
+  return { settings: createSettingsService(store), snapshotDir: join(dir, 'snapshots') };
+}
+
+async function start(routes: SettingsRouteOptions) {
+  let webSocket: WebSocketServer | null = null;
+  const started = await startBaseServer(TOKEN, undefined, undefined, {
+    ...routes,
+    onChange: (view, requestId) => {
+      if (webSocket !== null) {
+        broadcastSettingsChange(webSocket, view, requestId);
+      }
+    },
+  });
+  webSocket = attachWebSocket(started.server, TOKEN);
+  return started;
+}
+
+function headers(extra: Record<string, string> = {}): Record<string, string> {
+  return { [TOKEN_HEADER]: TOKEN, 'content-type': 'application/json', ...extra };
+}
+
+afterEach(() => {
+  for (const store of temporaryStores.splice(0)) {
+    store.close();
+  }
+  for (const dir of temporaryDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('设置 HTTP 接口', () => {
+  it('没有口令一律 401', async () => {
+    const started = await start(harness());
+    try {
+      const response = await fetch(`http://127.0.0.1:${started.port}/settings`);
+      expect(response.status).toBe(401);
+    } finally {
+      started.server.close();
+    }
+  });
+
+  it('GET 读回设置视图，PATCH 只改白名单内的键', async () => {
+    const started = await start(harness());
+    const base = `http://127.0.0.1:${started.port}`;
+    try {
+      const before = (await (
+        await fetch(`${base}/settings`, { headers: headers() })
+      ).json()) as SettingsView;
+      expect(before.values['theme']).toBe('system');
+
+      const patched = await fetch(`${base}/settings`, {
+        method: 'PATCH',
+        headers: headers(),
+        body: JSON.stringify({ theme: 'dark', nope: 1 }),
+      });
+      expect(patched.status).toBe(200);
+      const result = (await patched.json()) as { view: SettingsView; rejected: unknown[] };
+      expect(result.view.values['theme']).toBe('dark');
+      expect(result.rejected).toHaveLength(1);
+
+      const after = (await (
+        await fetch(`${base}/settings`, { headers: headers() })
+      ).json()) as SettingsView;
+      expect(after.values['theme']).toBe('dark');
+    } finally {
+      started.server.close();
+    }
+  });
+
+  it('请求体过大直接 413', async () => {
+    const started = await start(harness());
+    try {
+      const response = await fetch(`http://127.0.0.1:${started.port}/settings`, {
+        method: 'PATCH',
+        headers: headers(),
+        body: JSON.stringify({ theme: 'dark'.repeat(40000) }),
+      });
+      expect(response.status).toBe(413);
+    } finally {
+      started.server.close();
+    }
+  });
+
+  it('恢复默认前先落快照文件，且能从快照还原', async () => {
+    const started = await start(harness());
+    const base = `http://127.0.0.1:${started.port}`;
+    try {
+      await fetch(`${base}/settings`, {
+        method: 'PATCH',
+        headers: headers(),
+        body: JSON.stringify({ theme: 'dark' }),
+      });
+      const restored = (await (
+        await fetch(`${base}/settings/restore`, { method: 'POST', headers: headers() })
+      ).json()) as { snapshotPath: string; view: SettingsView };
+      expect(restored.view.values['theme']).toBe('system');
+      expect(restored.snapshotPath).toContain('settings-snapshot-');
+      expect(readFileSync(restored.snapshotPath, 'utf8')).toContain('"theme"');
+
+      await fetch(`${base}/settings/restore`, {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({ from: restored.snapshotPath }),
+      });
+      const view = (await (
+        await fetch(`${base}/settings`, { headers: headers() })
+      ).json()) as SettingsView;
+      expect(view.values['theme']).toBe('dark');
+    } finally {
+      started.server.close();
+    }
+  });
+
+  it('单项与分组恢复各自先落快照，只恢复目标范围', async () => {
+    const started = await start(harness());
+    const base = `http://127.0.0.1:${started.port}`;
+    try {
+      await fetch(`${base}/settings`, {
+        method: 'PATCH',
+        headers: headers(),
+        body: JSON.stringify({
+          theme: 'dark',
+          'reading.fontSize': 150,
+          'notify.sound': false,
+        }),
+      });
+
+      const keyRestore = (await (
+        await fetch(`${base}/settings/restore`, {
+          method: 'POST',
+          headers: headers(),
+          body: JSON.stringify({ scope: 'key', key: 'theme' }),
+        })
+      ).json()) as { snapshotPath: string; view: SettingsView };
+      expect(keyRestore.view.values['theme']).toBe('system');
+      expect(keyRestore.view.values['reading.fontSize']).toBe(150);
+      expect(readFileSync(keyRestore.snapshotPath, 'utf8')).toContain('"reading.fontSize":150');
+
+      const groupRestore = (await (
+        await fetch(`${base}/settings/restore`, {
+          method: 'POST',
+          headers: headers(),
+          body: JSON.stringify({ scope: 'group', group: '外观' }),
+        })
+      ).json()) as { snapshotPath: string; view: SettingsView };
+      expect(groupRestore.view.values['reading.maxWidth']).toBe(480);
+      expect(groupRestore.view.values['notify.sound']).toBe(false);
+      expect(readFileSync(groupRestore.snapshotPath, 'utf8')).toContain('"reading.fontSize":150');
+
+      const bad = await fetch(`${base}/settings/restore`, {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({ scope: 'key', key: 'nope' }),
+      });
+      expect(bad.status).toBe(400);
+    } finally {
+      started.server.close();
+    }
+  });
+
+  it('快照路径不在产物目录内就拒绝', async () => {
+    const started = await start(harness());
+    try {
+      const response = await fetch(`http://127.0.0.1:${started.port}/settings/restore`, {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({ from: join(tempDir(), '..', 'outside.json') }),
+      });
+      expect(response.status).toBe(400);
+    } finally {
+      started.server.close();
+    }
+  });
+
+  it('PATCH 经 WS 广播 settings/changed，带回 requestId', async () => {
+    const started = await start(harness());
+    const socket = new WebSocket(`ws://127.0.0.1:${started.port}/events`, {
+      headers: { [TOKEN_HEADER]: TOKEN },
+    });
+    try {
+      await new Promise<void>((resolve) => socket.once('open', resolve));
+      const message = new Promise<{
+        type: string;
+        requestId: string | null;
+        view: SettingsView;
+      }>((resolve) => {
+        socket.once('message', (data: Buffer | string) => {
+          resolve(
+            JSON.parse(data.toString()) as {
+              type: string;
+              requestId: string | null;
+              view: SettingsView;
+            },
+          );
+        });
+      });
+      await fetch(`http://127.0.0.1:${started.port}/settings`, {
+        method: 'PATCH',
+        headers: headers(),
+        body: JSON.stringify({ theme: 'dark', requestId: 'req-1' }),
+      });
+      const received = await message;
+      expect(received.type).toBe('settings/changed');
+      expect(received.requestId).toBe('req-1');
+      expect(received.view.values['theme']).toBe('dark');
+    } finally {
+      socket.close();
+      started.server.close();
+    }
+  });
+});
+
+describe('设置接口来源与限流', () => {
+  it('Host 不是回环地址被拒', async () => {
+    const started = await start(harness());
+    try {
+      // fetch 不允许自定义 Host，用 node:http 从应用外发一个 Host 不对的请求。
+      const code = await new Promise<number>((resolve, reject) => {
+        const req = httpRequest(
+          {
+            host: '127.0.0.1',
+            port: started.port,
+            path: '/settings',
+            headers: { ...headers(), host: 'evil.example:1234' },
+          },
+          (response) => {
+            response.resume();
+            resolve(response.statusCode ?? 0);
+          },
+        );
+        req.on('error', reject);
+        req.end();
+      });
+      expect(code).toBe(403);
+    } finally {
+      started.server.close();
+    }
+  });
+
+  it('Origin 不对被拒', async () => {
+    const started = await start(harness());
+    try {
+      const response = await fetch(`http://127.0.0.1:${started.port}/settings`, {
+        headers: { ...headers(), origin: 'https://evil.example' },
+      });
+      expect(response.status).toBe(403);
+      expect(((await response.json()) as { error: { code: string } }).error.code).toBe(
+        'bad-origin',
+      );
+    } finally {
+      started.server.close();
+    }
+  });
+
+  it('第 31 个请求回 429', async () => {
+    const routes = {
+      ...harness(),
+      rateLimiter: createRateLimiter({ now: () => 1000 }),
+    };
+    const started = await start(routes);
+    try {
+      const statuses: number[] = [];
+      for (let i = 0; i < 31; i += 1) {
+        const response = await fetch(`http://127.0.0.1:${started.port}/settings`, {
+          headers: headers(),
+        });
+        statuses.push(response.status);
+      }
+      expect(statuses.slice(0, 30).every((status) => status === 200)).toBe(true);
+      expect(statuses[30]).toBe(429);
+    } finally {
+      started.server.close();
+    }
+  });
+});

@@ -1,0 +1,33 @@
+/** git status --porcelain=v1 -z 的输出切成一条条：状态码和路径，改名、复制的两头都收，原来那条标 old。 */
+export function statusEntries(output: string): { code: string; path: string; old?: true }[];
+export function planRequest(
+  card: string,
+  task:
+    | {
+        readonly title?: string;
+        readonly goal?: string;
+        readonly steps?: readonly string[];
+        readonly notes?: string;
+      }
+    | undefined,
+  options: {
+    readonly memberId?: string;
+    readonly duty: Readonly<Record<string, boolean>>;
+    readonly capacities?: Readonly<Record<string, number>>;
+  },
+): Record<string, unknown>;
+export function planDuty(
+  configured: Readonly<Record<string, boolean>> | undefined,
+  failed: Readonly<Record<string, boolean>> | undefined,
+): Record<string, boolean>;
+export function freeSlotsOf(
+  memberId: string,
+  deps: {
+    readonly resting?: (memberId: string) => boolean;
+    readonly limitOf: (memberId: string) => number;
+    readonly runningCountsByMember: () => Readonly<Record<string, number>>;
+  },
+): number;
+export function wireCenterDispatcher(
+  deps: Record<string, unknown>,
+): ReturnType<typeof import('./center-dispatch.mjs').createCenterDispatcher>;

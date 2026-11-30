@@ -1,0 +1,42 @@
+import { HANDSHAKE_MESSAGE_TYPE, type HandshakeMessage, type StartMode } from '@feng/contracts';
+import { BASE_VERSION } from './version';
+
+export interface HandshakeExtras {
+  /** 本次基座实际所在的档位。 */
+  readonly startMode: StartMode;
+  /** 被档位跳过装载的插件编号。 */
+  readonly skippedPlugins: readonly string[];
+  /** 降档原因一句话；正常档为空串。 */
+  readonly startModeReason?: string;
+  /** 上次可用配置的写入时间（ISO）；没有这份配置时为空串。 */
+  readonly lastGoodAt?: string;
+}
+
+export function buildHandshakeMessage(
+  port: number,
+  token: string,
+  extras?: HandshakeExtras,
+): HandshakeMessage {
+  return {
+    type: HANDSHAKE_MESSAGE_TYPE,
+    version: BASE_VERSION,
+    port,
+    token,
+    // 档位要随握手一起报给壳，界面才知道这次是不是退到了更小的插件组。
+    startMode: extras?.startMode ?? 'normal',
+    skippedPlugins: extras?.skippedPlugins ?? [],
+    startModeReason: extras?.startModeReason ?? '',
+    lastGoodAt: extras?.lastGoodAt ?? '',
+  };
+}
+
+interface ParentPortLike {
+  postMessage(message: unknown): void;
+}
+
+/** utilityProcess 里没有 stdout 握手：token 只经 parentPort 消息交给窗口壳。 */
+export function sendHandshake(port: number, token: string, extras?: HandshakeExtras): void {
+  const parentPort = (process as NodeJS.Process & { parentPort?: ParentPortLike | null })
+    .parentPort;
+  parentPort?.postMessage(buildHandshakeMessage(port, token, extras));
+}

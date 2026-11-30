@@ -1,0 +1,764 @@
+/* 对话插件：中栏那张纸上的群名、时间线、思考、输入框和 @ 成员浮层。 */
+
+.sheet-head {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-4);
+  padding: var(--space-6) var(--space-8) var(--space-3);
+  border-bottom: 1px solid var(--c-line-subtle);
+}
+
+.sheet-title {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-family: var(--font-serif);
+  font-size: var(--text-3xl);
+  line-height: var(--leading-3xl);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 群名一行、副行底下一行；两块共占左侧，按钮组在右，底对齐。 */
+.sheet-heading {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.sheet-head-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* 对话头下面的一行：分出来的会话写从哪分出来，导出等动作的结果；左右和头对齐，一行说完。 */
+.sheet-fork,
+.sheet-notice {
+  flex: none;
+  margin: 0;
+  padding: var(--space-2) var(--space-8);
+  border-bottom: 1px solid var(--c-line-subtle);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg-muted);
+}
+
+.sheet-notice.is-error {
+  color: var(--c-danger-fg);
+}
+
+/* 旁问框：一个输入框、一行说明、一个按钮；宽度够写一句话。 */
+.aside-popover {
+  width: 320px;
+  padding: var(--space-3);
+}
+
+.aside-popover form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.aside-label {
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  font-weight: var(--font-weight-semibold);
+}
+
+.aside-hint,
+.aside-error {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+}
+
+.aside-error {
+  color: var(--c-danger-fg);
+}
+
+.aside-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* 副行三段：话题先省、成员名再收、状态永不缩；段间分隔符不参与收缩。 */
+.sheet-meta {
+  flex: none;
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  font-size: var(--text-sm);
+  line-height: var(--leading-lg);
+  color: var(--c-fg-subtle);
+}
+
+.meta-topic {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meta-members {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meta-status {
+  flex: none;
+  white-space: nowrap;
+}
+
+.meta-sep {
+  flex: none;
+  white-space: pre;
+}
+
+/* 量完整副行自然宽的隐藏副本：脱离布局、不进无障碍树；字号行高跟副行一样，量出来的宽才准
+   （原先继承页头的 14 号字，量宽偏大，成员名会早一步收短）。 */
+.sheet-meta-measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  white-space: pre;
+  pointer-events: none;
+  font-size: var(--text-sm);
+  line-height: var(--leading-lg);
+}
+
+.sheet-empty {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-12) var(--space-8);
+  text-align: center;
+  overflow-y: auto;
+}
+
+.sheet-empty-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--text-3xl);
+  line-height: var(--leading-3xl);
+  font-weight: var(--font-weight-semibold);
+}
+
+.flow {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 var(--space-8);
+}
+
+.flow-list {
+  position: relative;
+  width: 100%;
+}
+
+.flow-row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+}
+
+.flow-older {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.flow-older span {
+  margin-top: var(--space-2);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--c-line-subtle);
+  border-radius: 999px;
+  background: var(--c-surface-raised);
+  box-shadow: var(--shadow-md);
+  font-size: var(--text-caption);
+  line-height: var(--leading-label);
+  color: var(--c-fg-subtle);
+  white-space: nowrap;
+}
+
+.flow .sheet-empty {
+  height: 100%;
+}
+
+.flow-empty {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-12) var(--space-6);
+  text-align: center;
+}
+
+.flow-empty-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--text-xl);
+  line-height: var(--leading-xl);
+  font-weight: var(--font-weight-semibold);
+  color: var(--c-fg);
+}
+
+.flow-hint {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg-subtle);
+}
+
+/* 一条：左边写谁、几点，右边正文；你说的话和成员的回复同一套栅格。 */
+.entry {
+  display: grid;
+  /* 四字名字要整名在槽里；64 + 16 小于内容列 640 与气泡 504 之差，正文净宽仍是 480。 */
+  grid-template-columns: 64px minmax(0, 1fr);
+  position: relative;
+  column-gap: var(--space-4);
+  padding: var(--space-3) 0;
+}
+
+.entry-side {
+  text-align: right;
+  font-size: var(--text-caption);
+  line-height: var(--leading-base);
+  color: var(--c-fg-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.entry-side b {
+  display: block;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--c-fg);
+  /* 规格 03 第 44 行：最多两行，第二行放不下在末尾省略；中文字间换行，英文词不在中间断
+     （词各成一块，见 .entry-name-word）；全名在 title 里。名字和时刻之间 4。 */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-bottom: var(--space-1);
+  white-space: normal;
+  overflow-wrap: normal;
+}
+
+.entry-name-word {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: top;
+}
+
+.entry-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.entry-text {
+  margin: 0;
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  color: var(--c-fg);
+  overflow-wrap: anywhere;
+}
+
+.entry-text.is-plain {
+  white-space: pre-wrap;
+}
+
+.entry-meta,
+.entry-usage {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+}
+
+.entry-notice {
+  margin: 0;
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--c-line);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg-muted);
+}
+
+.entry-notice[data-kind='concurrency'] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-3);
+}
+
+/* S28：接手提示，新成员那一轮的第一块；提要就地展开成代码底，超 8 行先露 8 行。 */
+.entry-handoff {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+
+.entry-handoff-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.entry-handoff-recap {
+  align-self: stretch;
+  max-width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface-sunken);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  white-space: pre-wrap;
+}
+
+.thought-head {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 24px;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg-subtle);
+}
+
+.thought-head:hover {
+  color: var(--c-fg-muted);
+}
+
+.thought-text {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--c-line-subtle);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg-muted);
+  white-space: pre-wrap;
+}
+
+/* ── 输入框：和正文同一条左边线 ── */
+.composer {
+  flex: none;
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  column-gap: var(--space-4);
+  padding: var(--space-3) var(--space-8) var(--space-6);
+}
+
+.composer > * {
+  grid-column: 2;
+}
+
+.composer-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+}
+
+/* 焦点环画在整个输入框外面（等效替代），文字区自己不再画一圈。 */
+.composer-box:focus-within {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.composer-field:focus-visible {
+  outline-style: none;
+}
+
+.composer-field {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  max-height: 168px;
+  padding: var(--space-1) 0 0;
+  overflow-y: auto;
+  resize: none;
+  background: transparent;
+  color: var(--c-fg);
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  field-sizing: content;
+}
+
+.composer-field::placeholder {
+  color: var(--c-fg-subtle);
+}
+
+/*
+ * 附件芯片（规格 01 第 89 行）：输入框里正文上方一行，28 高、左右 8、圆角 8；名字最宽 200 单行省略，
+ * 后面跟大小；移除用叉，热区 32。发出去的挂在你那句话下面，只读、点得开。
+ */
+.attachment-chips {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 28px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-xs);
+  background: var(--c-surface);
+  color: var(--c-fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.attachment-name {
+  max-width: 200px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.attachment-size {
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.attachment-remove {
+  position: relative;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-xs);
+  color: var(--c-fg-subtle);
+}
+
+/* 看着 20，点得到的范围往外扩到 32，不把 28 高的芯片撑高 */
+.attachment-remove::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+
+.attachment-remove:hover {
+  background: var(--c-surface-hover);
+  color: var(--c-fg);
+}
+
+.attachment-chip.is-bad {
+  color: var(--c-danger-fg);
+}
+
+.attachment-error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--c-danger-fg);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.attachment-chips.is-sent {
+  margin-top: var(--space-1);
+}
+
+button.attachment-chip:hover {
+  background: var(--c-surface-hover);
+}
+
+/* 拖文件进来：外圈 1px 虚线、底换悬停色，中间一行「松手就放进这条消息」（规格 01 第 90 行） */
+/* 改了重发（规格 01 第 85 行）：那条话就地变成多行输入，占满正文列 */
+.user-edit .field-input {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: 72px;
+  padding: var(--space-2) var(--space-3);
+  resize: vertical;
+}
+
+.user-edit-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-1) 0;
+}
+
+/* 排队条（规格 01 第 86 行）：输入框上方，每句 32 高 */
+.queue-bar {
+  margin-bottom: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+}
+
+.queue-title {
+  margin: 0;
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.queue-bar ul {
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.queue-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  border-radius: var(--radius-sm);
+}
+
+.queue-item.is-dragging {
+  background: var(--c-surface-hover);
+}
+
+.queue-grip {
+  display: inline-flex;
+  color: var(--c-fg-subtle);
+  cursor: grab;
+}
+
+.queue-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.queue-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.queue-error {
+  margin: var(--space-1) 0 0;
+  color: var(--c-danger-fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+/* 选附件的文件框不占位，读屏还念得到；点回形针替它打开 */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.composer-box.is-drop {
+  border-style: dashed;
+  background: var(--c-surface-hover);
+}
+
+.composer-drop {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--c-fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  text-align: center;
+}
+
+.composer-box .btn {
+  min-height: 32px;
+  padding: 0 var(--space-3);
+}
+
+.composer-hint {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+}
+
+.composer-hint.is-error {
+  color: var(--c-danger-fg);
+}
+
+/* 没群、没成员是提醒，不是发送失败；用提醒色并给一个去处。 */
+.composer-hint.is-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-xs);
+  background: var(--c-warning-soft);
+  color: var(--c-warning-fg);
+}
+
+.mention-item {
+  width: 100%;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  text-align: left;
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+}
+
+.mention-item:hover {
+  background: var(--c-surface-hover);
+}
+
+.mention-item.is-off-duty {
+  color: var(--c-fg-disabled);
+  cursor: not-allowed;
+}
+
+.mention-item.is-off-duty:hover {
+  background: transparent;
+}
+
+.mention-item.is-off-duty .seal {
+  filter: grayscale(1);
+}
+
+.mention-duty {
+  margin-left: auto;
+  color: var(--c-fg-disabled);
+  font-size: var(--text-caption);
+  line-height: var(--leading-label);
+}
+
+.mention-id {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+}
+
+/* 打「/」挑提示词模板：从输入区上方弹出，一条两行（名字、正文第一行），挑中的那条底色加深。 */
+.slash-picker {
+  /* 窗口拉窄时跟着 Radix 算出的可用宽度收，插件样式里不用 vw。 */
+  width: min(420px, var(--radix-popover-content-available-width, 420px));
+}
+
+.slash-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.slash-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.slash-item.is-active {
+  background: var(--c-surface-hover);
+}
+
+.slash-name {
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  font-weight: var(--font-weight-semibold);
+}
+
+.slash-preview,
+.slash-empty {
+  overflow: hidden;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg-subtle);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.slash-empty {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+}
+
+.slash-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+  padding: var(--space-1) var(--space-2) 0;
+  border-top: 1px solid var(--c-line-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+}
+
+/* 首次启动：应用以自己的名义说话，左列不用成员色。 */
+.entry.is-app .entry-side b {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: 600;
+  color: var(--c-fg-muted);
+}
+
+.entry.is-app .entry-text {
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  color: var(--c-fg);
+}
+
+/* 卡片外形由体检卡自己画（规格 S36）：这里只留和上一句的间距 */
+.app-health-card {
+  max-width: 100%;
+  margin-top: var(--space-2);
+}

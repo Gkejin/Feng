@@ -1,0 +1,622 @@
+/* global process, setTimeout */
+/** M9 MCP 核心：手写 JSON-RPC 2.0 + 最小生命周期 + tools/list/call，不依赖 MCP SDK。 */
+export const SUPPORTED_PROTOCOL_VERSION = '2025-06-18';
+
+/** 主脑原有的三件：派活、查任务、发群消息。 */
+export const LEGACY_TOOL_NAMES = Object.freeze([
+  'dispatch_task',
+  'query_task',
+  'send_group_message',
+]);
+/** 任务中心里调度能做的：发布、改、作废、验收、退回、换人、看全部。 */
+export const SCHEDULER_TOOL_NAMES = Object.freeze([
+  'task_publish',
+  'task_edit',
+  'task_cancel',
+  'task_accept',
+  'task_reject',
+  'task_reassign',
+  'task_list',
+]);
+/** 谁都能用的：在用户的知识库里搜笔记、读原文；只读设置里选的知识目录，返回前先打码。 */
+export const KNOWLEDGE_TOOL_NAMES = Object.freeze(['knowledge_search', 'knowledge_read']);
+/**
+ * 任务中心里辅助蜂群能做的：再看一遍任务卡、报卡住、报一声还在做，加上查知识库；看不到改任务的工具。
+ * 领和交由派活替它做：说完一轮自动交、改了哪些文件由程序收，不靠模型自己报，弱模型也不会漏交、报错文件。
+ */
+export const EXECUTOR_TOOL_NAMES = Object.freeze([
+  'task_card',
+  'task_stuck',
+  'task_renew',
+  ...KNOWLEDGE_TOOL_NAMES,
+]);
+/**
+ * 管家群里的风才有的：读日志、跑体检、看成员收发、读设置，改设置和开关插件要用户在确认卡上批。
+ * 名字对到管家插件的六个工具（BUTLER-001 到 006）。
+ */
+const BUTLER_TOOLS = Object.freeze({
+  butler_read_logs: 'BUTLER-001',
+  butler_health_check: 'BUTLER-002',
+  butler_acp_traffic: 'BUTLER-003',
+  butler_read_setting: 'BUTLER-004',
+  butler_change_setting: 'BUTLER-005',
+  butler_toggle_plugin: 'BUTLER-006',
+});
+export const BUTLER_TOOL_NAMES = Object.freeze(Object.keys(BUTLER_TOOLS));
+/** 管家工具结果最多等这么久：体检要跑一会儿。 */
+const BUTLER_WAIT_MS = 20_000;
+const BUTLER_POLL_MS = 200;
+/** 不给角色时（主脑）列出的全部工具。 */
+export const TOOL_NAMES = Object.freeze([
+  ...LEGACY_TOOL_NAMES,
+  ...SCHEDULER_TOOL_NAMES,
+  ...KNOWLEDGE_TOOL_NAMES,
+]);
+
+const stringList = { type: 'array', items: { type: 'string' } };
+
+const TASK_FIELDS = {
+  title: { type: 'string', description: '一句话的标题' },
+  goal: { type: 'string', description: '要做成什么样，做完怎么算成' },
+  taskType: { type: 'string', description: '任务类型，用于统计，例如开发、调研、设计、验收' },
+  steps: { ...stringList, description: '每一步做什么，最小那层写到文件和位置' },
+  verify: { type: 'string', description: '怎么验：跑哪条命令、看什么结果' },
+  writeScope: {
+    ...stringList,
+    description: '只许改的文件或目录（仓库里的相对路径）；只读的活不写',
+  },
+  readOnly: { type: 'boolean', description: '只读的活写 true，不改任何文件' },
+  repoPath: {
+    type: 'string',
+    description: '在哪个仓库里做（绝对路径）；改代码的活会给辅助蜂群一份工作副本',
+  },
+  stopWhen: { type: 'string', description: '什么情况停下交回' },
+  notes: { type: 'string', description: '补充：背景、要用的已有函数、别碰的地方' },
+  dependsOn: { ...stringList, description: '要等哪几件通过才能做' },
+  pinnedMember: { type: 'string', description: '点名给谁做；不写按派活规则挑' },
+  sessionPolicy: {
+    type: 'string',
+    enum: ['auto', 'new', 'continue'],
+    description:
+      '做完前一件（dependsOn 里的）后怎么接这件：continue 接着用前一件的会话，上下文缓存还在；new 新开会话；auto（默认）读写同一批文件才接着用',
+  },
+};
+
+const TOOLS = [
+  {
+    name: 'dispatch_task',
+    title: '派活',
+    description: '把一张任务卡派给成员；派活前的口吻检查在应用侧完成。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        text: { type: 'string' },
+        taskId: { type: 'string' },
+        groupId: { type: 'string' },
+        memberId: { type: 'string' },
+        sessionId: { type: 'string' },
+        logFile: { type: 'string' },
+        pidFile: { type: 'string' },
+      },
+      required: ['title', 'text'],
+    },
+  },
+  {
+    name: 'query_task',
+    title: '查任务',
+    description: '查共享任务板上的任务、决策门与用量汇总。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'send_group_message',
+    title: '发群消息',
+    description: '把一条主脑消息写进指定群会话的时间线。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sessionId: { type: 'string' },
+        text: { type: 'string' },
+        groupId: { type: 'string' },
+      },
+      required: ['sessionId', 'text'],
+    },
+  },
+  {
+    name: 'task_publish',
+    title: '发布任务',
+    description:
+      '在任务中心发布一件任务；给 parentId 就是拆成它的下级。最小那层要写全目标、步骤、怎么验、改哪些文件，缺了不让发布。有下级的上级写 container: true，只当分组。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...TASK_FIELDS,
+        parentId: { type: 'string', description: '上级任务编号' },
+        container: { type: 'boolean', description: '只当分组、下面再拆，不领不做' },
+      },
+      required: ['title'],
+    },
+  },
+  {
+    name: 'task_edit',
+    title: '改任务',
+    description:
+      '改一件还没通过的任务，版本加一；正在做的会按新版本退回补做，所以要写一句改了什么。卡住、待重排、失联的改完自动放回队里。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string' },
+        changes: { type: 'object', properties: TASK_FIELDS },
+        note: { type: 'string', description: '改了什么、为什么，会原样告诉辅助蜂群' },
+      },
+      required: ['taskId', 'changes', 'note'],
+    },
+  },
+  {
+    name: 'task_cancel',
+    title: '作废任务',
+    description: '改动大到前面白做时作废，连下级一起，放开占着的文件；要写原因。',
+    inputSchema: {
+      type: 'object',
+      properties: { taskId: { type: 'string' }, reason: { type: 'string' } },
+      required: ['taskId', 'reason'],
+    },
+  },
+  {
+    name: 'task_accept',
+    title: '验收通过',
+    description: '交上来的验过了就通过；有工作副本的会自动并回原来的分支，有冲突留给用户定。',
+    inputSchema: {
+      type: 'object',
+      properties: { taskId: { type: 'string' }, note: { type: 'string' } },
+      required: ['taskId'],
+    },
+  },
+  {
+    name: 'task_reject',
+    title: '退回',
+    description: '验收没过：退回原人原会话改，附上没过的检查输出；退回满两次就等你换人或拆细。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string' },
+        reason: { type: 'string', description: '哪里没过' },
+        output: { type: 'string', description: '没过的检查输出原文' },
+      },
+      required: ['taskId', 'reason'],
+    },
+  },
+  {
+    name: 'task_reassign',
+    title: '换人',
+    description: '卡住、待重排、失联的放回队里，可以点名换给谁。',
+    inputSchema: {
+      type: 'object',
+      properties: { taskId: { type: 'string' }, memberId: { type: 'string' } },
+      required: ['taskId'],
+    },
+  },
+  {
+    name: 'task_list',
+    title: '看任务中心',
+    description: '列出任务中心全部任务：状态、谁在做、为什么领不了、改哪些文件。',
+    inputSchema: {
+      type: 'object',
+      properties: { status: { type: 'string', description: '只看这个状态的，例如 submitted' } },
+    },
+  },
+  {
+    name: 'task_card',
+    title: '看任务卡',
+    description:
+      '再看一遍手上这件的任务卡：要改哪些文件、每一步、怎么验。记不清时用，不改任何东西。',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'task_stuck',
+    title: '报卡住',
+    description:
+      '做不下去（缺信息、非得改范围以外的文件、步骤和实际对不上）就交回调度，写清卡在哪，然后停下。',
+    inputSchema: {
+      type: 'object',
+      properties: { reason: { type: 'string', description: '卡在哪、缺什么' } },
+      required: ['reason'],
+    },
+  },
+  {
+    name: 'task_renew',
+    title: '报一声还在做',
+    description: '活要做很久、一时没有输出时报一声，免得被当成失联。',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'knowledge_search',
+    title: '搜索笔记',
+    description:
+      '在用户的知识库（规则、经验、项目资料这些笔记）里按问题找相关段落，按字面和按意思一起找，返回出处和行号。动手前查有没有现成的规矩、做法和踩过的坑时用；只读，不改任何东西。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        question: { type: 'string', description: '想查什么，用一句话问' },
+        limit: { type: 'integer', minimum: 1, maximum: 10, description: '要几段，默认 5' },
+      },
+      required: ['question'],
+    },
+  },
+  {
+    name: 'knowledge_read',
+    title: '读原文',
+    description:
+      '照搜索笔记返回的 file 读那篇笔记的原文，可以只读几行；一次最多 300 行，没读完会给 nextStartLine，从那行接着读。只读，不改任何东西。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', description: '搜索笔记返回的 file，原样填' },
+        startLine: { type: 'integer', minimum: 1, description: '从第几行读，默认第 1 行' },
+        endLine: { type: 'integer', minimum: 1, description: '读到第几行，默认读到一次的上限' },
+      },
+      required: ['file'],
+    },
+  },
+  {
+    name: 'butler_read_logs',
+    title: '读运行日志',
+    description: '读风最新一份运行日志的末尾 200 行（密钥已打码）。查风为什么出错时先看这个。',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'butler_health_check',
+    title: '跑体检',
+    description: '把风的体检跑一遍：每个成员装没装、登没登录、能不能干活，结果逐条给。',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'butler_acp_traffic',
+    title: '看成员收发',
+    description: '读最近 50 条成员收发记录，看成员卡在哪一步、报了什么错。',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'butler_read_setting',
+    title: '读一项设置',
+    description: '读风的一项设置的当前值；只认管家清单里的设置。',
+    inputSchema: {
+      type: 'object',
+      properties: { key: { type: 'string', description: '设置项的键' } },
+      required: ['key'],
+    },
+  },
+  {
+    name: 'butler_change_setting',
+    title: '改一项设置',
+    description:
+      '改风的一项设置：先在这段会话里放一张确认卡等用户批，批了才生效。调完不要说已经改好，等用户批。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        key: { type: 'string', description: '设置项的键' },
+        value: { description: '要改成的值' },
+      },
+      required: ['key', 'value'],
+    },
+  },
+  {
+    name: 'butler_toggle_plugin',
+    title: '开关一个插件',
+    description:
+      '开或关风的一个插件：先放一张确认卡等用户批，批了立即生效；基础插件关不掉。调完不要说已经改好。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        pluginId: { type: 'string', description: '插件编号' },
+        enabled: { type: 'boolean', description: '开是 true，关是 false' },
+      },
+      required: ['pluginId', 'enabled'],
+    },
+  },
+];
+
+/** 工具参数换成发给外壳的知识库命令；缺参数给人话原因。 */
+function knowledgeCommandFor(name, args) {
+  const line = (key) => (Number.isInteger(args[key]) && args[key] >= 1 ? { [key]: args[key] } : {});
+  if (name === 'knowledge_search') {
+    const question = typeof args['question'] === 'string' ? args['question'].trim() : '';
+    if (question === '') return { error: '搜索笔记要给 question：想查什么，用一句话问' };
+    const limit = Number.isInteger(args['limit'])
+      ? Math.min(Math.max(args['limit'], 1), 10)
+      : undefined;
+    return {
+      command: {
+        type: 'knowledge',
+        op: 'search',
+        question,
+        ...(limit === undefined ? {} : { limit }),
+      },
+    };
+  }
+  const file = typeof args['file'] === 'string' ? args['file'].trim() : '';
+  if (file === '') return { error: '读原文要给 file：照搜索笔记返回的 file 原样填' };
+  return {
+    command: { type: 'knowledge', op: 'read', file, ...line('startLine'), ...line('endLine') },
+  };
+}
+
+const CENTER_ACTIONS = {
+  task_publish: 'publish',
+  task_edit: 'edit',
+  task_cancel: 'cancel',
+  task_accept: 'accept',
+  task_reject: 'reject',
+  task_reassign: 'reassign',
+  task_list: 'state',
+  task_card: 'current',
+  task_stuck: 'stuck',
+  task_renew: 'renew',
+};
+
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function fail(id, code, message) {
+  return { jsonrpc: '2.0', id, error: { code, message } };
+}
+
+function ok(id, result) {
+  return { jsonrpc: '2.0', id, result };
+}
+
+function toolResult(value, isError = false) {
+  return {
+    content: [{ type: 'text', text: JSON.stringify(value) }],
+    isError,
+  };
+}
+
+export function toolNamesFor(role, options = {}) {
+  const base = role === 'executor' ? EXECUTOR_TOOL_NAMES : TOOL_NAMES;
+  return options.butler === true ? [...base, ...BUTLER_TOOL_NAMES] : base;
+}
+
+/** 管家状态里按请求编号认领这一次的工具结果。 */
+function butlerResultOf(reply, requestId) {
+  const states = isRecord(reply?.states) ? reply.states : {};
+  const butler = states['butler/state'];
+  const results = Array.isArray(butler?.state?.toolResults) ? butler.state.toolResults : [];
+  return results.find((item) => isRecord(item) && item.requestId === requestId) ?? null;
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function commandFor(name, args) {
+  if (name === 'dispatch_task') {
+    const payload = { op: 'dispatch', ...args };
+    if (!Array.isArray(payload['memberIds']) && typeof args['memberId'] === 'string') {
+      payload['memberIds'] = [args['memberId']];
+    }
+    return {
+      pluginId: 'dispatch',
+      event: 'dispatch/command',
+      payload,
+    };
+  }
+  if (name === 'query_task') {
+    return {
+      pluginId: 'task-board',
+      event: 'task-board/command',
+      payload: { op: 'state', ...args },
+    };
+  }
+  return {
+    pluginId: 'groups',
+    event: 'groups/command',
+    payload: { op: 'message', at: Date.now(), memberId: 'main-brain', ...args },
+  };
+}
+
+/** 任务中心的动作发给任务板，带上请求编号；回来的状态快照里按编号认出这一次的结果。 */
+function centerResultOf(reply, requestId) {
+  const states = isRecord(reply?.states) ? reply.states : {};
+  const board = states['task-board/state'];
+  const center = isRecord(board?.state?.center) ? board.state.center : null;
+  const result = center?.lastResult;
+  if (!isRecord(result) || result.requestId !== requestId) return { center, result: null };
+  return { center, result };
+}
+
+/** 给模型看的任务摘要：不塞整份事件，只给判断要用的几样。 */
+function summarize(task) {
+  return {
+    id: task.id,
+    parentId: task.parentId,
+    title: task.title,
+    taskType: task.taskType,
+    status: task.status,
+    statusLabel: task.statusLabel,
+    version: task.version,
+    blocked: task.blocked,
+    claimedBy: task.claim?.memberId ?? '',
+    writeScope: task.writeScope,
+    attempt: task.attempt,
+    submission: task.submission,
+    review: task.review,
+    stuckReason: task.stuckReason,
+  };
+}
+
+let requestSeq = 0;
+
+export function createMcpServer(options = {}) {
+  const sendCommand = options.sendCommand;
+  const knowledge = typeof options.knowledge === 'function' ? options.knowledge : null;
+  const role = options.role === 'executor' ? 'executor' : 'scheduler';
+  const memberId =
+    typeof options.memberId === 'string' && options.memberId !== ''
+      ? options.memberId
+      : role === 'scheduler'
+        ? 'main-brain'
+        : '';
+  const sessionId = typeof options.sessionId === 'string' ? options.sessionId : '';
+  const conversationId = typeof options.conversationId === 'string' ? options.conversationId : '';
+  const actor = role === 'executor' ? { role, memberId, sessionId } : { role, memberId };
+  const allowed = toolNamesFor(role, { butler: options.butler === true });
+  let initialized = false;
+
+  async function callCenter(name, args) {
+    requestSeq += 1;
+    const requestId = `mcp-center-${process.pid}-${requestSeq}`;
+    const action = CENTER_ACTIONS[name];
+    const reply = await sendCommand({
+      pluginId: 'task-board',
+      event: 'task-board/command',
+      payload: { op: 'center', action, actor, input: args, requestId },
+    });
+    const { center, result } = centerResultOf(reply, requestId);
+    if (name === 'task_list') {
+      const tasks = Array.isArray(center?.tasks) ? center.tasks : [];
+      const status = typeof args['status'] === 'string' ? args['status'] : '';
+      return {
+        value: {
+          paused: center?.paused === true,
+          tasks: tasks.filter((task) => status === '' || task.status === status).map(summarize),
+        },
+        isError: center === null,
+      };
+    }
+    if (result === null) {
+      return { value: { error: '没拿到任务中心的回执，应用可能没开任务板' }, isError: true };
+    }
+    const value = {
+      ok: result.ok,
+      ...(result.error === '' ? {} : { error: result.error }),
+      ...(result.returned === true ? { returned: true } : {}),
+      ...(isRecord(result.task)
+        ? { task: summarize({ ...result.task, statusLabel: '', blocked: '' }) }
+        : {}),
+      ...(name === 'task_card' && typeof result.card === 'string' ? { card: result.card } : {}),
+    };
+    return { value, isError: !result.ok };
+  }
+
+  /** 管家的工具：发给管家插件，按请求编号等它回结果；体检这类要跑一会儿的多等几轮。 */
+  async function callButler(name, args) {
+    requestSeq += 1;
+    const requestId = `mcp-butler-${process.pid}-${requestSeq}`;
+    let reply = await sendCommand({
+      pluginId: 'butler',
+      event: 'butler/command',
+      payload: {
+        op: 'tool',
+        tool: BUTLER_TOOLS[name],
+        params: args,
+        requestId,
+        sessionId,
+        conversationId,
+      },
+    });
+    for (let waited = 0; waited <= BUTLER_WAIT_MS; waited += BUTLER_POLL_MS) {
+      const found = butlerResultOf(reply, requestId);
+      if (found !== null)
+        return { value: { text: String(found.text ?? '') }, isError: found.ok !== true };
+      await sleep(BUTLER_POLL_MS);
+      reply = await sendCommand({
+        pluginId: 'butler',
+        event: 'butler/command',
+        payload: { op: 'state' },
+      });
+    }
+    return { value: { error: '管家没回话：管家插件可能没开，或者体检还没跑完' }, isError: true };
+  }
+
+  async function handleMessage(message) {
+    if (!isRecord(message) || message['jsonrpc'] !== '2.0') {
+      return fail(0, -32600, 'Invalid Request');
+    }
+    const id = message['id'];
+    if (id === null) {
+      return fail(0, -32600, 'Invalid Request');
+    }
+    const isNotification = id === undefined;
+    const method = message['method'];
+    if (typeof method !== 'string') {
+      return isNotification ? null : fail(id ?? 0, -32600, 'Invalid Request');
+    }
+    const params = isRecord(message['params']) ? message['params'] : {};
+
+    if (method === 'notifications/initialized') {
+      initialized = true;
+      return null;
+    }
+    if (method === 'initialize') {
+      if (typeof params['protocolVersion'] !== 'string') {
+        return fail(id ?? 0, -32602, 'Invalid params');
+      }
+      return ok(id, {
+        protocolVersion: SUPPORTED_PROTOCOL_VERSION,
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: 'feng-m9', version: '0.0.0' },
+        instructions: [
+          role === 'executor'
+            ? '任务中心辅助蜂群：一次领一件，做完交，做不下去报卡住；要查用户的规矩和资料，用搜索笔记、读原文。'
+            : '派活、查任务、发群消息，加上任务中心的发布、改、作废、验收、退回、换人；要查用户的规矩和资料，用搜索笔记、读原文。',
+          ...(options.butler === true
+            ? [
+                '你现在是风的管家：只管风这个软件里的事。先用 butler_read_logs、butler_health_check、butler_acp_traffic 查清楚，再说怎么修；要改设置或开关插件，用 butler_change_setting、butler_toggle_plugin 放确认卡，等用户批了才算改好；不碰各家命令行的登录文件和用户的项目文件。',
+              ]
+            : []),
+        ].join('\n'),
+      });
+    }
+    if (method === 'ping') {
+      return ok(id, {});
+    }
+    if (!initialized) {
+      return fail(id ?? 0, -32600, '未初始化：先发 initialize 与 notifications/initialized');
+    }
+    if (method === 'tools/list') {
+      return ok(id, { tools: TOOLS.filter((tool) => allowed.includes(tool.name)) });
+    }
+    if (method === 'tools/call') {
+      const name = params['name'];
+      if (typeof name !== 'string' || !allowed.includes(name)) {
+        return fail(id ?? 0, -32602, `未知工具：${String(name)}`);
+      }
+      const args = isRecord(params['arguments']) ? params['arguments'] : {};
+      try {
+        if (BUTLER_TOOL_NAMES.includes(name)) {
+          const { value, isError } = await callButler(name, args);
+          return ok(id, toolResult(value, isError));
+        }
+        if (KNOWLEDGE_TOOL_NAMES.includes(name)) {
+          if (knowledge === null) {
+            return ok(id, toolResult({ error: '这里连不上风，查不了知识库' }, true));
+          }
+          const built = knowledgeCommandFor(name, args);
+          if (built.error !== undefined) return ok(id, toolResult({ error: built.error }, true));
+          return ok(id, toolResult(await knowledge(built.command)));
+        }
+        if (name in CENTER_ACTIONS) {
+          const { value, isError } = await callCenter(name, args);
+          return ok(id, toolResult(value, isError));
+        }
+        const result = await sendCommand(commandFor(name, args));
+        return ok(id, toolResult(result ?? {}));
+      } catch (error) {
+        return ok(
+          id,
+          toolResult({ error: error instanceof Error ? error.message : String(error) }, true),
+        );
+      }
+    }
+    return isNotification ? null : fail(id ?? 0, -32601, `未知方法：${method}`);
+  }
+
+  return { handleMessage };
+}

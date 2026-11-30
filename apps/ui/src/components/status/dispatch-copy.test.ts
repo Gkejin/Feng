@@ -1,0 +1,28 @@
+import { describe, expect, it } from 'vitest';
+import { DISPATCH_NOTICE_KINDS } from '@feng/contracts';
+import { dispatchFailureLabel, dispatchNoticeTone } from './dispatch-copy';
+
+describe('暂停只读失败文案', () => {
+  it('按操作出规格句式，不把原因写死在组件里', () => {
+    expect(dispatchFailureLabel('pause')).toBe('没暂停成');
+    expect(dispatchFailureLabel('resume')).toBe('没恢复成');
+    expect(dispatchFailureLabel('setReadOnly', true)).toBe('没切成只读');
+    expect(dispatchFailureLabel('setReadOnly', false)).toBe('没退出只读');
+  });
+});
+
+describe('派活通知上不上提示条', () => {
+  it('要留意的用提醒色，已在别处显示的不重复上条', () => {
+    expect(dispatchNoticeTone('quota_blocked')).toBe('warning');
+    expect(dispatchNoticeTone('checkpoint_failed')).toBe('warning');
+    expect(dispatchNoticeTone('resumed')).toBe('neutral');
+    expect(dispatchNoticeTone('paused')).toBeNull();
+    expect(dispatchNoticeTone('concurrency')).toBeNull();
+  });
+
+  it('契约里的每一种通知都有去处', () => {
+    for (const kind of DISPATCH_NOTICE_KINDS) {
+      expect(['warning', 'neutral', null]).toContain(dispatchNoticeTone(kind));
+    }
+  });
+});

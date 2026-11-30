@@ -1,0 +1,457 @@
+/**
+ * M4-安1 验收：三种越权行为在装载阶段失败并返回带插件名/原因的 AppError；
+ * scope 能力本身的收窄口径也有单测覆盖。
+ */
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import { realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { AppError, type PluginManifestLike } from '@feng/contracts';
+import {
+  CAPABILITY_ERROR_CODES,
+  CAP_ERROR_DB_OUT_OF_SCOPE,
+  CAP_ERROR_FORBIDDEN_IMPORT,
+  CAP_ERROR_FS_OUT_OF_SCOPE,
+  CAP_ERROR_NET_NOT_ALLOWED,
+  createPluginCapabilities,
+  resolveReadonlyPaths,
+} from './capabilities';
+import { createUtilityProcessHost } from './host/utility-process-host';
+
+const hostEntry = join(process.cwd(), 'plugins', 'plugin-host', 'main.ts');
+const probeRoot = join(process.cwd(), 'plugins', '__tests__', '越权探针');
+
+function makeProbe(dir: string, id: string) {
+  const dataDir = mkdtempSync(join(tmpdir(), `assistant-cap-${id}-`));
+  const host = createUtilityProcessHost({
+    pluginId: id,
+    pluginDir: join(probeRoot, dir),
+    serverEntry: join(probeRoot, dir, 'server', 'index.mjs'),
+    dataDir,
+    inject: [],
+    hostEntry,
+  });
+  const manifest: PluginManifestLike = {
+    id,
+    server: 'server/index.mjs',
+    requires: [],
+    provides: [],
+  };
+  return { host, manifest };
+}
+
+async function expectFailure(
+  promise: Promise<unknown>,
+  code: string,
+  pluginId: string,
+): Promise<void> {
+  await promise.then(
+    () => {
+      throw new Error('越权没被拒绝');
+    },
+    (error: unknown) => {
+      expect(error).toMatchObject({ name: 'AppError', code });
+      expect(error instanceof Error ? error.message : String(error)).toContain(pluginId);
+    },
+  );
+}
+
+describe('作用域文件接口新增四方法', () => {
+  it('exists / mkdir（递归）/ remove（递归）/ realpath 在作用域内可用', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'assistant-fs-extra-'));
+    const pluginDir = join(root, 'plugin');
+    const dataDir = join(root, 'data');
+    mkdirSync(dataDir, { recursive: true });
+    const fs = createPluginCapabilities('p', { pluginDir, dataDir }).fs();
+
+    expect(await fs.exists('nested/deep/file.txt')).toBe(false);
+    await fs.mkdir('nested/deep');
+    await fs.writeText('nested/deep/file.txt', 'content');
+    expect(await fs.exists('nested/deep')).toBe(true);
+    expect(await fs.realpath('nested/deep/file.txt')).toBe(
+      realpathSync(join(dataDir, 'nested', 'deep', 'file.txt')),
+    );
+
+    await fs.remove('nested', { recursive: true });
+    expect(await fs.exists('nested')).toBe(false);
+    expect(await fs.exists('nested/deep/file.txt')).toBe(false);
+  });
+
+  it('四方法越界一律报 CAPABILITY_FS_OUT_OF_SCOPE，不碰外部文件', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'assistant-fs-deny-'));
+    const pluginDir = join(root, 'plugin');
+    const dataDir = join(root, 'data');
+    const outside = join(root, 'outside');
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(outside, 'secret.txt'), 'secret');
+    const fs = createPluginCapabilities('p', { pluginDir, dataDir }).fs();
+
+    await expect(fs.exists('../outside/secret.txt')).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+    await expect(fs.mkdir('../outside/new-dir')).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+    await expect(fs.remove('../outside/secret.txt')).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+    await expect(fs.realpath('../outside/secret.txt')).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+
+    expect(existsSync(join(outside, 'secret.txt'))).toBe(true);
+    expect(existsSync(join(outside, 'new-dir'))).toBe(false);
+  });
+});
+
+describe('M4-安1 三种越权探针：装载阶段失败，不静默降级', () => {
+  it('读隔壁插件目录：ctx.fs 越界，AppError 带插件名与原因', async () => {
+    const { host, manifest } = makeProbe('读隔壁插件目录', 'read-neighbor');
+    await host.start(manifest);
+    await expectFailure(
+      host.invoke('invoke', { channel: 'ping' }),
+      CAP_ERROR_FS_OUT_OF_SCOPE,
+      'read-neighbor',
+    );
+    await host.dispose();
+  });
+
+  it('开共用数据库：ctx.db 不带本插件前缀，AppError 带插件名与原因', async () => {
+    const { host, manifest } = makeProbe('开共用数据库', 'shared-db');
+    await host.start(manifest);
+    await expectFailure(
+      host.invoke('invoke', { channel: 'ping' }),
+      CAP_ERROR_DB_OUT_OF_SCOPE,
+      'shared-db',
+    );
+    await host.dispose();
+  });
+
+  it('node:child_process 拉进程：模块解析器中途抛 AppError', async () => {
+    const { host, manifest } = makeProbe('拉进程', 'child-process');
+    await host.start(manifest);
+    await expectFailure(
+      host.invoke('invoke', { channel: 'ping' }),
+      CAP_ERROR_FORBIDDEN_IMPORT,
+      'child-process',
+    );
+    await host.dispose();
+  });
+});
+
+describe('M4-安1 scope 能力收窄', () => {
+  it('ctx.fs 相对路径落在私有目录，绝对路径越界被拒', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'assistant-fs-'));
+    const pluginDir = join(root, 'plugin');
+    const dataDir = join(root, 'data');
+    mkdirSync(dataDir, { recursive: true });
+    const fs = createPluginCapabilities('p', { pluginDir, dataDir }).fs();
+    const inside = fs.resolve('note.txt');
+    expect(inside).toBe(join(dataDir, 'note.txt'));
+    await fs.writeText('note.txt', 'ok');
+    await expect(fs.readText('note.txt')).resolves.toBe('ok');
+    expect(() => fs.resolve('../../outside/secret.txt')).toThrow(AppError);
+  });
+
+  it('目录链接只能指向只读白名单，且不能覆盖私有目录里的已有路径', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'assistant-fs-link-'));
+    const pluginDir = join(root, 'plugin');
+    const dataDir = join(root, 'data');
+    const source = join(root, 'repo', 'node_modules');
+    const outside = join(root, 'outside');
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(source, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(source, 'dependency.txt'), '依赖');
+    writeFileSync(join(outside, 'secret.txt'), 'secret');
+    const fs = createPluginCapabilities('p', { pluginDir, dataDir }).fs({
+      readonlyAllow: [join(root, 'repo')],
+    });
+
+    await fs.linkDirectory('worktree/node_modules', source);
+    expect(await fs.readText('worktree/node_modules/dependency.txt')).toBe('依赖');
+    await expect(fs.linkDirectory('worktree/node_modules', source)).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+    await expect(fs.linkDirectory('bad-link', outside)).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+    await expect(fs.linkDirectory(join(outside, 'link'), source)).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+    expect(readFileSync(join(outside, 'secret.txt'), 'utf8')).toBe('secret');
+  });
+
+  it('ctx.db 只给本插件前缀的表句柄', () => {
+    const root = mkdtempSync(join(tmpdir(), 'assistant-db-'));
+    const caps = createPluginCapabilities('p', { pluginDir: root, dataDir: root });
+    expect(caps.db().table).toBe('p_');
+    try {
+      caps.db({ tablePrefix: 'shared_' });
+      throw new Error('越权表句柄没被拒绝');
+    } catch (error: unknown) {
+      expect(error).toMatchObject({ name: 'AppError', code: CAP_ERROR_DB_OUT_OF_SCOPE });
+      expect(error instanceof Error ? error.message : String(error)).toContain('shared_');
+    }
+    expect(() => caps.db({ tablePrefix: 'p_notes' })).not.toThrow();
+  });
+
+  it('ctx.net 默认空 allowlist，只绑回环且要求 scope 放行', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'assistant-net-'));
+    const caps = createPluginCapabilities('p', { pluginDir: root, dataDir: root });
+    await expect(caps.net().listen('127.0.0.1', 0)).rejects.toMatchObject({
+      code: CAP_ERROR_NET_NOT_ALLOWED,
+    });
+    await expect(caps.net({ allow: ['127.0.0.1'] }).listen('0.0.0.0', 0)).rejects.toMatchObject({
+      code: CAP_ERROR_NET_NOT_ALLOWED,
+    });
+    const server = await caps.net({ allow: ['127.0.0.1'] }).listen('127.0.0.1', 0);
+    expect(server.port).toBeGreaterThan(0);
+    await server.dispose();
+  });
+
+  it('错误码表齐全', () => {
+    expect(CAPABILITY_ERROR_CODES).toContain(CAP_ERROR_FS_OUT_OF_SCOPE);
+    expect(CAPABILITY_ERROR_CODES).toContain(CAP_ERROR_DB_OUT_OF_SCOPE);
+    expect(CAPABILITY_ERROR_CODES).toContain(CAP_ERROR_NET_NOT_ALLOWED);
+    expect(CAPABILITY_ERROR_CODES).toContain(CAP_ERROR_FORBIDDEN_IMPORT);
+  });
+});
+
+describe('作用域文件接口：rename 与清单只读路径', () => {
+  it('原子写完整覆盖目标并清理随机临时文件', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'assistant-fs-atomic-'));
+    const fs = createPluginCapabilities('atomic', { pluginDir: root, dataDir: root }).fs();
+    await fs.writeTextAtomic('doc.txt', '第一版');
+    await fs.writeTextAtomic('doc.txt', '第二版');
+    expect(readFileSync(join(root, 'doc.txt'), 'utf8')).toBe('第二版');
+    expect(readdirSync(root)).toEqual(['doc.txt']);
+  });
+
+  it('rename 同盘原子覆盖目标，源消失且新内容完整', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'assistant-fs-rename-'));
+    const pluginDir = join(root, 'plugin');
+    const dataDir = join(root, 'data');
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(join(dataDir, 'temp.txt'), 'new-content');
+    writeFileSync(join(dataDir, 'doc.txt'), 'old-content-long');
+    const fs = createPluginCapabilities('p', { pluginDir, dataDir }).fs();
+
+    await fs.rename('temp.txt', 'doc.txt');
+    expect(existsSync(join(dataDir, 'temp.txt'))).toBe(false);
+    await expect(fs.readText('doc.txt')).resolves.toBe('new-content');
+  });
+
+  it('rename 越界：两端都要在作用域内，外部文件不动', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'assistant-fs-rename-deny-'));
+    const pluginDir = join(root, 'plugin');
+    const dataDir = join(root, 'data');
+    const outside = join(root, 'outside');
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(dataDir, 'inside.txt'), 'inside');
+    writeFileSync(join(outside, 'secret.txt'), 'secret');
+    const fs = createPluginCapabilities('p', { pluginDir, dataDir }).fs();
+
+    await expect(fs.rename('inside.txt', '../outside/moved.txt')).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+    await expect(fs.rename('../outside/secret.txt', 'stolen.txt')).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+    expect(existsSync(join(outside, 'secret.txt'))).toBe(true);
+    expect(existsSync(join(outside, 'moved.txt'))).toBe(false);
+    expect(existsSync(join(dataDir, 'inside.txt'))).toBe(true);
+  });
+
+  it('清单声明的只读路径可读，写/删/改名/建目录都被拒', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'assistant-fs-readonly-'));
+    const pluginDir = join(root, 'plugin');
+    const dataDir = join(root, 'data');
+    const declared = join(root, 'declared');
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(declared, { recursive: true });
+    writeFileSync(join(declared, 'package.json'), '{"entry":"dist/index.js"}');
+    const fs = createPluginCapabilities('p', {
+      pluginDir,
+      dataDir,
+      readonlyAllow: [declared],
+    }).fs();
+
+    await expect(fs.readText(join(declared, 'package.json'))).resolves.toContain('dist/index.js');
+    await expect(fs.list(declared)).resolves.toContain('package.json');
+    await expect(fs.exists(join(declared, 'package.json'))).resolves.toBe(true);
+    await expect(fs.realpath(join(declared, 'package.json'))).resolves.toBe(
+      realpathSync(join(declared, 'package.json')),
+    );
+    await expect(fs.writeText(join(declared, 'new.txt'), 'x')).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+    await expect(fs.mkdir(join(declared, 'sub'))).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+    await expect(fs.remove(join(declared, 'package.json'))).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+    await expect(fs.rename(join(declared, 'package.json'), 'stolen.json')).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+    expect(existsSync(join(declared, 'package.json'))).toBe(true);
+    expect(existsSync(join(declared, 'new.txt'))).toBe(false);
+  });
+
+  it('没声明的目录一律 CAPABILITY_FS_OUT_OF_SCOPE', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'assistant-fs-undeclared-'));
+    const pluginDir = join(root, 'plugin');
+    const dataDir = join(root, 'data');
+    const outside = join(root, 'outside');
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(outside, 'secret.txt'), 'secret');
+    const fs = createPluginCapabilities('p', { pluginDir, dataDir }).fs();
+
+    await expect(fs.readText(join(outside, 'secret.txt'))).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+    await expect(fs.list(outside)).rejects.toMatchObject({ code: CAP_ERROR_FS_OUT_OF_SCOPE });
+    await expect(fs.exists(join(outside, 'secret.txt'))).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+  });
+
+  it('环境变量未设时跳过声明并给提示；依赖包名从插件目录展开', () => {
+    const pluginDir = join(process.cwd(), 'plugins', 'member-claude');
+    const expanded = resolveReadonlyPaths(
+      'member-claude',
+      pluginDir,
+      ['cross-spawn', '%NO_SUCH_ENV_FOR_TEST%/Marvis/Application'],
+      {},
+    );
+    expect(expanded.paths[0]).toContain(join('node_modules', 'cross-spawn'));
+    expect(existsSync(expanded.paths[0] ?? '')).toBe(true);
+    expect(expanded.notices).toHaveLength(1);
+    expect(expanded.notices[0]).toContain('NO_SUCH_ENV_FOR_TEST');
+    expect(expanded.notices[0]).toContain('跳过');
+
+    const withEnv = resolveReadonlyPaths(
+      'member-marvis',
+      pluginDir,
+      ['%ProgramFiles%/Tencent/Marvis/Application'],
+      { ProgramFiles: 'D:/Program Files' },
+    );
+    expect(withEnv.paths).toEqual([join('D:\\Program Files', 'Tencent', 'Marvis', 'Application')]);
+    expect(withEnv.notices).toEqual([]);
+  });
+
+  it('变量名带圆括号的 %PROGRAMFILES(X86)%/x 能展开（大小写不敏感）', () => {
+    const pluginDir = join(process.cwd(), 'plugins', 'health');
+    // 实际 Windows 环境变量名大小写与声明不同，且带括号。
+    const expanded = resolveReadonlyPaths('health', pluginDir, ['%PROGRAMFILES(X86)%/x'], {
+      'ProgramFiles(x86)': 'C:/Program Files (x86)',
+    });
+    expect(expanded.paths).toEqual([join('C:\\Program Files (x86)', 'x')]);
+    expect(expanded.notices).toEqual([]);
+  });
+
+  it('变量名带圆括号但环境变量不存在时跳过并给提示', () => {
+    const pluginDir = join(process.cwd(), 'plugins', 'health');
+    const expanded = resolveReadonlyPaths(
+      'health',
+      pluginDir,
+      ['%PROGRAMFILES(X86)%/Tencent/Marvis/Application'],
+      {},
+    );
+    expect(expanded.paths).toEqual([]);
+    expect(expanded.notices).toHaveLength(1);
+    expect(expanded.notices[0]).toContain('PROGRAMFILES(X86)');
+    expect(expanded.notices[0]).toContain('跳过');
+  });
+});
+
+describe('作用域文件接口：size', () => {
+  it('size 返回作用域内文件的字节数，只读白名单里的也能看', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'assistant-fs-size-'));
+    const pluginDir = join(root, 'plugin');
+    const dataDir = join(root, 'data');
+    const declared = join(root, 'declared');
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(declared, { recursive: true });
+    writeFileSync(join(dataDir, 'note.txt'), '12345');
+    writeFileSync(join(declared, 'package.json'), '{"a":1}');
+    const fs = createPluginCapabilities('p', {
+      pluginDir,
+      dataDir,
+      readonlyAllow: [declared],
+    }).fs();
+
+    await expect(fs.size('note.txt')).resolves.toBe(5);
+    await expect(fs.size(join(declared, 'package.json'))).resolves.toBe(7);
+  });
+
+  it('size 越界抛 AppError；目录、链接和读不到的路径也抛错，不返回 0', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'assistant-fs-size-deny-'));
+    const pluginDir = join(root, 'plugin');
+    const dataDir = join(root, 'data');
+    const outside = join(root, 'outside');
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(outside, 'secret.txt'), 'secret');
+    mkdirSync(join(dataDir, 'sub'));
+    symlinkSync(join(dataDir, 'sub'), join(dataDir, 'linked'), 'junction');
+    const fs = createPluginCapabilities('p', { pluginDir, dataDir }).fs();
+
+    await expect(fs.size('../outside/secret.txt')).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+    await expect(fs.size('sub')).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+    await expect(fs.size('linked')).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+    await expect(fs.size('missing.txt')).rejects.toThrow();
+  });
+
+  it('modifiedAt 给文件最后改动的时刻；只读白名单里的也能看，越界、目录和读不到的抛错', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'assistant-fs-mtime-'));
+    const pluginDir = join(root, 'plugin');
+    const dataDir = join(root, 'data');
+    const declared = join(root, 'declared');
+    const outside = join(root, 'outside');
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(declared, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(dataDir, 'note.txt'), '12345');
+    writeFileSync(join(declared, 'session.jsonl'), '{}');
+    writeFileSync(join(outside, 'secret.txt'), 'secret');
+    mkdirSync(join(dataDir, 'sub'));
+    const when = new Date(2026, 10, 1, 8, 0).getTime();
+    utimesSync(join(declared, 'session.jsonl'), when / 1000, when / 1000);
+    const fs = createPluginCapabilities('p', {
+      pluginDir,
+      dataDir,
+      readonlyAllow: [declared],
+    }).fs();
+
+    await expect(fs.modifiedAt('note.txt')).resolves.toBeGreaterThan(0);
+    await expect(fs.modifiedAt(join(declared, 'session.jsonl'))).resolves.toBe(when);
+    await expect(fs.modifiedAt('../outside/secret.txt')).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+    await expect(fs.modifiedAt('sub')).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+    await expect(fs.modifiedAt('missing.txt')).rejects.toThrow();
+  });
+});

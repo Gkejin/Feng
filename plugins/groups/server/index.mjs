@@ -1,0 +1,759 @@
+/** M8 群服务：命令与 M5 事件接线，头像图片经基座文件句柄写到应用数据目录。 */
+import {
+  ACP_DRIVER_PLUGIN_ID,
+  MEMORY_COMPOSE_SERVICE,
+  PLUGIN_TARGET_FIELD,
+  renderSessionMarkdown,
+} from '@feng/contracts';
+import { join } from 'node:path';
+import {
+  appendHandoff,
+  appendMessage,
+  archiveSession,
+  avatarView,
+  beginMemberPause,
+  endMemberPause,
+  closeSideQuestion,
+  createGroup,
+  createGroupState,
+  createSession,
+  ensureSessionTitles,
+  forkSession,
+  forkSessionFromSummary,
+  listMessages,
+  listSessionsByMember,
+  markInboxRead,
+  memberLabelOf,
+  openPreview,
+  pageMessages,
+  recordCompaction,
+  recordUsage,
+  renameSession,
+  restoreSession,
+  searchHistory,
+  searchSessions,
+  setGroupRoles,
+  sideQuestion,
+  switchGroup,
+  uploadAvatar,
+  upsertInbox,
+  viewState,
+} from '../state.mjs';
+import {
+  applyMemberUpdate,
+  approvalItem,
+  finishMemberTurn,
+  lastRound,
+  memberSessionKey,
+  runningMembers,
+  sendMessage,
+} from '../timeline.mjs';
+import { editQueued, enqueue, moveQueued, putBack, queueView, takeQueued } from '../queue.mjs';
+import { clearDraft, draftKey, draftOf, setDraft } from '../drafts.mjs';
+import { withForkContext } from '../fork-context.mjs';
+import { AVATAR_MIME_TYPES, MAX_AVATAR_BYTES, normalizeAvatarKind } from '../avatar.mjs';
+import { createGroupsPersistence, GROUPS_STORE_SERVICE } from '../persist.mjs';
+
+const GROUPS_COMMAND_EVENT = 'groups/command';
+const GROUPS_STATE_EVENT = 'groups/state';
+const GROUPS_PREVIEW_EVENT = 'groups/preview';
+const GROUPS_TIMELINE_EVENT = 'groups/timeline';
+const ACP_COMMAND_EVENT = 'acp/command';
+const ACP_PAUSE_EVENT = 'acp/pause';
+const APPROVAL_DECISION_EVENT = 'approvals/decision';
+const APPROVAL_STATE_EVENT = 'approvals/state';
+const AVATAR_UPDATED_EVENT = 'avatar/updated';
+const MEMBER_UPDATE_EVENT = 'member/update';
+const MEMBER_ATTENTION_EVENT = 'member/attention';
+const USAGE_UPDATED_EVENT = 'usage/updated';
+const CONTEXT_COMPACTED_EVENT = 'context/compacted';
+const RENDER_RUN_STATE_EVENT = 'render-run/state';
+const MEMBER_REGISTRY_COMMAND_EVENT = 'member-registry/command';
+const MEMBER_REGISTRY_STATE_EVENT = 'member-registry/state';
+const PLUGIN_ID = 'groups';
+
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function str(value, fallback = '') {
+  return typeof value === 'string' && value !== '' ? value : fallback;
+}
+
+function num(value, fallback = 0) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+/**
+ * apply 的第二个参数是内核下发的 resources；头像写到插件私有数据目录（dirs.pluginData/groups）。
+ * 开发态是 运行数据/缓存/插件数据/groups，打包后是 exe 旁的 数据/缓存/插件数据/groups。
+ */
+export default async function apply(ctx, resources) {
+  const state = createGroupState();
+  // 群和消息落盘：清单 requires 写了 groups:store，基座先提供好才装本插件；单测的假上下文没有它，只在内存里。
+  const persistence = createGroupsPersistence(ctx[GROUPS_STORE_SERVICE]);
+  persistence.restore(state);
+  const sessions = new Map();
+  const runBars = new Map();
+
+  /** 事件带来的会话号先找已有会话（含界面建的），找不到才建一个临时会话。 */
+  function sessionFor(payload) {
+    const record = isRecord(payload) ? payload : {};
+    const id = str(record['sessionId'], 'idle');
+    let session = sessions.get(id) ?? state.sessions.find((item) => item.id === id);
+    if (session === undefined) {
+      // S24：占位会话不带标题，等第一句正文落库时由 appendMessage 生成自动标题。
+      // 原来写死「临时会话」会被当成真标题（titleSource=app-generated），之后永远不改名。
+      session = createSession(state, { id, groupId: state.activeGroupId });
+    }
+    sessions.set(id, session);
+    return session;
+  }
+
+  /**
+   * 建群时能选的成员：成员注册表插件经 `member-registry/state` 报名单，这里记下最新一份，
+   * 显示名相同的只留第一个。不直接取别的插件登记的服务：没声明依赖就取会抛错，声明了又要等它先装好。
+   */
+  let members = [];
+  function availableMembers() {
+    return members;
+  }
+
+  function rememberMembers(list) {
+    const seen = new Set();
+    const result = [];
+    for (const entry of Array.isArray(list) ? list : []) {
+      const id = str(entry?.id);
+      const label = str(entry?.label, id);
+      if (id === '' || seen.has(label)) {
+        continue;
+      }
+      seen.add(label);
+      result.push({ id, label });
+    }
+    members = result;
+    state.availableMembers = result;
+  }
+
+  /** 这个会话和当前群「新会话」里没发的草稿：界面头一回看到这个会话时拿来填输入框。 */
+  function draftsView(sessionId) {
+    const result = {};
+    for (const key of [sessionId, draftKey('', state.activeGroupId)]) {
+      const draft = key === '' ? null : draftOf(state, key);
+      if (draft !== null) result[key] = draft;
+    }
+    return result;
+  }
+
+  /** 发给界面的群状态：群、会话、消息页，加上还在回话的成员、排着的话、草稿和能拉进群的成员。 */
+  function view(sessionId) {
+    ensureSessionTitles(state);
+    return {
+      ...viewState(state, sessionId),
+      running: runningMembers(state, sessionId),
+      queue: queueView(state, sessionId),
+      drafts: draftsView(sessionId),
+      availableMembers: availableMembers(),
+    };
+  }
+
+  /** 群状态都从这里发：先把变了的群、会话和新消息写进库，再推给界面。 */
+  function emitGroupsState(payload) {
+    persistence.sync(state);
+    ctx.emit(GROUPS_STATE_EVENT, payload);
+  }
+
+  function emitState(sessionId = state.activeGroupId) {
+    emitGroupsState({
+      type: GROUPS_STATE_EVENT,
+      pluginId: PLUGIN_ID,
+      state: view(sessionId),
+    });
+  }
+
+  /** 时间线增量：只推这次新建或改动的条目，回复每长一段推一次，不整份重发。 */
+  function emitTimeline(sessionId, items) {
+    persistence.saveItems(state, items);
+    ctx.emit(GROUPS_TIMELINE_EVENT, {
+      type: GROUPS_TIMELINE_EVENT,
+      pluginId: PLUGIN_ID,
+      sessionId,
+      items: items.map((item) => ({
+        ...item,
+        content: item.text,
+        ...(item.detail === undefined ? {} : { detail: { ...item.detail } }),
+      })),
+      running: runningMembers(state, sessionId),
+    });
+  }
+
+  function emitAcp(op, payload) {
+    ctx.emit(ACP_COMMAND_EVENT, {
+      ...payload,
+      type: ACP_COMMAND_EVENT,
+      [PLUGIN_TARGET_FIELD]: ACP_DRIVER_PLUGIN_ID,
+      op,
+    });
+  }
+
+  /**
+   * 一句话经 ACP 驱动交给成员：同一群会话里每个成员各一条成员会话，回复带着群会话号回来。
+   * 分出去的会话里，成员头一回收到的话前面带上分出来之前的对话。
+   */
+  function promptMembers(conversationId, memberIds, text) {
+    for (const memberId of memberIds) {
+      const afterRound = lastRound(state, conversationId, memberId);
+      const said = withForkContext(state, conversationId, memberId, text, (id) =>
+        memberLabelOf(state, id),
+      );
+      // 这位成员在这条群会话里还没回过话，就是新对话：第一条换成记忆插件拼好的那段。
+      const firstText = afterRound === 0 ? firstMessageFor(conversationId, memberId, said) : null;
+      // 能否动只由 driver 判断；暂停时它会把这条 prompt 按顺序存起来。
+      emitAcp('prompt', {
+        memberId,
+        sessionId: memberSessionKey(conversationId, memberId),
+        conversationId,
+        afterRound,
+        text: said,
+        ...(firstText === null ? {} : { firstText }),
+      });
+    }
+  }
+
+  /**
+   * 新对话第一条：勾了「新对话带上规则」就带规则，再带这个群的群记忆、这位成员的私有记忆。
+   * 记忆插件的服务装载先后不定，运行时再取；关着、取不到或什么都没带上，给 null，照发原话。
+   */
+  function firstMessageFor(conversationId, memberId, said) {
+    let service = undefined;
+    const reflect = ctx['reflect'];
+    if (isRecord(reflect) && typeof reflect['get'] === 'function') {
+      try {
+        service = reflect['get'](MEMORY_COMPOSE_SERVICE);
+      } catch {
+        service = undefined;
+      }
+    }
+    if (service === undefined) {
+      try {
+        service = ctx[MEMORY_COMPOSE_SERVICE];
+      } catch {
+        service = undefined;
+      }
+    }
+    if (!isRecord(service) || typeof service['firstMessage'] !== 'function') return null;
+    const session =
+      sessions.get(conversationId) ?? state.sessions.find((item) => item.id === conversationId);
+    try {
+      const composed = service['firstMessage']({
+        groupId: str(session?.groupId),
+        memberId,
+        taskText: said,
+      });
+      return typeof composed === 'string' && composed !== '' ? composed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** 你说的一句话：记进时间线、交给收件人。发不出去推一条说明、返回 ''；发出去返回所在会话编号。 */
+  function deliver(record, fallbackSessionId) {
+    const sent = sendMessage(state, record);
+    if (sent === null) {
+      emitGroupsState({
+        type: GROUPS_STATE_EVENT,
+        pluginId: PLUGIN_ID,
+        state: {
+          ...view(str(record['sessionId'], fallbackSessionId)),
+          sendError: '没有可发的内容，或这个群里还没有成员',
+        },
+      });
+      return '';
+    }
+    sessions.set(sent.session.id, sent.session);
+    promptMembers(sent.session.id, sent.memberIds, sent.text);
+    emitTimeline(sent.session.id, [sent.message]);
+    return sent.session.id;
+  }
+
+  function emitPreview(result) {
+    ctx.emit(GROUPS_PREVIEW_EVENT, {
+      type: GROUPS_PREVIEW_EVENT,
+      pluginId: PLUGIN_ID,
+      ...result,
+    });
+  }
+
+  /** 图片数据写到插件私有数据目录；表里只留相对引用，不给前端返回原始字节。 */
+  async function saveAvatar(record) {
+    const raw = record['bytes'];
+    if (typeof raw !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(raw) || raw.length % 4 !== 0) {
+      return { ok: false, error: '头像内容必须是合法 base64' };
+    }
+    const padding = raw.endsWith('==') ? 2 : raw.endsWith('=') ? 1 : 0;
+    const decodedBytes = (raw.length / 4) * 3 - padding;
+    if (decodedBytes === 0) {
+      return { ok: false, error: '头像内容不能为空' };
+    }
+    if (decodedBytes > MAX_AVATAR_BYTES) {
+      return { ok: false, error: `头像不能超过 ${MAX_AVATAR_BYTES} 字节` };
+    }
+    const mime = str(record['mimeType'], 'image/png');
+    const extension = AVATAR_MIME_TYPES[mime];
+    if (extension === undefined) {
+      return { ok: false, error: '头像只支持 PNG/JPEG/GIF/WebP/SVG' };
+    }
+    const safeId = str(record['id']);
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(safeId)) {
+      return { ok: false, error: '头像对象编号只能用字母、数字、下划线和横线' };
+    }
+    const kind = normalizeAvatarKind(record['kind']);
+    const filename = `${kind}-${safeId}-${Date.now().toString(36)}.${extension}.b64`;
+    const handle = await resources.file.open(join(resources.dataDir, filename));
+    try {
+      await handle.write(raw);
+    } finally {
+      handle.dispose();
+    }
+    const result = uploadAvatar(state, {
+      ...record,
+      bytes: new Uint8Array(decodedBytes),
+      reference: filename,
+    });
+    if (!result.ok) {
+      return result;
+    }
+    return result;
+  }
+
+  ctx.effect(() => {
+    const stopCommand = ctx.on(GROUPS_COMMAND_EVENT, async (payload) => {
+      const record = isRecord(payload) ? payload : {};
+      const op = str(record['op']);
+      let sessionId = state.activeGroupId;
+
+      if (op === 'state') {
+        // 只读快照。
+      } else if (op === 'createGroup') {
+        createGroup(state, record);
+      } else if (op === 'switchGroup') {
+        switchGroup(state, str(record['groupId']));
+      } else if (op === 'setRoles') {
+        setGroupRoles(state, str(record['groupId']), record['roles']);
+      } else if (op === 'createSession') {
+        sessionId = createSession(state, record).id;
+      } else if (op === 'renameSession') {
+        renameSession(state, str(record['sessionId']), str(record['title']));
+      } else if (op === 'listMessages' || op === 'pageMessages') {
+        sessionId = str(record['sessionId'], state.activeGroupId);
+      } else if (op === 'searchSessions') {
+        // 左栏一个搜索框：会话标题和消息正文一起搜，正文命中最多给最近的 30 句。
+        const keyword = str(record['keyword']);
+        const matches = searchSessions(state, keyword);
+        const messageMatches = searchHistory(state, keyword).reverse().slice(0, 30);
+        emitGroupsState({
+          type: GROUPS_STATE_EVENT,
+          pluginId: PLUGIN_ID,
+          state: { ...view(sessionId), matches, messageMatches },
+          matches,
+        });
+        return;
+      } else if (op === 'archiveSession') {
+        archiveSession(state, str(record['sessionId']));
+      } else if (op === 'restoreSession') {
+        restoreSession(state, str(record['sessionId']));
+      } else if (op === 'forkSession') {
+        const fork = forkSession(state, {
+          id: str(record['id']),
+          sessionId: str(record['sessionId']),
+          fromMessageId: str(record['fromMessageId']),
+          title: str(record['title']),
+        });
+        if (fork !== null) {
+          sessionId = fork.id;
+        }
+        emitGroupsState({
+          type: GROUPS_STATE_EVENT,
+          pluginId: PLUGIN_ID,
+          state: { ...view(sessionId), fork },
+        });
+        return;
+      } else if (op === 'forkFromSummary') {
+        const fork = forkSessionFromSummary(state, {
+          id: str(record['id']),
+          sessionId: str(record['sessionId']),
+          summary: str(record['summary']),
+          title: str(record['title']),
+        });
+        if (fork !== null) {
+          sessionId = fork.id;
+        }
+        emitGroupsState({
+          type: GROUPS_STATE_EVENT,
+          pluginId: PLUGIN_ID,
+          state: { ...view(sessionId), fork },
+        });
+        return;
+      } else if (op === 'historyByMember') {
+        const sessionsByMember = listSessionsByMember(state, str(record['memberId']));
+        emitGroupsState({
+          type: GROUPS_STATE_EVENT,
+          pluginId: PLUGIN_ID,
+          state: { ...view(sessionId), sessionsByMember },
+        });
+        return;
+      } else if (op === 'searchHistory') {
+        const historyMatches = searchHistory(state, str(record['keyword']));
+        emitGroupsState({
+          type: GROUPS_STATE_EVENT,
+          pluginId: PLUGIN_ID,
+          state: { ...view(sessionId), historyMatches },
+        });
+        return;
+      } else if (op === 'sideQuestion') {
+        const side = sideQuestion(state, {
+          sessionId: str(record['sessionId'], state.activeGroupId),
+          question: str(record['question']),
+        });
+        emitGroupsState({
+          type: GROUPS_STATE_EVENT,
+          pluginId: PLUGIN_ID,
+          state: { ...view(side.sessionId), sideQuestion: side },
+        });
+        return;
+      } else if (op === 'closeSideQuestion') {
+        const closed = closeSideQuestion(state, str(record['sessionId']));
+        emitGroupsState({
+          type: GROUPS_STATE_EVENT,
+          pluginId: PLUGIN_ID,
+          state: { ...view(sessionId), closedSideQuestions: closed },
+        });
+        return;
+      } else if (op === 'exportMarkdown') {
+        const targetSessionId = str(record['sessionId'], sessionId);
+        const cached = runBars.get(targetSessionId) ?? { bars: [], steps: [] };
+        const run = {
+          bars: Array.isArray(record['bars']) ? record['bars'] : cached.bars,
+          steps: Array.isArray(record['steps']) ? record['steps'] : cached.steps,
+        };
+        // 只拼正文、按请求编号交回界面：存到哪由你在另存为里选，文件由窗口壳写（覆盖写，不往旧文件后面追加）。
+        const session = state.sessions.find((item) => item.id === targetSessionId);
+        const title = str(record['title'], session?.title ?? '会话导出');
+        const markdown = renderSessionMarkdown(
+          listMessages(state, { sessionId: targetSessionId }),
+          run,
+          { title, now: typeof record['now'] === 'number' ? record['now'] : Date.now() },
+        );
+        emitGroupsState({
+          type: GROUPS_STATE_EVENT,
+          pluginId: PLUGIN_ID,
+          state: {
+            ...view(targetSessionId),
+            export: { requestId: str(record['requestId']), title, markdown },
+          },
+        });
+        return;
+      } else if (op === 'saveDraft') {
+        // 草稿只存不推：界面手里就是最新的那份，推回去反倒可能盖掉你刚打的字。
+        setDraft(
+          state,
+          draftKey(str(record['sessionId']), str(record['groupId'])),
+          record['draft'],
+        );
+        persistence.sync(state);
+        return;
+      } else if (op === 'send') {
+        const sent = deliver(record, sessionId);
+        if (sent === '') return;
+        sessionId = sent;
+        // 发出去了才清草稿：发不出去时界面把字放回框里，草稿得还在。
+        clearDraft(state, str(record['draftKey']));
+      } else if (op === 'enqueue') {
+        sessionId = str(record['sessionId'], sessionId);
+        // 排的那一刻成员刚好都回完了：直接发，别让这句话排在没人来取的队里
+        if (runningMembers(state, sessionId).length > 0) {
+          enqueue(state, { ...record, sessionId });
+        } else {
+          const sent = deliver(record, sessionId);
+          if (sent === '') return;
+          sessionId = sent;
+        }
+        clearDraft(state, str(record['draftKey']));
+      } else if (op === 'sendQueued' || op === 'removeQueued') {
+        sessionId = str(record['sessionId'], sessionId);
+        const item = takeQueued(state, sessionId, str(record['id']));
+        if (item !== null && op === 'sendQueued' && deliver(item.record, sessionId) === '') {
+          putBack(state, sessionId, item);
+        }
+      } else if (op === 'editQueued') {
+        sessionId = str(record['sessionId'], sessionId);
+        editQueued(state, sessionId, str(record['id']), str(record['text']));
+      } else if (op === 'moveQueued') {
+        sessionId = str(record['sessionId'], sessionId);
+        moveQueued(state, sessionId, str(record['id']), num(record['to'], -1));
+      } else if (op === 'cancel') {
+        sessionId = str(record['sessionId'], sessionId);
+        for (const memberId of runningMembers(state, sessionId)) {
+          emitAcp('cancel', {
+            memberId,
+            sessionId: memberSessionKey(sessionId, memberId),
+          });
+        }
+      } else if (op === 'pauseMember') {
+        const memberId = str(record['memberId']);
+        beginMemberPause(state, memberId);
+        emitAcp('pause-member', { memberId });
+      } else if (op === 'resumeMember') {
+        const memberId = str(record['memberId']);
+        endMemberPause(state, memberId);
+        emitAcp('resume-member', { memberId });
+      } else if (op === 'message') {
+        sessionId = appendMessage(state, record).sessionId;
+      } else if (op === 'handoff') {
+        // S28：换成员接手时先落一条接手提示，它是新成员那一轮的第一块。
+        // 会话还没开就照这条消息开一条，标题写接手哪件活，别让提示落进没人看的会话。
+        const targetId = str(record['sessionId'], 'idle');
+        const opened =
+          sessions.get(targetId) ?? state.sessions.find((item) => item.id === targetId);
+        const target =
+          opened ??
+          createSession(state, {
+            id: targetId,
+            groupId: state.activeGroupId,
+            appTitle: `接手「${str(record['taskTitle'], '上一件活')}」`,
+          });
+        sessions.set(targetId, target);
+        const item = appendHandoff(state, {
+          ...record,
+          sessionId: target.id,
+          groupId: target.groupId,
+        });
+        sessionId = item.sessionId;
+        emitTimeline(sessionId, [item]);
+      } else if (op === 'inboxUpsert') {
+        upsertInbox(state, record);
+      } else if (op === 'inboxReadAll') {
+        markInboxRead(state);
+      } else if (op === 'inboxRead') {
+        markInboxRead(state, record['ids']);
+      } else if (op === 'preview') {
+        emitPreview(openPreview(state, record));
+      } else if (op === 'avatarUpload') {
+        let result;
+        try {
+          result = await saveAvatar(record);
+        } catch (error) {
+          result = { ok: false, error: error instanceof Error ? error.message : String(error) };
+        }
+        ctx.emit(AVATAR_UPDATED_EVENT, {
+          type: AVATAR_UPDATED_EVENT,
+          pluginId: PLUGIN_ID,
+          ...(result.ok ? { avatar: result.avatar } : { error: result.error }),
+        });
+        return;
+      } else if (op === 'avatarGet') {
+        ctx.emit(AVATAR_UPDATED_EVENT, {
+          type: AVATAR_UPDATED_EVENT,
+          pluginId: PLUGIN_ID,
+          view: avatarView(state, record['kind'], record['id']),
+        });
+        return;
+      } else {
+        return;
+      }
+
+      emitGroupsState({
+        type: GROUPS_STATE_EVENT,
+        pluginId: PLUGIN_ID,
+        state: view(sessionId),
+        messages: op === 'listMessages' ? listMessages(state, { sessionId }) : undefined,
+        page: op === 'pageMessages' ? pageMessages(state, record) : undefined,
+      });
+    });
+
+    const stopUpdate = ctx.on(MEMBER_UPDATE_EVENT, (payload) => {
+      const record = isRecord(payload) ? payload : {};
+      // 注册等事件不带会话号与正文，不能落进群会话，否则 sessionFor 会回退成 idle。
+      if (str(record['sessionId']) === '' && str(record['text']) === '') {
+        return;
+      }
+      // 群聊发起的回复带群会话号，落回发话的那个会话；老路子（派活等）按 ACP 会话号归。
+      const conversationId = str(record['conversationId']);
+      const session = sessionFor(conversationId === '' ? record : { sessionId: conversationId });
+      const item = applyMemberUpdate(state, { ...record, conversationId: session.id });
+      if (item === null) {
+        return;
+      }
+      if (item.role === 'message') {
+        upsertInbox(state, {
+          sessionId: session.id,
+          memberId: item.memberId,
+          kind: 'unread',
+          reason: 'message',
+          message: item.text,
+        });
+      }
+      emitTimeline(session.id, [item]);
+    });
+
+    // 拒绝时写了理由：理由作为用户的下一句话发回给提这件事的成员，落在同一个会话里。
+    const stopDecision = ctx.on(APPROVAL_DECISION_EVENT, (payload) => {
+      const record = isRecord(payload) ? payload : {};
+      const reason = str(record['reason']).trim();
+      if (record['allowed'] !== false || reason === '') {
+        return;
+      }
+      const item = approvalItem(state, str(record['approvalId']));
+      if (item === null) {
+        return;
+      }
+      const title = item.text;
+      const sent = sendMessage(state, {
+        sessionId: item.sessionId,
+        text: reason,
+        memberIds: [item.memberId],
+        replyTo: { approvalId: str(record['approvalId']), title },
+      });
+      if (sent === null) {
+        return;
+      }
+      promptMembers(sent.session.id, sent.memberIds, `我没有批准「${title}」。理由：${reason}`);
+      emitTimeline(sent.session.id, [sent.message]);
+    });
+
+    // 窗口不在时定不了的、成员退出后失效的卡，进收件箱「等你回复」，不再无声消失。
+    const stopApprovalState = ctx.on(APPROVAL_STATE_EVENT, (payload) => {
+      const record = isRecord(payload) ? payload : {};
+      const approvalState = isRecord(record['state']) ? record['state'] : {};
+      for (const raw of Array.isArray(approvalState['queue']) ? approvalState['queue'] : []) {
+        const card = isRecord(raw) ? raw : {};
+        const status = str(card['status']);
+        if (status !== 'expired' && status !== 'withdrawn') {
+          continue;
+        }
+        const item = approvalItem(state, card['approvalId'] ?? card['id']);
+        if (item === null) {
+          continue;
+        }
+        upsertInbox(state, {
+          sessionId: item.sessionId,
+          memberId: item.memberId,
+          kind: 'waiting_reply',
+          reason: 'missed_approval',
+          message: `你没回复：${item.text}`,
+        });
+        emitState(item.sessionId);
+      }
+    });
+
+    const stopPause = ctx.on(ACP_PAUSE_EVENT, (payload) => {
+      const record = isRecord(payload) ? payload : {};
+      const members = Array.isArray(record['members']) ? record['members'] : [];
+      state.memberPauses = new Map(
+        members
+          .filter(isRecord)
+          .map((item) => [
+            str(item['memberId']),
+            {
+              memberId: str(item['memberId']),
+              startedAt: num(item['startedAt']),
+              stoppedRounds: num(item['stoppedRounds']),
+              blockedPrompts: num(item['blockedPrompts']),
+            },
+          ])
+          .filter(([memberId]) => memberId !== ''),
+      );
+      state.allPaused = record['paused'] === true;
+      emitState();
+    });
+
+    const stopAttention = ctx.on(MEMBER_ATTENTION_EVENT, (payload) => {
+      const record = isRecord(payload) ? payload : {};
+      const conversationId = str(record['conversationId']);
+      const session = sessionFor(conversationId === '' ? record : { sessionId: conversationId });
+      const reason = str(record['reason']);
+      if (reason === 'completed' || reason === 'aborted') {
+        const finished = finishMemberTurn(state, { ...record, conversationId: session.id });
+        emitTimeline(session.id, finished.items);
+        // 这个会话里的成员都回完了，接着发排着的下一句；停下了不自动发，排着的话等你决定
+        if (reason === 'completed' && runningMembers(state, session.id).length === 0) {
+          const next = takeQueued(state, session.id);
+          if (next !== null && deliver(next.record, session.id) === '') {
+            putBack(state, session.id, next);
+          }
+        }
+      }
+      const kind =
+        reason === 'waiting_approval' || reason === 'waiting_answer' ? 'waiting_reply' : 'running';
+      upsertInbox(state, {
+        sessionId: session.id,
+        memberId: str(record['memberId'], 'fake-member'),
+        kind,
+        reason,
+        message: str(record['body']),
+      });
+      emitState(session.id);
+    });
+
+    const stopUsage = ctx.on(USAGE_UPDATED_EVENT, (payload) => {
+      const record = isRecord(payload) ? payload : {};
+      recordUsage(state, {
+        day: str(record['day'], new Date().toISOString().slice(0, 10)),
+        memberId: str(record['memberId'], 'fake-member'),
+        used: record['used'],
+        size: record['size'],
+        cost: record['cost'],
+        currency: record['currency'],
+        estimated: record['estimated'],
+        tokenReported: record['tokenReported'],
+        at: Date.now(),
+      });
+      emitState();
+    });
+
+    const stopCompaction = ctx.on(CONTEXT_COMPACTED_EVENT, (payload) => {
+      const record = isRecord(payload) ? payload : {};
+      recordCompaction(state, {
+        id: str(record['compactionId'], 'compact-unknown'),
+        sessionId: str(record['sessionId'], 'idle'),
+        memberId: str(record['memberId'], 'fake-member'),
+        status: str(record['status'], 'completed'),
+        summary: str(record['summary']),
+      });
+      emitState();
+    });
+
+    const stopRenderRun = ctx.on(RENDER_RUN_STATE_EVENT, (payload) => {
+      const record = isRecord(payload) ? payload : {};
+      const view = isRecord(record['state']) ? record['state'] : {};
+      runBars.set(str(view['sessionId'], 'idle'), {
+        bars: Array.isArray(view['bars']) ? view['bars'] : [],
+        steps: Array.isArray(view['steps']) ? view['steps'] : [],
+      });
+    });
+
+    const stopMembers = ctx.on(MEMBER_REGISTRY_STATE_EVENT, (payload) => {
+      const record = isRecord(payload) ? payload : {};
+      rememberMembers(record['members']);
+      emitState();
+    });
+    // 注册表比群服务先装好时，靠这一句要名单；后装好时它装好那一刻自己会报一次。
+    ctx.emit(MEMBER_REGISTRY_COMMAND_EVENT, { op: 'list' });
+
+    return () => {
+      stopCommand?.();
+      stopUpdate?.();
+      stopDecision?.();
+      stopPause?.();
+      stopApprovalState?.();
+      stopAttention?.();
+      stopUsage?.();
+      stopCompaction?.();
+      stopRenderRun?.();
+      stopMembers?.();
+    };
+  }, 'groups:events');
+
+  emitState();
+  return undefined;
+}

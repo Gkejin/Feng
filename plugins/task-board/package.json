@@ -1,0 +1,28 @@
+{
+  "name": "@feng/task-board",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "fengApp": {
+    "id": "task-board",
+    "title": "任务板后端",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [
+      "center"
+    ],
+    "requires": [
+      "task-center:store",
+      "settings:service"
+    ],
+    "slots": [],
+    "permissions": [],
+    "dispatchCommands": [
+      "resolveDecision"
+    ]
+  },
+  "dependencies": {
+    "@feng/contracts": "workspace:*"
+  }
+}

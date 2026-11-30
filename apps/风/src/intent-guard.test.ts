@@ -1,0 +1,32 @@
+// 早停判定的窄规则单测：只认「我先 / 接下来 / 让我」这类打算开头，正常交报告不误判。
+import { describe, expect, it } from 'vitest';
+import { isIntentOnlyReply } from './intent-guard.ts';
+
+describe('isIntentOnlyReply', () => {
+  it('命中「我先 / 接下来 / 让我」这类下一步打算开头', () => {
+    expect(isIntentOnlyReply('我先读取任务卡内容，看看里面有什么具体要求')).toBe(true);
+    expect(isIntentOnlyReply('  让我确认一下路径，再动手修改  ')).toBe(true);
+    expect(isIntentOnlyReply('接下来我会检查测试日志和报错')).toBe(true);
+    expect(isIntentOnlyReply('下一步要补单测和验证命令')).toBe(true);
+  });
+
+  it('交代了结果就不算只说打算', () => {
+    expect(isIntentOnlyReply('我先读取任务卡，已完成读取')).toBe(false);
+    expect(isIntentOnlyReply('接下来是最终报告：改动已完成，退出码 0')).toBe(false);
+    expect(isIntentOnlyReply('让我把结果写进报告')).toBe(false);
+  });
+
+  it('正常交报告的回复不误判', () => {
+    expect(
+      isIntentOnlyReply('已完成修改：cli.ts 加了早停判定，cli.test.ts 补了单测，退出码都是 0。'),
+    ).toBe(false);
+    expect(isIntentOnlyReply('done')).toBe(false);
+    expect(isIntentOnlyReply('')).toBe(false);
+    expect(isIntentOnlyReply('   ')).toBe(false);
+  });
+
+  it('不是打算开头的正文不误判', () => {
+    expect(isIntentOnlyReply('读取任务卡内容，看看里面有什么具体要求')).toBe(false);
+    expect(isIntentOnlyReply('我需要先检查一下再动手')).toBe(false);
+  });
+});

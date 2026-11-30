@@ -1,0 +1,176 @@
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
+import { prepareShot, shotFileName, SHOT_WIDTHS, THEMES } from './helpers/appWindow';
+import { launchShotApp, SHOT_MEMBERS } from './helpers/shotFixture';
+
+type TestWindow = Window & {
+  fengApp: Window['fengApp'] & {
+    dispatchCommand(payload: Record<string, unknown>): Promise<unknown>;
+    groupsCommand(payload: Record<string, unknown>): Promise<unknown>;
+  };
+};
+
+async function command(
+  page: Page,
+  channel: 'dispatchCommand' | 'groupsCommand',
+  payload: Record<string, unknown>,
+): Promise<void> {
+  await page.evaluate(
+    async ({ name, body }) => {
+      await (window as unknown as TestWindow).fengApp[name](body);
+    },
+    { name: channel, body: payload },
+  );
+}
+
+interface DebugState {
+  readonly approvalStates: readonly {
+    readonly queue: readonly { readonly status: string }[];
+  }[];
+}
+
+async function expectPanelAboveStatusbar(page: Page, notice: Locator): Promise<void> {
+  const panel = notice.locator('.app-notice-details ul');
+  await expect(panel).toBeVisible();
+  const box = await panel.boundingBox();
+  const statusTop = await page
+    .locator('.statusbar')
+    .evaluate((element) => element.getBoundingClientRect().top);
+  expect(box).not.toBeNull();
+  if (box !== null) {
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(statusTop + 0.5);
+  }
+  expect(await notice.evaluate((element) => getComputedStyle(element).paddingRight)).toBe('12px');
+}
+
+async function waitForPendingCard(electronApp: ElectronApplication): Promise<void> {
+  await expect
+    .poll(async () => {
+      const debug = await electronApp.evaluate(
+        () => (globalThis as typeof globalThis & { __fengAppDebug?: DebugState }).__fengAppDebug,
+      );
+      return (debug?.approvalStates ?? []).reduce(
+        (count, state) => count + state.queue.filter((card) => card.status === 'pending').length,
+        0,
+      );
+    })
+    .toBeGreaterThan(0);
+}
+
+test('截图：S29b3 恢复提示 · 浅深两色 · 1280 与 1024', async () => {
+  test.setTimeout(600_000);
+  const pauseShotDir = test.info().outputPath('全部暂停');
+  const readonlyShotDir = test.info().outputPath('全部只读');
+  await mkdir(pauseShotDir, { recursive: true });
+  await mkdir(readonlyShotDir, { recursive: true });
+  const pauseTextByTheme: Record<string, string> = {};
+  const shotMember = SHOT_MEMBERS[0];
+  if (shotMember === undefined) throw new Error('截图假成员没备齐');
+  for (const theme of THEMES) {
+    for (const width of SHOT_WIDTHS) {
+      // 每档用全新应用，排队任务和恢复提示不跨主题累积，浅深两色才是同一状态。
+      const { electronApp, page } = await launchShotApp();
+      try {
+        await expect(page.getByText('连接状态：已连接')).toBeVisible();
+        await prepareShot({ electronApp, page, theme, width });
+
+        await page.getByRole('button', { name: '全部暂停', exact: true }).click();
+        await expect(page.getByRole('button', { name: '恢复全部', exact: true })).toBeVisible();
+        await command(page, 'groupsCommand', {
+          op: 'createGroup',
+          id: `g-pause-resume-${theme}-${width}`,
+          name: '暂停恢复截图群',
+          members: [shotMember.id],
+        });
+        await page.screenshot({
+          path: join(pauseShotDir, shotFileName('全部暂停中', theme, width)),
+          animations: 'disabled',
+        });
+        await command(page, 'dispatchCommand', {
+          op: 'dispatch',
+          taskId: `t-pause-resume-${theme}-${width}`,
+          title: '暂停期间排队的工作',
+          groupId: `g-pause-resume-${theme}-${width}`,
+          memberId: shotMember.id,
+          memberIds: [shotMember.id],
+          text: '等恢复后再做',
+        });
+        await page.getByRole('button', { name: '恢复全部', exact: true }).click();
+        const pauseNotice = page.locator('.dispatch-pause-notice');
+        await expect(pauseNotice).toContainText(/已全部恢复，停了.*分钟/);
+        await expect(pauseNotice).toContainText('排队的');
+        expect(await pauseNotice.locator('.app-notice-text').innerText()).toContain(
+          '停了不到 1 分钟',
+        );
+        expect(await pauseNotice.locator('.app-notice-text').innerText()).toContain(
+          '排队的 1 件没动',
+        );
+        pauseTextByTheme[theme] = await pauseNotice.locator('.app-notice-text').innerText();
+        await page.screenshot({
+          path: join(pauseShotDir, shotFileName('全部暂停恢复提示', theme, width)),
+          animations: 'disabled',
+        });
+        await pauseNotice.getByText('查看详情（').click();
+        await expectPanelAboveStatusbar(page, pauseNotice);
+        await expect(pauseNotice.locator('.app-notice-details ul')).not.toContainText(
+          /m9-t-pause-resume|t-pause-resume/,
+        );
+        await page.screenshot({
+          path: join(pauseShotDir, shotFileName('全部暂停恢复提示展开', theme, width)),
+          animations: 'disabled',
+        });
+        await pauseNotice.getByRole('button', { name: '关上' }).click();
+
+        await page.getByRole('button', { name: '全部只读', exact: true }).click();
+        await expect(page.getByRole('button', { name: '退出只读', exact: true })).toBeVisible();
+        const groupId = `g-readonly-resume-${theme}-${width}`;
+        await command(page, 'groupsCommand', {
+          op: 'createGroup',
+          id: groupId,
+          name: '只读恢复截图群',
+          members: [shotMember.id],
+        });
+        await page.screenshot({
+          path: join(readonlyShotDir, shotFileName('全部只读中', theme, width)),
+          animations: 'disabled',
+        });
+        await command(page, 'dispatchCommand', {
+          op: 'dispatch',
+          taskId: `t-readonly-resume-${theme}-${width}`,
+          title: '只读期间来的工作',
+          groupId,
+          memberId: shotMember.id,
+          memberIds: [shotMember.id],
+          text: `u18-write:${join(test.info().outputDir, `readonly-${theme}-${width}.txt`)} 只读截图写文件`,
+        });
+        await waitForPendingCard(electronApp);
+        await page.getByRole('button', { name: '退出只读', exact: true }).click();
+        const readonlyNotice = page.locator('.dispatch-pause-notice');
+        await expect(readonlyNotice).toContainText(/只读了.*分钟/);
+        await expect(readonlyNotice).toContainText('期间来了');
+        expect(await readonlyNotice.locator('.app-notice-text').innerText()).toContain(
+          '只读了不到 1 分钟',
+        );
+        expect(await readonlyNotice.locator('.app-notice-text').innerText()).toContain(
+          '期间来了 1 件事',
+        );
+        await page.screenshot({
+          path: join(readonlyShotDir, shotFileName('全部只读恢复提示', theme, width)),
+          animations: 'disabled',
+        });
+        await readonlyNotice.locator('summary').click();
+        await expectPanelAboveStatusbar(page, readonlyNotice);
+        await page.screenshot({
+          path: join(readonlyShotDir, shotFileName('全部只读恢复提示展开', theme, width)),
+          animations: 'disabled',
+        });
+        await readonlyNotice.getByRole('button', { name: '关上' }).click();
+      } finally {
+        await electronApp.close();
+      }
+    }
+  }
+  expect(pauseTextByTheme['dark']).toBe(pauseTextByTheme['light']);
+});

@@ -1,0 +1,313 @@
+import { execFile, spawn } from 'node:child_process';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { PORTABLE_LAYOUT } from '../../apps/shell/src/portable-layout';
+import {
+  buildLauncher,
+  compileCSharp,
+  findCsc,
+  LAUNCHER_MAX_BYTES,
+  LAUNCHER_SOURCE,
+} from '../../scripts/build-launcher.mjs';
+
+// 启动器只在 Windows 上编得出来：别的系统整组跳过。
+const csc = process.platform === 'win32' ? findCsc() : null;
+const SOURCE_ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const L = PORTABLE_LAYOUT;
+
+// 假的「风」：照自己文件夹里的 mode.txt 行事。ok 见到 --更新完成 就写「启动成功」；crash 一起来就退出；hang 卡住不写。
+// 每次被起都在「启动记录.txt」记一行「起:参数」，没带参数也有一行；测试看哪一版被起了、带了什么参数。
+const FAKE_APP = `using System; using System.IO; using System.Reflection; using System.Threading;
+static class FakeFeng {
+  static int Main(string[] args) {
+    string dir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+    string modeFile = Path.Combine(dir, "mode.txt");
+    string mode = File.Exists(modeFile) ? File.ReadAllText(modeFile).Trim() : "ok";
+    File.AppendAllText(Path.Combine(dir, "启动记录.txt"), "起:" + string.Join(" ", args) + "\\n");
+    if (mode == "crash") return 3;
+    if (mode == "hang") { Thread.Sleep(60000); return 0; }
+    if (Array.IndexOf(args, "--更新完成") >= 0) { Thread.Sleep(200); File.WriteAllText(Path.Combine(dir, ".启动成功"), "ok"); }
+    Thread.Sleep(1500);
+    return 0;
+  }
+}`;
+
+let work = '';
+let launcherExe = '';
+let fakeExe = '';
+const roots: string[] = [];
+const running: number[] = [];
+
+function makeRoot(): string {
+  const root = mkdtempSync(join(tmpdir(), 'pa-unit-launcher-'));
+  roots.push(root);
+  copyFileSync(launcherExe, join(root, L.launcher));
+  return root;
+}
+
+const BUILT_AT = '2026-11-29T10:00:00.000Z';
+
+function program(root: string, dir: string, version: string, mode: 'ok' | 'crash' | 'hang') {
+  const folder = join(root, dir);
+  mkdirSync(folder, { recursive: true });
+  copyFileSync(fakeExe, join(folder, L.mainExe));
+  writeFileSync(join(folder, 'mode.txt'), mode);
+  writeFileSync(
+    join(folder, L.versionFile),
+    JSON.stringify({ product: '风', version, builtAt: BUILT_AT, commit: '', dirty: false }),
+  );
+  return folder;
+}
+
+interface LauncherResult {
+  kind: string;
+  from: string;
+  to: string;
+  toBuiltAt: string;
+  reason: string;
+}
+
+function resultIn(folder: string): LauncherResult {
+  return JSON.parse(readFileSync(join(folder, L.resultFile), 'utf8')) as LauncherResult;
+}
+
+function stage(root: string, version: string, mode: 'ok' | 'crash' | 'hang') {
+  const folder = program(root, L.stagedDir, version, mode);
+  writeFileSync(join(folder, L.readyMarker), JSON.stringify({ version }));
+  return folder;
+}
+
+function runLauncher(root: string, args: string[], env: Record<string, string> = {}) {
+  return new Promise<number>((resolve, reject) => {
+    const child = execFile(
+      join(root, L.launcher),
+      args,
+      { env: { ...process.env, FENG_LAUNCHER_NO_DIALOG: '1', ...env }, timeout: 120_000 },
+      (error) => {
+        // 启动器退出码非 0 也会进 error；只有起不来（没有退出码）才算出错。
+        if (error !== null && typeof (error as { code?: unknown }).code !== 'number') {
+          reject(new Error(`启动器没跑起来：${error.message}`, { cause: error }));
+        } else {
+          resolve(child.exitCode ?? 0);
+        }
+      },
+    );
+  });
+}
+
+function versionIn(folder: string): string {
+  return (JSON.parse(readFileSync(join(folder, L.versionFile), 'utf8')) as { version: string })
+    .version;
+}
+
+async function waitFor(check: () => boolean, ms = 8000): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error('等不到预期的结果');
+}
+
+function startsOf(folder: string): string[] {
+  const file = join(folder, '启动记录.txt');
+  return existsSync(file)
+    ? readFileSync(file, 'utf8')
+        .split('\n')
+        .filter((l) => l.startsWith('起:'))
+        .map((l) => l.slice(2))
+    : [];
+}
+
+function killUnder(root: string): void {
+  // 假程序最多活 60 秒；测试收尾时把还活着的按路径结束掉，免得删不掉临时目录。
+  try {
+    execFile(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-Command',
+        `Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith('${root.replace(/'/g, "''")}') } | Stop-Process -Force`,
+      ],
+      { windowsHide: true },
+    );
+  } catch {
+    // 收尾尽力而为
+  }
+}
+
+describe.skipIf(csc === null)('便携版启动器', () => {
+  beforeAll(() => {
+    work = mkdtempSync(join(tmpdir(), 'pa-unit-launcher-build-'));
+    launcherExe = buildLauncher({ out: join(work, '风.exe'), csc }).out;
+    const fakeSource = join(work, 'FakeFeng.cs');
+    writeFileSync(fakeSource, FAKE_APP, 'utf8');
+    fakeExe = compileCSharp({ sources: [fakeSource], out: join(work, 'fake.exe'), csc });
+  }, 60_000);
+
+  afterEach(async () => {
+    for (const pid of running.splice(0)) {
+      try {
+        process.kill(pid);
+      } catch {
+        // 早退了
+      }
+    }
+    for (const root of roots) killUnder(root);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    for (const root of roots.splice(0)) {
+      rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    }
+  });
+
+  afterAll(() => {
+    if (work !== '')
+      rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  });
+
+  it('启动器小于 1 MB，名字和程序这边认的一致', () => {
+    expect(statSync(launcherExe).size).toBeLessThan(LAUNCHER_MAX_BYTES);
+    const source = readFileSync(LAUNCHER_SOURCE, 'utf8');
+    const constant = (name: string) =>
+      new RegExp(`const string ${name} = "([^"]+)"`).exec(source)?.[1];
+    expect(constant('ProgramDirName')).toBe(L.programDir);
+    expect(constant('StagedDirName')).toBe(L.stagedDir);
+    expect(constant('PreviousDirName')).toBe(L.previousDir);
+    expect(constant('BrokenDirName')).toBe(L.brokenDir);
+    expect(constant('MainExeName')).toBe(L.mainExe);
+    expect(constant('VersionFile')).toBe(L.versionFile);
+    expect(constant('ReadyMarker')).toBe(L.readyMarker);
+    expect(constant('HealthyMarker')).toBe(L.healthyMarker);
+    expect(constant('ResultFile')).toBe(L.resultFile);
+    expect(constant('FinishUpdateArg')).toBe(L.finishArg);
+    expect(constant('VerifyArg')).toBe(L.verifyArg);
+  });
+
+  it('平时带着参数起「程序」里的风，自己马上退出', async () => {
+    const root = makeRoot();
+    const current = program(root, L.programDir, '1.0.0', 'ok');
+    expect(await runLauncher(root, ['--数据目录=D:\\带 空格\\数据'])).toBe(0);
+    await waitFor(() => startsOf(current).length === 1);
+    expect(startsOf(current)).toEqual(['--数据目录=D:\\带 空格\\数据']);
+  });
+
+  it('新版起来了：整夹换上新版，旧版删掉，「启动成功」留着，不留结果文件', async () => {
+    const root = makeRoot();
+    program(root, L.programDir, '1.0.0', 'ok');
+    stage(root, '2.0.0', 'ok');
+    expect(await runLauncher(root, [L.finishArg])).toBe(0);
+    expect(versionIn(join(root, L.programDir))).toBe('2.0.0');
+    expect(existsSync(join(root, L.previousDir))).toBe(false);
+    expect(existsSync(join(root, L.stagedDir))).toBe(false);
+    expect(existsSync(join(root, L.programDir, L.readyMarker))).toBe(false);
+    expect(existsSync(join(root, L.programDir, L.healthyMarker))).toBe(true);
+    expect(existsSync(join(root, L.programDir, L.resultFile))).toBe(false);
+    expect(startsOf(join(root, L.programDir))).toEqual([L.verifyArg]);
+  });
+
+  it('新版一起来就退出：换回旧版、写明原因、把旧版起起来', async () => {
+    const root = makeRoot();
+    program(root, L.programDir, '1.0.0', 'ok');
+    stage(root, '2.0.0', 'crash');
+    expect(await runLauncher(root, [L.finishArg])).toBe(1);
+    const current = join(root, L.programDir);
+    expect(versionIn(current)).toBe('1.0.0');
+    const result = resultIn(current);
+    expect(result).toMatchObject({
+      kind: 'rolledBack',
+      from: '1.0.0',
+      to: '2.0.0',
+      toBuiltAt: BUILT_AT,
+    });
+    expect(result.reason).toContain('一启动就退出');
+    expect(existsSync(join(root, L.brokenDir))).toBe(false);
+    expect(existsSync(join(root, L.previousDir))).toBe(false);
+    await waitFor(() => startsOf(current).length === 1);
+  });
+
+  it('新版卡住写不出「启动成功」：到点结束它、换回旧版', async () => {
+    const root = makeRoot();
+    program(root, L.programDir, '1.0.0', 'ok');
+    stage(root, '2.0.0', 'hang');
+    expect(await runLauncher(root, [L.finishArg], { FENG_LAUNCHER_HEALTH_SECONDS: '2' })).toBe(1);
+    const current = join(root, L.programDir);
+    expect(versionIn(current)).toBe('1.0.0');
+    const result = resultIn(current);
+    expect(result.kind).toBe('rolledBack');
+    expect(result.reason).toContain('秒内没起来');
+  });
+
+  it('换到一半断电只剩「程序.旧」：先换回来，再接着把备好的新版换上', async () => {
+    const root = makeRoot();
+    program(root, L.previousDir, '1.0.0', 'ok');
+    stage(root, '2.0.0', 'ok');
+    expect(await runLauncher(root, [])).toBe(0);
+    expect(versionIn(join(root, L.programDir))).toBe('2.0.0');
+    expect(existsSync(join(root, L.previousDir))).toBe(false);
+  });
+
+  it('旧版还开着就不换：留着新版，写明原因', async () => {
+    const root = makeRoot();
+    const current = program(root, L.programDir, '1.0.0', 'hang');
+    const child = spawn(join(current, L.mainExe), [], { detached: true, stdio: 'ignore' });
+    if (child.pid !== undefined) running.push(child.pid);
+    await waitFor(() => startsOf(current).length === 1);
+    stage(root, '2.0.0', 'ok');
+    expect(await runLauncher(root, [L.finishArg], { FENG_LAUNCHER_WAIT_SECONDS: '2' })).toBe(1);
+    expect(versionIn(current)).toBe('1.0.0');
+    expect(existsSync(join(root, L.stagedDir, L.readyMarker))).toBe(true);
+    const result = resultIn(current);
+    expect(result.kind).toBe('notSwapped');
+    expect(result.reason).toContain('没有退出');
+  });
+
+  it('上次删旧版时有文件被占着：新版验过了，这次启动接着删掉「程序.旧」', async () => {
+    const root = makeRoot();
+    const current = program(root, L.programDir, '2.0.0', 'ok');
+    writeFileSync(join(current, L.healthyMarker), 'ok');
+    program(root, L.previousDir, '1.0.0', 'ok');
+    expect(await runLauncher(root, [])).toBe(0);
+    expect(existsSync(join(root, L.previousDir))).toBe(false);
+    expect(versionIn(current)).toBe('2.0.0');
+    await waitFor(() => startsOf(current).length === 1);
+  });
+
+  it('换完还没等到新版起来就断了电：没验过的新版换下，换回旧版并写明原因', async () => {
+    const root = makeRoot();
+    program(root, L.programDir, '2.0.0', 'ok');
+    program(root, L.previousDir, '1.0.0', 'ok');
+    expect(await runLauncher(root, [])).toBe(0);
+    const current = join(root, L.programDir);
+    expect(versionIn(current)).toBe('1.0.0');
+    expect(existsSync(join(root, L.previousDir))).toBe(false);
+    expect(existsSync(join(root, L.brokenDir))).toBe(false);
+    expect(resultIn(current)).toMatchObject({
+      kind: 'rolledBack',
+      from: '1.0.0',
+      to: '2.0.0',
+      toBuiltAt: BUILT_AT,
+    });
+    await waitFor(() => startsOf(current).length === 1);
+  });
+
+  it('程序文件夹不见了：不弹窗时直接退出码 2', async () => {
+    const root = makeRoot();
+    expect(await runLauncher(root, [])).toBe(2);
+  });
+
+  it('仓库里的启动器源码就是被编进去的那份', () => {
+    expect(LAUNCHER_SOURCE.startsWith(SOURCE_ROOT.replace(/[\\/]$/, ''))).toBe(true);
+  });
+});

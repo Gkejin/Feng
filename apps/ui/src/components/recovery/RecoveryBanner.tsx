@@ -1,0 +1,138 @@
+import { useState } from 'react';
+import { CommandFailureBanner, type CommandFailureView } from '../status/CommandFailureBanner';
+import type { RecoveryView } from './recovery-state';
+import './recovery.css';
+
+export function RecoveryBanner({
+  view,
+  commandFailure,
+  onRetry,
+  onBackToNormal,
+}: {
+  readonly view: RecoveryView;
+  readonly commandFailure: CommandFailureView | null;
+  readonly onRetry: (failure: CommandFailureView) => void;
+  readonly onBackToNormal: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const failure = view.startupFailure;
+  const location =
+    failure !== null && failure.file !== '' && failure.line > 0
+      ? `${failure.file}:${failure.line}`
+      : '';
+
+  const backToNormal = async (): Promise<void> => {
+    setSwitching(true);
+    setActionError('');
+    onBackToNormal();
+    try {
+      await window.fengApp.switchStartMode('normal');
+    } catch {
+      setActionError('没能重启，再试一次');
+    } finally {
+      setSwitching(false);
+    }
+  };
+
+  const askButler = (): void => {
+    window.dispatchEvent(
+      new CustomEvent('feng-butler-review', {
+        detail: { reason: view.reason, startupFailure: view.startupFailure },
+      }),
+    );
+  };
+
+  const openFailureFile = (): void => {
+    if (failure === null || failure.file === '') return;
+    setActionError('');
+    void window.fengApp.previewOpen({ path: failure.file }).catch(() => {
+      setActionError('文件没打开，再试一次');
+    });
+  };
+
+  return (
+    <section
+      className="recovery-banner"
+      data-testid="recovery-banner"
+      data-mode={view.kind}
+      role="status"
+      aria-label={view.kind === 'safe' ? '安全模式提示' : '启动退档提示'}
+    >
+      {/* 标题和原因是一句话：放进同一段里接着排，不当两个弹性块，逗号前才不会空出一截 */}
+      <p className="recovery-banner-reason">
+        <span>
+          <b className="recovery-banner-title" data-testid="recovery-banner-title">
+            {view.title}
+          </b>
+          {view.kind === 'safe' ? '：' : '，'}
+          {view.reason}
+        </span>
+      </p>
+      <div className="recovery-banner-actions">
+        {view.kind === 'safe' && (
+          <button type="button" className="link-btn" onClick={askButler}>
+            让管家看看
+          </button>
+        )}
+        <button
+          type="button"
+          className="link-btn"
+          data-testid="recovery-toggle-detail"
+          aria-expanded={open}
+          aria-controls="recovery-banner-detail"
+          onClick={() => setOpen((current) => !current)}
+        >
+          {open ? '收起' : '看是哪里坏了'}
+        </button>
+        <button
+          type="button"
+          className="link-btn"
+          data-testid="recovery-back-to-normal"
+          disabled={switching}
+          onClick={() => void backToNormal()}
+        >
+          {switching ? '正在重启…' : '回到正常启动'}
+        </button>
+      </div>
+      {actionError !== '' && (
+        <p className="recovery-banner-error" role="alert">
+          {actionError}
+        </p>
+      )}
+      {open && (
+        <div
+          className="recovery-banner-detail"
+          id="recovery-banner-detail"
+          data-testid="recovery-banner-detail"
+        >
+          {view.switchText !== '' && <p>{view.switchText}</p>}
+          {failure !== null && <p>失败阶段：{failure.stage}</p>}
+          {location !== '' && (
+            <p>
+              出错位置：{location}
+              <button type="button" className="link-btn" onClick={openFailureFile}>
+                打开这个文件
+              </button>
+            </p>
+          )}
+          <p>
+            这次没加载：
+            {view.skipped.length === 0
+              ? '无'
+              : view.skipped.map((name, index) => (
+                  <span key={name}>
+                    {index > 0 ? '、' : ''}
+                    <span className="recovery-skip-name">{name}</span>
+                  </span>
+                ))}
+          </p>
+          {commandFailure !== null && (
+            <CommandFailureBanner failure={commandFailure} onRetry={onRetry} />
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

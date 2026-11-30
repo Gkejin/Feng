@@ -1,0 +1,210 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, describe, expect, it } from 'vitest';
+import stylelint from 'stylelint';
+
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
+const scriptPath = join(repoRoot, 'scripts', 'check-tokens.mjs');
+const configPath = join(repoRoot, 'config', '.stylelintrc.json');
+
+const GOOD_TOKENS = `:root {
+  --text-base: 0.875rem;
+  --space-4: 1rem;
+  --radius-md: 8px;
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+  --focus-ring: var(--focus-ring-width) solid var(--c-focus-ring);
+}
+
+:root,
+:root[data-theme='light'] {
+  --c-fg: #111111;
+  --c-focus-ring: #2b57c7;
+}
+
+:root[data-theme='dark'] {
+  --c-fg: #eeeeee;
+  --c-focus-ring: #9db6ff;
+}
+`;
+
+const GOOD_CSS = `body {
+  color: var(--c-fg);
+  font-size: var(--text-base);
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+}
+
+:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+`;
+
+const temporaryRoots: string[] = [];
+const THEME_FILES = ['eye-care', 'paper', 'ink'].map(
+  (name) => `apps/ui/src/styles/themes/${name}.css`,
+);
+
+/** 造一个只含 apps/ui/src/styles 的临时仓库，脚本按同一相对路径找令牌文件。 */
+function fixture(files: Record<string, string>): string {
+  const root = mkdtempSync(join(tmpdir(), 'lint-tokens-'));
+  temporaryRoots.push(root);
+  // 脚本要四份令牌文件都在：样例只写 tokens.css 时，三套主题各补一份空文件。
+  const themed = Object.fromEntries(THEME_FILES.map((relative) => [relative, '']));
+  for (const [relative, text] of Object.entries({ ...themed, ...files })) {
+    const target = join(root, relative);
+    mkdirSync(join(target, '..'), { recursive: true });
+    writeFileSync(target, text, 'utf8');
+  }
+  return root;
+}
+
+function runChecker(root: string): { code: number; output: string } {
+  try {
+    const stdout = execFileSync(process.execPath, [scriptPath, root], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return { code: 0, output: stdout };
+  } catch (error: unknown) {
+    const failure = error as { status?: number; stdout?: string; stderr?: string };
+    return { code: failure.status ?? 1, output: `${failure.stdout ?? ''}${failure.stderr ?? ''}` };
+  }
+}
+
+async function lintCss(code: string): Promise<readonly string[]> {
+  const result = await stylelint.lint({ code, configFile: configPath });
+  return result.results.flatMap((entry) => entry.warnings.map((warning) => warning.rule));
+}
+
+afterEach(() => {
+  for (const root of temporaryRoots.splice(0)) {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+describe('check-tokens 跨段检查', () => {
+  it('合规样例退出码 0', () => {
+    const root = fixture({
+      'apps/ui/src/styles/tokens.css': GOOD_TOKENS,
+      'apps/ui/src/styles/base.css': GOOD_CSS,
+    });
+    const result = runChecker(root);
+    expect(result.output).toBe('');
+    expect(result.code).toBe(0);
+  });
+
+  it('深色漏一个令牌就点名报出来', () => {
+    const root = fixture({
+      'apps/ui/src/styles/tokens.css': GOOD_TOKENS.replace('  --c-focus-ring: #9db6ff;\n', ''),
+    });
+    const result = runChecker(root);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain('深色漏改：--c-focus-ring');
+  });
+
+  it('引用了没有定义的令牌要报出来', () => {
+    const root = fixture({
+      'apps/ui/src/styles/tokens.css': GOOD_TOKENS,
+      'apps/ui/src/styles/base.css': 'body { color: var(--c-nope); }\n',
+    });
+    const result = runChecker(root);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain('--c-nope');
+    expect(result.output).toContain('没有定义');
+  });
+
+  it('业务 css 里的裸色值与裸 px 字号要报出来', () => {
+    const root = fixture({
+      'apps/ui/src/styles/tokens.css': GOOD_TOKENS,
+      'apps/ui/src/styles/base.css':
+        'body { color: #ff0000; background: rgb(1, 2, 3); font-size: 13px; }\n',
+    });
+    const result = runChecker(root);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain('#ff0000');
+    expect(result.output).toContain('rgb(');
+    expect(result.output).toContain('字号');
+  });
+
+  it('tsx 内联样式里的裸色值与裸 px 字号同样要报', () => {
+    const root = fixture({
+      'apps/ui/src/styles/tokens.css': GOOD_TOKENS,
+      'apps/ui/src/Panel.tsx':
+        "export const a = <div style={{ color: '#ff0000', fontSize: '13px' }} />;\n",
+    });
+    const result = runChecker(root);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain('Panel.tsx');
+    expect(result.output).toContain('#ff0000');
+  });
+
+  it('插件 css 用 vw/vh 要报出来，尺寸只能靠容器', () => {
+    const root = fixture({
+      'apps/ui/src/styles/tokens.css': GOOD_TOKENS,
+      'plugins/sample-panel/style.css': '.panel { width: 50vw; height: 60vh; }\n',
+    });
+    const result = runChecker(root);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain('vw');
+    expect(result.output).toContain('vh');
+  });
+
+  it('outline: none 没有等效焦点替代要报出来', () => {
+    const root = fixture({
+      'apps/ui/src/styles/tokens.css': GOOD_TOKENS,
+      'apps/ui/src/styles/base.css': 'button:focus-visible { outline: none; }\n',
+    });
+    const result = runChecker(root);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain('outline');
+    expect(result.output).toContain('焦点');
+  });
+
+  it('同一块里给了令牌焦点环就不算裸 outline: none', () => {
+    const root = fixture({
+      'apps/ui/src/styles/tokens.css': GOOD_TOKENS,
+      'apps/ui/src/styles/base.css':
+        'button:focus-visible { outline: none; outline: var(--focus-ring); }\n',
+    });
+    expect(runChecker(root).code).toBe(0);
+  });
+});
+
+describe('stylelint 令牌规则', () => {
+  it('合规样例一条都不报', async () => {
+    expect(await lintCss(GOOD_CSS)).toEqual([]);
+  });
+
+  it('裸十六进制颜色被 color-no-hex 拦下', async () => {
+    expect(await lintCss('a { color: #ff0000; }')).toContain('color-no-hex');
+  });
+
+  it.each([
+    ['padding: 4px', 'padding'],
+    ['margin: 0 0 16px', 'margin'],
+    ['gap: 8px', 'gap'],
+    ['font-size: 13px', 'font-size'],
+    ['line-height: 20px', 'line-height'],
+    ['border-radius: 8px', 'border-radius'],
+    ['outline: none', 'outline'],
+    ['outline-color: #ff0000', 'outline-color'],
+  ])('%s 被 declaration-property-value-allowed-list 拦下', async (declaration) => {
+    expect(await lintCss(`a { ${declaration}; }`)).toContain(
+      'declaration-property-value-allowed-list',
+    );
+  });
+
+  it('令牌文件里的色值放行，业务文件里的不放行', async () => {
+    const tokens = await stylelint.lint({
+      files: [join(repoRoot, 'apps/ui/src/styles/tokens.css')],
+      configFile: configPath,
+    });
+    expect(tokens.results.flatMap((entry) => entry.warnings)).toEqual([]);
+    expect(await lintCss('a { color: #ff0000; }')).toContain('color-no-hex');
+  });
+});

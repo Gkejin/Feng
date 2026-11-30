@@ -1,0 +1,124 @@
+/**
+ * 体检插件检查逻辑的类型声明。运行时实现见 check.mjs。
+ */
+
+export type HealthStatus = '正常' | '有问题' | '查不了';
+export type HealthLevel = 'required' | 'suggested' | 'optional';
+export type HealthItemName = 'installed' | 'version' | 'login' | 'quota';
+
+export interface ExecResult {
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly exitCode: number;
+  readonly timedOut: boolean;
+}
+
+export interface ExecOptions {
+  readonly timeoutMs: number;
+}
+
+export type CommandExecutor = (
+  argv: readonly string[],
+  options: ExecOptions,
+) => Promise<ExecResult>;
+
+export interface EnvironmentView {
+  readonly PATH: string;
+  readonly PATHEXT: string;
+  readonly [name: string]: string;
+}
+
+export interface MarvisLookup {
+  readonly found: boolean;
+  readonly where: string | null;
+  readonly how: 'process' | 'path' | null;
+}
+
+export interface HealthMemberInput {
+  readonly id: string;
+  readonly label: string;
+}
+
+export interface DataDirProbeResult {
+  readonly ok: boolean;
+  /** 原始结果，只进原始输出。 */
+  readonly detail: string;
+  /** 给用户可见句子的后果话术。 */
+  readonly summary?: string;
+  /** 探针本身不可用，不代表数据目录坏了。 */
+  readonly unavailable?: boolean;
+  readonly path?: string;
+}
+
+export interface HealthDependency {
+  readonly members: readonly HealthMemberInput[];
+  readonly executor: CommandExecutor;
+  readonly readEnvironment: () => EnvironmentView | Promise<EnvironmentView>;
+  readonly isFile: (path: string) => boolean | Promise<boolean>;
+  readonly findMarvis: () => MarvisLookup | Promise<MarvisLookup>;
+  readonly now?: () => number;
+  /** 数据目录读写探针；不注入时那一行明确报「没法查」。 */
+  readonly probeDataDir?: () => DataDirProbeResult | Promise<DataDirProbeResult>;
+
+  /** 每查完一行回调一次：done 为已查行数，total 为本次总行数。 */
+  readonly onRow?: (row: HealthRow, done: number, total: number) => void;
+}
+
+export interface HealthItem {
+  readonly name: HealthItemName;
+  readonly status: HealthStatus;
+  readonly detail: string;
+  readonly fix: string | null;
+  readonly executablePath: string | null;
+  readonly version: string | null;
+  /** 命令到点没返回。 */
+  readonly timedOut: boolean;
+}
+
+export interface HealthRow {
+  readonly id: string;
+  readonly label: string;
+  readonly level: HealthLevel;
+  readonly status: HealthStatus;
+  readonly line: string;
+  readonly fix: string | null;
+  readonly checks: readonly HealthItem[];
+}
+
+export interface HealthSkippedMember {
+  readonly id: string;
+  readonly label: string;
+  readonly reason: string;
+}
+
+export interface HealthReport {
+  readonly checkedAt: number;
+  /** 本次体检用时（毫秒）。 */
+  readonly durationMs: number;
+  readonly rows: readonly HealthRow[];
+  readonly skipped: readonly HealthSkippedMember[];
+}
+
+export interface FindExecutableInput {
+  readonly command: string;
+  readonly env: EnvironmentView;
+  readonly isFile: (path: string) => boolean | Promise<boolean>;
+}
+
+export const HEALTH_SERVICE_NAME: string;
+export const HEALTH_COMMAND_EVENT: string;
+export const HEALTH_REPORT_EVENT: string;
+export const HEALTH_PROGRESS_EVENT: string;
+export const RUN_HEALTH_CHECK_OP: string;
+export const LEVEL_REQUIRED: 'required';
+export const LEVEL_SUGGESTED: 'suggested';
+export const LEVEL_OPTIONAL: 'optional';
+export const VERSION_TIMEOUT_MS: number;
+export const STATUS_OK: '正常';
+export const STATUS_PROBLEM: '有问题';
+export const STATUS_UNKNOWN: '查不了';
+
+export function findExecutable(input: FindExecutableInput): Promise<string | null>;
+export function parseRegQueryInstallPath(stdout: string): string | null;
+export function dataDirFailureSummary(error: unknown): string;
+export function runHealthCheck(dependencies: HealthDependency): Promise<HealthReport>;

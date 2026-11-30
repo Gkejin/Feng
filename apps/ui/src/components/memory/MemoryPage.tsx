@@ -1,0 +1,1112 @@
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  MEMORY_PROJECTS_DIR_NAME,
+  MEMORY_STATE_EVENT,
+  parseMemoryStateEvent,
+  type MemoryBlock,
+  type MemoryCapacity,
+  type MemoryChange,
+  type MemoryProjectFile,
+  type UserMcpEntry,
+} from '@feng/contracts';
+import {
+  EMPTY_WORKSPACE_STORE,
+  Icon,
+  messageOf,
+  useMemberLook,
+  useService,
+  useStore,
+  WORKSPACE,
+} from '../../host';
+import { baseName, groupByFolder, groupByProject } from './folder-groups';
+import { lineRange, type MemoryPageTarget } from './memory-hash';
+import { MemoryCheckTools, MemorySyncTools } from './MemoryTools';
+import {
+  refreshClients,
+  refreshHealth,
+  refreshMagpie,
+  refreshSessions,
+  useMemory,
+  type MemoryBridge,
+} from './session';
+import './memory-page.css';
+
+export { lineRange, memoryHash, parseMemoryHash } from './memory-hash';
+export type { MemoryPageTarget } from './memory-hash';
+
+/** 窗口窄于 1280（和主界面的中档一致），右栏收成入口条；数值和样式表里的断点同一个。 */
+const MEDIUM_LAYOUT = '(max-width: 1279.98px)';
+
+/** 等记忆插件回话的上限：搜项目资料要读不少文件，留足时间；过了还没回就报原因，不一直转圈。 */
+const REPLY_TIMEOUT_MS = 30_000;
+const NO_REPLY = '记忆插件没回话：到设置里看它有没有被关掉，开着的话重开风再试';
+
+/** 地址里的一处位置写成一个键：同一个键已经打开过，就不再打开一遍。 */
+function targetKey(target: MemoryPageTarget): string {
+  return `${target.kind}:${target.value}:${target.line ?? ''}`;
+}
+
+interface RuleItem {
+  readonly name: string;
+  readonly path: string;
+  readonly description: string;
+}
+
+interface DocumentView {
+  readonly name: string;
+  readonly path: string;
+  readonly content: string;
+  readonly version: string;
+}
+
+interface SearchHit {
+  readonly name: string;
+  readonly path: string;
+  readonly line: number;
+  readonly lineText: string;
+}
+
+type MemoryState = NonNullable<ReturnType<typeof parseMemoryStateEvent>>['state'];
+type Dict = Record<string, unknown>;
+
+interface BlockDraft {
+  readonly label: string;
+  readonly content: string;
+  readonly expectedVersion: number;
+}
+
+/** 记忆页自己写的改动，操作者记成这个；改动日志里显示成「我」。 */
+const PAGE_ACTOR = 'memory-page';
+
+function isRecord(value: unknown): value is Dict {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function clock(value: number): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return '—';
+  return `${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+type NameOf = (id: string) => string;
+
+function actorText(actor: string, memberName: NameOf): string {
+  if (actor === PAGE_ACTOR || actor.startsWith('memory-panel-')) return '我';
+  return actor === '' ? '未知操作者' : memberName(actor);
+}
+
+/** 一块记忆归谁：成员私有、某个群的，还是各群共用；名字从群和成员名单里查，查不到才露编号。 */
+function scopeText(
+  block: Pick<MemoryBlock, 'scope' | 'groupId' | 'memberId'>,
+  groupName: NameOf,
+  memberName: NameOf,
+): string {
+  if (block.scope === 'member') return `${memberName(block.memberId)} 私有`;
+  return block.groupId === '' ? '各群共用' : `群「${groupName(block.groupId)}」`;
+}
+
+/** 文件在记忆文件夹里的位置，用斜杠写；不在里面就照原样给。 */
+function relativeTo(root: string, path: string): string {
+  const base = root.replace(/[\\/]+$/u, '').replace(/\\/gu, '/');
+  const full = path.replace(/\\/gu, '/');
+  if (base !== '' && full.toLocaleLowerCase().startsWith(base.toLocaleLowerCase() + '/')) {
+    return full.slice(base.length + 1);
+  }
+  return path;
+}
+
+function bytesText(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
+}
+
+/** 改动日志一句话：新写、清空，还是改了几行（按行号逐行比）。 */
+function changeSummary(change: MemoryChange): string {
+  if (change.beforeText === '') return '新写一条';
+  if (change.afterText === '') return '清空了';
+  const before = change.beforeText.split(/\r?\n/u);
+  const after = change.afterText.split(/\r?\n/u);
+  let changed = 0;
+  for (let index = 0; index < Math.max(before.length, after.length); index += 1) {
+    if (before[index] !== after[index]) changed += 1;
+  }
+  return changed === 0 ? '内容没变' : `改了 ${changed} 行`;
+}
+
+/** 改动日志第二排：写进去的第一行新内容，看一眼就知道改的是哪句。 */
+function changedLine(change: MemoryChange): string {
+  const before = change.beforeText.split(/\r?\n/u);
+  const after = change.afterText.split(/\r?\n/u);
+  return after.find((line, index) => line.trim() !== '' && line !== before[index]) ?? '';
+}
+
+/** 容量一行：已用 / 上限和一根细条；超过八成换警示色，百分比同时写出来，不只靠颜色表意。 */
+function CapacityRow({
+  label,
+  content,
+  capacity,
+}: {
+  readonly label: string;
+  readonly content: string;
+  readonly capacity: MemoryCapacity | null;
+}) {
+  const bytes = new TextEncoder().encode(content).length;
+  if (capacity === null) {
+    return (
+      <div className="memory-cap-row">
+        <span className="memory-cap-name">{label}</span>
+        <span className="num">{bytesText(bytes)}</span>
+      </div>
+    );
+  }
+  const lines = content === '' ? 0 : content.split(/\r?\n/u).length;
+  const bytePercent = capacity.limitBytes > 0 ? (bytes / capacity.limitBytes) * 100 : 0;
+  const linePercent = capacity.limitLines > 0 ? (lines / capacity.limitLines) * 100 : 0;
+  const byLines = linePercent > bytePercent;
+  const percent = Math.min(100, Math.round(Math.max(bytePercent, linePercent)));
+  const used = byLines
+    ? `${lines} / ${capacity.limitLines} 行`
+    : `${bytesText(bytes)} / ${bytesText(capacity.limitBytes)}`;
+  return (
+    <div className="memory-cap" data-warn={percent >= 80 ? 'true' : 'false'}>
+      <div className="memory-cap-row">
+        <span className="memory-cap-name">{label}</span>
+        <span className="num">{used}</span>
+      </div>
+      <div className="memory-cap-meter">
+        <div
+          className="memory-cap-bar"
+          role="meter"
+          aria-label={`${label} 已用容量`}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percent}
+        >
+          <span style={{ width: `${percent}%` }} />
+        </div>
+        <span className="num">{percent}%</span>
+      </div>
+    </div>
+  );
+}
+
+function isBlock(value: unknown): value is MemoryBlock {
+  return isRecord(value) && typeof value['id'] === 'string' && typeof value['content'] === 'string';
+}
+
+function isRule(value: unknown): value is RuleItem {
+  return isRecord(value) && typeof value['name'] === 'string' && typeof value['path'] === 'string';
+}
+
+/** 一份 MCP 服务器在记忆页的状态：写错的、关着的、派活时会接给风的。 */
+function mcpState(entry: UserMcpEntry): 'problem' | 'off' | 'on' {
+  if (entry.problem !== undefined) return 'problem';
+  return entry.enabled ? 'on' : 'off';
+}
+
+function mcpNote(entry: UserMcpEntry): string {
+  if (entry.problem !== undefined) return `用不了：${entry.problem}`;
+  const what =
+    entry.description ??
+    (entry.server === undefined
+      ? ''
+      : 'url' in entry.server
+        ? entry.server.url
+        : entry.server.command);
+  return entry.enabled ? what : `关着${what === '' ? '' : `：${what}`}`;
+}
+
+function isDocument(value: unknown): value is DocumentView {
+  return (
+    isRecord(value) &&
+    typeof value['path'] === 'string' &&
+    typeof value['content'] === 'string' &&
+    typeof value['version'] === 'string'
+  );
+}
+
+function isHit(value: unknown): value is SearchHit {
+  return isRecord(value) && typeof value['path'] === 'string' && typeof value['line'] === 'number';
+}
+
+/**
+ * 独立记忆管理页：三栏同屏，记忆块、规则、项目资料都在这里读、改、搜。
+ * 纸面头三个动作：「同步」展开同步到哪些 AI 客户端和远程仓库，「检查」展开规则体检、会话复查和
+ * Magpie 建议，「提交」把手上的改动写回去；没有改动时「提交」按不下去。
+ */
+export function MemoryPage({
+  bridge,
+  target,
+  onNavigate,
+  onBack,
+}: {
+  readonly bridge: MemoryBridge;
+  readonly target: MemoryPageTarget | null;
+  readonly onNavigate: (target: MemoryPageTarget) => void;
+  readonly onBack: () => void;
+}) {
+  const tools = useMemory(bridge);
+  const workspace = useService(WORKSPACE);
+  const groups = useStore(workspace?.store ?? EMPTY_WORKSPACE_STORE, (data) => data.groups);
+  const look = useMemberLook(workspace);
+  const memberName: NameOf = (id) => look(id).label;
+  const groupName: NameOf = (id) => groups.find((group) => group.id === id)?.name ?? id;
+  const [panel, setPanel] = useState<'check' | 'sync' | null>(null);
+  const [sideOpen, setSideOpen] = useState(false);
+  const railRef = useRef<HTMLButtonElement | null>(null);
+  const [blocks, setBlocks] = useState<readonly MemoryBlock[]>([]);
+  const [rules, setRules] = useState<readonly RuleItem[]>([]);
+  const [skills, setSkills] = useState<readonly RuleItem[]>([]);
+  const [mcp, setMcp] = useState<readonly UserMcpEntry[]>([]);
+  const [files, setFiles] = useState<readonly MemoryProjectFile[]>([]);
+  const [filesTruncated, setFilesTruncated] = useState(false);
+  const [rulesPath, setRulesPath] = useState('');
+  const [projectRoot, setProjectRoot] = useState('');
+  const [loadRules, setLoadRules] = useState(false);
+  const [selectedId, setSelectedId] = useState('');
+  const [draft, setDraft] = useState<BlockDraft | null>(null);
+  const [changes, setChanges] = useState<readonly MemoryChange[]>([]);
+  const [capacity, setCapacity] = useState<MemoryCapacity | null>(null);
+  const [blockConflict, setBlockConflict] = useState<MemoryBlock | null>(null);
+  const [document, setDocument] = useState<DocumentView | null>(null);
+  const [documentDraft, setDocumentDraft] = useState('');
+  const [conflictDocument, setConflictDocument] = useState<DocumentView | null>(null);
+  const [hits, setHits] = useState<readonly SearchHit[]>([]);
+  const [query, setQuery] = useState('');
+  const [fullQuery, setFullQuery] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [loading, setLoading] = useState(true);
+  const pending = useRef(new Map<string, (state: MemoryState) => void>());
+  const sequence = useRef(0);
+  const appliedTarget = useRef('');
+
+  useEffect(() => {
+    if (!sideOpen) return;
+    const media = window.matchMedia(MEDIUM_LAYOUT);
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      setSideOpen(false);
+      railRef.current?.focus();
+    };
+    const onWiden = (): void => {
+      if (!media.matches) setSideOpen(false);
+    };
+    window.addEventListener('keydown', onKey, true);
+    media.addEventListener('change', onWiden);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      media.removeEventListener('change', onWiden);
+    };
+  }, [sideOpen]);
+
+  /** 页面自己打开了哪一处，就把地址改成哪一处；先记下已打开，地址变了不会再开一遍。 */
+  const navigate = useCallback(
+    (next: MemoryPageTarget): void => {
+      appliedTarget.current = targetKey(next);
+      onNavigate(next);
+    },
+    [onNavigate],
+  );
+
+  useEffect(
+    () =>
+      bridge.subscribe((event: Dict) => {
+        if (event['type'] !== MEMORY_STATE_EVENT || event['pluginId'] !== 'memory') return;
+        const parsed = parseMemoryStateEvent(event);
+        if (parsed === null) return;
+        const requestId = parsed.state.requestId;
+        if (requestId === undefined) return;
+        const resolve = pending.current.get(requestId);
+        if (resolve === undefined) return;
+        pending.current.delete(requestId);
+        resolve(parsed.state);
+      }),
+    [bridge],
+  );
+
+  const run = useCallback(
+    (payload: Record<string, unknown>): Promise<MemoryState> => {
+      const requestId = `memory-page-${++sequence.current}`;
+      return new Promise((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          pending.current.delete(requestId);
+          reject(new Error(NO_REPLY));
+        }, REPLY_TIMEOUT_MS);
+        pending.current.set(requestId, (state) => {
+          window.clearTimeout(timer);
+          resolve(state);
+        });
+        void Promise.resolve(bridge.command({ ...payload, requestId })).catch((cause: unknown) => {
+          window.clearTimeout(timer);
+          pending.current.delete(requestId);
+          reject(new Error(messageOf(cause)));
+        });
+      });
+    },
+    [bridge],
+  );
+
+  const refreshBlocks = useCallback(async (): Promise<void> => {
+    try {
+      const state = await run({ op: 'list' });
+      setBlocks(state.blocks);
+      setFiles(state.files ?? []);
+      setFilesTruncated(state.filesTruncated === true);
+      setRulesPath(state.rulesPath ?? '');
+    } finally {
+      setLoading(false);
+    }
+  }, [run]);
+
+  const refreshRules = useCallback(async (): Promise<void> => {
+    if (rulesPath === '') return;
+    const state = await run({ op: 'listRules' });
+    setRules((state.rules ?? []).filter(isRule));
+    setProjectRoot(state.projectRoot ?? '');
+    // 技能放在同一个记忆文件夹的「技能」里，跟规则一起读。
+    const listed = await run({ op: 'listSkills' });
+    setSkills((listed.skills ?? []).filter(isRule));
+    // 「MCP」文件夹里每份服务器：派活起风时打开着的一起接给它，写错的在这里说清。
+    const servers = await run({ op: 'listMcp' });
+    setMcp(servers.mcp ?? []);
+  }, [rulesPath, run]);
+
+  useEffect(() => {
+    void refreshBlocks().catch((cause) => setError(messageOf(cause)));
+  }, [refreshBlocks]);
+  useEffect(() => {
+    void refreshRules().catch(() => undefined);
+  }, [refreshRules]);
+
+  // 「新对话带上规则」就是设置里的「加载记忆规则」：在这里开关和在设置页开关是同一项。
+  useEffect(() => {
+    let active = true;
+    void bridge
+      .getSettings()
+      .then((view) => {
+        if (active) setLoadRules(view.values['memory.loadRules'] === true);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [bridge]);
+  const toggleLoadRules = (): void => {
+    const next = !loadRules;
+    setLoadRules(next);
+    void Promise.resolve(bridge.patchSettings({ 'memory.loadRules': next })).catch(() => {
+      setLoadRules(!next);
+      setError('「新对话带上规则」没存上，请重试');
+    });
+  };
+
+  const loadChanges = useCallback(
+    async (blockId: string): Promise<void> => {
+      const state = await run({ op: 'capacity', blockId });
+      setChanges(state.code === undefined ? state.changes : []);
+      setCapacity(state.code === undefined ? (state.capacity ?? null) : null);
+    },
+    [run],
+  );
+
+  const selectBlock = useCallback(
+    (block: MemoryBlock): void => {
+      setSelectedId(block.id);
+      setDraft({ label: block.label, content: block.content, expectedVersion: block.version });
+      setBlockConflict(null);
+      setChanges([]);
+      setCapacity(null);
+      setDocument(null);
+      setDocumentDraft('');
+      setConflictDocument(null);
+      setNotice('');
+      navigate({ kind: 'block', value: block.id });
+      void loadChanges(block.id).catch(() => undefined);
+    },
+    [navigate, loadChanges],
+  );
+
+  /** 新建一块记忆：从「+ 新建」进来是空的，从检查里的建议进来带着那句话。先放跨群共用，起好名字再提交。 */
+  const startNewBlock = (label: string, content: string): void => {
+    setSelectedId('');
+    setDraft({ label, content, expectedVersion: 0 });
+    setBlockConflict(null);
+    setChanges([]);
+    setCapacity(null);
+    setDocument(null);
+    setDocumentDraft('');
+    setConflictDocument(null);
+    setError('');
+  };
+
+  const openDocument = useCallback(
+    async (kind: 'rule' | 'project', path: string): Promise<void> => {
+      const state = await run({ op: kind === 'rule' ? 'readRule' : 'readProjectFile', path });
+      if (state.code !== undefined || !isDocument(state.document)) {
+        setError(state.error ?? '文件读不到');
+        return;
+      }
+      setDocument(state.document);
+      setDocumentDraft(state.document.content);
+      setConflictDocument(null);
+      setSelectedId('');
+      setDraft(null);
+      setBlockConflict(null);
+      setChanges([]);
+      setCapacity(null);
+      setError('');
+      setNotice('');
+      navigate({ kind, value: path });
+    },
+    [navigate, run],
+  );
+
+  const editorRef = useRef<HTMLTextAreaElement | null>(null);
+  const pendingLine = useRef<number | null>(null);
+  useEffect(() => {
+    const key = target === null ? '' : targetKey(target);
+    if (target === null || appliedTarget.current === key) return;
+    appliedTarget.current = key;
+    pendingLine.current = target.line ?? null;
+    if (target.kind === 'block') {
+      const block = blocks.find((item) => item.id === target.value);
+      if (block !== undefined) selectBlock(block);
+      return;
+    }
+    void openDocument(target.kind, target.value).catch((cause) => setError(messageOf(cause)));
+  }, [target, blocks, selectBlock, openDocument]);
+
+  useEffect(() => {
+    const line = pendingLine.current;
+    const editor = editorRef.current;
+    if (line === null || editor === null || document === null) return;
+    pendingLine.current = null;
+    const { start, end } = lineRange(documentDraft, line);
+    editor.focus();
+    editor.setSelectionRange(start, end);
+    const lineHeight = Number.parseFloat(getComputedStyle(editor).lineHeight) || 20;
+    editor.scrollTop = Math.max(0, (line - 3) * lineHeight);
+  }, [document, documentDraft]);
+
+  // 左栏搜索框写的是「搜索记忆块」，就只筛记忆块；规则和项目资料照常全列。
+  const visibleBlocks = useMemo(() => {
+    const needle = query.trim().toLocaleLowerCase();
+    return blocks.filter((block) =>
+      [block.label, block.content, block.memberId].join('\n').toLocaleLowerCase().includes(needle),
+    );
+  }, [blocks, query]);
+
+  const currentBlock = blocks.find((item) => item.id === selectedId);
+  const isNewBlock = draft !== null && selectedId === '';
+
+  const saveBlock = async (): Promise<void> => {
+    if (draft === null) return;
+    if (isNewBlock && draft.label.trim() === '') {
+      setError('先给这块记忆起个名字');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const state = await run({
+        op: 'write',
+        scope: currentBlock?.scope ?? 'group',
+        groupId: currentBlock?.groupId ?? '',
+        memberId: currentBlock?.memberId ?? '',
+        label: isNewBlock ? draft.label.trim() : draft.label,
+        content: draft.content,
+        expectedVersion: draft.expectedVersion,
+        actor: PAGE_ACTOR,
+      });
+      if (state.code === 'memory-version-conflict' && isBlock(state.current)) {
+        // 版本对不上：手上的字不动，冲突条上说清别人改过，要不要换成最新版你自己点。
+        setBlockConflict(state.current);
+      } else if (state.code !== undefined) {
+        setError(state.error ?? '没写回去');
+      } else if (isBlock(state.block)) {
+        setSelectedId(state.block.id);
+        setDraft({
+          label: state.block.label,
+          content: state.block.content,
+          expectedVersion: state.block.version,
+        });
+        setBlocks(state.blocks);
+        setChanges(state.changes);
+        setCapacity(state.capacity ?? null);
+        setBlockConflict(null);
+        setNotice('已保存');
+        navigate({ kind: 'block', value: state.block.id });
+      }
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const undoBlock = async (): Promise<void> => {
+    if (currentBlock === undefined) return;
+    setBusy(true);
+    setError('');
+    try {
+      const state = await run({
+        op: 'undo',
+        blockId: currentBlock.id,
+        expectedVersion: currentBlock.version,
+        actor: PAGE_ACTOR,
+      });
+      if (state.code !== undefined) {
+        setError(state.error ?? '没撤成');
+      } else if (isBlock(state.block)) {
+        setDraft({
+          label: state.block.label,
+          content: state.block.content,
+          expectedVersion: state.block.version,
+        });
+        setBlocks(state.blocks);
+        setChanges(state.changes);
+        setCapacity(state.capacity ?? null);
+        setBlockConflict(null);
+        setNotice('已撤销，内容回到上一版');
+      }
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveDocument = async (): Promise<void> => {
+    if (document === null) return;
+    setBusy(true);
+    setError('');
+    try {
+      const state = await run({
+        op:
+          document.path === rulesPath || rules.some((rule) => rule.path === document.path)
+            ? 'writeRule'
+            : 'writeProjectFile',
+        path: document.path,
+        content: documentDraft,
+        documentVersion: document.version,
+      });
+      if (state.code === 'memory-file-version-conflict') {
+        setConflictDocument(isDocument(state.document) ? state.document : document);
+        return;
+      }
+      if (state.code !== undefined) {
+        setError(state.error ?? '没写回去');
+        return;
+      }
+      if (isDocument(state.document)) {
+        setDocument(state.document);
+        setDocumentDraft(state.document.content);
+        setConflictDocument(null);
+        setNotice('已保存');
+      }
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const search = async (): Promise<void> => {
+    if (fullQuery.trim() === '') return;
+    setBusy(true);
+    try {
+      const state = await run({ op: 'searchProjectFiles', query: fullQuery });
+      setHits((state.searchResults ?? []).filter(isHit));
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const togglePanel = (next: 'check' | 'sync'): void => {
+    if (panel === next) {
+      setPanel(null);
+      return;
+    }
+    setPanel(next);
+    if (next === 'check') {
+      refreshHealth();
+      refreshSessions();
+      refreshMagpie();
+    } else {
+      refreshClients();
+      void refreshBlocks().catch((cause) => setError(messageOf(cause)));
+    }
+  };
+
+  // 技能每份都叫 SKILL.md，标题写技能名；说明里的位置从记忆文件夹算起，不露整条本机路径。
+  const openSkill =
+    document === null ? undefined : skills.find((item) => item.path === document.path);
+  const documentKind =
+    openSkill !== undefined
+      ? '技能'
+      : document !== null && rules.some((rule) => rule.path === document.path)
+        ? '规则'
+        : '项目资料';
+  const editorTitle =
+    openSkill?.name ?? document?.name ?? (isNewBlock ? '新建记忆' : (draft?.label ?? ''));
+  const editorMeta = document
+    ? `${documentKind} · ${relativeTo(projectRoot, document.path)}`
+    : currentBlock !== undefined && draft !== null
+      ? `${scopeText(currentBlock, groupName, memberName)} · 改过 ${Math.max(0, draft.expectedVersion - 1)} 次 · 上次写 ${clock(currentBlock.updatedAt)}`
+      : isNewBlock
+        ? '各群共用 · 起好名字再提交'
+        : '还没有打开内容';
+  const currentContent = document === null ? (draft?.content ?? '') : documentDraft;
+  const setCurrentContent = (value: string): void => {
+    if (document === null) {
+      if (draft !== null) setDraft({ ...draft, content: value });
+    } else {
+      setDocumentDraft(value);
+    }
+  };
+  const lineCount = currentContent === '' ? 0 : currentContent.split(/\r?\n/).length;
+  const dirty =
+    document !== null
+      ? documentDraft !== document.content
+      : draft !== null &&
+        (currentBlock === undefined
+          ? draft.label.trim() !== '' || draft.content !== ''
+          : draft.content !== currentBlock.content || draft.label !== currentBlock.label);
+  const submitBlocked = !dirty || busy;
+
+  return (
+    <section className="memory-page" data-testid="memory-page" aria-label="记忆管理">
+      <header className="memory-page-head">
+        <button className="btn" type="button" onClick={onBack} data-testid="memory-back">
+          ← 返回
+        </button>
+        <strong>记忆管理</strong>
+        <span className="memory-page-sub">规则、记忆、项目资料</span>
+        <div className="memory-page-actions">
+          <button
+            className="btn"
+            type="button"
+            aria-expanded={panel === 'sync'}
+            data-testid="memory-sync"
+            onClick={() => togglePanel('sync')}
+          >
+            同步
+          </button>
+          <button
+            className="btn"
+            type="button"
+            aria-expanded={panel === 'check'}
+            data-testid="memory-check"
+            onClick={() => togglePanel('check')}
+          >
+            检查
+          </button>
+          <button
+            className={submitBlocked ? 'btn' : 'btn btn-primary'}
+            type="button"
+            aria-disabled={submitBlocked}
+            title={dirty ? undefined : '没有待提交的改动'}
+            onClick={() => {
+              if (submitBlocked) return;
+              void (document === null ? saveBlock() : saveDocument());
+            }}
+            data-testid="memory-submit"
+          >
+            提交
+          </button>
+        </div>
+      </header>
+      {conflictDocument !== null ? (
+        <div className="memory-conflict-bar" role="alert" data-testid="memory-conflict">
+          文件在打开后被别人改过，你手上的不是最新版，没有覆盖。
+          <button
+            className="link-btn"
+            type="button"
+            onClick={() => {
+              setDocument(conflictDocument);
+              setDocumentDraft(conflictDocument.content);
+              setConflictDocument(null);
+            }}
+          >
+            看它的版本
+          </button>
+          <button className="link-btn" type="button" onClick={() => setConflictDocument(null)}>
+            用我的版本
+          </button>
+        </div>
+      ) : null}
+      {blockConflict !== null ? (
+        <div className="memory-conflict-bar" role="alert" data-testid="memory-block-conflict">
+          这块记忆在你打开后被别人改过，你手上的字没有覆盖上去。
+          <button className="link-btn" type="button" onClick={() => selectBlock(blockConflict)}>
+            换成最新版
+          </button>
+        </div>
+      ) : null}
+      {error !== '' ? (
+        <div className="memory-error-bar" role="alert" data-testid="memory-error">
+          {error}
+        </div>
+      ) : null}
+      <div className="memory-page-grid">
+        <aside className="memory-page-left" aria-label="记忆与规则">
+          <label className="memory-search-field">
+            <Icon name="search" small />
+            <input
+              className="memory-side-search"
+              type="search"
+              aria-label="搜索记忆块"
+              placeholder="搜索记忆块"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              data-testid="memory-page-search"
+            />
+          </label>
+          <div className="memory-side-section">
+            <div className="memory-side-title">
+              <span>记忆块</span>
+              <button
+                className="link-btn"
+                type="button"
+                data-testid="memory-new"
+                onClick={() => startNewBlock('', '')}
+              >
+                + 新建
+              </button>
+            </div>
+            {loading ? <div className="memory-skeleton" /> : null}
+            {!loading && visibleBlocks.length === 0 ? (
+              <p className="memory-empty-line">
+                {blocks.length === 0 ? '还没有记忆块' : `没有记忆块含「${query.trim()}」`}
+              </p>
+            ) : null}
+            {visibleBlocks.map((block) => (
+              <button
+                className={`memory-item${selectedId === block.id ? ' is-active' : ''}`}
+                type="button"
+                key={block.id}
+                data-testid="memory-page-block"
+                data-block-id={block.id}
+                onClick={() => selectBlock(block)}
+              >
+                <span className="memory-item-name">{block.label}</span>
+                <span className="memory-item-meta">
+                  {scopeText(block, groupName, memberName)} · {clock(block.updatedAt)}
+                </span>
+              </button>
+            ))}
+          </div>
+          <div className="memory-side-section">
+            <div className="memory-side-title">规则</div>
+            <label className="memory-isolate">
+              <input
+                type="checkbox"
+                checked={loadRules}
+                onChange={toggleLoadRules}
+                data-testid="memory-load-rules"
+              />
+              新对话带上规则
+            </label>
+            {rulesPath === '' ? (
+              <p className="memory-empty-line">还没指定规则放在哪，到设置「记忆」里选</p>
+            ) : null}
+            {groupByFolder(rules).map((group) => (
+              <div className="memory-rule-group" key={group.folder}>
+                {group.folder === '' ? null : (
+                  <div className="memory-folder-title">{group.folder}</div>
+                )}
+                {group.items.map((rule) => (
+                  <div className="memory-rule-item" key={rule.path} data-testid="memory-rule-item">
+                    <button
+                      className="memory-rule-open"
+                      type="button"
+                      title={rule.name}
+                      onClick={() =>
+                        void openDocument('rule', rule.path).catch((cause) =>
+                          setError(messageOf(cause)),
+                        )
+                      }
+                    >
+                      <span>{baseName(rule.name)}</span>
+                      <small>{rule.description}</small>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+          <div className="memory-side-section">
+            <div className="memory-side-title">技能</div>
+            {rulesPath !== '' && skills.length === 0 ? (
+              <p className="memory-empty-line">「技能」文件夹里还没有技能</p>
+            ) : null}
+            {skills.map((skill) => (
+              <div className="memory-rule-item" key={skill.path} data-testid="memory-skill-item">
+                <button
+                  className="memory-rule-open"
+                  type="button"
+                  title={skill.description}
+                  onClick={() =>
+                    void openDocument('project', skill.path).catch((cause) =>
+                      setError(messageOf(cause)),
+                    )
+                  }
+                >
+                  <span>{skill.name}</span>
+                  <small>{skill.description}</small>
+                </button>
+              </div>
+            ))}
+          </div>
+          <div className="memory-side-section" data-testid="memory-mcp">
+            <div className="memory-side-title">MCP</div>
+            {rulesPath !== '' && mcp.length === 0 ? (
+              <p className="memory-empty-line">「MCP」文件夹里还没有服务器</p>
+            ) : null}
+            {mcp.map((entry) => (
+              <div
+                className="memory-rule-item memory-mcp-item"
+                key={entry.file}
+                title={entry.file}
+                data-testid="memory-mcp-item"
+                data-state={mcpState(entry)}
+              >
+                <span>{entry.name ?? entry.file}</span>
+                <small>{mcpNote(entry)}</small>
+              </div>
+            ))}
+          </div>
+          <div className="memory-side-section">
+            <div className="memory-side-title">项目资料</div>
+            {groupByProject(files, MEMORY_PROJECTS_DIR_NAME).map((group) => {
+              const buttons = group.items.map(({ item, label }) => (
+                <button
+                  className="memory-project-item"
+                  type="button"
+                  key={item.path}
+                  title={item.name}
+                  data-testid="memory-page-file"
+                  onClick={() =>
+                    void openDocument('project', item.path).catch((cause) =>
+                      setError(messageOf(cause)),
+                    )
+                  }
+                >
+                  {label}
+                </button>
+              ));
+              // 每个项目一组、默认收起：几百份资料也只占几行，点开哪个项目看哪个。
+              return group.project === '' ? (
+                <Fragment key="">{buttons}</Fragment>
+              ) : (
+                <details className="memory-project-group" key={group.project}>
+                  <summary>
+                    <span>{group.project}</span>
+                    <small>{group.items.length} 份</small>
+                  </summary>
+                  {buttons}
+                </details>
+              );
+            })}
+            {filesTruncated ? (
+              <p className="memory-empty-line">资料太多，只列了一部分；别的用右边的全文搜索找</p>
+            ) : null}
+          </div>
+        </aside>
+
+        <main className="memory-sheet" aria-label="当前内容">
+          <div className="memory-sheet-head">
+            <div className="memory-sheet-title">
+              <h2>{editorTitle || '还没有打开内容'}</h2>
+              <p>{editorMeta}</p>
+            </div>
+            {currentBlock !== undefined && currentBlock.version > 1 ? (
+              <button
+                className="link-btn"
+                type="button"
+                disabled={busy}
+                data-testid="memory-undo"
+                onClick={() => void undoBlock()}
+              >
+                回到上一版
+              </button>
+            ) : null}
+          </div>
+          {panel === 'check' ? (
+            <MemoryCheckTools
+              bridge={bridge}
+              state={tools}
+              onSuggest={(text, label) => {
+                startNewBlock(label, text);
+                setNotice('已把建议填进新记忆，确认后点提交');
+              }}
+            />
+          ) : null}
+          {panel === 'sync' ? <MemorySyncTools bridge={bridge} state={tools} /> : null}
+          {draft === null && document === null ? (
+            <div className="memory-sheet-empty">选择一条记忆、规则或项目资料，也可以新建一块。</div>
+          ) : (
+            <>
+              {isNewBlock ? (
+                <label className="memory-new-label">
+                  名称
+                  <input
+                    className="settings-control"
+                    value={draft.label}
+                    placeholder="例如 工作习惯"
+                    data-testid="memory-label"
+                    onChange={(event) => setDraft({ ...draft, label: event.target.value })}
+                  />
+                </label>
+              ) : null}
+              <textarea
+                ref={editorRef}
+                className="memory-editor-input"
+                aria-label="Markdown 正文"
+                data-testid="memory-doc-content"
+                value={currentContent}
+                onChange={(event) => setCurrentContent(event.target.value)}
+              />
+              <div className="memory-statusbar">
+                <span>
+                  <span className="num" data-testid="memory-line-count">
+                    {lineCount} 行
+                  </span>
+                  {' · '}
+                  {dirty ? '有改动还没提交' : '没有待提交的改动'}
+                </span>
+                <span role="status" data-testid="memory-notice">
+                  {busy ? '正在写回…' : notice}
+                </span>
+              </div>
+            </>
+          )}
+        </main>
+
+        <button
+          ref={railRef}
+          type="button"
+          className="memory-page-rail"
+          aria-expanded={sideOpen}
+          aria-controls="memory-page-right"
+          data-testid="memory-side-rail"
+          onClick={() => setSideOpen(!sideOpen)}
+        >
+          <span className="rail-icon" aria-hidden="true">
+            <Icon name="list" />
+          </span>
+          <span className="rail-text">容量与搜索</span>
+        </button>
+        <div
+          className="memory-page-overlay"
+          hidden={!sideOpen}
+          onClick={() => setSideOpen(false)}
+        />
+        <aside
+          id="memory-page-right"
+          className="memory-page-right"
+          data-open={sideOpen ? 'true' : 'false'}
+          aria-label="容量与搜索"
+        >
+          <div className="memory-side-title">容量</div>
+          {draft === null ? (
+            <p className="memory-empty-line">—</p>
+          ) : (
+            <CapacityRow
+              label={draft.label || '未命名'}
+              content={draft.content}
+              capacity={capacity}
+            />
+          )}
+          <div className="memory-side-title">全文搜索</div>
+          <div className="memory-fullsearch">
+            <label className="memory-search-field">
+              <Icon name="search" small />
+              <input
+                className="memory-side-search"
+                type="search"
+                aria-label="全文搜索项目资料"
+                placeholder="搜项目资料正文"
+                value={fullQuery}
+                onChange={(event) => setFullQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') void search();
+                }}
+              />
+            </label>
+            <button
+              className="btn"
+              type="button"
+              onClick={() => void search()}
+              data-testid="memory-full-search"
+            >
+              搜索
+            </button>
+          </div>
+          <ul className="memory-search-hits" data-testid="memory-search-hits">
+            {hits.map((hit) => (
+              <li key={`${hit.path}:${hit.line}`}>
+                <button
+                  className="link-btn"
+                  type="button"
+                  onClick={() =>
+                    void openDocument('project', hit.path).then(() => {
+                      setSideOpen(false);
+                      const area = window.document.querySelector<HTMLTextAreaElement>(
+                        '[data-testid="memory-doc-content"]',
+                      );
+                      if (area !== null) {
+                        const offset =
+                          area.value
+                            .split(/\r?\n/)
+                            .slice(0, hit.line - 1)
+                            .join('\n').length + (hit.line > 1 ? 1 : 0);
+                        area.focus();
+                        area.setSelectionRange(
+                          offset,
+                          Math.min(offset + hit.lineText.length, area.value.length),
+                        );
+                      }
+                    })
+                  }
+                >
+                  {hit.name}:{hit.line} {hit.lineText}
+                </button>
+              </li>
+            ))}
+          </ul>
+          <div className="memory-side-title">改动日志</div>
+          {changes.length === 0 ? (
+            <p className="memory-empty-line">
+              {currentBlock === undefined ? '选一块记忆看它改过几次' : '还没有改动'}
+            </p>
+          ) : (
+            <ol className="memory-change-list" data-testid="memory-changes">
+              {[...changes]
+                .sort((left, right) => right.version - left.version)
+                .slice(0, 20)
+                .map((change) => (
+                  <li key={change.id} className="memory-change">
+                    <span className="memory-change-head">
+                      <span className="num">{clock(change.createdAt)}</span>
+                      <strong>{actorText(change.actor, memberName)}</strong>
+                      <span>{changeSummary(change)}</span>
+                      <span className="memory-change-version num">v{change.version}</span>
+                    </span>
+                    {changedLine(change) === '' ? null : (
+                      <code className="memory-change-line">{changedLine(change)}</code>
+                    )}
+                  </li>
+                ))}
+            </ol>
+          )}
+        </aside>
+      </div>
+    </section>
+  );
+}

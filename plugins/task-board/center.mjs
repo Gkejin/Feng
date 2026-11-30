@@ -1,0 +1,1128 @@
+/**
+ * 任务中心的状态机：纯函数，不碰文件、不起进程。插件层负责存盘、发事件、接派活和工作副本。
+ * 调度拆活、辅助蜂群一次领一件、交了验收过才算完；
+ * 只有调度能改任务，辅助蜂群只能领、续、交、报卡住；同一批文件同时只有一件在做。
+ */
+
+/** 状态：待领、在做、已交（等验收）、通过、卡住、待重排、失联、作废。 */
+export const STATUS = Object.freeze({
+  open: 'open',
+  claimed: 'claimed',
+  submitted: 'submitted',
+  accepted: 'accepted',
+  stuck: 'stuck',
+  replan: 'replan',
+  lost: 'lost',
+  cancelled: 'cancelled',
+});
+
+export const STATUS_LABELS = Object.freeze({
+  open: '待领',
+  claimed: '在做',
+  submitted: '已交',
+  accepted: '通过',
+  stuck: '卡住',
+  replan: '待重排',
+  lost: '失联',
+  cancelled: '作废',
+});
+
+/** 领到以后多久没续就算失联：续租由辅助蜂群的任何一次调用、或派活看到会话还在跑时自动做。 */
+export const LEASE_MS = 30 * 60_000;
+/** 验收不过几次就不再退回原人，等调度换人或拆细（用户 2026-11-28 定的特殊情况表：两次）。 */
+export const MAX_REJECTS = 2;
+/** 会话起不来、没登录、额度用完、中途崩这类失败，换人换模型重试几次后等调度重排。 */
+export const MAX_SESSION_FAILURES = 3;
+/** 调度（群里的主脑）多久没动静就在界面上标「主脑不在」：在做的照做，交了的排着等它回来验。 */
+export const SCHEDULER_AWAY_MS = 30 * 60_000;
+
+import { resolve } from 'node:path';
+import { diffText, safeRelativePath } from '@feng/contracts';
+
+const FINAL = new Set([STATUS.accepted, STATUS.cancelled]);
+/** 占着写范围的状态：在做和已交等验收的都占着，验收过了或退回放开前别人不能改同一批文件。 */
+const HOLDING = new Set([STATUS.claimed, STATUS.submitted]);
+const EDITABLE_FIELDS = [
+  'title',
+  'goal',
+  'repoPath',
+  'writeScope',
+  'readOnly',
+  'steps',
+  'verify',
+  'stopWhen',
+  'notes',
+  'dependsOn',
+  'order',
+  'pinnedMember',
+  'sessionPolicy',
+  'taskType',
+];
+const SESSION_POLICIES = new Set(['auto', 'new', 'continue']);
+
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function str(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function strings(value) {
+  return Array.isArray(value)
+    ? value
+        .filter((item) => typeof item === 'string' && item.trim() !== '')
+        .map((item) => item.trim())
+    : [];
+}
+
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+/** 路径统一成正斜杠、去掉开头的 ./ 和结尾的 /、Windows 上不分大小写；空串表示整个仓库。 */
+export function normalizeScopePath(path) {
+  return String(path)
+    .replaceAll('\\', '/')
+    .replace(/^\.\/+/u, '')
+    .replace(/\/+$/u, '')
+    .toLowerCase();
+}
+
+function within(path, scope) {
+  return scope === '' || scope === '*' || path === scope || path.startsWith(`${scope}/`);
+}
+
+/** 两份写范围有没有交集：同一个仓库里，一方是另一方本身或上级目录就算撞。 */
+export function scopesOverlap(a, b) {
+  if (normalizeScopePath(a.repoPath ?? '') !== normalizeScopePath(b.repoPath ?? '')) return false;
+  const left = (a.writeScope ?? []).map(normalizeScopePath);
+  const right = (b.writeScope ?? []).map(normalizeScopePath);
+  return left.some((x) => right.some((y) => within(x, y) || within(y, x)));
+}
+
+/** 改了的文件里，哪些不在写范围内。 */
+export function outOfScope(task, changedFiles) {
+  const scope = (task.writeScope ?? []).map(normalizeScopePath);
+  return changedFiles.filter(
+    (file) => !scope.some((entry) => within(normalizeScopePath(file), entry)),
+  );
+}
+
+/**
+ * 交付产物和差异只收派活程序从工作目录核过的；状态机再核一遍相对路径、写范围和实际位置。
+ * 老存档／老调用没有这两个字段时按空清单走，验收过的旧任务照样能看。
+ */
+function deliveryOf(task, record, changedFiles) {
+  const root = task.workspace?.path || task.repoPath || '';
+  const changed = new Set(changedFiles.map(normalizeScopePath));
+  const seen = new Set();
+  const artifacts = [];
+  for (const item of Array.isArray(record.artifacts) ? record.artifacts : []) {
+    if (!isRecord(item)) return { error: '产物清单格式不对' };
+    const path = safeRelativePath(str(item.path));
+    if (path === '') return { error: '产物路径必须是工作目录内的相对路径' };
+    if (seen.has(normalizeScopePath(path))) return { error: `产物重复：${path}` };
+    seen.add(normalizeScopePath(path));
+    if (!changed.has(normalizeScopePath(path))) return { error: `产物不在改动清单里：${path}` };
+    const outside = task.readOnly ? [path] : outOfScope(task, [path]);
+    if (outside.length > 0) return { error: `产物不在写范围内：${path}` };
+    const expected = resolve(root, ...path.split('/'));
+    const absolutePath = str(item.absolutePath);
+    if (root === '' || absolutePath === '' || resolve(absolutePath) !== expected) {
+      return { error: `产物位置和工作目录不一致：${path}` };
+    }
+    artifacts.push({
+      path,
+      absolutePath,
+      type: str(item.type) || '文件',
+      description: str(item.description) || '程序从工作目录收集的新产物',
+    });
+  }
+  const diffs = {};
+  let remaining = 256_000;
+  for (const [file, value] of Object.entries(isRecord(record.diffs) ? record.diffs : {})) {
+    const path = safeRelativePath(file);
+    if (path === '' || !changed.has(normalizeScopePath(path))) {
+      return { error: `差异不在改动清单里：${file}` };
+    }
+    if (typeof value !== 'string') return { error: `差异格式不对：${path}` };
+    const limited = diffText(value, remaining);
+    diffs[path] = limited.text;
+    remaining -= limited.text.length;
+  }
+  return { artifacts, diffs };
+}
+
+/** 编号里的序号（t12 → 12）；不是这种写法的算 0。 */
+function seqOfId(id) {
+  const match = /^t(\d+)$/u.exec(String(id));
+  return match === null ? 0 : Number(match[1]);
+}
+
+/**
+ * 从存档建任务中心。reservedIds：存档里读不出来的那几件的编号，新任务不许再用，免得盖掉它们。
+ * 序号取存的序号和已有编号里最大的那个，存的序号丢了也不会撞号。
+ */
+export function createCenter(snapshot = {}) {
+  const tasks = new Map();
+  for (const task of Array.isArray(snapshot.tasks) ? snapshot.tasks : []) {
+    if (isRecord(task) && typeof task.id === 'string') tasks.set(task.id, clone(task));
+  }
+  const reserved = strings(snapshot.reservedIds);
+  const highest = Math.max(0, ...[...tasks.keys(), ...reserved].map(seqOfId));
+  return {
+    seq: Math.max(Number.isFinite(snapshot.seq) ? snapshot.seq : 0, highest),
+    reservedIds: new Set(reserved),
+    tasks,
+    paused: snapshot.paused === true,
+    schedulerSeenAt: Number.isFinite(snapshot.schedulerSeenAt) ? snapshot.schedulerSeenAt : 0,
+  };
+}
+
+/** 存盘用的整份快照：任务、序号、暂停、调度最后一次露面。 */
+export function snapshotOf(center) {
+  return {
+    seq: center.seq,
+    tasks: [...center.tasks.values()].map(clone),
+    paused: center.paused,
+    schedulerSeenAt: center.schedulerSeenAt,
+  };
+}
+
+function childrenOf(center, id) {
+  return [...center.tasks.values()].filter((task) => task.parentId === id);
+}
+
+function isLeaf(center, task) {
+  return !childrenOf(center, task.id).some((child) => child.status !== STATUS.cancelled);
+}
+
+function fail(error, extra = {}) {
+  return { ok: false, error, events: [], changed: [], ...extra };
+}
+
+function done(task, events, changed = [task]) {
+  return {
+    ok: true,
+    error: '',
+    task: clone(task),
+    events,
+    changed: changed.map((item) => item.id),
+  };
+}
+
+function event(taskId, actor, kind, text, now) {
+  return { taskId, actor: actorLabel(actor), kind, text, at: now };
+}
+
+function actorLabel(actor) {
+  const role = str(actor?.role);
+  const member = str(actor?.memberId);
+  return member === '' ? role : `${member}（${roleLabel(role)}）`;
+}
+
+function roleLabel(role) {
+  return role === 'scheduler'
+    ? '调度'
+    : role === 'executor'
+      ? '执行'
+      : role === 'dispatcher'
+        ? '派活'
+        : role === 'user'
+          ? '用户'
+          : '程序';
+}
+
+/**
+ * 只有调度能改任务；派活程序替辅助蜂群领、续、交、报失败。角色由 MCP 按会话定：
+ * 任务中心派出去的会话只拿辅助蜂群工具，调度身份是群里的主脑，谁当主脑在建群时选。
+ */
+function checkRole(center, actor, allowed) {
+  const role = str(actor?.role);
+  if (!allowed.includes(role)) {
+    return `${roleLabel(role)}不能做这件事，只有${allowed.map(roleLabel).join('、')}能做`;
+  }
+  return '';
+}
+
+function touchScheduler(center, actor, now) {
+  if (str(actor?.role) === 'scheduler') center.schedulerSeenAt = now;
+}
+
+/** 依赖成不成环：从新依赖出发顺着依赖往下走，走回自己就是环。 */
+function makesCycle(center, taskId, dependsOn) {
+  const seen = new Set();
+  const stack = [...dependsOn];
+  while (stack.length > 0) {
+    const id = stack.pop();
+    if (id === taskId) return true;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    stack.push(...(center.tasks.get(id)?.dependsOn ?? []));
+  }
+  return false;
+}
+
+/**
+ * 缺目标、步骤、怎么验，或改代码却没写范围，就不让发布：需求含糊先问清楚再派
+ * （用户 2026-11-28 的派活设置：思考能力很弱的模型照着也能做好）。
+ */
+function missingFields(task) {
+  const missing = [];
+  if (task.title === '') missing.push('标题');
+  if (task.goal === '') missing.push('要做成什么');
+  if (task.steps.length === 0) missing.push('步骤');
+  if (task.verify === '') missing.push('怎么验');
+  if (!task.readOnly && task.writeScope.length === 0)
+    missing.push('改哪些文件（只读的活写 readOnly）');
+  return missing;
+}
+
+function applyFields(task, input) {
+  for (const field of EDITABLE_FIELDS) {
+    if (!(field in input)) continue;
+    const value = input[field];
+    if (field === 'writeScope' || field === 'steps' || field === 'dependsOn') {
+      task[field] = strings(value);
+    } else if (field === 'readOnly') {
+      task.readOnly = value === true;
+    } else if (field === 'order') {
+      task.order = Number.isFinite(value) ? value : task.order;
+    } else if (field === 'sessionPolicy') {
+      task.sessionPolicy = SESSION_POLICIES.has(value) ? value : 'auto';
+    } else {
+      task[field] = str(value);
+    }
+  }
+}
+
+function checkDependsOn(center, task) {
+  for (const id of task.dependsOn) {
+    if (id === task.id) return '不能依赖自己';
+    if (!center.tasks.has(id)) return `依赖的任务 ${id} 不存在`;
+  }
+  if (makesCycle(center, task.id, task.dependsOn)) return '依赖成了环：顺着依赖走会走回这件';
+  return '';
+}
+
+export function publish(center, actor, input, now) {
+  const denied = checkRole(center, actor, ['scheduler']);
+  if (denied !== '') return fail(denied);
+  touchScheduler(center, actor, now);
+  const record = isRecord(input) ? input : {};
+  const parentId = str(record.parentId);
+  const parent = parentId === '' ? null : (center.tasks.get(parentId) ?? null);
+  if (parentId !== '' && parent === null) return fail(`上级任务 ${parentId} 不存在`);
+  if (parent !== null && FINAL.has(parent.status)) {
+    return fail(`上级任务已经${STATUS_LABELS[parent.status]}，不能往下拆`);
+  }
+  if (parent !== null && HOLDING.has(parent.status)) {
+    return fail('上级任务正有人在做，先作废它或等交回，再往下拆');
+  }
+  center.seq += 1;
+  const task = {
+    id: str(record.id) || `t${center.seq}`,
+    parentId,
+    title: '',
+    goal: '',
+    repoPath: parent?.repoPath ?? '',
+    writeScope: [],
+    readOnly: false,
+    steps: [],
+    verify: '',
+    stopWhen: '',
+    notes: '',
+    dependsOn: [],
+    order: center.seq,
+    pinnedMember: '',
+    sessionPolicy: 'auto',
+    taskType: '未分类',
+    status: STATUS.open,
+    version: 1,
+    versionNote: '',
+    attempt: 0,
+    failures: [],
+    claim: null,
+    workspace: null,
+    merge: null,
+    lastMemberId: '',
+    lastSessionId: '',
+    submission: null,
+    review: null,
+    stuckReason: '',
+    cancelReason: '',
+    createdAt: now,
+    updatedAt: now,
+    startedAt: null,
+    finishedAt: null,
+    segmentStartedAt: null,
+    activeMs: 0,
+    usage: {
+      input: 0,
+      contextSize: 0,
+      cost: 0,
+      currency: '',
+      tokenReported: false,
+      costReported: false,
+      estimated: false,
+    },
+  };
+  if (center.tasks.has(task.id) || center.reservedIds?.has(task.id)) {
+    return fail(`任务编号 ${task.id} 已经有了`);
+  }
+  applyFields(task, record);
+  const missing = missingFields(task);
+  // 有下级的上级任务只是个分组，不领不做，不要求步骤和怎么验；最小的那层才要写全。
+  if (record.container !== true && missing.length > 0) {
+    return fail(`任务写得不够清楚，不能发布：缺${missing.join('、')}`);
+  }
+  task.container = record.container === true;
+  const cycle = checkDependsOn(center, task);
+  if (cycle !== '') return fail(cycle);
+  center.tasks.set(task.id, task);
+  const events = [event(task.id, actor, 'published', `发布「${task.title}」`, now)];
+  if (parent !== null && parent.status === STATUS.open && !parent.container) {
+    parent.container = true;
+    parent.updatedAt = now;
+    events.push(event(parent.id, actor, 'split', `拆出下级「${task.title}」`, now));
+    return done(task, events, [task, parent]);
+  }
+  return done(task, events);
+}
+
+export function edit(center, actor, input, now) {
+  const denied = checkRole(center, actor, ['scheduler']);
+  if (denied !== '') return fail(denied);
+  touchScheduler(center, actor, now);
+  const record = isRecord(input) ? input : {};
+  const task = center.tasks.get(str(record.taskId));
+  if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
+  if (FINAL.has(task.status)) return fail(`这件已经${STATUS_LABELS[task.status]}，不能再改`);
+  const note = str(record.note);
+  if (note === '') return fail('改任务要写一句改了什么，交回时要拿它告诉辅助蜂群');
+  const changes = isRecord(record.changes) ? record.changes : {};
+  const next = clone(task);
+  applyFields(next, changes);
+  const missing = next.container ? [] : missingFields(next);
+  if (missing.length > 0) return fail(`改完还缺${missing.join('、')}，不能这样改`);
+  const cycle = checkDependsOn(center, next);
+  if (cycle !== '') return fail(cycle);
+  if (HOLDING.has(task.status) && next.claim !== null) {
+    // 别人正在做：新范围撞上别的在做的活就不让改，免得两个人改同一批文件。
+    const clash = [...center.tasks.values()].find(
+      (other) => other.id !== task.id && HOLDING.has(other.status) && scopesOverlap(next, other),
+    );
+    if (clash !== undefined) return fail(`改后的写范围和在做的「${clash.title}」撞了`);
+  }
+  Object.assign(task, next, {
+    version: task.version + 1,
+    versionNote: note,
+    updatedAt: now,
+  });
+  const events = [event(task.id, actor, 'edited', `改成第 ${task.version} 版：${note}`, now)];
+  if (
+    task.status === STATUS.stuck ||
+    task.status === STATUS.replan ||
+    task.status === STATUS.lost
+  ) {
+    // 调度改写完（拆细、补位置），放回队里等人领。
+    task.status = STATUS.open;
+    task.claim = null;
+    events.push(event(task.id, actor, 'requeued', '改写后放回队里', now));
+  } else if (task.status === STATUS.submitted) {
+    // 交上来的是旧版本：退回原人原会话，照新版本补做。
+    task.status = STATUS.claimed;
+    task.claim = { ...task.claim, version: task.version, leaseUntil: now + LEASE_MS };
+    events.push(
+      event(
+        task.id,
+        actor,
+        'returned_stale',
+        `需求改了，退回照第 ${task.version} 版补做：${note}`,
+        now,
+      ),
+    );
+  }
+  return done(task, events);
+}
+
+export function cancel(center, actor, input, now) {
+  const denied = checkRole(center, actor, ['scheduler']);
+  if (denied !== '') return fail(denied);
+  touchScheduler(center, actor, now);
+  const record = isRecord(input) ? input : {};
+  const task = center.tasks.get(str(record.taskId));
+  if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
+  const reason = str(record.reason);
+  if (reason === '') return fail('作废要写原因');
+  if (task.status === STATUS.accepted) return fail('已经验收通过的不能作废');
+  const changed = [];
+  const events = [];
+  const stack = [task];
+  while (stack.length > 0) {
+    const item = stack.pop();
+    stack.push(...childrenOf(center, item.id));
+    if (FINAL.has(item.status)) continue;
+    closeSegment(item, now);
+    item.status = STATUS.cancelled;
+    item.finishedAt = now;
+    item.cancelReason = reason;
+    item.claim = null;
+    item.updatedAt = now;
+    changed.push(item);
+    events.push(
+      event(
+        item.id,
+        actor,
+        'cancelled',
+        item === task ? `作废：${reason}` : `上级作废，跟着作废`,
+        now,
+      ),
+    );
+  }
+  return done(task, events, changed);
+}
+
+/**
+ * 这件算不算彻底做完：通过了，改动也并回去了（没有工作副本的不用并）；上级要下级都做完。
+ * 排在它后面的要等到这一步，免得从还没并进改动的旧代码上接着做。
+ */
+function settled(center, task) {
+  if (task === undefined || task.status !== STATUS.accepted) return false;
+  if (task.merge !== null && task.merge !== undefined && task.merge.status !== 'merged')
+    return false;
+  return childrenOf(center, task.id).every(
+    (child) => child.status === STATUS.cancelled || settled(center, child),
+  );
+}
+
+/** 依赖都做完了、写范围没被占、没暂停、点名点的是它，才轮得到它领。 */
+export function blockedReason(center, task, memberId = '') {
+  if (center.paused) return '暂停中';
+  if (task.status !== STATUS.open) return STATUS_LABELS[task.status];
+  if (task.container || !isLeaf(center, task)) return '有下级，领下级';
+  if (task.pinnedMember !== '' && memberId !== '' && task.pinnedMember !== memberId) {
+    return `点名给 ${task.pinnedMember}`;
+  }
+  const voided = task.dependsOn.filter((id) => center.tasks.get(id)?.status === STATUS.cancelled);
+  if (voided.length > 0) {
+    return `前面的 ${voided.join('、')} 作废了，等主脑改掉这条依赖或一起作废`;
+  }
+  const waiting = task.dependsOn.filter((id) => !settled(center, center.tasks.get(id)));
+  if (waiting.length > 0) return `等前面的 ${waiting.join('、')} 通过并把改动并回去`;
+  const clash = [...center.tasks.values()].find(
+    (other) => other.id !== task.id && HOLDING.has(other.status) && scopesOverlap(task, other),
+  );
+  if (clash !== undefined) return `文件被「${clash.title}」占着`;
+  return '';
+}
+
+function sortedOpen(center) {
+  return [...center.tasks.values()]
+    .filter((task) => task.status === STATUS.open)
+    .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
+}
+
+/**
+ * 刚通过的这件之后，哪件接着在同一个会话里做：排在它后面（依赖它）、轮得到这个成员、调度没要新会话。
+ * 「接着」（continue）一律接；「看情况」（auto）要同一个仓库、都只读或写同一批文件，上下文缓存才用得上。
+ */
+export function followUpOf(center, taskId, memberId) {
+  const finished = center.tasks.get(taskId);
+  if (finished === undefined || finished.status !== STATUS.accepted) return null;
+  const sameRepo = (task) =>
+    normalizeScopePath(task.repoPath) === normalizeScopePath(finished.repoPath);
+  // 换了仓库就不接：会话的工作目录还在上一个仓库里。
+  const reusable = (task) =>
+    sameRepo(task) &&
+    (task.sessionPolicy === 'continue' ||
+      (task.readOnly && finished.readOnly) ||
+      scopesOverlap(task, finished));
+  return (
+    sortedOpen(center).find(
+      (task) =>
+        task.dependsOn.includes(taskId) &&
+        task.sessionPolicy !== 'new' &&
+        blockedReason(center, task, memberId) === '' &&
+        !task.failures.some((failure) => failure.memberId === memberId && failure.final) &&
+        reusable(task),
+    ) ?? null
+  );
+}
+
+/** 领一件：派活程序替成员领。同一个会话手上有活就不能再领。 */
+export function claim(center, actor, input, now) {
+  const denied = checkRole(center, actor, ['dispatcher']);
+  if (denied !== '') return fail(denied);
+  const record = isRecord(input) ? input : {};
+  const memberId = str(record.memberId) || str(actor?.memberId);
+  const sessionId = str(record.sessionId);
+  if (memberId === '') return fail('领任务要说是谁');
+  if (center.paused) return fail('任务中心暂停中，先不领');
+  const holding = [...center.tasks.values()].find(
+    (task) =>
+      task.status === STATUS.claimed &&
+      task.claim?.memberId === memberId &&
+      sessionId !== '' &&
+      task.claim?.sessionId === sessionId,
+  );
+  if (holding !== undefined) return fail(`手上还有「${holding.title}」，先交了再领下一件`);
+  const avoid = new Set(strings(record.avoidTaskIds));
+  const wanted = str(record.taskId);
+  const candidates =
+    wanted === '' ? sortedOpen(center) : [center.tasks.get(wanted)].filter(Boolean);
+  const task = candidates.find(
+    (item) =>
+      !avoid.has(item.id) &&
+      blockedReason(center, item, memberId) === '' &&
+      !item.failures.some((failure) => failure.memberId === memberId && failure.final === true),
+  );
+  if (task === undefined) {
+    if (wanted !== '' && candidates[0] !== undefined) {
+      return fail(
+        `领不了：${blockedReason(center, candidates[0], memberId) || '这个成员在这件上失败过'}`,
+      );
+    }
+    return fail('没有能领的', { empty: true });
+  }
+  task.status = STATUS.claimed;
+  if (task.startedAt === null) task.startedAt = now;
+  task.segmentStartedAt = now;
+  task.claim = {
+    memberId,
+    sessionId,
+    version: task.version,
+    claimedAt: now,
+    leaseUntil: now + LEASE_MS,
+    model: str(record.model),
+    worktreePath: str(record.worktreePath),
+  };
+  task.lastMemberId = memberId;
+  task.lastSessionId = sessionId;
+  task.updatedAt = now;
+  return done(task, [event(task.id, actor, 'claimed', `${memberId} 领走`, now)]);
+}
+
+/**
+ * 找到正在做的那件。辅助蜂群不写编号时按它的会话找：一个会话手上只有一件。
+ * 辅助蜂群只能动自己这个会话领的那件。
+ */
+function claimedBy(center, actor, input) {
+  const record = isRecord(input) ? input : {};
+  const executor = str(actor?.role) === 'executor';
+  const sessionId = str(actor?.sessionId);
+  const task =
+    str(record.taskId) === '' && executor && sessionId !== ''
+      ? [...center.tasks.values()].find(
+          (item) => item.status === STATUS.claimed && item.claim?.sessionId === sessionId,
+        )
+      : center.tasks.get(str(record.taskId));
+  if (task === undefined) {
+    return {
+      error:
+        str(record.taskId) === '' ? '你手上没有在做的任务' : `找不到任务 ${str(record.taskId)}`,
+    };
+  }
+  if (task.status !== STATUS.claimed) {
+    return { error: `这件现在是「${STATUS_LABELS[task.status]}」，不在做`, task };
+  }
+  const memberId = str(actor?.memberId);
+  if (executor && memberId !== task.claim?.memberId) {
+    return { error: `这件是 ${task.claim?.memberId} 领的，不是 ${memberId || '你'}` };
+  }
+  if (executor && sessionId !== '' && task.claim?.sessionId !== sessionId) {
+    return { error: '这件是别的会话在做，不是你这个会话' };
+  }
+  return { task, record };
+}
+
+/** 辅助蜂群再看一遍手上这件的任务卡：上下文压缩过、记不清要改哪里时用。不改任何东西。 */
+export function current(center, actor, input) {
+  const denied = checkRole(center, actor, ['executor', 'dispatcher']);
+  if (denied !== '') return fail(denied);
+  const found = claimedBy(center, actor, input);
+  if (found.error) return fail(found.error);
+  return { ok: true, error: '', task: clone(found.task), events: [], changed: [] };
+}
+
+function closeSegment(task, now) {
+  if (typeof task.segmentStartedAt === 'number') {
+    task.activeMs = (task.activeMs ?? 0) + Math.max(0, now - task.segmentStartedAt);
+    task.segmentStartedAt = null;
+  }
+}
+
+/**
+ * 派活把在做的放回队里，不算谁失败：会话不在了（应用重启过、会话被关）、接着做没接上。
+ * 退回次数照留，下一个领到的人从任务卡里看得到上次没过的原因。
+ */
+export function requeue(center, actor, input, now) {
+  const denied = checkRole(center, actor, ['dispatcher']);
+  if (denied !== '') return fail(denied);
+  const found = claimedBy(center, actor, input);
+  if (found.error) return fail(found.error);
+  const { task, record } = found;
+  closeSegment(task, now);
+  task.status = STATUS.open;
+  task.lastMemberId = task.claim.memberId;
+  task.lastSessionId = task.claim.sessionId;
+  task.claim = null;
+  task.updatedAt = now;
+  const reason = str(record.reason) || '放回队里重派';
+  return done(task, [event(task.id, actor, 'requeued', reason, now)]);
+}
+
+export function renew(center, actor, input, now) {
+  const denied = checkRole(center, actor, ['executor', 'dispatcher']);
+  if (denied !== '') return fail(denied);
+  const found = claimedBy(center, actor, input);
+  if (found.error) return fail(found.error);
+  found.task.claim.leaseUntil = now + LEASE_MS;
+  return done(found.task, []);
+}
+
+/**
+ * 补上工作副本的位置：领的时候还没建好，建好后由派活程序填。验收后领取记录清掉，位置还留在 workspace 里，
+ * 合并时靠它找到副本；接着上一件做的没有自己的副本，baseCommit 记这一件从哪个提交开始，收改动只算这之后的。
+ */
+export function attachWorktree(center, actor, input, now) {
+  const denied = checkRole(center, actor, ['dispatcher']);
+  if (denied !== '') return fail(denied);
+  const found = claimedBy(center, actor, input);
+  if (found.error) return fail(found.error);
+  const path = str(found.record.worktreePath);
+  found.task.claim.worktreePath = path;
+  // targetBranch：派活时仓库在的分支，并回去只并到这个分支，中途有人切了分支就不并。
+  found.task.workspace = {
+    path,
+    baseCommit: str(found.record.baseCommit),
+    targetBranch: str(found.record.targetBranch),
+  };
+  found.task.updatedAt = now;
+  return done(found.task, []);
+}
+
+/** 方案并行稿的原稿最多留几份、每份多长：整合的方案在 summary 里，这几份留着让人并排看各自好在哪。 */
+const DRAFT_COUNT_LIMIT = 8;
+const DRAFT_TEXT_LIMIT = 12_000;
+
+function draftsOf(value) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter(isRecord)
+    .map((item) => ({
+      memberId: str(item.memberId),
+      ok: item.ok === true,
+      text: str(item.text).slice(0, DRAFT_TEXT_LIMIT),
+    }))
+    .filter((item) => item.memberId !== '')
+    .slice(0, DRAFT_COUNT_LIMIT);
+}
+
+/**
+ * 交：按旧版本交的、改了写范围以外文件的都当场退回，原人原会话接着改。
+ * 退回时 ok 为 false、returned 为 true，error 里是给辅助蜂群看的退回原因。
+ */
+export function submit(center, actor, input, now) {
+  // 只由派活交：改了哪些文件由程序从工作目录收，不信模型自己报的。
+  const denied = checkRole(center, actor, ['dispatcher']);
+  if (denied !== '') return fail(denied);
+  const found = claimedBy(center, actor, input);
+  if (found.error) return fail(found.error);
+  const { task, record } = found;
+  closeSegment(task, now);
+  const summary = str(record.summary);
+  const changedFiles = strings(record.changedFiles);
+  task.claim.leaseUntil = now + LEASE_MS;
+  if (task.claim.version !== task.version) {
+    const reason = `需求改过了（第 ${task.version} 版）：${task.versionNote}。照新版本补做再交`;
+    task.claim.version = task.version;
+    task.updatedAt = now;
+    return {
+      ...done(task, [event(task.id, actor, 'returned_stale', reason, now)]),
+      ok: false,
+      returned: true,
+      error: reason,
+    };
+  }
+  const delivery = deliveryOf(task, record, changedFiles);
+  const outside = delivery.error
+    ? []
+    : task.readOnly
+      ? changedFiles
+      : outOfScope(task, changedFiles);
+  if (delivery.error !== undefined || outside.length > 0) {
+    const reason =
+      delivery.error ??
+      (task.readOnly
+        ? `这件只读，却改了 ${outside.join('、')}。改回去再交`
+        : `改了写范围以外的文件：${outside.join('、')}。改回去再交，确实要改就报卡住让调度改范围`);
+    task.updatedAt = now;
+    return {
+      ...done(task, [event(task.id, actor, 'returned_scope', reason, now)]),
+      ok: false,
+      returned: true,
+      error: reason,
+    };
+  }
+  task.status = STATUS.submitted;
+  const drafts = draftsOf(record.drafts);
+  task.submission = {
+    at: now,
+    version: task.version,
+    summary,
+    changedFiles,
+    artifacts: delivery.artifacts,
+    diffs: delivery.diffs,
+    memberId: task.claim.memberId,
+    ...(drafts.length > 0 ? { drafts } : {}),
+  };
+  task.updatedAt = now;
+  return done(task, [
+    event(task.id, actor, 'submitted', summary === '' ? '交了' : `交了：${summary}`, now),
+  ]);
+}
+
+export function stuck(center, actor, input, now) {
+  const denied = checkRole(center, actor, ['executor', 'dispatcher']);
+  if (denied !== '') return fail(denied);
+  const found = claimedBy(center, actor, input);
+  if (found.error) return fail(found.error);
+  const reason = str(found.record.reason);
+  if (reason === '') return fail('报卡住要写卡在哪');
+  const { task } = found;
+  closeSegment(task, now);
+  task.status = STATUS.stuck;
+  task.stuckReason = reason;
+  task.claim = null;
+  task.updatedAt = now;
+  return done(task, [event(task.id, actor, 'stuck', `卡住：${reason}`, now)]);
+}
+
+/** 上级任务的下级都通过了，上级跟着通过。 */
+function settleParents(center, task, actor, now) {
+  const changed = [];
+  const events = [];
+  let parent = task.parentId === '' ? undefined : center.tasks.get(task.parentId);
+  while (parent !== undefined && !FINAL.has(parent.status)) {
+    const children = childrenOf(center, parent.id).filter(
+      (child) => child.status !== STATUS.cancelled,
+    );
+    if (children.length === 0 || children.some((child) => child.status !== STATUS.accepted)) break;
+    parent.status = STATUS.accepted;
+    closeSegment(parent, now);
+    parent.finishedAt = now;
+    parent.updatedAt = now;
+    changed.push(parent);
+    events.push(event(parent.id, actor, 'accepted', '下级都通过了，跟着通过', now));
+    parent = parent.parentId === '' ? undefined : center.tasks.get(parent.parentId);
+  }
+  return { changed, events };
+}
+
+export function accept(center, actor, input, now) {
+  const denied = checkRole(center, actor, ['scheduler']);
+  if (denied !== '') return fail(denied);
+  touchScheduler(center, actor, now);
+  const record = isRecord(input) ? input : {};
+  const task = center.tasks.get(str(record.taskId));
+  if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
+  if (task.status === STATUS.accepted && task.merge?.status === 'blocked') {
+    // 改动没并回去的，冲突解决后再验收一次就再并一次。
+    task.merge = { status: 'pending', error: '', at: now };
+    task.updatedAt = now;
+    return done(task, [event(task.id, actor, 'merge_retry', '再并一次改动', now)]);
+  }
+  if (task.status === STATUS.accepted) {
+    return fail(
+      task.merge?.status === 'pending' ? '这件正在把改动并回去，等结果' : '这件已经验收通过了',
+    );
+  }
+  if (task.status !== STATUS.submitted)
+    return fail(`这件是「${STATUS_LABELS[task.status]}」，还没交，不能验收`);
+  task.status = STATUS.accepted;
+  closeSegment(task, now);
+  task.finishedAt = now;
+  task.review = { at: now, verdict: 'accepted', note: str(record.note), output: '' };
+  task.claim = null;
+  // 在工作副本里改了代码的，通过后由派活并回原来的分支；并完之前排在后面的不开工。
+  task.merge =
+    !task.readOnly && str(task.workspace?.path) !== ''
+      ? { status: 'pending', error: '', at: now }
+      : null;
+  task.updatedAt = now;
+  const parents = settleParents(center, task, actor, now);
+  return done(
+    task,
+    [
+      event(
+        task.id,
+        actor,
+        'accepted',
+        str(record.note) === '' ? '验收通过' : `验收通过：${str(record.note)}`,
+        now,
+      ),
+      ...parents.events,
+    ],
+    [task, ...parents.changed],
+  );
+}
+
+/** 验收不过：退回原人原会话改，附没过的检查输出；退回满两次就等调度换人或拆细。 */
+export function reject(center, actor, input, now) {
+  const denied = checkRole(center, actor, ['scheduler']);
+  if (denied !== '') return fail(denied);
+  touchScheduler(center, actor, now);
+  const record = isRecord(input) ? input : {};
+  const task = center.tasks.get(str(record.taskId));
+  if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
+  if (task.status !== STATUS.submitted)
+    return fail(`这件是「${STATUS_LABELS[task.status]}」，还没交，不能退回`);
+  const reason = str(record.reason);
+  if (reason === '') return fail('退回要写哪里没过');
+  task.attempt += 1;
+  task.review = { at: now, verdict: 'rejected', note: reason, output: str(record.output) };
+  task.updatedAt = now;
+  if (task.attempt >= MAX_REJECTS) {
+    task.status = STATUS.replan;
+    task.claim = null;
+    return done(task, [
+      event(
+        task.id,
+        actor,
+        'replan',
+        `第 ${task.attempt} 次没过：${reason}。等调度换人或拆细`,
+        now,
+      ),
+    ]);
+  }
+  task.status = STATUS.claimed;
+  task.segmentStartedAt = now;
+  task.claim.leaseUntil = now + LEASE_MS;
+  return done(task, [
+    event(task.id, actor, 'rejected', `第 ${task.attempt} 次没过，退回原人改：${reason}`, now),
+  ]);
+}
+
+/**
+ * 并回去的结果，由派活记：并成了排在后面的才开工；没并成留在通过里、标「改动没并回去」，
+ * 冲突在工作副本里解决后，主脑再验收一次就再并一次。
+ */
+export function mergeDone(center, actor, input, now) {
+  const denied = checkRole(center, actor, ['dispatcher']);
+  if (denied !== '') return fail(denied);
+  const record = isRecord(input) ? input : {};
+  const task = center.tasks.get(str(record.taskId));
+  if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
+  if (task.status !== STATUS.accepted || task.merge?.status !== 'pending') {
+    return fail('这件没有在等并回去');
+  }
+  const ok = record.ok === true;
+  task.merge = { status: ok ? 'merged' : 'blocked', error: ok ? '' : str(record.error), at: now };
+  task.updatedAt = now;
+  return done(task, [
+    ok
+      ? event(task.id, actor, 'merged', '改动已并回原来的分支', now)
+      : event(
+          task.id,
+          actor,
+          'merge_blocked',
+          `改动没并回去：${str(record.error) || '没说原因'}。到工作副本里解决后，让主脑再验收一次`,
+          now,
+        ),
+  ]);
+}
+
+/** 卡住、待重排、失联的放回队里，可以点名换给谁；换人从头算退回次数，点名的人在这件上的失败记录清掉。 */
+export function reassign(center, actor, input, now) {
+  const denied = checkRole(center, actor, ['scheduler']);
+  if (denied !== '') return fail(denied);
+  touchScheduler(center, actor, now);
+  const record = isRecord(input) ? input : {};
+  const task = center.tasks.get(str(record.taskId));
+  if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
+  if (![STATUS.stuck, STATUS.replan, STATUS.lost, STATUS.open].includes(task.status)) {
+    return fail(`这件是「${STATUS_LABELS[task.status]}」，不能换人`);
+  }
+  const memberId = str(record.memberId);
+  task.status = STATUS.open;
+  task.claim = null;
+  task.pinnedMember = memberId;
+  if (memberId !== '' && memberId !== task.lastMemberId) task.attempt = 0;
+  // 主脑点名给谁，就是认为他现在能做了（比如重新登录过）：他在这件上的失败不再拦着。
+  if (memberId !== '') task.failures = task.failures.filter((item) => item.memberId !== memberId);
+  task.updatedAt = now;
+  return done(task, [
+    event(task.id, actor, 'reassigned', memberId === '' ? '放回队里' : `换给 ${memberId}`, now),
+  ]);
+}
+
+/**
+ * 会话出了毛病（起不来、没登录、额度用完、中途崩）：放开这件、记下谁在哪个模型上失败，
+ * 派活下回换人换模型；失败满三次等调度重排。没登录、额度用完这两种同一个人再派也没用，记成不再派给他。
+ */
+export function sessionFailed(center, actor, input, now) {
+  const denied = checkRole(center, actor, ['dispatcher']);
+  if (denied !== '') return fail(denied);
+  const found = claimedBy(center, actor, input);
+  if (found.error) return fail(found.error);
+  const { task, record } = found;
+  closeSegment(task, now);
+  const kind = str(record.kind) || 'crashed';
+  const failure = {
+    at: now,
+    memberId: task.claim.memberId,
+    model: task.claim.model ?? '',
+    kind,
+    message: str(record.message),
+    final: kind === 'not_logged_in' || kind === 'quota',
+  };
+  task.failures = [...task.failures, failure];
+  task.claim = null;
+  task.updatedAt = now;
+  if (task.failures.length >= MAX_SESSION_FAILURES) {
+    task.status = STATUS.replan;
+    return done(task, [
+      event(
+        task.id,
+        actor,
+        'replan',
+        `会话失败满 ${task.failures.length} 次（${failure.message || kind}），等调度重排`,
+        now,
+      ),
+    ]);
+  }
+  task.status = STATUS.open;
+  return done(task, [
+    event(
+      task.id,
+      actor,
+      'session_failed',
+      `${failure.memberId} 的会话失败（${failure.message || kind}），换人换模型再派`,
+      now,
+    ),
+  ]);
+}
+
+/** 成员上报的用量按会话记到任务上；没上报的字段保持未上报，不当成 0。 */
+export function recordUsage(center, actor, input, now) {
+  const denied = checkRole(center, actor, ['dispatcher']);
+  if (denied !== '') return fail(denied);
+  const record = isRecord(input) ? input : {};
+  const sessionId = str(record.sessionId);
+  const task = [...center.tasks.values()].find(
+    (item) => item.claim?.sessionId === sessionId || item.lastSessionId === sessionId,
+  );
+  if (task === undefined) return fail(`找不到会话 ${sessionId} 对应的任务`);
+  const usage = isRecord(task.usage) ? task.usage : {};
+  const tokenReported = record.tokenReported === true;
+  const costReported = record.costReported === true;
+  const used = Number(record.used);
+  const size = Number(record.size);
+  const cost = Number(record.cost);
+  task.usage = {
+    input: (usage.input ?? 0) + (tokenReported && Number.isFinite(used) ? used : 0),
+    contextSize: Math.max(
+      usage.contextSize ?? 0,
+      tokenReported && Number.isFinite(size) ? size : 0,
+    ),
+    cost: (usage.cost ?? 0) + (costReported && Number.isFinite(cost) ? cost : 0),
+    currency: str(record.currency) || str(usage.currency),
+    tokenReported: usage.tokenReported === true || tokenReported,
+    costReported: usage.costReported === true || costReported,
+    estimated: usage.estimated === true || record.estimated === true,
+  };
+  task.updatedAt = now;
+  return done(task, []);
+}
+
+/** 到点没续租的标失联，放开文件占用，等调度定放回还是换人。 */
+export function sweep(center, now) {
+  const changed = [];
+  const events = [];
+  for (const task of center.tasks.values()) {
+    if (task.status !== STATUS.claimed || task.claim === null || task.claim.leaseUntil > now)
+      continue;
+    closeSegment(task, now);
+    task.status = STATUS.lost;
+    task.lastMemberId = task.claim.memberId;
+    task.lastSessionId = task.claim.sessionId;
+    task.claim = null;
+    task.updatedAt = now;
+    changed.push(task);
+    events.push(
+      event(
+        task.id,
+        { role: 'system' },
+        'lost',
+        `${task.lastMemberId} ${LEASE_MS / 60_000} 分钟没动静，标失联、放开文件`,
+        now,
+      ),
+    );
+  }
+  return { ok: true, error: '', events, changed: changed.map((task) => task.id) };
+}
+
+export function setPaused(center, actor, paused, now) {
+  const denied = checkRole(center, actor, ['user', 'scheduler']);
+  if (denied !== '') return fail(denied);
+  touchScheduler(center, actor, now);
+  center.paused = paused === true;
+  return {
+    ok: true,
+    error: '',
+    events: [
+      event(
+        '',
+        actor,
+        paused ? 'paused' : 'resumed',
+        paused ? '暂停：在做的停在原地，不再领新的' : '接着领活',
+        now,
+      ),
+    ],
+    changed: [],
+  };
+}
+
+/** 给界面和 MCP 看的整份：每件带上下级、能不能领、为什么领不了、续租还剩多久。 */
+export function viewCenter(center, now) {
+  const tasks = [...center.tasks.values()]
+    .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
+    .map((task) => ({
+      ...clone(task),
+      statusLabel: STATUS_LABELS[task.status],
+      children: childrenOf(center, task.id).map((child) => child.id),
+      blocked: task.status === STATUS.open ? blockedReason(center, task) : '',
+      leaseLeftMs: task.claim === null ? null : Math.max(0, task.claim.leaseUntil - now),
+    }));
+  return {
+    tasks,
+    paused: center.paused,
+    schedulerAway: now - center.schedulerSeenAt > SCHEDULER_AWAY_MS,
+    counts: Object.fromEntries(
+      Object.keys(STATUS).map((key) => [key, tasks.filter((task) => task.status === key).length]),
+    ),
+  };
+}
+
+/** 给辅助蜂群的任务卡：最小那层写清改哪、每一步、怎么验、什么情况停下交回。 */
+export function taskCard(task) {
+  const lines = [`任务 ${task.id}（第 ${task.version} 版）：${task.title}`, `要做成：${task.goal}`];
+  if (task.repoPath !== '') lines.push(`仓库：${task.repoPath}`);
+  lines.push(
+    task.readOnly
+      ? '只读：不改任何文件'
+      : `只改这些文件或目录：${task.writeScope.join('、')}；别的文件不碰，确实要改就报卡住`,
+  );
+  lines.push('步骤：', ...task.steps.map((step, index) => `${index + 1}. ${step}`));
+  lines.push(`怎么验：${task.verify}`);
+  if (task.stopWhen !== '') lines.push(`这些情况停下交回：${task.stopWhen}`);
+  if (task.notes !== '') lines.push(`补充：${task.notes}`);
+  if (task.review?.verdict === 'rejected') {
+    lines.push(`上次没过：${task.review.note}`);
+    if (task.review.output !== '') lines.push(`没过的检查输出：\n${task.review.output}`);
+  }
+  if (task.versionNote !== '' && task.version > 1) lines.push(`这一版改了：${task.versionNote}`);
+  return lines.join('\n');
+}

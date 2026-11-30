@@ -1,0 +1,121 @@
+// 风启动时认外壳注入的模型环境变量；这里是纯逻辑，不读进程、不打日志。
+import { FENG_MODEL_ENV } from '@feng/contracts';
+
+export const CUSTOM_MODEL_MAX_TOKENS = 16000;
+
+export interface FengModelConfig {
+  服务: string;
+  接口: string;
+  地址: string;
+  模型名: string;
+  密钥: string;
+  上下文窗口?: number;
+  单次最多输出: number;
+}
+
+export type ModelEnvironment = Readonly<Record<string, string | undefined>>;
+
+type ModelEnvironmentResult =
+  | {
+      readonly ok: true;
+      readonly api: 'anthropic-messages' | 'openai-completions';
+      readonly baseUrl: string;
+      readonly model: string;
+      readonly apiKey: string;
+    }
+  | { readonly ok: false; readonly notice?: string };
+
+function readModelEnvironment(env: ModelEnvironment): ModelEnvironmentResult {
+  const api = env[FENG_MODEL_ENV.api]?.trim();
+  const baseUrl = env[FENG_MODEL_ENV.baseUrl]?.trim();
+  const model = env[FENG_MODEL_ENV.model]?.trim();
+  const apiKey = env[FENG_MODEL_ENV.apiKey];
+  const values = [api, baseUrl, model, apiKey];
+  // 一个都没给是正常的默认路径，不额外刷一行提示。
+  if (values.every((value) => value === undefined)) return { ok: false };
+
+  if (
+    typeof api !== 'string' ||
+    api.trim() === '' ||
+    typeof baseUrl !== 'string' ||
+    baseUrl.trim() === '' ||
+    typeof model !== 'string' ||
+    model.trim() === '' ||
+    typeof apiKey !== 'string' ||
+    apiKey.trim() === ''
+  ) {
+    const missing = [
+      [FENG_MODEL_ENV.api, api],
+      [FENG_MODEL_ENV.baseUrl, baseUrl],
+      [FENG_MODEL_ENV.model, model],
+      [FENG_MODEL_ENV.apiKey, apiKey],
+    ]
+      .filter(([, value]) => typeof value !== 'string' || value.trim() === '')
+      .map(([name]) => name);
+    return { ok: false, notice: `模型环境变量未使用：缺少 ${missing.join('、')}` };
+  }
+  if (api !== 'anthropic-messages' && api !== 'openai-completions') {
+    return { ok: false, notice: `模型环境变量未使用：${FENG_MODEL_ENV.api} 不是支持的接口` };
+  }
+  return { ok: true, api, baseUrl, model, apiKey };
+}
+
+/** 环境变量不齐或接口不支持时，给命令行第一行一句不带值、更不带密钥的说明。 */
+export function modelEnvironmentNotice(env: ModelEnvironment): string | undefined {
+  const result = readModelEnvironment(env);
+  return result.ok ? undefined : result.notice;
+}
+
+/** 四个变量齐全且接口受支持时覆盖模型设置；否则原样返回同一个设置对象。 */
+export function applyModelEnvironment<T extends { 模型: FengModelConfig }>(
+  settings: T,
+  env: ModelEnvironment,
+): { readonly settings: T; readonly notice?: string } {
+  const result = readModelEnvironment(env);
+  if (!result.ok) return { settings, ...(result.notice ? { notice: result.notice } : {}) };
+  return {
+    settings: {
+      ...settings,
+      模型: {
+        ...settings.模型,
+        服务: 'custom',
+        接口: result.api,
+        地址: result.baseUrl,
+        模型名: result.model,
+        密钥: result.apiKey,
+        单次最多输出: CUSTOM_MODEL_MAX_TOKENS,
+      },
+    },
+  };
+}
+
+/** 把密钥原文替换掉；同时照顾 JSON 字符串里转义后的形式。 */
+export function redactSecretText(text: string, secrets: readonly (string | undefined)[]): string {
+  let result = text;
+  const variants = new Set<string>();
+  for (const secret of secrets) {
+    if (!secret) continue;
+    variants.add(secret);
+    variants.add(JSON.stringify(secret).slice(1, -1));
+  }
+  for (const secret of [...variants].sort((a, b) => b.length - a.length)) {
+    result = result.split(secret).join('[已脱敏]');
+  }
+  return result;
+}
+
+/** 会话消息和输出事件落盘前递归脱敏，不修改原对象。 */
+export function redactSecrets<T>(value: T, secrets: readonly (string | undefined)[]): T {
+  if (typeof value === 'string') return redactSecretText(value, secrets) as T;
+  if (Array.isArray(value)) {
+    return (value as unknown[]).map((item) => redactSecrets(item, secrets)) as T;
+  }
+  if (typeof value === 'object' && value !== null) {
+    const result: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      result[redactSecretText(key, secrets)] = redactSecrets(item, secrets);
+    }
+    return result as T;
+  }
+  return value;
+}

@@ -1,0 +1,235 @@
+import { createServer, type Server, type ServerResponse } from 'node:http';
+import type { Socket } from 'node:net';
+import type {
+  PluginManifest,
+  SettingsDeclarationsView,
+  SlotSource,
+  UserPluginView,
+} from '@feng/contracts';
+import { APP_CSP, PLUGIN_RESOURCE_CSP, TOKEN_HEADER } from '@feng/contracts';
+import type { AuditEntry } from './audit';
+import type { ButlerSecretVault } from './butler-secret-vault';
+import { handleButlerSecretRequest, isButlerSecretPath } from './butler-secret-routes';
+import {
+  handleFengModelLaunchRequest,
+  isFengModelLaunchPath,
+  type FengModelLaunchStore,
+} from './feng-model-launch';
+import { pluginClientEntries, resolvePluginClientFile } from './plugins-routes';
+import { createConnectionRateLimiter, type ConnectionRateLimiter } from './rate-limit';
+import {
+  LOOPBACK_HOST,
+  REQUEST_TIMEOUT_MS,
+  assertLoopbackAddress,
+  inspectRequestSource,
+} from './request-guard';
+import {
+  handleSettingsRequest,
+  isSettingsPath,
+  type SettingsRouteOptions,
+} from './settings-routes';
+import { serveFile, serveStatic } from './static';
+import { BASE_VERSION } from './version';
+
+export { TOKEN_HEADER };
+export type { SettingsRouteOptions } from './settings-routes';
+
+export interface PluginSource {
+  readonly dir: string;
+  list(): readonly PluginManifest[];
+  /** 数据文件夹里的插件（风改自己）在哪个文件夹；不是这类插件给 undefined。 */
+  userPluginDirOf?(pluginId: string): string | undefined;
+  /** 数据文件夹里的插件和各自的状态，设置页列出来让用户决定装不装。 */
+  userPlugins?(): readonly UserPluginView[];
+}
+
+export interface SettingsDeclarationsSource {
+  list(): SettingsDeclarationsView;
+}
+
+export interface AuditSource {
+  listByTask(taskId: string): readonly AuditEntry[];
+  listAll(): readonly AuditEntry[];
+}
+
+export interface AvatarSource {
+  get(kind: unknown, id: unknown): Record<string, unknown>;
+  upsert(avatar: Record<string, unknown>): void;
+}
+
+export interface BaseServerOptions {
+  /** 按连接限流，默认每连接每秒 30 次。 */
+  readonly rateLimiter?: ConnectionRateLimiter;
+  /** 单请求超时，默认 10 秒。 */
+  readonly requestTimeoutMs?: number;
+  /** 审批与闸门审计只读查询入口。 */
+  readonly audit?: AuditSource;
+  /** 插件设置分组与深链索引。 */
+  readonly settingsDeclarations?: SettingsDeclarationsSource;
+  /** M8 头像读取：没上传时返回默认图标名。 */
+  readonly avatar?: AvatarSource;
+  /** 管家一次性明文只存这个内存金库，不进磁盘与事件。 */
+  readonly butlerSecretVault?: ButlerSecretVault;
+  /** 风成员改用自己接入的模型时的启动配置，只放内存。 */
+  readonly fengModelLaunch?: FengModelLaunchStore;
+  /** 监听地址，默认 127.0.0.1；传非回环地址直接抛 AppError。 */
+  readonly listenAddress?: string;
+}
+
+function reject(response: ServerResponse, status: number, code: string): void {
+  response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+  response.end(JSON.stringify({ error: { code } }));
+}
+
+export function createBaseServer(
+  token: string,
+  staticRoot?: string,
+  plugins?: PluginSource,
+  settings?: SettingsRouteOptions,
+  slots?: SlotSource,
+  options: BaseServerOptions = {},
+): Server {
+  const limiter = options.rateLimiter ?? createConnectionRateLimiter();
+  const avatarLimiter = createConnectionRateLimiter();
+  const timeoutMs = options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
+  const server = createServer((request, response) => {
+    // 来源逐请求校验：挡浏览器跨站与本机其他来源，先于口令判断，省得被拿来做口令探测。
+    const source = inspectRequestSource(request);
+    if (source === 'bad-host') {
+      reject(response, 403, 'bad-host');
+      return;
+    }
+    if (source === 'bad-origin') {
+      reject(response, 403, 'bad-origin');
+      return;
+    }
+    const url = new URL(request.url ?? '/', 'http://127.0.0.1');
+    const pathname = url.pathname;
+    const routeLimiter = pathname === '/avatar' ? avatarLimiter : limiter;
+    if (!routeLimiter.allow(request.socket)) {
+      reject(response, 429, 'rate-limited');
+      return;
+    }
+    if (request.headers[TOKEN_HEADER] !== token) {
+      response.writeHead(401);
+      response.end();
+      return;
+    }
+    response.setHeader('content-security-policy', APP_CSP);
+
+    if (options.butlerSecretVault !== undefined && isButlerSecretPath(pathname)) {
+      handleButlerSecretRequest(request, response, pathname, {
+        vault: options.butlerSecretVault,
+        token,
+      });
+      return;
+    }
+    if (options.fengModelLaunch !== undefined && isFengModelLaunchPath(pathname)) {
+      handleFengModelLaunchRequest(request, response, options.fengModelLaunch);
+      return;
+    }
+    if (settings !== undefined && isSettingsPath(pathname)) {
+      handleSettingsRequest(request, response, pathname, settings);
+      return;
+    }
+    if (pathname === '/audit' && options.audit !== undefined) {
+      const taskId = url.searchParams.get('taskId');
+      const rows = taskId === null ? options.audit.listAll() : options.audit.listByTask(taskId);
+      response.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      response.end(JSON.stringify(rows));
+      return;
+    }
+    if (pathname === '/avatar' && options.avatar !== undefined) {
+      const kind = url.searchParams.get('kind') ?? '';
+      const id = url.searchParams.get('id') ?? '';
+      response.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      response.end(JSON.stringify(options.avatar.get(kind, id)));
+      return;
+    }
+    if (pathname === '/settings/declarations' && options.settingsDeclarations !== undefined) {
+      response.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      response.end(JSON.stringify(options.settingsDeclarations.list()));
+      return;
+    }
+    if (pathname === '/version') {
+      response.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      response.end(JSON.stringify({ version: BASE_VERSION }));
+      return;
+    }
+    if (pathname === '/slots' && slots !== undefined) {
+      response.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      response.end(JSON.stringify(slots.list()));
+      return;
+    }
+    if (pathname === '/plugins' && plugins !== undefined) {
+      response.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      response.end(JSON.stringify(pluginClientEntries(plugins.list())));
+      return;
+    }
+    if (pathname === '/user-plugins' && plugins?.userPlugins !== undefined) {
+      response.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      response.end(JSON.stringify(plugins.userPlugins()));
+      return;
+    }
+    if (pathname.startsWith('/plugins/') && plugins !== undefined) {
+      response.setHeader('content-security-policy', PLUGIN_RESOURCE_CSP);
+      const filePath = resolvePluginClientFile(plugins.dir, pathname, {
+        allowSourceFallback: process.env['FENG_ALLOW_SOURCE_CLIENT'] === '1',
+        ...(plugins.userPluginDirOf === undefined
+          ? {}
+          : { userPluginDirOf: (pluginId: string) => plugins.userPluginDirOf?.(pluginId) }),
+      });
+      if (filePath === null) {
+        response.writeHead(400);
+        response.end();
+        return;
+      }
+      void serveFile(request, response, filePath);
+      return;
+    }
+    if (staticRoot === undefined) {
+      response.writeHead(404);
+      response.end();
+      return;
+    }
+    void serveStatic(request, response, staticRoot);
+  });
+
+  // 单个请求最多 10 秒：请求没收完、或连接挂在那不吭声，都直接断开。
+  server.requestTimeout = timeoutMs;
+  server.headersTimeout = timeoutMs;
+  server.timeout = timeoutMs;
+  server.on('timeout', (socket: Socket) => {
+    socket.destroy();
+  });
+  return server;
+}
+
+export async function startBaseServer(
+  token: string,
+  staticRoot?: string,
+  plugins?: PluginSource,
+  settings?: SettingsRouteOptions,
+  slots?: SlotSource,
+  options: BaseServerOptions = {},
+): Promise<{ server: Server; port: number; address: string }> {
+  // 先卡地址再建服务：非法地址在这里抛 AppError，端口一次都不会开。
+  const listenAddress = assertLoopbackAddress(
+    options.listenAddress ?? LOOPBACK_HOST,
+    'base-listen-not-loopback',
+    '基座 HTTP 服务',
+  );
+  const server = createBaseServer(token, staticRoot, plugins, settings, slots, options);
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, listenAddress, () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+  const address = server.address();
+  if (address === null || typeof address === 'string') {
+    throw new Error('基座监听地址不可用');
+  }
+  return { server, port: address.port, address: address.address };
+}

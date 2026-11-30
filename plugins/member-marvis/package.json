@@ -1,0 +1,23 @@
+{
+  "name": "@feng/member-marvis",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "fengApp": {
+    "id": "member-marvis",
+    "title": "Marvis 专用成员",
+    "description": "通过本机调试端口驱动 Marvis 界面完成派活与确认卡片",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [],
+    "requires": [
+      "settings:service"
+    ],
+    "slots": [],
+    "permissions": [],
+    "readonlyPaths": [
+      "%ProgramFiles%/Tencent/Marvis/Application"
+    ]
+  }
+}

@@ -1,0 +1,266 @@
+/**
+ * render-run 后端状态（M6）：把 ACP/M5 的事件整理成执行条数据，并提供
+ * 还原菜单、编辑重发排队插话、确定性标记与按步重跑。
+ *
+ * 全部为纯逻辑，命令执行走注入的包装函数；测试用假成员与 spy，
+ * 本模块不执行任何真实命令、不打开编辑器、不读登录文件。
+ */
+import { createHash } from 'node:crypto';
+
+export const UPDATE_KINDS = Object.freeze([
+  'message',
+  'thought',
+  'tool_call',
+  'plan',
+  'config',
+  'usage',
+  'compaction',
+]);
+
+export const DETERMINACY_LEVELS = Object.freeze(['certain', 'likely', 'uncertain']);
+
+export const RESTORE_MODES = Object.freeze(['code', 'conversation', 'both']);
+
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** 执行条数据：新建一份空运行状态。 */
+export function createRunState() {
+  return {
+    bars: [],
+    steps: [],
+    restoreMenu: [],
+    // 后端没给就不出标记（规格 01 第 71 行）：成员一轮做完才有
+    determinacy: '',
+    summary: '',
+  };
+}
+
+/** M19：只认 `[记忆:块编号]`、可选 `#L行` / `#L起-止`；坏标号原样留在正文里。 */
+export function extractCitations(text, options = {}) {
+  const body = typeof text === 'string' ? text : '';
+  const record = isRecord(options) ? options : {};
+  const resolve = typeof record['resolve'] === 'function' ? record['resolve'] : null;
+  const citations = [];
+  const pattern = /\[记忆:([^\]\s#]+)(?:#L(\d+)(?:-(\d+))?)?\]/g;
+  let match = pattern.exec(body);
+  while (match !== null) {
+    const blockId = match[1];
+    const from = match[2] === undefined ? null : Number(match[2]);
+    const to = match[3] === undefined ? from : Number(match[3]);
+    const citation = {
+      blockId,
+      from,
+      to,
+      start: match.index,
+      end: match.index + match[0].length,
+      marker: match[0],
+    };
+    let resolved = null;
+    if (resolve !== null) {
+      try {
+        resolved = resolve(blockId);
+      } catch {
+        resolved = null;
+      }
+    }
+    if (isRecord(resolved)) {
+      const rawVersion = resolved['version'];
+      citation.version =
+        rawVersion === undefined || rawVersion === null || rawVersion === ''
+          ? hashContent(resolved['content'])
+          : rawVersion;
+      if (typeof resolved['title'] === 'string') {
+        citation.title = resolved['title'];
+      }
+      if (typeof resolved['scope'] === 'string') {
+        citation.scope = resolved['scope'];
+      }
+      if (typeof resolved['groupId'] === 'string') {
+        citation.groupId = resolved['groupId'];
+      }
+      if (typeof resolved['memberId'] === 'string') {
+        citation.memberId = resolved['memberId'];
+      }
+    }
+    citations.push(citation);
+    match = pattern.exec(body);
+  }
+  return citations;
+}
+
+function hashContent(content) {
+  return createHash('sha256')
+    .update(typeof content === 'string' ? content : '', 'utf8')
+    .digest('hex');
+}
+
+/**
+ * 七类事件到执行条数据的整理。每类产出一条形状稳定的 bar：
+ * { kind, title, body, raw, collapsed, determinacy }。
+ */
+export function projectUpdate(state, update, options = {}) {
+  const record = isRecord(update) ? update : {};
+  const kind = UPDATE_KINDS.includes(record.kind) ? record.kind : 'config';
+  const text = typeof record.text === 'string' ? record.text : '';
+  const bar = buildBar(kind, text, record, options);
+  state.bars.push(bar);
+  return bar;
+}
+
+function buildBar(kind, text, record, options) {
+  const base = {
+    kind,
+    title: titleFor(kind),
+    body: text,
+    raw: typeof record.raw === 'string' ? record.raw : text,
+    citations: extractCitations(text, options),
+    collapsed: true,
+  };
+  if (kind === 'tool_call') {
+    return {
+      ...base,
+      tool: typeof record.tool === 'string' ? record.tool : '',
+      status: typeof record.status === 'string' ? record.status : 'pending',
+    };
+  }
+  if (kind === 'plan') {
+    return { ...base, steps: Array.isArray(record.steps) ? record.steps.slice() : [] };
+  }
+  if (kind === 'usage') {
+    return {
+      ...base,
+      used: typeof record.used === 'number' ? record.used : 0,
+      size: typeof record.size === 'number' ? record.size : 0,
+    };
+  }
+  if (kind === 'compaction') {
+    return {
+      ...base,
+      compactionId:
+        typeof record.compactionId === 'string' ? record.compactionId : `compact-${kind}`,
+    };
+  }
+  return base;
+}
+
+function titleFor(kind) {
+  const titles = {
+    message: '成员消息',
+    thought: '思考',
+    tool_call: '工具调用',
+    plan: '计划',
+    config: '配置',
+    usage: '用量',
+    compaction: '上下文压缩',
+  };
+  return titles[kind] ?? '事件';
+}
+
+/** 七类整理后每类都能在状态里找到对应 bar（验收用）。 */
+export function groupedBars(state) {
+  const groups = {};
+  for (const kind of UPDATE_KINDS) {
+    groups[kind] = state.bars.filter((bar) => bar.kind === kind);
+  }
+  return groups;
+}
+
+/** 检查点还原菜单数据：三种模式，每种带 id 与文案，供前端直接渲染。 */
+export function buildRestoreMenu(checkpoints) {
+  const labels = {
+    code: '只还原代码',
+    conversation: '只还原对话',
+    both: '代码和对话都还原',
+  };
+  const list = Array.isArray(checkpoints) ? checkpoints : [];
+  const menu = [];
+  for (const checkpoint of list) {
+    if (!isRecord(checkpoint) || typeof checkpoint.id !== 'string') {
+      continue;
+    }
+    for (const mode of RESTORE_MODES) {
+      menu.push({
+        checkpointId: checkpoint.id,
+        mode,
+        label: labels[mode],
+        round: typeof checkpoint.round === 'number' ? checkpoint.round : 0,
+      });
+    }
+  }
+  return menu;
+}
+
+/** 三档确定性标记 + 摘要口径：「拿不准」只说事实，不写界面上没有的确认动作。 */
+export function setDeterminacy(state, level, summary) {
+  const safe = DETERMINACY_LEVELS.includes(level) ? level : 'uncertain';
+  let text = typeof summary === 'string' ? summary : '';
+  if (safe === 'uncertain') {
+    text = text.replace(/[，,]?需要你确认.*$/, '').trim();
+    if (text === '' || text.includes('不确定')) {
+      text = '这一步的结果没核实';
+    }
+  }
+  state.determinacy = safe;
+  state.summary = text;
+  return { determinacy: safe, summary: text };
+}
+
+/** 等批准、等回答、停下了：这一轮还没有交回结果，标记清掉，不把「在等」说成「拿不准」。 */
+export function clearDeterminacy(state) {
+  state.determinacy = '';
+  state.summary = '';
+  return { determinacy: '', summary: '' };
+}
+
+/** 编辑重发：记录一条“改后重发”，把原文与改文都留在步骤里。 */
+export function editResend(state, stepId, newText) {
+  const step = state.steps.find((item) => item.id === stepId);
+  if (step === undefined) {
+    return null;
+  }
+  step.resends.push({
+    from: step.params.text ?? '',
+    to: typeof newText === 'string' ? newText : '',
+  });
+  step.params.text = typeof newText === 'string' ? newText : '';
+  step.status = 'pending';
+  return step;
+}
+
+/** 记录一个执行步骤（含失败步），供按步重跑定位。 */
+export function recordStep(state, step) {
+  const entry = {
+    id: typeof step?.id === 'string' ? step.id : '',
+    status: typeof step?.status === 'string' ? step.status : 'ok',
+    params: isRecord(step?.params) ? { ...step.params } : {},
+    resends: [],
+    runs: 0,
+  };
+  state.steps.push(entry);
+  return entry;
+}
+
+/**
+ * 按步重跑：只对目标步调用一次注入的 executor（假成员），不动整轮。
+ * 返回调用次数，测试断言失败步改参数后只多一次该步调用。
+ */
+export function rerunStep(state, stepId, patch, executor) {
+  const step = state.steps.find((item) => item.id === stepId);
+  if (step === undefined) {
+    return 0;
+  }
+  if (isRecord(patch)) {
+    Object.assign(step.params, patch);
+  }
+  step.status = 'pending';
+  let calls = 0;
+  if (typeof executor === 'function') {
+    calls = 1;
+    executor({ stepId: step.id, params: { ...step.params } });
+  }
+  step.runs += calls;
+  step.status = 'ok';
+  return calls;
+}

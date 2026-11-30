@@ -1,0 +1,51 @@
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmdirSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { privatePathProblems } from '../../scripts/check-private-paths.mjs';
+
+// 拼出来的私人路径：源码里直接写，这份测试自己就过不了检查。
+const PRIVATE_PATH = ['D:', '工作库', 'Ai项目', '风'].join('/');
+const made: string[] = [];
+const links: string[] = [];
+
+afterEach(() => {
+  // 先拆链接本身（Windows 上的目录链接要用 rmdir 拆，拆的只是链接），再删临时文件夹。
+  for (const link of links.splice(0)) {
+    try {
+      unlinkSync(link);
+    } catch {
+      rmdirSync(link);
+    }
+  }
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function write(file: string, text: string): void {
+  mkdirSync(join(file, '..'), { recursive: true });
+  writeFileSync(file, text);
+}
+
+describe('私人路径检查', () => {
+  it('风自带的技能照查；开发时指回自己记忆仓库的链接和「发布」不进去', () => {
+    const outside = mkdtempSync(join(tmpdir(), 'feng-private-outside-'));
+    const repo = mkdtempSync(join(tmpdir(), 'feng-private-repo-'));
+    made.push(outside, repo);
+    write(join(outside, 'SKILL.md'), `在 ${PRIVATE_PATH} 下\n`);
+    write(join(repo, 'apps', '风', '技能', '改风', 'SKILL.md'), `说明\n放在 ${PRIVATE_PATH}\n`);
+    const link = join(repo, 'apps', '风', '技能', 'ai-memory');
+    symlinkSync(outside, link, 'junction');
+    links.push(link);
+    write(join(repo, '发布', 'feng-update.json'), `{"from":"${PRIVATE_PATH}"}\n`);
+
+    expect(privatePathProblems(repo)).toEqual(['apps/风/技能/改风/SKILL.md:2: 出现私人工作区路径']);
+  });
+});

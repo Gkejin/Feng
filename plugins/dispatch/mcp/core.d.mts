@@ -1,0 +1,32 @@
+export declare const SUPPORTED_PROTOCOL_VERSION: string;
+export declare const LEGACY_TOOL_NAMES: readonly string[];
+export declare const SCHEDULER_TOOL_NAMES: readonly string[];
+export declare const EXECUTOR_TOOL_NAMES: readonly string[];
+export declare const KNOWLEDGE_TOOL_NAMES: readonly string[];
+/** 管家群里的风才有的六个管家工具。 */
+export declare const BUTLER_TOOL_NAMES: readonly string[];
+export declare const TOOL_NAMES: readonly string[];
+
+export interface McpServer {
+  handleMessage(message: Record<string, unknown>): Promise<Record<string, unknown> | null>;
+}
+
+export declare function toolNamesFor(
+  role: unknown,
+  options?: { readonly butler?: boolean },
+): readonly string[];
+
+export declare function createMcpServer(options?: {
+  sendCommand?: (command: Record<string, unknown>) => Promise<unknown>;
+  /** 'executor' 只给看任务卡、报卡住、报一声还在做；不给就是主脑（调度）。 */
+  role?: unknown;
+  memberId?: unknown;
+  /** 执行层的会话编号：按它找手上那件。 */
+  sessionId?: unknown;
+  /** 搜索笔记、读原文：发给外壳的知识库命令；不给就报连不上。 */
+  knowledge?: (command: Record<string, unknown>) => Promise<unknown>;
+  /** 管家群里的风：多给六个管家工具。 */
+  butler?: boolean;
+  /** 管家确认卡挂在哪段群会话里。 */
+  conversationId?: unknown;
+}): McpServer;

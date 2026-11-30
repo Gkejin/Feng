@@ -1,0 +1,1142 @@
+// 风的命令行入口：读设置、建工具与智能体、逐行输出事件，跑完把会话写回。
+import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { isContextOverflow } from '@earendil-works/pi-ai';
+import { cleanReportText, FENG_MODEL_ENV } from '@feng/contracts';
+import { streamSimple } from '@earendil-works/pi-ai/compat';
+import { FENG_HOME, getSessionsDir } from './config.ts';
+import {
+  createSessionWriter,
+  prepareResumedMessages,
+  readSession,
+  sessionFile,
+} from './session-store.ts';
+import { Agent } from '@feng/agent-core';
+import type { AgentMessage, AnyAgentTool, AnyApiModel, StreamFn } from '@feng/agent-core';
+import {
+  classifyTurn,
+  hasAssistantOutput,
+  planTurn,
+  resetConsecutive,
+  type TurnCounters,
+} from './retry.ts';
+import {
+  compactionThreshold,
+  createCompactor,
+  defaultCompactionSettings,
+  isLengthEmptyReply,
+  isLengthTruncatedReply,
+  measureContextSize,
+} from './compaction.ts';
+import { INTENT_ONLY_NUDGE, INTENT_ONLY_NUDGE_LIMIT, isIntentOnlyReply } from './intent-guard.ts';
+import {
+  createRepeatEscalation,
+  describeHit,
+  EMPTY_FINAL_NUDGE,
+  isRepeatInterrupt,
+  REPEAT_NUDGE,
+  repeatOfMessage,
+  ToolLoopTracker,
+  withRepeatGuard,
+  type RepeatHit,
+} from './repeat-guard.ts';
+import { DEFAULT_WATCHDOG_MS, withIdleWatchdog } from './watchdog.ts';
+import { createRequestBudget, readRequestBudget } from './request-budget.ts';
+import {
+  allToolNames,
+  createTool,
+  createToolDefinition,
+  ReadDedupCache,
+  type ToolName,
+} from './tools/index.ts';
+import { wrapToolDefinition } from './tools/tool-definition-wrapper.ts';
+import { createRunCodeToolDefinition } from './ptc/run-code.ts';
+import {
+  createQuickJsRuntime,
+  DIRECT_NATIVE_CALL_MESSAGE,
+  resolveWorkMode,
+  RUN_CODE_TOOL_NAME,
+  type PtcRuntime,
+  type WorkMode,
+} from './ptc/index.ts';
+import { renderLogo } from './logo.ts';
+import {
+  loadMcpConfig,
+  MCP_CONFIG_FILE,
+  MCP_SERVERS_ENV,
+  parseMcpServersEnv,
+  type McpClient,
+  type McpClientOptions,
+  type McpConfig,
+  type McpServerConfig,
+} from './mcp-client.ts';
+import { loadMcpTools, MCP_TOOLS_ARG_PREFIX, selectMcpServers } from './mcp-tools.ts';
+import { runSelfCheck } from './self-check.ts';
+import {
+  applyModelEnvironment,
+  modelEnvironmentNotice,
+  redactSecrets,
+  redactSecretText,
+  type ModelEnvironment,
+} from './model-env.ts';
+import {
+  digestOf,
+  EMPTY_SYSTEM_PROMPT,
+  loadSystemPrompt,
+  type LoadedSystemPrompt,
+} from './system-prompt.ts';
+
+const FENG_VERSION = (
+  JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+    version: string;
+  }
+).version;
+
+export interface Settings {
+  模型: {
+    服务: string;
+    接口: string;
+    地址: string;
+    模型名: string;
+    密钥: string;
+    /** 模型上下文窗口。风不再拿它算压缩阈值（压缩交给上游）；缺这一项也不报错。 */
+    上下文窗口?: number;
+    单次最多输出: number;
+  };
+  /** ptc / classic；不设时用 DEFAULT_WORK_MODE（验收后是 ptc）。 */
+  模式?: WorkMode;
+  工具: Record<string, boolean>;
+  /** 一件活的请求上限：到「收尾提醒」催它收尾，到「停下」要它停手交回；缺了按 40 / 80。 */
+  请求上限?: { 收尾提醒?: number; 停下?: number };
+}
+
+interface CliArgs {
+  tools?: string;
+  mode?: string;
+  /** 接着做这段会话；会话文件不在就报错。 */
+  session?: string;
+  /** 用这个编号：有这段会话就接着做，没有就用这个编号新开。成员端用它，编号跟着群里的会话走。 */
+  sessionId?: string;
+  cwd?: string;
+  /** 任务文字；写「-」就从标准输入读，长任务不受命令行长度限制，也不出现在进程列表里。 */
+  task?: string;
+  version?: boolean;
+  /** 不调模型，只查风干活要的几样在不在（打包后的家、设置、运行时、依赖）。 */
+  selfCheck?: boolean;
+}
+
+export interface CliDeps {
+  settings?: Settings;
+  streamFn?: StreamFn;
+  /** 测试时可注入假运行时；不注入就用 quickjs 真运行时。 */
+  ptcRuntime?: PtcRuntime;
+  sessionsDir?: string;
+  /** 新开会话时调一次拿系统提示词；续接会话不调（沿用会话开头那份）。不给就不发系统提示词。 */
+  loadSystemPrompt?: () => LoadedSystemPrompt;
+  log?: (line: string) => void;
+  timeoutMs?: number;
+  setTimeoutFn?: typeof globalThis.setTimeout;
+  clearTimeoutFn?: typeof globalThis.clearTimeout;
+  /** MCP 服务器配置；不给就不接 MCP，测试碰不到随包那份。main 读程序根目录的 MCP服务器.json。 */
+  mcpConfig?: McpConfig;
+  /** 调用方交来的服务器（派活经 FENG_MCP_SERVERS 交来），总是接上；和配置文件里的重名时用这份。 */
+  extraMcpServers?: McpServerConfig[];
+  /** 换掉真连接，测试里注入；不给就走官方 SDK 连端点。 */
+  connectMcp?: (server: McpServerConfig, options: McpClientOptions) => Promise<McpClient>;
+  /** 自检查哪个家；不给就是 FENG_HOME。 */
+  home?: string;
+  /** 启动时注入的模型环境变量；测试可显式传入，生产默认读 process.env。 */
+  env?: ModelEnvironment;
+}
+
+function parseArgs(argv: string[]): CliArgs {
+  const result: CliArgs = {};
+  const positional: string[] = [];
+  const valueFlags = new Set(['--tools', '--mode', '--session', '--session-id', '--cwd']);
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (valueFlags.has(arg)) {
+      const next = argv[++i];
+      if (next === undefined || next.startsWith('--')) {
+        throw new Error(`${arg} 需要一个值`);
+      }
+      if (arg === '--tools') result.tools = next;
+      else if (arg === '--mode') result.mode = next;
+      else if (arg === '--session') result.session = next;
+      else if (arg === '--session-id') result.sessionId = next;
+      else result.cwd = next;
+    } else if (arg === '--version') {
+      result.version = true;
+    } else if (arg === '--self-check') {
+      result.selfCheck = true;
+    } else if (!arg.startsWith('--')) {
+      positional.push(arg);
+    }
+  }
+  result.task = positional.at(-1);
+  return result;
+}
+
+/** --session-id 能用的编号：会话文件以它命名，只收文件名里不会出事的字。 */
+const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
+
+/** Magpie 会话保持认的出站头；OpenAI 兼容接口另用 body 里的 prompt_cache_key 做缓存键。 */
+const SESSION_AFFINITY_HEADERS = ['x-session-affinity', 'X-Magpie-Session'] as const;
+const OPENAI_COMPATIBLE_APIS: ReadonlySet<string> = new Set([
+  'openai-completions',
+  'openai-responses',
+  'azure-openai-responses',
+  'openai-codex-responses',
+]);
+
+/** 每个请求都显式带会话标识；续会话时 sessionId 不变，头的值也就不变。 */
+function withSessionAffinity(base: StreamFn, sessionId: string): StreamFn {
+  return (model, context, options) => {
+    const next = {
+      ...options,
+      sessionId,
+      headers: {
+        ...options?.headers,
+        ...Object.fromEntries(SESSION_AFFINITY_HEADERS.map((name) => [name, sessionId])),
+      },
+    };
+    if (OPENAI_COMPATIBLE_APIS.has(model.api)) {
+      next.samplingParams = { ...next.samplingParams, prompt_cache_key: sessionId };
+    }
+    return base(model, context, next);
+  };
+}
+
+/** 这条回复用了多少输出 token（没有用量记 0）。 */
+function outputTokensOf(message: AgentMessage | undefined): number {
+  const usage = (message as { usage?: { output?: number } } | undefined)?.usage;
+  return usage?.output ?? 0;
+}
+
+/** 收尾催写中文报告的文案；同一个任务只追加一次。 */
+const REPORT_NUDGE = '请用中文写出最终报告，只写报告本身，不写思考过程。';
+// 超长报错压完早期轮次后用它续话：压缩结果以用户消息结尾（assistant 结尾没法 continue），
+// 同时这条消息也把「已压成摘要」的事实告诉模型，让它接着干而不是从头重来。
+const OVERFLOW_CONTINUE =
+  '刚才的请求因上下文超长被上游驳回，已把早期轮次压成摘要。继续完成前面的任务。';
+
+/** 英文打草稿的开头，不分大小写；命中就当作还没交正式报告。 */
+const DRAFT_REPLY_PREFIX = /^\s*(?:we\s+need|i\s+need|let\s+me|need)\b/i;
+
+/** 取助手消息里的正文（只算 text 块，不含 thinking 与工具调用）。 */
+function assistantText(message: AgentMessage): string {
+  const content = (message as { content?: unknown }).content;
+  if (!Array.isArray(content)) return '';
+  const parts: string[] = [];
+  for (const part of content as unknown[]) {
+    if (typeof part !== 'object' || part === null) continue;
+    const record = part as Record<string, unknown>;
+    if (record.type === 'text' && typeof record.text === 'string') parts.push(record.text);
+  }
+  return cleanReportText(parts.join('\n'));
+}
+
+/** 对外输出用的助手消息副本：只剥 text 块里的思考，独立 thinking 块原样保留。 */
+function cleanAssistantMessage(message: AgentMessage): AgentMessage {
+  if (message.role !== 'assistant') return message;
+  const content = (message as { content?: unknown }).content;
+  if (!Array.isArray(content)) return message;
+  return {
+    ...message,
+    content: content.map((part: unknown) => {
+      if (typeof part !== 'object' || part === null) return part;
+      const record = part as Record<string, unknown>;
+      if (record.type !== 'text' || typeof record.text !== 'string') return part;
+      return { ...record, text: cleanReportText(record.text) };
+    }),
+  } as AgentMessage;
+}
+
+/** 这条助手消息里有没有工具调用；收尾催促只管没调工具的那一轮。 */
+function hasToolCall(message: AgentMessage): boolean {
+  const content = (message as { content?: unknown }).content;
+  if (!Array.isArray(content)) return false;
+  return (content as unknown[]).some(
+    (part) =>
+      typeof part === 'object' && part !== null && (part as { type?: unknown }).type === 'toolCall',
+  );
+}
+
+/** Loomy（讯飞）把超长压成一句通用 400，报文里没有 token 数字，pi-ai 的关键词表认不出来。 */
+function isLoomyGenericBadRequest(message: AgentMessage | undefined): boolean {
+  if (message?.role !== 'assistant' || message.stopReason !== 'error') return false;
+  const text = message.errorMessage?.toLowerCase() ?? '';
+  return (
+    text.includes('loomy') &&
+    text.includes('invalid_request_error') &&
+    text.includes('请求有误，请重试')
+  );
+}
+
+/**
+ * 上游明确回「上下文超长」时的报错原文；不是这类错误返回 undefined。
+ * 常规报文交给 pi-ai 的 isContextOverflow；Loomy 的通用 400 另按实际发出的上下文判断：
+ * 只有这次请求确实超过压缩阈值才当超长压一次，普通格式错误仍按原报错处理，不误压。
+ */
+function overflowErrorOf(
+  message: AgentMessage | undefined,
+  contextMessages: AgentMessage[] = [],
+  threshold = Number.POSITIVE_INFINITY,
+): string | undefined {
+  if (message?.role !== 'assistant') return undefined;
+  if (message.stopReason !== 'error') return undefined;
+  const errorMessage = message.errorMessage;
+  if (!errorMessage || errorMessage.length === 0) return undefined;
+  if (isContextOverflow(message)) return errorMessage;
+  if (!isLoomyGenericBadRequest(message)) return undefined;
+  const withoutFailure =
+    contextMessages.at(-1) === message ? contextMessages.slice(0, -1) : contextMessages;
+  return measureContextSize(withoutFailure).tokens >= threshold ? errorMessage : undefined;
+}
+
+/** 先去掉不算文字的部分：代码块、行内代码、带斜杠或反斜杠的路径，它们本来就是英文。 */
+function proseOf(body: string): string {
+  return body
+    .replace(/```[\s\S]*?(?:```|$)/g, ' ')
+    .replace(/`[^`\n]*`/g, ' ')
+    .split(/[\s，。；：、（）！？「」『』《》“”‘’`|]+/)
+    .filter((token) => !/[/\x5c]/.test(token)) // \x5c 是反斜杠
+    .join(' ');
+}
+
+/** 英文单词数：只数纯字母的词；带点、下划线、横线、数字的是文件名、标识符或数值，不算。 */
+function englishWordCount(text: string): number {
+  let words = 0;
+  for (const run of text.match(/[A-Za-z0-9_.:'%-]+/g) ?? []) {
+    if (/^[A-Za-z]+(?:'[A-Za-z]+)?$/.test(run.replace(/[.,:;!?]+$/, ''))) words += 1;
+  }
+  return words;
+}
+
+/**
+ * 不像正式报告：以英文打草稿的词开头，或去掉代码和路径后没有中文、中文字数少于英文单词数。
+ * 原来按「中文不足非空白字符的三成」判，表格里的文件名、贴上来的测试输出都算成英文，
+ * 回执里 9 次催写有 3 次催的是中文正式报告，每次白发一个请求（2026-11-23 统计）。
+ */
+function looksLikeDraftReport(body: string): boolean {
+  if (DRAFT_REPLY_PREFIX.test(body)) return true;
+  const prose = proseOf(body);
+  const chinese = (prose.match(/[\u4e00-\u9fff]/g) ?? []).length;
+  return chinese === 0 || chinese < englishWordCount(prose);
+}
+
+/**
+ * 打日志用的事件副本：事件里 type 为 image 的块的 data 换成「省略 N 字符」。
+ * 只用于日志那一行，交给模型的消息和存进会话的消息都不动；返回新对象，不改入参。
+ */
+export function redactImageDataForLog(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(redactImageDataForLog);
+  if (typeof value !== 'object' || value === null) return value;
+  const record = value as Record<string, unknown>;
+  const redacted: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(record)) {
+    // 只换图片块的 base64：一张 5 MB 的图约 13 MB，整段进日志会把日志撑爆
+    if (key === 'data' && record.type === 'image' && typeof item === 'string') {
+      redacted[key] = `省略 ${item.length} 字符`;
+    } else {
+      redacted[key] = redactImageDataForLog(item);
+    }
+  }
+  return redacted;
+}
+
+/** 跑一次命令行任务，返回进程退出码（0 成功，1 失败）。 */
+export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
+  const env = deps.env ?? process.env;
+  const secrets: (string | undefined)[] = [env[FENG_MODEL_ENV.apiKey], deps.settings?.模型.密钥];
+  const output = deps.log ?? ((line: string) => console.log(line));
+  const log = (line: string) => output(redactSecretText(line, secrets));
+  if (args.version) {
+    log(renderLogo(FENG_VERSION));
+    return 0;
+  }
+  const notice = modelEnvironmentNotice(env);
+  if (notice) log(notice);
+  if (args.selfCheck) {
+    const items = await runSelfCheck(deps.home ?? FENG_HOME, env);
+    for (const item of items) {
+      log(`${item.ok ? '通过' : '没过'}：${item.name}（${item.detail}）`);
+    }
+    const ok = items.every((item) => item.ok);
+    log(JSON.stringify({ type: 'self_check', ok, version: FENG_VERSION, items }));
+    return ok ? 0 : 1;
+  }
+
+  // 只有空白也当没给：派活命令拼错时任务原文会变成一个空格，不能白起一轮模型。
+  if (!args.task || args.task.trim() === '') {
+    throw new Error('缺少任务文字');
+  }
+
+  const cwd = args.cwd ?? process.cwd();
+  let settings = deps.settings;
+  if (!settings) {
+    throw new Error('缺少设置');
+  }
+  settings = applyModelEnvironment(settings, env).settings;
+  secrets.push(settings.模型.密钥);
+
+  // --tools 点名时只给点名的：风自己的工具写名字，MCP 服务器写「mcp:服务器名」；没点名就按设置和 MCP 配置。
+  const requested = args.tools
+    ?.split(',')
+    .map((name) => name.trim())
+    .filter((name) => name.length > 0);
+  const toolNames = requested
+    ? requested.filter((name) => !name.startsWith(MCP_TOOLS_ARG_PREFIX))
+    : Object.entries(settings.工具)
+        .filter(([, enabled]) => enabled)
+        .map(([name]) => name);
+  const requestedMcp = requested
+    ?.filter((name) => name.startsWith(MCP_TOOLS_ARG_PREFIX))
+    .map((name) => name.slice(MCP_TOOLS_ARG_PREFIX.length));
+  for (const name of toolNames) {
+    if (!allToolNames.has(name as ToolName)) {
+      throw new Error(`未知工具名: ${name}`);
+    }
+  }
+  if (requestedMcp?.some((name) => name.length === 0)) {
+    throw new Error(`--tools 里的 ${MCP_TOOLS_ARG_PREFIX} 后面要写服务器名`);
+  }
+  const mode = resolveWorkMode(settings, args.mode);
+  // 同一会话共享重复读记录；压缩后清空，别让模型反复读同一段浪费额度。
+  const readCache = new ReadDedupCache();
+  const toolOptions = { read: { cache: readCache } };
+  const nativeTools = toolNames.map((name) => createTool(name as ToolName, cwd, toolOptions));
+  // 点名的 MCP 服务器先在这里核对：配置里没有就报错，不建会话文件；真去连放到建智能体之前，连接开着的那段尽量短。
+  // 调用方交来的总是接上，和配置文件里重名的用调用方那份。
+  const extraMcp = deps.extraMcpServers ?? [];
+  const extraNames = new Set(extraMcp.map((server) => server.name));
+  const mcpServers = [
+    ...selectMcpServers(deps.mcpConfig, requestedMcp).filter(
+      (server) => !extraNames.has(server.name),
+    ),
+    ...extraMcp,
+  ];
+
+  const model: AnyApiModel = {
+    id: settings.模型.模型名,
+    name: settings.模型.模型名,
+    api: settings.模型.接口,
+    provider: settings.模型.服务,
+    baseUrl: settings.模型.地址,
+    input: ['text', 'image'],
+    reasoning: false,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    // 只是带给模型定义的窗口（请求的 max_tokens 按它夹，pi 原有的做法，这里不动）；
+    // 压缩不再看它，缺这一项按 0 处理，等于不声明窗口，也不报错。
+    contextWindow: settings.模型.上下文窗口 ?? 0,
+    maxTokens: settings.模型.单次最多输出,
+  };
+
+  const sessionsDir = deps.sessionsDir ?? getSessionsDir();
+  if (args.session !== undefined && args.sessionId !== undefined) {
+    throw new Error('--session 和 --session-id 只能给一个');
+  }
+  if (args.sessionId !== undefined && !SESSION_ID_PATTERN.test(args.sessionId)) {
+    throw new Error(
+      `--session-id 只能用字母、数字、下划线和连字符，最长 128 个字：${args.sessionId}`,
+    );
+  }
+  const resumeId =
+    args.session ??
+    (args.sessionId !== undefined && existsSync(sessionFile(sessionsDir, args.sessionId))
+      ? args.sessionId
+      : undefined);
+
+  // 系统提示词只在新开会话时拼一次：续接时会话开头已有那份，换掉它整段缓存就废了。
+  // 缺段落文件在这里就报错退出，不建会话文件，也不带着半份规矩开工。
+  const loadedPrompt = resumeId ? undefined : (deps.loadSystemPrompt?.() ?? EMPTY_SYSTEM_PROMPT);
+
+  const userAgent = `feng/${FENG_VERSION} (${process.platform}; node/${process.version}; ${process.arch})`;
+  let sessionId: string;
+  let messages: AgentMessage[];
+  if (resumeId) {
+    sessionId = resumeId;
+    // 续接：先修掉被掐断的结尾，再把修好的历史落盘，续跑不会重复旧消息。
+    messages = prepareResumedMessages(readSession(sessionFile(sessionsDir, sessionId)));
+  } else {
+    sessionId = args.sessionId ?? randomUUID();
+    messages = [];
+  }
+  const writer = createSessionWriter(
+    sessionFile(sessionsDir, sessionId),
+    redactSecrets(messages.map(cleanAssistantMessage), secrets),
+  );
+  // 内部状态保留原始内容；只有会话快照走清洗、脱敏副本。
+  const sessionWriter = {
+    sync: (nextMessages: AgentMessage[]) =>
+      writer.sync(redactSecrets(nextMessages.map(cleanAssistantMessage), secrets)),
+  };
+
+  /** 空回复原样重试、催促重试、看门狗超时重试共用这一套计数。 */
+  const counters: TurnCounters = {
+    consecutive: 0,
+    emptyRetries: 0,
+    nudges: 0,
+    total: 0,
+    emptyRetryLimit: 2,
+    nudgeLimit: 2,
+    timeoutNudgeLimit: 1,
+    totalLimit: 12,
+  };
+
+  const sessionStream = withSessionAffinity(deps.streamFn ?? streamSimple, sessionId);
+  const watchdoggedStream = withIdleWatchdog(sessionStream, {
+    timeoutMs: deps.timeoutMs ?? DEFAULT_WATCHDOG_MS,
+    setTimeoutFn: deps.setTimeoutFn,
+    clearTimeoutFn: deps.clearTimeoutFn,
+    onIdle: () => {
+      log(JSON.stringify({ type: 'timeout' }));
+      agent.abort();
+    },
+  });
+
+  let lastRepeatHit: RepeatHit | undefined;
+  let stoppedByRepeat = false;
+  const escalation = createRepeatEscalation();
+  const toolLoopTracker = new ToolLoopTracker();
+
+  /** 每次命中只写一行日志：第一次继续，第二次结束；风不做「让用户选」。 */
+  const handleRepeatHit = (hit: RepeatHit): boolean => {
+    const decision = escalation.handle(hit);
+    log(
+      JSON.stringify({
+        type: 'repeat_interrupt',
+        reason: '复读中断',
+        检测类型: hit.detection,
+        计数: hit.count,
+        样本: hit.sample.slice(0, 80),
+        第几次命中: decision.hitNumber,
+        attempt: decision.hitNumber,
+        limit: 2,
+        kind: hit.kind,
+        samples: [hit.sample.slice(0, 80)],
+        repeats: hit.count,
+      }),
+    );
+    if (decision.action === 'stop') {
+      stoppedByRepeat = true;
+      log(
+        JSON.stringify({
+          type: 'error',
+          reason: 'repeat-loop',
+          message: `复读命中后任务中止（未完成）：${describeHit(hit)}`,
+        }),
+      );
+      return false;
+    }
+    return true;
+  };
+
+  // 正文复读在流式输出里判；工具循环在 finishTurn 里判，两者共用上面的命中阶梯。
+  const guardedStream = withRepeatGuard(watchdoggedStream, {
+    onRepeat: (hit) => {
+      lastRepeatHit = hit;
+    },
+  });
+
+  // 上下文压缩只留作兜底：默认把请求照原样发，压不压、压多少交给上游（Magpie 那边已设 512k）。
+  // 只在两种上游明确信号下才调用压缩器：报「上下文超长」错误（下方 overflowErrorOf）、
+  // 或返回 length 截断（下面的 compactAfterLength）。阈值不再拿来主动触发。
+  const compactionSettings = defaultCompactionSettings(model);
+  const compactor = createCompactor({
+    model,
+    // 摘要请求只挂看门狗：复读守卫只负责主请求，免得压缩阶段的判断混进主循环的重试计数。
+    streamFn: watchdoggedStream,
+    settings: compactionSettings,
+    getApiKey: () => settings.模型.密钥,
+    onWarning: (warning) => {
+      log(
+        JSON.stringify({
+          type: 'compaction_warning',
+          reason: warning.reason,
+          message: warning.message,
+          compactions: warning.compactions,
+          windowMs: warning.windowMs,
+        }),
+      );
+    },
+  });
+  const requestBudget = createRequestBudget(readRequestBudget(settings.请求上限));
+  let stoppedByBudget = false;
+
+  // MCP 工具和风自己的工具一样进工具表；连不上的服务器只记一行，任务照常跑。连接从这里起，到收尾的 finally 关掉。
+  const mcp = await loadMcpTools(mcpServers, {
+    log: (line) => log(JSON.stringify({ type: 'mcp_warning', message: line })),
+    reservedNames: toolNames,
+    ...(deps.connectMcp ? { connect: deps.connectMcp } : {}),
+  });
+  const mcpTools = mcp.definitions.map((definition) => wrapToolDefinition(definition));
+  // ptc 模式在 LLM 边界只发 run_code；原生工具仍注册在执行边界，直呼时由 beforeToolCall 拦下并回话。
+  let tools: AnyAgentTool[] = [...nativeTools, ...mcpTools];
+  if (mode === 'ptc') {
+    const definitions = [
+      ...toolNames.map((name) => createToolDefinition(name as ToolName, cwd, toolOptions)),
+      ...mcp.definitions,
+    ];
+    const nativeByName = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
+    const runCodeDefinition = createRunCodeToolDefinition({
+      runtime: deps.ptcRuntime ?? createQuickJsRuntime(),
+      tools: nativeByName,
+      toolDefinitions: definitions,
+      cwd,
+      onSubcall: (event) => log(JSON.stringify(event)),
+    });
+    tools = [...tools, wrapToolDefinition(runCodeDefinition)];
+  }
+
+  const agent = new Agent({
+    initialState: {
+      // 续接时 messages 以系统消息开头，agent-core 不会拿这里的值去换。
+      systemPrompt: loadedPrompt?.text ?? '',
+      model,
+      thinkingLevel: 'off',
+      tools,
+      messages,
+    },
+    streamFn: guardedStream,
+    convertToLlm: (messages) => {
+      const converted = messages.filter(
+        (message) =>
+          message.role === 'system' ||
+          message.role === 'user' ||
+          message.role === 'assistant' ||
+          message.role === 'toolResult',
+      );
+      if (mode !== 'ptc') return converted;
+      // 只把 run_code 的声明发给模型；原生工具留在执行边界用于拦截直呼，模型看不到。
+      return converted.map((message) =>
+        message.role === 'system'
+          ? {
+              ...message,
+              toolsAdded: (message.toolsAdded ?? []).filter(
+                (tool) => tool.name === RUN_CODE_TOOL_NAME,
+              ),
+              toolsRemoved: (message.toolsRemoved ?? []).filter(
+                (tool) => tool.name === RUN_CODE_TOOL_NAME,
+              ),
+            }
+          : message,
+      );
+    },
+    beforeToolCall: (context) =>
+      Promise.resolve(
+        mode === 'ptc' && context.toolCall.name !== RUN_CODE_TOOL_NAME
+          ? { block: true, reason: DIRECT_NATIVE_CALL_MESSAGE }
+          : undefined,
+      ),
+    getApiKey: () => settings.模型.密钥,
+    sessionId,
+    identity: { attribution: null, userAgent: { custom: userAgent } },
+    // 工具调用签名循环：第一次命中追加用户消息继续，第二次命中结束任务。
+    finishTurn: (turn) => {
+      // 每轮就是一次请求：到「收尾提醒」「停下」各插一条用户消息；停下后还在调工具就强行结束。
+      const spend = requestBudget.record();
+      if (spend.kind === 'end') {
+        stoppedByBudget = true;
+        log(
+          JSON.stringify({
+            type: 'error',
+            reason: 'request-budget',
+            message: `请求用到 ${requestBudget.used} 次还没交回报告，强行停下（没做完）`,
+          }),
+        );
+        return { action: 'end' };
+      }
+      if (spend.kind !== 'none') {
+        log(
+          JSON.stringify({
+            type: 'request_budget',
+            level: spend.kind === 'wrap-up' ? '收尾提醒' : '停下',
+            请求次数: requestBudget.used,
+          }),
+        );
+        agent.steer({
+          role: 'user',
+          content: [{ type: 'text', text: spend.text }],
+          timestamp: Date.now(),
+        });
+      }
+      const hit = toolLoopTracker.recordFromMessage(turn.message);
+      if (!hit) return;
+      if (!handleRepeatHit(hit)) return { action: 'end' };
+      agent.steer({
+        role: 'user',
+        content: [{ type: 'text', text: REPEAT_NUDGE }],
+        timestamp: Date.now(),
+      });
+    },
+  });
+
+  log(
+    JSON.stringify({
+      type: 'session',
+      id: sessionId,
+      cwd,
+      mode,
+      // 设置里写了模型的上下文窗口才带：群里的用量面板拿它算这段对话占了多少。
+      ...(model.contextWindow > 0 ? { contextWindow: model.contextWindow } : {}),
+      tools: mode === 'ptc' ? [RUN_CODE_TOOL_NAME] : [...toolNames, ...mcpTools.map((t) => t.name)],
+      // 接了哪几台 MCP 服务器、连上没有、各给了哪些工具（ptc 模式下这些工具在 run_code 里调）。
+      ...(mcp.servers.length > 0 ? { mcp: mcp.servers } : {}),
+      // 这个会话实际用的那份提示词：版本号相同说明开头逐字节相同；续接的会话没有段落明细。
+      systemPrompt: {
+        digest: digestOf(agent.state.systemPrompt),
+        chars: agent.state.systemPrompt.length,
+        ...(loadedPrompt
+          ? { sections: loadedPrompt.sections.map((s) => s.名称) }
+          : { resumed: true }),
+      },
+    }),
+  );
+
+  const skipped = new Set(['message_update', 'tool_execution_update']);
+  agent.subscribe((event) => {
+    const message =
+      event.type === 'message_end' ? (event as { message?: AgentMessage }).message : undefined;
+    if (event.type === 'message_end') {
+      if (hasAssistantOutput(message)) resetConsecutive(counters);
+      // 每条消息（用户、助手、工具结果）完成就落盘，进程被杀也不丢已写的。
+      sessionWriter.sync(agent.state.messages);
+    }
+    if (!skipped.has(event.type)) {
+      const outputEvent =
+        event.type === 'message_end' && message?.role === 'assistant'
+          ? { ...event, message: cleanAssistantMessage(message) }
+          : event;
+      // 只改日志这一行：助手 text 块剥思考，图片块 base64 换成「省略 N 字符」；事件本身不动
+      log(JSON.stringify(redactImageDataForLog(outputEvent)));
+    }
+  });
+
+  // 空回复先从会话里删掉再原样重来；只有连续两次还是空才催。
+  const removeTrailingEmptyReply = () => {
+    const all = agent.state.messages;
+    const last = all.at(-1);
+    if (last?.role === 'assistant' && classifyTurn(last) === 'empty-reply') {
+      agent.state.messages = all.slice(0, -1);
+      sessionWriter.sync(agent.state.messages);
+    }
+  };
+
+  const promptAgent = async (text?: string): Promise<void> => {
+    if (typeof text === 'string') await agent.prompt(text);
+    else await agent.continue();
+  };
+
+  let failed = false;
+  // 收尾催写中文报告：同一个任务最多催一次；催过之后再命中就照常结束。
+  let reportNudged = false;
+  // 早停判定：只说下一步打算、没调工具时催它直接动手，最多催两次；连续计数，正常一轮就清零。
+  let intentOnlyNudges = 0;
+
+  /** 正文复读被打断后：删掉中断消息，第一次追加用户提醒继续，第二次结束。 */
+  const handleRepeatInterrupt = async (): Promise<boolean> => {
+    const hit: RepeatHit = lastRepeatHit ?? {
+      detection: '正文复读',
+      kind: 'content-loop',
+      count: 0,
+      sample: '',
+    };
+    lastRepeatHit = undefined;
+    agent.state.messages = agent.state.messages.slice(0, -1);
+    sessionWriter.sync(agent.state.messages);
+    if (!handleRepeatHit(hit)) return false;
+    await promptAgent(REPEAT_NUDGE);
+    return true;
+  };
+
+  // 上下文压力重试共用这一套逻辑：先压掉一部分历史再重发，两次都不行才带着原因结束，不直接放弃。
+  const maxLengthCompactions = 2;
+  let lengthCompactions = 0;
+  // 收到一次「上下文超长」报错后，重发若仍超长：同一轮只给一次压缩机会，再失败就报原错误。
+  let overflowCompacted = false;
+  /** 第一次超长报错的原文；重发还失败就把它原样报出去。 */
+  let originalOverflowError = '';
+  const compactAfterLength = async (
+    kind: 'length-empty' | 'length-truncated',
+    what: string,
+  ): Promise<boolean> => {
+    if (lengthCompactions >= maxLengthCompactions) {
+      log(
+        JSON.stringify({
+          type: 'error',
+          reason: kind,
+          message: `上下文压缩 ${maxLengthCompactions} 次后仍返回 length${what}，任务中途结束（没做完）`,
+        }),
+      );
+      return false;
+    }
+    lengthCompactions += 1;
+    agent.state.messages = agent.state.messages.slice(0, -1);
+    sessionWriter.sync(agent.state.messages);
+    try {
+      const outcome = await compactor.compact(agent.state.messages, {
+        force: true,
+        aggressive: lengthCompactions,
+      });
+      if (!outcome) {
+        log(
+          JSON.stringify({
+            type: 'error',
+            reason: kind,
+            message: `模型返回 length${what}，但历史里没有可压缩的早期轮次，无法重试`,
+          }),
+        );
+        return false;
+      }
+      log(
+        JSON.stringify({
+          type: 'compaction',
+          reason: kind,
+          attempt: lengthCompactions,
+          tokensBefore: outcome.tokensBefore,
+          tokensAfter: outcome.tokensAfter,
+          tokensEstimated: outcome.tokensEstimated,
+          tokensReported: outcome.tokensReported,
+          summarizedMessages: outcome.summarizedMessages,
+          keptMessages: outcome.keptMessages,
+          files: outcome.files.changed,
+        }),
+      );
+      readCache.clear();
+      return true;
+    } catch (error) {
+      log(
+        JSON.stringify({
+          type: 'error',
+          message: `被 length 截断后压缩重试失败：${error instanceof Error ? error.message : String(error)}`,
+        }),
+      );
+      return false;
+    }
+  };
+
+  // 上游报「上下文超长」后的兜底：删掉那条纯报错的回复，把早期轮次压成摘要，由调用方原样重发一次。
+  // 不看阈值直接压（force: true）——上游已经说了塞不下，这轮只有压掉一批才可能过。
+  const compactAfterOverflow = async (errorText: string): Promise<boolean> => {
+    agent.state.messages = agent.state.messages.slice(0, -1);
+    sessionWriter.sync(agent.state.messages);
+    try {
+      const outcome = await compactor.compact(agent.state.messages, {
+        force: true,
+        aggressive: 1,
+      });
+      if (!outcome) {
+        log(
+          JSON.stringify({
+            type: 'error',
+            reason: 'context-overflow',
+            message: errorText,
+          }),
+        );
+        return false;
+      }
+      log(
+        JSON.stringify({
+          type: 'compaction',
+          reason: 'context-overflow',
+          attempt: 1,
+          tokensBefore: outcome.tokensBefore,
+          tokensAfter: outcome.tokensAfter,
+          tokensEstimated: outcome.tokensEstimated,
+          tokensReported: outcome.tokensReported,
+          summarizedMessages: outcome.summarizedMessages,
+          keptMessages: outcome.keptMessages,
+          files: outcome.files.changed,
+        }),
+      );
+      // 压缩结果写回会话状态与文件：重发的是压缩后的历史，--resume 接着干也不会再把旧轮次堆回去。
+      agent.state.messages = outcome.messages;
+      sessionWriter.sync(agent.state.messages);
+      readCache.clear();
+      return true;
+    } catch {
+      log(
+        JSON.stringify({
+          type: 'error',
+          reason: 'context-overflow',
+          message: errorText,
+        }),
+      );
+      return false;
+    }
+  };
+
+  try {
+    await promptAgent(args.task);
+    for (;;) {
+      if (stoppedByRepeat || stoppedByBudget) {
+        failed = true;
+        break;
+      }
+      const last = agent.state.messages.at(-1);
+      // 上游明确回「上下文超长」：压一次早期轮次再原样重发；同一轮再超长就把原错误报出来，不当成功。
+      const overflow = overflowErrorOf(
+        last,
+        agent.state.messages,
+        compactionThreshold(compactionSettings),
+      );
+      if (overflow !== undefined) {
+        if (overflowCompacted) {
+          log(
+            JSON.stringify({
+              type: 'error',
+              reason: 'context-overflow',
+              message: originalOverflowError,
+            }),
+          );
+          failed = true;
+          break;
+        }
+        const compacted = await compactAfterOverflow(overflow);
+        if (!compacted) {
+          failed = true;
+          break;
+        }
+        overflowCompacted = true;
+        originalOverflowError = overflow;
+        await promptAgent(OVERFLOW_CONTINUE);
+        continue;
+      }
+      // 这一轮不是超长错误（比如刚压完重发已经通过），下次真超长就重新给一次机会。
+      overflowCompacted = false;
+      if (isLengthEmptyReply(last)) {
+        const compacted = await compactAfterLength('length-empty', ' 且没有正文');
+        if (!compacted) {
+          failed = true;
+          break;
+        }
+        await promptAgent();
+        continue;
+      }
+      // length 但吐了少量输出：上下文塞满了，正文是半截（现场输出 418 token）。
+      // 压一次再重试这一轮，不把半截当收工；次数用完按出错结束。
+      if (isLengthTruncatedReply(last)) {
+        const output = outputTokensOf(last);
+        const compacted = await compactAfterLength(
+          'length-truncated',
+          `（输出只有 ${output} token，正文是半截）`,
+        );
+        if (!compacted) {
+          failed = true;
+          break;
+        }
+        await promptAgent();
+        continue;
+      }
+      // 流里被判正文复读、请求被中断：转成重发，不计入空回复，也不算完成。
+      if (isRepeatInterrupt(last)) {
+        if (!(await handleRepeatInterrupt())) {
+          failed = true;
+          break;
+        }
+        continue;
+      }
+      // 收尾复核：正文和思考整段拿出来再看一遍，模型把复读句直接写成正文时也拦得住。
+      if (last?.role === 'assistant' && hasAssistantOutput(last)) {
+        const repeat = repeatOfMessage(last);
+        if (repeat) {
+          lastRepeatHit = repeat;
+          if (!(await handleRepeatInterrupt())) {
+            failed = true;
+            break;
+          }
+          continue;
+        }
+        // 早停判定：这轮没调工具、正文只说了下一步打算（「我先」「接下来」「让我」这类开头、没交代结果），
+        // 追加用户消息让它直接动手；最多补两次，补满还这样就照常结束并在结果里标明。
+        if (!hasToolCall(last)) {
+          const body = assistantText(last);
+          if (isIntentOnlyReply(body)) {
+            if (intentOnlyNudges < INTENT_ONLY_NUDGE_LIMIT) {
+              intentOnlyNudges += 1;
+              log(
+                JSON.stringify({
+                  type: 'intent_only_nudge',
+                  reason: '只说了下一步打算，还没动手',
+                  attempt: intentOnlyNudges,
+                  limit: INTENT_ONLY_NUDGE_LIMIT,
+                  原回复: body.slice(0, 80),
+                }),
+              );
+              await promptAgent(INTENT_ONLY_NUDGE);
+              continue;
+            }
+            // 补满两次还只说打算：照常结束，但在结果里标明，方便回看是哪一轮停的。
+            log(
+              JSON.stringify({
+                type: 'intent_only_stop',
+                reason: '补满两次仍只谈打算，照常结束',
+                nudges: intentOnlyNudges,
+                原回复: body.slice(0, 80),
+              }),
+            );
+          } else {
+            // 正常回复（含正式报告）不算连续只谈打算，计数清零。
+            intentOnlyNudges = 0;
+          }
+        } else {
+          // 这轮调了工具，说明已经动手，连续计数清零。
+          intentOnlyNudges = 0;
+        }
+        // 收尾催写中文报告：这轮没调工具、正文不像正式报告时，照空回复催促的写法追加用户消息再跑一轮。
+        if (!reportNudged && !hasToolCall(last)) {
+          const body = assistantText(last);
+          if (looksLikeDraftReport(body)) {
+            reportNudged = true;
+            log(
+              JSON.stringify({
+                type: 'report_nudge',
+                reason: '最后回复不像正式报告',
+                原回复: body.slice(0, 80),
+              }),
+            );
+            await promptAgent(REPORT_NUDGE);
+            continue;
+          }
+        }
+        resetConsecutive(counters);
+        break;
+      }
+      if (last?.role !== 'assistant') {
+        resetConsecutive(counters);
+        break;
+      }
+
+      const action = planTurn(last, counters);
+      if (action.kind === 'progress') {
+        resetConsecutive(counters);
+        break;
+      }
+      if (action.kind === 'give-up') {
+        if (action.reason === 'total-limit') {
+          log(
+            JSON.stringify({
+              type: 'empty_reply_limit',
+              reason: '空回复太多，达到整次运行重试上限',
+              consecutive: counters.consecutive,
+              total: counters.total,
+            }),
+          );
+        }
+        failed = true;
+        break;
+      }
+
+      if (action.kind === 'retry') {
+        log(JSON.stringify({ type: 'retry', reason: '空回复，去掉后原样重试' }));
+        removeTrailingEmptyReply();
+        // 去掉空回复后，上下文末尾是原任务或工具结果，continue 即原样再请求一次。
+        await promptAgent();
+        continue;
+      }
+
+      const reason =
+        action.reason === 'reasoning-budget'
+          ? '上一轮思考用光了输出额度'
+          : action.reason === 'aborted'
+            ? '请求超时，没有收到任何流事件'
+            : '上一条是空回复';
+      const nudgeText =
+        action.reason === 'empty-reply' || action.reason === 'reasoning-budget'
+          ? EMPTY_FINAL_NUDGE
+          : action.text;
+      log(JSON.stringify({ type: 'nudge', reason }));
+      if (action.reason === 'empty-reply') removeTrailingEmptyReply();
+      await promptAgent(nudgeText);
+    }
+  } catch (error) {
+    failed = true;
+    log(
+      JSON.stringify({
+        type: 'error',
+        message: error instanceof Error ? error.message : String(error),
+      }),
+    );
+  } finally {
+    // 兜底对齐；正常路径每条消息已经落盘了。
+    sessionWriter.sync(agent.state.messages);
+    await mcp.close();
+  }
+
+  return failed ? 1 : 0;
+}
+
+/** 程序根目录有 MCP服务器.json 就读；读坏了只记一行、这次不接 MCP，不拦任务。 */
+function readMcpConfigOrSkip(log: (line: string) => void): McpConfig | undefined {
+  if (!existsSync(MCP_CONFIG_FILE)) return undefined;
+  try {
+    return loadMcpConfig(MCP_CONFIG_FILE);
+  } catch (error) {
+    log(
+      JSON.stringify({
+        type: 'mcp_warning',
+        message: `MCP服务器.json 读不了，这次不接 MCP：${error instanceof Error ? error.message : String(error)}`,
+      }),
+    );
+    return undefined;
+  }
+}
+
+/** 派活交来的服务器清单读坏了只记一行、这次不接，不拦任务；清单里有令牌，原文不进日志。 */
+function readExtraMcpServersOrSkip(log: (line: string) => void): McpServerConfig[] {
+  try {
+    return parseMcpServersEnv(process.env[MCP_SERVERS_ENV]);
+  } catch (error) {
+    log(
+      JSON.stringify({
+        type: 'mcp_warning',
+        message: `${MCP_SERVERS_ENV} 读不了，派活交来的 MCP 这次不接：${error instanceof Error ? error.message : String(error)}`,
+      }),
+    );
+    return [];
+  }
+}
+
+/** 任务文字写「-」时从标准输入读到结尾。 */
+async function readStdinText(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer));
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function main(): Promise<void> {
+  const args = parseArgs(process.argv.slice(2));
+  // 看版本和自检不读设置：自检自己查设置读不读得到，读不到要报出来而不是直接崩。
+  const noTask = args.version === true || args.selfCheck === true;
+  if (!noTask && args.task === '-') args.task = await readStdinText();
+  const loadedSettings = noTask
+    ? undefined
+    : (JSON.parse(readFileSync(join(FENG_HOME, '设置.json'), 'utf8')) as Settings);
+  const settings = loadedSettings
+    ? applyModelEnvironment(loadedSettings, process.env).settings
+    : undefined;
+  const log = (line: string) => console.log(line);
+  const mcpConfig = noTask ? undefined : readMcpConfigOrSkip(log);
+  const extraMcpServers = noTask ? [] : readExtraMcpServersOrSkip(log);
+  process.exitCode = await runCli(args, {
+    settings,
+    loadSystemPrompt: () => loadSystemPrompt(FENG_HOME),
+    ...(mcpConfig ? { mcpConfig } : {}),
+    ...(extraMcpServers.length > 0 ? { extraMcpServers } : {}),
+  });
+}
+
+main().catch((error: unknown) => {
+  const message = error instanceof Error ? error.message : String(error);
+  console.log(
+    JSON.stringify({
+      type: 'error',
+      message: redactSecretText(message, [process.env[FENG_MODEL_ENV.apiKey]]),
+    }),
+  );
+  process.exitCode = 1;
+});

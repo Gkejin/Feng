@@ -1,0 +1,552 @@
+import { useRef, useState } from 'react';
+import { explainError } from '@feng/contracts';
+import {
+  CHAT_COMPOSER,
+  elapsed,
+  ErrorNextSteps,
+  Icon,
+  PathLink,
+  Popover,
+  shortPath,
+  TOOL_ICONS,
+  useDisclosure,
+  useHost,
+  useNow,
+  useService,
+  useVirtualizer,
+  type WorkBlock,
+} from '@host';
+import {
+  DETERMINACY_WORDS,
+  describeWork,
+  failedStepSummary,
+  groupSteps,
+  planStateText,
+  stepStateText,
+  summaryWithDeterminacy,
+  type StepRow,
+  type StepView,
+} from './work';
+import { DETAIL_LABELS, DETAIL_ORDER, setDetail, useDeterminacy, useDetail } from './session';
+
+const MAX_LINES = 2000;
+const VIRTUAL_FROM = 200;
+const LINE_HEIGHT = 20;
+
+/** 超过 200 行只渲染看得见的那些行；块还是同一块，内容没有丢。 */
+function VirtualLines({ lines }: { lines: readonly string[] }) {
+  const parent = useRef<HTMLDivElement>(null);
+  const virtualizer = useVirtualizer({
+    count: lines.length,
+    getScrollElement: () => parent.current,
+    estimateSize: () => LINE_HEIGHT,
+    overscan: 8,
+  });
+  return (
+    <div ref={parent} className="evidence-block evidence-virtual">
+      <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
+        {virtualizer.getVirtualItems().map((item) => (
+          <div
+            key={item.key}
+            className="evidence-line"
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              width: '100%',
+              transform: 'translateY(' + item.start + 'px)',
+            }}
+          >
+            {lines[item.index] ?? ''}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** 证据面的原始输出：留头 8 行、尾 3 行，中间写「省略 N 行」，点了就地看全部（最多 2000 行）。 */
+function Output({ value }: { value: string }) {
+  const [all, setAll] = useState(false);
+  const lines = value.split('\n');
+  if (all) {
+    const clipped = lines.length > MAX_LINES;
+    const shown = clipped ? lines.slice(-MAX_LINES) : lines;
+    return (
+      <>
+        {clipped && (
+          <p className="evidence-note">只显示最后 {MAX_LINES} 行，完整日志在原始记录里</p>
+        )}
+        {shown.length > VIRTUAL_FROM ? (
+          <VirtualLines lines={shown} />
+        ) : (
+          <pre className="evidence-block">{shown.join('\n')}</pre>
+        )}
+      </>
+    );
+  }
+  if (lines.length <= 12) {
+    return <pre className="evidence-block">{value}</pre>;
+  }
+  return (
+    <pre className="evidence-block">
+      {lines.slice(0, 8).join('\n')}
+      {'\n'}
+      <button type="button" className="link-btn" onClick={() => setAll(true)}>
+        … 省略 {lines.length - 11} 行（看全部）
+      </button>
+      {'\n'}
+      {lines.slice(-3).join('\n')}
+    </pre>
+  );
+}
+
+/** 没成那一步的一等动作与整轮重跑；浮层不等网络，发不出去就地留着让人重试。 */
+function FailedActions({ step, sessionId }: { step: StepView; sessionId: string }) {
+  const host = useHost();
+  const composer = useService(CHAT_COMPOSER);
+  // 按这一步的输出分出人话；输出空着就按标题分，分不出来给「操作没有完成」。
+  const guidance = explainError(step.output === '' ? step.title : step.output);
+  const [open, setOpen] = useState(false);
+  const [choice, setChoice] = useState<'' | 'path' | 'param' | 'files'>('');
+  const [path, setPath] = useState(step.paths[0] ?? '');
+  const [param, setParam] = useState(step.command);
+  const [files, setFiles] = useState<readonly string[]>(step.paths);
+  const [error, setError] = useState('');
+  const [lastPatch, setLastPatch] = useState<Record<string, unknown> | null>(null);
+
+  const patchOf = (): Record<string, unknown> => {
+    if (choice === 'path') {
+      return { path, text: step.command };
+    }
+    if (choice === 'param') {
+      return { text: param };
+    }
+    return { paths: [...files] };
+  };
+  const reason = (failure: unknown): string =>
+    failure instanceof Error ? failure.message : String(failure);
+  const rerun = async (patch: Record<string, unknown>): Promise<void> => {
+    setError('');
+    setLastPatch(patch);
+    try {
+      await host.backend.command({ op: 'rerun', sessionId, stepId: step.id, patch });
+      setOpen(false);
+    } catch (failure) {
+      setError('没发出去：' + reason(failure));
+    }
+  };
+  const rerunAll = async (): Promise<void> => {
+    setError('');
+    setLastPatch(null);
+    try {
+      await host.backend.command({ op: 'rerunAll', sessionId });
+    } catch (failure) {
+      setError('没发出去：' + reason(failure));
+    }
+  };
+  const options = [
+    { value: 'path' as const, label: '换个路径' },
+    { value: 'param' as const, label: '换个参数' },
+    { value: 'files' as const, label: '只动这几个文件' },
+  ];
+  return (
+    <div className="step-actions">
+      <Popover.Root
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next);
+          // 关上再开回到三个选项，不停在上回选的那张表上
+          if (!next) setChoice('');
+        }}
+      >
+        <Popover.Trigger asChild>
+          <button type="button" className="btn">
+            改这一步再跑
+          </button>
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content
+            className="popover rerun-popover"
+            side="bottom"
+            align="start"
+            sideOffset={8}
+            collisionPadding={8}
+          >
+            {choice === '' ? (
+              <div className="rerun-options">
+                {options.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    className="rerun-option"
+                    onClick={() => setChoice(option.value)}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="rerun-form">
+                {choice === 'path' && (
+                  <input
+                    className="field-input mono-input"
+                    aria-label="新的路径"
+                    value={path}
+                    onChange={(event) => setPath(event.target.value)}
+                  />
+                )}
+                {choice === 'param' && (
+                  <input
+                    className="field-input mono-input"
+                    aria-label="新的参数"
+                    value={param}
+                    onChange={(event) => setParam(event.target.value)}
+                  />
+                )}
+                {choice === 'files' &&
+                  (step.paths.length > 0 ? (
+                    <ul className="rerun-files">
+                      {step.paths.map((item) => (
+                        <li key={item}>
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={files.includes(item)}
+                              onChange={(event) =>
+                                setFiles(
+                                  event.target.checked
+                                    ? [...files, item]
+                                    : files.filter((entry) => entry !== item),
+                                )
+                              }
+                            />
+                            <span title={item}>{shortPath(item)}</span>
+                          </label>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="rerun-note">这一步没有可勾选的文件</p>
+                  ))}
+                <div className="rerun-buttons">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void rerun(patchOf())}
+                  >
+                    按这个再跑
+                  </button>
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => {
+                      setChoice('');
+                      setOpen(false);
+                    }}
+                  >
+                    不改了
+                  </button>
+                </div>
+              </div>
+            )}
+            {error !== '' && lastPatch !== null && (
+              <p className="rerun-error" role="alert">
+                {error}{' '}
+                <button type="button" className="link-btn" onClick={() => void rerun(lastPatch)}>
+                  重试
+                </button>
+              </p>
+            )}
+            <Popover.Arrow className="popover-arrow" />
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
+      <button type="button" className="link-btn" onClick={() => void rerunAll()}>
+        整轮重跑
+      </button>
+      <p className="step-guidance">
+        <strong>{guidance.title}</strong>
+        <span>{guidance.explanation}</span>
+        <ErrorNextSteps
+          guidance={guidance}
+          handlers={
+            composer === undefined
+              ? {}
+              : { onAskButler: () => composer.askButler(failedStepSummary(step)) }
+          }
+        />
+      </p>
+      {error !== '' && lastPatch === null && (
+        <p className="rerun-error" role="alert">
+          {error}{' '}
+          <button type="button" className="link-btn" onClick={() => void rerunAll()}>
+            重试
+          </button>
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Step({
+  step,
+  sessionId,
+  expandEvidence,
+}: {
+  step: StepView;
+  sessionId: string;
+  expandEvidence: boolean;
+}) {
+  const failed = step.status === 'failed' && step.approval !== 'rejected';
+  const evidence = useDisclosure<HTMLDivElement>(failed || expandEvidence);
+  // 做着做着没成：证据自动打开。只在「刚没成」那一下打开，之后收起由人定。
+  const [failedBefore, setFailedBefore] = useState(failed);
+  if (failed !== failedBefore) {
+    setFailedBefore(failed);
+    if (failed) {
+      evidence.setOpen(true);
+    }
+  }
+  const [evidenceBefore, setEvidenceBefore] = useState(expandEvidence);
+  if (expandEvidence !== evidenceBefore) {
+    setEvidenceBefore(expandEvidence);
+    if (expandEvidence) {
+      evidence.setOpen(true);
+    }
+  }
+  const hasEvidence = step.command !== '' || step.output !== '' || step.paths.length > 0;
+  return (
+    <li
+      className={'work-step is-' + step.status + (failed ? ' is-failed' : '')}
+      data-kind="tool_call"
+      data-approval={step.approval}
+    >
+      <button
+        type="button"
+        className="step-head"
+        aria-expanded={hasEvidence ? evidence.open : undefined}
+        disabled={!hasEvidence}
+        onClick={evidence.toggle}
+      >
+        <Icon name={TOOL_ICONS[step.kind] ?? 'terminal'} small />
+        <span className="step-verb">{step.verb}</span>
+        <span className="step-title">{step.title}</span>
+        <span className="step-state">{stepStateText(step)}</span>
+        <span className="step-time">{elapsed(step.updatedAt - step.at)}</span>
+      </button>
+      {evidence.open && hasEvidence && (
+        <div ref={evidence.ref} className="step-evidence" data-kind="evidence">
+          {step.command !== '' && <pre className="evidence-block">{step.command}</pre>}
+          {step.paths.length > 0 && (
+            <p className="evidence-paths">
+              {step.paths.map((path, index) => (
+                <span key={path}>
+                  {index > 0 && '、'}
+                  <PathLink path={path} className="evidence-path">
+                    {shortPath(path)}
+                  </PathLink>
+                </span>
+              ))}
+            </p>
+          )}
+          {step.output !== '' && <Output value={step.output} />}
+        </div>
+      )}
+      {failed && <FailedActions step={step} sessionId={sessionId} />}
+    </li>
+  );
+}
+
+/** 同一目录连着读的三步以上并成一组，点开仍能逐个看。 */
+function ReadGroup({
+  row,
+  sessionId,
+  expandEvidence,
+}: {
+  row: Extract<StepRow, { kind: 'reads' }>;
+  sessionId: string;
+  expandEvidence: boolean;
+}) {
+  const open = useDisclosure<HTMLOListElement>(expandEvidence);
+  const dir = row.dir.replace(/\\/g, '/') + '/';
+  return (
+    <li className="read-group" data-kind="read-group">
+      <button
+        type="button"
+        className="read-group-head"
+        aria-expanded={open.open}
+        onClick={open.toggle}
+      >
+        <Icon name={open.open ? 'chevronDown' : 'chevronRight'} small />
+        <span>
+          读 · {dir} 下 {row.steps.length} 个文件
+        </span>
+      </button>
+      {open.open && (
+        <ol ref={open.ref} className="read-group-items">
+          {row.steps.map((step) => (
+            <Step key={step.id} step={step} sessionId={sessionId} expandEvidence={expandEvidence} />
+          ))}
+        </ol>
+      )}
+    </li>
+  );
+}
+
+/** 对话头右侧的全局详略开关：三段按钮，当前那段高亮，只动折叠默认值。 */
+export function DetailSwitch() {
+  const level = useDetail();
+  return (
+    <div className="detail-switch" role="group" aria-label="详略">
+      {DETAIL_ORDER.map((item) => (
+        <button
+          key={item}
+          type="button"
+          className={item === level ? 'detail-option is-active' : 'detail-option'}
+          aria-pressed={item === level}
+          onClick={() => setDetail(item)}
+        >
+          {DETAIL_LABELS[item]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * 成员执行条：折叠时一行（状态点、谁、在干什么、第几步、用时、停止），展开后三层——
+ * 计划、每一步、每一步的原始证据（默认收起，没成的那步自动打开）。
+ * 「第几步」只在还在做或等批准时出现；做完、停下、没成的结果由摘要那句话说清。
+ */
+export function ExecutionBar({
+  block,
+  live,
+  memberLabel,
+  onStop,
+}: {
+  block: WorkBlock;
+  live: boolean;
+  memberLabel: string;
+  onStop?: (() => void) | undefined;
+}) {
+  const view = describeWork(block, live);
+  const detailLevel = useDetail();
+  const determinacy = useDeterminacy();
+  const first = block.steps[0];
+  // 后端按「群会话~成员」存执行状态，时间线条目只带群会话号。
+  const sessionId =
+    first === undefined || first.sessionId === ''
+      ? ''
+      : first.sessionId + (first.memberId === '' ? '' : '~' + first.memberId);
+  const running = view.status === 'running' || view.status === 'waiting';
+  // 确定性说的是交回来的结果：还在做、等你批的时候没有结果，不出标记
+  const level = !running && determinacy.sessionId === sessionId ? determinacy.level : '';
+  const summary = summaryWithDeterminacy(view, level, determinacy.summary);
+  const mark = level === '' ? '' : DETERMINACY_WORDS[level];
+  const detail = useDisclosure<HTMLDivElement>(view.hasFailure);
+  // 有一步没成：整条自动展开。只在「刚出现没成」那一下展开，之后收起由人定。
+  const [failureBefore, setFailureBefore] = useState(view.hasFailure);
+  if (view.hasFailure !== failureBefore) {
+    setFailureBefore(view.hasFailure);
+    if (view.hasFailure) {
+      detail.setOpen(true);
+    }
+  }
+  // 详略只改默认折叠值：完整全展开，摘要收起没有失败的那条，标准照旧只自动展开失败。
+  const [detailBefore, setDetailBefore] = useState(detailLevel);
+  if (detailLevel !== detailBefore) {
+    setDetailBefore(detailLevel);
+    if (detailLevel === 'full') {
+      detail.setOpen(true);
+    } else if (detailLevel === 'summary' && !view.hasFailure) {
+      detail.setOpen(false);
+    } else if (detailLevel === 'standard' && view.hasFailure) {
+      detail.setOpen(true);
+    }
+  }
+  const expanded = detail.open;
+  const rows = groupSteps(view.steps);
+  const now = useNow(running);
+  const spent = (running ? now : view.endedAt) - view.startedAt;
+  const current = Math.min(view.total, view.done + (running ? 1 : 0));
+  const segments = view.total > 0 && view.total <= 12 ? view.total : 0;
+  return (
+    <section
+      className={'work is-' + view.status}
+      data-kind="work"
+      aria-label={memberLabel + '的执行过程'}
+    >
+      <div className="work-row">
+        <button
+          type="button"
+          className="work-toggle"
+          aria-expanded={expanded}
+          onClick={detail.toggle}
+        >
+          <span className="work-dot" aria-hidden="true" />
+          <span className="work-text">
+            <span className="work-summary">
+              <b>{memberLabel}</b>
+              {summary}
+            </span>
+            {mark !== '' && <span className="work-certainty">{mark}</span>}
+          </span>
+          {running && view.total > 0 && (
+            <span className="work-progress" data-kind="plan-progress">
+              {Array.from({ length: segments }, (_, index) => (
+                <i key={index} className={index < view.done ? 'is-done' : ''} />
+              ))}
+              第 {Math.max(1, current)} 步，共 {view.total} 步
+            </span>
+          )}
+          <span className="work-time">{elapsed(spent)}</span>
+          <Icon name={expanded ? 'chevronDown' : 'chevronRight'} small />
+        </button>
+        {live && onStop !== undefined && (
+          <button type="button" className="link-btn" onClick={onStop}>
+            停止
+          </button>
+        )}
+      </div>
+      {expanded && (
+        <div ref={detail.ref} className="work-detail">
+          {view.plan.length > 0 && (
+            <ol className="work-plan" data-kind="plan" aria-label="计划">
+              {view.plan.map((entry, index) => (
+                <li key={index} className={'plan-entry is-' + entry.status}>
+                  <Icon name={entry.status === 'completed' ? 'check' : 'circle'} small />
+                  <span>{entry.content}</span>
+                  <span className="plan-state">
+                    {planStateText(entry.status, view.status === 'done')}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          )}
+          {rows.length > 0 && (
+            <ol className="work-steps" aria-label="每一步">
+              {rows.map((row, index) =>
+                row.kind === 'reads' ? (
+                  <ReadGroup
+                    key={'reads-' + index}
+                    row={row}
+                    sessionId={sessionId}
+                    expandEvidence={detailLevel === 'full'}
+                  />
+                ) : (
+                  <Step
+                    key={row.step.id}
+                    step={row.step}
+                    sessionId={sessionId}
+                    expandEvidence={detailLevel === 'full'}
+                  />
+                ),
+              )}
+            </ol>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

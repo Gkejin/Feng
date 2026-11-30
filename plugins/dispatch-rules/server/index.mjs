@@ -1,0 +1,352 @@
+/**
+ * 派活规则插件：把 plan.mjs 的纯计算接进内核，规则整份存数据库。
+ * 这里只做存档读取、服务提供和命令/事件接线，规则内容仍由 plan.mjs 归一化。
+ */
+import { normalizeRules, planDispatch, preflightDispatch } from '../plan.mjs';
+
+const PLUGIN_ID = 'dispatch-rules';
+const COMMAND_EVENT = 'dispatch-rules/command';
+const STATE_EVENT = 'dispatch-rules/state';
+const STORE_SERVICE = 'dispatch-rules:store';
+
+/** 关键词取记忆仓库 scripts/派命令行子代理.cjs 的 SYSTEM_ENV_RE，正则拆成可子串匹配的词。 */
+const SYSTEM_ENV_KEYWORDS = [
+  'HKLM',
+  'HKCU',
+  'HKEY_',
+  'regedit',
+  'reg add',
+  'reg delete',
+  'reg query',
+  'reg.exe add',
+  'reg.exe delete',
+  'reg.exe query',
+  'Windows 注册表',
+  '系统注册表',
+  'PATH 上',
+  '安装目录',
+  '安装位置',
+  'winget',
+  'choco',
+  'npm install -g',
+  'npm install --global',
+  'npm uninstall -g',
+  'npm uninstall --global',
+  'Get-Service',
+  'Get-CimInstance',
+  'schtasks',
+  'netstat',
+  'where.exe',
+];
+
+export function defaultDispatchRules() {
+  return {
+    version: 1,
+    taskTags: [
+      {
+        id: 'sys-env',
+        name: '系统环境',
+        keywords: [...SYSTEM_ENV_KEYWORDS],
+        note: '来自记忆仓库派命令行子代理脚本的 SYSTEM_ENV_RE；系统层的活只交 Marvis。',
+      },
+      {
+        id: 'security',
+        name: '安全',
+        keywords: ['安全', 'security', '漏洞', 'vulnerability', 'cve', '渗透', '加密', 'encrypt'],
+        note: '安全交给 Codex。',
+      },
+      {
+        id: 'audit',
+        name: '审计',
+        keywords: ['审计', 'audit', '合规', '代码审查', 'code review', '风险', 'risk'],
+        note: '审计交给 Codex。',
+      },
+      {
+        id: 'backend',
+        name: '后端',
+        keywords: ['后端', '接口', '数据库', 'server', 'api', 'backend', 'database'],
+        note: '后端交给 Codex。',
+      },
+      {
+        id: 'frontend',
+        name: '前端',
+        keywords: ['前端', '界面', '页面', 'frontend', 'css', 'html', '组件', '样式'],
+        note: '前端代码交给 Claude。',
+      },
+      {
+        id: 'aesthetics',
+        name: '审美',
+        keywords: ['审美', '美观', '配色', '视觉', '排版', 'design', 'layout'],
+        note: '审美交给 Claude。',
+      },
+      {
+        id: 'creative',
+        name: '创意',
+        keywords: ['创意', '点子', '灵感', '头脑风暴', 'brainstorm', 'creative'],
+        note: '创意先给 Claude，Antigravity 也可接。',
+      },
+      {
+        id: 'plan',
+        name: '方案',
+        keywords: ['方案', '规划', '计划', 'plan', 'roadmap', '步骤'],
+        note: '方案规划先给 Claude，Antigravity 也可接。',
+      },
+      {
+        id: 'scheduling',
+        name: '调度',
+        keywords: ['调度', '派活', '分工', 'schedule', '排期', '任务分配', '统筹'],
+        note: '任务调度交给 Claude。',
+      },
+      {
+        id: 'copywriting',
+        name: '文案',
+        keywords: ['文案', '写作', '润色', 'copy', 'copywriting', '稿子', '宣传语'],
+        note: '文案交给 Antigravity。',
+      },
+      {
+        id: 'research',
+        name: '调研',
+        keywords: ['调研', '查资料', '调查', 'research', '资料', '搜集', '选型'],
+        note: '调研交给 Antigravity。',
+      },
+    ],
+    members: [
+      {
+        memberId: 'codex',
+        tier: 'main',
+        enabled: true,
+        strengths: '管安全、审计和后端。',
+        tags: [],
+        maxConcurrent: 2,
+        allowSameVendorSubSessions: false,
+        defaultModel: null,
+        defaultEffort: null,
+        keepSession: true,
+        modelSelectable: true,
+      },
+      {
+        memberId: 'claude',
+        tier: 'main',
+        enabled: true,
+        strengths: '管审美、创意、前端代码、方案规划和任务调度。',
+        tags: [],
+        maxConcurrent: 2,
+        allowSameVendorSubSessions: false,
+        defaultModel: null,
+        defaultEffort: null,
+        keepSession: true,
+        modelSelectable: true,
+      },
+      {
+        memberId: 'antigravity',
+        tier: 'main',
+        enabled: true,
+        strengths: '管文案，也做创意、方案规划和调研。',
+        tags: [],
+        maxConcurrent: 2,
+        allowSameVendorSubSessions: false,
+        defaultModel: null,
+        defaultEffort: null,
+        keepSession: true,
+        modelSelectable: true,
+      },
+      {
+        memberId: 'marvis',
+        enabled: true,
+        strengths: '擅长系统环境、Windows 本机操作和需要连续对话的活。',
+        tags: ['sys-env'],
+        maxConcurrent: 2,
+        defaultModel: null,
+        defaultEffort: null,
+        keepSession: true,
+        modelSelectable: true,
+      },
+      {
+        memberId: 'feng',
+        enabled: true,
+        strengths: '擅长写代码、查仓库和执行工程任务。',
+        tags: [],
+        maxConcurrent: 6,
+        defaultModel: null,
+        defaultEffort: null,
+        keepSession: false,
+        modelSelectable: true,
+      },
+    ],
+    assignmentRules: [
+      {
+        id: 'sys-env-only-marvis',
+        when: { tags: ['sys-env'] },
+        prefer: ['marvis'],
+        exclusive: true,
+        enabled: true,
+      },
+      {
+        id: 'security-audit-backend-to-codex',
+        when: { tags: ['security', 'audit', 'backend'] },
+        prefer: ['codex'],
+        exclusive: false,
+        enabled: true,
+      },
+      {
+        id: 'frontend-aesthetics-scheduling-to-claude',
+        when: { tags: ['frontend', 'aesthetics', 'scheduling'] },
+        prefer: ['claude'],
+        exclusive: false,
+        enabled: true,
+      },
+      {
+        id: 'creative-plan-to-claude-antigravity',
+        when: { tags: ['creative', 'plan'] },
+        prefer: ['claude', 'antigravity'],
+        exclusive: false,
+        enabled: true,
+      },
+      {
+        id: 'copywriting-research-to-antigravity',
+        when: { tags: ['copywriting', 'research'] },
+        prefer: ['antigravity'],
+        exclusive: false,
+        enabled: true,
+      },
+    ],
+    proposalRules: [
+      {
+        id: 'plan-antigravity-claude',
+        when: { tags: ['plan'] },
+        drafters: ['antigravity', 'claude'],
+        integrator: 'claude',
+        enabled: false,
+      },
+    ],
+    modelRoutes: [],
+    limits: {
+      cardMaxChars: 1200,
+      stepLimit: 10,
+      defaultMinutes: 20,
+      maxMinutes: 30,
+      totalMaxConcurrent: 8,
+    },
+    defaultMemberOrder: ['marvis', 'feng'],
+    mainSession: 'butler',
+  };
+}
+
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function storeOf(ctx) {
+  const service = ctx?.[STORE_SERVICE];
+  return isRecord(service) ? service : null;
+}
+
+function loadRules(store) {
+  if (store === null || typeof store.get !== 'function') {
+    return normalizeRules(defaultDispatchRules());
+  }
+  try {
+    const stored = store.get();
+    if (isRecord(stored) && isRecord(stored['data'])) {
+      const data = stored['data'];
+      return normalizeRules(
+        data['proposalRules'] === undefined
+          ? { ...data, proposalRules: defaultDispatchRules().proposalRules }
+          : data,
+      );
+    }
+  } catch {
+    // 存档坏了就按默认规则起步，不让插件因此起不来。
+  }
+  return normalizeRules(defaultDispatchRules());
+}
+
+export default async function apply(ctx, resources) {
+  const store = storeOf(ctx);
+  let rules = loadRules(store);
+
+  function save(next) {
+    if (store === null || typeof store.set !== 'function') {
+      return;
+    }
+    store.set({ version: next.version, data: clone(next) });
+  }
+
+  const service = {
+    get() {
+      return clone(rules);
+    },
+    set(data) {
+      rules = normalizeRules(data);
+      save(rules);
+      return clone(rules);
+    },
+    plan(request, running) {
+      return planDispatch(rules, request, running);
+    },
+    preflight(request, running) {
+      return preflightDispatch(rules, request, running);
+    },
+  };
+
+  const stopProvide =
+    isRecord(resources) && typeof resources.provide === 'function'
+      ? resources.provide('service', service)
+      : null;
+
+  function emitState(state) {
+    ctx.emit(STATE_EVENT, {
+      type: STATE_EVENT,
+      pluginId: PLUGIN_ID,
+      state,
+    });
+  }
+
+  function skippedReasons(skipped) {
+    return skipped.map((item) => `${item.id}：${item.reason}`);
+  }
+
+  function handleCommand(payload) {
+    const record = isRecord(payload) ? payload : {};
+    const op = record['op'];
+    if (op === 'get') {
+      emitState({ op, rules: service.get(), skipped: clone(rules.skipped) });
+      return;
+    }
+    if (op === 'set') {
+      const next = service.set(record['data']);
+      emitState({
+        op,
+        rules: next,
+        skipped: next.skipped,
+        reasons: skippedReasons(next.skipped),
+      });
+      return;
+    }
+    if (op === 'plan' || op === 'preflight') {
+      const result =
+        op === 'plan'
+          ? service.plan(record['request'], record['running'])
+          : service.preflight(record['request'], record['running']);
+      emitState({ op, rules: service.get(), plan: result.plan, preflight: result });
+    }
+  }
+
+  const stopCommand =
+    typeof ctx.on === 'function'
+      ? ctx.on(COMMAND_EVENT, (payload) => {
+          handleCommand(payload);
+        })
+      : null;
+
+  emitState({ op: 'get', rules: service.get(), skipped: clone(rules.skipped) });
+
+  return () => {
+    stopCommand?.();
+    stopProvide?.dispose?.();
+  };
+}

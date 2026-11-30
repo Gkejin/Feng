@@ -1,0 +1,171 @@
+.health-trigger {
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  white-space: nowrap;
+}
+
+.health-trigger--ok {
+  color: var(--c-fg-subtle);
+}
+
+.health-trigger--warn {
+  color: var(--c-warning-fg);
+}
+
+.health-trigger--bad {
+  color: var(--c-danger);
+}
+
+.health-trigger--checking {
+  color: var(--c-fg-muted);
+}
+
+.popover.health-popover {
+  width: min(480px, calc(100vw - 48px));
+  padding: 0;
+  overflow: hidden;
+}
+
+.health-card {
+  width: 100%;
+  background: var(--c-surface-raised);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-md);
+  box-shadow: none;
+  color: var(--c-fg-muted);
+}
+
+.health-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--c-line-subtle);
+}
+
+.health-head-icon {
+  display: inline-flex;
+  color: var(--c-success);
+}
+
+.health-head-title {
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  font-weight: 600;
+}
+
+.health-head-meta {
+  flex: 1;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+}
+
+.health-summary {
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg-muted);
+}
+
+.health-rows {
+  max-height: 306px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.health-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--c-line-subtle);
+}
+
+.health-row-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.health-row[data-tone='ok'] .health-row-icon {
+  color: var(--c-success);
+}
+
+.health-row[data-tone='warn'] .health-row-icon {
+  color: var(--c-warning);
+}
+
+.health-row[data-tone='bad'] .health-row-icon {
+  color: var(--c-danger);
+}
+
+.health-row[data-tone='unknown'] .health-row-icon {
+  color: var(--c-fg-subtle);
+}
+
+.health-row-line {
+  flex: 1;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.health-row-level {
+  margin-left: var(--space-2);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+  white-space: nowrap;
+}
+
+/* 「看怎么装」点开的装法：占满一行，跟句子左边对齐（图标 16 + 间距 8 = 24） */
+.health-row-help {
+  flex-basis: 100%;
+  margin: 0;
+  padding-left: var(--space-6);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.health-row-skeleton .health-row-line,
+.health-empty {
+  color: var(--c-fg-subtle);
+}
+
+.health-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding: 0 var(--space-4);
+}
+
+.health-raw {
+  min-width: 0;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+}
+
+.health-raw pre {
+  max-height: 160px;
+  margin: 0;
+  overflow: auto;
+  padding: var(--space-2) var(--space-4);
+  font-family: ui-monospace, monospace;
+  font-size: var(--text-caption);
+  line-height: var(--leading-sm);
+  color: var(--c-fg-muted);
+  white-space: pre-wrap;
+}
+
+.health-footer-actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: var(--space-2);
+}

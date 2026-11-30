@@ -1,0 +1,3088 @@
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, statSync } from 'node:fs';
+import { hostname, tmpdir } from 'node:os';
+import { createHash, randomBytes } from 'node:crypto';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  Notification as SystemNotification,
+  powerMonitor,
+  powerSaveBlocker,
+  screen,
+  shell,
+  type Tray,
+} from 'electron';
+import {
+  ACP_EVENT_NAMES,
+  APPROVAL_COMMAND_EVENT,
+  APPROVAL_DECISION_EVENT,
+  APPROVAL_NOTICE_EVENT,
+  APPROVAL_STATE_EVENT,
+  GROUPS_COMMAND_EVENT,
+  GROUPS_PREVIEW_EVENT,
+  HEALTH_COMMAND_EVENT,
+  GROUPS_STATE_EVENT,
+  isStartMode,
+  parseStartMode,
+  START_MODE_ARG_PREFIX,
+  GROUPS_TIMELINE_EVENT,
+  AVATAR_UPDATED_EVENT,
+  GUARD_COMMAND_EVENT,
+  GUARD_HIT_EVENT,
+  DISPATCH_COMMAND_EVENT,
+  DISPATCH_NOTICE_EVENT,
+  DISPATCH_STATE_EVENT,
+  TASK_BOARD_COMMAND_EVENT,
+  KNOWLEDGE_EMBEDDING_SETTING_KEY,
+  MODEL_SERVICES_SETTING_KEY,
+  parseModelServices,
+  resolveModelChoice,
+  TASK_BOARD_LOG_EVENT,
+  TASK_BOARD_STATE_EVENT,
+  WORKTREES_COMMAND_EVENT,
+  WORKTREES_PATH_EVENT,
+  WORKTREES_STATE_EVENT,
+  MEMBER_ACTIVITY_EVENT,
+  MEMBER_ATTENTION_EVENT,
+  MEMORY_COMMAND_EVENT,
+  isMemoryCommandOp,
+  MEMORY_STATE_EVENT,
+  NOTIFY_TEST_EVENT,
+  parseAcpEvent,
+  parsePluginControl,
+  RENDER_RUN_COMMAND_EVENT,
+  RENDER_RUN_STATE_EVENT,
+  SAMPLE_PLUGIN_EVENTS,
+  SESSION_CLEANUP_COMMAND_EVENT,
+  UI_FRAME_COMMAND_EVENT,
+  isUiFrameCommandOp,
+  TOKEN_HEADER,
+  AVATAR_GET_CHANNEL,
+  BUTLER_SECRET_SET_CHANNEL,
+  BUTLER_SECRET_STATUS_CHANNEL,
+  BUTLER_SECRET_CLEAR_CHANNEL,
+  BUTLER_SECRET_TTL_MS,
+  BUTLER_COMMAND_EVENT,
+  DISPATCH_RULES_COMMAND_EVENT,
+  MEMBER_FENG_COMMAND_EVENT,
+  HOST_BUTLER_ASK_CHANNEL,
+  parseButlerSecretAskRequest,
+  parseButlerSecretRefRequest,
+  parseButlerSecretSetRequest,
+  type AcpEvent,
+  type DaemonStatus,
+  type Handshake,
+  type StartMode,
+  type StartModeSwitch,
+  type NotifyTestEvent,
+  type MemberActivityEvent,
+  type PluginClientEntry,
+  type PluginEvent,
+  type PluginEventCommandName,
+  type SamplePluginEventName,
+  type PortableActionResult,
+  type PortableReleaseChoice,
+  type PortableStateView,
+  type PortableUpdateState,
+  type SettingsView,
+  type StoreFaultMessage,
+  type StartupFailure,
+  type MemberHealthReportView,
+  type DispatchQuota,
+  type DispatchStateView,
+  type MemoryHomeChoiceResult,
+  type MemoryHomeState,
+  type UserPluginView,
+  type UserThemeView,
+  USER_PLUGINS_DIR_NAME,
+  USER_THEMES_DIR_NAME,
+} from '@feng/contracts';
+import { getUserPlugins, listUserThemes } from './src/user-extensions';
+import { getAppInfo } from './src/app-info';
+import { ACP_DRIVER_PLUGIN_ID, PLUGIN_TARGET_FIELD } from '@feng/contracts';
+import { HOST_PLUGIN_EVENT_CHANNEL, isRendererEvent } from './src/renderer-events';
+import {
+  connectBaseEvents,
+  HOST_CONNECTION_CHANNEL,
+  HOST_PLUGIN_HMR_CHANNEL,
+  HOST_PLUGINS_CHANNEL,
+  HOST_PLUGIN_CONTROL_CHANNEL,
+  HOST_PLUGIN_ERROR_CHANNEL,
+  HOST_SETTINGS_CHANNEL,
+  toCommandError,
+  type BaseEventController,
+} from './src/base-events';
+import { startSupervisedBase, type DaemonState, type SupervisedDaemon } from './src/daemon';
+import { startTaskMcpPipe, type TaskMcpPipe } from './src/task-mcp-pipe';
+import { createPortableUpdateService } from './src/portable-update';
+import { PORTABLE_LAYOUT, portableRootOf } from './src/portable-layout';
+import {
+  analyzeImage,
+  createFileImageIndexStore,
+  createKnowledgeFileValidator,
+  IMAGE_INDEX_FILE_NAME,
+  knowledgePassages,
+  recommendRelatedNotes,
+  scanKnowledgeGraph,
+  searchImages,
+  searchPassages,
+  type KnowledgeGraph,
+  type KnowledgePassage,
+} from './src/knowledge-search';
+import {
+  createKnowledgeIndexer,
+  mergeByRank,
+  passageKey,
+  type IndexPassage,
+  type SemanticStatus,
+} from './src/knowledge-embeddings';
+import { createButlerSecretManager, createButlerSecretStore } from './src/butler-secrets';
+import { handleModelServicesCommand } from './src/model-services';
+import { syncFengModelLaunch } from './src/feng-model-launch-sync';
+import {
+  ensureMemoryHome,
+  hasCoreMemoryFile,
+  MEMORY_HOME_DIR_NAME,
+  memoryFolderProblem,
+  memoryHomeNeedsChoice,
+  memoryHomeSettings,
+  probeMemoryHome,
+  type MemoryTemplateDeps,
+} from './src/memory-template';
+import { loginItemTarget, readLoginItem, startedAtLogin, writeLoginItem } from './src/login-item';
+import {
+  sessionMarkdown,
+  writeHandoff,
+  type HandoffFile,
+  type RelatedMemory,
+} from './src/task-handoff';
+import { exportedMarkdown, exportFileName } from './src/session-export';
+import {
+  copyFile as copyFileAsync,
+  mkdir as mkdirAsync,
+  readdir as readdirAsync,
+  readFile as readFileAsync,
+  writeFile as writeFileAsync,
+} from 'node:fs/promises';
+import { handleKnowledgeMcp, type KnowledgeMcpDeps } from './src/knowledge-mcp';
+import { createTaskDeliveryFileValidator } from './src/task-delivery-files';
+import { createButlerSecretPushClient } from './src/butler-secret-push';
+import { shellSafeStorage } from './src/safe-storage';
+import { STARTUP_HANDSHAKE_TIMEOUT_MS, readFailuresPerStepOverride } from './src/recovery';
+import { resolveDataDirs, resolveRuntimeDataDirs } from './src/data-root';
+import { readPlacement, WINDOW_PLACEMENT_FILE, writePlacement } from './src/window-placement';
+import { seedFengHome } from './src/feng-home';
+import { DATA_ROOT_ARG_PREFIX, dataDirOverride } from './src/data-dir';
+import type { DataBlock } from './src/data-blocker-page';
+import {
+  assessOpen,
+  nextPortableRecord,
+  probeDataDirs,
+  readPortableRecord,
+  resolveProgramRoot,
+  writePortableRecord,
+} from './src/portable';
+import {
+  APP_USER_MODEL_ID,
+  ensureStartMenuShortcut,
+  inspectStartMenu,
+  placeStartMenuShortcut,
+  removeStartMenuShortcut,
+  type StartMenuDeps,
+} from './src/start-menu';
+import { launchLogin, type LoginLaunchDeps } from './src/login-launcher';
+import {
+  createStateWaiter,
+  readGroupsSnapshot,
+  runFirstOpen,
+  type GroupsSnapshot,
+} from './src/first-run';
+import { installNavigationGuards } from './src/navigation';
+import {
+  attachPreviewProtocol,
+  createPreviewController,
+  installPreviewIsolation,
+  isAllowedPreviewNavigation,
+  isPreviewTestMode,
+  previewSession,
+  registerPreviewIpc,
+  PREVIEW_CHANNELS,
+  type PreviewController,
+  type PreviewViewLike,
+} from './src/preview-view';
+import {
+  isButlerCommandOp,
+  isDispatchRulesCommandOp,
+  isHealthCommandOp,
+  isMemberFengCommandOp,
+  isTaskBoardCommandOp,
+  isTaskCenterUserAction,
+} from './src/plugin-command-whitelist';
+import { buildHostStatus, DAEMON_STATUS_CHANNEL, HOST_STATUS_CHANNEL } from './src/host-status';
+import {
+  attachPluginProtocol,
+  attachUiProtocol,
+  isAllowedOrigin,
+  registerAppScheme,
+} from './src/ui-protocol';
+import {
+  getSettings,
+  patchSettings,
+  restoreSetting,
+  restoreSettings,
+  restoreSettingsGroup,
+  queryAudit,
+  type AuditRowView,
+} from './src/settings-client';
+import {
+  createNotifier,
+  settingsFromValues,
+  type NotificationOptions,
+  type NotifySettings,
+} from './src/notify';
+import { APP_ICON_PATH, createTray } from './src/tray';
+import {
+  cleanupDispatchTempFiles,
+  dispatchConfigPath,
+  ensureDispatchConfig,
+  patchDispatchMember,
+  readDispatchConfig,
+  readDispatchQuota,
+} from './src/dispatch-config';
+import {
+  createHealthCheckRunner,
+  parseMemberHealthReport,
+  shouldClearHealthOnUnload,
+} from './src/member-health';
+import { createWakeLockController, type WakeLockStatus } from './src/wake-lock';
+
+const SETTINGS_GET_CHANNEL = 'settings:get';
+const SETTINGS_PATCH_CHANNEL = 'settings:patch';
+const SETTINGS_RESTORE_CHANNEL = 'settings:restore';
+const SETTINGS_RESTORE_KEY_CHANNEL = 'settings:restore-key';
+const SETTINGS_RESTORE_GROUP_CHANNEL = 'settings:restore-group';
+const DISPATCH_GET_CHANNEL = 'dispatch:get';
+const DISPATCH_PATCH_CHANNEL = 'dispatch:patch';
+const FILE_PICKER_CHANNEL = 'file:pick';
+const RESTART_BASE_CHANNEL = 'host:restart-base';
+const HOST_START_MODE_CHANNEL = 'host:start-mode';
+const SET_START_MODE_CHANNEL = 'host:set-start-mode';
+const HOST_FIRE_PLUGIN_EVENT_CHANNEL = 'host:fire-plugin-event';
+const HOST_ACP_COMMAND_CHANNEL = 'host:acp-command';
+const HOST_RENDER_RUN_COMMAND_CHANNEL = 'host:render-run-command';
+const HOST_APPROVAL_COMMAND_CHANNEL = 'host:approval-command';
+const HOST_SESSION_CLEANUP_COMMAND_CHANNEL = 'host:session-cleanup-command';
+const HOST_HEALTH_COMMAND_CHANNEL = 'host:health-command';
+const HOST_TASK_BOARD_COMMAND_CHANNEL = 'host:task-board-command';
+const HOST_UI_FRAME_COMMAND_CHANNEL = 'host:ui-frame-command';
+const HOST_GUARD_COMMAND_CHANNEL = 'host:guard-command';
+const HOST_AUDIT_QUERY_CHANNEL = 'host:audit-query';
+const HOST_GROUPS_COMMAND_CHANNEL = 'host:groups-command';
+const HOST_WORKTREES_COMMAND_CHANNEL = 'host:worktrees-command';
+const HOST_DISPATCH_COMMAND_CHANNEL = 'host:dispatch-command';
+const HOST_DISPATCH_STATE_CHANNEL = 'host:dispatch-state';
+const HOST_DISPATCH_NOTICE_CHANNEL = 'host:dispatch-notice';
+const HOST_DISPATCH_RULES_COMMAND_CHANNEL = 'host:dispatch-rules-command';
+const HOST_MEMBER_FENG_COMMAND_CHANNEL = 'host:member-feng-command';
+const HOST_BUTLER_COMMAND_CHANNEL = 'host:butler-command';
+const HOST_MEMORY_COMMAND_CHANNEL = 'host:memory-command';
+const HOST_KNOWLEDGE_COMMAND_CHANNEL = 'host:knowledge-command';
+const HOST_KNOWLEDGE_RECOMMEND_CHANNEL = 'host:knowledge-recommend-command';
+const HOST_KNOWLEDGE_PASSAGES_CHANNEL = 'host:knowledge-passages-command';
+const HOST_MODEL_SERVICES_COMMAND_CHANNEL = 'host:model-services-command';
+const HOST_LOGIN_ITEM_COMMAND_CHANNEL = 'host:login-item-command';
+const HOST_TASK_HANDOFF_CHANNEL = 'host:task-handoff-export';
+const HOST_SESSION_EXPORT_CHANNEL = 'host:session-export';
+const CONTROLLED_FILE_COMMAND_CHANNEL = 'host:controlled-file-command';
+const PORTABLE_STATE_CHANNEL = 'portable:state';
+const PORTABLE_STATE_CHANGED_CHANNEL = 'portable:state-changed';
+const PORTABLE_STORAGE_RECONNECT_CHANNEL = 'portable:storage-reconnect';
+const PORTABLE_START_MENU_CHANNEL = 'portable:start-menu';
+const PORTABLE_OPEN_LOGIN_CHANNEL = 'portable:open-login';
+const PORTABLE_DATA_ROOT_RETRY_CHANNEL = 'portable:data-root-retry';
+const PORTABLE_DATA_ROOT_CHOOSE_CHANNEL = 'portable:data-root-choose';
+const MEMORY_HOME_STATE_CHANNEL = 'memory-home:state';
+const MEMORY_HOME_CHOOSE_CHANNEL = 'memory-home:choose';
+const USER_PLUGINS_CHANNEL = 'extensions:user-plugins';
+const USER_THEMES_CHANNEL = 'extensions:user-themes';
+const EXTENSION_FOLDER_CHANNEL = 'extensions:open-folder';
+const PORTABLE_OPEN_LOGS_CHANNEL = 'portable:open-logs';
+const PORTABLE_UPDATE_CHANNEL = 'portable:update';
+const PORTABLE_UPDATE_CHANGED_CHANNEL = 'portable:update-changed';
+const PORTABLE_UPDATE_RELEASES_CHANNEL = 'portable:update-releases';
+
+interface ShellDebugState {
+  readonly notifications: readonly NotificationOptions[];
+  readonly notifySettings: NotifySettings;
+  readonly wakeLock: WakeLockStatus;
+  readonly acpEvents: readonly AcpEvent[];
+  readonly renderRunStates: readonly Record<string, unknown>[];
+  readonly approvalStates: readonly Record<string, unknown>[];
+  readonly approvalDecisions: readonly Record<string, unknown>[];
+  readonly approvalNotices: readonly Record<string, unknown>[];
+  readonly guardHits: readonly Record<string, unknown>[];
+  readonly auditRows: readonly AuditRowView[];
+  readonly groupStates: readonly Record<string, unknown>[];
+  readonly groupTimelines: readonly Record<string, unknown>[];
+  readonly groupPreviews: readonly Record<string, unknown>[];
+  readonly avatarViews: readonly Record<string, unknown>[];
+  readonly dispatchStates: readonly Record<string, unknown>[];
+  readonly dispatchNotices: readonly Record<string, unknown>[];
+  readonly taskBoardStates: readonly Record<string, unknown>[];
+  readonly taskBoardLogs: readonly Record<string, unknown>[];
+  readonly worktreeStates: readonly Record<string, unknown>[];
+  readonly worktreePaths: readonly Record<string, unknown>[];
+  readonly memoryStates: readonly Record<string, unknown>[];
+  readonly realNotificationShowCount: number;
+  healthCheckCount: number;
+  setHealthReport?: (value: unknown) => void;
+  getHealthReport?: () => MemberHealthReportView | null;
+  /** 只在 e2e 挂：替外面的调度给任务中心发动作，带调度身份；界面那条路只认用户。 */
+  taskCenterCommand?: (payload: Record<string, unknown>) => Promise<unknown>;
+  /** 只在 e2e 挂：替成员那头给工作副本发命令（打撤回点、登记撤不回的动作），界面那条路不放这两样。 */
+  worktreesCommand?: (payload: Record<string, unknown>) => Promise<unknown>;
+}
+
+const debugState: ShellDebugState = {
+  notifications: [],
+  notifySettings: { mode: 'always', sound: true, quietHours: 'off', taskCompletion: true },
+  wakeLock: { enabled: true, id: null, activeMembers: [] },
+  acpEvents: [],
+  renderRunStates: [],
+  approvalStates: [],
+  approvalDecisions: [],
+  approvalNotices: [],
+  guardHits: [],
+  auditRows: [],
+  groupStates: [],
+  groupTimelines: [],
+  groupPreviews: [],
+  avatarViews: [],
+  dispatchStates: [],
+  dispatchNotices: [],
+  taskBoardStates: [],
+  taskBoardLogs: [],
+  worktreeStates: [],
+  worktreePaths: [],
+  memoryStates: [],
+  realNotificationShowCount: 0,
+  healthCheckCount: 0,
+};
+// PDF 探针开关在主进程启动时定一次；正式包一律不开，结果经启动参数递给 preload。
+const previewTestMode = isPreviewTestMode(process.env, app.isPackaged);
+// 只有 e2e 启动的主进程挂注入探针；渲染进程没有这条 IPC，也不能伪造体检结论。
+if (process.env['FENG_E2E_HIDDEN'] === '1') {
+  debugState.setHealthReport = (value: unknown): void => {
+    acceptHealthReport(value);
+  };
+  debugState.getHealthReport = () => latestHealthReport;
+  debugState.taskCenterCommand = (payload) =>
+    sendM7PluginCommand('task-board', TASK_BOARD_COMMAND_EVENT, { ...payload, op: 'center' });
+  debugState.worktreesCommand = (payload) =>
+    sendM7PluginCommand('worktrees', WORKTREES_COMMAND_EVENT, payload);
+}
+// e2e 读主进程判定结果；不进渲染进程、不进日志。
+(globalThis as typeof globalThis & { __fengAppDebug?: ShellDebugState }).__fengAppDebug =
+  debugState;
+
+const notifier = createNotifier((options) => {
+  if (process.env['FENG_TEST_NOTIFY'] === '1') {
+    (debugState.notifications as NotificationOptions[]).push(options);
+    return { show: () => undefined };
+  }
+  const notification = new SystemNotification({
+    title: options.title,
+    body: options.body,
+    silent: options.silent,
+  });
+  return {
+    show: () => {
+      (debugState as { realNotificationShowCount: number }).realNotificationShowCount += 1;
+      notification.show();
+    },
+  };
+});
+const wakeLock = createWakeLockController(powerSaveBlocker);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function refreshDebugState(): void {
+  (debugState as { notifySettings: NotifySettings }).notifySettings = notifierSettings;
+  (debugState as { wakeLock: WakeLockStatus }).wakeLock = wakeLock.status();
+}
+
+/** 派活配置在哪：设了 FENG_DISPATCH_CONFIG（测试、开发）就照它，否则是数据目录「设置」里那份。 */
+function defaultDispatchConfigFile(): string {
+  return join(dataDirs.settings, '派活配置.json');
+}
+
+function dispatchConfigFile(): string {
+  return dispatchConfigPath(process.env, defaultDispatchConfigFile());
+}
+
+/** 读过的名额按文件改动时间留一份：派活每报一次状态就要比一次指纹，不每次都重读文件。 */
+let quotaCache: { file: string; mtimeMs: number; quota: DispatchQuota | null } | null = null;
+
+function currentDispatchQuota(): DispatchQuota | null {
+  const file = dispatchConfigFile();
+  let mtimeMs: number;
+  try {
+    mtimeMs = statSync(file).mtimeMs;
+  } catch {
+    mtimeMs = -1;
+  }
+  if (quotaCache !== null && quotaCache.file === file && quotaCache.mtimeMs === mtimeMs) {
+    return quotaCache.quota;
+  }
+  const quota = mtimeMs < 0 ? null : readDispatchQuota(file);
+  quotaCache = { file, mtimeMs, quota };
+  return quota;
+}
+
+/**
+ * 把成员名额（上限、休息、在岗）交给派活插件。同一份指纹 10 秒内只交一次：
+ * 万一派活那头一直对不上，也不会你来我往地刷。
+ */
+let quotaPushInFlight = false;
+let lastQuotaPush: { stamp: string | null; at: number } | null = null;
+const QUOTA_REPUSH_MS = 10_000;
+
+function pushDispatchQuota(): void {
+  if (baseEvents === null || quotaPushInFlight) return;
+  const quota = currentDispatchQuota();
+  const stamp = quota?.stamp ?? null;
+  if (
+    lastQuotaPush !== null &&
+    lastQuotaPush.stamp === stamp &&
+    Date.now() - lastQuotaPush.at < QUOTA_REPUSH_MS
+  ) {
+    return;
+  }
+  quotaPushInFlight = true;
+  lastQuotaPush = { stamp, at: Date.now() };
+  void sendM7PluginCommand('dispatch', DISPATCH_COMMAND_EVENT, { op: 'memberQuota', quota })
+    .catch((error: unknown) => {
+      console.warn('成员名额没交给派活：', error);
+    })
+    .finally(() => {
+      quotaPushInFlight = false;
+    });
+}
+
+/** 派活报来的指纹和配置对不上（刚装好、重载过、配置刚改过），就再交一次。 */
+function syncDispatchQuota(state: DispatchStateView): void {
+  if ((state.quotaStamp ?? null) !== (currentDispatchQuota()?.stamp ?? null)) {
+    pushDispatchQuota();
+  }
+}
+
+function refreshDispatchConfig(): void {
+  if (mainWindow === null || mainWindow.isDestroyed()) return;
+  const view = readDispatchConfig(
+    dispatchConfigFile(),
+    Date.now(),
+    latestHealthReport,
+    runningCounts(),
+  );
+  sendToWindow(DISPATCH_GET_CHANNEL, view);
+}
+
+let notifierSettings: NotifySettings = debugState.notifySettings;
+let settingsValues: Readonly<Record<string, unknown>> = {};
+
+function applyShellSettings(view: SettingsView): void {
+  settingsValues = view.values;
+  notifier.updateSettings(view.values);
+  notifierSettings = settingsFromValues(view.values);
+  const enabled = view.values['wakeLock.enabled'];
+  wakeLock.setEnabled(typeof enabled === 'boolean' ? enabled : true);
+  // 更新来源、怎么更新是设置里的：设置一到或一改，界面上「关于与更新」跟着换。
+  sendToWindow(PORTABLE_UPDATE_CHANGED_CHANNEL, portableUpdate.state());
+  refreshDebugState();
+}
+
+app.enableSandbox();
+// 预览窗格的视图跑在自己的会话里：导航守卫多放一条 preview://，别的一概照拦。
+installNavigationGuards({
+  isPreviewContents: (contents) => contents.session === previewSession(),
+  isAllowedPreviewNavigation,
+});
+app.setName('风');
+// 运行数据跟着应用走：打包后落在便携根目录的 数据\（和「程序」并排），开发时落在仓库根目录的 运行数据\；
+// 数据文件夹里的「我的」是用户自己的东西，程序不往里写。
+// 必须在 app ready 之前改路径：Electron 此后建用户数据、缓存、日志与崩溃转储都按新位置来，
+// 不再碰 %APPDATA%。测试与 e2e 可用 FENG_DATA_DIR 把整个布局压进临时目录。
+const devRepoRoot = join(__dirname, '..', '..', '..');
+const dataDirs = resolveRuntimeDataDirs(
+  process.env,
+  { isPackaged: app.isPackaged, exeDir: dirname(process.execPath), devRepoRoot },
+  process.argv,
+);
+// 程序文件夹现算、不落盘：打包后是 exe 所在文件夹，开发时是仓库根目录。
+const programRoot = resolveProgramRoot({
+  isPackaged: app.isPackaged,
+  execPath: process.execPath,
+  devRepoRoot,
+});
+// 打包后主程序在「程序」里时，上一级是便携根目录：启动器、「程序.新」都在那里。开发时和旧的平铺结构没有。
+const portableRoot = app.isPackaged ? portableRootOf(programRoot) : null;
+const launcherPath = portableRoot === null ? null : join(portableRoot, PORTABLE_LAYOUT.launcher);
+const portableUpdate = createPortableUpdateService({
+  programRoot,
+  portableRoot,
+  packaged: app.isPackaged,
+  fallbackVersion: app.getVersion(),
+  source: () =>
+    typeof settingsValues['update.source'] === 'string' ? settingsValues['update.source'] : '',
+  mode: () => (settingsValues['update.mode'] === 'manual' ? 'manual' : 'auto'),
+  // 下载的包放系统临时目录，按便携根目录分开；更新全程不读写「数据」。
+  tempRoot: join(
+    tmpdir(),
+    `风更新-${createHash('sha256')
+      .update(portableRoot ?? programRoot)
+      .digest('hex')
+      .slice(0, 12)}`,
+  ),
+  argv: process.argv,
+  onState: (state) => sendToWindow(PORTABLE_UPDATE_CHANGED_CHANNEL, state),
+});
+const dataSubdirs = [
+  dataDirs.app,
+  dataDirs.logs,
+  dataDirs.crashDumps,
+  dataDirs.settings,
+  dataDirs.pluginData,
+];
+// 数据目录先真写一下：只读、没权限、盘满、盘没插好都在这里挡住——三栏不出、只出挡板，也不起基座。
+const dataProbe = probeDataDirs(dataDirs.cache, dataSubdirs);
+const dataBlock: DataBlock | null = dataProbe.ok
+  ? null
+  : { path: dataProbe.path, reason: dataProbe.reason };
+// 挡板时 Chromium 自己的缓存和日志先放临时目录，窗口才起得来；写不进去的地方一个字都不写。
+const blockerScratchDir = join(
+  tmpdir(),
+  `风-挡板-${createHash('sha256').update(dataDirs.folder).digest('hex').slice(0, 12)}`,
+);
+if (dataBlock !== null) {
+  mkdirSync(blockerScratchDir, { recursive: true });
+}
+// 打包后风执行器的家放进数据文件夹的「设置」：程序文件夹里那份在只读的包里，配置和会话删了也回不来。
+// 基座、插件宿主、风都从环境变量继承。测试显式给了 FENG_HOME 就用它；开发时不设，风照旧用仓库里的 apps/风/。
+if (app.isPackaged && dataBlock === null && process.env['FENG_HOME'] === undefined) {
+  const fengHome = dataDirs.fengHome;
+  try {
+    seedFengHome(fengHome, join(app.getAppPath(), 'apps', '风'));
+  } catch (error: unknown) {
+    console.error('风执行器的默认设置没补进数据文件夹，风第一次干活时会报读不到设置', error);
+  }
+  process.env['FENG_HOME'] = fengHome;
+}
+const chromiumDir = dataBlock === null ? dataDirs.app : blockerScratchDir;
+const logsDir = dataBlock === null ? dataDirs.logs : blockerScratchDir;
+app.setPath('userData', chromiumDir);
+// 单实例锁按 userData 区分：Electron 把它放在数据目录里，数据目录不同的实例（例如 e2e）各锁各的。
+// 放在用户数据路径设置之后、任何窗口与基座启动之前，拿不到锁的第二次启动立刻退出，不碰已有数据。
+if (!app.requestSingleInstanceLock()) {
+  app.exit(0);
+}
+app.on('second-instance', restoreExistingWindow);
+app.setPath('sessionData', chromiumDir);
+app.setPath('logs', logsDir);
+app.setPath('crashDumps', dataBlock === null ? dataDirs.crashDumps : blockerScratchDir);
+if (process.platform === 'win32') {
+  // 固定串：通知、任务栏分组都认它；用户点「放一个」建的开始菜单入口里写的是同一串。
+  app.setAppUserModelId(APP_USER_MODEL_ID);
+}
+// 测试数据目录下默认不跑首次启动、不动开始菜单：不建群、不跑体检；要测首次启动时设 FENG_FIRST_RUN=1。
+const testDataDir = dataDirOverride(process.env) !== null;
+const firstRunEnabled =
+  dataBlock === null && (!testDataDir || process.env['FENG_FIRST_RUN'] === '1');
+const computerName = hostname();
+// 每个用户一份自己的 Ai-Memory：「我的」里有东西，第一次打开直接接上；空的先由界面问用户，
+// 选自己已有的记忆文件夹，或在「我的」建一份空白的。程序自己不往「我的」里写。
+const memoryHomeDir = join(dataDirs.folder, MEMORY_HOME_DIR_NAME);
+const readdirOrNull = (path: string): Promise<readonly string[] | null> =>
+  readdirAsync(path).catch(() => null);
+const memoryHomeProbe = firstRunEnabled
+  ? probeMemoryHome(memoryHomeDir, readdirOrNull)
+  : Promise.resolve(null);
+const memoryTemplateDeps: MemoryTemplateDeps = {
+  readdir: (path) => readdirAsync(path),
+  mkdir: (path) => mkdirAsync(path, { recursive: true }).then(() => undefined),
+  writeFile: (path, text) => writeFileAsync(path, text, 'utf8'),
+  git: (cwd, args) =>
+    new Promise((resolve) => {
+      const child = spawn('git', [...args], { cwd, windowsHide: true, stdio: 'ignore' });
+      child.once('error', () => resolve(null));
+      child.once('exit', (code) => resolve(code ?? 1));
+    }),
+};
+
+/** 把一个记忆文件夹接进设置：只填还空着的项，用户自己设过的不动。 */
+async function connectMemoryHome(dir: string, kind: 'created' | 'existing'): Promise<void> {
+  const handshake = currentHandshake;
+  if (handshake === null) throw new Error('应用还没准备好');
+  const { values } = await getSettings(handshake.port, handshake.token);
+  const patch = memoryHomeSettings(values, dir, kind, hasCoreMemoryFile(await readdirOrNull(dir)));
+  if (Object.keys(patch).length > 0) {
+    await patchSettings(handshake.port, handshake.token, patch);
+  }
+}
+const previousOpen = dataBlock === null ? readPortableRecord(dataDirs.cache) : null;
+const openFacts = assessOpen(previousOpen, { computerName, programRoot });
+Menu.setApplicationMenu(null);
+registerAppScheme();
+
+const butlerSecretManager = createButlerSecretManager({
+  // 密钥删了回不来，跟设置放一起，不放进「缓存」。
+  store: createButlerSecretStore({ appDataDir: dataDirs.settings }),
+  safeStorage: shellSafeStorage,
+});
+const pushButlerSecret = createButlerSecretPushClient();
+
+let getDaemonState: (() => DaemonState) | null = null;
+let supervisedDaemon: SupervisedDaemon | null = null;
+let taskMcpPipe: TaskMcpPipe | null = null;
+let baseEvents: BaseEventController | null = null;
+let mainWindow: BrowserWindow | null = null;
+/** S26 预览窗格：整台应用只有一个控制器、一个原生视图，关掉预览只是藏起来。 */
+let previewController: PreviewController | null = null;
+let tray: Tray | null = null;
+let connectionState = false;
+let currentHandshake: Handshake | null = null;
+let latestHealthReport: MemberHealthReportView | null = null;
+/** 插件发来的原样报告：界面要级别、用时、超时这些字段自己解析，壳那份只留派活用的几项。 */
+let latestHealthRaw: unknown = null;
+let latestDispatchState: DispatchStateView | null = null;
+let daemonStatus: DaemonStatus = 'running';
+let quitting = false;
+/** 数据盘读写出错、基座已停写；点「重新连上」重拉基座握上手后清掉。 */
+let storageFault: StoreFaultMessage | null = null;
+let storageReconnecting = false;
+const groupsStateWaiter = createStateWaiter<GroupsSnapshot | null>();
+let firstRunStarted = false;
+/** 首次启动要群状态时最多等这么久；等不到就这次不说话，下次打开再试。 */
+const FIRST_RUN_STATE_TIMEOUT_MS = 15_000;
+
+function reportError(error: unknown): void {
+  console.error(error);
+  quitApp();
+}
+
+/** 本趟从启动参数读到的首档；没带参数就是 normal。 */
+const initialStartMode: StartMode = readInitialStartMode(process.argv);
+let startModeReason = '';
+let lastGoodAt = '';
+let startModeSwitch: StartModeSwitch | null = null;
+let startupFailure: StartupFailure | null = null;
+
+function readInitialStartMode(argv: readonly string[]): StartMode {
+  const hit = argv.find((arg) => arg.startsWith(START_MODE_ARG_PREFIX));
+  return hit === undefined ? 'normal' : parseStartMode(hit.slice(START_MODE_ARG_PREFIX.length));
+}
+
+function pushStartModeState(): void {
+  sendToWindow(HOST_START_MODE_CHANNEL, currentHostStatus());
+}
+
+function currentHostStatus() {
+  const state: DaemonState = getDaemonState?.() ?? {
+    pid: null,
+    handshake: null,
+    status: daemonStatus,
+  };
+  return buildHostStatus(state, connectionState, {
+    startModeReason,
+    lastGoodAt,
+    startModeSwitch,
+    startupFailure,
+  });
+}
+
+/**
+ * 首窗口最多等这么多握手再出窗。放在 5 秒是因为：本机实测基座正常启动 8 秒左右连上，
+ * 这 5 秒里能连上就照老路子「先握手、后建窗」，不闪启动页；连不上就先出窗给启动页。
+ * 调成 0 就是窗口永远不等握手（每台机子启动都会先闪一眼启动页，e2e 首屏预算也跟着变紧）。
+ */
+const WINDOW_HANDSHAKE_GRACE_MS = 5_000;
+
+/**
+ * 启动阶段只等这一趟握手，等不到就按上限放弃（窗口和托盘已经在了，基座自己继续重拉）。
+ * 只等第一趟，之后再握手不会复用这个已结算的结果。
+ */
+let startupHandshakeWait: Promise<Handshake | null> | null = null;
+
+function waitStartupHandshakeOnce(): Promise<Handshake | null> {
+  startupHandshakeWait ??= waitForHandshake(
+    () => getDaemonState?.() ?? { pid: null, handshake: null, status: daemonStatus },
+    STARTUP_HANDSHAKE_TIMEOUT_MS,
+  ).catch((error: unknown) => {
+    console.error(error);
+    return null;
+  });
+  return startupHandshakeWait;
+}
+
+/** 窗口当前停的是启动页（握手没到时协议层给的那张），握手一到要换回真界面。 */
+let windowShowsStartupPage = false;
+
+/** 窗口首屏还在加载时别插第二次导航，否则会把这次加载打断（ERR_ABORTED），先记下来等加载落地再换。 */
+let windowLoading = false;
+let uiSwitchPending = false;
+
+/** 把窗口刷成真界面；握手没到就别刷，协议层这时只会给启动页。 */
+function loadShellUi(): void {
+  if (currentHandshake === null || mainWindow === null || mainWindow.isDestroyed()) {
+    return;
+  }
+  void mainWindow.loadURL('app://local/').catch((error: unknown) => {
+    console.error(error);
+  });
+}
+
+/** 把连接与基座状态整包推给界面：窗口比握手早建好、或握手超时，都靠这一下把现状说清。 */
+function pushHostState(): void {
+  sendToWindow(HOST_CONNECTION_CHANNEL, connectionState);
+  sendToWindow(DAEMON_STATUS_CHANNEL, getDaemonState?.().status ?? daemonStatus);
+  pushStartModeState();
+}
+
+function onDaemonStatus(status: DaemonStatus): void {
+  daemonStatus = status;
+  if (mainWindow !== null && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(DAEMON_STATUS_CHANNEL, status);
+  }
+  pushStartModeState();
+}
+
+function sendToWindow(channel: string, payload: unknown): void {
+  if (mainWindow === null || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) {
+    return;
+  }
+  try {
+    mainWindow.webContents.send(channel, payload);
+  } catch (error) {
+    console.error(`界面消息没发出去：${channel}`, error);
+  }
+}
+
+/**
+ * 体检报告落地：壳留派活要用的那份，界面拿原样的；空报告表示旧结论作废。
+ * 读不懂的也原样转，由界面报「读不懂」，不吞成「还没查」。
+ * 真事件、体检插件卸下、e2e 注入都走这一段，三条路的界面和设置页看到的一样。
+ */
+function acceptHealthReport(raw: unknown): void {
+  latestHealthReport = raw === null ? null : parseMemberHealthReport(raw);
+  latestHealthRaw = raw;
+  refreshDispatchConfig();
+  sendToWindow(HOST_PLUGIN_EVENT_CHANNEL, {
+    type: 'health/report',
+    pluginId: 'health',
+    report: latestHealthRaw,
+    at: latestHealthReport?.checkedAt ?? Date.now(),
+  });
+}
+
+function onShellEvent(event: PluginEvent): void {
+  if (event.type === 'health/report') {
+    acceptHealthReport(event.report);
+  }
+  if (
+    event.type === 'plugin/unloaded' &&
+    event.pluginId === 'health' &&
+    shouldClearHealthOnUnload(event.reason)
+  ) {
+    acceptHealthReport(null);
+  }
+  if (event.type === RENDER_RUN_STATE_EVENT) {
+    (debugState.renderRunStates as Record<string, unknown>[]).push(event.state);
+  }
+  if (event.type === GROUPS_STATE_EVENT) {
+    (debugState.groupStates as Record<string, unknown>[]).push(event.state);
+    groupsStateWaiter.notify(readGroupsSnapshot(event.state));
+  }
+  if (event.type === GROUPS_TIMELINE_EVENT) {
+    (debugState.groupTimelines as Record<string, unknown>[]).push(
+      event as unknown as Record<string, unknown>,
+    );
+  }
+  if (event.type === GROUPS_PREVIEW_EVENT) {
+    (debugState.groupPreviews as Record<string, unknown>[]).push(
+      event as unknown as Record<string, unknown>,
+    );
+  }
+  if (event.type === AVATAR_UPDATED_EVENT) {
+    (debugState.avatarViews as Record<string, unknown>[]).push(
+      event as unknown as Record<string, unknown>,
+    );
+  }
+  if (event.type === APPROVAL_STATE_EVENT) {
+    (debugState.approvalStates as Record<string, unknown>[]).push(event.state);
+  }
+  if (event.type === APPROVAL_DECISION_EVENT) {
+    (debugState.approvalDecisions as Record<string, unknown>[]).push({
+      approvalId: event.approvalId,
+      allowed: event.allowed,
+      ...(event.reason === undefined ? {} : { reason: event.reason }),
+    });
+  }
+  if (event.type === APPROVAL_NOTICE_EVENT) {
+    (debugState.approvalNotices as Record<string, unknown>[]).push({
+      taskId: event.taskId,
+      category: event.category,
+      delayed: event.delayed,
+      message: event.message,
+    });
+  }
+  if (event.type === GUARD_HIT_EVENT) {
+    (debugState.guardHits as Record<string, unknown>[]).push(
+      event.hit as unknown as Record<string, unknown>,
+    );
+  }
+  if (event.type === DISPATCH_STATE_EVENT) {
+    latestDispatchState = event.state;
+    syncDispatchQuota(event.state);
+    (debugState.dispatchStates as Record<string, unknown>[]).push(
+      event.state as unknown as Record<string, unknown>,
+    );
+    sendToWindow(HOST_DISPATCH_STATE_CHANNEL, event.state);
+  }
+  if (event.type === DISPATCH_NOTICE_EVENT) {
+    (debugState.dispatchNotices as Record<string, unknown>[]).push(
+      event as unknown as Record<string, unknown>,
+    );
+    sendToWindow(HOST_DISPATCH_NOTICE_CHANNEL, event);
+    // 出新版要跑一个小时左右，出好、没出成都弹一条，人不在窗口前也知道；开始出只上提示条。
+    if (event.kind === 'self_release_done' || event.kind === 'self_release_failed') {
+      notifier.notify({
+        title: event.kind === 'self_release_done' ? '风的新版出好了' : '风的新版没出成',
+        body: event.message,
+        taskComplete: true,
+        background: mainWindow === null || mainWindow.isDestroyed() || !mainWindow.isFocused(),
+      });
+    }
+  }
+  if (event.type === TASK_BOARD_STATE_EVENT) {
+    (debugState.taskBoardStates as Record<string, unknown>[]).push(
+      event.state as unknown as Record<string, unknown>,
+    );
+  }
+  if (event.type === TASK_BOARD_LOG_EVENT) {
+    (debugState.taskBoardLogs as Record<string, unknown>[]).push(
+      event.log as unknown as Record<string, unknown>,
+    );
+  }
+  if (event.type === WORKTREES_STATE_EVENT) {
+    (debugState.worktreeStates as Record<string, unknown>[]).push(
+      event.state as unknown as Record<string, unknown>,
+    );
+  }
+  if (event.type === WORKTREES_PATH_EVENT) {
+    (debugState.worktreePaths as Record<string, unknown>[]).push(
+      event as unknown as Record<string, unknown>,
+    );
+  }
+  if (event.type === MEMORY_STATE_EVENT) {
+    (debugState.memoryStates as Record<string, unknown>[]).push(event.state);
+  }
+  if (ACP_EVENT_NAMES.includes(event.type)) {
+    const acpEvent = parseAcpEvent(event);
+    if (acpEvent !== null) {
+      (debugState.acpEvents as AcpEvent[]).push(acpEvent);
+    }
+  }
+  if (event.type === MEMBER_ATTENTION_EVENT) {
+    const attention = event;
+    const background = mainWindow === null || mainWindow.isDestroyed() || !mainWindow.isFocused();
+    notifier.notify({
+      title: attention.title,
+      body: attention.body,
+      taskComplete: attention.taskComplete,
+      background,
+    });
+    return;
+  }
+  if (event.type === NOTIFY_TEST_EVENT) {
+    const notifyEvent: NotifyTestEvent = event;
+    const background = mainWindow === null || mainWindow.isDestroyed() || !mainWindow.isFocused();
+    notifier.notify({
+      title: notifyEvent.title,
+      body: notifyEvent.body,
+      taskComplete: notifyEvent.taskComplete,
+      background,
+    });
+    return;
+  }
+  if (event.type === MEMBER_ACTIVITY_EVENT) {
+    const activityEvent: MemberActivityEvent = event;
+    wakeLock.setMemberActive(activityEvent.memberId, activityEvent.active);
+    refreshDebugState();
+    return;
+  }
+  if (isRendererEvent(event.type, event.pluginId) && event.type !== 'health/report') {
+    sendToWindow(HOST_PLUGIN_EVENT_CHANNEL, withDutyInGroupState(event));
+  }
+  sendToWindow(HOST_PLUGIN_HMR_CHANNEL, event);
+}
+
+let firstHandshakeLogged = false;
+let updateStarted = false;
+
+function onHandshake(handshake: Handshake): void {
+  if (!firstHandshakeLogged) {
+    // 启动慢不慢以这句为准：从进程起来到第一次握上手的秒数，e2e 的壳和基座输出里都有
+    firstHandshakeLogged = true;
+    console.warn(`基座握上手，进程起来 ${process.uptime().toFixed(1)} 秒`);
+  }
+  currentHandshake = handshake;
+  // 基座每次（重新）起来内存都是空的：把用户给风成员选的模型再推一份过去。
+  pushFengModelLaunch(handshake);
+  if (!updateStarted) {
+    // 带着 --更新完成 起来的新版：连上基座就写「启动成功」，启动器收工；再收拾上次更新留下的、开始定时查新版。
+    updateStarted = true;
+    portableUpdate.markHealthy();
+    void portableUpdate.afterStart().catch((error: unknown) => console.error(error));
+    portableUpdate.startAutoCheck();
+  }
+  startModeReason = handshake.startModeReason ?? '';
+  lastGoodAt = handshake.lastGoodAt ?? '';
+  pushStartModeState();
+  if (storageReconnecting) {
+    // 盘插回来、基座重拉后握上手：停写解除，界面收横幅、出「重新连上了」。
+    storageReconnecting = false;
+    storageFault = null;
+    pushPortableState();
+  }
+  // 窗口开在握手之前时，页面上只有启动页；握手一到（含超时后又连上）就换回真界面。
+  if (windowShowsStartupPage) {
+    if (windowLoading) {
+      // 首屏还在加载：先记下，等这次加载落地后再换，免得把它打断。
+      uiSwitchPending = true;
+    } else {
+      windowShowsStartupPage = false;
+      loadShellUi();
+    }
+  }
+  baseEvents?.close();
+  baseEvents = connectBaseEvents(
+    handshake.port,
+    handshake.token,
+    (connected) => {
+      connectionState = connected;
+      sendToWindow(HOST_CONNECTION_CHANNEL, connected);
+      if (connected) {
+        startFirstRun();
+        ensureStartupHealthCheck();
+        pushDispatchQuota();
+      }
+    },
+    (plugins) => {
+      sendToWindow(HOST_PLUGINS_CHANNEL, plugins);
+    },
+    onShellEvent,
+    (view) => {
+      applyShellSettings(view);
+      sendToWindow(HOST_SETTINGS_CHANNEL, view);
+    },
+    (error) => {
+      sendToWindow(HOST_PLUGIN_ERROR_CHANNEL, error);
+    },
+  );
+  void getSettings(handshake.port, handshake.token)
+    .then(applyShellSettings)
+    .catch((error: unknown) => console.error(error));
+}
+
+function quitApp(): void {
+  if (quitting) {
+    return;
+  }
+  quitting = true;
+  tray?.destroy();
+  tray = null;
+  baseEvents?.close();
+  baseEvents = null;
+  if (taskMcpPipe !== null) {
+    void taskMcpPipe.close();
+    taskMcpPipe = null;
+  }
+  supervisedDaemon?.stop();
+  supervisedDaemon = null;
+  wakeLock.dispose();
+  portableUpdate.dispose();
+  refreshDebugState();
+  app.quit();
+}
+
+ipcMain.handle(HOST_STATUS_CHANNEL, (event) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  return currentHostStatus();
+});
+
+ipcMain.handle(HOST_PLUGIN_CONTROL_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  const control = parsePluginControl(payload);
+  if (control === null) {
+    throw new Error('装卸命令的格式不对');
+  }
+  const controller = baseEvents;
+  if (controller === null) {
+    throw new Error('基座还没连上，插件命令发不出去');
+  }
+  try {
+    return await controller.sendCommand(control);
+  } catch (error: unknown) {
+    throw toCommandError(error);
+  }
+});
+
+ipcMain.handle(HOST_FIRE_PLUGIN_EVENT_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload)) {
+    throw new Error('插件事件格式不对');
+  }
+  const eventName = payload['event'];
+  const eventPayload = payload['payload'];
+  if (typeof eventName !== 'string' || !isRecord(eventPayload)) {
+    throw new Error('插件事件不在白名单里');
+  }
+  if (!(SAMPLE_PLUGIN_EVENTS as readonly string[]).includes(eventName)) {
+    throw new Error('插件事件不在白名单里');
+  }
+  if (eventName === 'sample/notify') {
+    // 试发走壳侧真实通知通道，不依赖示例面板是否加载。
+    const title = eventPayload['title'];
+    const body = eventPayload['body'];
+    const taskComplete = eventPayload['taskComplete'];
+    notifier.notify({
+      title: typeof title === 'string' ? title : '试试的提醒',
+      body: typeof body === 'string' ? body : '这是一条试试的提醒',
+      taskComplete: taskComplete === true,
+      background: mainWindow === null || mainWindow.isDestroyed() || !mainWindow.isFocused(),
+    });
+    return [];
+  }
+  const controller = baseEvents;
+  if (controller === null) {
+    throw new Error('基座还没连上，插件事件发不出去');
+  }
+  const command: {
+    type: 'plugin:event';
+    pluginId: string;
+    event: SamplePluginEventName;
+    payload: Record<string, unknown>;
+  } = {
+    type: 'plugin:event',
+    pluginId: 'sample-panel',
+    event: eventName as SamplePluginEventName,
+    payload: eventPayload,
+  };
+  return await controller.sendCommand(command);
+});
+
+ipcMain.handle(HOST_RENDER_RUN_COMMAND_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload)) {
+    throw new Error('render-run 命令格式不对');
+  }
+  const op = payload['op'];
+  const allowedOps = ['state', 'editResend', 'restore', 'rerun', 'recordStep', 'determinacy'];
+  if (typeof op !== 'string' || !allowedOps.includes(op)) {
+    throw new Error('render-run 命令不在白名单里');
+  }
+  const commandPayload = isRecord(payload['payload']) ? payload['payload'] : {};
+  const controller = baseEvents;
+  if (controller === null) {
+    throw new Error('基座还没连上，render-run 命令发不出去');
+  }
+  const command: {
+    type: 'plugin:event';
+    pluginId: string;
+    event: PluginEventCommandName;
+    payload: Record<string, unknown>;
+  } = {
+    type: 'plugin:event',
+    pluginId: 'render-run',
+    event: RENDER_RUN_COMMAND_EVENT,
+    payload: { ...commandPayload, op },
+  };
+  try {
+    return await controller.sendCommand(command, 30000);
+  } catch (error: unknown) {
+    throw toCommandError(error);
+  }
+});
+
+ipcMain.handle(HOST_ACP_COMMAND_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload)) {
+    throw new Error('ACP 命令格式不对');
+  }
+  const op = payload['op'];
+  const allowedOps = [
+    'start',
+    'prompt',
+    'cancel',
+    'restore',
+    'close',
+    'checkpoints',
+    'kill-parent',
+    'ping',
+  ];
+  if (typeof op !== 'string' || !allowedOps.includes(op)) {
+    throw new Error('ACP 命令不在白名单里');
+  }
+  const commandPayload = isRecord(payload['payload']) ? payload['payload'] : {};
+  const controller = baseEvents;
+  if (controller === null) {
+    throw new Error('基座还没连上，ACP 命令发不出去');
+  }
+  try {
+    return await controller.sendCommand(
+      {
+        type: 'acp:command',
+        pluginId: 'dispatch',
+        payload: {
+          ...commandPayload,
+          [PLUGIN_TARGET_FIELD]: ACP_DRIVER_PLUGIN_ID,
+          op,
+        },
+      },
+      30000,
+    );
+  } catch (error: unknown) {
+    throw toCommandError(error);
+  }
+});
+
+function sendM7PluginCommand(
+  pluginId: string,
+  event: PluginEventCommandName,
+  payload: Record<string, unknown>,
+): Promise<readonly PluginClientEntry[]> {
+  const controller = baseEvents;
+  if (controller === null) {
+    throw new Error('基座还没连上，M7 命令发不出去');
+  }
+  return controller.sendCommand({ type: 'plugin:event', pluginId, event, payload }, 30000);
+}
+
+ipcMain.handle(HOST_APPROVAL_COMMAND_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload)) {
+    throw new Error('审批命令格式不对');
+  }
+  const op = payload['op'];
+  const allowedOps = [
+    'state',
+    'snapshot',
+    'dispatch',
+    'enqueue',
+    'approve',
+    'reject',
+    'edit',
+    'execute',
+    'plan',
+    'planWrite',
+    'executePlan',
+    'interrupt',
+  ];
+  if (typeof op !== 'string' || !allowedOps.includes(op)) {
+    throw new Error('审批命令不在白名单里');
+  }
+  try {
+    return await sendM7PluginCommand('approvals', APPROVAL_COMMAND_EVENT, { ...payload, op });
+  } catch (error: unknown) {
+    throw toCommandError(error);
+  }
+});
+
+ipcMain.handle(HOST_SESSION_CLEANUP_COMMAND_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload)) {
+    throw new Error('会话清理命令格式不对');
+  }
+  const op = payload['op'];
+  if (op !== 'list' && op !== 'cleanAll' && op !== 'cleanSome') {
+    throw new Error('会话清理命令不在白名单里');
+  }
+  try {
+    return await sendM7PluginCommand('session-cleanup', SESSION_CLEANUP_COMMAND_EVENT, {
+      ...payload,
+      op,
+    });
+  } catch (error: unknown) {
+    throw toCommandError(error);
+  }
+});
+
+// 体检：重查走壳里同一个跑法，同时来几次只跑一遍，结果照常经事件回；
+// latest 给壳里存的最近一份：启动体检在界面开好之前就跑完时，界面靠它补上
+ipcMain.handle(HOST_HEALTH_COMMAND_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload)) {
+    throw new Error('体检命令格式不对');
+  }
+  const op = payload['op'];
+  if (!isHealthCommandOp(op)) {
+    throw new Error('体检命令不在白名单里');
+  }
+  if (op === 'latest') return { report: latestHealthRaw };
+  try {
+    await runHealthCheck();
+    return { report: latestHealthRaw };
+  } catch (error: unknown) {
+    throw toCommandError(error);
+  }
+});
+
+// 任务板：界面开起来、重新加载后要一份快照，回答照常经 task-board/state 事件回
+ipcMain.handle(HOST_TASK_BOARD_COMMAND_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload)) {
+    throw new Error('任务板命令格式不对');
+  }
+  const op = payload['op'];
+  if (!isTaskBoardCommandOp(op)) {
+    throw new Error('任务板命令不在白名单里');
+  }
+  // 任务中心：只转用户能做的几件，载荷在这里重新拼、不带身份，任务板一律当用户，界面冒充不了调度。
+  let command: Record<string, unknown> = { op };
+  if (op === 'center') {
+    const action = payload['action'];
+    if (!isTaskCenterUserAction(action)) {
+      throw new Error('任务中心里界面只能暂停领活、接着领活');
+    }
+    command = { op: 'center', action, input: {} };
+  }
+  try {
+    return await sendM7PluginCommand('task-board', TASK_BOARD_COMMAND_EVENT, command);
+  } catch (error: unknown) {
+    throw toCommandError(error);
+  }
+});
+
+// 提示词模板和总体状态：只转白名单里的几种，结果照常经 ui-frame/templates、ui-frame/overall-status 事件回
+ipcMain.handle(HOST_UI_FRAME_COMMAND_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload)) {
+    throw new Error('模板命令格式不对');
+  }
+  const op = payload['op'];
+  if (!isUiFrameCommandOp(op)) {
+    throw new Error('模板命令不在白名单里');
+  }
+  try {
+    return await sendM7PluginCommand('ui-frame', UI_FRAME_COMMAND_EVENT, { ...payload, op });
+  } catch (error: unknown) {
+    throw toCommandError(error);
+  }
+});
+
+ipcMain.handle(HOST_GUARD_COMMAND_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload)) {
+    throw new Error('闸门命令格式不对');
+  }
+  const op = payload['op'];
+  if (op !== 'setEnabled' && op !== 'state') {
+    throw new Error('闸门命令不在白名单里');
+  }
+  try {
+    return await sendM7PluginCommand('guard', GUARD_COMMAND_EVENT, { ...payload, op });
+  } catch (error: unknown) {
+    throw toCommandError(error);
+  }
+});
+
+ipcMain.handle(HOST_GROUPS_COMMAND_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload)) {
+    throw new Error('群服务命令格式不对');
+  }
+  const op = payload['op'];
+  const allowedOps = [
+    'state',
+    'createGroup',
+    'switchGroup',
+    'setRoles',
+    'createSession',
+    'renameSession',
+    'searchSessions',
+    'archiveSession',
+    'restoreSession',
+    'send',
+    'enqueue',
+    'sendQueued',
+    'editQueued',
+    'removeQueued',
+    'moveQueued',
+    'cancel',
+    'pauseMember',
+    'resumeMember',
+    'message',
+    'listMessages',
+    'pageMessages',
+    'inboxUpsert',
+    'inboxReadAll',
+    'inboxRead',
+    'preview',
+    'avatarUpload',
+    'avatarGet',
+    'forkSession',
+    'forkFromSummary',
+    'exportMarkdown',
+    'historyByMember',
+    'searchHistory',
+    'sideQuestion',
+    'closeSideQuestion',
+  ];
+  if (typeof op !== 'string' || !allowedOps.includes(op)) {
+    throw new Error('群服务命令不在白名单里');
+  }
+  try {
+    return await sendM7PluginCommand('groups', GROUPS_COMMAND_EVENT, { ...payload, op });
+  } catch (error: unknown) {
+    throw toCommandError(error);
+  }
+});
+
+ipcMain.handle(HOST_WORKTREES_COMMAND_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload)) {
+    throw new Error('工作副本命令格式不对');
+  }
+  const op = payload['op'];
+  const allowedOps = [
+    'state',
+    'create',
+    'list',
+    'remove',
+    'checkPath',
+    'write',
+    'previewMerge',
+    'diff',
+    'merge',
+    'undo',
+    'undoHistory',
+    'undoWrite',
+    // 撤回中心：先看撤到这个撤回点会改哪些文件，再撤。
+    'previewUndoCheckpoint',
+    'undoCheckpoint',
+  ];
+  if (typeof op !== 'string' || !allowedOps.includes(op)) {
+    throw new Error('工作副本命令不在白名单里');
+  }
+  try {
+    return await sendM7PluginCommand('worktrees', WORKTREES_COMMAND_EVENT, { ...payload, op });
+  } catch (error: unknown) {
+    throw toCommandError(error);
+  }
+});
+
+ipcMain.handle(HOST_MEMORY_COMMAND_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload)) {
+    throw new Error('记忆命令格式不对');
+  }
+  const op = payload['op'];
+  // 白名单和契约同一份；引用回链 openCitation 由插件自己先接住，不走契约解析。
+  if (typeof op !== 'string' || !(op === 'openCitation' || isMemoryCommandOp(op))) {
+    throw new Error('记忆命令不在白名单里');
+  }
+  try {
+    return await sendM7PluginCommand('memory', MEMORY_COMMAND_EVENT, { ...payload, op });
+  } catch (error: unknown) {
+    throw toCommandError(error);
+  }
+});
+
+// 图片搜索的持久索引放在数据文件夹的「缓存/知识索引」下：文件没变（大小和修改时间都没变）就不重算。
+const imageIndexStore = createFileImageIndexStore(
+  join(dataDirs.knowledgeIndex, IMAGE_INDEX_FILE_NAME),
+);
+let knowledgeScanDirectory = '';
+const knowledgeIndexedPaths = new Set<string>();
+/** 推荐只消费知识中心最近一次扫描的正文和链接；没有缓存时才扫描一次。 */
+let knowledgeGraphCache: { directory: string; graph: KnowledgeGraph; at: number } | null = null;
+/** 扫一遍知识目录的结果留 30 秒：笔记改了，最多半分钟后知识中心和各家 AI 就查得到新的。 */
+const KNOWLEDGE_GRAPH_TTL_MS = 30_000;
+async function getKnowledgeGraph(directory: string): Promise<KnowledgeGraph> {
+  const normalized = resolve(directory);
+  if (
+    knowledgeGraphCache?.directory === normalized &&
+    Date.now() - knowledgeGraphCache.at < KNOWLEDGE_GRAPH_TTL_MS
+  ) {
+    return knowledgeGraphCache.graph;
+  }
+  const graph = await scanKnowledgeGraph(directory);
+  knowledgeGraphCache = { directory: normalized, graph, at: Date.now() };
+  return graph;
+}
+const knowledgeFileValidator = createKnowledgeFileValidator({
+  directory: () => knowledgeScanDirectory,
+  indexed: () => knowledgeIndexedPaths,
+});
+
+ipcMain.handle(HOST_KNOWLEDGE_COMMAND_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (
+    !isRecord(payload) ||
+    typeof payload['directory'] !== 'string' ||
+    !isAbsolute(payload['directory'])
+  ) {
+    throw new Error('知识目录必须是本机绝对路径');
+  }
+  const directory = payload['directory'];
+  const handshake = requireHandshake();
+  const settings = await getSettings(handshake.port, handshake.token);
+  const allowed = settings.values['knowledge.directory'];
+  if (typeof allowed !== 'string') {
+    throw new Error('知识目录和设置里的目录不一致');
+  }
+  const allowedPath = resolve(allowed);
+  const requestedPath = resolve(directory);
+  if (
+    process.platform === 'win32'
+      ? allowedPath.toLocaleLowerCase() !== requestedPath.toLocaleLowerCase()
+      : allowedPath !== requestedPath
+  ) {
+    throw new Error('知识目录和设置里的目录不一致');
+  }
+  if (payload['op'] === 'graph') return await getKnowledgeGraph(directory);
+  if (payload['op'] === 'images') {
+    const results = await searchImages(
+      directory,
+      typeof payload['query'] === 'string' ? payload['query'] : '',
+      typeof payload['color'] === 'string' ? payload['color'] : '',
+      typeof payload['style'] === 'string' ? payload['style'] : '',
+      { analyze: (buffer) => analyzeImage(buffer, nativeImage), index: imageIndexStore },
+    );
+    // 受控文件命令只放行这次搜索登记过的文件：目录和路径集合都在这里刷新。
+    knowledgeScanDirectory = directory;
+    knowledgeIndexedPaths.clear();
+    for (const item of results) knowledgeIndexedPaths.add(item.path);
+    return results;
+  }
+  throw new Error('知识命令格式不对');
+});
+
+ipcMain.handle(HOST_KNOWLEDGE_RECOMMEND_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (
+    !isRecord(payload) ||
+    typeof payload['directory'] !== 'string' ||
+    !isAbsolute(payload['directory']) ||
+    typeof payload['path'] !== 'string' ||
+    !isAbsolute(payload['path'])
+  ) {
+    throw new Error('推荐命令必须给知识目录和笔记的本机绝对路径');
+  }
+  const limit = payload['limit'];
+  if (limit !== undefined && typeof limit !== 'number') {
+    throw new Error('推荐数量必须是数字');
+  }
+  const directory = payload['directory'];
+  const handshake = requireHandshake();
+  const settings = await getSettings(handshake.port, handshake.token);
+  const allowed = settings.values['knowledge.directory'];
+  if (typeof allowed !== 'string') {
+    throw new Error('知识目录和设置里的目录不一致');
+  }
+  const allowedPath = resolve(allowed);
+  const requestedPath = resolve(directory);
+  if (
+    process.platform === 'win32'
+      ? allowedPath.toLocaleLowerCase() !== requestedPath.toLocaleLowerCase()
+      : allowedPath !== requestedPath
+  ) {
+    throw new Error('知识目录和设置里的目录不一致');
+  }
+  const graph = await getKnowledgeGraph(directory);
+  return await recommendRelatedNotes(payload['path'], {
+    directory,
+    graph,
+    ...(limit === undefined ? {} : { limit }),
+  });
+});
+
+ipcMain.handle(HOST_KNOWLEDGE_PASSAGES_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (
+    !isRecord(payload) ||
+    typeof payload['directory'] !== 'string' ||
+    !isAbsolute(payload['directory']) ||
+    typeof payload['question'] !== 'string'
+  ) {
+    throw new Error('段落检索命令必须给知识目录和问题');
+  }
+  const limit = payload['limit'];
+  if (limit !== undefined && typeof limit !== 'number') {
+    throw new Error('段落数量必须是数字');
+  }
+  const directory = payload['directory'];
+  const handshake = requireHandshake();
+  const settings = await getSettings(handshake.port, handshake.token);
+  const allowed = settings.values['knowledge.directory'];
+  if (typeof allowed !== 'string') {
+    throw new Error('知识目录和设置里的目录不一致');
+  }
+  const allowedPath = resolve(allowed);
+  const requestedPath = resolve(directory);
+  if (
+    process.platform === 'win32'
+      ? allowedPath.toLocaleLowerCase() !== requestedPath.toLocaleLowerCase()
+      : allowedPath !== requestedPath
+  ) {
+    throw new Error('知识目录和设置里的目录不一致');
+  }
+  return await findPassages(directory, payload['question'], settings.values, limit ?? 5);
+});
+
+/** 按词找和按意思找各取 20 条，合成一份排名再截到要的条数；按意思找没接或出错就只剩按词找。 */
+async function findPassages(
+  directory: string,
+  question: string,
+  values: Readonly<Record<string, unknown>>,
+  limit: number,
+): Promise<{ passages: KnowledgePassage[]; semantic: SemanticStatus }> {
+  const graph = await getKnowledgeGraph(directory);
+  const keyword = searchPassages(question, { graph, limit: 20 });
+  const semantic = await semanticPassages(question, graph, values);
+  const passages = mergeByRank(
+    [keyword, semantic.passages],
+    (passage) => `${passage.path}:${passage.startLine}`,
+  ).slice(0, limit);
+  return { passages, semantic: semantic.status };
+}
+
+const knowledgeIndexer = createKnowledgeIndexer({ dir: dataDirs.knowledgeIndex, fetch });
+/** 同一张扫描图只算一次段落摘要。 */
+const passageKeysCache = new WeakMap<
+  KnowledgeGraph,
+  { items: IndexPassage[]; byKey: Map<string, Omit<KnowledgePassage, 'score' | 'matched'>> }
+>();
+
+/** 用户在模型服务里选的嵌入模型：只认 OpenAI 兼容服务；没选、选的不能用都当只按词找。 */
+async function semanticPassages(
+  question: string,
+  graph: KnowledgeGraph,
+  values: Readonly<Record<string, unknown>>,
+): Promise<{ passages: KnowledgePassage[]; status: SemanticStatus }> {
+  const { services } = parseModelServices(values[MODEL_SERVICES_SETTING_KEY]);
+  const chosen = resolveModelChoice(services, values[KNOWLEDGE_EMBEDDING_SETTING_KEY]);
+  if (chosen?.service.type !== 'openai-compatible') {
+    return { passages: [], status: { state: 'off' } };
+  }
+  const revealed = await butlerSecretManager.reveal({ secretRef: chosen.service.secretRef });
+  if (!revealed.ok) {
+    return {
+      passages: [],
+      status: { state: 'failed', reason: '这个服务的密钥没存好，去模型服务里重新存一次' },
+    };
+  }
+  const target = {
+    baseUrl: chosen.service.baseUrl,
+    model: chosen.model,
+    apiKey: revealed.plaintext,
+  };
+  let keyed = passageKeysCache.get(graph);
+  if (keyed === undefined) {
+    const byKey = new Map<string, Omit<KnowledgePassage, 'score' | 'matched'>>();
+    const items = knowledgePassages(graph).map((passage) => {
+      const key = passageKey(passage.text);
+      if (!byKey.has(key)) byKey.set(key, passage);
+      return { key, text: passage.text };
+    });
+    keyed = { items, byKey };
+    passageKeysCache.set(graph, keyed);
+  }
+  const status = await knowledgeIndexer.ensure(keyed.items, target);
+  const found = await knowledgeIndexer.search(question, target, 20);
+  if (!found.ok) return { passages: [], status: { state: 'failed', reason: found.reason } };
+  const { byKey } = keyed;
+  const passages = found.hits.flatMap((hit) => {
+    const passage = byKey.get(hit.key);
+    return passage === undefined ? [] : [{ ...passage, score: hit.score, matched: [] }];
+  });
+  return { passages, status };
+}
+
+/** 任务中心里的一件任务（只读快照）；找不到是 null。 */
+async function taskCenterTask(taskId: string): Promise<Record<string, unknown> | null> {
+  if (baseEvents === null) throw new Error('基座还没连上，拿不到任务中心');
+  const reply = await baseEvents.sendCommandWithState(
+    {
+      type: 'plugin:event',
+      pluginId: 'task-board',
+      event: TASK_BOARD_COMMAND_EVENT,
+      // 只读快照：不走 center 动作，免得覆盖界面正在等的那条动作结果。
+      payload: { op: 'state' },
+    },
+    30000,
+  );
+  const event = reply.states[TASK_BOARD_STATE_EVENT];
+  const state = isRecord(event) && isRecord(event['state']) ? event['state'] : null;
+  const center = state !== null && isRecord(state['center']) ? state['center'] : null;
+  const tasks = center !== null && Array.isArray(center['tasks']) ? center['tasks'] : [];
+  const task = tasks.find(
+    (item): item is Record<string, unknown> => isRecord(item) && item['id'] === taskId,
+  );
+  return task ?? null;
+}
+
+async function taskDeliveryManifest(taskId: string) {
+  const task = await taskCenterTask(taskId);
+  if (task === null) return null;
+  const submission = isRecord(task['submission']) ? task['submission'] : null;
+  const changed =
+    submission !== null && Array.isArray(submission['changedFiles'])
+      ? submission['changedFiles'].filter((file): file is string => typeof file === 'string')
+      : [];
+  const artifacts =
+    submission !== null && Array.isArray(submission['artifacts'])
+      ? submission['artifacts'].flatMap((item) =>
+          isRecord(item) && typeof item['path'] === 'string' ? [item['path']] : [],
+        )
+      : [];
+  const workspace =
+    isRecord(task['workspace']) && typeof task['workspace']['path'] === 'string'
+      ? task['workspace']['path']
+      : typeof task['repoPath'] === 'string'
+        ? task['repoPath']
+        : '';
+  return { workspace, files: [...changed, ...artifacts] };
+}
+
+const taskDeliveryFileValidator = createTaskDeliveryFileValidator({
+  manifest: taskDeliveryManifest,
+});
+
+/** 设置里选的知识目录；没选或不是绝对路径就是 null。 */
+async function settingsKnowledgeDirectory(): Promise<{
+  directory: string | null;
+  values: Readonly<Record<string, unknown>>;
+}> {
+  const handshake = requireHandshake();
+  const settings = await getSettings(handshake.port, handshake.token);
+  const value = settings.values['knowledge.directory'];
+  return {
+    directory: typeof value === 'string' && isAbsolute(value) ? value : null,
+    values: settings.values,
+  };
+}
+
+/** 各家 AI 经任务那条线查知识库：搜索笔记、读原文，只读设置里的知识目录。 */
+const knowledgeMcpDeps: KnowledgeMcpDeps = {
+  directory: async () => (await settingsKnowledgeDirectory()).directory,
+  graph: getKnowledgeGraph,
+  search: async (directory, question, limit) =>
+    await findPassages(directory, question, (await settingsKnowledgeDirectory()).values, limit),
+  validate: (directory, node) =>
+    createKnowledgeFileValidator({
+      directory: () => directory,
+      indexed: () => new Set([node]),
+    })(node),
+  readFile: (path) => readFileAsync(path, 'utf8'),
+};
+
+/** 交接包里的相关记忆：拿任务标题和要做成什么，去设置里的知识目录按词、按意思找 8 段。 */
+async function relatedMemory(task: Record<string, unknown>, title: string): Promise<RelatedMemory> {
+  const { directory, values } = await settingsKnowledgeDirectory();
+  if (directory === null) return { problem: '设置里还没选知识目录' };
+  const goal = typeof task['goal'] === 'string' ? task['goal'] : '';
+  try {
+    const found = await findPassages(directory, `${title}\n${goal}`, values, 8);
+    return {
+      passages: found.passages.map((passage) => ({
+        file: relative(directory, passage.path),
+        heading: passage.heading,
+        startLine: passage.startLine,
+        endLine: passage.endLine,
+        text: passage.text,
+      })),
+    };
+  } catch (error: unknown) {
+    return { problem: `找的时候出错了：${error instanceof Error ? error.message : String(error)}` };
+  }
+}
+
+/**
+ * 一个群会话导出成 Markdown：向群服务要整段正文，另存为选好位置，覆盖写进去，再在资源管理器里选中它。
+ * 正文只在这一趟里过手，不另存副本。
+ */
+ipcMain.handle(HOST_SESSION_EXPORT_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  const sessionId =
+    isRecord(payload) && typeof payload['sessionId'] === 'string' ? payload['sessionId'] : '';
+  if (sessionId === '') throw new Error('导出会话要给会话编号');
+  if (baseEvents === null) return { ok: false, reason: '还没连上基座，等一下再导' };
+  const requestId = `export-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const reply = await baseEvents.sendCommandWithState(
+    {
+      type: 'plugin:event',
+      pluginId: 'groups',
+      event: 'groups/command',
+      payload: { op: 'exportMarkdown', sessionId, requestId },
+    },
+    30000,
+  );
+  const exported = exportedMarkdown(reply.states['groups/state'], requestId);
+  if (exported === null) return { ok: false, reason: '群服务没交回正文，再导一次试试' };
+  const options = {
+    title: '会话导出到哪里',
+    defaultPath: join(app.getPath('documents'), exportFileName(exported.title)),
+    filters: [{ name: 'Markdown', extensions: ['md'] }],
+  };
+  const picked =
+    mainWindow === null || mainWindow.isDestroyed()
+      ? await dialog.showSaveDialog(options)
+      : await dialog.showSaveDialog(mainWindow, options);
+  if (picked.canceled || picked.filePath === undefined || picked.filePath === '') {
+    return { ok: false, canceled: true, reason: '没选存到哪' };
+  }
+  await writeFileAsync(picked.filePath, exported.markdown, 'utf8');
+  shell.showItemInFolder(picked.filePath);
+  return { ok: true, path: picked.filePath };
+});
+
+/** 单件交接包：选个文件夹，把任务卡、会话、交付清单、相关记忆和产物副本放进去，导完打开那个文件夹。 */
+ipcMain.handle(HOST_TASK_HANDOFF_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  const taskId =
+    isRecord(payload) && typeof payload['taskId'] === 'string' ? payload['taskId'] : '';
+  if (taskId === '') throw new Error('导出交接包要给任务编号');
+  const task = await taskCenterTask(taskId);
+  if (task === null) return { ok: false, reason: '任务中心里找不到这件任务' };
+  const options = {
+    title: '交接包存到哪个文件夹',
+    properties: ['openDirectory', 'createDirectory'] as ('openDirectory' | 'createDirectory')[],
+  };
+  const picked =
+    mainWindow === null || mainWindow.isDestroyed()
+      ? await dialog.showOpenDialog(options)
+      : await dialog.showOpenDialog(mainWindow, options);
+  const parent = picked.filePaths[0];
+  if (picked.canceled || parent === undefined) {
+    return { ok: false, canceled: true, reason: '没选文件夹' };
+  }
+  const manifest = await taskDeliveryManifest(taskId);
+  const files: HandoffFile[] = await Promise.all(
+    (manifest?.files ?? []).map(async (relative) => {
+      try {
+        return { relative, absolute: await taskDeliveryFileValidator(`${taskId}:${relative}`) };
+      } catch (error: unknown) {
+        return {
+          relative,
+          absolute: null,
+          problem: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }),
+  );
+  const title = typeof task['title'] === 'string' ? task['title'] : taskId;
+  const sessionId = typeof task['lastSessionId'] === 'string' ? task['lastSessionId'] : '';
+  let session: string | null = null;
+  if (sessionId !== '' && baseEvents !== null) {
+    const reply = await baseEvents.sendCommandWithState(
+      {
+        type: 'plugin:event',
+        pluginId: 'render-run',
+        event: RENDER_RUN_COMMAND_EVENT,
+        payload: { op: 'state', sessionId },
+      },
+      30000,
+    );
+    const runEvent = reply.states[RENDER_RUN_STATE_EVENT];
+    session = sessionMarkdown(isRecord(runEvent) ? runEvent['state'] : null, title, Date.now());
+  }
+  const result = await writeHandoff(
+    parent,
+    {
+      task,
+      sessionMarkdown: session,
+      files,
+      related: await relatedMemory(task, title),
+      now: Date.now(),
+    },
+    {
+      mkdir: (path) => mkdirAsync(path, { recursive: true }).then(() => undefined),
+      writeFile: (path, text) => writeFileAsync(path, text, 'utf8'),
+      copyFile: (from, to) => copyFileAsync(from, to),
+      exists: (path) => existsSync(path),
+    },
+  );
+  void shell.openPath(result.folder);
+  return { ok: true, folder: result.folder, copied: result.copied, missing: result.missing };
+});
+
+// 受控文件命令：界面只给来源名、文件标识和动作，壳先按来源校验，校验过才碰本机。
+// 来源表里一行一个来源，新来源（比如「任务交付」）登记进来即可，命令本身不用改。
+const controlledFileSources: Record<string, (id: string) => Promise<string>> = {
+  知识库: knowledgeFileValidator,
+  任务交付: taskDeliveryFileValidator,
+};
+
+ipcMain.handle(
+  CONTROLLED_FILE_COMMAND_CHANNEL,
+  async (event, payload: unknown): Promise<PortableActionResult> => {
+    if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+      throw new Error('页面来源不被允许');
+    }
+    if (
+      !isRecord(payload) ||
+      typeof payload['source'] !== 'string' ||
+      typeof payload['id'] !== 'string'
+    ) {
+      throw new Error('受控文件命令格式不对');
+    }
+    const action = payload['action'];
+    if (action !== 'open' && action !== 'reveal' && action !== 'copyPath' && action !== 'drag') {
+      throw new Error('受控文件命令的动作不对');
+    }
+    const validator = controlledFileSources[payload['source']];
+    if (validator === undefined) {
+      return { ok: false, reason: '文件来源未登记，不允许操作' };
+    }
+    let filePath: string;
+    try {
+      filePath = await validator(payload['id']);
+    } catch (error: unknown) {
+      return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    }
+    if (action === 'open') {
+      const error = await shell.openPath(filePath);
+      return error === '' ? { ok: true } : { ok: false, reason: error };
+    }
+    if (action === 'reveal') {
+      shell.showItemInFolder(filePath);
+      return { ok: true };
+    }
+    if (action === 'copyPath') {
+      await clipboard.writeText(filePath);
+      return { ok: true };
+    }
+    try {
+      event.sender.startDrag({ file: filePath, icon: APP_ICON_PATH });
+      return { ok: true };
+    } catch (error: unknown) {
+      return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    }
+  },
+);
+
+/** 派活规则插件只有 get/set/plan/preflight 四个指令，白名单走共享校验，界面才能经外壳发到基座。 */
+ipcMain.handle(HOST_DISPATCH_RULES_COMMAND_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload)) {
+    throw new Error('派活规则命令格式不对');
+  }
+  const op = payload['op'];
+  if (!isDispatchRulesCommandOp(op)) {
+    throw new Error('派活规则命令不在白名单里');
+  }
+  try {
+    return await sendM7PluginCommand('dispatch-rules', DISPATCH_RULES_COMMAND_EVENT, {
+      ...payload,
+      op,
+    });
+  } catch (error: unknown) {
+    throw toCommandError(error);
+  }
+});
+
+// 风的系统提示词：读全部段、改其中一段；正文在风自己读的文件里，插件只转手不另存。
+ipcMain.handle(HOST_MEMBER_FENG_COMMAND_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload)) {
+    throw new Error('风成员命令格式不对');
+  }
+  const op = payload['op'];
+  if (!isMemberFengCommandOp(op)) {
+    throw new Error('风成员命令不在白名单里');
+  }
+  try {
+    return await sendM7PluginCommand('member-feng', MEMBER_FENG_COMMAND_EVENT, {
+      ...payload,
+      op,
+    });
+  } catch (error: unknown) {
+    throw toCommandError(error);
+  }
+});
+
+ipcMain.handle(HOST_DISPATCH_COMMAND_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload)) {
+    throw new Error('派活命令格式不对');
+  }
+  const op = payload['op'];
+  const allowedOps = [
+    'state',
+    'configure',
+    'queue',
+    'decision',
+    'dispatch',
+    'resolveDecision',
+    'handoff',
+    'pause',
+    'resume',
+    'setReadOnly',
+    'operation',
+    'groupMessage',
+    'mcpConfig',
+    'summary',
+    'dualDispatch',
+    'compareDualPlans',
+    'schedule-add',
+    'schedule-pause',
+    'schedule-resume',
+    'schedule-remove',
+    'schedule-list',
+    'selfRelease',
+  ];
+  if (typeof op !== 'string' || !allowedOps.includes(op)) {
+    throw new Error('派活命令不在白名单里');
+  }
+  const handshake = ['dispatch', 'handoff', 'mcpConfig'].includes(op) ? requireHandshake() : null;
+  const commandPayload: Record<string, unknown> = { ...payload, op };
+  if (op === 'dispatch' || op === 'groupMessage' || op === 'dualDispatch') {
+    commandPayload['duty'] = dutyMap();
+  }
+  if (handshake !== null) {
+    commandPayload['basePort'] = handshake.port;
+    commandPayload['baseToken'] = handshake.token;
+  }
+  try {
+    return await sendM7PluginCommand('dispatch', DISPATCH_COMMAND_EVENT, commandPayload);
+  } catch (error: unknown) {
+    throw toCommandError(error);
+  }
+});
+
+ipcMain.handle(AVATAR_GET_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload)) {
+    throw new Error('头像查询格式不对');
+  }
+  const handshake = requireHandshake();
+  const query = new URLSearchParams({
+    kind: typeof payload['kind'] === 'string' ? payload['kind'] : '',
+    id: typeof payload['id'] === 'string' ? payload['id'] : '',
+  });
+  const response = await fetch(`http://127.0.0.1:${handshake.port}/avatar?${query.toString()}`, {
+    headers: { [TOKEN_HEADER]: handshake.token },
+  });
+  if (!response.ok) {
+    throw new Error(`头像接口失败：HTTP ${response.status}`);
+  }
+  return JSON.parse(await response.text()) as unknown;
+});
+
+ipcMain.handle(HOST_AUDIT_QUERY_CHANNEL, async (event, taskId: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (taskId !== undefined && typeof taskId !== 'string') {
+    throw new Error('任务编号格式不对');
+  }
+  const handshake = requireHandshake();
+  const rows = await queryAudit(handshake.port, handshake.token, taskId);
+  (debugState.auditRows as AuditRowView[]).splice(0, debugState.auditRows.length, ...rows);
+  return rows;
+});
+
+function requireHandshake(): Handshake {
+  const handshake = currentHandshake;
+  if (handshake === null) {
+    throw new Error('基座还没连上，设置暂时读不到');
+  }
+  return handshake;
+}
+
+ipcMain.handle('wake-lock:get', (event) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  refreshDebugState();
+  return debugState.wakeLock;
+});
+
+ipcMain.handle(SETTINGS_GET_CHANNEL, async (event) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  const handshake = requireHandshake();
+  return getSettings(handshake.port, handshake.token);
+});
+
+ipcMain.handle(SETTINGS_PATCH_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+    throw new Error('设置内容格式不对');
+  }
+  const handshake = requireHandshake();
+  return patchSettings(handshake.port, handshake.token, payload as Record<string, unknown>);
+});
+
+ipcMain.handle(SETTINGS_RESTORE_CHANNEL, async (event, from: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  const handshake = requireHandshake();
+  return restoreSettings(
+    handshake.port,
+    handshake.token,
+    typeof from === 'string' ? from : undefined,
+  );
+});
+
+ipcMain.handle(SETTINGS_RESTORE_KEY_CHANNEL, async (event, key: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (typeof key !== 'string' || key === '') {
+    throw new Error('设置项编号不对');
+  }
+  const handshake = requireHandshake();
+  return restoreSetting(handshake.port, handshake.token, key);
+});
+
+ipcMain.handle(SETTINGS_RESTORE_GROUP_CHANNEL, async (event, group: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (typeof group !== 'string' || group === '') {
+    throw new Error('设置分组不对');
+  }
+  const handshake = requireHandshake();
+  return restoreSettingsGroup(handshake.port, handshake.token, group);
+});
+
+ipcMain.handle(FILE_PICKER_CHANNEL, async (event) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  const result = await dialog.showOpenDialog({
+    title: '选择规则文本文件',
+    properties: ['openFile'],
+  });
+  return result.canceled ? null : (result.filePaths[0] ?? null);
+});
+
+ipcMain.handle(DISPATCH_GET_CHANNEL, (event) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  // 只读，不需要基座握手；路径可用环境变量换到临时副本（测试不碰真文件）。
+  return readDispatchConfig(dispatchConfigFile(), Date.now(), latestHealthReport, runningCounts());
+});
+
+ipcMain.handle(DISPATCH_PATCH_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+    throw new Error('成员设置格式不对');
+  }
+  const result = patchDispatchMember(
+    dispatchConfigFile(),
+    payload as never,
+    Date.now(),
+    latestHealthReport,
+    runningCounts(),
+  );
+  if (result.error !== '') {
+    throw new Error(result.error);
+  }
+  refreshDispatchConfig();
+  // 上限、休息、在岗改了，派活下一件就照新的挡。
+  pushDispatchQuota();
+  try {
+    await sendM7PluginCommand('groups', GROUPS_COMMAND_EVENT, { op: 'state' });
+  } catch (error: unknown) {
+    console.error('成员在岗状态未能同步到群聊', error);
+  }
+  return result;
+});
+
+/** 开机启动：读状态、开或关；开发版和测试数据目录下只回不可用和原因，从不碰注册表。 */
+ipcMain.handle(HOST_LOGIN_ITEM_COMMAND_CHANNEL, (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  const target = loginItemTarget({
+    isPackaged: app.isPackaged,
+    platform: process.platform,
+    testDataDir,
+    launcherPath,
+  });
+  const record =
+    typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
+  if (record['op'] === 'state') return readLoginItem(app, target);
+  if (record['op'] === 'set' && typeof record['openAtLogin'] === 'boolean') {
+    return writeLoginItem(app, target, record['openAtLogin']);
+  }
+  throw new Error('开机启动命令格式不对');
+});
+
+/** 改了清单、密钥或选用以后，风成员下次启动要用的模型跟着变。 */
+const FENG_MODEL_RESYNC_OPS = new Set(['save', 'remove', 'setKey', 'clearKey', 'choose']);
+
+/** 把风成员选的模型推给基座内存；失败只记一行，风照旧走默认，下次握手或改设置再推。 */
+function pushFengModelLaunch(handshake: Handshake): void {
+  void syncFengModelLaunch({
+    getSettings: () => getSettings(handshake.port, handshake.token),
+    secretReveal: (request) => butlerSecretManager.reveal(request),
+    fetch,
+    port: handshake.port,
+    token: handshake.token,
+  }).then((outcome) => {
+    if (outcome === 'failed') console.warn('风成员用的模型没推到基座，这次先走默认');
+  });
+}
+
+/** 模型服务命令：界面经它增删改服务、存密钥、测连通、选模型；密钥只在主进程经手。 */
+ipcMain.handle(HOST_MODEL_SERVICES_COMMAND_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  const handshake = requireHandshake();
+  const op =
+    typeof payload === 'object' && payload !== null
+      ? (payload as Record<string, unknown>)['op']
+      : undefined;
+  const result = await handleModelServicesCommand(payload, {
+    getSettings: () => getSettings(handshake.port, handshake.token),
+    patchSettings: (values) => patchSettings(handshake.port, handshake.token, values),
+    secretSet: (request) => butlerSecretManager.set(request),
+    secretStatus: (request) => butlerSecretManager.status(request),
+    secretClear: (request) => butlerSecretManager.clear(request),
+    secretReveal: (request) => butlerSecretManager.reveal(request),
+    fetch,
+  });
+  if (typeof op === 'string' && FENG_MODEL_RESYNC_OPS.has(op)) pushFengModelLaunch(handshake);
+  return result;
+});
+
+ipcMain.handle(BUTLER_SECRET_SET_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  const request = parseButlerSecretSetRequest(payload);
+  if (request === null) {
+    throw new Error('密钥参数格式不对');
+  }
+  return butlerSecretManager.set(request);
+});
+
+ipcMain.handle(BUTLER_SECRET_STATUS_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  const request = parseButlerSecretRefRequest(payload);
+  if (request === null) {
+    throw new Error('服务商编号不对');
+  }
+  return butlerSecretManager.status(request);
+});
+
+ipcMain.handle(BUTLER_SECRET_CLEAR_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  const request = parseButlerSecretRefRequest(payload);
+  if (request === null) {
+    throw new Error('服务商编号不对');
+  }
+  return butlerSecretManager.clear(request);
+});
+
+/** 问话前先取明文、推基座，再把一次性随机数交给管家插件；任何失败都不把明文交出去。 */
+ipcMain.handle(HOST_BUTLER_ASK_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  const request = parseButlerSecretAskRequest(payload);
+  if (request === null) {
+    throw new Error('管家问话参数格式不对');
+  }
+  const handshake = currentHandshake;
+  const controller = baseEvents;
+  if (handshake === null || controller === null) {
+    throw new Error('基座还没连上，管家问话发不出去');
+  }
+  const commandPayload: Record<string, unknown> = {
+    op: 'ask',
+    question: request.question,
+    ...(request.provider !== undefined ? { provider: request.provider } : {}),
+  };
+  const revealed = await butlerSecretManager.reveal({
+    secretRef: request.secretRef,
+  });
+  if (!revealed.ok) {
+    commandPayload['secretError'] = {
+      state: revealed.state,
+      message:
+        revealed.state === 'unconfigured'
+          ? '管家密钥未配置，不能调用模型。'
+          : '管家密钥解不开，不能调用模型。',
+    };
+  } else {
+    const nonce = randomBytes(24).toString('hex');
+    const pushed = await pushButlerSecret(handshake.port, handshake.token, {
+      secretRef: request.secretRef,
+      providerType: request.providerType,
+      plaintext: revealed.plaintext,
+      nonce,
+      expiresAt: Date.now() + BUTLER_SECRET_TTL_MS,
+    });
+    if (pushed.ok) {
+      commandPayload['secretNonce'] = nonce;
+    } else {
+      commandPayload['secretError'] = {
+        state: 'shell-unavailable',
+        message: '外壳没响应，不能取得管家密钥。',
+      };
+    }
+  }
+  try {
+    return await controller.sendCommand(
+      {
+        type: 'plugin:event',
+        pluginId: 'butler',
+        event: BUTLER_COMMAND_EVENT,
+        payload: commandPayload,
+      },
+      30000,
+    );
+  } catch (error: unknown) {
+    throw toCommandError(error);
+  }
+});
+
+/**
+ * 管家的 confirm/cancel 走这条通用通道；带密钥的问话仍走 HOST_BUTLER_ASK_CHANNEL，
+ * 密钥明文永远不会经过这里。来源校验与其它 host: 通道一致。
+ */
+ipcMain.handle(HOST_BUTLER_COMMAND_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload)) {
+    throw new Error('管家命令格式不对');
+  }
+  const op = payload['op'];
+  if (!isButlerCommandOp(op)) {
+    throw new Error('管家命令不在白名单里');
+  }
+  try {
+    return await sendM7PluginCommand('butler', BUTLER_COMMAND_EVENT, { ...payload, op });
+  } catch (error: unknown) {
+    throw toCommandError(error);
+  }
+});
+
+ipcMain.handle(RESTART_BASE_CHANNEL, (event) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  const daemon = supervisedDaemon;
+  if (daemon === null) {
+    throw new Error('基座还没启动，暂时不能重启');
+  }
+  daemon.restart();
+  return true;
+});
+
+ipcMain.handle(SET_START_MODE_CHANNEL, (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isStartMode(payload)) {
+    throw new Error('启动档位不合法');
+  }
+  const mode = parseStartMode(payload);
+  const daemon = supervisedDaemon;
+  if (daemon === null) {
+    throw new Error('基座还没启动，暂时不能切换启动档位');
+  }
+  daemon.switchMode(mode);
+  return true;
+});
+
+// ---------- 免安装文件夹版：开始菜单入口、去登录、首次启动、停写与重新连上、数据目录挡板 ----------
+
+/**
+ * 测试/e2e 专用开关：把开始菜单目录换成临时目录，不在真实开始菜单里建快捷方式。
+ * 只在测试里设 FENG_START_MENU_DIR；真实程序不设，走 app.getPath('appData')。
+ */
+function startMenuDirOverride(env: NodeJS.ProcessEnv): string | null {
+  const dir = env['FENG_START_MENU_DIR'];
+  return dir === undefined || dir === '' ? null : dir;
+}
+
+function startMenuDeps(): StartMenuDeps {
+  return {
+    platform: process.platform,
+    appDataDir: startMenuDirOverride(process.env) ?? app.getPath('appData'),
+    // 便携版指向根目录的启动器：换版本时「程序」整个换掉，指着启动器才不会失效。
+    target: launcherPath ?? process.execPath,
+    // 开发时快捷方式指向 electron.exe，要带上这次的启动参数；打包后 exe 自己就是应用。
+    args: app.isPackaged
+      ? ''
+      : process.argv
+          .slice(1)
+          .filter((arg) => !arg.startsWith(DATA_ROOT_ARG_PREFIX))
+          .map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg))
+          .join(' '),
+    cwd: portableRoot ?? programRoot,
+    icon: launcherPath ?? (app.isPackaged ? process.execPath : APP_ICON_PATH),
+    exists: existsSync,
+    readShortcut: (path) => shell.readShortcutLink(path),
+    writeShortcut: (path, operation, details) => shell.writeShortcutLink(path, operation, details),
+    trash: (path) => shell.trashItem(path),
+  };
+}
+
+function startMenuStateNow(): PortableStateView['startMenu'] {
+  try {
+    return inspectStartMenu(startMenuDeps());
+  } catch (error: unknown) {
+    console.error(error);
+    return 'missing';
+  }
+}
+
+function portableState(): PortableStateView {
+  return {
+    dataRoot: dataDirs.folder,
+    logsDir,
+    programRoot,
+    computerName,
+    openKind: openFacts.kind,
+    previousComputerName: openFacts.previousComputerName,
+    driveChange: openFacts.driveChange,
+    startMenu: startMenuStateNow(),
+    storageFault,
+    dataBlock,
+  };
+}
+
+function pushPortableState(): void {
+  sendToWindow(PORTABLE_STATE_CHANGED_CHANNEL, portableState());
+}
+
+/** 基座报数据盘读写出错、已停写：界面出横幅、把写的按钮关掉。 */
+function onStoreFault(fault: StoreFaultMessage): void {
+  if (storageFault !== null) {
+    return;
+  }
+  storageFault = fault;
+  console.error(`数据盘读写出错，基座已停写：${fault.code} ${fault.reason}`);
+  pushPortableState();
+}
+
+function dutyMap(): Readonly<Record<string, boolean>> {
+  return (
+    readDispatchConfig(dispatchConfigFile(), Date.now(), latestHealthReport, runningCounts())
+      .duty ?? {}
+  );
+}
+
+function withDutyInGroupState(event: PluginEvent): PluginEvent {
+  if (event.type !== GROUPS_STATE_EVENT) return event;
+  const source: Record<string, unknown> = event.state;
+  const duty = dutyMap();
+  const decorate = (value: unknown): unknown => {
+    if (!isRecord(value)) return value;
+    const id = typeof value['id'] === 'string' ? value['id'] : '';
+    return { ...value, onDuty: id === '' ? true : (duty[id] ?? true) };
+  };
+  const state: Record<string, unknown> = { ...source };
+  if (Array.isArray(source['groups'])) {
+    state['groups'] = (source['groups'] as readonly unknown[]).map((group) => {
+      if (!isRecord(group)) return group;
+      const next = { ...group };
+      if (Array.isArray(group['members'])) next['members'] = group['members'].map(decorate);
+      if (Array.isArray(group['roster'])) next['roster'] = group['roster'].map(decorate);
+      return next;
+    });
+  }
+  if (Array.isArray(source['availableMembers'])) {
+    state['availableMembers'] = source['availableMembers'].map(decorate);
+  }
+  return { ...event, state };
+}
+
+function runningCounts(): Readonly<Record<string, number>> {
+  const counts: Record<string, number> = {};
+  for (const session of latestDispatchState?.runningSessions ?? []) {
+    if (session.status === 'closed') continue;
+    counts[session.memberId] = (counts[session.memberId] ?? 0) + 1;
+  }
+  return counts;
+}
+
+const runHealthCheckOnce = createHealthCheckRunner(
+  () => sendM7PluginCommand('health', HEALTH_COMMAND_EVENT, { op: 'runHealthCheck' }),
+  () => {
+    debugState.healthCheckCount += 1;
+  },
+);
+
+function runHealthCheck(): Promise<unknown> {
+  return runHealthCheckOnce();
+}
+
+function ensureStartupHealthCheck(): void {
+  if (latestHealthReport !== null) return;
+  void runHealthCheck().catch((error: unknown) => console.error(error));
+}
+
+const loginDeps: LoginLaunchDeps = {
+  platform: process.platform,
+  comspec: process.env['ComSpec'] ?? 'cmd.exe',
+  spawn: (file, args, options) => spawn(file, [...args], options),
+};
+
+/** 要一份群状态：先挂好等待再发命令，免得群插件回得太快漏掉。 */
+async function requestGroupsState(): Promise<GroupsSnapshot | null> {
+  const pending = groupsStateWaiter.next(FIRST_RUN_STATE_TIMEOUT_MS);
+  await sendM7PluginCommand('groups', GROUPS_COMMAND_EVENT, { op: 'state' });
+  return pending;
+}
+
+/** 连上基座后只跑一次：第一次打开建管家群并说第一句，换了电脑说一句，再记下这次的电脑名和位置。 */
+function startFirstRun(): void {
+  if (!firstRunEnabled || firstRunStarted) {
+    return;
+  }
+  firstRunStarted = true;
+  // 这份数据第一次打开时「我的」里本来就有用户自己的东西（从 GitHub 下风、带着自己记忆的新用户），
+  // 直接接进设置。只在第一次打开接一次，之后用户改掉了不再改回来；空的等界面问过用户再接。
+  void memoryHomeProbe
+    .then(async (probe) => {
+      if (probe !== 'existing' || previousOpen !== null) return;
+      await connectMemoryHome(memoryHomeDir, 'existing');
+    })
+    .catch((error: unknown) => console.error('「我的」没接进设置', error));
+  void runFirstOpen(openFacts.kind, previousOpen?.welcomed === true, {
+    sendGroups: (payload) => sendM7PluginCommand('groups', GROUPS_COMMAND_EVENT, payload),
+    requestGroupsState,
+    runHealthCheck,
+    now: Date.now,
+  })
+    .then((result) => {
+      writePortableRecord(
+        dataDirs.cache,
+        nextPortableRecord(previousOpen, openFacts, result.welcomed, new Date()),
+      );
+    })
+    .catch((error: unknown) => {
+      // 没走完不记打开记录：下次打开照样当这一种再试一遍。
+      console.error('首次启动没走完，下次打开再试', error);
+    });
+}
+
+function relaunchWith(extraArgs: readonly string[] | null): void {
+  // 传 null 表示原样带回这次启动的全部参数：换过数据目录的用户点「再试一次」，
+  // 不能把 --数据目录= 丢掉，否则会跳回默认目录。
+  if (extraArgs === null) {
+    app.relaunch();
+    app.exit(0);
+    return;
+  }
+  const args = process.argv.slice(1).filter((arg) => !arg.startsWith(DATA_ROOT_ARG_PREFIX));
+  app.relaunch({ args: [...args, ...extraArgs] });
+  app.exit(0);
+}
+
+function relaunchToStartMode(mode: StartMode): void {
+  relaunchWith([`${START_MODE_ARG_PREFIX}${mode}`]);
+}
+
+ipcMain.handle(PORTABLE_STATE_CHANNEL, (event): PortableStateView => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  return portableState();
+});
+
+ipcMain.handle(
+  PORTABLE_UPDATE_CHANNEL,
+  async (event, operation: unknown, id: unknown): Promise<PortableUpdateState> => {
+    if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+      throw new Error('页面来源不被允许');
+    }
+    if (operation === 'state') return portableUpdate.state();
+    if (operation === 'check') return portableUpdate.check(true);
+    if (operation === 'install') {
+      if (typeof id !== 'string' || id === '') throw new Error('要装哪一版没说');
+      return portableUpdate.install(id);
+    }
+    if (operation === 'apply') {
+      const state = await portableUpdate.apply();
+      // 启动器等风全退出才换：交出去以后风自己退。
+      if (state.phase === 'applying') setImmediate(() => quitApp());
+      return state;
+    }
+    throw new Error('更新操作只认 state、check、install 和 apply');
+  },
+);
+
+ipcMain.handle(
+  PORTABLE_UPDATE_RELEASES_CHANNEL,
+  async (event): Promise<readonly PortableReleaseChoice[]> => {
+    if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+      throw new Error('页面来源不被允许');
+    }
+    return portableUpdate.releases();
+  },
+);
+
+ipcMain.handle(PORTABLE_STORAGE_RECONNECT_CHANNEL, (event): PortableActionResult => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (storageFault === null) {
+    return { ok: true };
+  }
+  const probe = probeDataDirs(dataDirs.cache, dataSubdirs);
+  if (!probe.ok) {
+    return { ok: false, reason: `盘还没回来：${probe.reason}` };
+  }
+  const daemon = supervisedDaemon;
+  if (daemon === null) {
+    return { ok: false, reason: '基座没在运行，重开风试试' };
+  }
+  // 换一条新连接最稳：整个基座重拉，握上手后在 onHandshake 里解除停写。
+  storageReconnecting = true;
+  daemon.restart();
+  return { ok: true };
+});
+
+ipcMain.handle(
+  PORTABLE_START_MENU_CHANNEL,
+  async (event, operation: unknown): Promise<PortableActionResult> => {
+    if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+      throw new Error('页面来源不被允许');
+    }
+    if (operation !== 'place' && operation !== 'remove') {
+      throw new Error('开始菜单入口只认 place 和 remove');
+    }
+    try {
+      const state =
+        operation === 'place'
+          ? placeStartMenuShortcut(startMenuDeps())
+          : await removeStartMenuShortcut(startMenuDeps());
+      pushPortableState();
+      if (state === 'unsupported') {
+        return { ok: false, reason: '这个系统没有开始菜单入口' };
+      }
+      const done = operation === 'place' ? state === 'present' : state === 'missing';
+      return done ? { ok: true } : { ok: false, reason: '开始菜单入口没改成' };
+    } catch (error: unknown) {
+      return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    }
+  },
+);
+
+ipcMain.handle(PORTABLE_OPEN_LOGIN_CHANNEL, (event, memberId: unknown): PortableActionResult => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (typeof memberId !== 'string' || memberId === '') {
+    throw new Error('去登录要给成员编号');
+  }
+  // 登录窗口关掉后叫体检重查，界面那一行跟着更新。
+  return launchLogin(memberId, loginDeps, () => {
+    runHealthCheck().catch((error: unknown) => {
+      console.error(error);
+    });
+  });
+});
+
+ipcMain.handle(PORTABLE_DATA_ROOT_RETRY_CHANNEL, (event): PortableActionResult => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  const probe = probeDataDirs(dataDirs.cache, dataSubdirs);
+  if (!probe.ok) {
+    return { ok: false, reason: `还是写不进去：${probe.reason}` };
+  }
+  relaunchWith(null);
+  return { ok: true };
+});
+
+ipcMain.handle(PORTABLE_DATA_ROOT_CHOOSE_CHANNEL, async (event): Promise<PortableActionResult> => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  const options = {
+    title: '选一个放数据的文件夹',
+    properties: ['openDirectory', 'createDirectory'] as ('openDirectory' | 'createDirectory')[],
+  };
+  const picked =
+    mainWindow === null
+      ? await dialog.showOpenDialog(options)
+      : await dialog.showOpenDialog(mainWindow, options);
+  const chosen = picked.filePaths[0];
+  if (picked.canceled || chosen === undefined) {
+    return { ok: false };
+  }
+  const chosenDirs = resolveDataDirs(chosen);
+  const probe = probeDataDirs(chosenDirs.cache, [
+    chosenDirs.app,
+    chosenDirs.logs,
+    chosenDirs.crashDumps,
+    chosenDirs.settings,
+    chosenDirs.pluginData,
+  ]);
+  if (!probe.ok) {
+    return { ok: false, reason: `这个文件夹也写不进去：${probe.reason}` };
+  }
+  // 只管这一次运行：下次打开还是先找程序文件夹旁边的「数据」。
+  relaunchWith([`${DATA_ROOT_ARG_PREFIX}${chosen}`]);
+  return { ok: true };
+});
+
+ipcMain.handle(PORTABLE_OPEN_LOGS_CHANNEL, async (event): Promise<PortableActionResult> => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  const error = await shell.openPath(logsDir);
+  return error === '' ? { ok: true } : { ok: false, reason: error };
+});
+
+// 第一次打开「我的」是空的、规则路径也没设过：界面问用户怎么接上记忆。没选就下次打开再问。
+ipcMain.handle(MEMORY_HOME_STATE_CHANNEL, async (event): Promise<MemoryHomeState> => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  const handshake = currentHandshake;
+  if (!firstRunEnabled || handshake === null) {
+    return { needsChoice: false, dir: memoryHomeDir };
+  }
+  const probe = await probeMemoryHome(memoryHomeDir, readdirOrNull);
+  const { values } = await getSettings(handshake.port, handshake.token);
+  return {
+    needsChoice: memoryHomeNeedsChoice(probe, values['memory.rulesPath']),
+    dir: memoryHomeDir,
+  };
+});
+
+ipcMain.handle(
+  MEMORY_HOME_CHOOSE_CHANNEL,
+  async (event, choice: unknown): Promise<MemoryHomeChoiceResult> => {
+    if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+      throw new Error('页面来源不被允许');
+    }
+    if (choice !== 'existing' && choice !== 'blank') {
+      throw new Error('接上记忆的选法不对');
+    }
+    if (currentHandshake === null) {
+      return { ok: false, reason: '应用还没准备好，稍等几秒再点' };
+    }
+    try {
+      if (choice === 'blank') {
+        const result = await ensureMemoryHome(memoryHomeDir, memoryTemplateDeps);
+        // 问的时候是空的，点之前用户自己往「我的」里放了东西：照有东西的接，一个字不写。
+        const kind = result.created ? 'created' : result.existing ? 'existing' : null;
+        if (kind === null) {
+          return { ok: false, reason: `「${memoryHomeDir}」里建不了空白记忆` };
+        }
+        await connectMemoryHome(memoryHomeDir, kind);
+        return { ok: true, dir: memoryHomeDir };
+      }
+      const options = {
+        title: '选你的记忆文件夹',
+        buttonLabel: '接上这个文件夹',
+        properties: ['openDirectory'] as 'openDirectory'[],
+      };
+      const picked =
+        mainWindow === null
+          ? await dialog.showOpenDialog(options)
+          : await dialog.showOpenDialog(mainWindow, options);
+      const chosen = picked.filePaths[0];
+      if (picked.canceled || chosen === undefined) {
+        return { ok: false, canceled: true };
+      }
+      const problem = memoryFolderProblem(await readdirOrNull(chosen));
+      if (problem !== null) {
+        return { ok: false, reason: problem };
+      }
+      await connectMemoryHome(chosen, 'existing');
+      return { ok: true, dir: chosen };
+    } catch (error: unknown) {
+      // 写设置时基座正好断开这类：不把底层报错原样甩给界面，说清没接上、能再点。
+      console.error('接上记忆没成', error);
+      const detail = error instanceof Error ? error.message : String(error);
+      return { ok: false, reason: `没接上（${detail}），稍等几秒再点一次` };
+    }
+  },
+);
+
+// 风改自己：数据文件夹里的插件（基座管装卸，这里只转清单）和主题（普通 .css，读出来交给界面套）。
+ipcMain.handle(USER_PLUGINS_CHANNEL, async (event): Promise<readonly UserPluginView[]> => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  const handshake = currentHandshake;
+  if (handshake === null) return [];
+  return getUserPlugins(handshake.port, handshake.token);
+});
+
+ipcMain.handle(USER_THEMES_CHANNEL, async (event): Promise<readonly UserThemeView[]> => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  return listUserThemes(join(dataDirs.settings, USER_THEMES_DIR_NAME));
+});
+
+ipcMain.handle(
+  EXTENSION_FOLDER_CHANNEL,
+  async (event, kind: unknown): Promise<PortableActionResult> => {
+    if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+      throw new Error('页面来源不被允许');
+    }
+    if (kind !== 'plugins' && kind !== 'themes') {
+      throw new Error('只能打开插件或主题文件夹');
+    }
+    const dir = join(
+      dataDirs.settings,
+      kind === 'plugins' ? USER_PLUGINS_DIR_NAME : USER_THEMES_DIR_NAME,
+    );
+    await mkdirAsync(dir, { recursive: true });
+    const error = await shell.openPath(dir);
+    return error === '' ? { ok: true } : { ok: false, reason: error };
+  },
+);
+
+async function waitForHandshake(getState: () => DaemonState, timeoutMs = 5000): Promise<Handshake> {
+  const deadline = Date.now() + timeoutMs;
+  while (getState().handshake === null) {
+    if (Date.now() >= deadline) {
+      throw new Error('基座握手超时');
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+  }
+  const handshake = getState().handshake;
+  if (handshake === null) {
+    throw new Error('基座握手未就绪');
+  }
+  return handshake;
+}
+
+async function createWindow(): Promise<void> {
+  if (mainWindow !== null && !mainWindow.isDestroyed()) {
+    return;
+  }
+  // e2e 用隐藏窗口跑：不弹到用户屏幕、不抢焦点，但仍要渲染（否则 page.screenshot 截不到内容）。
+  // 不设这个变量时行为不变——窗口照常显示。
+  const e2eHidden = process.env['FENG_E2E_HIDDEN'] === '1';
+  // 上次关窗时的位置和大小；那块屏幕还在才认，没记过或对不上就按首启摆（规格 3.2）。
+  const placementFile = join(dataDirs.settings, WINDOW_PLACEMENT_FILE);
+  const saved = e2eHidden
+    ? null
+    : readPlacement(
+        placementFile,
+        screen.getAllDisplays().map((display) => display.workArea),
+      );
+  // 首启内容区按 1280×800 算尺寸，工作区放不下就按工作区缩，保证一打开就是三栏并排；
+  // 减去边框与标题栏的余量后取小值，保底仍是规格 3.1 的最小窗口。
+  const workArea = screen.getPrimaryDisplay().workArea;
+  const firstWidth = Math.min(1280, Math.max(1024, workArea.width - 32));
+  const firstHeight = Math.min(800, Math.max(600, workArea.height - 64));
+  const window = new BrowserWindow({
+    ...(saved === null
+      ? { width: firstWidth, height: firstHeight, useContentSize: true }
+      : { x: saved.x, y: saved.y, width: saved.width, height: saved.height }),
+    title: getAppInfo().title,
+    // 开发时窗口和任务栏用这张图；打包后 exe 自带的图标由安装包配置给（M15）。
+    icon: APP_ICON_PATH,
+    // 开机自动拉起时只进托盘、不弹窗口；点托盘图标或再打开一次风才显示。
+    ...(e2eHidden
+      ? { show: false, paintWhenInitiallyHidden: true }
+      : startedAtLogin(process.argv)
+        ? { show: false }
+        : {}),
+    webPreferences: {
+      preload: join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      additionalArguments: previewTestMode ? ['--preview-test-mode=1'] : [],
+    },
+  });
+  if (saved?.maximized === true) {
+    // 开机自启只进托盘时窗口还藏着，等第一次露面再最大化，免得一最大化就弹出来。
+    if (window.isVisible()) window.maximize();
+    else window.once('show', () => window.maximize());
+  }
+  window.on('close', (event) => {
+    if (!e2eHidden) {
+      try {
+        writePlacement(placementFile, {
+          ...window.getNormalBounds(),
+          maximized: window.isMaximized(),
+        });
+      } catch (error: unknown) {
+        // 记不下来只影响下次开窗的位置，不拦关窗。
+        console.warn('窗口位置没记下：', error);
+      }
+    }
+    if (!quitting) {
+      event.preventDefault();
+      window.hide();
+    }
+  });
+  window.on('closed', () => {
+    if (mainWindow === window) {
+      mainWindow = null;
+    }
+  });
+  if (process.platform === 'win32' && launcherPath !== null) {
+    // 固定到任务栏的是启动器，不是「程序」里的主程序：换版本后任务栏那个图标照样能用。
+    window.setAppDetails({
+      appId: APP_USER_MODEL_ID,
+      relaunchCommand: `"${launcherPath}"`,
+      relaunchDisplayName: '风',
+      appIconPath: launcherPath,
+    });
+  }
+  mainWindow = window;
+  // 握手没到就先让协议层给启动页，握手到了由 onHandshake 换成真界面。
+  windowShowsStartupPage = currentHandshake === null;
+  windowLoading = true;
+  try {
+    await window.loadURL('app://local/');
+  } catch (error: unknown) {
+    // 首屏被后来的切换打断（ERR_ABORTED）不算启动失败：窗口还在，接着按现状推状态。
+    console.error(error);
+  } finally {
+    windowLoading = false;
+  }
+  if (uiSwitchPending && currentHandshake !== null) {
+    uiSwitchPending = false;
+    windowShowsStartupPage = false;
+    loadShellUi();
+  } else {
+    uiSwitchPending = false;
+  }
+}
+
+async function start(): Promise<void> {
+  await app.whenReady();
+  powerMonitor.on('resume', () => {
+    if (baseEvents === null) {
+      return;
+    }
+    void sendM7PluginCommand('dispatch', DISPATCH_COMMAND_EVENT, {
+      op: 'schedule-catch-up',
+    }).catch((error: unknown) => {
+      console.warn('醒来补跑派活失败：', error);
+    });
+  });
+  cleanupDispatchTempFiles(dirname(dispatchConfigFile()));
+  // 第一次打开：默认位置还没有派活配置就照默认建一份，成员组的上限和休息一打开就能改；
+  // 设了 FENG_DISPATCH_CONFIG 的照它指的那份，不另建。
+  if (dispatchConfigFile() === defaultDispatchConfigFile()) {
+    try {
+      ensureDispatchConfig(dispatchConfigFile());
+    } catch (error: unknown) {
+      console.warn('没建成默认的派活配置：', error);
+    }
+  }
+  // 协议和托盘都不依赖握手：协议取地址和口令时读的是 currentHandshake 的实时快照，
+  // 基座连上后自动生效，所以先挂上，窗口才敢在握手之前就加载。
+  attachUiProtocol(
+    () => currentHandshake?.port ?? 0,
+    () => currentHandshake?.token ?? '',
+    () => dataBlock,
+  );
+  attachPluginProtocol(
+    () => currentHandshake?.port ?? 0,
+    () => currentHandshake?.token ?? '',
+  );
+  taskMcpPipe = await startTaskMcpPipe(
+    async (command) => {
+      if (baseEvents === null) throw new Error('风还没连上基座，任务中心暂时不可用');
+      return await baseEvents.sendCommandWithState(command, 30_000);
+    },
+    { knowledge: (command) => handleKnowledgeMcp(command, knowledgeMcpDeps) },
+  );
+  // S26 预览窗格：本机文件走 preview://，只在这个会话里解得开；权限请求一律拒。
+  installPreviewIsolation();
+  attachPreviewProtocol();
+  // 控制器一个就够：视图懒建、只建一次，窗口关掉（不是销毁）也照旧复用它。
+  previewController = createPreviewController({
+    attach: (view: PreviewViewLike) => {
+      mainWindow?.contentView.addChildView(view as unknown as Electron.WebContentsView);
+    },
+    focusHost: () => {
+      mainWindow?.webContents.focus();
+    },
+    notify: (state) => {
+      sendToWindow(PREVIEW_CHANNELS.changed, state);
+    },
+  });
+  registerPreviewIpc(previewController, {
+    isAllowedOrigin,
+    // PDF 翻页/缩放只给 e2e 探针，开关是启动时定下的那一个，正式包不挂这两个通道。
+    testMode: previewTestMode,
+    openPath: async (filePath) => {
+      await shell.openPath(filePath);
+    },
+    revealPath: (filePath) => {
+      shell.showItemInFolder(filePath);
+    },
+    openUrl: async (url) => {
+      await shell.openExternal(url);
+    },
+  });
+  tray = createTray({
+    onShow: () => {
+      if (mainWindow !== null) {
+        mainWindow.show();
+      }
+    },
+    onQuit: quitApp,
+    onStartWith: relaunchToStartMode,
+    currentMode: currentHandshake?.startMode ?? initialStartMode,
+  });
+  if (dataBlock !== null) {
+    console.error(`数据目录写不进去，只出挡板：${dataBlock.path}：${dataBlock.reason}`);
+    await createWindow();
+    return;
+  }
+  // 基座的设置、插件数据目录都由窗口壳算好后随启动参数传下去，基座自己不再算用户目录。
+  // 降档会连着重拉几趟（normal→last-good→safe），把失败阈值做成可注入的，e2e 不必等三整轮。
+  const failuresPerStep = readFailuresPerStepOverride();
+  supervisedDaemon = startSupervisedBase(
+    __dirname,
+    dataDirs,
+    onHandshake,
+    undefined,
+    onDaemonStatus,
+    // 客户端源码回落只在开发构建里开；打包后即使外部设了环境变量也强制关掉。
+    !app.isPackaged,
+    {
+      startMode: initialStartMode,
+      ...(failuresPerStep !== null ? { failuresPerStep } : {}),
+      hooks: { programRoot, onStoreFault },
+      onDowngrade: (event) => {
+        startModeSwitch = event;
+        pushStartModeState();
+      },
+      onStartupFailure: (failure) => {
+        startupFailure = failure;
+        pushStartModeState();
+      },
+    },
+  );
+  if (app.isPackaged && (!testDataDir || startMenuDirOverride(process.env) !== null)) {
+    // 打包后启动时自建或更新开始菜单快捷方式：没有就建，指向不对就重写，都对就不动。
+    // 带和 app.setAppUserModelId 同一个 AUMID；程序挪了位置也跟得上。
+    // 不登记通知激活器、不写注册表：这一期只要程序开着时通知弹得出来、点了能回到窗口。
+    // 测试/e2e 用开关把开始菜单目录换成临时目录才真的建；不设开关的测试数据目录模式不碰开始菜单。
+    try {
+      ensureStartMenuShortcut(startMenuDeps());
+    } catch (error: unknown) {
+      console.error(error);
+    }
+  }
+  getDaemonState = supervisedDaemon.getState;
+  // 只等到宽限为止，不把窗口卡在握手后面；没等到也照建窗（启动页先顶着）。
+  await Promise.race([
+    waitStartupHandshakeOnce(),
+    new Promise<void>((resolve) => {
+      setTimeout(resolve, WINDOW_HANDSHAKE_GRACE_MS);
+    }),
+  ]);
+  await createWindow();
+  if (currentHandshake === null) {
+    // 冷启动常要 8 秒，窗口先出来是常态，不是失败；真连不上看后面有没有「基座握上手」那一句（U48）。
+    console.warn('窗口先出来了：基座在宽限 5 秒内还没握上手，连上后自动换成真界面');
+    pushHostState();
+  }
+}
+
+/** 第二次启动走到这里时只有已持有锁的第一个实例；把藏起来或最小化的窗口恢复、聚焦。 */
+function restoreExistingWindow(): void {
+  const window = mainWindow;
+  if (window === null || window.isDestroyed()) {
+    return;
+  }
+  if (window.isMinimized()) {
+    window.restore();
+  }
+  window.show();
+  window.focus();
+}
+
+app.on('before-quit', () => {
+  quitting = true;
+});
+
+app.on('window-all-closed', () => {
+  quitApp();
+});
+
+void start().catch(reportError);

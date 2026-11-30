@@ -1,0 +1,201 @@
+/* global process, setTimeout */
+import { closeSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import net from 'node:net';
+
+const DEFAULT_PIPE_NAME = 'feng-e2e-global-lock-v1';
+const DEFAULT_POLL_MS = 1_000;
+const DEFAULT_LOG_MS = 30_000;
+const DEFAULT_TIMEOUT_MS = 20 * 60_000;
+
+let activeRelease = null;
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function pipePath(name) {
+  return name.startsWith('\\\\.\\pipe\\') ? name : `\\\\.\\pipe\\${name}`;
+}
+
+function readPipeOwner(path) {
+  return new Promise((resolve) => {
+    const socket = net.createConnection(path);
+    let text = '';
+    const finish = (value) => {
+      socket.removeAllListeners();
+      socket.destroy();
+      resolve(value);
+    };
+    socket.setTimeout(1_000);
+    socket.on('connect', () => socket.write('owner'));
+    socket.on('data', (chunk) => {
+      text += chunk.toString();
+    });
+    socket.on('end', () => {
+      const pid = Number(text.trim());
+      finish(Number.isInteger(pid) && pid > 0 ? pid : null);
+    });
+    socket.on('timeout', () => finish(null));
+    socket.on('error', () => finish(null));
+  });
+}
+
+function tryListen(path) {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer((socket) => socket.end(`${process.pid}\n`));
+    server.once('error', (error) => {
+      if (error?.code === 'EADDRINUSE') {
+        resolve(null);
+      } else {
+        reject(error);
+      }
+    });
+    server.listen(path, () => resolve(server));
+  });
+}
+
+function closeServer(server) {
+  return new Promise((resolve, reject) => {
+    server.close((error) => (error ? reject(error) : resolve()));
+    server.closeAllConnections?.();
+  });
+}
+
+function filePath(name) {
+  return join(tmpdir(), `${name}.lock`);
+}
+
+function processAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === 'EPERM';
+  }
+}
+
+function readFileOwner(path) {
+  try {
+    const pid = Number(readFileSync(path, 'utf8').trim());
+    return Number.isInteger(pid) && pid > 0 ? pid : null;
+  } catch {
+    return null;
+  }
+}
+
+function tryFileLock(path) {
+  let fd;
+  try {
+    fd = openSync(path, 'wx');
+    writeFileSync(fd, String(process.pid));
+    return true;
+  } catch (error) {
+    if (error?.code !== 'EEXIST') throw error;
+    const owner = readFileOwner(path);
+    if (owner === null || !processAlive(owner)) {
+      try {
+        unlinkSync(path);
+      } catch (unlinkError) {
+        if (unlinkError?.code !== 'ENOENT') throw unlinkError;
+      }
+      return tryFileLock(path);
+    }
+    return false;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function releaseFileLock(path) {
+  try {
+    if (readFileOwner(path) === process.pid) unlinkSync(path);
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+  }
+}
+
+async function waitForLock({ tryAcquire, readOwner, pollMs, logMs, timeoutMs, label, startedAt }) {
+  let nextLogAt = startedAt + logMs;
+  while (true) {
+    const acquired = await tryAcquire();
+    if (acquired) return acquired;
+    const now = Date.now();
+    if (now >= nextLogAt) {
+      const owner = await readOwner();
+      process.stdout.write(
+        `等 ${label}：前面是进程 ${owner ?? '未知'}，已等 ${((now - startedAt) / 60_000).toFixed(1)} 分钟\n`,
+      );
+      nextLogAt = now + logMs;
+    }
+    const elapsed = now - startedAt;
+    if (elapsed >= timeoutMs) {
+      const owner = await readOwner();
+      throw new Error(
+        `等 ${label}超时（${timeoutMs / 60_000} 分钟）：前面是进程 ${owner ?? '未知'}`,
+      );
+    }
+    await delay(Math.max(1, Math.min(pollMs, timeoutMs - elapsed)));
+  }
+}
+
+export async function acquireMachineE2ELock(options = {}) {
+  if (activeRelease !== null) {
+    throw new Error('当前进程已经持有 e2e 全机锁');
+  }
+  const name = options.name ?? DEFAULT_PIPE_NAME;
+  const pollMs = options.pollMs ?? DEFAULT_POLL_MS;
+  const logMs = options.logMs ?? DEFAULT_LOG_MS;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const platform = options.platform ?? process.platform;
+  const label = options.label ?? 'e2e 名额';
+  const startedAt = Date.now();
+
+  if (platform === 'win32') {
+    const path = pipePath(name);
+    const server = await waitForLock({
+      tryAcquire: () => tryListen(path),
+      readOwner: () => readPipeOwner(path),
+      pollMs,
+      logMs,
+      timeoutMs,
+      label,
+      startedAt,
+    });
+    let released = false;
+    const release = async () => {
+      if (released) return;
+      released = true;
+      await closeServer(server);
+    };
+    activeRelease = release;
+    return { pid: process.pid, waitedMs: Date.now() - startedAt, release };
+  }
+
+  const path = filePath(name);
+  await waitForLock({
+    tryAcquire: async () => tryFileLock(path),
+    readOwner: async () => readFileOwner(path),
+    pollMs,
+    logMs,
+    timeoutMs,
+    label,
+    startedAt,
+  });
+  let released = false;
+  const release = async () => {
+    if (released) return;
+    released = true;
+    releaseFileLock(path);
+  };
+  activeRelease = release;
+  return { pid: process.pid, waitedMs: Date.now() - startedAt, release };
+}
+
+export async function releaseMachineE2ELock() {
+  const release = activeRelease;
+  activeRelease = null;
+  if (release !== null) await release();
+}

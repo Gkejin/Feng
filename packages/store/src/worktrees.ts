@@ -1,0 +1,329 @@
+import type { DatabaseSync } from 'node:sqlite';
+import {
+  WORKTREES_STORE_SERVICE,
+  type WorktreeRecord,
+  type WorktreeStatus,
+  type WorktreeUndoItem,
+} from '@feng/contracts';
+import type { Store } from './db.js';
+
+export { WORKTREES_STORE_SERVICE };
+
+/** M18：列表记录附带工作副本备注。 */
+export type WorktreeRecordWithNote = WorktreeRecord & { readonly note: string };
+
+/** 落盘的是完整快照；给界面的 WorktreeUndoItem 只带预览和影响说明。 */
+export type WorktreeUndoRecord = Omit<
+  WorktreeUndoItem,
+  'label' | 'impact' | 'beforePreview' | 'afterPreview'
+> & {
+  readonly beforeText: string | null;
+  readonly afterText: string;
+  readonly beforeHash: string | null;
+  readonly afterHash: string;
+};
+
+export interface WorktreeUndoStateUpdate {
+  readonly state: WorktreeUndoItem['state'];
+  readonly reason: string;
+  readonly undoneAt?: number | null;
+}
+
+export interface WorktreeMergeUpdate {
+  readonly status?: WorktreeStatus;
+  readonly mergedCommit?: string | null;
+  readonly preMergeHead?: string | null;
+  readonly mergedAt?: number | null;
+  readonly undoDeadline?: number | null;
+}
+
+export interface WorktreeStore {
+  readonly list: () => readonly WorktreeRecordWithNote[];
+  readonly getById: (id: string) => WorktreeRecordWithNote | null;
+  readonly getByTask: (taskId: string) => WorktreeRecordWithNote | null;
+  readonly insert: (record: WorktreeRecord) => void;
+  readonly setStatus: (id: string, status: WorktreeStatus) => WorktreeRecordWithNote | null;
+  readonly updateMerge: (id: string, update: WorktreeMergeUpdate) => WorktreeRecordWithNote | null;
+  readonly setNote: (id: string, note: string) => WorktreeRecordWithNote | null;
+  readonly remove: (id: string) => boolean;
+  /** 写入撤销快照：插件从写命令里记，不扫目录、不猜用户文件。 */
+  readonly insertUndo: (entry: WorktreeUndoRecord) => void;
+  readonly listUndo: (worktreeId?: string) => readonly WorktreeUndoRecord[];
+  readonly getUndo: (id: string) => WorktreeUndoRecord | null;
+  readonly updateUndo: (id: string, update: WorktreeUndoStateUpdate) => WorktreeUndoRecord | null;
+  /** 合并/删副本时把仍可撤销的条目标成失效，不让他们换了状态还能假装能撤。 */
+  readonly markUndoByWorktree: (
+    worktreeId: string,
+    update: WorktreeUndoStateUpdate,
+  ) => readonly WorktreeUndoRecord[];
+}
+
+interface WorktreeRow {
+  readonly id: string;
+  readonly task_id: string;
+  readonly member_id: string;
+  readonly repo_path: string;
+  readonly worktree_path: string;
+  readonly branch: string;
+  readonly base_ref: string;
+  readonly allowed_paths: string;
+  readonly status: string;
+  readonly created_at: number;
+  readonly merged_commit: string | null;
+  readonly pre_merge_head: string | null;
+  readonly merged_at: number | null;
+  readonly undo_deadline: number | null;
+  readonly note: string;
+}
+
+function toRecord(row: WorktreeRow): WorktreeRecordWithNote {
+  const rawAllowedPaths: unknown = JSON.parse(row.allowed_paths);
+  if (
+    !Array.isArray(rawAllowedPaths) ||
+    !rawAllowedPaths.every((item) => typeof item === 'string')
+  ) {
+    throw new Error(`工作副本 ${row.id} 的 allowed_paths 不是字符串数组`);
+  }
+  const status = row.status;
+  if (
+    status !== 'active' &&
+    status !== 'missing' &&
+    status !== 'needs_decision' &&
+    status !== 'merged' &&
+    status !== 'discarded'
+  ) {
+    throw new Error(`工作副本 ${row.id} 的状态无效：${status}`);
+  }
+  return {
+    id: row.id,
+    taskId: row.task_id,
+    memberId: row.member_id,
+    repoPath: row.repo_path,
+    worktreePath: row.worktree_path,
+    branch: row.branch,
+    baseRef: row.base_ref,
+    allowedPaths: rawAllowedPaths,
+    status,
+    createdAt: Number(row.created_at),
+    mergedCommit: row.merged_commit,
+    preMergeHead: row.pre_merge_head,
+    mergedAt: row.merged_at === null ? null : Number(row.merged_at),
+    undoDeadline: row.undo_deadline === null ? null : Number(row.undo_deadline),
+    note: row.note,
+  };
+}
+
+interface WorktreeUndoRow {
+  readonly id: string;
+  readonly worktree_id: string;
+  readonly task_id: string;
+  readonly member_id: string;
+  readonly path: string;
+  readonly relative_path: string;
+  readonly kind: string;
+  readonly risk: string;
+  readonly state: string;
+  readonly reason: string;
+  readonly before_text: string | null;
+  readonly after_text: string;
+  readonly before_hash: string | null;
+  readonly after_hash: string;
+  readonly created_at: number;
+  readonly deadline: number;
+  readonly undone_at: number | null;
+}
+
+function isOneOf(value: string, allowed: readonly string[]): boolean {
+  return allowed.includes(value);
+}
+
+function toUndoRecord(row: WorktreeUndoRow): WorktreeUndoRecord {
+  const { kind, risk, state } = row;
+  if (
+    !isOneOf(kind, ['create', 'overwrite', 'delete']) ||
+    !isOneOf(risk, ['danger']) ||
+    !isOneOf(state, ['available', 'merged', 'undone', 'stale'])
+  ) {
+    throw new Error(`工作副本撤销记录 ${row.id} 的字段无效：${kind}/${risk}/${state}`);
+  }
+  return {
+    id: row.id,
+    worktreeId: row.worktree_id,
+    taskId: row.task_id,
+    memberId: row.member_id,
+    path: row.path,
+    relativePath: row.relative_path,
+    kind: kind as WorktreeUndoItem['kind'],
+    risk: risk as WorktreeUndoItem['risk'],
+    state: state as WorktreeUndoItem['state'],
+    reason: row.reason,
+    beforeText: row.before_text,
+    afterText: row.after_text,
+    beforeHash: row.before_hash,
+    afterHash: row.after_hash,
+    createdAt: Number(row.created_at),
+    deadline: Number(row.deadline),
+    undoneAt: row.undone_at === null ? null : Number(row.undone_at),
+  };
+}
+
+function columnList(db: DatabaseSync, table: string): string {
+  const columns = db.prepare(`SELECT name FROM pragma_table_info('${table}')`).all() as {
+    name: string;
+  }[];
+  return columns.map((column) => column.name).join(', ');
+}
+
+export function createWorktreeStore(store: Store): WorktreeStore {
+  const db = store.db;
+  const fields = columnList(db, 'worktrees');
+  const undoFields = columnList(db, 'worktree_undo_entries');
+  const selectByTask = db.prepare(
+    `SELECT ${fields} FROM worktrees WHERE task_id = ? ORDER BY created_at DESC LIMIT 1`,
+  );
+  const selectById = db.prepare(`SELECT ${fields} FROM worktrees WHERE id = ?`);
+  const selectAll = db.prepare(`SELECT ${fields} FROM worktrees ORDER BY created_at ASC, id ASC`);
+  const insertRow = db.prepare(
+    `INSERT INTO worktrees (
+      id, task_id, member_id, repo_path, worktree_path, branch, base_ref,
+      allowed_paths, status, created_at, merged_commit, pre_merge_head, merged_at, undo_deadline
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  const updateStatus = db.prepare('UPDATE worktrees SET status = ? WHERE id = ?');
+  const updateMergeFields = db.prepare(
+    `UPDATE worktrees SET
+      status = ?,
+      merged_commit = ?,
+      pre_merge_head = ?,
+      merged_at = ?,
+      undo_deadline = ?
+    WHERE id = ?`,
+  );
+  const updateNote = db.prepare(`UPDATE worktrees SET note = substr(?, 1, 200) WHERE id = ?`);
+  const deleteRow = db.prepare('DELETE FROM worktrees WHERE id = ?');
+  const selectUndoById = db.prepare(`SELECT ${undoFields} FROM worktree_undo_entries WHERE id = ?`);
+  const selectUndoAll = db.prepare(
+    `SELECT ${undoFields} FROM worktree_undo_entries ORDER BY created_at DESC, id DESC LIMIT 200`,
+  );
+  const selectUndoByWorktree = db.prepare(
+    `SELECT ${undoFields} FROM worktree_undo_entries WHERE worktree_id = ? ORDER BY created_at DESC, id DESC`,
+  );
+  const insertUndoRow = db.prepare(
+    `INSERT INTO worktree_undo_entries (
+      id, worktree_id, task_id, member_id, path, relative_path, kind, risk, state, reason,
+      before_text, after_text, before_hash, after_hash, created_at, deadline, undone_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  const updateUndoState = db.prepare(
+    `UPDATE worktree_undo_entries SET state = ?, reason = ?, undone_at = ? WHERE id = ?`,
+  );
+  const markUndoRows = db.prepare(
+    `UPDATE worktree_undo_entries SET state = ?, reason = ?, undone_at = ?
+     WHERE worktree_id = ? AND state = 'available'`,
+  );
+
+  const first = (statement: ReturnType<DatabaseSync['prepare']>, ...params: string[]) => {
+    const row = statement.get(...params);
+    return row === undefined || row === null ? null : toRecord(row as unknown as WorktreeRow);
+  };
+  const firstUndo = (statement: ReturnType<DatabaseSync['prepare']>, ...params: string[]) => {
+    const row = statement.get(...params);
+    return row === undefined || row === null
+      ? null
+      : toUndoRecord(row as unknown as WorktreeUndoRow);
+  };
+  const listUndoRows = (statement: ReturnType<DatabaseSync['prepare']>, ...params: string[]) =>
+    (statement.all(...params) as unknown as WorktreeUndoRow[]).map(toUndoRecord);
+
+  return {
+    list: () => (selectAll.all() as unknown as WorktreeRow[]).map(toRecord),
+    getById: (id) => first(selectById, id),
+    getByTask: (taskId) => first(selectByTask, taskId),
+    insert: (record) => {
+      insertRow.run(
+        record.id,
+        record.taskId,
+        record.memberId,
+        record.repoPath,
+        record.worktreePath,
+        record.branch,
+        record.baseRef,
+        JSON.stringify([...record.allowedPaths]),
+        record.status,
+        record.createdAt,
+        record.mergedCommit,
+        record.preMergeHead,
+        record.mergedAt,
+        record.undoDeadline,
+      );
+    },
+    setStatus: (id, status) => {
+      const result = updateStatus.run(status, id);
+      return Number(result.changes) > 0 ? first(selectById, id) : null;
+    },
+    updateMerge: (id, update) => {
+      const current = first(selectById, id);
+      if (current === null) {
+        return null;
+      }
+      const result = updateMergeFields.run(
+        update.status ?? current.status,
+        update.mergedCommit === undefined ? current.mergedCommit : update.mergedCommit,
+        update.preMergeHead === undefined ? current.preMergeHead : update.preMergeHead,
+        update.mergedAt === undefined ? current.mergedAt : update.mergedAt,
+        update.undoDeadline === undefined ? current.undoDeadline : update.undoDeadline,
+        id,
+      );
+      return Number(result.changes) > 0 ? first(selectById, id) : null;
+    },
+    setNote: (id, note) => {
+      const result = updateNote.run(note, id);
+      return Number(result.changes) > 0 ? first(selectById, id) : null;
+    },
+    remove: (id) => Number(deleteRow.run(id).changes) > 0,
+    insertUndo: (entry) => {
+      insertUndoRow.run(
+        entry.id,
+        entry.worktreeId,
+        entry.taskId,
+        entry.memberId,
+        entry.path,
+        entry.relativePath,
+        entry.kind,
+        entry.risk,
+        entry.state,
+        entry.reason,
+        entry.beforeText,
+        entry.afterText,
+        entry.beforeHash,
+        entry.afterHash,
+        entry.createdAt,
+        entry.deadline,
+        entry.undoneAt,
+      );
+    },
+    listUndo: (worktreeId) =>
+      worktreeId === undefined
+        ? listUndoRows(selectUndoAll)
+        : listUndoRows(selectUndoByWorktree, worktreeId),
+    getUndo: (id) => firstUndo(selectUndoById, id),
+    updateUndo: (id, update) => {
+      const result = updateUndoState.run(
+        update.state,
+        update.reason,
+        update.undoneAt === undefined ? null : update.undoneAt,
+        id,
+      );
+      return Number(result.changes) > 0 ? firstUndo(selectUndoById, id) : null;
+    },
+    markUndoByWorktree: (worktreeId, update) => {
+      markUndoRows.run(
+        update.state,
+        update.reason,
+        update.undoneAt === undefined ? null : update.undoneAt,
+        worktreeId,
+      );
+      return listUndoRows(selectUndoByWorktree, worktreeId);
+    },
+  };
+}

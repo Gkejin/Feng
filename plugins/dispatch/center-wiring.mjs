@@ -1,0 +1,417 @@
+/**
+ * 任务中心派活接到派活插件上：拿任务板的「任务中心」服务、派活规则、成员会话、工作副本和 git，
+ * 拼成 createCenterDispatcher 要的那几样。只经服务和事件，不读别的插件的内部数据。
+ */
+import { createCenterDispatcher } from './center-dispatch.mjs';
+import { collectDelivery } from './delivery.mjs';
+
+const TASK_CENTER_SERVICE = 'task-board:center';
+const WORKTREES_STORE_SERVICE = 'worktrees:store';
+/** 工作副本的任务号前面加这一段，和普通派活建的工作副本分开。 */
+const WORKTREE_PREFIX = 'center-';
+const WORKTREE_WAIT_MS = 30_000;
+const MERGE_WAIT_MS = 120_000;
+const POLL_MS = 500;
+/** 中文路径不转义；改名不合成一条，挪走的和挪来的两头都算改了。 */
+const GIT_PREFIX = ['-c', 'core.quotepath=false'];
+
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function messageOf(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function nulSplit(text) {
+  return String(text ?? '')
+    .split('\0')
+    .filter((item) => item !== '');
+}
+
+/**
+ * `git status --porcelain=v1 -z` 的输出：每条「两位状态 空格 路径」，用 NUL 隔开；
+ * 改名、复制的后面再跟一条原来的路径，两条都收，原来那条标 old（文件已经不在那儿了）。
+ */
+export function statusEntries(output) {
+  const parts = nulSplit(output);
+  const entries = [];
+  for (let index = 0; index < parts.length; index += 1) {
+    const part = parts[index];
+    const code = part.slice(0, 2);
+    entries.push({ code, path: part.slice(3) });
+    if ((code[0] === 'R' || code[0] === 'C') && parts[index + 1] !== undefined) {
+      entries.push({ code, path: parts[index + 1], old: true });
+      index += 1;
+    }
+  }
+  return entries;
+}
+
+/**
+ * 任务中心挑成员时的在岗表：外壳交来的在岗表（休息中的已标成不在岗）打底，这件失败过的成员再标成不在岗。
+ */
+export function planDuty(configured, failed) {
+  return { ...(isRecord(configured) ? configured : {}), ...(isRecord(failed) ? failed : {}) };
+}
+
+/**
+ * 交给派活规则的请求：任务卡全文只用来算字数；打标签只看任务自己写的标题、目标、步骤和补充，
+ * 不看卡片模板里「步骤：」「怎么验：」这些每张卡都有的固定字样；步骤数照任务的步骤算。
+ */
+export function planRequest(card, task, { memberId, duty, capacities }) {
+  const steps = Array.isArray(task?.steps)
+    ? task.steps.filter((step) => typeof step === 'string')
+    : [];
+  const tagText = [task?.title, task?.goal, ...steps, task?.notes]
+    .filter((part) => typeof part === 'string' && part !== '')
+    .join('\n');
+  return {
+    text: card,
+    ...(task === undefined ? {} : { tagText, steps }),
+    ...(memberId ? { memberId } : {}),
+    duty,
+    ...(capacities === undefined ? {} : { capacities }),
+  };
+}
+
+/** 成员还剩几个空位：在休息的一个都不给，否则上限减去在跑的。 */
+export function freeSlotsOf(memberId, { resting, limitOf, runningCountsByMember }) {
+  if (resting?.(memberId) === true) return 0;
+  return Number(limitOf(memberId)) - (runningCountsByMember()[memberId] ?? 0);
+}
+
+/**
+ * deps：ctx、resources、startAndPrompt(config, prompt)、emitAcp(op, payload)、emitWorktree(op, payload)、promptCheckpoint({ taskId, memberId, worktreePath })、
+ * dispatchRulesService()、runningCountsByMember()、limitOf(memberId)、duty()、resting(memberId)、paused()、log(text)。
+ * duty() 是外壳交来的在岗表（休息中的也标成不在岗），resting(memberId) 说它此刻在不在休息，labelOf(memberId) 给成员的名字。
+ */
+export function wireCenterDispatcher(deps) {
+  const { ctx, resources } = deps;
+  const timer = resources?.timer;
+
+  function reflected(name) {
+    const reflect = ctx['reflect'];
+    if (isRecord(reflect) && typeof reflect['get'] === 'function') {
+      try {
+        const service = reflect['get'](name);
+        if (service !== undefined) return service;
+      } catch {
+        // 服务还没登记：下面再直接取一次。
+      }
+    }
+    try {
+      return ctx[name];
+    } catch {
+      return undefined;
+    }
+  }
+
+  function wait(ms) {
+    return new Promise((resolve) => {
+      if (typeof timer?.setTimeout === 'function') timer.setTimeout(resolve, ms);
+      else resolve(undefined);
+    });
+  }
+
+  async function git(args, cwd) {
+    const exec = resources?.exec;
+    if (typeof exec?.run !== 'function') throw new Error('派活插件没有受控执行能力，跑不了 git');
+    const result = await exec.run('git', [...GIT_PREFIX, ...args], { cwd, timeoutMs: 60_000 });
+    if (result.code !== 0) {
+      throw new Error(`git ${args[0]} 失败：${String(result.stderr || result.stdout).trim()}`);
+    }
+    return String(result.stdout ?? '');
+  }
+
+  /** 这件的工作副本：先找它自己建的；接着上一件做的没有自己的，用的是上一件那份，按位置找。 */
+  function worktreeRow(task) {
+    const store = ctx[WORKTREES_STORE_SERVICE];
+    if (!isRecord(store) || typeof store.getByTask !== 'function') return null;
+    try {
+      const own = store.getByTask(`${WORKTREE_PREFIX}${task.id}`);
+      if (isRecord(own)) return own;
+      const path = task.workspace?.path ?? '';
+      if (path === '' || typeof store.list !== 'function') return null;
+      return store.list().find((row) => row.worktreePath === path) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** 相对某个提交改过、提交了的文件（改名两头都算）。 */
+  async function committedSince(base, path) {
+    if (base === '') return [];
+    return nulSplit(
+      await git(['diff', '--name-only', '--no-renames', '-z', `${base}..HEAD`], path),
+    );
+  }
+
+  /** 相对起点新提交进来的文件；它们也是本次新产物。 */
+  async function committedAddedSince(base, path) {
+    if (base === '') return [];
+    return nulSplit(
+      await git(
+        ['diff', '--name-only', '--diff-filter=A', '--no-renames', '-z', `${base}..HEAD`],
+        path,
+      ),
+    );
+  }
+
+  /**
+   * 仓库现在的样子：HEAD 和每个没提交的文件的状态加内容指纹。
+   * 只读的活在仓库里原地跑，开工前记一份、交的时候再比一次，多出来的改动就是它改的。
+   * 算不出指纹就报错，不退成只比状态码：比不出来的不能当成没改。
+   */
+  async function snapshot(repoPath) {
+    const head = (await git(['rev-parse', 'HEAD'], repoPath)).trim();
+    const entries = statusEntries(
+      await git(['status', '--porcelain=v1', '-z', '--untracked-files=all'], repoPath),
+    );
+    // 删掉的、改名前的原路径都已经不在了，只记状态码。
+    const present = entries.filter((entry) => !entry.old && !entry.code.includes('D'));
+    const hashes =
+      present.length === 0
+        ? []
+        : (await git(['hash-object', '--', ...present.map((entry) => entry.path)], repoPath))
+            .split(/\r?\n/u)
+            .filter((line) => line !== '');
+    if (hashes.length !== present.length) {
+      throw new Error(`算文件指纹时少了 ${present.length - hashes.length} 个`);
+    }
+    const dirty = {};
+    for (const entry of entries) dirty[entry.path] = entry.code;
+    present.forEach((entry, index) => {
+      dirty[entry.path] = `${entry.code}:${hashes[index]}`;
+    });
+    return { head, dirty };
+  }
+
+  /** 当前分支名：并回去时要并到派活时认下的那个分支。 */
+  async function branchOf(repoPath) {
+    return (await git(['rev-parse', '--abbrev-ref', 'HEAD'], repoPath)).trim();
+  }
+
+  /** 改代码的活一人一份工作副本，几件同时改也撞不上；只读的、没写仓库的就在仓库里或默认目录跑。 */
+  async function prepareWorkspace(task, memberId) {
+    if (task.readOnly || task.repoPath === '' || task.writeScope.length === 0) {
+      if (task.repoPath === '') return { cwd: undefined };
+      // 记不下开工时的样子就不开工：不然它改了文件也查不出来。写了仓库的就得是 git 仓库。
+      try {
+        return { cwd: task.repoPath, baseline: await snapshot(task.repoPath) };
+      } catch (error) {
+        return { error: `开工前没记下仓库的样子：${messageOf(error)}` };
+      }
+    }
+    let targetBranch;
+    try {
+      targetBranch = await branchOf(task.repoPath);
+    } catch (error) {
+      return { error: `读不到仓库在哪个分支上：${messageOf(error)}` };
+    }
+    deps.emitWorktree('create', {
+      taskId: `${WORKTREE_PREFIX}${task.id}`,
+      repoPath: task.repoPath,
+      memberId,
+      allowedPaths: task.writeScope,
+    });
+    for (let waited = 0; waited <= WORKTREE_WAIT_MS; waited += POLL_MS) {
+      const row = worktreeRow(task);
+      if (isRecord(row) && typeof row.worktreePath === 'string' && row.worktreePath !== '') {
+        return { cwd: row.worktreePath, worktreePath: row.worktreePath, targetBranch };
+      }
+      await wait(POLL_MS);
+    }
+    return { error: `${WORKTREE_WAIT_MS / 1000} 秒内没建好工作副本` };
+  }
+
+  /**
+   * 交的时候列出改了哪些文件，验收前不提交，钩子留到并回去时跑。
+   * 工作副本里：相对起点提交过的加上还没提交的；起点是副本建时的提交，接着上一件做的从接手时算。
+   * 在仓库里原地跑的：和开工时记的那份比，HEAD 动过的、没提交的文件新出现或内容变了的都算。
+   */
+  async function collectChanges(task, baseline) {
+    try {
+      const path = task.claim?.worktreePath ?? '';
+      if (path !== '') {
+        const row = worktreeRow(task);
+        const base = task.workspace?.baseCommit || (isRecord(row) ? String(row.baseRef ?? '') : '');
+        const committed = await committedSince(base, path);
+        const committedAdded = await committedAddedSince(base, path);
+        const entries = statusEntries(
+          await git(['status', '--porcelain=v1', '-z', '--untracked-files=all'], path),
+        );
+        const pending = entries.map((entry) => entry.path);
+        const pendingAdded = entries
+          .filter((entry) => entry.code === '??' || entry.code.includes('A'))
+          .map((entry) => entry.path);
+        const changedFiles = [...new Set([...committed, ...pending])];
+        const deleted = new Set(
+          entries.filter((entry) => entry.code.includes('D')).map((entry) => entry.path),
+        );
+        const addedFiles = [...new Set([...committedAdded, ...pendingAdded])].filter(
+          (file) => changedFiles.includes(file) && !deleted.has(file),
+        );
+        return await collectDelivery({
+          changedFiles,
+          addedFiles,
+          root: path,
+          base,
+          git: (args) => git(args, path),
+          size: async (file) => {
+            const fs = ctx.fs({ readonlyAllow: [path] });
+            return await fs.size(`${path}/${file}`);
+          },
+          readText: async (file) => {
+            const fs = ctx.fs({ readonlyAllow: [path] });
+            return await fs.readText(`${path}/${file}`);
+          },
+        });
+      }
+      if (task.repoPath === '') return { changedFiles: [] };
+      if (!isRecord(baseline)) return { error: '开工时没记下仓库的样子，改动没法核' };
+      const now = await snapshot(task.repoPath);
+      if (now.head !== baseline.head) {
+        // 往仓库里提交了：退回让它改回去也回退不了提交，交给人处理。
+        const commits = await committedSince(baseline.head, task.repoPath);
+        return {
+          error: `往仓库里提交了改动（${commits.join('、') || '见提交记录'}），要人先回退到 ${baseline.head.slice(0, 8)} 再重派`,
+          stuck: true,
+        };
+      }
+      const before = baseline.dirty ?? {};
+      const touched = new Set([...Object.keys(before), ...Object.keys(now.dirty)]);
+      const pending = [...touched].filter((file) => before[file] !== now.dirty[file]);
+      const addedFiles = pending.filter((file) => before[file] === undefined);
+      return await collectDelivery({
+        changedFiles: pending,
+        addedFiles,
+        root: task.repoPath,
+        base: baseline.head,
+        git: (args) => git(args, task.repoPath),
+        size: async (file) => {
+          const fs = ctx.fs({ readonlyAllow: [task.repoPath] });
+          return await fs.size(`${task.repoPath}/${file}`);
+        },
+        readText: async (file) => {
+          const fs = ctx.fs({ readonlyAllow: [task.repoPath] });
+          return await fs.readText(`${task.repoPath}/${file}`);
+        },
+      });
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  /** 验收通过：工作副本里的改动提交到它自己的分支，再由工作副本插件并回原来的分支；有冲突留给人定。 */
+  async function merge(task) {
+    if (task.readOnly) return { ok: true };
+    const row = worktreeRow(task);
+    // 记着在工作副本里做的却找不到副本：不能当并成了，不然后面的会从没有这件改动的代码上开工。
+    if (!isRecord(row)) return { ok: false, error: '找不到这件的工作副本记录，改动没并回去' };
+    try {
+      if (
+        statusEntries(await git(['status', '--porcelain=v1', '-z'], row.worktreePath)).length > 0
+      ) {
+        await git(['add', '-A'], row.worktreePath);
+        await git(['commit', '-m', `任务中心 ${task.id}：${task.title}`], row.worktreePath);
+      }
+      const targetBranch = await branchOf(row.repoPath);
+      const expected = String(task.workspace?.targetBranch ?? '');
+      if (expected !== '' && expected !== targetBranch) {
+        return {
+          ok: false,
+          error: `仓库现在在 ${targetBranch} 分支上，不是派活时的 ${expected}；切回 ${expected} 后让主脑再验收一次`,
+        };
+      }
+      const outcome = new Promise((resolve) => {
+        const stop = ctx.on('worktrees/state', (payload) => {
+          const state = isRecord(payload?.state) ? payload.state : {};
+          const info = isRecord(state.merge) ? state.merge : {};
+          if (state.op !== 'merge' || info.taskId !== row.taskId) return;
+          stop?.();
+          const errors = Array.isArray(state.errors) ? state.errors : [];
+          resolve(errors.length === 0 ? { ok: true } : { ok: false, error: errors.join('；') });
+        });
+        void wait(MERGE_WAIT_MS).then(() => {
+          stop?.();
+          resolve({ ok: false, error: `${MERGE_WAIT_MS / 1000} 秒内没并完，到工作副本里看` });
+        });
+      });
+      deps.emitWorktree('merge', { taskId: row.taskId, targetBranch });
+      const result = await outcome;
+      // 并成了告诉派活：并回的是 Feng 的源码就排队出新版（self-release.mjs）。
+      if (result.ok === true) deps.onMerged?.(task, row.repoPath);
+      return result;
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  return createCenterDispatcher({
+    center: () => {
+      const service = reflected(TASK_CENTER_SERVICE);
+      return isRecord(service) && typeof service.view === 'function' ? service : null;
+    },
+    plan(card, { memberId, duty: failed, task }) {
+      // 不在岗、在休息、这件失败过的都不挑。
+      const duty = planDuty(deps.duty?.(), failed);
+      const rules = deps.dispatchRulesService();
+      if (rules === null) return memberId ? { memberId, fallbacks: [] } : null;
+      const capacities = Object.fromEntries(
+        (deps.dispatchRulesService()?.get?.().members ?? [])
+          .map((member) => member.memberId)
+          .filter((memberId) => typeof memberId === 'string' && memberId !== '')
+          .map((memberId) => [memberId, Number(deps.limitOf(memberId))]),
+      );
+      const checked =
+        typeof rules.preflight === 'function'
+          ? rules.preflight(
+              planRequest(card, task, { memberId, duty, capacities }),
+              deps.runningCountsByMember(),
+            )
+          : {
+              plan: rules.plan(
+                planRequest(card, task, { memberId, duty }),
+                deps.runningCountsByMember(),
+              ),
+            };
+      const plan = checked.plan;
+      if (checked.ok === false) {
+        deps.log?.(
+          `任务中心预检未通过：${(checked.blockers ?? checked.problems ?? []).join('；') || '没有成员能接'}`,
+        );
+        return null;
+      }
+      return isRecord(plan) && typeof plan.memberId === 'string' && plan.memberId !== ''
+        ? plan
+        : null;
+    },
+    freeSlots: (memberId) => freeSlotsOf(memberId, deps),
+    limitOf: (memberId) => Number(deps.limitOf(memberId)),
+    newSessionId: (memberId, taskId) => `center-${taskId}-${memberId}-${Date.now().toString(36)}`,
+    labelOf: (memberId) => (typeof deps.labelOf === 'function' ? deps.labelOf(memberId) : memberId),
+    prepareWorkspace,
+    start: (config, prompt) => deps.startAndPrompt(config, prompt),
+    // 退回续聊、接着做下一件都算发起一轮：先给工作副本打检查点（打不上不挡活），再把话发出去。
+    prompt: ({ memberId, sessionId, taskId, worktreePath, text }) => {
+      deps.promptCheckpoint?.({ taskId, memberId, worktreePath });
+      deps.emitAcp('prompt', { sessionId, memberId, text });
+    },
+    close: ({ memberId, sessionId }) => deps.emitAcp('close', { sessionId, memberId }),
+    collectChanges,
+    merge,
+    snapshot,
+    /** 接着做的那件从哪个提交开始；读不到就从副本建时算。 */
+    async headOf(path) {
+      try {
+        return (await git(['rev-parse', 'HEAD'], path)).trim();
+      } catch {
+        return '';
+      }
+    },
+    paused: deps.paused,
+    now: () => Date.now(),
+    log: deps.log,
+  });
+}

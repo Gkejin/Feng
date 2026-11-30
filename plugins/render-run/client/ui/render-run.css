@@ -1,0 +1,565 @@
+/* 执行条插件：成员一轮里的工具调用和计划。 */
+
+/* ── 执行条：折叠时一行，状态点 + 谁 + 在干什么 + 第几步 + 用时 ── */
+.work {
+  border-top: 1px solid var(--c-line-subtle);
+}
+
+.work-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  border-bottom: 1px solid var(--c-line-subtle);
+}
+
+.work-toggle {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto auto 14px;
+  align-items: center;
+  column-gap: var(--space-2);
+  padding: var(--space-2) 0;
+  text-align: left;
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  color: var(--c-fg);
+}
+
+.work-toggle .i {
+  color: var(--c-fg-subtle);
+  transition: color var(--duration-1) var(--ease-enter);
+}
+
+.work-toggle:hover .i {
+  color: var(--c-fg);
+}
+
+.work-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--c-success);
+}
+
+.work.is-running .work-dot {
+  background: var(--c-info);
+}
+
+.work.is-waiting .work-dot {
+  background: var(--c-accent);
+}
+
+.work.is-failed .work-dot {
+  background: var(--c-danger);
+}
+
+.work.is-rejected .work-dot {
+  background: var(--c-warning);
+}
+
+.work.is-stopped .work-dot {
+  background: var(--c-fg-subtle);
+}
+
+.work-text {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* 摘要只占自己那么宽，确定性标记紧跟在后面隔 8（规格 01 第 71 行）；放不下时摘要先省略。 */
+.work-summary {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 确定性标记只有字：摘要先省略，标记不省略；不加底色、边框，也不给 hover。 */
+.work-certainty {
+  flex: none;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+  white-space: nowrap;
+}
+
+.work-text b {
+  margin-right: var(--space-2);
+  font-weight: var(--font-weight-semibold);
+}
+
+.work.is-failed .work-text {
+  color: var(--c-danger-fg);
+}
+
+.work-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+  white-space: nowrap;
+}
+
+.work-progress i {
+  width: 14px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--c-line);
+}
+
+.work-progress i.is-done {
+  background: var(--c-info);
+}
+
+/* 留够「59 分 59 秒」的宽度、靠右：走表时进度条不会跟着数字位数左右挪。 */
+.work-time {
+  min-width: 64px;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.work-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) 0 var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--c-line-subtle);
+}
+
+.plan-entry {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg-muted);
+}
+
+.plan-entry .i {
+  color: var(--c-fg-subtle);
+}
+
+.plan-entry.is-completed .i {
+  color: var(--c-success);
+}
+
+.plan-entry.is-in_progress {
+  color: var(--c-fg);
+}
+
+.plan-entry.is-in_progress .i {
+  color: var(--c-info);
+}
+
+.plan-state {
+  margin-left: auto;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+}
+
+.step-head {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 14px auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: var(--space-2);
+  padding: var(--space-1) 0;
+  text-align: left;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg-muted);
+  transition: color var(--duration-1) var(--ease-enter);
+}
+
+.step-head:hover:enabled {
+  color: var(--c-fg);
+}
+
+.step-verb {
+  color: var(--c-fg-subtle);
+}
+
+.step-title {
+  overflow: hidden;
+  color: var(--c-fg);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.step-state,
+.step-time {
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.work-step.is-failed .step-head,
+.work-step.is-failed .step-state {
+  color: var(--c-danger-fg);
+}
+
+.work-step[data-approval='pending'] .step-state {
+  color: var(--c-accent-fg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.work-step[data-approval='rejected'] .step-state {
+  color: var(--c-warning-fg);
+}
+
+.step-evidence {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-1) 0 var(--space-2) var(--space-6);
+}
+
+.evidence-block {
+  max-height: 320px;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  overflow: auto;
+  border-left: 3px solid var(--c-line);
+  background: var(--c-code-bg);
+  color: var(--c-fg);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.evidence-paths {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-muted);
+}
+
+.evidence-path {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--c-info);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  text-decoration: none;
+}
+
+.evidence-path:hover {
+  text-decoration: underline;
+}
+/* S19 入口 */
+.user-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  opacity: 0;
+}
+
+.entry.is-user:hover .user-actions,
+.entry.is-user:focus-within .user-actions,
+.user-actions.is-open {
+  opacity: 1;
+}
+
+.restore-popover {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  /* 宽度跟着最长一行走，左右都留 12（外框 4 + 项内 8），字不贴边 */
+  width: max-content;
+  max-width: 360px;
+  max-height: min(280px, var(--radix-popover-content-available-height, 280px));
+  overflow: auto;
+}
+
+.restore-title {
+  /* 跟三项名字对齐到同一条线：项内左右各 8 */
+  padding: 0 var(--space-2);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.restore-option {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--c-fg);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  text-align: left;
+}
+
+.restore-option:hover {
+  background: var(--c-surface-hover);
+}
+
+.restore-option small {
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.restore-confirm {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-1) var(--space-2);
+}
+
+.restore-error {
+  margin: 0;
+  color: var(--c-danger-fg);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+/* 没成那一步的一等动作：证据下方、左对齐；Tab 先到「改这一步再跑」。 */
+.step-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: 0 0 var(--space-2) var(--space-6);
+}
+
+/* 外框、底色、层级用共用 .popover；这里只定宽和排法。表单里的字离边 12（外框 4 + 表单 8）。 */
+.popover.rerun-popover {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 320px;
+  color: var(--c-fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.rerun-options,
+.rerun-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.rerun-form {
+  gap: var(--space-2);
+  padding: var(--space-2);
+}
+
+.rerun-form .field-input {
+  width: 100%;
+}
+
+.rerun-option {
+  min-height: 32px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--c-fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  text-align: left;
+}
+
+.rerun-option:hover,
+.rerun-option:focus-visible {
+  background: var(--c-surface-hover);
+}
+
+.rerun-option:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.mono-input {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+.rerun-files {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-height: 160px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.rerun-files label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.rerun-buttons {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.rerun-note,
+.rerun-error {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+}
+
+/* 发不出去的原因：13/20，跟在触发按钮右边（规格 01 第 94 行） */
+.rerun-error {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-danger-fg);
+}
+
+/* 全局详略开关：挂在顶栏状态那一段，三个档位循环。 */
+.detail-switch {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  overflow: hidden;
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-xs);
+}
+
+.detail-option {
+  min-height: 24px;
+  padding: 0 var(--space-2);
+  border: 0;
+  background: var(--c-surface);
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  white-space: nowrap;
+}
+
+.detail-option + .detail-option {
+  border-left: 1px solid var(--c-line);
+}
+
+.detail-option:hover {
+  background: var(--c-surface-hover);
+}
+
+.detail-option.is-active {
+  background: var(--c-surface-selected);
+  color: var(--c-fg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.detail-option:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+/* 「最新在执行」那一条的呼吸点；只做柔和提示，不改变状态色。 */
+.work.is-running .work-dot {
+  animation: work-breathe var(--duration-3) var(--ease-enter) infinite alternate;
+}
+
+@keyframes work-breathe {
+  from {
+    box-shadow: 0 0 0 0 var(--c-info-soft);
+  }
+  to {
+    box-shadow: 0 0 0 3px var(--c-info-soft);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .work.is-running .work-dot {
+    animation: none;
+  }
+}
+
+/* 连续读同一目录并成的一组。 */
+.read-group-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+  padding: var(--space-1) 0;
+  text-align: left;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg-muted);
+}
+
+.read-group-head .i {
+  color: var(--c-fg-subtle);
+}
+
+.read-group-items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0 0 0 var(--space-4);
+  list-style: none;
+}
+
+/* 就地看全部：超过 200 行走窗口渲染，块高仍不超过 320。 */
+.evidence-virtual {
+  padding: var(--space-2) var(--space-3);
+}
+
+.evidence-line {
+  height: 20px;
+  line-height: var(--leading-sm);
+  white-space: pre;
+}
+
+.evidence-note {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+}
+
+/* 没成那一步的人话：标题加粗，解释和下一步按钮跟在后面，窄了换行 */
+.step-guidance {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-muted);
+}
+
+.step-guidance strong {
+  color: var(--c-fg);
+}

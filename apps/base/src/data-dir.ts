@@ -1,0 +1,48 @@
+import { dirname } from 'node:path';
+import { AppError } from '@feng/contracts';
+
+const DATA_DIR_FLAG = '--data-dir';
+const SETTINGS_DIR_FLAG = '--settings-dir';
+const PLUGIN_DATA_DIR_FLAG = '--plugin-data-dir';
+const PROGRAM_ROOT_FLAG = '--program-root';
+
+/** 数据目录由窗口壳算好后随启动参数传进来：基座在 utilityProcess 里拿不到 app.getPath。 */
+export interface BaseDataDirs {
+  /** 数据根目录。 */
+  readonly root: string;
+  /** 设置库与设置快照所在目录。 */
+  readonly settings: string;
+  /** 插件运行期数据根目录，下面按插件编号再分一层。 */
+  readonly pluginData: string;
+}
+
+function readFlag(argv: readonly string[], flag: string): string | undefined {
+  const index = argv.indexOf(flag);
+  const value = index < 0 ? undefined : argv[index + 1];
+  if (value === undefined || value.trim() === '') {
+    return undefined;
+  }
+  return value;
+}
+
+export function resolveDataDirs(argv: readonly string[]): BaseDataDirs {
+  const root = readFlag(argv, DATA_DIR_FLAG);
+  if (root === undefined) {
+    throw new AppError('data-dir-missing', '基座没拿到数据目录参数，命令行里要有 --data-dir');
+  }
+  // 设置与插件数据目录也由窗口壳一起传下来；没传就退化用数据根目录，不自己算用户目录。
+  return {
+    root,
+    settings: readFlag(argv, SETTINGS_DIR_FLAG) ?? root,
+    pluginData: readFlag(argv, PLUGIN_DATA_DIR_FLAG) ?? root,
+  };
+}
+
+/**
+ * 程序文件夹：打包后是 exe 所在文件夹，开发时是仓库根目录，由窗口壳经 --program-root 传下来。
+ * 外部路径换了盘符要按它所在的盘解析；没传就按壳的布局倒推：基座收到的数据根目录是数据文件夹下的「缓存」，
+ * 程序文件夹在它上两层。
+ */
+export function resolveProgramRoot(argv: readonly string[], dataRoot: string): string {
+  return readFlag(argv, PROGRAM_ROOT_FLAG) ?? dirname(dirname(dataRoot));
+}

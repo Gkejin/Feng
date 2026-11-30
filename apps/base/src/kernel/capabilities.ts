@@ -1,0 +1,542 @@
+/**
+ * 插件服务端能力边界（M4-安1）：服务端不拿全局 fs / child_process / 数据库句柄，
+ * 只经 ctx.fs(scope) / ctx.db(scope) / ctx.net(scope) 三个收窄后的接口干活。
+ *
+ * 三道强制里的两道在这里：装载前包模块解析器，越权 import 立即抛 AppError；
+ * 类型层只导出带 scope 的表句柄，不导出 DatabaseSync / ChildProcess 等原始句柄。
+ * 第三道在 config/eslint.config.js：插件服务端禁止 import node:fs / node:child_process / node:sqlite。
+ *
+ * 本文件只依赖 node 内建与 contracts，便于宿主进程（plugins/plugin-host/main.ts）
+ * 直接以 .ts 引入，避免依赖构建产物。
+ */
+import { realpathSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import {
+  access,
+  copyFile as copyFileFs,
+  lstat,
+  mkdir as mkdirFs,
+  open,
+  readFile,
+  readdir,
+  realpath as realpathFs,
+  rename as renameFs,
+  rm as rmFs,
+  stat,
+  symlink as symlinkFs,
+  writeFile,
+} from 'node:fs/promises';
+import { createRequire, registerHooks } from 'node:module';
+import { createServer } from 'node:net';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { AppError } from '@feng/contracts';
+
+/** 宿主进程入口复用同一个 AppError，不必在自己的目录里再挂 contracts 链接。 */
+export { AppError } from '@feng/contracts';
+
+/** 能力边界错误码表：与宿主 RPC 错误码分开，界面按码取文案。 */
+export const CAP_ERROR_FS_OUT_OF_SCOPE = 'CAPABILITY_FS_OUT_OF_SCOPE';
+export const CAP_ERROR_DB_OUT_OF_SCOPE = 'CAPABILITY_DB_OUT_OF_SCOPE';
+export const CAP_ERROR_DB_UNAVAILABLE = 'CAPABILITY_DB_UNAVAILABLE';
+export const CAP_ERROR_NET_NOT_ALLOWED = 'CAPABILITY_NET_NOT_ALLOWED';
+export const CAP_ERROR_FORBIDDEN_IMPORT = 'CAPABILITY_FORBIDDEN_IMPORT';
+
+export const CAPABILITY_ERROR_CODES: readonly string[] = [
+  CAP_ERROR_FS_OUT_OF_SCOPE,
+  CAP_ERROR_DB_OUT_OF_SCOPE,
+  CAP_ERROR_DB_UNAVAILABLE,
+  CAP_ERROR_NET_NOT_ALLOWED,
+  CAP_ERROR_FORBIDDEN_IMPORT,
+];
+
+/** 插件服务端不许直接导入的模块；裸名与 node: 名都拦。 */
+export const FORBIDDEN_PLUGIN_IMPORTS: readonly string[] = [
+  'node:fs',
+  'fs',
+  'node:child_process',
+  'child_process',
+  'node:sqlite',
+  'sqlite',
+];
+
+/** 只绑回环：与 request-guard 同一条口径，这里自带一份以免宿主进程跨包引用。 */
+const LOOPBACK = '127.0.0.1';
+
+function isInside(root: string, target: string): boolean {
+  const rel = relative(resolve(root), resolve(target));
+  return rel === '' || (!rel.startsWith(`..${sep}`) && rel !== '..' && !isAbsolute(rel));
+}
+
+/**
+ * Windows 上 fs/promises.realpath 会把 8.3 短目录展开成长路径，和传入的 root 字面量
+ * 对不上；核对 scope 时统一用同步口径归一，返回值也保持同一口径，免得插件拿到的
+ * 路径下次再被判越界。
+ */
+function realpathForScope(target: string): string {
+  try {
+    return realpathSync(target);
+  } catch {
+    return resolve(target);
+  }
+}
+
+/**
+ * 解析并核对路径：相对路径按插件私有数据目录落，绝对路径也必须落在
+ * 私有目录 / 插件目录 / scope 白名单之一，否则抛带插件名与原因的 AppError。
+ */
+export function assertCapabilityPath(
+  pluginId: string,
+  path: string,
+  roots: readonly string[],
+  what: string,
+): string {
+  const base = roots[0] ?? resolve('.');
+  const resolved = isAbsolute(path) ? resolve(path) : resolve(base, path);
+  if (!roots.some((root: string) => isInside(root, resolved))) {
+    throw new AppError(
+      CAP_ERROR_FS_OUT_OF_SCOPE,
+      `插件 ${pluginId} 的${what}越界：${path} 不在插件私有目录或白名单内`,
+    );
+  }
+  return resolved;
+}
+
+/**
+ * 展开清单里的只读路径：
+ * - 裸依赖包名 / `@scope/pkg/path`：从插件目录向上解析 `package.json`；
+ * - `%VAR%/suffix`：展开环境变量，变量未设置时跳过并给提示；
+ * - 绝对路径原样；其余相对路径按插件目录落。
+ * 只在基座做解析，插件拿不到环境变量以外的额外权限。
+ */
+export function resolveReadonlyPaths(
+  pluginId: string,
+  pluginDir: string,
+  readonlyPaths: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+): { readonly paths: string[]; readonly notices: string[] } {
+  const base = resolve(pluginDir);
+  const paths: string[] = [];
+  const notices: string[] = [];
+  for (const declaration of readonlyPaths) {
+    if (declaration.trim() === '') {
+      continue;
+    }
+    if (isAbsolute(declaration)) {
+      paths.push(resolve(declaration));
+      continue;
+    }
+    const envMatch = /^%([A-Za-z_][A-Za-z0-9_()]*)%(.*)$/.exec(declaration);
+    if (envMatch !== null) {
+      const name = envMatch[1] ?? '';
+      // Windows 环境变量名不区分大小写；显式传入的 env 也按同口径查找。
+      const matchedName = Object.keys(env).find((key) => key.toLowerCase() === name.toLowerCase());
+      const value = matchedName === undefined ? undefined : env[matchedName];
+      if (value === undefined || value.trim() === '') {
+        notices.push(`插件 ${pluginId} 的只读路径「${declaration}」跳过：环境变量 ${name} 未设置`);
+        continue;
+      }
+      const suffix = (envMatch[2] ?? '').replace(/^[/\\]+/, '');
+      paths.push(isAbsolute(suffix) ? resolve(suffix) : resolve(value, suffix));
+      continue;
+    }
+    const dependencyMatch = /^((?:@[^/\\]+[/\\])?[^/\\]+)(?:[/\\](.*))?$/.exec(declaration);
+    if (dependencyMatch !== null) {
+      const name = dependencyMatch[1] ?? '';
+      const suffix = dependencyMatch[2] ?? '';
+      try {
+        const packageJson = createRequire(join(base, '__resolve__.cjs')).resolve(
+          `${name}/package.json`,
+        );
+        paths.push(isAbsolute(suffix) ? resolve(suffix) : resolve(dirname(packageJson), suffix));
+      } catch {
+        notices.push(`插件 ${pluginId} 的只读路径「${declaration}」跳过：依赖 ${name} 未找到`);
+      }
+      continue;
+    }
+    paths.push(isAbsolute(declaration) ? resolve(declaration) : resolve(base, declaration));
+  }
+  return { paths, notices };
+}
+
+export interface FsScope {
+  /** 额外白名单目录（绝对路径）；默认只有插件私有目录与插件目录。 */
+  readonly allow?: readonly string[];
+  /** 额外只读路径；只给读方法，不给写/删/改名。 */
+  readonly readonlyAllow?: readonly string[];
+}
+
+export interface ScopedFs {
+  resolve(path: string): string;
+  readText(path: string): Promise<string>;
+  /** 返回文件字节数；只读白名单里的路径也能看。目录、链接或读不到时抛错。 */
+  size(path: string): Promise<number>;
+  /** 返回文件最后改动的时刻（毫秒）；只读白名单里的路径也能看。目录、链接或读不到时抛错。 */
+  modifiedAt(path: string): Promise<number>;
+  writeText(path: string, text: string): Promise<void>;
+  /** 独占创建随机临时文件，核对不是链接后原子替换；插件不能预置临时名。 */
+  writeTextAtomic(path: string, text: string): Promise<void>;
+  /** 从作用域内只读源复制文件到可写目标；两端分别校验，不跟随越界链接。 */
+  copyFile(source: string, target: string): Promise<void>;
+  list(path: string): Promise<string[]>;
+  /** 路径存在返回 true；不存在（或读不到）返回 false；越界照样抛 AppError。 */
+  exists(path: string): Promise<boolean>;
+  /** 建目录；默认 recursive=true，方便一次建出多层父目录。 */
+  mkdir(path: string, options?: { readonly recursive?: boolean }): Promise<void>;
+  /**
+   * 删插件自己生成的文件/目录；默认 recursive=true、force=false。
+   * 目标必须在 scope 内，越界一律拒绝，不做任何静默跳过。
+   */
+  remove(
+    path: string,
+    options?: { readonly recursive?: boolean; readonly force?: boolean },
+  ): Promise<void>;
+  /** 作用域内改名并原子覆盖目标；两端都必须可写（只读声明不算），跨盘拒绝。 */
+  rename(from: string, to: string): Promise<void>;
+  /** 在插件私有目录内链到只读白名单目录；不覆盖已有路径。 */
+  linkDirectory(path: string, target: string): Promise<void>;
+  /** 解析真实路径；软链指到 scope 外时按越界拒绝，不把外部路径回给插件。 */
+  realpath(path: string): Promise<string>;
+}
+
+export interface DbBackend {
+  all<T>(sql: string, params: readonly unknown[]): Promise<T[]>;
+  run(sql: string, params: readonly unknown[]): Promise<unknown>;
+}
+
+export interface DbScope {
+  /** 默认 `${pluginId}_`；别家的前缀与无前缀的共用表一律拒绝。 */
+  readonly tablePrefix?: string;
+}
+
+export interface ScopedDb {
+  readonly table: string;
+  all<T>(sql: string, params?: readonly unknown[]): Promise<T[]>;
+  run(sql: string, params?: readonly unknown[]): Promise<unknown>;
+}
+
+export interface NetScope {
+  /** 默认空：没有任何放行地址就没有网络能力；只认 127.0.0.1。 */
+  readonly allow?: readonly string[];
+}
+
+export interface ScopedNet {
+  listen(host: string, port: number): Promise<{ port: number; dispose(): Promise<void> }>;
+}
+
+export interface PluginCapabilities {
+  readonly fs: (scope?: FsScope) => ScopedFs;
+  readonly db: (scope?: DbScope) => ScopedDb;
+  readonly net: (scope?: NetScope) => ScopedNet;
+}
+
+export interface CapabilityOptions {
+  readonly pluginDir: string;
+  readonly dataDir: string;
+  /** 额外放行的 fs 白名单目录（可写）。 */
+  readonly allow?: readonly string[];
+  /** 清单 fengApp.readonlyPaths 展开后的绝对路径，只读。 */
+  readonly readonlyAllow?: readonly string[];
+  /** 可选数据库后端；未注入时表句柄只做前缀校验，不假装能读写。 */
+  readonly db?: DbBackend;
+}
+
+/** 生成一插件一套的 scope 能力；插件拿不到这里面的原生句柄。 */
+export function createPluginCapabilities(
+  pluginId: string,
+  options: CapabilityOptions,
+): PluginCapabilities {
+  const roots: readonly string[] = [options.dataDir, options.pluginDir, ...(options.allow ?? [])];
+  const readonlyRoots: readonly string[] = options.readonlyAllow ?? [];
+  const ownPrefix = `${pluginId}_`;
+
+  return {
+    fs(scope) {
+      const scopedRoots = [...roots, ...(scope?.allow ?? [])];
+      const scopedReadonlyRoots = [...readonlyRoots, ...(scope?.readonlyAllow ?? [])];
+      const scopedAll = [...scopedRoots, ...scopedReadonlyRoots];
+      /** 只读方法用：可写根 + 只读根。 */
+      const resolveRead = (path: string): string =>
+        assertCapabilityPath(pluginId, path, scopedAll, '文件访问');
+      /** 写/删/改名用：只读根不参与，越界与只读都给 CAPABILITY_FS_OUT_OF_SCOPE。 */
+      const resolveWrite = (path: string): string => {
+        const resolved = assertCapabilityPath(pluginId, path, scopedAll, '文件访问');
+        if (!scopedRoots.some((root: string) => isInside(root, resolved))) {
+          throw new AppError(
+            CAP_ERROR_FS_OUT_OF_SCOPE,
+            `插件 ${pluginId} 的文件访问越界：${path} 在只读路径内，不能写、删或改名`,
+          );
+        }
+        return resolved;
+      };
+      const resolvePath = (path: string): string => resolveWrite(path);
+      return {
+        resolve: resolvePath,
+        async readText(path: string): Promise<string> {
+          return readFile(resolveRead(path), 'utf8');
+        },
+        async size(path: string): Promise<number> {
+          // lstat 不跟随链接：目录与链接都不算普通文件；越界已由 resolveRead 拒掉。
+          const info = await lstat(resolveRead(path));
+          if (!info.isFile()) {
+            throw new AppError(
+              CAP_ERROR_FS_OUT_OF_SCOPE,
+              `插件 ${pluginId} 的 size 只能看普通文件：${path}`,
+            );
+          }
+          return info.size;
+        },
+        async modifiedAt(path: string): Promise<number> {
+          // 和 size 同一口径：lstat 不跟随链接，只认普通文件。
+          const info = await lstat(resolveRead(path));
+          if (!info.isFile()) {
+            throw new AppError(
+              CAP_ERROR_FS_OUT_OF_SCOPE,
+              `插件 ${pluginId} 的 modifiedAt 只能看普通文件：${path}`,
+            );
+          }
+          return info.mtimeMs;
+        },
+        async writeText(path: string, text: string): Promise<void> {
+          await writeFile(resolveWrite(path), text, 'utf8');
+        },
+        async writeTextAtomic(path: string, text: string): Promise<void> {
+          const target = resolveWrite(path);
+          const temp = `${target}.${randomUUID()}.tmp`;
+          let handle: Awaited<ReturnType<typeof open>> | undefined;
+          try {
+            handle = await open(temp, 'wx', 0o600);
+            await handle.writeFile(text, 'utf8');
+            await handle.sync();
+            await handle.close();
+            handle = undefined;
+            const info = await lstat(temp);
+            const realParent = realpathSync.native(dirname(target));
+            const expected = resolve(realParent, basename(temp));
+            const realTemp = await realpathFs(temp);
+            if (
+              !info.isFile() ||
+              info.isSymbolicLink() ||
+              info.nlink > 1 ||
+              !scopedRoots.some((root: string) =>
+                isInside(realpathSync.native(realpathForScope(root)), realParent),
+              ) ||
+              realTemp.toLocaleLowerCase() !== expected.toLocaleLowerCase()
+            ) {
+              throw new AppError(
+                CAP_ERROR_FS_OUT_OF_SCOPE,
+                `插件 ${pluginId} 的原子写目标不是普通文件`,
+              );
+            }
+            await renameFs(temp, target);
+          } finally {
+            await handle?.close().catch(() => undefined);
+            await rmFs(temp, { force: true }).catch(() => undefined);
+          }
+        },
+        async copyFile(source: string, target: string): Promise<void> {
+          await copyFileFs(resolveRead(source), resolveWrite(target));
+        },
+        async list(path: string): Promise<string[]> {
+          return readdir(resolveRead(path));
+        },
+        async exists(path: string): Promise<boolean> {
+          // 先过 scope 再碰盘：越界必须抛，不能被下面的 catch 吞成 false。
+          const target = resolveRead(path);
+          try {
+            await access(target);
+            return true;
+          } catch {
+            return false;
+          }
+        },
+        async mkdir(path: string, options?: { readonly recursive?: boolean }): Promise<void> {
+          await mkdirFs(resolveWrite(path), { recursive: options?.recursive ?? true });
+        },
+        async remove(
+          path: string,
+          options?: { readonly recursive?: boolean; readonly force?: boolean },
+        ): Promise<void> {
+          const target = resolveWrite(path);
+          await rmFs(target, {
+            recursive: options?.recursive ?? true,
+            force: options?.force ?? false,
+          });
+        },
+        async rename(from: string, to: string): Promise<void> {
+          const source = resolveWrite(from);
+          const target = resolveWrite(to);
+          try {
+            // Node fs.rename 同盘覆盖是原子的（对应 rename(2)）；跨盘 EXDEV 按越界拒绝。
+            await renameFs(source, target);
+          } catch (error: unknown) {
+            if (error instanceof Error && 'code' in error && error.code === 'EXDEV') {
+              throw new AppError(
+                CAP_ERROR_FS_OUT_OF_SCOPE,
+                `插件 ${pluginId} 的 rename 跨盘拒绝：${from} → ${to}`,
+              );
+            }
+            throw error;
+          }
+        },
+        async linkDirectory(path: string, target: string): Promise<void> {
+          const link = resolveWrite(path);
+          if (!isInside(options.dataDir, link) || resolve(link) === resolve(options.dataDir)) {
+            throw new AppError(
+              CAP_ERROR_FS_OUT_OF_SCOPE,
+              `插件 ${pluginId} 的目录链接越界：链接只能建在插件私有目录内`,
+            );
+          }
+          const source = resolveRead(target);
+          const realSource = realpathForScope(source);
+          if (
+            !scopedReadonlyRoots.some((root: string) =>
+              isInside(realpathForScope(root), realSource),
+            )
+          ) {
+            throw new AppError(
+              CAP_ERROR_FS_OUT_OF_SCOPE,
+              `插件 ${pluginId} 的目录链接越界：目标 ${target} 不在只读白名单内`,
+            );
+          }
+          if (!(await stat(realSource)).isDirectory()) {
+            throw new AppError(CAP_ERROR_FS_OUT_OF_SCOPE, `插件 ${pluginId} 的链接目标不是目录`);
+          }
+          try {
+            await lstat(link);
+            throw new AppError(
+              CAP_ERROR_FS_OUT_OF_SCOPE,
+              `插件 ${pluginId} 的目录链接已存在，不能覆盖：${path}`,
+            );
+          } catch (error: unknown) {
+            if (error instanceof AppError) throw error;
+            if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT'))
+              throw error;
+          }
+          await mkdirFs(dirname(link), { recursive: true });
+          await symlinkFs(realSource, link, process.platform === 'win32' ? 'junction' : 'dir');
+        },
+        async realpath(path: string): Promise<string> {
+          const target = resolveRead(path);
+          let real: string;
+          try {
+            real = realpathSync(target);
+          } catch {
+            real = await realpathFs(target);
+          }
+          if (
+            !scopedAll.some((root: string) =>
+              isInside(realpathForScope(root), realpathForScope(real)),
+            )
+          ) {
+            throw new AppError(
+              CAP_ERROR_FS_OUT_OF_SCOPE,
+              `插件 ${pluginId} 的 realpath 越界：${path} 指向 scope 外的 ${real}`,
+            );
+          }
+          return real;
+        },
+      };
+    },
+    db(scope) {
+      const table = scope?.tablePrefix ?? ownPrefix;
+      if (!table.startsWith(ownPrefix)) {
+        throw new AppError(
+          CAP_ERROR_DB_OUT_OF_SCOPE,
+          `插件 ${pluginId} 不能打开共用表「${table}」，只能用 ${ownPrefix} 前缀`,
+        );
+      }
+      const backend = options.db;
+      const params = (values: readonly unknown[] | undefined): readonly unknown[] => values ?? [];
+      return {
+        table,
+        async all<T>(sql: string, values?: readonly unknown[]): Promise<T[]> {
+          if (backend === undefined) {
+            throw new AppError(CAP_ERROR_DB_UNAVAILABLE, `插件 ${pluginId} 的数据库后端未配置`);
+          }
+          return backend.all<T>(sql, params(values));
+        },
+        async run(sql: string, values?: readonly unknown[]): Promise<unknown> {
+          if (backend === undefined) {
+            throw new AppError(CAP_ERROR_DB_UNAVAILABLE, `插件 ${pluginId} 的数据库后端未配置`);
+          }
+          return backend.run(sql, params(values));
+        },
+      };
+    },
+    net(scope) {
+      const allow = scope?.allow ?? [];
+      return {
+        async listen(host: string, port: number) {
+          if (host !== LOOPBACK || !allow.includes(LOOPBACK)) {
+            throw new AppError(
+              CAP_ERROR_NET_NOT_ALLOWED,
+              `插件 ${pluginId} 的网络监听越界：只绑 ${LOOPBACK}，且当前 scope 未放行（收到 ${host}）`,
+            );
+          }
+          const server = createServer();
+          await new Promise<void>((resolveReady, rejectReady) => {
+            server.once('error', rejectReady);
+            server.listen(port, LOOPBACK, () => {
+              server.off('error', rejectReady);
+              resolveReady();
+            });
+          });
+          const address = server.address();
+          const boundPort = address !== null && typeof address !== 'string' ? address.port : port;
+          let closed = false;
+          return {
+            port: boundPort,
+            async dispose(): Promise<void> {
+              if (closed) {
+                return;
+              }
+              closed = true;
+              await new Promise<void>((resolveClose, rejectClose) => {
+                server.close((error) => (error ? rejectClose(error) : resolveClose()));
+              });
+            },
+          };
+        },
+      };
+    },
+  };
+}
+
+let activeGuard: { pluginId: string; pluginDir: string } | null = null;
+let hooksInstalled = false;
+
+/**
+ * 装载前包一层模块解析器：插件目录内的文件 import 禁模块时立即抛 AppError，
+ * 不对其它模块生效，也不静默降级。进程内只需装一次，guard 按当前装载的插件切换。
+ */
+export function installForbiddenImportGuard(pluginId: string, pluginDir: string): void {
+  activeGuard = { pluginId, pluginDir };
+  if (hooksInstalled) {
+    return;
+  }
+  hooksInstalled = true;
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      const guard = activeGuard;
+      if (guard !== null && FORBIDDEN_PLUGIN_IMPORTS.includes(specifier)) {
+        const parent = context.parentURL;
+        if (parent?.startsWith('file:') === true) {
+          const parentPath = fileURLToPath(parent);
+          if (isInside(guard.pluginDir, parentPath)) {
+            throw new AppError(
+              CAP_ERROR_FORBIDDEN_IMPORT,
+              `插件 ${guard.pluginId} 直接导入 ${specifier} 越界，请走 ctx.fs/ctx.db/ctx.net`,
+            );
+          }
+        }
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+}
+
+/** 装载结束后撤销 guard，避免影响宿主自己的后续 import。 */
+export function clearForbiddenImportGuard(): void {
+  activeGuard = null;
+}
