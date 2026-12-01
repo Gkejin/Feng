@@ -93,8 +93,11 @@ export function ActivityInbox({ onJump }: { readonly onJump: (item: ActivityItem
           data-kind="inbox-trigger"
         >
           通知
+          {/* 没看过几件就写几，比一个小黑点好懂（挑刺 2026-12-01 第 10 条）；有等你回话的用强调色 */}
           {dots && (
-            <span className={'inbox-dot' + (waiting ? ' is-accent' : '')} aria-hidden="true" />
+            <span className={'inbox-dot' + (waiting ? ' is-accent' : '')} aria-hidden="true">
+              {visible.length > 99 ? '99+' : visible.length}
+            </span>
           )}
         </button>
       </Popover.Trigger>

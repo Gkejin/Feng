@@ -3,13 +3,21 @@
   position: relative;
 }
 .inbox-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
   margin-left: var(--space-1);
+  padding: 0 var(--space-1);
   border-radius: var(--radius-pill);
-  background: var(--c-fg);
+  background: var(--c-fg-muted);
+  color: var(--c-surface-raised);
+  font-size: var(--text-caption);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-caption);
   vertical-align: middle;
+  font-variant-numeric: tabular-nums;
 }
 .inbox-dot.is-accent {
   background: var(--c-accent);
