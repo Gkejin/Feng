@@ -247,7 +247,14 @@ export default async function apply(ctx, resources) {
       emitNotice('task_center', `任务中心没记上「${title}」：${str(published?.error, '没回应')}`);
       return null;
     }
-    const mirror = { taskId, memberId, title, doing: false, renewedAt: 0 };
+    const mirror = {
+      taskId,
+      memberId,
+      title,
+      doing: false,
+      renewedAt: 0,
+      requesterConversationId: str(record['requesterConversationId']),
+    };
     centerMirror.set(sessionId, mirror);
     return mirror;
   }
@@ -284,6 +291,19 @@ export default async function apply(ctx, resources) {
     }
   }
 
+  /** 成员交回结果时，往派活方的对话发一句；memberId 用 app，以风的名义说，不冒充成员。 */
+  function notifyRequester(mirror, text) {
+    const conversationId = mirror['requesterConversationId'];
+    if (typeof conversationId !== 'string' || conversationId === '') return;
+    ctx.emit(GROUPS_COMMAND_EVENT, {
+      op: 'message',
+      sessionId: conversationId,
+      memberId: 'app',
+      text,
+      at: Date.now(),
+    });
+  }
+
   /** 成员那一轮出了结果：任务中心那件跟着变——做完验收带说明，失败作废带原因。 */
   function followCenterMirror(payload, sessionClosedWithoutResult = false) {
     const record = isRecord(payload) ? payload : {};
@@ -304,6 +324,11 @@ export default async function apply(ctx, resources) {
         note: `成员做完，按会话结果验收（经 dispatch_task 派出）：${mirror.title}`,
         fromDispatch: true,
       });
+      const handoff = str(record['body']).split('\n')[0].slice(0, 80);
+      notifyRequester(
+        mirror,
+        `${memberLabel(mirror.memberId)}做完了「${mirror.title}」：${handoff}`,
+      );
       if (accepted?.ok !== true) {
         emitNotice(
           'task_center',
@@ -315,9 +340,14 @@ export default async function apply(ctx, resources) {
     const detail = [str(record['title']), str(record['body'])]
       .filter((item) => item !== '')
       .join('：');
+    const cancelReason = detail === '' ? '会话中断，没交回结果' : detail;
+    notifyRequester(
+      mirror,
+      `${memberLabel(mirror.memberId)}没做完「${mirror.title}」：${cancelReason.slice(0, 80)}`,
+    );
     const cancelled = center['cancel']?.(SCHEDULER_ACTOR, {
       taskId: mirror.taskId,
-      reason: detail === '' ? '会话中断，没交回结果' : detail,
+      reason: cancelReason,
       fromDispatch: true,
     });
     if (cancelled?.ok !== true) {
