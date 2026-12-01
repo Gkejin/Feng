@@ -29,10 +29,22 @@ export type ForkBase = (modulePath: string, args: string[], options: ForkOptions
 /** 基座读这个环境变量决定要不要从插件源码目录回落；只由窗口壳按打包与否显式给。 */
 export const SOURCE_CLIENT_ENV_KEY = 'FENG_ALLOW_SOURCE_CLIENT';
 
-/** 继承的环境原样带下去，但源码回落这一项必须被壳覆盖，不能让外部变量在生产态打开。 */
+/** 基座读这个环境变量决定装 build/bundle 里的打包产物；只由窗口壳按打包与否显式给。 */
+export const BUNDLE_ROOT_ENV_KEY = 'FENG_BUNDLE_ROOT';
+
+/**
+ * 打包版产物在 asar 的 build/bundle：壳源码在 <asar>/apps/shell/dist，往上三级到 asar 根再拼。
+ * 开发版返回空串，由 baseForkEnv 统一不写这个变量。
+ */
+export function bundleRootOf(shellDir: string, isPackaged: boolean): string {
+  return isPackaged ? join(shellDir, '..', '..', '..', 'build', 'bundle') : '';
+}
+
+/** 继承的环境原样带下去，但源码回落和打包产物这两项必须被壳覆盖，不能让外部变量在生产态打开。 */
 export function baseForkEnv(
   allowSourceClientFallback: boolean,
   inheritedEnv: NodeJS.ProcessEnv = process.env,
+  bundleRoot = '',
 ): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(inheritedEnv)) {
@@ -41,7 +53,18 @@ export function baseForkEnv(
     }
   }
   env[SOURCE_CLIENT_ENV_KEY] = allowSourceClientFallback ? '1' : '0';
+  // 开发时不带这个变量：连继承来的也删掉，免得外面设了值让基座装产物却不开热重载。
+  if (bundleRoot === '') {
+    delete env[BUNDLE_ROOT_ENV_KEY];
+  } else {
+    env[BUNDLE_ROOT_ENV_KEY] = bundleRoot;
+  }
   return env;
+}
+
+/** 单测里 electron 包没有 app；只在真起基座时读打包标记，读不到按开发态算。 */
+function packagedApp(): boolean {
+  return electron.app?.isPackaged === true;
 }
 
 const forkUtility: ForkBase = (modulePath, args, options) =>
@@ -54,6 +77,8 @@ export interface BaseForkOptions {
   readonly startMode?: StartMode;
   /** 程序文件夹：基座按它解析换了盘符的外部路径。 */
   readonly programRoot?: string;
+  /** 打包与否由壳给；不给时现读 Electron 的标记（单测里没有 Electron app，按开发版算）。 */
+  readonly isPackaged?: boolean;
 }
 
 export function buildBaseForkArgs(
@@ -65,7 +90,11 @@ export function buildBaseForkArgs(
   args: string[];
   options: ForkOptions;
 } {
-  const env = baseForkEnv(options.allowSourceClientFallback === true, options.env);
+  const env = baseForkEnv(
+    options.allowSourceClientFallback === true,
+    options.env,
+    bundleRootOf(shellDir, options.isPackaged ?? packagedApp()),
+  );
   // 档位由壳算好再告诉基座：基座自己不再判断该不该降档，只按收到的值装插件。
   env[START_MODE_ENV_KEY] = options.startMode ?? 'normal';
   return {

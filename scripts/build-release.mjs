@@ -140,6 +140,7 @@ const BUILD_OUTPUTS = [
   'apps/shell/dist',
   'apps/ui/dist',
   'tools/design-shot/dist',
+  'build/bundle',
 ];
 
 /**
@@ -304,6 +305,11 @@ try {
   step('清掉旧产物，从头编一遍');
   cleanBuildOutputs();
   runScript('build');
+
+  // 基座和插件服务端打成单文件要等源码编译完再打，且必须在 electron-builder 出程序之前：
+  // 打好的 build/bundle 会随 build.files 进 asar，打包版基座按 FENG_BUNDLE_ROOT 装这些产物。
+  step('打单文件：基座与插件服务端');
+  runNode('build-servers.mjs');
 
   // 先出程序、验包，再跑整轮检查：包本身的毛病（熔丝、缺文件、私人路径、起不来）几分钟就暴露，
   // 不用等整轮检查跑完才知道。整轮检查没过照样不写进「发布」。

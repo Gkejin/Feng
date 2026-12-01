@@ -6,7 +6,9 @@ import type { UtilityProcess } from 'electron';
 import { HANDSHAKE_MESSAGE_TYPE, STORE_FAULT_MESSAGE_TYPE } from '@feng/contracts';
 import {
   baseForkEnv,
+  BUNDLE_ROOT_ENV_KEY,
   buildBaseForkArgs,
+  bundleRootOf,
   consumeHandshakeMessage,
   forwardBaseStderr,
   MAX_RESTART_ATTEMPTS,
@@ -117,12 +119,55 @@ describe('buildBaseForkArgs', () => {
     });
     expect(envOf(prod)[SOURCE_CLIENT_ENV_KEY]).toBe('0');
   });
+
+  it('打包版把 FENG_BUNDLE_ROOT 指到 asar 里的 build/bundle，开发版不带', () => {
+    const inherited = { PATH: '/bin', [BUNDLE_ROOT_ENV_KEY]: 'D:\\外面\\build' };
+    const prod = buildBaseForkArgs('/repo/apps/shell/dist', DATA_DIRS, {
+      isPackaged: true,
+      env: inherited,
+    });
+    expect(envOf(prod)[BUNDLE_ROOT_ENV_KEY]).toBe(
+      join('/repo/apps/shell/dist', '..', '..', '..', 'build', 'bundle'),
+    );
+
+    const dev = buildBaseForkArgs('/repo/apps/shell/dist', DATA_DIRS, {
+      isPackaged: false,
+      env: inherited,
+    });
+    expect(envOf(dev)[BUNDLE_ROOT_ENV_KEY]).toBeUndefined();
+  });
+});
+
+describe('bundleRootOf', () => {
+  it('打包版从壳目录往上三级拼到 asar 根的 build/bundle', () => {
+    const shellDir = 'D:\\程序\\resources\\app.asar\\apps\\shell\\dist';
+    expect(bundleRootOf(shellDir, true)).toBe(
+      join(shellDir, '..', '..', '..', 'build', 'bundle'),
+    );
+  });
+
+  it('开发版不给路径', () => {
+    expect(bundleRootOf('/repo/apps/shell/dist', false)).toBe('');
+  });
 });
 
 describe('baseForkEnv', () => {
   it('把 undefined 的继承项丢掉，只给字符串值', () => {
     const env = baseForkEnv(true, { PATH: '/bin', EMPTY: undefined });
     expect(env).toEqual({ PATH: '/bin', [SOURCE_CLIENT_ENV_KEY]: '1' });
+  });
+
+  it('给了 bundleRoot 就写进环境变量，没给就连继承来的也删掉', () => {
+    const inherited = { PATH: '/bin', [BUNDLE_ROOT_ENV_KEY]: 'D:\\旧\\build' };
+    expect(baseForkEnv(false, inherited, 'D:\\新\\build\\bundle')).toEqual({
+      PATH: '/bin',
+      [SOURCE_CLIENT_ENV_KEY]: '0',
+      [BUNDLE_ROOT_ENV_KEY]: 'D:\\新\\build\\bundle',
+    });
+    expect(baseForkEnv(true, inherited)).toEqual({
+      PATH: '/bin',
+      [SOURCE_CLIENT_ENV_KEY]: '1',
+    });
   });
 });
 
