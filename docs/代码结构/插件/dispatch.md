@@ -89,6 +89,15 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `toolNamesFor(role, options)` | 函数 |  |
 | `createMcpServer(options)` | 函数 |  |
 
+### `mcp/offline.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `JOURNAL_ACTIONS` | 常量 | 离线时能记下、等风打开再补写的动作；查看走只读库，其余（领、交、报卡住）只有在跑的风能做。 |
+| `readTaskCenter(settingsDir)` | 函数 | 只读读出任务中心：库不在、表不在都当空。 |
+| `readJournal(settingsDir)` | 函数 | 还没补写进去的那几条（task_list 一起报，免得主会话以为没记上又记一遍）。 |
+| `createOfflineBridge(dataDir, now)` | 函数 | 回执照风在线时的形状造（states['task-board/state'].state.center），core.mjs 不用分两套读。 now 可注入，测试用。 |
+
 ### `mcp/server.mjs`
 
 ### `schedule.mjs`

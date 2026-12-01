@@ -595,6 +595,14 @@ export function createMcpServer(options = {}) {
         value: {
           paused: center?.paused === true,
           tasks: tasks.filter((task) => status === '' || task.status === status).map(summarize),
+          // 风没开时读的是库里的存档，另报还有几条记下了、等风打开补写
+          ...(center?.offline === true
+            ? {
+                offline: true,
+                pendingCount: Number(center.pendingCount) || 0,
+                pending: Array.isArray(center.pending) ? center.pending : [],
+              }
+            : {}),
         },
         isError: center === null,
       };
@@ -606,6 +614,9 @@ export function createMcpServer(options = {}) {
       ok: result.ok,
       ...(result.error === '' ? {} : { error: result.error }),
       ...(result.returned === true ? { returned: true } : {}),
+      ...(result.queued === true
+        ? { queued: true, note: '风没开，已记下；风下次打开时自动补写进任务中心' }
+        : {}),
       ...(isRecord(result.task)
         ? { task: summarize({ ...result.task, statusLabel: '', blocked: '' }) }
         : {}),

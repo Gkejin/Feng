@@ -159,6 +159,7 @@ export const TOKEN_HEADER = 'x-assistant-token';
 export {
   KNOWLEDGE_SEARCH_MAX,
   TASK_MCP_PROTOCOL,
+  TASK_CENTER_JOURNAL_FILE,
   isTaskMcpCommand,
   isTaskMcpKnowledgeCommand,
   isTaskMcpGeminiCommand,

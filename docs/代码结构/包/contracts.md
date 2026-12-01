@@ -244,7 +244,7 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `DISPATCH_NOTICE_KINDS、isSelfReleaseView、isSubmittableDecision、parseDecisionOption、parseDispatchEvent` | 转出 | 从 ./m9.js |
 | `DispatchNoticeKind、DecisionConfidence、DecisionGateStatus、DecisionGateView、DecisionOptionView、DispatchEvent、DispatchNoticeEvent、DispatchOperationView、DispatchStateEvent、DispatchStateView、ScheduleView、SelfReleaseView、TaskBoardEvent、TaskBoardLogEvent、TaskBoardLogView、TaskBoardStateEvent、TaskBoardStateView、TaskStatus、TaskView、UsageByGroupView` | 转出 | 从 ./m9.js |
 | `TOKEN_HEADER` | 常量 |  |
-| `KNOWLEDGE_SEARCH_MAX、TASK_MCP_PROTOCOL、isTaskMcpCommand、isTaskMcpKnowledgeCommand、isTaskMcpGeminiCommand、GEMINI_PROMPT_MAX、taskMcpPipeName、TaskMcpGeminiCommand、TaskMcpKnowledgeCommand` | 转出 | 从 ./mcp-bridge.js |
+| `KNOWLEDGE_SEARCH_MAX、TASK_MCP_PROTOCOL、TASK_CENTER_JOURNAL_FILE、isTaskMcpCommand、isTaskMcpKnowledgeCommand、isTaskMcpGeminiCommand、GEMINI_PROMPT_MAX、taskMcpPipeName、TaskMcpGeminiCommand、TaskMcpKnowledgeCommand` | 转出 | 从 ./mcp-bridge.js |
 | `cleanReportText` | 转出 | 从 ./report-text.js |
 | `renderSessionMarkdown、sessionRunIsEmpty、SessionMarkdownOptions` | 转出 | 从 ./session-markdown.js |
 | `questionAnswers、questionFieldsFrom、QuestionField、QuestionOption` | 转出 | 从 ./question-fields.js |
@@ -427,6 +427,7 @@ M9 派活、任务清单与决策门的后端契约：手写类型守卫，沿�
 | `GEMINI_PROMPT_MAX` | 常量 | 交给 Gemini 网页版的提示词最长几个字；再长的拆开问。 |
 | `TaskMcpGeminiCommand` | 类型 | 交给 Gemini 网页版：外壳在自己的 Gemini 窗口里替用户填提示词、点发送、等写完再取回答。一问要几分钟到几十分钟（深度研究），所以分两步：ask 立刻给编号，result 按编号取结果。 |
 | `isTaskMcpGeminiCommand(value)` | 函数 |  |
+| `TASK_CENTER_JOURNAL_FILE` | 常量 | 风没开时主会话经任务中心 MCP 记下的改动，放在数据文件夹「设置」下这份文件里，一行一条；风下次打开时外壳按顺序补写进任务中心，补成的行删掉。 |
 
 ### `src/member-feng.ts`
 

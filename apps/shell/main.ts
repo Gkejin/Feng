@@ -117,6 +117,7 @@ import {
   HOST_SETTINGS_CHANNEL,
   toCommandError,
   type BaseEventController,
+  type ShellCommand,
 } from './src/base-events';
 import { startSupervisedBase, type DaemonState, type SupervisedDaemon } from './src/daemon';
 import { startTaskMcpPipe, type TaskMcpPipe } from './src/task-mcp-pipe';
@@ -179,6 +180,7 @@ import { resolveDataDirs, resolveRuntimeDataDirs } from './src/data-root';
 import { readPlacement, WINDOW_PLACEMENT_FILE, writePlacement } from './src/window-placement';
 import { seedFengHome } from './src/feng-home';
 import { ensureMagpieAgentPlugin } from './src/magpie-agent-plugin';
+import { replayTaskCenterJournal } from './src/task-center-journal';
 import { createGeminiWeb } from './src/gemini-web';
 import { createGeminiWindowPage, isAllowedGeminiUrl, isGeminiSession } from './src/gemini-window';
 import { DATA_ROOT_ARG_PREFIX, dataDirOverride } from './src/data-dir';
@@ -990,6 +992,7 @@ function onHandshake(handshake: Handshake): void {
         startFirstRun();
         ensureStartupHealthCheck();
         pushDispatchQuota();
+        replayJournalSoon();
       }
     },
     (plugins) => {
@@ -1007,6 +1010,31 @@ function onHandshake(handshake: Handshake): void {
   void getSettings(handshake.port, handshake.token)
     .then(applyShellSettings)
     .catch((error: unknown) => console.error(error));
+}
+
+// 风没开时主会话记下的任务中心改动：连上基座后补写。任务清单插件可能比连上晚一点起来，
+// 没补成的隔一会儿再试，最多试几次，剩下的留到下次打开。
+const JOURNAL_RETRY_MS = [3_000, 15_000, 60_000] as const;
+let journalReplaying = false;
+function replayJournalSoon(attempt = 0): void {
+  const delay = JOURNAL_RETRY_MS[attempt];
+  if (delay === undefined || journalReplaying || dataBlock !== null) return;
+  setTimeout(() => {
+    if (baseEvents === null) return;
+    const events = baseEvents;
+    journalReplaying = true;
+    void replayTaskCenterJournal(dataDirs.settings, (command) =>
+      events.sendCommandWithState(command as unknown as ShellCommand, 30_000),
+    )
+      .then(({ done, left }) => {
+        if (done > 0) console.info(`任务中心补写了风没开时记下的 ${done} 条`);
+        if (left > 0) replayJournalSoon(attempt + 1);
+      })
+      .catch((error: unknown) => console.error('任务中心补写没成', error))
+      .finally(() => {
+        journalReplaying = false;
+      });
+  }, delay);
 }
 
 function quitApp(): void {

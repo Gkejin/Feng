@@ -632,6 +632,15 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | --- | --- | --- |
 | `readStartupFailure(filePath)` | 函数 | 文件不在、读不了、内容不是约定形状，一律按「没有失败」，绝不把壳带崩。 |
 
+### `src/task-center-journal.ts`
+
+风没开时主会话经任务中心 MCP 记下的改动（plugins/dispatch/mcp/offline.mjs 写进「设置/任务中心待写.jsonl」），风打开连上基座后按记下的顺序补写进任务中心。一条补成了就从文件里去掉，没补成的留着下次再补；全补完文件删掉。用户 2026-12-01：做过的事要留痕，风关着也不能丢。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `JournalReplayResult` | 接口 | 风没开时主会话经任务中心 MCP 记下的改动（plugins/dispatch/mcp/offline.mjs 写进「设置/任务中心待写.jsonl」），风打开连上基座后按记下的顺序补写进任务中心。一条补成了就从文件里去掉，没补成的留着下次再补；全补完文件删掉。用户 2026-12-01：做过的事要留痕，风关着也不能丢。 |
+| `replayTaskCenterJournal(settingsDir, send)` | 函数 |  |
+
 ### `src/task-delivery-files.ts`
 
 | 导出 | 种类 | 说明 |

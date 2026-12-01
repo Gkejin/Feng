@@ -132,3 +132,9 @@ export function isTaskMcpGeminiCommand(value: unknown): value is TaskMcpGeminiCo
   }
   return false;
 }
+
+/**
+ * 风没开时主会话经任务中心 MCP 记下的改动，放在数据文件夹「设置」下这份文件里，一行一条；
+ * 风下次打开时外壳按顺序补写进任务中心，补成的行删掉。
+ */
+export const TASK_CENTER_JOURNAL_FILE = '任务中心待写.jsonl';

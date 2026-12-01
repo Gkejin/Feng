@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 import { TASK_MCP_PROTOCOL, taskMcpPipeName } from '@feng/contracts';
 import { createMcpServer } from './core.mjs';
+import { createOfflineBridge } from './offline.mjs';
 
 const BASE_TOKEN_HEADER = 'x-assistant-token';
 const COMMAND_TIMEOUT_MS = 30000;
@@ -135,7 +136,18 @@ async function connectPipeBridge(
     }
   });
   socket.on('error', () => undefined);
+  // 风关了管道就断：等着的命令当场报错，不干等 30 秒；外面见报错会丢掉这条管道、下次重连。
+  let closed = false;
+  socket.on('close', () => {
+    closed = true;
+    for (const waiter of pending.values()) {
+      clearTimeout(waiter.timer);
+      waiter.reject(new Error('风关了，管道断了'));
+    }
+    pending.clear();
+  });
   async function send(command) {
+    if (closed) throw new Error('风关了，管道断了');
     const requestId = `pipe-${(sequence += 1)}`;
     return await new Promise((resolveCommand, rejectCommand) => {
       const timer = setTimeout(() => {
@@ -165,18 +177,57 @@ async function main() {
   const port = process.env['FENG_BASE_PORT'];
   const token = process.env['FENG_BASE_TOKEN'];
   const viaBase = port !== undefined && port !== '' && token !== undefined && token !== '';
-  const bridge = viaBase ? await connectBaseBridge(port, token) : await connectPipeBridge();
-  // 搜索笔记、读原文只有外壳答得了（知识目录和按意思找的索引都在外壳里），走本机管道；
-  // 用到才连，连不上下次再试。
-  let pipe = viaBase ? null : Promise.resolve(bridge);
-  async function knowledge(command) {
+  // 管道用到才连，连不上下次再试：风后开也接得上。风没开时任务中心走离线（只读库、改动记进待写文件），
+  // 要 .mcp.json 给 FENG_DATA_DIR；没给就照旧报连不上。
+  let pipe = null;
+  const connectPipe = () => {
     pipe ??= connectPipeBridge().catch((error) => {
       pipe = null;
-      throw new Error(
-        `连不上风，查不了知识库：${error instanceof Error ? error.message : String(error)}`,
-      );
+      throw error;
     });
-    return await (await pipe).send(command);
+    return pipe;
+  };
+  const dataDir = process.env['FENG_DATA_DIR'];
+  const offline =
+    typeof dataDir === 'string' && dataDir !== '' ? createOfflineBridge(dataDir) : null;
+  const bridge = viaBase
+    ? await connectBaseBridge(port, token)
+    : {
+        async sendCommand(command) {
+          let live;
+          try {
+            live = await connectPipe();
+          } catch (error) {
+            if (offline !== null) return await offline.sendCommand(command);
+            throw new Error(`连不上风：${error instanceof Error ? error.message : String(error)}`, {
+              cause: error,
+            });
+          }
+          try {
+            return await live.sendCommand(command);
+          } catch (error) {
+            // 风中途关了：丢掉旧管道，下一条重连
+            pipe = null;
+            throw error;
+          }
+        },
+      };
+  async function knowledge(command) {
+    let live;
+    try {
+      live = await connectPipe();
+    } catch (error) {
+      throw new Error(
+        `连不上风，${command?.type === 'gemini' ? '交不了 Gemini' : '查不了知识库'}：${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
+    }
+    try {
+      return await live.send(command);
+    } catch (error) {
+      pipe = null;
+      throw error;
+    }
   }
   // 角色、名字、会话由派活起会话时写进环境变量：任务中心派出去的辅助蜂群只看得到看任务卡、报卡住、报一声还在做。
   const server = createMcpServer({
@@ -194,10 +245,9 @@ async function main() {
 
   let buffer = '';
   process.stdin.setEncoding('utf8');
-  process.stdin.on('data', async (chunk) => {
-    buffer += String(chunk);
-    const lines = buffer.split('\n');
-    buffer = lines.pop() ?? '';
+  // 一条条按顺序答；输入关了也等手上这几条答完再退，免得最后一问没回就走
+  let work = Promise.resolve();
+  async function answer(lines) {
     for (const line of lines) {
       if (line.trim() === '') {
         continue;
@@ -213,14 +263,22 @@ async function main() {
         process.stdout.write(`${JSON.stringify(response)}\n`);
       }
     }
+  }
+  process.stdin.on('data', (chunk) => {
+    buffer += String(chunk);
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+    work = work.then(() => answer(lines));
   });
   const stop = () => {
-    bridge.close();
-    if (viaBase && pipe !== null) void pipe.then((link) => link.close()).catch(() => undefined);
+    bridge.close?.();
+    if (pipe !== null) void pipe.then((link) => link.close()).catch(() => undefined);
   };
   process.stdin.once('end', () => {
-    stop();
-    process.exit(0);
+    void work.finally(() => {
+      stop();
+      process.exit(0);
+    });
   });
   process.once('SIGTERM', stop);
   process.once('SIGINT', stop);

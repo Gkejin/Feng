@@ -1,0 +1,150 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { afterEach, describe, expect, it } from 'vitest';
+import { TASK_CENTER_JOURNAL_FILE } from '@feng/contracts';
+import { replayTaskCenterJournal } from '../../apps/shell/src/task-center-journal';
+import { createMcpServer } from '../../plugins/dispatch/mcp/core.mjs';
+import { createOfflineBridge, readJournal } from '../../plugins/dispatch/mcp/offline.mjs';
+
+const made: string[] = [];
+afterEach(() => {
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+/** 造一个数据文件夹：设置/settings.db 里放一件任务。 */
+function dataDir(): { root: string; settings: string } {
+  const root = mkdtempSync(join(tmpdir(), 'feng-offline-'));
+  made.push(root);
+  const settings = join(root, '设置');
+  mkdirSync(settings, { recursive: true });
+  const db = new DatabaseSync(join(settings, 'settings.db'));
+  db.exec(
+    'CREATE TABLE task_center_tasks (id TEXT PRIMARY KEY, data TEXT, updated_at INTEGER);' +
+      'CREATE TABLE task_center_meta (slot INTEGER PRIMARY KEY, data TEXT);',
+  );
+  db.prepare('INSERT INTO task_center_tasks VALUES (?, ?, ?)').run(
+    't1',
+    JSON.stringify({ id: 't1', title: '已有的活', status: 'open', version: 1 }),
+    1,
+  );
+  db.prepare('INSERT INTO task_center_meta VALUES (1, ?)').run(JSON.stringify({ paused: true }));
+  db.close();
+  return { root, settings };
+}
+
+async function call(
+  server: ReturnType<typeof createMcpServer>,
+  name: string,
+  args: Record<string, unknown>,
+) {
+  const reply = (await server.handleMessage({
+    jsonrpc: '2.0',
+    id: 9,
+    method: 'tools/call',
+    params: { name, arguments: args },
+  })) as { result: { content: { text: string }[]; isError: boolean } };
+  return {
+    isError: reply.result.isError,
+    value: JSON.parse(reply.result.content[0]!.text) as Record<string, unknown>,
+  };
+}
+
+async function ready(sendCommand: (command: unknown) => Promise<unknown>) {
+  const server = createMcpServer({ sendCommand, role: 'scheduler' });
+  await server.handleMessage({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't' } },
+  });
+  await server.handleMessage({ jsonrpc: '2.0', method: 'notifications/initialized' });
+  return server;
+}
+
+describe('风没开时的任务中心', () => {
+  it('看任务：只读库里的存档，标明离线和待补几条', async () => {
+    const { root } = dataDir();
+    const server = await ready(createOfflineBridge(root).sendCommand);
+    const { isError, value } = await call(server, 'task_list', {});
+    expect(isError).toBe(false);
+    expect(value['offline']).toBe(true);
+    expect(value['paused']).toBe(true);
+    expect(value['pendingCount']).toBe(0);
+    expect((value['tasks'] as { id: string }[]).map((task) => task.id)).toEqual(['t1']);
+  });
+
+  it('改任务：记进待写文件，回「已记下」，再看时待补数跟着涨', async () => {
+    const { root, settings } = dataDir();
+    const server = await ready(createOfflineBridge(root, () => 42).sendCommand);
+    const { isError, value } = await call(server, 'task_edit', { taskId: 't1', note: '做完一半' });
+    expect(isError).toBe(false);
+    expect(value).toMatchObject({ ok: true, queued: true });
+    const journal = readJournal(settings);
+    expect(journal).toHaveLength(1);
+    expect(journal[0]).toMatchObject({ at: 42, command: { pluginId: 'task-board' } });
+    expect((await call(server, 'task_list', {})).value['pendingCount']).toBe(1);
+  });
+
+  it('领活、交活这类要在跑的风才能做的，风没开就说清楚，不记', async () => {
+    const { root, settings } = dataDir();
+    const bridge = createOfflineBridge(root);
+    await expect(
+      bridge.sendCommand({
+        pluginId: 'task-board',
+        event: 'task-board/command',
+        payload: { op: 'center', action: 'stuck', requestId: 'r' },
+      }),
+    ).rejects.toThrow('风没开');
+    expect(existsSync(join(settings, TASK_CENTER_JOURNAL_FILE))).toBe(false);
+  });
+
+  it('风打开后按顺序补写：补成的去掉，没补成的连同后面的都留着下次再补', async () => {
+    const { root, settings } = dataDir();
+    const bridge = createOfflineBridge(root);
+    for (const id of ['a', 'b', 'c']) {
+      await bridge.sendCommand({
+        pluginId: 'task-board',
+        event: 'task-board/command',
+        payload: { op: 'center', action: 'edit', requestId: id, input: { taskId: 't1' } },
+      });
+    }
+    const sent: string[] = [];
+    const result = await replayTaskCenterJournal(settings, (command) => {
+      const payload = (command as { payload: { requestId: string } }).payload;
+      sent.push(payload.requestId);
+      if (payload.requestId === 'b') return Promise.reject(new Error('还没起来'));
+      return Promise.resolve({
+        states: {
+          'task-board/state': {
+            state: { center: { lastResult: { requestId: payload.requestId } } },
+          },
+        },
+      });
+    });
+    expect(sent).toEqual(['a', 'b']);
+    expect(result).toEqual({ done: 1, left: 2 });
+    const again = await replayTaskCenterJournal(settings, (command) => {
+      const payload = (command as { payload: { requestId: string } }).payload;
+      return Promise.resolve({
+        states: {
+          'task-board/state': {
+            state: { center: { lastResult: { requestId: payload.requestId } } },
+          },
+        },
+      });
+    });
+    expect(again).toEqual({ done: 2, left: 0 });
+    expect(existsSync(join(settings, TASK_CENTER_JOURNAL_FILE))).toBe(false);
+  });
+
+  it('没有待写文件就什么都不做', async () => {
+    const { settings } = dataDir();
+    expect(await replayTaskCenterJournal(settings, () => Promise.resolve(null))).toEqual({
+      done: 0,
+      left: 0,
+    });
+    expect(readFileSync(join(settings, 'settings.db')).length).toBeGreaterThan(0);
+  });
+});
