@@ -157,7 +157,7 @@ const TOOLS = [
     name: 'task_start',
     title: '我来做',
     description:
-      '主会话自己动手做一件前先调它：标成「在做」并写明是谁，别的成员就不会再领它，也领不到写范围撞上的活。做的过程中再调一次带 note 报进展（4 小时不报算失联）；做完用 task_accept 带 note 打勾，做不下去用 task_reassign 放回队里。',
+      '主助手自己动手做一件前先调它：标成「在做」并写明是谁，别的成员就不会再领它，也领不到写范围撞上的活。做的过程中再调一次带 note 报进展（4 小时不报算失联）；做完用 task_accept 带 note 打勾，做不下去用 task_reassign 放回队里。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -197,7 +197,7 @@ const TOOLS = [
     name: 'task_accept',
     title: '验收通过',
     description:
-      '交上来的验过了就通过；有工作副本的会自动并回原来的分支，有冲突留给用户定。主会话自己做完、没经过成员的待领任务，在 note 写明在哪做的（提交号或文件）也直接通过，别让它一直挂着待领。',
+      '交上来的验过了就通过；有工作副本的会自动并回原来的分支，有冲突留给用户定。主助手自己做完、没经过成员的待领任务，在 note 写明在哪做的（提交号或文件）也直接通过，别让它一直挂着待领。',
     inputSchema: {
       type: 'object',
       properties: { taskId: { type: 'string' }, note: { type: 'string' } },
@@ -222,7 +222,7 @@ const TOOLS = [
     name: 'task_reassign',
     title: '换人',
     description:
-      '卡住、待重排、失联的放回队里，可以点名换给谁；主会话自己接了又做不下去的，也用它放回去。',
+      '卡住、待重排、失联的放回队里，可以点名换给谁；主助手自己接了又做不下去的，也用它放回去。',
     inputSchema: {
       type: 'object',
       properties: { taskId: { type: 'string' }, memberId: { type: 'string' } },
@@ -609,6 +609,20 @@ function dispatchOutcome(reply, taskId) {
   };
 }
 
+/** 风没开时记下的待补写里，按任务编号或请求编号挑出针对这一件的。 */
+function pendingFor(pending, taskId) {
+  return (Array.isArray(pending) ? pending : []).filter(
+    (item) => isRecord(item) && (item.taskId === taskId || item.requestId === taskId),
+  );
+}
+
+/** 离线新发布的还没分到编号，只能按标题认领那一条。 */
+function pendingByTitle(pending, title) {
+  return (Array.isArray(pending) ? pending : []).filter(
+    (item) => isRecord(item) && item.taskId === '' && item.title === title,
+  );
+}
+
 /** 查任务：只回任务清单里的任务和决策门，带 taskId 时只回那一件。 */
 function boardOutcome(reply, taskId) {
   const state = pluginState(reply, 'task-board/state');
@@ -618,7 +632,27 @@ function boardOutcome(reply, taskId) {
   if (wanted !== '') {
     // 跟等交回的脚本读同一处：先看任务中心的真状态，找不到再退回旧队列。
     const { task, center } = taskFromReply(reply, wanted);
-    if (task === null) return { value: { error: `任务清单上没有 ${wanted}` }, isError: true };
+    // 风没开时新发布、新改的只在 pending 里，tasks 还是上次写盘的旧样子。
+    const pendingChanges = center?.offline === true ? pendingFor(center.pending, wanted) : [];
+    if (task === null) {
+      // 编号认不到，再按标题认一条：离线新发布的还没分到编号。
+      const offlinePending =
+        pendingChanges.length > 0 || center?.offline !== true
+          ? pendingChanges
+          : pendingByTitle(center.pending, wanted);
+      if (offlinePending.length > 0) {
+        return {
+          value: {
+            note: '风没开，已记下，风打开后补写',
+            offline: true,
+            taskId: wanted,
+            pending: offlinePending,
+          },
+          isError: false,
+        };
+      }
+      return { value: { error: `任务清单上没有 ${wanted}` }, isError: true };
+    }
     const decisions = (Array.isArray(state.decisions) ? state.decisions : []).filter(
       (item) => item?.taskId === wanted,
     );
@@ -630,6 +664,13 @@ function boardOutcome(reply, taskId) {
       value: {
         task,
         decisions,
+        ...(pendingChanges.length > 0
+          ? {
+              offline: true,
+              note: '风没开，已记下，风打开后补写',
+              pending: pendingChanges,
+            }
+          : {}),
         ...(inCenter
           ? {
               status: String(task.status ?? ''),
@@ -679,7 +720,7 @@ export function createMcpServer(options = {}) {
       ? options.owner
       : memberId === 'main-brain'
         ? 'Claude Code'
-        : `${memberId}（风主会话）`;
+        : `${memberId}（风主助手）`;
   const sessionId = typeof options.sessionId === 'string' ? options.sessionId : '';
   const conversationId = typeof options.conversationId === 'string' ? options.conversationId : '';
   const actor = role === 'executor' ? { role, memberId, sessionId } : { role, memberId };
