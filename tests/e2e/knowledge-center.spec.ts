@@ -31,15 +31,25 @@ test('知识中心关联笔记、按颜色搜图，缩略图与受控文件动�
     await expect
       .poll(() => page.evaluate(() => window.fengApp.getHostStatus()))
       .toMatchObject({ connected: true });
-    await page.evaluate(
-      (value) => window.fengApp.patchSettings({ 'knowledge.directory': value }),
-      directory,
-    );
+    // 系统的选文件夹窗口点不了：把它换成直接回这个文件夹，走的仍是界面按钮 → 外壳接口 → 记进设置这一路。
+    await electronApp.evaluate(({ dialog }, value) => {
+      dialog.showOpenDialog = (() =>
+        Promise.resolve({ canceled: false, filePaths: [value] })) as typeof dialog.showOpenDialog;
+    }, directory);
     await page.keyboard.press('Control+k');
     await page.getByRole('combobox', { name: '搜命令' }).fill('知识中心');
     await page.getByRole('option', { name: '打开知识中心' }).click();
     const panel = page.getByTestId('knowledge-center');
     await expect(panel).toBeVisible();
+    await panel.getByRole('button', { name: '选择文件夹' }).click();
+    await expect(panel.getByLabel('资料文件夹')).toHaveValue(directory);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          async () => (await window.fengApp.getSettings()).values['knowledge.directory'],
+        ),
+      )
+      .toBe(directory);
     await panel.getByRole('button', { name: '刷新资料' }).click();
     await expect(panel.locator('.knowledge-node')).toHaveCount(2);
     await expect(panel).toContainText('共享结论');
