@@ -98,7 +98,7 @@ async function connectBaseBridge(port, token) {
   };
 }
 
-async function connectPipeBridge(
+export async function connectPipeBridge(
   path = process.env['FENG_MCP_PIPE'] || taskMcpPipeName(`${hostname()}\\${userInfo().username}`),
 ) {
   const socket = createConnection(path);
