@@ -176,46 +176,6 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `FirstRunResult` | 接口 |  |
 | `runFirstOpen(kind, welcomed, deps)` | 函数 | 这次打开该说什么就说什么： - 还没欢迎过且一个群都没有：建管家群，说「第一次打开」，跑体检； - 还没欢迎过但已经有群（老数据）：不建群不说话，只记作欢迎过； - 换了电脑：在管家群说「换了一台电脑」，跑体检； - 同一台电脑：什么都不做。拿不到群状态（群插件没装好）就什么都不做，下次打开再试。 |
 
-### `src/gemini-page.ts`
-
-在 Gemini 网页里跑的几段脚本（executeJavaScript 原样送进页面）：只读页面、点按钮，不碰 cookie 和令牌。选择器照成熟开源项目的做法写成多组候选（Yanzi、AIChatMerge，2026-12-01 查），页面改版时先改这里。每段都是一个立即执行的函数表达式，返回可 JSON 化的值。
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `PROBE` | 常量 | 页面现状：要不要登录、有没有输入框、在不在写、最后一条回答（或深度研究报告）的文字和链接。 |
-| `FOCUS_INPUT` | 常量 | 点进输入框并清空原有内容；找不到返回 false。 |
-| `INPUT_TEXT` | 常量 | 输入框里现在的文字，核对提示词填进去没有。 |
-| `CLICK_SEND` | 常量 | 点发送；按钮还灰着或找不到返回 false，交给回车。 |
-| `CLICK_START_RESEARCH` | 常量 | 深度研究的计划出来后，点「开始研究」。 |
-| `TOGGLE_DEEP_RESEARCH` | 常量 | 打开深度研究：开关就在输入框边上就直接点；收在「工具」菜单里就先点开菜单，下一次再点菜单项。返回 on（已开着）、clicked（刚点了）、menu（刚点开工具菜单）、missing（找不到）。 |
-| `DEEP_RESEARCH_ON` | 常量 | 深度研究开关现在是不是开着（点完核一遍）。 |
-
-### `src/gemini-web.ts`
-
-用用户自己订阅的 Gemini 网页版答题（方案：记忆仓库 项目/风/方案/安全/Gemini网页版怎么接.md）：在风自己的 Gemini 窗口里像人一样填提示词、点发送、等写完再把回答取回来；不调 API，不碰 cookie 和令牌。一次只跑一件，两件之间留间隔；要登录、找不到输入框、页面报错（含限流）就停下说原因，不重试。窗口怎么开、脚本怎么送进页面由 page 给，这里只管步骤和判断，单测拿假页面测。
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `GeminiPage` | 接口 | 用用户自己订阅的 Gemini 网页版答题（方案：记忆仓库 项目/风/方案/安全/Gemini网页版怎么接.md）：在风自己的 Gemini 窗口里像人一样填提示词、点发送、等写完再把回答取回来；不调 API，不碰 cookie 和令牌。一次只跑一件，两件之间留间隔；要登录、找不到输入框、页面报错（含限流）就停下说原因，不重试。窗口怎么开、脚本怎么送进页面由 page 给，这里只管步骤和判断，单测拿假页面测。 |
-| `GeminiProbe` | 接口 |  |
-| `GeminiJobStatus` | 类型 |  |
-| `GeminiJobView` | 接口 |  |
-| `GeminiWebOptions` | 接口 |  |
-| `createGeminiWeb(options)` | 函数 |  |
-| `GeminiWeb` | 类型 |  |
-
-### `src/gemini-window.ts`
-
-风自己的 Gemini 窗口：单独一份登录分区（persist:gemini），只装谷歌的页面；用户在里面自己登录谷歌账号，风不读、不存、不转发 cookie 和令牌。窗口平时藏着干活，要登录、出错时才摆到用户面前；用户关掉了下次用到再开。
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `GEMINI_URL` | 常量 | 风自己的 Gemini 窗口：单独一份登录分区（persist:gemini），只装谷歌的页面；用户在里面自己登录谷歌账号，风不读、不存、不转发 cookie 和令牌。窗口平时藏着干活，要登录、出错时才摆到用户面前；用户关掉了下次用到再开。 |
-| `isAllowedGeminiUrl(url)` | 函数 |  |
-| `plainChromeUserAgent(chromeVersion)` | 函数 | 去掉 Electron 和本应用的标记，只留和 Chrome 一样的那串：谷歌登录页见到 Electron 会给空白页或拒登（ChatALL 踩过，源码 src/bots/google/BardBot.js 有同样处理，2026-12-01 查）。 |
-| `isGeminiSession(target)` | 函数 | 这个会话是不是 Gemini 窗口那份（导航守卫按它放行谷歌域名）。 |
-| `createGeminiWindowPage(options)` | 函数 |  |
-
 ### `src/global-shortcut.ts`
 
 | 导出 | 种类 | 说明 |
@@ -599,15 +559,6 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `SafeStorageServiceOptions` | 接口 |  |
 | `createSafeStorageService(options)` | 函数 |  |
 | `shellSafeStorage` | 常量 | 外壳主进程共用的实例：所有调用都先过 app.whenReady()。 |
-
-### `src/session-export.ts`
-
-把一个群会话导出成 Markdown：正文由群服务拼（它手上有整段消息），存到哪由你在另存为里选，文件由窗口壳覆盖写。这里只放两件纯逻辑：认领群服务交回的正文、起一个 Windows 认的文件名。
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `exportFileName(title)` | 函数 | 文件名里 Windows 不认的字符换成空格，首尾的点和空格去掉，太长截短；什么都不剩就叫「会话导出」。 |
-| `exportedMarkdown(groupsState, requestId)` | 函数 | 群服务推回的状态里认领这一次导出：请求编号对得上才算，免得拿到别人刚导的那份。 |
 
 ### `src/settings-client.ts`
 

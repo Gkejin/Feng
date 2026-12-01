@@ -67,7 +67,6 @@ export const PENDING = new Map([
   ['knowledge-search', '资料库'],
   ['model-services', '模型服务'],
   ['feng-model-launch-sync', '模型服务'],
-  ['session-export', '导出对话'],
   ['task-handoff', '导出任务交接包'],
   ['task-delivery-files', '导出任务交接包'],
 ]);

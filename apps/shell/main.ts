@@ -165,7 +165,6 @@ import {
   type HandoffFile,
   type RelatedMemory,
 } from './src/task-handoff';
-import { exportedMarkdown, exportFileName } from './src/session-export';
 import { HOST_REPLY_EVENT, handleHostRequest, type HostBridgeDeps } from './src/host-bridge';
 import {
   copyFile as copyFileAsync,
@@ -306,7 +305,6 @@ const HOST_KNOWLEDGE_PASSAGES_CHANNEL = 'host:knowledge-passages-command';
 const HOST_MODEL_SERVICES_COMMAND_CHANNEL = 'host:model-services-command';
 const HOST_LOGIN_ITEM_COMMAND_CHANNEL = 'host:login-item-command';
 const HOST_TASK_HANDOFF_CHANNEL = 'host:task-handoff-export';
-const HOST_SESSION_EXPORT_CHANNEL = 'host:session-export';
 const HOST_PICK_FOLDER_CHANNEL = 'host:pick-folder';
 const CONTROLLED_FILE_COMMAND_CHANNEL = 'host:controlled-file-command';
 const PORTABLE_STATE_CHANNEL = 'portable:state';
@@ -1846,47 +1844,6 @@ async function relatedMemory(task: Record<string, unknown>, title: string): Prom
     };
   }
 }
-
-/**
- * 一个群会话导出成 Markdown：向群服务要整段正文，另存为选好位置，覆盖写进去，再在资源管理器里选中它。
- * 正文只在这一趟里过手，不另存副本。
- */
-ipcMain.handle(HOST_SESSION_EXPORT_CHANNEL, async (event, payload: unknown) => {
-  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
-    throw new Error('页面来源不被允许');
-  }
-  const sessionId =
-    isRecord(payload) && typeof payload['sessionId'] === 'string' ? payload['sessionId'] : '';
-  if (sessionId === '') throw new Error('导出会话要给会话编号');
-  if (baseEvents === null) return { ok: false, reason: '风的后台服务还没连上，请稍等一下再导出' };
-  const requestId = `export-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-  const reply = await baseEvents.sendCommandWithState(
-    {
-      type: 'plugin:event',
-      pluginId: 'groups',
-      event: 'groups/command',
-      payload: { op: 'exportMarkdown', sessionId, requestId },
-    },
-    30000,
-  );
-  const exported = exportedMarkdown(reply.states['groups/state'], requestId);
-  if (exported === null) return { ok: false, reason: '群服务没交回正文，再导一次试试' };
-  const options = {
-    title: '会话导出到哪里',
-    defaultPath: join(app.getPath('documents'), exportFileName(exported.title)),
-    filters: [{ name: 'Markdown', extensions: ['md'] }],
-  };
-  const picked =
-    mainWindow === null || mainWindow.isDestroyed()
-      ? await dialog.showSaveDialog(options)
-      : await dialog.showSaveDialog(mainWindow, options);
-  if (picked.canceled || picked.filePath === undefined || picked.filePath === '') {
-    return { ok: false, canceled: true, reason: '没选存到哪' };
-  }
-  await writeFileAsync(picked.filePath, exported.markdown, 'utf8');
-  shell.showItemInFolder(picked.filePath);
-  return { ok: true, path: picked.filePath };
-});
 
 /** 单件交接包：选个文件夹，把任务卡、会话、交付清单、相关记忆和产物副本放进去，导完打开那个文件夹。 */
 ipcMain.handle(HOST_TASK_HANDOFF_CHANNEL, async (event, payload: unknown) => {

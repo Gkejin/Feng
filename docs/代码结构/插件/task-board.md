@@ -49,6 +49,8 @@
 | `createCenter(snapshot)` | 函数 | 从存档建任务中心。reservedIds：存档里读不出来的那几件的编号，新任务不许再用，免得盖掉它们。序号取存的序号和已有编号里最大的那个，存的序号丢了也不会撞号。 |
 | `snapshotOf(center)` | 函数 | 存盘用的整份快照：任务、序号、暂停、调度最后一次露面。 |
 | `publish(center, actor, input, now)` | 函数 |  |
+| `propose(center, actor, input, now)` | 函数 | 成员（和主脑）递方案：登记成任务但挂着 proposal，主脑 approveProposal 点头前领不了。 |
+| `approveProposal(center, actor, input, now)` | 函数 |  |
 | `edit(center, actor, input, now)` | 函数 |  |
 | `cancel(center, actor, input, now)` | 函数 |  |
 | `blockedReason(center, task, memberId)` | 函数 | 依赖都做完了、写范围没被占、没暂停、点名点的是它，才轮得到它领。 |
@@ -137,7 +139,7 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `TaskCenter()` | 函数 | 任务中心：你和各个 AI 在同一处看所有任务——排队、谁在做、做到哪、改哪些文件。改任务只有调度能做；这里只能暂停领活、接着领活。 |
+| `TaskCenter()` | 函数 | 任务中心：你和各个 AI 在同一处看所有任务——排队、谁在做、做到哪、改哪些文件。改任务只有调度能做；这里只能开关「自动派给成员」。 |
 
 ### `report.mjs`
 

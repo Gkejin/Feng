@@ -435,12 +435,6 @@
 | --- | --- | --- |
 | `FengRules({…})` | 函数 | 成员组风那一块最后一项（规格 07「风的固定规矩」）。 |
 
-### `src/components/settings/GeminiWeb.tsx`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `GeminiWeb({…})` | 函数 | 成员那一页的「Gemini 网页版」：用用户自己的 Gemini 订阅答题（能开深度研究）。用户在这里打开风的 Gemini 窗口自己登录；题由主会话交，这里只看最近一题的进度。 |
-
 ### `src/components/settings/LoginItemRow.tsx`
 
 | 导出 | 种类 | 说明 |
@@ -1030,7 +1024,7 @@
 | `TaskHandoffResult` | 类型 |  |
 | `exportTaskHandoff(taskId)` | 函数 | 单件交接包：插件只给任务编号，壳弹出选文件夹、导完打开那个文件夹。 |
 | `SessionExportResult` | 类型 |  |
-| `exportSession(sessionId)` | 函数 | 群对话导出成 Markdown：另存为由窗口壳弹，插件只给对话编号。 |
+| `exportSession(sessionId)` | 函数 |  |
 
 ### `src/host/kit/activity-store.ts`
 
@@ -1102,6 +1096,12 @@
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `Markdown({…})` | 函数 | 成员回复按 Markdown 排：段落、列表、代码块、表格；边生成边重排。 |
+
+### `src/host/kit/member-icons.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `memberIcon(memberId)` | 函数 | 成员编号对应的头像地址；编号带后缀的（例如 antigravity-claude）按前缀认。没有就是空串。 |
 
 ### `src/host/kit/now.ts`
 

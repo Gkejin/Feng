@@ -299,17 +299,6 @@ contextBridge.exposeInMainWorld('fengApp', {
       | { ok: false; canceled?: true; reason: string }
     >;
   },
-  /** 群会话导出成 Markdown：壳向群服务要正文、弹另存为、写好后在资源管理器里选中；界面只给会话编号。 */
-  sessionExport: (payload: {
-    sessionId: string;
-  }): Promise<{ ok: true; path: string } | { ok: false; canceled?: true; reason: string }> => {
-    if (typeof payload !== 'object' || payload === null || typeof payload.sessionId !== 'string') {
-      throw new Error('导出会话要给会话编号');
-    }
-    return ipcRenderer.invoke('host:session-export', { sessionId: payload.sessionId }) as Promise<
-      { ok: true; path: string } | { ok: false; canceled?: true; reason: string }
-    >;
-  },
   getAvatar: (payload: { kind: string; id: string }): Promise<Record<string, unknown>> =>
     ipcRenderer.invoke('avatar:get', payload) as Promise<Record<string, unknown>>,
   onHostPluginsChange: (callback: (plugins: readonly PluginClientEntry[]) => void): (() => void) =>

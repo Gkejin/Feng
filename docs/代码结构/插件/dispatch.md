@@ -100,6 +100,19 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 
 ### `mcp/server.mjs`
 
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `connectPipeBridge(path)` | 函数 |  |
+
+### `mcp/wait.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `parseArgs(argv)` | 函数 | 命令行参数：<taskId> 加可选的超时、间隔（分钟、秒）。 |
+| `taskFromReply(reply, taskId)` | 函数 | 派出去的活记在任务中心（dispatch/state 只记派活回执，没有交回正文）。 query_task 走的是任务清单的旧队列 tasks，这里直接读同一份 state 的 center.tasks。 |
+| `waitForTask({…})` | 函数 | 按间隔查一件派活的最终结果。sendCommand 可注入，便于用假管道或假回执测；风没开、管道断了都只当还没交回，接着按间隔重试，绝不报错退出。 |
+| `run(argv)` | 函数 | 命令行入口；返回的就是进程退出码：0 交回，1 失败，2 超时或参数错。 |
+
 ### `schedule.mjs`
 
 M13 定时派活地基：用 croner 把 cron 表达式展开成后续若干个运行时刻（ISO 8601）。
