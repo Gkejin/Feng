@@ -103,14 +103,16 @@ export function createOfflineBridge(dataDir, now = Date.now) {
   return {
     sendCommand(command) {
       const payload = isRecord(command?.payload) ? command.payload : {};
-      if (command?.pluginId !== 'task-board' || payload['op'] !== 'center') {
+      const op = payload['op'];
+      if (command?.pluginId !== 'task-board' || (op !== 'center' && op !== 'state')) {
         return Promise.reject(
           new Error(
-            '风没开：这件只有风开着才能做（任务中心的查看和发布、改、作废、验收、退回、换人、暂停领活、接着领活风关着也能记）',
+            '风没开：这件只有风开着才能做（任务中心的查看和发布、改、作废、验收、退回、换人、关闭自动派给成员、打开自动派给成员风关着也能记）',
           ),
         );
       }
-      const action = String(payload['action'] ?? '');
+      // query_task 发的是 op 'state'：和看任务中心一样只读回中心快照，不记待写。
+      const action = op === 'state' ? 'state' : String(payload['action'] ?? '');
       const requestId = String(payload['requestId'] ?? '');
       const { tasks, paused } = readTaskCenter(settingsDir);
       const pending = readJournal(settingsDir);

@@ -1369,7 +1369,7 @@ ipcMain.handle(HOST_TASK_BOARD_COMMAND_CHANNEL, async (event, payload: unknown) 
   if (op === 'center') {
     const action = payload['action'];
     if (!isTaskCenterUserAction(action)) {
-      throw new Error('任务中心里界面只能暂停领活、接着领活');
+      throw new Error('任务中心里界面只能关闭自动派给成员、打开自动派给成员');
     }
     command = { op: 'center', action, input: {} };
   }

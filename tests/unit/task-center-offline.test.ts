@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -165,5 +165,50 @@ describe('风没开时的任务中心', () => {
       left: 0,
     });
     expect(readFileSync(join(settings, 'settings.db')).length).toBeGreaterThan(0);
+  });
+
+  it('查任务发 op state 也按看任务中心处理：回离线快照，不记待写', async () => {
+    const { root, settings } = dataDir();
+    const bridge = createOfflineBridge(root);
+    const reply = (await bridge.sendCommand({
+      pluginId: 'task-board',
+      event: 'task-board/command',
+      payload: { op: 'state', taskId: 't1' },
+    })) as {
+      states: { 'task-board/state': { state: { center: Record<string, unknown> } } };
+    };
+    const center = reply.states['task-board/state'].state.center;
+    expect(center['offline']).toBe(true);
+    expect(center['paused']).toBe(true);
+    expect((center['tasks'] as { id: string }[]).map((task) => task.id)).toEqual(['t1']);
+    expect(existsSync(join(settings, TASK_CENTER_JOURNAL_FILE))).toBe(false);
+  });
+
+  it('query_task 走真离线桥查到待补写任务', async () => {
+    const { root, settings } = dataDir();
+    const at = 42;
+    const entry = {
+      at,
+      command: {
+        pluginId: 'task-board',
+        event: 'task-board/command',
+        payload: {
+          op: 'center',
+          action: 'publish',
+          requestId: 'mcp-center-1-1',
+          input: { taskId: 't-pending', title: '待补写的活', note: '' },
+        },
+      },
+    };
+    writeFileSync(join(settings, TASK_CENTER_JOURNAL_FILE), `${JSON.stringify(entry)}\n`, 'utf8');
+    const server = await ready(createOfflineBridge(root, () => at).sendCommand);
+    const { isError, value } = await call(server, 'query_task', { taskId: 't-pending' });
+    expect(isError).toBe(false);
+    expect(value).toMatchObject({
+      offline: true,
+      note: '风没开，已记下，风打开后补写',
+      taskId: 't-pending',
+      pending: [{ action: 'publish', taskId: 't-pending', title: '待补写的活' }],
+    });
   });
 });

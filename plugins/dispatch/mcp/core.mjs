@@ -240,14 +240,16 @@ const TOOLS = [
   },
   {
     name: 'task_pause',
-    title: '暂停领活',
-    description: '暂停派发：暂停后成员不再自动领新活，在做的照做；要恢复用接着领活。',
+    title: '关闭自动派给成员',
+    description:
+      '关闭自动派给成员：关闭后成员不再自动领新活，在做的照做；要恢复用打开自动派给成员。',
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'task_resume',
-    title: '接着领活',
-    description: '恢复派发：暂停后成员不再自动领新活，在做的照做；调这个恢复接着领。',
+    title: '打开自动派给成员',
+    description:
+      '打开自动派给成员：关闭后成员不再自动领新活，在做的照做；调这个恢复自动派给成员。',
     inputSchema: { type: 'object', properties: {} },
   },
   {
@@ -844,7 +846,7 @@ export function createMcpServer(options = {}) {
         instructions: [
           role === 'executor'
             ? '任务中心辅助蜂群：一次领一件，做完交，做不下去报卡住；要查用户的规矩和资料，用搜索笔记、读原文。'
-            : '派活、查任务、发群消息，加上任务中心的发布、改、作废、验收、退回、换人、暂停领活、接着领活；要查用户的规矩和资料，用搜索笔记、读原文。',
+            : '派活、查任务、发群消息，加上任务中心的发布、改、作废、验收、退回、换人、关闭自动派给成员、打开自动派给成员；要查用户的规矩和资料，用搜索笔记、读原文。',
           ...(options.butler === true
             ? [
                 '你现在是风的管家：只管风这个软件里的事。先用 butler_read_logs、butler_health_check、butler_acp_traffic 查清楚，再说怎么修；要改设置或开关插件，用 butler_change_setting、butler_toggle_plugin 放确认卡，等用户批了才算改好；不碰各家命令行的登录文件和用户的项目文件。',

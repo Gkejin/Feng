@@ -167,6 +167,24 @@ describe('任务中心的 MCP 工具', () => {
     expect(executor).not.toContain('task_resume');
   });
 
+  it('开关的名字统一叫关闭／打开自动派给成员', async () => {
+    const server = await ready({ sendCommand: () => Promise.resolve({}) });
+    const result = (await server.handleMessage({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/list',
+    })) as { result: { tools: { name: string; title: string; description: string }[] } };
+    const tools = JSON.stringify(result.result.tools);
+    const pause = result.result.tools.find((tool) => tool.name === 'task_pause')!;
+    const resume = result.result.tools.find((tool) => tool.name === 'task_resume')!;
+    expect(pause.title).toBe('关闭自动派给成员');
+    expect(resume.title).toBe('打开自动派给成员');
+    expect(pause.description).toContain('关闭自动派给成员');
+    expect(resume.description).toContain('打开自动派给成员');
+    expect(tools).not.toContain('暂停领活');
+    expect(tools).not.toContain('接着领活');
+  });
+
   it('风没开时暂停也按记下处理，回执带着记下后的暂停状态', async () => {
     const fake = bridge(() => ({ action: 'pause', ok: true, error: '', queued: true }), {
       paused: false,
