@@ -11,7 +11,7 @@ const { default: applyPlugin, buildModelListRequest } = (await import(serverUrl)
   ) => { url: string; headers: Record<string, string> };
 };
 
-type Service = {
+interface Service {
   list(): Promise<Record<string, unknown>>;
   save(input: Record<string, unknown>): Promise<Record<string, unknown>>;
   remove(input: string): Promise<Record<string, unknown>>;
@@ -19,7 +19,7 @@ type Service = {
   test(id: string): Promise<Record<string, unknown>>;
   choose(target: string, choice: string): Promise<Record<string, unknown>>;
   handle(payload: Record<string, unknown>): Promise<Record<string, unknown>>;
-};
+}
 
 function makeSettings() {
   const values: Record<string, unknown> = {};
@@ -35,9 +35,9 @@ function makeSettings() {
   return { service, values, patches };
 }
 
-type FetchResult = { ok: boolean; status: number; text(): Promise<string> };
+interface FetchResult { ok: boolean; status: number; text(): Promise<string> }
 type FetchImpl = (url: string, init?: unknown) => Promise<FetchResult>;
-type SecretRecord = { plaintext: string; providerType: string };
+interface SecretRecord { plaintext: string; providerType: string }
 
 /**
  * 假的宿主代办：插件只经 askHost 传 secretRef 与服务配置，
@@ -106,13 +106,13 @@ function makeHostProxy(fetchImpl: FetchImpl, settings: ReturnType<typeof makeSet
 async function makeHarness() {
   const settings = makeSettings();
   const fetchedUrls: string[] = [];
-  const fetchImpl: FetchImpl = async (url) => {
+  const fetchImpl: FetchImpl = (url) => {
     fetchedUrls.push(url);
-    return {
+    return Promise.resolve({
       ok: true,
       status: 200,
-      text: async () => JSON.stringify({ data: [{ id: 'deepseek-chat' }] }),
-    };
+      text: () => Promise.resolve(JSON.stringify({ data: [{ id: 'deepseek-chat' }] })),
+    });
   };
   const host = makeHostProxy(fetchImpl, settings);
   const providedNames: string[] = [];
@@ -224,12 +224,12 @@ describe('model-services 插件后端', () => {
     const harness = await makeHarness();
     expect(harness.providedNames).toEqual(['service']);
     await harness.service.list();
-    await harness.dispose?.();
-    await harness.dispose?.();
+    harness.dispose?.();
+    harness.dispose?.();
     expect(harness.disposeCalls()).toBe(1);
   });
 
-  it('测连通只拼模型列表请求，明文只走请求头', async () => {
+  it('测连通只拼模型列表请求，明文只走请求头', () => {
     const request = buildModelListRequest('openai-compatible', 'https://api.example.com/v1/', 'k');
     expect(request.url).toBe('https://api.example.com/v1/models');
     expect(request.headers).toMatchObject({ Authorization: 'Bearer k' });

@@ -29,8 +29,8 @@ interface FakeCtx {
 
 interface Harness {
   ctx: FakeCtx;
-  states: Array<{ event: string; payload: Record<string, unknown> }>;
-  calls: Array<{ op: string; args: unknown[] }>;
+  states: { event: string; payload: Record<string, unknown> }[];
+  calls: { op: string; args: unknown[] }[];
   service: Record<string, unknown>;
   listeners(): Listener[];
 }
@@ -44,8 +44,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function makeHarness(allowedDirectory: string | null = KB): Harness {
   const listeners = new Map<string, Set<Listener>>();
-  const states: Array<{ event: string; payload: Record<string, unknown> }> = [];
-  const calls: Array<{ op: string; args: unknown[] }> = [];
+  const states: { event: string; payload: Record<string, unknown> }[] = [];
+  const calls: { op: string; args: unknown[] }[] = [];
   const values: Record<string, unknown> = {};
   if (allowedDirectory !== null) values['knowledge.directory'] = allowedDirectory;
   const ctx: FakeCtx = {
@@ -63,9 +63,9 @@ function makeHarness(allowedDirectory: string | null = KB): Harness {
   };
   const service: Record<string, unknown> = {};
   for (const op of ['search', 'passages', 'recommend', 'graph', 'images', 'mcp']) {
-    service[op] = vi.fn(async (...args: unknown[]) => {
+    service[op] = vi.fn((...args: unknown[]) => {
       calls.push({ op, args });
-      return { op, args };
+      return Promise.resolve({ op, args });
     });
   }
   return {
@@ -80,7 +80,7 @@ function makeHarness(allowedDirectory: string | null = KB): Harness {
 function depsFor(_h: Harness, extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     platform: 'win32',
-    getSettings: async () => ({ values: { 'knowledge.directory': KB } }),
+    getSettings: () => Promise.resolve({ values: { 'knowledge.directory': KB } }),
     analyze: () => ({ width: 1, height: 1 }),
     ...extra,
   };
@@ -161,7 +161,7 @@ describe('资料库插件命令事件', () => {
     const h = makeHarness();
     const state = await handleKnowledgeCommand(
       h.ctx, h.service, { op: 'graph', directory: KB },
-      depsFor(h, { getSettings: async () => ({ values: { 'knowledge.directory': 'C:/别的' } }) }),
+      depsFor(h, { getSettings: () => Promise.resolve({ values: { 'knowledge.directory': 'C:/别的' } }) }),
     );
     expect(state['ok']).toBe(false);
     expect(state['error']).toBe('资料文件夹和设置里选的文件夹不一致');
@@ -212,16 +212,16 @@ describe('资料库插件命令事件', () => {
     expect(state['error']).toBe('知识命令格式不对');
   });
 
-  it('插件入口注册命令监听器并在卸载时解绑', async () => {
+  it('插件入口注册命令监听器并在卸载时解绑', () => {
     const listeners = new Map<string, Set<Listener>>();
     const ctx = {
       fs: () => ({
-        list: async () => [],
-        readText: async () => '',
-        size: async () => 0,
-        modifiedAt: async () => 0,
-        mkdir: async () => undefined,
-        rename: async () => undefined,
+        list: () => Promise.resolve([]),
+        readText: () => Promise.resolve(''),
+        size: () => Promise.resolve(0),
+        modifiedAt: () => Promise.resolve(0),
+        mkdir: () => Promise.resolve(undefined),
+        rename: () => Promise.resolve(undefined),
         realpath: (p: string) => p,
       }),
       on(event: string, listener: Listener) {
@@ -234,7 +234,7 @@ describe('资料库插件命令事件', () => {
       },
       emit: () => undefined,
       'settings:service': {
-        all: async () => ({ values: { 'knowledge.directory': KB } }),
+        all: () => Promise.resolve({ values: { 'knowledge.directory': KB } }),
       },
     };
     const resources = {

@@ -410,7 +410,7 @@ describe('任务中心本机 MCP 管道', () => {
       await gemini;
       expect(seen.gemini?.message).toBe('任务中心管道超时（gemini，等了 10 分钟）');
     } finally {
-      bridge.close();
+      await bridge.close();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });

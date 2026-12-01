@@ -1,18 +1,18 @@
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-type KnowledgeGraph = {
+interface KnowledgeGraph {
   nodes: { id: string; title: string; path: string; text: string; links: string[] }[];
   links: unknown[];
-};
+}
 
-type KnowledgeMcpDeps = {
+interface KnowledgeMcpDeps {
   directory: () => Promise<string | null>;
   graph: () => Promise<KnowledgeGraph>;
   search: (directory: string, question: string, limit: number) => Promise<Record<string, unknown>>;
   validate: (directory: string, node: string) => Promise<string>;
   readFile: () => Promise<string>;
   platform?: string;
-};
+}
 const mcpUrl = new URL('../../plugins/knowledge/server/knowledge-mcp.mjs', import.meta.url).href;
 const { handleKnowledgeMcp, READ_MAX_LINES } = (await import(mcpUrl)) as unknown as {
   READ_MAX_LINES: number;

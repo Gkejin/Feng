@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { afterEach, describe, expect, it } from 'vitest';
-type EmbeddingTarget = { baseUrl: string; model: string; apiKey: string };
+interface EmbeddingTarget { baseUrl: string; model: string; apiKey: string }
 const embeddingsUrl = new URL('../../plugins/knowledge/server/knowledge-embeddings.mjs', import.meta.url).href;
 const { createKnowledgeIndexer, embedTexts, mergeByRank, passageKey } = (await import(embeddingsUrl)) as unknown as {
   passageKey: (text: string) => string;

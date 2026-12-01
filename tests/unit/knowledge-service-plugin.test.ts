@@ -24,7 +24,7 @@ interface KnowledgeService {
     directory: string,
     question: string,
     limit?: number,
-  ): Promise<{ passages: Array<{ path: string; text: string }>; semantic: unknown }>;
+  ): Promise<{ passages: { path: string; text: string }[]; semantic: unknown }>;
   passages(directory: string, question: string, limit?: number): Promise<unknown>;
   recommend(path: string, options?: Record<string, unknown>): Promise<unknown>;
   graph(directory: string): Promise<unknown>;
@@ -41,7 +41,7 @@ interface KnowledgeService {
 interface Applied {
   readonly dispose: () => void;
   readonly service: KnowledgeService;
-  readonly states: Array<{ event: string; payload: Record<string, unknown> }>;
+  readonly states: { event: string; payload: Record<string, unknown> }[];
 }
 
 type AskHost = (op: string, args: Record<string, unknown>) => Promise<unknown>;
@@ -58,24 +58,24 @@ async function applyPlugin(knowledgeDir: string, dataDir: string, options: Apply
   const mod = (await import(knowledgeIndexUrl)) as { default: (ctx: unknown, resources: unknown) => () => void };
   const caps = createPluginCapabilities('knowledge', { pluginDir: dataDir, dataDir });
   const provided = new Map<string, unknown>();
-  const states: Array<{ event: string; payload: Record<string, unknown> }> = [];
+  const states: { event: string; payload: Record<string, unknown> }[] = [];
   const ctx = {
     fs: (scope?: { readonlyAllow?: string[] }) => caps.fs(scope ?? {}),
     on(event: string, listener: CommandListener) {
       if (event === 'knowledge/command') options.onCommand?.(listener);
-      return () => {};
+      return () => undefined;
     },
     emit(event: string, payload: Record<string, unknown>) {
       states.push({ event, payload });
     },
     'settings:service': {
-      all: async () => ({ values: { 'knowledge.directory': knowledgeDir } }),
+      all: () => Promise.resolve({ values: { 'knowledge.directory': knowledgeDir } }),
     },
     'butler:secret': {
-      reveal: async () => ({ ok: true, plaintext: 'fake-key' }),
+      reveal: () => Promise.resolve({ ok: true, plaintext: 'fake-key' }),
     },
     'model-services:service': {
-      list: async () => ({
+      list: () => Promise.resolve({
         services: [],
         problems: [],
         keys: {},
@@ -123,10 +123,10 @@ describe('资料库插件服务适配层', () => {
     knowledgeDir: string,
     dataDir: string,
     askHost: AskHost,
-  ): Promise<{ state: Record<string, unknown>; calls: Array<{ op: string; args: Record<string, unknown> }> }> {
+  ): Promise<{ state: Record<string, unknown>; calls: { op: string; args: Record<string, unknown> }[] }> {
     vi.useFakeTimers();
     let listener: CommandListener | undefined;
-    const calls: Array<{ op: string; args: Record<string, unknown> }> = [];
+    const calls: { op: string; args: Record<string, unknown> }[] = [];
     const { states, dispose } = await applyPlugin(knowledgeDir, dataDir, {
       askHost: async (op, args) => {
         calls.push({ op, args });
@@ -152,7 +152,7 @@ describe('资料库插件服务适配层', () => {
     mkdirSync(knowledgeDir, { recursive: true });
     writeFileSync(join(knowledgeDir, '画面.png'), Buffer.from([1, 2, 3, 4]));
 
-    const { state, calls } = await runImagesCommand(knowledgeDir, dataDir, async () => ({
+    const { state, calls } = await runImagesCommand(knowledgeDir, dataDir, () => Promise.resolve({
       width: 640,
       height: 480,
       color: 'blue',
@@ -164,7 +164,7 @@ describe('资料库插件服务适配层', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]?.op).toBe('analyzeImage');
     expect(typeof calls[0]?.args['data']).toBe('string');
-    const images = state['result'] as Array<Record<string, unknown>>;
+    const images = state['result'] as Record<string, unknown>[];
     expect(images).toHaveLength(1);
     expect(images[0]?.['name']).toBe('画面.png');
     expect(images[0]?.['width']).toBe(640);
@@ -179,12 +179,10 @@ describe('资料库插件服务适配层', () => {
     mkdirSync(knowledgeDir, { recursive: true });
     writeFileSync(join(knowledgeDir, '画面.png'), Buffer.from([1, 2, 3, 4]));
 
-    const { state } = await runImagesCommand(knowledgeDir, dataDir, async () => {
-      throw new Error('本体没办成');
-    });
+    const { state } = await runImagesCommand(knowledgeDir, dataDir, () => Promise.reject(new Error('本体没办成')));
 
     expect(state['ok']).toBe(true);
-    const images = state['result'] as Array<Record<string, unknown>>;
+    const images = state['result'] as Record<string, unknown>[];
     expect(images).toHaveLength(1);
     expect(images[0]?.['name']).toBe('画面.png');
     expect(images[0]?.['width']).toBeUndefined();

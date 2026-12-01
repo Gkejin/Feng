@@ -29,8 +29,8 @@ interface FakeCtx {
 
 interface Harness {
   ctx: FakeCtx;
-  states: Array<{ event: string; payload: Record<string, unknown> }>;
-  calls: Array<{ op: string; args: unknown[] }>;
+  states: { event: string; payload: Record<string, unknown> }[];
+  calls: { op: string; args: unknown[] }[];
   service: Record<string, unknown>;
   listeners(): Listener[];
 }
@@ -41,8 +41,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function makeHarness(): Harness {
   const listeners = new Map<string, Set<Listener>>();
-  const states: Array<{ event: string; payload: Record<string, unknown> }> = [];
-  const calls: Array<{ op: string; args: unknown[] }> = [];
+  const states: { event: string; payload: Record<string, unknown> }[] = [];
+  const calls: { op: string; args: unknown[] }[] = [];
   const ctx: FakeCtx = {
     on(event, listener) {
       const set = listeners.get(event) ?? new Set<Listener>();
@@ -58,9 +58,9 @@ function makeHarness(): Harness {
   };
   const service: Record<string, unknown> = {};
   for (const op of ['list', 'save', 'remove', 'clearKey', 'test', 'choose']) {
-    service[op] = vi.fn(async (...args: unknown[]) => {
+    service[op] = vi.fn((...args: unknown[]) => {
       calls.push({ op, args });
-      return { op, args };
+      return Promise.resolve({ op, args });
     });
   }
   return {
@@ -152,20 +152,18 @@ describe('模型服务插件命令事件', () => {
 
   it('服务抛错时转成带错误文案的状态回执', async () => {
     const h = makeHarness();
-    h.service['list'] = vi.fn(async () => {
-      throw new Error('设置服务不可用');
-    });
+    h.service['list'] = vi.fn(() => Promise.reject(new Error('设置服务不可用')));
     const state = await handleModelServicesCommand(h.ctx, h.service, { op: 'list' });
     expect(state['ok']).toBe(false);
     expect(state['error']).toBe('设置服务不可用');
   });
 
-  it('插件入口注册命令监听器并在卸载时解绑', async () => {
+  it('插件入口注册命令监听器并在卸载时解绑', () => {
     const listeners = new Map<string, Set<Listener>>();
     const ctx = {
       'settings:service': {
-        all: async () => ({ values: {} }),
-        setMany: async () => ({ applied: [], rejected: [] }),
+        all: () => Promise.resolve({ values: {} }),
+        setMany: () => Promise.resolve({ applied: [], rejected: [] }),
       },
       on(event: string, listener: Listener) {
         const set = listeners.get(event) ?? new Set<Listener>();
@@ -176,11 +174,11 @@ describe('模型服务插件命令事件', () => {
         };
       },
       emit: () => undefined,
-      askHost: async () => ({ state: 'unconfigured', maskedTail: null }),
+      askHost: () => Promise.resolve({ state: 'unconfigured', maskedTail: null }),
     };
     const resources = {
       provide: () => ({ dispose: () => undefined }),
-      askHost: async () => ({ state: 'unconfigured', maskedTail: null }),
+      askHost: () => Promise.resolve({ state: 'unconfigured', maskedTail: null }),
     };
     const dispose = applyModelServices(ctx, resources);
     expect(listeners.get(MODEL_SERVICES_COMMAND_EVENT)?.size).toBe(1);

@@ -1,23 +1,23 @@
 import { Buffer } from 'node:buffer';
 import { basename, dirname, join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-type ImageAnalysis = { color: string; width: number; height: number; thumbnail: string; style: string };
+interface ImageAnalysis { color: string; width: number; height: number; thumbnail: string; style: string }
 type ImageIndexEntry = Record<string, unknown>;
-type ImageIndexStore = {
+interface ImageIndexStore {
   load: () => Promise<{ version: number; entries: Record<string, ImageIndexEntry> }>;
   save: (index: { version: number; entries: Record<string, ImageIndexEntry> }) => Promise<void>;
-};
-type KnowledgeDirent = {
+}
+interface KnowledgeDirent {
   name: string;
   isDirectory: () => boolean;
   isFile: () => boolean;
   isSymbolicLink: () => boolean;
-};
-type KnowledgeGraph = {
+}
+interface KnowledgeGraph {
   nodes: { id: string; title: string; path: string; text: string; links: string[] }[];
   links: unknown[];
-};
-type Passage = {
+}
+interface Passage {
   heading: string;
   startLine: number;
   endLine: number;
@@ -26,8 +26,8 @@ type Passage = {
   title: string;
   matched: string[];
   score: number;
-};
-type ImageResult = {
+}
+interface ImageResult {
   name: string;
   path: string;
   thumbnail: string;
@@ -37,8 +37,8 @@ type ImageResult = {
   color?: string;
   style?: string;
   [key: string]: unknown;
-};
-type KnowledgeSearchDependencies = {
+}
+interface KnowledgeSearchDependencies {
   readdir?: ((directory: string) => Promise<KnowledgeDirent[]>) | undefined;
   readFile?: ((path: string) => Promise<Uint8Array>) | undefined;
   realpath?: ((path: string) => Promise<string>) | undefined;
@@ -49,7 +49,7 @@ type KnowledgeSearchDependencies = {
   analyze?: ((buffer: Uint8Array) => ImageAnalysis) | undefined;
   index?: ImageIndexStore | undefined;
   [key: string]: unknown;
-};
+}
 const searchUrl = new URL('../../plugins/knowledge/server/knowledge-search.mjs', import.meta.url).href;
 const {
   analyzeImage,

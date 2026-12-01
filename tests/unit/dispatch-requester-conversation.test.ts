@@ -115,7 +115,7 @@ describe('派活带上派活方会话', () => {
 
     const states = events.filter((item) => item.event === 'dispatch/state');
     const last = states.at(-1);
-    const state = isRecord(last?.payload['state']) ? (last!.payload['state'] as Rpc) : {};
+    const state = isRecord(last?.payload['state']) ? (last.payload['state']) : {};
     const records = Array.isArray(state['dispatchRecords'])
       ? (state['dispatchRecords'] as Rpc[])
       : [];
