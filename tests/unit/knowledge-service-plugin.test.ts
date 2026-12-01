@@ -41,16 +41,33 @@ interface KnowledgeService {
 interface Applied {
   readonly dispose: () => void;
   readonly service: KnowledgeService;
+  readonly states: Array<{ event: string; payload: Record<string, unknown> }>;
+}
+
+type AskHost = (op: string, args: Record<string, unknown>) => Promise<unknown>;
+type CommandListener = (payload: Record<string, unknown>) => Promise<unknown>;
+
+interface ApplyOptions {
+  readonly askHost?: AskHost;
+  readonly onCommand?: (listener: CommandListener) => void;
 }
 
 /** 用假 ctx / resources 起插件：fs 走基座同口径的能力，设置、密钥、模型服务都是替身。 */
-async function applyPlugin(knowledgeDir: string, dataDir: string): Promise<Applied> {
+async function applyPlugin(knowledgeDir: string, dataDir: string, options: ApplyOptions = {}): Promise<Applied> {
   const knowledgeIndexUrl = new URL('../../plugins/knowledge/server/index.mjs', import.meta.url).href;
   const mod = (await import(knowledgeIndexUrl)) as { default: (ctx: unknown, resources: unknown) => () => void };
   const caps = createPluginCapabilities('knowledge', { pluginDir: dataDir, dataDir });
   const provided = new Map<string, unknown>();
+  const states: Array<{ event: string; payload: Record<string, unknown> }> = [];
   const ctx = {
     fs: (scope?: { readonlyAllow?: string[] }) => caps.fs(scope ?? {}),
+    on(event: string, listener: CommandListener) {
+      if (event === 'knowledge/command') options.onCommand?.(listener);
+      return () => {};
+    },
+    emit(event: string, payload: Record<string, unknown>) {
+      states.push({ event, payload });
+    },
     'settings:service': {
       all: async () => ({ values: { 'knowledge.directory': knowledgeDir } }),
     },
@@ -70,6 +87,7 @@ async function applyPlugin(knowledgeDir: string, dataDir: string): Promise<Appli
   };
   const resources = {
     dataDir,
+    ...(options.askHost === undefined ? {} : { askHost: options.askHost }),
     provide(name: string, value: unknown) {
       provided.set(name, value);
       return {
@@ -81,7 +99,7 @@ async function applyPlugin(knowledgeDir: string, dataDir: string): Promise<Appli
   };
   const dispose = mod.default(ctx, resources);
   const service = provided.get('service') as KnowledgeService;
-  return { dispose, service };
+  return { dispose, service, states };
 }
 
 describe('资料库插件服务适配层', () => {
@@ -98,6 +116,80 @@ describe('资料库插件服务适配层', () => {
 
     expect(result.passages.length).toBeGreaterThan(0);
     expect(result.passages[0]?.text).toContain('按钮');
+  });
+
+  /** 经命令通道跑一次 images，模拟外壳转交看图片请求。 */
+  async function runImagesCommand(
+    knowledgeDir: string,
+    dataDir: string,
+    askHost: AskHost,
+  ): Promise<{ state: Record<string, unknown>; calls: Array<{ op: string; args: Record<string, unknown> }> }> {
+    vi.useFakeTimers();
+    let listener: CommandListener | undefined;
+    const calls: Array<{ op: string; args: Record<string, unknown> }> = [];
+    const { states, dispose } = await applyPlugin(knowledgeDir, dataDir, {
+      askHost: async (op, args) => {
+        calls.push({ op, args });
+        return askHost(op, args);
+      },
+      onCommand: (captured) => {
+        listener = captured;
+      },
+    });
+    try {
+      expect(listener).toBeTypeOf('function');
+      const state = (await listener!({ op: 'images', directory: knowledgeDir })) as Record<string, unknown>;
+      expect(states.some((row) => row.event === 'knowledge/state')).toBe(true);
+      return { state, calls };
+    } finally {
+      dispose();
+    }
+  }
+
+  it('看图片经 askHost 代办拿到宽高主色', async () => {
+    const knowledgeDir = makeTempDir('knowledge-dir-');
+    const dataDir = makeTempDir('knowledge-data-');
+    mkdirSync(knowledgeDir, { recursive: true });
+    writeFileSync(join(knowledgeDir, '画面.png'), Buffer.from([1, 2, 3, 4]));
+
+    const { state, calls } = await runImagesCommand(knowledgeDir, dataDir, async () => ({
+      width: 640,
+      height: 480,
+      color: 'blue',
+      style: '柔和',
+      thumbnail: 'data:image/png;base64,YWJj',
+    }));
+
+    expect(state['ok']).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.op).toBe('analyzeImage');
+    expect(typeof calls[0]?.args['data']).toBe('string');
+    const images = state['result'] as Array<Record<string, unknown>>;
+    expect(images).toHaveLength(1);
+    expect(images[0]?.name).toBe('画面.png');
+    expect(images[0]?.width).toBe(640);
+    expect(images[0]?.height).toBe(480);
+    expect(images[0]?.color).toBe('blue');
+    expect(images[0]?.style).toBe('柔和');
+  });
+
+  it('askHost 分析失败时图片照样列出只是没有分析字段', async () => {
+    const knowledgeDir = makeTempDir('knowledge-dir-');
+    const dataDir = makeTempDir('knowledge-data-');
+    mkdirSync(knowledgeDir, { recursive: true });
+    writeFileSync(join(knowledgeDir, '画面.png'), Buffer.from([1, 2, 3, 4]));
+
+    const { state } = await runImagesCommand(knowledgeDir, dataDir, async () => {
+      throw new Error('本体没办成');
+    });
+
+    expect(state['ok']).toBe(true);
+    const images = state['result'] as Array<Record<string, unknown>>;
+    expect(images).toHaveLength(1);
+    expect(images[0]?.name).toBe('画面.png');
+    expect(images[0]?.width).toBeUndefined();
+    expect(images[0]?.height).toBeUndefined();
+    expect(images[0]?.color).toBeUndefined();
   });
 
   it('dispose 后定时器为 0', async () => {

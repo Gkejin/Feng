@@ -12,7 +12,7 @@
     "provides": ["service"],
     "requires": ["settings:service", "butler:secret", "model-services:service"],
     "slots": [],
-    "permissions": []
+    "permissions": ["host:analyzeImage"]
   },
   "dependencies": {
     "@feng/contracts": "workspace:*",

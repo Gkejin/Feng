@@ -4,9 +4,11 @@
  * 模型服务，文件读写一律接 ctx.fs()，把第 1 轮搬进来的纯逻辑接成外壳可调用的 service。
  * 卸载时释放扫描缓存、索引定时器与在途请求。
  */
+import { Buffer } from 'node:buffer';
 import { join, resolve, isAbsolute } from 'node:path';
 import { TextDecoder, TextEncoder } from 'node:util';
 import {
+  askHost,
   BUTLER_SECRET_SERVICE,
   KNOWLEDGE_EMBEDDING_SETTING_KEY,
   MODEL_SERVICES_SETTING_KEY,
@@ -38,6 +40,28 @@ function isRecord(value) {
 function textOf(values, key) {
   const value = values?.[key];
   return typeof value === 'string' ? value : '';
+}
+
+/**
+ * 看图片交给外壳代办：插件进程碰不到 Electron 的原生图片解码，
+ * 走 askHost 把文件字节以 base64 送给本体，回宽高、主色、风格和缩略图。
+ * 单测经 resources.askHost 注入假代办；真实运行用契约里的 askHost 走 host/request。
+ * 读不到分析就按「没分析出来」降级，图片照样列出，不报整批失败。
+ */
+function hostImageAnalyzer(ctx, resources) {
+  const hostAsk =
+    isRecord(resources) && typeof resources.askHost === 'function'
+      ? resources.askHost
+      : (op, args) => askHost(ctx, op, args);
+  return async (bytes) => {
+    try {
+      const base64 = Buffer.from(bytes).toString('base64');
+      const result = await hostAsk('analyzeImage', { data: base64 });
+      return isRecord(result) ? result : null;
+    } catch {
+      return null;
+    }
+  };
 }
 
 /**
@@ -318,6 +342,7 @@ export default function apply(ctx, resources) {
   }
 
   const service = { search, passages, recommend, graph, images, mcp };
+  const analyzeImage = hostImageAnalyzer(ctx, resources);
 
   const stopProvide =
     isRecord(resources) && typeof resources.provide === 'function'
@@ -331,7 +356,7 @@ export default function apply(ctx, resources) {
           handleKnowledgeCommand(ctx, service, payload, {
             getSettings,
             platform: process.platform,
-            analyze: resources?.analyzeImage,
+            analyze: analyzeImage,
           }),
         )
       : null;
