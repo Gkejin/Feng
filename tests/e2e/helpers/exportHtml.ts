@@ -32,6 +32,25 @@ export async function exportPageHtml(page: Page, directory: string, name: string
     );
   }
 
+  // 要滚动才看得全的页面导成长图：把有滚动条的区域临时撑开，量出整页高度再导，导完还原。
+  await page.evaluate(() => {
+    const opened: [HTMLElement, string][] = [];
+    for (const node of Array.from(document.querySelectorAll<HTMLElement>('body *'))) {
+      const style = getComputedStyle(node);
+      if (!/(auto|scroll)/u.test(style.overflowY) || node.scrollHeight <= node.clientHeight + 1)
+        continue;
+      opened.push([node, node.getAttribute('style') ?? '']);
+      node.style.setProperty('overflow', 'visible', 'important');
+      node.style.setProperty('height', 'auto', 'important');
+      node.style.setProperty('max-height', 'none', 'important');
+    }
+    for (const node of [document.documentElement, document.body]) {
+      opened.push([node, node.getAttribute('style') ?? '']);
+      node.style.setProperty('height', 'auto', 'important');
+      node.style.setProperty('overflow', 'visible', 'important');
+    }
+    (window as unknown as { __exportOpened: [HTMLElement, string][] }).__exportOpened = opened;
+  });
   const result = await page.evaluate((frameParts) => {
     const rules: string[] = [];
     for (const sheet of Array.from(document.styleSheets)) {
@@ -79,9 +98,17 @@ export async function exportPageHtml(page: Page, directory: string, name: string
       bodyClass: document.body.className,
       css: rules.join('\n'),
       width: window.innerWidth,
-      height: window.innerHeight,
+      height: Math.max(window.innerHeight, document.documentElement.scrollHeight),
     };
   }, frames);
+  await page.evaluate(() => {
+    const holder = window as unknown as { __exportOpened?: [HTMLElement, string][] };
+    for (const [node, style] of holder.__exportOpened ?? []) {
+      if (style === '') node.removeAttribute('style');
+      else node.setAttribute('style', style);
+    }
+    delete holder.__exportOpened;
+  });
 
   writeFileSync(
     join(directory, `${name}.css`),
