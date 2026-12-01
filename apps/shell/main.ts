@@ -1936,6 +1936,17 @@ const controlledFileSources: Record<string, (id: string) => Promise<string>> = {
       ? Promise.resolve(dir)
       : Promise.reject(new Error('还没有插件文件夹：到设置的插件里打开「Magpie 智能体」'));
   },
+  // Chrome 加载的 Gemini 扩展文件夹：打包版在 asar 外面（Chrome 读不了 asar 里的文件夹），
+  // 壳只认来源和 id，交出扩展的真实磁盘路径。
+  Gemini扩展: (id) => {
+    if (id !== 'folder') return Promise.reject(new Error('只有 folder 有 Gemini 扩展'));
+    const appPath = app.getAppPath();
+    const root = app.isPackaged ? `${appPath}.unpacked` : appPath;
+    const dir = join(root, 'plugins', 'gemini-bridge', 'extension');
+    return existsSync(dir)
+      ? Promise.resolve(dir)
+      : Promise.reject(new Error('找不到扩展文件夹：到设置的插件里打开「Gemini 网页版」'));
+  },
 };
 
 ipcMain.handle(

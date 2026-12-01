@@ -117,6 +117,9 @@
       "!node_modules/**/*.ts",
       "!node_modules/**/*.md",
       "!node_modules/**/{test,tests,__tests__}/**"
+    ],
+    "asarUnpack": [
+      "plugins/gemini-bridge/extension/**"
     ]
   },
   "scripts": {
