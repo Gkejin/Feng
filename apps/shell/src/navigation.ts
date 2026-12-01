@@ -49,12 +49,6 @@ export interface NavigationGuardOptions {
   readonly isPreviewContents?: (contents: WebContents) => boolean;
   /** 预览里的本次来源还允许哪些导航：本机应用只放当前 origin，文件预览不放别的地址。 */
   readonly isAllowedPreviewNavigation?: (raw: string) => boolean;
-  /**
-   * 这个 WebContents 是不是风自己的 Gemini 窗口；是的话它要去的地址（含子帧）交 isAllowedOwnUrl 判，
-   * 那个窗口自己只放谷歌的几个域名，新窗口照样一律不开。
-   */
-  readonly isOwnSiteContents?: (contents: WebContents) => boolean;
-  readonly isAllowedOwnUrl?: (raw: string) => boolean;
 }
 
 /** 预览里点到别的网站不在窗格里跳，http/https 交系统浏览器，别的协议只拦。 */
@@ -74,11 +68,8 @@ export function handOffToSystemBrowser(raw: string): void {
 export function installNavigationGuards(options: NavigationGuardOptions = {}): void {
   app.on('web-contents-created', (_event, contents: WebContents) => {
     const isPreview = options.isPreviewContents?.(contents) ?? false;
-    const isOwnSite = options.isOwnSiteContents?.(contents) ?? false;
-    const ownAllowed = (url: string): boolean =>
-      isOwnSite && (options.isAllowedOwnUrl?.(url) ?? false);
     contents.on('will-navigate', (event, url) => {
-      if (isAllowedAppUrl(url) || ownAllowed(url)) {
+      if (isAllowedAppUrl(url)) {
         return;
       }
       // 预览视图读的是本机文件：preview:// 按解析出来的绝对路径放行，别的地址一律拦。
@@ -96,8 +87,6 @@ export function installNavigationGuards(options: NavigationGuardOptions = {}): v
     contents.on('will-frame-navigate', (details) => {
       if (
         isAllowedFrameUrl(details.url) ||
-        ownAllowed(details.url) ||
-        (isOwnSite && details.url.startsWith('about:')) ||
         (isPreview &&
           (isAllowedPreviewUrl(details.url) ||
             (options.isAllowedPreviewNavigation?.(details.url) ?? false)))

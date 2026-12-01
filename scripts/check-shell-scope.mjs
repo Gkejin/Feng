@@ -62,9 +62,6 @@ export const HOST_FILES = new Map([
 
 /** 该搬进插件、还没搬的（用户 2026-12-01 定的 5 个）：只许删不许加。 */
 export const PENDING = new Map([
-  ['gemini-page', 'Gemini 网页版'],
-  ['gemini-web', 'Gemini 网页版'],
-  ['gemini-window', 'Gemini 网页版'],
   ['knowledge-embeddings', '资料库'],
   ['knowledge-mcp', '资料库'],
   ['knowledge-search', '资料库'],

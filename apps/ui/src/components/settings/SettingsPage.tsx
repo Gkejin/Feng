@@ -96,12 +96,6 @@ const DISPATCH_INDEX = [
     aliases: ['风的规矩', '风的固定规矩', '系统提示词', '风的提示词'],
   },
   {
-    key: 'members.gemini',
-    groupName: '成员',
-    name: 'Gemini 网页版',
-    aliases: ['Gemini', '深度研究', 'Deep Research', '谷歌', '订阅'],
-  },
-  {
     key: 'dispatch.feng.magpie',
     groupName: '成员',
     name: '用 Magpie 换模型',

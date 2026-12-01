@@ -30,11 +30,6 @@ test('风那一块「用 Magpie 换模型」：复制位置时按风的家写好
     const copied = await electronApp.evaluate(({ clipboard }) => clipboard.readText());
     expect(copied).toBe(join(home, 'Magpie插件'));
 
-    // 同一页的 Gemini 网页版：没交过题时讲清用途和第一步；这里不点开窗口，测试不连谷歌。
-    const gemini = page.getByTestId('settings-gemini-web');
-    await gemini.scrollIntoViewIfNeeded();
-    await expect(gemini.getByRole('status')).toContainText('登录谷歌账号');
-    await expect(gemini.getByRole('button', { name: '打开窗口' })).toBeVisible();
     if (capturing('成员接入')) {
       await page.screenshot({ path: join(shotOutputDir(), '成员接入.png') });
     }

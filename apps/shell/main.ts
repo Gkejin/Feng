@@ -183,8 +183,6 @@ import { resolveDataDirs, resolveRuntimeDataDirs } from './src/data-root';
 import { readPlacement, WINDOW_PLACEMENT_FILE, writePlacement } from './src/window-placement';
 import { seedFengHome } from './src/feng-home';
 import { replayTaskCenterJournal } from './src/task-center-journal';
-import { createGeminiWeb } from './src/gemini-web';
-import { createGeminiWindowPage, isAllowedGeminiUrl, isGeminiSession } from './src/gemini-window';
 import { DATA_ROOT_ARG_PREFIX, dataDirOverride } from './src/data-dir';
 import type { DataBlock } from './src/data-blocker-page';
 import {
@@ -310,7 +308,6 @@ const HOST_LOGIN_ITEM_COMMAND_CHANNEL = 'host:login-item-command';
 const HOST_TASK_HANDOFF_CHANNEL = 'host:task-handoff-export';
 const HOST_SESSION_EXPORT_CHANNEL = 'host:session-export';
 const HOST_PICK_FOLDER_CHANNEL = 'host:pick-folder';
-const HOST_GEMINI_CHANNEL = 'host:gemini';
 const CONTROLLED_FILE_COMMAND_CHANNEL = 'host:controlled-file-command';
 const PORTABLE_STATE_CHANNEL = 'portable:state';
 const PORTABLE_STATE_CHANGED_CHANNEL = 'portable:state-changed';
@@ -526,8 +523,6 @@ app.enableSandbox();
 installNavigationGuards({
   isPreviewContents: (contents) => contents.session === previewSession(),
   isAllowedPreviewNavigation,
-  isOwnSiteContents: (contents) => isGeminiSession(contents.session),
-  isAllowedOwnUrl: isAllowedGeminiUrl,
 });
 app.setName('风');
 // 运行数据跟着应用走：打包后落在便携根目录的 数据\（和「程序」并排），开发时落在仓库根目录的 运行数据\；
@@ -2815,38 +2810,6 @@ ipcMain.handle(HOST_PICK_FOLDER_CHANNEL, async (event, payload: unknown): Promis
   return picked.canceled ? '' : (picked.filePaths[0] ?? '');
 });
 
-// Gemini 网页版：主会话经任务中心管道交题（gemini_ask / gemini_result），窗口懒开、只开一个。
-// 界面这边只有两件：打开窗口让用户登录，看最近几题的进度。
-const geminiPage = createGeminiWindowPage({ icon: APP_ICON_PATH });
-const geminiWeb = createGeminiWeb({ page: geminiPage });
-
-ipcMain.handle(HOST_GEMINI_CHANNEL, (event, payload: unknown) => {
-  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
-    throw new Error('页面来源不被允许');
-  }
-  const op = isRecord(payload) ? payload['op'] : undefined;
-  if (op === 'open') {
-    geminiPage.show();
-    return { ok: true };
-  }
-  if (op === 'list') {
-    return {
-      jobs: geminiWeb
-        .list()
-        .map(({ id, status, deepResearch, queuedAt, finishedAt, step, error }) => ({
-          id,
-          status,
-          deepResearch,
-          queuedAt,
-          ...(finishedAt === undefined ? {} : { finishedAt }),
-          ...(step === undefined ? {} : { step }),
-          ...(error === undefined ? {} : { error }),
-        })),
-    };
-  }
-  throw new Error('Gemini 命令不对');
-});
-
 ipcMain.handle(PORTABLE_DATA_ROOT_CHOOSE_CHANNEL, async (event): Promise<PortableActionResult> => {
   if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
     throw new Error('页面来源不被允许');
@@ -3152,7 +3115,6 @@ async function start(): Promise<void> {
     },
     {
       knowledge: (command) => handleKnowledgeMcp(command, knowledgeMcpDeps),
-      gemini: (command) => geminiWeb.handle(command),
     },
   );
   // S26 预览窗格：本机文件走 preview://，只在这个会话里解得开；权限请求一律拒。

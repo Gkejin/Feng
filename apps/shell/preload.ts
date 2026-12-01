@@ -584,8 +584,6 @@ contextBridge.exposeInMainWorld('fengApp', {
     ipcRenderer.invoke('portable:data-root-retry') as Promise<PortableActionResult>,
   pickFolder: (title: string): Promise<string> =>
     ipcRenderer.invoke('host:pick-folder', { title }) as Promise<string>,
-  geminiCommand: (op: 'open' | 'list'): Promise<unknown> =>
-    ipcRenderer.invoke('host:gemini', { op }),
   chooseDataRoot: (): Promise<PortableActionResult> =>
     ipcRenderer.invoke('portable:data-root-choose') as Promise<PortableActionResult>,
   openLogsFolder: (): Promise<PortableActionResult> =>

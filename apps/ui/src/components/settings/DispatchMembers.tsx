@@ -21,7 +21,6 @@ import {
 import { FengMagpie } from './FengMagpie';
 import { FengMcp } from './FengMcp';
 import { FengRules } from './FengRules';
-import { GeminiWeb } from './GeminiWeb';
 import { memberRoleText, useMainSession } from './main-session';
 import { MemorySyncClients } from '../memory/MemorySyncClients';
 import { messageOf } from '@host';
@@ -450,14 +449,6 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
             </div>
           </div>
         ))}
-      </div>
-      <div className="settings-member-tier">
-        <h3 className="settings-member-tier-title">网页帮手</h3>
-        <div className="settings-member-list">
-          <div className="settings-member-block">
-            <GeminiWeb highlighted={deepLinkId === 'members.gemini'} />
-          </div>
-        </div>
       </div>
       <MemorySyncClients clients={memoryClients} sync={memorySync} error={memoryError} />
     </section>
