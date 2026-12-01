@@ -80,6 +80,27 @@ describe('会话标题在后端落库', () => {
     expect(state.sessions[0]?.title).toBe('用户第一句');
   });
 
+  it('读取时补了占位「新对话」的，用户第一句到了照样换成这句；人改过名的不换', () => {
+    const state = stateWithSession();
+    appendMessage(state, {
+      sessionId: 's-1',
+      memberId: 'feng',
+      role: 'message',
+      text: '欢迎',
+      at: 1,
+    });
+    ensureSessionTitles(state);
+    expect(state.sessions[0]?.title).toBe('新对话');
+    appendMessage(state, userMessage('帮我列个出行清单'));
+    expect(state.sessions[0]?.title).toBe('帮我列个出行清单');
+
+    const renamed = stateWithSession();
+    renamed.sessions[0]!.title = '新对话';
+    renamed.sessions[0]!.titleSource = 'renamed';
+    appendMessage(renamed, userMessage('这句不该当标题'));
+    expect(renamed.sessions[0]?.title).toBe('新对话');
+  });
+
   it('老空标题读取时补齐并存进同一个 title，没有用户首句写新会话', () => {
     const state = stateWithSession();
     appendMessage(state, userMessage('😀'.repeat(30)));

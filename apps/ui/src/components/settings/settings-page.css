@@ -1154,6 +1154,8 @@
   /* 节多时目录自己滚，不伸出窗口底边 */
   bottom: 0;
   overflow-y: auto;
+  /* 目录短、能滚轮翻：不画滚动条，免得一条粗竖杠压在目录和正文之间 */
+  scrollbar-width: none;
   padding: var(--space-3) 0 var(--space-4);
 }
 
@@ -1161,6 +1163,10 @@
   .settings-nav {
     display: flex;
   }
+}
+
+.settings-nav::-webkit-scrollbar {
+  display: none;
 }
 
 .settings-nav-item {

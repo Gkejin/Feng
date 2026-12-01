@@ -12,9 +12,15 @@ function stickyHeight(root: HTMLElement): number {
   return root.querySelector<HTMLElement>('.settings-sticky')?.offsetHeight ?? 0;
 }
 
+/** 节的名字：标题里还挂着「本组已改 N 项」「恢复本组默认」这类小字，只取名字本身。 */
+function nameOf(heading: HTMLElement): string {
+  const first = heading.firstElementChild;
+  return ((first !== null ? first.textContent : heading.textContent) ?? '').trim();
+}
+
 function headingsOf(root: HTMLElement): NavItem[] {
   return Array.from(root.querySelectorAll<HTMLElement>('.settings-scroll h2'))
-    .map((heading) => ({ text: (heading.textContent ?? '').trim(), heading }))
+    .map((heading) => ({ text: nameOf(heading), heading }))
     .filter((item) => item.text !== '');
 }
 

@@ -113,6 +113,7 @@ describe('体检视图模型', () => {
       '这台电脑上还没装 Codex，装完就能一起干活',
       [item({ name: 'installed', status: '有问题' })],
     );
+    expect(toneOf(notInstalled)).toBe('unknown');
     expect(summaryLine(report([notInstalled]))).toBe(
       '都正常，可以干活；还有 1 位成员没装，想用时再装',
     );

@@ -315,7 +315,12 @@ export function appendMessage(state, input) {
   state.messages.sort((left, right) => messageRank(left).localeCompare(messageRank(right)));
   const session = state.sessions.find((item) => item.id === message.sessionId);
   if (session !== undefined) {
-    if (session.title === '' && session.titleSource !== 'renamed' && isUserMessage(message)) {
+    // 还挂着占位的「新对话」（应用先说过话、读取时补过占位名）也算没起名：用户第一句一到就换成这句
+    const untitled =
+      session.title === '' ||
+      (session.titleSource === 'first-message' &&
+        (session.title === DEFAULT_TITLE || session.title === OLD_DEFAULT_TITLE));
+    if (untitled && session.titleSource !== 'renamed' && isUserMessage(message)) {
       session.title = appTitle(message) || DEFAULT_TITLE;
       session.titleSource = 'first-message';
     }

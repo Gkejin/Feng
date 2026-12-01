@@ -301,7 +301,7 @@ export function DispatchRules() {
   }
 
   return (
-    <section className="settings-group dispatch-rules" data-group="派活规则">
+    <section className="settings-group dispatch-rules" data-group="分工规则">
       <h2 className="settings-group-title">分工规则</h2>
       <div className="settings-group-row settings-field" data-settings-key="dispatch.rules">
         <div className="settings-field-text">

@@ -167,6 +167,8 @@ export function toneOf(row: HealthRowView): HealthTone {
   // 规格 L71 四态：正常勾；有问题且必需用叉；其余有问题用叹号；查不了用横线。
   if (row.status === '正常') return 'ok';
   if (row.status === '查不了') return 'unknown';
+  // 可选成员只是没装：不是故障，用中性横线，不挂黄色叹号（挑刺第二轮第 16 条）
+  if (onlyNotInstalled(row)) return 'unknown';
   return row.level === 'required' ? 'bad' : 'warn';
 }
 

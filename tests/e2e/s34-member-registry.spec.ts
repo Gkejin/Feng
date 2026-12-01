@@ -317,7 +317,7 @@ test('S34：两层顺序固定，在岗开关重启保持，没装成员不可�
       '现在能干活',
     );
     await expect(page.locator('[data-group="成员"]')).toContainText('体检于');
-    await expect(page.locator('[data-member="feng"]')).toContainText('在跑 0 个');
+    await expect(page.locator('[data-member="feng"]')).toContainText('正在干 0 件');
     await expect(page.getByRole('button', { name: '+ 加一个执行成员' })).toBeVisible();
     await page.getByRole('button', { name: '+ 加一个执行成员' }).click();
     await expect(page.getByRole('dialog', { name: '选择执行成员' })).toContainText(
@@ -454,7 +454,7 @@ test('S34c：在跑数、上限改小超出提示与在跑对话保持', async (
 
     for (const id of ['s34c-1', 's34c-2', 's34c-3']) await startRunningSession(page, id);
     const feng = page.locator('[data-member="feng"]');
-    await expect(feng).toContainText('在跑 3 个');
+    await expect(feng).toContainText('正在干 3 件');
     await expect(feng).not.toContainText('超过新上限');
 
     const limit = page.locator('#dispatch-limit-feng');
@@ -468,8 +468,8 @@ test('S34c：在跑数、上限改小超出提示与在跑对话保持', async (
         return saved['派活名额']['成员'][0]?.['上限'];
       })
       .toBe(2);
-    await expect(feng).toContainText('在跑 3 个');
-    await expect(feng).toContainText('在跑 3 个，超过新上限 2；跑完的不再补');
+    await expect(feng).toContainText('正在干 3 件');
+    await expect(feng).toContainText('正在干 3 件，比新上限 2 多；干完的不再补');
 
     const running = await runningSessionsOf(app);
     const fengSessions = running.filter(
@@ -503,7 +503,7 @@ test('S34c 截图：并发正常、上限改小超出，浅深两色与两种宽
     await injectHealth(app);
 
     await startRunningSession(page, 's34c-shot-1');
-    await expect(page.locator('[data-member="feng"]')).toContainText('在跑 1 个');
+    await expect(page.locator('[data-member="feng"]')).toContainText('正在干 1 件');
     for (const theme of THEMES) {
       for (const width of SHOT_WIDTHS) {
         await shot(launched.electronApp, page, theme, width, '并发正常');
@@ -512,12 +512,12 @@ test('S34c 截图：并发正常、上限改小超出，浅深两色与两种宽
 
     await startRunningSession(page, 's34c-shot-2');
     await startRunningSession(page, 's34c-shot-3');
-    await expect(page.locator('[data-member="feng"]')).toContainText('在跑 3 个');
+    await expect(page.locator('[data-member="feng"]')).toContainText('正在干 3 件');
     const limit = page.locator('#dispatch-limit-feng');
     await limit.fill('2');
     await limit.blur();
     await expect(page.locator('[data-member="feng"]')).toContainText(
-      '在跑 3 个，超过新上限 2；跑完的不再补',
+      '正在干 3 件，比新上限 2 多；干完的不再补',
     );
     for (const theme of THEMES) {
       for (const width of SHOT_WIDTHS) {
@@ -755,7 +755,7 @@ test('S34e：没有在跑的直接移出，撤销恢复原配置', async () => {
     await startupHealthDone(app);
     await openSettings(page);
 
-    await expect(page.locator('[data-member="feng"]')).toContainText('在跑 0 个');
+    await expect(page.locator('[data-member="feng"]')).toContainText('正在干 0 件');
     await showRemoveLink(page, 'feng');
     await removeLink(page, 'feng').click();
     await expect(page.locator('[data-member="feng"]')).toHaveCount(0);
@@ -796,7 +796,7 @@ test('S34e：有在跑的先确认，选先不移什么都不动', async () => {
     await startupHealthDone(app);
     await startRunningSession(page, 's34e-running');
     await openSettings(page);
-    await expect(page.locator('[data-member="feng"]')).toContainText('在跑 1 个');
+    await expect(page.locator('[data-member="feng"]')).toContainText('正在干 1 件');
 
     await showRemoveLink(page, 'feng');
     await removeLink(page, 'feng').click();
@@ -809,7 +809,7 @@ test('S34e：有在跑的先确认，选先不移什么都不动', async () => {
 
     await expect(confirm).toHaveCount(0);
     await expect(page.locator('[data-member="feng"]')).toBeVisible();
-    await expect(page.locator('[data-member="feng"]')).toContainText('在跑 1 个');
+    await expect(page.locator('[data-member="feng"]')).toContainText('正在干 1 件');
     const untouched = (
       JSON.parse(readFileSync(file, 'utf8')) as {
         ['成员注册表']?: { ['移出辅助蜂群']?: readonly string[] };
@@ -860,7 +860,7 @@ test('S34e 截图：悬停出链接、就地确认，浅深两色与两种宽度
     await startupHealthDone(app);
     await startRunningSession(page, 's34e-shot');
     await openSettings(page);
-    await expect(page.locator('[data-member="feng"]')).toContainText('在跑 1 个');
+    await expect(page.locator('[data-member="feng"]')).toContainText('正在干 1 件');
 
     for (const theme of THEMES) {
       for (const width of SHOT_WIDTHS) {

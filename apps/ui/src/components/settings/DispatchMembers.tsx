@@ -242,7 +242,7 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
       {readFailure !== '' ? (
         <div className="settings-dispatch-error" role="alert">
           <p className="settings-field-error">读不到成员配置：{readFailure}</p>
-          <p className="settings-field-description">并发上限与休息暂不可用，没有默认值。</p>
+          <p className="settings-field-description">同时干几件和定时暂停暂时改不了，没有默认值。</p>
         </div>
       ) : null}
       <div
@@ -576,7 +576,7 @@ function MemberGroup({
       >
         <div className="settings-field-text">
           <label className="settings-field-label" htmlFor={`dispatch-limit-${id}`}>
-            并发上限
+            同时最多干几件
           </label>
           {member.note !== '' ? <p className="settings-field-description">{member.note}</p> : null}
         </div>
@@ -598,12 +598,12 @@ function MemberGroup({
               } else setLimitDraft(String(member.limit ?? ''));
             }}
           />
-          <span className="settings-member-running">在跑 {member.runningCount} 个</span>
+          <span className="settings-member-running">正在干 {member.runningCount} 件</span>
         </div>
       </div>
       {member.limit !== null && member.runningCount > member.limit ? (
         <p className="settings-member-limit-warning">
-          在跑 {member.runningCount} 个，超过新上限 {member.limit}；跑完的不再补
+          正在干 {member.runningCount} 件，比新上限 {member.limit} 多；干完的不再补
         </p>
       ) : null}
       <div
@@ -615,10 +615,10 @@ function MemberGroup({
         <div className="settings-field">
           <div className="settings-field-text">
             <span className="settings-field-label" id={`dispatch-rest-${id}-label`}>
-              定时休息
+              定时暂停接活
             </span>
             <p className="settings-field-description" id={`dispatch-rest-${id}-desc`}>
-              到点歇一会，歇的时候不派活
+              每隔一段时间停几分钟，停的时候不接新活
             </p>
           </div>
           <div className="settings-field-control">
@@ -690,7 +690,7 @@ function MemberGroup({
               />
             </label>
             <label className="settings-dispatch-field">
-              <span>歇几分钟</span>
+              <span>停几分钟</span>
               <input
                 className="settings-control settings-control-number"
                 type="number"
@@ -707,7 +707,7 @@ function MemberGroup({
               />
             </label>
             {member.nextRest !== '' ? (
-              <p className="settings-dispatch-next">下次休息 {member.nextRest}</p>
+              <p className="settings-dispatch-next">下次暂停 {member.nextRest}</p>
             ) : null}
           </div>
         ) : null}

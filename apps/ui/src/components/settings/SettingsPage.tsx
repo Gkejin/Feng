@@ -73,14 +73,14 @@ const DISPATCH_INDEX = [
   {
     key: 'dispatch.feng.limit',
     groupName: '成员',
-    name: '并发上限',
-    aliases: ['风上限', '风并发', '风的并发上限'],
+    name: '同时最多干几件',
+    aliases: ['并发上限', '风上限', '风并发', '风的并发上限'],
   },
   {
     key: 'dispatch.feng.rest',
     groupName: '成员',
-    name: '定时休息',
-    aliases: ['风休息', '风休息时间', '风的休息'],
+    name: '定时暂停接活',
+    aliases: ['定时休息', '风休息', '风休息时间', '风的休息'],
   },
   {
     key: 'dispatch.feng.mcp',

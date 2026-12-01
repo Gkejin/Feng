@@ -106,7 +106,7 @@ export function ScheduleCenter() {
         <p>到点自动安排成员干活。当时电脑关着或睡着，下次开机按你的设置补做。</p>
         {draft === null ? (
           <button type="button" className="btn btn-primary" onClick={() => setDraft(EMPTY_DRAFT)}>
-            新建定时
+            新建定时任务
           </button>
         ) : null}
       </div>

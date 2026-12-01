@@ -660,7 +660,7 @@ export function MemoryPage({
       ? `${scopeText(currentBlock, groupName, memberName)} · 改过 ${Math.max(0, draft.expectedVersion - 1)} 次 · 上次写 ${clock(currentBlock.updatedAt)}`
       : isNewBlock
         ? '各群共用 · 起好名字再提交'
-        : '还没有打开内容';
+        : ''; // 标题已经写着「还没有打开内容」，下面这行不再重复一遍
   const currentContent = document === null ? (draft?.content ?? '') : documentDraft;
   const setCurrentContent = (value: string): void => {
     if (document === null) {
