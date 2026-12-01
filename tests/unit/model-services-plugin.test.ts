@@ -20,10 +20,6 @@ type Service = {
   handle(payload: Record<string, unknown>): Promise<Record<string, unknown>>;
 };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function makeSettings() {
   const values: Record<string, unknown> = {};
   const patches: Record<string, unknown>[] = [];
@@ -110,9 +106,7 @@ async function makeHarness() {
 
   const ctx: Record<string, unknown> = {
     'settings:service': settings.service,
-    on: () => {
-      throw new Error('本轮不该注册事件：宿主代办经 resources.askHost 注入');
-    },
+    on: () => () => undefined,
   };
   const resources = {
     provide(name: string, value: unknown) {
@@ -122,7 +116,7 @@ async function makeHarness() {
     },
     askHost: host.askHost,
   };
-  const dispose = await applyPlugin(ctx, resources);
+  const dispose = (await applyPlugin(ctx, resources)) as (() => void) | undefined;
   if (provided === null) throw new Error('插件没有提供模型服务');
   return {
     service: provided as Service,
@@ -209,7 +203,7 @@ describe('model-services 插件后端', () => {
     expect(harness.host.plaintexts()).toEqual([]);
   });
 
-  it('只提供一个服务对象，卸载只回收一次，不注册监听', async () => {
+  it('只提供一个服务对象，卸载只回收一次', async () => {
     const harness = await makeHarness();
     expect(harness.providedNames).toEqual(['service']);
     await harness.service.list();

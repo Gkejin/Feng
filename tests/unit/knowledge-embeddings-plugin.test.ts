@@ -3,13 +3,21 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  createKnowledgeIndexer,
-  embedTexts,
-  mergeByRank,
-  passageKey,
-  type EmbeddingTarget,
-} from '../../plugins/knowledge/server/knowledge-embeddings.mjs';
+type EmbeddingTarget = { baseUrl: string; model: string; apiKey: string };
+const embeddingsUrl = new URL('../../plugins/knowledge/server/knowledge-embeddings.mjs', import.meta.url).href;
+const { createKnowledgeIndexer, embedTexts, mergeByRank, passageKey } = (await import(embeddingsUrl)) as unknown as {
+  passageKey: (text: string) => string;
+  embedTexts: (target: EmbeddingTarget, texts: string[], fetchImpl: typeof fetch) => Promise<
+    | { ok: true; vectors: Float32Array[] }
+    | { ok: false; reason: string }
+  >;
+  createKnowledgeIndexer: (deps: Record<string, unknown>) => {
+    ensure: (passages: { key: string; text: string }[], target: EmbeddingTarget) => Promise<Record<string, unknown>>;
+    idle: () => Promise<void>;
+    search: (question: string, target: EmbeddingTarget, limit: number) => Promise<{ ok: boolean; hits: { key: string }[] }>;
+  };
+  mergeByRank: <T>(lists: T[][], keyOf: (item: T) => string, k?: number) => T[];
+};
 
 const roots: string[] = [];
 afterEach(() => {

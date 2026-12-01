@@ -10,7 +10,15 @@ import {
   taskMcpPipeName,
 } from '@feng/contracts';
 import { startTaskMcpPipe } from '../../apps/shell/src/task-mcp-pipe';
-import { commandTimeoutMs, connectPipeBridge } from '../../plugins/dispatch/mcp/server.mjs';
+const serverUrl = new URL('../../plugins/dispatch/mcp/server.mjs', import.meta.url).href;
+const { commandTimeoutMs, connectPipeBridge } = (await import(serverUrl)) as unknown as {
+  commandTimeoutMs: (command: Record<string, unknown>) => number;
+  connectPipeBridge: (path: string) => Promise<{
+    close: () => Promise<void>;
+    sendCommand: (command: Record<string, unknown>) => Promise<unknown>;
+    send: (message: Record<string, unknown>) => Promise<unknown>;
+  }>;
+};
 
 function connect(path: string) {
   return new Promise<Socket>((resolve, reject) => {

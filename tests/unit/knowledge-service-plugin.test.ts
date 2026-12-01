@@ -45,9 +45,8 @@ interface Applied {
 
 /** 用假 ctx / resources 起插件：fs 走基座同口径的能力，设置、密钥、模型服务都是替身。 */
 async function applyPlugin(knowledgeDir: string, dataDir: string): Promise<Applied> {
-  const mod = (await import(
-    '../../plugins/knowledge/server/index.mjs'
-  )) as { default: (ctx: unknown, resources: unknown) => () => void };
+  const knowledgeIndexUrl = new URL('../../plugins/knowledge/server/index.mjs', import.meta.url).href;
+  const mod = (await import(knowledgeIndexUrl)) as { default: (ctx: unknown, resources: unknown) => () => void };
   const caps = createPluginCapabilities('knowledge', { pluginDir: dataDir, dataDir });
   const provided = new Map<string, unknown>();
   const ctx = {
@@ -56,7 +55,7 @@ async function applyPlugin(knowledgeDir: string, dataDir: string): Promise<Appli
       all: async () => ({ values: { 'knowledge.directory': knowledgeDir } }),
     },
     'butler:secret': {
-      reveal: async ({ secretRef }: { secretRef: string }) => ({ ok: true, plaintext: 'fake-key' }),
+      reveal: async () => ({ ok: true, plaintext: 'fake-key' }),
     },
     'model-services:service': {
       list: async () => ({

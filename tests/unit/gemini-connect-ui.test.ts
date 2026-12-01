@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { linkOf } from '../../plugins/gemini-bridge/client/ui/connection';
+import { linkOf } from '../../plugins/gemini-bridge/client/ui/link';
 
 describe('连接你的 Gemini：连接状态归类 linkOf', () => {
   it('没登录优先于连接状态：即使报已连上或断开也先说没登录', () => {

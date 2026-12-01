@@ -30,7 +30,7 @@ function shellAllowedOps(): readonly string[] {
   if (arrayEnd < 0) {
     throw new Error('群命令的 allowedOps 没有收尾');
   }
-  return [...source.slice(arrayAt, arrayEnd).matchAll(/'([^']+)'/g)].map((match) => match[1]);
+  return [...source.slice(arrayAt, arrayEnd).matchAll(/'([^']+)'/g)].map((match) => match[1]!);
 }
 
 function sourceFiles(dir: string): readonly string[] {
@@ -54,7 +54,7 @@ function sentOps(): ReadonlyMap<string, ReadonlySet<string>> {
   for (const { dir, regex } of SENT_SOURCES) {
     for (const file of sourceFiles(dir)) {
       for (const call of readText(file).matchAll(regex)) {
-        for (const op of [...call[1].matchAll(/op:\s*'([^']+)'/g)].map((match) => match[1])) {
+        for (const op of [...call[1]!.matchAll(/op:\s*'([^']+)'/g)].map((match) => match[1]!)) {
           const senders = sent.get(op) ?? new Set<string>();
           senders.add(file);
           sent.set(op, senders);

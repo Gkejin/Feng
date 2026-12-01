@@ -91,7 +91,7 @@ describe('模型服务插件命令事件', () => {
     expect(h.calls[0]?.args).toEqual([]);
     expect(state['ok']).toBe(true);
     expect(isRecord(state['result']) && state['result']['op']).toBe('list');
-    expect(lastState(h).result).toBe(state['result']);
+    expect(lastState(h)['result']).toBe(state['result']);
   });
 
   it('save 把整条服务资料转给服务', async () => {
@@ -132,7 +132,7 @@ describe('模型服务插件命令事件', () => {
     expect(state['error']).toBe('新密钥只在外壳保存，不经插件命令');
     expect(h.calls).toEqual([]);
     expect(JSON.stringify(h.states)).not.toContain('sk-should-not-reach-plugin');
-    expect(lastState(h).error).toBe(state['error']);
+    expect(lastState(h)['error']).toBe(state['error']);
   });
 
   it('不认识的 op 回错误文案', async () => {
@@ -145,7 +145,7 @@ describe('模型服务插件命令事件', () => {
 
   it('空载荷回错误文案而不是抛出去', async () => {
     const h = makeHarness();
-    const state = await handleModelServicesCommand(h.ctx, h.service, null);
+    const state = await handleModelServicesCommand(h.ctx, h.service, null as unknown as Record<string, unknown>);
     expect(state['ok']).toBe(false);
     expect(state['error']).toBe('模型服务命令格式不对');
   });

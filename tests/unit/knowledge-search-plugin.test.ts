@@ -1,7 +1,57 @@
 import { Buffer } from 'node:buffer';
 import { basename, dirname, join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import {
+type ImageAnalysis = { color: string; width: number; height: number; thumbnail: string; style: string };
+type ImageIndexEntry = Record<string, unknown>;
+type ImageIndexStore = {
+  load: () => Promise<{ version: number; entries: Record<string, ImageIndexEntry> }>;
+  save: (index: { version: number; entries: Record<string, ImageIndexEntry> }) => Promise<void>;
+};
+type KnowledgeDirent = {
+  name: string;
+  isDirectory: () => boolean;
+  isFile: () => boolean;
+  isSymbolicLink: () => boolean;
+};
+type KnowledgeGraph = {
+  nodes: { id: string; title: string; path: string; text: string; links: string[] }[];
+  links: unknown[];
+};
+type Passage = {
+  heading: string;
+  startLine: number;
+  endLine: number;
+  text: string;
+  path: string;
+  title: string;
+  matched: string[];
+  score: number;
+};
+type ImageResult = {
+  name: string;
+  path: string;
+  thumbnail: string;
+  mtimeMs: number;
+  width: number;
+  height: number;
+  color?: string;
+  style?: string;
+  [key: string]: unknown;
+};
+type KnowledgeSearchDependencies = {
+  readdir?: ((directory: string) => Promise<KnowledgeDirent[]>) | undefined;
+  readFile?: ((path: string) => Promise<Uint8Array>) | undefined;
+  realpath?: ((path: string) => Promise<string>) | undefined;
+  stat?: ((path: string) => Promise<{ size: number; mtimeMs: number }>) | undefined;
+  lstat?: ((path: string) => Promise<{ isSymbolicLink: () => boolean }>) | undefined;
+  writeFile?: ((path: string, data: Uint8Array) => Promise<void>) | undefined;
+  mkdir?: ((path: string) => Promise<void>) | undefined;
+  analyze?: ((buffer: Uint8Array) => ImageAnalysis) | undefined;
+  index?: ImageIndexStore | undefined;
+  [key: string]: unknown;
+};
+const searchUrl = new URL('../../plugins/knowledge/server/knowledge-search.mjs', import.meta.url).href;
+const {
   analyzeImage,
   createFileImageIndexStore,
   createKnowledgeFileValidator,
@@ -11,12 +61,17 @@ import {
   scanKnowledgeGraph,
   searchPassages,
   searchImages,
-  type ImageAnalysis,
-  type ImageIndexEntry,
-  type ImageIndexStore,
-  type KnowledgeDirent,
-  type KnowledgeSearchDependencies,
-} from '../../plugins/knowledge/server/knowledge-search.mjs';
+} = (await import(searchUrl)) as unknown as {
+  IMAGE_INDEX_FILE_NAME: string;
+  noteTitle: (text: string, fallback: string) => string;
+  scanKnowledgeGraph: (directory: string, dependencies?: KnowledgeSearchDependencies) => Promise<KnowledgeGraph>;
+  recommendRelatedNotes: (path: string, options: Record<string, unknown>) => Promise<{ path: string; score: number; reasons: string[] }[]>;
+  searchPassages: (question: string, options: { graph: KnowledgeGraph; limit?: number }) => Passage[];
+  searchImages: (directory: string, query: string, color: string, style: string, dependencies?: KnowledgeSearchDependencies) => Promise<ImageResult[]>;
+  createFileImageIndexStore: (filePath: string, dependencies?: KnowledgeSearchDependencies) => ImageIndexStore;
+  createKnowledgeFileValidator: (source: Record<string, unknown>, dependencies?: KnowledgeSearchDependencies) => (path: string) => Promise<string>;
+  analyzeImage: (buffer: Uint8Array, nativeImage: unknown) => ImageAnalysis;
+};
 
 const ROOT = resolve('/vault');
 type FakeNode = string | Uint8Array | { symlink: string };
@@ -613,7 +668,7 @@ describe('searchImages', () => {
     };
     const last = await searchImages(ROOT, '', '', '', bumped);
     expect(analyze).toHaveBeenCalledTimes(3);
-    expect(entries.get(key('red.png'))?.mtimeMs).toBe(2000);
+    expect(entries.get(key('red.png'))?.['mtimeMs']).toBe(2000);
     expect(last[0]!).toMatchObject({ mtimeMs: 2000, width: 640 });
   });
 

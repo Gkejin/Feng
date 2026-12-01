@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest';
 import { TASK_MCP_PROTOCOL } from '@feng/contracts';
 
 type Rpc = Record<string, unknown>;
-const { waitForTask } = (await import('../../plugins/dispatch/mcp/wait.mjs')) as unknown as {
+const waitUrl = new URL('../../plugins/dispatch/mcp/wait.mjs', import.meta.url).href;
+const { waitForTask } = (await import(waitUrl)) as unknown as {
   waitForTask: (options: {
     taskId: string;
     timeoutMs: number;

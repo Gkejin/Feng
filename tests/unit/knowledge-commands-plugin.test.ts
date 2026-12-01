@@ -77,7 +77,7 @@ function makeHarness(allowedDirectory: string | null = KB): Harness {
   };
 }
 
-function depsFor(h: Harness, extra: Record<string, unknown> = {}): Record<string, unknown> {
+function depsFor(_h: Harness, extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     platform: 'win32',
     getSettings: async () => ({ values: { 'knowledge.directory': KB } }),
@@ -105,8 +105,8 @@ describe('资料库插件命令事件', () => {
     );
     expect(h.calls[0]?.op).toBe('graph');
     expect(h.calls[0]?.args).toEqual([KB]);
-    expect(state.ok).toBe(true);
-    expect(isRecord(state.result) && state.result['op']).toBe('graph');
+    expect(state['ok']).toBe(true);
+    expect(isRecord(state['result']) && state['result']['op']).toBe('graph');
   });
 
   it('images 参数缺省时补空串并注入分析器', async () => {
@@ -115,7 +115,7 @@ describe('资料库插件命令事件', () => {
     const state = await handleKnowledgeCommand(
       h.ctx, h.service, { op: 'images', directory: KB }, depsFor(h, { analyze }),
     );
-    expect(state.ok).toBe(true);
+    expect(state['ok']).toBe(true);
     expect(h.calls[0]?.args).toEqual([KB, '', '', '', { analyze }]);
   });
 
@@ -124,7 +124,7 @@ describe('资料库插件命令事件', () => {
     const state = await handleKnowledgeCommand(
       h.ctx, h.service, { op: 'recommend', directory: KB, path: NOTE, limit: 3 }, depsFor(h),
     );
-    expect(state.ok).toBe(true);
+    expect(state['ok']).toBe(true);
     expect(h.calls[0]?.args).toEqual([NOTE, { directory: KB, limit: 3 }]);
   });
 
@@ -133,7 +133,7 @@ describe('资料库插件命令事件', () => {
     const state = await handleKnowledgeCommand(
       h.ctx, h.service, { op: 'passages', directory: KB, question: '按钮对齐' }, depsFor(h),
     );
-    expect(state.ok).toBe(true);
+    expect(state['ok']).toBe(true);
     expect(h.calls[0]?.args).toEqual([KB, '按钮对齐', 5]);
   });
 
@@ -143,7 +143,7 @@ describe('资料库插件命令事件', () => {
     const state = await handleKnowledgeCommand(
       h.ctx, h.service, { op: 'mcp', command }, depsFor(h),
     );
-    expect(state.ok).toBe(true);
+    expect(state['ok']).toBe(true);
     expect(h.calls[0]?.args).toEqual([command]);
   });
 
@@ -152,9 +152,9 @@ describe('资料库插件命令事件', () => {
     const state = await handleKnowledgeCommand(
       h.ctx, h.service, { op: 'graph', directory: '相对路径' }, depsFor(h),
     );
-    expect(state.ok).toBe(false);
-    expect(state.error).toBe('资料文件夹必须是这台电脑上的完整文件夹位置');
-    expect(lastState(h).error).toBe(state.error);
+    expect(state['ok']).toBe(false);
+    expect(state['error']).toBe('资料文件夹必须是这台电脑上的完整文件夹位置');
+    expect(lastState(h)['error']).toBe(state['error']);
   });
 
   it('目录和设置不一致时回旧文案', async () => {
@@ -163,8 +163,8 @@ describe('资料库插件命令事件', () => {
       h.ctx, h.service, { op: 'graph', directory: KB },
       depsFor(h, { getSettings: async () => ({ values: { 'knowledge.directory': 'C:/别的' } }) }),
     );
-    expect(state.ok).toBe(false);
-    expect(state.error).toBe('资料文件夹和设置里选的文件夹不一致');
+    expect(state['ok']).toBe(false);
+    expect(state['error']).toBe('资料文件夹和设置里选的文件夹不一致');
   });
 
   it('推荐缺笔记路径时回旧文案', async () => {
@@ -172,8 +172,8 @@ describe('资料库插件命令事件', () => {
     const state = await handleKnowledgeCommand(
       h.ctx, h.service, { op: 'recommend', directory: KB }, depsFor(h),
     );
-    expect(state.ok).toBe(false);
-    expect(state.error).toBe('生成推荐需要提供资料文件夹和笔记在这台电脑上的完整位置');
+    expect(state['ok']).toBe(false);
+    expect(state['error']).toBe('生成推荐需要提供资料文件夹和笔记在这台电脑上的完整位置');
   });
 
   it('推荐数量不是数字时回旧文案', async () => {
@@ -181,8 +181,8 @@ describe('资料库插件命令事件', () => {
     const state = await handleKnowledgeCommand(
       h.ctx, h.service, { op: 'recommend', directory: KB, path: NOTE, limit: '3' }, depsFor(h),
     );
-    expect(state.ok).toBe(false);
-    expect(state.error).toBe('推荐数量必须是数字');
+    expect(state['ok']).toBe(false);
+    expect(state['error']).toBe('推荐数量必须是数字');
   });
 
   it('段落检索缺问题时回旧文案', async () => {
@@ -190,8 +190,8 @@ describe('资料库插件命令事件', () => {
     const state = await handleKnowledgeCommand(
       h.ctx, h.service, { op: 'passages', directory: KB }, depsFor(h),
     );
-    expect(state.ok).toBe(false);
-    expect(state.error).toBe('段落检索命令必须给资料文件夹和问题');
+    expect(state['ok']).toBe(false);
+    expect(state['error']).toBe('段落检索命令必须给资料文件夹和问题');
   });
 
   it('段落数量不是数字时回旧文案', async () => {
@@ -199,8 +199,8 @@ describe('资料库插件命令事件', () => {
     const state = await handleKnowledgeCommand(
       h.ctx, h.service, { op: 'passages', directory: KB, question: '按钮', limit: '5' }, depsFor(h),
     );
-    expect(state.ok).toBe(false);
-    expect(state.error).toBe('段落数量必须是数字');
+    expect(state['ok']).toBe(false);
+    expect(state['error']).toBe('段落数量必须是数字');
   });
 
   it('不认识的 op 回旧文案', async () => {
@@ -208,8 +208,8 @@ describe('资料库插件命令事件', () => {
     const state = await handleKnowledgeCommand(
       h.ctx, h.service, { op: 'unknown' }, depsFor(h),
     );
-    expect(state.ok).toBe(false);
-    expect(state.error).toBe('知识命令格式不对');
+    expect(state['ok']).toBe(false);
+    expect(state['error']).toBe('知识命令格式不对');
   });
 
   it('插件入口注册命令监听器并在卸载时解绑', async () => {

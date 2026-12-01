@@ -7,6 +7,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { createPluginCapabilities } from '../../apps/base/src/kernel/capabilities';
 
 const PLUGIN_DIR = fileURLToPath(new URL('../../plugins/gemini-bridge/', import.meta.url));
+const bridgeIndexUrl = new URL('../../plugins/gemini-bridge/server/index.mjs', import.meta.url).href;
 const BOOTSTRAP_FILE = join(PLUGIN_DIR, 'extension', 'src', 'bootstrap.js');
 /** 插件私有数据目录只用来定 scope 边界，放系统临时目录，跑完删掉。 */
 const DATA_DIR = mkdtempSync(join(tmpdir(), 'gemini-bridge-unit-'));
@@ -124,11 +125,16 @@ function readBridge(): BridgeInfo {
   if (urlMatch === null || tokenMatch === null) {
     throw new Error('引导文件格式不对：读不出地址或口令');
   }
-  return { url: urlMatch[1], token: tokenMatch[1] };
+  const url = urlMatch[1];
+  const token = tokenMatch[1];
+  if (url === undefined || token === undefined) {
+    throw new Error('引导文件格式不对：读不出地址或口令');
+  }
+  return { url, token };
 }
 
 async function applyPlugin(pluginDir = PLUGIN_DIR): Promise<Applied> {
-  const mod = (await import('../../plugins/gemini-bridge/server/index.mjs')) as BridgeModule;
+  const mod = (await import(bridgeIndexUrl)) as BridgeModule;
   const provided = new Map<string, unknown>();
   const resources = {
     // 基座下发插件目录：引导文件的位置按它算，不按服务端文件所在位置算。
@@ -515,7 +521,7 @@ function sendStatus(harness: EventBus, requestId: string): Record<string, unknow
   harness.send('gemini-bridge/command', { op: 'status', requestId });
   const found = statusReceipts(harness).filter((r) => r['requestId'] === requestId);
   if (found.length === 0) throw new Error('没收到 status 回执：' + requestId);
-  return found[found.length - 1];
+  return found[found.length - 1]!;
 }
 
 /** 等异步读盘/写盘落地后的状态值。 */
@@ -536,7 +542,7 @@ async function waitStatus(
 
 /** 等「连上过」标记落盘，用于验证重启后仍认得。 */
 async function waitConnectedFlag(timeoutMs = 2000): Promise<void> {
-  const mod = (await import('../../plugins/gemini-bridge/server/index.mjs')) as {
+  const mod = (await import(bridgeIndexUrl)) as {
     CONNECTED_FILE: string;
   };
   const file = join(DATA_DIR, mod.CONNECTED_FILE);
@@ -680,7 +686,7 @@ interface BootstrapPaths {
 
 /** 只调路径计算函数：打包版那条路不能真去写 asar。 */
 async function bootstrapPathsOf(pluginDir: string): Promise<BootstrapPaths> {
-  const mod = (await import('../../plugins/gemini-bridge/server/index.mjs')) as {
+  const mod = (await import(bridgeIndexUrl)) as {
     bootstrapPaths: (dir: string) => BootstrapPaths;
   };
   return mod.bootstrapPaths(pluginDir);

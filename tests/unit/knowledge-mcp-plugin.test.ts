@@ -1,7 +1,26 @@
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { handleKnowledgeMcp, READ_MAX_LINES, type KnowledgeMcpDeps } from '../../plugins/knowledge/server/knowledge-mcp.mjs';
-import type { KnowledgeGraph } from '../../plugins/knowledge/server/knowledge-search.mjs';
+type KnowledgeGraph = {
+  nodes: { id: string; title: string; path: string; text: string; links: string[] }[];
+  links: unknown[];
+};
+
+type KnowledgeMcpDeps = {
+  directory: () => Promise<string | null>;
+  graph: () => Promise<KnowledgeGraph>;
+  search: (directory: string, question: string, limit: number) => Promise<Record<string, unknown>>;
+  validate: (directory: string, node: string) => Promise<string>;
+  readFile: () => Promise<string>;
+  platform?: string;
+};
+const mcpUrl = new URL('../../plugins/knowledge/server/knowledge-mcp.mjs', import.meta.url).href;
+const { handleKnowledgeMcp, READ_MAX_LINES } = (await import(mcpUrl)) as unknown as {
+  READ_MAX_LINES: number;
+  handleKnowledgeMcp: (
+    command: Record<string, unknown>,
+    deps: KnowledgeMcpDeps,
+  ) => Promise<Record<string, unknown>>;
+};
 
 const DIR = join('D:', '知识');
 const NOTE = join(DIR, '记忆', '界面.md');

@@ -11,10 +11,9 @@ import {
   controlledFileCommand,
   messageOf,
 } from '@host';
+import { linkOf, type GeminiLink } from './link';
 
-/** 五种状态各对应设置页一句状态文字；checking 是还没收到插件回话。 */
-export type GeminiLink =
-  'checking' | 'never' | 'disconnected' | 'connected' | 'not-logged-in' | 'page-error';
+export type { GeminiLink } from './link';
 
 export interface ConnectionState {
   readonly link: GeminiLink;
@@ -31,15 +30,6 @@ export const EXTENSIONS_PAGE = 'chrome://extensions';
 
 function asText(value: unknown): string {
   return typeof value === 'string' ? value : '';
-}
-
-/** 有问题先报问题（没登录、页面出错），没问题再按连没连上分。 */
-export function linkOf(connection: string, problem: string): GeminiLink {
-  if (problem === 'not-logged-in') return 'not-logged-in';
-  if (problem === 'page-error') return 'page-error';
-  if (connection === 'connected') return 'connected';
-  if (connection === 'disconnected') return 'disconnected';
-  return 'never';
 }
 
 const EMPTY_STORE: StoreApi<ConnectionState> = createStore<ConnectionState>(() => EMPTY);

@@ -141,7 +141,7 @@ describe('风没开时的任务中心', () => {
           },
         },
       });
-    });
+    }, 'run-1');
     expect(sent).toEqual(['a', 'b']);
     expect(result).toEqual({ done: 1, left: 2 });
     const again = await replayTaskCenterJournal(settings, (command) => {
@@ -153,14 +153,14 @@ describe('风没开时的任务中心', () => {
           },
         },
       });
-    });
+    }, 'run-2');
     expect(again).toEqual({ done: 2, left: 0 });
     expect(existsSync(join(settings, TASK_CENTER_JOURNAL_FILE))).toBe(false);
   });
 
   it('没有待写文件就什么都不做', async () => {
     const { settings } = dataDir();
-    expect(await replayTaskCenterJournal(settings, () => Promise.resolve(null))).toEqual({
+    expect(await replayTaskCenterJournal(settings, () => Promise.resolve(null), 'run-3')).toEqual({
       done: 0,
       left: 0,
     });

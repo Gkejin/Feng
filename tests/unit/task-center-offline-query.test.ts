@@ -189,7 +189,7 @@ describe('风没开时 query_task 也查得到', () => {
     );
     const { isError, value } = await query(server, 't-online');
     expect(isError).toBe(false);
-    expect(value.pending).toBeUndefined();
-    expect(value.note).toBeUndefined();
+    expect(value['pending']).toBeUndefined();
+    expect(value['note']).toBeUndefined();
   });
 });
