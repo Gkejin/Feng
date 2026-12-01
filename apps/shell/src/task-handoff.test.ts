@@ -121,8 +121,8 @@ describe('相关记忆', () => {
 
   it('没找到、没设知识目录，都写一句为什么', () => {
     expect(relatedMemoryMarkdown({ passages: [] })).toContain('没找到和这件活相关的段落');
-    expect(relatedMemoryMarkdown({ problem: '设置里还没选知识目录' })).toContain(
-      '没找相关记忆：设置里还没选知识目录',
+    expect(relatedMemoryMarkdown({ problem: '设置里还没选资料文件夹' })).toContain(
+      '没找相关记忆：设置里还没选资料文件夹',
     );
   });
 });

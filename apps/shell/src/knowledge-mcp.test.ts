@@ -67,7 +67,7 @@ describe('各家 AI 搜索笔记', () => {
     const fake = deps({ directory: () => Promise.resolve(null) });
     await expect(
       handleKnowledgeMcp({ type: 'knowledge', op: 'search', question: '按钮' }, fake.value),
-    ).rejects.toThrow('还没在风的设置里选知识目录');
+    ).rejects.toThrow('还没在风的设置里选资料文件夹');
   });
 });
 

@@ -124,12 +124,12 @@ export type RelatedMemory =
 export function relatedMemoryMarkdown(related: RelatedMemory): string {
   if ('problem' in related) return `# 相关记忆\n\n没找相关记忆：${related.problem}\n`;
   if (related.passages.length === 0) {
-    return '# 相关记忆\n\n知识目录里没找到和这件活相关的段落。\n';
+    return '# 相关记忆\n\n资料文件夹里没找到和这件活相关的段落。\n';
   }
   return [
     '# 相关记忆',
     '',
-    `按任务标题和要做成什么，在知识目录里找到 ${related.passages.length} 段，最相关的排前面。`,
+    `按任务标题和要做成什么，在资料文件夹里找到 ${related.passages.length} 段，最相关的排前面。`,
     '',
     ...related.passages.flatMap((item) => [
       `## ${item.file} 第 ${item.startLine}–${item.endLine} 行${item.heading === '' ? '' : ` · ${item.heading}`}`,

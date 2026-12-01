@@ -56,7 +56,7 @@ export async function handleKnowledgeMcp(
 ): Promise<Record<string, unknown>> {
   const directory = await deps.directory();
   if (directory === null) {
-    throw new Error('用户还没在风的设置里选知识目录，查不了笔记');
+    throw new Error('用户还没在风的设置里选资料文件夹，查不了笔记');
   }
   if (command.op === 'search') {
     const found = await deps.search(directory, command.question, command.limit ?? SEARCH_DEFAULT);
@@ -78,7 +78,7 @@ export async function handleKnowledgeMcp(
   const graph = await deps.graph(directory);
   const node = graph.nodes.find((item) => samePath(item.path, wanted, platform));
   if (node === undefined) {
-    throw new Error(`知识目录里没有 ${command.file}：先用搜索笔记找到它，再照返回的 file 读`);
+    throw new Error(`资料文件夹里没有 ${command.file}：先用搜索笔记找到它，再照返回的 file 读`);
   }
   const lines = (await deps.readFile(await deps.validate(directory, node.path))).split(/\r?\n/u);
   const total = lines.length;

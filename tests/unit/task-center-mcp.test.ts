@@ -217,13 +217,13 @@ describe('搜索笔记、读原文', () => {
     expect(reply.result!.content[0]!.text).toContain('查不了知识库');
   });
 
-  it('外壳答不了（比如没选知识目录）就把原因照实交回', async () => {
+  it('外壳答不了（比如没选资料文件夹）就把原因照实交回', async () => {
     const server = await ready({
       sendCommand: () => Promise.resolve({}),
-      knowledge: () => Promise.reject(new Error('用户还没在风的设置里选知识目录，查不了笔记')),
+      knowledge: () => Promise.reject(new Error('用户还没在风的设置里选资料文件夹，查不了笔记')),
     });
     const reply = await call(server, 'knowledge_search', { question: '按钮' });
     expect(reply.result?.isError).toBe(true);
-    expect(reply.result!.content[0]!.text).toContain('还没在风的设置里选知识目录');
+    expect(reply.result!.content[0]!.text).toContain('还没在风的设置里选资料文件夹');
   });
 });

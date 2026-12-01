@@ -1489,14 +1489,14 @@ ipcMain.handle(HOST_KNOWLEDGE_COMMAND_CHANNEL, async (event, payload: unknown) =
     typeof payload['directory'] !== 'string' ||
     !isAbsolute(payload['directory'])
   ) {
-    throw new Error('知识目录必须是本机绝对路径');
+    throw new Error('资料文件夹必须是本机绝对路径');
   }
   const directory = payload['directory'];
   const handshake = requireHandshake();
   const settings = await getSettings(handshake.port, handshake.token);
   const allowed = settings.values['knowledge.directory'];
   if (typeof allowed !== 'string') {
-    throw new Error('知识目录和设置里的目录不一致');
+    throw new Error('资料文件夹和设置里的目录不一致');
   }
   const allowedPath = resolve(allowed);
   const requestedPath = resolve(directory);
@@ -1505,7 +1505,7 @@ ipcMain.handle(HOST_KNOWLEDGE_COMMAND_CHANNEL, async (event, payload: unknown) =
       ? allowedPath.toLocaleLowerCase() !== requestedPath.toLocaleLowerCase()
       : allowedPath !== requestedPath
   ) {
-    throw new Error('知识目录和设置里的目录不一致');
+    throw new Error('资料文件夹和设置里的目录不一致');
   }
   if (payload['op'] === 'graph') return await getKnowledgeGraph(directory);
   if (payload['op'] === 'images') {
@@ -1536,7 +1536,7 @@ ipcMain.handle(HOST_KNOWLEDGE_RECOMMEND_CHANNEL, async (event, payload: unknown)
     typeof payload['path'] !== 'string' ||
     !isAbsolute(payload['path'])
   ) {
-    throw new Error('推荐命令必须给知识目录和笔记的本机绝对路径');
+    throw new Error('推荐命令必须给资料文件夹和笔记的本机绝对路径');
   }
   const limit = payload['limit'];
   if (limit !== undefined && typeof limit !== 'number') {
@@ -1547,7 +1547,7 @@ ipcMain.handle(HOST_KNOWLEDGE_RECOMMEND_CHANNEL, async (event, payload: unknown)
   const settings = await getSettings(handshake.port, handshake.token);
   const allowed = settings.values['knowledge.directory'];
   if (typeof allowed !== 'string') {
-    throw new Error('知识目录和设置里的目录不一致');
+    throw new Error('资料文件夹和设置里的目录不一致');
   }
   const allowedPath = resolve(allowed);
   const requestedPath = resolve(directory);
@@ -1556,7 +1556,7 @@ ipcMain.handle(HOST_KNOWLEDGE_RECOMMEND_CHANNEL, async (event, payload: unknown)
       ? allowedPath.toLocaleLowerCase() !== requestedPath.toLocaleLowerCase()
       : allowedPath !== requestedPath
   ) {
-    throw new Error('知识目录和设置里的目录不一致');
+    throw new Error('资料文件夹和设置里的目录不一致');
   }
   const graph = await getKnowledgeGraph(directory);
   return await recommendRelatedNotes(payload['path'], {
@@ -1576,7 +1576,7 @@ ipcMain.handle(HOST_KNOWLEDGE_PASSAGES_CHANNEL, async (event, payload: unknown) 
     !isAbsolute(payload['directory']) ||
     typeof payload['question'] !== 'string'
   ) {
-    throw new Error('段落检索命令必须给知识目录和问题');
+    throw new Error('段落检索命令必须给资料文件夹和问题');
   }
   const limit = payload['limit'];
   if (limit !== undefined && typeof limit !== 'number') {
@@ -1587,7 +1587,7 @@ ipcMain.handle(HOST_KNOWLEDGE_PASSAGES_CHANNEL, async (event, payload: unknown) 
   const settings = await getSettings(handshake.port, handshake.token);
   const allowed = settings.values['knowledge.directory'];
   if (typeof allowed !== 'string') {
-    throw new Error('知识目录和设置里的目录不一致');
+    throw new Error('资料文件夹和设置里的目录不一致');
   }
   const allowedPath = resolve(allowed);
   const requestedPath = resolve(directory);
@@ -1596,7 +1596,7 @@ ipcMain.handle(HOST_KNOWLEDGE_PASSAGES_CHANNEL, async (event, payload: unknown) 
       ? allowedPath.toLocaleLowerCase() !== requestedPath.toLocaleLowerCase()
       : allowedPath !== requestedPath
   ) {
-    throw new Error('知识目录和设置里的目录不一致');
+    throw new Error('资料文件夹和设置里的目录不一致');
   }
   return await findPassages(directory, payload['question'], settings.values, limit ?? 5);
 });
@@ -1751,7 +1751,7 @@ const knowledgeMcpDeps: KnowledgeMcpDeps = {
 /** 交接包里的相关记忆：拿任务标题和要做成什么，去设置里的知识目录按词、按意思找 8 段。 */
 async function relatedMemory(task: Record<string, unknown>, title: string): Promise<RelatedMemory> {
   const { directory, values } = await settingsKnowledgeDirectory();
-  if (directory === null) return { problem: '设置里还没选知识目录' };
+  if (directory === null) return { problem: '设置里还没选资料文件夹' };
   const goal = typeof task['goal'] === 'string' ? task['goal'] : '';
   try {
     const found = await findPassages(directory, `${title}\n${goal}`, values, 8);

@@ -78,6 +78,12 @@ const colorLabel = (value: string): string => (value === '' ? '—' : value);
 
 const styleLabel = (value: string): string => (value === '' ? '—' : value);
 
+/** 路径最后一级的文件夹名；盘符根目录（D:\）原样给。 */
+function folderName(path: string): string {
+  const parts = path.split(/[\\/]+/).filter((part) => part !== '');
+  return parts.length <= 1 ? path : (parts[parts.length - 1] ?? path);
+}
+
 /** onNavigate：从资料库跳去别处（比如管家对话）时，由外面关掉资料库。 */
 export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => void } = {}) {
   const [directory, setDirectory] = useState('');
@@ -165,7 +171,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
       });
       setNotice(result.ok ? done : `没做成：${result.reason ?? '原因不明'}`);
     } catch {
-      setNotice('操作没做成，请确认文件还在知识目录里');
+      setNotice('操作没做成，请确认文件还在资料文件夹里');
     }
   };
 
@@ -232,19 +238,14 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
   return (
     <section className="knowledge-center" data-testid="knowledge-center">
       <div className="knowledge-directory">
-        <label className="knowledge-directory-label" htmlFor="knowledge-directory-input">
-          资料文件夹
-        </label>
         <div className="knowledge-directory-row">
-          <input
-            id="knowledge-directory-input"
-            className="settings-control"
-            value={directory}
-            onChange={(event) => setDirectory(event.target.value)}
-            placeholder="还没选文件夹"
-          />
+          <span className="knowledge-directory-label">资料文件夹</span>
+          {/* 只显示文件夹名，整条路径悬停看；换文件夹走系统选择窗口，不让人手敲路径。 */}
+          <span className="knowledge-directory-name" title={directory} data-path={directory}>
+            {directory === '' ? '还没选文件夹' : folderName(directory)}
+          </span>
           <button type="button" className="ctl" onClick={() => void pickDirectory()}>
-            选择文件夹
+            {directory === '' ? '选择文件夹' : '换一个文件夹'}
           </button>
         </div>
       </div>

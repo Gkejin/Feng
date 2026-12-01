@@ -424,7 +424,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     group: '知识',
     kind: 'string',
     defaultValue: '',
-    aliases: ['知识库目录', '笔记目录', '图片目录'],
+    aliases: ['资料文件夹', '知识库目录', '知识目录', '笔记目录', '图片目录'],
     description: '只读知识笔记和图片',
   },
   {

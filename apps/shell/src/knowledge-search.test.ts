@@ -220,7 +220,7 @@ describe('recommendRelatedNotes', () => {
     });
     expect(results.map((item) => item.path)).toEqual([key('重叠多.md'), key('重叠少.md')]);
     expect(results.map((item) => item.score)).toEqual([51, 38]);
-    expect(results[0]!.reasons).toEqual(['共同的词：发布、接口、设计', '都在知识目录最外层']);
+    expect(results[0]!.reasons).toEqual(['共同的词：发布、接口、设计', '都在资料文件夹最外层']);
   });
 
   it('中英文常用虚词不参与词项重叠', async () => {
@@ -283,7 +283,7 @@ describe('recommendRelatedNotes', () => {
         graph,
         realpath: dependencies.realpath,
       }),
-    ).rejects.toThrow('不在知识目录里');
+    ).rejects.toThrow('不在资料文件夹里');
     await expect(
       recommendRelatedNotes(key('不存在.md'), {
         directory: ROOT,
@@ -706,7 +706,7 @@ describe('createKnowledgeFileValidator', () => {
     await expect(validator('相对/红.png')).rejects.toThrow('绝对路径');
     await expect(validator(key('知识/别的.png'))).rejects.toThrow('不在知识索引里');
     await expect(validator(key('知识/链接.png'))).rejects.toThrow('符号链接');
-    await expect(validator(key('知识/外面.png'))).rejects.toThrow('不在知识目录里');
+    await expect(validator(key('知识/外面.png'))).rejects.toThrow('不在资料文件夹里');
     await expect(validator(key('知识/红.png'))).resolves.toBe(key('知识/红.png'));
   });
 

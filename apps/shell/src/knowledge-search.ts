@@ -472,7 +472,7 @@ export async function recommendRelatedNotes(
   } catch {
     throw new Error('笔记路径不存在');
   }
-  if (!inside(root, actual)) throw new Error('笔记路径不在知识目录里');
+  if (!inside(root, actual)) throw new Error('笔记路径不在资料文件夹里');
   const source = options.graph.nodes.find((node) => node.path === actual);
   if (!source) throw new Error('笔记不在知识扫描结果里');
   const limit = options.limit ?? 5;
@@ -523,7 +523,7 @@ export async function recommendRelatedNotes(
     }
     if (sameFolder) {
       const folder = portable(relative(root, dirname(source.path)));
-      reasons.push(folder === '' ? '都在知识目录最外层' : `在同一个文件夹：${folder}`);
+      reasons.push(folder === '' ? '都在资料文件夹最外层' : `在同一个文件夹：${folder}`);
     }
     results.push({ path: candidate.path, title: candidate.title, score, reasons });
   }
@@ -1063,7 +1063,7 @@ export function createKnowledgeFileValidator(
   const lstat = dependencies.lstat ?? fsLstat;
   return async (id: string): Promise<string> => {
     const directory = source.directory().trim();
-    if (directory === '') throw new Error('还没搜过知识目录，请先在资料库搜索一次');
+    if (directory === '') throw new Error('还没搜过资料文件夹，请先在资料库搜索一次');
     if (!isAbsolute(id)) throw new Error('文件标识不是本机绝对路径');
     if (!source.indexed().has(id)) throw new Error('文件不在知识索引里，请重新搜索后再操作');
     let link: { isSymbolicLink(): boolean };
@@ -1077,7 +1077,7 @@ export function createKnowledgeFileValidator(
     try {
       root = await realpath(directory);
     } catch {
-      throw new Error('知识目录读不了，先确认设置里的目录还在');
+      throw new Error('资料文件夹读不了，先确认设置里的目录还在');
     }
     let actual: string;
     try {
@@ -1085,7 +1085,7 @@ export function createKnowledgeFileValidator(
     } catch {
       throw new Error('文件已不存在或读不了');
     }
-    if (!inside(root, actual)) throw new Error('文件不在知识目录里，不允许操作');
+    if (!inside(root, actual)) throw new Error('文件不在资料文件夹里，不允许操作');
     return actual;
   };
 }

@@ -1,6 +1,6 @@
 // 覆盖：apps/ui/src/components/status apps/知识库
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { launchApp, reviewShots } from './helpers/appWindow';
 import { makeFengHome } from './helpers/fengHome';
@@ -41,7 +41,9 @@ test('资料库关联笔记、按颜色搜图，缩略图与受控文件动作�
     const panel = page.getByTestId('knowledge-center');
     await expect(panel).toBeVisible();
     await panel.getByRole('button', { name: '选择文件夹' }).click();
-    await expect(panel.getByLabel('资料文件夹')).toHaveValue(directory);
+    const folder = panel.locator('.knowledge-directory-name');
+    await expect(folder).toHaveAttribute('data-path', directory);
+    await expect(folder).toHaveText(basename(directory));
     await expect
       .poll(() =>
         page.evaluate(
