@@ -1,3 +1,4 @@
+export declare const SMOKE_E2E: readonly string[];
 export function e2eUnitOf(file: string): string;
 export function selectE2e(
   changed: readonly string[],

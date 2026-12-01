@@ -25,6 +25,8 @@ const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.mjs', '.js', '.cjs']
 /** 这些目录里不是给人读的源码：依赖、产物、测试、运行时数据、风执行器的会话和技能。 */
 const SKIP_DIRS = new Set([
   'node_modules',
+  // 「Magpie 智能体」插件按本机路径现写，不进仓库。
+  'Magpie插件',
   'dist',
   '.cache',
   'coverage',

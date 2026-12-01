@@ -28,19 +28,22 @@ describe('出发布只跑受影响的测试', () => {
     expect(e2eUnitOf('没见过的/文件.txt')).toBe('all');
   });
 
-  it('只改一个插件：跑登记了它的和登记「全部」的', () => {
-    expect(selectE2e(['plugins/task-board/state.mjs'], declarations)).toEqual({
-      all: false,
-      specs: ['tests/e2e/smoke.spec.ts', 'tests/e2e/task-center.spec.ts'],
-    });
+  it('只改一个插件：跑登记了它的和冒烟组，登记「全部」但不在冒烟组的不跑', () => {
+    const picked = selectE2e(['plugins/task-board/state.mjs'], declarations);
+    expect(picked.all).toBe(false);
+    expect(picked.specs).toContain('tests/e2e/task-center.spec.ts');
+    expect(picked.specs).not.toContain('tests/e2e/smoke.spec.ts');
   });
 
-  it('改了测试文件本身就跑它；只改文档一条都不跑；改到外壳全跑', () => {
+  it('改了测试文件本身就跑它；只改文档一条都不跑；改到外壳只跑冒烟组', () => {
     expect(selectE2e(['tests/e2e/reading.spec.ts'], declarations).specs).toContain(
       'tests/e2e/reading.spec.ts',
     );
     expect(selectE2e(['README.md'], declarations)).toEqual({ all: false, specs: [] });
-    expect(selectE2e(['apps/shell/main.ts', 'README.md'], declarations).all).toBe(true);
+    // 改到外壳也不全跑：本机只跑冒烟组，全量在 GitHub 上跑。
+    const core = selectE2e(['apps/shell/main.ts', 'README.md'], declarations);
+    expect(core.all).toBe(false);
+    expect(core.specs).not.toContain('tests/e2e/reading.spec.ts');
   });
 
   it('改到配置、脚本、清单这类单测不靠 import 读到的，单测全跑', () => {

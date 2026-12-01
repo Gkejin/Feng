@@ -2,8 +2,9 @@
 /**
  * 出发布的整轮检查：只跑这次改动影响到的测试。
  * 类型、规范、编译每次全跑（几分钟）；单测用 vitest --changed 顺着 import 找；端到端按每份测试文件第一行「// 覆盖：」选。
- * 起点是上一次出发布的提交（「发布」里更新清单记着），这之后的改动都算。起点找不到、改到人人都用的部分（内核、外壳、
- * 契约、配置……）或认不出的文件，就全跑。漏跑的由推到 GitHub 后的全量检查兜底。
+ * 起点是上一次出发布的提交（「发布」里更新清单记着），这之后的改动都算。本机从不全跑端到端（用户 2026-12-01：
+ * 「我说了多少次，禁止这样」）：改到人人都用的部分（内核、外壳、契约、配置……）只加跑一小组冒烟用例 SMOKE_E2E，
+ * 登记「全部」的用例也只在冒烟组里的才跑。全量交给推到 GitHub 后的自动检查。
  * 用法：node scripts/affected-checks.mjs [--全部]；node scripts/affected-checks.mjs --只查登记（lint 用：每份端到端都登记了覆盖）。
  */
 import { spawnSync } from 'node:child_process';
@@ -15,6 +16,14 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const E2E_DIR = 'tests/e2e';
 const DECLARATION = /^\/\/ 覆盖：(.+)$/u;
 const ALL = '全部';
+/** 有改动就跑的冒烟组：插件都起得来、主界面布局、对话、执行条、设置页。全量只在 GitHub 上跑。 */
+export const SMOKE_E2E = [
+  'tests/e2e/all-plugins-start.spec.ts',
+  'tests/e2e/layout.spec.ts',
+  'tests/e2e/m8-s24.spec.ts',
+  'tests/e2e/m6-s19-execution.spec.ts',
+  'tests/e2e/settings-skeleton.spec.ts',
+];
 
 /** 人人都用的插件：改了它们，哪条端到端都可能受影响。 */
 const CORE_PLUGINS = new Set([
@@ -85,12 +94,13 @@ export function e2eUnitOf(file) {
  */
 export function selectE2e(changed, declarations) {
   const units = new Set(changed.map(e2eUnitOf).filter((unit) => unit !== 'none'));
-  if (units.has('all')) return { all: true, specs: [] };
   if (units.size === 0) return { all: false, specs: [] };
   const specs = [...declarations]
     .filter(
       ([spec, covers]) =>
-        units.has(spec) || covers === ALL || covers.some((prefix) => units.has(prefix)),
+        units.has(spec) ||
+        SMOKE_E2E.includes(spec) ||
+        (covers !== ALL && covers.some((prefix) => units.has(prefix))),
     )
     .map(([spec]) => spec)
     .sort();
@@ -191,15 +201,16 @@ function main() {
   const base = process.argv.includes('--全部') ? null : lastReleaseCommit();
   const changed = base === null ? null : changedSince(base);
   const fullUnit = changed === null || needsFullUnit(changed);
-  const e2e = changed === null ? { all: true, specs: [] } : selectE2e(changed, declarations);
+  const e2e =
+    changed === null ? { all: false, specs: [...SMOKE_E2E] } : selectE2e(changed, declarations);
   console.log(
     base === null
-      ? '起点：找不到上一次出发布的提交，全跑'
+      ? '起点：找不到上一次出发布的提交，单测全跑、端到端只跑冒烟组'
       : `起点：上一次出发布 ${base.slice(0, 7)}，之后改了 ${changed?.length ?? 0} 个文件`,
   );
   console.log(`单测：${fullUnit ? '全跑（带覆盖率门槛）' : '只跑受影响的'}`);
   console.log(
-    `端到端：${e2e.all ? '全跑' : e2e.specs.length === 0 ? '不用跑' : `跑 ${e2e.specs.length} 份：${e2e.specs.join('、')}`}`,
+    `端到端：${e2e.specs.length === 0 ? '不用跑' : `跑 ${e2e.specs.length} 份：${e2e.specs.join('、')}`}`,
   );
 
   run('pnpm', ['run', 'typecheck']);
@@ -216,8 +227,7 @@ function main() {
       '--passWithNoTests',
     ]);
   run('pnpm', ['run', 'build']);
-  if (e2e.all) run('playwright', ['test', '--config', 'config/playwright.config.ts']);
-  else if (e2e.specs.length > 0)
+  if (e2e.specs.length > 0)
     run('playwright', ['test', '--config', 'config/playwright.config.ts', ...e2e.specs]);
 }
 

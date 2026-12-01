@@ -18,6 +18,8 @@ const SKIP_DIRS = new Set([
   '运行数据',
   'sessions',
   '发布',
+  // 「Magpie 智能体」插件按本机路径现写，不进仓库（.gitignore 忽略）。
+  'Magpie插件',
 ]);
 
 function isPrivateDrivePath(value) {
