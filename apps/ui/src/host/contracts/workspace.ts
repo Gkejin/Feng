@@ -1,5 +1,5 @@
 /**
- * 群工作区服务（群插件提供）：群、会话、时间线、在回话的成员，加上发话、停止、翻页。
+ * 群工作区服务（群插件提供）：群、对话、时间线、在回话的成员，加上发话、停止、翻页。
  * 对话插件必需它；审批插件拿它查群名、成员名，没有也能画。
  */
 import { useMemo } from 'react';
@@ -29,15 +29,15 @@ export interface SessionView {
   readonly title: string;
   readonly archived: boolean;
   readonly updatedAt: number;
-  /** S24：归档时刻；老会话没有这项，退回 updatedAt 排序。 */
+  /** S24：归档时刻；老对话没有这项，退回 updatedAt 排序。 */
   readonly archivedAt?: number;
   /** 进「最近删除」的时刻；没删就没有这项。 */
   readonly deletedAt?: number;
-  /** 分叉、旁问分出来的会话：从哪个会话分出来的。 */
+  /** 分叉、旁问分出来的对话：从哪个对话分出来的。 */
   readonly sourceSessionId?: string;
 }
 
-/** 全文搜索命中的一句：在哪个会话、哪条消息，命中处前后各留一小段原文。 */
+/** 全文搜索命中的一句：在哪个对话、哪条消息，命中处前后各留一小段原文。 */
 export interface MessageMatch {
   readonly sessionId: string;
   readonly messageId: string;
@@ -79,7 +79,7 @@ export interface QueuedMessage {
   readonly text: string;
 }
 
-/** 输入框里还没发的话：正文和附件，按会话各存一份，重启后还在。 */
+/** 输入框里还没发的话：正文和附件，按对话各存一份，重启后还在。 */
 export interface ComposerDraft {
   readonly text: string;
   readonly attachments: readonly Attachment[];
@@ -95,9 +95,9 @@ export interface WorkspaceData {
   readonly sessions: readonly SessionView[];
   readonly availableMembers: readonly MemberOption[];
   readonly timelines: Readonly<Record<string, TimelineState>>;
-  /** 群会话号 → 还在回话的成员。 */
+  /** 群对话号 → 还在回话的成员。 */
   readonly running: Readonly<Record<string, readonly string[]>>;
-  /** 群会话号 → 排队等发的话，先发的在前。 */
+  /** 群对话号 → 排队等发的话，先发的在前。 */
   readonly queues: Readonly<Record<string, readonly QueuedMessage[]>>;
   /** 草稿的键（见 draftKeyOf）→ 输入框里没发的话；以界面为准，后端只在界面头一回看到这个键时给存着的那份。 */
   readonly drafts: Readonly<Record<string, ComposerDraft>>;
@@ -108,13 +108,13 @@ export interface WorkspaceData {
   /** 最近一次恢复提示；不自动消失，由用户关上。 */
   readonly memberNotice: MemberPauseNotice | null;
   readonly sendError: string;
-  /** S24：正在看哪个会话（含已归档、临时新会话）；空串表示跟随群内最近未归档会话。 */
+  /** S24：正在看哪个对话（含已归档、临时新对话）；空串表示跟随群内最近未归档对话。 */
   readonly activeSessionId: string;
-  /** S24：按标题搜到的会话（含已归档），空数组表示没在搜。 */
+  /** S24：按标题搜到的对话（含已归档），空数组表示没在搜。 */
   readonly matches: readonly SessionView[];
   /** 同一个搜索词在消息正文里命中的句子，最近的在前；空数组表示没在搜或没命中。 */
   readonly messageMatches: readonly MessageMatch[];
-  /** S24：有一行还没发出第一句的临时新会话。 */
+  /** S24：有一行还没发出第一句的临时新对话。 */
   readonly newSessionPending: boolean;
 }
 
@@ -140,7 +140,7 @@ export const EMPTY_WORKSPACE: WorkspaceData = {
 
 export interface WorkspaceService {
   readonly store: ReadonlyStore<WorkspaceData>;
-  /** 在中栏正在看的会话里说一句话（临时新会话就新开一个）；发不出去时原因记进 sendError，返回 false。 */
+  /** 在中栏正在看的对话里说一句话（临时新对话就新开一个）；发不出去时原因记进 sendError，返回 false。 */
   readonly send: (body: string) => Promise<boolean>;
   /** 有成员在回话时排一句，成员都回完了按顺序自动发；排的那一刻没人在回话就直接发。 */
   readonly enqueue: (body: string) => Promise<boolean>;
@@ -157,9 +157,9 @@ export interface WorkspaceService {
   /** S29c：只暂停这个成员；恢复不自动重启，提示由后端带回来。 */
   readonly pauseMember: (memberId: string) => Promise<void>;
   readonly resumeMember: (memberId: string) => Promise<void>;
-  /** 从这句（含）往前的对话复制出一个新会话，停到新会话上；成员头一句话会带上这段前情。返回新会话编号。 */
+  /** 从这句（含）往前的对话复制出一个新对话，停到新对话上；成员头一句话会带上这段前情。返回新对话编号。 */
   readonly fork: (sessionId: string, fromMessageId: string) => Promise<string>;
-  /** 旁问：分出一个新会话去问这一句，这个会话不动；停到新会话上。 */
+  /** 旁问：分出一个新对话去问这一句，这个对话不动；停到新对话上。 */
   readonly askAside: (sessionId: string, question: string) => Promise<boolean>;
   /** 往上翻：按游标要更早的一页。 */
   readonly loadOlder: (sessionId: string) => Promise<void>;
@@ -172,7 +172,7 @@ export const EMPTY_WORKSPACE_STORE: ReadonlyStore<WorkspaceData> = createStore(
   () => EMPTY_WORKSPACE,
 );
 
-/** 群当前的会话：没归档的里面最近有动静的那个；还没说过话就是空串，第一句话会新开一个。 */
+/** 群当前的对话：没归档的里面最近有动静的那个；还没说过话就是空串，第一句话会新开一个。 */
 export function currentSessionId(data: WorkspaceData, groupId: string): string {
   let best: SessionView | null = null;
   for (const session of data.sessions) {
@@ -186,13 +186,13 @@ export function currentSessionId(data: WorkspaceData, groupId: string): string {
   return best?.id ?? '';
 }
 
-/** 草稿的键：有会话号用会话号；还没发第一句的新会话用「new:群编号」，和群后端同一个写法。 */
+/** 草稿的键：有对话号用对话号；还没发第一句的新对话用「new:群编号」，和群后端同一个写法。 */
 export function draftKeyOf(sessionId: string, groupId: string): string {
   if (sessionId !== '') return sessionId;
   return groupId === '' ? '' : 'new:' + groupId;
 }
 
-/** S24：中栏正在看哪个会话。临时新会话返回空串；否则用显式选中的，没选中就跟随群内最近未归档会话。 */
+/** S24：中栏正在看哪个对话。临时新对话返回空串；否则用显式选中的，没选中就跟随群内最近未归档对话。 */
 export function shownSessionId(data: WorkspaceData): string {
   if (data.newSessionPending) {
     return '';

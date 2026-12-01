@@ -47,7 +47,7 @@ async function dispatch(
   );
 }
 
-test('U15 接手提示跨群跳到上一位的目标会话', async () => {
+test('U15 接手提示跨群跳到上一位的目标对话', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
@@ -61,7 +61,7 @@ test('U15 接手提示跨群跳到上一位的目标会话', async () => {
       sessionId: 'u15-current-session',
       memberId: 'user',
       role: 'user',
-      text: '当前群里的会话',
+      text: '当前群里的对话',
       at: 1000,
     });
     await groups(page, 'message', {
@@ -69,7 +69,7 @@ test('U15 接手提示跨群跳到上一位的目标会话', async () => {
       sessionId: 'u15-target-session',
       memberId: 'fake-member',
       role: 'message',
-      text: '上一位会话的最后一轮',
+      text: '上一位对话的最后一轮',
       at: 2000,
     });
     await groups(page, 'switchGroup', { groupId: 'u15-current' });
@@ -94,18 +94,18 @@ test('U15 接手提示跨群跳到上一位的目标会话', async () => {
     await expect(page.locator('.group-item[aria-current="true"]')).toContainText('当前群');
     await notice.getByRole('button', { name: '看上一位的记录' }).click();
     await expect(page.locator('.group-item[aria-current="true"]')).toContainText('上一位的群');
-    // 会话项只显示标题（U21c），两条会话都还叫「新会话」：按会话 id 认现在开着的是哪条
+    // 对话项只显示标题（U21c），两条对话都还叫「新对话」：按对话 id 认现在开着的是哪条
     await expect(
       page.locator('[data-session-id="u15-target-session"] .session-item'),
     ).toHaveAttribute('aria-current', 'true');
-    await expect(page.locator('[data-entry="turn"]')).toContainText('上一位会话的最后一轮');
+    await expect(page.locator('[data-entry="turn"]')).toContainText('上一位对话的最后一轮');
     await expect(page.locator('[data-kind="handoff"]')).toHaveCount(0);
   } finally {
     await electronApp.close();
   }
 });
 
-test('U15 会话不存在时刷新并提示，不静默', async () => {
+test('U15 对话不存在时刷新并提示，不静默', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
@@ -114,7 +114,7 @@ test('U15 会话不存在时刷新并提示，不静默', async () => {
       tasks: [
         {
           id: 't-missing',
-          title: '找不到会话的任务',
+          title: '找不到对话的任务',
           status: 'running',
           groupId: 'g-missing',
           memberIds: ['fake-member'],
@@ -125,8 +125,8 @@ test('U15 会话不存在时刷新并提示，不静默', async () => {
       ],
       decisions: [],
     });
-    await page.locator('.board-item').filter({ hasText: '找不到会话的任务' }).click();
-    await expect(page.locator('.notice-bar').filter({ hasText: '这个会话不在了' })).toBeVisible();
+    await page.locator('.board-item').filter({ hasText: '找不到对话的任务' }).click();
+    await expect(page.locator('.notice-bar').filter({ hasText: '这个对话不在了' })).toBeVisible();
   } finally {
     await electronApp.close();
   }

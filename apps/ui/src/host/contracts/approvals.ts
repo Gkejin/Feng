@@ -1,5 +1,5 @@
 /**
- * 审批队列服务（审批插件提供）：各会话里等你批准的和最近定下的卡。群插件拿它在群列表上标「N 件待批」。
+ * 审批队列服务（审批插件提供）：各对话里等你批准的和最近定下的卡。群插件拿它在群列表上标「N 件待批」。
  */
 import { APPROVAL_KEYS, type QuestionField } from '@feng/contracts';
 import { serviceRef } from '../define';
@@ -11,7 +11,7 @@ export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'withdrawn' |
 
 export interface ApprovalCard {
   readonly approvalId: string;
-  /** 审批插件那边的会话号：批准、拒绝时原样带回。 */
+  /** 审批插件那边的对话号：批准、拒绝时原样带回。 */
   readonly queueId: string;
   readonly status: ApprovalStatus;
   readonly category: string;
@@ -25,7 +25,7 @@ export interface ApprovalCard {
   readonly ifNot: string;
   readonly alternative: string;
   readonly memberId: string;
-  /** 群会话号：这张卡出在哪个会话里。 */
+  /** 群对话号：这张卡出在哪个对话里。 */
   readonly conversationId: string;
   readonly toolCallId: string;
   readonly title: string;
@@ -61,9 +61,9 @@ export interface PlanCardData {
 }
 
 export interface ApprovalData {
-  /** 审批插件的会话号 → 那个会话的审批卡。 */
+  /** 审批插件的对话号 → 那个对话的审批卡。 */
   readonly approvals: Readonly<Record<string, readonly ApprovalCard[]>>;
-  /** 审批插件的会话号 → 那个会话的计划卡。 */
+  /** 审批插件的对话号 → 那个对话的计划卡。 */
   readonly plans: Readonly<Record<string, readonly PlanCardData[]>>;
 }
 

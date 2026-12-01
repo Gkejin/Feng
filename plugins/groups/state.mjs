@@ -58,14 +58,19 @@ function appTitle(input) {
   if (text === '') {
     return '';
   }
-  return firstLineTitle(text) || '新会话';
+  return firstLineTitle(text) || DEFAULT_TITLE;
 }
 
 function isUserMessage(message) {
   return message.role === 'user' || message.memberId === 'user';
 }
 
-/** 老数据里没有标题的会话，读取时按用户首句补一次；没有用户首句就写「新会话」。 */
+/** 还没说话的会话叫这个；界面上会话统一叫「对话」（2026-12-01 页面文字统一）。 */
+const DEFAULT_TITLE = '新对话';
+/** 改名前存下的默认标题，读到就换成现在的叫法；人自己改过名的不动。 */
+const OLD_DEFAULT_TITLE = '新会话';
+
+/** 老数据里没有标题的会话，读取时按用户首句补一次；没有用户首句就写「新对话」。 */
 export function ensureSessionTitles(state) {
   const firstUser = new Map();
   for (const message of sortedMessages(state)) {
@@ -75,9 +80,15 @@ export function ensureSessionTitles(state) {
   }
   let changed = false;
   for (const session of state.sessions) {
+    if (session.title === OLD_DEFAULT_TITLE && session.titleSource !== 'renamed') {
+      session.title = DEFAULT_TITLE;
+      changed = true;
+      continue;
+    }
     if (session.title !== '' || session.titleSource === 'renamed') continue;
     const message = firstUser.get(session.id);
-    session.title = message === undefined ? '新会话' : firstLineTitle(message.text) || '新会话';
+    session.title =
+      message === undefined ? DEFAULT_TITLE : firstLineTitle(message.text) || DEFAULT_TITLE;
     session.titleSource = 'first-message';
     changed = true;
   }
@@ -305,7 +316,7 @@ export function appendMessage(state, input) {
   const session = state.sessions.find((item) => item.id === message.sessionId);
   if (session !== undefined) {
     if (session.title === '' && session.titleSource !== 'renamed' && isUserMessage(message)) {
-      session.title = appTitle(message) || '新会话';
+      session.title = appTitle(message) || DEFAULT_TITLE;
       session.titleSource = 'first-message';
     }
     session.updatedAt = Math.max(session.updatedAt, at);

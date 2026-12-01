@@ -49,7 +49,7 @@ interface Session {
   readonly command: (payload: Record<string, unknown>) => Promise<unknown>;
   readonly host: PluginHost;
   readonly jumpToSession: (sessionId: string) => Promise<boolean>;
-  /** 每个群最后打开的会话：切走再切回来，中栏回到你刚才看的那一条。 */
+  /** 每个群最后打开的对话：切走再切回来，中栏回到你刚才看的那一条。 */
   readonly lastOpened: Map<string, string>;
 }
 
@@ -93,8 +93,8 @@ export function usePendingCards(): readonly ApprovalCard[] {
 }
 
 /**
- * 换到别的群：中栏回到那个群里你最后打开的会话（还在、没归档才算），没有就是它最近的那条；
- * 上一个群里点开的、新建到一半的会话不带过去。
+ * 换到别的群：中栏回到那个群里你最后打开的对话（还在、没归档才算），没有就是它最近的那条；
+ * 上一个群里点开的、新建到一半的对话不带过去。
  */
 export async function switchGroup(groupId: string): Promise<void> {
   const { store, command, lastOpened } = live();
@@ -137,7 +137,7 @@ export function startGroups(host: PluginHost): Disposer {
   }));
   const command = (payload: Record<string, unknown>): Promise<unknown> =>
     host.backend.command(payload);
-  /** 已经要过最近一页的会话，免得每来一条状态就再要一遍。 */
+  /** 已经要过最近一页的对话，免得每来一条状态就再要一遍。 */
   const requested = new Set<string>();
 
   const patchTimeline = (sessionId: string, change: Partial<TimelineState>): void => {
@@ -149,7 +149,7 @@ export function startGroups(host: PluginHost): Disposer {
     }));
   };
 
-  /** 中栏正在看的那条还没要过消息页就要一次：切回某个群时回到的可能是它较早的会话。 */
+  /** 中栏正在看的那条还没要过消息页就要一次：切回某个群时回到的可能是它较早的对话。 */
   function ensureCurrentLoaded(): void {
     const data = store.getState();
     const sessionId = shownSessionId(data);
@@ -187,7 +187,7 @@ export function startGroups(host: PluginHost): Disposer {
       if (groupId === '' || body.trim() === '') {
         return false;
       }
-      // 发进中栏正在看的那个会话；临时新会话、群里还没有会话时新开一个，发出去就停在它上面。
+      // 发进中栏正在看的那个对话；临时新对话、群里还没有对话时新开一个，发出去就停在它上面。
       const shown = shownSessionId(data);
       const sessionId = shown === '' ? newId('s') : shown;
       const draftKey = draftKeyOf(shown, groupId);
@@ -332,13 +332,13 @@ export function startGroups(host: PluginHost): Disposer {
     run: () => ui.getState().openDialog('settings'),
   });
   host.commands.register('groups.newSession', {
-    label: '新会话',
+    label: '新对话',
     shortcut: 'Ctrl+N',
-    keywords: ['新对话', '开一个会话'],
+    keywords: ['新对话', '开一个对话'],
     run: () => startNewSession(),
   });
   host.commands.register('groups.restoreCurrent', {
-    label: '回到上次的会话',
+    label: '回到上次的对话',
     keywords: ['恢复', '返回'],
     run: () => {
       const id = shownSessionId(store.getState());
@@ -361,9 +361,9 @@ export function startGroups(host: PluginHost): Disposer {
   };
 }
 
-/* ---------------- S24：会话的打开、新建、改名、归档恢复、按标题搜 ---------------- */
+/* ---------------- S24：对话的打开、新建、改名、归档恢复、按标题搜 ---------------- */
 
-/** 打开某个会话（含已归档的）：中栏跟过去，并向后端要这一条的消息页。 */
+/** 打开某个对话（含已归档的）：中栏跟过去，并向后端要这一条的消息页。 */
 export function openSession(sessionId: string): void {
   const { store, command, lastOpened } = live();
   const groupId = store.getState().sessions.find((session) => session.id === sessionId)?.groupId;
@@ -379,15 +379,15 @@ export function openSession(sessionId: string): void {
   }
 }
 
-/** 跨群也先等切群完成，再打开目标会话；找不到时刷新快照并出提示条。 */
+/** 跨群也先等切群完成，再打开目标对话；找不到时刷新快照并出提示条。 */
 export async function jumpToSession(sessionId: string): Promise<boolean> {
   const { store, command, ui } = live();
   const data = store.getState();
   const session = data.sessions.find((item) => item.id === sessionId);
   if (session === undefined) {
-    live().host.log.error('这个会话不在了', { sessionId });
+    live().host.log.error('这个对话不在了', { sessionId });
     void command({ op: 'state' }).catch(() => undefined);
-    ui.getState().showSessionNotice('这个会话不在了');
+    ui.getState().showSessionNotice('这个对话不在了');
     return false;
   }
   if (session.groupId !== data.activeGroupId) {
@@ -402,7 +402,7 @@ export async function jumpToSession(sessionId: string): Promise<boolean> {
   return true;
 }
 
-/** 新会话：中栏换空白，左栏临时出一行；发出第一句才真建，一句不发切走就没了。 */
+/** 新对话：中栏换空白，左栏临时出一行；发出第一句才真建，一句不发切走就没了。 */
 export function startNewSession(): void {
   live().store.setState({
     activeSessionId: '',
@@ -420,7 +420,7 @@ export async function restoreSession(sessionId: string): Promise<void> {
   await live().command({ op: 'restoreSession', sessionId });
 }
 
-/** 当前会话要被拿走时挑下一条：本群最近更新、没归档、不是它自己；一个不剩就进新会话。 */
+/** 当前对话要被拿走时挑下一条：本群最近更新、没归档、不是它自己；一个不剩就进新对话。 */
 function leaveSession(sessionId: string): () => void {
   const data = live().store.getState();
   if (shownSessionId(data) !== sessionId) return () => undefined;
@@ -433,7 +433,7 @@ function leaveSession(sessionId: string): () => void {
   return () => (next !== '' ? openSession(next) : startNewSession());
 }
 
-/** 删会话：先进「最近删除」，7 天内能恢复。删的是当前会话就先换到下一条。 */
+/** 删对话：先进「最近删除」，7 天内能恢复。删的是当前对话就先换到下一条。 */
 export async function trashSessionAndSwitch(sessionId: string): Promise<void> {
   const switchAway = leaveSession(sessionId);
   switchAway();
@@ -456,8 +456,8 @@ export async function emptyTrash(): Promise<void> {
 }
 
 /**
- * 归档一个会话。归档的是当前会话时，先按「本群最近更新、未归档」挑下一条；
- * 一个不剩就进新会话。挑下一条这件事只能在前端按 currentSessionId 的口径算，
+ * 归档一个对话。归档的是当前对话时，先按「本群最近更新、未归档」挑下一条；
+ * 一个不剩就进新对话。挑下一条这件事只能在前端按 currentSessionId 的口径算，
  * 后端的 activeGroupId 是另一个口径（见调研卡 S24 第 9 条）。
  */
 export async function archiveSessionAndSwitch(sessionId: string): Promise<void> {

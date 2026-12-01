@@ -6,7 +6,7 @@ export type DecisionOrderItem = Pick<
 >;
 
 /**
- * 当前会话的时间线决策行：未定按提出先后逐张出，已定只取最近一条放最前。
+ * 当前对话的时间线决策行：未定按提出先后逐张出，已定只取最近一条放最前。
  * 同刻按 resolvedSeq 定先后，不能用数组位置代替后定下的那条。
  */
 export function selectSessionDecisions<T extends DecisionOrderItem>(

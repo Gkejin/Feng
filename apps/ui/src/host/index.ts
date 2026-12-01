@@ -176,7 +176,7 @@ export type SessionExportResult =
   | { readonly ok: true; readonly path: string }
   | { readonly ok: false; readonly canceled?: true; readonly reason: string };
 
-/** 群会话导出成 Markdown：另存为由窗口壳弹，插件只给会话编号。 */
+/** 群对话导出成 Markdown：另存为由窗口壳弹，插件只给对话编号。 */
 export function exportSession(sessionId: string): Promise<SessionExportResult> {
   const api = window as unknown as {
     fengApp: { sessionExport(payload: { sessionId: string }): Promise<SessionExportResult> };

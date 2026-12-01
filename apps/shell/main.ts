@@ -300,6 +300,7 @@ const HOST_MODEL_SERVICES_COMMAND_CHANNEL = 'host:model-services-command';
 const HOST_LOGIN_ITEM_COMMAND_CHANNEL = 'host:login-item-command';
 const HOST_TASK_HANDOFF_CHANNEL = 'host:task-handoff-export';
 const HOST_SESSION_EXPORT_CHANNEL = 'host:session-export';
+const HOST_PICK_FOLDER_CHANNEL = 'host:pick-folder';
 const CONTROLLED_FILE_COMMAND_CHANNEL = 'host:controlled-file-command';
 const PORTABLE_STATE_CHANNEL = 'portable:state';
 const PORTABLE_STATE_CHANGED_CHANNEL = 'portable:state-changed';
@@ -2682,6 +2683,23 @@ ipcMain.handle(PORTABLE_DATA_ROOT_RETRY_CHANNEL, (event): PortableActionResult =
   }
   relaunchWith(null);
   return { ok: true };
+});
+
+/** 让人用系统的文件夹窗口选一个文件夹，免得手敲路径（挑刺 2026-12-01 第 3 条）；取消时回空字符串。 */
+ipcMain.handle(HOST_PICK_FOLDER_CHANNEL, async (event, payload: unknown): Promise<string> => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  const title =
+    isRecord(payload) && typeof payload['title'] === 'string' && payload['title'] !== ''
+      ? payload['title'].slice(0, 80)
+      : '选一个文件夹';
+  const options = { title, properties: ['openDirectory'] as 'openDirectory'[] };
+  const picked =
+    mainWindow === null || mainWindow.isDestroyed()
+      ? await dialog.showOpenDialog(options)
+      : await dialog.showOpenDialog(mainWindow, options);
+  return picked.canceled ? '' : (picked.filePaths[0] ?? '');
 });
 
 ipcMain.handle(PORTABLE_DATA_ROOT_CHOOSE_CHANNEL, async (event): Promise<PortableActionResult> => {

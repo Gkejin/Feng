@@ -25,13 +25,13 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `mount()` | 函数 | iframe 入口留空：辅助蜂群会话清理的界面是进程内界面插件，在 client/ui/。 |
+| `mount()` | 函数 | iframe 入口留空：辅助蜂群对话清理的界面是进程内界面插件，在 client/ui/。 |
 
 ### `client/ui/index.ts`
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `default` | 默认导出 | 辅助蜂群会话清理：设置页里的一节，只列风和 Marvis 的辅助蜂群会话。 |
+| `default` | 默认导出 | 辅助蜂群对话清理：设置页里的一节，只列风和 Marvis 的辅助蜂群对话。 |
 
 ### `client/ui/session.ts`
 
@@ -42,7 +42,7 @@
 | `CleanupState` | 接口 |  |
 | `useCleanup()` | 函数 |  |
 | `startSessionCleanup(host)` | 函数 |  |
-| `toggleSelected(id)` | 函数 | 只挑风和 Marvis 的编号，一次命令只发这些；Claude 的会话永远不进参数。 |
+| `toggleSelected(id)` | 函数 | 只挑风和 Marvis 的编号，一次命令只发这些；Claude 的对话永远不进参数。 |
 | `setSelectedAll(selected)` | 函数 |  |
 | `cleanSelected(ids)` | 函数 | 后端一遍演示、一遍真删；点一次按钮就走完两步。 |
 
@@ -50,7 +50,7 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `SessionCleanupPanel()` | 函数 | 设置页里的辅助蜂群会话组：单选、全选、一键清理，Claude 等会话根本不进这张表。 |
+| `SessionCleanupPanel()` | 函数 | 设置页里的辅助蜂群对话组：单选、全选、一键清理，Claude 等对话根本不进这张表。 |
 
 ### `exec.mjs`
 

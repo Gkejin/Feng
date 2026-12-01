@@ -181,7 +181,7 @@ test('记忆管理页：改了才能提交、回到上一版、冲突不覆盖�
     await expect
       .poll(() => page.evaluate(() => window.fengApp.getHostStatus()))
       .toMatchObject({ connected: true });
-    const sessionDir = join(fixture.root, '会话');
+    const sessionDir = join(fixture.root, '对话');
     mkdirSync(sessionDir, { recursive: true });
     const answerLine = JSON.stringify({
       role: 'assistant',
@@ -191,10 +191,10 @@ test('记忆管理页：改了才能提交、回到上一版、冲突不覆盖�
     for (let index = 0; index < 3; index += 1) {
       writeFileSync(join(sessionDir, `s${index}.jsonl`), answerLine + '\n', 'utf8');
     }
-    // 同一会话里把一条结论说三遍不该触发提议。
+    // 同一对话里把一条结论说三遍不该触发提议。
     const spamLine = JSON.stringify({
       role: 'assistant',
-      content: [{ type: 'text', text: '同会话刷屏的结论不能保存' }],
+      content: [{ type: 'text', text: '同对话刷屏的结论不能保存' }],
       timestamp: Date.now(),
     });
     writeFileSync(
@@ -302,21 +302,21 @@ test('记忆管理页：改了才能提交、回到上一版、冲突不覆盖�
     await memoryPage.getByRole('button', { name: '换成最新版' }).click();
     await expect(content).toHaveValue('其他人刚写的内容');
 
-    // 检查：规则体检、会话复查；反复说过的结论点了才记，忽略的下次不再提。
+    // 检查：规则体检、对话复查；反复说过的结论点了才记，忽略的下次不再提。
     await memoryPage.getByTestId('memory-check').click();
     await expect(memoryPage.getByTestId('memory-health-report')).toContainText('规则体检：');
     const report = memoryPage.getByTestId('memory-session-report');
     await expect(report).toContainText('先查缓存再查数据库');
-    await expect(report).toContainText('（3 个会话）');
+    await expect(report).toContainText('（3 个对话）');
     // Magpie 在设置里没开：「检查」不去读它，只提示去哪开。
     await expect(memoryPage.getByTestId('memory-magpie-report')).toContainText('Magpie 建议没开');
     await shot('记忆管理-检查');
-    // 出处按会话时间排，同一秒写下的三份先后不定，只核三份都列出来了。
+    // 出处按对话时间排，同一秒写下的三份先后不定，只核三份都列出来了。
     await expect(report).toContainText('出自 ');
     for (const name of ['s0', 's1', 's2']) {
       await expect(report).toContainText(`${name}（`);
     }
-    await expect(report).not.toContainText('同会话刷屏的结论不能保存');
+    await expect(report).not.toContainText('同对话刷屏的结论不能保存');
     await report.getByRole('button', { name: '记为记忆' }).click();
     await expect(content).toHaveValue('先查缓存再查数据库');
     await expect(memoryPage.getByTestId('memory-label')).not.toHaveValue('');

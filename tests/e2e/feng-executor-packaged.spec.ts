@@ -42,7 +42,7 @@ test('打出来的包里风执行器能起：家在数据文件夹、补了默�
   };
   expect(last).toMatchObject({ type: 'self_check', ok: true });
 
-  // 派活起的是风成员的 ACP 端（包里的 plugins/member-feng/agent/acp-agent.mjs）：握手、开会话都要答得上，不调模型。
+  // 派活起的是风成员的 ACP 端（包里的 plugins/member-feng/agent/acp-agent.mjs）：握手、开对话都要答得上，不调模型。
   const agent = join(
     dirname(productExe!),
     'resources',

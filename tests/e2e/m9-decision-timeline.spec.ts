@@ -229,7 +229,7 @@ test('U27 时间线决策卡截图：没定 / 已定 · 浅深两色 · 1280 与
   }
 });
 
-test('U27 时间线决策卡截图：一会话两张没定，整组入画', async () => {
+test('U27 时间线决策卡截图：一对话两张没定，整组入画', async () => {
   test.setTimeout(180_000);
   const shotDir = test.info().outputPath('截图');
   await mkdir(shotDir, { recursive: true });
@@ -247,7 +247,7 @@ test('U27 时间线决策卡截图：一会话两张没定，整组入画', asyn
         await page.setViewportSize({ width, height: 1080 });
         await frameDecisionGroup(page, 2);
         await page.screenshot({
-          path: join(shotDir, shotFileName('时间线决策卡-一会话多张', theme, width)),
+          path: join(shotDir, shotFileName('时间线决策卡-一对话多张', theme, width)),
           animations: 'disabled',
         });
       }

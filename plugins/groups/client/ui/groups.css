@@ -196,9 +196,28 @@
 
 /* S24：当前群下的会话列。当前群仍靠墨色竖线；当前会话改用选中底色加字重，不叠竖线。 */
 .session-list {
+  position: relative;
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* 群下面的对话挂一条竖线：一眼看出它们属于上面那个群，不是并列的另一条（挑刺 2026-12-01 第 16 条） */
+.session-list::before {
+  content: '';
+  position: absolute;
+  top: var(--space-1);
+  bottom: var(--space-1);
+  left: var(--space-4);
+  width: 1px;
+  z-index: 1;
+  background: var(--c-line);
+  pointer-events: none;
+}
+
+/* 已归档、最近删除套在群的对话列表里，外层那条竖线已经连下来，里层不再画一条叠上 */
+.session-list .session-list::before {
+  content: none;
 }
 
 .session-list.is-archived {

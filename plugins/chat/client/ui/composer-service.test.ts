@@ -19,14 +19,14 @@ function fakeHost(send: () => Promise<boolean>) {
     {
       id: 's-old',
       groupId: 'g-butler',
-      title: '旧会话',
+      title: '旧对话',
       archived: false,
       updatedAt: 10,
     } as SessionView,
     {
       id: 's-new',
       groupId: 'g-butler',
-      title: '新会话',
+      title: '新对话',
       archived: false,
       updatedAt: 30,
     } as SessionView,
@@ -74,7 +74,7 @@ function fakeHost(send: () => Promise<boolean>) {
 }
 
 describe('聊天草稿服务', () => {
-  it('切到最近一次管家会话并写草稿，不调用发送', () => {
+  it('切到最近一次管家对话并写草稿，不调用发送', () => {
     const send = vi.fn(() => Promise.resolve(true));
     const { host, request } = fakeHost(send);
     const service = createChatComposerService(host);
@@ -87,7 +87,7 @@ describe('聊天草稿服务', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it('框里显示哪段字：你正在改的 > 别处塞进来的 > 这个会话上次没发的', () => {
+  it('框里显示哪段字：你正在改的 > 别处塞进来的 > 这个对话上次没发的', () => {
     const saved = { text: '上次没发的' };
     expect(composerValue(null, undefined, saved)).toBe('上次没发的');
     expect(composerValue(null, { text: '问管家' }, saved)).toBe('问管家');
@@ -95,7 +95,7 @@ describe('聊天草稿服务', () => {
     expect(composerValue('', undefined, saved)).toBe('');
   });
 
-  it('切会话失败时不留草稿，也能单独写入和清除', () => {
+  it('切对话失败时不留草稿，也能单独写入和清除', () => {
     const { host, send } = fakeHost(vi.fn(() => Promise.resolve(true)));
     const service = createChatComposerService(host);
     service.setDraft('s-manual', '先写在这');

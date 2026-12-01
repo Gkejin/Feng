@@ -1,5 +1,5 @@
 /**
- * 辅助蜂群会话清理的前端状态：只留后端推来的会话列表，风和 Marvis 之外的不进界面。
+ * 辅助蜂群对话清理的前端状态：只留后端推来的对话列表，风和 Marvis 之外的不进界面。
  */
 import {
   createStore,
@@ -122,8 +122,8 @@ async function refresh(): Promise<void> {
   try {
     await hostRef.backend.command({ op: 'list' });
   } catch (error) {
-    patch({ loading: false, error: '会话列表读不到：' + reasonOf(error) });
-    hostRef.log.error('会话列表读不到', error);
+    patch({ loading: false, error: '对话列表读不到：' + reasonOf(error) });
+    hostRef.log.error('对话列表读不到', error);
   }
 }
 
@@ -136,7 +136,7 @@ export function startSessionCleanup(host: PluginHost): Disposer {
     const ok = event['ok'] === true;
     const op = asText(event['op']);
     if (!ok) {
-      const prefix = op === 'list' ? '会话列表读不到：' : '没清掉：';
+      const prefix = op === 'list' ? '对话列表读不到：' : '没清掉：';
       patch({
         cleaning: false,
         loading: false,
@@ -181,7 +181,7 @@ export function startSessionCleanup(host: PluginHost): Disposer {
   };
 }
 
-/** 只挑风和 Marvis 的编号，一次命令只发这些；Claude 的会话永远不进参数。 */
+/** 只挑风和 Marvis 的编号，一次命令只发这些；Claude 的对话永远不进参数。 */
 export function toggleSelected(id: string): void {
   if (storeRef === null) return;
   storeRef.setState((state) => ({

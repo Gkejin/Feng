@@ -46,7 +46,7 @@ export function countRunningSessions(sessions, memberId) {
 }
 
 export function concurrencyMessage(label, limit) {
-  return `${label}已经有 ${limit} 个会话在跑，等其中一个结束再派，或者到设置里调高上限。`;
+  return `${label}已经有 ${limit} 个对话在跑，等其中一个结束再派，或者到设置里调高上限。`;
 }
 
 function pad2(value) {
@@ -77,7 +77,7 @@ export function restBlockedMessage(label, until, now = Date.now()) {
 
 /** S34：时间线里的挡活提示，去改上限走深链。 */
 export function concurrencyBlockedMessage(label, limit) {
-  return `${label}已经有 ${limit} 个会话在跑，等一个跑完再派，或者调高上限`;
+  return `${label}已经有 ${limit} 个对话在跑，等一个跑完再派，或者调高上限`;
 }
 
 /** 把 M10 的 stat/files 投影成「改哪些文件，各增删几行」。 */

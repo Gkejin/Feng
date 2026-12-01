@@ -15,7 +15,7 @@ export interface SlotProps {
   readonly 'app.statusbar': NoProps;
   /** 对话框、浮层：画在三栏之外。 */
   readonly 'app.overlay': NoProps;
-  /** 设置页里的插件小节（辅助蜂群会话清理）。 */
+  /** 设置页里的插件小节（辅助蜂群对话清理）。 */
   readonly 'settings.section': NoProps;
   readonly 'region.left': NoProps;
   readonly 'region.center': NoProps;
@@ -54,7 +54,7 @@ export interface SlotProps {
     /** 时间线里这句之后还有几条（还原菜单写「这句之后的 N 条收起」用）。 */
     readonly laterCount: number;
     readonly onEdit: () => void;
-    /** 从这句分出一个新会话；不给就不出这个按钮。 */
+    /** 从这句分出一个新对话；不给就不出这个按钮。 */
     readonly onFork?: () => void;
   };
 
@@ -84,7 +84,7 @@ export const SLOT_NAMES: readonly SlotName[] = [
 ];
 
 export interface NavParams {
-  /** 切到这个会话所在的群。 */
+  /** 切到这个对话所在的群。 */
   readonly session: { readonly sessionId: string };
   /** S25：切到那条消息本身；目标不在已加载页时由时间线往前翻。 */
   readonly message: { readonly sessionId: string; readonly itemId: string };

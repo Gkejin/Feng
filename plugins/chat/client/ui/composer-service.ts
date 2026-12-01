@@ -7,7 +7,7 @@ import {
   type PluginHost,
 } from '@host';
 
-/** 输入框草稿服务：草稿按会话存，切会话与写入都不经过发送路径。 */
+/** 输入框草稿服务：草稿按对话存，切对话与写入都不经过发送路径。 */
 export function createChatComposerService(host: PluginHost): ChatComposerService {
   const store = createStore<ChatComposerData>(() => EMPTY_CHAT_COMPOSER);
   let token = 0;

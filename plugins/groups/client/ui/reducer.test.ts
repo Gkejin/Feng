@@ -83,7 +83,7 @@ describe('时间线条目合并', () => {
 });
 
 describe('群状态', () => {
-  it('读出群、成员名单、会话和最近一页', () => {
+  it('读出群、成员名单、对话和最近一页', () => {
     const data = applyEvent(EMPTY_WORKSPACE, groupsState(BASE_STATE));
     expect(data.ready).toBe(true);
     expect(data.groups[0]?.members).toEqual([{ id: 'claude', label: 'Claude Code', onDuty: true }]);
@@ -104,7 +104,7 @@ describe('群状态', () => {
         ...BASE_STATE,
         drafts: {
           's-1': { text: '上次没发的', attachments: [{ name: 'a.txt', path: 'D:\\a.txt' }] },
-          'new:g-1': { text: '新会话里的' },
+          'new:g-1': { text: '新对话里的' },
         },
       }),
     );
@@ -112,7 +112,7 @@ describe('群状态', () => {
       text: '上次没发的',
       attachments: [{ name: 'a.txt', path: 'D:\\a.txt' }],
     });
-    expect(first.drafts['new:g-1']).toEqual({ text: '新会话里的', attachments: [] });
+    expect(first.drafts['new:g-1']).toEqual({ text: '新对话里的', attachments: [] });
     const typed: WorkspaceData = {
       ...first,
       drafts: { ...first.drafts, 's-1': { text: '刚改过', attachments: [] } },
@@ -172,7 +172,7 @@ describe('群状态', () => {
     expect(data.timelines['s-1']).toMatchObject({ hasMore: false, nextCursor: 'cursor-1' });
   });
 
-  it('翻到头以后重开会话：回来的最新页不带游标，不把「没有更早的了」改回「还有」', () => {
+  it('翻到头以后重开对话：回来的最新页不带游标，不把「没有更早的了」改回「还有」', () => {
     const latest = {
       cursor: '',
       messages: [{ id: 'm-30', sessionId: 's-1', memberId: 'user', role: 'user', at: 30, seq: 30 }],
@@ -240,7 +240,7 @@ describe('群状态', () => {
     expect(data.sendError).toBe('这个群里还没有成员');
   });
 
-  it('当前会话取群里没归档、最近有动静的那个', () => {
+  it('当前对话取群里没归档、最近有动静的那个', () => {
     const data: WorkspaceData = {
       ...EMPTY_WORKSPACE,
       sessions: [
@@ -285,7 +285,7 @@ describe('时间线增量', () => {
 });
 
 describe('群列表的待批件数', () => {
-  it('只数这个群各会话里等批准的卡', () => {
+  it('只数这个群各对话里等批准的卡', () => {
     const data = applyEvent(EMPTY_WORKSPACE, groupsState(BASE_STATE));
     const pending = [
       { conversationId: 's-1' },
@@ -296,7 +296,7 @@ describe('群列表的待批件数', () => {
   });
 });
 
-describe('S24 会话选择', () => {
+describe('S24 对话选择', () => {
   it('读入搜索结果，且别的事件不会把它清掉', () => {
     let data = applyEvent(
       EMPTY_WORKSPACE,
@@ -309,7 +309,7 @@ describe('S24 会话选择', () => {
     expect(data.matches.map((session) => session.id)).toEqual(['s-1']);
   });
 
-  it('显式选中的会话优先，临时新会话返回空串，否则跟随最近会话', () => {
+  it('显式选中的对话优先，临时新对话返回空串，否则跟随最近对话', () => {
     const base = applyEvent(EMPTY_WORKSPACE, groupsState(BASE_STATE));
     expect(shownSessionId(base)).toBe('s-1');
     const selected: WorkspaceData = { ...base, activeSessionId: 's-archived' };

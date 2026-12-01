@@ -34,7 +34,7 @@ function readLegacyIgnoredConclusions(raw: string): readonly string[] {
 }
 
 /**
- * 「检查」展开的结果：规则体检（每处能定位到原文那一行）、会话复查（几个会话反复说的结论，点了才记）、
+ * 「检查」展开的结果：规则体检（每处能定位到原文那一行）、对话复查（几个对话反复说的结论，点了才记）、
  * Magpie 的待确认建议（只读，点了才记）。三样都不自动改记忆。
  */
 export function MemoryCheckTools({
@@ -131,14 +131,14 @@ export function MemoryCheckTools({
       </section>
       <section className="memory-health" data-testid="memory-session-report" aria-live="polite">
         {state.review === null ? (
-          <strong>{state.reviewLoading ? '会话复查中…' : '会话复查还没跑'}</strong>
+          <strong>{state.reviewLoading ? '对话复查中…' : '对话复查还没跑'}</strong>
         ) : (
           <>
             <strong>
-              会话复查：读了 {state.review.sessionsScanned} 份，发现 {state.review.issues.length}{' '}
+              对话复查：读了 {state.review.sessionsScanned} 份，发现 {state.review.issues.length}{' '}
               条提醒
             </strong>
-            {state.review.issues.length === 0 ? <p>没有发现明显的工具失败或超长会话。</p> : null}
+            {state.review.issues.length === 0 ? <p>没有发现明显的工具失败或超长对话。</p> : null}
             <ul>
               {state.review.issues.map((issue, index) => (
                 <li
@@ -155,9 +155,9 @@ export function MemoryCheckTools({
                 {suggestions.map((suggestion) => (
                   <div key={suggestion.id} className="memory-suggestion">
                     <span>
-                      {suggestion.text}（{suggestion.count} 个会话）
+                      {suggestion.text}（{suggestion.count} 个对话）
                       <span className="memory-suggestion-sources">
-                        {/* 会话编号多是一长串，露前 8 位够认，时刻帮着对上是哪一次。 */}
+                        {/* 对话编号多是一长串，露前 8 位够认，时刻帮着对上是哪一次。 */}
                         出自{' '}
                         {suggestion.sessions
                           .map((source) => `${source.sessionId.slice(0, 8)}（${clock(source.at)}）`)

@@ -349,7 +349,7 @@ function UsageBoard({
   );
 }
 
-/** 顶栏状态段里的「用量」按钮：浮层给当前会话全部成员的占用，成员没报的写明。 */
+/** 顶栏状态段里的「用量」按钮：浮层给当前对话全部成员的占用，成员没报的写明。 */
 export function UsageStatus() {
   const [open, setOpen] = useState(false);
   const usage = useUsageByMember();

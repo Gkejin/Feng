@@ -22,7 +22,7 @@ async function cmd(page: Page, op: string, payload: Record<string, unknown> = {}
   );
 }
 
-test('S24 界面：会话列表、自动标题、当前会话、搜索、归档恢复与新会话', async () => {
+test('S24 界面：对话列表、自动标题、当前对话、搜索、归档恢复与新对话', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -40,17 +40,17 @@ test('S24 界面：会话列表、自动标题、当前会话、搜索、归档�
     await expect(
       page.locator('.session-list .session-title').filter({ hasText: '接口联调' }),
     ).toBeVisible();
-    // 当前会话用选中态，不是墨色竖线。
+    // 当前对话用选中态，不是墨色竖线。
     await expect(page.locator('.session-item[aria-current="true"]')).toHaveCount(1);
     await reviewShots({
       electronApp,
       page,
       screen: 'S24',
-      subject: 'S24-会话列表',
+      subject: 'S24-对话列表',
     });
 
-    // 搜索群和会话：会话结果组出现，命中字高亮。
-    await page.getByPlaceholder('搜索群和会话').fill('接口联调');
+    // 搜索群和对话：对话结果组出现，命中字高亮。
+    await page.getByPlaceholder('搜索群和对话').fill('接口联调');
     await expect(
       page
         .locator('.session-item.search-match .session-title .hit')
@@ -62,11 +62,11 @@ test('S24 界面：会话列表、自动标题、当前会话、搜索、归档�
       screen: 'S24',
       subject: 'S24-搜索',
     });
-    // 点一条切到那个会话，搜索框清空。
+    // 点一条切到那个对话，搜索框清空。
     await page.locator('.session-item.search-match').first().click();
-    await expect(page.getByPlaceholder('搜索群和会话')).toHaveValue('');
+    await expect(page.getByPlaceholder('搜索群和对话')).toHaveValue('');
 
-    // 归档当前会话：从默认列表消失，进「已归档 N 个」，恢复后回来。
+    // 归档当前对话：从默认列表消失，进「已归档 N 个」，恢复后回来。
     await cmd(page, 'archiveSession', { sessionId: 's-3' });
     await expect(page.locator('.archived-toggle')).toContainText('已归档 1 个');
     await page.locator('.archived-toggle').click();
@@ -84,23 +84,23 @@ test('S24 界面：会话列表、自动标题、当前会话、搜索、归档�
       page.locator('.session-list .session-title').filter({ hasText: '接口联调' }),
     ).toBeVisible();
 
-    // 新会话按钮与 Ctrl+N。
-    await expect(page.getByRole('button', { name: '新会话' })).toBeVisible();
+    // 新对话按钮与 Ctrl+N。
+    await expect(page.getByRole('button', { name: '新对话' })).toBeVisible();
     await page.keyboard.press('Control+n');
-    await expect(page.getByText('说一句要做什么，第一句话就是这个会话的名字')).toBeVisible();
+    await expect(page.getByText('说一句要做什么，第一句话就是这个对话的名字')).toBeVisible();
     await reviewShots({
       electronApp,
       page,
       screen: 'S24',
-      subject: 'S24-新会话',
+      subject: 'S24-新对话',
     });
 
-    // 群里没成员时开新会话：先说缺成员，不出「新会话」那句（不然发不出去却看不到原因）
+    // 群里没成员时开新对话：先说缺成员，不出「新对话」那句（不然发不出去却看不到原因）
     await cmd(page, 'createGroup', { id: 'g-empty', name: '空群' });
     await cmd(page, 'switchGroup', { groupId: 'g-empty' });
     await page.keyboard.press('Control+n');
     await expect(page.getByRole('heading', { name: '这个群还没有成员' })).toBeVisible();
-    await expect(page.getByText('说一句要做什么，第一句话就是这个会话的名字')).toHaveCount(0);
+    await expect(page.getByText('说一句要做什么，第一句话就是这个对话的名字')).toHaveCount(0);
   } finally {
     await electronApp.close();
   }

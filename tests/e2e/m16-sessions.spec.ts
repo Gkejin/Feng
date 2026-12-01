@@ -78,14 +78,14 @@ test('M16 后端：侧边提问不改主时间线、消息分叉互不影响、�
     await groups(page, 'forkSession', {
       sessionId: 's-main',
       fromMessageId: 'm2',
-      title: '分叉会话',
+      title: '分叉对话',
     });
     await expect
       .poll(async () => latestState(await readDebug(electronApp))?.fork?.id ?? null)
       .not.toBeNull();
     const forkId = latestState(await readDebug(electronApp))?.fork?.id;
     if (forkId === undefined || forkId === null) {
-      throw new Error('分叉会话没有编号');
+      throw new Error('分叉对话没有编号');
     }
     await groups(page, 'message', { id: 'm-main-3', sessionId: 's-main', text: '主会话新话' });
     await groups(page, 'message', { id: 'm-fork-3', sessionId: forkId, text: '分叉新话' });

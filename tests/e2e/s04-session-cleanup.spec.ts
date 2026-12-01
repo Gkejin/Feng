@@ -29,7 +29,7 @@ function trashHas(trash: string, name: string): boolean {
   return existsSync(trash) && readdirSync(trash).some((entry) => entry.startsWith(name));
 }
 
-test('S04：辅助蜂群会话清理只列风与 Marvis，单选和批量都进回收站', async () => {
+test('S04：辅助蜂群对话清理只列风与 Marvis，单选和批量都进回收站', async () => {
   test.setTimeout(300_000);
   const stamp = String(Date.now());
   const root = mkdtempSync(join(tmpdir(), 's04-cleanup-'));
@@ -48,7 +48,7 @@ test('S04：辅助蜂群会话清理只列风与 Marvis，单选和批量都进�
     's04-feng-b-' + stamp + '.jsonl',
     's04-feng-c-' + stamp + '.jsonl',
   ];
-  // 清理脚本只删 7 天以前的会话：前两条改到 8 天前，第三条留在 3 小时前，验「选了却留着」写原因
+  // 清理脚本只删 7 天以前的对话：前两条改到 8 天前，第三条留在 3 小时前，验「选了却留着」写原因
   for (const [index, name] of names.entries()) {
     const file = join(fengDir, name);
     writeFileSync(file, JSON.stringify({ at: '2026-01-01 00:00' }) + '\n');
@@ -108,7 +108,7 @@ test('S04：辅助蜂群会话清理只列风与 Marvis，单选和批量都进�
     await expect(section).toBeVisible();
     await expect(page.getByTestId('s04-session-row')).toHaveCount(4);
     await expect(page.getByTestId('s04-count')).toHaveText('共 4 条');
-    // Claude 的会话根本不进列表，也就不会被选中、被清理。
+    // Claude 的对话根本不进列表，也就不会被选中、被清理。
     await expect(section.getByText(claudeName)).toHaveCount(0);
     await expect(section.getByTestId('s04-session-cli').filter({ hasText: 'Marvis' })).toHaveCount(
       1,
@@ -128,7 +128,7 @@ test('S04：辅助蜂群会话清理只列风与 Marvis，单选和批量都进�
         electronApp: electronApp!,
         page,
         screen: 'S04',
-        subject: '辅助蜂群会话-' + stage,
+        subject: '辅助蜂群对话-' + stage,
         arrange: async () => {
           await page
             .getByTestId('s04-session-cleanup')
@@ -150,7 +150,7 @@ test('S04：辅助蜂群会话清理只列风与 Marvis，单选和批量都进�
     await expect(page.getByTestId('s04-count')).toHaveText('共 3 条');
     await expect(section.getByText(claudeName)).toHaveCount(0);
 
-    // 批量：全选剩下三条；8 天前的风会话和 Marvis 对话清掉，3 小时前的那条留着并写原因；Claude 的原文件还在。
+    // 批量：全选剩下三条；8 天前的风对话和 Marvis 对话清掉，3 小时前的那条留着并写原因；Claude 的原文件还在。
     await expect(page.getByTestId('s04-clean-selected')).toHaveText('清理选中的 0 条');
     await page.getByTestId('s04-select-all').click();
     await expect(page.getByTestId('s04-clean-selected')).toHaveText('清理选中的 3 条');
@@ -180,7 +180,7 @@ test('S04：清理脚本跑不起来时，组底红字写原因，不只是没�
     await page.keyboard.press('Control+Comma');
     await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
     const error = page.getByTestId('s04-error');
-    await expect(error).toContainText(/^会话列表读不到：清理脚本没跑成：/);
+    await expect(error).toContainText(/^对话列表读不到：清理脚本没跑成：/);
     // 只写一行，不把整段堆栈放到设置页上
     expect((await error.innerText()).includes('\n')).toBe(false);
   } finally {

@@ -7,7 +7,7 @@ const QUIET_MS = 3000;
 
 /**
  * 在忙：正在输入框里打字（框里有字），或展开着某一步的改动。
- * 光标只是停在空输入框里不算，不然会话一打开就一直算在忙，提示永远出不来。
+ * 光标只是停在空输入框里不算，不然对话一打开就一直算在忙，提示永远出不来。
  */
 function busy(): boolean {
   const active = document.activeElement;

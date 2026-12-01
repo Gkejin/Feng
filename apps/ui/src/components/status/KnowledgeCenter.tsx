@@ -125,6 +125,15 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
     }
   }, [directory]);
 
+  // 用系统窗口选文件夹，选好就记下来；扫描仍由「刷新资料」触发，和手改路径走同一条路。
+  const pickDirectory = async (): Promise<void> => {
+    const chosen = await window.fengApp.pickFolder('选放资料的文件夹');
+    if (chosen === '') return;
+    setDirectory(chosen);
+    await window.fengApp.patchSettings({ 'knowledge.directory': chosen });
+    setNotice('选好了，点「刷新资料」读进来');
+  };
+
   const scanImages = useCallback(async (): Promise<void> => {
     if (directory === '') return;
     setLoading(true);
@@ -222,15 +231,23 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
 
   return (
     <section className="knowledge-center" data-testid="knowledge-center">
-      <label className="knowledge-directory">
-        知识目录
-        <input
-          className="settings-control"
-          value={directory}
-          onChange={(event) => setDirectory(event.target.value)}
-          placeholder="本机绝对路径"
-        />
-      </label>
+      <div className="knowledge-directory">
+        <label className="knowledge-directory-label" htmlFor="knowledge-directory-input">
+          资料文件夹
+        </label>
+        <div className="knowledge-directory-row">
+          <input
+            id="knowledge-directory-input"
+            className="settings-control"
+            value={directory}
+            onChange={(event) => setDirectory(event.target.value)}
+            placeholder="还没选文件夹"
+          />
+          <button type="button" className="ctl" onClick={() => void pickDirectory()}>
+            选择文件夹
+          </button>
+        </div>
+      </div>
       <div className="knowledge-tabs" role="tablist" aria-label="知识工具">
         <button
           type="button"
@@ -238,7 +255,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
           aria-selected={tab === 'notes'}
           onClick={() => setTab('notes')}
         >
-          笔记网络
+          全部资料
         </button>
         <button
           type="button"
@@ -276,7 +293,8 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
             </button>
           </div>
           <p className="knowledge-hint">
-            共 {nodes.length} 篇笔记、{links.length} 条连接；只读取 Markdown，不修改原文。
+            已读进 {nodes.length} 份资料、{links.length} 处互相引用；目前只读 .md
+            文本文件，不会改你的原文件。
           </p>
           {openNode !== undefined ? (
             <article className="knowledge-detail" aria-label={openNode.title}>

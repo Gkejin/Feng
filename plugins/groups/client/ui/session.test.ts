@@ -56,14 +56,14 @@ afterEach(() => {
   stop = undefined;
 });
 
-describe('群插件界面：切群时中栏看哪个会话', () => {
-  it('在乙群点开的会话不带进甲群；切回乙群回到刚才点开的那条，不是它最近的', async () => {
+describe('群插件界面：切群时中栏看哪个对话', () => {
+  it('在乙群点开的对话不带进甲群；切回乙群回到刚才点开的那条，不是它最近的', async () => {
     const { host, push, workspace } = fakeHost();
     stop = startGroups(host);
     const sessions = [
-      { id: 's-a', groupId: 'g-a', title: '甲的会话', updatedAt: 10 },
-      { id: 's-b-old', groupId: 'g-b', title: '乙的老会话', updatedAt: 20 },
-      { id: 's-b-new', groupId: 'g-b', title: '乙的新会话', updatedAt: 30 },
+      { id: 's-a', groupId: 'g-a', title: '甲的对话', updatedAt: 10 },
+      { id: 's-b-old', groupId: 'g-b', title: '乙的老对话', updatedAt: 20 },
+      { id: 's-b-new', groupId: 'g-b', title: '乙的新对话', updatedAt: 30 },
     ];
     push('groups/state', state('g-b', sessions));
     const store = workspace().store;
@@ -81,13 +81,13 @@ describe('群插件界面：切群时中栏看哪个会话', () => {
     expect(shownSessionId(store.getState())).toBe('s-b-old');
   });
 
-  it('记着的会话归档了：切回去看那个群最近的会话', async () => {
+  it('记着的对话归档了：切回去看那个群最近的对话', async () => {
     const { host, push, workspace } = fakeHost();
     stop = startGroups(host);
     const sessions = [
-      { id: 's-a', groupId: 'g-a', title: '甲的会话', updatedAt: 10 },
-      { id: 's-b-old', groupId: 'g-b', title: '乙的老会话', updatedAt: 20 },
-      { id: 's-b-new', groupId: 'g-b', title: '乙的新会话', updatedAt: 30 },
+      { id: 's-a', groupId: 'g-a', title: '甲的对话', updatedAt: 10 },
+      { id: 's-b-old', groupId: 'g-b', title: '乙的老对话', updatedAt: 20 },
+      { id: 's-b-new', groupId: 'g-b', title: '乙的新对话', updatedAt: 30 },
     ];
     push('groups/state', state('g-b', sessions));
     openSession('s-b-old');
@@ -105,12 +105,12 @@ describe('群插件界面：切群时中栏看哪个会话', () => {
     expect(shownSessionId(workspace().store.getState())).toBe('s-b-new');
   });
 
-  it('切回去的会话还没要过消息页：收到群状态后要一次', async () => {
+  it('切回去的对话还没要过消息页：收到群状态后要一次', async () => {
     const { host, sent, push } = fakeHost();
     stop = startGroups(host);
     const sessions = [
-      { id: 's-a', groupId: 'g-a', title: '甲的会话', updatedAt: 10 },
-      { id: 's-b', groupId: 'g-b', title: '乙的会话', updatedAt: 20 },
+      { id: 's-a', groupId: 'g-a', title: '甲的对话', updatedAt: 10 },
+      { id: 's-b', groupId: 'g-b', title: '乙的对话', updatedAt: 20 },
     ];
     push('groups/state', state('g-b', sessions));
     const toA = switchGroup('g-a');

@@ -64,7 +64,7 @@ test('S27 任务板四组接真实状态', async () => {
         sessionId: 's-run-1',
         memberId: 'fake-member',
         role: 'message',
-        text: '任务板目标会话的最后一轮',
+        text: '任务板目标对话的最后一轮',
         at: Date.now() - 1000,
       });
       await api.groupsCommand({ op: 'createSession', id: 's-current', groupId: 'g-current' });
@@ -74,7 +74,7 @@ test('S27 任务板四组接真实状态', async () => {
         sessionId: 's-current',
         memberId: 'fake-member',
         role: 'message',
-        text: '点击前的当前会话',
+        text: '点击前的当前对话',
         at: Date.now(),
       });
       await api.groupsCommand({ op: 'switchGroup', groupId: 'g-current' });
@@ -142,20 +142,20 @@ test('S27 任务板四组接真实状态', async () => {
       arrange: showBoard,
     });
     await expect(page.locator('.group-item[aria-current="true"]')).toContainText('当前群');
-    // 会话项只显示标题（U21c），两条会话都还叫「新会话」：按会话 id 认现在开着的是哪条
+    // 对话项只显示标题（U21c），两条对话都还叫「新对话」：按对话 id 认现在开着的是哪条
     await expect(page.locator('[data-session-id="s-current"] .session-item')).toHaveAttribute(
       'aria-current',
       'true',
     );
-    await expect(page.locator('[data-entry="turn"]')).not.toContainText('任务板目标会话的最后一轮');
+    await expect(page.locator('[data-entry="turn"]')).not.toContainText('任务板目标对话的最后一轮');
     await working.locator('.board-item').filter({ hasText: '改三处内链' }).click();
     await expect(page.locator('.group-item[aria-current="true"]')).toContainText('任务板目标群');
-    // 会话项只显示标题（U21c），两条会话都还叫「新会话」：按会话 id 认现在开着的是哪条
+    // 对话项只显示标题（U21c），两条对话都还叫「新对话」：按对话 id 认现在开着的是哪条
     await expect(page.locator('[data-session-id="s-run-1"] .session-item')).toHaveAttribute(
       'aria-current',
       'true',
     );
-    await expect(page.locator('[data-entry="turn"]')).toContainText('任务板目标会话的最后一轮');
+    await expect(page.locator('[data-entry="turn"]')).toContainText('任务板目标对话的最后一轮');
 
     const queued = page.getByRole('region', { name: '排队' });
     await expect(queued.locator('.board-head')).toContainText('2');

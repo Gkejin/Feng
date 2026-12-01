@@ -53,7 +53,7 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `GroupList()` | 函数 | 左栏：搜索、群、当前群下的会话、成员。当前群靠墨色竖线，当前会话靠底色加字重。 |
+| `GroupList()` | 函数 | 左栏：搜索、群、当前群下的对话、成员。当前群靠墨色竖线，当前对话靠底色加字重。 |
 
 ### `client/ui/index.ts`
 
@@ -93,20 +93,20 @@
 | `useUi(selector)` | 函数 |  |
 | `useLookOf()` | 函数 |  |
 | `usePendingCards()` | 函数 | 审批插件装着时的待批卡（新来的在上）；没装就是空的。 |
-| `switchGroup(groupId)` | 函数 | 换到别的群：中栏回到那个群里你最后打开的会话（还在、没归档才算），没有就是它最近的那条；上一个群里点开的、新建到一半的会话不带过去。 |
+| `switchGroup(groupId)` | 函数 | 换到别的群：中栏回到那个群里你最后打开的对话（还在、没归档才算），没有就是它最近的那条；上一个群里点开的、新建到一半的对话不带过去。 |
 | `createGroup(name, members)` | 函数 |  |
 | `setRoles(groupId, roles)` | 函数 |  |
 | `startGroups(host)` | 函数 | 装上：建仓库、登记工作区服务和两个对话框命令、接群事件，再向后端要一次全量状态。 |
-| `openSession(sessionId)` | 函数 | 打开某个会话（含已归档的）：中栏跟过去，并向后端要这一条的消息页。 |
-| `jumpToSession(sessionId)` | 函数 | 跨群也先等切群完成，再打开目标会话；找不到时刷新快照并出提示条。 |
-| `startNewSession()` | 函数 | 新会话：中栏换空白，左栏临时出一行；发出第一句才真建，一句不发切走就没了。 |
+| `openSession(sessionId)` | 函数 | 打开某个对话（含已归档的）：中栏跟过去，并向后端要这一条的消息页。 |
+| `jumpToSession(sessionId)` | 函数 | 跨群也先等切群完成，再打开目标对话；找不到时刷新快照并出提示条。 |
+| `startNewSession()` | 函数 | 新对话：中栏换空白，左栏临时出一行；发出第一句才真建，一句不发切走就没了。 |
 | `renameSession(sessionId, title)` | 函数 |  |
 | `restoreSession(sessionId)` | 函数 |  |
-| `trashSessionAndSwitch(sessionId)` | 函数 | 删会话：先进「最近删除」，7 天内能恢复。删的是当前会话就先换到下一条。 |
+| `trashSessionAndSwitch(sessionId)` | 函数 | 删对话：先进「最近删除」，7 天内能恢复。删的是当前对话就先换到下一条。 |
 | `untrashSession(sessionId)` | 函数 | 从「最近删除」拿回来。 |
 | `purgeSession(sessionId)` | 函数 | 在「最近删除」里彻底删掉一个，连消息一起删，找不回。 |
 | `emptyTrash()` | 函数 | 清空「最近删除」。 |
-| `archiveSessionAndSwitch(sessionId)` | 函数 | 归档一个会话。归档的是当前会话时，先按「本群最近更新、未归档」挑下一条；一个不剩就进新会话。挑下一条这件事只能在前端按 currentSessionId 的口径算，后端的 activeGroupId 是另一个口径（见调研卡 S24 第 9 条）。 |
+| `archiveSessionAndSwitch(sessionId)` | 函数 | 归档一个对话。归档的是当前对话时，先按「本群最近更新、未归档」挑下一条；一个不剩就进新对话。挑下一条这件事只能在前端按 currentSessionId 的口径算，后端的 activeGroupId 是另一个口径（见调研卡 S24 第 9 条）。 |
 | `searchSessions(keyword)` | 函数 |  |
 | `clearSearch()` | 函数 |  |
 
@@ -188,7 +188,7 @@ M18 组播点名解析（纯函数）。
 | `ACTIVITY_STATES` | 常量 |  |
 | `MESSAGE_SORTS` | 常量 |  |
 | `AVATAR_KINDS` | 常量 |  |
-| `ensureSessionTitles(state)` | 函数 | 老数据里没有标题的会话，读取时按用户首句补一次；没有用户首句就写「新会话」。 |
+| `ensureSessionTitles(state)` | 函数 | 老数据里没有标题的会话，读取时按用户首句补一次；没有用户首句就写「新对话」。 |
 | `createGroupState(now)` | 函数 |  |
 | `createGroup(state, input)` | 函数 |  |
 | `switchGroup(state, groupId)` | 函数 | 切群只是改当前指针，两个群的数据互不影响，来回切不重开服务。 |

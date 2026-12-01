@@ -329,10 +329,10 @@ describe('M12 Marvis 专用成员', () => {
     await service.handleAcpCommand({ op: 'start', memberId: 'marvis', sessionId: 's2' });
     await expect(
       service.handleAcpCommand({ op: 'start', memberId: 'marvis', sessionId: 's3' }),
-    ).rejects.toThrow('Marvis已经有 2 个会话在跑');
+    ).rejects.toThrow('Marvis已经有 2 个对话在跑');
     const notice = events.find((item) => item.event === 'dispatch/notice');
     expect(notice?.payload.message).toBe(
-      'Marvis已经有 2 个会话在跑，等其中一个结束再派，或者到设置里调高上限。',
+      'Marvis已经有 2 个对话在跑，等其中一个结束再派，或者到设置里调高上限。',
     );
     await service.handleAcpCommand({ op: 'close', memberId: 'marvis', sessionId: 's1' });
     await expect(

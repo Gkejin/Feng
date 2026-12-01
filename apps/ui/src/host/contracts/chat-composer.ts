@@ -18,7 +18,7 @@ export interface ChatComposerService {
   readonly store: ReadonlyStore<ChatComposerData>;
   setDraft: (sessionId: string, text: string) => void;
   clearDraft: (sessionId: string) => void;
-  /** 切到最近一次管家会话并填入草稿；成功返回 true，全程不发消息。 */
+  /** 切到最近一次管家对话并填入草稿；成功返回 true，全程不发消息。 */
   askButler: (text: string) => boolean;
 }
 

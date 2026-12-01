@@ -4,7 +4,7 @@ import { expect, test, type ElectronApplication, type Page } from '@playwright/t
 import { launchApp, prepareShot, shotFileName, type Theme } from './appWindow';
 
 /**
- * 各屏截图用例共用的一份数据与取景：假成员、群名、会话名、消息和回复都是真用时会出现的中文话，
+ * 各屏截图用例共用的一份数据与取景：假成员、群名、对话名、消息和回复都是真用时会出现的中文话，
  * 浅色与深色共用同一份，只切主题。功能用例不要引这里——它们照旧用原来的 M5 假成员。
  */
 
@@ -18,7 +18,7 @@ export const SHOT_GROUP_NAME = '周末出行安排';
 export const SHOT_MESSAGE = '周五出发前，帮我核对一下行李清单有没有遗漏';
 export const SHOT_MEMBER_REPLY = '酒店我比了三家，西湖边那家含早，周六还剩两间。';
 
-/** 每一档出图用一条已备好的会话，标题是真用的名字，不和群名重复。 */
+/** 每一档出图用一条已备好的对话，标题是真用的名字，不和群名重复。 */
 export const SHOT_SESSIONS = [
   { id: 's-shot-hotel', title: '订酒店和车票' },
   { id: 's-shot-luggage', title: '确认行李清单' },
@@ -53,7 +53,7 @@ export async function createShotGroup(page: Page, groupId: string): Promise<void
   });
 }
 
-/** 兼容别的截图用例：按调用方给的编号建会话，标题用夹具里的第一条会话名。 */
+/** 兼容别的截图用例：按调用方给的编号建对话，标题用夹具里的第一条对话名。 */
 export async function startShotSession(
   page: Page,
   groupId: string,
@@ -67,7 +67,7 @@ export async function startShotSession(
   });
 }
 
-/** 出图前把全部会话按同一先后备好，浅色深色看到的是同一份数据。 */
+/** 出图前把全部对话按同一先后备好，浅色深色看到的是同一份数据。 */
 export async function prepareShotSessions(page: Page, groupId: string): Promise<void> {
   for (const session of SHOT_SESSIONS) {
     await groups(page, {
@@ -102,12 +102,12 @@ export async function sendShotMessage(
   await expect(page.locator(`[data-member-id="${SHOT_MEMBERS[0].id}"]`)).toContainText('空闲');
 }
 
-/** 在截图会话里说一句真用的话，等它作为「你说的」落进时间线、成员答完。 */
+/** 在截图对话里说一句真用的话，等它作为「你说的」落进时间线、成员答完。 */
 export async function sayInShot(page: Page, sessionId: string): Promise<void> {
   await sendShotMessage(page, sessionId, true);
 }
 
-/** 左栏群行与会话行总数，用来断言浅深两色的内容条数一致。 */
+/** 左栏群行与对话行总数，用来断言浅深两色的内容条数一致。 */
 export async function countShotLeftRows(page: Page): Promise<number> {
   return page.locator('.group-item, .session-item').count();
 }

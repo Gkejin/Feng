@@ -86,7 +86,7 @@ export function Timeline({
   const [testFocus, setTestFocus] = useState('');
   const [forced, setForced] = useState('');
   const [olderError, setOlderError] = useState('');
-  // 「已经到最早的了」只在真往前翻过一页之后才说；刚打开会话、还没有更早消息可翻时不说。
+  // 「已经到最早的了」只在真往前翻过一页之后才说；刚打开对话、还没有更早消息可翻时不说。
   const [loadedOlderOnce, setLoadedOlderOnce] = useState(false);
   const [hasNew, setHasNew] = useState(false);
   const entries = useMemo(() => buildEntries(timeline.items), [timeline.items]);
@@ -149,8 +149,8 @@ export function Timeline({
     }
   };
 
-  // 打开会话从最新的看起；自己刚发出一句（含拒绝时写的理由），不管翻到哪都回到底部看它和接下来的回复。
-  // 每个会话一个时间线（ChatSheet 按会话给 key），换会话会重新挂载，这两件事各自从头算。
+  // 打开对话从最新的看起；自己刚发出一句（含拒绝时写的理由），不管翻到哪都回到底部看它和接下来的回复。
+  // 每个对话一个时间线（ChatSheet 按对话给 key），换对话会重新挂载，这两件事各自从头算。
   const started = useRef(false);
   const lastKey = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -340,12 +340,12 @@ export function Timeline({
                 virtualizer.scrollToEnd();
               }}
             >
-              去该会话最近一页
+              去该对话最近一页
             </button>
           </div>
         )}
         {forced === 'skeleton' && (
-          <div data-kind="flow-skeleton" aria-label="正在读取会话">
+          <div data-kind="flow-skeleton" aria-label="正在读取对话">
             <div className="flow-skeleton" />
             <div className="flow-skeleton" />
             <div className="flow-skeleton" />
@@ -369,7 +369,7 @@ export function Timeline({
         )}
         {forced === '' &&
           (!timeline.loaded && entries.length === 0 ? (
-            <div data-kind="flow-skeleton" aria-label="正在读取会话">
+            <div data-kind="flow-skeleton" aria-label="正在读取对话">
               <div className="flow-skeleton" />
               <div className="flow-skeleton" />
               <div className="flow-skeleton" />

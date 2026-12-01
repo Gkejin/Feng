@@ -122,7 +122,7 @@ test('带着自己数据的新用户：第一次打开就接上「我的」，�
       await expect(panel.getByRole('button', { name: '派活笔记' })).toBeVisible();
       await page.keyboard.press('Escape');
 
-      // 派活给成员：新对话的第一条带着「我的」通用记忆；同一条会话接着派的活不再带一遍。
+      // 派活给成员：新对话的第一条带着「我的」通用记忆；同一条对话接着派的活不再带一遍。
       const logFile = join(dataDir, '假成员收到的话.jsonl');
       const dispatchTask = async (taskId: string, text: string): Promise<void> => {
         await page.evaluate(

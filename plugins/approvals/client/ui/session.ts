@@ -39,7 +39,7 @@ export function useQueue(): ApprovalData {
   return useStore(live().store);
 }
 
-/** 群工作区（群插件装着时）：群名、会话、在回话的成员；没装就是空的。 */
+/** 群工作区（群插件装着时）：群名、对话、在回话的成员；没装就是空的。 */
 export function useWorkspaceData(): WorkspaceData {
   const workspace = useService(WORKSPACE);
   return useStore(workspace?.store ?? EMPTY_WORKSPACE_STORE);

@@ -111,7 +111,7 @@ test('S25 一键跳转：落到目标、返回原处、目标没了要说清', a
   const { electronApp, page } = await launchApp();
   try {
     await groups(page, 'createGroup', { id: 'g-s25', name: '跳转群' });
-    await groups(page, 'createSession', { id: 's-s25', appTitle: '跳转会话' });
+    await groups(page, 'createSession', { id: 's-s25', appTitle: '跳转对话' });
     // 消息要多到一屏放不下、目标在中间，才看得出落点滚没滚过去（12 条短消息在 800 高的窗口里一屏就放下了）
     for (let i = 0; i < 24; i += 1) {
       await groups(page, 'message', {
@@ -185,7 +185,7 @@ test('S25 时间线各状态截图：浅深两色 × 1280/1024', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await groups(page, 'createGroup', { id: 'g-shot', name: '截图群', members: SHOT_MEMBERS });
-    await groups(page, 'createSession', { id: 's-shot', appTitle: '截图会话' });
+    await groups(page, 'createSession', { id: 's-shot', appTitle: '截图对话' });
     await groups(page, 'switchGroup', { groupId: 'g-shot' });
     await groups(page, 'message', {
       id: 'shot-1',
@@ -228,7 +228,7 @@ test('S25 时间线各状态截图：浅深两色 × 1280/1024', async () => {
     });
     // 界面看着消息一条条进来时都收下了，不该出「往上翻」；重开页面才是带着历史打开：先只拿最近 30 条。
     // 「往上翻」那行在内容顶上，一翻到顶就开始往前要、改成「正在往前翻…」，停不住：只查有这行，不拍
-    const longSession = page.locator('.session-item').filter({ hasText: '截图会话' }).first();
+    const longSession = page.locator('.session-item').filter({ hasText: '截图对话' }).first();
     await longSession.click();
     await expect(page.locator('.flow .entry').first()).toBeVisible();
     await expect(page.locator('.flow-older')).toHaveCount(0);
@@ -256,9 +256,9 @@ test('S25 时间线各状态截图：浅深两色 × 1280/1024', async () => {
           await timelineState(page, 'clear');
           await groups(page, 'switchGroup', { groupId: 'g-shot' });
           if (state !== 'skeleton' && state !== 'empty-primary') {
-            // 顶上的提示和横幅跟着内容滚，长会话里看不到：这两种挑一屏放得下的会话
+            // 顶上的提示和横幅跟着内容滚，长对话里看不到：这两种挑一屏放得下的对话
             const sessionLabel =
-              state === 'older-end' || state === 'older-error' ? '只有一条' : '截图会话';
+              state === 'older-end' || state === 'older-error' ? '只有一条' : '截图对话';
             await page.locator('.session-item').filter({ hasText: sessionLabel }).first().click();
           }
           if (state === 'skeleton' || state === 'empty-primary') await timelineState(page, state);
@@ -307,7 +307,7 @@ test('S25 时间线各状态截图：浅深两色 × 1280/1024', async () => {
             await expect(page.locator('[data-kind="older-banner"]')).toBeVisible();
           if (state === 'new-capsule') {
             // 胶囊只在往上翻着时出：先离开底部（离底超过 80 不算贴底，离顶超过 240 不往前要），再来新内容
-            // 打开会话时会滚到最新，落定前往上翻会被拉回底部：先等它到底，翻上去确认停住了再摆
+            // 打开对话时会滚到最新，落定前往上翻会被拉回底部：先等它到底，翻上去确认停住了再摆
             const flow = page.getByRole('log', { name: '群聊消息' });
             const fromBottom = (): Promise<number> =>
               flow.evaluate(
@@ -349,9 +349,9 @@ test('S25 通知与用量卡三态截图：浅深两色 × 1280/1024', async () 
   const shotDir = shotOutputDir();
   const { electronApp, page } = await launchApp();
   try {
-    // 先真建群和会话：只往通知里灌状态的话，中栏背景是「还没有群」
+    // 先真建群和对话：只往通知里灌状态的话，中栏背景是「还没有群」
     await groups(page, 'createGroup', { id: 'g-shot', name: '截图群', members: SHOT_MEMBERS });
-    await groups(page, 'createSession', { id: 's-shot', appTitle: '截图会话' });
+    await groups(page, 'createSession', { id: 's-shot', appTitle: '截图对话' });
     await groups(page, 'switchGroup', { groupId: 'g-shot' });
     await groups(page, 'message', {
       id: 'shot-1',

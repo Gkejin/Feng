@@ -17,10 +17,10 @@ export function ChatSheet() {
   const sessionId = useWorkspace((store) => shownSessionId(store));
   const title = useWorkspace((store) => {
     if (store.newSessionPending) {
-      return '新会话';
+      return '新对话';
     }
     const id = shownSessionId(store);
-    return id === '' ? '' : (store.sessions.find((item) => item.id === id)?.title ?? '新会话');
+    return id === '' ? '' : (store.sessions.find((item) => item.id === id)?.title ?? '新对话');
   });
   const archived = useWorkspace((store) => {
     const id = shownSessionId(store);
@@ -56,7 +56,7 @@ export function ChatSheet() {
     return () => observer.disconnect();
   }, [title, memberNames, liveText]);
 
-  // S24：Ctrl+N 在任何输入法状态下都开新会话；输入框本体的按键先处理，不在这里拦。
+  // S24：Ctrl+N 在任何输入法状态下都开新对话；输入框本体的按键先处理，不在这里拦。
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') {
@@ -136,8 +136,8 @@ export function ChatSheet() {
           <button
             type="button"
             className="icon-btn"
-            aria-label="新会话"
-            title="新会话（Ctrl+N）"
+            aria-label="新对话"
+            title="新对话（Ctrl+N）"
             onClick={() => host.commands.run('groups.newSession')}
           >
             <Icon name="plus" />
@@ -155,7 +155,7 @@ export function ChatSheet() {
       </header>
       <ForkSource sessionId={sessionId} />
       <SessionNotice />
-      {/* 群里没成员时，新会话也先说缺成员：不然发不出去却看不到原因 */}
+      {/* 群里没成员时，新对话也先说缺成员：不然发不出去却看不到原因 */}
       {group.members.length === 0 && (sessionId === '' || newSessionPending) ? (
         <div className="sheet-empty">
           <h2 className="sheet-empty-title">这个群还没有成员</h2>
@@ -172,8 +172,8 @@ export function ChatSheet() {
       ) : newSessionPending ? (
         <div className="flow">
           <div className="flow-empty">
-            <p className="flow-empty-title">新会话</p>
-            <p className="flow-hint">说一句要做什么，第一句话就是这个会话的名字</p>
+            <p className="flow-empty-title">新对话</p>
+            <p className="flow-hint">说一句要做什么，第一句话就是这个对话的名字</p>
           </div>
         </div>
       ) : sessionId === '' ? (

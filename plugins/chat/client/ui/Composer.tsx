@@ -40,7 +40,7 @@ function chipsOf(files: FileList | null | undefined): readonly Attachment[] {
 /**
  * 输入框：成员回话时回车排队、Ctrl+回车下一步就发。附件不上传，把它在本机的位置跟着这句话一起发给成员；
  * 点回形针选，或者把文件拖到中栏任意处（规格 01 第 88–90 行）。
- * 没发的字和附件按会话各留一份草稿：切走再切回来、重启以后都还在，发出去才清掉。
+ * 没发的字和附件按对话各留一份草稿：切走再切回来、重启以后都还在，发出去才清掉。
  */
 export function Composer({
   group,
@@ -57,7 +57,7 @@ export function Composer({
   archived: boolean;
   autoFocus: boolean;
 }) {
-  // 你动过之前，正文和附件跟着这个会话存着的草稿走；一动就换成你手上的这份。
+  // 你动过之前，正文和附件跟着这个对话存着的草稿走；一动就换成你手上的这份。
   const [localValue, setLocalValue] = useState<string | null>(null);
   const [localChips, setLocalChips] = useState<readonly Attachment[] | null>(null);
   const [mentionOpen, setMentionOpen] = useState(false);
@@ -87,14 +87,14 @@ export function Composer({
   const field = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
 
-  // S24：新会话一开就把光标放进输入框；换会话时不抢焦点。
+  // S24：新对话一开就把光标放进输入框；换对话时不抢焦点。
   useEffect(() => {
     if (autoFocus) {
       field.current?.focus();
     }
   }, [autoFocus, sessionId]);
 
-  /** 还没交后端的那份草稿：停手一会儿再交；切会话、发出去、关掉时当场交或作废。 */
+  /** 还没交后端的那份草稿：停手一会儿再交；切对话、发出去、关掉时当场交或作废。 */
   const pending = useRef<{ key: string; draft: ComposerDraft } | null>(null);
   const timer = useRef<number | null>(null);
   const cancelSave = useCallback((): void => {
@@ -142,7 +142,7 @@ export function Composer({
     [remember],
   );
 
-  // 换会话：上一个会话没交的草稿当场交，框里换成这个会话的。
+  // 换对话：上一个对话没交的草稿当场交，框里换成这个对话的。
   useEffect(() => {
     setLocalValue(null);
     setLocalChips(null);
@@ -164,7 +164,7 @@ export function Composer({
     composer?.clearDraft(sessionId);
   }, [composer, pushed, sessionId, draftKey, flushSave]);
 
-  // 拖文件到中栏任意处：输入框外圈出虚线，松手就放进这条消息。已归档的会话不收。
+  // 拖文件到中栏任意处：输入框外圈出虚线，松手就放进这条消息。已归档的对话不收。
   useEffect(() => {
     const area = root.current?.closest('.sheet');
     if (area === null || area === undefined || archived) {
@@ -216,7 +216,7 @@ export function Composer({
       : '';
   // 位置拿不到的附件发出去成员也读不到：先移除它再发
   const unreadable = chips.filter((chip) => chip.path === '');
-  // S24：已归档会话只读，恢复后才能接着说。
+  // S24：已归档对话只读，恢复后才能接着说。
   const canSend =
     !archived &&
     !storageBlocked &&
@@ -437,7 +437,7 @@ export function Composer({
       </Popover.Root>
       {archived ? (
         <p id={hintId} className="composer-hint">
-          这个会话已归档，恢复后才能接着说{' '}
+          这个对话已归档，恢复后才能接着说{' '}
           <button
             type="button"
             className="link-btn"

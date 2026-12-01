@@ -19,7 +19,7 @@ function card(id: string, status: string, at: number, conversationId = 's-1') {
 }
 
 describe('审批队列', () => {
-  it('按队列会话收卡；等批准的新卡在上，定下来的另列', () => {
+  it('按队列对话收卡；等批准的新卡在上，定下来的另列', () => {
     let data = applyApprovalEvent(EMPTY_APPROVALS, {
       type: 'approvals/state',
       pluginId: 'approvals',
@@ -51,7 +51,7 @@ describe('审批队列', () => {
     ]);
   });
 
-  it('别的事件、没有会话号的队列都原样返回', () => {
+  it('别的事件、没有对话号的队列都原样返回', () => {
     expect(applyApprovalEvent(EMPTY_APPROVALS, { type: 'groups/state' })).toBe(EMPTY_APPROVALS);
     expect(
       applyApprovalEvent(EMPTY_APPROVALS, { type: 'approvals/state', state: { queue: [] } }),

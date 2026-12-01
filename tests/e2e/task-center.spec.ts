@@ -3,7 +3,7 @@ import { expect, test, type ElectronApplication, type Page } from '@playwright/t
 import { capturing, launchApp, reviewShots, setWindowWidth } from './helpers/appWindow';
 
 /**
- * 任务中心走一遍：调度发布 → 派活替假成员领走、起会话 → 成员说完自动交 → 调度验收通过；
+ * 任务中心走一遍：调度发布 → 派活替假成员领走、起对话 → 成员说完自动交 → 调度验收通过；
  * 暂停时发布的不派，接着领活后才派。改任务只有调度能做，界面只有暂停和接着领。
  */
 
@@ -143,7 +143,7 @@ test('任务中心：界面暂停领活后发布的不派，接着领活才派�
   }
 });
 
-test('任务中心：通过后排在后面的那件接着在同一个会话里做', async () => {
+test('任务中心：通过后排在后面的那件接着在同一个对话里做', async () => {
   test.setTimeout(180_000);
   const { electronApp, page } = await launchApp();
   try {

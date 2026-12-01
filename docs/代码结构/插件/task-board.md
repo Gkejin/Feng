@@ -88,7 +88,7 @@
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `DecisionOrderItem` | 类型 |  |
-| `selectSessionDecisions(decisions, inSession)` | 函数 | 当前会话的时间线决策行：未定按提出先后逐张出，已定只取最近一条放最前。同刻按 resolvedSeq 定先后，不能用数组位置代替后定下的那条。 |
+| `selectSessionDecisions(decisions, inSession)` | 函数 | 当前对话的时间线决策行：未定按提出先后逐张出，已定只取最近一条放最前。同刻按 resolvedSeq 定先后，不能用数组位置代替后定下的那条。 |
 
 ### `client/ui/DecisionCard.tsx`
 
@@ -97,7 +97,7 @@
 | `selectSessionDecisions` | 转出 | 从 ./decision-order |
 | `DecisionOrderItem` | 转出 | 从 ./decision-order |
 | `DecisionCard({…})` | 函数 | S27b 任务级决策门卡：选项三排 + 不预选；可撤项回车直出，不可撤项回车只聚焦按钮。 |
-| `DecisionSlot()` | 函数 | 时间线末尾：当前会话挂着的决策门。未定逐张按提出先后出；已定只取该会话最近一条，放在未定之前。会话挂不上时只走右栏对话框，这里不按群兜底。 |
+| `DecisionSlot()` | 函数 | 时间线末尾：当前对话挂着的决策门。未定逐张按提出先后出；已定只取该对话最近一条，放在未定之前。对话挂不上时只走右栏对话框，这里不按群兜底。 |
 
 ### `client/ui/index.ts`
 

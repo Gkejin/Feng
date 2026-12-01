@@ -226,7 +226,7 @@ function Delivery({
   );
 }
 
-/** 单件交接包：任务卡、会话、交付清单、相关记忆和产物副本放进你选的文件夹，导完打开它。 */
+/** 单件交接包：任务卡、对话、交付清单、相关记忆和产物副本放进你选的文件夹，导完打开它。 */
 function HandoffExport({ taskId }: { readonly taskId: string }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');

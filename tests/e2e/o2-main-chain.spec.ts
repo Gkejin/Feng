@@ -257,13 +257,13 @@ test('O2 长对话：只画看得见的几行，往上翻按游标补，两个�
 
     // 群按最近动静排：长对话最近有消息，排在安静的群上面；在安静的群说一句，它就到顶上。
     const list = page.getByRole('list', { name: '群列表' });
-    await expect(list.getByRole('button')).toHaveText([/^长对话/, /^安静的群/]);
+    await expect(list.locator('.group-item')).toHaveText([/^长对话/, /^安静的群/]);
     await list.getByRole('button', { name: /^安静的群/ }).click();
     await expect(page.getByRole('heading', { name: '安静的群', level: 2 })).toBeVisible();
     await expect(page.getByText('这个群还没有消息')).toBeVisible();
     await say(page, '你好');
     await expect(flow.getByText('收到第 1 轮：你好')).toBeVisible();
-    await expect(list.getByRole('button')).toHaveText([/^安静的群/, /^长对话/]);
+    await expect(list.locator('.group-item')).toHaveText([/^安静的群/, /^长对话/]);
     await shot(page, '两个群', 1280);
 
     // 来回切：两个群的数据互不影响。

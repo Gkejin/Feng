@@ -124,7 +124,7 @@ type Notice =
   | { readonly kind: 'error'; readonly text: string; readonly retry: () => void }
   | null;
 
-/** 左栏：搜索、群、当前群下的会话、成员。当前群靠墨色竖线，当前会话靠底色加字重。 */
+/** 左栏：搜索、群、当前群下的对话、成员。当前群靠墨色竖线，当前对话靠底色加字重。 */
 export function GroupList() {
   const data = useWorkspace();
   const host = useHost();
@@ -283,7 +283,7 @@ export function GroupList() {
   }
 
   function doEmptyTrash(count: number): void {
-    if (!window.confirm(`清空最近删除的 ${count} 个会话？连同消息一起删，删了找不回。`)) return;
+    if (!window.confirm(`清空最近删除的 ${count} 个对话？连同消息一起删，删了找不回。`)) return;
     void emptyTrash().catch((error: unknown) => {
       setNotice({
         kind: 'error',
@@ -309,7 +309,7 @@ export function GroupList() {
     setNotice(null);
   }
 
-  /** 「最近删除」里的一行：只能看标题、恢复或彻底删，点开不进会话。 */
+  /** 「最近删除」里的一行：只能看标题、恢复或彻底删，点开不进对话。 */
   function trashRow(session: SessionView) {
     return (
       <li key={session.id} data-session-id={session.id}>
@@ -322,13 +322,13 @@ export function GroupList() {
             onOpenChange={(open) => setMenuFor(open ? session.id : null)}
           >
             <Popover.Trigger asChild>
-              <button type="button" className="icon-btn session-menu-btn" aria-label="会话菜单">
+              <button type="button" className="icon-btn session-menu-btn" aria-label="对话菜单">
                 <Icon name="list" small />
               </button>
             </Popover.Trigger>
             <Popover.Portal>
               <Popover.Content className="popover" side="right" align="start" sideOffset={4}>
-                <ul className="menu-list" aria-label="最近删除的会话操作">
+                <ul className="menu-list" aria-label="最近删除的对话操作">
                   <li>
                     <button type="button" onClick={() => doUntrash(session)}>
                       <Icon name="undo" small />
@@ -361,7 +361,7 @@ export function GroupList() {
           {isRenaming ? (
             <input
               className="session-rename"
-              aria-label="会话新名字"
+              aria-label="对话新名字"
               maxLength={40}
               autoFocus
               value={renaming?.value ?? ''}
@@ -422,13 +422,13 @@ export function GroupList() {
                 />
               )}
               <Popover.Trigger asChild>
-                <button type="button" className="icon-btn session-menu-btn" aria-label="会话菜单">
+                <button type="button" className="icon-btn session-menu-btn" aria-label="对话菜单">
                   <Icon name="list" small />
                 </button>
               </Popover.Trigger>
               <Popover.Portal>
                 <Popover.Content className="popover" side="right" align="start" sideOffset={4}>
-                  <ul className="menu-list" aria-label="会话操作">
+                  <ul className="menu-list" aria-label="对话操作">
                     <li>
                       <button type="button" onClick={() => startRename(session)}>
                         <Icon name="pencil" small />
@@ -471,13 +471,13 @@ export function GroupList() {
                 />
               )}
               <Popover.Trigger asChild>
-                <button type="button" className="icon-btn session-menu-btn" aria-label="会话菜单">
+                <button type="button" className="icon-btn session-menu-btn" aria-label="对话菜单">
                   <Icon name="list" small />
                 </button>
               </Popover.Trigger>
               <Popover.Portal>
                 <Popover.Content className="popover" side="right" align="start" sideOffset={4}>
-                  <ul className="menu-list" aria-label="会话操作">
+                  <ul className="menu-list" aria-label="对话操作">
                     <li>
                       <button type="button" onClick={() => doRestore(session)}>
                         <Icon name="undo" small />
@@ -517,8 +517,8 @@ export function GroupList() {
         <Icon name="search" />
         <input
           type="search"
-          aria-label="搜索群和会话"
-          placeholder="搜索群和会话"
+          aria-label="搜索群和对话"
+          placeholder="搜索群和对话"
           value={keyword}
           onChange={(event) => onKeyword(event.target.value)}
         />
@@ -535,7 +535,7 @@ export function GroupList() {
       {data.ready && data.groups.length === 0 && !searching && (
         <p className="side-empty">还没有群</p>
       )}
-      {nothingFound && <p className="side-empty">没找到含「{needle}」的群、会话或消息</p>}
+      {nothingFound && <p className="side-empty">没找到含「{needle}」的群、对话或消息</p>}
 
       {searching ? (
         <>
@@ -565,9 +565,9 @@ export function GroupList() {
           {data.matches.length > 0 && (
             <>
               <div className="side-sec">
-                <span>会话</span>
+                <span>对话</span>
               </div>
-              <ul className="group-list" aria-label="会话的搜索结果">
+              <ul className="group-list" aria-label="对话的搜索结果">
                 {data.matches.map((session) => {
                   const group = data.groups.find((item) => item.id === session.groupId);
                   return (
@@ -649,91 +649,90 @@ export function GroupList() {
                       {previewOf(data, group, (memberId) => lookOf(memberId).label)}
                     </span>
                   </button>
+                  {group.id === active?.id && (
+                    <ul className="session-list" aria-label={`${active.name}的对话`}>
+                      {data.newSessionPending && (
+                        <li>
+                          <div className="session-item is-new" aria-current="true">
+                            <span className="session-title">新对话</span>
+                          </div>
+                        </li>
+                      )}
+                      {liveSessions
+                        .slice(0, expanded ? undefined : 5)
+                        .map((session) => sessionRow(session, false))}
+                      {!expanded && liveSessions.length > 5 && (
+                        <li>
+                          <button
+                            type="button"
+                            className="link-btn more-sessions"
+                            onClick={() => setExpanded(true)}
+                          >
+                            还有 {liveSessions.length - 5} 个对话
+                          </button>
+                        </li>
+                      )}
+                      {expanded && liveSessions.length > 5 && (
+                        <li>
+                          <button
+                            type="button"
+                            className="link-btn more-sessions"
+                            onClick={() => setExpanded(false)}
+                          >
+                            收起
+                          </button>
+                        </li>
+                      )}
+                      {archivedSessions.length > 0 && (
+                        <li>
+                          <button
+                            type="button"
+                            className="archived-toggle"
+                            onClick={() => setArchivedOpen(!archivedOpen)}
+                          >
+                            已归档 {archivedSessions.length} 个
+                            <Icon name={archivedOpen ? 'chevronDown' : 'chevronRight'} small />
+                          </button>
+                          {archivedOpen && (
+                            <ul className="session-list is-archived">
+                              {archivedSessions.map((session) => sessionRow(session, true))}
+                            </ul>
+                          )}
+                        </li>
+                      )}
+                      {trashedSessions.length > 0 && (
+                        <li>
+                          <button
+                            type="button"
+                            className="archived-toggle"
+                            onClick={() => setTrashOpen(!trashOpen)}
+                          >
+                            最近删除 {trashedSessions.length} 个
+                            <Icon name={trashOpen ? 'chevronDown' : 'chevronRight'} small />
+                          </button>
+                          {trashOpen && (
+                            <>
+                              <p className="trash-hint">放满 7 天自动彻底删除</p>
+                              <ul className="session-list is-archived" aria-label="最近删除">
+                                {trashedSessions.map((session) => trashRow(session))}
+                              </ul>
+                              <button
+                                type="button"
+                                className="link-btn menu-danger"
+                                onClick={() => doEmptyTrash(trashedSessions.length)}
+                              >
+                                清空最近删除
+                              </button>
+                            </>
+                          )}
+                        </li>
+                      )}
+                    </ul>
+                  )}
                 </li>
               );
             })}
           </ul>
-
-          {active !== null && (
-            <ul className="session-list" aria-label={`${active.name}的会话`}>
-              {data.newSessionPending && (
-                <li>
-                  <div className="session-item is-new" aria-current="true">
-                    <span className="session-title">新会话</span>
-                  </div>
-                </li>
-              )}
-              {liveSessions
-                .slice(0, expanded ? undefined : 5)
-                .map((session) => sessionRow(session, false))}
-              {!expanded && liveSessions.length > 5 && (
-                <li>
-                  <button
-                    type="button"
-                    className="link-btn more-sessions"
-                    onClick={() => setExpanded(true)}
-                  >
-                    还有 {liveSessions.length - 5} 个会话
-                  </button>
-                </li>
-              )}
-              {expanded && liveSessions.length > 5 && (
-                <li>
-                  <button
-                    type="button"
-                    className="link-btn more-sessions"
-                    onClick={() => setExpanded(false)}
-                  >
-                    收起
-                  </button>
-                </li>
-              )}
-              {archivedSessions.length > 0 && (
-                <li>
-                  <button
-                    type="button"
-                    className="archived-toggle"
-                    onClick={() => setArchivedOpen(!archivedOpen)}
-                  >
-                    已归档 {archivedSessions.length} 个
-                    <Icon name={archivedOpen ? 'chevronDown' : 'chevronRight'} small />
-                  </button>
-                  {archivedOpen && (
-                    <ul className="session-list is-archived">
-                      {archivedSessions.map((session) => sessionRow(session, true))}
-                    </ul>
-                  )}
-                </li>
-              )}
-              {trashedSessions.length > 0 && (
-                <li>
-                  <button
-                    type="button"
-                    className="archived-toggle"
-                    onClick={() => setTrashOpen(!trashOpen)}
-                  >
-                    最近删除 {trashedSessions.length} 个
-                    <Icon name={trashOpen ? 'chevronDown' : 'chevronRight'} small />
-                  </button>
-                  {trashOpen && (
-                    <>
-                      <p className="trash-hint">放满 7 天自动彻底删除</p>
-                      <ul className="session-list is-archived" aria-label="最近删除">
-                        {trashedSessions.map((session) => trashRow(session))}
-                      </ul>
-                      <button
-                        type="button"
-                        className="link-btn menu-danger"
-                        onClick={() => doEmptyTrash(trashedSessions.length)}
-                      >
-                        清空最近删除
-                      </button>
-                    </>
-                  )}
-                </li>
-              )}
-            </ul>
-          )}
 
           {sessionNotice !== '' && (
             <div className="notice-bar" role="status">

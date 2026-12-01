@@ -206,9 +206,9 @@ export function DecisionCard({ decisionId }: { decisionId: string }) {
 }
 
 /**
- * 时间线末尾：当前会话挂着的决策门。
- * 未定逐张按提出先后出；已定只取该会话最近一条，放在未定之前。
- * 会话挂不上时只走右栏对话框，这里不按群兜底。
+ * 时间线末尾：当前对话挂着的决策门。
+ * 未定逐张按提出先后出；已定只取该对话最近一条，放在未定之前。
+ * 对话挂不上时只走右栏对话框，这里不按群兜底。
  */
 export function DecisionSlot() {
   const board = useTaskBoard();

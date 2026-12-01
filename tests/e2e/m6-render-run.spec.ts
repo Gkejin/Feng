@@ -165,7 +165,7 @@ test('M6 render-run 用 M5 假成员跑通七类事件、排队插话、三种�
 
     // 附件随你那句话一起走、路径由宿主直接打开，见 m6-s19b-ui 与 m8-s26-preview。
 
-    // 排队等发归群服务（按群会话排），见 m6-s19b-ui 与 tests/unit/s19-queue.test.ts。
+    // 排队等发归群服务（按群对话排），见 m6-s19b-ui 与 tests/unit/s19-queue.test.ts。
 
     // 三种还原各走通一次，并断言状态回退。
     await acpCommand(page, 'checkpoints', { sessionId: SESSION });

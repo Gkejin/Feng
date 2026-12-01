@@ -171,7 +171,7 @@ declare global {
           }
         | { readonly ok: false; readonly canceled?: true; readonly reason: string }
       >;
-      /** 群会话导出成 Markdown：壳弹另存为、写好后选中；没选位置回 canceled。 */
+      /** 群对话导出成 Markdown：壳弹另存为、写好后选中；没选位置回 canceled。 */
       sessionExport(payload: {
         sessionId: string;
       }): Promise<
@@ -239,6 +239,8 @@ declare global {
       removeStartMenuShortcut(): Promise<PortableActionResult>;
       openMemberLogin(memberId: string): Promise<PortableActionResult>;
       retryDataRoot(): Promise<PortableActionResult>;
+      /** 用系统窗口选一个文件夹；取消时是空字符串。 */
+      pickFolder(title: string): Promise<string>;
       chooseDataRoot(): Promise<PortableActionResult>;
       openLogsFolder(): Promise<PortableActionResult>;
       getPortableUpdate(): Promise<PortableUpdateState>;

@@ -154,7 +154,7 @@ async function seedChat(page: Page): Promise<void> {
     op: 'createSession',
     id: 's-s34b2',
     groupId: 'g-s34b2',
-    appTitle: '在岗效果会话',
+    appTitle: '在岗效果对话',
   });
   await expect(page.getByRole('heading', { name: '在岗效果群' })).toBeVisible();
 }
@@ -174,7 +174,7 @@ async function expectOffDutyMention(page: Page): Promise<void> {
   await page.getByRole('button', { name: '点名一个成员' }).click();
 }
 
-test('S34b2：不在岗不接新活，在跑会话照常跑完且重启保持', async () => {
+test('S34b2：不在岗不接新活，在跑对话照常跑完且重启保持', async () => {
   test.setTimeout(180_000);
   const root = mkdtempSync(join(tmpdir(), 's34b2-duty-'));
   const file = join(root, '派活配置.json');

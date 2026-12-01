@@ -25,7 +25,7 @@ export const MARVIS_DRIVER_OPERATIONS = Object.freeze([
 ]);
 
 export const MARVIS_LIMIT_MESSAGE =
-  'Marvis已经有 2 个会话在跑，等其中一个结束再派，或者到设置里调高上限。';
+  'Marvis已经有 2 个对话在跑，等其中一个结束再派，或者到设置里调高上限。';
 
 const DRIVER_METHODS = MARVIS_DRIVER_OPERATIONS;
 
@@ -459,7 +459,7 @@ export function createMarvisService(options = {}) {
     const given = payload?.limit;
     const limit = Number.isInteger(given) && given > 0 ? given : limitOf(settings);
     if (activeCount() >= limit) {
-      const message = `Marvis已经有 ${limit} 个会话在跑，等其中一个结束再派，或者到设置里调高上限。`;
+      const message = `Marvis已经有 ${limit} 个对话在跑，等其中一个结束再派，或者到设置里调高上限。`;
       emit(DISPATCH_NOTICE_EVENT, {
         type: DISPATCH_NOTICE_EVENT,
         pluginId: 'member-marvis',

@@ -333,7 +333,7 @@ describe('M12 成员启动与并发上限', () => {
       .map((item) => item.payload)
       .find((item) => item.kind === 'concurrency');
     expect(notice?.message).toBe(
-      'Marvis已经有 2 个会话在跑，等其中一个结束再派，或者到设置里调高上限。',
+      'Marvis已经有 2 个对话在跑，等其中一个结束再派，或者到设置里调高上限。',
     );
     const state = harness.events.filter((item) => item.event === DISPATCH_STATE_EVENT).at(-1)
       ?.payload.state;
@@ -406,7 +406,7 @@ describe('M12 成员启动与并发上限', () => {
       .map((item) => item.payload)
       .find((item) => item.kind === 'concurrency');
     expect(notice?.message).toBe(
-      '风已经有 1 个会话在跑，等其中一个结束再派，或者到设置里调高上限。',
+      '风已经有 1 个对话在跑，等其中一个结束再派，或者到设置里调高上限。',
     );
     expect(latestDispatchState(harness.events).deferredTaskIds).toContain('f2');
     expect(startedSessions(harness.events)).not.toContain('f2');

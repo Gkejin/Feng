@@ -32,7 +32,7 @@ test('S29 命令面板：只用键盘走通一条命令', async () => {
     await expect(page.getByRole('combobox', { name: '搜命令' })).toBeFocused();
 
     // 已有的动作都在，名字与菜单同名，键位写在右边。
-    await expect(page.getByRole('option', { name: /新会话/ })).toContainText('Ctrl+N');
+    await expect(page.getByRole('option', { name: /新对话/ })).toContainText('Ctrl+N');
     await expect(page.getByRole('option', { name: /打开设置/ })).toContainText('Ctrl+,');
     await expect(page.getByRole('option', { name: /任务板/ })).toBeVisible();
     await expect(page.getByRole('option', { name: /通知/ })).toBeVisible();

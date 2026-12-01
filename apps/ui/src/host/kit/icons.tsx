@@ -50,7 +50,7 @@ const ICONS = {
   file: IconFile,
   undo: IconArrowBackUp,
   branch: IconGitBranch,
-  // 对话头：顺便问一句、导出这个会话
+  // 对话头：顺便问一句、导出这个对话
   ask: IconMessageQuestion,
   export: IconFileExport,
   at: IconAt,

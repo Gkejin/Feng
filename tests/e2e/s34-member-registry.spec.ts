@@ -436,7 +436,7 @@ async function runningSessionsOf(
   });
 }
 
-test('S34c：在跑数、上限改小超出提示与在跑会话保持', async () => {
+test('S34c：在跑数、上限改小超出提示与在跑对话保持', async () => {
   test.setTimeout(180_000);
   const root = mkdtempSync(join(tmpdir(), 's34c-concurrency-'));
   const file = join(root, '派活配置.json');
@@ -801,7 +801,7 @@ test('S34e：有在跑的先确认，选先不移什么都不动', async () => {
     await showRemoveLink(page, 'feng');
     await removeLink(page, 'feng').click();
     const confirm = page.locator('.settings-member-remove-confirm');
-    await expect(confirm).toContainText('会先停下风在跑的 1 个会话，记录都留着');
+    await expect(confirm).toContainText('会先停下风在跑的 1 个对话，记录都留着');
     await expect(confirm.getByRole('button', { name: '停下并移出' })).toBeVisible();
     const cancel = confirm.getByRole('button', { name: '先不移' });
     await expect(cancel).toBeFocused();
@@ -912,7 +912,7 @@ test('S34f：并发上限 2 时第三个被挡，去改上限落到那一项', a
         op: 'createSession',
         id: 's-s34f',
         groupId: 'g-s34f',
-        appTitle: '上限提示会话',
+        appTitle: '上限提示对话',
       });
     });
     await expect(page.getByRole('heading', { name: '上限提示群' })).toBeVisible();
@@ -943,8 +943,8 @@ test('S34f：并发上限 2 时第三个被挡，去改上限落到那一项', a
           taskId: 's34f-third',
           sessionId: 's-s34f',
           memberId: 'feng',
-          title: '第三个会话',
-          text: '这是第三个会话，应当被并发上限挡下。',
+          title: '第三个对话',
+          text: '这是第三个对话，应当被并发上限挡下。',
           groupId: 'g-s34f',
         });
         return 'ok';
@@ -954,7 +954,7 @@ test('S34f：并发上限 2 时第三个被挡，去改上限落到那一项', a
     });
     expect(dispatchResult).toBe('ok');
     const notice = page.locator('.entry-notice[data-kind="concurrency"]').last();
-    await expect(notice).toContainText('风已经有 2 个会话在跑，等一个跑完再派，或者调高上限');
+    await expect(notice).toContainText('风已经有 2 个对话在跑，等一个跑完再派，或者调高上限');
     await expect(notice.getByRole('button', { name: '去改上限' })).toBeVisible();
 
     for (const theme of THEMES) {

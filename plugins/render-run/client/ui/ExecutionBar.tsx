@@ -434,7 +434,7 @@ export function ExecutionBar({
   const detailLevel = useDetail();
   const determinacy = useDeterminacy();
   const first = block.steps[0];
-  // 后端按「群会话~成员」存执行状态，时间线条目只带群会话号。
+  // 后端按「群对话~成员」存执行状态，时间线条目只带群对话号。
   const sessionId =
     first === undefined || first.sessionId === ''
       ? ''

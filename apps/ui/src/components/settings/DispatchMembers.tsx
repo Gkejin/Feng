@@ -309,7 +309,7 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
                       <div className="settings-member-remove-confirm" role="alert">
                         <p>
                           会先停下{removeTarget.name}在跑的 {removeTarget.runningCount}{' '}
-                          个会话，记录都留着
+                          个对话，记录都留着
                         </p>
                         <div className="settings-member-remove-actions">
                           <button

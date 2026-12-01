@@ -13,7 +13,7 @@ interface MemberRule {
   memberId: string;
   /** main 是三家主力，swarm 是辅助蜂群；后端按成员编号补默认。 */
   tier: MemberTier;
-  /** 主力能不能给自己开同厂商模型的子会话，默认不能。 */
+  /** 主力能不能给自己开同厂商模型的子对话，默认不能。 */
   allowSameVendorSubSessions: boolean;
   enabled: boolean;
   strengths: string;
@@ -478,7 +478,7 @@ export function DispatchRules() {
                                 }))
                               }
                             />
-                            优先接着同一会话
+                            优先接着同一对话
                           </label>
                           {member.tier === 'main' ? (
                             <label className="dispatch-check">
@@ -491,7 +491,7 @@ export function DispatchRules() {
                                   })
                                 }
                               />
-                              允许给自己开同一家模型的子会话
+                              允许给自己开同一家模型的子对话
                             </label>
                           ) : null}
                         </div>

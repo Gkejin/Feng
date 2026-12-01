@@ -58,7 +58,7 @@ async function handoffToSecondMember(page: Page): Promise<void> {
     sessionId: 's28-prev-session',
     memberId: 'fake-member',
     role: 'message',
-    text: '上一位会话的最后一轮',
+    text: '上一位对话的最后一轮',
     at: Date.now() - 1000,
   });
   await groups(page, 'createSession', { id: 's28-empty-session', groupId: 's28-group' });
@@ -88,14 +88,14 @@ test('S28 换成员接手：新成员那一轮第一块是接手提示，提要�
 
     const notice = page.locator('[data-kind="handoff"]');
     await expect(notice).toBeVisible();
-    // 截图里的上一位会话是空标题：侧栏必须有名字，不能只剩时间。
+    // 截图里的上一位对话是空标题：侧栏必须有名字，不能只剩时间。
     const sideTitles = page.locator('.session-list .session-title');
     expect((await sideTitles.allTextContents()).every((title) => title.trim() !== '')).toBe(true);
     await expect(page.locator('[data-session-id="s28-empty-session"] .session-title')).toHaveText(
-      '新会话',
+      '新对话',
     );
     await expect(page.locator('[data-session-id="s28-prev-session"] .session-title')).toHaveText(
-      '新会话',
+      '新对话',
     );
     await expect(notice).toContainText('接手「整理发布说明」');
     await expect(notice).toContainText('上一位是');
@@ -119,16 +119,16 @@ test('S28 换成员接手：新成员那一轮第一块是接手提示，提要�
     const previous = notice.getByRole('button', { name: '看上一位的记录' });
     await expect(previous).toBeVisible();
     await previous.click();
-    // 同一个群也要换当前会话，并加载上一位的消息。
-    await expect(page.locator('[data-entry="turn"]')).toContainText('上一位会话的最后一轮');
+    // 同一个群也要换当前对话，并加载上一位的消息。
+    await expect(page.locator('[data-entry="turn"]')).toContainText('上一位对话的最后一轮');
     await expect(page.locator('[data-kind="handoff"]')).toHaveCount(0);
 
-    const search = page.getByRole('searchbox', { name: '搜索群和会话' });
-    await search.fill('新会话');
+    const search = page.getByRole('searchbox', { name: '搜索群和对话' });
+    await search.fill('新对话');
     await expect(
       page
-        .locator('.group-list[aria-label="会话的搜索结果"] .session-title')
-        .filter({ hasText: '新会话' })
+        .locator('.group-list[aria-label="对话的搜索结果"] .session-title')
+        .filter({ hasText: '新对话' })
         .first(),
     ).toBeVisible();
   } finally {

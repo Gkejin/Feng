@@ -30,15 +30,15 @@ function formatSize(bytes: number): string {
   return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
 }
 
-/** 设置页里的辅助蜂群会话组：单选、全选、一键清理，Claude 等会话根本不进这张表。 */
+/** 设置页里的辅助蜂群对话组：单选、全选、一键清理，Claude 等对话根本不进这张表。 */
 export function SessionCleanupPanel() {
   const state = useCleanup();
   const count = state.sessions.length;
   const selected = state.selected.length;
   const allSelected = count > 0 && selected === count;
   return (
-    <section className="settings-group" data-group="辅助蜂群会话" data-testid="s04-session-cleanup">
-      <h2 className="settings-group-title">帮手的会话</h2>
+    <section className="settings-group" data-group="辅助蜂群对话" data-testid="s04-session-cleanup">
+      <h2 className="settings-group-title">帮手的对话</h2>
       <div className="s04-toolbar">
         <span className="s04-count" data-testid="s04-count">
           共 {count} 条
@@ -65,7 +65,7 @@ export function SessionCleanupPanel() {
         </div>
       </div>
       <p className="s04-note">
-        只列风和 Marvis 干活留下的会话，别的会话不列也不碰；清掉的会话进回收站。
+        只列风和 Marvis 干活留下的对话，别的对话不列也不碰；清掉的对话进回收站。
       </p>
       <div className="settings-group-fields">
         {state.sessions.map((row) => (
@@ -79,7 +79,7 @@ export function SessionCleanupPanel() {
                 type="checkbox"
                 checked={state.selected.includes(row.id)}
                 onChange={() => toggleSelected(row.id)}
-                aria-label={'选中会话 ' + row.id}
+                aria-label={'选中对话 ' + row.id}
               />
               <span className="s04-row-body">
                 <span className="s04-row-line">
@@ -99,10 +99,10 @@ export function SessionCleanupPanel() {
           </div>
         ))}
       </div>
-      {state.loading ? <p className="s04-hint">会话列表加载中…</p> : null}
+      {state.loading ? <p className="s04-hint">对话列表加载中…</p> : null}
       {/* 列表读不到时只报读不到：没读到不等于没有 */}
       {!state.loading && count === 0 && state.error === '' ? (
-        <p className="s04-hint">没有可清理的帮手会话</p>
+        <p className="s04-hint">没有可清理的帮手对话</p>
       ) : null}
       {state.lastDeleted.length > 0 ? (
         <p className="s04-done" role="status" data-testid="s04-cleaned">

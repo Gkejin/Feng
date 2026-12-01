@@ -55,7 +55,7 @@ test('走查截图：普通用户一路会看到的页面', async () => {
     await shot(page, '发出第一句话');
 
     await page.locator('.session-item').first().click({ button: 'right' });
-    await shot(page, '会话右键菜单');
+    await shot(page, '对话右键菜单');
     await page.keyboard.press('Escape');
 
     await page.keyboard.press('Control+K');

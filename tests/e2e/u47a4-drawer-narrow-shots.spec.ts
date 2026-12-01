@@ -182,7 +182,7 @@ test('U47a4 真实窄档：1024 宽、文字放大 150%，收起、开左栏、�
       await seedBoard(page);
       const shots = [
         { state: '收起', open: null },
-        { state: '开左栏', open: '展开会话列表' },
+        { state: '开左栏', open: '展开对话列表' },
         { state: '开右栏', open: '展开任务板' },
       ] as const;
       for (const shot of shots) {
@@ -192,7 +192,7 @@ test('U47a4 真实窄档：1024 宽、文字放大 150%，收起、开左栏、�
           await page.getByRole('button', { name: shot.open }).click();
           await expect(page.locator('.app')).toHaveAttribute(
             'data-tab',
-            shot.open === '展开会话列表' ? 'left' : 'right',
+            shot.open === '展开对话列表' ? 'left' : 'right',
           );
         }
         await page.mouse.move(-1, -1);

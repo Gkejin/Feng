@@ -97,7 +97,7 @@
 | `useHealthState()` | 函数 |  |
 | `useHealthRun()` | 函数 |  |
 | `askButlerText(state)` | 函数 | 「让管家看看」填进输入框的话：没跑成说原因，有要处理的逐行列出来，不直接发。 |
-| `useHealthCard()` | 函数 | 顶栏浮层和管家会话里的体检卡共用：同一份状态、同一个重查和「让管家看看」。 |
+| `useHealthCard()` | 函数 | 顶栏浮层和管家对话里的体检卡共用：同一份状态、同一个重查和「让管家看看」。 |
 
 ### `src/components/href.ts`
 
@@ -193,7 +193,7 @@
 | --- | --- | --- |
 | `lineRange、memoryHash、parseMemoryHash` | 转出 | 从 ./memory-hash |
 | `MemoryPageTarget` | 转出 | 从 ./memory-hash |
-| `MemoryPage({…})` | 函数 | 独立记忆管理页：三栏同屏，记忆块、规则、项目资料都在这里读、改、搜。纸面头三个动作：「同步」展开同步到哪些 AI 客户端和远程仓库，「检查」展开规则体检、会话复查和 Magpie 建议，「提交」把手上的改动写回去；没有改动时「提交」按不下去。 |
+| `MemoryPage({…})` | 函数 | 独立记忆管理页：三栏同屏，记忆块、规则、项目资料都在这里读、改、搜。纸面头三个动作：「同步」展开同步到哪些 AI 客户端和远程仓库，「检查」展开规则体检、对话复查和 Magpie 建议，「提交」把手上的改动写回去；没有改动时「提交」按不下去。 |
 
 ### `src/components/memory/MemorySyncClients.tsx`
 
@@ -206,7 +206,7 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `MemoryCheckTools({…})` | 函数 | 「检查」展开的结果：规则体检（每处能定位到原文那一行）、会话复查（几个会话反复说的结论，点了才记）、 Magpie 的待确认建议（只读，点了才记）。三样都不自动改记忆。 |
+| `MemoryCheckTools({…})` | 函数 | 「检查」展开的结果：规则体检（每处能定位到原文那一行）、对话复查（几个对话反复说的结论，点了才记）、 Magpie 的待确认建议（只读，点了才记）。三样都不自动改记忆。 |
 | `MemorySyncTools({…})` | 函数 | 「同步」展开的：同步到哪些 AI 客户端、上次同步每一步的结果、远程仓库。 |
 
 ### `src/components/memory/model.ts`
@@ -231,7 +231,7 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `MemoryUiState` | 接口 | 记忆页「检查」「同步」两块要的状态：规则体检、会话复查、Magpie 建议、同步到哪些客户端、同步结果和远程仓库。记忆块和文档的读写在记忆页自己，不经这里。 |
+| `MemoryUiState` | 接口 | 记忆页「检查」「同步」两块要的状态：规则体检、对话复查、Magpie 建议、同步到哪些客户端、同步结果和远程仓库。记忆块和文档的读写在记忆页自己，不经这里。 |
 | `MemoryBridge` | 接口 |  |
 | `useMemory(bridge)` | 函数 |  |
 | `refreshHealth()` | 函数 |  |
@@ -399,7 +399,7 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `MINE_SECTION` | 常量 | 风的固定规矩（规格 07「风的固定规矩」）：风根目录「系统提示词.json」清单里「派活固定规矩」那段算「你加的」，设置页能改、能和默认比、能恢复默认；其余各段算内置，这里只给看：它写的是风自己的机制（请求上限、run_code 怎么用），和代码绑在一起，改了只会让提示词和风实际的做法对不上。风新开会话发的整份 = 各段非空正文按清单顺序，技能索引接在最后，段间空一行（契约包 feng-prompt 的拼法）。 |
+| `MINE_SECTION` | 常量 | 风的固定规矩（规格 07「风的固定规矩」）：风根目录「系统提示词.json」清单里「派活固定规矩」那段算「你加的」，设置页能改、能和默认比、能恢复默认；其余各段算内置，这里只给看：它写的是风自己的机制（请求上限、run_code 怎么用），和代码绑在一起，改了只会让提示词和风实际的做法对不上。风新开对话发的整份 = 各段非空正文按清单顺序，技能索引接在最后，段间空一行（契约包 feng-prompt 的拼法）。 |
 | `FengRulesState` | 类型 |  |
 | `normalizeRules` | 常量 | 和插件、风拼提示词同一个口径：去 BOM，换行统一成 LF，去首尾空白。 |
 | `fengRulesFrom(sections, preview)` | 函数 | 插件读回来的各段 → 设置页要的样子；缺段、文件不在都算读不到，原因写成一句人话。 |
@@ -676,7 +676,7 @@
 | --- | --- | --- |
 | `contextLine(row, noUsage)` | 函数 |  |
 | `UsageCard({…})` | 函数 |  |
-| `UsageStatus()` | 函数 | 顶栏状态段里的「用量」按钮：浮层给当前会话全部成员的占用，成员没报的写明。 |
+| `UsageStatus()` | 函数 | 顶栏状态段里的「用量」按钮：浮层给当前对话全部成员的占用，成员没报的写明。 |
 
 ### `src/components/surfaces.tsx`
 
@@ -922,22 +922,22 @@
 | `MemberOption` | 接口 |  |
 | `GroupView` | 接口 |  |
 | `SessionView` | 接口 |  |
-| `MessageMatch` | 接口 | 全文搜索命中的一句：在哪个会话、哪条消息，命中处前后各留一小段原文。 |
+| `MessageMatch` | 接口 | 全文搜索命中的一句：在哪个对话、哪条消息，命中处前后各留一小段原文。 |
 | `TimelineState` | 接口 |  |
 | `EMPTY_TIMELINE` | 常量 |  |
 | `MemberPause` | 接口 |  |
 | `MemberPauseNotice` | 接口 |  |
 | `QueuedMessage` | 接口 | 排队等发的一句：成员都回完了按顺序自动发。 |
-| `ComposerDraft` | 接口 | 输入框里还没发的话：正文和附件，按会话各存一份，重启后还在。 |
+| `ComposerDraft` | 接口 | 输入框里还没发的话：正文和附件，按对话各存一份，重启后还在。 |
 | `EMPTY_DRAFT` | 常量 |  |
 | `WorkspaceData` | 接口 |  |
 | `EMPTY_WORKSPACE` | 常量 |  |
 | `WorkspaceService` | 接口 |  |
 | `WORKSPACE` | 常量 |  |
 | `EMPTY_WORKSPACE_STORE` | 常量 | 服务没接上时用的空仓库：用法和真仓库一样，永远是空状态。 |
-| `currentSessionId(data, groupId)` | 函数 | 群当前的会话：没归档的里面最近有动静的那个；还没说过话就是空串，第一句话会新开一个。 |
-| `draftKeyOf(sessionId, groupId)` | 函数 | 草稿的键：有会话号用会话号；还没发第一句的新会话用「new:群编号」，和群后端同一个写法。 |
-| `shownSessionId(data)` | 函数 | S24：中栏正在看哪个会话。临时新会话返回空串；否则用显式选中的，没选中就跟随群内最近未归档会话。 |
+| `currentSessionId(data, groupId)` | 函数 | 群当前的对话：没归档的里面最近有动静的那个；还没说过话就是空串，第一句话会新开一个。 |
+| `draftKeyOf(sessionId, groupId)` | 函数 | 草稿的键：有对话号用对话号；还没发第一句的新对话用「new:群编号」，和群后端同一个写法。 |
+| `shownSessionId(data)` | 函数 | S24：中栏正在看哪个对话。临时新对话返回空串；否则用显式选中的，没选中就跟随群内最近未归档对话。 |
 | `runningInGroup(data, groupId)` | 函数 |  |
 | `MemberLook` | 接口 |  |
 | `useMemberLook(service)` | 函数 | 成员编号 → 显示名和颜色：名字先看注册表，再看各群名单；颜色按注册表里的先后固定。服务没接上时名字就是编号。 |
@@ -1009,7 +1009,7 @@
 | `TaskHandoffResult` | 类型 |  |
 | `exportTaskHandoff(taskId)` | 函数 | 单件交接包：插件只给任务编号，壳弹出选文件夹、导完打开那个文件夹。 |
 | `SessionExportResult` | 类型 |  |
-| `exportSession(sessionId)` | 函数 | 群会话导出成 Markdown：另存为由窗口壳弹，插件只给会话编号。 |
+| `exportSession(sessionId)` | 函数 | 群对话导出成 Markdown：另存为由窗口壳弹，插件只给对话编号。 |
 
 ### `src/host/kit/activity-store.ts`
 

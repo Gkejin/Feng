@@ -224,7 +224,7 @@ test('假成员的孙进程在父进程被杀后由作业对象清掉', async ()
     await page.evaluate(async () => {
       await window.fengApp.controlPlugin('plugin:load', 'acp-driver');
     });
-    // kill-parent 按会话号定位会话，start 时显式给一个会话号，收尾时才能命中它触发作业对象整组回收。
+    // kill-parent 按对话号定位对话，start 时显式给一个对话号，收尾时才能命中它触发作业对象整组回收。
     await acpCommand(page, 'start', { pidFile, sessionId: 'acp-grand' });
     await acpCommand(page, 'prompt', { sessionId: 'acp-grand', text: '请 spawn 一个孙进程' });
     await expect

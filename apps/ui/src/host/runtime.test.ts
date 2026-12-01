@@ -491,9 +491,9 @@ describe('命令表面向命令面板的那份视图', () => {
           activate: (host) => {
             groupsHost = host;
             host.commands.register('groups.newSession', {
-              label: '新会话',
+              label: '新对话',
               shortcut: 'Ctrl+N',
-              keywords: ['开会话'],
+              keywords: ['开对话'],
               run: ran,
             });
             return undefined;
@@ -509,8 +509,8 @@ describe('命令表面向命令面板的那份视图', () => {
     expect(view).toEqual({
       id: 'groups.newSession',
       pluginId: 'groups',
-      label: '新会话',
-      keywords: ['开会话'],
+      label: '新对话',
+      keywords: ['开对话'],
       shortcut: 'Ctrl+N',
     });
 

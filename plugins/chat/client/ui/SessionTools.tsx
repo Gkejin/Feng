@@ -3,7 +3,7 @@ import { Icon, messageOf, Popover, useHost, useStore } from '@host';
 import { exportCurrent, clearNotice, sessionTools, setAsideOpen } from './session-tools';
 import { useWorkspace, useWorkspaceService } from './workspace';
 
-/** 旁问：问一句，不写进这个会话。会分出一个新会话去问，带上这里到现在的对话。 */
+/** 旁问：问一句，不写进这个对话。会分出一个新对话去问，带上这里到现在的对话。 */
 export function AsideButton({ sessionId }: { sessionId: string }) {
   const ws = useWorkspaceService();
   const open = useStore(sessionTools, (state) => state.asideOpen);
@@ -57,7 +57,7 @@ export function AsideButton({ sessionId }: { sessionId: string }) {
             }}
           >
             <label className="aside-label" htmlFor="aside-question">
-              问一句，不写进这个会话
+              问一句，不写进这个对话
             </label>
             <input
               id="aside-question"
@@ -67,7 +67,7 @@ export function AsideButton({ sessionId }: { sessionId: string }) {
               placeholder="@ 一个成员，或直接问"
               onChange={(event) => setQuestion(event.target.value)}
             />
-            <p className="aside-hint">会分出一个新会话去问，带上这里到现在的对话；这个会话不动。</p>
+            <p className="aside-hint">会另开一个对话去问，带上这里到现在的内容；这个对话不动。</p>
             {error !== '' && (
               <p className="aside-error" role="alert">
                 {error}
@@ -89,14 +89,14 @@ export function AsideButton({ sessionId }: { sessionId: string }) {
   );
 }
 
-/** 导出：这个会话存成 Markdown，存到哪在另存为里选。 */
+/** 导出：这个对话存成 Markdown，存到哪在另存为里选。 */
 export function ExportButton({ sessionId }: { sessionId: string }) {
   return (
     <button
       type="button"
       className="icon-btn"
-      aria-label="导出这个会话"
-      title="导出这个会话"
+      aria-label="导出这个对话"
+      title="导出这个对话"
       disabled={sessionId === ''}
       onClick={() => void exportCurrent(sessionId)}
     >
@@ -105,7 +105,7 @@ export function ExportButton({ sessionId }: { sessionId: string }) {
   );
 }
 
-/** 分出来的会话在头下面写一行从哪分出来的，点得回去。 */
+/** 分出来的对话在头下面写一行从哪分出来的，点得回去。 */
 export function ForkSource({ sessionId }: { sessionId: string }) {
   const host = useHost();
   const source = useWorkspace((store) => {

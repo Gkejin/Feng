@@ -100,7 +100,7 @@
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `useQueue()` | 函数 |  |
-| `useWorkspaceData()` | 函数 | 群工作区（群插件装着时）：群名、会话、在回话的成员；没装就是空的。 |
+| `useWorkspaceData()` | 函数 | 群工作区（群插件装着时）：群名、对话、在回话的成员；没装就是空的。 |
 | `useLookOf()` | 函数 |  |
 | `decide(card, allowed, reason, answers)` | 函数 | 批准或不批准；失败时抛出，由签条就地显示「没发出去」并给重试。 |
 | `editThenResubmit(card, patch, reason)` | 函数 | 改一步：先把固定选项的改动写回卡，再按「没批准」收走并把理由回给成员。 |

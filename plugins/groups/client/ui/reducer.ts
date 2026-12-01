@@ -90,7 +90,7 @@ function mergeDrafts(
   return next;
 }
 
-/** 全文搜索命中的句子：会话号和消息号都要有。 */
+/** 全文搜索命中的句子：对话号和消息号都要有。 */
 function messageMatches(value: unknown): readonly MessageMatch[] {
   return list(value)
     .map(asDict)
@@ -162,7 +162,7 @@ function applyGroupsState(data: WorkspaceData, event: Dict): WorkspaceData {
     running = { ...running, [sessionId]: strings(state['running']) };
     queues = { ...queues, [sessionId]: queued(state['queue']) };
     let timeline = timelines[sessionId] ?? EMPTY_TIMELINE;
-    // 重开会话也会要一次最新页（不带游标）：接得上只并内容，不把翻到头的「没有更早的了」改回去
+    // 重开对话也会要一次最新页（不带游标）：接得上只并内容，不把翻到头的「没有更早的了」改回去
     const answered = asDict(event['page']);
     if (Object.keys(answered).length > 0) {
       timeline = applyPage(timeline, answered, text(answered['cursor']) !== '');

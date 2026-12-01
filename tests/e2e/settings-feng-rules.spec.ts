@@ -23,7 +23,7 @@ import {
 
 /**
  * 规格 07「风的固定规矩」：成员组风那一块最后一项，能看内置、能改你加的、能和默认比、能恢复默认，存好后能回到上一版；
- * 「最后发给风的样子」带上技能索引，和风新开会话实际发的一样。另测同一块里的「外部工具」开关。
+ * 「最后发给风的样子」带上技能索引，和风新开对话实际发的一样。另测同一块里的「外部工具」开关。
  * 读写只落在临时风根目录，真风根目录和记忆仓库那份前后不变（验收 7）。
  */
 const REAL_FENG_HOME = fileURLToPath(new URL('../../apps/风/', import.meta.url));
@@ -228,7 +228,7 @@ test('风的固定规矩：看内置、改你加的、和默认比、恢复默�
     await editor.fill(`${FENG_MINE}\n${ADDED}`);
     await expect(status).toHaveText('比原来多 1 行');
 
-    // ③ 最后发给风的样子：默认收起，展开是内置加正在改的稿子，技能索引接在最后，和风新开会话发的一样
+    // ③ 最后发给风的样子：默认收起，展开是内置加正在改的稿子，技能索引接在最后，和风新开对话发的一样
     const previewBlock = dialog.getByRole('region', { name: '最后发给风的样子' });
     await expect(previewBlock.locator('pre')).toHaveCount(0);
     await previewBlock.getByRole('button', { name: '展开' }).click();

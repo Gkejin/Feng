@@ -175,7 +175,7 @@ test('S27b 决策卡默认不预选，真点击与真命令完成决策', async 
   }
 });
 
-test('S27c 一个会话两件任务两张决策：未定逐张出，已定只留最近一条', async () => {
+test('S27c 一个对话两件任务两张决策：未定逐张出，已定只留最近一条', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
@@ -220,7 +220,7 @@ test('S27c 一个会话两件任务两张决策：未定逐张出，已定只留
   }
 });
 
-test('S27c 挂不上会话的决策走右栏对话框', async () => {
+test('S27c 挂不上对话的决策走右栏对话框', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
@@ -269,7 +269,7 @@ test('S27c 整板全空只出居中空态和去群里说', async () => {
   }
 });
 
-test('S27c 临时新会话不借用群里上一张旧决策卡', async () => {
+test('S27c 临时新对话不借用群里上一张旧决策卡', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
@@ -277,8 +277,8 @@ test('S27c 临时新会话不借用群里上一张旧决策卡', async () => {
     await seedSession(page);
     await queueDecision(page, 't-pending', 'd-pending', 2000, [SESSION_ID]);
     await expect(page.locator('.flow [data-decision="d-pending"]')).toBeVisible();
-    await page.getByRole('button', { name: '新会话', exact: true }).click();
-    await expect(page.getByText('新会话', { exact: true }).first()).toBeVisible();
+    await page.getByRole('button', { name: '新对话', exact: true }).click();
+    await expect(page.getByText('新对话', { exact: true }).first()).toBeVisible();
     await expect(page.locator('.flow [data-decision="d-pending"]')).toHaveCount(0);
   } finally {
     await electronApp.close();

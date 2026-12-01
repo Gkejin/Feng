@@ -436,8 +436,8 @@ export function UndoCenter() {
           </li>
         ))}
       </ul>
-      <h3>归档会话恢复</h3>
-      {archived.length === 0 ? <p className="undo-empty">没有已归档会话。</p> : null}
+      <h3>归档对话恢复</h3>
+      {archived.length === 0 ? <p className="undo-empty">没有已归档对话。</p> : null}
       <ul className="undo-list">
         {archived.map((session) => (
           <li key={session.id}>
@@ -451,7 +451,7 @@ export function UndoCenter() {
               disabled={busy !== ''}
               onClick={() => void restoreSession(session.id, session.title)}
             >
-              {busy === session.id ? '恢复中…' : '恢复会话'}
+              {busy === session.id ? '恢复中…' : '恢复对话'}
             </button>
           </li>
         ))}

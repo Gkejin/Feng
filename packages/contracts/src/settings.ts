@@ -318,7 +318,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'memory.sessionDirectory',
-    group: '会话复盘',
+    group: '对话复盘',
     kind: 'string',
     defaultValue: '',
     aliases: ['会话记录目录', '会话日志目录', '复查目录'],
@@ -326,7 +326,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'memory.sessionReviewEnabled',
-    group: '会话复盘',
+    group: '对话复盘',
     kind: 'boolean',
     defaultValue: false,
     aliases: ['定时复查会话', '会话复查', '自动复盘'],
@@ -334,7 +334,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'memory.reviewHour',
-    group: '会话复盘',
+    group: '对话复盘',
     kind: 'number',
     defaultValue: 3,
     min: 0,
@@ -344,7 +344,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'memory.reviewLookbackDays',
-    group: '会话复盘',
+    group: '对话复盘',
     kind: 'number',
     defaultValue: 7,
     min: 1,
@@ -354,7 +354,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'memory.repeatMinCount',
-    group: '会话复盘',
+    group: '对话复盘',
     kind: 'number',
     defaultValue: 3,
     min: 2,

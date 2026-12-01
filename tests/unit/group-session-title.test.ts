@@ -91,15 +91,27 @@ describe('会话标题在后端落库', () => {
 
     const empty = stateWithSession();
     expect(ensureSessionTitles(empty)).toBe(true);
-    expect(empty.sessions[0]?.title).toBe('新会话');
+    expect(empty.sessions[0]?.title).toBe('新对话');
+
+    // 改名前存下的默认标题「新会话」换成现在的叫法；人自己改成这个名字的不动
+    const legacy = stateWithSession();
+    legacy.sessions[0]!.title = '新会话';
+    legacy.sessions[0]!.titleSource = 'first-message';
+    expect(ensureSessionTitles(legacy)).toBe(true);
+    expect(legacy.sessions[0]?.title).toBe('新对话');
+    const renamed = stateWithSession();
+    renamed.sessions[0]!.title = '新会话';
+    renamed.sessions[0]!.titleSource = 'renamed';
+    expect(ensureSessionTitles(renamed)).toBe(false);
+    expect(renamed.sessions[0]?.title).toBe('新会话');
   });
 
-  it('搜索按落库后的标题匹配，新会话和首句关键词都搜得到', () => {
+  it('搜索按落库后的标题匹配，新对话和首句关键词都搜得到', () => {
     const state = stateWithSession();
     appendMessage(state, userMessage('整理发布说明'));
     expect(searchSessions(state, '整理发布').map((session) => session.id)).toEqual(['s-1']);
     const old = stateWithSession();
-    expect(searchSessions(old, '新会话').map((session) => session.id)).toEqual(['s-1']);
-    expect(old.sessions[0]?.title).toBe('新会话');
+    expect(searchSessions(old, '新对话').map((session) => session.id)).toEqual(['s-1']);
+    expect(old.sessions[0]?.title).toBe('新对话');
   });
 });

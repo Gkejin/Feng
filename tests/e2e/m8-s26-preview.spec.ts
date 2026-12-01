@@ -1470,7 +1470,7 @@ test('S26 成员回复里的本机链接：单击进预览', async () => {
       async ({ id, name, url }) => {
         const api = (window as unknown as PAWindow).fengApp;
         await api.groupsCommand({ op: 'createGroup', id, name });
-        await api.groupsCommand({ op: 'createSession', id: 's-link', appTitle: '链接会话' });
+        await api.groupsCommand({ op: 'createSession', id: 's-link', appTitle: '链接对话' });
         await api.groupsCommand({ op: 'switchGroup', groupId: id });
         await api.groupsCommand({
           op: 'message',

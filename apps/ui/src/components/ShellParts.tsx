@@ -90,7 +90,7 @@ export function TitleBar({
   useEffect(() => watchTitleBarColors(ref.current), []);
   return (
     <header className="titlebar" ref={ref}>
-      {narrow && <NarrowEntry region="left" label="会话列表" icon="list" />}
+      {narrow && <NarrowEntry region="left" label="对话列表" icon="list" />}
       <h1 className="titlebar-name">风</h1>
       {notice !== '' && (
         <button type="button" className="titlebar-notice" onClick={onNotice}>

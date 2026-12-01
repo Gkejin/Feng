@@ -20,7 +20,7 @@ export function loadingLabel(elapsedMs: number): string {
     return '已经十秒了，可以取消';
   }
   if (elapsedMs >= 1000) {
-    return '正在读取会话…';
+    return '正在读取对话…';
   }
   if (elapsedMs >= 300) {
     return '正在加载…';

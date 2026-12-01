@@ -228,7 +228,7 @@ test('M12 三家成员各做一件活、并发上限、双方案合并', async (
         sessionId,
         memberId: 'claude',
         title: '并发上限测试',
-        text: '保持这个会话运行，用来测并发上限',
+        text: '保持这个对话运行，用来测并发上限',
       });
       await expect
         .poll(async () => {
@@ -245,9 +245,9 @@ test('M12 三家成员各做一件活、并发上限、双方案合并', async (
       sessionId: 'm12-limit-3',
       memberId: 'claude',
       title: '被排队的活',
-      text: '这是第三个 Claude Code 会话，应当先排队',
+      text: '这是第三个 Claude Code 对话，应当先排队',
     });
-    // 第三个会话被挡住后留在队列里；提示文案在单元测试里逐字校验。
+    // 第三个对话被挡住后留在队列里；提示文案在单元测试里逐字校验。
     await expect
       .poll(async () =>
         ((await readDebug(electronApp))?.dispatchStates ?? [])

@@ -33,7 +33,7 @@ export function askButlerText(state: HealthUiState): string {
   return '帮我看看体检里这几项：\n' + rows.map((row) => '- ' + row.line).join('\n');
 }
 
-/** 顶栏浮层和管家会话里的体检卡共用：同一份状态、同一个重查和「让管家看看」。 */
+/** 顶栏浮层和管家对话里的体检卡共用：同一份状态、同一个重查和「让管家看看」。 */
 export function useHealthCard(): {
   readonly state: HealthUiState;
   readonly recheck: () => void;

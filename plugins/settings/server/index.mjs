@@ -33,7 +33,7 @@ export const SETTING_GROUPS = [
   },
   {
     id: 'review',
-    group: '会话复盘',
+    group: '对话复盘',
     aliases: ['会话复查', '定时复查', '反复结论'],
     description: '定时复查会话',
   },
