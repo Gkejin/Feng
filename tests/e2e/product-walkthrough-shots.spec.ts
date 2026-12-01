@@ -1,11 +1,13 @@
 // 覆盖：全部
 // 产品走查截图：普通用户一路会看到的各个页面各拍一张，交给产品经理挑刺用。
 // 平时不跑；设置 CAPTURE_UI_SHOTS=走查 才拍，PRODUCT_SHOTS_DIR 指定存到哪（不给就放用例输出目录）。
+// CAPTURE_UI_SHOTS=走查,画布 时每张图同时导出同一刻的网页结构和样式，给设计画布当可编辑底稿。
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { capturing, launchApp, prepareShot, shotOutputDir } from './helpers/appWindow';
+import { exportPageHtml } from './helpers/exportHtml';
 import { REAL_DISPATCH_CONFIG } from './helpers/realFiles.mjs';
 
 const CONNECTED = '.statusbar[data-connection="已连接"]';
@@ -30,10 +32,10 @@ test('走查截图：普通用户一路会看到的页面', async () => {
   async function shot(page: Page, name: string) {
     step += 1;
     await prepareShot({ electronApp: electronApp!, page, theme: 'light', width: 1440 });
-    await page.screenshot({
-      path: join(directory, `${String(step).padStart(2, '0')}-${name}.png`),
-      animations: 'disabled',
-    });
+    const file = `${String(step).padStart(2, '0')}-${name}`;
+    await page.screenshot({ path: join(directory, `${file}.png`), animations: 'disabled' });
+    // 画布底稿：同一刻的结构和样式导出成网页，在设计画布上能直接改
+    if (capturing('画布')) await exportPageHtml(page, directory, file);
   }
   try {
     // 照真用户第一次打开拍：建管家群、说第一句、问接哪份记忆这些首次启动的事都照常跑。
