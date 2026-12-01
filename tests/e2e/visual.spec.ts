@@ -156,7 +156,9 @@ test.describe('主链路基线', () => {
       await groups(page, { op: 'createGroup', id: 'g-shot', name: '文档站重构', members: [FAKE] });
       await say(page, 'm6-kinds compact');
       const turn = page.locator('[data-entry="turn"]').filter({ hasText: '：m6-kinds compact' });
-      await expect(turn.locator('[data-kind="usage"]')).toBeVisible();
+      // 上下文没快满，回复下面不挂用量那行
+      await expect(turn).toBeVisible();
+      await expect(turn.locator('[data-kind="usage"]')).toHaveCount(0);
       await expect(page.locator('.titlebar-status')).not.toContainText('在回话');
       await turn.locator('.work-toggle').click();
       await expect(turn.locator('[data-kind="plan"]')).toBeInViewport();

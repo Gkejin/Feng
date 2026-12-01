@@ -24,6 +24,7 @@ import {
   type TimelineItem,
 } from '@host';
 import type { AppEntry, Block, TurnEntry, UserEntry } from './grouping';
+import { contextHint } from './context-hint';
 import { showNotice } from './session-tools';
 import { useWorkspaceService } from './workspace';
 
@@ -47,10 +48,6 @@ function SenderName({ name }: { readonly name: string }) {
       )}
     </>
   );
-}
-
-function amount(value: number): string {
-  return value >= 10000 ? `${(value / 10000).toFixed(1)} 万` : String(value);
 }
 
 /** S25：长消息收成 8 行，展开后才全露；纯文本和 Markdown 各给一层，样式只走令牌。 */
@@ -303,6 +300,7 @@ export function TurnRow({
   onStop?: (() => void) | undefined;
 }) {
   const usage = entry.usage === null ? null : asDict(entry.usage.detail);
+  const hint = usage === null ? null : contextHint(count(usage['used']), count(usage['size']));
   return (
     <article className="entry" data-entry="turn" aria-label={`${look.label}的回复`}>
       <div className="entry-side">
@@ -333,9 +331,9 @@ export function TurnRow({
             </div>
           );
         })}
-        {usage !== null && (
-          <p className="entry-usage" data-kind="usage">
-            这一轮占用上下文 {amount(count(usage['used']))} / {amount(count(usage['size']))}
+        {hint !== null && (
+          <p className="entry-usage" data-kind="usage" role="note">
+            {hint}
           </p>
         )}
       </div>
