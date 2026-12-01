@@ -53,6 +53,24 @@ function doerText(task: CenterTaskItem, memberName: (id: string) => string): str
   return task.claimBySelf ? `${name}（亲自做）` : name;
 }
 
+/** 顶上的分组条：一眼看出各有几件，点一下只看那一组（看全部时保留上下级缩进）。 */
+const FILTERS = [
+  { key: 'all', label: '全部', match: () => true },
+  { key: 'doing', label: '进行中', match: (t: CenterTaskItem) => t.status === 'claimed' },
+  { key: 'review', label: '待验收', match: (t: CenterTaskItem) => t.status === 'submitted' },
+  {
+    key: 'problem',
+    label: '有问题',
+    match: (t: CenterTaskItem) =>
+      t.status === 'stuck' ||
+      t.status === 'replan' ||
+      t.status === 'lost' ||
+      t.mergeStatus === 'blocked',
+  },
+  { key: 'waiting', label: '待接手', match: (t: CenterTaskItem) => t.status === 'open' },
+] as const;
+type FilterKey = (typeof FILTERS)[number]['key'];
+
 /** 按上级分组：上级编号 → 它的下级。上级不在这份里的当顶层。 */
 function childrenMap(tasks: readonly CenterTaskItem[]): Map<string, CenterTaskItem[]> {
   const byParent = new Map<string, CenterTaskItem[]>();
@@ -443,6 +461,7 @@ export function TaskCenter() {
   const lookOf = useMemberLook(useService(WORKSPACE));
   const [openId, setOpenId] = useState('');
   const [showFinished, setShowFinished] = useState(false);
+  const [filter, setFilter] = useState<FilterKey>('all');
   const [toggling, setToggling] = useState(false);
   const [toggleProblem, setToggleProblem] = useState('');
   if (center.tasks.length === 0) return null;
@@ -503,6 +522,37 @@ export function TaskCenter() {
     );
   }
 
+  /** 只看某一组时平铺，不套上下级：上级可能不在这一组里。 */
+  function flat(match: ((task: CenterTaskItem) => boolean) | undefined) {
+    const items = match === undefined ? [] : active.filter(match);
+    if (items.length === 0) return <p className="center-empty">这一组现在没有任务</p>;
+    return (
+      <ul className="board-list center-tree">
+        {items.map((task) => {
+          const open = openId === task.id;
+          const detail = meta(task);
+          return (
+            <li key={task.id}>
+              <button
+                type="button"
+                className="board-item center-row"
+                aria-expanded={open}
+                onClick={() => setOpenId(open ? '' : task.id)}
+              >
+                <span className="board-item-title">
+                  <span className={`center-status is-${task.status}`}>{task.statusLabel}</span>
+                  {task.title}
+                </span>
+                {detail !== '' && <span className="board-item-meta">{detail}</span>}
+              </button>
+              {open && <Detail task={task} events={center.events} memberName={memberName} />}
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+
   function toggle(paused: boolean): void {
     setToggling(true);
     setToggleProblem('');
@@ -539,7 +589,24 @@ export function TaskCenter() {
       {center.paused && <p className="center-note">已暂停：在做的停在原地，不再领新的</p>}
       {center.storeProblem !== '' && <p className="center-note">{center.storeProblem}</p>}
       <ReportPanel reports={center.reports} />
-      {nodes('')}
+      <div className="center-filters" role="group" aria-label="按状态看">
+        {FILTERS.map((item) => {
+          const count = active.filter(item.match).length;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              className="center-filter"
+              aria-pressed={filter === item.key}
+              onClick={() => setFilter(item.key)}
+            >
+              {item.label}
+              <span className="center-filter-count">{count}</span>
+            </button>
+          );
+        })}
+      </div>
+      {filter === 'all' ? nodes('') : flat(FILTERS.find((item) => item.key === filter)?.match)}
       {finished.length > 0 && (
         <button
           type="button"

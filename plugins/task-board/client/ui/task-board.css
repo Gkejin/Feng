@@ -320,6 +320,49 @@ button.board-item:hover {
   margin-top: var(--space-1);
 }
 
+/* 分组条：一行排开，选中的那组用底色和字重标出，不只靠颜色 */
+.center-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-1) 0;
+}
+
+.center-filter {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  min-height: 24px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-muted);
+}
+
+.center-filter:hover {
+  background: var(--c-surface-hover);
+  color: var(--c-fg);
+}
+
+.center-filter[aria-pressed='true'] {
+  background: var(--c-surface-hover);
+  color: var(--c-fg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.center-filter-count {
+  font-variant-numeric: tabular-nums;
+  color: var(--c-fg-subtle);
+}
+
+.center-empty {
+  margin: var(--space-2) var(--space-1) 0;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+}
+
 .center-note {
   margin: var(--space-1) var(--space-1) 0;
   font-size: var(--text-caption);
