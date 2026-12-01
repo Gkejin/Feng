@@ -173,7 +173,8 @@ const TOOLS = [
   {
     name: 'task_accept',
     title: '验收通过',
-    description: '交上来的验过了就通过；有工作副本的会自动并回原来的分支，有冲突留给用户定。',
+    description:
+      '交上来的验过了就通过；有工作副本的会自动并回原来的分支，有冲突留给用户定。主会话自己做完、没经过成员的待领任务，在 note 写明在哪做的（提交号或文件）也直接通过，别让它一直挂着待领。',
     inputSchema: {
       type: 'object',
       properties: { taskId: { type: 'string' }, note: { type: 'string' } },

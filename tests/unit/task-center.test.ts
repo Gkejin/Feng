@@ -249,6 +249,27 @@ describe('任务中心：领', () => {
 });
 
 describe('任务中心：交、验收、退回', () => {
+  it('主会话自己做完的待领任务：写明在哪做的就能直接打勾，没写不让过；在做的不能抢着打勾', () => {
+    const center = createCenter();
+    const mine = published(center);
+    expect(accept(center, scheduler, { taskId: mine }, NOW).error).toContain('写明在哪做的');
+    const ok = accept(center, scheduler, { taskId: mine, note: '主会话做完，提交 abc1234' }, NOW);
+    expect(ok.error).toBe('');
+    expect(viewCenter(center, NOW).tasks.find((task) => task.id === mine)?.status).toBe('accepted');
+
+    const record = publish(center, scheduler, { title: '只记事的上级', container: true }, NOW);
+    expect(record.error).toBe('');
+    expect(
+      accept(center, scheduler, { taskId: record.task!.id, note: '调研收进调研资料' }, NOW).error,
+    ).toBe('');
+
+    const theirs = published(center, { writeScope: ['src/other'] });
+    claimFor(center, 'feng');
+    expect(accept(center, scheduler, { taskId: theirs, note: '抢着打勾' }, NOW).error).toContain(
+      '还没交',
+    );
+  });
+
   it('需求改了：按旧版本交的当场退回，告诉它改了什么，补做后再交就收', () => {
     const center = createCenter();
     const id = published(center);

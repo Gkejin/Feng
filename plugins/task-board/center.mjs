@@ -839,8 +839,15 @@ export function accept(center, actor, input, now) {
       task.merge?.status === 'pending' ? '这件正在把改动并回去，等结果' : '这件已经验收通过了',
     );
   }
-  if (task.status !== STATUS.submitted)
-    return fail(`这件是「${STATUS_LABELS[task.status]}」，还没交，不能验收`);
+  // 主会话自己做完、没经过成员领和交的（包括只用来记事的上级任务），写明在哪做的就能直接打勾；
+  // 不然任务中心一直挂着「待领」，用户看到的和实际做到哪对不上（用户 2026-12-02 要求根治）。
+  const doneBySelf = task.status === STATUS.open && str(record.note) !== '';
+  if (task.status !== STATUS.submitted && !doneBySelf)
+    return fail(
+      task.status === STATUS.open
+        ? '这件是「待领」：主会话自己做完的，验收时在 note 写明在哪做的（提交号或文件），就能直接通过'
+        : `这件是「${STATUS_LABELS[task.status]}」，还没交，不能验收`,
+    );
   task.status = STATUS.accepted;
   closeSegment(task, now);
   task.finishedAt = now;
