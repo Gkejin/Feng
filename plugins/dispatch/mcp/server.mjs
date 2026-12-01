@@ -11,9 +11,31 @@ import { createOfflineBridge } from './offline.mjs';
 
 const BASE_TOKEN_HEADER = 'x-assistant-token';
 const COMMAND_TIMEOUT_MS = 30000;
+// 交 Gemini 要等它写完（深度研究报告要十几分钟），查知识库可能翻不少文件：各自放宽，其余照旧 30 秒。
+const GEMINI_TIMEOUT_MS = 10 * 60 * 1000;
+const KNOWLEDGE_TIMEOUT_MS = 2 * 60 * 1000;
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** 按命令算该等多久：两处等回复的地方都用它，别各写一份。 */
+export function commandTimeoutMs(command) {
+  const type = isRecord(command) ? command['type'] : undefined;
+  if (type === 'gemini') return GEMINI_TIMEOUT_MS;
+  if (type === 'knowledge') return KNOWLEDGE_TIMEOUT_MS;
+  return COMMAND_TIMEOUT_MS;
+}
+
+/** 超时的话把命令类型和等了几分钟写进去，别只丢一句「超时」。 */
+function timeoutError(command, timeoutMs) {
+  const type = isRecord(command) ? command['type'] : undefined;
+  const waited = `${Math.round(timeoutMs / 60000)} 分钟`;
+  // 普通插件命令的 type 是 plugin:event，报给人看没意义，就不带类型了。
+  if (type === 'gemini' || type === 'knowledge') {
+    return new Error(`任务中心管道超时（${type}，等了 ${waited}）`);
+  }
+  return new Error(`任务中心管道超时（等了 ${waited}）`);
 }
 
 async function connectBaseBridge(port, token) {
@@ -70,11 +92,12 @@ async function connectBaseBridge(port, token) {
   return {
     async sendCommand(command) {
       const requestId = `mcp-${(sequence += 1)}`;
+      const timeoutMs = commandTimeoutMs(command);
       return await new Promise((resolveCommand, rejectCommand) => {
         const timer = setTimeout(() => {
           pending.delete(requestId);
-          rejectCommand(new Error('插件命令超时'));
-        }, COMMAND_TIMEOUT_MS);
+          rejectCommand(new Error(`插件命令超时（等了 ${Math.round(timeoutMs / 60000)} 分钟）`));
+        }, timeoutMs);
         pending.set(requestId, { resolve: resolveCommand, reject: rejectCommand, timer });
         socket.send(
           JSON.stringify({
@@ -137,7 +160,7 @@ export async function connectPipeBridge(
     }
   });
   socket.on('error', () => undefined);
-  // 风关了管道就断：等着的命令当场报错，不干等 30 秒；外面见报错会丢掉这条管道、下次重连。
+  // 风关了管道就断：等着的命令当场报错，不干等超时；外面见报错会丢掉这条管道、下次重连。
   let closed = false;
   socket.on('close', () => {
     closed = true;
@@ -152,11 +175,12 @@ export async function connectPipeBridge(
   async function send(command) {
     if (closed) throw new Error('风关了，管道断了');
     const requestId = `pipe-${(sequence += 1)}`;
+    const timeoutMs = commandTimeoutMs(command);
     return await new Promise((resolveCommand, rejectCommand) => {
       const timer = setTimeout(() => {
         pending.delete(requestId);
-        rejectCommand(new Error('任务中心管道超时'));
-      }, COMMAND_TIMEOUT_MS);
+        rejectCommand(timeoutError(command, timeoutMs));
+      }, timeoutMs);
       pending.set(requestId, { resolve: resolveCommand, reject: rejectCommand, timer });
       socket.write(`${JSON.stringify({ protocol: TASK_MCP_PROTOCOL, id: requestId, command })}\n`);
     });

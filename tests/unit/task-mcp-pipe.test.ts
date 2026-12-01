@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { createConnection, type Socket } from 'node:net';
+import { createConnection, createServer, type Socket } from 'node:net';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocketServer } from 'ws';
 import {
   TASK_MCP_PROTOCOL,
@@ -10,6 +10,7 @@ import {
   taskMcpPipeName,
 } from '@feng/contracts';
 import { startTaskMcpPipe } from '../../apps/shell/src/task-mcp-pipe';
+import { commandTimeoutMs, connectPipeBridge } from '../../plugins/dispatch/mcp/server.mjs';
 
 function connect(path: string) {
   return new Promise<Socket>((resolve, reject) => {
@@ -116,6 +117,15 @@ function startEntry(env: Record<string, string>) {
 }
 
 describe('任务中心本机 MCP 管道', () => {
+  // 假定时器只管超时：真等 10 分钟不现实；shouldAdvanceTime 让真实的读写和进程往来照常走。
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('按角色限制任务动作，辅助蜂群不能验收或发布', () => {
     const command = (role: string, action: string) => ({
       type: 'plugin:event',
@@ -349,6 +359,51 @@ describe('任务中心本机 MCP 管道', () => {
       }
     } finally {
       await entry.close();
+    }
+  });
+
+  it('超时按命令定：普通命令 30 秒就报超时，交 Gemini 等到 10 分钟才报', async () => {
+    expect(commandTimeoutMs({ type: 'plugin:event' })).toBe(30000);
+    expect(commandTimeoutMs({ type: 'knowledge', op: 'search', question: '按钮' })).toBe(120000);
+    expect(commandTimeoutMs({ type: 'gemini', op: 'result', id: 'g1' })).toBe(600000);
+
+    // 风那头收下了却一直不答，专看入口什么时候放弃。
+    const path = testPipePath();
+    const server = createServer((socket) => {
+      socket.on('data', () => undefined);
+      socket.on('error', () => undefined);
+    });
+    await new Promise<void>((resolve) => server.listen(path, () => resolve()));
+    const bridge = await connectPipeBridge(path);
+    try {
+      const seen: { normal?: Error; gemini?: Error; geminiDone: boolean } = { geminiDone: false };
+      const normal = bridge
+        .sendCommand({ pluginId: 'task-board', event: 'task-board/command', payload: {} })
+        .catch((error: Error) => {
+          seen.normal = error;
+        });
+      const gemini = bridge.send({ type: 'gemini', op: 'result', id: 'g1' }).then(
+        () => {
+          seen.geminiDone = true;
+        },
+        (error: Error) => {
+          seen.geminiDone = true;
+          seen.gemini = error;
+        },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await vi.advanceTimersByTimeAsync(30000);
+      await normal;
+      expect(seen.normal?.message).toBe('任务中心管道超时（等了 1 分钟）');
+      // 同一时刻 Gemini 那条还在等：30 秒不该把它掐掉。
+      expect(seen.geminiDone).toBe(false);
+      // 已经推了 30 秒，再推 9 分 30 秒才到 Gemini 的 10 分钟。
+      await vi.advanceTimersByTimeAsync(9.5 * 60 * 1000);
+      await gemini;
+      expect(seen.gemini?.message).toBe('任务中心管道超时（gemini，等了 10 分钟）');
+    } finally {
+      bridge.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
 
