@@ -1,7 +1,7 @@
 /*
  * 风 · Gemini 助手 —— MV3 service worker
- * 第 1 轮只做三件事：连上风在本机开的 WebSocket、发 hello 完成配对、20 秒心跳 + alarm 兜底保活。
- * 不操作 Gemini 页面；这一轮收到 ask 一律回 error（reason「还没做」）。
+ * 连本机 WebSocket、配对、保活；第 2 轮起把 ask 真转给 gemini.google.com 标签页的 content script。
+ * 同一时间只跑一件：第二件回 busy。content 回的 progress/answer/error 原样转给本机。
  */
 (function () {
   'use strict';
@@ -12,10 +12,11 @@
   const BACKOFF_FACTOR = 1.8;
   const MIN_BACKOFF_MS = 1000;
   const MAX_BACKOFF_MS = 60000;
+  const GEMINI_MATCH = 'https://gemini.google.com/*';
+  const GEMINI_NEW_CHAT = 'https://gemini.google.com/app';
+  const CONTENT_READY_TIMEOUT_MS = 20000;
 
   // 引导文件由插件每次启动重写：self.FENG_BRIDGE = { url, token }。
-  // 先按扩展根相对路径读；service worker 在 src/ 下，相对路径可能落到 src/src，再兜底一次。
-  // 两次都读不到就按「没配对」记状态，不抛错退出。
   try {
     importScripts('src/bootstrap.js');
   } catch (e1) {
@@ -34,6 +35,9 @@
   let heartbeatTimer = null;
   let reconnectTimer = null;
   let backoffMs = MIN_BACKOFF_MS;
+
+  // 当前在跑的一件：content script 回 answer/error 后清掉，才接下一件。
+  let activeAsk = null;
 
   /** 只记状态，不记口令。 */
   function setStatus(state, detail) {
@@ -106,6 +110,105 @@
     }, delay);
   }
 
+  function finishAsk(id) {
+    if (activeAsk && String(activeAsk.id) === String(id)) activeAsk = null;
+  }
+
+  function postError(id, reason) {
+    send({ type: 'error', id: id, reason: reason });
+    finishAsk(id);
+  }
+
+  /** 往 content script 送一次；回执里 lastError 说明脚本还没注入/页面已不在。 */
+  function tryDeliver(tabId, job, deadline, done) {
+    if (!activeAsk || String(activeAsk.id) !== String(job.id)) return;
+    const payload = {
+      type: 'ask',
+      id: job.id,
+      prompt: job.prompt,
+      deepResearch: job.deepResearch
+    };
+    let called = false;
+    const once = function (ok) {
+      if (called) return;
+      called = true;
+      done(ok);
+    };
+    try {
+      chrome.tabs.sendMessage(tabId, payload, function () {
+        once(!chrome.runtime.lastError);
+      });
+    } catch (e) {
+      once(false);
+    }
+    // 回执迟迟不来也当没送出去，避免把 job 永远挂在 activeAsk 上。
+    setTimeout(function () {
+      once(false);
+    }, 3000);
+    if (Date.now() >= deadline) setTimeout(function () { once(false); }, 0);
+  }
+
+  /** 新开的标签页要等 content script 注入，轮询到 ready 或超时。 */
+  function deliverWithRetry(tabId, job, deadline) {
+    (function attempt() {
+      if (!activeAsk || String(activeAsk.id) !== String(job.id)) return;
+      tryDeliver(tabId, job, deadline, function (ok) {
+        if (!activeAsk || String(activeAsk.id) !== String(job.id)) return;
+        if (ok) return;
+        if (Date.now() < deadline) setTimeout(attempt, 500);
+        else postError(job.id, 'no-page');
+      });
+    })();
+  }
+
+  /** 找已开的 Gemini 标签页；没有就开一个（不抢焦点），再把题交过去。 */
+  function dispatchAsk(job) {
+    const withTabs = function (tabs) {
+      if (chrome.runtime.lastError || !tabs || tabs.length === 0) {
+        chrome.tabs.create({ url: GEMINI_NEW_CHAT, active: false }, function (tab) {
+          if (chrome.runtime.lastError || !tab || !tab.id) {
+            postError(job.id, 'no-page');
+            return;
+          }
+          activeAsk.tabId = tab.id;
+          deliverWithRetry(tab.id, job, Date.now() + CONTENT_READY_TIMEOUT_MS);
+        });
+        return;
+      }
+      activeAsk.tabId = tabs[0].id;
+      // 已开的页：脚本通常已注入，短暂重试即可。
+      deliverWithRetry(tabs[0].id, job, Date.now() + 3000);
+    };
+    try {
+      chrome.tabs.query({ url: GEMINI_MATCH }, function (tabs) {
+        if (chrome.runtime.lastError) { postError(job.id, 'no-page'); return; }
+        withTabs(tabs);
+      });
+    } catch (e) {
+      postError(job.id, 'no-page');
+    }
+  }
+
+  /** content script 用 runtime.sendMessage 回 progress/answer/error，这里转给本机。 */
+  chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type !== 'progress' && msg.type !== 'answer' && msg.type !== 'error') return;
+    if (!activeAsk || String(msg.id) !== String(activeAsk.id)) return;
+    const out = { type: msg.type, id: msg.id };
+    if (msg.type === 'progress' && typeof msg.step === 'string') out.step = msg.step;
+    if (msg.type === 'answer') {
+      out.text = typeof msg.text === 'string' ? msg.text : '';
+      out.links = Array.isArray(msg.links) ? msg.links : [];
+    }
+    if (msg.type === 'error') out.reason = typeof msg.reason === 'string' ? msg.reason : 'error';
+    send(out);
+    if (msg.type !== 'progress') finishAsk(msg.id);
+  });
+
+  chrome.tabs.onRemoved.addListener(function (tabId) {
+    if (activeAsk && activeAsk.tabId === tabId) postError(activeAsk.id, 'no-page');
+  });
+
   function handleMessage(raw) {
     let msg;
     try {
@@ -122,8 +225,17 @@
     if (msg.type === 'pong') return;
 
     if (msg.type === 'ask') {
-      // 第 1 轮不操作页面：一律回「还没做」。
-      send({ type: 'error', id: msg.id, reason: '还没做' });
+      if (activeAsk) {
+        send({ type: 'error', id: msg.id, reason: 'busy' });
+        return;
+      }
+      activeAsk = {
+        id: msg.id,
+        prompt: typeof msg.prompt === 'string' ? msg.prompt : '',
+        deepResearch: msg.deepResearch === true,
+        tabId: null
+      };
+      dispatchAsk(activeAsk);
       return;
     }
   }

@@ -2,11 +2,12 @@
   "manifest_version": 3,
   "name": "风 · Gemini 助手",
   "version": "1.0.0",
-  "permissions": ["alarms", "storage"],
+  "permissions": ["alarms", "storage", "tabs"],
   "host_permissions": ["https://gemini.google.com/*", "http://127.0.0.1/*"],
   "content_scripts": [
     {
       "matches": ["https://gemini.google.com/*"],
+      "run_at": "document_idle",
       "js": ["src/content.js"]
     }
   ],

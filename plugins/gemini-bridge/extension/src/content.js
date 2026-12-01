@@ -1,1 +1,355 @@
-// 第 1 轮不操作页面：连接、配对、保活都在 service worker 里做，这里先留空壳。
+/*
+ * 风 · Gemini 助手 —— 页面内容脚本
+ * 收到 service worker 的 ask：等输入框、填全文、点发送，等回答写完回 answer。
+ * 所有页面选择器集中在下面的 SELECTORS，Gemini 改版只改这一处。
+ */
+(function () {
+  'use strict';
+
+  /* ===== 选择器总表：每条注释说明它对应页面上的哪个东西 ===== */
+  const SELECTORS = {
+    // 输入框：Gemini 首页/会话页底部的富文本编辑器（contenteditable 的 ql-editor 或 role=textbox）
+    editor: [
+      'rich-textarea div.ql-editor[contenteditable="true"]',
+      'div.ql-editor[contenteditable="true"]',
+      'rich-textarea [contenteditable="true"]',
+      'div[role="textbox"][contenteditable="true"]',
+      '[contenteditable="true"][aria-label*="prompt" i]',
+      '[contenteditable="true"][aria-label*="Ask" i]',
+      '[contenteditable="true"][aria-label*="Gemini" i]',
+      '[contenteditable="true"][aria-label*="输入" i]'
+    ],
+    // 发送按钮：输入框右下角的发送（纸飞机）按钮
+    sendButton: [
+      'button.send-button',
+      'button[aria-label*="Send message" i]',
+      'button[aria-label="Send" i]',
+      'button[aria-label*="发送"]',
+      'button[mattooltip*="Send" i]',
+      'button[data-test-id="send-button"]',
+      '.send-button-container button'
+    ],
+    // 停止按钮：生成中顶替发送按钮、点它中止生成的按钮/图标；它可见就说明还在写
+    stopButton: [
+      'button[aria-label*="Stop" i]',
+      'button[aria-label*="停止"]',
+      'button.stop',
+      '.stop-icon',
+      'mat-icon[fonticon="stop"]',
+      'mat-icon[data-mat-icon-name="stop"]',
+      'mat-icon[fonticon="stop_circle"]',
+      'mat-icon[data-mat-icon-name="stop_circle"]'
+    ],
+    // 回答容器：每条模型回复外层的 model-response（老版是 .response-container / message-content）
+    response: ['model-response', '.response-container', 'message-content'],
+    // 回答正文：回复容器内部的 Markdown 段落；取不到就用容器自身的 innerText
+    answerBody: ['.markdown', 'message-content', '.response-container'],
+    // 用户提问：提交后页面出现的提问气泡，用来确认发送被接受
+    userQuery: ['user-query', '.user-query-container', '[data-test-id="user-query"]'],
+    // 登录入口：未登录时页面只有 Sign in / 登录，没有输入框
+    login: ['a[href*="accounts.google.com"]', 'button', 'a', '[role="button"]'],
+    // Deep Research 开关：深度研究模式的按钮或菜单项，按 aria-label 命中
+    deepResearch: [
+      'button[aria-label*="Deep Research" i]',
+      'button[aria-label*="深度研究"]',
+      '[role="switch"][aria-label*="Deep Research" i]',
+      '[role="switch"][aria-label*="深度研究"]',
+      '[role="menuitem"][aria-label*="Deep Research" i]',
+      '[role="menuitemradio"][aria-label*="Deep Research" i]',
+      '[role="option"][aria-label*="Deep Research" i]'
+    ],
+    // 回答里的外链：回复容器内指向外部站点的超链接
+    links: ['a[href^="http"]']
+  };
+
+  const NORMAL_TIMEOUT_MS = 5 * 60 * 1000;
+  const DEEP_TIMEOUT_MS = 30 * 60 * 1000;
+  const SETTLE_MS = 1000;
+
+  let busy = false;
+  let currentId = null;
+
+  /** 只认真正的站点变化；Gemini 发题后从 /app 变成 /app/<id> 是正常 SPA 跳址，不算 page-changed。 */
+  function onGeminiPage() {
+    return location.hostname === 'gemini.google.com';
+  }
+
+  function post(msg) {
+    try {
+      const p = chrome.runtime.sendMessage(msg);
+      if (p && typeof p.catch === 'function') p.catch(function () {});
+    } catch (e) {
+      /* service worker 不在就丢掉，不影响页面 */
+    }
+  }
+
+  function progress(id, step) {
+    post({ type: 'progress', id: id, step: step });
+  }
+
+  function reset(id) {
+    if (String(currentId) === String(id)) {
+      busy = false;
+      currentId = null;
+    }
+  }
+
+  function fail(id, reason) {
+    post({ type: 'error', id: id, reason: reason });
+    reset(id);
+  }
+
+  function sleep(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
+  function norm(s) {
+    return String(s || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function isVisible(el) {
+    if (!el || !el.isConnected) return false;
+    const style = window.getComputedStyle(el);
+    if (!style || style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+      return false;
+    }
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }
+
+  function findVisible(selectors, root) {
+    const scope = root || document;
+    for (const sel of selectors) {
+      const list = scope.querySelectorAll(sel);
+      for (const el of list) {
+        if (isVisible(el)) return el;
+      }
+    }
+    return null;
+  }
+
+  /** 按元素中心派发一套真实鼠标事件再 click()，比直接 el.click() 更容易被 Angular 接住。 */
+  function dispatchRealClick(el) {
+    if (!el) return;
+    try {
+      const rect = el.getBoundingClientRect();
+      const base = {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        view: window,
+        clientX: rect.left + rect.width / 2,
+        clientY: rect.top + rect.height / 2,
+        button: 0,
+        buttons: 1
+      };
+      try { el.dispatchEvent(new PointerEvent('pointerdown', Object.assign({}, base, { pointerType: 'mouse', isPrimary: true }))); } catch (e) {}
+      try { el.dispatchEvent(new MouseEvent('mousedown', base)); } catch (e) {}
+      try { el.dispatchEvent(new PointerEvent('pointerup', Object.assign({}, base, { pointerType: 'mouse', isPrimary: true, buttons: 0 }))); } catch (e) {}
+      try { el.dispatchEvent(new MouseEvent('mouseup', Object.assign({}, base, { buttons: 0 }))); } catch (e) {}
+      el.click();
+    } catch (e) {
+      try { el.click(); } catch (e2) {}
+    }
+  }
+
+  function findLogin() {
+    for (const el of document.querySelectorAll(SELECTORS.login.join(','))) {
+      if (!isVisible(el)) continue;
+      const label = norm(el.getAttribute('aria-label') || '') || norm(el.innerText || el.textContent || '');
+      if (/^(sign\s*in|log\s*in|登录|登陆)/i.test(label)) return el;
+    }
+    return null;
+  }
+
+  function findDeepResearchToggle() {
+    for (const sel of SELECTORS.deepResearch) {
+      const el = findVisible([sel]);
+      if (el) return el;
+    }
+    // 文案兜底：Compact 的按钮/开关/菜单项上写着 Deep Research 或深度研究
+    const re = /deep\s*research|深度研究/i;
+    for (const el of document.querySelectorAll(
+      'button, [role="switch"], [role="menuitem"], [role="menuitemradio"], [role="option"], [role="radio"], [role="tab"], label, span, div'
+    )) {
+      if (!isVisible(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 16 || r.width > 280 || r.height < 14 || r.height > 90) continue;
+      const label = norm(el.getAttribute('aria-label') || el.getAttribute('title') || '') + ' ' +
+        norm(el.innerText || el.textContent || '');
+      if (re.test(label)) {
+        return el.closest(
+          'button, [role="switch"], [role="menuitem"], [role="menuitemradio"], [role="option"], [role="radio"], [role="tab"], label'
+        ) || el;
+      }
+    }
+    return null;
+  }
+
+  function isActiveToggle(el) {
+    return el.getAttribute('aria-pressed') === 'true' ||
+      el.getAttribute('aria-checked') === 'true' ||
+      /selected|active|checked|mdc-tab--active/i.test(String(el.className || ''));
+  }
+
+  /** 清空编辑器后整段插入（contenteditable 不接受 value=），并显式触发 input 事件。 */
+  function fillEditor(editor, text) {
+    const str = String(text || '');
+    try {
+      editor.focus();
+      const sel = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(editor);
+      sel.removeAllRanges();
+      sel.addRange(range);
+      document.execCommand('delete', false, null);
+    } catch (e) {
+      try { editor.innerHTML = ''; } catch (e2) {}
+    }
+    try {
+      document.execCommand('insertText', false, str);
+    } catch (e) {
+      editor.textContent = str;
+    }
+    editor.dispatchEvent(new InputEvent('input', {
+      bubbles: true, inputType: 'insertText', data: str
+    }));
+    editor.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function stopVisible() {
+    return !!findVisible(SELECTORS.stopButton);
+  }
+
+  function answerText(container) {
+    let body = null;
+    for (const sel of SELECTORS.answerBody) {
+      const el = container.querySelector(sel);
+      if (el && isVisible(el)) { body = el; break; }
+    }
+    const raw = (body || container).innerText || (body || container).textContent || '';
+    return String(raw).replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim()
+      .replace(/^Gemini\s*说[：:]\s*/i, '').trim();
+  }
+
+  function answerLinks(container) {
+    const out = [];
+    const seen = new Set();
+    for (const a of container.querySelectorAll(SELECTORS.links.join(','))) {
+      const url = a.href;
+      if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
+      seen.add(url);
+      out.push({ text: norm(a.innerText || a.textContent || ''), url: url });
+    }
+    return out;
+  }
+
+  async function handleAsk(job) {
+    const id = job.id;
+    const prompt = typeof job.prompt === 'string' ? job.prompt : '';
+    const deep = job.deepResearch === true;
+    const deadline = Date.now() + (deep ? DEEP_TIMEOUT_MS : NORMAL_TIMEOUT_MS);
+
+    progress(id, '等输入框出现');
+    let editor = null;
+    while (Date.now() < deadline && !editor) {
+      if (!onGeminiPage()) { fail(id, 'page-changed'); return; }
+      if (findLogin()) { fail(id, 'not-logged-in'); return; }
+      editor = findVisible(SELECTORS.editor);
+      if (!editor) await sleep(200);
+    }
+    if (!editor) { fail(id, 'no-page'); return; }
+
+    if (deep) {
+      progress(id, '打开深度研究开关');
+      const toggle = findDeepResearchToggle();
+      if (!toggle) { fail(id, 'page-changed'); return; }
+      if (!isActiveToggle(toggle)) {
+        dispatchRealClick(toggle);
+        await sleep(400);
+      }
+    }
+
+    progress(id, '填入提示词');
+    fillEditor(editor, prompt);
+    await sleep(100);
+
+    progress(id, '点发送');
+    const sendBtn = findVisible(SELECTORS.sendButton);
+    if (sendBtn && !sendBtn.disabled && sendBtn.getAttribute('aria-disabled') !== 'true') {
+      dispatchRealClick(sendBtn);
+    } else {
+      // 没找到按钮时按 mature 做法兜底：往编辑器派发 Enter。
+      editor.focus();
+      editor.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true
+      }));
+    }
+
+    progress(id, '等回答开始');
+    const respSel = SELECTORS.response.join(',');
+    const userSel = SELECTORS.userQuery.join(',');
+    const respBefore = document.querySelectorAll(respSel).length;
+    const userBefore = document.querySelectorAll(userSel).length;
+    const acceptDeadline = Math.min(deadline, Date.now() + 15000);
+    while (Date.now() < acceptDeadline) {
+      if (stopVisible()) break;
+      if (document.querySelectorAll(respSel).length > respBefore ||
+          document.querySelectorAll(userSel).length > userBefore) break;
+      await sleep(200);
+    }
+
+    progress(id, '等回答写完');
+    let lastText = '';
+    let stableSince = Date.now();
+    let container = null;
+    while (Date.now() < deadline) {
+      if (!onGeminiPage()) { fail(id, 'page-changed'); return; }
+      const list = Array.prototype.filter.call(
+        document.querySelectorAll(respSel), function (el) { return isVisible(el); }
+      );
+      container = list.length ? list[list.length - 1] : null;
+      const text = container ? answerText(container) : '';
+      const stopping = stopVisible();
+      if (text && text !== lastText) {
+        lastText = text;
+        stableSince = Date.now();
+      }
+      if (!stopping && lastText && Date.now() - stableSince >= SETTLE_MS) {
+        progress(id, '取回答');
+        post({
+          type: 'answer',
+          id: id,
+          text: lastText,
+          links: container ? answerLinks(container) : []
+        });
+        reset(id);
+        return;
+      }
+      await sleep(150);
+    }
+    fail(id, 'timeout');
+  }
+
+  // 页面跳走/关闭时告诉 service worker，别让这一件挂着。
+  function pageGone() {
+    if (busy && currentId !== null) {
+      post({ type: 'error', id: currentId, reason: 'page-changed' });
+      busy = false;
+      currentId = null;
+    }
+  }
+  window.addEventListener('beforeunload', pageGone);
+  window.addEventListener('pagehide', pageGone);
+
+  chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
+    if (!msg || msg.type !== 'ask') return;
+    if (busy) {
+      post({ type: 'error', id: msg.id, reason: 'busy' });
+      return;
+    }
+    busy = true;
+    currentId = msg.id;
+    handleAsk(msg).catch(function () { fail(msg.id, 'page-changed'); });
+  });
+})();
