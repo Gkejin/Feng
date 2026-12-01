@@ -23,6 +23,8 @@ const UNLOAD_ERROR = '插件已卸载';
 const COMMAND_EVENT = 'gemini-bridge/command';
 const STATE_EVENT = 'gemini-bridge/state';
 const PLUGIN_ID = 'gemini-bridge';
+/** 「连上过」标记落在插件私有数据目录；相对路径由 ctx.fs 按 dataDir 解析。 */
+export const CONNECTED_FILE = 'gemini-bridge-connected.json';
 
 const BOOTSTRAP_FILE = fileURLToPath(new URL('../extension/src/bootstrap.js', import.meta.url));
 const BOOTSTRAP_DIR = dirname(BOOTSTRAP_FILE);
@@ -65,6 +67,13 @@ export default function apply(ctx, resources) {
   let current = null;
   let connected = false;
   let version = '';
+
+  // 「连上过」读自私有数据目录，风重启后仍认得。
+  let everConnected = false;
+  // 最近一次交题暴露的问题：'' / 'not-logged-in' / 'page-error'。
+  let problem = '';
+  // 主动上报用：只在连接状态或 problem 变化时发，记住上次发过什么。
+  let lastStatusSig = null;
 
   // 交题队列：一次只跑一件，按进来的顺序发。
   let seq = 0;
@@ -164,6 +173,69 @@ export default function apply(ctx, resources) {
     });
   }
 
+  /** 三种连接状态：正连着 / 连过但断了 / 从没连过。 */
+  function connectionState() {
+    if (connected) return 'connected';
+    return everConnected ? 'disconnected' : 'never';
+  }
+
+  /** 状态命令和主动上报共用同一组字段，形状保持一致。 */
+  function statusFields() {
+    return {
+      op: 'status',
+      ok: true,
+      connection: connectionState(),
+      problem,
+      extensionVersion: version,
+    };
+  }
+
+  /** 命令回执带 requestId；主动上报留空，仍是同一种事件。 */
+  function emitStatus(requestId) {
+    emitState({ requestId: typeof requestId === 'string' ? requestId : '', ...statusFields() });
+  }
+
+  /** 连接状态或 problem 变了才主动发，避免重复刷屏。 */
+  function maybeEmitStatus() {
+    const sig = connectionState() + '|' + problem;
+    if (sig === lastStatusSig) return;
+    lastStatusSig = sig;
+    emitStatus();
+  }
+
+  /** 问题只在变化时改，顺带触发上报。 */
+  function setProblem(next) {
+    if (problem === next) return;
+    problem = next;
+    maybeEmitStatus();
+  }
+
+  /** 连上过一次就落盘，相对路径走 ctx.fs 落进插件私有数据目录。 */
+  async function markEverConnected() {
+    if (everConnected) return;
+    everConnected = true;
+    try {
+      await bootstrapFs.writeText(CONNECTED_FILE, JSON.stringify({ everConnected: true }));
+    } catch {
+      // 写不进去不影响本次会话，重启后可能记不得，但不拖累交题。
+    }
+  }
+
+  /** 启动时读回标记；首次读盘算初始化，只记签名并发一条当前状态。 */
+  async function loadEverConnected() {
+    try {
+      const text = await bootstrapFs.readText(CONNECTED_FILE);
+      const parsed = JSON.parse(text);
+      everConnected = isRecord(parsed) && parsed['everConnected'] === true;
+    } catch {
+      everConnected = false;
+    }
+    lastStatusSig = connectionState() + '|' + problem;
+    emitStatus();
+  }
+
+  void loadEverConnected();
+
   /** 外壳转来的任务中心命令：ask 排队给编号，result 按编号取，未知 op 回错误。 */
   function command(payload) {
     const record = isRecord(payload) ? payload : {};
@@ -175,6 +247,8 @@ export default function apply(ctx, resources) {
     } else if (op === 'result') {
       const id = typeof record['id'] === 'string' ? record['id'] : '';
       emitState({ requestId, op, ok: true, id, ...result(id) });
+    } else if (op === 'status') {
+      emitStatus(requestId);
     } else {
       emitState({
         requestId,
@@ -203,6 +277,8 @@ export default function apply(ctx, resources) {
           current = ws;
           connected = true;
           if (typeof payload['version'] === 'string') version = payload['version'];
+          void markEverConnected();
+          maybeEmitStatus();
           send(ws, { type: 'hello-ok' });
           pump();
           break;
@@ -220,6 +296,7 @@ export default function apply(ctx, resources) {
           break;
         case 'answer':
           if (runningJob !== null && payload['id'] === runningJob.id) {
+            setProblem('');
             finish(runningJob, 'done', {
               answer: typeof payload['text'] === 'string' ? payload['text'] : '',
               links: Array.isArray(payload['links']) ? payload['links'] : [],
@@ -228,11 +305,11 @@ export default function apply(ctx, resources) {
           break;
         case 'error':
           if (runningJob !== null && payload['id'] === runningJob.id) {
+            const reason = typeof payload['reason'] === 'string' ? payload['reason'] : '';
+            if (reason === 'not-logged-in') setProblem('not-logged-in');
+            else if (reason === 'page-changed' || reason === 'no-page') setProblem('page-error');
             finish(runningJob, 'failed', {
-              error:
-                typeof payload['reason'] === 'string' && payload['reason'] !== ''
-                  ? payload['reason']
-                  : '扩展报错',
+              error: reason !== '' ? reason : '扩展报错',
             });
           }
           break;
@@ -244,6 +321,7 @@ export default function apply(ctx, resources) {
       if (current !== ws) return;
       current = null;
       connected = false;
+      maybeEmitStatus();
       for (const job of jobs) {
         if (job.status === 'queued') job.step = WAITING_STEP;
       }

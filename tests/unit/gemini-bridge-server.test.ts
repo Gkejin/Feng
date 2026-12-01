@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -233,13 +233,15 @@ afterEach(() => {
   dispose = undefined;
   // 只删测试生成的引导文件；src 里还有扩展的源码，整个目录删掉会把扩展一起删没。
   rmSync(BOOTSTRAP_FILE, { force: true });
+  // 私有数据目录会被插件写入「连上过」标记，每条用例前清空，互不串味。
+  rmSync(DATA_DIR, { recursive: true, force: true, maxRetries: 3 });
+  mkdirSync(DATA_DIR, { recursive: true });
   for (const dir of tempDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   }
 });
 
 afterAll(() => {
-  // 私有数据目录只做 scope 比对，没有落盘内容，删掉不留痕。
   rmSync(DATA_DIR, { recursive: true, force: true, maxRetries: 3 });
 });
 
@@ -491,6 +493,175 @@ describe('Gemini 桥接插件后端：接外壳命令', () => {
       op: '不知道',
       ok: false,
       error: expect.stringContaining('不认识的命令'),
+    });
+  });
+});
+
+/** 状态事件里挑出 op=status 的回执；主动上报和命令回执都在里面。 */
+function statusReceipts(harness: EventBus): Record<string, unknown>[] {
+  return harness.states
+    .map((s) => s['state'])
+    .filter((r): r is Record<string, unknown> => typeof r === 'object' && r !== null)
+    .filter((r) => r['op'] === 'status');
+}
+
+/** 发一条 status 命令，按 requestId 精确取回执，避开异步主动上报的干扰。 */
+function sendStatus(harness: EventBus, requestId: string): Record<string, unknown> {
+  harness.send('gemini-bridge/command', { op: 'status', requestId });
+  const found = statusReceipts(harness).filter((r) => r['requestId'] === requestId);
+  if (found.length === 0) throw new Error('没收到 status 回执：' + requestId);
+  return found[found.length - 1];
+}
+
+/** 等异步读盘/写盘落地后的状态值。 */
+async function waitStatus(
+  harness: EventBus,
+  connection: string,
+  timeoutMs = 2000,
+): Promise<Record<string, unknown>> {
+  const deadline = Date.now() + timeoutMs;
+  let n = 0;
+  while (Date.now() <= deadline) {
+    const receipt = sendStatus(harness, 'poll-' + n++);
+    if (receipt['connection'] === connection) return receipt;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error('等状态超时：' + connection);
+}
+
+/** 等「连上过」标记落盘，用于验证重启后仍认得。 */
+async function waitConnectedFlag(timeoutMs = 2000): Promise<void> {
+  const mod = (await import('../../plugins/gemini-bridge/server/index.mjs')) as {
+    CONNECTED_FILE: string;
+  };
+  const file = join(DATA_DIR, mod.CONNECTED_FILE);
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() <= deadline) {
+    if (existsSync(file)) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error('等连上标记落盘超时');
+}
+
+describe('Gemini 桥接插件后端：设置页连接状态', () => {
+  it('status：从没连过回 never', async () => {
+    const { harness } = await applyPlugin();
+    expect(sendStatus(harness, 's-never')).toMatchObject({
+      requestId: 's-never',
+      op: 'status',
+      ok: true,
+      connection: 'never',
+      problem: '',
+    });
+    expect(typeof sendStatus(harness, 's-ver')['extensionVersion']).toBe('string');
+  });
+
+  it('status：假扩展连上回 connected，并记下扩展版本', async () => {
+    const { harness } = await applyPlugin();
+    const bridge = await waitForBootstrap();
+    const ws = await connect(connectUrl(bridge));
+    await hello(ws);
+    expect(sendStatus(harness, 's-on')).toMatchObject({
+      op: 'status',
+      ok: true,
+      connection: 'connected',
+      problem: '',
+      extensionVersion: '1.2.3',
+    });
+    ws.terminate();
+  });
+
+  it('status：连过又断开回 disconnected，重启后还认得', async () => {
+    const first = await applyPlugin();
+    const bridge = await waitForBootstrap();
+    const ws = await connect(connectUrl(bridge));
+    await hello(ws);
+    await waitConnectedFlag();
+    ws.terminate();
+    first.dispose();
+
+    const second = await applyPlugin();
+    const receipt = await waitStatus(second.harness, 'disconnected');
+    expect(receipt['problem']).toBe('');
+    expect(receipt['op']).toBe('status');
+  });
+
+  it('status：交题回 not-logged-in 后 problem 为 not-logged-in，成功回答后清空', async () => {
+    const { harness, service } = await applyPlugin();
+    const bridge = await waitForBootstrap();
+    const ws = await connect(connectUrl(bridge));
+    await hello(ws);
+
+    const id = service.ask('没登录的题');
+    await nextMessage(ws);
+    ws.send(JSON.stringify({ type: 'error', id, reason: 'not-logged-in' }));
+    expect(await waitResult(service, id, 'failed')).toEqual({
+      status: 'failed',
+      error: 'not-logged-in',
+    });
+    expect(sendStatus(harness, 's-problem')['problem']).toBe('not-logged-in');
+
+    const id2 = service.ask('登录后的题');
+    await nextMessage(ws);
+    ws.send(JSON.stringify({ type: 'answer', id: id2, text: '好了', links: [] }));
+    expect(await waitResult(service, id2, 'done')).toEqual({
+      status: 'done',
+      answer: '好了',
+      links: [],
+    });
+    expect(sendStatus(harness, 's-clear')['problem']).toBe('');
+    ws.terminate();
+  });
+
+  it('status：page-changed / no-page 归为 page-error', async () => {
+    const { harness, service } = await applyPlugin();
+    const bridge = await waitForBootstrap();
+    const ws = await connect(connectUrl(bridge));
+    await hello(ws);
+    for (const reason of ['page-changed', 'no-page']) {
+      const id = service.ask('题-' + reason);
+      await nextMessage(ws);
+      ws.send(JSON.stringify({ type: 'error', id, reason }));
+      await waitResult(service, id, 'failed');
+      expect(sendStatus(harness, 's-' + reason)['problem']).toBe('page-error');
+    }
+    ws.terminate();
+  });
+
+  it('status：连接状态和 problem 变化时主动发事件', async () => {
+    const { harness, service } = await applyPlugin();
+    const bridge = await waitForBootstrap();
+    const before = statusReceipts(harness).length;
+
+    const ws = await connect(connectUrl(bridge));
+    await hello(ws);
+    const connected = statusReceipts(harness);
+    expect(connected.length).toBeGreaterThan(before);
+    expect(connected[connected.length - 1]).toMatchObject({
+      op: 'status',
+      ok: true,
+      connection: 'connected',
+      problem: '',
+    });
+
+    const id = service.ask('触发问题');
+    await nextMessage(ws);
+    ws.send(JSON.stringify({ type: 'error', id, reason: 'not-logged-in' }));
+    await waitResult(service, id, 'failed');
+    const withProblem = statusReceipts(harness);
+    expect(withProblem[withProblem.length - 1]).toMatchObject({
+      op: 'status',
+      connection: 'connected',
+      problem: 'not-logged-in',
+    });
+
+    ws.terminate();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const afterDrop = statusReceipts(harness);
+    expect(afterDrop[afterDrop.length - 1]).toMatchObject({
+      op: 'status',
+      connection: 'disconnected',
+      problem: 'not-logged-in',
     });
   });
 });
