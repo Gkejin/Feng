@@ -18,6 +18,7 @@ import {
   type Page,
 } from '@playwright/test';
 import { acquireMachineE2ELock, releaseMachineE2ELock } from './e2eLock.mjs';
+import { exportPageHtml } from './exportHtml';
 import { makeFengHome } from './fengHome';
 import { REAL_DISPATCH_CONFIG } from './realFiles.mjs';
 
@@ -485,7 +486,9 @@ export async function reviewShots(options: {
   subject: string;
   arrange?: () => Promise<void>;
 }): Promise<void> {
-  if (!capturing(options.screen)) return;
+  const shooting = capturing(options.screen);
+  const canvas = capturing('画布');
+  if (!shooting && !canvas) return;
   // 每拍一组多给 60 秒：两色两宽四张，连摆带拍十几秒，别把用例原来的时限吃光
   test.setTimeout(test.info().timeout + 60_000);
   const { electronApp, page } = options;
@@ -507,8 +510,16 @@ export async function reviewShots(options: {
     }
   };
   const before = await page.evaluate(() => document.documentElement.dataset['theme']);
+  // 画布底稿：只导默认的护眼浅色、1280 宽一份，导到 PRODUCT_SHOTS_DIR/画布（不给就放用例输出目录）
+  if (canvas) {
+    const canvasDir = join(process.env['PRODUCT_SHOTS_DIR'] ?? shotOutputDir(), '画布');
+    mkdirSync(canvasDir, { recursive: true });
+    await prepareShot({ electronApp, page, theme: 'light', width: 1280 });
+    await arrange();
+    await exportPageHtml(page, canvasDir, options.subject.replace(/[<>:"/\\|?*]/gu, ' '));
+  }
   const dir = shotOutputDir();
-  for (const theme of THEMES) {
+  for (const theme of shooting ? THEMES : []) {
     for (const width of SHOT_WIDTHS) {
       await prepareShot({ electronApp, page, theme, width });
       await arrange();
