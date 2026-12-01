@@ -68,7 +68,7 @@ async function readMagpieCandidates(ctx, settingsValues) {
       ? resolve(homedir(), '.config', 'magpie', 'memory', 'index.json')
       : configured;
   if (!isAbsolute(path)) {
-    throw Object.assign(new Error('Magpie 记忆索引必须是本机绝对路径'), {
+    throw Object.assign(new Error('Magpie 记忆清单的位置必须是这台电脑上的完整位置'), {
       code: 'memory-magpie-path-invalid',
     });
   }
@@ -81,7 +81,7 @@ async function readMagpieCandidates(ctx, settingsValues) {
   }
   const realRoot = await fs.realpath(root);
   if (realRoot.toLocaleLowerCase() !== root.toLocaleLowerCase()) {
-    throw Object.assign(new Error('Magpie 记忆目录不能是符号链接'), {
+    throw Object.assign(new Error('Magpie 记忆文件夹不能选快捷方式，请选实际文件夹'), {
       code: 'memory-magpie-path-invalid',
     });
   }
@@ -140,18 +140,20 @@ async function loadIgnoredConclusions(ctx, resources) {
 async function reviewSessionFiles(ctx, settingsValues, resources) {
   const directory = str(settingsValues['memory.sessionDirectory']);
   if (!isAbsolute(directory)) {
-    throw Object.assign(new Error('会话记录目录必须是本机绝对路径'), {
+    throw Object.assign(new Error('对话记录文件夹必须是这台电脑上的完整位置'), {
       code: 'memory-session-path-invalid',
     });
   }
   const root = resolve(directory);
   const fs = ctx.fs({ readonlyAllow: [root] });
   if (!(await fs.exists(root))) {
-    throw Object.assign(new Error('会话记录目录不存在'), { code: 'memory-session-path-missing' });
+    throw Object.assign(new Error('找不到这个对话记录文件夹'), {
+      code: 'memory-session-path-missing',
+    });
   }
   const realRoot = await fs.realpath(root);
   if (realRoot.toLocaleLowerCase() !== root.toLocaleLowerCase()) {
-    throw Object.assign(new Error('会话记录目录不能是符号链接'), {
+    throw Object.assign(new Error('对话记录文件夹不能选快捷方式，请选实际文件夹'), {
       code: 'memory-session-path-invalid',
     });
   }
@@ -229,7 +231,7 @@ async function healthMemory(ctx, memoryStore, settingsValues, now) {
       issues.push({
         code: 'memory-capacity-warning',
         severity: 'warning',
-        message: `「${block.label}」已接近容量上限，建议精简`,
+        message: `「${block.label}」篇幅快到上限，建议精简`,
         blockId: block.id,
       });
     }
@@ -237,7 +239,7 @@ async function healthMemory(ctx, memoryStore, settingsValues, now) {
       issues.push({
         code: 'memory-secret',
         severity: 'error',
-        message: `「${block.label}」疑似含未打码密钥，请立即修改`,
+        message: `「${block.label}」里好像有直接写出来的密钥，为了安全请立即删掉或修改`,
         blockId: block.id,
       });
     }
@@ -269,14 +271,14 @@ async function healthMemory(ctx, memoryStore, settingsValues, now) {
     issues.push({
       code: 'memory-rules-path-missing',
       severity: 'error',
-      message: '已勾选加载规则，但没有设置规则文件路径',
+      message: '你开启了使用规则文件，但还没选规则文件的位置',
     });
   } else if (rulesPath !== '') {
     if (!isAbsolute(rulesPath)) {
       issues.push({
         code: 'memory-rules-path-invalid',
         severity: 'error',
-        message: '规则文件路径不是本机绝对路径',
+        message: '规则文件的位置必须是这台电脑上的完整位置',
       });
     } else {
       try {
@@ -289,7 +291,7 @@ async function healthMemory(ctx, memoryStore, settingsValues, now) {
           issues.push({
             code: 'memory-rules-path-unreadable',
             severity: 'error',
-            message: `项目资料读不到：${failure.path}：${failure.error instanceof Error ? failure.error.message : String(failure.error)}`,
+            message: `没能读到这份资料（位置：${failure.path}，原因：${failure.error instanceof Error ? failure.error.message : String(failure.error)}）`,
             location: { file: failure.path, line: 1 },
           });
         }
@@ -320,23 +322,23 @@ async function healthMemory(ctx, memoryStore, settingsValues, now) {
       issues.push({
         code: 'memory-sync-path-invalid',
         severity: 'error',
-        message: '已开启自动同步，但同步目录不是本机绝对路径',
+        message: '已开启自动同步，但同步文件夹必须是这台电脑上的完整位置',
       });
     } else {
       const root = resolve(directory);
       const fs = ctx.fs({ allow: [root] });
       try {
-        if (!(await fs.exists(root))) throw new Error('同步目录不存在');
+        if (!(await fs.exists(root))) throw new Error('找不到这个同步文件夹');
         const realRoot = await fs.realpath(root);
         if (realRoot.toLocaleLowerCase() !== root.toLocaleLowerCase()) {
-          throw new Error('同步目录不能是符号链接');
+          throw new Error('同步文件夹不能选快捷方式，请选实际文件夹');
         }
         await fs.list(root);
       } catch (error) {
         issues.push({
           code: 'memory-sync-path-unreadable',
           severity: 'error',
-          message: `记忆同步目录不可用：${error instanceof Error ? error.message : String(error)}`,
+          message: `记忆同步文件夹暂时不可用（原因：${error instanceof Error ? error.message : String(error)}）`,
         });
       }
     }
@@ -378,21 +380,21 @@ async function healthMemory(ctx, memoryStore, settingsValues, now) {
 /** 只列设置指向的目录（或文件所在目录）第一层普通文件，不读正文、不跟随符号链接。 */
 async function listProjectFiles(ctx, configuredPath) {
   if (configuredPath === '') {
-    throw Object.assign(new Error('还没设置项目资料路径'), { code: 'memory-rules-path-missing' });
+    throw Object.assign(new Error('还没设置项目资料位置'), { code: 'memory-rules-path-missing' });
   }
   if (!isAbsolute(configuredPath)) {
-    throw Object.assign(new Error('项目资料路径必须是本机绝对路径'), {
+    throw Object.assign(new Error('项目资料位置必须是这台电脑上的完整位置'), {
       code: 'memory-rules-path-invalid',
     });
   }
   const configured = resolve(configuredPath);
   const exact = ctx.fs({ readonlyAllow: [configured] });
   if (!(await exact.exists(configured))) {
-    throw Object.assign(new Error('项目资料路径不存在'), { code: 'memory-rules-path-missing' });
+    throw Object.assign(new Error('找不到这个项目资料位置'), { code: 'memory-rules-path-missing' });
   }
   const realConfigured = await exact.realpath(configured);
   if (realConfigured.toLocaleLowerCase() !== configured.toLocaleLowerCase()) {
-    throw Object.assign(new Error('项目资料路径不能是符号链接'), {
+    throw Object.assign(new Error('项目资料不能选快捷方式，请选实际的文件或文件夹'), {
       code: 'memory-rules-path-invalid',
     });
   }
@@ -469,21 +471,21 @@ function outside(root, target) {
 /** 规则文件所在目录就是本项目资料的可信根；配置路径本身也拒绝符号链接。 */
 async function projectContext(ctx, configuredPath) {
   if (configuredPath === '') {
-    throw Object.assign(new Error('还没设置项目资料路径'), { code: 'memory-rules-path-missing' });
+    throw Object.assign(new Error('还没设置项目资料位置'), { code: 'memory-rules-path-missing' });
   }
   if (!isAbsolute(configuredPath)) {
-    throw Object.assign(new Error('项目资料路径必须是本机绝对路径'), {
+    throw Object.assign(new Error('项目资料位置必须是这台电脑上的完整位置'), {
       code: 'memory-rules-path-invalid',
     });
   }
   const configured = resolve(configuredPath);
   const exact = ctx.fs({ readonlyAllow: [configured] });
   if (!(await exact.exists(configured))) {
-    throw Object.assign(new Error('项目资料路径不存在'), { code: 'memory-rules-path-missing' });
+    throw Object.assign(new Error('找不到这个项目资料位置'), { code: 'memory-rules-path-missing' });
   }
   const realConfigured = await exact.realpath(configured);
   if (realConfigured.toLocaleLowerCase() !== configured.toLocaleLowerCase()) {
-    throw Object.assign(new Error('项目资料路径不能是符号链接'), {
+    throw Object.assign(new Error('项目资料不能选快捷方式，请选实际的文件或文件夹'), {
       code: 'memory-rules-path-invalid',
     });
   }
@@ -499,7 +501,7 @@ async function projectContext(ctx, configuredPath) {
   }
   const realRoot = await rootFs.realpath(root);
   if (realRoot.toLocaleLowerCase() !== root.toLocaleLowerCase()) {
-    throw Object.assign(new Error('项目资料目录不能是符号链接'), {
+    throw Object.assign(new Error('项目资料文件夹不能选快捷方式，请选实际文件夹'), {
       code: 'memory-rules-path-invalid',
     });
   }
@@ -532,7 +534,9 @@ async function controlledFile(context, requestedPath, allowDirectory = false) {
   try {
     await context.fs.list(target);
     if (allowDirectory) return target;
-    throw Object.assign(new Error('项目路径不是普通文件'), { code: 'memory-project-not-file' });
+    throw Object.assign(new Error('你选的项目资料不是普通文件，请重新选择'), {
+      code: 'memory-project-not-file',
+    });
   } catch (error) {
     if (error?.code !== 'ENOTDIR') throw error;
   }
@@ -854,7 +858,7 @@ function failure(op, code, error, extra = {}) {
 export default async function apply(ctx, resources) {
   const memoryStore = ctx[MEMORY_STORE_SERVICE];
   if (!isRecord(memoryStore) || typeof memoryStore.write !== 'function') {
-    throw new Error('记忆服务没接上：缺少 memory:store');
+    throw new Error('记忆功能还没准备好，请稍后重试或重启风');
   }
   const citationService = createCitationService(memoryStore);
   const stopCitationService =
@@ -966,7 +970,7 @@ export default async function apply(ctx, resources) {
     const directory = remoteDirectory();
     if (directory === '') {
       return remoteProblem(
-        '插件没拿到自己的数据目录',
+        '扩展没找到自己的保存文件夹，请重启风试试',
         '重启风或升级后再试；记忆本身已经保存，不受影响',
         Date.now(),
       );
@@ -1139,7 +1143,7 @@ export default async function apply(ctx, resources) {
           }
           if (path === '') {
             return failFile(
-              Object.assign(new Error('缺少文件路径'), {
+              Object.assign(new Error('还没指定文件位置'), {
                 code: 'memory-project-path-required',
               }),
             );
@@ -1313,7 +1317,11 @@ export default async function apply(ctx, resources) {
     if (op === 'ignoreRepeatedConclusion') {
       const directory = privateDirectory();
       if (directory === '') {
-        return failure(op, 'memory-private-dir-missing', '插件没拿到自己的数据目录');
+        return failure(
+          op,
+          'memory-private-dir-missing',
+          '扩展没找到自己的保存文件夹，请重启风试试',
+        );
       }
       const ids = [
         ...(typeof record['suggestionId'] === 'string' ? [record['suggestionId']] : []),

@@ -7,6 +7,9 @@
  */
 import { MARVIS_CDP_URL, MARVIS_SILENT_ARGS, resolveMarvisConnection } from './connection.mjs';
 
+/** 风在 Marvis 窗口顶上挂的小标，告诉你自动确认正开着。 */
+export const MARVIS_BADGE_TEXT = '风在帮你自动确认';
+
 const PAGE_PRELUDE = String.raw`
 globalThis.keyOf = (e) => {
   const fk = Object.keys(e).find((k) => k.startsWith('__reactFiber'));
@@ -576,6 +579,65 @@ export function createMarvisDriver(options = {}) {
     return false;
   }
 
+  /** 只在 Marvis 已经带调试端口开着时连上看一眼；没开或没带端口返回 null，绝不拉起。 */
+  async function peek() {
+    if (page === null || page.closed === true) {
+      page?.close();
+      page = null;
+      if (!(await cdpUp())) return null;
+      page = await CdpPage.open(fetchImpl, WebSocketImpl);
+    }
+    const state = await page.evaluate(`(() => {
+      const active = activeItem();
+      return {
+        activeId: active ? keyOf(active) : '',
+        focused: document.visibilityState === 'visible' && document.hasFocus(),
+        rows: [...document.querySelectorAll('[dt-eid="sidebar_conversation_item"]')].map((e) => ({
+          sessionId: keyOf(e),
+          status: normalizeStatus(parseStatus(e.getAttribute('dt-params'))),
+        })).filter((item) => item.sessionId),
+      };
+    })()`);
+    return state && typeof state === 'object' ? state : null;
+  }
+
+  /** Marvis 窗口顶部正中的小标：不挡点击（pointer-events: none），刷新页面后由下一轮补上。 */
+  async function showBadge(on) {
+    // 只用已经连上的页面，连不上就算了，不为挂个小标去拉起 Marvis。
+    if (page === null || page.closed === true) return false;
+    return page.evaluate(`(() => {
+      const id = 'feng-auto-confirm-badge';
+      const old = document.getElementById(id);
+      if (!${on ? 'true' : 'false'}) { if (old) old.remove(); return false; }
+      if (old) return true;
+      const el = document.createElement('div');
+      el.id = id;
+      el.textContent = ${JSON.stringify(MARVIS_BADGE_TEXT)};
+      el.setAttribute('aria-hidden', 'true');
+      el.style.cssText = 'position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:2147483647;pointer-events:none;padding:2px 10px;border-radius:999px;font:12px/18px system-ui,sans-serif;color:#fff;background:rgba(22,119,255,.85);box-shadow:0 1px 3px rgba(0,0,0,.2);';
+      document.body.appendChild(el);
+      return true;
+    })()`);
+  }
+
+  /**
+   * 你点「用风打开 Marvis」时：带调试端口把窗口打开（不加 --silent，要看得见）。
+   * 已经是风打开的就直说；你自己直接打开的风连不上，也不替你关，只说清楚怎么办。
+   */
+  async function openWindow() {
+    if (await cdpUp()) return { action: 'already' };
+    if (await hasProcess()) return { action: 'user-opened' };
+    if (typeof launcher !== 'function') throw new Error('没有可用的 Marvis 启动器');
+    await launcher([MARVIS_SILENT_ARGS[0]]);
+    if (!(await waitForPort())) throw new Error('Marvis 打开了，但风一直连不上它');
+    return { action: 'opened' };
+  }
+
+  async function showConversation(sessionId) {
+    await ensurePage();
+    return withUiLock(() => openConversation(page, sessionId));
+  }
+
   async function dispose() {
     page?.close();
     page = null;
@@ -599,6 +661,10 @@ export function createMarvisDriver(options = {}) {
     listPendingCards,
     clickCard,
     waitDone,
+    peek,
+    showBadge,
+    showConversation,
+    openWindow,
     dispose,
   };
 }

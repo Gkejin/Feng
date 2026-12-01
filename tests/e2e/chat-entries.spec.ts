@@ -71,7 +71,7 @@ test('群聊入口：从一句话分出去、顺便问一句、导出 Markdown�
     await expect(topic).toHaveText(original);
 
     // 顺便问一句：分出一个「旁问：…」对话去问，原来的对话一个字不多。
-    await page.getByRole('button', { name: '顺便问一句' }).click();
+    await page.getByRole('button', { name: '分出新对话' }).click();
     await page.getByPlaceholder('@ 一个成员，或直接问').fill('顺口问一句');
     await page.getByRole('button', { name: '去问' }).click();
     await expect(topic).toHaveText('旁问：顺口问一句');
@@ -88,7 +88,7 @@ test('群聊入口：从一句话分出去、顺便问一句、导出 Markdown�
     // 导出：存到另存为里选的位置，正文里有标题、你说的和成员回的。
     const target = join(exportDir, '入口.md');
     await stubSaveDialog(electronApp, target);
-    await page.getByRole('button', { name: '导出这个对话' }).click();
+    await page.getByRole('button', { name: '导出对话' }).click();
     await expect(page.locator('.sheet-notice')).toContainText(target);
     const markdown = readFileSync(target, 'utf8');
     expect(markdown.startsWith('# ')).toBe(true);

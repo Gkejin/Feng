@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { isNewerBuild, type PortableReleaseChoice } from '@feng/contracts';
 import { SelfReleaseRow, useSelfRelease } from './SelfReleaseRow';
 import { buildTime, megabytes, usePortableUpdate } from './use-portable-update';
+import { messageOf } from '@host';
 import './update.css';
 
 /** 路径只留头尾，中段用省略号；完整路径在悬停提示里。 */
@@ -58,7 +59,7 @@ export function UpdateRows({ fallbackVersion, mode, onEditSource }: UpdateRowsPr
         setListing(list.length === 0 ? '没有别的版本' : '');
       })
       .catch((error: unknown) => {
-        setListing(`列不出来：${error instanceof Error ? error.message : String(error)}`);
+        setListing(`列不出来：${messageOf(error)}`);
       });
   };
 

@@ -228,7 +228,7 @@ export function ApprovalSlip({
         ? {
             option: choice,
             patch: { option: choice, paths },
-            detail: `把路径换成 ${paths.join('、')}`,
+            detail: `把位置换成 ${paths.join('、')}`,
           }
         : null;
     }
@@ -464,7 +464,7 @@ export function ApprovalSlip({
                         {choice === '改路径' && (
                           <input
                             className="field-input slip-edit-input"
-                            aria-label="新的路径"
+                            aria-label="新的位置"
                             value={pathValue}
                             onChange={(event) => setPathValue(event.target.value)}
                           />

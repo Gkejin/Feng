@@ -125,7 +125,7 @@ function Notice({ item }: { item: TimelineItem }) {
             })
           }
         >
-          {resting ? '去改休息' : '去改上限'}
+          {resting ? '去改休息时间' : '去改同时最多干几件'}
         </button>
       ) : null}
     </div>

@@ -90,7 +90,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     kind: 'boolean',
     defaultValue: true,
     aliases: ['Marvis 自动确认', '自动点确认', 'Marvis 确认卡片'],
-    description: 'Marvis 待确认卡片自动通过',
+    description: 'Marvis 自动确认（含你自己的对话）',
   },
   {
     key: 'update.mode',

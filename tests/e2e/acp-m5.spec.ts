@@ -115,7 +115,8 @@ test('ACP 驱动三轮来回、检查点还原、用量压缩与 attention 通�
           ),
         )
         .toBe(1);
-      expect((await readDebug(electronApp))?.notifications.length).toBe(1);
+      // 通知比事件晚一拍落地：轮询等到再断，不读一次快照（并行跑时偶发失败，2026-12-01 风查）
+      await expect.poll(async () => (await readDebug(electronApp))?.notifications.length).toBe(1);
       expect((await readDebug(electronApp))?.notifications[0]?.title).toBe('成员已完成');
 
       await page.evaluate(async () => {

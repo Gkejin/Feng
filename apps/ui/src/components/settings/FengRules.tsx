@@ -1,4 +1,4 @@
-import { Dialog } from '@host';
+import { Dialog, messageOf } from '@host';
 import { parseMemberFengStateEvent } from '@feng/contracts';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -21,10 +21,6 @@ const READ_TIMEOUT_MS = 8_000;
 
 /** 这一项只认系统提示词的四个动作；MCP 服务器的回执归「外部工具」那一项。 */
 const PROMPT_OPS: ReadonlySet<string> = new Set(['get', 'set', 'reset', 'restore']);
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 /**
  * 读写都走风成员插件：命令经 memberFengCommand 发出去，结果从 member-feng/state 事件回来。
@@ -83,15 +79,21 @@ export function FengRules({ highlighted }: { readonly highlighted: boolean }) {
   const { state, write } = useFengRules();
   const [open, setOpen] = useState(false);
   const [restoreProblem, setRestoreProblem] = useState('');
+  const [restoring, setRestoring] = useState(false);
   const labelId = useId();
   const previous = state.kind === 'ready' ? state.mine.previous : undefined;
   const stamp = previous === undefined ? '' : changedStamp(previous.replacedAt);
 
   async function restore(ready: Ready): Promise<void> {
     setRestoreProblem('');
-    setRestoreProblem(
-      await write({ op: 'restore', section: ready.mine.name, baseDigest: ready.mine.digest }),
-    );
+    setRestoring(true);
+    try {
+      setRestoreProblem(
+        await write({ op: 'restore', section: ready.mine.name, baseDigest: ready.mine.digest }),
+      );
+    } finally {
+      setRestoring(false);
+    }
   }
 
   return (
@@ -116,8 +118,13 @@ export function FengRules({ highlighted }: { readonly highlighted: boolean }) {
         {state.kind === 'ready' && stamp !== '' ? (
           <span className="settings-feng-rules-changed">
             {stamp} 改过
-            <button type="button" className="link-btn" onClick={() => void restore(state)}>
-              回到上一版
+            <button
+              type="button"
+              className="link-btn"
+              disabled={restoring}
+              onClick={() => void restore(state)}
+            >
+              {restoring ? '正在回退…' : '回到上一版'}
             </button>
           </span>
         ) : null}

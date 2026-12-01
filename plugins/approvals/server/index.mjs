@@ -170,7 +170,7 @@ export default async function apply(ctx) {
           const notice = notify(session, {
             taskId: result.card.taskId,
             category: result.card.category,
-            message: `有一张${result.card.category}审批卡待处理`,
+            message: `有一项审批卡（类型：${result.card.category}）需要你处理`,
           });
           ctx.emit(APPROVAL_NOTICE_EVENT, {
             type: APPROVAL_NOTICE_EVENT,

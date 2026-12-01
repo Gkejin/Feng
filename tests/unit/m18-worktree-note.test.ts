@@ -214,6 +214,6 @@ describe('M18 工作副本备注', () => {
     await harness.command({ op: 'setNote', id: 'not-exist', note: 'x' });
     const last = harness.stateEvents().at(-1);
     expect(last?.op).toBe('setNote');
-    expect(last?.errors).toEqual(['找不到工作副本']);
+    expect(last?.errors).toEqual(['找不到这个工作副本']);
   });
 });

@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { MEMORY_MAGPIE_OFF_CODE, parseMemoryStateEvent } from '@feng/contracts';
+import { messageOf } from '@host';
 import type {
   MemoryClientStatus,
   MemoryHealthReport,
@@ -108,7 +109,7 @@ function patch(next: Partial<MemoryUiState>): void {
 }
 
 function reasonOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return messageOf(error);
 }
 
 async function command(payload: Record<string, unknown>): Promise<void> {

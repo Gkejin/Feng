@@ -596,7 +596,7 @@ describe('M10 工作副本后一半：合并、撤销与披露', () => {
 
     await harness.command({ op: 'merge', id: 'wt-m10-dirty', targetBranch: 'main' });
     const last = harness.stateEvents().at(-1);
-    expect(last?.errors.some((line) => line.includes('工作区不干净'))).toBe(true);
+    expect(last?.errors.some((line) => line.includes('还有没存进版本记录的改动'))).toBe(true);
     expect(last?.errors.some((line) => line.includes('dirty.txt'))).toBe(true);
     expect(await gitHead(repoPath)).toBe(headBefore);
     expect(worktrees.getById('wt-m10-dirty')?.status).toBe('active');
@@ -647,7 +647,7 @@ describe('M10 工作副本后一半：合并、撤销与披露', () => {
         mergedCommit: merged.mergedCommit,
         mergedAt,
       }),
-    ).rejects.toThrow('已有新提交');
+    ).rejects.toThrow('已有新的版本记录');
     expect(await gitHead(repoPath)).not.toBe(merged.preMergeHead);
   });
 
@@ -657,7 +657,7 @@ describe('M10 工作副本后一半：合并、撤销与披露', () => {
     await harness.command({ op: 'merge', id: 'wt-m10-notice', targetBranch: 'main' });
     const message = harness.stateEvents().at(-1)?.merge?.message ?? '';
     expect(message).toMatch(
-      /^已合并 1 个文件。撤销截止 \d{4}-\d{2}-\d{2} \d{2}:\d{2}，之前目标分支有新提交也不能撤销。$/,
+      /^已将 1 个文件的改动并回原项目。撤销截止 \d{4}-\d{2}-\d{2} \d{2}:\d{2}，如果在此之前原项目有新的版本记录，就无法撤销。$/,
     );
     const mergedRow = worktrees.getById('wt-m10-notice');
     expect(await gitHead(repoPath)).not.toBe(mergedRow?.preMergeHead);

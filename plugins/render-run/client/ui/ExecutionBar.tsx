@@ -153,7 +153,7 @@ function FailedActions({ step, sessionId }: { step: StepView; sessionId: string 
     }
   };
   const options = [
-    { value: 'path' as const, label: '换个路径' },
+    { value: 'path' as const, label: '换个位置' },
     { value: 'param' as const, label: '换个参数' },
     { value: 'files' as const, label: '只动这几个文件' },
   ];
@@ -198,7 +198,7 @@ function FailedActions({ step, sessionId }: { step: StepView; sessionId: string 
                 {choice === 'path' && (
                   <input
                     className="field-input mono-input"
-                    aria-label="新的路径"
+                    aria-label="新的位置"
                     value={path}
                     onChange={(event) => setPath(event.target.value)}
                   />
@@ -405,19 +405,24 @@ function ReadGroup({
 export function DetailSwitch() {
   const level = useDetail();
   return (
-    <div className="detail-switch" role="group" aria-label="成员干活的过程显示多少">
-      {DETAIL_ORDER.map((item) => (
-        <button
-          key={item}
-          type="button"
-          className={item === level ? 'detail-option is-active' : 'detail-option'}
-          aria-pressed={item === level}
-          title={DETAIL_HINTS[item]}
-          onClick={() => setDetail(item)}
-        >
-          {DETAIL_LABELS[item]}
-        </button>
-      ))}
+    <div className="detail-switch-wrap">
+      <span className="detail-switch-label" aria-hidden="true">
+        步骤
+      </span>
+      <div className="detail-switch" role="group" aria-label="成员干活的步骤怎么显示">
+        {DETAIL_ORDER.map((item) => (
+          <button
+            key={item}
+            type="button"
+            className={item === level ? 'detail-option is-active' : 'detail-option'}
+            aria-pressed={item === level}
+            title={DETAIL_HINTS[item]}
+            onClick={() => setDetail(item)}
+          >
+            {DETAIL_LABELS[item]}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

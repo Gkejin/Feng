@@ -47,7 +47,7 @@ export function defaultDispatchRules() {
         id: 'sys-env',
         name: '系统环境',
         keywords: [...SYSTEM_ENV_KEYWORDS],
-        note: '来自记忆仓库派命令行子代理脚本的 SYSTEM_ENV_RE；系统层的活只交 Marvis。',
+        note: '涉及电脑系统本身的操作会统一交给 Marvis 处理。',
       },
       {
         id: 'security',

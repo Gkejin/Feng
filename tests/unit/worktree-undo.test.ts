@@ -324,7 +324,7 @@ describe('工作副本撤销快照', () => {
         row: { ...row, status: 'merged' },
         currentText: '新内容',
       }).reason,
-    ).toContain('已合并');
+    ).toContain('已并回');
     expect(undo.classifyWrite(null).kind).toBe('create');
     expect(undo.classifyWrite('旧内容').kind).toBe('overwrite');
     expect(undo.undoImpact({ kind: 'create' })).toContain('删除本次新建');
@@ -470,7 +470,7 @@ describe('工作副本撤销快照', () => {
     ).toBe('merged');
 
     await harness.command({ op: 'undoWrite', id: entry.id });
-    expect(harness.states('undoWrite').at(-1)?.errors.join('\n')).toContain('合并');
+    expect(harness.states('undoWrite').at(-1)?.errors.join('\n')).toContain('已并回原项目');
     expect(harness.approvalCards()).toEqual([]);
     expect(readFileSync(join(repoPath, 'src', 'app.ts'), 'utf8')).toContain('merged');
   }, 30_000);

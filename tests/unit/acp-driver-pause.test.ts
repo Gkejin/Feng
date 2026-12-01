@@ -367,7 +367,7 @@ describe('U14c ACP 暂停状态模型', () => {
     await expect
       .poll(() =>
         of('member/attention').some((event) =>
-          String(event.payload['body']).includes('找不到检查点'),
+          String(event.payload['body']).includes('找不到恢复点'),
         ),
       )
       .toBe(true);
@@ -378,7 +378,7 @@ describe('U14c ACP 暂停状态模型', () => {
       (event) =>
         event.type === 'member/attention' &&
         (typeof event.payload['body'] === 'string' ? event.payload['body'] : '').includes(
-          '找不到检查点',
+          '找不到恢复点',
         ),
     );
     expect(promptIndex).toBeGreaterThan(-1);

@@ -509,6 +509,10 @@ contextBridge.exposeInMainWorld('fengApp', {
       readonly PluginClientEntry[]
     >;
   },
+  memberMarvisCommand: (op: 'open'): Promise<readonly PluginClientEntry[]> =>
+    ipcRenderer.invoke('host:member-marvis-command', { op }) as Promise<
+      readonly PluginClientEntry[]
+    >,
   butlerCommand: (payload: Record<string, unknown>): Promise<readonly PluginClientEntry[]> => {
     if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
       throw new Error('管家命令格式不合法');

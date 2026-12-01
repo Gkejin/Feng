@@ -4,6 +4,7 @@ import Form from '@rjsf/shadcn';
 import type { FieldTemplateProps, ObjectFieldTemplateProps, RJSFSchema } from '@rjsf/utils';
 import validator from '@rjsf/validator-ajv8';
 import { definitionOf, validateSettingValue, type SettingProblem } from '@feng/contracts';
+import { messageOf } from '@host';
 import { UserPluginList } from './settings/UserPlugins';
 import '../styles/settings-form.css';
 
@@ -413,37 +414,12 @@ function SettingsControl({
     );
   }
   if (kind === 'file') {
-    const path = typeof value === 'string' ? value : '';
     return (
-      <div className="settings-file-control">
-        <button
-          {...common}
-          type="button"
-          className="settings-control settings-file-button"
-          onClick={() => {
-            void window.fengApp.pickFile().then((picked) => {
-              if (picked !== null) onChange(picked, []);
-            });
-          }}
-        >
-          选择文件
-        </button>
-        {path !== '' ? (
-          <>
-            <span className="settings-file-name" title={path}>
-              {fileNameOf(path)}
-            </span>
-            <button
-              type="button"
-              className="settings-file-clear"
-              aria-label="清除已选文件"
-              onClick={() => onChange('', [])}
-            >
-              清除
-            </button>
-          </>
-        ) : null}
-      </div>
+      <FileControl
+        common={common}
+        path={typeof value === 'string' ? value : ''}
+        onPick={(picked) => onChange(picked, [])}
+      />
     );
   }
   if (kind === 'quietHours') {
@@ -1009,5 +985,60 @@ export function SettingsForm({
         <div />
       </Form>
     </SettingsUiContext.Provider>
+  );
+}
+
+/** 选文件：选窗口打不开时在旁边说一句，不让人点了没反应。 */
+function FileControl({
+  common,
+  path,
+  onPick,
+}: {
+  readonly common: Record<string, unknown>;
+  readonly path: string;
+  readonly onPick: (picked: string) => void;
+}) {
+  const [problem, setProblem] = useState('');
+  return (
+    <div className="settings-file-control">
+      <button
+        {...common}
+        type="button"
+        className="settings-control settings-file-button"
+        onClick={() => {
+          setProblem('');
+          window.fengApp
+            .pickFile()
+            .then((picked) => {
+              if (picked !== null) onPick(picked);
+            })
+            .catch((error: unknown) => {
+              setProblem(`没打开选文件的窗口：${messageOf(error)}`);
+            });
+        }}
+      >
+        选择文件
+      </button>
+      {path !== '' ? (
+        <>
+          <span className="settings-file-name" title={path}>
+            {fileNameOf(path)}
+          </span>
+          <button
+            type="button"
+            className="settings-file-clear"
+            aria-label="清除已选文件"
+            onClick={() => onPick('')}
+          >
+            清除
+          </button>
+        </>
+      ) : null}
+      {problem === '' ? null : (
+        <span className="settings-file-problem" role="alert">
+          {problem}
+        </span>
+      )}
+    </div>
   );
 }

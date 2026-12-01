@@ -35,8 +35,8 @@ export function AsideButton({ sessionId }: { sessionId: string }) {
         <button
           type="button"
           className="icon-btn"
-          aria-label="顺便问一句"
-          title="顺便问一句"
+          aria-label="分出新对话"
+          title="分出新对话：带上这里到现在的内容另开一个对话去问"
           disabled={disabled}
         >
           <Icon name="ask" />
@@ -57,7 +57,7 @@ export function AsideButton({ sessionId }: { sessionId: string }) {
             }}
           >
             <label className="aside-label" htmlFor="aside-question">
-              问一句，不写进这个对话
+              要问什么
             </label>
             <input
               id="aside-question"
@@ -95,8 +95,8 @@ export function ExportButton({ sessionId }: { sessionId: string }) {
     <button
       type="button"
       className="icon-btn"
-      aria-label="导出这个对话"
-      title="导出这个对话"
+      aria-label="导出对话"
+      title="导出对话：存成一个 Markdown 文件"
       disabled={sessionId === ''}
       onClick={() => void exportCurrent(sessionId)}
     >

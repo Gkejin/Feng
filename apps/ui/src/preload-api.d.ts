@@ -181,6 +181,8 @@ declare global {
       approvalCommand(payload: Record<string, unknown>): Promise<readonly PluginClientEntry[]>;
       renderRunCommand(payload: Record<string, unknown>): Promise<readonly PluginClientEntry[]>;
       memberFengCommand(payload: Record<string, unknown>): Promise<readonly PluginClientEntry[]>;
+      /** 用风打开 Marvis（带调试端口，风才能帮你自动确认）；结果发成一条通知。 */
+      memberMarvisCommand(op: 'open'): Promise<readonly PluginClientEntry[]>;
       dispatchRulesCommand(payload: Record<string, unknown>): Promise<readonly PluginClientEntry[]>;
       sessionCleanupCommand(
         payload: Record<string, unknown>,

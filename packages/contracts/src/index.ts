@@ -146,6 +146,7 @@ import {
 } from './dispatch-rules.js';
 
 import type { MemberFengStateEvent as MemberFengStateEventT } from './member-feng.js';
+import { MEMBER_MARVIS_COMMAND_EVENT } from './member-marvis.js';
 import {
   MEMBER_FENG_COMMAND_EVENT,
   MEMBER_FENG_STATE_EVENT,
@@ -464,6 +465,7 @@ export type PluginEventCommandName =
   | typeof MEMORY_COMMAND_EVENT
   | typeof DISPATCH_RULES_COMMAND_EVENT
   | typeof MEMBER_FENG_COMMAND_EVENT
+  | typeof MEMBER_MARVIS_COMMAND_EVENT
   | typeof HEALTH_COMMAND_EVENT
   | typeof SESSION_CLEANUP_COMMAND_EVENT
   | typeof UI_FRAME_COMMAND_EVENT;
@@ -885,6 +887,7 @@ export function parsePluginCommand(value: unknown): AnyPluginCommand | null {
         event === MEMORY_COMMAND_EVENT ||
         event === DISPATCH_RULES_COMMAND_EVENT ||
         event === MEMBER_FENG_COMMAND_EVENT ||
+        event === MEMBER_MARVIS_COMMAND_EVENT ||
         event === HEALTH_COMMAND_EVENT ||
         event === SESSION_CLEANUP_COMMAND_EVENT ||
         event === UI_FRAME_COMMAND_EVENT
@@ -1091,6 +1094,7 @@ export * from './schedules.js';
 export * from './dispatch-rules.js';
 export * from './task-center.js';
 export * from './member-feng.js';
+export * from './member-marvis.js';
 export * from './feng-prompt.js';
 export * from './dispatch-quota.js';
 export * from './portable.js';

@@ -955,7 +955,7 @@ test('S34f：并发上限 2 时第三个被挡，去改上限落到那一项', a
     expect(dispatchResult).toBe('ok');
     const notice = page.locator('.entry-notice[data-kind="concurrency"]').last();
     await expect(notice).toContainText('风已经有 2 个对话在跑，等一个跑完再派，或者调高上限');
-    await expect(notice.getByRole('button', { name: '去改上限' })).toBeVisible();
+    await expect(notice.getByRole('button', { name: '去改同时最多干几件' })).toBeVisible();
 
     for (const theme of THEMES) {
       for (const width of SHOT_WIDTHS) {
@@ -967,7 +967,7 @@ test('S34f：并发上限 2 时第三个被挡，去改上限落到那一项', a
       }
     }
 
-    await notice.getByRole('button', { name: '去改上限' }).click();
+    await notice.getByRole('button', { name: '去改同时最多干几件' }).click();
     await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
     const limit = page.locator('[data-settings-key="dispatch.feng.limit"]');
     await expect(limit).toBeVisible();

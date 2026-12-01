@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Icon, splitAttachments, withAttachments, type QueuedMessage } from '@host';
+import { Icon, splitAttachments, withAttachments, type QueuedMessage, messageOf } from '@host';
 import { useWorkspace, useWorkspaceService } from './workspace';
 
 const NO_QUEUE: readonly QueuedMessage[] = [];
@@ -39,7 +39,7 @@ export function QueueBar({ sessionId }: { sessionId: string }) {
     setFailure(null);
     action().catch((error: unknown) => {
       setFailure({
-        message: error instanceof Error ? error.message : String(error),
+        message: messageOf(error),
         retry: () => run(action),
       });
     });

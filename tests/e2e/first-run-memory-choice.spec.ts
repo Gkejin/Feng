@@ -45,9 +45,28 @@ test('「我的」空着：第一次打开问怎么接上记忆，选空白的�
 
       await choice.getByTestId('memory-home-blank').click();
       await expect(choice).toBeHidden();
-      expect(readdirSync(mine)).toEqual(
-        expect.arrayContaining(['通用记忆.md', '记忆', '经验', '技能', '项目', 'MCP', 'README.md']),
-      );
+      // 弹窗收起和落盘、写设置不是同一拍：轮询等文件和设置都到位再断（并行跑时偶发失败，2026-12-01 风查）
+      await expect
+        .poll(() => (existsSync(mine) ? readdirSync(mine) : []))
+        .toEqual(
+          expect.arrayContaining([
+            '通用记忆.md',
+            '记忆',
+            '经验',
+            '技能',
+            '项目',
+            'MCP',
+            'README.md',
+          ]),
+        );
+      await expect
+        .poll(async () =>
+          same(
+            (await page.evaluate(() => window.fengApp.getSettings())).values['memory.rulesPath'],
+            mine,
+          ),
+        )
+        .toBe(true);
       const values = (await page.evaluate(() => window.fengApp.getSettings())).values;
       expect(same(values['memory.rulesPath'], mine)).toBe(true);
       expect(same(values['knowledge.directory'], mine)).toBe(true);
@@ -105,6 +124,14 @@ test('选自己已有的记忆文件夹：接那个文件夹并带上规则，�
       await stubFolderPicker(electronApp, own);
       await choice.getByTestId('memory-home-pick').click();
       await expect(choice).toBeHidden();
+      await expect
+        .poll(async () =>
+          same(
+            (await page.evaluate(() => window.fengApp.getSettings())).values['memory.rulesPath'],
+            own,
+          ),
+        )
+        .toBe(true);
       const values = (await page.evaluate(() => window.fengApp.getSettings())).values;
       expect(same(values['memory.rulesPath'], own)).toBe(true);
       expect(same(values['knowledge.directory'], own)).toBe(true);

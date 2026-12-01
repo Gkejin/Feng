@@ -155,12 +155,12 @@ function pickProvider(providers, name) {
   if (typeof name === 'string' && name !== '') {
     const found = providers.find((provider) => provider.name === name);
     if (found === undefined) {
-      throw new Error(`服务商 ${name} 不在配置列表里`);
+      throw new Error(`还没添加名为「${name}」的模型服务，请先在设置里添加`);
     }
     return found;
   }
   if (providers.length === 0) {
-    throw new Error('服务商配置列表为空，不能问话');
+    throw new Error('还没添加任何模型服务，暂时不能发起对话');
   }
   return providers[0];
 }

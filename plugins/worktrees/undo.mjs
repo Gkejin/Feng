@@ -55,7 +55,7 @@ export function canUndoWrite({ entry, row, currentText, now = Date.now() }) {
     return { ok: false, reason: entry.reason || '这条撤销记录已经失效' };
   }
   if (row.status !== 'active') {
-    return { ok: false, reason: '工作副本已合并或弃用，改动已不在副本里，不能从这里撤销' };
+    return { ok: false, reason: '工作副本已并回或放弃，改动已不在副本里，不能从这里撤销' };
   }
   if (now >= entry.deadline) {
     return { ok: false, reason: '已过撤销窗口，请从版本历史另找路' };
@@ -127,7 +127,7 @@ export function toCheckpointItem(entry) {
     worktreeId: entry.worktreeId,
     taskId: entry.taskId,
     memberId: entry.memberId,
-    label: typeof meta['label'] === 'string' ? meta['label'] : '工具调用前检查点',
+    label: typeof meta['label'] === 'string' ? meta['label'] : '工具调用前恢复点',
     tool: typeof meta['tool'] === 'string' ? meta['tool'] : 'controlled-tool',
     tree: meta['tree'],
     state: entry.state,
@@ -154,7 +154,7 @@ export function toUndoItem(entry) {
       risk: 'danger',
       state: 'stale',
       reason: entry.reason,
-      impact: '不可撤回：这个动作没有工作副本检查点可以恢复',
+      impact: '不可撤回：这个动作没有工作副本恢复点可以恢复',
       beforePreview: '',
       afterPreview: '',
       createdAt: entry.createdAt,
@@ -196,11 +196,11 @@ export function buildCheckpointApprovalCard(checkpoint, row, approvalId, paths) 
     source: 'guard',
     type: 'approval',
     category: 'delete',
-    command: `回到工作副本检查点：${checkpoint.label}`,
+    command: `回到工作副本恢复点：${checkpoint.label}`,
     paths,
     workCopy: row.worktreePath,
     reversible: true,
-    why: `撤回中心要撤销检查点后的 ${paths.length} 个文件，可能覆盖或删除当前内容`,
+    why: `撤回中心要撤销恢复点后的 ${paths.length} 个文件，可能覆盖或删除当前内容`,
     ifNot: '不批准就保留当前内容，这次撤销不执行',
     alternative: '不撤销；先保存当前改动，再从撤回中心重试',
     sessionSkipAvailable: false,

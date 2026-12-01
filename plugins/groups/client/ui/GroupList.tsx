@@ -778,7 +778,7 @@ export function GroupList() {
           {active !== null && active.members.length > 0 && (
             <>
               <div className="side-sec">
-                <span>这个群的成员</span>
+                <span>群成员</span>
               </div>
               <ul className="person-list" aria-label={`${active.name}的成员`}>
                 {active.members.map((member) => {

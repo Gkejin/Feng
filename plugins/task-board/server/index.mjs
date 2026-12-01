@@ -89,7 +89,7 @@ export default async function apply(ctx, resources) {
       const values = isRecord(view?.values) ? view.values : {};
       if (values['taskCenter.autoDiary'] !== true) return;
       const directory = str(values['taskCenter.diaryDirectory']);
-      if (!isAbsolute(directory)) throw new Error('日记目录必须是本机绝对路径');
+      if (!isAbsolute(directory)) throw new Error('日记文件夹必须是这台电脑上的完整位置');
       const root = resolve(directory);
       const diary = buildDailyDiary(center.view());
       const signature = `${diary.filename}\n${diary.text}`;
@@ -98,7 +98,7 @@ export default async function apply(ctx, resources) {
       await fs.mkdir(root, { recursive: true });
       const realRoot = await fs.realpath(root);
       if (realRoot.toLocaleLowerCase() !== root.toLocaleLowerCase()) {
-        throw new Error('日记目录不能是符号链接');
+        throw new Error('日记文件夹不能选快捷方式，请选实际文件夹');
       }
       const target = resolve(root, diary.filename);
       if ((await fs.exists(target)) && (await fs.readText(target)) === diary.text) {

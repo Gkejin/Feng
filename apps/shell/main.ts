@@ -71,6 +71,7 @@ import {
   BUTLER_COMMAND_EVENT,
   DISPATCH_RULES_COMMAND_EVENT,
   MEMBER_FENG_COMMAND_EVENT,
+  MEMBER_MARVIS_COMMAND_EVENT,
   HOST_BUTLER_ASK_CHANNEL,
   parseButlerSecretAskRequest,
   parseButlerSecretRefRequest,
@@ -226,6 +227,7 @@ import {
   isDispatchRulesCommandOp,
   isHealthCommandOp,
   isMemberFengCommandOp,
+  isMemberMarvisCommandOp,
   isTaskBoardCommandOp,
   isTaskCenterUserAction,
 } from './src/plugin-command-whitelist';
@@ -296,6 +298,7 @@ const HOST_DISPATCH_STATE_CHANNEL = 'host:dispatch-state';
 const HOST_DISPATCH_NOTICE_CHANNEL = 'host:dispatch-notice';
 const HOST_DISPATCH_RULES_COMMAND_CHANNEL = 'host:dispatch-rules-command';
 const HOST_MEMBER_FENG_COMMAND_CHANNEL = 'host:member-feng-command';
+const HOST_MEMBER_MARVIS_COMMAND_CHANNEL = 'host:member-marvis-command';
 const HOST_BUTLER_COMMAND_CHANNEL = 'host:butler-command';
 const HOST_MEMORY_COMMAND_CHANNEL = 'host:memory-command';
 const HOST_KNOWLEDGE_COMMAND_CHANNEL = 'host:knowledge-command';
@@ -1087,7 +1090,7 @@ ipcMain.handle(HOST_PLUGIN_CONTROL_CHANNEL, async (event, payload: unknown) => {
   }
   const controller = baseEvents;
   if (controller === null) {
-    throw new Error('基座还没连上，插件命令发不出去');
+    throw new Error('风的后台服务还没连上，扩展操作暂时发不出去');
   }
   try {
     return await controller.sendCommand(control);
@@ -1126,7 +1129,7 @@ ipcMain.handle(HOST_FIRE_PLUGIN_EVENT_CHANNEL, async (event, payload: unknown) =
   }
   const controller = baseEvents;
   if (controller === null) {
-    throw new Error('基座还没连上，插件事件发不出去');
+    throw new Error('风的后台服务还没连上，扩展消息暂时发不出去');
   }
   const command: {
     type: 'plugin:event';
@@ -1147,17 +1150,17 @@ ipcMain.handle(HOST_RENDER_RUN_COMMAND_CHANNEL, async (event, payload: unknown) 
     throw new Error('页面来源不被允许');
   }
   if (!isRecord(payload)) {
-    throw new Error('render-run 命令格式不对');
+    throw new Error('这项运行操作的参数不对，无法执行');
   }
   const op = payload['op'];
   const allowedOps = ['state', 'editResend', 'restore', 'rerun', 'recordStep', 'determinacy'];
   if (typeof op !== 'string' || !allowedOps.includes(op)) {
-    throw new Error('render-run 命令不在白名单里');
+    throw new Error('这项运行操作不在允许范围内，已被拦截');
   }
   const commandPayload = isRecord(payload['payload']) ? payload['payload'] : {};
   const controller = baseEvents;
   if (controller === null) {
-    throw new Error('基座还没连上，render-run 命令发不出去');
+    throw new Error('风的后台服务还没连上，这项运行操作暂时发不出去');
   }
   const command: {
     type: 'plugin:event';
@@ -1182,7 +1185,7 @@ ipcMain.handle(HOST_ACP_COMMAND_CHANNEL, async (event, payload: unknown) => {
     throw new Error('页面来源不被允许');
   }
   if (!isRecord(payload)) {
-    throw new Error('ACP 命令格式不对');
+    throw new Error('这项协作操作的参数不对，无法执行');
   }
   const op = payload['op'];
   const allowedOps = [
@@ -1196,12 +1199,12 @@ ipcMain.handle(HOST_ACP_COMMAND_CHANNEL, async (event, payload: unknown) => {
     'ping',
   ];
   if (typeof op !== 'string' || !allowedOps.includes(op)) {
-    throw new Error('ACP 命令不在白名单里');
+    throw new Error('这项协作操作不在允许范围内，已被拦截');
   }
   const commandPayload = isRecord(payload['payload']) ? payload['payload'] : {};
   const controller = baseEvents;
   if (controller === null) {
-    throw new Error('基座还没连上，ACP 命令发不出去');
+    throw new Error('风的后台服务还没连上，这项协作操作暂时发不出去');
   }
   try {
     return await controller.sendCommand(
@@ -1228,7 +1231,7 @@ function sendM7PluginCommand(
 ): Promise<readonly PluginClientEntry[]> {
   const controller = baseEvents;
   if (controller === null) {
-    throw new Error('基座还没连上，M7 命令发不出去');
+    throw new Error('风的后台服务还没连上，这项系统操作暂时发不出去');
   }
   return controller.sendCommand({ type: 'plugin:event', pluginId, event, payload }, 30000);
 }
@@ -1432,7 +1435,7 @@ ipcMain.handle(HOST_WORKTREES_COMMAND_CHANNEL, async (event, payload: unknown) =
     throw new Error('页面来源不被允许');
   }
   if (!isRecord(payload)) {
-    throw new Error('工作副本命令格式不对');
+    throw new Error('工作副本操作的参数不对，无法执行');
   }
   const op = payload['op'];
   const allowedOps = [
@@ -1453,7 +1456,7 @@ ipcMain.handle(HOST_WORKTREES_COMMAND_CHANNEL, async (event, payload: unknown) =
     'undoCheckpoint',
   ];
   if (typeof op !== 'string' || !allowedOps.includes(op)) {
-    throw new Error('工作副本命令不在白名单里');
+    throw new Error('这项工作副本操作不在允许范围内，已被拦截');
   }
   try {
     return await sendM7PluginCommand('worktrees', WORKTREES_COMMAND_EVENT, { ...payload, op });
@@ -1517,14 +1520,14 @@ ipcMain.handle(HOST_KNOWLEDGE_COMMAND_CHANNEL, async (event, payload: unknown) =
     typeof payload['directory'] !== 'string' ||
     !isAbsolute(payload['directory'])
   ) {
-    throw new Error('资料文件夹必须是本机绝对路径');
+    throw new Error('资料文件夹必须是这台电脑上的完整文件夹位置');
   }
   const directory = payload['directory'];
   const handshake = requireHandshake();
   const settings = await getSettings(handshake.port, handshake.token);
   const allowed = settings.values['knowledge.directory'];
   if (typeof allowed !== 'string') {
-    throw new Error('资料文件夹和设置里的目录不一致');
+    throw new Error('资料文件夹和设置里选的文件夹不一致');
   }
   const allowedPath = resolve(allowed);
   const requestedPath = resolve(directory);
@@ -1533,7 +1536,7 @@ ipcMain.handle(HOST_KNOWLEDGE_COMMAND_CHANNEL, async (event, payload: unknown) =
       ? allowedPath.toLocaleLowerCase() !== requestedPath.toLocaleLowerCase()
       : allowedPath !== requestedPath
   ) {
-    throw new Error('资料文件夹和设置里的目录不一致');
+    throw new Error('资料文件夹和设置里选的文件夹不一致');
   }
   if (payload['op'] === 'graph') return await getKnowledgeGraph(directory);
   if (payload['op'] === 'images') {
@@ -1564,7 +1567,7 @@ ipcMain.handle(HOST_KNOWLEDGE_RECOMMEND_CHANNEL, async (event, payload: unknown)
     typeof payload['path'] !== 'string' ||
     !isAbsolute(payload['path'])
   ) {
-    throw new Error('推荐命令必须给资料文件夹和笔记的本机绝对路径');
+    throw new Error('生成推荐需要提供资料文件夹和笔记在这台电脑上的完整位置');
   }
   const limit = payload['limit'];
   if (limit !== undefined && typeof limit !== 'number') {
@@ -1575,7 +1578,7 @@ ipcMain.handle(HOST_KNOWLEDGE_RECOMMEND_CHANNEL, async (event, payload: unknown)
   const settings = await getSettings(handshake.port, handshake.token);
   const allowed = settings.values['knowledge.directory'];
   if (typeof allowed !== 'string') {
-    throw new Error('资料文件夹和设置里的目录不一致');
+    throw new Error('资料文件夹和设置里选的文件夹不一致');
   }
   const allowedPath = resolve(allowed);
   const requestedPath = resolve(directory);
@@ -1584,7 +1587,7 @@ ipcMain.handle(HOST_KNOWLEDGE_RECOMMEND_CHANNEL, async (event, payload: unknown)
       ? allowedPath.toLocaleLowerCase() !== requestedPath.toLocaleLowerCase()
       : allowedPath !== requestedPath
   ) {
-    throw new Error('资料文件夹和设置里的目录不一致');
+    throw new Error('资料文件夹和设置里选的文件夹不一致');
   }
   const graph = await getKnowledgeGraph(directory);
   return await recommendRelatedNotes(payload['path'], {
@@ -1615,7 +1618,7 @@ ipcMain.handle(HOST_KNOWLEDGE_PASSAGES_CHANNEL, async (event, payload: unknown) 
   const settings = await getSettings(handshake.port, handshake.token);
   const allowed = settings.values['knowledge.directory'];
   if (typeof allowed !== 'string') {
-    throw new Error('资料文件夹和设置里的目录不一致');
+    throw new Error('资料文件夹和设置里选的文件夹不一致');
   }
   const allowedPath = resolve(allowed);
   const requestedPath = resolve(directory);
@@ -1624,7 +1627,7 @@ ipcMain.handle(HOST_KNOWLEDGE_PASSAGES_CHANNEL, async (event, payload: unknown) 
       ? allowedPath.toLocaleLowerCase() !== requestedPath.toLocaleLowerCase()
       : allowedPath !== requestedPath
   ) {
-    throw new Error('资料文件夹和设置里的目录不一致');
+    throw new Error('资料文件夹和设置里选的文件夹不一致');
   }
   return await findPassages(directory, payload['question'], settings.values, limit ?? 5);
 });
@@ -1668,7 +1671,7 @@ async function semanticPassages(
   if (!revealed.ok) {
     return {
       passages: [],
-      status: { state: 'failed', reason: '这个服务的密钥没存好，去模型服务里重新存一次' },
+      status: { state: 'failed', reason: '这个服务的密钥没保存好，请去模型服务里重新保存一次' },
     };
   }
   const target = {
@@ -1700,7 +1703,7 @@ async function semanticPassages(
 
 /** 任务中心里的一件任务（只读快照）；找不到是 null。 */
 async function taskCenterTask(taskId: string): Promise<Record<string, unknown> | null> {
-  if (baseEvents === null) throw new Error('基座还没连上，拿不到任务中心');
+  if (baseEvents === null) throw new Error('风的后台服务还没连上，暂时打不开任务清单');
   const reply = await baseEvents.sendCommandWithState(
     {
       type: 'plugin:event',
@@ -1793,7 +1796,9 @@ async function relatedMemory(task: Record<string, unknown>, title: string): Prom
       })),
     };
   } catch (error: unknown) {
-    return { problem: `找的时候出错了：${error instanceof Error ? error.message : String(error)}` };
+    return {
+      problem: `查找时出错了，请重试（详情：${error instanceof Error ? error.message : String(error)}）`,
+    };
   }
 }
 
@@ -1808,7 +1813,7 @@ ipcMain.handle(HOST_SESSION_EXPORT_CHANNEL, async (event, payload: unknown) => {
   const sessionId =
     isRecord(payload) && typeof payload['sessionId'] === 'string' ? payload['sessionId'] : '';
   if (sessionId === '') throw new Error('导出会话要给会话编号');
-  if (baseEvents === null) return { ok: false, reason: '还没连上基座，等一下再导' };
+  if (baseEvents === null) return { ok: false, reason: '风的后台服务还没连上，请稍等一下再导出' };
   const requestId = `export-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   const reply = await baseEvents.sendCommandWithState(
     {
@@ -2015,6 +2020,22 @@ ipcMain.handle(HOST_MEMBER_FENG_COMMAND_CHANNEL, async (event, payload: unknown)
   }
 });
 
+ipcMain.handle(HOST_MEMBER_MARVIS_COMMAND_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload) || !isMemberMarvisCommandOp(payload['op'])) {
+    throw new Error('Marvis 命令不在白名单里');
+  }
+  try {
+    return await sendM7PluginCommand('member-marvis', MEMBER_MARVIS_COMMAND_EVENT, {
+      op: payload['op'],
+    });
+  } catch (error: unknown) {
+    throw toCommandError(error);
+  }
+});
+
 ipcMain.handle(HOST_DISPATCH_COMMAND_CHANNEL, async (event, payload: unknown) => {
   if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
     throw new Error('页面来源不被允许');
@@ -2082,7 +2103,7 @@ ipcMain.handle(AVATAR_GET_CHANNEL, async (event, payload: unknown) => {
     headers: { [TOKEN_HEADER]: handshake.token },
   });
   if (!response.ok) {
-    throw new Error(`头像接口失败：HTTP ${response.status}`);
+    throw new Error(`获取头像失败，请稍后重试（错误编号 ${response.status}）`);
   }
   return JSON.parse(await response.text()) as unknown;
 });
@@ -2103,7 +2124,7 @@ ipcMain.handle(HOST_AUDIT_QUERY_CHANNEL, async (event, taskId: unknown) => {
 function requireHandshake(): Handshake {
   const handshake = currentHandshake;
   if (handshake === null) {
-    throw new Error('基座还没连上，设置暂时读不到');
+    throw new Error('风的后台服务还没连上，设置暂时读不到');
   }
   return handshake;
 }
@@ -2320,7 +2341,7 @@ ipcMain.handle(HOST_BUTLER_ASK_CHANNEL, async (event, payload: unknown) => {
   const handshake = currentHandshake;
   const controller = baseEvents;
   if (handshake === null || controller === null) {
-    throw new Error('基座还没连上，管家问话发不出去');
+    throw new Error('风的后台服务还没连上，给管家的话暂时发不出去');
   }
   const commandPayload: Record<string, unknown> = {
     op: 'ask',
@@ -2352,7 +2373,7 @@ ipcMain.handle(HOST_BUTLER_ASK_CHANNEL, async (event, payload: unknown) => {
     } else {
       commandPayload['secretError'] = {
         state: 'shell-unavailable',
-        message: '外壳没响应，不能取得管家密钥。',
+        message: '风的后台服务没有响应，暂时拿不到管家密钥。',
       };
     }
   }
@@ -2399,7 +2420,7 @@ ipcMain.handle(RESTART_BASE_CHANNEL, (event) => {
   }
   const daemon = supervisedDaemon;
   if (daemon === null) {
-    throw new Error('基座还没启动，暂时不能重启');
+    throw new Error('风的后台服务还没启动，暂时不能重启');
   }
   daemon.restart();
   return true;
@@ -2415,7 +2436,7 @@ ipcMain.handle(SET_START_MODE_CHANNEL, (event, payload: unknown) => {
   const mode = parseStartMode(payload);
   const daemon = supervisedDaemon;
   if (daemon === null) {
-    throw new Error('基座还没启动，暂时不能切换启动档位');
+    throw new Error('风的后台服务还没启动，暂时不能切换启动档位');
   }
   daemon.switchMode(mode);
   return true;
@@ -2664,7 +2685,7 @@ ipcMain.handle(PORTABLE_STORAGE_RECONNECT_CHANNEL, (event): PortableActionResult
   }
   const daemon = supervisedDaemon;
   if (daemon === null) {
-    return { ok: false, reason: '基座没在运行，重开风试试' };
+    return { ok: false, reason: '风的后台服务没有运行，重新打开风试试' };
   }
   // 换一条新连接最稳：整个基座重拉，握上手后在 onHandshake 里解除停写。
   storageReconnecting = true;
@@ -2849,7 +2870,10 @@ ipcMain.handle(
         // 问的时候是空的，点之前用户自己往「我的」里放了东西：照有东西的接，一个字不写。
         const kind = result.created ? 'created' : result.existing ? 'existing' : null;
         if (kind === null) {
-          return { ok: false, reason: `「${memoryHomeDir}」里建不了空白记忆` };
+          return {
+            ok: false,
+            reason: `没能在这个记忆文件夹（${memoryHomeDir}）里新建空白记忆，请检查文件夹是否可用`,
+          };
         }
         await connectMemoryHome(memoryHomeDir, kind);
         return { ok: true, dir: memoryHomeDir };
@@ -2906,7 +2930,7 @@ ipcMain.handle(
       throw new Error('页面来源不被允许');
     }
     if (kind !== 'plugins' && kind !== 'themes') {
-      throw new Error('只能打开插件或主题文件夹');
+      throw new Error('只能打开扩展或外观主题的文件夹');
     }
     const dir = join(
       dataDirs.settings,
@@ -2922,13 +2946,13 @@ async function waitForHandshake(getState: () => DaemonState, timeoutMs = 5000): 
   const deadline = Date.now() + timeoutMs;
   while (getState().handshake === null) {
     if (Date.now() >= deadline) {
-      throw new Error('基座握手超时');
+      throw new Error('连接风的后台服务等太久没响应，请重试');
     }
     await new Promise<void>((resolve) => setTimeout(resolve, 50));
   }
   const handshake = getState().handshake;
   if (handshake === null) {
-    throw new Error('基座握手未就绪');
+    throw new Error('风的后台服务还没连接好，请稍等一下');
   }
   return handshake;
 }
@@ -3071,7 +3095,7 @@ async function start(): Promise<void> {
   );
   taskMcpPipe = await startTaskMcpPipe(
     async (command) => {
-      if (baseEvents === null) throw new Error('风还没连上基座，任务中心暂时不可用');
+      if (baseEvents === null) throw new Error('风的后台服务还没连上，任务清单暂时不可用');
       return await baseEvents.sendCommandWithState(command, 30_000);
     },
     {

@@ -1193,6 +1193,28 @@
   color: var(--c-fg);
 }
 
+.settings-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+/* 大类是一级：正文色；展开时加粗，下面各节缩进一档，选中那节用底色 */
+.settings-nav-category {
+  color: var(--c-fg);
+}
+
+.settings-nav-category[data-open='true'] {
+  font-weight: var(--font-weight-semibold);
+}
+
+.settings-nav-section {
+  padding-left: var(--space-4);
+  min-height: 28px;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
 .settings-nav-item[aria-current='true'] {
   background: var(--c-surface-selected);
   color: var(--c-fg);

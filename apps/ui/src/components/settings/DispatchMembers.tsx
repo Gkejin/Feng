@@ -24,6 +24,7 @@ import { FengRules } from './FengRules';
 import { GeminiWeb } from './GeminiWeb';
 import { memberRoleText, useMainSession } from './main-session';
 import { MemorySyncClients } from '../memory/MemorySyncClients';
+import { messageOf } from '@host';
 
 interface Props {
   readonly deepLinkId: string | null;
@@ -32,6 +33,11 @@ interface Props {
 
 /** 成员注册表与并发设置都读写派活配置.json，应用不另存一份。 */
 export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
+  // 风打开的 Marvis 才带调试端口，风才能帮你自动点确认卡；结果由插件发成通知。
+  const [openingMarvis, setOpeningMarvis] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const savingRef = useRef(false);
   const [config, setConfig] = useState<DispatchConfigView | null>(null);
   const [error, setError] = useState('');
   const [saveFailure, setSaveFailure] = useState<{ name: string; message: string } | null>(null);
@@ -64,7 +70,7 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
     });
     // ready 可能在本页挂载前已经发过；用同一个 clients 命令补一次当前快照。
     void window.fengApp.memoryCommand({ op: 'clients' }).catch((cause: unknown) => {
-      if (active) setMemoryError(cause instanceof Error ? cause.message : String(cause));
+      if (active) setMemoryError(messageOf(cause));
     });
     return () => {
       active = false;
@@ -85,7 +91,7 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
       })
       .catch((cause: unknown) => {
         if (active) {
-          setError(cause instanceof Error ? cause.message : String(cause));
+          setError(messageOf(cause));
         }
       });
     return () => {
@@ -140,6 +146,10 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
   const apply = async (
     next: Parameters<typeof window.fengApp.patchDispatchMember>[0],
   ): Promise<boolean> => {
+    // 上一笔还没存完就不接下一笔：连点开关、连点加成员都只算一次。
+    if (savingRef.current) return false;
+    savingRef.current = true;
+    setSaving(true);
     setError('');
     setSaveFailure(null);
     try {
@@ -157,6 +167,9 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
       // 控件只跟配置快照，失败时不动本地值，因此保持原值。
       setSaveFailure({ name: next.name, message: dispatchSaveFailureMessage(cause) });
       return false;
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   };
 
@@ -189,7 +202,7 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
     } catch (cause: unknown) {
       setSaveFailure({
         name: removeTarget.name,
-        message: cause instanceof Error ? cause.message : String(cause),
+        message: messageOf(cause),
       });
       return;
     }
@@ -295,7 +308,7 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
                       }}
                       onDuty={config?.duty?.[member.id] ?? false}
                       installed={installed}
-                      disabled={readFailure !== '' || config === null}
+                      disabled={readFailure !== '' || config === null || saving}
                       dutyAvailable={installed !== false}
                       saveFailure={saveFailure?.name === member.name ? saveFailure.message : ''}
                       onDutyChange={(duty) =>
@@ -317,9 +330,13 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
                           <button
                             type="button"
                             className="btn btn-danger"
-                            onClick={() => void stopAndRemove()}
+                            disabled={saving || stopping}
+                            onClick={() => {
+                              setStopping(true);
+                              void stopAndRemove().finally(() => setStopping(false));
+                            }}
                           >
-                            停下并移出
+                            {stopping ? '正在停下…' : '停下并移出'}
                           </button>
                           <button
                             type="button"
@@ -367,6 +384,22 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
                         onClick={() => onOpenLogin(member.id as 'claude' | 'codex')}
                       >
                         去登录 {member.name}
+                      </button>
+                    ) : null}
+                    {member.id === 'marvis' && installed !== false ? (
+                      <button
+                        type="button"
+                        className="btn settings-member-login-inline"
+                        disabled={openingMarvis}
+                        onClick={() => {
+                          setOpeningMarvis(true);
+                          window.fengApp
+                            .memberMarvisCommand('open')
+                            .catch(() => undefined)
+                            .finally(() => setOpeningMarvis(false));
+                        }}
+                      >
+                        {openingMarvis ? '正在打开…' : '用风打开 Marvis'}
                       </button>
                     ) : null}
                     {execution === undefined ? null : (
@@ -614,7 +647,7 @@ function MemberGroup({
       </div>
       {member.limit !== null && member.runningCount > member.limit ? (
         <p className="settings-member-limit-warning">
-          正在干 {member.runningCount} 件，比新上限 {member.limit} 多；干完的不再补
+          正在处理 {member.runningCount} 件事，超过新设定的 {member.limit} 件；手头做完后不再新接
         </p>
       ) : null}
       <div

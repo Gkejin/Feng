@@ -106,7 +106,7 @@ function formatTime(timestamp) {
 }
 
 function mergeNotice(fileCount, deadline) {
-  return `已合并 ${fileCount} 个文件。撤销截止 ${formatTime(deadline)}，之前目标分支有新提交也不能撤销。`;
+  return `已将 ${fileCount} 个文件的改动并回原项目。撤销截止 ${formatTime(deadline)}，如果在此之前原项目有新的版本记录，就无法撤销。`;
 }
 
 export default async function apply(ctx, resources) {
@@ -121,7 +121,7 @@ export default async function apply(ctx, resources) {
     typeof store.updateUndo !== 'function' ||
     typeof store.markUndoByWorktree !== 'function'
   ) {
-    throw new Error('worktrees 插件缺少带撤销记录的 worktrees:store 服务');
+    throw new Error('工作副本功能缺少撤销记录服务，暂时不可用，请重启风试试');
   }
 
   // 基座把受控执行和作用域文件接口都放在入口参数里；缺一个就不加载插件。
@@ -141,7 +141,7 @@ export default async function apply(ctx, resources) {
     typeof scopedFs.remove === 'function' &&
     typeof scopedFs.linkDirectory === 'function';
   if (!hasControlledDeps) {
-    throw new Error('worktrees 插件需要 resources.exec.run 与 ctx.fs() 的受控接口');
+    throw new Error('工作副本功能缺少所需的运行与文件读写权限，暂时不可用');
   }
   const deps = { exec, fs: scopedFs, timer: resources?.timer ?? null };
   configureGitDeps(deps);
@@ -310,7 +310,7 @@ export default async function apply(ctx, resources) {
   const createCheckpointRecord = async (row, payload = {}) => {
     const tree = await snapshotWorktree(row.worktreePath);
     const tool = str(payload['tool'], 'controlled-tool');
-    const label = str(payload['label'], `${tool} 调用前检查点`);
+    const label = str(payload['label'], `${tool} 调用前恢复点`);
     const memberId = str(payload['memberId'], row.memberId);
     const createdAt = nextUndoTimestamp();
     const id = newUndoId();
@@ -339,7 +339,7 @@ export default async function apply(ctx, resources) {
   /** 推送、发消息、越界写等没有副本快照的动作：只登记，绝不给撤销按钮。 */
   const recordNonUndoableRecord = (row, payload = {}) => {
     const label = str(payload['label'], '不可撤回动作');
-    const reason = str(payload['reason'], '不可撤回：这个动作没有工作副本检查点可以恢复');
+    const reason = str(payload['reason'], '无法撤回：这次操作没有留下可退回的恢复点');
     const tool = str(payload['tool'], 'external');
     const paths = stringArray(payload['paths']);
     const relativePath = str(payload['relativePath'], paths[0] ?? '');
@@ -393,16 +393,16 @@ export default async function apply(ctx, resources) {
 
   const checkpointProblem = (entry, row, checkpoint, now = Date.now()) => {
     if (entry.state !== 'available') {
-      return entry.reason || '这条检查点已经失效';
+      return entry.reason || '这个恢复点已经失效';
     }
     if (row.status !== 'active') {
-      return '工作副本已合并或弃用，不能从这里撤销';
+      return '这个工作副本已生效或已放弃，不能从这里撤销';
     }
     if (now >= entry.deadline) {
       return '已过撤销窗口，请从版本历史另找路';
     }
     if (checkpoint === null) {
-      return '检查点元数据损坏，不能撤销';
+      return '恢复点元数据损坏，不能撤销';
     }
     return '';
   };
@@ -414,10 +414,10 @@ export default async function apply(ctx, resources) {
       throw new Error(problem);
     }
     if (await worktreeHasConflicts(row.worktreePath)) {
-      throw new Error('工作副本有未解决冲突，拒绝撤销');
+      throw new Error('这个工作副本里有改动重叠还没处理，暂时不能撤销');
     }
     if (!(await gitTreeExists(row.worktreePath, checkpoint.tree))) {
-      throw new Error('检查点对应的 git 对象已不存在，不能撤销');
+      throw new Error('这个恢复点对应的历史记录已经不在了，无法撤销');
     }
     const currentTree = await snapshotWorktree(row.worktreePath);
     const files = await diffWorktreeTrees(row.worktreePath, checkpoint.tree, currentTree);
@@ -444,12 +444,12 @@ export default async function apply(ctx, resources) {
     const id = str(payload['id']);
     const entry = id === '' ? null : store.getUndo(id);
     if (entry === null || !isCheckpointRecord(entry)) {
-      emitState('undoCheckpoint', ['找不到这条检查点']);
+      emitState('undoCheckpoint', ['找不到这条恢复点']);
       return;
     }
     const row = store.getById(entry.worktreeId);
     if (row === null) {
-      emitState('undoCheckpoint', ['工作副本已删除，这条检查点不能撤销']);
+      emitState('undoCheckpoint', ['工作副本已删除，这个恢复点不能撤销']);
       return;
     }
     const expectedCurrentTree = str(payload['expectedCurrentTree']);
@@ -515,7 +515,7 @@ export default async function apply(ctx, resources) {
       if (later.createdAt > entry.createdAt && later.state === 'available') {
         store.updateUndo(later.id, {
           state: 'undone',
-          reason: `已回到检查点：${checkpoint.label}`,
+          reason: `已回到恢复点：${checkpoint.label}`,
           undoneAt,
         });
       }
@@ -531,7 +531,7 @@ export default async function apply(ctx, resources) {
       [],
       null,
       null,
-      `已回到检查点：${checkpoint.label}，共撤销 ${preview.files.length} 个文件`,
+      `已回到恢复点：${checkpoint.label}，共撤销 ${preview.files.length} 个文件`,
     );
   };
 
@@ -539,7 +539,7 @@ export default async function apply(ctx, resources) {
     const taskId = str(payload['taskId']);
     const repoPath = str(payload['repoPath']);
     if (taskId === '' || repoPath === '') {
-      throw new Error('建工作副本需要 taskId 和 repoPath');
+      throw new Error('新建工作副本需要指定对应的任务和文件夹位置');
     }
     const existing = store.getByTask(taskId);
     if (existing !== null) {
@@ -571,7 +571,7 @@ export default async function apply(ctx, resources) {
         fsPath: worktreePath,
         branch,
       });
-      throw new Error(`工作副本依赖没接好：${messageOf(error)}`, { cause: error });
+      throw new Error(`工作副本功能还没准备好（原因：${messageOf(error)}）`, { cause: error });
     }
     const worktreeResolution = await resolvePathForRepo(worktreePath);
     const resolvedWorktreePath = worktreeResolution.path;
@@ -592,7 +592,7 @@ export default async function apply(ctx, resources) {
       undoDeadline: null,
     };
     store.insert(row);
-    await createCheckpointRecord(row, { tool: 'task-start', label: '任务开工检查点' });
+    await createCheckpointRecord(row, { tool: 'task-start', label: '任务开工恢复点' });
     const pathResolution = {
       repoPath: pathInfo(repoResolution),
       worktreePath: pathInfo(worktreeResolution),
@@ -641,7 +641,7 @@ export default async function apply(ctx, resources) {
           }
         }
       } catch (error) {
-        errors.push(`${repoPath}: ${messageOf(error)}`);
+        errors.push(`这个文件夹（${repoPath}）处理失败：${messageOf(error)}`);
       }
     }
     emitState('list', errors, null, pathResolutions.length > 0 ? pathResolutions : null);
@@ -657,7 +657,7 @@ export default async function apply(ctx, resources) {
     const deadline = row.undoDeadline ?? (row.mergedAt === null ? null : row.mergedAt + DAY_MS);
     if (row.status === 'merged' && deadline !== null && Date.now() < deadline) {
       emitState('remove', [
-        `合并后 24 小时撤销窗口内不能删除副本；撤销截止 ${formatTime(deadline)}`,
+        `改动生效后 24 小时内还可以撤销，暂时不能删除工作副本；撤销截止 ${formatTime(deadline)}`,
       ]);
       return;
     }
@@ -679,7 +679,7 @@ export default async function apply(ctx, resources) {
     }
     store.markUndoByWorktree(row.id, {
       state: 'stale',
-      reason: '工作副本已删除，改动不在副本里',
+      reason: '工作副本已删除，改动已不在里面',
     });
     store.remove(row.id);
     emitState('remove');
@@ -689,7 +689,7 @@ export default async function apply(ctx, resources) {
   const discardRecord = async (payload) => {
     const row = findRecord(payload);
     if (row === null) {
-      emitState('discard', ['找不到要弃用的工作副本']);
+      emitState('discard', ['找不到要放弃的工作副本']);
       return;
     }
     const result = await removeWorktree({
@@ -708,7 +708,7 @@ export default async function apply(ctx, resources) {
     store.setStatus(row.id, 'discarded');
     store.markUndoByWorktree(row.id, {
       state: 'stale',
-      reason: '工作副本已弃用，改动不在副本里',
+      reason: '工作副本已放弃，改动已不在里面',
     });
     emitState('discard');
   };
@@ -716,7 +716,7 @@ export default async function apply(ctx, resources) {
   const setNoteRecord = (payload) => {
     const row = findRecord(payload);
     if (row === null) {
-      emitState('setNote', ['找不到工作副本']);
+      emitState('setNote', ['找不到这个工作副本']);
       return;
     }
     store.setNote(row.id, str(payload['note']));
@@ -738,7 +738,7 @@ export default async function apply(ctx, resources) {
   const previewRecord = async (payload, op) => {
     const row = findRecord(payload);
     if (row === null) {
-      emitState(op, ['找不到工作副本']);
+      emitState(op, ['找不到这个工作副本']);
       return null;
     }
     const targetBranch = str(payload['targetBranch'], 'main');
@@ -747,7 +747,7 @@ export default async function apply(ctx, resources) {
     const info = buildMergeInfo(row, targetBranch, preview, diff);
     const errors = preview.clean
       ? []
-      : [`预演有冲突，未合并；冲突文件：${preview.conflicts.join('、')}`];
+      : [`预演有冲突，没有并回；冲突文件：${preview.conflicts.join('、')}`];
     if (!preview.clean) {
       store.setStatus(row.id, 'needs_decision');
     }
@@ -779,7 +779,7 @@ export default async function apply(ctx, resources) {
     // 任务通过后，副本里的写入已经进了主线：这些快照不再是可回滚的按钮。
     store.markUndoByWorktree(row.id, {
       state: 'merged',
-      reason: '任务已通过并合并，改动已并入主线',
+      reason: '任务已通过，改动已并回原项目',
     });
     const notice = mergeNotice(diff.files.length, undoDeadline);
     emitState('merge', [], buildMergeInfo(row, targetBranch, preview, diff, notice));
@@ -788,7 +788,7 @@ export default async function apply(ctx, resources) {
   const undoRecord = async (payload) => {
     const row = findRecord(payload);
     if (row === null) {
-      emitState('undo', ['找不到工作副本']);
+      emitState('undo', ['找不到这个工作副本']);
       return;
     }
     const targetBranch = str(payload['targetBranch'], 'main');
@@ -815,7 +815,7 @@ export default async function apply(ctx, resources) {
       conflicts: [],
       stat: '',
       files: [],
-      message: `已撤销合并，目标分支回到 ${result.head}`,
+      message: `已撤销这次生效的改动，原项目已退回到并回前的版本（${result.head}）`,
     });
   };
 
@@ -926,8 +926,8 @@ export default async function apply(ctx, resources) {
       paths: [originalPath, check.normalizedPath],
       workCopy: row.worktreePath,
       reversible: true,
-      why: '写操作落在工作副本外，需要披露后执行',
-      ifNot: '不披露直接写可能改到工作副本外的文件',
+      why: '这次修改会改到工作副本以外的文件，需要提前告知并经你确认后再执行',
+      ifNot: '不提前确认就直接保存，可能会改到工作副本以外的文件',
       alternative: '撤销方式：这次越界写入不进撤回中心，需按审批记录手工处理，别自动猜用户文件',
       sessionSkipAvailable: false,
     };
@@ -948,8 +948,8 @@ export default async function apply(ctx, resources) {
       await writeResourceFile(target, text);
       recordNonUndoableRecord(row, {
         tool: 'worktree-write-outside',
-        label: `写入工作副本外 ${check.relativePath}`,
-        reason: '不可撤回：文件在工作副本外，没有副本检查点可以恢复',
+        label: `将修改工作副本以外的文件：${check.relativePath}`,
+        reason: '无法撤回：这个文件在工作副本以外，没有恢复点可以退回',
         paths: [target],
         relativePath: check.relativePath,
       });
@@ -997,7 +997,7 @@ export default async function apply(ctx, resources) {
   const checkRecordPath = async (payload, shouldWrite) => {
     const row = findRecord(payload);
     if (row === null) {
-      emitState(shouldWrite ? 'write' : 'checkPath', ['找不到工作副本']);
+      emitState(shouldWrite ? 'write' : 'checkPath', ['找不到这个工作副本']);
       return;
     }
     const path = str(payload['path']);
@@ -1044,7 +1044,7 @@ export default async function apply(ctx, resources) {
       }
       await createCheckpointRecord(row, {
         tool: 'worktree-write',
-        label: `写入 ${check.relativePath} 前检查点`,
+        label: `写入 ${check.relativePath} 前恢复点`,
       });
       const afterText = await worktreeFs(row)
         .writeText(target, text)
@@ -1143,7 +1143,7 @@ export default async function apply(ctx, resources) {
             case 'diff': {
               const row = findRecord(payload);
               if (row === null) {
-                emitState('diff', ['找不到工作副本']);
+                emitState('diff', ['找不到这个工作副本']);
                 return;
               }
               const targetBranch = str(payload['targetBranch'], 'main');
@@ -1169,7 +1169,7 @@ export default async function apply(ctx, resources) {
             case 'checkpoint': {
               const row = findRecord(payload);
               if (row === null) {
-                emitState('checkpoint', ['找不到工作副本']);
+                emitState('checkpoint', ['找不到这个工作副本']);
                 return;
               }
               await createCheckpointRecord(row, payload);
@@ -1179,7 +1179,7 @@ export default async function apply(ctx, resources) {
             case 'recordNonUndoable': {
               const row = findRecord(payload);
               if (row === null) {
-                emitState('recordNonUndoable', ['找不到工作副本']);
+                emitState('recordNonUndoable', ['找不到这个工作副本']);
                 return;
               }
               recordNonUndoableRecord(row, payload);
@@ -1191,7 +1191,7 @@ export default async function apply(ctx, resources) {
               const entry = id === '' ? null : store.getUndo(id);
               const row = entry === null ? null : store.getById(entry.worktreeId);
               if (entry === null || row === null || !isCheckpointRecord(entry)) {
-                emitState('previewUndoCheckpoint', ['找不到这条检查点']);
+                emitState('previewUndoCheckpoint', ['找不到这条恢复点']);
                 return;
               }
               try {
@@ -1209,7 +1209,7 @@ export default async function apply(ctx, resources) {
               await undoWriteRecord(payload);
               return;
             default:
-              emitState(op, [`未知工作副本命令：${op}`]);
+              emitState(op, [`不认识这个工作副本操作（${op}）`]);
           }
         } catch (error) {
           emitState(op, [messageOf(error)]);

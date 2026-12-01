@@ -602,7 +602,7 @@ test('S26 不在预览范围：点路径交默认程序，窗格不开也不换�
     await composer.press('Enter');
     await expect(composer).toHaveValue('');
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.getByRole('button', { name: '完整' }).click();
+    await page.getByRole('button', { name: '展开', exact: true }).click();
     const work = page.locator('[data-kind="work"]');
     await expect(work).toBeVisible();
     const toggle = work.locator('.work-toggle');

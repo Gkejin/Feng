@@ -10,6 +10,10 @@ export interface MarvisService {
   handleApprovalDecision(payload: Record<string, unknown>): Promise<Record<string, unknown>>;
   ensureConnected(): Promise<Record<string, unknown>>;
   runAutoConfirm(): Promise<void>;
+  /** 看一眼你自己在 Marvis 里开的对话，有等确认的卡就点掉；测试直接调。 */
+  watchOnce(): Promise<void>;
+  /** 用风打开 Marvis，结果同时发成一条通知。 */
+  openMarvis(): Promise<{ kind: 'marvis_opened' | 'marvis_problem'; message: string }>;
   autoConfirmEnabled(): boolean;
   dispose(): Promise<void>;
   limit(): number;
@@ -25,6 +29,8 @@ export interface MarvisServiceOptions {
   autoConfirmMs?: number;
   maxAutoRetries?: number;
   maxConnectRetries?: number;
+  /** 多久看一次你自己开的 Marvis 对话；0 或不给就不看。 */
+  watchMs?: number;
 }
 export declare function createMarvisService(options: MarvisServiceOptions): MarvisService;
 export declare function marvisMemberDefinition(): Record<string, unknown>;

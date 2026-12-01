@@ -1,9 +1,33 @@
 /** 界面上的时间、时长、路径、成员色、印章字和错误提示：纯函数，单测直接测。 */
 
-/** 主进程转过来的错误前面带着通道名，界面只留后面那句人话。 */
+/**
+ * 系统和 Node 常见的英文报错换成一句人话；认不出的原样留着，方便照原文报问题。
+ * 只认有固定写法的错误码和短语，按先后匹配，先中的算。
+ */
+const PLAIN_ERRORS: readonly (readonly [RegExp, string])[] = [
+  [/\bENOENT\b|no such file or directory/i, '找不到这个文件或文件夹'],
+  [/\b(?:EACCES|EPERM)\b|permission denied|operation not permitted/i, '没有权限打开它'],
+  [/\bEBUSY\b|resource busy or locked/i, '文件被别的程序占着，关掉那个程序再试'],
+  [/\bENOSPC\b|no space left on device/i, '磁盘满了，腾出空间再试'],
+  [/\bEEXIST\b|file already exists/i, '已经有同名的了'],
+  [/\bETIMEDOUT\b|timed? ?out/i, '等太久没有回应，稍后再试'],
+  [
+    /\b(?:ECONNREFUSED|ECONNRESET|EPIPE)\b|socket hang up|fetch failed|network error/i,
+    '连不上风的后台，稍后再试',
+  ],
+  [/No handler registered for/i, '风的后台还没准备好，稍后再试'],
+  [/Unexpected token|is not valid JSON|JSON\.parse/i, '文件内容格式不对，读不出来'],
+];
+
+/** 主进程转过来的错误前面带着通道名，界面只留后面那句人话；没有中文的英文报错先换成人话。 */
 export function messageOf(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
-  return raw.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '');
+  const text = raw.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '');
+  if (/[一-鿿]/.test(text)) return text;
+  for (const [pattern, plain] of PLAIN_ERRORS) {
+    if (pattern.test(text)) return plain;
+  }
+  return text;
 }
 
 const MEMBER_COLORS = [

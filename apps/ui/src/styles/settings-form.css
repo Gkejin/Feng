@@ -269,3 +269,8 @@
   font-size: var(--text-caption);
   line-height: var(--leading-caption);
 }
+
+.settings-file-problem {
+  color: var(--c-danger-fg);
+  font-size: var(--text-caption);
+}

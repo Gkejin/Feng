@@ -7,6 +7,18 @@ export interface MarvisDriver {
   listPendingCards(sessionId: string): Promise<ReadonlyArray<Record<string, unknown>>>;
   clickCard(sessionId: string, cardId: string, choice: 'confirm' | 'cancel'): Promise<unknown>;
   dispose?(): unknown | Promise<unknown>;
+  /** Marvis 带调试端口开着就返回侧栏状态，没开就返回 null；不拉起 Marvis。 */
+  peek?(): Promise<{
+    activeId: string;
+    focused: boolean;
+    rows: ReadonlyArray<Record<string, unknown>>;
+  } | null>;
+  /** 在 Marvis 窗口顶上显示或去掉「风在帮你自动确认」的小标。 */
+  showBadge?(on: boolean): Promise<unknown>;
+  /** 带调试端口打开 Marvis 窗口；already 已是风打开的，user-opened 是你直接打开的，opened 刚打开。 */
+  openWindow?(): Promise<{ action: 'already' | 'user-opened' | 'opened' }>;
+  /** 切回某个对话。 */
+  showConversation?(sessionId: string): Promise<unknown>;
 }
 export interface FakeMarvisDriver extends MarvisDriver {
   readonly clicks: Array<{ sessionId: string; cardId: string; choice: 'confirm' | 'cancel' }>;

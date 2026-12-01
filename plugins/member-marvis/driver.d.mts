@@ -1,4 +1,5 @@
 import type { MarvisDriver } from './fake-driver.mjs';
+export declare const MARVIS_BADGE_TEXT: string;
 export interface MarvisRealDriver extends MarvisDriver {
   readonly operations: readonly string[];
   waitDone(sessionId: string): Promise<boolean>;

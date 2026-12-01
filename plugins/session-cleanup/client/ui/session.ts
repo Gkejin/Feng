@@ -8,6 +8,7 @@ import {
   type Disposer,
   type PluginHost,
   type StoreApi,
+  messageOf,
 } from '@host';
 
 export interface CleanupSession {
@@ -56,7 +57,7 @@ function asText(value: unknown, fallback = ''): string {
 }
 
 function reasonOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return messageOf(error);
 }
 
 function isExecutionCli(cli: string): boolean {

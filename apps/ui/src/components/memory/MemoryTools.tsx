@@ -103,7 +103,7 @@ export function MemoryCheckTools({
               个提醒、{state.health.summary.info} 条建议
             </strong>
             {state.health.issues.length === 0 ? (
-              <p>没有发现重复、超限、密钥残留或路径问题。</p>
+              <p>没有发现重复、字数过多、密钥残留或文件位置问题。</p>
             ) : null}
             <ul>
               {state.health.issues.map((issue, index) => (

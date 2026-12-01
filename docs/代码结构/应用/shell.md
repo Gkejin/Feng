@@ -410,6 +410,8 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `isDispatchRulesCommandOp(value)` | 函数 |  |
 | `MEMBER_FENG_COMMAND_OPS` | 常量 | 风成员插件：读系统提示词、改其中一段、恢复默认、回到上一版；列出 MCP 服务器、开关其中一台。 |
 | `isMemberFengCommandOp(value)` | 函数 |  |
+| `MEMBER_MARVIS_COMMAND_OPS` | 常量 | Marvis 成员插件：只有「用风打开 Marvis」一个动作。 |
+| `isMemberMarvisCommandOp(value)` | 函数 |  |
 | `HEALTH_COMMAND_OPS` | 常量 | 体检插件：runHealthCheck 重查，latest 取壳里存的最近一份。 |
 | `HealthCommandOp` | 类型 |  |
 | `isHealthCommandOp(value)` | 函数 |  |

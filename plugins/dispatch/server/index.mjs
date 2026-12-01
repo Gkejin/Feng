@@ -132,7 +132,7 @@ export default async function apply(ctx, resources) {
   const selfRelease = createSelfRelease({
     run: (repo, logFile) => {
       if (typeof resources?.exec?.run !== 'function') {
-        return Promise.reject(new Error('基座没给受控执行'));
+        return Promise.reject(new Error('风的后台服务还没开启安全执行功能，暂时无法运行'));
       }
       return resources.exec.run(process.execPath, [RUNNER, repo, logFile], {
         cwd: repo,
@@ -246,7 +246,7 @@ export default async function apply(ctx, resources) {
     }
     const store = ctx[WORKTREES_STORE_SERVICE];
     if (store === null || typeof store !== 'object') {
-      return { ok: false, message: `工作副本存档服务不可用，任务未派发：${key}` };
+      return { ok: false, message: `工作副本记录暂时不可用，任务未派发（编号：${key}）` };
     }
     let row = null;
     try {
@@ -269,10 +269,10 @@ export default async function apply(ctx, resources) {
       }
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
-      return { ok: false, message: `查询工作副本失败：${reason}` };
+      return { ok: false, message: `查看工作副本失败（原因：${reason}）` };
     }
     if (!isRecord(row) || typeof row['worktreePath'] !== 'string' || row['worktreePath'] === '') {
-      return { ok: false, message: `找不到工作副本「${key}」，任务未派发` };
+      return { ok: false, message: `找不到工作副本（编号：${key}），任务未派发` };
     }
     return { ok: true, cwd: row['worktreePath'] };
   }
@@ -629,7 +629,7 @@ export default async function apply(ctx, resources) {
     } catch (error) {
       emitNotice(
         'schedule_error',
-        `调度指令「${op}」失败：${error instanceof Error ? error.message : String(error)}`,
+        `任务安排没能完成（操作：${op}，原因：${error instanceof Error ? error.message : String(error)}）`,
       );
     }
     emitState();
@@ -799,7 +799,7 @@ export default async function apply(ctx, resources) {
       if (errors.length === 0) return;
       emitNotice(
         'checkpoint_failed',
-        `「第 ${round} 轮开始前」检查点没打上${taskId === '' ? '' : `（任务 ${taskId}）`}：${errors.join('；')}，这一轮照常发话`,
+        `「第 ${round} 轮开始前」恢复点没打上${taskId === '' ? '' : `（任务 ${taskId}）`}：${errors.join('；')}，这一轮照常发话`,
       );
     });
     checkpointWatches.add(settle);
@@ -1367,7 +1367,10 @@ export default async function apply(ctx, resources) {
     }
     const repoPath = str(record['repoPath']);
     if (memberIds.length !== 2 || repoPath === '') {
-      emitNotice('decision_invalid', '双方案需要两个不同成员和一个仓库路径');
+      emitNotice(
+        'decision_invalid',
+        '同时对比两套方案需要选两位不同的群成员，并指定一个文件夹位置',
+      );
       emitState();
       return;
     }
@@ -1487,7 +1490,7 @@ export default async function apply(ctx, resources) {
     state.dualPlans.delete(plan['taskId']);
     const selected = plan['memberIds'].includes(optionId) ? optionId : '';
     if (selected === '') {
-      emitNotice('decision_invalid', '双方案没选中任何一份，工作副本原样保留');
+      emitNotice('decision_invalid', '两套方案都没选中，工作副本里的内容原样保留');
       return;
     }
     for (const memberId of plan['memberIds']) {
@@ -1498,8 +1501,8 @@ export default async function apply(ctx, resources) {
       });
     }
     const discarded = plan['memberIds'].find((memberId) => memberId !== selected) ?? '';
-    emitNotice('plan_merged', `已合并 ${memberLabel(selected)} 的方案`);
-    emitNotice('plan_discarded', `${memberLabel(discarded)} 的方案已标成 discarded 并清理工作副本`);
+    emitNotice('plan_merged', `已并回 ${memberLabel(selected)} 的方案`);
+    emitNotice('plan_discarded', `已放弃 ${memberLabel(discarded)} 的方案，并清理了它的工作副本`);
   }
 
   /** 群消息先过点名解析；同一句去掉点名后的正文发给解析出来的每个成员。 */

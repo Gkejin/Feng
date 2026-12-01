@@ -38,7 +38,10 @@ export function createHotReloader(options: HotReloadOptions): HotReloader {
     ignoreInitial: true,
     awaitWriteFinish: { stabilityThreshold: 50, pollInterval: 10 },
     // 插件写自己的运行日志不该把插件重载一遍，否则定时器会被反复重启。
-    ignored: (path: string) => path.endsWith('.log'),
+    // 依赖目录不看：pnpm 的 node_modules 是链接，跟进去要扫几万个文件，基座启动时光等它就花 6～10 秒
+    // （2026-12-01 量的），而插件只认 server、client 底下的改动。
+    ignored: (path: string) => path.endsWith('.log') || /[\\/]node_modules([\\/]|$)/.test(path),
+    followSymlinks: false,
   });
   const report = (file: string): void => {
     const parsed = parsePluginPath(options.pluginsDir, file);

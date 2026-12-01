@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { isSelfReleaseView, type SelfReleaseView } from '@feng/contracts';
+import { messageOf } from '@host';
 
 /** 同一天只写几点几分，不是同一天再带上日期。 */
 function clock(ms: number | null, now = Date.now()): string {
@@ -48,11 +49,16 @@ export function selfReleaseText(view: SelfReleaseView, now = Date.now()): string
  */
 export function SelfReleaseRow({ view }: { readonly view: SelfReleaseView }) {
   const [problem, setProblem] = useState('');
+  const [retrying, setRetrying] = useState(false);
   const retry = (): void => {
     setProblem('');
-    void window.fengApp.dispatchCommand({ op: 'selfRelease' }).catch((error: unknown) => {
-      setProblem(`没排上：${error instanceof Error ? error.message : String(error)}`);
-    });
+    setRetrying(true);
+    void window.fengApp
+      .dispatchCommand({ op: 'selfRelease' })
+      .catch((error: unknown) => {
+        setProblem(`没排上：${messageOf(error)}`);
+      })
+      .finally(() => setRetrying(false));
   };
   return (
     <div
@@ -77,7 +83,12 @@ export function SelfReleaseRow({ view }: { readonly view: SelfReleaseView }) {
                 className="link-btn"
                 data-testid="settings-self-release-log"
                 disabled={view.logFile === ''}
-                onClick={() => void window.fengApp.previewOpenExternal({ path: view.logFile })}
+                onClick={() => {
+                  setProblem('');
+                  window.fengApp
+                    .previewOpenExternal({ path: view.logFile })
+                    .catch((error: unknown) => setProblem(`记录没打开：${messageOf(error)}`));
+                }}
               >
                 看记录
               </button>
@@ -85,6 +96,7 @@ export function SelfReleaseRow({ view }: { readonly view: SelfReleaseView }) {
                 type="button"
                 className="link-btn"
                 data-testid="settings-self-release-retry"
+                disabled={retrying}
                 onClick={retry}
               >
                 再出一次

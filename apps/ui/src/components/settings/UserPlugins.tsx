@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { messageOf } from '@host';
 import {
   DISABLED_PLUGINS_SETTING_KEY,
   USER_PLUGINS_APPROVED_SETTING_KEY,
@@ -24,13 +25,22 @@ function stringList(value: unknown): string[] {
 }
 
 /** 数据文件夹里的插件清单：定时问一次，设置一变也马上问。 */
-export function useUserPlugins(): { plugins: readonly UserPluginView[]; refresh: () => void } {
+export function useUserPlugins(): {
+  plugins: readonly UserPluginView[];
+  readError: string;
+  refresh: () => void;
+} {
   const [plugins, setPlugins] = useState<readonly UserPluginView[]>([]);
+  // 读失败要和「真没有」分开说，不然人以为插件丢了。
+  const [readError, setReadError] = useState('');
   const refresh = useCallback(() => {
     window.fengApp
       .listUserPlugins()
-      .then(setPlugins)
-      .catch(() => undefined);
+      .then((list) => {
+        setPlugins(list);
+        setReadError('');
+      })
+      .catch((error: unknown) => setReadError(`插件清单没读到：${messageOf(error)}`));
   }, []);
   useEffect(() => {
     refresh();
@@ -41,7 +51,7 @@ export function useUserPlugins(): { plugins: readonly UserPluginView[]; refresh:
       off();
     };
   }, [refresh]);
-  return { plugins, refresh };
+  return { plugins, readError, refresh };
 }
 
 /**
@@ -49,7 +59,7 @@ export function useUserPlugins(): { plugins: readonly UserPluginView[]; refresh:
  * 打开就装上；关掉就卸下。装不了的写清原因，开关点不动。
  */
 export function UserPluginList() {
-  const { plugins, refresh } = useUserPlugins();
+  const { plugins, readError, refresh } = useUserPlugins();
   const [busy, setBusy] = useState('');
   const [problem, setProblem] = useState('');
 
@@ -68,7 +78,7 @@ export function UserPluginList() {
       });
       if (result.rejected.length > 0) setProblem('设置没存上，再点一次');
     } catch (error: unknown) {
-      setProblem(error instanceof Error ? error.message : String(error));
+      setProblem(messageOf(error));
     } finally {
       setBusy('');
       refresh();
@@ -102,7 +112,11 @@ export function UserPluginList() {
           {problem}
         </p>
       ) : null}
-      {plugins.length === 0 ? (
+      {readError !== '' ? (
+        <p className="field-error" role="alert">
+          {readError}
+        </p>
+      ) : plugins.length === 0 ? (
         <p className="settings-field-description" data-testid="settings-user-plugins-empty">
           还没有。插件放进数据文件夹的「设置\插件」，这里就会列出来。
         </p>

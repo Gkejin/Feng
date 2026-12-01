@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { messageOf } from '@host';
 import {
   EMPTY_PORTABLE_UPDATE_STATE,
   type PortableReleaseChoice,
@@ -33,7 +34,7 @@ export function usePortableUpdate(): PortableUpdateActions {
         setState((previous) => ({
           ...previous,
           phase: 'error',
-          message: error instanceof Error ? error.message : String(error),
+          message: messageOf(error),
         }));
       });
   }, []);

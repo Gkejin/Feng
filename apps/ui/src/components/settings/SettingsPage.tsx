@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { messageOf } from '@host';
 import {
   definitionOf,
   validateSettingValue,
@@ -464,18 +465,36 @@ export function SettingsPage({
     };
   }, []);
 
-  const togglePlugin = useCallback((pluginId: string, off: boolean): void => {
-    void window.fengApp.getSettings().then((view) => {
-      const current = view.values['plugins.disabled'];
-      const ids = Array.isArray(current)
-        ? current.filter((id): id is string => typeof id === 'string')
-        : [];
-      const next = off
-        ? [...ids.filter((id) => id !== pluginId), pluginId]
-        : ids.filter((id) => id !== pluginId);
-      return window.fengApp.patchSettings({ 'plugins.disabled': next });
-    });
+  /** 页顶提示条闪 6 秒：点了没做成的动作在这里说原因，不让人以为没反应。 */
+  const flash = useCallback((text: string): void => {
+    setNotifyToast(text);
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => {
+      setNotifyToast('');
+      toastTimer.current = null;
+    }, 6000);
   }, []);
+
+  const togglePlugin = useCallback(
+    (pluginId: string, off: boolean): void => {
+      void window.fengApp
+        .getSettings()
+        .then((view) => {
+          const current = view.values['plugins.disabled'];
+          const ids = Array.isArray(current)
+            ? current.filter((id): id is string => typeof id === 'string')
+            : [];
+          const next = off
+            ? [...ids.filter((id) => id !== pluginId), pluginId]
+            : ids.filter((id) => id !== pluginId);
+          return window.fengApp.patchSettings({ 'plugins.disabled': next });
+        })
+        .catch((error: unknown) => {
+          flash(`插件开关没改成：${messageOf(error)}`);
+        });
+    },
+    [flash],
+  );
 
   const wakeEnabled = values['wakeLock.enabled'] === true;
   const wakeStatus = !wakeEnabled
@@ -554,7 +573,7 @@ export function SettingsPage({
         else if ('from' in target) setSnapshotPath('');
         return result;
       } catch (cause: unknown) {
-        setRestoreError(cause instanceof Error ? cause.message : String(cause));
+        setRestoreError(messageOf(cause));
         return null;
       }
     },
@@ -835,11 +854,22 @@ export function SettingsPage({
                           }
                           disabled={row.path === ''}
                           onClick={() => {
-                            if (row.testId === 'settings-about-logs') {
-                              void window.fengApp.openLogsFolder();
-                            } else {
-                              void window.fengApp.previewOpenExternal({ path: row.path });
-                            }
+                            const open =
+                              row.testId === 'settings-about-logs'
+                                ? window.fengApp
+                                    .openLogsFolder()
+                                    .then(
+                                      (result) =>
+                                        result.ok || Promise.reject(new Error(result.reason ?? '')),
+                                    )
+                                : window.fengApp.previewOpenExternal({ path: row.path });
+                            void open
+                              .then((ok) => {
+                                if (ok === false) flash(`没打开：${row.label}`);
+                              })
+                              .catch((error: unknown) => {
+                                flash(`没打开：${messageOf(error)}`);
+                              });
                           }}
                         >
                           打开

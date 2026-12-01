@@ -47,9 +47,11 @@ export function MemorySyncClients({ clients, sync, error }: MemorySyncClientsPro
               </div>
               <p className="settings-member-description">
                 {!client.installed
-                  ? '没有检测到这个客户端，不会写入它的目录。'
+                  ? '这台电脑上没装这个 AI 应用，不会同步给它。'
                   : (client.error ??
-                    (client.path === '' ? '风内置，无需写入外部客户端目录。' : client.path))}
+                    (client.path === ''
+                      ? '风自带这项功能，不需要同步到其他 AI 应用的文件夹。'
+                      : client.path))}
               </p>
               {client.hint === undefined ? null : (
                 <p className="settings-field-error settings-member-save-error" role="alert">

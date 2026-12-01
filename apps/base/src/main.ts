@@ -100,6 +100,15 @@ function markStartupStage(stage: StartupStage): void {
 }
 
 async function main(): Promise<void> {
+  // 启动各段用时：握手时写一行日志，查「风打开慢」时先看这一行（用户 2026-12-01 嫌打开慢）。
+  const bootStartedAt = performance.now();
+  const laps: string[] = [];
+  let lapAt = bootStartedAt;
+  const lap = (name: string): void => {
+    const now = performance.now();
+    laps.push(`${name} ${String(Math.round(now - lapAt))}ms`);
+    lapAt = now;
+  };
   const token = createToken();
   const staticRoot = join(__dirname, '../../ui/dist');
   const pluginsDir = join(__dirname, '../../../plugins');
@@ -236,6 +245,7 @@ async function main(): Promise<void> {
       : {}),
   });
   // 档位由窗口壳经环境变量传下来：normal 全装，last-good 只装验过的那组，safe 只留最小集合。
+  lap('开库和起服务');
   markStartupStage('装插件');
   const startMode = readStartMode();
   const builtinManifests = await scanPluginManifests(pluginsDir);
@@ -254,6 +264,7 @@ async function main(): Promise<void> {
     ? selection.manifests
     : selection.manifests.filter((manifest) => manifest.id !== 'sample-panel');
   await loader.loadAll(manifests);
+  lap('装插件');
   loadedManifests = loader.loaded.map((entry) => entry.manifest);
   slotHolder.current = (kernel.ctx as unknown as Record<string, SlotServiceView | undefined>)[
     'ui-frame:slots'
@@ -414,7 +425,13 @@ async function main(): Promise<void> {
       });
     },
   });
-  await reloader.ready;
+  // 监听准备好要扫完插件目录：不挡握手，窗口先用上，准备好之前的改动本来也只发生在开发时。
+  void reloader.ready.then(() => {
+    log.warn(
+      'base:startup',
+      `插件改动监听就绪，再用 ${String(Math.round(performance.now() - lapAt))}ms`,
+    );
+  });
 
   // e2e 造崩点：装完插件、还没握手就退出。必须早于握手消息发出，否则壳会先收到握手，
   // 这一趟就被当成「起来了又崩」，不算降档的失败，降档路径也就测不到了。
@@ -422,6 +439,15 @@ async function main(): Promise<void> {
     log.warn('base:start-mode', `测试造崩：${startMode} 档装完插件后直接退出。`);
     process.exit(TEST_CRASH_EXIT_CODE);
   }
+  const slowest = [...loader.loadTimings]
+    .sort((a, b) => b.ms - a.ms)
+    .slice(0, 5)
+    .map((item) => `${item.id} ${String(item.ms)}ms`)
+    .join('、');
+  log.warn(
+    'base:startup',
+    `基座启动用时 ${String(Math.round(performance.now() - bootStartedAt))}ms：${laps.join('，')}；装得最慢的插件：${slowest}`,
+  );
   // 握手把档位和跳过清单一起报给壳，界面才知道这次是不是退到了更小的插件组。
   sendHandshake(started.port, token, {
     startMode,

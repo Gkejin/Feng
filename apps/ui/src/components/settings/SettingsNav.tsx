@@ -5,6 +5,49 @@ interface NavItem {
   readonly heading: HTMLElement;
 }
 
+/**
+ * 目录只露几个大类（挑刺第二轮第 1 条：18 个分类平铺找不着；业内一级大类多在 3～12 个，
+ * 二级在页内分节，见记忆仓库 项目/风/调研/界面设计/设置页怎么分大类.md）。
+ * 大类按页面里节的先后把相邻几节归成一组；滚到哪组，那组下面才展开各节。名字由 Antigravity 定。
+ * 这里没登记的节（插件加的）归进最后一组。
+ */
+export const SETTINGS_CATEGORIES: readonly {
+  readonly name: string;
+  readonly sections: readonly string[];
+}[] = [
+  { name: '成员与模型', sections: ['成员', '分工规则', '模型服务'] },
+  { name: '记忆与同步', sections: ['记忆', '记忆同步', '远程同步', '技能同步', '对话复查'] },
+  { name: '界面与通知', sections: ['外观', '阅读', '通知'] },
+  { name: '安全与系统', sections: ['安全', '通用'] },
+  { name: '日记与知识', sections: ['任务日记', '知识'] },
+  { name: '维护与模板', sections: ['体检', '清理帮手对话', '提示词模板'] },
+];
+const LAST_CATEGORY = SETTINGS_CATEGORIES[SETTINGS_CATEGORIES.length - 1]?.name ?? '';
+
+function categoryOf(section: string): string {
+  return (
+    SETTINGS_CATEGORIES.find((group) => group.sections.includes(section))?.name ?? LAST_CATEGORY
+  );
+}
+
+interface NavGroup {
+  readonly name: string;
+  /** 这组里各节在 items 里的下标。 */
+  readonly indexes: readonly number[];
+}
+
+/** 按先后把相邻的同一大类归成一组；同一大类隔开出现时各成一组，不打乱页面顺序。 */
+export function groupSections(names: readonly string[]): NavGroup[] {
+  const groups: { name: string; indexes: number[] }[] = [];
+  names.forEach((name, index) => {
+    const category = categoryOf(name);
+    const last = groups[groups.length - 1];
+    if (last?.name === category) last.indexes.push(index);
+    else groups.push({ name: category, indexes: [index] });
+  });
+  return groups;
+}
+
 /** 标题离吸顶区底边留的空，和各节标题上方留白一致。 */
 const HEADING_GAP = 16;
 
@@ -103,6 +146,7 @@ export function SettingsNav({ rootRef }: { readonly rootRef: RefObject<HTMLEleme
     root.scrollTo({ top: root.scrollTop + offset, behavior: reduce ? 'auto' : 'smooth' });
   };
 
+  const groups = groupSections(items.map((item) => item.text));
   return (
     <nav
       ref={navRef}
@@ -111,17 +155,42 @@ export function SettingsNav({ rootRef }: { readonly rootRef: RefObject<HTMLEleme
       data-testid="settings-nav"
       style={{ top: `${String(top)}px` }}
     >
-      {items.map((item, index) => (
-        <button
-          key={`${String(index)}-${item.text}`}
-          type="button"
-          className="settings-nav-item"
-          aria-current={index === active ? 'true' : undefined}
-          onClick={() => jump(item)}
-        >
-          {item.text}
-        </button>
-      ))}
+      {groups.map((group) => {
+        const open = group.indexes.includes(active);
+        const first = items[group.indexes[0] ?? -1];
+        return (
+          <div key={`${group.name}-${String(group.indexes[0])}`} className="settings-nav-group">
+            <button
+              type="button"
+              className="settings-nav-item settings-nav-category"
+              aria-expanded={open}
+              data-open={open ? 'true' : 'false'}
+              onClick={() => {
+                if (first !== undefined) jump(first);
+              }}
+            >
+              {group.name}
+            </button>
+            {open && group.indexes.length > 1
+              ? group.indexes.map((index) => {
+                  const item = items[index];
+                  if (item === undefined) return null;
+                  return (
+                    <button
+                      key={`${String(index)}-${item.text}`}
+                      type="button"
+                      className="settings-nav-item settings-nav-section"
+                      aria-current={index === active ? 'true' : undefined}
+                      onClick={() => jump(item)}
+                    >
+                      {item.text}
+                    </button>
+                  );
+                })
+              : null}
+          </div>
+        );
+      })}
     </nav>
   );
 }

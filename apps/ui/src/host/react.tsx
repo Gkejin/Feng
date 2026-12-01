@@ -37,7 +37,7 @@ export function RuntimeProvider({
 export function useRuntime(): HostRuntime {
   const runtime = useContext(RuntimeContext);
   if (runtime === null) {
-    throw new Error('界面没接上宿主');
+    throw new Error('界面还没连上风的后台服务');
   }
   return runtime;
 }

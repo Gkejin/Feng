@@ -124,7 +124,7 @@ const copyImagePart = async (part: Pick<ImageMessagePart, 'image'>): Promise<voi
     !navigator.clipboard ||
     typeof ClipboardItem === 'undefined'
   ) {
-    throw new Error('Clipboard API is not available in this environment.');
+    throw new Error('当前环境不支持自动复制，请手动选中复制。');
   }
   const blob = /^data:/i.test(part.image)
     ? dataUriToBlob(part.image)

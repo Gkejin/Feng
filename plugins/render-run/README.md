@@ -9,7 +9,7 @@
 | 事件整理 | `projectUpdate` 把 `message`、`thought`、`tool_call`、`plan`、`config`、`usage`、`compaction` 七类更新折成稳定形状的条；`usage`、`compaction` 由专用事件补充或更新，避免同一件事画两根条。`groupedBars` 给出每类计数 |
 | 引用识别 | 执行条正文里的 `[记忆:编号]`、可选 `#L行` / `#L起-止` 会被抽出；标题、范围、版本从 `memory:citations` 只读解析，坏标号原样保留 |
 | 确定性与状态 | `setDeterminacy` 产出 `certain` / `likely` / `uncertain`；`uncertain` 摘要只说事实、去掉「需要你确认」半句。等批准、等回答、停下时 `clearDeterminacy` 清标记，不把「在等」说成「拿不准」 |
-| 检查点与还原 | 收 `checkpoint/created`、`checkpoint/restored`、`acp/state`，维护检查点、还原记录和 ACP 快照；`buildRestoreMenu` 给每个检查点生成只还原文件、只还原对话、两者都还原三种菜单数据 |
+| 恢复点与还原 | 收 `checkpoint/created`、`checkpoint/restored`、`acp/state`，维护恢复点、还原记录和 ACP 快照；`buildRestoreMenu` 给每个恢复点生成只还原文件、只还原对话、两者都还原三种菜单数据 |
 | 命令接线 | `render-run/command` 接 `state`、`editResend`、`restore`、`rerun`、`rerunAll`、`recordStep`、`determinacy`。按步重跑只调一次注入的执行函数并只改目标步；整轮重跑让成员新开一轮，不重写旧执行条 |
 | 进程内界面 | `client/ui/index.ts` 声明 `chat.header-actions` 的详略开关、`timeline.work` 的执行条、`timeline.user-actions` 的还原、改了重发和从这句分出去三个按钮，跟本插件开关装卸 |
 | 执行条交互 | 折叠时一行看状态、成员、摘要、步数和用时；有一步失败就自动展开并把失败排到最前。展开后看计划、每步动词/状态/耗时、命令、路径与原始输出；同一目录连读三步以上并成一组 |
@@ -18,5 +18,5 @@
 
 ## 计划开发
 
-- 还原菜单里的「这句之后改了几个文件」还没写数：检查点目前只带代码和对话状态，不带改动清单，界面不编数字。
-- 检查点还原只记录本次结果，没有「撤销这次还原」或版本分叉线；编辑重发只把改后文本发回，不保留新旧版本并排切换。
+- 还原菜单里的「这句之后改了几个文件」还没写数：恢复点目前只带代码和对话状态，不带改动清单，界面不编数字。
+- 恢复点还原只记录本次结果，没有「撤销这次还原」或版本分叉线；编辑重发只把改后文本发回，不保留新旧版本并排切换。

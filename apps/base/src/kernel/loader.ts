@@ -43,6 +43,8 @@ export interface LoadedPlugin {
 
 export interface PluginLoader {
   readonly loaded: readonly LoadedPlugin[];
+  /** 上一次 loadAll 里每个插件装了多少毫秒，按装的先后；查启动慢在哪用。 */
+  readonly loadTimings: readonly { readonly id: string; readonly ms: number }[];
   loadAll(manifests: readonly PluginManifest[]): Promise<LoadedPlugin[]>;
   load(manifests: readonly PluginManifest[], pluginId: string): Promise<LoadedPlugin | null>;
   reload(manifests: readonly PluginManifest[], pluginId: string): Promise<LoadedPlugin | null>;
@@ -331,14 +333,22 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
     return true;
   }
 
+  let loadTimings: { id: string; ms: number }[] = [];
+
   return {
     get loaded(): readonly LoadedPlugin[] {
       return loadedList;
     },
+    get loadTimings() {
+      return loadTimings;
+    },
     loadAll: async (manifests: readonly PluginManifest[]) => {
       const results: LoadedPlugin[] = [];
+      loadTimings = [];
       for (const manifest of orderByDependencies(manifests)) {
+        const startedAt = performance.now();
         const loaded = await loadOne(manifest);
+        loadTimings.push({ id: manifest.id, ms: Math.round(performance.now() - startedAt) });
         if (loaded !== null) {
           results.push(loaded);
         }

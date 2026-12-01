@@ -130,10 +130,10 @@ export const SETTINGS_DECLARATIONS_VIEW = {
 
 export default async function apply(_ctx, resources) {
   if (parseSettingsDeclarations(SETTINGS_DECLARATIONS) === null) {
-    throw new Error('插件 settings 的分组声明不合法');
+    throw new Error('这个扩展的设置分组格式不对，暂时无法加载');
   }
   if (parseSettingsIndex(SETTINGS_INDEX) === null) {
-    throw new Error('插件 settings 的深链索引不合法');
+    throw new Error('这个扩展的设置跳转地址不对，暂时无法打开');
   }
   resources.provide('declarations', SETTINGS_DECLARATIONS_VIEW);
 }

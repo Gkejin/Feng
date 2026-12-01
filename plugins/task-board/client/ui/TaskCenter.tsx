@@ -331,7 +331,10 @@ function Detail({
         {task.mergeStatus === 'blocked' && (
           <>
             <dt>没并回去</dt>
-            <dd>{task.mergeError || '没说原因'}：到工作副本里解决后，让主会话再验收一次</dd>
+            <dd>
+              {task.mergeError || '未说明具体原因，请重试或点「问风怎么处理」'}
+              ：到工作副本里解决后，让主会话再验收一次
+            </dd>
           </>
         )}
       </dl>
@@ -413,6 +416,8 @@ export function TaskCenter() {
   const lookOf = useMemberLook(useService(WORKSPACE));
   const [openId, setOpenId] = useState('');
   const [showFinished, setShowFinished] = useState(false);
+  const [toggling, setToggling] = useState(false);
+  const [toggleProblem, setToggleProblem] = useState('');
   if (center.tasks.length === 0) return null;
 
   const memberName = (memberId: string): string =>
@@ -468,9 +473,12 @@ export function TaskCenter() {
   }
 
   function toggle(paused: boolean): void {
+    setToggling(true);
+    setToggleProblem('');
     host.backend
       .command({ op: 'center', action: paused ? 'resume' : 'pause' })
-      .catch(() => undefined);
+      .catch((error: unknown) => setToggleProblem(`没改成：${messageOf(error)}`))
+      .finally(() => setToggling(false));
   }
 
   return (
@@ -483,10 +491,20 @@ export function TaskCenter() {
         <span className={center.schedulerAway ? 'is-warn' : ''}>
           {center.schedulerAway ? '主会话不在：在做的照做，交了的等它回来验' : '主会话在调度'}
         </span>
-        <button type="button" className="center-pause" onClick={() => toggle(center.paused)}>
+        <button
+          type="button"
+          className="center-pause"
+          disabled={toggling}
+          onClick={() => toggle(center.paused)}
+        >
           {center.paused ? '接着领活' : '暂停领活'}
         </button>
       </div>
+      {toggleProblem !== '' && (
+        <p className="center-note" role="alert">
+          {toggleProblem}
+        </p>
+      )}
       {center.paused && <p className="center-note">已暂停：在做的停在原地，不再领新的</p>}
       {center.storeProblem !== '' && <p className="center-note">{center.storeProblem}</p>}
       <ReportPanel reports={center.reports} />

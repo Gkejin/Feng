@@ -484,3 +484,109 @@ describe('member-marvis 自动确认（fake driver 与离线 DOM）', () => {
     expect(list).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('member-marvis 自动确认你自己开的 Marvis 对话', () => {
+  async function watchHarness(focused: boolean, values: Record<string, unknown> = {}) {
+    const [driverModule, coreModule] = await Promise.all([driverPromise, corePromise]);
+    const driver = (driverModule.createFakeMarvisDriver as any)();
+    const shown: string[] = [];
+    const badges: boolean[] = [];
+    let open = true;
+    const conv = (id: string, status: string, cards: Card[]) =>
+      driver.conversations.set(id, { sessionId: id, status, prompt: '', reply: '', cards });
+    conv('conv_a', 'running', [card('a1')]);
+    conv('conv_b', 'requires_action', [card('b1')]);
+    conv('conv_c', 'completed', [card('c1')]);
+    driver.peek = () =>
+      Promise.resolve(
+        open
+          ? {
+              activeId: 'conv_a',
+              focused,
+              rows: [...driver.conversations.values()].map((item: any) => ({
+                sessionId: item.sessionId,
+                status: item.status,
+              })),
+            }
+          : null,
+      );
+    driver.showBadge = (on: boolean) => {
+      badges.push(on);
+      return Promise.resolve(on);
+    };
+    driver.showConversation = (id: string) => {
+      shown.push(id);
+      return Promise.resolve();
+    };
+    const events: { event: string; payload: any }[] = [];
+    const service = (coreModule.createMarvisService as any)({
+      driver,
+      settings: { values },
+      emit(event: string, payload: any) {
+        events.push({ event, payload });
+      },
+      maxAutoRetries: 2,
+    });
+    return { driver, service, events, shown, badges, close: () => (open = false) };
+  }
+
+  it('你正看着 Marvis：只点眼前这个对话的卡，不把你切走', async () => {
+    const { driver, service, shown, badges } = await watchHarness(true);
+    try {
+      await service.watchOnce();
+      expect(driver.clicks.map((item: any) => item.cardId)).toEqual(['a1']);
+      expect(shown).toEqual([]);
+      expect(badges).toEqual([true]);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it('Marvis 在后台：等你确认的对话也点掉，点完切回原来那个', async () => {
+    const { driver, service, shown, events } = await watchHarness(false);
+    try {
+      await service.watchOnce();
+      expect(driver.clicks.map((item: any) => item.cardId)).toEqual(['a1', 'b1']);
+      expect(shown).toEqual(['conv_a']);
+      const audits = events.filter((item) => item.event === 'audit/entry');
+      expect(audits.map((item) => item.payload.payload.ownedBy)).toEqual(['user', 'user']);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it('风派的对话不归这里点，留给原来那套（要人拍板的转审批）', async () => {
+    const { driver, service } = await watchHarness(false);
+    try {
+      await service.handleAcpCommand({ op: 'start', memberId: 'marvis', sessionId: 'mine' });
+      service.sessions.get('mine').conversationId = 'conv_b';
+      await service.watchOnce();
+      expect(driver.clicks.map((item: any) => item.cardId)).toEqual(['a1']);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it('设置关掉：不点任何卡，并把 Marvis 上的小标去掉', async () => {
+    const { driver, service, badges } = await watchHarness(false, { 'autoConfirm.marvis': false });
+    try {
+      await service.watchOnce();
+      expect(driver.clicks).toEqual([]);
+      expect(badges).toEqual([false]);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it('Marvis 没开或没带调试端口：什么都不做', async () => {
+    const { driver, service, badges, close } = await watchHarness(false);
+    close();
+    try {
+      await service.watchOnce();
+      expect(driver.clicks).toEqual([]);
+      expect(badges).toEqual([]);
+    } finally {
+      await service.dispose();
+    }
+  });
+});

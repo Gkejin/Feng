@@ -179,7 +179,7 @@ function CapacityRow({
         <div
           className="memory-cap-bar"
           role="meter"
-          aria-label={`${label} 已用容量`}
+          aria-label={`${label} 已用篇幅`}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={percent}
@@ -691,7 +691,7 @@ export function MemoryPage({
     : currentBlock !== undefined && draft !== null
       ? `${scopeText(currentBlock, groupName, memberName)} · 改过 ${Math.max(0, draft.expectedVersion - 1)} 次 · 上次写 ${clock(currentBlock.updatedAt)}`
       : isNewBlock
-        ? '各群共用 · 起好名字再提交'
+        ? '各群共用 · 起好名字再保存'
         : ''; // 标题已经写着「还没有打开内容」，下面这行不再重复一遍
   const currentContent = document === null ? (draft?.content ?? '') : documentDraft;
   const setCurrentContent = (value: string): void => {
@@ -727,7 +727,7 @@ export function MemoryPage({
             data-testid="memory-sync"
             onClick={() => togglePanel('sync')}
           >
-            同步
+            同步到其他 AI
           </button>
           <button
             className="btn"
@@ -736,20 +736,20 @@ export function MemoryPage({
             data-testid="memory-check"
             onClick={() => togglePanel('check')}
           >
-            检查
+            检查与建议
           </button>
           <button
             className={submitBlocked ? 'btn' : 'btn btn-primary'}
             type="button"
             aria-disabled={submitBlocked}
-            title={dirty ? undefined : '没有待提交的改动'}
+            title={dirty ? undefined : '没有要保存的改动'}
             onClick={() => {
               if (submitBlocked) return;
               void (document === null ? saveBlock() : saveDocument());
             }}
             data-testid="memory-submit"
           >
-            提交
+            保存
           </button>
         </div>
       </header>
@@ -973,7 +973,7 @@ export function MemoryPage({
               state={tools}
               onSuggest={(text, label) => {
                 startNewBlock(label, text);
-                setNotice('已把建议填进新记忆，确认后点提交');
+                setNotice('已把建议填进新记忆，确认后点「保存」');
               }}
             />
           ) : null}
@@ -999,7 +999,7 @@ export function MemoryPage({
               <textarea
                 ref={editorRef}
                 className="memory-editor-input"
-                aria-label="Markdown 正文"
+                aria-label="正文内容"
                 data-testid="memory-doc-content"
                 value={currentContent}
                 onChange={(event) => setCurrentContent(event.target.value)}
@@ -1010,7 +1010,7 @@ export function MemoryPage({
                     {lineCount} 行
                   </span>
                   {' · '}
-                  {dirty ? '有改动还没提交' : '没有待提交的改动'}
+                  {dirty ? '有改动还没保存' : '没有要保存的改动'}
                 </span>
                 <span role="status" data-testid="memory-notice">
                   {busy ? '正在写回…' : notice}
@@ -1032,7 +1032,7 @@ export function MemoryPage({
           <span className="rail-icon" aria-hidden="true">
             <Icon name="list" />
           </span>
-          <span className="rail-text">容量与搜索</span>
+          <span className="rail-text">篇幅与搜索</span>
         </button>
         <div
           className="memory-page-overlay"
@@ -1043,9 +1043,9 @@ export function MemoryPage({
           id="memory-page-right"
           className="memory-page-right"
           data-open={sideOpen ? 'true' : 'false'}
-          aria-label="容量与搜索"
+          aria-label="篇幅与搜索"
         >
-          <div className="memory-side-title">容量</div>
+          <div className="memory-side-title">篇幅</div>
           {draft === null ? (
             <p className="memory-empty-line">—</p>
           ) : (
@@ -1112,7 +1112,7 @@ export function MemoryPage({
               </li>
             ))}
           </ul>
-          <div className="memory-side-title">改动日志</div>
+          <div className="memory-side-title">修改记录</div>
           {changes.length === 0 ? (
             <p className="memory-empty-line">
               {currentBlock === undefined ? '选一块记忆看它改过几次' : '还没有改动'}

@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from 'react';
+import { messageOf } from '@host';
 
 /** 外壳回的一题进度：只给人看的几项，没有提示词和回答正文。 */
 interface GeminiJobLine {
@@ -42,6 +43,7 @@ function lastJob(raw: unknown): GeminiJobLine | null {
 export function GeminiWeb({ highlighted }: { readonly highlighted: boolean }) {
   const [job, setJob] = useState<GeminiJobLine | null>(null);
   const [problem, setProblem] = useState('');
+  const [opening, setOpening] = useState(false);
   const labelId = useId();
 
   useEffect(() => {
@@ -52,7 +54,9 @@ export function GeminiWeb({ highlighted }: { readonly highlighted: boolean }) {
         .then((raw) => {
           if (alive) setJob(lastJob(raw));
         })
-        .catch(() => undefined);
+        .catch((error: unknown) => {
+          if (alive) setProblem(`进度没读到：${messageOf(error)}`);
+        });
     };
     load();
     const timer = window.setInterval(load, REFRESH_MS);
@@ -64,9 +68,13 @@ export function GeminiWeb({ highlighted }: { readonly highlighted: boolean }) {
 
   function open(): void {
     setProblem('');
-    window.fengApp.geminiCommand('open').catch((error: unknown) => {
-      setProblem(error instanceof Error ? error.message : String(error));
-    });
+    setOpening(true);
+    window.fengApp
+      .geminiCommand('open')
+      .catch((error: unknown) => {
+        setProblem(`没打开：${messageOf(error)}`);
+      })
+      .finally(() => setOpening(false));
   }
 
   return (
@@ -84,13 +92,19 @@ export function GeminiWeb({ highlighted }: { readonly highlighted: boolean }) {
         </p>
         {problem === '' ? null : (
           <p className="settings-field-error" role="alert">
-            没打开：{problem}
+            {problem}
           </p>
         )}
       </div>
       <div className="settings-field-control">
-        <button type="button" className="btn" aria-describedby={labelId} onClick={open}>
-          打开窗口
+        <button
+          type="button"
+          className="btn"
+          aria-describedby={labelId}
+          disabled={opening}
+          onClick={open}
+        >
+          {opening ? '正在打开…' : '打开窗口'}
         </button>
       </div>
     </div>

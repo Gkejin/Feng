@@ -5,6 +5,7 @@ import {
   dayLabel,
   elapsed,
   memberColor,
+  messageOf,
   sealText,
   senderNameParts,
   shortName,
@@ -78,5 +79,25 @@ describe('时间线左栏的短名字', () => {
         .map((p) => p.text)
         .join(''),
     ).toBe('AlexandriaMontgomery');
+  });
+});
+
+describe('messageOf', () => {
+  it('去掉主进程通道名前缀，中文原话照留', () => {
+    expect(messageOf(new Error("Error invoking remote method 'x': Error: 没存上"))).toBe('没存上');
+  });
+  it('常见英文系统报错换成人话', () => {
+    expect(messageOf(new Error("ENOENT: no such file or directory, open 'a'"))).toBe(
+      '找不到这个文件或文件夹',
+    );
+    expect(messageOf(new Error('EPERM: operation not permitted'))).toBe('没有权限打开它');
+    expect(
+      messageOf(
+        new Error("Error invoking remote method 'x': Error: No handler registered for 'x'"),
+      ),
+    ).toBe('风的后台还没准备好，稍后再试');
+  });
+  it('认不出的英文原样留着，方便照原文报问题', () => {
+    expect(messageOf('something odd')).toBe('something odd');
   });
 });

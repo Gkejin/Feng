@@ -1,5 +1,6 @@
 import { parseMemberFengStateEvent, type FengMcpServer } from '@feng/contracts';
 import { useEffect, useId, useState } from 'react';
+import { messageOf } from '@host';
 import './feng-mcp.css';
 
 /** 插件迟迟不回话就算读不到。 */
@@ -12,10 +13,6 @@ type McpState =
   | { readonly kind: 'loading' }
   | { readonly kind: 'failed'; readonly reason: string }
   | { readonly kind: 'ready'; readonly servers: readonly FengMcpServer[] };
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 /**
  * 成员组风那一块里的「外部工具」：风根目录 MCP服务器.json 里列的每一台一个开关，
@@ -80,7 +77,11 @@ export function FengMcp({ highlighted }: { readonly highlighted: boolean }) {
         <p className="settings-field-description">
           {state.kind === 'failed'
             ? `现在读不到：${state.reason}`
-            : '开启后风才会用这些工具，从下一件任务起生效'}
+            : state.kind === 'loading'
+              ? '正在读…'
+              : state.servers.length === 0
+                ? '还没有接入外部工具'
+                : '开启后风才会用这些工具，从下一件任务起生效'}
         </p>
         {problem === '' ? null : (
           <p className="settings-field-error" role="alert">

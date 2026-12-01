@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { THEME_CUSTOM_SETTING_KEY, type UserThemeView } from '@feng/contracts';
+import { messageOf } from '@host';
 
 /** 选着自己的主题时多久重读一次：风或用户改了主题文件，几秒内换上，不用重启。 */
 const REFRESH_MS = 4_000;
@@ -7,14 +8,19 @@ const REFRESH_MS = 4_000;
 /** 主题文件夹里的主题：打开时问一次，之后定时再问。 */
 export function useUserThemes(active = true): {
   themes: readonly UserThemeView[];
+  readError: string;
   refresh: () => void;
 } {
   const [themes, setThemes] = useState<readonly UserThemeView[]>([]);
+  const [readError, setReadError] = useState('');
   const refresh = useCallback(() => {
     window.fengApp
       .listUserThemes()
-      .then(setThemes)
-      .catch(() => undefined);
+      .then((list) => {
+        setThemes(list);
+        setReadError('');
+      })
+      .catch((error: unknown) => setReadError(`主题文件夹没读到：${messageOf(error)}`));
   }, []);
   useEffect(() => {
     if (!active) return;
@@ -22,7 +28,7 @@ export function useUserThemes(active = true): {
     const timer = window.setInterval(refresh, REFRESH_MS);
     return () => window.clearInterval(timer);
   }, [active, refresh]);
-  return { themes, refresh };
+  return { themes, readError, refresh };
 }
 
 /**
@@ -82,7 +88,7 @@ export function UserThemeField({
   readonly values: Readonly<Record<string, unknown>>;
   readonly onChange: (values: Readonly<Record<string, unknown>>) => void;
 }) {
-  const { themes } = useUserThemes();
+  const { themes, readError } = useUserThemes();
   const selected =
     typeof values[THEME_CUSTOM_SETTING_KEY] === 'string' ? values[THEME_CUSTOM_SETTING_KEY] : '';
   const usable = themes.filter((theme) => theme.css !== undefined);
@@ -106,9 +112,11 @@ export function UserThemeField({
           自己的主题
         </label>
         <p className="settings-field-description">
-          {usable.length === 0
-            ? '主题文件夹里还没有能用的主题，放进去几秒内这里就能选。'
-            : '盖在上面选的主题上，只改你写了的颜色；主题文件改了几秒内换上。'}
+          {readError !== ''
+            ? readError
+            : usable.length === 0
+              ? '主题文件夹里还没有能用的主题，放进去几秒内这里就能选。'
+              : '盖在上面选的主题上，只改你写了的颜色；主题文件改了几秒内换上。'}
         </p>
         {missing ? (
           <p className="field-error" role="alert">

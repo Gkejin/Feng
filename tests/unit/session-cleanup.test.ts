@@ -203,10 +203,12 @@ describe('辅助蜂群会话清理插件后端', () => {
       timedOut: false,
     });
     expect((await broken.dispatch({ op: 'list' }))['message']).toBe(
-      '清理脚本没跑成：Error: Cannot find module x',
+      '自动清理没能完成（原因：Error: Cannot find module x）',
     );
     const slow = makeHarness(settings, () => '', { stderr: '', exitCode: -1, timedOut: true });
-    expect((await slow.dispatch({ op: 'list' }))['message']).toBe('清理脚本没跑成：30 秒没跑完');
+    expect((await slow.dispatch({ op: 'list' }))['message']).toBe(
+      '自动清理没能完成（原因：30 秒没跑完）',
+    );
   });
 
   it('没设置脚本位置时提示，不跑执行器', async () => {

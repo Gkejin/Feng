@@ -118,7 +118,7 @@ export function PathLink({
             className="path-menu-item"
             onClick={choose(() => void navigator.clipboard?.writeText(path).catch(() => undefined))}
           >
-            复制路径
+            复制位置
           </button>
         </Popover.Content>
       </Popover.Portal>

@@ -367,7 +367,9 @@ export async function mergeWorktree(options) {
   const { repoPath, targetBranch, branch, taskId } = options;
   const activeBranch = await currentBranch(repoPath);
   if (activeBranch !== targetBranch) {
-    throw new Error(`主仓库当前分支是 ${activeBranch}，不是目标分支 ${targetBranch}，拒绝合并`);
+    throw new Error(
+      `主仓库当前分支是 ${activeBranch}，不是原项目要并回的分支 ${targetBranch}，这次不并回`,
+    );
   }
   const changes = await workingTreeChanges(repoPath);
   if (changes.length > 0) {
@@ -375,7 +377,9 @@ export async function mergeWorktree(options) {
       .slice(0, 10)
       .map((line) => `  ${line}`)
       .join('\n');
-    throw new Error(`主仓库工作区不干净，拒绝合并；未提交文件（前 10 个）：\n${firstTen}`);
+    throw new Error(
+      `原项目里还有没存进版本记录的改动，这次不并回；这些文件（前 10 个）：\n${firstTen}`,
+    );
   }
   const preMergeHead = await gitHead(repoPath);
   await runGit(['merge', '--no-ff', '-m', `合并 ${taskId}`, branch], { cwd: repoPath });
@@ -399,18 +403,20 @@ export async function undoMerge(options) {
     now < mergedAt ||
     now - mergedAt > UNDO_WINDOW_MS
   ) {
-    throw new Error('已过合并后 24 小时撤销窗口，拒绝撤销');
+    throw new Error('已过并回后 24 小时的撤销期，拒绝撤销');
   }
   if (typeof preMergeHead !== 'string' || preMergeHead === '') {
-    throw new Error('缺少合并前 HEAD，拒绝撤销');
+    throw new Error('缺少并回前的版本记录，拒绝撤销');
   }
   const activeBranch = await currentBranch(repoPath);
   if (activeBranch !== targetBranch) {
-    throw new Error(`主仓库当前分支是 ${activeBranch}，不是目标分支 ${targetBranch}，拒绝撤销`);
+    throw new Error(
+      `主仓库当前分支是 ${activeBranch}，不是原项目要并回的分支 ${targetBranch}，拒绝撤销`,
+    );
   }
   const head = await gitHead(repoPath);
   if (typeof mergedCommit !== 'string' || mergedCommit === '' || head !== mergedCommit) {
-    throw new Error('目标分支在合并后已有新提交，拒绝撤销');
+    throw new Error('原项目在并回后已有新的版本记录，拒绝撤销');
   }
   await runGit(['reset', '--keep', preMergeHead], { cwd: repoPath });
   return { head: await gitHead(repoPath) };

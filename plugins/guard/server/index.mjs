@@ -54,9 +54,11 @@ function cardFor(hit, action) {
     paths: hit.paths,
     workCopy: action.workCopy || '工作副本',
     reversible: hit.category === 'push' || hit.category === 'config' ? true : false,
-    why: `闸门命中${hit.rule}，不能在成员侧静默执行。`,
-    ifNot: hardDelete ? '不改路径直接执行可能造成不可逆后果。' : '不先拦下可能越出任务卡授权范围。',
-    alternative: '改用工作副本内、已列入白名单的最小路径再试。',
+    why: `这项操作触发了安全提醒（规则：${hit.rule}），需要你确认后才能继续，不能由群成员悄悄执行。`,
+    ifNot: hardDelete
+      ? '不换位置直接执行，改动可能收不回来。'
+      : '不先拦下，可能超出这次任务允许的范围。',
+    alternative: '请改在工作副本里允许操作的最小范围内再试。',
   };
 }
 

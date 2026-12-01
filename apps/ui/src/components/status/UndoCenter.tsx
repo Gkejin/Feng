@@ -41,8 +41,13 @@ export function UndoCenter() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState('');
 
+  // 还没读回来时不说「没有」；读的时候刷新按钮先灰掉，免得连点重复读。
+  const [refreshing, setRefreshing] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+
   const refresh = useCallback(async (): Promise<void> => {
     setError('');
+    setRefreshing(true);
     try {
       await window.fengApp.memoryCommand({ op: 'undoHistory' });
     } catch {
@@ -51,8 +56,10 @@ export function UndoCenter() {
     try {
       await window.fengApp.worktreesCommand({ op: 'undoHistory' });
     } catch {
-      setError('工作副本撤回清单没读到，请稍后重试');
+      setError('工作副本的撤回清单没读到，请稍后重试');
     }
+    setRefreshing(false);
+    setLoaded(true);
   }, []);
 
   useEffect(() => {
@@ -113,7 +120,7 @@ export function UndoCenter() {
       setNotice('撤销请求已送出；危险档要等任务清单批准后才真正执行');
       await refresh();
     } catch {
-      setError('这条工作副本改动没撤成，请重试');
+      setError('这条工作副本的改动没撤回成功，请重试');
     } finally {
       setBusy('');
     }
@@ -127,7 +134,7 @@ export function UndoCenter() {
     try {
       await window.fengApp.worktreesCommand({ op: 'previewUndoCheckpoint', id: item.id });
     } catch {
-      setError('检查点预览没读到，请重试');
+      setError('恢复点预览没读到，请重试');
     } finally {
       setBusy('');
     }
@@ -147,7 +154,7 @@ export function UndoCenter() {
       setUndoPreview(null);
       await refresh();
     } catch {
-      setError('检查点撤销没成，请重试');
+      setError('没能回到这个恢复点，请重试');
     } finally {
       setBusy('');
     }
@@ -204,9 +211,9 @@ export function UndoCenter() {
   return (
     <section className="undo-center" data-testid="undo-center">
       <div className="undo-toolbar">
-        <p>这里列出工作副本动作和检查点；过期、冲突或不可撤回的动作不会强行执行。</p>
-        <button className="ctl" type="button" onClick={() => void refresh()}>
-          刷新
+        <p>这里列出工作副本的操作和恢复点；已过期、有改动重叠或无法撤回的操作不会强行执行。</p>
+        <button className="ctl" type="button" disabled={refreshing} onClick={() => void refresh()}>
+          {refreshing ? '正在刷新…' : '刷新'}
         </button>
       </div>
       {error !== '' ? (
@@ -271,7 +278,7 @@ export function UndoCenter() {
       </div>
       <h3>工作副本动作</h3>
       {filteredUndo.length === 0 ? (
-        <p className="undo-empty">没有符合筛选条件的工作副本动作。</p>
+        <p className="undo-empty">{loaded ? '没有符合筛选条件的工作副本操作。' : '正在读…'}</p>
       ) : null}
       <ul className="undo-list worktree-undo-list">
         {filteredUndo.map((item) => {
@@ -325,7 +332,7 @@ export function UndoCenter() {
                       disabled={selectedUndo !== item.id || busy !== ''}
                       onClick={() => void undoWorktree(item)}
                     >
-                      {busy === item.id ? '撤销中…' : '撤销（需审批）'}
+                      {busy === item.id ? '正在撤回…' : '撤销（需审批）'}
                     </button>
                   </>
                 ) : (
@@ -336,10 +343,10 @@ export function UndoCenter() {
           );
         })}
       </ul>
-      <h3>检查点</h3>
+      <h3>恢复点</h3>
       <p className="undo-empty">选一个点预览；确认后会把该点之后的步骤一起撤回去。</p>
       {filteredCheckpoints.length === 0 ? (
-        <p className="undo-empty">没有符合筛选条件的检查点。</p>
+        <p className="undo-empty">{loaded ? '没有符合筛选条件的恢复点。' : '正在读…'}</p>
       ) : null}
       <ul className="undo-list worktree-checkpoint-list" data-testid="worktree-checkpoint-list">
         {filteredCheckpoints.map((item) => {
@@ -378,7 +385,7 @@ export function UndoCenter() {
       </ul>
       {undoPreview !== null ? (
         <section className="undo-checkpoint-preview" data-testid="worktree-undo-preview">
-          <h4>回到检查点会撤这些文件</h4>
+          <h4>回到这个恢复点会撤回这些文件的改动</h4>
           <p>
             {undoPreview.label} · {undoPreview.memberId} · 任务 {undoPreview.taskId}
           </p>
@@ -407,7 +414,7 @@ export function UndoCenter() {
                 disabled={busy !== '' || undoPreview.blocked}
                 onClick={() => void undoCheckpoint(undoPreview)}
               >
-                {busy === undoPreview.checkpointId ? '撤销中…' : '确认回到检查点（需审批）'}
+                {busy === undoPreview.checkpointId ? '正在撤回…' : '确认回到恢复点（要你批准）'}
               </button>
             </>
           )}

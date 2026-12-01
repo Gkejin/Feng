@@ -98,3 +98,17 @@ it('dist 下的运行产物变动也会回报', async () => {
 
   await reloader.close();
 });
+
+it('插件依赖目录里的改动不看：node_modules 底下的 server 文件不触发热重载', async () => {
+  const dep = join(pluginsDir, 'sample-panel', 'node_modules', 'some-lib', 'server');
+  await mkdir(dep, { recursive: true });
+  const onChange = vi.fn();
+  const reloader = createHotReloader({ pluginsDir, onPluginChanged: onChange });
+  await reloader.ready;
+
+  await writeFile(join(dep, 'index.mjs'), 'export {};\n');
+  await new Promise<void>((resolve) => setTimeout(resolve, 400));
+  expect(onChange).not.toHaveBeenCalled();
+
+  await reloader.close();
+});

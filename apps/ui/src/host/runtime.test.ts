@@ -180,7 +180,7 @@ describe('界面插件只拿清单声明过的命令能力', () => {
       await settle();
       await expect(
         received?.testing.command('resolveDecision', { decisionId: 'd-1', optionId: 'a' }),
-      ).rejects.toThrow('宿主命令通道不可用');
+      ).rejects.toThrow('风的后台服务暂时无法响应操作');
       expect(hook).not.toHaveBeenCalled();
     } finally {
       stop();

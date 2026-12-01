@@ -61,7 +61,7 @@ export default async function apply(ctx, resources) {
   const declarations = isDevMode() ? DECLARATIONS : [];
   for (const declaration of declarations) {
     if (parseIframePanelDeclaration(declaration) === null) {
-      throw new Error(`插件 ui-frame 的落点声明不合法：${declaration.id}`);
+      throw new Error(`这个扩展的界面位置配置不对，暂时无法显示（编号：${declaration.id}）`);
     }
   }
   const sorted = [...declarations].sort((left, right) => left.order - right.order);

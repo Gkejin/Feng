@@ -88,7 +88,7 @@ export function ChatSheet() {
               </button>
             </>
           ) : (
-            <p className="flow-hint">正在连上基座…</p>
+            <p className="flow-hint">正在连接风的后台服务…</p>
           )}
         </div>
       </>

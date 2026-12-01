@@ -1,4 +1,4 @@
-import { Dialog } from '@host';
+import { Dialog, messageOf } from '@host';
 import { parseDispatchRulesStateEvent } from '@feng/contracts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './dispatch-rules.css';
@@ -194,10 +194,6 @@ function toBackend(rules: Rules): Record<string, unknown> {
   };
 }
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 function useDispatchRules() {
   const [rules, setRules] = useState<Rules>(EMPTY_RULES);
   const [loaded, setLoaded] = useState(false);
@@ -307,7 +303,7 @@ export function DispatchRules() {
         <div className="settings-field-text">
           <span className="settings-field-label">先派给谁、用哪个模型</span>
           <p className="settings-field-description">
-            按任务标签挑成员，再按成员和标签选模型；每次派活前先预检
+            {state.loaded ? '按任务标签挑成员，再按成员和标签选模型；每次派活前先预检' : '正在读…'}
           </p>
           {state.problem === '' ? null : (
             <p className="settings-field-error" role="alert">

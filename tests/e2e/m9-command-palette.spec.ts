@@ -58,10 +58,18 @@ test('S29 命令面板：结果条数变化时输入框顶边不动', async () =
 
     await openPalette(page);
     const input = page.getByRole('combobox', { name: '搜命令' });
-    // 等入场动效落定再量，免得把 200ms 的缩放当成位移。
-    await page.waitForTimeout(250);
     const inputTop = (): Promise<number> =>
       input.evaluate((element) => element.getBoundingClientRect().top);
+    // 等入场动效落定再量（连着两次量到同一个值才算停）：机器忙时 200ms 的缩放会拖长，固定等 250ms 不够。
+    let previous = Number.NaN;
+    await expect
+      .poll(async () => {
+        const now = await inputTop();
+        const settled = Math.abs(now - previous) < 0.5;
+        previous = now;
+        return settled;
+      })
+      .toBe(true);
     const initial = await inputTop();
     // 800 高窗口的五分之一是 160px，输入框就在它下面一点。
     expect(initial).toBeGreaterThan(160);

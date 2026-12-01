@@ -4,7 +4,7 @@
  */
 export class HostCommandUnavailableError extends Error {
   constructor() {
-    super('宿主命令通道不可用');
+    super('风的后台服务暂时无法响应操作');
     this.name = 'HostCommandUnavailableError';
   }
 }

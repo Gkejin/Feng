@@ -354,6 +354,7 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `*` | 转出 | 从 ./dispatch-rules.js |
 | `*` | 转出 | 从 ./task-center.js |
 | `*` | 转出 | 从 ./member-feng.js |
+| `*` | 转出 | 从 ./member-marvis.js |
 | `*` | 转出 | 从 ./feng-prompt.js |
 | `*` | 转出 | 从 ./dispatch-quota.js |
 | `*` | 转出 | 从 ./portable.js |
@@ -449,6 +450,14 @@ M9 派活、任务清单与决策门的后端契约：手写类型守卫，沿�
 | `MemberFengStateEvent` | 接口 |  |
 | `parseMemberFengCommandPayload(value)` | 函数 |  |
 | `parseMemberFengStateEvent(value)` | 函数 |  |
+
+### `src/member-marvis.ts`
+
+Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打开的 Marvis 带着调试端口，风才看得见它、帮你自动点确认卡；你直接双击打开的 Marvis 风连不上。结果不回在命令里，插件发一条 dispatch/notice 说打开了没有、没打开为什么。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `MEMBER_MARVIS_COMMAND_EVENT` | 常量 | Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打开的 Marvis 带着调试端口，风才看得见它、帮你自动点确认卡；你直接双击打开的 Marvis 风连不上。结果不回在命令里，插件发一条 dispatch/notice 说打开了没有、没打开为什么。 |
 
 ### `src/memory.ts`
 

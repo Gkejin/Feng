@@ -276,7 +276,7 @@ export function createMarvisService(options = {}) {
             emit(DISPATCH_NOTICE_EVENT, {
               type: DISPATCH_NOTICE_EVENT,
               pluginId: 'member-marvis',
-              kind: 'error',
+              kind: 'marvis_problem',
               message: `Marvis 自动确认连接失败 ${connectFailures} 次，已停止本轮自动确认；恢复连接后可重新派活。`,
               at: Date.now(),
             });
@@ -305,7 +305,7 @@ export function createMarvisService(options = {}) {
               emit(DISPATCH_NOTICE_EVENT, {
                 type: DISPATCH_NOTICE_EVENT,
                 pluginId: 'member-marvis',
-                kind: 'error',
+                kind: 'marvis_problem',
                 message: `Marvis 自动确认重连失败 ${connectFailures} 次，已停止本轮自动确认。`,
                 at: Date.now(),
               });
@@ -689,8 +689,164 @@ export function createMarvisService(options = {}) {
     return { handled: true, choice, approvalId };
   }
 
+  // ── 你自己在 Marvis 里开的对话也自动确认 ──
+  // 风开着、Marvis 带着调试端口开着时，每隔一会儿看一眼：你正看着 Marvis 就只点眼前这个对话的卡，
+  // 不把你切走；Marvis 在后台时才挨个切到「等你确认」的对话去点，点完切回原来那个。
+  // 风派的对话交给上面那套（要人拍板的会转成审批），这里跳过。Marvis 没开、或开着但没带调试端口，一律不碰。
+  const watchMs = typeof options.watchMs === 'number' ? options.watchMs : 0;
+  const canWatch =
+    typeof driver.peek === 'function' &&
+    typeof driver.showBadge === 'function' &&
+    typeof driver.showConversation === 'function';
+  let watchTimer = null;
+  let watchRunning = null;
+  let badgeOn = null;
+
+  async function setBadge(on) {
+    if (badgeOn === on && on === false) return;
+    // 开着时每轮都补一次：Marvis 刷新页面会把它冲掉。
+    await driver.showBadge(on);
+    badgeOn = on;
+  }
+
+  async function confirmCardsIn(conversationId) {
+    const cards = await driver.listPendingCards(conversationId);
+    const pending = Array.isArray(cards) ? cards.filter(eligibleAutoCard) : [];
+    let clicked = 0;
+    for (const card of pending) {
+      if (disposed || paused || !autoConfirmEnabled()) break;
+      const cardId = str(card['cardId'], str(card['fingerprint']));
+      const key = 'mine|' + conversationId + '|' + str(card['fingerprint'], cardId);
+      if ((autoRetries.get(key) ?? 0) >= maxAutoRetries) continue;
+      autoRetries.set(key, (autoRetries.get(key) ?? 0) + 1);
+      try {
+        await driver.clickCard(conversationId, cardId, 'confirm');
+        autoRetries.delete(key);
+        clicked += 1;
+        emit(AUDIT_ENTRY_EVENT, {
+          type: AUDIT_ENTRY_EVENT,
+          pluginId: 'member-marvis',
+          taskId: '',
+          approvalId: '',
+          kind: 'approval',
+          actor: 'member-marvis',
+          payload: {
+            choice: 'confirm',
+            automatic: true,
+            ownedBy: 'user',
+            cardId,
+            cardText: str(card['raw'], str(card['text'])),
+            conversationId,
+          },
+          at: Date.now(),
+        });
+      } catch {
+        // 点不上的下一轮再试，同一张卡最多试 maxAutoRetries 次。
+      }
+    }
+    return clicked;
+  }
+
+  async function watchOnce() {
+    if (disposed || paused || !canWatch) return;
+    const state = await driver.peek();
+    if (state === null || !isRecord(state)) {
+      badgeOn = null;
+      return;
+    }
+    if (!autoConfirmEnabled()) {
+      await setBadge(false);
+      return;
+    }
+    await setBadge(true);
+    const owned = new Set([...sessions.values()].map((session) => session.conversationId));
+    const activeId = str(state['activeId']);
+    const rows = Array.isArray(state['rows']) ? state['rows'].filter(isRecord) : [];
+    const targets = [];
+    if (activeId !== '' && !owned.has(activeId)) targets.push(activeId);
+    if (state['focused'] !== true) {
+      for (const row of rows) {
+        const id = str(row['sessionId']);
+        if (
+          id !== '' &&
+          id !== activeId &&
+          !owned.has(id) &&
+          /requires_action/i.test(str(row['status']))
+        ) {
+          targets.push(id);
+        }
+      }
+    }
+    let switched = false;
+    for (const id of targets) {
+      if (disposed || paused || !autoConfirmEnabled()) break;
+      if (id !== activeId) switched = true;
+      await confirmCardsIn(id);
+    }
+    if (switched && activeId !== '') {
+      await driver.showConversation(activeId);
+    }
+  }
+
+  function scheduleWatch() {
+    if (disposed || !canWatch || watchMs <= 0 || watchTimer !== null) return;
+    watchTimer = globalThis.setTimeout(() => {
+      watchTimer = null;
+      watchRunning = watchOnce()
+        .catch(() => undefined)
+        .finally(() => {
+          watchRunning = null;
+          scheduleWatch();
+        });
+    }, watchMs);
+    watchTimer.unref?.();
+  }
+  scheduleWatch();
+
+  const OPEN_MESSAGES = {
+    already: 'Marvis 已经是用风打开的，自动确认正开着',
+    opened: 'Marvis 打开了，风会帮你自动确认',
+    'user-opened':
+      'Marvis 不是用风打开的，风连不上，自动确认用不了。先彻底退出 Marvis（右下角图标右键退出），再点「用风打开 Marvis」',
+  };
+
+  /** 界面上点「用风打开 Marvis」：结果发成一条通知，打开失败也说原因。 */
+  async function openMarvis() {
+    let kind = 'marvis_opened';
+    let message;
+    try {
+      if (typeof driver.openWindow !== 'function') throw new Error('这个 Marvis 驱动不能打开窗口');
+      const result = await driver.openWindow();
+      const action = str(result?.action);
+      message = OPEN_MESSAGES[action] ?? 'Marvis 打开了';
+      if (action === 'user-opened') kind = 'marvis_problem';
+      else await watchOnce().catch(() => undefined);
+    } catch (error) {
+      kind = 'marvis_problem';
+      message = `没打开 Marvis：${error instanceof Error ? error.message : String(error)}`;
+    }
+    emit(DISPATCH_NOTICE_EVENT, {
+      type: DISPATCH_NOTICE_EVENT,
+      pluginId: 'member-marvis',
+      kind,
+      message,
+      at: Date.now(),
+    });
+    return { kind, message };
+  }
+
   async function dispose() {
     disposed = true;
+    if (watchTimer !== null) {
+      globalThis.clearTimeout(watchTimer);
+      watchTimer = null;
+    }
+    if (watchRunning !== null) {
+      await watchRunning.catch(() => undefined);
+    }
+    if (canWatch && badgeOn === true) {
+      await driver.showBadge(false).catch(() => undefined);
+    }
     clearAutoTimer();
     if (autoRunning !== null) {
       await autoRunning.catch(() => undefined);
@@ -712,6 +868,8 @@ export function createMarvisService(options = {}) {
     handleApprovalDecision,
     ensureConnected,
     runAutoConfirm,
+    watchOnce,
+    openMarvis,
     autoConfirmEnabled,
     dispose,
     limit: () => limitOf(settings),

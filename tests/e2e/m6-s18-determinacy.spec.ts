@@ -126,7 +126,7 @@ test('S18 没成那一步：改这一步再跑的浮层和表单', async () => {
       await expect(popover).toBeVisible();
     };
     await open();
-    for (const label of ['换个路径', '换个参数', '只动这几个文件']) {
+    for (const label of ['换个位置', '换个参数', '只动这几个文件']) {
       await expect(popover.getByRole('button', { name: label })).toBeVisible();
     }
     await reviewShots({

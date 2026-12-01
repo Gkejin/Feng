@@ -567,7 +567,7 @@ test('M7 审批签条：影响范围、删除二次确认、改一步三选项�
     await expect(first).not.toContainText('删了就找不回来');
 
     const cases = [
-      { label: '换个路径', result: 'C:\\work\\copy\\safe.txt' },
+      { label: '换个位置', result: 'C:\\work\\copy\\safe.txt' },
       { label: '换个参数', result: 'rm -rf build --dry-run' },
       { label: '只动这几个文件', result: '缩小到指定文件' },
     ];
@@ -595,7 +595,7 @@ test('M7 审批签条：影响范围、删除二次确认、改一步三选项�
       }
       await popover.getByRole('button', { name: item.label }).click();
       await expect(popover.getByText('这次先不批，成员按你改的重新申请，还要你批')).toBeVisible();
-      if (item.label === '换个路径') {
+      if (item.label === '换个位置') {
         const input = popover.getByRole('textbox', { name: '新的路径' });
         await expect(input).toHaveValue('C:\\work\\copy\\build');
         await input.fill('C:\\work\\copy\\safe.txt');
@@ -622,7 +622,7 @@ test('M7 审批签条：影响范围、删除二次确认、改一步三选项�
       await expect
         .poll(async () => {
           const card = await cardForId(id);
-          if (item.label === '换个路径') return card?.paths.join('、');
+          if (item.label === '换个位置') return card?.paths.join('、');
           if (item.label === '换个参数') return card?.command;
           return card?.edit?.option;
         })

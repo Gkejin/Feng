@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { messageOf } from '@host';
 import { KnowledgeAsk } from './KnowledgeAsk';
 import './knowledge-center.css';
 
@@ -96,6 +97,9 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
   const [style, setStyle] = useState('');
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState('');
+  // 分清「还没读过」和「读了但是空的」，空列表才说得出该怎么办。
+  const [notesScanned, setNotesScanned] = useState(false);
+  const [imagesSearched, setImagesSearched] = useState(false);
   /** 正在看的那篇；null 是在看全部笔记的列表。 */
   const [openId, setOpenId] = useState<string | null>(null);
   /** 从哪几篇一路点过来的，「返回」按这个往回走。 */
@@ -104,40 +108,54 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
   const [relatedError, setRelatedError] = useState('');
 
   useEffect(() => {
-    void window.fengApp.getSettings().then((view) => {
-      const value = view.values['knowledge.directory'];
-      if (typeof value === 'string') setDirectory(value);
-    });
+    void window.fengApp
+      .getSettings()
+      .then((view) => {
+        const value = view.values['knowledge.directory'];
+        if (typeof value === 'string') setDirectory(value);
+      })
+      .catch((error: unknown) => {
+        setNotice(`没读到资料文件夹的设置：${messageOf(error)}`);
+      });
   }, []);
 
-  const scanNotes = useCallback(async (): Promise<void> => {
-    if (directory === '') return;
-    setLoading(true);
-    setNotice('');
-    try {
-      await window.fengApp.patchSettings({ 'knowledge.directory': directory });
-      const result = (await window.fengApp.knowledgeCommand({ op: 'graph', directory })) as {
-        nodes: NoteNode[];
-        links: NoteLink[];
-      };
-      setNodes(result.nodes);
-      setLinks(result.links);
-      // 篇数和连接数上面那行已经写着，这里只说做完了。
-      setNotice('资料刷新好了');
-    } catch {
-      setNotice('笔记扫描没做成，请检查目录和读取权限');
-    } finally {
-      setLoading(false);
-    }
-  }, [directory]);
+  const scanNotes = useCallback(
+    async (dir: string = directory): Promise<void> => {
+      if (dir === '') return;
+      setLoading(true);
+      setNotice('');
+      try {
+        await window.fengApp.patchSettings({ 'knowledge.directory': dir });
+        const result = (await window.fengApp.knowledgeCommand({ op: 'graph', directory: dir })) as {
+          nodes: NoteNode[];
+          links: NoteLink[];
+        };
+        setNodes(result.nodes);
+        setLinks(result.links);
+        setNotesScanned(true);
+        // 篇数和连接数上面那行已经写着，这里只说做完了。
+        setNotice('资料刷新好了');
+      } catch {
+        setNotice('没能扫描到笔记，请检查文件夹位置是否正确，以及风是否有权限打开它');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [directory],
+  );
 
-  // 用系统窗口选文件夹，选好就记下来；扫描仍由「刷新资料」触发，和手改路径走同一条路。
+  // 用系统窗口选文件夹，选好就记下来并当场读进来，不用再点一次「刷新资料」。
   const pickDirectory = async (): Promise<void> => {
-    const chosen = await window.fengApp.pickFolder('选放资料的文件夹');
+    let chosen: string;
+    try {
+      chosen = await window.fengApp.pickFolder('选放资料的文件夹');
+    } catch (error: unknown) {
+      setNotice(`没打开选文件夹的窗口：${messageOf(error)}`);
+      return;
+    }
     if (chosen === '') return;
     setDirectory(chosen);
-    await window.fengApp.patchSettings({ 'knowledge.directory': chosen });
-    setNotice('选好了，点「刷新资料」读进来');
+    await scanNotes(chosen);
   };
 
   const scanImages = useCallback(async (): Promise<void> => {
@@ -154,9 +172,10 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
         style,
       })) as ImageRow[];
       setImages(result);
+      setImagesSearched(true);
       setNotice(`找到 ${result.length} 个图片和设计稿`);
     } catch {
-      setNotice('图片扫描没做成，请检查目录和读取权限');
+      setNotice('没能扫描到图片，请检查文件夹位置是否正确，以及风是否有权限打开它');
     } finally {
       setLoading(false);
     }
@@ -230,6 +249,20 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
 
   const openNode = openId === null ? undefined : nodes.find((node) => node.id === openId);
 
+  const notesEmptyText =
+    directory === ''
+      ? '先在上面选一个放资料的文件夹'
+      : !notesScanned
+        ? '点「刷新资料」把这个文件夹读进来'
+        : nodes.length === 0
+          ? '这个文件夹里还没有 .md 资料'
+          : `没找到含「${query.trim()}」的资料`;
+  const imagesEmptyText =
+    directory === ''
+      ? '先在上面选一个放资料的文件夹'
+      : !imagesSearched
+        ? '点「搜索图片」列出这个文件夹里的图片和设计稿'
+        : '没找到符合条件的图片，换个关键词、颜色或风格再试';
   const visibleNodes = nodes.filter((node) => {
     const needle = query.trim().toLocaleLowerCase();
     return needle === '' || `${node.title}\n${node.text}`.toLocaleLowerCase().includes(needle);
@@ -244,7 +277,12 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
           <span className="knowledge-directory-name" title={directory} data-path={directory}>
             {directory === '' ? '还没选文件夹' : folderName(directory)}
           </span>
-          <button type="button" className="ctl" onClick={() => void pickDirectory()}>
+          <button
+            type="button"
+            className="ctl"
+            disabled={loading}
+            onClick={() => void pickDirectory()}
+          >
             {directory === '' ? '选择文件夹' : '换一个文件夹'}
           </button>
         </div>
@@ -373,6 +411,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
             </article>
           ) : null}
           <div className="knowledge-nodes" hidden={openNode !== undefined}>
+            {visibleNodes.length === 0 ? <p className="knowledge-empty">{notesEmptyText}</p> : null}
             {visibleNodes.map((node) => {
               const backlinks = links.filter((link) => link.target === node.id).length;
               return (
@@ -454,9 +493,10 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
           </div>
           <p className="knowledge-hint">
             颜色和风格由图片像素自动分析；svg 和 pdf、设计源文件按文件名或所在文件夹搜索；
-            只读取指定目录，不上传。
+            只读取你选定的文件夹，不会上传。
           </p>
           <div className="knowledge-images">
+            {images.length === 0 ? <p className="knowledge-empty">{imagesEmptyText}</p> : null}
             {images.map((image) => (
               <article key={image.path} className="knowledge-image">
                 <div
@@ -500,9 +540,9 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
                   <button
                     className="ctl"
                     type="button"
-                    onClick={() => void runFileAction(image.path, 'copyPath', '路径已复制')}
+                    onClick={() => void runFileAction(image.path, 'copyPath', '位置已复制')}
                   >
-                    复制路径
+                    复制位置
                   </button>
                 </div>
               </article>

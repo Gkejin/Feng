@@ -86,7 +86,7 @@ export function SafeModeCenter({ view }: { readonly view: RecoveryView }) {
       <section className="safe-butler" data-testid="safe-butler-fallback">
         <p className="safe-butler-title">管家</p>
         <p className="safe-butler-fallback">
-          管家这次没起来，先按横幅里的「回到正常启动」，还不行就打开日志文件夹
+          管家这次没启动成功，先点上方提示里的「回到正常启动」，还不行就打开日志文件夹
         </p>
       </section>
     </section>

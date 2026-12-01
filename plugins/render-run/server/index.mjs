@@ -216,7 +216,7 @@ export default async function apply(ctx) {
           : 0,
       };
       session.restores.push(entry);
-      setDeterminacy(session.state, 'certain', `已还原检查点 ${entry.id}（${entry.mode}）`);
+      setDeterminacy(session.state, 'certain', `已还原恢复点 ${entry.id}（${entry.mode}）`);
       emitState(session);
     });
 

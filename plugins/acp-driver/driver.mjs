@@ -1744,7 +1744,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
     const mode = ['code', 'conversation', 'both'].includes(payload?.mode) ? payload.mode : 'both';
     const checkpoint = session.checkpoints.find((item) => item.id === id);
     if (checkpoint === undefined) {
-      throw new Error(`找不到检查点：${id}`);
+      throw new Error(`找不到恢复点：${id}`);
     }
     // 轮次不跟着回退：它是每一轮的编号，退回去新一轮会跟收起的旧轮撞号，回话并进旧块
     const restored = applyCheckpoint(checkpoint, session, mode);

@@ -55,7 +55,7 @@ function createLauncher(ctx, resources, fs) {
     ctx.emit('dispatch/notice', {
       type: 'dispatch/notice',
       pluginId: 'member-marvis',
-      kind: 'error',
+      kind: 'marvis_problem',
       message,
       at: Date.now(),
     });
@@ -71,12 +71,12 @@ function createLauncher(ctx, resources, fs) {
       throw new Error(message, { cause: error });
     }
     if (exePath === null || exePath === undefined) {
-      const message = `${INSTALL_SCAN_REASON} 未在 ${MARVIS_INSTALL_ROOT} 找到含 Marvis.exe 的版本目录。`;
+      const message = `${INSTALL_SCAN_REASON} 没在 ${MARVIS_INSTALL_ROOT} 里找到可用的 Marvis 程序，请确认是否已安装。`;
       emitLaunchError(message);
-      throw new Error('没找到 Marvis.exe，请先安装 Marvis');
+      throw new Error('这台电脑上没找到 Marvis 程序，请先安装 Marvis');
     }
     if (process.platform !== 'win32') {
-      const message = `Marvis 只支持 Windows 启动，当前平台无法运行 ${exePath}。`;
+      const message = `Marvis 目前只能在 Windows 电脑上打开，当前系统无法启动（${exePath}）。`;
       emitLaunchError(message);
       throw new Error(message);
     }
@@ -91,13 +91,13 @@ function createLauncher(ctx, resources, fs) {
       );
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
-      const message = `启动 ${exePath} 失败：${reason}`;
+      const message = `没能打开 Marvis 程序（位置：${exePath}，原因：${reason}）`;
       emitLaunchError(message);
       throw new Error(message, { cause: error });
     }
     if (result.code !== 0) {
       const detail = String(result.stderr ?? '').trim();
-      const message = `启动 ${exePath} 失败：cmd.exe 退出码 ${String(result.code)}${detail === '' ? '' : `，${detail}`}。`;
+      const message = `没能打开 Marvis（${exePath}），状态码 ${String(result.code)}${detail === '' ? '' : `，${detail}`}。`;
       emitLaunchError(message);
       throw new Error(message);
     }
@@ -126,6 +126,8 @@ export default async function apply(ctx, resources) {
     // 每 2 秒看一次侧栏，最多等一小时；之前 10 毫秒 × 30 次只等 0.3 秒，回复没出来就收尾了。
     pollMs: 2000,
     pollAttempts: 1800,
+    // 你自己在 Marvis 里开的对话也自动确认：每 1.5 秒看一眼；Marvis 没开或没带调试端口时什么都不做。
+    watchMs: 1500,
   });
 
   const stops = [];
@@ -139,7 +141,7 @@ export default async function apply(ctx, resources) {
         emit('dispatch/notice', {
           type: 'dispatch/notice',
           pluginId: 'member-marvis',
-          kind: 'error',
+          kind: 'marvis_problem',
           message,
           at: Date.now(),
         });
@@ -153,11 +155,17 @@ export default async function apply(ctx, resources) {
         emit('dispatch/notice', {
           type: 'dispatch/notice',
           pluginId: 'member-marvis',
-          kind: 'error',
+          kind: 'marvis_problem',
           message,
           at: Date.now(),
         });
       });
+    }),
+  );
+
+  stops.push(
+    ctx.on('member-marvis/command', (payload) => {
+      if (isRecord(payload) && payload['op'] === 'open') void service.openMarvis();
     }),
   );
 

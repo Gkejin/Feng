@@ -31,6 +31,15 @@ export function isMemberFengCommandOp(value: unknown): value is MemberFengOp {
   return MEMBER_FENG_COMMAND_OPS.some((op) => op === value);
 }
 
+/** Marvis 成员插件：只有「用风打开 Marvis」一个动作。 */
+export const MEMBER_MARVIS_COMMAND_OPS = ['open'] as const;
+
+export function isMemberMarvisCommandOp(
+  value: unknown,
+): value is (typeof MEMBER_MARVIS_COMMAND_OPS)[number] {
+  return MEMBER_MARVIS_COMMAND_OPS.some((op) => op === value);
+}
+
 /** 体检插件：runHealthCheck 重查，latest 取壳里存的最近一份。 */
 export const HEALTH_COMMAND_OPS = ['runHealthCheck', 'latest'] as const;
 

@@ -162,7 +162,7 @@ export async function handleSessionCleanupCommand(ctx, resources, payload, depen
       : [];
 
   if (!OPS.has(op)) {
-    return emitState(ctx, op, { ok: false, message: `不认识的 op：${op || '（空）'}` });
+    return emitState(ctx, op, { ok: false, message: `不认识的 op：${op || '未命名操作'}` });
   }
   if (op === 'cleanSome' && sessionIds.length === 0) {
     return emitState(ctx, op, {
@@ -195,7 +195,7 @@ export async function handleSessionCleanupCommand(ctx, resources, payload, depen
       confirmed,
       script: scriptPath,
       argv,
-      message: `跑清理脚本失败：${String(error)}`,
+      message: `自动清理没能完成（原因：${String(error)}）`,
     });
   }
 
@@ -210,7 +210,7 @@ export async function handleSessionCleanupCommand(ctx, resources, payload, depen
       confirmed,
       script: scriptPath,
       argv,
-      message: `清理脚本没跑成：${reason}`,
+      message: `自动清理没能完成（原因：${reason}）`,
     });
   }
 

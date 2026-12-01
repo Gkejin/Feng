@@ -431,7 +431,7 @@ test('撤回中心检查点：不同成员不同工具可回退、筛选、冲�
       ?.filter((state) => state.sessionId === 'worktrees')
       .at(-1)
       ?.queue.find((card) => card.category === 'delete' && card.status === 'pending');
-    expect(checkpointCard?.command).toContain('回到工作副本检查点');
+    expect(checkpointCard?.command).toContain('回到工作副本恢复点');
     await approval(page, 'approve', {
       sessionId: 'worktrees',
       approvalId: checkpointCard!.approvalId,

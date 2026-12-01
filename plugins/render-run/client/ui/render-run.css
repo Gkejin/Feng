@@ -443,6 +443,19 @@
 }
 
 /* 全局详略开关：挂在顶栏状态那一段，三个档位循环。 */
+.detail-switch-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-2);
+}
+
+.detail-switch-label {
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
 .detail-switch {
   display: inline-flex;
   align-items: center;

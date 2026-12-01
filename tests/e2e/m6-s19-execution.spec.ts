@@ -38,17 +38,17 @@ test('S19a2 执行条文案与详略开关', async () => {
     await expect(page.getByText('工作模式：normal')).toHaveCount(0);
     await expect(page.getByText(/想了 0 秒/)).toHaveCount(0);
 
-    const switcher = page.getByRole('group', { name: '成员干活的过程显示多少' });
+    const switcher = page.getByRole('group', { name: '成员干活的步骤怎么显示' });
     await expect(switcher).toBeVisible();
-    await switcher.getByRole('button', { name: '标准' }).click();
-    await expect(switcher.getByRole('button', { name: '标准' })).toHaveAttribute(
+    await switcher.getByRole('button', { name: '出错展开', exact: true }).click();
+    await expect(switcher.getByRole('button', { name: '出错展开', exact: true })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
     await expect(work.locator('.work-detail')).toHaveCount(0);
 
-    await switcher.getByRole('button', { name: '完整' }).click();
-    await expect(switcher.getByRole('button', { name: '完整' })).toHaveAttribute(
+    await switcher.getByRole('button', { name: '展开', exact: true }).click();
+    await expect(switcher.getByRole('button', { name: '展开', exact: true })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
@@ -56,8 +56,8 @@ test('S19a2 执行条文案与详略开关', async () => {
     await expect(work.locator('.plan-state').first()).toHaveText('没做');
     await expect(work.locator('.work-summary')).toContainText('不用撤回');
 
-    await switcher.getByRole('button', { name: '摘要' }).click();
-    await expect(switcher.getByRole('button', { name: '摘要' })).toHaveAttribute(
+    await switcher.getByRole('button', { name: '收起', exact: true }).click();
+    await expect(switcher.getByRole('button', { name: '收起', exact: true })).toHaveAttribute(
       'aria-pressed',
       'true',
     );

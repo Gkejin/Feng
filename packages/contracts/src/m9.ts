@@ -182,6 +182,8 @@ export const DISPATCH_NOTICE_KINDS = [
   'self_release',
   'self_release_done',
   'self_release_failed',
+  'marvis_opened',
+  'marvis_problem',
 ] as const;
 
 export type DispatchNoticeKind = (typeof DISPATCH_NOTICE_KINDS)[number];

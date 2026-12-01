@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { controlledFileCommand } from '../../host';
+import { controlledFileCommand, messageOf } from '../../host';
 
 /**
  * 成员组风那一块里的「用 Magpie 换模型」：风自动写好一个插件文件夹，用户在 Magpie 的
@@ -22,7 +22,7 @@ export function FengMagpie({ highlighted }: { readonly highlighted: boolean }) {
       }
       setCopied(true);
     } catch (error: unknown) {
-      setProblem(error instanceof Error ? error.message : String(error));
+      setProblem(messageOf(error));
     }
   }
 

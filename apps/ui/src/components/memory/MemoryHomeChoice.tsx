@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { MemoryHomeChoice } from '@feng/contracts';
-import { Dialog } from '../../host';
+import { Dialog, messageOf } from '../../host';
 import { DialogCloseX } from '../DialogCloseX';
 
 /**
@@ -34,7 +34,7 @@ export function MemoryHomeChoiceDialog({ connected }: { readonly connected: bool
       if (result.ok) setOpen(false);
       else if (result.canceled !== true) setProblem(result.reason ?? '没接上，再试一次');
     } catch (error: unknown) {
-      setProblem(error instanceof Error ? error.message : String(error));
+      setProblem(messageOf(error));
     } finally {
       setBusy(null);
     }

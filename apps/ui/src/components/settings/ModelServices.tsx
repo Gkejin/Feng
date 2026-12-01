@@ -80,8 +80,8 @@ export function listViewFrom(value: unknown): ListView {
 }
 
 export function keyStateText(key: KeyView | undefined): string {
-  if (key === undefined || key.state === 'unconfigured') return '还没存密钥';
-  if (key.state === 'undecryptable') return '密钥解不开，重新填一次';
+  if (key === undefined || key.state === 'unconfigured') return '还没保存密钥';
+  if (key.state === 'undecryptable') return '密钥读取失败，请重新填一次';
   return key.maskedTail === '' ? '密钥已存' : `密钥已存 ····${key.maskedTail}`;
 }
 
@@ -121,6 +121,7 @@ export function ModelServices() {
   const [problem, setProblem] = useState('');
   const [editing, setEditing] = useState<Draft | null>(null);
   const [confirmRemove, setConfirmRemove] = useState('');
+  const [removing, setRemoving] = useState(false);
 
   const refresh = useCallback(async (): Promise<ListView> => {
     try {
@@ -175,7 +176,13 @@ export function ModelServices() {
       <div className="settings-group-row settings-field" data-settings-key="models.services">
         <div className="settings-field-text">
           <span className="settings-field-label">自己接入的模型</span>
-          <p className="settings-field-description">密钥加密存在这台电脑上</p>
+          <p className="settings-field-description">
+            {!loaded
+              ? '正在读…'
+              : view.services.length === 0
+                ? '还没有接入模型服务，点「添加服务」接一个'
+                : '密钥已安全保存在这台电脑上'}
+          </p>
           {problem === '' ? null : (
             <p className="settings-field-error" role="alert">
               {problem}
@@ -218,11 +225,15 @@ export function ModelServices() {
                   <button
                     type="button"
                     className="btn btn-danger"
-                    onClick={() =>
-                      void run({ op: 'remove', id: service.id }).then(() => setConfirmRemove(''))
-                    }
+                    disabled={removing}
+                    onClick={() => {
+                      setRemoving(true);
+                      void run({ op: 'remove', id: service.id })
+                        .then(() => setConfirmRemove(''))
+                        .finally(() => setRemoving(false));
+                    }}
                   >
-                    删除
+                    {removing ? '正在删…' : '删除'}
                   </button>
                   <button type="button" className="btn" onClick={() => setConfirmRemove('')}>
                     不删
@@ -492,7 +503,7 @@ function ServiceEditor({
               />
             </label>
             <label className="field" htmlFor={`${formId}-key`}>
-              <span className="field-label">API 密钥</span>
+              <span className="field-label">服务密钥</span>
               <input
                 id={`${formId}-key`}
                 className="field-input"

@@ -43,6 +43,7 @@ Marvis 启动策略：不访问端口、不查进程、不拉起程序。
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
+| `MARVIS_BADGE_TEXT` | 常量 | 风在 Marvis 窗口顶上挂的小标，告诉你自动确认正开着。 |
 | `createMarvisDriver(options)` | 函数 | 创建真驱动；launcher / hasProcess 必须由调用方注入，真机跑之前要先取得用户同意。 |
 
 ### `fake-driver.mjs`

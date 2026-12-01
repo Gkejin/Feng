@@ -14,8 +14,8 @@ export interface CommandFailureView {
 const MESSAGES: Readonly<Record<string, string>> = {
   PLUGIN_NOT_FOUND: '插件不在清单里，这次没改动插件。',
   UNLOAD_BLOCKED: '还有成员在用，这次没卸掉。',
-  BASE_DISCONNECTED: '和基座断了，命令没发出去。',
-  BASE_NOT_READY: '基座还没连上，命令发不出去。',
+  BASE_DISCONNECTED: '风的后台服务断开了，这次操作没发出去。',
+  BASE_NOT_READY: '风的后台服务还没连上，这次操作暂时发不出去。',
   COMMAND_TIMEOUT: '命令超时，插件状态没改动。',
 };
 

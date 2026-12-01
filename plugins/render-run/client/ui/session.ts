@@ -104,9 +104,9 @@ function dataOf(state: Dict): S19Data {
 /** 全局详略开关：只改折叠默认值，不改信息本身；默认「标准」。 */
 export type DetailLevel = 'summary' | 'standard' | 'full';
 export const DETAIL_LABELS: Readonly<Record<DetailLevel, string>> = {
-  summary: '摘要',
-  standard: '标准',
-  full: '完整',
+  summary: '收起',
+  standard: '出错展开',
+  full: '展开',
 };
 /** 鼠标停上去看的说明：三个词本身说不清管的是什么（挑刺 2026-12-01 第 11 条）。 */
 export const DETAIL_HINTS: Readonly<Record<DetailLevel, string>> = {

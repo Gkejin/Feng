@@ -88,12 +88,12 @@ export function RemoteSyncPanel({
           ) : null}
           {result.status === 'synced' ? (
             <p className="memory-hint">
-              已推送到 {result.remote}
+              已同步到 {result.remote}
               {result.commit === undefined ? '' : `（提交 ${result.commit}）`}
             </p>
           ) : null}
           {result.status === 'up-to-date' ? (
-            <p className="memory-hint">远程仓库已是最新，这次没有新提交。</p>
+            <p className="memory-hint">远程记忆已是最新，这次没有新改动。</p>
           ) : null}
           {result.status === 'error' ? (
             <div className="memory-remote-failure is-error" role="alert">

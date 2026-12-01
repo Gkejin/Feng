@@ -1,6 +1,6 @@
 /**
  * 对话头上的两件事：旁问（问一句，不写进这个对话）、导出（这个对话存成 Markdown）。
- * 命令面板和按钮共用这一份：面板里点「顺便问一句」也是把头上的旁问框打开。
+ * 命令面板和按钮共用这一份：面板里点「分出新对话」也是把头上的旁问框打开。
  */
 import { createStore, exportSession, messageOf } from '@host';
 
@@ -43,7 +43,7 @@ export function setAsideOpen(open: boolean): void {
   sessionTools.setState({ asideOpen: open });
 }
 
-/** 导出这个对话：另存为由窗口壳弹，存好后资源管理器里会选中它；你点了取消就什么都不说。 */
+/** 导出对话：另存为由窗口壳弹，存好后资源管理器里会选中它；你点了取消就什么都不说。 */
 export async function exportCurrent(sessionId: string): Promise<void> {
   if (sessionId === '') {
     showNotice('error', '这个对话还没有内容，没东西可导');
