@@ -16,6 +16,8 @@ export interface TimelineItem {
   readonly updatedAt: number;
   readonly streaming: boolean;
   readonly detail: Dict;
+  /** 一问多答：同一句话发给几个成员时，各成员这一轮的回答带同一个编号。 */
+  readonly askId?: string;
 }
 
 /** 一轮里的工具调用和计划收成的一段，交给执行条画。 */

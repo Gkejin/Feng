@@ -82,5 +82,6 @@ export function parseItem(value: unknown): TimelineItem | null {
     updatedAt: count(record['updatedAt'], at),
     streaming: record['streaming'] === true,
     detail: asDict(record['detail']),
+    ...(text(record['askId']) === '' ? {} : { askId: text(record['askId']) }),
   };
 }

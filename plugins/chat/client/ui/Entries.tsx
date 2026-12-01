@@ -25,7 +25,7 @@ import {
   type MemberLook,
   type TimelineItem,
 } from '@host';
-import type { AppEntry, Block, TurnEntry, UserEntry } from './grouping';
+import type { AppEntry, AskEntry, Block, TurnEntry, UserEntry } from './grouping';
 import { contextHint } from './context-hint';
 import { showNotice } from './session-tools';
 import { useWorkspace, useWorkspaceService } from './workspace';
@@ -327,6 +327,7 @@ export function TurnRow({
   return (
     <article className="entry" data-entry="turn" aria-label={`${look.label}的回复`}>
       <div className="entry-side">
+        {look.icon !== '' && <img className="entry-avatar" src={look.icon} alt="" />}
         <b style={{ color: look.color }} title={look.label}>
           <SenderName name={shortName(look.label)} />
         </b>
@@ -361,6 +362,38 @@ export function TurnRow({
         )}
       </div>
     </article>
+  );
+}
+
+/** 一问多答：同一句话的几位成员各答一轮，并排成卡片；窄了自动折到下一排。 */
+export function AskRow({
+  entry,
+  liveKeys,
+  lookOf,
+  onStop,
+}: {
+  entry: AskEntry;
+  liveKeys: ReadonlySet<string>;
+  lookOf: (memberId: string) => MemberLook;
+  onStop?: (() => void) | undefined;
+}) {
+  return (
+    <section
+      className="entry-ask"
+      data-entry="ask"
+      aria-label={`${entry.turns.length} 位成员的回答`}
+    >
+      {entry.turns.map((turn) => (
+        <TurnRow
+          key={turn.key}
+          entry={turn}
+          live={liveKeys.has(turn.key)}
+          look={lookOf(turn.memberId)}
+          lookOf={lookOf}
+          onStop={onStop}
+        />
+      ))}
+    </section>
   );
 }
 

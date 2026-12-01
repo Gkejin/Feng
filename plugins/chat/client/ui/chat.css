@@ -262,6 +262,31 @@
   padding: var(--space-3) 0;
 }
 
+/* 一问多答：几位成员的回答并排成卡片，每张至少 260 宽，内容列 640 时两张一排，多的折下去。
+   卡片里名字和时刻挪到正文上面一行，省出左边那列给正文。 */
+.entry-ask {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+}
+
+.entry-ask > .entry {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: var(--space-2);
+  align-content: start;
+  padding: var(--space-3);
+  border: 1px solid var(--c-line-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.entry-ask > .entry > .entry-side {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  text-align: left;
+}
+
 .entry-side {
   text-align: right;
   font-size: var(--text-caption);
@@ -285,6 +310,22 @@
   margin-bottom: var(--space-1);
   white-space: normal;
   overflow-wrap: normal;
+}
+
+/* 成员官方图标：名字上方 24 见方，四周留 2 的圆角，和名字间隔 4；并排卡片里排在名字左边。 */
+.entry-avatar {
+  display: block;
+  width: 24px;
+  height: 24px;
+  margin: 0 0 var(--space-1) auto;
+  border-radius: var(--radius-xs);
+}
+
+.entry-ask > .entry > .entry-side > .entry-avatar {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  align-self: center;
 }
 
 .entry-name-word {

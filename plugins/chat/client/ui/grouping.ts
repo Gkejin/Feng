@@ -4,7 +4,8 @@
  * - 成员的同一轮（成员 + 轮次）收成一行，别的成员插进来也不打散，避免两路输出交错；
  * - 换成员接手时的提示排在新成员那一轮的最前面，他真开口说的话接在同一轮里；
  * - 一轮里的工具调用和计划收进一段执行条，放在第一次动手的位置；
- * - 用量挂在这一轮末尾，配置变化和上下文压缩各占一行提示。
+ * - 用量挂在这一轮末尾，配置变化和上下文压缩各占一行提示；
+ * - 一句话同时发给几个成员（一问多答），各成员这一轮并排成一行，排在最先开口的那位的位置。
  */
 import { isUserItem, type TimelineItem, type WorkBlock } from '@host';
 
@@ -39,7 +40,23 @@ export interface TurnEntry {
   readonly usage: TimelineItem | null;
 }
 
-export type Entry = UserEntry | AppEntry | TurnEntry;
+/** 一问多答：同一句话的几位成员各答一轮，并排放。 */
+export interface AskEntry {
+  readonly kind: 'ask';
+  readonly key: string;
+  readonly askId: string;
+  readonly at: number;
+  readonly turns: readonly TurnEntry[];
+}
+
+export type Entry = UserEntry | AppEntry | TurnEntry | AskEntry;
+
+/** 时间线一行里的各轮：普通一轮就是它自己，一问多答是并排的那几轮。 */
+export function turnsOf(entry: Entry): readonly TurnEntry[] {
+  if (entry.kind === 'turn') return [entry];
+  if (entry.kind === 'ask') return entry.turns;
+  return [];
+}
 
 interface TurnDraft {
   key: string;
@@ -50,6 +67,7 @@ interface TurnDraft {
   usage: TimelineItem | null;
   work: { steps: TimelineItem[]; plan: TimelineItem | null } | null;
   workIndex: number;
+  askId: string;
 }
 
 /** 排好序的条目分成时间线的行：你说的每句话一行，成员每一轮一行。 */
@@ -71,6 +89,7 @@ export function buildEntries(items: readonly TimelineItem[]): readonly Entry[] {
       usage: null,
       work: null,
       workIndex: -1,
+      askId: '',
     };
     rows.push(turn);
     return turn;
@@ -112,6 +131,9 @@ export function buildEntries(items: readonly TimelineItem[]): readonly Entry[] {
     if (noticeOnly(turn)) {
       handoffs.delete(item.memberId);
     }
+    if (turn.askId === '' && item.askId !== undefined) {
+      turn.askId = item.askId;
+    }
     if (item.role === 'tool_call' || item.role === 'plan') {
       if (turn.work === null) {
         turn.work = { steps: [], plan: null };
@@ -143,17 +165,42 @@ export function buildEntries(items: readonly TimelineItem[]): readonly Entry[] {
       turn.blocks.push({ kind: 'text', item });
     }
   }
-  return rows.map((row) =>
-    'item' in row
-      ? row
-      : {
-          kind: 'turn',
-          key: row.key,
-          memberId: row.memberId,
-          round: row.round,
-          at: row.at,
-          blocks: row.blocks,
-          usage: row.usage,
-        },
-  );
+  const toTurn = (row: TurnDraft): TurnEntry => ({
+    kind: 'turn',
+    key: row.key,
+    memberId: row.memberId,
+    round: row.round,
+    at: row.at,
+    blocks: row.blocks,
+    usage: row.usage,
+  });
+  // 一问多答：同一编号有两轮以上才并排；只有一位开口的照普通一轮放。
+  const askTurns = new Map<string, TurnDraft[]>();
+  for (const row of rows) {
+    if ('item' in row || row.askId === '') continue;
+    const list = askTurns.get(row.askId) ?? [];
+    list.push(row);
+    askTurns.set(row.askId, list);
+  }
+  const out: Entry[] = [];
+  for (const row of rows) {
+    if ('item' in row) {
+      out.push(row);
+      continue;
+    }
+    const group = row.askId === '' ? undefined : askTurns.get(row.askId);
+    if (group === undefined || group.length < 2) {
+      out.push(toTurn(row));
+      continue;
+    }
+    if (group[0] !== row) continue;
+    out.push({
+      kind: 'ask',
+      key: 'ask:' + row.askId,
+      askId: row.askId,
+      at: row.at,
+      turns: group.map(toTurn),
+    });
+  }
+  return out;
 }

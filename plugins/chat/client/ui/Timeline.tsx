@@ -11,8 +11,8 @@ import {
   useVirtualizer,
   type MemberLook,
 } from '@host';
-import { AppRow, TurnRow, UserRow } from './Entries';
-import { buildEntries, type Entry } from './grouping';
+import { AppRow, AskRow, TurnRow, UserRow } from './Entries';
+import { buildEntries, turnsOf, type Entry } from './grouping';
 import { useWorkspace, useWorkspaceService } from './workspace';
 
 const NO_MEMBERS: readonly string[] = [];
@@ -21,44 +21,43 @@ const PIN_DISTANCE = 80;
 /** 离顶部这么近就去要更早的一页。 */
 const LOAD_DISTANCE = 240;
 
-/** S25：跳转用的条目编号；一轮有多段时取第一段能定位的。 */
+/** S25：跳转用的条目编号；一轮有多段时取第一段能定位的，并排的几轮取第一轮的。 */
 function entryId(entry: Entry): string {
-  if (entry.kind === 'turn') {
-    const block = entry.blocks.find((item) => 'item' in item);
-    return block !== undefined && 'item' in block ? block.item.id : (entry.usage?.id ?? '');
-  }
-  return entry.item.id;
+  if (entry.kind === 'user' || entry.kind === 'app') return entry.item.id;
+  const turn = turnsOf(entry)[0];
+  if (turn === undefined) return '';
+  const block = turn.blocks.find((item) => 'item' in item);
+  return block !== undefined && 'item' in block ? block.item.id : (turn.usage?.id ?? '');
 }
 
-/** S25：一轮里任何一段命中都算跳到那一条。 */
+/** S25：一轮里任何一段命中都算跳到那一条；并排的几轮任何一轮命中都算。 */
 function matchesEntry(entry: Entry, itemId: string): boolean {
-  if (entry.kind !== 'turn') return entry.item.id === itemId;
-  return (
-    entry.blocks.some((block) => 'item' in block && block.item.id === itemId) ||
-    entry.usage?.id === itemId
+  if (entry.kind === 'user' || entry.kind === 'app') return entry.item.id === itemId;
+  return turnsOf(entry).some(
+    (turn) =>
+      turn.blocks.some((block) => 'item' in block && block.item.id === itemId) ||
+      turn.usage?.id === itemId,
   );
 }
 
 function hasPlan(entry: Entry, taskId: string): boolean {
-  return (
-    entry.kind === 'turn' &&
-    entry.blocks.some(
+  return turnsOf(entry).some((turn) =>
+    turn.blocks.some(
       (block) =>
         block.kind === 'work' &&
         block.plan !== null &&
         text(asDict(block.plan.detail)['taskId']) === taskId,
-    )
+    ),
   );
 }
 
 function hasApproval(entry: Entry, approvalId: string): boolean {
-  return (
-    entry.kind === 'turn' &&
-    entry.blocks.some(
+  return turnsOf(entry).some((turn) =>
+    turn.blocks.some(
       (block) =>
         block.kind === 'work' &&
         block.steps.some((step) => text(step.detail['approvalId']) === approvalId),
-    )
+    ),
   );
 }
 
@@ -100,9 +99,12 @@ export function Timeline({
     const waiting = new Set(running);
     for (let index = entries.length - 1; index >= 0 && waiting.size > 0; index -= 1) {
       const entry = entries[index];
-      if (entry?.kind === 'turn' && waiting.has(entry.memberId)) {
-        keys.add(entry.key);
-        waiting.delete(entry.memberId);
+      if (entry === undefined) continue;
+      for (const turn of turnsOf(entry)) {
+        if (waiting.has(turn.memberId)) {
+          keys.add(turn.key);
+          waiting.delete(turn.memberId);
+        }
       }
     }
     return keys;
@@ -427,6 +429,8 @@ export function Timeline({
                       />
                     ) : entry.kind === 'app' ? (
                       <AppRow entry={entry} />
+                    ) : entry.kind === 'ask' ? (
+                      <AskRow entry={entry} liveKeys={liveKeys} lookOf={lookOf} onStop={onStop} />
                     ) : (
                       <TurnRow
                         entry={entry}

@@ -5,6 +5,7 @@
 import { useMemo } from 'react';
 import { serviceRef } from '../define';
 import { memberColor } from '../kit/format';
+import { memberIcon } from '../kit/member-icons';
 import type { Attachment } from '../kit/attachments';
 import { createStore, useStore, type ReadonlyStore } from '../kit/store';
 import type { TimelineItem } from './timeline';
@@ -218,6 +219,8 @@ export function runningInGroup(data: WorkspaceData, groupId: string): readonly s
 export interface MemberLook {
   readonly label: string;
   readonly color: string;
+  /** 官方图标地址；没有就是空串，界面只显示名字。 */
+  readonly icon: string;
 }
 
 /** 成员编号 → 显示名和颜色：名字先看注册表，再看各群名单；颜色按注册表里的先后固定。服务没接上时名字就是编号。 */
@@ -241,6 +244,7 @@ export function useMemberLook(
     return (memberId: string) => ({
       label: labels.get(memberId) ?? memberId,
       color: memberColor(memberId, catalog),
+      icon: memberIcon(memberId),
     });
   }, [members, groups]);
 }
