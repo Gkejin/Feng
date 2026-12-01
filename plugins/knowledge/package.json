@@ -1,0 +1,21 @@
+{
+  "name": "@feng/plugin-knowledge",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "server/index.mjs",
+  "fengApp": {
+    "id": "knowledge",
+    "title": "资料库",
+    "server": "server/index.mjs",
+    "provides": [],
+    "requires": [],
+    "slots": [],
+    "permissions": []
+  },
+  "dependencies": {
+    "@feng/contracts": "workspace:*",
+    "@feng/redact": "workspace:*"
+  }
+}
