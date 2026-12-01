@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { createPluginCapabilities } from '../../apps/base/src/kernel/capabilities';
 
 const PLUGIN_DIR = fileURLToPath(new URL('../../plugins/gemini-bridge/', import.meta.url));
@@ -22,6 +22,14 @@ interface BridgeInfo {
   readonly token: string;
 }
 
+interface BridgeResult {
+  readonly status: 'queued' | 'running' | 'done' | 'failed';
+  readonly step?: string;
+  readonly answer?: string;
+  readonly links?: string[];
+  readonly error?: string;
+}
+
 interface BridgeService {
   readonly status: () => {
     readonly state: string;
@@ -29,10 +37,8 @@ interface BridgeService {
     /** 引导文件写不出去时才出现，写成功时没有这个字段。 */
     readonly bootstrapError?: string;
   };
-  readonly ask: (input: { prompt?: string; deepResearch?: boolean }) => {
-    readonly ok: boolean;
-    readonly reason: string;
-  };
+  readonly ask: (prompt: string, deepResearch?: boolean) => string;
+  readonly result: (id: string) => BridgeResult;
 }
 
 interface Applied {
@@ -97,28 +103,84 @@ function connectUrl(bridge: BridgeInfo): string {
   return bridge.url + '?token=' + bridge.token;
 }
 
+interface Inbox {
+  readonly frames: Record<string, unknown>[];
+  readonly waiters: ((frame: Record<string, unknown>) => void)[];
+}
+
+/** 帧可能和 hello-ok 同批到达：统一缓冲，别让 once 监听把紧随的帧丢掉。 */
+const inboxes = new WeakMap<WebSocket, Inbox>();
+
 function connect(url: string): Promise<WebSocket> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(url);
+    inboxes.set(ws, { frames: [], waiters: [] });
+    ws.on('message', (data) => {
+      const box = inboxes.get(ws);
+      if (box === undefined) return;
+      const text = Buffer.isBuffer(data)
+        ? data.toString('utf8')
+        : Array.isArray(data)
+          ? Buffer.concat(data).toString('utf8')
+          : Buffer.from(data).toString('utf8');
+      const frame = JSON.parse(text) as Record<string, unknown>;
+      const waiter = box.waiters.shift();
+      if (waiter === undefined) box.frames.push(frame);
+      else waiter(frame);
+    });
     ws.once('open', () => resolve(ws));
     ws.once('error', reject);
   });
 }
 
 function nextMessage(ws: WebSocket): Promise<Record<string, unknown>> {
-  return new Promise((resolve) => {
-    ws.once('message', (data) => {
-      const text = Buffer.isBuffer(data)
-        ? data.toString('utf8')
-        : Array.isArray(data)
-          ? Buffer.concat(data).toString('utf8')
-          : Buffer.from(data).toString('utf8');
-      resolve(JSON.parse(text) as Record<string, unknown>);
-    });
-  });
+  const box = inboxes.get(ws);
+  if (box === undefined) throw new Error('连接没有收件箱');
+  const frame = box.frames.shift();
+  if (frame !== undefined) return Promise.resolve(frame);
+  return new Promise((resolve) => box.waiters.push(resolve));
+}
+
+/** 连上并握完手，顺带把 hello-ok 收掉，后面帧就不会串。 */
+async function hello(ws: WebSocket): Promise<void> {
+  const ok = nextMessage(ws);
+  ws.send(JSON.stringify({ type: 'hello', extensionId: 'ext-test', version: '1.2.3' }));
+  expect(await ok).toEqual({ type: 'hello-ok' });
+}
+
+/** 等进度落地；帧是走网络过来的，发完就得轮询等一下。 */
+async function waitStep(
+  service: BridgeService,
+  id: string,
+  step: string,
+  timeoutMs = 2000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() <= deadline) {
+    if (service.result(id).step === step) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error('等进度超时：' + step + '，实际 ' + String(service.result(id).step));
+}
+
+/** 等某件题落地；断开这类异步流程靠真实定时器轮询。 */
+async function waitResult(
+  service: BridgeService,
+  id: string,
+  status: BridgeResult['status'],
+  timeoutMs = 3000,
+): Promise<BridgeResult> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() <= deadline) {
+    const got = service.result(id);
+    if (got.status === status) return got;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error('等结果超时：' + status + '，实际 ' + service.result(id).status);
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   dispose?.();
   dispose = undefined;
   // 只删测试生成的引导文件；src 里还有扩展的源码，整个目录删掉会把扩展一起删没。
@@ -172,13 +234,6 @@ describe('Gemini 桥接插件后端：连接与配对', () => {
     ws.terminate();
   });
 
-  it('ask 这轮返回还没做的错误，不做交题', async () => {
-    const { service } = await applyPlugin();
-    const result = service.ask({ prompt: '你好', deepResearch: false });
-    expect(result.ok).toBe(false);
-    expect(result.reason).toContain('还没做');
-  });
-
   it('引导文件写不出去时状态里报出来，不静默吞掉', async () => {
     // pluginDir 指到临时目录：引导文件落在 scope 外，ctx.fs 越界拒写。
     const foreignRoot = mkdtempSync(join(tmpdir(), 'gemini-bridge-foreign-'));
@@ -200,5 +255,146 @@ describe('Gemini 桥接插件后端：连接与配对', () => {
     dispose();
     dispose();
     await expect(connect(connectUrl(bridge))).rejects.toBeTruthy();
+  });
+});
+
+describe('Gemini 桥接插件后端：交题队列', () => {
+  it('没连上也照排队，连上后一次只发一件，回答落地才发下一件', async () => {
+    const { service } = await applyPlugin();
+    const first = service.ask('第一题', false);
+    const second = service.ask('第二题', true);
+    expect(first).not.toBe(second);
+    expect(service.result(first)).toEqual({
+      status: 'queued',
+      step: '等 Chrome 里的扩展连上',
+    });
+    expect(service.result(second)).toEqual({
+      status: 'queued',
+      step: '等 Chrome 里的扩展连上',
+    });
+
+    const bridge = await waitForBootstrap();
+    const ws = await connect(connectUrl(bridge));
+    await hello(ws);
+
+    const ask1 = nextMessage(ws);
+    expect(await ask1).toEqual({
+      type: 'ask',
+      id: first,
+      prompt: '第一题',
+      deepResearch: false,
+    });
+    // 第一件还在跑，第二件不能发出去。
+    expect(service.result(first).status).toBe('running');
+    expect(service.result(second)).toEqual({
+      status: 'queued',
+      step: '等 Chrome 里的扩展连上',
+    });
+
+    ws.send(JSON.stringify({ type: 'progress', id: first, step: '正在写' }));
+    await waitStep(service, first, '正在写');
+
+    const ask2 = nextMessage(ws);
+    ws.send(
+      JSON.stringify({
+        type: 'answer',
+        id: first,
+        text: '第一题回答',
+        links: ['https://example.com/a'],
+      }),
+    );
+    expect(await ask2).toEqual({
+      type: 'ask',
+      id: second,
+      prompt: '第二题',
+      deepResearch: true,
+    });
+    expect(service.result(first)).toEqual({
+      status: 'done',
+      answer: '第一题回答',
+      links: ['https://example.com/a'],
+    });
+    expect(service.result(second).status).toBe('running');
+
+    ws.send(JSON.stringify({ type: 'answer', id: second, text: '第二题回答', links: [] }));
+    expect(await waitResult(service, second, 'done')).toEqual({
+      status: 'done',
+      answer: '第二题回答',
+      links: [],
+    });
+    ws.terminate();
+  });
+
+  it('扩展中途断开：正在跑的记 failed，不重发', async () => {
+    const { service } = await applyPlugin();
+    const bridge = await waitForBootstrap();
+    const ws = await connect(connectUrl(bridge));
+    await hello(ws);
+
+    const id = service.ask('跑到一半');
+    expect(await nextMessage(ws)).toEqual({
+      type: 'ask',
+      id,
+      prompt: '跑到一半',
+      deepResearch: false,
+    });
+    ws.terminate();
+
+    expect(await waitResult(service, id, 'failed')).toEqual({
+      status: 'failed',
+      error: '扩展断开了',
+    });
+    // 再连上也不会把这件重发一遍。
+    const again = await connect(connectUrl(bridge));
+    await hello(again);
+    expect(service.result(id).status).toBe('failed');
+    again.terminate();
+  });
+
+  it('单件超时：普通 5 分钟、深度研究 30 分钟后记 timeout', async () => {
+    const { service } = await applyPlugin();
+    const bridge = await waitForBootstrap();
+    const ws = await connect(connectUrl(bridge));
+    await hello(ws);
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const normal = nextMessage(ws);
+      const id = service.ask('慢题');
+      expect(await normal).toEqual({
+        type: 'ask',
+        id,
+        prompt: '慢题',
+        deepResearch: false,
+      });
+      vi.advanceTimersByTime(5 * 60 * 1000 - 1);
+      expect(service.result(id).status).toBe('running');
+      vi.advanceTimersByTime(1);
+      expect(service.result(id)).toEqual({ status: 'failed', error: 'timeout' });
+
+      const deep = nextMessage(ws);
+      const deepId = service.ask('深题', true);
+      expect(await deep).toEqual({
+        type: 'ask',
+        id: deepId,
+        prompt: '深题',
+        deepResearch: true,
+      });
+      vi.advanceTimersByTime(30 * 60 * 1000 - 1);
+      expect(service.result(deepId).status).toBe('running');
+      vi.advanceTimersByTime(1);
+      expect(service.result(deepId)).toEqual({ status: 'failed', error: 'timeout' });
+    } finally {
+      vi.useRealTimers();
+      ws.terminate();
+    }
+  });
+
+  it('卸载时清掉定时器并拒掉排队的题', async () => {
+    const { service, dispose } = await applyPlugin();
+    const id = service.ask('没人接的题');
+    expect(service.result(id).status).toBe('queued');
+    dispose();
+    expect(service.result(id)).toEqual({ status: 'failed', error: '插件已卸载' });
   });
 });

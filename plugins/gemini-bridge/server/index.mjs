@@ -1,8 +1,8 @@
 /**
- * 「Gemini 网页版」插件后端：本轮只做连接与配对，不做交题。
+ * 「Gemini 网页版」插件后端：连扩展、排队交题、收回答。
  * 在 127.0.0.1 的随机端口上开 WebSocket：扩展带口令连 /gemini-bridge，
  * 口令恒定时间比较，路径或口令不对的连接一律 4001 关掉。
- * 口令只写进不进 Git 的引导文件，不进日志。
+ * 一次只跑一件，前一件 done 或 failed 后才发下一件；口令只写进不进 Git 的引导文件，不进日志。
  */
 import { Buffer } from 'node:buffer';
 import { createServer } from 'node:http';
@@ -14,6 +14,12 @@ import { WebSocketServer } from 'ws';
 export const GEMINI_BRIDGE_PATH = '/gemini-bridge';
 export const REJECT_CLOSE_CODE = 4001;
 export const TOKEN_BYTES = 32;
+
+const NORMAL_TIMEOUT_MS = 5 * 60 * 1000;
+const DEEP_TIMEOUT_MS = 30 * 60 * 1000;
+const WAITING_STEP = '等 Chrome 里的扩展连上';
+const DISCONNECT_ERROR = '扩展断开了';
+const UNLOAD_ERROR = '插件已卸载';
 
 const BOOTSTRAP_FILE = fileURLToPath(new URL('../extension/src/bootstrap.js', import.meta.url));
 const BOOTSTRAP_DIR = dirname(BOOTSTRAP_FILE);
@@ -52,10 +58,99 @@ export default function apply(ctx, resources) {
   // 引导文件写不出去扩展就连不上：记下原因，在状态里明说，不静默吞掉。
   let bootstrapError = '';
 
-  // 当前连接状态：未连接 / 已连接，顺带记下扩展在 hello 里报来的版本。
+  // 扩展连接：未连接 / 已连接，顺带记下扩展在 hello 里报来的版本。
   let current = null;
   let connected = false;
   let version = '';
+
+  // 交题队列：一次只跑一件，按进来的顺序发。
+  let seq = 0;
+  const jobs = [];
+  const byId = new Map();
+  let runningJob = null;
+  let disposed = false;
+
+  /** 取下一件排队的交给扩展；没连上、已有在跑的、已经卸载都不动。 */
+  function pump() {
+    if (disposed || runningJob !== null || !connected || current === null) return;
+    const job = jobs.find((item) => item.status === 'queued');
+    if (job === undefined) return;
+    runningJob = job;
+    job.status = 'running';
+    job.step = '';
+    const limit = job.deepResearch ? DEEP_TIMEOUT_MS : NORMAL_TIMEOUT_MS;
+    job.timer = globalThis.setTimeout(() => {
+      if (job.status === 'running') finish(job, 'failed', { error: 'timeout' });
+    }, limit);
+    send(current, {
+      type: 'ask',
+      id: job.id,
+      prompt: job.prompt,
+      deepResearch: job.deepResearch,
+    });
+  }
+
+  /** 单件落地：清掉自己的超时定时器，写结果，再试着发下一件。 */
+  function finish(job, status, fields) {
+    if (job.timer !== undefined) {
+      globalThis.clearTimeout(job.timer);
+      job.timer = undefined;
+    }
+    job.status = status;
+    if (typeof fields.step === 'string') job.step = fields.step;
+    if (typeof fields.answer === 'string') job.answer = fields.answer;
+    if (Array.isArray(fields.links)) job.links = fields.links;
+    if (typeof fields.error === 'string') job.error = fields.error;
+    if (runningJob === job) runningJob = null;
+    pump();
+  }
+
+  /** 交一道题，立刻返回编号；没连上扩展也照样排队。 */
+  function ask(input, deepResearchArg) {
+    const prompt =
+      typeof input === 'string'
+        ? input
+        : isRecord(input) && typeof input['prompt'] === 'string'
+          ? input['prompt']
+          : '';
+    const deepResearch =
+      typeof input === 'string'
+        ? deepResearchArg === true
+        : isRecord(input) && input['deepResearch'] === true;
+    const id = String(++seq);
+    const job = {
+      id,
+      prompt,
+      deepResearch,
+      status: 'queued',
+      step: connected ? '' : WAITING_STEP,
+      answer: '',
+      links: [],
+      error: '',
+      timer: undefined,
+    };
+    byId.set(id, job);
+    jobs.push(job);
+    pump();
+    return id;
+  }
+
+  /** 按编号取结果：status 加对应字段，和 gemini_result 的说明一致。 */
+  function result(id) {
+    const job = byId.get(String(id));
+    if (job === undefined) return { status: 'failed', error: '没有这个编号' };
+    const out = { status: job.status };
+    if ((job.status === 'queued' || job.status === 'running') && job.step !== '') {
+      out.step = job.step;
+    }
+    if (job.status === 'done') {
+      out.answer = job.answer;
+      out.links = job.links;
+    } else if (job.status === 'failed') {
+      out.error = job.error;
+    }
+    return out;
+  }
 
   const wss = new WebSocketServer({ noServer: true });
 
@@ -69,16 +164,36 @@ export default function apply(ctx, resources) {
           connected = true;
           if (typeof payload['version'] === 'string') version = payload['version'];
           send(ws, { type: 'hello-ok' });
+          pump();
           break;
         case 'ping':
           send(ws, { type: 'pong' });
           break;
-        case 'ask':
-          // 本轮不做交题：明确回「还没做」，别让扩展干等。
-          if (typeof payload['id'] === 'string') {
-            send(ws, { type: 'error', id: payload['id'], reason: '还没做' });
-          } else {
-            send(ws, { type: 'error', reason: '还没做' });
+        case 'progress':
+          if (
+            runningJob !== null &&
+            payload['id'] === runningJob.id &&
+            typeof payload['step'] === 'string'
+          ) {
+            runningJob.step = payload['step'];
+          }
+          break;
+        case 'answer':
+          if (runningJob !== null && payload['id'] === runningJob.id) {
+            finish(runningJob, 'done', {
+              answer: typeof payload['text'] === 'string' ? payload['text'] : '',
+              links: Array.isArray(payload['links']) ? payload['links'] : [],
+            });
+          }
+          break;
+        case 'error':
+          if (runningJob !== null && payload['id'] === runningJob.id) {
+            finish(runningJob, 'failed', {
+              error:
+                typeof payload['reason'] === 'string' && payload['reason'] !== ''
+                  ? payload['reason']
+                  : '扩展报错',
+            });
           }
           break;
         default:
@@ -86,10 +201,13 @@ export default function apply(ctx, resources) {
       }
     });
     const drop = () => {
-      if (current === ws) {
-        current = null;
-        connected = false;
+      if (current !== ws) return;
+      current = null;
+      connected = false;
+      for (const job of jobs) {
+        if (job.status === 'queued') job.step = WAITING_STEP;
       }
+      if (runningJob !== null) finish(runningJob, 'failed', { error: DISCONNECT_ERROR });
     };
     ws.on('close', drop);
     ws.on('error', drop);
@@ -147,8 +265,8 @@ export default function apply(ctx, resources) {
       version,
       ...(bootstrapError === '' ? {} : { bootstrapError }),
     }),
-    // 交题这轮还没做，先明确报错，不做任何页面操作。
-    ask: () => ({ ok: false, reason: '还没做' }),
+    ask,
+    result,
   };
 
   const stopProvide =
@@ -156,10 +274,21 @@ export default function apply(ctx, resources) {
       ? resources.provide('service', service)
       : null;
 
-  let disposed = false;
   return () => {
     if (disposed) return;
     disposed = true;
+    // 定时器全清，排队和在跑的一并拒掉，不留永远查不到结果的编号。
+    for (const job of jobs) {
+      if (job.timer !== undefined) {
+        globalThis.clearTimeout(job.timer);
+        job.timer = undefined;
+      }
+      if (job.status === 'queued' || job.status === 'running') {
+        job.status = 'failed';
+        job.error = UNLOAD_ERROR;
+      }
+    }
+    runningJob = null;
     for (const ws of wss.clients) {
       try {
         ws.terminate();
