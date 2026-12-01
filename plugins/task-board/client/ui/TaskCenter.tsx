@@ -28,27 +28,29 @@ function isFinished(task: CenterTaskItem): boolean {
 /** 详情里每件只看最近几条动静，全部记录在存档里。 */
 const RECENT_EVENTS = 5;
 
-/** 还剩多久没动静就算失联：你据此判断它还在不在干活。 */
+/** 还剩多久没更新就标「无响应」：放进悬停提示，不挤在主信息里（Antigravity 审稿：倒计时放正文让人焦虑）。 */
 function leaseText(ms: number): string {
-  return ms < 60_000
-    ? '不到 1 分钟没动静就算失联'
-    : `${Math.round(ms / 60_000)} 分钟后没动静算失联`;
+  if (ms < 60_000) return '不到 1 分钟没有更新就会标成「无响应」';
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 60) return `${minutes} 分钟内没有更新就会标成「无响应」`;
+  const hours = Math.round(minutes / 6) / 10;
+  return `${hours} 小时内没有更新就会标成「无响应」`;
 }
 
 /** 做了多久：按这一段开始的时刻算，给人看大概，不精确到秒。 */
 function elapsedText(since: number, now: number): string {
   const minutes = Math.max(0, Math.round((now - since) / 60_000));
   if (minutes < 1) return '刚开始';
-  if (minutes < 60) return `做了 ${minutes} 分钟`;
+  if (minutes < 60) return `已用 ${minutes} 分钟`;
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
-  return rest === 0 ? `做了 ${hours} 小时` : `做了 ${hours} 小时 ${rest} 分钟`;
+  return rest === 0 ? `已用 ${hours} 小时` : `已用 ${hours} 小时 ${rest} 分钟`;
 }
 
-/** 谁在做：主会话自己接的写明「自己接的」，和成员经派活领的分得开。 */
+/** 谁在做：主会话自己动手的写明「亲自做」，和成员经派活领的分得开。 */
 function doerText(task: CenterTaskItem, memberName: (id: string) => string): string {
   const name = memberName(task.claimMemberId || task.lastMemberId);
-  return task.claimBySelf ? `${name}（自己接的）` : name;
+  return task.claimBySelf ? `${name}（亲自做）` : name;
 }
 
 /** 按上级分组：上级编号 → 它的下级。上级不在这份里的当顶层。 */
@@ -367,15 +369,17 @@ function Detail({
       )}
       {task.progressText !== '' && (
         <p className="center-progress">
-          做到哪：{task.progressText}
-          <time> {clock(task.progressAt)}</time>
+          当前进度：{task.progressText}
+          <time>（更新于 {clock(task.progressAt)}）</time>
         </p>
       )}
       {task.claimMemberId !== '' && (
-        <p className="center-claim">
-          {doerText(task, memberName)} 在做
+        <p
+          className="center-claim"
+          title={task.leaseLeftMs === null ? undefined : leaseText(task.leaseLeftMs)}
+        >
+          负责人：{doerText(task, memberName)}
           {task.claimedAt > 0 && ` · ${elapsedText(task.claimedAt, Date.now())}`}
-          {task.leaseLeftMs !== null && ` · ${leaseText(task.leaseLeftMs)}`}
         </p>
       )}
     </div>
@@ -456,7 +460,7 @@ export function TaskCenter() {
       if (task.progressText !== '') parts.push(task.progressText);
       return parts.join(' · ');
     }
-    if (task.status === 'submitted') return `${memberName(task.lastMemberId)}交了，等验收`;
+    if (task.status === 'submitted') return `${memberName(task.lastMemberId)}已提交，等主会话验收`;
     if (task.status === 'open') return task.blocked;
     if (task.status === 'stuck') return task.stuckReason;
     if (task.status === 'replan' || task.status === 'lost') {
