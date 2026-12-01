@@ -129,6 +129,22 @@ describe('任务中心本机 MCP 管道', () => {
     expect(isTaskMcpCommand(command('scheduler', 'accept'))).toBe(true);
   });
 
+  it('任务中心新动作经管道放行：调度和派发能做提议、审批、自己动手和暂停续做，成员只能提议', () => {
+    const command = (role: string, action: string) => ({
+      type: 'plugin:event',
+      pluginId: 'task-board',
+      event: 'task-board/command',
+      payload: { op: 'center', action, actor: { role, memberId: 'm', sessionId: 's' } },
+    });
+    for (const action of ['startBySelf', 'pause', 'resume', 'propose', 'approveProposal']) {
+      expect(isTaskMcpCommand(command('scheduler', action))).toBe(true);
+      expect(isTaskMcpCommand(command('dispatcher', action))).toBe(true);
+    }
+    expect(isTaskMcpCommand(command('member', 'propose'))).toBe(true);
+    expect(isTaskMcpCommand(command('member', 'approveProposal'))).toBe(false);
+    expect(isTaskMcpCommand(command('member', 'publish'))).toBe(false);
+  });
+
   it('查知识库的命令：问题不能空、段数 1 到 10、行号从 1 起', () => {
     const search = (extra: Record<string, unknown>) => ({
       type: 'knowledge',

@@ -22,6 +22,8 @@ export const JOURNAL_ACTIONS = Object.freeze([
   'reassign',
   'pause',
   'resume',
+  'propose',
+  'approveProposal',
 ]);
 
 function isRecord(value) {

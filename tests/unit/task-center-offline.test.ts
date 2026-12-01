@@ -87,6 +87,25 @@ describe('风没开时的任务中心', () => {
     expect((await call(server, 'task_list', {})).value['pendingCount']).toBe(1);
   });
 
+  it('离线提议和审批也记进待写，风开着才能做的照旧不记', async () => {
+    const { root, settings } = dataDir();
+    const bridge = createOfflineBridge(root, () => 55);
+    for (const action of ['propose', 'approveProposal']) {
+      await bridge.sendCommand({
+        pluginId: 'task-board',
+        event: 'task-board/command',
+        payload: { op: 'center', action, requestId: action, input: { taskId: 't1' } },
+      });
+    }
+    const journal = readJournal(settings);
+    expect(journal).toHaveLength(2);
+    expect(journal[0]).toMatchObject({ at: 55, command: { payload: { action: 'propose' } } });
+    expect(journal[1]).toMatchObject({
+      at: 55,
+      command: { payload: { action: 'approveProposal' } },
+    });
+  });
+
   it('领活、交活这类要在跑的风才能做的，风没开就说清楚，不记', async () => {
     const { root, settings } = dataDir();
     const bridge = createOfflineBridge(root);

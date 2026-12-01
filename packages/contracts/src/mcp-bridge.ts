@@ -32,10 +32,22 @@ export function isTaskMcpCommand(value: unknown): boolean {
     const role = (actor as Record<string, unknown>)['role'];
     const action = payload['action'];
     if (role === 'executor') return ['current', 'stuck', 'renew'].includes(action);
+    if (role === 'member') return ['propose'].includes(action);
     if (role === 'scheduler' || role === 'dispatcher') {
-      return ['publish', 'edit', 'cancel', 'accept', 'reject', 'reassign', 'state'].includes(
-        action,
-      );
+      return [
+        'publish',
+        'edit',
+        'cancel',
+        'accept',
+        'reject',
+        'reassign',
+        'state',
+        'startBySelf',
+        'pause',
+        'resume',
+        'propose',
+        'approveProposal',
+      ].includes(action);
     }
     return false;
   }
