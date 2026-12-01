@@ -94,6 +94,27 @@ describe('dispatch_task 交回等待脚本', () => {
     }
   });
 
+  it('任务中心已交回待验收（submitted）：也算交回，退出 0', async () => {
+    const taskId = 'mcp-test-submitted';
+    const pipe = await startFakePipe(() =>
+      stateReply({
+        id: taskId,
+        title: '改丙',
+        status: 'submitted',
+        review: { note: '成员已交回，等验收：改丙' },
+      }),
+    );
+    try {
+      const result = await runCli(pipe.path, taskId);
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain('已交回');
+      expect(result.stdout).toContain('成员已交回');
+      expect(result.stdout).toContain('状态：submitted');
+    } finally {
+      await pipe.close();
+    }
+  });
+
   it('任务中心作废：打印失败原因，退出 1', async () => {
     const taskId = 'mcp-test-failed';
     const pipe = await startFakePipe(() =>

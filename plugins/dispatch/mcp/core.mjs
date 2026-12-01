@@ -1,5 +1,7 @@
 /* global process, setTimeout */
 /** M9 MCP 核心：手写 JSON-RPC 2.0 + 最小生命周期 + tools/list/call，不依赖 MCP SDK。 */
+import { taskFromReply } from './wait.mjs';
+
 export const SUPPORTED_PROTOCOL_VERSION = '2025-06-18';
 
 /** 主脑原有的三件：派活、查任务、发群消息。 */
@@ -94,7 +96,8 @@ const TOOLS = [
   {
     name: 'dispatch_task',
     title: '派活',
-    description: '把一张任务卡派给成员；派活前的口吻检查在应用侧完成。',
+    description:
+      '把一张任务卡派给成员；派活前的口吻检查在应用侧完成。派完用后台命令运行 node plugins/dispatch/mcp/wait.mjs <返回的 taskId> 等交回，命令结束就是交回到了。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -330,7 +333,7 @@ const TOOLS = [
     name: 'gemini_ask',
     title: '交给 Gemini',
     description:
-      '把一道题交给用户自己订阅的 Gemini 网页版：风在自己的 Gemini 窗口里填提示词、点发送、等写完。要深度研究报告时 deepResearch 填 true（要十几分钟到几十分钟）。立刻返回编号，过几分钟用 gemini_result 取；一次只跑一件，排着队来。用户没登录或页面出错会在结果里说原因，别反复重交。',
+      '把一道题交给用户自己订阅的 Gemini 网页版：风经谷歌 Chrome 里的风扩展填提示词、点发送、等写完。要深度研究报告时 deepResearch 填 true（要十几分钟到几十分钟）。立刻返回编号，过几分钟用 gemini_result 取；一次只跑一件，排着队来。用户没登录或页面出错会在结果里说原因，别反复重交。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -601,20 +604,43 @@ function boardOutcome(reply, taskId) {
   if (state === null)
     return { value: { error: '没拿到任务清单的回执，应用可能没开任务清单' }, isError: true };
   const wanted = typeof taskId === 'string' && taskId !== '' ? taskId : '';
-  const tasks = (Array.isArray(state.tasks) ? state.tasks : []).filter(
-    (task) => wanted === '' || task?.id === wanted,
-  );
-  if (wanted !== '' && tasks.length === 0)
-    return { value: { error: `任务清单上没有 ${wanted}` }, isError: true };
-  const decisions = (Array.isArray(state.decisions) ? state.decisions : []).filter(
-    (item) => wanted === '' || item?.taskId === wanted,
-  );
-  // 查一件：回 task（单数）；不带编号：回整张板上的 tasks 和各群用量。
+  if (wanted !== '') {
+    // 跟等交回的脚本读同一处：先看任务中心的真状态，找不到再退回旧队列。
+    const { task, center } = taskFromReply(reply, wanted);
+    if (task === null) return { value: { error: `任务清单上没有 ${wanted}` }, isError: true };
+    const decisions = (Array.isArray(state.decisions) ? state.decisions : []).filter(
+      (item) => item?.taskId === wanted,
+    );
+    const inCenter = (Array.isArray(center?.tasks) ? center.tasks : []).some(
+      (item) => item?.id === wanted,
+    );
+    const events = Array.isArray(center?.events) ? center.events : [];
+    return {
+      value: {
+        task,
+        decisions,
+        ...(inCenter
+          ? {
+              status: String(task.status ?? ''),
+              result: task.review?.note ?? task.submission?.summary ?? '已完成',
+              events: events
+                .filter(
+                  (item) =>
+                    item?.taskId === wanted && typeof item.text === 'string' && item.text !== '',
+                )
+                .slice(-3)
+                .map((item) => item.text),
+            }
+          : {}),
+      },
+      isError: false,
+    };
+  }
+  const tasks = Array.isArray(state.tasks) ? state.tasks : [];
+  const decisions = Array.isArray(state.decisions) ? state.decisions : [];
+  // 不带编号：回整张板上的 tasks 和各群用量。
   return {
-    value:
-      wanted === ''
-        ? { tasks, decisions, usageByGroup: state.usageByGroup ?? [] }
-        : { task: tasks[0], decisions },
+    value: { tasks, decisions, usageByGroup: state.usageByGroup ?? [] },
     isError: false,
   };
 }

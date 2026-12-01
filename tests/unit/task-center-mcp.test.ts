@@ -237,6 +237,72 @@ describe('任务中心的 MCP 工具', () => {
     expect(reply.result?.isError).toBe(true);
     expect(reply.result!.content[0]!.text).toContain('没拿到任务中心的回执');
   });
+
+  it('query_task 读任务中心的真状态：center 已验收、旧队列还排着队时回 accepted', async () => {
+    const taskId = 't-center-accepted';
+    const sendCommand = () =>
+      Promise.resolve({
+        plugins: [],
+        states: {
+          'task-board/state': {
+            state: {
+              center: {
+                tasks: [
+                  {
+                    id: taskId,
+                    title: '改甲',
+                    status: 'accepted',
+                    review: { note: '按会话结果验收：改甲' },
+                  },
+                ],
+                events: [
+                  { taskId, kind: 'submitted', text: '成员交回：改甲' },
+                  { taskId, kind: 'accepted', text: '验收通过：改甲' },
+                ],
+              },
+              tasks: [{ id: taskId, title: '改甲', status: 'queued' }],
+              decisions: [],
+              usageByGroup: [],
+            },
+          },
+        },
+      });
+    const server = await ready({ sendCommand });
+    const reply = await call(server, 'query_task', { taskId });
+    expect(reply.result?.isError).toBe(false);
+    const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+    expect(value).toMatchObject({
+      task: { id: taskId, status: 'accepted' },
+      status: 'accepted',
+      result: '按会话结果验收：改甲',
+      events: expect.arrayContaining(['成员交回：改甲', '验收通过：改甲']),
+    });
+  });
+
+  it('query_task 只在旧队列里的任务照旧能查到', async () => {
+    const taskId = 't-legacy-only';
+    const sendCommand = () =>
+      Promise.resolve({
+        plugins: [],
+        states: {
+          'task-board/state': {
+            state: {
+              tasks: [{ id: taskId, title: '旧队列里的活', status: 'queued' }],
+              decisions: [],
+              usageByGroup: [],
+            },
+          },
+        },
+      });
+    const server = await ready({ sendCommand });
+    const reply = await call(server, 'query_task', { taskId });
+    expect(reply.result?.isError).toBe(false);
+    const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+    expect(value).toEqual({
+      task: { id: taskId, title: '旧队列里的活', status: 'queued' },
+      decisions: [],
+    });
+  });
 });
 
 describe('搜索笔记、读原文', () => {

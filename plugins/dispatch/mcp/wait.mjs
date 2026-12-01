@@ -6,7 +6,7 @@ import { connectPipeBridge } from './server.mjs';
 
 const DEFAULT_TIMEOUT_MIN = 90;
 const DEFAULT_EVERY_SEC = 20;
-const DONE_STATUSES = new Set(['accepted', 'completed', 'done']);
+const DONE_STATUSES = new Set(['accepted', 'completed', 'done', 'submitted']);
 const FAILED_STATUSES = new Set(['cancelled', 'failed', 'lost']);
 
 function isRecord(value) {
