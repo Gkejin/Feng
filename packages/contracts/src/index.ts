@@ -418,6 +418,10 @@ export const BUTLER_STATE_EVENT = 'butler/state';
 export const GEMINI_BRIDGE_COMMAND_EVENT = 'gemini-bridge/command';
 export const GEMINI_BRIDGE_STATE_EVENT = 'gemini-bridge/state';
 
+/** 任务中心 MCP 的资料库命令与回执状态：外壳经基座转给 knowledge 插件。 */
+export const KNOWLEDGE_COMMAND_EVENT = 'knowledge/command';
+export const KNOWLEDGE_STATE_EVENT = 'knowledge/state';
+
 /** 界面框架：提示词模板库的结果、成员总体状态（需输入、阻塞、运行中、就绪）。 */
 export const UI_FRAME_COMMAND_EVENT = 'ui-frame/command';
 /** 界面经外壳发给 ui-frame 的命令：提示词模板的增删改查和用一次，再加要一份总体状态。 */
@@ -442,6 +446,7 @@ export const UI_FRAME_OVERALL_STATUS_EVENT = 'ui-frame/overall-status';
 export const PASS_THROUGH_EVENT_NAMES: readonly string[] = [
   BUTLER_STATE_EVENT,
   GEMINI_BRIDGE_STATE_EVENT,
+  KNOWLEDGE_STATE_EVENT,
   UI_FRAME_TEMPLATES_EVENT,
   UI_FRAME_OVERALL_STATUS_EVENT,
 ];
@@ -450,6 +455,7 @@ export interface PassThroughEvent {
   readonly type:
     | typeof BUTLER_STATE_EVENT
     | typeof GEMINI_BRIDGE_STATE_EVENT
+    | typeof KNOWLEDGE_STATE_EVENT
     | typeof UI_FRAME_TEMPLATES_EVENT
     | typeof UI_FRAME_OVERALL_STATUS_EVENT;
   readonly pluginId: string;
@@ -470,6 +476,7 @@ export type PluginEventCommandName =
   | typeof RENDER_RUN_COMMAND_EVENT
   | typeof BUTLER_COMMAND_EVENT
   | typeof GEMINI_BRIDGE_COMMAND_EVENT
+  | typeof KNOWLEDGE_COMMAND_EVENT
   | typeof APPROVAL_COMMAND_EVENT
   | typeof GUARD_COMMAND_EVENT
   | typeof GROUPS_COMMAND_EVENT
@@ -898,6 +905,7 @@ export function parsePluginCommand(value: unknown): AnyPluginCommand | null {
         event === RENDER_RUN_COMMAND_EVENT ||
         event === BUTLER_COMMAND_EVENT ||
         event === GEMINI_BRIDGE_COMMAND_EVENT ||
+        event === KNOWLEDGE_COMMAND_EVENT ||
         event === APPROVAL_COMMAND_EVENT ||
         event === GUARD_COMMAND_EVENT ||
         event === GROUPS_COMMAND_EVENT ||

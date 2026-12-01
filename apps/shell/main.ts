@@ -174,6 +174,7 @@ import {
   writeFile as writeFileAsync,
 } from 'node:fs/promises';
 import { handleKnowledgeMcp, type KnowledgeMcpDeps } from './src/knowledge-mcp';
+import { handleKnowledgeMcpViaPlugin } from './src/knowledge-mcp-forward';
 import { handleGeminiMcp } from './src/gemini-mcp';
 import { createTaskDeliveryFileValidator } from './src/task-delivery-files';
 import { createButlerSecretPushClient } from './src/butler-secret-push';
@@ -1827,6 +1828,10 @@ const knowledgeMcpDeps: KnowledgeMcpDeps = {
   readFile: (path) => readFileAsync(path, 'utf8'),
 };
 
+// 第 7 轮删：旧的外壳纯函数路径留着，现在任务 MCP 改走插件；挂一下免得 noUnusedLocals 报错。
+void handleKnowledgeMcp;
+void knowledgeMcpDeps;
+
 /** 任务资料包里的相关记忆：拿任务标题和要做成什么，去设置里的知识目录按词、按意思找 8 段。 */
 async function relatedMemory(task: Record<string, unknown>, title: string): Promise<RelatedMemory> {
   const { directory, values } = await settingsKnowledgeDirectory();
@@ -3088,7 +3093,11 @@ async function start(): Promise<void> {
       return await baseEvents.sendCommandWithState(command, 30_000);
     },
     {
-      knowledge: (command) => handleKnowledgeMcp(command, knowledgeMcpDeps),
+      knowledge: (command) =>
+        handleKnowledgeMcpViaPlugin(command, (c) => {
+          if (baseEvents === null) throw new Error('风的后台服务还没连上，任务清单暂时不可用');
+          return baseEvents.sendCommandWithState(c, 30_000);
+        }),
       gemini: (command) =>
         handleGeminiMcp(command, (c) => {
           if (baseEvents === null) throw new Error('风的后台服务还没连上，任务清单暂时不可用');
