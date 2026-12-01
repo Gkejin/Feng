@@ -1,7 +1,12 @@
 /**
  * M13 管家服务端：用 agent-core 跑智能体循环，接固定 6 个工具；写操作只进待确认状态。
  */
-import { Agent, getDefaultStreamFn } from '@feng/agent-core';
+// 智能体内核连着各家模型的 SDK，几千个文件：等第一次真问管家时再装，不拖慢风打开（2026-12-01 量过插件装载里它最慢）。
+let agentCore = null;
+function loadAgentCore() {
+  agentCore ??= import('@feng/agent-core');
+  return agentCore;
+}
 import {
   ALLOWED_PLUGIN_IDS,
   ALLOWED_SETTING_KEYS,
@@ -279,6 +284,7 @@ export function createButlerRuntime(ctx, resources = {}) {
     let streamFn;
     let apiKey = null;
     try {
+      const { Agent, getDefaultStreamFn } = await loadAgentCore();
       streamFn = hasInjectedStream ? injected : getDefaultStreamFn();
       const provider = pickProvider(state.providers, payload?.['provider']);
       const secretError = payload?.['secretError'];

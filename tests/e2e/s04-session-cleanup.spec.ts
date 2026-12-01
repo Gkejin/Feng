@@ -180,7 +180,7 @@ test('S04：清理脚本跑不起来时，组底红字写原因，不只是没�
     await page.keyboard.press('Control+Comma');
     await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
     const error = page.getByTestId('s04-error');
-    await expect(error).toContainText(/^对话列表读不到：清理脚本没跑成：/);
+    await expect(error).toContainText(/^对话列表读不到：自动清理没能完成（原因：/);
     // 只写一行，不把整段堆栈放到设置页上
     expect((await error.innerText()).includes('\n')).toBe(false);
   } finally {

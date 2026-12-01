@@ -274,6 +274,9 @@ export function SettingsPage({
     if (root === null) return;
     const target = root.querySelector<HTMLElement>('[data-settings-key="' + key + '"]');
     if (target === null) return;
+    // 收在「高级」里的项先展开再滚过去。
+    const fold = target.closest('details');
+    if (fold !== null) fold.open = true;
     target.scrollIntoView({ behavior: 'auto', block: 'center' });
     // 深链落点常在长组中部：组标题会被吸顶搜索栏压住，额外让出吸顶栏的高度。
     const sticky = root.querySelector<HTMLElement>('.settings-sticky');

@@ -274,3 +274,19 @@
   color: var(--c-danger-fg);
   font-size: var(--text-caption);
 }
+
+/* 组底「高级」：收起时只占一行，和各行左对齐。 */
+.settings-advanced {
+  border-top: 1px solid var(--c-line-subtle);
+}
+
+.settings-advanced-summary {
+  padding: var(--space-3) 0;
+  color: var(--c-fg-muted);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.settings-advanced-summary:hover {
+  color: var(--c-fg);
+}

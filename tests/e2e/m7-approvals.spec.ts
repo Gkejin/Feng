@@ -596,7 +596,7 @@ test('M7 审批签条：影响范围、删除二次确认、改一步三选项�
       await popover.getByRole('button', { name: item.label }).click();
       await expect(popover.getByText('这次先不批，成员按你改的重新申请，还要你批')).toBeVisible();
       if (item.label === '换个位置') {
-        const input = popover.getByRole('textbox', { name: '新的路径' });
+        const input = popover.getByRole('textbox', { name: '新的位置' });
         await expect(input).toHaveValue('C:\\work\\copy\\build');
         await input.fill('C:\\work\\copy\\safe.txt');
       } else if (item.label === '换个参数') {

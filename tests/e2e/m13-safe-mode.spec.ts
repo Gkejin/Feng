@@ -146,7 +146,7 @@ async function assertRecoveryLayout(
   await expect(page.getByTestId('safe-mode-center')).toBeVisible();
   await expect(page.locator('[data-kind="health-card"]')).toBeVisible();
   await expect(page.getByTestId('safe-butler-fallback')).toContainText(
-    '管家这次没起来，先按横幅里的「回到正常启动」，还不行就打开日志文件夹',
+    '管家这次没启动成功，先点上方提示里的「回到正常启动」',
   );
   await assertStatusChip(page, chipText);
 }

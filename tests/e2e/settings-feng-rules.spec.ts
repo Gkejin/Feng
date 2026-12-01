@@ -159,10 +159,12 @@ test('风的固定规矩：看内置、改你加的、和默认比、恢复默�
     await settleHealth(electronApp);
     const row = await openFengRow(page);
 
-    // 入口：风那块执行设置的最后一项，Marvis 那块没有
+    // 入口：在风那块执行设置里，Marvis 那块没有
     await expect(
-      page.locator('[data-member="feng"] .settings-member-execution > :last-child'),
-    ).toHaveAttribute('data-settings-key', 'dispatch.feng.rules');
+      page.locator(
+        '[data-member="feng"] .settings-member-execution [data-settings-key="dispatch.feng.rules"]',
+      ),
+    ).toHaveCount(1);
     await expect(
       page.locator('[data-member="marvis"] [data-settings-key="dispatch.feng.rules"]'),
     ).toHaveCount(0);

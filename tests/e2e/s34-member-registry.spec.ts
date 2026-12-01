@@ -454,7 +454,7 @@ test('S34c：在跑数、上限改小超出提示与在跑对话保持', async (
 
     for (const id of ['s34c-1', 's34c-2', 's34c-3']) await startRunningSession(page, id);
     const feng = page.locator('[data-member="feng"]');
-    await expect(feng).toContainText('正在干 3 件');
+    await expect(feng).toContainText('正在处理 3 件事');
     await expect(feng).not.toContainText('超过新上限');
 
     const limit = page.locator('#dispatch-limit-feng');
@@ -468,8 +468,8 @@ test('S34c：在跑数、上限改小超出提示与在跑对话保持', async (
         return saved['派活名额']['成员'][0]?.['上限'];
       })
       .toBe(2);
-    await expect(feng).toContainText('正在干 3 件');
-    await expect(feng).toContainText('正在干 3 件，比新上限 2 多；干完的不再补');
+    await expect(feng).toContainText('正在处理 3 件事');
+    await expect(feng).toContainText('正在处理 3 件事，超过新设定的 2 件；手头做完后不再新接');
 
     const running = await runningSessionsOf(app);
     const fengSessions = running.filter(
@@ -512,12 +512,12 @@ test('S34c 截图：并发正常、上限改小超出，浅深两色与两种宽
 
     await startRunningSession(page, 's34c-shot-2');
     await startRunningSession(page, 's34c-shot-3');
-    await expect(page.locator('[data-member="feng"]')).toContainText('正在干 3 件');
+    await expect(page.locator('[data-member="feng"]')).toContainText('正在处理 3 件事');
     const limit = page.locator('#dispatch-limit-feng');
     await limit.fill('2');
     await limit.blur();
     await expect(page.locator('[data-member="feng"]')).toContainText(
-      '正在干 3 件，比新上限 2 多；干完的不再补',
+      '正在处理 3 件事，超过新设定的 2 件；手头做完后不再新接',
     );
     for (const theme of THEMES) {
       for (const width of SHOT_WIDTHS) {

@@ -630,7 +630,7 @@ test('S26 不在预览范围：点路径交默认程序，窗格不开也不换�
     // 右键出菜单：txt 不能预览，没有「在预览里看」；上下键在几项之间挪；「在文件夹中显示」交给系统
     await pathButton.click({ button: 'right' });
     const menu = page.getByRole('menu', { name: samplePath });
-    await expect(menu.getByRole('menuitem')).toHaveText(['打开', '在文件夹中显示', '复制路径']);
+    await expect(menu.getByRole('menuitem')).toHaveText(['打开', '在文件夹中显示', '复制位置']);
     await expect(menu.getByRole('menuitem', { name: '打开' })).toBeFocused();
     await page.keyboard.press('ArrowDown');
     await expect(menu.getByRole('menuitem', { name: '在文件夹中显示' })).toBeFocused();

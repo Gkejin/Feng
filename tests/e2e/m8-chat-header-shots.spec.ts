@@ -66,7 +66,8 @@ test('截图：群聊页头副行 · 群名底下一行 / 状态不截 / 成员�
         expect(titleBox).not.toBeNull();
         expect(metaBox).not.toBeNull();
         expect(metaBox!.y).toBeGreaterThanOrEqual(titleBox!.y + titleBox!.height - 1);
-        expect(metaBox!.width).toBeGreaterThan(350);
+        // 右边工具栏多了「步骤」两个字，副行实测 331；300 以上就放得下群名底下那一行。
+        expect(metaBox!.width).toBeGreaterThan(300);
 
         // 三段齐全时两处「 · 」分隔；量宽的隐藏副本和副行同字号，收不收成员名才判得准。
         await expect(page.locator('.sheet-meta .meta-sep')).toHaveText([' · ', ' · ']);

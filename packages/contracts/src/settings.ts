@@ -67,6 +67,8 @@ export interface SettingDefinition {
   readonly requiresRestart?: boolean;
   readonly cannotOverride?: boolean;
   readonly pattern?: string;
+  /** 大多数人用不着、填错了会出事的项：设置页收进本组底部的「高级」，搜索和深链会自动展开。 */
+  readonly advanced?: boolean;
 }
 
 /**
@@ -103,6 +105,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'update.source',
+    advanced: true,
     group: '通用',
     kind: 'string',
     defaultValue: '',
@@ -227,6 +230,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'memory.rulesPath',
+    advanced: true,
     group: '记忆',
     kind: 'string',
     defaultValue: '',
@@ -243,6 +247,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'memory.syncDirectory',
+    advanced: true,
     group: '记忆同步',
     kind: 'string',
     defaultValue: '',
@@ -276,6 +281,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'memory.clientHome',
+    advanced: true,
     group: '记忆同步',
     kind: 'string',
     defaultValue: '',
@@ -284,6 +290,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'memory.gitRemoteUrl',
+    advanced: true,
     group: '远程同步',
     kind: 'string',
     defaultValue: '',
@@ -294,6 +301,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'memory.gitAutoPush',
+    advanced: true,
     group: '远程同步',
     kind: 'boolean',
     defaultValue: false,
@@ -310,6 +318,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'memory.skillsDirectory',
+    advanced: true,
     group: '技能同步',
     kind: 'string',
     defaultValue: '',
@@ -318,6 +327,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'memory.sessionDirectory',
+    advanced: true,
     group: '对话复查',
     kind: 'string',
     defaultValue: '',
@@ -344,6 +354,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'memory.reviewLookbackDays',
+    advanced: true,
     group: '对话复查',
     kind: 'number',
     defaultValue: 7,
@@ -354,6 +365,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'memory.repeatMinCount',
+    advanced: true,
     group: '对话复查',
     kind: 'number',
     defaultValue: 3,
@@ -372,6 +384,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'memory.magpieIndexPath',
+    advanced: true,
     group: '记忆',
     kind: 'string',
     defaultValue: '',
@@ -380,6 +393,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'theme.overrides',
+    advanced: true,
     group: '外观',
     kind: 'string',
     defaultValue: '',
@@ -413,6 +427,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'knowledge.embeddingModel',
+    advanced: true,
     group: '模型服务',
     kind: 'string',
     defaultValue: '',

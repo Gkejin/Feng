@@ -78,8 +78,8 @@ test('资料库关联笔记、按颜色搜图，缩略图与受控文件动作�
     await expect(panel.locator('.knowledge-thumb img')).toHaveCount(1);
     await expect(panel.locator('.knowledge-thumb-icon', { hasText: 'PDF' })).toHaveCount(1);
     await shot('资料库-图片');
-    await panel.getByRole('button', { name: '复制路径' }).first().click();
-    await expect(panel.getByRole('status')).toContainText('路径已复制');
+    await panel.getByRole('button', { name: '复制位置' }).first().click();
+    await expect(panel.getByRole('status')).toContainText('位置已复制');
     await page
       .getByRole('dialog', { name: '资料库' })
       .getByRole('button', { name: '关闭' })

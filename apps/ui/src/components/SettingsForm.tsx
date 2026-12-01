@@ -727,6 +727,9 @@ export function SettingsObjectFieldTemplate({ title, properties }: ObjectFieldTe
   const ui = useContext(SettingsUiContext);
   const group = typeof title === 'string' ? title : '';
   const changed = (ui.groupKeys.get(group) ?? []).filter((key) => ui.modified.has(key)).length;
+  // 大多数人用不着的项收进组底的「高级」；里面有改过的项就默认展开，免得改了找不着。
+  const advanced = properties.filter((property) => definitionOf(property.name)?.advanced === true);
+  const advancedOpen = advanced.some((property) => ui.modified.has(property.name));
   return (
     <section className="settings-group" data-group={group === '' ? undefined : group}>
       {group !== '' ? (
@@ -755,20 +758,22 @@ export function SettingsObjectFieldTemplate({ title, properties }: ObjectFieldTe
         </h2>
       ) : null}
       <div className="settings-group-fields">
-        {properties.map((property) => (
-          <div className="settings-group-row" key={property.name}>
-            {property.content}
-            {/* 规格 07 第 104 行：开始菜单入口不在时，「什么时候提醒」下面就地给补救入口 */}
-            {property.name === 'notify.mode' && ui.notifyWarning !== '' ? (
-              <p className="settings-notify-warning">
-                {ui.notifyWarning}
-                <button type="button" className="link-btn" onClick={ui.onPlaceShortcut}>
-                  放一个
-                </button>
-              </p>
-            ) : null}
-          </div>
-        ))}
+        {properties
+          .filter((property) => definitionOf(property.name)?.advanced !== true)
+          .map((property) => (
+            <div className="settings-group-row" key={property.name}>
+              {property.content}
+              {/* 规格 07 第 104 行：开始菜单入口不在时，「什么时候提醒」下面就地给补救入口 */}
+              {property.name === 'notify.mode' && ui.notifyWarning !== '' ? (
+                <p className="settings-notify-warning">
+                  {ui.notifyWarning}
+                  <button type="button" className="link-btn" onClick={ui.onPlaceShortcut}>
+                    放一个
+                  </button>
+                </p>
+              ) : null}
+            </div>
+          ))}
         {group === '通用' && ui.onToggleShortcut ? (
           <div className="settings-group-row settings-shortcut-row">
             <div className="settings-field-text">
@@ -810,6 +815,16 @@ export function SettingsObjectFieldTemplate({ title, properties }: ObjectFieldTe
             </div>
             <p className="settings-field-description">看看提醒长什么样</p>
           </div>
+        ) : null}
+        {advanced.length > 0 ? (
+          <details className="settings-advanced" open={advancedOpen || undefined}>
+            <summary className="settings-advanced-summary">高级（{advanced.length} 项）</summary>
+            {advanced.map((property) => (
+              <div className="settings-group-row" key={property.name}>
+                {property.content}
+              </div>
+            ))}
+          </details>
         ) : null}
       </div>
     </section>
