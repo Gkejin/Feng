@@ -78,7 +78,7 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `SUPPORTED_PROTOCOL_VERSION` | 常量 | M9 MCP 核心：手写 JSON-RPC 2.0 + 最小生命周期 + tools/list/call，不依赖 MCP SDK。 |
+| `SUPPORTED_PROTOCOL_VERSION` | 常量 |  |
 | `LEGACY_TOOL_NAMES` | 常量 | 主脑原有的三件：派活、查任务、发群消息。 |
 | `SCHEDULER_TOOL_NAMES` | 常量 | 任务中心里调度能做的：发布、改、作废、验收、退回、换人、看全部、暂停领活、接着领活。 |
 | `KNOWLEDGE_TOOL_NAMES` | 常量 | 谁都能用的：在用户的知识库里搜笔记、读原文；只读设置里选的知识目录，返回前先打码。 |
