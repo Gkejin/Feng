@@ -285,12 +285,14 @@ export default async function apply(ctx, resources) {
   }
 
   /** 成员那一轮出了结果：任务中心那件跟着变——做完验收带说明，失败作废带原因。 */
-  function followCenterMirror(payload) {
+  function followCenterMirror(payload, sessionClosedWithoutResult = false) {
     const record = isRecord(payload) ? payload : {};
     const sessionId = str(record['sessionId']);
     const mirror = centerMirror.get(sessionId);
     if (mirror === undefined) return;
-    const reason = str(record['reason']);
+    // 走自己通道的成员（Marvis）收尾失败时只发 dispatch/notice，不发 member/attention；
+    // 会话关了还没交回结果就按作废收尾，别让中心那件一直挂在「在做」、旧队列一直 queued。
+    const reason = sessionClosedWithoutResult ? 'aborted' : str(record['reason']);
     // 等用户批准、等回答：会话还在，不动作。
     if (reason !== 'completed' && reason !== 'aborted') return;
     const center = centerOf();
@@ -1484,7 +1486,7 @@ export default async function apply(ctx, resources) {
     };
     const prompt = `【任务卡】${str(record['title'], '未命名任务')}\n${text}`;
     if (rulePlan !== null) {
-      recordDispatchPlan(state, {
+      const dispatchRecord = recordDispatchPlan(state, {
         taskId,
         memberId: config.memberId,
         model: str(config.model),
@@ -1493,6 +1495,10 @@ export default async function apply(ctx, resources) {
         queued: rulePlan.queued,
         reasons: rulePlan.reasons,
       });
+      // 原样留下派活方会话编号，下一轮成员交回时通知它用；这轮不发通知。
+      if (typeof record['requesterConversationId'] === 'string') {
+        dispatchRecord['requesterConversationId'] = record['requesterConversationId'];
+      }
     }
     if (rulePlan !== null && rulePlan.queued) {
       state.deferredDispatches.set(taskId, { config, prompt });
@@ -2003,6 +2009,11 @@ export default async function apply(ctx, resources) {
       upsertRunningSession(state, session);
       if (session.status === 'closed') {
         drainDeferred(session.memberId);
+        // 会话关闭即没有再做的一轮：还有派活镜像就按失败作废（完成的那件上面已删镜像，这里不重复动）。
+        followCenterMirror(
+          { sessionId: session.sessionId, title: '', body: '会话已关闭，没交回结果' },
+          true,
+        );
       }
       if (session.status === 'running') {
         centerDispatcher.onAlive(session.sessionId);

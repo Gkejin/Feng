@@ -511,11 +511,22 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function commandFor(name, args) {
+function commandFor(name, args, conversationId) {
   if (name === 'dispatch_task') {
     const payload = { op: 'dispatch', ...args };
     if (!Array.isArray(payload['memberIds']) && typeof args['memberId'] === 'string') {
       payload['memberIds'] = [args['memberId']];
+    }
+    // 调用方没自己带派活方会话时，用起 MCP 服务时的 conversationId 补上；没有就不带。
+    const fromCaller =
+      typeof args['requesterConversationId'] === 'string' && args['requesterConversationId'] !== ''
+        ? args['requesterConversationId']
+        : typeof args['conversationId'] === 'string' && args['conversationId'] !== ''
+          ? args['conversationId']
+          : '';
+    const requester = fromCaller !== '' ? fromCaller : conversationId;
+    if (typeof requester === 'string' && requester !== '') {
+      payload['requesterConversationId'] = requester;
     }
     return {
       pluginId: 'dispatch',
@@ -848,11 +859,11 @@ export function createMcpServer(options = {}) {
             typeof args['taskId'] === 'string' && args['taskId'] !== ''
               ? args['taskId']
               : `mcp-${process.pid}-${Date.now()}`;
-          const reply = await sendCommand(commandFor(name, { ...args, taskId }));
+          const reply = await sendCommand(commandFor(name, { ...args, taskId }, conversationId));
           const { value, isError } = dispatchOutcome(reply, taskId);
           return ok(id, toolResult(value, isError));
         }
-        const reply = await sendCommand(commandFor(name, args));
+        const reply = await sendCommand(commandFor(name, args, conversationId));
         if (name === 'query_task') {
           const { value, isError } = boardOutcome(reply, args['taskId']);
           return ok(id, toolResult(value, isError));
