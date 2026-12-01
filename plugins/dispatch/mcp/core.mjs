@@ -11,6 +11,7 @@ export const LEGACY_TOOL_NAMES = Object.freeze([
 /** 任务中心里调度能做的：发布、改、作废、验收、退回、换人、看全部。 */
 export const SCHEDULER_TOOL_NAMES = Object.freeze([
   'task_publish',
+  'task_start',
   'task_edit',
   'task_cancel',
   'task_accept',
@@ -146,6 +147,21 @@ const TOOLS = [
     },
   },
   {
+    name: 'task_start',
+    title: '我来做',
+    description:
+      '主会话自己动手做一件前先调它：标成「在做」并写明是谁，别的成员就不会再领它，也领不到写范围撞上的活。做的过程中再调一次带 note 报进展（4 小时不报算失联）；做完用 task_accept 带 note 打勾，做不下去用 task_reassign 放回队里。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string' },
+        who: { type: 'string', description: '谁在做，例如「Claude 主会话」「Antigravity」' },
+        note: { type: 'string', description: '这次做到哪、接下来做什么' },
+      },
+      required: ['taskId', 'who'],
+    },
+  },
+  {
     name: 'task_edit',
     title: '改任务',
     description:
@@ -198,7 +214,8 @@ const TOOLS = [
   {
     name: 'task_reassign',
     title: '换人',
-    description: '卡住、待重排、失联的放回队里，可以点名换给谁。',
+    description:
+      '卡住、待重排、失联的放回队里，可以点名换给谁；主会话自己接了又做不下去的，也用它放回去。',
     inputSchema: {
       type: 'object',
       properties: { taskId: { type: 'string' }, memberId: { type: 'string' } },
@@ -397,6 +414,7 @@ function geminiCommandFor(name, args) {
 
 const CENTER_ACTIONS = {
   task_publish: 'publish',
+  task_start: 'startBySelf',
   task_edit: 'edit',
   task_cancel: 'cancel',
   task_accept: 'accept',

@@ -29,6 +29,8 @@ export const STATUS_LABELS = Object.freeze({
 
 /** 领到以后多久没续就算失联：续租由辅助蜂群的任何一次调用、或派活看到会话还在跑时自动做。 */
 export const LEASE_MS = 30 * 60_000;
+/** 主会话自己接的活多久没报进展算失联：它一轮常做一两个小时，比成员宽；到点没报，界面上看得出没人在管了。 */
+export const SELF_LEASE_MS = 4 * 60 * 60_000;
 /** 验收不过几次就不再退回原人，等调度换人或拆细（用户 2026-11-28 定的特殊情况表：两次）。 */
 export const MAX_REJECTS = 2;
 /** 会话起不来、没登录、额度用完、中途崩这类失败，换人换模型重试几次后等调度重排。 */
@@ -605,6 +607,59 @@ export function claim(center, actor, input, now) {
 }
 
 /**
+ * 主会话（Claude、Antigravity 这类直接和用户对话的）自己接下一件：标成「在做」并写明是谁，
+ * 别的成员就领不到它，也领不到写范围撞上的活；再调一次就是报一声进展、续上。
+ * 用户 2026-12-02：「以后所有AI做任务都要跟着任务中心来，并且要有及时跟进每个任务的状态，免得不同AI执行的时候产生冲突或造成误导。」
+ * 暂停只挡成员自动领，不挡主会话自己做。做完用 accept 带 note 打勾，做不下去用 reassign 放回队里。
+ */
+export function startBySelf(center, actor, input, now) {
+  const denied = checkRole(center, actor, ['scheduler']);
+  if (denied !== '') return fail(denied);
+  touchScheduler(center, actor, now);
+  const record = isRecord(input) ? input : {};
+  const task = center.tasks.get(str(record.taskId));
+  if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
+  const who = str(record.who) || str(actor?.memberId) || '主会话';
+  const note = str(record.note);
+  if (task.status === STATUS.claimed && task.claim?.bySelf === true) {
+    if (task.claim.memberId !== who) return fail(`这件是 ${task.claim.memberId} 在做，不是 ${who}`);
+    task.claim.leaseUntil = now + SELF_LEASE_MS;
+    task.updatedAt = now;
+    const progress = note === '' ? [] : [event(task.id, actor, 'progress', `${who}：${note}`, now)];
+    return done(task, progress);
+  }
+  if (![STATUS.open, STATUS.lost, STATUS.stuck, STATUS.replan].includes(task.status)) {
+    const holder = task.claim === null ? '' : `（${task.claim.memberId}）`;
+    return fail(`这件是「${STATUS_LABELS[task.status]}」${holder}，不能接`);
+  }
+  if (task.container || !isLeaf(center, task)) return fail('这件有下级，接下级那件');
+  const clash = [...center.tasks.values()].find(
+    (other) => other.id !== task.id && HOLDING.has(other.status) && scopesOverlap(task, other),
+  );
+  if (clash !== undefined) {
+    const holder = clash.claim?.memberId ?? '等验收';
+    return fail(`文件被「${clash.title}」（${holder}）占着，先等它或改写范围`);
+  }
+  task.status = STATUS.claimed;
+  if (task.startedAt === null) task.startedAt = now;
+  task.segmentStartedAt = now;
+  task.claim = {
+    memberId: who,
+    sessionId: '',
+    bySelf: true,
+    version: task.version,
+    claimedAt: now,
+    leaseUntil: now + SELF_LEASE_MS,
+    model: '',
+    worktreePath: '',
+  };
+  task.lastMemberId = who;
+  task.updatedAt = now;
+  const text = note === '' ? `${who} 自己接了` : `${who} 自己接了：${note}`;
+  return done(task, [event(task.id, actor, 'claimed', text, now)]);
+}
+
+/**
  * 找到正在做的那件。辅助蜂群不写编号时按它的会话找：一个会话手上只有一件。
  * 辅助蜂群只能动自己这个会话领的那件。
  */
@@ -841,11 +896,13 @@ export function accept(center, actor, input, now) {
   }
   // 主会话自己做完、没经过成员领和交的（包括只用来记事的上级任务），写明在哪做的就能直接打勾；
   // 不然任务中心一直挂着「待领」，用户看到的和实际做到哪对不上（用户 2026-12-02 要求根治）。
-  const doneBySelf = task.status === STATUS.open && str(record.note) !== '';
+  const selfHeld =
+    task.status === STATUS.open || (task.status === STATUS.claimed && task.claim?.bySelf === true);
+  const doneBySelf = selfHeld && str(record.note) !== '';
   if (task.status !== STATUS.submitted && !doneBySelf)
     return fail(
-      task.status === STATUS.open
-        ? '这件是「待领」：主会话自己做完的，验收时在 note 写明在哪做的（提交号或文件），就能直接通过'
+      selfHeld
+        ? '主会话自己做完的，验收时在 note 写明在哪做的（提交号或文件），就能直接通过'
         : `这件是「${STATUS_LABELS[task.status]}」，还没交，不能验收`,
     );
   task.status = STATUS.accepted;
@@ -949,10 +1006,14 @@ export function reassign(center, actor, input, now) {
   const record = isRecord(input) ? input : {};
   const task = center.tasks.get(str(record.taskId));
   if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
-  if (![STATUS.stuck, STATUS.replan, STATUS.lost, STATUS.open].includes(task.status)) {
+  // 主会话自己接了又做不下去的，也从这里放回队里。
+  const selfClaimed = task.status === STATUS.claimed && task.claim?.bySelf === true;
+  const movable = [STATUS.stuck, STATUS.replan, STATUS.lost, STATUS.open].includes(task.status);
+  if (!selfClaimed && !movable) {
     return fail(`这件是「${STATUS_LABELS[task.status]}」，不能换人`);
   }
   const memberId = str(record.memberId);
+  if (selfClaimed) closeSegment(task, now);
   task.status = STATUS.open;
   task.claim = null;
   task.pinnedMember = memberId;
@@ -1051,6 +1112,7 @@ export function sweep(center, now) {
   for (const task of center.tasks.values()) {
     if (task.status !== STATUS.claimed || task.claim === null || task.claim.leaseUntil > now)
       continue;
+    const lease = task.claim.bySelf === true ? SELF_LEASE_MS : LEASE_MS;
     closeSegment(task, now);
     task.status = STATUS.lost;
     task.lastMemberId = task.claim.memberId;
@@ -1063,7 +1125,7 @@ export function sweep(center, now) {
         task.id,
         { role: 'system' },
         'lost',
-        `${task.lastMemberId} ${LEASE_MS / 60_000} 分钟没动静，标失联、放开文件`,
+        `${task.lastMemberId} ${lease / 60_000} 分钟没动静，标失联、放开文件`,
         now,
       ),
     );

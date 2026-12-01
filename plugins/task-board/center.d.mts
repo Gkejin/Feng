@@ -147,6 +147,7 @@ export interface CenterView {
 export const STATUS: Readonly<Record<TaskStatus, TaskStatus>>;
 export const STATUS_LABELS: Readonly<Record<TaskStatus, string>>;
 export const LEASE_MS: number;
+export const SELF_LEASE_MS: number;
 export const MAX_REJECTS: number;
 export const MAX_SESSION_FAILURES: number;
 export const SCHEDULER_AWAY_MS: number;
@@ -174,6 +175,12 @@ export function attachWorktree(
 export function submit(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
 export function stuck(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
 export function accept(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
+export function startBySelf(
+  center: Center,
+  actor: Actor,
+  input: unknown,
+  now: number,
+): ActionResult;
 export function reject(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
 export function reassign(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
 export function sessionFailed(

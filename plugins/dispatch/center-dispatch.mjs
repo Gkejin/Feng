@@ -578,7 +578,8 @@ export function createCenterDispatcher(deps) {
   function requeueOrphans(center, view) {
     for (const task of view.tasks) {
       if (task.status !== 'claimed' || starting.has(task.id) || proposals.has(task.id)) continue;
-      if (sessions.has(task.claim?.sessionId ?? '')) continue;
+      // 主会话自己接的没有成员会话，不算孤儿。
+      if (task.claim?.bySelf === true || sessions.has(task.claim?.sessionId ?? '')) continue;
       center.requeue(DISPATCHER, {
         taskId: task.id,
         reason: '会话不在了（应用重启过或会话被关掉），放回队里重派',

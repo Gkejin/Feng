@@ -16,8 +16,10 @@ import {
   requeue,
   scopesOverlap,
   sessionFailed,
+  SELF_LEASE_MS,
   setPaused,
   SCHEDULER_AWAY_MS,
+  startBySelf,
   snapshotOf,
   stuck,
   submit,
@@ -268,6 +270,35 @@ describe('任务中心：交、验收、退回', () => {
     expect(accept(center, scheduler, { taskId: theirs, note: '抢着打勾' }, NOW).error).toContain(
       '还没交',
     );
+  });
+
+  it('主会话自己接：标在做写明是谁，成员领不到它和撞范围的；报进展续上，做完打勾，做不下去放回', () => {
+    const center = createCenter();
+    setPaused(center, user, true, NOW);
+    const mine = published(center, { writeScope: ['src'] });
+    const clash = published(center, { writeScope: ['src/a'] });
+    const claude = { taskId: mine, who: 'Claude 主会话' };
+    expect(startBySelf(center, scheduler, claude, NOW).error).toBe('');
+    expect(center.tasks.get(mine)?.claim).toMatchObject({
+      memberId: 'Claude 主会话',
+      bySelf: true,
+    });
+    const agy = { taskId: clash, who: 'Antigravity' };
+    expect(startBySelf(center, scheduler, agy, NOW).error).toContain('Claude 主会话');
+    setPaused(center, user, false, NOW);
+    expect(claimFor(center, 'feng').error).toBe('没有能领的');
+    const wrong = { taskId: mine, who: 'Antigravity' };
+    expect(startBySelf(center, scheduler, wrong, NOW).error).toContain('不是 Antigravity');
+    const later = NOW + SELF_LEASE_MS - 10;
+    startBySelf(center, scheduler, { ...claude, note: '改完一半' }, later);
+    expect(sweep(center, NOW + SELF_LEASE_MS + 1).changed).toEqual([]);
+    expect(accept(center, scheduler, { taskId: mine }, NOW).error).toContain('写明在哪做的');
+    expect(accept(center, scheduler, { taskId: mine, note: '提交 abc1234' }, NOW).error).toBe('');
+
+    expect(startBySelf(center, scheduler, agy, NOW).error).toBe('');
+    expect(reassign(center, scheduler, { taskId: clash }, NOW).error).toBe('');
+    expect(center.tasks.get(clash)).toMatchObject({ status: 'open', claim: null });
+    expect(startBySelf(center, dispatcher, agy, NOW).error).not.toBe('');
   });
 
   it('需求改了：按旧版本交的当场退回，告诉它改了什么，补做后再交就收', () => {

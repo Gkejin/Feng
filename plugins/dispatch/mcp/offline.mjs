@@ -14,6 +14,7 @@ import { TASK_CENTER_JOURNAL_FILE } from '@feng/contracts';
 /** 离线时能记下、等风打开再补写的动作；查看走只读库，其余（领、交、报卡住）只有在跑的风能做。 */
 export const JOURNAL_ACTIONS = Object.freeze([
   'publish',
+  'startBySelf',
   'edit',
   'cancel',
   'accept',
