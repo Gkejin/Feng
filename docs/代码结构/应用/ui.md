@@ -45,6 +45,12 @@
 | `CollapsibleTrigger({…})` | 函数 |  |
 | `CollapsibleContent({…})` | 函数 |  |
 
+### `src/components/DialogCloseX.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `DialogCloseX()` | 函数 | 弹窗右上角的 ×：几张独立弹窗（知识中心、定时任务、撤回中心）统一这样关，Esc 也能关（挑刺 2026-12-01 第 18 条）。名字就叫「关闭」，读屏和测试按名字都找得到。 |
+
 ### `src/components/file.tsx`
 
 | 导出 | 种类 | 说明 |

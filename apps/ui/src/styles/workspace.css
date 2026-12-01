@@ -427,6 +427,33 @@
   animation: dialog-in var(--duration-2) var(--ease-enter);
 }
 
+/* 弹窗右上角的 ×：和标题同一行的高度，点区 32×32。 */
+.dialog-close-x {
+  position: absolute;
+  top: var(--space-4);
+  right: var(--space-4);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--space-8);
+  height: var(--space-8);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--c-fg-muted);
+  cursor: pointer;
+}
+
+.dialog-close-x:hover {
+  background: var(--c-surface-hover);
+  color: var(--c-fg);
+}
+
+.dialog-close-x:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
 /* 宽弹窗：知识中心、定时任务、撤回中心、并排看原稿这类要摊开看的；比 .dialog 多一个类，不靠样式表先后。 */
 .dialog.dialog-wide {
   width: min(1080px, calc(100vw - 48px));

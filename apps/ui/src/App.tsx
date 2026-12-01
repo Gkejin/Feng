@@ -16,6 +16,7 @@ import { modifiedSettingKeys } from './components/settings/settings-changes';
 import { Dialog } from './host';
 import { MemoryPage, parseMemoryHash, type MemoryPageTarget } from './components/memory/MemoryPage';
 import { MemoryHomeChoiceDialog } from './components/memory/MemoryHomeChoice';
+import { DialogCloseX } from './components/DialogCloseX';
 import { useNewUserPluginNotice } from './components/settings/UserPlugins';
 import { useUserTheme } from './components/settings/UserThemes';
 import { Slot, useRuntime, useRuntimeState } from './host/react';
@@ -772,36 +773,24 @@ export function App() {
         <Dialog.Overlay className="dialog-overlay" />
         <Dialog.Content className="dialog dialog-wide" aria-describedby={undefined}>
           <Dialog.Title className="dialog-title">撤回中心</Dialog.Title>
+          <DialogCloseX />
           <UndoCenter />
-          <div className="dialog-actions">
-            <button className="btn" type="button" onClick={() => setUndoOpen(false)}>
-              关闭
-            </button>
-          </div>
         </Dialog.Content>
       </Dialog.Root>
       <Dialog.Root open={knowledgeOpen} onOpenChange={setKnowledgeOpen}>
         <Dialog.Overlay className="dialog-overlay" />
         <Dialog.Content className="dialog dialog-wide" aria-describedby={undefined}>
           <Dialog.Title className="dialog-title">知识中心</Dialog.Title>
+          <DialogCloseX />
           <KnowledgeCenter onNavigate={() => setKnowledgeOpen(false)} />
-          <div className="dialog-actions">
-            <button className="btn" type="button" onClick={() => setKnowledgeOpen(false)}>
-              关闭
-            </button>
-          </div>
         </Dialog.Content>
       </Dialog.Root>
       <Dialog.Root open={scheduleOpen} onOpenChange={setScheduleOpen}>
         <Dialog.Overlay className="dialog-overlay" />
         <Dialog.Content className="dialog dialog-wide" aria-describedby={undefined}>
           <Dialog.Title className="dialog-title">定时任务</Dialog.Title>
+          <DialogCloseX />
           <ScheduleCenter />
-          <div className="dialog-actions">
-            <button className="btn" type="button" onClick={() => setScheduleOpen(false)}>
-              关闭
-            </button>
-          </div>
         </Dialog.Content>
       </Dialog.Root>
       <CommandPalette open={paletteOpen} items={paletteItems} onClose={closePalette} />
