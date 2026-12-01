@@ -7,3 +7,4 @@ vendor/
 .vitest/
 coverage/
 发布/
+**/Magpie插件/**

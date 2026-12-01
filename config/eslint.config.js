@@ -14,6 +14,8 @@ export default tseslint.config(
       'node_modules/**',
       '**/dist/**',
       '.cache/**',
+      // 「Magpie 智能体」插件按本机路径现写的文件，不进仓库（.gitignore 也忽略了）。
+      'apps/风/Magpie插件/**',
       'pnpm-lock.yaml',
       // shadcn / assistant-ui registry 生成的组件，原样保留供后续替换（thread、tool-fallback 已删语音分支），不套本项目 lint 规则。
       'apps/ui/src/components/ui/*.tsx',
