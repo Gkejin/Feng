@@ -63,6 +63,7 @@
 | `useS19()` | 函数 |  |
 | `DetailLevel` | 类型 | 全局详略开关：只改折叠默认值，不改信息本身；默认「标准」。 |
 | `DETAIL_LABELS` | 常量 |  |
+| `DETAIL_HINTS` | 常量 | 鼠标停上去看的说明：三个词本身说不清管的是什么（挑刺 2026-12-01 第 11 条）。 |
 | `DETAIL_ORDER` | 常量 |  |
 | `useDetail()` | 函数 |  |
 | `setDetail(level)` | 函数 |  |

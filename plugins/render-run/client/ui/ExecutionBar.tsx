@@ -27,7 +27,14 @@ import {
   type StepRow,
   type StepView,
 } from './work';
-import { DETAIL_LABELS, DETAIL_ORDER, setDetail, useDeterminacy, useDetail } from './session';
+import {
+  DETAIL_HINTS,
+  DETAIL_LABELS,
+  DETAIL_ORDER,
+  setDetail,
+  useDeterminacy,
+  useDetail,
+} from './session';
 
 const MAX_LINES = 2000;
 const VIRTUAL_FROM = 200;
@@ -398,13 +405,14 @@ function ReadGroup({
 export function DetailSwitch() {
   const level = useDetail();
   return (
-    <div className="detail-switch" role="group" aria-label="详略">
+    <div className="detail-switch" role="group" aria-label="成员干活的过程显示多少">
       {DETAIL_ORDER.map((item) => (
         <button
           key={item}
           type="button"
           className={item === level ? 'detail-option is-active' : 'detail-option'}
           aria-pressed={item === level}
+          title={DETAIL_HINTS[item]}
           onClick={() => setDetail(item)}
         >
           {DETAIL_LABELS[item]}

@@ -108,6 +108,12 @@ export const DETAIL_LABELS: Readonly<Record<DetailLevel, string>> = {
   standard: '标准',
   full: '完整',
 };
+/** 鼠标停上去看的说明：三个词本身说不清管的是什么（挑刺 2026-12-01 第 11 条）。 */
+export const DETAIL_HINTS: Readonly<Record<DetailLevel, string>> = {
+  summary: '成员干活的过程全部收起，只看结果',
+  standard: '过程收起，没做成的那一步自动展开',
+  full: '成员干活的每一步都展开',
+};
 export const DETAIL_ORDER: readonly DetailLevel[] = ['summary', 'standard', 'full'];
 const detailStore = createStore<DetailLevel>(() => 'standard');
 

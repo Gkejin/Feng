@@ -39,6 +39,21 @@
   gap: var(--space-1);
 }
 
+/* 「+ 新对话」写出字：图标和字之间留一点，不换行 */
+.sheet-new-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  /* 和左边的详略开关一样高、一样的边和圆角，排在一行不显得突出来 */
+  min-height: 26px;
+  padding: 0 var(--space-2);
+  border-color: var(--c-line);
+  border-radius: var(--radius-xs);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  white-space: nowrap;
+}
+
 /* 对话头下面的一行：分出来的会话写从哪分出来，导出等动作的结果；左右和头对齐，一行说完。 */
 .sheet-fork,
 .sheet-notice {

@@ -133,14 +133,15 @@ export function ChatSheet() {
           <Slot name="chat.header-actions" props={{}} />
           <AsideButton sessionId={sessionId} />
           <ExportButton sessionId={sessionId} />
+          {/* 最常用的这个写出字来，别的图标靠悬停说明（挑刺 2026-12-01 第 11 条） */}
           <button
             type="button"
-            className="icon-btn"
-            aria-label="新对话"
+            className="ctl sheet-new-btn"
             title="新对话（Ctrl+N）"
             onClick={() => host.commands.run('groups.newSession')}
           >
-            <Icon name="plus" />
+            <Icon name="plus" small />
+            新对话
           </button>
           <button
             type="button"

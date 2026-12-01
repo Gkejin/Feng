@@ -38,7 +38,7 @@ test('S19a2 执行条文案与详略开关', async () => {
     await expect(page.getByText('工作模式：normal')).toHaveCount(0);
     await expect(page.getByText(/想了 0 秒/)).toHaveCount(0);
 
-    const switcher = page.getByRole('group', { name: '详略' });
+    const switcher = page.getByRole('group', { name: '成员干活的过程显示多少' });
     await expect(switcher).toBeVisible();
     await switcher.getByRole('button', { name: '标准' }).click();
     await expect(switcher.getByRole('button', { name: '标准' })).toHaveAttribute(
