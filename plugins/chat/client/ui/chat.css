@@ -271,6 +271,15 @@
   padding: var(--space-3) 0;
 }
 
+/* 并排那一组的小标题：占满一整行，和卡片同色系的浅字。 */
+.entry-ask-title {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+}
+
 .entry-ask > .entry {
   grid-template-columns: minmax(0, 1fr);
   row-gap: var(--space-2);
