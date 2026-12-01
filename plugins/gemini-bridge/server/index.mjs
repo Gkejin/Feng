@@ -20,6 +20,9 @@ const DEEP_TIMEOUT_MS = 30 * 60 * 1000;
 const WAITING_STEP = '等 Chrome 里的扩展连上';
 const DISCONNECT_ERROR = '扩展断开了';
 const UNLOAD_ERROR = '插件已卸载';
+const COMMAND_EVENT = 'gemini-bridge/command';
+const STATE_EVENT = 'gemini-bridge/state';
+const PLUGIN_ID = 'gemini-bridge';
 
 const BOOTSTRAP_FILE = fileURLToPath(new URL('../extension/src/bootstrap.js', import.meta.url));
 const BOOTSTRAP_DIR = dirname(BOOTSTRAP_FILE);
@@ -151,6 +154,43 @@ export default function apply(ctx, resources) {
     }
     return out;
   }
+
+  /** 命令回执放进状态事件，外壳按 requestId 认是哪一条。 */
+  function emitState(fields) {
+    ctx.emit(STATE_EVENT, {
+      type: STATE_EVENT,
+      pluginId: PLUGIN_ID,
+      state: fields,
+    });
+  }
+
+  /** 外壳转来的任务中心命令：ask 排队给编号，result 按编号取，未知 op 回错误。 */
+  function command(payload) {
+    const record = isRecord(payload) ? payload : {};
+    const op = typeof record['op'] === 'string' ? record['op'] : '';
+    const requestId = typeof record['requestId'] === 'string' ? record['requestId'] : '';
+    if (op === 'ask') {
+      const id = ask(record);
+      emitState({ requestId, op, ok: true, id, ...result(id) });
+    } else if (op === 'result') {
+      const id = typeof record['id'] === 'string' ? record['id'] : '';
+      emitState({ requestId, op, ok: true, id, ...result(id) });
+    } else {
+      emitState({
+        requestId,
+        op,
+        ok: false,
+        error: '不认识的命令：' + (op === '' ? '没给 op' : op),
+      });
+    }
+  }
+
+  ctx.effect(() => {
+    const stopCommand = ctx.on(COMMAND_EVENT, command);
+    return () => {
+      if (typeof stopCommand === 'function') stopCommand();
+    };
+  }, 'gemini-bridge:events');
 
   const wss = new WebSocketServer({ noServer: true });
 

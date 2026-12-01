@@ -12,9 +12,55 @@ const BOOTSTRAP_FILE = join(PLUGIN_DIR, 'extension', 'src', 'bootstrap.js');
 const DATA_DIR = mkdtempSync(join(tmpdir(), 'gemini-bridge-unit-'));
 const tempDirs: string[] = [];
 
+/** 插件事件总线的测试替身：ctx.on/emit/effect 按 Cordis 口径，状态事件留下来给命令测试断言。 */
+interface EventBus {
+  readonly states: Record<string, unknown>[];
+  readonly emit: (event: string, payload: Record<string, unknown>) => void;
+  readonly on: (event: string, listener: (payload: Record<string, unknown>) => void) => () => void;
+  readonly effect: (fn: () => (() => void) | void) => void;
+  readonly send: (event: string, payload: Record<string, unknown>) => void;
+  readonly lastState: () => Record<string, unknown> | undefined;
+}
+
+function makeEventBus(): EventBus {
+  const listeners = new Map<string, ((payload: Record<string, unknown>) => void)[]>();
+  const states: Record<string, unknown>[] = [];
+  const stops: (() => void)[] = [];
+  return {
+    states,
+    emit(event, payload) {
+      if (event.endsWith('/state')) states.push(payload);
+    },
+    on(event, listener) {
+      const list = listeners.get(event) ?? [];
+      list.push(listener);
+      listeners.set(event, list);
+      return () => {
+        const at = list.indexOf(listener);
+        if (at >= 0) list.splice(at, 1);
+      };
+    },
+    effect(fn) {
+      const stop = fn();
+      if (typeof stop === 'function') stops.push(stop);
+    },
+    send(event, payload) {
+      for (const listener of [...(listeners.get(event) ?? [])]) listener(payload);
+    },
+    lastState() {
+      return states[states.length - 1];
+    },
+  };
+}
+
 /** 服务端只拿 ctx.fs(scope)：夹具按基座同一口径造能力，pluginDir 指真实插件目录。 */
-function makeCtx(pluginDir = PLUGIN_DIR): unknown {
-  return { fs: createPluginCapabilities('gemini-bridge', { pluginDir, dataDir: DATA_DIR }).fs };
+function makeCtx(bus: EventBus, pluginDir = PLUGIN_DIR): unknown {
+  return {
+    fs: createPluginCapabilities('gemini-bridge', { pluginDir, dataDir: DATA_DIR }).fs,
+    on: bus.on,
+    emit: bus.emit,
+    effect: bus.effect,
+  };
 }
 
 interface BridgeInfo {
@@ -44,6 +90,7 @@ interface BridgeService {
 interface Applied {
   readonly dispose: () => void;
   readonly service: BridgeService;
+  readonly harness: EventBus;
 }
 
 /** 插件入口是 .mjs，类型手写一份：动态导入拿到的是 any，断言后不再到处漏成 any。 */
@@ -89,13 +136,14 @@ async function applyPlugin(pluginDir = PLUGIN_DIR): Promise<Applied> {
       return { dispose: () => undefined };
     },
   };
-  const stop = mod.default(makeCtx(pluginDir), resources);
+  const harness = makeEventBus();
+  const stop = mod.default(makeCtx(harness, pluginDir), resources);
   dispose = stop;
   const service = provided.get('service');
   if (typeof service !== 'object' || service === null) {
     throw new Error('插件没登记 service');
   }
-  return { dispose: stop, service: service as BridgeService };
+  return { dispose: stop, service: service as BridgeService, harness };
 }
 
 /** 引导文件里地址和口令是分开的，连接时把口令拼进查询串。 */
@@ -396,5 +444,53 @@ describe('Gemini 桥接插件后端：交题队列', () => {
     expect(service.result(id).status).toBe('queued');
     dispose();
     expect(service.result(id)).toEqual({ status: 'failed', error: '插件已卸载' });
+  });
+});
+
+describe('Gemini 桥接插件后端：接外壳命令', () => {
+  it('ask 命令排上队，回执状态里有编号', async () => {
+    const { harness } = await applyPlugin();
+    harness.send('gemini-bridge/command', {
+      type: 'gemini',
+      op: 'ask',
+      prompt: '问一句',
+      deepResearch: false,
+      requestId: 'req-ask',
+    });
+    const state = harness.lastState();
+    expect(state).toBeDefined();
+    expect(state?.['type']).toBe('gemini-bridge/state');
+    expect(state?.['pluginId']).toBe('gemini-bridge');
+    const receipt = state?.['state'];
+    expect(receipt).toMatchObject({ requestId: 'req-ask', op: 'ask', status: 'queued', ok: true });
+    expect(typeof (receipt as Record<string, unknown>)['id']).toBe('string');
+  });
+
+  it('result 命令按编号取到 queued', async () => {
+    const { harness } = await applyPlugin();
+    harness.send('gemini-bridge/command', { op: 'ask', prompt: '问一句', requestId: 'req-1' });
+    const askReceipt = harness.lastState()?.['state'] as Record<string, unknown>;
+    const id = askReceipt['id'];
+    harness.send('gemini-bridge/command', { op: 'result', id, requestId: 'req-2' });
+    const state = harness.lastState();
+    const receipt = state?.['state'];
+    expect(receipt).toMatchObject({
+      requestId: 'req-2',
+      op: 'result',
+      id,
+      status: 'queued',
+      ok: true,
+    });
+  });
+
+  it('未知 op 回错误', async () => {
+    const { harness } = await applyPlugin();
+    harness.send('gemini-bridge/command', { op: '不知道', requestId: 'req-bad' });
+    expect(harness.lastState()?.['state']).toMatchObject({
+      requestId: 'req-bad',
+      op: '不知道',
+      ok: false,
+      error: expect.stringContaining('不认识的命令'),
+    });
   });
 });
