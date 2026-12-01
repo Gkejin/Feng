@@ -19,6 +19,14 @@ test('定时任务中心：新建、暂停、恢复、删除前确认', async ()
     await expect(panel).toContainText('还没有定时任务');
     await shot('定时任务-空');
 
+    // 空清单的例子：点一下带进表单，文字和时间都填好，取消回到空清单。
+    await panel.getByRole('button', { name: '每周五下午 5 点汇总这周的文件' }).click();
+    const example = panel.getByRole('form', { name: '新建定时' });
+    await expect(example.getByLabel('到点做什么')).toHaveValue(/汇总这周/);
+    await expect(example.getByRole('textbox', { name: 'cron 写法' })).toHaveValue('0 17 * * 5');
+    await example.getByRole('button', { name: '取消' }).click();
+    await expect(panel).toContainText('还没有定时任务');
+
     await panel.getByRole('button', { name: '新建定时' }).click();
     const form = panel.getByRole('form', { name: '新建定时' });
     await form.getByLabel('到点做什么').fill('把昨天交回的活汇总成日报');

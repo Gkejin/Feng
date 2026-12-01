@@ -26,6 +26,20 @@ const EMPTY_DRAFT: Draft = {
   catchUp: 'latest',
 };
 
+/** 空清单时给的几个例子：点一下就带进新建表单，改改再存。 */
+const EXAMPLES: readonly {
+  readonly label: string;
+  readonly text: string;
+  readonly cron: string;
+}[] = [
+  { label: '每天早上 9 点整理今日待办', text: '整理今天要做的事，列成一页待办', cron: '0 9 * * *' },
+  {
+    label: '每周五下午 5 点汇总这周的文件',
+    text: '汇总这周各成员交回的文件和结论，写成一页周报',
+    cron: '0 17 * * 5',
+  },
+];
+
 function memberName(id: string): string {
   return REGISTRY_MEMBERS.find((member) => member.id === id)?.name ?? id;
 }
@@ -218,9 +232,21 @@ export function ScheduleCenter() {
       {!loaded ? (
         <p className="schedule-empty">正在读定时清单…</p>
       ) : schedules.length === 0 && draft === null ? (
-        <p className="schedule-empty">
-          还没有定时任务，比如：每天早上 9 点整理今日待办、每周五汇总这周的文件。
-        </p>
+        <div className="schedule-empty">
+          <p>还没有定时任务。可以从例子开始，点一下带进表单，改好再存：</p>
+          <div className="schedule-examples">
+            {EXAMPLES.map((example) => (
+              <button
+                key={example.label}
+                type="button"
+                className="schedule-segment"
+                onClick={() => setDraft({ ...EMPTY_DRAFT, text: example.text, cron: example.cron })}
+              >
+                {example.label}
+              </button>
+            ))}
+          </div>
+        </div>
       ) : (
         <ul className="schedule-list" aria-label="定时清单">
           {schedules.map((entry) => (
