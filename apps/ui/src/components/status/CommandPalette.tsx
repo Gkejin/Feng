@@ -208,7 +208,7 @@ export function CommandPalette({
               aria-controls={listId}
               aria-activedescendant={current >= 0 ? optionId(current) : undefined}
               aria-autocomplete="list"
-              placeholder="输入命令名，↑↓ 选，回车执行"
+              placeholder="搜你想做的事，回车打开"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />

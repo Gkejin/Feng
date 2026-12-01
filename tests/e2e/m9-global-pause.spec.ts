@@ -213,7 +213,7 @@ test('S29b 命令面板键盘全部暂停与恢复；S14 字号放大后状态�
     await page.keyboard.press('Control+KeyK');
     await expect(page.getByTestId('command-palette')).toBeVisible();
     await page.keyboard.type('恢复');
-    await expect(page.getByRole('option', { name: '恢复', exact: true })).toBeVisible();
+    await expect(page.getByRole('option', { name: '恢复全部', exact: true })).toBeVisible();
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('command-palette')).toBeHidden();
     await expect(page.getByRole('button', { name: '全部暂停', exact: true })).toBeVisible();

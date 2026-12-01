@@ -13,7 +13,7 @@ export function dispatchPaletteItems(actions: DispatchPauseActions): readonly Pa
     },
     {
       id: 'dispatch.resume',
-      label: '恢复',
+      label: '恢复全部',
       keywords: ['恢复', '全部继续'],
       disabled: !actions.paused || actions.pending,
       run: () => void actions.resume(),
