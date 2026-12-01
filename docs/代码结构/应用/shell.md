@@ -150,15 +150,6 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | --- | --- | --- |
 | `seedFengHome(home, defaultsDir)` | 函数 | 把随包默认补进风的家：缺哪份补哪份，已有的一律不动（用户改过的设置和系统提示词都留着）。只用逐层 readdirSync、statSync、readFileSync：默认在 app.asar 里，这几个 Electron 都认。返回补进去的相对路径。 |
 
-### `src/feng-model-launch-sync.ts`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `FengModelLaunchSyncDeps` | 接口 |  |
-| `FengModelLaunchSyncOutcome` | 类型 | set：推上去了；cleared：没选或密钥用不了，已清掉，风走默认；failed：基座没收下。 |
-| `resolveFengModelLaunch(deps, role)` | 函数 | 按设置算出这一位要交给风的模型（风这个成员、当管家）；没选、服务关了、模型不在清单里或密钥解不开，都是 null。 |
-| `syncFengModelLaunch(deps)` | 函数 | 把风的模型启动配置推给基座（只放内存），风这个成员、当管家两位各推一份；算不出来就清掉，走默认。回风这个成员那一位的结果，管家那一位没推上也算 failed。失败只回类别，密钥不进返回值、日志和错误。 |
-
 ### `src/first-run.ts`
 
 第一次打开、换了电脑时，应用以自己的名义在管家群里说一句、叫体检跑一遍：这份数据一个群都没有时先建「管家」群（成员只有风）；同一台电脑再打开什么都不说。只经群插件和体检插件现有的命令做事，不碰它们的内部数据。
@@ -304,16 +295,18 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `memoryHomeSettings(values, dir, kind, hasCoreMemory)` | 函数 | 记忆文件夹接进设置：记忆规则和知识目录指过去，记忆页、知识问答、派活读的都是这一份。只填还空着的项，用户自己设过的不动。本来就有内容、最外层又有 通用记忆.md 的（比如从 GitHub 下风、带着自己记忆的新用户）再打开「新对话带上规则」，派活时成员读到的就是这里的规则；空白模板只有骨架，没有 通用记忆.md 的文件夹也说不准是不是规则，都不替用户打开，记忆页里随时能勾。 |
 | `hasCoreMemoryFile(entries)` | 函数 | 文件夹最外层有没有 通用记忆.md（按名字比，不分大小写）。 |
 
-### `src/model-services.ts`
+### `src/model-secret.ts`
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `ModelServiceKeyStatus` | 接口 | 一条服务的密钥状态：只有状态与掩码，永远没有明文。 |
-| `ModelServicesView` | 接口 | 界面要的一份模型服务状态：清单、解析问题、每条服务的密钥状态、两处选用。 |
 | `ModelServicesTestResult` | 类型 | 测连通的结果：成功给模型名列表；失败给人话原因，不回显服务商原文。 |
-| `ModelServicesDeps` | 接口 | 处理命令要用的外部能力，全部可注入：单测用假的，不联网、不碰真密钥文件。 |
-| `testModelService(service, fetchImpl)` | 函数 | 测连通：只 GET 一次模型列表，从不发提示词、不花额度；失败给人话，不回显服务商原文。 |
-| `handleModelServicesCommand(payload, deps)` | 函数 | 处理界面发来的模型服务命令；每个 op 自己校验参数，坏数据一律拒绝并说明。 |
+| `ModelSecretDeps` | 接口 | 设密钥要用的外部能力，全部可注入：单测用假的，不碰真密钥文件。 |
+| `testModelService(service, fetchImpl)` | 函数 | 带明文测连通：只 GET 一次模型列表，从不发提示词、不花额度；失败给人话，不回显服务商原文。 |
+| `handleModelSecretCommand(payload, deps)` | 函数 | 设密钥：明文只进外壳密钥库，回给界面的只有状态与掩码。 |
+| `FengModelLaunchSyncDeps` | 接口 | 把启动配置推给基座要用的外部能力，全部可注入。 |
+| `FengModelLaunchSyncOutcome` | 类型 | set：推上去了；cleared：没选或密钥用不了，已清掉，风走默认；failed：基座没收下。 |
+| `syncFengModelLaunch(deps)` | 函数 | 把风的模型启动配置推给基座（只放内存），风这个成员、当管家两位各推一份；算不出来就清掉，走默认。回风这个成员那一位的结果，管家那一位没推上也算 failed。失败只回类别，密钥不进返回值、日志和错误。 |
 
 ### `src/navigation.ts`
 

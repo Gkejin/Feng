@@ -29,13 +29,13 @@ function receiptOf(reply: unknown, requestId: string): Record<string, unknown> |
   if (isRecord(state)) {
     const list = state['results'];
     if (Array.isArray(list)) {
-      const found = list.find(match);
-      return found === undefined ? null : found;
+      const found = list.find<Record<string, unknown>>(match);
+      return found ?? null;
     }
   }
   if (Array.isArray(state)) {
     const found = state.find(match);
-    return found === undefined ? null : found;
+    return found ?? null;
   }
   return null;
 }
@@ -75,7 +75,7 @@ export async function handleGeminiMcp(
       : {};
   if (command.op === 'ask') {
     return {
-      id: String(receipt['id'] ?? ''),
+      id: typeof receipt['id'] === 'string' ? receipt['id'] : '',
       status: typeof receipt['status'] === 'string' ? receipt['status'] : 'queued',
       ...step,
     };

@@ -30,6 +30,7 @@ export const HOST_FILES = new Map([
   ['member-health', '底座：成员装没装的体检'],
   ['memory-template', '底座：第一次打开时的记忆文件夹模板'],
   ['navigation', '安全底线：窗口导航限制'],
+  ['model-secret', '安全底线：模型服务密钥只在外壳用'],
   ['notify', '系统行为：系统通知'],
   ['plain-fs', '底层工具：文件读写'],
   ['plugin-command-whitelist', '安全底线：插件命令白名单'],
@@ -67,8 +68,6 @@ export const HOST_FILES = new Map([
 
 /** 该搬进插件、还没搬的（用户 2026-12-01 定的 5 个）：只许删不许加。 */
 export const PENDING = new Map([
-  ['model-services', '模型服务'],
-  ['feng-model-launch-sync', '模型服务'],
   ['task-handoff', '打包导出这项任务的资料'],
   ['task-delivery-files', '打包导出这项任务的资料'],
 ]);

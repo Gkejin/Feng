@@ -62,9 +62,9 @@ describe('replayTaskCenterJournal', () => {
     const sent: string[] = [];
     const result = await replayTaskCenterJournal(
       dir,
-      async (command) => {
+      (command) => {
         sent.push(requestIdOf(command));
-        return landedReply(requestIdOf(command));
+        return Promise.resolve(landedReply(requestIdOf(command)));
       },
       'run-1',
     );
@@ -81,9 +81,9 @@ describe('replayTaskCenterJournal', () => {
       `${entryLine('a', '还没补进')}\n${entryLine('b', '后面一条')}\n`,
       'utf8',
     );
-    const send = async (command: Record<string, unknown>) => {
+    const send = (command: Record<string, unknown>) => {
       const id = requestIdOf(command);
-      return id === 'a' ? {} : landedReply(id);
+      return Promise.resolve(id === 'a' ? {} : landedReply(id));
     };
     for (let i = 0; i < 5; i += 1) {
       expect(await replayTaskCenterJournal(dir, send, 'run-1')).toEqual({ done: 0, left: 2 });
@@ -103,16 +103,16 @@ describe('replayTaskCenterJournal', () => {
       'utf8',
     );
     const sent: string[] = [];
-    const send = async (command: Record<string, unknown>) => {
+    const send = (command: Record<string, unknown>) => {
       const id = requestIdOf(command);
       sent.push(id);
-      return id === 'a' ? {} : landedReply(id);
+      return Promise.resolve(id === 'a' ? {} : landedReply(id));
     };
 
     // 第 1 次打开风：a 没落地，记 1 次，b 原样留着不越过它
     expect(await replayTaskCenterJournal(dir, send, 'run-1')).toEqual({ done: 0, left: 2 });
     expect(sent).toEqual(['a']);
-    let lines = pendingLines(dir);
+    const lines = pendingLines(dir);
     expect(lines).toHaveLength(2);
     expect(JSON.parse(lines[0]!)).toMatchObject({ attempts: 1, lastRunId: 'run-1' });
     expect(lines[1]).toBe(entryLine('b', '后面一条'));
@@ -145,9 +145,9 @@ describe('replayTaskCenterJournal', () => {
     const sent: string[] = [];
     const result = await replayTaskCenterJournal(
       dir,
-      async (command) => {
+      (command) => {
         sent.push(requestIdOf(command));
-        return landedReply(requestIdOf(command));
+        return Promise.resolve(landedReply(requestIdOf(command)));
       },
       'run-1',
     );
@@ -158,7 +158,7 @@ describe('replayTaskCenterJournal', () => {
 
   it('老文件里没有 attempts 的按 0 算，第一次没补成记成 1', async () => {
     writeFileSync(join(dir, PENDING_FILE), `${entryLine('a', '老记录')}\n`, 'utf8');
-    const result = await replayTaskCenterJournal(dir, async () => ({}), 'run-1');
+    const result = await replayTaskCenterJournal(dir, () => Promise.resolve({}), 'run-1');
     expect(result).toEqual({ done: 0, left: 1 });
     expect(JSON.parse(pendingLines(dir)[0]!)).toMatchObject({ attempts: 1, lastRunId: 'run-1' });
   });

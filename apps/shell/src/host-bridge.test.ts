@@ -198,7 +198,7 @@ describe('本体替插件代办', () => {
 
     vi.useFakeTimers();
     try {
-      const slow = deps({ analyzeImage: () => new Promise(() => {}) });
+      const slow = deps({ analyzeImage: () => new Promise(() => { /* 永不分析完 */ }) });
       const pending = handleHostRequest(request('analyzeImage', { bytes: [1] }), slow.base);
       await vi.advanceTimersByTimeAsync(10_000);
       await pending;

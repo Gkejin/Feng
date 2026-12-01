@@ -89,7 +89,7 @@ export async function replayTaskCenterJournal(
       left.push(line);
       continue;
     }
-    let ok = false;
+    let ok: boolean;
     try {
       const reply = await send({ ...command, type: 'plugin:event' });
       ok = landed(reply, requestId);

@@ -126,8 +126,7 @@ import { createPortableUpdateService } from './src/portable-update';
 import { PORTABLE_LAYOUT, portableRootOf } from './src/portable-layout';
 import { createKnowledgeFileValidator } from './src/knowledge-file-validator';
 import { createButlerSecretManager, createButlerSecretStore } from './src/butler-secrets';
-import { handleModelServicesCommand } from './src/model-services';
-import { syncFengModelLaunch } from './src/feng-model-launch-sync';
+import { handleModelSecretCommand, syncFengModelLaunch } from './src/model-secret';
 import {
   ensureMemoryHome,
   hasCoreMemoryFile,
@@ -2247,14 +2246,9 @@ ipcMain.handle(HOST_MODEL_SERVICES_COMMAND_CHANNEL, async (event, payload: unkno
   const handshake = requireHandshake();
   const result =
     op === 'setKey'
-      ? await handleModelServicesCommand(payload, {
+      ? await handleModelSecretCommand(payload, {
           getSettings: () => getSettings(handshake.port, handshake.token),
-          patchSettings: (values) => patchSettings(handshake.port, handshake.token, values),
           secretSet: (request) => butlerSecretManager.set(request),
-          secretStatus: (request) => butlerSecretManager.status(request),
-          secretClear: (request) => butlerSecretManager.clear(request),
-          secretReveal: (request) => butlerSecretManager.reveal(request),
-          fetch,
         })
       : await sendM7PluginCommand('model-services', MODEL_SERVICES_COMMAND_EVENT, payload);
   if (FENG_MODEL_RESYNC_OPS.has(op)) pushFengModelLaunch(handshake);

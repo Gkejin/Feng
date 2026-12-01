@@ -10,7 +10,7 @@ import {
 } from '@feng/contracts';
 import * as electron from 'electron';
 import { analyzeImage as analyzeImageWithNative, type ImageAnalysis } from './image-analyze';
-import { testModelService } from './model-services';
+import { testModelService } from './model-secret';
 
 /**
  * 本体替插件代办的那一头：基座已经按清单核过能力，这里只管办和回话。
@@ -87,7 +87,7 @@ function withTimeout<T>(work: Promise<T>): Promise<T> {
       },
       (error: unknown) => {
         clearTimeout(timer);
-        reject(error);
+        reject(error instanceof Error ? error : new Error(String(error)));
       },
     );
   });
@@ -201,7 +201,7 @@ async function run(request: HostAskRequest, deps: HostBridgeDeps): Promise<unkno
       ((data: Uint8Array) =>
         analyzeImageWithNative(
           data,
-          electron.nativeImage as unknown as Parameters<typeof analyzeImageWithNative>[1],
+          electron.nativeImage,
         ));
     const analysis = await withTimeout(Promise.resolve().then(() => analyze(buffer)));
     return {

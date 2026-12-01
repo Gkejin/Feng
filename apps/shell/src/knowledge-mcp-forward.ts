@@ -33,7 +33,7 @@ function receiptOf(reply: unknown, requestId: string): Record<string, unknown> |
   };
   const candidates: unknown[] = Array.isArray(state)
     ? state
-    : [state, ...(Array.isArray(state['results']) ? state['results'] : [])];
+    : [state, ...(Array.isArray(state['results']) ? (state['results'] as unknown[]) : [])];
   for (const item of candidates) {
     if (match(item)) return item;
   }
