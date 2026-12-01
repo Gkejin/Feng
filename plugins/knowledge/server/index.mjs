@@ -23,6 +23,7 @@ import {
 } from './knowledge-search.mjs';
 import { passageKey, createKnowledgeIndexer, mergeByRank } from './knowledge-embeddings.mjs';
 import { handleKnowledgeMcp } from './knowledge-mcp.mjs';
+import { KNOWLEDGE_COMMAND_EVENT, handleKnowledgeCommand } from './commands.mjs';
 
 /** 扫描图留 30 秒：笔记改了，最多半分钟后资料库和各家 AI 就查得到新的。 */
 const KNOWLEDGE_GRAPH_TTL_MS = 30_000;
@@ -323,6 +324,18 @@ export default function apply(ctx, resources) {
       ? resources.provide('service', service)
       : null;
 
+  // 命令事件只做校验和转交，数据仍走上面的 service。
+  const stopCommand =
+    typeof ctx?.on === 'function'
+      ? ctx.on(KNOWLEDGE_COMMAND_EVENT, (payload) =>
+          handleKnowledgeCommand(ctx, service, payload, {
+            getSettings,
+            platform: process.platform,
+            analyze: resources?.analyzeImage,
+          }),
+        )
+      : null;
+
   // 定期清理过期的扫描图缓存，卸载时一并清掉。
   const cacheTimer = globalThis.setInterval(() => {
     if (disposed) return;
@@ -342,6 +355,7 @@ export default function apply(ctx, resources) {
       void token;
     }
     inFlight.clear();
+    if (typeof stopCommand === 'function') stopCommand();
     if (isRecord(stopProvide) && typeof stopProvide.dispose === 'function') {
       stopProvide.dispose();
     }
