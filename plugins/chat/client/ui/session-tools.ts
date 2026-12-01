@@ -43,7 +43,7 @@ export function setAsideOpen(open: boolean): void {
   sessionTools.setState({ asideOpen: open });
 }
 
-/** 导出对话：另存为由窗口壳弹，存好后资源管理器里会选中它；你点了取消就什么都不说。 */
+/** 导出对话：交给群服务拼正文、本体弹另存为；存好后资源管理器里会选中它。 */
 export async function exportCurrent(sessionId: string): Promise<void> {
   if (sessionId === '') {
     showNotice('error', '这个对话还没有内容，没东西可导');

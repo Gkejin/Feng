@@ -1459,6 +1459,7 @@ ipcMain.handle(HOST_GROUPS_COMMAND_CHANNEL, async (event, payload: unknown) => {
     'forkSession',
     'forkFromSummary',
     'exportMarkdown',
+    'exportToFile',
     'historyByMember',
     'searchHistory',
     'sideQuestion',

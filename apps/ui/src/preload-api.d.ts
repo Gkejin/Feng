@@ -171,13 +171,6 @@ declare global {
           }
         | { readonly ok: false; readonly canceled?: true; readonly reason: string }
       >;
-      /** 群对话导出成 Markdown：壳弹另存为、写好后选中；没选位置回 canceled。 */
-      sessionExport(payload: {
-        sessionId: string;
-      }): Promise<
-        | { readonly ok: true; readonly path: string }
-        | { readonly ok: false; readonly canceled?: true; readonly reason: string }
-      >;
       approvalCommand(payload: Record<string, unknown>): Promise<readonly PluginClientEntry[]>;
       renderRunCommand(payload: Record<string, unknown>): Promise<readonly PluginClientEntry[]>;
       memberFengCommand(payload: Record<string, unknown>): Promise<readonly PluginClientEntry[]>;

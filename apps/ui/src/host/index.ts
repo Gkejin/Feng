@@ -2,6 +2,7 @@
  * 界面插件能用的宿主接口：插件只 import 'react' 和 '@host'。
  * 这里按插件实际 import 逐项导出；新增能力先确认有插件使用，不整包 re-export。
  */
+import { asDict, text } from './kit/read';
 export { definePlugin, serviceRef, type Badge, type Disposer, type PluginHost } from './define';
 export type { SlotProps } from './contracts/slots';
 export { isUserItem, type TimelineItem, type WorkBlock } from './contracts/timeline';
@@ -178,10 +179,54 @@ export type SessionExportResult =
   | { readonly ok: true; readonly path: string }
   | { readonly ok: false; readonly canceled?: true; readonly reason: string };
 
-/** 群对话导出成 Markdown：另存为由窗口壳弹，插件只给对话编号。 */
+interface GroupsExportBridge {
+  groupsCommand(payload: Record<string, unknown>): Promise<unknown>;
+  onPluginEvent(callback: (event: Record<string, unknown>) => void): () => void;
+}
+
+const GROUPS_EXPORT_WAIT_MS = 30000;
+
+function exportResultOf(
+  event: Record<string, unknown>,
+  requestId: string,
+): SessionExportResult | null {
+  if (event['type'] !== 'groups/state' || event['pluginId'] !== 'groups') return null;
+  const state = asDict(event['state']);
+  const reply = asDict(state['exportFile']);
+  if (reply['requestId'] !== requestId) return null;
+  if (reply['ok'] !== true) {
+    return { ok: false, reason: text(reply['error'], '群服务没交回导出结果，再导一次试试') };
+  }
+  const result = asDict(reply['result']);
+  const path = text(result['path']);
+  if (result['canceled'] === true || path === '') {
+    return { ok: false, canceled: true, reason: '没选存到哪' };
+  }
+  return { ok: true, path };
+}
+
 export function exportSession(sessionId: string): Promise<SessionExportResult> {
-  const api = window as unknown as {
-    fengApp: { sessionExport(payload: { sessionId: string }): Promise<SessionExportResult> };
-  };
-  return api.fengApp.sessionExport({ sessionId });
+  const api = window as unknown as { fengApp: GroupsExportBridge };
+  const requestId = `export-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  return new Promise((resolve) => {
+    let off: (() => void) | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const finish = (result: SessionExportResult): void => {
+      if (timer !== null) clearTimeout(timer);
+      off?.();
+      resolve(result);
+    };
+    off = api.fengApp.onPluginEvent((event) => {
+      const result = exportResultOf(event, requestId);
+      if (result !== null) finish(result);
+    });
+    timer = setTimeout(() => {
+      finish({ ok: false, reason: '群服务没回话，再导一次试试' });
+    }, GROUPS_EXPORT_WAIT_MS);
+    api.fengApp
+      .groupsCommand({ op: 'exportToFile', sessionId, requestId })
+      .catch((error: unknown) =>
+        finish({ ok: false, reason: error instanceof Error ? error.message : String(error) }),
+      );
+  });
 }
