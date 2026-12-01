@@ -55,6 +55,7 @@
 | [guard](插件/guard.md) | 统一危险动作闸门 | 无 | 无 |
 | [health](插件/health.md) | 按需检查应用、数据目录、Git、注册表中的已知成员和管家模型，逐行返回结论、修法与原始输出。 | `report` | 无 |
 | [leak-check](插件/leak-check.md) | 卸载验收探针 | 无 | 无 |
+| [magpie-agent](插件/magpie-agent.md) | 让风出现在 Magpie 的智能体列表里，在 Magpie 里给风换模型。 | 无 | 无 |
 | [member-claude](插件/member-claude.md) | Claude 成员：风自己的 ACP 端拉起原样不改的官方 claude，登录体检命令和输出解析 | 无 | 无 |
 | [member-codex](插件/member-codex.md) | Codex 成员：生成 codex exec 的无界面启动参数、登录体检命令，解析命令输出 | 无 | 无 |
 | [member-feng](插件/member-feng.md) | 把自建辅助蜂群「风」接进群聊：起风自己的 ACP 端、登记成员，并在设置页读写风的系统提示词、开关风能接的外部工具。 | `service` | 无 |

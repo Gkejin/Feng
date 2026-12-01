@@ -180,7 +180,6 @@ import { STARTUP_HANDSHAKE_TIMEOUT_MS, readFailuresPerStepOverride } from './src
 import { resolveDataDirs, resolveRuntimeDataDirs } from './src/data-root';
 import { readPlacement, WINDOW_PLACEMENT_FILE, writePlacement } from './src/window-placement';
 import { seedFengHome } from './src/feng-home';
-import { ensureMagpieAgentPlugin } from './src/magpie-agent-plugin';
 import { replayTaskCenterJournal } from './src/task-center-journal';
 import { createGeminiWeb } from './src/gemini-web';
 import { createGeminiWindowPage, isAllowedGeminiUrl, isGeminiSession } from './src/gemini-window';
@@ -1920,11 +1919,14 @@ ipcMain.handle(HOST_TASK_HANDOFF_CHANNEL, async (event, payload: unknown) => {
 const controlledFileSources: Record<string, (id: string) => Promise<string>> = {
   知识库: knowledgeFileValidator,
   任务交付: taskDeliveryFileValidator,
-  // 「用 Magpie 换模型」要的插件文件夹：标识只认「风」，每次先按风现在的家重写一遍再交出位置。
+  // 「用 Magpie 换模型」要的插件文件夹：由「Magpie 智能体」插件写在风的家里，壳只交出位置。
   Magpie插件: (id) => {
     if (id !== '风') return Promise.reject(new Error('只有风有 Magpie 插件'));
     const home = process.env['FENG_HOME'] ?? join(app.getAppPath(), 'apps', '风');
-    return Promise.resolve(ensureMagpieAgentPlugin(home));
+    const dir = join(home, 'Magpie插件');
+    return existsSync(dir)
+      ? Promise.resolve(dir)
+      : Promise.reject(new Error('还没有插件文件夹：到设置的插件里打开「Magpie 智能体」'));
   },
 };
 

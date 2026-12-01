@@ -318,16 +318,6 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `buildLoginArgs(comspec, login)` | 函数 | 拼给 cmd.exe 的参数：外层 cmd 不显示窗口，只负责 `start /wait` 开一个新终端窗口，新窗口 `/k` 跑完登录命令后留着给用户看结果，用户关掉它时外层 cmd 才退出。 |
 | `launchLogin(memberId, deps, onClosed)` | 函数 |  |
 
-### `src/magpie-agent-plugin.ts`
-
-让风出现在 Magpie 的「Agents」页：Magpie 支持从本地文件夹导入智能体插件（Plugins → Add a plugin，选文件夹）。文件夹里一份 package.json 指向 feng.agent.js；agent.js 在 Magpie 自己的进程里跑、用不了 Node，所以风设置文件的位置只能写成字面路径：这里按本机风的家现写一份，家搬了再点一次就重写。 Magpie 只在用户给风选了模型时才写 设置.json 的「模型.模型名」「模型.地址」「模型.密钥」三项，关掉或选回原来的，它按原样还原（官方文档 https://usemagpie.ai/docs/plugins#agents ，2026-12-01 查）。
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `MAGPIE_PLUGIN_DIR_NAME` | 常量 | 插件文件夹放在风的家里，跟着设置走。 |
-| `magpieAgentPluginFiles(fengHome)` | 函数 | 两份文件的正文：纯函数，测试直接比。 |
-| `ensureMagpieAgentPlugin(fengHome)` | 函数 | 写好插件文件夹并返回它的位置；内容没变的文件不重写。 |
-
 ### `src/member-health.ts`
 
 | 导出 | 种类 | 说明 |

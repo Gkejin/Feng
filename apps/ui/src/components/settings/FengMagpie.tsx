@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { controlledFileCommand, messageOf } from '../../host';
 
 /**
@@ -10,6 +10,21 @@ export function FengMagpie({ highlighted }: { readonly highlighted: boolean }) {
   const [copied, setCopied] = useState(false);
   const [problem, setProblem] = useState('');
   const labelId = useId();
+  // 「Magpie 智能体」是可选的内置插件：在设置的插件里关掉了，这一行就不出现。
+  const [pluginOn, setPluginOn] = useState(true);
+  useEffect(() => {
+    const read = (): void => {
+      void window.fengApp
+        .getSettings()
+        .then((view) => {
+          const disabled = view.values['plugins.disabled'];
+          setPluginOn(!(Array.isArray(disabled) && disabled.includes('magpie-agent')));
+        })
+        .catch(() => undefined);
+    };
+    read();
+    return window.fengApp.onSettingsChange(() => read());
+  }, []);
 
   async function copy(): Promise<void> {
     setCopied(false);
@@ -26,6 +41,7 @@ export function FengMagpie({ highlighted }: { readonly highlighted: boolean }) {
     }
   }
 
+  if (!pluginOn) return null;
   return (
     <div
       className={'settings-group-row settings-field' + (highlighted ? ' is-flash' : '')}
