@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -50,6 +50,11 @@ export interface PluginLoader {
   reload(manifests: readonly PluginManifest[], pluginId: string): Promise<LoadedPlugin | null>;
   unload(pluginId: string, reason: string): Promise<boolean>;
   unloadAll(reason: string): Promise<void>;
+  /**
+   * 要不要盯源码改动热重载：只有装源码的开发版为 true。打包版装的是 build/bundle 里的产物，
+   * 改源码不该动到跑着的产物，由接线处据此决定起不起热重载。
+   */
+  readonly hotReload: boolean;
   /** 运行中替换停用清单；受保护插件会被忽略。 */
   setDisabledPluginIds(pluginIds: readonly string[]): void;
   /** 查某个插件当前还挂着几项内核代管的资源。 */
@@ -84,6 +89,12 @@ export interface LoaderOptions {
   readonly slots: SlotService;
   /** 插件运行数据根目录：由窗口壳算好、随启动参数传到基座，再按插件编号分下去。 */
   readonly pluginDataDir: string;
+  /**
+   * 打包版插件产物的根目录（scripts/build-servers.mjs 写出的 build/bundle/）。
+   * 给了、且 <bundleRoot>/plugins/<id>/server/index.mjs 在，就装这份打好的单文件；没给或这个插件没有产物时，
+   * 照旧装插件目录里的源码入口。开发版不传，行为一点不变。
+   */
+  readonly bundleRoot?: string;
   readonly log?: (message: string) => void;
   /** 正式停用清单里的插件编号；受保护的基础插件会被忽略。 */
   readonly disabledPluginIds?: readonly string[];
@@ -193,6 +204,8 @@ export async function scanPluginManifests(
 
 export function createPluginLoader(options: LoaderOptions): PluginLoader {
   const { ctx, pluginsDir, slots, pluginDataDir } = options;
+  // 打包版才认产物目录；空串和没给一样，都按开发版装源码。
+  const bundleRoot = options.bundleRoot ?? '';
   const dirOf = options.pluginDirOf ?? ((pluginId: string): string => join(pluginsDir, pluginId));
   const log = options.log ?? ((message: string): void => baseLog.warn('base:loader', message));
   const hostFactory =
@@ -230,7 +243,12 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
       return null;
     }
 
-    const entryPath = join(dirOf(manifest.id), manifest.server);
+    const sourceEntry = join(dirOf(manifest.id), manifest.server);
+    // 打包版优先装 build/bundle 里那份单文件；没打包、或这个插件没有产物，就退回源码入口。
+    const bundledEntry =
+      bundleRoot === '' ? null : join(bundleRoot, 'plugins', manifest.id, 'server', 'index.mjs');
+    const entryPath =
+      bundledEntry !== null && existsSync(bundledEntry) ? bundledEntry : sourceEntry;
     // ESM 模块缓存按 URL 命中，加文件修改时间做版本号，改过的代码才会拿到新实例。
     let exported: unknown;
     try {
@@ -341,6 +359,9 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
     },
     get loadTimings() {
       return loadTimings;
+    },
+    get hotReload(): boolean {
+      return bundleRoot === '';
     },
     loadAll: async (manifests: readonly PluginManifest[]) => {
       const results: LoadedPlugin[] = [];

@@ -3,8 +3,9 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { PluginEvent } from '@feng/contracts';
-import { createKernel } from './index';
 import { createPluginLoader, scanPluginManifests } from './loader';
+import { createInProcessPluginHost } from './plugin-host';
+import { createKernel } from './index';
 import { createKernelServices } from './services';
 
 declare module '@deepseek-ai/cordis' {
@@ -22,6 +23,7 @@ declare global {
   var sampleCounters: SampleCounters | undefined;
   var dupApplies: number | undefined;
   var dupTicks: number | undefined;
+  var bundleProbe: string | undefined;
 }
 
 const FIXTURE_SERVER = `
@@ -508,6 +510,146 @@ describe('资源记账查询', () => {
       expect(await loader.resourceCounts(id)).toBeNull();
       expect(kernelSlots.count()).toBe(0);
     } finally {
+      await kernel.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('打包版装单文件产物', () => {
+  /** 造一个插件：源码入口和（可选的）打好的产物各写一份，两份 apply 各留一个标记看装的是哪份。 */
+  async function makePlugin(
+    root: string,
+    id: string,
+    bundle?: string,
+  ): Promise<{ readonly bundleEntry: string }> {
+    await mkdir(join(root, 'plugins', id, 'server'), { recursive: true });
+    await writeFile(
+      join(root, 'plugins', id, 'package.json'),
+      JSON.stringify({
+        name: id,
+        fengApp: {
+          id,
+          title: '打包探针-' + id,
+          server: 'server/index.mjs',
+          client: 'client/index.js',
+          provides: [],
+          requires: [],
+          slots: [],
+          permissions: [],
+        },
+      }),
+    );
+    await writeFile(
+      join(root, 'plugins', id, 'server', 'index.mjs'),
+      "export default function apply() {\n  globalThis.bundleProbe = '源码';\n}\n",
+    );
+    const bundleEntry = join(root, 'build', 'plugins', id, 'server', 'index.mjs');
+    if (bundle !== undefined) {
+      await mkdir(join(root, 'build', 'plugins', id, 'server'), { recursive: true });
+      await writeFile(bundleEntry, bundle);
+    }
+    return { bundleEntry };
+  }
+
+  const BUNDLE_SERVER =
+    "export default function apply() {\n  globalThis.bundleProbe = '产物';\n}\n";
+
+  it('给了 bundleRoot 且产物在，装的是打好的单文件', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'assistant-bundle-hit-'));
+    const kernel = await createKernel();
+    try {
+      const id = 'bundled-panel';
+      const { bundleEntry } = await makePlugin(root, id, BUNDLE_SERVER);
+      const serverEntries: string[] = [];
+      const loader = createPluginLoader({
+        ctx: kernel.ctx,
+        pluginsDir: join(root, 'plugins'),
+        pluginDataDir,
+        slots: createKernelServices().slots,
+        bundleRoot: join(root, 'build'),
+        hostFactory: (options) => {
+          serverEntries.push(options.serverEntry);
+          return createInProcessPluginHost(options);
+        },
+      });
+
+      const loaded = await loader.loadAll(await scanPluginManifests(join(root, 'plugins')));
+      expect(loaded.map((entry) => entry.manifest.id)).toEqual([id]);
+      expect(globalThis.bundleProbe).toBe('产物');
+      expect(serverEntries).toEqual([bundleEntry]);
+      // 打包版不盯源码热重载。
+      expect(loader.hotReload).toBe(false);
+
+      await loader.unloadAll('测试装卸');
+    } finally {
+      globalThis.bundleProbe = undefined;
+      await kernel.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('给了 bundleRoot 但这个插件没有产物，退回源码入口', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'assistant-bundle-miss-'));
+    const kernel = await createKernel();
+    try {
+      const id = 'unbundled-panel';
+      await makePlugin(root, id);
+      const serverEntries: string[] = [];
+      const loader = createPluginLoader({
+        ctx: kernel.ctx,
+        pluginsDir: join(root, 'plugins'),
+        pluginDataDir,
+        slots: createKernelServices().slots,
+        bundleRoot: join(root, 'build'),
+        hostFactory: (options) => {
+          serverEntries.push(options.serverEntry);
+          return createInProcessPluginHost(options);
+        },
+      });
+
+      const loaded = await loader.loadAll(await scanPluginManifests(join(root, 'plugins')));
+      expect(loaded.map((entry) => entry.manifest.id)).toEqual([id]);
+      expect(globalThis.bundleProbe).toBe('源码');
+      expect(serverEntries).toEqual([join(root, 'plugins', id, 'server', 'index.mjs')]);
+      expect(loader.hotReload).toBe(false);
+
+      await loader.unloadAll('测试装卸');
+    } finally {
+      globalThis.bundleProbe = undefined;
+      await kernel.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('不给 bundleRoot 时照旧装源码，热重载开着（开发版行为不变）', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'assistant-bundle-none-'));
+    const kernel = await createKernel();
+    try {
+      const id = 'source-panel';
+      // 产物也放在那儿，没给 bundleRoot 就不该被看到。
+      await makePlugin(root, id, BUNDLE_SERVER);
+      const serverEntries: string[] = [];
+      const loader = createPluginLoader({
+        ctx: kernel.ctx,
+        pluginsDir: join(root, 'plugins'),
+        pluginDataDir,
+        slots: createKernelServices().slots,
+        hostFactory: (options) => {
+          serverEntries.push(options.serverEntry);
+          return createInProcessPluginHost(options);
+        },
+      });
+
+      const loaded = await loader.loadAll(await scanPluginManifests(join(root, 'plugins')));
+      expect(loaded.map((entry) => entry.manifest.id)).toEqual([id]);
+      expect(globalThis.bundleProbe).toBe('源码');
+      expect(serverEntries).toEqual([join(root, 'plugins', id, 'server', 'index.mjs')]);
+      expect(loader.hotReload).toBe(true);
+
+      await loader.unloadAll('测试装卸');
+    } finally {
+      globalThis.bundleProbe = undefined;
       await kernel.dispose();
       await rm(root, { recursive: true, force: true });
     }
