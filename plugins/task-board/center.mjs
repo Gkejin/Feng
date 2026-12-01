@@ -411,7 +411,7 @@ function publishAs(center, actor, input, now, allowed, proposal) {
       task.id,
       actor,
       proposal ? 'proposed' : 'published',
-      `${proposal ? '递方案' : '发布'}「${task.title}」`,
+      `${proposal ? '提出' : '发布'}「${task.title}」`,
       now,
     ),
   ];
@@ -443,7 +443,7 @@ export function approveProposal(center, actor, input, now) {
   delete task.proposal;
   task.updatedAt = now;
   return done(task, [
-    event(task.id, actor, 'proposal-approved', `主脑点头方案「${task.title}」`, now),
+    event(task.id, actor, 'proposal-approved', `主会话同意「${task.title}」`, now),
   ]);
 }
 
@@ -556,8 +556,8 @@ function settled(center, task) {
 
 /** 依赖都做完了、写范围没被占、没暂停、点名点的是它，才轮得到它领。 */
 export function blockedReason(center, task, memberId = '') {
-  if (center.paused) return '暂停中';
-  if (task.proposal) return '成员递的方案，等主脑点头';
+  if (center.paused) return '待恢复安排';
+  if (task.proposal) return '成员提出的，等主会话同意后才能接手';
   if (task.status !== STATUS.open) return STATUS_LABELS[task.status];
   if (task.container || !isLeaf(center, task)) return '有下级，领下级';
   if (task.pinnedMember !== '' && memberId !== '' && task.pinnedMember !== memberId) {
@@ -617,7 +617,7 @@ export function claim(center, actor, input, now) {
   const memberId = str(record.memberId) || str(actor?.memberId);
   const sessionId = str(record.sessionId);
   if (memberId === '') return fail('领任务要说是谁');
-  if (center.paused) return fail('任务中心暂停中，先不领');
+  if (center.paused) return fail('自动派给成员关着，先不领');
   const holding = [...center.tasks.values()].find(
     (task) =>
       task.status === STATUS.claimed &&
@@ -1210,7 +1210,7 @@ export function setPaused(center, actor, paused, now) {
         '',
         actor,
         paused ? 'paused' : 'resumed',
-        paused ? '暂停：进行中的停在原地，不再领新的' : '接着领活',
+        paused ? '关闭自动派给成员：进行中的照常做完，待接手的不再派' : '打开自动派给成员',
         now,
       ),
     ],

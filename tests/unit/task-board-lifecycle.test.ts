@@ -59,7 +59,7 @@ describe('S27 任务清单接手与收工', () => {
     }
   });
 
-  it('收工后进已完成并记时长；带原因则落到没做成', () => {
+  it('收工后进已完成并记时长；带原因则落到打开失败', () => {
     const state = createTaskBoardState();
     queueTask(state, { taskId: 't-2', title: '补文档', memberIds: ['fake-member'] });
     acceptTask(state, { taskId: 't-2', memberId: 'fake-member', startedAt: 1000 });

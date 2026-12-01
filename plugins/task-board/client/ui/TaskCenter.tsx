@@ -47,10 +47,10 @@ function elapsedText(since: number, now: number): string {
   return rest === 0 ? `已用 ${hours} 小时` : `已用 ${hours} 小时 ${rest} 分钟`;
 }
 
-/** 谁在做：主会话自己动手的写明「亲自做」，和成员经派活领的分得开。 */
+/** 谁在做：主会话自己动手的写明「直接处理」，和成员经派活领的分得开。 */
 function doerText(task: CenterTaskItem, memberName: (id: string) => string): string {
   const name = memberName(task.claimMemberId || task.lastMemberId);
-  return task.claimBySelf ? `${name}（亲自做）` : name;
+  return task.claimBySelf ? `${name}（直接处理）` : name;
 }
 
 /** 顶上的分组条：一眼看出各有几件，点一下只看那一组（看全部时保留上下级缩进）。 */
@@ -127,7 +127,7 @@ function Delivery({
         [file]: result.ok ? '' : (result.reason ?? '原因不明'),
       }));
     } catch {
-      setErrors((current) => ({ ...current, [file]: '操作没做成，请确认文件还在' }));
+      setErrors((current) => ({ ...current, [file]: '打开失败：文件可能已被移动或删除' }));
     }
   }
   const fileButtons = (file: string) => (
@@ -140,7 +140,7 @@ function Delivery({
       </button>
       {errors[file] !== undefined && errors[file] !== '' && (
         <span className="center-files" role="status">
-          没做成：{errors[file]}
+          打开失败：{errors[file]}
         </span>
       )}
     </>
@@ -152,7 +152,7 @@ function Delivery({
       {task.drafts.length > 0 && (
         <>
           <div className="center-drafts-head">
-            <h5>整合前几家的原稿</h5>
+            <h5>整合前各成员的初稿</h5>
             <button type="button" className="link-btn" onClick={() => setComparing(true)}>
               并排看
             </button>
@@ -166,7 +166,7 @@ function Delivery({
               >
                 <h6>
                   {memberName(draft.memberId)}
-                  {draft.ok ? '' : ' · 没出成'}
+                  {draft.ok ? '' : ' · 未生成'}
                 </h6>
                 <p>{draft.text}</p>
               </section>
@@ -196,7 +196,7 @@ function Delivery({
                     >
                       <h6>
                         {memberName(draft.memberId)}
-                        {draft.ok ? '' : ' · 没出成'}
+                        {draft.ok ? '' : ' · 未生成'}
                       </h6>
                       <p>{draft.text}</p>
                     </section>
@@ -228,7 +228,7 @@ function Delivery({
                   {fileButtons(file)}
                   {diff !== undefined && (
                     <details className="center-diff">
-                      <summary>看差异</summary>
+                      <summary>查看修改内容</summary>
                       <pre>{diff}</pre>
                     </details>
                   )}
@@ -238,10 +238,8 @@ function Delivery({
           </ul>
         </>
       )}
-      <h5>新生成的产物</h5>
-      {task.artifacts.length === 0 ? (
-        <p>没有新产物。</p>
-      ) : (
+      {task.artifacts.length > 0 && <h5>新生成的文件</h5>}
+      {task.artifacts.length === 0 ? null : (
         <ul className="center-delivery-files">
           {task.artifacts.map((item) => (
             <li key={item.path}>
@@ -274,7 +272,7 @@ function HandoffExport({ taskId }: { readonly taskId: string }) {
       if (result.ok) {
         const missing =
           result.missing.length > 0
-            ? `；${result.missing.length} 个没拷成，原因写在交付清单里`
+            ? `；${result.missing.length} 个未能复制，原因写在交付清单里`
             : '';
         setNote(`已导出到 ${result.folder}，拷了 ${result.copied} 个文件${missing}`);
       } else if (result.canceled !== true) {
@@ -289,7 +287,7 @@ function HandoffExport({ taskId }: { readonly taskId: string }) {
   return (
     <p className="center-handoff">
       <button type="button" className="link-btn" disabled={busy} onClick={() => void run()}>
-        {busy ? '正在导出…' : '导出这件的交接包'}
+        {busy ? '正在导出…' : '打包导出这项任务的资料'}
       </button>
       {note !== '' && (
         <span className="center-files" role="status">
@@ -315,12 +313,16 @@ function Detail({
       <dl>
         {task.goal !== '' && (
           <>
-            <dt>要做成</dt>
+            <dt>目标</dt>
             <dd>{task.goal}</dd>
           </>
         )}
-        <dt>改哪些</dt>
-        <dd>{task.readOnly ? '只读，不改文件' : task.writeScope.join('、') || '没写'}</dd>
+        <dt>允许修改</dt>
+        <dd>
+          {task.readOnly
+            ? '只看不改（不修改任何文件）'
+            : task.writeScope.join('、') || '未指定范围'}
+        </dd>
         {task.steps.length > 0 && (
           <>
             <dt>步骤</dt>
@@ -335,20 +337,20 @@ function Detail({
         )}
         {task.verify !== '' && (
           <>
-            <dt>怎么验</dt>
+            <dt>验收标准</dt>
             <dd>{task.verify}</dd>
           </>
         )}
         {task.version > 1 && (
           <>
-            <dt>第 {task.version} 版</dt>
+            <dt>要求已修改（第 {task.version} 版）</dt>
             <dd>{task.versionNote}</dd>
           </>
         )}
         {/* 交的摘要只在下面「本次交付」里写一遍，这里不重复。 */}
         {task.reviewVerdict === 'rejected' && (
           <>
-            <dt>没过</dt>
+            <dt>未通过原因</dt>
             <dd>{task.reviewNote}</dd>
           </>
         )}
@@ -366,10 +368,10 @@ function Detail({
         )}
         {task.mergeStatus === 'blocked' && (
           <>
-            <dt>没并回去</dt>
+            <dt>修改未能自动汇总</dt>
             <dd>
-              {task.mergeError || '未说明具体原因，请重试或点「问风怎么处理」'}
-              ：到工作副本里解决后，让主会话再验收一次
+              {task.mergeError || '没说明原因'}
+              ：请回到对话告诉主会话，由它处理后重新检查
             </dd>
           </>
         )}
@@ -416,21 +418,21 @@ function download(name: string, text: string): void {
 function ReportPanel({ reports }: { readonly reports: CenterData['reports'] }) {
   return (
     <details className="center-reports">
-      <summary>统计与交接</summary>
+      <summary>工作统计与导出</summary>
       {reports.stats.byMember.map((row) => (
         <p key={row.name}>
           {row.name}：{row.tasks} 件，通过 {row.accepted} 件，执行 {row.duration}，
-          {row.tokenReported ? `${row.input} token` : 'token 未上报'}，
-          {row.costReported ? `${row.cost} ${row.currency}`.trim() : '花费未上报'}
+          {row.tokenReported ? `用量 ${row.input}` : '用量暂未统计'}，
+          {row.costReported ? `${row.cost} ${row.currency}`.trim() : '费用暂未统计'}
         </p>
       ))}
       <div className="center-report-actions">
         <button
           type="button"
           className="link-btn"
-          onClick={() => download('风-任务交接包.md', reports.handoff)}
+          onClick={() => download('风-全部任务汇总.md', reports.handoff)}
         >
-          导出全部任务的交接包
+          导出全部任务汇总（文档）
         </button>
         <button
           type="button"
@@ -444,7 +446,7 @@ function ReportPanel({ reports }: { readonly reports: CenterData['reports'] }) {
           className="link-btn"
           onClick={() => download(reports.diary.filename, reports.diary.text)}
         >
-          导出今日日记
+          导出今日工作记录
         </button>
       </div>
     </details>
@@ -453,7 +455,7 @@ function ReportPanel({ reports }: { readonly reports: CenterData['reports'] }) {
 
 /**
  * 任务中心：你和各个 AI 在同一处看所有任务——排队、谁在做、做到哪、改哪些文件。
- * 改任务只有调度能做；这里只能暂停领活、接着领活。
+ * 改任务只有调度能做；这里只能开关「自动派给成员」。
  */
 export function TaskCenter() {
   const host = useHost();
@@ -464,6 +466,7 @@ export function TaskCenter() {
   const [filter, setFilter] = useState<FilterKey>('all');
   const [toggling, setToggling] = useState(false);
   const [toggleProblem, setToggleProblem] = useState('');
+  const [confirmingOff, setConfirmingOff] = useState(false);
   if (center.tasks.length === 0) return null;
 
   const memberName = (memberId: string): string =>
@@ -479,14 +482,18 @@ export function TaskCenter() {
       if (task.progressText !== '') parts.push(task.progressText);
       return parts.join(' · ');
     }
-    if (task.status === 'submitted') return `${memberName(task.lastMemberId)}已提交，等主会话验收`;
+    if (task.status === 'submitted')
+      return `${memberName(task.lastMemberId)}已交回，等主会话检查（无需操作）`;
     if (task.status === 'open') return task.blocked;
     if (task.status === 'stuck') return task.stuckReason;
     if (task.status === 'replan' || task.status === 'lost') {
-      return task.lastMemberId === '' ? '' : `上一位：${memberName(task.lastMemberId)}`;
+      if (task.lastMemberId === '') return '';
+      return task.status === 'lost'
+        ? `${memberName(task.lastMemberId)}长时间无回应，等待重新安排`
+        : `${memberName(task.lastMemberId)}未能完成，等待主会话重排`;
     }
-    if (task.mergeStatus === 'pending') return '正在把改动并回去';
-    if (task.mergeStatus === 'blocked') return '改动没并回去';
+    if (task.mergeStatus === 'pending') return '正在保存修改';
+    if (task.mergeStatus === 'blocked') return '修改未能自动汇总，请在对话里让主会话处理';
     return '';
   }
 
@@ -508,6 +515,9 @@ export function TaskCenter() {
                 onClick={() => setOpenId(open ? '' : task.id)}
               >
                 <span className="board-item-title">
+                  <span className="center-caret" aria-hidden="true">
+                    {open ? '▾' : '▸'}
+                  </span>
                   <span className={`center-status is-${task.status}`}>{task.statusLabel}</span>
                   {task.title}
                 </span>
@@ -540,6 +550,9 @@ export function TaskCenter() {
                 onClick={() => setOpenId(open ? '' : task.id)}
               >
                 <span className="board-item-title">
+                  <span className="center-caret" aria-hidden="true">
+                    {open ? '▾' : '▸'}
+                  </span>
                   <span className={`center-status is-${task.status}`}>{task.statusLabel}</span>
                   {task.title}
                 </span>
@@ -554,6 +567,7 @@ export function TaskCenter() {
   }
 
   function toggle(paused: boolean): void {
+    setConfirmingOff(false);
     setToggling(true);
     setToggleProblem('');
     host.backend
@@ -574,19 +588,38 @@ export function TaskCenter() {
         </span>
         <button
           type="button"
+          role="switch"
           className="center-pause"
+          aria-checked={!center.paused}
           disabled={toggling}
-          onClick={() => toggle(center.paused)}
+          onClick={() => (center.paused ? toggle(true) : setConfirmingOff(true))}
         >
-          {center.paused ? '接着领活' : '暂停领活'}
+          自动派给成员：{center.paused ? '关' : '开'}
         </button>
       </div>
+      {confirmingOff && (
+        <div
+          className="center-note center-confirm"
+          role="alertdialog"
+          aria-label="关闭自动派给成员"
+        >
+          <span>关闭后，待接手任务不再自动派给成员；进行中的会照常做完，不打断。确定关闭吗？</span>
+          <button type="button" className="center-pause" onClick={() => toggle(false)}>
+            确定关闭
+          </button>
+          <button type="button" className="center-pause" onClick={() => setConfirmingOff(false)}>
+            取消
+          </button>
+        </div>
+      )}
       {toggleProblem !== '' && (
         <p className="center-note" role="alert">
           {toggleProblem}
         </p>
       )}
-      {center.paused && <p className="center-note">已暂停：在做的停在原地，不再领新的</p>}
+      {center.paused && (
+        <p className="center-note">已关闭自动派活，点上方「自动派给成员」开关可恢复</p>
+      )}
       {center.storeProblem !== '' && <p className="center-note">{center.storeProblem}</p>}
       <ReportPanel reports={center.reports} />
       <div className="center-filters" role="group" aria-label="按状态看">
@@ -614,7 +647,7 @@ export function TaskCenter() {
           aria-expanded={showFinished}
           onClick={() => setShowFinished(!showFinished)}
         >
-          {showFinished ? '收起做完的' : `做完的 ${finished.length} 件`}
+          {showFinished ? '收起已结束' : `已结束 ${finished.length} 件（含已取消）`}
         </button>
       )}
     </section>

@@ -4,7 +4,7 @@ import { capturing, launchApp, reviewShots, setWindowWidth } from './helpers/app
 
 /**
  * 任务中心走一遍：调度发布 → 派活替假成员领走、起对话 → 成员说完自动交 → 调度验收通过；
- * 暂停时发布的不派，接着领活后才派。改任务只有调度能做，界面只有暂停和接着领。
+ * 关掉自动派给成员后发布的不派，打开后才派。改任务只有调度能做，界面只有这个开关。
  */
 
 interface CenterTaskProbe {
@@ -85,19 +85,19 @@ test('任务中心：发布后派给成员，说完自动交，调度验收通�
     // 页面宽 1280 起三栏并排；窗口 1280 时页面不到 1280，右栏收进抽屉，所以拉到 1440。
     await setWindowWidth(electronApp, 1440);
     const region = board(page);
-    await expect(region.getByText('待验收')).toBeVisible();
+    await expect(region.getByText('待验收', { exact: true })).toBeVisible();
     await expect(region.getByText('看一眼说明')).toBeVisible();
 
     await schedule(electronApp, 'accept', { taskId: task?.id, note: '看过了' });
     await expect.poll(() => statusOf(electronApp, '看一眼说明')).toBe('accepted');
-    // 做完的收起来，点开才看。
-    await expect(region.getByRole('button', { name: '做完的 1 件' })).toBeVisible();
+    // 已结束的收起来，点开才看。
+    await expect(region.getByRole('button', { name: '已结束 1 件（含已取消）' })).toBeVisible();
   } finally {
     await electronApp.close();
   }
 });
 
-test('任务中心：界面暂停领活后发布的不派，接着领活才派；界面改不了任务', async () => {
+test('任务中心：界面关掉自动派给成员后发布的不派，打开后才派；界面改不了任务', async () => {
   test.setTimeout(180_000);
   const { electronApp, page } = await launchApp();
   try {
@@ -106,9 +106,13 @@ test('任务中心：界面暂停领活后发布的不派，接着领活才派�
     await expect.poll(() => statusOf(electronApp, '先等着'), { timeout: 60_000 }).toBe('submitted');
     await setWindowWidth(electronApp, 1440);
     const region = board(page);
-    await region.getByRole('button', { name: '暂停领活' }).click();
+    await region.getByRole('switch', { name: /自动派给成员/ }).click();
+    await region
+      .getByRole('alertdialog', { name: '关闭自动派给成员' })
+      .getByRole('button', { name: '确定关闭' })
+      .click();
     await expect.poll(async () => (await center(electronApp)).paused).toBe(true);
-    await expect(region.getByText('已暂停：在做的停在原地，不再领新的')).toBeVisible();
+    await expect(region.getByText(/已关闭.*自动派给成员/)).toBeVisible();
 
     await schedule(electronApp, 'publish', readOnlyTask('暂停时发的'));
     await page.waitForTimeout(3_000);
@@ -132,9 +136,9 @@ test('任务中心：界面暂停领活后发布的不派，接着领活才派�
         return String(error);
       }
     });
-    expect(forged).toContain('任务中心里界面只能暂停领活、接着领活');
+    expect(forged).toContain('任务中心里界面只能');
 
-    await region.getByRole('button', { name: '接着领活' }).click();
+    await region.getByRole('switch', { name: /自动派给成员/ }).click();
     await expect
       .poll(() => statusOf(electronApp, '暂停时发的'), { timeout: 60_000 })
       .toBe('submitted');
@@ -226,7 +230,11 @@ test('任务中心审查截图：分组、在等前面、待验收、已取消�
       await expect(region.locator('.center-detail')).toBeVisible();
       await page.mouse.move(-1, -1);
     };
-    await board(page).getByRole('button', { name: '暂停领活' }).click();
+    await board(page).getByRole('switch', { name: /自动派给成员/ }).click();
+    await board(page)
+      .getByRole('alertdialog', { name: '关闭自动派给成员' })
+      .getByRole('button', { name: '确定关闭' })
+      .click();
     await reviewShots({ electronApp, page, screen: 'S27', subject: 'S27-任务中心', arrange: show });
   } finally {
     await electronApp.close();
@@ -276,7 +284,7 @@ test('任务中心：方案并行稿——几家各出一份、整合的那家�
       goal: '方案写清怎么整理',
       readOnly: true,
       steps: ['看现状', '写出做法'],
-      verify: '方案写清了改什么、怎么验',
+      verify: '方案写清了改什么、验收标准',
     });
     await expect
       .poll(() => statusOf(electronApp, '出一份整理说明的方案'), { timeout: 150_000 })
@@ -291,7 +299,7 @@ test('任务中心：方案并行稿——几家各出一份、整合的那家�
     const region = board(page);
     const row = region.getByRole('button', { name: /出一份整理说明的方案/u });
     if ((await row.getAttribute('aria-expanded')) !== 'true') await row.click();
-    await expect(region.getByRole('heading', { name: '整合前几家的原稿' })).toBeVisible();
+    await expect(region.getByRole('heading', { name: '整合前各成员的初稿' })).toBeVisible();
     await expect(region.getByRole('region', { name: 'Claude Code的原稿' })).toBeVisible();
     await expect(region.locator('.center-draft')).toHaveCount(2);
     // 中宽时任务清单收在抽屉里，截图前先打开。
@@ -313,7 +321,7 @@ test('任务中心：方案并行稿——几家各出一份、整合的那家�
       subject: '任务中心-原稿',
       arrange: async () => {
         await openBoard();
-        await region.getByRole('heading', { name: '整合前几家的原稿' }).scrollIntoViewIfNeeded();
+        await region.getByRole('heading', { name: '整合前各成员的初稿' }).scrollIntoViewIfNeeded();
       },
     });
     // 并排看：整合后的放第一栏，几家原稿跟在后面。

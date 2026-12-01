@@ -137,7 +137,7 @@ describe('任务中心的 MCP 工具', () => {
     });
   });
 
-  it('调度能暂停领活、接着领活：按调度身份发动作，结果带上当前是否暂停', async () => {
+  it('调度能开关自动派给成员：按调度身份发动作，结果带上当前是否暂停', async () => {
     const pausedBridge = bridge(() => ({ action: 'pause', ok: true, error: '' }), { paused: true });
     const server = await ready({ sendCommand: pausedBridge.sendCommand });
     const pauseReply = await call(server, 'task_pause');
@@ -159,7 +159,7 @@ describe('任务中心的 MCP 工具', () => {
     expect(resumeReply.result?.isError).toBe(false);
   });
 
-  it('辅助蜂群看不到暂停领活、接着领活', async () => {
+  it('辅助蜂群看不到自动派给成员开关', async () => {
     const executor = await listed(
       await ready({ sendCommand: () => Promise.resolve({}), role: 'executor' }),
     );
@@ -275,7 +275,7 @@ describe('任务中心的 MCP 工具', () => {
       task: { id: taskId, status: 'accepted' },
       status: 'accepted',
       result: '按会话结果验收：改甲',
-      events: expect.arrayContaining(['成员交回：改甲', '验收通过：改甲']),
+      events: expect.arrayContaining(['成员交回：改甲', '验收通过：改甲']) as unknown,
     });
   });
 

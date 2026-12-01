@@ -1,12 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import {
-  approveProposal,
-  blockedReason,
-  claim,
-  createCenter,
-  propose,
-  snapshotOf,
-} from '../../plugins/task-board/center.mjs';
+
+interface Task {
+  id: string;
+  proposal?: { by: string; at: number };
+}
+interface Center {
+  tasks: Map<string, Task>;
+}
+interface Actor {
+  role: string;
+  memberId?: string;
+}
+interface Result {
+  ok: boolean;
+  error: string;
+  task?: Task;
+  events: unknown[];
+}
+const { approveProposal, blockedReason, claim, createCenter, propose, snapshotOf } =
+  (await import('../../plugins/task-board/center.mjs')) as unknown as {
+    approveProposal: (center: Center, actor: Actor, input: object, now: number) => Result;
+    blockedReason: (center: Center, task: Task, memberId?: string) => string;
+    claim: (center: Center, actor: Actor, input: object, now: number) => Result;
+    createCenter: (snapshot?: unknown) => Center;
+    propose: (center: Center, actor: Actor, input: object, now: number) => Result;
+    snapshotOf: (center: Center) => unknown;
+  };
 
 const scheduler = { role: 'scheduler', memberId: 'main-brain' } as const;
 const member = { role: 'member', memberId: 'm1' } as const;
@@ -35,7 +54,7 @@ describe('task center: member proposals', () => {
   it('a proposal cannot be claimed and says why', () => {
     const center = createCenter();
     const id = propose(center, member, idea(), NOW).task!.id;
-    expect(blockedReason(center, center.tasks.get(id)!)).toBe('成员递的方案，等主脑点头');
+    expect(blockedReason(center, center.tasks.get(id)!)).toBe('成员提出的，等主会话同意后才能接手');
     const got = claim(center, dispatcher, { memberId: 'm2', sessionId: 's1' }, NOW);
     expect(got.ok).toBe(false);
   });

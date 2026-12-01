@@ -320,6 +320,33 @@ button.board-item:hover {
   margin-top: var(--space-1);
 }
 
+/* 「自动派给成员」做成看得出能点的开关：描边加底色，开着用强调色。 */
+.center-pause[role='switch'] {
+  padding: 0 var(--space-2);
+  border: 1px solid var(--c-line);
+  background: var(--c-surface);
+}
+
+.center-pause[role='switch'][aria-checked='true'] {
+  border-color: var(--c-accent);
+  color: var(--c-accent-fg, var(--c-fg));
+}
+
+/* 任务行前的展开箭头：告诉人这一行点得开。 */
+.center-caret {
+  display: inline-block;
+  width: 1em;
+  color: var(--c-fg-subtle);
+}
+
+/* 关自动派给成员前的确认：说明一行，两个按钮跟在后面，窄了折行。 */
+.center-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+}
+
 /* 分组条：一行排开，选中的那组用底色和字重标出，不只靠颜色 */
 .center-filters {
   display: flex;

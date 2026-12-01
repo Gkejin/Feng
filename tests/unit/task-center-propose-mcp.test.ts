@@ -60,7 +60,7 @@ function bridge() {
   };
 }
 
-describe('任务中心：成员递方案的 MCP 工具', () => {
+describe('任务中心：成员提出方案的 MCP 工具', () => {
   it('成员调 task_propose：发出 propose，actor 是成员', async () => {
     const fake = bridge();
     const server = await ready({

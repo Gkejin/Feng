@@ -1,13 +1,19 @@
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { TASK_MCP_PROTOCOL } from '@feng/contracts';
-import { waitForTask } from '../../plugins/dispatch/mcp/wait.mjs';
 
 type Rpc = Record<string, unknown>;
+const { waitForTask } = (await import('../../plugins/dispatch/mcp/wait.mjs')) as unknown as {
+  waitForTask: (options: {
+    taskId: string;
+    timeoutMs: number;
+    everyMs: number;
+    sendCommand: (command: Rpc) => Promise<Rpc>;
+  }) => Promise<{ code: number; output: string }>;
+};
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const script = join(repoRoot, 'plugins/dispatch/mcp/wait.mjs');
@@ -31,7 +37,7 @@ async function startFakePipe(replyFor: (command: Rpc) => Rpc) {
   const server = createServer((socket) => {
     let buffer = '';
     socket.setEncoding('utf8');
-    socket.on('data', (chunk) => {
+    socket.on('data', (chunk: string) => {
       buffer += chunk;
       let index = buffer.indexOf('\n');
       while (index >= 0) {
@@ -63,8 +69,8 @@ function runCli(pipePath: string, taskId: string) {
     );
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (chunk) => (stdout += chunk.toString()));
-    child.stderr.on('data', (chunk) => (stderr += chunk.toString()));
+    child.stdout.on('data', (chunk: string) => (stdout += chunk));
+    child.stderr.on('data', (chunk: string) => (stderr += chunk));
     child.on('close', (code) => done({ code, stdout, stderr }));
   });
 }

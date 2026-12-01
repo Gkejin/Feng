@@ -281,7 +281,7 @@ describe('任务中心：领', () => {
     expect(claimFor(center, 'feng', 's1').error).toContain('先交了再领');
     expect(claimFor(center, 'feng', 's2').empty).toBe(true);
     expect(setPaused(center, user, true, NOW).ok).toBe(true);
-    expect(claimFor(center, 'marvis', 'm1').error).toContain('暂停');
+    expect(claimFor(center, 'marvis', 'm1').error).toContain('自动派给成员关着');
     setPaused(center, user, false, NOW);
     expect(claimFor(center, 'marvis', 'm1').task?.id).toBe(pinned);
   });
