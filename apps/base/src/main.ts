@@ -54,7 +54,7 @@ import {
 } from '@feng/store';
 import { createKernel, type Kernel } from './kernel';
 import { createRuntimeErrorGuard, installProcessErrorHandlers } from './kernel/error-attribution';
-import { createHotReloader } from './kernel/hmr';
+import { resolveBundleRoot, startHotReloader } from './kernel/bundle-start';
 import { executePluginCommand } from './command-handler';
 import { STARTUP_STAGE_FILE_NAME, type StartupStage } from '@feng/contracts';
 import { createPluginLoader, scanPluginManifests, type PluginLoader } from './kernel/loader';
@@ -116,6 +116,8 @@ async function main(): Promise<void> {
   const token = createToken();
   const staticRoot = join(__dirname, '../../ui/dist');
   const pluginsDir = join(__dirname, '../../../plugins');
+  // 打包版插件产物的根目录：发布脚本和窗口壳在打包版里经环境变量传下来；没传就照旧装源码、开热重载。
+  const bundleRoot = resolveBundleRoot(process.env);
   // 设置与插件数据目录都由窗口壳算好后随启动参数传下来，基座不自己算用户目录。
   const dirs = resolveDataDirs(process.argv);
   startupStageFile = join(dirs.root, STARTUP_STAGE_FILE_NAME);
@@ -225,6 +227,7 @@ async function main(): Promise<void> {
   const loader: PluginLoader = createPluginLoader({
     ctx: kernel.ctx,
     pluginsDir,
+    bundleRoot,
     pluginDirOf: (pluginId: string) =>
       userPluginsHolder.current?.dirOf(pluginId) ?? join(pluginsDir, pluginId),
     slots: kernelServices.slots,
@@ -425,7 +428,9 @@ async function main(): Promise<void> {
     }),
   );
 
-  const reloader = createHotReloader({
+  // 打包版装的是 build/bundle 里的产物，改源码不该动跑着的产物：loader 说不用盯源码就不起热重载。
+  const reloader = startHotReloader({
+    hotReload: loader.hotReload,
     pluginsDir,
     onPluginChanged: (pluginId: string, file: string, kind) => {
       void (async () => {
@@ -447,7 +452,7 @@ async function main(): Promise<void> {
     },
   });
   // 监听准备好要扫完插件目录：不挡握手，窗口先用上，准备好之前的改动本来也只发生在开发时。
-  void reloader.ready.then(() => {
+  void reloader?.ready.then(() => {
     log.warn(
       'base:startup',
       `插件改动监听就绪，再用 ${String(Math.round(performance.now() - lapAt))}ms`,
@@ -522,7 +527,7 @@ async function main(): Promise<void> {
     },
     async () => {
       cancelLastGoodWrite();
-      await reloader.close();
+      await reloader?.close();
       await userPlugins.close();
       try {
         await loader.unloadAll('基座关闭');
