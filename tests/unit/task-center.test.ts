@@ -13,6 +13,7 @@ import {
   publish,
   reassign,
   reject,
+  renew,
   requeue,
   scopesOverlap,
   sessionFailed,
@@ -299,6 +300,31 @@ describe('任务中心：交、验收、退回', () => {
     expect(reassign(center, scheduler, { taskId: clash }, NOW).error).toBe('');
     expect(center.tasks.get(clash)).toMatchObject({ status: 'open', claim: null });
     expect(startBySelf(center, dispatcher, agy, NOW).error).not.toBe('');
+  });
+
+  it('「做到哪」：主会话接活带说明、报还在做带说明都更新，打勾后还留着', () => {
+    const center = createCenter();
+    const id = published(center);
+    expect(center.tasks.get(id)?.progress).toBeNull();
+    const self = { taskId: id, who: 'Claude 主会话' };
+    startBySelf(center, scheduler, { ...self, note: '先读代码' }, NOW);
+    expect(center.tasks.get(id)?.progress).toEqual({
+      text: '先读代码',
+      at: NOW,
+      by: 'Claude 主会话',
+    });
+    expect(renew(center, dispatcher, { taskId: id }, NOW + 5).error).toBe('');
+    expect(center.tasks.get(id)?.progress?.text).toBe('先读代码');
+    expect(renew(center, dispatcher, { taskId: id, note: '改了一半' }, NOW + 10).error).toBe('');
+    expect(center.tasks.get(id)?.progress).toEqual({
+      text: '改了一半',
+      at: NOW + 10,
+      by: 'Claude 主会话',
+    });
+    expect(accept(center, scheduler, { taskId: id, note: '提交 abc1234' }, NOW + 20).error).toBe(
+      '',
+    );
+    expect(center.tasks.get(id)?.progress?.text).toBe('改了一半');
   });
 
   it('需求改了：按旧版本交的当场退回，告诉它改了什么，补做后再交就收', () => {

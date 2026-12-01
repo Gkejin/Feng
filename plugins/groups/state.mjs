@@ -318,7 +318,7 @@ export function appendMessage(state, input) {
     // 还挂着占位的「新对话」（应用先说过话、读取时补过占位名）也算没起名：用户第一句一到就换成这句
     const untitled =
       session.title === '' ||
-      (session.titleSource === 'first-message' &&
+      ((session.titleSource === 'first-message' || session.titleSource === undefined) &&
         (session.title === DEFAULT_TITLE || session.title === OLD_DEFAULT_TITLE));
     if (untitled && session.titleSource !== 'renamed' && isUserMessage(message)) {
       session.title = appTitle(message) || DEFAULT_TITLE;

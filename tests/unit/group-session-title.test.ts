@@ -135,4 +135,12 @@ describe('会话标题在后端落库', () => {
     expect(searchSessions(old, '新对话').map((session) => session.id)).toEqual(['s-1']);
     expect(old.sessions[0]?.title).toBe('新对话');
   });
+
+  it('库里读回的默认名没有 titleSource，第一句到了也换成首句', () => {
+    const state = stateWithSession();
+    state.sessions[0]!.title = '新对话';
+    delete (state.sessions[0] as { titleSource?: string }).titleSource;
+    appendMessage(state, userMessage('帮我整理发布说明'));
+    expect(state.sessions[0]?.title).toBe('帮我整理发布说明');
+  });
 });

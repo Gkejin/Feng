@@ -59,6 +59,7 @@ export interface CenterTask {
   attempt: number;
   failures: TaskFailure[];
   claim: TaskClaim | null;
+  progress?: { text: string; at: number; by: string } | null;
   workspace?: { path: string; baseCommit: string; targetBranch?: string } | null;
   merge?: { status: 'pending' | 'merged' | 'blocked'; error: string; at: number } | null;
   lastMemberId: string;

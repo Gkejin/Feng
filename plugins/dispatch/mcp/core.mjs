@@ -252,8 +252,11 @@ const TOOLS = [
   {
     name: 'task_renew',
     title: '报一声还在做',
-    description: '活要做很久、一时没有输出时报一声，免得被当成失联。',
-    inputSchema: { type: 'object', properties: {} },
+    description: '活要做很久、一时没有输出时报一声，免得被当成失联；可顺带说一句做到哪了。',
+    inputSchema: {
+      type: 'object',
+      properties: { note: { type: 'string', description: '做到哪了，一句话' } },
+    },
   },
   {
     name: 'knowledge_search',

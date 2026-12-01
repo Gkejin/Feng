@@ -162,6 +162,12 @@ function seqOfId(id) {
   return match === null ? 0 : Number(match[1]);
 }
 
+/** 存档里的「做到哪」：老任务没有这个字段，读成 null。 */
+function normalizeProgress(value) {
+  if (!isRecord(value) || typeof value.text !== 'string') return null;
+  return { text: value.text, at: Number.isFinite(value.at) ? value.at : 0, by: str(value.by) };
+}
+
 /**
  * 从存档建任务中心。reservedIds：存档里读不出来的那几件的编号，新任务不许再用，免得盖掉它们。
  * 序号取存的序号和已有编号里最大的那个，存的序号丢了也不会撞号。
@@ -169,7 +175,8 @@ function seqOfId(id) {
 export function createCenter(snapshot = {}) {
   const tasks = new Map();
   for (const task of Array.isArray(snapshot.tasks) ? snapshot.tasks : []) {
-    if (isRecord(task) && typeof task.id === 'string') tasks.set(task.id, clone(task));
+    if (isRecord(task) && typeof task.id === 'string')
+      tasks.set(task.id, { ...clone(task), progress: normalizeProgress(task.progress) });
   }
   const reserved = strings(snapshot.reservedIds);
   const highest = Math.max(0, ...[...tasks.keys(), ...reserved].map(seqOfId));
@@ -346,6 +353,7 @@ export function publish(center, actor, input, now) {
     attempt: 0,
     failures: [],
     claim: null,
+    progress: null,
     workspace: null,
     merge: null,
     lastMemberId: '',
@@ -625,6 +633,7 @@ export function startBySelf(center, actor, input, now) {
     if (task.claim.memberId !== who) return fail(`这件是 ${task.claim.memberId} 在做，不是 ${who}`);
     task.claim.leaseUntil = now + SELF_LEASE_MS;
     task.updatedAt = now;
+    if (note !== '') task.progress = { text: note, at: now, by: who };
     const progress = note === '' ? [] : [event(task.id, actor, 'progress', `${who}：${note}`, now)];
     return done(task, progress);
   }
@@ -655,6 +664,7 @@ export function startBySelf(center, actor, input, now) {
   };
   task.lastMemberId = who;
   task.updatedAt = now;
+  if (note !== '') task.progress = { text: note, at: now, by: who };
   const text = note === '' ? `${who} 自己接了` : `${who} 自己接了：${note}`;
   return done(task, [event(task.id, actor, 'claimed', text, now)]);
 }
@@ -734,6 +744,11 @@ export function renew(center, actor, input, now) {
   const found = claimedBy(center, actor, input);
   if (found.error) return fail(found.error);
   found.task.claim.leaseUntil = now + LEASE_MS;
+  const note = str(found.record.note);
+  if (note !== '') {
+    found.task.progress = { text: note, at: now, by: found.task.claim.memberId };
+    found.task.updatedAt = now;
+  }
   return done(found.task, []);
 }
 

@@ -34,6 +34,8 @@ const testBuild = process.argv.includes('--测试版');
 const rootManifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const version = rootManifest.version;
 const SMOKE_TIMEOUT_MS = 90_000;
+const BUSY_RETRY_TIMES = 3;
+const BUSY_RETRY_DELAY_MS = 5_000;
 const TEXT_EXTENSIONS = new Set([
   '.json',
   '.js',
@@ -78,6 +80,44 @@ function runNode(script, args = []) {
     stdio: 'inherit',
   });
   if (result.status !== 0) throw new Error(`${script} 没过，不出发布`);
+}
+
+/** 杀毒软件扫着刚写好的 风.exe 时报 EBUSY/EPERM；报错可能裹在 originalError、cause 里，一层层找。 */
+function isFileBusyError(error) {
+  const seen = new Set();
+  const texts = [];
+  const collect = (value) => {
+    if (typeof value === 'string') {
+      texts.push(value);
+      return;
+    }
+    if (typeof value !== 'object' || value === null || seen.has(value)) return;
+    seen.add(value);
+    texts.push(String(value.message ?? ''), String(value.code ?? ''));
+    collect(value.originalError);
+    collect(value.cause);
+  };
+  collect(error);
+  return texts.some((text) => /EBUSY|EPERM/u.test(text));
+}
+
+/**
+ * electron-builder 收尾那步（@electron/fuses）要写 dist/win-unpacked/风.exe：程序刚拷进去，杀毒软件正扫着，
+ * 就会报 EBUSY（resource busy or locked），过几秒再看已经没人占着。这类错等 5 秒整步重来，最多重来 3 次
+ * （加头一次一共 4 次）；别的错照旧直接失败，不拿重试盖住真问题。
+ */
+async function withBusyRetry(action) {
+  const delay = (ms) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
+  for (let retry = 0; ; retry += 1) {
+    try {
+      await action();
+      return;
+    } catch (error) {
+      if (retry >= BUSY_RETRY_TIMES || !isFileBusyError(error)) throw error;
+      console.log(`风.exe 被占着（多半是杀毒软件在扫），5 秒后重打第 ${retry + 1} 次`);
+      await delay(BUSY_RETRY_DELAY_MS);
+    }
+  }
 }
 
 function git(args) {
@@ -271,7 +311,9 @@ try {
   await withAgentCoreBuilt(async () => {
     const builderRequire = createRequire(import.meta.url);
     const { build } = builderRequire('electron-builder');
-    await build({ dir: true, x64: true, config: { directories: { output: join(root, 'dist') } } });
+    await withBusyRetry(() =>
+      build({ dir: true, x64: true, config: { directories: { output: join(root, 'dist') } } }),
+    );
   });
   const mainExe = join(unpacked, `${rootManifest.build.productName}.exe`);
 
