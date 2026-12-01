@@ -38,6 +38,9 @@ describe('插件请本体代办的约定', () => {
     expect(HOST_CAPABILITIES.analyzeImage).toBe('analyzeImage');
     expect(isHostOp('analyzeImage')).toBe(true);
     expect(hostPermissionOf('analyzeImage')).toBe('host:analyzeImage');
+    expect(isHostOp('modelServicesSecret')).toBe(true);
+    expect(HOST_CAPABILITIES.modelServicesSecret).toBe('modelServicesSecret');
+    expect(hostPermissionOf('modelServicesSecret')).toBe('host:modelServicesSecret');
   });
 
   it('请求和回包按格式读，缺东西的当没收到', () => {

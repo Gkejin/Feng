@@ -835,6 +835,10 @@ const hostBridgeDeps: HostBridgeDeps = {
       payload,
     });
   },
+  secretStatus: (request) => butlerSecretManager.status(request),
+  secretClear: (request) => butlerSecretManager.clear(request),
+  secretReveal: (request) => butlerSecretManager.reveal(request),
+  fetch,
 };
 
 function onShellEvent(event: PluginEvent): void {

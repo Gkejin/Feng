@@ -8,6 +8,16 @@ function deps(overrides: Partial<HostBridgeDeps> = {}) {
   const written: { path: string; text: string }[] = [];
   const revealed: string[] = [];
   const analyzed: Buffer[] = [];
+  const secretReveal = vi.fn(() =>
+    Promise.resolve({ ok: true as const, plaintext: 'sk-明文密钥-abc123', providerType: 'anthropic' as const }),
+  );
+  const fetchMock = vi.fn(() =>
+    Promise.resolve({
+      ok: true,
+      status: 200,
+      text: () => Promise.resolve(JSON.stringify({ data: [{ id: 'claude-x' }] })),
+    }),
+  );
   const saveDialog = vi.fn(() => Promise.resolve<string | null>('D:/导出/群.md'));
   const base: HostBridgeDeps = {
     saveDialog,
@@ -33,9 +43,15 @@ function deps(overrides: Partial<HostBridgeDeps> = {}) {
         thumbnail: 'data:image/png;base64,YWJj',
       };
     },
+    secretStatus: vi.fn(() =>
+      Promise.resolve({ state: 'available' as const, maskedTail: 'abc123', updatedAt: 1 }),
+    ),
+    secretClear: vi.fn(() => Promise.resolve({ ok: true as const, state: 'unconfigured' as const })),
+    secretReveal,
+    fetch: fetchMock as unknown as typeof fetch,
     ...overrides,
   };
-  return { base, saveDialog, replies, written, revealed, analyzed };
+  return { base, saveDialog, replies, written, revealed, analyzed, secretReveal, fetchMock };
 }
 
 function request(op: HostAskRequest['op'], args: Record<string, unknown> = {}): HostAskRequest {
@@ -158,5 +174,77 @@ describe('本体替插件代办', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('模型服务 status/clear：只回状态与掩码，不碰明文', async () => {
+    const d = deps();
+    await handleHostRequest(
+      request('modelServicesSecret', { op: 'status', secretRef: 1 }),
+      d.base,
+    );
+    expect(d.replies[0]?.payload['result']).toEqual({ state: 'available', maskedTail: 'abc123' });
+    expect(JSON.stringify(d.replies[0])).not.toContain('sk-明文密钥-abc123');
+
+    await handleHostRequest(
+      request('modelServicesSecret', { op: 'clear', secretRef: 1 }),
+      d.base,
+    );
+    expect(d.replies[1]?.payload['result']).toEqual({ cleared: true });
+    expect(JSON.stringify(d.replies[1])).not.toContain('sk-明文密钥-abc123');
+  });
+
+  it('模型服务 test：本体取明文测一次，只回模型列表，回包里没有明文', async () => {
+    const d = deps();
+    await handleHostRequest(
+      request('modelServicesSecret', {
+        op: 'test',
+        secretRef: 2,
+        type: 'anthropic',
+        baseUrl: 'https://api.example.com',
+        models: ['claude-x'],
+      }),
+      d.base,
+    );
+    expect(d.secretReveal).toHaveBeenCalledWith({ secretRef: 2 });
+    expect(d.fetchMock).toHaveBeenCalledTimes(1);
+    expect(d.replies[0]?.payload['result']).toEqual({ ok: true, models: ['claude-x'] });
+    // 明文只在内存里给 fetch 用，绝不随回包流出。
+    expect(JSON.stringify(d.replies[0])).not.toContain('sk-明文密钥-abc123');
+  });
+
+  it('模型服务 test：没密钥或解不开回人话原因，不回显密钥；参数和 op 也要校验', async () => {
+    const none = deps({
+      secretReveal: () => Promise.resolve({ ok: false as const, state: 'unconfigured' as const }),
+    });
+    await handleHostRequest(
+      request('modelServicesSecret', {
+        op: 'test',
+        secretRef: 3,
+        type: 'openai-compatible',
+        baseUrl: 'https://api.example.com',
+      }),
+      none.base,
+    );
+    expect(none.replies[0]?.payload['result']).toEqual({
+      ok: false,
+      reason: '还没存这个服务的密钥，先存好密钥再测',
+    });
+    expect(JSON.stringify(none.replies[0])).not.toContain('sk-明文密钥-abc123');
+    expect(none.fetchMock).not.toHaveBeenCalled();
+
+    const bad = deps();
+    await handleHostRequest(
+      request('modelServicesSecret', { op: 'status', secretRef: 'x' }),
+      bad.base,
+    );
+    expect(bad.replies[0]?.payload['ok']).toBe(false);
+    expect(String(bad.replies[0]?.payload['error'])).toContain('密钥编号');
+
+    const unknown = deps();
+    await handleHostRequest(
+      request('modelServicesSecret', { op: 'setKey', secretRef: 1 }),
+      unknown.base,
+    );
+    expect(String(unknown.replies[0]?.payload['error'])).toContain('不认识');
   });
 });

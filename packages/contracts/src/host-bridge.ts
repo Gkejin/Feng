@@ -18,6 +18,11 @@ export const HOST_CAPABILITIES = {
   revealPath: 'revealPath',
   /** 分析一张图片，回宽高、主色、风格和缩略图；图片用 base64 或受限字节数组传入。 */
   analyzeImage: 'analyzeImage',
+  /**
+   * 模型服务密钥：外壳代办查状态、清除、测连通；明文只在外壳主进程内存里用一下，
+   * 不回插件、不进日志。setKey 不走这里。
+   */
+  modelServicesSecret: 'modelServicesSecret',
 } as const;
 
 export type HostOp = keyof typeof HOST_CAPABILITIES;

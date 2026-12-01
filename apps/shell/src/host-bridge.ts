@@ -1,7 +1,16 @@
 import { Buffer } from 'node:buffer';
-import { HOST_REPLY_EVENT, type HostAskRequest } from '@feng/contracts';
+import {
+  HOST_REPLY_EVENT,
+  type ButlerSecretClearResult,
+  type ButlerSecretRefRequest,
+  type ButlerSecretRevealResult,
+  type ButlerSecretStatus,
+  type HostAskRequest,
+  type ModelServiceType,
+} from '@feng/contracts';
 import * as electron from 'electron';
 import { analyzeImage as analyzeImageWithNative, type ImageAnalysis } from './knowledge-search';
+import { testModelService } from './model-services';
 
 /**
  * 本体替插件代办的那一头：基座已经按清单核过能力，这里只管办和回话。
@@ -23,6 +32,11 @@ export interface HostBridgeDeps {
    * 设成可选，兼容还没接上这一项的旧本体接线。
    */
   analyzeImage?: (buffer: Uint8Array) => ImageAnalysis | Promise<ImageAnalysis>;
+  /** 模型服务密钥：只由外壳主进程经手，明文不回插件。单测注入假的。 */
+  secretStatus(request: ButlerSecretRefRequest): Promise<ButlerSecretStatus>;
+  secretClear(request: ButlerSecretRefRequest): Promise<ButlerSecretClearResult>;
+  secretReveal(request: ButlerSecretRefRequest): Promise<ButlerSecretRevealResult>;
+  fetch: typeof fetch;
 }
 
 /** 图片代办的入参上限和超时：别让一张大图或坏图把外壳拖死。 */
@@ -87,8 +101,67 @@ export function safeFileName(name: string, fallback: string, maxChars = 60): str
   return cleaned === '' ? fallback : cleaned;
 }
 
+/**
+ * 模型服务密钥代办：status/clear 只回状态掩码，test 在本体内存里取明文发一次请求，
+ * 只把 { ok, models, reason } 回给插件。明文绝不放进回包、也不进日志。
+ */
+async function runModelServicesSecret(
+  args: Readonly<Record<string, unknown>>,
+  deps: HostBridgeDeps,
+): Promise<unknown> {
+  const secretRef = args['secretRef'];
+  if (typeof secretRef !== 'number' || !Number.isInteger(secretRef) || secretRef < 0) {
+    throw new Error('密钥编号不合法');
+  }
+  const op = args['op'];
+  if (op === 'status') {
+    const status = await deps.secretStatus({ secretRef });
+    return { state: status.state, maskedTail: status.maskedTail };
+  }
+  if (op === 'clear') {
+    await deps.secretClear({ secretRef });
+    return { cleared: true };
+  }
+  if (op === 'test') {
+    const type = args['type'];
+    const baseUrl = args['baseUrl'];
+    if (type !== 'anthropic' && type !== 'openai-compatible') {
+      throw new Error('服务类型不对');
+    }
+    if (typeof baseUrl !== 'string' || baseUrl.trim() === '') {
+      throw new Error('服务地址不对');
+    }
+    const fallback = Array.isArray(args['models'])
+      ? args['models'].filter((item: unknown): item is string => typeof item === 'string')
+      : [];
+    const revealed = await deps.secretReveal({ secretRef });
+    if (!revealed.ok) {
+      return {
+        ok: false,
+        reason:
+          revealed.state === 'unconfigured'
+            ? '还没存这个服务的密钥，先存好密钥再测'
+            : '密钥解不开：可能换过系统或口令，重新存一次密钥再测',
+      };
+    }
+    // 明文只在这一行传给复用做测服务的纯函数，只发一次模型列表请求，不回插件。
+    const result = await testModelService(
+      { type: type as ModelServiceType, baseUrl, apiKey: revealed.plaintext },
+      deps.fetch,
+    );
+    if (result.ok && result.models.length === 0 && fallback.length > 0) {
+      return { ok: true, models: fallback };
+    }
+    return result;
+  }
+  throw new Error('模型服务代办不认识这个操作');
+}
+
 async function run(request: HostAskRequest, deps: HostBridgeDeps): Promise<unknown> {
   const { args } = request;
+  if (request.op === 'modelServicesSecret') {
+    return runModelServicesSecret(args, deps);
+  }
   if (request.op === 'saveTextFile') {
     const extension = text(args['extension'], 'md').replace(/^\./u, '');
     const name = `${safeFileName(text(args['name']), text(args['fallbackName'], '导出'))}.${extension}`;
