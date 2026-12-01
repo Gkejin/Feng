@@ -1,17 +1,15 @@
 /**
  * 「模型服务」插件后端：只搬外壳里不依赖 Electron 的纯逻辑。
- * 设置与密钥能力从 ctx / resources 取；明文只在密钥服务与本机请求里经手，
- * 不回界面、不写进设置、不进日志。本轮不注册任何命令事件，只 provide 一个服务对象。
+ * 设置从 ctx / resources 取；密钥的存、看状态、清除、测服务一律请本体代办，
+ * 插件进程不碰密钥明文，明文只在本体用 butlerSecretManager 经手。
+ * 本轮不注册任何命令事件，只 provide 一个服务对象；setKey 留在外壳专用通道。
  */
 import {
+  askHost,
   BUTLER_MODEL_SETTING_KEY,
-  BUTLER_SECRET_SERVICE,
   FENG_MODEL_SETTING_KEY,
   KNOWLEDGE_EMBEDDING_SETTING_KEY,
   MODEL_SERVICES_SETTING_KEY,
-  maskSecret,
-  modelIdsFrom,
-  modelListFailure,
   modelListRequest,
   newServiceId,
   nextSecretRef,
@@ -21,7 +19,7 @@ import {
   serializeModelServices,
 } from '@feng/contracts';
 
-const TEST_TIMEOUT_MS = 15_000;
+const SECRET_CAPABILITY = 'modelServicesSecret';
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -52,38 +50,29 @@ function requireService(values, id) {
   return service;
 }
 
-/** 掩码只留末 4 位；短密钥整段盖住。 */
-function tailOf(plaintext) {
-  return maskSecret(plaintext).slice(-4);
-}
-
+/**
+ * 插件进程拿不到密钥明文：status / clear / test 都经 askHost 请本体代办，
+ * 只传 secretRef 和服务地址、模型，回包只有状态掩码或 { ok, models, reason }。
+ * 单测经 resources.askHost 注入假代办；真实运行用契约里的 askHost 走 host/request。
+ */
 function createDeps(ctx, resources) {
-  let settings = null;
-  try {
-    settings = ctx['settings:service'];
-  } catch {
-    settings = null;
-  }
+  const settings = (() => {
+    try {
+      return ctx['settings:service'];
+    } catch {
+      return null;
+    }
+  })();
   // 单元测试可经 resources 注入假设置服务；真实运行走基座提供的 settings:service。
   const settingsService = isRecord(resources?.settingsService) ? resources.settingsService : settings;
 
-  let butlerSecrets = null;
-  try {
-    butlerSecrets = ctx[BUTLER_SECRET_SERVICE];
-  } catch {
-    butlerSecrets = null;
-  }
-  const secretService = isRecord(resources?.secretService)
-    ? resources.secretService
-    : isRecord(resources?.butlerSecretService)
-      ? resources.butlerSecretService
-      : butlerSecrets;
+  const hostAsk =
+    isRecord(resources) && typeof resources.askHost === 'function'
+      ? resources.askHost
+      : (op, args) => askHost(ctx, op, args);
 
-  function secretCall(method) {
-    if (!isRecord(secretService) || typeof secretService[method] !== 'function') {
-      throw new Error('管家密钥服务不可用');
-    }
-    return (request) => secretService[method](request);
+  function secretHost(op, args) {
+    return hostAsk(SECRET_CAPABILITY, { op, ...args });
   }
 
   return {
@@ -100,11 +89,9 @@ function createDeps(ctx, resources) {
       }
       return settingsService.setMany(values);
     },
-    secretSet: (request) => secretCall('set')(request),
-    secretStatus: (request) => secretCall('status')(request),
-    secretClear: (request) => secretCall('clear')(request),
-    secretReveal: (request) => secretCall('reveal')(request),
-    fetch: resources?.fetch ?? globalThis.fetch,
+    secretStatus: (secretRef) => secretHost('status', { secretRef }),
+    secretClear: (secretRef) => secretHost('clear', { secretRef }),
+    secretTest: (args) => secretHost('test', args),
   };
 }
 
@@ -114,7 +101,7 @@ async function buildView(deps) {
   const { services, problems } = parseModelServices(values[MODEL_SERVICES_SETTING_KEY]);
   const keys = {};
   for (const service of services) {
-    const status = await deps.secretStatus({ secretRef: service.secretRef });
+    const status = await deps.secretStatus(service.secretRef);
     keys[service.id] = { state: status.state, maskedTail: status.maskedTail };
   }
   return {
@@ -127,39 +114,9 @@ async function buildView(deps) {
   };
 }
 
-/** 测连通只 GET 一次模型列表，不发提示词；返回的错误是人话，不回显服务商原文。 */
+/** 只拼模型列表请求；明文只在本体测服务时用，插件侧只留这个纯构造函数。 */
 export function buildModelListRequest(type, baseUrl, apiKey) {
   return modelListRequest(type, baseUrl, apiKey);
-}
-
-export async function testModelService(service, fetchImpl) {
-  const request = buildModelListRequest(service.type, service.baseUrl, service.apiKey);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TEST_TIMEOUT_MS);
-  try {
-    const response = await fetchImpl(request.url, {
-      method: 'GET',
-      headers: request.headers,
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      return { ok: false, reason: modelListFailure(response.status) };
-    }
-    let body = null;
-    try {
-      body = JSON.parse(await response.text());
-    } catch {
-      body = null;
-    }
-    if (body === null) {
-      return { ok: false, reason: '服务商返回的内容不对，没取到模型列表' };
-    }
-    return { ok: true, models: modelIdsFrom(body) };
-  } catch {
-    return { ok: false, reason: '连不上这个地址：检查网络和地址' };
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 async function saveService(deps, payload) {
@@ -221,8 +178,8 @@ async function saveService(deps, payload) {
 async function removeService(deps, payload) {
   const { values } = await deps.getSettings();
   const service = requireService(values, payload['id']);
-  // 先清密钥再删清单：服务删了就没人再引用这个编号。
-  await deps.secretClear({ secretRef: service.secretRef });
+  // 先请本体清密钥再删清单：服务删了就没人再引用这个编号。
+  await deps.secretClear(service.secretRef);
   const rest = readServices(values).filter((item) => item.id !== service.id);
   const patch = {
     [MODEL_SERVICES_SETTING_KEY]: serializeModelServices(rest),
@@ -237,49 +194,35 @@ async function removeService(deps, payload) {
   return buildView(deps);
 }
 
-async function setServiceKey(deps, payload) {
-  const { values } = await deps.getSettings();
-  const service = requireService(values, payload['id']);
-  const apiKey = payload['apiKey'];
-  if (typeof apiKey !== 'string' || apiKey.trim() === '') {
-    throw new Error('密钥要是非空的文字');
-  }
-  // 明文只交给密钥服务；回给调用方的只有状态与掩码。
-  const result = await deps.secretSet({
-    secretRef: service.secretRef,
-    plaintext: apiKey,
-    providerType: service.type,
-  });
-  const maskedTail = typeof result.maskedTail === 'string' && result.maskedTail !== ''
-    ? result.maskedTail
-    : tailOf(apiKey);
-  return { state: result.state, maskedTail };
-}
-
 async function clearServiceKey(deps, payload) {
   const { values } = await deps.getSettings();
   const service = requireService(values, payload['id']);
-  await deps.secretClear({ secretRef: service.secretRef });
+  await deps.secretClear(service.secretRef);
   return buildView(deps);
 }
 
 async function testService(deps, payload) {
   const { values } = await deps.getSettings();
   const service = requireService(values, payload['id']);
-  const revealed = await deps.secretReveal({ secretRef: service.secretRef });
-  if (!revealed.ok) {
-    return {
-      ok: false,
-      reason:
-        revealed.state === 'unconfigured'
-          ? '还没存这个服务的密钥，先存好密钥再测'
-          : '密钥解不开：可能换过系统或口令，重新存一次密钥再测',
-    };
+  // 明文由本体领取并当场发请求；插件只拿得到结果，不碰密钥。
+  const result = await deps.secretTest({
+    secretRef: service.secretRef,
+    type: service.type,
+    baseUrl: service.baseUrl,
+    models: service.models,
+  });
+  if (!isRecord(result)) {
+    throw new Error('本体测服务的回包格式不对');
   }
-  return testModelService(
-    { type: service.type, baseUrl: service.baseUrl, apiKey: revealed.plaintext },
-    deps.fetch,
-  );
+  if (result['ok'] === true) {
+    return { ok: true, models: Array.isArray(result['models']) ? result['models'] : [] };
+  }
+  return {
+    ok: false,
+    reason: typeof result['reason'] === 'string' && result['reason'] !== ''
+      ? result['reason']
+      : '测服务失败：检查密钥和地址',
+  };
 }
 
 async function chooseModel(deps, payload) {
@@ -321,8 +264,6 @@ export function handleModelServicesCommand(payload, deps) {
       return saveService(deps, payload);
     case 'remove':
       return removeService(deps, payload);
-    case 'setKey':
-      return setServiceKey(deps, payload);
     case 'clearKey':
       return clearServiceKey(deps, payload);
     case 'test':
@@ -349,12 +290,6 @@ export default function apply(ctx, resources) {
       const payload = typeof input === 'string'
         ? { op: 'remove', id: input }
         : { op: 'remove', ...(isRecord(input) ? input : {}) };
-      return handleModelServicesCommand(payload, deps);
-    },
-    setKey: (input, apiKey) => {
-      const payload = typeof input === 'string'
-        ? { op: 'setKey', id: input, apiKey }
-        : { op: 'setKey', ...(isRecord(input) ? input : {}) };
       return handleModelServicesCommand(payload, deps);
     },
     clearKey: (input) => {

@@ -17,7 +17,9 @@
       "butler:secret"
     ],
     "slots": [],
-    "permissions": []
+    "permissions": [
+      "host:modelServicesSecret"
+    ]
   },
   "dependencies": {
     "@feng/contracts": "workspace:*"
