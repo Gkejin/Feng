@@ -231,7 +231,7 @@ describe('M13 体检插件', () => {
     expect(installed.fix).toContain('https://qoder.com/install');
     expect(row.status).toBe(STATUS_PROBLEM);
     // 规格「句子写法」：一行只写后果，不写路径、命令、网址
-    expect(row.line).toBe('这台电脑上还没装 Qoder CLI，装完就能一起派活');
+    expect(row.line).toBe('这台电脑上还没装 Qoder CLI，装完就能一起干活');
     expect(row.fix).toContain('https://qoder.com/install');
     // 没装就不跑版本命令
     expect(harness.calls.some((call) => call.argv[0] === 'qoder')).toBe(false);
@@ -299,7 +299,7 @@ describe('M13 体检插件', () => {
     expect(loginB.status).toBe(STATUS_PROBLEM);
     expect(loginB.fix).toContain('codex login');
     expect(rowB.status).toBe(STATUS_PROBLEM);
-    expect(rowB.line).toBe('Codex 装了，但还没登录，派不了活给它');
+    expect(rowB.line).toBe('Codex 装了，但还没登录，现在用不了它');
     expect(rowB.fix).toContain('codex login');
     expect(rowOf(reportA, 'codex').line).toBe('Codex 装了，也登录了，能接活');
     // 额度查不了是常态，写着「能接活」的行要是正常，不能拖成查不了

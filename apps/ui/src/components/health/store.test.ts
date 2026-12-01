@@ -88,7 +88,7 @@ describe('体检视图模型', () => {
       summaryLine(
         report([
           row('data-dir', '有问题', 'required', '数据目录没有读写权限，历史和文件存不下'),
-          row('claude', '有问题', 'suggested', 'Claude Code 装了，但还没登录，主脑现在派不了活'),
+          row('claude', '有问题', 'suggested', 'Claude Code 装了，但还没登录，现在用不了它'),
         ]),
       ),
     ).toBe('2 项要处理，其中 1 项不处理也能用：数据目录没有读写权限，历史和文件存不下');
@@ -96,13 +96,32 @@ describe('体检视图模型', () => {
       summaryLine(
         report([
           row('git', '有问题', 'suggested', 'Git 没装，工作副本功能用不了'),
-          row('claude', '有问题', 'suggested', 'Claude Code 装了，但还没登录，主脑现在派不了活'),
+          row('claude', '有问题', 'suggested', 'Claude Code 装了，但还没登录，现在用不了它'),
         ]),
       ),
     ).toBe('2 项要处理，其中 2 项不处理也能用：Git 没装，工作副本功能用不了');
     expect(
       summaryLine(
         report([row('data-dir', '有问题', 'required', '数据目录没有读写权限，历史和文件存不下')]),
+      ),
+    ).toBe('1 项要处理：数据目录没有读写权限，历史和文件存不下');
+    // 只是可选成员没装：不算要处理，只顺带说一句
+    const notInstalled = row(
+      'codex',
+      '有问题',
+      'suggested',
+      '这台电脑上还没装 Codex，装完就能一起干活',
+      [item({ name: 'installed', status: '有问题' })],
+    );
+    expect(summaryLine(report([notInstalled]))).toBe(
+      '都正常，可以干活；还有 1 位成员没装，想用时再装',
+    );
+    expect(
+      summaryLine(
+        report([
+          notInstalled,
+          row('data-dir', '有问题', 'required', '数据目录没有读写权限，历史和文件存不下'),
+        ]),
       ),
     ).toBe('1 项要处理：数据目录没有读写权限，历史和文件存不下');
   });

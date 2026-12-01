@@ -64,7 +64,7 @@ function problemReport() {
         return {
           ...entry,
           status: '有问题',
-          line: 'Claude Code 装了，但还没登录，主脑现在派不了活',
+          line: 'Claude Code 装了，但还没登录，现在用不了它',
           fix: null,
           checks: [item('installed', '正常', '已找到'), item('login', '有问题', '没登录')],
         };
@@ -73,7 +73,7 @@ function problemReport() {
         return {
           ...entry,
           status: '有问题',
-          line: '这台电脑上还没装 Codex，装完就能一起派活',
+          line: '这台电脑上还没装 Codex，装完就能一起干活',
           fix: 'npm install -g @openai/codex，或按官方安装脚本装好后重开风：https://chatgpt.com/codex/install.sh',
           checks: [item('installed', '有问题', '没找到')],
         };

@@ -92,6 +92,7 @@
 | `toneOf(row)` | 函数 |  |
 | `levelOf(row)` | 函数 |  |
 | `sortRows(rows)` | 函数 |  |
+| `onlyNotInstalled(row)` | 函数 | 这一行有问题只是因为没装：可选的成员没装不算要处理，到设置里当「可添加」看（挑刺 2026-12-01 第 8 条）。 |
 | `summaryLine(report)` | 函数 |  |
 | `headMeta(state)` | 函数 |  |
 | `nextAction(row)` | 函数 | 只给点了真能做成的事：能从这里拉起登录的只有 Claude Code 和 Codex，别家没登录只给重新检测。 |

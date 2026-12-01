@@ -199,9 +199,25 @@ function consequenceOf(row: HealthRowView): string {
   return row.line.trim().replace(/。$/u, '');
 }
 
+/** 这一行有问题只是因为没装：可选的成员没装不算要处理，到设置里当「可添加」看（挑刺 2026-12-01 第 8 条）。 */
+export function onlyNotInstalled(row: HealthRowView): boolean {
+  const failing = row.checks.filter((item) => item.status === '有问题');
+  return (
+    row.level !== 'required' &&
+    failing.length > 0 &&
+    failing.every((item) => item.name === 'installed')
+  );
+}
+
 export function summaryLine(report: HealthReportView): string {
-  const problems = report.rows.filter((row) => row.status === '有问题');
-  if (problems.length === 0) return '都正常，可以干活';
+  const failed = report.rows.filter((row) => row.status === '有问题');
+  const missing = failed.filter(onlyNotInstalled).length;
+  const problems = failed.filter((row) => !onlyNotInstalled(row));
+  if (problems.length === 0) {
+    return missing === 0
+      ? '都正常，可以干活'
+      : '都正常，可以干活；还有 ' + String(missing) + ' 位成员没装，想用时再装';
+  }
   const optional = problems.filter((row) => row.level !== 'required');
   // 最要紧那项：必需的坏了先说它，没有再说建议、可选里排最前的
   const source = sortRows(problems)[0];

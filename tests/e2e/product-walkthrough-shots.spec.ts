@@ -36,11 +36,31 @@ test('走查截图：普通用户一路会看到的页面', async () => {
     });
   }
   try {
-    const launched = await launchApp({ env: { FENG_DISPATCH_CONFIG: config } });
+    // 照真用户第一次打开拍：建管家群、说第一句、问接哪份记忆这些首次启动的事都照常跑。
+    const launched = await launchApp({
+      env: { FENG_DISPATCH_CONFIG: config, FENG_FIRST_RUN: '1' },
+    });
     electronApp = launched.electronApp;
     const { page } = launched;
     await expect(page.locator(CONNECTED)).toBeVisible();
+    const memoryChoice = page.getByTestId('memory-home-choice');
+    await expect
+      .poll(
+        async () =>
+          (await memoryChoice.isVisible()) ||
+          (await page.getByRole('heading', { name: '管家', exact: true }).isVisible()),
+        { timeout: 30_000 },
+      )
+      .toBe(true);
     await shot(page, '第一次打开');
+    if (await memoryChoice.isVisible()) {
+      await page.getByTestId('memory-home-blank').click();
+      await expect(memoryChoice).toBeHidden();
+    }
+    await expect(page.getByRole('heading', { name: '管家', exact: true })).toBeVisible({
+      timeout: 30_000,
+    });
+    await shot(page, '第一次打开-管家群');
 
     await groups(page, {
       op: 'createGroup',

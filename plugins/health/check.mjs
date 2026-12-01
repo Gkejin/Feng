@@ -563,20 +563,20 @@ function checkApp() {
   };
 }
 
-/** 主脑（Claude Code）登不上时整件事派不出去，别的成员只是少一个能派的人。 */
-function cannotWork(id) {
-  return id === 'claude' ? '主脑现在派不了活' : '派不了活给它';
+/** 登不上、跑不起来时的后果：用户听得懂的一句，不写「主脑」「派活」这类内部说法。 */
+function cannotWork() {
+  return '现在用不了它';
 }
 
 /** 规格「句子写法」：一句话说清现在什么情况、所以能不能干活；名字在前，不写「名：状态」。 */
 function memberLine(id, target, label, installed, version, login) {
-  if (installed.status === STATUS_PROBLEM) return `这台电脑上还没装 ${label}，装完就能一起派活`;
+  if (installed.status === STATUS_PROBLEM) return `这台电脑上还没装 ${label}，装完就能一起干活`;
   if (installed.status !== STATUS_OK) return `${label} 装没装这次没法查`;
   if (version.timedOut || login.timedOut) return `${label} 这次没查完，重新检测试试`;
   if (target.builtin === true && typeof target.installedLine === 'string')
     return target.installedLine;
-  if (version.status === STATUS_PROBLEM) return `${label} 装了，但跑不起来，${cannotWork(id)}`;
-  if (login.status === STATUS_PROBLEM) return `${label} 装了，但还没登录，${cannotWork(id)}`;
+  if (version.status === STATUS_PROBLEM) return `${label} 装了，但跑不起来，${cannotWork()}`;
+  if (login.status === STATUS_PROBLEM) return `${label} 装了，但还没登录，${cannotWork()}`;
   if (login.status === STATUS_OK) return `${label} 装了，也登录了，能接活`;
   return `${label} 装了；登没登录要在它自己的窗口里看`;
 }
@@ -617,7 +617,7 @@ async function checkMember(member, target, dependencies) {
     installed.status === STATUS_OK
       ? target.installedLine
       : installed.status === STATUS_PROBLEM
-        ? '这台电脑上还没装 Antigravity，装完就能一起派活'
+        ? '这台电脑上还没装 Antigravity，装完就能一起干活'
         : 'Antigravity 装没装这次没法查';
   return { ...row, line };
 }

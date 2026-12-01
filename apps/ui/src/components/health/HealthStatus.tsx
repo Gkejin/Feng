@@ -1,18 +1,9 @@
-import type { HealthRowView, HealthUiState } from '../../host/contracts/health';
+import type { HealthUiState } from '../../host/contracts/health';
 import { Popover } from '../preview/overlay';
 
 import { HealthCard } from './HealthCard';
+import { onlyNotInstalled } from './store';
 import { useHealthCard } from './useHealth';
-
-/** 这一行有问题只是因为没装：可选的成员没装不算要处理，到设置里当「可添加」看。 */
-function onlyNotInstalled(row: HealthRowView): boolean {
-  const failing = row.checks.filter((item) => item.status === '有问题');
-  return (
-    row.level !== 'required' &&
-    failing.length > 0 &&
-    failing.every((item) => item.name === 'installed')
-  );
-}
 
 /**
  * 顶栏只在要人管时出现（挑刺 2026-12-01 第 8 条：刚装好就报「2 项要处理」，用户以为坏了）：
