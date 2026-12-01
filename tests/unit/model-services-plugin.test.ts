@@ -35,9 +35,16 @@ function makeSettings() {
   return { service, values, patches };
 }
 
-interface FetchResult { ok: boolean; status: number; text(): Promise<string> }
+interface FetchResult {
+  ok: boolean;
+  status: number;
+  text(): Promise<string>;
+}
 type FetchImpl = (url: string, init?: unknown) => Promise<FetchResult>;
-interface SecretRecord { plaintext: string; providerType: string }
+interface SecretRecord {
+  plaintext: string;
+  providerType: string;
+}
 
 /**
  * 假的宿主代办：插件只经 askHost 传 secretRef 与服务配置，
@@ -127,7 +134,11 @@ async function makeHarness() {
     provide(name: string, value: unknown) {
       providedNames.push(name);
       provided = value as Service;
-      return { dispose: () => { disposeCalls += 1; } };
+      return {
+        dispose: () => {
+          disposeCalls += 1;
+        },
+      };
     },
     askHost: host.askHost,
   };

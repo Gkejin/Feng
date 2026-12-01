@@ -21,9 +21,16 @@ async function makeHarness() {
     on(event: string, handler: Listener) {
       const arr = [...(listeners.get(event) ?? []), handler];
       listeners.set(event, arr);
-      return () => listeners.set(event, arr.filter((i) => i !== handler));
+      return () =>
+        listeners.set(
+          event,
+          arr.filter((i) => i !== handler),
+        );
     },
-    effect(run: () => (() => void) | void) { run(); return () => undefined; },
+    effect(run: () => (() => void) | void) {
+      run();
+      return () => undefined;
+    },
     'settings:service': { all: () => ({ values: {} as Record<string, unknown> }) },
     'task-board:center': center,
   };
@@ -36,14 +43,17 @@ async function makeHarness() {
   return {
     center,
     async dispatch(payload: Record<string, unknown>) {
-      for (const h of [...(listeners.get(COMMAND_EVENT) ?? [])]) await h({ op: 'dispatch', ...payload });
+      for (const h of [...(listeners.get(COMMAND_EVENT) ?? [])])
+        await h({ op: 'dispatch', ...payload });
       await new Promise((r) => setTimeout(r, 0));
     },
     async emit(event: string, payload: Record<string, unknown>) {
       for (const h of [...(listeners.get(event) ?? [])]) await h(payload);
       await new Promise((r) => setTimeout(r, 0));
     },
-    tasks() { return center.view().tasks; },
+    tasks() {
+      return center.view().tasks;
+    },
   };
 }
 
@@ -85,7 +95,11 @@ describe('派给 marvis 的活在任务中心有镜像且跟着会话结果变',
 
   it('会话关闭却没交回结果：中心那件作废，不再一直挂 queued', async () => {
     const h = await makeHarness();
-    await h.dispatch({ ...marvisTask, taskId: 'mcp-marvis-close', sessionId: 'm9-mcp-marvis-close' });
+    await h.dispatch({
+      ...marvisTask,
+      taskId: 'mcp-marvis-close',
+      sessionId: 'm9-mcp-marvis-close',
+    });
 
     await h.emit(ACP_STATE_EVENT, {
       type: ACP_STATE_EVENT,

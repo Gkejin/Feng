@@ -109,7 +109,11 @@ export async function replayTaskCenterJournal(
   }
   if (stuck.length > 0) {
     try {
-      appendFileSync(join(settingsDir, TASK_CENTER_JOURNAL_STUCK_FILE), `${stuck.join('\n')}\n`, 'utf8');
+      appendFileSync(
+        join(settingsDir, TASK_CENTER_JOURNAL_STUCK_FILE),
+        `${stuck.join('\n')}\n`,
+        'utf8',
+      );
     } catch {
       left.push(...stuck); // 挪不出去就先留着，别把用户的改动弄丢
     }

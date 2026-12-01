@@ -17,7 +17,7 @@
       '[contenteditable="true"][aria-label*="prompt" i]',
       '[contenteditable="true"][aria-label*="Ask" i]',
       '[contenteditable="true"][aria-label*="Gemini" i]',
-      '[contenteditable="true"][aria-label*="输入" i]'
+      '[contenteditable="true"][aria-label*="输入" i]',
     ],
     // 发送按钮：输入框右下角的发送（纸飞机）按钮
     sendButton: [
@@ -27,7 +27,7 @@
       'button[aria-label*="发送"]',
       'button[mattooltip*="Send" i]',
       'button[data-test-id="send-button"]',
-      '.send-button-container button'
+      '.send-button-container button',
     ],
     // 停止按钮：生成中顶替发送按钮、点它中止生成的按钮/图标；它可见就说明还在写
     stopButton: [
@@ -38,7 +38,7 @@
       'mat-icon[fonticon="stop"]',
       'mat-icon[data-mat-icon-name="stop"]',
       'mat-icon[fonticon="stop_circle"]',
-      'mat-icon[data-mat-icon-name="stop_circle"]'
+      'mat-icon[data-mat-icon-name="stop_circle"]',
     ],
     // 回答容器：每条模型回复外层的 model-response（老版是 .response-container / message-content）
     response: ['model-response', '.response-container', 'message-content'],
@@ -56,10 +56,10 @@
       '[role="switch"][aria-label*="深度研究"]',
       '[role="menuitem"][aria-label*="Deep Research" i]',
       '[role="menuitemradio"][aria-label*="Deep Research" i]',
-      '[role="option"][aria-label*="Deep Research" i]'
+      '[role="option"][aria-label*="Deep Research" i]',
     ],
     // 回答里的外链：回复容器内指向外部站点的超链接
-    links: ['a[href^="http"]']
+    links: ['a[href^="http"]'],
   };
 
   const NORMAL_TIMEOUT_MS = 5 * 60 * 1000;
@@ -100,17 +100,26 @@
   }
 
   function sleep(ms) {
-    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+    return new Promise(function (resolve) {
+      setTimeout(resolve, ms);
+    });
   }
 
   function norm(s) {
-    return String(s || '').replace(/\s+/g, ' ').trim();
+    return String(s || '')
+      .replace(/\s+/g, ' ')
+      .trim();
   }
 
   function isVisible(el) {
     if (!el || !el.isConnected) return false;
     const style = window.getComputedStyle(el);
-    if (!style || style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+    if (
+      !style ||
+      style.display === 'none' ||
+      style.visibility === 'hidden' ||
+      style.opacity === '0'
+    ) {
       return false;
     }
     const r = el.getBoundingClientRect();
@@ -141,22 +150,43 @@
         clientX: rect.left + rect.width / 2,
         clientY: rect.top + rect.height / 2,
         button: 0,
-        buttons: 1
+        buttons: 1,
       };
-      try { el.dispatchEvent(new PointerEvent('pointerdown', Object.assign({}, base, { pointerType: 'mouse', isPrimary: true }))); } catch (e) {}
-      try { el.dispatchEvent(new MouseEvent('mousedown', base)); } catch (e) {}
-      try { el.dispatchEvent(new PointerEvent('pointerup', Object.assign({}, base, { pointerType: 'mouse', isPrimary: true, buttons: 0 }))); } catch (e) {}
-      try { el.dispatchEvent(new MouseEvent('mouseup', Object.assign({}, base, { buttons: 0 }))); } catch (e) {}
+      try {
+        el.dispatchEvent(
+          new PointerEvent(
+            'pointerdown',
+            Object.assign({}, base, { pointerType: 'mouse', isPrimary: true }),
+          ),
+        );
+      } catch (e) {}
+      try {
+        el.dispatchEvent(new MouseEvent('mousedown', base));
+      } catch (e) {}
+      try {
+        el.dispatchEvent(
+          new PointerEvent(
+            'pointerup',
+            Object.assign({}, base, { pointerType: 'mouse', isPrimary: true, buttons: 0 }),
+          ),
+        );
+      } catch (e) {}
+      try {
+        el.dispatchEvent(new MouseEvent('mouseup', Object.assign({}, base, { buttons: 0 })));
+      } catch (e) {}
       el.click();
     } catch (e) {
-      try { el.click(); } catch (e2) {}
+      try {
+        el.click();
+      } catch (e2) {}
     }
   }
 
   function findLogin() {
     for (const el of document.querySelectorAll(SELECTORS.login.join(','))) {
       if (!isVisible(el)) continue;
-      const label = norm(el.getAttribute('aria-label') || '') || norm(el.innerText || el.textContent || '');
+      const label =
+        norm(el.getAttribute('aria-label') || '') || norm(el.innerText || el.textContent || '');
       if (/^(sign\s*in|log\s*in|登录|登陆)/i.test(label)) return el;
     }
     return null;
@@ -170,26 +200,32 @@
     // 文案兜底：Compact 的按钮/开关/菜单项上写着 Deep Research 或深度研究
     const re = /deep\s*research|深度研究/i;
     for (const el of document.querySelectorAll(
-      'button, [role="switch"], [role="menuitem"], [role="menuitemradio"], [role="option"], [role="radio"], [role="tab"], label, span, div'
+      'button, [role="switch"], [role="menuitem"], [role="menuitemradio"], [role="option"], [role="radio"], [role="tab"], label, span, div',
     )) {
       if (!isVisible(el)) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 16 || r.width > 280 || r.height < 14 || r.height > 90) continue;
-      const label = norm(el.getAttribute('aria-label') || el.getAttribute('title') || '') + ' ' +
+      const label =
+        norm(el.getAttribute('aria-label') || el.getAttribute('title') || '') +
+        ' ' +
         norm(el.innerText || el.textContent || '');
       if (re.test(label)) {
-        return el.closest(
-          'button, [role="switch"], [role="menuitem"], [role="menuitemradio"], [role="option"], [role="radio"], [role="tab"], label'
-        ) || el;
+        return (
+          el.closest(
+            'button, [role="switch"], [role="menuitem"], [role="menuitemradio"], [role="option"], [role="radio"], [role="tab"], label',
+          ) || el
+        );
       }
     }
     return null;
   }
 
   function isActiveToggle(el) {
-    return el.getAttribute('aria-pressed') === 'true' ||
+    return (
+      el.getAttribute('aria-pressed') === 'true' ||
       el.getAttribute('aria-checked') === 'true' ||
-      /selected|active|checked|mdc-tab--active/i.test(String(el.className || ''));
+      /selected|active|checked|mdc-tab--active/i.test(String(el.className || ''))
+    );
   }
 
   /** 清空编辑器后整段插入（contenteditable 不接受 value=），并显式触发 input 事件。 */
@@ -204,16 +240,22 @@
       sel.addRange(range);
       document.execCommand('delete', false, null);
     } catch (e) {
-      try { editor.innerHTML = ''; } catch (e2) {}
+      try {
+        editor.innerHTML = '';
+      } catch (e2) {}
     }
     try {
       document.execCommand('insertText', false, str);
     } catch (e) {
       editor.textContent = str;
     }
-    editor.dispatchEvent(new InputEvent('input', {
-      bubbles: true, inputType: 'insertText', data: str
-    }));
+    editor.dispatchEvent(
+      new InputEvent('input', {
+        bubbles: true,
+        inputType: 'insertText',
+        data: str,
+      }),
+    );
     editor.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
@@ -225,11 +267,18 @@
     let body = null;
     for (const sel of SELECTORS.answerBody) {
       const el = container.querySelector(sel);
-      if (el && isVisible(el)) { body = el; break; }
+      if (el && isVisible(el)) {
+        body = el;
+        break;
+      }
     }
     const raw = (body || container).innerText || (body || container).textContent || '';
-    return String(raw).replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim()
-      .replace(/^Gemini\s*说[：:]\s*/i, '').trim();
+    return String(raw)
+      .replace(/\r/g, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+      .replace(/^Gemini\s*说[：:]\s*/i, '')
+      .trim();
   }
 
   function answerLinks(container) {
@@ -253,17 +302,29 @@
     progress(id, '等输入框出现');
     let editor = null;
     while (Date.now() < deadline && !editor) {
-      if (!onGeminiPage()) { fail(id, 'page-changed'); return; }
-      if (findLogin()) { fail(id, 'not-logged-in'); return; }
+      if (!onGeminiPage()) {
+        fail(id, 'page-changed');
+        return;
+      }
+      if (findLogin()) {
+        fail(id, 'not-logged-in');
+        return;
+      }
       editor = findVisible(SELECTORS.editor);
       if (!editor) await sleep(200);
     }
-    if (!editor) { fail(id, 'no-page'); return; }
+    if (!editor) {
+      fail(id, 'no-page');
+      return;
+    }
 
     if (deep) {
       progress(id, '打开深度研究开关');
       const toggle = findDeepResearchToggle();
-      if (!toggle) { fail(id, 'page-changed'); return; }
+      if (!toggle) {
+        fail(id, 'page-changed');
+        return;
+      }
       if (!isActiveToggle(toggle)) {
         dispatchRealClick(toggle);
         await sleep(400);
@@ -281,9 +342,16 @@
     } else {
       // 没找到按钮时按 mature 做法兜底：往编辑器派发 Enter。
       editor.focus();
-      editor.dispatchEvent(new KeyboardEvent('keydown', {
-        key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true
-      }));
+      editor.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          code: 'Enter',
+          keyCode: 13,
+          which: 13,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
     }
 
     progress(id, '等回答开始');
@@ -294,8 +362,11 @@
     const acceptDeadline = Math.min(deadline, Date.now() + 15000);
     while (Date.now() < acceptDeadline) {
       if (stopVisible()) break;
-      if (document.querySelectorAll(respSel).length > respBefore ||
-          document.querySelectorAll(userSel).length > userBefore) break;
+      if (
+        document.querySelectorAll(respSel).length > respBefore ||
+        document.querySelectorAll(userSel).length > userBefore
+      )
+        break;
       await sleep(200);
     }
 
@@ -304,10 +375,13 @@
     let stableSince = Date.now();
     let container = null;
     while (Date.now() < deadline) {
-      if (!onGeminiPage()) { fail(id, 'page-changed'); return; }
-      const list = Array.prototype.filter.call(
-        document.querySelectorAll(respSel), function (el) { return isVisible(el); }
-      );
+      if (!onGeminiPage()) {
+        fail(id, 'page-changed');
+        return;
+      }
+      const list = Array.prototype.filter.call(document.querySelectorAll(respSel), function (el) {
+        return isVisible(el);
+      });
       container = list.length ? list[list.length - 1] : null;
       const text = container ? answerText(container) : '';
       const stopping = stopVisible();
@@ -321,7 +395,7 @@
           type: 'answer',
           id: id,
           text: lastText,
-          links: container ? answerLinks(container) : []
+          links: container ? answerLinks(container) : [],
         });
         reset(id);
         return;
@@ -350,6 +424,8 @@
     }
     busy = true;
     currentId = msg.id;
-    handleAsk(msg).catch(function () { fail(msg.id, 'page-changed'); });
+    handleAsk(msg).catch(function () {
+      fail(msg.id, 'page-changed');
+    });
   });
 })();

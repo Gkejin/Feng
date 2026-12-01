@@ -43,7 +43,7 @@
   function setStatus(state, detail) {
     try {
       chrome.storage.local.set({
-        [STATUS_KEY]: { state: state, detail: detail || '', at: Date.now() }
+        [STATUS_KEY]: { state: state, detail: detail || '', at: Date.now() },
       });
     } catch (e) {
       /* storage 不可用就算了，不影响连接 */
@@ -77,12 +77,11 @@
   }
 
   function sendHello() {
-    const version =
-      (chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '0.0.0';
+    const version = (chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '0.0.0';
     send({
       type: 'hello',
       extensionId: chrome.runtime.id,
-      version: version
+      version: version,
     });
   }
 
@@ -126,7 +125,7 @@
       type: 'ask',
       id: job.id,
       prompt: job.prompt,
-      deepResearch: job.deepResearch
+      deepResearch: job.deepResearch,
     };
     let called = false;
     const once = function (ok) {
@@ -145,7 +144,10 @@
     setTimeout(function () {
       once(false);
     }, 3000);
-    if (Date.now() >= deadline) setTimeout(function () { once(false); }, 0);
+    if (Date.now() >= deadline)
+      setTimeout(function () {
+        once(false);
+      }, 0);
   }
 
   /** 新开的标签页要等 content script 注入，轮询到 ready 或超时。 */
@@ -181,7 +183,10 @@
     };
     try {
       chrome.tabs.query({ url: GEMINI_MATCH }, function (tabs) {
-        if (chrome.runtime.lastError) { postError(job.id, 'no-page'); return; }
+        if (chrome.runtime.lastError) {
+          postError(job.id, 'no-page');
+          return;
+        }
         withTabs(tabs);
       });
     } catch (e) {
@@ -233,7 +238,7 @@
         id: msg.id,
         prompt: typeof msg.prompt === 'string' ? msg.prompt : '',
         deepResearch: msg.deepResearch === true,
-        tabId: null
+        tabId: null,
       };
       dispatchAsk(activeAsk);
       return;

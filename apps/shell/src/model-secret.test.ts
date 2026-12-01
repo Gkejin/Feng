@@ -194,7 +194,9 @@ describe('handleModelSecretCommand', () => {
     const deps = createDeps(world);
     await expect(handleModelSecretCommand('not-an-object', deps)).rejects.toThrow('格式不对');
     await expect(handleModelSecretCommand({ op: 'list' }, deps)).rejects.toThrow('不认识');
-    await expect(handleModelSecretCommand({ op: 'setKey', id: 'nope', apiKey: 'k' }, deps)).rejects.toThrow('找不到这条服务');
+    await expect(
+      handleModelSecretCommand({ op: 'setKey', id: 'nope', apiKey: 'k' }, deps),
+    ).rejects.toThrow('找不到这条服务');
   });
 });
 

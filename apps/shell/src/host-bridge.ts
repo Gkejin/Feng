@@ -198,11 +198,7 @@ async function run(request: HostAskRequest, deps: HostBridgeDeps): Promise<unkno
     const buffer = decodeImage(args);
     const analyze =
       deps.analyzeImage ??
-      ((data: Uint8Array) =>
-        analyzeImageWithNative(
-          data,
-          electron.nativeImage,
-        ));
+      ((data: Uint8Array) => analyzeImageWithNative(data, electron.nativeImage));
     const analysis = await withTimeout(Promise.resolve().then(() => analyze(buffer)));
     return {
       width: analysis.width,

@@ -383,9 +383,7 @@ export function AskRow({
       data-entry="ask"
       aria-label={`${entry.turns.length} 位成员的回答`}
     >
-      <p className="entry-ask-title">
-        {entry.turns.length} 位成员的回答
-      </p>
+      <p className="entry-ask-title">{entry.turns.length} 位成员的回答</p>
       {entry.turns.map((turn) => (
         <TurnRow
           key={turn.key}

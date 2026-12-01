@@ -69,7 +69,9 @@ function createDeps(ctx, resources) {
     }
   })();
   // 单元测试可经 resources 注入假设置服务；真实运行走基座提供的 settings:service。
-  const settingsService = isRecord(resources?.settingsService) ? resources.settingsService : settings;
+  const settingsService = isRecord(resources?.settingsService)
+    ? resources.settingsService
+    : settings;
 
   const hostAsk =
     isRecord(resources) && typeof resources.askHost === 'function'
@@ -151,7 +153,12 @@ async function saveService(deps, payload) {
   if (id !== null && !current.some((item) => item.id === id)) {
     throw new Error('找不到这条服务，可能已被删除');
   }
-  const targetId = id ?? newServiceId(name, current.map((item) => item.id));
+  const targetId =
+    id ??
+    newServiceId(
+      name,
+      current.map((item) => item.id),
+    );
   const next =
     id === null
       ? [
@@ -224,9 +231,10 @@ async function testService(deps, payload) {
   }
   return {
     ok: false,
-    reason: typeof result['reason'] === 'string' && result['reason'] !== ''
-      ? result['reason']
-      : '测服务失败：检查密钥和地址',
+    reason:
+      typeof result['reason'] === 'string' && result['reason'] !== ''
+        ? result['reason']
+        : '测服务失败：检查密钥和地址',
   };
 }
 
@@ -244,7 +252,11 @@ async function chooseModel(deps, payload) {
   if (choice !== '' && resolved === null) {
     throw new Error('这个选用认不出来：要选清单里已启用服务的模型');
   }
-  if (target === 'knowledge' && resolved !== null && resolved.service.type !== 'openai-compatible') {
+  if (
+    target === 'knowledge' &&
+    resolved !== null &&
+    resolved.service.type !== 'openai-compatible'
+  ) {
     throw new Error('Anthropic 没有算向量的接口，按意思找要选 OpenAI 兼容服务里的嵌入模型');
   }
   const key =
@@ -286,33 +298,38 @@ export default function apply(ctx, resources) {
     handle: (payload) => handleModelServicesCommand(payload, deps),
     list: () => handleModelServicesCommand({ op: 'list' }, deps),
     save: (input) => {
-      const payload = isRecord(input) && ('service' in input || 'op' in input)
-        ? { op: 'save', ...input }
-        : { op: 'save', service: input };
+      const payload =
+        isRecord(input) && ('service' in input || 'op' in input)
+          ? { op: 'save', ...input }
+          : { op: 'save', service: input };
       return handleModelServicesCommand(payload, deps);
     },
     remove: (input) => {
-      const payload = typeof input === 'string'
-        ? { op: 'remove', id: input }
-        : { op: 'remove', ...(isRecord(input) ? input : {}) };
+      const payload =
+        typeof input === 'string'
+          ? { op: 'remove', id: input }
+          : { op: 'remove', ...(isRecord(input) ? input : {}) };
       return handleModelServicesCommand(payload, deps);
     },
     clearKey: (input) => {
-      const payload = typeof input === 'string'
-        ? { op: 'clearKey', id: input }
-        : { op: 'clearKey', ...(isRecord(input) ? input : {}) };
+      const payload =
+        typeof input === 'string'
+          ? { op: 'clearKey', id: input }
+          : { op: 'clearKey', ...(isRecord(input) ? input : {}) };
       return handleModelServicesCommand(payload, deps);
     },
     test: (input) => {
-      const payload = typeof input === 'string'
-        ? { op: 'test', id: input }
-        : { op: 'test', ...(isRecord(input) ? input : {}) };
+      const payload =
+        typeof input === 'string'
+          ? { op: 'test', id: input }
+          : { op: 'test', ...(isRecord(input) ? input : {}) };
       return handleModelServicesCommand(payload, deps);
     },
     choose: (input, choice) => {
-      const payload = typeof input === 'string'
-        ? { op: 'choose', target: input, choice }
-        : { op: 'choose', ...(isRecord(input) ? input : {}) };
+      const payload =
+        typeof input === 'string'
+          ? { op: 'choose', target: input, choice }
+          : { op: 'choose', ...(isRecord(input) ? input : {}) };
       return handleModelServicesCommand(payload, deps);
     },
   };
@@ -326,7 +343,8 @@ export default function apply(ctx, resources) {
   const stopCommand =
     typeof ctx?.on === 'function'
       ? ctx.on(MODEL_SERVICES_COMMAND_EVENT, (payload) =>
-          handlePluginCommand(ctx, service, payload))
+          handlePluginCommand(ctx, service, payload),
+        )
       : null;
 
   // 没有定时器；卸载收回 provide 与命令监听，重复释放也不再动它们。

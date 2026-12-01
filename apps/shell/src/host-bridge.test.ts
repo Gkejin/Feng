@@ -9,7 +9,11 @@ function deps(overrides: Partial<HostBridgeDeps> = {}) {
   const revealed: string[] = [];
   const analyzed: Buffer[] = [];
   const secretReveal = vi.fn(() =>
-    Promise.resolve({ ok: true as const, plaintext: 'sk-明文密钥-abc123', providerType: 'anthropic' as const }),
+    Promise.resolve({
+      ok: true as const,
+      plaintext: 'sk-明文密钥-abc123',
+      providerType: 'anthropic' as const,
+    }),
   );
   const fetchMock = vi.fn(() =>
     Promise.resolve({
@@ -198,7 +202,12 @@ describe('本体替插件代办', () => {
 
     vi.useFakeTimers();
     try {
-      const slow = deps({ analyzeImage: () => new Promise(() => { /* 永不分析完 */ }) });
+      const slow = deps({
+        analyzeImage: () =>
+          new Promise(() => {
+            /* 永不分析完 */
+          }),
+      });
       const pending = handleHostRequest(request('analyzeImage', { bytes: [1] }), slow.base);
       await vi.advanceTimersByTimeAsync(10_000);
       await pending;

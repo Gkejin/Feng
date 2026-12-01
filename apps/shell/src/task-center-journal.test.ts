@@ -30,7 +30,10 @@ function landedReply(requestId: string) {
 
 function requestIdOf(command: Record<string, unknown>): string {
   const payload = command['payload'];
-  const id = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>)['requestId'] : '';
+  const id =
+    typeof payload === 'object' && payload !== null
+      ? (payload as Record<string, unknown>)['requestId']
+      : '';
   return typeof id === 'string' ? id : '';
 }
 

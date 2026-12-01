@@ -9,10 +9,18 @@
     "id": "knowledge",
     "title": "资料库",
     "server": "server/index.mjs",
-    "provides": ["service"],
-    "requires": ["settings:service", "butler:secret", "model-services:service"],
+    "provides": [
+      "service"
+    ],
+    "requires": [
+      "settings:service",
+      "butler:secret",
+      "model-services:service"
+    ],
     "slots": [],
-    "permissions": ["host:analyzeImage"]
+    "permissions": [
+      "host:analyzeImage"
+    ]
   },
   "dependencies": {
     "@feng/contracts": "workspace:*",

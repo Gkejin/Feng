@@ -230,7 +230,9 @@ test('任务中心审查截图：分组、在等前面、待验收、已取消�
       await expect(region.locator('.center-detail')).toBeVisible();
       await page.mouse.move(-1, -1);
     };
-    await board(page).getByRole('switch', { name: /自动派给成员/ }).click();
+    await board(page)
+      .getByRole('switch', { name: /自动派给成员/ })
+      .click();
     await board(page)
       .getByRole('alertdialog', { name: '关闭自动派给成员' })
       .getByRole('button', { name: '确定关闭' })

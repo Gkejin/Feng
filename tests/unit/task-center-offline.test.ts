@@ -130,30 +130,38 @@ describe('风没开时的任务中心', () => {
       });
     }
     const sent: string[] = [];
-    const result = await replayTaskCenterJournal(settings, (command) => {
-      const payload = (command as { payload: { requestId: string } }).payload;
-      sent.push(payload.requestId);
-      if (payload.requestId === 'b') return Promise.reject(new Error('还没起来'));
-      return Promise.resolve({
-        states: {
-          'task-board/state': {
-            state: { center: { lastResult: { requestId: payload.requestId } } },
+    const result = await replayTaskCenterJournal(
+      settings,
+      (command) => {
+        const payload = (command as { payload: { requestId: string } }).payload;
+        sent.push(payload.requestId);
+        if (payload.requestId === 'b') return Promise.reject(new Error('还没起来'));
+        return Promise.resolve({
+          states: {
+            'task-board/state': {
+              state: { center: { lastResult: { requestId: payload.requestId } } },
+            },
           },
-        },
-      });
-    }, 'run-1');
+        });
+      },
+      'run-1',
+    );
     expect(sent).toEqual(['a', 'b']);
     expect(result).toEqual({ done: 1, left: 2 });
-    const again = await replayTaskCenterJournal(settings, (command) => {
-      const payload = (command as { payload: { requestId: string } }).payload;
-      return Promise.resolve({
-        states: {
-          'task-board/state': {
-            state: { center: { lastResult: { requestId: payload.requestId } } },
+    const again = await replayTaskCenterJournal(
+      settings,
+      (command) => {
+        const payload = (command as { payload: { requestId: string } }).payload;
+        return Promise.resolve({
+          states: {
+            'task-board/state': {
+              state: { center: { lastResult: { requestId: payload.requestId } } },
+            },
           },
-        },
-      });
-    }, 'run-2');
+        });
+      },
+      'run-2',
+    );
     expect(again).toEqual({ done: 2, left: 0 });
     expect(existsSync(join(settings, TASK_CENTER_JOURNAL_FILE))).toBe(false);
   });

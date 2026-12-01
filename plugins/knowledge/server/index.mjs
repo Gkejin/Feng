@@ -159,20 +159,22 @@ export default function apply(ctx, resources) {
   }
 
   // 向量文件落在插件数据目录：经 ctx.fs() 默认可写作用域，不直接碰 fs。
-  const vectorDir = typeof resources?.dataDir === 'string' && resources.dataDir !== ''
-    ? join(resources.dataDir, '知识索引')
-    : '';
+  const vectorDir =
+    typeof resources?.dataDir === 'string' && resources.dataDir !== ''
+      ? join(resources.dataDir, '知识索引')
+      : '';
   const vectorFs = vectorDir === '' ? null : adaptFs(openFs());
-  const knowledgeIndexer = vectorFs === null
-    ? null
-    : createKnowledgeIndexer({
-        dir: vectorDir,
-        fetch: globalThis.fetch,
-        readFile: vectorFs.readFile,
-        writeFile: vectorFs.writeFile,
-        mkdir: vectorFs.mkdir,
-        rename: vectorFs.rename,
-      });
+  const knowledgeIndexer =
+    vectorFs === null
+      ? null
+      : createKnowledgeIndexer({
+          dir: vectorDir,
+          fetch: globalThis.fetch,
+          readFile: vectorFs.readFile,
+          writeFile: vectorFs.writeFile,
+          mkdir: vectorFs.mkdir,
+          rename: vectorFs.rename,
+        });
 
   /** 扫描图缓存：同一份目录 30 秒内只扫一次。 */
   let graphCache = null;
@@ -285,9 +287,10 @@ export default function apply(ctx, resources) {
   async function recommend(path, options = {}) {
     return tracked(async () => {
       const { values } = await getSettings();
-      const directory = typeof options.directory === 'string' && options.directory !== ''
-        ? options.directory
-        : textOf(values, 'knowledge.directory');
+      const directory =
+        typeof options.directory === 'string' && options.directory !== ''
+          ? options.directory
+          : textOf(values, 'knowledge.directory');
       const graph = await getKnowledgeGraph(directory);
       return recommendRelatedNotes(path, {
         directory,

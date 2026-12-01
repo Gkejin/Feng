@@ -7,7 +7,8 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { createPluginCapabilities } from '../../apps/base/src/kernel/capabilities';
 
 const PLUGIN_DIR = fileURLToPath(new URL('../../plugins/gemini-bridge/', import.meta.url));
-const bridgeIndexUrl = new URL('../../plugins/gemini-bridge/server/index.mjs', import.meta.url).href;
+const bridgeIndexUrl = new URL('../../plugins/gemini-bridge/server/index.mjs', import.meta.url)
+  .href;
 const BOOTSTRAP_FILE = join(PLUGIN_DIR, 'extension', 'src', 'bootstrap.js');
 /** 插件私有数据目录只用来定 scope 边界，放系统临时目录，跑完删掉。 */
 const DATA_DIR = mkdtempSync(join(tmpdir(), 'gemini-bridge-unit-'));

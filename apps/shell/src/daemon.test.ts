@@ -141,9 +141,7 @@ describe('buildBaseForkArgs', () => {
 describe('bundleRootOf', () => {
   it('打包版从壳目录往上三级拼到 asar 根的 build/bundle', () => {
     const shellDir = 'D:\\程序\\resources\\app.asar\\apps\\shell\\dist';
-    expect(bundleRootOf(shellDir, true)).toBe(
-      join(shellDir, '..', '..', '..', 'build', 'bundle'),
-    );
+    expect(bundleRootOf(shellDir, true)).toBe(join(shellDir, '..', '..', '..', 'build', 'bundle'));
   });
 
   it('开发版不给路径', () => {

@@ -70,9 +70,7 @@ export async function handleGeminiMcp(
     );
   }
   const step =
-    typeof receipt['step'] === 'string' && receipt['step'] !== ''
-      ? { step: receipt['step'] }
-      : {};
+    typeof receipt['step'] === 'string' && receipt['step'] !== '' ? { step: receipt['step'] } : {};
   if (command.op === 'ask') {
     return {
       id: typeof receipt['id'] === 'string' ? receipt['id'] : '',

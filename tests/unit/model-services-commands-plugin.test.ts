@@ -1,20 +1,18 @@
 import { describe, expect, it, vi } from 'vitest';
 
-const commandsUrl = new URL('../../plugins/model-services/server/commands.mjs', import.meta.url).href;
+const commandsUrl = new URL('../../plugins/model-services/server/commands.mjs', import.meta.url)
+  .href;
 const indexUrl = new URL('../../plugins/model-services/server/index.mjs', import.meta.url).href;
-const {
-  MODEL_SERVICES_COMMAND_EVENT,
-  MODEL_SERVICES_STATE_EVENT,
-  handleModelServicesCommand,
-} = (await import(commandsUrl)) as {
-  MODEL_SERVICES_COMMAND_EVENT: string;
-  MODEL_SERVICES_STATE_EVENT: string;
-  handleModelServicesCommand: (
-    ctx: FakeCtx,
-    service: Record<string, unknown>,
-    payload: Record<string, unknown>,
-  ) => Promise<Record<string, unknown>>;
-};
+const { MODEL_SERVICES_COMMAND_EVENT, MODEL_SERVICES_STATE_EVENT, handleModelServicesCommand } =
+  (await import(commandsUrl)) as {
+    MODEL_SERVICES_COMMAND_EVENT: string;
+    MODEL_SERVICES_STATE_EVENT: string;
+    handleModelServicesCommand: (
+      ctx: FakeCtx,
+      service: Record<string, unknown>,
+      payload: Record<string, unknown>,
+    ) => Promise<Record<string, unknown>>;
+  };
 const { default: applyModelServices } = (await import(indexUrl)) as {
   default: (ctx: unknown, resources: unknown) => () => void;
 };
@@ -97,7 +95,10 @@ describe('模型服务插件命令事件', () => {
   it('save 把整条服务资料转给服务', async () => {
     const h = makeHarness();
     const input = { name: 'DeepSeek', type: 'openai-compatible', enabled: true };
-    const state = await handleModelServicesCommand(h.ctx, h.service, { op: 'save', service: input });
+    const state = await handleModelServicesCommand(h.ctx, h.service, {
+      op: 'save',
+      service: input,
+    });
     expect(h.calls[0]?.op).toBe('save');
     expect(h.calls[0]?.args).toEqual([input]);
     expect(state['ok']).toBe(true);
@@ -116,7 +117,9 @@ describe('模型服务插件命令事件', () => {
   it('choose 把目标和选用串转给服务', async () => {
     const h = makeHarness();
     const state = await handleModelServicesCommand(h.ctx, h.service, {
-      op: 'choose', target: 'feng', choice: 'svc-1/model',
+      op: 'choose',
+      target: 'feng',
+      choice: 'svc-1/model',
     });
     expect(h.calls[0]?.op).toBe('choose');
     expect(h.calls[0]?.args).toEqual(['feng', 'svc-1/model']);
@@ -126,7 +129,9 @@ describe('模型服务插件命令事件', () => {
   it('setKey 只回错误，绝不转给服务、绝不碰明文', async () => {
     const h = makeHarness();
     const state = await handleModelServicesCommand(h.ctx, h.service, {
-      op: 'setKey', id: 'svc-1', apiKey: 'sk-should-not-reach-plugin',
+      op: 'setKey',
+      id: 'svc-1',
+      apiKey: 'sk-should-not-reach-plugin',
     });
     expect(state['ok']).toBe(false);
     expect(state['error']).toBe('新密钥只在外壳保存，不经插件命令');
@@ -145,7 +150,11 @@ describe('模型服务插件命令事件', () => {
 
   it('空载荷回错误文案而不是抛出去', async () => {
     const h = makeHarness();
-    const state = await handleModelServicesCommand(h.ctx, h.service, null as unknown as Record<string, unknown>);
+    const state = await handleModelServicesCommand(
+      h.ctx,
+      h.service,
+      null as unknown as Record<string, unknown>,
+    );
     expect(state['ok']).toBe(false);
     expect(state['error']).toBe('模型服务命令格式不对');
   });

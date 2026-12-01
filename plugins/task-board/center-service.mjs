@@ -99,7 +99,9 @@ export function createCenterService({
   }
   if (loaded.metaBroken === true) {
     // 暂停没暂停读不出来：先按暂停算，免得你按过暂停、重启后自己开工。
-    problems.push('存档里记暂停和序号的那一行读不出来，先按暂停算；看过没问题再打开「自动派给成员」');
+    problems.push(
+      '存档里记暂停和序号的那一行读不出来，先按暂停算；看过没问题再打开「自动派给成员」',
+    );
   }
   if (problems.length > 0) storeProblem = problems.join('；');
   const center = createCenter({

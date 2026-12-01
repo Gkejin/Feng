@@ -3,18 +3,35 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { afterEach, describe, expect, it } from 'vitest';
-interface EmbeddingTarget { baseUrl: string; model: string; apiKey: string }
-const embeddingsUrl = new URL('../../plugins/knowledge/server/knowledge-embeddings.mjs', import.meta.url).href;
-const { createKnowledgeIndexer, embedTexts, mergeByRank, passageKey } = (await import(embeddingsUrl)) as unknown as {
+interface EmbeddingTarget {
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+}
+const embeddingsUrl = new URL(
+  '../../plugins/knowledge/server/knowledge-embeddings.mjs',
+  import.meta.url,
+).href;
+const { createKnowledgeIndexer, embedTexts, mergeByRank, passageKey } = (await import(
+  embeddingsUrl
+)) as unknown as {
   passageKey: (text: string) => string;
-  embedTexts: (target: EmbeddingTarget, texts: string[], fetchImpl: typeof fetch) => Promise<
-    | { ok: true; vectors: Float32Array[] }
-    | { ok: false; reason: string }
-  >;
+  embedTexts: (
+    target: EmbeddingTarget,
+    texts: string[],
+    fetchImpl: typeof fetch,
+  ) => Promise<{ ok: true; vectors: Float32Array[] } | { ok: false; reason: string }>;
   createKnowledgeIndexer: (deps: Record<string, unknown>) => {
-    ensure: (passages: { key: string; text: string }[], target: EmbeddingTarget) => Promise<Record<string, unknown>>;
+    ensure: (
+      passages: { key: string; text: string }[],
+      target: EmbeddingTarget,
+    ) => Promise<Record<string, unknown>>;
     idle: () => Promise<void>;
-    search: (question: string, target: EmbeddingTarget, limit: number) => Promise<{ ok: boolean; hits: { key: string }[] }>;
+    search: (
+      question: string,
+      target: EmbeddingTarget,
+      limit: number,
+    ) => Promise<{ ok: boolean; hits: { key: string }[] }>;
   };
   mergeByRank: <T>(lists: T[][], keyOf: (item: T) => string, k?: number) => T[];
 };
@@ -94,7 +111,12 @@ describe('按意思找的索引', () => {
   it('第一次在后台分批算完并落盘；再问不重算；找得到意思最近的段', async () => {
     const dir = tempDir();
     const service = fakeEmbeddingService();
-    const indexer = createKnowledgeIndexer({ ...TEST_FS, dir, fetch: service.fetchImpl, saveEvery: 1 });
+    const indexer = createKnowledgeIndexer({
+      ...TEST_FS,
+      dir,
+      fetch: service.fetchImpl,
+      saveEvery: 1,
+    });
     const all = [...passages(40, '猫'), ...passages(30, '狗')];
 
     expect(await indexer.ensure(all, TARGET)).toEqual({ state: 'indexing', done: 0, total: 70 });

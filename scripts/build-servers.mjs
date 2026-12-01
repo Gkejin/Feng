@@ -19,11 +19,20 @@ const external = [
   '../../../packages/redact/index.mjs',
 ];
 
-const targets = [{ name: 'base', entry: join(root, 'apps/base/src/main.ts'), out: join(root, 'build/bundle/base/main.js'), format: 'cjs' }];
+const targets = [
+  {
+    name: 'base',
+    entry: join(root, 'apps/base/src/main.ts'),
+    out: join(root, 'build/bundle/base/main.js'),
+    format: 'cjs',
+  },
+];
 
 const pluginsDir = join(root, 'plugins');
 const pluginIds = readdirSync(pluginsDir, { withFileTypes: true })
-  .filter((entry) => entry.isDirectory() && existsSync(join(pluginsDir, entry.name, 'server/index.mjs')))
+  .filter(
+    (entry) => entry.isDirectory() && existsSync(join(pluginsDir, entry.name, 'server/index.mjs')),
+  )
   .map((entry) => entry.name)
   .sort();
 for (const id of pluginIds) {
@@ -48,7 +57,11 @@ for (const target of targets) {
     external,
     logLevel: 'warning',
   });
-  results.push({ out: relative(root, target.out).replace(/\\/g, '/'), bytes: statSync(target.out).size, ms: performance.now() - started });
+  results.push({
+    out: relative(root, target.out).replace(/\\/g, '/'),
+    bytes: statSync(target.out).size,
+    ms: performance.now() - started,
+  });
 }
 
 const KiB = 1024;
@@ -56,4 +69,6 @@ const fmtSize = (bytes) => (bytes < KiB ? bytes + ' B' : (bytes / KiB).toFixed(1
 for (const r of results) {
   console.log(r.out.padEnd(48), fmtSize(r.bytes).padStart(10), Math.round(r.ms) + ' ms');
 }
-console.log(`共 ${results.length} 个产物（1 基座 + ${pluginIds.length} 插件），总大小 ${fmtSize(results.reduce((sum, r) => sum + r.bytes, 0))}`);
+console.log(
+  `共 ${results.length} 个产物（1 基座 + ${pluginIds.length} 插件），总大小 ${fmtSize(results.reduce((sum, r) => sum + r.bytes, 0))}`,
+);

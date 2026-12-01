@@ -2,12 +2,7 @@
 
 /** 五种状态各对应设置页一句状态文字；checking 是还没收到插件回话。 */
 export type GeminiLink =
-  | 'checking'
-  | 'never'
-  | 'disconnected'
-  | 'connected'
-  | 'not-logged-in'
-  | 'page-error';
+  'checking' | 'never' | 'disconnected' | 'connected' | 'not-logged-in' | 'page-error';
 
 /** 有问题先报问题（没登录、页面出错），没问题再按连没连上分。 */
 export function linkOf(connection: string, problem: string): GeminiLink {

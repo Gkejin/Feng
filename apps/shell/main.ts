@@ -1765,16 +1765,22 @@ async function relatedMemory(task: Record<string, unknown>, title: string): Prom
     }
     return {
       passages: found['passages'].flatMap((item: unknown) => {
-        if (!isRecord(item) || typeof item['path'] !== 'string' || typeof item['text'] !== 'string') {
+        if (
+          !isRecord(item) ||
+          typeof item['path'] !== 'string' ||
+          typeof item['text'] !== 'string'
+        ) {
           return [];
         }
-        return [{
-          file: relative(value, item['path']),
-          heading: typeof item['heading'] === 'string' ? item['heading'] : '',
-          startLine: typeof item['startLine'] === 'number' ? item['startLine'] : 0,
-          endLine: typeof item['endLine'] === 'number' ? item['endLine'] : 0,
-          text: item['text'],
-        }];
+        return [
+          {
+            file: relative(value, item['path']),
+            heading: typeof item['heading'] === 'string' ? item['heading'] : '',
+            startLine: typeof item['startLine'] === 'number' ? item['startLine'] : 0,
+            endLine: typeof item['endLine'] === 'number' ? item['endLine'] : 0,
+            text: item['text'],
+          },
+        ];
       }),
     };
   } catch (error: unknown) {

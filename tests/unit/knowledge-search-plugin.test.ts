@@ -1,7 +1,13 @@
 import { Buffer } from 'node:buffer';
 import { basename, dirname, join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-interface ImageAnalysis { color: string; width: number; height: number; thumbnail: string; style: string }
+interface ImageAnalysis {
+  color: string;
+  width: number;
+  height: number;
+  thumbnail: string;
+  style: string;
+}
 type ImageIndexEntry = Record<string, unknown>;
 interface ImageIndexStore {
   load: () => Promise<{ version: number; entries: Record<string, ImageIndexEntry> }>;
@@ -50,7 +56,8 @@ interface KnowledgeSearchDependencies {
   index?: ImageIndexStore | undefined;
   [key: string]: unknown;
 }
-const searchUrl = new URL('../../plugins/knowledge/server/knowledge-search.mjs', import.meta.url).href;
+const searchUrl = new URL('../../plugins/knowledge/server/knowledge-search.mjs', import.meta.url)
+  .href;
 const {
   analyzeImage,
   createFileImageIndexStore,
@@ -64,12 +71,33 @@ const {
 } = (await import(searchUrl)) as unknown as {
   IMAGE_INDEX_FILE_NAME: string;
   noteTitle: (text: string, fallback: string) => string;
-  scanKnowledgeGraph: (directory: string, dependencies?: KnowledgeSearchDependencies) => Promise<KnowledgeGraph>;
-  recommendRelatedNotes: (path: string, options: Record<string, unknown>) => Promise<{ path: string; score: number; reasons: string[] }[]>;
-  searchPassages: (question: string, options: { graph: KnowledgeGraph; limit?: number }) => Passage[];
-  searchImages: (directory: string, query: string, color: string, style: string, dependencies?: KnowledgeSearchDependencies) => Promise<ImageResult[]>;
-  createFileImageIndexStore: (filePath: string, dependencies?: KnowledgeSearchDependencies) => ImageIndexStore;
-  createKnowledgeFileValidator: (source: Record<string, unknown>, dependencies?: KnowledgeSearchDependencies) => (path: string) => Promise<string>;
+  scanKnowledgeGraph: (
+    directory: string,
+    dependencies?: KnowledgeSearchDependencies,
+  ) => Promise<KnowledgeGraph>;
+  recommendRelatedNotes: (
+    path: string,
+    options: Record<string, unknown>,
+  ) => Promise<{ path: string; score: number; reasons: string[] }[]>;
+  searchPassages: (
+    question: string,
+    options: { graph: KnowledgeGraph; limit?: number },
+  ) => Passage[];
+  searchImages: (
+    directory: string,
+    query: string,
+    color: string,
+    style: string,
+    dependencies?: KnowledgeSearchDependencies,
+  ) => Promise<ImageResult[]>;
+  createFileImageIndexStore: (
+    filePath: string,
+    dependencies?: KnowledgeSearchDependencies,
+  ) => ImageIndexStore;
+  createKnowledgeFileValidator: (
+    source: Record<string, unknown>,
+    dependencies?: KnowledgeSearchDependencies,
+  ) => (path: string) => Promise<string>;
   analyzeImage: (buffer: Uint8Array, nativeImage: unknown) => ImageAnalysis;
 };
 

@@ -53,9 +53,16 @@ interface ApplyOptions {
 }
 
 /** 用假 ctx / resources 起插件：fs 走基座同口径的能力，设置、密钥、模型服务都是替身。 */
-async function applyPlugin(knowledgeDir: string, dataDir: string, options: ApplyOptions = {}): Promise<Applied> {
-  const knowledgeIndexUrl = new URL('../../plugins/knowledge/server/index.mjs', import.meta.url).href;
-  const mod = (await import(knowledgeIndexUrl)) as { default: (ctx: unknown, resources: unknown) => () => void };
+async function applyPlugin(
+  knowledgeDir: string,
+  dataDir: string,
+  options: ApplyOptions = {},
+): Promise<Applied> {
+  const knowledgeIndexUrl = new URL('../../plugins/knowledge/server/index.mjs', import.meta.url)
+    .href;
+  const mod = (await import(knowledgeIndexUrl)) as {
+    default: (ctx: unknown, resources: unknown) => () => void;
+  };
   const caps = createPluginCapabilities('knowledge', { pluginDir: dataDir, dataDir });
   const provided = new Map<string, unknown>();
   const states: { event: string; payload: Record<string, unknown> }[] = [];
@@ -75,14 +82,15 @@ async function applyPlugin(knowledgeDir: string, dataDir: string, options: Apply
       reveal: () => Promise.resolve({ ok: true, plaintext: 'fake-key' }),
     },
     'model-services:service': {
-      list: () => Promise.resolve({
-        services: [],
-        problems: [],
-        keys: {},
-        butlerModel: '',
-        fengModel: '',
-        knowledgeModel: '',
-      }),
+      list: () =>
+        Promise.resolve({
+          services: [],
+          problems: [],
+          keys: {},
+          butlerModel: '',
+          fengModel: '',
+          knowledgeModel: '',
+        }),
     },
   };
   const resources = {
@@ -123,7 +131,10 @@ describe('资料库插件服务适配层', () => {
     knowledgeDir: string,
     dataDir: string,
     askHost: AskHost,
-  ): Promise<{ state: Record<string, unknown>; calls: { op: string; args: Record<string, unknown> }[] }> {
+  ): Promise<{
+    state: Record<string, unknown>;
+    calls: { op: string; args: Record<string, unknown> }[];
+  }> {
     vi.useFakeTimers();
     let listener: CommandListener | undefined;
     const calls: { op: string; args: Record<string, unknown> }[] = [];
@@ -138,7 +149,10 @@ describe('资料库插件服务适配层', () => {
     });
     try {
       expect(listener).toBeTypeOf('function');
-      const state = (await listener!({ op: 'images', directory: knowledgeDir })) as Record<string, unknown>;
+      const state = (await listener!({ op: 'images', directory: knowledgeDir })) as Record<
+        string,
+        unknown
+      >;
       expect(states.some((row) => row.event === 'knowledge/state')).toBe(true);
       return { state, calls };
     } finally {
@@ -152,13 +166,15 @@ describe('资料库插件服务适配层', () => {
     mkdirSync(knowledgeDir, { recursive: true });
     writeFileSync(join(knowledgeDir, '画面.png'), Buffer.from([1, 2, 3, 4]));
 
-    const { state, calls } = await runImagesCommand(knowledgeDir, dataDir, () => Promise.resolve({
-      width: 640,
-      height: 480,
-      color: 'blue',
-      style: '柔和',
-      thumbnail: 'data:image/png;base64,YWJj',
-    }));
+    const { state, calls } = await runImagesCommand(knowledgeDir, dataDir, () =>
+      Promise.resolve({
+        width: 640,
+        height: 480,
+        color: 'blue',
+        style: '柔和',
+        thumbnail: 'data:image/png;base64,YWJj',
+      }),
+    );
 
     expect(state['ok']).toBe(true);
     expect(calls).toHaveLength(1);
@@ -179,7 +195,9 @@ describe('资料库插件服务适配层', () => {
     mkdirSync(knowledgeDir, { recursive: true });
     writeFileSync(join(knowledgeDir, '画面.png'), Buffer.from([1, 2, 3, 4]));
 
-    const { state } = await runImagesCommand(knowledgeDir, dataDir, () => Promise.reject(new Error('本体没办成')));
+    const { state } = await runImagesCommand(knowledgeDir, dataDir, () =>
+      Promise.reject(new Error('本体没办成')),
+    );
 
     expect(state['ok']).toBe(true);
     const images = state['result'] as Record<string, unknown>[];

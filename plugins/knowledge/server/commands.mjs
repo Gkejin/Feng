@@ -28,9 +28,7 @@ function isRecord(value) {
 function samePath(left, right, platform) {
   const a = resolve(left);
   const b = resolve(right);
-  return platform === 'win32'
-    ? a.toLocaleLowerCase() === b.toLocaleLowerCase()
-    : a === b;
+  return platform === 'win32' ? a.toLocaleLowerCase() === b.toLocaleLowerCase() : a === b;
 }
 
 function emitState(ctx, op, fields) {
@@ -94,8 +92,10 @@ export async function handleKnowledgeCommand(ctx, service, payload, dependencies
       const path = record['path'];
       const limit = record['limit'];
       if (
-        typeof directory !== 'string' || !isAbsolute(directory) ||
-        typeof path !== 'string' || !isAbsolute(path)
+        typeof directory !== 'string' ||
+        !isAbsolute(directory) ||
+        typeof path !== 'string' ||
+        !isAbsolute(path)
       ) {
         throw new Error(MSG.recommend);
       }
@@ -111,10 +111,7 @@ export async function handleKnowledgeCommand(ctx, service, payload, dependencies
       const directory = record['directory'];
       const question = record['question'];
       const limit = record['limit'];
-      if (
-        typeof directory !== 'string' || !isAbsolute(directory) ||
-        typeof question !== 'string'
-      ) {
+      if (typeof directory !== 'string' || !isAbsolute(directory) || typeof question !== 'string') {
         throw new Error(MSG.passages);
       }
       if (limit !== undefined && typeof limit !== 'number') {

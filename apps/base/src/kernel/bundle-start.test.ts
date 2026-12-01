@@ -33,7 +33,9 @@ describe('读打包版产物根目录', () => {
   });
 
   it('值两边的空白不算路径的一部分', () => {
-    expect(resolveBundleRoot({ [BUNDLE_ROOT_ENV_KEY]: '  D:\\app\\build  ' })).toBe('D:\\app\\build');
+    expect(resolveBundleRoot({ [BUNDLE_ROOT_ENV_KEY]: '  D:\\app\\build  ' })).toBe(
+      'D:\\app\\build',
+    );
   });
 });
 

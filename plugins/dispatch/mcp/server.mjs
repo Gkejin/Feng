@@ -257,9 +257,12 @@ async function main() {
             (live) => live.sendCommand(command),
             async (error) => {
               if (offline !== null) return await offline.sendCommand(command);
-              throw new Error(`连不上风：${error instanceof Error ? error.message : String(error)}`, {
-                cause: error,
-              });
+              throw new Error(
+                `连不上风：${error instanceof Error ? error.message : String(error)}`,
+                {
+                  cause: error,
+                },
+              );
             },
           );
         },

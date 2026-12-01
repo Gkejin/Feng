@@ -44,7 +44,18 @@ describe('界面资料库通道转给插件', () => {
   });
 
   it('images 转给插件，图片搜索结果形状不变', async () => {
-    const result0 = [{ path: KB + '/图.png', name: '图.png', thumbnail: 'data:image/png;base64,x', width: 10, height: 8, color: '红', style: '照片', kind: 'image' }];
+    const result0 = [
+      {
+        path: KB + '/图.png',
+        name: '图.png',
+        thumbnail: 'data:image/png;base64,x',
+        width: 10,
+        height: 8,
+        color: '红',
+        style: '照片',
+        kind: 'image',
+      },
+    ];
     const fake = fakeSend({ op: 'images', ok: true, result: result0 });
     const result = await forwardKnowledgeIpcCommand(
       'images',
@@ -70,11 +81,19 @@ describe('界面资料库通道转给插件', () => {
       fake.send,
     );
     expect(result).toEqual(result0);
-    expect(payloadOf(fake.sent[0])).toMatchObject({ op: 'recommend', directory: KB, path: NOTE, limit: 3 });
+    expect(payloadOf(fake.sent[0])).toMatchObject({
+      op: 'recommend',
+      directory: KB,
+      path: NOTE,
+      limit: 3,
+    });
   });
 
   it('passages 转给插件，段落检索结果形状不变', async () => {
-    const result0 = { passages: [{ path: NOTE, startLine: 1, endLine: 3, text: '按钮左对齐' }], semantic: { state: 'off' } };
+    const result0 = {
+      passages: [{ path: NOTE, startLine: 1, endLine: 3, text: '按钮左对齐' }],
+      semantic: { state: 'off' },
+    };
     const fake = fakeSend({ op: 'passages', ok: true, result: result0 });
     const result = await forwardKnowledgeIpcCommand(
       'passages',
@@ -82,7 +101,11 @@ describe('界面资料库通道转给插件', () => {
       fake.send,
     );
     expect(result).toEqual(result0);
-    expect(payloadOf(fake.sent[0])).toMatchObject({ op: 'passages', directory: KB, question: '按钮怎么对齐' });
+    expect(payloadOf(fake.sent[0])).toMatchObject({
+      op: 'passages',
+      directory: KB,
+      question: '按钮怎么对齐',
+    });
   });
 
   it('插件没开（没有状态回执，或命令发不出去）报人话', async () => {

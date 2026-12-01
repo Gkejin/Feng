@@ -24,7 +24,19 @@ function payloadOf(command: ShellCommand | undefined): Record<string, unknown> {
 
 describe('任务中心 MCP 资料库转发给插件', () => {
   it('search 生成 requestId 发给插件，搜索结果结构不变', async () => {
-    const result0 = { mode: '只按字面找：用户没给风选按意思找用的模型', passages: [{ file: '记忆/界面.md', title: '界面', heading: '按钮', startLine: 2, endLine: 3, text: '按钮左对齐' }] };
+    const result0 = {
+      mode: '只按字面找：用户没给风选按意思找用的模型',
+      passages: [
+        {
+          file: '记忆/界面.md',
+          title: '界面',
+          heading: '按钮',
+          startLine: 2,
+          endLine: 3,
+          text: '按钮左对齐',
+        },
+      ],
+    };
     const fake = fakeSend({ op: 'mcp', ok: true, result: result0 });
     const result = await handleKnowledgeMcpViaPlugin(
       { type: 'knowledge', op: 'search', question: '按钮怎么对齐' },
@@ -44,7 +56,14 @@ describe('任务中心 MCP 资料库转发给插件', () => {
   });
 
   it('read 的原文按 requestId 认领，返回结构不变', async () => {
-    const result0 = { file: '记忆/界面.md', title: '界面', startLine: 1, endLine: 3, totalLines: 5, text: '第一行' };
+    const result0 = {
+      file: '记忆/界面.md',
+      title: '界面',
+      startLine: 1,
+      endLine: 3,
+      totalLines: 5,
+      text: '第一行',
+    };
     const fake = fakeSend({ op: 'mcp', ok: true, result: result0 });
     const result = await handleKnowledgeMcpViaPlugin(
       { type: 'knowledge', op: 'read', file: '记忆/界面.md', startLine: 1, endLine: 3 },
@@ -65,7 +84,11 @@ describe('任务中心 MCP 资料库转发给插件', () => {
   });
 
   it('插件回错误就照实抛出', async () => {
-    const fake = fakeSend({ op: 'mcp', ok: false, error: '用户还没在风的设置里选资料文件夹，查不了笔记' });
+    const fake = fakeSend({
+      op: 'mcp',
+      ok: false,
+      error: '用户还没在风的设置里选资料文件夹，查不了笔记',
+    });
     await expect(
       handleKnowledgeMcpViaPlugin({ type: 'knowledge', op: 'search', question: '按钮' }, fake.send),
     ).rejects.toThrow('还没在风的设置里选资料文件夹');

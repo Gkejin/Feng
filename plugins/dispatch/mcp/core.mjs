@@ -248,8 +248,7 @@ const TOOLS = [
   {
     name: 'task_resume',
     title: '打开自动派给成员',
-    description:
-      '打开自动派给成员：关闭后成员不再自动领新活，在做的照做；调这个恢复自动派给成员。',
+    description: '打开自动派给成员：关闭后成员不再自动领新活，在做的照做；调这个恢复自动派给成员。',
     inputSchema: { type: 'object', properties: {} },
   },
   {
