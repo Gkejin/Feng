@@ -9,8 +9,8 @@
     "id": "knowledge",
     "title": "资料库",
     "server": "server/index.mjs",
-    "provides": [],
-    "requires": [],
+    "provides": ["service"],
+    "requires": ["settings:service", "butler:secret", "model-services:service"],
     "slots": [],
     "permissions": []
   },
