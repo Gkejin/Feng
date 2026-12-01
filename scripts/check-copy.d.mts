@@ -2,3 +2,7 @@
 export function copySpacingIssues(line: string): string[];
 /** 扫整个仓库会显示给人的源码，返回「文件:行: 说明」。 */
 export function copySpacingProblems(repoRoot: string): string[];
+/** 改掉的旧叫法 → 现在的名字。 */
+export const RETIRED_NAMES: Readonly<Record<string, string>>;
+/** 一份源码里还在用的旧叫法，每处一句「行号: 说明」；aliases、keywords 数组和注释不查。 */
+export function retiredNameIssues(text: string): string[];

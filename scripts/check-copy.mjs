@@ -62,6 +62,53 @@ export function copySpacingIssues(line) {
   return issues;
 }
 
+/**
+ * 一样东西全应用只用一个名字（用户 2026-12-01：「以后名字要统一，不能这里叫一个名字，那里叫一个名字」；
+ * 名字由 Antigravity 定）。左边是改掉的旧叫法，右边是现在的名字；改名时在这里加一行，旧叫法回到界面就报。
+ * 设置搜索的 aliases、命令面板的 keywords 里故意留旧名当别名，那几行不查；注释不查。
+ */
+export const RETIRED_NAMES = Object.freeze({
+  记忆块: '便签',
+  任务板: '任务清单',
+  知识中心: '资料库',
+  知识目录: '资料文件夹',
+  知识库目录: '资料文件夹',
+  定时暂停接活: '定时休息',
+  收件箱: '通知',
+  全部只读: '禁止改文件',
+  对话复盘: '对话复查',
+  笔记网络: '全部资料',
+  旁问一句: '顺便问一句',
+  网页版助手: '网页帮手',
+  '接进 Magpie': '用 Magpie 换模型',
+});
+
+const ALIAS_LIST = /(aliases|keywords)\s*:\s*\[/;
+
+/** 一份源码里还在用的旧叫法，每处一句「行号: 说明」。 */
+export function retiredNameIssues(text) {
+  const issues = [];
+  let inAliases = false;
+  text.split(/\r?\n/).forEach((line, index) => {
+    const trimmed = line.trim();
+    if (ALIAS_LIST.test(line)) {
+      inAliases = !line.slice(line.indexOf('[')).includes(']');
+      return;
+    }
+    if (inAliases) {
+      if (line.includes(']')) inAliases = false;
+      return;
+    }
+    if (trimmed.startsWith('*') || trimmed.startsWith('/*') || trimmed.startsWith('{/*')) return;
+    if (line.includes(PASS)) return;
+    const code = codePart(line);
+    for (const [old, current] of Object.entries(RETIRED_NAMES)) {
+      if (code.includes(old)) issues.push(`${index + 1}: 「${old}」已改名「${current}」`);
+    }
+  });
+  return issues;
+}
+
 const SCAN_ROOTS = [
   join('apps', 'ui', 'src'),
   join('apps', 'shell'),
@@ -94,7 +141,10 @@ export function copySpacingProblems(repoRoot) {
   const problems = [];
   for (const root of SCAN_ROOTS) {
     for (const file of walk(join(repoRoot, root), [])) {
-      const lines = readFileSync(file, 'utf8').split(/\r?\n/);
+      const text = readFileSync(file, 'utf8');
+      const name = relative(repoRoot, file).split(sep).join('/');
+      for (const issue of retiredNameIssues(text)) problems.push(`${name}:${issue}`);
+      const lines = text.split(/\r?\n/);
       lines.forEach((line, index) => {
         for (const issue of copySpacingIssues(line)) {
           problems.push(`${relative(repoRoot, file).split(sep).join('/')}:${index + 1}: ${issue}`);
@@ -110,7 +160,9 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.a
   const problems = copySpacingProblems(repoRoot);
   if (problems.length > 0) {
     console.error(problems.join('\n'));
-    console.error(`文案检查没过：${problems.length} 处数字和汉字紧挨着（规格 05 第 375 行）`);
+    console.error(
+      `文案检查没过：${problems.length} 处（数字和汉字紧挨着见规格 05 第 375 行；旧叫法见本脚本 RETIRED_NAMES）`,
+    );
     process.exit(1);
   }
 }

@@ -1,6 +1,32 @@
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { copySpacingIssues, copySpacingProblems } from '../../scripts/check-copy.mjs';
+import {
+  copySpacingIssues,
+  copySpacingProblems,
+  retiredNameIssues,
+} from '../../scripts/check-copy.mjs';
+
+describe('文案检查：一样东西只用一个名字', () => {
+  it('界面字串和 JSX 文字里的旧叫法都报，并说出现在的名字', () => {
+    expect(retiredNameIssues("const title = '知识中心';")).toEqual([
+      '1: 「知识中心」已改名「资料库」',
+    ]);
+    expect(retiredNameIssues('<span>任务板</span>')).toHaveLength(1);
+  });
+
+  it('aliases、keywords 里留的旧名和注释不报', () => {
+    const text = [
+      "  aliases: ['定时暂停接活', '风休息'],",
+      '  keywords: [',
+      "    '恢复',",
+      "    '记忆块',",
+      '  ],',
+      '// 原来叫知识目录',
+      ' * 任务板改名任务清单',
+    ].join('\n');
+    expect(retiredNameIssues(text)).toEqual([]);
+  });
+});
 
 describe('文案检查：数字两边留半角空格（规格 05 第 375 行）', () => {
   it('汉字紧挨字面数字、紧挨算数字的占位都报', () => {
