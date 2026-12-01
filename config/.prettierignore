@@ -1,7 +1,9 @@
 node_modules/
 **/dist/
+build/
 pnpm-lock.yaml
 vendor/
+plugins/gemini-bridge/extension/
 *.md
 .cache/
 .vitest/

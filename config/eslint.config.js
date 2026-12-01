@@ -13,6 +13,10 @@ export default tseslint.config(
       'vendor/**',
       'node_modules/**',
       '**/dist/**',
+      // Chrome 扩展脚本改写自 Gemini Web Bridge CLI（MIT），原样保留，不套本项目 lint 规则。
+      'plugins/gemini-bridge/extension/**',
+      // 打成单文件由 build-servers.mjs 生成的产物，和 dist 一样不套本项目 lint 规则。
+      'build/**',
       '.cache/**',
       // 「Magpie 智能体」插件按本机路径现写的文件，不进仓库（.gitignore 也忽略了）。
       'apps/风/Magpie插件/**',
