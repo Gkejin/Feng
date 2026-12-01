@@ -177,6 +177,7 @@ import {
 } from 'node:fs/promises';
 import { handleKnowledgeMcp, type KnowledgeMcpDeps } from './src/knowledge-mcp';
 import { handleKnowledgeMcpViaPlugin } from './src/knowledge-mcp-forward';
+import { forwardKnowledgeIpcCommand } from './src/knowledge-ipc-forward';
 import { handleGeminiMcp } from './src/gemini-mcp';
 import { createTaskDeliveryFileValidator } from './src/task-delivery-files';
 import { createButlerSecretPushClient } from './src/butler-secret-push';
@@ -1591,6 +1592,18 @@ const knowledgeFileValidator = createKnowledgeFileValidator({
   indexed: () => knowledgeIndexedPaths,
 });
 
+// 第 5 轮前半：界面三条资料库通道统一转给插件；旧的外壳路径留到第 7 轮删。
+function knowledgeGoesToPlugin(): boolean {
+  return true;
+}
+
+function sendKnowledgeCommand(command: ShellCommand): Promise<unknown> {
+  if (baseEvents === null) {
+    throw new Error('风的后台服务还没连上，资料库暂时不可用');
+  }
+  return baseEvents.sendCommandWithState(command, 30_000);
+}
+
 ipcMain.handle(HOST_KNOWLEDGE_COMMAND_CHANNEL, async (event, payload: unknown) => {
   if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
     throw new Error('页面来源不被允许');
@@ -1617,6 +1630,36 @@ ipcMain.handle(HOST_KNOWLEDGE_COMMAND_CHANNEL, async (event, payload: unknown) =
       : allowedPath !== requestedPath
   ) {
     throw new Error('资料文件夹和设置里选的文件夹不一致');
+  }
+  if (knowledgeGoesToPlugin()) {
+    const op = payload['op'];
+    if (op === 'graph') {
+      return await forwardKnowledgeIpcCommand('graph', { directory }, sendKnowledgeCommand);
+    }
+    if (op === 'images') {
+      const result = await forwardKnowledgeIpcCommand(
+        'images',
+        {
+          directory,
+          query: typeof payload['query'] === 'string' ? payload['query'] : '',
+          color: typeof payload['color'] === 'string' ? payload['color'] : '',
+          style: typeof payload['style'] === 'string' ? payload['style'] : '',
+        },
+        sendKnowledgeCommand,
+      );
+      // 受控文件命令仍认这次搜索登记过的文件：目录和路径集合在转插件后照旧刷新。
+      knowledgeScanDirectory = directory;
+      knowledgeIndexedPaths.clear();
+      if (Array.isArray(result)) {
+        for (const item of result) {
+          if (isRecord(item) && typeof item['path'] === 'string') {
+            knowledgeIndexedPaths.add(item['path']);
+          }
+        }
+      }
+      return result;
+    }
+    throw new Error('知识命令格式不对');
   }
   if (payload['op'] === 'graph') return await getKnowledgeGraph(directory);
   if (payload['op'] === 'images') {
@@ -1669,6 +1712,13 @@ ipcMain.handle(HOST_KNOWLEDGE_RECOMMEND_CHANNEL, async (event, payload: unknown)
   ) {
     throw new Error('资料文件夹和设置里选的文件夹不一致');
   }
+  if (knowledgeGoesToPlugin()) {
+    return await forwardKnowledgeIpcCommand(
+      'recommend',
+      { directory, path: payload['path'], ...(limit === undefined ? {} : { limit }) },
+      sendKnowledgeCommand,
+    );
+  }
   const graph = await getKnowledgeGraph(directory);
   return await recommendRelatedNotes(payload['path'], {
     directory,
@@ -1708,6 +1758,13 @@ ipcMain.handle(HOST_KNOWLEDGE_PASSAGES_CHANNEL, async (event, payload: unknown) 
       : allowedPath !== requestedPath
   ) {
     throw new Error('资料文件夹和设置里选的文件夹不一致');
+  }
+  if (knowledgeGoesToPlugin()) {
+    return await forwardKnowledgeIpcCommand(
+      'passages',
+      { directory, question: payload['question'], ...(limit === undefined ? {} : { limit }) },
+      sendKnowledgeCommand,
+    );
   }
   return await findPassages(directory, payload['question'], settings.values, limit ?? 5);
 });
