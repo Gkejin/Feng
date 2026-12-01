@@ -1,4 +1,4 @@
-// 覆盖：gemini-bridge 设置页
+// 覆盖：plugins/gemini-bridge apps/ui/src/components/settings
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { expect, test } from '@playwright/test';

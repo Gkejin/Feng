@@ -9,7 +9,7 @@ import {
   type ModelService,
 } from '@feng/contracts';
 import * as electron from 'electron';
-import { analyzeImage as analyzeImageWithNative, type ImageAnalysis } from './knowledge-search';
+import { analyzeImage as analyzeImageWithNative, type ImageAnalysis } from './image-analyze';
 import { testModelService } from './model-services';
 
 /**

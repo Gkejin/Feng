@@ -60,14 +60,13 @@ export const HOST_FILES = new Map([
   ['wake-lock', '系统行为：干活时不让电脑睡'],
   ['window-placement', '底座：窗口位置'],
   ['host-bridge', '底座：替插件代办系统能力的口子'],
+  ['image-analyze', '底座：给插件代办看图片'],
+  ['knowledge-file-validator', '安全底线：受控文件「知识库」来源校验'],
   ['global-shortcut', '底座：系统级快捷键只有主进程能注册'],
 ]);
 
 /** 该搬进插件、还没搬的（用户 2026-12-01 定的 5 个）：只许删不许加。 */
 export const PENDING = new Map([
-  ['knowledge-embeddings', '资料库'],
-  ['knowledge-mcp', '资料库'],
-  ['knowledge-search', '资料库'],
   ['model-services', '模型服务'],
   ['feng-model-launch-sync', '模型服务'],
   ['task-handoff', '打包导出这项任务的资料'],

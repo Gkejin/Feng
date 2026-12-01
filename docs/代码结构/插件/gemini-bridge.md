@@ -31,10 +31,9 @@ Gemini 网页版
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `GeminiLink` | 类型 | 五种状态各对应设置页一句状态文字；checking 是还没收到插件回话。 |
+| `GeminiLink` | 转出 | 从 ./link |
 | `ConnectionState` | 接口 |  |
 | `EXTENSIONS_PAGE` | 常量 | Chrome 的扩展程序页：网页打不开 chrome:// 地址，只能让人粘贴进地址栏。 |
-| `linkOf(connection, problem)` | 函数 | 有问题先报问题（没登录、页面出错），没问题再按连没连上分。 |
 | `useConnection()` | 函数 |  |
 | `recheck()` | 函数 | 问一次插件现在连没连上；扩展断了会自己重连，这里只是重新看一眼。 |
 | `copyExtensionsPage()` | 函数 |  |
@@ -53,7 +52,14 @@ Gemini 网页版
 | --- | --- | --- |
 | `default` | 默认导出 | 连接你的 Gemini：设置页里的一节，引导装 Chrome 扩展、显示连接状态。 |
 
-### `extension/src/bootstrap.js`
+### `client/ui/link.ts`
+
+连接状态怎么归类：纯函数，不依赖宿主，单测直接引这份。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `GeminiLink` | 类型 | 五种状态各对应设置页一句状态文字；checking 是还没收到插件回话。 |
+| `linkOf(connection, problem)` | 函数 | 有问题先报问题（没登录、页面出错），没问题再按连没连上分。 |
 
 ### `extension/src/content.js`
 

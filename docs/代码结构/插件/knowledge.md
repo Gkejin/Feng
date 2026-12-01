@@ -15,7 +15,7 @@
 | 前端入口 | 无 |
 | 提供的服务 | `service` |
 | 要用的服务 | `settings:service`、`butler:secret`、`model-services:service` |
-| 权限 | 无 |
+| 权限 | `host:analyzeImage` |
 | 插槽 | 无 |
 | 派活命令 | 无 |
 

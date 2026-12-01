@@ -166,11 +166,11 @@ describe('资料库插件服务适配层', () => {
     expect(typeof calls[0]?.args['data']).toBe('string');
     const images = state['result'] as Array<Record<string, unknown>>;
     expect(images).toHaveLength(1);
-    expect(images[0]?.name).toBe('画面.png');
-    expect(images[0]?.width).toBe(640);
-    expect(images[0]?.height).toBe(480);
-    expect(images[0]?.color).toBe('blue');
-    expect(images[0]?.style).toBe('柔和');
+    expect(images[0]?.['name']).toBe('画面.png');
+    expect(images[0]?.['width']).toBe(640);
+    expect(images[0]?.['height']).toBe(480);
+    expect(images[0]?.['color']).toBe('blue');
+    expect(images[0]?.['style']).toBe('柔和');
   });
 
   it('askHost 分析失败时图片照样列出只是没有分析字段', async () => {
@@ -186,10 +186,10 @@ describe('资料库插件服务适配层', () => {
     expect(state['ok']).toBe(true);
     const images = state['result'] as Array<Record<string, unknown>>;
     expect(images).toHaveLength(1);
-    expect(images[0]?.name).toBe('画面.png');
-    expect(images[0]?.width).toBeUndefined();
-    expect(images[0]?.height).toBeUndefined();
-    expect(images[0]?.color).toBeUndefined();
+    expect(images[0]?.['name']).toBe('画面.png');
+    expect(images[0]?.['width']).toBeUndefined();
+    expect(images[0]?.['height']).toBeUndefined();
+    expect(images[0]?.['color']).toBeUndefined();
   });
 
   it('dispose 后定时器为 0', async () => {

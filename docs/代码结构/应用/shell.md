@@ -214,21 +214,32 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `HostStatusExtras` | 接口 |  |
 | `buildHostStatus(state, connected, extras)` | 函数 |  |
 
-### `src/knowledge-embeddings.ts`
-
-知识问答的按意思找：每段笔记交给用户自己接的嵌入模型算一串数字（向量），存在本机缓存；问的时候把问题也算一串，挑最接近的几段。笔记原件不动，向量文件删了能重算。发出去之前先打码，笔记里写着的密钥、令牌不会跟着段落发给服务商。
+### `src/image-analyze.ts`
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `EmbeddingTarget` | 接口 | 知识问答的按意思找：每段笔记交给用户自己接的嵌入模型算一串数字（向量），存在本机缓存；问的时候把问题也算一串，挑最接近的几段。笔记原件不动，向量文件删了能重算。发出去之前先打码，笔记里写着的密钥、令牌不会跟着段落发给服务商。 |
-| `IndexPassage` | 接口 |  |
-| `SemanticStatus` | 类型 |  |
-| `passageKey(text)` | 函数 |  |
-| `embedTexts(target, texts, fetchImpl, timeoutMs)` | 函数 | 一批段落算向量；失败给人话原因，不回显服务商原文。 |
-| `KnowledgeIndexerDeps` | 接口 |  |
-| `KnowledgeIndexer` | 接口 |  |
-| `createKnowledgeIndexer(deps)` | 函数 |  |
-| `mergeByRank(lists, keyOf, k)` | 函数 | 按词找和按意思找各一份排名，合成一份：两边都排得靠前的放最前面（倒数排名相加，k 取 60）。同一段在两份里只留第一次出现的那个对象。 |
+| `ImageColor` | 类型 |  |
+| `ImageStyle` | 类型 |  |
+| `ImageAnalysis` | 接口 |  |
+| `analyzeImage(buffer, nativeImage)` | 函数 | 读原图尺寸，留一份缩略图（PNG data URL），再按缩略图像素的平均 HSV 与饱和度/明度归类。 |
+
+### `src/knowledge-file-validator.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `KnowledgeFileCheckDependencies` | 接口 |  |
+| `KnowledgeFileSource` | 接口 |  |
+| `createKnowledgeFileValidator(source, dependencies)` | 函数 | 「知识库」来源的受控文件校验：只放行图片索引里登记过、确实在知识目录里、且不是符号链接的文件；其余一律拒绝并说明原因。 |
+
+### `src/knowledge-ipc-forward.ts`
+
+界面三条资料库通道经基座转给 knowledge 插件：发出去带 requestId，回执按 requestId（插件没回显时按 op）从 states['knowledge/state'] 认领， result 原样交回界面，返回形状不动。旧的外壳纯函数路径留到第 7 轮删。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `KnowledgeIpcOp` | 类型 |  |
+| `KnowledgeSend` | 类型 |  |
+| `forwardKnowledgeIpcCommand(op, payload, send)` | 函数 | 发一条资料库命令给插件，把插件的 result 原样带回去；插件没开给人话。 |
 
 ### `src/knowledge-mcp-forward.ts`
 
@@ -237,54 +248,6 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `handleKnowledgeMcpViaPlugin(command, send)` | 函数 |  |
-
-### `src/knowledge-mcp.ts`
-
-给各家 AI 的搜索笔记、读原文：经本机管道来，外壳按设置里的知识目录答。只读不写；返回的原文先打码，笔记里写着的密钥、令牌不会跟着发给模型服务商。
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `READ_MAX_LINES` | 常量 | 一次最多读多少行、多少字：长笔记分几次读，免得一次塞满对方的上下文。 |
-| `READ_MAX_CHARS` | 常量 |  |
-| `KnowledgeMcpDeps` | 接口 |  |
-| `handleKnowledgeMcp(command, deps)` | 函数 |  |
-
-### `src/knowledge-search.ts`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `KnowledgeDirent` | 接口 |  |
-| `KnowledgeSearchDependencies` | 接口 |  |
-| `KnowledgeNode` | 接口 |  |
-| `KnowledgeLink` | 接口 |  |
-| `ImageColor` | 类型 |  |
-| `ImageStyle` | 类型 |  |
-| `ImageAnalysis` | 接口 |  |
-| `KnowledgeFileKind` | 类型 | 结果分两类：位图和 svg 算图片，pdf 与设计源文件算设计稿。 |
-| `ImageSearchDependencies` | 接口 |  |
-| `ImageSearchResult` | 接口 |  |
-| `noteTitle(text, fallback)` | 函数 | 笔记标题：正文里第一个一级标题（代码块里的不算），没有就用文件名。 README.md、说明.md 这类同名文件靠一级标题才分得清。 |
-| `scanKnowledgeGraph(directory, dependencies)` | 函数 | 只读扫描 Markdown；节点 id 是相对目录的路径，path 是校验后的真实绝对路径。 |
-| `KnowledgeGraph` | 接口 |  |
-| `KnowledgeRecommendation` | 接口 |  |
-| `KnowledgeRecommendationOptions` | 接口 |  |
-| `recommendRelatedNotes(path, options)` | 函数 | 从现成的扫描图里挑相关 Markdown。链接优先；词项按「越少见越有分量」加权后算两篇的相似度，篇幅长短不影响分数；同目录只作轻微加权。路径先做 realpath 校验，且必须能在扫描图里找到，目录外或未索引的笔记一律拒绝。 |
-| `KnowledgePassage` | 接口 |  |
-| `KnowledgePassageSearchOptions` | 接口 |  |
-| `knowledgePassages(graph)` | 函数 | 全部段落（不带词项），按意思找建索引用；和按词找是同一套切法，两边的段落对得上。 |
-| `searchPassages(question, options)` | 函数 | 按问题词项检索原文段落；词越少见权重越高，没有任何词项命中的段落不返回。 |
-| `searchImages(directory, query, color, style, dependencies)` | 函数 | 递归只读搜图与设计稿；分析器由主进程注入，本模块不依赖 Electron。 |
-| `svgDimensions(text)` | 函数 | 从 svg 根元素读宽高：先认 width/height（px 或无单位），没有就用 viewBox。 |
-| `IMAGE_INDEX_FILE_NAME` | 常量 | 图片搜索的持久索引：一份 JSON 放在数据文件夹的「缓存/知识索引」下，删了能重建。 |
-| `ImageIndexEntry` | 接口 |  |
-| `ImageIndexFile` | 接口 |  |
-| `ImageIndexStore` | 接口 |  |
-| `emptyImageIndex()` | 函数 |  |
-| `createFileImageIndexStore(filePath, dependencies)` | 函数 | 用一份 JSON 文件当索引：读坏了或还没有都当空索引，删了能重建。 |
-| `KnowledgeFileCheckDependencies` | 接口 |  |
-| `KnowledgeFileSource` | 接口 |  |
-| `createKnowledgeFileValidator(source, dependencies)` | 函数 | 「知识库」来源的受控文件校验：只放行图片索引里登记过、确实在知识目录里、且不是符号链接的文件；其余一律拒绝并说明原因。 |
-| `analyzeImage(buffer, nativeImage)` | 函数 | 读原图尺寸，留一份缩略图（PNG data URL），再按缩略图像素的平均 HSV 与饱和度/明度归类。 |
 
 ### `src/login-item.ts`
 
@@ -414,6 +377,9 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `GEMINI_BRIDGE_COMMAND_OPS` | 常量 | Gemini 桥接：界面只问一次连接状态；问话与回执只给任务中心 MCP，不对界面开放。 |
 | `GeminiBridgeCommandOp` | 类型 |  |
 | `isGeminiBridgeCommandOp(value)` | 函数 |  |
+| `MODEL_SERVICES_COMMAND_OPS` | 常量 | 模型服务命令白名单：setKey 因带密钥明文只在外壳办，其余六条经基座转给插件。七条都登记在这里，让主进程先按旧口径挡掉不认识的 op，再决定本地办还是转交。 |
+| `ModelServicesCommandOp` | 类型 |  |
+| `isModelServicesCommandOp(value)` | 函数 |  |
 
 ### `src/plugin-control-input.ts`
 

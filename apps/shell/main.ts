@@ -10,7 +10,6 @@ import {
   dialog,
   ipcMain,
   Menu,
-  nativeImage,
   Notification as SystemNotification,
   powerMonitor,
   powerSaveBlocker,
@@ -40,11 +39,9 @@ import {
   DISPATCH_NOTICE_EVENT,
   DISPATCH_STATE_EVENT,
   TASK_BOARD_COMMAND_EVENT,
-  KNOWLEDGE_EMBEDDING_SETTING_KEY,
   MODEL_SERVICES_COMMAND_EVENT,
   MODEL_SERVICES_SETTING_KEY,
   parseModelServices,
-  resolveModelChoice,
   TASK_BOARD_LOG_EVENT,
   TASK_BOARD_STATE_EVENT,
   WORKTREES_COMMAND_EVENT,
@@ -127,26 +124,7 @@ import { startSupervisedBase, type DaemonState, type SupervisedDaemon } from './
 import { startTaskMcpPipe, type TaskMcpPipe } from './src/task-mcp-pipe';
 import { createPortableUpdateService } from './src/portable-update';
 import { PORTABLE_LAYOUT, portableRootOf } from './src/portable-layout';
-import {
-  analyzeImage,
-  createFileImageIndexStore,
-  createKnowledgeFileValidator,
-  IMAGE_INDEX_FILE_NAME,
-  knowledgePassages,
-  recommendRelatedNotes,
-  scanKnowledgeGraph,
-  searchImages,
-  searchPassages,
-  type KnowledgeGraph,
-  type KnowledgePassage,
-} from './src/knowledge-search';
-import {
-  createKnowledgeIndexer,
-  mergeByRank,
-  passageKey,
-  type IndexPassage,
-  type SemanticStatus,
-} from './src/knowledge-embeddings';
+import { createKnowledgeFileValidator } from './src/knowledge-file-validator';
 import { createButlerSecretManager, createButlerSecretStore } from './src/butler-secrets';
 import { handleModelServicesCommand } from './src/model-services';
 import { syncFengModelLaunch } from './src/feng-model-launch-sync';
@@ -172,10 +150,8 @@ import {
   copyFile as copyFileAsync,
   mkdir as mkdirAsync,
   readdir as readdirAsync,
-  readFile as readFileAsync,
   writeFile as writeFileAsync,
 } from 'node:fs/promises';
-import { handleKnowledgeMcp, type KnowledgeMcpDeps } from './src/knowledge-mcp';
 import { handleKnowledgeMcpViaPlugin } from './src/knowledge-mcp-forward';
 import { forwardKnowledgeIpcCommand } from './src/knowledge-ipc-forward';
 import { handleGeminiMcp } from './src/gemini-mcp';
@@ -1572,37 +1548,12 @@ ipcMain.handle(HOST_MEMORY_COMMAND_CHANNEL, async (event, payload: unknown) => {
   }
 });
 
-// 图片搜索的持久索引放在数据文件夹的「缓存/知识索引」下：文件没变（大小和修改时间都没变）就不重算。
-const imageIndexStore = createFileImageIndexStore(
-  join(dataDirs.knowledgeIndex, IMAGE_INDEX_FILE_NAME),
-);
 let knowledgeScanDirectory = '';
 const knowledgeIndexedPaths = new Set<string>();
-/** 推荐只消费资料库最近一次扫描的正文和链接；没有缓存时才扫描一次。 */
-let knowledgeGraphCache: { directory: string; graph: KnowledgeGraph; at: number } | null = null;
-/** 扫一遍知识目录的结果留 30 秒：笔记改了，最多半分钟后资料库和各家 AI 就查得到新的。 */
-const KNOWLEDGE_GRAPH_TTL_MS = 30_000;
-async function getKnowledgeGraph(directory: string): Promise<KnowledgeGraph> {
-  const normalized = resolve(directory);
-  if (
-    knowledgeGraphCache?.directory === normalized &&
-    Date.now() - knowledgeGraphCache.at < KNOWLEDGE_GRAPH_TTL_MS
-  ) {
-    return knowledgeGraphCache.graph;
-  }
-  const graph = await scanKnowledgeGraph(directory);
-  knowledgeGraphCache = { directory: normalized, graph, at: Date.now() };
-  return graph;
-}
 const knowledgeFileValidator = createKnowledgeFileValidator({
   directory: () => knowledgeScanDirectory,
   indexed: () => knowledgeIndexedPaths,
 });
-
-// 第 5 轮前半：界面三条资料库通道统一转给插件；旧的外壳路径留到第 7 轮删。
-function knowledgeGoesToPlugin(): boolean {
-  return true;
-}
 
 function sendKnowledgeCommand(command: ShellCommand): Promise<unknown> {
   if (baseEvents === null) {
@@ -1638,50 +1589,32 @@ ipcMain.handle(HOST_KNOWLEDGE_COMMAND_CHANNEL, async (event, payload: unknown) =
   ) {
     throw new Error('资料文件夹和设置里选的文件夹不一致');
   }
-  if (knowledgeGoesToPlugin()) {
-    const op = payload['op'];
-    if (op === 'graph') {
-      return await forwardKnowledgeIpcCommand('graph', { directory }, sendKnowledgeCommand);
-    }
-    if (op === 'images') {
-      const result = await forwardKnowledgeIpcCommand(
-        'images',
-        {
-          directory,
-          query: typeof payload['query'] === 'string' ? payload['query'] : '',
-          color: typeof payload['color'] === 'string' ? payload['color'] : '',
-          style: typeof payload['style'] === 'string' ? payload['style'] : '',
-        },
-        sendKnowledgeCommand,
-      );
-      // 受控文件命令仍认这次搜索登记过的文件：目录和路径集合在转插件后照旧刷新。
-      knowledgeScanDirectory = directory;
-      knowledgeIndexedPaths.clear();
-      if (Array.isArray(result)) {
-        for (const item of result) {
-          if (isRecord(item) && typeof item['path'] === 'string') {
-            knowledgeIndexedPaths.add(item['path']);
-          }
-        }
-      }
-      return result;
-    }
-    throw new Error('知识命令格式不对');
+  const op = payload['op'];
+  if (op === 'graph') {
+    return await forwardKnowledgeIpcCommand('graph', { directory }, sendKnowledgeCommand);
   }
-  if (payload['op'] === 'graph') return await getKnowledgeGraph(directory);
-  if (payload['op'] === 'images') {
-    const results = await searchImages(
-      directory,
-      typeof payload['query'] === 'string' ? payload['query'] : '',
-      typeof payload['color'] === 'string' ? payload['color'] : '',
-      typeof payload['style'] === 'string' ? payload['style'] : '',
-      { analyze: (buffer) => analyzeImage(buffer, nativeImage), index: imageIndexStore },
+  if (op === 'images') {
+    const result = await forwardKnowledgeIpcCommand(
+      'images',
+      {
+        directory,
+        query: typeof payload['query'] === 'string' ? payload['query'] : '',
+        color: typeof payload['color'] === 'string' ? payload['color'] : '',
+        style: typeof payload['style'] === 'string' ? payload['style'] : '',
+      },
+      sendKnowledgeCommand,
     );
-    // 受控文件命令只放行这次搜索登记过的文件：目录和路径集合都在这里刷新。
+    // 受控文件命令仍认这次搜索登记过的文件：目录和路径集合在转插件后照旧刷新。
     knowledgeScanDirectory = directory;
     knowledgeIndexedPaths.clear();
-    for (const item of results) knowledgeIndexedPaths.add(item.path);
-    return results;
+    if (Array.isArray(result)) {
+      for (const item of result) {
+        if (isRecord(item) && typeof item['path'] === 'string') {
+          knowledgeIndexedPaths.add(item['path']);
+        }
+      }
+    }
+    return result;
   }
   throw new Error('知识命令格式不对');
 });
@@ -1719,19 +1652,11 @@ ipcMain.handle(HOST_KNOWLEDGE_RECOMMEND_CHANNEL, async (event, payload: unknown)
   ) {
     throw new Error('资料文件夹和设置里选的文件夹不一致');
   }
-  if (knowledgeGoesToPlugin()) {
-    return await forwardKnowledgeIpcCommand(
-      'recommend',
-      { directory, path: payload['path'], ...(limit === undefined ? {} : { limit }) },
-      sendKnowledgeCommand,
-    );
-  }
-  const graph = await getKnowledgeGraph(directory);
-  return await recommendRelatedNotes(payload['path'], {
-    directory,
-    graph,
-    ...(limit === undefined ? {} : { limit }),
-  });
+  return await forwardKnowledgeIpcCommand(
+    'recommend',
+    { directory, path: payload['path'], ...(limit === undefined ? {} : { limit }) },
+    sendKnowledgeCommand,
+  );
 });
 
 ipcMain.handle(HOST_KNOWLEDGE_PASSAGES_CHANNEL, async (event, payload: unknown) => {
@@ -1766,84 +1691,12 @@ ipcMain.handle(HOST_KNOWLEDGE_PASSAGES_CHANNEL, async (event, payload: unknown) 
   ) {
     throw new Error('资料文件夹和设置里选的文件夹不一致');
   }
-  if (knowledgeGoesToPlugin()) {
-    return await forwardKnowledgeIpcCommand(
-      'passages',
-      { directory, question: payload['question'], ...(limit === undefined ? {} : { limit }) },
-      sendKnowledgeCommand,
-    );
-  }
-  return await findPassages(directory, payload['question'], settings.values, limit ?? 5);
+  return await forwardKnowledgeIpcCommand(
+    'passages',
+    { directory, question: payload['question'], ...(limit === undefined ? {} : { limit }) },
+    sendKnowledgeCommand,
+  );
 });
-
-/** 按词找和按意思找各取 20 条，合成一份排名再截到要的条数；按意思找没接或出错就只剩按词找。 */
-async function findPassages(
-  directory: string,
-  question: string,
-  values: Readonly<Record<string, unknown>>,
-  limit: number,
-): Promise<{ passages: KnowledgePassage[]; semantic: SemanticStatus }> {
-  const graph = await getKnowledgeGraph(directory);
-  const keyword = searchPassages(question, { graph, limit: 20 });
-  const semantic = await semanticPassages(question, graph, values);
-  const passages = mergeByRank(
-    [keyword, semantic.passages],
-    (passage) => `${passage.path}:${passage.startLine}`,
-  ).slice(0, limit);
-  return { passages, semantic: semantic.status };
-}
-
-const knowledgeIndexer = createKnowledgeIndexer({ dir: dataDirs.knowledgeIndex, fetch });
-/** 同一张扫描图只算一次段落摘要。 */
-const passageKeysCache = new WeakMap<
-  KnowledgeGraph,
-  { items: IndexPassage[]; byKey: Map<string, Omit<KnowledgePassage, 'score' | 'matched'>> }
->();
-
-/** 用户在模型服务里选的嵌入模型：只认 OpenAI 兼容服务；没选、选的不能用都当只按词找。 */
-async function semanticPassages(
-  question: string,
-  graph: KnowledgeGraph,
-  values: Readonly<Record<string, unknown>>,
-): Promise<{ passages: KnowledgePassage[]; status: SemanticStatus }> {
-  const { services } = parseModelServices(values[MODEL_SERVICES_SETTING_KEY]);
-  const chosen = resolveModelChoice(services, values[KNOWLEDGE_EMBEDDING_SETTING_KEY]);
-  if (chosen?.service.type !== 'openai-compatible') {
-    return { passages: [], status: { state: 'off' } };
-  }
-  const revealed = await butlerSecretManager.reveal({ secretRef: chosen.service.secretRef });
-  if (!revealed.ok) {
-    return {
-      passages: [],
-      status: { state: 'failed', reason: '这个服务的密钥没保存好，请去模型服务里重新保存一次' },
-    };
-  }
-  const target = {
-    baseUrl: chosen.service.baseUrl,
-    model: chosen.model,
-    apiKey: revealed.plaintext,
-  };
-  let keyed = passageKeysCache.get(graph);
-  if (keyed === undefined) {
-    const byKey = new Map<string, Omit<KnowledgePassage, 'score' | 'matched'>>();
-    const items = knowledgePassages(graph).map((passage) => {
-      const key = passageKey(passage.text);
-      if (!byKey.has(key)) byKey.set(key, passage);
-      return { key, text: passage.text };
-    });
-    keyed = { items, byKey };
-    passageKeysCache.set(graph, keyed);
-  }
-  const status = await knowledgeIndexer.ensure(keyed.items, target);
-  const found = await knowledgeIndexer.search(question, target, 20);
-  if (!found.ok) return { passages: [], status: { state: 'failed', reason: found.reason } };
-  const { byKey } = keyed;
-  const passages = found.hits.flatMap((hit) => {
-    const passage = byKey.get(hit.key);
-    return passage === undefined ? [] : [{ ...passage, score: hit.score, matched: [] }];
-  });
-  return { passages, status };
-}
 
 /** 任务中心里的一件任务（只读快照）；找不到是 null。 */
 async function taskCenterTask(taskId: string): Promise<Record<string, unknown> | null> {
@@ -1895,53 +1748,35 @@ const taskDeliveryFileValidator = createTaskDeliveryFileValidator({
   manifest: taskDeliveryManifest,
 });
 
-/** 设置里选的知识目录；没选或不是绝对路径就是 null。 */
-async function settingsKnowledgeDirectory(): Promise<{
-  directory: string | null;
-  values: Readonly<Record<string, unknown>>;
-}> {
+/** 任务资料包里的相关记忆：经资料库插件按任务标题和要做成什么找 8 段原文。 */
+async function relatedMemory(task: Record<string, unknown>, title: string): Promise<RelatedMemory> {
   const handshake = requireHandshake();
   const settings = await getSettings(handshake.port, handshake.token);
   const value = settings.values['knowledge.directory'];
-  return {
-    directory: typeof value === 'string' && isAbsolute(value) ? value : null,
-    values: settings.values,
-  };
-}
-
-/** 各家 AI 经任务那条线查知识库：搜索笔记、读原文，只读设置里的知识目录。 */
-const knowledgeMcpDeps: KnowledgeMcpDeps = {
-  directory: async () => (await settingsKnowledgeDirectory()).directory,
-  graph: getKnowledgeGraph,
-  search: async (directory, question, limit) =>
-    await findPassages(directory, question, (await settingsKnowledgeDirectory()).values, limit),
-  validate: (directory, node) =>
-    createKnowledgeFileValidator({
-      directory: () => directory,
-      indexed: () => new Set([node]),
-    })(node),
-  readFile: (path) => readFileAsync(path, 'utf8'),
-};
-
-// 第 7 轮删：旧的外壳纯函数路径留着，现在任务 MCP 改走插件；挂一下免得 noUnusedLocals 报错。
-void handleKnowledgeMcp;
-void knowledgeMcpDeps;
-
-/** 任务资料包里的相关记忆：拿任务标题和要做成什么，去设置里的知识目录按词、按意思找 8 段。 */
-async function relatedMemory(task: Record<string, unknown>, title: string): Promise<RelatedMemory> {
-  const { directory, values } = await settingsKnowledgeDirectory();
-  if (directory === null) return { problem: '设置里还没选资料文件夹' };
+  if (typeof value !== 'string' || !isAbsolute(value)) return { problem: '设置里还没选资料文件夹' };
   const goal = typeof task['goal'] === 'string' ? task['goal'] : '';
   try {
-    const found = await findPassages(directory, `${title}\n${goal}`, values, 8);
+    const found = await forwardKnowledgeIpcCommand(
+      'passages',
+      { directory: value, question: `${title}\n${goal}`, limit: 8 },
+      sendKnowledgeCommand,
+    );
+    if (!isRecord(found) || !Array.isArray(found['passages'])) {
+      return { problem: '资料库没回段落' };
+    }
     return {
-      passages: found.passages.map((passage) => ({
-        file: relative(directory, passage.path),
-        heading: passage.heading,
-        startLine: passage.startLine,
-        endLine: passage.endLine,
-        text: passage.text,
-      })),
+      passages: found['passages'].flatMap((item: unknown) => {
+        if (!isRecord(item) || typeof item['path'] !== 'string' || typeof item['text'] !== 'string') {
+          return [];
+        }
+        return [{
+          file: relative(value, item['path']),
+          heading: typeof item['heading'] === 'string' ? item['heading'] : '',
+          startLine: typeof item['startLine'] === 'number' ? item['startLine'] : 0,
+          endLine: typeof item['endLine'] === 'number' ? item['endLine'] : 0,
+          text: item['text'],
+        }];
+      }),
     };
   } catch (error: unknown) {
     return {

@@ -309,6 +309,8 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `GEMINI_BRIDGE_STATE_EVENT` | 常量 |  |
 | `KNOWLEDGE_COMMAND_EVENT` | 常量 | 任务中心 MCP 的资料库命令与回执状态：外壳经基座转给 knowledge 插件。 |
 | `KNOWLEDGE_STATE_EVENT` | 常量 |  |
+| `MODEL_SERVICES_COMMAND_EVENT` | 常量 | 模型服务命令与回执状态：外壳把除 setKey 外的命令经基座转给 model-services 插件。 |
+| `MODEL_SERVICES_STATE_EVENT` | 常量 |  |
 | `UI_FRAME_COMMAND_EVENT` | 常量 | 界面框架：提示词模板库的结果、成员总体状态（需输入、阻塞、运行中、就绪）。 |
 | `UI_FRAME_COMMAND_OPS` | 常量 | 界面经外壳发给 ui-frame 的命令：提示词模板的增删改查和用一次，再加要一份总体状态。 |
 | `UiFrameCommandOp` | 类型 |  |
