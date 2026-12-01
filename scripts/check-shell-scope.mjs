@@ -57,6 +57,7 @@ export const HOST_FILES = new Map([
   ['wake-lock', '系统行为：干活时不让电脑睡'],
   ['window-placement', '底座：窗口位置'],
   ['host-bridge', '底座：替插件代办系统能力的口子'],
+  ['global-shortcut', '底座：系统级快捷键只有主进程能注册'],
 ]);
 
 /** 该搬进插件、还没搬的（用户 2026-12-01 定的 5 个）：只许删不许加。 */

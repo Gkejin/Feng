@@ -106,6 +106,7 @@ import {
 } from '@feng/contracts';
 import { getUserPlugins, listUserThemes } from './src/user-extensions';
 import { getAppInfo } from './src/app-info';
+import { installGlobalShortcut } from './src/global-shortcut';
 import { ACP_DRIVER_PLUGIN_ID, PLUGIN_TARGET_FIELD } from '@feng/contracts';
 import { HOST_PLUGIN_EVENT_CHANNEL, isRendererEvent } from './src/renderer-events';
 import {
@@ -3243,6 +3244,7 @@ async function start(): Promise<void> {
     }),
   ]);
   await createWindow();
+  installGlobalShortcut(() => mainWindow);
   if (currentHandshake === null) {
     // 冷启动常要 8 秒，窗口先出来是常态，不是失败；真连不上看后面有没有「基座握上手」那一句（U48）。
     console.warn('窗口先出来了：基座在宽限 5 秒内还没握上手，连上后自动换成真界面');

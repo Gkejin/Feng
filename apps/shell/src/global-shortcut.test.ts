@@ -1,0 +1,84 @@
+// 覆盖：外壳全局快捷键「随手问」
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+type Listener = (...args: never[]) => void;
+const appListeners = new Map<string, Listener>();
+const register = vi.fn<(accelerator: string, callback: () => void) => boolean>();
+const unregisterAll = vi.fn();
+
+vi.mock('electron', () => ({
+  app: {
+    on: (name: string, listener: Listener) => {
+      appListeners.set(name, listener);
+    },
+  },
+  globalShortcut: {
+    register: (accelerator: string, callback: () => void) => register(accelerator, callback),
+    unregisterAll: () => {
+      unregisterAll();
+    },
+  },
+}));
+
+import { FOCUS_COMPOSER_CHANNEL, installGlobalShortcut } from './global-shortcut';
+
+function fakeWindow(minimized = false) {
+  return {
+    isDestroyed: () => false,
+    isMinimized: () => minimized,
+    restore: vi.fn(),
+    show: vi.fn(),
+    focus: vi.fn(),
+    webContents: { isDestroyed: () => false, send: vi.fn() },
+  };
+}
+
+describe('全局快捷键随手问', () => {
+  beforeEach(() => {
+    appListeners.clear();
+    register.mockReset();
+    unregisterAll.mockReset();
+  });
+
+  it('注册 Ctrl+Shift+Space，按下后窗口显示聚焦并发事件', () => {
+    register.mockReturnValue(true);
+    const window = fakeWindow(true);
+    expect(installGlobalShortcut(() => window)).toBe(true);
+    expect(register).toHaveBeenCalledWith('Ctrl+Shift+Space', expect.any(Function));
+    register.mock.calls[0]?.[1]();
+    expect(window.restore).toHaveBeenCalled();
+    expect(window.show).toHaveBeenCalled();
+    expect(window.focus).toHaveBeenCalled();
+    expect(window.webContents.send).toHaveBeenCalledWith(FOCUS_COMPOSER_CHANNEL);
+  });
+
+  it('窗口不存在时按下不报错', () => {
+    register.mockReturnValue(true);
+    installGlobalShortcut(() => null);
+    expect(() => register.mock.calls[0]?.[1]()).not.toThrow();
+  });
+
+  it('退出时注销全部快捷键', () => {
+    register.mockReturnValue(true);
+    installGlobalShortcut(() => null);
+    appListeners.get('will-quit')?.();
+    expect(unregisterAll).toHaveBeenCalled();
+  });
+
+  it('注册失败只返回 false，不抛', () => {
+    register.mockReturnValue(false);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    expect(() => installGlobalShortcut(() => null)).not.toThrow();
+    expect(installGlobalShortcut(() => null)).toBe(false);
+    warn.mockRestore();
+  });
+
+  it('注册抛错也不外溢', () => {
+    register.mockImplementation(() => {
+      throw new Error('boom');
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    expect(installGlobalShortcut(() => null)).toBe(false);
+    warn.mockRestore();
+  });
+});

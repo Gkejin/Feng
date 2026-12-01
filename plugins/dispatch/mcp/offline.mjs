@@ -2,7 +2,7 @@
  * 风没开时的任务中心：主会话照样能看任务、记进展，风打开后自动补写进去。
  * 用户 2026-12-01：做过的事要留痕，风关着时进展记不进任务中心，压缩后又把做过的事做一遍，「想办法根治」。
  * - 看（task_list）：只读打开数据文件夹「设置」里的 settings.db，读完当场关，不留长读事务、不写库。
- * - 改（发布、改、作废、验收、退回、换人）：一行一条追加进「设置/任务中心待写.jsonl」，回「已记下」；
+ * - 改（发布、改、作废、验收、退回、换人、暂停领活、接着领活）：一行一条追加进「设置/任务中心待写.jsonl」，回「已记下」；
  *   风下次打开时外壳按顺序重放进任务中心（apps/shell/src/task-center-journal.ts）。
  * 数据文件夹由环境变量 FENG_DATA_DIR 给（工作库根的 .mcp.json 里写）；没给就不提供离线，照旧报连不上。
  */
@@ -20,6 +20,8 @@ export const JOURNAL_ACTIONS = Object.freeze([
   'accept',
   'reject',
   'reassign',
+  'pause',
+  'resume',
 ]);
 
 function isRecord(value) {
@@ -102,7 +104,7 @@ export function createOfflineBridge(dataDir, now = Date.now) {
       if (command?.pluginId !== 'task-board' || payload['op'] !== 'center') {
         return Promise.reject(
           new Error(
-            '风没开：这件只有风开着才能做（任务中心的查看和发布、改、作废、验收、退回、换人风关着也能记）',
+            '风没开：这件只有风开着才能做（任务中心的查看和发布、改、作废、验收、退回、换人、暂停领活、接着领活风关着也能记）',
           ),
         );
       }

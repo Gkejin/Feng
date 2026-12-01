@@ -216,6 +216,15 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `isGeminiSession(target)` | 函数 | 这个会话是不是 Gemini 窗口那份（导航守卫按它放行谷歌域名）。 |
 | `createGeminiWindowPage(options)` | 函数 |  |
 
+### `src/global-shortcut.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `QUICK_ASK_ACCELERATOR` | 常量 |  |
+| `FOCUS_COMPOSER_CHANNEL` | 常量 |  |
+| `ShortcutWindow` | 接口 | 本模块用到的窗口能力；BrowserWindow 天然满足。 |
+| `installGlobalShortcut(getWindow)` | 函数 | 注册快捷键；返回是否注册成功。 |
+
 ### `src/host-bridge.ts`
 
 本体替插件代办的那一头：基座已经按清单核过能力，这里只管办和回话。弹窗、写文件、在资源管理器里选中都由外壳注入，单测用假的。

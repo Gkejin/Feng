@@ -70,6 +70,8 @@
 | `SESSION_CLEANUP_STATE_EVENT` | 常量 |  |
 | `SCRIPT_NOT_SET_MESSAGE` | 常量 |  |
 | `CLEANUP_TIMEOUT_MS` | 常量 |  |
+| `AUTO_CLEANUP_FIRST_DELAY_MS` | 常量 |  |
+| `AUTO_CLEANUP_INTERVAL_MS` | 常量 |  |
 | `parseJsonLines(stdout)` | 函数 | 清理脚本 --json 是一行一个 JSON；坏行跳过，不让一条坏记录挡住整张列表。 |
 | `normalizeRow(row)` | 函数 |  |
 | `buildCleanupArgs(op, sessionIds, confirmed)` | 函数 |  |

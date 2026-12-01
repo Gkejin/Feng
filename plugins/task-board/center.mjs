@@ -318,8 +318,10 @@ function checkDependsOn(center, task) {
 export function publish(center, actor, input, now) {
   const denied = checkRole(center, actor, ['scheduler']);
   if (denied !== '') return fail(denied);
-  touchScheduler(center, actor, now);
   const record = isRecord(input) ? input : {};
+  // 派活程序双写记的几笔（input 带 fromDispatch）不代表主脑在场：
+  // 主会话其实不在，别把 schedulerSeenAt 刷新，界面才照实显示「主脑不在」。
+  if (record.fromDispatch !== true) touchScheduler(center, actor, now);
   const parentId = str(record.parentId);
   const parent = parentId === '' ? null : (center.tasks.get(parentId) ?? null);
   if (parentId !== '' && parent === null) return fail(`上级任务 ${parentId} 不存在`);
@@ -460,8 +462,9 @@ export function edit(center, actor, input, now) {
 export function cancel(center, actor, input, now) {
   const denied = checkRole(center, actor, ['scheduler']);
   if (denied !== '') return fail(denied);
-  touchScheduler(center, actor, now);
   const record = isRecord(input) ? input : {};
+  // 派活程序双写记的几笔（input 带 fromDispatch）不代表主脑在场。
+  if (record.fromDispatch !== true) touchScheduler(center, actor, now);
   const task = center.tasks.get(str(record.taskId));
   if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
   const reason = str(record.reason);
@@ -894,8 +897,9 @@ function settleParents(center, task, actor, now) {
 export function accept(center, actor, input, now) {
   const denied = checkRole(center, actor, ['scheduler']);
   if (denied !== '') return fail(denied);
-  touchScheduler(center, actor, now);
   const record = isRecord(input) ? input : {};
+  // 派活程序双写记的几笔（input 带 fromDispatch）不代表主脑在场。
+  if (record.fromDispatch !== true) touchScheduler(center, actor, now);
   const task = center.tasks.get(str(record.taskId));
   if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
   if (task.status === STATUS.accepted && task.merge?.status === 'blocked') {

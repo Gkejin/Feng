@@ -116,6 +116,42 @@ describe('任务中心：发布和改', () => {
     expect(center.tasks.get(child)?.claim).toBeNull();
     expect(cancel(center, scheduler, { taskId: parent, reason: '' }, NOW).error).toContain('原因');
   });
+
+  it('派活程序双写记的几笔不刷新「主脑在场」：带 fromDispatch 的不变，不带才变', () => {
+    const center = createCenter();
+    expect(center.schedulerSeenAt).toBe(0);
+    const mirrored = publish(center, scheduler, leaf({ fromDispatch: true }), NOW);
+    expect(mirrored.error).toBe('');
+    const toDrop = publish(
+      center,
+      scheduler,
+      leaf({ writeScope: ['src/home'], fromDispatch: true }),
+      NOW + 1,
+    );
+    expect(toDrop.error).toBe('');
+    // 主会话其实不在：界面照实显示「主脑不在」。
+    expect(center.schedulerSeenAt).toBe(0);
+    expect(viewCenter(center, NOW + SCHEDULER_AWAY_MS + 1).schedulerAway).toBe(true);
+    // 派活程序替成员验收、作废也是双写记的几笔，同样不算主脑露面。
+    const accepted = accept(
+      center,
+      scheduler,
+      { taskId: mirrored.task!.id, note: '成员做完，按会话结果验收', fromDispatch: true },
+      NOW + 2,
+    );
+    expect(accepted.error).toBe('');
+    const cancelled = cancel(
+      center,
+      scheduler,
+      { taskId: toDrop.task!.id, reason: '会话中断，没交回结果', fromDispatch: true },
+      NOW + 3,
+    );
+    expect(cancelled.error).toBe('');
+    expect(center.schedulerSeenAt).toBe(0);
+    // 主脑自己发布一件：这才算在场。
+    published(center, { writeScope: ['docs'] });
+    expect(center.schedulerSeenAt).toBe(NOW);
+  });
 });
 
 describe('任务中心：领', () => {

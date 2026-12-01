@@ -137,6 +137,47 @@ describe('任务中心的 MCP 工具', () => {
     });
   });
 
+  it('调度能暂停领活、接着领活：按调度身份发动作，结果带上当前是否暂停', async () => {
+    const pausedBridge = bridge(() => ({ action: 'pause', ok: true, error: '' }), { paused: true });
+    const server = await ready({ sendCommand: pausedBridge.sendCommand });
+    const pauseReply = await call(server, 'task_pause');
+    expect(pausedBridge.sent[0]).toMatchObject({
+      payload: { action: 'pause', actor: { role: 'scheduler', memberId: 'main-brain' } },
+    });
+    const pauseValue = JSON.parse(pauseReply.result!.content[0]!.text) as Rpc;
+    expect(pauseValue).toMatchObject({ ok: true, paused: true });
+    expect(pauseReply.result?.isError).toBe(false);
+
+    const resumeBridge = bridge(() => ({ action: 'resume', ok: true, error: '' }), {
+      paused: false,
+    });
+    const resumed = await ready({ sendCommand: resumeBridge.sendCommand });
+    const resumeReply = await call(resumed, 'task_resume');
+    expect(resumeBridge.sent[0]).toMatchObject({ payload: { action: 'resume' } });
+    const resumeValue = JSON.parse(resumeReply.result!.content[0]!.text) as Rpc;
+    expect(resumeValue).toMatchObject({ ok: true, paused: false });
+    expect(resumeReply.result?.isError).toBe(false);
+  });
+
+  it('辅助蜂群看不到暂停领活、接着领活', async () => {
+    const executor = await listed(
+      await ready({ sendCommand: () => Promise.resolve({}), role: 'executor' }),
+    );
+    expect(executor).not.toContain('task_pause');
+    expect(executor).not.toContain('task_resume');
+  });
+
+  it('风没开时暂停也按记下处理，回执带着记下后的暂停状态', async () => {
+    const fake = bridge(() => ({ action: 'pause', ok: true, error: '', queued: true }), {
+      paused: false,
+    });
+    const server = await ready({ sendCommand: fake.sendCommand });
+    const reply = await call(server, 'task_pause');
+    const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+    expect(value).toMatchObject({ ok: true, queued: true, paused: true });
+    expect(reply.result?.isError).toBe(false);
+  });
+
   it('调度发布时以调度身份发；看任务中心按状态筛', async () => {
     const fake = bridge(() => ({ action: 'state', ok: true, error: '' }), {
       paused: false,

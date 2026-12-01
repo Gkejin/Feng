@@ -240,6 +240,8 @@ export default async function apply(ctx, resources) {
       pinnedMember: memberId,
       taskType: '派活',
       notes: `经 dispatch_task 派出；同一件也记在旧任务队列里（${taskId}）`,
+      // 这几笔是派活程序替成员记的，不算主脑（主会话）在场。
+      fromDispatch: true,
     });
     if (published?.ok !== true) {
       emitNotice('task_center', `任务中心没记上「${title}」：${str(published?.error, '没回应')}`);
@@ -298,6 +300,7 @@ export default async function apply(ctx, resources) {
       const accepted = center['accept']?.(SCHEDULER_ACTOR, {
         taskId: mirror.taskId,
         note: `成员做完，按会话结果验收（经 dispatch_task 派出）：${mirror.title}`,
+        fromDispatch: true,
       });
       if (accepted?.ok !== true) {
         emitNotice(
@@ -313,6 +316,7 @@ export default async function apply(ctx, resources) {
     const cancelled = center['cancel']?.(SCHEDULER_ACTOR, {
       taskId: mirror.taskId,
       reason: detail === '' ? '会话中断，没交回结果' : detail,
+      fromDispatch: true,
     });
     if (cancelled?.ok !== true) {
       emitNotice(
@@ -1377,6 +1381,7 @@ export default async function apply(ctx, resources) {
         centerOf()?.['cancel']?.(SCHEDULER_ACTOR, {
           taskId: failedMirror.taskId,
           reason: failureReason,
+          fromDispatch: true,
         });
       }
       emitNotice('dispatch_rules_blocked', failureReason);

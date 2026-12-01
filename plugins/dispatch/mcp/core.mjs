@@ -8,7 +8,7 @@ export const LEGACY_TOOL_NAMES = Object.freeze([
   'query_task',
   'send_group_message',
 ]);
-/** 任务中心里调度能做的：发布、改、作废、验收、退回、换人、看全部。 */
+/** 任务中心里调度能做的：发布、改、作废、验收、退回、换人、看全部、暂停领活、接着领活。 */
 export const SCHEDULER_TOOL_NAMES = Object.freeze([
   'task_publish',
   'task_start',
@@ -18,6 +18,8 @@ export const SCHEDULER_TOOL_NAMES = Object.freeze([
   'task_reject',
   'task_reassign',
   'task_list',
+  'task_pause',
+  'task_resume',
 ]);
 /** 谁都能用的：在用户的知识库里搜笔记、读原文；只读设置里选的知识目录，返回前先打码。 */
 export const KNOWLEDGE_TOOL_NAMES = Object.freeze(['knowledge_search', 'knowledge_read']);
@@ -232,6 +234,18 @@ const TOOLS = [
     },
   },
   {
+    name: 'task_pause',
+    title: '暂停领活',
+    description: '暂停派发：暂停后成员不再自动领新活，在做的照做；要恢复用接着领活。',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'task_resume',
+    title: '接着领活',
+    description: '恢复派发：暂停后成员不再自动领新活，在做的照做；调这个恢复接着领。',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
     name: 'task_card',
     title: '看任务卡',
     description:
@@ -427,6 +441,8 @@ const CENTER_ACTIONS = {
   task_card: 'current',
   task_stuck: 'stuck',
   task_renew: 'renew',
+  task_pause: 'pause',
+  task_resume: 'resume',
 };
 
 function isRecord(value) {
@@ -645,6 +661,9 @@ export function createMcpServer(options = {}) {
       ...(result.queued === true
         ? { queued: true, note: '风没开，已记下；风下次打开时自动补写进任务中心' }
         : {}),
+      ...(name === 'task_pause' || name === 'task_resume'
+        ? { paused: result.queued === true ? name === 'task_pause' : center?.paused === true }
+        : {}),
       ...(isRecord(result.task)
         ? { task: summarize({ ...result.task, statusLabel: '', blocked: '' }) }
         : {}),
@@ -713,7 +732,7 @@ export function createMcpServer(options = {}) {
         instructions: [
           role === 'executor'
             ? '任务中心辅助蜂群：一次领一件，做完交，做不下去报卡住；要查用户的规矩和资料，用搜索笔记、读原文。'
-            : '派活、查任务、发群消息，加上任务中心的发布、改、作废、验收、退回、换人；要查用户的规矩和资料，用搜索笔记、读原文。',
+            : '派活、查任务、发群消息，加上任务中心的发布、改、作废、验收、退回、换人、暂停领活、接着领活；要查用户的规矩和资料，用搜索笔记、读原文。',
           ...(options.butler === true
             ? [
                 '你现在是风的管家：只管风这个软件里的事。先用 butler_read_logs、butler_health_check、butler_acp_traffic 查清楚，再说怎么修；要改设置或开关插件，用 butler_change_setting、butler_toggle_plugin 放确认卡，等用户批了才算改好；不碰各家命令行的登录文件和用户的项目文件。',

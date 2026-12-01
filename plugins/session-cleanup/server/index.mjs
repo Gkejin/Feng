@@ -14,6 +14,9 @@ export const SESSION_CLEANUP_COMMAND_EVENT = 'session-cleanup/command';
 export const SESSION_CLEANUP_STATE_EVENT = 'session-cleanup/state';
 export const SCRIPT_NOT_SET_MESSAGE = '还没设置清理脚本的位置';
 export const CLEANUP_TIMEOUT_MS = CLEANUP_PROCESS_TIMEOUT_MS;
+// 每天自动清一次：装好后先等 10 分钟（躲开启动时的会话恢复），之后每 24 小时一次。
+export const AUTO_CLEANUP_FIRST_DELAY_MS = 10 * 60 * 1000;
+export const AUTO_CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 const OPS = new Set(['list', 'cleanAll', 'cleanSome']);
 const SETTINGS_FILE = '设置.json';
@@ -257,5 +260,57 @@ export default function apply(ctx, resources, dependencies = {}) {
     },
     'session-cleanup:command',
   );
+
+  // 每天自动清一次：跑的就是界面上点「确认清理」的 cleanAll，删不删全由脚本里的规则说了算。
+  // 定时器记在这里，卸载时由下面那个 effect 清掉；清掉以后再推进时间也不会再跑。
+  let firstTimer = null;
+  let dailyTimer = null;
+  let autoRunning = false;
+
+  async function runAutoCleanup() {
+    // 上一轮还没跑完就跳过这一拍，不让两份清理叠在一起动脚本。
+    if (autoRunning) return;
+    autoRunning = true;
+    try {
+      // 跑完（成功或脚本自己报错）都由这条命令发 session-cleanup/state，这里只兜住意外的抛出。
+      await handleSessionCleanupCommand(
+        ctx,
+        resources,
+        { op: 'cleanAll', confirm: true },
+        boundDependencies,
+      );
+    } catch (error) {
+      // 自动清理失败只留一条状态事件当日志，不往装载流程里抛。
+      try {
+        emitState(ctx, 'cleanAll', {
+          ok: false,
+          confirmed: true,
+          message: `每天自动清理没能跑完（原因：${error instanceof Error ? error.message : String(error)}）`,
+        });
+      } catch {
+        // 卸载后宿主已经收回事件通道，没什么可记的了，也不再往外抛。
+      }
+    } finally {
+      autoRunning = false;
+    }
+  }
+
+  firstTimer = globalThis.setTimeout(() => {
+    firstTimer = null;
+    void runAutoCleanup();
+    // 第一次跑过之后再按 24 小时一拍，避免和启动那一次错开成两个节拍。
+    dailyTimer = globalThis.setInterval(() => void runAutoCleanup(), AUTO_CLEANUP_INTERVAL_MS);
+  }, AUTO_CLEANUP_FIRST_DELAY_MS);
+
+  ctx.effect(
+    () => () => {
+      if (firstTimer !== null) globalThis.clearTimeout(firstTimer);
+      if (dailyTimer !== null) globalThis.clearInterval(dailyTimer);
+      firstTimer = null;
+      dailyTimer = null;
+    },
+    'session-cleanup:auto-cleanup',
+  );
+
   return undefined;
 }
