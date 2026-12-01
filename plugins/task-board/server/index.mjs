@@ -57,7 +57,7 @@ function actorOf(record) {
   if (role === 'executor') {
     return { role, memberId: str(actor['memberId']), sessionId: str(actor['sessionId']) };
   }
-  return ['scheduler', 'dispatcher'].includes(role)
+  return ['scheduler', 'dispatcher', 'member'].includes(role)
     ? { role, memberId: str(actor['memberId']) }
     : USER_ACTOR;
 }

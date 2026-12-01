@@ -12,7 +12,9 @@ import {
   edit,
   followUpOf,
   mergeDone,
+  approveProposal,
   publish,
+  propose,
   reassign,
   reject,
   renew,
@@ -34,6 +36,8 @@ export const RECENT_EVENT_LIMIT = 200;
 
 const ACTIONS = {
   publish,
+  propose,
+  approveProposal,
   edit,
   cancel,
   claim,

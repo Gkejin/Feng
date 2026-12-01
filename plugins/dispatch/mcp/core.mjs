@@ -20,6 +20,7 @@ export const SCHEDULER_TOOL_NAMES = Object.freeze([
   'task_list',
   'task_pause',
   'task_resume',
+  'task_approve',
 ]);
 /** 谁都能用的：在用户的知识库里搜笔记、读原文；只读设置里选的知识目录，返回前先打码。 */
 export const KNOWLEDGE_TOOL_NAMES = Object.freeze(['knowledge_search', 'knowledge_read']);
@@ -33,6 +34,7 @@ export const EXECUTOR_TOOL_NAMES = Object.freeze([
   'task_card',
   'task_stuck',
   'task_renew',
+  'task_propose',
   ...KNOWLEDGE_TOOL_NAMES,
 ]);
 /**
@@ -273,6 +275,29 @@ const TOOLS = [
     },
   },
   {
+    name: 'task_propose',
+    title: '递方案',
+    description: '把想到该做的事递进任务中心，等主脑点头才会被领。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...TASK_FIELDS,
+        parentId: { type: 'string', description: '上级任务编号' },
+      },
+      required: ['title'],
+    },
+  },
+  {
+    name: 'task_approve',
+    title: '点头方案',
+    description: '同意成员递上来的方案，之后能被领。',
+    inputSchema: {
+      type: 'object',
+      properties: { taskId: { type: 'string' } },
+      required: ['taskId'],
+    },
+  },
+  {
     name: 'knowledge_search',
     title: '搜索笔记',
     description:
@@ -443,6 +468,8 @@ const CENTER_ACTIONS = {
   task_renew: 'renew',
   task_pause: 'pause',
   task_resume: 'resume',
+  task_propose: 'propose',
+  task_approve: 'approveProposal',
 };
 
 function isRecord(value) {
@@ -619,6 +646,7 @@ export function createMcpServer(options = {}) {
   const sessionId = typeof options.sessionId === 'string' ? options.sessionId : '';
   const conversationId = typeof options.conversationId === 'string' ? options.conversationId : '';
   const actor = role === 'executor' ? { role, memberId, sessionId } : { role, memberId };
+  const memberActor = { role: 'member', memberId };
   const allowed = toolNamesFor(role, { butler: options.butler === true });
   let initialized = false;
 
@@ -629,7 +657,13 @@ export function createMcpServer(options = {}) {
     const reply = await sendCommand({
       pluginId: 'task-board',
       event: 'task-board/command',
-      payload: { op: 'center', action, actor, input: args, requestId },
+      payload: {
+        op: 'center',
+        action,
+        actor: name === 'task_propose' ? memberActor : actor,
+        input: args,
+        requestId,
+      },
     });
     const { center, result } = centerResultOf(reply, requestId);
     if (name === 'task_list') {
