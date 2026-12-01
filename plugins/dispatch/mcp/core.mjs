@@ -155,10 +155,10 @@ const TOOLS = [
       type: 'object',
       properties: {
         taskId: { type: 'string' },
-        who: { type: 'string', description: '谁在做，例如「Claude 主会话」「Antigravity」' },
+        who: { type: 'string', description: '谁在做；不填按调用方身份自动填' },
         note: { type: 'string', description: '这次做到哪、接下来做什么' },
       },
-      required: ['taskId', 'who'],
+      required: ['taskId'],
     },
   },
   {
@@ -594,6 +594,12 @@ export function createMcpServer(options = {}) {
       : role === 'scheduler'
         ? 'main-brain'
         : '';
+  const owner =
+    typeof options.owner === 'string' && options.owner !== ''
+      ? options.owner
+      : memberId === 'main-brain'
+        ? 'Claude Code'
+        : `${memberId}（风主会话）`;
   const sessionId = typeof options.sessionId === 'string' ? options.sessionId : '';
   const conversationId = typeof options.conversationId === 'string' ? options.conversationId : '';
   const actor = role === 'executor' ? { role, memberId, sessionId } : { role, memberId };
@@ -753,7 +759,9 @@ export function createMcpServer(options = {}) {
           return ok(id, toolResult(await gemini(built.command)));
         }
         if (name in CENTER_ACTIONS) {
-          const { value, isError } = await callCenter(name, args);
+          const who = typeof args['who'] === 'string' ? args['who'].trim() : '';
+          const callArgs = name === 'task_start' && who === '' ? { ...args, who: owner } : args;
+          const { value, isError } = await callCenter(name, callArgs);
           return ok(id, toolResult(value, isError));
         }
         if (name === 'dispatch_task') {

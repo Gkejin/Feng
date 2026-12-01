@@ -4,6 +4,8 @@ import type { ScheduleRecord } from './schedules.js';
 
 export const DISPATCH_COMMAND_EVENT = 'dispatch/command';
 export const DISPATCH_STATE_EVENT = 'dispatch/state';
+/** 派活插件对其它插件提供的服务名（如主会话用的任务中心 MCP 配置）。 */
+export const DISPATCH_SERVICE = 'dispatch:service';
 export const DISPATCH_NOTICE_EVENT = 'dispatch/notice';
 export const TASK_BOARD_COMMAND_EVENT = 'task-board/command';
 export const TASK_BOARD_STATE_EVENT = 'task-board/state';

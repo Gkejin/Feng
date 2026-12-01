@@ -241,6 +241,7 @@ async function main() {
     // 派活给管家群里的风起会话时写进来：多给它管家的修复工具，确认卡挂在那段群会话里。
     butler: process.env['FENG_BUTLER_TOOLS'] === '1',
     conversationId: process.env['FENG_CONVERSATION_ID'],
+    owner: process.env['FENG_TASK_OWNER'],
   });
 
   let buffer = '';

@@ -158,6 +158,38 @@ describe('任务中心的 MCP 工具', () => {
     expect(list.tasks.map((task) => task.id)).toEqual(['t1']);
   });
 
+  it('自己动手时不填 who 就按调用方身份填，给了 owner 就用 owner', async () => {
+    const fake = bridge(() => ({
+      action: 'startBySelf',
+      ok: true,
+      error: '',
+      task: { id: 't1', title: '改甲', status: 'claimed' },
+    }));
+    const scheduler = await ready({ sendCommand: fake.sendCommand });
+    await call(scheduler, 'task_start', { taskId: 't1' });
+    expect(fake.sent[0]).toMatchObject({
+      payload: { action: 'startBySelf', input: { taskId: 't1', who: 'Claude Code' } },
+    });
+
+    const derived = bridge(() => ({ action: 'startBySelf', ok: true, error: '' }));
+    const member = await ready({ sendCommand: derived.sendCommand, memberId: 'antigravity' });
+    await call(member, 'task_start', { taskId: 't2' });
+    expect(derived.sent[0]).toMatchObject({
+      payload: { action: 'startBySelf', input: { taskId: 't2', who: 'antigravity（风主会话）' } },
+    });
+
+    const owned = bridge(() => ({ action: 'startBySelf', ok: true, error: '' }));
+    const named = await ready({
+      sendCommand: owned.sendCommand,
+      memberId: 'antigravity',
+      owner: 'Antigravity（风主会话）',
+    });
+    await call(named, 'task_start', { taskId: 't3' });
+    expect(owned.sent[0]).toMatchObject({
+      payload: { action: 'startBySelf', input: { taskId: 't3', who: 'Antigravity（风主会话）' } },
+    });
+  });
+
   it('应用没回执时直说，不编结果', async () => {
     const server = await ready({ sendCommand: () => Promise.resolve({ plugins: [], states: {} }) });
     const reply = await call(server, 'task_accept', { taskId: 't1' });

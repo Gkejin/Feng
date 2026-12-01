@@ -950,7 +950,10 @@ export default async function apply(ctx, resources) {
   function mcpServersFor(payload) {
     const port = str(payload?.['basePort'], process.env['FENG_BASE_PORT'] ?? '');
     const token = str(payload?.['baseToken'], process.env['FENG_BASE_TOKEN'] ?? '');
-    const executor = str(payload?.['mcpRole']) === 'executor';
+    const role = str(payload?.['mcpRole']);
+    const executor = role === 'executor';
+    // 主会话（群里被设为主会话的成员）：拿完整的调度工具，身份交给任务中心认。
+    const scheduler = role === 'scheduler';
     // 管家群里的风是管家：多给它读日志、跑体检、改设置（要你确认）这些修复工具，卡挂在这个会话里。
     const butler =
       payload?.['groupId'] === BUTLER_GROUP_ID && str(payload?.['memberId']) === 'feng';
@@ -963,9 +966,9 @@ export default async function apply(ctx, resources) {
           FENG_BASE_PORT: port,
           FENG_BASE_TOKEN: token,
           // 任务中心派出去的会话只当辅助蜂群：工具只剩看任务卡、报卡住、报一声还在做。
-          ...(executor
+          ...(executor || scheduler
             ? {
-                FENG_TASK_ROLE: 'executor',
+                FENG_TASK_ROLE: role,
                 FENG_MEMBER_ID: str(payload?.['memberId']),
                 FENG_SESSION_ID: str(payload?.['sessionId']),
               }
@@ -981,7 +984,7 @@ export default async function apply(ctx, resources) {
       },
     ];
     // 状态里亮出来的是主脑那一份；辅助蜂群那份只给它自己的会话，不盖掉主脑的。
-    if (!executor) setMcpServers(state, servers);
+    if (!executor && !scheduler) setMcpServers(state, servers);
     return servers;
   }
 
@@ -2020,8 +2023,19 @@ export default async function apply(ctx, resources) {
       stopWorktrees?.();
       stopHandoff?.();
       timer?.dispose();
+      stopService?.();
     };
   }, 'dispatch:events');
+
+  // 对外提供主会话用的任务中心 MCP 配置；端口、令牌、脚本路径都留在本插件里。
+  const stopService =
+    isRecord(resources) && typeof resources.provide === 'function'
+      ? resources.provide('service', {
+          schedulerMcpServers(payload) {
+            return mcpServersFor({ ...(isRecord(payload) ? payload : {}), mcpRole: 'scheduler' });
+          },
+        })
+      : null;
 
   emitState();
   return undefined;

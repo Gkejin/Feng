@@ -403,6 +403,7 @@ M9 派活、任务清单与决策门的后端契约：手写类型守卫，沿�
 | --- | --- | --- |
 | `DISPATCH_COMMAND_EVENT` | 常量 |  |
 | `DISPATCH_STATE_EVENT` | 常量 |  |
+| `DISPATCH_SERVICE` | 常量 | 派活插件对其它插件提供的服务名（如主会话用的任务中心 MCP 配置）。 |
 | `DISPATCH_NOTICE_EVENT` | 常量 |  |
 | `TASK_BOARD_COMMAND_EVENT` | 常量 |  |
 | `TASK_BOARD_STATE_EVENT` | 常量 |  |
