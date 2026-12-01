@@ -1,4 +1,7 @@
+import { Buffer } from 'node:buffer';
 import { HOST_REPLY_EVENT, type HostAskRequest } from '@feng/contracts';
+import * as electron from 'electron';
+import { analyzeImage as analyzeImageWithNative, type ImageAnalysis } from './knowledge-search';
 
 /**
  * 本体替插件代办的那一头：基座已经按清单核过能力，这里只管办和回话。
@@ -15,10 +18,60 @@ export interface HostBridgeDeps {
   writeText(path: string, text: string): Promise<void>;
   reveal(path: string): void;
   reply(pluginId: string, payload: Record<string, unknown>): Promise<unknown>;
+  /**
+   * 分析图片；外壳默认用 nativeImage 实现，单测注入假的。
+   * 设成可选，兼容还没接上这一项的旧本体接线。
+   */
+  analyzeImage?: (buffer: Uint8Array) => ImageAnalysis | Promise<ImageAnalysis>;
 }
+
+/** 图片代办的入参上限和超时：别让一张大图或坏图把外壳拖死。 */
+const MAX_ANALYZE_BYTES = 10 * 1024 * 1024;
+const ANALYZE_TIMEOUT_MS = 10 * 1000;
 
 function text(value: unknown, fallback = ''): string {
   return typeof value === 'string' && value.trim() !== '' ? value : fallback;
+}
+
+/** 收 base64（可带 data URL 前缀）或 0~255 的字节数组，超上限、格式坏、没给都报错。 */
+function decodeImage(args: Readonly<Record<string, unknown>>): Uint8Array {
+  const raw = args['base64'];
+  if (typeof raw === 'string') {
+    const base64 = raw.replace(/^data:[^,]*,/u, '').replace(/\s/gu, '');
+    if (!/^[A-Za-z0-9+/]*={0,2}$/u.test(base64) || base64.length % 4 !== 0) {
+      throw new Error('图片 base64 格式不对');
+    }
+    const buffer = Buffer.from(base64, 'base64');
+    if (buffer.length > MAX_ANALYZE_BYTES) throw new Error('图片太大');
+    return buffer;
+  }
+  const bytes = args['bytes'];
+  if (Array.isArray(bytes)) {
+    if (bytes.length > MAX_ANALYZE_BYTES) throw new Error('图片太大');
+    if (!bytes.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
+      throw new Error('图片字节数组格式不对');
+    }
+    return Uint8Array.from(bytes);
+  }
+  throw new Error('没给图片数据');
+}
+
+/** 分析超时就放弃，插件那边不会一直等；定时器不拦进程退出。 */
+function withTimeout<T>(work: Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('图片分析超时')), ANALYZE_TIMEOUT_MS);
+    (timer as { unref?: () => void }).unref?.();
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
 }
 
 /** 文件名里 Windows 不认的字符换成空格，太长截短；什么都不剩就用备用名。 */
@@ -52,6 +105,24 @@ async function run(request: HostAskRequest, deps: HostBridgeDeps): Promise<unkno
   if (request.op === 'pickFolder') {
     const path = await deps.pickFolder(text(args['title'], '选一个文件夹'));
     return path === null ? { canceled: true } : { path };
+  }
+  if (request.op === 'analyzeImage') {
+    const buffer = decodeImage(args);
+    const analyze =
+      deps.analyzeImage ??
+      ((data: Uint8Array) =>
+        analyzeImageWithNative(
+          data,
+          electron.nativeImage as unknown as Parameters<typeof analyzeImageWithNative>[1],
+        ));
+    const analysis = await withTimeout(Promise.resolve().then(() => analyze(buffer)));
+    return {
+      width: analysis.width,
+      height: analysis.height,
+      color: analysis.color,
+      style: analysis.style,
+      thumbnail: analysis.thumbnail,
+    };
   }
   const path = text(args['path']);
   if (path === '') throw new Error('没给要打开的位置');

@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import { describe, expect, it, vi } from 'vitest';
 import type { HostAskRequest } from '@feng/contracts';
 import { handleHostRequest, safeFileName, type HostBridgeDeps } from './host-bridge';
@@ -6,6 +7,7 @@ function deps(overrides: Partial<HostBridgeDeps> = {}) {
   const replies: { pluginId: string; payload: Record<string, unknown> }[] = [];
   const written: { path: string; text: string }[] = [];
   const revealed: string[] = [];
+  const analyzed: Buffer[] = [];
   const saveDialog = vi.fn(() => Promise.resolve<string | null>('D:/导出/群.md'));
   const base: HostBridgeDeps = {
     saveDialog,
@@ -21,9 +23,19 @@ function deps(overrides: Partial<HostBridgeDeps> = {}) {
       replies.push({ pluginId, payload });
       return Promise.resolve();
     },
+    analyzeImage: (buffer) => {
+      analyzed.push(Buffer.from(buffer));
+      return {
+        width: 640,
+        height: 480,
+        color: 'blue',
+        style: '柔和',
+        thumbnail: 'data:image/png;base64,YWJj',
+      };
+    },
     ...overrides,
   };
-  return { base, saveDialog, replies, written, revealed };
+  return { base, saveDialog, replies, written, revealed, analyzed };
 }
 
 function request(op: HostAskRequest['op'], args: Record<string, unknown> = {}): HostAskRequest {
@@ -80,5 +92,71 @@ describe('本体替插件代办', () => {
     const broken = deps({ writeText: () => Promise.reject(new Error('磁盘满了')) });
     await handleHostRequest(request('saveTextFile', { text: 'x' }), broken.base);
     expect(broken.replies[0]?.payload['error']).toBe('磁盘满了');
+  });
+
+  it('分析图片：base64 或字节数组入参，只回普通 JSON', async () => {
+    const d = deps();
+    await handleHostRequest(
+      request('analyzeImage', { base64: Buffer.from([1, 2, 3]).toString('base64') }),
+      d.base,
+    );
+    expect(d.analyzed).toEqual([Buffer.from([1, 2, 3])]);
+    expect(d.replies[0]).toEqual({
+      pluginId: 'groups',
+      payload: {
+        requestId: 'r1',
+        ok: true,
+        result: {
+          width: 640,
+          height: 480,
+          color: 'blue',
+          style: '柔和',
+          thumbnail: 'data:image/png;base64,YWJj',
+        },
+      },
+    });
+
+    const arr = deps();
+    await handleHostRequest(request('analyzeImage', { bytes: [4, 5, 6] }), arr.base);
+    expect(arr.analyzed).toEqual([Buffer.from([4, 5, 6])]);
+
+    const prefixed = deps();
+    await handleHostRequest(
+      request('analyzeImage', {
+        base64: 'data:image/png;base64,' + Buffer.from([7]).toString('base64'),
+      }),
+      prefixed.base,
+    );
+    expect(prefixed.analyzed).toEqual([Buffer.from([7])]);
+  });
+
+  it('图片太大、格式不对、没给数据或超时都回错误', async () => {
+    const big = deps();
+    await handleHostRequest(
+      request('analyzeImage', { bytes: new Array(10 * 1024 * 1024 + 1) }),
+      big.base,
+    );
+    expect(big.replies[0]?.payload['ok']).toBe(false);
+    expect(String(big.replies[0]?.payload['error'])).toContain('太大');
+    expect(big.analyzed).toEqual([]);
+
+    const bad = deps();
+    await handleHostRequest(request('analyzeImage', { base64: '!!!' }), bad.base);
+    expect(String(bad.replies[0]?.payload['error'])).toContain('base64');
+
+    const noData = deps();
+    await handleHostRequest(request('analyzeImage'), noData.base);
+    expect(String(noData.replies[0]?.payload['error'])).toContain('没给图片');
+
+    vi.useFakeTimers();
+    try {
+      const slow = deps({ analyzeImage: () => new Promise(() => {}) });
+      const pending = handleHostRequest(request('analyzeImage', { bytes: [1] }), slow.base);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await pending;
+      expect(String(slow.replies[0]?.payload['error'])).toContain('超时');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -16,6 +16,8 @@ export const HOST_CAPABILITIES = {
   pickFolder: 'pickFolder',
   /** 在资源管理器里打开一个文件夹或选中一个文件。 */
   revealPath: 'revealPath',
+  /** 分析一张图片，回宽高、主色、风格和缩略图；图片用 base64 或受限字节数组传入。 */
+  analyzeImage: 'analyzeImage',
 } as const;
 
 export type HostOp = keyof typeof HOST_CAPABILITIES;

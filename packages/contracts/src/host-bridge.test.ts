@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   askHost,
+  HOST_CAPABILITIES,
   HOST_REPLY_EVENT,
   HOST_REQUEST_EVENT,
   hostPermissionOf,
@@ -34,6 +35,9 @@ describe('插件请本体代办的约定', () => {
     expect(isHostOp('formatDisk')).toBe(false);
     expect(hostPermissionOf('saveTextFile')).toBe('host:saveFile');
     expect(hostPermissionOf('pickFolder')).toBe('host:pickFolder');
+    expect(HOST_CAPABILITIES.analyzeImage).toBe('analyzeImage');
+    expect(isHostOp('analyzeImage')).toBe(true);
+    expect(hostPermissionOf('analyzeImage')).toBe('host:analyzeImage');
   });
 
   it('请求和回包按格式读，缺东西的当没收到', () => {
