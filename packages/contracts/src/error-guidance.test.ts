@@ -112,10 +112,10 @@ describe('错误的人话指引', () => {
     for (const input of [undefined, null, 42, {}, { detail: '内部详情' }, broken]) {
       expect(explainError(input)).toEqual({
         title: '操作没有完成',
-        explanation: '遇到暂时无法识别的错误，请重试；如果仍然失败，可以让管家看看。',
+        explanation: '遇到暂时无法识别的错误，请重试；如果仍然失败，可以问风怎么处理。',
         actions: [
           { label: '重试', kind: 'retry' },
-          { label: '让管家看看', kind: 'butler' },
+          { label: '问风怎么处理', kind: 'butler' },
           { label: '知道了', kind: 'dismiss' },
         ],
       });

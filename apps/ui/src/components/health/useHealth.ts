@@ -21,7 +21,7 @@ export function useHealthRun(): () => Promise<void> {
   return service?.run ?? noop;
 }
 
-/** 「让管家看看」填进输入框的话：没跑成说原因，有要处理的逐行列出来，不直接发。 */
+/** 「问风怎么处理」填进输入框的话：没跑成说原因，有要处理的逐行列出来，不直接发。 */
 export function askButlerText(state: HealthUiState): string {
   if (state.phase === 'failed') {
     return '帮我看看体检没跑成：' + (state.error === '' ? '原因不明' : state.error);
@@ -33,7 +33,7 @@ export function askButlerText(state: HealthUiState): string {
   return '帮我看看体检里这几项：\n' + rows.map((row) => '- ' + row.line).join('\n');
 }
 
-/** 顶栏浮层和管家对话里的体检卡共用：同一份状态、同一个重查和「让管家看看」。 */
+/** 顶栏浮层和管家对话里的体检卡共用：同一份状态、同一个重查和「问风怎么处理」。 */
 export function useHealthCard(): {
   readonly state: HealthUiState;
   readonly recheck: () => void;

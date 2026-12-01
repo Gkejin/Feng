@@ -73,7 +73,7 @@ export function RecoveryBanner({
       <div className="recovery-banner-actions">
         {view.kind === 'safe' && (
           <button type="button" className="link-btn" onClick={askButler}>
-            让管家看看
+            问风怎么处理
           </button>
         )}
         <button

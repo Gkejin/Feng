@@ -186,6 +186,13 @@ export function HealthCard({
   } else if (report !== null) {
     summary = summaryLine(report);
   }
+  // 没跑成或有要处理的才给「问风怎么处理」；没装的可选成员 toneOf 已经算成中性，不算问题。
+  const hasProblem =
+    state.phase === 'failed' ||
+    rows.some((row) => {
+      const tone = toneOf(row);
+      return tone === 'bad' || tone === 'warn';
+    });
   return (
     <section className="health-card" data-kind="health-card" aria-label="本地体检">
       <header className="health-head">
@@ -216,11 +223,10 @@ export function HealthCard({
         ) : null}
       </div>
       <footer className="health-footer">
+        {/* 原始输出和日志是给排查的人看的：收进「技术细节」，平时不摊在面上（挑刺第二轮第 5 条）。 */}
         <details className="health-raw" data-kind="health-raw">
-          <summary>看原始输出</summary>
+          <summary>技术细节</summary>
           <pre>{rawText(state)}</pre>
-        </details>
-        <span className="health-footer-actions">
           <button
             type="button"
             className="link-btn"
@@ -229,15 +235,19 @@ export function HealthCard({
           >
             打开日志文件夹
           </button>
-          <button
-            type="button"
-            className="link-btn"
-            data-kind="health-ask-butler"
-            onClick={onAskButler}
-          >
-            让管家看看
-          </button>
-        </span>
+        </details>
+        {hasProblem ? (
+          <span className="health-footer-actions">
+            <button
+              type="button"
+              className="link-btn"
+              data-kind="health-ask-butler"
+              onClick={onAskButler}
+            >
+              问风怎么处理
+            </button>
+          </span>
+        ) : null}
       </footer>
     </section>
   );

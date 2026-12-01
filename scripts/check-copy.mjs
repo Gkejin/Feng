@@ -81,6 +81,7 @@ export const RETIRED_NAMES = Object.freeze({
   旁问一句: '顺便问一句',
   网页版助手: '网页帮手',
   '接进 Magpie': '用 Magpie 换模型',
+  让管家看看: '问风怎么处理',
 });
 
 const ALIAS_LIST = /(aliases|keywords)\s*:\s*\[/;

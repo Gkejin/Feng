@@ -118,9 +118,9 @@ const UPDATE_FAILED: ErrorGuidance = guidance(
 );
 const UNKNOWN: ErrorGuidance = guidance(
   '操作没有完成',
-  '遇到暂时无法识别的错误，请重试；如果仍然失败，可以让管家看看。',
+  '遇到暂时无法识别的错误，请重试；如果仍然失败，可以问风怎么处理。',
   action('重试', 'retry'),
-  action('让管家看看', 'butler'),
+  action('问风怎么处理', 'butler'),
   action('知道了', 'dismiss'),
 );
 

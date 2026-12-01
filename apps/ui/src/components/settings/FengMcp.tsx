@@ -80,7 +80,7 @@ export function FengMcp({ highlighted }: { readonly highlighted: boolean }) {
         <p className="settings-field-description">
           {state.kind === 'failed'
             ? `现在读不到：${state.reason}`
-            : '打开的风才会用，改了从下一件任务起生效'}
+            : '开启后风才会用这些工具，从下一件任务起生效'}
         </p>
         {problem === '' ? null : (
           <p className="settings-field-error" role="alert">

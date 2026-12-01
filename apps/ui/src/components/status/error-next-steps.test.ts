@@ -19,7 +19,7 @@ describe('报错交给管家的摘要', () => {
     expect(text).toContain('已打码');
   });
 
-  it('分不出类的错误给「让管家看看」，额度用完给「换个模型」，不出查文档', () => {
+  it('分不出类的错误给「问风怎么处理」，额度用完给「换个模型」，不出查文档', () => {
     expect(explainError('something odd').actions.map((item) => item.kind)).toEqual([
       'retry',
       'butler',
