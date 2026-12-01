@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildDailyDiary, buildTaskReports } from '../../plugins/task-board/report.mjs';
 
 describe('任务统计与交接导出', () => {
-  it('执行时长不含等待，用量未上报不写成 0，改动清单只收通过任务', () => {
+  it('执行时长不含等待，用量未上报不写成 0，改动清单只收已完成任务', () => {
     const reports = buildTaskReports(
       {
         tasks: [
@@ -10,7 +10,7 @@ describe('任务统计与交接导出', () => {
             id: 't1',
             title: '改代码',
             status: 'accepted',
-            statusLabel: '通过',
+            statusLabel: '已完成',
             taskType: '开发',
             lastMemberId: 'feng',
             goal: '能跑',
@@ -42,7 +42,7 @@ describe('任务统计与交接导出', () => {
             id: 't2',
             title: '在查',
             status: 'claimed',
-            statusLabel: '在做',
+            statusLabel: '进行中',
             taskType: '调研',
             lastMemberId: 'marvis',
             goal: '查清',
@@ -82,7 +82,7 @@ describe('任务统计与交接导出', () => {
         tasks: [
           {
             title: '今天的活',
-            statusLabel: '通过',
+            statusLabel: '已完成',
             taskType: '开发',
             lastMemberId: 'feng',
             activeMs: 60000,
@@ -91,7 +91,7 @@ describe('任务统计与交接导出', () => {
           },
           {
             title: '昨天的活',
-            statusLabel: '通过',
+            statusLabel: '已完成',
             finishedAt: new Date(2026, 10, 28, 12).getTime(),
           },
         ],

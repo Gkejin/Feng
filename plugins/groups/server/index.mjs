@@ -2,6 +2,8 @@
 import {
   ACP_DRIVER_PLUGIN_ID,
   askHost,
+  DISPATCH_RULES_SERVICE,
+  DISPATCH_SERVICE,
   MEMORY_COMPOSE_SERVICE,
   PLUGIN_TARGET_FIELD,
   renderSessionMarkdown,
@@ -201,12 +203,68 @@ export default async function apply(ctx, resources) {
     });
   }
 
+  /** 运行时取别的插件的服务：先问 reflect，再回落到 ctx；取不到给 null。 */
+  function runtimeService(name) {
+    let service = undefined;
+    const reflect = ctx['reflect'];
+    if (isRecord(reflect) && typeof reflect['get'] === 'function') {
+      try {
+        service = reflect['get'](name);
+      } catch {
+        service = undefined;
+      }
+    }
+    if (service === undefined) {
+      try {
+        service = ctx[name];
+      } catch {
+        service = undefined;
+      }
+    }
+    return isRecord(service) ? service : null;
+  }
+
+  /** 派活插件的服务：给主会话成员的会话组装任务中心调度 MCP；没装、没开就是 null。 */
+  function taskMcpService() {
+    const service = runtimeService(DISPATCH_SERVICE);
+    return service !== null && typeof service['schedulerMcpServers'] === 'function'
+      ? service
+      : null;
+  }
+
+  /** 「分工规则」里设的主会话成员编号；规则服务取不到或没设就是空串。 */
+  function mainSessionMemberId() {
+    const service = runtimeService(DISPATCH_RULES_SERVICE);
+    if (service === null || typeof service['get'] !== 'function') return '';
+    try {
+      const rules = service['get']();
+      return isRecord(rules) ? str(rules['mainSession']) : '';
+    } catch {
+      return '';
+    }
+  }
+
+  /** 只有主会话成员带调度 MCP；服务不在、抛错或返回空都不带，群对话照旧。 */
+  function schedulerMcpServersFor(conversationId, memberId, sessionId) {
+    if (memberId === '' || memberId !== mainSessionMemberId()) return [];
+    const service = taskMcpService();
+    if (service === null) return [];
+    try {
+      const servers = service['schedulerMcpServers']({ memberId, sessionId, conversationId });
+      return Array.isArray(servers) ? servers : [];
+    } catch {
+      return [];
+    }
+  }
+
   /**
    * 一句话经 ACP 驱动交给成员：同一群会话里每个成员各一条成员会话，回复带着群会话号回来。
    * 分出去的会话里，成员头一回收到的话前面带上分出来之前的对话。
    */
   function promptMembers(conversationId, memberIds, text) {
     for (const memberId of memberIds) {
+      const sessionId = memberSessionKey(conversationId, memberId);
+      const schedulerServers = schedulerMcpServersFor(conversationId, memberId, sessionId);
       const afterRound = lastRound(state, conversationId, memberId);
       const said = withForkContext(state, conversationId, memberId, text, (id) =>
         memberLabelOf(state, id),
@@ -216,11 +274,12 @@ export default async function apply(ctx, resources) {
       // 能否动只由 driver 判断；暂停时它会把这条 prompt 按顺序存起来。
       emitAcp('prompt', {
         memberId,
-        sessionId: memberSessionKey(conversationId, memberId),
+        sessionId,
         conversationId,
         afterRound,
         text: said,
         ...(firstText === null ? {} : { firstText }),
+        ...(schedulerServers.length > 0 ? { mcpServers: schedulerServers } : {}),
       });
     }
   }

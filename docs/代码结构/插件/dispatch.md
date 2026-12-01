@@ -13,7 +13,7 @@
 | 名称 | 主脑派活后端 |
 | 后端入口 | `server/index.mjs` |
 | 前端入口 | `client/index.mjs` |
-| 提供的服务 | 无 |
+| 提供的服务 | `service` |
 | 要用的服务 | `member-registry:registry`、`settings:service`、`dispatch:schedules-store`、`worktrees:store` |
 | 权限 | 无 |
 | 插槽 | 无 |

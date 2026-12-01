@@ -1,10 +1,10 @@
 /**
  * 任务中心的状态机：纯函数，不碰文件、不起进程。插件层负责存盘、发事件、接派活和工作副本。
  * 调度拆活、辅助蜂群一次领一件、交了验收过才算完；
- * 只有调度能改任务，辅助蜂群只能领、续、交、报卡住；同一批文件同时只有一件在做。
+ * 只有调度能改任务，辅助蜂群只能领、续、交、报遇到问题；同一批文件同时只有一件在做。
  */
 
-/** 状态：待领、在做、已交（等验收）、通过、卡住、待重排、失联、作废。 */
+/** 状态：待接手、进行中、待验收、已完成、遇到问题、待重新安排、无响应、已取消。 */
 export const STATUS = Object.freeze({
   open: 'open',
   claimed: 'claimed',
@@ -17,32 +17,32 @@ export const STATUS = Object.freeze({
 });
 
 export const STATUS_LABELS = Object.freeze({
-  open: '待领',
-  claimed: '在做',
-  submitted: '已交',
-  accepted: '通过',
-  stuck: '卡住',
-  replan: '待重排',
-  lost: '失联',
-  cancelled: '作废',
+  open: '待接手',
+  claimed: '进行中',
+  submitted: '待验收',
+  accepted: '已完成',
+  stuck: '遇到问题',
+  replan: '待重新安排',
+  lost: '无响应',
+  cancelled: '已取消',
 });
 
-/** 领到以后多久没续就算失联：续租由辅助蜂群的任何一次调用、或派活看到会话还在跑时自动做。 */
+/** 领到以后多久没续就算无响应：续租由辅助蜂群的任何一次调用、或派活看到会话还在跑时自动做。 */
 export const LEASE_MS = 30 * 60_000;
-/** 主会话自己接的活多久没报进展算失联：它一轮常做一两个小时，比成员宽；到点没报，界面上看得出没人在管了。 */
+/** 主会话自己接的活多久没报进展算无响应：它一轮常做一两个小时，比成员宽；到点没报，界面上看得出没人在管了。 */
 export const SELF_LEASE_MS = 4 * 60 * 60_000;
 /** 验收不过几次就不再退回原人，等调度换人或拆细（用户 2026-11-28 定的特殊情况表：两次）。 */
 export const MAX_REJECTS = 2;
 /** 会话起不来、没登录、额度用完、中途崩这类失败，换人换模型重试几次后等调度重排。 */
 export const MAX_SESSION_FAILURES = 3;
-/** 调度（群里的主脑）多久没动静就在界面上标「主脑不在」：在做的照做，交了的排着等它回来验。 */
+/** 调度（群里的主脑）多久没动静就在界面上标「主脑不在」：进行中的照做，待验收的排着等它回来验。 */
 export const SCHEDULER_AWAY_MS = 30 * 60_000;
 
 import { resolve } from 'node:path';
 import { diffText, safeRelativePath } from '@feng/contracts';
 
 const FINAL = new Set([STATUS.accepted, STATUS.cancelled]);
-/** 占着写范围的状态：在做和已交等验收的都占着，验收过了或退回放开前别人不能改同一批文件。 */
+/** 占着写范围的状态：进行中和待验收的都占着，验收过了或退回放开前别人不能改同一批文件。 */
 const HOLDING = new Set([STATUS.claimed, STATUS.submitted]);
 const EDITABLE_FIELDS = [
   'title',
@@ -419,11 +419,11 @@ export function edit(center, actor, input, now) {
   const cycle = checkDependsOn(center, next);
   if (cycle !== '') return fail(cycle);
   if (HOLDING.has(task.status) && next.claim !== null) {
-    // 别人正在做：新范围撞上别的在做的活就不让改，免得两个人改同一批文件。
+    // 别人正在做：新范围撞上别的进行中的活就不让改，免得两个人改同一批文件。
     const clash = [...center.tasks.values()].find(
       (other) => other.id !== task.id && HOLDING.has(other.status) && scopesOverlap(next, other),
     );
-    if (clash !== undefined) return fail(`改后的写范围和在做的「${clash.title}」撞了`);
+    if (clash !== undefined) return fail(`改后的写范围在进行中的「${clash.title}」撞了`);
   }
   Object.assign(task, next, {
     version: task.version + 1,
@@ -535,7 +535,7 @@ function sortedOpen(center) {
 }
 
 /**
- * 刚通过的这件之后，哪件接着在同一个会话里做：排在它后面（依赖它）、轮得到这个成员、调度没要新会话。
+ * 刚验收完的这件之后，哪件接着在同一个会话里做：排在它后面（依赖它）、轮得到这个成员、调度没要新会话。
  * 「接着」（continue）一律接；「看情况」（auto）要同一个仓库、都只读或写同一批文件，上下文缓存才用得上。
  */
 export function followUpOf(center, taskId, memberId) {
@@ -615,7 +615,7 @@ export function claim(center, actor, input, now) {
 }
 
 /**
- * 主会话（Claude、Antigravity 这类直接和用户对话的）自己接下一件：标成「在做」并写明是谁，
+ * 主会话（Claude、Antigravity 这类直接和用户对话的）自己接下一件：标成「进行中」并写明是谁，
  * 别的成员就领不到它，也领不到写范围撞上的活；再调一次就是报一声进展、续上。
  * 用户 2026-12-02：「以后所有AI做任务都要跟着任务中心来，并且要有及时跟进每个任务的状态，免得不同AI执行的时候产生冲突或造成误导。」
  * 暂停只挡成员自动领，不挡主会话自己做。做完用 accept 带 note 打勾，做不下去用 reassign 放回队里。
@@ -719,7 +719,7 @@ function closeSegment(task, now) {
 }
 
 /**
- * 派活把在做的放回队里，不算谁失败：会话不在了（应用重启过、会话被关）、接着做没接上。
+ * 派活把进行中的放回队里，不算谁失败：会话不在了（应用重启过、会话被关）、接着做没接上。
  * 退回次数照留，下一个领到的人从任务卡里看得到上次没过的原因。
  */
 export function requeue(center, actor, input, now) {
@@ -827,7 +827,7 @@ export function submit(center, actor, input, now) {
       delivery.error ??
       (task.readOnly
         ? `这件只读，却改了 ${outside.join('、')}。改回去再交`
-        : `改了写范围以外的文件：${outside.join('、')}。改回去再交，确实要改就报卡住让调度改范围`);
+        : `改了写范围以外的文件：${outside.join('、')}。改回去再交，确实要改就报遇到问题让调度改范围`);
     task.updatedAt = now;
     return {
       ...done(task, [event(task.id, actor, 'returned_scope', reason, now)]),
@@ -860,14 +860,14 @@ export function stuck(center, actor, input, now) {
   const found = claimedBy(center, actor, input);
   if (found.error) return fail(found.error);
   const reason = str(found.record.reason);
-  if (reason === '') return fail('报卡住要写卡在哪');
+  if (reason === '') return fail('报遇到问题要写卡在哪');
   const { task } = found;
   closeSegment(task, now);
   task.status = STATUS.stuck;
   task.stuckReason = reason;
   task.claim = null;
   task.updatedAt = now;
-  return done(task, [event(task.id, actor, 'stuck', `卡住：${reason}`, now)]);
+  return done(task, [event(task.id, actor, 'stuck', `遇到问题：${reason}`, now)]);
 }
 
 /** 上级任务的下级都通过了，上级跟着通过。 */
@@ -910,7 +910,7 @@ export function accept(center, actor, input, now) {
     );
   }
   // 主会话自己做完、没经过成员领和交的（包括只用来记事的上级任务），写明在哪做的就能直接打勾；
-  // 不然任务中心一直挂着「待领」，用户看到的和实际做到哪对不上（用户 2026-12-02 要求根治）。
+  // 不然任务中心一直挂着「待接手」，用户看到的和实际做到哪对不上（用户 2026-12-02 要求根治）。
   const selfHeld =
     task.status === STATUS.open || (task.status === STATUS.claimed && task.claim?.bySelf === true);
   const doneBySelf = selfHeld && str(record.note) !== '';
@@ -985,7 +985,7 @@ export function reject(center, actor, input, now) {
 }
 
 /**
- * 并回去的结果，由派活记：并成了排在后面的才开工；没并成留在通过里、标「改动没并回去」，
+ * 并回去的结果，由派活记：并成了排在后面的才开工；没并成留在已完成里、标「改动没并回去」，
  * 冲突在工作副本里解决后，主脑再验收一次就再并一次。
  */
 export function mergeDone(center, actor, input, now) {
@@ -1013,7 +1013,7 @@ export function mergeDone(center, actor, input, now) {
   ]);
 }
 
-/** 卡住、待重排、失联的放回队里，可以点名换给谁；换人从头算退回次数，点名的人在这件上的失败记录清掉。 */
+/** 遇到问题、待重新安排、无响应的放回队里，可以点名换给谁；换人从头算退回次数，点名的人在这件上的失败记录清掉。 */
 export function reassign(center, actor, input, now) {
   const denied = checkRole(center, actor, ['scheduler']);
   if (denied !== '') return fail(denied);
@@ -1120,7 +1120,7 @@ export function recordUsage(center, actor, input, now) {
   return done(task, []);
 }
 
-/** 到点没续租的标失联，放开文件占用，等调度定放回还是换人。 */
+/** 到点没续租的标无响应，放开文件占用，等调度定放回还是换人。 */
 export function sweep(center, now) {
   const changed = [];
   const events = [];
@@ -1140,7 +1140,7 @@ export function sweep(center, now) {
         task.id,
         { role: 'system' },
         'lost',
-        `${task.lastMemberId} ${lease / 60_000} 分钟没动静，标失联、放开文件`,
+        `${task.lastMemberId} ${lease / 60_000} 分钟没动静，标无响应、放开文件`,
         now,
       ),
     );
@@ -1161,7 +1161,7 @@ export function setPaused(center, actor, paused, now) {
         '',
         actor,
         paused ? 'paused' : 'resumed',
-        paused ? '暂停：在做的停在原地，不再领新的' : '接着领活',
+        paused ? '暂停：进行中的停在原地，不再领新的' : '接着领活',
         now,
       ),
     ],
@@ -1197,7 +1197,7 @@ export function taskCard(task) {
   lines.push(
     task.readOnly
       ? '只读：不改任何文件'
-      : `只改这些文件或目录：${task.writeScope.join('、')}；别的文件不碰，确实要改就报卡住`,
+      : `只改这些文件或目录：${task.writeScope.join('、')}；别的文件不碰，确实要改就报遇到问题`,
   );
   lines.push('步骤：', ...task.steps.map((step, index) => `${index + 1}. ${step}`));
   lines.push(`怎么验：${task.verify}`);

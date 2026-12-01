@@ -85,7 +85,7 @@ test('任务中心：发布后派给成员，说完自动交，调度验收通�
     // 页面宽 1280 起三栏并排；窗口 1280 时页面不到 1280，右栏收进抽屉，所以拉到 1440。
     await setWindowWidth(electronApp, 1440);
     const region = board(page);
-    await expect(region.getByText('已交')).toBeVisible();
+    await expect(region.getByText('待验收')).toBeVisible();
     await expect(region.getByText('看一眼说明')).toBeVisible();
 
     await schedule(electronApp, 'accept', { taskId: task?.id, note: '看过了' });
@@ -170,7 +170,7 @@ test('任务中心：通过后排在后面的那件接着在同一个对话里�
   }
 });
 
-test('任务中心审查截图：分组、在等前面、已交、作废、暂停、点开详情', async () => {
+test('任务中心审查截图：分组、在等前面、待验收、已取消、暂停、点开详情', async () => {
   test.skip(!capturing('S27'), '只在拍审查截图时跑：CAPTURE_UI_SHOTS 写 S27');
   test.setTimeout(240_000);
   const { electronApp, page } = await launchApp();

@@ -187,6 +187,141 @@ export default async function apply(ctx, resources) {
       }
     }
   }
+
+  /**
+   * 经 dispatch_task 派出的活同时记进任务中心（旧任务队列那件照发）。
+   * 任务中心只有调度能改任务，所以这几笔用调度身份记：发布、标成在做、做完验收、失败作废。
+   * sessionId 到任务中心那件的对照留着，成员那一轮出了结果照着改它。
+   */
+  const SCHEDULER_ACTOR = Object.freeze({ role: 'scheduler' });
+  const DISPATCHER_ACTOR = Object.freeze({ role: 'dispatcher' });
+  const centerMirror = new Map();
+  /** 续租最多一分钟一次：和任务中心派活那边一样，不每拍都写盘。 */
+  const MIRROR_RENEW_EVERY_MS = 60_000;
+
+  /** 任务中心服务：热重载后取到的是新登记的那份，没起来就是 null。 */
+  function centerOf() {
+    try {
+      const reflect = ctx['reflect'];
+      const center =
+        isRecord(reflect) && typeof reflect['get'] === 'function'
+          ? reflect['get'](TASK_CENTER_SERVICE)
+          : ctx[TASK_CENTER_SERVICE];
+      return isRecord(center) ? center : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** 派活命令里写了改哪些文件就照写；没写就按整个仓库记，不猜。 */
+  function centerWriteScope(record, readOnly) {
+    if (readOnly) return [];
+    const scope = Array.isArray(record['writeScope'])
+      ? record['writeScope'].filter((item) => typeof item === 'string' && item !== '')
+      : [];
+    return scope.length > 0 ? scope : ['*'];
+  }
+
+  /** 发旧队列的同时往任务中心发布一件，记清标题、派给谁、只读还是改文件。 */
+  function publishToCenter(record, taskId, sessionId, memberId) {
+    const center = centerOf();
+    if (center === null || typeof center['publish'] !== 'function') return null;
+    const title = str(record['title'], '未命名任务');
+    const text = str(record['text']);
+    const readOnly = record['readOnly'] === true;
+    const published = center['publish'](SCHEDULER_ACTOR, {
+      id: taskId,
+      title,
+      goal: text === '' ? title : text,
+      readOnly,
+      writeScope: centerWriteScope(record, readOnly),
+      steps: [`按派活说明做（说明在旧任务队列那件 ${taskId} 里）`],
+      verify: '成员做完由派活按会话结果记验收',
+      pinnedMember: memberId,
+      taskType: '派活',
+      notes: `经 dispatch_task 派出；同一件也记在旧任务队列里（${taskId}）`,
+    });
+    if (published?.ok !== true) {
+      emitNotice('task_center', `任务中心没记上「${title}」：${str(published?.error, '没回应')}`);
+      return null;
+    }
+    const mirror = { taskId, memberId, title, doing: false, renewedAt: 0 };
+    centerMirror.set(sessionId, mirror);
+    return mirror;
+  }
+
+  /** 派出去就标成在做：任务中心别再把这件当待领的活派一遍（同一件活起两个会话白花钱）。 */
+  function markCenterDoing(mirror) {
+    const center = centerOf();
+    if (center === null || typeof center['startBySelf'] !== 'function') return;
+    const started = center['startBySelf'](SCHEDULER_ACTOR, {
+      taskId: mirror.taskId,
+      who: mirror.memberId,
+      note: `经 dispatch_task 派出，${memberLabel(mirror.memberId)} 在做`,
+    });
+    mirror.doing = started?.ok === true;
+  }
+
+  /** 没标成在做的接着标，在做着的续上租，别让任务中心把还在跑的那件当成失联。 */
+  function syncCenterMirrors() {
+    const center = centerOf();
+    if (center === null) return;
+    const now = Date.now();
+    for (const [sessionId, mirror] of centerMirror) {
+      if (!mirror.doing) {
+        markCenterDoing(mirror);
+        continue;
+      }
+      // 会话已经关了：不再续租，让任务中心照常把它当无响应，别一直挂着「在做」。
+      if (state.runningSessions.find((item) => item.sessionId === sessionId)?.status === 'closed') {
+        continue;
+      }
+      if (now - mirror.renewedAt < MIRROR_RENEW_EVERY_MS) continue;
+      center['renew']?.(DISPATCHER_ACTOR, { taskId: mirror.taskId, memberId: mirror.memberId });
+      mirror.renewedAt = now;
+    }
+  }
+
+  /** 成员那一轮出了结果：任务中心那件跟着变——做完验收带说明，失败作废带原因。 */
+  function followCenterMirror(payload) {
+    const record = isRecord(payload) ? payload : {};
+    const sessionId = str(record['sessionId']);
+    const mirror = centerMirror.get(sessionId);
+    if (mirror === undefined) return;
+    const reason = str(record['reason']);
+    // 等用户批准、等回答：会话还在，不动作。
+    if (reason !== 'completed' && reason !== 'aborted') return;
+    const center = centerOf();
+    if (center === null) return;
+    centerMirror.delete(sessionId);
+    if (reason === 'completed') {
+      const accepted = center['accept']?.(SCHEDULER_ACTOR, {
+        taskId: mirror.taskId,
+        note: `成员做完，按会话结果验收（经 dispatch_task 派出）：${mirror.title}`,
+      });
+      if (accepted?.ok !== true) {
+        emitNotice(
+          'task_center',
+          `任务中心没记上「${mirror.title}」验收：${str(accepted?.error, '没回应')}`,
+        );
+      }
+      return;
+    }
+    const detail = [str(record['title']), str(record['body'])]
+      .filter((item) => item !== '')
+      .join('：');
+    const cancelled = center['cancel']?.(SCHEDULER_ACTOR, {
+      taskId: mirror.taskId,
+      reason: detail === '' ? '会话中断，没交回结果' : detail,
+    });
+    if (cancelled?.ok !== true) {
+      emitNotice(
+        'task_center',
+        `任务中心没记上「${mirror.title}」作废：${str(cancelled?.error, '没回应')}`,
+      );
+    }
+  }
+
   const settings = ctx['settings:service'];
   // 每次用时再取：注册表插件热重载后拿到的是新登记的那份。
   const registry = () => ctx[MEMBER_REGISTRY_SERVICE] ?? null;
@@ -1235,6 +1370,15 @@ export default async function apply(ctx, resources) {
         status: 'failed',
         failureReason,
       });
+      // 没派成也在任务中心记一件再作废：看得见「这件派过、没派出去、为什么」。
+      const failedMirror = publishToCenter(record, taskId, sessionId, requestedMemberId);
+      if (failedMirror !== null) {
+        centerMirror.delete(sessionId);
+        centerOf()?.['cancel']?.(SCHEDULER_ACTOR, {
+          taskId: failedMirror.taskId,
+          reason: failureReason,
+        });
+      }
       emitNotice('dispatch_rules_blocked', failureReason);
       emitState();
       return;
@@ -1304,6 +1448,9 @@ export default async function apply(ctx, resources) {
       text,
       createdAt: Date.now(),
     });
+    // 旧队列照发，同时也往任务中心记一件，成员做完或失败时它跟着变。
+    const centerMirrorOfTask = publishToCenter(record, taskId, sessionId, plannedMemberId);
+    if (centerMirrorOfTask !== null) markCenterDoing(centerMirrorOfTask);
     emitTaskBoard('staticContext', { taskId, sessionId });
     emitTaskBoard('dynamicContext', { taskId, sessionId, text: `派活前取动态层：${taskId}` });
     if (decisionInput !== undefined) {
@@ -1724,6 +1871,7 @@ export default async function apply(ctx, resources) {
     )) {
       drainDeferred(memberId);
     }
+    syncCenterMirrors();
     runCenter(() => centerDispatcher.tick());
   }, 30_000);
   // 定时派活单独走递归 setTimeout，同样走基座登记、卸载收回；装载完先排第一拍。
@@ -1999,6 +2147,7 @@ export default async function apply(ctx, resources) {
       centerDispatcher.onUpdate(payload);
     });
     const stopMemberAttention = ctx.on('member/attention', (payload) => {
+      followCenterMirror(payload);
       runCenter(() => centerDispatcher.onAttention(payload));
     });
 

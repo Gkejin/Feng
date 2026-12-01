@@ -9,7 +9,9 @@
     "title": "主脑派活后端",
     "server": "server/index.mjs",
     "client": "client/index.mjs",
-    "provides": [],
+    "provides": [
+      "service"
+    ],
     "requires": [
       "member-registry:registry",
       "settings:service",
