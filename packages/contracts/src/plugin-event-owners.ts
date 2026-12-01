@@ -18,6 +18,7 @@ export const PLUGIN_EVENT_OWNERS: Readonly<Record<string, string>> = {
   'worktrees/state': 'worktrees',
   'ui-frame/templates': 'ui-frame',
   'ui-frame/overall-status': 'ui-frame',
+  'gemini-bridge/state': 'gemini-bridge',
 };
 
 /**
@@ -51,6 +52,8 @@ export const BASE_PLUGIN_EVENT_OWNERS: Readonly<Record<string, readonly string[]
   'session-cleanup/state': ['session-cleanup'],
   // 管家群里的风经 MCP 调管家的工具，结果在管家的状态里；MCP 连的是基座，所以基座得广播它。
   'butler/state': ['butler'],
+  // 任务中心 MCP 的 Gemini 命令由外壳转给插件，回执状态经基座广播给外壳认领。
+  'gemini-bridge/state': ['gemini-bridge'],
   'ui-frame/templates': ['ui-frame'],
   'ui-frame/overall-status': ['ui-frame'],
   'member/update': ['acp-driver', 'member-marvis'],

@@ -174,6 +174,7 @@ import {
   writeFile as writeFileAsync,
 } from 'node:fs/promises';
 import { handleKnowledgeMcp, type KnowledgeMcpDeps } from './src/knowledge-mcp';
+import { handleGeminiMcp } from './src/gemini-mcp';
 import { createTaskDeliveryFileValidator } from './src/task-delivery-files';
 import { createButlerSecretPushClient } from './src/butler-secret-push';
 import { shellSafeStorage } from './src/safe-storage';
@@ -3077,6 +3078,11 @@ async function start(): Promise<void> {
     },
     {
       knowledge: (command) => handleKnowledgeMcp(command, knowledgeMcpDeps),
+      gemini: (command) =>
+        handleGeminiMcp(command, (c) => {
+          if (baseEvents === null) throw new Error('风的后台服务还没连上，任务清单暂时不可用');
+          return baseEvents.sendCommandWithState(c, 30_000);
+        }),
     },
   );
   // S26 预览窗格：本机文件走 preview://，只在这个会话里解得开；权限请求一律拒。
