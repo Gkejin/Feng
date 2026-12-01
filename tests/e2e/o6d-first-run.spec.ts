@@ -60,10 +60,14 @@ test('O6d 首次启动各状态截图', async () => {
   const scratch: string[] = [];
   try {
     const first = await firstOpen();
-    // 先说话、再贴体检卡：等卡上查完再拍，拍到的是人真会看到的那一屏，不是「还没查」
-    await expect(first.page.locator('[data-entry="app"] .health-head-meta')).toContainText('查完', {
-      timeout: 60_000,
-    });
+    // 先说话、再贴体检卡：等查完再拍，拍到的是人真会看到的那一屏，不是「还没查」。
+    // 查完没要管的会收成一行「可以干活」，有要管的整张卡写「查完」，两种都算查完了。
+    await expect(first.page.locator('[data-entry="app"] [data-kind="health"]')).toContainText(
+      /查完|可以干活/u,
+      {
+        timeout: 60_000,
+      },
+    );
     // 「我的」是空的：第一屏上面盖着「接上你的记忆」。拍下这一屏，再选空白的，后面几次打开就不再问。
     const choice = first.page.getByTestId('memory-home-choice');
     await expect(choice).toBeVisible();

@@ -996,7 +996,7 @@
 | `HealthCard` | 转出 | 从 ../components/health/HealthCard |
 | `HealthSettingsSection、HealthStatus` | 转出 | 从 ../components/health/HealthStatus |
 | `useHealthCard` | 转出 | 从 ../components/health/useHealth |
-| `acceptProgress、acceptReport、beginCheck、createHealthStore、failCheck` | 转出 | 从 ../components/health/store |
+| `acceptProgress、acceptReport、beginCheck、createHealthStore、failCheck、onlyNotInstalled、summaryLine` | 转出 | 从 ../components/health/store |
 | `HostCommandUnavailableError` | 转出 | 从 ./contracts/dispatch |
 | `asDict、count、list、text、Dict` | 转出 | 从 ./kit/read |
 | `createStore、useStore、StoreApi` | 转出 | 从 ./kit/store |

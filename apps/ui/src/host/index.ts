@@ -95,6 +95,8 @@ export {
   beginCheck,
   createHealthStore,
   failCheck,
+  onlyNotInstalled,
+  summaryLine,
 } from '../components/health/store';
 export { HostCommandUnavailableError } from './contracts/dispatch';
 export { asDict, count, list, text, type Dict } from './kit/read';

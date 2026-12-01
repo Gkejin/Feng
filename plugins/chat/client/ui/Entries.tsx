@@ -5,6 +5,8 @@ import {
   count,
   elapsed,
   HealthCard,
+  onlyNotInstalled,
+  summaryLine,
   Icon,
   list,
   Markdown,
@@ -275,9 +277,30 @@ export function AppRow({ entry }: { readonly entry: AppEntry }) {
   );
 }
 
-/** 第一次打开时贴在应用那句话下面的体检卡：跟顶栏「体检」同一份结果，查完一行填一行。 */
+/**
+ * 第一次打开时贴在应用那句话下面的体检卡：跟设置页「体检」同一份结果，查完一行填一行。
+ * 查完没有要人管的，收成一行「检查过了」，点开才看明细（挑刺第二轮第 8 条：整张卡占掉大半屏）。
+ */
 function AppHealthCard() {
   const { state, recheck, askButler } = useHealthCard();
+  const [open, setOpen] = useState(false);
+  const report = state.report;
+  const quiet =
+    state.phase === 'ready' &&
+    report?.rows.every((row) => row.status !== '有问题' || onlyNotInstalled(row)) === true;
+  if (quiet && report !== null && !open) {
+    return (
+      <div className="app-health-card is-folded" data-kind="health">
+        <span className="app-health-line">
+          <Icon name="circleCheck" small />
+          {summaryLine(report)}
+        </span>
+        <button type="button" className="link-btn" onClick={() => setOpen(true)}>
+          看检查明细
+        </button>
+      </div>
+    );
+  }
   return (
     <div className="app-health-card" data-kind="health">
       <HealthCard state={state} onRecheck={recheck} onAskButler={askButler} />
