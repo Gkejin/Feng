@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -131,6 +131,8 @@ async function applyPlugin(pluginDir = PLUGIN_DIR): Promise<Applied> {
   const mod = (await import('../../plugins/gemini-bridge/server/index.mjs')) as BridgeModule;
   const provided = new Map<string, unknown>();
   const resources = {
+    // 基座下发插件目录：引导文件的位置按它算，不按服务端文件所在位置算。
+    pluginDir,
     provide(name: string, value: unknown) {
       provided.set(name, value);
       return { dispose: () => undefined };
@@ -285,10 +287,13 @@ describe('Gemini 桥接插件后端：连接与配对', () => {
   });
 
   it('引导文件写不出去时状态里报出来，不静默吞掉', async () => {
-    // pluginDir 指到临时目录：引导文件落在 scope 外，ctx.fs 越界拒写。
-    const foreignRoot = mkdtempSync(join(tmpdir(), 'gemini-bridge-foreign-'));
-    tempDirs.push(foreignRoot);
-    const { service } = await applyPlugin(join(foreignRoot, 'plugin'));
+    // 插件目录里的 extension 被一个同名文件占住：建不出 extension/src，写盘必然失败。
+    const blockedRoot = mkdtempSync(join(tmpdir(), 'gemini-bridge-blocked-'));
+    tempDirs.push(blockedRoot);
+    const pluginDir = join(blockedRoot, 'plugin');
+    mkdirSync(pluginDir, { recursive: true });
+    writeFileSync(join(pluginDir, 'extension'), '占位');
+    const { service } = await applyPlugin(pluginDir);
     const deadline = Date.now() + 5000;
     let failed = service.status().bootstrapError;
     while (failed === undefined) {
@@ -492,7 +497,7 @@ describe('Gemini 桥接插件后端：接外壳命令', () => {
       requestId: 'req-bad',
       op: '不知道',
       ok: false,
-      error: expect.stringContaining('不认识的命令'),
+      error: expect.stringContaining('不认识的命令') as unknown,
     });
   });
 });
@@ -663,5 +668,62 @@ describe('Gemini 桥接插件后端：设置页连接状态', () => {
       connection: 'disconnected',
       problem: 'not-logged-in',
     });
+  });
+});
+
+/** 引导文件位置的计算结果：目录、文件，以及是否已经不在插件目录下。 */
+interface BootstrapPaths {
+  readonly dir: string;
+  readonly file: string;
+  readonly outsidePluginDir: boolean;
+}
+
+/** 只调路径计算函数：打包版那条路不能真去写 asar。 */
+async function bootstrapPathsOf(pluginDir: string): Promise<BootstrapPaths> {
+  const mod = (await import('../../plugins/gemini-bridge/server/index.mjs')) as {
+    bootstrapPaths: (dir: string) => BootstrapPaths;
+  };
+  return mod.bootstrapPaths(pluginDir);
+}
+
+describe('Gemini 桥接插件后端：引导文件位置', () => {
+  it('普通插件目录：写在 <pluginDir>/extension/src/bootstrap.js', async () => {
+    const paths = await bootstrapPathsOf(PLUGIN_DIR);
+    expect(paths.dir).toBe(join(PLUGIN_DIR, 'extension', 'src'));
+    expect(paths.file).toBe(BOOTSTRAP_FILE);
+    // 就在插件目录下，够得着 ctx.fs 的默认可写范围，不用额外放行。
+    expect(paths.outsidePluginDir).toBe(false);
+
+    // 真跑一遍：引导文件确实落在算出来的这个位置。
+    await applyPlugin();
+    await waitForBootstrap();
+    expect(existsSync(BOOTSTRAP_FILE)).toBe(true);
+  });
+
+  it('插件目录里有 app.asar 这一段：算到 app.asar.unpacked 下面', async () => {
+    const packedDir = join('/程序', 'resources', 'app.asar', 'plugins', 'gemini-bridge');
+    const paths = await bootstrapPathsOf(packedDir);
+    expect(paths.dir).toBe(
+      join(
+        '/程序',
+        'resources',
+        'app.asar.unpacked',
+        'plugins',
+        'gemini-bridge',
+        'extension',
+        'src',
+      ),
+    );
+    expect(paths.file).toBe(join(paths.dir, 'bootstrap.js'));
+    // 换到 asar 外面就不在插件目录下了，调用处据此把目录加进 ctx.fs 的允许范围。
+    expect(paths.outsidePluginDir).toBe(true);
+
+    // 已经是 .unpacked 的不再换第二遍；名字里只是带 app.asar 的普通目录也不动。
+    const alreadyUnpacked = join('/程序', 'resources', 'app.asar.unpacked', 'p');
+    expect((await bootstrapPathsOf(alreadyUnpacked)).dir).toBe(
+      join(alreadyUnpacked, 'extension', 'src'),
+    );
+    const lookalike = join('/程序', 'my-app.asar', 'p');
+    expect((await bootstrapPathsOf(lookalike)).dir).toBe(join(lookalike, 'extension', 'src'));
   });
 });

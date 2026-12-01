@@ -7,8 +7,7 @@
 import { Buffer } from 'node:buffer';
 import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { WebSocketServer } from 'ws';
 
 export const GEMINI_BRIDGE_PATH = '/gemini-bridge';
@@ -26,8 +25,24 @@ const PLUGIN_ID = 'gemini-bridge';
 /** 「连上过」标记落在插件私有数据目录；相对路径由 ctx.fs 按 dataDir 解析。 */
 export const CONNECTED_FILE = 'gemini-bridge-connected.json';
 
-const BOOTSTRAP_FILE = fileURLToPath(new URL('../extension/src/bootstrap.js', import.meta.url));
-const BOOTSTRAP_DIR = dirname(BOOTSTRAP_FILE);
+/** 打包版里 app.asar 是归档文件，Chrome 读不了它，扩展的真实位置在同名的 .unpacked 目录。 */
+const ASAR_SEGMENT_IN_PATH = /([\\/])app\.asar(?=[\\/]|$)/i;
+
+/** 路径里有 app.asar 这一段（前后是路径分隔符）就换成 app.asar.unpacked，其余原样。 */
+export function unpackAsarPath(target) {
+  return target.replace(ASAR_SEGMENT_IN_PATH, '$1app.asar.unpacked');
+}
+
+/**
+ * 引导文件目录与文件：由基座下发的插件目录拼 extension/src，不按服务端文件位置算——
+ * 打包版服务端是 build/bundle 里的单文件，落在 app.asar 里面，Chrome 加载的扩展在 asar 外面。
+ */
+export function bootstrapPaths(pluginDir) {
+  const pluginSrc = join(pluginDir, 'extension', 'src');
+  const dir = unpackAsarPath(pluginSrc);
+  // 换到 asar 外面后已经不在插件目录下，写盘前要把这个目录加进 ctx.fs 的允许范围。
+  return { dir, file: join(dir, 'bootstrap.js'), outsidePluginDir: dir !== pluginSrc };
+}
 
 /** 恒定时间比较口令；长度不等直接不等，口令本身是定长的。 */
 function tokenEquals(input, expected) {
@@ -57,8 +72,16 @@ function readFrame(data) {
 
 export default function apply(ctx, resources) {
   const token = randomBytes(TOKEN_BYTES).toString('hex');
-  // 引导文件落在插件自己的目录里，写盘一律走基座下发的 ctx.fs，不直接碰 fs。
-  const bootstrapFs = ctx.fs();
+  // 插件目录由基座下发；没有就定不出引导文件位置，明说，不猜。
+  if (!isRecord(resources) || typeof resources['pluginDir'] !== 'string') {
+    throw new Error('gemini-bridge：resources 里没有 pluginDir，定不出扩展引导文件的位置');
+  }
+  const bootstrapFiles = bootstrapPaths(resources['pluginDir']);
+  // 引导文件落在插件自己的目录里，写盘一律走基座下发的 ctx.fs，不直接碰 fs；
+  // 打包版换到 asar 外面后已超出默认可写范围，按 ctx.fs(scope) 的 allow 把那个目录加进去。
+  const bootstrapFs = ctx.fs(
+    bootstrapFiles.outsidePluginDir ? { allow: [bootstrapFiles.dir] } : undefined,
+  );
 
   // 引导文件写不出去扩展就连不上：记下原因，在状态里明说，不静默吞掉。
   let bootstrapError = '';
@@ -363,8 +386,8 @@ export default function apply(ctx, resources) {
       token +
       "' };";
     try {
-      await bootstrapFs.mkdir(BOOTSTRAP_DIR, { recursive: true });
-      await bootstrapFs.writeText(BOOTSTRAP_FILE, bootstrap);
+      await bootstrapFs.mkdir(bootstrapFiles.dir, { recursive: true });
+      await bootstrapFs.writeText(bootstrapFiles.file, bootstrap);
     } catch (error) {
       bootstrapError = error instanceof Error ? error.message : String(error);
     }
