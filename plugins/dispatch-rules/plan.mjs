@@ -138,7 +138,7 @@ function normalizeMainSession(raw, members, skipped) {
   recordSkipped(
     skipped,
     'mainSession',
-    `主会话 ${shown || '（空）'} 不是成员编号也不是 butler，已使用默认值 ${MAIN_SESSION_FALLBACK}`,
+    `主助手 ${shown || '（空）'} 不是成员编号也不是 butler，已使用默认值 ${MAIN_SESSION_FALLBACK}`,
   );
   return MAIN_SESSION_FALLBACK;
 }
@@ -558,7 +558,7 @@ export function planDispatch(rules, request, running) {
         reasons.push(
           '主力 ' +
             unavailableMain +
-            ' 没装，归主会话 ' +
+            ' 没装，归主助手 ' +
             (normalized.mainSession === MAIN_SESSION_FALLBACK ? '风的管家' : memberId),
         );
       } else if (prefer.length === 0 && matched.exclusive) {

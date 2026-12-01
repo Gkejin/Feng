@@ -206,7 +206,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
     const text = `# ${node.title}\n\n来源：${node.path}\n\n${node.text.slice(0, 4000)}`;
     try {
       await navigator.clipboard.writeText(text);
-      setNotice('任务卡已复制，粘贴到主会话即可发布');
+      setNotice('任务卡已复制，粘贴发给主助手即可发布');
     } catch {
       setNotice('复制失败，请手动选择笔记正文');
     }

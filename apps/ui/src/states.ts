@@ -54,7 +54,7 @@ export function emptyState(kind: EmptyKind, keyword = ''): EmptyView {
     case 'no-tasks':
       return {
         reason: '这个群还没有任务',
-        expectation: '要几步配合才做得完的事，主会话会拆成任务列在这里',
+        expectation: '要几步配合才做得完的事，主助手会拆成任务列在这里',
         action: '发一条任务',
         tone: 'neutral',
       };

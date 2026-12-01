@@ -260,7 +260,7 @@ function Delivery({
   );
 }
 
-/** 单件交接包：任务卡、对话、交付清单、相关记忆和产物副本放进你选的文件夹，导完打开它。 */
+/** 单件任务资料包：任务卡、对话、交付清单、相关记忆和产物副本放进你选的文件夹，导完打开它。 */
 function HandoffExport({ taskId }: { readonly taskId: string }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
@@ -371,7 +371,7 @@ function Detail({
             <dt>修改未能自动汇总</dt>
             <dd>
               {task.mergeError || '没说明原因'}
-              ：请回到对话告诉主会话，由它处理后重新检查
+              ：请回到对话告诉主助手，由它处理后重新检查
             </dd>
           </>
         )}
@@ -483,17 +483,17 @@ export function TaskCenter() {
       return parts.join(' · ');
     }
     if (task.status === 'submitted')
-      return `${memberName(task.lastMemberId)}已交回，等主会话检查（无需操作）`;
+      return `${memberName(task.lastMemberId)}已交回，等主助手检查（无需操作）`;
     if (task.status === 'open') return task.blocked;
     if (task.status === 'stuck') return task.stuckReason;
     if (task.status === 'replan' || task.status === 'lost') {
       if (task.lastMemberId === '') return '';
       return task.status === 'lost'
         ? `${memberName(task.lastMemberId)}长时间无回应，等待重新安排`
-        : `${memberName(task.lastMemberId)}未能完成，等待主会话重排`;
+        : `${memberName(task.lastMemberId)}未能完成，等主助手重新安排`;
     }
     if (task.mergeStatus === 'pending') return '正在保存修改';
-    if (task.mergeStatus === 'blocked') return '修改未能自动汇总，请在对话里让主会话处理';
+    if (task.mergeStatus === 'blocked') return '修改未能自动汇总，请在对话里让主助手处理';
     return '';
   }
 
@@ -584,7 +584,7 @@ export function TaskCenter() {
       </h3>
       <div className="center-bar">
         <span className={center.schedulerAway ? 'is-warn' : ''}>
-          {center.schedulerAway ? '主会话不在：在做的照做，交了的等它回来验' : '主会话在调度'}
+          {center.schedulerAway ? '主助手不在：在做的照做，交了的等它回来检查' : '主助手在线'}
         </span>
         <button
           type="button"

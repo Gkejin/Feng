@@ -122,7 +122,7 @@ export function KnowledgeAsk({
     if (passages === null || passages.length === 0) return;
     try {
       await navigator.clipboard.writeText(`# ${asked}\n\n${butlerPrompt(asked, passages)}`);
-      setMessage('任务卡已复制，粘贴到主会话即可发布');
+      setMessage('任务卡已复制，粘贴发给主助手即可发布');
     } catch {
       setMessage('复制失败，请手动选中原文');
     }

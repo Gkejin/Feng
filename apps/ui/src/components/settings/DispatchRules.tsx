@@ -79,7 +79,7 @@ interface Preflight {
 
 const BUTLER = 'butler';
 const TIERS: readonly (readonly [MemberTier, string, string])[] = [
-  ['main', '主力', '三家主力按职责接活，也能当主会话'],
+  ['main', '主力', '三家主力按职责接活，也能当主助手'],
   ['swarm', '帮手', '只接调研、查资料、局部的杂活；活要拆小，一轮做完验过再派下一轮'],
 ];
 
@@ -334,9 +334,9 @@ export function DispatchRules() {
             <Dialog.Content className="dialog dispatch-rules-dialog" aria-describedby={undefined}>
               <Dialog.Title className="dialog-title">分工规则</Dialog.Title>
               <details open>
-                <summary>谁当主会话</summary>
+                <summary>谁当主助手</summary>
                 <label>
-                  主会话
+                  当前主助手
                   <select
                     value={draft.mainSession}
                     onChange={(event) =>
@@ -352,7 +352,7 @@ export function DispatchRules() {
                   </select>
                 </label>
                 <p className="settings-field-description">
-                  你只跟主会话对接：它定方向、调度，也亲自干活；哪家主力没装，它那摊活归主会话。
+                  你只跟主助手对话：它负责定方向、派活和检查，也能直接处理；哪家主力没装，它那摊活归主助手。
                 </p>
               </details>
               <details open>

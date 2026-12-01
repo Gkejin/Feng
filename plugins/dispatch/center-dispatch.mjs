@@ -217,7 +217,7 @@ export function createCenterDispatcher(deps) {
     center.note(DISPATCHER, {
       taskId: task.id,
       kind: 'no_member',
-      text: `没有成员能接：${excluded.join('、') || '能接的'}在这件上失败过，等主会话换人或拆细`,
+      text: `没有成员能接：${excluded.join('、') || '能接的'}在这件上失败过，等主助手换人或拆细`,
     });
   }
 

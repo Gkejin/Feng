@@ -95,6 +95,7 @@ export const RETIRED_NAMES = Object.freeze({
   '交接包': '打包导出这项任务的资料',
   '看差异': '查看修改内容',
   '新生成的产物': '新生成的文件',
+  '主会话': '主助手',
 });
 
 const ALIAS_LIST = /(aliases|keywords)\s*:\s*\[/;

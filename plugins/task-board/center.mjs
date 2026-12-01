@@ -443,7 +443,7 @@ export function approveProposal(center, actor, input, now) {
   delete task.proposal;
   task.updatedAt = now;
   return done(task, [
-    event(task.id, actor, 'proposal-approved', `主会话同意「${task.title}」`, now),
+    event(task.id, actor, 'proposal-approved', `主助手同意「${task.title}」`, now),
   ]);
 }
 
@@ -557,7 +557,7 @@ function settled(center, task) {
 /** 依赖都做完了、写范围没被占、没暂停、点名点的是它，才轮得到它领。 */
 export function blockedReason(center, task, memberId = '') {
   if (center.paused) return '待恢复安排';
-  if (task.proposal) return '成员提出的，等主会话同意后才能接手';
+  if (task.proposal) return '成员提出的，等主助手同意后才能接手';
   if (task.status !== STATUS.open) return STATUS_LABELS[task.status];
   if (task.container || !isLeaf(center, task)) return '有下级，领下级';
   if (task.pinnedMember !== '' && memberId !== '' && task.pinnedMember !== memberId) {
@@ -675,7 +675,7 @@ export function startBySelf(center, actor, input, now) {
   const record = isRecord(input) ? input : {};
   const task = center.tasks.get(str(record.taskId));
   if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
-  const who = str(record.who) || str(actor?.memberId) || '主会话';
+  const who = str(record.who) || str(actor?.memberId) || '主助手';
   const note = str(record.note);
   if (task.status === STATUS.claimed && task.claim?.bySelf === true) {
     if (task.claim.memberId !== who) return fail(`这件是 ${task.claim.memberId} 在做，不是 ${who}`);
@@ -966,7 +966,7 @@ export function accept(center, actor, input, now) {
   if (task.status !== STATUS.submitted && !doneBySelf)
     return fail(
       selfHeld
-        ? '主会话自己做完的，验收时在 note 写明在哪做的（提交号或文件），就能直接通过'
+        ? '主助手自己做完的，验收时在 note 写明在哪做的（提交号或文件），就能直接通过'
         : `这件是「${STATUS_LABELS[task.status]}」，还没交，不能验收`,
     );
   task.status = STATUS.accepted;

@@ -412,7 +412,7 @@ describe('dispatch-rules/plan 成员分工和主会话', () => {
 
     expect(plan.memberId).toBe('marvis');
     expect(plan.queued).toBe(false);
-    expect(plan.reasons.join(' ')).toContain('claude 没装，归主会话 marvis');
+    expect(plan.reasons.join(' ')).toContain('claude 没装，归主助手 marvis');
   });
 
   it('标签命中的主力不在成员里时落到主会话成员，并写明原因', () => {
@@ -432,7 +432,7 @@ describe('dispatch-rules/plan 成员分工和主会话', () => {
 
     expect(plan.memberId).toBe('marvis');
     expect(plan.queued).toBe(false);
-    expect(plan.reasons.join(' ')).toContain('claude 没装，归主会话 marvis');
+    expect(plan.reasons.join(' ')).toContain('claude 没装，归主助手 marvis');
   });
 
   it('mainSession 是 butler 时，不可用的主力落到当管家的风', () => {
@@ -450,7 +450,7 @@ describe('dispatch-rules/plan 成员分工和主会话', () => {
 
     expect(plan.memberId).toBe('feng');
     expect(plan.queued).toBe(false);
-    expect(plan.reasons.join(' ')).toContain('codex 没装，归主会话 风的管家');
+    expect(plan.reasons.join(' ')).toContain('codex 没装，归主助手 风的管家');
   });
 
   it('标签命中蜂群成员时照旧派给蜂群，不落到主会话', () => {
@@ -469,7 +469,7 @@ describe('dispatch-rules/plan 成员分工和主会话', () => {
     const plan = planDispatch(rules, { text: '改注册表', tags: ['sys-env'] }, {});
 
     expect(plan.memberId).toBe('marvis');
-    expect(plan.reasons.join(' ')).not.toContain('归主会话');
+    expect(plan.reasons.join(' ')).not.toContain('归主助手');
   });
 });
 

@@ -54,7 +54,7 @@ describe('task center: member proposals', () => {
   it('a proposal cannot be claimed and says why', () => {
     const center = createCenter();
     const id = propose(center, member, idea(), NOW).task!.id;
-    expect(blockedReason(center, center.tasks.get(id)!)).toBe('成员提出的，等主会话同意后才能接手');
+    expect(blockedReason(center, center.tasks.get(id)!)).toBe('成员提出的，等主助手同意后才能接手');
     const got = claim(center, dispatcher, { memberId: 'm2', sessionId: 's1' }, NOW);
     expect(got.ok).toBe(false);
   });

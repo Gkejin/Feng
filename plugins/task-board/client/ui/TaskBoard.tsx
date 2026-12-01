@@ -364,7 +364,7 @@ export function TaskBoard() {
       {isEmpty && (
         <div className="board-empty is-all">
           <p>还没有任务</p>
-          <p>要几步配合才做得完的事，主会话会拆成任务列在这里</p>
+          <p>要几步配合才做得完的事，主助手会拆成任务列在这里</p>
           {/* 还没有群就没有输入框可去：这时中栏只给「建一个群」一个动作 */}
           {workspace.groups.length > 0 && (
             <button type="button" className="btn" onClick={goToGroup}>

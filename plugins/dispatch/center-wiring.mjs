@@ -321,7 +321,7 @@ export function wireCenterDispatcher(deps) {
       if (expected !== '' && expected !== targetBranch) {
         return {
           ok: false,
-          error: `仓库现在在 ${targetBranch} 分支上，不是派活时的 ${expected}；切回 ${expected} 后让主会话再验收一次`,
+          error: `仓库现在在 ${targetBranch} 分支上，不是派活时的 ${expected}；切回 ${expected} 后让主助手再验收一次`,
         };
       }
       const outcome = new Promise((resolve) => {

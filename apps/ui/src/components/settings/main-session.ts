@@ -35,5 +35,5 @@ export function memberRoleText(memberId: string, baseRole: string, mainSession: 
   const isMain =
     memberId === mainSession || (mainSession === BUTLER_SESSION && memberId === BUTLER_MEMBER_ID);
   if (!isMain) return baseRole;
-  return baseRole === '' ? '主会话' : `${baseRole} · 主会话`;
+  return baseRole === '' ? '主助手' : `${baseRole} · 主助手`;
 }
