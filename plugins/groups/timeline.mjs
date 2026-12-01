@@ -82,6 +82,24 @@ export function markRunning(state, sessionId, memberIds) {
   map.set(sessionId, counts);
 }
 
+let askSeq = 0;
+function nextAskId() {
+  askSeq += 1;
+  return `ask-${Date.now().toString(36)}-${askSeq.toString(36)}`;
+}
+
+/** 成员 → 当前这一轮回答对应的 askId（一问多答）；按会话+成员存，单独点名时清掉。 */
+function askIdMap(state) {
+  if (!(state.askByMember instanceof Map)) {
+    state.askByMember = new Map();
+  }
+  return state.askByMember;
+}
+
+function askKey(sessionId, memberId) {
+  return `${sessionId}|${memberId}`;
+}
+
 function findLast(state, predicate) {
   for (let index = state.messages.length - 1; index >= 0; index -= 1) {
     const item = state.messages[index];
@@ -168,7 +186,14 @@ function modeLabel(value) {
 
 function newItem(state, base, role, text, extra) {
   const item = appendMessage(state, { ...base, role, text });
-  Object.assign(item, { round: base.round, updatedAt: base.at, ...extra });
+  const askId =
+    role === 'message' ? askIdMap(state).get(askKey(base.sessionId, base.memberId)) : undefined;
+  Object.assign(item, {
+    round: base.round,
+    updatedAt: base.at,
+    ...(askId === undefined ? {} : { askId }),
+    ...extra,
+  });
   return item;
 }
 
@@ -349,8 +374,18 @@ export function sendMessage(state, input, now = Date.now()) {
     at: now,
   });
   message.updatedAt = now;
+  const askId = memberIds.length > 1 ? nextAskId() : '';
+  const askMap = askIdMap(state);
+  for (const memberId of memberIds) {
+    if (askId === '') {
+      askMap.delete(askKey(session.id, memberId));
+    } else {
+      askMap.set(askKey(session.id, memberId), askId);
+    }
+  }
   message.detail = {
     to: memberIds,
+    ...(askId === '' ? {} : { askId }),
     ...(memberIds.length === 0 ? { paused: recipients.memberIds } : {}),
     ...(isRecord(record['replyTo']) ? { replyTo: record['replyTo'] } : {}),
   };
@@ -359,7 +394,7 @@ export function sendMessage(state, input, now = Date.now()) {
     session.id,
     memberIds.filter((memberId) => state.allPaused !== true && !isMemberPaused(state, memberId)),
   );
-  return { session, message, memberIds, text: recipients.text };
+  return { session, message, memberIds, text: recipients.text, ...(askId === '' ? {} : { askId }) };
 }
 
 /** 审批卡对应的那次工具调用：拒绝时把理由发回给提这件事的成员要用。 */
