@@ -68,7 +68,9 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `DaemonState` | 接口 |  |
 | `ForkBase` | 类型 |  |
 | `SOURCE_CLIENT_ENV_KEY` | 常量 | 基座读这个环境变量决定要不要从插件源码目录回落；只由窗口壳按打包与否显式给。 |
-| `baseForkEnv(allowSourceClientFallback, inheritedEnv)` | 函数 | 继承的环境原样带下去，但源码回落这一项必须被壳覆盖，不能让外部变量在生产态打开。 |
+| `BUNDLE_ROOT_ENV_KEY` | 常量 | 基座读这个环境变量决定装 build/bundle 里的打包产物；只由窗口壳按打包与否显式给。 |
+| `bundleRootOf(shellDir, isPackaged)` | 函数 | 打包版产物在 asar 的 build/bundle：壳源码在 <asar>/apps/shell/dist，往上三级到 asar 根再拼。开发版返回空串，由 baseForkEnv 统一不写这个变量。 |
+| `baseForkEnv(allowSourceClientFallback, inheritedEnv, bundleRoot)` | 函数 | 继承的环境原样带下去，但源码回落和打包产物这两项必须被壳覆盖，不能让外部变量在生产态打开。 |
 | `BaseForkOptions` | 接口 |  |
 | `buildBaseForkArgs(shellDir, dirs, options)` | 函数 |  |
 | `forwardBaseStderr(child, write)` | 函数 | 基座的标准错误转到壳的标准错误：开发和测试时照常看得到；双击打开时壳的标准错误只是空写入，丢掉也不崩。 |
@@ -176,6 +178,14 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `FirstRunResult` | 接口 |  |
 | `runFirstOpen(kind, welcomed, deps)` | 函数 | 这次打开该说什么就说什么： - 还没欢迎过且一个群都没有：建管家群，说「第一次打开」，跑体检； - 还没欢迎过但已经有群（老数据）：不建群不说话，只记作欢迎过； - 换了电脑：在管家群说「换了一台电脑」，跑体检； - 同一台电脑：什么都不做。拿不到群状态（群插件没装好）就什么都不做，下次打开再试。 |
 
+### `src/gemini-mcp.ts`
+
+任务中心 MCP 的 Gemini 命令由外壳转给 gemini-bridge：ask 排队拿编号，result 按编号取结果。一次命令只认带自己 requestId 的那条回执，别把上一次的旧状态当成这次的答案。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `handleGeminiMcp(command, send)` | 函数 |  |
+
 ### `src/global-shortcut.ts`
 
 | 导出 | 种类 | 说明 |
@@ -219,6 +229,14 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `KnowledgeIndexer` | 接口 |  |
 | `createKnowledgeIndexer(deps)` | 函数 |  |
 | `mergeByRank(lists, keyOf, k)` | 函数 | 按词找和按意思找各一份排名，合成一份：两边都排得靠前的放最前面（倒数排名相加，k 取 60）。同一段在两份里只留第一次出现的那个对象。 |
+
+### `src/knowledge-mcp-forward.ts`
+
+任务中心 MCP 的资料库命令由外壳经基座转给 knowledge 插件：发出去带 requestId，回执按 requestId 认领；插件没开就报人话。旧的外壳纯函数路径（knowledge-mcp.ts）先留着，第 7 轮删。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `handleKnowledgeMcpViaPlugin(command, send)` | 函数 |  |
 
 ### `src/knowledge-mcp.ts`
 
@@ -393,6 +411,9 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `BUTLER_COMMAND_OPS` | 常量 | 管家插件的三个指令；带密钥的问话仍走 HOST_BUTLER_ASK_CHANNEL，不经过本白名单。 |
 | `ButlerCommandOp` | 类型 |  |
 | `isButlerCommandOp(value)` | 函数 |  |
+| `GEMINI_BRIDGE_COMMAND_OPS` | 常量 | Gemini 桥接：界面只问一次连接状态；问话与回执只给任务中心 MCP，不对界面开放。 |
+| `GeminiBridgeCommandOp` | 类型 |  |
+| `isGeminiBridgeCommandOp(value)` | 函数 |  |
 
 ### `src/plugin-control-input.ts`
 
@@ -601,7 +622,9 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `JournalReplayResult` | 接口 | 风没开时主会话经任务中心 MCP 记下的改动（plugins/dispatch/mcp/offline.mjs 写进「设置/任务中心待写.jsonl」），风打开连上基座后按记下的顺序补写进任务中心。一条补成了就从文件里去掉，没补成的留着下次再补；全补完文件删掉。用户 2026-12-01：做过的事要留痕，风关着也不能丢。 |
-| `replayTaskCenterJournal(settingsDir, send)` | 函数 |  |
+| `JOURNAL_MAX_ATTEMPTS` | 常量 | 连续这么多次打开风都没补成，就不再挡着后面记下的改动。 |
+| `TASK_CENTER_JOURNAL_STUCK_FILE` | 常量 | 补不进的记录挪到这里，不再反复重放，也不丢。 |
+| `replayTaskCenterJournal(settingsDir, send, runId)` | 函数 |  |
 
 ### `src/task-delivery-files.ts`
 
@@ -613,7 +636,7 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 
 ### `src/task-handoff.ts`
 
-单件交接包：选一件任务，把任务卡、会话、交付清单、相关记忆和产物副本放进一个文件夹，交给下一个人接着做。这里只拼内容、按清单拷文件；文件读写和选文件夹由外壳注入，单测用假的。
+单件任务资料包：选一件任务，把任务卡、会话、交付清单、相关记忆和产物副本放进一个文件夹，交给下一个人接着做。这里只拼内容、按清单拷文件；文件读写和选文件夹由外壳注入，单测用假的。
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |

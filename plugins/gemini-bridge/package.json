@@ -9,6 +9,7 @@
     "id": "gemini-bridge",
     "title": "Gemini 网页版",
     "server": "server/index.mjs",
+    "client": "client/index.mjs",
     "provides": [
       "service"
     ],

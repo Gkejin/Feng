@@ -4,9 +4,11 @@ import { describe, expect, it } from 'vitest';
 import {
   BUTLER_COMMAND_OPS,
   DISPATCH_RULES_COMMAND_OPS,
+  GEMINI_BRIDGE_COMMAND_OPS,
   HEALTH_COMMAND_OPS,
   isButlerCommandOp,
   isDispatchRulesCommandOp,
+  isGeminiBridgeCommandOp,
   isHealthCommandOp,
   isMemberFengCommandOp,
   isTaskBoardCommandOp,
@@ -150,5 +152,25 @@ describe('风成员命令白名单', () => {
     expect(mainSource).toContain('MEMBER_FENG_COMMAND_EVENT');
     expect(preloadSource).toContain('memberFengCommand:');
     expect(preloadSource).toContain("ipcRenderer.invoke('host:member-feng-command'");
+  });
+});
+
+describe('Gemini 桥接命令白名单', () => {
+  it('界面只放行 status，问话与回执不放行', () => {
+    expect([...GEMINI_BRIDGE_COMMAND_OPS]).toEqual(['status']);
+    expect(isGeminiBridgeCommandOp('status')).toBe(true);
+    for (const op of ['ask', 'result', '', 'STATUS', null, undefined, {}, []]) {
+      expect(isGeminiBridgeCommandOp(op)).toBe(false);
+    }
+  });
+
+  it('主进程注册了通道并带来源校验，preload 暴露了转发方法', () => {
+    expect(mainSource).toContain(
+      "const HOST_GEMINI_BRIDGE_COMMAND_CHANNEL = 'host:gemini-bridge-command';",
+    );
+    expect(mainSource).toContain('isGeminiBridgeCommandOp(op)');
+    expect(mainSource).toContain('GEMINI_BRIDGE_COMMAND_EVENT');
+    expect(preloadSource).toContain('geminiBridgeCommand:');
+    expect(preloadSource).toContain("ipcRenderer.invoke('host:gemini-bridge-command'");
   });
 });

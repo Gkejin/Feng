@@ -24,6 +24,7 @@ import {
   APPROVAL_DECISION_EVENT,
   APPROVAL_NOTICE_EVENT,
   APPROVAL_STATE_EVENT,
+  GEMINI_BRIDGE_COMMAND_EVENT,
   GROUPS_COMMAND_EVENT,
   GROUPS_PREVIEW_EVENT,
   HEALTH_COMMAND_EVENT,
@@ -225,6 +226,7 @@ import {
 import {
   isButlerCommandOp,
   isDispatchRulesCommandOp,
+  isGeminiBridgeCommandOp,
   isHealthCommandOp,
   isMemberFengCommandOp,
   isMemberMarvisCommandOp,
@@ -286,6 +288,7 @@ const HOST_ACP_COMMAND_CHANNEL = 'host:acp-command';
 const HOST_RENDER_RUN_COMMAND_CHANNEL = 'host:render-run-command';
 const HOST_APPROVAL_COMMAND_CHANNEL = 'host:approval-command';
 const HOST_SESSION_CLEANUP_COMMAND_CHANNEL = 'host:session-cleanup-command';
+const HOST_GEMINI_BRIDGE_COMMAND_CHANNEL = 'host:gemini-bridge-command';
 const HOST_HEALTH_COMMAND_CHANNEL = 'host:health-command';
 const HOST_TASK_BOARD_COMMAND_CHANNEL = 'host:task-board-command';
 const HOST_UI_FRAME_COMMAND_CHANNEL = 'host:ui-frame-command';
@@ -1328,6 +1331,28 @@ ipcMain.handle(HOST_SESSION_CLEANUP_COMMAND_CHANNEL, async (event, payload: unkn
   }
   try {
     return await sendM7PluginCommand('session-cleanup', SESSION_CLEANUP_COMMAND_EVENT, {
+      ...payload,
+      op,
+    });
+  } catch (error: unknown) {
+    throw toCommandError(error);
+  }
+});
+
+// Gemini 桥接：界面只问一次连接状态；问话和回执留给任务中心 MCP，不从界面发。
+ipcMain.handle(HOST_GEMINI_BRIDGE_COMMAND_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload)) {
+    throw new Error('Gemini 桥接命令格式不对');
+  }
+  const op = payload['op'];
+  if (!isGeminiBridgeCommandOp(op)) {
+    throw new Error('Gemini 桥接命令不在白名单里');
+  }
+  try {
+    return await sendM7PluginCommand('gemini-bridge', GEMINI_BRIDGE_COMMAND_EVENT, {
       ...payload,
       op,
     });

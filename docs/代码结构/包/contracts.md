@@ -305,6 +305,10 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `RENDER_RUN_STATE_EVENT` | 常量 |  |
 | `BUTLER_COMMAND_EVENT` | 常量 | 管家命令与状态事件：明文不走这两个事件，只走一次性 HTTP + 内存服务。 |
 | `BUTLER_STATE_EVENT` | 常量 |  |
+| `GEMINI_BRIDGE_COMMAND_EVENT` | 常量 | 任务中心 MCP 的 Gemini 命令与回执状态：外壳经基座转给 gemini-bridge。 |
+| `GEMINI_BRIDGE_STATE_EVENT` | 常量 |  |
+| `KNOWLEDGE_COMMAND_EVENT` | 常量 | 任务中心 MCP 的资料库命令与回执状态：外壳经基座转给 knowledge 插件。 |
+| `KNOWLEDGE_STATE_EVENT` | 常量 |  |
 | `UI_FRAME_COMMAND_EVENT` | 常量 | 界面框架：提示词模板库的结果、成员总体状态（需输入、阻塞、运行中、就绪）。 |
 | `UI_FRAME_COMMAND_OPS` | 常量 | 界面经外壳发给 ui-frame 的命令：提示词模板的增删改查和用一次，再加要一份总体状态。 |
 | `UiFrameCommandOp` | 类型 |  |
@@ -721,7 +725,7 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 
 ### `src/session-markdown.ts`
 
-会话导出成 Markdown：群聊导出一段对话、外壳导出单件交接包都用这一份，排版只改这里。只拼正文，不碰文件系统；时间、标题由调用方给。
+会话导出成 Markdown：群聊导出一段对话、外壳导出单件任务资料包都用这一份，排版只改这里。只拼正文，不碰文件系统；时间、标题由调用方给。
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |

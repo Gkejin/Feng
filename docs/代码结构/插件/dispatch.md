@@ -102,7 +102,8 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `connectPipeBridge(path)` | 函数 |  |
+| `commandTimeoutMs(command)` | 函数 | 按命令算该等多久：两处等回复的地方都用它，别各写一份。 |
+| `connectPipeBridge(path, onclose)` | 函数 |  |
 
 ### `mcp/wait.mjs`
 

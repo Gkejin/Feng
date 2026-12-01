@@ -560,6 +560,15 @@ importers:
 
   plugins/health: {}
 
+  plugins/knowledge:
+    dependencies:
+      '@feng/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@feng/redact':
+        specifier: workspace:*
+        version: link:../../packages/redact
+
   plugins/leak-check: {}
 
   plugins/magpie-agent: {}

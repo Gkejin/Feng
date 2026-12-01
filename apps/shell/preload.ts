@@ -174,6 +174,8 @@ const RENDERER_EVENT_OWNERS: Readonly<Record<string, string>> = {
   'worktrees/state': 'worktrees',
   'ui-frame/templates': 'ui-frame',
   'ui-frame/overall-status': 'ui-frame',
+  'gemini-bridge/state': 'gemini-bridge',
+  'knowledge/state': 'knowledge',
 };
 
 interface PluginEventView {
@@ -445,6 +447,16 @@ contextBridge.exposeInMainWorld('fengApp', {
       throw new Error('会话清理命令格式不合法');
     }
     return ipcRenderer.invoke('host:session-cleanup-command', payload) as Promise<
+      readonly PluginClientEntry[]
+    >;
+  },
+  geminiBridgeCommand: (
+    payload: Record<string, unknown>,
+  ): Promise<readonly PluginClientEntry[]> => {
+    if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+      throw new Error('Gemini 桥接命令格式不合法');
+    }
+    return ipcRenderer.invoke('host:gemini-bridge-command', payload) as Promise<
       readonly PluginClientEntry[]
     >;
   },

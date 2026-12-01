@@ -84,6 +84,15 @@
 | `createBaseServer(token, staticRoot, plugins, settings, slots, options)` | 函数 |  |
 | `startBaseServer(token, staticRoot, plugins, settings, slots, options)` | 函数 |  |
 
+### `src/kernel/bundle-start.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `BUNDLE_ROOT_ENV_KEY` | 常量 | 打包版插件产物的根目录：发布脚本和窗口壳在打包版里经这个环境变量传给基座。 |
+| `resolveBundleRoot(env)` | 函数 | 读打包版产物根目录：非空才认，空串和没设一样，都按开发版装源码、开热重载。 |
+| `HotReloaderStartOptions` | 接口 |  |
+| `startHotReloader(options)` | 函数 | 打包版装的是 build/bundle 里的产物，改源码不该动跑着的产物： loader 说不用盯源码（hotReload 为 false）时就不起热重载监听。 |
+
 ### `src/kernel/capabilities.ts`
 
 | 导出 | 种类 | 说明 |

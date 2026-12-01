@@ -51,9 +51,11 @@
 | [butler](插件/butler.md) | 管家的修复工具和确认流程。 | `allowlist` | `settings:service`、`butler:secret` |
 | [dispatch](插件/dispatch.md) | 主脑派活后端 | `service` | `member-registry:registry`、`settings:service`、`dispatch:schedules-store`、`worktrees:store` |
 | [dispatch-rules](插件/dispatch-rules.md) | 按任务标签、成员规则和并发情况计算派给谁、用什么模型，并给出中文理由。 | `service` | `dispatch-rules:store` |
+| [gemini-bridge](插件/gemini-bridge.md) | Gemini 网页版 | `service` | 无 |
 | [groups](插件/groups.md) | 管理群、会话、消息和群工作区。 | 无 | `groups:store` |
 | [guard](插件/guard.md) | 统一危险动作闸门 | 无 | 无 |
 | [health](插件/health.md) | 按需检查应用、数据目录、Git、注册表中的已知成员和管家模型，逐行返回结论、修法与原始输出。 | `report` | 无 |
+| [knowledge](插件/knowledge.md) | 资料库 | `service` | `settings:service`、`butler:secret`、`model-services:service` |
 | [leak-check](插件/leak-check.md) | 卸载验收探针 | 无 | 无 |
 | [magpie-agent](插件/magpie-agent.md) | 让风出现在 Magpie 的智能体列表里，在 Magpie 里给风换模型。 | 无 | 无 |
 | [member-claude](插件/member-claude.md) | Claude 成员：风自己的 ACP 端拉起原样不改的官方 claude，登录体检命令和输出解析 | 无 | 无 |
@@ -62,6 +64,7 @@
 | [member-marvis](插件/member-marvis.md) | Marvis 专用成员 | 无 | `settings:service` |
 | [member-registry](插件/member-registry.md) | 成员注册表：登记有哪些成员、各自怎么启动，派活和设置页都从这里认成员 | `registry` | 无 |
 | [memory](插件/memory.md) | 记忆后端：便签读写、撤销、容量、首句拼装、引用回链、同步、体检与会话复盘。 | `citations`、`compose` | `memory:store`、`memory:rules`、`settings:service` |
+| [model-services](插件/model-services.md) | 模型服务 | `service` | `settings:service`、`butler:secret` |
 | [plugin-host](插件/plugin-host.md) | 插件宿主进程：基座把每个插件的后端放进单独的进程里跑，进程被杀时插件开的东西跟着消失 | 无 | 无 |
 | [render-run](插件/render-run.md) | 执行条的数据：把成员的 ACP 事件整理成一步步的执行记录，带还原、编辑重发、按步重跑 | 无 | 无 |
 | [sample-panel](插件/sample-panel.md) | 示例面板是装卸、热加载和壳侧假事件的验收夹具：只做能被观察、能卸干净的最小能力，不接成员、不建库、不写群聊。 | `samplePanel` | 无 |

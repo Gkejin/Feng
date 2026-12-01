@@ -22,6 +22,7 @@ export interface HostBridge {
   approvalCommand(payload: Record<string, unknown>): Promise<unknown>;
   renderRunCommand(payload: Record<string, unknown>): Promise<unknown>;
   sessionCleanupCommand(payload: Record<string, unknown>): Promise<unknown>;
+  geminiBridgeCommand(payload: Record<string, unknown>): Promise<unknown>;
   healthCommand(payload: Record<string, unknown>): Promise<unknown>;
   taskBoardCommand(payload: Record<string, unknown>): Promise<unknown>;
   uiFrameCommand(payload: Record<string, unknown>): Promise<unknown>;
@@ -132,6 +133,7 @@ const BACKEND_CHANNELS: Readonly<
     | 'approvalCommand'
     | 'renderRunCommand'
     | 'sessionCleanupCommand'
+    | 'geminiBridgeCommand'
     | 'healthCommand'
     | 'taskBoardCommand'
     | 'uiFrameCommand'
@@ -141,6 +143,7 @@ const BACKEND_CHANNELS: Readonly<
   approvals: 'approvalCommand',
   'render-run': 'renderRunCommand',
   'session-cleanup': 'sessionCleanupCommand',
+  'gemini-bridge': 'geminiBridgeCommand',
   health: 'healthCommand',
   'task-board': 'taskBoardCommand',
   'ui-frame': 'uiFrameCommand',

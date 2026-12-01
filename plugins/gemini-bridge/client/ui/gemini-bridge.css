@@ -1,0 +1,98 @@
+/* 连接你的 Gemini：和设置页别的节一样用组标题和组内行，不画外框；颜色只用令牌。 */
+.gb-lead,
+.gb-note {
+  margin: var(--space-1) 0 0;
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.gb-note {
+  margin-top: var(--space-4);
+}
+
+/* 状态一行：圆点 + 一句话 + 需要时的按钮；意思靠文字说清，圆点颜色只是辅助。 */
+.gb-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  color: var(--c-fg);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+}
+
+.gb-status-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.gb-dot {
+  flex: 0 0 auto;
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: 50%;
+  background: var(--c-fg-muted);
+}
+
+.gb-status[data-tone='ok'] .gb-dot {
+  background: var(--c-success-fg);
+}
+
+.gb-status[data-tone='warn'] .gb-dot {
+  background: var(--c-warning-fg);
+}
+
+.gb-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding-left: var(--space-6);
+  /* 全局重置把列表序号去掉了，这里是要人照着一步步做的步骤，序号要露出来。 */
+  list-style: decimal;
+  color: var(--c-fg);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+}
+
+.gb-steps li > span {
+  margin-right: var(--space-3);
+}
+
+.gb-btn {
+  min-height: var(--space-8);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+  color: var(--c-fg);
+  font-size: var(--text-label);
+  cursor: pointer;
+}
+
+.gb-btn:hover {
+  background: var(--c-surface-hover);
+}
+
+.gb-btn:focus-visible {
+  outline: 2px solid var(--c-focus-ring);
+  outline-offset: 2px;
+}
+
+.gb-reinstall {
+  margin-top: var(--space-3);
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+}
+
+.gb-reinstall summary {
+  cursor: pointer;
+}
+
+.gb-error {
+  margin: var(--space-3) 0 0;
+  color: var(--c-danger-fg);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+}

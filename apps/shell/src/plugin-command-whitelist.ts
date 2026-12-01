@@ -78,3 +78,12 @@ export type ButlerCommandOp = (typeof BUTLER_COMMAND_OPS)[number];
 export function isButlerCommandOp(value: unknown): value is ButlerCommandOp {
   return BUTLER_COMMAND_OPS.some((op) => op === value);
 }
+
+/** Gemini 桥接：界面只问一次连接状态；问话与回执只给任务中心 MCP，不对界面开放。 */
+export const GEMINI_BRIDGE_COMMAND_OPS = ['status'] as const;
+
+export type GeminiBridgeCommandOp = (typeof GEMINI_BRIDGE_COMMAND_OPS)[number];
+
+export function isGeminiBridgeCommandOp(value: unknown): value is GeminiBridgeCommandOp {
+  return GEMINI_BRIDGE_COMMAND_OPS.some((op) => op === value);
+}

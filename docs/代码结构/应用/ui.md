@@ -1022,7 +1022,7 @@
 | `ControlledFileAction` | 类型 | 受控文件动作：插件只给来源名和文件标识，壳按来源校验过才打开、定位或复制位置。 |
 | `controlledFileCommand(source, id, action)` | 函数 |  |
 | `TaskHandoffResult` | 类型 |  |
-| `exportTaskHandoff(taskId)` | 函数 | 单件交接包：插件只给任务编号，壳弹出选文件夹、导完打开那个文件夹。 |
+| `exportTaskHandoff(taskId)` | 函数 | 单件任务资料包：插件只给任务编号，壳弹出选文件夹、导完打开那个文件夹。 |
 | `SessionExportResult` | 类型 |  |
 | `exportSession(sessionId)` | 函数 |  |
 

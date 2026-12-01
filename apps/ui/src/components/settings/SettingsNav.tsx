@@ -15,7 +15,7 @@ export const SETTINGS_CATEGORIES: readonly {
   readonly name: string;
   readonly sections: readonly string[];
 }[] = [
-  { name: '成员与模型', sections: ['成员', '分工规则', '模型服务'] },
+  { name: '成员与模型', sections: ['成员', '分工规则', '模型服务', '连接你的 Gemini'] },
   { name: '记忆与同步', sections: ['记忆', '记忆同步', '远程同步', '技能同步', '对话复查'] },
   { name: '界面与通知', sections: ['外观', '阅读', '通知'] },
   { name: '安全与系统', sections: ['安全', '通用'] },

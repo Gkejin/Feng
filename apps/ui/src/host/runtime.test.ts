@@ -23,11 +23,13 @@ function harness(
   const sessionCleanupCommand = vi.fn((payload: Record<string, unknown>) =>
     Promise.resolve(payload),
   );
+  const geminiBridgeCommand = vi.fn((payload: Record<string, unknown>) => Promise.resolve(payload));
   const bridge: HostBridge = {
     groupsCommand,
     approvalCommand,
     renderRunCommand,
     sessionCleanupCommand,
+    geminiBridgeCommand,
     healthCommand: vi.fn((payload: Record<string, unknown>) => Promise.resolve(payload)),
     taskBoardCommand: vi.fn((payload: Record<string, unknown>) => Promise.resolve(payload)),
     uiFrameCommand: vi.fn((payload: Record<string, unknown>) => Promise.resolve(payload)),
@@ -59,6 +61,7 @@ function harness(
     groupsCommand,
     approvalCommand,
     renderRunCommand,
+    geminiBridgeCommand,
     log,
     fetchJson,
     status: (id: string) => runtime.store.getState().status[id],
@@ -475,6 +478,31 @@ describe('跳转、焦点和布局', () => {
     await host?.backend.command({ op: 'state' });
     expect(test.groupsCommand).toHaveBeenCalledWith({ op: 'state' });
     expect(test.approvalCommand).not.toHaveBeenCalled();
+  });
+});
+
+describe('Gemini 桥接的后端命令通道', () => {
+  it('gemini-bridge 后端的命令转到 geminiBridgeCommand', async () => {
+    let geminiHost: PluginHost | null = null;
+    const test = harness(
+      [
+        definePlugin({
+          id: 'gemini-bridge',
+          title: 'Gemini 桥接',
+          backend: 'gemini-bridge',
+          activate: (host) => {
+            geminiHost = host;
+            return undefined;
+          },
+          contributes: [],
+        }),
+      ],
+      ['gemini-bridge'],
+    );
+    test.runtime.start();
+    await settle();
+    await (geminiHost as PluginHost | null)?.backend.command({ op: 'status' });
+    expect(test.geminiBridgeCommand).toHaveBeenCalledWith({ op: 'status' });
   });
 });
 

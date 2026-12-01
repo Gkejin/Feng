@@ -1,0 +1,72 @@
+# gemini-bridge
+
+<!-- 本页由 scripts/gen-code-docs.mjs 从代码生成，别手改；改了代码跑 pnpm docs:gen。 -->
+
+位置：`plugins/gemini-bridge`（包名 `@feng/plugin-gemini-bridge`）
+
+Gemini 网页版
+
+## 插件清单
+
+| 项 | 值 |
+| --- | --- |
+| 名称 | Gemini 网页版 |
+| 后端入口 | `server/index.mjs` |
+| 前端入口 | `client/index.mjs` |
+| 提供的服务 | `service` |
+| 要用的服务 | 无 |
+| 权限 | 无 |
+| 插槽 | 无 |
+| 派活命令 | 无 |
+
+## 文件
+
+### `client/index.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `mount()` | 函数 | iframe 入口留空：「连接你的 Gemini」是进程内界面插件，在 client/ui/。 |
+
+### `client/ui/connection.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `GeminiLink` | 类型 | 五种状态各对应设置页一句状态文字；checking 是还没收到插件回话。 |
+| `ConnectionState` | 接口 |  |
+| `EXTENSIONS_PAGE` | 常量 | Chrome 的扩展程序页：网页打不开 chrome:// 地址，只能让人粘贴进地址栏。 |
+| `linkOf(connection, problem)` | 函数 | 有问题先报问题（没登录、页面出错），没问题再按连没连上分。 |
+| `useConnection()` | 函数 |  |
+| `recheck()` | 函数 | 问一次插件现在连没连上；扩展断了会自己重连，这里只是重新看一眼。 |
+| `copyExtensionsPage()` | 函数 |  |
+| `openExtensionFolder()` | 函数 |  |
+| `startConnection(host)` | 函数 |  |
+
+### `client/ui/GeminiConnect.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `GeminiConnectPanel()` | 函数 | 设置页里的「连接你的 Gemini」：状态一行、安装步骤、隐私说明。连上后步骤收起，要重装时再展开。 |
+
+### `client/ui/index.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `default` | 默认导出 | 连接你的 Gemini：设置页里的一节，引导装 Chrome 扩展、显示连接状态。 |
+
+### `extension/src/bootstrap.js`
+
+### `extension/src/content.js`
+
+### `extension/src/service-worker.js`
+
+### `server/index.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `GEMINI_BRIDGE_PATH` | 常量 |  |
+| `REJECT_CLOSE_CODE` | 常量 |  |
+| `TOKEN_BYTES` | 常量 |  |
+| `CONNECTED_FILE` | 常量 | 「连上过」标记落在插件私有数据目录；相对路径由 ctx.fs 按 dataDir 解析。 |
+| `unpackAsarPath(target)` | 函数 | 路径里有 app.asar 这一段（前后是路径分隔符）就换成 app.asar.unpacked，其余原样。 |
+| `bootstrapPaths(pluginDir)` | 函数 | 引导文件目录与文件：由基座下发的插件目录拼 extension/src，不按服务端文件位置算—— 打包版服务端是 build/bundle 里的单文件，落在 app.asar 里面，Chrome 加载的扩展在 asar 外面。 |
+| `default(ctx, resources)` | 函数 |  |

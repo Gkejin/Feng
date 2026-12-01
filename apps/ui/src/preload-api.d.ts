@@ -180,6 +180,8 @@ declare global {
       sessionCleanupCommand(
         payload: Record<string, unknown>,
       ): Promise<readonly PluginClientEntry[]>;
+      /** Gemini 桥接：界面只能问一次连接状态；问话与回执只给任务中心 MCP。 */
+      geminiBridgeCommand(payload: Record<string, unknown>): Promise<readonly PluginClientEntry[]>;
       healthCommand(payload: Record<string, unknown>): Promise<unknown>;
       taskBoardCommand(payload: Record<string, unknown>): Promise<unknown>;
       /** 提示词模板的增删改查和用一次、要一份总体状态；结果经 ui-frame 的事件回。 */
