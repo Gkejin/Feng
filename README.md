@@ -8,6 +8,8 @@ Windows 桌面 AI 助手：把多个 AI 命令行工具编成群聊团队协作�
 
 本项目采用 MIT 许可证，见 [LICENSE](LICENSE)。第三方组件与许可证见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md)；安全问题报告方式见 [SECURITY](SECURITY.md)；开发约定见 [CONTRIBUTING](CONTRIBUTING.md)。
 
+- Gemini Web Bridge CLI（[github.com/Krittof/gemini-web-bridge-cli](https://github.com/Krittof/gemini-web-bridge-cli)）：MIT 许可证；Copyright (c) 2026 Gemini Web Bridge CLI Contributors。风在 `plugins/gemini-bridge/extension/src/content.js` 中照抄并改写了其 `extension/src/content/bridge-dom.js` 的页面选择器列表和等回答写完的判定，依 MIT 许可保留此声明。
+
 公开仓库不放令牌、密码、明文凭据、用户数据，也不放便携 exe、更新包或 `dist/` 成品；本机绝对路径只留在仓库外。
 
 ## 已实现
