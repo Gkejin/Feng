@@ -168,6 +168,12 @@ function normalizeProgress(value) {
   return { text: value.text, at: Number.isFinite(value.at) ? value.at : 0, by: str(value.by) };
 }
 
+/** 存档里的「成员递的方案」标记：老任务没有，读成 null；有就留 by／at。 */
+function normalizeProposal(value) {
+  if (!isRecord(value)) return null;
+  return { by: str(value.by), at: Number.isFinite(value.at) ? value.at : 0 };
+}
+
 /**
  * 从存档建任务中心。reservedIds：存档里读不出来的那几件的编号，新任务不许再用，免得盖掉它们。
  * 序号取存的序号和已有编号里最大的那个，存的序号丢了也不会撞号。
@@ -175,8 +181,13 @@ function normalizeProgress(value) {
 export function createCenter(snapshot = {}) {
   const tasks = new Map();
   for (const task of Array.isArray(snapshot.tasks) ? snapshot.tasks : []) {
-    if (isRecord(task) && typeof task.id === 'string')
-      tasks.set(task.id, { ...clone(task), progress: normalizeProgress(task.progress) });
+    if (isRecord(task) && typeof task.id === 'string') {
+      const loaded = { ...clone(task), progress: normalizeProgress(task.progress) };
+      const proposal = normalizeProposal(task.proposal);
+      if (proposal === null) delete loaded.proposal;
+      else loaded.proposal = proposal;
+      tasks.set(task.id, loaded);
+    }
   }
   const reserved = strings(snapshot.reservedIds);
   const highest = Math.max(0, ...[...tasks.keys(), ...reserved].map(seqOfId));
@@ -315,8 +326,9 @@ function checkDependsOn(center, task) {
   return '';
 }
 
-export function publish(center, actor, input, now) {
-  const denied = checkRole(center, actor, ['scheduler']);
+/** publish 和 propose 共用：组装并登记一件任务，差别只在谁能调、要不要挂 proposal。 */
+function publishAs(center, actor, input, now, allowed, proposal) {
+  const denied = checkRole(center, actor, allowed);
   if (denied !== '') return fail(denied);
   const record = isRecord(input) ? input : {};
   // 派活程序双写记的几笔（input 带 fromDispatch）不代表主脑在场：
@@ -390,10 +402,19 @@ export function publish(center, actor, input, now) {
     return fail(`任务写得不够清楚，不能发布：缺${missing.join('、')}`);
   }
   task.container = record.container === true;
+  if (proposal) task.proposal = { by: str(actor?.memberId), at: now };
   const cycle = checkDependsOn(center, task);
   if (cycle !== '') return fail(cycle);
   center.tasks.set(task.id, task);
-  const events = [event(task.id, actor, 'published', `发布「${task.title}」`, now)];
+  const events = [
+    event(
+      task.id,
+      actor,
+      proposal ? 'proposed' : 'published',
+      `${proposal ? '递方案' : '发布'}「${task.title}」`,
+      now,
+    ),
+  ];
   if (parent !== null && parent.status === STATUS.open && !parent.container) {
     parent.container = true;
     parent.updatedAt = now;
@@ -401,6 +422,29 @@ export function publish(center, actor, input, now) {
     return done(task, events, [task, parent]);
   }
   return done(task, events);
+}
+
+export function publish(center, actor, input, now) {
+  return publishAs(center, actor, input, now, ['scheduler'], false);
+}
+
+/** 成员（和主脑）递方案：登记成任务但挂着 proposal，主脑 approveProposal 点头前领不了。 */
+export function propose(center, actor, input, now) {
+  return publishAs(center, actor, input, now, ['member', 'scheduler'], true);
+}
+
+export function approveProposal(center, actor, input, now) {
+  const denied = checkRole(center, actor, ['scheduler']);
+  if (denied !== '') return fail(denied);
+  touchScheduler(center, actor, now);
+  const task = center.tasks.get(str(input?.taskId));
+  if (task === undefined) return fail('任务不存在');
+  if (!task.proposal) return fail('这件不是待点头的方案');
+  delete task.proposal;
+  task.updatedAt = now;
+  return done(task, [
+    event(task.id, actor, 'proposal-approved', `主脑点头方案「${task.title}」`, now),
+  ]);
 }
 
 export function edit(center, actor, input, now) {
@@ -513,6 +557,7 @@ function settled(center, task) {
 /** 依赖都做完了、写范围没被占、没暂停、点名点的是它，才轮得到它领。 */
 export function blockedReason(center, task, memberId = '') {
   if (center.paused) return '暂停中';
+  if (task.proposal) return '成员递的方案，等主脑点头';
   if (task.status !== STATUS.open) return STATUS_LABELS[task.status];
   if (task.container || !isLeaf(center, task)) return '有下级，领下级';
   if (task.pinnedMember !== '' && memberId !== '' && task.pinnedMember !== memberId) {
