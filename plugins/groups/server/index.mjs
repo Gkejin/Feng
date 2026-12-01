@@ -1,6 +1,7 @@
 /** M8 群服务：命令与 M5 事件接线，头像图片经基座文件句柄写到应用数据目录。 */
 import {
   ACP_DRIVER_PLUGIN_ID,
+  askHost,
   MEMORY_COMPOSE_SERVICE,
   PLUGIN_TARGET_FIELD,
   renderSessionMarkdown,
@@ -468,6 +469,36 @@ export default async function apply(ctx, resources) {
           pluginId: PLUGIN_ID,
           state: { ...view(sessionId), closedSideQuestions: closed },
         });
+        return;
+      } else if (op === 'exportToFile') {
+        // 导出对话：正文在这里拼，存到哪请本体弹另存为（清单写了 host:saveFile），结果按请求编号推回界面。
+        const targetSessionId = str(record['sessionId'], sessionId);
+        const cached = runBars.get(targetSessionId) ?? { bars: [], steps: [] };
+        const session = state.sessions.find((item) => item.id === targetSessionId);
+        const title = session?.title ?? '对话导出';
+        const markdown = renderSessionMarkdown(
+          listMessages(state, { sessionId: targetSessionId }),
+          cached,
+          { title, now: Date.now() },
+        );
+        const requestId = str(record['requestId']);
+        const finish = (exportFile) =>
+          emitGroupsState({
+            type: GROUPS_STATE_EVENT,
+            pluginId: PLUGIN_ID,
+            state: { ...view(targetSessionId), exportFile: { requestId, ...exportFile } },
+          });
+        void askHost(ctx, 'saveTextFile', {
+          title: '对话导出到哪里',
+          name: title,
+          fallbackName: '对话导出',
+          extension: 'md',
+          text: markdown,
+        })
+          .then((result) => finish({ ok: true, result }))
+          .catch((error) =>
+            finish({ ok: false, error: error instanceof Error ? error.message : String(error) }),
+          );
         return;
       } else if (op === 'exportMarkdown') {
         const targetSessionId = str(record['sessionId'], sessionId);

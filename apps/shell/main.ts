@@ -165,6 +165,7 @@ import {
   type RelatedMemory,
 } from './src/task-handoff';
 import { exportedMarkdown, exportFileName } from './src/session-export';
+import { HOST_REPLY_EVENT, handleHostRequest, type HostBridgeDeps } from './src/host-bridge';
 import {
   copyFile as copyFileAsync,
   mkdir as mkdirAsync,
@@ -803,7 +804,50 @@ function acceptHealthReport(raw: unknown): void {
   });
 }
 
+/** 插件请本体代办的几件事：弹另存为、选文件夹、在资源管理器里选中。 */
+const hostBridgeDeps: HostBridgeDeps = {
+  saveDialog: async ({ title, defaultName, extensions }) => {
+    const options = {
+      title,
+      defaultPath: join(app.getPath('documents'), defaultName),
+      filters: [{ name: extensions.join('、').toUpperCase(), extensions: [...extensions] }],
+    };
+    const picked =
+      mainWindow === null || mainWindow.isDestroyed()
+        ? await dialog.showSaveDialog(options)
+        : await dialog.showSaveDialog(mainWindow, options);
+    return picked.canceled || picked.filePath === undefined || picked.filePath === ''
+      ? null
+      : picked.filePath;
+  },
+  pickFolder: async (title) => {
+    const options = { title, properties: ['openDirectory' as const, 'createDirectory' as const] };
+    const picked =
+      mainWindow === null || mainWindow.isDestroyed()
+        ? await dialog.showOpenDialog(options)
+        : await dialog.showOpenDialog(mainWindow, options);
+    return picked.canceled ? null : (picked.filePaths[0] ?? null);
+  },
+  writeText: (path, text) => writeFileAsync(path, text, 'utf8'),
+  reveal: (path) => shell.showItemInFolder(path),
+  reply: (pluginId, payload) => {
+    if (baseEvents === null) return Promise.resolve();
+    return baseEvents.sendCommand({
+      type: 'plugin:event',
+      pluginId,
+      event: HOST_REPLY_EVENT,
+      payload,
+    });
+  },
+};
+
 function onShellEvent(event: PluginEvent): void {
+  if (event.type === 'host/request') {
+    void handleHostRequest(event, hostBridgeDeps).catch((error: unknown) => {
+      console.error('替插件代办没回上话', error);
+    });
+    return;
+  }
   if (event.type === 'health/report') {
     acceptHealthReport(event.report);
   }
@@ -1392,6 +1436,11 @@ ipcMain.handle(HOST_GROUPS_COMMAND_CHANNEL, async (event, payload: unknown) => {
     'renameSession',
     'searchSessions',
     'archiveSession',
+    'trashSession',
+    'untrashSession',
+    'purgeSession',
+    'emptyTrash',
+    'saveDraft',
     'restoreSession',
     'send',
     'enqueue',

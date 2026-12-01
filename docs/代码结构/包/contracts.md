@@ -230,6 +230,24 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `isServerPluginFile(relativeFile)` | 函数 |  |
 | `isClientPluginFile(relativeFile)` | 函数 |  |
 
+### `src/host-bridge.ts`
+
+插件请本体代办：插件的后端跑在基座里，碰不到只有本体（Electron 主进程）才有的能力，比如弹另存为、选文件夹。插件发一条 host/request，基座按插件清单 permissions 里写的 `host:<能力>` 核过再转给本体；本体办完用 host/reply 回给发请求的那个插件。没写的能力基座直接回拒绝。请求和回包按 requestId 对上，插件这边用 askHost 发、等回包，超时算失败。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `HOST_REQUEST_EVENT` | 常量 | 插件请本体代办：插件的后端跑在基座里，碰不到只有本体（Electron 主进程）才有的能力，比如弹另存为、选文件夹。插件发一条 host/request，基座按插件清单 permissions 里写的 `host:<能力>` 核过再转给本体；本体办完用 host/reply 回给发请求的那个插件。没写的能力基座直接回拒绝。请求和回包按 requestId 对上，插件这边用 askHost 发、等回包，超时算失败。 |
+| `HOST_REPLY_EVENT` | 常量 |  |
+| `HOST_CAPABILITIES` | 常量 | 本体能代办的事。加一样就在这里加一行，再在本体里写它怎么办。 |
+| `HostOp` | 类型 |  |
+| `HostAskRequest` | 接口 |  |
+| `HostAskReply` | 接口 |  |
+| `isHostOp(value)` | 函数 |  |
+| `hostPermissionOf(op)` | 函数 | 清单里要写的那一项：`host:saveFile` 这种。 |
+| `parseHostAskRequest(value)` | 函数 |  |
+| `parseHostAskReply(value)` | 函数 |  |
+| `askHost(ctx, op, args, timeoutMs)` | 函数 | 插件后端请本体办一件事，等回包。本体办不成、没声明能力、超时，都抛出一句人话。用户在另存为里点了取消不算失败：回 { canceled: true }。 |
+
 ### `src/index.ts`
 
 | 导出 | 种类 | 说明 |
@@ -355,6 +373,7 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `*` | 转出 | 从 ./task-center.js |
 | `*` | 转出 | 从 ./member-feng.js |
 | `*` | 转出 | 从 ./member-marvis.js |
+| `*` | 转出 | 从 ./host-bridge.js |
 | `*` | 转出 | 从 ./feng-prompt.js |
 | `*` | 转出 | 从 ./dispatch-quota.js |
 | `*` | 转出 | 从 ./portable.js |

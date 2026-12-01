@@ -25,6 +25,10 @@ import {
   type AnyPluginCommand,
   type IframePanelDeclaration,
   type PluginManifest,
+  HOST_REPLY_EVENT,
+  HOST_REQUEST_EVENT,
+  hostPermissionOf,
+  parseHostAskRequest,
 } from '@feng/contracts';
 import { createAuditWriter } from './audit';
 import { createAvatarStore } from './avatar-store';
@@ -343,6 +347,23 @@ async function main(): Promise<void> {
       }
     });
   }
+
+  // 插件请本体代办：清单 permissions 写了 host:<能力> 才转给本体，没写的基座当场回拒绝，本体那边不再核。
+  eventBridge.on(HOST_REQUEST_EVENT, (payload: unknown) => {
+    const request = parseHostAskRequest(payload);
+    if (request === null) return;
+    const manifest = loadedManifests.find((entry) => entry.id === request.pluginId);
+    const needed = hostPermissionOf(request.op);
+    if (manifest?.permissions.includes(needed) !== true) {
+      eventBridge.emit(HOST_REPLY_EVENT, {
+        requestId: request.requestId,
+        ok: false,
+        error: `插件「${request.pluginId}」的清单里没写 ${needed}，风的本体不替它办`,
+      });
+      return;
+    }
+    broadcastPluginEvent(webSocketServer, request);
+  });
 
   // 插件不许直接用 console：要留痕就发 plugin/log，基座按级别写进自己的日志（照常抹掉密钥）。
   eventBridge.on(PLUGIN_LOG_EVENT, (payload: unknown) => {

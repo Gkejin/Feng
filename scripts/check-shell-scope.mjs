@@ -56,6 +56,7 @@ export const HOST_FILES = new Map([
   ['user-extensions', '底座：用户自己的插件和主题'],
   ['wake-lock', '系统行为：干活时不让电脑睡'],
   ['window-placement', '底座：窗口位置'],
+  ['host-bridge', '底座：替插件代办系统能力的口子'],
 ]);
 
 /** 该搬进插件、还没搬的（用户 2026-12-01 定的 5 个）：只许删不许加。 */

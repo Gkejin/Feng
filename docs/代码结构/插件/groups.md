@@ -17,7 +17,7 @@
 | 前端入口 | `client/index.mjs` |
 | 提供的服务 | 无 |
 | 要用的服务 | `groups:store` |
-| 权限 | 无 |
+| 权限 | `host:saveFile` |
 | 插槽 | 无 |
 | 派活命令 | 无 |
 

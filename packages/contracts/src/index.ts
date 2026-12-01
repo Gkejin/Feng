@@ -148,6 +148,12 @@ import {
 import type { MemberFengStateEvent as MemberFengStateEventT } from './member-feng.js';
 import { MEMBER_MARVIS_COMMAND_EVENT } from './member-marvis.js';
 import {
+  HOST_REPLY_EVENT,
+  HOST_REQUEST_EVENT,
+  parseHostAskRequest,
+  type HostAskRequest,
+} from './host-bridge.js';
+import {
   MEMBER_FENG_COMMAND_EVENT,
   MEMBER_FENG_STATE_EVENT,
   parseMemberFengStateEvent,
@@ -466,6 +472,7 @@ export type PluginEventCommandName =
   | typeof DISPATCH_RULES_COMMAND_EVENT
   | typeof MEMBER_FENG_COMMAND_EVENT
   | typeof MEMBER_MARVIS_COMMAND_EVENT
+  | typeof HOST_REPLY_EVENT
   | typeof HEALTH_COMMAND_EVENT
   | typeof SESSION_CLEANUP_COMMAND_EVENT
   | typeof UI_FRAME_COMMAND_EVENT;
@@ -586,6 +593,7 @@ export interface HealthReportEvent {
 }
 
 export type PluginEvent =
+  | HostAskRequest
   | HealthReportEvent
   | SessionCleanupStateEvent
   | PassThroughEvent
@@ -788,6 +796,9 @@ export function parsePluginEvent(value: unknown): PluginEvent | null {
   if (type === DISPATCH_RULES_STATE_EVENT) {
     return parseDispatchRulesStateEvent(value);
   }
+  if (type === HOST_REQUEST_EVENT) {
+    return parseHostAskRequest(value);
+  }
   if (type === MEMBER_FENG_STATE_EVENT) {
     return parseMemberFengStateEvent(value);
   }
@@ -888,6 +899,7 @@ export function parsePluginCommand(value: unknown): AnyPluginCommand | null {
         event === DISPATCH_RULES_COMMAND_EVENT ||
         event === MEMBER_FENG_COMMAND_EVENT ||
         event === MEMBER_MARVIS_COMMAND_EVENT ||
+        event === HOST_REPLY_EVENT ||
         event === HEALTH_COMMAND_EVENT ||
         event === SESSION_CLEANUP_COMMAND_EVENT ||
         event === UI_FRAME_COMMAND_EVENT
@@ -1095,6 +1107,7 @@ export * from './dispatch-rules.js';
 export * from './task-center.js';
 export * from './member-feng.js';
 export * from './member-marvis.js';
+export * from './host-bridge.js';
 export * from './feng-prompt.js';
 export * from './dispatch-quota.js';
 export * from './portable.js';

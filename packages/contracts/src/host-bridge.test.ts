@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest';
+import {
+  askHost,
+  HOST_REPLY_EVENT,
+  HOST_REQUEST_EVENT,
+  hostPermissionOf,
+  isHostOp,
+  parseHostAskReply,
+  parseHostAskRequest,
+} from './host-bridge';
+
+function fakeCtx() {
+  const listeners = new Set<(payload: unknown) => void>();
+  const sent: Record<string, unknown>[] = [];
+  return {
+    sent,
+    listeners,
+    on(_event: string, listener: (payload: unknown) => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    emit(_event: string, payload: Record<string, unknown>) {
+      sent.push(payload);
+    },
+    reply(payload: unknown) {
+      for (const listener of [...listeners]) listener(payload);
+    },
+  };
+}
+
+describe('插件请本体代办的约定', () => {
+  it('能力名和清单权限对得上，认不得的不收', () => {
+    expect(isHostOp('saveTextFile')).toBe(true);
+    expect(isHostOp('formatDisk')).toBe(false);
+    expect(hostPermissionOf('saveTextFile')).toBe('host:saveFile');
+    expect(hostPermissionOf('pickFolder')).toBe('host:pickFolder');
+  });
+
+  it('请求和回包按格式读，缺东西的当没收到', () => {
+    const ok = parseHostAskRequest({
+      type: HOST_REQUEST_EVENT,
+      pluginId: 'groups',
+      requestId: 'r1',
+      op: 'revealPath',
+      args: 'x',
+    });
+    expect(ok).toEqual({
+      type: HOST_REQUEST_EVENT,
+      pluginId: 'groups',
+      requestId: 'r1',
+      op: 'revealPath',
+      args: {},
+    });
+    expect(parseHostAskRequest({ type: 'other' })).toBeNull();
+    expect(
+      parseHostAskRequest({ type: HOST_REQUEST_EVENT, pluginId: '', requestId: 'r' }),
+    ).toBeNull();
+    expect(
+      parseHostAskRequest({
+        type: HOST_REQUEST_EVENT,
+        pluginId: 'p',
+        requestId: '',
+        op: 'pickFolder',
+      }),
+    ).toBeNull();
+    expect(
+      parseHostAskRequest({ type: HOST_REQUEST_EVENT, pluginId: 'p', requestId: 'r', op: 'nope' }),
+    ).toBeNull();
+    expect(parseHostAskReply([])).toBeNull();
+    expect(parseHostAskReply({ requestId: 'r', ok: 'yes' })).toBeNull();
+    expect(parseHostAskReply({ requestId: 'r', ok: false, error: '不行' })).toEqual({
+      requestId: 'r',
+      ok: false,
+      error: '不行',
+    });
+    expect(parseHostAskReply({ requestId: 'r', ok: true, result: 1 })).toEqual({
+      requestId: 'r',
+      ok: true,
+      result: 1,
+    });
+  });
+
+  it('发出请求等对得上编号的回包；办不成抛人话，超时也抛', async () => {
+    const ctx = fakeCtx();
+    const asked = askHost(ctx, 'pickFolder', { title: '选' });
+    const sent = ctx.sent[0]!;
+    expect(sent['type']).toBe(HOST_REQUEST_EVENT);
+    ctx.reply({ requestId: '别的', ok: true });
+    ctx.reply({ requestId: sent['requestId'], ok: true, result: { path: 'D:/a' } });
+    await expect(asked).resolves.toEqual({ path: 'D:/a' });
+    expect(ctx.listeners.size).toBe(0);
+
+    const failed = askHost(ctx, 'revealPath', {});
+    ctx.reply({ requestId: ctx.sent[1]!['requestId'], ok: false, error: '没给位置' });
+    await expect(failed).rejects.toThrow('没给位置');
+    const silent = askHost(ctx, 'revealPath', {});
+    ctx.reply({ requestId: ctx.sent[2]!['requestId'], ok: false });
+    await expect(silent).rejects.toThrow('没办成');
+
+    await expect(askHost(ctx, 'pickFolder', {}, 5)).rejects.toThrow('超时');
+    expect(HOST_REPLY_EVENT).toBe('host/reply');
+  });
+});

@@ -14,7 +14,9 @@
       "groups:store"
     ],
     "slots": [],
-    "permissions": []
+    "permissions": [
+      "host:saveFile"
+    ]
   },
   "dependencies": {
     "@feng/contracts": "workspace:*"
