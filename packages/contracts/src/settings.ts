@@ -251,7 +251,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'taskCenter.diaryDirectory',
-    group: '任务中心',
+    group: '任务日记',
     kind: 'string',
     defaultValue: '',
     aliases: ['日记目录', '今日日记目录', '任务日记路径'],
@@ -259,7 +259,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'taskCenter.autoDiary',
-    group: '任务中心',
+    group: '任务日记',
     kind: 'boolean',
     defaultValue: false,
     aliases: ['自动写日记', '自动记录今天做了什么', '任务日记'],
@@ -318,7 +318,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'memory.sessionDirectory',
-    group: '对话复盘',
+    group: '对话复查',
     kind: 'string',
     defaultValue: '',
     aliases: ['会话记录目录', '会话日志目录', '复查目录'],
@@ -326,7 +326,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'memory.sessionReviewEnabled',
-    group: '对话复盘',
+    group: '对话复查',
     kind: 'boolean',
     defaultValue: false,
     aliases: ['定时复查会话', '会话复查', '自动复盘'],
@@ -334,7 +334,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'memory.reviewHour',
-    group: '对话复盘',
+    group: '对话复查',
     kind: 'number',
     defaultValue: 3,
     min: 0,
@@ -344,7 +344,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'memory.reviewLookbackDays',
-    group: '对话复盘',
+    group: '对话复查',
     kind: 'number',
     defaultValue: 7,
     min: 1,
@@ -354,7 +354,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'memory.repeatMinCount',
-    group: '对话复盘',
+    group: '对话复查',
     kind: 'number',
     defaultValue: 3,
     min: 2,

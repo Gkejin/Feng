@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { capturing, launchApp, shotOutputDir } from './helpers/appWindow';
 
-test('风那一块「接进 Magpie」：复制位置时按风的家写好插件文件夹', async () => {
+test('风那一块「用 Magpie 换模型」：复制位置时按风的家写好插件文件夹', async () => {
   const home = mkdtempSync(join(tmpdir(), 'feng-magpie-e2e-'));
   let electronApp: Awaited<ReturnType<typeof launchApp>>['electronApp'] | undefined;
   try {
@@ -34,7 +34,7 @@ test('风那一块「接进 Magpie」：复制位置时按风的家写好插件�
     const gemini = page.getByTestId('settings-gemini-web');
     await gemini.scrollIntoViewIfNeeded();
     await expect(gemini.getByRole('status')).toContainText('登录谷歌账号');
-    await expect(gemini.getByRole('button', { name: '打开 Gemini 窗口' })).toBeVisible();
+    await expect(gemini.getByRole('button', { name: '打开窗口' })).toBeVisible();
     if (capturing('成员接入')) {
       await page.screenshot({ path: join(shotOutputDir(), '成员接入.png') });
     }

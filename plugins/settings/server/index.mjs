@@ -33,8 +33,8 @@ export const SETTING_GROUPS = [
   },
   {
     id: 'review',
-    group: '对话复盘',
-    aliases: ['会话复查', '定时复查', '反复结论'],
+    group: '对话复查',
+    aliases: ['对话复盘', '会话复查', '定时复查', '反复结论'],
     description: '定时复查会话',
   },
   {
@@ -59,8 +59,8 @@ export const SETTING_GROUPS = [
   { id: 'general', group: '通用', aliases: ['其它', '常规', '系统'], description: '其它系统行为' },
   {
     id: 'task-center',
-    group: '任务中心',
-    aliases: ['任务日记', '今日记录', '任务记录'],
+    group: '任务日记',
+    aliases: ['任务中心', '今日记录', '任务记录'],
     description: '任务记录怎么留',
   },
   {

@@ -32,13 +32,13 @@ test('设置声明、分级恢复与基座重启通路都走后端接口', async
       '记忆同步',
       '远程同步',
       '技能同步',
-      '对话复盘',
+      '对话复查',
       '外观',
       '阅读',
       '通知',
       '安全',
       '通用',
-      '任务中心',
+      '任务日记',
       '知识',
     ]);
     expect(declarations.index.map((entry) => entry.id)).toContain('reading.fontSize');

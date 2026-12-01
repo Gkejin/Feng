@@ -20,7 +20,7 @@ const REFRESH_MS = 10_000;
 
 function lineOf(job: GeminiJobLine | null): string {
   if (job === null)
-    return '要深度研究报告时，主会话会把题交给你订阅的 Gemini；第一次先打开窗口，在里面登录谷歌账号';
+    return '要做深度研究报告时，主会话会把题交给你自己订阅的 Gemini 网页版；第一次先点「打开窗口」登录谷歌账号';
   const kind = job.deepResearch ? '深度研究' : '提问';
   if (job.status === 'failed') return `最近一次${kind}没成：${job.error ?? '原因没报上来'}`;
   const step = job.status === 'running' && job.step !== undefined ? `（${job.step}）` : '';
@@ -90,7 +90,7 @@ export function GeminiWeb({ highlighted }: { readonly highlighted: boolean }) {
       </div>
       <div className="settings-field-control">
         <button type="button" className="btn" aria-describedby={labelId} onClick={open}>
-          打开 Gemini 窗口
+          打开窗口
         </button>
       </div>
     </div>

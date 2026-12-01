@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 import { controlledFileCommand } from '../../host';
 
 /**
- * 成员组风那一块里的「接进 Magpie」：风自动写好一个插件文件夹，用户在 Magpie 的
+ * 成员组风那一块里的「用 Magpie 换模型」：风自动写好一个插件文件夹，用户在 Magpie 的
  * Plugins → Add a plugin 里选它，风就出现在 Magpie 的 Agents 页，能在那里给风换模型。
  * 文件夹由壳按风现在的家现写（受控来源「Magpie插件」），界面只要位置。
  */
@@ -33,12 +33,12 @@ export function FengMagpie({ highlighted }: { readonly highlighted: boolean }) {
     >
       <div className="settings-field-text">
         <span className="settings-field-label" id={labelId}>
-          接进 Magpie
+          用 Magpie 换模型
         </span>
         <p className="settings-field-description" role="status">
           {copied
-            ? '已复制：到 Magpie 的 Plugins → Add a plugin，粘贴这个位置'
-            : '想在 Magpie 里给风换模型：复制位置，到 Magpie 的 Plugins → Add a plugin 选它'}
+            ? '已复制：到 Magpie 的 Plugins（插件）→ Add a plugin（添加插件）粘贴这个位置'
+            : '先点「复制位置」，再到 Magpie 的 Plugins（插件）→ Add a plugin（添加插件）粘贴这个位置'}
         </p>
         {problem === '' ? null : (
           <p className="settings-field-error" role="alert">

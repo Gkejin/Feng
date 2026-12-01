@@ -419,7 +419,7 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
         ))}
       </div>
       <div className="settings-member-tier">
-        <h3 className="settings-member-tier-title">网页版助手</h3>
+        <h3 className="settings-member-tier-title">网页帮手</h3>
         <div className="settings-member-list">
           <div className="settings-member-block">
             <GeminiWeb highlighted={deepLinkId === 'members.gemini'} />

@@ -421,7 +421,7 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `FengMagpie({…})` | 函数 | 成员组风那一块里的「接进 Magpie」：风自动写好一个插件文件夹，用户在 Magpie 的 Plugins → Add a plugin 里选它，风就出现在 Magpie 的 Agents 页，能在那里给风换模型。文件夹由壳按风现在的家现写（受控来源「Magpie插件」），界面只要位置。 |
+| `FengMagpie({…})` | 函数 | 成员组风那一块里的「用 Magpie 换模型」：风自动写好一个插件文件夹，用户在 Magpie 的 Plugins → Add a plugin 里选它，风就出现在 Magpie 的 Agents 页，能在那里给风换模型。文件夹由壳按风现在的家现写（受控来源「Magpie插件」），界面只要位置。 |
 
 ### `src/components/settings/FengMcp.tsx`
 
