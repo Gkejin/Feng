@@ -83,7 +83,7 @@ export function memberDescription(member: RegistryMember, row: MemberHealthRowVi
   if (row === null) {
     return '正在查能不能干活…';
   }
-  if (installedState(row) === false) return '这台电脑上还没装，装完就能一起派活';
+  if (installedState(row) === false) return '这台电脑上还没装，装完就能一起干活';
   const login = row.checks.find((check) => check.name === 'login');
   if (login?.status === '有问题') return member.duty + '；没登录时派不了活';
   return member.duty + '；现在能干活';
@@ -94,10 +94,10 @@ export function dispatchSaveFailureMessage(reason: unknown): string {
   const text = reason instanceof Error ? reason.message : String(reason);
   const upper = text.toUpperCase();
   if (upper.includes('ENOENT') || text.includes('文件不在')) {
-    return '派活配置文件不见了，开关回到了原来的样子。';
+    return '成员配置文件不见了，开关回到了原来的样子。';
   }
   if (upper.includes('EACCES') || upper.includes('EPERM') || text.includes('权限')) {
-    return '没有权限写派活配置文件，开关回到了原来的样子。';
+    return '没有权限写成员配置文件，开关回到了原来的样子。';
   }
   if (
     upper.includes('EEXIST') ||
@@ -105,9 +105,9 @@ export function dispatchSaveFailureMessage(reason: unknown): string {
     text.includes('正被别的程序占着') ||
     text.includes('正被别处写')
   ) {
-    return '派活配置文件正被别的程序占着，开关回到了原来的样子。';
+    return '成员配置文件正被别的程序占着，开关回到了原来的样子。';
   }
-  return '派活配置没写进去，开关回到了原来的样子。';
+  return '成员配置没写进去，开关回到了原来的样子。';
 }
 
 export function needsLogin(row: MemberHealthRowView | null): boolean {

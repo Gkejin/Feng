@@ -51,30 +51,30 @@ describe('派活配置写入失败话术', () => {
       dispatchSaveFailureMessage(
         new Error('ENOENT: no such file or directory, open C:\\x\\派活配置.json'),
       ),
-    ).toBe('派活配置文件不见了，开关回到了原来的样子。');
+    ).toBe('成员配置文件不见了，开关回到了原来的样子。');
   });
 
   it('没权限给权限后果', () => {
     expect(dispatchSaveFailureMessage('EACCES: permission denied')).toBe(
-      '没有权限写派活配置文件，开关回到了原来的样子。',
+      '没有权限写成员配置文件，开关回到了原来的样子。',
     );
     expect(dispatchSaveFailureMessage('EPERM: operation not permitted')).toBe(
-      '没有权限写派活配置文件，开关回到了原来的样子。',
+      '没有权限写成员配置文件，开关回到了原来的样子。',
     );
   });
 
   it('被占用给占用后果', () => {
     expect(dispatchSaveFailureMessage('EBUSY: resource busy')).toBe(
-      '派活配置文件正被别的程序占着，开关回到了原来的样子。',
+      '成员配置文件正被别的程序占着，开关回到了原来的样子。',
     );
     expect(dispatchSaveFailureMessage('配置正被别处写，请重试')).toBe(
-      '派活配置文件正被别的程序占着，开关回到了原来的样子。',
+      '成员配置文件正被别的程序占着，开关回到了原来的样子。',
     );
   });
 
   it('其他错误给通用后果', () => {
     expect(dispatchSaveFailureMessage("Error invoking remote method 'dispatch:patch'")).toBe(
-      '派活配置没写进去，开关回到了原来的样子。',
+      '成员配置没写进去，开关回到了原来的样子。',
     );
   });
 });
@@ -98,7 +98,7 @@ describe('成员注册表视图', () => {
     const member = REGISTRY_MEMBERS[0]!;
     const row = healthRowOf(report('claude', '有问题'), member);
     expect(installedState(row)).toBe(false);
-    expect(memberDescription(member, row)).toBe('这台电脑上还没装，装完就能一起派活');
+    expect(memberDescription(member, row)).toBe('这台电脑上还没装，装完就能一起干活');
   });
 
   it('Antigravity 和别的主力一样：装了能干活，没装提示去装', () => {
@@ -108,7 +108,7 @@ describe('成员注册表视图', () => {
     ).toBe(antigravity.duty + '；现在能干活');
     expect(
       memberDescription(antigravity, healthRowOf(report('antigravity', '有问题'), antigravity)),
-    ).toBe('这台电脑上还没装，装完就能一起派活');
+    ).toBe('这台电脑上还没装，装完就能一起干活');
   });
 
   it('没登录时保留职责并说明派不了活', () => {

@@ -302,7 +302,7 @@ export function DispatchRules() {
 
   return (
     <section className="settings-group dispatch-rules" data-group="派活规则">
-      <h2 className="settings-group-title">派活规则</h2>
+      <h2 className="settings-group-title">分工规则</h2>
       <div className="settings-group-row settings-field" data-settings-key="dispatch.rules">
         <div className="settings-field-text">
           <span className="settings-field-label">先派给谁、用哪个模型</span>
@@ -336,7 +336,7 @@ export function DispatchRules() {
           <Dialog.Portal>
             <Dialog.Overlay className="dialog-overlay" />
             <Dialog.Content className="dialog dispatch-rules-dialog" aria-describedby={undefined}>
-              <Dialog.Title className="dialog-title">派活规则</Dialog.Title>
+              <Dialog.Title className="dialog-title">分工规则</Dialog.Title>
               <details open>
                 <summary>谁当主会话</summary>
                 <label>
@@ -984,7 +984,7 @@ export function DispatchRules() {
                 </p>
               </details>
               <details open>
-                <summary>派活前预检</summary>
+                <summary>分配前预检</summary>
                 <label>
                   试一件活
                   <textarea

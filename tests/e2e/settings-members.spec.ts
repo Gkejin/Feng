@@ -93,7 +93,7 @@ test('成员组：配置不在时显示原因，不给默认值', async () => {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.keyboard.press('Control+Comma');
     await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
-    await expect(page.getByText(/读不到派活配置/)).toBeVisible();
+    await expect(page.getByText(/读不到成员配置/)).toBeVisible();
     await expect(page.getByText(/没有默认值/)).toBeVisible();
   } finally {
     if (electronApp) await electronApp.close();

@@ -96,9 +96,9 @@ const DISPATCH_INDEX = [
   },
   {
     key: 'dispatch.rules',
-    groupName: '派活规则',
+    groupName: '分工规则',
     name: '先派给谁、用哪个模型',
-    aliases: ['派活规则', '成员擅长', '模型路由', '派活预检'],
+    aliases: ['分工规则', '派活规则', '成员擅长', '模型路由', '派活预检'],
   },
   {
     key: 'dispatch.marvis.limit',

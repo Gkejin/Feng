@@ -266,7 +266,7 @@ test('S34a6 截图：有成员没装', async () => {
   test.setTimeout(180_000);
   await captureState('有成员没装', healthReport(['Codex']), async (page) => {
     const codex = page.locator('[data-member="codex"]');
-    await expect(codex).toContainText('这台电脑上还没装，装完就能一起派活');
+    await expect(codex).toContainText('这台电脑上还没装，装完就能一起干活');
     await expect(codex.getByRole('button', { name: '看怎么装' })).toBeVisible();
     await expect(codex.getByRole('switch', { name: 'Codex在岗' })).toHaveCount(0);
     await expect(codex).not.toContainText('在岗');
@@ -287,7 +287,7 @@ test('S34a6 截图：写入失败', async () => {
     rmSync(file);
     await page.getByRole('switch', { name: 'Codex在岗' }).click();
     const codex = page.locator('[data-member="codex"]');
-    await expect(codex).toContainText('没存上：派活配置文件不见了，开关回到了原来的样子。');
+    await expect(codex).toContainText('没存上：成员配置文件不见了，开关回到了原来的样子。');
     const failureText = await codex.innerText();
     expect(failureText).not.toMatch(/Error invoking|dispatch:patch|ENOENT|[A-Za-z]:\\/);
     // 红字排在成员说明下面，不夹在块头和说明中间

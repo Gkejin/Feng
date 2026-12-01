@@ -241,7 +241,7 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
       )}
       {readFailure !== '' ? (
         <div className="settings-dispatch-error" role="alert">
-          <p className="settings-field-error">读不到派活配置：{readFailure}</p>
+          <p className="settings-field-error">读不到成员配置：{readFailure}</p>
           <p className="settings-field-description">并发上限与休息暂不可用，没有默认值。</p>
         </div>
       ) : null}

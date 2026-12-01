@@ -360,7 +360,7 @@ test('S34：两层顺序固定，在岗开关重启保持，没装成员不可�
     await injectHealth(app, ['Codex']);
     await expect(restarted.page.getByRole('switch', { name: 'Codex在岗' })).toHaveCount(0);
     await expect(restarted.page.locator('[data-member="codex"]')).toContainText(
-      '这台电脑上还没装，装完就能一起派活',
+      '这台电脑上还没装，装完就能一起干活',
     );
     await restarted.page
       .locator('[data-member="codex"]')
@@ -396,7 +396,7 @@ test('S34：写失败时开关回到原值并就地显示原因', async () => {
     await expect(codex).toHaveAttribute('aria-checked', 'true');
     await expect(page.locator('[data-member="codex"]')).toContainText('没存上：');
     await expect(page.locator('[data-member="codex"]')).not.toContainText(
-      '没存上：读不到派活配置：',
+      '没存上：读不到成员配置：',
     );
     await expect(page.locator('[data-member="claude"]')).toBeVisible();
     await expect(
@@ -581,7 +581,7 @@ test('S34 截图：正常、体检还没出结果、有成员没装，浅深两�
 
     await injectHealth(app, ['Codex']);
     await expect(page.locator('[data-member="codex"]')).toContainText(
-      '这台电脑上还没装，装完就能一起派活',
+      '这台电脑上还没装，装完就能一起干活',
     );
     for (const theme of THEMES) {
       for (const width of SHOT_WIDTHS) {
@@ -613,7 +613,7 @@ test('S34 截图：写入失败，浅深两色与两种宽度', async () => {
     await page.getByRole('switch', { name: 'Codex在岗' }).click();
     await expect(page.locator('[data-member="codex"]')).toContainText('没存上：');
     await expect(page.locator('[data-member="codex"]')).not.toContainText(
-      '没存上：读不到派活配置：',
+      '没存上：读不到成员配置：',
     );
     for (const theme of THEMES) {
       for (const width of SHOT_WIDTHS) {
