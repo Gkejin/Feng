@@ -96,3 +96,39 @@ export function isTaskMcpKnowledgeCommand(value: unknown): value is TaskMcpKnowl
   }
   return false;
 }
+
+/** 交给 Gemini 网页版的提示词最长几个字；再长的拆开问。 */
+export const GEMINI_PROMPT_MAX = 20_000;
+
+/**
+ * 交给 Gemini 网页版：外壳在自己的 Gemini 窗口里替用户填提示词、点发送、等写完再取回答。
+ * 一问要几分钟到几十分钟（深度研究），所以分两步：ask 立刻给编号，result 按编号取结果。
+ */
+export type TaskMcpGeminiCommand =
+  | {
+      readonly type: 'gemini';
+      readonly op: 'ask';
+      readonly prompt: string;
+      readonly deepResearch?: boolean;
+    }
+  | { readonly type: 'gemini'; readonly op: 'result'; readonly id: string };
+
+export function isTaskMcpGeminiCommand(value: unknown): value is TaskMcpGeminiCommand {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const command = value as Record<string, unknown>;
+  if (command['type'] !== 'gemini') return false;
+  if (command['op'] === 'ask') {
+    const prompt = command['prompt'];
+    const deep = command['deepResearch'];
+    return (
+      typeof prompt === 'string' &&
+      prompt.trim() !== '' &&
+      prompt.length <= GEMINI_PROMPT_MAX &&
+      (deep === undefined || typeof deep === 'boolean')
+    );
+  }
+  if (command['op'] === 'result') {
+    return typeof command['id'] === 'string' && command['id'] !== '';
+  }
+  return false;
+}

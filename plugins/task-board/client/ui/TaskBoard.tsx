@@ -48,7 +48,7 @@ const DECIDED: Readonly<Record<string, string>> = {
   expired: '已失效',
 };
 
-/** 右栏总任务板：等你处理、执行中、排队、已完成四组。 */
+/** 右栏总任务清单：等你处理、执行中、排队、已完成四组。 */
 export function TaskBoard() {
   const host = useHost();
   const board = useTaskBoard();
@@ -59,7 +59,7 @@ export function TaskBoard() {
   const [dialogDecision, setDialogDecision] = useState('');
   const boardRef = useRef<HTMLDivElement | null>(null);
   const [focusTarget, focusDone] = useFocusTarget('task-board:');
-  // 命令面板的「任务板」把焦点落到整块板上：宽档右栏本来就在，这一步就是它的可见反应。
+  // 命令面板的「任务清单」把焦点落到整块板上：宽档右栏本来就在，这一步就是它的可见反应。
   useEffect(() => {
     if (focusTarget !== 'top') return;
     boardRef.current?.focus();
@@ -140,7 +140,7 @@ export function TaskBoard() {
   return (
     <div className="board" ref={boardRef} tabIndex={-1}>
       <h2 className="board-title">
-        任务板<span>{total} 件在办</span>
+        任务清单<span>{total} 件在办</span>
       </h2>
 
       {!isEmpty && (

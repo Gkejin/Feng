@@ -80,7 +80,7 @@ test('U17a 状态栏右端操作组：顺序、尺寸、状态字与窄屏收起
     }));
     expect(colors.resume).toBe(colors.exit);
 
-    const pauseFocus = page.getByRole('button', { name: '恢复全部', exact: true });
+    const pauseFocus = page.getByRole('button', { name: '全部继续', exact: true });
     await page.getByRole('button', { name: '允许改文件', exact: true }).focus();
     await page.keyboard.press('Tab');
     await expect(pauseFocus).toBeFocused();
@@ -95,7 +95,7 @@ test('U17a 状态栏右端操作组：顺序、尺寸、状态字与窄屏收起
     expect(await page.locator('.statusbar > .dispatch-pause-btn:visible').count()).toBe(0);
     await page.getByTestId('statusbar-more').click();
     await expect(
-      page.locator('.statusbar-more').getByRole('button', { name: '恢复全部', exact: true }),
+      page.locator('.statusbar-more').getByRole('button', { name: '全部继续', exact: true }),
     ).toBeVisible();
     await expect(
       page.locator('.statusbar-more').getByRole('button', { name: '允许改文件' }),

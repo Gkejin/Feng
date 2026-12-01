@@ -161,9 +161,9 @@ export function DispatchPauseButton({
     <button
       type="button"
       className="dispatch-pause-btn is-resume"
-      aria-label="恢复全部"
+      aria-label="全部继续"
       aria-pressed="true"
-      title="恢复全部"
+      title="全部继续"
       disabled={actions.pending}
       onClick={() => void actions.resume()}
     >

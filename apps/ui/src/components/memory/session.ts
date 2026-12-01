@@ -11,7 +11,7 @@ import type {
 
 /**
  * 记忆页「检查」「同步」两块要的状态：规则体检、对话复查、Magpie 建议、同步到哪些客户端、同步结果和远程仓库。
- * 记忆块和文档的读写在记忆页自己，不经这里。
+ * 便签和文档的读写在记忆页自己，不经这里。
  */
 export interface MemoryUiState {
   readonly healthLoading: boolean;
@@ -53,7 +53,7 @@ const EMPTY: MemoryUiState = {
   notice: '',
 };
 
-/** 这几种回包才归「检查」「同步」管；记忆块和文档的回包由记忆页按请求编号自己收。 */
+/** 这几种回包才归「检查」「同步」管；便签和文档的回包由记忆页按请求编号自己收。 */
 const TOOL_OPS: ReadonlySet<string> = new Set([
   'health',
   'reviewSessions',

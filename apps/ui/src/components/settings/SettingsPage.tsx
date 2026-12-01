@@ -79,8 +79,8 @@ const DISPATCH_INDEX = [
   {
     key: 'dispatch.feng.rest',
     groupName: '成员',
-    name: '定时暂停接活',
-    aliases: ['定时休息', '风休息', '风休息时间', '风的休息'],
+    name: '定时休息',
+    aliases: ['定时暂停接活', '风休息', '风休息时间', '风的休息'],
   },
   {
     key: 'dispatch.feng.mcp',
@@ -93,6 +93,18 @@ const DISPATCH_INDEX = [
     groupName: '成员',
     name: '固定规矩',
     aliases: ['风的规矩', '风的固定规矩', '系统提示词', '风的提示词'],
+  },
+  {
+    key: 'members.gemini',
+    groupName: '成员',
+    name: 'Gemini 网页版',
+    aliases: ['Gemini', '深度研究', 'Deep Research', '谷歌', '订阅'],
+  },
+  {
+    key: 'dispatch.feng.magpie',
+    groupName: '成员',
+    name: '接进 Magpie',
+    aliases: ['Magpie', 'Magpie 插件', '风的模型', '给风换模型'],
   },
   {
     key: 'dispatch.rules',
@@ -749,7 +761,7 @@ export function SettingsPage({
                   onClick={onOpenMemory}
                 >
                   <span>记忆管理</span>
-                  <span>规则、记忆块和项目资料</span>
+                  <span>规则、便签和项目资料</span>
                 </button>
               )}
               <DispatchRules />

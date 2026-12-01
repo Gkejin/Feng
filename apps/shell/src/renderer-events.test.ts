@@ -10,7 +10,7 @@ import {
 } from './renderer-events';
 
 describe('转给主界面的插件事件', () => {
-  it('按事件类型和归属插件双重放行，别的插件不能冒充任务板', () => {
+  it('按事件类型和归属插件双重放行，别的插件不能冒充任务清单', () => {
     expect(isRendererEvent('groups/timeline', 'groups')).toBe(true);
     expect(isRendererEvent('approvals/state', 'approvals')).toBe(true);
     expect(isRendererEvent('dispatch/state', 'dispatch')).toBe(true);

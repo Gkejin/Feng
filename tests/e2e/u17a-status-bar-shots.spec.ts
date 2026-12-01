@@ -36,8 +36,8 @@ async function setState(page: Page, paused: boolean, readOnly: boolean): Promise
   } else if (readOnly) {
     await clickAction(page, '禁止改文件');
   }
-  if ((await page.getByRole('button', { name: '恢复全部', exact: true }).count()) > 0) {
-    if (!paused) await clickAction(page, '恢复全部');
+  if ((await page.getByRole('button', { name: '全部继续', exact: true }).count()) > 0) {
+    if (!paused) await clickAction(page, '全部继续');
   } else if (paused) {
     await clickAction(page, '全部暂停');
   }
@@ -108,7 +108,7 @@ test('截图：S29 状态栏四态 · 浅深两色 · 1280 与 1024 · 字放大
       await page.getByTestId('statusbar-more').click();
     }
     await expect(
-      page.locator('.statusbar-more').getByRole('button', { name: '恢复全部', exact: true }),
+      page.locator('.statusbar-more').getByRole('button', { name: '全部继续', exact: true }),
     ).toBeVisible();
     await expect(
       page.locator('.statusbar-more').getByRole('button', { name: '允许改文件' }),

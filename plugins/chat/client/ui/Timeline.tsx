@@ -260,7 +260,7 @@ export function Timeline({
     [virtualizer],
   );
 
-  // 从任务板点过来：滚到那张签条，焦点落在「不允许」上（安全的那个动作）。
+  // 从任务清单点过来：滚到那张签条，焦点落在「不允许」上（安全的那个动作）。
   useEffect(() => {
     if (focusApprovalId === '' || !timeline.loaded) {
       return;

@@ -62,7 +62,7 @@ const DISPATCH_STATE_EVENT = 'dispatch/state';
 const DISPATCH_NOTICE_EVENT = 'dispatch/notice';
 const TASK_BOARD_COMMAND_EVENT = 'task-board/command';
 const TASK_BOARD_STATE_EVENT = 'task-board/state';
-/** 任务板的「任务中心」服务：出新版的开始和结果记到那几件任务上。 */
+/** 任务清单的「任务中心」服务：出新版的开始和结果记到那几件任务上。 */
 const TASK_CENTER_SERVICE = 'task-board:center';
 const ACP_COMMAND_EVENT = 'acp/command';
 const ACP_STATE_EVENT = 'acp/state';
@@ -216,7 +216,7 @@ export default async function apply(ctx, resources) {
   let scheduleTable;
   const scheduledDispatchTask =
     typeof resources?.dispatchTask === 'function' ? resources.dispatchTask : null;
-  // 定时/补跑派活后，要等任务板回一帧含该任务的状态才算被接收；没回就不记 lastRun，下次照样补。
+  // 定时/补跑派活后，要等任务清单回一帧含该任务的状态才算被接收；没回就不记 lastRun，下次照样补。
   const BOARD_ACK_TIMEOUT_MS = 15_000;
   const BOARD_ACK_MAX_PENDING = 64;
   const awaitingBoardAck = new Map();
@@ -389,7 +389,7 @@ export default async function apply(ctx, resources) {
     deferredScheduleNotices.delete(entry.id);
     const payload = buildScheduledDispatchPayload(entry, at);
     const runDispatch = scheduledDispatchTask ?? dispatchTask;
-    // 先登记再接派活：任务板可能在派活调用内同步回帧，晚登记会漏掉这次确认。
+    // 先登记再接派活：任务清单可能在派活调用内同步回帧，晚登记会漏掉这次确认。
     rememberBoardAck(payload['taskId'], entry.id, at);
     try {
       await runDispatch(payload);
@@ -417,7 +417,7 @@ export default async function apply(ctx, resources) {
     }
   }
 
-  /** 任务板回帧时结账：含该任务就记 lastRun，超时仍没有就当没被接收、这次不记。 */
+  /** 任务清单回帧时结账：含该任务就记 lastRun，超时仍没有就当没被接收、这次不记。 */
   function settleBoardAcks(tasks) {
     if (awaitingBoardAck.size === 0) {
       return { recorded: false };
@@ -444,14 +444,14 @@ export default async function apply(ctx, resources) {
         awaitingBoardAck.delete(taskId);
         emitNotice(
           'schedule_error',
-          `调度条目「${ack.entryId}」派活后任务板没回状态，这次不记运行时间，下次照样补`,
+          `调度条目「${ack.entryId}」派活后任务清单没回状态，这次不记运行时间，下次照样补`,
         );
       }
     }
     return { recorded };
   }
 
-  /** 首次拿到任务板状态再补跑；只跑一次，装载期不再直接跑。 */
+  /** 首次拿到任务清单状态再补跑；只跑一次，装载期不再直接跑。 */
   function startStartupCatchUp() {
     if (startupCatchUpStarted) {
       return;
@@ -518,7 +518,7 @@ export default async function apply(ctx, resources) {
   // 定时派活的节拍按下一次到点算，不再 30 秒轮询：挂起一支递归 setTimeout，
   // 间隔取「离最近一条到点还有多少毫秒」和 60 秒里小的那个；没有条目、全部暂停时 60 秒。
   const SCHEDULE_TICK_MAX_MS = 60_000;
-  // 已经到点却没派成的（成员忙、任务板没回确认）会一直停在 overdue，
+  // 已经到点却没派成的（成员忙、任务清单没回确认）会一直停在 overdue，
   // 按 0 毫秒重排会原地打转，这种情况回落到老的 30 秒节拍重试。
   const SCHEDULE_TICK_RETRY_MS = 30_000;
   let scheduleTickHandle = null;
@@ -622,8 +622,8 @@ export default async function apply(ctx, resources) {
       } else if (op !== 'schedule-list') {
         return;
       } else {
-        // 壳在握手后才接插件事件；启动补跑早于握手，任务板那帧状态到不了壳侧。
-        // 列表查询时让任务板重发一帧，保证补跑出来的任务在界面与调试快照里都看得到。
+        // 壳在握手后才接插件事件；启动补跑早于握手，任务清单那帧状态到不了壳侧。
+        // 列表查询时让任务清单重发一帧，保证补跑出来的任务在界面与调试快照里都看得到。
         emitTaskBoard('state', {});
       }
     } catch (error) {
@@ -1560,7 +1560,7 @@ export default async function apply(ctx, resources) {
     }
 
     if (op === 'state' || op === 'summary') {
-      // 只读快照；带 taskId 时顺手问一次任务板，供 MCP query_task 走同一条壳侧白名单。
+      // 只读快照；带 taskId 时顺手问一次任务清单，供 MCP query_task 走同一条壳侧白名单。
       if (typeof record['taskId'] === 'string' && record['taskId'] !== '') {
         emitTaskBoard('state', { taskId: record['taskId'] });
       }
@@ -1665,8 +1665,8 @@ export default async function apply(ctx, resources) {
   for (const skipped of scheduleTable.skipped) {
     emitNotice('schedule_skipped', `调度存档条目「${skipped.id}」已跳过：${skipped.reason}`);
   }
-  // 补跑不在这里跑：此时任务板插件还没订阅，补跑派出去的活会被丢掉（M19 用例二的根因）。
-  // 改为等任务板回第一帧状态再跑，见 startStartupCatchUp。
+  // 补跑不在这里跑：此时任务清单插件还没订阅，补跑派出去的活会被丢掉（M19 用例二的根因）。
+  // 改为等任务清单回第一帧状态再跑，见 startStartupCatchUp。
   // 走基座登记的定时器，卸载时由基座收回，泄漏检查也数得到。
   const startupCatchUpFallback = resources.timer?.setTimeout?.(
     () => startStartupCatchUp(),
@@ -1875,11 +1875,11 @@ export default async function apply(ctx, resources) {
     });
     const stopHealth = ctx.on(HEALTH_REPORT_EVENT, applyHealthReport);
     const stopBoard = ctx.on(TASK_BOARD_STATE_EVENT, (payload) => {
-      // 任务板第一次回状态说明它已经订阅好了，这时才补跑，补跑事件不会再丢。
+      // 任务清单第一次回状态说明它已经订阅好了，这时才补跑，补跑事件不会再丢。
       startStartupCatchUp();
       const record = isRecord(payload) ? payload : {};
-      // ACK 必须来自任务板自身：派活状态里也有完整的 schedules/tasks 快照，
-      // 拿它当回帧会让派出去却没进任务板的任务被当成已接收。
+      // ACK 必须来自任务清单自身：派活状态里也有完整的 schedules/tasks 快照，
+      // 拿它当回帧会让派出去却没进任务清单的任务被当成已接收。
       if (str(record['pluginId']) !== 'task-board') {
         return;
       }
@@ -1970,7 +1970,7 @@ export default async function apply(ctx, resources) {
       const memberId = str(event['memberId'], config.memberId);
       const recap = str(event['recap']);
       // S28：接手提示先落进会话（在成员回话之前），界面照它画提示和提要；
-      // 提要原文只有这里和任务板有，不让界面自己再编一份摘要。
+      // 提要原文只有这里和任务清单有，不让界面自己再编一份摘要。
       ctx.emit(GROUPS_COMMAND_EVENT, {
         op: 'handoff',
         sessionId: config.sessionId,

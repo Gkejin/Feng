@@ -185,6 +185,8 @@ async function main() {
     memberId: process.env['FENG_MEMBER_ID'],
     sessionId: process.env['FENG_SESSION_ID'],
     knowledge,
+    // 交给 Gemini 也只有外壳答得了（Gemini 窗口在外壳里），和查知识库走同一条本机管道。
+    gemini: knowledge,
     // 派活给管家群里的风起会话时写进来：多给它管家的修复工具，确认卡挂在那段群会话里。
     butler: process.env['FENG_BUTLER_TOOLS'] === '1',
     conversationId: process.env['FENG_CONVERSATION_ID'],

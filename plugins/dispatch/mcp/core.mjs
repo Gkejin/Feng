@@ -20,6 +20,8 @@ export const SCHEDULER_TOOL_NAMES = Object.freeze([
 ]);
 /** 谁都能用的：在用户的知识库里搜笔记、读原文；只读设置里选的知识目录，返回前先打码。 */
 export const KNOWLEDGE_TOOL_NAMES = Object.freeze(['knowledge_search', 'knowledge_read']);
+/** 只给主会话的：把题交给用户自己订阅的 Gemini 网页版（能开深度研究），过后按编号取回答。 */
+export const GEMINI_TOOL_NAMES = Object.freeze(['gemini_ask', 'gemini_result']);
 /**
  * 任务中心里辅助蜂群能做的：再看一遍任务卡、报卡住、报一声还在做，加上查知识库；看不到改任务的工具。
  * 领和交由派活替它做：说完一轮自动交、改了哪些文件由程序收，不靠模型自己报，弱模型也不会漏交、报错文件。
@@ -51,6 +53,7 @@ export const TOOL_NAMES = Object.freeze([
   ...LEGACY_TOOL_NAMES,
   ...SCHEDULER_TOOL_NAMES,
   ...KNOWLEDGE_TOOL_NAMES,
+  ...GEMINI_TOOL_NAMES,
 ]);
 
 const stringList = { type: 'array', items: { type: 'string' } };
@@ -105,7 +108,7 @@ const TOOLS = [
   {
     name: 'query_task',
     title: '查任务',
-    description: '查共享任务板上的任务、决策门与用量汇总。',
+    description: '查共享任务清单上的任务、决策门与用量汇总。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -264,6 +267,31 @@ const TOOLS = [
     },
   },
   {
+    name: 'gemini_ask',
+    title: '交给 Gemini',
+    description:
+      '把一道题交给用户自己订阅的 Gemini 网页版：风在自己的 Gemini 窗口里填提示词、点发送、等写完。要深度研究报告时 deepResearch 填 true（要十几分钟到几十分钟）。立刻返回编号，过几分钟用 gemini_result 取；一次只跑一件，排着队来。用户没登录或页面出错会在结果里说原因，别反复重交。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        prompt: { type: 'string', description: '要问 Gemini 的完整提示词' },
+        deepResearch: { type: 'boolean', description: '要不要开深度研究，默认不开' },
+      },
+      required: ['prompt'],
+    },
+  },
+  {
+    name: 'gemini_result',
+    title: '取 Gemini 的回答',
+    description:
+      '按 gemini_ask 给的编号取结果：status 是 queued（排队）、running（在写）、done（answer 是回答全文，links 是引用链接）或 failed（error 是原因）。还没好就过几分钟再取，不要连着刷。',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: 'gemini_ask 返回的编号' } },
+      required: ['id'],
+    },
+  },
+  {
     name: 'butler_read_logs',
     title: '读运行日志',
     description: '读风最新一份运行日志的末尾 200 行（密钥已打码）。查风为什么出错时先看这个。',
@@ -346,6 +374,26 @@ function knowledgeCommandFor(name, args) {
   };
 }
 
+/** 工具参数换成发给外壳的 Gemini 命令；缺参数给人话原因。 */
+function geminiCommandFor(name, args) {
+  if (name === 'gemini_ask') {
+    const prompt = typeof args['prompt'] === 'string' ? args['prompt'].trim() : '';
+    if (prompt === '') return { error: '交给 Gemini 要给 prompt：要问的完整提示词' };
+    if (prompt.length > 20_000) return { error: '提示词超过两万字，拆开分几次问' };
+    return {
+      command: {
+        type: 'gemini',
+        op: 'ask',
+        prompt,
+        ...(args['deepResearch'] === true ? { deepResearch: true } : {}),
+      },
+    };
+  }
+  const taskId = typeof args['id'] === 'string' ? args['id'].trim() : '';
+  if (taskId === '') return { error: '取回答要给 id：gemini_ask 返回的编号' };
+  return { command: { type: 'gemini', op: 'result', id: taskId } };
+}
+
 const CENTER_ACTIONS = {
   task_publish: 'publish',
   task_edit: 'edit',
@@ -421,7 +469,7 @@ function commandFor(name, args) {
   };
 }
 
-/** 任务中心的动作发给任务板，带上请求编号；回来的状态快照里按编号认出这一次的结果。 */
+/** 任务中心的动作发给任务清单，带上请求编号；回来的状态快照里按编号认出这一次的结果。 */
 function centerResultOf(reply, requestId) {
   const states = isRecord(reply?.states) ? reply.states : {};
   const board = states['task-board/state'];
@@ -482,17 +530,17 @@ function dispatchOutcome(reply, taskId) {
   };
 }
 
-/** 查任务：只回任务板里的任务和决策门，带 taskId 时只回那一件。 */
+/** 查任务：只回任务清单里的任务和决策门，带 taskId 时只回那一件。 */
 function boardOutcome(reply, taskId) {
   const state = pluginState(reply, 'task-board/state');
   if (state === null)
-    return { value: { error: '没拿到任务板的回执，应用可能没开任务板' }, isError: true };
+    return { value: { error: '没拿到任务清单的回执，应用可能没开任务清单' }, isError: true };
   const wanted = typeof taskId === 'string' && taskId !== '' ? taskId : '';
   const tasks = (Array.isArray(state.tasks) ? state.tasks : []).filter(
     (task) => wanted === '' || task?.id === wanted,
   );
   if (wanted !== '' && tasks.length === 0)
-    return { value: { error: `任务板上没有 ${wanted}` }, isError: true };
+    return { value: { error: `任务清单上没有 ${wanted}` }, isError: true };
   const decisions = (Array.isArray(state.decisions) ? state.decisions : []).filter(
     (item) => wanted === '' || item?.taskId === wanted,
   );
@@ -516,6 +564,7 @@ let requestSeq = 0;
 export function createMcpServer(options = {}) {
   const sendCommand = options.sendCommand;
   const knowledge = typeof options.knowledge === 'function' ? options.knowledge : null;
+  const gemini = typeof options.gemini === 'function' ? options.gemini : null;
   const role = options.role === 'executor' ? 'executor' : 'scheduler';
   const memberId =
     typeof options.memberId === 'string' && options.memberId !== ''
@@ -551,7 +600,7 @@ export function createMcpServer(options = {}) {
       };
     }
     if (result === null) {
-      return { value: { error: '没拿到任务中心的回执，应用可能没开任务板' }, isError: true };
+      return { value: { error: '没拿到任务中心的回执，应用可能没开任务清单' }, isError: true };
     }
     const value = {
       ok: result.ok,
@@ -661,6 +710,14 @@ export function createMcpServer(options = {}) {
           const built = knowledgeCommandFor(name, args);
           if (built.error !== undefined) return ok(id, toolResult({ error: built.error }, true));
           return ok(id, toolResult(await knowledge(built.command)));
+        }
+        if (GEMINI_TOOL_NAMES.includes(name)) {
+          if (gemini === null) {
+            return ok(id, toolResult({ error: '这里连不上风，交不了 Gemini' }, true));
+          }
+          const built = geminiCommandFor(name, args);
+          if (built.error !== undefined) return ok(id, toolResult({ error: built.error }, true));
+          return ok(id, toolResult(await gemini(built.command)));
         }
         if (name in CENTER_ACTIONS) {
           const { value, isError } = await callCenter(name, args);

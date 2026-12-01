@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { CHAT_COMPOSER, useService } from '../../host';
 
-/** 知识中心的问答：本机按问题找出最相关的几段原文，再交给管家按这几段回答。 */
+/** 资料库的问答：本机按问题找出最相关的几段原文，再交给管家按这几段回答。 */
 
 export interface Passage {
   readonly path: string;
@@ -65,7 +65,7 @@ export function KnowledgeAsk({
 }: {
   readonly directory: string;
   readonly onFileAction: (path: string, action: FileAction, done: string) => Promise<void>;
-  /** 跳到管家对话后关掉知识中心，免得对话框挡住输入框。 */
+  /** 跳到管家对话后关掉资料库，免得对话框挡住输入框。 */
   readonly onNavigate?: () => void;
 }) {
   const composer = useService(CHAT_COMPOSER);

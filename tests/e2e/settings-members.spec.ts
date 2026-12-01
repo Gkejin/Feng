@@ -61,11 +61,11 @@ test('成员组：上限与休息只读写派活配置.json 的临时副本', as
     expect(text).toContain('"上限": 2');
     expect(text).toContain('"锁前缀": "派命令行子代理-风-"');
 
-    // 打开定时暂停接活：写三个框，出下次暂停小字
+    // 打开定时休息：写三个框，出下次休息小字
     const sw = page.locator('#dispatch-rest-marvis');
     await sw.click();
     await expect(sw).toHaveAttribute('aria-checked', 'true');
-    await expect(page.getByText(/下次暂停/)).toBeVisible();
+    await expect(page.getByText(/下次休息/)).toBeVisible();
     const parsed = parseConfig(readFileSync(file, 'utf8'));
     const rest = parsed['派活名额']['成员'][1]!['休息'] as Record<string, unknown>;
     expect(rest['每隔分钟']).toBe(120);

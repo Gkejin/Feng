@@ -244,7 +244,7 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `DISPATCH_NOTICE_KINDS、isSelfReleaseView、isSubmittableDecision、parseDecisionOption、parseDispatchEvent` | 转出 | 从 ./m9.js |
 | `DispatchNoticeKind、DecisionConfidence、DecisionGateStatus、DecisionGateView、DecisionOptionView、DispatchEvent、DispatchNoticeEvent、DispatchOperationView、DispatchStateEvent、DispatchStateView、ScheduleView、SelfReleaseView、TaskBoardEvent、TaskBoardLogEvent、TaskBoardLogView、TaskBoardStateEvent、TaskBoardStateView、TaskStatus、TaskView、UsageByGroupView` | 转出 | 从 ./m9.js |
 | `TOKEN_HEADER` | 常量 |  |
-| `KNOWLEDGE_SEARCH_MAX、TASK_MCP_PROTOCOL、isTaskMcpCommand、isTaskMcpKnowledgeCommand、taskMcpPipeName、TaskMcpKnowledgeCommand` | 转出 | 从 ./mcp-bridge.js |
+| `KNOWLEDGE_SEARCH_MAX、TASK_MCP_PROTOCOL、isTaskMcpCommand、isTaskMcpKnowledgeCommand、isTaskMcpGeminiCommand、GEMINI_PROMPT_MAX、taskMcpPipeName、TaskMcpGeminiCommand、TaskMcpKnowledgeCommand` | 转出 | 从 ./mcp-bridge.js |
 | `cleanReportText` | 转出 | 从 ./report-text.js |
 | `renderSessionMarkdown、sessionRunIsEmpty、SessionMarkdownOptions` | 转出 | 从 ./session-markdown.js |
 | `questionAnswers、questionFieldsFrom、QuestionField、QuestionOption` | 转出 | 从 ./question-fields.js |
@@ -377,7 +377,7 @@ S26 预览能开的本机地址：主进程守门、界面入口（命令面板�
 
 ### `src/m9.ts`
 
-M9 派活、任务板与决策门的后端契约：手写类型守卫，沿用本包既有写法。
+M9 派活、任务清单与决策门的后端契约：手写类型守卫，沿用本包既有写法。
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
@@ -424,6 +424,9 @@ M9 派活、任务板与决策门的后端契约：手写类型守卫，沿用�
 | `KNOWLEDGE_SEARCH_MAX` | 常量 | 搜索笔记一次最多给几段。 |
 | `TaskMcpKnowledgeCommand` | 类型 | 搜索笔记、读原文：外壳自己答，不转给插件；只读设置里选的知识目录。知识目录、按意思找的索引都在外壳里，所以这两样只走本机管道。 |
 | `isTaskMcpKnowledgeCommand(value)` | 函数 |  |
+| `GEMINI_PROMPT_MAX` | 常量 | 交给 Gemini 网页版的提示词最长几个字；再长的拆开问。 |
+| `TaskMcpGeminiCommand` | 类型 | 交给 Gemini 网页版：外壳在自己的 Gemini 窗口里替用户填提示词、点发送、等写完再取回答。一问要几分钟到几十分钟（深度研究），所以分两步：ask 立刻给编号，result 按编号取结果。 |
+| `isTaskMcpGeminiCommand(value)` | 函数 |  |
 
 ### `src/member-feng.ts`
 
@@ -459,6 +462,7 @@ M9 派活、任务板与决策门的后端契约：手写类型守卫，沿用�
 | `MEMORY_SKILL_FILE_NAME` | 常量 |  |
 | `MEMORY_RULES_DIR_NAME` | 常量 | 放细则的那一格：记忆页「规则」除了最外层的几份，还列这里各层的 .md。 |
 | `MEMORY_PROJECTS_DIR_NAME` | 常量 | 放项目资料的那一格：有它时记忆页「项目资料」列它下面各层的文件。 |
+| `MEMORY_EXPERIENCE_DIR_NAME` | 常量 | 放踩坑和跨项目结论的那一格：记忆页单列「经验」，和用户文件夹里的叫法一样。 |
 | `MEMORY_MCP_DIR_NAME` | 常量 | 放用户自己接入的 MCP 服务器的那一格：一个服务器一份 .json，写法和风设置里「外部工具」的条目一样。 |
 | `MemoryHomeState` | 接口 | 第一次打开时「我的」是空的、规则路径也还没设过：界面问用户怎么接上记忆。 |
 | `MemoryHomeChoice` | 类型 | existing：选一个自己已有的记忆文件夹；blank：在「我的」建一份空白的。 |
@@ -760,11 +764,11 @@ M9 派活、任务板与决策门的后端契约：手写类型守卫，沿用�
 
 ### `src/task-center.ts`
 
-任务中心：存档服务契约。任务和事件的结构由任务板插件的状态机定，存档只管原样存取。
+任务中心：存档服务契约。任务和事件的结构由任务清单插件的状态机定，存档只管原样存取。
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `TASK_CENTER_STORE_SERVICE` | 常量 | 任务中心：存档服务契约。任务和事件的结构由任务板插件的状态机定，存档只管原样存取。 |
+| `TASK_CENTER_STORE_SERVICE` | 常量 | 任务中心：存档服务契约。任务和事件的结构由任务清单插件的状态机定，存档只管原样存取。 |
 | `TaskCenterEventRecord` | 接口 |  |
 | `TaskCenterLoaded` | 接口 |  |
 | `TaskCenterStore` | 接口 |  |

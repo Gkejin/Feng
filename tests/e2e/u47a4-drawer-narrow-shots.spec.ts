@@ -69,7 +69,7 @@ async function seedChat(page: Page): Promise<void> {
   await expect(page.locator('.sheet-title')).toHaveText('文档站重构');
 }
 
-/** 任务板三件：一件在跑、一件排队、一件标题长到要省略。 */
+/** 任务清单三件：一件在跑、一件排队、一件标题长到要省略。 */
 async function seedBoard(page: Page): Promise<void> {
   await page.evaluate(
     (detail) => {
@@ -183,7 +183,7 @@ test('U47a4 真实窄档：1024 宽、文字放大 150%，收起、开左栏、�
       const shots = [
         { state: '收起', open: null },
         { state: '开左栏', open: '展开对话列表' },
-        { state: '开右栏', open: '展开任务板' },
+        { state: '开右栏', open: '展开任务清单' },
       ] as const;
       for (const shot of shots) {
         await page.keyboard.press('Escape');

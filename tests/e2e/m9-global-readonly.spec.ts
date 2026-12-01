@@ -214,7 +214,7 @@ test('S29b2 已禁止改文件群聊写文件与未知工具都出签条，批�
   }
 });
 
-test('S29b2 已禁止改文件任务板写文件出签条，允许改文件后仍待批', async () => {
+test('S29b2 已禁止改文件任务清单写文件出签条，允许改文件后仍待批', async () => {
   const { electronApp, page, dataDir } = await launchApp();
   const taskFile = join(dataDir ?? '', 'u18-task.txt');
   try {
@@ -235,7 +235,7 @@ test('S29b2 已禁止改文件任务板写文件出签条，允许改文件后�
       memberId: 'fake-member',
       memberIds: ['fake-member'],
       sessionId: 's-u18-task',
-      text: `u18-write:${taskFile} 任务板写文件`,
+      text: `u18-write:${taskFile} 任务清单写文件`,
     });
     await expect.poll(() => pendingCards(electronApp).then((cards) => cards.length)).toBe(1);
     expect(existsSync(taskFile)).toBe(false);
@@ -404,7 +404,7 @@ test('S29b2 窄窗只收按钮，暂停和只读状态字留在状态栏外层',
     await expect(page.locator('.statusbar .dispatch-state')).toHaveCount(2);
     expect(await page.locator('.statusbar-actions .dispatch-pause-btn:visible').count()).toBe(0);
     await expect(
-      page.locator('.statusbar-more').getByRole('button', { name: '恢复全部' }),
+      page.locator('.statusbar-more').getByRole('button', { name: '全部继续' }),
     ).toBeVisible();
     await expect(
       page.locator('.statusbar-more').getByRole('button', { name: '允许改文件' }),
@@ -419,11 +419,11 @@ test('S29b2 暂停中打开只读会排队，恢复后生效', async () => {
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.getByRole('button', { name: '全部暂停', exact: true }).click();
-    await expect(page.getByRole('button', { name: '恢复全部', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '全部继续', exact: true })).toBeVisible();
     await page.getByRole('button', { name: '禁止改文件', exact: true }).click();
     await expect(page.getByRole('button', { name: '已排队', exact: true })).toBeVisible();
     await expect(page.getByText('已排队，恢复后生效', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: '恢复全部', exact: true }).click();
+    await page.getByRole('button', { name: '全部继续', exact: true }).click();
     await expect(page.getByRole('button', { name: '允许改文件', exact: true })).toBeVisible();
   } finally {
     await electronApp.close();

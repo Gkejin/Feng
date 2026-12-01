@@ -286,7 +286,7 @@ export interface KnowledgeRecommendation {
 
 export interface KnowledgeRecommendationOptions {
   directory: string;
-  /** 直接复用知识中心已经扫描出的节点、正文和链接，不重新读目录或文件。 */
+  /** 直接复用资料库已经扫描出的节点、正文和链接，不重新读目录或文件。 */
   graph: KnowledgeGraph;
   limit?: number;
   realpath?: ((path: string) => Promise<string>) | undefined;
@@ -1063,7 +1063,7 @@ export function createKnowledgeFileValidator(
   const lstat = dependencies.lstat ?? fsLstat;
   return async (id: string): Promise<string> => {
     const directory = source.directory().trim();
-    if (directory === '') throw new Error('还没搜过知识目录，请先在知识中心搜索一次');
+    if (directory === '') throw new Error('还没搜过知识目录，请先在资料库搜索一次');
     if (!isAbsolute(id)) throw new Error('文件标识不是本机绝对路径');
     if (!source.indexed().has(id)) throw new Error('文件不在知识索引里，请重新搜索后再操作');
     let link: { isSymbolicLink(): boolean };

@@ -1,5 +1,5 @@
 /**
- * 任务板前端数据：只收 task-board/state，按任务和决策门存下来；不自己编状态。
+ * 任务清单前端数据：只收 task-board/state，按任务和决策门存下来；不自己编状态。
  * e2e 用 task-board-test-state 造状态，和线上走同一个解析函数。
  */
 import {
@@ -453,7 +453,7 @@ export function parseTaskBoardState(value: unknown): TaskBoardData {
 
 const store = createStore<TaskBoardData>(() => EMPTY);
 
-/** 顶栏用量浮层经服务读同一份任务板账，不 import 插件内部文件。 */
+/** 顶栏用量浮层经服务读同一份任务清单账，不 import 插件内部文件。 */
 export const TASK_BOARD_USAGE = serviceRef<{ readonly store: typeof store }>('task-board.usage');
 
 export function useTaskBoard(): TaskBoardData {
@@ -478,9 +478,9 @@ export function startTaskBoard(host: PluginHost): () => void {
     store.setState(() => parseTaskBoardState(detail));
   };
   host.commands.register('task-board.show', {
-    label: '任务板',
+    label: '任务清单',
     keywords: ['等你处理', '审批', '右栏'],
-    // 窄屏切到那一页，中宽开抽屉；宽档右栏本来就在，就只把焦点落到任务板上。
+    // 窄屏切到那一页，中宽开抽屉；宽档右栏本来就在，就只把焦点落到任务清单上。
     run: () => {
       host.layout.show('right');
       host.focus.request('task-board:top');

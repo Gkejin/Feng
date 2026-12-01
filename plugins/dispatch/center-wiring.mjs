@@ -1,5 +1,5 @@
 /**
- * 任务中心派活接到派活插件上：拿任务板的「任务中心」服务、派活规则、成员会话、工作副本和 git，
+ * 任务中心派活接到派活插件上：拿任务清单的「任务中心」服务、派活规则、成员会话、工作副本和 git，
  * 拼成 createCenterDispatcher 要的那几样。只经服务和事件，不读别的插件的内部数据。
  */
 import { createCenterDispatcher } from './center-dispatch.mjs';

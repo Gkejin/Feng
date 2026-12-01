@@ -352,7 +352,7 @@ export function App() {
       },
       {
         id: 'knowledge',
-        label: '知识中心',
+        label: '资料库',
         icon: 'books',
         testId: 'open-knowledge-center',
         onOpen: () => setKnowledgeOpen(true),
@@ -465,7 +465,7 @@ export function App() {
       },
       {
         id: 'shell.openKnowledge',
-        label: '打开知识中心',
+        label: '打开资料库',
         keywords: ['笔记', '知识库', '关联', '图片', '颜色', '风格', '搜索'],
         run: () => setKnowledgeOpen(true),
       },
@@ -780,7 +780,7 @@ export function App() {
       <Dialog.Root open={knowledgeOpen} onOpenChange={setKnowledgeOpen}>
         <Dialog.Overlay className="dialog-overlay" />
         <Dialog.Content className="dialog dialog-wide" aria-describedby={undefined}>
-          <Dialog.Title className="dialog-title">知识中心</Dialog.Title>
+          <Dialog.Title className="dialog-title">资料库</Dialog.Title>
           <DialogCloseX />
           <KnowledgeCenter onNavigate={() => setKnowledgeOpen(false)} />
         </Dialog.Content>

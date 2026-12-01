@@ -454,7 +454,7 @@
   outline-offset: var(--focus-ring-offset);
 }
 
-/* 宽弹窗：知识中心、定时任务、撤回中心、并排看原稿这类要摊开看的；比 .dialog 多一个类，不靠样式表先后。 */
+/* 宽弹窗：资料库、定时任务、撤回中心、并排看原稿这类要摊开看的；比 .dialog 多一个类，不靠样式表先后。 */
 .dialog.dialog-wide {
   width: min(1080px, calc(100vw - 48px));
 }

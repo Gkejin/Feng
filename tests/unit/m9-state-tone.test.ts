@@ -32,7 +32,7 @@ const fullOption = {
   recommended: true,
 };
 
-describe('M9 任务板与口吻检查纯逻辑', () => {
+describe('M9 任务清单与口吻检查纯逻辑', () => {
   it('决策门选项缺任一代价都不可提交', async () => {
     const { board } = await loadModules();
     for (const field of ['files', 'estimateMinutes', 'reversible'] as const) {
@@ -367,7 +367,7 @@ describe('M9 任务板与口吻检查纯逻辑', () => {
     ).toBeNull();
   });
 
-  it('契约层校验任务板状态与日志事件', async () => {
+  it('契约层校验任务清单状态与日志事件', async () => {
     const contracts = await import('../../packages/contracts/src/m9');
     const log = {
       id: 'log-1',

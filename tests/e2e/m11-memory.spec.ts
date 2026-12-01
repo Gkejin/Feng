@@ -329,7 +329,7 @@ test('记忆管理页：改了才能提交、回到上一版、冲突不覆盖�
     expect(ignoredIds.length).toBeGreaterThanOrEqual(1);
     await expect(report).not.toContainText('先查缓存再查数据库');
 
-    // 项目资料列得出来，派活固定规矩原文没被动过；搜不到的记忆块一条都不列。
+    // 项目资料列得出来，派活固定规矩原文没被动过；搜不到的便签一条都不列。
     await expect(memoryPage.getByTestId('memory-page-file').first()).toBeVisible();
     const skill = memoryPage.getByTestId('memory-skill-item');
     await expect(skill).toContainText('周报');
@@ -391,7 +391,7 @@ test('M11 记忆管理独立页：左栏进入、深链规则、改一行保存�
 
     // 宽档（1440）三栏同屏：右栏直接看得见，没有入口条。
     const rail = page.getByTestId('memory-side-rail');
-    const fullSearch = page.getByRole('searchbox', { name: '全文搜索项目资料' });
+    const fullSearch = page.getByRole('searchbox', { name: '全文搜索项目文件' });
     await page.setViewportSize({ width: 1440, height: 800 });
     await expect(fullSearch).toBeVisible();
     await expect(rail).toBeHidden();

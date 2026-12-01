@@ -45,7 +45,7 @@ const task = (id: string, title: string, status: string, extra: Record<string, u
   ...extra,
 });
 
-test('S27 任务板四组接真实状态', async () => {
+test('S27 任务清单四组接真实状态', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
@@ -55,7 +55,7 @@ test('S27 任务板四组接真实状态', async () => {
       const api = (window as unknown as TestWindow).fengApp;
       // 两个群都带成员：不然时间线里那几句的发言人写成「已移走的成员」
       const members = [{ id: 'fake-member', label: '假成员（M5）' }];
-      await api.groupsCommand({ op: 'createGroup', id: 'g-1', name: '任务板目标群', members });
+      await api.groupsCommand({ op: 'createGroup', id: 'g-1', name: '任务清单目标群', members });
       await api.groupsCommand({ op: 'createGroup', id: 'g-current', name: '当前群', members });
       await api.groupsCommand({ op: 'createSession', id: 's-run-1', groupId: 'g-1' });
       await api.groupsCommand({
@@ -64,7 +64,7 @@ test('S27 任务板四组接真实状态', async () => {
         sessionId: 's-run-1',
         memberId: 'fake-member',
         role: 'message',
-        text: '任务板目标对话的最后一轮',
+        text: '任务清单目标对话的最后一轮',
         at: Date.now() - 1000,
       });
       await api.groupsCommand({ op: 'createSession', id: 's-current', groupId: 'g-current' });
@@ -120,7 +120,7 @@ test('S27 任务板四组接真实状态', async () => {
     const working = page.getByRole('region', { name: '执行中' });
     await expect(working.locator('.board-head')).toContainText('1');
     await expect(working).toContainText('第 4 步，共 7 步');
-    // 1024 宽右栏收进抽屉：拍前打开抽屉；抽屉里任务板是重新挂上的，再灌一次状态
+    // 1024 宽右栏收进抽屉：拍前打开抽屉；抽屉里任务清单是重新挂上的，再灌一次状态
     const showBoard = async (): Promise<void> => {
       const app = page.locator('.app');
       if (
@@ -147,15 +147,17 @@ test('S27 任务板四组接真实状态', async () => {
       'aria-current',
       'true',
     );
-    await expect(page.locator('[data-entry="turn"]')).not.toContainText('任务板目标对话的最后一轮');
+    await expect(page.locator('[data-entry="turn"]')).not.toContainText(
+      '任务清单目标对话的最后一轮',
+    );
     await working.locator('.board-item').filter({ hasText: '改三处内链' }).click();
-    await expect(page.locator('.group-item[aria-current="true"]')).toContainText('任务板目标群');
+    await expect(page.locator('.group-item[aria-current="true"]')).toContainText('任务清单目标群');
     // 对话项只显示标题（U21c），两条对话都还叫「新对话」：按对话 id 认现在开着的是哪条
     await expect(page.locator('[data-session-id="s-run-1"] .session-item')).toHaveAttribute(
       'aria-current',
       'true',
     );
-    await expect(page.locator('[data-entry="turn"]')).toContainText('任务板目标对话的最后一轮');
+    await expect(page.locator('[data-entry="turn"]')).toContainText('任务清单目标对话的最后一轮');
 
     const queued = page.getByRole('region', { name: '排队' });
     await expect(queued.locator('.board-head')).toContainText('2');

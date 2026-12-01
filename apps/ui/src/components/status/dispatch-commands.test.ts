@@ -23,7 +23,7 @@ describe('暂停只读命令表', () => {
   it('四条名字固定，按状态禁用而不是改名', () => {
     expect(dispatchPaletteItems(actions(false, false)).map((item) => item.label)).toEqual([
       '全部暂停',
-      '恢复全部',
+      '全部继续',
       '禁止改文件',
       '允许改文件',
     ]);

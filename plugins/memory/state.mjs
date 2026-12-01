@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 
 /**
- * M11 记忆三层纯逻辑：成员设置、记忆块键、首句拼装与容量阈值。
+ * M11 记忆三层纯逻辑：成员设置、便签键、首句拼装与容量阈值。
  * 这里不读盘、不执行命令；调用方把规则文本和设置值作为纯数据传进来。
  */
 
@@ -74,7 +74,7 @@ function blockNumber(block, index, scope) {
   return id === '' ? `${scope === 'group' ? 'g' : 'm'}${index + 1}` : id;
 }
 
-/** 记忆块原样保留每一行；标号放在块首，正文一个字不 trim。 */
+/** 便签原样保留每一行；标号放在块首，正文一个字不 trim。 */
 function memorySection(label, block, blockId) {
   const content = typeof block?.content === 'string' ? block.content : '';
   return `[记忆:${blockId}]\n—— 以下是${label} ——\n${content}`;
@@ -146,7 +146,7 @@ function closestBlock(store, record) {
 }
 
 /**
- * M19 引用回链服务：只读记忆块，不删不改。
+ * M19 引用回链服务：只读便签，不删不改。
  * 块没了、行号超了、版本变了都不抛错，回包里带能回到的最近版本。
  */
 export function createCitationService(memoryStore) {

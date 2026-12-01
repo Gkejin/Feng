@@ -361,7 +361,7 @@ describe('dispatch/server 照派活规则挑成员和模型', () => {
     expect(notices(harness).some((message) => message.includes('派活规则服务不可用'))).toBe(false);
   });
 
-  it('规则方案为空时派活记成失败，任务板上也能看到', async () => {
+  it('规则方案为空时派活记成失败，任务清单上也能看到', async () => {
     const service: Record<string, unknown> = {
       plan: () => ({ memberId: '', queued: false, ruleId: '', reasons: ['没有可选成员'] }),
     };

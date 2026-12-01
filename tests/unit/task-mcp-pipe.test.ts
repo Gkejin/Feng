@@ -152,7 +152,7 @@ describe('任务中心本机 MCP 管道', () => {
     expect(isTaskMcpKnowledgeCommand({ type: 'knowledge', op: 'write', file: 'a.md' })).toBe(false);
   });
 
-  it('只转发任务板和派活命令，其他插件命令当场拒绝', async () => {
+  it('只转发任务清单和派活命令，其他插件命令当场拒绝', async () => {
     const path = testPipePath();
     const sent: unknown[] = [];
     const pipe = await startTaskMcpPipe(

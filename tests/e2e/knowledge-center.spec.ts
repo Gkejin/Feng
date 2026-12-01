@@ -5,7 +5,7 @@ import { expect, test } from '@playwright/test';
 import { launchApp, reviewShots } from './helpers/appWindow';
 import { makeFengHome } from './helpers/fengHome';
 
-test('知识中心关联笔记、按颜色搜图，缩略图与受控文件动作可用，撤回中心可打开', async () => {
+test('资料库关联笔记、按颜色搜图，缩略图与受控文件动作可用，撤回中心可打开', async () => {
   const fixture = makeFengHome();
   const directory = join(fixture.root, '知识');
   mkdirSync(directory, { recursive: true });
@@ -36,8 +36,8 @@ test('知识中心关联笔记、按颜色搜图，缩略图与受控文件动�
       dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [value] });
     }, directory);
     await page.keyboard.press('Control+k');
-    await page.getByRole('combobox', { name: '搜命令' }).fill('知识中心');
-    await page.getByRole('option', { name: '打开知识中心' }).click();
+    await page.getByRole('combobox', { name: '搜命令' }).fill('资料库');
+    await page.getByRole('option', { name: '打开资料库' }).click();
     const panel = page.getByTestId('knowledge-center');
     await expect(panel).toBeVisible();
     await panel.getByRole('button', { name: '选择文件夹' }).click();
@@ -52,15 +52,14 @@ test('知识中心关联笔记、按颜色搜图，缩略图与受控文件动�
     await panel.getByRole('button', { name: '刷新资料' }).click();
     await expect(panel.locator('.knowledge-node')).toHaveCount(2);
     await expect(panel).toContainText('共享结论');
-    const shot = (subject: string) =>
-      reviewShots({ electronApp, page, screen: '知识中心', subject });
-    await shot('知识中心-关联');
+    const shot = (subject: string) => reviewShots({ electronApp, page, screen: '资料库', subject });
+    await shot('资料库-关联');
     // 点开一篇看相关笔记：甲乙互相链接，点过去再一路返回。
     await panel.getByRole('button', { name: '甲笔记' }).click();
     const first = panel.getByRole('article', { name: '甲笔记' });
     await expect(first).toContainText('相关笔记');
     await expect(first).toContainText('互相链接');
-    await shot('知识中心-一篇');
+    await shot('资料库-一篇');
     await first.getByRole('button', { name: '乙笔记' }).click();
     const second = panel.getByRole('article', { name: '乙笔记' });
     await expect(second).toContainText('互相链接');
@@ -76,11 +75,11 @@ test('知识中心关联笔记、按颜色搜图，缩略图与受控文件动�
     // png 出缩略图，pdf 解不出预览就显示类型图标；复制路径走壳的受控文件命令。
     await expect(panel.locator('.knowledge-thumb img')).toHaveCount(1);
     await expect(panel.locator('.knowledge-thumb-icon', { hasText: 'PDF' })).toHaveCount(1);
-    await shot('知识中心-图片');
+    await shot('资料库-图片');
     await panel.getByRole('button', { name: '复制路径' }).first().click();
     await expect(panel.getByRole('status')).toContainText('路径已复制');
     await page
-      .getByRole('dialog', { name: '知识中心' })
+      .getByRole('dialog', { name: '资料库' })
       .getByRole('button', { name: '关闭' })
       .click();
 

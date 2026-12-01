@@ -38,7 +38,7 @@ export function SessionCleanupPanel() {
   const allSelected = count > 0 && selected === count;
   return (
     <section className="settings-group" data-group="辅助蜂群对话" data-testid="s04-session-cleanup">
-      <h2 className="settings-group-title">帮手的对话</h2>
+      <h2 className="settings-group-title">清理帮手对话</h2>
       <div className="s04-toolbar">
         <span className="s04-count" data-testid="s04-count">
           共 {count} 条

@@ -50,7 +50,7 @@ describe('M9 MCP 最小服务', () => {
     ).toEqual([...TOOL_NAMES]);
   });
 
-  it('派活工具把 memberId 补成任务板负责成员，查任务保留 taskId', async () => {
+  it('派活工具把 memberId 补成任务清单负责成员，查任务保留 taskId', async () => {
     const { createMcpServer } = await loadCore();
     const commands: Rpc[] = [];
     const server = createMcpServer({

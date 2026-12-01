@@ -176,6 +176,46 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `FirstRunResult` | 接口 |  |
 | `runFirstOpen(kind, welcomed, deps)` | 函数 | 这次打开该说什么就说什么： - 还没欢迎过且一个群都没有：建管家群，说「第一次打开」，跑体检； - 还没欢迎过但已经有群（老数据）：不建群不说话，只记作欢迎过； - 换了电脑：在管家群说「换了一台电脑」，跑体检； - 同一台电脑：什么都不做。拿不到群状态（群插件没装好）就什么都不做，下次打开再试。 |
 
+### `src/gemini-page.ts`
+
+在 Gemini 网页里跑的几段脚本（executeJavaScript 原样送进页面）：只读页面、点按钮，不碰 cookie 和令牌。选择器照成熟开源项目的做法写成多组候选（Yanzi、AIChatMerge，2026-12-01 查），页面改版时先改这里。每段都是一个立即执行的函数表达式，返回可 JSON 化的值。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `PROBE` | 常量 | 页面现状：要不要登录、有没有输入框、在不在写、最后一条回答（或深度研究报告）的文字和链接。 |
+| `FOCUS_INPUT` | 常量 | 点进输入框并清空原有内容；找不到返回 false。 |
+| `INPUT_TEXT` | 常量 | 输入框里现在的文字，核对提示词填进去没有。 |
+| `CLICK_SEND` | 常量 | 点发送；按钮还灰着或找不到返回 false，交给回车。 |
+| `CLICK_START_RESEARCH` | 常量 | 深度研究的计划出来后，点「开始研究」。 |
+| `TOGGLE_DEEP_RESEARCH` | 常量 | 打开深度研究：开关就在输入框边上就直接点；收在「工具」菜单里就先点开菜单，下一次再点菜单项。返回 on（已开着）、clicked（刚点了）、menu（刚点开工具菜单）、missing（找不到）。 |
+| `DEEP_RESEARCH_ON` | 常量 | 深度研究开关现在是不是开着（点完核一遍）。 |
+
+### `src/gemini-web.ts`
+
+用用户自己订阅的 Gemini 网页版答题（方案：记忆仓库 项目/风/方案/安全/Gemini网页版怎么接.md）：在风自己的 Gemini 窗口里像人一样填提示词、点发送、等写完再把回答取回来；不调 API，不碰 cookie 和令牌。一次只跑一件，两件之间留间隔；要登录、找不到输入框、页面报错（含限流）就停下说原因，不重试。窗口怎么开、脚本怎么送进页面由 page 给，这里只管步骤和判断，单测拿假页面测。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `GeminiPage` | 接口 | 用用户自己订阅的 Gemini 网页版答题（方案：记忆仓库 项目/风/方案/安全/Gemini网页版怎么接.md）：在风自己的 Gemini 窗口里像人一样填提示词、点发送、等写完再把回答取回来；不调 API，不碰 cookie 和令牌。一次只跑一件，两件之间留间隔；要登录、找不到输入框、页面报错（含限流）就停下说原因，不重试。窗口怎么开、脚本怎么送进页面由 page 给，这里只管步骤和判断，单测拿假页面测。 |
+| `GeminiProbe` | 接口 |  |
+| `GeminiJobStatus` | 类型 |  |
+| `GeminiJobView` | 接口 |  |
+| `GeminiWebOptions` | 接口 |  |
+| `createGeminiWeb(options)` | 函数 |  |
+| `GeminiWeb` | 类型 |  |
+
+### `src/gemini-window.ts`
+
+风自己的 Gemini 窗口：单独一份登录分区（persist:gemini），只装谷歌的页面；用户在里面自己登录谷歌账号，风不读、不存、不转发 cookie 和令牌。窗口平时藏着干活，要登录、出错时才摆到用户面前；用户关掉了下次用到再开。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `GEMINI_URL` | 常量 | 风自己的 Gemini 窗口：单独一份登录分区（persist:gemini），只装谷歌的页面；用户在里面自己登录谷歌账号，风不读、不存、不转发 cookie 和令牌。窗口平时藏着干活，要登录、出错时才摆到用户面前；用户关掉了下次用到再开。 |
+| `isAllowedGeminiUrl(url)` | 函数 |  |
+| `plainChromeUserAgent(chromeVersion)` | 函数 | 去掉 Electron 和本应用的标记，只留和 Chrome 一样的那串：谷歌登录页见到 Electron 会给空白页或拒登（ChatALL 踩过，源码 src/bots/google/BardBot.js 有同样处理，2026-12-01 查）。 |
+| `isGeminiSession(target)` | 函数 | 这个会话是不是 Gemini 窗口那份（导航守卫按它放行谷歌域名）。 |
+| `createGeminiWindowPage(options)` | 函数 |  |
+
 ### `src/host-status.ts`
 
 | 导出 | 种类 | 说明 |
@@ -278,6 +318,16 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `buildLoginArgs(comspec, login)` | 函数 | 拼给 cmd.exe 的参数：外层 cmd 不显示窗口，只负责 `start /wait` 开一个新终端窗口，新窗口 `/k` 跑完登录命令后留着给用户看结果，用户关掉它时外层 cmd 才退出。 |
 | `launchLogin(memberId, deps, onClosed)` | 函数 |  |
 
+### `src/magpie-agent-plugin.ts`
+
+让风出现在 Magpie 的「Agents」页：Magpie 支持从本地文件夹导入智能体插件（Plugins → Add a plugin，选文件夹）。文件夹里一份 package.json 指向 feng.agent.js；agent.js 在 Magpie 自己的进程里跑、用不了 Node，所以风设置文件的位置只能写成字面路径：这里按本机风的家现写一份，家搬了再点一次就重写。 Magpie 只在用户给风选了模型时才写 设置.json 的「模型.模型名」「模型.地址」「模型.密钥」三项，关掉或选回原来的，它按原样还原（官方文档 https://usemagpie.ai/docs/plugins#agents ，2026-12-01 查）。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `MAGPIE_PLUGIN_DIR_NAME` | 常量 | 插件文件夹放在风的家里，跟着设置走。 |
+| `magpieAgentPluginFiles(fengHome)` | 函数 | 两份文件的正文：纯函数，测试直接比。 |
+| `ensureMagpieAgentPlugin(fengHome)` | 函数 | 写好插件文件夹并返回它的位置；内容没变的文件不重写。 |
+
 ### `src/member-health.ts`
 
 | 导出 | 种类 | 说明 |
@@ -363,8 +413,8 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `HEALTH_COMMAND_OPS` | 常量 | 体检插件：runHealthCheck 重查，latest 取壳里存的最近一份。 |
 | `HealthCommandOp` | 类型 |  |
 | `isHealthCommandOp(value)` | 函数 |  |
-| `TASK_BOARD_COMMAND_OPS` | 常量 | 任务板：界面要快照，再加任务中心里用户能做的两件（暂停领活、接着领活）。排活、定夺、改任务由别的插件和调度发，不从界面直接发（用户 2026-11-28：只有指定的 AI 能改任务）。 |
-| `TASK_CENTER_USER_ACTIONS` | 常量 | 任务中心里界面能发的动作；主进程只转这几个，并且不带身份，任务板一律当用户。 |
+| `TASK_BOARD_COMMAND_OPS` | 常量 | 任务清单：界面要快照，再加任务中心里用户能做的两件（暂停领活、接着领活）。排活、定夺、改任务由别的插件和调度发，不从界面直接发（用户 2026-11-28：只有指定的 AI 能改任务）。 |
+| `TASK_CENTER_USER_ACTIONS` | 常量 | 任务中心里界面能发的动作；主进程只转这几个，并且不带身份，任务清单一律当用户。 |
 | `TaskCenterUserAction` | 类型 |  |
 | `isTaskCenterUserAction(value)` | 函数 |  |
 | `TaskBoardCommandOp` | 类型 |  |

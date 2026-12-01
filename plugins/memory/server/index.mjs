@@ -12,6 +12,7 @@ import {
   MEMORY_MCP_DIR_NAME,
   MEMORY_PROJECTS_DIR_NAME,
   MEMORY_RULES_DIR_NAME,
+  MEMORY_EXPERIENCE_DIR_NAME,
   MEMORY_RULES_READER_SERVICE,
   MEMORY_SKILL_FILE_NAME,
   MEMORY_SKILLS_DIR_NAME,
@@ -51,7 +52,7 @@ import {
 import { buildSyncContent, detectClients, disabledSync, syncMemory } from '../local-sync.mjs';
 
 const PLUGIN_ID = 'memory';
-const DEFAULT_LABEL = '默认记忆块';
+const DEFAULT_LABEL = '默认便签';
 // 项目资料在界面上按项目分组、默认收起，几百份也找得到；再多的只列前这么多，其余用全文搜索。
 const MAX_PROJECT_FILES = 1000;
 /** 往下列文件最多走几层：记忆文件夹里不该有更深的，走到这里就停，免得误指到大文件夹时一直列。 */
@@ -293,7 +294,7 @@ async function healthMemory(ctx, memoryStore, settingsValues, now) {
           });
         }
         const blockDocuments = blocks.map((block) => ({
-          path: '记忆块：' + block.label,
+          path: '便签：' + block.label,
           content: block.content,
         }));
         issues.push(
@@ -361,7 +362,7 @@ async function healthMemory(ctx, memoryStore, settingsValues, now) {
     });
   }
   if (blocks.length === 0) {
-    issues.push({ code: 'memory-empty', severity: 'info', message: '还没有记忆块' });
+    issues.push({ code: 'memory-empty', severity: 'info', message: '还没有便签' });
   }
   return {
     issues,
@@ -627,13 +628,10 @@ async function listRuleFiles(ctx, configuredPath) {
   for (const name of (await context.fs.list(context.root)).filter(isMarkdown)) {
     rules.push(await ruleEntry(context, name));
   }
-  if (await hasFolder(context, MEMORY_RULES_DIR_NAME)) {
-    for (const name of await listFilesUnder(
-      context,
-      MEMORY_RULES_DIR_NAME,
-      isMarkdown,
-      MAX_PROJECT_FILES,
-    )) {
+  // 「记忆」「经验」两格都列：记忆页按所在那一格分开显示，叫法和用户文件夹一样
+  for (const dir of [MEMORY_RULES_DIR_NAME, MEMORY_EXPERIENCE_DIR_NAME]) {
+    if (!(await hasFolder(context, dir))) continue;
+    for (const name of await listFilesUnder(context, dir, isMarkdown, MAX_PROJECT_FILES)) {
       try {
         rules.push(await ruleEntry(context, name));
       } catch {
@@ -1355,7 +1353,7 @@ export default async function apply(ctx, resources) {
     if (op === 'capacity') {
       const capacity = memoryStore.capacity(str(record['blockId']));
       return capacity === null
-        ? failure(op, 'memory-block-missing', '找不到记忆块')
+        ? failure(op, 'memory-block-missing', '找不到便签')
         : {
             op,
             capacity,

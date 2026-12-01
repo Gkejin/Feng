@@ -187,7 +187,7 @@ describe('规则冲突候选', () => {
   ) => {
     const documents = docs(files);
     const blockDocuments = Object.entries(blocks).map(([label, content]) => ({
-      path: '记忆块：' + label,
+      path: '便签：' + label,
       content,
     }));
     const issues = await checkRuleDocuments(documents, () => false, { blockDocuments });
@@ -258,7 +258,7 @@ describe('规则冲突候选', () => {
     expect(issues.length).toBeLessThanOrEqual(20);
   });
 
-  it('规则和记忆块之间的也能报出', async () => {
+  it('规则和便签之间的也能报出', async () => {
     const issues = await conflicts(
       { '规则.md': '# 规则\n风并发上限 6 个，其他不变。\n' },
       { 偏好: '风并发上限 5 个，注意调整。\n' },
@@ -266,6 +266,6 @@ describe('规则冲突候选', () => {
     expect(issues).toHaveLength(1);
     const places = issues[0]?.locations ?? [];
     expect(places).toHaveLength(2);
-    expect(places.some((p) => p.file.startsWith('记忆块：'))).toBe(true);
+    expect(places.some((p) => p.file.startsWith('便签：'))).toBe(true);
   });
 });

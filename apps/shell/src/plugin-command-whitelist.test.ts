@@ -103,7 +103,7 @@ describe('体检命令白名单', () => {
   });
 });
 
-describe('任务板命令白名单', () => {
+describe('任务清单命令白名单', () => {
   it('界面只能要快照，任务中心里只能暂停领活、接着领活', () => {
     expect([...TASK_BOARD_COMMAND_OPS]).toEqual(['state', 'center']);
     for (const op of ['queue', 'accept', 'finish', '', null]) {

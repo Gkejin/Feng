@@ -92,7 +92,7 @@ test('走查截图：普通用户一路会看到的页面', async () => {
     await page.keyboard.press('Escape');
 
     await page.getByTestId('open-knowledge-center').click();
-    await shot(page, '知识中心');
+    await shot(page, '资料库');
     await page.keyboard.press('Escape');
 
     await page.getByTestId('open-schedule-center').click();

@@ -300,7 +300,7 @@ test('U27 时间线决策卡截图：长任务标题浅深各一张', async () =
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await seedShotSession(page);
     const longTitle =
-      '把记忆系统规划里关于任务板、决策门、时间线归档和成员接手说明的旧文档全部逐项核对并同步到最新实现';
+      '把记忆系统规划里关于任务清单、决策门、时间线归档和成员接手说明的旧文档全部逐项核对并同步到最新实现';
     await queueShotDecision(page, 't-long', 'd-long', 2000, longTitle, '按新规格改');
     for (const theme of THEMES) {
       await prepareShot({ electronApp, page, theme, width: 1280 });

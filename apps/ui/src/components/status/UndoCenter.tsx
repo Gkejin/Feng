@@ -110,7 +110,7 @@ export function UndoCenter() {
     setNotice('');
     try {
       await window.fengApp.worktreesCommand({ op: 'undoWrite', id: item.id });
-      setNotice('撤销请求已送出；危险档要等任务板批准后才真正执行');
+      setNotice('撤销请求已送出；危险档要等任务清单批准后才真正执行');
       await refresh();
     } catch {
       setError('这条工作副本改动没撤成，请重试');
@@ -143,7 +143,7 @@ export function UndoCenter() {
         id: preview.checkpointId,
         expectedCurrentTree: preview.expectedCurrentTree,
       });
-      setNotice('撤销请求已送出；危险档要等任务板批准后才真正执行');
+      setNotice('撤销请求已送出；危险档要等任务清单批准后才真正执行');
       setUndoPreview(null);
       await refresh();
     } catch {

@@ -161,7 +161,10 @@ export {
   TASK_MCP_PROTOCOL,
   isTaskMcpCommand,
   isTaskMcpKnowledgeCommand,
+  isTaskMcpGeminiCommand,
+  GEMINI_PROMPT_MAX,
   taskMcpPipeName,
+  type TaskMcpGeminiCommand,
   type TaskMcpKnowledgeCommand,
 } from './mcp-bridge.js';
 export { cleanReportText } from './report-text.js';

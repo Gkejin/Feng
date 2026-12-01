@@ -59,12 +59,12 @@
 | [member-feng](插件/member-feng.md) | 把自建辅助蜂群「风」接进群聊：起风自己的 ACP 端、登记成员，并在设置页读写风的系统提示词、开关风能接的外部工具。 | `service` | 无 |
 | [member-marvis](插件/member-marvis.md) | Marvis 专用成员 | 无 | `settings:service` |
 | [member-registry](插件/member-registry.md) | 成员注册表：登记有哪些成员、各自怎么启动，派活和设置页都从这里认成员 | `registry` | 无 |
-| [memory](插件/memory.md) | 记忆后端：记忆块读写、撤销、容量、首句拼装、引用回链、同步、体检与会话复盘。 | `citations`、`compose` | `memory:store`、`memory:rules`、`settings:service` |
+| [memory](插件/memory.md) | 记忆后端：便签读写、撤销、容量、首句拼装、引用回链、同步、体检与会话复盘。 | `citations`、`compose` | `memory:store`、`memory:rules`、`settings:service` |
 | [plugin-host](插件/plugin-host.md) | 插件宿主进程：基座把每个插件的后端放进单独的进程里跑，进程被杀时插件开的东西跟着消失 | 无 | 无 |
 | [render-run](插件/render-run.md) | 执行条的数据：把成员的 ACP 事件整理成一步步的执行记录，带还原、编辑重发、按步重跑 | 无 | 无 |
 | [sample-panel](插件/sample-panel.md) | 示例面板是装卸、热加载和壳侧假事件的验收夹具：只做能被观察、能卸干净的最小能力，不接成员、不建库、不写群聊。 | `samplePanel` | 无 |
 | [session-cleanup](插件/session-cleanup.md) | 辅助蜂群会话清理后端 | 无 | 无 |
 | [settings](插件/settings.md) | settings 只把设置项的分组、schema 和深链声明给宿主。 | `declarations` | 无 |
-| [task-board](插件/task-board.md) | 右栏任务板和它顶上的「任务中心」：所有任务在一处看，排队、谁在做、做到哪、改哪些文件都实时。 | `center` | `task-center:store`、`settings:service` |
+| [task-board](插件/task-board.md) | 右栏任务清单和它顶上的「任务中心」：所有任务在一处看，排队、谁在做、做到哪、改哪些文件都实时。 | `center` | `task-center:store`、`settings:service` |
 | [ui-frame](插件/ui-frame.md) | ui-frame 把 iframe 面板声明给宿主、提供插件侧消息桥 SDK，并承载提示词模板库和总体状态两件事：后端存模板、算状态，进程内界面（`client/ui/`）把状态画进底部状态栏、把模板交给设置页和输入框。 | `slots` | 无 |
 | [worktrees](插件/worktrees.md) | 代码工作副本后端 | 无 | `worktrees:store` |

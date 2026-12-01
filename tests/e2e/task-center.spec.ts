@@ -75,7 +75,7 @@ test('任务中心：发布后派给成员，说完自动交，调度验收通�
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await schedule(electronApp, 'publish', readOnlyTask('看一眼说明'));
-    // 派活每 30 秒也会自己查一次；发布后任务板一变就派，不用等。
+    // 派活每 30 秒也会自己查一次；发布后任务清单一变就派，不用等。
     await expect
       .poll(() => statusOf(electronApp, '看一眼说明'), { timeout: 60_000 })
       .toBe('submitted');
@@ -294,7 +294,7 @@ test('任务中心：方案并行稿——几家各出一份、整合的那家�
     await expect(region.getByRole('heading', { name: '整合前几家的原稿' })).toBeVisible();
     await expect(region.getByRole('region', { name: 'Claude Code的原稿' })).toBeVisible();
     await expect(region.locator('.center-draft')).toHaveCount(2);
-    // 中宽时任务板收在抽屉里，截图前先打开。
+    // 中宽时任务清单收在抽屉里，截图前先打开。
     const openBoard = async (): Promise<void> => {
       const app = page.locator('.app');
       if (

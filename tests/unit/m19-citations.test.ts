@@ -45,7 +45,7 @@ function writeBlock(memory: ReturnType<typeof createMemoryStore>, input = {}) {
 }
 
 describe('M19 首句拼装与引用说明', () => {
-  it('每个记忆块前有固定标号、块内每行不动、末尾带导出常量说明', () => {
+  it('每个便签前有固定标号、块内每行不动、末尾带导出常量说明', () => {
     const groupBlocks = [
       { id: 'mb-1', content: '  首行缩进不动\n第二行\n\n末行后空格  ' },
       { id: 'mb-2', content: '另一块第一行\n另一块第二行' },

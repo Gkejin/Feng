@@ -245,6 +245,8 @@ describe('M11 规则与项目资料受控读写', () => {
       'utf8',
     );
     writeFileSync(join(repo, '记忆', '草稿.txt'), '不是 md', 'utf8');
+    mkdirSync(join(repo, '经验'), { recursive: true });
+    writeFileSync(join(repo, '经验', '工具踩坑.md'), '# 工具踩坑\n', 'utf8');
     symlinkSync(join(h.root, '越界.md'), join(repo, '记忆', '链出去.md'), 'file');
     mkdirSync(join(repo, '项目', '风', '方案'), { recursive: true });
     writeFileSync(join(repo, '项目', '风', '方案', '总体.md'), '# 总体\n', 'utf8');
@@ -254,13 +256,14 @@ describe('M11 规则与项目资料受控读写', () => {
 
     const rules = await h.command({ op: 'listRules' });
     expect(rules['code']).toBeUndefined();
-    // 通用记忆排最前，再是最外层别的，最后是「记忆」里各层：同一层先文件、再子文件夹。
+    // 通用记忆排最前，再是最外层别的，再是「记忆」里各层（同一层先文件、再子文件夹），最后是「经验」。
     expect(rules['rules'].map((rule: any) => rule['name'])).toEqual([
       '通用记忆.md',
       '规则.md',
       '项目.md',
       '记忆/交付核验.md',
       '记忆/AI应用专属规则/Claude-Code.md',
+      '经验/工具踩坑.md',
     ]);
     expect(rules['rules'][4]['description']).toBe('Claude Code 专属规则');
     expect(JSON.stringify(rules)).not.toContain('外面的文件');

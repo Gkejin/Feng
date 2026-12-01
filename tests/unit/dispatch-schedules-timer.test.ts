@@ -447,7 +447,7 @@ describe('dispatch/server 定时任务', () => {
   });
 });
 
-describe('dispatch/server 定时任务的任务板确认', () => {
+describe('dispatch/server 定时任务的任务清单确认', () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -456,7 +456,7 @@ describe('dispatch/server 定时任务的任务板确认', () => {
     vi.useRealTimers();
   });
 
-  it('任务板晚于派活插件装载：装载时不派，首帧后补跑一次，确认后才记账', async () => {
+  it('任务清单晚于派活插件装载：装载时不派，首帧后补跑一次，确认后才记账', async () => {
     const harness = await makeHarness({
       now: new Date('2026-11-19T00:05:00.000Z'),
       seed: [
@@ -508,7 +508,7 @@ describe('dispatch/server 定时任务的任务板确认', () => {
     expect(attempts.length).toBe(2);
   });
 
-  it('任务板一直没回状态：超时后不记 lastRun，下一分钟照样补', async () => {
+  it('任务清单一直没回状态：超时后不记 lastRun，下一分钟照样补', async () => {
     vi.setSystemTime(new Date('2026-11-19T00:00:00.000Z'));
     const harness = await makeHarness({
       seed: [baseRecord('lost-1', { cron: '*/1 * * * *', timezone: 'UTC', catchUp: 'skip' })],

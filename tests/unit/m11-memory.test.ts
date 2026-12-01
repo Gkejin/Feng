@@ -671,7 +671,7 @@ describe('M11 插件命令接线', () => {
     };
     const ask = () =>
       service.firstMessage({ groupId: 'g1', memberId: 'feng', taskText: '做这件活' });
-    // 没勾规则、也没有记忆块：派活照发原话，不平白多出分隔行。
+    // 没勾规则、也没有便签：派活照发原话，不平白多出分隔行。
     expect(ask()).toBeNull();
 
     // 设置是插件起来之后才改的（第一次打开接上「我的」就是这样），也要按改后的拼。

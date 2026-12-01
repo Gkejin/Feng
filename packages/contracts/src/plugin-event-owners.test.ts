@@ -12,7 +12,7 @@ import {
 } from './plugin-event-owners';
 
 describe('插件事件归属表', () => {
-  it('任务板状态只归任务板，群与审批各有自己的插件', () => {
+  it('任务清单状态只归任务清单，群与审批各有自己的插件', () => {
     expect(PLUGIN_EVENT_OWNERS['task-board/state']).toBe('task-board');
     expect(PLUGIN_EVENT_OWNERS['groups/timeline']).toBe('groups');
     expect(PLUGIN_EVENT_OWNERS['approvals/state']).toBe('approvals');

@@ -34,7 +34,7 @@ test('S29 命令面板：只用键盘走通一条命令', async () => {
     // 已有的动作都在，名字与菜单同名，键位写在右边。
     await expect(page.getByRole('option', { name: /新对话/ })).toContainText('Ctrl+N');
     await expect(page.getByRole('option', { name: /打开设置/ })).toContainText('Ctrl+,');
-    await expect(page.getByRole('option', { name: /任务板/ })).toBeVisible();
+    await expect(page.getByRole('option', { name: /任务清单/ })).toBeVisible();
     await expect(page.getByRole('option', { name: /通知/ })).toBeVisible();
 
     await page.keyboard.type('打开设置');
@@ -195,9 +195,9 @@ test('S29 命令面板：鼠标点也能执行，通知从面板打开', async (
     await page.keyboard.press('Escape');
     await expect(page.locator('[data-kind="inbox-popover"]')).toBeHidden();
 
-    // 任务板：宽档右栏本来就在，焦点落到整块板上。
+    // 任务清单：宽档右栏本来就在，焦点落到整块板上。
     await openPalette(page);
-    await page.getByRole('option', { name: /任务板/ }).click();
+    await page.getByRole('option', { name: /任务清单/ }).click();
     await expect(page.getByTestId('command-palette')).toBeHidden();
     await expect(page.locator('.board')).toBeFocused();
   } finally {

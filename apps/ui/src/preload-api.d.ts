@@ -241,6 +241,8 @@ declare global {
       retryDataRoot(): Promise<PortableActionResult>;
       /** 用系统窗口选一个文件夹；取消时是空字符串。 */
       pickFolder(title: string): Promise<string>;
+      /** Gemini 网页版：open 把 Gemini 窗口摆出来（登录用），list 看最近几题的进度。 */
+      geminiCommand(op: 'open' | 'list'): Promise<unknown>;
       chooseDataRoot(): Promise<PortableActionResult>;
       openLogsFolder(): Promise<PortableActionResult>;
       getPortableUpdate(): Promise<PortableUpdateState>;

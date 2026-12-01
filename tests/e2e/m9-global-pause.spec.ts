@@ -112,7 +112,7 @@ test('S29b 状态栏全部暂停：进程树消失、排队任务保留，可恢
     expect(processState(grand)).toBe('ALIVE');
 
     await page.getByRole('button', { name: '全部暂停', exact: true }).click();
-    await expect(page.getByRole('button', { name: '恢复全部', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '全部继续', exact: true })).toBeVisible();
     await expect.poll(() => processState(grand), { timeout: 10000 }).toBe('GONE');
     await expect
       .poll(async () => (await readDebug(electronApp))?.dispatchStates.at(-1)?.paused)
@@ -175,7 +175,7 @@ test('S29b 状态栏全部暂停：进程树消失、排队任务保留，可恢
       ),
     ).toBe(false);
 
-    await page.getByRole('button', { name: '恢复全部', exact: true }).click();
+    await page.getByRole('button', { name: '全部继续', exact: true }).click();
     await expect(page.getByRole('button', { name: '全部暂停', exact: true })).toBeVisible();
     const notice = page.locator('.dispatch-pause-notice');
     await expect(notice).toBeVisible();
@@ -208,12 +208,12 @@ test('S29b 命令面板键盘全部暂停与恢复；S14 字号放大后状态�
     await page.setViewportSize({ width: 1024, height: 800 });
     await expect(page.getByRole('button', { name: '全部暂停', exact: true })).toBeVisible();
     await page.getByRole('button', { name: '全部暂停', exact: true }).click();
-    await expect(page.getByRole('button', { name: '恢复全部', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '全部继续', exact: true })).toBeVisible();
 
     await page.keyboard.press('Control+KeyK');
     await expect(page.getByTestId('command-palette')).toBeVisible();
-    await page.keyboard.type('恢复');
-    await expect(page.getByRole('option', { name: '恢复全部', exact: true })).toBeVisible();
+    await page.keyboard.type('全部继续');
+    await expect(page.getByRole('option', { name: '全部继续', exact: true })).toBeVisible();
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('command-palette')).toBeHidden();
     await expect(page.getByRole('button', { name: '全部暂停', exact: true })).toBeVisible();

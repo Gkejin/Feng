@@ -78,7 +78,7 @@ test('截图：S29b3 恢复提示 · 浅深两色 · 1280 与 1024', async () =>
         await prepareShot({ electronApp, page, theme, width });
 
         await page.getByRole('button', { name: '全部暂停', exact: true }).click();
-        await expect(page.getByRole('button', { name: '恢复全部', exact: true })).toBeVisible();
+        await expect(page.getByRole('button', { name: '全部继续', exact: true })).toBeVisible();
         await command(page, 'groupsCommand', {
           op: 'createGroup',
           id: `g-pause-resume-${theme}-${width}`,
@@ -98,7 +98,7 @@ test('截图：S29b3 恢复提示 · 浅深两色 · 1280 与 1024', async () =>
           memberIds: [shotMember.id],
           text: '等恢复后再做',
         });
-        await page.getByRole('button', { name: '恢复全部', exact: true }).click();
+        await page.getByRole('button', { name: '全部继续', exact: true }).click();
         const pauseNotice = page.locator('.dispatch-pause-notice');
         await expect(pauseNotice).toContainText(/已全部恢复，停了.*分钟/);
         await expect(pauseNotice).toContainText('排队的');

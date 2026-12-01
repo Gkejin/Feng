@@ -1,6 +1,8 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  MEMORY_EXPERIENCE_DIR_NAME,
   MEMORY_PROJECTS_DIR_NAME,
+  MEMORY_RULES_DIR_NAME,
   MEMORY_STATE_EVENT,
   parseMemoryStateEvent,
   type MemoryBlock,
@@ -230,7 +232,7 @@ function isHit(value: unknown): value is SearchHit {
 }
 
 /**
- * 独立记忆管理页：三栏同屏，记忆块、规则、项目资料都在这里读、改、搜。
+ * 独立记忆管理页：三栏同屏，便签、规则、项目资料都在这里读、改、搜。
  * 纸面头三个动作：「同步」展开同步到哪些 AI 客户端和远程仓库，「检查」展开规则体检、对话复查和
  * Magpie 建议，「提交」把手上的改动写回去；没有改动时「提交」按不下去。
  */
@@ -399,7 +401,7 @@ export function MemoryPage({
     setLoadRules(next);
     void Promise.resolve(bridge.patchSettings({ 'memory.loadRules': next })).catch(() => {
       setLoadRules(!next);
-      setError('「新对话带上规则」没存上，请重试');
+      setError('「新对话带上通用记忆」没存上，请重试');
     });
   };
 
@@ -491,7 +493,7 @@ export function MemoryPage({
     editor.scrollTop = Math.max(0, (line - 3) * lineHeight);
   }, [document, documentDraft]);
 
-  // 左栏搜索框写的是「搜索记忆块」，就只筛记忆块；规则和项目资料照常全列。
+  // 左栏搜索框写的是「搜索便签」，就只筛便签；规则和项目资料照常全列。
   const visibleBlocks = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
     return blocks.filter((block) =>
@@ -646,12 +648,42 @@ export function MemoryPage({
   // 技能每份都叫 SKILL.md，标题写技能名；说明里的位置从记忆文件夹算起，不露整条本机路径。
   const openSkill =
     document === null ? undefined : skills.find((item) => item.path === document.path);
+  // 打开的这份属于哪一格：照它在记忆文件夹里的第一层文件夹名说，最外层的算「通用记忆」
+  const openRule =
+    document === null ? undefined : rules.find((rule) => rule.path === document.path);
   const documentKind =
     openSkill !== undefined
       ? '技能'
-      : document !== null && rules.some((rule) => rule.path === document.path)
-        ? '规则'
-        : '项目资料';
+      : openRule === undefined
+        ? MEMORY_PROJECTS_DIR_NAME
+        : openRule.name.includes('/')
+          ? (openRule.name.split('/')[0] ?? MEMORY_RULES_DIR_NAME)
+          : '通用记忆';
+  // 一格里的文件按子文件夹分组列出；子文件夹标题去掉这一格自己的名字（「记忆/AI应用专属规则」只写后半截）
+  const ruleList = (items: typeof rules, prefix: string) =>
+    groupByFolder(items).map((group) => (
+      <div className="memory-rule-group" key={group.folder}>
+        {group.folder === '' || group.folder === prefix.slice(0, -1) ? null : (
+          <div className="memory-folder-title">{group.folder.slice(prefix.length)}</div>
+        )}
+        {group.items.map((rule) => (
+          <div className="memory-rule-item" key={rule.path} data-testid="memory-rule-item">
+            <button
+              className="memory-rule-open"
+              type="button"
+              title={rule.name}
+              onClick={() =>
+                void openDocument('rule', rule.path).catch((cause) => setError(messageOf(cause)))
+              }
+            >
+              <span>{baseName(rule.name)}</span>
+              <small>{rule.description}</small>
+            </button>
+          </div>
+        ))}
+      </div>
+    ));
+
   const editorTitle =
     openSkill?.name ?? document?.name ?? (isNewBlock ? '新建记忆' : (draft?.label ?? ''));
   const editorMeta = document
@@ -686,7 +718,7 @@ export function MemoryPage({
           ← 返回
         </button>
         <strong>记忆管理</strong>
-        <span className="memory-page-sub">规则、记忆、项目资料</span>
+        <span className="memory-page-sub">你的记忆文件夹：通用记忆、记忆、经验、技能、项目</span>
         <div className="memory-page-actions">
           <button
             className="btn"
@@ -754,14 +786,14 @@ export function MemoryPage({
         </div>
       ) : null}
       <div className="memory-page-grid">
-        <aside className="memory-page-left" aria-label="记忆与规则">
+        <aside className="memory-page-left" aria-label="记忆文件夹">
           <label className="memory-search-field">
             <Icon name="search" small />
             <input
               className="memory-side-search"
               type="search"
-              aria-label="搜索记忆块"
-              placeholder="搜索记忆块"
+              aria-label="搜索便签"
+              placeholder="搜索便签"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               data-testid="memory-page-search"
@@ -769,7 +801,7 @@ export function MemoryPage({
           </label>
           <div className="memory-side-section">
             <div className="memory-side-title">
-              <span>记忆块</span>
+              <span>便签</span>
               <button
                 className="link-btn"
                 type="button"
@@ -782,7 +814,7 @@ export function MemoryPage({
             {loading ? <div className="memory-skeleton" /> : null}
             {!loading && visibleBlocks.length === 0 ? (
               <p className="memory-empty-line">
-                {blocks.length === 0 ? '还没有记忆块' : `没有记忆块含「${query.trim()}」`}
+                {blocks.length === 0 ? '还没有便签' : `没有便签含「${query.trim()}」`}
               </p>
             ) : null}
             {visibleBlocks.map((block) => (
@@ -802,7 +834,7 @@ export function MemoryPage({
             ))}
           </div>
           <div className="memory-side-section">
-            <div className="memory-side-title">规则</div>
+            <div className="memory-side-title">通用记忆</div>
             <label className="memory-isolate">
               <input
                 type="checkbox"
@@ -810,36 +842,34 @@ export function MemoryPage({
                 onChange={toggleLoadRules}
                 data-testid="memory-load-rules"
               />
-              新对话带上规则
+              新对话带上通用记忆
             </label>
             {rulesPath === '' ? (
-              <p className="memory-empty-line">还没指定规则放在哪，到设置「记忆」里选</p>
+              <p className="memory-empty-line">还没接上记忆文件夹，到设置「记忆」里选</p>
             ) : null}
-            {groupByFolder(rules).map((group) => (
-              <div className="memory-rule-group" key={group.folder}>
-                {group.folder === '' ? null : (
-                  <div className="memory-folder-title">{group.folder}</div>
-                )}
-                {group.items.map((rule) => (
-                  <div className="memory-rule-item" key={rule.path} data-testid="memory-rule-item">
-                    <button
-                      className="memory-rule-open"
-                      type="button"
-                      title={rule.name}
-                      onClick={() =>
-                        void openDocument('rule', rule.path).catch((cause) =>
-                          setError(messageOf(cause)),
-                        )
-                      }
-                    >
-                      <span>{baseName(rule.name)}</span>
-                      <small>{rule.description}</small>
-                    </button>
-                  </div>
-                ))}
-              </div>
-            ))}
+            {ruleList(
+              rules.filter((rule) => !rule.name.includes('/')),
+              '',
+            )}
           </div>
+          {/* 分类和用户记忆文件夹里的格子同名（用户 2026-12-01：「以用户目录那边为准」） */}
+          {(
+            [
+              [MEMORY_RULES_DIR_NAME, '「记忆」文件夹里还没有文件'],
+              [MEMORY_EXPERIENCE_DIR_NAME, '「经验」文件夹里还没有文件'],
+            ] as const
+          ).map(([dir, empty]) => {
+            const items = rules.filter((rule) => rule.name.startsWith(`${dir}/`));
+            return (
+              <div className="memory-side-section" key={dir} data-testid={`memory-dir-${dir}`}>
+                <div className="memory-side-title">{dir}</div>
+                {rulesPath !== '' && items.length === 0 ? (
+                  <p className="memory-empty-line">{empty}</p>
+                ) : null}
+                {ruleList(items, `${dir}/`)}
+              </div>
+            );
+          })}
           <div className="memory-side-section">
             <div className="memory-side-title">技能</div>
             {rulesPath !== '' && skills.length === 0 ? (
@@ -882,7 +912,7 @@ export function MemoryPage({
             ))}
           </div>
           <div className="memory-side-section">
-            <div className="memory-side-title">项目资料</div>
+            <div className="memory-side-title">{MEMORY_PROJECTS_DIR_NAME}</div>
             {groupByProject(files, MEMORY_PROJECTS_DIR_NAME).map((group) => {
               const buttons = group.items.map(({ item, label }) => (
                 <button
@@ -949,7 +979,9 @@ export function MemoryPage({
           ) : null}
           {panel === 'sync' ? <MemorySyncTools bridge={bridge} state={tools} /> : null}
           {draft === null && document === null ? (
-            <div className="memory-sheet-empty">选择一条记忆、规则或项目资料，也可以新建一块。</div>
+            <div className="memory-sheet-empty">
+              从左边选一份记忆、经验、技能或项目文件，也可以新建一块。
+            </div>
           ) : (
             <>
               {isNewBlock ? (
@@ -1030,8 +1062,8 @@ export function MemoryPage({
               <input
                 className="memory-side-search"
                 type="search"
-                aria-label="全文搜索项目资料"
-                placeholder="搜项目资料正文"
+                aria-label="全文搜索项目文件"
+                placeholder="搜项目文件正文"
                 value={fullQuery}
                 onChange={(event) => setFullQuery(event.target.value)}
                 onKeyDown={(event) => {

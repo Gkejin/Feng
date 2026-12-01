@@ -24,12 +24,12 @@ test('截图：S29b 全部暂停中 · 浅深两色 · 1280 与 1024', async () 
             .getByRole('button', { name: '全部暂停', exact: true })
             .click();
         }
-        await expect(page.getByRole('button', { name: '恢复全部', exact: true })).toBeVisible();
+        await expect(page.getByRole('button', { name: '全部继续', exact: true })).toBeVisible();
         await page.screenshot({
           path: join(shotDir, shotFileName('全部暂停中', theme, width)),
           animations: 'disabled',
         });
-        await page.getByRole('button', { name: '恢复全部', exact: true }).click();
+        await page.getByRole('button', { name: '全部继续', exact: true }).click();
         await expect(page.getByRole('button', { name: '全部暂停', exact: true })).toBeVisible();
         const notice = page.locator('.dispatch-pause-notice');
         await expect(notice).toBeVisible();

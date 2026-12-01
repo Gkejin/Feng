@@ -3,8 +3,10 @@ import { hostname, userInfo } from 'node:os';
 import {
   TASK_MCP_PROTOCOL,
   isTaskMcpCommand,
+  isTaskMcpGeminiCommand,
   isTaskMcpKnowledgeCommand,
   taskMcpPipeName,
+  type TaskMcpGeminiCommand,
   type TaskMcpKnowledgeCommand,
 } from '@feng/contracts';
 import type { ShellCommand } from './base-events';
@@ -38,6 +40,8 @@ export async function startTaskMcpPipe(
     platform?: NodeJS.Platform;
     /** 搜索笔记、读原文：外壳自己答，不转给插件。 */
     knowledge?: (command: TaskMcpKnowledgeCommand) => Promise<unknown>;
+    /** 交给 Gemini 网页版、取它的回答：外壳自己的 Gemini 窗口答，不转给插件。 */
+    gemini?: (command: TaskMcpGeminiCommand) => Promise<unknown>;
   } = {},
 ): Promise<TaskMcpPipe> {
   const platform = options.platform ?? process.platform;
@@ -76,10 +80,11 @@ export async function startTaskMcpPipe(
           const id = typeof record['id'] === 'string' ? record['id'] : '';
           const command = record['command'];
           const knowledge = isTaskMcpKnowledgeCommand(command) ? command : null;
+          const gemini = isTaskMcpGeminiCommand(command) ? command : null;
           if (
             record['protocol'] !== TASK_MCP_PROTOCOL ||
             id === '' ||
-            (knowledge === null && !isTaskMcpCommand(command))
+            (knowledge === null && gemini === null && !isTaskMcpCommand(command))
           ) {
             socket.write(
               `${JSON.stringify({ protocol: TASK_MCP_PROTOCOL, id, ok: false, error: '不是允许的任务中心命令' })}\n`,
@@ -90,10 +95,15 @@ export async function startTaskMcpPipe(
             if (knowledge !== null && options.knowledge === undefined) {
               throw new Error('这个版本的风还查不了知识库');
             }
+            if (gemini !== null && options.gemini === undefined) {
+              throw new Error('这个版本的风还接不了 Gemini');
+            }
             const result =
               knowledge !== null && options.knowledge !== undefined
                 ? await options.knowledge(knowledge)
-                : await sendCommand(command as ShellCommand);
+                : gemini !== null && options.gemini !== undefined
+                  ? await options.gemini(gemini)
+                  : await sendCommand(command as ShellCommand);
             socket.write(
               `${JSON.stringify({ protocol: TASK_MCP_PROTOCOL, id, ok: true, result })}\n`,
             );

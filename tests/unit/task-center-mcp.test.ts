@@ -36,7 +36,7 @@ async function call(server: Awaited<ReturnType<typeof ready>>, name: string, arg
   return reply;
 }
 
-/** 假的基座桥：记下发出的命令，按请求编号回一份带结果的任务板状态。 */
+/** 假的基座桥：记下发出的命令，按请求编号回一份带结果的任务清单状态。 */
 function bridge(result: (payload: Rpc) => Rpc, center: Rpc = {}) {
   const sent: Rpc[] = [];
   return {

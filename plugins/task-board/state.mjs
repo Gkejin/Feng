@@ -1,4 +1,4 @@
-/** M9 任务板状态：任务、决策门、上下文分层、交接 recap 与按群用量，全部是纯函数。 */
+/** M9 任务清单状态：任务、决策门、上下文分层、交接 recap 与按群用量，全部是纯函数。 */
 import { formatUsageCost, localDayKey } from '../../packages/usage/src/index.mjs';
 
 export const TASK_BOARD_HANDOFF_EVENT = 'task-board/handoff';
@@ -316,7 +316,7 @@ export function buildRecap(state, payload) {
   ].join('\n');
   state.lastRecap = recap;
   appendLog(state, { taskId: task.id, kind: 'handoff', text: '生成换成员前情提要' });
-  // S28：接手提示还要写「上一位是谁、他那一轮记在哪」——这两件只有任务板知道。
+  // S28：接手提示还要写「上一位是谁、他那一轮记在哪」——这两件只有任务清单知道。
   // 还没真接手过的任务没有 memberId，就取派活时定的那个成员当上一位。
   const next = str(record['memberId']);
   const previousMemberId =

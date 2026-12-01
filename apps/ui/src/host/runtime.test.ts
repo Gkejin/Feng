@@ -128,7 +128,7 @@ describe('界面插件只拿清单声明过的命令能力', () => {
       [
         definePlugin({
           id: 'task-board',
-          title: '任务板',
+          title: '任务清单',
           dispatchCommands: ['resolveDecision'],
           activate: (host) => {
             received = host;
@@ -165,7 +165,7 @@ describe('界面插件只拿清单声明过的命令能力', () => {
       [
         definePlugin({
           id: 'task-board',
-          title: '任务板',
+          title: '任务清单',
           dispatchCommands: ['resolveDecision'],
           activate: (host) => {
             received = host;

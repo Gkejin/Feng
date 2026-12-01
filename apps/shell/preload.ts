@@ -467,7 +467,7 @@ contextBridge.exposeInMainWorld('fengApp', {
   },
   taskBoardCommand: (payload: Record<string, unknown>): Promise<unknown> => {
     if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
-      throw new Error('任务板命令格式不合法');
+      throw new Error('任务清单命令格式不合法');
     }
     return ipcRenderer.invoke('host:task-board-command', payload);
   },
@@ -580,6 +580,8 @@ contextBridge.exposeInMainWorld('fengApp', {
     ipcRenderer.invoke('portable:data-root-retry') as Promise<PortableActionResult>,
   pickFolder: (title: string): Promise<string> =>
     ipcRenderer.invoke('host:pick-folder', { title }) as Promise<string>,
+  geminiCommand: (op: 'open' | 'list'): Promise<unknown> =>
+    ipcRenderer.invoke('host:gemini', { op }),
   chooseDataRoot: (): Promise<PortableActionResult> =>
     ipcRenderer.invoke('portable:data-root-choose') as Promise<PortableActionResult>,
   openLogsFolder: (): Promise<PortableActionResult> =>

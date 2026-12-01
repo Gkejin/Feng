@@ -19,6 +19,8 @@ export const MEMORY_SKILL_FILE_NAME = 'SKILL.md';
 export const MEMORY_RULES_DIR_NAME = '记忆';
 /** 放项目资料的那一格：有它时记忆页「项目资料」列它下面各层的文件。 */
 export const MEMORY_PROJECTS_DIR_NAME = '项目';
+/** 放踩坑和跨项目结论的那一格：记忆页单列「经验」，和用户文件夹里的叫法一样。 */
+export const MEMORY_EXPERIENCE_DIR_NAME = '经验';
 /** 放用户自己接入的 MCP 服务器的那一格：一个服务器一份 .json，写法和风设置里「外部工具」的条目一样。 */
 export const MEMORY_MCP_DIR_NAME = 'MCP';
 /** 第一次打开时「我的」是空的、规则路径也还没设过：界面问用户怎么接上记忆。 */
@@ -153,7 +155,7 @@ export interface MemoryHealthIssue {
   readonly severity: 'error' | 'warning' | 'info';
   readonly message: string;
   readonly blockId?: string;
-  /** 规则正文问题的首个位置；记忆块问题继续只带 blockId。 */
+  /** 规则正文问题的首个位置；便签问题继续只带 blockId。 */
   readonly location?: MemoryHealthLocation;
   /** 重复句默认列前三处，最多五处；完整数量写在 message 里。 */
   readonly locations?: readonly MemoryHealthLocation[];

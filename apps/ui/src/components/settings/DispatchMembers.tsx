@@ -18,8 +18,10 @@ import {
   TIER_TITLE,
   type RegistryMember,
 } from './member-registry';
+import { FengMagpie } from './FengMagpie';
 import { FengMcp } from './FengMcp';
 import { FengRules } from './FengRules';
+import { GeminiWeb } from './GeminiWeb';
 import { memberRoleText, useMainSession } from './main-session';
 import { MemorySyncClients } from '../memory/MemorySyncClients';
 
@@ -242,7 +244,7 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
       {readFailure !== '' ? (
         <div className="settings-dispatch-error" role="alert">
           <p className="settings-field-error">读不到成员配置：{readFailure}</p>
-          <p className="settings-field-description">同时干几件和定时暂停暂时改不了，没有默认值。</p>
+          <p className="settings-field-description">同时干几件和定时休息暂时改不了，没有默认值。</p>
         </div>
       ) : null}
       <div
@@ -382,6 +384,7 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
                           <>
                             <FengMcp highlighted={deepLinkId === 'dispatch.feng.mcp'} />
                             <FengRules highlighted={deepLinkId === 'dispatch.feng.rules'} />
+                            <FengMagpie highlighted={deepLinkId === 'dispatch.feng.magpie'} />
                           </>
                         ) : null}
                       </MemberGroup>
@@ -414,6 +417,14 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
             </div>
           </div>
         ))}
+      </div>
+      <div className="settings-member-tier">
+        <h3 className="settings-member-tier-title">网页版助手</h3>
+        <div className="settings-member-list">
+          <div className="settings-member-block">
+            <GeminiWeb highlighted={deepLinkId === 'members.gemini'} />
+          </div>
+        </div>
       </div>
       <MemorySyncClients clients={memoryClients} sync={memorySync} error={memoryError} />
     </section>
@@ -615,10 +626,10 @@ function MemberGroup({
         <div className="settings-field">
           <div className="settings-field-text">
             <span className="settings-field-label" id={`dispatch-rest-${id}-label`}>
-              定时暂停接活
+              定时休息
             </span>
             <p className="settings-field-description" id={`dispatch-rest-${id}-desc`}>
-              每隔一段时间停几分钟，停的时候不接新活
+              每隔一段时间歇几分钟，歇的时候不接新任务
             </p>
           </div>
           <div className="settings-field-control">
@@ -690,7 +701,7 @@ function MemberGroup({
               />
             </label>
             <label className="settings-dispatch-field">
-              <span>停几分钟</span>
+              <span>歇几分钟</span>
               <input
                 className="settings-control settings-control-number"
                 type="number"
@@ -707,7 +718,7 @@ function MemberGroup({
               />
             </label>
             {member.nextRest !== '' ? (
-              <p className="settings-dispatch-next">下次暂停 {member.nextRest}</p>
+              <p className="settings-dispatch-next">下次休息 {member.nextRest}</p>
             ) : null}
           </div>
         ) : null}

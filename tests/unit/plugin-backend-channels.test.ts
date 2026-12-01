@@ -17,8 +17,8 @@ function declaredBackends(): { plugin: string; backend: string }[] {
   });
 }
 
-// 2026-11-27 查出体检和任务板写了 backend，宿主却没给命令通道：体检点「重新检测」一直报「体检插件没有回话」，
-// 任务板重新加载后要不回快照。报错被插件自己吞掉，界面上只看得到结果不对，所以在这里按源码对一遍。
+// 2026-11-27 查出体检和任务清单写了 backend，宿主却没给命令通道：体检点「重新检测」一直报「体检插件没有回话」，
+// 任务清单重新加载后要不回快照。报错被插件自己吞掉，界面上只看得到结果不对，所以在这里按源码对一遍。
 describe('界面插件的后端命令通道', () => {
   const runtime = read('apps', 'ui', 'src', 'host', 'runtime.ts');
   const block = /const BACKEND_CHANNELS[\s\S]*?= \{([\s\S]*?)\};/u.exec(runtime)?.[1] ?? '';

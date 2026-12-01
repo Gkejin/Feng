@@ -78,7 +78,7 @@ const colorLabel = (value: string): string => (value === '' ? '—' : value);
 
 const styleLabel = (value: string): string => (value === '' ? '—' : value);
 
-/** onNavigate：从知识中心跳去别处（比如管家对话）时，由外面关掉知识中心。 */
+/** onNavigate：从资料库跳去别处（比如管家对话）时，由外面关掉资料库。 */
 export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => void } = {}) {
   const [directory, setDirectory] = useState('');
   const [tab, setTab] = useState<'notes' | 'ask' | 'images'>('notes');

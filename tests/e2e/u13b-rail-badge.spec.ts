@@ -3,14 +3,14 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { launchApp, prepareShot } from './helpers/appWindow';
 
-/** U13b：1024 宽下任务板有 1 件活，入口条显「任务板」+件数徽标；验徽标 18×16、图标 24×24，留浅深两色截图。 */
+/** U13b：1024 宽下任务清单有 1 件活，入口条显「任务清单」+件数徽标；验徽标 18×16、图标 24×24，留浅深两色截图。 */
 test('U13b 1024 入口条带件数：文案、徽标与图标尺寸、浅深截图', async () => {
   const { electronApp, page, stderrLines } = await launchApp();
   const out = test.info().outputPath();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
 
-    // 造一条待批 = 任务板 1 件活，使入口条显出「任务板」和件数徽标。
+    // 造一条待批 = 任务清单 1 件活，使入口条显出「任务清单」和件数徽标。
     await page.evaluate(async () => {
       const api = (
         window as unknown as {
@@ -41,7 +41,7 @@ test('U13b 1024 入口条带件数：文案、徽标与图标尺寸、浅深截�
 
     await prepareShot({ electronApp, page, theme: 'light', width: 1024 });
     await expect(page.locator('.app')).toHaveAttribute('data-layout', 'medium');
-    await expect(page.locator('.rail-text')).toHaveText('任务板');
+    await expect(page.locator('.rail-text')).toHaveText('任务清单');
     await expect(page.locator('.rail-count')).toHaveText('1');
 
     // 渲染几何断言（与上回一致）：入口条 28 宽贴右缘、纸面与入口条间距 12、徽标 18×16、图标 24×24。
@@ -69,9 +69,9 @@ test('U13b 1024 入口条带件数：文案、徽标与图标尺寸、浅深截�
     expect(Math.round(svg.height)).toBe(20);
     expect(noScroll).toBe(true);
 
-    await page.screenshot({ path: join(out, '任务板-1024-浅色-带件数.png') });
+    await page.screenshot({ path: join(out, '任务清单-1024-浅色-带件数.png') });
     await prepareShot({ electronApp, page, theme: 'dark', width: 1024 });
-    await page.screenshot({ path: join(out, '任务板-1024-深色-带件数.png') });
+    await page.screenshot({ path: join(out, '任务清单-1024-深色-带件数.png') });
   } finally {
     await electronApp.close();
   }

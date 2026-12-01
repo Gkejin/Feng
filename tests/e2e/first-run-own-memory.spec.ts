@@ -19,7 +19,7 @@ import { launchApp, setWindowWidth } from './helpers/appWindow';
 
 /**
  * 从 GitHub 下风、手里已经有自己 Ai-Memory 的新用户：「数据\我的」里本来就有东西，第一次打开就认出并接上。
- * 记忆页看得到规则和技能，知识中心找得到笔记，派活第一条带着这里的通用记忆；「我的」里的文件和提交记录一个不变。
+ * 记忆页看得到规则和技能，资料库找得到笔记，派活第一条带着这里的通用记忆；「我的」里的文件和提交记录一个不变。
  */
 
 function write(root: string, path: string, text: string): void {
@@ -106,16 +106,18 @@ test('带着自己数据的新用户：第一次打开就接上「我的」，�
       ).toBeVisible();
       await expect(page.getByTestId('memory-skill-item').filter({ hasText: '周报' })).toBeVisible();
       await expect(page.getByTestId('memory-load-rules')).toBeChecked();
-      // 「记忆」里的规则按文件夹分组；项目资料按项目分组、默认收起，点开才看见里面的文件。
-      await expect(page.locator('.memory-folder-title')).toHaveText(['记忆']);
+      // 分类和记忆文件夹同名：「记忆」单独一格；项目按项目分组、默认收起，点开才看见里面的文件。
+      await expect(
+        page.getByTestId('memory-dir-记忆').getByTestId('memory-rule-item'),
+      ).not.toHaveCount(0);
       const project = page.locator('.memory-project-group').filter({ hasText: '风' });
       await expect(project.locator('summary')).toContainText('1 份');
       await project.locator('summary').click();
       await project.getByTestId('memory-page-file').filter({ hasText: '派活.md' }).click();
-      await expect(page.locator('.memory-sheet-head p')).toHaveText('项目资料 · 项目/风/派活.md');
+      await expect(page.locator('.memory-sheet-head p')).toHaveText('项目 · 项目/风/派活.md');
       await page.getByTestId('memory-back').click();
 
-      // 知识中心：笔记扫得到。
+      // 资料库：笔记扫得到。
       await page.getByTestId('open-knowledge-center').click();
       const panel = page.getByTestId('knowledge-center');
       await panel.getByRole('button', { name: '刷新资料' }).click();
