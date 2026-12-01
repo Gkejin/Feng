@@ -566,6 +566,17 @@ button.board-item:hover {
   color: var(--c-fg-subtle);
 }
 
+/* 做到哪：字色比说明深一档，扫一眼就看到进展 */
+.center-progress {
+  margin: var(--space-2) 0 0;
+  color: var(--c-fg);
+}
+
+.center-progress time {
+  font-variant-numeric: tabular-nums;
+  color: var(--c-fg-muted);
+}
+
 .center-handoff {
   display: flex;
   flex-wrap: wrap;

@@ -35,6 +35,22 @@ function leaseText(ms: number): string {
     : `${Math.round(ms / 60_000)} 分钟后没动静算失联`;
 }
 
+/** 做了多久：按这一段开始的时刻算，给人看大概，不精确到秒。 */
+function elapsedText(since: number, now: number): string {
+  const minutes = Math.max(0, Math.round((now - since) / 60_000));
+  if (minutes < 1) return '刚开始';
+  if (minutes < 60) return `做了 ${minutes} 分钟`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest === 0 ? `做了 ${hours} 小时` : `做了 ${hours} 小时 ${rest} 分钟`;
+}
+
+/** 谁在做：主会话自己接的写明「自己接的」，和成员经派活领的分得开。 */
+function doerText(task: CenterTaskItem, memberName: (id: string) => string): string {
+  const name = memberName(task.claimMemberId || task.lastMemberId);
+  return task.claimBySelf ? `${name}（自己接的）` : name;
+}
+
 /** 按上级分组：上级编号 → 它的下级。上级不在这份里的当顶层。 */
 function childrenMap(tasks: readonly CenterTaskItem[]): Map<string, CenterTaskItem[]> {
   const byParent = new Map<string, CenterTaskItem[]>();
@@ -349,9 +365,16 @@ function Detail({
           ))}
         </ol>
       )}
+      {task.progressText !== '' && (
+        <p className="center-progress">
+          做到哪：{task.progressText}
+          <time> {clock(task.progressAt)}</time>
+        </p>
+      )}
       {task.claimMemberId !== '' && (
         <p className="center-claim">
-          {memberName(task.claimMemberId)} 在做
+          {doerText(task, memberName)} 在做
+          {task.claimedAt > 0 && ` · ${elapsedText(task.claimedAt, Date.now())}`}
           {task.leaseLeftMs !== null && ` · ${leaseText(task.leaseLeftMs)}`}
         </p>
       )}
@@ -427,9 +450,13 @@ export function TaskCenter() {
   const tree = childrenMap(showFinished ? center.tasks : active);
 
   function meta(task: CenterTaskItem): string {
-    if (task.status === 'claimed' || task.status === 'submitted') {
-      return memberName(task.claimMemberId || task.lastMemberId);
+    if (task.status === 'claimed') {
+      const parts = [doerText(task, memberName)];
+      if (task.claimedAt > 0) parts.push(elapsedText(task.claimedAt, Date.now()));
+      if (task.progressText !== '') parts.push(task.progressText);
+      return parts.join(' · ');
     }
+    if (task.status === 'submitted') return `${memberName(task.lastMemberId)}交了，等验收`;
     if (task.status === 'open') return task.blocked;
     if (task.status === 'stuck') return task.stuckReason;
     if (task.status === 'replan' || task.status === 'lost') {

@@ -89,7 +89,15 @@ export interface CenterTaskItem {
   readonly verify: string;
   readonly blocked: string;
   readonly claimMemberId: string;
+  /** 主会话（Claude、Antigravity 这类）自己接的，不是成员经派活领的。 */
+  readonly claimBySelf: boolean;
+  /** 这一段从什么时候开始做；没人在做时为 0。 */
+  readonly claimedAt: number;
   readonly leaseLeftMs: number | null;
+  /** 最后一次报的「做到哪」：主会话接活、成员报在做时写的一句；没报过为空。 */
+  readonly progressText: string;
+  readonly progressAt: number;
+  readonly progressBy: string;
   readonly lastMemberId: string;
   readonly attempt: number;
   readonly submissionSummary: string;
@@ -339,6 +347,7 @@ function parseCenterTask(value: unknown): CenterTaskItem | null {
   const merge = asDict(record['merge']);
   const usage = asDict(record['usage']);
   const lease = record['leaseLeftMs'];
+  const progress = asDict(record['progress']);
   return {
     id,
     parentId: str(record['parentId']),
@@ -356,6 +365,11 @@ function parseCenterTask(value: unknown): CenterTaskItem | null {
     verify: str(record['verify']),
     blocked: str(record['blocked']),
     claimMemberId: str(claim['memberId']),
+    claimBySelf: claim['bySelf'] === true,
+    claimedAt: num(claim['claimedAt']),
+    progressText: str(progress['text']),
+    progressAt: num(progress['at']),
+    progressBy: str(progress['by']),
     leaseLeftMs: typeof lease === 'number' && Number.isFinite(lease) ? lease : null,
     lastMemberId: str(record['lastMemberId']),
     attempt: num(record['attempt']),
