@@ -2,7 +2,7 @@
  * 「模型服务」插件后端：只搬外壳里不依赖 Electron 的纯逻辑。
  * 设置从 ctx / resources 取；密钥的存、看状态、清除、测服务一律请本体代办，
  * 插件进程不碰密钥明文，明文只在本体用 butlerSecretManager 经手。
- * 本轮不注册任何命令事件，只 provide 一个服务对象；setKey 留在外壳专用通道。
+ * 命令事件只做校验和转交，数据仍走下面的 service；setKey 留在外壳专用通道。
  */
 import {
   askHost,
@@ -18,6 +18,10 @@ import {
   resolveModelChoice,
   serializeModelServices,
 } from '@feng/contracts';
+import {
+  MODEL_SERVICES_COMMAND_EVENT,
+  handleModelServicesCommand as handlePluginCommand,
+} from './commands.mjs';
 
 const SECRET_CAPABILITY = 'modelServicesSecret';
 
@@ -316,11 +320,20 @@ export default function apply(ctx, resources) {
     isRecord(resources) && typeof resources.provide === 'function'
       ? resources.provide('service', service)
       : null;
-  // 本轮没有监听、没有定时器；卸载只需收回登记的 provide，重复释放也不再动它。
+
+  // 命令事件只做校验和转交，数据仍走上面的 service；回执经状态事件发回外壳。
+  const stopCommand =
+    typeof ctx?.on === 'function'
+      ? ctx.on(MODEL_SERVICES_COMMAND_EVENT, (payload) =>
+          handlePluginCommand(ctx, service, payload))
+      : null;
+
+  // 没有定时器；卸载收回 provide 与命令监听，重复释放也不再动它们。
   let disposed = false;
   return () => {
     if (disposed) return;
     disposed = true;
+    if (typeof stopCommand === 'function') stopCommand();
     if (isRecord(stopProvide) && typeof stopProvide.dispose === 'function') {
       stopProvide.dispose();
     }

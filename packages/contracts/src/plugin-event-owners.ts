@@ -57,6 +57,8 @@ export const BASE_PLUGIN_EVENT_OWNERS: Readonly<Record<string, readonly string[]
   'gemini-bridge/state': ['gemini-bridge'],
   // 任务中心 MCP 的资料库命令由外壳转给 knowledge 插件，回执状态经基座广播给外壳认领。
   'knowledge/state': ['knowledge'],
+  // 模型服务命令由外壳转给 model-services 插件，回执状态经基座广播给外壳认领。
+  'model-services/state': ['model-services'],
   'ui-frame/templates': ['ui-frame'],
   'ui-frame/overall-status': ['ui-frame'],
   'member/update': ['acp-driver', 'member-marvis'],

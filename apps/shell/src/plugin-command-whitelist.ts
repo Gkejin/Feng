@@ -87,3 +87,23 @@ export type GeminiBridgeCommandOp = (typeof GEMINI_BRIDGE_COMMAND_OPS)[number];
 export function isGeminiBridgeCommandOp(value: unknown): value is GeminiBridgeCommandOp {
   return GEMINI_BRIDGE_COMMAND_OPS.some((op) => op === value);
 }
+
+/**
+ * 模型服务命令白名单：setKey 因带密钥明文只在外壳办，其余六条经基座转给插件。
+ * 七条都登记在这里，让主进程先按旧口径挡掉不认识的 op，再决定本地办还是转交。
+ */
+export const MODEL_SERVICES_COMMAND_OPS = [
+  'list',
+  'save',
+  'remove',
+  'setKey',
+  'clearKey',
+  'test',
+  'choose',
+] as const;
+
+export type ModelServicesCommandOp = (typeof MODEL_SERVICES_COMMAND_OPS)[number];
+
+export function isModelServicesCommandOp(value: unknown): value is ModelServicesCommandOp {
+  return MODEL_SERVICES_COMMAND_OPS.some((op) => op === value);
+}

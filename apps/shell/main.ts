@@ -41,6 +41,7 @@ import {
   DISPATCH_STATE_EVENT,
   TASK_BOARD_COMMAND_EVENT,
   KNOWLEDGE_EMBEDDING_SETTING_KEY,
+  MODEL_SERVICES_COMMAND_EVENT,
   MODEL_SERVICES_SETTING_KEY,
   parseModelServices,
   resolveModelChoice,
@@ -229,6 +230,7 @@ import {
   isGeminiBridgeCommandOp,
   isHealthCommandOp,
   isMemberFengCommandOp,
+  isModelServicesCommandOp,
   isMemberMarvisCommandOp,
   isTaskBoardCommandOp,
   isTaskCenterUserAction,
@@ -2328,26 +2330,35 @@ function pushFengModelLaunch(handshake: Handshake): void {
   });
 }
 
-/** 模型服务命令：界面经它增删改服务、存密钥、测连通、选模型；密钥只在主进程经手。 */
+/**
+ * 模型服务命令：setKey 带密钥明文，仍在外壳这边办；其余经基座转给 model-services 插件。
+ * 风用的模型改过可能影响启动参数，转交前后都照旧补一次推送。
+ */
 ipcMain.handle(HOST_MODEL_SERVICES_COMMAND_CHANNEL, async (event, payload: unknown) => {
   if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
     throw new Error('页面来源不被允许');
   }
+  if (!isRecord(payload)) {
+    throw new Error('模型服务命令格式不对');
+  }
+  const op = payload['op'];
+  if (!isModelServicesCommandOp(op)) {
+    throw new Error('模型服务命令不在白名单里');
+  }
   const handshake = requireHandshake();
-  const op =
-    typeof payload === 'object' && payload !== null
-      ? (payload as Record<string, unknown>)['op']
-      : undefined;
-  const result = await handleModelServicesCommand(payload, {
-    getSettings: () => getSettings(handshake.port, handshake.token),
-    patchSettings: (values) => patchSettings(handshake.port, handshake.token, values),
-    secretSet: (request) => butlerSecretManager.set(request),
-    secretStatus: (request) => butlerSecretManager.status(request),
-    secretClear: (request) => butlerSecretManager.clear(request),
-    secretReveal: (request) => butlerSecretManager.reveal(request),
-    fetch,
-  });
-  if (typeof op === 'string' && FENG_MODEL_RESYNC_OPS.has(op)) pushFengModelLaunch(handshake);
+  const result =
+    op === 'setKey'
+      ? await handleModelServicesCommand(payload, {
+          getSettings: () => getSettings(handshake.port, handshake.token),
+          patchSettings: (values) => patchSettings(handshake.port, handshake.token, values),
+          secretSet: (request) => butlerSecretManager.set(request),
+          secretStatus: (request) => butlerSecretManager.status(request),
+          secretClear: (request) => butlerSecretManager.clear(request),
+          secretReveal: (request) => butlerSecretManager.reveal(request),
+          fetch,
+        })
+      : await sendM7PluginCommand('model-services', MODEL_SERVICES_COMMAND_EVENT, payload);
+  if (FENG_MODEL_RESYNC_OPS.has(op)) pushFengModelLaunch(handshake);
   return result;
 });
 
