@@ -284,7 +284,7 @@ contextBridge.exposeInMainWorld('fengApp', {
       reason?: string;
     }>;
   },
-  /** 单件交接包：壳弹出选文件夹，导完打开那个文件夹；界面只给任务编号。 */
+  /** 单件任务资料包：壳弹出选文件夹，导完打开那个文件夹；界面只给任务编号。 */
   taskHandoffExport: (payload: {
     taskId: string;
   }): Promise<
@@ -292,7 +292,7 @@ contextBridge.exposeInMainWorld('fengApp', {
     | { ok: false; canceled?: true; reason: string }
   > => {
     if (typeof payload !== 'object' || payload === null || typeof payload.taskId !== 'string') {
-      throw new Error('导出交接包要给任务编号');
+      throw new Error('导出任务资料包要给任务编号');
     }
     return ipcRenderer.invoke('host:task-handoff-export', { taskId: payload.taskId }) as Promise<
       | { ok: true; folder: string; copied: number; missing: string[] }

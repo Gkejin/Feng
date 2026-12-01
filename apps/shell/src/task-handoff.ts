@@ -3,7 +3,7 @@ import { renderSessionMarkdown, sessionRunIsEmpty } from '@feng/contracts';
 import { redact } from '@feng/redact';
 
 /**
- * 单件交接包：选一件任务，把任务卡、会话、交付清单、相关记忆和产物副本放进一个文件夹，交给下一个人接着做。
+ * 单件任务资料包：选一件任务，把任务卡、会话、交付清单、相关记忆和产物副本放进一个文件夹，交给下一个人接着做。
  * 这里只拼内容、按清单拷文件；文件读写和选文件夹由外壳注入，单测用假的。
  */
 

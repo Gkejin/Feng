@@ -1055,6 +1055,8 @@ function onHandshake(handshake: Handshake): void {
 // 风没开时主会话记下的任务中心改动：连上基座后补写。任务清单插件可能比连上晚一点起来，
 // 没补成的隔一会儿再试，最多试几次，剩下的留到下次打开。
 const JOURNAL_RETRY_MS = [3_000, 15_000, 60_000] as const;
+// 每次打开风算一次：插件晚起来时这几次重放都不算新的没补进，别把正常的记录挪进「任务中心补不进」
+const JOURNAL_RUN_ID = `run-${Date.now()}`;
 let journalReplaying = false;
 function replayJournalSoon(attempt = 0): void {
   const delay = JOURNAL_RETRY_MS[attempt];
@@ -1063,8 +1065,10 @@ function replayJournalSoon(attempt = 0): void {
     if (baseEvents === null) return;
     const events = baseEvents;
     journalReplaying = true;
-    void replayTaskCenterJournal(dataDirs.settings, (command) =>
-      events.sendCommandWithState(command as unknown as ShellCommand, 30_000),
+    void replayTaskCenterJournal(
+      dataDirs.settings,
+      (command) => events.sendCommandWithState(command as unknown as ShellCommand, 30_000),
+      JOURNAL_RUN_ID,
     )
       .then(({ done, left }) => {
         if (done > 0) console.info(`任务中心补写了风没开时记下的 ${done} 条`);
@@ -1822,7 +1826,7 @@ const knowledgeMcpDeps: KnowledgeMcpDeps = {
   readFile: (path) => readFileAsync(path, 'utf8'),
 };
 
-/** 交接包里的相关记忆：拿任务标题和要做成什么，去设置里的知识目录按词、按意思找 8 段。 */
+/** 任务资料包里的相关记忆：拿任务标题和要做成什么，去设置里的知识目录按词、按意思找 8 段。 */
 async function relatedMemory(task: Record<string, unknown>, title: string): Promise<RelatedMemory> {
   const { directory, values } = await settingsKnowledgeDirectory();
   if (directory === null) return { problem: '设置里还没选资料文件夹' };
@@ -1845,18 +1849,18 @@ async function relatedMemory(task: Record<string, unknown>, title: string): Prom
   }
 }
 
-/** 单件交接包：选个文件夹，把任务卡、会话、交付清单、相关记忆和产物副本放进去，导完打开那个文件夹。 */
+/** 单件任务资料包：选个文件夹，把任务卡、会话、交付清单、相关记忆和产物副本放进去，导完打开那个文件夹。 */
 ipcMain.handle(HOST_TASK_HANDOFF_CHANNEL, async (event, payload: unknown) => {
   if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
     throw new Error('页面来源不被允许');
   }
   const taskId =
     isRecord(payload) && typeof payload['taskId'] === 'string' ? payload['taskId'] : '';
-  if (taskId === '') throw new Error('导出交接包要给任务编号');
+  if (taskId === '') throw new Error('导出任务资料包要给任务编号');
   const task = await taskCenterTask(taskId);
   if (task === null) return { ok: false, reason: '任务中心里找不到这件任务' };
   const options = {
-    title: '交接包存到哪个文件夹',
+    title: '任务资料包存到哪个文件夹',
     properties: ['openDirectory', 'createDirectory'] as ('openDirectory' | 'createDirectory')[],
   };
   const picked =

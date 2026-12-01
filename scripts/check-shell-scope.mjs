@@ -67,8 +67,8 @@ export const PENDING = new Map([
   ['knowledge-search', '资料库'],
   ['model-services', '模型服务'],
   ['feng-model-launch-sync', '模型服务'],
-  ['task-handoff', '导出任务交接包'],
-  ['task-delivery-files', '导出任务交接包'],
+  ['task-handoff', '打包导出这项任务的资料'],
+  ['task-delivery-files', '打包导出这项任务的资料'],
 ]);
 
 /** @param {readonly string[]} names apps/shell/src 下的文件名 */

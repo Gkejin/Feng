@@ -56,7 +56,7 @@ function fakeDeps(options: { existing?: string[]; failCopy?: string } = {}) {
   return { deps, dirs, files, copies };
 }
 
-describe('交接包文件夹名', () => {
+describe('任务资料包文件夹名', () => {
   it('Windows 不认的字符换成短横，太长截到 40 个字', () => {
     expect(handoffFolderName(TASK)).toBe('交接-task-7-修好登录页- 按钮 -错位-');
     expect(handoffFolderName({ id: 'a', title: '长'.repeat(60) })).toBe(
@@ -142,7 +142,7 @@ describe('会话', () => {
   });
 });
 
-describe('写交接包', () => {
+describe('写任务资料包', () => {
   const files = [
     { relative: 'apps/ui/src/login.css', absolute: 'D:/w/apps/ui/src/login.css' },
     { relative: 'shots\\login.png', absolute: 'D:/w/shots/login.png' },

@@ -101,7 +101,7 @@ export function buildTaskReports(center, now = Date.now()) {
   };
   const accepted = tasks.filter((task) => task.status === 'accepted');
   const lines = [
-    '# 任务交接包',
+    '# 全部任务汇总',
     '',
     `生成时间：${new Date(now).toLocaleString('zh-CN')}`,
     `任务：${tasks.length} 件；通过：${accepted.length} 件；未完成：${tasks.length - accepted.length} 件。`,

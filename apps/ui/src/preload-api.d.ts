@@ -161,7 +161,7 @@ declare global {
         id: string;
         action: 'open' | 'reveal' | 'copyPath' | 'drag';
       }): Promise<{ ok: boolean; reason?: string }>;
-      /** 单件交接包：壳弹出选文件夹，导完打开；没选文件夹回 canceled，任务不在了回原因。 */
+      /** 单件任务资料包：壳弹出选文件夹，导完打开；没选文件夹回 canceled，任务不在了回原因。 */
       taskHandoffExport(payload: { taskId: string }): Promise<
         | {
             readonly ok: true;

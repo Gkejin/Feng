@@ -167,7 +167,7 @@ export type TaskHandoffResult =
     }
   | { readonly ok: false; readonly canceled?: true; readonly reason: string };
 
-/** 单件交接包：插件只给任务编号，壳弹出选文件夹、导完打开那个文件夹。 */
+/** 单件任务资料包：插件只给任务编号，壳弹出选文件夹、导完打开那个文件夹。 */
 export function exportTaskHandoff(taskId: string): Promise<TaskHandoffResult> {
   const api = window as unknown as {
     fengApp: { taskHandoffExport(payload: { taskId: string }): Promise<TaskHandoffResult> };
