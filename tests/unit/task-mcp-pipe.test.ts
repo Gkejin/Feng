@@ -315,4 +315,61 @@ describe('任务中心本机 MCP 管道', () => {
       await new Promise<void>((resolve) => base.close(() => resolve()));
     }
   });
+
+  it('风重启后管道断开：第一条命令自动重连，不用再发第二遍', async () => {
+    const path = testPipePath();
+    const first = await startTaskMcpPipe(() => Promise.resolve(CENTER_STATE), { path });
+    const entry = startEntry({
+      FENG_MCP_PIPE: path,
+      FENG_BASE_PORT: '',
+      FENG_BASE_TOKEN: '',
+      FENG_DATA_DIR: '',
+    });
+    try {
+      await entry.ready();
+      // 先用一次，让入口把这条管道缓存起来
+      expect((await entry.tool(2, 'task_list')).isError).toBe(false);
+      // 模拟风关了：外壳把 socket 全断开，入口的 close 事件把缓存清掉
+      await first.close();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      // 风重启：同一个管道名重新监听
+      const second = await startTaskMcpPipe(() => Promise.resolve(CENTER_STATE), {
+        path,
+        knowledge: (command) => Promise.resolve({ echo: command }),
+      });
+      try {
+        const task = await entry.tool(3, 'task_list');
+        expect(task.isError).toBe(false);
+        expect(JSON.stringify(task.value)).toContain('离线任务');
+        const note = await entry.tool(4, 'knowledge_search', { question: '按钮' });
+        expect(note.isError).toBe(false);
+        expect(JSON.stringify(note.value)).toContain('search');
+      } finally {
+        await second.close();
+      }
+    } finally {
+      await entry.close();
+    }
+  });
+
+  it('连续两次都连不上：任务中心和知识库按原说法报错', async () => {
+    const path = testPipePath(); // 没有风在听
+    const entry = startEntry({
+      FENG_MCP_PIPE: path,
+      FENG_BASE_PORT: '',
+      FENG_BASE_TOKEN: '',
+      FENG_DATA_DIR: '',
+    });
+    try {
+      await entry.ready();
+      const task = await entry.tool(2, 'task_list');
+      expect(task.isError).toBe(true);
+      expect(JSON.stringify(task.value)).toContain('连不上风');
+      const note = await entry.tool(3, 'knowledge_search', { question: '按钮' });
+      expect(note.isError).toBe(true);
+      expect(JSON.stringify(note.value)).toContain('连不上风，查不了知识库');
+    } finally {
+      await entry.close();
+    }
+  });
 });

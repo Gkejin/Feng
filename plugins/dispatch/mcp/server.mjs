@@ -100,6 +100,7 @@ async function connectBaseBridge(port, token) {
 
 export async function connectPipeBridge(
   path = process.env['FENG_MCP_PIPE'] || taskMcpPipeName(`${hostname()}\\${userInfo().username}`),
+  onclose = null,
 ) {
   const socket = createConnection(path);
   await new Promise((resolveReady, rejectReady) => {
@@ -140,6 +141,8 @@ export async function connectPipeBridge(
   let closed = false;
   socket.on('close', () => {
     closed = true;
+    // 管道一断就通知主流程丢掉缓存，下一条命令重连；连接代码仍只有这一份。
+    if (typeof onclose === 'function') onclose();
     for (const waiter of pending.values()) {
       clearTimeout(waiter.timer);
       waiter.reject(new Error('风关了，管道断了'));
@@ -181,12 +184,44 @@ async function main() {
   // 要 .mcp.json 给 FENG_DATA_DIR；没给就照旧报连不上。
   let pipe = null;
   const connectPipe = () => {
-    pipe ??= connectPipeBridge().catch((error) => {
-      pipe = null;
-      throw error;
-    });
+    if (pipe === null) {
+      let link;
+      const connecting = connectPipeBridge(undefined, () => {
+        // 风关了管道：只丢掉这一条缓存，下一条命令自己重连。
+        if (pipe === link) pipe = null;
+      }).catch((error) => {
+        if (pipe === link) pipe = null;
+        throw error;
+      });
+      link = connecting;
+      pipe = connecting;
+    }
     return pipe;
   };
+  const pipeBroken = (error) =>
+    pipe === null || (error instanceof Error && error.message === '风关了，管道断了');
+  /** 连一次发一次；管道断了或连不上就重连一次再发，再失败才由 failed 按原说法报错。 */
+  async function withPipe(execute, failed) {
+    let lastError;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      let live;
+      try {
+        live = await connectPipe();
+      } catch (error) {
+        lastError = error;
+        continue;
+      }
+      try {
+        return await execute(live);
+      } catch (error) {
+        lastError = error;
+        // 命令被拒（ok:false）照旧报错，只有管道断了才重连重发。
+        if (attempt === 0 && pipeBroken(error)) continue;
+        throw error;
+      }
+    }
+    return await failed(lastError);
+  }
   const dataDir = process.env['FENG_DATA_DIR'];
   const offline =
     typeof dataDir === 'string' && dataDir !== '' ? createOfflineBridge(dataDir) : null;
@@ -194,40 +229,27 @@ async function main() {
     ? await connectBaseBridge(port, token)
     : {
         async sendCommand(command) {
-          let live;
-          try {
-            live = await connectPipe();
-          } catch (error) {
-            if (offline !== null) return await offline.sendCommand(command);
-            throw new Error(`连不上风：${error instanceof Error ? error.message : String(error)}`, {
-              cause: error,
-            });
-          }
-          try {
-            return await live.sendCommand(command);
-          } catch (error) {
-            // 风中途关了：丢掉旧管道，下一条重连
-            pipe = null;
-            throw error;
-          }
+          return await withPipe(
+            (live) => live.sendCommand(command),
+            async (error) => {
+              if (offline !== null) return await offline.sendCommand(command);
+              throw new Error(`连不上风：${error instanceof Error ? error.message : String(error)}`, {
+                cause: error,
+              });
+            },
+          );
         },
       };
   async function knowledge(command) {
-    let live;
-    try {
-      live = await connectPipe();
-    } catch (error) {
-      throw new Error(
-        `连不上风，${command?.type === 'gemini' ? '交不了 Gemini' : '查不了知识库'}：${error instanceof Error ? error.message : String(error)}`,
-        { cause: error },
-      );
-    }
-    try {
-      return await live.send(command);
-    } catch (error) {
-      pipe = null;
-      throw error;
-    }
+    return await withPipe(
+      (live) => live.send(command),
+      async (error) => {
+        throw new Error(
+          `连不上风，${command?.type === 'gemini' ? '交不了 Gemini' : '查不了知识库'}：${error instanceof Error ? error.message : String(error)}`,
+          { cause: error },
+        );
+      },
+    );
   }
   // 角色、名字、会话由派活起会话时写进环境变量：任务中心派出去的辅助蜂群只看得到看任务卡、报卡住、报一声还在做。
   const server = createMcpServer({
