@@ -5,7 +5,7 @@
  * 起点是上一次出发布的提交（「发布」里更新清单记着），这之后的改动都算。本机从不全跑端到端（用户 2026-12-01：
  * 「我说了多少次，禁止这样」）：改到人人都用的部分（内核、外壳、契约、配置……）只加跑一小组冒烟用例 SMOKE_E2E，
  * 登记「全部」的用例也只在冒烟组里的才跑。全量交给推到 GitHub 后的自动检查。
- * 用法：node scripts/affected-checks.mjs [--全部]；node scripts/affected-checks.mjs --只查登记（lint 用：每份端到端都登记了覆盖）。
+ * 用法：node scripts/affected-checks.mjs [--全部 | --测试版]；--测试版 不重新编译（出包前刚编过）、端到端只跑冒烟组；node scripts/affected-checks.mjs --只查登记（lint 用：每份端到端都登记了覆盖）。
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -226,9 +226,11 @@ function main() {
       base ?? '',
       '--passWithNoTests',
     ]);
-  run('pnpm', ['run', 'build']);
-  if (e2e.specs.length > 0)
-    run('playwright', ['test', '--config', 'config/playwright.config.ts', ...e2e.specs]);
+  const testBuild = process.argv.includes('--测试版');
+  if (!testBuild) run('pnpm', ['run', 'build']);
+  const specs = testBuild ? (e2e.specs.length > 0 ? [...SMOKE_E2E] : []) : e2e.specs;
+  if (specs.length > 0)
+    run('playwright', ['test', '--config', 'config/playwright.config.ts', ...specs]);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main();

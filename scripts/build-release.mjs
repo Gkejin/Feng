@@ -5,6 +5,8 @@
  * 包先出、先验，包的毛病几分钟就暴露；整轮检查放在后面，只跑这次改动影响到的（scripts/affected-checks.mjs）。没出成退出码是 1。
  * 只往 dist 和「发布」写，不碰任何使用目录：使用目录只有更新程序动。
  * 带 --跳过检查 只出包、不跑整轮检查，调打包本身时用。
+ * 带 --测试版（npx pnpm 出测试版）：给本机体验的测试版，检查只跑类型、规范、改到的单测和 5 个冒烟端到端，
+ *   版本文件和更新说明标上「测试版」；照样写进「发布」，本机的风用同一个更新程序换上。用户说「推送」才出正式版。
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -28,6 +30,7 @@ const root = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/u, ''
 const publishDir = join(root, '发布');
 const unpacked = unpackedDirOf(root);
 const skipChecks = process.argv.includes('--跳过检查');
+const testBuild = process.argv.includes('--测试版');
 const rootManifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const version = rootManifest.version;
 const SMOKE_TIMEOUT_MS = 90_000;
@@ -285,7 +288,7 @@ try {
   const dirty = git(['status', '--porcelain']) !== '';
   writeFileSync(
     join(unpacked, '版本.json'),
-    `${JSON.stringify({ product: '风', version, builtAt, commit, dirty }, null, 2)}\n`,
+    `${JSON.stringify({ product: '风', version, builtAt, commit, dirty, ...(testBuild ? { testBuild: true } : {}) }, null, 2)}\n`,
   );
 
   step('打包验收：没有数据文件夹、没有私人路径、出好的程序能起');
@@ -293,7 +296,10 @@ try {
   assertNoPrivatePaths();
   await smokeStart(mainExe);
 
-  if (!skipChecks) {
+  if (testBuild) {
+    step('测试版检查：类型、规范、改到的单测、5 个冒烟端到端');
+    runNode('affected-checks.mjs', ['--测试版']);
+  } else if (!skipChecks) {
     step('整轮检查：类型、规范、编译，受影响的单测和端到端');
     runScript('verify:发布');
   }
@@ -312,10 +318,13 @@ try {
     programDir: unpacked,
     publishDir,
     info: { version, builtAt, commit, dirty },
-    notes: releaseNotes(previousCommit, dirty),
+    notes:
+      (testBuild ? '测试版：本机体验用，没对外发布\n' : '') + releaseNotes(previousCommit, dirty),
   });
   const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  console.log(`\n出好了：风 ${manifest.version}（${manifest.builtAt}）`);
+  console.log(
+    `\n出好了：风 ${manifest.version}${testBuild ? ' 测试版' : ''}（${manifest.builtAt}）`,
+  );
   console.log(`  完整包 ${manifest.full.name} ${mb(manifest.full.size)}`);
   console.log(
     manifest.delta === null

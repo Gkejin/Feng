@@ -150,6 +150,7 @@
     "verify:fuses": "node scripts/check-fuses.mjs",
     "verify:plugins": "node scripts/check-packaged-plugins.mjs",
     "pack:发布": "node scripts/build-release.mjs",
+    "出测试版": "node scripts/build-release.mjs --测试版",
     "verify:visual": "playwright test --config config/playwright.config.ts visual.spec.ts",
     "visual:update": "playwright test --config config/playwright.config.ts visual.spec.ts --update-snapshots",
     "verify": "pnpm run typecheck && pnpm run lint && pnpm run lint:tokens && pnpm run test:unit && pnpm run build && pnpm run verify:e2e",
