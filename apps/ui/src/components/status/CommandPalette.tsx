@@ -276,6 +276,10 @@ export function CommandPalette({
               ))}
             </ul>
           )}
+          {/* 底下一行写怎么用：普通人不知道能用方向键和 Esc（挑刺第二轮第 12 条） */}
+          <p className="command-palette-keys" aria-hidden="true">
+            ↑↓ 选 · 回车打开 · Esc 关闭
+          </p>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

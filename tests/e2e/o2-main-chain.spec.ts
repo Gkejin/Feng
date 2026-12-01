@@ -160,9 +160,11 @@ for (const width of [1280, 1024]) {
       const kinds = page.locator('[data-entry="turn"]').filter({ hasText: '：m6-kinds compact' });
       await expect(kinds).toBeVisible();
       await expect(status).not.toContainText('在回话');
-      for (const kind of ['message', 'config', 'compaction', 'usage']) {
+      for (const kind of ['message', 'config', 'compaction']) {
         await expect(kinds.locator(`[data-kind="${kind}"]`).first()).toBeVisible();
       }
+      // 上下文远没满：用量那行不出现，快满了才提醒开新对话
+      await expect(kinds.locator('[data-kind="usage"]')).toHaveCount(0);
       // 不到 1 秒的思考不占一行。
       await expect(kinds.locator('[data-kind="thought"]')).toHaveCount(0);
       await kinds.locator('.work-toggle').click();

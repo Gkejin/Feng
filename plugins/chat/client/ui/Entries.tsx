@@ -28,7 +28,7 @@ import {
 import type { AppEntry, Block, TurnEntry, UserEntry } from './grouping';
 import { contextHint } from './context-hint';
 import { showNotice } from './session-tools';
-import { useWorkspaceService } from './workspace';
+import { useWorkspace, useWorkspaceService } from './workspace';
 
 /**
  * 左栏名字：英文词各成一块、比列宽就在词尾省略，词和词之间可换行；中文字间换行。
@@ -398,6 +398,11 @@ export function UserRow({
     .filter((id): id is string => typeof id === 'string')
     .map((id) => lookOf(id).label);
   const replyTo = text(asDict(detail['replyTo'])['title']);
+  // 群里只有一个成员时「发给谁」不用说（挑刺第二轮第 21 条）；有好几个、或点名了别人才写
+  const memberCount = useWorkspace((data) => {
+    const session = data.sessions.find((item) => item.id === entry.item.sessionId);
+    return data.groups.find((group) => group.id === session?.groupId)?.members.length ?? 0;
+  });
   return (
     <article className="entry is-user" data-entry="user" aria-label="你说的话">
       <div className="entry-side">
@@ -458,7 +463,7 @@ export function UserRow({
           </>
         )}
         {edited !== null && <p className="entry-meta">改自 {edited[1]} 那句</p>}
-        {to.length > 0 && <p className="entry-meta">发给 {to.join('、')}</p>}
+        {to.length > 0 && memberCount !== 1 && <p className="entry-meta">发给 {to.join('、')}</p>}
         <Slot
           name="timeline.user-actions"
           props={{
