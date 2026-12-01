@@ -844,6 +844,13 @@ const hostBridgeDeps: HostBridgeDeps = {
   secretStatus: (request) => butlerSecretManager.status(request),
   secretClear: (request) => butlerSecretManager.clear(request),
   secretReveal: (request) => butlerSecretManager.reveal(request),
+  // 插件只给服务编号，地址、类型、密钥编号都由外壳从设置里现查。
+  modelService: async (serviceId) => {
+    const handshake = requireHandshake();
+    const { values } = await getSettings(handshake.port, handshake.token);
+    const { services } = parseModelServices(values[MODEL_SERVICES_SETTING_KEY]);
+    return services.find((item) => item.id === serviceId) ?? null;
+  },
   fetch,
 };
 

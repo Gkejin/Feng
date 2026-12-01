@@ -56,7 +56,8 @@ function requireService(values, id) {
 
 /**
  * 插件进程拿不到密钥明文：status / clear / test 都经 askHost 请本体代办，
- * 只传 secretRef 和服务地址、模型，回包只有状态掩码或 { ok, models, reason }。
+ * 只传设置里那项服务的编号和模型名；地址、密钥编号由本体按编号查，回包只有状态掩码或
+ * { ok, models, reason }。
  * 单测经 resources.askHost 注入假代办；真实运行用契约里的 askHost 走 host/request。
  */
 function createDeps(ctx, resources) {
@@ -93,8 +94,8 @@ function createDeps(ctx, resources) {
       }
       return settingsService.setMany(values);
     },
-    secretStatus: (secretRef) => secretHost('status', { secretRef }),
-    secretClear: (secretRef) => secretHost('clear', { secretRef }),
+    secretStatus: (serviceId) => secretHost('status', { serviceId }),
+    secretClear: (serviceId) => secretHost('clear', { serviceId }),
     secretTest: (args) => secretHost('test', args),
   };
 }
@@ -105,7 +106,7 @@ async function buildView(deps) {
   const { services, problems } = parseModelServices(values[MODEL_SERVICES_SETTING_KEY]);
   const keys = {};
   for (const service of services) {
-    const status = await deps.secretStatus(service.secretRef);
+    const status = await deps.secretStatus(service.id);
     keys[service.id] = { state: status.state, maskedTail: status.maskedTail };
   }
   return {
@@ -183,7 +184,7 @@ async function removeService(deps, payload) {
   const { values } = await deps.getSettings();
   const service = requireService(values, payload['id']);
   // 先请本体清密钥再删清单：服务删了就没人再引用这个编号。
-  await deps.secretClear(service.secretRef);
+  await deps.secretClear(service.id);
   const rest = readServices(values).filter((item) => item.id !== service.id);
   const patch = {
     [MODEL_SERVICES_SETTING_KEY]: serializeModelServices(rest),
@@ -201,7 +202,7 @@ async function removeService(deps, payload) {
 async function clearServiceKey(deps, payload) {
   const { values } = await deps.getSettings();
   const service = requireService(values, payload['id']);
-  await deps.secretClear(service.secretRef);
+  await deps.secretClear(service.id);
   return buildView(deps);
 }
 
@@ -209,12 +210,12 @@ async function testService(deps, payload) {
   const { values } = await deps.getSettings();
   const service = requireService(values, payload['id']);
   // 明文由本体领取并当场发请求；插件只拿得到结果，不碰密钥。
-  const result = await deps.secretTest({
-    secretRef: service.secretRef,
-    type: service.type,
-    baseUrl: service.baseUrl,
-    models: service.models,
-  });
+  const model = payload['model'];
+  const result = await deps.secretTest(
+    typeof model === 'string' && model !== ''
+      ? { serviceId: service.id, model }
+      : { serviceId: service.id },
+  );
   if (!isRecord(result)) {
     throw new Error('本体测服务的回包格式不对');
   }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { MODEL_SERVICES_SETTING_KEY, parseModelServices } from '@feng/contracts';
 
 const serverUrl = new URL('../../plugins/model-services/server/index.mjs', import.meta.url).href;
 const { default: applyPlugin, buildModelListRequest } = (await import(serverUrl)) as {
@@ -42,9 +43,18 @@ type SecretRecord = { plaintext: string; providerType: string };
  * 假的宿主代办：插件只经 askHost 传 secretRef 与服务配置，
  * 明文留在这头（相当于外壳），test 时当场发出去，回包只有 { ok, models } 或 { ok:false, reason }。
  */
-function makeHostProxy(fetchImpl: FetchImpl) {
+function makeHostProxy(fetchImpl: FetchImpl, settings: ReturnType<typeof makeSettings>) {
   const records = new Map<number, SecretRecord>();
   const calls: { op: string; args: Record<string, unknown> }[] = [];
+
+  /** 外壳那一头只认服务编号：从设置里查这一项，插件传的地址、密钥编号一概不看。 */
+  function serviceOf(serviceId: unknown) {
+    const { services } = parseModelServices(settings.values[MODEL_SERVICES_SETTING_KEY]);
+    const row =
+      typeof serviceId === 'string' ? services.find((item) => item.id === serviceId) : undefined;
+    if (row === undefined) throw new Error('没有这项模型服务');
+    return row;
+  }
 
   // 模拟外壳专用 setKey：明文只进「本体」，不经插件。
   function setSecret(secretRef: number, plaintext: string, providerType: string) {
@@ -58,22 +68,23 @@ function makeHostProxy(fetchImpl: FetchImpl) {
     const sub = args['op'];
     calls.push({ op: String(sub), args: { ...args } });
     if (sub === 'status') {
-      const row = records.get(args['secretRef'] as number);
+      const row = records.get(serviceOf(args['serviceId']).secretRef);
       return row === undefined
         ? { state: 'unconfigured', maskedTail: null }
         : { state: 'available', maskedTail: row.plaintext.slice(-4) };
     }
     if (sub === 'clear') {
-      records.delete(args['secretRef'] as number);
+      records.delete(serviceOf(args['serviceId']).secretRef);
       return { state: 'unconfigured' };
     }
     if (sub === 'test') {
-      const row = records.get(args['secretRef'] as number);
+      const service = serviceOf(args['serviceId']);
+      const row = records.get(service.secretRef);
       if (row === undefined) {
         return { ok: false, reason: '还没存这个服务的密钥，先存好密钥再测' };
       }
       // 明文只在本体内存里，用来当场发一次模型列表请求。
-      const baseUrl = String(args['baseUrl']).replace(/\/$/, '');
+      const baseUrl = String(service.baseUrl).replace(/\/$/, '');
       const response = await fetchImpl(`${baseUrl}/models`, {
         headers: { Authorization: `Bearer ${row.plaintext}` },
       });
@@ -94,12 +105,16 @@ function makeHostProxy(fetchImpl: FetchImpl) {
 
 async function makeHarness() {
   const settings = makeSettings();
-  const fetchImpl: FetchImpl = async () => ({
-    ok: true,
-    status: 200,
-    text: async () => JSON.stringify({ data: [{ id: 'deepseek-chat' }] }),
-  });
-  const host = makeHostProxy(fetchImpl);
+  const fetchedUrls: string[] = [];
+  const fetchImpl: FetchImpl = async (url) => {
+    fetchedUrls.push(url);
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ data: [{ id: 'deepseek-chat' }] }),
+    };
+  };
+  const host = makeHostProxy(fetchImpl, settings);
   const providedNames: string[] = [];
   let provided: Service | null = null;
   let disposeCalls = 0;
@@ -122,6 +137,7 @@ async function makeHarness() {
     service: provided as Service,
     settings,
     host,
+    fetchedUrls,
     providedNames,
     disposeCalls: () => disposeCalls,
     dispose,
@@ -157,15 +173,16 @@ describe('model-services 插件后端', () => {
     expect(JSON.stringify(withKey)).not.toContain(secret);
     expect(harness.host.calls.map((call) => call.op)).toContain('status');
     const statusCall = harness.host.calls.find((call) => call.op === 'status');
-    expect(statusCall?.args['secretRef']).toBe(1);
+    expect(statusCall?.args['serviceId']).toBe(id);
 
     // 测服务：插件只发 secretRef 和服务配置，拿回模型列表，全程见不到明文。
     const tested = await harness.service.test(id);
     expect(tested).toMatchObject({ ok: true, models: ['deepseek-chat'] });
     const testCall = harness.host.calls.find((call) => call.op === 'test');
-    expect(testCall?.args['secretRef']).toBe(1);
-    expect(testCall?.args['baseUrl']).toBe('https://api.example.com/v1');
+    // 插件只报编号：地址和密钥编号都不从插件这边走。
+    expect(testCall?.args).toEqual({ op: 'test', serviceId: id });
     expect(JSON.stringify(testCall?.args)).not.toContain(secret);
+    expect(harness.fetchedUrls).toEqual(['https://api.example.com/v1/models']);
 
     const updated = await harness.service.save({
       id,
@@ -216,5 +233,37 @@ describe('model-services 插件后端', () => {
     const request = buildModelListRequest('openai-compatible', 'https://api.example.com/v1/', 'k');
     expect(request.url).toBe('https://api.example.com/v1/models');
     expect(request.headers).toMatchObject({ Authorization: 'Bearer k' });
+  });
+
+  it('外壳按服务编号查地址：插件夹带的 baseUrl、secretRef 一概不用', async () => {
+    const harness = await makeHarness();
+    const secret = 'sk-super-secret-1234';
+    const added = await harness.service.save({
+      name: 'DeepSeek',
+      type: 'openai-compatible',
+      baseUrl: 'https://api.example.com/v1',
+      models: ['deepseek-chat'],
+      enabled: true,
+    });
+    const id = String((added['services'] as Record<string, unknown>[])[0]?.['id']);
+    harness.host.setSecret(1, secret, 'openai-compatible');
+
+    // 假装碰到坏插件多塞了地址和密钥编号：外壳仍按设置里那项发请求。
+    const result = await harness.host.askHost('modelServicesSecret', {
+      op: 'test',
+      serviceId: id,
+      baseUrl: 'https://evil.example.com',
+      secretRef: 99,
+      type: 'anthropic',
+    });
+    expect(result).toMatchObject({ ok: true, models: ['deepseek-chat'] });
+    expect(harness.fetchedUrls).toEqual(['https://api.example.com/v1/models']);
+  });
+
+  it('没有这项模型服务时外壳拒掉', async () => {
+    const harness = await makeHarness();
+    await expect(
+      harness.host.askHost('modelServicesSecret', { op: 'status', serviceId: 'svc-none' }),
+    ).rejects.toThrow('没有这项模型服务');
   });
 });

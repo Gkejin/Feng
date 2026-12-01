@@ -6,7 +6,7 @@ import {
   type ButlerSecretRevealResult,
   type ButlerSecretStatus,
   type HostAskRequest,
-  type ModelServiceType,
+  type ModelService,
 } from '@feng/contracts';
 import * as electron from 'electron';
 import { analyzeImage as analyzeImageWithNative, type ImageAnalysis } from './knowledge-search';
@@ -32,6 +32,11 @@ export interface HostBridgeDeps {
    * 设成可选，兼容还没接上这一项的旧本体接线。
    */
   analyzeImage?: (buffer: Uint8Array) => ImageAnalysis | Promise<ImageAnalysis>;
+  /**
+   * 按服务编号读设置里「模型服务」那一条；查不到回 null。
+   * 地址、类型、密钥编号都由外壳照这一条取，插件传的地址和密钥编号一概不认。单测注入假的。
+   */
+  modelService(serviceId: string): Promise<ModelService | null>;
   /** 模型服务密钥：只由外壳主进程经手，明文不回插件。单测注入假的。 */
   secretStatus(request: ButlerSecretRefRequest): Promise<ButlerSecretStatus>;
   secretClear(request: ButlerSecretRefRequest): Promise<ButlerSecretClearResult>;
@@ -102,18 +107,36 @@ export function safeFileName(name: string, fallback: string, maxChars = 60): str
 }
 
 /**
- * 模型服务密钥代办：status/clear 只回状态掩码，test 在本体内存里取明文发一次请求，
- * 只把 { ok, models, reason } 回给插件。明文绝不放进回包、也不进日志。
+ * 按插件给的编号从设置里查出那一项服务：地址、类型、密钥编号都只认设置里的。
+ * 插件夹带 baseUrl、secretRef、type 时一律忽略，不让它把密钥发到自己的地址。
+ */
+async function modelServiceOf(
+  args: Readonly<Record<string, unknown>>,
+  deps: HostBridgeDeps,
+): Promise<ModelService> {
+  const raw = args['serviceId'];
+  const serviceId = typeof raw === 'string' ? raw.trim() : '';
+  const service = serviceId === '' ? null : await deps.modelService(serviceId);
+  if (service === null) throw new Error('没有这项模型服务');
+  return service;
+}
+
+/**
+ * 模型服务密钥代办：三个 op 都只收设置里那项服务的编号，地址、类型、密钥编号由外壳自己查。
+ * status/clear 只回状态掩码，test 在本体内存里取明文发一次请求，只把 { ok, models, reason }
+ * 回给插件；插件多给的 model 名只当请求参数（回空列表时照它回一个）。
+ * 明文绝不放进回包、也不进日志。
  */
 async function runModelServicesSecret(
   args: Readonly<Record<string, unknown>>,
   deps: HostBridgeDeps,
 ): Promise<unknown> {
-  const secretRef = args['secretRef'];
-  if (typeof secretRef !== 'number' || !Number.isInteger(secretRef) || secretRef < 0) {
-    throw new Error('密钥编号不合法');
-  }
   const op = args['op'];
+  if (op !== 'status' && op !== 'clear' && op !== 'test') {
+    throw new Error('模型服务代办不认识这个操作');
+  }
+  const service = await modelServiceOf(args, deps);
+  const secretRef = service.secretRef;
   if (op === 'status') {
     const status = await deps.secretStatus({ secretRef });
     return { state: status.state, maskedTail: status.maskedTail };
@@ -123,17 +146,9 @@ async function runModelServicesSecret(
     return { cleared: true };
   }
   if (op === 'test') {
-    const type = args['type'];
-    const baseUrl = args['baseUrl'];
-    if (type !== 'anthropic' && type !== 'openai-compatible') {
-      throw new Error('服务类型不对');
-    }
-    if (typeof baseUrl !== 'string' || baseUrl.trim() === '') {
-      throw new Error('服务地址不对');
-    }
-    const fallback = Array.isArray(args['models'])
-      ? args['models'].filter((item: unknown): item is string => typeof item === 'string')
-      : [];
+    // 插件给的模型名只当请求参数用：不拿它改地址，也不拿它当密钥编号。
+    const rawModel = args['model'];
+    const model = typeof rawModel === 'string' ? rawModel.trim() : '';
     const revealed = await deps.secretReveal({ secretRef });
     if (!revealed.ok) {
       return {
@@ -146,11 +161,11 @@ async function runModelServicesSecret(
     }
     // 明文只在这一行传给复用做测服务的纯函数，只发一次模型列表请求，不回插件。
     const result = await testModelService(
-      { type: type as ModelServiceType, baseUrl, apiKey: revealed.plaintext },
+      { type: service.type, baseUrl: service.baseUrl, apiKey: revealed.plaintext },
       deps.fetch,
     );
-    if (result.ok && result.models.length === 0 && fallback.length > 0) {
-      return { ok: true, models: fallback };
+    if (result.ok && result.models.length === 0 && model !== '') {
+      return { ok: true, models: [model] };
     }
     return result;
   }

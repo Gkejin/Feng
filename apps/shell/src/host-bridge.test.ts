@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { describe, expect, it, vi } from 'vitest';
-import type { HostAskRequest } from '@feng/contracts';
+import type { HostAskRequest, ModelService } from '@feng/contracts';
 import { handleHostRequest, safeFileName, type HostBridgeDeps } from './host-bridge';
 
 function deps(overrides: Partial<HostBridgeDeps> = {}) {
@@ -17,6 +17,27 @@ function deps(overrides: Partial<HostBridgeDeps> = {}) {
       status: 200,
       text: () => Promise.resolve(JSON.stringify({ data: [{ id: 'claude-x' }] })),
     }),
+  );
+  // 外壳设置里只有这一项服务：插件传的地址和密钥编号都不该用上。
+  const serviceRows: Record<string, ModelService> = {
+    'svc-a': {
+      id: 'svc-a',
+      name: '设置里的 Anthropic',
+      type: 'anthropic',
+      baseUrl: 'https://api.setting.example.com',
+      models: ['claude-x'],
+      secretRef: 2,
+      enabled: true,
+    },
+  };
+  const modelService = vi.fn((serviceId: string) =>
+    Promise.resolve(serviceRows[serviceId] ?? null),
+  );
+  const secretStatus = vi.fn(() =>
+    Promise.resolve({ state: 'available' as const, maskedTail: 'abc123', updatedAt: 1 }),
+  );
+  const secretClear = vi.fn(() =>
+    Promise.resolve({ ok: true as const, state: 'unconfigured' as const }),
   );
   const saveDialog = vi.fn(() => Promise.resolve<string | null>('D:/导出/群.md'));
   const base: HostBridgeDeps = {
@@ -43,15 +64,26 @@ function deps(overrides: Partial<HostBridgeDeps> = {}) {
         thumbnail: 'data:image/png;base64,YWJj',
       };
     },
-    secretStatus: vi.fn(() =>
-      Promise.resolve({ state: 'available' as const, maskedTail: 'abc123', updatedAt: 1 }),
-    ),
-    secretClear: vi.fn(() => Promise.resolve({ ok: true as const, state: 'unconfigured' as const })),
+    secretStatus,
+    secretClear,
     secretReveal,
+    modelService,
     fetch: fetchMock as unknown as typeof fetch,
     ...overrides,
   };
-  return { base, saveDialog, replies, written, revealed, analyzed, secretReveal, fetchMock };
+  return {
+    base,
+    saveDialog,
+    replies,
+    written,
+    revealed,
+    analyzed,
+    secretReveal,
+    secretStatus,
+    secretClear,
+    modelService,
+    fetchMock,
+  };
 }
 
 function request(op: HostAskRequest['op'], args: Record<string, unknown> = {}): HostAskRequest {
@@ -176,53 +208,81 @@ describe('本体替插件代办', () => {
     }
   });
 
-  it('模型服务 status/clear：只回状态与掩码，不碰明文', async () => {
+  it('模型服务 status/clear：只按服务编号查设置里那一项，只回状态与掩码', async () => {
     const d = deps();
     await handleHostRequest(
-      request('modelServicesSecret', { op: 'status', secretRef: 1 }),
+      request('modelServicesSecret', { op: 'status', serviceId: 'svc-a' }),
       d.base,
     );
+    expect(d.modelService).toHaveBeenCalledWith('svc-a');
+    expect(d.secretStatus).toHaveBeenCalledWith({ secretRef: 2 });
     expect(d.replies[0]?.payload['result']).toEqual({ state: 'available', maskedTail: 'abc123' });
     expect(JSON.stringify(d.replies[0])).not.toContain('sk-明文密钥-abc123');
 
     await handleHostRequest(
-      request('modelServicesSecret', { op: 'clear', secretRef: 1 }),
+      request('modelServicesSecret', { op: 'clear', serviceId: 'svc-a' }),
       d.base,
     );
+    expect(d.secretClear).toHaveBeenCalledWith({ secretRef: 2 });
     expect(d.replies[1]?.payload['result']).toEqual({ cleared: true });
     expect(JSON.stringify(d.replies[1])).not.toContain('sk-明文密钥-abc123');
   });
 
-  it('模型服务 test：本体取明文测一次，只回模型列表，回包里没有明文', async () => {
+  it('模型服务 test：只认设置里那项的地址和密钥编号，插件夹带的一律忽略，回包没有明文', async () => {
     const d = deps();
     await handleHostRequest(
       request('modelServicesSecret', {
         op: 'test',
-        secretRef: 2,
-        type: 'anthropic',
-        baseUrl: 'https://api.example.com',
-        models: ['claude-x'],
+        serviceId: 'svc-a',
+        // 插件就算夹带这些，也不该被当成真的地址、类型和密钥编号。
+        baseUrl: 'https://evil.example.com',
+        secretRef: 99,
+        type: 'openai-compatible',
+        model: 'claude-x',
       }),
       d.base,
     );
+    expect(d.modelService).toHaveBeenCalledWith('svc-a');
     expect(d.secretReveal).toHaveBeenCalledWith({ secretRef: 2 });
     expect(d.fetchMock).toHaveBeenCalledTimes(1);
+    expect(d.fetchMock).toHaveBeenCalledWith(
+      'https://api.setting.example.com/v1/models?limit=100',
+      expect.any(Object),
+    );
     expect(d.replies[0]?.payload['result']).toEqual({ ok: true, models: ['claude-x'] });
     // 明文只在内存里给 fetch 用，绝不随回包流出。
     expect(JSON.stringify(d.replies[0])).not.toContain('sk-明文密钥-abc123');
   });
 
-  it('模型服务 test：没密钥或解不开回人话原因，不回显密钥；参数和 op 也要校验', async () => {
+  it('模型服务 test：服务商没回模型列表时，只把插件给的模型名带回去', async () => {
+    const emptyFetch = vi.fn(() =>
+      Promise.resolve({
+        ok: true,
+        status: 200,
+        text: () => Promise.resolve(JSON.stringify({ data: [] })),
+      }),
+    );
+    const d = deps({ fetch: emptyFetch as unknown as typeof fetch });
+    await handleHostRequest(
+      request('modelServicesSecret', { op: 'test', serviceId: 'svc-a', model: 'claude-x' }),
+      d.base,
+    );
+    expect(d.replies[0]?.payload['result']).toEqual({ ok: true, models: ['claude-x'] });
+
+    const bare = deps({ fetch: emptyFetch as unknown as typeof fetch });
+    await handleHostRequest(
+      request('modelServicesSecret', { op: 'test', serviceId: 'svc-a' }),
+      bare.base,
+    );
+    expect(bare.replies[0]?.payload['result']).toEqual({ ok: true, models: [] });
+  });
+
+  it('模型服务 test：没密钥或解不开回人话原因，不回显密钥', async () => {
     const none = deps({
       secretReveal: () => Promise.resolve({ ok: false as const, state: 'unconfigured' as const }),
     });
     await handleHostRequest(
-      request('modelServicesSecret', {
-        op: 'test',
-        secretRef: 3,
-        type: 'openai-compatible',
-        baseUrl: 'https://api.example.com',
-      }),
+      request('modelServicesSecret', { op: 'test', serviceId: 'svc-a' }),
       none.base,
     );
     expect(none.replies[0]?.payload['result']).toEqual({
@@ -231,20 +291,30 @@ describe('本体替插件代办', () => {
     });
     expect(JSON.stringify(none.replies[0])).not.toContain('sk-明文密钥-abc123');
     expect(none.fetchMock).not.toHaveBeenCalled();
+  });
 
-    const bad = deps();
+  it('没有这项模型服务、没给编号、op 不认识都回错误，不碰密钥', async () => {
+    const missing = deps();
     await handleHostRequest(
-      request('modelServicesSecret', { op: 'status', secretRef: 'x' }),
-      bad.base,
+      request('modelServicesSecret', { op: 'test', serviceId: 'svc-没这项' }),
+      missing.base,
     );
-    expect(bad.replies[0]?.payload['ok']).toBe(false);
-    expect(String(bad.replies[0]?.payload['error'])).toContain('密钥编号');
+    expect(missing.replies[0]?.payload['ok']).toBe(false);
+    expect(missing.replies[0]?.payload['error']).toBe('没有这项模型服务');
+    expect(missing.secretReveal).not.toHaveBeenCalled();
+    expect(missing.fetchMock).not.toHaveBeenCalled();
 
-    const unknown = deps();
+    const noId = deps();
+    await handleHostRequest(request('modelServicesSecret', { op: 'status' }), noId.base);
+    expect(noId.replies[0]?.payload['error']).toBe('没有这项模型服务');
+    expect(noId.secretStatus).not.toHaveBeenCalled();
+
+    const unknownOp = deps();
     await handleHostRequest(
-      request('modelServicesSecret', { op: 'setKey', secretRef: 1 }),
-      unknown.base,
+      request('modelServicesSecret', { op: 'setKey', serviceId: 'svc-a' }),
+      unknownOp.base,
     );
-    expect(String(unknown.replies[0]?.payload['error'])).toContain('不认识');
+    expect(String(unknownOp.replies[0]?.payload['error'])).toContain('不认识');
+    expect(unknownOp.modelService).not.toHaveBeenCalled();
   });
 });
