@@ -8,8 +8,9 @@
       "react": ["../apps/ui/node_modules/@types/react"],
       "react/*": ["../apps/ui/node_modules/@types/react/*"]
     },
-    "types": [],
-    "typeRoots": []
+    // 插件后端引的 packages/contracts 里有 Node 侧代码（管道、子进程），这里要读得到 node 的类型。
+    "types": ["node"],
+    "typeRoots": ["../node_modules/@types"]
   },
   "include": ["*/client/**/*.ts", "*/client/**/*.tsx", "../apps/ui/src/vite-env.d.ts"]
 }

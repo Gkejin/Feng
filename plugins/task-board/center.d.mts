@@ -15,6 +15,8 @@ export interface TaskClaim {
   version: number;
   claimedAt: number;
   leaseUntil: number;
+  /** 主会话自己领的活：交回、续租不受会话归属限制。 */
+  bySelf?: boolean;
   model?: string;
   worktreePath?: string;
   /** 会话最后一次报平安；有它才用心跳判存活，没有的照旧按续租判。 */
