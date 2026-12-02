@@ -736,7 +736,7 @@ button.board-item:hover {
 .center-compose-field input:focus-visible,
 .center-compose-field textarea:focus-visible {
   outline: var(--focus-ring);
-  outline-offset: 0;
+  outline-offset: var(--focus-ring-offset);
   border-color: var(--c-accent);
 }
 

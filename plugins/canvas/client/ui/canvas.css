@@ -21,10 +21,11 @@
   justify-content: flex-start;
 }
 
+/* 行间只留一道缝：2px 不在间距令牌的档位里，取最小的一档 --space-1。 */
 .cv-list-items {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-1);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -230,7 +231,11 @@
   min-height: 0;
   padding: var(--space-2) var(--space-3);
   border: 0;
-  border-radius: 0 0 var(--radius-md) var(--radius-md);
+  /* 上沿贴着节点标题要直、下沿跟卡片圆角：四角分开写，值都用令牌。 */
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  border-bottom-left-radius: var(--radius-md);
+  border-bottom-right-radius: var(--radius-md);
   background: transparent;
   color: var(--c-fg);
   font: inherit;
@@ -245,10 +250,11 @@
   height: 10px;
 }
 
+/* 8px 的小方块，2px 圆角看不出来，令牌里也没有这一档，直接用直角。 */
 .cv-flow .cv-resize-handle {
   width: 8px;
   height: 8px;
-  border-radius: 2px;
+  border-radius: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -335,7 +341,8 @@
 .cv-crop-img {
   display: block;
   max-width: 100%;
-  max-height: 60vh;
+  /* 对话框贴在视口上：用容器查询单位，没设查询容器时按小视口算，仍是原来那六成高。 */
+  max-height: 60cqh;
   user-select: none;
 }
 
@@ -421,9 +428,10 @@
   gap: var(--space-1);
 }
 
+/* 轨道里留一道缝：2px 不在间距令牌的档位里，取最小的一档 --space-1。 */
 .cv-segment {
   display: inline-flex;
-  padding: 2px;
+  padding: var(--space-1);
   border: 1px solid var(--c-border);
   border-radius: var(--radius-sm);
   background: var(--c-surface-sunken);
@@ -434,7 +442,7 @@
   min-height: 28px;
   padding: 0 var(--space-3);
   border: 0;
-  border-radius: calc(var(--radius-sm) - 2px);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--c-fg-muted);
   font-size: var(--text-label);

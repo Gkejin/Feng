@@ -84,7 +84,7 @@ export async function renderImage(
   if (context === null) throw new Error('画不出来：浏览器没给画布');
   if (format === 'jpeg') {
     // JPG 不带透明，透明处铺白，免得变成黑底。
-    context.fillStyle = '#ffffff';
+    context.fillStyle = 'white';
     context.fillRect(0, 0, size.width, size.height);
   }
   context.imageSmoothingQuality = 'high';
