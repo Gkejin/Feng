@@ -1,4 +1,15 @@
-import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  fsyncSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { TASK_CENTER_JOURNAL_FILE } from '@feng/contracts';
 
@@ -9,6 +20,9 @@ import { TASK_CENTER_JOURNAL_FILE } from '@feng/contracts';
  *
  * 某一条一直补不进（插件始终不回它的结果）时不能把后面的全堵死：每条记一个连续没补进次数 attempts，
  * 到 JOURNAL_MAX_ATTEMPTS 次就挪到「任务中心补不进.jsonl」留着给人看，后面的照旧补。
+ *
+ * 覆盖写待写清单照 plugins/dispatch/mcp/replay-journal-direct.mjs 的写法：先写同目录临时文件、fsync，再改名盖过去。
+ * 写到一半断电时要么还是原来那份、要么已经是新的一份，不会留下写了一半的行。
  *
  * 次数按「打开风的次数」算，不按一次运行里的重放次数算：插件可能比连上基座晚起来，同一次打开风里会连着重放几次，
  * 那几次都没结果只算一次没补进。每行记下最后一次算数的运行 lastRunId，runId 没变就不再加 attempts。
@@ -61,6 +75,87 @@ function withProgress(entry: Record<string, unknown>, attempts: number, lastRunI
   return JSON.stringify({ ...entry, attempts, lastRunId });
 }
 
+/** 补写待写清单用到的文件操作；单测里换掉其中几步来模拟断电、文件被别的程序占着。 */
+export interface JournalWriteFs {
+  readonly openSync: (path: string, flags: string) => number;
+  readonly writeFileSync: (fd: number, text: string, encoding: BufferEncoding) => void;
+  readonly fsyncSync: (fd: number) => void;
+  readonly closeSync: (fd: number) => void;
+  readonly renameSync: (from: string, to: string) => void;
+  readonly existsSync: (path: string) => boolean;
+  readonly unlinkSync: (path: string) => void;
+  readonly sleep: (ms: number) => Promise<void>;
+  readonly warn: (message: string) => void;
+  readonly pid: number;
+}
+
+const DEFAULT_JOURNAL_WRITE_FS: JournalWriteFs = {
+  openSync: (path, flags) => openSync(path, flags),
+  writeFileSync: (fd, text, encoding) => writeFileSync(fd, text, encoding),
+  fsyncSync: (fd) => fsyncSync(fd),
+  closeSync: (fd) => closeSync(fd),
+  renameSync: (from, to) => renameSync(from, to),
+  existsSync: (path) => existsSync(path),
+  unlinkSync: (path) => unlinkSync(path),
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  warn: (message) => console.warn(message),
+  pid: process.pid,
+};
+
+/** Windows 上原文件正被别的程序打开时改名会被挡一下（EPERM/EBUSY），隔一小会儿再试几次。 */
+const JOURNAL_RENAME_ATTEMPTS = 4;
+const JOURNAL_RENAME_RETRY_MS = 20;
+
+/** 改名被挡是因为原文件被占着（不是权限或路径根本不对），等一下多半就好了。 */
+function busyError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined;
+  return code === 'EPERM' || code === 'EBUSY';
+}
+
+/**
+ * 覆盖写待写清单：先写同目录临时文件、fsync，再改名盖过去，断电不会把文件截成半截。
+ * 改名一直被占就清掉临时文件、原文件原样留着（下次打开风照旧读它补），并记一条日志。
+ */
+async function writeJournalFile(
+  file: string,
+  text: string,
+  deps: JournalWriteFs = DEFAULT_JOURNAL_WRITE_FS,
+): Promise<void> {
+  const temp = `${file}.tmp-${deps.pid}`;
+  let fd: number | null = null;
+  try {
+    fd = deps.openSync(temp, 'w');
+    deps.writeFileSync(fd, text, 'utf8');
+    deps.fsyncSync(fd);
+    deps.closeSync(fd);
+    fd = null;
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        deps.renameSync(temp, file);
+        return;
+      } catch (error) {
+        if (attempt >= JOURNAL_RENAME_ATTEMPTS || !busyError(error)) throw error;
+        await deps.sleep(JOURNAL_RENAME_RETRY_MS);
+      }
+    }
+  } catch (error) {
+    if (fd !== null) {
+      try {
+        deps.closeSync(fd);
+      } catch {
+        // 关不上也照样往下清临时文件
+      }
+    }
+    try {
+      if (deps.existsSync(temp)) deps.unlinkSync(temp);
+    } catch {
+      // 临时文件清不掉也不动原文件，下次打开风照旧读原文件补
+    }
+    deps.warn(`待写清单没写成，原文件留着下次再补：${String(error)}`);
+  }
+}
+
 /**
  * @param runId 这一次打开风的标识（启动时生成一个）。同一次运行里重放多少次，没补进都只算一次。
  */
@@ -69,6 +164,7 @@ export async function replayTaskCenterJournal(
   send: (command: Record<string, unknown>) => Promise<unknown>,
   runId: string,
   applied?: TaskCenterJournalApplied,
+  writeFs: JournalWriteFs = DEFAULT_JOURNAL_WRITE_FS,
 ): Promise<JournalReplayResult> {
   const file = join(settingsDir, TASK_CENTER_JOURNAL_FILE);
   if (!existsSync(file)) return { done: 0, left: 0 };
@@ -132,6 +228,6 @@ export async function replayTaskCenterJournal(
     }
   }
   if (left.length === 0) rmSync(file, { force: true });
-  else writeFileSync(file, `${left.join('\n')}\n`, 'utf8');
+  else await writeJournalFile(file, `${left.join('\n')}\n`, writeFs);
   return { done, left: left.length };
 }

@@ -1,4 +1,16 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -6,6 +18,7 @@ import {
   JOURNAL_MAX_ATTEMPTS,
   replayTaskCenterJournal,
   TASK_CENTER_JOURNAL_STUCK_FILE,
+  type JournalWriteFs,
 } from './task-center-journal';
 
 const PENDING_FILE = '任务中心待写.jsonl';
@@ -49,6 +62,33 @@ function stuckLines(dir: string): string[] {
   return readFileSync(file, 'utf8')
     .split('\n')
     .filter((line) => line.trim() !== '');
+}
+
+/** 照真实文件系统造一份写盘依赖，单测里换掉其中一步来模拟断电、改名被占。 */
+function writeFs(overrides: Partial<JournalWriteFs> = {}): JournalWriteFs {
+  return {
+    openSync: (path, flags) => openSync(path, flags),
+    writeFileSync: (fd, text, encoding) => writeFileSync(fd, text, encoding),
+    fsyncSync: (fd) => fsyncSync(fd),
+    closeSync: (fd) => closeSync(fd),
+    renameSync: (from, to) => renameSync(from, to),
+    existsSync: (path) => existsSync(path),
+    unlinkSync: (path) => unlinkSync(path),
+    sleep: () => Promise.resolve(),
+    warn: () => undefined,
+    pid: process.pid,
+    ...overrides,
+  };
+}
+
+/** Windows 上原文件被别的程序占着时改名抛的错。 */
+function busyRenameError(): NodeJS.ErrnoException {
+  return Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' });
+}
+
+/** 目录里还剩哪些临时文件（正常写完不该有）。 */
+function tempFiles(dir: string): string[] {
+  return readdirSync(dir).filter((name) => name.includes('.tmp'));
 }
 
 describe('replayTaskCenterJournal', () => {
@@ -212,5 +252,105 @@ describe('replayTaskCenterJournal', () => {
     const result = await replayTaskCenterJournal(dir, () => Promise.resolve({}), 'run-1');
     expect(result).toEqual({ done: 0, left: 1 });
     expect(JSON.parse(pendingLines(dir)[0]!)).toMatchObject({ attempts: 1, lastRunId: 'run-1' });
+  });
+});
+
+describe('覆盖写待写清单：先写临时文件再改名', () => {
+  let dir = '';
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'feng-journal-'));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  });
+
+  // a 永远不回结果、b 回：留下的就是两行（a 记了次数，b 原样）
+  const sendPartial = (command: Record<string, unknown>) => {
+    const id = requestIdOf(command);
+    return Promise.resolve(id === 'a' ? {} : landedReply(id));
+  };
+
+  it('正常补写：留下的行照旧写进待写文件，不留临时文件', async () => {
+    writeFileSync(
+      join(dir, PENDING_FILE),
+      `${entryLine('a', '还没补进')}\n${entryLine('b', '后面一条')}\n`,
+      'utf8',
+    );
+    const result = await replayTaskCenterJournal(dir, sendPartial, 'run-1', undefined, writeFs());
+    expect(result).toEqual({ done: 0, left: 2 });
+    const lines = pendingLines(dir);
+    expect(lines).toHaveLength(2);
+    expect(JSON.parse(lines[0]!)).toMatchObject({
+      attempts: 1,
+      lastRunId: 'run-1',
+      command: { payload: { requestId: 'a' } },
+    });
+    expect(lines[1]).toBe(entryLine('b', '后面一条'));
+    expect(tempFiles(dir)).toEqual([]);
+  });
+
+  it('改名一直被占（EPERM）：原文件一个字不动，临时文件清掉，记一条日志', async () => {
+    const original = `${entryLine('a', '还没补进')}\n${entryLine('b', '后面一条')}\n`;
+    writeFileSync(join(dir, PENDING_FILE), original, 'utf8');
+    const renamed: string[] = [];
+    const slept: number[] = [];
+    const warnings: string[] = [];
+    const result = await replayTaskCenterJournal(
+      dir,
+      sendPartial,
+      'run-1',
+      undefined,
+      writeFs({
+        renameSync: (from) => {
+          renamed.push(from);
+          throw busyRenameError();
+        },
+        sleep: (ms) => {
+          slept.push(ms);
+          return Promise.resolve();
+        },
+        warn: (message) => {
+          warnings.push(message);
+        },
+      }),
+    );
+    expect(result).toEqual({ done: 0, left: 2 });
+    // 原文件一个字节都没动，下次打开风照旧读它补
+    expect(readFileSync(join(dir, PENDING_FILE), 'utf8')).toBe(original);
+    // 临时文件清掉了，不留在用户的设置目录里
+    expect(tempFiles(dir)).toEqual([]);
+    // 重试了几次才放弃，中间隔着短暂的等待
+    expect(renamed.length).toBeGreaterThan(1);
+    expect(slept).toHaveLength(renamed.length - 1);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('待写清单没写成');
+  });
+
+  it('写临时文件中途出错：原文件不变，临时文件清掉', async () => {
+    const original = `${entryLine('a', '还没补进')}\n${entryLine('b', '后面一条')}\n`;
+    writeFileSync(join(dir, PENDING_FILE), original, 'utf8');
+    const warnings: string[] = [];
+    let wrote = '';
+    const result = await replayTaskCenterJournal(
+      dir,
+      sendPartial,
+      'run-1',
+      undefined,
+      writeFs({
+        writeFileSync: (fd, text, encoding) => {
+          wrote = text;
+          writeFileSync(fd, text.slice(0, 10), encoding); // 写了一半断电
+          throw new Error('磁盘满了');
+        },
+        warn: (message) => {
+          warnings.push(message);
+        },
+      }),
+    );
+    expect(wrote).toContain('"a"');
+    expect(result).toEqual({ done: 0, left: 2 });
+    expect(readFileSync(join(dir, PENDING_FILE), 'utf8')).toBe(original);
+    expect(tempFiles(dir)).toEqual([]);
+    expect(warnings).toHaveLength(1);
   });
 });
