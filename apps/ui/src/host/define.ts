@@ -5,6 +5,7 @@
 import type { ComponentType } from 'react';
 import type { NavKind, NavParams, RegionId, SlotName, SlotProps } from './contracts/slots';
 import type { Dict } from './kit/read';
+import type { IconName } from './kit/icons';
 
 export type Disposer = () => void;
 
@@ -25,6 +26,15 @@ export interface RegionMeta {
   readonly rail?: string;
 }
 
+/** 整页工作区叫什么：左栏底部入口和页头写 label，命令面板列「打开 label」；id 在插件内唯一。 */
+export interface PageMeta {
+  readonly id: string;
+  readonly label: string;
+  readonly icon: IconName;
+  /** 命令面板额外认的搜词。 */
+  readonly keywords?: readonly string[];
+}
+
 /** 一栏的件数：窄屏页签和抽屉条上显示，label 给读屏念。 */
 export interface Badge {
   readonly count: number;
@@ -38,6 +48,8 @@ export interface Contribution<S extends SlotName> {
   readonly order?: number;
   /** 只对三栏插槽有用：这一栏叫什么。 */
   readonly region?: RegionMeta;
+  /** 只对 app.page 有用：这页叫什么、用哪个图标；不写的贡献不出入口。 */
+  readonly page?: PageMeta;
   /** 只对三栏插槽有用：这一栏的件数，是个钩子，在插件里取数。 */
   readonly useBadge?: () => Badge | null;
 }

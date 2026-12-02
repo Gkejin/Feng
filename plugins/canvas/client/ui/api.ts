@@ -1,0 +1,159 @@
+/**
+ * 画布界面跟插件后端说话：发 canvas/command（带 requestId），等 canvas/state 里同一个 requestId 的回执。
+ * 回执的解析写成纯函数，单测直接引。
+ */
+import type { PluginHost } from '@host';
+
+const STATE_EVENT = 'canvas/state';
+/** 后端一直不回就当失败：读写本机文件，正常一两百毫秒内就回。 */
+const REPLY_TIMEOUT_MS = 15_000;
+
+export interface CanvasSummary {
+  readonly name: string;
+  readonly updatedAt: number;
+}
+
+/** 画布里一块东西，和 画布.json 里 nodes 一项同形。 */
+export interface StoredNode {
+  readonly id: string;
+  readonly type: 'text';
+  readonly position: { readonly x: number; readonly y: number };
+  readonly data: { readonly text: string; readonly width?: number; readonly height?: number };
+}
+
+export interface StoredEdge {
+  readonly id: string;
+  readonly source: string;
+  readonly target: string;
+}
+
+export interface StoredCanvas {
+  readonly nodes: readonly StoredNode[];
+  readonly edges: readonly StoredEdge[];
+}
+
+export type Reply =
+  | { readonly ok: true; readonly fields: Record<string, unknown> }
+  | {
+      readonly ok: false;
+      readonly error: string;
+    };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function finite(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+/** 后端回的错误码换成一句人话；不认识的原样带上，方便对日志。 */
+export function errorText(code: string): string {
+  switch (code) {
+    case 'unknown-op':
+      return '画布后端还不认这个操作，更新后再试';
+    case 'timeout':
+      return '画布后端一直没回话';
+    case 'invalid-name':
+      return '名字不能有斜杠、冒号这类符号，也不能超过 60 个字';
+    case 'exists':
+      return '已经有同名的画布了，换个名字';
+    case 'not-found':
+      return '这个画布找不到了，可能被移走或删掉了';
+    case 'bad-file':
+      return '画布文件坏了，读不出来';
+    default:
+      return code === '' ? '原因不明' : code;
+  }
+}
+
+/** 从 canvas/state 事件里认出某个 requestId 的回执；不是这一条返回 null。 */
+export function replyOf(event: unknown, requestId: string): Reply | null {
+  if (!isRecord(event)) return null;
+  const state = isRecord(event['state']) ? event['state'] : event;
+  if (state['requestId'] !== requestId) return null;
+  if (state['ok'] === true) return { ok: true, fields: state };
+  const error = typeof state['error'] === 'string' ? state['error'] : '';
+  return { ok: false, error: errorText(error) };
+}
+
+export function summariesOf(value: unknown): CanvasSummary[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (!isRecord(item) || typeof item['name'] !== 'string' || item['name'] === '') return [];
+    return [{ name: item['name'], updatedAt: finite(item['updatedAt']) ?? 0 }];
+  });
+}
+
+/** 读回来的画布只留界面认得的：未知类型、缺 id、坐标不是数的都丢掉。 */
+export function canvasOf(value: unknown): StoredCanvas {
+  if (!isRecord(value)) return { nodes: [], edges: [] };
+  const rawNodes = Array.isArray(value['nodes']) ? value['nodes'] : [];
+  const nodes = rawNodes.flatMap((item): StoredNode[] => {
+    if (!isRecord(item) || item['type'] !== 'text' || typeof item['id'] !== 'string') return [];
+    const position = isRecord(item['position']) ? item['position'] : {};
+    const x = finite(position['x']);
+    const y = finite(position['y']);
+    if (x === undefined || y === undefined) return [];
+    const data = isRecord(item['data']) ? item['data'] : {};
+    const width = finite(data['width']);
+    const height = finite(data['height']);
+    return [
+      {
+        id: item['id'],
+        type: 'text',
+        position: { x, y },
+        data: {
+          text: typeof data['text'] === 'string' ? data['text'] : '',
+          ...(width === undefined ? {} : { width }),
+          ...(height === undefined ? {} : { height }),
+        },
+      },
+    ];
+  });
+  const ids = new Set(nodes.map((node) => node.id));
+  const rawEdges = Array.isArray(value['edges']) ? value['edges'] : [];
+  const edges = rawEdges.flatMap((item): StoredEdge[] => {
+    if (!isRecord(item)) return [];
+    const { id, source, target } = item;
+    if (typeof id !== 'string' || typeof source !== 'string' || typeof target !== 'string') {
+      return [];
+    }
+    return ids.has(source) && ids.has(target) ? [{ id, source, target }] : [];
+  });
+  return { nodes, edges };
+}
+
+let sequence = 0;
+
+/** 发一条命令，等它的回执；超时、发不出去都回 ok:false，不抛。 */
+export function ask(
+  host: PluginHost,
+  op: string,
+  fields: Record<string, unknown> = {},
+): Promise<Reply> {
+  sequence += 1;
+  const requestId = `canvas-${Date.now().toString(36)}-${sequence}`;
+  return new Promise<Reply>((resolve) => {
+    let settled = false;
+    const finish = (reply: Reply): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      stop();
+      resolve(reply);
+    };
+    const stop = host.events.on(STATE_EVENT, (event) => {
+      const reply = replyOf(event, requestId);
+      if (reply !== null) finish(reply);
+    });
+    const timer = setTimeout(
+      () => finish({ ok: false, error: errorText('timeout') }),
+      REPLY_TIMEOUT_MS,
+    );
+    host.backend.command({ ...fields, op, requestId }).catch((error: unknown) => {
+      host.log.error(`画布命令 ${op} 没发出去`, error);
+      finish({ ok: false, error: '画布后端没连上' });
+    });
+  });
+}

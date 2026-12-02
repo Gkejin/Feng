@@ -15,6 +15,8 @@ export interface SlotProps {
   readonly 'app.statusbar': NoProps;
   /** 对话框、浮层：画在三栏之外。 */
   readonly 'app.overlay': NoProps;
+  /** 插件的整页工作区（画布这类）：左栏底部一个入口，打开后盖住三栏，页头的返回由宿主画。 */
+  readonly 'app.page': NoProps;
   /** 设置页里的插件小节（辅助蜂群对话清理）。 */
   readonly 'settings.section': NoProps;
   readonly 'region.left': NoProps;
@@ -70,6 +72,7 @@ export const SLOT_NAMES: readonly SlotName[] = [
   'app.status',
   'app.statusbar',
   'app.overlay',
+  'app.page',
   'settings.section',
   'region.left',
   'region.center',

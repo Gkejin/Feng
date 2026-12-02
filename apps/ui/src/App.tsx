@@ -19,7 +19,8 @@ import { MemoryHomeChoiceDialog } from './components/memory/MemoryHomeChoice';
 import { DialogCloseX } from './components/DialogCloseX';
 import { useNewUserPluginNotice } from './components/settings/UserPlugins';
 import { useUserTheme } from './components/settings/UserThemes';
-import { Slot, useRuntime, useRuntimeState } from './host/react';
+import { Slot, usePages, useRuntime, useRuntimeState } from './host/react';
+import { PluginPage } from './components/plugin-page/PluginPage';
 import { openPreviewUrl, startPreview } from './components/preview/store';
 import {
   CommandFailureBanner,
@@ -117,6 +118,10 @@ export function App() {
   const [undoOpen, setUndoOpen] = useState(false);
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
+  // 插件整页工作区（画布这类）开着哪一页：存贡献的 key，空串是都没开。
+  const [pageKey, setPageKey] = useState('');
+  const pages = usePages();
+  const openPage = pages.find((page) => page.key === pageKey) ?? null;
   const [designPanel, setDesignPanel] = useState<DesignPanelSession | null>(null);
   const designFocusReturn = useRef<HTMLElement | null>(null);
   // 命令面板里的命令是记住的函数，读设置要读最新的一份，所以另存一份引用。
@@ -364,6 +369,13 @@ export function App() {
         testId: 'open-schedule-center',
         onOpen: () => setScheduleOpen(true),
       },
+      ...pages.map((page) => ({
+        id: `page:${page.key}`,
+        label: page.meta.label,
+        icon: page.meta.icon,
+        testId: `open-page-${page.pluginId}-${page.meta.id}`,
+        onOpen: () => setPageKey(page.key),
+      })),
       {
         id: 'settings',
         label: '设置',
@@ -372,7 +384,7 @@ export function App() {
         onOpen: () => setSettingsOpen(true),
       },
     ],
-    [openMemory],
+    [openMemory, pages],
   );
 
   const closeMemory = useCallback((): void => {
@@ -475,6 +487,12 @@ export function App() {
         keywords: ['定时', '计划', '每天', '每周', '自动派活', 'cron'],
         run: () => setScheduleOpen(true),
       },
+      ...pages.map((page) => ({
+        id: `shell.openPage:${page.key}`,
+        label: `打开${page.meta.label}`,
+        keywords: page.meta.keywords ?? [],
+        run: () => setPageKey(page.key),
+      })),
       {
         id: 'shell.openSettings',
         label: '打开设置',
@@ -489,7 +507,7 @@ export function App() {
         run: () => openDesignPanel(false),
       },
     ];
-  }, [commandTable, runtime, dispatchPause, openMemory, openDesignPanel]);
+  }, [commandTable, runtime, dispatchPause, openMemory, openDesignPanel, pages]);
 
   // Esc / 点外面关面板时把焦点还回打开前的地方；执行了命令就让命令自己落焦点。
   const closePalette = (restoreFocus: boolean): void => {
@@ -749,6 +767,7 @@ export function App() {
           onCancel={() => closeDesignPanel(true)}
         />
       )}
+      {openPage === null ? null : <PluginPage page={openPage} onBack={() => setPageKey('')} />}
       {memoryOpen ? (
         <MemoryPage
           bridge={{

@@ -19,6 +19,7 @@ import IconFile from '@tabler/icons-react/icons/IconFile';
 import IconFileExport from '@tabler/icons-react/icons/IconFileExport';
 import IconGitBranch from '@tabler/icons-react/icons/IconGitBranch';
 import IconGripVertical from '@tabler/icons-react/icons/IconGripVertical';
+import IconLayoutBoard from '@tabler/icons-react/icons/IconLayoutBoard';
 import IconList from '@tabler/icons-react/icons/IconList';
 import IconMessageQuestion from '@tabler/icons-react/icons/IconMessageQuestion';
 import IconPaperclip from '@tabler/icons-react/icons/IconPaperclip';
@@ -91,6 +92,7 @@ const ICONS = {
   books: IconBooks,
   clock: IconClock,
   settings: IconSettings,
+  board: IconLayoutBoard,
 };
 
 export type IconName = keyof typeof ICONS;

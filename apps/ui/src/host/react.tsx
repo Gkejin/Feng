@@ -10,13 +10,14 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useState,
   type ComponentType,
   type ErrorInfo,
   type ReactNode,
 } from 'react';
 import type { RegionId, SlotName, SlotProps } from './contracts/slots';
-import type { Badge, PluginHost, ServiceRef } from './define';
+import type { Badge, PageMeta, PluginHost, ServiceRef } from './define';
 import type { PortableStateView } from '@feng/contracts';
 import { useStore } from './kit/store';
 import type { HostRuntime, RegionView, RuntimeState, SlotEntry } from './runtime';
@@ -235,6 +236,35 @@ function SlotItem({
       </PluginContext.Provider>
     </PluginBoundary>
   );
+}
+
+/** 整页工作区一页：哪份贡献、叫什么。 */
+export interface PageEntry {
+  readonly key: string;
+  readonly pluginId: string;
+  readonly meta: PageMeta;
+}
+
+/** 列出插件放进 app.page 的整页工作区；没写 page 的贡献不算，启动失败的也不出入口。 */
+export function usePages(): readonly PageEntry[] {
+  const entries = useRuntimeState((state) => state.slots['app.page']);
+  return useMemo(
+    () =>
+      entries.flatMap((entry) =>
+        entry.kind === 'active' && entry.contribution.page !== undefined
+          ? [{ key: entry.key, pluginId: entry.pluginId, meta: entry.contribution.page }]
+          : [],
+      ),
+    [entries],
+  );
+}
+
+/** 只画 app.page 里的那一页；那页的插件卸掉了就什么也不画，由调用方关掉。 */
+export function PageSlot({ pageKey }: { readonly pageKey: string }) {
+  const entry = useRuntimeState((state) =>
+    state.slots['app.page'].find((item) => item.key === pageKey),
+  );
+  return entry === undefined ? null : <SlotItem entry={entry} slot="app.page" props={{}} />;
 }
 
 /** 插槽：按先后画出各插件放进来的组件；separator 夹在相邻两份中间。 */

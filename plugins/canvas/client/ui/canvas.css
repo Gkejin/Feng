@@ -1,0 +1,258 @@
+/* 画布整页：左边清单 232，右边画布铺满；React Flow 的颜色变量全换成令牌，深浅主题跟着走。 */
+.cv-page {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+}
+
+.cv-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+  padding: var(--space-3);
+  border-right: 1px solid var(--c-line-subtle);
+  background: var(--c-surface);
+  overflow-y: auto;
+}
+
+.cv-new {
+  justify-content: flex-start;
+}
+
+.cv-list-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cv-list-item {
+  width: 100%;
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--c-fg);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.cv-list-item:hover {
+  background: var(--c-surface-hover);
+}
+
+.cv-list-item[aria-current='page'] {
+  background: var(--c-surface-selected);
+  font-weight: var(--font-weight-semibold);
+}
+
+.cv-list-item:focus-visible,
+.cv-input:focus-visible,
+.cv-node-text:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.cv-new-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.cv-input {
+  min-height: 34px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface-raised);
+  color: var(--c-fg);
+  font-size: var(--text-label);
+}
+
+.cv-input[aria-invalid='true'] {
+  border-color: var(--c-danger);
+}
+
+.cv-new-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.cv-error {
+  margin: 0;
+  color: var(--c-danger-fg);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.cv-stage {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+
+.cv-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  color: var(--c-fg-muted);
+  font-size: var(--text-label);
+}
+
+.cv-empty p {
+  margin: 0;
+}
+
+.cv-flow {
+  position: absolute;
+  inset: 0;
+  --xy-background-color: var(--c-canvas);
+  --xy-background-pattern-dots-color-default: var(--c-line);
+  --xy-edge-stroke-default: var(--c-fg-subtle);
+  --xy-edge-stroke-selected-default: var(--c-accent);
+  --xy-connectionline-stroke-default: var(--c-accent);
+  --xy-minimap-background-color-default: var(--c-surface);
+  --xy-minimap-mask-background-color-default: color-mix(in oklab, var(--c-canvas) 60%, transparent);
+  --xy-minimap-node-background-color-default: var(--c-surface-selected);
+  --xy-controls-button-background-color-default: var(--c-surface-raised);
+  --xy-controls-button-background-color-hover-default: var(--c-surface-hover);
+  --xy-controls-button-color-default: var(--c-fg);
+  --xy-controls-button-border-color-default: var(--c-line-subtle);
+  --xy-controls-box-shadow-default: var(--shadow-sm);
+  --xy-attribution-background-color-default: transparent;
+  --xy-selection-background-color-default: color-mix(in oklab, var(--c-accent) 8%, transparent);
+  --xy-selection-border-default: 1px solid var(--c-accent);
+  --xy-handle-background-color-default: var(--c-surface-raised);
+  --xy-handle-border-color-default: var(--c-fg-subtle);
+  --xy-resize-background-color-default: var(--c-accent);
+}
+
+.cv-flow .react-flow__minimap,
+.cv-flow .react-flow__controls {
+  border: 1px solid var(--c-line-subtle);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.cv-flow .react-flow__attribution {
+  color: var(--c-fg-subtle);
+}
+
+.cv-toolbar {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-1);
+  border: 1px solid var(--c-line-subtle);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+  box-shadow: var(--shadow-sm);
+}
+
+.cv-toolbar .btn {
+  border-color: transparent;
+  background: transparent;
+}
+
+.cv-toolbar .btn:hover {
+  background: var(--c-surface-hover);
+}
+
+.cv-save {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--c-surface-raised);
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.cv-save[data-state='failed'] {
+  background: var(--c-danger-soft);
+  color: var(--c-danger-fg);
+}
+
+.cv-hint {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  color: var(--c-fg-subtle);
+  font-size: var(--text-label);
+  pointer-events: none;
+}
+
+/* 文字块：顶上一条把手，下面整块编辑框；选中只换描边颜色，不加粗不位移。 */
+.cv-node {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+  box-shadow: var(--shadow-sm);
+}
+
+.cv-node[data-selected='true'] {
+  border-color: var(--c-accent);
+}
+
+.cv-node-head {
+  flex: 0 0 auto;
+  padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--c-line-subtle);
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  cursor: grab;
+  user-select: none;
+}
+
+.cv-node-text {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+  background: transparent;
+  color: var(--c-fg);
+  font: inherit;
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  resize: none;
+  cursor: text;
+}
+
+.cv-flow .cv-port {
+  width: 10px;
+  height: 10px;
+}
+
+.cv-flow .cv-resize-handle {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cv-flow .react-flow__viewport {
+    transition: none;
+  }
+}
