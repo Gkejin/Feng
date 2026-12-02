@@ -247,7 +247,13 @@ import {
   type NotificationOptions,
   type NotifySettings,
 } from './src/notify';
-import { APP_ICON_PATH, createTray } from './src/tray';
+import {
+  APP_ICON_PATH,
+  createTray,
+  handleWindowClose,
+  notifyTrayHideOnce,
+  TRAY_HIDE_NOTICE_SETTING_KEY,
+} from './src/tray';
 import {
   cleanupDispatchTempFiles,
   dispatchConfigPath,
@@ -675,6 +681,8 @@ let latestHealthRaw: unknown = null;
 let latestDispatchState: DispatchStateView | null = null;
 let daemonStatus: DaemonStatus = 'running';
 let quitting = false;
+/** 基座还没连上也要记住提示已经弹过，别在启动阶段反复弹。 */
+let trayHideNoticeShownInMemory = false;
 /** 数据盘读写出错、基座已停写；点「重新连上」重拉基座握上手后清掉。 */
 let storageFault: StoreFaultMessage | null = null;
 let storageReconnecting = false;
@@ -3086,15 +3094,49 @@ async function createWindow(): Promise<void> {
         console.warn('窗口位置没记下：', error);
       }
     }
-    if (!quitting) {
-      event.preventDefault();
-      window.hide();
-    }
+    handleWindowClose(event, window, {
+      isQuitting: () => quitting,
+      onHideToTray: () => {
+        notifyTrayHideOnce({
+          settings: {
+            [TRAY_HIDE_NOTICE_SETTING_KEY]: trayHideNoticeShownInMemory,
+            ...settingsValues,
+          },
+          setSetting: (key, value) => {
+            // 基座还没连上时也记住这次，别在启动阶段反复弹同一条。
+            trayHideNoticeShownInMemory = true;
+            const handshake = currentHandshake;
+            if (handshake === null) return;
+            void patchSettings(handshake.port, handshake.token, {
+              [key]: value,
+            }).catch((error: unknown) => {
+              console.warn('托盘提示没记进设置：', error);
+            });
+          },
+          notify: (message) => {
+            notifier.notify({
+              title: getAppInfo().title,
+              body: message,
+              taskComplete: false,
+              background: true,
+            });
+          },
+        });
+      },
+    });
   });
   window.on('closed', () => {
     if (mainWindow === window) {
       mainWindow = null;
     }
+  });
+  window.on('query-session-end', () => {
+    // 系统关机或注销：先立退出标记，close 就不再拦着藏窗口。
+    quitting = true;
+  });
+  window.on('session-end', () => {
+    // 会话真要结束时走统一退出，基座、插件、管道都收干净。
+    quitApp();
   });
   if (process.platform === 'win32' && launcherPath !== null) {
     // 固定到任务栏的是启动器，不是「程序」里的主程序：换版本后任务栏那个图标照样能用。
@@ -3310,6 +3352,7 @@ function restoreExistingWindow(): void {
 }
 
 app.on('before-quit', () => {
+  // app.quit()、更新程序换版本交出去等路径也立标记，close 不再拦。
   quitting = true;
 });
 

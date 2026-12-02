@@ -11,6 +11,54 @@ import type { StartMode } from '@feng/contracts';
 export const TRAY_ICON_PATH = join(__dirname, '../../assets/icons/tray.png');
 export const APP_ICON_PATH = join(__dirname, '../../assets/icons/app.ico');
 
+/** 第一次缩到托盘的提示记进设置，之后不再弹。 */
+export const TRAY_HIDE_NOTICE_SETTING_KEY = 'tray.hideNoticeShown';
+export const TRAY_HIDE_NOTICE_MESSAGE = '风在右下角继续运行，右键图标可以退出';
+
+export interface TrayWindowCloseEvent {
+  preventDefault(): void;
+}
+
+export interface TrayHideTarget {
+  hide(): void;
+}
+
+export interface WindowCloseHandlers {
+  /** 真在退出时返回 true：不再拦 close，让窗口真关。 */
+  isQuitting: () => boolean;
+  /** 只是藏进托盘时调用，基座和插件都不停。 */
+  onHideToTray?: () => void;
+}
+
+/** 窗口 close：没在退出流程里就拦下、藏起来；正在退出就放行。 */
+export function handleWindowClose(
+  event: TrayWindowCloseEvent,
+  window: TrayHideTarget,
+  handlers: WindowCloseHandlers,
+): void {
+  if (handlers.isQuitting()) return;
+  event.preventDefault();
+  window.hide();
+  handlers.onHideToTray?.();
+}
+
+export interface TrayHideNoticeDeps {
+  /** 当前设置快照；标记为 true 时不再提示。 */
+  settings: Readonly<Record<string, unknown>>;
+  /** 把标记写进设置，下次启动还认得。 */
+  setSetting: (key: string, value: boolean) => void;
+  /** 系统通知出口。 */
+  notify: (message: string) => void;
+}
+
+/** 第一次缩到右下角弹一次系统通知，之后看设置里的标记不再弹。 */
+export function notifyTrayHideOnce(deps: TrayHideNoticeDeps): boolean {
+  if (deps.settings[TRAY_HIDE_NOTICE_SETTING_KEY] === true) return false;
+  deps.notify(TRAY_HIDE_NOTICE_MESSAGE);
+  deps.setSetting(TRAY_HIDE_NOTICE_SETTING_KEY, true);
+  return true;
+}
+
 export interface TrayHandlers {
   onShow: () => void;
   onQuit: () => void;
@@ -28,7 +76,7 @@ export interface TrayHandlers {
 export function buildTrayMenuTemplate(handlers: TrayHandlers): MenuItemConstructorOptions[] {
   const currentMode = handlers.currentMode ?? 'normal';
   return [
-    { label: '打开主窗口', click: handlers.onShow },
+    { label: '打开风', click: handlers.onShow },
     ...(currentMode === 'normal'
       ? []
       : [{ label: '回到正常启动', click: () => handlers.onStartWith('normal') }]),
