@@ -96,6 +96,8 @@
       "apps/风/src/**/*.ts",
       "!apps/风/src/**/*.test.ts",
       "!apps/风/src/mcp-fake-server.ts",
+      "apps/知识库/src/**/*.ts",
+      "!apps/知识库/src/**/*.test.ts",
       "apps/风/设置.json",
       "apps/风/系统提示词.json",
       "apps/风/系统提示词/**/*",
