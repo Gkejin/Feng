@@ -65,6 +65,9 @@
   const NORMAL_TIMEOUT_MS = 5 * 60 * 1000;
   const DEEP_TIMEOUT_MS = 30 * 60 * 1000;
   const SETTLE_MS = 1000;
+  // 页面上出现这些字样就算额度用完/被限流，交给连接器把并发退回 1 件。
+  const RATE_LIMIT_RE =
+    /(额度(已)?用完|配额(已)?用完|超出(了)?额度|额度不足|请稍后再试|请稍后重试|稍后再试|请求(过于)?频繁|操作(过于)?频繁|太频繁|已达上限|rate\s*limit|quota\s*exceeded|too\s*many\s*requests|resource_exhausted|try\s*again\s*later)/i;
 
   let busy = false;
   let currentId = null;
@@ -122,6 +125,8 @@
     ) {
       return false;
     }
+    // 后台标签页不渲染、尺寸为 0，只要挂在当前文档里就算可用。
+    if (document.visibilityState === 'hidden') return true;
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
   }
@@ -135,6 +140,37 @@
       }
     }
     return null;
+  }
+
+  /** 不要求可见地找：后台标签页元素可能没渲染尺寸，DOM 在就行。 */
+  function findAny(selectors, root) {
+    const scope = root || document;
+    for (const sel of selectors) {
+      const el = scope.querySelector(sel);
+      if (el && el.isConnected) return el;
+    }
+    return null;
+  }
+
+  /** 找输入框：先不要求可见（后台标签页），找不到再按可见性兜底。 */
+  function findEditor() {
+    return findAny(SELECTORS.editor) || findVisible(SELECTORS.editor);
+  }
+
+  /** 页面上出现额度用完/请稍后再试这类提示就算限流。 */
+  function findRateLimit() {
+    const body = document.body;
+    if (!body) return false;
+    // 只看回答容器之外的短提示条，免得回答正文里出现「请稍后再试」被误判。
+    const respSel = SELECTORS.response.join(',');
+    const nodes = body.querySelectorAll('[role="alert"], [role="status"], div, span, p, li');
+    for (const el of nodes) {
+      if (respSel && el.closest && el.closest(respSel)) continue;
+      const text = norm(el.innerText || el.textContent || '');
+      if (text === '' || text.length > 300) continue;
+      if (RATE_LIMIT_RE.test(text)) return true;
+    }
+    return false;
   }
 
   /** 按元素中心派发一套真实鼠标事件再 click()，比直接 el.click() 更容易被 Angular 接住。 */
@@ -310,11 +346,15 @@
         fail(id, 'not-logged-in');
         return;
       }
-      editor = findVisible(SELECTORS.editor);
+      if (findRateLimit()) {
+        fail(id, 'rate-limited');
+        return;
+      }
+      editor = findEditor();
       if (!editor) await sleep(200);
     }
     if (!editor) {
-      fail(id, 'no-page');
+      fail(id, 'no-page:no-editor');
       return;
     }
 
@@ -361,6 +401,10 @@
     const userBefore = document.querySelectorAll(userSel).length;
     const acceptDeadline = Math.min(deadline, Date.now() + 15000);
     while (Date.now() < acceptDeadline) {
+      if (findRateLimit()) {
+        fail(id, 'rate-limited');
+        return;
+      }
       if (stopVisible()) break;
       if (
         document.querySelectorAll(respSel).length > respBefore ||
@@ -377,6 +421,10 @@
     while (Date.now() < deadline) {
       if (!onGeminiPage()) {
         fail(id, 'page-changed');
+        return;
+      }
+      if (findRateLimit()) {
+        fail(id, 'rate-limited');
         return;
       }
       const list = Array.prototype.filter.call(document.querySelectorAll(respSel), function (el) {

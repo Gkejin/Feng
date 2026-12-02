@@ -16,6 +16,7 @@ const INDEX_FILE = fileURLToPath(
 
 interface ConfigModule {
   readonly DEFAULT_PORT: number;
+  readonly DEFAULT_MAX_TABS: number;
   readonly REJECT_CLOSE_CODE: number;
   readonly NOT_CONNECTED_ERROR: string;
   readonly loadOrCreateToken: (saveDir: string) => string;
@@ -23,7 +24,7 @@ interface ConfigModule {
   readonly parseConfig: (
     argv?: string[],
     env?: Record<string, string | undefined>,
-  ) => { extensionDir: string; saveDir: string; port: number };
+  ) => { extensionDir: string; saveDir: string; port: number; maxTabs: number };
   readonly writeBootstrap: (extensionDir: string, port: number, token: string) => string;
 }
 
@@ -31,6 +32,7 @@ interface BridgeLike {
   readonly ask: (prompt: string, deepResearch?: boolean) => Record<string, unknown>;
   readonly result: (id: string) => Record<string, unknown>;
   readonly isConnected: () => boolean;
+  readonly maxTabs: () => number;
   readonly close: () => Promise<void>;
 }
 
@@ -40,6 +42,7 @@ interface BridgeModule {
     extensionDir: string;
     saveDir: string;
     token: string;
+    maxTabs?: number;
   }) => Promise<BridgeLike>;
 }
 
@@ -208,13 +211,19 @@ function readBootstrap(extensionDir: string): { url: string; token: string } {
   return { url: url[1], token: token[1] };
 }
 
-async function makeBridge(port?: number) {
+async function makeBridge(port?: number, maxTabs?: number) {
   const root = makeTemp();
   const extensionDir = join(root, 'extension');
   const saveDir = join(root, 'save');
   const actualPort = port ?? (await freePort());
   const token = cfg.loadOrCreateToken(saveDir);
-  const bridge = await bridgeMod.createBridge({ port: actualPort, extensionDir, saveDir, token });
+  const bridge = await bridgeMod.createBridge({
+    port: actualPort,
+    extensionDir,
+    saveDir,
+    token,
+    maxTabs,
+  });
   bridges.push(bridge);
   return { root, extensionDir, saveDir, token, port: actualPort, bridge };
 }
@@ -223,6 +232,8 @@ describe('Gemini 连接器：参数与配对', () => {
   it('命令行和同名环境变量都认，默认端口 18765', () => {
     const defaults = cfg.parseConfig([], {});
     expect(defaults.port).toBe(cfg.DEFAULT_PORT);
+    expect(defaults.maxTabs).toBe(cfg.DEFAULT_MAX_TABS);
+    expect(cfg.DEFAULT_MAX_TABS).toBe(3);
     expect(defaults.extensionDir.replace(/\\/g, '/')).toMatch(/plugins\/gemini-bridge\/extension$/);
     expect(defaults.saveDir.replace(/\\/g, '/')).toMatch(/(^|\/)Documents\/Gemini$/);
 
@@ -238,6 +249,7 @@ describe('Gemini 连接器：参数与配对', () => {
       extensionDir: resolve(extensionDir),
       saveDir: resolve(saveDir),
       port: 19999,
+      maxTabs: 3,
     });
     expect(
       cfg.parseConfig([], {
@@ -249,7 +261,15 @@ describe('Gemini 连接器：参数与配对', () => {
       extensionDir: resolve(extensionDir),
       saveDir: resolve(saveDir),
       port: 19998,
+      maxTabs: 3,
     });
+  });
+
+  it('--max-tabs 和同名环境变量都认，最小 1', () => {
+    expect(cfg.parseConfig(['--max-tabs', '5'], {}).maxTabs).toBe(5);
+    expect(cfg.parseConfig(['--max-tabs=2'], {}).maxTabs).toBe(2);
+    expect(cfg.parseConfig([], { MAX_TABS: '4' }).maxTabs).toBe(4);
+    expect(() => cfg.parseConfig(['--max-tabs', '0'], {})).toThrow('并发数不对');
   });
 
   it('口令只生成一次，引导文件保持旧格式', () => {
@@ -299,8 +319,8 @@ describe('Gemini 连接器：排队与回答', () => {
     expect(ctx.bridge.ask('问一句')).toEqual({ status: 'failed', error: cfg.NOT_CONNECTED_ERROR });
   });
 
-  it('一次只交一件，完成后写 Markdown', async () => {
-    const ctx = await makeBridge();
+  it('并发 1 时一次只交一件，完成后写 Markdown', async () => {
+    const ctx = await makeBridge(undefined, 1);
     const info = readBootstrap(ctx.extensionDir);
     const ws = await connect(info.url + '?token=' + info.token);
     await hello(ws);
@@ -364,6 +384,69 @@ describe('Gemini 连接器：排队与回答', () => {
     ws.send(JSON.stringify({ type: 'error', id: '1', reason: 'not-logged-in' }));
     const failed = await waitStatus(ctx.bridge, '1', 'failed');
     expect(failed['error']).toBe('not-logged-in');
+  });
+
+  it('默认同时发 maxTabs 件，超出的排队，完成一件补一件', async () => {
+    const ctx = await makeBridge(undefined, 2);
+    const info = readBootstrap(ctx.extensionDir);
+    const ws = await connect(info.url + '?token=' + info.token);
+    await hello(ws);
+    expect(ctx.bridge.maxTabs()).toBe(2);
+
+    const a = ctx.bridge.ask('甲');
+    const b = ctx.bridge.ask('乙');
+    const c = ctx.bridge.ask('丙');
+    expect(a['id']).toBe('1');
+    expect(b['id']).toBe('2');
+    expect(c['id']).toBe('3');
+    const frameA = await waitFrame(ws, (f) => f['type'] === 'ask' && f['id'] === '1');
+    const frameB = await waitFrame(ws, (f) => f['type'] === 'ask' && f['id'] === '2');
+    expect(frameA['prompt']).toBe('甲');
+    expect(frameB['prompt']).toBe('乙');
+    await sleep(100);
+    const box = inboxes.get(ws);
+    if (box === undefined) throw new Error('连接没有收件箱');
+    // 第三件排队，不能先发出去。
+    expect(box.frames.some((f) => f['type'] === 'ask' && f['id'] === '3')).toBe(false);
+    expect(ctx.bridge.result('3')['status']).toBe('queued');
+
+    ws.send(JSON.stringify({ type: 'answer', id: '1', text: '甲答', links: [] }));
+    const frameC = await waitFrame(ws, (f) => f['type'] === 'ask' && f['id'] === '3');
+    expect(frameC['prompt']).toBe('丙');
+    expect(ctx.bridge.result('3')['status']).toBe('running');
+    ws.send(JSON.stringify({ type: 'answer', id: '2', text: '乙答', links: [] }));
+    ws.send(JSON.stringify({ type: 'answer', id: '3', text: '丙答', links: [] }));
+    await waitStatus(ctx.bridge, '3', 'done');
+    ws.terminate();
+  });
+
+  it('细分原因原样写进结果，限流时退回一次只跑一件并写明', async () => {
+    const ctx = await makeBridge(undefined, 3);
+    const info = readBootstrap(ctx.extensionDir);
+    const ws = await connect(info.url + '?token=' + info.token);
+    await hello(ws);
+
+    // 细分原因不能吞掉。
+    ctx.bridge.ask('开标签页失败');
+    await waitStatus(ctx.bridge, '1', 'running');
+    ws.send(JSON.stringify({ type: 'error', id: '1', reason: 'no-page:create-failed' }));
+    expect((await waitStatus(ctx.bridge, '1', 'failed'))['error']).toBe('no-page:create-failed');
+
+    ctx.bridge.ask('脚本没就绪');
+    await waitStatus(ctx.bridge, '2', 'running');
+    ws.send(JSON.stringify({ type: 'error', id: '2', reason: 'no-page:content-not-ready' }));
+    expect((await waitStatus(ctx.bridge, '2', 'failed'))['error']).toBe(
+      'no-page:content-not-ready',
+    );
+
+    expect(ctx.bridge.maxTabs()).toBe(3);
+    ctx.bridge.ask('触发限流');
+    await waitStatus(ctx.bridge, '3', 'running');
+    ws.send(JSON.stringify({ type: 'error', id: '3', reason: 'rate-limited' }));
+    const limited = await waitStatus(ctx.bridge, '3', 'failed');
+    expect(limited['error']).toBe('Gemini 提示限流，已改成一次只跑一件');
+    expect(ctx.bridge.maxTabs()).toBe(1);
+    ws.terminate();
   });
 });
 

@@ -1,7 +1,8 @@
 /*
  * 风 · Gemini 助手 —— MV3 service worker
- * 连本机 WebSocket、配对、保活；第 2 轮起把 ask 真转给 gemini.google.com 标签页的 content script。
- * 同一时间只跑一件：第二件回 busy。content 回的 progress/answer/error 原样转给本机。
+ * 连本机 WebSocket、配对、保活；每件题开一个后台 gemini.google.com 标签页单独跑。
+ * 同一个标签页只跑一件，回答/报错带编号转给本机后关掉那个标签页。
+ * 没配上对时每 30 秒重读一次引导文件，读到新口令就重连，不用手动重载扩展。
  */
 (function () {
   'use strict';
@@ -12,7 +13,6 @@
   const BACKOFF_FACTOR = 1.8;
   const MIN_BACKOFF_MS = 1000;
   const MAX_BACKOFF_MS = 60000;
-  const GEMINI_MATCH = 'https://gemini.google.com/*';
   const GEMINI_NEW_CHAT = 'https://gemini.google.com/app';
   const CONTENT_READY_TIMEOUT_MS = 20000;
 
@@ -27,7 +27,8 @@
     }
   }
 
-  const bridge = self.FENG_BRIDGE || null;
+  // 改成 let：重读到新口令要换掉，旧 const 换不了。
+  let bridge = self.FENG_BRIDGE || null;
 
   let ws = null;
   let connected = false;
@@ -35,9 +36,10 @@
   let heartbeatTimer = null;
   let reconnectTimer = null;
   let backoffMs = MIN_BACKOFF_MS;
+  let reconnectRequested = false;
 
-  // 当前在跑的一件：content script 回 answer/error 后清掉，才接下一件。
-  let activeAsk = null;
+  // 一件题一个标签页：id -> { id, prompt, deepResearch, tabId }。
+  const asks = new Map();
 
   /** 只记状态，不记口令。 */
   function setStatus(state, detail) {
@@ -110,7 +112,7 @@
   }
 
   function finishAsk(id) {
-    if (activeAsk && String(activeAsk.id) === String(id)) activeAsk = null;
+    asks.delete(String(id));
   }
 
   function postError(id, reason) {
@@ -118,9 +120,19 @@
     finishAsk(id);
   }
 
-  /** 往 content script 送一次；回执里 lastError 说明脚本还没注入/页面已不在。 */
+  function closeTab(tabId) {
+    if (tabId === null || tabId === undefined) return;
+    try {
+      chrome.tabs.remove(tabId);
+    } catch (e) {
+      /* 标签页已经没了 */
+    }
+  }
+
+  /** 往这个标签页的 content script 送一次；回执 lastError 说明脚本还没注入/页面已不在。 */
   function tryDeliver(tabId, job, deadline, done) {
-    if (!activeAsk || String(activeAsk.id) !== String(job.id)) return;
+    const cur = asks.get(String(job.id));
+    if (!cur || cur.tabId !== tabId) return;
     const payload = {
       type: 'ask',
       id: job.id,
@@ -140,7 +152,7 @@
     } catch (e) {
       once(false);
     }
-    // 回执迟迟不来也当没送出去，避免把 job 永远挂在 activeAsk 上。
+    // 回执迟迟不来也当没送出去，避免把 job 永远挂在 asks 上。
     setTimeout(function () {
       once(false);
     }, 3000);
@@ -150,55 +162,44 @@
       }, 0);
   }
 
-  /** 新开的标签页要等 content script 注入，轮询到 ready 或超时。 */
+  /** 等 content script 注入；到点还没就绪就按细分原因报回去。 */
   function deliverWithRetry(tabId, job, deadline) {
     (function attempt() {
-      if (!activeAsk || String(activeAsk.id) !== String(job.id)) return;
+      const cur = asks.get(String(job.id));
+      if (!cur || cur.tabId !== tabId) return;
       tryDeliver(tabId, job, deadline, function (ok) {
-        if (!activeAsk || String(activeAsk.id) !== String(job.id)) return;
+        const now = asks.get(String(job.id));
+        if (!now || now.tabId !== tabId) return;
         if (ok) return;
         if (Date.now() < deadline) setTimeout(attempt, 500);
-        else postError(job.id, 'no-page');
+        else postError(job.id, 'no-page:content-not-ready');
       });
     })();
   }
 
-  /** 找已开的 Gemini 标签页；没有就开一个（不抢焦点），再把题交过去。 */
+  /** 每件题开一个新标签页（后台，不抢焦点），就绪后把这件交过去，一件一页。 */
   function dispatchAsk(job) {
-    const withTabs = function (tabs) {
-      if (chrome.runtime.lastError || !tabs || tabs.length === 0) {
-        chrome.tabs.create({ url: GEMINI_NEW_CHAT, active: false }, function (tab) {
-          if (chrome.runtime.lastError || !tab || !tab.id) {
-            postError(job.id, 'no-page');
-            return;
-          }
-          activeAsk.tabId = tab.id;
-          deliverWithRetry(tab.id, job, Date.now() + CONTENT_READY_TIMEOUT_MS);
-        });
+    chrome.tabs.create({ url: GEMINI_NEW_CHAT, active: false }, function (tab) {
+      if (chrome.runtime.lastError || !tab || !tab.id) {
+        postError(job.id, 'no-page:create-failed');
         return;
       }
-      activeAsk.tabId = tabs[0].id;
-      // 已开的页：脚本通常已注入，短暂重试即可。
-      deliverWithRetry(tabs[0].id, job, Date.now() + 3000);
-    };
-    try {
-      chrome.tabs.query({ url: GEMINI_MATCH }, function (tabs) {
-        if (chrome.runtime.lastError) {
-          postError(job.id, 'no-page');
-          return;
-        }
-        withTabs(tabs);
-      });
-    } catch (e) {
-      postError(job.id, 'no-page');
-    }
+      const cur = asks.get(String(job.id));
+      if (!cur) {
+        closeTab(tab.id);
+        return;
+      }
+      cur.tabId = tab.id;
+      deliverWithRetry(tab.id, job, Date.now() + CONTENT_READY_TIMEOUT_MS);
+    });
   }
 
-  /** content script 用 runtime.sendMessage 回 progress/answer/error，这里转给本机。 */
+  /** content script 用 runtime.sendMessage 回 progress/answer/error，按编号转给本机。 */
   chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     if (!msg || typeof msg !== 'object') return;
     if (msg.type !== 'progress' && msg.type !== 'answer' && msg.type !== 'error') return;
-    if (!activeAsk || String(msg.id) !== String(activeAsk.id)) return;
+    const ask = asks.get(String(msg.id));
+    if (!ask) return;
     const out = { type: msg.type, id: msg.id };
     if (msg.type === 'progress' && typeof msg.step === 'string') out.step = msg.step;
     if (msg.type === 'answer') {
@@ -207,11 +208,16 @@
     }
     if (msg.type === 'error') out.reason = typeof msg.reason === 'string' ? msg.reason : 'error';
     send(out);
-    if (msg.type !== 'progress') finishAsk(msg.id);
+    if (msg.type !== 'progress') {
+      finishAsk(msg.id);
+      closeTab(ask.tabId);
+    }
   });
 
   chrome.tabs.onRemoved.addListener(function (tabId) {
-    if (activeAsk && activeAsk.tabId === tabId) postError(activeAsk.id, 'no-page');
+    for (const [id, ask] of asks) {
+      if (ask.tabId === tabId) postError(id, 'no-page:tab-closed');
+    }
   });
 
   function handleMessage(raw) {
@@ -230,18 +236,73 @@
     if (msg.type === 'pong') return;
 
     if (msg.type === 'ask') {
-      if (activeAsk) {
-        send({ type: 'error', id: msg.id, reason: 'busy' });
-        return;
-      }
-      activeAsk = {
-        id: msg.id,
+      const job = {
+        id: String(msg.id),
         prompt: typeof msg.prompt === 'string' ? msg.prompt : '',
         deepResearch: msg.deepResearch === true,
         tabId: null,
       };
-      dispatchAsk(activeAsk);
+      asks.set(job.id, job);
+      dispatchAsk(job);
       return;
+    }
+  }
+
+  function forceReconnect() {
+    reconnectRequested = true;
+    backoffMs = MIN_BACKOFF_MS;
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (ws) {
+      try {
+        ws.close();
+      } catch (e) {
+        /* 已经断了 */
+      }
+    } else {
+      reconnectRequested = false;
+      connect();
+    }
+  }
+
+  /** 引导文件是赋值语句、不能 eval；按写法抠出 url 和 token。 */
+  function parseBootstrapText(text) {
+    const u = /url\s*:\s*['"]([^'"]+)['"]/.exec(text);
+    const t = /token\s*:\s*['"]([^'"]+)['"]/.exec(text);
+    if (!u || !t || !u[1] || !t[1]) return null;
+    return { url: u[1], token: t[1] };
+  }
+
+  /** 每 30 秒重读引导文件：没配上对/口令变了就换掉重连，不必手动重载扩展。 */
+  function refreshBootstrap(done) {
+    let settled = false;
+    const finish = function () {
+      if (settled) return;
+      settled = true;
+      if (done) done();
+    };
+    setTimeout(finish, 8000);
+    try {
+      Promise.resolve(fetch(chrome.runtime.getURL('src/bootstrap.js')))
+        .then(function (res) {
+          if (!res.ok) throw new Error('bootstrap fetch 失败');
+          return res.text();
+        })
+        .then(function (text) {
+          const next = parseBootstrapText(text);
+          if (!next) return;
+          const cur = bridge;
+          if (cur && cur.url === next.url && cur.token === next.token) return;
+          bridge = next;
+          self.FENG_BRIDGE = next;
+          forceReconnect();
+        })
+        .catch(function () {})
+        .then(finish, finish);
+    } catch (e) {
+      finish();
     }
   }
 
@@ -293,7 +354,12 @@
       stopHeartbeat();
       ws = null;
       setStatus('offline', '连不上：连接已断开，重连中');
-      scheduleReconnect();
+      if (reconnectRequested) {
+        reconnectRequested = false;
+        connect();
+      } else {
+        scheduleReconnect();
+      }
     };
   }
 
@@ -306,7 +372,12 @@
   }
 
   chrome.alarms.onAlarm.addListener(function (alarm) {
-    if (alarm && alarm.name === ALARM_NAME && !connected) connect();
+    if (alarm && alarm.name === ALARM_NAME) {
+      // 30 秒兜底：重读引导文件（口令变了会自己重连），没连上再补一次 connect。
+      refreshBootstrap(function () {
+        if (!connected && !connecting) connect();
+      });
+    }
   });
 
   chrome.runtime.onInstalled.addListener(function () {

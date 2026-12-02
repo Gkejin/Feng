@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const DEFAULT_PORT = 18765;
+export const DEFAULT_MAX_TABS = 3;
 export const BRIDGE_PATH = '/gemini-bridge';
 export const REJECT_CLOSE_CODE = 4001;
 export const TOKEN_BYTES = 32;
@@ -28,14 +29,20 @@ export function parseConfig(argv = process.argv.slice(2), env = process.env) {
   const extensionArg = firstValue(argv, '--extension-dir', env, 'EXTENSION_DIR');
   const saveArg = firstValue(argv, '--save-dir', env, 'SAVE_DIR');
   const portArg = firstValue(argv, '--port', env, 'PORT');
+  const maxTabsArg = firstValue(argv, '--max-tabs', env, 'MAX_TABS');
   const port = portArg === undefined ? DEFAULT_PORT : Number(portArg);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('端口不对：' + String(portArg));
+  }
+  const maxTabs = maxTabsArg === undefined ? DEFAULT_MAX_TABS : Number(maxTabsArg);
+  if (!Number.isInteger(maxTabs) || maxTabs < 1) {
+    throw new Error('并发数不对：' + String(maxTabsArg));
   }
   return {
     extensionDir: extensionArg === undefined ? DEFAULT_EXTENSION_DIR : resolve(extensionArg),
     saveDir: saveArg === undefined ? DEFAULT_SAVE_DIR : resolve(saveArg),
     port,
+    maxTabs,
   };
 }
 

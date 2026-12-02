@@ -3,7 +3,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 
 const ASK_DESCRIPTION =
-  '把一道题交给用户自己订阅的 Gemini 网页版：风经谷歌 Chrome 里的风扩展填提示词、点发送、等写完。要深度研究报告时 deepResearch 填 true（要十几分钟到几十分钟）。立刻返回编号，过几分钟用 gemini_result 取；一次只跑一件，排着队来。用户没登录或页面出错会在结果里说原因，别反复重交。';
+  '把一道题交给用户自己订阅的 Gemini 网页版：风经谷歌 Chrome 里的风扩展填提示词、点发送、等写完。要深度研究报告时 deepResearch 填 true（要十几分钟到几十分钟）。立刻返回编号，过几分钟用 gemini_result 取；默认最多同时跑 3 件（启动连接器时用 --max-tabs 或 MAX_TABS 改），排不上的排队；Gemini 提示限流时自动退回一次只跑一件。用户没登录或页面出错会在结果里说原因，别反复重交。';
 const RESULT_DESCRIPTION =
   '按 gemini_ask 给的编号取结果：status 是 queued（排队）、running（在写）、done（answer 是回答全文，links 是引用链接）或 failed（error 是原因）。还没好就过几分钟再取，不要连着刷。';
 

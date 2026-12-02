@@ -15,6 +15,8 @@ const DEEP_TIMEOUT_MS = 30 * 60 * 1000;
 const WAITING_STEP = '等 Chrome 里的扩展连上';
 const DISCONNECT_ERROR = '扩展断开了';
 const CLOSE_ERROR = '连接器已关闭';
+const RATE_LIMIT_ERROR = 'Gemini 提示限流，已改成一次只跑一件';
+const DEFAULT_MAX_TABS = 3;
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -43,16 +45,18 @@ function readFrame(data) {
 }
 
 export async function createBridge(options) {
-  const { port, extensionDir, saveDir, token } = options;
+  const { port, extensionDir, saveDir, token, maxTabs: maxTabsOption } = options;
+  let maxTabs =
+    Number.isInteger(maxTabsOption) && maxTabsOption >= 1 ? maxTabsOption : DEFAULT_MAX_TABS;
   const wss = new WebSocketServer({ noServer: true });
   const server = createServer();
   let current = null;
   let connected = false;
   let version = '';
   let seq = 0;
-  let runningJob = null;
   let disposed = false;
   const jobs = [];
+  const runningJobs = new Map();
   const byId = new Map();
 
   const ready = new Promise((resolveReady) => {
@@ -86,23 +90,26 @@ export async function createBridge(options) {
     throw error;
   }
 
+  // 最多同时放行 maxTabs 件；限流时把 maxTabs 压到 1，正在跑的不打断，后续排队来。
   function pump() {
-    if (disposed || runningJob !== null || !connected || current === null) return;
-    const job = jobs.find((item) => item.status === 'queued');
-    if (job === undefined) return;
-    runningJob = job;
-    job.status = 'running';
-    job.step = '';
-    const limit = job.deepResearch ? DEEP_TIMEOUT_MS : NORMAL_TIMEOUT_MS;
-    job.timer = globalThis.setTimeout(() => {
-      if (job.status === 'running') finish(job, 'failed', { error: 'timeout' });
-    }, limit);
-    send(current, {
-      type: 'ask',
-      id: job.id,
-      prompt: job.prompt,
-      deepResearch: job.deepResearch,
-    });
+    if (disposed || !connected || current === null) return;
+    while (runningJobs.size < maxTabs) {
+      const job = jobs.find((item) => item.status === 'queued');
+      if (job === undefined) return;
+      job.status = 'running';
+      job.step = '';
+      runningJobs.set(job.id, job);
+      const limit = job.deepResearch ? DEEP_TIMEOUT_MS : NORMAL_TIMEOUT_MS;
+      job.timer = globalThis.setTimeout(() => {
+        if (job.status === 'running') finish(job, 'failed', { error: 'timeout' });
+      }, limit);
+      send(current, {
+        type: 'ask',
+        id: job.id,
+        prompt: job.prompt,
+        deepResearch: job.deepResearch,
+      });
+    }
   }
 
   function finish(job, status, fields) {
@@ -116,7 +123,7 @@ export async function createBridge(options) {
     if (Array.isArray(fields.links)) job.links = fields.links;
     if (typeof fields.error === 'string') job.error = fields.error;
     if (typeof fields.file === 'string') job.file = fields.file;
-    if (runningJob === job) runningJob = null;
+    runningJobs.delete(job.id);
     pump();
   }
 
@@ -182,42 +189,47 @@ export async function createBridge(options) {
         case 'ping':
           send(ws, { type: 'pong' });
           break;
-        case 'progress':
-          if (
-            runningJob !== null &&
-            payload['id'] === runningJob.id &&
-            typeof payload['step'] === 'string'
-          ) {
-            runningJob.step = payload['step'];
+        case 'progress': {
+          const job = runningJobs.get(String(payload['id']));
+          if (job !== undefined && typeof payload['step'] === 'string') {
+            job.step = payload['step'];
           }
           break;
+        }
         case 'answer': {
-          if (runningJob === null || payload['id'] !== runningJob.id) break;
+          const job = runningJobs.get(String(payload['id']));
+          if (job === undefined) break;
           const answer = typeof payload['text'] === 'string' ? payload['text'] : '';
           const links = Array.isArray(payload['links']) ? payload['links'] : [];
           let file;
           try {
             file = saveAnswer(saveDir, {
-              prompt: runningJob.prompt,
+              prompt: job.prompt,
               answer,
               links,
-              deepResearch: runningJob.deepResearch,
+              deepResearch: job.deepResearch,
             });
           } catch (error) {
-            finish(runningJob, 'failed', {
+            finish(job, 'failed', {
               error: '回答写文件失败：' + (error instanceof Error ? error.message : String(error)),
             });
             break;
           }
-          finish(runningJob, 'done', { answer, links, file });
+          finish(job, 'done', { answer, links, file });
           break;
         }
-        case 'error':
-          if (runningJob !== null && payload['id'] === runningJob.id) {
-            const reason = typeof payload['reason'] === 'string' ? payload['reason'] : '';
-            finish(runningJob, 'failed', { error: reason !== '' ? reason : '扩展报错' });
+        case 'error': {
+          const job = runningJobs.get(String(payload['id']));
+          if (job === undefined) break;
+          const reason = typeof payload['reason'] === 'string' ? payload['reason'] : '';
+          if (reason === 'rate-limited') {
+            maxTabs = 1;
+            finish(job, 'failed', { error: RATE_LIMIT_ERROR });
+          } else {
+            finish(job, 'failed', { error: reason !== '' ? reason : '扩展报错' });
           }
           break;
+        }
         default:
           break;
       }
@@ -229,7 +241,9 @@ export async function createBridge(options) {
       for (const job of jobs) {
         if (job.status === 'queued') job.step = WAITING_STEP;
       }
-      if (runningJob !== null) finish(runningJob, 'failed', { error: DISCONNECT_ERROR });
+      for (const job of Array.from(runningJobs.values())) {
+        finish(job, 'failed', { error: DISCONNECT_ERROR });
+      }
     };
     ws.on('close', drop);
     ws.on('error', drop);
@@ -273,7 +287,7 @@ export async function createBridge(options) {
         job.error = CLOSE_ERROR;
       }
     }
-    runningJob = null;
+    runningJobs.clear();
     for (const ws of wss.clients) {
       try {
         ws.terminate();
@@ -307,5 +321,6 @@ export async function createBridge(options) {
     saveDir,
     extensionDir,
     version: () => version,
+    maxTabs: () => maxTabs,
   };
 }
