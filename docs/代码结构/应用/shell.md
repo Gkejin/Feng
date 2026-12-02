@@ -377,6 +377,16 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `FengModelLaunchSyncOutcome` | 类型 | set：推上去了；cleared：没选或密钥用不了，已清掉，风走默认；failed：基座没收下。 |
 | `syncFengModelLaunch(deps)` | 函数 | 把风的模型启动配置推给基座（只放内存），风这个成员、当管家两位各推一份；算不出来就清掉，走默认。回风这个成员那一位的结果，管家那一位没推上也算 failed。失败只回类别，密钥不进返回值、日志和错误。 |
 
+### `src/model-services-ipc-forward.ts`
+
+界面「模型服务」通道经基座转给 model-services 插件。基座的命令回包里只有插件列表，插件那条 model-services/state 是随后到的另一条事件，所以命令里带 requestId、插件原样回显，这里按它认领回执、把 result 交给界面：界面要的新服务编号、密钥状态都在这一条 result 里，回包里没有。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `ModelServicesSend` | 类型 |  |
+| `ModelServicesForward` | 接口 |  |
+| `createModelServicesForward(send, timeoutMs)` | 函数 |  |
+
 ### `src/navigation.ts`
 
 | 导出 | 种类 | 说明 |

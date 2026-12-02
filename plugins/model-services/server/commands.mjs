@@ -30,11 +30,13 @@ function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function emitState(ctx, op, fields) {
+function emitState(ctx, op, fields, requestId) {
   const state = {
     type: MODEL_SERVICES_STATE_EVENT,
     pluginId: MODEL_SERVICES_PLUGIN_ID,
     op,
+    // 外壳给的 requestId 原样回显：基座的命令回包里没有这条状态，外壳按它对上回执。
+    ...(requestId === '' ? {} : { requestId }),
     ...fields,
   };
   ctx.emit(MODEL_SERVICES_STATE_EVENT, state);
@@ -50,6 +52,7 @@ function emitState(ctx, op, fields) {
 export async function handleModelServicesCommand(ctx, service, payload) {
   const record = isRecord(payload) ? payload : {};
   const op = record['op'];
+  const requestId = typeof record['requestId'] === 'string' ? record['requestId'] : '';
 
   try {
     if (!OPS.has(op)) throw new Error(MSG.badOp);
@@ -74,11 +77,16 @@ export async function handleModelServicesCommand(ctx, service, payload) {
       result = await service.choose(record['target'], record['choice']);
     }
 
-    return emitState(ctx, op, { ok: true, result });
+    return emitState(ctx, op, { ok: true, result }, requestId);
   } catch (error) {
-    return emitState(ctx, op, {
-      ok: false,
-      error: error instanceof Error ? error.message : String(error),
-    });
+    return emitState(
+      ctx,
+      op,
+      {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      },
+      requestId,
+    );
   }
 }

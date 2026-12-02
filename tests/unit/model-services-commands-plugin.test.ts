@@ -140,6 +140,30 @@ describe('模型服务插件命令事件', () => {
     expect(lastState(h)['error']).toBe(state['error']);
   });
 
+  it('回执回显外壳给的 requestId，成功失败都回', async () => {
+    const h = makeHarness();
+    const state = await handleModelServicesCommand(h.ctx, h.service, {
+      op: 'list',
+      requestId: 'model-services-req-7',
+    });
+    expect(state['requestId']).toBe('model-services-req-7');
+    expect(lastState(h)['requestId']).toBe('model-services-req-7');
+
+    const failed = await handleModelServicesCommand(h.ctx, h.service, {
+      op: 'unknown',
+      requestId: 'model-services-req-8',
+    });
+    expect(failed['ok']).toBe(false);
+    expect(failed['requestId']).toBe('model-services-req-8');
+    expect(lastState(h)['requestId']).toBe('model-services-req-8');
+  });
+
+  it('没给 requestId 时回执不硬塞这一项', async () => {
+    const h = makeHarness();
+    const state = await handleModelServicesCommand(h.ctx, h.service, { op: 'list' });
+    expect('requestId' in state).toBe(false);
+  });
+
   it('不认识的 op 回错误文案', async () => {
     const h = makeHarness();
     const state = await handleModelServicesCommand(h.ctx, h.service, { op: 'unknown' });

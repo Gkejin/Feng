@@ -126,9 +126,20 @@ async function makeHarness() {
   let provided: Service | null = null;
   let disposeCalls = 0;
 
+  // 命令事件和状态回执都照真插件那样走：命令进监听器，回执经 ctx.emit 出去。
+  const listeners = new Set<(payload: Record<string, unknown>) => unknown>();
+  const states: Record<string, unknown>[] = [];
   const ctx: Record<string, unknown> = {
     'settings:service': settings.service,
-    on: () => () => undefined,
+    on: (_event: string, listener: (payload: Record<string, unknown>) => unknown) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    emit: (_event: string, payload: Record<string, unknown>) => {
+      states.push(payload);
+    },
   };
   const resources = {
     provide(name: string, value: unknown) {
@@ -144,12 +155,24 @@ async function makeHarness() {
   };
   const dispose = (await applyPlugin(ctx, resources)) as (() => void) | undefined;
   if (provided === null) throw new Error('插件没有提供模型服务');
+  /** 发一条命令给插件，回它发出去的那条状态回执。 */
+  async function command(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const listener = [...listeners][0];
+    if (listener === undefined) throw new Error('插件没注册命令监听器');
+    states.length = 0;
+    await listener(payload);
+    const receipt = states.at(-1);
+    if (receipt === undefined) throw new Error('插件没发状态回执');
+    return receipt;
+  }
+
   return {
     service: provided as Service,
     settings,
     host,
     fetchedUrls,
     providedNames,
+    command,
     disposeCalls: () => disposeCalls,
     dispose,
   };
@@ -220,6 +243,50 @@ describe('model-services 插件后端', () => {
     expect(removed['services']).toEqual([]);
     expect(JSON.stringify(removed)).not.toContain(secret);
     expect(harness.host.plaintexts()).toEqual([]);
+  });
+
+  it('save 新建后回执里能找到新服务：编号、密钥编号都在 state 回执里', async () => {
+    const harness = await makeHarness();
+    const draft = {
+      name: 'Anthropic',
+      type: 'anthropic',
+      baseUrl: 'https://api.anthropic.com',
+      models: ['claude-sonnet'],
+      enabled: true,
+    };
+
+    const first = await harness.command({
+      op: 'save',
+      requestId: 'model-services-req-1',
+      service: draft,
+    });
+    expect(first['type']).toBe('model-services/state');
+    expect(first['ok']).toBe(true);
+    expect(first['requestId']).toBe('model-services-req-1');
+    const firstView = first['result'] as Record<string, unknown>;
+    const firstRows = firstView['services'] as Record<string, unknown>[];
+    expect(firstRows).toHaveLength(1);
+    expect(typeof firstRows[0]?.['id']).toBe('string');
+    expect(firstRows[0]).toMatchObject({ name: 'Anthropic', secretRef: 1, enabled: true });
+    expect(firstView['keys']).toMatchObject({
+      [String(firstRows[0]?.['id'])]: { state: 'unconfigured' },
+    });
+
+    // 再加一条：回执里能按密钥编号最大认出刚存的那条（界面就这么挑新服务的编号）。
+    const second = await harness.command({
+      op: 'save',
+      requestId: 'model-services-req-2',
+      service: { ...draft, name: 'DeepSeek', type: 'openai-compatible' },
+    });
+    const secondView = second['result'] as Record<string, unknown>;
+    const rows = secondView['services'] as Record<string, unknown>[];
+    expect(rows).toHaveLength(2);
+    const newest = [...rows].sort(
+      (left, right) => Number(right['secretRef']) - Number(left['secretRef']),
+    )[0];
+    expect(newest).toMatchObject({ name: 'DeepSeek', secretRef: 2 });
+    expect(rows.some((row) => row['id'] === newest?.['id'])).toBe(true);
+    expect(harness.settings.values[MODEL_SERVICES_SETTING_KEY]).toBeDefined();
   });
 
   it('插件不提供 setKey：新密钥只走外壳专用通道', async () => {

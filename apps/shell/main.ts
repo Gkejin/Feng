@@ -113,6 +113,7 @@ import {
   USER_PLUGINS_DIR_NAME,
   USER_THEMES_DIR_NAME,
 } from '@feng/contracts';
+import { createModelServicesForward } from './src/model-services-ipc-forward';
 import { getUserPlugins, listUserThemes } from './src/user-extensions';
 import { getAppInfo } from './src/app-info';
 import {
@@ -689,6 +690,17 @@ const pushButlerSecret = createButlerSecretPushClient();
 let getDaemonState: (() => DaemonState) | null = null;
 let supervisedDaemon: SupervisedDaemon | null = null;
 let baseEvents: BaseEventController | null = null;
+/**
+ * 模型服务命令转给插件：基座的回包里只有插件列表，插件那条 state 随后才到，
+ * 按 requestId 认领它，界面才拿得到新服务的编号和密钥状态。
+ */
+const modelServicesForward = createModelServicesForward((command) => {
+  const controller = baseEvents;
+  if (controller === null) {
+    throw new Error('风的后台服务还没连上，这项系统操作暂时发不出去');
+  }
+  return controller.sendCommandWithState(command, 30_000);
+});
 let mainWindow: BrowserWindow | null = null;
 /** S26 预览窗格：整台应用只有一个控制器、一个原生视图，关掉预览只是藏起来。 */
 let previewController: PreviewController | null = null;
@@ -975,6 +987,8 @@ const hostBridgeDeps: HostBridgeDeps = {
 function onShellEvent(event: PluginEvent): void {
   if (event.type === MODEL_SERVICES_STATE_EVENT) {
     const state = event as unknown as Record<string, unknown>;
+    // 回显了 requestId 的那条是某条界面命令的回执，先交给转发处认领。
+    modelServicesForward.acceptEvent(state);
     if (state['op'] === FENG_LAUNCH_OP && isRecord(state['result'])) {
       applyFengLaunchRoles(state['result']['roles'], currentHandshake);
     }
@@ -2475,7 +2489,7 @@ ipcMain.handle(HOST_MODEL_SERVICES_COMMAND_CHANNEL, async (event, payload: unkno
           getSettings: () => getSettings(handshake.port, handshake.token),
           secretSet: (request) => butlerSecretManager.set(request),
         })
-      : await sendM7PluginCommand('model-services', MODEL_SERVICES_COMMAND_EVENT, payload);
+      : await modelServicesForward.forward(payload);
   if (FENG_MODEL_RESYNC_OPS.has(op)) pushFengModelLaunch();
   return result;
 });
