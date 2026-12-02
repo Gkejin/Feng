@@ -1524,35 +1524,73 @@ describe('命令行挂任务中心', () => {
     expect(submit?.payload.input).toMatchObject({ taskId: 't12', changedFiles: [] });
   });
 
-  it('没做完放回队里，原因写回复第一行', async () => {
+  it('没做完标卡住，原因写冒号后那段', async () => {
     const bridge = fakeTaskBridge();
     const code = await runWithTask(
       { taskId: 't12' },
       {
-        streamFn: () => streamOf(replyOf(['状态：没做完', '卡在没有权限改配置'].join('\n'))),
+        streamFn: () =>
+          streamOf(replyOf(['状态：没做完：没有权限改配置', '详情见会话记录'].join('\n'))),
         taskBridge: bridge,
       },
     );
 
     expect(code).toBe(0);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'stuck']);
     expect(bridge.calls[1]?.payload.actor).toEqual({ role: 'dispatcher', memberId: '风' });
     expect(bridge.calls[1]?.payload.input).toMatchObject({
       taskId: 't12',
-      reason: '状态：没做完',
+      reason: '没有权限改配置',
     });
   });
 
-  it('没写状态也放回队里，第一个非空行不算状态就不交', async () => {
+  it('没写状态行标卡住，原因附上回复前 200 字', async () => {
     const bridge = fakeTaskBridge();
+    const reply =
+      '本次改动涉及配置文件、接口层和单元测试，已核对逻辑并补充了边界用例，' +
+      '另外还检查了异常分支、日志格式和超时处理，'.repeat(10);
     const code = await runWithTask(
       { taskId: 't12' },
-      { streamFn: () => streamOf(replyOf('改了一半，剩下的没做完')), taskBridge: bridge },
+      { streamFn: () => streamOf(replyOf(reply)), taskBridge: bridge },
     );
 
     expect(code).toBe(0);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'stuck']);
+    expect(bridge.calls[1]?.payload.input).toMatchObject({
+      taskId: 't12',
+      reason: `交回没写状态行，请主助手看会话记录：${reply.slice(0, 200)}`,
+    });
+  });
+
+  it('请求超上限是程序自己判出来的中断，照旧放回队里', async () => {
+    const bridge = fakeTaskBridge();
+    let calls = 0;
+    // 每次都调工具、不停手，请求用到上限被强行结束；最后一句写成没做完也不标卡住。
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      return streamOf(
+        message({
+          stopReason: 'toolUse',
+          content: [
+            { type: 'toolCall', id: `tc-${calls}`, name: 'progress-tool', arguments: { n: calls } },
+          ] as AssistantMessage['content'],
+        }),
+      );
+    };
+    const code = await runCli(
+      { task: '改一行', taskId: 't12' },
+      {
+        settings: { ...settings, 请求上限: { 收尾提醒: 1, 停下: 2 } },
+        streamFn,
+        sessionsDir: tempSessionsDir(),
+        log: () => undefined,
+        taskBridge: bridge,
+      },
+    );
+
+    expect(code).toBe(1);
     expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
-    expect(bridge.calls[1]?.payload.input).toMatchObject({ reason: '改了一半，剩下的没做完' });
+    expect(bridge.calls[1]?.payload.input).toMatchObject({ taskId: 't12' });
   });
 
   it('跑到一半被掐放回队里，原因「会话中断」', async () => {
@@ -1653,7 +1691,7 @@ describe('命令行挂任务中心', () => {
     const code = await runWithTask(
       { taskId: 't12' },
       {
-        streamFn: () => streamOf(replyOf('状态：没做完，卡在缺权限')),
+        streamFn: () => streamOf(replyOf('状态：没做完：卡在缺权限')),
         env: { FENG_DATA_DIR: 'D:/假数据' },
         connectTaskPipe: pipe.connectTaskPipe,
         ensureBase: async () => null,
@@ -1667,7 +1705,8 @@ describe('命令行挂任务中心', () => {
     expect(code).toBe(0);
     expect(pipe.sent).toEqual([]);
     expect(dirs).toEqual(['D:/假数据']);
-    expect(direct.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
+    expect(direct.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'stuck']);
+    expect(direct.calls[1]?.payload.input).toMatchObject({ reason: '卡在缺权限' });
   });
 
   it('连任务中心管道时带上基座地址文件里的令牌', async () => {
@@ -1692,7 +1731,7 @@ describe('命令行挂任务中心', () => {
     const code = await runWithTask(
       { taskId: 't12' },
       {
-        streamFn: () => streamOf(replyOf('状态：没做完，拉基座超时')),
+        streamFn: () => streamOf(replyOf('状态：没做完：拉基座超时')),
         env: { FENG_DATA_DIR: 'D:/假数据' },
         connectTaskPipe: pipe.connectTaskPipe,
         ensureBase: async () => null,
@@ -1702,7 +1741,8 @@ describe('命令行挂任务中心', () => {
 
     expect(code).toBe(0);
     expect(pipe.sent).toEqual([]);
-    expect(direct.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
+    expect(direct.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'stuck']);
+    expect(direct.calls[1]?.payload.input).toMatchObject({ reason: '拉基座超时' });
   });
 
   it('风应用版本旧回「不是允许的任务中心命令」时打一行提示，照常干活不退', async () => {

@@ -930,6 +930,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   });
   const requestBudget = createRequestBudget(readRequestBudget(settings.请求上限));
   let stoppedByBudget = false;
+  /** 上下文超长、压不动了：程序自己判出来的中断，照旧放回队里重派。 */
+  let stoppedByCompaction = false;
 
   // MCP 工具和风自己的工具一样进工具表；连不上的服务器只记一行，任务照常跑。连接从这里起，到收尾的 finally 关掉。
   const mcp = await loadMcpTools(mcpServers, {
@@ -1235,34 +1237,52 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   };
 
   /**
-   * 收尾：回复第一个非空行是「状态：做完」就交回（改动清单由派活收，命令行这边给空），
-   * 没写完或没写状态就放回队里，原因写回复第一行。任务中心没收下也只记一行，不再重发。
+   * 收尾：回复里有「状态：做完」就交回（改动清单由派活收，命令行这边给空）；
+   * 被关掉、请求超上限、上下文压不动这些程序自己判出来的中断照旧放回队里（重派有意义）；
+   * 其余没做完、没写状态行的都标卡住，等主助手看过会话再决定，不再马上放回队里。
    */
   const settleTask = async (): Promise<void> => {
     if (!taskStarted || taskSettled) return;
-    const firstLine =
-      lastAssistantText(agent.state.messages)
-        .split(/\r?\n/u)
-        .map((line) => line.trim())
-        .find((line) => line !== '') ?? '';
-    const finished = /^状态[：:]\s*做完/u.test(firstLine);
-    // 交回命令发出去到回话之间算「正在交回」：这期间收到关停不再放回队里。
+    const reply = lastAssistantText(agent.state.messages);
+    const lines = reply
+      .split(/\r?\n/u)
+      .map((line) => line.trim())
+      .filter((line) => line !== '');
+    const statusLine = lines.find((line) => /^状态[：:]/u.test(line)) ?? '';
+    const firstLine = lines[0] ?? '';
+    const finished = /^状态[：:]\s*做完/u.test(statusLine);
+    // 程序自己判出来的中断：照旧放回队里，原因仍写回复第一行。
+    const interrupted = stoppedByBudget || stoppedByCompaction;
+    let action: 'submit' | 'requeue' | 'stuck';
+    let input: Record<string, unknown>;
+    if (interrupted) {
+      action = 'requeue';
+      input = { reason: firstLine === '' ? '没写状态' : firstLine };
+    } else if (finished) {
+      action = 'submit';
+      input = { summary: statusLine, changedFiles: [] };
+    } else {
+      action = 'stuck';
+      const withReason = /^状态[：:]\s*没做完[：:]\s*(.+)$/u.exec(statusLine);
+      input = {
+        reason: withReason
+          ? withReason[1].trim()
+          : statusLine !== ''
+            ? statusLine
+            : `交回没写状态行，请主助手看会话记录：${reply.slice(0, 200)}`,
+      };
+    }
+    // 交回命令发出去到回话之间算「正在交回」：这期间收到关停不再重复发命令。
     taskSettling = true;
     try {
-      await sendTaskCommand(
-        finished ? 'submit' : 'requeue',
-        'dispatcher',
-        finished
-          ? { summary: firstLine, changedFiles: [] }
-          : { reason: firstLine === '' ? '没写状态' : firstLine },
-      );
+      await sendTaskCommand(action, 'dispatcher', input);
       taskSettled = true;
     } catch (error) {
       // 桥出错（库被占、读不出来）：留给 finally 按「会话中断」放回队里，别让这件一直挂在做上。
       log(
         JSON.stringify({
           type: 'task_board',
-          action: finished ? 'submit' : 'requeue',
+          action,
           ok: false,
           error: error instanceof Error ? error.message : String(error),
         }),
@@ -1315,11 +1335,13 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
               message: originalOverflowError,
             }),
           );
+          stoppedByCompaction = true;
           failed = true;
           break;
         }
         const compacted = await compactAfterOverflow(overflow);
         if (!compacted) {
+          stoppedByCompaction = true;
           failed = true;
           break;
         }
@@ -1333,6 +1355,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       if (isLengthEmptyReply(last)) {
         const compacted = await compactAfterLength('length-empty', ' 且没有正文');
         if (!compacted) {
+          stoppedByCompaction = true;
           failed = true;
           break;
         }
@@ -1348,6 +1371,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
           `（输出只有 ${output} token，正文是半截）`,
         );
         if (!compacted) {
+          stoppedByCompaction = true;
           failed = true;
           break;
         }
