@@ -34,7 +34,6 @@ import { NoticeBar } from './components/status/NoticeBar';
 import { useQuickAskShortcut } from './components/quick-ask/useQuickAskShortcut';
 import { toRecoveryView } from './components/recovery/recovery-state';
 import { UndoCenter } from './components/status/UndoCenter';
-import { KnowledgeCenter } from './components/status/KnowledgeCenter';
 import { ScheduleCenter } from './components/schedule/ScheduleCenter';
 import {
   applyThemeOverrides,
@@ -118,11 +117,12 @@ export function App() {
     focus: null,
   });
   const [undoOpen, setUndoOpen] = useState(false);
-  const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   // 插件整页工作区（画布这类）开着哪一页：存贡献的 key，空串是都没开。
   const [pageKey, setPageKey] = useState('');
   const pages = usePages();
+  // 命令面板和左栏共用宿主命令表；写了 sideShortcut 的命令在左栏底也有入口。
+  const commandTable = useRuntimeState((state) => state.commands);
   const openPage = pages.find((page) => page.key === pageKey) ?? null;
   const [designPanel, setDesignPanel] = useState<DesignPanelSession | null>(null);
   const designFocusReturn = useRef<HTMLElement | null>(null);
@@ -357,13 +357,20 @@ export function App() {
         testId: 'open-memory-page',
         onOpen: () => openMemory(),
       },
-      {
-        id: 'knowledge',
-        label: '资料库',
-        icon: 'books',
-        testId: 'open-knowledge-center',
-        onOpen: () => setKnowledgeOpen(true),
-      },
+      ...Object.values(commandTable).flatMap((command) => {
+        const side = command.sideShortcut;
+        return side === undefined
+          ? []
+          : [
+              {
+                id: command.id,
+                label: command.label,
+                icon: side.icon,
+                testId: side.testId,
+                onOpen: () => runtime.runCommand(command.id),
+              },
+            ];
+      }),
       {
         id: 'schedule',
         label: '定时任务',
@@ -386,7 +393,7 @@ export function App() {
         onOpen: () => setSettingsOpen(true),
       },
     ],
-    [openMemory, pages],
+    [commandTable, openMemory, pages, runtime],
   );
 
   const closeMemory = useCallback((): void => {
@@ -441,7 +448,6 @@ export function App() {
   }, []);
 
   // 命令面板列的是宿主命令表加壳自己管的设置页；名字与菜单同名，键位真有才写。
-  const commandTable = useRuntimeState((state) => state.commands);
   const paletteItems = useMemo<readonly PaletteItem[]>(() => {
     const registered = Object.values(commandTable).map((command) => ({
       id: command.id,
@@ -476,12 +482,6 @@ export function App() {
         label: '打开撤回中心',
         keywords: ['撤回', '撤销', '恢复', '归档', '记忆'],
         run: () => setUndoOpen(true),
-      },
-      {
-        id: 'shell.openKnowledge',
-        label: '打开资料库',
-        keywords: ['笔记', '知识库', '关联', '图片', '颜色', '风格', '搜索'],
-        run: () => setKnowledgeOpen(true),
       },
       {
         id: 'shell.openSchedules',
@@ -585,9 +585,8 @@ export function App() {
       if (event.key === 'Escape' && memoryOpen) {
         closeMemory();
       }
-      if (event.key === 'Escape' && (undoOpen || knowledgeOpen || scheduleOpen)) {
+      if (event.key === 'Escape' && (undoOpen || scheduleOpen)) {
         setUndoOpen(false);
-        setKnowledgeOpen(false);
         setScheduleOpen(false);
       }
     };
@@ -597,7 +596,6 @@ export function App() {
     drawerOpen,
     memoryOpen,
     undoOpen,
-    knowledgeOpen,
     scheduleOpen,
     paletteOpen,
     settingsOpen,
@@ -804,14 +802,6 @@ export function App() {
           <Dialog.Title className="dialog-title">撤回中心</Dialog.Title>
           <DialogCloseX />
           <UndoCenter />
-        </Dialog.Content>
-      </Dialog.Root>
-      <Dialog.Root open={knowledgeOpen} onOpenChange={setKnowledgeOpen}>
-        <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content className="dialog dialog-wide" aria-describedby={undefined}>
-          <Dialog.Title className="dialog-title">资料库</Dialog.Title>
-          <DialogCloseX />
-          <KnowledgeCenter onNavigate={() => setKnowledgeOpen(false)} />
         </Dialog.Content>
       </Dialog.Root>
       <Dialog.Root open={scheduleOpen} onOpenChange={setScheduleOpen}>

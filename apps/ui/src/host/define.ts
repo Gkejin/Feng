@@ -66,6 +66,8 @@ export interface CommandDefinition {
   readonly keywords?: readonly string[];
   /** 写成「Ctrl+K」这种；和 07-六 键位表一致。 */
   readonly shortcut?: string;
+  /** 给了就在左栏底也放一个入口；图标和 testId 跟按钮原样写。 */
+  readonly sideShortcut?: { readonly icon: IconName; readonly testId: string };
   readonly run: () => void;
 }
 

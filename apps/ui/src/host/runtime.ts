@@ -11,6 +11,7 @@ import type {
   UiPluginDefinition,
 } from './define';
 import { SLOT_NAMES, type NavKind, type RegionId, type SlotName } from './contracts/slots';
+import type { IconName } from './kit/icons';
 import { dispatchCommand, HostCommandUnavailableError } from './contracts/dispatch';
 import { asDict, list, text, type Dict } from './kit/read';
 import { createStore, type StoreApi } from './kit/store';
@@ -70,6 +71,8 @@ export interface CommandView {
   readonly keywords: readonly string[];
   /** 没有键位就是空串；面板据此决定画不画芯片。 */
   readonly shortcut: string;
+  /** 写了的左栏入口：壳按它画按钮，插件卸下时命令表没了，按钮也一起没了。 */
+  readonly sideShortcut?: { readonly icon: IconName; readonly testId: string } | undefined;
 }
 
 export interface RuntimeState {
@@ -417,6 +420,7 @@ export function createHostRuntime(options: RuntimeOptions): HostRuntime {
         label: entry.value.label,
         keywords: entry.value.keywords ?? [],
         shortcut: entry.value.shortcut ?? '',
+        sideShortcut: entry.value.sideShortcut,
       };
     }
     store.setState({ commands: view });

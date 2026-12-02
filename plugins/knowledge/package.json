@@ -9,6 +9,7 @@
     "id": "knowledge",
     "title": "资料库",
     "server": "server/index.mjs",
+    "client": "client/index.mjs",
     "provides": [
       "service"
     ],

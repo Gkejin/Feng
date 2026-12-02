@@ -646,25 +646,6 @@
 | `NO_BUTLER_HINT` | 常量 | 没有管家对话时的那句话。 |
 | `ErrorNextSteps({…})` | 函数 |  |
 
-### `src/components/status/KnowledgeAsk.tsx`
-
-资料库的问答：本机按问题找出最相关的几段原文，再交给管家按这几段回答。
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `Passage` | 接口 | 资料库的问答：本机按问题找出最相关的几段原文，再交给管家按这几段回答。 |
-| `SemanticStatus` | 类型 |  |
-| `semanticNote(status)` | 函数 | 这次按意思找用没用上，一句话告诉用户。 |
-| `passageSource(passage)` | 函数 | 一段的出处写法：笔记标题、小标题、行号，回答里每句都按这个标。 |
-| `butlerPrompt(question, passages)` | 函数 | 交给管家的那段话：问题、要求、几段原文带出处；管家只按这几段答，答不了就直说。 |
-| `KnowledgeAsk({…})` | 函数 |  |
-
-### `src/components/status/KnowledgeCenter.tsx`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `KnowledgeCenter({…})` | 函数 | onNavigate：从资料库跳去别处（比如管家对话）时，由外面关掉资料库。 |
-
 ### `src/components/status/NoPluginPanel.tsx`
 
 | 导出 | 种类 | 说明 |
@@ -1023,11 +1004,22 @@
 | `useNow` | 转出 | 从 ./kit/now |
 | `Slot、useFocusTarget、useHost、usePortableState、useRequiredService、useService` | 转出 | 从 ./react |
 | `Dialog、Popover` | 转出 | 从 ../components/preview/overlay |
+| `DialogCloseX` | 转出 | 从 ../components/DialogCloseX |
 | `PathLink` | 转出 | 从 ./kit/path-link |
 | `fileSizeText、pathForFile、splitAttachments、withAttachments、Attachment` | 转出 | 从 ./kit/attachments |
 | `useVirtualizer` | 转出 | 从 @tanstack/react-virtual |
 | `ControlledFileAction` | 类型 | 受控文件动作：插件只给来源名和文件标识，壳按来源校验过才打开、定位或复制位置。 |
 | `controlledFileCommand(source, id, action)` | 函数 |  |
+| `getSettings()` | 函数 | 设置读写：插件只给要改的键，具体落在哪份设置文件由外壳定。 |
+| `patchSettings(values)` | 函数 |  |
+| `pickFolder(title)` | 函数 | 系统选文件夹窗口：选好回路径，取消回空串。 |
+| `knowledgeCommand(payload)` | 函数 | 资料库自己的后端命令：图谱、图片搜索都走这一条。 |
+| `KnowledgePassage` | 接口 |  |
+| `KnowledgeSemanticStatus` | 类型 |  |
+| `KnowledgePassagesResult` | 接口 |  |
+| `knowledgePassagesCommand(payload)` | 函数 |  |
+| `knowledgeRecommendCommand(payload)` | 函数 |  |
+| `requestMemoryDraft(text, label)` | 函数 | 往记忆管理送一段草稿：外壳监听这个事件，插件不直接读记忆页。 |
 | `SessionExportResult` | 类型 |  |
 | `exportSession(sessionId)` | 函数 |  |
 

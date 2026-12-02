@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import { messageOf } from '@host';
+import {
+  controlledFileCommand,
+  getSettings,
+  knowledgeCommand,
+  knowledgeRecommendCommand,
+  messageOf,
+  patchSettings,
+  pickFolder,
+  requestMemoryDraft,
+} from '@host';
 import { KnowledgeAsk } from './KnowledgeAsk';
 import './knowledge-center.css';
 
@@ -108,8 +117,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
   const [relatedError, setRelatedError] = useState('');
 
   useEffect(() => {
-    void window.fengApp
-      .getSettings()
+    void getSettings()
       .then((view) => {
         const value = view.values['knowledge.directory'];
         if (typeof value === 'string') setDirectory(value);
@@ -125,8 +133,8 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
       setLoading(true);
       setNotice('');
       try {
-        await window.fengApp.patchSettings({ 'knowledge.directory': dir });
-        const result = (await window.fengApp.knowledgeCommand({ op: 'graph', directory: dir })) as {
+        await patchSettings({ 'knowledge.directory': dir });
+        const result = (await knowledgeCommand({ op: 'graph', directory: dir })) as {
           nodes: NoteNode[];
           links: NoteLink[];
         };
@@ -148,7 +156,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
   const pickDirectory = async (): Promise<void> => {
     let chosen: string;
     try {
-      chosen = await window.fengApp.pickFolder('选放资料的文件夹');
+      chosen = await pickFolder('选放资料的文件夹');
     } catch (error: unknown) {
       setNotice(`没打开选文件夹的窗口：${messageOf(error)}`);
       return;
@@ -163,8 +171,8 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
     setLoading(true);
     setNotice('');
     try {
-      await window.fengApp.patchSettings({ 'knowledge.directory': directory });
-      const result = (await window.fengApp.knowledgeCommand({
+      await patchSettings({ 'knowledge.directory': directory });
+      const result = (await knowledgeCommand({
         op: 'images',
         directory,
         query,
@@ -183,11 +191,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
 
   const runFileAction = async (id: string, action: FileAction, done: string): Promise<void> => {
     try {
-      const result = await window.fengApp.controlledFileCommand({
-        source: KNOWLEDGE_FILE_SOURCE,
-        id,
-        action,
-      });
+      const result = await controlledFileCommand(KNOWLEDGE_FILE_SOURCE, id, action);
       setNotice(result.ok ? done : `没做成：${result.reason ?? '原因不明'}`);
     } catch {
       setNotice('操作没做成，请确认文件还在资料文件夹里');
@@ -195,11 +199,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
   };
 
   const remember = (node: NoteNode): void => {
-    window.dispatchEvent(
-      new CustomEvent('feng-memory-draft', {
-        detail: { text: node.text.slice(0, 4000), label: node.title.slice(0, 24) },
-      }),
-    );
+    requestMemoryDraft(node.text.slice(0, 4000), node.title.slice(0, 24));
   };
 
   const taskCard = async (node: NoteNode): Promise<void> => {
@@ -221,7 +221,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
     setRelatedError('');
     try {
       setRelated(
-        await window.fengApp.knowledgeRecommendCommand({
+        await knowledgeRecommendCommand({
           directory,
           path: node.path,
           limit: RELATED_LIMIT,

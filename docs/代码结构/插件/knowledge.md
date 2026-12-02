@@ -12,7 +12,7 @@
 | --- | --- |
 | 名称 | 资料库 |
 | 后端入口 | `server/index.mjs` |
-| 前端入口 | 无 |
+| 前端入口 | `client/index.mjs` |
 | 提供的服务 | `service` |
 | 要用的服务 | `settings:service`、`butler:secret`、`model-services:service` |
 | 权限 | `host:analyzeImage` |
@@ -20,6 +20,50 @@
 | 派活命令 | 无 |
 
 ## 文件
+
+### `client/index.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `default` | 转出 | 从 ./ui/index.ts |
+
+### `client/ui/index.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `default` | 默认导出 | 资料库：笔记、问答和图片搜索都在一个对话框里，命令面板和左栏共用一个打开入口。 |
+
+### `client/ui/KnowledgeAsk.tsx`
+
+资料库的问答：本机按问题找出最相关的几段原文，再交给管家按这几段回答。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `Passage` | 接口 | 资料库的问答：本机按问题找出最相关的几段原文，再交给管家按这几段回答。 |
+| `SemanticStatus` | 类型 |  |
+| `semanticNote(status)` | 函数 | 这次按意思找用没用上，一句话告诉用户。 |
+| `passageSource(passage)` | 函数 | 一段的出处写法：笔记标题、小标题、行号，回答里每句都按这个标。 |
+| `butlerPrompt(question, passages)` | 函数 | 交给管家的那段话：问题、要求、几段原文带出处；管家只按这几段答，答不了就直说。 |
+| `KnowledgeAsk({…})` | 函数 |  |
+
+### `client/ui/KnowledgeCenter.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `KnowledgeCenter({…})` | 函数 | onNavigate：从资料库跳去别处（比如管家对话）时，由外面关掉资料库。 |
+
+### `client/ui/KnowledgeDialog.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `KnowledgeDialog()` | 函数 | 资料库对话框：外壳原来在 App 里画的那层挪到插件自己的 app.overlay 贡献里。 |
+
+### `client/ui/session.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `useKnowledgeUi(selector)` | 函数 |  |
+| `startKnowledge(host)` | 函数 | 装上：登记「打开资料库」命令；左栏入口和命令面板都读这一条。 |
 
 ### `server/commands.mjs`
 

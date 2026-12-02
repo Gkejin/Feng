@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { CHAT_COMPOSER, useService } from '../../host';
+import { CHAT_COMPOSER, knowledgePassagesCommand, requestMemoryDraft, useService } from '@host';
 
 /** 资料库的问答：本机按问题找出最相关的几段原文，再交给管家按这几段回答。 */
 
@@ -83,7 +83,7 @@ export function KnowledgeAsk({
     setBusy(true);
     setMessage('');
     try {
-      const found = await window.fengApp.knowledgePassagesCommand({
+      const found = await knowledgePassagesCommand({
         directory,
         question: text,
         limit: 5,
@@ -110,11 +110,7 @@ export function KnowledgeAsk({
 
   const remember = (): void => {
     if (passages === null || passages.length === 0) return;
-    window.dispatchEvent(
-      new CustomEvent('feng-memory-draft', {
-        detail: { text: butlerPrompt(asked, passages).slice(0, 4000), label: asked.slice(0, 24) },
-      }),
-    );
+    requestMemoryDraft(butlerPrompt(asked, passages).slice(0, 4000), asked.slice(0, 24));
     setMessage('已放进记忆草稿，到记忆管理里确认后保存');
   };
 

@@ -128,6 +128,7 @@ export {
   useService,
 } from './react';
 export { Dialog, Popover } from '../components/preview/overlay';
+export { DialogCloseX } from '../components/DialogCloseX';
 export { PathLink } from './kit/path-link';
 export {
   fileSizeText,
@@ -139,7 +140,7 @@ export {
 export { useVirtualizer } from '@tanstack/react-virtual';
 
 /** 受控文件动作：插件只给来源名和文件标识，壳按来源校验过才打开、定位或复制位置。 */
-export type ControlledFileAction = 'open' | 'reveal' | 'copyPath';
+export type ControlledFileAction = 'open' | 'reveal' | 'copyPath' | 'drag';
 
 export function controlledFileCommand(
   source: string,
@@ -156,6 +157,100 @@ export function controlledFileCommand(
     };
   };
   return api.fengApp.controlledFileCommand({ source, id, action });
+}
+
+/** 设置读写：插件只给要改的键，具体落在哪份设置文件由外壳定。 */
+export function getSettings(): Promise<{
+  readonly values: Readonly<Record<string, unknown>>;
+}> {
+  const api = window as unknown as {
+    fengApp: { getSettings(): Promise<{ values: Readonly<Record<string, unknown>> }> };
+  };
+  return api.fengApp.getSettings();
+}
+
+export function patchSettings(values: Record<string, unknown>): Promise<unknown> {
+  const api = window as unknown as {
+    fengApp: { patchSettings(values: Record<string, unknown>): Promise<unknown> };
+  };
+  return api.fengApp.patchSettings(values);
+}
+
+/** 系统选文件夹窗口：选好回路径，取消回空串。 */
+export function pickFolder(title: string): Promise<string> {
+  const api = window as unknown as { fengApp: { pickFolder(title: string): Promise<string> } };
+  return api.fengApp.pickFolder(title);
+}
+
+/** 资料库自己的后端命令：图谱、图片搜索都走这一条。 */
+export function knowledgeCommand(payload: Record<string, unknown>): Promise<unknown> {
+  const api = window as unknown as {
+    fengApp: { knowledgeCommand(payload: Record<string, unknown>): Promise<unknown> };
+  };
+  return api.fengApp.knowledgeCommand(payload);
+}
+
+export interface KnowledgePassage {
+  readonly path: string;
+  readonly title: string;
+  readonly heading: string;
+  readonly startLine: number;
+  readonly endLine: number;
+  readonly text: string;
+  readonly score: number;
+  readonly matched: readonly string[];
+}
+
+export type KnowledgeSemanticStatus =
+  | { readonly state: 'off' }
+  | { readonly state: 'ready'; readonly total: number }
+  | { readonly state: 'indexing'; readonly done: number; readonly total: number }
+  | { readonly state: 'failed'; readonly reason: string };
+
+export interface KnowledgePassagesResult {
+  readonly passages: readonly KnowledgePassage[];
+  readonly semantic: KnowledgeSemanticStatus;
+}
+
+export function knowledgePassagesCommand(payload: {
+  readonly directory: string;
+  readonly question: string;
+  readonly limit?: number;
+}): Promise<KnowledgePassagesResult> {
+  const api = window as unknown as {
+    fengApp: {
+      knowledgePassagesCommand(payload: {
+        readonly directory: string;
+        readonly question: string;
+        readonly limit?: number;
+      }): Promise<KnowledgePassagesResult>;
+    };
+  };
+  return api.fengApp.knowledgePassagesCommand(payload);
+}
+
+export function knowledgeRecommendCommand(payload: {
+  readonly directory: string;
+  readonly path: string;
+  readonly limit?: number;
+}): Promise<readonly { path: string; title: string; score: number; reasons: readonly string[] }[]> {
+  const api = window as unknown as {
+    fengApp: {
+      knowledgeRecommendCommand(payload: {
+        readonly directory: string;
+        readonly path: string;
+        readonly limit?: number;
+      }): Promise<
+        readonly { path: string; title: string; score: number; reasons: readonly string[] }[]
+      >;
+    };
+  };
+  return api.fengApp.knowledgeRecommendCommand(payload);
+}
+
+/** 往记忆管理送一段草稿：外壳监听这个事件，插件不直接读记忆页。 */
+export function requestMemoryDraft(text: string, label: string): void {
+  window.dispatchEvent(new CustomEvent('feng-memory-draft', { detail: { text, label } }));
 }
 
 export type SessionExportResult =
