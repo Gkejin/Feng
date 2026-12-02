@@ -1671,7 +1671,7 @@ describe('命令行挂任务中心', () => {
         streamFn: () => streamOf(replyOf('状态：做完，改好了')),
         env: { FENG_DATA_DIR: 'D:/假数据' },
         connectTaskPipe: pipe.connectTaskPipe,
-        ensureBase: async () => null,
+        ensureBase: () => Promise.resolve(null),
         openDirectTaskBridge: () => {
           directOpened = true;
           return Promise.resolve(direct);
@@ -1700,7 +1700,7 @@ describe('命令行挂任务中心', () => {
         streamFn: () => streamOf(replyOf('状态：没做完：卡在缺权限')),
         env: { FENG_DATA_DIR: 'D:/假数据' },
         connectTaskPipe: pipe.connectTaskPipe,
-        ensureBase: async () => null,
+        ensureBase: () => Promise.resolve(null),
         openDirectTaskBridge: (dataDir) => {
           dirs.push(dataDir);
           return Promise.resolve(direct);
@@ -1723,7 +1723,7 @@ describe('命令行挂任务中心', () => {
         streamFn: () => streamOf(replyOf('状态：做完，改好了')),
         env: { FENG_DATA_DIR: 'D:/假数据' },
         connectTaskPipe: pipe.connectTaskPipe,
-        ensureBase: async () => ({ address: { token: 'from-address-file' } }),
+        ensureBase: () => Promise.resolve({ address: { token: 'from-address-file' } }),
       },
     );
 
@@ -1740,7 +1740,7 @@ describe('命令行挂任务中心', () => {
         streamFn: () => streamOf(replyOf('状态：没做完：拉基座超时')),
         env: { FENG_DATA_DIR: 'D:/假数据' },
         connectTaskPipe: pipe.connectTaskPipe,
-        ensureBase: async () => null,
+        ensureBase: () => Promise.resolve(null),
         openDirectTaskBridge: () => Promise.resolve(direct),
       },
     );
@@ -1764,7 +1764,7 @@ describe('命令行挂任务中心', () => {
         streamFn,
         env: { FENG_DATA_DIR: 'D:/假数据' },
         connectTaskPipe: pipe.connectTaskPipe,
-        ensureBase: async () => null,
+        ensureBase: () => Promise.resolve(null),
         log: (line) => lines.push(line),
       },
     );
@@ -2058,7 +2058,9 @@ describe('命令行挂任务中心', () => {
     releaseRun({ ok: true });
     await waitFor(() => turns >= 2);
     ticker.tick();
-    await waitFor(() => bridge.calls.filter((call) => call.payload.action === 'heartbeat').length >= 2);
+    await waitFor(
+      () => bridge.calls.filter((call) => call.payload.action === 'heartbeat').length >= 2,
+    );
     const after = bridge.calls.filter((call) => call.payload.action === 'heartbeat')[1];
     expect(after?.payload.input.doing).toBe('在想下一步');
     expect(after?.payload.input).not.toHaveProperty('doingTimeoutMs');
@@ -2125,9 +2127,8 @@ describe('命令行挂任务中心', () => {
     await waitFor(() => beats >= 2);
     await waitFor(
       () =>
-        lines.filter(
-          (line) => line.includes('"action":"heartbeat"') && line.includes('"ok":false'),
-        ).length >= 2,
+        lines.filter((line) => line.includes('"action":"heartbeat"') && line.includes('"ok":false'))
+          .length >= 2,
     );
     gated.release(replyOf('状态：做完'));
     expect(await running).toBe(0);
