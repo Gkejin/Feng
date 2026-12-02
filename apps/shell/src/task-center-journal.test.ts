@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   JOURNAL_MAX_ATTEMPTS,
+  replayJournalOnStartup,
   replayTaskCenterJournal,
   TASK_CENTER_JOURNAL_STUCK_FILE,
   type JournalWriteFs,
@@ -352,5 +353,65 @@ describe('覆盖写待写清单：先写临时文件再改名', () => {
     expect(readFileSync(join(dir, PENDING_FILE), 'utf8')).toBe(original);
     expect(tempFiles(dir)).toEqual([]);
     expect(warnings).toHaveLength(1);
+  });
+});
+
+describe('replayJournalOnStartup：启动补写只走一条路', () => {
+  const replayCommand = {
+    type: 'plugin:event',
+    pluginId: 'task-board',
+    event: 'task-board/command',
+    requestId: 'startup-1',
+    payload: { op: 'center', action: 'add', requestId: 'startup-1' },
+  };
+
+  it('连得上后台：不直写，把补写命令交给后台', async () => {
+    const sent: Record<string, unknown>[] = [];
+    let directCalls = 0;
+    await replayJournalOnStartup({
+      connect: () =>
+        Promise.resolve((command) => {
+          sent.push(command);
+          return Promise.resolve({ states: {} });
+        }),
+      askBase: (send) => {
+        void send(replayCommand);
+      },
+      replayDirect: () => {
+        directCalls += 1;
+      },
+    });
+    expect(sent).toEqual([replayCommand]);
+    expect(directCalls).toBe(0);
+  });
+
+  it('连不上后台：照旧直写，不发补写命令', async () => {
+    const sent: Record<string, unknown>[] = [];
+    let directCalls = 0;
+    await replayJournalOnStartup({
+      connect: () => Promise.resolve(null),
+      askBase: (send) => {
+        void send(replayCommand);
+      },
+      replayDirect: () => {
+        directCalls += 1;
+      },
+    });
+    expect(sent).toEqual([]);
+    expect(directCalls).toBe(1);
+  });
+
+  it('等连接期间报错也照样不直写', async () => {
+    let directCalls = 0;
+    await expect(
+      replayJournalOnStartup({
+        connect: () => Promise.reject(new Error('连接没等到')),
+        askBase: () => undefined,
+        replayDirect: () => {
+          directCalls += 1;
+        },
+      }),
+    ).rejects.toThrow('连接没等到');
+    expect(directCalls).toBe(0);
   });
 });

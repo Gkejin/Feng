@@ -33,6 +33,9 @@ export interface JournalReplayResult {
   readonly left: number;
 }
 
+/** 往任务中心发命令的通道：连上后台后走后台的插件事件管道。 */
+export type JournalSend = (command: Record<string, unknown>) => Promise<unknown>;
+
 /** 任务中心存档里「这个请求已经应用过」的台账；由调用方注入，没给就照旧只看回包。 */
 export interface TaskCenterJournalApplied {
   isApplied(requestId: string): boolean;
@@ -161,7 +164,7 @@ async function writeJournalFile(
  */
 export async function replayTaskCenterJournal(
   settingsDir: string,
-  send: (command: Record<string, unknown>) => Promise<unknown>,
+  send: JournalSend,
   runId: string,
   applied?: TaskCenterJournalApplied,
   writeFs: JournalWriteFs = DEFAULT_JOURNAL_WRITE_FS,
@@ -230,4 +233,24 @@ export async function replayTaskCenterJournal(
   if (left.length === 0) rmSync(file, { force: true });
   else await writeJournalFile(file, `${left.join('\n')}\n`, writeFs);
   return { done, left: left.length };
+}
+
+/**
+ * 启动时补写待写清单：连上后台就让后台补（用后台那条插件命令通道），连不上才退回窗口直写。
+ * 连接和两条补写路径都注入，窗口启动时按现状选一条，单测不用起 Electron 就能验。
+ */
+export async function replayJournalOnStartup(deps: {
+  /** 等这趟启动连上后台：连上给发命令的通道，没连上给 null。 */
+  readonly connect: () => Promise<JournalSend | null>;
+  /** 连上后台时怎么把待写清单交给后台补。 */
+  readonly askBase: (send: JournalSend) => Promise<void> | void;
+  /** 连不上后台时退回原来的直写。 */
+  readonly replayDirect: () => Promise<void> | void;
+}): Promise<void> {
+  const send = await deps.connect();
+  if (send === null) {
+    await deps.replayDirect();
+    return;
+  }
+  await deps.askBase(send);
 }

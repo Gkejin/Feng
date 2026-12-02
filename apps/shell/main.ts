@@ -177,7 +177,11 @@ import { STARTUP_HANDSHAKE_TIMEOUT_MS, readFailuresPerStepOverride } from './src
 import { resolveDataDirs, resolveRuntimeDataDirs } from './src/data-root';
 import { readPlacement, WINDOW_PLACEMENT_FILE, writePlacement } from './src/window-placement';
 import { seedFengHome } from './src/feng-home';
-import { replayTaskCenterJournal } from './src/task-center-journal';
+import {
+  type JournalSend,
+  replayJournalOnStartup,
+  replayTaskCenterJournal,
+} from './src/task-center-journal';
 import { createTaskCenterStore, openStore } from '@feng/store';
 import { DATA_ROOT_ARG_PREFIX, dataDirOverride } from './src/data-dir';
 import type { DataBlock } from './src/data-blocker-page';
@@ -1213,16 +1217,19 @@ async function replayJournalDirectOnStartup(): Promise<void> {
   if (result.done > 0) console.info(`任务中心启动前直写了 ${result.done} 条`);
 }
 let journalReplaying = false;
-function replayJournalSoon(attempt = 0): void {
+function replayJournalSoon(attempt = 0, sendOverride?: JournalSend): void {
   const delay = JOURNAL_RETRY_MS[attempt];
   if (delay === undefined || journalReplaying || dataBlock !== null) return;
   setTimeout(() => {
-    if (baseEvents === null) return;
+    if (baseEvents === null || journalReplaying || dataBlock !== null) return;
     const events = baseEvents;
+    const send =
+      sendOverride ??
+      ((command) => events.sendCommandWithState(command as unknown as ShellCommand, 30_000));
     journalReplaying = true;
     void replayTaskCenterJournal(
       dataDirs.settings,
-      (command) => events.sendCommandWithState(command as unknown as ShellCommand, 30_000),
+      send,
       JOURNAL_RUN_ID,
       journalApplied(),
     )
@@ -3245,10 +3252,25 @@ async function start(): Promise<void> {
     () => currentHandshake?.port ?? 0,
     () => currentHandshake?.token ?? '',
   );
-  // 基座和任务管道都还没起：先把上次没写成的一笔直写进库，写不动就留给连上后的补写。
-  void replayJournalDirectOnStartup().catch((error: unknown) =>
-    console.error('任务中心启动前直写没成', error),
-  );
+  // 待写清单只让后台补：连上后台就发命令交给后台的任务中心插件补，没连上才退回窗口直写。
+  void replayJournalOnStartup({
+    connect: async () => {
+      const handshake = await waitStartupHandshakeOnce();
+      if (handshake === null && currentHandshake === null) return null;
+      // 握手到了管道未必正好挂上，稍等一下；管道一直不来就按连不上处理。
+      const deadline = Date.now() + 5_000;
+      while (baseEvents === null && Date.now() < deadline) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 50));
+      }
+      const events = baseEvents;
+      if (events === null) return null;
+      return (command) => events.sendCommandWithState(command as unknown as ShellCommand, 30_000);
+    },
+    askBase: (send) => {
+      replayJournalSoon(0, send);
+    },
+    replayDirect: () => replayJournalDirectOnStartup(),
+  }).catch((error: unknown) => console.error('任务中心启动前补写没成', error));
   // S26 预览窗格：本机文件走 preview://，只在这个会话里解得开；权限请求一律拒。
   installPreviewIsolation();
   attachPreviewProtocol();
