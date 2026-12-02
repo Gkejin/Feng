@@ -6,6 +6,10 @@ export const SETTINGS_VERSION = 'v1';
 /** 正式插件停用清单：值是插件编号数组，空数组表示不停用任何插件。 */
 export const DISABLED_PLUGINS_SETTING_KEY = 'plugins.disabled';
 
+/** 随手问全局快捷键的设置键与默认值；外壳启动时按它注册，设置里改了就重新注册。 */
+export const QUICK_ASK_SETTING_KEY = 'hotkey.quickAsk';
+export const DEFAULT_QUICK_ASK_ACCELERATOR = 'CommandOrControl+Shift+Space';
+
 /**
  * 安全模式必须保留的基础插件。即使设置里误写进停用清单，装载时也要忽略。
  * ui-frame 是内核界面框架，对应安全模式里的「内核」。
@@ -211,6 +215,15 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     defaultValue: true,
     aliases: ['阻止睡眠', '不休眠', '干活时休眠', '唤醒锁'],
     description: '干活时阻止空闲睡眠',
+  },
+  {
+    key: QUICK_ASK_SETTING_KEY,
+    group: '通用',
+    kind: 'string',
+    defaultValue: DEFAULT_QUICK_ASK_ACCELERATOR,
+    aliases: ['随手问快捷键', '随手问', '随手问按键', '全局快捷键'],
+    description: '在任何软件里按它，风到前台并把光标放进对话框',
+    requiresRestart: false,
   },
   {
     key: 'memory.shareAcrossGroups',

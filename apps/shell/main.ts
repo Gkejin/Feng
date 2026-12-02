@@ -113,9 +113,11 @@ import { getUserPlugins, listUserThemes } from './src/user-extensions';
 import { getAppInfo } from './src/app-info';
 import {
   installGlobalShortcut,
+  updateQuickAskShortcut,
   lastShortcutStatus,
   SHORTCUT_STATUS_GET_CHANNEL,
 } from './src/global-shortcut';
+import { QUICK_ASK_SETTING_KEY, DEFAULT_QUICK_ASK_ACCELERATOR } from '@feng/contracts';
 import { ACP_DRIVER_PLUGIN_ID, PLUGIN_TARGET_FIELD } from '@feng/contracts';
 import { HOST_PLUGIN_EVENT_CHANNEL, isRendererEvent } from './src/renderer-events';
 import {
@@ -502,11 +504,17 @@ let notifierSettings: NotifySettings = debugState.notifySettings;
 let settingsValues: Readonly<Record<string, unknown>> = {};
 
 function applyShellSettings(view: SettingsView): void {
+  const previousHotkey = settingsValues[QUICK_ASK_SETTING_KEY];
   settingsValues = view.values;
   notifier.updateSettings(view.values);
   notifierSettings = settingsFromValues(view.values);
   const enabled = view.values['wakeLock.enabled'];
   wakeLock.setEnabled(typeof enabled === 'boolean' ? enabled : true);
+  // 随手问快捷键从设置读，改了就重新注册，不用重启。
+  const hotkey = view.values[QUICK_ASK_SETTING_KEY];
+  if (typeof hotkey === 'string' && hotkey !== '' && hotkey !== previousHotkey) {
+    updateQuickAskShortcut(hotkey);
+  }
   // 更新来源、怎么更新是设置里的：设置一到或一改，界面上「关于与更新」跟着换。
   sendToWindow(PORTABLE_UPDATE_CHANGED_CHANNEL, portableUpdate.state());
   refreshDebugState();
@@ -3267,7 +3275,14 @@ async function start(): Promise<void> {
   // 窗口不干等握手：建好就出启动页（协议层这时给的就是启动页），握手在后台继续等。
   await createWindow();
   // 注册结果（成功/失败）由 global-shortcut 经 host:shortcut-status 推给界面。
-  installGlobalShortcut(() => mainWindow);
+  // 键从设置读；设置还没到就用默认值，到了再按上面的变更监听重注册。
+  const savedHotkey = settingsValues[QUICK_ASK_SETTING_KEY];
+  installGlobalShortcut(
+    () => mainWindow,
+    typeof savedHotkey === 'string' && savedHotkey !== ''
+      ? savedHotkey
+      : DEFAULT_QUICK_ASK_ACCELERATOR,
+  );
   if (currentHandshake === null) {
     // 冷启动常要 8 秒，窗口先出来是常态，不是失败；先把现状推给启动页。
     pushHostState();
