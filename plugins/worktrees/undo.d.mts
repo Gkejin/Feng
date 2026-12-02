@@ -26,6 +26,17 @@ export const NON_UNDOABLE_RECORD_MARKER: string;
 export function sha256(text: string): string;
 export function isTextSnapshotSafe(text: string): boolean;
 export function snapshotTooLarge(text: string | null): boolean;
+export const MAX_DIFF_BYTES: number;
+export function isBinaryText(text: string): boolean;
+export function lineDiffCounts(
+  beforeText: string | null,
+  afterText: string | null,
+): { readonly added: number; readonly removed: number } | null;
+export function undoLineCounts(entry: {
+  readonly kind: string;
+  readonly beforeText: string | null;
+  readonly afterText: string;
+}): { readonly added: number; readonly removed: number } | null;
 export function classifyWrite(beforeText: string | null): {
   readonly kind: 'create' | 'overwrite';
   readonly risk: 'danger';

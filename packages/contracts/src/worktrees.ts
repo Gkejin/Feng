@@ -32,6 +32,9 @@ export interface WorktreeUndoItem {
   readonly impact: string;
   readonly beforePreview: string;
   readonly afterPreview: string;
+  /** 这次改动的增删行数；二进制、超过 2MB 或算不动的文件不写，界面就不显示 +N -M。 */
+  readonly added?: number;
+  readonly removed?: number;
   readonly createdAt: number;
   /** 撤销截止时间；到点后只能从版本历史另找路，不在这里假装还能撤。 */
   readonly deadline: number;
@@ -192,6 +195,10 @@ function isWorktreeUndoKind(value: unknown): value is WorktreeUndoKind {
   return value === 'create' || value === 'overwrite' || value === 'delete' || value === 'external';
 }
 
+function isLineCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
 function isWorktreeUndoState(value: unknown): value is WorktreeUndoState {
   return value === 'available' || value === 'merged' || value === 'undone' || value === 'stale';
 }
@@ -215,6 +222,8 @@ function isWorktreeUndoItem(value: unknown): value is WorktreeUndoItem {
     typeof value['impact'] === 'string' &&
     typeof value['beforePreview'] === 'string' &&
     typeof value['afterPreview'] === 'string' &&
+    (value['added'] === undefined || isLineCount(value['added'])) &&
+    (value['removed'] === undefined || isLineCount(value['removed'])) &&
     typeof value['createdAt'] === 'number' &&
     typeof value['deadline'] === 'number' &&
     isNullableNumber(value['undoneAt']) &&

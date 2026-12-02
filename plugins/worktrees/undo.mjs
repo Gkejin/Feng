@@ -26,6 +26,103 @@ export function snapshotTooLarge(text) {
   return text !== null && Buffer.byteLength(text, 'utf8') > MAX_UNDO_SNAPSHOT_BYTES;
 }
 
+/** 增删行数只给界面做「+N -M」提示，算不动就不写，不猜。 */
+export const MAX_DIFF_BYTES = 2 * 1024 * 1024;
+/** 逐行最长公共子序列的格子上限；超过就把中间整段当作全删全增，方向不会错，只是可能多算。 */
+const MAX_DIFF_CELLS = 4_000_000;
+
+/** 含 NUL 的内容按二进制处理：行数没有意义，也不该拿它算差异。 */
+export function isBinaryText(text) {
+  return text.includes('\u0000');
+}
+
+function splitTextLines(text) {
+  if (text === '') {
+    return [];
+  }
+  const lines = text.split('\n');
+  if (lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+  // CRLF 和 LF 的同一行算同一行，否则整份文件都会被当成改动。
+  return lines.map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line));
+}
+
+/** 两段行的最长公共子序列长度；只留两行滚动数组，不按文件行数开方阵。 */
+function commonLineCount(before, after) {
+  const width = after.length + 1;
+  let previous = new Uint32Array(width);
+  let current = new Uint32Array(width);
+  for (let i = 1; i <= before.length; i += 1) {
+    const line = before[i - 1];
+    for (let j = 1; j <= after.length; j += 1) {
+      current[j] =
+        line === after[j - 1] ? previous[j - 1] + 1 : Math.max(previous[j], current[j - 1]);
+    }
+    const swap = previous;
+    previous = current;
+    current = swap;
+    current.fill(0);
+  }
+  return previous[after.length];
+}
+
+/** 按行算增删：先切掉公共前后缀，中间用最长公共子序列对齐，剩下的就是新增和删除的行数。 */
+export function lineDiffCounts(beforeText, afterText) {
+  if (typeof beforeText !== 'string' || typeof afterText !== 'string') {
+    return null;
+  }
+  if (isBinaryText(beforeText) || isBinaryText(afterText)) {
+    return null;
+  }
+  if (
+    Buffer.byteLength(beforeText, 'utf8') > MAX_DIFF_BYTES ||
+    Buffer.byteLength(afterText, 'utf8') > MAX_DIFF_BYTES
+  ) {
+    return null;
+  }
+  const before = splitTextLines(beforeText);
+  const after = splitTextLines(afterText);
+  let start = 0;
+  while (start < before.length && start < after.length && before[start] === after[start]) {
+    start += 1;
+  }
+  let endBefore = before.length;
+  let endAfter = after.length;
+  while (endBefore > start && endAfter > start && before[endBefore - 1] === after[endAfter - 1]) {
+    endBefore -= 1;
+    endAfter -= 1;
+  }
+  const removedLines = before.slice(start, endBefore);
+  const addedLines = after.slice(start, endAfter);
+  if (
+    removedLines.length === 0 ||
+    addedLines.length === 0 ||
+    removedLines.length * addedLines.length > MAX_DIFF_CELLS
+  ) {
+    return { added: addedLines.length, removed: removedLines.length };
+  }
+  const common = commonLineCount(removedLines, addedLines);
+  return { added: addedLines.length - common, removed: removedLines.length - common };
+}
+
+/** 撤销记录本身的增删行数：新建文件 removed 为 0，删除文件 added 为 0；算不动返回 null。 */
+export function undoLineCounts(entry) {
+  const beforeText = typeof entry.beforeText === 'string' ? entry.beforeText : '';
+  const afterText = typeof entry.afterText === 'string' ? entry.afterText : '';
+  const counts = lineDiffCounts(beforeText, afterText);
+  if (counts === null) {
+    return null;
+  }
+  if (entry.kind === 'create') {
+    return { added: counts.added, removed: 0 };
+  }
+  if (entry.kind === 'delete') {
+    return { added: 0, removed: counts.removed };
+  }
+  return counts;
+}
+
 /** 现有文件被覆盖才留上一版；新建文件记为 create，撤销时删掉本次新建的那一版。 */
 export function classifyWrite(beforeText) {
   return { kind: beforeText === null ? 'create' : 'overwrite', risk: 'danger' };
@@ -164,6 +261,7 @@ export function toUndoItem(entry) {
       undoable: false,
     };
   }
+  const counts = undoLineCounts(entry);
   return {
     id: entry.id,
     worktreeId: entry.worktreeId,
@@ -179,6 +277,7 @@ export function toUndoItem(entry) {
     impact: undoImpact(entry),
     beforePreview: (entry.beforeText ?? '').slice(0, PREVIEW_LENGTH),
     afterPreview: entry.afterText.slice(0, PREVIEW_LENGTH),
+    ...(counts === null ? {} : { added: counts.added, removed: counts.removed }),
     createdAt: entry.createdAt,
     deadline: entry.deadline,
     undoneAt: entry.undoneAt,
