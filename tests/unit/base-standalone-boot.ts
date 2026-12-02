@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { taskMcpPipeName } from '@feng/contracts';
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 
@@ -90,12 +91,41 @@ export function spawnShellBase(options: SpawnBaseOptions): BaseProcess {
   return spawnBase(options, false);
 }
 
-function spawnBase(options: SpawnBaseOptions, standalone: boolean): BaseProcess {
-  mkdirSync(join(options.dataDir, '设置'), { recursive: true });
-  const env: NodeJS.ProcessEnv = { ...process.env, ...options.env };
+export interface BaseChildEnvOptions {
+  /** 调用方要补的环境变量，比如自己那条临时管道名。 */
+  readonly env?: Record<string, string>;
+  /** 继承来的环境变量，默认 process.env；测试里可以给一份假的，不碰真进程环境。 */
+  readonly inherited?: NodeJS.ProcessEnv;
+}
+
+/**
+ * 交给基座子进程的环境变量：外层会话里的 FENG_DATA_DIR、FENG_MCP_PIPE 一律不带下去。
+ * 风命令行带着 FENG_DATA_DIR=用户真数据文件夹，会话里跑的单测就把它继承了下来，
+ * 基座照它算管道名、还把地址文件写进那个文件夹，于是占掉了真数据文件夹的任务中心管道
+ * （2026-12-03 查出来的：守卫探到「后台在跑」拒写，风命令行连上一个空的任务中心）。
+ * 管道名默认每个基座自己随机起一个；调用方显式给了（env.FENG_MCP_PIPE）就用调用方的。
+ */
+export function baseChildEnv(options: BaseChildEnvOptions = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...(options.inherited ?? process.env) };
+  delete env['FENG_DATA_DIR'];
+  delete env['FENG_MCP_PIPE'];
   delete env['FENG_BUNDLE_ROOT'];
   delete env['FENG_TEST_PLUGINS'];
   delete env['FENG_PLUGIN_HOST'];
+  Object.assign(env, options.env);
+  const pipe = env['FENG_MCP_PIPE'];
+  if (typeof pipe !== 'string' || pipe.trim() === '') {
+    env['FENG_MCP_PIPE'] = taskMcpPipeName(`测试基座-${Date.now()}-${Math.random()}`);
+  }
+  return env;
+}
+
+function spawnBase(options: SpawnBaseOptions, standalone: boolean): BaseProcess {
+  mkdirSync(join(options.dataDir, '设置'), { recursive: true });
+  const env = baseChildEnv({
+    inherited: process.env,
+    ...(options.env === undefined ? {} : { env: options.env }),
+  });
   const child = spawn(
     process.execPath,
     [

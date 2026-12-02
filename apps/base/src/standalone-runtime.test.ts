@@ -124,6 +124,9 @@ function spawnBase(tmp: string, dataDir: string): BaseProcess {
     ...process.env,
     FENG_MCP_PIPE: taskMcpPipeName(`standalone-test-${Date.now()}-${Math.random()}`),
   };
+  // 继承来的 FENG_DATA_DIR 不带下去：风命令行里跑单测时它指向用户真数据文件夹，基座会照它
+  // 把地址文件写进那个文件夹、管道名也算成真数据文件夹的，占掉真的任务中心管道（2026-12-03 查出来的）。
+  delete env['FENG_DATA_DIR'];
   delete env['FENG_BUNDLE_ROOT'];
   delete env['FENG_TEST_PLUGINS'];
   delete env['FENG_PLUGIN_HOST'];
