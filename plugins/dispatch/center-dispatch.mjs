@@ -147,8 +147,15 @@ const RENEW_EVERY_MS = 60_000;
  * 再续下去这件永远显示在做、谁也不能接，所以不再续，记一笔失联放回队里。
  */
 const PAUSED_LEASE_MS = 30 * 60_000;
+/**
+ * 等批准、等回答最多等这么久：这么久没人答，多半是不会再答了，
+ * 再等下去这件永远显示在做、占着名额，所以放回队里。
+ */
+const WAITING_LIMIT_MS = 2 * 60 * 60_000;
 /** 会话失联、放回队里时记的原因，任务详情里看得到。 */
 const LOST_REASON = '会话失联，放回队里';
+/** 等批准、等回答超过 WAITING_LIMIT_MS、放回队里时记的原因。 */
+const WAITING_REASON = '等批准或回答超过 2 小时，放回队里';
 const SUMMARY_LIMIT = 2000;
 /** 整合出的方案本身就是交付，比普通交付的摘要放得长。 */
 const PROPOSAL_SUMMARY_LIMIT = 20_000;
@@ -283,6 +290,7 @@ export function createCenterDispatcher(deps) {
         reviewAt: claimed.task.review?.at ?? 0,
         renewedAt: deps.now(),
         pausedAt: 0,
+        waitingAt: 0,
         busy: true,
         seenRunning: false,
         settling: false,
@@ -501,6 +509,7 @@ export function createCenterDispatcher(deps) {
       busy: true,
       seenRunning: false,
       settling: false,
+      waitingAt: 0,
       drafts: results,
     });
     try {
@@ -600,15 +609,20 @@ export function createCenterDispatcher(deps) {
     return entry.pausedAt > 0 && now - entry.pausedAt >= PAUSED_LEASE_MS;
   }
 
+  /** 等批准、等回答超过 WAITING_LIMIT_MS 的会话不再当它在做：这么久没人答，放回队里。 */
+  function waitingTooLong(entry, now) {
+    return entry.waitingAt > 0 && now - entry.waitingAt >= WAITING_LIMIT_MS;
+  }
+
   /**
-   * 被叫停的会话停在原地：替它续租，免得暂停久了被当成失联、文件被放开给别人改。
-   * 叫停超过 PAUSED_LEASE_MS 就不续了，由 reclaimLost 记一笔失联放回队里。
+   * 被叫停的、在等批准或回答的会话停在原地：替它续租，免得干等着被当成失联、文件被放开给别人改。
+   * 叫停超过 PAUSED_LEASE_MS、等超过 WAITING_LIMIT_MS 就不续了，由 reclaimLost 记一笔放回队里。
    */
   function renewPaused(center) {
     const now = deps.now();
     for (const [sessionId, entry] of sessions) {
-      if (pausedTooLong(entry, now)) continue;
-      if (entry.paused || deps.paused()) renewIfDue(sessionId, entry);
+      if (pausedTooLong(entry, now) || waitingTooLong(entry, now)) continue;
+      if (entry.paused || entry.waitingAt > 0 || deps.paused()) renewIfDue(sessionId, entry);
     }
     for (const entry of drafts.values()) {
       if (entry.paused || deps.paused()) renewDraftIfDue(entry);
@@ -617,17 +631,17 @@ export function createCenterDispatcher(deps) {
   }
 
   /** 失联：记一笔失败（下回换人换模型），任务放回队里，会话位置让出来。 */
-  function loseSession(center, sessionId, entry) {
+  function loseSession(center, sessionId, entry, reason = LOST_REASON) {
     center.sessionFailed(DISPATCHER, {
       taskId: entry.taskId,
       kind: 'crashed',
-      message: LOST_REASON,
+      message: reason,
     });
     release(sessionId, entry);
   }
 
   /**
-   * 失联的放回队里：叫停超期不再续租的、租约已经过期（会话卡死、断了没再报活着）的，
+   * 失联的放回队里：叫停超期不再续租的、等批准或回答超 2 小时的、租约已经过期（会话卡死、断了没再报活着）的，
    * 记一笔失败再放回队里重派。赶在租约过期这一拍收：sweep 把任务标成「无响应」之后，
    * 状态机只认还在做的那件，标过无响应的放不回队里，只能等主脑收拾。
    */
@@ -637,11 +651,13 @@ export function createCenterDispatcher(deps) {
       if (starting.has(entry.taskId) || proposals.has(entry.taskId)) continue;
       const task = view.tasks.find((item) => item.id === entry.taskId);
       if (task === undefined || task.status !== 'claimed') continue;
+      const waiting = waitingTooLong(entry, now);
       const expired =
         pausedTooLong(entry, now) ||
+        waiting ||
         (task.claim?.sessionId === sessionId && Number(task.leaseLeftMs ?? 1) <= 0);
       if (!expired) continue;
-      loseSession(center, sessionId, entry);
+      loseSession(center, sessionId, entry, waiting ? WAITING_REASON : LOST_REASON);
     }
   }
 
@@ -735,6 +751,8 @@ export function createCenterDispatcher(deps) {
     if (entry === undefined) return;
     entry.paused = false;
     entry.pausedAt = 0;
+    // 有动静了（说话、调工具、想事情）：不再是干等着，等待计时清零。
+    entry.waitingAt = 0;
     renewIfDue(payload.sessionId, entry);
     if (payload?.kind !== 'message') return;
     if (typeof payload.round === 'number' && payload.round !== entry.round) {
@@ -772,6 +790,8 @@ export function createCenterDispatcher(deps) {
     if (center === null) return;
     const reason = payload?.reason;
     if (reason === 'waiting_approval' || reason === 'waiting_answer') {
+      // 等批准、等回答：记下什么时候开始等；超过 WAITING_LIMIT_MS 还没动静，由 reclaimLost 放回队里。
+      if (entry.waitingAt === 0) entry.waitingAt = deps.now();
       onAlive(sessionId);
       return;
     }
@@ -909,6 +929,7 @@ export function createCenterDispatcher(deps) {
         renewedAt: deps.now(),
         paused: false,
         pausedAt: 0,
+        waitingAt: 0,
         busy: true,
       });
       deps.log?.(`任务中心：${next.id} 接着在 ${entry.memberId} 的会话里做`);

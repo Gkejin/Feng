@@ -162,6 +162,15 @@ async function pauseSession(env: ReturnType<typeof setup>, sessionId: string) {
   });
 }
 
+/** 会话进了等批准、等回答：没有期限之前一直挂在那儿占名额。 */
+async function waitingSession(
+  env: ReturnType<typeof setup>,
+  sessionId: string,
+  reason: 'waiting_approval' | 'waiting_answer',
+) {
+  await env.dispatcher.onAttention({ sessionId, reason, title: '', body: '' });
+}
+
 describe('任务中心派活', () => {
   it('能领的派给有空位的成员，撞文件的等着；任务卡、工作目录、辅助蜂群角色都带上', async () => {
     const env = setup();
@@ -480,6 +489,85 @@ describe('任务中心派活', () => {
     await env.dispatcher.tick();
     expect(env.center.view().tasks[0]?.status).toBe('claimed');
     expect(env.started[1]?.config).toMatchObject({ memberId: 'feng', model: 'm-backup' });
+  });
+
+  it('等批准 1 小时 59 分不收：照常续租，不算失败', async () => {
+    const env = setup({ members: ['feng'] });
+    publish(env);
+    await env.dispatcher.tick();
+    const sessionId = String(env.started[0]?.config['sessionId']);
+    await waitingSession(env, sessionId, 'waiting_approval');
+    const lease = env.center.view().tasks[0]?.claim?.leaseUntil ?? 0;
+    env.tickClock(119 * 60_000);
+    await env.dispatcher.tick();
+    const task = env.center.view().tasks[0];
+    expect(task?.status).toBe('claimed');
+    expect(task?.failures).toEqual([]);
+    expect(env.closed).toEqual([]);
+    // 干等着也替它续租：不能因为没人答就当成失联，30 分钟就收走。
+    expect(task?.claim?.leaseUntil ?? 0).toBeGreaterThan(lease);
+  });
+
+  it('等回答超过 2 小时：放回队里、原因写明等太久，失败记一笔后换备用模型重派', async () => {
+    const env = setup({ members: ['feng'], fallbacks: ['m-backup'] });
+    publish(env);
+    await env.dispatcher.tick();
+    const sessionId = String(env.started[0]?.config['sessionId']);
+    await waitingSession(env, sessionId, 'waiting_answer');
+    env.tickClock(119 * 60_000);
+    await env.dispatcher.tick();
+    expect(env.center.view().tasks[0]?.status).toBe('claimed');
+    // 2 小时 1 分：先把自动派关掉，好看见放回队里这一步。
+    env.pause(true);
+    env.tickClock(2 * 60_000);
+    await env.dispatcher.tick();
+    const task = env.center.view().tasks[0];
+    expect(task?.status).toBe('open');
+    expect(task?.claim).toBeNull();
+    expect(task?.failures).toHaveLength(1);
+    expect(task?.failures[0]).toMatchObject({
+      memberId: 'feng',
+      kind: 'crashed',
+      message: '等批准或回答超过 2 小时，放回队里',
+    });
+    expect(env.closed).toContain(sessionId);
+    // 打开自动派：这件崩过一次，换它的备用模型再派。
+    env.pause(false);
+    await env.dispatcher.tick();
+    expect(env.center.view().tasks[0]?.status).toBe('claimed');
+    expect(env.started[1]?.config).toMatchObject({ memberId: 'feng', model: 'm-backup' });
+  });
+
+  it('等着时有了动静重新计时：再等够 2 小时才收', async () => {
+    const env = setup({ members: ['feng'] });
+    publish(env);
+    await env.dispatcher.tick();
+    const sessionId = String(env.started[0]?.config['sessionId']);
+    await waitingSession(env, sessionId, 'waiting_approval');
+    env.tickClock(90 * 60_000);
+    // 用户批了、会话接着干活：动静把等待计时清零。
+    env.dispatcher.onUpdate({ sessionId, kind: 'tool_call', text: '' });
+    for (let round = 0; round < 3; round += 1) {
+      env.tickClock(20 * 60_000);
+      env.dispatcher.onAlive(sessionId);
+      await env.dispatcher.tick();
+    }
+    // 从开始等算起已经 2 小时 30 分，但中途有了动静，不准收。
+    expect(env.center.view().tasks[0]?.status).toBe('claimed');
+    expect(env.center.view().tasks[0]?.failures).toEqual([]);
+    // 又进了等回答：从这一刻重新算。
+    await waitingSession(env, sessionId, 'waiting_answer');
+    env.tickClock(119 * 60_000);
+    await env.dispatcher.tick();
+    expect(env.center.view().tasks[0]?.status).toBe('claimed');
+    env.pause(true);
+    env.tickClock(2 * 60_000);
+    await env.dispatcher.tick();
+    expect(env.center.view().tasks[0]?.status).toBe('open');
+    expect(env.center.view().tasks[0]?.failures[0]).toMatchObject({
+      message: '等批准或回答超过 2 小时，放回队里',
+    });
+    expect(env.closed).toContain(sessionId);
   });
 
   it('会话失联（没再报活着）租约过期后放回队里：失败记一笔，换备用模型重派', async () => {
