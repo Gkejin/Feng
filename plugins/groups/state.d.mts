@@ -76,6 +76,14 @@ export interface MemberPauseNotice {
   text: string;
 }
 
+export interface SessionEnvRecord {
+  sessionId: string;
+  cwd: string;
+  model: string;
+  permissionMode: string;
+  at: number;
+}
+
 export interface GroupState {
   groups: GroupRecord[];
   activeGroupId: string;
@@ -83,6 +91,8 @@ export interface GroupState {
   messages: MessageRecord[];
   inbox: Record<string, unknown>[];
   usage: Record<string, unknown>[];
+  /** 会话环境：成员编号 → 最新一份环境，右栏「环境」组的数据源。 */
+  env: Record<string, SessionEnvRecord>;
   context: Record<string, unknown>[];
   previews: { instanceId: string; sources: Record<string, unknown>[]; opens: number };
   avatars: import('./avatar.d.mts').AvatarState;
@@ -179,6 +189,7 @@ export function upsertInbox(state: GroupState, input?: unknown): Record<string, 
 export function markInboxRead(state: GroupState, ids?: unknown): number;
 export function viewInbox(state: GroupState): Record<string, unknown>[];
 export function recordUsage(state: GroupState, input?: unknown): Record<string, unknown>;
+export function recordSessionEnv(state: GroupState, input?: unknown): SessionEnvRecord | null;
 export function recordCompaction(state: GroupState, input?: unknown): Record<string, unknown>;
 export function usageView(state: GroupState): Record<string, unknown>;
 export function openPreview(state: GroupState, input?: unknown): Record<string, unknown>;

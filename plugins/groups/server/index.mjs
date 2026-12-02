@@ -7,6 +7,7 @@ import {
   MEMORY_COMPOSE_SERVICE,
   PLUGIN_TARGET_FIELD,
   renderSessionMarkdown,
+  SESSION_ENV_EVENT,
 } from '@feng/contracts';
 import { join } from 'node:path';
 import {
@@ -34,6 +35,7 @@ import {
   openPreview,
   pageMessages,
   recordCompaction,
+  recordSessionEnv,
   recordUsage,
   renameSession,
   restoreSession,
@@ -841,6 +843,12 @@ export default async function apply(ctx, resources) {
       emitState();
     });
 
+    const stopSessionEnv = ctx.on(SESSION_ENV_EVENT, (payload) => {
+      const record = isRecord(payload) ? payload : {};
+      recordSessionEnv(state, record);
+      emitState();
+    });
+
     const stopCompaction = ctx.on(CONTEXT_COMPACTED_EVENT, (payload) => {
       const record = isRecord(payload) ? payload : {};
       recordCompaction(state, {
@@ -878,6 +886,7 @@ export default async function apply(ctx, resources) {
       stopApprovalState?.();
       stopAttention?.();
       stopUsage?.();
+      stopSessionEnv?.();
       stopCompaction?.();
       stopRenderRun?.();
       stopMembers?.();

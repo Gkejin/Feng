@@ -113,6 +113,7 @@ export function createGroupState(now = Date.now()) {
     messages: [],
     inbox: [],
     usage: [],
+    env: {},
     context: [],
     previews: { instanceId: '', sources: [], opens: 0 },
     avatars: createAvatarState(),
@@ -629,6 +630,23 @@ export function recordUsage(state, input) {
   return entry;
 }
 
+/** 会话环境：acp-driver 发来的 session/env，按成员记最新一份，右栏「环境」组从这个字段读。 */
+export function recordSessionEnv(state, input) {
+  const record = isRecord(input) ? input : {};
+  const memberId = str(record['memberId']);
+  if (memberId === '') return null;
+  const entry = {
+    sessionId: str(record['sessionId']),
+    cwd: str(record['cwd']),
+    model: str(record['model']),
+    permissionMode: str(record['permissionMode']),
+    at: number(record['at'], Date.now()),
+  };
+  if (!isRecord(state.env)) state.env = {};
+  state.env[memberId] = entry;
+  return entry;
+}
+
 export function recordCompaction(state, input) {
   const record = isRecord(input) ? input : {};
   const entry = {
@@ -835,6 +853,12 @@ export function viewState(state, sessionId = state.activeGroupId) {
     page: pageMessages(state, { sessionId }),
     inbox: viewInbox(state),
     usage: usageView(state),
+    env: Object.fromEntries(
+      Object.entries(isRecord(state.env) ? state.env : {}).map(([id, value]) => [
+        id,
+        { ...value },
+      ]),
+    ),
     preview: previewView(state),
     memberPauses: [...memberPauseMap(state).values()].map((pause) => ({ ...pause })),
     allPaused: state.allPaused === true,
