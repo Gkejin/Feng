@@ -6,6 +6,7 @@ export {
   type RepeatedConclusion,
   type RepeatedConclusionOptions,
 } from './repeated-conclusions.js';
+export type { BaseRuntimeAddress } from './base-runtime.js';
 
 export {
   ACP_DRIVER_PLUGIN_ID,

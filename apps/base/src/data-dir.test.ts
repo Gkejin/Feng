@@ -1,6 +1,12 @@
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { AppError } from '@feng/contracts';
-import { resolveDataDirs, resolveProgramRoot } from './data-dir';
+import {
+  isStandaloneLaunch,
+  resolveDataDirs,
+  resolveProgramRoot,
+  runtimeAddressPath,
+} from './data-dir';
 
 describe('resolveDataDirs', () => {
   it('取 --data-dir 后面的值作为数据根目录', () => {
@@ -51,6 +57,17 @@ describe('resolveDataDirs', () => {
     } catch (error: unknown) {
       expect((error as AppError).code).toBe('data-dir-missing');
     }
+  });
+});
+
+describe('独立启动与运行时地址文件', () => {
+  it('命令行里带了 --standalone 才算单独跑', () => {
+    expect(isStandaloneLaunch(['node', 'main.js', '--standalone'])).toBe(true);
+    expect(isStandaloneLaunch(['node', 'main.js', '--data-dir', 'D:\\数据'])).toBe(false);
+  });
+
+  it('地址文件按数据文件夹隔离，放在「运行」下面', () => {
+    expect(runtimeAddressPath('D:\\数据')).toBe(join('D:\\数据', '运行', '基座地址.json'));
   });
 });
 

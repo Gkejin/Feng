@@ -1,4 +1,11 @@
-import { HANDSHAKE_MESSAGE_TYPE, type HandshakeMessage, type StartMode } from '@feng/contracts';
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import {
+  HANDSHAKE_MESSAGE_TYPE,
+  type BaseRuntimeAddress,
+  type HandshakeMessage,
+  type StartMode,
+} from '@feng/contracts';
 import { BASE_VERSION } from './version';
 
 export interface HandshakeExtras {
@@ -28,6 +35,37 @@ export function buildHandshakeMessage(
     startModeReason: extras?.startModeReason ?? '',
     lastGoodAt: extras?.lastGoodAt ?? '',
   };
+}
+
+/** 运行时地址：单独跑的基座没有 parentPort，端口和令牌只在这份文件里。 */
+export function buildRuntimeAddress(port: number, token: string): BaseRuntimeAddress {
+  return {
+    port,
+    token,
+    pid: process.pid,
+    version: BASE_VERSION,
+    startedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * 先写同目录临时文件再改名：读的一方要么读到完整一份，要么读不到，不会读到写了一半的 JSON。
+ * 文件里有令牌，只给自己可读。
+ */
+export function writeRuntimeAddress(file: string, address: BaseRuntimeAddress): void {
+  mkdirSync(dirname(file), { recursive: true });
+  const temp = `${file}.${String(process.pid)}.tmp`;
+  writeFileSync(temp, `${JSON.stringify(address, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+  renameSync(temp, file);
+}
+
+/** 退出时删掉地址文件；删不掉（盘只读、已经被删）也不能挡住关停。 */
+export function removeRuntimeAddress(file: string): void {
+  try {
+    rmSync(file, { force: true });
+  } catch {
+    // 关停路径上删不掉只能算了，下次启动会覆盖。
+  }
 }
 
 interface ParentPortLike {

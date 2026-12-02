@@ -66,11 +66,21 @@ import {
 } from './kernel/loader';
 import { createUtilityProcessHost } from './kernel/host/utility-process-host';
 import { createKernelServices } from './kernel/services';
-import { resolveDataDirs, resolveProgramRoot } from './data-dir';
+import {
+  isStandaloneLaunch,
+  resolveDataDirs,
+  resolveProgramRoot,
+  runtimeAddressPath,
+} from './data-dir';
 import { withExternalPaths } from './settings-external-paths';
 import { reportStoreFault } from './store-fault';
 import { createRateLimiter } from './rate-limit';
-import { sendHandshake } from './handshake';
+import {
+  buildRuntimeAddress,
+  removeRuntimeAddress,
+  sendHandshake,
+  writeRuntimeAddress,
+} from './handshake';
 import {
   TEST_CRASH_EXIT_CODE,
   lastGoodConfigPath,
@@ -481,6 +491,20 @@ async function main(): Promise<void> {
     'base:startup',
     `基座启动用时 ${String(Math.round(performance.now() - bootStartedAt))}ms：${laps.join('，')}；装得最慢的插件：${slowest}`,
   );
+  // 端口和令牌先落进按数据文件夹隔离的运行时文件：单独跑（后台服务）时没有窗口壳收握手，
+  // 别的进程照这份文件就能找到基座；有 parentPort 时也照写一份，命令行和调试工具不用等壳转交。
+  const runtimeAddressFile = runtimeAddressPath(dirs.root);
+  writeRuntimeAddress(runtimeAddressFile, buildRuntimeAddress(started.port, token));
+  // 不管怎么退（关停、崩了、测试造崩）都删掉，免得下一个进程读到已经连不上的死地址。
+  process.once('exit', () => {
+    removeRuntimeAddress(runtimeAddressFile);
+  });
+  if (isStandaloneLaunch(process.argv)) {
+    log.warn(
+      'base:standalone',
+      `基座单独启动：端口 ${String(started.port)}，地址写在 ${runtimeAddressFile}`,
+    );
+  }
   // 握手把档位和跳过清单一起报给壳，界面才知道这次是不是退到了更小的插件组。
   sendHandshake(started.port, token, {
     startMode,

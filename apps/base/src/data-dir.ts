@@ -1,10 +1,29 @@
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { AppError } from '@feng/contracts';
 
 const DATA_DIR_FLAG = '--data-dir';
 const SETTINGS_DIR_FLAG = '--settings-dir';
 const PLUGIN_DATA_DIR_FLAG = '--plugin-data-dir';
 const PROGRAM_ROOT_FLAG = '--program-root';
+const STANDALONE_FLAG = '--standalone';
+
+/** 运行时文件所在的子目录；放在数据根目录下，按数据文件夹隔离。 */
+export const RUNTIME_DIR_NAME = '运行';
+/** 基座地址文件名：别的进程照它找到这一趟起的基座。 */
+export const RUNTIME_ADDRESS_FILE_NAME = '基座地址.json';
+
+/**
+ * 独立启动：没有窗口壳经 parentPort 收握手，基座自己起服务、把端口和令牌写进运行时文件。
+ * 只在命令行里认这个开关，值不跟在后面。
+ */
+export function isStandaloneLaunch(argv: readonly string[]): boolean {
+  return argv.includes(STANDALONE_FLAG);
+}
+
+/** 运行时地址文件：数据文件夹/运行/基座地址.json。 */
+export function runtimeAddressPath(dataRoot: string): string {
+  return join(dataRoot, RUNTIME_DIR_NAME, RUNTIME_ADDRESS_FILE_NAME);
+}
 
 /** 数据目录由窗口壳算好后随启动参数传进来：基座在 utilityProcess 里拿不到 app.getPath。 */
 export interface BaseDataDirs {

@@ -1,10 +1,25 @@
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { buildHandshakeMessage, sendHandshake } from './handshake';
+import {
+  buildHandshakeMessage,
+  buildRuntimeAddress,
+  removeRuntimeAddress,
+  sendHandshake,
+  writeRuntimeAddress,
+} from './handshake';
 import { BASE_VERSION } from './version';
+
+let dir = '';
 
 afterEach(() => {
   vi.restoreAllMocks();
   Reflect.deleteProperty(process, 'parentPort');
+  if (dir !== '') {
+    rmSync(dir, { recursive: true, force: true });
+    dir = '';
+  }
 });
 
 describe('握手消息', () => {
@@ -32,5 +47,38 @@ describe('握手消息', () => {
     sendHandshake(52134, 'abc123');
     expect(write).not.toHaveBeenCalled();
     expect(post).toHaveBeenCalledWith(buildHandshakeMessage(52134, 'abc123'));
+  });
+});
+
+describe('运行时地址文件', () => {
+  it('带端口、令牌、进程号、版本和起来的时间', () => {
+    const address = buildRuntimeAddress(52134, 'abc123');
+    expect(address.port).toBe(52134);
+    expect(address.token).toBe('abc123');
+    expect(address.pid).toBe(process.pid);
+    expect(address.version).toBe(BASE_VERSION);
+    expect(Number.isNaN(Date.parse(address.startedAt))).toBe(false);
+  });
+
+  it('目录没有就建，先写临时文件再改名，读到的是一整份 JSON', () => {
+    dir = mkdtempSync(join(tmpdir(), 'runtime-address-'));
+    const file = join(dir, '运行', '基座地址.json');
+    const address = buildRuntimeAddress(52134, 'abc123');
+    writeRuntimeAddress(file, address);
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(address);
+    // 临时文件改完名就不留在目录里。
+    expect(readdirSync(join(dir, '运行'))).toEqual(['基座地址.json']);
+    // 再写一次覆盖旧的（改名时目标已存在），换的是端口。
+    writeRuntimeAddress(file, buildRuntimeAddress(52135, 'def456'));
+    expect((JSON.parse(readFileSync(file, 'utf8')) as { port: number }).port).toBe(52135);
+  });
+
+  it('删掉地址文件，重复删也不报错', () => {
+    dir = mkdtempSync(join(tmpdir(), 'runtime-address-remove-'));
+    const file = join(dir, '运行', '基座地址.json');
+    writeRuntimeAddress(file, buildRuntimeAddress(52134, 'abc123'));
+    removeRuntimeAddress(file);
+    expect(() => readFileSync(file, 'utf8')).toThrow();
+    expect(() => removeRuntimeAddress(file)).not.toThrow();
   });
 });
