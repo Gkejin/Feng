@@ -270,7 +270,9 @@ async function run(request: HostAskRequest, deps: HostBridgeDeps): Promise<unkno
   }
   if (request.op === 'canvasExportFolder') {
     if (deps.canvasExport === undefined) throw new Error('画布导出能力还没接上');
-    return deps.canvasExport({ files: (Array.isArray(args['files']) ? args['files'] : []) as CanvasExportArgs['files'] });
+    return deps.canvasExport({
+      files: (Array.isArray(args['files']) ? args['files'] : []) as CanvasExportArgs['files'],
+    });
   }
   if (request.op === 'taskHandoffFolder') {
     return taskHandoffHostOf(deps).folder(request.pluginId, {

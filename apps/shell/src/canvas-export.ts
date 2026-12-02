@@ -21,9 +21,28 @@ const EXPORT_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp']);
 
 /** 和 store.mjs 的 WINDOWS_RESERVED 同一份。 */
 const WINDOWS_RESERVED = new Set([
-  'CON', 'PRN', 'AUX', 'NUL',
-  'COM1', 'COM2', 'COM3', 'COM4', 'COM5', 'COM6', 'COM7', 'COM8', 'COM9',
-  'LPT1', 'LPT2', 'LPT3', 'LPT4', 'LPT5', 'LPT6', 'LPT7', 'LPT8', 'LPT9',
+  'CON',
+  'PRN',
+  'AUX',
+  'NUL',
+  'COM1',
+  'COM2',
+  'COM3',
+  'COM4',
+  'COM5',
+  'COM6',
+  'COM7',
+  'COM8',
+  'COM9',
+  'LPT1',
+  'LPT2',
+  'LPT3',
+  'LPT4',
+  'LPT5',
+  'LPT6',
+  'LPT7',
+  'LPT8',
+  'LPT9',
 ]);
 
 /** 文件名不合法时给原因，合法回 null。只认 文件名.png/.jpg/.jpeg/.webp。 */
@@ -98,9 +117,10 @@ async function uniqueName(fs: CanvasExportFs, dir: string, name: string): Promis
   while (await fs.exists(join(dir, candidate))) {
     sequence += 1;
     const dot = name.lastIndexOf('.');
-    candidate = dot > 0
-      ? name.slice(0, dot) + ' (' + sequence + ')' + name.slice(dot)
-      : name + ' (' + sequence + ')';
+    candidate =
+      dot > 0
+        ? name.slice(0, dot) + ' (' + sequence + ')' + name.slice(dot)
+        : name + ' (' + sequence + ')';
   }
   return candidate;
 }

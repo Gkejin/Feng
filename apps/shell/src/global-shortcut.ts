@@ -20,7 +20,10 @@ let lastStatus: ShortcutStatus | null = null;
 /** 当前已注册的键，改键时先注销它；还没注册过是 null。 */
 let currentAccelerator: string | null = null;
 /** 启动时记下取窗/建窗能力，改键沿用同一套推送通道。 */
-let currentHost: ShortcutWindowHost = { getWindow: () => null, ensureWindow: async () => null };
+let currentHost: ShortcutWindowHost = {
+  getWindow: () => null,
+  ensureWindow: () => Promise.resolve(null),
+};
 
 export function lastShortcutStatus(): ShortcutStatus | null {
   return lastStatus;
@@ -43,11 +46,7 @@ export interface ShortcutWindowHost {
 }
 
 /** 把注册结果推给主窗；窗口还没加载好或已销毁就跳过，照发 focus-composer 的方式走。 */
-function pushShortcutStatus(
-  host: ShortcutWindowHost,
-  accelerator: string,
-  ok: boolean,
-): void {
+function pushShortcutStatus(host: ShortcutWindowHost, accelerator: string, ok: boolean): void {
   const status: ShortcutStatus = { accelerator, ok };
   // 先记下来：窗口还没加载好时推送发不出去，界面稍后自己来取。
   lastStatus = status;
@@ -95,10 +94,7 @@ function register(host: ShortcutWindowHost, accelerator: string): boolean {
 }
 
 /** 启动时按设置里的键注册快捷键；返回是否注册成功。 */
-export function installGlobalShortcut(
-  host: ShortcutWindowHost,
-  accelerator: string,
-): boolean {
+export function installGlobalShortcut(host: ShortcutWindowHost, accelerator: string): boolean {
   currentHost = host;
   const ok = register(host, accelerator);
   if (ok) {

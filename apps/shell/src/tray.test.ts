@@ -7,7 +7,6 @@ import {
   quitScopeOf,
   TRAY_HIDE_NOTICE_MESSAGE,
   TRAY_HIDE_NOTICE_SETTING_KEY,
-  type ShellQuitTrigger,
   type TrayHandlers,
 } from './tray';
 

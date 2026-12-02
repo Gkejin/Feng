@@ -112,11 +112,7 @@ export interface CanvasImportHost {
 }
 
 /** 撞名就在扩展名前加 -1、-2……；不覆盖已有文件。 */
-async function uniqueName(
-  fs: CanvasImportFs,
-  dir: string,
-  name: string,
-): Promise<string> {
+async function uniqueName(fs: CanvasImportFs, dir: string, name: string): Promise<string> {
   let candidate = name;
   let sequence = 0;
   while (await fs.exists(join(dir, candidate))) {
@@ -144,9 +140,7 @@ export function createCanvasImportHost(deps: CanvasImportHostDeps): CanvasImport
 
       const picked = await dialog.showOpenDialog({
         title: '选图片放进画布',
-        filters: [
-          { name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'] },
-        ],
+        filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'] }],
         properties: ['openFile', 'multiSelections'],
       });
       if (picked.canceled) return { canceled: true };
@@ -198,8 +192,10 @@ export function createCanvasImportHost(deps: CanvasImportHostDeps): CanvasImport
         }
         const dimensions =
           size !== undefined &&
-          Number.isInteger(size.width) && size.width > 0 &&
-          Number.isInteger(size.height) && size.height > 0
+          Number.isInteger(size.width) &&
+          size.width > 0 &&
+          Number.isInteger(size.height) &&
+          size.height > 0
             ? { width: size.width, height: size.height }
             : undefined;
         files.push({

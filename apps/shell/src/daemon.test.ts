@@ -1,4 +1,5 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { spawn } from 'node:child_process';
+import { type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -244,15 +245,13 @@ describe('waitForDetachedBaseAddress', () => {
       version: TEST_APP_VERSION,
       programRoot: '',
     };
-    const found = await waitForDetachedBaseAddress('C:\data', {
+    const found = await waitForDetachedBaseAddress('C:data', {
       expected: { version: TEST_APP_VERSION },
       match: () => {
         matchCount += 1;
-        return matchCount < 3
-          ? { kind: 'none' }
-          : { kind: 'usable', address };
+        return matchCount < 3 ? { kind: 'none' } : { kind: 'usable', address };
       },
-      wait: async () => undefined,
+      wait: () => Promise.resolve(),
     });
     expect(found).toBe(address);
     expect(matchCount).toBe(3);
@@ -260,7 +259,7 @@ describe('waitForDetachedBaseAddress', () => {
 
   it('等不到地址文件就报错', async () => {
     await expect(
-      waitForDetachedBaseAddress('C:\data', {
+      waitForDetachedBaseAddress('C:data', {
         timeoutMs: 0,
         match: () => ({ kind: 'none' }),
       }),
@@ -327,7 +326,7 @@ describe('startBase', () => {
     });
 
     expect(seen).toHaveLength(1);
-    expect((seen[0]?.env ?? {})[APP_VERSION_ENV_KEY]).toBe(TEST_APP_VERSION);
+    expect(seen[0]?.env?.[APP_VERSION_ENV_KEY]).toBe(TEST_APP_VERSION);
   });
 
   it('用假 utility 子进程验证握手消费，不真起进程', () => {
@@ -844,19 +843,25 @@ describe('窗口自己起后台（脱离窗口）', () => {
     const { root, dirs } = tempDirs();
     try {
       const fake = createFakeDetachedChild(7401);
-      const seen: { file: string; args: readonly string[]; options: Parameters<typeof spawn>[2] }[] = [];
-      const spawnBase = vi.fn((file: string, args: readonly string[], options: Parameters<typeof spawn>[2]) => {
-        seen.push({ file, args, options });
-        writeAddress(dirs.cache, {
-          pid: fake.pid,
-          port: 52135,
-          token: 'detached-token',
-          version: TEST_APP_VERSION,
-          startedAt: '2026-01-01T00:00:00.000Z',
-          programRoot: 'e:/风',
-        });
-        return fake.child;
-      });
+      const seen: {
+        file: string;
+        args: readonly string[];
+        options: Parameters<typeof spawn>[2];
+      }[] = [];
+      const spawnBase = vi.fn(
+        (file: string, args: readonly string[], options: Parameters<typeof spawn>[2]) => {
+          seen.push({ file, args, options });
+          writeAddress(dirs.cache, {
+            pid: fake.pid,
+            port: 52135,
+            token: 'detached-token',
+            version: TEST_APP_VERSION,
+            startedAt: '2026-01-01T00:00:00.000Z',
+            programRoot: 'e:/风',
+          });
+          return fake.child;
+        },
+      );
       const handshakes: unknown[] = [];
       const daemon = startSupervisedBase(
         '/repo/apps/shell/dist',

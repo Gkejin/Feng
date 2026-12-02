@@ -375,11 +375,13 @@ describe('点更新前请后台收手', () => {
       // 数据文件夹跟着便携根目录走：这次不带 --数据目录，地址文件就在根目录的「数据」里。
       argv: ['风.exe'],
       onState: (state) => messages.push(state.message),
-      fetchImpl: ((input: string | URL | Request, init?: RequestInit) => {
+      fetchImpl: (input: string | URL | Request, init?: RequestInit) => {
         const headers = (init?.headers ?? {}) as Record<string, string>;
-        order.push(`prepare ${init?.method ?? ''} ${urlOf(input)} ${headers['x-assistant-token'] ?? ''}`);
+        order.push(
+          `prepare ${init?.method ?? ''} ${urlOf(input)} ${headers['x-assistant-token'] ?? ''}`,
+        );
         return Promise.resolve(new Response('{"sessions":0}', { status: 200 }));
-      }) as unknown as typeof fetch,
+      },
       spawnImpl: ((file: string, args: readonly string[]) => {
         order.push(`launcher ${file} ${args.join(' ')}`);
         return { unref: () => undefined };
@@ -410,10 +412,10 @@ describe('点更新前请后台收手', () => {
     const asked: string[] = [];
     const { update, spawned } = service(root, publish, {
       argv: ['风.exe'],
-      fetchImpl: ((input: string | URL | Request) => {
+      fetchImpl: (input: string | URL | Request) => {
         asked.push(urlOf(input));
         return Promise.resolve(new Response('{}', { status: 200 }));
-      }) as unknown as typeof fetch,
+      },
     });
     await update.check(false);
     expect((await update.apply()).phase).toBe('applying');

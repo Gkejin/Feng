@@ -170,7 +170,11 @@ export function matchRunningBase(
   if (address === null || !isBaseProcessAlive(address.pid)) {
     return { kind: 'none' };
   }
-  if (expected.version !== undefined && expected.version !== '' && address.version !== expected.version) {
+  if (
+    expected.version !== undefined &&
+    expected.version !== '' &&
+    address.version !== expected.version
+  ) {
     return { kind: 'stale', address };
   }
   const expectedRoot = expected.programRoot;
@@ -614,7 +618,7 @@ export function startSupervisedBase(
     const daemon = startBase(
       shellDir,
       dirs,
-      forkBase!,
+      forkBase,
       handleHandshake,
       allowSourceClientFallback,
       tracker.getMode(),
@@ -631,7 +635,9 @@ export function startSupervisedBase(
     const plan = buildStandaloneBaseSpawnPlan(shellDir, dirs, {
       allowSourceClientFallback,
       startMode: tracker.getMode(),
-      ...(options.hooks?.programRoot === undefined ? {} : { programRoot: options.hooks.programRoot }),
+      ...(options.hooks?.programRoot === undefined
+        ? {}
+        : { programRoot: options.hooks.programRoot }),
     });
     let child: ChildProcess;
     try {
@@ -643,14 +649,18 @@ export function startSupervisedBase(
     }
     const expected: RunningBaseExpectation = {
       version: appVersion(),
-      ...(options.hooks?.programRoot === undefined ? {} : { programRoot: options.hooks.programRoot }),
+      ...(options.hooks?.programRoot === undefined
+        ? {}
+        : { programRoot: options.hooks.programRoot }),
     };
     const waitAddress =
       options.waitForAddress ??
       ((dataRoot: string, expectation: RunningBaseExpectation) =>
         waitForDetachedBaseAddress(dataRoot, {
           expected: expectation,
-          ...(options.addressTimeoutMs === undefined ? {} : { timeoutMs: options.addressTimeoutMs }),
+          ...(options.addressTimeoutMs === undefined
+            ? {}
+            : { timeoutMs: options.addressTimeoutMs }),
           ...(options.addressPollMs === undefined ? {} : { pollMs: options.addressPollMs }),
         }));
     void waitAddress(dirs.cache, expected).then(

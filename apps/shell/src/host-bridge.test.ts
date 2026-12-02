@@ -483,5 +483,4 @@ describe('任务资料包四项代办经 host/request', () => {
     await handleHostRequest(request('canvasExportFolder', { files: [] }), d.base);
     expect(String(d.replies[0]?.payload['error'])).toContain('画布导出');
   });
-
 });

@@ -84,7 +84,10 @@ export interface TaskHandoffHostDeps {
 }
 
 export interface TaskHandoffHost {
-  folder(pluginId: string, args: TaskHandoffFolderArgs): Promise<TaskHandoffFolderResult | TaskHandoffCanceled>;
+  folder(
+    pluginId: string,
+    args: TaskHandoffFolderArgs,
+  ): Promise<TaskHandoffFolderResult | TaskHandoffCanceled>;
   write(pluginId: string, args: TaskHandoffWriteArgs): Promise<TaskHandoffWriteResult>;
   session(args: TaskHandoffSessionArgs): Promise<TaskHandoffSessionResult>;
   deliveryFile(args: TaskDeliveryFileArgs): Promise<TaskDeliveryFileResult>;
@@ -116,7 +119,9 @@ async function assertWritableInside(
   if (!inside(root, target)) throw new Error('目标路径不在选中的文件夹里，不允许写');
   const parent = dirname(target);
   let current = root;
-  const segments = relative(root, parent).split(sep).filter((part) => part !== '');
+  const segments = relative(root, parent)
+    .split(sep)
+    .filter((part) => part !== '');
   for (const segment of segments) {
     current = join(current, segment);
     let stat: { isSymbolicLink(): boolean } | null = null;
@@ -190,7 +195,9 @@ export function createTaskHandoffHost(deps: TaskHandoffHostDeps): TaskHandoffHos
     if (!isRecord(raw)) throw new Error('资料包文档格式不对');
     const documents: Record<string, string> = {};
     for (const [name, content] of Object.entries(raw)) {
-      if (!TASK_HANDOFF_DOCUMENT_NAMES.includes(name as (typeof TASK_HANDOFF_DOCUMENT_NAMES)[number])) {
+      if (
+        !TASK_HANDOFF_DOCUMENT_NAMES.includes(name as (typeof TASK_HANDOFF_DOCUMENT_NAMES)[number])
+      ) {
         throw new Error(`资料包不认识这份文档：${name}`);
       }
       if (typeof content !== 'string') throw new Error(`文档 ${name} 不是文本`);
@@ -206,7 +213,11 @@ export function createTaskHandoffHost(deps: TaskHandoffHostDeps): TaskHandoffHos
     if (!Array.isArray(raw)) throw new Error('交付文件列表格式不对');
     if (raw.length > 1000) throw new Error('交付文件太多，一次最多拷 1000 个');
     return raw.map((item: unknown): TaskHandoffFileRef => {
-      if (!isRecord(item) || typeof item['taskId'] !== 'string' || typeof item['relative'] !== 'string') {
+      if (
+        !isRecord(item) ||
+        typeof item['taskId'] !== 'string' ||
+        typeof item['relative'] !== 'string'
+      ) {
         throw new Error('交付文件项格式不对');
       }
       const path = safeRelativePath(item['relative']);
@@ -219,7 +230,10 @@ export function createTaskHandoffHost(deps: TaskHandoffHostDeps): TaskHandoffHos
     async folder(pluginId, args) {
       if (deps.dialog === undefined) throw new Error('外壳还没接上选文件夹');
       const picked = await deps.dialog.showOpenDialog({
-        title: typeof args?.title === 'string' && args.title.trim() !== '' ? args.title : '任务资料包存到哪个文件夹',
+        title:
+          typeof args?.title === 'string' && args.title.trim() !== ''
+            ? args.title
+            : '任务资料包存到哪个文件夹',
         properties: ['openDirectory', 'createDirectory'],
       });
       const chosen = picked.filePaths[0];
@@ -270,9 +284,8 @@ export function createTaskHandoffHost(deps: TaskHandoffHostDeps): TaskHandoffHos
         return { run: null };
       }
       const task = await deps.taskSnapshot(taskId).catch(() => null);
-      const sessionId = isRecord(task) && typeof task['lastSessionId'] === 'string'
-        ? task['lastSessionId']
-        : '';
+      const sessionId =
+        isRecord(task) && typeof task['lastSessionId'] === 'string' ? task['lastSessionId'] : '';
       if (sessionId === '') return { run: null };
       const run = await withSessionTimeout(
         Promise.resolve().then(() => deps.renderRunState?.(sessionId) ?? null),
