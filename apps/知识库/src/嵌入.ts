@@ -1,10 +1,21 @@
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { 索引行, 筛选条件 } from './sqlite.ts';
-import { 按块标识取行, 查询向量邻居, 搜索块, 向量维度 } from './sqlite.ts';
+import {
+  按块标识取行,
+  查询向量邻居,
+  清除当前向量规格,
+  登记当前向量规格,
+  默认向量维度,
+  搜索块,
+} from './sqlite.ts';
 
-// vec0 表按这个维度建，模型换了维度就得重建向量表；这里对外仍旧从嵌入模块取。
-export { 向量维度 };
+export { 默认向量维度, 清除当前向量规格 };
+
+// 加载模型时探到实际维度后登记，开库时就能按它建或重建 vec0 表。
+export function 登记嵌入模型(模型名: string, 维度: number): void {
+  登记当前向量规格(模型名, 维度);
+}
 
 // 官方 BAAI 仓库没有 ONNX，用转好 ONNX 的同权重版本；换模型改范围配置里的「嵌入模型」后重建向量。
 export const 默认嵌入模型名 = 'Xenova/bge-small-zh-v1.5';
@@ -38,6 +49,11 @@ export async function 加载嵌入函数(
       文本: string,
       参数: { pooling: string; normalize: boolean },
     ) => Promise<{ data: Float32Array }>;
+    // 首次嵌入先探一次维度：加载模型本来就要做，多一次短串推理，换模型开库就能按新维度建表。
+    const 探测 = await 提取器('维度', { pooling: 'cls', normalize: true });
+    const 维度 = 探测.data.length;
+    if (!Number.isInteger(维度) || 维度 <= 0) return undefined;
+    登记嵌入模型(模型名, 维度);
     return async (文本, 调用选项) => {
       const 输入 = 调用选项?.是查询 === true ? 查询前缀 + 文本 : 文本;
       const 输出 = await 提取器(输入, { pooling: 'cls', normalize: true });
@@ -164,15 +180,11 @@ export type 混合命中 = 索引行 & { mode: string };
 
 // 字面 FTS5 与向量 KNN 各取候选（默认 40 条）后按 RRF 合并。
 // 模型不可用、查询向量算不出或向量表没建时，退回只按字面找，结果非空并标 mode。
-export async function 搜索混合(
-  db: DatabaseSync,
-  选项: 混合搜索选项,
-): Promise<混合命中[]> {
+export async function 搜索混合(db: DatabaseSync, 选项: 混合搜索选项): Promise<混合命中[]> {
   const 候选数 = 选项.候选数 ?? 40;
   const 上限 = 选项.上限 ?? 20;
   const 字面 = 搜索块(db, 选项.查询词, 候选数, 选项.筛选);
-  const 只字面 = (): 混合命中[] =>
-    字面.slice(0, 上限).map((行) => ({ ...行, mode: 只按字面找 }));
+  const 只字面 = (): 混合命中[] => 字面.slice(0, 上限).map((行) => ({ ...行, mode: 只按字面找 }));
   if (选项.嵌入函数 === undefined) return 只字面();
   let 查询向量: number[] | Float32Array | undefined;
   try {

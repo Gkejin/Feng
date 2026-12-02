@@ -1,16 +1,28 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { 取向量扩展路径 } from './嵌入.ts';
 import {
   打开索引数据库,
   查询关键词,
   写入块索引,
+  写入索引状态,
+  读取索引状态,
+  清除当前向量规格,
+  登记当前向量规格,
   搜索块,
   统计块数,
   统计文件数,
+  向量模型状态键,
+  向量维度状态键,
 } from './sqlite.ts';
 import type { 索引行 } from './sqlite.ts';
+
+const 扩展路径 = await 取向量扩展路径();
+afterEach(() => {
+  清除当前向量规格();
+});
 
 function 写块(db: ReturnType<typeof 打开索引数据库>['db'], 覆盖: Partial<索引行> = {}): void {
   写入块索引(db, {
@@ -148,9 +160,24 @@ describe('SQLite FTS5 trigram', () => {
   it('作废和归档路径的块排在正常结果后面', () => {
     const { db } = 打开索引数据库(':memory:');
     try {
-      写块(db, { 块标识: '正常', 文件路径: '数据/我的/a.md', 标题: '额度上限', 内容: '额度上限说明' });
-      写块(db, { 块标识: '归档', 文件路径: '数据/归档/b.md', 标题: '额度上限', 内容: '额度上限说明' });
-      写块(db, { 块标识: '作废', 文件路径: '数据/我的/c.md', 标题: '额度上限（作废）', 内容: '额度上限说明' });
+      写块(db, {
+        块标识: '正常',
+        文件路径: '数据/我的/a.md',
+        标题: '额度上限',
+        内容: '额度上限说明',
+      });
+      写块(db, {
+        块标识: '归档',
+        文件路径: '数据/归档/b.md',
+        标题: '额度上限',
+        内容: '额度上限说明',
+      });
+      写块(db, {
+        块标识: '作废',
+        文件路径: '数据/我的/c.md',
+        标题: '额度上限（作废）',
+        内容: '额度上限说明',
+      });
       const 命中 = 搜索块(db, '额度', 20);
       expect(命中.map((行) => 行.块标识)).toEqual(['正常', '归档', '作废']);
     } finally {
@@ -182,7 +209,10 @@ describe('SQLite FTS5 trigram', () => {
       {
         const { db } = 打开索引数据库(数据库路径);
         try {
-          const 列 = db.prepare('PRAGMA table_info(块)').all().map((行) => String(行['name']));
+          const 列 = db
+            .prepare('PRAGMA table_info(块)')
+            .all()
+            .map((行) => String(行['name']));
           expect(列).toContain('相对目录');
           expect(列).toContain('标题路径文本');
           expect(列).toContain('标签');
@@ -191,6 +221,53 @@ describe('SQLite FTS5 trigram', () => {
         } finally {
           db.close();
         }
+      }
+    } finally {
+      rmSync(目录, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(扩展路径 === undefined)('模型名或维度变化时开库重建 vec0 表，维度不变时不重建', () => {
+    const 目录 = mkdtempSync(join(tmpdir(), 'pa-sqlite-vec-'));
+    try {
+      const 数据库路径 = join(目录, 'index.sqlite');
+      登记当前向量规格('模型甲', 512);
+      {
+        const { db } = 打开索引数据库(数据库路径, 扩展路径);
+        写入索引状态(db, 向量模型状态键, '模型甲');
+        db.close();
+      }
+      {
+        const { db, 建表结果 } = 打开索引数据库(数据库路径, 扩展路径);
+        expect(建表结果.向量表已重建).toBe(false);
+        db.close();
+      }
+
+      登记当前向量规格('模型甲', 384);
+      {
+        const { db, 建表结果 } = 打开索引数据库(数据库路径, 扩展路径);
+        expect(建表结果.向量表已重建).toBe(true);
+        const 行 = db
+          .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = '块向量'")
+          .get();
+        expect(String(行?.['sql'] ?? '')).toContain('FLOAT[384]');
+        expect(读取索引状态(db, 向量维度状态键)).toBe('384');
+        expect(读取索引状态(db, 向量模型状态键)).toBe('模型甲（待重建）');
+        写入索引状态(db, 向量模型状态键, '模型甲');
+        expect(读取索引状态(db, 向量模型状态键)).toBe('模型甲');
+        db.close();
+      }
+      {
+        const { db, 建表结果 } = 打开索引数据库(数据库路径, 扩展路径);
+        expect(建表结果.向量表已重建).toBe(false);
+        db.close();
+      }
+
+      登记当前向量规格('模型乙', 384);
+      {
+        const { db, 建表结果 } = 打开索引数据库(数据库路径, 扩展路径);
+        expect(建表结果.向量表已重建).toBe(true);
+        db.close();
       }
     } finally {
       rmSync(目录, { recursive: true, force: true });

@@ -32,14 +32,39 @@ export interface 筛选条件 {
 
 export interface 建表结果 {
   扩展已加载: boolean;
+  向量表已重建: boolean;
 }
 
 // vec0 表的列名走英文：扩展按列名认主键列和向量列。块标识和 FTS5 的块一一对应，
 // 段标识是「块标识#段序号」，一个块可能切出多段向量。
-export const 向量维度 = 512;
+// 建表维度只从当前嵌入模型取；这个值仅作老库没有维度元数据时的兜底，不再写死到建表语句。
+export const 默认向量维度 = 512;
 export const 向量表名 = '块向量';
 export const 向量段表名 = '向量段';
 export const 向量模型状态键 = '嵌入模型';
+export const 向量维度状态键 = '向量维度';
+export const 向量重建标记键 = '向量待重建';
+
+export interface 当前向量规格 {
+  模型名: string;
+  维度: number;
+}
+
+// 模型实际输出维度在加载或首次嵌入时登记，开库时据此决定要不要重建 vec0 表。
+let 当前向量规格: 当前向量规格 | undefined;
+
+export function 登记当前向量规格(模型名: string, 维度: number): void {
+  if (!Number.isInteger(维度) || 维度 <= 0) throw new Error('向量维度要是正整数');
+  当前向量规格 = { 模型名, 维度 };
+}
+
+export function 取当前向量规格(): 当前向量规格 | undefined {
+  return 当前向量规格;
+}
+
+export function 清除当前向量规格(): void {
+  当前向量规格 = undefined;
+}
 
 const 新列 = ['相对目录', '标题路径文本', '标签'];
 
@@ -167,21 +192,83 @@ export function 打开索引数据库(
   const 扩展已加载 = 安装扩展(db, vec扩展路径);
   db.exec(建表语句);
   确保新列(db);
-  if (扩展已加载) 建向量表(db);
-  return { db, 建表结果: { 扩展已加载 } };
+  const 向量表已重建 = 扩展已加载 ? 同步向量表(db) : false;
+  return { db, 建表结果: { 扩展已加载, 向量表已重建 } };
 }
 
 function 表存在(db: DatabaseSync, 名称: string): boolean {
   return db.prepare('SELECT name FROM sqlite_master WHERE name = ?').get(名称) !== undefined;
 }
 
+function 原始读取索引状态(db: DatabaseSync, 键: string): string | undefined {
+  const 行 = db.prepare('SELECT 值 FROM 索引状态 WHERE 键 = ?').get(键);
+  return 行 === undefined ? undefined : String(行['值']);
+}
+
+function 原始写入索引状态(db: DatabaseSync, 键: string, 值: string): void {
+  db.prepare(
+    'INSERT INTO 索引状态(键, 值) VALUES (?, ?) ON CONFLICT(键) DO UPDATE SET 值 = excluded.值',
+  ).run(键, 值);
+}
+
+function 校验维度(维度: number): number {
+  if (!Number.isInteger(维度) || 维度 <= 0) throw new Error('向量维度要是正整数');
+  return 维度;
+}
+
+// 老库没有维度元数据时，从 vec0 建表语句里认出 FLOAT[n]，平滑接管旧索引。
+function 读取已记录向量维度(db: DatabaseSync): number | undefined {
+  const 值 = 原始读取索引状态(db, 向量维度状态键);
+  if (值 !== undefined) {
+    const 维度 = Number(值);
+    if (Number.isInteger(维度) && 维度 > 0) return 维度;
+  }
+  const 行 = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
+    .get(向量表名);
+  if (行 === undefined) return undefined;
+  const 匹配 = /embedding\s+FLOAT\[(\d+)\]/iu.exec(String(行['sql'] ?? ''));
+  if (匹配 === null) return undefined;
+  const 维度 = Number(匹配[1]);
+  return Number.isInteger(维度) && 维度 > 0 ? 维度 : undefined;
+}
+
+// 开库时比对元数据里的模型名和维度：任一不同就重建 vec0 表，并标记全部段要重算。
+// 标记沿用「换模型」那条路，索引那边不用改也能把全部块重新算一遍。
+function 同步向量表(db: DatabaseSync): boolean {
+  const 当前 = 当前向量规格;
+  const 旧维度 = 读取已记录向量维度(db);
+  const 旧模型 = 原始读取索引状态(db, 向量模型状态键);
+  const 有表 = 表存在(db, 向量表名);
+  const 需重建 =
+    当前 !== undefined &&
+    (!有表 ||
+      旧维度 === undefined ||
+      旧模型 === undefined ||
+      旧维度 !== 当前.维度 ||
+      旧模型 !== 当前.模型名);
+  if (需重建 && 当前 !== undefined) {
+    db.exec('DROP TABLE IF EXISTS ' + 向量表名);
+    db.exec('DROP TABLE IF EXISTS ' + 向量段表名);
+    原始写入索引状态(db, 向量模型状态键, 当前.模型名);
+    原始写入索引状态(db, 向量维度状态键, String(当前.维度));
+    原始写入索引状态(db, 向量重建标记键, '1');
+  } else if (当前 !== undefined) {
+    if (旧维度 === undefined) 原始写入索引状态(db, 向量维度状态键, String(当前.维度));
+    if (旧模型 === undefined) 原始写入索引状态(db, 向量模型状态键, 当前.模型名);
+  }
+  建向量表(db, 当前?.维度 ?? 旧维度 ?? 默认向量维度);
+  return 需重建;
+}
+
 // sqlite-vec 装好后才建 vec0 表；没装就整体降级为只按字面找，别让调用方报错。
-export function 建向量表(db: DatabaseSync): void {
+export function 建向量表(db: DatabaseSync, 维度 = 读取已记录向量维度(db) ?? 默认向量维度): void {
+  const 有效维度 = 校验维度(维度);
   db.exec(
     [
       'CREATE VIRTUAL TABLE IF NOT EXISTS ' + 向量表名 + ' USING vec0(',
       '  chunk_id TEXT PRIMARY KEY,',
-      '  embedding FLOAT[' + 向量维度 + '] distance_metric=cosine',
+      '  embedding FLOAT[' + 有效维度 + '] distance_metric=cosine',
       ');',
       'CREATE TABLE IF NOT EXISTS ' + 向量段表名 + ' (',
       '  段标识 TEXT PRIMARY KEY,',
@@ -225,14 +312,23 @@ function 转向量位(向量: number[] | Float32Array): Uint8Array {
 }
 
 export function 读取索引状态(db: DatabaseSync, 键: string): string | undefined {
-  const 行 = db.prepare('SELECT 值 FROM 索引状态 WHERE 键 = ?').get(键);
-  return 行 === undefined ? undefined : String(行['值']);
+  const 值 = 原始读取索引状态(db, 键);
+  if (
+    键 === 向量模型状态键 &&
+    值 !== undefined &&
+    原始读取索引状态(db, 向量重建标记键) !== undefined
+  ) {
+    // 让索引那边把它当成「换模型」，从而走全部重算那条路。
+    return 值 + '（待重建）';
+  }
+  return 值;
 }
 
 export function 写入索引状态(db: DatabaseSync, 键: string, 值: string): void {
-  db.prepare(
-    'INSERT INTO 索引状态(键, 值) VALUES (?, ?) ON CONFLICT(键) DO UPDATE SET 值 = excluded.值',
-  ).run(键, 值);
+  原始写入索引状态(db, 键, 值);
+  if (键 === 向量模型状态键) {
+    db.prepare('DELETE FROM 索引状态 WHERE 键 = ?').run(向量重建标记键);
+  }
 }
 
 export function 读取文件记录(
@@ -292,10 +388,7 @@ function 解析前置标签(前置: string): string[] {
     for (let 下一 = 序号 + 1; 下一 < 行表.length; 下一 += 1) {
       const 项匹配 = /^\s+-\s+(.+?)\s*$/u.exec(行表[下一] ?? '');
       if (项匹配 === null) break;
-      const 标签 = (项匹配[1] ?? '')
-        .trim()
-        .replace(/^['"]/u, '')
-        .replace(/['"]$/u, '');
+      const 标签 = (项匹配[1] ?? '').trim().replace(/^['"]/u, '').replace(/['"]$/u, '');
       if (标签 !== '') 结果.push(标签);
     }
   }
@@ -418,12 +511,7 @@ const 模糊查询字段 = [
   '起始行, 结束行, 内容, 修改时间毫秒, 修改时间, 文件大小, 相对目录, 标签, 0 AS 分值',
 ].join('\n');
 
-export function 搜索块(
-  db: DatabaseSync,
-  查询词: string,
-  上限 = 20,
-  筛选: 筛选条件 = {},
-): 索引行[] {
+export function 搜索块(db: DatabaseSync, 查询词: string, 上限 = 20, 筛选: 筛选条件 = {}): 索引行[] {
   const 词表 = 查询词.trim().split(/\s+/u).filter(Boolean);
   if (词表.length === 0) return [];
   const 用模糊 = 词表.some((词) => [...词].length < 3);
@@ -444,11 +532,7 @@ export function 搜索块(
   return 查询关键词(db, 查询词, 上限, 筛选);
 }
 
-export function 按块标识取行(
-  db: DatabaseSync,
-  标识表: string[],
-  筛选: 筛选条件 = {},
-): 索引行[] {
+export function 按块标识取行(db: DatabaseSync, 标识表: string[], 筛选: 筛选条件 = {}): 索引行[] {
   const 去重 = [...new Set(标识表)];
   if (去重.length === 0) return [];
   const 结果: 索引行[] = [];
@@ -474,6 +558,8 @@ export function 查询向量邻居(
   上限 = 40,
 ): 向量邻居[] {
   if (!表存在(db, 向量表名) || !表存在(db, 向量段表名)) return [];
+  const 表维度 = 读取已记录向量维度(db);
+  if (表维度 !== undefined && 向量.length !== 表维度) return [];
   if (!向量扩展可用(db)) return [];
   const 行表 = db
     .prepare(
@@ -531,9 +617,14 @@ export function 写入向量(
   哈希: string,
 ): void {
   const 数据 = 向量 instanceof Float32Array ? 向量 : Float32Array.from(向量);
-  if (数据.length !== 向量维度) {
+  const 表维度 = 读取已记录向量维度(db) ?? 默认向量维度;
+  if (数据.length !== 表维度) {
     throw new Error(
-      '向量维度不对：vec0 表按 ' + 向量维度 + ' 维建，拿到 ' + 数据.length + ' 维；换模型后要重建向量表',
+      '向量维度不对：vec0 表按 ' +
+        表维度 +
+        ' 维建，拿到 ' +
+        数据.length +
+        ' 维；换模型后要重建向量表',
     );
   }
   // vec0 不支持 UPDATE，改一段就先删再插。
