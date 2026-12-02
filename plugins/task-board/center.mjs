@@ -397,11 +397,16 @@ function publishAs(center, actor, input, now, allowed, proposal) {
   }
   applyFields(task, record);
   const missing = missingFields(task);
+  const container = record.container === true;
+  // 界面（用户身份）发来的只要求写标题：目标、步骤、怎么验、写范围写得粗的先进待主助手拆，
+  // 标 needsSplit、状态照常待领，但派活程序不自动派它，等主助手补全。
+  const rough = str(actor?.role) === 'user' && !container && task.title !== '';
   // 有下级的上级任务只是个分组，不领不做，不要求步骤和怎么验；最小的那层才要写全。
-  if (record.container !== true && missing.length > 0) {
+  if (!container && missing.length > 0 && !rough) {
     return fail(`任务写得不够清楚，不能发布：缺${missing.join('、')}`);
   }
-  task.container = record.container === true;
+  task.container = container;
+  task.needsSplit = rough && missing.length > 0;
   if (proposal) task.proposal = { by: str(actor?.memberId), at: now };
   const cycle = checkDependsOn(center, task);
   if (cycle !== '') return fail(cycle);
@@ -425,7 +430,8 @@ function publishAs(center, actor, input, now, allowed, proposal) {
 }
 
 export function publish(center, actor, input, now) {
-  return publishAs(center, actor, input, now, ['scheduler'], false);
+  // 界面也发任务：界面发来的命令按用户身份走，写得粗的标 needsSplit 等主助手拆。
+  return publishAs(center, actor, input, now, ['scheduler', 'user'], false);
 }
 
 /** 成员（和主脑）递方案：登记成任务但挂着 proposal，主脑 approveProposal 点头前领不了。 */
@@ -475,6 +481,8 @@ export function edit(center, actor, input, now) {
     version: task.version + 1,
     versionNote: note,
     updatedAt: now,
+    // 主助手补全了步骤、怎么验、写范围：不再待拆，派活程序可以自动派了。
+    needsSplit: false,
   });
   const events = [event(task.id, actor, 'edited', `改成第 ${task.version} 版：${note}`, now)];
   if (
@@ -799,9 +807,7 @@ export function renew(center, actor, input, now) {
     found.task.progress = { text: note, at: now, by: who };
     found.task.updatedAt = now;
   }
-  const events = changed
-    ? [event(found.task.id, actor, 'progress', `${who}：${note}`, now)]
-    : [];
+  const events = changed ? [event(found.task.id, actor, 'progress', `${who}：${note}`, now)] : [];
   return done(found.task, events);
 }
 
@@ -1234,6 +1240,7 @@ export function viewCenter(center, now) {
     .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
     .map((task) => ({
       ...clone(task),
+      needsSplit: task.needsSplit === true,
       statusLabel: STATUS_LABELS[task.status],
       children: childrenOf(center, task.id).map((child) => child.id),
       blocked: task.status === STATUS.open ? blockedReason(center, task) : '',

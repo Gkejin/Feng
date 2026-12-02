@@ -681,6 +681,7 @@ export function createCenterDispatcher(deps) {
         if (view.paused) return;
         for (const task of view.tasks) {
           if (task.status !== 'open' || task.blocked !== '') continue;
+          if (task.needsSplit === true) continue;
           if (await startOne(center, task)) again = true;
         }
         followReturns(center, center.view());

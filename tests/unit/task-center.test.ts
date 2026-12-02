@@ -71,14 +71,54 @@ describe('任务中心：发布和改', () => {
     expect(publish(center, scheduler, leaf({ writeScope: [], readOnly: true }), NOW).ok).toBe(true);
   });
 
-  it('只有调度能发布和改，辅助蜂群、派活程序、用户都不行', () => {
+  it('发布只有调度和界面能做，辅助蜂群、派活程序不行；改任务还是只有调度', () => {
     const center = createCenter();
     expect(publish(center, { role: 'executor', memberId: 'feng' }, leaf(), NOW).error).toContain(
       '执行不能做这件事',
     );
     expect(publish(center, { role: 'dispatcher' }, leaf(), NOW).ok).toBe(false);
-    expect(publish(center, user, leaf(), NOW).ok).toBe(false);
+    // 界面发得全的照常能发，不需要等拆。
+    expect(publish(center, user, leaf(), NOW).ok).toBe(true);
     expect(publish(center, scheduler, leaf(), NOW).ok).toBe(true);
+    expect(
+      edit(center, user, { taskId: 't1', changes: { goal: '改主意了' }, note: '界面改' }, NOW)
+        .error,
+    ).toContain('用户不能做这件事');
+  });
+
+  it('界面只写标题也能发布：标待主助手拆、状态照常待领，主助手补全后清掉', () => {
+    const center = createCenter();
+    // 标题是底线：连标题都没有还是不让发。
+    expect(publish(center, user, { goal: '顺手改一下' }, NOW).error).toContain('标题');
+    const result = publish(center, user, { title: '改一下登录页' }, NOW);
+    expect(result.error).toBe('');
+    const id = result.task!.id;
+    expect(result.task).toMatchObject({ status: 'open', needsSplit: true, goal: '', steps: [] });
+    expect(viewCenter(center, NOW).tasks.find((task) => task.id === id)?.needsSplit).toBe(true);
+    // 主助手补全步骤、怎么验、写范围：待拆的标自动清掉，照常能领。
+    const filled = edit(
+      center,
+      scheduler,
+      {
+        taskId: id,
+        changes: {
+          goal: '登录按钮点了有反应',
+          steps: ['改 src/login/Button.tsx 的点击处理'],
+          verify: 'npx vitest run src/login',
+          writeScope: ['src/login'],
+        },
+        note: '界面发得粗，拆细了',
+      },
+      NOW,
+    );
+    expect(filled.error).toBe('');
+    expect(center.tasks.get(id)?.needsSplit).toBe(false);
+    expect(viewCenter(center, NOW).tasks.find((task) => task.id === id)?.needsSplit).toBe(false);
+    expect(claimFor(center, 'feng').task?.id).toBe(id);
+    // 调度自己发得全的不带待拆标。
+    expect(
+      publish(center, scheduler, leaf({ title: '另一件', writeScope: ['src/home'] }), NOW).task,
+    ).toMatchObject({ needsSplit: false });
   });
 
   it('往下拆：上级变成分组不能领，领的是下级', () => {
@@ -319,9 +359,9 @@ describe('任务中心：交、验收、退回', () => {
       '',
     );
     expect(center.tasks.get(mine)?.claim?.bySelf).toBe(true);
-    expect(submit(center, dispatcher, { taskId: mine, changedFiles: ['src/login/a.ts'] }, NOW).ok).toBe(
-      true,
-    );
+    expect(
+      submit(center, dispatcher, { taskId: mine, changedFiles: ['src/login/a.ts'] }, NOW).ok,
+    ).toBe(true);
 
     const theirs = published(center, { writeScope: ['docs'] });
     expect(claim(center, dispatcher, { memberId: 'feng', sessionId: 'A' }, NOW).ok).toBe(true);

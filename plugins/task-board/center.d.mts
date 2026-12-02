@@ -53,6 +53,8 @@ export interface CenterTask {
   sessionPolicy: 'auto' | 'new' | 'continue';
   taskType: string;
   container?: boolean;
+  /** 界面发得粗、等主助手补全步骤和写范围的：待领但不自动派。 */
+  needsSplit?: boolean;
   status: TaskStatus;
   version: number;
   versionNote: string;

@@ -190,6 +190,29 @@ describe('任务中心派活', () => {
     expect(env.center.view().tasks.find((task) => task.id === 't2')?.blocked).toContain('文件被');
   });
 
+  it('界面发得粗的（待主助手拆）不自动派；主助手补全后照常派', async () => {
+    const env = setup();
+    const rough = env.center.publish({ role: 'user' }, { title: '改一下登录页' });
+    expect(rough.error).toBe('');
+    await env.dispatcher.tick();
+    expect(env.started).toHaveLength(0);
+    expect(env.center.view().tasks[0]).toMatchObject({ status: 'open', needsSplit: true });
+    const filled = env.center.edit(scheduler, {
+      taskId: rough.task!.id,
+      changes: {
+        goal: '登录按钮点了有反应',
+        steps: ['改 src/a.ts 的点击处理'],
+        verify: '跑单测',
+        writeScope: ['src/a.ts'],
+      },
+      note: '界面发得粗，拆细了',
+    });
+    expect(filled.error).toBe('');
+    await env.dispatcher.tick();
+    expect(env.started).toHaveLength(1);
+    expect(env.center.view().tasks[0]).toMatchObject({ status: 'claimed', needsSplit: false });
+  });
+
   it('说完自动交：回复当做了什么；改了范围外的当场退回、同一会话接着改', async () => {
     const env = setup();
     publish(env, { writeScope: ['src/a.ts'] });
