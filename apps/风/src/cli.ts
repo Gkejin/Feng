@@ -72,6 +72,7 @@ import {
 import { renderLogo } from './logo.ts';
 import {
   loadMcpConfig,
+  MAGPIE_MCP_FILE,
   MCP_CONFIG_FILE,
   MCP_SERVERS_ENV,
   parseMcpServersEnv,
@@ -1541,11 +1542,11 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   return failed ? 1 : 0;
 }
 
-/** 程序根目录有 MCP服务器.json 就读；读坏了只记一行、这次不接 MCP，不拦任务。 */
+/** 程序根目录有任一份 MCP 配置就读：先 MCP服务器.json，再并上 Magpie 写的那份；读坏了只记一行、不拦任务。 */
 function readMcpConfigOrSkip(log: (line: string) => void): McpConfig | undefined {
-  if (!existsSync(MCP_CONFIG_FILE)) return undefined;
+  if (!existsSync(MCP_CONFIG_FILE) && !existsSync(MAGPIE_MCP_FILE)) return undefined;
   try {
-    return loadMcpConfig(MCP_CONFIG_FILE);
+    return loadMcpConfig(MCP_CONFIG_FILE, MAGPIE_MCP_FILE, log);
   } catch (error) {
     log(
       JSON.stringify({
