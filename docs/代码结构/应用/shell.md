@@ -61,6 +61,25 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `ButlerSecretManagerOptions` | 接口 |  |
 | `createButlerSecretManager(options)` | 函数 | 三个 IPC 的实现都在这里；明文只走进加密器，状态只返回掩码与时间。 |
 
+### `src/canvas-import.ts`
+
+画布导入的宿主底座：外壳弹选图对话框、按数据文件夹算出素材目录、拷文件、读宽高。插件只给画布名；绝对路径、符号链接、大小和张数上限都由这里挡掉。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `MAX_CANVAS_IMPORT_FILES` | 常量 | 一次最多拷 20 张；单张上限 50 MiB。 |
+| `MAX_CANVAS_IMPORT_BYTES` | 常量 |  |
+| `canvasNameError(name)` | 函数 | 不合法时给原因（照 store.mjs 的 canvasNameValid 那套），合法回 null。 |
+| `canvasNameValid(name)` | 函数 |  |
+| `safeAssetName(name)` | 函数 | Windows 文件名不认的字符换成 -；只取路径最后一段，结尾的空格和点也去掉。 |
+| `CanvasImportOpenResult` | 接口 |  |
+| `CanvasImportDialog` | 接口 |  |
+| `CanvasImportFs` | 接口 |  |
+| `CanvasImportNativeImage` | 接口 |  |
+| `CanvasImportHostDeps` | 接口 |  |
+| `CanvasImportHost` | 接口 |  |
+| `createCanvasImportHost(deps)` | 函数 |  |
+
 ### `src/daemon.ts`
 
 | 导出 | 种类 | 说明 |
@@ -585,31 +604,25 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `TASK_CENTER_JOURNAL_STUCK_FILE` | 常量 | 补不进的记录挪到这里，不再反复重放，也不丢。 |
 | `replayTaskCenterJournal(settingsDir, send, runId)` | 函数 |  |
 
-### `src/task-delivery-files.ts`
+### `src/task-delivery-file-validator.ts`
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `TaskDeliveryManifest` | 接口 |  |
 | `TaskDeliveryFileDependencies` | 接口 |  |
-| `createTaskDeliveryFileValidator(source)` | 函数 | 「任务交付」来源：文件标识是「任务编号:仓库内相对路径」。每次操作先向任务中心要清单，再核对清单、真实工作目录和符号链接。 |
+| `createTaskDeliveryFileValidator(source)` | 函数 | 「任务交付」来源的文件校验器：标识是「任务编号:仓库内相对路径」。每次都从外壳自己的任务交付清单查工作目录与文件列表，核对真实路径、清单和符号链接；插件传来的只是一个清单里的相对路径，碰不到绝对路径。 |
 
-### `src/task-handoff.ts`
+### `src/task-handoff-host.ts`
 
-单件任务资料包：选一件任务，把任务卡、会话、交付清单、相关记忆和产物副本放进一个文件夹，交给下一个人接着做。这里只拼内容、按清单拷文件；文件读写和选文件夹由外壳注入，单测用假的。
+任务资料包的宿主底座：文件夹 token 仓、写包/拷文件/打开、读会话、交付文件动作。插件只碰得到一次性 token 和清单相对路径；绝对路径、符号链接和越界目标都由这里挡掉。
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `handoffFolderName(task)` | 函数 | 文件夹名：交接-任务编号-标题，Windows 不认的字符换成短横，太长的截掉。 |
-| `taskCardMarkdown(task, now)` | 函数 | 任务卡：要做成什么、怎么做、怎么验、谁做的、交回了什么、验收怎么说。 |
-| `HandoffFile` | 接口 |  |
-| `deliveryMarkdown(task, files)` | 函数 | 交付清单：改了哪些、新产物有哪些、哪些拷进了这个包、哪些没拷成和为什么。 |
-| `RelatedPassage` | 接口 |  |
-| `RelatedMemory` | 类型 | 相关记忆：找到的几段原文，或者为什么没找。 |
-| `relatedMemoryMarkdown(related)` | 函数 | 相关记忆：按任务标题和要做成什么，去知识目录里找的几段原文，带出处；原文先打码，交出去不带密钥。 |
-| `HandoffDeps` | 接口 |  |
-| `HandoffResult` | 接口 |  |
-| `writeHandoff(parent, input, deps)` | 函数 |  |
-| `sessionMarkdown(run, title, now)` | 函数 | 会话：执行条插件给的这一路会话排成 Markdown，排版和群聊导出同一份；什么都没留下就是 null。 |
+| `TaskHandoffFs` | 接口 |  |
+| `TaskHandoffDialog` | 接口 |  |
+| `TaskHandoffHostDeps` | 接口 |  |
+| `TaskHandoffHost` | 接口 |  |
+| `createTaskHandoffHost(deps)` | 函数 |  |
 
 ### `src/task-mcp-pipe.ts`
 

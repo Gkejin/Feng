@@ -69,11 +69,8 @@ export const HOST_FILES = new Map([
   ['global-shortcut', '底座：系统级快捷键只有主进程能注册'],
 ]);
 
-/** 该搬进插件、还没搬的（用户 2026-12-01 定的 5 个）：只许删不许加。 */
-export const PENDING = new Map([
-  ['task-handoff', '打包导出这项任务的资料'],
-  ['task-delivery-files', '打包导出这项任务的资料'],
-]);
+/** 该搬进插件、还没搬的：只许删不许加，现在归零。 */
+export const PENDING = new Map([]);
 
 /** @param {readonly string[]} names apps/shell/src 下的文件名 */
 export function shellScopeProblems(names) {

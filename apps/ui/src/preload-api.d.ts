@@ -161,16 +161,6 @@ declare global {
         id: string;
         action: 'open' | 'reveal' | 'copyPath' | 'drag';
       }): Promise<{ ok: boolean; reason?: string }>;
-      /** 单件任务资料包：壳弹出选文件夹，导完打开；没选文件夹回 canceled，任务不在了回原因。 */
-      taskHandoffExport(payload: { taskId: string }): Promise<
-        | {
-            readonly ok: true;
-            readonly folder: string;
-            readonly copied: number;
-            readonly missing: readonly string[];
-          }
-        | { readonly ok: false; readonly canceled?: true; readonly reason: string }
-      >;
       approvalCommand(payload: Record<string, unknown>): Promise<readonly PluginClientEntry[]>;
       renderRunCommand(payload: Record<string, unknown>): Promise<readonly PluginClientEntry[]>;
       memberFengCommand(payload: Record<string, unknown>): Promise<readonly PluginClientEntry[]>;

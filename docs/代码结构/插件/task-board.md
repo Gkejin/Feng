@@ -17,7 +17,7 @@
 | 前端入口 | `client/index.mjs` |
 | 提供的服务 | `center` |
 | 要用的服务 | `task-center:store`、`settings:service` |
-| 权限 | 无 |
+| 权限 | `host:taskHandoffFolder`、`host:taskHandoffWrite`、`host:taskHandoffSession`、`host:taskDeliveryFile` |
 | 插槽 | 无 |
 | 派活命令 | `resolveDecision` |
 
@@ -103,6 +103,17 @@
 | `DecisionCard({…})` | 函数 | S27b 任务级决策门卡：选项三排 + 不预选；可撤项回车直出，不可撤项回车只聚焦按钮。 |
 | `DecisionSlot()` | 函数 | 时间线末尾：当前对话挂着的决策门。未定逐张按提出先后出；已定只取该对话最近一条，放在未定之前。对话挂不上时只走右栏对话框，这里不按群兜底。 |
 
+### `client/ui/handoff.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `HandoffResult` | 类型 |  |
+| `DeliveryFileAction` | 类型 |  |
+| `handoffReplyOf(event, requestId)` | 函数 | 从 task-board/state 事件里认出某个 requestId 的回执；不是这一条返回 null。 |
+| `exportResultOf(reply)` | 函数 | 后端回执换成界面用的结果：copied 后端给的是文件清单，界面只要个数。 |
+| `exportHandoff(host, taskId)` | 函数 |  |
+| `deliveryFile(host, taskId, relative, action)` | 函数 |  |
+
 ### `client/ui/index.ts`
 
 | 导出 | 种类 | 说明 |
@@ -147,6 +158,20 @@
 | --- | --- | --- |
 | `buildDailyDiary(center, date)` | 函数 |  |
 | `buildTaskReports(center, now)` | 函数 |  |
+
+### `server/handoff.mjs`
+
+单件任务资料包：选一件任务，把任务卡、会话、交付清单、相关记忆和产物副本放进一个文件夹，交给下一个人接着做。这里只拼内容、按清单拷文件；文件读写和选文件夹由外壳注入，单测用假的。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `handoffFolderName(task)` | 函数 | 文件夹名：交接-任务编号-标题，Windows 不认的字符换成短横，太长的截掉。 |
+| `taskCardMarkdown(task, now)` | 函数 | 任务卡：要做成什么、怎么做、怎么验、谁做的、交回了什么、验收怎么说。 |
+| `deliveryMarkdown(task, files)` | 函数 | 交付清单：改了哪些、新产物有哪些、哪些拷进了这个包、哪些没拷成和为什么。 |
+| `relatedMemoryMarkdown(related)` | 函数 | 相关记忆：按任务标题和要做成什么，去知识目录里找的几段原文，带出处；原文先打码，交出去不带密钥。 |
+| `sessionMarkdown(run, title, now)` | 函数 | 会话：执行条插件给的这一路会话排成 Markdown，排版和群聊导出同一份；什么都没留下就是 null。 |
+| `deliveryManifestOf(task)` | 函数 | 从任务的 submission.changedFiles 和 artifacts 拼出交付清单：每个文件带上相对路径和（能推出来时）绝对位置；工作目录取 workspace.path 或 repoPath。 |
+| `handoffPlan(task, files, related, run, now)` | 函数 | 把四份说明、待拷清单和缺失项一次算好（不读写文件）。外壳拿到结果后再建目录、写文件、拷文件。 |
 
 ### `server/index.mjs`
 

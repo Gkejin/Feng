@@ -247,6 +247,23 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `parseHostAskRequest(value)` | 函数 |  |
 | `parseHostAskReply(value)` | 函数 |  |
 | `askHost(ctx, op, args, timeoutMs)` | 函数 | 插件后端请本体办一件事，等回包。本体办不成、没声明能力、超时，都抛出一句人话。用户在另存为里点了取消不算失败：回 { canceled: true }。 |
+| `TaskHandoffFolderArgs` | 接口 | taskHandoffFolder：选交接资料包根目录，可给对话框一个标题。 |
+| `TaskHandoffFolderResult` | 接口 | 用户点了取消时回这个；否则回根目录和一次性 token。 |
+| `TaskHandoffCanceled` | 接口 |  |
+| `TaskHandoffDocumentName` | 类型 | 写进资料包的四份文档，只认这四个固定键，多出来的键由外壳拒掉。 |
+| `TASK_HANDOFF_DOCUMENT_NAMES` | 常量 |  |
+| `TaskHandoffFileRef` | 接口 | 待拷文件只给任务编号和清单里的相对路径，绝对位置由外壳校验后拼。 |
+| `TaskHandoffWriteArgs` | 接口 | taskHandoffWrite：token 绑插件、一次性；documents 的键限定如上。 |
+| `TaskHandoffWriteResult` | 接口 |  |
+| `TaskHandoffSessionArgs` | 接口 | taskHandoffSession：插件只能给任务编号，外壳自己从任务板快照取会话。 |
+| `TaskHandoffSessionResult` | 接口 | run 是 JSON 安全的 render-run 状态；读不到或超时时为 null（null 也是 unknown 的一种）。 |
+| `TaskDeliveryFileArgs` | 接口 | taskDeliveryFile：交付文件的打开/定位/复制路径，drag 不在这条能力里。 |
+| `TaskDeliveryFileResult` | 类型 |  |
+| `CanvasImportArgs` | 接口 | canvasImport：只给画布名；数据文件夹、素材路径和绝对路径都由外壳自己算。 |
+| `CanvasImportFile` | 接口 | 拷进素材的那一份：相对路径 + nativeImage 能读到的宽高（svg 往往读不到，就不给）。 |
+| `CanvasImportSkipped` | 接口 | 没拷的：原文件名和原因（符号链接、超 20 张、单张超 50 MB 等）。 |
+| `CanvasImportResult` | 接口 |  |
+| `CanvasImportCanceled` | 接口 | 对话框点了取消。 |
 
 ### `src/index.ts`
 
@@ -261,6 +278,7 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `AvatarUpdatedEvent、AvatarUploadRequest、AvatarView、GroupsPreviewEvent、GroupsStateEvent、GroupsTimelineEvent` | 转出 | 从 ./groups.js |
 | `DISPATCH_NOTICE_KINDS、isSelfReleaseView、isSubmittableDecision、parseDecisionOption、parseDispatchEvent` | 转出 | 从 ./m9.js |
 | `DispatchNoticeKind、DecisionConfidence、DecisionGateStatus、DecisionGateView、DecisionOptionView、DispatchEvent、DispatchNoticeEvent、DispatchOperationView、DispatchStateEvent、DispatchStateView、ScheduleView、SelfReleaseView、TaskBoardEvent、TaskBoardLogEvent、TaskBoardLogView、TaskBoardStateEvent、TaskBoardStateView、TaskStatus、TaskView、UsageByGroupView` | 转出 | 从 ./m9.js |
+| `TASK_HANDOFF_DOCUMENT_NAMES、CanvasImportArgs、CanvasImportCanceled、CanvasImportFile、CanvasImportResult、CanvasImportSkipped、TaskDeliveryFileArgs、TaskDeliveryFileResult、TaskHandoffCanceled、TaskHandoffDocumentName、TaskHandoffFileRef、TaskHandoffFolderArgs、TaskHandoffFolderResult、TaskHandoffSessionArgs、TaskHandoffSessionResult、TaskHandoffWriteArgs、TaskHandoffWriteResult` | 转出 | 从 ./host-bridge.js |
 | `TOKEN_HEADER` | 常量 |  |
 | `KNOWLEDGE_SEARCH_MAX、TASK_MCP_PROTOCOL、TASK_CENTER_JOURNAL_FILE、isTaskMcpCommand、isTaskMcpKnowledgeCommand、isTaskMcpGeminiCommand、GEMINI_PROMPT_MAX、taskMcpPipeName、TaskMcpGeminiCommand、TaskMcpKnowledgeCommand` | 转出 | 从 ./mcp-bridge.js |
 | `cleanReportText` | 转出 | 从 ./report-text.js |
@@ -307,6 +325,8 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `BUTLER_STATE_EVENT` | 常量 |  |
 | `GEMINI_BRIDGE_COMMAND_EVENT` | 常量 | 任务中心 MCP 的 Gemini 命令与回执状态：外壳经基座转给 gemini-bridge。 |
 | `GEMINI_BRIDGE_STATE_EVENT` | 常量 |  |
+| `CANVAS_COMMAND_EVENT` | 常量 | 画布命令与回执状态：外壳把界面的画布命令经基座转给 canvas 插件，回执按 requestId 认领。 |
+| `CANVAS_STATE_EVENT` | 常量 |  |
 | `KNOWLEDGE_COMMAND_EVENT` | 常量 | 任务中心 MCP 的资料库命令与回执状态：外壳经基座转给 knowledge 插件。 |
 | `KNOWLEDGE_STATE_EVENT` | 常量 |  |
 | `MODEL_SERVICES_COMMAND_EVENT` | 常量 | 模型服务命令与回执状态：外壳把除 setKey 外的命令经基座转给 model-services 插件。 |

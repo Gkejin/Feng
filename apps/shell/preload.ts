@@ -287,21 +287,6 @@ contextBridge.exposeInMainWorld('fengApp', {
       reason?: string;
     }>;
   },
-  /** 单件任务资料包：壳弹出选文件夹，导完打开那个文件夹；界面只给任务编号。 */
-  taskHandoffExport: (payload: {
-    taskId: string;
-  }): Promise<
-    | { ok: true; folder: string; copied: number; missing: string[] }
-    | { ok: false; canceled?: true; reason: string }
-  > => {
-    if (typeof payload !== 'object' || payload === null || typeof payload.taskId !== 'string') {
-      throw new Error('导出任务资料包要给任务编号');
-    }
-    return ipcRenderer.invoke('host:task-handoff-export', { taskId: payload.taskId }) as Promise<
-      | { ok: true; folder: string; copied: number; missing: string[] }
-      | { ok: false; canceled?: true; reason: string }
-    >;
-  },
   getAvatar: (payload: { kind: string; id: string }): Promise<Record<string, unknown>> =>
     ipcRenderer.invoke('avatar:get', payload) as Promise<Record<string, unknown>>,
   onHostPluginsChange: (callback: (plugins: readonly PluginClientEntry[]) => void): (() => void) =>

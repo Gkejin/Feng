@@ -249,6 +249,12 @@
 | `saveRemoteSettings()` | 函数 | 只存设置，不上传；上传按钮会把当前输入一并存好再推。 |
 | `pushRemoteNow()` | 函数 | 手动上传：先存当前地址与开关，再跑一次远程同步。 |
 
+### `src/components/plugin-page/PluginPage.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `PluginPage({…})` | 函数 |  |
+
 ### `src/components/PluginFrame.tsx`
 
 | 导出 | 种类 | 说明 |
@@ -965,6 +971,7 @@
 | `ServiceRef` | 接口 | 服务引用：编号写成「提供方插件编号.名字」，宿主据此拦下冒名登记；type 只给类型推断用。 |
 | `serviceRef(id)` | 函数 |  |
 | `RegionMeta` | 接口 | 一栏叫什么：读屏念的区域名、窄屏页签上的字、中宽时右缘抽屉条上的字。 |
+| `PageMeta` | 接口 | 整页工作区叫什么：左栏底部入口和页头写 label，命令面板列「打开 label」；id 在插件内唯一。 |
 | `Badge` | 接口 | 一栏的件数：窄屏页签和抽屉条上显示，label 给读屏念。 |
 | `Contribution` | 接口 |  |
 | `AnyContribution` | 类型 |  |
@@ -1021,8 +1028,6 @@
 | `useVirtualizer` | 转出 | 从 @tanstack/react-virtual |
 | `ControlledFileAction` | 类型 | 受控文件动作：插件只给来源名和文件标识，壳按来源校验过才打开、定位或复制位置。 |
 | `controlledFileCommand(source, id, action)` | 函数 |  |
-| `TaskHandoffResult` | 类型 |  |
-| `exportTaskHandoff(taskId)` | 函数 | 单件任务资料包：插件只给任务编号，壳弹出选文件夹、导完打开那个文件夹。 |
 | `SessionExportResult` | 类型 |  |
 | `exportSession(sessionId)` | 函数 |  |
 
@@ -1156,6 +1161,9 @@
 | `usePortableState()` | 函数 | 停写（移动硬盘断开）状态：从宿主的便携状态接口拿，重连后自动恢复。 |
 | `useRequiredService(ref)` | 函数 | 插件定义里 requires 写了的服务：装上时一定有。 |
 | `useFocusTarget(prefix)` | 函数 | 等着落焦点的目标里前缀对得上的那个（去掉前缀后的部分）；焦点落好或找不到目标时调 done。 |
+| `PageEntry` | 接口 | 整页工作区一页：哪份贡献、叫什么。 |
+| `usePages()` | 函数 | 列出插件放进 app.page 的整页工作区；没写 page 的贡献不算，启动失败的也不出入口。 |
+| `PageSlot({…})` | 函数 | 只画 app.page 里的那一页；那页的插件卸掉了就什么也不画，由调用方关掉。 |
 | `Slot({…})` | 函数 | 插槽：按先后画出各插件放进来的组件；separator 夹在相邻两份中间。 |
 | `RegionBadge({…})` | 函数 | 某一栏的件数：由给这一栏起名的插件报；没人报或报的时候出错，就当没有件数。 |
 | `RootBoundary` | 类 | 整个界面的最后一道：宿主自己画崩了才到这里，给一个重新加载。 |

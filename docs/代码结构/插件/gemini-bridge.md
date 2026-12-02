@@ -61,6 +61,8 @@ Gemini 网页版
 | `GeminiLink` | 类型 | 五种状态各对应设置页一句状态文字；checking 是还没收到插件回话。 |
 | `linkOf(connection, problem)` | 函数 | 有问题先报问题（没登录、页面出错），没问题再按连没连上分。 |
 
+### `extension/src/bootstrap.js`
+
 ### `extension/src/content.js`
 
 ### `extension/src/service-worker.js`

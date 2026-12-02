@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { createHash, randomBytes } from 'node:crypto';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import {
   app,
   BrowserWindow,
@@ -140,12 +140,6 @@ import {
   type MemoryTemplateDeps,
 } from './src/memory-template';
 import { loginItemTarget, readLoginItem, startedAtLogin, writeLoginItem } from './src/login-item';
-import {
-  sessionMarkdown,
-  writeHandoff,
-  type HandoffFile,
-  type RelatedMemory,
-} from './src/task-handoff';
 import { HOST_REPLY_EVENT, handleHostRequest, type HostBridgeDeps } from './src/host-bridge';
 import { createCanvasImportHost } from './src/canvas-import';
 import {
@@ -161,7 +155,7 @@ import {
 import { handleKnowledgeMcpViaPlugin } from './src/knowledge-mcp-forward';
 import { forwardKnowledgeIpcCommand } from './src/knowledge-ipc-forward';
 import { handleGeminiMcp } from './src/gemini-mcp';
-import { createTaskDeliveryFileValidator } from './src/task-delivery-files';
+import { createTaskDeliveryFileValidator } from './src/task-delivery-file-validator';
 import { createButlerSecretPushClient } from './src/butler-secret-push';
 import { shellSafeStorage } from './src/safe-storage';
 import { STARTUP_HANDSHAKE_TIMEOUT_MS, readFailuresPerStepOverride } from './src/recovery';
@@ -295,7 +289,6 @@ const HOST_KNOWLEDGE_RECOMMEND_CHANNEL = 'host:knowledge-recommend-command';
 const HOST_KNOWLEDGE_PASSAGES_CHANNEL = 'host:knowledge-passages-command';
 const HOST_MODEL_SERVICES_COMMAND_CHANNEL = 'host:model-services-command';
 const HOST_LOGIN_ITEM_COMMAND_CHANNEL = 'host:login-item-command';
-const HOST_TASK_HANDOFF_CHANNEL = 'host:task-handoff-export';
 const HOST_PICK_FOLDER_CHANNEL = 'host:pick-folder';
 const CONTROLLED_FILE_COMMAND_CHANNEL = 'host:controlled-file-command';
 const PORTABLE_STATE_CHANNEL = 'portable:state';
@@ -1842,6 +1835,7 @@ async function taskCenterTask(taskId: string): Promise<Record<string, unknown> |
   return task ?? null;
 }
 
+/** 只读任务快照：交付文件校验器按任务编号查工作目录和清单；导出打包已搬进插件。 */
 async function taskDeliveryManifest(taskId: string) {
   const task = await taskCenterTask(taskId);
   if (task === null) return null;
@@ -1869,117 +1863,10 @@ const taskDeliveryFileValidator = createTaskDeliveryFileValidator({
   manifest: taskDeliveryManifest,
 });
 
-/** 任务资料包里的相关记忆：经资料库插件按任务标题和要做成什么找 8 段原文。 */
-async function relatedMemory(task: Record<string, unknown>, title: string): Promise<RelatedMemory> {
-  const handshake = requireHandshake();
-  const settings = await getSettings(handshake.port, handshake.token);
-  const value = settings.values['knowledge.directory'];
-  if (typeof value !== 'string' || !isAbsolute(value)) return { problem: '设置里还没选资料文件夹' };
-  const goal = typeof task['goal'] === 'string' ? task['goal'] : '';
-  try {
-    const found = await forwardKnowledgeIpcCommand(
-      'passages',
-      { directory: value, question: `${title}\n${goal}`, limit: 8 },
-      sendKnowledgeCommand,
-    );
-    if (!isRecord(found) || !Array.isArray(found['passages'])) {
-      return { problem: '资料库没回段落' };
-    }
-    return {
-      passages: found['passages'].flatMap((item: unknown) => {
-        if (
-          !isRecord(item) ||
-          typeof item['path'] !== 'string' ||
-          typeof item['text'] !== 'string'
-        ) {
-          return [];
-        }
-        return [
-          {
-            file: relative(value, item['path']),
-            heading: typeof item['heading'] === 'string' ? item['heading'] : '',
-            startLine: typeof item['startLine'] === 'number' ? item['startLine'] : 0,
-            endLine: typeof item['endLine'] === 'number' ? item['endLine'] : 0,
-            text: item['text'],
-          },
-        ];
-      }),
-    };
-  } catch (error: unknown) {
-    return {
-      problem: `查找时出错了，请重试（详情：${error instanceof Error ? error.message : String(error)}）`,
-    };
-  }
-}
-
-/** 单件任务资料包：选个文件夹，把任务卡、会话、交付清单、相关记忆和产物副本放进去，导完打开那个文件夹。 */
-ipcMain.handle(HOST_TASK_HANDOFF_CHANNEL, async (event, payload: unknown) => {
-  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
-    throw new Error('页面来源不被允许');
-  }
-  const taskId =
-    isRecord(payload) && typeof payload['taskId'] === 'string' ? payload['taskId'] : '';
-  if (taskId === '') throw new Error('导出任务资料包要给任务编号');
-  const task = await taskCenterTask(taskId);
-  if (task === null) return { ok: false, reason: '任务中心里找不到这件任务' };
-  const options = {
-    title: '任务资料包存到哪个文件夹',
-    properties: ['openDirectory', 'createDirectory'] as ('openDirectory' | 'createDirectory')[],
-  };
-  const picked =
-    mainWindow === null || mainWindow.isDestroyed()
-      ? await dialog.showOpenDialog(options)
-      : await dialog.showOpenDialog(mainWindow, options);
-  const parent = picked.filePaths[0];
-  if (picked.canceled || parent === undefined) {
-    return { ok: false, canceled: true, reason: '没选文件夹' };
-  }
-  const manifest = await taskDeliveryManifest(taskId);
-  const files: HandoffFile[] = await Promise.all(
-    (manifest?.files ?? []).map(async (relative) => {
-      try {
-        return { relative, absolute: await taskDeliveryFileValidator(`${taskId}:${relative}`) };
-      } catch (error: unknown) {
-        return {
-          relative,
-          absolute: null,
-          problem: error instanceof Error ? error.message : String(error),
-        };
-      }
-    }),
-  );
-  const title = typeof task['title'] === 'string' ? task['title'] : taskId;
-  const sessionId = typeof task['lastSessionId'] === 'string' ? task['lastSessionId'] : '';
-  let session: string | null = null;
-  if (sessionId !== '') {
-    const run = await readRenderRunState(sessionId);
-    session = sessionMarkdown(run, title, Date.now());
-  }
-  const result = await writeHandoff(
-    parent,
-    {
-      task,
-      sessionMarkdown: session,
-      files,
-      related: await relatedMemory(task, title),
-      now: Date.now(),
-    },
-    {
-      mkdir: (path) => mkdirAsync(path, { recursive: true }).then(() => undefined),
-      writeFile: (path, text) => writeFileAsync(path, text, 'utf8'),
-      copyFile: (from, to) => copyFileAsync(from, to),
-      exists: (path) => existsSync(path),
-    },
-  );
-  void shell.openPath(result.folder);
-  return { ok: true, folder: result.folder, copied: result.copied, missing: result.missing };
-});
-
 // 受控文件命令：界面只给来源名、文件标识和动作，壳先按来源校验，校验过才碰本机。
-// 来源表里一行一个来源，新来源（比如「任务交付」）登记进来即可，命令本身不用改。
+// 来源表里一行一个来源，新来源登记进来即可，命令本身不用改。
 const controlledFileSources: Record<string, (id: string) => Promise<string>> = {
   知识库: knowledgeFileValidator,
-  任务交付: taskDeliveryFileValidator,
   // 「用 Magpie 换模型」要的插件文件夹：由「Magpie 智能体」插件写在风的家里，壳只交出位置。
   Magpie插件: (id) => {
     if (id !== '风') return Promise.reject(new Error('只有风有 Magpie 插件'));

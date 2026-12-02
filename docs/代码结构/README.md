@@ -49,6 +49,7 @@
 | [acp-driver](插件/acp-driver.md) | 通过 stdio 上的 JSON-RPC 管理 ACP 成员进程、会话和轮次。 | 无 | `member-registry:registry` |
 | [approvals](插件/approvals.md) | 集中管理成员危险动作的审批卡。 | 无 | `approvals:store` |
 | [butler](插件/butler.md) | 管家的修复工具和确认流程。 | `allowlist` | `settings:service`、`butler:secret` |
+| [canvas](插件/canvas.md) | 画布 | `service` | `settings:service` |
 | [dispatch](插件/dispatch.md) | 主脑派活后端 | `service` | `member-registry:registry`、`settings:service`、`dispatch:schedules-store`、`worktrees:store` |
 | [dispatch-rules](插件/dispatch-rules.md) | 按任务标签、成员规则和并发情况计算派给谁、用什么模型，并给出中文理由。 | `service` | `dispatch-rules:store` |
 | [gemini-bridge](插件/gemini-bridge.md) | Gemini 网页版 | `service` | 无 |
