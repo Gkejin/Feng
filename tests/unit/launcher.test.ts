@@ -1,4 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import {
   copyFileSync,
   existsSync,
@@ -81,6 +83,59 @@ interface LauncherResult {
 
 function resultIn(folder: string): LauncherResult {
   return JSON.parse(readFileSync(join(folder, L.resultFile), 'utf8')) as LauncherResult;
+}
+
+// 后台写的地址文件：数据文件夹\运行\基座地址.json，字段和基座写下去的那份一致。
+function writeAddress(root: string, port: number, token: string, pid: number): void {
+  const dir = join(root, L.dataDir, '运行');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, '基座地址.json'),
+    JSON.stringify({
+      port,
+      token,
+      pid,
+      version: '1.0.0',
+      programRoot: join(root, L.programDir).replace(/\\/g, '/'),
+      startedAt: new Date().toISOString(),
+    }),
+  );
+}
+
+const LOG_FILE = join(tmpdir(), '风启动器.log');
+
+function logSize(): number {
+  try {
+    return statSync(LOG_FILE).size;
+  } catch {
+    return 0;
+  }
+}
+
+function logSince(from: number): string {
+  try {
+    return readFileSync(LOG_FILE).subarray(from).toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
+/** 起一个假的后台：照 respond 回话，记下收到的每个请求。 */
+async function fakeBase(respond: (token: string) => { status: number; body: string }) {
+  const hits: { method: string; url: string; token: string }[] = [];
+  const server = createServer((request, response) => {
+    const token = String(request.headers['x-assistant-token'] ?? '');
+    hits.push({ method: request.method ?? '', url: request.url ?? '', token });
+    const answer = respond(token);
+    response.writeHead(answer.status, { 'content-type': 'application/json; charset=utf-8' });
+    response.end(answer.body);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return {
+    hits,
+    port: (server.address() as AddressInfo).port,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
 }
 
 function stage(root: string, version: string, mode: 'ok' | 'crash' | 'hang') {
@@ -258,19 +313,97 @@ describe.skipIf(csc === null)('便携版启动器', () => {
     expect(existsSync(join(root, L.previousDir))).toBe(false);
   });
 
-  it('旧版还开着就不换：留着新版，写明原因', async () => {
+  it('旧版还开着：请它收手，到点没退就超时强杀，照样换上新版', async () => {
     const root = makeRoot();
     const current = program(root, L.programDir, '1.0.0', 'hang');
     const child = spawn(join(current, L.mainExe), [], { detached: true, stdio: 'ignore' });
     if (child.pid !== undefined) running.push(child.pid);
     await waitFor(() => startsOf(current).length === 1);
     stage(root, '2.0.0', 'ok');
-    expect(await runLauncher(root, [L.finishArg], { FENG_LAUNCHER_WAIT_SECONDS: '2' })).toBe(1);
-    expect(versionIn(current)).toBe('1.0.0');
-    expect(existsSync(join(root, L.stagedDir, L.readyMarker))).toBe(true);
-    const result = resultIn(current);
-    expect(result.kind).toBe('notSwapped');
-    expect(result.reason).toContain('没有退出');
+    const logFrom = logSize();
+    expect(await runLauncher(root, [L.finishArg], { FENG_LAUNCHER_WAIT_SECONDS: '2' })).toBe(0);
+    expect(versionIn(join(root, L.programDir))).toBe('2.0.0');
+    expect(existsSync(join(root, L.stagedDir))).toBe(false);
+    await waitFor(() => startsOf(join(root, L.programDir)).includes(L.verifyArg));
+    // 强杀要留一行日志说清是超时强杀。
+    expect(logSince(logFrom)).toContain('2 秒没退，超时强杀');
+  });
+
+  it('换版本前带令牌请后台收手：地址里的后台收到 /shutdown/prepare，再等它自己退', async () => {
+    const root = makeRoot();
+    const current = program(root, L.programDir, '1.0.0', 'hang');
+    const child = spawn(join(current, L.mainExe), [], { detached: true, stdio: 'ignore' });
+    if (child.pid !== undefined) running.push(child.pid);
+    await waitFor(() => startsOf(current).length === 1);
+    const base = await fakeBase(() => ({
+      status: 200,
+      body: JSON.stringify({ runningSessions: 2 }),
+    }));
+    try {
+      writeAddress(root, base.port, 'token-A', child.pid ?? 0);
+      stage(root, '2.0.0', 'ok');
+      const logFrom = logSize();
+      expect(await runLauncher(root, [L.finishArg], { FENG_LAUNCHER_WAIT_SECONDS: '2' })).toBe(0);
+      expect(logSince(logFrom)).toContain('在跑的会话 2 个');
+    } finally {
+      await base.close();
+    }
+    expect(base.hits).toEqual([{ method: 'POST', url: '/shutdown/prepare', token: 'token-A' }]);
+    expect(versionIn(join(root, L.programDir))).toBe('2.0.0');
+  });
+
+  it('地址里的令牌不对：照原来的流程换版，不挡', async () => {
+    const root = makeRoot();
+    const current = program(root, L.programDir, '1.0.0', 'hang');
+    const child = spawn(join(current, L.mainExe), [], { detached: true, stdio: 'ignore' });
+    if (child.pid !== undefined) running.push(child.pid);
+    await waitFor(() => startsOf(current).length === 1);
+    const base = await fakeBase(() => ({ status: 401, body: '' }));
+    try {
+      writeAddress(root, base.port, 'wrong-token', child.pid ?? 0);
+      stage(root, '2.0.0', 'ok');
+      const logFrom = logSize();
+      expect(await runLauncher(root, [L.finishArg], { FENG_LAUNCHER_WAIT_SECONDS: '2' })).toBe(0);
+      expect(logSince(logFrom)).toContain('令牌不对');
+    } finally {
+      await base.close();
+    }
+    expect(versionIn(join(root, L.programDir))).toBe('2.0.0');
+  });
+
+  it('地址里的后台已经退了：不发请求，照原来的流程换版', async () => {
+    const root = makeRoot();
+    const current = program(root, L.programDir, '1.0.0', 'hang');
+    const child = spawn(join(current, L.mainExe), [], { detached: true, stdio: 'ignore' });
+    if (child.pid !== undefined) running.push(child.pid);
+    await waitFor(() => startsOf(current).length === 1);
+    const base = await fakeBase(() => ({
+      status: 200,
+      body: JSON.stringify({ runningSessions: 0 }),
+    }));
+    try {
+      writeAddress(root, base.port, 'token-B', 999_999);
+      stage(root, '2.0.0', 'ok');
+      expect(await runLauncher(root, [L.finishArg], { FENG_LAUNCHER_WAIT_SECONDS: '2' })).toBe(0);
+    } finally {
+      await base.close();
+    }
+    expect(base.hits).toEqual([]);
+    expect(versionIn(join(root, L.programDir))).toBe('2.0.0');
+  });
+
+  it('读不到地址文件：不发请求，照原来的流程换版', async () => {
+    const root = makeRoot();
+    const current = program(root, L.programDir, '1.0.0', 'hang');
+    const child = spawn(join(current, L.mainExe), [], { detached: true, stdio: 'ignore' });
+    if (child.pid !== undefined) running.push(child.pid);
+    await waitFor(() => startsOf(current).length === 1);
+    stage(root, '2.0.0', 'ok');
+    const logFrom = logSize();
+    expect(await runLauncher(root, [L.finishArg], { FENG_LAUNCHER_WAIT_SECONDS: '2' })).toBe(0);
+    expect(logSince(logFrom)).toContain('读不到后台地址');
+    expect(existsSync(join(root, L.dataDir))).toBe(false);
+    expect(versionIn(join(root, L.programDir))).toBe('2.0.0');
   });
 
   it('上次删旧版时有文件被占着：新版验过了，这次启动接着删掉「程序.旧」', async () => {

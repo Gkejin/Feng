@@ -1,12 +1,13 @@
 // 风的启动器：用户双击的、开始菜单和任务栏指向的都是它，几十 KB。
 // 它只做三件事：带着参数起「程序」文件夹里的风；风备好新版以后，把整个「程序」文件夹换成新版；
-// 新版起不来就换回旧版。「数据」文件夹它从头到尾不碰。
+// 新版起不来就换回旧版。「数据」文件夹它只读「运行\基座地址.json」这一个文件（换版本前请后台收手），不写不改。
 // 用 Windows 自带的 .NET Framework 4 编译器编（scripts/build-launcher.mjs），只能用 C# 5 的写法。
 // 下面几个文件夹名、文件名、参数和 apps/shell/src/portable-layout.ts 一致，改一边要改另一边，单测会对。
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -26,6 +27,12 @@ internal static class Launcher
     private const string ResultFile = ".更新结果.json";
     private const string FinishUpdateArg = "--完成更新";
     private const string VerifyArg = "--更新完成";
+    private const string DataDirName = "数据";
+    private const string RuntimeDirName = "运行";
+    private const string AddressFile = "基座地址.json";
+    private const string DataDirArgPrefix = "--数据目录=";
+    private const string PreparePath = "/shutdown/prepare";
+    private const string TokenHeader = "x-assistant-token";
 
     private static string root;
     private static string logPath;
@@ -131,11 +138,19 @@ internal static class Launcher
         string to = VersionOf(StagedDir());
         string toBuiltAt = BuiltAtOf(StagedDir());
         Log("开始换版本：" + from + " → " + to);
-        if (!WaitAllExit(ProgramDir(), Seconds("FENG_LAUNCHER_WAIT_SECONDS", 60)))
+        // 先请后台收手（停领新活、在跑的轮次落盘），再等旧版自己退；到点还不退才强杀。
+        AskBaseToStandDown(pass);
+        int waitSeconds = Seconds("FENG_LAUNCHER_WAIT_SECONDS", 90);
+        if (!WaitAllExit(ProgramDir(), waitSeconds))
         {
-            WriteResult("notSwapped", from, to, toBuiltAt, "旧版一分钟内没有退出，这次没换；把风关掉再打开，会接着换");
-            Log("旧版没退出，不换");
-            return 1;
+            Log("旧版 " + waitSeconds + " 秒没退，超时强杀");
+            KillAllUnder(ProgramDir());
+            if (!WaitAllExit(ProgramDir(), 15))
+            {
+                WriteResult("notSwapped", from, to, toBuiltAt, "旧版 " + waitSeconds + " 秒没退，超时强杀也没结束，这次没换；把风关掉再打开，会接着换");
+                Log("强杀之后还没退，不换");
+                return 1;
+            }
         }
         // 上次成功后没删掉的旧版，这次换之前先清掉；清不掉就不换，免得两份旧版叠在一起。
         if (Directory.Exists(PreviousDir())) TryDeleteDir(PreviousDir());
@@ -314,6 +329,163 @@ internal static class Launcher
             Thread.Sleep(300);
         }
         return AllExited(dir);
+    }
+
+    // 换版本前先请后台收手：数据文件夹的「运行\基座地址.json」里有端口、令牌和 pid。
+    // 读不到地址、pid 已经退了、令牌不对都照原来的流程走，不挡换版。
+    private static void AskBaseToStandDown(List<string> pass)
+    {
+        string file = Path.Combine(DataDirOf(pass), RuntimeDirName, AddressFile);
+        string port;
+        string token;
+        string version;
+        int pid;
+        if (!ReadAddress(file, out port, out token, out version, out pid))
+        {
+            Log("读不到后台地址 " + file + "，照原来的流程走");
+            return;
+        }
+        if (!Alive(pid))
+        {
+            Log("地址里的后台（pid " + pid + "）已经退了，不用请它收手");
+            return;
+        }
+        int running;
+        if (!PrepareShutdown(port, token, out running))
+        {
+            Log("请后台（pid " + pid + "）收手没成，照原来的流程走");
+            return;
+        }
+        Log("请后台收手：版本 " + version + "，在跑的会话 " + running + " 个");
+        RequestNormalStop();
+    }
+
+    // 数据文件夹：风带着 --数据目录= 起来就照它，没带就是便携根目录下的「数据」。
+    private static string DataDirOf(List<string> pass)
+    {
+        foreach (string arg in pass)
+        {
+            if (arg.StartsWith(DataDirArgPrefix, StringComparison.Ordinal))
+            {
+                string value = arg.Substring(DataDirArgPrefix.Length).Trim().TrimEnd('\\');
+                if (value.Length > 0) return value;
+            }
+        }
+        return Path.Combine(root, DataDirName);
+    }
+
+    // 地址文件是基座写的扁平 JSON，按字段名取值就够；端口、令牌、pid 缺一个都当读不到。
+    private static bool ReadAddress(string file, out string port, out string token, out string version, out int pid)
+    {
+        port = "";
+        token = "";
+        version = "";
+        pid = 0;
+        string text;
+        try { text = File.ReadAllText(file, Encoding.UTF8); }
+        catch (Exception) { return false; }
+        Match portMatch = Regex.Match(text, "\"port\"\\s*:\\s*(\\d+)");
+        Match tokenMatch = Regex.Match(text, "\"token\"\\s*:\\s*\"([^\"]*)\"");
+        Match pidMatch = Regex.Match(text, "\"pid\"\\s*:\\s*(\\d+)");
+        if (!portMatch.Success || !tokenMatch.Success || !pidMatch.Success) return false;
+        if (tokenMatch.Groups[1].Value.Length == 0) return false;
+        int parsed;
+        if (!int.TryParse(pidMatch.Groups[1].Value, out parsed)) return false;
+        port = portMatch.Groups[1].Value;
+        token = tokenMatch.Groups[1].Value;
+        pid = parsed;
+        Match versionMatch = Regex.Match(text, "\"version\"\\s*:\\s*\"([^\"]*)\"");
+        version = versionMatch.Success ? versionMatch.Groups[1].Value : "未知版本";
+        return pid > 0;
+    }
+
+    private static bool Alive(int pid)
+    {
+        try
+        {
+            Process process = Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch (Exception) { return false; }
+    }
+
+    // 带令牌 POST /shutdown/prepare：基座广播准备关停，派活停领新活，回还在跑的会话数。
+    // 令牌不对（401）、连不上、回的不是 200 都算没成，返回 false，调用方照原来的流程走。
+    private static bool PrepareShutdown(string port, string token, out int runningSessions)
+    {
+        runningSessions = 0;
+        HttpWebResponse response = null;
+        try
+        {
+            HttpWebRequest request = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + PreparePath);
+            request.Method = "POST";
+            // 本机回环不走系统代理，也不跟着代理设置绕远路。
+            request.Proxy = null;
+            request.Timeout = 10000;
+            request.ReadWriteTimeout = 10000;
+            request.ContentLength = 0;
+            request.Headers[TokenHeader] = token;
+            response = (HttpWebResponse)request.GetResponse();
+            string body;
+            using (StreamReader reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
+            {
+                body = reader.ReadToEnd();
+            }
+            Match match = Regex.Match(body, "\"runningSessions\"\\s*:\\s*(\\d+)");
+            int count;
+            if (match.Success && int.TryParse(match.Groups[1].Value, out count)) runningSessions = count;
+            return true;
+        }
+        catch (WebException error)
+        {
+            HttpWebResponse failed = error.Response as HttpWebResponse;
+            if (failed != null)
+            {
+                int status = (int)failed.StatusCode;
+                failed.Close();
+                Log("后台不收手：HTTP " + status + (status == 401 ? "（令牌不对）" : ""));
+            }
+            else
+            {
+                Log("连不上后台：" + error.Message);
+            }
+            return false;
+        }
+        catch (Exception error)
+        {
+            Log("请后台收手出错：" + error.Message);
+            return false;
+        }
+        finally
+        {
+            if (response != null) response.Close();
+        }
+    }
+
+    // 请它按正常路径退出。基座收关停只有两条路：窗口壳经 parentPort 发的关停消息（只对壳自己拉起的基座有用）、
+    // SIGTERM。Windows 上跨进程发不了信号（Node 把外面来的 SIGTERM 直接当强杀），所以照用户点窗口右上角那条路：
+    // 给「程序」里带窗口的进程发 WM_CLOSE，壳走它自己的退出路径，基座收手、落盘、再退。
+    private static void RequestNormalStop()
+    {
+        int sent = 0;
+        foreach (Process process in RunningFrom(ProgramDir()))
+        {
+            try { if (process.CloseMainWindow()) sent++; }
+            catch (Exception) { }
+        }
+        Log(sent > 0
+            ? "请旧版正常关停：给 " + sent + " 个窗口发了关停消息"
+            : "旧版没有窗口接关停消息，等它自己退");
+    }
+
+    // 超时强杀：先按进程树结束，再把还从「程序」里跑着的收一遍。
+    private static void KillAllUnder(string dir)
+    {
+        foreach (Process process in RunningFrom(dir)) KillTree(process.Id);
+        foreach (Process left in RunningFrom(dir))
+        {
+            try { left.Kill(); } catch (Exception) { }
+        }
     }
 
     private static void KillTree(int pid)
