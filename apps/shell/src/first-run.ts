@@ -8,6 +8,8 @@ import { BUTLER_GROUP_ID, type PortableOpenKind } from '@feng/contracts';
 
 export { BUTLER_GROUP_ID };
 export const BUTLER_GROUP_NAME = '管家';
+/** 群插件第一次打开自动建的那个群叫什么（plugins/groups/state.mjs 的 DEFAULT_GROUP_NAME）。 */
+export const MAIN_GROUP_NAME = '主对话';
 export const BUTLER_MEMBER = { id: 'feng', name: '风', role: '管家' } as const;
 /** 应用自己说的话：role 和 memberId 都写 app，界面左列名字写「风」。 */
 export const APP_SPEAKER = 'app';
@@ -147,10 +149,13 @@ async function speak(
 
 /**
  * 这次打开该说什么就说什么：
+ * - 还没欢迎过、群插件已经自动建好「主对话」：欢迎和体检发进「主对话」；
  * - 还没欢迎过且一个群都没有：建管家群，说「第一次打开」，跑体检；
- * - 还没欢迎过但已经有群（老数据）：不建群不说话，只记作欢迎过；
+ * - 还没欢迎过但只有用户自己的群（老数据）：不建群不说话，只记作欢迎过；
  * - 换了电脑：在管家群说「换了一台电脑」，跑体检；
  * - 同一台电脑：什么都不做。
+ * 是不是第一次打开只看落盘的欢迎标记（便携状态.json 的 welcomed），不看有没有群：
+ * 群插件在名单第一次到达时就建好了「主对话」，那时候库里已经有群了。
  * 拿不到群状态（群插件没装好）就什么都不做，下次打开再试。
  */
 export async function runFirstOpen(
@@ -166,6 +171,13 @@ export async function runFirstOpen(
     return { welcomed, spoke: false };
   }
   if (!welcomed) {
+    // 自动建好的「主对话」：欢迎和体检就发进这里，不另建群。
+    const main = snapshot.groups.find((group) => group.name === MAIN_GROUP_NAME);
+    if (main !== undefined) {
+      await speak(deps, main.id, latestSessionId(snapshot, main.id), 'first');
+      return { welcomed: true, spoke: true };
+    }
+    // 只有用户自己的群（老数据）：不往人家的群里塞话，只记作欢迎过。
     if (snapshot.groups.length > 0) {
       return { welcomed: true, spoke: false };
     }

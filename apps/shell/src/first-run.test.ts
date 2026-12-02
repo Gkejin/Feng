@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createStateWaiter,
+  MAIN_GROUP_NAME,
   readGroupsSnapshot,
   runFirstOpen,
   welcomeText,
@@ -100,7 +101,50 @@ describe('runFirstOpen', () => {
     expect(runHealthCheck).toHaveBeenCalledTimes(1);
   });
 
-  it('没欢迎过但已经有群（老数据）：不说话，只记作欢迎过', async () => {
+  it('没欢迎过、群插件已经自动建好「主对话」：欢迎和体检发进主对话，不另建群', async () => {
+    const { deps, sent, runHealthCheck } = createDeps(
+      snapshot({
+        groups: [{ id: 'group-main', name: MAIN_GROUP_NAME }],
+        sessions: [{ id: 's-main', groupId: 'group-main', updatedAt: 1, archived: false }],
+        activeGroupId: 'group-main',
+      }),
+    );
+
+    await expect(runFirstOpen('first', false, deps)).resolves.toEqual({
+      welcomed: true,
+      spoke: true,
+    });
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      op: 'message',
+      id: MESSAGE_ID,
+      groupId: 'group-main',
+      sessionId: 's-main',
+      role: 'app',
+      memberId: 'app',
+      text: welcomeText('first'),
+    });
+    expect(String(sent[0]?.['id']).startsWith('app-health-')).toBe(true);
+    expect(runHealthCheck).toHaveBeenCalledTimes(1);
+  });
+
+  it('「主对话」里还没有会话：先建一条再说', async () => {
+    const { deps, sent } = createDeps(
+      snapshot({
+        groups: [{ id: 'group-main', name: MAIN_GROUP_NAME }],
+        activeGroupId: 'group-main',
+      }),
+    );
+
+    await runFirstOpen('first', false, deps);
+
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toEqual({ op: 'createSession', id: SESSION_ID, groupId: 'group-main' });
+    expect(sent[1]).toMatchObject({ op: 'message', groupId: 'group-main', sessionId: SESSION_ID });
+  });
+
+  it('没欢迎过但只有用户自己的群（老数据）：不说话，只记作欢迎过', async () => {
     const { deps, sent, runHealthCheck } = createDeps(
       snapshot({ groups: [{ id: 'group-old', name: '旧群' }] }),
     );
