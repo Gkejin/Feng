@@ -5,7 +5,14 @@
  * 真机运行要先经用户同意；本模块在 import 时不访问端口、不查进程、不启动 Marvis。
  * 不依赖任何第三方包，也不引用记忆仓库的脚本路径。
  */
+import { readFileSync, writeFileSync, renameSync, unlinkSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { MARVIS_CDP_URL, MARVIS_SILENT_ARGS, resolveMarvisConnection } from './connection.mjs';
+
+function isRecordLike(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
 /** 风在 Marvis 窗口顶上挂的小标，告诉你自动确认正开着。 */
 export const MARVIS_BADGE_TEXT = '风在帮你自动确认';
@@ -124,6 +131,15 @@ globalThis.askInfo = (card, index) => {
     options: options.map(askText),
     hasInput: !!askInputOf(card),
   };
+};
+globalThis.cardById = (cards, id) => {
+  const key = String(id || '');
+  return cards.find((item) => {
+    const index = cards.filter((other) => askType(other.getAttribute('dt-eid')) === askType(item.getAttribute('dt-eid'))).indexOf(item);
+    return item.getAttribute('dt-eid') === key
+      || askFingerprint(item, index) === key
+      || item.getAttribute('dt-eid') + '#' + askFingerprint(item, index) === key;
+  }) || null;
 };
 globalThis.clickConv = (key) => {
   const item = [...document.querySelectorAll('[dt-eid="sidebar_conversation_item"]')].find((e) => keyOf(e) === key);
@@ -272,8 +288,48 @@ export function createMarvisDriver(options = {}) {
   const waitAttempts = options.waitAttempts ?? 60;
   const pollMs = options.pollMs ?? 1000;
   const pollAttempts = options.pollAttempts ?? 30;
+  // 每张卡的确认进度写到插件数据目录；先写临时文件再改名，进程被关也不会留下半个 JSON。
+  const dataDir =
+    typeof options.dataDir === 'string' && options.dataDir !== ''
+      ? options.dataDir
+      : join(tmpdir(), 'feng-marvis-confirm');
+  const progressFile = join(dataDir, 'marvis-confirm-progress.json');
+  const log =
+    typeof options.log === 'function'
+      ? options.log
+      : (message) => {
+          process.stderr.write(String(message) + '\n');
+        };
   let page = null;
   let uiChain = Promise.resolve();
+
+  function readProgress() {
+    try {
+      const parsed = JSON.parse(readFileSync(progressFile, 'utf8'));
+      return isRecordLike(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeProgress(data) {
+    try {
+      mkdirSync(dataDir, { recursive: true });
+      const tmp = progressFile + '.tmp';
+      writeFileSync(tmp, JSON.stringify(data), 'utf8');
+      renameSync(tmp, progressFile);
+    } catch (error) {
+      log('[marvis] 写确认进度失败：' + (error instanceof Error ? error.message : String(error)));
+    }
+  }
+
+  function clearProgress() {
+    try {
+      unlinkSync(progressFile);
+    } catch {
+      // 进度文件本来就不存在。
+    }
+  }
 
   if (typeof fetchImpl !== 'function' || typeof WebSocketImpl !== 'function') {
     throw new Error('当前 Node 没有内置 fetch / WebSocket，不能驱动 Marvis 调试端口');
@@ -512,62 +568,154 @@ export function createMarvisDriver(options = {}) {
     });
   }
 
+  /**
+   * 多步确认：切会话→全选→选选项→点确认。每步动手前重查卡片编号和按钮状态，
+   * 对不上就放弃这张卡并记一条日志，绝不猜着点；进度写进数据目录供重启恢复。
+   */
   async function clickCard(sessionId, cardId, choice) {
     await ensurePage();
     return withUiLock(async () => {
       await openConversation(page, sessionId);
-      const result = await page.evaluate(`(async () => {
-        const active = activeItem();
-        if (!active || keyOf(active) !== ${JSON.stringify(sessionId)}) return { error: '侧栏当前项不是自己的对话' };
-        const turn = findTurn(${JSON.stringify(sessionId)});
-        const cards = turn ? askCards(turn.all('*')) : [];
-        let card = cards.find((item) => {
-          const index = cards.filter((other) => askType(other.getAttribute('dt-eid')) === askType(item.getAttribute('dt-eid'))).indexOf(item);
-          return item.getAttribute('dt-eid') === ${JSON.stringify(cardId)} || askFingerprint(item, index) === ${JSON.stringify(cardId)} || item.getAttribute('dt-eid') + '#' + askFingerprint(item, index) === ${JSON.stringify(cardId)};
-        });
-        if (!card) return { error: '找不到那张等确认的卡片' };
-        const index = cards.filter((other) => askType(other.getAttribute('dt-eid')) === askType(card.getAttribute('dt-eid'))).indexOf(card);
-        const type = askType(card.getAttribute('dt-eid'));
-        const info = askInfo(card, index);
-        if (!info) return { error: '这张卡已完成、禁用或带测试标记' };
-        if (${JSON.stringify(choice)} === 'confirm') {
-          if (info.needSelect) {
-            const selectAll = card.querySelector('[dt-eid="xiaobao_ask_user_file_select_all"]');
-            if (!selectAll || askDisabled(selectAll) || askTestNode(selectAll)) return { error: '文件卡没有可点的全选' };
-            selectAll.click();
-          }
-          if (info.needPick) {
-            const option = askOptionEls(card)[0];
-            if (!option) return { error: '选项卡没有可选项目' };
-            option.click();
-          }
-        }
-        let wanted = ${JSON.stringify(choice)} === 'confirm' ? askAction(card, true) : askAction(card, false);
-        for (let i = 0; i < 12 && wanted && askDisabled(wanted) && ${JSON.stringify(choice)} === 'confirm'; i += 1) {
-          await new Promise((resolve) => setTimeout(resolve, 50));
-          const currentCards = turn ? askCards(turn.all('*')) : [];
-          const current = currentCards[index];
-          if (!current || askType(current.getAttribute('dt-eid')) !== type) return { error: '卡片已变化，本轮不点' };
-          card = current;
-          wanted = askAction(card, true);
-        }
+      const txnId = String(cardId) + '@' + Date.now();
+      const confirmChoice = choice === 'confirm';
+      const stepData = (step) => ({
+        txnId,
+        cardId: String(cardId),
+        sessionId,
+        choice,
+        step,
+        at: Date.now(),
+      });
+      writeProgress(stepData('opened'));
+
+      // 每步动手前都重新找一次卡片、重新看按钮状态；编号对不上或已确认就返回 mismatch。
+      const verify = `
         const activeNow = activeItem();
-        if (!activeNow || keyOf(activeNow) !== ${JSON.stringify(sessionId)}) return { error: '点击前会话已切走，本轮不点' };
-        if (!wanted) return { error: '卡片上没有所需按钮' };
-        if (askDisabled(wanted) || askTestNode(wanted) || askDone(wanted)) return { error: '按钮仍不可点' };
-        const cancel = askAction(card, false);
-        if (cancel && askDisabled(cancel)) return { error: '卡片已经完成' };
+        if (!activeNow || keyOf(activeNow) !== ${JSON.stringify(sessionId)}) return { error: '会话已切走，放弃这张卡', mismatch: true };
+        const turnNow = findTurn(${JSON.stringify(sessionId)});
+        const cardsNow = turnNow ? askCards(turnNow.all('*')) : [];
+        const cardNow = cardById(cardsNow, ${JSON.stringify(cardId)});
+        if (!cardNow) return { error: '卡片编号对不上，放弃这张卡', mismatch: true };
+        const infoNow = askInfo(cardNow, cardsNow.filter((other) => askType(other.getAttribute('dt-eid')) === askType(cardNow.getAttribute('dt-eid'))).indexOf(cardNow));
+        if (!infoNow) return { error: '卡片已确认、禁用或带测试标记，放弃这张卡', mismatch: true };
+      `;
+
+      const abandon = (message) => {
+        log('[marvis] 放弃自动确认卡片 ' + String(cardId) + '：' + message);
+        clearProgress();
+        throw new Error(message);
+      };
+
+      writeProgress(stepData('selecting'));
+      const selectResult = await page.evaluate(`(async () => {
+${verify}
+        if (!${confirmChoice ? 'true' : 'false'} || !infoNow.needSelect) return { ok: true, needPick: infoNow.needPick === true };
+        const selectAll = cardNow.querySelector('[dt-eid="xiaobao_ask_user_file_select_all"]');
+        if (!selectAll || askDisabled(selectAll) || askTestNode(selectAll)) return { error: '文件卡没有可点的全选', mismatch: true };
+        selectAll.click();
+        return { ok: true, needPick: infoNow.needPick === true };
+      })()`);
+      if (selectResult?.ok !== true) abandon(String(selectResult?.error ?? '全选前重查失败'));
+
+      if (confirmChoice && selectResult.needPick === true) {
+        writeProgress(stepData('picking'));
+        const pickResult = await page.evaluate(`(async () => {
+${verify}
+          const option = askOptionEls(cardNow)[0];
+          if (!option) return { error: '选项卡没有可选项目', mismatch: true };
+          option.click();
+          return { ok: true };
+        })()`);
+        if (pickResult?.ok !== true) abandon(String(pickResult?.error ?? '选选项前重查失败'));
+      }
+
+      writeProgress(stepData('confirming'));
+      const finalResult = await page.evaluate(`(async () => {
+${verify}
+        let wanted = ${confirmChoice ? 'askAction(cardNow, true)' : 'askAction(cardNow, false)'};
+        for (let i = 0; i < 12 && ${confirmChoice ? 'true' : 'false'} && wanted && askDisabled(wanted); i += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          const activeLatest = activeItem();
+          if (!activeLatest || keyOf(activeLatest) !== ${JSON.stringify(sessionId)}) return { error: '等待按钮期间会话切走，放弃这张卡', mismatch: true };
+          const turnLatest = findTurn(${JSON.stringify(sessionId)});
+          const cardsLatest = turnLatest ? askCards(turnLatest.all('*')) : [];
+          const current = cardById(cardsLatest, ${JSON.stringify(cardId)});
+          if (!current) return { error: '等待按钮期间卡片编号对不上，放弃这张卡', mismatch: true };
+          wanted = askAction(current, true);
+        }
+        if (!wanted) return { error: '卡片上没有所需按钮', mismatch: true };
+        if (askDisabled(wanted) || askTestNode(wanted) || askDone(wanted)) return { error: '按钮仍不可点，放弃这张卡', mismatch: true };
+        const cancel = askAction(cardNow, false);
+        if (cancel && askDisabled(cancel)) return { error: '卡片已经完成，放弃这张卡', mismatch: true };
         wanted.click();
         return { ok: true, option: askText(wanted) };
       })()`);
-      if (result?.ok !== true) {
-        throw new Error(String(result?.error ?? '没点上确认卡片'));
-      }
-      return result;
+      if (finalResult?.ok !== true) abandon(String(finalResult?.error ?? '点确认前重查失败'));
+
+      writeProgress(stepData('clicked'));
+      clearProgress();
+      return finalResult;
     });
   }
 
-  async function waitDone(sessionId) {
+  /**
+   * 插件启动时读未完成事务：连上 Marvis 重查卡片现状。
+   * 卡片已确认、已不在待确认列表就清记录；还在等也清记录，让下一轮从头重查。
+   * 连不上时保留记录下次再判。无论哪种都顺手清掉上次残留的「风在帮你自动确认」小标。
+   */
+  async function recoverProgress() {
+    const pending = readProgress();
+    if (pending === null) {
+      await showBadge(false);
+      return { recovered: false };
+    }
+    let state = 'unknown';
+    try {
+      if (page === null || page.closed === true) {
+        if (!(await cdpUp())) {
+          await showBadge(false);
+          return { recovered: false, pending };
+        }
+        page = await CdpPage.open(fetchImpl, WebSocketImpl);
+      }
+      const sessionId = String(pending.sessionId ?? '');
+      const cardId = String(pending.cardId ?? '');
+      if (sessionId !== '') {
+        await openConversation(page, sessionId);
+        const list = await page.evaluate(`(() => {
+          const turn = findTurn(${JSON.stringify(sessionId)});
+          const cards = turn ? askCards(turn.all('*')) : [];
+          return cards.map((card) => {
+            const index = cards.filter((other) => askType(other.getAttribute('dt-eid')) === askType(card.getAttribute('dt-eid'))).indexOf(card);
+            const eid = card.getAttribute('dt-eid') || '';
+            const fingerprint = askFingerprint(card, index);
+            const yes = askAction(card, true);
+            const cancel = askAction(card, false);
+            return {
+              eid,
+              fingerprint,
+              cardId: eid + '#' + fingerprint,
+              done: !yes || askTestNode(card) || askDone(yes) || !!(cancel && askDisabled(cancel)),
+            };
+          });
+        })()`);
+        const mine = Array.isArray(list)
+          ? list.find((item) => item.eid === cardId || item.fingerprint === cardId || item.cardId === cardId)
+          : undefined;
+        state = mine === undefined || mine.done === true ? 'done' : 'waiting';
+        log('[marvis] 重启恢复：卡片 ' + cardId + (state === 'waiting' ? '仍在等确认，清记录让下一轮从头重查' : '已确认或不在列表，清记录'));
+      } else {
+        state = 'done';
+      }
+      clearProgress();
+    } catch (error) {
+      log('[marvis] 重启恢复重查失败，保留记录：' + (error instanceof Error ? error.message : String(error)));
+    }
+    await showBadge(false);
+    return { recovered: state !== 'unknown', state };
+  }
+
+    async function waitDone(sessionId) {
     for (let i = 0; i < pollAttempts; i += 1) {
       const rows = await listConversations();
       const row = rows.find((item) => item.sessionId === sessionId);
@@ -660,6 +808,7 @@ export function createMarvisDriver(options = {}) {
     stop,
     listPendingCards,
     clickCard,
+    recoverProgress,
     waitDone,
     peek,
     showBadge,

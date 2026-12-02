@@ -803,6 +803,12 @@ export function createMarvisService(options = {}) {
   }
   scheduleWatch();
 
+  // 启动时先收尾上次被打断的确认事务：重查卡片现状、清掉残留的小标，再让正常的自动确认循环接手。
+  // 没有 recoverProgress 的驱动（如假驱动）跳过；恢复本身失败不影响插件启动。
+  if (typeof driver.recoverProgress === 'function') {
+    void driver.recoverProgress().catch(() => undefined);
+  }
+
   const OPEN_MESSAGES = {
     already: 'Marvis 已经是用风打开的，自动确认正开着',
     opened: 'Marvis 打开了，风会帮你自动确认',
