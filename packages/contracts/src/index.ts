@@ -564,6 +564,7 @@ export interface ServiceDefinition {
 export interface PluginManifest {
   readonly id: string;
   readonly title: string;
+  /** 后端入口（相对插件文件夹）。只有界面的插件不写，解析时当空串。 */
   readonly server: string;
   readonly client: string;
   readonly provides: readonly string[];
@@ -691,7 +692,10 @@ export type PluginEvent =
   | ScheduleStateEvent
   | ScheduleNoticeEvent;
 
-/** 插件清单：没界面的插件不写 client，解析时当空串，下游按空串过滤掉界面入口。 */
+/**
+ * 插件清单：没界面的插件不写 client、只有界面的插件不写 server，解析时都当空串；
+ * 下游按空串过滤掉界面入口、跳过起后端。
+ */
 export function parsePluginManifest(value: unknown): PluginManifest | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return null;
@@ -711,12 +715,13 @@ export function parsePluginManifest(value: unknown): PluginManifest | null {
     readonlyPaths,
     panels,
   } = record;
-  // 没写、写空串都按没界面算；写了别的类型仍不合格。
+  // 没写、写空串都按没有算；写了别的类型仍不合格。
   const clientValue = rawClient === undefined || rawClient === '' ? '' : rawClient;
+  const serverValue = server === undefined || server === '' ? '' : server;
   if (
     !isNonEmptyString(id) ||
     !isNonEmptyString(title) ||
-    !isNonEmptyString(server) ||
+    (serverValue !== '' && !isNonEmptyString(serverValue)) ||
     (clientValue !== '' && !isNonEmptyString(clientValue)) ||
     !isStringArray(provides) ||
     !isStringArray(requires) ||
@@ -736,7 +741,7 @@ export function parsePluginManifest(value: unknown): PluginManifest | null {
   return {
     id,
     title,
-    server,
+    server: serverValue,
     client: clientValue,
     provides,
     requires,

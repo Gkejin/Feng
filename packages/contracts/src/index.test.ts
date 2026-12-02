@@ -108,6 +108,21 @@ describe('parsePluginManifest', () => {
     expect(parsePluginManifest({ ...VALID_MANIFEST, client: '   ' })).toBeNull();
   });
 
+  it('没写 server 的清单按空串装上：只有界面的插件没有后端', () => {
+    const withoutServer = { ...VALID_MANIFEST };
+    delete (withoutServer as Partial<typeof VALID_MANIFEST>).server;
+    expect(parsePluginManifest(withoutServer)).toEqual({ ...VALID_MANIFEST, server: '' });
+  });
+
+  it('server 写了空串也当没有后端；写了别的类型仍不合格', () => {
+    expect(parsePluginManifest({ ...VALID_MANIFEST, server: '' })).toEqual({
+      ...VALID_MANIFEST,
+      server: '',
+    });
+    expect(parsePluginManifest({ ...VALID_MANIFEST, server: 42 })).toBeNull();
+    expect(parsePluginManifest({ ...VALID_MANIFEST, server: '   ' })).toBeNull();
+  });
+
   it('解析声明的只读路径', () => {
     const withPaths = {
       ...VALID_MANIFEST,

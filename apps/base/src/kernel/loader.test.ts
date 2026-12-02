@@ -199,6 +199,50 @@ describe('createPluginLoader', () => {
     await kernel.dispose();
   });
 
+  it('只有界面的插件能装上、不起后端', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'assistant-client-only-'));
+    const kernel = await createKernel();
+    const events: PluginEvent[] = [];
+    kernel.ctx.on('plugin/loaded', (event) => {
+      events.push(event);
+    });
+    try {
+      // 只建 client 目录、清单里不写 server：这就是「只有界面、没有后端」的插件。
+      await mkdir(join(root, 'client-only-plugin', 'client'), { recursive: true });
+      await writeFile(
+        join(root, 'client-only-plugin', 'package.json'),
+        manifestJson({ id: 'client-only-plugin', title: '只有界面的插件', server: undefined }),
+      );
+      let hostCalls = 0;
+      const loader = createPluginLoader({
+        ctx: kernel.ctx,
+        pluginsDir: root,
+        pluginDataDir,
+        slots: createKernelServices().slots,
+        hostFactory: (hostOptions) => {
+          hostCalls += 1;
+          return createInProcessPluginHost(hostOptions);
+        },
+      });
+      const manifests = await scanPluginManifests(root);
+      expect(manifests.find((manifest) => manifest.id === 'client-only-plugin')?.server).toBe('');
+
+      const loaded = await loader.loadAll(manifests);
+      expect(loaded.map((entry) => entry.manifest.id)).toEqual(['client-only-plugin']);
+      expect(loaded[0]?.host).toBeNull();
+      expect(hostCalls).toBe(0);
+      expect(loader.loaded).toHaveLength(1);
+      expect(events.map((event) => event.pluginId)).toEqual(['client-only-plugin']);
+      await expect(loader.resourceCounts('client-only-plugin')).resolves.toBeNull();
+
+      await loader.unloadAll('测试装卸');
+      expect(loader.loaded).toHaveLength(0);
+    } finally {
+      await kernel.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('装卸会发出插件事件', async () => {
     const kernel = await createKernel();
     const events: PluginEvent[] = [];

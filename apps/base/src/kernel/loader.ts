@@ -37,7 +37,11 @@ declare module '@deepseek-ai/cordis' {
 
 export interface LoadedPlugin {
   readonly manifest: PluginManifest;
-  readonly host: PluginHost;
+  /**
+   * 后端宿主。只有界面的插件（清单里没写 server）不起后端，这里为 null；
+   * 它仍进已装清单，界面入口才按清单露给界面。
+   */
+  readonly host: PluginHost | null;
   dispose(): Promise<void>;
 }
 
@@ -254,7 +258,10 @@ function manifestIssue(raw: unknown): string {
   const checks: readonly (readonly [string, boolean])[] = [
     ['id', nonEmpty(record['id'])],
     ['title', nonEmpty(record['title'])],
-    ['server', nonEmpty(record['server'])],
+    [
+      'server',
+      record['server'] === undefined || record['server'] === '' || nonEmpty(record['server']),
+    ],
     [
       'client',
       record['client'] === undefined || record['client'] === '' || nonEmpty(record['client']),
@@ -366,6 +373,18 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
     if (running !== undefined) {
       log(`插件「${manifest.title}」已经在跑，本次不重复装载。`);
       return running;
+    }
+
+    // 只有界面的插件：没有后端可起，只把清单登记进已装列表，界面入口照 /plugins/<id>/client/ 露给界面。
+    if (manifest.server === '') {
+      const clientOnly: LoadedPlugin = {
+        manifest,
+        host: null,
+        dispose: async () => undefined,
+      };
+      loadedList.push(clientOnly);
+      ctx.emit(PLUGIN_LOADED_EVENT, { type: PLUGIN_LOADED_EVENT, pluginId: manifest.id });
+      return clientOnly;
     }
 
     // 只有 requires 算硬依赖；optional 服务没提供也照常启动，由插件运行时现取。
@@ -541,7 +560,8 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
     setDisabledPluginIds,
     resourceCounts: async (pluginId: string) => {
       const entry = loadedList.find((candidate) => candidate.manifest.id === pluginId);
-      if (entry === undefined) {
+      // 只有界面的插件没有后端，也就没有代管的资源可数。
+      if (entry === undefined || entry.host === null) {
         return null;
       }
       const state = (await entry.host.invoke('resources')) as { counts: ResourceCounts };
