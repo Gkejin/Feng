@@ -8,7 +8,12 @@ interface KnowledgeGraph {
 interface KnowledgeMcpDeps {
   directory: () => Promise<string | null>;
   graph: () => Promise<KnowledgeGraph>;
-  search: (directory: string, question: string, limit: number) => Promise<Record<string, unknown>>;
+  search: (
+    directory: string,
+    question: string,
+    limit: number,
+    filters?: Record<string, unknown>,
+  ) => Promise<Record<string, unknown>>;
   validate: (directory: string, node: string) => Promise<string>;
   readFile: () => Promise<string>;
   platform?: string;
@@ -32,19 +37,26 @@ const GRAPH: KnowledgeGraph = {
 };
 
 function deps(overrides: Partial<KnowledgeMcpDeps> = {}) {
-  const asked: { question: string; limit: number }[] = [];
+  const asked: { question: string; limit: number; filters?: Record<string, unknown> }[] = [];
   const validated: string[] = [];
   const value: KnowledgeMcpDeps = {
     directory: () => Promise.resolve(DIR),
     graph: () => Promise.resolve(GRAPH),
-    search: (_directory, question, limit) => {
-      asked.push({ question, limit });
+    search: (_directory, question, limit, filters) => {
+      asked.push({
+        question,
+        limit,
+        ...(filters === undefined || Object.keys(filters).length === 0 ? {} : { filters }),
+      });
       return Promise.resolve({
         passages: [
           {
             path: NOTE,
             title: '界面',
             heading: '按钮',
+            dir: '记忆',
+            titlePath: ['界面', '按钮'],
+            tags: ['财务'],
             startLine: 2,
             endLine: 3,
             text: `按钮左对齐\n钥匙 ${SECRET}`,
@@ -80,6 +92,47 @@ describe('各家 AI 搜索笔记', () => {
       expect.objectContaining({ file: '记忆/界面.md', heading: '按钮', startLine: 2, endLine: 3 }),
     ]);
     expect(JSON.stringify(result)).not.toContain(SECRET);
+  });
+
+  it('目录、标题、标签筛选转给检索，结果带目录、标题路径和标签', async () => {
+    const fake = deps();
+    const result = await handleKnowledgeMcp(
+      {
+        type: 'knowledge',
+        op: 'search',
+        question: '按钮',
+        dir: '记忆',
+        heading: '按钮',
+        tags: ['财务'],
+      },
+      fake.value,
+    );
+    expect(fake.asked).toEqual([
+      {
+        question: '按钮',
+        limit: 5,
+        filters: { dir: '记忆', heading: '按钮', tags: ['财务'] },
+      },
+    ]);
+    expect(result['passages']).toEqual([
+      expect.objectContaining({
+        file: '记忆/界面.md',
+        dir: '记忆',
+        titlePath: ['界面', '按钮'],
+        tags: ['财务'],
+      }),
+    ]);
+  });
+
+  it('筛选里的越界目录在插件入口就被拒，不发检索', async () => {
+    const fake = deps();
+    await expect(
+      handleKnowledgeMcp(
+        { type: 'knowledge', op: 'search', question: '按钮', dir: '../越界' },
+        fake.value,
+      ),
+    ).rejects.toThrow(/不许填/);
+    expect(fake.asked).toEqual([]);
   });
 
   it('没选知识目录就说清原因', async () => {

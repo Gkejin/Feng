@@ -20,7 +20,15 @@ interface KnowledgeDirent {
   isSymbolicLink: () => boolean;
 }
 interface KnowledgeGraph {
-  nodes: { id: string; title: string; path: string; text: string; links: string[] }[];
+  nodes: {
+    id: string;
+    title: string;
+    path: string;
+    text: string;
+    links: string[];
+    dir?: string;
+    tags?: string[];
+  }[];
   links: unknown[];
 }
 interface Passage {
@@ -30,6 +38,10 @@ interface Passage {
   text: string;
   path: string;
   title: string;
+  dir?: string;
+  titlePath?: string[];
+  tags?: string[];
+  deprecated?: boolean;
   matched: string[];
   score: number;
 }
@@ -63,6 +75,7 @@ const {
   createFileImageIndexStore,
   createKnowledgeFileValidator,
   IMAGE_INDEX_FILE_NAME,
+  noteTags,
   noteTitle,
   recommendRelatedNotes,
   scanKnowledgeGraph,
@@ -70,6 +83,7 @@ const {
   searchImages,
 } = (await import(searchUrl)) as unknown as {
   IMAGE_INDEX_FILE_NAME: string;
+  noteTags: (text: string) => string[];
   noteTitle: (text: string, fallback: string) => string;
   scanKnowledgeGraph: (
     directory: string,
@@ -81,7 +95,13 @@ const {
   ) => Promise<{ path: string; score: number; reasons: string[] }[]>;
   searchPassages: (
     question: string,
-    options: { graph: KnowledgeGraph; limit?: number },
+    options: {
+      graph: KnowledgeGraph;
+      limit?: number;
+      dir?: string;
+      heading?: string;
+      tags?: string[];
+    },
   ) => Passage[];
   searchImages: (
     directory: string,
@@ -544,6 +564,54 @@ describe('searchPassages', () => {
       [6, 7],
     ]);
     expect(results.every((item) => Array.from(item.text).length <= 600)).toBe(true);
+  });
+});
+
+describe('按目录、标题路径、标签筛选', () => {
+  it('frontmatter 标签、目录前缀、标题路径都能筛；作废归档排后，结果带新字段', async () => {
+    const { dependencies } = fakeTree({
+      '项目/额度.md':
+        '---\ntags: [财务, 现行]\n---\n# 额度上限\n\n## 审批\n额度上限 今天 按新规矩来。\n',
+      '项目/额度旧.md':
+        '---\ntags:\n  - 财务\n  - 旧规\n---\n# 额度上限\n\n## 审批\n额度上限 旧版 先别用。\n',
+      '归档/旧额度.md':
+        '---\ntags: [财务]\n---\n# 额度上限（作废）\n\n## 审批\n额度上限 归档 留底。\n',
+    });
+    const graph = await scanKnowledgeGraph(ROOT, dependencies);
+    expect(noteTags('---\ntags: [甲, 乙]\n---\n# 标题')).toEqual(['甲', '乙']);
+    expect(noteTags('---\ntags:\n  - 甲\n  - 乙\n---\n# 标题')).toEqual(['甲', '乙']);
+    expect(graph.nodes.map((node) => node.dir)).toEqual(['归档', '项目', '项目']);
+
+    const all = searchPassages('额度上限', { graph, limit: 20 });
+    const filesOf = (passages: Passage[]) => [...new Set(passages.map((passage) => passage.path))];
+    expect(filesOf(all)).toEqual([
+      key('项目/额度.md'),
+      key('项目/额度旧.md'),
+      key('归档/旧额度.md'),
+    ]);
+    expect(
+      all.find((passage) => passage.path === key('项目/额度.md') && passage.heading === '审批'),
+    ).toMatchObject({
+      dir: '项目',
+      titlePath: ['额度上限', '审批'],
+      tags: ['财务', '现行'],
+    });
+    expect(all.find((passage) => passage.path === key('归档/旧额度.md'))?.deprecated).toBe(true);
+
+    const byDir = searchPassages('额度上限', { graph, limit: 20, dir: '项目' });
+    expect(filesOf(byDir)).toEqual([key('项目/额度.md'), key('项目/额度旧.md')]);
+    const byHeading = searchPassages('额度上限', { graph, limit: 20, heading: '审批' });
+    expect(byHeading).toHaveLength(3);
+    const byTags = searchPassages('额度上限', {
+      graph,
+      limit: 20,
+      dir: '项目',
+      heading: '审批',
+      tags: ['财务', '旧规'],
+    });
+    expect(filesOf(byTags)).toEqual([key('项目/额度旧.md')]);
+    expect(() => searchPassages('额度上限', { graph, dir: '../越界' })).toThrow(/不许填/);
+    expect(() => searchPassages('额度上限', { graph, tags: '财务' } as never)).toThrow(/一组文字/);
   });
 });
 

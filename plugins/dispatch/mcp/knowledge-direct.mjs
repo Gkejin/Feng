@@ -80,10 +80,11 @@ export function createKnowledgeDirectBridge({ dataDir }) {
   }
 
   /** 按问题词项找段落；没有向量索引和密钥，semantic 直接报 off，只按字面找。 */
-  async function findPassages(directory, question, limit) {
+  async function findPassages(directory, question, limit, filters) {
     const passages = searchPassages(question, {
       graph: await graph(directory),
       limit: limit ?? SEARCH_DEFAULT,
+      ...(filters ?? {}),
     });
     return { passages, semantic: LITERAL_ONLY };
   }
@@ -105,12 +106,15 @@ export function createKnowledgeDirectBridge({ dataDir }) {
     });
   }
 
-  async function search(query, limit) {
+  async function search(query, limit, filters) {
     const result = await run({
       type: 'knowledge',
       op: 'search',
       question: query,
       ...(limit === undefined ? {} : { limit }),
+      ...(filters?.['dir'] === undefined ? {} : { dir: filters['dir'] }),
+      ...(filters?.['heading'] === undefined ? {} : { heading: filters['heading'] }),
+      ...(filters?.['tags'] === undefined ? {} : { tags: filters['tags'] }),
     });
     // 直查根本没拿到密钥，别把「用户没选模型」混进回包，就明说只按字面找。
     return { ...result, mode: '只按字面找' };
@@ -134,7 +138,11 @@ export function createKnowledgeDirectBridge({ dataDir }) {
         throw new Error('资料库直查只认知识库命令');
       }
       if (command['op'] === 'search') {
-        return await search(String(command['question'] ?? ''), command['limit']);
+        return await search(String(command['question'] ?? ''), command['limit'], {
+          ...(command['dir'] === undefined ? {} : { dir: command['dir'] }),
+          ...(command['heading'] === undefined ? {} : { heading: command['heading'] }),
+          ...(command['tags'] === undefined ? {} : { tags: command['tags'] }),
+        });
       }
       if (command['op'] === 'read') {
         return await read(String(command['file'] ?? ''), command['startLine'], command['endLine']);

@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { readdir, readFile as readBytes, realpath, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +17,9 @@ interface Passage {
   file: string;
   title: string;
   heading: string;
+  dir: string;
+  titlePath: string[];
+  tags: string[];
   startLine: number;
   endLine: number;
   text: string;
@@ -39,11 +43,19 @@ interface KnowledgeCommand {
   question?: string;
   file?: string;
   limit?: number;
+  dir?: string;
+  heading?: string;
+  tags?: string[];
   startLine?: number;
   endLine?: number;
 }
+interface KnowledgeFilters {
+  dir?: string;
+  heading?: string;
+  tags?: string[];
+}
 interface KnowledgeDirectBridge {
-  search: (query: string, limit?: number) => Promise<SearchResult>;
+  search: (query: string, limit?: number, filters?: KnowledgeFilters) => Promise<SearchResult>;
   read: (file: string, startLine?: number, endLine?: number) => Promise<ReadResult>;
   sendCommand: (command: KnowledgeCommand) => Promise<SearchResult | ReadResult>;
 }
@@ -62,6 +74,57 @@ const { createKnowledgeDirectBridge } =
   (await import('../../plugins/dispatch/mcp/knowledge-direct.mjs')) as unknown as KnowledgeDirectModule;
 const { knowledgeFallback } =
   (await import('../../plugins/dispatch/mcp/server.mjs')) as unknown as ServerModule;
+
+interface KnowledgeGraph {
+  nodes: { id: string; title: string; path: string; text: string; links: string[] }[];
+  links: unknown[];
+}
+interface KnowledgeSearchModule {
+  scanKnowledgeGraph: (
+    directory: string,
+    dependencies: Record<string, unknown>,
+  ) => Promise<KnowledgeGraph>;
+  searchPassages: (question: string, options: Record<string, unknown>) => Passage[];
+}
+interface KnowledgeMcpModule {
+  handleKnowledgeMcp: (
+    command: Record<string, unknown>,
+    deps: Record<string, unknown>,
+  ) => Promise<SearchResult>;
+}
+const { scanKnowledgeGraph, searchPassages } = (await import(
+  '../../plugins/knowledge/server/knowledge-search.mjs'
+)) as unknown as KnowledgeSearchModule;
+const { handleKnowledgeMcp } = (await import(
+  '../../plugins/knowledge/server/knowledge-mcp.mjs'
+)) as unknown as KnowledgeMcpModule;
+
+/** 插件在线那条路：同一套 handleKnowledgeMcp，只是文件能力由 Node fs 直接给。 */
+const graphFs = {
+  readdir,
+  readFile: (path: string) => readBytes(path),
+  realpath,
+  stat,
+};
+async function pluginBridge(directory: string) {
+  // 直查桥会把设置里的目录统一成 realpath，插件这条也照它来，file 才对得上。
+  const root = await realpath(directory);
+  const graph = () => scanKnowledgeGraph(root, graphFs);
+  return {
+    sendCommand: (command: KnowledgeCommand) =>
+      handleKnowledgeMcp(command as unknown as Record<string, unknown>, {
+        directory: () => Promise.resolve(root),
+        graph,
+        search: async (_dir: string, question: string, limit: number) => ({
+          passages: searchPassages(question, { graph: await graph(), limit }),
+          semantic: { state: 'off' },
+        }),
+        validate: (_dir: string, node: string) => Promise.resolve(node),
+        readFile: (path: string) => readBytes(path, 'utf8'),
+        platform: process.platform,
+      }),
+  };
+}
 
 /** 每例一个系统临时目录，跑完当场永久删。 */
 function tempDataDir(): string {
@@ -105,6 +168,29 @@ function bridgeWithNotes(): KnowledgeDirectBridge {
   const directory = notes(root);
   settingsWithDirectory(root, directory);
   return createKnowledgeDirectBridge({ dataDir: root });
+}
+
+/** 带 frontmatter 标签、归档目录、同级重名标题的样本库。 */
+function filteredNotes(root: string): string {
+  const dir = join(root, '资料');
+  mkdirSync(join(dir, '项目'), { recursive: true });
+  mkdirSync(join(dir, '归档'), { recursive: true });
+  writeFileSync(
+    join(dir, '项目', '额度.md'),
+    '---\ntags: [财务, 现行]\n---\n# 额度上限\n\n## 审批\n额度上限 今天 按新规矩来。\n',
+    'utf8',
+  );
+  writeFileSync(
+    join(dir, '项目', '额度旧.md'),
+    '---\ntags:\n  - 财务\n  - 旧规\n---\n# 额度上限\n\n## 审批\n额度上限 旧版 先别用。\n',
+    'utf8',
+  );
+  writeFileSync(
+    join(dir, '归档', '旧额度.md'),
+    '---\ntags: [财务]\n---\n# 额度上限（作废）\n\n## 审批\n额度上限 归档 留底。\n',
+    'utf8',
+  );
+  return dir;
 }
 
 const searchCommand = { type: 'knowledge', op: 'search', question: '对齐' } as KnowledgeCommand;
@@ -164,5 +250,53 @@ describe('风没开时的资料库直查', () => {
     await expect(knowledgeFallback(searchCommand, new Error('管道没连上'), null)).rejects.toThrow(
       /连不上风，查不了知识库：管道没连上/,
     );
+  });
+
+  it('目录、标题路径、标签筛选：插件和直查两条路结果一致，归档排后', async () => {
+    const root = tempDataDir();
+    const directory = filteredNotes(root);
+    settingsWithDirectory(root, directory);
+    const direct = createKnowledgeDirectBridge({ dataDir: root });
+    const online = await pluginBridge(directory);
+    const filters: KnowledgeFilters = { dir: '项目', heading: '审批', tags: ['财务'] };
+    const command: KnowledgeCommand = {
+      type: 'knowledge',
+      op: 'search',
+      question: '额度上限',
+      limit: 10,
+      ...filters,
+    };
+    const fromDirect = (await direct.sendCommand(command)) as SearchResult;
+    const fromOnline = (await online.sendCommand(command)) as SearchResult;
+    expect(fromOnline.passages).toEqual(fromDirect.passages);
+    expect(fromDirect.passages.map((passage) => passage.file).sort()).toEqual([
+      '项目/额度.md',
+      '项目/额度旧.md',
+    ]);
+    for (const passage of fromDirect.passages) {
+      expect(passage.dir).toBe('项目');
+      expect(passage.titlePath).toContain('审批');
+      expect(passage.tags).toContain('财务');
+    }
+    const oldOnly = (await direct.search('额度上限', 10, { tags: ['旧规'] })).passages;
+    expect([...new Set(oldOnly.map((passage) => passage.file))]).toEqual(['项目/额度旧.md']);
+    const all = (await direct.search('额度上限', 10)).passages;
+    expect(all[all.length - 1]?.file).toBe('归档/旧额度.md');
+    expect(all[all.length - 1]?.titlePath).toEqual(['额度上限（作废）', '审批']);
+    expect(all[all.length - 1]?.tags).toEqual(['财务']);
+  });
+
+  it('越界目录在直查和插件入口都被拒', async () => {
+    const root = tempDataDir();
+    const directory = filteredNotes(root);
+    settingsWithDirectory(root, directory);
+    const direct = createKnowledgeDirectBridge({ dataDir: root });
+    const online = await pluginBridge(directory);
+    for (const dir of ['../越界', 'C:/Windows', '/etc']) {
+      await expect(direct.search('额度上限', 10, { dir })).rejects.toThrow(/不许填/);
+      await expect(
+        online.sendCommand({ type: 'knowledge', op: 'search', question: '额度上限', dir }),
+      ).rejects.toThrow(/不许填/);
+    }
   });
 });

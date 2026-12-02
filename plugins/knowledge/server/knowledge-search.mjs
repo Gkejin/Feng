@@ -94,6 +94,35 @@ export function noteTitle(text, fallback) {
   }
   return fallback;
 }
+/** 笔记开头的 frontmatter tags：支持 tags: [甲, 乙] 和下面逐行 - 标签，和命令行那半同一套写法。 */
+export function noteTags(text) {
+  const source = typeof text === 'string' ? text.replace(/^\uFEFF/u, '') : '';
+  const frontmatter = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/u.exec(source)?.[1];
+  if (frontmatter === undefined) return [];
+  const tags = [];
+  const lines = frontmatter.split(/\r?\n/u);
+  const clean = (value) => value.trim().replace(/^['"]/u, '').replace(/['"]$/u, '');
+  for (let index = 0; index < lines.length; index += 1) {
+    const inline = /^\s*tags\s*:\s*(.*)$/iu.exec(lines[index] ?? '');
+    if (inline === null) continue;
+    const value = (inline[1] ?? '').trim();
+    if (value !== '') {
+      const items = value.replace(/^\[/u, '').replace(/\]$/u, '');
+      for (const item of items.split(',')) {
+        const tag = clean(item);
+        if (tag !== '') tags.push(tag);
+      }
+      continue;
+    }
+    for (let next = index + 1; next < lines.length; next += 1) {
+      const item = /^\s+-\s+(.+?)\s*$/u.exec(lines[next] ?? '');
+      if (item === null) break;
+      const tag = clean(item[1] ?? '');
+      if (tag !== '') tags.push(tag);
+    }
+  }
+  return [...new Set(tags)];
+}
 /** 只读扫描 Markdown；节点 id 是相对目录的路径，path 是校验后的真实绝对路径。 */
 export async function scanKnowledgeGraph(directory, dependencies = {}) {
   const readdir = dependencies.readdir ?? missingFs('readdir');
@@ -141,12 +170,15 @@ export async function scanKnowledgeGraph(directory, dependencies = {}) {
       if (bytes.byteLength > MAX_KNOWLEDGE_BYTES) continue;
       const text = decoder().decode(bytes);
       const id = portable(relative(root, file.actual));
+      const parent = portable(dirname(id));
       nodes.push({
         id,
         title: noteTitle(text, basename(file.actual, extname(file.actual))),
         path: file.actual,
         text,
         links: [],
+        dir: parent === '.' ? '' : parent.replace(/^\.\//u, ''),
+        tags: noteTags(text),
       });
     } catch {
       // 单个文件消失、无权限或读取失败，不影响其余笔记。
@@ -425,7 +457,7 @@ function closesFence(line, fence) {
   const match = /^\s{0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
   return match !== null && match[1].startsWith(fence.marker) && match[1].length >= fence.length;
 }
-function splitLongPassage(node, raw) {
+function splitLongPassage(node, raw, meta) {
   const passages = [];
   let lines = [];
   let characters = 0;
@@ -435,6 +467,11 @@ function splitLongPassage(node, raw) {
       path: node.path,
       title: node.title,
       heading: raw.heading,
+      dir: meta.dir,
+      titlePath: raw.titlePath,
+      tags: meta.tags,
+      deprecated:
+        meta.deprecated || raw.heading.includes('已作废') || raw.heading.includes('（作废）'),
       startLine: lines[0].line,
       endLine: lines[lines.length - 1].line,
       text: lines.map((line) => line.text).join('\n'),
@@ -452,18 +489,47 @@ function splitLongPassage(node, raw) {
   flush();
   return passages;
 }
+/** 段落筛选要用的笔记元信息；手搭的扫描图没带新字段时也能从 id 和原文补出来。 */
+function nodeMeta(node) {
+  const id = portable(typeof node.id === 'string' ? node.id : basename(String(node.path ?? '')));
+  const parent = portable(dirname(id));
+  const title = typeof node.title === 'string' ? node.title : '';
+  return {
+    id,
+    title,
+    dir: parent === '.' ? '' : parent.replace(/^\.\//u, ''),
+    tags: Array.isArray(node.tags)
+      ? node.tags.map((tag) => String(tag))
+      : noteTags(typeof node.text === 'string' ? node.text : ''),
+    deprecated:
+      id.split('/').includes('归档') || title.includes('已作废') || title.includes('（作废）'),
+  };
+}
 function notePassages(node) {
   const sourceLines = node.text.split(/\r\n|\n|\r/);
+  const meta = nodeMeta(node);
+  const headingStack = [];
+  let heading = '';
+  const setHeading = (level, text) => {
+    heading = text;
+    for (let index = headingStack.length - 1; index >= 0; index -= 1) {
+      if (headingStack[index].level >= level) headingStack.splice(index, 1);
+    }
+    headingStack.push({ level, text });
+  };
+  const titlePathOf = () => {
+    const parts = [meta.title, ...headingStack.map((item) => item.text)].filter(Boolean);
+    return parts.filter((part, index) => index === 0 || part !== parts[index - 1]);
+  };
   const rawPassages = [];
   let current = null;
-  let heading = '';
   let fence = null;
   const flush = () => {
     if (current !== null && current.lines.length > 0) rawPassages.push(current);
     current = null;
   };
   const append = (line) => {
-    current ??= { heading, lines: [] };
+    current ??= { heading, titlePath: titlePathOf(), lines: [] };
     current.lines.push(line);
   };
   for (let index = 0; index < sourceLines.length; index += 1) {
@@ -487,17 +553,19 @@ function notePassages(node) {
     const atxHeading = /^\s{0,3}#{1,6}(?:[ \t]+|$)(.*)$/.exec(text);
     if (atxHeading !== null) {
       flush();
-      heading = atxHeading[1].replace(/[ \t]+#+[ \t]*$/, '').trim();
-      current = { heading, lines: [line] };
+      const level = /^(\s{0,3})(#{1,6})/.exec(text)?.[2].length ?? 1;
+      setHeading(level, atxHeading[1].replace(/[ \t]+#+[ \t]*$/, '').trim());
+      current = { heading, titlePath: titlePathOf(), lines: [line] };
       continue;
     }
     const underline = sourceLines[index + 1];
     const startsList = /^\s{0,3}(?:[-+*]|\d+[.)])\s/.test(text);
     if (underline !== undefined && !startsList && /^\s*(=+|-+)\s*$/.test(underline)) {
       flush();
-      heading = text.trim();
+      setHeading(/^=+$/.test(underline.trim()) ? 1 : 2, text.trim());
       current = {
         heading,
+        titlePath: titlePathOf(),
         lines: [line, { text: underline, line: index + 2 }],
       };
       index += 1;
@@ -506,7 +574,7 @@ function notePassages(node) {
     append(line);
   }
   flush();
-  return rawPassages.flatMap((raw) => splitLongPassage(node, raw));
+  return rawPassages.flatMap((raw) => splitLongPassage(node, raw, meta));
 }
 /** 段落级词项缓存也挂在扫描图上：图不变，切段、切词和段频次都只算一次。 */
 const passageTermCache = new WeakMap();
@@ -552,15 +620,107 @@ export function searchPassages(question, options) {
     const score = matched.reduce((sum, term) => sum + weight(term), 0);
     results.push({ ...item.passage, score, matched: matched.slice(0, MATCHED_TERM_LIMIT) });
   }
-  return results
-    .sort(
-      (left, right) =>
-        right.score - left.score ||
-        left.path.localeCompare(right.path) ||
-        left.startLine - right.startLine ||
-        left.endLine - right.endLine,
-    )
-    .slice(0, limit);
+  return sortKnowledgePassages(filterKnowledgePassages(results, options)).slice(0, limit);
+}
+
+/** 筛选条件：只认 dir、heading、tags，字符串和数量都有上限，不许 .. 和绝对路径。 */
+const FILTER_LIMITS = Object.freeze({ dir: 200, heading: 200, tag: 64, tags: 20 });
+const FILTER_ABSOLUTE = /^(?:[a-zA-Z]:[\\/]|\\\\|[\\/]|[a-zA-Z][a-zA-Z\d+.-]*:)/u;
+const FILTER_DOT_DOT = /(?:^|[\\/])\.\.(?:[\\/]|$)/u;
+function filterText(value, label, maximum) {
+  if (typeof value !== 'string') throw new Error(label + '筛选要填文字');
+  const text = value.trim();
+  if (text === '') return '';
+  if (Array.from(text).length > maximum) {
+    throw new Error(label + '筛选太长，最多 ' + maximum + ' 个字');
+  }
+  if ([...text].some((char) => (char.codePointAt(0) ?? 0) < 32 || char.codePointAt(0) === 127)) {
+    throw new Error(label + '筛选不能带控制字符');
+  }
+  if (FILTER_DOT_DOT.test(text) || FILTER_ABSOLUTE.test(text)) {
+    throw new Error(label + '筛选不许填 .. 或完整电脑路径');
+  }
+  return text;
+}
+/** 校验并归一化筛选字段；没填的字段不出现在结果里。 */
+export function knowledgeFilterFields(filters) {
+  const source =
+    filters !== null && typeof filters === 'object' && !Array.isArray(filters) ? filters : {};
+  const fields = {};
+  if (source['dir'] !== undefined) {
+    const dir = portable(filterText(source['dir'], '目录', FILTER_LIMITS.dir))
+      .replace(/^\.\//u, '')
+      .replace(/\/+$/u, '');
+    if (dir !== '') fields.dir = dir;
+  }
+  if (source['heading'] !== undefined) {
+    const heading = filterText(source['heading'], '标题', FILTER_LIMITS.heading);
+    if (heading !== '') fields.heading = heading;
+  }
+  if (source['tags'] !== undefined) {
+    if (!Array.isArray(source['tags'])) throw new Error('标签筛选要填一组文字');
+    if (source['tags'].length > FILTER_LIMITS.tags) {
+      throw new Error('标签筛选最多 ' + FILTER_LIMITS.tags + ' 个');
+    }
+    const tags = [];
+    for (const value of source['tags']) {
+      const tag = filterText(value, '标签', FILTER_LIMITS.tag);
+      if (tag === '') throw new Error('标签筛选不能是空文字');
+      if (!tags.includes(tag)) tags.push(tag);
+    }
+    if (tags.length > 0) fields.tags = tags;
+  }
+  return fields;
+}
+/** 目录前缀、标题路径关键词、frontmatter 标签；标签数组要全部命中。 */
+export function filterKnowledgePassages(passages, filters) {
+  const fields = knowledgeFilterFields(filters);
+  if (Object.keys(fields).length === 0) return passages.slice();
+  return passages.filter((passage) => {
+    if (fields.dir !== undefined) {
+      const dir = portable(typeof passage.dir === 'string' ? passage.dir : '').replace(/^\.\//u, '');
+      if (dir !== fields.dir && !dir.startsWith(fields.dir + '/')) return false;
+    }
+    if (fields.heading !== undefined) {
+      const titlePath =
+        Array.isArray(passage.titlePath) && passage.titlePath.length > 0
+          ? passage.titlePath.join(' > ')
+          : [passage.title, passage.heading].filter(Boolean).join(' > ');
+      if (!titlePath.includes(fields.heading)) return false;
+    }
+    if (fields.tags !== undefined) {
+      const tags = Array.isArray(passage.tags) ? passage.tags : [];
+      if (!fields.tags.every((tag) => tags.includes(tag))) return false;
+    }
+    return true;
+  });
+}
+/** 作废和归档的排后面，其余照分数、路径、行号；在线的按意思找和按词找合起来时也用这套序。 */
+export function sortKnowledgePassages(passages) {
+  return [...passages].sort((left, right) => {
+    const leftDeprecated = left.deprecated === true ? 1 : 0;
+    const rightDeprecated = right.deprecated === true ? 1 : 0;
+    if (leftDeprecated !== rightDeprecated) return leftDeprecated - rightDeprecated;
+    const score = (right.score ?? 0) - (left.score ?? 0);
+    if (score !== 0) return score;
+    const path = String(left.path ?? '').localeCompare(String(right.path ?? ''));
+    if (path !== 0) return path;
+    return (
+      (left.startLine ?? 0) - (right.startLine ?? 0) || (left.endLine ?? 0) - (right.endLine ?? 0)
+    );
+  });
+}
+/** 几路结果按路径加行号去重，分数高的那份留下，再过滤排序。 */
+export function mergeKnowledgePassages(groups, filters) {
+  const byKey = new Map();
+  for (const group of groups) {
+    for (const passage of group) {
+      const key = String(passage.path ?? '') + ':' + String(passage.startLine ?? 0);
+      const seen = byKey.get(key);
+      if (seen === undefined || (passage.score ?? 0) > (seen.score ?? 0)) byKey.set(key, passage);
+    }
+  }
+  return sortKnowledgePassages(filterKnowledgePassages([...byKey.values()], filters));
 }
 const COLOR_ALIASES = {
   red: 'red',

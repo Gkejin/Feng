@@ -324,6 +324,69 @@ describe('任务中心的 MCP 工具', () => {
 });
 
 describe('搜索笔记、读原文', () => {
+  it('工具定义列出目录、标题、标签筛选，合格条件原样换成知识库命令', async () => {
+    const asked: Rpc[] = [];
+    const knowledge = (command: Rpc) => {
+      asked.push(command);
+      return Promise.resolve({ passages: [] });
+    };
+    const server = await ready({ knowledge });
+    const listedTools = (await server.handleMessage({
+      jsonrpc: '2.0',
+      id: 8,
+      method: 'tools/list',
+    })) as { result: { tools: { name: string; inputSchema: { properties: Rpc } }[] } };
+    const tool = listedTools.result.tools.find((item) => item.name === 'knowledge_search');
+    expect(Object.keys(tool!.inputSchema.properties)).toEqual(
+      expect.arrayContaining(['question', 'limit', 'dir', 'heading', 'tags']),
+    );
+    expect(tool!.inputSchema.properties['tags']).toMatchObject({ type: 'array', maxItems: 20 });
+    const reply = await call(server, 'knowledge_search', {
+      question: ' 额度 ',
+      dir: ' 项目/规则 ',
+      heading: ' 审批 ',
+      tags: ['财务', '旧规', '财务'],
+    });
+    expect(reply.result?.isError).toBe(false);
+    expect(asked).toEqual([
+      {
+        type: 'knowledge',
+        op: 'search',
+        question: '额度',
+        dir: '项目/规则',
+        heading: '审批',
+        tags: ['财务', '旧规'],
+      },
+    ]);
+  });
+
+  it('越界目录、非文字或过长的筛选条件被拒，不发命令', async () => {
+    const asked: Rpc[] = [];
+    const server = await ready({
+      knowledge: (command: Rpc) => {
+        asked.push(command);
+        return Promise.resolve({});
+      },
+    });
+    const badArgs = [
+      { question: '额度', dir: '../越界' },
+      { question: '额度', dir: 'C:/Windows' },
+      { question: '额度', dir: '/etc' },
+      { question: '额度', dir: '项目/'.repeat(100) },
+      { question: '额度', dir: 42 },
+      { question: '额度', heading: { text: '审批' } },
+      { question: '额度', tags: '财务' },
+      { question: '额度', tags: ['财务', '..'] },
+      { question: '额度', tags: ['财务'.repeat(100)] },
+    ];
+    for (const args of badArgs) {
+      const reply = await call(server, 'knowledge_search', args);
+      expect(reply.result?.isError).toBe(true);
+      expect(reply.result!.content[0]!.text).toMatch(/筛选|标签/);
+    }
+    expect(asked).toEqual([]);
+  });
+
   it('主脑和辅助蜂群都看得到；参数原样换成发给外壳的知识库命令', async () => {
     const asked: unknown[] = [];
     const knowledge = (command: Rpc) => {

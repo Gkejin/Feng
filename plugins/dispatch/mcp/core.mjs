@@ -345,12 +345,28 @@ const TOOLS = [
     name: 'knowledge_search',
     title: '搜索笔记',
     description:
-      '在用户的知识库（规则、经验、项目资料这些笔记）里按问题找相关段落，按字面和按意思一起找，返回出处和行号。动手前查有没有现成的规矩、做法和踩过的坑时用；只读，不改任何东西。',
+      '在用户的知识库（规则、经验、项目资料这些笔记）里按问题找相关段落，按字面和按意思一起找，返回出处和行号。可用 dir 只看某个目录及子目录、heading 只看标题路径包含这段文字的段落、tags 只看笔记 frontmatter tags 里同时带这些标签的段落；每条结果附 dir、titlePath、tags，作废和归档的排后面。动手前查有没有现成的规矩、做法和踩过的坑时用；只读，不改任何东西。',
     inputSchema: {
       type: 'object',
       properties: {
         question: { type: 'string', description: '想查什么，用一句话问' },
         limit: { type: 'integer', minimum: 1, maximum: 10, description: '要几段，默认 5' },
+        dir: {
+          type: 'string',
+          maxLength: 200,
+          description: '只看这个目录及子目录，填资料文件夹里的相对目录，例如 项目/规则',
+        },
+        heading: {
+          type: 'string',
+          maxLength: 200,
+          description: '只看标题路径里包含这段文字的段落，例如 审批',
+        },
+        tags: {
+          type: 'array',
+          items: { type: 'string', maxLength: 64 },
+          maxItems: 20,
+          description: '只看笔记 frontmatter tags 里同时带这些标签的段落',
+        },
       },
       required: ['question'],
     },
@@ -453,6 +469,53 @@ const TOOLS = [
   },
 ];
 
+/** 筛选只收白名单字段：文字、长度有限，不许 .. 和绝对路径。 */
+const FILTER_LIMITS = Object.freeze({ dir: 200, heading: 200, tag: 64, tags: 20 });
+const FILTER_ABSOLUTE = /^(?:[a-zA-Z]:[\\/]|\\\\|[\\/]|[a-zA-Z][a-zA-Z\d+.-]*:)/u;
+const FILTER_DOT_DOT = /(?:^|[\\/])\.\.(?:[\\/]|$)/u;
+function filterText(value, label, maximum) {
+  if (typeof value !== 'string') return { error: label + '筛选要填文字' };
+  const text = value.trim();
+  if (text === '') return { text: '' };
+  if (Array.from(text).length > maximum) return { error: label + '筛选太长，最多 ' + maximum + ' 个字' };
+  if ([...text].some((char) => (char.codePointAt(0) ?? 0) < 32 || char.codePointAt(0) === 127)) {
+    return { error: label + '筛选不能带控制字符' };
+  }
+  if (FILTER_DOT_DOT.test(text) || FILTER_ABSOLUTE.test(text)) {
+    return { error: label + '筛选不许填 .. 或完整电脑路径' };
+  }
+  return { text };
+}
+/** 只把合格的 dir、heading、tags 放进命令；没填就不带这几个键。 */
+function searchFilterFields(args) {
+  const filters = {};
+  for (const [key, label] of [
+    ['dir', '目录'],
+    ['heading', '标题'],
+  ]) {
+    if (args[key] === undefined) continue;
+    const parsed = filterText(args[key], label, FILTER_LIMITS[key]);
+    if (parsed.error !== undefined) return { error: parsed.error };
+    if (parsed.text !== '') filters[key] = parsed.text;
+  }
+  if (args['tags'] !== undefined) {
+    const values = args['tags'];
+    if (!Array.isArray(values)) return { error: '标签筛选要填一组文字' };
+    if (values.length > FILTER_LIMITS.tags) {
+      return { error: '标签筛选最多 ' + FILTER_LIMITS.tags + ' 个' };
+    }
+    const tags = [];
+    for (const value of values) {
+      const parsed = filterText(value, '标签', FILTER_LIMITS.tag);
+      if (parsed.error !== undefined) return { error: parsed.error };
+      if (parsed.text === '') return { error: '标签筛选不能是空文字' };
+      if (!tags.includes(parsed.text)) tags.push(parsed.text);
+    }
+    if (tags.length > 0) filters.tags = tags;
+  }
+  return { filters };
+}
+
 /** 工具参数换成发给外壳的知识库命令；缺参数给人话原因。 */
 function knowledgeCommandFor(name, args) {
   const line = (key) => (Number.isInteger(args[key]) && args[key] >= 1 ? { [key]: args[key] } : {});
@@ -462,12 +525,15 @@ function knowledgeCommandFor(name, args) {
     const limit = Number.isInteger(args['limit'])
       ? Math.min(Math.max(args['limit'], 1), 10)
       : undefined;
+    const built = searchFilterFields(args);
+    if (built.error !== undefined) return { error: built.error };
     return {
       command: {
         type: 'knowledge',
         op: 'search',
         question,
         ...(limit === undefined ? {} : { limit }),
+        ...built.filters,
       },
     };
   }

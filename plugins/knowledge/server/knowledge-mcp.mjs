@@ -1,5 +1,10 @@
 import { relative, resolve, sep } from 'node:path';
 import { redact } from '@feng/redact';
+import {
+  knowledgeFilterFields,
+  mergeKnowledgePassages,
+  searchPassages,
+} from './knowledge-search.mjs';
 /**
  * 给各家 AI 的搜索笔记、读原文：经本机管道来，外壳按设置里的知识目录答。
  * 只读不写；返回的原文先打码，笔记里写着的密钥、令牌不会跟着发给模型服务商。
@@ -32,17 +37,39 @@ export async function handleKnowledgeMcp(command, deps) {
     throw new Error('用户还没在风的设置里选资料文件夹，查不了笔记');
   }
   if (command.op === 'search') {
-    const found = await deps.search(directory, command.question, command.limit ?? SEARCH_DEFAULT);
+    const limit = command.limit ?? SEARCH_DEFAULT;
+    const filters = knowledgeFilterFields({
+      ...(command.dir === undefined ? {} : { dir: command.dir }),
+      ...(command.heading === undefined ? {} : { heading: command.heading }),
+      ...(command.tags === undefined ? {} : { tags: command.tags }),
+    });
+    const found = await deps.search(directory, command.question, limit, filters);
+    let passages = found.passages ?? [];
+    if (Object.keys(filters).length > 0) {
+      // 在线那半先合并再截断；筛选要回到整张图按词重找，别把被截掉的命中漏掉。
+      const graph = await deps.graph(directory);
+      const keyword = searchPassages(command.question, { graph, limit: 20, ...filters });
+      passages = mergeKnowledgePassages([passages, keyword], filters).slice(0, limit);
+    }
     return {
       mode: modeOf(found.semantic),
-      passages: found.passages.map((passage) => ({
-        file: fileOf(directory, passage.path),
-        title: passage.title,
-        heading: passage.heading,
-        startLine: passage.startLine,
-        endLine: passage.endLine,
-        text: redact(passage.text),
-      })),
+      passages: passages.map((passage) => {
+        const titlePath =
+          Array.isArray(passage.titlePath) && passage.titlePath.length > 0
+            ? passage.titlePath
+            : [passage.title, passage.heading].filter(Boolean);
+        return {
+          file: fileOf(directory, passage.path),
+          title: passage.title,
+          heading: passage.heading,
+          dir: typeof passage.dir === 'string' ? passage.dir : '',
+          titlePath,
+          tags: Array.isArray(passage.tags) ? passage.tags : [],
+          startLine: passage.startLine,
+          endLine: passage.endLine,
+          text: redact(passage.text),
+        };
+      }),
     };
   }
   const platform = deps.platform ?? process.platform;
