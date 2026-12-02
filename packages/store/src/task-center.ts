@@ -9,6 +9,20 @@ import type { Store } from './db.js';
 export { TASK_CENTER_STORE_SERVICE };
 export type { TaskCenterEventRecord, TaskCenterLoaded, TaskCenterStore };
 
+/** 存档 + 已应用台账：同一个请求只应用一次，重放时先问 isApplied。 */
+export interface TaskCenterAppliedStore extends TaskCenterStore {
+  /** 和任务、meta、事件同一个事务写回；给了请求编号就顺带记进台账，回滚时一起回滚。 */
+  save(
+    tasks: readonly { readonly id: string; readonly updatedAt: number }[],
+    meta: unknown,
+    events?: readonly TaskCenterEventRecord[],
+    requestId?: string,
+  ): void;
+  /** 记下这个请求已经应用过；已经记过的不报错、不改原来那条的时间。 */
+  markApplied(requestId: string): void;
+  isApplied(requestId: string): boolean;
+}
+
 interface TaskRow {
   readonly id?: string;
   readonly data: string;
@@ -42,7 +56,7 @@ function eventOf(row: EventRow): TaskCenterEventRecord {
   };
 }
 
-export function createTaskCenterStore(store: Store): TaskCenterStore {
+export function createTaskCenterStore(store: Store): TaskCenterAppliedStore {
   const db = store.db;
   const selectTasks = db.prepare('SELECT id, data FROM task_center_tasks ORDER BY rowid');
   const selectMeta = db.prepare('SELECT data FROM task_center_meta WHERE slot = 1');
@@ -63,6 +77,10 @@ export function createTaskCenterStore(store: Store): TaskCenterStore {
   const selectRecentOfTask = db.prepare(
     'SELECT seq, task_id, at, actor, kind, text FROM task_center_events WHERE task_id = ? ORDER BY seq DESC LIMIT ?',
   );
+  const insertApplied = db.prepare(
+    'INSERT OR IGNORE INTO task_center_applied (request_id, applied_at) VALUES (?, ?)',
+  );
+  const selectApplied = db.prepare('SELECT 1 AS hit FROM task_center_applied WHERE request_id = ?');
   const transaction = <T>(run: () => T): T => {
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -102,8 +120,12 @@ export function createTaskCenterStore(store: Store): TaskCenterStore {
         ...(meta !== null && !metaOk ? { metaBroken: true } : {}),
       };
     },
-    save(tasks, meta, events = []) {
+    save(tasks, meta, events = [], requestId) {
       transaction(() => {
+        // 台账放在最前面：后面哪一步出错，这条记录跟着整个事务一起回滚，不会留下「记了没做」。
+        if (requestId !== undefined) {
+          insertApplied.run(requestId, Date.now());
+        }
         for (const task of tasks) {
           upsertTask.run(task.id, JSON.stringify(task), task.updatedAt);
         }
@@ -120,6 +142,14 @@ export function createTaskCenterStore(store: Store): TaskCenterStore {
           insertEvent.run(item.taskId, item.at, item.actor, item.kind, item.text);
         }
       });
+    },
+    markApplied(requestId) {
+      transaction(() => {
+        insertApplied.run(requestId, Date.now());
+      });
+    },
+    isApplied(requestId) {
+      return selectApplied.get(requestId) !== undefined;
     },
     recentEvents(limit, taskId) {
       const rows = (taskId === undefined
