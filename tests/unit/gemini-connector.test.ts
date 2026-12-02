@@ -1,0 +1,436 @@
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { WebSocket } from 'ws';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+
+const CONNECTOR_DIR_URL = new URL('../../plugins/gemini-bridge/connector/', import.meta.url).href;
+const INDEX_FILE = fileURLToPath(
+  new URL('../../plugins/gemini-bridge/connector/index.mjs', import.meta.url),
+);
+
+interface ConfigModule {
+  readonly DEFAULT_PORT: number;
+  readonly REJECT_CLOSE_CODE: number;
+  readonly NOT_CONNECTED_ERROR: string;
+  readonly loadOrCreateToken: (saveDir: string) => string;
+  readonly tokenPath: (saveDir: string) => string;
+  readonly parseConfig: (
+    argv?: string[],
+    env?: Record<string, string | undefined>,
+  ) => { extensionDir: string; saveDir: string; port: number };
+  readonly writeBootstrap: (extensionDir: string, port: number, token: string) => string;
+}
+
+interface BridgeLike {
+  readonly ask: (prompt: string, deepResearch?: boolean) => Record<string, unknown>;
+  readonly result: (id: string) => Record<string, unknown>;
+  readonly isConnected: () => boolean;
+  readonly close: () => Promise<void>;
+}
+
+interface BridgeModule {
+  readonly createBridge: (options: {
+    port: number;
+    extensionDir: string;
+    saveDir: string;
+    token: string;
+  }) => Promise<BridgeLike>;
+}
+
+let cfg: ConfigModule;
+let bridgeMod: BridgeModule;
+const tempDirs: string[] = [];
+const bridges: BridgeLike[] = [];
+
+beforeAll(async () => {
+  const loaded = await Promise.all([
+    import(CONNECTOR_DIR_URL + 'config.mjs') as Promise<ConfigModule>,
+    import(CONNECTOR_DIR_URL + 'bridge.mjs') as Promise<BridgeModule>,
+  ]);
+  cfg = loaded[0];
+  bridgeMod = loaded[1];
+});
+
+afterEach(async () => {
+  for (const bridge of bridges.splice(0)) await bridge.close();
+  for (const dir of tempDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+function makeTemp(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'gemini-connector-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  const address = server.address();
+  if (address === null || typeof address === 'string') throw new Error('没拿到空闲端口');
+  const port = address.port;
+  await new Promise<void>((ok) => server.close(() => ok()));
+  return port;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((ok) => setTimeout(ok, ms));
+}
+
+function pad(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
+interface Inbox {
+  frames: Record<string, unknown>[];
+  waiters: ((frame: Record<string, unknown>) => void)[];
+}
+
+const inboxes = new WeakMap<WebSocket, Inbox>();
+
+function connect(url: string, headers?: Record<string, string>): Promise<WebSocket> {
+  return new Promise((resolveWs, rejectWs) => {
+    const ws = new WebSocket(url, headers === undefined ? undefined : { headers });
+    inboxes.set(ws, { frames: [], waiters: [] });
+    ws.on('message', (data) => {
+      const box = inboxes.get(ws);
+      if (box === undefined) return;
+      const text = Buffer.isBuffer(data)
+        ? data.toString('utf8')
+        : Array.isArray(data)
+          ? Buffer.concat(data).toString('utf8')
+          : Buffer.from(data).toString('utf8');
+      let frame: Record<string, unknown>;
+      try {
+        frame = JSON.parse(text) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      const waiter = box.waiters.shift();
+      if (waiter === undefined) box.frames.push(frame);
+      else waiter(frame);
+    });
+    ws.once('open', () => resolveWs(ws));
+    ws.once('error', rejectWs);
+  });
+}
+
+function next(ws: WebSocket): Promise<Record<string, unknown>> {
+  const box = inboxes.get(ws);
+  if (box === undefined) throw new Error('连接没有收件箱');
+  const frame = box.frames.shift();
+  if (frame !== undefined) return Promise.resolve(frame);
+  return new Promise((resolveFrame) => box.waiters.push(resolveFrame));
+}
+
+async function hello(ws: WebSocket): Promise<void> {
+  const ok = next(ws);
+  ws.send(JSON.stringify({ type: 'hello', extensionId: 'ext-test', version: '1.0.0' }));
+  expect(await ok).toEqual({ type: 'hello-ok' });
+}
+
+async function waitFrame(
+  ws: WebSocket,
+  predicate: (frame: Record<string, unknown>) => boolean,
+  timeoutMs = 3000,
+): Promise<Record<string, unknown>> {
+  const box = inboxes.get(ws);
+  if (box === undefined) throw new Error('连接没有收件箱');
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() <= deadline) {
+    const at = box.frames.findIndex(predicate);
+    if (at >= 0) {
+      const found = box.frames.splice(at, 1)[0];
+      if (found !== undefined) return found;
+    }
+    await sleep(20);
+  }
+  throw new Error('等帧超时');
+}
+
+async function waitStatus(
+  bridge: BridgeLike,
+  id: string,
+  status: string,
+  timeoutMs = 3000,
+): Promise<Record<string, unknown>> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() <= deadline) {
+    const got = bridge.result(id);
+    if (got['status'] === status) return got;
+    await sleep(20);
+  }
+  throw new Error('等结果超时：' + status + '，实际 ' + String(bridge.result(id)['status']));
+}
+
+async function waitStep(
+  bridge: BridgeLike,
+  id: string,
+  step: string,
+  timeoutMs = 3000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() <= deadline) {
+    if (bridge.result(id)['step'] === step) return;
+    await sleep(20);
+  }
+  throw new Error('等进度超时：' + step + '，实际 ' + String(bridge.result(id)['step']));
+}
+
+function firstText(result: unknown): string {
+  const record = result as { content?: unknown };
+  const content = Array.isArray(record.content) ? record.content : [];
+  const first = content[0] as { type?: unknown; text?: unknown } | undefined;
+  if (first === undefined || first.type !== 'text' || typeof first.text !== 'string') {
+    throw new Error('没有文本回执');
+  }
+  return first.text;
+}
+
+function closeCode(ws: WebSocket): Promise<number> {
+  return new Promise((resolveCode) => ws.once('close', (code) => resolveCode(code)));
+}
+
+function readBootstrap(extensionDir: string): { url: string; token: string } {
+  const text = readFileSync(join(extensionDir, 'src', 'bootstrap.js'), 'utf8');
+  const url = /url:\s*'([^']+)'/.exec(text);
+  const token = /token:\s*'([^']+)'/.exec(text);
+  if (url === null || token === null || url[1] === undefined || token[1] === undefined) {
+    throw new Error('引导文件格式不对');
+  }
+  return { url: url[1], token: token[1] };
+}
+
+async function makeBridge(port?: number) {
+  const root = makeTemp();
+  const extensionDir = join(root, 'extension');
+  const saveDir = join(root, 'save');
+  const actualPort = port ?? (await freePort());
+  const token = cfg.loadOrCreateToken(saveDir);
+  const bridge = await bridgeMod.createBridge({ port: actualPort, extensionDir, saveDir, token });
+  bridges.push(bridge);
+  return { root, extensionDir, saveDir, token, port: actualPort, bridge };
+}
+
+describe('Gemini 连接器：参数与配对', () => {
+  it('命令行和同名环境变量都认，默认端口 18765', () => {
+    const defaults = cfg.parseConfig([], {});
+    expect(defaults.port).toBe(cfg.DEFAULT_PORT);
+    expect(defaults.extensionDir.replace(/\\/g, '/')).toMatch(/plugins\/gemini-bridge\/extension$/);
+    expect(defaults.saveDir.replace(/\\/g, '/')).toMatch(/(^|\/)Documents\/Gemini$/);
+
+    const root = makeTemp();
+    const extensionDir = join(root, 'ext');
+    const saveDir = join(root, 'save');
+    expect(
+      cfg.parseConfig(
+        ['--extension-dir', extensionDir, '--save-dir', saveDir, '--port', '19999'],
+        {},
+      ),
+    ).toEqual({
+      extensionDir: resolve(extensionDir),
+      saveDir: resolve(saveDir),
+      port: 19999,
+    });
+    expect(
+      cfg.parseConfig([], {
+        EXTENSION_DIR: extensionDir,
+        SAVE_DIR: saveDir,
+        PORT: '19998',
+      }),
+    ).toEqual({
+      extensionDir: resolve(extensionDir),
+      saveDir: resolve(saveDir),
+      port: 19998,
+    });
+  });
+
+  it('口令只生成一次，引导文件保持旧格式', () => {
+    const root = makeTemp();
+    const extensionDir = join(root, 'extension');
+    const saveDir = join(root, 'save');
+    const first = cfg.loadOrCreateToken(saveDir);
+    const second = cfg.loadOrCreateToken(saveDir);
+    expect(second).toBe(first);
+    expect(first).toMatch(/^[0-9a-f]{64}$/);
+    expect(existsSync(cfg.tokenPath(saveDir))).toBe(true);
+
+    const file = cfg.writeBootstrap(extensionDir, cfg.DEFAULT_PORT, first);
+    expect(readFileSync(file, 'utf8')).toBe(
+      "self.FENG_BRIDGE = { url: 'ws://127.0.0.1:18765/gemini-bridge', token: '" + first + "' };",
+    );
+    cfg.writeBootstrap(extensionDir, cfg.DEFAULT_PORT, cfg.loadOrCreateToken(saveDir));
+    expect(readBootstrap(extensionDir).token).toBe(first);
+  });
+
+  it('口令、路径和来源不对都 4001', async () => {
+    const ctx = await makeBridge();
+    const info = readBootstrap(ctx.extensionDir);
+    const good = info.url + '?token=' + info.token;
+
+    const badTokenUrl = new URL(good);
+    badTokenUrl.searchParams.set('token', '肯定不对');
+    const ws1 = await connect(badTokenUrl.toString());
+    expect(await closeCode(ws1)).toBe(cfg.REJECT_CLOSE_CODE);
+    ws1.terminate();
+
+    const badPathUrl = new URL(good);
+    badPathUrl.pathname = '/别的';
+    const ws2 = await connect(badPathUrl.toString());
+    expect(await closeCode(ws2)).toBe(cfg.REJECT_CLOSE_CODE);
+    ws2.terminate();
+
+    const ws3 = await connect(good, { Origin: 'https://evil.example' });
+    expect(await closeCode(ws3)).toBe(cfg.REJECT_CLOSE_CODE);
+    ws3.terminate();
+  });
+});
+
+describe('Gemini 连接器：排队与回答', () => {
+  it('扩展没连上时 ask 直接回 failed 和原因', async () => {
+    const ctx = await makeBridge();
+    expect(ctx.bridge.ask('问一句')).toEqual({ status: 'failed', error: cfg.NOT_CONNECTED_ERROR });
+  });
+
+  it('一次只交一件，完成后写 Markdown', async () => {
+    const ctx = await makeBridge();
+    const info = readBootstrap(ctx.extensionDir);
+    const ws = await connect(info.url + '?token=' + info.token);
+    await hello(ws);
+    expect(ctx.bridge.isConnected()).toBe(true);
+
+    const prompt = '第一题：写一篇关于 Windows 文件名: *? 的报告';
+    const first = ctx.bridge.ask(prompt, true);
+    const second = ctx.bridge.ask('第二题', false);
+    expect(first['id']).toBe('1');
+    expect(second['id']).toBe('2');
+
+    const frame1 = await waitFrame(ws, (frame) => frame['type'] === 'ask' && frame['id'] === '1');
+    expect(frame1).toMatchObject({ type: 'ask', id: '1', prompt, deepResearch: true });
+    await sleep(100);
+    const box = inboxes.get(ws);
+    if (box === undefined) throw new Error('连接没有收件箱');
+    expect(box.frames.some((frame) => frame['type'] === 'ask' && frame['id'] === '2')).toBe(false);
+
+    ws.send(JSON.stringify({ type: 'progress', id: '1', step: '等回答写完' }));
+    await waitStep(ctx.bridge, '1', '等回答写完');
+
+    ws.send(
+      JSON.stringify({
+        type: 'answer',
+        id: '1',
+        text: '这是回答全文',
+        links: ['https://example.com/a', 'https://example.com/b'],
+      }),
+    );
+    const done = await waitStatus(ctx.bridge, '1', 'done');
+    expect(done['answer']).toBe('这是回答全文');
+    expect(done['links']).toEqual(['https://example.com/a', 'https://example.com/b']);
+
+    const frame2 = await waitFrame(ws, (frame) => frame['type'] === 'ask' && frame['id'] === '2');
+    expect(frame2).toMatchObject({ id: '2', prompt: '第二题', deepResearch: false });
+
+    const now = new Date();
+    const dateDir = join(
+      ctx.saveDir,
+      now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()),
+    );
+    const files = readdirSync(dateDir).filter((name) => name.endsWith('.md'));
+    expect(files.length).toBeGreaterThan(0);
+    const name = files[0];
+    if (name === undefined) throw new Error('没写出 Markdown');
+    expect(name).toMatch(/^\d{2}-\d{2} .+\.md$/);
+    expect(name).not.toMatch(/[<>:"/\\|?*]/);
+    const md = readFileSync(join(dateDir, name), 'utf8');
+    expect(md).toContain(prompt);
+    expect(md).toContain('这是回答全文');
+    expect(md).toContain('https://example.com/a');
+  });
+
+  it('扩展报错落到 failed', async () => {
+    const ctx = await makeBridge();
+    const info = readBootstrap(ctx.extensionDir);
+    const ws = await connect(info.url + '?token=' + info.token);
+    await hello(ws);
+    ctx.bridge.ask('会失败的题');
+    await waitStatus(ctx.bridge, '1', 'running');
+    ws.send(JSON.stringify({ type: 'error', id: '1', reason: 'not-logged-in' }));
+    const failed = await waitStatus(ctx.bridge, '1', 'failed');
+    expect(failed['error']).toBe('not-logged-in');
+  });
+});
+
+describe('Gemini 连接器：MCP 入口', () => {
+  it('端口被占只报清楚错', async () => {
+    const port = await freePort();
+    const blocker = createServer();
+    await new Promise<void>((ok) => blocker.listen(port, '127.0.0.1', ok));
+    try {
+      const root = makeTemp();
+      const child = spawn(
+        process.execPath,
+        [
+          INDEX_FILE,
+          '--port',
+          String(port),
+          '--extension-dir',
+          join(root, 'ext'),
+          '--save-dir',
+          join(root, 'save'),
+        ],
+        { stdio: ['ignore', 'pipe', 'pipe'] },
+      );
+      let stderr = '';
+      child.stderr.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString('utf8');
+      });
+      const code = await new Promise<number | null>((ok) => child.once('exit', ok));
+      expect(stderr).toContain('已有一个 Gemini 连接器在跑');
+      expect(code).toBe(1);
+    } finally {
+      await new Promise<void>((ok) => blocker.close(() => ok()));
+    }
+  });
+
+  it('用 SDK 的 stdio 服务给出两个工具和结果', async () => {
+    const port = await freePort();
+    const root = makeTemp();
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [
+        INDEX_FILE,
+        '--port',
+        String(port),
+        '--extension-dir',
+        join(root, 'ext'),
+        '--save-dir',
+        join(root, 'save'),
+      ],
+    });
+    const client = new Client({ name: 'test', version: '1.0.0' });
+    await client.connect(transport);
+    try {
+      const listed = await client.listTools();
+      expect(listed.tools.map((tool) => tool.name)).toEqual(['gemini_ask', 'gemini_result']);
+      const asked = await client.callTool({
+        name: 'gemini_ask',
+        arguments: { prompt: '测试一下' },
+      });
+      expect(JSON.parse(firstText(asked))).toEqual({
+        status: 'failed',
+        error: cfg.NOT_CONNECTED_ERROR,
+      });
+      const got = await client.callTool({ name: 'gemini_result', arguments: { id: '没有' } });
+      expect(JSON.parse(firstText(got))).toEqual({ status: 'failed', error: '没有这个编号' });
+    } finally {
+      await client.close();
+    }
+  });
+});

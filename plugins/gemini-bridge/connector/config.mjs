@@ -1,0 +1,138 @@
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const DEFAULT_PORT = 18765;
+export const BRIDGE_PATH = '/gemini-bridge';
+export const REJECT_CLOSE_CODE = 4001;
+export const TOKEN_BYTES = 32;
+export const NOT_CONNECTED_ERROR = 'Chrome 里的 Gemini 扩展没连上：打开 Chrome，确认扩展已装、已开';
+
+const CONNECTOR_DIR = dirname(fileURLToPath(import.meta.url));
+const DEFAULT_EXTENSION_DIR = resolve(CONNECTOR_DIR, '..', 'extension');
+const DEFAULT_SAVE_DIR = join(homedir(), 'Documents', 'Gemini');
+
+function firstValue(argv, flag, env, name) {
+  const at = argv.indexOf(flag);
+  if (at >= 0) return argv[at + 1];
+  const prefixed = argv.find((item) => item.startsWith(flag + '='));
+  if (prefixed !== undefined) return prefixed.slice(flag.length + 1);
+  const value = env[name];
+  if (typeof value === 'string' && value.trim() !== '') return value.trim();
+  return undefined;
+}
+
+export function parseConfig(argv = process.argv.slice(2), env = process.env) {
+  const extensionArg = firstValue(argv, '--extension-dir', env, 'EXTENSION_DIR');
+  const saveArg = firstValue(argv, '--save-dir', env, 'SAVE_DIR');
+  const portArg = firstValue(argv, '--port', env, 'PORT');
+  const port = portArg === undefined ? DEFAULT_PORT : Number(portArg);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error('端口不对：' + String(portArg));
+  }
+  return {
+    extensionDir: extensionArg === undefined ? DEFAULT_EXTENSION_DIR : resolve(extensionArg),
+    saveDir: saveArg === undefined ? DEFAULT_SAVE_DIR : resolve(saveArg),
+    port,
+  };
+}
+
+export function tokenPath(saveDir) {
+  return join(saveDir, '.连接器', '口令');
+}
+
+export function loadOrCreateToken(saveDir) {
+  const file = tokenPath(saveDir);
+  mkdirSync(dirname(file), { recursive: true });
+  if (existsSync(file)) {
+    const old = readFileSync(file, 'utf8').trim();
+    if (old !== '') return old;
+  }
+  const token = randomBytes(TOKEN_BYTES).toString('hex');
+  writeFileSync(file, token, { encoding: 'utf8', mode: 0o600 });
+  return token;
+}
+
+export function writeBootstrap(extensionDir, port, token) {
+  const dir = join(extensionDir, 'src');
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, 'bootstrap.js');
+  const text =
+    "self.FENG_BRIDGE = { url: 'ws://127.0.0.1:" +
+    port +
+    BRIDGE_PATH +
+    "', token: '" +
+    token +
+    "' };";
+  writeFileSync(file, text, 'utf8');
+  return file;
+}
+
+export function sanitizeFileNamePart(text) {
+  const head = [...String(text ?? '')].slice(0, 20).join('');
+  const cleaned = head
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[. ]+$/, '');
+  return cleaned === '' ? '无提示词' : cleaned;
+}
+
+function pad(value) {
+  return String(value).padStart(2, '0');
+}
+
+export function markdownPath(saveDir, prompt, now = new Date()) {
+  const date = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
+  const time = pad(now.getHours()) + '-' + pad(now.getMinutes());
+  const part = sanitizeFileNamePart(prompt);
+  let file = join(saveDir, date, time + ' ' + part + '.md');
+  let n = 2;
+  while (existsSync(file)) {
+    file = join(saveDir, date, time + ' ' + part + '-' + n + '.md');
+    n += 1;
+  }
+  return file;
+}
+
+export function saveAnswer(saveDir, fields, now = new Date()) {
+  const file = markdownPath(saveDir, fields.prompt, now);
+  mkdirSync(dirname(file), { recursive: true });
+  const links =
+    Array.isArray(fields.links) && fields.links.length > 0
+      ? fields.links.map((link, i) => '- [' + (i + 1) + '] ' + String(link)).join('\n')
+      : '（无）';
+  const stamp =
+    now.getFullYear() +
+    '-' +
+    pad(now.getMonth() + 1) +
+    '-' +
+    pad(now.getDate()) +
+    ' ' +
+    pad(now.getHours()) +
+    ':' +
+    pad(now.getMinutes());
+  const md = [
+    '# Gemini 回答',
+    '',
+    '- 时间：' + stamp,
+    '- 深度研究：' + (fields.deepResearch === true ? '是' : '否'),
+    '',
+    '## 提示词',
+    '',
+    String(fields.prompt ?? ''),
+    '',
+    '## 回答',
+    '',
+    String(fields.answer ?? ''),
+    '',
+    '## 引用链接',
+    '',
+    links,
+    '',
+  ].join('\n');
+  writeFileSync(file, md, 'utf8');
+  return file;
+}
