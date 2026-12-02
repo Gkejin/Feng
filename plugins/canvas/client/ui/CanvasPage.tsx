@@ -19,40 +19,96 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { Icon, useHost, type PluginHost } from '@host';
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { ask, canvasOf, summariesOf, type CanvasSummary, type StoredCanvas } from './api';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  ask,
+  assetPathOf,
+  canvasOf,
+  summariesOf,
+  type CanvasSummary,
+  type StoredCanvas,
+  type StoredNode,
+} from './api';
+import { CanvasScopeContext } from './assets';
+import { IMAGE_NODE_WIDTH, ImageNode, type ImageFlowNode } from './ImageNode';
 import { TEXT_NODE_SIZE, TextNode, type TextFlowNode } from './TextNode';
 
-const NODE_TYPES = { text: TextNode };
+const NODE_TYPES = { text: TextNode, image: ImageNode };
 const SAVE_DELAY_MS = 800;
+/** 一次放进多张图时，后一张往右下错开这么多，免得叠成一摞。 */
+const STAGGER = 32;
 
+type FlowNode = TextFlowNode | ImageFlowNode;
 type SaveState = { kind: 'saved' } | { kind: 'saving' } | { kind: 'failed'; error: string };
 
-function toFlowNodes(canvas: StoredCanvas): TextFlowNode[] {
-  return canvas.nodes.map((node) => ({
-    id: node.id,
-    type: 'text',
-    position: node.position,
-    width: node.data.width ?? TEXT_NODE_SIZE.width,
-    height: node.data.height ?? TEXT_NODE_SIZE.height,
-    data: { text: node.data.text },
-  }));
-}
-
-function toStored(nodes: readonly TextFlowNode[], edges: readonly Edge[]): StoredCanvas {
-  return {
-    nodes: nodes.map((node) => ({
+function toFlowNodes(canvas: StoredCanvas): FlowNode[] {
+  return canvas.nodes.map((node): FlowNode => {
+    if (node.type === 'image') {
+      return {
+        id: node.id,
+        type: 'image',
+        position: node.position,
+        width: node.data.width ?? IMAGE_NODE_WIDTH,
+        height: node.data.height ?? IMAGE_NODE_WIDTH,
+        data: {
+          src: node.data.src,
+          ...(node.data.crop === undefined ? {} : { crop: node.data.crop }),
+        },
+      };
+    }
+    return {
       id: node.id,
       type: 'text',
-      position: { x: Math.round(node.position.x), y: Math.round(node.position.y) },
-      data: {
-        text: node.data.text,
-        width: Math.round(node.measured?.width ?? node.width ?? TEXT_NODE_SIZE.width),
-        height: Math.round(node.measured?.height ?? node.height ?? TEXT_NODE_SIZE.height),
-      },
-    })),
+      position: node.position,
+      width: node.data.width ?? TEXT_NODE_SIZE.width,
+      height: node.data.height ?? TEXT_NODE_SIZE.height,
+      data: { text: node.data.text },
+    };
+  });
+}
+
+function toStored(nodes: readonly FlowNode[], edges: readonly Edge[]): StoredCanvas {
+  return {
+    nodes: nodes.map((node): StoredNode => {
+      const position = { x: Math.round(node.position.x), y: Math.round(node.position.y) };
+      const fallback = node.type === 'image' ? IMAGE_NODE_WIDTH : TEXT_NODE_SIZE.width;
+      const box = {
+        width: Math.round(node.measured?.width ?? node.width ?? fallback),
+        height: Math.round(node.measured?.height ?? node.height ?? fallback),
+      };
+      if (node.type === 'image') {
+        const { src, crop } = node.data;
+        return {
+          id: node.id,
+          type: 'image',
+          position,
+          data: { src, ...(crop === undefined ? {} : { crop }), ...box },
+        };
+      }
+      return { id: node.id, type: 'text', position, data: { text: node.data.text, ...box } };
+    }),
     edges: edges.map((edge) => ({ id: edge.id, source: edge.source, target: edge.target })),
   };
+}
+
+/** 后端 canvas.import 回来的每张图：素材相对路径，读得到宽高就带上。 */
+function importedOf(value: unknown): { src: string; width?: number; height?: number }[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item: unknown) => {
+    if (typeof item !== 'object' || item === null) return [];
+    const record = item as Record<string, unknown>;
+    const src = assetPathOf(record['relative']);
+    if (src === undefined) return [];
+    const width = typeof record['width'] === 'number' ? record['width'] : undefined;
+    const height = typeof record['height'] === 'number' ? record['height'] : undefined;
+    return [
+      {
+        src,
+        ...(width === undefined ? {} : { width }),
+        ...(height === undefined ? {} : { height }),
+      },
+    ];
+  });
 }
 
 function newId(prefix: string): string {
@@ -213,8 +269,8 @@ function Board({
   readonly name: string;
   readonly onSaved: () => void;
 }) {
-  const flow = useReactFlow<TextFlowNode>();
-  const [nodes, setNodes, onNodesChange] = useNodesState<TextFlowNode>([]);
+  const flow = useReactFlow<FlowNode>();
+  const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [loadError, setLoadError] = useState('');
   const [loaded, setLoaded] = useState(false);
@@ -241,11 +297,15 @@ function Board({
       setNodes(toFlowNodes(canvas));
       setEdges(canvas.edges.map((edge) => ({ ...edge })));
       setLoaded(true);
+      // fitView 属性只在第一次挂上时算，那时画布还没读回来；读完再对准一次。
+      if (canvas.nodes.length > 0) {
+        requestAnimationFrame(() => void flow.fitView({ padding: 0.2, maxZoom: 1 }));
+      }
     });
     return () => {
       alive = false;
     };
-  }, [host, name, setNodes, setEdges]);
+  }, [host, name, setNodes, setEdges, flow]);
 
   const flush = useCallback(async (): Promise<void> => {
     const canvas = pending.current;
@@ -291,15 +351,53 @@ function Board({
     [setEdges],
   );
 
-  const addText = useCallback(() => {
+  const viewCenter = useCallback((): { x: number; y: number } => {
     const rect = stage.current?.getBoundingClientRect();
-    const center =
-      rect === undefined
-        ? { x: 0, y: 0 }
-        : flow.screenToFlowPosition({
-            x: rect.left + rect.width / 2,
-            y: rect.top + rect.height / 2,
-          });
+    return rect === undefined
+      ? { x: 0, y: 0 }
+      : flow.screenToFlowPosition({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+  }, [flow]);
+
+  const [importing, setImporting] = useState(false);
+  const [importNote, setImportNote] = useState('');
+  const addImages = useCallback(async () => {
+    setImporting(true);
+    setImportNote('');
+    const reply = await ask(host, 'canvas.import', { name });
+    setImporting(false);
+    if (!reply.ok) {
+      setImportNote(`图片没放进来：${reply.error}`);
+      return;
+    }
+    if (reply.fields['canceled'] === true) return;
+    const files = importedOf(reply.fields['files']);
+    const skipped = Array.isArray(reply.fields['skipped']) ? reply.fields['skipped'].length : 0;
+    if (skipped > 0) setImportNote(`有 ${skipped} 张没放进来：超过 50 MB 或不是图片`);
+    if (files.length === 0) return;
+    const center = viewCenter();
+    const added: ImageFlowNode[] = files.map((file, index) => {
+      const height =
+        file.width !== undefined && file.height !== undefined && file.width > 0
+          ? Math.round((IMAGE_NODE_WIDTH * file.height) / file.width)
+          : IMAGE_NODE_WIDTH;
+      return {
+        id: newId('image'),
+        type: 'image',
+        position: {
+          x: center.x - IMAGE_NODE_WIDTH / 2 + index * STAGGER,
+          y: center.y - height / 2 + index * STAGGER,
+        },
+        width: IMAGE_NODE_WIDTH,
+        height,
+        data: { src: file.src },
+        selected: index === files.length - 1,
+      };
+    });
+    setNodes((list) => [...list.map((item) => ({ ...item, selected: false })), ...added]);
+  }, [host, name, setNodes, viewCenter]);
+
+  const addText = useCallback(() => {
+    const center = viewCenter();
     const node: TextFlowNode = {
       id: newId('text'),
       type: 'text',
@@ -310,7 +408,7 @@ function Board({
       selected: true,
     };
     setNodes((list) => [...list.map((item) => ({ ...item, selected: false })), node]);
-  }, [flow, setNodes]);
+  }, [setNodes, viewCenter]);
 
   if (loadError !== '') {
     return (
@@ -322,40 +420,57 @@ function Board({
     );
   }
 
+  const scope = useMemo(() => ({ host, name }), [host, name]);
+
   return (
-    <div className="cv-flow" ref={stage}>
-      <ReactFlow
-        nodes={nodes}
-        edges={edges}
-        nodeTypes={NODE_TYPES}
-        onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
-        onConnect={onConnect}
-        deleteKeyCode={['Backspace', 'Delete']}
-        minZoom={0.1}
-        maxZoom={4}
-        fitView={nodes.length > 0}
-        aria-label={`画布「${name}」`}
-      >
-        <Background variant={BackgroundVariant.Dots} gap={24} size={1} />
-        <Controls showInteractive={false} />
-        <MiniMap pannable zoomable />
-        <Panel position="top-left">
-          <div className="cv-toolbar" role="toolbar" aria-label="往画布上放">
-            <button type="button" className="btn" onClick={addText} disabled={!loaded}>
-              <Icon name="pencil" />
-              文字块
-            </button>
-          </div>
-        </Panel>
-        <Panel position="top-right">
-          <SaveStatus state={save} onRetry={() => void flush()} />
-        </Panel>
-        {loaded && nodes.length === 0 ? (
-          <div className="cv-hint">点左上角「文字块」放第一块</div>
-        ) : null}
-      </ReactFlow>
-    </div>
+    <CanvasScopeContext.Provider value={scope}>
+      <div className="cv-flow" ref={stage}>
+        <ReactFlow
+          nodes={nodes}
+          edges={edges}
+          nodeTypes={NODE_TYPES}
+          onNodesChange={onNodesChange}
+          onEdgesChange={onEdgesChange}
+          onConnect={onConnect}
+          deleteKeyCode={['Backspace', 'Delete']}
+          minZoom={0.1}
+          maxZoom={4}
+          aria-label={`画布「${name}」`}
+        >
+          <Background variant={BackgroundVariant.Dots} gap={24} size={1} />
+          <Controls showInteractive={false} />
+          <MiniMap pannable zoomable />
+          <Panel position="top-left">
+            <div className="cv-toolbar" role="toolbar" aria-label="往画布上放">
+              <button type="button" className="btn" onClick={addText} disabled={!loaded}>
+                <Icon name="pencil" />
+                文字块
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void addImages()}
+                disabled={!loaded || importing}
+              >
+                <Icon name="photo" />
+                {importing ? '正在放图…' : '图片'}
+              </button>
+            </div>
+            {importNote === '' ? null : (
+              <p className="cv-toolbar-note" role="status">
+                {importNote}
+              </p>
+            )}
+          </Panel>
+          <Panel position="top-right">
+            <SaveStatus state={save} onRetry={() => void flush()} />
+          </Panel>
+          {loaded && nodes.length === 0 ? (
+            <div className="cv-hint">点左上角「文字块」或「图片」放第一块</div>
+          ) : null}
+        </ReactFlow>
+      </div>
+    </CanvasScopeContext.Provider>
   );
 }
 

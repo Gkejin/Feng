@@ -13,13 +13,34 @@ export interface CanvasSummary {
   readonly updatedAt: number;
 }
 
-/** 画布里一块东西，和 画布.json 里 nodes 一项同形。 */
-export interface StoredNode {
-  readonly id: string;
-  readonly type: 'text';
-  readonly position: { readonly x: number; readonly y: number };
-  readonly data: { readonly text: string; readonly width?: number; readonly height?: number };
+interface Box {
+  readonly width?: number;
+  readonly height?: number;
 }
+
+/** 裁剪框：按原图宽高的比例记（0~1），换了分辨率也对得上；原图不动。 */
+export interface Crop {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** 画布里一块东西，和 画布.json 里 nodes 一项同形。 */
+export type StoredNode =
+  | {
+      readonly id: string;
+      readonly type: 'text';
+      readonly position: { readonly x: number; readonly y: number };
+      readonly data: { readonly text: string } & Box;
+    }
+  | {
+      readonly id: string;
+      readonly type: 'image';
+      readonly position: { readonly x: number; readonly y: number };
+      /** src 是画布文件夹里「素材/」下的相对路径。 */
+      readonly data: { readonly src: string; readonly crop?: Crop } & Box;
+    };
 
 export interface StoredEdge {
   readonly id: string;
@@ -85,12 +106,36 @@ export function summariesOf(value: unknown): CanvasSummary[] {
   });
 }
 
-/** 读回来的画布只留界面认得的：未知类型、缺 id、坐标不是数的都丢掉。 */
+/** 裁剪框四个数都得在 0~1 里、宽高大于 0、不出原图；不合格当没裁。 */
+export function cropOf(value: unknown): Crop | undefined {
+  if (!isRecord(value)) return undefined;
+  const x = finite(value['x']);
+  const y = finite(value['y']);
+  const width = finite(value['width']);
+  const height = finite(value['height']);
+  if (x === undefined || y === undefined || width === undefined || height === undefined) {
+    return undefined;
+  }
+  const inside = x >= 0 && y >= 0 && width > 0 && height > 0;
+  return inside && x + width <= 1.0001 && y + height <= 1.0001
+    ? { x, y, width, height }
+    : undefined;
+}
+
+/** 素材路径只认「素材/」下的相对路径，带 .. 或绝对路径的不要。 */
+export function assetPathOf(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const path = value.replaceAll('\\', '/');
+  if (!path.startsWith('素材/') || path.split('/').includes('..')) return undefined;
+  return path;
+}
+
+/** 读回来的画布只留界面认得的：未知类型、缺 id、坐标不是数、图片路径不对的都丢掉。 */
 export function canvasOf(value: unknown): StoredCanvas {
   if (!isRecord(value)) return { nodes: [], edges: [] };
   const rawNodes = Array.isArray(value['nodes']) ? value['nodes'] : [];
   const nodes = rawNodes.flatMap((item): StoredNode[] => {
-    if (!isRecord(item) || item['type'] !== 'text' || typeof item['id'] !== 'string') return [];
+    if (!isRecord(item) || typeof item['id'] !== 'string') return [];
     const position = isRecord(item['position']) ? item['position'] : {};
     const x = finite(position['x']);
     const y = finite(position['y']);
@@ -98,18 +143,28 @@ export function canvasOf(value: unknown): StoredCanvas {
     const data = isRecord(item['data']) ? item['data'] : {};
     const width = finite(data['width']);
     const height = finite(data['height']);
-    return [
-      {
-        id: item['id'],
-        type: 'text',
-        position: { x, y },
-        data: {
-          text: typeof data['text'] === 'string' ? data['text'] : '',
-          ...(width === undefined ? {} : { width }),
-          ...(height === undefined ? {} : { height }),
+    const box = {
+      ...(width === undefined ? {} : { width }),
+      ...(height === undefined ? {} : { height }),
+    };
+    if (item['type'] === 'text') {
+      const text = typeof data['text'] === 'string' ? data['text'] : '';
+      return [{ id: item['id'], type: 'text', position: { x, y }, data: { text, ...box } }];
+    }
+    if (item['type'] === 'image') {
+      const src = assetPathOf(data['src']);
+      if (src === undefined) return [];
+      const crop = cropOf(data['crop']);
+      return [
+        {
+          id: item['id'],
+          type: 'image',
+          position: { x, y },
+          data: { src, ...(crop === undefined ? {} : { crop }), ...box },
         },
-      },
-    ];
+      ];
+    }
+    return [];
   });
   const ids = new Set(nodes.map((node) => node.id));
   const rawEdges = Array.isArray(value['edges']) ? value['edges'] : [];

@@ -256,3 +256,148 @@
     transition: none;
   }
 }
+
+/* 图片块：框里只露裁剪框那一块；原图按比例放大、错位摆，框外被 overflow 遮掉。 */
+.cv-image .cv-image-frame {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  border-radius: var(--radius-md);
+  background: var(--c-surface-sunken);
+  overflow: hidden;
+}
+
+.cv-image-img {
+  position: absolute;
+  max-width: none;
+  user-select: none;
+}
+
+.cv-image-note {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-3);
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  text-align: center;
+}
+
+.cv-image-note[role='alert'] {
+  color: var(--c-danger-fg);
+}
+
+.cv-node-tools {
+  display: flex;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: 1px solid var(--c-line-subtle);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+  box-shadow: var(--shadow-sm);
+}
+
+.cv-node-tools .btn {
+  min-height: 28px;
+  padding: 0 var(--space-3);
+  border-color: transparent;
+  background: transparent;
+}
+
+.cv-node-tools .btn:hover:not(:disabled) {
+  background: var(--c-surface-hover);
+}
+
+.cv-node-tools .btn:disabled {
+  color: var(--c-fg-disabled);
+}
+
+/* 裁剪对话框：原图最高占 60% 视口，舞台贴着图的大小，框外压暗。 */
+.cv-crop-area {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-sunken);
+}
+
+.cv-crop-stage {
+  position: relative;
+  line-height: 0;
+  /* 压暗的阴影只铺在图上；四个角放在框里面，不会被裁掉。 */
+  overflow: hidden;
+  touch-action: none;
+}
+
+.cv-crop-img {
+  display: block;
+  max-width: 100%;
+  max-height: 60vh;
+  user-select: none;
+}
+
+.cv-crop-box {
+  position: absolute;
+  border: 1px solid var(--c-fg-on-solid);
+  box-shadow: 0 0 0 9999px var(--c-overlay);
+  cursor: move;
+}
+
+.cv-crop-box:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.cv-crop-corner {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--c-fg-on-solid);
+  background: var(--c-accent);
+}
+
+.cv-crop-corner[data-corner='nw'] {
+  top: -1px;
+  left: -1px;
+  cursor: nwse-resize;
+}
+
+.cv-crop-corner[data-corner='ne'] {
+  top: -1px;
+  right: -1px;
+  cursor: nesw-resize;
+}
+
+.cv-crop-corner[data-corner='sw'] {
+  bottom: -1px;
+  left: -1px;
+  cursor: nesw-resize;
+}
+
+.cv-crop-corner[data-corner='se'] {
+  right: -1px;
+  bottom: -1px;
+  cursor: nwse-resize;
+}
+
+.cv-crop-actions {
+  margin-top: var(--space-4);
+}
+
+.cv-crop-spacer {
+  flex: 1 1 auto;
+}
+
+.cv-toolbar-note {
+  max-width: 320px;
+  margin: var(--space-2) 0 0;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--c-warning-soft);
+  color: var(--c-warning-fg);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
