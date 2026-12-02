@@ -4,6 +4,11 @@ import { describeWait, pollTask, statusText, taskFromReply, WAIT_STOP_STATUSES }
 
 export const SUPPORTED_PROTOCOL_VERSION = '2025-06-18';
 
+/** 派活只有风后台在跑才行：连不上时直接报这句，不静默写进任务库或待写文件。 */
+export const DISPATCH_OFFLINE_ERROR = '风后台没在跑，派不了：开风或等后台起来再派';
+/** 派活专用通道连不上后台时回这个哨兵，core 见到就报上面的错，不读回执。 */
+export const DISPATCH_BACKEND_DOWN = Object.freeze({ backendDown: true });
+
 /** 主脑原有的三件：派活、查任务、发群消息。 */
 export const LEGACY_TOOL_NAMES = Object.freeze([
   'dispatch_task',
@@ -107,7 +112,8 @@ const TASK_FIELDS = {
   },
   moreRounds: {
     type: 'boolean',
-    description: '分组标了还有下一轮：下级全通过也不自动收，最后一轮做完用 task_edit 改回 false 才收',
+    description:
+      '分组标了还有下一轮：下级全通过也不自动收，最后一轮做完用 task_edit 改回 false 才收',
   },
 };
 
@@ -328,7 +334,8 @@ const TOOLS = [
   {
     name: 'task_heartbeat',
     title: '报平安',
-    description: '会话里的计时器每 30 秒叫一次，证明进程还在；顺带写正在做什么、做了多久、这一步自带的超时和进程编号。',
+    description:
+      '会话里的计时器每 30 秒叫一次，证明进程还在；顺带写正在做什么、做了多久、这一步自带的超时和进程编号。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -343,7 +350,8 @@ const TOOLS = [
   {
     name: 'task_process_exited',
     title: '报会话进程退出',
-    description: '派活程序或调度看到会话进程退了就报：还在做的当场标失联、放开文件，记下退出原因和会话记录最后几行；已经交了的不动。',
+    description:
+      '派活程序或调度看到会话进程退了就报：还在做的当场标失联、放开文件，记下退出原因和会话记录最后几行；已经交了的不动。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -513,7 +521,8 @@ function filterText(value, label, maximum) {
   if (typeof value !== 'string') return { error: label + '筛选要填文字' };
   const text = value.trim();
   if (text === '') return { text: '' };
-  if (Array.from(text).length > maximum) return { error: label + '筛选太长，最多 ' + maximum + ' 个字' };
+  if (Array.from(text).length > maximum)
+    return { error: label + '筛选太长，最多 ' + maximum + ' 个字' };
   if ([...text].some((char) => (char.codePointAt(0) ?? 0) < 32 || char.codePointAt(0) === 127)) {
     return { error: label + '筛选不能带控制字符' };
   }
@@ -851,6 +860,9 @@ let requestSeq = 0;
 
 export function createMcpServer(options = {}) {
   const sendCommand = options.sendCommand;
+  // 派活单独一条通道：连不上风后台时由它回哨兵，不走 sendCommand 的直写/待写兜底。
+  const sendDispatch =
+    typeof options.sendDispatch === 'function' ? options.sendDispatch : sendCommand;
   const knowledge = typeof options.knowledge === 'function' ? options.knowledge : null;
   const gemini = typeof options.gemini === 'function' ? options.gemini : null;
   const role = options.role === 'executor' ? 'executor' : 'scheduler';
@@ -1141,7 +1153,6 @@ export function createMcpServer(options = {}) {
     return { value, isError: result.kind === 'missing' || result.kind === 'failed' };
   }
 
-
   async function handleMessage(message) {
     if (!isRecord(message) || message['jsonrpc'] !== '2.0') {
       return fail(0, -32600, 'Invalid Request');
@@ -1232,7 +1243,11 @@ export function createMcpServer(options = {}) {
             typeof args['taskId'] === 'string' && args['taskId'] !== ''
               ? args['taskId']
               : `mcp-${process.pid}-${Date.now()}`;
-          const reply = await sendCommand(commandFor(name, { ...args, taskId }, conversationId));
+          // 连不上后台就当场报错：不发命令、不写库、不记待写，免得任务进库却没人起会话。
+          const reply = await sendDispatch(commandFor(name, { ...args, taskId }, conversationId));
+          if (reply === DISPATCH_BACKEND_DOWN) {
+            return ok(id, toolResult({ error: DISPATCH_OFFLINE_ERROR }, true));
+          }
           const { value, isError } = dispatchOutcome(reply, taskId);
           return ok(id, toolResult(value, isError));
         }

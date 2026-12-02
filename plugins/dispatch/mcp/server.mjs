@@ -9,7 +9,7 @@ import * as contracts from '@feng/contracts';
 
 const { TASK_MCP_PROTOCOL, taskMcpPipeName, taskMcpPipeNameForDataRoot, clientTaskMcpPipePath } =
   contracts;
-import { createMcpServer } from './core.mjs';
+import { createMcpServer, DISPATCH_BACKEND_DOWN } from './core.mjs';
 import { createDirectBridge } from './direct.mjs';
 import { createKnowledgeDirectBridge } from './knowledge-direct.mjs';
 import { createOfflineBridge } from './offline.mjs';
@@ -361,6 +361,23 @@ async function main() {
           );
         },
       };
+  // 派活不走直写/待写：连不上后台就回哨兵，让 core 明确报错，别让任务进库却没人起会话。
+  async function dispatchSendCommand(command) {
+    if (viaBase) {
+      if (baseBridge !== null) {
+        try {
+          return await baseBridge.sendCommand(command);
+        } catch (error) {
+          baseError = error;
+        }
+      }
+      return DISPATCH_BACKEND_DOWN;
+    }
+    return await withPipe(
+      (live) => live.sendCommand(command),
+      async () => DISPATCH_BACKEND_DOWN,
+    );
+  }
   async function knowledge(command) {
     return await withPipe(
       (live) => live.send(command),
@@ -370,6 +387,7 @@ async function main() {
   // 角色、名字、会话由派活起会话时写进环境变量：任务中心派出去的辅助蜂群只看得到看任务卡、报卡住、报一声还在做。
   const server = createMcpServer({
     sendCommand: bridge.sendCommand,
+    sendDispatch: dispatchSendCommand,
     role: process.env['FENG_TASK_ROLE'],
     memberId: process.env['FENG_MEMBER_ID'],
     sessionId: process.env['FENG_SESSION_ID'],
