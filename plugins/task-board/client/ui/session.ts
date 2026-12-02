@@ -88,6 +88,8 @@ export interface CenterTaskItem {
   readonly steps: readonly string[];
   readonly verify: string;
   readonly blocked: string;
+  /** 界面发的粗任务：只写了标题，等主助手补全步骤和验收再派。 */
+  readonly needsSplit: boolean;
   readonly claimMemberId: string;
   /** 主会话（Claude、Antigravity 这类）自己接的，不是成员经派活领的。 */
   readonly claimBySelf: boolean;
@@ -364,6 +366,7 @@ function parseCenterTask(value: unknown): CenterTaskItem | null {
     steps: strings(record['steps']),
     verify: str(record['verify']),
     blocked: str(record['blocked']),
+    needsSplit: record['needsSplit'] === true,
     claimMemberId: str(claim['memberId']),
     claimBySelf: claim['bySelf'] === true,
     claimedAt: num(claim['claimedAt']),

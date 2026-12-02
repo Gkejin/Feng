@@ -654,3 +654,128 @@ button.board-item:hover {
   gap: var(--space-2);
   margin: var(--space-2) 0 0;
 }
+
+/* 顶栏右侧两个按钮：「新任务」在前，开关在后，窄了一起折行。 */
+.center-bar-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+
+/* 「新任务」是这一栏唯一的主动作：强调色描边，和灰色开关分得开。 */
+.center-new {
+  min-height: 24px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--c-accent);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg);
+  white-space: nowrap;
+}
+
+.center-new:hover,
+.center-new[aria-expanded='true'] {
+  background: var(--c-accent-soft);
+}
+
+/* 就地展开的新任务表单：标签在上、框在下，字段间 12px；不开弹窗，免得和任务详情弹窗叠层。 */
+.center-compose {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: var(--space-2) var(--space-1) 0;
+  padding: var(--space-3);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+}
+
+.center-compose-hint,
+.center-compose-keys {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+}
+
+.center-compose-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  color: var(--c-fg-muted);
+}
+
+.center-compose-field input,
+.center-compose-field textarea {
+  min-height: 32px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface);
+  font: inherit;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg);
+}
+
+.center-compose-field textarea {
+  resize: vertical;
+}
+
+.center-compose-field input:focus-visible,
+.center-compose-field textarea:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 0;
+  border-color: var(--c-accent);
+}
+
+.center-compose-field input[aria-invalid='true'] {
+  border-color: var(--c-danger);
+}
+
+.center-compose .center-note {
+  margin: 0;
+}
+
+.center-compose-sent {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-success-fg);
+}
+
+.center-compose-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* 发出：实心强调色，请求中按钮宽度不变，只换成忙碌态。 */
+.center-compose-send {
+  min-height: 28px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--c-accent);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  color: var(--c-fg-on-solid);
+}
+
+.center-compose-send:hover {
+  background: var(--c-accent-hover);
+}
+
+.center-compose-send[aria-busy='true'] {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.center-compose-keys {
+  margin-left: auto;
+}

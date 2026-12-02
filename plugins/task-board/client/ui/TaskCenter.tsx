@@ -16,6 +16,7 @@ import {
   type CenterTaskItem,
 } from './session';
 import { deliveryFile, exportHandoff, type DeliveryFileAction } from './handoff';
+import { NewTaskComposer } from './NewTaskComposer';
 
 /** 做完的（作废的、通过且改动并回去了的）收进一行，展开才看；还在走的、改动没并回去的全摊开。 */
 function isFinished(task: CenterTaskItem): boolean {
@@ -455,7 +456,7 @@ function ReportPanel({ reports }: { readonly reports: CenterData['reports'] }) {
 
 /**
  * 任务中心：你和各个 AI 在同一处看所有任务——排队、谁在做、做到哪、改哪些文件。
- * 改任务只有调度能做；这里只能开关「自动派给成员」。
+ * 改任务只有调度能做；这里能发新任务（写一句就行，主助手补全）和开关「自动派给成员」。
  */
 export function TaskCenter() {
   const host = useHost();
@@ -467,6 +468,8 @@ export function TaskCenter() {
   const [toggling, setToggling] = useState(false);
   const [toggleProblem, setToggleProblem] = useState('');
   const [confirmingOff, setConfirmingOff] = useState(false);
+  const [composing, setComposing] = useState(false);
+  const [draft, setDraft] = useState({ title: '', goal: '' });
   if (center.tasks.length === 0) return null;
 
   const memberName = (memberId: string): string =>
@@ -484,7 +487,7 @@ export function TaskCenter() {
     }
     if (task.status === 'submitted')
       return `${memberName(task.lastMemberId)}已交回，等主助手检查（无需操作）`;
-    if (task.status === 'open') return task.blocked;
+    if (task.status === 'open') return task.needsSplit ? '等主助手补全步骤和验收' : task.blocked;
     if (task.status === 'stuck') return task.stuckReason;
     if (task.status === 'replan' || task.status === 'lost') {
       if (task.lastMemberId === '') return '';
@@ -586,17 +589,38 @@ export function TaskCenter() {
         <span className={center.schedulerAway ? 'is-warn' : ''}>
           {center.schedulerAway ? '主助手不在：在做的照做，交了的等它回来检查' : '主助手在线'}
         </span>
-        <button
-          type="button"
-          role="switch"
-          className="center-pause"
-          aria-checked={!center.paused}
-          disabled={toggling}
-          onClick={() => (center.paused ? toggle(true) : setConfirmingOff(true))}
-        >
-          自动派给成员：{center.paused ? '关' : '开'}
-        </button>
+        <span className="center-bar-actions">
+          <button
+            type="button"
+            className="center-new"
+            aria-expanded={composing}
+            onClick={() => setComposing(!composing)}
+          >
+            新任务
+          </button>
+          <button
+            type="button"
+            role="switch"
+            className="center-pause"
+            aria-checked={!center.paused}
+            disabled={toggling}
+            onClick={() => (center.paused ? toggle(true) : setConfirmingOff(true))}
+          >
+            自动派给成员：{center.paused ? '关' : '开'}
+          </button>
+        </span>
       </div>
+      {composing && (
+        <NewTaskComposer
+          draft={draft}
+          onDraft={setDraft}
+          onClose={() => setComposing(false)}
+          onCreated={(id) => {
+            setFilter('all');
+            setOpenId(id);
+          }}
+        />
+      )}
       {confirmingOff && (
         <div
           className="center-note center-confirm"
