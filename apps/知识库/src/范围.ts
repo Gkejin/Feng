@@ -56,6 +56,7 @@ export function 读取范围配置(配置路径: string): 范围配置 {
   const 排除目录名 = 数据['排除目录名'];
   const 文件扩展名 = 数据['文件扩展名'];
   const 单块最多字数 = 数据['单块最多字数'];
+  const 嵌入模型 = 数据['嵌入模型'];
   const 范围合法 =
     Array.isArray(索引范围) &&
     索引范围.every((项) => {
@@ -73,7 +74,8 @@ export function 读取范围配置(配置路径: string): 范围配置 {
     !Array.isArray(文件扩展名) ||
     !文件扩展名.every((项) => typeof 项 === 'string') ||
     typeof 单块最多字数 !== 'number' ||
-    单块最多字数 < 100
+    单块最多字数 < 100 ||
+    (嵌入模型 !== undefined && typeof 嵌入模型 !== 'string')
   ) {
     throw new Error('范围配置格式不合法：' + 配置路径);
   }

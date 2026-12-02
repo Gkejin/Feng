@@ -1,12 +1,14 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
-import { 建立索引 } from './索引.ts';
+import { 建立索引, 建立向量索引 } from './索引.ts';
 import { 枚举待索引文件, 路径属于范围, 读取范围配置 } from './范围.ts';
 import { 加用户资料范围 } from './范围默认值.ts';
+import { 加载嵌入函数, 取向量扩展路径, 只按字面找, 搜索混合 } from './嵌入.ts';
+import type { 嵌入函数 } from './嵌入.ts';
+import { 打开索引数据库, 读取索引状态, 统计块数, 统计文件数, 统计向量段数 } from './sqlite.ts';
 import type { 范围配置, 查询命中 } from './类型.ts';
-import { 打开索引数据库, 读取索引状态, 搜索块, 统计块数, 统计文件数 } from './sqlite.ts';
 
 const 默认配置路径 = resolve(fileURLToPath(new URL('./范围.默认.json', import.meta.url)));
 // 索引是能重建的派生品，跟程序生成的别的东西一起放进开发时数据文件夹的「缓存」，不留在源码目录里。
@@ -172,28 +174,60 @@ function 输出命中(命中表: 命中输出[], JSON输出: boolean): void {
 function 跑增量(
   数据库路径: string,
   配置: 范围配置,
+  vec扩展路径?: string,
 ): { 结果: ReturnType<typeof 建立索引>; 耗时毫秒: number } {
   const 开始 = performance.now();
-  const 结果 = 建立索引({ 数据库路径, 配置 });
+  const 结果 = 建立索引({ 数据库路径, 配置, vec扩展路径 });
   return { 结果, 耗时毫秒: Math.round(performance.now() - 开始) };
 }
 
-export function 主程序(参数: string[]): void {
+// 模型缓存放应用数据目录下，跟索引库同一个文件夹，不落进源码目录。
+function 模型缓存目录(数据库路径: string): string {
+  return join(dirname(数据库路径), '模型');
+}
+
+// 配置里没写模型名就不加载模型，整套退回只按字面找（单测也靠这个不下载模型）。
+async function 加载配置里的嵌入(
+  配置: 范围配置,
+  数据库路径: string,
+): Promise<嵌入函数 | undefined> {
+  const 模型 = 配置.嵌入模型;
+  if (模型 === undefined || 模型.trim() === '') return undefined;
+  return 加载嵌入函数(模型, { 缓存目录: 模型缓存目录(数据库路径) });
+}
+
+export async function 主程序(参数: string[]): Promise<void> {
   const 选项 = 读取参数(参数);
   const 配置 = 读取范围配置(选项.配置路径);
   if (选项.配置路径 === 默认配置路径) 加用户资料范围(配置.索引范围);
 
   if (选项.命令 === '搜') {
     if (选项.查询词 === undefined || 选项.查询词.trim() === '') throw new Error('搜缺少查询词');
-    const 增量 = 跑增量(选项.数据库路径, 配置);
+    const vec扩展路径 = await 取向量扩展路径();
+    const 增量 = 跑增量(选项.数据库路径, 配置, vec扩展路径);
     console.error('增量索引耗时(毫秒)：' + 增量.耗时毫秒 + '；未变文件：' + 增量.结果.未变文件数);
-    const { db } = 打开索引数据库(选项.数据库路径);
+    const 嵌入函数 = await 加载配置里的嵌入(配置, 选项.数据库路径);
+    const 向量 = await 建立向量索引({
+      数据库路径: 选项.数据库路径,
+      vec扩展路径,
+      嵌入模型: 配置.嵌入模型,
+      嵌入函数,
+    });
+    if (向量.模式 === 只按字面找) console.error('向量不可用，这次只按字面找');
+    const { db } = 打开索引数据库(选项.数据库路径, vec扩展路径);
     try {
-      const 命中表: 命中输出[] = 搜索块(db, 选项.查询词, 20, {
-        目录前缀: 选项.目录前缀,
-        标题关键词: 选项.标题关键词,
-        标签名: 选项.标签名,
-      }).map((行) => ({
+      const 命中表: 命中输出[] = (
+        await 搜索混合(db, {
+          查询词: 选项.查询词,
+          嵌入函数,
+          上限: 20,
+          筛选: {
+            目录前缀: 选项.目录前缀,
+            标题关键词: 选项.标题关键词,
+            标签名: 选项.标签名,
+          },
+        })
+      ).map((行) => ({
         块标识: 行.块标识,
         文件路径: 行.文件路径,
         相对路径: 行.相对路径,
@@ -207,6 +241,7 @@ export function 主程序(参数: string[]): void {
         目录: 行.相对目录 ?? '',
         标题路径: 行.标题路径文本 ?? 行.标题路径 ?? '',
         标签: 行.标签列表 ?? [],
+        mode: 行.mode,
       }));
       输出命中(命中表, 选项.JSON输出);
     } finally {
@@ -260,10 +295,22 @@ export function 主程序(参数: string[]): void {
 
   if (选项.命令 === '建索引') {
     const 开始 = performance.now();
-    const 结果 = 建立索引({ 数据库路径: 选项.数据库路径, 配置, 全量: 选项.全量 });
+    const vec扩展路径 = await 取向量扩展路径();
+    const 结果 = 建立索引({
+      数据库路径: 选项.数据库路径,
+      配置,
+      全量: 选项.全量,
+      vec扩展路径,
+    });
     const 耗时毫秒 = Math.round(performance.now() - 开始);
+    const 向量 = await 建立向量索引({
+      数据库路径: 选项.数据库路径,
+      vec扩展路径,
+      嵌入模型: 配置.嵌入模型,
+      嵌入函数: await 加载配置里的嵌入(配置, 选项.数据库路径),
+    });
     if (选项.JSON输出) {
-      console.log(JSON.stringify({ ...结果, 耗时毫秒, 全量: 选项.全量 }, null, 2));
+      console.log(JSON.stringify({ ...结果, 耗时毫秒, 全量: 选项.全量, 向量 }, null, 2));
     } else {
       console.log(
         (选项.全量 ? '全量' : '增量') +
@@ -279,7 +326,13 @@ export function 主程序(参数: string[]): void {
           结果.删除文件数 +
           '，共 ' +
           结果.索引块数 +
-          ' 块，耗时 ' +
+          ' 块，向量 ' +
+          向量.段数 +
+          ' 段（重算 ' +
+          向量.重算段数 +
+          ' 段，' +
+          向量.模式 +
+          '），耗时 ' +
           耗时毫秒 +
           ' 毫秒',
       );
@@ -294,6 +347,8 @@ export function 主程序(参数: string[]): void {
       文件数: 统计文件数(db),
       块数: 统计块数(db),
       范围配置: 读取索引状态(db, '范围配置') ?? '',
+      向量段数: 统计向量段数(db),
+      嵌入模型: 读取索引状态(db, '嵌入模型') ?? '',
     };
     if (选项.JSON输出) {
       console.log(JSON.stringify(状态, null, 2));
@@ -302,15 +357,15 @@ export function 主程序(参数: string[]): void {
       console.log('文件数：' + 状态.文件数);
       console.log('块数：' + 状态.块数);
       console.log('范围配置：' + (状态.范围配置 === '' ? '未建立' : '已建立'));
+      console.log('向量段数：' + 状态.向量段数);
+      console.log('嵌入模型：' + (状态.嵌入模型 === '' ? '未建立' : 状态.嵌入模型));
     }
   } finally {
     db.close();
   }
 }
 
-try {
-  主程序(process.argv.slice(2));
-} catch (错误) {
+主程序(process.argv.slice(2)).catch((错误: unknown) => {
   console.error(错误 instanceof Error ? 错误.message : String(错误));
   process.exitCode = 1;
-}
+});

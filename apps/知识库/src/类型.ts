@@ -9,6 +9,7 @@ export interface 范围配置 {
   排除目录名: string[];
   文件扩展名: string[];
   单块最多字数: number;
+  嵌入模型?: string;
 }
 
 export interface 文件记录 {
@@ -56,4 +57,5 @@ export interface 查询命中 {
   内容: string;
   修改时间: string;
   分值: number;
+  mode?: string;
 }

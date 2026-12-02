@@ -3,14 +3,28 @@ import { dirname } from 'node:path';
 import { 切分文件 } from './切块.ts';
 import { 收集配置标记, 枚举待索引文件 } from './范围.ts';
 import {
+  内容哈希,
+  切向量段,
+  挑出需重算的段,
+  默认嵌入模型名,
+  只按字面找,
+  混合检索,
+} from './嵌入.ts';
+import type { 嵌入函数, 段信息 } from './嵌入.ts';
+import {
   打开索引数据库,
   读取文件记录,
   读取索引状态,
+  读取段哈希,
   删除文件索引,
+  删除段标识,
   清空索引,
+  清空向量,
   统计块数,
   写入块索引,
+  写入向量,
   写入索引状态,
+  向量模型状态键,
 } from './sqlite.ts';
 import type { 索引结果, 范围配置, 文件记录 } from './类型.ts';
 
@@ -96,6 +110,89 @@ export function 建立索引(选项: 索引选项): 索引结果 {
     }
     结果.索引块数 = 统计块数(db);
     return 结果;
+  } finally {
+    db.close();
+  }
+}
+
+export interface 向量索引选项 {
+  数据库路径: string;
+  vec扩展路径?: string;
+  嵌入模型?: string;
+  // 不传或模型加载失败时只按字面找，不抛错。
+  嵌入函数?: 嵌入函数;
+}
+
+export interface 向量索引结果 {
+  模式: string;
+  模型: string;
+  段数: number;
+  重算段数: number;
+  换模型: boolean;
+}
+
+// 从块表现算段表：块内容按 500 字另切，段标识沿用「块标识#序号」。
+function 收集当前段(db: ReturnType<typeof 打开索引数据库>['db']): 段信息[] {
+  const 段表: 段信息[] = [];
+  for (const 行 of db.prepare('SELECT 块标识, 内容 FROM 块').all()) {
+    const 块标识 = String(行['块标识']);
+    切向量段(String(行['内容'])).forEach((内容, 序) => {
+      段表.push({
+        段标识: 块标识 + '#' + String(序),
+        块标识,
+        内容,
+        哈希: 内容哈希(内容),
+      });
+    });
+  }
+  return 段表;
+}
+
+// 向量索引单独一步走：先算完再进事务写库，模型算得慢时不长时间占着写锁。
+// 只给新增和改过的段算；换模型名时旧向量整体作废重算。
+export async function 建立向量索引(选项: 向量索引选项): Promise<向量索引结果> {
+  const 模型 = 选项.嵌入模型 ?? 默认嵌入模型名;
+  const 结果 = (
+    模式: string,
+    段数 = 0,
+    重算段数 = 0,
+    换模型 = false,
+  ): 向量索引结果 => ({ 模式, 模型, 段数, 重算段数, 换模型 });
+  const 嵌入函数 = 选项.嵌入函数;
+  if (嵌入函数 === undefined) return 结果(只按字面找);
+  const { db, 建表结果 } = 打开索引数据库(选项.数据库路径, 选项.vec扩展路径);
+  try {
+    if (!建表结果.扩展已加载) return 结果(只按字面找);
+    const 换模型 = 读取索引状态(db, 向量模型状态键) !== 模型;
+    const 段表 = 收集当前段(db);
+    const 已有 = 换模型 ? new Map<string, string>() : 读取段哈希(db);
+    const 待算 = 挑出需重算的段(段表, 已有, 换模型);
+    const 算好 = new Map<string, Float32Array>();
+    try {
+      for (const 段 of 待算) {
+        const 向量 = await 嵌入函数(段.内容);
+        算好.set(段.段标识, 向量 instanceof Float32Array ? 向量 : Float32Array.from(向量));
+      }
+    } catch {
+      // 断网、模型出错都不抛给调用方，退回只按字面找。
+      return 结果(只按字面找, 段表.length, 0, 换模型);
+    }
+    const 保留 = new Set(段表.map((段) => 段.段标识));
+    const 过期 = [...已有.keys()].filter((标识) => !保留.has(标识));
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (换模型) 清空向量(db);
+      if (过期.length > 0) 删除段标识(db, 过期);
+      for (const 段 of 待算) {
+        写入向量(db, 段.段标识, 段.块标识, 算好.get(段.段标识) ?? [], 段.哈希);
+      }
+      写入索引状态(db, 向量模型状态键, 模型);
+      db.exec('COMMIT');
+    } catch {
+      db.exec('ROLLBACK');
+      return 结果(只按字面找, 段表.length, 0, 换模型);
+    }
+    return 结果(混合检索, 段表.length, 待算.length, 换模型);
   } finally {
     db.close();
   }

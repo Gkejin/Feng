@@ -34,6 +34,13 @@ export interface 建表结果 {
   扩展已加载: boolean;
 }
 
+// vec0 表的列名走英文：扩展按列名认主键列和向量列。块标识和 FTS5 的块一一对应，
+// 段标识是「块标识#段序号」，一个块可能切出多段向量。
+export const 向量维度 = 512;
+export const 向量表名 = '块向量';
+export const 向量段表名 = '向量段';
+export const 向量模型状态键 = '嵌入模型';
+
 const 新列 = ['相对目录', '标题路径文本', '标签'];
 
 function 规范路径(路径: string): string {
@@ -160,7 +167,61 @@ export function 打开索引数据库(
   const 扩展已加载 = 安装扩展(db, vec扩展路径);
   db.exec(建表语句);
   确保新列(db);
+  if (扩展已加载) 建向量表(db);
   return { db, 建表结果: { 扩展已加载 } };
+}
+
+function 表存在(db: DatabaseSync, 名称: string): boolean {
+  return db.prepare('SELECT name FROM sqlite_master WHERE name = ?').get(名称) !== undefined;
+}
+
+// sqlite-vec 装好后才建 vec0 表；没装就整体降级为只按字面找，别让调用方报错。
+export function 建向量表(db: DatabaseSync): void {
+  db.exec(
+    [
+      'CREATE VIRTUAL TABLE IF NOT EXISTS ' + 向量表名 + ' USING vec0(',
+      '  chunk_id TEXT PRIMARY KEY,',
+      '  embedding FLOAT[' + 向量维度 + '] distance_metric=cosine',
+      ');',
+      'CREATE TABLE IF NOT EXISTS ' + 向量段表名 + ' (',
+      '  段标识 TEXT PRIMARY KEY,',
+      '  块标识 TEXT NOT NULL,',
+      '  哈希 TEXT NOT NULL',
+      ');',
+      'CREATE INDEX IF NOT EXISTS 向量段_块标识 ON ' + 向量段表名 + ' (块标识);',
+    ].join('\n'),
+  );
+}
+
+export function 清空向量(db: DatabaseSync): void {
+  if (表存在(db, 向量表名) && 向量扩展可用(db)) db.exec('DELETE FROM ' + 向量表名);
+  if (表存在(db, 向量段表名)) db.exec('DELETE FROM ' + 向量段表名);
+}
+
+// 库里已有 vec0 表时，没加载扩展的连接一律不能碰它（会报 no such module: vec0），
+// 所以可疑调用前先问一句扩展在不在。
+function 向量扩展可用(db: DatabaseSync): boolean {
+  try {
+    db.prepare('SELECT vec_version() AS 版本').get();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function 分片<T>(项表: T[], 每片: number): T[][] {
+  const 结果: T[][] = [];
+  for (let 起 = 0; 起 < 项表.length; 起 += 每片) 结果.push(项表.slice(起, 起 + 每片));
+  return 结果;
+}
+
+function 占位符(个数: number): string {
+  return new Array(个数).fill('?').join(', ');
+}
+
+function 转向量位(向量: number[] | Float32Array): Uint8Array {
+  const 数据 = 向量 instanceof Float32Array ? 向量 : Float32Array.from(向量);
+  return new Uint8Array(数据.buffer, 数据.byteOffset, 数据.byteLength);
 }
 
 export function 读取索引状态(db: DatabaseSync, 键: string): string | undefined {
@@ -188,9 +249,13 @@ export function 读取文件记录(
 }
 
 export function 删除文件索引(db: DatabaseSync, 路径: string): void {
-  const 行号表 = db.prepare('SELECT rowid FROM 块 WHERE 文件路径 = ?').all(路径);
+  const 行号表 = db.prepare('SELECT rowid, 块标识 FROM 块 WHERE 文件路径 = ?').all(路径);
   const 删除语句 = db.prepare('DELETE FROM 块 WHERE rowid = ?');
   for (const 行 of 行号表) 删除语句.run(行.rowid);
+  删除块向量(
+    db,
+    行号表.map((行) => String(行['块标识'])),
+  );
   db.prepare('DELETE FROM 文件 WHERE 路径 = ?').run(路径);
 }
 
@@ -198,6 +263,7 @@ export function 清空索引(db: DatabaseSync): void {
   db.exec('DELETE FROM 块');
   db.exec('DELETE FROM 文件');
   db.exec('DELETE FROM 索引状态');
+  清空向量(db);
 }
 
 const 写入块语句 = [
@@ -314,7 +380,7 @@ const 查询块语句 = [
   'FROM 块 WHERE 块 MATCH ? ORDER BY 分值',
 ].join('\n');
 
-function 通过筛选(行: 索引行, 筛选: 筛选条件): boolean {
+export function 通过筛选(行: 索引行, 筛选: 筛选条件): boolean {
   if (筛选.目录前缀 !== undefined && 筛选.目录前缀 !== '') {
     const 前缀 = 规范路径(筛选.目录前缀).replace(/\/+$/u, '');
     const 目录 = 规范路径(行.相对目录 ?? '');
@@ -376,4 +442,144 @@ export function 搜索块(
     );
   }
   return 查询关键词(db, 查询词, 上限, 筛选);
+}
+
+export function 按块标识取行(
+  db: DatabaseSync,
+  标识表: string[],
+  筛选: 筛选条件 = {},
+): 索引行[] {
+  const 去重 = [...new Set(标识表)];
+  if (去重.length === 0) return [];
+  const 结果: 索引行[] = [];
+  for (const 片 of 分片(去重, 400)) {
+    const 语句 = 'SELECT ' + 模糊查询字段 + ' FROM 块 WHERE 块标识 IN (' + 占位符(片.length) + ')';
+    for (const 行 of db.prepare(语句).all(...片)) {
+      const 记录 = { ...转行(行), 分值: 0 };
+      if (通过筛选(记录, 筛选)) 结果.push(记录);
+    }
+  }
+  return 结果;
+}
+
+export interface 向量邻居 {
+  块标识: string;
+  距离: number;
+}
+
+// KNN 取最近邻；同一个块切出的多段只留最近的那段。
+export function 查询向量邻居(
+  db: DatabaseSync,
+  向量: number[] | Float32Array,
+  上限 = 40,
+): 向量邻居[] {
+  if (!表存在(db, 向量表名) || !表存在(db, 向量段表名)) return [];
+  if (!向量扩展可用(db)) return [];
+  const 行表 = db
+    .prepare(
+      'SELECT chunk_id, distance FROM ' +
+        向量表名 +
+        ' WHERE embedding MATCH ? ORDER BY distance LIMIT ?',
+    )
+    .all(转向量位(向量), 上限);
+  const 段标识表 = 行表.map((行) => String(行['chunk_id']));
+  const 距离表 = new Map<string, number>();
+  行表.forEach((行, 序) => {
+    const 段标识 = 段标识表[序] ?? '';
+    if (段标识 !== '') 距离表.set(段标识, Number(行['distance']));
+  });
+  const 块表 = new Map<string, string>();
+  for (const 片 of 分片(段标识表, 400)) {
+    if (片.length === 0) continue;
+    const 语句 =
+      'SELECT 段标识, 块标识 FROM ' + 向量段表名 + ' WHERE 段标识 IN (' + 占位符(片.length) + ')';
+    for (const 行 of db.prepare(语句).all(...片)) {
+      块表.set(String(行['段标识']), String(行['块标识']));
+    }
+  }
+  const 结果: 向量邻居[] = [];
+  const 见过 = new Set<string>();
+  for (const 段标识 of 段标识表) {
+    const 块标识 = 块表.get(段标识);
+    if (块标识 === undefined || 见过.has(块标识)) continue;
+    见过.add(块标识);
+    结果.push({ 块标识, 距离: 距离表.get(段标识) ?? 0 });
+  }
+  return 结果;
+}
+
+export function 读取段哈希(db: DatabaseSync): Map<string, string> {
+  const 结果 = new Map<string, string>();
+  if (!表存在(db, 向量段表名)) return 结果;
+  for (const 行 of db.prepare('SELECT 段标识, 哈希 FROM ' + 向量段表名).all()) {
+    结果.set(String(行['段标识']), String(行['哈希']));
+  }
+  return 结果;
+}
+
+export function 统计向量段数(db: DatabaseSync): number {
+  if (!表存在(db, 向量段表名)) return 0;
+  const 行 = db.prepare('SELECT count(*) AS 数量 FROM ' + 向量段表名).get();
+  return 行 === undefined ? 0 : Number(行['数量']);
+}
+
+export function 写入向量(
+  db: DatabaseSync,
+  段标识: string,
+  块标识: string,
+  向量: number[] | Float32Array,
+  哈希: string,
+): void {
+  const 数据 = 向量 instanceof Float32Array ? 向量 : Float32Array.from(向量);
+  if (数据.length !== 向量维度) {
+    throw new Error(
+      '向量维度不对：vec0 表按 ' + 向量维度 + ' 维建，拿到 ' + 数据.length + ' 维；换模型后要重建向量表',
+    );
+  }
+  // vec0 不支持 UPDATE，改一段就先删再插。
+  db.prepare('DELETE FROM ' + 向量表名 + ' WHERE chunk_id = ?').run(段标识);
+  db.prepare('INSERT INTO ' + 向量表名 + '(chunk_id, embedding) VALUES (?, ?)').run(
+    段标识,
+    转向量位(数据),
+  );
+  db.prepare(
+    'INSERT INTO ' +
+      向量段表名 +
+      '(段标识, 块标识, 哈希) VALUES (?, ?, ?) ' +
+      'ON CONFLICT(段标识) DO UPDATE SET 块标识 = excluded.块标识, 哈希 = excluded.哈希',
+  ).run(段标识, 块标识, 哈希);
+}
+
+export function 删除段标识(db: DatabaseSync, 段标识表: string[]): void {
+  if (段标识表.length === 0) return;
+  const 有向量表 = 表存在(db, 向量表名) && 向量扩展可用(db);
+  for (const 片 of 分片(段标识表, 400)) {
+    const 占位 = 占位符(片.length);
+    if (有向量表) {
+      db.prepare('DELETE FROM ' + 向量表名 + ' WHERE chunk_id IN (' + 占位 + ')').run(...片);
+    }
+    db.prepare('DELETE FROM ' + 向量段表名 + ' WHERE 段标识 IN (' + 占位 + ')').run(...片);
+  }
+}
+
+// 删文件或改文件时把它的向量一起清掉，别留孤儿段。
+export function 删除块向量(db: DatabaseSync, 块标识表: string[]): void {
+  if (块标识表.length === 0) return;
+  if (!表存在(db, 向量段表名)) return;
+  const 有向量表 = 表存在(db, 向量表名) && 向量扩展可用(db);
+  for (const 片 of 分片(块标识表, 400)) {
+    const 占位 = 占位符(片.length);
+    if (有向量表) {
+      const 段标识表 = db
+        .prepare('SELECT 段标识 FROM ' + 向量段表名 + ' WHERE 块标识 IN (' + 占位 + ')')
+        .all(...片)
+        .map((行) => String(行['段标识']));
+      for (const 段片 of 分片(段标识表, 400)) {
+        db.prepare(
+          'DELETE FROM ' + 向量表名 + ' WHERE chunk_id IN (' + 占位符(段片.length) + ')',
+        ).run(...段片);
+      }
+    }
+    db.prepare('DELETE FROM ' + 向量段表名 + ' WHERE 块标识 IN (' + 占位 + ')').run(...片);
+  }
 }
