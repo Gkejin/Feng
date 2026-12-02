@@ -883,6 +883,13 @@ export interface PluginClientEntry {
   readonly url: string;
 }
 
+export interface PluginCatalogEntry {
+  readonly pluginId: string;
+  readonly title: string;
+  /** 它硬依赖的别的插件编号：去重、不含自己。 */
+  readonly requires: readonly string[];
+}
+
 export interface PluginCommand {
   readonly type: 'plugin:load' | 'plugin:unload';
   readonly pluginId: string;

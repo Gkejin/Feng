@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { describe, expect, it } from 'vitest';
-import { pluginClientEntries, resolvePluginClientFile } from './plugins-routes';
+import { pluginCatalog, pluginClientEntries, resolvePluginClientFile } from './plugins-routes';
 
 const PLUGINS_DIR = 'D:/repo/plugins';
 
@@ -83,6 +83,71 @@ describe('pluginClientEntries', () => {
         url: '/plugins/sample-panel/client/index.js',
       },
     ]);
+  });
+});
+
+describe('pluginCatalog', () => {
+  function manifest(
+    id: string,
+    overrides: {
+      provides?: string[];
+      requires?: string[];
+      optional?: string[];
+      client?: string;
+    } = {},
+  ) {
+    return {
+      id,
+      title: `${id} 插件`,
+      server: 'dist/server/index.js',
+      client: overrides.client ?? '',
+      provides: overrides.provides ?? [],
+      requires: overrides.requires ?? [],
+      ...(overrides.optional === undefined ? {} : { optional: overrides.optional }),
+      slots: [],
+      permissions: [],
+    };
+  }
+
+  it('没客户端入口的插件也列出', () => {
+    const manifests = [manifest('groups'), manifest('chat', { client: 'client/index.mjs' })];
+    expect(pluginCatalog(manifests).map((entry) => entry.pluginId)).toEqual(['groups', 'chat']);
+    expect(pluginCatalog(manifests)[0]).toEqual({
+      pluginId: 'groups',
+      title: 'groups 插件',
+      requires: [],
+    });
+  });
+
+  it('能对上别的插件 provides 的才算依赖，对不上的不算', () => {
+    const manifests = [
+      manifest('member-registry', { provides: ['registry'] }),
+      manifest('acp-driver', {
+        requires: ['member-registry:registry', 'approvals:store', 'nobody:service'],
+      }),
+      manifest('approvals', { requires: ['approvals:store'] }),
+    ];
+    expect(pluginCatalog(manifests)).toEqual([
+      { pluginId: 'member-registry', title: 'member-registry 插件', requires: [] },
+      { pluginId: 'acp-driver', title: 'acp-driver 插件', requires: ['member-registry'] },
+      { pluginId: 'approvals', title: 'approvals 插件', requires: [] },
+    ]);
+  });
+
+  it('optional 不算依赖，也不含自己', () => {
+    const manifests = [
+      manifest('settings', { provides: ['service'] }),
+      manifest('task-center', {
+        provides: ['store'],
+        requires: ['settings:service', 'settings:service', 'task-center:store'],
+        optional: ['settings:service'],
+      }),
+    ];
+    expect(pluginCatalog(manifests)[1]).toEqual({
+      pluginId: 'task-center',
+      title: 'task-center 插件',
+      requires: ['settings'],
+    });
   });
 });
 

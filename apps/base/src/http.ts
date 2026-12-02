@@ -15,7 +15,7 @@ import {
   isFengModelLaunchPath,
   type FengModelLaunchStore,
 } from './feng-model-launch';
-import { pluginClientEntries, resolvePluginClientFile } from './plugins-routes';
+import { pluginCatalog, pluginClientEntries, resolvePluginClientFile } from './plugins-routes';
 import { createConnectionRateLimiter, type ConnectionRateLimiter } from './rate-limit';
 import {
   LOOPBACK_HOST,
@@ -256,6 +256,11 @@ export function createBaseServer(
     if (pathname === '/plugins' && plugins !== undefined) {
       response.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
       response.end(JSON.stringify(pluginClientEntries(plugins.list())));
+      return;
+    }
+    if (pathname === '/plugin-catalog' && plugins !== undefined) {
+      response.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      response.end(JSON.stringify(pluginCatalog(plugins.list())));
       return;
     }
     if (pathname === '/user-plugins' && plugins?.userPlugins !== undefined) {

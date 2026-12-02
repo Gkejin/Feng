@@ -10,8 +10,8 @@ export const APP_ORIGIN = `${APP_SCHEME}://${APP_HOST}`;
 
 const PLUGIN_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 
-/** 界面当前还从这两个只读端点取插件声明与已装清单；只在壳侧窄转发，不进通用白名单。 */
-const LOCAL_READONLY_PATHS = ['/slots', '/plugins', '/settings/declarations'];
+/** 界面当前还从这几个只读端点取插件声明、已装清单和插件目录；只在壳侧窄转发，不进通用白名单。 */
+const LOCAL_READONLY_PATHS = ['/slots', '/plugins', '/plugin-catalog', '/settings/declarations'];
 
 export function toLocalReadonlyRequestUrl(requestUrl: string, port: number): string | null {
   let url: URL;

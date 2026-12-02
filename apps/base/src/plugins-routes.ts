@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { basename, resolve, sep } from 'node:path';
-import type { PluginClientEntry, PluginManifest } from '@feng/contracts';
+import type { PluginCatalogEntry, PluginClientEntry, PluginManifest } from '@feng/contracts';
 
 const PLUGIN_ID = /^[A-Za-z0-9_-]+$/;
 
@@ -75,6 +75,32 @@ export function resolvePluginClientFile(
   const sourceRoot = resolve(pluginDir, 'client');
   const sourceFile = resolve(sourceRoot, ...files);
   return withinDir(sourceRoot, sourceFile) ? sourceFile : null;
+}
+
+/** 列出全部插件（不按界面过滤），并算出它们硬依赖的别的插件：requires 每项写成「插件编号:服务名」，冒号前是某个插件的编号、那个插件的 provides 含冒号后的服务名，才算依赖它；optional 不算。 */
+export function pluginCatalog(manifests: readonly PluginManifest[]): PluginCatalogEntry[] {
+  const providesOf = new Map<string, readonly string[]>(
+    manifests.map((manifest) => [manifest.id, manifest.provides]),
+  );
+  return manifests.map((manifest) => {
+    const requires: string[] = [];
+    for (const service of manifest.requires) {
+      const at = service.indexOf(':');
+      if (at <= 0) {
+        continue;
+      }
+      const providerId = service.slice(0, at);
+      const serviceName = service.slice(at + 1);
+      if (providerId === manifest.id || requires.includes(providerId)) {
+        continue;
+      }
+      if (!(providesOf.get(providerId)?.includes(serviceName) ?? false)) {
+        continue;
+      }
+      requires.push(providerId);
+    }
+    return { pluginId: manifest.id, title: manifest.title, requires };
+  });
 }
 
 export function pluginClientEntries(manifests: readonly PluginManifest[]): PluginClientEntry[] {
