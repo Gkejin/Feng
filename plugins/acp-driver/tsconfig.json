@@ -4,5 +4,5 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext"
   },
-  "include": ["checkpoint.ts", "checkpoint.test.ts"]
+  "include": ["checkpoint.ts", "checkpoint.test.ts", "session-env.test.ts"]
 }

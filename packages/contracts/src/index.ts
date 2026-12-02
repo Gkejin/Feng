@@ -1,4 +1,5 @@
 export * from './acp.js';
+export * from './session-env.js';
 export { explainError, type ErrorActionKind, type ErrorGuidance } from './error-guidance.js';
 export * from './model-services.js';
 export {

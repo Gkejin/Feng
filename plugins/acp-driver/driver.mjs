@@ -7,6 +7,7 @@ import {
   isPluginCommandForTarget,
   questionAnswers,
   questionFieldsFrom,
+  SESSION_ENV_EVENT,
 } from '@feng/contracts';
 import { applyCheckpoint, createCheckpoint } from './checkpoint.ts';
 import { createTrafficRecorder } from './traffic.mjs';
@@ -463,6 +464,40 @@ export function createAcpDriver(ctx, resources, options = {}) {
     });
   }
 
+  /** 会话环境：工作目录、模型、权限模式；同值不重发，右侧面板据此更新「环境」组。 */
+  function configOptionText(session, id) {
+    const option = session.configOptions.find((item) => asRecord(item)['id'] === id);
+    const record = asRecord(option);
+    return firstText(record['value'], record['currentValue'], record['current']);
+  }
+
+  function emitSessionEnv(session) {
+    const next = {
+      cwd: session.cwd,
+      model: configOptionText(session, 'model'),
+      permissionMode: configOptionText(session, 'mode'),
+    };
+    const previous = session.sessionEnv;
+    if (
+      previous !== undefined &&
+      previous.cwd === next.cwd &&
+      previous.model === next.model &&
+      previous.permissionMode === next.permissionMode
+    ) {
+      return;
+    }
+    session.sessionEnv = next;
+    emit(SESSION_ENV_EVENT, {
+      type: SESSION_ENV_EVENT,
+      pluginId: PLUGIN_ID,
+      memberId: session.memberId,
+      sessionId: session.sessionId,
+      ...conversationOf(session),
+      ...next,
+      at: Date.now(),
+    });
+  }
+
   function chooseActive() {
     active = [...sessions.values()].at(-1) ?? null;
   }
@@ -528,6 +563,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
         }));
         emitState(session);
       }
+      emitSessionEnv(session);
     }
   }
 
@@ -1020,6 +1056,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
         asRecord(item)['id'] === configId ? { ...asRecord(item), value } : item,
       );
     }
+    emitSessionEnv(session);
     // 不在这里推状态：新会话还没登记进 sessions，避免先推一份“不存在”的运行态。
   }
 
@@ -1626,6 +1663,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
       deadSessions.delete(session.sessionId);
       active = session;
       emitState(session);
+      emitSessionEnv(session);
       return session;
     } finally {
       starting.delete(sessionId);
