@@ -32,7 +32,7 @@ function fakeStyle() {
 }
 
 describe('主题包与明暗解析', () => {
-  it('缺值或坏值退回默认护眼包与 system', () => {
+  it('缺值或坏值退回默认暖灰包与 system', () => {
     expect(resolveAppearance(undefined, undefined, false)).toEqual({
       mode: 'light',
       packageId: DEFAULT_THEME_PACKAGE,

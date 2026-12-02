@@ -96,6 +96,8 @@ export const RETIRED_NAMES = Object.freeze({
   看差异: '查看修改内容',
   新生成的产物: '新生成的文件',
   主会话: '主助手',
+  护眼: '暖灰',
+  纸面: '米白',
 });
 
 const ALIAS_LIST = /(aliases|keywords)\s*:\s*\[/;

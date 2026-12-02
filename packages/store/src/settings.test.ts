@@ -62,7 +62,7 @@ describe('设置服务三层来源', () => {
   it('非法值不写盘、只拦那一项，其余照常生效', () => {
     const { settings } = makeService();
     const result = settings.setMany({
-      theme: '护眼',
+      theme: '暖灰',
       'notify.sound': false,
       'reading.fontSize': 201,
     });
@@ -101,7 +101,7 @@ describe('坏值回退与快照', () => {
 
     store.db
       .prepare('UPDATE settings SET value = ? WHERE key = ?')
-      .run(JSON.stringify('护眼'), 'theme');
+      .run(JSON.stringify('暖灰'), 'theme');
     store.db
       .prepare('UPDATE settings SET value = ? WHERE key = ?')
       .run(JSON.stringify('sometimes'), 'notify.mode');
@@ -112,7 +112,7 @@ describe('坏值回退与快照', () => {
     expect(report?.message).toContain('有 2 项设置没保存');
     expect(report?.items).toHaveLength(2);
     expect(report?.items.find((item) => item.key === 'theme')).toMatchObject({
-      badValue: '护眼',
+      badValue: '暖灰',
       value: 'dark',
     });
     expect(restarted.get('theme')).toBe('dark');
@@ -124,7 +124,7 @@ describe('坏值回退与快照', () => {
     settings.set('theme', 'dark');
     store.db
       .prepare('UPDATE settings SET value = ? WHERE key = ?')
-      .run(JSON.stringify('护眼'), 'theme');
+      .run(JSON.stringify('暖灰'), 'theme');
 
     const restarted = createSettingsService(store);
     expect(restarted.get('theme')).toBe('system');
@@ -173,14 +173,14 @@ describe('坏值回退与快照', () => {
     settings.set('theme', 'dark');
     store.db
       .prepare('UPDATE settings SET value = ? WHERE key = ?')
-      .run(JSON.stringify('护眼'), 'theme');
+      .run(JSON.stringify('暖灰'), 'theme');
 
     const restarted = createSettingsService(store);
     const row = store.db
       .prepare('SELECT payload FROM settings_snapshot ORDER BY id DESC LIMIT 1')
       .get() as { payload: string };
     const snapshot = JSON.parse(row.payload) as Record<string, unknown>;
-    expect(snapshot['theme']).toBe('护眼');
+    expect(snapshot['theme']).toBe('暖灰');
     expect(restarted.get('theme')).toBe('system');
   });
 });

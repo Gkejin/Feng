@@ -117,7 +117,7 @@ test('边看边改：改动马上用上、颜色只改这一套，取消回到�
     const panel = page.getByRole('dialog', { name: '边看边改' });
     await expect(panel).toBeVisible();
     await expect(panel).toBeFocused();
-    await expect(panel.getByRole('heading', { name: '护眼 · 浅色的颜色' })).toBeVisible();
+    await expect(panel.getByRole('heading', { name: '暖灰 · 浅色的颜色' })).toBeVisible();
 
     await panel.getByLabel('强调色', { exact: true }).fill('#123456');
     await expect.poll(() => accentOf(page)).toBe('#123456');
@@ -126,7 +126,7 @@ test('边看边改：改动马上用上、颜色只改这一套，取消回到�
     // 浅色里改的强调色不带进深色；切回浅色还在。
     await panel.getByRole('radio', { name: '深色' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-    await expect(panel.getByRole('heading', { name: '护眼 · 深色的颜色' })).toBeVisible();
+    await expect(panel.getByRole('heading', { name: '暖灰 · 深色的颜色' })).toBeVisible();
     await expect.poll(() => accentOf(page)).not.toBe('#123456');
     await panel.getByRole('radio', { name: '浅色' }).click();
     await expect.poll(() => accentOf(page)).toBe('#123456');

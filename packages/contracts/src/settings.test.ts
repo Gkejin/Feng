@@ -36,7 +36,7 @@ describe('设置项 schema', () => {
 
   it.each([
     ['theme', 'dark', true],
-    ['theme', '护眼', false],
+    ['theme', '暖灰', false],
     ['notify.mode', 'always', true],
     ['notify.mode', 'never', true],
     ['notify.mode', 'sometimes', false],

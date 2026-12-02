@@ -3114,7 +3114,7 @@ async function createWindow(options: { show?: boolean } = {}): Promise<void> {
     // 不要 Windows 那条浅蓝标题栏：风自己的顶栏就是拖动区，最小化、最大化、关闭三个按钮画在它右侧，
     // 颜色跟着主题由页面报上来（TITLE_BAR_COLORS_CHANNEL）。
     titleBarStyle: 'hidden',
-    // 页面报颜色之前先用默认主题（护眼浅色）的底色，首帧不出透明块或黑块。
+    // 页面报颜色之前先用默认主题（暖灰浅色）的底色，首帧不出透明块或黑块。
     titleBarOverlay: { color: '#f4f2ec', symbolColor: '#5f5a52', height: TITLE_BAR_HEIGHT },
     // 开发时窗口和任务栏用这张图；打包后 exe 自带的图标由安装包配置给（M15）。
     icon: APP_ICON_PATH,

@@ -185,7 +185,7 @@ describe('三套主题包设计令牌', () => {
     }
   });
 
-  it('默认护眼包保留原草稿的密度与圆角', () => {
+  it('默认暖灰包保留原草稿的密度与圆角', () => {
     for (const mode of ['light', 'dark'] as const) {
       const tokens = variant('eye-care', mode);
       expect(tokens.get('--text-base')).toBe('0.9375rem');

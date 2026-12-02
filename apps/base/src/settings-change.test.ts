@@ -51,7 +51,7 @@ describe('设置变更通知器', () => {
 
   it('set 被拒（非法值）不通知', () => {
     const { service, listener } = wrapped(makeSettings());
-    const result = service.set('theme', '护眼');
+    const result = service.set('theme', '暖灰');
     expect(result.applied).toBe(false);
     expect(listener).not.toHaveBeenCalled();
   });
@@ -72,7 +72,7 @@ describe('设置变更通知器', () => {
 
   it('setMany 全部被拒不通知', () => {
     const { service, listener } = wrapped(makeSettings());
-    const result = service.setMany({ theme: '护眼', 'reading.fontSize': 201 });
+    const result = service.setMany({ theme: '暖灰', 'reading.fontSize': 201 });
     expect(result.applied).toEqual([]);
     expect(listener).not.toHaveBeenCalled();
   });

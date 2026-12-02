@@ -43,18 +43,18 @@ export interface ThemePackageDefinition {
 export const THEME_PACKAGE_DEFINITIONS: readonly ThemePackageDefinition[] = Object.freeze([
   {
     id: 'eye-care',
-    label: '护眼',
-    description: '暖灰低饱和，朱红只提醒动手，墨蓝负责链接与焦点。为长时间专注设计。',
+    label: '暖灰',
+    description: '暖灰低饱和，朱红提示操作、墨蓝标注焦点，适合长时间专注。',
   },
   {
     id: 'paper',
-    label: '纸面',
-    description: '米白纸色、衬线标题和更松的排版，像一份可编辑文稿。适合阅读与方案。',
+    label: '米白',
+    description: '米白纸色与衬线标题，排版宽松如文稿，适合阅读与写方案。',
   },
   {
     id: 'ink',
     label: '墨黑',
-    description: '近黑底、亮灰文字和利落小圆角，压住眩光又保留清晰层级。适合低光环境。',
+    description: '近黑底配亮灰字与小圆角，压住眩光且层级清晰，适合低光环境。',
   },
 ]);
 
@@ -132,7 +132,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     kind: 'enum',
     defaultValue: DEFAULT_THEME_PACKAGE,
     allowed: THEME_PACKAGES,
-    aliases: ['主题包', '视觉主题', '护眼', '纸面', '墨黑'],
+    aliases: ['主题包', '视觉主题', '暖灰', '米白', '墨黑', '护眼', '纸面'],
     description: '整套视觉样式，含浅深两版',
   },
   {

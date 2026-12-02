@@ -568,7 +568,7 @@ export async function reviewShots(options: {
     }
   };
   const before = await page.evaluate(() => document.documentElement.dataset['theme']);
-  // 画布底稿：只导默认的护眼浅色、1280 宽一份，导到 PRODUCT_SHOTS_DIR/画布（不给就放用例输出目录）
+  // 画布底稿：只导默认的暖灰浅色、1280 宽一份，导到 PRODUCT_SHOTS_DIR/画布（不给就放用例输出目录）
   if (canvas) {
     const canvasDir = join(process.env['PRODUCT_SHOTS_DIR'] ?? shotOutputDir(), '画布');
     mkdirSync(canvasDir, { recursive: true });

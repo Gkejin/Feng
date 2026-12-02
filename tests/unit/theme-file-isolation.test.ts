@@ -23,7 +23,7 @@ function blocks(css: string) {
 }
 
 describe('主题文件隔离', () => {
-  it('tokens.css 只留共用基线，并按护眼、纸面、墨黑顺序引入', () => {
+  it('tokens.css 只留共用基线，并按暖灰、米白、墨黑顺序引入', () => {
     const css = readStyle('tokens.css');
     expect(css.match(/^@import .+;$/gm)).toEqual([
       "@import './themes/eye-care.css';",
