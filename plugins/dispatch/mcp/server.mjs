@@ -1,17 +1,20 @@
-/* global process, setTimeout, clearTimeout */
+/* global process, setTimeout, clearTimeout, URL */
 /** M9 MCP stdio 入口：按官方 stdio 传输逐行收发 JSON-RPC，日志只写 stderr。 */
 import { resolve } from 'node:path';
 import { createConnection } from 'node:net';
 import { hostname, userInfo } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
-import { TASK_MCP_PROTOCOL, taskMcpPipeName } from '@feng/contracts';
+import * as contracts from '@feng/contracts';
+
+const { TASK_MCP_PROTOCOL, taskMcpPipeName } = contracts;
 import { createMcpServer } from './core.mjs';
 import { createDirectBridge } from './direct.mjs';
 import { createKnowledgeDirectBridge } from './knowledge-direct.mjs';
 import { createOfflineBridge } from './offline.mjs';
 
 const BASE_TOKEN_HEADER = 'x-assistant-token';
+const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const COMMAND_TIMEOUT_MS = 30000;
 // 交 Gemini 要等它写完（深度研究报告要十几分钟），查知识库可能翻不少文件：各自放宽，其余照旧 30 秒。
 const GEMINI_TIMEOUT_MS = 10 * 60 * 1000;
@@ -144,6 +147,7 @@ async function connectBaseBridge(port, token) {
 export async function connectPipeBridge(
   path = process.env['FENG_MCP_PIPE'] || taskMcpPipeName(`${hostname()}\\${userInfo().username}`),
   onclose = null,
+  token = '',
 ) {
   const socket = createConnection(path);
   await new Promise((resolveReady, rejectReady) => {
@@ -202,7 +206,7 @@ export async function connectPipeBridge(
         rejectCommand(timeoutError(command, timeoutMs));
       }, timeoutMs);
       pending.set(requestId, { resolve: resolveCommand, reject: rejectCommand, timer });
-      socket.write(`${JSON.stringify({ protocol: TASK_MCP_PROTOCOL, id: requestId, command })}\n`);
+      socket.write(`${JSON.stringify({ protocol: TASK_MCP_PROTOCOL, token, id: requestId, command })}\n`);
     });
   }
   return {
@@ -227,14 +231,34 @@ async function main() {
   // 管道用到才连，连不上下次再试：风后开也接得上。风没开时任务中心先直写任务库（direct 桥），
   // 直写不成（库被占、读不出来、改不了）才退回记进待写文件，风下次打开补写；要 .mcp.json 给 FENG_DATA_DIR，
   // 没给就照旧报连不上。
+  const dataDir = process.env['FENG_DATA_DIR'];
   let pipe = null;
   const connectPipe = () => {
     if (pipe === null) {
       let link;
-      const connecting = connectPipeBridge(undefined, () => {
+      const dropped = () => {
         // 风关了管道：只丢掉这一条缓存，下一条命令自己重连。
         if (pipe === link) pipe = null;
-      }).catch((error) => {
+      };
+      const connecting = (async () => {
+        const dir = (dataDir ?? '').trim();
+        if (dir === '') {
+          // 没给数据文件夹就读不到令牌：照旧连本机管道（老外壳那份不验令牌）。
+          return await connectPipeBridge(undefined, dropped);
+        }
+        // 构建产物落后于源码时没有这个助手：照旧连本机管道，由调用方决定退回直写。
+        if (typeof contracts.ensureBasePipeAddress !== 'function') {
+          return await connectPipeBridge(undefined, dropped);
+        }
+        const access = await contracts.ensureBasePipeAddress({
+          dataRoot: dir,
+          repoRoot: REPO_ROOT,
+          env: process.env,
+          timeoutMs: 15_000,
+        });
+        if (access === null) throw new Error('基座连不上，也没能自己拉起来');
+        return await connectPipeBridge(undefined, dropped, access.address.token);
+      })().catch((error) => {
         if (pipe === link) pipe = null;
         throw error;
       });
@@ -267,7 +291,6 @@ async function main() {
     }
     return await failed(lastError);
   }
-  const dataDir = process.env['FENG_DATA_DIR'];
   const canOffline = typeof dataDir === 'string' && dataDir !== '';
   // 直写桥在前、offline 桥在后：风没开也能把改动写进任务库，写不成才记待写。
   const direct = canOffline ? createDirectBridge({ dataDir }) : null;

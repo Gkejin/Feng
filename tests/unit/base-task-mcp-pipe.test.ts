@@ -14,7 +14,7 @@ import {
 
 const serverUrl = new URL('../../plugins/dispatch/mcp/server.mjs', import.meta.url).href;
 const { connectPipeBridge } = (await import(serverUrl)) as unknown as {
-  connectPipeBridge: (path: string) => Promise<{
+  connectPipeBridge: (path: string, onclose?: null, token?: string) => Promise<{
     close: () => Promise<void>;
     sendCommand: (command: Record<string, unknown>) => Promise<unknown>;
   }>;
@@ -137,13 +137,14 @@ describe('基座自己开的任务中心管道', () => {
     const started = await startTaskMcpPipe({
       path,
       platform: 'win32',
+      token: 'test-token',
       manifests,
       emit: channel.emit,
       events: bus,
     });
     expect(started.kind).toBe('started');
     if (started.kind !== 'started') return;
-    const bridge = await connectPipeBridge(path);
+    const bridge = await connectPipeBridge(path, null, 'test-token');
     try {
       const result = await bridge.sendCommand({
         pluginId: 'task-board',
@@ -167,6 +168,7 @@ describe('基座自己开的任务中心管道', () => {
     const options = {
       path,
       platform: 'win32' as const,
+      token: 'test-token',
       manifests,
       emit: channel.emit,
       events: bus,
@@ -199,7 +201,7 @@ describe('基座自己开的任务中心管道', () => {
       const address = await waitForAddress(runtimeAddressPath(join(tmp, '数据甲')), first);
       expect(address.pid).toBe(first.child.pid);
       // 管道在地址文件之前就开好了，地址一出现就能连。
-      const bridge = await connectPipeBridge(pipePath);
+      const bridge = await connectPipeBridge(pipePath, null, address.token);
       try {
         const result = await bridge.sendCommand({
           pluginId: 'task-board',
@@ -223,7 +225,7 @@ describe('基座自己开的任务中心管道', () => {
       expect(await second.exited).toBe(0);
       expect(second.text()).toContain('已有后台在用这个管道');
       // 第一个照旧服务，管道没被抢走。
-      const again = await connectPipeBridge(pipePath);
+      const again = await connectPipeBridge(pipePath, null, address.token);
       try {
         const result = await again.sendCommand({
           pluginId: 'task-board',

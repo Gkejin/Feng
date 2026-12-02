@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { BaseProcess } from './base-standalone-boot';
 import {
   createMcpServer,
   EXECUTOR_TOOL_NAMES,
@@ -468,6 +469,70 @@ describe('搜索笔记、读原文', () => {
     expect(reply.result?.isError).toBe(true);
     expect(reply.result!.content[0]!.text).toContain('还没在风的设置里选资料文件夹');
   });
+});
+
+
+
+/** 没有后台时 MCP 自己拉起基座：令牌对了能连上管道、发出查看清单的命令并拿到回包。 */
+describe('自己拉起基座的任务中心管道', () => {
+  it('临时数据目录里自己拉起基座后连管道发 list 有回包，测完停掉', async () => {
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { ensureBasePipeAddress, taskMcpPipeName } = await import('@feng/contracts');
+    const { createBaseBootDir, spawnStandaloneBase, stopBase } = await import(
+      './base-standalone-boot'
+    );
+    const { connectPipeBridge } = (await import(new URL('../../plugins/dispatch/mcp/server.mjs', import.meta.url).href)) as unknown as {
+      connectPipeBridge: (
+        path: string,
+        onclose: null,
+        token: string,
+      ) => Promise<{
+        close: () => Promise<void>;
+        send: (command: Record<string, unknown>) => Promise<unknown>;
+      }>;
+    };
+
+    const tmp = mkdtempSync(join(tmpdir(), 'feng-mcp-autostart-'));
+    const bootDir = createBaseBootDir();
+    const pipePath = taskMcpPipeName('mcp-autostart-' + Date.now() + '-' + Math.random());
+    let spawned: BaseProcess | null = null;
+    try {
+      const access = await ensureBasePipeAddress({
+        dataRoot: join(tmp, '数据'),
+        env: { ...process.env, FENG_MCP_PIPE: pipePath },
+        timeoutMs: 15_000,
+        launch: ({ dataRoot, env }) => {
+          spawned = spawnStandaloneBase({
+            bootDir,
+            tmp,
+            dataDir: dataRoot,
+            env: { FENG_MCP_PIPE: env['FENG_MCP_PIPE'] ?? pipePath },
+          });
+          return spawned.child;
+        },
+      });
+      expect(access).not.toBeNull();
+      expect(access!.started).toBe(true);
+      const bridge = await connectPipeBridge(pipePath, null, access!.address.token);
+      try {
+        const result = await bridge.send({
+          type: 'plugin:event',
+          pluginId: 'task-board',
+          event: 'task-board/command',
+          payload: { op: 'state' },
+        });
+        expect(result).toMatchObject({ states: { 'task-board/state': { state: { center: {} } } } });
+      } finally {
+        await bridge.close();
+      }
+    } finally {
+      if (spawned !== null) await stopBase(spawned);
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      rmSync(bootDir, { recursive: true, force: true });
+    }
+  }, 120_000);
 });
 
 describe('task_wait 等交回', () => {

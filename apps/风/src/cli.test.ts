@@ -1322,16 +1322,19 @@ function fakeTaskBridge(reply: { ok: boolean; error: string } = { ok: true, erro
 function fakeTaskPipe(
   options: { linked?: boolean; reject?: (command: TaskCommand) => Error } = {},
 ): {
-  connectTaskPipe: (path: string) => Promise<TaskPipeLink>;
+  connectTaskPipe: (path: string, token?: string) => Promise<TaskPipeLink>;
   sent: TaskCommand[];
   paths: string[];
+  tokens: string[];
   closedCount: () => number;
 } {
   const sent: TaskCommand[] = [];
   const paths: string[] = [];
+  const tokens: string[] = [];
   let closed = 0;
-  const connectTaskPipe = (path: string): Promise<TaskPipeLink> => {
+  const connectTaskPipe = (path: string, token = ''): Promise<TaskPipeLink> => {
     paths.push(path);
+    tokens.push(token);
     if (options.linked === false) return Promise.reject(new Error('连不上风的任务中心管道'));
     return Promise.resolve({
       sendCommand(command: unknown): Promise<unknown> {
@@ -1346,7 +1349,7 @@ function fakeTaskPipe(
       },
     });
   };
-  return { connectTaskPipe, sent, paths, closedCount: () => closed };
+  return { connectTaskPipe, sent, paths, tokens, closedCount: () => closed };
 }
 
 /** 这根测试管道的名字编号：一个文件里起过几根，免得重名。 */
@@ -1409,7 +1412,8 @@ describe('命令行挂任务中心', () => {
     options: {
       streamFn: StreamFn;
       taskBridge?: ReturnType<typeof fakeTaskBridge>;
-      connectTaskPipe?: (path: string) => Promise<TaskPipeLink>;
+      connectTaskPipe?: (path: string, token?: string) => Promise<TaskPipeLink>;
+      ensureBase?: (dataRoot: string) => Promise<{ address: { token: string } } | null>;
       openDirectTaskBridge?: (dataDir: string) => Promise<ReturnType<typeof fakeTaskBridge>>;
       env?: Record<string, string>;
       log?: (line: string) => void;
@@ -1426,6 +1430,7 @@ describe('命令行挂任务中心', () => {
         ...(options.connectTaskPipe === undefined
           ? {}
           : { connectTaskPipe: options.connectTaskPipe }),
+        ...(options.ensureBase === undefined ? {} : { ensureBase: options.ensureBase }),
         ...(options.openDirectTaskBridge === undefined
           ? {}
           : { openDirectTaskBridge: options.openDirectTaskBridge }),
@@ -1561,6 +1566,7 @@ describe('命令行挂任务中心', () => {
         streamFn: () => streamOf(replyOf('状态：做完，改好了')),
         env: { FENG_DATA_DIR: 'D:/假数据' },
         connectTaskPipe: pipe.connectTaskPipe,
+        ensureBase: async () => null,
         openDirectTaskBridge: () => {
           directOpened = true;
           return Promise.resolve(direct);
@@ -1589,6 +1595,7 @@ describe('命令行挂任务中心', () => {
         streamFn: () => streamOf(replyOf('状态：没做完，卡在缺权限')),
         env: { FENG_DATA_DIR: 'D:/假数据' },
         connectTaskPipe: pipe.connectTaskPipe,
+        ensureBase: async () => null,
         openDirectTaskBridge: (dataDir) => {
           dirs.push(dataDir);
           return Promise.resolve(direct);
@@ -1599,6 +1606,41 @@ describe('命令行挂任务中心', () => {
     expect(code).toBe(0);
     expect(pipe.sent).toEqual([]);
     expect(dirs).toEqual(['D:/假数据']);
+    expect(direct.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
+  });
+
+  it('连任务中心管道时带上基座地址文件里的令牌', async () => {
+    const pipe = fakeTaskPipe({ linked: true });
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () => streamOf(replyOf('状态：做完，改好了')),
+        env: { FENG_DATA_DIR: 'D:/假数据' },
+        connectTaskPipe: pipe.connectTaskPipe,
+        ensureBase: async () => ({ address: { token: 'from-address-file' } }),
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(pipe.tokens).toEqual(['from-address-file']);
+  });
+
+  it('拉基座超时连不上管道就退回直写任务库', async () => {
+    const pipe = fakeTaskPipe({ linked: false });
+    const direct = fakeTaskBridge();
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () => streamOf(replyOf('状态：没做完，拉基座超时')),
+        env: { FENG_DATA_DIR: 'D:/假数据' },
+        connectTaskPipe: pipe.connectTaskPipe,
+        ensureBase: async () => null,
+        openDirectTaskBridge: () => Promise.resolve(direct),
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(pipe.sent).toEqual([]);
     expect(direct.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
   });
 
@@ -1615,6 +1657,7 @@ describe('命令行挂任务中心', () => {
         streamFn,
         env: { FENG_DATA_DIR: 'D:/假数据' },
         connectTaskPipe: pipe.connectTaskPipe,
+        ensureBase: async () => null,
         log: (line) => lines.push(line),
       },
     );

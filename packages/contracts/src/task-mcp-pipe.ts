@@ -35,6 +35,219 @@ export function isTaskMcpPipeBusyError(error: unknown): boolean {
   return code === 'EADDRINUSE' || code === 'EACCES';
 }
 
+/** 基座写地址文件的目录和文件名，和 apps/base/src/data-dir.ts 一致。 */
+export const BASE_RUNTIME_DIR_NAME = '运行';
+export const BASE_RUNTIME_ADDRESS_FILE_NAME = '基座地址.json';
+
+/** 数据文件夹/运行/基座地址.json：MCP 和命令行照它拿令牌。 */
+export async function baseRuntimeAddressPath(dataRoot: string): Promise<string> {
+  const { join } = await import('node:path');
+  return join(dataRoot, BASE_RUNTIME_DIR_NAME, BASE_RUNTIME_ADDRESS_FILE_NAME);
+}
+
+/** 地址文件里的字段，和基座写下去的那份一致。 */
+export interface BasePipeAddress {
+  readonly port: number;
+  readonly token: string;
+  readonly pid: number;
+  readonly version: string;
+  readonly startedAt: string;
+}
+
+/** 进程还活着没有；EPERM 只说明没权限发信号，也算活着。 */
+export function isBaseProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0 || typeof process === 'undefined') return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error: unknown) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/** 读地址文件；文件不在、写了一半、字段不全都当没有。 */
+export async function readBasePipeAddress(dataRoot: string): Promise<BasePipeAddress | null> {
+  const { readFileSync } = await import('node:fs');
+  const file = await baseRuntimeAddressPath(dataRoot);
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<BasePipeAddress>;
+    if (
+      typeof parsed['port'] !== 'number' ||
+      typeof parsed['token'] !== 'string' ||
+      typeof parsed['pid'] !== 'number' ||
+      typeof parsed['version'] !== 'string' ||
+      typeof parsed['startedAt'] !== 'string'
+    ) {
+      return null;
+    }
+    return {
+      port: parsed['port'],
+      token: parsed['token'],
+      pid: parsed['pid'],
+      version: parsed['version'],
+      startedAt: parsed['startedAt'],
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** 拉起来的基座进程：这几个字段够判断存活和收尾停掉。 */
+export interface SpawnedBaseProcess {
+  readonly pid?: number | undefined;
+  readonly exitCode?: number | null;
+  kill(): unknown;
+  unref?(): unknown;
+}
+
+export interface LaunchBaseOptions {
+  readonly dataRoot: string;
+  readonly pipePath: string | undefined;
+  readonly repoRoot: string;
+  readonly env: Record<string, string>;
+}
+
+export interface BasePipeAccess {
+  readonly address: BasePipeAddress;
+  /** 这一趟自己拉起的基座；地址文件本来就有效时是 null。 */
+  readonly child: SpawnedBaseProcess | null;
+  readonly started: boolean;
+}
+
+export interface EnsureBasePipeOptions {
+  readonly dataRoot: string;
+  readonly repoRoot?: string;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly timeoutMs?: number;
+  readonly launch?: (options: LaunchBaseOptions) => SpawnedBaseProcess | Promise<SpawnedBaseProcess>;
+  readonly now?: () => number;
+  readonly sleep?: (ms: number) => Promise<void>;
+}
+
+/** 开发态直接跑源码：和仓库里起基座的工具一样，用 esbuild 转一遍无扩展名的相对 import。 */
+function baseBootstrapScript(mainTs: string, esbuildDir: string): string {
+  return [
+    "const fs = require('node:fs');",
+    "const path = require('node:path');",
+    "const Module = require('node:module');",
+    'const { transformSync } = require(' + JSON.stringify(esbuildDir) + ');',
+    'const resolveFilename = Module._resolveFilename;',
+    'Module._resolveFilename = function (request, parent, isMain, options) {',
+    '  try {',
+    '    return resolveFilename.call(this, request, parent, isMain, options);',
+    '  } catch (error) {',
+    "    if (!request.startsWith('.') || parent === undefined || typeof parent.filename !== 'string') {",
+    '      throw error;',
+    '    }',
+    '    const base = path.resolve(path.dirname(parent.filename), request);',
+    "    for (const suffix of ['.ts', path.sep + 'index.ts']) {",
+    '      if (fs.existsSync(base + suffix)) {',
+    '        return base + suffix;',
+    '      }',
+    '    }',
+    '    throw error;',
+    '  }',
+    '};',
+    "require.extensions['.ts'] = function (module, filename) {",
+    "  const { code } = transformSync(fs.readFileSync(filename, 'utf8'), {",
+    "    loader: 'ts',",
+    "    format: 'cjs',",
+    "    target: 'node22',",
+    '    sourcefile: filename,',
+    '  });',
+    '  module._compile(code, filename);',
+    '};',
+    'require(' + JSON.stringify(mainTs) + ');',
+    '',
+  ].join('\n');
+}
+
+/** 默认起法：当前 Node 起 apps/base 的入口，--standalone、detached、无窗口、stdio 忽略，不跟着调用方退出。 */
+async function defaultLaunchBase(options: LaunchBaseOptions): Promise<SpawnedBaseProcess> {
+  const { existsSync, mkdtempSync, writeFileSync } = await import('node:fs');
+  const { spawn } = await import('node:child_process');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const mainTs = join(options.repoRoot, 'apps', 'base', 'src', 'main.ts');
+  const esbuildDir = join(options.repoRoot, 'node_modules', 'esbuild');
+  let entry = join(options.repoRoot, 'apps', 'base', 'dist', 'main.js');
+  if (existsSync(mainTs) && existsSync(join(esbuildDir, 'package.json'))) {
+    const bootDir = mkdtempSync(join(tmpdir(), 'feng-base-launch-'));
+    entry = join(bootDir, '启动.cjs');
+    writeFileSync(entry, baseBootstrapScript(mainTs, esbuildDir), 'utf8');
+  }
+  const child = spawn(
+    process.execPath,
+    [
+      entry,
+      '--standalone',
+      '--data-dir',
+      options.dataRoot,
+      '--settings-dir',
+      join(options.dataRoot, '设置'),
+      '--plugin-data-dir',
+      join(options.dataRoot, '插件数据'),
+      '--program-root',
+      options.repoRoot,
+    ],
+    {
+      cwd: options.repoRoot,
+      env: options.env,
+      detached: true,
+      windowsHide: true,
+      stdio: 'ignore',
+    },
+  );
+  child.unref();
+  return child;
+}
+
+/**
+ * 连任务中心管道前先找基座：地址文件里 pid 活着就直接用它的令牌；
+ * 没有或已经死了就自己拉一个 --standalone 基座，最多等 15 秒，等不到就返回 null，由调用方退回直写任务库。
+ */
+export async function ensureBasePipeAddress(
+  options: EnsureBasePipeOptions,
+): Promise<BasePipeAccess | null> {
+  const timeoutMs = options.timeoutMs ?? 15_000;
+  const now = options.now ?? Date.now;
+  const sleep =
+    options.sleep ??
+    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(options.env ?? process.env)) {
+    if (typeof value === 'string') env[key] = value;
+  }
+  env['FENG_DATA_DIR'] = options.dataRoot;
+  const repoRoot = options.repoRoot ?? process.cwd();
+  const existing = await readBasePipeAddress(options.dataRoot);
+  if (existing !== null && isBaseProcessAlive(existing.pid)) {
+    return { address: existing, child: null, started: false };
+  }
+  const launch = options.launch ?? defaultLaunchBase;
+  const child = await launch({
+    dataRoot: options.dataRoot,
+    pipePath: env['FENG_MCP_PIPE'],
+    repoRoot,
+    env,
+  });
+  const deadline = now() + timeoutMs;
+  while (now() < deadline) {
+    if (typeof child.exitCode === 'number') break;
+    const address = await readBasePipeAddress(options.dataRoot);
+    if (address !== null && isBaseProcessAlive(address.pid)) {
+      return { address, child, started: true };
+    }
+    await sleep(Math.min(100, Math.max(0, deadline - now())));
+  }
+  try {
+    child.kill();
+  } catch {
+    // 拉不起来就别留一个半死的进程占着管道。
+  }
+  return null;
+}
+
 /** 管道这一头用得上的最小接口：net.Socket 设成 utf8 编码后直接传进来。 */
 export interface TaskMcpPipeSocket {
   readonly destroyed: boolean;
@@ -68,6 +281,7 @@ function writeLine(socket: TaskMcpPipeSocket, message: Record<string, unknown>):
 export function serveTaskMcpConnection(
   socket: TaskMcpPipeSocket,
   handlers: TaskMcpPipeHandlers,
+  expectedToken?: string,
 ): void {
   const encoder = new TextEncoder();
   let buffer = '';
@@ -94,6 +308,12 @@ export function serveTaskMcpConnection(
         }
         const record = isRecord(request) ? request : {};
         const id = typeof record['id'] === 'string' ? record['id'] : '';
+        // 令牌不对当场回「令牌不对」并断开，后面的命令一条都不执行。
+        if (expectedToken !== undefined && record['token'] !== expectedToken) {
+          writeLine(socket, { id, ok: false, error: '令牌不对' });
+          socket.destroy();
+          return;
+        }
         const command = record['command'];
         const knowledge = isTaskMcpKnowledgeCommand(command) ? command : null;
         const gemini = isTaskMcpGeminiCommand(command) ? command : null;

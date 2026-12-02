@@ -13,7 +13,9 @@ import {
   type PluginManifest,
 } from '@feng/contracts';
 import { executePluginCommand } from './command-handler';
+import { resolveDataDirs, runtimeAddressPath } from './data-dir';
 import { log } from './log';
+import { readRuntimeAddress } from './single-instance';
 
 /** 攒最近几条状态事件：和外壳那份一样，回包时连同状态一起交给 MCP。 */
 const RECENT_STATE_LIMIT = 20;
@@ -38,6 +40,8 @@ export interface BaseTaskMcpPipeOptions {
   readonly plugins?: (() => readonly PluginClientEntry[]) | undefined;
   readonly path?: string | undefined;
   readonly platform?: NodeJS.Platform | undefined;
+  /** 管道请求的令牌；不给就从数据文件夹的运行时地址文件读（基座入口照地址写令牌）。 */
+  readonly token?: string | undefined;
 }
 
 /** 管道名默认和外壳算的是同一个（主机 + 用户名），给了 FENG_MCP_PIPE 就用它。 */
@@ -80,6 +84,16 @@ export async function startTaskMcpPipe(
     for (const stop of stopStates.splice(0)) stop();
   };
 
+  /** 地址文件比管道晚写一点：每条连接来时再读，拿到的就是这趟基座的令牌。 */
+  const expectedToken = (): string | undefined => {
+    if (options.token !== undefined) return options.token;
+    try {
+      return readRuntimeAddress(runtimeAddressPath(resolveDataDirs(process.argv).root))?.token;
+    } catch {
+      return undefined;
+    }
+  };
+
   let sequence = 0;
   /** 发一条插件命令，等插件把状态回出来：回包形状和外壳那条通道一样。 */
   const sendCommand = (command: unknown): Promise<unknown> => {
@@ -112,7 +126,7 @@ export async function startTaskMcpPipe(
   const server: Server = createServer((socket) => {
     sockets.add(socket);
     socket.setEncoding('utf8');
-    serveTaskMcpConnection(socket, { sendCommand });
+    serveTaskMcpConnection(socket, { sendCommand }, expectedToken());
     socket.on('close', () => sockets.delete(socket));
   });
   try {
