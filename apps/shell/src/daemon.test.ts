@@ -27,6 +27,7 @@ import {
   retireRunningBase,
   RETRY_MAX_MS,
   SOURCE_CLIENT_ENV_KEY,
+  type SpawnBase,
   startBase,
   startSupervisedBase,
   stopChild,
@@ -225,7 +226,7 @@ describe('buildStandaloneBaseSpawnPlan', () => {
   it('spawn 用的就是计划里的命令和参数', () => {
     const result = buildStandaloneBaseSpawnPlan('/repo/apps/shell/dist', DATA_DIRS);
     const child = { unref: () => undefined } as ChildProcess;
-    const fakeSpawn = vi.fn((_file: string, _args: readonly string[], _options: unknown) => child);
+    const fakeSpawn = vi.fn<SpawnBase>(() => child);
     fakeSpawn(result.file, result.args, result.options);
     expect(fakeSpawn).toHaveBeenCalledWith(result.file, result.args, result.options);
   });

@@ -1045,9 +1045,7 @@ function onShellEvent(event: PluginEvent): void {
     const state = { ...event.state, schedules: latestSchedules };
     latestDispatchState = state;
     syncDispatchQuota(state);
-    (debugState.dispatchStates as Record<string, unknown>[]).push(
-      state as unknown as Record<string, unknown>,
-    );
+    (debugState.dispatchStates as Record<string, unknown>[]).push(state);
     sendToWindow(HOST_DISPATCH_STATE_CHANNEL, state);
   }
   if (event.type === SCHEDULE_STATE_EVENT) {

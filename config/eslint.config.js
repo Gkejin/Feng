@@ -51,6 +51,10 @@ export default tseslint.config(
       globals: { ...globals.node, ...globals.browser },
     },
     rules: {
+      // tsconfig 开了 noPropertyAccessFromIndexSignature，索引签名只能下标访问；
+      // eslint 自带的 dot-notation 不认这个选项，ts 文件改用 TS 版并放行索引签名。
+      'dot-notation': 'off',
+      '@typescript-eslint/dot-notation': ['error', { allowIndexSignaturePropertyAccess: true }],
       '@typescript-eslint/consistent-type-imports': 'error',
       '@typescript-eslint/no-floating-promises': 'error',
       '@typescript-eslint/no-misused-promises': 'error',

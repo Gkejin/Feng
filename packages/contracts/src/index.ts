@@ -10,7 +10,7 @@ export {
 export type { BaseRuntimeAddress } from './base-runtime.js';
 import {
   parseScheduleEvent,
-  SCHEDULE_COMMAND_EVENT,
+  type SCHEDULE_COMMAND_EVENT,
   SCHEDULE_NOTICE_EVENT,
   SCHEDULE_STATE_EVENT,
   type ScheduleNoticeEvent,
