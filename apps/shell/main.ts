@@ -23,6 +23,7 @@ import {
   APPROVAL_DECISION_EVENT,
   APPROVAL_NOTICE_EVENT,
   APPROVAL_STATE_EVENT,
+  CANVAS_COMMAND_EVENT,
   GEMINI_BRIDGE_COMMAND_EVENT,
   GROUPS_COMMAND_EVENT,
   GROUPS_PREVIEW_EVENT,
@@ -269,6 +270,7 @@ const HOST_RENDER_RUN_COMMAND_CHANNEL = 'host:render-run-command';
 const HOST_APPROVAL_COMMAND_CHANNEL = 'host:approval-command';
 const HOST_SESSION_CLEANUP_COMMAND_CHANNEL = 'host:session-cleanup-command';
 const HOST_GEMINI_BRIDGE_COMMAND_CHANNEL = 'host:gemini-bridge-command';
+const HOST_CANVAS_COMMAND_CHANNEL = 'host:canvas-command';
 const HOST_HEALTH_COMMAND_CHANNEL = 'host:health-command';
 const HOST_TASK_BOARD_COMMAND_CHANNEL = 'host:task-board-command';
 const HOST_UI_FRAME_COMMAND_CHANNEL = 'host:ui-frame-command';
@@ -1381,6 +1383,35 @@ ipcMain.handle(HOST_GEMINI_BRIDGE_COMMAND_CHANNEL, async (event, payload: unknow
   }
   try {
     return await sendM7PluginCommand('gemini-bridge', GEMINI_BRIDGE_COMMAND_EVENT, {
+      ...payload,
+      op,
+    });
+  } catch (error: unknown) {
+    throw toCommandError(error);
+  }
+});
+
+/** 画布界面能发的命令：列画布、新建、打开、保存，别的 op 一律不发。 */
+const CANVAS_COMMAND_OPS = ['canvas.list', 'canvas.create', 'canvas.load', 'canvas.save'] as const;
+
+function isCanvasCommandOp(value: unknown): value is string {
+  return typeof value === 'string' && (CANVAS_COMMAND_OPS as readonly string[]).includes(value);
+}
+
+// 画布：界面发命令，插件后端收 canvas/command，回执经 canvas/state 事件按 requestId 认领。
+ipcMain.handle(HOST_CANVAS_COMMAND_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload)) {
+    throw new Error('画布命令格式不对');
+  }
+  const op = payload['op'];
+  if (!isCanvasCommandOp(op)) {
+    throw new Error('画布命令不在白名单里');
+  }
+  try {
+    return await sendM7PluginCommand('canvas', CANVAS_COMMAND_EVENT, {
       ...payload,
       op,
     });

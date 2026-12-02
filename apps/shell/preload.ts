@@ -175,6 +175,7 @@ const RENDERER_EVENT_OWNERS: Readonly<Record<string, string>> = {
   'ui-frame/templates': 'ui-frame',
   'ui-frame/overall-status': 'ui-frame',
   'gemini-bridge/state': 'gemini-bridge',
+  'canvas/state': 'canvas',
   'knowledge/state': 'knowledge',
 };
 
@@ -457,6 +458,14 @@ contextBridge.exposeInMainWorld('fengApp', {
       throw new Error('Gemini 桥接命令格式不合法');
     }
     return ipcRenderer.invoke('host:gemini-bridge-command', payload) as Promise<
+      readonly PluginClientEntry[]
+    >;
+  },
+  canvasCommand: (payload: Record<string, unknown>): Promise<readonly PluginClientEntry[]> => {
+    if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+      throw new Error('画布命令格式不合法');
+    }
+    return ipcRenderer.invoke('host:canvas-command', payload) as Promise<
       readonly PluginClientEntry[]
     >;
   },

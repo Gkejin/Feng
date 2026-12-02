@@ -19,6 +19,7 @@ export const PLUGIN_EVENT_OWNERS: Readonly<Record<string, string>> = {
   'ui-frame/templates': 'ui-frame',
   'ui-frame/overall-status': 'ui-frame',
   'gemini-bridge/state': 'gemini-bridge',
+  'canvas/state': 'canvas',
   'knowledge/state': 'knowledge',
 };
 
@@ -55,6 +56,8 @@ export const BASE_PLUGIN_EVENT_OWNERS: Readonly<Record<string, readonly string[]
   'butler/state': ['butler'],
   // 任务中心 MCP 的 Gemini 命令由外壳转给插件，回执状态经基座广播给外壳认领。
   'gemini-bridge/state': ['gemini-bridge'],
+  // 画布命令由界面经外壳转给 canvas 插件，回执状态经基座广播给外壳认领。
+  'canvas/state': ['canvas'],
   // 任务中心 MCP 的资料库命令由外壳转给 knowledge 插件，回执状态经基座广播给外壳认领。
   'knowledge/state': ['knowledge'],
   // 模型服务命令由外壳转给 model-services 插件，回执状态经基座广播给外壳认领。

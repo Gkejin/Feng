@@ -24,12 +24,14 @@ function harness(
     Promise.resolve(payload),
   );
   const geminiBridgeCommand = vi.fn((payload: Record<string, unknown>) => Promise.resolve(payload));
+  const canvasCommand = vi.fn((payload: Record<string, unknown>) => Promise.resolve(payload));
   const bridge: HostBridge = {
     groupsCommand,
     approvalCommand,
     renderRunCommand,
     sessionCleanupCommand,
     geminiBridgeCommand,
+    canvasCommand,
     healthCommand: vi.fn((payload: Record<string, unknown>) => Promise.resolve(payload)),
     taskBoardCommand: vi.fn((payload: Record<string, unknown>) => Promise.resolve(payload)),
     uiFrameCommand: vi.fn((payload: Record<string, unknown>) => Promise.resolve(payload)),
@@ -62,6 +64,7 @@ function harness(
     approvalCommand,
     renderRunCommand,
     geminiBridgeCommand,
+    canvasCommand,
     log,
     fetchJson,
     status: (id: string) => runtime.store.getState().status[id],

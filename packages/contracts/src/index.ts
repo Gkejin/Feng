@@ -432,6 +432,10 @@ export const BUTLER_STATE_EVENT = 'butler/state';
 export const GEMINI_BRIDGE_COMMAND_EVENT = 'gemini-bridge/command';
 export const GEMINI_BRIDGE_STATE_EVENT = 'gemini-bridge/state';
 
+/** 画布命令与回执状态：外壳把界面的画布命令经基座转给 canvas 插件，回执按 requestId 认领。 */
+export const CANVAS_COMMAND_EVENT = 'canvas/command';
+export const CANVAS_STATE_EVENT = 'canvas/state';
+
 /** 任务中心 MCP 的资料库命令与回执状态：外壳经基座转给 knowledge 插件。 */
 export const KNOWLEDGE_COMMAND_EVENT = 'knowledge/command';
 export const KNOWLEDGE_STATE_EVENT = 'knowledge/state';
@@ -463,6 +467,7 @@ export const UI_FRAME_OVERALL_STATUS_EVENT = 'ui-frame/overall-status';
 /** 形状由发出的插件定、基座只核类型和来源就原样转的几类事件。 */
 export const PASS_THROUGH_EVENT_NAMES: readonly string[] = [
   BUTLER_STATE_EVENT,
+  CANVAS_STATE_EVENT,
   GEMINI_BRIDGE_STATE_EVENT,
   KNOWLEDGE_STATE_EVENT,
   MODEL_SERVICES_STATE_EVENT,
@@ -473,6 +478,7 @@ export const PASS_THROUGH_EVENT_NAMES: readonly string[] = [
 export interface PassThroughEvent {
   readonly type:
     | typeof BUTLER_STATE_EVENT
+    | typeof CANVAS_STATE_EVENT
     | typeof GEMINI_BRIDGE_STATE_EVENT
     | typeof KNOWLEDGE_STATE_EVENT
     | typeof MODEL_SERVICES_STATE_EVENT
@@ -496,6 +502,7 @@ export type PluginEventCommandName =
   | typeof RENDER_RUN_COMMAND_EVENT
   | typeof BUTLER_COMMAND_EVENT
   | typeof GEMINI_BRIDGE_COMMAND_EVENT
+  | typeof CANVAS_COMMAND_EVENT
   | typeof KNOWLEDGE_COMMAND_EVENT
   | typeof MODEL_SERVICES_COMMAND_EVENT
   | typeof APPROVAL_COMMAND_EVENT

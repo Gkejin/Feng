@@ -186,6 +186,8 @@ declare global {
       taskBoardCommand(payload: Record<string, unknown>): Promise<unknown>;
       /** 提示词模板的增删改查和用一次、要一份总体状态；结果经 ui-frame 的事件回。 */
       uiFrameCommand(payload: Record<string, unknown>): Promise<unknown>;
+      /** 画布：列出、新建、打开、保存画布；结果经 canvas/state 事件按 requestId 回。 */
+      canvasCommand(payload: Record<string, unknown>): Promise<unknown>;
       /** 开机启动：读状态或开关；开发版、测试环境回不可用和原因。 */
       loginItemCommand(
         payload: { readonly op: 'state' } | { readonly op: 'set'; readonly openAtLogin: boolean },
