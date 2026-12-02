@@ -275,20 +275,24 @@ export async function launchApp(
   // 开始菜单目录也指向临时目录：e2e 不在真实开始菜单里建快捷方式（测试专用开关）。
   const startMenuDir = mkdtempSync(join(tmpdir(), 'pa-e2e-startmenu-'));
   trackTempStartMenuDir(startMenuDir);
+  // 外层会话里的 FENG_DATA_DIR、FENG_MCP_PIPE 不带下去：风会话里跑 e2e 时它们指向用户真数据文件夹
+  // 和真管道，继承了就会把地址文件写进真数据文件夹、抢掉那个文件夹的任务中心管道。
+  // 下面按这条用例自己的临时目录和临时管道重设，用例显式给的 env 再覆盖。
+  const inheritedKeysNotPassed = new Set(['FENG_DATA_DIR', 'FENG_MCP_PIPE']);
   const launchEnv: Record<string, string> = Object.fromEntries(
     Object.entries(process.env).filter(
-      (entry): entry is [string, string] => entry[1] !== undefined,
+      (entry): entry is [string, string] =>
+        entry[1] !== undefined && !inheritedKeysNotPassed.has(entry[0]),
     ),
   );
   // 任务中心管道每次起应用一个新名字：不和用户正开着的风、也不和别的用例抢同一个管道。
   launchEnv['FENG_MCP_PIPE'] =
     `\\\\.\\pipe\\feng-e2e-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   if (dataDir !== undefined) {
+    // 数据文件夹显式指向这条用例的临时目录，不看外层继承来的那个。
     launchEnv['FENG_DATA_DIR'] = dataDir;
-  } else {
-    // 不覆盖：让 shell 按真实开发态布局把运行数据落在仓库根目录，不继承外层覆盖变量。
-    delete launchEnv['FENG_DATA_DIR'];
   }
+  // 没给临时目录时不设 FENG_DATA_DIR：让 shell 按真实开发态布局把运行数据落在仓库根目录。
   if (options.env !== undefined) {
     Object.assign(launchEnv, options.env);
   }

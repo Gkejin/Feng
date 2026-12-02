@@ -185,6 +185,14 @@ export function getPowerShellConfig(): ShellConfig {
   return { shell, args: [...POWERSHELL_ARGS] };
 }
 
+/**
+ * 交给 bash 工具起的子命令的环境变量。
+ *
+ * 风自己的 FENG_DATA_DIR、FENG_MCP_PIPE 一律不带下去：会话里跑的测试、脚本继承了它俩，
+ * 就会连上用户真数据文件夹的任务中心管道，甚至照 FENG_DATA_DIR（它优先于 --data-dir）把
+ * 地址文件写进真数据文件夹、占住那个管道（2026-12-03 查出来的）。风命令行自己照旧用这两个变量，
+ * 这里只改交给子命令的那一份。
+ */
 export function getShellEnv(): NodeJS.ProcessEnv {
   const binDir = getBinDir();
   const pathKey = Object.keys(process.env).find((key) => key.toLowerCase() === 'path') ?? 'PATH';
@@ -195,10 +203,14 @@ export function getShellEnv(): NodeJS.ProcessEnv {
     ? currentPath
     : [binDir, currentPath].filter(Boolean).join(delimiter);
 
-  return {
+  const env: NodeJS.ProcessEnv = {
     ...process.env,
     [pathKey]: updatedPath,
   };
+  // 删键而不是置空：子命令拿到的是「没设过」，不会当成空路径去算数据文件夹。
+  delete env['FENG_DATA_DIR'];
+  delete env['FENG_MCP_PIPE'];
+  return env;
 }
 
 /**
