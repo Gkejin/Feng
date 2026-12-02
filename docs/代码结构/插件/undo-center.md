@@ -1,0 +1,55 @@
+# undo-center
+
+<!-- 本页由 scripts/gen-code-docs.mjs 从代码生成，别手改；改了代码跑 pnpm docs:gen。 -->
+
+位置：`plugins/undo-center`（包名 `@feng/plugin-undo-center`）
+
+撤回中心
+
+## 插件清单
+
+| 项 | 值 |
+| --- | --- |
+| 名称 | 撤回中心 |
+| 后端入口 | 无 |
+| 前端入口 | `client/index.mjs` |
+| 提供的服务 | 无 |
+| 要用的服务 | 无 |
+| 权限 | 无 |
+| 插槽 | 无 |
+| 派活命令 | 无 |
+
+## 文件
+
+### `client/index.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `default` | 转出 | 从 ./ui/index.ts |
+
+### `client/ui/index.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `default` | 默认导出 | 撤回中心：工作副本的改动、恢复点和记忆撤回都在一个对话框里，两个撤回引擎留在各自的插件，只经命令调。 |
+
+### `client/ui/undo-copy.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `undoStateLabel(item, expired)` | 函数 | 撤回中心每一条写入记录的状态说明。普通写入一离开「可撤」状态 undoable 就是 false：先按状态说清是合并了、撤过了还是失效了，都不是才笼统写「不可撤回」。2026-11-30 查到先看 undoable 时，合并、撤过的条目全写成了「不可撤回」。 |
+| `checkpointStateLabel(item, expired)` | 函数 | 检查点的状态说明：回到这个点会连同它之后的步骤一起撤。 |
+
+### `client/ui/UndoCenter.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `UndoCenter()` | 函数 |  |
+
+### `client/ui/UndoCenterDialog.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `openUndoCenter()` | 函数 |  |
+| `closeUndoCenter()` | 函数 | 卸下插件时收回对话框，免得下次装上还开着。 |
+| `UndoCenterDialog()` | 函数 | 撤回中心对话框：外壳原来在 App 里画的那层挪到插件自己的 app.overlay 贡献里。 |

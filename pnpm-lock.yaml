@@ -681,6 +681,12 @@ importers:
         specifier: workspace:*
         version: link:../../packages/contracts
 
+  plugins/undo-center:
+    dependencies:
+      '@feng/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+
   plugins/worktrees: {}
 
   vendor/cordis/cordis:

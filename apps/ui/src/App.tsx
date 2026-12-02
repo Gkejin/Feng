@@ -33,7 +33,6 @@ import { RecoveryBanner } from './components/recovery/RecoveryBanner';
 import { NoticeBar } from './components/status/NoticeBar';
 import { useQuickAskShortcut } from './components/quick-ask/useQuickAskShortcut';
 import { toRecoveryView } from './components/recovery/recovery-state';
-import { UndoCenter } from './components/status/UndoCenter';
 import { ScheduleCenter } from './components/schedule/ScheduleCenter';
 import {
   applyThemeOverrides,
@@ -116,7 +115,6 @@ export function App() {
     hash: '',
     focus: null,
   });
-  const [undoOpen, setUndoOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   // 插件整页工作区（画布这类）开着哪一页：存贡献的 key，空串是都没开。
   const [pageKey, setPageKey] = useState('');
@@ -478,12 +476,6 @@ export function App() {
         run: () => openMemory(),
       },
       {
-        id: 'shell.openUndoCenter',
-        label: '打开撤回中心',
-        keywords: ['撤回', '撤销', '恢复', '归档', '记忆'],
-        run: () => setUndoOpen(true),
-      },
-      {
         id: 'shell.openSchedules',
         label: '打开定时任务',
         keywords: ['定时', '计划', '每天', '每周', '自动派活', 'cron'],
@@ -585,8 +577,7 @@ export function App() {
       if (event.key === 'Escape' && memoryOpen) {
         closeMemory();
       }
-      if (event.key === 'Escape' && (undoOpen || scheduleOpen)) {
-        setUndoOpen(false);
+      if (event.key === 'Escape' && scheduleOpen) {
         setScheduleOpen(false);
       }
     };
@@ -595,7 +586,6 @@ export function App() {
   }, [
     drawerOpen,
     memoryOpen,
-    undoOpen,
     scheduleOpen,
     paletteOpen,
     settingsOpen,
@@ -796,14 +786,6 @@ export function App() {
           onBack={closeMemory}
         />
       ) : null}
-      <Dialog.Root open={undoOpen} onOpenChange={setUndoOpen}>
-        <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content className="dialog dialog-wide" aria-describedby={undefined}>
-          <Dialog.Title className="dialog-title">撤回中心</Dialog.Title>
-          <DialogCloseX />
-          <UndoCenter />
-        </Dialog.Content>
-      </Dialog.Root>
       <Dialog.Root open={scheduleOpen} onOpenChange={setScheduleOpen}>
         <Dialog.Overlay className="dialog-overlay" />
         <Dialog.Content className="dialog dialog-wide" aria-describedby={undefined}>

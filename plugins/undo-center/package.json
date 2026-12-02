@@ -1,0 +1,19 @@
+{
+  "name": "@feng/plugin-undo-center",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "fengApp": {
+    "id": "undo-center",
+    "title": "撤回中心",
+    "client": "client/index.mjs",
+    "provides": [],
+    "requires": [],
+    "slots": [],
+    "permissions": []
+  },
+  "dependencies": {
+    "@feng/contracts": "workspace:*"
+  }
+}

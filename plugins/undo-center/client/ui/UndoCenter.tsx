@@ -8,7 +8,16 @@ import {
   type WorktreeUndoItem,
   type WorktreeUndoPreview,
 } from '@feng/contracts';
-import { EMPTY_WORKSPACE_STORE, useService, useStore, WORKSPACE } from '../../host';
+import {
+  EMPTY_WORKSPACE_STORE,
+  groupsCommand,
+  memoryCommand,
+  onPluginEvent,
+  useService,
+  useStore,
+  WORKSPACE,
+  worktreesCommand,
+} from '@host';
 import { checkpointStateLabel, undoStateLabel } from './undo-copy';
 import './undo-center.css';
 
@@ -49,12 +58,12 @@ export function UndoCenter() {
     setError('');
     setRefreshing(true);
     try {
-      await window.fengApp.memoryCommand({ op: 'undoHistory' });
+      await memoryCommand({ op: 'undoHistory' });
     } catch {
       setError('记忆撤回清单没读到，请稍后重试');
     }
     try {
-      await window.fengApp.worktreesCommand({ op: 'undoHistory' });
+      await worktreesCommand({ op: 'undoHistory' });
     } catch {
       setError('工作副本的撤回清单没读到，请稍后重试');
     }
@@ -63,7 +72,7 @@ export function UndoCenter() {
   }, []);
 
   useEffect(() => {
-    const off = window.fengApp.onPluginEvent((event) => {
+    const off = onPluginEvent((event) => {
       const parsedMemory = parseMemoryStateEvent(event);
       if (parsedMemory?.state.undoHistory !== undefined) {
         setMemory(parsedMemory.state.undoHistory);
@@ -96,7 +105,7 @@ export function UndoCenter() {
     setBusy(item.blockId);
     setError('');
     try {
-      await window.fengApp.memoryCommand({
+      await memoryCommand({
         op: 'undo',
         blockId: item.blockId,
         expectedVersion: item.version,
@@ -116,7 +125,7 @@ export function UndoCenter() {
     setError('');
     setNotice('');
     try {
-      await window.fengApp.worktreesCommand({ op: 'undoWrite', id: item.id });
+      await worktreesCommand({ op: 'undoWrite', id: item.id });
       setNotice('撤销请求已送出；危险档要等任务清单批准后才真正执行');
       await refresh();
     } catch {
@@ -132,7 +141,7 @@ export function UndoCenter() {
     setNotice('');
     setUndoPreview(null);
     try {
-      await window.fengApp.worktreesCommand({ op: 'previewUndoCheckpoint', id: item.id });
+      await worktreesCommand({ op: 'previewUndoCheckpoint', id: item.id });
     } catch {
       setError('恢复点预览没读到，请重试');
     } finally {
@@ -145,7 +154,7 @@ export function UndoCenter() {
     setError('');
     setNotice('');
     try {
-      await window.fengApp.worktreesCommand({
+      await worktreesCommand({
         op: 'undoCheckpoint',
         id: preview.checkpointId,
         expectedCurrentTree: preview.expectedCurrentTree,
@@ -164,7 +173,7 @@ export function UndoCenter() {
     setBusy(sessionId);
     setError('');
     try {
-      await window.fengApp.groupsCommand({ op: 'restoreSession', sessionId });
+      await groupsCommand({ op: 'restoreSession', sessionId });
       setError(`已恢复「${title}」`);
     } catch {
       setError(`「${title}」没恢复成，请重试`);

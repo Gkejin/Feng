@@ -35,6 +35,7 @@ function LineCount({ item }: { item: WorktreeUndoItem }) {
 export function ChangesSection() {
   const runtime = useRuntime();
   const [items, setItems] = useState<readonly WorktreeUndoItem[]>([]);
+  const [notice, setNotice] = useState('');
 
   useEffect(() => {
     const off = window.fengApp.onPluginEvent((event) => {
@@ -47,13 +48,17 @@ export function ChangesSection() {
   }, []);
 
   const changes = visibleChanges(items);
-  const open = () => runtime.runCommand('shell.openUndoCenter');
+  // 撤回中心是能单独关的插件：关着时命令没人接，右栏只说一句，不报错也不弹窗。
+  const open = () => {
+    setNotice(runtime.runCommand('undo-center.open') ? '' : '撤回中心关着');
+  };
   return (
     <section className="side-group" aria-label="改动文件" data-kind="side-changes">
       <h3 className="side-head">
         <span>改动文件</span>
         {changes.length > 0 && <span>{changes.length}</span>}
       </h3>
+      {notice !== '' ? <p className="side-empty">{notice}</p> : null}
       {changes.length === 0 ? (
         <p className="side-empty">这次会话还没有改动文件</p>
       ) : (

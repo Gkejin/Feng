@@ -308,3 +308,33 @@ export function exportSession(sessionId: string): Promise<SessionExportResult> {
       );
   });
 }
+
+/** 撤回中心要用工作副本、记忆两边的撤回引擎，对话组的恢复也走命令：两个引擎留在各自插件，只经这几条调。 */
+export function worktreesCommand(payload: Record<string, unknown>): Promise<unknown> {
+  const api = window as unknown as {
+    fengApp: { worktreesCommand(payload: Record<string, unknown>): Promise<unknown> };
+  };
+  return api.fengApp.worktreesCommand(payload);
+}
+
+export function memoryCommand(payload: Record<string, unknown>): Promise<unknown> {
+  const api = window as unknown as {
+    fengApp: { memoryCommand(payload: Record<string, unknown>): Promise<unknown> };
+  };
+  return api.fengApp.memoryCommand(payload);
+}
+
+export function groupsCommand(payload: Record<string, unknown>): Promise<unknown> {
+  const api = window as unknown as {
+    fengApp: { groupsCommand(payload: Record<string, unknown>): Promise<unknown> };
+  };
+  return api.fengApp.groupsCommand(payload);
+}
+
+/** 撤回中心同时听工作副本和记忆两边的状态：一个插件只跟一个后端，这里给一条不按后端编号过滤的监听。 */
+export function onPluginEvent(listener: (event: Record<string, unknown>) => void): () => void {
+  const api = window as unknown as {
+    fengApp: { onPluginEvent(callback: (event: Record<string, unknown>) => void): () => void };
+  };
+  return api.fengApp.onPluginEvent(listener);
+}

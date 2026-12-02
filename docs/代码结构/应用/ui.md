@@ -192,7 +192,7 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `MemoryHomeChoiceDialog({…})` | 函数 | 第一次打开「我的」是空的、规则路径也没设过：问用户怎么接上记忆。选自己已有的记忆文件夹，或在「我的」建一份空白的；关掉就下次打开再问。 |
+| `MemoryHomeChoiceDialog({…})` | 函数 | 第一次打开不再拦着先选记忆：「我的」是空的、规则路径也没设过时，后台直接新建一份空白的，再在中栏顶上出一张可关的小卡，说清记在哪、以前用过别的记忆文件夹也能换。关掉记在本机，不再出现。依据：项目/风/调研/界面参考/首次打开.md「定下的做法」第 4 条。 |
 
 ### `src/components/memory/MemoryPage.tsx`
 
@@ -323,6 +323,12 @@
 | `usePreview(selector)` | 函数 |  |
 | `previewState()` | 函数 |  |
 | `resetPreview()` | 函数 |  |
+
+### `src/components/quick-ask/useQuickAskShortcut.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `useQuickAskShortcut()` | 函数 | 随手问快捷键：按下时聚焦对话输入框；注册失败（被别的软件占了）时给出提示文字。界面晚于外壳注册加载，所以先主动取一次结果，再听后续推送。 |
 
 ### `src/components/reading/reading.ts`
 
@@ -480,6 +486,23 @@
 | `keyStateText(key)` | 函数 |  |
 | `ModelServices()` | 函数 |  |
 
+### `src/components/settings/plugin-deps.ts`
+
+插件之间的硬依赖：关一个插件前算出哪些会跟着停，开一个前算出要先开哪些。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `PluginDepEntry` | 接口 | 插件之间的硬依赖：关一个插件前算出哪些会跟着停，开一个前算出要先开哪些。 |
+| `pluginsStoppedBy(catalog, disabled, pluginId)` | 函数 | 关掉 pluginId 后会跟着停的插件：现在开着、直接或隔几层靠它的。 |
+| `pluginsNeededBy(catalog, disabled, pluginId)` | 函数 | 打开 pluginId 前要先打开的插件：它直接或隔几层靠着、现在关着的。 |
+| `joinTitles(entries)` | 函数 | 「派活」「群聊」这样串起来；三个以上只写前两个加个数，免得一行写不下。 |
+
+### `src/components/settings/PluginSwitches.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `PluginSwitches({…})` | 函数 | 设置「插件」里的开关列表。规格见记忆仓库 项目/风/调研/界面参考/设置插件开关.md「定下的做法」：没有连带的直接翻面；关一个而开着的插件里有靠它的、或开一个而它靠的关着，先在这一行下面说清连带哪些，点「一起关掉 N 个」「一起打开 N 个」才改。 |
+
 ### `src/components/settings/settings-changes.ts`
 
 | 导出 | 种类 | 说明 |
@@ -585,6 +608,35 @@
 | `Regions({…})` | 函数 |  |
 | `StatusBar({…})` | 函数 |  |
 
+### `src/components/side-panel/ChangesSection.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `CHANGES_SHOWN` | 常量 | 右栏只列最近几条，全部的在撤回中心里看。 |
+| `visibleChanges(items)` | 函数 | 还能撤回的改动，新的在前；已合并、已撤销、失效的和标明不可撤回的不算「这次的改动」。 |
+| `ChangesSection()` | 函数 | 右栏第四组「改动文件」：成员在工作副本里写下、现在还能撤回的文件，每行写对象和增删行数。点一行打开撤回中心看前后对比、决定撤不撤；这里只看不撤，撤回要过审批，不在 272px 里做。主会话直接改的文件不经工作副本，没有记录，先不列。规格见记忆仓库 项目/风/调研/界面参考/右侧面板.md「定下的做法」。 |
+
+### `src/components/side-panel/ContextSection.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `ContextSection()` | 函数 | 右栏第二组「对话容量」：每个成员一张用量卡，和状态栏「用量」浮层是同一个组件、同一份数据。规格见记忆仓库 项目/风/调研/界面参考/右侧面板.md「定下的做法」。 |
+
+### `src/components/side-panel/EnvSection.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `shortPath(cwd)` | 函数 | 工作目录太长时只留最后两层，完整路径放进悬停提示：右栏 272px 放不下整条路径。 |
+| `EnvSection()` | 函数 | 右栏第一组「环境」：每个在回话的成员一块，写它在哪个目录干活、用的哪个模型、权限是什么档。数据来自群后端转进 groups/state 的 env（acp-driver 的 session/env）。规格见记忆仓库 项目/风/调研/界面参考/右侧面板.md「定下的做法」。 |
+
+### `src/components/side-panel/SchedulesLine.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `NextSchedule` | 接口 |  |
+| `nextSchedule(schedules)` | 函数 | 没暂停、算得出下一次的条目里最先到点的那条；一条都没有返回 null。 |
+| `SchedulesLine()` | 函数 | 右栏第五组「后台任务」的末行：定时任务下一次什么时候跑、跑什么；点开定时任务中心。没有在用的定时任务就不占位置：这一行只回答「接下来会自动发生什么」。规格见记忆仓库 项目/风/调研/界面参考/右侧面板.md「定下的做法」。 |
+
 ### `src/components/status/command-failure.ts`
 
 | 导出 | 种类 | 说明 |
@@ -658,19 +710,6 @@
 | --- | --- | --- |
 | `NoticeBarProps` | 接口 | 窗口内共用提示条：状态、失败、重试和关闭都只在这一处定义。 |
 | `NoticeBar({…})` | 函数 |  |
-
-### `src/components/status/undo-copy.ts`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `undoStateLabel(item, expired)` | 函数 | 撤回中心每一条写入记录的状态说明。普通写入一离开「可撤」状态 undoable 就是 false：先按状态说清是合并了、撤过了还是失效了，都不是才笼统写「不可撤回」。2026-11-30 查到先看 undoable 时，合并、撤过的条目全写成了「不可撤回」。 |
-| `checkpointStateLabel(item, expired)` | 函数 | 检查点的状态说明：回到这个点会连同它之后的步骤一起撤。 |
-
-### `src/components/status/UndoCenter.tsx`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `UndoCenter()` | 函数 |  |
 
 ### `src/components/status/UsageCard.tsx`
 
@@ -1022,6 +1061,10 @@
 | `requestMemoryDraft(text, label)` | 函数 | 往记忆管理送一段草稿：外壳监听这个事件，插件不直接读记忆页。 |
 | `SessionExportResult` | 类型 |  |
 | `exportSession(sessionId)` | 函数 |  |
+| `worktreesCommand(payload)` | 函数 | 撤回中心要用工作副本、记忆两边的撤回引擎，对话组的恢复也走命令：两个引擎留在各自插件，只经这几条调。 |
+| `memoryCommand(payload)` | 函数 |  |
+| `groupsCommand(payload)` | 函数 |  |
+| `onPluginEvent(listener)` | 函数 | 撤回中心同时听工作副本和记忆两边的状态：一个插件只跟一个后端，这里给一条不按后端编号过滤的监听。 |
 
 ### `src/host/kit/activity-store.ts`
 
@@ -1030,6 +1073,7 @@
 | `InboxKind` | 类型 |  |
 | `ActivityItem` | 接口 |  |
 | `UsageRow` | 接口 |  |
+| `MemberEnv` | 接口 | 成员会话当前的环境：群后端把 acp-driver 的 session/env 转进 groups/state 的 env，按成员记最新一份。 |
 | `ActivityState` | 接口 |  |
 | `applyActivityEvent(type, event)` | 函数 | 事件落地：真事件和测试事件走同一条路，保证 e2e 造出来的状态和线上一致。 |
 | `startActivity(host)` | 函数 | 只在插件装上时调一次；卸下时退订，避免热重载重复接事件。 |
@@ -1041,6 +1085,7 @@
 | `useNoUsage(memberId)` | 函数 |  |
 | `useCompactCount(memberId)` | 函数 |  |
 | `useUsageByMember()` | 函数 |  |
+| `useMemberEnv()` | 函数 |  |
 | `useNoUsageMembers()` | 函数 |  |
 | `useGroupNames()` | 函数 |  |
 | `activityState()` | 函数 |  |

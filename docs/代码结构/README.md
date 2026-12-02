@@ -77,4 +77,5 @@
 | [settings](插件/settings.md) | settings 只把设置项的分组、schema 和深链声明给宿主。 | `declarations` | 无 |
 | [task-board](插件/task-board.md) | 右栏任务清单和它顶上的「任务中心」：所有任务在一处看，排队、谁在做、做到哪、改哪些文件都实时。 | `center` | `task-center:store`、`settings:service` |
 | [ui-frame](插件/ui-frame.md) | ui-frame 把 iframe 面板声明给宿主、提供插件侧消息桥 SDK，并承载提示词模板库和总体状态两件事：后端存模板、算状态，进程内界面（`client/ui/`）把状态画进底部状态栏、把模板交给设置页和输入框。 | `slots` | 无 |
+| [undo-center](插件/undo-center.md) | 撤回中心 | 无 | 无 |
 | [worktrees](插件/worktrees.md) | 代码工作副本后端 | 无 | `worktrees:store` |
