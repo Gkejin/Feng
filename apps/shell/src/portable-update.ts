@@ -5,12 +5,15 @@ import { Readable, Transform, type TransformCallback } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import {
   EMPTY_PORTABLE_UPDATE_STATE,
+  isBaseProcessAlive,
   isNewerBuild,
   isSafeUpdatePath,
   parseBuildInfo,
   parseReleaseManifest,
   RELEASE_HISTORY_DIR,
   RELEASE_MANIFEST_NAME,
+  readBasePipeAddress,
+  TOKEN_HEADER,
   type BuildInfo,
   type PortableReleaseChoice,
   type PortableUpdateFile,
@@ -18,6 +21,7 @@ import {
   type ReleaseManifest,
   type ReleasePackage,
 } from '@feng/contracts';
+import { resolveRuntimeDataDirs } from './data-root';
 import { PORTABLE_LAYOUT as L } from './portable-layout';
 import { plainFs } from './plain-fs';
 import { openZip } from './release-zip';
@@ -48,6 +52,10 @@ const FIRST_CHECK_DELAY_MS = 30_000;
 const CHECK_INTERVAL_MS = 3 * 60 * 60 * 1000;
 const LAUNCHER_REFRESH_DELAY_MS = 20_000;
 const USER_AGENT = 'Feng-Updater';
+/** 交给启动器前请后台收手：等它退出最多这么久，超了照样换版。 */
+export const BASE_SHUTDOWN_TIMEOUT_MS = 60_000;
+const BASE_SHUTDOWN_POLL_MS = 200;
+const PREPARE_TIMEOUT_MS = 10_000;
 
 export type UpdateSource =
   | {
@@ -109,6 +117,15 @@ interface Build {
   readonly builtAt: string;
 }
 
+/** 请后台关停后怎么等它退：默认发 SIGTERM、看 pid 还在不在、每 200 毫秒看一次。 */
+export interface BaseShutdownOptions {
+  readonly timeoutMs?: number;
+  readonly pollMs?: number;
+  readonly alive?: (pid: number) => boolean;
+  readonly signal?: (pid: number) => void;
+  readonly wait?: (ms: number) => Promise<void>;
+}
+
 /** 启动器没换成时写的结果：rolledBack 是新版起不来、换回了旧版；notSwapped 是这次没换，备好的新版还在。 */
 interface LauncherResult {
   readonly kind: 'rolledBack' | 'notSwapped';
@@ -136,6 +153,8 @@ export interface PortableUpdateDeps {
   readonly argv: readonly string[];
   readonly fetchImpl?: typeof fetch;
   readonly spawnImpl?: typeof spawn;
+  /** 交给启动器前请后台收手：等它退出的上限、判活、发信号和等待，单测替换。 */
+  readonly baseShutdown?: BaseShutdownOptions;
   readonly now?: () => Date;
   readonly onState?: (state: PortableUpdateState) => void;
   readonly log?: (message: string, error?: unknown) => void;
@@ -149,7 +168,7 @@ export interface PortableUpdateService {
   install(id: string): Promise<PortableUpdateState>;
   /** 「装别的版本」列表：本机文件夹列「历史」里的，GitHub 列最近的发布；别的来源没有。 */
   releases(): Promise<readonly PortableReleaseChoice[]>;
-  /** 新版备好了：起启动器去换，调用方随后退出风。 */
+  /** 新版备好了：先请后台收手，再起启动器去换，调用方随后退出风。 */
   apply(): Promise<PortableUpdateState>;
   /** 连上基座后收拾：读启动器留下的结果、认出备好没换的新版、换根目录的启动器。 */
   afterStart(): Promise<void>;
@@ -655,6 +674,68 @@ export function createPortableUpdateService(deps: PortableUpdateDeps): PortableU
     return source.kind === 'invalid' ? '' : source.label;
   }
 
+  /** 这一趟的数据文件夹：地址文件在它下面的「运行」里，和窗口壳用同一套算法。 */
+  function dataRoot(): string {
+    return resolveRuntimeDataDirs(
+      process.env,
+      { isPackaged: deps.packaged, exeDir: programRoot, devRepoRoot: programRoot },
+      deps.argv,
+    ).folder;
+  }
+
+  /**
+   * 交给启动器之前先请后台收手：读「数据\运行\基座地址.json」，带令牌调 /shutdown/prepare 让它停派新活，
+   * 再照 daemon.ts 请旧后台退出的写法发 SIGTERM，等它退出最多 60 秒。
+   * 读不到地址、调不通就照旧交给启动器：启动器换版前还会再请一次。
+   */
+  async function quietBaseBeforeUpdate(): Promise<void> {
+    const address = await readBasePipeAddress(dataRoot()).catch(() => null);
+    if (address === null) return;
+    update({ message: '等后台把手上的活收好' });
+    try {
+      const response = await fetchImpl(
+        `http://127.0.0.1:${String(address.port)}/shutdown/prepare`,
+        {
+          method: 'POST',
+          headers: { [TOKEN_HEADER]: address.token },
+          signal: AbortSignal.timeout(PREPARE_TIMEOUT_MS),
+        },
+      );
+      if (!response.ok) throw new Error(`基座没答应收手：HTTP ${String(response.status)}`);
+    } catch (error: unknown) {
+      log('请后台收手没成，照旧交给启动器', error);
+      return;
+    }
+    await waitForBaseExit(address.pid);
+  }
+
+  /** 请后台正常关停，等它真的退了；等到上限照样往下走，别把换版卡在这里。 */
+  async function waitForBaseExit(pid: number): Promise<void> {
+    const options = deps.baseShutdown ?? {};
+    const timeoutMs = options.timeoutMs ?? BASE_SHUTDOWN_TIMEOUT_MS;
+    const pollMs = options.pollMs ?? BASE_SHUTDOWN_POLL_MS;
+    const alive = options.alive ?? isBaseProcessAlive;
+    const wait =
+      options.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    const signal =
+      options.signal ??
+      ((target: number): void => {
+        process.kill(target, 'SIGTERM');
+      });
+    try {
+      signal(pid);
+    } catch {
+      // 信号发不出去（进程已经退了、或者没权限）：照 pid 判断就行，不必再等。
+      return;
+    }
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (!alive(pid)) return;
+      await wait(pollMs);
+    }
+    if (alive(pid)) log('后台没在上限内退出，照旧交给启动器换版');
+  }
+
   return {
     state: () => ({ ...state, source: sourceLabel() }),
 
@@ -765,6 +846,7 @@ export function createPortableUpdateService(deps: PortableUpdateDeps): PortableU
       } catch {
         return update({ phase: 'error', message: `根目录的启动器不见了：${launcher}` });
       }
+      await quietBaseBeforeUpdate();
       const pass = deps.argv.slice(1).filter((arg) => arg !== L.finishArg && arg !== L.verifyArg);
       spawnImpl(launcher, [L.finishArg, ...pass], {
         cwd: portableRoot,

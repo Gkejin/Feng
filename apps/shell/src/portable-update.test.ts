@@ -15,8 +15,12 @@ import {
 import { writeZip } from '../../../scripts/release-zip.mjs';
 
 const roots: string[] = [];
+/** 外面可能设了 FENG_DATA_DIR（e2e 用）：单测不读用户真实的「数据」，跑完还原。 */
+const savedDataDir = process.env['FENG_DATA_DIR'];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  if (savedDataDir === undefined) delete process.env['FENG_DATA_DIR'];
+  else process.env['FENG_DATA_DIR'] = savedDataDir;
 });
 
 const sha = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
@@ -117,6 +121,8 @@ function portable(files: Files = OLD) {
 }
 
 function service(root: string, publish: string, extra: Partial<PortableUpdateDeps> = {}) {
+  // 数据文件夹压进这一份临时根目录：找基座地址文件、请后台收手都不碰用户真实的「数据」。
+  process.env['FENG_DATA_DIR'] = join(root, L.dataDir);
   const spawned: { file: string; args: readonly string[] }[] = [];
   const update = createPortableUpdateService({
     programRoot: join(root, L.programDir),
@@ -337,6 +343,127 @@ describe('便携版一键更新', () => {
     expect((await dev.check(true)).message).toContain('开发时不更新');
     const flat = service(root, publish, { portableRoot: null }).update;
     expect(flat.state().canUpdate).toBe(false);
+  });
+});
+
+describe('点更新前请后台收手', () => {
+  /** 基座脱离窗口常驻后写下的地址文件：数据文件夹\运行\基座地址.json。 */
+  function withBase(root: string, port = 51234): void {
+    writeTree(join(root, L.dataDir), {
+      '运行/基座地址.json': JSON.stringify({
+        pid: 4242,
+        port,
+        token: 'tok-123',
+        version: '1.0.0',
+        startedAt: T1,
+      }),
+    });
+  }
+
+  function urlOf(input: string | URL | Request): string {
+    return typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  }
+
+  it('有后台：先带令牌请它收手，再请它关停，退了才交给启动器', async () => {
+    const { root, publish } = portable();
+    await release(publish, NEW, '1.1.0', T2);
+    withBase(root);
+    const order: string[] = [];
+    const messages: string[] = [];
+    let alive = true;
+    const { update } = service(root, publish, {
+      // 数据文件夹跟着便携根目录走：这次不带 --数据目录，地址文件就在根目录的「数据」里。
+      argv: ['风.exe'],
+      onState: (state) => messages.push(state.message),
+      fetchImpl: ((input: string | URL | Request, init?: RequestInit) => {
+        const headers = (init?.headers ?? {}) as Record<string, string>;
+        order.push(`prepare ${init?.method ?? ''} ${urlOf(input)} ${headers['x-assistant-token'] ?? ''}`);
+        return Promise.resolve(new Response('{"sessions":0}', { status: 200 }));
+      }) as unknown as typeof fetch,
+      spawnImpl: ((file: string, args: readonly string[]) => {
+        order.push(`launcher ${file} ${args.join(' ')}`);
+        return { unref: () => undefined };
+      }) as never,
+      baseShutdown: {
+        alive: () => alive,
+        signal: () => {
+          order.push('signal');
+          alive = false;
+        },
+        wait: () => Promise.resolve(),
+      },
+    });
+    await update.check(false);
+    order.length = 0;
+    expect((await update.apply()).phase).toBe('applying');
+    expect(order).toEqual([
+      'prepare POST http://127.0.0.1:51234/shutdown/prepare tok-123',
+      'signal',
+      `launcher ${join(root, L.launcher)} ${L.finishArg}`,
+    ]);
+    expect(messages).toContain('等后台把手上的活收好');
+  });
+
+  it('读不到地址文件：不请后台，直接交给启动器', async () => {
+    const { root, publish } = portable();
+    await release(publish, NEW, '1.1.0', T2);
+    const asked: string[] = [];
+    const { update, spawned } = service(root, publish, {
+      argv: ['风.exe'],
+      fetchImpl: ((input: string | URL | Request) => {
+        asked.push(urlOf(input));
+        return Promise.resolve(new Response('{}', { status: 200 }));
+      }) as unknown as typeof fetch,
+    });
+    await update.check(false);
+    expect((await update.apply()).phase).toBe('applying');
+    expect(asked).toEqual([]);
+    expect(spawned).toHaveLength(1);
+  });
+
+  it('后台没答应收手：不硬关停，照样交给启动器', async () => {
+    const { root, publish } = portable();
+    await release(publish, NEW, '1.1.0', T2);
+    withBase(root);
+    const order: string[] = [];
+    const { update, spawned } = service(root, publish, {
+      argv: ['风.exe'],
+      fetchImpl: (() =>
+        Promise.resolve(new Response('', { status: 500 }))) as unknown as typeof fetch,
+      baseShutdown: {
+        alive: () => true,
+        signal: () => order.push('signal'),
+      },
+    });
+    await update.check(false);
+    expect((await update.apply()).phase).toBe('applying');
+    expect(order).toEqual([]);
+    expect(spawned).toHaveLength(1);
+  });
+
+  it('后台没在上限内退出：照样往下走，交给启动器', async () => {
+    const { root, publish } = portable();
+    await release(publish, NEW, '1.1.0', T2);
+    withBase(root);
+    const order: string[] = [];
+    const { update, spawned } = service(root, publish, {
+      argv: ['风.exe'],
+      fetchImpl: (() =>
+        Promise.resolve(new Response('{}', { status: 200 }))) as unknown as typeof fetch,
+      baseShutdown: {
+        timeoutMs: 0,
+        alive: () => true,
+        signal: () => order.push('signal'),
+        wait: () => {
+          order.push('wait');
+          return Promise.resolve();
+        },
+      },
+    });
+    await update.check(false);
+    expect((await update.apply()).phase).toBe('applying');
+    expect(order).toEqual(['signal']);
+    expect(spawned).toHaveLength(1);
   });
 });
 
