@@ -1,9 +1,13 @@
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as electron from 'electron';
 import type { ForkOptions, UtilityProcess } from 'electron';
 import {
   parseHandshakeMessage,
   parseStoreFaultMessage,
+  BASE_RUNTIME_ADDRESS_FILE_NAME,
+  BASE_RUNTIME_DIR_NAME,
+  isBaseProcessAlive,
   SHUTDOWN_MESSAGE_TYPE,
   START_MODE_ENV_KEY,
   STARTUP_STAGE_FILE_NAME,
@@ -77,6 +81,151 @@ function packagedApp(): boolean {
 /** 壳认的版本就是 electron.app.getVersion()；单测里没有 app，读不到当没有，不带这个变量。 */
 function appVersion(): string {
   return electron.app?.getVersion() ?? '';
+}
+
+/** 数据文件夹/运行/基座地址.json：基座单独跑起来后写下的地址，窗口照它先找已经在跑的后台。 */
+export function runningBaseAddressFile(dataRoot: string): string {
+  return join(dataRoot, BASE_RUNTIME_DIR_NAME, BASE_RUNTIME_ADDRESS_FILE_NAME);
+}
+
+/** 地址文件里那份记录；契约里的 BasePipeAddress 还没有程序目录，这里连它一起读。 */
+export interface RunningBaseAddress {
+  readonly pid: number;
+  readonly port: number;
+  readonly token: string;
+  readonly version: string;
+  /** 基座入口所在的程序目录（正斜杠、小写盘符）；旧地址文件里没有时读成空串。 */
+  readonly programRoot: string;
+}
+
+/**
+ * 同步读地址文件：这一帧里就要定下是连旧后台还是起新的，读文件不能异步。
+ * 文件不在、写了一半、字段不全都当没有。
+ */
+export function readRunningBaseAddress(dataRoot: string): RunningBaseAddress | null {
+  let text: string;
+  try {
+    text = readFileSync(runningBaseAddressFile(dataRoot), 'utf8');
+  } catch {
+    return null;
+  }
+  let parsed: Partial<RunningBaseAddress>;
+  try {
+    parsed = JSON.parse(text) as Partial<RunningBaseAddress>;
+  } catch {
+    return null;
+  }
+  const { pid, port, token, version } = parsed;
+  if (
+    typeof pid !== 'number' ||
+    !Number.isInteger(pid) ||
+    pid <= 0 ||
+    typeof port !== 'number' ||
+    !Number.isInteger(port) ||
+    port <= 0 ||
+    typeof token !== 'string' ||
+    token === '' ||
+    typeof version !== 'string'
+  ) {
+    return null;
+  }
+  return {
+    pid,
+    port,
+    token,
+    version,
+    programRoot: typeof parsed.programRoot === 'string' ? parsed.programRoot : '',
+  };
+}
+
+/** 程序目录按基座写进地址文件的格式比：正斜杠、小写盘符。 */
+export function normalizeProgramRoot(value: string): string {
+  return value
+    .replace(/\\/gu, '/')
+    .replace(/^([A-Za-z]):/u, (_match: string, drive: string) => `${drive.toLowerCase()}:`);
+}
+
+/** 地址文件里那个基座：能直接连、是旧的要先停、或者根本没有。 */
+export type RunningBaseMatch =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'usable'; readonly address: RunningBaseAddress }
+  | { readonly kind: 'stale'; readonly address: RunningBaseAddress };
+
+/** 这一趟的壳认的版本和程序目录；版本认不出来（单测里没有 Electron app）时就不比版本。 */
+export interface RunningBaseExpectation {
+  readonly version: string;
+  readonly programRoot?: string | undefined;
+}
+
+/**
+ * 地址文件里的基座 pid 还活着、版本和程序目录又都和这一趟的壳对得上，就直接连它，不再起新的；
+ * 对不上就是旧后台，交给调用方请它退出。
+ */
+export function matchRunningBase(
+  dataRoot: string,
+  expected: RunningBaseExpectation,
+): RunningBaseMatch {
+  const address = readRunningBaseAddress(dataRoot);
+  if (address === null || !isBaseProcessAlive(address.pid)) {
+    return { kind: 'none' };
+  }
+  if (expected.version !== '' && address.version !== expected.version) {
+    return { kind: 'stale', address };
+  }
+  const expectedRoot = expected.programRoot;
+  if (expectedRoot !== undefined && expectedRoot !== '') {
+    if (normalizeProgramRoot(address.programRoot) !== normalizeProgramRoot(expectedRoot)) {
+      return { kind: 'stale', address };
+    }
+  }
+  return { kind: 'usable', address };
+}
+
+export const RETIRE_RUNNING_BASE_TIMEOUT_MS = 5000;
+export const RETIRE_RUNNING_BASE_POLL_MS = 100;
+
+export interface RetireRunningBaseOptions {
+  readonly timeoutMs?: number;
+  readonly pollMs?: number;
+  /** 发关停信号；默认 SIGTERM，基座自己接了它走关停流程。 */
+  readonly signal?: (pid: number) => void;
+  readonly alive?: (pid: number) => boolean;
+  readonly wait?: (ms: number) => Promise<void>;
+}
+
+/**
+ * 请已经在跑的旧基座退出，等它真的退了。基座只认 SIGTERM 这一条外部关停通路
+ * （parentPort 的关停消息只对壳自己 fork 的基座有用），所以这里发信号再看 pid。
+ * 等不到也照样返回，由新基座照单实例锁自己判断，别把窗口卡死在这里。
+ */
+export async function retireRunningBase(
+  pid: number,
+  options: RetireRunningBaseOptions = {},
+): Promise<boolean> {
+  const timeoutMs = options.timeoutMs ?? RETIRE_RUNNING_BASE_TIMEOUT_MS;
+  const pollMs = options.pollMs ?? RETIRE_RUNNING_BASE_POLL_MS;
+  const alive = options.alive ?? isBaseProcessAlive;
+  const wait =
+    options.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const signal =
+    options.signal ??
+    ((target: number): void => {
+      process.kill(target, 'SIGTERM');
+    });
+  try {
+    signal(pid);
+  } catch {
+    // 信号发不出去（进程已经退了、或者没权限）：照 pid 判断就行，不必再等。
+    return !alive(pid);
+  }
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!alive(pid)) {
+      return true;
+    }
+    await wait(pollMs);
+  }
+  return !alive(pid);
 }
 
 const forkUtility: ForkBase = (modulePath, args, options) =>
@@ -267,6 +416,8 @@ export interface SupervisedDaemonOptions {
   readonly onDowngrade?: (event: StartModeSwitch) => void;
   /** 基座没握手就退出时上报阶段文件里的失败；握手成功时上报 null。 */
   readonly onStartupFailure?: (failure: StartupFailure | null) => void;
+  /** 请旧基座退出；只给单测换成假的，平时发 SIGTERM 等它退。 */
+  readonly retire?: (pid: number) => Promise<boolean>;
 }
 
 export function startSupervisedBase(
@@ -289,6 +440,11 @@ export function startSupervisedBase(
   let status: DaemonStatus = 'running';
   /** 壳主动 restart 引发的退出不算降档失败，只按退避把基座拉回来。 */
   let restartPending = false;
+  /** 直接连上的、外面起的基座；它不归这个窗口管，窗口退了也不停它。 */
+  let adopted: { readonly pid: number; readonly handshake: Handshake } | null = null;
+  /** 只有第一趟先找已在跑的后台；之后重新拉起都是壳自己要换基座，不能又连回旧的那个。 */
+  let firstLaunch = true;
+  const retire = options.retire ?? ((pid: number): Promise<boolean> => retireRunningBase(pid));
 
   const setStatus = (next: DaemonStatus): void => {
     if (status === next) {
@@ -353,7 +509,8 @@ export function startSupervisedBase(
     scheduleRelaunch();
   }
 
-  function launch(): void {
+  /** 照旧 fork 一个基座，挂上握手和退出处理。 */
+  function forkBaseNow(): void {
     const daemon = startBase(
       shellDir,
       dirs,
@@ -369,14 +526,71 @@ export function startSupervisedBase(
     });
   }
 
+  /** 连地址文件里那个已经在跑的基座：把它的端口和令牌当握手结果，后续流程照旧。 */
+  function adoptRunningBase(address: RunningBaseAddress): void {
+    const handshake: Handshake = {
+      version: address.version,
+      port: address.port,
+      token: address.token,
+    };
+    adopted = { pid: address.pid, handshake };
+    handleHandshake(handshake);
+  }
+
+  /** 外面起的基座要先请它退出，否则新基座会撞上同数据文件夹的单实例锁。 */
+  function replaceAdoptedBase(): void {
+    if (adopted === null) {
+      return;
+    }
+    const pid = adopted.pid;
+    adopted = null;
+    setStatus('restarting');
+    void retire(pid).then(() => {
+      if (!stopped) {
+        forkBaseNow();
+      }
+    });
+  }
+
+  function launch(): void {
+    if (stopped) {
+      return;
+    }
+    const firstLook = firstLaunch;
+    firstLaunch = false;
+    if (!firstLook) {
+      forkBaseNow();
+      return;
+    }
+    const found = matchRunningBase(dirs.cache, {
+      version: appVersion(),
+      programRoot: options.hooks?.programRoot,
+    });
+    if (found.kind === 'usable') {
+      adoptRunningBase(found.address);
+      return;
+    }
+    if (found.kind === 'none') {
+      forkBaseNow();
+      return;
+    }
+    // 版本或程序目录对不上：先请旧基座退出，等它退了再起新的。
+    setStatus('restarting');
+    void retire(found.address.pid).then(() => {
+      if (!stopped) {
+        forkBaseNow();
+      }
+    });
+  }
+
   launch();
 
   return {
     getState: () => {
       const base = current?.getState();
       return {
-        pid: base?.pid ?? null,
-        handshake: base?.handshake ?? null,
+        pid: base?.pid ?? adopted?.pid ?? null,
+        handshake: base?.handshake ?? adopted?.handshake ?? null,
         status,
       };
     },
@@ -387,6 +601,8 @@ export function startSupervisedBase(
         clearTimeout(retryTimer);
         retryTimer = null;
       }
+      // 外面起的基座不归这个窗口管：窗口退了也让它继续跑，只把连接放开。
+      adopted = null;
       const child = current?.child;
       current = null;
       if (child !== undefined) {
@@ -395,6 +611,10 @@ export function startSupervisedBase(
     },
     restart: () => {
       if (stopped) {
+        return;
+      }
+      if (adopted !== null) {
+        replaceAdoptedBase();
         return;
       }
       const child = current?.child;
@@ -417,6 +637,10 @@ export function startSupervisedBase(
       attempt = 0;
       setStatus('restarting');
       restartPending = true;
+      if (adopted !== null) {
+        replaceAdoptedBase();
+        return;
+      }
       const child = current?.child;
       if (child === undefined) {
         scheduleRelaunch();

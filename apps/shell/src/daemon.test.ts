@@ -1,4 +1,6 @@
 import { EventEmitter } from 'node:events';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
@@ -13,6 +15,10 @@ import {
   consumeHandshakeMessage,
   forwardBaseStderr,
   MAX_RESTART_ATTEMPTS,
+  matchRunningBase,
+  normalizeProgramRoot,
+  readRunningBaseAddress,
+  retireRunningBase,
   RETRY_MAX_MS,
   SOURCE_CLIENT_ENV_KEY,
   startBase,
@@ -465,5 +471,257 @@ describe('startSupervisedBase', () => {
     expect(fake.posted).toEqual([{ type: 'shutdown' }]);
     fake.child.emit('exit', 0);
     expect(fake.kill).not.toHaveBeenCalled();
+  });
+});
+
+describe('基座地址文件', () => {
+  function tempDirs(): { root: string; dirs: DataDirs } {
+    const root = mkdtempSync(join(tmpdir(), 'feng-shell-daemon-'));
+    return { root, dirs: { ...DATA_DIRS, folder: root, cache: join(root, '缓存') } };
+  }
+
+  function writeAddress(cache: string, address: Record<string, unknown>): void {
+    mkdirSync(join(cache, '运行'), { recursive: true });
+    writeFileSync(join(cache, '运行', '基座地址.json'), JSON.stringify(address), 'utf8');
+  }
+
+  function liveAddress(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      pid: process.pid,
+      port: 52134,
+      token: 'file-token',
+      version: TEST_APP_VERSION,
+      startedAt: '2026-01-01T00:00:00.000Z',
+      programRoot: 'e:/风',
+      ...overrides,
+    };
+  }
+
+  it('字段不全的地址文件当没有', () => {
+    const { root, dirs } = tempDirs();
+    try {
+      writeAddress(dirs.cache, { pid: process.pid, port: 52134 });
+      expect(readRunningBaseAddress(dirs.cache)).toBeNull();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('老地址文件缺 programRoot 时读成空串', () => {
+    const { root, dirs } = tempDirs();
+    try {
+      const address = liveAddress();
+      delete address['programRoot'];
+      writeAddress(dirs.cache, address);
+      expect(readRunningBaseAddress(dirs.cache)?.programRoot).toBe('');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('程序目录按正斜杠、小写盘符比', () => {
+    expect(normalizeProgramRoot('E:\\风')).toBe('e:/风');
+    expect(normalizeProgramRoot('e:/风')).toBe('e:/风');
+  });
+
+  it('地址文件对得上：不起新基座，端口和令牌就是文件里的', () => {
+    const { root, dirs } = tempDirs();
+    try {
+      writeAddress(dirs.cache, liveAddress());
+      const forkBase = vi.fn(() => createFakeUtility().child);
+      const handshakes: unknown[] = [];
+      const daemon = startSupervisedBase(
+        '/repo/apps/shell/dist',
+        dirs,
+        (handshake) => handshakes.push(handshake),
+        forkBase,
+        undefined,
+        false,
+        { hooks: { programRoot: 'E:\\风' } },
+      );
+
+      expect(forkBase).not.toHaveBeenCalled();
+      expect(handshakes).toEqual([{ version: TEST_APP_VERSION, port: 52134, token: 'file-token' }]);
+      expect(daemon.getState()).toEqual({
+        pid: process.pid,
+        handshake: { version: TEST_APP_VERSION, port: 52134, token: 'file-token' },
+        status: 'running',
+      });
+      daemon.stop();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('版本对不上：先请旧基座退出，等它退了再起新的', async () => {
+    const { root, dirs } = tempDirs();
+    try {
+      writeAddress(dirs.cache, liveAddress({ version: '0.0.1-旧' }));
+      const fake = createFakeUtility(7201);
+      const forkBase = vi.fn(() => fake.child);
+      const retire = vi.fn(() => Promise.resolve(true));
+      const daemon = startSupervisedBase(
+        '/repo/apps/shell/dist',
+        dirs,
+        undefined,
+        forkBase,
+        undefined,
+        false,
+        { hooks: { programRoot: 'E:\\风' }, retire },
+      );
+
+      expect(retire).toHaveBeenCalledWith(process.pid);
+      expect(forkBase).not.toHaveBeenCalled();
+      await vi.waitFor(() => {
+        expect(forkBase).toHaveBeenCalledTimes(1);
+      });
+      expect(daemon.getState().pid).toBe(7201);
+      daemon.stop();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('程序目录对不上：同样先停旧的再起', async () => {
+    const { root, dirs } = tempDirs();
+    try {
+      writeAddress(dirs.cache, liveAddress({ programRoot: 'f:/风' }));
+      const fake = createFakeUtility(7202);
+      const forkBase = vi.fn(() => fake.child);
+      const retire = vi.fn(() => Promise.resolve(true));
+      const daemon = startSupervisedBase(
+        '/repo/apps/shell/dist',
+        dirs,
+        undefined,
+        forkBase,
+        undefined,
+        false,
+        { hooks: { programRoot: 'E:\\风' }, retire },
+      );
+
+      expect(retire).toHaveBeenCalledWith(process.pid);
+      await vi.waitFor(() => {
+        expect(forkBase).toHaveBeenCalledTimes(1);
+      });
+      daemon.stop();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('没有地址文件：照旧起基座', () => {
+    const { root, dirs } = tempDirs();
+    try {
+      const fake = createFakeUtility(7203);
+      const forkBase = vi.fn(() => fake.child);
+      const daemon = startSupervisedBase('/repo/apps/shell/dist', dirs, undefined, forkBase);
+
+      expect(forkBase).toHaveBeenCalledTimes(1);
+      expect(daemon.getState().pid).toBe(7203);
+      daemon.stop();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('地址文件里的 pid 已经死了：照旧起基座', () => {
+    const { root, dirs } = tempDirs();
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('没有这个进程'), { code: 'ESRCH' });
+    });
+    try {
+      writeAddress(dirs.cache, liveAddress());
+      const fake = createFakeUtility(7204);
+      const forkBase = vi.fn(() => fake.child);
+      const daemon = startSupervisedBase(
+        '/repo/apps/shell/dist',
+        dirs,
+        undefined,
+        forkBase,
+        undefined,
+        false,
+        { hooks: { programRoot: 'E:\\风' } },
+      );
+
+      expect(forkBase).toHaveBeenCalledTimes(1);
+      daemon.stop();
+    } finally {
+      kill.mockRestore();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('matchRunningBase：版本和程序目录都对得上才给 usable', () => {
+    const { root, dirs } = tempDirs();
+    try {
+      writeAddress(dirs.cache, liveAddress());
+      expect(
+        matchRunningBase(dirs.cache, { version: TEST_APP_VERSION, programRoot: 'E:\\风' }).kind,
+      ).toBe('usable');
+      expect(
+        matchRunningBase(dirs.cache, { version: '9.9.9-别的', programRoot: 'E:\\风' }).kind,
+      ).toBe('stale');
+      expect(matchRunningBase(dirs.cache, { version: TEST_APP_VERSION }).kind).toBe('usable');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('retireRunningBase：发信号后等到 pid 不再活着', async () => {
+    let alive = true;
+    const signal = vi.fn();
+    const result = await retireRunningBase(1234, {
+      signal,
+      alive: () => alive,
+      wait: () => {
+        alive = false;
+        return Promise.resolve();
+      },
+      pollMs: 1,
+    });
+    expect(signal).toHaveBeenCalledWith(1234);
+    expect(result).toBe(true);
+  });
+
+  it('retireRunningBase：等不到退出也返回，不把窗口卡死', async () => {
+    const result = await retireRunningBase(1234, {
+      signal: () => undefined,
+      alive: () => true,
+      wait: () => Promise.resolve(),
+      timeoutMs: 0,
+    });
+    expect(result).toBe(false);
+  });
+
+  it('retireRunningBase：信号发不出去就按 pid 判断', async () => {
+    const result = await retireRunningBase(1234, {
+      signal: () => {
+        throw Object.assign(new Error('没有这个进程'), { code: 'ESRCH' });
+      },
+      alive: () => false,
+    });
+    expect(result).toBe(true);
+  });
+
+  it('连上外面起的基座后 stop 不停它', () => {
+    const { root, dirs } = tempDirs();
+    try {
+      writeAddress(dirs.cache, liveAddress());
+      const forkBase = vi.fn(() => createFakeUtility().child);
+      const daemon = startSupervisedBase(
+        '/repo/apps/shell/dist',
+        dirs,
+        undefined,
+        forkBase,
+        undefined,
+        false,
+        { hooks: { programRoot: 'E:\\风' } },
+      );
+      daemon.stop();
+      expect(forkBase).not.toHaveBeenCalled();
+      expect(daemon.getState().handshake).toBeNull();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
