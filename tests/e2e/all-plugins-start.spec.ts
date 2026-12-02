@@ -56,8 +56,8 @@ test('真实启动时每个插件都起来：没有启动失败、缺服务被�
       [],
     );
 
-    await page.getByRole('button', { name: '建一个群' }).click();
-    const dialog = page.getByRole('dialog', { name: '新建群' });
+    await page.getByRole('button', { name: '新建帮手小组' }).click();
+    const dialog = page.getByRole('dialog', { name: '新建帮手小组' });
     for (const label of GROUP_MEMBER_LABELS) {
       await expect(dialog.getByRole('checkbox', { name: label, exact: true })).toBeVisible();
     }

@@ -72,7 +72,7 @@ async function say(page: Page, words: string): Promise<void> {
  * 连着两次读到的滚动位置和总高都一样才算停稳。
  */
 async function timelineSettled(page: Page): Promise<void> {
-  const flow = page.getByRole('log', { name: '群聊消息' });
+  const flow = page.getByRole('log', { name: '对话消息' });
   let last = '';
   await expect
     .poll(
@@ -222,7 +222,7 @@ test.describe('主链路基线', () => {
       await groups(page, { op: 'switchGroup', groupId: 'g-docs' });
       await expect(page.getByRole('heading', { name: '文档站重构', level: 2 })).toBeVisible();
       await expect(
-        page.getByRole('log', { name: '群聊消息' }).getByText('好，清单列出来之前不动任何文件。'),
+        page.getByRole('log', { name: '对话消息' }).getByText('好，清单列出来之前不动任何文件。'),
       ).toBeVisible();
       await timelineSettled(page);
       await expect(page).toHaveScreenshot('主链路-两个群-浅色-1280.png', {

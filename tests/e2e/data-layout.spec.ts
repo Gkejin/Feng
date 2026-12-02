@@ -37,7 +37,7 @@ test('运行数据落在仓库内，%APPDATA% 不新建应用目录', async () =
     await expect(page.getByRole('heading', { name: '风', exact: true })).toBeVisible();
     // 这里用的是真实开发态数据目录，群会落盘：有没有群都行，只认中栏起来了。
     // 没有群时中栏是空状态、没有输入框，所以认中栏本身。
-    await expect(page.getByRole('region', { name: '群聊' })).toBeVisible();
+    await expect(page.getByRole('region', { name: '对话', exact: true })).toBeVisible();
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
 
     // 删了能再生成的建在仓库内的 运行数据\缓存\ 下面。

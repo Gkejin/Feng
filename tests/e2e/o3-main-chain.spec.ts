@@ -16,11 +16,11 @@ async function ready(page: Page, electronApp: Parameters<typeof prepareShot>[0][
 }
 
 async function newGroup(page: Page, name: string): Promise<void> {
-  await page.getByRole('button', { name: '建一个群' }).click();
-  const dialog = page.getByRole('dialog', { name: '新建群' });
-  await dialog.getByLabel('群名').fill(name);
+  await page.getByRole('button', { name: '新建帮手小组' }).click();
+  const dialog = page.getByRole('dialog', { name: '新建帮手小组' });
+  await dialog.getByLabel('小组名称').fill(name);
   await dialog.getByRole('checkbox', { name: FAKE.label, exact: true }).check();
-  await dialog.getByRole('button', { name: '建群' }).click();
+  await dialog.getByRole('button', { name: '新建小组' }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole('heading', { name, level: 2 })).toBeVisible();
 }
@@ -140,7 +140,7 @@ test('O3 重启不丢：同一个数据目录再开，群和对话都还在', as
   });
   try {
     await ready(second.page, second.electronApp);
-    await expect(second.page.getByRole('list', { name: '群列表' })).toContainText('重启也在');
+    await expect(second.page.getByRole('list', { name: '帮手小组列表' })).toContainText('重启也在');
     await expect(second.page.getByRole('heading', { name: '重启也在', level: 2 })).toBeVisible();
     await expect(
       second.page.locator('[data-entry="user"]').filter({ hasText: '记住这句' }),

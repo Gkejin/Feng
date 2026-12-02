@@ -71,13 +71,13 @@ for (const width of [1280, 1024]) {
       await shot(page, '主对话', width);
 
       await page.getByRole('button', { name: '新建', exact: true }).click();
-      const dialog = page.getByRole('dialog', { name: '新建群' });
-      await dialog.getByLabel('群名').fill('文档站重构');
+      const dialog = page.getByRole('dialog', { name: '新建帮手小组' });
+      await dialog.getByLabel('小组名称').fill('文档站重构');
       await dialog.getByRole('checkbox', { name: FAKE.label, exact: true }).check();
-      await dialog.getByRole('button', { name: '建群' }).click();
+      await dialog.getByRole('button', { name: '新建小组' }).click();
       await expect(dialog).toBeHidden();
       await expect(page.getByRole('heading', { name: '文档站重构', level: 2 })).toBeVisible();
-      await expect(page.getByText('这个群还没有消息')).toBeVisible();
+      await expect(page.getByText('这个帮手小组还没有消息')).toBeVisible();
       await shot(page, '空群', width);
 
       // 危险动作先停下：前半句已经在时间线上，成员还停着等批准——回复是边生成边显示的。
@@ -141,7 +141,7 @@ for (const width of [1280, 1024]) {
       await secondReason.press('Enter');
       await expect(page.locator('section.slip')).toHaveCount(0);
       await expect(
-        page.getByRole('log', { name: '群聊消息' }).getByText('你没批准，我没删。'),
+        page.getByRole('log', { name: '对话消息' }).getByText('你没批准，我没删。'),
       ).toBeVisible();
       const because = page.locator('[data-entry="user"]').filter({ hasText: REASON });
       await expect(because).toContainText(`没批准「${DELETE_TITLE}」的理由`);
@@ -228,7 +228,7 @@ test('O2 长对话：只画看得见的几行，往上翻按游标补，两个�
     await page.reload();
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
 
-    const flow = page.getByRole('log', { name: '群聊消息' });
+    const flow = page.getByRole('log', { name: '对话消息' });
     await expect(page.getByRole('heading', { name: '长对话', level: 2 })).toBeVisible();
     await expect(flow.getByText('第 79 句：成员回的')).toBeInViewport();
     await expect(flow.getByText('往上翻，看更早的消息')).toBeVisible();
@@ -259,11 +259,11 @@ test('O2 长对话：只画看得见的几行，往上翻按游标补，两个�
     expect(await flow.locator('.flow-row').count()).toBeLessThan(40);
 
     // 群按最近动静排：长对话最近有消息，排在安静的群上面；在安静的群说一句，它就到顶上。
-    const list = page.getByRole('list', { name: '群列表' });
+    const list = page.getByRole('list', { name: '帮手小组列表' });
     await expect(list.locator('.group-item')).toHaveText([/^长对话/, /^安静的群/]);
     await list.getByRole('button', { name: /^安静的群/ }).click();
     await expect(page.getByRole('heading', { name: '安静的群', level: 2 })).toBeVisible();
-    await expect(page.getByText('这个群还没有消息')).toBeVisible();
+    await expect(page.getByText('这个帮手小组还没有消息')).toBeVisible();
     await say(page, '你好');
     await expect(flow.getByText('收到第 1 轮：你好')).toBeVisible();
     await expect(list.locator('.group-item')).toHaveText([/^安静的群/, /^长对话/]);

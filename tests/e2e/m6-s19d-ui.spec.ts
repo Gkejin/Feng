@@ -26,19 +26,19 @@ test('S19d 头部尾点与输入提示', async () => {
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await expect(page.locator('.composer')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: '建一个群' })).toHaveCount(1);
-    await expect(page.getByRole('button', { name: '建一个群' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '新建帮手小组' })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: '新建帮手小组' })).toBeVisible();
 
     await groups(page, { op: 'createGroup', id: 'g-empty', name: '接口联调', members: [] });
     await expect(page.getByRole('heading', { name: '接口联调' })).toBeVisible();
     const meta = (await page.locator('.sheet-meta').first().innerText()).trim();
     expect(meta.endsWith('·')).toBe(false);
     expect(meta).not.toContain('·');
-    await expect(page.getByRole('heading', { name: '这个群还没有成员' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '这个帮手小组还没有成员' })).toBeVisible();
     await expect(page.getByText('把要一起干活的成员拉进来，就能在这里跟他们说话。')).toBeVisible();
     await expect(page.getByRole('button', { name: '去加成员' })).toBeVisible();
     await expect(page.locator('.composer-hint.is-notice')).toHaveCount(0);
-    await expect(page.getByText('这个群还没有成员，发了也没人接')).toHaveCount(0);
+    await expect(page.getByText('这个帮手小组还没有成员，发了也没人接')).toHaveCount(0);
 
     // 群里已有消息、成员都被移走：这时才在输入框下挂提示条。
     await groups(page, {
@@ -59,7 +59,7 @@ test('S19d 头部尾点与输入提示', async () => {
       seq: 1,
     });
     const noMembersHint = page.locator('.composer-hint.is-notice').first();
-    await expect(noMembersHint).toContainText('这个群还没有成员，发了也没人接');
+    await expect(noMembersHint).toContainText('这个帮手小组还没有成员，发了也没人接');
     await expect(noMembersHint.getByRole('button', { name: '去加成员' })).toBeVisible();
   } finally {
     await electronApp.close();
@@ -78,7 +78,7 @@ test.describe('S19e 空状态截图', () => {
         await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
         if (state === '群里没有成员') {
           await groups(page, { op: 'createGroup', id: 'g-empty', name: '接口联调', members: [] });
-          await expect(page.getByRole('heading', { name: '这个群还没有成员' })).toBeVisible();
+          await expect(page.getByRole('heading', { name: '这个帮手小组还没有成员' })).toBeVisible();
         }
         const dir = shotOutputDir();
         for (const theme of THEMES) {

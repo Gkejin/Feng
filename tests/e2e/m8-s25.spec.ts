@@ -308,7 +308,7 @@ test('S25 时间线各状态截图：浅深两色 × 1280/1024', async () => {
           if (state === 'new-capsule') {
             // 胶囊只在往上翻着时出：先离开底部（离底超过 80 不算贴底，离顶超过 240 不往前要），再来新内容
             // 打开对话时会滚到最新，落定前往上翻会被拉回底部：先等它到底，翻上去确认停住了再摆
-            const flow = page.getByRole('log', { name: '群聊消息' });
+            const flow = page.getByRole('log', { name: '对话消息' });
             const fromBottom = (): Promise<number> =>
               flow.evaluate(
                 (element) => element.scrollHeight - element.scrollTop - element.clientHeight,

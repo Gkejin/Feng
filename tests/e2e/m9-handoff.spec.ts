@@ -123,7 +123,7 @@ test('S28 换成员接手：新成员那一轮第一块是接手提示，提要�
     await expect(page.locator('[data-entry="turn"]')).toContainText('上一位对话的最后一轮');
     await expect(page.locator('[data-kind="handoff"]')).toHaveCount(0);
 
-    const search = page.getByRole('searchbox', { name: '搜索群和对话' });
+    const search = page.getByRole('searchbox', { name: '搜索帮手小组和对话' });
     await search.fill('新对话');
     await expect(
       page

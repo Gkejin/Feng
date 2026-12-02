@@ -50,7 +50,7 @@ test('S24 界面：对话列表、自动标题、当前对话、搜索、归档�
     });
 
     // 搜索群和对话：对话结果组出现，命中字高亮。
-    await page.getByPlaceholder('搜索群和对话').fill('接口联调');
+    await page.getByPlaceholder('搜索小组和对话').fill('接口联调');
     await expect(
       page
         .locator('.session-item.search-match .session-title .hit')
@@ -64,7 +64,7 @@ test('S24 界面：对话列表、自动标题、当前对话、搜索、归档�
     });
     // 点一条切到那个对话，搜索框清空。
     await page.locator('.session-item.search-match').first().click();
-    await expect(page.getByPlaceholder('搜索群和对话')).toHaveValue('');
+    await expect(page.getByPlaceholder('搜索小组和对话')).toHaveValue('');
 
     // 归档当前对话：从默认列表消失，进「已归档 N 个」，恢复后回来。
     await cmd(page, 'archiveSession', { sessionId: 's-3' });
@@ -99,7 +99,7 @@ test('S24 界面：对话列表、自动标题、当前对话、搜索、归档�
     await cmd(page, 'createGroup', { id: 'g-empty', name: '空群' });
     await cmd(page, 'switchGroup', { groupId: 'g-empty' });
     await page.keyboard.press('Control+n');
-    await expect(page.getByRole('heading', { name: '这个群还没有成员' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '这个帮手小组还没有成员' })).toBeVisible();
     await expect(page.getByText('说一句要做什么，第一句话就是这个对话的名字')).toHaveCount(0);
   } finally {
     await electronApp.close();

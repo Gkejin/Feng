@@ -20,11 +20,11 @@ async function ready(page: Page, electronApp: ElectronApplication): Promise<void
 }
 
 async function newGroup(page: Page, name: string): Promise<void> {
-  await page.getByRole('button', { name: '建一个群' }).click();
-  const dialog = page.getByRole('dialog', { name: '新建群' });
-  await dialog.getByLabel('群名').fill(name);
+  await page.getByRole('button', { name: '新建帮手小组' }).click();
+  const dialog = page.getByRole('dialog', { name: '新建帮手小组' });
+  await dialog.getByLabel('小组名称').fill(name);
   await dialog.getByRole('checkbox', { name: FAKE.label, exact: true }).check();
-  await dialog.getByRole('button', { name: '建群' }).click();
+  await dialog.getByRole('button', { name: '新建小组' }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole('heading', { name, level: 2 })).toBeVisible();
 }
@@ -52,7 +52,7 @@ test('群聊入口：从一句话分出去、顺便问一句、导出 Markdown�
     await test.step('等界面就绪', () => ready(page, electronApp));
     await newGroup(page, '入口');
     await say(page, '先说第一句');
-    const flow = page.getByRole('log', { name: '群聊消息' });
+    const flow = page.getByRole('log', { name: '对话消息' });
     await expect(flow.getByText('收到第 1 轮：先说第一句')).toBeVisible();
     // 头上第二行开头是对话标题：分出去、旁问都会换成新对话的标题。
     const topic = page.locator('.sheet-head .meta-topic');
@@ -137,7 +137,7 @@ test('打「/」挑提示词模板，正文换进输入框还能改；状态栏�
     await composer.press('Enter');
     await expect(
       page
-        .getByRole('log', { name: '群聊消息' })
+        .getByRole('log', { name: '对话消息' })
         .getByText('收到第 1 轮：把这周做完的事列成周报，周五前交'),
     ).toBeVisible();
     await expect(page.locator('.overall-status')).toHaveCount(0);
