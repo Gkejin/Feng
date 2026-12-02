@@ -93,7 +93,7 @@ describe('派给 marvis 的活在任务中心有镜像且跟着会话结果变',
     expect(h.tasks()[0]?.review?.note).toContain('dispatch_task');
   });
 
-  it('会话关闭却没交回结果：中心那件作废，不再一直挂 queued', async () => {
+  it('会话关闭却没交回结果：中心那件按进程退出标失联，不再一直挂 queued', async () => {
     const h = await makeHarness();
     await h.dispatch({
       ...marvisTask,
@@ -109,7 +109,15 @@ describe('派给 marvis 的活在任务中心有镜像且跟着会话结果变',
       status: 'closed',
     });
 
-    expect(h.tasks()[0]?.status).toBe('cancelled');
-    expect(h.tasks()[0]?.cancelReason).toContain('没交回结果');
+    // 46e07f6 起，会话退出没交回结果走 processExited 记失联；本场景没有事先作废，
+    // 所以旧的「会话关闭即作废」期望不再适用。已作废的任务本来就不是 claimed，
+    // processExited 不会动它，作废优先的那条路不需要改这里。
+    expect(h.tasks()[0]?.status).toBe('lost');
+    const exited = h.center
+      .view()
+      .events.filter(
+        (item) => item.taskId === 'mcp-marvis-close' && item.kind === 'process_exited',
+      );
+    expect(String(exited[0]?.text ?? '')).toContain('会话进程退出');
   });
 });
