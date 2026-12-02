@@ -1,5 +1,3 @@
-import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
 import {
   HANDSHAKE_MESSAGE_TYPE,
   type BaseRuntimeAddress,
@@ -53,25 +51,8 @@ export function buildRuntimeAddress(
   };
 }
 
-/**
- * 先写同目录临时文件再改名：读的一方要么读到完整一份，要么读不到，不会读到写了一半的 JSON。
- * 文件里有令牌，只给自己可读。
- */
-export function writeRuntimeAddress(file: string, address: BaseRuntimeAddress): void {
-  mkdirSync(dirname(file), { recursive: true });
-  const temp = `${file}.${String(process.pid)}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(address, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-  renameSync(temp, file);
-}
-
-/** 退出时删掉地址文件；删不掉（盘只读、已经被删）也不能挡住关停。 */
-export function removeRuntimeAddress(file: string): void {
-  try {
-    rmSync(file, { force: true });
-  } catch {
-    // 关停路径上删不掉只能算了，下次启动会覆盖。
-  }
-}
+// 写地址文件和收紧权限已搬到 runtime-address.ts；这里保留导出，调用方不用改。
+export { removeRuntimeAddress, writeRuntimeAddress } from './runtime-address';
 
 interface ParentPortLike {
   postMessage(message: unknown): void;
