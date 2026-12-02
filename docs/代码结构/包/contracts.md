@@ -368,7 +368,7 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `SessionCleanupStateEvent` | 接口 |  |
 | `HealthReportEvent` | 接口 |  |
 | `PluginEvent` | 类型 |  |
-| `parsePluginManifest(value)` | 函数 |  |
+| `parsePluginManifest(value)` | 函数 | 插件清单：没界面的插件不写 client，解析时当空串，下游按空串过滤掉界面入口。 |
 | `panelDeclarationsOf(manifest)` | 函数 | 插件清单里的面板换成插槽声明：编号「插件编号-序号」，排在内置面板后面。 |
 | `isServiceDefinition(value)` | 函数 |  |
 | `parsePluginEvent(value)` | 函数 |  |

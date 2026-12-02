@@ -240,26 +240,62 @@ export function scheduleDeferredPlugins(
   });
 }
 
+/** parsePluginManifest 只回 null；这里补一句人能看懂的原因，供基座写日志。 */
+function manifestIssue(raw: unknown): string {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return '没有 fengApp 字段，或字段不是对象';
+  }
+  const record = raw as Record<string, unknown>;
+  const nonEmpty = (value: unknown): boolean => typeof value === 'string' && value.trim() !== '';
+  const stringArray = (value: unknown): boolean =>
+    Array.isArray(value) && value.every((item) => typeof item === 'string');
+  const checks: readonly (readonly [string, boolean])[] = [
+    ['id', nonEmpty(record['id'])],
+    ['title', nonEmpty(record['title'])],
+    ['server', nonEmpty(record['server'])],
+    [
+      'client',
+      record['client'] === undefined || record['client'] === '' || nonEmpty(record['client']),
+    ],
+    ['provides', stringArray(record['provides'])],
+    ['requires', stringArray(record['requires'])],
+    ['optional', record['optional'] === undefined || stringArray(record['optional'])],
+    ['slots', stringArray(record['slots'])],
+    ['permissions', stringArray(record['permissions'])],
+    [
+      'dispatchCommands',
+      record['dispatchCommands'] === undefined || stringArray(record['dispatchCommands']),
+    ],
+    [
+      'readonlyPaths',
+      record['readonlyPaths'] === undefined || stringArray(record['readonlyPaths']),
+    ],
+    ['panels', record['panels'] === undefined || Array.isArray(record['panels'])],
+  ];
+  const bad = checks.find(([, ok]) => !ok);
+  return bad === undefined ? 'fengApp 字段不合格' : `${bad[0]} 字段不对`;
+}
+
 async function readManifest(
   dir: string,
   pluginId: string,
-  onInvalid: (pluginId: string) => void,
+  onInvalid: (pluginId: string, reason: string) => void,
 ): Promise<PluginManifest | null> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8')) as unknown;
   } catch {
-    onInvalid(pluginId);
+    onInvalid(pluginId, 'package.json 不是合法 JSON');
     return null;
   }
   if (typeof parsed !== 'object' || parsed === null) {
-    onInvalid(pluginId);
+    onInvalid(pluginId, 'package.json 顶层不是对象');
     return null;
   }
   const raw = (parsed as Record<string, unknown>)['fengApp'];
   const manifest = parsePluginManifest(raw);
   if (manifest === null) {
-    onInvalid(pluginId);
+    onInvalid(pluginId, manifestIssue(raw));
     return null;
   }
   if (
@@ -275,7 +311,7 @@ async function readManifest(
 
 export async function scanPluginManifests(
   pluginsDir: string,
-  onInvalid: (pluginId: string) => void = () => undefined,
+  onInvalid: (pluginId: string, reason: string) => void = () => undefined,
 ): Promise<PluginManifest[]> {
   let entries;
   try {

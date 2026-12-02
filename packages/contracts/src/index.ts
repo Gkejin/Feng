@@ -680,6 +680,7 @@ export type PluginEvent =
   | DispatchRulesStateEventT
   | MemberFengStateEventT;
 
+/** 插件清单：没界面的插件不写 client，解析时当空串，下游按空串过滤掉界面入口。 */
 export function parsePluginManifest(value: unknown): PluginManifest | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return null;
@@ -689,7 +690,7 @@ export function parsePluginManifest(value: unknown): PluginManifest | null {
     id,
     title,
     server,
-    client,
+    client: rawClient,
     provides,
     requires,
     optional,
@@ -699,11 +700,13 @@ export function parsePluginManifest(value: unknown): PluginManifest | null {
     readonlyPaths,
     panels,
   } = record;
+  // 没写、写空串都按没界面算；写了别的类型仍不合格。
+  const clientValue = rawClient === undefined || rawClient === '' ? '' : rawClient;
   if (
     !isNonEmptyString(id) ||
     !isNonEmptyString(title) ||
     !isNonEmptyString(server) ||
-    !isNonEmptyString(client) ||
+    (clientValue !== '' && !isNonEmptyString(clientValue)) ||
     !isStringArray(provides) ||
     !isStringArray(requires) ||
     (optional !== undefined && !isStringArray(optional)) ||
@@ -723,7 +726,7 @@ export function parsePluginManifest(value: unknown): PluginManifest | null {
     id,
     title,
     server,
-    client,
+    client: clientValue,
     provides,
     requires,
     ...(optional === undefined ? {} : { optional }),

@@ -289,7 +289,9 @@ async function main(): Promise<void> {
   lap('开库和起服务');
   markStartupStage('装插件');
   const startMode = readStartMode();
-  const builtinManifests = await scanPluginManifests(pluginsDir);
+  const builtinManifests = await scanPluginManifests(pluginsDir, (directory, reason) => {
+    log.warn('base:loader', `插件清单不合格，没装：${directory}，原因：${reason}`);
+  });
   const selection = await selectStartPlugins({
     mode: startMode,
     pluginsDir,

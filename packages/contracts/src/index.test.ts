@@ -93,6 +93,21 @@ describe('parsePluginManifest', () => {
     expect(parsePluginManifest(VALID_MANIFEST)).toEqual(VALID_MANIFEST);
   });
 
+  it('没写 client 的清单按空串装上：没界面的插件不露界面入口', () => {
+    const withoutClient = { ...VALID_MANIFEST };
+    delete (withoutClient as Partial<typeof VALID_MANIFEST>).client;
+    expect(parsePluginManifest(withoutClient)).toEqual({ ...VALID_MANIFEST, client: '' });
+  });
+
+  it('client 写了空串也当没界面；写了别的类型仍不合格', () => {
+    expect(parsePluginManifest({ ...VALID_MANIFEST, client: '' })).toEqual({
+      ...VALID_MANIFEST,
+      client: '',
+    });
+    expect(parsePluginManifest({ ...VALID_MANIFEST, client: 42 })).toBeNull();
+    expect(parsePluginManifest({ ...VALID_MANIFEST, client: '   ' })).toBeNull();
+  });
+
   it('解析声明的只读路径', () => {
     const withPaths = {
       ...VALID_MANIFEST,

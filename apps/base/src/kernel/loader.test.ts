@@ -110,12 +110,32 @@ describe('scanPluginManifests', () => {
     const brokenDir = join(pluginsDir, 'broken-plugin');
     await mkdir(brokenDir, { recursive: true });
     await writeFile(join(brokenDir, 'package.json'), manifestJson({ title: '' }));
-    const skipped: string[] = [];
-    const manifests = await scanPluginManifests(brokenDir.slice(0, pluginsDir.length), (id) => {
-      skipped.push(id);
-    });
-    expect(skipped).toContain('broken-plugin');
+    const skipped: { directory: string; reason: string }[] = [];
+    const manifests = await scanPluginManifests(
+      brokenDir.slice(0, pluginsDir.length),
+      (directory, reason) => {
+        skipped.push({ directory, reason });
+      },
+    );
+    expect(skipped).toContainEqual({ directory: 'broken-plugin', reason: 'title 字段不对' });
     expect(manifests.map((manifest) => manifest.id)).not.toContain('broken-plugin');
+  });
+
+  it('没写 client 的清单照样装上：没界面的插件不露界面入口', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'assistant-no-client-'));
+    try {
+      await mkdir(join(root, 'no-client-plugin'), { recursive: true });
+      // JSON.stringify 会丢掉值为 undefined 的键，正好模拟不写 client。
+      await writeFile(
+        join(root, 'no-client-plugin', 'package.json'),
+        manifestJson({ id: 'no-client-plugin', client: undefined }),
+      );
+      const manifests = await scanPluginManifests(root);
+      expect(manifests.map((manifest) => manifest.id)).toContain('no-client-plugin');
+      expect(manifests.find((manifest) => manifest.id === 'no-client-plugin')?.client).toBe('');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
 
