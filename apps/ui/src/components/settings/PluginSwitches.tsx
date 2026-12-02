@@ -164,7 +164,12 @@ export function PluginSwitches({
                         ? `一起关掉 ${String(asking.others.length + 1)} 个`
                         : `一起打开 ${String(asking.others.length + 1)} 个`}
                     </button>
-                    <button type="button" className="btn" autoFocus onClick={() => setPending(null)}>
+                    <button
+                      type="button"
+                      className="btn"
+                      autoFocus
+                      onClick={() => setPending(null)}
+                    >
                       {asking.off ? '先不关' : '先不开'}
                     </button>
                   </div>

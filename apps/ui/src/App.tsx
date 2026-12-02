@@ -583,16 +583,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [
-    drawerOpen,
-    memoryOpen,
-    scheduleOpen,
-    paletteOpen,
-    settingsOpen,
-    tab,
-    runtime,
-    closeMemory,
-  ]);
+  }, [drawerOpen, memoryOpen, scheduleOpen, paletteOpen, settingsOpen, tab, runtime, closeMemory]);
 
   useEffect(() => {
     const syncHash = (): void => {

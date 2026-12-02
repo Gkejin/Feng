@@ -62,7 +62,11 @@ export function MemoryHomeChoiceDialog({ connected }: { readonly connected: bool
   if (dir === '' && problem === '') return null;
 
   return (
-    <section className="memory-home-card" data-testid="memory-home-choice" aria-label="记忆存放位置">
+    <section
+      className="memory-home-card"
+      data-testid="memory-home-choice"
+      aria-label="记忆存放位置"
+    >
       {dir !== '' ? (
         <p className="memory-home-text">
           风会把你的习惯记在

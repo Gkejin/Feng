@@ -328,7 +328,11 @@ function ModelPicker({
           </p>
         ))}
       </div>
-      <div className={'settings-field-control' + (action === undefined ? '' : ' model-picker-with-action')}>
+      <div
+        className={
+          'settings-field-control' + (action === undefined ? '' : ' model-picker-with-action')
+        }
+      >
         <select
           id={id}
           className="settings-control"
