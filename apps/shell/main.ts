@@ -142,6 +142,7 @@ import {
 import { loginItemTarget, readLoginItem, startedAtLogin, writeLoginItem } from './src/login-item';
 import { HOST_REPLY_EVENT, handleHostRequest, type HostBridgeDeps } from './src/host-bridge';
 import { createCanvasImportHost } from './src/canvas-import';
+import { createCanvasExportHost } from './src/canvas-export';
 import {
   copyFile as copyFileAsync,
   lstat as lstatAsync,
@@ -824,6 +825,27 @@ const canvasImportHost = createCanvasImportHost({
   nativeImage,
 });
 
+/** 画布导出：弹选文件夹，把图片按安全文件名写进去，写完打开那个文件夹；对话框挂主窗口。 */
+const canvasExportHost = createCanvasExportHost({
+  dialog: {
+    showOpenDialog: ({ title, properties }) => {
+      const options = {
+        title,
+        properties: [...properties],
+      };
+      return mainWindow === null || mainWindow.isDestroyed()
+        ? dialog.showOpenDialog(options)
+        : dialog.showOpenDialog(mainWindow, options);
+    },
+  },
+  fs: {
+    exists: (path) => Promise.resolve(existsSync(path)),
+    mkdir: (path, options) => mkdirAsync(path, options).then(() => undefined),
+    writeFile: (path, bytes) => writeFileAsync(path, bytes).then(() => undefined),
+  },
+  openPath: (path) => shell.openPath(path),
+});
+
 /** 插件请本体代办的几件事：弹另存为、选文件夹、在资源管理器里选中。 */
 const hostBridgeDeps: HostBridgeDeps = {
   saveDialog: async ({ title, defaultName, extensions }) => {
@@ -851,6 +873,7 @@ const hostBridgeDeps: HostBridgeDeps = {
   writeText: (path, text) => writeFileAsync(path, text, 'utf8'),
   reveal: (path) => shell.showItemInFolder(path),
   canvasImport: (args) => canvasImportHost.run(args),
+  canvasExport: (args) => canvasExportHost.run(args),
   reply: (pluginId, payload) => {
     if (baseEvents === null) return Promise.resolve();
     return baseEvents.sendCommand({
@@ -1422,6 +1445,7 @@ const CANVAS_COMMAND_OPS = [
   'canvas.load',
   'canvas.save',
   'canvas.import',
+  'canvas.export',
   'canvas.asset',
 ] as const;
 

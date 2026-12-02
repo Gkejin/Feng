@@ -136,6 +136,32 @@ export default function apply(ctx, resources) {
           return { ok: false, error: error instanceof Error ? error.message : String(error) };
         }
       }
+      case 'canvas.export': {
+        const files = record['files'];
+        if (!Array.isArray(files) || files.some((item) =>
+          !isRecord(item) || typeof item['fileName'] !== 'string' || typeof item['base64'] !== 'string'
+        )) {
+          return { ok: false, error: '参数不对' };
+        }
+        try {
+          const reply = await hostAskerOf(ctx, resources)('canvasExportFolder', { files });
+          if (isRecord(reply) && reply['canceled'] === true) {
+            return { ok: true, canceled: true };
+          }
+          if (!isRecord(reply) || typeof reply['folder'] !== 'string'
+            || !Array.isArray(reply['written']) || !Array.isArray(reply['failed'])) {
+            return { ok: false, error: '导出结果无效' };
+          }
+          return {
+            ok: true,
+            folder: reply['folder'],
+            written: reply['written'],
+            failed: reply['failed'],
+          };
+        } catch (error) {
+          return { ok: false, error: error instanceof Error ? error.message : String(error) };
+        }
+      }
       case 'canvas.asset': {
         const name = record['name'];
         const relPath = record['path'];

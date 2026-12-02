@@ -20,6 +20,8 @@ export const HOST_CAPABILITIES = {
   analyzeImage: 'analyzeImage',
   /** 画布导入：弹窗选图片，拷进指定画布的「素材」文件夹，回相对路径和能读到的宽高。 */
   canvasImport: 'canvasImport',
+  /** 画布导出：弹窗选文件夹，把图片按安全文件名写进去，写完打开那个文件夹。 */
+  canvasExportFolder: 'canvasExportFolder',
   /**
    * 模型服务密钥：外壳代办查状态、清除、测连通；明文只在外壳主进程内存里用一下，
    * 不回插件、不进日志。setKey 不走这里。
@@ -208,5 +210,28 @@ export interface CanvasImportResult {
 }
 /** 对话框点了取消。 */
 export interface CanvasImportCanceled {
+  readonly canceled: true;
+}
+
+/** canvasExportFolder：只给文件名和 base64，目标文件夹由外壳弹窗选。 */
+export interface CanvasExportFile {
+  readonly fileName: string;
+  readonly base64: string;
+}
+export interface CanvasExportArgs {
+  readonly files: readonly CanvasExportFile[];
+}
+/** 没写成的：原文件名和原因（非法名、超时、单张超大等）。 */
+export interface CanvasExportFailed {
+  readonly fileName: string;
+  readonly reason: string;
+}
+export interface CanvasExportResult {
+  readonly folder: string;
+  readonly written: readonly string[];
+  readonly failed: readonly CanvasExportFailed[];
+}
+/** 用户在选文件夹对话框里点了取消。 */
+export interface CanvasExportCanceled {
   readonly canceled: true;
 }

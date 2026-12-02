@@ -460,4 +460,28 @@ describe('任务资料包四项代办经 host/request', () => {
     expect(String(d.replies[0]?.payload['error'])).toContain('画布导入');
   });
 
+  it('画布导出：把文件列表交给注入的实现，原样回结果；取消也照回', async () => {
+    const d = deps();
+    const result = {
+      folder: 'D:/导出',
+      written: ['a.png'],
+      failed: [{ fileName: 'b.gif', reason: '只认 png/jpg/jpeg/webp 图片' }],
+    };
+    d.base.canvasExport = vi.fn(() => Promise.resolve(result));
+    const files = [{ fileName: 'a.png', base64: 'YWJj' }];
+    await handleHostRequest(request('canvasExportFolder', { files }), d.base);
+    expect(d.base.canvasExport).toHaveBeenCalledWith({ files });
+    expect(d.replies[0]?.payload['result']).toEqual(result);
+
+    d.base.canvasExport = vi.fn(() => Promise.resolve({ canceled: true }));
+    await handleHostRequest(request('canvasExportFolder', { files }), d.base);
+    expect(d.replies[1]?.payload['result']).toEqual({ canceled: true });
+  });
+
+  it('画布导出没接上时回错误，不让插件一直等', async () => {
+    const d = deps({ canvasExport: undefined });
+    await handleHostRequest(request('canvasExportFolder', { files: [] }), d.base);
+    expect(String(d.replies[0]?.payload['error'])).toContain('画布导出');
+  });
+
 });

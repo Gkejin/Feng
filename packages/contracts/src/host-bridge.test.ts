@@ -41,6 +41,9 @@ describe('插件请本体代办的约定', () => {
     expect(HOST_CAPABILITIES.canvasImport).toBe('canvasImport');
     expect(isHostOp('canvasImport')).toBe(true);
     expect(hostPermissionOf('canvasImport')).toBe('host:canvasImport');
+    expect(HOST_CAPABILITIES.canvasExportFolder).toBe('canvasExportFolder');
+    expect(isHostOp('canvasExportFolder')).toBe(true);
+    expect(hostPermissionOf('canvasExportFolder')).toBe('host:canvasExportFolder');
     expect(isHostOp('modelServicesSecret')).toBe(true);
     expect(HOST_CAPABILITIES.modelServicesSecret).toBe('modelServicesSecret');
     expect(hostPermissionOf('modelServicesSecret')).toBe('host:modelServicesSecret');
@@ -72,6 +75,7 @@ describe('插件请本体代办的约定', () => {
     const sessionArgs = { taskId: 'task-7' };
     const deliveryArgs = { taskId: 'task-7', relative: 'a.txt', action: 'open' };
     const importArgs = { canvas: '我的画布' };
+    const exportArgs = { files: [{ fileName: '图.png', base64: 'YWJj' }] };
     expect(parseHostAskRequest(wrap('taskHandoffFolder', folderArgs))).toEqual(
       wrap('taskHandoffFolder', folderArgs),
     );
@@ -86,6 +90,9 @@ describe('插件请本体代办的约定', () => {
     );
     expect(parseHostAskRequest(wrap('canvasImport', importArgs))).toEqual(
       wrap('canvasImport', importArgs),
+    );
+    expect(parseHostAskRequest(wrap('canvasExportFolder', exportArgs))).toEqual(
+      wrap('canvasExportFolder', exportArgs),
     );
   });
 

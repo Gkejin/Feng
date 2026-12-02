@@ -5,6 +5,9 @@ import {
   type CanvasImportArgs,
   type CanvasImportCanceled,
   type CanvasImportResult,
+  type CanvasExportArgs,
+  type CanvasExportCanceled,
+  type CanvasExportResult,
   type ButlerSecretRefRequest,
   type ButlerSecretRevealResult,
   type ButlerSecretStatus,
@@ -46,6 +49,11 @@ export interface HostBridgeDeps {
    * 只收画布名；素材路径、符号链接、大小、张数上限都在实现里校验。
    */
   canvasImport?: (args: CanvasImportArgs) => Promise<CanvasImportResult | CanvasImportCanceled>;
+  /**
+   * 画布导出：外壳按主窗口和 electron 现搭的实现，单测注入假的。
+   * 只收文件名和 base64；选文件夹、路径穿越、非法文件名、张数大小上限都在实现里校验。
+   */
+  canvasExport?: (args: CanvasExportArgs) => Promise<CanvasExportResult | CanvasExportCanceled>;
   /**
    * 按服务编号读设置里「模型服务」那一条；查不到回 null。
    * 地址、类型、密钥编号都由外壳照这一条取，插件传的地址和密钥编号一概不认。单测注入假的。
@@ -259,6 +267,10 @@ async function run(request: HostAskRequest, deps: HostBridgeDeps): Promise<unkno
   if (request.op === 'canvasImport') {
     if (deps.canvasImport === undefined) throw new Error('画布导入能力还没接上');
     return deps.canvasImport({ canvas: text(args['canvas']) });
+  }
+  if (request.op === 'canvasExportFolder') {
+    if (deps.canvasExport === undefined) throw new Error('画布导出能力还没接上');
+    return deps.canvasExport({ files: (Array.isArray(args['files']) ? args['files'] : []) as CanvasExportArgs['files'] });
   }
   if (request.op === 'taskHandoffFolder') {
     return taskHandoffHostOf(deps).folder(request.pluginId, {

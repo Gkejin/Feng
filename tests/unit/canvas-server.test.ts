@@ -22,6 +22,9 @@ interface Reply {
   canceled?: boolean;
   files?: { relative: string; width?: number; height?: number }[];
   skipped?: { name: string; reason: string }[];
+  folder?: string;
+  written?: string[];
+  failed?: { fileName: string; reason: string }[];
   dataUrl?: string;
   canvases?: { name: string; updatedAt: number }[];
   canvas?: { nodes: unknown[]; edges: unknown[] };
@@ -380,5 +383,47 @@ describe('canvas.import / canvas.asset', () => {
     const reply = await h.send('as5', 'canvas.asset', { name: '甲', path: '素材/big.png' });
     expect(reply.ok).toBe(false);
     expect(reply.error).toContain('30 MB');
+  });
+});
+
+describe('canvas.export', () => {
+  const files = [{ fileName: 'a.png', base64: 'YWJj' }];
+
+  it('export 成功：请外壳代办，回 folder/written/failed', async () => {
+    const h = setup(() =>
+      Promise.resolve({ folder: 'D:/导出', written: ['a.png', 'a (2).png'], failed: [] }),
+    );
+    const reply = await h.send('ex1', 'canvas.export', { name: '甲', files });
+    expect(reply).toMatchObject({
+      requestId: 'ex1', op: 'canvas.export', ok: true,
+      folder: 'D:/导出', written: ['a.png', 'a (2).png'], failed: [],
+    });
+    expect(h.askHost).toHaveBeenCalledWith('canvasExportFolder', { files });
+  });
+
+  it('export 取消回 canceled:true', async () => {
+    const h = setup(() => Promise.resolve({ canceled: true }));
+    expect(await h.send('ex2', 'canvas.export', { name: '甲', files })).toMatchObject({
+      requestId: 'ex2', op: 'canvas.export', ok: true, canceled: true,
+    });
+  });
+
+  it('export 代办报错回 ok:false 带 error', async () => {
+    const h = setup(() => Promise.reject(new Error('用户没给权限')));
+    const reply = await h.send('ex3', 'canvas.export', { name: '甲', files });
+    expect(reply).toMatchObject({ requestId: 'ex3', op: 'canvas.export', ok: false });
+    expect(reply.error).toBe('用户没给权限');
+  });
+
+  it('export 坏参数回「参数不对」', async () => {
+    const h = setup();
+    expect(await h.send('ex4', 'canvas.export', { name: '甲', files: 'x' })).toMatchObject({
+      ok: false, error: '参数不对',
+    });
+    expect(await h.send('ex5', 'canvas.export', { name: '甲', files: [{ fileName: 'a.png' }] }))
+      .toMatchObject({ ok: false, error: '参数不对' });
+    expect(await h.send('ex6', 'canvas.export', { name: '甲', files: [{ base64: 'YWJj' }] }))
+      .toMatchObject({ ok: false, error: '参数不对' });
+    expect(h.askHost).not.toHaveBeenCalled();
   });
 });
