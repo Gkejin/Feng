@@ -31,6 +31,7 @@ import { dispatchPaletteItems } from './components/status/dispatch-commands';
 import { DispatchPauseNotice, useDispatchPause } from './components/status/DispatchPause';
 import { RecoveryBanner } from './components/recovery/RecoveryBanner';
 import { NoticeBar } from './components/status/NoticeBar';
+import { useQuickAskShortcut } from './components/quick-ask/useQuickAskShortcut';
 import { toRecoveryView } from './components/recovery/recovery-state';
 import { UndoCenter } from './components/status/UndoCenter';
 import { KnowledgeCenter } from './components/status/KnowledgeCenter';
@@ -106,6 +107,7 @@ export function App() {
   const [commandFailure, setCommandFailure] = useState<CommandFailureView | null>(null);
   const [justRecovered, setJustRecovered] = useState(false);
   const userPluginNotice = useNewUserPluginNotice();
+  const shortcutNotice = useQuickAskShortcut();
   useUserTheme(settings?.values[THEME_CUSTOM_SETTING_KEY]);
   const previousStartMode = useRef<HostStatus['startMode'] | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -680,6 +682,14 @@ export function App() {
           text={userPluginNotice.text}
           role="status"
           onClose={userPluginNotice.dismiss}
+        />
+      )}
+      {shortcutNotice.notice !== '' && (
+        <NoticeBar
+          className="app-shortcut-notice"
+          text={shortcutNotice.notice}
+          role="status"
+          onClose={shortcutNotice.dismiss}
         />
       )}
       <Regions shortcuts={sideShortcuts} />
