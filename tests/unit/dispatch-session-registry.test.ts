@@ -198,44 +198,31 @@ describe('派活会话登记存进库', () => {
     harness.close();
   });
 
-  it('登记里 pid 死了当场报任务中心进程退出，登记里也不再留着', async () => {
+  it('登记里 pid 死了当场报任务中心进程退出，再续原会话重派一次', async () => {
     const store = new Map<string, string>();
     const center = createCenterService({ now: () => 1_000 });
     seedRegistry(store, 43_211);
-    center.publish(
-      { role: 'scheduler' },
-      {
-        id: 'keep-task',
-        title: '任务 keep',
-        goal: '把 keep 改好',
-        readOnly: false,
-        writeScope: ['*'],
-        steps: ['按任务卡做'],
-        verify: '跑单测',
-      },
-    );
-    center.claim(
-      { role: 'dispatcher' },
-      { taskId: 'keep-task', memberId: 'member-a', sessionId: 'keep-session' },
-    );
+    seedClaimedTask(center);
 
     const harness = await makeHarness(store, center, () => false);
-    expect(harness.runningSessions()).toEqual([]);
 
-    await harness.emit(ACP_PAUSE_EVENT, { paused: true });
-    await harness.emit(BOARD_STATE_EVENT, {
-      pluginId: 'task-board',
-      state: { center: center.view(), tasks: [] },
-    });
-
-    expect(taskOf(center, 'keep-task')?.status).toBe('lost');
-    expect(taskOf(center, 'keep-task')?.claim).toBeNull();
     const exited = center
       .view()
       .events.filter((item) => item.taskId === 'keep-task' && item.kind === 'process_exited');
     expect(exited).toHaveLength(1);
     expect(String(exited[0]?.text ?? '')).toContain('派活程序重启时发现会话进程已经没了');
-    expect(registryOf(store)).toEqual([]);
+
+    // 启动时重排：任务回到在做、会话编号不变，接着原会话起一次。
+    expect(taskOf(center, 'keep-task')?.status).toBe('claimed');
+    expect(taskOf(center, 'keep-task')?.claim?.['sessionId']).toBe('keep-session');
+    expect(
+      harness.events.filter(
+        (item) =>
+          item.event === 'acp/command' &&
+          item.payload['op'] === 'start' &&
+          item.payload['sessionId'] === 'keep-session',
+      ),
+    ).toHaveLength(1);
     harness.close();
   });
 
@@ -388,6 +375,45 @@ describe('派活会话登记存进库', () => {
   }
 
   describe('意外退出接着原会话', () => {
+    it('启动时死 pid 第一次自动重派，续原会话编号', async () => {
+      const store = new Map<string, string>();
+      const center = createCenterService({ now: () => 1_000 });
+      seedRegistry(store, 43_211);
+      seedClaimedTask(center);
+
+      const harness = await makeHarness(store, center, () => false);
+      expect(taskOf(center, 'keep-task')?.status).toBe('claimed');
+      expect(taskOf(center, 'keep-task')?.claim?.['sessionId']).toBe('keep-session');
+      expect(acpStartsOf(harness.events, 'keep-session')).toBe(1);
+      harness.close();
+    });
+
+    it('同一件之前已意外断过一次的这次标卡住', async () => {
+      const store = new Map<string, string>();
+      const center = createCenterService({ now: () => 1_000 });
+      seedRegistry(store, 43_211);
+      seedClaimedTask(center);
+
+      const harness = await makeHarness(store, center, () => false);
+      expect(taskOf(center, 'keep-task')?.status).toBe('claimed');
+
+      // 第一次启动对账算一次意外断；这回会话又崩了，第二次标卡住。
+      await harness.emit(ACP_STATE_EVENT, {
+        sessionId: 'keep-session',
+        memberId: 'member-a',
+        status: 'closed',
+        exitCode: 7,
+      });
+      const task = taskOf(center, 'keep-task');
+      expect(task?.status).toBe('stuck');
+      const reason = String(
+        (task as unknown as Record<string, unknown> | undefined)?.['stuckReason'] ?? '',
+      );
+      expect(reason).toContain('派活程序重启时发现会话进程已经没了');
+      expect(reason).toContain('退出码 7');
+      harness.close();
+    });
+
     it('hung 时只结束登记里这个 pid，再按进程退出接着原会话重派', async () => {
       const store = new Map<string, string>();
       const center = createCenterService({ now: () => 1_000 });

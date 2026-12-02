@@ -167,8 +167,10 @@ export default async function apply(ctx, resources) {
   const handledHung = new Set();
   /** 因卡死被本程序结束的会话：随后那个关闭事件不再当成又一次意外退出。 */
   const suppressedExits = new Set();
-  /** 中心调度器在下面才接好；启动时对账那批退出没有它，也不能走重派。 */
+  /** 中心调度器在下面才接好；启动时对账重派先排进待派队列，接好后再起会话。 */
   let centerDispatcher = null;
+  /** 启动时重派的会话：调度器接好后补记它的会话表，免得被当成没会话的又放回队里。 */
+  const startupRedispatchSessions = new Map();
   const registryPath = join(pluginDataDir, SESSION_REGISTRY_FILE);
   const registryFs = typeof ctx.fs === 'function' ? ctx.fs() : null;
   let registryWrites = Promise.resolve();
@@ -264,42 +266,52 @@ export default async function apply(ctx, resources) {
       emitNotice('dispatch_exit_stuck', `「${str(nextTask['title'], taskId)}」两次意外退出，标成遇到问题等人看`);
       return true;
     }
-    if (centerDispatcher !== null) {
-      centerDispatcher.sessions.set(sessionId, {
-        taskId,
-        memberId,
-        model: str(nextTask['claim']?.['model']),
-        worktreePath: str(nextTask['claim']?.['worktreePath']),
-        targetBranch: str(nextTask['workspace']?.['targetBranch']),
-        baseline: null,
-        reply: '',
-        round: null,
-        version: Number(nextTask['version']) || 0,
-        reviewAt: Number(nextTask['review']?.['at']) || 0,
-        renewedAt: Date.now(),
-        pausedAt: 0,
-        waitingAt: 0,
-        busy: true,
-        seenRunning: false,
-        settling: false,
-      });
-    }
     const card = typeof center['card'] === 'function' ? center['card'](taskId) : '';
-    startAndPrompt(
-      {
-        taskId,
-        sessionId,
-        memberId,
-        title: str(nextTask['title'], taskId),
-        text: card,
-      },
-      `【任务中心】会话意外中断（${reason}），接着原会话重做这一件：\n${card}`,
-    );
+    const config = {
+      taskId,
+      sessionId,
+      memberId,
+      title: str(nextTask['title'], taskId),
+      text: card,
+    };
+    const prompt = `【任务中心】会话意外中断（${reason}），接着原会话重做这一件：\n${card}`;
+    if (centerDispatcher === null) {
+      // 派活程序刚起、成员还没就绪：排进待派队列，接好后再起，不当场失败。
+      startupRedispatchSessions.set(taskId, { nextTask, sessionId, memberId });
+      state.deferredDispatches.set(taskId, { config, prompt });
+    } else {
+      rememberCenterSession(nextTask, sessionId, taskId, memberId);
+      // 走普通派活那条路：成员还没就绪（不在岗、休息、额度、并发满了）就排进待派队列，等空出来再起。
+      tryDispatch(config, prompt);
+    }
     emitNotice(
       'dispatch_exit_redispatch',
       `「${str(nextTask['title'], taskId)}」意外退出，接着原会话重派一次`,
     );
     return true;
+  }
+
+  /** 把重派的会话记进调度器会话表，免得下一拍被当成没会话跟着的又放回队里。 */
+  function rememberCenterSession(nextTask, sessionId, taskId, memberId) {
+    if (centerDispatcher === null) return;
+    centerDispatcher.sessions.set(sessionId, {
+      taskId,
+      memberId,
+      model: str(nextTask['claim']?.['model']),
+      worktreePath: str(nextTask['claim']?.['worktreePath']),
+      targetBranch: str(nextTask['workspace']?.['targetBranch']),
+      baseline: null,
+      reply: '',
+      round: null,
+      version: Number(nextTask['version']) || 0,
+      reviewAt: Number(nextTask['review']?.['at']) || 0,
+      renewedAt: Date.now(),
+      pausedAt: 0,
+      waitingAt: 0,
+      busy: true,
+      seenRunning: false,
+      settling: false,
+    });
   }
 
   /** 进程退出报完中心后：意外断的第一次原会话重派、第二次标卡住；其余照原来的失败计数走。 */
@@ -429,7 +441,6 @@ export default async function apply(ctx, resources) {
         '派活程序重启时发现会话进程已经没了',
         '',
         str(entry['sessionId']),
-        false,
       );
     }
     await saveSessionRegistry();
@@ -2289,6 +2300,16 @@ export default async function apply(ctx, resources) {
     log: (message) =>
       ctx.emit('plugin/log', { type: 'plugin/log', pluginId: 'dispatch', level: 'info', message }),
   });
+  // 启动时排队的重派：调度器接好了，补记会话表，再按待派队列起会话。
+  for (const [queuedTaskId, { nextTask, sessionId, memberId }] of startupRedispatchSessions) {
+    rememberCenterSession(nextTask, sessionId, queuedTaskId, memberId);
+  }
+  startupRedispatchSessions.clear();
+  for (const memberId of new Set(
+    [...state.deferredDispatches.values()].map((item) => item.config.memberId),
+  )) {
+    drainDeferred(memberId);
+  }
   const runCenter = (job) => {
     if (stoppingForShutdown) return;
     void Promise.resolve()
