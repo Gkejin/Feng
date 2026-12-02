@@ -24,6 +24,9 @@ interface 参数表 {
   结束行: number;
   全量: boolean;
   JSON输出: boolean;
+  目录前缀: string | undefined;
+  标题关键词: string | undefined;
+  标签名: string | undefined;
 }
 
 const 命令别名 = new Map<string, string>([
@@ -58,6 +61,9 @@ export function 读取参数(参数: string[]): 参数表 {
     结束行: Number.MAX_SAFE_INTEGER,
     全量: false,
     JSON输出: false,
+    目录前缀: undefined,
+    标题关键词: undefined,
+    标签名: undefined,
   };
   const 位置参数: string[] = [];
   for (let 序号 = 0; 序号 < 参数.length; 序号 += 1) {
@@ -89,6 +95,21 @@ export function 读取参数(参数: string[]): 参数表 {
     }
     if (当前 === '--end' || 当前 === '--止') {
       结果.结束行 = Number(读下一个(参数, 序号, 当前));
+      序号 += 1;
+      continue;
+    }
+    if (当前 === '--目录' || 当前 === '--dir') {
+      结果.目录前缀 = 读下一个(参数, 序号, 当前);
+      序号 += 1;
+      continue;
+    }
+    if (当前 === '--标题' || 当前 === '--heading') {
+      结果.标题关键词 = 读下一个(参数, 序号, 当前);
+      序号 += 1;
+      continue;
+    }
+    if (当前 === '--标签' || 当前 === '--tag') {
+      结果.标签名 = 读下一个(参数, 序号, 当前);
       序号 += 1;
       continue;
     }
@@ -132,7 +153,13 @@ function 摘要(内容: string): string {
   return 字符.length > 100 ? 字符.slice(0, 100).join('') + '…' : 清理;
 }
 
-function 输出命中(命中表: 查询命中[], JSON输出: boolean): void {
+interface 命中输出 extends 查询命中 {
+  目录: string;
+  标题路径: string;
+  标签: string[];
+}
+
+function 输出命中(命中表: 命中输出[], JSON输出: boolean): void {
   if (JSON输出) {
     console.log(JSON.stringify(命中表, null, 2));
     return;
@@ -162,7 +189,11 @@ export function 主程序(参数: string[]): void {
     console.error('增量索引耗时(毫秒)：' + 增量.耗时毫秒 + '；未变文件：' + 增量.结果.未变文件数);
     const { db } = 打开索引数据库(选项.数据库路径);
     try {
-      const 命中表: 查询命中[] = 搜索块(db, 选项.查询词, 20).map((行) => ({
+      const 命中表: 命中输出[] = 搜索块(db, 选项.查询词, 20, {
+        目录前缀: 选项.目录前缀,
+        标题关键词: 选项.标题关键词,
+        标签名: 选项.标签名,
+      }).map((行) => ({
         块标识: 行.块标识,
         文件路径: 行.文件路径,
         相对路径: 行.相对路径,
@@ -173,6 +204,9 @@ export function 主程序(参数: string[]): void {
         内容: 行.内容,
         修改时间: 行.修改时间,
         分值: 行.分值 ?? 0,
+        目录: 行.相对目录 ?? '',
+        标题路径: 行.标题路径文本 ?? 行.标题路径 ?? '',
+        标签: 行.标签列表 ?? [],
       }));
       输出命中(命中表, 选项.JSON输出);
     } finally {

@@ -1,5 +1,35 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { 打开索引数据库, 查询关键词, 写入块索引 } from './sqlite.ts';
+import {
+  打开索引数据库,
+  查询关键词,
+  写入块索引,
+  搜索块,
+  统计块数,
+  统计文件数,
+} from './sqlite.ts';
+import type { 索引行 } from './sqlite.ts';
+
+function 写块(db: ReturnType<typeof 打开索引数据库>['db'], 覆盖: Partial<索引行> = {}): void {
+  写入块索引(db, {
+    块标识: 'a.md:1-2',
+    文件路径: '数据/我的/a.md',
+    相对路径: '数据/我的/a.md',
+    范围: '测试',
+    标题: '额度上限',
+    标题层级: 1,
+    标题路径: '["额度上限"]',
+    起始行: 1,
+    结束行: 2,
+    内容: '额度上限的细则说明。',
+    修改时间毫秒: 1000,
+    修改时间: '2026-11-23T00:00:00.000Z',
+    文件大小: 100,
+    ...覆盖,
+  });
+}
 
 describe('SQLite FTS5 trigram', () => {
   it('建表、写入中文块，并用 trigram 查到连续中文片段', () => {
@@ -36,6 +66,134 @@ describe('SQLite FTS5 trigram', () => {
       expect(db.isOpen).toBe(true);
     } finally {
       db.close();
+    }
+  });
+
+  it('写入时补齐目录、标题路径文本和标签，读回时带标签数组', () => {
+    const { db } = 打开索引数据库(':memory:');
+    try {
+      写块(db, {
+        相对路径: '项目/归档/旧额度.md',
+        文件路径: '项目/归档/旧额度.md',
+        标题路径: '["额度上限","细则"]',
+        标签: '["财务","额度"]',
+      });
+      const 命中 = 查询关键词(db, '额度上限');
+      expect(命中).toHaveLength(1);
+      expect(命中[0]?.相对目录).toBe('项目/归档');
+      expect(命中[0]?.标题路径文本).toBe('额度上限 > 细则');
+      expect(命中[0]?.标签).toBe('["财务","额度"]');
+      expect(命中[0]?.标签列表).toEqual(['财务', '额度']);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('按目录前缀、标题路径关键词、标签筛选，组合时取交集', () => {
+    const { db } = 打开索引数据库(':memory:');
+    try {
+      写块(db, {
+        块标识: '正常:1-2',
+        相对路径: '数据/我的/a.md',
+        文件路径: '数据/我的/a.md',
+        标题路径文本: '额度上限 > 细则',
+        标签: '["财务","额度"]',
+        标签列表: ['财务', '额度'],
+        内容: '额度上限说明',
+      });
+      写块(db, {
+        块标识: '归档:1-2',
+        相对路径: '数据/归档/b.md',
+        文件路径: '数据/归档/b.md',
+        标题: '额度上限（作废）',
+        标题路径文本: '旧额度',
+        标签: '["财务"]',
+        标签列表: ['财务'],
+        内容: '额度上限说明',
+      });
+      写块(db, {
+        块标识: '其它:1-2',
+        相对路径: '其它/c.md',
+        文件路径: '其它/c.md',
+        标题路径文本: '额度上限',
+        标签: '["人事"]',
+        标签列表: ['人事'],
+        内容: '额度上限说明',
+      });
+      const 全部 = 搜索块(db, '额度', 20).map((行) => 行.块标识);
+      expect(全部).toHaveLength(3);
+      expect(搜索块(db, '额度', 20, { 目录前缀: '数据' }).map((行) => 行.块标识)).toEqual([
+        '正常:1-2',
+        '归档:1-2',
+      ]);
+      expect(搜索块(db, '额度', 20, { 标题关键词: '细则' }).map((行) => 行.块标识)).toEqual([
+        '正常:1-2',
+      ]);
+      expect(搜索块(db, '额度', 20, { 标签名: '财务' }).map((行) => 行.块标识)).toEqual([
+        '正常:1-2',
+        '归档:1-2',
+      ]);
+      expect(
+        搜索块(db, '额度', 20, {
+          目录前缀: '数据',
+          标题关键词: '细则',
+          标签名: '财务',
+        }).map((行) => 行.块标识),
+      ).toEqual(['正常:1-2']);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('作废和归档路径的块排在正常结果后面', () => {
+    const { db } = 打开索引数据库(':memory:');
+    try {
+      写块(db, { 块标识: '正常', 文件路径: '数据/我的/a.md', 标题: '额度上限', 内容: '额度上限说明' });
+      写块(db, { 块标识: '归档', 文件路径: '数据/归档/b.md', 标题: '额度上限', 内容: '额度上限说明' });
+      写块(db, { 块标识: '作废', 文件路径: '数据/我的/c.md', 标题: '额度上限（作废）', 内容: '额度上限说明' });
+      const 命中 = 搜索块(db, '额度', 20);
+      expect(命中.map((行) => 行.块标识)).toEqual(['正常', '归档', '作废']);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('旧库打开时自动补齐新列，并清空块与文件让增量索引重建', () => {
+    const 目录 = mkdtempSync(join(tmpdir(), 'pa-sqlite-'));
+    try {
+      const 数据库路径 = join(目录, 'index.sqlite');
+      {
+        const { db } = 打开索引数据库(数据库路径);
+        db.exec('DROP TABLE 块');
+        db.exec(
+          [
+            'CREATE VIRTUAL TABLE 块 USING fts5(',
+            '  块标识 UNINDEXED, 文件路径 UNINDEXED, 相对路径 UNINDEXED, 范围 UNINDEXED,',
+            '  标题, 标题层级 UNINDEXED, 标题路径 UNINDEXED, 起始行 UNINDEXED, 结束行 UNINDEXED,',
+            "  内容, 修改时间毫秒 UNINDEXED, 修改时间 UNINDEXED, 文件大小 UNINDEXED, tokenize='trigram'",
+            ');',
+          ].join('\n'),
+        );
+        db.exec(
+          "INSERT INTO 块(块标识, 文件路径, 相对路径, 范围, 标题, 内容) VALUES('old:1-2','old.md','old.md','测试','旧块','旧内容')",
+        );
+        db.close();
+      }
+      {
+        const { db } = 打开索引数据库(数据库路径);
+        try {
+          const 列 = db.prepare('PRAGMA table_info(块)').all().map((行) => String(行['name']));
+          expect(列).toContain('相对目录');
+          expect(列).toContain('标题路径文本');
+          expect(列).toContain('标签');
+          expect(统计块数(db)).toBe(0);
+          expect(统计文件数(db)).toBe(0);
+        } finally {
+          db.close();
+        }
+      }
+    } finally {
+      rmSync(目录, { recursive: true, force: true });
     }
   });
 });

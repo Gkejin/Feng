@@ -67,4 +67,83 @@ describe('命令行', () => {
     const 状态 = 运行(['status', ...公共]);
     expect(状态).toContain('文件数');
   });
+
+  it('搜支持按目录、标题路径、标签筛选，作废排后且结果带新字段', () => {
+    临时目录 = mkdtempSync(join(tmpdir(), `pa-${process.env.FENG_TEST_RUN_MARKER ?? ''}`));
+    const 根目录 = 临时目录;
+    const 项目目录 = join(根目录, 'Ai-Memory', '项目');
+    mkdirSync(join(项目目录, '归档'), { recursive: true });
+    mkdirSync(join(项目目录, '其它'), { recursive: true });
+    const 正常路径 = join(项目目录, '额度.md');
+    const 归档路径 = join(项目目录, '归档', '旧额度.md');
+    const 同级路径 = join(项目目录, '其它', '额度.md');
+    writeFileSync(
+      正常路径,
+      '---\ntags: [财务, 额度]\n---\n# 额度上限\n\n## 细则\n\n额度上限的细则说明，派活上限在这里写死。\n',
+    );
+    writeFileSync(
+      归档路径,
+      '---\ntags: [财务]\n---\n# 额度上限（作废）\n\n旧的额度上限说明。\n',
+    );
+    writeFileSync(
+      同级路径,
+      '---\ntags: [人事]\n---\n# 额度上限\n\n## 细则\n\n人事口径的额度上限细则。\n',
+    );
+    const 配置路径 = join(根目录, '范围.json');
+    writeFileSync(
+      配置路径,
+      JSON.stringify({
+        索引范围: [
+          {
+            名称: '记忆仓库',
+            根目录: join(根目录, 'Ai-Memory').split(String.fromCharCode(92)).join('/'),
+            遍历: '递归',
+          },
+        ],
+        排除目录名: ['交接', '.git', '参考源码', 'node_modules'],
+        文件扩展名: ['.md'],
+        单块最多字数: 800,
+      }),
+    );
+    const 公共 = ['--config', 配置路径, '--db', join(根目录, 'data', 'index.sqlite')];
+    const 建库 = JSON.parse(运行(['建索引', '--全量', ...公共, '--json'])) as Record<
+      string,
+      number
+    >;
+    expect(建库['新增文件数']).toBe(3);
+
+    const 搜 = (参数: string[]): Record<string, unknown>[] =>
+      JSON.parse(运行(['搜', '额度上限', ...公共, '--json', ...参数])) as Record<
+        string,
+        unknown
+      >[];
+
+    const 全部 = 搜([]);
+    expect(全部.length).toBeGreaterThan(0);
+    expect(String(全部[全部.length - 1]?.['相对路径'])).toBe('项目/归档/旧额度.md');
+    const 任一条 = 全部[0];
+    expect('目录' in (任一条 ?? {})).toBe(true);
+    expect('标题路径' in (任一条 ?? {})).toBe(true);
+    expect(Array.isArray(任一条?.['标签'])).toBe(true);
+
+    const 按目录 = 搜(['--目录', '项目/归档']);
+    expect(按目录.length).toBeGreaterThan(0);
+    expect(按目录.every((行) => String(行['目录']).startsWith('项目/归档'))).toBe(true);
+    expect(new Set(按目录.map((行) => String(行['相对路径'])))).toEqual(
+      new Set(['项目/归档/旧额度.md']),
+    );
+
+    const 按标题 = 搜(['--标题', '细则']);
+    expect(new Set(按标题.map((行) => String(行['相对路径'])))).toEqual(
+      new Set(['项目/额度.md', '项目/其它/额度.md']),
+    );
+
+    const 按标签 = 搜(['--标签', '财务']);
+    expect(new Set(按标签.map((行) => String(行['相对路径'])))).toEqual(
+      new Set(['项目/额度.md', '项目/归档/旧额度.md']),
+    );
+
+    const 组合 = 搜(['--目录', '项目', '--标题', '细则', '--标签', '财务']);
+    expect(new Set(组合.map((行) => String(行['相对路径'])))).toEqual(new Set(['项目/额度.md']));
+  });
 });
