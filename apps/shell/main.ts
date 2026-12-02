@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { createHash, randomBytes } from 'node:crypto';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   app,
   BrowserWindow,
@@ -1160,6 +1161,29 @@ function journalApplied(): ReturnType<typeof createTaskCenterStore> | undefined 
     journalAppliedStore = null;
   }
   return journalAppliedStore ?? undefined;
+}
+
+/** 风起来之前、任务管道还没开时先直写一遍待写：基座没起，没人跟我们抢库。 */
+async function replayJournalDirectOnStartup(): Promise<void> {
+  if (dataBlock !== null) return;
+  // main.ts 编到 apps/shell/dist，插件在仓库根的 plugins 下；按运行时路径找，不让 tsc 去解析 .mjs 类型。
+  const modulePath = join(
+    __dirname,
+    '..',
+    '..',
+    '..',
+    'plugins',
+    'dispatch',
+    'mcp',
+    'replay-journal-direct.mjs',
+  );
+  const { replayJournalDirect } = (await import(pathToFileURL(modulePath).href)) as {
+    replayJournalDirect: (options: {
+      dataDir: string;
+    }) => Promise<{ done: number; failed: number; left: number }>;
+  };
+  const result = await replayJournalDirect({ dataDir: dataDirs.folder });
+  if (result.done > 0) console.info(`任务中心启动前直写了 ${result.done} 条`);
 }
 let journalReplaying = false;
 function replayJournalSoon(attempt = 0): void {
@@ -3075,6 +3099,10 @@ async function start(): Promise<void> {
   attachPluginProtocol(
     () => currentHandshake?.port ?? 0,
     () => currentHandshake?.token ?? '',
+  );
+  // 基座和任务管道都还没起：先把上次没写成的一笔直写进库，写不动就留给连上后的补写。
+  void replayJournalDirectOnStartup().catch((error: unknown) =>
+    console.error('任务中心启动前直写没成', error),
   );
   taskMcpPipe = await startTaskMcpPipe(
     async (command) => {
