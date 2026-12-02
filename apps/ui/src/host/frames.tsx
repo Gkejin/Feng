@@ -8,7 +8,10 @@ import {
   type StartMode,
 } from '@feng/contracts';
 import { PluginFrame } from '../components/PluginFrame';
+import { ChangesSection } from '../components/side-panel/ChangesSection';
 import { ContextSection } from '../components/side-panel/ContextSection';
+import { EnvSection } from '../components/side-panel/EnvSection';
+import { SchedulesLine } from '../components/side-panel/SchedulesLine';
 import { NoPluginPanel } from '../components/status/NoPluginPanel';
 import type { UiPluginDefinition } from './define';
 import { createStore, useStore } from './kit/store';
@@ -143,7 +146,11 @@ export function framePanels(bridge: HostBridge, getJson = fetchJson): UiPluginDe
     contributes: [
       { slot: 'region.left', component: LeftPanels, order: 100 },
       // 右栏五组按 order 排：环境 10、上下文 20、输出文件 30、更改 40、后台任务（任务清单）50。
+      { slot: 'region.right', component: EnvSection, order: 10 },
       { slot: 'region.right', component: ContextSection, order: 20 },
+      { slot: 'region.right', component: ChangesSection, order: 40 },
+      // 后台任务组（任务清单插件，order 50）的末行
+      { slot: 'region.right', component: SchedulesLine, order: 51 },
       { slot: 'region.right', component: RightPanels, order: 100 },
       { slot: 'timeline.footer', component: FooterCards, order: 100 },
     ],

@@ -34,12 +34,22 @@ export interface UsageRow {
   readonly reported: boolean;
 }
 
+/** 成员会话当前的环境：群后端把 acp-driver 的 session/env 转进 groups/state 的 env，按成员记最新一份。 */
+export interface MemberEnv {
+  readonly sessionId: string;
+  readonly cwd: string;
+  readonly model: string;
+  readonly permissionMode: string;
+  readonly at: number;
+}
+
 export interface ActivityState {
   readonly items: readonly ActivityItem[];
   readonly usage: Readonly<Record<string, UsageRow>>;
   readonly compacts: Readonly<Record<string, number>>;
   readonly lastCompactAt: Readonly<Record<string, number>>;
   readonly noUsage: ReadonlySet<string>;
+  readonly env: Readonly<Record<string, MemberEnv>>;
   readonly undo: readonly string[];
   readonly names: Readonly<Record<string, string>>;
   readonly groupNames: Readonly<Record<string, string>>;
@@ -50,6 +60,7 @@ export interface ActivityState {
 const EMPTY: ActivityState = {
   items: [],
   usage: {},
+  env: {},
   compacts: {},
   lastCompactAt: {},
   noUsage: new Set<string>(),
@@ -152,7 +163,18 @@ export function applyActivityEvent(type: string, event: Record<string, unknown>)
       compacts[memberId] = (store.getState().compacts[memberId] ?? 0) + 1;
       lastCompactAt[memberId] = count(record['at'], Date.now());
     }
-    store.setState({ items, usage, noUsage, names, groupNames, compacts, lastCompactAt });
+    const env: Record<string, MemberEnv> = {};
+    for (const [memberId, raw] of Object.entries(asDict(state['env']))) {
+      const record = asDict(raw);
+      env[memberId] = {
+        sessionId: text(record['sessionId']),
+        cwd: text(record['cwd']),
+        model: text(record['model']),
+        permissionMode: text(record['permissionMode']),
+        at: count(record['at'], 0),
+      };
+    }
+    store.setState({ items, usage, env, noUsage, names, groupNames, compacts, lastCompactAt });
     return;
   }
   if (type === 'usage/updated') {
@@ -233,6 +255,10 @@ export function useCompactCount(memberId: string): number {
 
 export function useUsageByMember(): ActivityState['usage'] {
   return useStore(store, (state) => state.usage);
+}
+
+export function useMemberEnv(): ActivityState['env'] {
+  return useStore(store, (state) => state.env);
 }
 
 export function useNoUsageMembers(): ActivityState['noUsage'] {

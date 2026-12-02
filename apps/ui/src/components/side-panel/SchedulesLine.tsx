@@ -1,0 +1,64 @@
+import { useEffect, useState } from 'react';
+import type { ScheduleView } from '@feng/contracts';
+import { useRuntime } from '../../host/react';
+import { nextRunLabel } from '../schedule/cron-text';
+import './side-panel.css';
+
+export interface NextSchedule {
+  /** 没暂停的条数。 */
+  readonly active: number;
+  readonly text: string;
+  readonly at: number;
+}
+
+/** 没暂停、算得出下一次的条目里最先到点的那条；一条都没有返回 null。 */
+export function nextSchedule(schedules: readonly ScheduleView[]): NextSchedule | null {
+  const running = schedules.filter((entry) => !entry.paused);
+  let best: { text: string; at: number } | null = null;
+  for (const entry of running) {
+    const at = entry.nextRun === null ? Number.NaN : Date.parse(entry.nextRun);
+    if (Number.isNaN(at)) continue;
+    if (best === null || at < best.at) best = { text: entry.text, at };
+  }
+  return best === null ? null : { active: running.length, ...best };
+}
+
+/**
+ * 右栏第五组「后台任务」的末行：定时任务下一次什么时候跑、跑什么；点开定时任务中心。
+ * 没有在用的定时任务就不占位置：这一行只回答「接下来会自动发生什么」。
+ * 规格见记忆仓库 项目/风/调研/界面参考/右侧面板.md「定下的做法」。
+ */
+export function SchedulesLine() {
+  const runtime = useRuntime();
+  const [schedules, setSchedules] = useState<readonly ScheduleView[]>([]);
+  // 「明天 09:00」这类说法跟着时间走，一分钟重算一次
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const off = window.fengApp.onDispatchState((view) => setSchedules(view.schedules ?? []));
+    void window.fengApp.dispatchCommand({ op: 'schedule-list' }).catch(() => undefined);
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => {
+      off();
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const next = nextSchedule(schedules);
+  if (next === null) return null;
+  return (
+    <div className="side-tail" data-kind="side-schedules">
+      <button
+        type="button"
+        className="side-change"
+        title={next.text}
+        onClick={() => runtime.runCommand('shell.openSchedules')}
+      >
+        <span className="side-change-label">
+          定时：{nextRunLabel(next.at, now)} {next.text}
+        </span>
+        {next.active > 1 && <span className="side-output-task">共 {next.active} 个</span>}
+      </button>
+    </div>
+  );
+}

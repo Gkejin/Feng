@@ -1,0 +1,80 @@
+import { useEffect, useState } from 'react';
+import { parseWorktreesStateEvent, type WorktreeUndoItem } from '@feng/contracts';
+import { useRuntime } from '../../host/react';
+import './side-panel.css';
+
+/** 右栏只列最近几条，全部的在撤回中心里看。 */
+export const CHANGES_SHOWN = 8;
+
+/** 还能撤回的改动，新的在前；已合并、已撤销、失效的和标明不可撤回的不算「这次的改动」。 */
+export function visibleChanges(items: readonly WorktreeUndoItem[]): WorktreeUndoItem[] {
+  return items
+    .filter((item) => item.state === 'available' && item.undoable !== false)
+    .sort((a, b) => b.createdAt - a.createdAt);
+}
+
+function LineCount({ item }: { item: WorktreeUndoItem }) {
+  if (item.added === undefined && item.removed === undefined) return null;
+  return (
+    <span
+      className="side-change-count"
+      aria-label={`加 ${item.added ?? 0} 行，删 ${item.removed ?? 0} 行`}
+    >
+      <span className="side-change-add">+{item.added ?? 0}</span>
+      <span className="side-change-del">−{item.removed ?? 0}</span>
+    </span>
+  );
+}
+
+/**
+ * 右栏第四组「更改」：成员在工作副本里写下、现在还能撤回的文件，每行写对象和增删行数。
+ * 点一行打开撤回中心看前后对比、决定撤不撤；这里只看不撤，撤回要过审批，不在 272px 里做。
+ * 主会话直接改的文件不经工作副本，没有记录，先不列。
+ * 规格见记忆仓库 项目/风/调研/界面参考/右侧面板.md「定下的做法」。
+ */
+export function ChangesSection() {
+  const runtime = useRuntime();
+  const [items, setItems] = useState<readonly WorktreeUndoItem[]>([]);
+
+  useEffect(() => {
+    const off = window.fengApp.onPluginEvent((event) => {
+      const parsed = parseWorktreesStateEvent(event);
+      if (parsed?.state.undoHistory !== undefined) setItems(parsed.state.undoHistory);
+    });
+    // 读一次现状；读不到就保持空状态，不在右栏报错，撤回中心里有重试
+    void window.fengApp.worktreesCommand({ op: 'undoHistory' }).catch(() => undefined);
+    return off;
+  }, []);
+
+  const changes = visibleChanges(items);
+  const open = () => runtime.runCommand('shell.openUndoCenter');
+  return (
+    <section className="side-group" aria-label="更改" data-kind="side-changes">
+      <h3 className="side-head">
+        <span>更改</span>
+        {changes.length > 0 && <span>{changes.length}</span>}
+      </h3>
+      {changes.length === 0 ? (
+        <p className="side-empty">这次会话还没有改动文件</p>
+      ) : (
+        <ul className="side-list">
+          {changes.slice(0, CHANGES_SHOWN).map((item) => (
+            <li key={item.id}>
+              <button type="button" className="side-change" title={item.path} onClick={open}>
+                <span className="side-change-label">{item.label}</span>
+                <LineCount item={item} />
+              </button>
+            </li>
+          ))}
+          {changes.length > CHANGES_SHOWN && (
+            <li>
+              <button type="button" className="side-more" onClick={open}>
+                在撤回中心看全部 {changes.length} 条
+              </button>
+            </li>
+          )}
+        </ul>
+      )}
+    </section>
+  );
+}
