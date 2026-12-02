@@ -181,7 +181,7 @@ const 建表语句 = [
 
 function 确保新列(db: DatabaseSync): void {
   const 列信息 = db.prepare('PRAGMA table_info(块)').all();
-  const 列名 = new Set(列信息.map((列) => String(列.name)));
+  const 列名 = new Set(列信息.map((列) => String(列['name'])));
   if (新列.every((列) => 列名.has(列))) return;
   // FTS5 虚拟表不能 ALTER 加列，旧表整体重建；清空文件记录让下次增量索引重写全部块。
   db.exec('DROP TABLE 块');
@@ -233,7 +233,7 @@ function 读取已记录向量维度(db: DatabaseSync): number | undefined {
     .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
     .get(向量表名);
   if (行 === undefined) return undefined;
-  const 匹配 = /embedding\s+FLOAT\[(\d+)\]/iu.exec(String(行.sql ?? ''));
+  const 匹配 = /embedding\s+FLOAT\[(\d+)\]/iu.exec(String(行['sql'] ?? ''));
   if (匹配 === null) return undefined;
   const 维度 = Number(匹配[1]);
   return Number.isInteger(维度) && 维度 > 0 ? 维度 : undefined;
@@ -353,7 +353,7 @@ export function 读取文件记录(
 export function 删除文件索引(db: DatabaseSync, 路径: string): void {
   const 行号表 = db.prepare('SELECT rowid, 块标识 FROM 块 WHERE 文件路径 = ?').all(路径);
   const 删除语句 = db.prepare('DELETE FROM 块 WHERE rowid = ?');
-  for (const 行 of 行号表) 删除语句.run(行.rowid);
+  for (const 行 of 行号表) 删除语句.run(Number(行['rowid']));
   删除块向量(
     db,
     行号表.map((行) => String(行['块标识'])),
@@ -574,11 +574,11 @@ export function 查询向量邻居(
         ' WHERE embedding MATCH ? ORDER BY distance LIMIT ?',
     )
     .all(转向量位(向量), 上限);
-  const 段标识表 = 行表.map((行) => String(行.chunk_id));
+  const 段标识表 = 行表.map((行) => String(行['chunk_id']));
   const 距离表 = new Map<string, number>();
   行表.forEach((行, 序) => {
     const 段标识 = 段标识表[序] ?? '';
-    if (段标识 !== '') 距离表.set(段标识, Number(行.distance));
+    if (段标识 !== '') 距离表.set(段标识, Number(行['distance']));
   });
   const 块表 = new Map<string, string>();
   for (const 片 of 分片(段标识表, 400)) {
