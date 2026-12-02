@@ -9,7 +9,10 @@ const pluginsRoot = join(repoRoot, 'plugins');
 const forbidden = new Set<string>(FORBIDDEN_PLUGIN_IMPORTS);
 
 /** 存量越界只在这里登记，不在这次修复；新增或行号变化都会被测试拦下。 */
-const KNOWN_VIOLATIONS = new Set<string>([]);
+const KNOWN_VIOLATIONS = new Set<string>([
+  // driver.mjs 用 fs 读写/改名/删除插件数据目录里的 Marvis 自动确认进度 JSON，并创建该目录；不只是读一个文件，不能从 index.mjs 传入替代。
+  'plugins/member-marvis/driver.mjs:8:node:fs',
+]);
 
 interface SpecifierPattern {
   readonly label: string;

@@ -26,6 +26,14 @@ const SERVER_BASELINE: readonly string[] = [
   'plugins/dispatch/server/index.mjs -> plugins/task-board/state.mjs',
   'plugins/member-registry/registry.mjs -> plugins/member-claude/launch.mjs',
   'plugins/member-registry/registry.mjs -> plugins/member-codex/launch.mjs',
+  // MCP 在风没开时直写任务库和知识库，经不了服务
+  'plugins/dispatch/mcp/core.mjs -> plugins/task-board/center.mjs',
+  // MCP 在风没开时直写任务库和知识库，经不了服务
+  'plugins/dispatch/mcp/direct.mjs -> plugins/task-board/center-service.mjs',
+  // MCP 在风没开时直写任务库和知识库，经不了服务
+  'plugins/dispatch/mcp/knowledge-direct.mjs -> plugins/knowledge/server/knowledge-search.mjs',
+  // MCP 在风没开时直写任务库和知识库，经不了服务
+  'plugins/dispatch/mcp/knowledge-direct.mjs -> plugins/knowledge/server/knowledge-mcp.mjs',
 ];
 
 const IMPORT_PATTERN =
