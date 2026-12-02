@@ -92,6 +92,7 @@
       "apps/base/dist/**/*",
       "apps/ui/dist/**/*",
       "build/bundle/**/*",
+      "build/compile-cache/**/*",
       "apps/风/src/**/*.ts",
       "!apps/风/src/**/*.test.ts",
       "!apps/风/src/mcp-fake-server.ts",
@@ -119,7 +120,8 @@
       "!node_modules/**/{test,tests,__tests__}/**"
     ],
     "asarUnpack": [
-      "plugins/gemini-bridge/extension/**"
+      "plugins/gemini-bridge/extension/**",
+      "build/compile-cache/**"
     ]
   },
   "scripts": {

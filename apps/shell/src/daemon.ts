@@ -32,6 +32,10 @@ export const SOURCE_CLIENT_ENV_KEY = 'FENG_ALLOW_SOURCE_CLIENT';
 /** 基座读这个环境变量决定装 build/bundle 里的打包产物；只由窗口壳按打包与否显式给。 */
 export const BUNDLE_ROOT_ENV_KEY = 'FENG_BUNDLE_ROOT';
 
+/** 基座和它拉起的插件后端读这两个环境变量，用发布包里预生成的 Node 编译缓存。 */
+export const COMPILE_CACHE_ENV_KEY = 'NODE_COMPILE_CACHE';
+export const COMPILE_CACHE_PORTABLE_ENV_KEY = 'NODE_COMPILE_CACHE_PORTABLE';
+
 /**
  * 打包版产物在 asar 的 build/bundle：壳源码在 <asar>/apps/shell/dist，往上三级到 asar 根再拼。
  * 开发版返回空串，由 baseForkEnv 统一不写这个变量。
@@ -90,11 +94,21 @@ export function buildBaseForkArgs(
   args: string[];
   options: ForkOptions;
 } {
+  const isPackaged = options.isPackaged ?? packagedApp();
   const env = baseForkEnv(
     options.allowSourceClientFallback === true,
     options.env,
-    bundleRootOf(shellDir, options.isPackaged ?? packagedApp()),
+    bundleRootOf(shellDir, isPackaged),
   );
+  // 打包版把基座和它拉起的插件后端指到发布包里预生成的 Node 编译缓存；portable 让换盘符安装也能命中。
+  // 目录不存在或 Node 版本对不上时 Node 自己会忽略缓存，照常启动。
+  if (isPackaged) {
+    env[COMPILE_CACHE_ENV_KEY] = join(shellDir, '..', '..', '..', 'build', 'compile-cache');
+    env[COMPILE_CACHE_PORTABLE_ENV_KEY] = '1';
+  } else {
+    delete env[COMPILE_CACHE_ENV_KEY];
+    delete env[COMPILE_CACHE_PORTABLE_ENV_KEY];
+  }
   // 档位由壳算好再告诉基座：基座自己不再判断该不该降档，只按收到的值装插件。
   env[START_MODE_ENV_KEY] = options.startMode ?? 'normal';
   return {

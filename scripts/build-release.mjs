@@ -311,6 +311,9 @@ try {
   step('打单文件：基座与插件服务端');
   runNode('build-servers.mjs');
 
+  step('预生成 Node 编译缓存');
+  runNode('build-compile-cache.mjs', ['--out', join(root, 'build', 'compile-cache')]);
+
   // 先出程序、验包，再跑整轮检查：包本身的毛病（熔丝、缺文件、私人路径、起不来）几分钟就暴露，
   // 不用等整轮检查跑完才知道。整轮检查没过照样不写进「发布」。
   step('electron-builder 出程序');
