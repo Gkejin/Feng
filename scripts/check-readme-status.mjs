@@ -16,6 +16,9 @@ const IGNORED = new Set([
   '发布',
 ]);
 
+/** 改自 Gemini Web Bridge CLI（MIT）的 Chrome 扩展，原样保留，不套本项目 README 规矩（同 fd20126 对 lint/格式的排除）。 */
+const SKIP_PATH_PREFIX = 'plugins/gemini-bridge/extension/';
+
 function readmes(dir) {
   const found = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -30,6 +33,7 @@ function readmes(dir) {
 export function missingReadmeSections(root) {
   return readmes(root).flatMap((path) => {
     const file = relative(root, path).replaceAll('\\', '/');
+    if (file.startsWith(SKIP_PATH_PREFIX)) return [];
     const text = readFileSync(path, 'utf8');
     return ['已实现', '计划开发'].flatMap((title) =>
       readmeSectionText(text, title) === '' ? [`${file}：缺「${title}」小节或内容为空`] : [],

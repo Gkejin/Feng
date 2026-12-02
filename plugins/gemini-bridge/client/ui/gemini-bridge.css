@@ -31,7 +31,7 @@
   flex: 0 0 auto;
   width: var(--space-2);
   height: var(--space-2);
-  border-radius: 50%;
+  border-radius: var(--radius-pill);
   background: var(--c-fg-muted);
 }
 
@@ -76,8 +76,8 @@
 }
 
 .gb-btn:focus-visible {
-  outline: 2px solid var(--c-focus-ring);
-  outline-offset: 2px;
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .gb-reinstall {
