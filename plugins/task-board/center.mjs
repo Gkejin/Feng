@@ -1041,6 +1041,17 @@ export function accept(center, actor, input, now) {
       task.merge?.status === 'pending' ? '这件正在把改动并回去，等结果' : '这件已经验收通过了',
     );
   }
+  // 分组要等下级都结了才能验收：下级还在做就打勾，会把没做完的活一起算完（用户 2026-12-02 提的 t279 误收）。
+  if (task.container === true || !isLeaf(center, task)) {
+    const unfinished = childrenOf(center, task.id).filter(
+      (child) => child.status !== STATUS.accepted && child.status !== STATUS.cancelled,
+    );
+    if (unfinished.length > 0) {
+      return fail(
+        `还有 ${unfinished.length} 件下级没做完：${unfinished.map((child) => child.id).join('、')}`,
+      );
+    }
+  }
   // 主会话自己做完、没经过成员领和交的（包括只用来记事的上级任务），写明在哪做的就能直接打勾；
   // 不然任务中心一直挂着「待接手」，用户看到的和实际做到哪对不上（用户 2026-12-02 要求根治）。
   const selfHeld =

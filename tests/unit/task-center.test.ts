@@ -401,6 +401,55 @@ describe('任务中心：交、验收、退回', () => {
     );
   });
 
+  it('分组有下级还在做：验收失败，原因里列出没做完的编号', () => {
+    const center = createCenter();
+    const parent = publish(center, scheduler, { title: '分组', container: true }, NOW).task!.id;
+    const done = published(center, { parentId: parent, writeScope: ['a'] });
+    const cancelled = published(center, { parentId: parent, writeScope: ['b'] });
+    const submitted = published(center, { parentId: parent, writeScope: ['c'] });
+    const open = published(center, { parentId: parent, writeScope: ['d'] });
+    for (const id of [done, submitted]) {
+      claim(center, dispatcher, { memberId: 'feng', sessionId: id, taskId: id }, NOW);
+      submit(center, dispatcher, { taskId: id, changedFiles: [] }, NOW);
+    }
+    accept(center, scheduler, { taskId: done }, NOW);
+    cancel(center, scheduler, { taskId: cancelled, reason: '不做了' }, NOW);
+    const result = accept(center, scheduler, { taskId: parent, note: '主会话自己收' }, NOW);
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe(`还有 2 件下级没做完：${submitted}、${open}`);
+    expect(center.tasks.get(parent)?.status).toBe('open');
+  });
+
+  it('分组下级都结了：带 note 验收照旧通过', () => {
+    const center = createCenter();
+    const parent = publish(
+      center,
+      scheduler,
+      { title: '分组', container: true, moreRounds: true },
+      NOW,
+    ).task!.id;
+    const done = published(center, { parentId: parent, writeScope: ['a'] });
+    const cancelled = published(center, { parentId: parent, writeScope: ['b'] });
+    claim(center, dispatcher, { memberId: 'feng', sessionId: done, taskId: done }, NOW);
+    submit(center, dispatcher, { taskId: done, changedFiles: [] }, NOW);
+    accept(center, scheduler, { taskId: done }, NOW);
+    cancel(center, scheduler, { taskId: cancelled, reason: '不做了' }, NOW);
+    expect(center.tasks.get(parent)?.status).toBe('open');
+    const result = accept(center, scheduler, { taskId: parent, note: '下级都结了' }, NOW);
+    expect(result.error).toBe('');
+    expect(center.tasks.get(parent)?.status).toBe('accepted');
+  });
+
+  it('没有下级的任务照旧验收', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng');
+    submit(center, dispatcher, { taskId: id, changedFiles: [] }, NOW);
+    const result = accept(center, scheduler, { taskId: id }, NOW);
+    expect(result.error).toBe('');
+    expect(center.tasks.get(id)?.status).toBe('accepted');
+  });
+
   it('主会话自己接：标在做写明是谁，成员领不到它和撞范围的；报进展续上，做完打勾，做不下去放回', () => {
     const center = createCenter();
     setPaused(center, user, true, NOW);
