@@ -77,6 +77,54 @@ describe('replayTaskCenterJournal', () => {
     expect(stuckLines(dir)).toEqual([]);
   });
 
+  it('台账里已应用的行直接删掉，不发命令', async () => {
+    writeFileSync(
+      join(dir, PENDING_FILE),
+      `${entryLine('done', '已经应用')}\n${entryLine('r1', '还没应用')}\n`,
+      'utf8',
+    );
+    const marked: string[] = [];
+    const applied = {
+      isApplied: (requestId: string) => requestId === 'done',
+      markApplied: (requestId: string) => {
+        marked.push(requestId);
+      },
+    };
+    const sent: string[] = [];
+    const result = await replayTaskCenterJournal(
+      dir,
+      (command) => {
+        sent.push(requestIdOf(command));
+        return Promise.resolve(landedReply(requestIdOf(command)));
+      },
+      'run-1',
+      applied,
+    );
+    expect(result).toEqual({ done: 2, left: 0 });
+    expect(sent).toEqual(['r1']);
+    expect(marked).toEqual(['r1']);
+    expect(existsSync(join(dir, PENDING_FILE))).toBe(false);
+  });
+
+  it('landed 判定补成后记进台账', async () => {
+    writeFileSync(join(dir, PENDING_FILE), `${entryLine('r1', '发布一条')}\n`, 'utf8');
+    const marked: string[] = [];
+    const applied = {
+      isApplied: () => false,
+      markApplied: (requestId: string) => {
+        marked.push(requestId);
+      },
+    };
+    const result = await replayTaskCenterJournal(
+      dir,
+      () => Promise.resolve(landedReply('r1')),
+      'run-1',
+      applied,
+    );
+    expect(result).toEqual({ done: 1, left: 0 });
+    expect(marked).toEqual(['r1']);
+  });
+
   it('同一次打开风里连着重放 5 次都没补进：只算 1 次，不挪走', async () => {
     // 插件比连上基座晚起来时就是这样：同一条一次运行里被重放好几次
     writeFileSync(

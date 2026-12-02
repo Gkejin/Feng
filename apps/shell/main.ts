@@ -164,6 +164,7 @@ import { resolveDataDirs, resolveRuntimeDataDirs } from './src/data-root';
 import { readPlacement, WINDOW_PLACEMENT_FILE, writePlacement } from './src/window-placement';
 import { seedFengHome } from './src/feng-home';
 import { replayTaskCenterJournal } from './src/task-center-journal';
+import { createTaskCenterStore, openStore } from '@feng/store';
 import { DATA_ROOT_ARG_PREFIX, dataDirOverride } from './src/data-dir';
 import type { DataBlock } from './src/data-blocker-page';
 import {
@@ -1143,6 +1144,7 @@ function onHandshake(handshake: Handshake): void {
 const JOURNAL_RETRY_MS = [3_000, 15_000, 60_000] as const;
 // 每次打开风算一次：插件晚起来时这几次重放都不算新的没补进，别把正常的记录挪进「任务中心补不进」
 const JOURNAL_RUN_ID = `run-${Date.now()}`;
+const journalApplied = createTaskCenterStore(openStore(join(dataDirs.settings, 'settings.db')));
 let journalReplaying = false;
 function replayJournalSoon(attempt = 0): void {
   const delay = JOURNAL_RETRY_MS[attempt];
@@ -1155,6 +1157,7 @@ function replayJournalSoon(attempt = 0): void {
       dataDirs.settings,
       (command) => events.sendCommandWithState(command as unknown as ShellCommand, 30_000),
       JOURNAL_RUN_ID,
+      journalApplied,
     )
       .then(({ done, left }) => {
         if (done > 0) console.info(`任务中心补写了风没开时记下的 ${done} 条`);

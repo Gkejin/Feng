@@ -19,6 +19,12 @@ export interface JournalReplayResult {
   readonly left: number;
 }
 
+/** 任务中心存档里「这个请求已经应用过」的台账；由调用方注入，没给就照旧只看回包。 */
+export interface TaskCenterJournalApplied {
+  isApplied(requestId: string): boolean;
+  markApplied(requestId: string): void;
+}
+
 /** 连续这么多次打开风都没补成，就不再挡着后面记下的改动。 */
 export const JOURNAL_MAX_ATTEMPTS = 3;
 
@@ -62,6 +68,7 @@ export async function replayTaskCenterJournal(
   settingsDir: string,
   send: (command: Record<string, unknown>) => Promise<unknown>,
   runId: string,
+  applied?: TaskCenterJournalApplied,
 ): Promise<JournalReplayResult> {
   const file = join(settingsDir, TASK_CENTER_JOURNAL_FILE);
   if (!existsSync(file)) return { done: 0, left: 0 };
@@ -84,6 +91,11 @@ export async function replayTaskCenterJournal(
     const raw = isRecord(payload) ? payload['requestId'] : undefined;
     const requestId = typeof raw === 'string' ? raw : '';
     if (!isRecord(command) || requestId === '') continue;
+    // 台账里记过就直接删行：这条已经应用过，再发一遍会重复改任务中心。
+    if (applied?.isApplied(requestId) === true) {
+      done += 1;
+      continue;
+    }
     // 前面有一条没补成，后面的也先不补，保持记下时的先后（发布在前、改在后）
     if (left.length > 0) {
       left.push(line);
@@ -97,6 +109,7 @@ export async function replayTaskCenterJournal(
       ok = false;
     }
     if (ok) {
+      applied?.markApplied(requestId);
       done += 1;
       continue;
     }
