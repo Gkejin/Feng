@@ -3172,6 +3172,7 @@ async function start(): Promise<void> {
     }),
   ]);
   await createWindow();
+  // 注册结果（成功/失败）由 global-shortcut 经 host:shortcut-status 推给界面。
   installGlobalShortcut(() => mainWindow);
   if (currentHandshake === null) {
     // 冷启动常要 8 秒，窗口先出来是常态，不是失败；真连不上看后面有没有「基座握上手」那一句（U48）。

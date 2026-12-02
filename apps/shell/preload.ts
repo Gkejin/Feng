@@ -40,6 +40,12 @@ function onChannel<T>(
 }
 
 const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
+const isUndefined = (value: unknown): value is undefined => value === undefined;
+const isShortcutStatus = (value: unknown): value is { accelerator: string; ok: boolean } => {
+  if (typeof value !== 'object' || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return typeof record['accelerator'] === 'string' && typeof record['ok'] === 'boolean';
+};
 const isDaemonStatus = (value: unknown): value is DaemonStatus =>
   value === 'running' || value === 'restarting' || value === 'stopped';
 
@@ -155,6 +161,8 @@ const isPreviewStateView = (value: unknown): value is PreviewStateView => {
 const HOST_PLUGIN_EVENT_CHANNEL = 'host:plugin-event';
 const HOST_DISPATCH_STATE_CHANNEL = 'host:dispatch-state';
 const HOST_DISPATCH_NOTICE_CHANNEL = 'host:dispatch-notice';
+const HOST_FOCUS_COMPOSER_CHANNEL = 'host:focus-composer';
+const HOST_SHORTCUT_STATUS_CHANNEL = 'host:shortcut-status';
 const RENDERER_EVENT_OWNERS: Readonly<Record<string, string>> = {
   'groups/state': 'groups',
   'groups/timeline': 'groups',
@@ -221,6 +229,11 @@ contextBridge.exposeInMainWorld('fengApp', {
     onChannel('host:connection-change', isBoolean, callback),
   onDaemonStatusChange: (callback: (status: DaemonStatus) => void): (() => void) =>
     onChannel('host:daemon-status', isDaemonStatus, callback),
+  onFocusComposer: (callback: () => void): (() => void) =>
+    onChannel(HOST_FOCUS_COMPOSER_CHANNEL, isUndefined, callback),
+  onShortcutStatus: (
+    callback: (status: { accelerator: string; ok: boolean }) => void,
+  ): (() => void) => onChannel(HOST_SHORTCUT_STATUS_CHANNEL, isShortcutStatus, callback),
   groupsCommand: (payload: Record<string, unknown>): Promise<readonly PluginClientEntry[]> => {
     if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
       throw new Error('群服务命令格式不合法');

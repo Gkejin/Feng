@@ -6,6 +6,12 @@ import { app, globalShortcut } from 'electron';
 
 export const QUICK_ASK_ACCELERATOR = 'Ctrl+Shift+Space';
 export const FOCUS_COMPOSER_CHANNEL = 'host:focus-composer';
+export const SHORTCUT_STATUS_CHANNEL = 'host:shortcut-status';
+
+export interface ShortcutStatus {
+  readonly accelerator: string;
+  readonly ok: boolean;
+}
 
 /** 本模块用到的窗口能力；BrowserWindow 天然满足。 */
 export interface ShortcutWindow {
@@ -15,6 +21,14 @@ export interface ShortcutWindow {
   show(): void;
   focus(): void;
   webContents: { isDestroyed(): boolean; send(channel: string, ...args: unknown[]): void };
+}
+
+/** 把注册结果推给主窗；窗口还没加载好或已销毁就跳过，照发 focus-composer 的方式走。 */
+function pushShortcutStatus(getWindow: () => ShortcutWindow | null, ok: boolean): void {
+  const window = getWindow();
+  if (window === null || window.isDestroyed() || window.webContents.isDestroyed()) return;
+  const status: ShortcutStatus = { accelerator: QUICK_ASK_ACCELERATOR, ok };
+  window.webContents.send(SHORTCUT_STATUS_CHANNEL, status);
 }
 
 /** 注册快捷键；返回是否注册成功。 */
@@ -33,14 +47,17 @@ export function installGlobalShortcut(getWindow: () => ShortcutWindow | null): b
     });
   } catch (error: unknown) {
     console.warn(`快捷键 ${QUICK_ASK_ACCELERATOR} 注册出错`, error);
+    pushShortcutStatus(getWindow, false);
     return false;
   }
   if (!registered) {
     console.warn(`快捷键 ${QUICK_ASK_ACCELERATOR} 没注册上：可能被别的程序占用`);
+    pushShortcutStatus(getWindow, false);
     return false;
   }
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();
   });
+  pushShortcutStatus(getWindow, true);
   return true;
 }

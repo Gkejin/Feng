@@ -84,6 +84,10 @@ declare global {
       getHostStatus(): Promise<HostStatus>;
       onHostConnectionChange(callback: (connected: boolean) => void): () => void;
       onDaemonStatusChange(callback: (status: DaemonStatus) => void): () => void;
+      onFocusComposer(callback: () => void): () => void;
+      onShortcutStatus(
+        callback: (status: { accelerator: string; ok: boolean }) => void,
+      ): () => void;
       onHostPluginsChange(callback: (plugins: readonly PluginClientEntry[]) => void): () => void;
       onPluginCommandError(
         callback: (error: {

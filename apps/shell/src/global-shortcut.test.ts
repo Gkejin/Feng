@@ -20,7 +20,11 @@ vi.mock('electron', () => ({
   },
 }));
 
-import { FOCUS_COMPOSER_CHANNEL, installGlobalShortcut } from './global-shortcut';
+import {
+  FOCUS_COMPOSER_CHANNEL,
+  installGlobalShortcut,
+  SHORTCUT_STATUS_CHANNEL,
+} from './global-shortcut';
 
 function fakeWindow(minimized = false) {
   return {
@@ -44,6 +48,11 @@ describe('全局快捷键随手问', () => {
     register.mockReturnValue(true);
     const window = fakeWindow(true);
     expect(installGlobalShortcut(() => window)).toBe(true);
+    expect(window.webContents.send).toHaveBeenCalledTimes(1);
+    expect(window.webContents.send).toHaveBeenCalledWith(SHORTCUT_STATUS_CHANNEL, {
+      accelerator: 'Ctrl+Shift+Space',
+      ok: true,
+    });
     expect(register).toHaveBeenCalledWith('Ctrl+Shift+Space', expect.any(Function));
     register.mock.calls[0]?.[1]();
     expect(window.restore).toHaveBeenCalled();
@@ -65,11 +74,16 @@ describe('全局快捷键随手问', () => {
     expect(unregisterAll).toHaveBeenCalled();
   });
 
-  it('注册失败只返回 false，不抛', () => {
+  it('注册失败只返回 false，不抛，并发一次失败 status', () => {
     register.mockReturnValue(false);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    expect(() => installGlobalShortcut(() => null)).not.toThrow();
-    expect(installGlobalShortcut(() => null)).toBe(false);
+    const window = fakeWindow();
+    expect(() => installGlobalShortcut(() => window)).not.toThrow();
+    expect(window.webContents.send).toHaveBeenCalledTimes(1);
+    expect(window.webContents.send).toHaveBeenCalledWith(SHORTCUT_STATUS_CHANNEL, {
+      accelerator: 'Ctrl+Shift+Space',
+      ok: false,
+    });
     warn.mockRestore();
   });
 
