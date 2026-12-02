@@ -378,6 +378,7 @@ export default function apply(ctx, resources) {
 
   /** 先建出 extension/src，再把地址和口令写进引导文件；两步都异步。 */
   async function writeBootstrap(port) {
+    if (disposed) return;
     const bootstrap =
       "self.FENG_BRIDGE = { url: 'ws://127.0.0.1:" +
       port +
@@ -386,23 +387,34 @@ export default function apply(ctx, resources) {
       token +
       "' };";
     try {
+      if (disposed) return;
       await bootstrapFs.mkdir(bootstrapFiles.dir, { recursive: true });
+      if (disposed) return;
       await bootstrapFs.writeText(bootstrapFiles.file, bootstrap);
+      if (disposed) {
+        try {
+          await bootstrapFs.remove(bootstrapFiles.file);
+        } catch {
+          // 删不掉不影响卸载流程，afterEach 还会再删一次。
+        }
+      }
     } catch (error) {
       bootstrapError = error instanceof Error ? error.message : String(error);
     }
   }
 
   // 随机端口要等 listen 之后才知道，端口定了再把引导文件写进扩展目录。
+  let currentPort = 0;
   server.listen(0, '127.0.0.1', () => {
     const address = server.address();
-    const port = typeof address === 'object' && address !== null ? address.port : 0;
-    void writeBootstrap(port);
+    currentPort = typeof address === 'object' && address !== null ? address.port : 0;
+    void writeBootstrap(currentPort);
   });
 
   const service = {
     status: () => ({
       state: connected ? '已连接' : '未连接',
+      port: currentPort,
       version,
       ...(bootstrapError === '' ? {} : { bootstrapError }),
     }),

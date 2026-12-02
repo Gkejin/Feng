@@ -81,6 +81,7 @@ interface BridgeResult {
 interface BridgeService {
   readonly status: () => {
     readonly state: string;
+    readonly port: number;
     readonly version: string;
     /** 引导文件写不出去时才出现，写成功时没有这个字段。 */
     readonly bootstrapError?: string;
@@ -101,16 +102,26 @@ interface BridgeModule {
 }
 
 let dispose: (() => void) | undefined;
+/** 当前用例的 service，waitForBootstrap 据此核对引导文件端口，避免旧用例晚到的写入串味。 */
+let currentService: BridgeService | undefined;
 
-/** 引导文件是监听回调里异步写的，等它出现且内容完整到能解析。 */
-async function waitForBootstrap(timeoutMs = 5000): Promise<BridgeInfo> {
+/** 引导文件是监听回调里异步写的，等端口等于这次插件 status() 报的端口才返回。 */
+async function waitForBootstrap(service?: BridgeService, timeoutMs = 5000): Promise<BridgeInfo> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() <= deadline) {
     if (existsSync(BOOTSTRAP_FILE)) {
       try {
-        return readBridge();
+        const info = readBridge();
+        const target = service ?? currentService;
+        if (target !== undefined) {
+          const statusPort = target.status().port;
+          const filePort = Number(new URL(info.url).port);
+          if (statusPort > 0 && filePort === statusPort) return info;
+        } else {
+          return info;
+        }
       } catch {
-        // 文件刚建出来还没写完，再等一轮。
+        // 文件刚建出来还没写完，或端口尚未匹配，再等一轮。
       }
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -152,7 +163,8 @@ async function applyPlugin(pluginDir = PLUGIN_DIR): Promise<Applied> {
   if (typeof service !== 'object' || service === null) {
     throw new Error('插件没登记 service');
   }
-  return { dispose: stop, service: service as BridgeService, harness };
+  currentService = service as BridgeService;
+  return { dispose: stop, service: currentService, harness };
 }
 
 /** 引导文件里地址和口令是分开的，连接时把口令拼进查询串。 */
@@ -240,6 +252,7 @@ afterEach(() => {
   vi.useRealTimers();
   dispose?.();
   dispose = undefined;
+  currentService = undefined;
   // 只删测试生成的引导文件；src 里还有扩展的源码，整个目录删掉会把扩展一起删没。
   rmSync(BOOTSTRAP_FILE, { force: true });
   // 私有数据目录会被插件写入「连上过」标记，每条用例前清空，互不串味。
@@ -281,12 +294,12 @@ describe('Gemini 桥接插件后端：连接与配对', () => {
   it('对上口令：hello 回 hello-ok、ping 回 pong，状态变已连接', async () => {
     const { service } = await applyPlugin();
     const bridge = await waitForBootstrap();
-    expect(service.status()).toEqual({ state: '未连接', version: '' });
+    expect(service.status()).toMatchObject({ state: '未连接', version: '' });
 
     const ws = await connect(connectUrl(bridge));
     ws.send(JSON.stringify({ type: 'hello', extensionId: 'ext-test', version: '1.2.3' }));
     expect(await nextMessage(ws)).toEqual({ type: 'hello-ok' });
-    expect(service.status()).toEqual({ state: '已连接', version: '1.2.3' });
+    expect(service.status()).toMatchObject({ state: '已连接', version: '1.2.3' });
 
     ws.send(JSON.stringify({ type: 'ping' }));
     expect(await nextMessage(ws)).toEqual({ type: 'pong' });
