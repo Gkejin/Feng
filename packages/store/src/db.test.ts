@@ -1,5 +1,7 @@
+import { spawn } from 'node:child_process';
 import {
   copyFileSync,
+  existsSync,
   mkdtempSync,
   mkdirSync,
   readdirSync,
@@ -8,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -278,3 +280,141 @@ describe('openStore', () => {
     expect(() => store.db.prepare('SELECT 1').get()).toThrow();
   });
 });
+
+/** 三个命令行会话同一瞬间开同一个库：开库源码从本包 src 加载，切 WAL 前的锁竞争才会被真实复现。 */
+const concurrentOpenChild = String.raw`
+import { registerHooks, stripTypeScriptTypes } from 'node:module';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+// 子进程开的是本包源码，不是 dist：CI 上测试先于构建，dist 未必存在。
+const [dbFile, migrationsDir, dbTsPath, contractsTsPath, readyFile, startFile, rowKey] =
+  process.argv.slice(2);
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === '@feng/contracts') {
+      return { url: pathToFileURL(contractsTsPath).href, shortCircuit: true };
+    }
+    try {
+      return nextResolve(specifier, context);
+    } catch (error) {
+      if (specifier.startsWith('.') && specifier.endsWith('.js')) {
+        return nextResolve(specifier.slice(0, -3) + '.ts', context);
+      }
+      if (specifier.startsWith('.') && !/\\.[a-z]+$/i.test(specifier)) {
+        return nextResolve(specifier + '.ts', context);
+      }
+      throw error;
+    }
+  },
+  load(url, context, nextLoad) {
+    if (url.startsWith('file:') && url.endsWith('.ts')) {
+      const source = readFileSync(fileURLToPath(url), 'utf8');
+      return {
+        format: 'module',
+        source: stripTypeScriptTypes(source, { mode: 'strip' }),
+        shortCircuit: true,
+      };
+    }
+    return nextLoad(url, context);
+  },
+});
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const { openStore } = await import(pathToFileURL(dbTsPath).href);
+// 三个进程都加载完源码再一起开库，模拟同一秒起三个命令行会话。
+writeFileSync(readyFile, 'ready');
+const deadline = Date.now() + 20_000;
+while (!existsSync(startFile)) {
+  if (Date.now() > deadline) {
+    process.stdout.write('TIMEOUT');
+    process.exit(3);
+  }
+  await sleep(1);
+}
+try {
+  const store = openStore(dbFile, migrationsDir);
+  store.db
+    .prepare('INSERT INTO settings(key, value, default_value_at_version, updated_at) VALUES(?,?,?,?)')
+    .run(rowKey, 'v', 'v1', Date.now());
+  store.close();
+  process.stdout.write('OK');
+} catch (error) {
+  process.stdout.write('ERR ' + (error && error.code) + ' ' + (error && error.message));
+  process.exitCode = 1;
+}
+`;
+
+const dbTsPath = fileURLToPath(new URL('./db.ts', import.meta.url));
+const contractsTsPath = fileURLToPath(new URL('../../contracts/src/index.ts', import.meta.url));
+
+async function openFromThreeProcesses(
+  dbFile: string,
+  round: number,
+  scriptPath: string,
+): Promise<string[]> {
+  const dir = dirname(dbFile);
+  const startFile = join(dir, 'go');
+  const readyFiles = [0, 1, 2].map((index) => join(dir, `ready-${index}`));
+  const children = readyFiles.map(
+    (readyFile, index) =>
+      new Promise<{ readyFile: string; output: string }>((resolve) => {
+        const child = spawn(
+          process.execPath,
+          [
+            '--disable-warning=ExperimentalWarning',
+            scriptPath,
+            dbFile,
+            migrationsDir,
+            dbTsPath,
+            contractsTsPath,
+            readyFile,
+            startFile,
+            `k${round}-${index}`,
+          ],
+          { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
+        );
+        let output = '';
+        child.stdout?.setEncoding('utf8');
+        child.stderr?.setEncoding('utf8');
+        child.stdout?.on('data', (chunk: string) => (output += chunk));
+        child.stderr?.on('data', (chunk: string) => (output += chunk));
+        child.on('close', () => resolve({ readyFile, output: output.trim() }));
+      }),
+  );
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline) {
+    if (readyFiles.every((file) => existsSync(file))) break;
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+  writeFileSync(startFile, 'go');
+  const results = await Promise.all(children);
+  return results.filter((item) => item.output !== 'OK').map((item) => item.output.slice(0, 200));
+}
+
+describe('几个进程同时开任务库', () => {
+  it('三个进程同时开同一个库并各写一行，连跑 50 次都不撞锁', async () => {
+    const scriptDir = tempDir();
+    const scriptPath = join(scriptDir, 'concurrent-open.mjs');
+    writeFileSync(scriptPath, concurrentOpenChild, 'utf8');
+
+    const failures: string[] = [];
+    for (let round = 1; round <= 50; round += 1) {
+      const dir = tempDir();
+      const path = dbPath(dir);
+      const bad = await openFromThreeProcesses(path, round, scriptPath);
+      if (bad.length > 0) {
+        failures.push(`第 ${round} 轮：${bad.join(' | ')}`);
+      }
+      const store = openStore(path, migrationsDir);
+      try {
+        const row = store.db.prepare('SELECT COUNT(*) AS n FROM settings').get() as { n: number };
+        if (row.n !== 3) failures.push('第 ' + round + ' 轮只写入 ' + row.n + ' 行');
+      } finally {
+        store.close();
+      }
+    }
+    expect(failures, '三个进程不能报 database is locked').toEqual([]);
+  }, 180_000);
+});
+

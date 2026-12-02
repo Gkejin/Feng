@@ -79,9 +79,33 @@ function registerAuditHash(db: DatabaseSync): void {
   );
 }
 
+// 切 WAL 要独占锁，而 busy_timeout 对这个 PRAGMA 不生效：别的进程占着库时会立刻 SQLITE_BUSY。
+// 等一会儿重试到超时，三个进程同一秒开库就能依次切过去。
+function switchToWal(db: DatabaseSync): void {
+  const deadline = Date.now() + BUSY_TIMEOUT_MS;
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (;;) {
+    if (pragmaValue(db, 'journal_mode').toLowerCase() === 'wal') {
+      return;
+    }
+    try {
+      db.exec('PRAGMA journal_mode = WAL;');
+      return;
+    } catch (error: unknown) {
+      if (Date.now() >= deadline) {
+        throw error;
+      }
+      Atomics.wait(pause, 0, 0, 10);
+    }
+  }
+}
+
 function applyPragmas(db: DatabaseSync): void {
-  db.exec('PRAGMA journal_mode = WAL;');
+  // 切 journal_mode 要拿锁，必须排在 busy_timeout 后面：否则另一个进程正占着库时，
+  // 这个 PRAGMA 不等锁直接报 database is locked，三个会话同一秒开库就撞上。
   db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS};`);
+  // 已经是 WAL 就不用再切：省掉一次不必要的独占锁，也避免开库时的锁竞争。
+  switchToWal(db);
   db.exec('PRAGMA foreign_keys = ON;');
   if (pragmaValue(db, 'foreign_keys') !== '1') {
     throw new AppError('store-pragma-failed', '数据库没能打开外键约束');
