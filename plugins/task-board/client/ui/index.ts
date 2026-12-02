@@ -1,5 +1,6 @@
 import { definePlugin } from '@host';
 import { DecisionSlot } from './DecisionCard';
+import { OutputsSection } from './OutputsSection';
 import { startTaskBoard } from './session';
 import { TaskBoard, useWaitingBadge } from './TaskBoard';
 import './task-board.css';
@@ -19,6 +20,8 @@ export default definePlugin({
       region: { name: '任务与审批', tab: '任务与审批', rail: '任务清单' },
       useBadge: useWaitingBadge,
     },
+    // 右栏第三组「输出文件」：数据在任务中心的交付里，所以由本插件贡献，不让本体去读插件内部。
+    { slot: 'region.right', component: OutputsSection, order: 30 },
     { slot: 'timeline.decision', component: DecisionSlot },
   ],
 });
