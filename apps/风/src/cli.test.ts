@@ -40,6 +40,7 @@ type LogEvent =
       repeats?: number;
     }
   | { type: 'error'; message: string; reason?: string }
+  | { type: 'task_board'; action: string; ok: boolean; error: string }
   | { type: 'request_budget'; level: string; 请求次数: number }
   | AgentEvent;
 
@@ -1261,5 +1262,188 @@ describe('模型环境变量接入', () => {
       .join('\n');
     expect(output).not.toContain(secret);
     expect(session).not.toContain(secret);
+  });
+});
+
+/** 命令行发出去的一条任务中心命令：和 plugins/task-board 认的形状一样。 */
+interface TaskCommand {
+  pluginId: string;
+  event: string;
+  payload: {
+    op: string;
+    action: string;
+    actor: { role: string; memberId: string };
+    input: Record<string, unknown>;
+    requestId: string;
+  };
+}
+
+/** 假的任务中心桥：记下每条命令，回一份和直写桥同形状的回执（整个桥都成功或都失败）。 */
+function fakeTaskBridge(reply: { ok: boolean; error: string } = { ok: true, error: '' }): {
+  calls: TaskCommand[];
+  sendCommand: (command: unknown) => Promise<unknown>;
+} {
+  const calls: TaskCommand[] = [];
+  return {
+    calls,
+    sendCommand(command: unknown): Promise<unknown> {
+      const sent = command as TaskCommand;
+      calls.push(sent);
+      return Promise.resolve({
+        states: {
+          'task-board/state': {
+            state: {
+              center: {
+                lastResult: {
+                  requestId: sent.payload.requestId,
+                  action: sent.payload.action,
+                  ok: reply.ok,
+                  error: reply.error,
+                },
+              },
+            },
+          },
+        },
+      });
+    },
+  };
+}
+
+describe('命令行挂任务中心', () => {
+  const replyOf = (text: string): AssistantMessage =>
+    message({ content: [{ type: 'text', text }] });
+
+  /** 带 --task-id 跑一轮；streamFn、桥、日志按这件的需要给。 */
+  const runWithTask = (
+    args: { taskId?: string; who?: string },
+    options: {
+      streamFn: StreamFn;
+      taskBridge?: ReturnType<typeof fakeTaskBridge>;
+      env?: Record<string, string>;
+      log?: (line: string) => void;
+    },
+  ): Promise<number> =>
+    runCli(
+      { task: '改一行', ...args },
+      {
+        settings,
+        streamFn: options.streamFn,
+        sessionsDir: tempSessionsDir(),
+        log: options.log ?? (() => undefined),
+        ...(options.taskBridge === undefined ? {} : { taskBridge: options.taskBridge }),
+        ...(options.env === undefined ? {} : { env: options.env }),
+      },
+    );
+
+  it('带 --task-id 开工标在做，做完交回', async () => {
+    const bridge = fakeTaskBridge();
+    const code = await runWithTask(
+      { taskId: 't12', who: '小风' },
+      {
+        streamFn: () => streamOf(replyOf(['状态：做完', '报告：改好了，测试过了'].join('\n'))),
+        taskBridge: bridge,
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
+    for (const call of bridge.calls) {
+      expect(call.pluginId).toBe('task-board');
+      expect(call.event).toBe('task-board/command');
+      expect(call.payload.op).toBe('center');
+      expect(call.payload.requestId).not.toBe('');
+    }
+    const [start, submit] = bridge.calls;
+    expect(start?.payload.actor).toEqual({ role: 'scheduler', memberId: '小风' });
+    expect(start?.payload.input).toMatchObject({ taskId: 't12', who: '小风' });
+    expect(submit?.payload.actor).toEqual({ role: 'dispatcher', memberId: '小风' });
+    expect(submit?.payload.input).toMatchObject({ taskId: 't12', changedFiles: [] });
+  });
+
+  it('没做完放回队里，原因写回复第一行', async () => {
+    const bridge = fakeTaskBridge();
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () => streamOf(replyOf(['状态：没做完', '卡在没有权限改配置'].join('\n'))),
+        taskBridge: bridge,
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
+    expect(bridge.calls[1]?.payload.actor).toEqual({ role: 'dispatcher', memberId: '风' });
+    expect(bridge.calls[1]?.payload.input).toMatchObject({
+      taskId: 't12',
+      reason: '状态：没做完',
+    });
+  });
+
+  it('没写状态也放回队里，第一个非空行不算状态就不交', async () => {
+    const bridge = fakeTaskBridge();
+    const code = await runWithTask(
+      { taskId: 't12' },
+      { streamFn: () => streamOf(replyOf('改了一半，剩下的没做完')), taskBridge: bridge },
+    );
+
+    expect(code).toBe(0);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
+    expect(bridge.calls[1]?.payload.input).toMatchObject({ reason: '改了一半，剩下的没做完' });
+  });
+
+  it('跑到一半被掐放回队里，原因「会话中断」', async () => {
+    const bridge = fakeTaskBridge();
+    // 空回复会进重试分支；让它记这一行时抛出去，模拟这一轮被意外打断、走不到收尾。
+    const streamFn: StreamFn = () => streamOf(message({ content: [] }));
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn,
+        taskBridge: bridge,
+        log: (line) => {
+          if (line.includes('"type":"retry"')) throw new Error('这一轮被打断了');
+        },
+      },
+    );
+
+    expect(code).toBe(1);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
+    expect(bridge.calls[1]?.payload.input).toMatchObject({ taskId: 't12', reason: '会话中断' });
+  });
+
+  it('不带 --task-id 不发任何命令', async () => {
+    const bridge = fakeTaskBridge();
+    const code = await runWithTask({}, { streamFn: () => streamOf(message()), taskBridge: bridge });
+
+    expect(code).toBe(0);
+    expect(bridge.calls).toEqual([]);
+  });
+
+  it('被别人占着时打印原因，退出码非 0，不开工', async () => {
+    const bridge = fakeTaskBridge({ ok: false, error: '这件是「进行中」（别人），不能接' });
+    const streamFn = vi.fn<StreamFn>(() => streamOf(message()));
+    const lines: string[] = [];
+    const code = await runWithTask(
+      { taskId: 't12' },
+      { streamFn, taskBridge: bridge, log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(1);
+    expect(streamFn).not.toHaveBeenCalled();
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf']);
+    expect(lines.join('\n')).toContain('不能接');
+  });
+
+  it('没设 FENG_DATA_DIR 只打一行提示，照常干活', async () => {
+    const lines: string[] = [];
+    const streamFn = vi.fn<StreamFn>(() => streamOf(message()));
+    const code = await runWithTask(
+      { taskId: 't12' },
+      { streamFn, env: {}, log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(0);
+    expect(streamFn).toHaveBeenCalled();
+    expect(lines.join('\n')).toContain('FENG_DATA_DIR');
   });
 });

@@ -121,6 +121,10 @@ interface CliArgs {
   cwd?: string;
   /** 任务文字；写「-」就从标准输入读，长任务不受命令行长度限制，也不出现在进程列表里。 */
   task?: string;
+  /** 挂到任务中心的那件编号：给了就开工标「在做」，收尾按回复里的状态交回或放回队里。 */
+  taskId?: string;
+  /** 以谁的名字在做这件；缺省「风」。 */
+  who?: string;
   version?: boolean;
   /** 不调模型，只查风干活要的几样在不在（打包后的家、设置、运行时、依赖）。 */
   selfCheck?: boolean;
@@ -148,12 +152,27 @@ export interface CliDeps {
   home?: string;
   /** 启动时注入的模型环境变量；测试可显式传入，生产默认读 process.env。 */
   env?: ModelEnvironment;
+  /** 任务中心的桥（照 plugins/dispatch/mcp/direct.mjs 的 createDirectBridge 形状）；测试注入假桥，不给就按 FENG_DATA_DIR 直写任务库。 */
+  taskBridge?: TaskBridge;
+}
+
+/** 任务中心的桥：和 plugins/dispatch/mcp/direct.mjs 的 createDirectBridge 同形状，单测注入假桥。 */
+export interface TaskBridge {
+  sendCommand(command: unknown): Promise<unknown>;
 }
 
 function parseArgs(argv: string[]): CliArgs {
   const result: CliArgs = {};
   const positional: string[] = [];
-  const valueFlags = new Set(['--tools', '--mode', '--session', '--session-id', '--cwd']);
+  const valueFlags = new Set([
+    '--tools',
+    '--mode',
+    '--session',
+    '--session-id',
+    '--cwd',
+    '--task-id',
+    '--who',
+  ]);
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (valueFlags.has(arg)) {
@@ -165,6 +184,8 @@ function parseArgs(argv: string[]): CliArgs {
       else if (arg === '--mode') result.mode = next;
       else if (arg === '--session') result.session = next;
       else if (arg === '--session-id') result.sessionId = next;
+      else if (arg === '--task-id') result.taskId = next;
+      else if (arg === '--who') result.who = next;
       else result.cwd = next;
     } else if (arg === '--version') {
       result.version = true;
@@ -176,6 +197,52 @@ function parseArgs(argv: string[]): CliArgs {
   }
   result.task = positional.at(-1);
   return result;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** 任务中心回执里这一件的结果：和在线 task-board 的 centerCommand 同一形状，认不出就当没回。 */
+function centerResultOf(reply: unknown): { ok: boolean; error: string } {
+  const states = isRecord(reply) ? reply.states : undefined;
+  const board = isRecord(states) ? states['task-board/state'] : undefined;
+  const state = isRecord(board) ? board.state : undefined;
+  const center = isRecord(state) ? state.center : undefined;
+  const result = isRecord(center) ? center.lastResult : undefined;
+  if (!isRecord(result)) return { ok: false, error: '任务中心没回这件的结果' };
+  if (result.ok === true) return { ok: true, error: '' };
+  const error = result.error;
+  return {
+    ok: false,
+    error: typeof error === 'string' && error !== '' ? error : '任务中心没接这个动作',
+  };
+}
+
+/**
+ * 任务中心的直写桥：和派活插件（plugins/dispatch/mcp/server.mjs）用的是同一份 direct.mjs，写的是同一个任务库。
+ * 数据文件夹取 FENG_DATA_DIR；没给就不挂任务中心，打一行提示照常干活。
+ */
+async function openTaskBridge(
+  dataDir: string | undefined,
+  log: (line: string) => void,
+): Promise<TaskBridge | undefined> {
+  const dir = (dataDir ?? '').trim();
+  if (dir === '') {
+    log('没有 FENG_DATA_DIR：这次不挂任务中心，照常干活');
+    return undefined;
+  }
+  const { createDirectBridge } = await import('../../../plugins/dispatch/mcp/direct.mjs');
+  return createDirectBridge({ dataDir: dir });
+}
+
+/** 最后一条助手回复的正文；还没说过话就是空。 */
+function lastAssistantText(messages: AgentMessage[]): string {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const item = messages[i];
+    if (item?.role === 'assistant') return assistantText(item);
+  }
+  return '';
 }
 
 /** --session-id 能用的编号：会话文件以它命名，只收文件名里不会出事的字。 */
@@ -463,6 +530,53 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     sessionId = args.sessionId ?? randomUUID();
     messages = [];
   }
+
+  // 任务中心：给了 --task-id 就把这一轮挂上去，编号定下来就标「在做」，占了就报原因不开工。
+  const taskId = args.taskId;
+  const taskWho = args.who ?? '风';
+  let taskBridge = deps.taskBridge;
+  if (taskId !== undefined && taskBridge === undefined) {
+    try {
+      taskBridge = await openTaskBridge(env.FENG_DATA_DIR, log);
+    } catch (error) {
+      log(
+        JSON.stringify({
+          type: 'task_board',
+          action: 'startBySelf',
+          ok: false,
+          error: `任务中心连不上：${error instanceof Error ? error.message : String(error)}`,
+        }),
+      );
+      return 1;
+    }
+  }
+  /** 起过活（标成在做）；收尾没走到时才在 finally 里放回队里。 */
+  let taskStarted = false;
+  /** 收尾已经交回或放回；异常时留 false，交给 finally 按「会话中断」放回。 */
+  let taskSettled = false;
+  /** 发一条任务中心命令：动作、这个动作认的角色、除编号外的入参。没挂上就什么也不发。 */
+  const sendTaskCommand = async (
+    action: string,
+    actorRole: 'scheduler' | 'dispatcher',
+    input: Record<string, unknown>,
+  ): Promise<{ ok: boolean; error: string }> => {
+    if (taskBridge === undefined || taskId === undefined) return { ok: true, error: '' };
+    const reply = await taskBridge.sendCommand({
+      pluginId: 'task-board',
+      event: 'task-board/command',
+      payload: {
+        op: 'center',
+        action,
+        actor: { role: actorRole, memberId: taskWho },
+        input: { taskId, ...input },
+        // 每条命令一个编号：同一件事重发时任务中心认得出是同一件，不会记两遍。
+        requestId: randomUUID(),
+      },
+    });
+    const result = centerResultOf(reply);
+    log(JSON.stringify({ type: 'task_board', action, ok: result.ok, error: result.error }));
+    return result;
+  };
   const writer = createSessionWriter(
     sessionFile(sessionsDir, sessionId),
     redactSecrets(messages.map(cleanAssistantMessage), secrets),
@@ -868,7 +982,61 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     }
   };
 
+  /**
+   * 收尾：回复第一个非空行是「状态：做完」就交回（改动清单由派活收，命令行这边给空），
+   * 没写完或没写状态就放回队里，原因写回复第一行。任务中心没收下也只记一行，不再重发。
+   */
+  const settleTask = async (): Promise<void> => {
+    if (!taskStarted || taskSettled) return;
+    const firstLine =
+      lastAssistantText(agent.state.messages)
+        .split(/\r?\n/u)
+        .map((line) => line.trim())
+        .find((line) => line !== '') ?? '';
+    const finished = /^状态[：:]\s*做完/u.test(firstLine);
+    try {
+      await sendTaskCommand(
+        finished ? 'submit' : 'requeue',
+        'dispatcher',
+        finished
+          ? { summary: firstLine, changedFiles: [] }
+          : { reason: firstLine === '' ? '没写状态' : firstLine },
+      );
+      taskSettled = true;
+    } catch (error) {
+      // 桥出错（库被占、读不出来）：留给 finally 按「会话中断」放回队里，别让这件一直挂在做上。
+      log(
+        JSON.stringify({
+          type: 'task_board',
+          action: finished ? 'submit' : 'requeue',
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    }
+  };
+
   try {
+    // 会话起来了再把这一轮挂上去：标成在做；被别人占着等就报原因不开工（退出码非 0）。
+    // 放在 try 里，是为了后面任何一步出事都由 finally 把它放回队里。
+    if (taskId !== undefined && taskBridge !== undefined) {
+      let start: { ok: boolean; error: string };
+      try {
+        start = await sendTaskCommand('startBySelf', 'scheduler', { who: taskWho });
+      } catch (error) {
+        log(
+          JSON.stringify({
+            type: 'task_board',
+            action: 'startBySelf',
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        );
+        return 1;
+      }
+      if (!start.ok) return 1;
+      taskStarted = true;
+    }
     await promptAgent(args.task);
     for (;;) {
       if (stoppedByRepeat || stoppedByBudget) {
@@ -1051,6 +1219,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       if (action.reason === 'empty-reply') removeTrailingEmptyReply();
       await promptAgent(nudgeText);
     }
+    await settleTask();
   } catch (error) {
     failed = true;
     log(
@@ -1060,6 +1229,14 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       }),
     );
   } finally {
+    // 起过活却没走到收尾（异常、被掐）：放回队里，别让这件一直挂在做上。
+    if (taskStarted && !taskSettled) {
+      try {
+        await sendTaskCommand('requeue', 'dispatcher', { reason: '会话中断' });
+      } catch {
+        // 桥也不通了：错误已经记过一行，这里不再盖掉原来的异常。
+      }
+    }
     // 兜底对齐；正常路径每条消息已经落盘了。
     sessionWriter.sync(agent.state.messages);
     await mcp.close();
