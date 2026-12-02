@@ -1,25 +1,19 @@
 import { createServer, type Server, type Socket } from 'node:net';
 import { hostname, userInfo } from 'node:os';
 import {
-  TASK_MCP_PROTOCOL,
-  isTaskMcpCommand,
-  isTaskMcpGeminiCommand,
-  isTaskMcpKnowledgeCommand,
-  taskMcpPipeName,
+  TASK_MCP_PIPE_ENV,
+  isTaskMcpPipeBusyError,
+  resolveTaskMcpPipePath,
+  serveTaskMcpConnection,
+  taskMcpPipeBusyNote,
   type TaskMcpGeminiCommand,
   type TaskMcpKnowledgeCommand,
 } from '@feng/contracts';
 import type { ShellCommand } from './base-events';
 
-const MAX_MESSAGE_BYTES = 1024 * 1024;
-
 export interface TaskMcpPipe {
   readonly path: string;
   close(): Promise<void>;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /**
@@ -28,9 +22,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * 把测试的任务写进用户真的任务中心（2026-12-01 查出来的）。
  */
 export function currentTaskMcpPipePath(): string {
-  const override = process.env['FENG_MCP_PIPE'];
-  if (typeof override === 'string' && override !== '') return override;
-  return taskMcpPipeName(`${hostname()}\\${userInfo().username}`);
+  return resolveTaskMcpPipePath(
+    process.env[TASK_MCP_PIPE_ENV],
+    `${hostname()}\\${userInfo().username}`,
+  );
 }
 
 export async function startTaskMcpPipe(
@@ -42,6 +37,8 @@ export async function startTaskMcpPipe(
     knowledge?: (command: TaskMcpKnowledgeCommand) => Promise<unknown>;
     /** 交给 Gemini 网页版、取它的回答：外壳自己的 Gemini 窗口答，不转给插件。 */
     gemini?: (command: TaskMcpGeminiCommand) => Promise<unknown>;
+    /** 管道被占时记一行日志；默认写 stderr。 */
+    log?: (message: string) => void;
   } = {},
 ): Promise<TaskMcpPipe> {
   const platform = options.platform ?? process.platform;
@@ -49,78 +46,16 @@ export async function startTaskMcpPipe(
     throw new Error('任务中心 MCP 管道只支持 Windows');
   }
   const path = options.path ?? currentTaskMcpPipePath();
+  const log = options.log ?? ((message: string) => console.warn(message));
   const sockets = new Set<Socket>();
   const server: Server = createServer((socket) => {
     sockets.add(socket);
     socket.setEncoding('utf8');
-    let buffer = '';
-    let queue = Promise.resolve();
-    socket.on('data', (chunk: string) => {
-      buffer += chunk;
-      if (Buffer.byteLength(buffer) > MAX_MESSAGE_BYTES) {
-        socket.destroy();
-        return;
-      }
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
-      queue = queue.then(async () => {
-        for (const line of lines) {
-          if (socket.destroyed) return;
-          if (line.trim() === '') continue;
-          let request: unknown;
-          try {
-            request = JSON.parse(line);
-          } catch {
-            socket.write(
-              `${JSON.stringify({ protocol: TASK_MCP_PROTOCOL, id: '', ok: false, error: 'JSON 格式不对' })}\n`,
-            );
-            continue;
-          }
-          const record = isRecord(request) ? request : {};
-          const id = typeof record['id'] === 'string' ? record['id'] : '';
-          const command = record['command'];
-          const knowledge = isTaskMcpKnowledgeCommand(command) ? command : null;
-          const gemini = isTaskMcpGeminiCommand(command) ? command : null;
-          if (
-            record['protocol'] !== TASK_MCP_PROTOCOL ||
-            id === '' ||
-            (knowledge === null && gemini === null && !isTaskMcpCommand(command))
-          ) {
-            socket.write(
-              `${JSON.stringify({ protocol: TASK_MCP_PROTOCOL, id, ok: false, error: '不是允许的任务中心命令' })}\n`,
-            );
-            continue;
-          }
-          try {
-            if (knowledge !== null && options.knowledge === undefined) {
-              throw new Error('这个版本的风还查不了知识库');
-            }
-            if (gemini !== null && options.gemini === undefined) {
-              throw new Error('这个版本的风还接不了 Gemini');
-            }
-            const result =
-              knowledge !== null && options.knowledge !== undefined
-                ? await options.knowledge(knowledge)
-                : gemini !== null && options.gemini !== undefined
-                  ? await options.gemini(gemini)
-                  : await sendCommand(command as ShellCommand);
-            socket.write(
-              `${JSON.stringify({ protocol: TASK_MCP_PROTOCOL, id, ok: true, result })}\n`,
-            );
-          } catch (error) {
-            socket.write(
-              `${JSON.stringify({
-                protocol: TASK_MCP_PROTOCOL,
-                id,
-                ok: false,
-                error: error instanceof Error ? error.message : String(error),
-              })}\n`,
-            );
-          }
-        }
-      });
+    serveTaskMcpConnection(socket, {
+      sendCommand: (command) => sendCommand(command as ShellCommand),
+      knowledge: options.knowledge,
+      gemini: options.gemini,
     });
-    socket.on('error', () => socket.destroy());
     socket.on('close', () => sockets.delete(socket));
   });
   try {
@@ -132,7 +67,9 @@ export async function startTaskMcpPipe(
       });
     });
   } catch (error) {
-    if (isRecord(error) && error['code'] === 'EADDRINUSE') {
+    if (isTaskMcpPipeBusyError(error)) {
+      // 不能静默成功：以前这里直接返回一个什么都不做的空壳，MCP 以为连上了，命令发进去没人处理。
+      log(taskMcpPipeBusyNote(path));
       return { path, close: () => Promise.resolve() };
     }
     throw error;

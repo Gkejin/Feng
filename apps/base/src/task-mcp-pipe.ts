@@ -1,0 +1,148 @@
+import { createServer, type Server, type Socket } from 'node:net';
+import { hostname, userInfo } from 'node:os';
+import {
+  BASE_PLUGIN_EVENT_OWNERS,
+  TASK_MCP_PIPE_ENV,
+  isTaskMcpPipeBusyError,
+  parsePluginEvent,
+  resolveTaskMcpPipePath,
+  serveTaskMcpConnection,
+  taskMcpPipeBusyNote,
+  type AnyPluginCommand,
+  type PluginClientEntry,
+  type PluginManifest,
+} from '@feng/contracts';
+import { executePluginCommand } from './command-handler';
+import { log } from './log';
+
+/** 攒最近几条状态事件：和外壳那份一样，回包时连同状态一起交给 MCP。 */
+const RECENT_STATE_LIMIT = 20;
+
+export interface BaseTaskMcpPipe {
+  readonly path: string;
+  close(): Promise<void>;
+}
+
+/** 起管道的结果：开起来了，或者同一条管道已经有别的后台在用。 */
+export type StartBaseTaskMcpPipeResult =
+  | { readonly kind: 'started'; readonly pipe: BaseTaskMcpPipe }
+  | { readonly kind: 'busy'; readonly path: string };
+
+export interface BaseTaskMcpPipeOptions {
+  /** 已装插件的清单：命令只发给清单里的插件，和外壳走同一条规矩。 */
+  readonly manifests: () => readonly PluginManifest[];
+  /** 插件事件总线：命令往这里发，插件回的状态也从这里收。 */
+  readonly emit: (event: string, payload: Record<string, unknown>) => void;
+  readonly events: { on(event: string, listener: (payload: unknown) => void): () => void };
+  /** 回包顺带交给 MCP 的插件列表。 */
+  readonly plugins?: (() => readonly PluginClientEntry[]) | undefined;
+  readonly path?: string | undefined;
+  readonly platform?: NodeJS.Platform | undefined;
+}
+
+/** 管道名默认和外壳算的是同一个（主机 + 用户名），给了 FENG_MCP_PIPE 就用它。 */
+export function currentBaseTaskMcpPipePath(): string {
+  return resolveTaskMcpPipePath(
+    process.env[TASK_MCP_PIPE_ENV],
+    `${hostname()}\\${userInfo().username}`,
+  );
+}
+
+/**
+ * 基座自己开任务中心管道：后台单独跑（--standalone）时 MCP 连的是这条管道，
+ * 命令经基座内部的插件事件通道转给任务中心插件，不经过窗口壳。
+ */
+export async function startTaskMcpPipe(
+  options: BaseTaskMcpPipeOptions,
+): Promise<StartBaseTaskMcpPipeResult> {
+  const platform = options.platform ?? process.platform;
+  if (platform !== 'win32') {
+    throw new Error('任务中心 MCP 管道只支持 Windows');
+  }
+  const path = options.path ?? currentBaseTaskMcpPipePath();
+  const plugins = options.plugins ?? (() => []);
+  const recentStates = new Map<string, unknown>();
+  // 只收状态类事件：MCP 的 task_list 这些读的就是状态快照。
+  const stopStates = Object.keys(BASE_PLUGIN_EVENT_OWNERS)
+    .filter((name) => name.endsWith('/state'))
+    .map((name) =>
+      options.events.on(name, (payload: unknown) => {
+        const event = parsePluginEvent(payload);
+        if (event?.type !== name) return;
+        recentStates.set(name, event);
+        if (recentStates.size > RECENT_STATE_LIMIT) {
+          const oldest = recentStates.keys().next().value;
+          if (oldest !== undefined) recentStates.delete(oldest);
+        }
+      }),
+    );
+  const stopListening = (): void => {
+    for (const stop of stopStates.splice(0)) stop();
+  };
+
+  let sequence = 0;
+  /** 发一条插件命令，等插件把状态回出来：回包形状和外壳那条通道一样。 */
+  const sendCommand = (command: unknown): Promise<unknown> => {
+    sequence += 1;
+    const requestId = `pipe-${String(sequence)}`;
+    return new Promise((resolve, reject) => {
+      void executePluginCommand(
+        { ...(command as Record<string, unknown>), requestId } as unknown as AnyPluginCommand,
+        {
+          manifests: options.manifests,
+          emit: options.emit,
+          // 管道只放行任务中心这几条 plugin:event，装卸插件的命令进不来，这里给空实现。
+          load: () => Promise.resolve(),
+          unload: () => Promise.resolve(),
+          entries: plugins,
+          reply: (entries, id, error) => {
+            if (id !== requestId) return;
+            if (error === undefined) {
+              resolve({ plugins: entries, states: Object.fromEntries(recentStates) });
+            } else {
+              reject(new Error(error.message));
+            }
+          },
+        },
+      );
+    });
+  };
+
+  const sockets = new Set<Socket>();
+  const server: Server = createServer((socket) => {
+    sockets.add(socket);
+    socket.setEncoding('utf8');
+    serveTaskMcpConnection(socket, { sendCommand });
+    socket.on('close', () => sockets.delete(socket));
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(path, () => {
+        server.off('error', reject);
+        resolve();
+      });
+    });
+  } catch (error) {
+    stopListening();
+    if (isTaskMcpPipeBusyError(error)) {
+      // 不静默成功：记一行，交给调用方决定退不退（单独跑时以 0 退出，不跟别的后台抢）。
+      log.warn('base:task-mcp-pipe', taskMcpPipeBusyNote(path));
+      return { kind: 'busy', path };
+    }
+    throw error;
+  }
+  log.warn('base:task-mcp-pipe', `任务中心管道已开：${path}`);
+  return {
+    kind: 'started',
+    pipe: {
+      path,
+      async close() {
+        stopListening();
+        for (const socket of sockets) socket.destroy();
+        sockets.clear();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      },
+    },
+  };
+}

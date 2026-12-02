@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { TOKEN_HEADER, type BaseRuntimeAddress } from '@feng/contracts';
+import { TOKEN_HEADER, taskMcpPipeName, type BaseRuntimeAddress } from '@feng/contracts';
 import { runtimeAddressPath } from './data-dir';
 import { instanceLockPath } from './single-instance';
 import { BASE_VERSION } from './version';
@@ -115,7 +115,12 @@ function makeTempDir(): string {
 /** 起一个真的基座进程：跑的是仓库里的源码，数据文件夹由调用方给。 */
 function spawnBase(tmp: string, dataDir: string): BaseProcess {
   mkdirSync(join(dataDir, '设置'), { recursive: true });
-  const env: NodeJS.ProcessEnv = { ...process.env };
+  // 单独跑的基座会自己开任务中心管道，同一台电脑上只能有一条：每个测试基座给一个自己的管道名，
+  // 免得和本机正开着的风抢，也免得同一份测试里两个基座互抢（管道被占时基座以 0 退出）。
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    FENG_MCP_PIPE: taskMcpPipeName(`standalone-test-${Date.now()}-${Math.random()}`),
+  };
   delete env['FENG_BUNDLE_ROOT'];
   delete env['FENG_TEST_PLUGINS'];
   delete env['FENG_PLUGIN_HOST'];
