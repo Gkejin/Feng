@@ -44,15 +44,15 @@ function fakeHost(
 
 describe("canvas api 纯函数", () => {
   it("errorText 把已知码翻成人话，未知码原样带出", () => {
-    expect(errorText("unknown-op")).toBe("画布后端还不认这个操作，更新后再试");
-    expect(errorText("timeout")).toBe("画布后端一直没回话");
+    expect(errorText("unknown-op")).toBe("这个版本的风还不支持这个操作，更新风后再试");
+    expect(errorText("timeout")).toBe("画布没有响应，再试一次；一直这样就重启风");
     expect(errorText("invalid-name")).toBe(
       "名字不能有斜杠、冒号这类符号，也不能超过 60 个字",
     );
     expect(errorText("exists")).toBe("已经有同名的画布了，换个名字");
     expect(errorText("not-found")).toBe("这个画布找不到了，可能被移走或删掉了");
-    expect(errorText("bad-file")).toBe("画布文件坏了，读不出来");
-    expect(errorText("")).toBe("原因不明");
+    expect(errorText("bad-file")).toBe("这个画布的文件损坏了，打不开，新建一个画布接着用");
+    expect(errorText("")).toBe("出了没认出来的错，再试一次；一直这样就重启风");
     expect(errorText("E_CUSTOM")).toBe("E_CUSTOM");
   });
 
@@ -78,13 +78,13 @@ describe("canvas api 纯函数", () => {
     });
     expect(replyOf({ state: { requestId: "r1", ok: false } }, "r1")).toEqual({
       ok: false,
-      error: "原因不明",
+      error: "出了没认出来的错，再试一次；一直这样就重启风",
     });
     expect(
       replyOf({ state: { requestId: "r1", ok: false, error: 5 } }, "r1"),
     ).toEqual({
       ok: false,
-      error: "原因不明",
+      error: "出了没认出来的错，再试一次；一直这样就重启风",
     });
   });
 
@@ -215,7 +215,7 @@ describe("canvas api ask", () => {
     const fake = fakeHost(() => Promise.reject(new Error("offline")));
     await expect(ask(fake.host, "save", { name: "n" })).resolves.toEqual({
       ok: false,
-      error: "画布后端没连上",
+      error: "画布还没准备好，稍等一下再试；一直这样就重启风",
     });
     expect(fake.logError).toHaveBeenCalledWith(
       "画布命令 save 没发出去",
@@ -239,7 +239,7 @@ describe("canvas api ask", () => {
       await vi.advanceTimersByTimeAsync(1);
       await expect(replyPromise).resolves.toEqual({
         ok: false,
-        error: "画布后端一直没回话",
+        error: "画布没有响应，再试一次；一直这样就重启风",
       });
     } finally {
       vi.useRealTimers();
