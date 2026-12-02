@@ -38,7 +38,7 @@ test('走查截图：普通用户一路会看到的页面', async () => {
     if (capturing('画布')) await exportPageHtml(page, directory, file);
   }
   try {
-    // 照真用户第一次打开拍：建管家群、说第一句、中栏顶上的记忆小卡这些首次启动的事都照常跑。
+    // 照真用户第一次打开拍：自动建好「主对话」、说第一句、中栏顶上的记忆小卡这些首次启动的事都照常跑。
     const launched = await launchApp({
       env: { FENG_DISPATCH_CONFIG: config, FENG_FIRST_RUN: '1' },
     });
@@ -54,7 +54,7 @@ test('走查截图：普通用户一路会看到的页面', async () => {
       .poll(
         async () =>
           (await memoryChoice.isVisible()) ||
-          (await page.getByRole('heading', { name: '管家', exact: true }).isVisible()),
+          (await page.getByRole('heading', { name: '主对话', exact: true }).isVisible()),
         { timeout: 30_000 },
       )
       .toBe(true);
@@ -63,7 +63,7 @@ test('走查截图：普通用户一路会看到的页面', async () => {
       await page.getByTestId('memory-home-blank').click();
       await expect(memoryChoice).toBeHidden();
     }
-    await expect(page.getByRole('heading', { name: '管家', exact: true })).toBeVisible({
+    await expect(page.getByRole('heading', { name: '主对话', exact: true })).toBeVisible({
       timeout: 30_000,
     });
     await shot(page, '第一次打开-管家群');

@@ -25,11 +25,15 @@ test('S19d 头部尾点与输入提示', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
-    await expect(page.locator('.composer')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: '新建帮手小组' })).toHaveCount(1);
-    await expect(page.getByRole('button', { name: '新建帮手小组' })).toBeVisible();
+    // 第一次打开就自动建好「主对话」：左栏有它，中栏是它的空态（6 条示例），不再出「还没有帮手小组」。
+    const list = page.getByRole('list', { name: '帮手小组列表' });
+    await expect(list.locator('.group-item').filter({ hasText: '主对话' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '还没有帮手小组' })).toHaveCount(0);
+    await expect(page.locator('.first-chat-example')).toHaveCount(6);
 
     await groups(page, { op: 'createGroup', id: 'g-empty', name: '接口联调', members: [] });
+    // 当前群已经是自动建的「主对话」，新建的群要切过去才看得到。
+    await groups(page, { op: 'switchGroup', groupId: 'g-empty' });
     await expect(page.getByRole('heading', { name: '接口联调' })).toBeVisible();
     const meta = (await page.locator('.sheet-meta').first().innerText()).trim();
     expect(meta.endsWith('·')).toBe(false);

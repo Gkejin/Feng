@@ -14,13 +14,30 @@ import { say } from './helpers/chat';
 
 const FAKE = { id: 'fake-member', label: '假成员（M5）' };
 
+/** 左栏「帮手小组」里第一次打开自动建好的那项。 */
+function mainChatItem(page: Page) {
+  return page
+    .getByRole('list', { name: '帮手小组列表' })
+    .locator('.group-item')
+    .filter({ hasText: '主对话' });
+}
+
 async function ready(page: Page, electronApp: ElectronApplication): Promise<void> {
   await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
   await prepareShot({ electronApp, page, theme: 'light', width: 1440 });
+  // 第一次打开就自动建好「主对话」：左栏有它，中栏是它的空态（6 条示例），不再出「还没有帮手小组」。
+  await expect(mainChatItem(page)).toBeVisible();
+  await expect(page.getByRole('heading', { name: '还没有帮手小组' })).toHaveCount(0);
+  await expect(page.locator('.first-chat-example')).toHaveCount(6);
 }
 
 async function newGroup(page: Page, name: string): Promise<void> {
-  await page.getByRole('button', { name: '新建帮手小组' }).click();
+  // 第一次打开已经有「主对话」，新建小组走左栏分区标题「帮手小组」右侧的「新建」。
+  await page
+    .locator('.side-sec')
+    .filter({ hasText: '帮手小组' })
+    .getByRole('button', { name: '新建' })
+    .click();
   const dialog = page.getByRole('dialog', { name: '新建帮手小组' });
   await dialog.getByLabel('小组名称').fill(name);
   await dialog.getByRole('checkbox', { name: FAKE.label, exact: true }).check();

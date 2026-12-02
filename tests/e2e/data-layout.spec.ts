@@ -55,11 +55,12 @@ test('运行数据落在仓库内，%APPDATA% 不新建应用目录', async () =
         message: '运行数据\\设置 下应当有 settings.db',
       })
       .toBe(true);
-    // 数据文件夹第一层只有 我的、设置、缓存 三块，程序不在外面另放东西。
+    // 数据文件夹第一层只有 我的、设置、缓存 三块，外加应用启动自己写的 运行/（基座地址.json 这类
+    // 运行时文件，每次启动重写、不算程序另放的东西）；除这些之外不在外面放东西。
     const outside = readdirSync(join(repoRoot, '运行数据')).filter(
-      (name) => !['我的', '设置', '缓存'].includes(name),
+      (name) => !['我的', '设置', '缓存', '运行'].includes(name),
     );
-    expect(outside, '运行数据 第一层只该有 我的、设置、缓存').toEqual([]);
+    expect(outside, '运行数据 第一层只该有 我的、设置、缓存、运行').toEqual([]);
 
     // %APPDATA% 下没有新建以应用名字命名的文件夹：
     // 启动前没有的必须不出现，启动前已存在的（历史遗留）保持原样、不去动它。

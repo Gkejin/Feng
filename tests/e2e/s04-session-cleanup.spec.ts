@@ -29,7 +29,7 @@ function trashHas(trash: string, name: string): boolean {
   return existsSync(trash) && readdirSync(trash).some((entry) => entry.startsWith(name));
 }
 
-test('S04：辅助蜂群对话清理只列风与 Marvis，单选和批量都进回收站', async () => {
+test('S04：清理帮手对话只列风与 Marvis，单选和批量都进回收站', async () => {
   test.setTimeout(300_000);
   const stamp = String(Date.now());
   const root = mkdtempSync(join(tmpdir(), 's04-cleanup-'));

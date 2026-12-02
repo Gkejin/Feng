@@ -64,24 +64,28 @@ test('O6 挡板：数据目录指到普通文件下面，只出挡板且基座�
   }
 });
 
-test('O6 首次启动：测试数据目录下开关后建管家群并说第一句', async () => {
+test('O6 首次启动：测试数据目录下开关后自动建好「主对话」并说第一句', async () => {
   const { electronApp, page } = await launchApp({
     env: { FENG_FIRST_RUN: '1' },
   });
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
 
+    // 群插件在名单第一次到达时就自动建好「主对话」，不再建固定编号的管家群。
     await expect
       .poll(async () => {
         const states = (await readDebug(electronApp))?.groupStates ?? [];
-        return states.some((state) => state.groups?.some((group) => group.id === 'group-butler'));
+        return states.some((state) => state.groups?.some((group) => group.name === '主对话'));
       })
       .toBe(true);
 
     const states = (await readDebug(electronApp))?.groupStates ?? [];
+    const main = states
+      .flatMap((state) => state.groups ?? [])
+      .find((group) => group.name === '主对话');
     const session = states
       .flatMap((state) => state.sessions ?? [])
-      .find((item) => item.groupId === 'group-butler');
+      .find((item) => item.groupId === main?.id);
     expect(session?.id).toBeTruthy();
 
     const message = states

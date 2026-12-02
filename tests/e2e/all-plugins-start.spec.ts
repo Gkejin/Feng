@@ -56,7 +56,22 @@ test('真实启动时每个插件都起来：没有启动失败、缺服务被�
       [],
     );
 
-    await page.getByRole('button', { name: '新建帮手小组' }).click();
+    // 第一次打开就自动建好「主对话」：左栏有它，中栏是它的空态（6 条示例），不再出「还没有帮手小组」。
+    await expect(
+      page
+        .getByRole('list', { name: '帮手小组列表' })
+        .locator('.group-item')
+        .filter({ hasText: '主对话' }),
+    ).toBeVisible();
+    await expect(page.getByRole('heading', { name: '还没有帮手小组' })).toHaveCount(0);
+    await expect(page.locator('.first-chat-example')).toHaveCount(6);
+
+    // 新建小组走左栏分区标题「帮手小组」右侧的「新建」。
+    await page
+      .locator('.side-sec')
+      .filter({ hasText: '帮手小组' })
+      .getByRole('button', { name: '新建' })
+      .click();
     const dialog = page.getByRole('dialog', { name: '新建帮手小组' });
     for (const label of GROUP_MEMBER_LABELS) {
       await expect(dialog.getByRole('checkbox', { name: label, exact: true })).toBeVisible();

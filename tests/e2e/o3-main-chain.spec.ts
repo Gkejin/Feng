@@ -10,13 +10,40 @@ import { approvals, say } from './helpers/chat';
 
 const FAKE = { id: 'fake-member', label: '假成员（M5）' };
 
-async function ready(page: Page, electronApp: Parameters<typeof prepareShot>[0]['electronApp']) {
+/** 左栏「帮手小组」里第一次打开自动建好的那项。 */
+function mainChatItem(page: Page) {
+  return page
+    .getByRole('list', { name: '帮手小组列表' })
+    .locator('.group-item')
+    .filter({ hasText: '主对话' });
+}
+
+/**
+ * 等界面就绪。firstOpen 为真（默认）时顺带守第一次打开的样子：
+ * 左栏有自动建的「主对话」，中栏是它的空态（6 条示例），不再出「还没有帮手小组」。
+ * 同一个数据目录再开时当前群已经不是主对话，那时传 false。
+ */
+async function ready(
+  page: Page,
+  electronApp: Parameters<typeof prepareShot>[0]['electronApp'],
+  firstOpen = true,
+) {
   await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
   await prepareShot({ electronApp, page, theme: 'light', width: 1280 });
+  await expect(mainChatItem(page)).toBeVisible();
+  if (firstOpen) {
+    await expect(page.getByRole('heading', { name: '还没有帮手小组' })).toHaveCount(0);
+    await expect(page.locator('.first-chat-example')).toHaveCount(6);
+  }
 }
 
 async function newGroup(page: Page, name: string): Promise<void> {
-  await page.getByRole('button', { name: '新建帮手小组' }).click();
+  // 第一次打开已经有「主对话」，新建小组走左栏分区标题「帮手小组」右侧的「新建」。
+  await page
+    .locator('.side-sec')
+    .filter({ hasText: '帮手小组' })
+    .getByRole('button', { name: '新建' })
+    .click();
   const dialog = page.getByRole('dialog', { name: '新建帮手小组' });
   await dialog.getByLabel('小组名称').fill(name);
   await dialog.getByRole('checkbox', { name: FAKE.label, exact: true }).check();
@@ -139,7 +166,7 @@ test('O3 重启不丢：同一个数据目录再开，群和对话都还在', as
     env: { FENG_DATA_DIR: dataDir },
   });
   try {
-    await ready(second.page, second.electronApp);
+    await ready(second.page, second.electronApp, false);
     await expect(second.page.getByRole('list', { name: '帮手小组列表' })).toContainText('重启也在');
     await expect(second.page.getByRole('heading', { name: '重启也在', level: 2 })).toBeVisible();
     await expect(
