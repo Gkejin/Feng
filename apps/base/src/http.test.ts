@@ -78,7 +78,11 @@ describe('基座 HTTP 接口', () => {
     const started = await startBaseServer(TOKEN);
     server = started.server;
     const onPrepare = (payload: { requestId: string }): void => {
-      process.emit(SHUTDOWN_RUNNING_EVENT, { requestId: payload.requestId, count: 2 });
+      // process.emit 的类型只认内置信号名，自定义事件照 http.ts 里的写法收窄一次。
+      (process.emit as (event: string, payload: unknown) => boolean)(SHUTDOWN_RUNNING_EVENT, {
+        requestId: payload.requestId,
+        count: 2,
+      });
     };
     process.on(SHUTDOWN_PREPARE_EVENT, onPrepare);
     try {

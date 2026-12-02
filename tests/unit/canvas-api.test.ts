@@ -193,7 +193,8 @@ describe('canvas api ask', () => {
       fields: { requestId, ok: true, items: [] },
     });
     expect(
-      (fake.host.events.on as unknown as { mock: { results: unknown[] } }).mock.results[0]?.value,
+      (fake.host.events.on as unknown as { mock: { results: { value: unknown }[] } }).mock
+        .results[0]?.value,
     ).toBeInstanceOf(Function);
   });
 

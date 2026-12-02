@@ -225,7 +225,7 @@ describe('buildStandaloneBaseSpawnPlan', () => {
   it('spawn 用的就是计划里的命令和参数', () => {
     const result = buildStandaloneBaseSpawnPlan('/repo/apps/shell/dist', DATA_DIRS);
     const child = { unref: () => undefined } as ChildProcess;
-    const fakeSpawn = vi.fn(() => child);
+    const fakeSpawn = vi.fn((_file: string, _args: readonly string[], _options: unknown) => child);
     fakeSpawn(result.file, result.args, result.options);
     expect(fakeSpawn).toHaveBeenCalledWith(result.file, result.args, result.options);
   });
@@ -326,7 +326,9 @@ describe('startBase', () => {
     });
 
     expect(seen).toHaveLength(1);
-    expect(seen[0]?.env?.[APP_VERSION_ENV_KEY]).toBe(TEST_APP_VERSION);
+    // electron 的 Env 是个空接口：按仓库里 envOf 的老办法收成字符串表再看。
+    const env = seen[0]?.env as Record<string, string> | undefined;
+    expect(env?.[APP_VERSION_ENV_KEY]).toBe(TEST_APP_VERSION);
   });
 
   it('用假 utility 子进程验证握手消费，不真起进程', () => {

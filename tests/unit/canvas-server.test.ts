@@ -161,7 +161,10 @@ function setup(
     fs: vi.fn(() => fs),
     effect(fn) {
       const stop = fn();
-      if (typeof stop === 'function') this.disposeEffect = stop;
+      // 关停回调挂在自己身上：AppCtx 接口里没这项，和下面 dispose 的读法一样就地收窄。
+      if (typeof stop === 'function') {
+        (this as AppCtx & { disposeEffect?: () => void }).disposeEffect = stop;
+      }
     },
   };
   const dispose = apply(ctx, { dataDir: DATA_DIR, askHost });
@@ -307,7 +310,7 @@ describe('canvas server 命令路由', () => {
   it('卸载后 on 注册的处理器被注销', () => {
     const stop = vi.fn();
     const on = vi.fn(() => stop);
-    let cleanup: (() => void) | void = undefined;
+    let cleanup: unknown = undefined;
     const ctx: AppCtx = {
       on,
       emit: vi.fn(),
@@ -319,7 +322,7 @@ describe('canvas server 命令路由', () => {
     const dispose = apply(ctx, { dataDir: DATA_DIR });
     expect(on).toHaveBeenCalledTimes(1);
     dispose();
-    if (typeof cleanup === 'function') cleanup();
+    if (typeof cleanup === 'function') (cleanup as () => void)();
     expect(stop).toHaveBeenCalledTimes(1);
   });
 });

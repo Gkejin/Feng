@@ -449,13 +449,14 @@ describe('任务资料包四项代办经 host/request', () => {
     expect(d.base.canvasImport).toHaveBeenCalledWith({ canvas: '我的画布' });
     expect(d.replies[0]?.payload['result']).toEqual(result);
 
-    d.base.canvasImport = vi.fn(() => Promise.resolve({ canceled: true }));
+    d.base.canvasImport = vi.fn(() => Promise.resolve({ canceled: true as const }));
     await handleHostRequest(request('canvasImport', { canvas: '别的画布' }), d.base);
     expect(d.replies[1]?.payload['result']).toEqual({ canceled: true });
   });
 
   it('画布导入没接上时回错误，不让插件一直等', async () => {
-    const d = deps({ canvasImport: undefined });
+    const d = deps();
+    delete d.base.canvasImport;
     await handleHostRequest(request('canvasImport', { canvas: '我的画布' }), d.base);
     expect(String(d.replies[0]?.payload['error'])).toContain('画布导入');
   });
@@ -473,13 +474,14 @@ describe('任务资料包四项代办经 host/request', () => {
     expect(d.base.canvasExport).toHaveBeenCalledWith({ files });
     expect(d.replies[0]?.payload['result']).toEqual(result);
 
-    d.base.canvasExport = vi.fn(() => Promise.resolve({ canceled: true }));
+    d.base.canvasExport = vi.fn(() => Promise.resolve({ canceled: true as const }));
     await handleHostRequest(request('canvasExportFolder', { files }), d.base);
     expect(d.replies[1]?.payload['result']).toEqual({ canceled: true });
   });
 
   it('画布导出没接上时回错误，不让插件一直等', async () => {
-    const d = deps({ canvasExport: undefined });
+    const d = deps();
+    delete d.base.canvasExport;
     await handleHostRequest(request('canvasExportFolder', { files: [] }), d.base);
     expect(String(d.replies[0]?.payload['error'])).toContain('画布导出');
   });

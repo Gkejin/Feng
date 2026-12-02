@@ -89,10 +89,13 @@ interface ServerModule {
   ) => Promise<unknown>;
 }
 
-const { createKnowledgeDirectBridge } =
-  (await import('../../plugins/dispatch/mcp/knowledge-direct.mjs')) as unknown as KnowledgeDirectModule;
-const { knowledgeFallback } =
-  (await import('../../plugins/dispatch/mcp/server.mjs')) as unknown as ServerModule;
+// .mjs 没有声明文件：按地址动态 import，类型由下面本地的接口说了算。
+const 直查桥地址 = new URL('../../plugins/dispatch/mcp/knowledge-direct.mjs', import.meta.url).href;
+const 派活服务地址 = new URL('../../plugins/dispatch/mcp/server.mjs', import.meta.url).href;
+const { createKnowledgeDirectBridge } = (await import(
+  直查桥地址
+)) as unknown as KnowledgeDirectModule;
+const { knowledgeFallback } = (await import(派活服务地址)) as unknown as ServerModule;
 
 interface KnowledgeGraph {
   nodes: { id: string; title: string; path: string; text: string; links: string[] }[];
@@ -111,10 +114,14 @@ interface KnowledgeMcpModule {
     deps: Record<string, unknown>,
   ) => Promise<SearchResult>;
 }
-const { scanKnowledgeGraph, searchPassages } =
-  (await import('../../plugins/knowledge/server/knowledge-search.mjs')) as unknown as KnowledgeSearchModule;
-const { handleKnowledgeMcp } =
-  (await import('../../plugins/knowledge/server/knowledge-mcp.mjs')) as unknown as KnowledgeMcpModule;
+const 知识检索地址 = new URL('../../plugins/knowledge/server/knowledge-search.mjs', import.meta.url)
+  .href;
+const 知识服务地址 = new URL('../../plugins/knowledge/server/knowledge-mcp.mjs', import.meta.url)
+  .href;
+const { scanKnowledgeGraph, searchPassages } = (await import(
+  知识检索地址
+)) as unknown as KnowledgeSearchModule;
+const { handleKnowledgeMcp } = (await import(知识服务地址)) as unknown as KnowledgeMcpModule;
 
 /** 插件在线那条路：同一套 handleKnowledgeMcp，只是文件能力由 Node fs 直接给。 */
 const graphFs = {
@@ -374,8 +381,14 @@ async function 建索引库(
     单块最多字数: 800,
     嵌入模型: '假模型',
   };
-  建立索引({ 数据库路径, 配置, ...(options.向量 ? { vec扩展路径: 扩展路径 } : {}) });
+  建立索引({
+    数据库路径,
+    配置,
+    ...(options.向量 && 扩展路径 !== undefined ? { vec扩展路径: 扩展路径 } : {}),
+  });
   if (!options.向量) return 数据库路径;
+  // 走到这里说明本机装了向量扩展：上面已经筛过 undefined，这里给 TS 一个明确的收窄。
+  if (扩展路径 === undefined) throw new Error('有扩展 和 扩展路径 对不上');
   登记嵌入模型('假模型', 默认向量维度);
   try {
     const 结果 = await 建立向量索引({

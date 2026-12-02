@@ -6,7 +6,12 @@ import {
   SCHEDULER_TOOL_NAMES,
 } from '../../plugins/dispatch/mcp/core.mjs';
 
-type Rpc = Record<string, unknown>;
+/** 桥和工具交回的 JSON：已知的几项写出来便于点号读，其余仍是任意值。 */
+type Rpc = Record<string, unknown> & {
+  text?: string;
+  lastActivityAt?: string;
+  lastProgressAt?: string;
+};
 
 async function ready(options: Record<string, unknown>) {
   const server = createMcpServer(options);
@@ -534,8 +539,11 @@ describe('自己拉起基座的任务中心管道', () => {
     const pipePath = contracts.taskMcpPipeName('mcp-autostart-' + Date.now() + '-' + Math.random());
     let spawned: BaseProcess | null = null;
     // 这条单测就是要「自己拉起基座」：外层环境里的「不许自起」开关（开发态常用）这一趟不认它。
-    const autostartEnv = { ...process.env, FENG_MCP_PIPE: pipePath };
-    delete autostartEnv.FENG_NO_AUTOSTART;
+    const autostartEnv: Record<string, string | undefined> = {
+      ...process.env,
+      FENG_MCP_PIPE: pipePath,
+    };
+    delete autostartEnv['FENG_NO_AUTOSTART'];
     try {
       const access = await contracts.ensureBasePipeAddress({
         dataRoot: nodePath.join(tmp, '数据'),

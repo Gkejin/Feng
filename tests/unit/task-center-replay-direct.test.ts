@@ -5,7 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTaskCenterStore, openStore } from '../../packages/store/src/index';
 import { createDirectBridge } from '../../plugins/dispatch/mcp/direct.mjs';
-import * as replayModule from '../../plugins/dispatch/mcp/replay-journal-direct.mjs';
+// .mjs 没有声明文件：按地址动态 import，类型由下面本地的接口说了算。
+const replayModule = (await import(
+  new URL('../../plugins/dispatch/mcp/replay-journal-direct.mjs', import.meta.url).href
+)) as Record<string, unknown>;
 
 const migrationsDir = fileURLToPath(new URL('../../packages/store/migrations', import.meta.url));
 const made: string[] = [];

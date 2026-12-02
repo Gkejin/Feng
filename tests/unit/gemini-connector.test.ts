@@ -222,7 +222,7 @@ async function makeBridge(port?: number, maxTabs?: number) {
     extensionDir,
     saveDir,
     token,
-    maxTabs,
+    ...(maxTabs === undefined ? {} : { maxTabs }),
   });
   bridges.push(bridge);
   return { root, extensionDir, saveDir, token, port: actualPort, bridge };
