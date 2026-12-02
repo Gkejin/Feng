@@ -224,6 +224,8 @@ export async function ensureBasePipeAddress(
   if (existing !== null && isBaseProcessAlive(existing.pid)) {
     return { address: existing, child: null, started: false };
   }
+  // 开发时从源码派活不该在真数据文件夹上常驻一个开发版后台：设了就只连已有的，不拉起。
+  if (env['FENG_NO_AUTOSTART'] === '1') return null;
   const launch = options.launch ?? defaultLaunchBase;
   const child = await launch({
     dataRoot: options.dataRoot,
