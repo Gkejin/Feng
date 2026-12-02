@@ -132,7 +132,12 @@ import {
   type BaseEventController,
   type ShellCommand,
 } from './src/base-events';
-import { startSupervisedBase, type DaemonState, type SupervisedDaemon } from './src/daemon';
+import {
+  retireRunningBase,
+  startSupervisedBase,
+  type DaemonState,
+  type SupervisedDaemon,
+} from './src/daemon';
 import { createPortableUpdateService } from './src/portable-update';
 import { PORTABLE_LAYOUT, portableRootOf } from './src/portable-layout';
 import { createKnowledgeFileValidator } from './src/knowledge-file-validator';
@@ -692,6 +697,8 @@ let latestHealthRaw: unknown = null;
 let latestDispatchState: DispatchStateView | null = null;
 let daemonStatus: DaemonStatus = 'running';
 let quitting = false;
+/** e2e 隐藏窗口那次已经请后台收手过，别在重复进 before-quit 时又发一遍信号。 */
+let e2eBaseStopStarted = false;
 /** 基座还没连上也要记住提示已经弹过，别在启动阶段反复弹。 */
 let trayHideNoticeShownInMemory = false;
 /** 数据盘读写出错、基座已停写；点「重新连上」重拉基座握上手后清掉。 */
@@ -3140,7 +3147,8 @@ async function createWindow(options: { show?: boolean } = {}): Promise<void> {
       }
     }
     handleWindowClose(event, window, {
-      isQuitting: () => quitting,
+      // e2e 的隐藏窗口不能藏进托盘：那一藏 close 就永远不来，app.quit 也退不干净。
+      isQuitting: () => quitting || e2eHidden,
       onHideToTray: () => {
         notifyTrayHideOnce({
           settings: {
@@ -3444,10 +3452,28 @@ function restoreExistingWindow(): void {
   window.focus();
 }
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
   // app.quit()、更新程序换版本交出去等路径也立标记，close 不再拦。
   // 这里只立标记、不动基座：关窗口、Alt+F4 这些默认只退界面。
   quitting = true;
+  // e2e 用临时数据目录跑，后台又是脱离窗口起的：窗口退出时不请它收手，临时目录就一直被占着，
+  // 测试收尾也跟着挂住。只在这条路上连后台一起停，正式使用照旧「关窗口留后台」。
+  if (process.env['FENG_E2E_HIDDEN'] === '1' && !e2eBaseStopStarted) {
+    e2eBaseStopStarted = true;
+    // 先拦住这次退出，等基座收手、退出后再真正退出。
+    event.preventDefault();
+    const pid = supervisedDaemon?.getState().pid ?? null;
+    supervisedDaemon?.stop();
+    supervisedDaemon = null;
+    void prepareBaseShutdown()
+      .catch((error: unknown) => console.warn('基座没来得及收手，照样停后台', error))
+      .then(async () => {
+        // 基座自己接了 SIGTERM：收手、卸插件、关任务中心管道，不需要 taskkill。
+        if (pid !== null) await retireRunningBase(pid);
+      })
+      .catch((error: unknown) => console.warn('e2e 后台没停干净', error))
+      .finally(() => app.quit());
+  }
 });
 
 app.on('window-all-closed', () => {

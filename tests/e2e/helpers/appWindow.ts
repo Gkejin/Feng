@@ -351,19 +351,6 @@ export async function launchApp(
         : { args: [shellEntry], env: launchEnv, timeout: APP_COLD_START_LIMIT_MS },
     );
     electronApp = app;
-    const originalClose = app.close.bind(app);
-    Object.assign(app, {
-      close: async () => {
-        // 原 close 死等进程退出；e2e 隐藏窗口让那一天永远不来。先关连接再杀进程，收尾才不会挂住。
-        await Promise.race([
-          originalClose().catch(() => undefined),
-          new Promise<void>((resolve) => setTimeout(resolve, 2000)),
-        ]);
-        app.process().stdout?.destroy();
-        app.process().stderr?.destroy();
-        app.process().kill();
-      },
-    });
     // 打印这次到底起的是谁：产物态要能从输出里确认测的是那个 exe，不是源码态壳。
     if (productExe !== undefined) {
       const actualExe = await app.evaluate(() => process.execPath);
