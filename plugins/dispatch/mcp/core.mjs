@@ -161,7 +161,7 @@ const TOOLS = [
     name: 'task_wait',
     title: '等交回',
     description:
-      '派完活调它等交回，不用另起等待命令：每 15 秒查一次任务状态，变成待验收、已通过、卡住、失联或放回队里（派活编号有了结果也一样）就立刻回来，告诉你状态和交回正文。超过 maxMinutes（默认 20）回来报当前状态和最近一次动静；最近一次动静（事件、进展、任务更新）早于 quietMinutes（默认 15）分钟就先回来报「可能卡住」。主助手里一次调用超过两分钟会被转成后台任务，结束时自动叫醒你，所以放心让它等。',
+      '派完活调它等交回，不用另起等待命令：每 15 秒查一次任务状态，变成待验收、已通过、卡住、失联或放回队里（派活编号有了结果也一样）就立刻回来，告诉你状态和交回正文。会话进程退出、疑似卡死、没进展也当场回来，带上事件原文、正在做什么和做了多久；同一条没进展只报一次。超过 maxMinutes（默认 20）回来报当前状态和最近一次动静；最近一次动静（事件、进展、任务更新）早于 quietMinutes（默认 15）分钟就先回来报「可能卡住」。主助手里一次调用超过两分钟会被转成后台任务，结束时自动叫醒你，所以放心让它等。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -961,6 +961,9 @@ export function createMcpServer(options = {}) {
     return { value: { error: '管家没回话：管家插件可能没开，或者体检还没跑完' }, isError: true };
   }
 
+  /** 已经因某条事件回来过的记下来：同一条没进展再等不算新动静。按服务实例存，换连接重新算。 */
+  const answeredWaitEvents = new Map();
+
   /** task_wait：派完活等交回，交回/无响应/遇到问题/超时/久无动静/编号不存在都有话回。 */
   async function callTaskWait(args) {
     const taskId = typeof args['taskId'] === 'string' ? args['taskId'].trim() : '';
@@ -969,6 +972,19 @@ export function createMcpServer(options = {}) {
     }
     const maxMinutes = positiveNumber(args['maxMinutes'], WAIT_MAX_MIN);
     const quietMinutes = positiveNumber(args['quietMinutes'], WAIT_QUIET_MIN);
+    // 任务中心新加的三种动静：进程退出、疑似卡死、没进展，看到就回来，不再闷等到超时。
+    const eventLabels = Object.freeze({
+      process_exited: '进程退了',
+      hung: '疑似卡死',
+      no_progress: '没有进展',
+    });
+    const eventStatus = '__wait_event__';
+    let eventHit = null;
+    let lastDoing = null;
+    const seen = answeredWaitEvents.get(taskId) ?? new Set();
+    if (answeredWaitEvents.has(taskId) === false) answeredWaitEvents.set(taskId, seen);
+    const durationText = (ms) =>
+      ms >= 60_000 ? Math.round(ms / 60_000) + ' 分钟' : Math.max(1, Math.round(ms / 1000)) + ' 秒';
     // 风关着时没人定时扫：每拍借任务中心自己的 sweep 按当前时间扫一遍到期租约，
     // 和直写路径开库那次同一个函数，不另写判定；扫出来的无响应当场看得见。
     const { sweep: sweepCenter } = await import('../../task-board/center.mjs');
@@ -990,11 +1006,47 @@ export function createMcpServer(options = {}) {
         if (swept.events.length > 0) {
           center.events = [...(Array.isArray(center.events) ? center.events : []), ...swept.events];
         }
+        const current = tasks.get(taskId);
+        const claim = isRecord(current?.claim) ? current.claim : null;
+        const doing = typeof claim?.doing === 'string' && claim.doing !== '' ? claim.doing : '';
+        if (doing !== '') {
+          lastDoing = {
+            text: doing,
+            since: Number.isFinite(claim?.doingSince) ? claim.doingSince : waitNow(),
+          };
+        }
+        // 进程退出会清掉 claim，所以从后往前认事件，同时记住上拍看到的 doing。
+        if (
+          eventHit === null &&
+          ['claimed', 'lost', 'stuck'].includes(String(current?.status ?? ''))
+        ) {
+          const events = Array.isArray(center.events) ? center.events : [];
+          for (let i = events.length - 1; i >= 0; i -= 1) {
+            const candidate = events[i];
+            if (!isRecord(candidate) || candidate.taskId !== taskId) continue;
+            const kind = String(candidate.kind ?? '');
+            if (!Object.keys(eventLabels).includes(kind)) continue;
+            const key =
+              kind + '|' + String(candidate.at ?? '') + '|' + String(candidate.text ?? '');
+            if (seen.has(key)) continue;
+            seen.add(key);
+            eventHit = {
+              kind,
+              text: typeof candidate.text === 'string' ? candidate.text : '',
+              status: String(current.status),
+              doing: lastDoing === null ? '' : lastDoing.text,
+              doingMs: lastDoing === null ? 0 : Math.max(0, waitNow() - lastDoing.since),
+            };
+            // 借一个不会和真状态撞的哨兵让 pollTask 当场停，原状态回头还原。
+            current.status = eventStatus;
+            break;
+          }
+        }
       }
       return reply;
     };
-    // 结束态：交回类加上无响应、遇到问题，看到就当场回来，不用等超时。
-    const endStatuses = Object.freeze([...WAIT_STOP_STATUSES, 'lost', 'stuck']);
+    // 结束态：交回类加上无响应、遇到问题，再加事件哨兵，看到就当场回来，不用等超时。
+    const endStatuses = Object.freeze([...WAIT_STOP_STATUSES, 'lost', 'stuck', eventStatus]);
     const result = await pollTask({
       taskId,
       timeoutMs: maxMinutes * 60_000,
@@ -1006,11 +1058,14 @@ export function createMcpServer(options = {}) {
       sleep: waitSleep,
       now: waitNow,
     });
+    if (eventHit !== null) {
+      result.status = eventHit.status;
+      if (isRecord(result.task)) result.task.status = eventHit.status;
+    }
     const status = result.status;
     const trouble = status === 'lost' || status === 'stuck';
     const returned =
-      result.kind === 'settled' &&
-      ['accepted', 'completed', 'done', 'submitted'].includes(status);
+      result.kind === 'settled' && ['accepted', 'completed', 'done', 'submitted'].includes(status);
     const task = result.task ?? {};
     const events = Array.isArray(result.center?.events) ? result.center.events : [];
     const reason = trouble
@@ -1026,17 +1081,29 @@ export function createMcpServer(options = {}) {
     const lastActivityAt = result.activity?.at;
     const lastProgressAt =
       typeof task.progress?.at === 'number' ? task.progress.at : lastActivityAt;
-    const statusLabel = trouble
-      ? status === 'lost'
-        ? '无响应'
-        : '遇到问题'
-      : statusText(status);
+    const statusLabel = trouble ? (status === 'lost' ? '无响应' : '遇到问题') : statusText(status);
+    const doingLine =
+      eventHit === null
+        ? ''
+        : eventHit.doing === ''
+          ? '正在做：没记录\n'
+          : '正在做：' + eventHit.doing + '，' + durationText(eventHit.doingMs) + '\n';
     const value = {
       taskId,
       returned,
       status,
       statusLabel,
       ...(trouble ? { reason } : {}),
+      ...(eventHit === null
+        ? {}
+        : {
+            eventKind: eventHit.kind,
+            eventLabel: eventLabels[eventHit.kind],
+            eventText: eventHit.text,
+            doing: eventHit.doing,
+            doingMs: eventHit.doingMs,
+            doingMinutes: Math.round(eventHit.doingMs / 60_000),
+          }),
       ...(typeof lastProgressAt === 'number'
         ? { lastProgressAt: new Date(lastProgressAt).toISOString() }
         : {}),
@@ -1050,8 +1117,26 @@ export function createMcpServer(options = {}) {
       text:
         describeWait(result) +
         (trouble
-          ? '\n状态：' + status + '（' + statusLabel + '）\n原因：' + reason + '\n最后进度：' + (typeof lastProgressAt === 'number' ? new Date(lastProgressAt).toISOString() : '没有记录') + '\n'
-          : ''),
+          ? '\n状态：' +
+            status +
+            '（' +
+            statusLabel +
+            '）\n原因：' +
+            reason +
+            '\n最后进度：' +
+            (typeof lastProgressAt === 'number'
+              ? new Date(lastProgressAt).toISOString()
+              : '没有记录') +
+            '\n'
+          : '') +
+        (eventHit === null
+          ? ''
+          : '\n事件：' +
+            eventLabels[eventHit.kind] +
+            '\n记录：' +
+            eventHit.text +
+            '\n' +
+            doingLine),
     };
     return { value, isError: result.kind === 'missing' || result.kind === 'failed' };
   }

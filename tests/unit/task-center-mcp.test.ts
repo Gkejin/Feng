@@ -614,6 +614,8 @@ describe('task_wait 等交回', () => {
     const tool = result.result.tools.find((item) => item.name === 'task_wait');
     expect(tool).toBeDefined();
     expect(tool!.description).toContain('不用另起等待命令');
+    expect(tool!.description).toContain('疑似卡死');
+    expect(tool!.description).toContain('没进展');
     expect(await listed(await ready({ sendCommand: () => Promise.resolve({}), role: 'executor' }))).not.toContain('task_wait');
   });
 
@@ -779,40 +781,202 @@ describe('task_wait 等交回', () => {
     expect(reply.result?.isError).toBe(false);
   });
 
-  it('进程退出标失联时说明退出原因，不拿旧续租借口', async () => {
+  it('进程退出标失联时说明退出原因、正在做什么和做了多久', async () => {
     const taskId = 't-wait-exit';
     const clk = clock();
-    const task: Rpc = {
-      id: taskId,
-      title: '进程退了',
-      status: 'lost',
-      progress: { at: clk.now(), by: 'feng', text: '做到一半' },
-      updatedAt: clk.now(),
-    };
-    const board = () => ({
-      plugins: [],
-      states: {
-        'task-board/state': {
-          state: {
-            center: {
-              tasks: [task],
-              events: [
-                {
-                  taskId,
-                  actor: '派活',
-                  kind: 'process_exited',
-                  text: '会话进程退出：窗口被关',
-                  at: clk.now(),
-                },
-              ],
+    const start = clk.now();
+    const doingSince = start - 2 * 60_000;
+    let calls = 0;
+    const board = () => {
+      calls += 1;
+      const exited = calls > 1;
+      return {
+        plugins: [],
+        states: {
+          'task-board/state': {
+            state: {
+              center: {
+                tasks: [
+                  {
+                    id: taskId,
+                    title: '进程退了',
+                    status: exited ? 'lost' : 'claimed',
+                    ...(exited
+                      ? {}
+                      : {
+                          claim: {
+                            memberId: 'feng',
+                            doing: '跑测试',
+                            doingSince,
+                            leaseUntil: start + 30 * 60_000,
+                            bySelf: false,
+                          },
+                        }),
+                    progress: { at: start, by: 'feng', text: '做到一半' },
+                    updatedAt: start,
+                  },
+                ],
+                events: exited
+                  ? [
+                      {
+                        taskId,
+                        actor: '派活',
+                        kind: 'process_exited',
+                        text: '会话进程退出：窗口被关',
+                        at: start,
+                      },
+                    ]
+                  : [],
+              },
             },
           },
         },
-      },
-    });
+      };
+    };
     const reply = await waitCall(() => Promise.resolve(board()), clk, { taskId });
     const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
-    expect(value).toMatchObject({ status: 'lost', reason: '会话进程退出：窗口被关' });
+    expect(value).toMatchObject({
+      status: 'lost',
+      reason: '会话进程退出：窗口被关',
+      eventKind: 'process_exited',
+      eventLabel: '进程退了',
+      eventText: '会话进程退出：窗口被关',
+      doing: '跑测试',
+      doingMs: 2 * 60_000 + 15_000, // 第二拍认到事件，多算了一次 15 秒轮询间隔
+    });
+    expect(String(value.text)).toContain('进程退了');
+    expect(String(value.text)).toContain('跑测试');
+    expect(String(value.text)).toContain('2 分钟');
+  });
+
+  it('报疑似卡死时带回事件原文、正在做什么和做了多久', async () => {
+    const taskId = 't-wait-hung';
+    const clk = clock();
+    const start = clk.now();
+    const doingSince = start - 3 * 60_000;
+    const reply = await waitCall(
+      () =>
+        Promise.resolve({
+          plugins: [],
+          states: {
+            'task-board/state': {
+              state: {
+                center: {
+                  tasks: [
+                    {
+                      id: taskId,
+                      title: '等接口',
+                      status: 'claimed',
+                      claim: {
+                        memberId: 'feng',
+                        doing: '等接口文档',
+                        doingSince,
+                        doingTimeoutMs: 10 * 60_000,
+                        leaseUntil: start + 30 * 60_000,
+                        bySelf: false,
+                      },
+                      updatedAt: start,
+                    },
+                  ],
+                  events: [
+                    {
+                      taskId,
+                      actor: 'system',
+                      kind: 'hung',
+                      text: '90 秒没报平安，疑似卡死',
+                      at: start,
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        }),
+      clk,
+      { taskId },
+    );
+    const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+    expect(value).toMatchObject({
+      status: 'claimed',
+      returned: false,
+      eventKind: 'hung',
+      eventLabel: '疑似卡死',
+      eventText: '90 秒没报平安，疑似卡死',
+      doing: '等接口文档',
+      doingMs: 3 * 60_000,
+    });
+    expect(String(value.text)).toContain('疑似卡死');
+    expect(String(value.text)).toContain('等接口文档');
+    expect(String(value.text)).toContain('3 分钟');
+    expect(reply.result?.isError).toBe(false);
+  });
+
+  it('没进展当场返回；同一条事件再等不会立刻又回来', async () => {
+    const taskId = 't-wait-no-progress';
+    const clk = clock();
+    const start = clk.now();
+    const doingSince = start - 10 * 60_000;
+    let calls = 0;
+    const sendCommand = () => {
+      calls += 1;
+      return Promise.resolve({
+        plugins: [],
+        states: {
+          'task-board/state': {
+            state: {
+              center: {
+                tasks: [
+                  {
+                    id: taskId,
+                    title: '改甲',
+                    status: 'claimed',
+                    claim: {
+                      memberId: 'feng',
+                      doing: '改甲',
+                      doingSince,
+                      doingTimeoutMs: 10 * 60_000,
+                      leaseUntil: start + 60 * 60_000,
+                      bySelf: false,
+                    },
+                    updatedAt: clk.now(),
+                  },
+                ],
+                events: [
+                  {
+                    taskId,
+                    actor: 'system',
+                    kind: 'no_progress',
+                    text: '10 分钟没有进展：正在 改甲',
+                    at: start,
+                  },
+                ],
+              },
+            },
+          },
+        },
+      });
+    };
+    const server = await ready({ sendCommand, now: clk.now, sleep: clk.sleep });
+    const first = await call(server, 'task_wait', { taskId });
+    const value = JSON.parse(first.result!.content[0]!.text) as Rpc;
+    expect(value).toMatchObject({
+      status: 'claimed',
+      returned: false,
+      eventKind: 'no_progress',
+      eventLabel: '没有进展',
+      eventText: '10 分钟没有进展：正在 改甲',
+      doing: '改甲',
+      doingMs: 10 * 60_000,
+    });
+    expect(String(value.text)).toContain('没有进展');
+    expect(String(value.text)).toContain('10 分钟');
+
+    const second = await call(server, 'task_wait', { taskId, maxMinutes: 1, quietMinutes: 120 });
+    const again = JSON.parse(second.result!.content[0]!.text) as Rpc;
+    expect(again).toMatchObject({ status: 'claimed', returned: false });
+    expect(again).not.toHaveProperty('eventKind');
+    expect(String(again.text)).toContain('还没交回');
+    expect(calls).toBeGreaterThan(1);
   });
 
   it('交回照旧：状态和交回正文不变', async () => {
