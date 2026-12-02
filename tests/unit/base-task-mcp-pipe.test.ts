@@ -7,6 +7,7 @@ import { startTaskMcpPipe } from '../../apps/base/src/task-mcp-pipe';
 import { runtimeAddressPath } from '../../apps/base/src/data-dir';
 import {
   createBaseBootDir,
+  spawnShellBase,
   spawnStandaloneBase,
   stopBase,
   type BaseProcess,
@@ -186,6 +187,34 @@ describe('基座自己开的任务中心管道', () => {
     beforeAll(() => {
       bootDir = createBaseBootDir();
       bootDirs.push(bootDir);
+    }, 120_000);
+
+    it('外壳带起的基座也开管道：connectPipeBridge 连上，发查看清单有回包', async () => {
+      const pipePath = testPipePath();
+      const tmp = makeTempDir();
+      const dataDir = join(tmp, '数据');
+      const base = spawnShellBase({
+        bootDir,
+        tmp,
+        dataDir,
+        env: { FENG_MCP_PIPE: pipePath },
+      });
+      children.push(base);
+      const address = await waitForAddress(runtimeAddressPath(dataDir), base);
+      // 外壳带起的基座没有 --standalone，照样把管道开出来。
+      expect(base.child.spawnargs).not.toContain('--standalone');
+      const bridge = await connectPipeBridge(pipePath, null, address.token);
+      try {
+        const result = await bridge.sendCommand({
+          pluginId: 'task-board',
+          event: 'task-board/command',
+          payload: { op: 'state' },
+        });
+        expect(taskListStates(result).center.tasks[0]?.title).toBe('离线任务');
+      } finally {
+        await bridge.close();
+        expect(await stopBase(base)).toBe(0);
+      }
     }, 120_000);
 
     it('管道由基座开：MCP 客户端连上列出任务；同名管道被别的数据文件夹占着时以 0 退出并记一行', async () => {

@@ -520,23 +520,20 @@ async function main(): Promise<void> {
     }
     stopNow();
   });
-  // 任务中心管道单独跑时归基座：MCP 连的就是这条管道，不开窗口也要能用，命令经基座内部的插件通道
-  // 转给任务中心插件。外壳带起的基座不开（外壳自己开着那份），免得两边抢同一个名字。
-  let taskMcpPipe: BaseTaskMcpPipe | null = null;
-  if (isStandaloneLaunch(process.argv)) {
-    const pipe = await startTaskMcpPipe({
-      manifests: () => manifests,
-      emit: (event, payload) => eventBridge.emit(event, payload),
-      events: eventBridge,
-      plugins: () => pluginClientEntries(loadedManifests),
-    });
-    if (pipe.kind === 'busy') {
-      // 不同数据文件夹的另一个基座正占着同名管道（同数据文件夹的情况前面单实例锁已经拦了）：
-      // 这一趟不抢，日志里已经写了「已有后台在用这个管道」，以 0 退出，别让两个都以为自己在服务。
-      process.exit(0);
-    }
-    taskMcpPipe = pipe.pipe;
+  // 任务中心管道归基座：MCP 连的就是这条管道，单独跑还是外壳带起都由基座开，
+  // 命令经基座内部的插件通道转给任务中心插件，外壳不再另开一份。
+  const pipe = await startTaskMcpPipe({
+    manifests: () => manifests,
+    emit: (event, payload) => eventBridge.emit(event, payload),
+    events: eventBridge,
+    plugins: () => pluginClientEntries(loadedManifests),
+  });
+  if (pipe.kind === 'busy') {
+    // 不同数据文件夹的另一个基座正占着同名管道（同数据文件夹的情况前面单实例锁已经拦了）：
+    // 这一趟不抢，日志里已经写了「已有后台在用这个管道」，以 0 退出，别让两个都以为自己在服务。
+    process.exit(0);
   }
+  const taskMcpPipe: BaseTaskMcpPipe = pipe.pipe;
   // 端口和令牌先落进按数据文件夹隔离的运行时文件：单独跑（后台服务）时没有窗口壳收握手，
   // 别的进程照这份文件就能找到基座；有 parentPort 时也照写一份，命令行和调试工具不用等壳转交。
   const runtimeAddressFile = runtimeAddressPath(dirs.root);
@@ -615,7 +612,7 @@ async function main(): Promise<void> {
     },
     async () => {
       cancelLastGoodWrite();
-      await taskMcpPipe?.close();
+      await taskMcpPipe.close();
       await reloader?.close();
       await userPlugins.close();
       try {

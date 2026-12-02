@@ -73,13 +73,24 @@ export interface BaseProcess {
   readonly exited: Promise<number | null>;
 }
 
-/** 起一个单独跑的基座：数据文件夹由调用方给，环境变量可以再补（比如管道名）。 */
-export function spawnStandaloneBase(options: {
+type SpawnBaseOptions = {
   readonly bootDir: string;
   readonly tmp: string;
   readonly dataDir: string;
   readonly env?: Record<string, string>;
-}): BaseProcess {
+};
+
+/** 起一个单独跑的基座：数据文件夹由调用方给，环境变量可以再补（比如管道名）。 */
+export function spawnStandaloneBase(options: SpawnBaseOptions): BaseProcess {
+  return spawnBase(options, true);
+}
+
+/** 起一个由外壳带起的基座（不带 --standalone）：和外壳传的参数一致，管道名可由环境变量给。 */
+export function spawnShellBase(options: SpawnBaseOptions): BaseProcess {
+  return spawnBase(options, false);
+}
+
+function spawnBase(options: SpawnBaseOptions, standalone: boolean): BaseProcess {
   mkdirSync(join(options.dataDir, '设置'), { recursive: true });
   const env: NodeJS.ProcessEnv = { ...process.env, ...options.env };
   delete env['FENG_BUNDLE_ROOT'];
@@ -89,7 +100,7 @@ export function spawnStandaloneBase(options: {
     process.execPath,
     [
       join(options.bootDir, '启动.cjs'),
-      '--standalone',
+      ...(standalone ? ['--standalone'] : []),
       '--data-dir',
       options.dataDir,
       '--settings-dir',

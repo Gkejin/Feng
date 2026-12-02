@@ -133,7 +133,6 @@ import {
   type ShellCommand,
 } from './src/base-events';
 import { startSupervisedBase, type DaemonState, type SupervisedDaemon } from './src/daemon';
-import { startTaskMcpPipe, type TaskMcpPipe } from './src/task-mcp-pipe';
 import { createPortableUpdateService } from './src/portable-update';
 import { PORTABLE_LAYOUT, portableRootOf } from './src/portable-layout';
 import { createKnowledgeFileValidator } from './src/knowledge-file-validator';
@@ -163,9 +162,7 @@ import {
   stat as statAsync,
   writeFile as writeFileAsync,
 } from 'node:fs/promises';
-import { handleKnowledgeMcpViaPlugin } from './src/knowledge-mcp-forward';
 import { forwardKnowledgeIpcCommand } from './src/knowledge-ipc-forward';
-import { handleGeminiMcp } from './src/gemini-mcp';
 import { createTaskDeliveryFileValidator } from './src/task-delivery-file-validator';
 import { createButlerSecretPushClient } from './src/butler-secret-push';
 import { shellSafeStorage } from './src/safe-storage';
@@ -667,7 +664,6 @@ const pushButlerSecret = createButlerSecretPushClient();
 
 let getDaemonState: (() => DaemonState) | null = null;
 let supervisedDaemon: SupervisedDaemon | null = null;
-let taskMcpPipe: TaskMcpPipe | null = null;
 let baseEvents: BaseEventController | null = null;
 let mainWindow: BrowserWindow | null = null;
 /** S26 预览窗格：整台应用只有一个控制器、一个原生视图，关掉预览只是藏起来。 */
@@ -1241,10 +1237,6 @@ function quitApp(): void {
   tray = null;
   baseEvents?.close();
   baseEvents = null;
-  if (taskMcpPipe !== null) {
-    void taskMcpPipe.close();
-    taskMcpPipe = null;
-  }
   supervisedDaemon?.stop();
   supervisedDaemon = null;
   wakeLock.dispose();
@@ -3214,24 +3206,6 @@ async function start(): Promise<void> {
   // 基座和任务管道都还没起：先把上次没写成的一笔直写进库，写不动就留给连上后的补写。
   void replayJournalDirectOnStartup().catch((error: unknown) =>
     console.error('任务中心启动前直写没成', error),
-  );
-  taskMcpPipe = await startTaskMcpPipe(
-    async (command) => {
-      if (baseEvents === null) throw new Error('风的后台服务还没连上，任务清单暂时不可用');
-      return await baseEvents.sendCommandWithState(command, 30_000);
-    },
-    {
-      knowledge: (command) =>
-        handleKnowledgeMcpViaPlugin(command, (c) => {
-          if (baseEvents === null) throw new Error('风的后台服务还没连上，任务清单暂时不可用');
-          return baseEvents.sendCommandWithState(c, 30_000);
-        }),
-      gemini: (command) =>
-        handleGeminiMcp(command, (c) => {
-          if (baseEvents === null) throw new Error('风的后台服务还没连上，任务清单暂时不可用');
-          return baseEvents.sendCommandWithState(c, 30_000);
-        }),
-    },
   );
   // S26 预览窗格：本机文件走 preview://，只在这个会话里解得开；权限请求一律拒。
   installPreviewIsolation();

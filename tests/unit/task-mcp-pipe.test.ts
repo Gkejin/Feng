@@ -1,15 +1,12 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { createConnection, createServer, type Socket } from 'node:net';
+import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { WebSocketServer } from 'ws';
 import {
-  TASK_MCP_PROTOCOL,
   isTaskMcpCommand,
   isTaskMcpKnowledgeCommand,
   taskMcpPipeName,
 } from '@feng/contracts';
-import { startTaskMcpPipe } from '../../apps/shell/src/task-mcp-pipe';
 const serverUrl = new URL('../../plugins/dispatch/mcp/server.mjs', import.meta.url).href;
 const { commandTimeoutMs, connectPipeBridge } = (await import(serverUrl)) as unknown as {
   commandTimeoutMs: (command: Record<string, unknown>) => number;
@@ -20,14 +17,6 @@ const { commandTimeoutMs, connectPipeBridge } = (await import(serverUrl)) as unk
   }>;
 };
 
-function connect(path: string) {
-  return new Promise<Socket>((resolve, reject) => {
-    const socket = createConnection(path);
-    socket.once('connect', () => resolve(socket));
-    socket.once('error', reject);
-  });
-}
-
 async function closeChild(child: ChildProcessWithoutNullStreams) {
   if (child.exitCode !== null) return;
   child.stdin.end();
@@ -37,33 +26,6 @@ async function closeChild(child: ChildProcessWithoutNullStreams) {
 function testPipePath(): string {
   return taskMcpPipeName(`test-${Date.now()}-${Math.random()}`);
 }
-
-/** 往管道发一条命令，等那一行回复。 */
-async function ask(path: string, command: unknown): Promise<Record<string, unknown>> {
-  const socket = await connect(path);
-  const reply = new Promise<string>((resolve) =>
-    socket.once('data', (data) => resolve(String(data))),
-  );
-  socket.write(`${JSON.stringify({ protocol: TASK_MCP_PROTOCOL, id: '1', command })}\n`);
-  const parsed = JSON.parse(await reply) as Record<string, unknown>;
-  socket.destroy();
-  return parsed;
-}
-
-const CENTER_STATE = {
-  plugins: [],
-  states: {
-    'task-board/state': {
-      state: {
-        center: {
-          paused: false,
-          tasks: [{ id: 't1', title: '离线任务', status: 'open', writeScope: [] }],
-          lastResult: null,
-        },
-      },
-    },
-  },
-};
 
 /** 起官方 stdio 入口，按 JSON-RPC 一问一答；环境变量决定它连基座还是连管道。 */
 function startEntry(env: Record<string, string>) {
@@ -184,190 +146,6 @@ describe('任务中心本机 MCP 管道', () => {
     expect(isTaskMcpKnowledgeCommand(read({ startLine: 0 }))).toBe(false);
     expect(isTaskMcpKnowledgeCommand(read({ file: '' }))).toBe(false);
     expect(isTaskMcpKnowledgeCommand({ type: 'knowledge', op: 'write', file: 'a.md' })).toBe(false);
-  });
-
-  it('只转发任务清单和派活命令，其他插件命令当场拒绝', async () => {
-    const path = testPipePath();
-    const sent: unknown[] = [];
-    const pipe = await startTaskMcpPipe(
-      (command) => {
-        sent.push(command);
-        return Promise.resolve({
-          plugins: [],
-          states: { 'task-board/state': { state: { center: { tasks: [] } } } },
-        });
-      },
-      { path },
-    );
-    const reply = await ask(path, {
-      type: 'plugin:event',
-      pluginId: 'settings',
-      event: 'settings/command',
-      payload: {},
-    });
-    expect(reply).toMatchObject({ ok: false, error: '不是允许的任务中心命令' });
-    expect(sent).toEqual([]);
-    await pipe.close();
-  });
-
-  it('查知识库的命令由外壳自己答，不转给插件；外壳没接上就说清', async () => {
-    const path = testPipePath();
-    const sent: unknown[] = [];
-    const asked: unknown[] = [];
-    const pipe = await startTaskMcpPipe(
-      (command) => {
-        sent.push(command);
-        return Promise.resolve({});
-      },
-      {
-        path,
-        knowledge: (command) => {
-          asked.push(command);
-          return Promise.resolve({ passages: [] });
-        },
-      },
-    );
-    const command = { type: 'knowledge', op: 'search', question: '按钮' };
-    expect(await ask(path, command)).toMatchObject({ ok: true, result: { passages: [] } });
-    expect(asked).toEqual([command]);
-    expect(sent).toEqual([]);
-    await pipe.close();
-
-    const bare = await startTaskMcpPipe(() => Promise.resolve({}), { path });
-    expect(await ask(path, command)).toMatchObject({
-      ok: false,
-      error: '这个版本的风还查不了知识库',
-    });
-    await bare.close();
-  });
-
-  it('同名管道已被占用时返回只读句柄，不拖垮第二个实例', async () => {
-    const path = testPipePath();
-    const first = await startTaskMcpPipe(() => Promise.resolve({ plugins: [], states: {} }), {
-      path,
-    });
-    const second = await startTaskMcpPipe(() => Promise.resolve({ plugins: [], states: {} }), {
-      path,
-    });
-    expect(second.path).toBe(path);
-    await second.close();
-    const socket = await connect(path);
-    socket.destroy();
-    await first.close();
-  });
-
-  it('官方 stdio MCP 入口经管道列出工具、读任务、搜笔记，不访问网络', async () => {
-    const path = testPipePath();
-    const pipe = await startTaskMcpPipe(() => Promise.resolve(CENTER_STATE), {
-      path,
-      knowledge: (command) => Promise.resolve({ echo: command }),
-    });
-    const entry = startEntry({ FENG_MCP_PIPE: path, FENG_BASE_PORT: '', FENG_BASE_TOKEN: '' });
-    try {
-      await entry.ready();
-      const listed = await entry.request(2, 'tools/list');
-      const tools = (listed['result'] as { tools: { name: string }[] }).tools;
-      expect(tools.map((tool) => tool.name)).toEqual(
-        expect.arrayContaining(['task_publish', 'knowledge_search', 'knowledge_read']),
-      );
-      const called = await entry.request(3, 'tools/call', { name: 'task_list', arguments: {} });
-      expect(JSON.stringify(called['result'])).toContain('离线任务');
-      expect(await entry.tool(4, 'knowledge_search', { question: '按钮', limit: 3 })).toEqual({
-        isError: false,
-        value: { echo: { type: 'knowledge', op: 'search', question: '按钮', limit: 3 } },
-      });
-    } finally {
-      await entry.close();
-      await pipe.close();
-    }
-  });
-
-  it('派活起的成员连基座干活，查知识库另走本机管道；管道连不上给人话原因', async () => {
-    const path = testPipePath();
-    const token = 'test-base-token';
-    const base = new WebSocketServer({ host: '127.0.0.1', port: 0 });
-    await new Promise<void>((resolve) => base.once('listening', () => resolve()));
-    const port = (base.address() as { port: number }).port;
-    base.on('connection', (socket) => {
-      socket.on('message', (data: Buffer) => {
-        const message = JSON.parse(data.toString('utf8')) as { requestId: string };
-        socket.send(
-          JSON.stringify({ ...CENTER_STATE.states['task-board/state'], type: 'task-board/state' }),
-        );
-        socket.send(
-          JSON.stringify({ type: 'plugins:state', requestId: message.requestId, plugins: [] }),
-        );
-      });
-    });
-    const entry = startEntry({
-      FENG_MCP_PIPE: path,
-      FENG_BASE_PORT: String(port),
-      FENG_BASE_TOKEN: token,
-      FENG_TASK_ROLE: 'executor',
-      FENG_MEMBER_ID: 'feng',
-      FENG_SESSION_ID: 's1',
-    });
-    try {
-      await entry.ready();
-      // 管道还没开：搜笔记失败，但不拖垮这条线，任务工具照常。
-      const offline = await entry.tool(2, 'knowledge_search', { question: '按钮' });
-      expect(offline.isError).toBe(true);
-      expect(JSON.stringify(offline.value)).toContain('连不上风，查不了知识库');
-
-      const pipe = await startTaskMcpPipe(() => Promise.resolve({}), {
-        path,
-        knowledge: (command) => Promise.resolve({ echo: command }),
-      });
-      try {
-        expect(
-          await entry.tool(3, 'knowledge_read', { file: '记忆/界面.md', startLine: 2 }),
-        ).toEqual({
-          isError: false,
-          value: { echo: { type: 'knowledge', op: 'read', file: '记忆/界面.md', startLine: 2 } },
-        });
-      } finally {
-        await pipe.close();
-      }
-    } finally {
-      await entry.close();
-      await new Promise<void>((resolve) => base.close(() => resolve()));
-    }
-  });
-
-  it('风重启后管道断开：第一条命令自动重连，不用再发第二遍', async () => {
-    const path = testPipePath();
-    const first = await startTaskMcpPipe(() => Promise.resolve(CENTER_STATE), { path });
-    const entry = startEntry({
-      FENG_MCP_PIPE: path,
-      FENG_BASE_PORT: '',
-      FENG_BASE_TOKEN: '',
-      FENG_DATA_DIR: '',
-    });
-    try {
-      await entry.ready();
-      // 先用一次，让入口把这条管道缓存起来
-      expect((await entry.tool(2, 'task_list')).isError).toBe(false);
-      // 模拟风关了：外壳把 socket 全断开，入口的 close 事件把缓存清掉
-      await first.close();
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      // 风重启：同一个管道名重新监听
-      const second = await startTaskMcpPipe(() => Promise.resolve(CENTER_STATE), {
-        path,
-        knowledge: (command) => Promise.resolve({ echo: command }),
-      });
-      try {
-        const task = await entry.tool(3, 'task_list');
-        expect(task.isError).toBe(false);
-        expect(JSON.stringify(task.value)).toContain('离线任务');
-        const note = await entry.tool(4, 'knowledge_search', { question: '按钮' });
-        expect(note.isError).toBe(false);
-        expect(JSON.stringify(note.value)).toContain('search');
-      } finally {
-        await second.close();
-      }
-    } finally {
-      await entry.close();
-    }
   });
 
   it('超时按命令定：普通命令 30 秒就报超时，交 Gemini 等到 10 分钟才报', async () => {
