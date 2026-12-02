@@ -79,6 +79,61 @@ function assertEsbuildPreload(productExe: string | undefined): void {
  * 统一等这个测试进程退出时再清，跑完不往系统临时目录里堆 pa-e2e-data-*。
  */
 const createdTempDataDirs: string[] = [];
+const launchedBasePids = new Set<number>();
+
+/** 地址文件里那个后台进程的 pid：脱离窗口起的后台不随窗口退，收尾要靠它停掉。 */
+function readAddressPid(dataDir: string): number | null {
+  try {
+    const address = JSON.parse(readFileSync(join(dataDir, '运行', '基座地址.json'), 'utf8')) as {
+      pid?: unknown;
+    };
+    if (typeof address.pid === 'number' && Number.isInteger(address.pid) && address.pid > 0) {
+      return address.pid;
+    }
+  } catch {
+    // 读不到或读坏了地址文件：这一趟没有可停的 pid，交给下一次收尾。
+  }
+  return null;
+}
+
+function rememberBasePid(dataDir: string | undefined): void {
+  if (dataDir === undefined) return;
+  const pid = readAddressPid(dataDir);
+  if (pid !== null) launchedBasePids.add(pid);
+}
+
+/**
+ * 停掉这次测试临时数据目录里起的后台：它脱离窗口、窗口关了也不退，
+ * 不停就占着临时目录、删不掉。也从地址文件现读一遍 pid，覆盖基座重拉过的情况。
+ */
+function stopLaunchedBases(dataDirs: readonly string[]): void {
+  const pids = new Set<number>(launchedBasePids);
+  for (const dataDir of dataDirs) {
+    const pid = readAddressPid(dataDir);
+    if (pid !== null) pids.add(pid);
+  }
+  launchedBasePids.clear();
+  for (const pid of pids) {
+    try {
+      process.kill(pid, 'SIGTERM');
+    } catch {
+      // 进程已经退了：正好，目录能删。
+    }
+  }
+  // 'exit' 回调里不能等异步事件：同步短等它们退干净，目录才删得掉。
+  const isAlive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline && [...pids].some(isAlive)) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  }
+}
 const createdTempStartMenuDirs: string[] = [];
 /** 一条用例里排队和起应用已经花掉的时间；同一用例重启应用时接着累计。 */
 interface StartupSpent {
@@ -115,7 +170,9 @@ export function appStartTimeoutBudget(originalTimeoutMs: number, waitedMs: numbe
 }
 
 function cleanupTempDirs(): void {
-  for (const dir of createdTempDataDirs.splice(0)) {
+  const dataDirs = createdTempDataDirs.splice(0);
+  stopLaunchedBases(dataDirs);
+  for (const dir of dataDirs) {
     try {
       rmSync(dir, { recursive: true, force: true });
     } catch (error) {
@@ -348,6 +405,7 @@ export async function launchApp(
     }
     spent.launchedMs += Date.now() - launchStartedAt;
     test.setTimeout(budget().afterStarted);
+    rememberBasePid(dataDir);
     handedOff = true;
     return {
       electronApp: app,

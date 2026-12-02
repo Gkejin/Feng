@@ -765,9 +765,15 @@ function loadShellUi(): void {
   if (currentHandshake === null || mainWindow === null || mainWindow.isDestroyed()) {
     return;
   }
-  void mainWindow.loadURL('app://local/').catch((error: unknown) => {
-    console.error(error);
-  });
+  void mainWindow
+    .loadURL('app://local/')
+    .then(() => {
+      // 真界面刚好补推状态
+      pushHostState();
+    })
+    .catch((error: unknown) => {
+      console.error(error);
+    });
 }
 
 /** 把连接与基座状态整包推给界面：窗口比握手早建好、或握手超时，都靠这一下把现状说清。 */
@@ -1148,7 +1154,8 @@ function onHandshake(handshake: Handshake): void {
     handshake.token,
     (connected) => {
       connectionState = connected;
-      sendToWindow(HOST_CONNECTION_CHANNEL, connected);
+      // 连接状态整包推给界面
+      pushHostState();
       if (connected) {
         startFirstRun();
         ensureStartupHealthCheck();
@@ -1227,12 +1234,7 @@ function replayJournalSoon(attempt = 0, sendOverride?: JournalSend): void {
       sendOverride ??
       ((command) => events.sendCommandWithState(command as unknown as ShellCommand, 30_000));
     journalReplaying = true;
-    void replayTaskCenterJournal(
-      dataDirs.settings,
-      send,
-      JOURNAL_RUN_ID,
-      journalApplied(),
-    )
+    void replayTaskCenterJournal(dataDirs.settings, send, JOURNAL_RUN_ID, journalApplied())
       .then(({ done, left }) => {
         if (done > 0) console.info(`任务中心补写了风没开时记下的 ${done} 条`);
         if (left > 0) replayJournalSoon(attempt + 1);
