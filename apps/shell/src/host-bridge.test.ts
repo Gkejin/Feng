@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { HostAskRequest, ModelService } from '@feng/contracts';
 import { handleHostRequest, safeFileName, type HostBridgeDeps } from './host-bridge';
@@ -325,5 +326,110 @@ describe('本体替插件代办', () => {
     );
     expect(String(unknownOp.replies[0]?.payload['error'])).toContain('不认识');
     expect(unknownOp.modelService).not.toHaveBeenCalled();
+  });
+});
+
+describe('任务资料包四项代办经 host/request', () => {
+  function handoffDeps() {
+    const clipboard = { writeText: vi.fn() };
+    const openPath = vi.fn();
+    const folder = resolve('D:/包');
+    const d = deps({
+      dialog: {
+        showOpenDialog: vi.fn(() => Promise.resolve({ canceled: false, filePaths: [folder] })),
+      },
+      fs: {
+        realpath: (path: string) => Promise.resolve(path),
+        lstat: () => Promise.resolve({ isSymbolicLink: () => false }),
+        mkdir: () => Promise.resolve(undefined),
+        writeFile: () => Promise.resolve(),
+        copyFile: () => Promise.resolve(),
+      },
+      taskSnapshot: () => Promise.resolve({ lastSessionId: '会话-1' }),
+      renderRunState: vi.fn((sessionId: string) => Promise.resolve({ sessionId })),
+      clipboard,
+      openPath,
+      showItemInFolder: vi.fn(),
+      taskDeliveryValidator: (id: string) =>
+        id.startsWith('t1:')
+          ? Promise.resolve(resolve('D:/工作', id.slice(3)))
+          : Promise.reject(new Error('文件不在清单里')),
+    });
+    return { ...d, clipboard, openPath };
+  }
+
+  async function pickToken(d: ReturnType<typeof handoffDeps>): Promise<string> {
+    await handleHostRequest(request('taskHandoffFolder', { title: '选资料包' }), d.base);
+    const result = d.replies.at(-1)?.payload['result'] as { token: string };
+    return result.token;
+  }
+
+  it('选文件夹、写包：只回给请求的插件，token 绑插件编号', async () => {
+    const d = handoffDeps();
+    const token = await pickToken(d);
+    expect(d.replies[0]).toEqual({
+      pluginId: 'groups',
+      payload: {
+        requestId: 'r1',
+        ok: true,
+        result: { folder: resolve('D:/包'), token },
+      },
+    });
+    await handleHostRequest(
+      request('taskHandoffWrite', {
+        token,
+        documents: { '任务卡.md': '# 任务' },
+        files: [{ taskId: 't1', relative: 'src/a.ts' }],
+      }),
+      d.base,
+    );
+    expect(d.replies[1]?.payload['result']).toEqual({
+      folder: resolve('D:/包'),
+      copied: ['src/a.ts'],
+      missing: [],
+    });
+    expect(d.openPath).toHaveBeenCalledWith(resolve('D:/包'));
+    expect(d.replies[1]?.pluginId).toBe('groups');
+
+    const freshToken = await pickToken(d);
+    const other = {
+      ...request('taskHandoffWrite', { token: freshToken, documents: {}, files: [] }),
+      pluginId: '别的插件',
+    };
+    await handleHostRequest(other, d.base);
+    expect(String(d.replies.at(-1)?.payload['error'])).toContain('不是这家插件');
+    expect(d.replies.at(-1)?.pluginId).toBe('别的插件');
+  });
+
+  it('文档夹带额外键、交付文件动作非法都回错误', async () => {
+    const d = handoffDeps();
+    const token = await pickToken(d);
+    await handleHostRequest(
+      request('taskHandoffWrite', { token, documents: { '额外.md': 'x' }, files: [] }),
+      d.base,
+    );
+    expect(String(d.replies.at(-1)?.payload['error'])).toContain('不认识');
+    await handleHostRequest(
+      request('taskDeliveryFile', { taskId: 't1', relative: 'src/a.ts', action: 'drag' }),
+      d.base,
+    );
+    expect(String(d.replies.at(-1)?.payload['error'])).toContain('不认识');
+  });
+
+  it('读会话按任务编号取会话，交付文件只走 open/reveal/copyPath', async () => {
+    const d = handoffDeps();
+    await handleHostRequest(request('taskHandoffSession', { taskId: 't1' }), d.base);
+    expect(d.replies[0]?.payload['result']).toEqual({ run: { sessionId: '会话-1' } });
+    await handleHostRequest(
+      request('taskDeliveryFile', { taskId: 't1', relative: 'src/a.ts', action: 'copyPath' }),
+      d.base,
+    );
+    expect(d.replies[1]?.payload['result']).toEqual({ ok: true });
+    expect(d.clipboard.writeText).toHaveBeenCalledWith(resolve('D:/工作', 'src/a.ts'));
+    await handleHostRequest(
+      request('taskDeliveryFile', { taskId: 't2', relative: 'src/a.ts', action: 'open' }),
+      d.base,
+    );
+    expect(d.replies[2]?.payload['result']).toEqual({ ok: false, reason: '文件不在清单里' });
   });
 });

@@ -11,6 +11,12 @@ import {
 import * as electron from 'electron';
 import { analyzeImage as analyzeImageWithNative, type ImageAnalysis } from './image-analyze';
 import { testModelService } from './model-secret';
+import {
+  createTaskHandoffHost,
+  type TaskHandoffDialog,
+  type TaskHandoffFs,
+  type TaskHandoffHost,
+} from './task-handoff-host';
 
 /**
  * 本体替插件代办的那一头：基座已经按清单核过能力，这里只管办和回话。
@@ -41,6 +47,16 @@ export interface HostBridgeDeps {
   secretStatus(request: ButlerSecretRefRequest): Promise<ButlerSecretStatus>;
   secretClear(request: ButlerSecretRefRequest): Promise<ButlerSecretClearResult>;
   secretReveal(request: ButlerSecretRefRequest): Promise<ButlerSecretRevealResult>;
+  /** 任务资料包：选目录的对话框、文件操作、问 render-run、剪贴板、打开路径都由外壳注入。 */
+  dialog?: TaskHandoffDialog;
+  fs?: Partial<TaskHandoffFs>;
+  taskSnapshot?: (taskId: string) => Promise<Record<string, unknown> | null>;
+  renderRunState?: (sessionId: string) => Promise<unknown>;
+  clipboard?: { writeText(text: string): void | Promise<void> };
+  openPath?: (path: string) => void | Promise<unknown>;
+  showItemInFolder?: (path: string) => void;
+  /** 外壳自己校验过的任务交付文件标识 -> 真实绝对路径。 */
+  taskDeliveryValidator?: (id: string) => Promise<string>;
   fetch: typeof fetch;
 }
 
@@ -50,6 +66,30 @@ const ANALYZE_TIMEOUT_MS = 10 * 1000;
 
 function text(value: unknown, fallback = ''): string {
   return typeof value === 'string' && value.trim() !== '' ? value : fallback;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** token 仓跟着注入的这一组依赖走：单测各用各的，不会串到别家的资料包。 */
+const handoffHosts = new WeakMap<HostBridgeDeps, TaskHandoffHost>();
+function taskHandoffHostOf(deps: HostBridgeDeps): TaskHandoffHost {
+  let host = handoffHosts.get(deps);
+  if (host === undefined) {
+    host = createTaskHandoffHost({
+      dialog: deps.dialog,
+      fs: deps.fs,
+      taskSnapshot: deps.taskSnapshot,
+      renderRunState: deps.renderRunState,
+      validator: deps.taskDeliveryValidator,
+      clipboard: deps.clipboard,
+      openPath: deps.openPath,
+      showItemInFolder: deps.showItemInFolder,
+    });
+    handoffHosts.set(deps, host);
+  }
+  return host;
 }
 
 /** 收 base64（可带 data URL 前缀）或 0~255 的字节数组，超上限、格式坏、没给都报错。 */
@@ -207,6 +247,35 @@ async function run(request: HostAskRequest, deps: HostBridgeDeps): Promise<unkno
       style: analysis.style,
       thumbnail: analysis.thumbnail,
     };
+  }
+  if (request.op === 'taskHandoffFolder') {
+    return taskHandoffHostOf(deps).folder(request.pluginId, {
+      title: text(args['title']),
+    });
+  }
+  if (request.op === 'taskHandoffWrite') {
+    if (!isRecord(args['documents']) || !Array.isArray(args['files'])) {
+      throw new Error('资料包文档和交付文件列表格式不对');
+    }
+    return taskHandoffHostOf(deps).write(request.pluginId, {
+      token: text(args['token']),
+      documents: args['documents'] as Record<string, string>,
+      files: args['files'] as readonly { taskId: string; relative: string }[],
+    });
+  }
+  if (request.op === 'taskHandoffSession') {
+    return taskHandoffHostOf(deps).session({ taskId: text(args['taskId']) });
+  }
+  if (request.op === 'taskDeliveryFile') {
+    const action = args['action'];
+    if (action !== 'open' && action !== 'reveal' && action !== 'copyPath') {
+      throw new Error('不认识这个交付文件动作');
+    }
+    return taskHandoffHostOf(deps).deliveryFile({
+      taskId: text(args['taskId']),
+      relative: text(args['relative']),
+      action,
+    });
   }
   const path = text(args['path']);
   if (path === '') throw new Error('没给要打开的位置');
