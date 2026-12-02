@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { createTaskDeliveryFileValidator } from '../../apps/shell/src/task-delivery-file-validator';
 
-const workspace = 'D:/工作库/项目';
+const workspace = 'D:/repo/项目';
 
 function setup(overrides: {
   files?: readonly string[];
