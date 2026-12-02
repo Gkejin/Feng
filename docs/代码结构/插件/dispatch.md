@@ -80,6 +80,7 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | --- | --- | --- |
 | `SUPPORTED_PROTOCOL_VERSION` | 常量 |  |
 | `LEGACY_TOOL_NAMES` | 常量 | 主脑原有的三件：派活、查任务、发群消息。 |
+| `WAIT_TOOL_NAMES` | 常量 | 等交回：派完活调它，不用另起等待命令。 |
 | `SCHEDULER_TOOL_NAMES` | 常量 | 任务中心里调度能做的：发布、改、作废、验收、退回、换人、看全部、暂停领活、接着领活。 |
 | `KNOWLEDGE_TOOL_NAMES` | 常量 | 谁都能用的：在用户的知识库里搜笔记、读原文；只读设置里选的知识目录，返回前先打码。 |
 | `GEMINI_TOOL_NAMES` | 常量 | 只给主会话的：把题交给用户自己订阅的 Gemini 网页版（能开深度研究），过后按编号取回答。 |
@@ -88,6 +89,18 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `TOOL_NAMES` | 常量 | 不给角色时（主脑）列出的全部工具。 |
 | `toolNamesFor(role, options)` | 函数 |  |
 | `createMcpServer(options)` | 函数 |  |
+
+### `mcp/direct.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `createDirectBridge({…})` | 函数 | 把一次命令在任务库里跑完：成功回在线形状的包，任何问题（库不在、表不在、被占、读不出）都抛出，由调用方退回原来的 offline 记待写。每次开库跑完就关，不留长事务。 |
+
+### `mcp/knowledge-direct.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `createKnowledgeDirectBridge({…})` | 函数 | 造一个风没开时的资料库桥：sendCommand 的形状和在线管道一样，另有 search/read 两个直接入口。每次命令只读开一次设置库、读完就关，不留长读事务；库不在、表不在这时当没选资料文件夹，照原说法报错。 indexFile/loadEmbedding 是给单测换索引库和假嵌入用的，默认就是知识库应用那份库和真模型。 |
 
 ### `mcp/offline.mjs`
 
@@ -98,20 +111,33 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `readJournal(settingsDir)` | 函数 | 还没补写进去的那几条（task_list 一起报，免得主会话以为没记上又记一遍）。 |
 | `createOfflineBridge(dataDir, now)` | 函数 | 回执照风在线时的形状造（states['task-board/state'].state.center），core.mjs 不用分两套读。 now 可注入，测试用。 |
 
+### `mcp/replay-journal-direct.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `replayJournalDirect({…})` | 函数 | 按待写文件里的先后补写，返回 { done, failed, left, plan }。 done 是删掉的行数（含读不出的坏行），failed 是挪进补不进的行数，left 是留在待写里的行数。 dryRun 不算 done/failed/left，只把每行「做什么、会怎样」放进 plan。 |
+
 ### `mcp/server.mjs`
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `commandTimeoutMs(command)` | 函数 | 按命令算该等多久：两处等回复的地方都用它，别各写一份。 |
-| `connectPipeBridge(path, onclose)` | 函数 |  |
+| `knowledgeFallback(command, error, direct)` | 函数 | 管道查知识库失败后的兜底：风没开时先直查本地笔记，直查也失败才抛原来的错。 Gemini 只有外壳能答，不走直查；没给数据文件夹时也没有直查桥。 |
+| `connectPipeBridge(path, onclose, token)` | 函数 |  |
 
 ### `mcp/wait.mjs`
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
+| `WAIT_STOP_STATUSES` | 常量 | task_wait 等交回时看到这些状态就回来：待验收、已通过、卡住、待重新安排、失联、已作废。 |
+| `statusText(status)` | 函数 |  |
 | `parseArgs(argv)` | 函数 | 命令行参数：<taskId> 加可选的超时、间隔（分钟、秒）。 |
 | `taskFromReply(reply, taskId)` | 函数 | 派出去的活记在任务中心（dispatch/state 只记派活回执，没有交回正文）。 query_task 走的是任务清单的旧队列 tasks，这里直接读同一份 state 的 center.tasks。 |
-| `waitForTask({…})` | 函数 | 按间隔查一件派活的最终结果。sendCommand 可注入，便于用假管道或假回执测；风没开、管道断了都只当还没交回，接着按间隔重试，绝不报错退出。 |
+| `lastActivityOf(task, center, taskId)` | 函数 | 最近一次动静：进展（progress.at）、这件任务的最后一条事件、任务更新时间，取时间最晚那次。事件和进展都是查到什么报什么，不自己记轮次，所以离线/管道断了也不丢。 |
+| `returnedToQueue(task, center, taskId)` | 函数 | 放回队里：做过的任务又回到待接手（open），才算交回来；刚发布还没人领的不算。 |
+| `pollTask({…})` | 函数 | 按间隔查一件活，查到有结果就回来：交回/失败/久无动静/超时/编号编不出来。命令行和 MCP 的 task_wait 共用这一份；sendCommand 可注入（测试传假的），风没开、管道断了都只当还没交回，下一拍重连再查，绝不报错退出。 stopStatuses：看到这些状态就立刻回来（task_wait 用 WAIT_STOP_STATUSES，命令行只认交回/失败）。 quietMs > 0 时，最近一次动静早于这么长时间就先回来报「可能卡住」；0 表示不查。 missingIsError：编号在任务中心和派活那里都认不到时，直接回来报编号不存在。 |
+| `describeWait(result)` | 函数 | pollTask 的结果排版成给模型看的一段话：交回正文、超时、久无动静、编号不存在都在这。 |
+| `waitForTask({…})` | 函数 | 按间隔查一件派活的最终结果（命令行入口的判完成逻辑；task_wait 走 pollTask 更细的那份）。 sendCommand 可注入，便于用假管道或假回执测；风没开、管道断了都只当还没交回，接着按间隔重试，绝不报错退出。 |
 | `run(argv)` | 函数 | 命令行入口；返回的就是进程退出码：0 交回，1 失败，2 超时或参数错。 |
 
 ### `schedule.mjs`
@@ -161,11 +187,18 @@ M19 D6 第二步：纯逻辑的调度表。只在内存里算运行时间，不�
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
+| `SESSION_REGISTRY_FILE` | 常量 | 插件数据目录里存会话登记的文件：后台重拉后照它认领还活着的成员会话。 |
 | `createDispatchState(options)` | 函数 |  |
 | `viewState(state)` | 函数 |  |
 | `setToneScript(state, scriptPath)` | 函数 |  |
 | `setRunningSessions(state, sessions)` | 函数 |  |
 | `upsertRunningSession(state, session)` | 函数 | acp/state 是单会话事件；按 sessionId 合并，不能把同家其他会话冲掉。 |
+| `normalizeSessionEntry(entry)` | 函数 | 登记里的一条：会话编号是键；pid 认不出记 0，重启时按「死了」处理。 |
+| `upsertSessionRegistry(registry, entry)` | 函数 |  |
+| `removeSessionRegistry(registry, sessionId)` | 函数 |  |
+| `parseSessionRegistry(text)` | 函数 |  |
+| `serializeSessionRegistry(registry)` | 函数 |  |
+| `reclaimLiveSessions(state, registry, isPidAlive)` | 函数 | 重启对账：pid 还活着的接回 runningSessions，死了的从登记里去掉，交回调用方照旧重排。 |
 | `setQueuedTasks(state, tasks)` | 函数 |  |
 | `beginPause(state, now)` | 函数 |  |
 | `endPause(state, now, options)` | 函数 |  |

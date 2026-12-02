@@ -58,10 +58,15 @@
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `noteTitle(text, fallback)` | 函数 | 笔记标题：正文里第一个一级标题（代码块里的不算），没有就用文件名。 README.md、说明.md 这类同名文件靠一级标题才分得清。 |
+| `noteTags(text)` | 函数 | 笔记开头的 frontmatter tags：支持 tags: [甲, 乙] 和下面逐行 - 标签，和命令行那半同一套写法。 |
 | `scanKnowledgeGraph(directory, dependencies)` | 函数 | 只读扫描 Markdown；节点 id 是相对目录的路径，path 是校验后的真实绝对路径。 |
 | `recommendRelatedNotes(path, options)` | 函数 | 从现成的扫描图里挑相关 Markdown。链接优先；词项按「越少见越有分量」加权后算两篇的相似度，篇幅长短不影响分数；同目录只作轻微加权。路径先做 realpath 校验，且必须能在扫描图里找到，目录外或未索引的笔记一律拒绝。 |
 | `knowledgePassages(graph)` | 函数 | 全部段落（不带词项），按意思找建索引用；和按词找是同一套切法，两边的段落对得上。 |
 | `searchPassages(question, options)` | 函数 | 按问题词项检索原文段落；词越少见权重越高，没有任何词项命中的段落不返回。 |
+| `knowledgeFilterFields(filters)` | 函数 | 校验并归一化筛选字段；没填的字段不出现在结果里。 |
+| `filterKnowledgePassages(passages, filters)` | 函数 | 目录前缀、标题路径关键词、frontmatter 标签；标签数组要全部命中。 |
+| `sortKnowledgePassages(passages)` | 函数 | 作废和归档的排后面，其余照分数、路径、行号；在线的按意思找和按词找合起来时也用这套序。 |
+| `mergeKnowledgePassages(groups, filters)` | 函数 | 几路结果按路径加行号去重，分数高的那份留下，再过滤排序。 |
 | `searchImages(directory, query, color, style, dependencies)` | 函数 | 递归只读搜图与设计稿；分析器由主进程注入，本模块不依赖 Electron。 |
 | `svgDimensions(text)` | 函数 | 从 svg 根元素读宽高：先认 width/height（px 或无单位），没有就用 viewBox。 |
 | `IMAGE_INDEX_FILE_NAME` | 常量 | 图片搜索的持久索引：一份 JSON 放在数据文件夹的「缓存/知识索引」下，删了能重建。 |

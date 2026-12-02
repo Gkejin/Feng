@@ -25,10 +25,18 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `MODEL_SERVICES_PLUGIN_ID` | 常量 | 「模型服务」插件命令：命令进、状态出。参数校验、错误文案照外壳旧通道，这里只做校验和转交，真正的增删改、测连通、选用都在 service 里。 setKey（新输入密钥）不进插件命令，明文只在外壳专用通道经手。 |
+| `MODEL_SERVICES_PLUGIN_ID` | 常量 |  |
 | `MODEL_SERVICES_COMMAND_EVENT` | 常量 |  |
 | `MODEL_SERVICES_STATE_EVENT` | 常量 |  |
 | `handleModelServicesCommand(ctx, service, payload)` | 函数 | 处理一条模型服务命令：先按旧 IPC 的口径认 op，再转给 service。结果按事件回执的惯例放在 result 里；失败发一条带错误文案的状态，不往外抛（宿主用 cordis emit 不会 await 监听器，抛出去只会变成无人接的拒绝）。 setKey 即使误送进来也只回错误，绝不转给服务、绝不碰明文。 |
+
+### `server/feng-launch.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `FENG_LAUNCH_OP` | 常量 |  |
+| `resolveFengLaunch(values, role)` | 函数 | 算出一位的启动配置；apiKey 恒为空，外壳按 serviceId 补明文后才推。 |
+| `buildFengLaunchPayload(values)` | 函数 | 按基座认的顺序列出两位：null 表示清掉，风走默认。 |
 
 ### `server/index.mjs`
 

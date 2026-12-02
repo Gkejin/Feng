@@ -50,6 +50,10 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
+| `RUNTIME_DIR_NAME` | 常量 | 运行时文件所在的子目录；放在数据根目录下，按数据文件夹隔离。 |
+| `RUNTIME_ADDRESS_FILE_NAME` | 常量 | 基座地址文件名：别的进程照它找到这一趟起的基座。 |
+| `isStandaloneLaunch(argv)` | 函数 | 独立启动：没有窗口壳经 parentPort 收握手，基座自己起服务、把端口和令牌写进运行时文件。只在命令行里认这个开关，值不跟在后面。 |
+| `runtimeAddressPath(dataRoot)` | 函数 | 运行时地址文件：数据文件夹/运行/基座地址.json。 |
 | `BaseDataDirs` | 接口 | 数据目录由窗口壳算好后随启动参数传进来：基座在 utilityProcess 里拿不到 app.getPath。 |
 | `resolveDataDirs(argv)` | 函数 |  |
 | `resolveProgramRoot(argv, dataRoot)` | 函数 | 程序文件夹：打包后是 exe 所在文件夹，开发时是仓库根目录，由窗口壳经 --program-root 传下来。外部路径换了盘符要按它所在的盘解析；没传就按壳的布局倒推：基座收到的数据根目录是数据文件夹下的「缓存」，程序文件夹在它上两层。 |
@@ -69,6 +73,8 @@
 | --- | --- | --- |
 | `HandshakeExtras` | 接口 |  |
 | `buildHandshakeMessage(port, token, extras)` | 函数 |  |
+| `buildRuntimeAddress(port, token, programRoot)` | 函数 | 运行时地址：单独跑的基座没有 parentPort，端口和令牌只在这份文件里。 |
+| `removeRuntimeAddress、writeRuntimeAddress` | 转出 | 从 ./runtime-address |
 | `sendHandshake(port, token, extras)` | 函数 | utilityProcess 里没有 stdout 握手：token 只经 parentPort 消息交给窗口壳。 |
 
 ### `src/http.ts`
@@ -76,6 +82,12 @@
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `SettingsRouteOptions` | 转出 | 从 ./settings-routes |
+| `SHUTDOWN_PREPARE_EVENT` | 常量 | 关停前准备：经本机进程事件广播给插件，插件收手后回还在跑的派活会话数。事件名两边都写死，派活插件（.mjs）不依赖基座的 TypeScript 模块。 |
+| `SHUTDOWN_RUNNING_EVENT` | 常量 |  |
+| `SHUTDOWN_PREPARE_REPLY_MS` | 常量 |  |
+| `ShutdownRunningPayload` | 接口 |  |
+| `prepareForBaseShutdown(replyMs)` | 函数 | 广播准备关停，收齐回帧后给在跑的派活会话数；没有回帧按 0 算。 |
+| `waitForBaseShutdownIdle(timeoutMs, remaining)` | 函数 | 等在跑的会话结束；收到 0 或到点都返回，调用方照常往下关。 |
 | `PluginSource` | 接口 |  |
 | `SettingsDeclarationsSource` | 接口 |  |
 | `AuditSource` | 接口 |  |
@@ -188,6 +200,11 @@
 | `HostFactoryOptions` | 接口 |  |
 | `LoaderOptions` | 接口 |  |
 | `orderByDependencies(manifests)` | 函数 | 装载顺序：提供服务的插件排在要这个服务的插件前面。清单 provides 里的名字前面加上插件编号就是服务名（member-registry 的 provides: ['registry'] 对应 member-registry:registry）。没有依赖关系的插件保持目录顺序；成环、或要的服务没人提供时也保持原顺序，照旧在装载时报缺服务。 |
+| `HANDSHAKE_REQUIRED_PLUGIN_IDS` | 常量 | 握手前必须装好的插件：外壳起窗与首屏要用的基础插件（和安全模式同一组），再加任务中心、派活、模型服务。 dispatch 硬依赖 member-registry，由 splitStartupPlugins 的依赖闭包自动补进来，不写死在这里。 |
+| `StartupPluginGroups` | 接口 |  |
+| `splitStartupPlugins(manifests)` | 函数 | startup: 'eager' 或白名单里的算必需；再把必需插件硬依赖的提供方一起拉进必需组。 |
+| `DeferredLoadCallbacks` | 接口 |  |
+| `scheduleDeferredPlugins(loader, manifests, callbacks)` | 函数 | 握手之后再装延后组：setImmediate 让握手消息先发出去，慢插件不挡壳起窗。 |
 | `scanPluginManifests(pluginsDir, onInvalid)` | 函数 |  |
 | `createPluginLoader(options)` | 函数 |  |
 
@@ -301,6 +318,13 @@
 | `inspectRequestSource(request)` | 函数 | 每个请求都查来源：Host 必须是 127.0.0.1 且端口是本连接实际监听端口，Origin 为空或 app://local。端口比对用 socket.localPort，挡住把 Host 改成别的端口绕过的情况。 |
 | `readJsonObject(request)` | 函数 | 读一个 JSON 对象请求体；超过上限、不是 JSON 或不是对象都给 null，空体当空对象。 |
 
+### `src/runtime-address.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `writeRuntimeAddress(file, address)` | 函数 | 先写同目录临时文件再改名：读的一方要么读到完整一份，要么读不到，不会读到写了一半的 JSON。文件里有令牌，改名前先把临时文件权限收紧，改名后权限跟着过去。 |
+| `removeRuntimeAddress(file)` | 函数 | 退出时删掉地址文件；删不掉（盘只读、已经被删）也不能挡住关停。 |
+
 ### `src/settings-change.ts`
 
 | 导出 | 种类 | 说明 |
@@ -329,7 +353,21 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `createShutdownHandler(server, exit, beforeClose)` | 函数 |  |
+| `SHUTDOWN_SETTLE_TIMEOUT_MS` | 常量 | 关停前先让派活插件收手，再给在跑的轮次最多一分钟落盘。 |
+| `ShutdownOptions` | 接口 |  |
+| `createShutdownHandler(server, exit, beforeClose, options)` | 函数 |  |
+
+### `src/single-instance.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `INSTANCE_LOCK_FILE_NAME` | 常量 | 同一个数据文件夹只起一个基座：两个进程同时开库会互相抢、把库写坏。占位靠一把独占创建的锁文件（放在数据文件夹/运行/，和数据文件夹一一对应），后来者拿不到锁时读地址文件，pid 还活着就把已有实例的地址交回去。 |
+| `instanceLockPath(dataRoot)` | 函数 | 锁文件：数据文件夹/运行/基座.lock。 |
+| `InstanceLock` | 接口 | 锁里记着占位的进程，下一趟启动照 pid 判断上一趟是活着还是死着退的。 |
+| `SingleInstanceResult` | 类型 | 拿锁的结果：拿到了（带释放函数），或者已有实例（带它的地址，地址还没写出来时为空）。 |
+| `isProcessAlive(pid)` | 函数 | 进程还活着没有：EPERM 说明进程在、只是没权限给它发信号，也算活着。 |
+| `readRuntimeAddress(file)` | 函数 | 读运行地址；文件不在、写了一半、字段不全都当没有。 |
+| `acquireSingleInstance(dataRoot, options)` | 函数 | 按数据文件夹拿单实例锁。拿不到锁时读地址文件：pid 还活着就是已有实例，把地址交回去； pid 已经死了（上一趟崩了、被杀）就是没清干净的旧锁，清掉旧锁和旧地址再拿一次。 |
 
 ### `src/start-mode.ts`
 
@@ -382,6 +420,16 @@
 | `buildStoreFaultMessage(fault)` | 函数 |  |
 | `reportStoreFault(fault, writeLog, parentPort)` | 函数 | 数据盘读写出错、库已停写时，经 parentPort 告诉壳：壳出横幅、让界面把写的按钮关掉，等用户点「重新连上」再重拉基座。先发消息后记日志：日志文件多半也在同一块盘上，可能写不进去。 |
 
+### `src/task-mcp-pipe.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `BaseTaskMcpPipe` | 接口 |  |
+| `StartBaseTaskMcpPipeResult` | 类型 | 起管道的结果：开起来了，或者同一条管道已经有别的后台在用。 |
+| `BaseTaskMcpPipeOptions` | 接口 |  |
+| `currentBaseTaskMcpPipePath()` | 函数 | 管道名默认和外壳算的是同一个（主机 + 用户名），给了 FENG_MCP_PIPE 就用它。 |
+| `startTaskMcpPipe(options)` | 函数 | 基座自己开任务中心管道：后台单独跑（--standalone）时 MCP 连的是这条管道，命令经基座内部的插件事件通道转给任务中心插件，不经过窗口壳。 |
+
 ### `src/token.ts`
 
 | 导出 | 种类 | 说明 |
@@ -409,6 +457,11 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
+| `APP_VERSION_ENV_KEY` | 常量 | 外壳起基座时用 electron.app.getVersion() 放进这个变量：发布版里基座在 asar 里，读文件不一定成，版本先问外壳。 |
+| `DEV_VERSION` | 常量 | 一路都找不到版本时的开发占位：不挡启动，但窗口认不出旧后台。 |
+| `packagedManifestPath(resourcesPath)` | 函数 | 发布版里根 package.json 的实际位置：electron-builder 按 build.files 里的 "package.json" 把它放在 asar 根，基座入口是 <resources>/app.asar/apps/base/dist/main.js，而基座进程的 process.resourcesPath 就是 <…>/resources。 |
+| `VersionSources` | 接口 |  |
+| `resolveBaseVersion(sources)` | 函数 | 版本按顺序取：外壳给的 → 发布版 asar 里的 → 仓库里的 → 开发占位。 |
 | `BASE_VERSION` | 常量 |  |
 
 ### `src/ws.ts`

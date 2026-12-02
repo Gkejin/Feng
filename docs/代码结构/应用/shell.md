@@ -61,6 +61,22 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `ButlerSecretManagerOptions` | 接口 |  |
 | `createButlerSecretManager(options)` | 函数 | 三个 IPC 的实现都在这里；明文只走进加密器，状态只返回掩码与时间。 |
 
+### `src/canvas-export.ts`
+
+画布导出的宿主底座：外壳弹选文件夹、把图片按安全文件名写进去、写完打开那个文件夹。插件只给文件名和 base64；路径穿越、非法文件名、超量超大都在这一层挡掉。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `MAX_CANVAS_EXPORT_FILES` | 常量 | 一次最多写 200 张；单张解码后上限 100 MiB。 |
+| `MAX_CANVAS_EXPORT_BYTES` | 常量 |  |
+| `canvasExportFileNameError(name)` | 函数 | 文件名不合法时给原因，合法回 null。只认 文件名.png/.jpg/.jpeg/.webp。 |
+| `CanvasExportDialogOpenResult` | 接口 |  |
+| `CanvasExportDialog` | 接口 |  |
+| `CanvasExportFs` | 接口 |  |
+| `CanvasExportHostDeps` | 接口 |  |
+| `CanvasExportHost` | 接口 |  |
+| `createCanvasExportHost(deps)` | 函数 |  |
+
 ### `src/canvas-import.ts`
 
 画布导入的宿主底座：外壳弹选图对话框、按数据文件夹算出素材目录、拷文件、读宽高。插件只给画布名；绝对路径、符号链接、大小和张数上限都由这里挡掉。
@@ -88,8 +104,30 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `ForkBase` | 类型 |  |
 | `SOURCE_CLIENT_ENV_KEY` | 常量 | 基座读这个环境变量决定要不要从插件源码目录回落；只由窗口壳按打包与否显式给。 |
 | `BUNDLE_ROOT_ENV_KEY` | 常量 | 基座读这个环境变量决定装 build/bundle 里的打包产物；只由窗口壳按打包与否显式给。 |
+| `APP_VERSION_ENV_KEY` | 常量 | 外壳把自己认的版本放进这个变量给基座：发布版里基座在 asar 里读不到根 package.json，靠它报真实版本。 |
+| `COMPILE_CACHE_ENV_KEY` | 常量 | 基座和它拉起的插件后端读这两个环境变量，用发布包里预生成的 Node 编译缓存。 |
+| `COMPILE_CACHE_PORTABLE_ENV_KEY` | 常量 |  |
 | `bundleRootOf(shellDir, isPackaged)` | 函数 | 打包版产物在 asar 的 build/bundle：壳源码在 <asar>/apps/shell/dist，往上三级到 asar 根再拼。开发版返回空串，由 baseForkEnv 统一不写这个变量。 |
 | `baseForkEnv(allowSourceClientFallback, inheritedEnv, bundleRoot)` | 函数 | 继承的环境原样带下去，但源码回落和打包产物这两项必须被壳覆盖，不能让外部变量在生产态打开。 |
+| `runningBaseAddressFile(dataRoot)` | 函数 | 数据文件夹/运行/基座地址.json：基座单独跑起来后写下的地址，窗口照它先找已经在跑的后台。 |
+| `RunningBaseAddress` | 接口 | 地址文件里那份记录；契约里的 BasePipeAddress 还没有程序目录，这里连它一起读。 |
+| `readRunningBaseAddress(dataRoot)` | 函数 | 同步读地址文件：这一帧里就要定下是连旧后台还是起新的，读文件不能异步。文件不在、写了一半、字段不全都当没有。 |
+| `normalizeProgramRoot(value)` | 函数 | 程序目录按基座写进地址文件的格式比：正斜杠、小写盘符。 |
+| `RunningBaseMatch` | 类型 | 地址文件里那个基座：能直接连、是旧的要先停、或者根本没有。 |
+| `RunningBaseExpectation` | 接口 | 这一趟的壳认的版本和程序目录；版本认不出来（单测里没有 Electron app）时就不比版本。 |
+| `matchRunningBase(dataRoot, expected)` | 函数 | 地址文件里的基座 pid 还活着、版本和程序目录又都和这一趟的壳对得上，就直接连它，不再起新的；对不上就是旧后台，交给调用方请它退出。 |
+| `RETIRE_RUNNING_BASE_TIMEOUT_MS` | 常量 |  |
+| `RETIRE_RUNNING_BASE_POLL_MS` | 常量 |  |
+| `DETACHED_BASE_START_TIMEOUT_MS` | 常量 | 脱离窗口起的基座限时写地址文件；窗口拿不到地址就没法连，报错交给守护重拉。 |
+| `DETACHED_BASE_START_POLL_MS` | 常量 |  |
+| `RUN_AS_NODE_ENV_KEY` | 常量 |  |
+| `FENG_DATA_DIR_ENV_KEY` | 常量 |  |
+| `WaitForDetachedBaseOptions` | 接口 | 等基座地址文件可用。不能只看文件在不在：旧进程留下的死地址也要跳过，不然窗口会连上一个已经没了的后台。 |
+| `waitForDetachedBaseAddress(dataRoot, options)` | 函数 |  |
+| `buildStandaloneBaseSpawnPlan(shellDir, dirs, options)` | 函数 | 窗口自己起后台改成脱离窗口的独立进程：process.execPath + ELECTRON_RUN_AS_NODE 跑基座入口。入口路径照旧沿用 buildBaseForkArgs 的算法，打包前后都对。 |
+| `SpawnBase` | 类型 |  |
+| `RetireRunningBaseOptions` | 接口 |  |
+| `retireRunningBase(pid, options)` | 函数 | 请已经在跑的旧基座退出，等它真的退了。基座只认 SIGTERM 这一条外部关停通路（parentPort 的关停消息只对壳自己 fork 的基座有用），所以这里发信号再看 pid。等不到也照样返回，由新基座照单实例锁自己判断，别把窗口卡死在这里。 |
 | `BaseForkOptions` | 接口 |  |
 | `buildBaseForkArgs(shellDir, dirs, options)` | 函数 |  |
 | `forwardBaseStderr(child, write)` | 函数 | 基座的标准错误转到壳的标准错误：开发和测试时照常看得到；双击打开时壳的标准错误只是空写入，丢掉也不崩。 |
@@ -200,10 +238,14 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `QUICK_ASK_ACCELERATOR` | 常量 |  |
 | `FOCUS_COMPOSER_CHANNEL` | 常量 |  |
+| `SHORTCUT_STATUS_CHANNEL` | 常量 |  |
+| `SHORTCUT_STATUS_GET_CHANNEL` | 常量 | 界面晚加载时主动来取：注册紧跟建窗，那时界面还没挂监听，推送会丢。 |
+| `ShortcutStatus` | 接口 |  |
+| `lastShortcutStatus()` | 函数 |  |
 | `ShortcutWindow` | 接口 | 本模块用到的窗口能力；BrowserWindow 天然满足。 |
-| `installGlobalShortcut(getWindow)` | 函数 | 注册快捷键；返回是否注册成功。 |
+| `installGlobalShortcut(getWindow, accelerator)` | 函数 | 启动时按设置里的键注册快捷键；返回是否注册成功。 |
+| `updateQuickAskShortcut(accelerator)` | 函数 | 设置里改了快捷键：先注销旧键再注册新键；新键被占就退回旧键并推 ok:false。 |
 
 ### `src/host-bridge.ts`
 
@@ -266,6 +308,7 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `LOGIN_START_ARG` | 常量 | 开机拉起时带上这个参数：主窗口不显示，只进托盘。 |
+| `LOGIN_BACKGROUND_ARG` | 常量 | 自启登记里再带一个后台标记：这次启动只把后台连上或拉起来，不建窗口；用户点托盘图标或再打开一次风，才现建窗口。 |
 | `LoginItemTarget` | 接口 |  |
 | `LoginItemApi` | 接口 |  |
 | `LoginItemState` | 类型 |  |
@@ -274,6 +317,9 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `readLoginItem(api, target)` | 函数 |  |
 | `writeLoginItem(api, target, openAtLogin)` | 函数 | 写完再读一遍，界面显示的是系统里真实的状态，不是想当然的那个。 |
 | `startedAtLogin(argv)` | 函数 | 这次是不是开机自动拉起的：是的话主窗口先不显示。 |
+| `startedInBackground(argv)` | 函数 | 这次是不是「只起后台」的那次启动：自启登记带的就是它。 |
+| `isLoginStartArg(arg)` | 函数 | 这两个参数只属于开机自启：用户点出来的重开（换档、再试一次）不带过去。 |
+| `createsWindowOnStartup(argv)` | 函数 | 这次启动要不要建窗口：带后台标记就只把后台连上或拉起来，窗口等用户要的时候再建。不带标记（手动打开、开始菜单、固定到任务栏）照旧建窗口。 |
 
 ### `src/login-launcher.ts`
 
@@ -389,7 +435,7 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `GEMINI_BRIDGE_COMMAND_OPS` | 常量 | Gemini 桥接：界面只问一次连接状态；问话与回执只给任务中心 MCP，不对界面开放。 |
 | `GeminiBridgeCommandOp` | 类型 |  |
 | `isGeminiBridgeCommandOp(value)` | 函数 |  |
-| `MODEL_SERVICES_COMMAND_OPS` | 常量 | 模型服务命令白名单：setKey 因带密钥明文只在外壳办，其余六条经基座转给插件。七条都登记在这里，让主进程先按旧口径挡掉不认识的 op，再决定本地办还是转交。 |
+| `MODEL_SERVICES_COMMAND_OPS` | 常量 | 模型服务命令白名单：setKey 因带密钥明文只在外壳办，其余七条经基座转给插件。八条都登记在这里，让主进程先按旧口径挡掉不认识的 op，再决定本地办还是转交。 fengLaunch 是重连后外壳叫插件重算风模型启动配置的命令。 |
 | `ModelServicesCommandOp` | 类型 |  |
 | `isModelServicesCommandOp(value)` | 函数 |  |
 
@@ -427,8 +473,10 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | --- | --- | --- |
 | `RELEASE_REPOSITORY` | 常量 | 风在 GitHub 上的仓库：更新来源留空时，从它的最新发布取新版。 |
 | `PINNED_FILE` | 常量 | 退回旧版时写进新拼的「程序」：这一份以前的新版不再自动装，用户点「更新到」照样能装。 |
+| `BASE_SHUTDOWN_TIMEOUT_MS` | 常量 | 交给启动器前请后台收手：等它退出最多这么久，超了照样换版。 |
 | `UpdateSource` | 类型 |  |
 | `resolveUpdateSource(raw)` | 函数 | 设置里的「更新来源」：留空走 GitHub；https:// 开头是清单地址（以 / 结尾当文件夹）；盘符开头是本机文件夹。 |
+| `BaseShutdownOptions` | 接口 | 请后台关停后怎么等它退：默认发 SIGTERM、看 pid 还在不在、每 200 毫秒看一次。 |
 | `PortableUpdateDeps` | 接口 |  |
 | `PortableUpdateService` | 接口 |  |
 | `createPortableUpdateService(deps)` | 函数 |  |
@@ -600,9 +648,13 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `JournalReplayResult` | 接口 | 风没开时主会话经任务中心 MCP 记下的改动（plugins/dispatch/mcp/offline.mjs 写进「设置/任务中心待写.jsonl」），风打开连上基座后按记下的顺序补写进任务中心。一条补成了就从文件里去掉，没补成的留着下次再补；全补完文件删掉。用户 2026-12-01：做过的事要留痕，风关着也不能丢。 |
+| `JournalSend` | 类型 | 往任务中心发命令的通道：连上后台后走后台的插件事件管道。 |
+| `TaskCenterJournalApplied` | 接口 | 任务中心存档里「这个请求已经应用过」的台账；由调用方注入，没给就照旧只看回包。 |
 | `JOURNAL_MAX_ATTEMPTS` | 常量 | 连续这么多次打开风都没补成，就不再挡着后面记下的改动。 |
 | `TASK_CENTER_JOURNAL_STUCK_FILE` | 常量 | 补不进的记录挪到这里，不再反复重放，也不丢。 |
-| `replayTaskCenterJournal(settingsDir, send, runId)` | 函数 |  |
+| `JournalWriteFs` | 接口 | 补写待写清单用到的文件操作；单测里换掉其中几步来模拟断电、文件被别的程序占着。 |
+| `replayTaskCenterJournal(settingsDir, send, runId, applied, writeFs)` | 函数 |  |
+| `replayJournalOnStartup(deps)` | 函数 | 启动时补写待写清单：连上后台就让后台补（用后台那条插件命令通道），连不上才退回窗口直写。连接和两条补写路径都注入，窗口启动时按现状选一条，单测不用起 Electron 就能验。 |
 
 ### `src/task-delivery-file-validator.ts`
 
@@ -628,9 +680,7 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `TaskMcpPipe` | 接口 |  |
 | `currentTaskMcpPipePath()` | 函数 | 管道名默认按主机和用户算，同一台电脑上开着的风都用这一个；给了 FENG_MCP_PIPE 就用它。端到端测试每次起应用都给一个自己的，免得测试里的风和用户正开着的风抢同一个管道，把测试的任务写进用户真的任务中心（2026-12-01 查出来的）。 |
-| `startTaskMcpPipe(sendCommand, options)` | 函数 |  |
 
 ### `src/title-bar.ts`
 
@@ -649,8 +699,21 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | --- | --- | --- |
 | `TRAY_ICON_PATH` | 常量 | 托盘图标：tray.png 是 100% 缩放的 16 像素图，同目录带 |
 | `APP_ICON_PATH` | 常量 |  |
+| `TRAY_HIDE_NOTICE_SETTING_KEY` | 常量 | 第一次缩到托盘的提示记进设置，之后不再弹。 |
+| `TRAY_HIDE_NOTICE_MESSAGE` | 常量 |  |
+| `TrayWindowCloseEvent` | 接口 |  |
+| `TrayHideTarget` | 接口 |  |
+| `WindowCloseHandlers` | 接口 |  |
+| `handleWindowClose(event, window, handlers)` | 函数 | 窗口 close：没在退出流程里就拦下、藏起来；正在退出就放行。 |
+| `TrayHideNoticeDeps` | 接口 |  |
+| `notifyTrayHideOnce(deps)` | 函数 | 第一次缩到右下角弹一次系统通知，之后看设置里的标记不再弹。 |
 | `TrayHandlers` | 接口 |  |
-| `buildTrayMenuTemplate(handlers)` | 函数 | 菜单只留普通用户用得上的：打开主窗口、退出。「用上次能用的配置启动」「安全模式启动」不放：用户 2026-12-01 说这两项普通用户用不上；启动出错时应用自己退回上次能用的配置、界面顶上给提示。只有正处在非正常档时多一项「回到正常启动」，免得困在里面。 |
+| `buildTrayMenuTemplate(handlers)` | 函数 | 菜单只留普通用户用得上的：打开主窗口、关闭窗口、退出风（含后台）。「用上次能用的配置启动」「安全模式启动」不放：用户 2026-12-01 说这两项普通用户用不上；启动出错时应用自己退回上次能用的配置、界面顶上给提示。只有正处在非正常档时多一项「回到正常启动」，免得困在里面。 |
+| `ShellQuitTrigger` | 类型 | 哪个出口退到哪一层。 |
+| `ShellQuitScope` | 类型 |  |
+| `quitScopeOf(trigger)` | 函数 | 关窗口、Alt+F4、before-quit（app.quit()、换版本交接）只退界面：基座留着继续跑，下次打开风直接连上；托盘「退出风（含后台）」和系统关机、注销要连基座一起退，先让基座把手里的话收干净。 |
+| `ShellQuitDeps` | 接口 |  |
+| `createShellQuitter(deps)` | 函数 | 各退出入口统一走这里：按入口定范围，「含后台」先等基座收手再关停。重复进来（连点托盘、关到一半系统又关机）只走一趟，免得收手和关停交织。 |
 | `createTray(handlers)` | 函数 |  |
 
 ### `src/ui-protocol.ts`

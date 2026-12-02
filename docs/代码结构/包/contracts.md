@@ -81,6 +81,12 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `parseAuditEntryEvent(value)` | 函数 |  |
 | `isApprovalAction(value)` | 函数 |  |
 
+### `src/base-runtime.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `BaseRuntimeAddress` | 接口 | 基座单独跑（后台服务）时写进数据文件夹的运行地址：别的进程照这份文件找到端口和令牌，不用等窗口壳经 parentPort 转交。 |
+
 ### `src/bridge.ts`
 
 | 导出 | 种类 | 说明 |
@@ -264,21 +270,28 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `CanvasImportSkipped` | 接口 | 没拷的：原文件名和原因（符号链接、超 20 张、单张超 50 MB 等）。 |
 | `CanvasImportResult` | 接口 |  |
 | `CanvasImportCanceled` | 接口 | 对话框点了取消。 |
+| `CanvasExportFile` | 接口 | canvasExportFolder：只给文件名和 base64，目标文件夹由外壳弹窗选。 |
+| `CanvasExportArgs` | 接口 |  |
+| `CanvasExportFailed` | 接口 | 没写成的：原文件名和原因（非法名、超时、单张超大等）。 |
+| `CanvasExportResult` | 接口 |  |
+| `CanvasExportCanceled` | 接口 | 用户在选文件夹对话框里点了取消。 |
 
 ### `src/index.ts`
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `*` | 转出 | 从 ./acp.js |
+| `*` | 转出 | 从 ./session-env.js |
 | `explainError、ErrorActionKind、ErrorGuidance` | 转出 | 从 ./error-guidance.js |
 | `*` | 转出 | 从 ./model-services.js |
 | `findRepeatedConclusions、RepeatedConclusion、RepeatedConclusionOptions` | 转出 | 从 ./repeated-conclusions.js |
+| `BaseRuntimeAddress` | 转出 | 从 ./base-runtime.js |
 | `ACP_DRIVER_PLUGIN_ID、BASE_PLUGIN_EVENT_OWNERS、PLUGIN_COMMAND_ROUTES、PLUGIN_EVENT_OWNERS、PLUGIN_TARGET_FIELD、isBasePluginEvent、isPluginCommandForTarget、pluginCommandRoute、pluginEventOwner、withPluginSource` | 转出 | 从 ./plugin-event-owners.js |
 | `AVATAR_UPLOAD_CHANNEL、AVATAR_GET_CHANNEL、parseGroupsTimelineEvent` | 转出 | 从 ./groups.js |
 | `AvatarUpdatedEvent、AvatarUploadRequest、AvatarView、GroupsPreviewEvent、GroupsStateEvent、GroupsTimelineEvent` | 转出 | 从 ./groups.js |
 | `DISPATCH_NOTICE_KINDS、isSelfReleaseView、isSubmittableDecision、parseDecisionOption、parseDispatchEvent` | 转出 | 从 ./m9.js |
 | `DispatchNoticeKind、DecisionConfidence、DecisionGateStatus、DecisionGateView、DecisionOptionView、DispatchEvent、DispatchNoticeEvent、DispatchOperationView、DispatchStateEvent、DispatchStateView、ScheduleView、SelfReleaseView、TaskBoardEvent、TaskBoardLogEvent、TaskBoardLogView、TaskBoardStateEvent、TaskBoardStateView、TaskStatus、TaskView、UsageByGroupView` | 转出 | 从 ./m9.js |
-| `TASK_HANDOFF_DOCUMENT_NAMES、CanvasImportArgs、CanvasImportCanceled、CanvasImportFile、CanvasImportResult、CanvasImportSkipped、TaskDeliveryFileArgs、TaskDeliveryFileResult、TaskHandoffCanceled、TaskHandoffDocumentName、TaskHandoffFileRef、TaskHandoffFolderArgs、TaskHandoffFolderResult、TaskHandoffSessionArgs、TaskHandoffSessionResult、TaskHandoffWriteArgs、TaskHandoffWriteResult` | 转出 | 从 ./host-bridge.js |
+| `TASK_HANDOFF_DOCUMENT_NAMES、CanvasImportArgs、CanvasImportCanceled、CanvasImportFile、CanvasImportResult、CanvasImportSkipped、CanvasExportArgs、CanvasExportCanceled、CanvasExportFailed、CanvasExportFile、CanvasExportResult、TaskDeliveryFileArgs、TaskDeliveryFileResult、TaskHandoffCanceled、TaskHandoffDocumentName、TaskHandoffFileRef、TaskHandoffFolderArgs、TaskHandoffFolderResult、TaskHandoffSessionArgs、TaskHandoffSessionResult、TaskHandoffWriteArgs、TaskHandoffWriteResult` | 转出 | 从 ./host-bridge.js |
 | `TOKEN_HEADER` | 常量 |  |
 | `KNOWLEDGE_SEARCH_MAX、TASK_MCP_PROTOCOL、TASK_CENTER_JOURNAL_FILE、isTaskMcpCommand、isTaskMcpKnowledgeCommand、isTaskMcpGeminiCommand、GEMINI_PROMPT_MAX、taskMcpPipeName、TaskMcpGeminiCommand、TaskMcpKnowledgeCommand` | 转出 | 从 ./mcp-bridge.js |
 | `cleanReportText` | 转出 | 从 ./report-text.js |
@@ -407,6 +420,7 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `*` | 转出 | 从 ./task-delivery.js |
 | `*` | 转出 | 从 ./user-extensions.js |
 | `*` | 转出 | 从 ./user-mcp.js |
+| `*` | 转出 | 从 ./task-mcp-pipe.js |
 
 ### `src/local-address.ts`
 
@@ -745,6 +759,13 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | `ScheduleRecord` | 接口 | 与调度表 toJSON() 一一对应的存档记录；所有时间列都是 ISO 字符串。 |
 | `SchedulesStore` | 接口 | 调度存档的宿主服务；upsert 是 put 的同义别名，方便插件按名字调用。 |
 
+### `src/session-env.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `SESSION_ENV_EVENT` | 常量 | 右侧面板「环境」组的数据源：acp-driver 在会话环境变化时发一次。 |
+| `SessionEnv` | 接口 |  |
+
 ### `src/session-markdown.ts`
 
 会话导出成 Markdown：群聊导出一段对话、外壳导出单件任务资料包都用这一份，排版只改这里。只拼正文，不碰文件系统；时间、标题由调用方给。
@@ -761,6 +782,8 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | --- | --- | --- |
 | `SETTINGS_VERSION` | 常量 |  |
 | `DISABLED_PLUGINS_SETTING_KEY` | 常量 | 正式插件停用清单：值是插件编号数组，空数组表示不停用任何插件。 |
+| `QUICK_ASK_SETTING_KEY` | 常量 | 随手问全局快捷键的设置键与默认值；外壳启动时按它注册，设置里改了就重新注册。 |
+| `DEFAULT_QUICK_ASK_ACCELERATOR` | 常量 |  |
 | `PROTECTED_PLUGIN_IDS` | 常量 | 安全模式必须保留的基础插件。即使设置里误写进停用清单，装载时也要忽略。 ui-frame 是内核界面框架，对应安全模式里的「内核」。 |
 | `SettingSource` | 类型 |  |
 | `SettingKind` | 类型 |  |
@@ -844,6 +867,30 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | `buildArtifacts(root, addedFiles)` | 函数 | 新文件就是本次新产物；位置由工作目录和相对路径拼出，不采信模型报的绝对路径。 |
 | `diffText(text, remaining)` | 函数 | 差异写进存档前截断；单文件和整件交付都有上限，避免二进制或大生成文件撑爆状态。 |
 | `deliveryLocation(task, file)` | 函数 | 受控打开／复制位置前再核一次：必须是这件交回清单里的文件，且真的在工作目录内。 |
+
+### `src/task-mcp-pipe.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `TASK_MCP_MESSAGE_MAX_BYTES` | 常量 | 一条管道消息最多多少字节；超了当场断开，不在内存里攒。 |
+| `TASK_MCP_PIPE_ENV` | 常量 | 管道名可以按环境变量改：端到端测试各给一个，免得测试里的风和用户正开着的风抢。 |
+| `resolveTaskMcpPipePath(override, identity)` | 函数 | 管道名默认按主机和用户算，同一台电脑上开着的风都用这一个；给了环境变量就用它。名字不是凭据，不能单靠它授权（见 taskMcpPipeName 的说明）。 |
+| `taskMcpPipeBusyNote(path)` | 函数 | 管道已经被别的后台占着：基座和外壳记同一行日志，别再说成「开好了」。 |
+| `isTaskMcpPipeBusyError(error)` | 函数 | 抢同一条管道时 Node 报的两种错都算「已被占用」：名字已经在、或者没权限建同名实例。 |
+| `BASE_RUNTIME_DIR_NAME` | 常量 | 基座写地址文件的目录和文件名，和 apps/base/src/data-dir.ts 一致。 |
+| `BASE_RUNTIME_ADDRESS_FILE_NAME` | 常量 |  |
+| `baseRuntimeAddressPath(dataRoot)` | 函数 | 数据文件夹/运行/基座地址.json：MCP 和命令行照它拿令牌。 |
+| `BasePipeAddress` | 接口 | 地址文件里的字段，和基座写下去的那份一致。 |
+| `isBaseProcessAlive(pid)` | 函数 | 进程还活着没有；EPERM 只说明没权限发信号，也算活着。 |
+| `readBasePipeAddress(dataRoot)` | 函数 | 读地址文件；文件不在、写了一半、字段不全都当没有。 |
+| `SpawnedBaseProcess` | 接口 | 拉起来的基座进程：这几个字段够判断存活和收尾停掉。 |
+| `LaunchBaseOptions` | 接口 |  |
+| `BasePipeAccess` | 接口 |  |
+| `EnsureBasePipeOptions` | 接口 |  |
+| `ensureBasePipeAddress(options)` | 函数 | 连任务中心管道前先找基座：地址文件里 pid 活着就直接用它的令牌；没有或已经死了就自己拉一个 --standalone 基座，最多等 15 秒，等不到就返回 null，由调用方退回直写任务库。 |
+| `TaskMcpPipeSocket` | 接口 | 管道这一头用得上的最小接口：net.Socket 设成 utf8 编码后直接传进来。 |
+| `TaskMcpPipeHandlers` | 接口 |  |
+| `serveTaskMcpConnection(socket, handlers, expectedToken)` | 函数 | 一条管道连接的处理：一行一个 JSON，按 id 配回包。外壳和基座各开自己的 net.Server，收下连接后都交给这一份，免得协议写两遍。 |
 
 ### `src/user-extensions.ts`
 

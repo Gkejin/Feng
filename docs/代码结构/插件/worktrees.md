@@ -96,6 +96,10 @@
 | `sha256(text)` | 函数 |  |
 | `isTextSnapshotSafe(text)` | 函数 | 二进制或被替换字符污染的内容不能按文本快照恢复，宁可不写也不留假快照。 |
 | `snapshotTooLarge(text)` | 函数 |  |
+| `MAX_DIFF_BYTES` | 常量 | 增删行数只给界面做「+N -M」提示，算不动就不写，不猜。 |
+| `isBinaryText(text)` | 函数 | 含 NUL 的内容按二进制处理：行数没有意义，也不该拿它算差异。 |
+| `lineDiffCounts(beforeText, afterText)` | 函数 | 按行算增删：先切掉公共前后缀，中间用最长公共子序列对齐，剩下的就是新增和删除的行数。 |
+| `undoLineCounts(entry)` | 函数 | 撤销记录本身的增删行数：新建文件 removed 为 0，删除文件 added 为 0；算不动返回 null。 |
 | `classifyWrite(beforeText)` | 函数 | 现有文件被覆盖才留上一版；新建文件记为 create，撤销时删掉本次新建的那一版。 |
 | `undoLabel(entry)` | 函数 |  |
 | `undoImpact(entry)` | 函数 |  |

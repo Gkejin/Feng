@@ -101,6 +101,7 @@ SQLite 存档和迁移：群、审批、设置、记忆、派活规则、工作�
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
+| `TaskCenterAppliedStore` | 接口 | 存档 + 已应用台账：同一个请求只应用一次，重放时先问 isApplied。 |
 | `createTaskCenterStore(store)` | 函数 |  |
 
 ### `src/worktrees.ts`

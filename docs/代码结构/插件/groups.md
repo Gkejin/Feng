@@ -218,6 +218,7 @@ M18 组播点名解析（纯函数）。
 | `markInboxRead(state, ids)` | 函数 |  |
 | `viewInbox(state)` | 函数 |  |
 | `recordUsage(state, input)` | 函数 |  |
+| `recordSessionEnv(state, input)` | 函数 | 会话环境：acp-driver 发来的 session/env，按成员记最新一份，右栏「环境」组从这个字段读。 |
 | `recordCompaction(state, input)` | 函数 |  |
 | `usageView(state)` | 函数 |  |
 | `openPreview(state, input)` | 函数 | 预览窗格只认一个实例：多次 open 换源，不 new 第二个，也不崩。 |
