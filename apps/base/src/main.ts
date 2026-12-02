@@ -72,6 +72,7 @@ import {
   resolveProgramRoot,
   runtimeAddressPath,
 } from './data-dir';
+import { acquireSingleInstance } from './single-instance';
 import { withExternalPaths } from './settings-external-paths';
 import { reportStoreFault } from './store-fault';
 import { createRateLimiter } from './rate-limit';
@@ -136,6 +137,21 @@ async function main(): Promise<void> {
   const bundleRoot = resolveBundleRoot(process.env);
   // 设置与插件数据目录都由窗口壳算好后随启动参数传下来，基座不自己算用户目录。
   const dirs = resolveDataDirs(process.argv);
+  // 同一个数据文件夹只许起一个基座：两个进程同时开库会互相抢、把库写坏。
+  // 先拿锁，拿不到就把已有实例的地址打出来、以 0 退出，这一趟不开库。
+  const instance = acquireSingleInstance(dirs.root);
+  if (instance.kind === 'busy') {
+    const existing = instance.address;
+    log.warn(
+      'base:single-instance',
+      existing === null
+        ? `数据文件夹 ${dirs.root} 已有基座在跑（地址文件还没写出来），这一趟不再开库，直接退出。`
+        : `数据文件夹 ${dirs.root} 已有基座在跑：端口 ${String(existing.port)}，地址写在 ${runtimeAddressPath(dirs.root)}，这一趟不再开库，直接退出。`,
+    );
+    process.exit(0);
+  }
+  // 不管怎么退（关停、崩了、测试造崩）都放锁，免得下一个进程被这趟的死锁挡住。
+  process.once('exit', instance.release);
   startupStageFile = join(dirs.root, STARTUP_STAGE_FILE_NAME);
   markStartupStage('读设置');
   const programRoot = resolveProgramRoot(process.argv, dirs.root);
@@ -491,6 +507,18 @@ async function main(): Promise<void> {
     'base:startup',
     `基座启动用时 ${String(Math.round(performance.now() - bootStartedAt))}ms：${laps.join('，')}；装得最慢的插件：${slowest}`,
   );
+  // 地址文件一写出去，外面（窗口壳、命令行、测试）就能找到基座并发信号让它退；可关停流程要等
+  // 用户插件装完才建得起来，中间这几十毫秒里发来的信号没人接，会丢，进程就赖着不退。
+  // 所以先把信号接住，等关停流程装好再补跑一遍。
+  let pendingStop = false;
+  let stopNow: (() => void) | null = null;
+  process.once('SIGTERM', () => {
+    if (stopNow === null) {
+      pendingStop = true;
+      return;
+    }
+    stopNow();
+  });
   // 端口和令牌先落进按数据文件夹隔离的运行时文件：单独跑（后台服务）时没有窗口壳收握手，
   // 别的进程照这份文件就能找到基座；有 parentPort 时也照写一份，命令行和调试工具不用等壳转交。
   const runtimeAddressFile = runtimeAddressPath(dirs.root);
@@ -595,7 +623,11 @@ async function main(): Promise<void> {
   if (parentPort !== undefined && parentPort !== null) {
     watchParentPortForShutdown(parentPort, gracefulStop);
   }
-  process.once('SIGTERM', gracefulStop);
+  // 关停流程到这儿才算装好：把之前接住的信号补跑一遍，免得那一趟白等。
+  stopNow = gracefulStop;
+  if (pendingStop) {
+    gracefulStop();
+  }
 }
 
 void main().catch((error: unknown) => {

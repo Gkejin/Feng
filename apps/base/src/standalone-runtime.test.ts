@@ -1,11 +1,12 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { TOKEN_HEADER, type BaseRuntimeAddress } from '@feng/contracts';
 import { runtimeAddressPath } from './data-dir';
+import { instanceLockPath } from './single-instance';
 import { BASE_VERSION } from './version';
 
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
@@ -79,6 +80,7 @@ async function waitForAddress(
   file: string,
   child: ChildProcess,
   logs: () => string,
+  accept: (address: BaseRuntimeAddress) => boolean = () => true,
 ): Promise<BaseRuntimeAddress> {
   const deadline = Date.now() + 20_000;
   while (Date.now() < deadline) {
@@ -86,48 +88,98 @@ async function waitForAddress(
       throw new Error(`基座没起来就退了（退出码 ${String(child.exitCode)}）：${logs()}`);
     }
     try {
-      return JSON.parse(readFileSync(file, 'utf8')) as BaseRuntimeAddress;
+      const address = JSON.parse(readFileSync(file, 'utf8')) as BaseRuntimeAddress;
+      if (accept(address)) {
+        return address;
+      }
     } catch {
-      await sleep(100);
+      // 还没写出来，接着等。
     }
+    await sleep(100);
   }
   throw new Error(`限时内没读到基座地址文件 ${file}：${logs()}`);
 }
 
+interface BaseProcess {
+  readonly child: ChildProcess;
+  readonly text: () => string;
+  readonly exited: Promise<number | null>;
+}
+
+function makeTempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'feng-base-standalone-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+/** 起一个真的基座进程：跑的是仓库里的源码，数据文件夹由调用方给。 */
+function spawnBase(tmp: string, dataDir: string): BaseProcess {
+  mkdirSync(join(dataDir, '设置'), { recursive: true });
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  delete env['FENG_BUNDLE_ROOT'];
+  delete env['FENG_TEST_PLUGINS'];
+  delete env['FENG_PLUGIN_HOST'];
+  const child = spawn(
+    process.execPath,
+    [
+      join(bootDir, '启动.cjs'),
+      '--standalone',
+      '--data-dir',
+      dataDir,
+      '--settings-dir',
+      join(dataDir, '设置'),
+      '--plugin-data-dir',
+      join(dataDir, '插件数据'),
+      '--program-root',
+      join(tmp, '程序'),
+    ],
+    { cwd: tmp, env, stdio: ['pipe', 'pipe', 'pipe'] },
+  );
+  children.push(child);
+  const logs: string[] = [];
+  child.stdout?.on('data', (chunk: Buffer) => logs.push(chunk.toString()));
+  child.stderr?.on('data', (chunk: Buffer) => logs.push(chunk.toString()));
+  const exited = new Promise<number | null>((resolve) => {
+    child.once('exit', (code) => resolve(code));
+  });
+  return { child, text: () => logs.join(''), exited };
+}
+
+/** Windows 上投不了真信号：由启动钩子照 stdin 里的 SIGTERM 触发同一个处理函数。 */
+async function stopBase(base: BaseProcess): Promise<number | null> {
+  if (process.platform === 'win32') {
+    base.child.stdin?.write('SIGTERM\n');
+  } else {
+    base.child.kill('SIGTERM');
+  }
+  return await base.exited;
+}
+
+async function fetchVersionStatus(address: BaseRuntimeAddress): Promise<number> {
+  const response = await fetch(`http://127.0.0.1:${String(address.port)}/version`, {
+    headers: { [TOKEN_HEADER]: address.token },
+    signal: AbortSignal.timeout(10_000),
+  });
+  return response.status;
+}
+
+/** 起个空进程等它退，拿一个确定已经死掉的 pid。 */
+async function exitedPid(): Promise<number> {
+  const child = spawn(process.execPath, ['-e', ''], { stdio: 'ignore' });
+  const pid = child.pid;
+  if (pid === undefined) {
+    throw new Error('没拿到子进程 pid');
+  }
+  await new Promise<void>((resolve) => child.once('exit', () => resolve()));
+  return pid;
+}
+
 describe('基座单独启动', () => {
   it('裸起基座：地址写进运行时文件，带令牌查得到版本，SIGTERM 后端口关掉、地址文件删掉', async () => {
-    const tmp = mkdtempSync(join(tmpdir(), 'feng-base-standalone-'));
-    tempDirs.push(tmp);
+    const tmp = makeTempDir();
     const dataDir = join(tmp, '数据');
-    mkdirSync(join(dataDir, '设置'), { recursive: true });
-    const env: NodeJS.ProcessEnv = { ...process.env };
-    delete env['FENG_BUNDLE_ROOT'];
-    delete env['FENG_TEST_PLUGINS'];
-    delete env['FENG_PLUGIN_HOST'];
-    const child = spawn(
-      process.execPath,
-      [
-        join(bootDir, '启动.cjs'),
-        '--standalone',
-        '--data-dir',
-        dataDir,
-        '--settings-dir',
-        join(dataDir, '设置'),
-        '--plugin-data-dir',
-        join(dataDir, '插件数据'),
-        '--program-root',
-        join(tmp, '程序'),
-      ],
-      { cwd: tmp, env, stdio: ['pipe', 'pipe', 'pipe'] },
-    );
-    children.push(child);
-    const logs: string[] = [];
-    child.stdout?.on('data', (chunk: Buffer) => logs.push(chunk.toString()));
-    child.stderr?.on('data', (chunk: Buffer) => logs.push(chunk.toString()));
-    const text = (): string => logs.join('');
-    const exited = new Promise<number | null>((resolve) => {
-      child.once('exit', (code) => resolve(code));
-    });
+    const base = spawnBase(tmp, dataDir);
+    const { child, text } = base;
 
     const addressFile = runtimeAddressPath(dataDir);
     const address = await waitForAddress(addressFile, child, text);
@@ -147,17 +199,91 @@ describe('基座单独启动', () => {
     const anonymous = await fetch(url, { signal: AbortSignal.timeout(5_000) });
     expect(anonymous.status).toBe(401);
 
-    if (process.platform === 'win32') {
-      child.stdin?.write('SIGTERM\n');
-    } else {
-      child.kill('SIGTERM');
-    }
-    expect(await exited).toBe(0);
+    expect(await stopBase(base)).toBe(0);
 
     // 端口关了：再连会被拒。
     await expect(fetch(url, { signal: AbortSignal.timeout(5_000) })).rejects.toThrow();
     // 地址文件跟着删掉，下一个进程不会读到已经连不上的地址。
     expect(() => readFileSync(addressFile, 'utf8')).toThrow();
+  }, 60_000);
+
+  it('同一数据文件夹起第二个基座：第二个打印已有实例的地址后以 0 退出，第一个继续服务', async () => {
+    const tmp = makeTempDir();
+    const dataDir = join(tmp, '数据');
+    const first = spawnBase(tmp, dataDir);
+    const firstAddress = await waitForAddress(runtimeAddressPath(dataDir), first.child, first.text);
+
+    const second = spawnBase(tmp, dataDir);
+    // 第二个不开库：读完锁和地址就退，退出码 0。
+    expect(await second.exited).toBe(0);
+    // 打印的是已有实例的地址（端口），别人照它就能找到基座。
+    expect(second.text()).toContain(String(firstAddress.port));
+
+    // 第一个照旧服务，地址文件还是它写的那份。
+    expect(await fetchVersionStatus(firstAddress)).toBe(200);
+    expect(readFileSync(runtimeAddressPath(dataDir), 'utf8')).toContain(firstAddress.token);
+    expect(await stopBase(first)).toBe(0);
+  }, 60_000);
+
+  it('不同数据文件夹的两个基座能并存，各服各的', async () => {
+    const tmp = makeTempDir();
+    const dataA = join(tmp, '数据甲');
+    const dataB = join(tmp, '数据乙');
+    const first = spawnBase(tmp, dataA);
+    const second = spawnBase(tmp, dataB);
+    const [addressA, addressB] = await Promise.all([
+      waitForAddress(runtimeAddressPath(dataA), first.child, first.text),
+      waitForAddress(runtimeAddressPath(dataB), second.child, second.text),
+    ]);
+
+    expect(addressA.pid).toBe(first.child.pid);
+    expect(addressB.pid).toBe(second.child.pid);
+    expect(addressA.port).not.toBe(addressB.port);
+    expect(await fetchVersionStatus(addressA)).toBe(200);
+    expect(await fetchVersionStatus(addressB)).toBe(200);
+    expect(await stopBase(first)).toBe(0);
+    expect(await stopBase(second)).toBe(0);
+  }, 90_000);
+
+  it('旧锁的 pid 已经死了：新实例清掉旧锁和旧地址后接管', async () => {
+    const tmp = makeTempDir();
+    const dataDir = join(tmp, '数据');
+    const deadPid = await exitedPid();
+    const lockFile = instanceLockPath(dataDir);
+    const addressFile = runtimeAddressPath(dataDir);
+    mkdirSync(dirname(lockFile), { recursive: true });
+    writeFileSync(
+      lockFile,
+      `${JSON.stringify({ pid: deadPid, startedAt: new Date().toISOString() })}\n`,
+      'utf8',
+    );
+    writeFileSync(
+      addressFile,
+      `${JSON.stringify({
+        port: 1,
+        token: 'f'.repeat(64),
+        pid: deadPid,
+        version: '0.0.0-旧',
+        startedAt: new Date().toISOString(),
+      })}\n`,
+      'utf8',
+    );
+
+    const base = spawnBase(tmp, dataDir);
+    // 只认这一趟写出来的地址，旧地址留着也不算。
+    const address = await waitForAddress(
+      addressFile,
+      base.child,
+      base.text,
+      (candidate) => candidate.pid === base.child.pid,
+    );
+    expect(address.pid).toBe(base.child.pid);
+    expect(address.port).not.toBe(1);
+    expect(await fetchVersionStatus(address)).toBe(200);
+    // 锁换成新实例的。
+    const lock = JSON.parse(readFileSync(lockFile, 'utf8')) as { pid?: unknown };
+    expect(lock.pid).toBe(base.child.pid);
+    expect(await stopBase(base)).toBe(0);
   }, 60_000);
 
   afterEach(() => {
@@ -167,7 +293,7 @@ describe('基座单独启动', () => {
       }
     }
     for (const dir of tempDirs.splice(0)) {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 
