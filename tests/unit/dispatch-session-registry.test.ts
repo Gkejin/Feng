@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createCenterService } from '../../plugins/task-board/center-service.mjs';
 
 const dispatchUrl = new URL('../../plugins/dispatch/server/index.mjs', import.meta.url).href;
@@ -273,7 +273,7 @@ describe('派活会话登记存进库', () => {
     harness.close();
   });
 
-  it('会话退出没交回就报进程退出，带上退出原因和最后几行输出', async () => {
+  it('没登录退出照失联走，带上退出原因和最后几行输出', async () => {
     const store = new Map<string, string>();
     const center = createCenterService({ now: () => 1_000 });
     seedRegistry(store, 43_211);
@@ -299,7 +299,7 @@ describe('派活会话登记存进库', () => {
       sessionId: 'keep-session',
       memberId: 'member-a',
       status: 'closed',
-      exitCode: 7,
+      error: '没登录',
       state: {
         conversation: [
           { role: 'assistant', content: [{ type: 'text', text: '还在改文件' }] },
@@ -313,7 +313,7 @@ describe('派活会话登记存进库', () => {
       .view()
       .events.filter((item) => item.taskId === 'keep-task' && item.kind === 'process_exited');
     expect(exited).toHaveLength(1);
-    expect(String(exited[0]?.text ?? '')).toContain('退出码 7');
+    expect(String(exited[0]?.text ?? '')).toContain('没登录');
     expect(String(exited[0]?.text ?? '')).toContain('最后一行');
     expect(registryOf(store)).toEqual([]);
     harness.close();
@@ -356,5 +356,148 @@ describe('派活会话登记存进库', () => {
         .events.filter((item) => item.taskId === 'keep-task' && item.kind === 'process_exited'),
     ).toHaveLength(0);
     harness.close();
+  });
+
+  /** 派活接着原会话重派时，会给同一个会话编号发 acp/command start。 */
+  function acpStartsOf(events: HarnessEvent[], sessionId: string): number {
+    return events.filter(
+      (item) =>
+        item.event === 'acp/command' &&
+        item.payload['op'] === 'start' &&
+        item.payload['sessionId'] === sessionId,
+    ).length;
+  }
+
+  function seedClaimedTask(center: ReturnType<typeof createCenterService>): void {
+    center.publish(
+      { role: 'scheduler' },
+      {
+        id: 'keep-task',
+        title: '任务 keep',
+        goal: '把 keep 改好',
+        readOnly: false,
+        writeScope: ['*'],
+        steps: ['按任务卡做'],
+        verify: '跑单测',
+      },
+    );
+    center.claim(
+      { role: 'dispatcher' },
+      { taskId: 'keep-task', memberId: 'member-a', sessionId: 'keep-session' },
+    );
+  }
+
+  describe('意外退出接着原会话', () => {
+    it('hung 时只结束登记里这个 pid，再按进程退出接着原会话重派', async () => {
+      const store = new Map<string, string>();
+      const center = createCenterService({ now: () => 1_000 });
+      seedRegistry(store, 43_211);
+      seedClaimedTask(center);
+      const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
+      try {
+        const harness = await makeHarness(store, center, () => true);
+        const view = center.view();
+        await harness.emit(BOARD_STATE_EVENT, {
+          pluginId: 'task-board',
+          state: {
+            center: {
+              ...view,
+              events: [
+                ...view.events,
+                {
+                  taskId: 'keep-task',
+                  actor: '系统',
+                  kind: 'hung',
+                  text: '90 秒没报平安，疑似卡死',
+                  at: 2_000,
+                },
+              ],
+            },
+            tasks: [],
+          },
+        });
+
+        expect(kill).toHaveBeenCalledTimes(1);
+        expect(kill).toHaveBeenCalledWith(43_211, 'SIGTERM');
+        expect(taskOf(center, 'keep-task')?.status).toBe('claimed');
+        expect(taskOf(center, 'keep-task')?.claim?.['sessionId']).toBe('keep-session');
+        expect(acpStartsOf(harness.events, 'keep-session')).toBe(1);
+        harness.close();
+      } finally {
+        kill.mockRestore();
+      }
+    });
+
+    it('第一次意外退出自动重派，续原会话编号', async () => {
+      const store = new Map<string, string>();
+      const center = createCenterService({ now: () => 1_000 });
+      seedRegistry(store, 43_211);
+      seedClaimedTask(center);
+
+      const harness = await makeHarness(store, center, () => true);
+      await harness.emit(ACP_STATE_EVENT, {
+        sessionId: 'keep-session',
+        memberId: 'member-a',
+        status: 'closed',
+        exitCode: 7,
+      });
+
+      expect(taskOf(center, 'keep-task')?.status).toBe('claimed');
+      expect(taskOf(center, 'keep-task')?.claim?.['sessionId']).toBe('keep-session');
+      expect(acpStartsOf(harness.events, 'keep-session')).toBe(1);
+      harness.close();
+    });
+
+    it('同一件第二次意外退出标卡住，原因写两次退出', async () => {
+      const store = new Map<string, string>();
+      const center = createCenterService({ now: () => 1_000 });
+      seedRegistry(store, 43_211);
+      seedClaimedTask(center);
+
+      const harness = await makeHarness(store, center, () => true);
+      await harness.emit(ACP_STATE_EVENT, {
+        sessionId: 'keep-session',
+        memberId: 'member-a',
+        status: 'closed',
+        exitCode: 7,
+      });
+      expect(taskOf(center, 'keep-task')?.status).toBe('claimed');
+
+      await harness.emit(ACP_STATE_EVENT, {
+        sessionId: 'keep-session',
+        memberId: 'member-a',
+        status: 'closed',
+        exitCode: 9,
+      });
+
+      const task = taskOf(center, 'keep-task');
+      expect(task?.status).toBe('stuck');
+      const reason = String(
+        (task as unknown as Record<string, unknown> | undefined)?.['stuckReason'] ?? '',
+      );
+      expect(reason).toContain('退出码 7');
+      expect(reason).toContain('退出码 9');
+      expect(acpStartsOf(harness.events, 'keep-session')).toBe(1);
+      harness.close();
+    });
+
+    it('额度用完不算意外，照失联走不重派', async () => {
+      const store = new Map<string, string>();
+      const center = createCenterService({ now: () => 1_000 });
+      seedRegistry(store, 43_211);
+      seedClaimedTask(center);
+
+      const harness = await makeHarness(store, center, () => true);
+      await harness.emit(ACP_STATE_EVENT, {
+        sessionId: 'keep-session',
+        memberId: 'member-a',
+        status: 'closed',
+        error: '额度用完',
+      });
+
+      expect(taskOf(center, 'keep-task')?.status).toBe('lost');
+      expect(acpStartsOf(harness.events, 'keep-session')).toBe(0);
+      harness.close();
+    });
   });
 });
