@@ -2,7 +2,9 @@
  * 风没开时的任务中心直写：连不上风的管道时，直接把改动写进任务库（数据文件夹「设置/settings.db」），
  * 不再记进待写文件。和 offline 桥同形状：sendCommand(command)。
  * 内部每次：@feng/store 的 openStore 打开设置库 → createTaskCenterStore（带已应用台账）
- * → center-service.mjs 的 createCenterService 跑同一套状态机 → 带 requestId 保存（同事务记台账）
+ * → center-service.mjs 的 createCenterService 跑同一套状态机
+ * → 先 sweep 把到期没续租的标无响应（风没开这段时间没人扫，和在线那个定时器同一个函数）
+ * → 跑这次命令 → 带 requestId 保存（同事务记台账）
  * → 关库。库文件不存在、表不存在、SQLITE_BUSY、任何异常都原样抛出，由调用方退回记待写。
  */
 import { existsSync } from 'node:fs';
@@ -69,15 +71,22 @@ export function createDirectBridge({ dataDir }) {
         tc.recentEvents(RECENT_EVENT_LIMIT);
         // 台账编号：查询类命令没有 requestId，就不记台账。
         const ledgerId = requestId === '' ? undefined : requestId;
+        // 带上请求编号，和任务、meta、事件同一个事务记进台账；回滚时一起回滚。
+        // 扫过期租约那一次先不带：那是开库顺手做的，不是这条命令做的，不能把请求记成已应用。
+        let saveLedgerId = ledgerId;
         const wrapped = {
           load: () => tc.load(),
           recentEvents: (limit, taskId) => tc.recentEvents(limit, taskId),
-          // 带上请求编号，和任务、meta、事件同一个事务记进台账；回滚时一起回滚。
-          save: (tasks, meta, events) => tc.save(tasks, meta, events, ledgerId),
+          save: (tasks, meta, events) => tc.save(tasks, meta, events, saveLedgerId),
         };
         const service = createCenterService({ store: wrapped });
         // 台账里有过这个请求：上次已经直写成了，这次只认结果、不再跑一遍动作（免得重放记两遍）。
         const alreadyApplied = ledgerId !== undefined && tc.isApplied(ledgerId);
+        // 风关着的时候在线那个定时 sweep 不在跑：开库先按当前时间（Date.now）扫一遍到期的租约，
+        // 该标无响应的连任务、事件一起存下来，再跑这条命令。
+        saveLedgerId = undefined;
+        service.sweep();
+        saveLedgerId = ledgerId;
         let result;
         if (alreadyApplied && action !== 'state') {
           result = { ok: true, error: '', events: [], changed: [] };

@@ -45,6 +45,21 @@ function readTasks(root: string): Center[] {
   }
 }
 
+/** 把某一件的租约改成指定时刻：模拟风关着的时候没人续租（或刚续过）。 */
+function setLease(root: string, taskId: string, leaseUntil: number): void {
+  const store = openStore(join(root, '设置', 'settings.db'), migrationsDir);
+  try {
+    const tc = createTaskCenterStore(store);
+    const loaded = tc.load();
+    const task = (loaded.tasks as Center[]).find((item) => item['id'] === taskId);
+    if (task === undefined) throw new Error(`库里没有任务 ${taskId}`);
+    (task['claim'] as Center)['leaseUntil'] = leaseUntil;
+    tc.save([task as unknown as { id: string; updatedAt: number }], loaded.meta);
+  } finally {
+    store.close();
+  }
+}
+
 function isApplied(root: string, requestId: string): boolean {
   const store = openStore(join(root, '设置', 'settings.db'), migrationsDir);
   try {
@@ -55,6 +70,26 @@ function isApplied(root: string, requestId: string): boolean {
 }
 
 const scheduler = { role: 'scheduler', memberId: 'main-brain' };
+/** 主会话自己接下一件：库里就有一件租约有主的在做任务。 */
+function startSelfCommand(requestId: string, taskId: string) {
+  return {
+    pluginId: 'task-board',
+    event: 'task-board/command',
+    payload: {
+      op: 'center',
+      action: 'startBySelf',
+      requestId,
+      actor: scheduler,
+      input: { taskId, who: '关着的时候自己' },
+    },
+  };
+}
+/** 直写任意一条命令都能带出这次扫租约；查询也算一条。 */
+const stateCommand = {
+  pluginId: 'task-board',
+  event: 'task-board/command',
+  payload: { op: 'state', requestId: '' },
+};
 
 function publishCommand(requestId: string) {
   return {
@@ -161,5 +196,51 @@ describe('风没开时的任务中心直写', () => {
     });
     expect(readTasks(root)).toHaveLength(1);
     expect(isApplied(root, 'r-again')).toBe(true);
+  });
+
+  it('风关着开库顺带扫过期租约：到点没续租的标无响应，和这次命令一起存下来', async () => {
+    const root = tempDataDir();
+    realSettingsDir(root);
+    const bridge = createDirectBridge({ dataDir: root });
+    const published = await send(bridge, publishCommand('r-sweep-publish'));
+    const taskId = (published.states['task-board/state'].state.center['tasks'] as Center[]).find(
+      (task) => task['title'] === '新活',
+    )?.['id'] as string;
+    expect(taskId).toBeTruthy();
+    const started = await send(bridge, startSelfCommand('r-sweep-start', taskId));
+    expect(started.states['task-board/state'].state.center['lastResult']).toMatchObject({
+      ok: true,
+    });
+    expect(readTasks(root).find((task) => task['id'] === taskId)?.['status']).toBe('claimed');
+    // 租约在一分钟前就到期了：风关着的这段时间没人给它续，也没人扫。
+    setLease(root, taskId, Date.now() - 60_000);
+    const reply = await send(bridge, stateCommand);
+    const lost = readTasks(root).find((task) => task['id'] === taskId);
+    expect(lost?.['status']).toBe('lost');
+    expect(lost?.['claim']).toBeNull();
+    expect(lost?.['lastMemberId']).toBe('关着的时候自己');
+    // 回包里的这件也已经是无响应，扫出来的事件一起存进了存档。
+    const center = reply.states['task-board/state'].state.center;
+    expect((center['tasks'] as Center[]).find((task) => task['id'] === taskId)?.['status']).toBe(
+      'lost',
+    );
+    expect(center['events']).toContainEqual(expect.objectContaining({ taskId, kind: 'lost' }));
+  });
+
+  it('租约还没到期的照常在做：扫一遍不动它', async () => {
+    const root = tempDataDir();
+    realSettingsDir(root);
+    const bridge = createDirectBridge({ dataDir: root });
+    const published = await send(bridge, publishCommand('r-keep-publish'));
+    const taskId = (published.states['task-board/state'].state.center['tasks'] as Center[]).find(
+      (task) => task['title'] === '新活',
+    )?.['id'] as string;
+    await send(bridge, startSelfCommand('r-keep-start', taskId));
+    const leaseUntil = Date.now() + 60_000;
+    setLease(root, taskId, leaseUntil);
+    await send(bridge, stateCommand);
+    const kept = readTasks(root).find((task) => task['id'] === taskId);
+    expect(kept?.['status']).toBe('claimed');
+    expect(kept?.['claim']).toMatchObject({ memberId: '关着的时候自己', leaseUntil });
   });
 });
