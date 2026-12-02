@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
 import {
   MODEL_SERVICE_TYPE_INFO,
   MODEL_SERVICE_TYPES,
@@ -173,38 +173,34 @@ export function ModelServices() {
   return (
     <section className="settings-group model-services" data-group="模型服务">
       <h2 className="settings-group-title">模型服务</h2>
-      <div className="settings-group-row settings-field" data-settings-key="models.services">
-        <div className="settings-field-text">
-          <span className="settings-field-label">自己接入的模型</span>
-          <p className="settings-field-description">
-            {!loaded
-              ? '正在读…'
-              : view.services.length === 0
-                ? '还没有接入模型服务，点「添加服务」接一个'
-                : '密钥已安全保存在这台电脑上'}
-          </p>
-          {problem === '' ? null : (
-            <p className="settings-field-error" role="alert">
-              {problem}
-            </p>
-          )}
-          {view.problems.map((item) => (
-            <p key={item} className="settings-field-error">
-              {item}
-            </p>
-          ))}
-        </div>
-        <div className="settings-field-control">
+      {/* 「接入服务」和「风用哪个」是同一件事的两半：合成一行，下拉旁边就是添加，接进来的服务列在这一行下面。 */}
+      <ModelPicker
+        settingKey="feng.model"
+        label="风用的模型"
+        description={
+          !loaded
+            ? '正在读…'
+            : view.services.length === 0
+              ? '不选就照风自己的设置走；想用自己的模型，点「添加服务」接一个'
+              : '不选就照风自己的设置走'
+        }
+        defaultLabel="默认（风自己的设置）"
+        value={view.fengModel}
+        choices={choices}
+        onChange={(choice) => void run({ op: 'choose', target: 'feng', choice })}
+        problems={[...(problem === '' ? [] : [problem]), ...view.problems]}
+        action={
           <button
             type="button"
             className="btn"
+            data-settings-key="models.services"
             disabled={!loaded}
             onClick={() => setEditing(draftOf(null))}
           >
             添加服务
           </button>
-        </div>
-      </div>
+        }
+      />
       {view.services.length === 0 ? null : (
         <ul className="model-service-list" aria-label="已接入的模型服务">
           {view.services.map((service) => (
@@ -263,15 +259,6 @@ export function ModelServices() {
         </ul>
       )}
       <ModelPicker
-        settingKey="feng.model"
-        label="风用的模型"
-        description="不选就照风自己的设置走"
-        defaultLabel="默认（风自己的设置）"
-        value={view.fengModel}
-        choices={choices}
-        onChange={(choice) => void run({ op: 'choose', target: 'feng', choice })}
-      />
-      <ModelPicker
         settingKey="butler.model"
         label="管家用的模型"
         description="不选就和风用的一样"
@@ -309,6 +296,8 @@ function ModelPicker({
   value,
   choices,
   onChange,
+  problems = [],
+  action,
 }: {
   readonly settingKey: string;
   readonly label: string;
@@ -317,6 +306,10 @@ function ModelPicker({
   readonly value: string;
   readonly choices: readonly { readonly value: string; readonly label: string }[];
   readonly onChange: (choice: string) => void;
+  /** 读清单、改设置没做成的原因，红字列在说明下面。 */
+  readonly problems?: readonly string[];
+  /** 下拉右边再放的一个按钮（「风用的模型」放「添加服务」）。 */
+  readonly action?: ReactNode;
 }) {
   const id = useId();
   const known = value === '' || choices.some((choice) => choice.value === value);
@@ -329,8 +322,13 @@ function ModelPicker({
         <p className="settings-field-description">
           {known ? description : '选的模型已经停用或删掉了，现在用默认'}
         </p>
+        {problems.map((item, index) => (
+          <p key={item} className="settings-field-error" role={index === 0 ? 'alert' : undefined}>
+            {item}
+          </p>
+        ))}
       </div>
-      <div className="settings-field-control">
+      <div className={'settings-field-control' + (action === undefined ? '' : ' model-picker-with-action')}>
         <select
           id={id}
           className="settings-control"
@@ -344,6 +342,7 @@ function ModelPicker({
             </option>
           ))}
         </select>
+        {action}
       </div>
     </div>
   );

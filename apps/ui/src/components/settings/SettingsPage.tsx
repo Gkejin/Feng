@@ -122,8 +122,8 @@ const DISPATCH_INDEX = [
   {
     key: 'models.services',
     groupName: '模型服务',
-    name: '自己接入的模型',
-    aliases: ['第三方模型', '接入模型', '服务商', 'API 密钥', 'Anthropic', 'OpenAI', '额度'],
+    name: '添加服务',
+    aliases: ['自己接入的模型', '第三方模型', '接入模型', '服务商', 'API 密钥', 'Anthropic', 'OpenAI', '额度'],
   },
   {
     key: 'butler.model',

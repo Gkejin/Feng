@@ -1,3 +1,12 @@
+/* 「风用的模型」一行：下拉和「添加服务」并排，窄了按钮换到下一行。 */
+.model-picker-with-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
 .model-service-list {
   display: grid;
   gap: var(--space-2);
