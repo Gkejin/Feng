@@ -72,7 +72,10 @@ test('S25 假成员发数：百分比和金额与事件一致，不出现 0%', a
       at: Date.now(),
     });
     await openUsage(page);
-    const card = page.locator('[data-kind="usage-card"][data-member="fake-member"]');
+    // 右栏「对话容量」组也渲染同一张卡（8be72dc、a8fbe78），这里只看弹层里那份
+    const card = page.locator(
+      '[data-kind="usage-popover"] [data-kind="usage-card"][data-member="fake-member"]',
+    );
     await expect(card.locator('[data-kind="context-value"]')).toHaveText('对话容量 22%');
     await expect(card.locator('[data-kind="context-hint"]').first()).toContainText('20 万');
     await expect(card.locator('[data-kind="cost"]')).toHaveText('花费 ¥0.12');
@@ -87,7 +90,9 @@ test('S25 真成员：写明没报 token 数，压缩次数随事件增长', asy
   try {
     await inject(page, 'usage/updated', { memberId: 'claude-code', noUsage: true });
     await openUsage(page);
-    const card = page.locator('[data-kind="usage-card"][data-member="claude-code"]');
+    const card = page.locator(
+      '[data-kind="usage-popover"] [data-kind="usage-card"][data-member="claude-code"]',
+    );
     await expect(card).toContainText('没报 token 数');
     await expect(card).not.toContainText('0%');
     await inject(page, 'context/compacted', {
@@ -185,7 +190,13 @@ test('S25 时间线各状态截图：浅深两色 × 1280/1024', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await groups(page, 'createGroup', { id: 'g-shot', name: '截图群', members: SHOT_MEMBERS });
-    await groups(page, 'createSession', { id: 's-shot', appTitle: '截图对话' });
+    // createGroup 不切当前群，createSession 不写 groupId 会落进当前群：首次打开自动建了「主对话」（aa3ea8c），
+    // 当前群已经不是刚建的截图群，这里点名写 groupId，侧栏切到截图群才看得到这两个对话
+    await groups(page, 'createSession', {
+      id: 's-shot',
+      groupId: 'g-shot',
+      appTitle: '截图对话',
+    });
     await groups(page, 'switchGroup', { groupId: 'g-shot' });
     await groups(page, 'message', {
       id: 'shot-1',
@@ -218,7 +229,7 @@ test('S25 时间线各状态截图：浅深两色 × 1280/1024', async () => {
       at: 3000,
       seq: 3,
     });
-    await groups(page, 'createSession', { id: 's-end', appTitle: '只有一条' });
+    await groups(page, 'createSession', { id: 's-end', groupId: 'g-shot', appTitle: '只有一条' });
     await groups(page, 'message', {
       id: 'shot-end',
       sessionId: 's-end',
