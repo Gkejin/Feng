@@ -664,6 +664,61 @@ describe('任务中心：交、验收、退回', () => {
     });
   });
 
+
+  it('分组标了还有下一轮：下级全通过也不收，还能接着往下派，改回 false 才当场收', () => {
+    const center = createCenter();
+    const parent = published(center, { container: true, moreRounds: true });
+    expect(center.tasks.get(parent)?.moreRounds).toBe(true);
+    const a = published(center, { parentId: parent, writeScope: ['a'] });
+    const b = published(center, { parentId: parent, writeScope: ['b'] });
+    for (const id of [a, b]) {
+      claim(center, dispatcher, { memberId: 'feng', sessionId: id, taskId: id }, NOW);
+      submit(center, dispatcher, { taskId: id, changedFiles: [] }, NOW);
+    }
+    accept(center, scheduler, { taskId: a }, NOW);
+    const last = accept(center, scheduler, { taskId: b }, NOW);
+    expect(center.tasks.get(parent)?.status).toBe('open');
+    expect(last.changed).not.toContain(parent);
+    // 下一轮还能往这个分组下面发布。
+    const c = published(center, { parentId: parent, writeScope: ['c'] });
+    expect(center.tasks.get(c)?.parentId).toBe(parent);
+    claim(center, dispatcher, { memberId: 'feng', sessionId: c, taskId: c }, NOW);
+    submit(center, dispatcher, { taskId: c, changedFiles: [] }, NOW);
+    accept(center, scheduler, { taskId: c }, NOW);
+    expect(center.tasks.get(parent)?.status).toBe('open');
+    // 最后一轮做完，调度把标改回 false：当场收掉，事件和自动通过一样。
+    const edited = edit(
+      center,
+      scheduler,
+      { taskId: parent, changes: { moreRounds: false }, note: '最后一轮做完了' },
+      NOW,
+    );
+    expect(edited.error).toBe('');
+    expect(center.tasks.get(parent)?.status).toBe('accepted');
+    expect(edited.changed).toContain(parent);
+    expect(edited.events).toContainEqual(
+      expect.objectContaining({ taskId: parent, kind: 'accepted', text: '下级都通过了，跟着通过' }),
+    );
+    expect(viewCenter(center, NOW).tasks.find((task) => task.id === parent)?.moreRounds).toBe(false);
+  });
+
+  it('moreRounds 默认 false，旧存档读出来也是 false，edit 能设 true', () => {
+    const center = createCenter();
+    const id = published(center);
+    expect(center.tasks.get(id)?.moreRounds).toBe(false);
+    const loaded = createCenter(snapshotOf(center));
+    expect(loaded.tasks.get(id)?.moreRounds).toBe(false);
+    expect(
+      edit(
+        center,
+        scheduler,
+        { taskId: id, changes: { moreRounds: true }, note: '先记着还有下一轮' },
+        NOW,
+      ).error,
+    ).toBe('');
+    expect(center.tasks.get(id)?.moreRounds).toBe(true);
+  });
+
   it('下级都通过了，上级跟着通过', () => {
     const center = createCenter();
     const parent = published(center, { container: true });

@@ -59,6 +59,7 @@ const EDITABLE_FIELDS = [
   'pinnedMember',
   'sessionPolicy',
   'taskType',
+  'moreRounds',
 ];
 const SESSION_POLICIES = new Set(['auto', 'new', 'continue']);
 
@@ -183,6 +184,8 @@ export function createCenter(snapshot = {}) {
   for (const task of Array.isArray(snapshot.tasks) ? snapshot.tasks : []) {
     if (isRecord(task) && typeof task.id === 'string') {
       const loaded = { ...clone(task), progress: normalizeProgress(task.progress) };
+      // 老存档没有「还有下一轮」这个标，读成 false，照原来的规则自动收上级。
+      if (typeof loaded.moreRounds !== 'boolean') loaded.moreRounds = false;
       const proposal = normalizeProposal(task.proposal);
       if (proposal === null) delete loaded.proposal;
       else loaded.proposal = proposal;
@@ -305,8 +308,8 @@ function applyFields(task, input) {
     const value = input[field];
     if (field === 'writeScope' || field === 'steps' || field === 'dependsOn') {
       task[field] = strings(value);
-    } else if (field === 'readOnly') {
-      task.readOnly = value === true;
+    } else if (field === 'readOnly' || field === 'moreRounds') {
+      task[field] = value === true;
     } else if (field === 'order') {
       task.order = Number.isFinite(value) ? value : task.order;
     } else if (field === 'sessionPolicy') {
@@ -361,6 +364,7 @@ function publishAs(center, actor, input, now, allowed, proposal) {
     pinnedMember: '',
     sessionPolicy: 'auto',
     taskType: '未分类',
+    moreRounds: false,
     status: STATUS.open,
     version: 1,
     versionNote: '',
@@ -507,6 +511,12 @@ export function edit(center, actor, input, now) {
         now,
       ),
     );
+  }
+  // 主会话最后一轮做完时把「还有下一轮」改回 false：下级已经全通过，就当场按同样的规则收掉。
+  if (task.moreRounds !== true) {
+    const settled = settleFrom(center, task, actor, now);
+    events.push(...settled.events);
+    return done(task, events, [task, ...settled.changed]);
   }
   return done(task, events);
 }
@@ -934,25 +944,31 @@ export function stuck(center, actor, input, now) {
   return done(task, [event(task.id, actor, 'stuck', `遇到问题：${reason}`, now)]);
 }
 
-/** 上级任务的下级都通过了，上级跟着通过。 */
-function settleParents(center, task, actor, now) {
+/** 上级任务的下级都通过了，上级跟着通过；标了「还有下一轮」的停住，也不再往上冒。 */
+function settleFrom(center, parent, actor, now) {
   const changed = [];
   const events = [];
-  let parent = task.parentId === '' ? undefined : center.tasks.get(task.parentId);
-  while (parent !== undefined && !FINAL.has(parent.status)) {
-    const children = childrenOf(center, parent.id).filter(
+  let current = parent;
+  while (current !== undefined && !FINAL.has(current.status)) {
+    if (current.moreRounds === true) break;
+    const children = childrenOf(center, current.id).filter(
       (child) => child.status !== STATUS.cancelled,
     );
     if (children.length === 0 || children.some((child) => child.status !== STATUS.accepted)) break;
-    parent.status = STATUS.accepted;
-    closeSegment(parent, now);
-    parent.finishedAt = now;
-    parent.updatedAt = now;
-    changed.push(parent);
-    events.push(event(parent.id, actor, 'accepted', '下级都通过了，跟着通过', now));
-    parent = parent.parentId === '' ? undefined : center.tasks.get(parent.parentId);
+    current.status = STATUS.accepted;
+    closeSegment(current, now);
+    current.finishedAt = now;
+    current.updatedAt = now;
+    changed.push(current);
+    events.push(event(current.id, actor, 'accepted', '下级都通过了，跟着通过', now));
+    current = current.parentId === '' ? undefined : center.tasks.get(current.parentId);
   }
   return { changed, events };
+}
+
+function settleParents(center, task, actor, now) {
+  if (task.parentId === '') return { changed: [], events: [] };
+  return settleFrom(center, center.tasks.get(task.parentId), actor, now);
 }
 
 export function accept(center, actor, input, now) {
@@ -1241,6 +1257,7 @@ export function viewCenter(center, now) {
     .map((task) => ({
       ...clone(task),
       needsSplit: task.needsSplit === true,
+      moreRounds: task.moreRounds === true,
       statusLabel: STATUS_LABELS[task.status],
       children: childrenOf(center, task.id).map((child) => child.id),
       blocked: task.status === STATUS.open ? blockedReason(center, task) : '',

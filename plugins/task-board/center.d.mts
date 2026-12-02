@@ -52,6 +52,8 @@ export interface CenterTask {
   pinnedMember: string;
   sessionPolicy: 'auto' | 'new' | 'continue';
   taskType: string;
+  /** 分组还要往下拆下一轮：下级全通过也不自动收，最后一轮做完由调度改成 false。 */
+  moreRounds?: boolean;
   container?: boolean;
   /** 界面发得粗、等主助手补全步骤和写范围的：待领但不自动派。 */
   needsSplit?: boolean;

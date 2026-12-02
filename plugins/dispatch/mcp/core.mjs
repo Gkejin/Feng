@@ -102,6 +102,10 @@ const TASK_FIELDS = {
     description:
       '做完前一件（dependsOn 里的）后怎么接这件：continue 接着用前一件的会话，上下文缓存还在；new 新开会话；auto（默认）读写同一批文件才接着用',
   },
+  moreRounds: {
+    type: 'boolean',
+    description: '分组标了还有下一轮：下级全通过也不自动收，最后一轮做完用 task_edit 改回 false 才收',
+  },
 };
 
 const TOOLS = [

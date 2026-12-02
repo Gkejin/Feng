@@ -196,6 +196,28 @@ describe('任务中心的 MCP 工具', () => {
     expect(reply.result?.isError).toBe(false);
   });
 
+
+  it('发布和改任务的工具都声明 moreRounds，调度能把它带进任务中心', async () => {
+    const server = await ready({ sendCommand: () => Promise.resolve({}) });
+    const listedTools = (await server.handleMessage({
+      jsonrpc: '2.0',
+      id: 9,
+      method: 'tools/list',
+    })) as { result: { tools: { name: string; inputSchema: { properties: Record<string, unknown> } }[] } };
+    const publishTool = listedTools.result.tools.find((item) => item.name === 'task_publish')!;
+    expect(publishTool.inputSchema.properties).toHaveProperty('moreRounds');
+    const editTool = listedTools.result.tools.find((item) => item.name === 'task_edit')!;
+    const changes = editTool.inputSchema.properties['changes'] as {
+      properties: Record<string, unknown>;
+    };
+    expect(changes.properties).toHaveProperty('moreRounds');
+    const fake = bridge(() => ({ action: 'publish', ok: true, error: '' }));
+    const publisher = await ready({ sendCommand: fake.sendCommand });
+    await call(publisher, 'task_publish', { title: '分组', container: true, moreRounds: true });
+    const payload = fake.sent[0]!['payload'] as Rpc;
+    expect((payload['input'] as Rpc)['moreRounds']).toBe(true);
+  });
+
   it('调度发布时以调度身份发；看任务中心按状态筛', async () => {
     const fake = bridge(() => ({ action: 'state', ok: true, error: '' }), {
       paused: false,
