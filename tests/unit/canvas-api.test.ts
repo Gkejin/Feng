@@ -10,22 +10,6 @@ import {
 } from "../../plugins/canvas/client/ui/api";
 import type { PluginHost } from "../../apps/ui/src/host/define";
 
-const targetFiles = [
-  "apps/ui/src/host/contracts/slots.ts",
-  "apps/ui/src/host/define.ts",
-  "apps/ui/src/host/kit/icons.tsx",
-  "apps/ui/src/host/react.tsx",
-  "apps/ui/src/App.tsx",
-  "apps/ui/src/components/plugin-page/PluginPage.tsx",
-  "plugins/canvas/client/ui/index.ts",
-  "plugins/canvas/client/ui/api.ts",
-  "plugins/canvas/client/ui/CanvasPage.tsx",
-  "plugins/canvas/client/ui/TextNode.tsx",
-  "apps/ui/src/components/plugin-page/plugin-page.css",
-  "plugins/canvas/client/ui/canvas.css",
-  "tests/unit/canvas-api.test.ts",
-];
-
 function fakeHost(
   backendCommand: (payload: Record<string, unknown>) => Promise<unknown> = () =>
     Promise.resolve({}),
