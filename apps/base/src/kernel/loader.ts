@@ -141,7 +141,7 @@ export function orderByDependencies(manifests: readonly PluginManifest[]): Plugi
       return;
     }
     seen.add(manifest.id);
-    for (const service of manifest.requires) {
+    for (const service of [...manifest.requires, ...(manifest.optional ?? [])]) {
       const provider = providerOf.get(service);
       if (provider !== undefined) {
         visit(provider);
@@ -236,6 +236,7 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
       return running;
     }
 
+    // 只有 requires 算硬依赖；optional 服务没提供也照常启动，由插件运行时现取。
     const { gated } = splitRequires(manifest.requires);
     const missing = gated.filter((name: string) => !isServiceProvided(ctx, name));
     if (missing.length > 0) {

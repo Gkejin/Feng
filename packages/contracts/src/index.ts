@@ -552,6 +552,8 @@ export interface PluginManifest {
   readonly client: string;
   readonly provides: readonly string[];
   readonly requires: readonly string[];
+  /** 可选依赖：服务没提供也照常启动；写进这里的服务由插件运行时现取，不进入 inject。没写当空。 */
+  readonly optional?: readonly string[];
   readonly slots: readonly string[];
   readonly permissions: readonly string[];
   /** 界面插件可向宿主申请的派活命令 op；未声明的不暴露。 */
@@ -683,6 +685,7 @@ export function parsePluginManifest(value: unknown): PluginManifest | null {
     client,
     provides,
     requires,
+    optional,
     slots,
     permissions,
     dispatchCommands,
@@ -696,6 +699,7 @@ export function parsePluginManifest(value: unknown): PluginManifest | null {
     !isNonEmptyString(client) ||
     !isStringArray(provides) ||
     !isStringArray(requires) ||
+    (optional !== undefined && !isStringArray(optional)) ||
     !isStringArray(slots) ||
     !isStringArray(permissions) ||
     (dispatchCommands !== undefined && !isStringArray(dispatchCommands)) ||
@@ -715,6 +719,7 @@ export function parsePluginManifest(value: unknown): PluginManifest | null {
     client,
     provides,
     requires,
+    ...(optional === undefined ? {} : { optional }),
     slots,
     permissions,
     ...(dispatchCommands === undefined ? {} : { dispatchCommands }),

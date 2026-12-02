@@ -2,8 +2,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import type { PluginEvent } from '@feng/contracts';
-import { createPluginLoader, scanPluginManifests } from './loader';
+import type { PluginEvent, PluginManifest } from '@feng/contracts';
+import { createPluginLoader, orderByDependencies, scanPluginManifests } from './loader';
 import { createInProcessPluginHost } from './plugin-host';
 import { createKernel } from './index';
 import { createKernelServices } from './services';
@@ -653,5 +653,78 @@ describe('打包版装单文件产物', () => {
       await kernel.dispose();
       await rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe('可选依赖 optional', () => {
+  async function makePlugin(root: string, id: string, fengApp: Record<string, unknown>): Promise<void> {
+    await mkdir(join(root, id, 'server'), { recursive: true });
+    await writeFile(
+      join(root, id, 'package.json'),
+      JSON.stringify({ name: id, fengApp: { id, title: id, server: 'server/index.mjs', client: 'client/index.js', provides: [], requires: [], slots: [], permissions: [], ...fengApp } }),
+    );
+    await writeFile(join(root, id, 'server', 'index.mjs'), NOOP_SERVER);
+  }
+
+  it('缺 optional 服务照常启动', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'assistant-optional-ok-'));
+    const kernel = await createKernel();
+    const logs: string[] = [];
+    try {
+      await makePlugin(root, 'opt-ok', { optional: ['nobody:service'] });
+      const loader = createPluginLoader({
+        ctx: kernel.ctx,
+        pluginsDir: root,
+        pluginDataDir,
+        slots: createKernelServices().slots,
+        log: (message: string) => logs.push(message),
+      });
+      const loaded = await loader.loadAll(await scanPluginManifests(root));
+      expect(loaded.map((entry) => entry.manifest.id)).toEqual(['opt-ok']);
+      expect(logs.join('\n')).not.toContain('缺少服务');
+      await loader.unloadAll('测试可选依赖');
+    } finally {
+      await kernel.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('缺 requires 服务不启动', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'assistant-optional-required-'));
+    const kernel = await createKernel();
+    const logs: string[] = [];
+    try {
+      await makePlugin(root, 'need-required', { requires: ['nobody:service'] });
+      const loader = createPluginLoader({
+        ctx: kernel.ctx,
+        pluginsDir: root,
+        pluginDataDir,
+        slots: createKernelServices().slots,
+        log: (message: string) => logs.push(message),
+      });
+      const loaded = await loader.loadAll(await scanPluginManifests(root));
+      expect(loaded).toEqual([]);
+      expect(logs.join('\n')).toContain('缺少服务');
+    } finally {
+      await kernel.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('optional 也参与装载排序，提供方排在前面', () => {
+    const base = (id: string): PluginManifest => ({
+      id,
+      title: id,
+      server: 'server/index.mjs',
+      client: 'client/index.js',
+      provides: [],
+      requires: [],
+      slots: [],
+      permissions: [],
+    });
+    const consumer: PluginManifest = { ...base('consumer'), optional: ['provider:svc'] };
+    const provider: PluginManifest = { ...base('provider'), provides: ['svc'] };
+    const ordered = orderByDependencies([consumer, provider]);
+    expect(ordered.map((manifest) => manifest.id)).toEqual(['provider', 'consumer']);
   });
 });

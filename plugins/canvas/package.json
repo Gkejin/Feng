@@ -14,7 +14,9 @@
       "service"
     ],
     "requires": [
-      "settings:service",
+      "settings:service"
+    ],
+    "optional": [
       "butler:secret",
       "model-services:service",
       "gemini-bridge:service"

@@ -53,10 +53,10 @@ function storeOf(ctx) {
   return isRecord(store) && typeof store.load === 'function' ? store : null;
 }
 
-/** 资料库服务：单测可经 resources.knowledgeService 注入替身，真实运行从 ctx 取。 */
+/** 资料库服务：单测可经 resources.knowledgeService 或 ctx[常量] 注入替身；真实运行每次从 ctx.get 现取，资料库中途开关也跟得上。 */
 function knowledgeOf(ctx, resources) {
   const injected = isRecord(resources) ? resources.knowledgeService : null;
-  const fromCtx = ctx?.[KNOWLEDGE_SERVICE];
+  const fromCtx = ctx?.get?.(KNOWLEDGE_SERVICE) ?? ctx?.[KNOWLEDGE_SERVICE];
   return isRecord(injected) && typeof injected.search === 'function'
     ? injected
     : isRecord(fromCtx) && typeof fromCtx.search === 'function' ? fromCtx : null;

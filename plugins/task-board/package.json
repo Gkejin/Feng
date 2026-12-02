@@ -16,6 +16,9 @@
       "task-center:store",
       "settings:service"
     ],
+    "optional": [
+      "knowledge:service"
+    ],
     "slots": [],
     "permissions": [
       "host:taskHandoffFolder",
