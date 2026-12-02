@@ -1,6 +1,6 @@
 /* global process, setTimeout */
 /** M9 MCP 核心：手写 JSON-RPC 2.0 + 最小生命周期 + tools/list/call，不依赖 MCP SDK。 */
-import { taskFromReply } from './wait.mjs';
+import { describeWait, pollTask, statusText, taskFromReply, WAIT_STOP_STATUSES } from './wait.mjs';
 
 export const SUPPORTED_PROTOCOL_VERSION = '2025-06-18';
 
@@ -10,6 +10,8 @@ export const LEGACY_TOOL_NAMES = Object.freeze([
   'query_task',
   'send_group_message',
 ]);
+/** 等交回：派完活调它，不用另起等待命令。 */
+export const WAIT_TOOL_NAMES = Object.freeze(['task_wait']);
 /** 任务中心里调度能做的：发布、改、作废、验收、退回、换人、看全部、暂停领活、接着领活。 */
 export const SCHEDULER_TOOL_NAMES = Object.freeze([
   'task_publish',
@@ -55,9 +57,19 @@ export const BUTLER_TOOL_NAMES = Object.freeze(Object.keys(BUTLER_TOOLS));
 /** 管家工具结果最多等这么久：体检要跑一会儿。 */
 const BUTLER_WAIT_MS = 20_000;
 const BUTLER_POLL_MS = 200;
+/** task_wait 的默认值：最多等 20 分钟，15 分钟没动静先回来报可能卡住；每 15 秒查一次。 */
+const WAIT_EVERY_MS = 15_000;
+const WAIT_MAX_MIN = 20;
+const WAIT_QUIET_MIN = 15;
+
+function positiveNumber(value, fallback) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
 /** 不给角色时（主脑）列出的全部工具。 */
 export const TOOL_NAMES = Object.freeze([
   ...LEGACY_TOOL_NAMES,
+  ...WAIT_TOOL_NAMES,
   ...SCHEDULER_TOOL_NAMES,
   ...KNOWLEDGE_TOOL_NAMES,
   ...GEMINI_TOOL_NAMES,
@@ -97,7 +109,7 @@ const TOOLS = [
     name: 'dispatch_task',
     title: '派活',
     description:
-      '把一张任务卡派给成员；派活前的口吻检查在应用侧完成。派完用后台命令运行 node plugins/dispatch/mcp/wait.mjs <返回的 taskId> 等交回，命令结束就是交回到了。',
+      '把一张任务卡派给成员；派活前的口吻检查在应用侧完成。派完调 task_wait 等交回，不用另起等待命令：交回来了它会带着状态和正文叫醒你。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -136,6 +148,34 @@ const TOOLS = [
         groupId: { type: 'string' },
       },
       required: ['sessionId', 'text'],
+    },
+  },
+  {
+    name: 'task_wait',
+    title: '等交回',
+    description:
+      '派完活调它等交回，不用另起等待命令：每 15 秒查一次任务状态，变成待验收、已通过、卡住、失联或放回队里（派活编号有了结果也一样）就立刻回来，告诉你状态和交回正文。超过 maxMinutes（默认 20）回来报当前状态和最近一次动静；最近一次动静（事件、进展、任务更新）早于 quietMinutes（默认 15）分钟就先回来报「可能卡住」。主会话里一次调用超过两分钟会被转成后台任务，结束时自动叫醒你，所以放心让它等。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: {
+          type: 'string',
+          description: '任务中心编号，或 dispatch_task 返回的派活编号',
+        },
+        maxMinutes: {
+          type: 'number',
+          minimum: 1,
+          maximum: 120,
+          description: '最多等几分钟，默认 20',
+        },
+        quietMinutes: {
+          type: 'number',
+          minimum: 1,
+          maximum: 120,
+          description: '多久没动静就提前回来报可能卡住，默认 15',
+        },
+      },
+      required: ['taskId'],
     },
   },
   {
@@ -728,6 +768,8 @@ export function createMcpServer(options = {}) {
   const memberActor = { role: 'member', memberId };
   const allowed = toolNamesFor(role, { butler: options.butler === true });
   let initialized = false;
+  const waitNow = typeof options.now === 'function' ? options.now : Date.now;
+  const waitSleep = typeof options.sleep === 'function' ? options.sleep : sleep;
 
   async function callCenter(name, args) {
     requestSeq += 1;
@@ -815,6 +857,45 @@ export function createMcpServer(options = {}) {
     return { value: { error: '管家没回话：管家插件可能没开，或者体检还没跑完' }, isError: true };
   }
 
+  /** task_wait：派完活等交回，交回/超时/久无动静/编号不存在都有话回。 */
+  async function callTaskWait(args) {
+    const taskId = typeof args['taskId'] === 'string' ? args['taskId'].trim() : '';
+    if (taskId === '') {
+      return { value: { error: '等交回要给 taskId：任务中心编号或派活返回的编号' }, isError: true };
+    }
+    const maxMinutes = positiveNumber(args['maxMinutes'], WAIT_MAX_MIN);
+    const quietMinutes = positiveNumber(args['quietMinutes'], WAIT_QUIET_MIN);
+    const result = await pollTask({
+      taskId,
+      timeoutMs: maxMinutes * 60_000,
+      quietMs: quietMinutes * 60_000,
+      everyMs: WAIT_EVERY_MS,
+      stopStatuses: WAIT_STOP_STATUSES,
+      missingIsError: true,
+      sendCommand,
+      sleep: waitSleep,
+      now: waitNow,
+    });
+    const returned =
+      result.kind === 'settled' &&
+      ['accepted', 'completed', 'done', 'submitted'].includes(result.status);
+    const value = {
+      taskId,
+      returned,
+      status: result.status,
+      statusLabel: statusText(result.status),
+      waitedMinutes: Math.round((result.waitedMs ?? 0) / 60_000),
+      ...(result.activity !== null
+        ? {
+            lastActivityAt: new Date(result.activity.at).toISOString(),
+            lastActivity: result.activity.text,
+          }
+        : {}),
+      text: describeWait(result),
+    };
+    return { value, isError: result.kind === 'missing' || result.kind === 'failed' };
+  }
+
   async function handleMessage(message) {
     if (!isRecord(message) || message['jsonrpc'] !== '2.0') {
       return fail(0, -32600, 'Invalid Request');
@@ -894,6 +975,10 @@ export function createMcpServer(options = {}) {
           const who = typeof args['who'] === 'string' ? args['who'].trim() : '';
           const callArgs = name === 'task_start' && who === '' ? { ...args, who: owner } : args;
           const { value, isError } = await callCenter(name, callArgs);
+          return ok(id, toolResult(value, isError));
+        }
+        if (name === 'task_wait') {
+          const { value, isError } = await callTaskWait(args);
           return ok(id, toolResult(value, isError));
         }
         if (name === 'dispatch_task') {

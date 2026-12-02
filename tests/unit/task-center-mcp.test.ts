@@ -384,3 +384,174 @@ describe('搜索笔记、读原文', () => {
     expect(reply.result!.content[0]!.text).toContain('还没在风的设置里选资料文件夹');
   });
 });
+
+describe('task_wait 等交回', () => {
+  /** 假时钟：sleep 前进时间、now 读它，等多久由测试说了算，真等 15 秒的轮询在测试里不现实。 */
+  function clock(start = Date.parse('2025-01-01T00:00:00Z')) {
+    let now = start;
+    return {
+      now: () => now,
+      sleep: (ms: number) => {
+        now += ms;
+        return Promise.resolve();
+      },
+    };
+  }
+
+  function boardState(task: Rpc | null) {
+    return {
+      plugins: [],
+      states: {
+        'task-board/state': {
+          state: { center: { tasks: task === null ? [] : [task] } },
+        },
+      },
+    };
+  }
+
+  async function waitCall(
+    sendCommand: (command: Rpc) => Promise<Rpc>,
+    clk: ReturnType<typeof clock>,
+    args: Rpc = {},
+  ) {
+    const server = await ready({ sendCommand, now: clk.now, sleep: clk.sleep });
+    return call(server, 'task_wait', args);
+  }
+
+  it('主脑看得到 task_wait，说明里写了不用另起等待命令', async () => {
+    const server = await ready({ sendCommand: () => Promise.resolve({}) });
+    const result = (await server.handleMessage({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/list',
+    })) as { result: { tools: { name: string; description: string }[] } };
+    const tool = result.result.tools.find((item) => item.name === 'task_wait');
+    expect(tool).toBeDefined();
+    expect(tool!.description).toContain('不用另起等待命令');
+    expect(await listed(await ready({ sendCommand: () => Promise.resolve({}), role: 'executor' }))).not.toContain('task_wait');
+  });
+
+  it('交回即返回：第一拍就交回了，不空等', async () => {
+    const taskId = 't-wait-done';
+    const sent: Rpc[] = [];
+    const clk = clock();
+    const reply = await waitCall(
+      (command) => {
+        sent.push(command);
+        return Promise.resolve(
+          boardState({
+            id: taskId,
+            title: '改甲',
+            status: 'submitted',
+            review: { note: '成员交回正文：改好了' },
+            updatedAt: clk.now(),
+          }),
+        );
+      },
+      clk,
+      { taskId },
+    );
+    expect(sent.length).toBe(1);
+    const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+    expect(value).toMatchObject({
+      taskId,
+      returned: true,
+      status: 'submitted',
+      statusLabel: '待验收',
+    });
+    expect(String(value.text)).toContain('已交回');
+    expect(String(value.text)).toContain('成员交回正文：改好了');
+    expect(reply.result?.isError).toBe(false);
+  });
+
+  it('超过 maxMinutes 返回当前状态和最近一次动静', async () => {
+    const taskId = 't-wait-timeout';
+    const clk = clock();
+    const reply = await waitCall(
+      () =>
+        Promise.resolve(
+          boardState({
+            id: taskId,
+            title: '还在做',
+            status: 'claimed',
+            updatedAt: clk.now(), // 动静一直很新，只测超时
+          }),
+        ),
+      clk,
+      { taskId, maxMinutes: 20, quietMinutes: 30 },
+    );
+    const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+    expect(value).toMatchObject({
+      taskId,
+      returned: false,
+      status: 'claimed',
+      statusLabel: '进行中',
+      waitedMinutes: 20,
+    });
+    expect(typeof value.lastActivityAt).toBe('string');
+    expect(String(value.text)).toContain('还没交回');
+    expect(reply.result?.isError).toBe(false);
+  });
+
+  it('15 分钟没动静提前回来报可能卡住', async () => {
+    const taskId = 't-wait-quiet';
+    const clk = clock();
+    const start = clk.now();
+    const reply = await waitCall(
+      () =>
+        Promise.resolve(
+          boardState({
+            id: taskId,
+            title: '没了动静',
+            status: 'claimed',
+            updatedAt: start, // 查的时候时间在往前走，进展停在原地
+          }),
+        ),
+      clk,
+      { taskId }, // 默认 quietMinutes 15
+    );
+    const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+    expect(value).toMatchObject({
+      taskId,
+      returned: false,
+      status: 'claimed',
+      waitedMinutes: 15,
+    });
+    expect(String(value.text)).toContain('可能卡住');
+    expect(reply.result?.isError).toBe(false);
+  });
+
+  it('编号不存在直接报错，不空等', async () => {
+    const reply = await waitCall(
+      () => Promise.resolve(boardState(null)),
+      clock(),
+      { taskId: 't-missing', maxMinutes: 20 },
+    );
+    expect(reply.result?.isError).toBe(true);
+    expect(reply.result!.content[0]!.text).toContain('任务清单上没有 t-missing');
+  });
+
+  it('卡住也立刻回来，不报工具错', async () => {
+    const taskId = 't-wait-stuck';
+    const clk = clock();
+    const reply = await waitCall(
+      () =>
+        Promise.resolve(
+          boardState({
+            id: taskId,
+            title: '做不下去',
+            status: 'stuck',
+            stuckReason: '缺接口文档',
+            updatedAt: clk.now(),
+          }),
+        ),
+      clk,
+      { taskId },
+    );
+    const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+    expect(value).toMatchObject({ taskId, returned: false, status: 'stuck' });
+    expect(String(value.text)).toContain('卡住');
+    expect(String(value.text)).toContain('缺接口文档');
+    expect(reply.result?.isError).toBe(false);
+  });
+});

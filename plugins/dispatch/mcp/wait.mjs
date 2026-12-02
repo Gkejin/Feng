@@ -1,5 +1,6 @@
 /* global process, setTimeout */
-/** 等 dispatch_task 派出去的那件交回：按间隔查任务中心，交回就退出；脚本退出码就是通知。 */
+/** 等 dispatch_task 派出去的那件交回：按间隔查任务中心，交回就退出；脚本退出码就是通知。
+ *  判完成的逻辑（pollTask）MCP 的 task_wait 和命令行都走这一份，别各写一套。 */
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connectPipeBridge } from './server.mjs';
@@ -8,9 +9,45 @@ const DEFAULT_TIMEOUT_MIN = 90;
 const DEFAULT_EVERY_SEC = 20;
 const DONE_STATUSES = new Set(['accepted', 'completed', 'done', 'submitted']);
 const FAILED_STATUSES = new Set(['cancelled', 'failed', 'lost']);
+/** task_wait 等交回时看到这些状态就回来：待验收、已通过、卡住、待重新安排、失联、已作废。 */
+export const WAIT_STOP_STATUSES = Object.freeze([
+  'submitted',
+  'accepted',
+  'completed',
+  'done',
+  'stuck',
+  'replan',
+  'lost',
+  'cancelled',
+  'failed',
+]);
+
+/** 状态的中文名：回来报的时候用，别让模型自己猜。 */
+const STATUS_TEXT = Object.freeze({
+  open: '待接手',
+  claimed: '进行中',
+  submitted: '待验收',
+  accepted: '已通过',
+  stuck: '卡住',
+  replan: '待重新安排',
+  lost: '失联',
+  cancelled: '已作废',
+  failed: '派活失败',
+});
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function statusText(status) {
+  const label = STATUS_TEXT[status];
+  return label === undefined ? (status === '' ? '未知' : status) : label;
+}
+
+function clockText(at) {
+  const date = new Date(at);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 function positiveArg(argv, index, flag, fallback) {
@@ -79,6 +116,141 @@ export function taskFromReply(reply, taskId) {
   return { task: null, failure, center };
 }
 
+/** 编号在派活那边有没有着落：还排着队、正在派、已经记过失败都不算编不出来。 */
+function dispatchHas(taskId, reply) {
+  if (taskId === '') return false;
+  const states = isRecord(reply?.states) ? reply.states : {};
+  const dispatch = states['dispatch/state'];
+  const state = isRecord(dispatch?.state) ? dispatch.state : {};
+  const inList = (list) =>
+    (Array.isArray(list) ? list : []).some((item) => isRecord(item) && item.taskId === taskId);
+  return (
+    inList(state.dispatchFailures) ||
+    inList(state.dispatchRecords) ||
+    (Array.isArray(state.deferredTaskIds) && state.deferredTaskIds.includes(taskId))
+  );
+}
+
+/**
+ * 最近一次动静：进展（progress.at）、这件任务的最后一条事件、任务更新时间，取时间最晚那次。
+ * 事件和进展都是查到什么报什么，不自己记轮次，所以离线/管道断了也不丢。
+ */
+export function lastActivityOf(task, center, taskId) {
+  if (task === null) return null;
+  const candidates = [];
+  const progress = isRecord(task.progress) ? task.progress : null;
+  if (progress !== null && typeof progress.at === 'number') {
+    const who = typeof progress.by === 'string' && progress.by !== '' ? progress.by : '';
+    const body = typeof progress.text === 'string' ? progress.text : '';
+    candidates.push({ at: progress.at, text: body === '' ? '有进展' : `进展：${who === '' ? '' : who + '：'}${body}` });
+  }
+  const events = Array.isArray(center?.events) ? center.events : [];
+  for (const event of events) {
+    if (isRecord(event) && event.taskId === taskId && typeof event.at === 'number') {
+      candidates.push({
+        at: event.at,
+        text: typeof event.text === 'string' && event.text !== '' ? event.text : (event.kind ?? '有动静'),
+      });
+    }
+  }
+  if (typeof task.updatedAt === 'number') {
+    candidates.push({ at: task.updatedAt, text: '任务更新' });
+  }
+  let best = null;
+  for (const candidate of candidates) {
+    if (best === null || candidate.at > best.at) best = candidate;
+  }
+  return best;
+}
+
+/** 放回队里：做过的任务又回到待接手（open），才算交回来；刚发布还没人领的不算。 */
+export function returnedToQueue(task, center, taskId) {
+  if (task === null || task.status !== 'open') return false;
+  if (typeof task.lastMemberId === 'string' && task.lastMemberId !== '') return true;
+  const events = Array.isArray(center?.events) ? center.events : [];
+  return events.some(
+    (event) =>
+      isRecord(event) &&
+      event.taskId === taskId &&
+      (event.kind === 'requeued' || event.kind === 'reassigned'),
+  );
+}
+
+function snapshot(kind, taskId, last, status, waitedMs) {
+  return {
+    kind,
+    taskId,
+    status,
+    waitedMs,
+    task: last?.task ?? null,
+    failure: last?.failure ?? null,
+    center: last?.center ?? null,
+    activity: last?.activity ?? null,
+  };
+}
+
+/**
+ * 按间隔查一件活，查到有结果就回来：交回/失败/久无动静/超时/编号编不出来。
+ * 命令行和 MCP 的 task_wait 共用这一份；sendCommand 可注入（测试传假的），
+ * 风没开、管道断了都只当还没交回，下一拍重连再查，绝不报错退出。
+ * stopStatuses：看到这些状态就立刻回来（task_wait 用 WAIT_STOP_STATUSES，命令行只认交回/失败）。
+ * quietMs > 0 时，最近一次动静早于这么长时间就先回来报「可能卡住」；0 表示不查。
+ * missingIsError：编号在任务中心和派活那里都认不到时，直接回来报编号不存在。
+ */
+export async function pollTask({
+  taskId,
+  timeoutMs,
+  everyMs,
+  quietMs = 0,
+  stopStatuses = WAIT_STOP_STATUSES,
+  missingIsError = false,
+  sendCommand,
+  sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms)),
+  now = () => Date.now(),
+}) {
+  const startedAt = now();
+  const deadline = startedAt + timeoutMs;
+  let last = { task: null, failure: null, center: null, activity: null };
+  for (;;) {
+    let reply = null;
+    try {
+      reply = await sendCommand({
+        pluginId: 'task-board',
+        event: 'task-board/command',
+        payload: { op: 'state', taskId },
+      });
+    } catch {
+      // 风没开、还没起来或管道中途断了：不报错，下一拍重连再查。
+    }
+    if (reply !== null) {
+      const { task, failure, center } = taskFromReply(reply, taskId);
+      const activity = lastActivityOf(task, center, taskId);
+      last = { task, failure, center, activity };
+      if (task === null) {
+        if (failure !== null) {
+          return snapshot('failed', taskId, last, 'failed', now() - startedAt);
+        }
+        if (missingIsError && !dispatchHas(taskId, reply)) {
+          return snapshot('missing', taskId, last, '', now() - startedAt);
+        }
+      } else {
+        const status = String(task.status ?? '');
+        if (stopStatuses.includes(status)) {
+          return snapshot('settled', taskId, last, status, now() - startedAt);
+        }
+        if (status === 'open' && returnedToQueue(task, center, taskId)) {
+          return snapshot('settled', taskId, last, 'open', now() - startedAt);
+        }
+        if (quietMs > 0 && activity !== null && now() - activity.at >= quietMs) {
+          return snapshot('quiet', taskId, last, status, now() - startedAt);
+        }
+      }
+    }
+    if (now() >= deadline) return snapshot('timeout', taskId, last, last.task === null ? '' : String(last.task.status ?? ''), now() - startedAt);
+    await sleep(everyMs);
+  }
+}
+
 function resultText(taskId, task, failure, center, done) {
   if (task === null) {
     return `任务 ${taskId} 派活失败\n原因：${failure?.reason ?? '没报原因'}\n状态：failed\n`;
@@ -99,8 +271,65 @@ function resultText(taskId, task, failure, center, done) {
   return `${lines.join('\n')}\n`;
 }
 
+/** pollTask 的结果排版成给模型看的一段话：交回正文、超时、久无动静、编号不存在都在这。 */
+export function describeWait(result) {
+  const { kind, taskId, task, failure, center, status, waitedMs } = result;
+  if (kind === 'missing') {
+    return `任务清单上没有 ${taskId}：核对编号，或先用 task_list 看现在有哪些任务\n`;
+  }
+  if (kind === 'failed') return resultText(taskId, null, failure, center, false);
+  const title =
+    task !== null && typeof task.title === 'string' && task.title !== ''
+      ? task.title
+      : taskId;
+  const label = statusText(status);
+  const activityLine =
+    result.activity === null
+      ? '最近动静：没有记录'
+      : `最近动静：${clockText(result.activity.at)} ${result.activity.text}`;
+  if (kind === 'settled') {
+    const returned = ['accepted', 'completed', 'done', 'submitted'].includes(status);
+    if (returned) {
+      const body = task.review?.note ?? task.submission?.summary ?? task.review?.output ?? '已完成';
+      const lines = [`任务 ${taskId} 已交回`, `标题：${title}`, `结果：${body}`, `状态：${status}（${label}）`];
+      const events = Array.isArray(center?.events) ? center.events : [];
+      for (const event of events
+        .filter((item) => isRecord(item) && item.taskId === taskId)
+        .slice(-3)) {
+        if (typeof event.text === 'string' && event.text !== '') lines.push(`记录：${event.text}`);
+      }
+      return `${lines.join('\n')}\n`;
+    }
+    const reason =
+      task.stuckReason ?? task.cancelReason ?? task.failureReason ?? task.review?.note ?? '没交回结果';
+    return [
+      `任务 ${taskId} ${label}，不用再等`,
+      `标题：${title}`,
+      `原因：${reason}`,
+      `状态：${status}（${label}）`,
+      activityLine,
+    ].join('\n') + '\n';
+  }
+  const minutes = Math.round((waitedMs ?? 0) / 60_000);
+  if (kind === 'quiet') {
+    return [
+      `任务 ${taskId} 可能卡住：${minutes} 分钟没有动静`,
+      `状态：${status}（${label}）`,
+      `标题：${title}`,
+      activityLine,
+    ].join('\n') + '\n';
+  }
+  return [
+    `等了 ${minutes} 分钟还没交回`,
+    `状态：${status === '' ? '还没查到' : status + '（' + label + '）'}`,
+    `标题：${title}`,
+    activityLine,
+  ].join('\n') + '\n';
+}
+
 /**
- * 按间隔查一件派活的最终结果。sendCommand 可注入，便于用假管道或假回执测；
+ * 按间隔查一件派活的最终结果（命令行入口的判完成逻辑；task_wait 走 pollTask 更细的那份）。
+ * sendCommand 可注入，便于用假管道或假回执测；
  * 风没开、管道断了都只当还没交回，接着按间隔重试，绝不报错退出。
  */
 export async function waitForTask({
@@ -108,36 +337,29 @@ export async function waitForTask({
   timeoutMs,
   everyMs,
   sendCommand,
-  sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms)),
-  now = () => Date.now(),
+  sleep,
+  now,
 }) {
-  const deadline = now() + timeoutMs;
-  for (;;) {
-    try {
-      const reply = await sendCommand({
-        pluginId: 'task-board',
-        event: 'task-board/command',
-        payload: { op: 'state', taskId },
-      });
-      const { task, failure, center } = taskFromReply(reply, taskId);
-      if (task === null && failure !== null) {
-        return { code: 1, output: resultText(taskId, null, failure, center, false) };
-      }
-      if (task !== null) {
-        const status = String(task.status ?? '');
-        if (DONE_STATUSES.has(status)) {
-          return { code: 0, output: resultText(taskId, task, null, center, true) };
-        }
-        if (FAILED_STATUSES.has(status)) {
-          return { code: 1, output: resultText(taskId, task, null, center, false) };
-        }
-      }
-    } catch {
-      // 风没开、还没起来或管道中途断了：不报错，下一拍重连再查。
-    }
-    if (now() >= deadline) return { code: 2, output: '还没交回\n' };
-    await sleep(everyMs);
+  const result = await pollTask({
+    taskId,
+    timeoutMs,
+    everyMs,
+    stopStatuses: [...DONE_STATUSES, ...FAILED_STATUSES],
+    sendCommand,
+    ...(sleep === undefined ? {} : { sleep }),
+    ...(now === undefined ? {} : { now }),
+  });
+  if (result.kind === 'settled') {
+    const done = DONE_STATUSES.has(result.status);
+    return {
+      code: done ? 0 : 1,
+      output: resultText(taskId, result.task, null, result.center, done),
+    };
   }
+  if (result.kind === 'failed') {
+    return { code: 1, output: resultText(taskId, null, result.failure, result.center, false) };
+  }
+  return { code: 2, output: '还没交回\n' };
 }
 
 /** 命令行入口；返回的就是进程退出码：0 交回，1 失败，2 超时或参数错。 */
