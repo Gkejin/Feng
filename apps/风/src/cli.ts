@@ -1,9 +1,16 @@
 // 风的命令行入口：读设置、建工具与智能体、逐行输出事件，跑完把会话写回。
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
+import { createConnection, type Socket } from 'node:net';
+import { hostname, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { isContextOverflow } from '@earendil-works/pi-ai';
-import { cleanReportText, FENG_MODEL_ENV } from '@feng/contracts';
+import {
+  cleanReportText,
+  FENG_MODEL_ENV,
+  TASK_MCP_PROTOCOL,
+  taskMcpPipeName,
+} from '@feng/contracts';
 import { streamSimple } from '@earendil-works/pi-ai/compat';
 import { FENG_HOME, getSessionsDir } from './config.ts';
 import {
@@ -152,13 +159,25 @@ export interface CliDeps {
   home?: string;
   /** 启动时注入的模型环境变量；测试可显式传入，生产默认读 process.env。 */
   env?: ModelEnvironment;
-  /** 任务中心的桥（照 plugins/dispatch/mcp/direct.mjs 的 createDirectBridge 形状）；测试注入假桥，不给就按 FENG_DATA_DIR 直写任务库。 */
+  /** 任务中心的桥（照 plugins/dispatch/mcp/direct.mjs 的 createDirectBridge 形状）；测试注入假桥，不给就先连风的管道，连不上才直写任务库。 */
   taskBridge?: TaskBridge;
+  /** 换掉连任务中心管道的实现，测试里注入；不给就按 FENG_MCP_PIPE 或本机管道名连，连不上就是风没开。 */
+  connectTaskPipe?: (path: string) => Promise<TaskPipeLink>;
+  /** 换掉直写任务库的桥，测试里注入；不给就按 FENG_DATA_DIR 直写任务库。 */
+  openDirectTaskBridge?: (dataDir: string) => Promise<TaskBridge | undefined>;
 }
 
 /** 任务中心的桥：和 plugins/dispatch/mcp/direct.mjs 的 createDirectBridge 同形状，单测注入假桥。 */
 export interface TaskBridge {
   sendCommand(command: unknown): Promise<unknown>;
+  /** 自己开的那根管道跑完要关；注入的假桥没有这一步。 */
+  close?(): void;
+}
+
+/** 连上的一根任务中心管道：照 plugins/dispatch/mcp/server.mjs 的 connectPipeBridge 写的客户端。 */
+export interface TaskPipeLink {
+  sendCommand(command: unknown): Promise<unknown>;
+  close(): void;
 }
 
 function parseArgs(argv: string[]): CliArgs {
@@ -219,21 +238,131 @@ function centerResultOf(reply: unknown): { ok: boolean; error: string } {
   };
 }
 
+/** 等风回一条任务中心命令的上限：风开着时管道就在本机，超时说明风没理，当连不上处理。 */
+const TASK_PIPE_TIMEOUT_MS = 30_000;
+
+/** 本机的任务中心管道名：给了 FENG_MCP_PIPE 就用它，没给按主机和用户算，和外壳起的管道同名。 */
+function taskPipePath(): string {
+  const override = process.env.FENG_MCP_PIPE;
+  if (typeof override === 'string' && override !== '') return override;
+  return taskMcpPipeName(`${hostname()}\\${userInfo().username}`);
+}
+
 /**
- * 任务中心的直写桥：和派活插件（plugins/dispatch/mcp/server.mjs）用的是同一份 direct.mjs，写的是同一个任务库。
- * 数据文件夹取 FENG_DATA_DIR；没给就不挂任务中心，打一行提示照常干活。
+ * 连任务中心管道：和 plugins/dispatch/mcp/server.mjs 的 connectPipeBridge 同一套协议
+ * （TASK_MCP_PROTOCOL、一行一个 JSON、回包按 id 配）。风没开就连不上，直接抛，由调用方退回直写。
+ */
+async function connectTaskPipeLink(path: string): Promise<TaskPipeLink> {
+  const socket: Socket = createConnection(path);
+  await new Promise<void>((resolveReady, rejectReady) => {
+    socket.once('connect', () => resolveReady());
+    socket.once('error', (error) => rejectReady(error));
+  });
+  socket.setEncoding('utf8');
+  let sequence = 0;
+  let buffer = '';
+  const pending = new Map<
+    string,
+    {
+      resolve: (value: unknown) => void;
+      reject: (error: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
+  /** 管道一断，等着的几条命令当场报错，不留着干等超时。 */
+  const rejectAll = (error: Error) => {
+    for (const waiter of pending.values()) {
+      clearTimeout(waiter.timer);
+      waiter.reject(error);
+    }
+    pending.clear();
+  };
+  socket.on('data', (chunk: string) => {
+    buffer += chunk;
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+    for (const line of lines) {
+      if (line.trim() === '') continue;
+      let message: unknown;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (!isRecord(message) || message.protocol !== TASK_MCP_PROTOCOL) continue;
+      const id = typeof message.id === 'string' ? message.id : '';
+      const waiter = pending.get(id);
+      if (waiter === undefined) continue;
+      pending.delete(id);
+      clearTimeout(waiter.timer);
+      if (message.ok === true) waiter.resolve(message.result);
+      else
+        waiter.reject(
+          new Error(
+            typeof message.error === 'string' && message.error !== ''
+              ? message.error
+              : '任务中心命令失败',
+          ),
+        );
+    }
+  });
+  socket.on('error', () => undefined);
+  socket.on('close', () => rejectAll(new Error('风关了，管道断了')));
+  async function send(command: unknown) {
+    const requestId = `pipe-${(sequence += 1)}`;
+    return await new Promise<unknown>((resolveCommand, rejectCommand) => {
+      const timer = setTimeout(() => {
+        pending.delete(requestId);
+        rejectCommand(
+          new Error(`风没回这条任务中心命令（等了 ${Math.round(TASK_PIPE_TIMEOUT_MS / 1000)} 秒）`),
+        );
+      }, TASK_PIPE_TIMEOUT_MS);
+      pending.set(requestId, { resolve: resolveCommand, reject: rejectCommand, timer });
+      socket.write(`${JSON.stringify({ protocol: TASK_MCP_PROTOCOL, id: requestId, command })}\n`);
+    });
+  }
+  return {
+    sendCommand: (command: unknown) =>
+      send({ ...(isRecord(command) ? command : {}), type: 'plugin:event' }),
+    close: () => {
+      rejectAll(new Error('任务中心管道已关闭'));
+      socket.end();
+    },
+  };
+}
+
+/** 直写任务库的桥：照 plugins/dispatch/mcp/direct.mjs 的 createDirectBridge，写的是同一个任务库。 */
+async function openDirectTaskBridge(dataDir: string): Promise<TaskBridge | undefined> {
+  const { createDirectBridge } = await import('../../../plugins/dispatch/mcp/direct.mjs');
+  return createDirectBridge({ dataDir });
+}
+
+/**
+ * 任务中心的桥：风开着就先连它暴露的管道，同一条 task-board/command 经管道发给风的内存任务中心
+ * （直写会被风下一次保存盖掉，直写只在风没开时成立）；连不上管道（风没开）才直写任务库。
+ * 数据文件夹取 FENG_DATA_DIR；没给管道又没数据文件夹就不挂任务中心，打一行提示照常干活。
  */
 async function openTaskBridge(
   dataDir: string | undefined,
   log: (line: string) => void,
+  deps: Pick<CliDeps, 'connectTaskPipe' | 'openDirectTaskBridge'>,
 ): Promise<TaskBridge | undefined> {
+  // 先试管道：连得上就经管道发，这条判断就是「风开没开」。
+  try {
+    const pipe = await (deps.connectTaskPipe ?? connectTaskPipeLink)(taskPipePath());
+    return {
+      sendCommand: (command: unknown) => pipe.sendCommand(command),
+      close: () => pipe.close(),
+    };
+  } catch {
+    // 连不上就是风没开：退回直写任务库。
+  }
   const dir = (dataDir ?? '').trim();
   if (dir === '') {
     log('没有 FENG_DATA_DIR：这次不挂任务中心，照常干活');
     return undefined;
   }
-  const { createDirectBridge } = await import('../../../plugins/dispatch/mcp/direct.mjs');
-  return createDirectBridge({ dataDir: dir });
+  return await (deps.openDirectTaskBridge ?? openDirectTaskBridge)(dir);
 }
 
 /** 最后一条助手回复的正文；还没说过话就是空。 */
@@ -535,9 +664,15 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   const taskId = args.taskId;
   const taskWho = args.who ?? '风';
   let taskBridge = deps.taskBridge;
+  /** 这座桥是这次自己开的（连管道或直写），跑完要关；调用方交来的桥不关。 */
+  let ownTaskBridge = false;
   if (taskId !== undefined && taskBridge === undefined) {
     try {
-      taskBridge = await openTaskBridge(env.FENG_DATA_DIR, log);
+      taskBridge = await openTaskBridge(env.FENG_DATA_DIR, log, {
+        connectTaskPipe: deps.connectTaskPipe ?? connectTaskPipeLink,
+        openDirectTaskBridge: deps.openDirectTaskBridge ?? openDirectTaskBridge,
+      });
+      ownTaskBridge = true;
     } catch (error) {
       log(
         JSON.stringify({
@@ -561,7 +696,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     input: Record<string, unknown>,
   ): Promise<{ ok: boolean; error: string }> => {
     if (taskBridge === undefined || taskId === undefined) return { ok: true, error: '' };
-    const reply = await taskBridge.sendCommand({
+    const command = {
       pluginId: 'task-board',
       event: 'task-board/command',
       payload: {
@@ -572,7 +707,24 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
         // 每条命令一个编号：同一件事重发时任务中心认得出是同一件，不会记两遍。
         requestId: randomUUID(),
       },
-    });
+    };
+    let reply: unknown;
+    try {
+      reply = await taskBridge.sendCommand(command);
+    } catch (error) {
+      // 风应用版本旧、不认这条命令时回的就是这一句：这一条和后面都不走任务中心，照常干活，不退。
+      const message = error instanceof Error ? error.message : String(error);
+      if (message.includes('不是允许的任务中心命令')) {
+        log('风应用版本旧，这次不挂任务中心');
+        if (ownTaskBridge) {
+          ownTaskBridge = false;
+          taskBridge?.close?.();
+        }
+        taskBridge = undefined;
+        return { ok: true, error: '' };
+      }
+      throw error;
+    }
     const result = centerResultOf(reply);
     log(JSON.stringify({ type: 'task_board', action, ok: result.ok, error: result.error }));
     return result;
@@ -1240,6 +1392,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     // 兜底对齐；正常路径每条消息已经落盘了。
     sessionWriter.sync(agent.state.messages);
     await mcp.close();
+    // 自己开的那根管道用完就关，别留着连接把进程挂住。
+    if (ownTaskBridge) taskBridge?.close?.();
   }
 
   return failed ? 1 : 0;

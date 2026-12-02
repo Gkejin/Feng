@@ -1,5 +1,6 @@
 // 用假流函数验证催促重试与看门狗，不真的调接口。
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -10,8 +11,8 @@ import {
   type AssistantMessageEventStream,
   type Message as MessageParam,
 } from '@earendil-works/pi-ai';
-import { FENG_MODEL_ENV } from '@feng/contracts';
-import { runCli, type Settings } from './cli.ts';
+import { FENG_MODEL_ENV, TASK_MCP_PROTOCOL, taskMcpPipeName } from '@feng/contracts';
+import { runCli, type Settings, type TaskPipeLink } from './cli.ts';
 import type { AgentEvent, StreamFn } from '@feng/agent-core';
 
 /** runCli 与智能体写回日志行里的事件，测试按 type 过滤、读 reason。 */
@@ -1278,7 +1279,30 @@ interface TaskCommand {
   };
 }
 
-/** 假的任务中心桥：记下每条命令，回一份和直写桥同形状的回执（整个桥都成功或都失败）。 */
+/** 任务中心回执：和在线 task-board、直写桥同一形状（整个桥都成功或都失败）。 */
+function taskReply(
+  sent: TaskCommand,
+  reply: { ok: boolean; error: string } = { ok: true, error: '' },
+): unknown {
+  return {
+    states: {
+      'task-board/state': {
+        state: {
+          center: {
+            lastResult: {
+              requestId: sent.payload.requestId,
+              action: sent.payload.action,
+              ok: reply.ok,
+              error: reply.error,
+            },
+          },
+        },
+      },
+    },
+  };
+}
+
+/** 假的任务中心桥：记下每条命令，回一份和直写桥同形状的回执。 */
 function fakeTaskBridge(reply: { ok: boolean; error: string } = { ok: true, error: '' }): {
   calls: TaskCommand[];
   sendCommand: (command: unknown) => Promise<unknown>;
@@ -1289,22 +1313,88 @@ function fakeTaskBridge(reply: { ok: boolean; error: string } = { ok: true, erro
     sendCommand(command: unknown): Promise<unknown> {
       const sent = command as TaskCommand;
       calls.push(sent);
-      return Promise.resolve({
-        states: {
-          'task-board/state': {
-            state: {
-              center: {
-                lastResult: {
-                  requestId: sent.payload.requestId,
-                  action: sent.payload.action,
-                  ok: reply.ok,
-                  error: reply.error,
-                },
-              },
-            },
-          },
-        },
-      });
+      return Promise.resolve(taskReply(sent, reply));
+    },
+  };
+}
+
+/** 假的任务中心管道：linked 为假就是风没开（连不上），为真就回一根记下命令的管道。 */
+function fakeTaskPipe(
+  options: { linked?: boolean; reject?: (command: TaskCommand) => Error } = {},
+): {
+  connectTaskPipe: (path: string) => Promise<TaskPipeLink>;
+  sent: TaskCommand[];
+  paths: string[];
+  closedCount: () => number;
+} {
+  const sent: TaskCommand[] = [];
+  const paths: string[] = [];
+  let closed = 0;
+  const connectTaskPipe = (path: string): Promise<TaskPipeLink> => {
+    paths.push(path);
+    if (options.linked === false) return Promise.reject(new Error('连不上风的任务中心管道'));
+    return Promise.resolve({
+      sendCommand(command: unknown): Promise<unknown> {
+        const sentCommand = command as TaskCommand;
+        sent.push(sentCommand);
+        const failure = options.reject?.(sentCommand);
+        if (failure !== undefined) return Promise.reject(failure);
+        return Promise.resolve(taskReply(sentCommand));
+      },
+      close(): void {
+        closed += 1;
+      },
+    });
+  };
+  return { connectTaskPipe, sent, paths, closedCount: () => closed };
+}
+
+/** 这根测试管道的名字编号：一个文件里起过几根，免得重名。 */
+let pipeSequence = 0;
+
+/** 起一根真的说任务中心协议的命名管道服务端，验真的连管道那一段。 */
+async function startTaskPipeServer(): Promise<{
+  path: string;
+  received: TaskCommand[];
+  close: () => Promise<void>;
+}> {
+  const received: TaskCommand[] = [];
+  const sockets = new Set<Socket>();
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+    socket.setEncoding('utf8');
+    let buffer = '';
+    socket.on('data', (chunk: string) => {
+      buffer += chunk;
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (line.trim() === '') continue;
+        const message = JSON.parse(line) as { id: string; command: TaskCommand };
+        received.push(message.command);
+        socket.write(
+          `${JSON.stringify({ protocol: TASK_MCP_PROTOCOL, id: message.id, ok: true, result: taskReply(message.command) })}\n`,
+        );
+      }
+    });
+    socket.on('error', () => undefined);
+  });
+  const path = taskMcpPipeName(`cli-test-${process.pid}-${(pipeSequence += 1)}`);
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(path, () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+  return {
+    path,
+    received,
+    close: async () => {
+      for (const socket of sockets) socket.destroy();
+      sockets.clear();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
 }
@@ -1319,6 +1409,8 @@ describe('命令行挂任务中心', () => {
     options: {
       streamFn: StreamFn;
       taskBridge?: ReturnType<typeof fakeTaskBridge>;
+      connectTaskPipe?: (path: string) => Promise<TaskPipeLink>;
+      openDirectTaskBridge?: (dataDir: string) => Promise<ReturnType<typeof fakeTaskBridge>>;
       env?: Record<string, string>;
       log?: (line: string) => void;
     },
@@ -1331,6 +1423,12 @@ describe('命令行挂任务中心', () => {
         sessionsDir: tempSessionsDir(),
         log: options.log ?? (() => undefined),
         ...(options.taskBridge === undefined ? {} : { taskBridge: options.taskBridge }),
+        ...(options.connectTaskPipe === undefined
+          ? {}
+          : { connectTaskPipe: options.connectTaskPipe }),
+        ...(options.openDirectTaskBridge === undefined
+          ? {}
+          : { openDirectTaskBridge: options.openDirectTaskBridge }),
         ...(options.env === undefined ? {} : { env: options.env }),
       },
     );
@@ -1437,13 +1535,116 @@ describe('命令行挂任务中心', () => {
   it('没设 FENG_DATA_DIR 只打一行提示，照常干活', async () => {
     const lines: string[] = [];
     const streamFn = vi.fn<StreamFn>(() => streamOf(message()));
+    const pipe = fakeTaskPipe({ linked: false });
     const code = await runWithTask(
       { taskId: 't12' },
-      { streamFn, env: {}, log: (line) => lines.push(line) },
+      {
+        streamFn,
+        env: {},
+        connectTaskPipe: pipe.connectTaskPipe,
+        log: (line) => lines.push(line),
+      },
     );
 
     expect(code).toBe(0);
     expect(streamFn).toHaveBeenCalled();
     expect(lines.join('\n')).toContain('FENG_DATA_DIR');
+  });
+
+  it('风开着连得上管道就走管道，不直写任务库', async () => {
+    const pipe = fakeTaskPipe({ linked: true });
+    const direct = fakeTaskBridge();
+    let directOpened = false;
+    const code = await runWithTask(
+      { taskId: 't12', who: '小风' },
+      {
+        streamFn: () => streamOf(replyOf('状态：做完，改好了')),
+        env: { FENG_DATA_DIR: 'D:/假数据' },
+        connectTaskPipe: pipe.connectTaskPipe,
+        openDirectTaskBridge: () => {
+          directOpened = true;
+          return Promise.resolve(direct);
+        },
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(pipe.sent.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
+    expect(pipe.sent[0]?.pluginId).toBe('task-board');
+    expect(pipe.sent[0]?.event).toBe('task-board/command');
+    expect(pipe.sent[0]?.payload.input).toMatchObject({ taskId: 't12', who: '小风' });
+    // 风开着就不碰任务库，也不留一根没关的管道。
+    expect(directOpened).toBe(false);
+    expect(direct.calls).toEqual([]);
+    expect(pipe.closedCount()).toBe(1);
+  });
+
+  it('风没开连不上管道才直写任务库', async () => {
+    const pipe = fakeTaskPipe({ linked: false });
+    const direct = fakeTaskBridge();
+    const dirs: string[] = [];
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () => streamOf(replyOf('状态：没做完，卡在缺权限')),
+        env: { FENG_DATA_DIR: 'D:/假数据' },
+        connectTaskPipe: pipe.connectTaskPipe,
+        openDirectTaskBridge: (dataDir) => {
+          dirs.push(dataDir);
+          return Promise.resolve(direct);
+        },
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(pipe.sent).toEqual([]);
+    expect(dirs).toEqual(['D:/假数据']);
+    expect(direct.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
+  });
+
+  it('风应用版本旧回「不是允许的任务中心命令」时打一行提示，照常干活不退', async () => {
+    const pipe = fakeTaskPipe({
+      linked: true,
+      reject: () => new Error('不是允许的任务中心命令'),
+    });
+    const lines: string[] = [];
+    const streamFn = vi.fn<StreamFn>(() => streamOf(replyOf('状态：做完，改好了')));
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn,
+        env: { FENG_DATA_DIR: 'D:/假数据' },
+        connectTaskPipe: pipe.connectTaskPipe,
+        log: (line) => lines.push(line),
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(streamFn).toHaveBeenCalled();
+    expect(lines.join('\n')).toContain('风应用版本旧，这次不挂任务中心');
+    // 报错的这条之后不再往风里发，也不把失败当收尾报出来。
+    expect(pipe.sent.map((call) => call.payload.action)).toEqual(['startBySelf']);
+    expect(lines.join('\n')).not.toContain('"ok":false');
+    expect(pipe.closedCount()).toBe(1);
+  });
+
+  // 任务中心管道是 Windows 命名管道，别的系统上没有这根东西。
+  it.skipIf(process.platform !== 'win32')('真的连上管道时按协议收发，命令经管道走', async () => {
+    const server = await startTaskPipeServer();
+    const previous = process.env.FENG_MCP_PIPE;
+    process.env.FENG_MCP_PIPE = server.path;
+    try {
+      const code = await runWithTask(
+        { taskId: 't12' },
+        { streamFn: () => streamOf(replyOf('状态：做完，改好了')) },
+      );
+
+      expect(code).toBe(0);
+      expect(server.received.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
+    } finally {
+      if (previous === undefined) delete process.env.FENG_MCP_PIPE;
+      else process.env.FENG_MCP_PIPE = previous;
+      await server.close();
+    }
   });
 });
