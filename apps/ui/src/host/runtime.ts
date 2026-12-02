@@ -28,6 +28,7 @@ export interface HostBridge {
   taskBoardCommand(payload: Record<string, unknown>): Promise<unknown>;
   uiFrameCommand(payload: Record<string, unknown>): Promise<unknown>;
   canvasCommand(payload: Record<string, unknown>): Promise<unknown>;
+  knowledgeCommand(payload: Record<string, unknown>): Promise<unknown>;
   onPluginEvent(callback: (event: Dict) => void): () => void;
   onHostConnectionChange(callback: (connected: boolean) => void): () => void;
   onHostPluginsChange(callback: (plugins: unknown) => void): () => void;
@@ -142,6 +143,7 @@ const BACKEND_CHANNELS: Readonly<
     | 'taskBoardCommand'
     | 'uiFrameCommand'
     | 'canvasCommand'
+    | 'knowledgeCommand'
   >
 > = {
   groups: 'groupsCommand',
@@ -153,6 +155,7 @@ const BACKEND_CHANNELS: Readonly<
   'task-board': 'taskBoardCommand',
   'ui-frame': 'uiFrameCommand',
   canvas: 'canvasCommand',
+  knowledge: 'knowledgeCommand',
 };
 
 /** 没有插件给某一栏起名时用的名字。 */
