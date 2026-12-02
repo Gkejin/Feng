@@ -1,0 +1,35 @@
+{
+  "name": "@feng/plugin-canvas",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "server/index.mjs",
+  "fengApp": {
+    "id": "canvas",
+    "title": "画布",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [
+      "service"
+    ],
+    "requires": [
+      "settings:service",
+      "butler:secret",
+      "model-services:service",
+      "gemini-bridge:service"
+    ],
+    "slots": [],
+    "permissions": [
+      "host:canvasFolder",
+      "host:canvasImport",
+      "host:canvasExportFolder"
+    ],
+    "dispatchCommands": [
+      "canvasEdit"
+    ]
+  },
+  "dependencies": {
+    "@xyflow/react": "12.9.3"
+  }
+}
