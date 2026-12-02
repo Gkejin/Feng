@@ -260,11 +260,21 @@ const TASK_PIPE_TIMEOUT_MS = 30_000;
 /** 收到关停信号后等任务中心回话的上限：发完就退，桥卡住也最多等这么久。 */
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 3_000;
 
-/** 被关掉时放回队里写的原因：下一个领到的人从任务卡里看得到这一轮是被关掉才断的。 */
-const SHUTDOWN_REQUEUE_REASON = '命令行被关掉，放回队里';
+/** 被关掉时放回队里写的原因：按信号写，下一个领到的人从任务卡里看得到这一轮是被关掉才断的。 */
+const SHUTDOWN_REQUEUE_REASONS: Readonly<Record<string, string>> = {
+  SIGINT: '命令行被关掉，放回队里',
+  SIGTERM: '命令行被关掉，放回队里',
+  SIGHUP: '终端窗口被关',
+  SIGBREAK: '被 Ctrl+Break 中断',
+};
 
-/** 关停信号对应的退出码：和系统惯例一致，Ctrl+C 是 130，SIGTERM 是 143。 */
-const SHUTDOWN_SIGNAL_CODES: Readonly<Record<string, number>> = { SIGINT: 130, SIGTERM: 143 };
+/** 关停信号对应的退出码：和系统惯例一致，Ctrl+C 是 130，SIGTERM 是 143，SIGHUP 是 129，SIGBREAK 是 149。 */
+const SHUTDOWN_SIGNAL_CODES: Readonly<Record<string, number>> = {
+  SIGINT: 130,
+  SIGTERM: 143,
+  SIGHUP: 129,
+  SIGBREAK: 149,
+};
 
 /** 本机的任务中心管道名：给了 FENG_MCP_PIPE 就用它，没给按主机和用户算，和外壳起的管道同名。 */
 function taskPipePath(): string {
@@ -781,7 +791,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   /** 关停只处理一次：连按两下 Ctrl+C 不重复发命令。 */
   let shuttingDown = false;
   /**
-   * 被关掉时（Ctrl+C、SIGTERM、父进程发的关停）：这一轮还挂在「在做」上就先经任务中心放回队里，
+   * 被关掉时（Ctrl+C、SIGTERM、终端窗口关掉、Ctrl+Break）：这一轮还挂在「在做」上就先经任务中心放回队里，
    * 发完或等够时间就退。已经交回、正在交回的不动，免得把交上去的又放回去。
    */
   const onShutdown = async (signal: string): Promise<void> => {
@@ -792,7 +802,9 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       let timedOut = false;
       try {
         await Promise.race([
-          sendTaskCommand('requeue', 'dispatcher', { reason: SHUTDOWN_REQUEUE_REASON }),
+          sendTaskCommand('requeue', 'dispatcher', {
+            reason: SHUTDOWN_REQUEUE_REASONS[signal] ?? SHUTDOWN_REQUEUE_REASONS.SIGINT,
+          }),
           new Promise<void>((resolve) => {
             timer = setTimeout(() => {
               timedOut = true;
@@ -823,7 +835,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   // 带 --task-id 才接住关停信号：没挂任务中心就按系统默认的退法，不必多绕一层。
   const shutdownHandlers: { signal: string; handler: () => void }[] = [];
   if (taskId !== undefined) {
-    for (const signal of ['SIGINT', 'SIGTERM']) {
+    for (const signal of Object.keys(SHUTDOWN_SIGNAL_CODES)) {
       const handler = () => void onShutdown(signal);
       signalSource.on(signal, handler);
       shutdownHandlers.push({ signal, handler });

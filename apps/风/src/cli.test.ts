@@ -1321,7 +1321,7 @@ function fakeTaskBridge(reply: { ok: boolean; error: string } = { ok: true, erro
 /** 假的 process：记下注册的关停监听，测试里 emit 一下就当系统发了信号。 */
 function fakeSignalSource(): {
   source: SignalSource;
-  emit: (signal: 'SIGINT' | 'SIGTERM') => void;
+  emit: (signal: 'SIGINT' | 'SIGTERM' | 'SIGHUP' | 'SIGBREAK') => void;
   listenerCount: (signal: string) => number;
 } {
   const registered = new Map<string, Set<() => void>>();
@@ -1804,6 +1804,70 @@ describe('命令行挂任务中心', () => {
     await running;
     expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
     expect(signals.listenerCount('SIGTERM')).toBe(0);
+  });
+
+  it('收到 SIGHUP（终端窗口被关）时把还在做上的任务放回队里，退出码 129', async () => {
+    const bridge = fakeTaskBridge();
+    const signals = fakeSignalSource();
+    const exitCodes: number[] = [];
+    const gated = gatedStream();
+    const running = runWithTask(
+      { taskId: 't12', who: '小风' },
+      {
+        streamFn: gated.streamFn,
+        taskBridge: bridge,
+        signalSource: signals.source,
+        exit: (code) => exitCodes.push(code),
+      },
+    );
+    await waitFor(() => bridge.calls.length === 1);
+    signals.emit('SIGHUP');
+    await waitFor(() => exitCodes.length === 1);
+
+    expect(exitCodes).toEqual([129]);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
+    expect(bridge.calls[1]?.payload.actor).toEqual({ role: 'dispatcher', memberId: '小风' });
+    expect(bridge.calls[1]?.payload.input).toMatchObject({
+      taskId: 't12',
+      reason: '终端窗口被关',
+    });
+
+    gated.release(replyOf('状态：没做完'));
+    await running;
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
+    expect(signals.listenerCount('SIGHUP')).toBe(0);
+  });
+
+  it('收到 SIGBREAK（Ctrl+Break）时把还在做上的任务放回队里，退出码 149', async () => {
+    const bridge = fakeTaskBridge();
+    const signals = fakeSignalSource();
+    const exitCodes: number[] = [];
+    const gated = gatedStream();
+    const running = runWithTask(
+      { taskId: 't12', who: '小风' },
+      {
+        streamFn: gated.streamFn,
+        taskBridge: bridge,
+        signalSource: signals.source,
+        exit: (code) => exitCodes.push(code),
+      },
+    );
+    await waitFor(() => bridge.calls.length === 1);
+    signals.emit('SIGBREAK');
+    await waitFor(() => exitCodes.length === 1);
+
+    expect(exitCodes).toEqual([149]);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
+    expect(bridge.calls[1]?.payload.actor).toEqual({ role: 'dispatcher', memberId: '小风' });
+    expect(bridge.calls[1]?.payload.input).toMatchObject({
+      taskId: 't12',
+      reason: '被 Ctrl+Break 中断',
+    });
+
+    gated.release(replyOf('状态：没做完'));
+    await running;
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
+    expect(signals.listenerCount('SIGBREAK')).toBe(0);
   });
 
   it('已经交回（待验收）后再收到信号，不再放回队里', async () => {
