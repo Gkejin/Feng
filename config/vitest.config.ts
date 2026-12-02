@@ -39,6 +39,8 @@ export default defineConfig({
       'apps/**/*.test.ts',
       'packages/**/*.test.ts',
       'plugins/**/*.test.ts',
+      // MCP 那几个桥是 .mjs（生产直接跑源码），单测也照原样写 .test.mjs。
+      'plugins/**/*.test.mjs',
       'tests/unit/**/*.test.ts',
     ],
     // 全局收尾：跑完对比 %TEMP% 下 pa- 目录，多出来的判失败（tests/unit/global-setup.ts）。

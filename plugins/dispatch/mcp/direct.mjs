@@ -1,6 +1,9 @@
+/* global process, setTimeout, clearTimeout */
 /**
  * 风没开时的任务中心直写：连不上风的管道时，直接把改动写进任务库（数据文件夹「设置/settings.db」），
  * 不再记进待写文件。和 offline 桥同形状：sendCommand(command)。
+ * 写操作前先探一次任务中心管道（最多等 1 秒）：后台在跑时它内存里那份才是准的，直写会把它盖掉、丢改动，
+ * 所以连得上就不写，回一句「风后台在跑，改任务中心走管道」让调用方走管道；只读（查看）照旧放行。
  * 内部每次：@feng/store 的 openStore 打开设置库 → createTaskCenterStore（带已应用台账）
  * → center-service.mjs 的 createCenterService 跑同一套状态机
  * → 先 sweep 把到期没续租的标无响应（风没开这段时间没人扫，和在线那个定时器同一个函数）
@@ -9,7 +12,10 @@
  */
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { createConnection } from 'node:net';
+import { hostname, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
+import * as contracts from '@feng/contracts';
 import { createTaskCenterStore, openStore } from '@feng/store';
 import { createCenterService, RECENT_EVENT_LIMIT } from '../../task-board/center-service.mjs';
 
@@ -19,9 +25,59 @@ const require = createRequire(import.meta.url);
  * 测试里 vitest 别名的只是模块图，createRequire 仍按 node 解析到同一处，迁移目录两边都是 dist/migrations。
  */
 const STORE_MIGRATIONS_DIR = join(dirname(require.resolve('@feng/store')), 'migrations');
+/** 后台在跑时直写会盖掉后台那份：明确回这一句，调用方照它走管道。 */
+const BACKEND_RUNNING_MESSAGE = '风后台在跑，改任务中心走管道';
+/** 探管道最多等多久：后台在跑一 connect 就通，连不上就是没开，不在这上面耗时间。 */
+const PIPE_PROBE_TIMEOUT_MS = 1000;
+/** 只读动作不改库：后台在跑也照旧直读，不必等管道。 */
+const READ_ONLY_ACTIONS = new Set(['state', 'current']);
+
 /** 和 offline 桥同一句：不是任务中心能直写的命令，别的人看不到这句。 */
 const NOT_TASK_BOARD_MESSAGE =
   '风没开：这件只有风开着才能做（任务中心的查看和发布、改、作废、验收、退回、换人、关闭自动派给成员、打开自动派给成员风关着也能记）';
+
+/**
+ * 客户端会连的那条管道：顺序和 server.mjs 的 defaultTaskMcpPipePath 一样（FENG_MCP_PIPE 最优先，
+ * 其次照数据文件夹里基座写下的实际管道，都没有才按数据文件夹算），地址文件复用 contracts 里那份读法。
+ * 构建产物落后于源码时没有这些助手，退回按主机和用户算的老名字。
+ */
+async function taskPipePath(dataDir) {
+  const override = process.env['FENG_MCP_PIPE'];
+  const identity = `${hostname()}\\${userInfo().username}`;
+  const root = typeof dataDir === 'string' ? dataDir.trim() : '';
+  const dataRoot = root === '' ? undefined : root;
+  if (typeof contracts.clientTaskMcpPipePath === 'function') {
+    return await contracts.clientTaskMcpPipePath(override, identity, dataRoot);
+  }
+  if (typeof contracts.resolveTaskMcpPipePath === 'function') {
+    return contracts.resolveTaskMcpPipePath(override, identity, dataRoot);
+  }
+  return contracts.taskMcpPipeName(identity);
+}
+
+/** 连一下管道就知道后台在不在：连得上说明有后台在听，连不上或 1 秒内没通都算没开。 */
+function pipeReachable(pipePath) {
+  return new Promise((resolve) => {
+    const socket = createConnection(pipePath);
+    let settled = false;
+    let timer = null;
+    const finish = (reachable) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(reachable);
+    };
+    timer = setTimeout(() => finish(false), PIPE_PROBE_TIMEOUT_MS);
+    socket.once('connect', () => {
+      finish(true);
+      socket.destroy();
+    });
+    socket.once('error', () => {
+      finish(false);
+      socket.destroy();
+    });
+  });
+}
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -59,6 +115,11 @@ export function createDirectBridge({ dataDir }) {
       }
       const action = op === 'state' ? 'state' : String(payload['action'] ?? '');
       const requestId = String(payload['requestId'] ?? '');
+      // 后台在跑（2026-12 起能脱离窗口常驻）时后台内存里那份才是准的：直写会把它盖掉、丢改动。
+      // 写操作先探一次管道，连得上就不写；只读照旧。
+      if (!READ_ONLY_ACTIONS.has(action) && (await pipeReachable(await taskPipePath(dataDir)))) {
+        throw new Error(BACKEND_RUNNING_MESSAGE);
+      }
       // 库不在就直写不了：先查再开，openStore 会自己建库，不能拿一个空库当成功。
       if (!existsSync(dbFile)) {
         throw new Error('任务中心存档不存在：' + dbFile);
