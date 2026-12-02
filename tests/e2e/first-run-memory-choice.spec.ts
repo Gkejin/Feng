@@ -139,19 +139,19 @@ test('选自己已有的记忆文件夹：小卡能收起，取消不报错，�
       await stubFolderPicker(electronApp, own);
       await choice.getByTestId('memory-home-pick').click();
       await expect(choice).toBeHidden();
-      // 小卡出现时空白记忆已经建好、设置也指向「我的」；再点「换用已有文件夹」只把小卡收起，
-      // 设置仍指「我的」（connectMemoryHome 只填还空着的项）——这是当前界面行为，已写进交回。
+      // 小卡出现时空白记忆已经建好、设置也指向「我的」；再点「换用已有文件夹」选了别处，
+      // 这两项就换成新选的文件夹（自动建的那份不算用户自己设的），「我的」里的空白模板留着不动。
       await expect
         .poll(async () =>
           same(
             (await page.evaluate(() => window.fengApp.getSettings())).values['memory.rulesPath'],
-            mine,
+            own,
           ),
         )
         .toBe(true);
       const values = (await page.evaluate(() => window.fengApp.getSettings())).values;
-      expect(same(values['memory.rulesPath'], mine)).toBe(true);
-      expect(same(values['knowledge.directory'], mine)).toBe(true);
+      expect(same(values['memory.rulesPath'], own)).toBe(true);
+      expect(same(values['knowledge.directory'], own)).toBe(true);
       expect(values['memory.loadRules']).not.toBe(true);
       expect(existsSync(join(mine, '通用记忆.md'))).toBe(true);
     } finally {

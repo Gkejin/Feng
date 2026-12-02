@@ -214,6 +214,22 @@ export function memoryHomeSettings(
   return patch;
 }
 
+/**
+ * 「换用已有文件夹」：这两项正指着自动建的那份（autoCreated，自动建时记下的目录）时改成新选的目录。
+ * 只认值完全等于那份目录的项：用户手动改过的不覆盖。
+ */
+export function memoryHomeSwitchSettings(
+  values: Readonly<Record<string, unknown>>,
+  autoCreated: string | null,
+  dir: string,
+): Record<string, unknown> {
+  const patch: Record<string, unknown> = {};
+  if (autoCreated === null) return patch;
+  if (values['memory.rulesPath'] === autoCreated) patch['memory.rulesPath'] = dir;
+  if (values['knowledge.directory'] === autoCreated) patch['knowledge.directory'] = dir;
+  return patch;
+}
+
 /** 文件夹最外层有没有 通用记忆.md（按名字比，不分大小写）。 */
 export function hasCoreMemoryFile(entries: readonly string[] | null): boolean {
   const wanted = CORE_MEMORY_FILE_NAME.toLowerCase();

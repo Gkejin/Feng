@@ -362,6 +362,7 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `memoryHomeNeedsChoice(probe, rulesPath)` | 函数 | 第一次打开要不要问用户怎么接上记忆：「我的」是空的，规则路径也还没设过。用户选过（接了别处的文件夹，或建了空白的）以后这两样总有一样不空，就不再问。 |
 | `memoryFolderProblem(entries)` | 函数 | 选来当记忆的文件夹最外层至少要有一份 .md（比如 通用记忆.md）；没有多半是选错了。null 是能用。 |
 | `memoryHomeSettings(values, dir, kind, hasCoreMemory)` | 函数 | 记忆文件夹接进设置：记忆规则和知识目录指过去，记忆页、知识问答、派活读的都是这一份。只填还空着的项，用户自己设过的不动。本来就有内容、最外层又有 通用记忆.md 的（比如从 GitHub 下风、带着自己记忆的新用户）再打开「新对话带上规则」，派活时成员读到的就是这里的规则；空白模板只有骨架，没有 通用记忆.md 的文件夹也说不准是不是规则，都不替用户打开，记忆页里随时能勾。 |
+| `memoryHomeSwitchSettings(values, autoCreated, dir)` | 函数 | 「换用已有文件夹」：这两项正指着自动建的那份（autoCreated，自动建时记下的目录）时改成新选的目录。只认值完全等于那份目录的项：用户手动改过的不覆盖。 |
 | `hasCoreMemoryFile(entries)` | 函数 | 文件夹最外层有没有 通用记忆.md（按名字比，不分大小写）。 |
 
 ### `src/model-secret.ts`

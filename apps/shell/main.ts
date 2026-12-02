@@ -155,6 +155,7 @@ import {
   memoryFolderProblem,
   memoryHomeNeedsChoice,
   memoryHomeSettings,
+  memoryHomeSwitchSettings,
   probeMemoryHome,
   type MemoryTemplateDeps,
 } from './src/memory-template';
@@ -648,6 +649,8 @@ const computerName = hostname();
 // 每个用户一份自己的 Ai-Memory：「我的」里有东西，第一次打开直接接上；空的先由界面问用户，
 // 选自己已有的记忆文件夹，或在「我的」建一份空白的。程序自己不往「我的」里写。
 const memoryHomeDir = join(dataDirs.folder, MEMORY_HOME_DIR_NAME);
+/** 这次运行里自动建出来的那份记忆目录（空白模板）：「换用已有文件夹」要据此把指着它的两项换成新选的。 */
+let autoCreatedMemoryHomeDir: string | null = null;
 const readdirOrNull = (path: string): Promise<readonly string[] | null> =>
   readdirAsync(path).catch(() => null);
 const memoryHomeProbe = firstRunEnabled
@@ -665,12 +668,23 @@ const memoryTemplateDeps: MemoryTemplateDeps = {
     }),
 };
 
-/** 把一个记忆文件夹接进设置：只填还空着的项，用户自己设过的不动。 */
-async function connectMemoryHome(dir: string, kind: 'created' | 'existing'): Promise<void> {
+/**
+ * 把一个记忆文件夹接进设置：只填还空着的项，用户自己设过的不动。
+ * 从「换用已有文件夹」进来时把 replaceFrom 传成自动建的那份：两项正指着它的，改成新选的目录；
+ * 用户手动改过的照旧不覆盖。
+ */
+async function connectMemoryHome(
+  dir: string,
+  kind: 'created' | 'existing',
+  replaceFrom: string | null = null,
+): Promise<void> {
   const handshake = currentHandshake;
   if (handshake === null) throw new Error('应用还没准备好');
   const { values } = await getSettings(handshake.port, handshake.token);
-  const patch = memoryHomeSettings(values, dir, kind, hasCoreMemoryFile(await readdirOrNull(dir)));
+  const patch = {
+    ...memoryHomeSwitchSettings(values, replaceFrom, dir),
+    ...memoryHomeSettings(values, dir, kind, hasCoreMemoryFile(await readdirOrNull(dir))),
+  };
   if (Object.keys(patch).length > 0) {
     await patchSettings(handshake.port, handshake.token, patch);
   }
@@ -3044,6 +3058,8 @@ ipcMain.handle(
             reason: `没能在这个记忆文件夹（${memoryHomeDir}）里新建空白记忆，请检查文件夹是否可用`,
           };
         }
+        // 自动建出来的这份记下来：用户随后点「换用已有文件夹」选了别处，设置里指着它的两项要能换掉。
+        if (result.created) autoCreatedMemoryHomeDir = memoryHomeDir;
         await connectMemoryHome(memoryHomeDir, kind);
         return { ok: true, dir: memoryHomeDir };
       }
@@ -3064,7 +3080,7 @@ ipcMain.handle(
       if (problem !== null) {
         return { ok: false, reason: problem };
       }
-      await connectMemoryHome(chosen, 'existing');
+      await connectMemoryHome(chosen, 'existing', autoCreatedMemoryHomeDir);
       return { ok: true, dir: chosen };
     } catch (error: unknown) {
       // 写设置时基座正好断开这类：不把底层报错原样甩给界面，说清没接上、能再点。

@@ -12,6 +12,7 @@ import {
   memoryFolderProblem,
   memoryHomeNeedsChoice,
   memoryHomeSettings,
+  memoryHomeSwitchSettings,
   probeMemoryHome,
   type MemoryTemplateDeps,
 } from './memory-template';
@@ -146,6 +147,41 @@ describe('第一次打开怎么接上记忆', () => {
       'memory.rulesPath': 'E:/笔记',
       'knowledge.directory': 'E:/笔记',
     });
+  });
+
+  it('自动建完再换用已有文件夹：两项都改成新选的目录', () => {
+    const mine = 'D:/风/数据/我的';
+    const own = 'E:/我的记忆';
+    const values = { ...memoryHomeSettings({}, mine, 'created'), 'memory.loadRules': false };
+    expect(values).toEqual({
+      'memory.rulesPath': mine,
+      'knowledge.directory': mine,
+      'memory.loadRules': false,
+    });
+    expect(memoryHomeSwitchSettings(values, mine, own)).toEqual({
+      'memory.rulesPath': own,
+      'knowledge.directory': own,
+    });
+  });
+
+  it('手动改过的照旧不动：只换还指着自动建那份的那一项', () => {
+    const mine = 'D:/风/数据/我的';
+    expect(
+      memoryHomeSwitchSettings(
+        { 'memory.rulesPath': mine, 'knowledge.directory': 'E:/笔记' },
+        mine,
+        'E:/我的记忆',
+      ),
+    ).toEqual({ 'memory.rulesPath': 'E:/我的记忆' });
+    expect(
+      memoryHomeSwitchSettings(
+        { 'memory.rulesPath': 'E:/别处/记忆', 'knowledge.directory': 'E:/笔记' },
+        mine,
+        'E:/我的记忆',
+      ),
+    ).toEqual({});
+    // 没自动建过（「我的」里本来就有用户自己的东西）：一个字不动。
+    expect(memoryHomeSwitchSettings({ 'memory.rulesPath': mine }, null, 'E:/我的记忆')).toEqual({});
   });
 
   it('选来的文件夹最外层要有 .md，打不开或没有都说清原因', () => {
