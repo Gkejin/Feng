@@ -149,8 +149,10 @@ import {
   type MemoryTemplateDeps,
 } from './src/memory-template';
 import {
+  decideLoginItemDefault,
   createsWindowOnStartup,
   isLoginStartArg,
+  LOGIN_ITEM_DEFAULTED_KEY,
   loginItemTarget,
   readLoginItem,
   startedAtLogin,
@@ -3221,8 +3223,43 @@ async function createWindow(options: { show?: boolean } = {}): Promise<void> {
   }
 }
 
+let loginItemDefaultApplied = false;
+
+/**
+ * 发布版第一次运行：默认把开机启动打开一次，并在设置里记下「已按默认设过」；
+ * 之后再也不自动改，一律照设置走。标记和随手问快捷键等外壳设置同一份文件，不另建。
+ */
+async function applyLoginItemDefaultOnce(): Promise<void> {
+  if (loginItemDefaultApplied) return;
+  loginItemDefaultApplied = true;
+  const target = loginItemTarget({
+    isPackaged: app.isPackaged,
+    platform: process.platform,
+    testDataDir,
+    launcherPath,
+  });
+  // 标记在基座的设置里，握手前读写不了，等它连上（超时这次就先不设）。
+  const handshake = await waitStartupHandshakeOnce();
+  if (handshake === null) return;
+  try {
+    const { values } = await getSettings(handshake.port, handshake.token);
+    const alreadyDefaulted = values[LOGIN_ITEM_DEFAULTED_KEY] === true;
+    const decision = decideLoginItemDefault(target, alreadyDefaulted, app);
+    if (decision.write) writeLoginItem(app, target, true);
+    if (decision.flag !== alreadyDefaulted) {
+      await patchSettings(handshake.port, handshake.token, {
+        [LOGIN_ITEM_DEFAULTED_KEY]: decision.flag,
+      });
+    }
+  } catch (error: unknown) {
+    console.warn('开机启动默认设置没记成：', error);
+  }
+}
+
 async function start(): Promise<void> {
   await app.whenReady();
+  // 发布版第一次运行默认打开开机启动一次，之后照设置走。
+  void applyLoginItemDefaultOnce();
   // 应用就绪就注册随手问快捷键，不等窗口：开机只起后台时没有窗口也要能用。
   // 键从设置读，设置还没到就用默认值，到了再由 applyShellSettings 重注册。
   const savedHotkey = settingsValues[QUICK_ASK_SETTING_KEY];

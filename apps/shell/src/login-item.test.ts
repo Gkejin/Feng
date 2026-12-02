@@ -4,6 +4,7 @@ import {
   LOGIN_BACKGROUND_ARG,
   LOGIN_START_ARG,
   createsWindowOnStartup,
+  decideLoginItemDefault,
   isLoginStartArg,
   loginItemTarget,
   readLoginItem,
@@ -23,8 +24,8 @@ function startBody(): string {
 }
 
 /** 假的系统接口：只记在内存里，绝不碰真注册表。 */
-function fakeApi() {
-  let open = false;
+function fakeApi(initialOpen = false) {
+  let open = initialOpen;
   const calls: { openAtLogin: boolean; path: string; args: string[] }[] = [];
   const api: LoginItemApi = {
     getLoginItemSettings: () => ({ openAtLogin: open }),
@@ -114,5 +115,38 @@ describe('开机只起后台，不开窗口', () => {
     expect(isLoginStartArg(LOGIN_START_ARG)).toBe(true);
     expect(isLoginStartArg(LOGIN_BACKGROUND_ARG)).toBe(true);
     expect(isLoginStartArg('--数据目录=D:\\风\\数据')).toBe(false);
+  });
+});
+
+describe('发布版第一次运行默认打开开机启动', () => {
+  it('第一次：系统里没开就写开，并记下标记', () => {
+    const { api, calls } = fakeApi();
+    const target = loginItemTarget(PACKAGED);
+    expect(decideLoginItemDefault(target, false, api)).toEqual({ write: true, flag: true });
+    // 外壳照决定写一次，系统里真的开了。
+    writeLoginItem(api, target, true);
+    expect(calls.map((call) => call.openAtLogin)).toEqual([true]);
+  });
+
+  it('标记已经有了：什么都不做，也不读系统', () => {
+    const { api, calls } = fakeApi();
+    const target = loginItemTarget(PACKAGED);
+    expect(decideLoginItemDefault(target, true, api)).toEqual({ write: false, flag: true });
+    expect(calls).toEqual([]);
+  });
+
+  it('开发版：不写也不记标记', () => {
+    const { api, calls } = fakeApi();
+    const target = loginItemTarget({ ...PACKAGED, isPackaged: false });
+    expect(decideLoginItemDefault(target, false, api)).toEqual({ write: false, flag: false });
+    expect(calls).toEqual([]);
+  });
+
+  it('系统里已经开了：只补记标记，不重复写', () => {
+    const { api, calls } = fakeApi(true);
+    const target = loginItemTarget(PACKAGED);
+    expect(readLoginItem(api, target)).toEqual({ available: true, openAtLogin: true });
+    expect(decideLoginItemDefault(target, false, api)).toEqual({ write: false, flag: true });
+    expect(calls).toEqual([]);
   });
 });

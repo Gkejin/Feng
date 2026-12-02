@@ -70,6 +70,37 @@ export function writeLoginItem(
   return readLoginItem(api, target);
 }
 
+/** 设置里记下「开机启动已按默认设过」的键；值为 true 就再也不自动改开机启动。 */
+export const LOGIN_ITEM_DEFAULTED_KEY = 'loginItem.defaulted';
+
+export interface LoginItemDefaultDecision {
+  /** 要不要往系统写一次开机登记（打开）。 */
+  readonly write: boolean;
+  /** 这次之后「开机启动已按默认设过」该记的值。 */
+  readonly flag: boolean;
+}
+
+/**
+ * 发布版第一次运行决定要不要默认打开开机启动：纯判断，不写系统也不写设置。
+ * 标记已经有了就什么都不做；target 不可用就不写也不记标记；
+ * 系统里已经开着（用户手动开过）只补记标记，不重复写。
+ */
+export function decideLoginItemDefault(
+  target: LoginItemTarget | { readonly reason: string },
+  alreadyDefaulted: boolean,
+  api: LoginItemApi,
+): LoginItemDefaultDecision {
+  // 已经按默认设过：不管系统现在是开是关，一律照设置走。
+  if (alreadyDefaulted) return { write: false, flag: true };
+  // 开发版、测试目录、找不到启动器：不写也不记。
+  if (!isTarget(target)) return { write: false, flag: false };
+  // 系统里已经开了：只补记标记，别再写一遍。
+  const current = readLoginItem(api, target);
+  if (current.available && current.openAtLogin) return { write: false, flag: true };
+  // 第一次：写开，并记标记。
+  return { write: true, flag: true };
+}
+
 /** 这次是不是开机自动拉起的：是的话主窗口先不显示。 */
 export function startedAtLogin(argv: readonly string[]): boolean {
   return argv.includes(LOGIN_START_ARG);
