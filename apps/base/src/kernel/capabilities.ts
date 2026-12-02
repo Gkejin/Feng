@@ -42,6 +42,9 @@ export const CAP_ERROR_DB_UNAVAILABLE = 'CAPABILITY_DB_UNAVAILABLE';
 export const CAP_ERROR_NET_NOT_ALLOWED = 'CAPABILITY_NET_NOT_ALLOWED';
 export const CAP_ERROR_FORBIDDEN_IMPORT = 'CAPABILITY_FORBIDDEN_IMPORT';
 
+/** readBytes 的默认上限：64 MB。一次读整个文件的能力都得有顶，不能把宿主内存读爆。 */
+export const CAP_FS_READ_LIMIT_BYTES = 64 * 1024 * 1024;
+
 export const CAPABILITY_ERROR_CODES: readonly string[] = [
   CAP_ERROR_FS_OUT_OF_SCOPE,
   CAP_ERROR_DB_OUT_OF_SCOPE,
@@ -169,6 +172,11 @@ export interface FsScope {
 export interface ScopedFs {
   resolve(path: string): string;
   readText(path: string): Promise<string>;
+  /**
+   * 读二进制内容（图片、素材一类）。作用域与 readText 同一套：只读白名单里的路径也能读；
+   * 软链落出 scope 按越界拒绝；上限默认 64 MB，可用 maxBytes 收窄，超了抛错。
+   */
+  readBytes(path: string, options?: { readonly maxBytes?: number }): Promise<Uint8Array>;
   /** 返回文件字节数；只读白名单里的路径也能看。目录、链接或读不到时抛错。 */
   size(path: string): Promise<number>;
   /** 返回文件最后改动的时刻（毫秒）；只读白名单里的路径也能看。目录、链接或读不到时抛错。 */
@@ -274,6 +282,53 @@ export function createPluginCapabilities(
         resolve: resolvePath,
         async readText(path: string): Promise<string> {
           return readFile(resolveRead(path), 'utf8');
+        },
+        async readBytes(
+          path: string,
+          options?: { readonly maxBytes?: number },
+        ): Promise<Uint8Array> {
+          const limit = options?.maxBytes ?? CAP_FS_READ_LIMIT_BYTES;
+          const target = resolveRead(path);
+          // 与 realpath 同一条口径：软链、junction 落到 scope 外就拒，不借链接读白名单外的内容。
+          let real = target;
+          try {
+            real = realpathSync(target);
+          } catch {
+            // 不存在或读不到时保留原路径，让下面的读盘报出原始错误。
+          }
+          if (
+            !scopedAll.some((root: string) =>
+              isInside(realpathForScope(root), realpathForScope(real)),
+            )
+          ) {
+            throw new AppError(
+              CAP_ERROR_FS_OUT_OF_SCOPE,
+              `插件 ${pluginId} 的 readBytes 越界：${path} 指向 scope 外的 ${real}`,
+            );
+          }
+          // 先看大小再读：不给「读完再判」留空子，也不为超大文件占内存。
+          const info = await lstat(real);
+          if (!info.isFile()) {
+            throw new AppError(
+              CAP_ERROR_FS_OUT_OF_SCOPE,
+              `插件 ${pluginId} 的 readBytes 只能读普通文件：${path}`,
+            );
+          }
+          if (info.size > limit) {
+            throw new AppError(
+              CAP_ERROR_FS_OUT_OF_SCOPE,
+              `插件 ${pluginId} 的 readBytes 超过上限 ${limit} 字节：${path}（${info.size} 字节）`,
+            );
+          }
+          const bytes = await readFile(real);
+          // 读的过程中被写大也不放行。
+          if (bytes.byteLength > limit) {
+            throw new AppError(
+              CAP_ERROR_FS_OUT_OF_SCOPE,
+              `插件 ${pluginId} 的 readBytes 超过上限 ${limit} 字节：${path}`,
+            );
+          }
+          return bytes;
         },
         async size(path: string): Promise<number> {
           // lstat 不跟随链接：目录与链接都不算普通文件；越界已由 resolveRead 拒掉。

@@ -38,6 +38,8 @@ const HOST_RESPONSE = 'host/response';
 const HOST_ERROR_NO_SERVICE = 'NO_SUCH_SERVICE';
 const HOST_ERROR_UNCLONEABLE = 'UNCLONEABLE_ARGUMENT';
 const EXEC_OUTPUT_LIMIT_BYTES = 1024 * 1024;
+/** 与 capabilities.ts 的 CAP_FS_READ_LIMIT_BYTES 同一口径：一次读整个文件的默认上限 64 MB。 */
+const FS_READ_LIMIT_BYTES = 64 * 1024 * 1024;
 const EXEC_TRUNCATED_MARKER = '\n[... 输出已截断]';
 interface HostFailure {
   readonly code: string;
@@ -127,6 +129,50 @@ function createPluginCapabilities(
         resolve: resolvePath,
         async readText(path: string): Promise<string> {
           return readFile(resolveRead(path), 'utf8');
+        },
+        async readBytes(
+          path: string,
+          options?: { readonly maxBytes?: number },
+        ): Promise<Uint8Array> {
+          const limit = options?.maxBytes ?? FS_READ_LIMIT_BYTES;
+          const target = resolveRead(path);
+          // 与 realpath 同一条口径：软链、junction 落到 scope 外就拒，不借链接读白名单外的内容。
+          let real = target;
+          try {
+            real = realpathSync(target);
+          } catch {
+            // 不存在或读不到时保留原路径，让下面的读盘报出原始错误。
+          }
+          if (
+            !scopedAll.some((root: string) =>
+              isInside(realpathForScope(root), realpathForScope(real)),
+            )
+          ) {
+            throw new AppError(
+              CAP_FS,
+              `插件 ${pluginId} 的 readBytes 越界：${path} 指向 scope 外的 ${real}`,
+            );
+          }
+          // 先看大小再读：不给「读完再判」留空子，也不为超大文件占内存。
+          const info = await lstat(real);
+          if (!info.isFile()) {
+            throw new AppError(CAP_FS, `插件 ${pluginId} 的 readBytes 只能读普通文件：${path}`);
+          }
+          if (info.size > limit) {
+            throw new AppError(
+              CAP_FS,
+              `插件 ${pluginId} 的 readBytes 超过上限 ${limit} 字节：${path}（${info.size} 字节）`,
+            );
+          }
+          const bytes = await readFile(real);
+          // 读的过程中被写大也不放行。
+          if (bytes.byteLength > limit) {
+            throw new AppError(
+              CAP_FS,
+              `插件 ${pluginId} 的 readBytes 超过上限 ${limit} 字节：${path}`,
+            );
+          }
+          return bytes;
         },
         async size(path: string): Promise<number> {
           // lstat 不跟随链接：目录与链接都不算普通文件；越界已由 resolveRead 拒掉。

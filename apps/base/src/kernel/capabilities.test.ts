@@ -23,6 +23,7 @@ import {
   CAP_ERROR_FORBIDDEN_IMPORT,
   CAP_ERROR_FS_OUT_OF_SCOPE,
   CAP_ERROR_NET_NOT_ALLOWED,
+  CAP_FS_READ_LIMIT_BYTES,
   createPluginCapabilities,
   resolveReadonlyPaths,
 } from './capabilities';
@@ -453,5 +454,181 @@ describe('作用域文件接口：size', () => {
       code: CAP_ERROR_FS_OUT_OF_SCOPE,
     });
     await expect(fs.modifiedAt('missing.txt')).rejects.toThrow();
+  });
+});
+
+const PNG_BYTES = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+describe('作用域文件接口：readBytes', () => {
+  it('作用域内能读二进制，字节原样返回；读不到照样抛错', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'assistant-fs-bytes-'));
+    const pluginDir = join(root, 'plugin');
+    const dataDir = join(root, 'data');
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(join(dataDir, 'asset.png'), Buffer.from(PNG_BYTES));
+    const fs = createPluginCapabilities('p', { pluginDir, dataDir }).fs();
+
+    expect(Array.from(await fs.readBytes('asset.png'))).toEqual(PNG_BYTES);
+    expect(Array.from(await fs.readBytes(fs.resolve('asset.png')))).toEqual(PNG_BYTES);
+    await expect(fs.readBytes('missing.png')).rejects.toThrow();
+  });
+
+  it('越界与越界软链都拒，外部文件读不出来', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'assistant-fs-bytes-deny-'));
+    const pluginDir = join(root, 'plugin');
+    const dataDir = join(root, 'data');
+    const outside = join(root, 'outside');
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(outside, 'secret.bin'), Buffer.from([1, 2, 3]));
+    symlinkSync(outside, join(dataDir, 'linked'), 'junction');
+    const fs = createPluginCapabilities('p', { pluginDir, dataDir }).fs();
+
+    await expect(fs.readBytes(join(outside, 'secret.bin'))).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+    await expect(fs.readBytes('../outside/secret.bin')).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+    // 链接本身在作用域内，真实路径在外面：不跟随。
+    await expect(fs.readBytes('linked/secret.bin')).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+  });
+
+  it('超过上限就拒：默认 64 MB，也能用 maxBytes 收窄', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'assistant-fs-bytes-limit-'));
+    const pluginDir = join(root, 'plugin');
+    const dataDir = join(root, 'data');
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(join(dataDir, 'ten.bin'), Buffer.alloc(10, 7));
+    const fs = createPluginCapabilities('p', { pluginDir, dataDir }).fs();
+
+    await expect(fs.readBytes('ten.bin', { maxBytes: 4 })).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+    expect(Array.from(await fs.readBytes('ten.bin', { maxBytes: 10 }))).toEqual(
+      Array.from(Buffer.alloc(10, 7)),
+    );
+    expect(Array.from(await fs.readBytes('ten.bin'))).toHaveLength(10);
+    expect(CAP_FS_READ_LIMIT_BYTES).toBe(64 * 1024 * 1024);
+  });
+
+  it('只读白名单里的也能读，但照样不能写、删、改名', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'assistant-fs-bytes-readonly-'));
+    const pluginDir = join(root, 'plugin');
+    const dataDir = join(root, 'data');
+    const declared = join(root, 'declared');
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(declared, { recursive: true });
+    writeFileSync(join(declared, 'icon.bin'), Buffer.from(PNG_BYTES));
+    const fs = createPluginCapabilities('p', {
+      pluginDir,
+      dataDir,
+      readonlyAllow: [declared],
+    }).fs();
+
+    expect(Array.from(await fs.readBytes(join(declared, 'icon.bin')))).toEqual(PNG_BYTES);
+    await expect(fs.writeText(join(declared, 'new.bin'), 'x')).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+    await expect(fs.remove(join(declared, 'icon.bin'))).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+    await expect(fs.rename(join(declared, 'icon.bin'), 'stolen.bin')).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+    expect(existsSync(join(declared, 'icon.bin'))).toBe(true);
+  });
+});
+
+describe('子进程宿主的 readBytes 与进程内同一套口径', () => {
+  // 宿主进程没有单独的 fs 通道：探针在 apply 里读，读成功 start 就通过，被拒则 invoke 抛 AppError。
+  function makeByteProbe(
+    pluginId: string,
+    body: string,
+    files: Record<string, readonly number[]> = {},
+  ) {
+    const root = mkdtempSync(join(tmpdir(), `assistant-fs-bytes-host-${pluginId}-`));
+    const pluginDir = join(root, 'plugin');
+    const dataDir = join(root, 'data');
+    mkdirSync(join(pluginDir, 'server'), { recursive: true });
+    mkdirSync(dataDir, { recursive: true });
+    for (const [name, bytes] of Object.entries(files)) {
+      writeFileSync(join(dataDir, name), Buffer.from(bytes));
+    }
+    writeFileSync(
+      join(pluginDir, 'package.json'),
+      JSON.stringify({ name: pluginId, version: '0.0.0', private: true, type: 'module' }),
+    );
+    writeFileSync(join(pluginDir, 'server', 'index.mjs'), body);
+    const host = createUtilityProcessHost({
+      pluginId,
+      pluginDir,
+      serverEntry: join(pluginDir, 'server', 'index.mjs'),
+      dataDir,
+      inject: [],
+      hostEntry,
+    });
+    const manifest: PluginManifestLike = {
+      id: pluginId,
+      server: 'server/index.mjs',
+      requires: [],
+      provides: [],
+    };
+    return { host, manifest };
+  }
+
+  it('能读作用域内的二进制，字节原样到插件手里', async () => {
+    const { host, manifest } = makeByteProbe(
+      'read-bytes-ok',
+      `export default async function apply(ctx) {
+  const bytes = await ctx.fs().readBytes('asset.png');
+  const expected = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (bytes.length !== expected.length) throw new Error('字节数不对：' + bytes.length);
+  for (let index = 0; index < expected.length; index += 1) {
+    if (bytes[index] !== expected[index]) throw new Error('第 ' + index + ' 个字节不对');
+  }
+}
+`,
+      { 'asset.png': PNG_BYTES },
+    );
+
+    await host.start(manifest);
+    await expect(host.invoke('invoke', { channel: 'ping' })).resolves.toMatchObject({ ok: true });
+    await host.dispose();
+  });
+
+  it('越界与超上限在子进程里同样被拒，AppError 带插件名', async () => {
+    const denied = makeByteProbe(
+      'read-bytes-deny',
+      `export default async function apply(ctx) {
+  await ctx.fs().readBytes('../outside/secret.bin');
+}
+`,
+    );
+    await denied.host.start(denied.manifest);
+    await expectFailure(
+      denied.host.invoke('invoke', { channel: 'ping' }),
+      CAP_ERROR_FS_OUT_OF_SCOPE,
+      'read-bytes-deny',
+    );
+    await denied.host.dispose();
+
+    const limited = makeByteProbe(
+      'read-bytes-limit',
+      `export default async function apply(ctx) {
+  await ctx.fs().readBytes('ten.bin', { maxBytes: 4 });
+}
+`,
+      { 'ten.bin': [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] },
+    );
+    await limited.host.start(limited.manifest);
+    await expectFailure(
+      limited.host.invoke('invoke', { channel: 'ping' }),
+      CAP_ERROR_FS_OUT_OF_SCOPE,
+      'read-bytes-limit',
+    );
+    await limited.host.dispose();
   });
 });

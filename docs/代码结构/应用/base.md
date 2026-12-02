@@ -103,6 +103,7 @@
 | `CAP_ERROR_DB_UNAVAILABLE` | 常量 |  |
 | `CAP_ERROR_NET_NOT_ALLOWED` | 常量 |  |
 | `CAP_ERROR_FORBIDDEN_IMPORT` | 常量 |  |
+| `CAP_FS_READ_LIMIT_BYTES` | 常量 | readBytes 的默认上限：64 MB。一次读整个文件的能力都得有顶，不能把宿主内存读爆。 |
 | `CAPABILITY_ERROR_CODES` | 常量 |  |
 | `FORBIDDEN_PLUGIN_IMPORTS` | 常量 | 插件服务端不许直接导入的模块；裸名与 node: 名都拦。 |
 | `assertCapabilityPath(pluginId, path, roots, what)` | 函数 | 解析并核对路径：相对路径按插件私有数据目录落，绝对路径也必须落在私有目录 / 插件目录 / scope 白名单之一，否则抛带插件名与原因的 AppError。 |
