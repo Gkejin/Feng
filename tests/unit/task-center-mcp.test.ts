@@ -681,9 +681,39 @@ describe('task_wait 等交回', () => {
     expect(reply.result!.content[0]!.text).toContain('任务清单上没有 t-missing');
   });
 
-  it('卡住也立刻回来，不报工具错', async () => {
+  it('等的任务被 sweep 标无响应时当场返回状态和原因', async () => {
+    const taskId = 't-wait-lost';
+    const clk = clock();
+    const start = clk.now();
+    const progressAt = start - 30 * 60_000;
+    const task: Rpc = {
+      id: taskId,
+      title: '等交回时没续租',
+      status: 'claimed',
+      claim: { memberId: 'feng', sessionId: 's1', leaseUntil: start - 1, bySelf: false },
+      progress: { at: progressAt, by: 'feng', text: '做到一半' },
+      updatedAt: progressAt,
+    };
+    const reply = await waitCall(() => Promise.resolve(boardState(task)), clk, { taskId });
+    const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+    expect(value).toMatchObject({
+      taskId,
+      returned: false,
+      status: 'lost',
+      statusLabel: '无响应',
+      reason: 'feng 30 分钟没动静，标无响应、放开文件',
+    });
+    expect(value.lastProgressAt).toBe(new Date(progressAt).toISOString());
+    expect(String(value.text)).toContain('无响应');
+    expect(String(value.text)).toContain('feng 30 分钟没动静，标无响应、放开文件');
+    expect(reply.result?.isError).toBe(false);
+  });
+
+  it('被报卡住时返回遇到的问题和卡住原因', async () => {
     const taskId = 't-wait-stuck';
     const clk = clock();
+    const start = clk.now();
+    const progressAt = start - 60_000;
     const reply = await waitCall(
       () =>
         Promise.resolve(
@@ -692,6 +722,38 @@ describe('task_wait 等交回', () => {
             title: '做不下去',
             status: 'stuck',
             stuckReason: '缺接口文档',
+            progress: { at: progressAt, by: 'feng', text: '卡在文档' },
+            updatedAt: start,
+          }),
+        ),
+      clk,
+      { taskId },
+    );
+    const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+    expect(value).toMatchObject({
+      taskId,
+      returned: false,
+      status: 'stuck',
+      statusLabel: '遇到问题',
+      reason: '缺接口文档',
+    });
+    expect(value.lastProgressAt).toBe(new Date(progressAt).toISOString());
+    expect(String(value.text)).toContain('遇到问题');
+    expect(String(value.text)).toContain('缺接口文档');
+    expect(reply.result?.isError).toBe(false);
+  });
+
+  it('交回照旧：状态和交回正文不变', async () => {
+    const taskId = 't-wait-done-again';
+    const clk = clock();
+    const reply = await waitCall(
+      () =>
+        Promise.resolve(
+          boardState({
+            id: taskId,
+            title: '改甲',
+            status: 'submitted',
+            review: { note: '成员交回正文：改好了' },
             updatedAt: clk.now(),
           }),
         ),
@@ -699,9 +761,15 @@ describe('task_wait 等交回', () => {
       { taskId },
     );
     const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
-    expect(value).toMatchObject({ taskId, returned: false, status: 'stuck' });
-    expect(String(value.text)).toContain('卡住');
-    expect(String(value.text)).toContain('缺接口文档');
+    expect(value).toMatchObject({
+      taskId,
+      returned: true,
+      status: 'submitted',
+      statusLabel: '待验收',
+    });
+    expect(value).not.toHaveProperty('reason');
+    expect(String(value.text)).toContain('已交回');
+    expect(String(value.text)).toContain('成员交回正文：改好了');
     expect(reply.result?.isError).toBe(false);
   });
 });

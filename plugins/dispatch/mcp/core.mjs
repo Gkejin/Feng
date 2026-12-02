@@ -927,7 +927,7 @@ export function createMcpServer(options = {}) {
     return { value: { error: '管家没回话：管家插件可能没开，或者体检还没跑完' }, isError: true };
   }
 
-  /** task_wait：派完活等交回，交回/超时/久无动静/编号不存在都有话回。 */
+  /** task_wait：派完活等交回，交回/无响应/遇到问题/超时/久无动静/编号不存在都有话回。 */
   async function callTaskWait(args) {
     const taskId = typeof args['taskId'] === 'string' ? args['taskId'].trim() : '';
     if (taskId === '') {
@@ -935,25 +935,74 @@ export function createMcpServer(options = {}) {
     }
     const maxMinutes = positiveNumber(args['maxMinutes'], WAIT_MAX_MIN);
     const quietMinutes = positiveNumber(args['quietMinutes'], WAIT_QUIET_MIN);
+    // 风关着时没人定时扫：每拍借任务中心自己的 sweep 按当前时间扫一遍到期租约，
+    // 和直写路径开库那次同一个函数，不另写判定；扫出来的无响应当场看得见。
+    const { sweep: sweepCenter } = await import('../../task-board/center.mjs');
+    const sendWithSweep = async (command) => {
+      const reply = await sendCommand(command);
+      const board = reply?.states?.['task-board/state'];
+      const center = board?.state?.center;
+      if (center !== null && typeof center === 'object' && Array.isArray(center.tasks)) {
+        const tasks = new Map(
+          center.tasks
+            .filter((task) => isRecord(task) && typeof task.id === 'string')
+            .map((task) => {
+              // 假快照里进行中的任务可能没带 claim，补成 null 让 sweep 照常跳过。
+              if (task.status === 'claimed' && !isRecord(task.claim)) task.claim = null;
+              return [task.id, task];
+            }),
+        );
+        const swept = sweepCenter({ tasks }, waitNow());
+        if (swept.events.length > 0) {
+          center.events = [...(Array.isArray(center.events) ? center.events : []), ...swept.events];
+        }
+      }
+      return reply;
+    };
+    // 结束态：交回类加上无响应、遇到问题，看到就当场回来，不用等超时。
+    const endStatuses = Object.freeze([...WAIT_STOP_STATUSES, 'lost', 'stuck']);
     const result = await pollTask({
       taskId,
       timeoutMs: maxMinutes * 60_000,
       quietMs: quietMinutes * 60_000,
       everyMs: WAIT_EVERY_MS,
-      stopStatuses: WAIT_STOP_STATUSES,
+      stopStatuses: endStatuses,
       missingIsError: true,
-      sendCommand,
+      sendCommand: sendWithSweep,
       sleep: waitSleep,
       now: waitNow,
     });
+    const status = result.status;
+    const trouble = status === 'lost' || status === 'stuck';
     const returned =
       result.kind === 'settled' &&
-      ['accepted', 'completed', 'done', 'submitted'].includes(result.status);
+      ['accepted', 'completed', 'done', 'submitted'].includes(status);
+    const task = result.task ?? {};
+    const events = Array.isArray(result.center?.events) ? result.center.events : [];
+    const reason = trouble
+      ? status === 'stuck'
+        ? String(task.stuckReason ?? '没报原因')
+        : (events.findLast(
+            (event) => isRecord(event) && event.taskId === taskId && event.kind === 'lost',
+          )?.text ?? '30 分钟没动静，标无响应、放开文件')
+      : '';
+    const lastActivityAt = result.activity?.at;
+    const lastProgressAt =
+      typeof task.progress?.at === 'number' ? task.progress.at : lastActivityAt;
+    const statusLabel = trouble
+      ? status === 'lost'
+        ? '无响应'
+        : '遇到问题'
+      : statusText(status);
     const value = {
       taskId,
       returned,
-      status: result.status,
-      statusLabel: statusText(result.status),
+      status,
+      statusLabel,
+      ...(trouble ? { reason } : {}),
+      ...(typeof lastProgressAt === 'number'
+        ? { lastProgressAt: new Date(lastProgressAt).toISOString() }
+        : {}),
       waitedMinutes: Math.round((result.waitedMs ?? 0) / 60_000),
       ...(result.activity !== null
         ? {
@@ -961,10 +1010,15 @@ export function createMcpServer(options = {}) {
             lastActivity: result.activity.text,
           }
         : {}),
-      text: describeWait(result),
+      text:
+        describeWait(result) +
+        (trouble
+          ? '\n状态：' + status + '（' + statusLabel + '）\n原因：' + reason + '\n最后进度：' + (typeof lastProgressAt === 'number' ? new Date(lastProgressAt).toISOString() : '没有记录') + '\n'
+          : ''),
     };
     return { value, isError: result.kind === 'missing' || result.kind === 'failed' };
   }
+
 
   async function handleMessage(message) {
     if (!isRecord(message) || message['jsonrpc'] !== '2.0') {
