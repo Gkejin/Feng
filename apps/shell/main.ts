@@ -246,9 +246,11 @@ import {
 } from './src/notify';
 import {
   APP_ICON_PATH,
+  createShellQuitter,
   createTray,
   handleWindowClose,
   notifyTrayHideOnce,
+  type ShellQuitTrigger,
   TRAY_HIDE_NOTICE_SETTING_KEY,
 } from './src/tray';
 import {
@@ -1228,7 +1230,8 @@ function replayJournalSoon(attempt = 0): void {
   }, delay);
 }
 
-function quitApp(): void {
+/** 只退界面：清托盘、断管道、收锁，基座留着继续跑。关窗口、Alt+F4、before-quit 都走这条。 */
+function shutdownShellUi(): void {
   if (quitting) {
     return;
   }
@@ -1237,12 +1240,40 @@ function quitApp(): void {
   tray = null;
   baseEvents?.close();
   baseEvents = null;
-  supervisedDaemon?.stop();
-  supervisedDaemon = null;
   wakeLock.dispose();
   portableUpdate.dispose();
   refreshDebugState();
   app.quit();
+}
+
+/** 让基座收手：带口令喊它停派新活、等在跑的轮次落盘，之后再往下关停。 */
+async function prepareBaseShutdown(): Promise<void> {
+  const handshake = currentHandshake;
+  if (handshake === null) {
+    return;
+  }
+  const response = await fetch(`http://127.0.0.1:${handshake.port}/shutdown/prepare`, {
+    method: 'POST',
+    headers: { [TOKEN_HEADER]: handshake.token },
+  });
+  if (!response.ok) {
+    throw new Error(`基座没答应收手：HTTP ${response.status}`);
+  }
+}
+
+/** 退出入口都从这进：托盘菜单、系统关机、关窗口各按范围走。 */
+const quitShell = createShellQuitter({
+  prepareBaseShutdown,
+  stopBase: () => {
+    supervisedDaemon?.stop();
+    supervisedDaemon = null;
+  },
+  shutdownShell: shutdownShellUi,
+});
+
+/** 连基座一起退：托盘「退出风（含后台）」、系统关机、换版本交接、启动失败走这条。 */
+function quitApp(trigger: ShellQuitTrigger = 'tray-quit'): void {
+  quitShell(trigger);
 }
 
 ipcMain.on(TITLE_BAR_COLORS_CHANNEL, (event, payload: unknown) => {
@@ -3127,8 +3158,8 @@ async function createWindow(): Promise<void> {
     quitting = true;
   });
   window.on('session-end', () => {
-    // 会话真要结束时走统一退出，基座、插件、管道都收干净。
-    quitApp();
+    // 会话真要结束时走统一退出：先让基座收手，再连基座、插件、管道一起收干净。
+    quitApp('session-end');
   });
   if (process.platform === 'win32' && launcherPath !== null) {
     // 固定到任务栏的是启动器，不是「程序」里的主程序：换版本后任务栏那个图标照样能用。
@@ -3242,7 +3273,8 @@ async function start(): Promise<void> {
         mainWindow.show();
       }
     },
-    onQuit: quitApp,
+    onCloseWindow: () => quitShell('close-window'),
+    onQuit: () => quitApp('tray-quit'),
     onStartWith: relaunchToStartMode,
     currentMode: currentHandshake?.startMode ?? initialStartMode,
   });
@@ -3327,11 +3359,13 @@ function restoreExistingWindow(): void {
 
 app.on('before-quit', () => {
   // app.quit()、更新程序换版本交出去等路径也立标记，close 不再拦。
+  // 这里只立标记、不动基座：关窗口、Alt+F4 这些默认只退界面。
   quitting = true;
 });
 
 app.on('window-all-closed', () => {
-  quitApp();
+  // 窗口全关只退界面，基座留着继续跑，下次打开风直接连上；要连基座一起退点托盘第二项。
+  quitShell('close-window');
 });
 
 void start().catch(reportError);

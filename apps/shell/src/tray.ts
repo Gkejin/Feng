@@ -61,6 +61,9 @@ export function notifyTrayHideOnce(deps: TrayHideNoticeDeps): boolean {
 
 export interface TrayHandlers {
   onShow: () => void;
+  /** 只关界面：窗口和界面进程退掉，基座留着继续跑。 */
+  onCloseWindow: () => void;
+  /** 退出风（含后台）：先让基座收手，再连基座一起退。 */
   onQuit: () => void;
   /** 以指定档位重新启动应用（含回到正常启动）。 */
   onStartWith: (mode: StartMode) => void;
@@ -69,7 +72,7 @@ export interface TrayHandlers {
 }
 
 /**
- * 菜单只留普通用户用得上的：打开主窗口、退出。
+ * 菜单只留普通用户用得上的：打开主窗口、关闭窗口、退出风（含后台）。
  * 「用上次能用的配置启动」「安全模式启动」不放：用户 2026-12-01 说这两项普通用户用不上；
  * 启动出错时应用自己退回上次能用的配置、界面顶上给提示。只有正处在非正常档时多一项「回到正常启动」，免得困在里面。
  */
@@ -81,8 +84,60 @@ export function buildTrayMenuTemplate(handlers: TrayHandlers): MenuItemConstruct
       ? []
       : [{ label: '回到正常启动', click: () => handlers.onStartWith('normal') }]),
     { type: 'separator' },
-    { label: '退出', click: handlers.onQuit },
+    // 两项分开：关窗口只退界面，基座留着继续干活；要连基座一起退点下面这项，先收手再关。
+    { label: '关闭窗口', click: handlers.onCloseWindow },
+    { label: '退出风（含后台）', click: handlers.onQuit },
   ];
+}
+
+/** 哪个出口退到哪一层。 */
+export type ShellQuitTrigger =
+  'close-window' | 'alt-f4' | 'before-quit' | 'tray-quit' | 'session-end';
+
+export type ShellQuitScope = 'ui-only' | 'with-base';
+
+/**
+ * 关窗口、Alt+F4、before-quit（app.quit()、换版本交接）只退界面：基座留着继续跑，下次打开风直接连上；
+ * 托盘「退出风（含后台）」和系统关机、注销要连基座一起退，先让基座把手里的话收干净。
+ */
+export function quitScopeOf(trigger: ShellQuitTrigger): ShellQuitScope {
+  return trigger === 'tray-quit' || trigger === 'session-end' ? 'with-base' : 'ui-only';
+}
+
+export interface ShellQuitDeps {
+  /** 让基座收手：带口令的 POST /shutdown/prepare，喊它停派新活、等在跑的轮次落盘。 */
+  prepareBaseShutdown: () => Promise<unknown>;
+  /** 停监管、收掉基座；只有「含后台」时调。 */
+  stopBase?: () => void;
+  /** 现有优雅关停：清托盘、断管道、收锁，最后 app.quit()。 */
+  shutdownShell: () => void;
+  /** 基座没答应收手时记一笔，不拦关停。 */
+  warn?: (message: string, error: unknown) => void;
+}
+
+/**
+ * 各退出入口统一走这里：按入口定范围，「含后台」先等基座收手再关停。
+ * 重复进来（连点托盘、关到一半系统又关机）只走一趟，免得收手和关停交织。
+ */
+export function createShellQuitter(deps: ShellQuitDeps): (trigger: ShellQuitTrigger) => void {
+  let started = false;
+  return (trigger) => {
+    if (started) return;
+    started = true;
+    if (quitScopeOf(trigger) === 'ui-only') {
+      deps.shutdownShell();
+      return;
+    }
+    void deps
+      .prepareBaseShutdown()
+      .catch((error: unknown) => {
+        (deps.warn ?? console.warn)('基座没来得及收手，照样关停', error);
+      })
+      .finally(() => {
+        deps.stopBase?.();
+        deps.shutdownShell();
+      });
+  };
 }
 
 export function createTray(handlers: TrayHandlers): Tray {
