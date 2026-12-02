@@ -1,6 +1,7 @@
 /*
- * 右栏五组的共用外观。组头和组间距与任务清单（plugins/task-board 的 .board-group、.board-head）取同一组值，
- * 右栏从上到下看起来是一种组头；这里不引用插件的样式，插件关掉时本体的组照样有样子。
+ * 右栏五组的共用外观。组头和任务清单的 .board-title（plugins/task-board）同一种样子；
+ * 比组内小标题（任务清单里「等你处理」这类 .board-head）大一档、深一档，分得出上下级。
+ * 这里不引用插件的样式，插件关掉时本体的组照样有样子。
  */
 .side-group {
   margin-top: var(--space-4);
@@ -16,11 +17,10 @@
   margin: 0;
   padding: 0 var(--space-1) var(--space-2);
   border-bottom: 1px solid var(--c-line);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
   font-weight: var(--font-weight-semibold);
-  letter-spacing: 0.08em;
-  color: var(--c-fg-subtle);
+  color: var(--c-fg-muted);
 }
 
 .side-empty {
@@ -31,8 +31,12 @@
 }
 
 .side-cards {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding-top: var(--space-2);
+  padding: var(--space-2) var(--space-1) 0;
+}
+
+/* 用量卡原本给状态栏浮层用，名字是 16px；进了右栏降一档，不压过组头下的数值。
+   卡与卡之间的分隔沿用 activity.css 的 .usage-card + .usage-card。 */
+.side-cards .usage-card-title {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }

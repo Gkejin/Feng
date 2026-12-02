@@ -1,20 +1,26 @@
 /* S27 任务清单：右栏四组，跨所有群。样式与验收要跟着 02-审批/04-任务清单 的令牌走。 */
+/* 右栏分了五组以后，任务清单是第五组：标题和本体各组的组头（side-panel.css 的 .side-head）同一种样子，
+   不再用衬线大字当整栏标题，免得排在上下文组下面像另起一栏。 */
 .board-title {
   display: flex;
+  justify-content: space-between;
   align-items: baseline;
-  gap: var(--space-2);
-  margin: 0;
-  padding: var(--space-1) var(--space-1) 0;
-  font-family: var(--font-serif);
-  font-size: var(--text-lg);
-  line-height: var(--leading-lg);
+  margin: var(--space-4) 0 0;
+  padding: 0 var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--c-line);
+  /* 右栏外层是衬线字族，组头要跟本体各组一样用正文字族，这里显式写回来。 */
+  font-family: var(--font-sans);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
   font-weight: var(--font-weight-semibold);
+  color: var(--c-fg-muted);
+}
+
+.board:first-child .board-title {
+  margin-top: 0;
 }
 
 .board-title span {
-  font-family: var(--font-sans);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
   font-weight: var(--font-weight-normal);
   color: var(--c-fg-subtle);
 }
