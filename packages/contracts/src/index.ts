@@ -156,6 +156,11 @@ import {
 } from './host-bridge.js';
 export {
   TASK_HANDOFF_DOCUMENT_NAMES,
+  type CanvasImportArgs,
+  type CanvasImportCanceled,
+  type CanvasImportFile,
+  type CanvasImportResult,
+  type CanvasImportSkipped,
   type TaskDeliveryFileArgs,
   type TaskDeliveryFileResult,
   type TaskHandoffCanceled,

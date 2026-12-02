@@ -2,6 +2,9 @@ import { Buffer } from 'node:buffer';
 import {
   HOST_REPLY_EVENT,
   type ButlerSecretClearResult,
+  type CanvasImportArgs,
+  type CanvasImportCanceled,
+  type CanvasImportResult,
   type ButlerSecretRefRequest,
   type ButlerSecretRevealResult,
   type ButlerSecretStatus,
@@ -38,6 +41,11 @@ export interface HostBridgeDeps {
    * 设成可选，兼容还没接上这一项的旧本体接线。
    */
   analyzeImage?: (buffer: Uint8Array) => ImageAnalysis | Promise<ImageAnalysis>;
+  /**
+   * 画布导入：外壳按数据文件夹、主窗口和 electron 现搭的实现，单测注入假的。
+   * 只收画布名；素材路径、符号链接、大小、张数上限都在实现里校验。
+   */
+  canvasImport?: (args: CanvasImportArgs) => Promise<CanvasImportResult | CanvasImportCanceled>;
   /**
    * 按服务编号读设置里「模型服务」那一条；查不到回 null。
    * 地址、类型、密钥编号都由外壳照这一条取，插件传的地址和密钥编号一概不认。单测注入假的。
@@ -247,6 +255,10 @@ async function run(request: HostAskRequest, deps: HostBridgeDeps): Promise<unkno
       style: analysis.style,
       thumbnail: analysis.thumbnail,
     };
+  }
+  if (request.op === 'canvasImport') {
+    if (deps.canvasImport === undefined) throw new Error('画布导入能力还没接上');
+    return deps.canvasImport({ canvas: text(args['canvas']) });
   }
   if (request.op === 'taskHandoffFolder') {
     return taskHandoffHostOf(deps).folder(request.pluginId, {

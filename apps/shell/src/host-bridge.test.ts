@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import type { HostAskRequest, ModelService } from '@feng/contracts';
+import type { CanvasImportResult, HostAskRequest, ModelService } from '@feng/contracts';
 import { handleHostRequest, safeFileName, type HostBridgeDeps } from './host-bridge';
 
 function deps(overrides: Partial<HostBridgeDeps> = {}) {
@@ -69,6 +69,8 @@ function deps(overrides: Partial<HostBridgeDeps> = {}) {
         thumbnail: 'data:image/png;base64,YWJj',
       };
     },
+    canvasImport: (args: { canvas: string }) =>
+      Promise.resolve({ files: [{ relative: '素材/' + args.canvas + '.png' }], skipped: [] }),
     secretStatus,
     secretClear,
     secretReveal,
@@ -88,6 +90,9 @@ function deps(overrides: Partial<HostBridgeDeps> = {}) {
     secretClear,
     modelService,
     fetchMock,
+    canvasImport: vi.fn(() =>
+      Promise.resolve({ files: [], skipped: [] } satisfies CanvasImportResult),
+    ),
   };
 }
 
@@ -432,4 +437,27 @@ describe('任务资料包四项代办经 host/request', () => {
     );
     expect(d.replies[2]?.payload['result']).toEqual({ ok: false, reason: '文件不在清单里' });
   });
+
+  it('画布导入：把画布名交给注入的实现，原样回结果；取消也照回', async () => {
+    const d = deps();
+    const result: CanvasImportResult = {
+      files: [{ relative: '素材/1700000000000-图.png', width: 640, height: 480 }],
+      skipped: [{ name: '大图.png', reason: '单张超过 50 MB' }],
+    };
+    d.base.canvasImport = vi.fn(() => Promise.resolve(result));
+    await handleHostRequest(request('canvasImport', { canvas: '我的画布' }), d.base);
+    expect(d.base.canvasImport).toHaveBeenCalledWith({ canvas: '我的画布' });
+    expect(d.replies[0]?.payload['result']).toEqual(result);
+
+    d.base.canvasImport = vi.fn(() => Promise.resolve({ canceled: true }));
+    await handleHostRequest(request('canvasImport', { canvas: '别的画布' }), d.base);
+    expect(d.replies[1]?.payload['result']).toEqual({ canceled: true });
+  });
+
+  it('画布导入没接上时回错误，不让插件一直等', async () => {
+    const d = deps({ canvasImport: undefined });
+    await handleHostRequest(request('canvasImport', { canvas: '我的画布' }), d.base);
+    expect(String(d.replies[0]?.payload['error'])).toContain('画布导入');
+  });
+
 });

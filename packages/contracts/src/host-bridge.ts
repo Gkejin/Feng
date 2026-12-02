@@ -18,6 +18,8 @@ export const HOST_CAPABILITIES = {
   revealPath: 'revealPath',
   /** 分析一张图片，回宽高、主色、风格和缩略图；图片用 base64 或受限字节数组传入。 */
   analyzeImage: 'analyzeImage',
+  /** 画布导入：弹窗选图片，拷进指定画布的「素材」文件夹，回相对路径和能读到的宽高。 */
+  canvasImport: 'canvasImport',
   /**
    * 模型服务密钥：外壳代办查状态、清除、测连通；明文只在外壳主进程内存里用一下，
    * 不回插件、不进日志。setKey 不走这里。
@@ -184,3 +186,27 @@ export interface TaskDeliveryFileArgs {
 export type TaskDeliveryFileResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly reason: string };
+
+/** canvasImport：只给画布名；数据文件夹、素材路径和绝对路径都由外壳自己算。 */
+export interface CanvasImportArgs {
+  readonly canvas: string;
+}
+/** 拷进素材的那一份：相对路径 + nativeImage 能读到的宽高（svg 往往读不到，就不给）。 */
+export interface CanvasImportFile {
+  readonly relative: string;
+  readonly width?: number;
+  readonly height?: number;
+}
+/** 没拷的：原文件名和原因（符号链接、超 20 张、单张超 50 MB 等）。 */
+export interface CanvasImportSkipped {
+  readonly name: string;
+  readonly reason: string;
+}
+export interface CanvasImportResult {
+  readonly files: readonly CanvasImportFile[];
+  readonly skipped: readonly CanvasImportSkipped[];
+}
+/** 对话框点了取消。 */
+export interface CanvasImportCanceled {
+  readonly canceled: true;
+}

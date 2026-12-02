@@ -62,6 +62,7 @@ export const HOST_FILES = new Map([
   ['window-placement', '底座：窗口位置'],
   ['host-bridge', '底座：替插件代办系统能力的口子'],
   ['image-analyze', '底座：给插件代办看图片'],
+  ['canvas-import', '底座：给插件代办把选中的图片拷进画布素材'],
   ['knowledge-file-validator', '安全底线：受控文件「知识库」来源校验'],
   ['task-delivery-file-validator', '安全底线：受控文件「任务交付」来源校验'],
   ['task-handoff-host', '底座：替插件代办任务资料包的 token 仓、写包、读会话'],

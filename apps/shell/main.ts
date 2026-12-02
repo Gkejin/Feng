@@ -10,6 +10,7 @@ import {
   dialog,
   ipcMain,
   Menu,
+  nativeImage,
   Notification as SystemNotification,
   powerMonitor,
   powerSaveBlocker,
@@ -146,12 +147,15 @@ import {
   type RelatedMemory,
 } from './src/task-handoff';
 import { HOST_REPLY_EVENT, handleHostRequest, type HostBridgeDeps } from './src/host-bridge';
+import { createCanvasImportHost } from './src/canvas-import';
 import {
   copyFile as copyFileAsync,
   lstat as lstatAsync,
   mkdir as mkdirAsync,
+  readFile as readFileAsync,
   readdir as readdirAsync,
   realpath as realpathAsync,
+  stat as statAsync,
   writeFile as writeFileAsync,
 } from 'node:fs/promises';
 import { handleKnowledgeMcpViaPlugin } from './src/knowledge-mcp-forward';
@@ -801,6 +805,32 @@ async function readRenderRunState(sessionId: string): Promise<unknown> {
   return isRecord(runEvent) ? runEvent['state'] : null;
 }
 
+/** 画布导入：拷进插件数据/canvas/画布（和画布插件后端同一处），对话框挂主窗口，宽高读自 electron。 */
+const canvasImportHost = createCanvasImportHost({
+  canvasRoot: join(dataDirs.pluginData, 'canvas', '画布'),
+  dialog: {
+    showOpenDialog: ({ title, filters, properties }) => {
+      const options = {
+        title,
+        filters: filters.map((item) => ({ name: item.name, extensions: [...item.extensions] })),
+        properties: [...properties],
+      };
+      return mainWindow === null || mainWindow.isDestroyed()
+        ? dialog.showOpenDialog(options)
+        : dialog.showOpenDialog(mainWindow, options);
+    },
+  },
+  fs: {
+    lstat: lstatAsync,
+    stat: statAsync,
+    exists: (path) => Promise.resolve(existsSync(path)),
+    mkdir: (path, options) => mkdirAsync(path, options).then(() => undefined),
+    copyFile: copyFileAsync,
+    readFile: (path) => readFileAsync(path),
+  },
+  nativeImage,
+});
+
 /** 插件请本体代办的几件事：弹另存为、选文件夹、在资源管理器里选中。 */
 const hostBridgeDeps: HostBridgeDeps = {
   saveDialog: async ({ title, defaultName, extensions }) => {
@@ -827,6 +857,7 @@ const hostBridgeDeps: HostBridgeDeps = {
   },
   writeText: (path, text) => writeFileAsync(path, text, 'utf8'),
   reveal: (path) => shell.showItemInFolder(path),
+  canvasImport: (args) => canvasImportHost.run(args),
   reply: (pluginId, payload) => {
     if (baseEvents === null) return Promise.resolve();
     return baseEvents.sendCommand({
@@ -1392,7 +1423,14 @@ ipcMain.handle(HOST_GEMINI_BRIDGE_COMMAND_CHANNEL, async (event, payload: unknow
 });
 
 /** 画布界面能发的命令：列画布、新建、打开、保存，别的 op 一律不发。 */
-const CANVAS_COMMAND_OPS = ['canvas.list', 'canvas.create', 'canvas.load', 'canvas.save'] as const;
+const CANVAS_COMMAND_OPS = [
+  'canvas.list',
+  'canvas.create',
+  'canvas.load',
+  'canvas.save',
+  'canvas.import',
+  'canvas.asset',
+] as const;
 
 function isCanvasCommandOp(value: unknown): value is string {
   return typeof value === 'string' && (CANVAS_COMMAND_OPS as readonly string[]).includes(value);
@@ -1462,6 +1500,16 @@ ipcMain.handle(HOST_TASK_BOARD_COMMAND_CHANNEL, async (event, payload: unknown) 
       throw new Error('任务中心里界面只能关闭自动派给成员、打开自动派给成员');
     }
     command = { op: 'center', action, input: {} };
+  }
+  // 任务资料包和交付文件：只转这几个字段，路径、文件夹由插件请外壳代办时再核。
+  if (op === 'exportHandoff' || op === 'deliveryFile') {
+    const pick = (key: string): string => {
+      const value = payload[key];
+      return typeof value === 'string' ? value : '';
+    };
+    command = { op, requestId: pick('requestId'), taskId: pick('taskId') };
+    if (op === 'deliveryFile')
+      command = { ...command, relative: pick('relative'), action: pick('action') };
   }
   try {
     return await sendM7PluginCommand('task-board', TASK_BOARD_COMMAND_EVENT, command);

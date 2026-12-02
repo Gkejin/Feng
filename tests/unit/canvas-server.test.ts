@@ -1,10 +1,13 @@
-import { resolve, sep } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 interface ScopedFsLike {
   readText(path: string): Promise<string>;
+  readBytes?(path: string): Promise<Uint8Array>;
   size(path: string): Promise<number>;
   writeText(path: string, text: string): Promise<void>;
+  writeBytes?(path: string, bytes: Uint8Array): Promise<void>;
+  setSize?(path: string, size: number): void;
   list(path: string): Promise<string[]>;
   exists(path: string): Promise<boolean>;
   mkdir(path: string, options?: { recursive?: boolean }): Promise<void>;
@@ -16,6 +19,10 @@ interface Reply {
   op: string;
   ok: boolean;
   error?: string;
+  canceled?: boolean;
+  files?: { relative: string; width?: number; height?: number }[];
+  skipped?: { name: string; reason: string }[];
+  dataUrl?: string;
   canvases?: { name: string; updatedAt: number }[];
   canvas?: { nodes: unknown[]; edges: unknown[] };
 }
@@ -27,9 +34,14 @@ interface AppCtx {
   effect: (fn: () => (() => void) | void, label?: string) => void;
 }
 
+interface Resources {
+  dataDir: string;
+  askHost?: (op: string, args: Record<string, unknown>) => Promise<unknown>;
+}
+
 const serverUrl = new URL('../../plugins/canvas/server/index.mjs', import.meta.url).href;
 const { default: apply } = (await import(serverUrl)) as {
-  default: (ctx: AppCtx, resources: { dataDir: string }) => () => void;
+  default: (ctx: AppCtx, resources: Resources) => () => void;
 };
 const storeUrl = new URL('../../plugins/canvas/server/store.mjs', import.meta.url).href;
 const { canvasPaths } = (await import(storeUrl)) as {
@@ -37,13 +49,14 @@ const { canvasPaths } = (await import(storeUrl)) as {
 };
 
 const DATA_DIR = resolve('C:/fake-data');
-const ROOT = resolve(DATA_DIR, '我的', '画布');
+const ROOT = resolve(DATA_DIR, '画布');
 const key = (p: string): string => resolve(p);
 
 /** 内存假 fs：按 ctx.fs(scope) 的 ScopedFs 口径实现读写、列目录、建目录、改名。 */
 function makeFs(): ScopedFsLike {
   const files = new Map<string, string>();
-  const dirs = new Set<string>();
+  const blobs = new Map<string, Uint8Array>();
+  const sizeOverrides = new Map<string, number>();
   const addDirs = (p: string): void => {
     let current = key(p);
     dirs.add(current);
@@ -54,12 +67,13 @@ function makeFs(): ScopedFsLike {
       current = parent;
     }
   };
+  const dirs = new Set<string>();
   addDirs(ROOT);
   const children = (dir: string): string[] => {
     const base = key(dir);
     const prefix = base.endsWith(sep) ? base : base + sep;
     const names = new Set<string>();
-    for (const entry of [...dirs, ...files.keys()]) {
+    for (const entry of [...dirs, ...files.keys(), ...blobs.keys()]) {
       if (!entry.startsWith(prefix)) continue;
       const first = entry.slice(prefix.length).split(/[\\/]/)[0];
       if (first) names.add(first);
@@ -73,14 +87,33 @@ function makeFs(): ScopedFsLike {
         ? Promise.reject(new Error('ENOENT: ' + p))
         : Promise.resolve(text);
     },
+    readBytes(p) {
+      const bytes = blobs.get(key(p));
+      return bytes === undefined
+        ? Promise.reject(new Error('ENOENT: ' + p))
+        : Promise.resolve(bytes);
+    },
     size(p) {
-      const text = files.get(key(p));
+      const k = key(p);
+      const override = sizeOverrides.get(k);
+      if (override !== undefined) return Promise.resolve(override);
+      const bytes = blobs.get(k);
+      if (bytes !== undefined) return Promise.resolve(bytes.length);
+      const text = files.get(k);
       return text === undefined
         ? Promise.reject(new Error('ENOENT: ' + p))
         : Promise.resolve(text.length);
     },
+    setSize(p, size) {
+      sizeOverrides.set(key(p), size);
+    },
     writeText(p, text) {
       files.set(key(p), text);
+      addDirs(resolve(key(p), '..'));
+      return Promise.resolve();
+    },
+    writeBytes(p, bytes) {
+      blobs.set(key(p), bytes);
       addDirs(resolve(key(p), '..'));
       return Promise.resolve();
     },
@@ -89,7 +122,7 @@ function makeFs(): ScopedFsLike {
     },
     exists(p) {
       const k = key(p);
-      return Promise.resolve(files.has(k) || dirs.has(k));
+      return Promise.resolve(files.has(k) || blobs.has(k) || dirs.has(k));
     },
     mkdir(p) {
       addDirs(p);
@@ -109,14 +142,16 @@ function makeFs(): ScopedFsLike {
 interface Harness {
   ctx: AppCtx;
   fs: ScopedFsLike;
+  askHost: ReturnType<typeof vi.fn>;
   handler: (payload: unknown) => void;
   send: (requestId: string, op: string, extra?: Record<string, unknown>) => Promise<Reply>;
   dispose: () => void;
 }
 
-function setup(): Harness {
+function setup(askHostImpl?: (op: string, args: Record<string, unknown>) => Promise<unknown>): Harness {
   const fs = makeFs();
   const on = vi.fn();
+  const askHost = vi.fn(askHostImpl ?? (() => Promise.resolve({})));
   const ctx: AppCtx = {
     on,
     emit: vi.fn(),
@@ -126,7 +161,7 @@ function setup(): Harness {
       if (typeof stop === 'function') this.disposeEffect = stop;
     },
   };
-  const dispose = apply(ctx, { dataDir: DATA_DIR });
+  const dispose = apply(ctx, { dataDir: DATA_DIR, askHost });
   expect(on).toHaveBeenCalledWith('canvas/command', expect.any(Function));
   const handler = on.mock.calls[0]![1] as (payload: unknown) => void;
   const replies = new Map<string, Reply>();
@@ -138,6 +173,7 @@ function setup(): Harness {
   return {
     ctx,
     fs,
+    askHost,
     handler,
     send: async (requestId, op, extra = {}) => {
       handler({ requestId, op, ...extra });
@@ -270,5 +306,79 @@ describe('canvas server 命令路由', () => {
     dispose();
     if (typeof cleanup === 'function') cleanup();
     expect(stop).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('canvas.import / canvas.asset', () => {
+  it('import 成功：请外壳代办，回 files 和 skipped', async () => {
+    const files = [{ relative: '素材/a.png', width: 10, height: 20 }];
+    const skipped = [{ name: 'b.gif', reason: '太大' }];
+    const h = setup(() => Promise.resolve({ files, skipped }));
+    const reply = await h.send('imp1', 'canvas.import', { name: '甲' });
+    expect(reply).toMatchObject({
+      requestId: 'imp1', op: 'canvas.import', ok: true, files, skipped,
+    });
+    expect(h.askHost).toHaveBeenCalledWith('canvasImport', { canvas: '甲' });
+  });
+
+  it('import 取消回 canceled:true', async () => {
+    const h = setup(() => Promise.resolve({ canceled: true }));
+    expect(await h.send('imp2', 'canvas.import', { name: '甲' })).toMatchObject({
+      requestId: 'imp2', op: 'canvas.import', ok: true, canceled: true,
+    });
+  });
+
+  it('import 代办报错回 ok:false 带 error', async () => {
+    const h = setup(() => Promise.reject(new Error('用户没给权限')));
+    const reply = await h.send('imp3', 'canvas.import', { name: '甲' });
+    expect(reply).toMatchObject({ requestId: 'imp3', op: 'canvas.import', ok: false });
+    expect(reply.error).toBe('用户没给权限');
+  });
+
+  it('asset 正常读 png 回 dataUrl', async () => {
+    const h = setup();
+    const abs = join(canvasPaths(ROOT, '甲').dir, '素材', 'a.png');
+    const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    await h.fs.writeBytes!(abs, bytes);
+    const reply = await h.send('as1', 'canvas.asset', { name: '甲', path: '素材/a.png' });
+    expect(reply).toMatchObject({ requestId: 'as1', op: 'canvas.asset', ok: true });
+    expect(reply.dataUrl).toBe(
+      'data:image/png;base64,' + Buffer.from(bytes).toString('base64'),
+    );
+  });
+
+  it('asset 拒 .. 路径', async () => {
+    const h = setup();
+    const reply = await h.send('as2', 'canvas.asset', { name: '甲', path: '素材/../画布.json' });
+    expect(reply.ok).toBe(false);
+    expect(reply.error).toBeTypeOf('string');
+  });
+
+  it('asset 拒绝对路径', async () => {
+    const h = setup();
+    const reply = await h.send('as3', 'canvas.asset', {
+      name: '甲', path: 'D:/数据/画布/甲/素材/a.png',
+    });
+    expect(reply.ok).toBe(false);
+    expect(reply.error).toBeTypeOf('string');
+  });
+
+  it('asset 拒不认的扩展名', async () => {
+    const h = setup();
+    const abs = join(canvasPaths(ROOT, '甲').dir, '素材', 'a.txt');
+    await h.fs.writeBytes!(abs, new Uint8Array([1, 2, 3]));
+    const reply = await h.send('as4', 'canvas.asset', { name: '甲', path: '素材/a.txt' });
+    expect(reply.ok).toBe(false);
+    expect(reply.error).toBeTypeOf('string');
+  });
+
+  it('asset 拒超过 30 MB 的文件', async () => {
+    const h = setup();
+    const abs = join(canvasPaths(ROOT, '甲').dir, '素材', 'big.png');
+    await h.fs.writeBytes!(abs, new Uint8Array([1, 2, 3]));
+    h.fs.setSize!(abs, 30 * 1024 * 1024 + 1);
+    const reply = await h.send('as5', 'canvas.asset', { name: '甲', path: '素材/big.png' });
+    expect(reply.ok).toBe(false);
+    expect(reply.error).toContain('30 MB');
   });
 });

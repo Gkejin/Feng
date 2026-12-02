@@ -38,6 +38,9 @@ describe('插件请本体代办的约定', () => {
     expect(HOST_CAPABILITIES.analyzeImage).toBe('analyzeImage');
     expect(isHostOp('analyzeImage')).toBe(true);
     expect(hostPermissionOf('analyzeImage')).toBe('host:analyzeImage');
+    expect(HOST_CAPABILITIES.canvasImport).toBe('canvasImport');
+    expect(isHostOp('canvasImport')).toBe(true);
+    expect(hostPermissionOf('canvasImport')).toBe('host:canvasImport');
     expect(isHostOp('modelServicesSecret')).toBe(true);
     expect(HOST_CAPABILITIES.modelServicesSecret).toBe('modelServicesSecret');
     expect(hostPermissionOf('modelServicesSecret')).toBe('host:modelServicesSecret');
@@ -68,6 +71,7 @@ describe('插件请本体代办的约定', () => {
     const writeArgs = { token: 't1', documents: { '任务卡.md': 'hi' }, files: [{ taskId: 'task-7', relative: 'a.txt' }] };
     const sessionArgs = { taskId: 'task-7' };
     const deliveryArgs = { taskId: 'task-7', relative: 'a.txt', action: 'open' };
+    const importArgs = { canvas: '我的画布' };
     expect(parseHostAskRequest(wrap('taskHandoffFolder', folderArgs))).toEqual(
       wrap('taskHandoffFolder', folderArgs),
     );
@@ -79,6 +83,9 @@ describe('插件请本体代办的约定', () => {
     );
     expect(parseHostAskRequest(wrap('taskDeliveryFile', deliveryArgs))).toEqual(
       wrap('taskDeliveryFile', deliveryArgs),
+    );
+    expect(parseHostAskRequest(wrap('canvasImport', importArgs))).toEqual(
+      wrap('canvasImport', importArgs),
     );
   });
 
