@@ -12,7 +12,7 @@ import {
   type Message as MessageParam,
 } from '@earendil-works/pi-ai';
 import { FENG_MODEL_ENV, TASK_MCP_PROTOCOL, taskMcpPipeName } from '@feng/contracts';
-import { runCli, type Settings, type TaskPipeLink } from './cli.ts';
+import { runCli, type Settings, type SignalSource, type TaskPipeLink } from './cli.ts';
 import type { AgentEvent, StreamFn } from '@feng/agent-core';
 
 /** runCli 与智能体写回日志行里的事件，测试按 type 过滤、读 reason。 */
@@ -1318,6 +1318,59 @@ function fakeTaskBridge(reply: { ok: boolean; error: string } = { ok: true, erro
   };
 }
 
+/** 假的 process：记下注册的关停监听，测试里 emit 一下就当系统发了信号。 */
+function fakeSignalSource(): {
+  source: SignalSource;
+  emit: (signal: 'SIGINT' | 'SIGTERM') => void;
+  listenerCount: (signal: string) => number;
+} {
+  const registered = new Map<string, Set<() => void>>();
+  return {
+    source: {
+      on(event: string, listener: () => void): unknown {
+        const set = registered.get(event) ?? new Set<() => void>();
+        set.add(listener);
+        registered.set(event, set);
+        return undefined;
+      },
+      off(event: string, listener: () => void): unknown {
+        registered.get(event)?.delete(listener);
+        return undefined;
+      },
+    },
+    emit(signal) {
+      for (const listener of [...(registered.get(signal) ?? [])]) listener();
+    },
+    listenerCount: (signal) => registered.get(signal)?.size ?? 0,
+  };
+}
+
+/** 等条件成立：用来等 runCli 真的走到某一步，信号要在这之后才发。 */
+async function waitFor(check: () => boolean, ms = 2_000): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error('等太久了');
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+}
+
+/** 一直挂着的流：发信号时这一轮还没结束，测试自己决定什么时候放它走。 */
+function gatedStream(): { streamFn: StreamFn; release: (final: AssistantMessage) => void } {
+  let release: (final: AssistantMessage) => void = () => undefined;
+  const gate = new Promise<AssistantMessage>((resolve) => {
+    release = resolve;
+  });
+  const streamFn: StreamFn = () => {
+    const stream = createAssistantMessageEventStream();
+    void gate.then((final) => {
+      stream.push({ type: 'start', partial: message({ content: [], stopReason: 'stop' }) });
+      stream.push({ type: 'done', reason: 'stop', message: final });
+    });
+    return stream;
+  };
+  return { streamFn, release };
+}
+
 /** 假的任务中心管道：linked 为假就是风没开（连不上），为真就回一根记下命令的管道。 */
 function fakeTaskPipe(
   options: { linked?: boolean; reject?: (command: TaskCommand) => Error } = {},
@@ -1417,6 +1470,9 @@ describe('命令行挂任务中心', () => {
       openDirectTaskBridge?: (dataDir: string) => Promise<ReturnType<typeof fakeTaskBridge>>;
       env?: Record<string, string>;
       log?: (line: string) => void;
+      signalSource?: SignalSource;
+      exit?: (code: number) => void;
+      shutdownTimeoutMs?: number;
     },
   ): Promise<number> =>
     runCli(
@@ -1435,6 +1491,11 @@ describe('命令行挂任务中心', () => {
           ? {}
           : { openDirectTaskBridge: options.openDirectTaskBridge }),
         ...(options.env === undefined ? {} : { env: options.env }),
+        ...(options.signalSource === undefined ? {} : { signalSource: options.signalSource }),
+        ...(options.exit === undefined ? {} : { exit: options.exit }),
+        ...(options.shutdownTimeoutMs === undefined
+          ? {}
+          : { shutdownTimeoutMs: options.shutdownTimeoutMs }),
       },
     );
 
@@ -1669,6 +1730,103 @@ describe('命令行挂任务中心', () => {
     expect(pipe.sent.map((call) => call.payload.action)).toEqual(['startBySelf']);
     expect(lines.join('\n')).not.toContain('"ok":false');
     expect(pipe.closedCount()).toBe(1);
+  });
+
+  it('收到 SIGTERM 时把还在做上的任务放回队里，退出码 143', async () => {
+    const bridge = fakeTaskBridge();
+    const signals = fakeSignalSource();
+    const exitCodes: number[] = [];
+    const gated = gatedStream();
+    const running = runWithTask(
+      { taskId: 't12', who: '小风' },
+      {
+        streamFn: gated.streamFn,
+        taskBridge: bridge,
+        signalSource: signals.source,
+        exit: (code) => exitCodes.push(code),
+      },
+    );
+    // 等这一轮真的标成在做，再发信号。
+    await waitFor(() => bridge.calls.length === 1);
+    signals.emit('SIGTERM');
+    await waitFor(() => exitCodes.length === 1);
+
+    expect(exitCodes).toEqual([143]);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
+    expect(bridge.calls[1]?.payload.actor).toEqual({ role: 'dispatcher', memberId: '小风' });
+    expect(bridge.calls[1]?.payload.input).toMatchObject({
+      taskId: 't12',
+      reason: '命令行被关掉，放回队里',
+    });
+
+    // 放走这一轮：收尾和 finally 都不再补一条，监听也摘掉了。
+    gated.release(replyOf('状态：没做完'));
+    await running;
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
+    expect(signals.listenerCount('SIGTERM')).toBe(0);
+  });
+
+  it('已经交回（待验收）后再收到信号，不再放回队里', async () => {
+    const bridge = fakeTaskBridge();
+    const signals = fakeSignalSource();
+    const exitCodes: number[] = [];
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () => streamOf(replyOf('状态：做完，改好了')),
+        taskBridge: bridge,
+        signalSource: signals.source,
+        exit: (code) => exitCodes.push(code),
+        log: (line) => {
+          // 交回这条命令发出去之后再发信号：这时不该再放回队里。
+          if (line.includes('"action":"submit"')) signals.emit('SIGTERM');
+        },
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
+    expect(exitCodes).toEqual([143]);
+  });
+
+  it('桥卡住时最多等一会儿就照样退，退出码 130', async () => {
+    const calls: TaskCommand[] = [];
+    const stuck = {
+      calls,
+      sendCommand(command: unknown): Promise<unknown> {
+        const sent = command as TaskCommand;
+        calls.push(sent);
+        // 放回队里这条卡住不回：进程不能跟着一起卡死。
+        if (sent.payload.action === 'requeue') return new Promise<unknown>(() => undefined);
+        return Promise.resolve(taskReply(sent));
+      },
+    };
+    const signals = fakeSignalSource();
+    const exitCodes: number[] = [];
+    const gated = gatedStream();
+    const running = runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: gated.streamFn,
+        taskBridge: stuck,
+        signalSource: signals.source,
+        exit: (code) => exitCodes.push(code),
+        shutdownTimeoutMs: 20,
+      },
+    );
+    await waitFor(() => calls.length === 1);
+    const sentAt = Date.now();
+    signals.emit('SIGINT');
+    await waitFor(() => exitCodes.length === 1);
+
+    expect(Date.now() - sentAt).toBeGreaterThanOrEqual(15);
+    expect(exitCodes).toEqual([130]);
+    expect(calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
+
+    // 卡住的那条不再补发。
+    gated.release(replyOf('状态：没做完'));
+    await running;
+    expect(calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
   });
 
   // 任务中心管道是 Windows 命名管道，别的系统上没有这根东西。

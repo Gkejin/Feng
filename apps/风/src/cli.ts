@@ -169,6 +169,18 @@ export interface CliDeps {
   ensureBase?: (dataRoot: string) => Promise<{ readonly address: { readonly token: string } } | null>;
   /** 换掉直写任务库的桥，测试里注入；不给就按 FENG_DATA_DIR 直写任务库。 */
   openDirectTaskBridge?: (dataDir: string) => Promise<TaskBridge | undefined>;
+  /** 监听关停信号的对象；不给就用 process，测试里注入假的。 */
+  signalSource?: SignalSource;
+  /** 退出进程；不给就 process.exit。测试注入假的，免得把测试进程带走。 */
+  exit?: (code: number) => void;
+  /** 收到关停信号后等任务中心回话的上限；缺省 3 秒，测试里调小免得干等。 */
+  shutdownTimeoutMs?: number;
+}
+
+/** 监听关停信号的最小接口：process 满足它，测试里注入假的按需发信号。 */
+export interface SignalSource {
+  on(event: string, listener: () => void): unknown;
+  off(event: string, listener: () => void): unknown;
 }
 
 /** 任务中心的桥：和 plugins/dispatch/mcp/direct.mjs 的 createDirectBridge 同形状，单测注入假桥。 */
@@ -244,6 +256,15 @@ function centerResultOf(reply: unknown): { ok: boolean; error: string } {
 
 /** 等风回一条任务中心命令的上限：风开着时管道就在本机，超时说明风没理，当连不上处理。 */
 const TASK_PIPE_TIMEOUT_MS = 30_000;
+
+/** 收到关停信号后等任务中心回话的上限：发完就退，桥卡住也最多等这么久。 */
+const DEFAULT_SHUTDOWN_TIMEOUT_MS = 3_000;
+
+/** 被关掉时放回队里写的原因：下一个领到的人从任务卡里看得到这一轮是被关掉才断的。 */
+const SHUTDOWN_REQUEUE_REASON = '命令行被关掉，放回队里';
+
+/** 关停信号对应的退出码：和系统惯例一致，Ctrl+C 是 130，SIGTERM 是 143。 */
+const SHUTDOWN_SIGNAL_CODES: Readonly<Record<string, number>> = { SIGINT: 130, SIGTERM: 143 };
 
 /** 本机的任务中心管道名：给了 FENG_MCP_PIPE 就用它，没给按主机和用户算，和外壳起的管道同名。 */
 function taskPipePath(): string {
@@ -711,6 +732,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   let taskStarted = false;
   /** 收尾已经交回或放回；异常时留 false，交给 finally 按「会话中断」放回。 */
   let taskSettled = false;
+  /** 交回（submit）已经发出去还没回：这时收到关停不再放回，免得把交上去的又放回队里。 */
+  let taskSettling = false;
   /** 发一条任务中心命令：动作、这个动作认的角色、除编号外的入参。没挂上就什么也不发。 */
   const sendTaskCommand = async (
     action: string,
@@ -751,6 +774,61 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     log(JSON.stringify({ type: 'task_board', action, ok: result.ok, error: result.error }));
     return result;
   };
+
+  const signalSource: SignalSource = deps.signalSource ?? process;
+  const exitProcess = deps.exit ?? ((code: number) => process.exit(code));
+  const shutdownTimeoutMs = deps.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
+  /** 关停只处理一次：连按两下 Ctrl+C 不重复发命令。 */
+  let shuttingDown = false;
+  /**
+   * 被关掉时（Ctrl+C、SIGTERM、父进程发的关停）：这一轮还挂在「在做」上就先经任务中心放回队里，
+   * 发完或等够时间就退。已经交回、正在交回的不动，免得把交上去的又放回去。
+   */
+  const onShutdown = async (signal: string): Promise<void> => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    if (taskStarted && !taskSettled && !taskSettling) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let timedOut = false;
+      try {
+        await Promise.race([
+          sendTaskCommand('requeue', 'dispatcher', { reason: SHUTDOWN_REQUEUE_REASON }),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(() => {
+              timedOut = true;
+              resolve();
+            }, shutdownTimeoutMs);
+          }),
+        ]);
+      } catch {
+        // 桥不通了：进程马上退，错误不再记。
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
+      if (timedOut) {
+        log(
+          JSON.stringify({
+            type: 'task_board',
+            action: 'requeue',
+            ok: false,
+            error: `任务中心没回话（等了 ${shutdownTimeoutMs} 毫秒），照退`,
+          }),
+        );
+      }
+      // 已经试过一次：进程马上退，finally 里不再重发。
+      taskSettled = true;
+    }
+    exitProcess(SHUTDOWN_SIGNAL_CODES[signal] ?? 1);
+  };
+  // 带 --task-id 才接住关停信号：没挂任务中心就按系统默认的退法，不必多绕一层。
+  const shutdownHandlers: { signal: string; handler: () => void }[] = [];
+  if (taskId !== undefined) {
+    for (const signal of ['SIGINT', 'SIGTERM']) {
+      const handler = () => void onShutdown(signal);
+      signalSource.on(signal, handler);
+      shutdownHandlers.push({ signal, handler });
+    }
+  }
   const writer = createSessionWriter(
     sessionFile(sessionsDir, sessionId),
     redactSecrets(messages.map(cleanAssistantMessage), secrets),
@@ -1168,6 +1246,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
         .map((line) => line.trim())
         .find((line) => line !== '') ?? '';
     const finished = /^状态[：:]\s*做完/u.test(firstLine);
+    // 交回命令发出去到回话之间算「正在交回」：这期间收到关停不再放回队里。
+    taskSettling = true;
     try {
       await sendTaskCommand(
         finished ? 'submit' : 'requeue',
@@ -1187,6 +1267,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
           error: error instanceof Error ? error.message : String(error),
         }),
       );
+    } finally {
+      taskSettling = false;
     }
   };
 
@@ -1411,6 +1493,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
         // 桥也不通了：错误已经记过一行，这里不再盖掉原来的异常。
       }
     }
+    // 信号监听摘掉：跑完还留着的话，后面接着跑的代码会莫名其妙被退掉。
+    for (const { signal, handler } of shutdownHandlers) signalSource.off(signal, handler);
     // 兜底对齐；正常路径每条消息已经落盘了。
     sessionWriter.sync(agent.state.messages);
     await mcp.close();
