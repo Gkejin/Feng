@@ -8,6 +8,7 @@ import {
   type StartMode,
 } from '@feng/contracts';
 import { PluginFrame } from '../components/PluginFrame';
+import { ContextSection } from '../components/side-panel/ContextSection';
 import { NoPluginPanel } from '../components/status/NoPluginPanel';
 import type { UiPluginDefinition } from './define';
 import { createStore, useStore } from './kit/store';
@@ -141,6 +142,8 @@ export function framePanels(bridge: HostBridge, getJson = fetchJson): UiPluginDe
     },
     contributes: [
       { slot: 'region.left', component: LeftPanels, order: 100 },
+      // 右栏五组按 order 排：环境 10、上下文 20、输出文件 30、更改 40、后台任务（任务清单）50。
+      { slot: 'region.right', component: ContextSection, order: 20 },
       { slot: 'region.right', component: RightPanels, order: 100 },
       { slot: 'timeline.footer', component: FooterCards, order: 100 },
     ],

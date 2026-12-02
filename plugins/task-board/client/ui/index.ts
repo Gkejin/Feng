@@ -14,6 +14,8 @@ export default definePlugin({
     {
       slot: 'region.right',
       component: TaskBoard,
+      // 右栏第五组「后台任务」，排在本体的环境、上下文、输出文件、更改之后。
+      order: 50,
       region: { name: '任务与审批', tab: '任务与审批', rail: '任务清单' },
       useBadge: useWaitingBadge,
     },
