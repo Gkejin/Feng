@@ -17,7 +17,7 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
 /**
  * 可选依赖：提供方没装也照常跑，写进 requires 反而会让提供方没装时自己也起不来。
- * 只有这里列的几条可以不写进 requires，每条都得有兜底。
+ * 清单里 optional 写了的算声明过；只有这里列的几条可以不写进清单，每条都得有兜底。
  */
 const OPTIONAL_READS: Readonly<Record<string, readonly string[]>> = {
   // butler/server/index.mjs getHealthService：先 try 直接取，再走 reflect，取不到不抛
@@ -115,14 +115,21 @@ describe('插件清单写全服务依赖', () => {
     expect(problems).toEqual([]);
   });
 
-  it('插件取的服务都写进清单 requires；不写的只有带兜底的可选依赖', async () => {
+  it('插件取的服务都写进清单 requires 或 optional；不写清单的只有带兜底的可选依赖', async () => {
     const problems: string[] = [];
     const optionalSeen = new Set<string>();
     for (const manifest of await scanPluginManifests(PLUGINS_DIR)) {
       const optional = OPTIONAL_READS[manifest.id] ?? [];
+      // 清单里的 optional 和 requires 一样算「声明过」，区别只是装载器不拿它判缺服务、不排顺序。
+      const declaredOptional = manifest.optional ?? [];
       for (const service of optional) {
         if (manifest.requires.includes(service)) {
           problems.push(`${manifest.id} 把可选依赖 ${service} 写进了 requires，从可选清单里删掉`);
+        }
+      }
+      for (const service of declaredOptional) {
+        if (manifest.requires.includes(service)) {
+          problems.push(`${manifest.id} 的 ${service} 同时写在 requires 和 optional 里，二选一`);
         }
       }
       for (const use of usesOf(sourcesOf(manifest.id), READ_PATTERN)) {
@@ -138,7 +145,10 @@ describe('插件清单写全服务依赖', () => {
           optionalSeen.add(`${manifest.id} ${use.name}`);
           continue;
         }
-        problems.push(`${manifest.id} 取了 ${use.name}（${use.file}），清单 requires 没写`);
+        if (declaredOptional.includes(use.name)) {
+          continue;
+        }
+        problems.push(`${manifest.id} 取了 ${use.name}（${use.file}），清单 requires 和 optional 都没写`);
       }
     }
     for (const [pluginId, services] of Object.entries(OPTIONAL_READS)) {

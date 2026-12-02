@@ -525,6 +525,9 @@ importers:
 
   plugins/canvas:
     dependencies:
+      '@feng/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@xyflow/react':
         specifier: 12.9.3
         version: 12.9.3(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
