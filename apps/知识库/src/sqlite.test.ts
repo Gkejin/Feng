@@ -212,7 +212,7 @@ describe('SQLite FTS5 trigram', () => {
           const 列 = db
             .prepare('PRAGMA table_info(块)')
             .all()
-            .map((行) => String(行['name']));
+            .map((行) => String(行.name));
           expect(列).toContain('相对目录');
           expect(列).toContain('标题路径文本');
           expect(列).toContain('标签');
@@ -250,7 +250,7 @@ describe('SQLite FTS5 trigram', () => {
         const 行 = db
           .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = '块向量'")
           .get();
-        expect(String(行?.['sql'] ?? '')).toContain('FLOAT[384]');
+        expect(String(行?.sql ?? '')).toContain('FLOAT[384]');
         expect(读取索引状态(db, 向量维度状态键)).toBe('384');
         expect(读取索引状态(db, 向量模型状态键)).toBe('模型甲（待重建）');
         写入索引状态(db, 向量模型状态键, '模型甲');

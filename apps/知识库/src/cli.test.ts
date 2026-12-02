@@ -81,10 +81,7 @@ describe('命令行', () => {
       正常路径,
       '---\ntags: [财务, 额度]\n---\n# 额度上限\n\n## 细则\n\n额度上限的细则说明，派活上限在这里写死。\n',
     );
-    writeFileSync(
-      归档路径,
-      '---\ntags: [财务]\n---\n# 额度上限（作废）\n\n旧的额度上限说明。\n',
-    );
+    writeFileSync(归档路径, '---\ntags: [财务]\n---\n# 额度上限（作废）\n\n旧的额度上限说明。\n');
     writeFileSync(
       同级路径,
       '---\ntags: [人事]\n---\n# 额度上限\n\n## 细则\n\n人事口径的额度上限细则。\n',
@@ -113,10 +110,7 @@ describe('命令行', () => {
     expect(建库['新增文件数']).toBe(3);
 
     const 搜 = (参数: string[]): Record<string, unknown>[] =>
-      JSON.parse(运行(['搜', '额度上限', ...公共, '--json', ...参数])) as Record<
-        string,
-        unknown
-      >[];
+      JSON.parse(运行(['搜', '额度上限', ...公共, '--json', ...参数])) as Record<string, unknown>[];
 
     const 全部 = 搜([]);
     expect(全部.length).toBeGreaterThan(0);

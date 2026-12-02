@@ -74,7 +74,7 @@ function 规范路径(路径: string): string {
 
 function 解析标签列表(原文: string): string[] {
   try {
-    const 值 = JSON.parse(原文);
+    const 值: unknown = JSON.parse(原文);
     if (Array.isArray(值)) return 值.map((项) => String(项));
   } catch {
     // 旧库里没有这一列，或手工写入的不是 JSON，按无标签处理。
@@ -82,8 +82,14 @@ function 解析标签列表(原文: string): string[] {
   return [];
 }
 
+function 取文本(值: unknown, 兜底: string): string {
+  if (typeof 值 === 'string') return 值;
+  if (typeof 值 === 'number' || typeof 值 === 'boolean') return String(值);
+  return 兜底;
+}
+
 function 转行(记录: Record<string, unknown>): 索引行 {
-  const 标签原文 = String(记录['标签'] ?? '[]');
+  const 标签原文 = 取文本(记录['标签'], '[]');
   return {
     块标识: String(记录['块标识']),
     文件路径: String(记录['文件路径']),
@@ -98,8 +104,8 @@ function 转行(记录: Record<string, unknown>): 索引行 {
     修改时间毫秒: Number(记录['修改时间毫秒']),
     修改时间: String(记录['修改时间']),
     文件大小: Number(记录['文件大小']),
-    相对目录: String(记录['相对目录'] ?? ''),
-    标题路径文本: String(记录['标题路径文本'] ?? 记录['标题路径'] ?? ''),
+    相对目录: 取文本(记录['相对目录'], ''),
+    标题路径文本: 取文本(记录['标题路径文本'] ?? 记录['标题路径'], ''),
     标签: 标签原文,
     标签列表: 解析标签列表(标签原文),
   };
@@ -175,7 +181,7 @@ const 建表语句 = [
 
 function 确保新列(db: DatabaseSync): void {
   const 列信息 = db.prepare('PRAGMA table_info(块)').all();
-  const 列名 = new Set(列信息.map((列) => String(列['name'])));
+  const 列名 = new Set(列信息.map((列) => String(列.name)));
   if (新列.every((列) => 列名.has(列))) return;
   // FTS5 虚拟表不能 ALTER 加列，旧表整体重建；清空文件记录让下次增量索引重写全部块。
   db.exec('DROP TABLE 块');
@@ -227,7 +233,7 @@ function 读取已记录向量维度(db: DatabaseSync): number | undefined {
     .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
     .get(向量表名);
   if (行 === undefined) return undefined;
-  const 匹配 = /embedding\s+FLOAT\[(\d+)\]/iu.exec(String(行['sql'] ?? ''));
+  const 匹配 = /embedding\s+FLOAT\[(\d+)\]/iu.exec(String(行.sql ?? ''));
   if (匹配 === null) return undefined;
   const 维度 = Number(匹配[1]);
   return Number.isInteger(维度) && 维度 > 0 ? 维度 : undefined;
@@ -424,7 +430,7 @@ function 取相对目录(相对路径: string): string {
 
 function 取标题路径文本(标题路径: string): string {
   try {
-    const 值 = JSON.parse(标题路径);
+    const 值: unknown = JSON.parse(标题路径);
     if (Array.isArray(值)) return 值.map((项) => String(项)).join(' > ');
   } catch {
     // 不是 JSON 就按纯文本标题路径用。
@@ -568,11 +574,11 @@ export function 查询向量邻居(
         ' WHERE embedding MATCH ? ORDER BY distance LIMIT ?',
     )
     .all(转向量位(向量), 上限);
-  const 段标识表 = 行表.map((行) => String(行['chunk_id']));
+  const 段标识表 = 行表.map((行) => String(行.chunk_id));
   const 距离表 = new Map<string, number>();
   行表.forEach((行, 序) => {
     const 段标识 = 段标识表[序] ?? '';
-    if (段标识 !== '') 距离表.set(段标识, Number(行['distance']));
+    if (段标识 !== '') 距离表.set(段标识, Number(行.distance));
   });
   const 块表 = new Map<string, string>();
   for (const 片 of 分片(段标识表, 400)) {

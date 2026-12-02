@@ -70,12 +70,12 @@ function 建测试库(): 测试库 {
 // 假嵌入：按关键词落到不同的一维 one-hot，单测不下载真模型，也不算网络。
 function 假嵌入(模型名: string, 维度 = 默认向量维度): 嵌入函数 {
   登记嵌入模型(模型名, 维度);
-  return async (文本) => {
+  return (文本) => {
     const 向量 = new Float32Array(维度);
     if (文本.includes('配额') && 向量.length > 1) 向量[1] = 1;
     else if (文本.includes('额度') && 向量.length > 2) 向量[2] = 1;
     else 向量[0] = 1;
-    return 向量;
+    return Promise.resolve(向量);
   };
 }
 
@@ -125,9 +125,7 @@ describe('混合检索降级', () => {
 
       const 出错 = await 搜索混合(db, {
         查询词: '额度',
-        嵌入函数: async () => {
-          throw new Error('断网了');
-        },
+        嵌入函数: () => Promise.reject(new Error('断网了')),
       });
       expect(出错.length).toBeGreaterThan(0);
       expect(出错.every((行) => 行.mode === 只按字面找)).toBe(true);
@@ -243,7 +241,7 @@ describe('向量增量', () => {
       const 行 = db
         .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = '块向量'")
         .get();
-      expect(String(行?.['sql'] ?? '')).toContain('FLOAT[384]');
+      expect(String(行?.sql ?? '')).toContain('FLOAT[384]');
       expect(读取索引状态(db, 向量维度状态键)).toBe('384');
       expect(读取索引状态(db, 向量模型状态键)).toBe('假模型甲');
       const 命中 = await 搜索混合(db, {
@@ -267,7 +265,7 @@ describe('向量增量', () => {
     };
     await 建立向量索引(选);
     const { db: 开库前 } = 打开索引数据库(数据库路径, 扩展路径);
-    const 前版本 = Number(开库前.prepare('PRAGMA schema_version').get()?.['schema_version']);
+    const 前版本 = Number(开库前.prepare('PRAGMA schema_version').get()?.schema_version);
     开库前.close();
 
     const 二次 = await 建立向量索引(选);
@@ -275,12 +273,12 @@ describe('向量增量', () => {
 
     const { db: 开库后 } = 打开索引数据库(数据库路径, 扩展路径);
     try {
-      const 后版本 = Number(开库后.prepare('PRAGMA schema_version').get()?.['schema_version']);
+      const 后版本 = Number(开库后.prepare('PRAGMA schema_version').get()?.schema_version);
       expect(后版本).toBe(前版本);
       const 行 = 开库后
         .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = '块向量'")
         .get();
-      expect(String(行?.['sql'] ?? '')).toContain('FLOAT[' + 默认向量维度 + ']');
+      expect(String(行?.sql ?? '')).toContain('FLOAT[' + 默认向量维度 + ']');
     } finally {
       开库后.close();
     }

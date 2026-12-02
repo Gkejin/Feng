@@ -147,7 +147,7 @@ export function 合并RRF<T extends 带块标识>(
   字面: T[],
   向量: T[],
   选项: RRF选项 = {},
-): Array<T & { rrf分值: number }> {
+): (T & { rrf分值: number })[] {
   const k = 选项.k ?? 60;
   const 分值 = new Map<string, number>();
   const 行表 = new Map<string, T>();
@@ -162,7 +162,7 @@ export function 合并RRF<T extends 带块标识>(
   累计(向量);
   return [...分值.entries()]
     .sort((甲, 乙) => 乙[1] - 甲[1] || 甲[0].localeCompare(乙[0]))
-    .map(([块标识, 分]) => ({ ...(行表.get(块标识) as T), rrf分值: 分 }));
+    .map(([块标识, 分]) => ({ ...行表.get(块标识)!, rrf分值: 分 }));
 }
 
 export const 只按字面找 = '只按字面找';
@@ -193,7 +193,7 @@ export async function 搜索混合(db: DatabaseSync, 选项: 混合搜索选项)
     查询向量 = undefined;
   }
   if (查询向量 === undefined || 查询向量.length === 0) return 只字面();
-  let 向量行: 索引行[] = [];
+  let 向量行: 索引行[];
   try {
     const 邻居 = 查询向量邻居(db, 查询向量, 候选数);
     const 顺序 = new Map(邻居.map((项, 序) => [项.块标识, 序]));

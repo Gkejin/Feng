@@ -187,10 +187,7 @@ function 模型缓存目录(数据库路径: string): string {
 }
 
 // 配置里没写模型名就不加载模型，整套退回只按字面找（单测也靠这个不下载模型）。
-async function 加载配置里的嵌入(
-  配置: 范围配置,
-  数据库路径: string,
-): Promise<嵌入函数 | undefined> {
+async function 加载配置里的嵌入(配置: 范围配置, 数据库路径: string): Promise<嵌入函数 | undefined> {
   const 模型 = 配置.嵌入模型;
   if (模型 === undefined || 模型.trim() === '') return undefined;
   return 加载嵌入函数(模型, { 缓存目录: 模型缓存目录(数据库路径) });
