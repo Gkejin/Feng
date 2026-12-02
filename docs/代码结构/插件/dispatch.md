@@ -79,6 +79,8 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `SUPPORTED_PROTOCOL_VERSION` | 常量 |  |
+| `DISPATCH_OFFLINE_ERROR` | 常量 | 派活只有风后台在跑才行：连不上时直接报这句，不静默写进任务库或待写文件。 |
+| `DISPATCH_BACKEND_DOWN` | 常量 | 派活专用通道连不上后台时回这个哨兵，core 见到就报上面的错，不读回执。 |
 | `LEGACY_TOOL_NAMES` | 常量 | 主脑原有的三件：派活、查任务、发群消息。 |
 | `WAIT_TOOL_NAMES` | 常量 | 等交回：派完活调它，不用另起等待命令。 |
 | `SCHEDULER_TOOL_NAMES` | 常量 | 任务中心里调度能做的：发布、改、作废、验收、退回、换人、看全部、暂停领活、接着领活。 |
@@ -123,6 +125,7 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | --- | --- | --- |
 | `commandTimeoutMs(command)` | 函数 | 按命令算该等多久：两处等回复的地方都用它，别各写一份。 |
 | `knowledgeFallback(command, error, direct)` | 函数 | 管道查知识库失败后的兜底：风没开时先直查本地笔记，直查也失败才抛原来的错。 Gemini 只有外壳能答，不走直查；没给数据文件夹时也没有直查桥。 |
+| `defaultTaskMcpPipePath()` | 函数 | 连哪条管道：FENG_MCP_PIPE 最优先，其次照基座地址文件里记的实际管道，都没有才按数据文件夹算（兼容老版本）。没设 FENG_DATA_DIR 的外部脚本也能连上正在跑的风。 |
 | `connectPipeBridge(path, onclose, token)` | 函数 |  |
 
 ### `mcp/wait.mjs`
@@ -198,6 +201,7 @@ M19 D6 第二步：纯逻辑的调度表。只在内存里算运行时间，不�
 | `removeSessionRegistry(registry, sessionId)` | 函数 |  |
 | `parseSessionRegistry(text)` | 函数 |  |
 | `serializeSessionRegistry(registry)` | 函数 |  |
+| `sessionExitInfo(payload, fallbackReason)` | 函数 | 会话退出时从状态事件里取退出原因和最后几行输出，给任务中心记「会话进程退出」。 |
 | `reclaimLiveSessions(state, registry, isPidAlive)` | 函数 | 重启对账：pid 还活着的接回 runningSessions，死了的从登记里去掉，交回调用方照旧重排。 |
 | `setQueuedTasks(state, tasks)` | 函数 |  |
 | `beginPause(state, now)` | 函数 |  |

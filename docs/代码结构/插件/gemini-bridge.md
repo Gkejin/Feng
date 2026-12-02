@@ -61,6 +61,49 @@ Gemini 网页版
 | `GeminiLink` | 类型 | 五种状态各对应设置页一句状态文字；checking 是还没收到插件回话。 |
 | `linkOf(connection, problem)` | 函数 | 有问题先报问题（没登录、页面出错），没问题再按连没连上分。 |
 
+### `connector/bridge.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `createBridge(options)` | 函数 |  |
+
+### `connector/config.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `DEFAULT_PORT` | 常量 |  |
+| `DEFAULT_MAX_TABS` | 常量 |  |
+| `DEFAULT_SITE` | 常量 |  |
+| `BRIDGE_PATH` | 常量 |  |
+| `REJECT_CLOSE_CODE` | 常量 |  |
+| `TOKEN_BYTES` | 常量 |  |
+| `NOT_CONNECTED_ERROR` | 常量 |  |
+| `parseConfig(argv, env)` | 函数 |  |
+| `tokenPath(saveDir)` | 函数 |  |
+| `loadOrCreateToken(saveDir)` | 函数 |  |
+| `writeBootstrap(extensionDir, port, token)` | 函数 |  |
+| `sanitizeFileNamePart(text)` | 函数 |  |
+| `isSite(value)` | 函数 |  |
+| `siteLabel(site)` | 函数 | 文件名前缀和 Markdown 标题用的站名。 |
+| `markdownPath(saveDir, prompt, now, site)` | 函数 |  |
+| `saveAnswer(saveDir, fields, now)` | 函数 |  |
+
+### `connector/index.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `main()` | 函数 |  |
+
+### `connector/mcp.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `TOOLS` | 常量 |  |
+| `createMcpServer(bridge)` | 函数 |  |
+| `startStdio(bridge)` | 函数 |  |
+
+### `extension/src/ai-mode-content.js`
+
 ### `extension/src/bootstrap.js`
 
 ### `extension/src/content.js`

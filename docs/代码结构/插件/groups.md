@@ -185,12 +185,16 @@ M18 组播点名解析（纯函数）。
 | --- | --- | --- |
 | `PAGE_SIZE` | 常量 |  |
 | `ROLE_TABLE` | 常量 |  |
+| `DEFAULT_GROUP_NAME` | 常量 | 第一次打开自动建的那个群叫什么：界面以后可能改字，先在这里定。 |
 | `ACTIVITY_STATES` | 常量 |  |
 | `MESSAGE_SORTS` | 常量 |  |
 | `AVATAR_KINDS` | 常量 |  |
 | `ensureSessionTitles(state)` | 函数 | 老数据里没有标题的会话，读取时按用户首句补一次；没有用户首句就写「新对话」。 |
 | `createGroupState(now)` | 函数 |  |
 | `createGroup(state, input)` | 函数 |  |
+| `butlerMemberOf(members)` | 函数 | 名单里哪个是管家：注册表带了角色就按角色认，其次按编号或显示名，都没有就取第一位。 |
+| `hasGroupHistory(state)` | 函数 | 库里建过群没有：现在有群，或者以前自动建过（删光了也不再建）。 |
+| `createDefaultGroup(state, members)` | 函数 | 第一次打开就有一个能直接打字的对话：成员名单第一次到达、库里从来没建过群时，建「主对话」，只放管家，角色照 createGroup 默认，再建一个空会话设为当前。名单还没到、已经有群、或以前建过，返回 null 什么都不做。 |
 | `switchGroup(state, groupId)` | 函数 | 切群只是改当前指针，两个群的数据互不影响，来回切不重开服务。 |
 | `activeGroup(state)` | 函数 |  |
 | `setGroupRoles(state, groupId, roles)` | 函数 |  |

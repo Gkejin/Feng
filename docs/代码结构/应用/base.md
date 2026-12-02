@@ -56,6 +56,7 @@
 | `runtimeAddressPath(dataRoot)` | 函数 | 运行时地址文件：数据文件夹/运行/基座地址.json。 |
 | `BaseDataDirs` | 接口 | 数据目录由窗口壳算好后随启动参数传进来：基座在 utilityProcess 里拿不到 app.getPath。 |
 | `resolveDataDirs(argv)` | 函数 |  |
+| `baseDataFolder(argv, env)` | 函数 | 基座对外认的「数据文件夹」：FENG_DATA_DIR 是用户看到的那层（生产态比 --data-dir 高一层「缓存」），没给就退回 --data-dir。管道名和给客户端的地址文件都按它算，和 MCP、命令行同一口径。 |
 | `resolveProgramRoot(argv, dataRoot)` | 函数 | 程序文件夹：打包后是 exe 所在文件夹，开发时是仓库根目录，由窗口壳经 --program-root 传下来。外部路径换了盘符要按它所在的盘解析；没传就按壳的布局倒推：基座收到的数据根目录是数据文件夹下的「缓存」，程序文件夹在它上两层。 |
 
 ### `src/feng-model-launch.ts`
@@ -73,7 +74,7 @@
 | --- | --- | --- |
 | `HandshakeExtras` | 接口 |  |
 | `buildHandshakeMessage(port, token, extras)` | 函数 |  |
-| `buildRuntimeAddress(port, token, programRoot)` | 函数 | 运行时地址：单独跑的基座没有 parentPort，端口和令牌只在这份文件里。 |
+| `buildRuntimeAddress(port, token, programRoot, pipe)` | 函数 | 运行时地址：单独跑的基座没有 parentPort，端口和令牌只在这份文件里。 |
 | `removeRuntimeAddress、writeRuntimeAddress` | 转出 | 从 ./runtime-address |
 | `sendHandshake(port, token, extras)` | 函数 | utilityProcess 里没有 stdout 握手：token 只经 parentPort 消息交给窗口壳。 |
 
@@ -291,6 +292,7 @@
 | --- | --- | --- |
 | `PluginRouteOptions` | 接口 |  |
 | `resolvePluginClientFile(pluginsDir, pathname, options)` | 函数 |  |
+| `pluginCatalog(manifests)` | 函数 | 列出全部插件（不按界面过滤），并算出它们硬依赖的别的插件：requires 每项写成「插件编号:服务名」，冒号前是某个插件的编号、那个插件的 provides 含冒号后的服务名，才算依赖它；optional 不算。 |
 | `pluginClientEntries(manifests)` | 函数 |  |
 
 ### `src/rate-limit.ts`
@@ -427,7 +429,7 @@
 | `BaseTaskMcpPipe` | 接口 |  |
 | `StartBaseTaskMcpPipeResult` | 类型 | 起管道的结果：开起来了，或者同一条管道已经有别的后台在用。 |
 | `BaseTaskMcpPipeOptions` | 接口 |  |
-| `currentBaseTaskMcpPipePath()` | 函数 | 管道名默认和外壳算的是同一个（主机 + 用户名），给了 FENG_MCP_PIPE 就用它。 |
+| `currentBaseTaskMcpPipePath(dataRoot)` | 函数 | 管道名默认和外壳、命令行算的是同一个（主机 + 用户名 + 数据文件夹），给了 FENG_MCP_PIPE 就用它。带上数据文件夹：端到端测试的临时数据目录和用户自己的数据目录算出不同的管道名，两边的基座不会抢同一条管道（2026-12-02 查出来的）。 |
 | `startTaskMcpPipe(options)` | 函数 | 基座自己开任务中心管道：后台单独跑（--standalone）时 MCP 连的是这条管道，命令经基座内部的插件事件通道转给任务中心插件，不经过窗口壳。 |
 
 ### `src/token.ts`

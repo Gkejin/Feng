@@ -373,6 +373,7 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `isServiceDefinition(value)` | 函数 |  |
 | `parsePluginEvent(value)` | 函数 |  |
 | `PluginClientEntry` | 接口 |  |
+| `PluginCatalogEntry` | 接口 |  |
 | `PluginCommand` | 接口 |  |
 | `PluginFireEventCommand` | 接口 | 测试与后续事件源共用的假事件命令，只放行示例插件的两个事件名。 |
 | `AnyPluginCommand` | 类型 |  |
@@ -874,7 +875,9 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | --- | --- | --- |
 | `TASK_MCP_MESSAGE_MAX_BYTES` | 常量 | 一条管道消息最多多少字节；超了当场断开，不在内存里攒。 |
 | `TASK_MCP_PIPE_ENV` | 常量 | 管道名可以按环境变量改：端到端测试各给一个，免得测试里的风和用户正开着的风抢。 |
-| `resolveTaskMcpPipePath(override, identity)` | 函数 | 管道名默认按主机和用户算，同一台电脑上开着的风都用这一个；给了环境变量就用它。名字不是凭据，不能单靠它授权（见 taskMcpPipeName 的说明）。 |
+| `dataRootFingerprint(dataRoot)` | 函数 | 数据文件夹的指纹：同一个文件夹永远算出同一个，不同文件夹算出不同的。路径写法不同（斜杠、盘符大小写、末尾斜杠）也算同一个文件夹，免得同一份数据算出两条管道。 |
+| `taskMcpPipeNameForDataRoot(identity, dataRoot)` | 函数 | 管道名按主机、用户和数据文件夹算：同一台电脑上同一个数据文件夹里的风都用这一个；不同数据文件夹（端到端测试的临时目录、用户自己的数据目录）算出不同的管道名，测试里的基座就不会和用户正开着的风抢同一条管道（2026-12-02 查出来的）。名字不是凭据，不能单靠它授权（见 taskMcpPipeName 的说明）。 |
+| `resolveTaskMcpPipePath(override, identity, dataRoot)` | 函数 | 管道名默认按主机、用户和数据文件夹算；给了环境变量就用它。不知道数据文件夹时（老外壳那份不验令牌）退回只按主机和用户算的老名字。 |
 | `taskMcpPipeBusyNote(path)` | 函数 | 管道已经被别的后台占着：基座和外壳记同一行日志，别再说成「开好了」。 |
 | `isTaskMcpPipeBusyError(error)` | 函数 | 抢同一条管道时 Node 报的两种错都算「已被占用」：名字已经在、或者没权限建同名实例。 |
 | `BASE_RUNTIME_DIR_NAME` | 常量 | 基座写地址文件的目录和文件名，和 apps/base/src/data-dir.ts 一致。 |
@@ -883,6 +886,7 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | `BasePipeAddress` | 接口 | 地址文件里的字段，和基座写下去的那份一致。 |
 | `isBaseProcessAlive(pid)` | 函数 | 进程还活着没有；EPERM 只说明没权限发信号，也算活着。 |
 | `readBasePipeAddress(dataRoot)` | 函数 | 读地址文件；文件不在、写了一半、字段不全都当没有。 |
+| `clientTaskMcpPipePath(override, identity, dataRoot)` | 函数 | 客户端连管道前先问地址文件：FENG_MCP_PIPE 最优先，其次是基座写下的实际管道，都没有才按数据文件夹算（兼容还没写 pipe 的老基座）。有的脚本没设 FENG_DATA_DIR，自己按老算法算会连到不存在的老管道、转去直写任务库，和开着的风打架。 |
 | `SpawnedBaseProcess` | 接口 | 拉起来的基座进程：这几个字段够判断存活和收尾停掉。 |
 | `LaunchBaseOptions` | 接口 |  |
 | `BasePipeAccess` | 接口 |  |

@@ -240,11 +240,12 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | --- | --- | --- |
 | `FOCUS_COMPOSER_CHANNEL` | 常量 |  |
 | `SHORTCUT_STATUS_CHANNEL` | 常量 |  |
-| `SHORTCUT_STATUS_GET_CHANNEL` | 常量 | 界面晚加载时主动来取：注册紧跟建窗，那时界面还没挂监听，推送会丢。 |
+| `SHORTCUT_STATUS_GET_CHANNEL` | 常量 | 界面晚加载时主动来取：注册可能早于建窗，那时界面还没挂监听，推送会丢。 |
 | `ShortcutStatus` | 接口 |  |
 | `lastShortcutStatus()` | 函数 |  |
 | `ShortcutWindow` | 接口 | 本模块用到的窗口能力；BrowserWindow 天然满足。 |
-| `installGlobalShortcut(getWindow, accelerator)` | 函数 | 启动时按设置里的键注册快捷键；返回是否注册成功。 |
+| `ShortcutWindowHost` | 接口 | 主进程交给快捷键的窗口能力：取当前窗，没有就现建并等页面加载完。 |
+| `installGlobalShortcut(host, accelerator)` | 函数 | 启动时按设置里的键注册快捷键；返回是否注册成功。 |
 | `updateQuickAskShortcut(accelerator)` | 函数 | 设置里改了快捷键：先注销旧键再注册新键；新键被占就退回旧键并推 ok:false。 |
 
 ### `src/host-bridge.ts`
@@ -316,6 +317,9 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `loginItemTarget(env)` | 函数 | 能不能设开机启动、设的话指向哪；不能设时给一句人话原因。 |
 | `readLoginItem(api, target)` | 函数 |  |
 | `writeLoginItem(api, target, openAtLogin)` | 函数 | 写完再读一遍，界面显示的是系统里真实的状态，不是想当然的那个。 |
+| `LOGIN_ITEM_DEFAULTED_KEY` | 常量 | 设置里记下「开机启动已按默认设过」的键；值为 true 就再也不自动改开机启动。 |
+| `LoginItemDefaultDecision` | 接口 |  |
+| `decideLoginItemDefault(target, alreadyDefaulted, api)` | 函数 | 发布版第一次运行决定要不要默认打开开机启动：纯判断，不写系统也不写设置。标记已经有了就什么都不做；target 不可用就不写也不记标记；系统里已经开着（用户手动开过）只补记标记，不重复写。 |
 | `startedAtLogin(argv)` | 函数 | 这次是不是开机自动拉起的：是的话主窗口先不显示。 |
 | `startedInBackground(argv)` | 函数 | 这次是不是「只起后台」的那次启动：自启登记带的就是它。 |
 | `isLoginStartArg(arg)` | 函数 | 这两个参数只属于开机自启：用户点出来的重开（换档、再试一次）不带过去。 |
@@ -680,7 +684,7 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `currentTaskMcpPipePath()` | 函数 | 管道名默认按主机和用户算，同一台电脑上开着的风都用这一个；给了 FENG_MCP_PIPE 就用它。端到端测试每次起应用都给一个自己的，免得测试里的风和用户正开着的风抢同一个管道，把测试的任务写进用户真的任务中心（2026-12-01 查出来的）。 |
+| `currentTaskMcpPipePath(dataRoot)` | 函数 | 外壳这边认的管道：给了环境变量就用它，其次照基座地址文件里记的实际管道，都没有才按主机、用户和数据文件夹算。没设 FENG_DATA_DIR 的进程也能连上正在跑的风。端到端测试每次起应用都给一个自己的，免得测试里的风和用户正开着的风抢同一条管道。 |
 
 ### `src/title-bar.ts`
 
