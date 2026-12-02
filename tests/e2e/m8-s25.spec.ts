@@ -73,7 +73,7 @@ test('S25 假成员发数：百分比和金额与事件一致，不出现 0%', a
     });
     await openUsage(page);
     const card = page.locator('[data-kind="usage-card"][data-member="fake-member"]');
-    await expect(card.locator('[data-kind="context-value"]')).toHaveText('上下文 22%');
+    await expect(card.locator('[data-kind="context-value"]')).toHaveText('对话容量 22%');
     await expect(card.locator('[data-kind="context-hint"]').first()).toContainText('20 万');
     await expect(card.locator('[data-kind="cost"]')).toHaveText('花费 ¥0.12');
     await expect(page.locator('[data-kind="usage-popover"]')).not.toContainText('0%');

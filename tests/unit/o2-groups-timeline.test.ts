@@ -119,7 +119,7 @@ describe('O2 时间线归并', () => {
     );
     expect(mode?.text).toBe('切换到「计划」模式');
     expect(roles(state)).toEqual(['plan', 'usage', 'config']);
-    expect(state.messages.find((item) => item.role === 'usage')?.text).toBe('上下文 20/100');
+    expect(state.messages.find((item) => item.role === 'usage')?.text).toBe('对话容量 20/100');
   });
 
   it('一轮结束：还在长的条目定稿，成员从「在回话」里拿掉', () => {

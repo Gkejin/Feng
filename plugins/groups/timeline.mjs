@@ -153,10 +153,10 @@ function summaryOf(kind, detail, rawText) {
     return `计划 ${planEntries(detail).length} 步`;
   }
   if (kind === 'usage') {
-    return `上下文 ${number(detail['used'])}/${number(detail['size'])}`;
+    return `对话容量 ${number(detail['used'])}/${number(detail['size'])}`;
   }
   if (kind === 'compaction') {
-    return str(detail['summary'], '上下文已压缩');
+    return str(detail['summary'], '对话容量已压缩');
   }
   const update = str(detail['sessionUpdate']);
   if (update === 'current_mode_update') {

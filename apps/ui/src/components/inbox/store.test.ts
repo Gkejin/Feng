@@ -21,12 +21,12 @@ describe('S25 用量三态与金额', () => {
     expect(formatCount(200000)).toBe('20 万');
     expect(formatCost(row())).toBe('花费 ¥0.12');
     expect(formatCost(row({ currency: '' }))).toBe('花费 0.12（没报币种）');
-    expect(contextLine(row(), false).title).toBe('上下文 22%');
+    expect(contextLine(row(), false).title).toBe('对话容量 22%');
   });
   it('没有上报不拿 0% 冒充不可用', () => {
     expect(percent(undefined)).toBeNull();
     expect(formatCost(row({ cost: null }))).toBe('');
-    expect(contextLine(undefined, false).title).toBe('这个成员还没报过上下文占用');
+    expect(contextLine(undefined, false).title).toBe('这个成员还没报过对话容量');
   });
   it('成员明确不上报 token 时说人话，不把未报写成 0', () => {
     expect(contextLine(undefined, true).title).toBe('没报 token 数');
@@ -59,10 +59,10 @@ describe('S25 用量三态与金额', () => {
     expect(contextLine(state.usage['no-tokens'], true).title).toBe('没报 token 数');
     expect(formatCost(state.usage['money'])).toBe('花费 2.00（没报币种）');
     expect(state.noUsage.has('guess')).toBe(false);
-    expect(contextLine(state.usage['guess'], false).title).toBe('上下文 约10%（估算）');
+    expect(contextLine(state.usage['guess'], false).title).toBe('对话容量 约10%（估算）');
   });
   it('估算态显式标估算，size 为 0 不冒充不可用', () => {
-    expect(contextLine(row({ estimated: true }), false).title).toBe('上下文 约22%（估算）');
+    expect(contextLine(row({ estimated: true }), false).title).toBe('对话容量 约22%（估算）');
     expect(percent(row({ used: 0, size: 0 }))).toBeNull();
   });
 });
