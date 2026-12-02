@@ -88,6 +88,8 @@ declare global {
       onShortcutStatus(
         callback: (status: { accelerator: string; ok: boolean }) => void,
       ): () => void;
+      /** 界面晚加载时主动取最近一次注册结果；还没注册过是 null。 */
+      getShortcutStatus(): Promise<{ accelerator: string; ok: boolean } | null>;
       onHostPluginsChange(callback: (plugins: readonly PluginClientEntry[]) => void): () => void;
       onPluginCommandError(
         callback: (error: {

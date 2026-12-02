@@ -23,6 +23,7 @@ vi.mock('electron', () => ({
 import {
   FOCUS_COMPOSER_CHANNEL,
   installGlobalShortcut,
+  lastShortcutStatus,
   SHORTCUT_STATUS_CHANNEL,
 } from './global-shortcut';
 
@@ -44,10 +45,15 @@ describe('全局快捷键随手问', () => {
     unregisterAll.mockReset();
   });
 
+  it('还没注册过时取结果是 null', () => {
+    expect(lastShortcutStatus()).toBeNull();
+  });
+
   it('注册 Ctrl+Shift+Space，按下后窗口显示聚焦并发事件', () => {
     register.mockReturnValue(true);
     const window = fakeWindow(true);
     expect(installGlobalShortcut(() => window)).toBe(true);
+    expect(lastShortcutStatus()).toEqual({ accelerator: 'Ctrl+Shift+Space', ok: true });
     expect(window.webContents.send).toHaveBeenCalledTimes(1);
     expect(window.webContents.send).toHaveBeenCalledWith(SHORTCUT_STATUS_CHANNEL, {
       accelerator: 'Ctrl+Shift+Space',
@@ -84,6 +90,7 @@ describe('全局快捷键随手问', () => {
       accelerator: 'Ctrl+Shift+Space',
       ok: false,
     });
+    expect(lastShortcutStatus()).toEqual({ accelerator: 'Ctrl+Shift+Space', ok: false });
     warn.mockRestore();
   });
 
@@ -93,6 +100,8 @@ describe('全局快捷键随手问', () => {
     });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     expect(installGlobalShortcut(() => null)).toBe(false);
+    // 窗口都没建，推送发不出去，但结果要留给界面来取。
+    expect(lastShortcutStatus()).toEqual({ accelerator: 'Ctrl+Shift+Space', ok: false });
     warn.mockRestore();
   });
 });

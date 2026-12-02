@@ -163,6 +163,7 @@ const HOST_DISPATCH_STATE_CHANNEL = 'host:dispatch-state';
 const HOST_DISPATCH_NOTICE_CHANNEL = 'host:dispatch-notice';
 const HOST_FOCUS_COMPOSER_CHANNEL = 'host:focus-composer';
 const HOST_SHORTCUT_STATUS_CHANNEL = 'host:shortcut-status';
+const HOST_SHORTCUT_STATUS_GET_CHANNEL = 'host:shortcut-status:get';
 const RENDERER_EVENT_OWNERS: Readonly<Record<string, string>> = {
   'groups/state': 'groups',
   'groups/timeline': 'groups',
@@ -234,6 +235,12 @@ contextBridge.exposeInMainWorld('fengApp', {
   onShortcutStatus: (
     callback: (status: { accelerator: string; ok: boolean }) => void,
   ): (() => void) => onChannel(HOST_SHORTCUT_STATUS_CHANNEL, isShortcutStatus, callback),
+  /** 界面晚加载时主动取一次最近结果；还没注册过是 null。 */
+  getShortcutStatus: (): Promise<{ accelerator: string; ok: boolean } | null> =>
+    ipcRenderer.invoke(HOST_SHORTCUT_STATUS_GET_CHANNEL) as Promise<{
+      accelerator: string;
+      ok: boolean;
+    } | null>,
   groupsCommand: (payload: Record<string, unknown>): Promise<readonly PluginClientEntry[]> => {
     if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
       throw new Error('群服务命令格式不合法');

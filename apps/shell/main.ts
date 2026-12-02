@@ -107,7 +107,11 @@ import {
 } from '@feng/contracts';
 import { getUserPlugins, listUserThemes } from './src/user-extensions';
 import { getAppInfo } from './src/app-info';
-import { installGlobalShortcut } from './src/global-shortcut';
+import {
+  installGlobalShortcut,
+  lastShortcutStatus,
+  SHORTCUT_STATUS_GET_CHANNEL,
+} from './src/global-shortcut';
 import { ACP_DRIVER_PLUGIN_ID, PLUGIN_TARGET_FIELD } from '@feng/contracts';
 import { HOST_PLUGIN_EVENT_CHANNEL, isRendererEvent } from './src/renderer-events';
 import {
@@ -2128,6 +2132,13 @@ function requireHandshake(): Handshake {
   }
   return handshake;
 }
+
+ipcMain.handle(SHORTCUT_STATUS_GET_CHANNEL, (event) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  return lastShortcutStatus();
+});
 
 ipcMain.handle('wake-lock:get', (event) => {
   if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
