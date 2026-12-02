@@ -154,6 +154,20 @@ import {
   parseHostAskRequest,
   type HostAskRequest,
 } from './host-bridge.js';
+export {
+  TASK_HANDOFF_DOCUMENT_NAMES,
+  type TaskDeliveryFileArgs,
+  type TaskDeliveryFileResult,
+  type TaskHandoffCanceled,
+  type TaskHandoffDocumentName,
+  type TaskHandoffFileRef,
+  type TaskHandoffFolderArgs,
+  type TaskHandoffFolderResult,
+  type TaskHandoffSessionArgs,
+  type TaskHandoffSessionResult,
+  type TaskHandoffWriteArgs,
+  type TaskHandoffWriteResult,
+} from './host-bridge.js';
 import {
   MEMBER_FENG_COMMAND_EVENT,
   MEMBER_FENG_STATE_EVENT,

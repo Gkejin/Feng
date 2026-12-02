@@ -41,6 +41,45 @@ describe('插件请本体代办的约定', () => {
     expect(isHostOp('modelServicesSecret')).toBe(true);
     expect(HOST_CAPABILITIES.modelServicesSecret).toBe('modelServicesSecret');
     expect(hostPermissionOf('modelServicesSecret')).toBe('host:modelServicesSecret');
+
+    expect(hostPermissionOf('taskHandoffFolder')).toBe('host:taskHandoffFolder');
+    expect(hostPermissionOf('taskHandoffWrite')).toBe('host:taskHandoffWrite');
+    expect(hostPermissionOf('taskHandoffSession')).toBe('host:taskHandoffSession');
+    expect(hostPermissionOf('taskDeliveryFile')).toBe('host:taskDeliveryFile');
+    expect(isHostOp('taskHandoffFolder')).toBe(true);
+    expect(isHostOp('taskHandoffWrite')).toBe(true);
+    expect(isHostOp('taskHandoffSession')).toBe(true);
+    expect(isHostOp('taskDeliveryFile')).toBe(true);
+    expect(HOST_CAPABILITIES.taskHandoffFolder).toBe('taskHandoffFolder');
+    expect(HOST_CAPABILITIES.taskHandoffWrite).toBe('taskHandoffWrite');
+    expect(HOST_CAPABILITIES.taskHandoffSession).toBe('taskHandoffSession');
+    expect(HOST_CAPABILITIES.taskDeliveryFile).toBe('taskDeliveryFile');
+  });
+
+  it('四项新能力按各自的形状解析请求', () => {
+    const wrap = (op: string, args: Record<string, unknown>) => ({
+      type: HOST_REQUEST_EVENT,
+      pluginId: 'task-board',
+      requestId: 'r-' + op,
+      op,
+      args,
+    });
+    const folderArgs = { title: '选目录' };
+    const writeArgs = { token: 't1', documents: { '任务卡.md': 'hi' }, files: [{ taskId: 'task-7', relative: 'a.txt' }] };
+    const sessionArgs = { taskId: 'task-7' };
+    const deliveryArgs = { taskId: 'task-7', relative: 'a.txt', action: 'open' };
+    expect(parseHostAskRequest(wrap('taskHandoffFolder', folderArgs))).toEqual(
+      wrap('taskHandoffFolder', folderArgs),
+    );
+    expect(parseHostAskRequest(wrap('taskHandoffWrite', writeArgs))).toEqual(
+      wrap('taskHandoffWrite', writeArgs),
+    );
+    expect(parseHostAskRequest(wrap('taskHandoffSession', sessionArgs))).toEqual(
+      wrap('taskHandoffSession', sessionArgs),
+    );
+    expect(parseHostAskRequest(wrap('taskDeliveryFile', deliveryArgs))).toEqual(
+      wrap('taskDeliveryFile', deliveryArgs),
+    );
   });
 
   it('请求和回包按格式读，缺东西的当没收到', () => {

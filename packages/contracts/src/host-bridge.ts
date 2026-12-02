@@ -23,6 +23,14 @@ export const HOST_CAPABILITIES = {
    * 不回插件、不进日志。setKey 不走这里。
    */
   modelServicesSecret: 'modelServicesSecret',
+  /**
+   * 任务资料包：外壳弹目录选择并给一次性 token；写盘、读会话状态、处理交付文件都凭这个 token，
+   * 插件自己给不了绝对目标路径。四项权限名与 op 同名，清单里写 host:<同名>。
+   */
+  taskHandoffFolder: 'taskHandoffFolder',
+  taskHandoffWrite: 'taskHandoffWrite',
+  taskHandoffSession: 'taskHandoffSession',
+  taskDeliveryFile: 'taskDeliveryFile',
 } as const;
 
 export type HostOp = keyof typeof HOST_CAPABILITIES;
@@ -118,3 +126,61 @@ export function askHost(
     ctx.emit(HOST_REQUEST_EVENT, { type: HOST_REQUEST_EVENT, requestId, op, args });
   });
 }
+
+/** taskHandoffFolder：选交接资料包根目录，可给对话框一个标题。 */
+export interface TaskHandoffFolderArgs {
+  readonly title?: string;
+}
+/** 用户点了取消时回这个；否则回根目录和一次性 token。 */
+export interface TaskHandoffFolderResult {
+  readonly folder: string;
+  readonly token: string;
+}
+export interface TaskHandoffCanceled {
+  readonly canceled: true;
+}
+
+/** 写进资料包的四份文档，只认这四个固定键，多出来的键由外壳拒掉。 */
+export type TaskHandoffDocumentName = '任务卡.md' | '会话.md' | '交付清单.md' | '相关记忆.md';
+export const TASK_HANDOFF_DOCUMENT_NAMES: readonly TaskHandoffDocumentName[] = [
+  '任务卡.md',
+  '会话.md',
+  '交付清单.md',
+  '相关记忆.md',
+];
+
+/** 待拷文件只给任务编号和清单里的相对路径，绝对位置由外壳校验后拼。 */
+export interface TaskHandoffFileRef {
+  readonly taskId: string;
+  readonly relative: string;
+}
+/** taskHandoffWrite：token 绑插件、一次性；documents 的键限定如上。 */
+export interface TaskHandoffWriteArgs {
+  readonly token: string;
+  readonly documents: Readonly<Record<string, string>>;
+  readonly files: readonly TaskHandoffFileRef[];
+}
+export interface TaskHandoffWriteResult {
+  readonly folder: string;
+  readonly copied: readonly string[];
+  readonly missing: readonly string[];
+}
+
+/** taskHandoffSession：插件只能给任务编号，外壳自己从任务板快照取会话。 */
+export interface TaskHandoffSessionArgs {
+  readonly taskId: string;
+}
+/** run 是 JSON 安全的 render-run 状态；读不到或超时时为 null（null 也是 unknown 的一种）。 */
+export interface TaskHandoffSessionResult {
+  readonly run: unknown;
+}
+
+/** taskDeliveryFile：交付文件的打开/定位/复制路径，drag 不在这条能力里。 */
+export interface TaskDeliveryFileArgs {
+  readonly taskId: string;
+  readonly relative: string;
+  readonly action: 'open' | 'reveal' | 'copyPath';
+}
+export type TaskDeliveryFileResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: string };

@@ -1,6 +1,37 @@
-/* eslint-disable @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument */
 import { describe, expect, it } from 'vitest';
-import {
+
+interface HandoffFile {
+  relative: string;
+  absolute: string | null;
+  problem?: string;
+}
+interface HandoffPlan {
+  folderName: string;
+  documents: Record<string, string>;
+  files: readonly HandoffFile[];
+  missing: readonly string[];
+}
+interface RenderRun {
+  bars: { title: string; body: string }[];
+  steps: { id: string; status: string }[];
+}
+interface HandoffModule {
+  deliveryManifestOf: (task: Record<string, unknown>) => HandoffFile[];
+  deliveryMarkdown: (task: Record<string, unknown>, files: readonly HandoffFile[]) => string;
+  handoffFolderName: (task: Record<string, unknown>) => string;
+  handoffPlan: (
+    task: Record<string, unknown>,
+    files: readonly HandoffFile[],
+    memory: Record<string, unknown>,
+    run: RenderRun | null,
+    now: number,
+  ) => HandoffPlan;
+  relatedMemoryMarkdown: (options: Record<string, unknown>) => string | null;
+  sessionMarkdown: (run: RenderRun | null, title: string, now: number) => string | null;
+  taskCardMarkdown: (task: Record<string, unknown>, now: number) => string;
+}
+const handoffUrl = new URL('../../plugins/task-board/server/handoff.mjs', import.meta.url).href;
+const {
   deliveryManifestOf,
   deliveryMarkdown,
   handoffFolderName,
@@ -8,7 +39,7 @@ import {
   relatedMemoryMarkdown,
   sessionMarkdown,
   taskCardMarkdown,
-} from '../../plugins/task-board/server/handoff.mjs';
+} = (await import(handoffUrl)) as unknown as HandoffModule;
 
 const NOW = Date.UTC(2026, 10, 30, 8, 0, 0);
 
