@@ -23,6 +23,7 @@
     ]
   },
   "dependencies": {
-    "@feng/contracts": "workspace:*"
+    "@feng/contracts": "workspace:*",
+    "@feng/redact": "workspace:*"
   }
 }

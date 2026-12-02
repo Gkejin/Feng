@@ -646,6 +646,9 @@ importers:
       '@feng/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@feng/redact':
+        specifier: workspace:*
+        version: link:../../packages/redact
 
   plugins/ui-frame:
     dependencies:
