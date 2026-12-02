@@ -8,6 +8,7 @@ import { WebSocket } from 'ws';
 import { TASK_MCP_PROTOCOL, taskMcpPipeName } from '@feng/contracts';
 import { createMcpServer } from './core.mjs';
 import { createDirectBridge } from './direct.mjs';
+import { createKnowledgeDirectBridge } from './knowledge-direct.mjs';
 import { createOfflineBridge } from './offline.mjs';
 
 const BASE_TOKEN_HEADER = 'x-assistant-token';
@@ -37,6 +38,24 @@ function timeoutError(command, timeoutMs) {
     return new Error(`任务中心管道超时（${type}，等了 ${waited}）`);
   }
   return new Error(`任务中心管道超时（等了 ${waited}）`);
+}
+
+/**
+ * 管道查知识库失败后的兜底：风没开时先直查本地笔记，直查也失败才抛原来的错。
+ * Gemini 只有外壳能答，不走直查；没给数据文件夹时也没有直查桥。
+ */
+export async function knowledgeFallback(command, error, direct) {
+  if (direct !== null && isRecord(command) && command['type'] === 'knowledge') {
+    try {
+      return await direct.sendCommand(command);
+    } catch {
+      // 没选资料文件夹、路径越界、库读不了：直查也失败，照原来的说法报错。
+    }
+  }
+  throw new Error(
+    `连不上风，${isRecord(command) && command['type'] === 'gemini' ? '交不了 Gemini' : '查不了知识库'}：${error instanceof Error ? error.message : String(error)}`,
+    { cause: error },
+  );
 }
 
 async function connectBaseBridge(port, token) {
@@ -253,6 +272,8 @@ async function main() {
   // 直写桥在前、offline 桥在后：风没开也能把改动写进任务库，写不成才记待写。
   const direct = canOffline ? createDirectBridge({ dataDir }) : null;
   const offline = canOffline ? createOfflineBridge(dataDir) : null;
+  // 资料库直查桥：风没开时管道失败先查本地笔记，查不成才照原说法报连不上。
+  const knowledgeDirect = canOffline ? createKnowledgeDirectBridge({ dataDir }) : null;
   /** 连不上风时的兜底：先试直写任务库，成功就和在线一样回包、不写待写文件；直写也抛错才走原来的记待写。 */
   async function fallback(command, error) {
     if (direct !== null) {
@@ -302,12 +323,7 @@ async function main() {
   async function knowledge(command) {
     return await withPipe(
       (live) => live.send(command),
-      async (error) => {
-        throw new Error(
-          `连不上风，${command?.type === 'gemini' ? '交不了 Gemini' : '查不了知识库'}：${error instanceof Error ? error.message : String(error)}`,
-          { cause: error },
-        );
-      },
+      async (error) => await knowledgeFallback(command, error, knowledgeDirect),
     );
   }
   // 角色、名字、会话由派活起会话时写进环境变量：任务中心派出去的辅助蜂群只看得到看任务卡、报卡住、报一声还在做。
