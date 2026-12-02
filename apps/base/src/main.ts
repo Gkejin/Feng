@@ -537,7 +537,11 @@ async function main(): Promise<void> {
   // 端口和令牌先落进按数据文件夹隔离的运行时文件：单独跑（后台服务）时没有窗口壳收握手，
   // 别的进程照这份文件就能找到基座；有 parentPort 时也照写一份，命令行和调试工具不用等壳转交。
   const runtimeAddressFile = runtimeAddressPath(dirs.root);
-  writeRuntimeAddress(runtimeAddressFile, buildRuntimeAddress(started.port, token));
+  // 程序目录统一成正斜杠、小写盘符：窗口照这份路径认出连的是哪套程序（比如旧后台）。
+  const addressProgramRoot = programRoot
+    .replace(/\\/gu, '/')
+    .replace(/^([A-Za-z]):/u, (_, drive: string) => `${drive.toLowerCase()}:`);
+  writeRuntimeAddress(runtimeAddressFile, buildRuntimeAddress(started.port, token, addressProgramRoot));
   // 不管怎么退（关停、崩了、测试造崩）都删掉，免得下一个进程读到已经连不上的死地址。
   process.once('exit', () => {
     removeRuntimeAddress(runtimeAddressFile);

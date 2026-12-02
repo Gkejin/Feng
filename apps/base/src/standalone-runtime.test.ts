@@ -10,6 +10,9 @@ import { instanceLockPath } from './single-instance';
 import { BASE_VERSION } from './version';
 
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
+const repoVersion = (
+  JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as { version: string }
+).version;
 
 // 基座源码是 commonjs 风格的无扩展名 import，node 直接跑不起来；临时目录里放一个 .ts 加载钩子
 // （用仓库里现成的 esbuild 转一遍，和 dist 里那份是同一种写法），跑的是仓库里的真实源码，
@@ -193,6 +196,13 @@ describe('基座单独启动', () => {
     expect(address.token).toMatch(/^[0-9a-f]{64}$/);
     expect(address.pid).toBe(child.pid);
     expect(address.version).toBe(BASE_VERSION);
+    expect(address.version).toBe(repoVersion);
+    // 程序目录就是启动时传入的基座入口目录（shell 的 --program-root），正斜杠、小写盘符。
+    const expectedProgramRoot = join(tmp, '程序')
+      .replace(/\\/gu, '/')
+      .replace(/^([A-Za-z]):/u, (_, drive: string) => `${drive.toLowerCase()}:`);
+    expect(address.programRoot.replace(/\\/gu, '/')).toBe(expectedProgramRoot);
+    expect(address.programRoot).not.toMatch(/\\/u);
     expect(Number.isNaN(Date.parse(address.startedAt))).toBe(false);
 
     const url = `http://127.0.0.1:${String(address.port)}/version`;

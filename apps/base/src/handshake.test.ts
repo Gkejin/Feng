@@ -9,7 +9,14 @@ import {
   sendHandshake,
   writeRuntimeAddress,
 } from './handshake';
+import { fileURLToPath } from 'node:url';
 import { BASE_VERSION } from './version';
+
+const repoVersion = (
+  JSON.parse(
+    readFileSync(fileURLToPath(new URL('../../../package.json', import.meta.url)), 'utf8'),
+  ) as { version: string }
+).version;
 
 let dir = '';
 
@@ -57,6 +64,7 @@ describe('运行时地址文件', () => {
     expect(address.token).toBe('abc123');
     expect(address.pid).toBe(process.pid);
     expect(address.version).toBe(BASE_VERSION);
+    expect(address.version).toBe(repoVersion);
     expect(Number.isNaN(Date.parse(address.startedAt))).toBe(false);
   });
 

@@ -58,6 +58,8 @@ export function readRuntimeAddress(file: string): BaseRuntimeAddress | null {
       pid: parsed.pid,
       version: parsed.version,
       startedAt: parsed.startedAt,
+      // 老地址文件没有这个字段：补空串，不要因为多一个字段就把旧实例当不存在。
+      programRoot: typeof parsed.programRoot === 'string' ? parsed.programRoot : '',
     };
   } catch {
     return null;

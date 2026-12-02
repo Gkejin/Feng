@@ -90,6 +90,23 @@ describe('按数据文件夹的单实例锁', () => {
     }
   });
 
+  it('旧地址文件缺 programRoot：也认这份地址，字段读成空串', () => {
+    const dataRoot = makeDataRoot();
+    const file = runtimeAddressPath(dataRoot);
+    writeAddress(dataRoot, process.pid);
+    writeLock(dataRoot, process.pid);
+    const parsed = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    delete parsed['programRoot'];
+    writeJsonFile(file, parsed);
+    const result = acquireSingleInstance(dataRoot);
+    expect(result.kind).toBe('busy');
+    expect(result.kind === 'busy' ? result.address?.programRoot : undefined).toBe('');
+    if (result.kind === 'busy' && result.address !== null) {
+      // 其他字段照旧认，别因为多一个字段就把旧实例判成不存在。
+      expect(result.address.port).toBe(41234);
+    }
+  });
+
   it('锁在但地址文件还没写出来：也算已有实例，地址交回空', () => {
     const dataRoot = makeDataRoot();
     writeLock(dataRoot, process.pid);

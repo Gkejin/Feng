@@ -38,13 +38,18 @@ export function buildHandshakeMessage(
 }
 
 /** 运行时地址：单独跑的基座没有 parentPort，端口和令牌只在这份文件里。 */
-export function buildRuntimeAddress(port: number, token: string): BaseRuntimeAddress {
+export function buildRuntimeAddress(
+  port: number,
+  token: string,
+  programRoot: string = '',
+): BaseRuntimeAddress {
   return {
     port,
     token,
     pid: process.pid,
     version: BASE_VERSION,
     startedAt: new Date().toISOString(),
+    programRoot,
   };
 }
 

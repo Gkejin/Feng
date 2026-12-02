@@ -13,4 +13,6 @@ export interface BaseRuntimeAddress {
   readonly version: string;
   /** 基座起来的时间（ISO 8601）。 */
   readonly startedAt: string;
+  /** 基座入口所在的程序目录（绝对路径，正斜杠、小写盘符）；旧地址文件里没有时读成空串。 */
+  readonly programRoot: string;
 }
