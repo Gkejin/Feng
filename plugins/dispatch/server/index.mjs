@@ -330,10 +330,16 @@ export default async function apply(ctx, resources) {
         `${memberLabel(mirror.memberId)}做完了「${mirror.title}」：${handoff}`,
       );
       if (accepted?.ok !== true) {
-        emitNotice(
-          'task_center',
-          `任务中心没记上「${mirror.title}」验收：${str(accepted?.error, '没回应')}`,
-        );
+        // 已经验收过的（重复验收）不再发提示，只有真没记上才提示。
+        const current = typeof center['view'] === 'function' ? center['view']() : null;
+        const alreadyAccepted =
+          current?.tasks?.find((item) => item['id'] === mirror.taskId)?.status === 'accepted';
+        if (!alreadyAccepted) {
+          emitNotice(
+            'task_center',
+            `任务中心没记上「${mirror.title}」验收：${str(accepted?.error, '没回应')}`,
+          );
+        }
       }
       return;
     }
@@ -355,6 +361,47 @@ export default async function apply(ctx, resources) {
         'task_center',
         `任务中心没记上「${mirror.title}」作废：${str(cancelled?.error, '没回应')}`,
       );
+    }
+  }
+
+  /** 会话还在不在：风重启后会话表是空的，闭掉的也不算。 */
+  function isSessionAlive(sessionId) {
+    if (sessionId === '') return false;
+    return state.runningSessions.some(
+      (item) => item.sessionId === sessionId && item.status !== 'closed',
+    );
+  }
+
+  /**
+   * 风重启后对账：任务中心里在做、却对不上现有会话的任务（派活程序领的），放回队里重派，不算谁失败。
+   * 主助手自己标在做的（claim.bySelf 为 true）没有成员会话，不在此列，留着不动。
+   * 写法照任务中心派活那边（center-dispatch.mjs 的 requeueOrphans）。
+   */
+  function requeueOrphanedCenterTasks() {
+    const center = centerOf();
+    if (center === null || typeof center['view'] !== 'function') return;
+    if (typeof center['requeue'] !== 'function') return;
+    let view;
+    try {
+      view = center['view']();
+    } catch {
+      return;
+    }
+    const tasks = Array.isArray(view?.tasks) ? view.tasks : [];
+    for (const task of tasks) {
+      if (!isRecord(task) || task['status'] !== 'claimed') continue;
+      const claim = isRecord(task['claim']) ? task['claim'] : {};
+      // 主助手自己标在做的没有成员会话，不算孤儿。
+      if (claim['bySelf'] === true) continue;
+      if (isSessionAlive(str(claim['sessionId']))) continue;
+      try {
+        center['requeue'](DISPATCHER_ACTOR, {
+          taskId: str(task['id']),
+          reason: '风重启，原会话没了，放回队里',
+        });
+      } catch {
+        // 这一件刚好被改掉了：跳过，别拦着其余的。
+      }
     }
   }
 
@@ -393,6 +440,8 @@ export default async function apply(ctx, resources) {
   const awaitingBoardAck = new Map();
   let startupCatchUpStarted = false;
   let lastScheduleCatchUpAt = null;
+  /** 风重启后对账只做一次：拿到任务中心状态后，把对不上会话的在做任务放回队里。 */
+  let orphanRequeueStarted = false;
   let lastReadOnlySnapshot = '';
   const queuedTaskTitles = new Map();
   let readOnlyStartedAt = null;
@@ -2086,6 +2135,11 @@ export default async function apply(ctx, resources) {
       const board = isRecord(record['state']) ? record['state'] : {};
       if (isRecord(board['center'])) {
         runCenter(() => centerDispatcher.onCenterChanged());
+        // 风重启后第一次拿到任务中心状态：把对不上会话的在做任务放回队里，只做一次。
+        if (!orphanRequeueStarted) {
+          orphanRequeueStarted = true;
+          requeueOrphanedCenterTasks();
+        }
       }
       const tasks = Array.isArray(board['tasks']) ? board['tasks'] : [];
       for (const task of tasks) {
