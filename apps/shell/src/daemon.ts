@@ -1,3 +1,4 @@
+import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as electron from 'electron';
@@ -153,7 +154,7 @@ export type RunningBaseMatch =
 
 /** 这一趟的壳认的版本和程序目录；版本认不出来（单测里没有 Electron app）时就不比版本。 */
 export interface RunningBaseExpectation {
-  readonly version: string;
+  readonly version?: string | undefined;
   readonly programRoot?: string | undefined;
 }
 
@@ -169,7 +170,7 @@ export function matchRunningBase(
   if (address === null || !isBaseProcessAlive(address.pid)) {
     return { kind: 'none' };
   }
-  if (expected.version !== '' && address.version !== expected.version) {
+  if (expected.version !== undefined && expected.version !== '' && address.version !== expected.version) {
     return { kind: 'stale', address };
   }
   const expectedRoot = expected.programRoot;
@@ -183,6 +184,87 @@ export function matchRunningBase(
 
 export const RETIRE_RUNNING_BASE_TIMEOUT_MS = 5000;
 export const RETIRE_RUNNING_BASE_POLL_MS = 100;
+
+/** 脱离窗口起的基座限时写地址文件；窗口拿不到地址就没法连，报错交给守护重拉。 */
+export const DETACHED_BASE_START_TIMEOUT_MS = 15_000;
+export const DETACHED_BASE_START_POLL_MS = 100;
+export const RUN_AS_NODE_ENV_KEY = 'ELECTRON_RUN_AS_NODE';
+export const FENG_DATA_DIR_ENV_KEY = 'FENG_DATA_DIR';
+
+/**
+ * 等基座地址文件可用。不能只看文件在不在：旧进程留下的死地址也要跳过，
+ * 不然窗口会连上一个已经没了的后台。
+ */
+export interface WaitForDetachedBaseOptions {
+  readonly timeoutMs?: number;
+  readonly pollMs?: number;
+  readonly expected?: RunningBaseExpectation;
+  readonly match?: (dataRoot: string, expected: RunningBaseExpectation) => RunningBaseMatch;
+  readonly wait?: (ms: number) => Promise<void>;
+}
+
+export async function waitForDetachedBaseAddress(
+  dataRoot: string,
+  options: WaitForDetachedBaseOptions = {},
+): Promise<RunningBaseAddress> {
+  const timeoutMs = options.timeoutMs ?? DETACHED_BASE_START_TIMEOUT_MS;
+  const pollMs = options.pollMs ?? DETACHED_BASE_START_POLL_MS;
+  const expected = options.expected ?? {};
+  const match = options.match ?? matchRunningBase;
+  const wait =
+    options.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const found = match(dataRoot, expected);
+    if (found.kind === 'usable') {
+      return found.address;
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(
+        `等不到基座地址文件 ${runningBaseAddressFile(dataRoot)}（${String(timeoutMs)} 毫秒）`,
+      );
+    }
+    await wait(pollMs);
+  }
+}
+
+/**
+ * 窗口自己起后台改成脱离窗口的独立进程：process.execPath + ELECTRON_RUN_AS_NODE 跑基座入口。
+ * 入口路径照旧沿用 buildBaseForkArgs 的算法，打包前后都对。
+ */
+export function buildStandaloneBaseSpawnPlan(
+  shellDir: string,
+  dirs: DataDirs,
+  options: BaseForkOptions = {},
+): { file: string; args: string[]; options: SpawnOptions } {
+  const plan = buildBaseForkArgs(shellDir, dirs, options);
+  const env: Record<string, string> = { ...(plan.options.env ?? {}) };
+  // 旧路走 utilityProcess.fork，本来就是 Node 子进程，不需要也不会设这个变量。
+  // 现在用 electron.exe 当 Node 跑：fuses 里 runAsNode 已开，stdio 全 ignore 不继承句柄，
+  // 当初「双击打开没控制台、继承标准错误会崩」的理由不再成立。
+  env[RUN_AS_NODE_ENV_KEY] = '1';
+  env[FENG_DATA_DIR_ENV_KEY] = dirs.folder;
+  // 版本由壳给：基座在 asar 里读不到根 package.json，报给窗口的仍是壳认的版本。
+  env[APP_VERSION_ENV_KEY] = appVersion();
+  return {
+    file: process.execPath,
+    args: [plan.modulePath, '--standalone', ...plan.args],
+    options: {
+      env,
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    },
+  };
+}
+
+export type SpawnBase = (
+  file: string,
+  args: readonly string[],
+  options: SpawnOptions,
+) => ChildProcess;
+
+const defaultSpawnBase: SpawnBase = (file, args, options) => spawn(file, [...args], options);
 
 export interface RetireRunningBaseOptions {
   readonly timeoutMs?: number;
@@ -418,13 +500,22 @@ export interface SupervisedDaemonOptions {
   readonly onStartupFailure?: (failure: StartupFailure | null) => void;
   /** 请旧基座退出；只给单测换成假的，平时发 SIGTERM 等它退。 */
   readonly retire?: (pid: number) => Promise<boolean>;
+  /** 脱离窗口起的那个进程；只在单测里换成假的。 */
+  readonly spawnBase?: SpawnBase;
+  /** 等地址文件：只在单测里换成假的。 */
+  readonly waitForAddress?: (
+    dataRoot: string,
+    expected: RunningBaseExpectation,
+  ) => Promise<RunningBaseAddress>;
+  readonly addressTimeoutMs?: number;
+  readonly addressPollMs?: number;
 }
 
 export function startSupervisedBase(
   shellDir: string,
   dirs: DataDirs,
   onHandshake?: (handshake: Handshake) => void,
-  forkBase: ForkBase = forkUtility,
+  forkBase?: ForkBase,
   onStatus?: (status: DaemonStatus) => void,
   allowSourceClientFallback = false,
   options: SupervisedDaemonOptions = {},
@@ -433,6 +524,8 @@ export function startSupervisedBase(
     ...(options.startMode !== undefined ? { initial: options.startMode } : {}),
     ...(options.failuresPerStep !== undefined ? { failuresPerStep: options.failuresPerStep } : {}),
   });
+  // 不传 forkBase 是生产路径：窗口自己起后台一律脱离窗口。传了才走旧的 utilityProcess 通路（单测兼容）。
+  const detached = forkBase === undefined;
   let current: { child: UtilityProcess; getState: () => DaemonState } | null = null;
   let retryTimer: NodeJS.Timeout | null = null;
   let attempt = 0;
@@ -440,8 +533,12 @@ export function startSupervisedBase(
   let status: DaemonStatus = 'running';
   /** 壳主动 restart 引发的退出不算降档失败，只按退避把基座拉回来。 */
   let restartPending = false;
-  /** 直接连上的、外面起的基座；它不归这个窗口管，窗口退了也不停它。 */
-  let adopted: { readonly pid: number; readonly handshake: Handshake } | null = null;
+  /** 连上的后台：外面起的、或自己 detached 起的；窗口退了都不停它。 */
+  let adopted: {
+    readonly pid: number;
+    readonly handshake: Handshake;
+    readonly child?: ChildProcess;
+  } | null = null;
   /** 只有第一趟先找已在跑的后台；之后重新拉起都是壳自己要换基座，不能又连回旧的那个。 */
   let firstLaunch = true;
   const retire = options.retire ?? ((pid: number): Promise<boolean> => retireRunningBase(pid));
@@ -470,6 +567,27 @@ export function startSupervisedBase(
     retryTimer = setTimeout(launch, delay);
   };
 
+  /** 没连上就把阶段文件里的失败和档位一起记账，再按退避重拉。 */
+  const recordFailureAndRetry = (): void => {
+    const startupFailure = readStartupFailure(join(dirs.cache, STARTUP_STAGE_FILE_NAME));
+    options.onStartupFailure?.(startupFailure);
+    const failure = tracker.recordFailureBeforeHandshake(startupFailure);
+    if (failure.stopped) {
+      setStatus('stopped');
+      return;
+    }
+    if (failure.downgraded) {
+      attempt = 0;
+      options.onDowngrade?.({
+        from: failure.from,
+        to: failure.mode,
+        at: Date.now(),
+        failures: failure.failures,
+      });
+    }
+    scheduleRelaunch();
+  };
+
   function handleExit(daemon: { child: UtilityProcess; getState: () => DaemonState }): void {
     if (stopped || current !== daemon) {
       return;
@@ -481,25 +599,7 @@ export function startSupervisedBase(
       return;
     }
     if (daemon.getState().handshake === null) {
-      // 还没握手就退出：读基座留下的阶段文件，和失败次数一起进账本。
-      const startupFailure = readStartupFailure(join(dirs.cache, STARTUP_STAGE_FILE_NAME));
-      options.onStartupFailure?.(startupFailure);
-      const failure = tracker.recordFailureBeforeHandshake(startupFailure);
-      if (failure.stopped) {
-        setStatus('stopped');
-        return;
-      }
-      if (failure.downgraded) {
-        // 换档后重新记退避次数：新档位是全新的尝试，不该背着上一档的退避延迟。
-        attempt = 0;
-        options.onDowngrade?.({
-          from: failure.from,
-          to: failure.mode,
-          at: Date.now(),
-          failures: failure.failures,
-        });
-      }
-      scheduleRelaunch();
+      recordFailureAndRetry();
       return;
     }
     if (attempt >= MAX_RESTART_ATTEMPTS) {
@@ -514,7 +614,7 @@ export function startSupervisedBase(
     const daemon = startBase(
       shellDir,
       dirs,
-      forkBase,
+      forkBase!,
       handleHandshake,
       allowSourceClientFallback,
       tracker.getMode(),
@@ -526,14 +626,80 @@ export function startSupervisedBase(
     });
   }
 
+  /** 脱离窗口起基座：spawn 后 unref，等地址文件出现再按地址连上，不走 parentPort 握手。 */
+  function spawnBaseNow(): void {
+    const plan = buildStandaloneBaseSpawnPlan(shellDir, dirs, {
+      allowSourceClientFallback,
+      startMode: tracker.getMode(),
+      ...(options.hooks?.programRoot === undefined ? {} : { programRoot: options.hooks.programRoot }),
+    });
+    let child: ChildProcess;
+    try {
+      child = (options.spawnBase ?? defaultSpawnBase)(plan.file, plan.args, plan.options);
+      child.unref();
+    } catch {
+      recordFailureAndRetry();
+      return;
+    }
+    const expected: RunningBaseExpectation = {
+      version: appVersion(),
+      ...(options.hooks?.programRoot === undefined ? {} : { programRoot: options.hooks.programRoot }),
+    };
+    const waitAddress =
+      options.waitForAddress ??
+      ((dataRoot: string, expectation: RunningBaseExpectation) =>
+        waitForDetachedBaseAddress(dataRoot, {
+          expected: expectation,
+          ...(options.addressTimeoutMs === undefined ? {} : { timeoutMs: options.addressTimeoutMs }),
+          ...(options.addressPollMs === undefined ? {} : { pollMs: options.addressPollMs }),
+        }));
+    void waitAddress(dirs.cache, expected).then(
+      (address) => {
+        if (stopped) {
+          return;
+        }
+        adoptRunningBase(address, child);
+        child.once('exit', () => {
+          if (stopped || adopted?.child !== child) {
+            return;
+          }
+          adopted = null;
+          if (attempt >= MAX_RESTART_ATTEMPTS) {
+            setStatus('stopped');
+            return;
+          }
+          scheduleRelaunch();
+        });
+      },
+      () => {
+        if (stopped) {
+          return;
+        }
+        recordFailureAndRetry();
+      },
+    );
+  }
+
+  function startNow(): void {
+    if (detached) {
+      spawnBaseNow();
+    } else {
+      forkBaseNow();
+    }
+  }
+
   /** 连地址文件里那个已经在跑的基座：把它的端口和令牌当握手结果，后续流程照旧。 */
-  function adoptRunningBase(address: RunningBaseAddress): void {
+  function adoptRunningBase(address: RunningBaseAddress, child?: ChildProcess): void {
     const handshake: Handshake = {
       version: address.version,
       port: address.port,
       token: address.token,
     };
-    adopted = { pid: address.pid, handshake };
+    adopted = {
+      pid: address.pid,
+      handshake,
+      ...(child === undefined ? {} : { child }),
+    };
     handleHandshake(handshake);
   }
 
@@ -547,7 +713,7 @@ export function startSupervisedBase(
     setStatus('restarting');
     void retire(pid).then(() => {
       if (!stopped) {
-        forkBaseNow();
+        startNow();
       }
     });
   }
@@ -559,7 +725,7 @@ export function startSupervisedBase(
     const firstLook = firstLaunch;
     firstLaunch = false;
     if (!firstLook) {
-      forkBaseNow();
+      startNow();
       return;
     }
     const found = matchRunningBase(dirs.cache, {
@@ -571,14 +737,14 @@ export function startSupervisedBase(
       return;
     }
     if (found.kind === 'none') {
-      forkBaseNow();
+      startNow();
       return;
     }
     // 版本或程序目录对不上：先请旧基座退出，等它退了再起新的。
     setStatus('restarting');
     void retire(found.address.pid).then(() => {
       if (!stopped) {
-        forkBaseNow();
+        startNow();
       }
     });
   }
@@ -601,7 +767,8 @@ export function startSupervisedBase(
         clearTimeout(retryTimer);
         retryTimer = null;
       }
-      // 外面起的基座不归这个窗口管：窗口退了也让它继续跑，只把连接放开。
+      // 连上的后台不归这个窗口管：窗口退了也让它继续跑，只把连接放开。
+      // detached 起的那条也在 adopted 里，这里一律不杀。
       adopted = null;
       const child = current?.child;
       current = null;

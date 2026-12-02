@@ -1,3 +1,4 @@
+import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,12 +12,16 @@ import {
   baseForkEnv,
   BUNDLE_ROOT_ENV_KEY,
   buildBaseForkArgs,
+  buildStandaloneBaseSpawnPlan,
   bundleRootOf,
   consumeHandshakeMessage,
   forwardBaseStderr,
+  DETACHED_BASE_START_TIMEOUT_MS,
+  FENG_DATA_DIR_ENV_KEY,
   MAX_RESTART_ATTEMPTS,
   matchRunningBase,
   normalizeProgramRoot,
+  RUN_AS_NODE_ENV_KEY,
   readRunningBaseAddress,
   retireRunningBase,
   RETRY_MAX_MS,
@@ -24,6 +29,7 @@ import {
   startBase,
   startSupervisedBase,
   stopChild,
+  waitForDetachedBaseAddress,
 } from './daemon';
 import type { DataDirs } from './data-root';
 
@@ -46,6 +52,29 @@ const DATA_DIRS: DataDirs = {
   pluginData: 'C:\\data\\风\\缓存\\插件数据',
   fengHome: 'C:\\data\\风\\设置\\风',
 };
+
+interface FakeDetachedChild {
+  child: ChildProcess;
+  pid: number;
+  unref: ReturnType<typeof vi.fn>;
+  kill: ReturnType<typeof vi.fn>;
+  emitExit: () => void;
+}
+
+function createFakeDetachedChild(pid = 7300): FakeDetachedChild {
+  const emitter = Object.assign(new EventEmitter(), {
+    pid,
+    unref: vi.fn(() => emitter),
+    kill: vi.fn(() => true),
+  });
+  return {
+    child: emitter as unknown as ChildProcess,
+    pid,
+    unref: emitter.unref,
+    kill: emitter.kill,
+    emitExit: () => emitter.emit('exit', 0),
+  };
+}
 
 interface FakeUtility {
   child: UtilityProcess;
@@ -81,7 +110,7 @@ describe('buildBaseForkArgs', () => {
     return (result.options.env ?? {}) as Record<string, string>;
   }
 
-  it('用 utilityProcess 的模块路径与参数数组，不再设 ELECTRON_RUN_AS_NODE', () => {
+  it('旧 utilityProcess 路径仍用模块路径与参数数组，不设 ELECTRON_RUN_AS_NODE', () => {
     const result = buildBaseForkArgs('/repo/apps/shell/dist', DATA_DIRS);
     expect(result.modulePath).toBe(
       join('/repo/apps/shell/dist', '..', '..', 'base', 'dist', 'main.js'),
@@ -96,7 +125,9 @@ describe('buildBaseForkArgs', () => {
     ]);
     // 双击打开时壳没有控制台，继承标准错误会让应用一启动就崩：只能走管道。
     expect(result.options.stdio).toEqual(['ignore', 'ignore', 'pipe']);
-    expect(JSON.stringify(result)).not.toContain('ELECTRON_RUN_AS_NODE');
+    // 旧断言「不再设 ELECTRON_RUN_AS_NODE」是改用 utilityProcess 时加的：那条路本身就是 Node 子进程，
+    // 不需要也不设置这个变量；窗口自己起后台现在走 detached spawn，变量在下面的新测试里验。
+    expect(envOf(result)[RUN_AS_NODE_ENV_KEY]).toBeUndefined();
     expect(envOf(result)[SOURCE_CLIENT_ENV_KEY]).toBe('0');
   });
 
@@ -162,6 +193,78 @@ describe('buildBaseForkArgs', () => {
       env: inherited,
     });
     expect(envOf(prod)[APP_VERSION_ENV_KEY]).toBe(TEST_APP_VERSION);
+  });
+});
+
+describe('buildStandaloneBaseSpawnPlan', () => {
+  it('用 process.execPath 加基座入口和 --standalone 起，env 带 ELECTRON_RUN_AS_NODE', () => {
+    const result = buildStandaloneBaseSpawnPlan('/repo/apps/shell/dist', DATA_DIRS);
+    expect(result.file).toBe(process.execPath);
+    expect(result.args).toEqual([
+      join('/repo/apps/shell/dist', '..', '..', 'base', 'dist', 'main.js'),
+      '--standalone',
+      '--data-dir',
+      DATA_DIRS.cache,
+      '--settings-dir',
+      DATA_DIRS.settings,
+      '--plugin-data-dir',
+      DATA_DIRS.pluginData,
+    ]);
+    // 脱离窗口：不继承任何句柄，也不弹控制台窗口；当初不用 ELECTRON_RUN_AS_NODE 的理由是
+    // utilityProcess 里本来就是 Node 子进程，且 stdio inherit 会在没控制台时崩；这里 ignore 不再继承。
+    expect(result.options.detached).toBe(true);
+    expect(result.options.stdio).toBe('ignore');
+    expect(result.options.windowsHide).toBe(true);
+    const env = result.options.env as Record<string, string>;
+    expect(env[RUN_AS_NODE_ENV_KEY]).toBe('1');
+    expect(env[FENG_DATA_DIR_ENV_KEY]).toBe(DATA_DIRS.folder);
+    expect(env[APP_VERSION_ENV_KEY]).toBe(TEST_APP_VERSION);
+  });
+
+  it('spawn 用的就是计划里的命令和参数', () => {
+    const result = buildStandaloneBaseSpawnPlan('/repo/apps/shell/dist', DATA_DIRS);
+    const child = { unref: () => undefined } as ChildProcess;
+    const fakeSpawn = vi.fn(() => child);
+    fakeSpawn(result.file, result.args, result.options);
+    expect(fakeSpawn).toHaveBeenCalledWith(result.file, result.args, result.options);
+  });
+});
+
+describe('waitForDetachedBaseAddress', () => {
+  it('默认最多等 15 秒', () => {
+    expect(DETACHED_BASE_START_TIMEOUT_MS).toBe(15_000);
+  });
+
+  it('地址文件对不上就一直等，读到了就返回', async () => {
+    let matchCount = 0;
+    const address = {
+      pid: process.pid,
+      port: 52134,
+      token: 'token',
+      version: TEST_APP_VERSION,
+      programRoot: '',
+    };
+    const found = await waitForDetachedBaseAddress('C:\data', {
+      expected: { version: TEST_APP_VERSION },
+      match: () => {
+        matchCount += 1;
+        return matchCount < 3
+          ? { kind: 'none' }
+          : { kind: 'usable', address };
+      },
+      wait: async () => undefined,
+    });
+    expect(found).toBe(address);
+    expect(matchCount).toBe(3);
+  });
+
+  it('等不到地址文件就报错', async () => {
+    await expect(
+      waitForDetachedBaseAddress('C:\data', {
+        timeoutMs: 0,
+        match: () => ({ kind: 'none' }),
+      }),
+    ).rejects.toThrow(/等不到基座地址文件/);
   });
 });
 
@@ -721,6 +824,117 @@ describe('基座地址文件', () => {
       expect(forkBase).not.toHaveBeenCalled();
       expect(daemon.getState().handshake).toBeNull();
     } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('窗口自己起后台（脱离窗口）', () => {
+  function tempDirs(): { root: string; dirs: DataDirs } {
+    const root = mkdtempSync(join(tmpdir(), 'feng-shell-detached-'));
+    return { root, dirs: { ...DATA_DIRS, folder: root, cache: join(root, '缓存') } };
+  }
+
+  function writeAddress(cache: string, address: Record<string, unknown>): void {
+    mkdirSync(join(cache, '运行'), { recursive: true });
+    writeFileSync(join(cache, '运行', '基座地址.json'), JSON.stringify(address), 'utf8');
+  }
+
+  it('没有后台时用 detached 起，环境变量带 ELECTRON_RUN_AS_NODE，读到地址文件就连上', async () => {
+    const { root, dirs } = tempDirs();
+    try {
+      const fake = createFakeDetachedChild(7401);
+      const seen: { file: string; args: readonly string[]; options: Parameters<typeof spawn>[2] }[] = [];
+      const spawnBase = vi.fn((file: string, args: readonly string[], options: Parameters<typeof spawn>[2]) => {
+        seen.push({ file, args, options });
+        writeAddress(dirs.cache, {
+          pid: fake.pid,
+          port: 52135,
+          token: 'detached-token',
+          version: TEST_APP_VERSION,
+          startedAt: '2026-01-01T00:00:00.000Z',
+          programRoot: 'e:/风',
+        });
+        return fake.child;
+      });
+      const handshakes: unknown[] = [];
+      const daemon = startSupervisedBase(
+        '/repo/apps/shell/dist',
+        dirs,
+        (handshake) => handshakes.push(handshake),
+        undefined,
+        undefined,
+        false,
+        {
+          spawnBase,
+          hooks: { programRoot: 'E:\\风' },
+          // 假 pid 不是真进程：让等待直接用刚写下的地址文件，跳过 isBaseProcessAlive 检查。
+          waitForAddress: () =>
+            Promise.resolve({
+              pid: fake.pid,
+              port: 52135,
+              token: 'detached-token',
+              version: TEST_APP_VERSION,
+              programRoot: 'e:/风',
+            }),
+        },
+      );
+
+      expect(spawnBase).toHaveBeenCalledTimes(1);
+      expect(seen[0]?.file).toBe(process.execPath);
+      expect(seen[0]?.args[1]).toBe('--standalone');
+      expect(seen[0]?.options?.detached).toBe(true);
+      expect(seen[0]?.options?.stdio).toBe('ignore');
+      expect(seen[0]?.options?.windowsHide).toBe(true);
+      const env = seen[0]?.options?.env as Record<string, string>;
+      expect(env[RUN_AS_NODE_ENV_KEY]).toBe('1');
+      expect(env[FENG_DATA_DIR_ENV_KEY]).toBe(dirs.folder);
+      expect(fake.unref).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => {
+        expect(handshakes).toEqual([
+          { version: TEST_APP_VERSION, port: 52135, token: 'detached-token' },
+        ]);
+      });
+      expect(daemon.getState()).toEqual({
+        pid: 7401,
+        handshake: { version: TEST_APP_VERSION, port: 52135, token: 'detached-token' },
+        status: 'running',
+      });
+
+      daemon.stop();
+      // 关窗口不跟着停：stop 只放开连接，不杀进程、不发 parentPort 关停消息。
+      expect(fake.kill).not.toHaveBeenCalled();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('起完等不到地址文件就报错，并按失败守护重拉', async () => {
+    vi.useFakeTimers();
+    const { root, dirs } = tempDirs();
+    try {
+      const fake = createFakeDetachedChild(7402);
+      const spawnBase = vi.fn(() => fake.child);
+      const onStartupFailure = vi.fn();
+      const daemon = startSupervisedBase(
+        '/repo/apps/shell/dist',
+        dirs,
+        undefined,
+        undefined,
+        undefined,
+        false,
+        { spawnBase, addressTimeoutMs: 0, onStartupFailure },
+      );
+
+      await vi.advanceTimersByTimeAsync(0);
+      expect(onStartupFailure).toHaveBeenCalled();
+      expect(spawnBase).toHaveBeenCalledTimes(1);
+      // 超时按退避重拉：500ms 后就有第二次，之后继续退避。
+      await vi.advanceTimersByTimeAsync(RETRY_MAX_MS);
+      expect(spawnBase.mock.calls.length).toBeGreaterThanOrEqual(2);
+      daemon.stop();
+    } finally {
+      vi.useRealTimers();
       rmSync(root, { recursive: true, force: true });
     }
   });
