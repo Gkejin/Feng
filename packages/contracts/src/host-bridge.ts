@@ -186,8 +186,7 @@ export interface TaskDeliveryFileArgs {
   readonly action: 'open' | 'reveal' | 'copyPath';
 }
 export type TaskDeliveryFileResult =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly reason: string };
+  { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
 /** canvasImport：只给画布名；数据文件夹、素材路径和绝对路径都由外壳自己算。 */
 export interface CanvasImportArgs {

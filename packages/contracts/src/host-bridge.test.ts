@@ -71,7 +71,11 @@ describe('插件请本体代办的约定', () => {
       args,
     });
     const folderArgs = { title: '选目录' };
-    const writeArgs = { token: 't1', documents: { '任务卡.md': 'hi' }, files: [{ taskId: 'task-7', relative: 'a.txt' }] };
+    const writeArgs = {
+      token: 't1',
+      documents: { '任务卡.md': 'hi' },
+      files: [{ taskId: 'task-7', relative: 'a.txt' }],
+    };
     const sessionArgs = { taskId: 'task-7' };
     const deliveryArgs = { taskId: 'task-7', relative: 'a.txt', action: 'open' };
     const importArgs = { canvas: '我的画布' };
