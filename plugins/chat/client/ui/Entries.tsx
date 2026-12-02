@@ -107,7 +107,7 @@ function Thought({ item }: { item: TimelineItem }) {
 
 function Notice({ item }: { item: TimelineItem }) {
   const host = useHost();
-  const body = item.role === 'compaction' ? `上下文压缩过一次：${item.text}` : item.text;
+  const body = item.role === 'compaction' ? `对话容量满了，压缩过一次：${item.text}` : item.text;
   const detail = asDict(item.detail);
   const memberId = text(detail['memberId']);
   // 挡活提示有两种：并发满了去改上限，在休息去改休息时段；都直达设置里那个成员的那一项。

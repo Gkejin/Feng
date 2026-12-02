@@ -143,7 +143,7 @@
   color: var(--c-fg-subtle);
 }
 
-/* 输出文件组（task-board 插件贡献）复用 .side-change 的行；右边是来自哪件任务的编号，比文件名淡一档。 */
+/* 生成文件组（task-board 插件贡献）复用 .side-change 的行；右边是来自哪件任务的编号，比文件名淡一档。 */
 .side-output-task {
   flex: none;
   font-family: var(--font-mono);

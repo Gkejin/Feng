@@ -27,7 +27,7 @@ function LineCount({ item }: { item: WorktreeUndoItem }) {
 }
 
 /**
- * 右栏第四组「更改」：成员在工作副本里写下、现在还能撤回的文件，每行写对象和增删行数。
+ * 右栏第四组「改动文件」：成员在工作副本里写下、现在还能撤回的文件，每行写对象和增删行数。
  * 点一行打开撤回中心看前后对比、决定撤不撤；这里只看不撤，撤回要过审批，不在 272px 里做。
  * 主会话直接改的文件不经工作副本，没有记录，先不列。
  * 规格见记忆仓库 项目/风/调研/界面参考/右侧面板.md「定下的做法」。
@@ -49,9 +49,9 @@ export function ChangesSection() {
   const changes = visibleChanges(items);
   const open = () => runtime.runCommand('shell.openUndoCenter');
   return (
-    <section className="side-group" aria-label="更改" data-kind="side-changes">
+    <section className="side-group" aria-label="改动文件" data-kind="side-changes">
       <h3 className="side-head">
-        <span>更改</span>
+        <span>改动文件</span>
         {changes.length > 0 && <span>{changes.length}</span>}
       </h3>
       {changes.length === 0 ? (

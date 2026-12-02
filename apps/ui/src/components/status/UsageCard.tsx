@@ -59,12 +59,12 @@ export function contextLine(
   if (noUsage && !row?.reported)
     return { title: '没报 token 数', hint: '', value: null, estimated: false };
   if (!row?.reported)
-    return { title: '这个成员还没报过上下文占用', hint: '', value: null, estimated: false };
+    return { title: '这个成员还没报过对话容量', hint: '', value: null, estimated: false };
   const value = percent(row);
   if (value === null)
-    return { title: '这个成员还没报过上下文占用', hint: '', value: null, estimated: false };
+    return { title: '这个成员还没报过对话容量', hint: '', value: null, estimated: false };
   return {
-    title: row.estimated ? '上下文 约' + value + '%（估算）' : '上下文 ' + value + '%',
+    title: row.estimated ? '对话容量 约' + value + '%（估算）' : '对话容量 ' + value + '%',
     hint: '已用 ' + formatCount(row.used) + ' / 共 ' + formatCount(row.size),
     value,
     estimated: row.estimated,

@@ -30,9 +30,9 @@ export function EnvSection() {
   const look = useMemberLook(useService(WORKSPACE));
   const members = Object.entries(env).sort(([, a], [, b]) => b.at - a.at);
   return (
-    <section className="side-group" aria-label="环境" data-kind="side-env">
+    <section className="side-group" aria-label="工作环境" data-kind="side-env">
       <h3 className="side-head">
-        <span>环境</span>
+        <span>工作环境</span>
         {members.length > 0 && <span>{members.length}</span>}
       </h3>
       {members.length === 0 ? (
