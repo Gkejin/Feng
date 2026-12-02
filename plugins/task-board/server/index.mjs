@@ -59,7 +59,9 @@ function knowledgeOf(ctx, resources) {
   const fromCtx = ctx?.get?.(KNOWLEDGE_SERVICE) ?? ctx?.[KNOWLEDGE_SERVICE];
   return isRecord(injected) && typeof injected.search === 'function'
     ? injected
-    : isRecord(fromCtx) && typeof fromCtx.search === 'function' ? fromCtx : null;
+    : isRecord(fromCtx) && typeof fromCtx.search === 'function'
+      ? fromCtx
+      : null;
 }
 
 /** 请外壳代办：单测经 resources.askHost 注入假代办，真实运行用契约里的 askHost 走 host/request。 */
@@ -250,7 +252,9 @@ export default async function apply(ctx, resources) {
         folder: folder === '' ? picked['folder'] : folder,
         copied: isRecord(written) && Array.isArray(written['copied']) ? written['copied'] : [],
         missing:
-          isRecord(written) && Array.isArray(written['missing']) ? written['missing'] : plan.missing,
+          isRecord(written) && Array.isArray(written['missing'])
+            ? written['missing']
+            : plan.missing,
       };
     } catch (error) {
       result = { ...base, error: error instanceof Error ? error.message : String(error) };
@@ -272,7 +276,10 @@ export default async function apply(ctx, resources) {
       result =
         isRecord(reply) && reply['ok'] === true
           ? { ...base, ok: true }
-          : { ...base, reason: isRecord(reply) ? str(reply['reason'], '外壳没办成') : '外壳没办成' };
+          : {
+              ...base,
+              reason: isRecord(reply) ? str(reply['reason'], '外壳没办成') : '外壳没办成',
+            };
     } catch (error) {
       result = { ...base, reason: error instanceof Error ? error.message : String(error) };
     }

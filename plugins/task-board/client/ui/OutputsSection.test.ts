@@ -43,10 +43,7 @@ describe('右栏生成文件组：交付产物行', () => {
 
   it('文件名取路径最后一段，反斜杠也认', () => {
     const rows = outputRows([
-      task('t', 100, [
-        { path: 'docs/子目录/交付说明.md' },
-        { path: 'reports\\2026\\月报.pdf' },
-      ]),
+      task('t', 100, [{ path: 'docs/子目录/交付说明.md' }, { path: 'reports\\2026\\月报.pdf' }]),
     ]);
     expect(rows.map((row) => row.name)).toEqual(['交付说明.md', '月报.pdf']);
   });

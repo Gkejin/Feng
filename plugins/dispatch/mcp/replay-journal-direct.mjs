@@ -3,7 +3,14 @@
  * 已应用/发成的删行，回包明说没成的挪进「任务中心补不进.jsonl」，库忙抛错的留这行和后面的、停下。
  * dryRun 只算每一步计划，一个文件都不动。
  */
-import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import process from 'node:process';
 import { dirname, join, resolve } from 'node:path';
@@ -80,7 +87,8 @@ function parseLine(line) {
 
 /** 回包里这一条的结果才算数；插件没起来、状态里没带上 result 都按没成处理。 */
 function resultOf(reply) {
-  const board = isRecord(reply) && isRecord(reply['states']) ? reply['states']['task-board/state'] : null;
+  const board =
+    isRecord(reply) && isRecord(reply['states']) ? reply['states']['task-board/state'] : null;
   const state = isRecord(board) ? board['state'] : null;
   const center = isRecord(state) ? state['center'] : null;
   const result = isRecord(center) ? center['lastResult'] : null;
@@ -188,10 +196,7 @@ export async function replayJournalDirect({ dataDir, dryRun = false } = {}) {
 }
 
 // 命令行：node replay-journal-direct.mjs --data-dir <目录> [--dry-run]
-if (
-  process.argv[1] !== undefined &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   let dataDir = '';
   let dryRun = false;

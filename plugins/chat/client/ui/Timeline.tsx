@@ -81,8 +81,7 @@ export function Timeline({
   // 第一次打开自动建的「主对话」里，空对话给示例问题；别的群照旧只说一句、给一个去处。
   const mainChat = useWorkspace(
     (store) =>
-      store.groups.find((group) => group.id === store.activeGroupId)?.name ===
-      MAIN_CHAT_GROUP_NAME,
+      store.groups.find((group) => group.id === store.activeGroupId)?.name === MAIN_CHAT_GROUP_NAME,
   );
   const ws = useWorkspaceService();
   const host = useHost();

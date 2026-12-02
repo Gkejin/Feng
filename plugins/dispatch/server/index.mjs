@@ -177,7 +177,8 @@ export default async function apply(ctx, resources) {
   function saveSessionRegistry() {
     if (
       registryFs === null ||
-      (typeof registryFs.writeTextAtomic !== 'function' && typeof registryFs.writeText !== 'function')
+      (typeof registryFs.writeTextAtomic !== 'function' &&
+        typeof registryFs.writeText !== 'function')
     ) {
       return Promise.resolve();
     }
@@ -263,7 +264,10 @@ export default async function apply(ctx, resources) {
         taskId,
         reason: `两次意外退出：第 1 次：${reasons[0] ?? ''}；第 2 次：${reasons[1] ?? ''}`,
       });
-      emitNotice('dispatch_exit_stuck', `「${str(nextTask['title'], taskId)}」两次意外退出，标成遇到问题等人看`);
+      emitNotice(
+        'dispatch_exit_stuck',
+        `「${str(nextTask['title'], taskId)}」两次意外退出，标成遇到问题等人看`,
+      );
       return true;
     }
     const card = typeof center['card'] === 'function' ? center['card'](taskId) : '';
@@ -352,7 +356,9 @@ export default async function apply(ctx, resources) {
       return false;
     }
     const tasks = Array.isArray(current?.tasks) ? current.tasks : [];
-    if (!tasks.some((item) => isRecord(item) && item['id'] === taskId && item['status'] === 'claimed')) {
+    if (
+      !tasks.some((item) => isRecord(item) && item['id'] === taskId && item['status'] === 'claimed')
+    ) {
       return false;
     }
     try {
@@ -387,19 +393,15 @@ export default async function apply(ctx, resources) {
       const sessionId = str(task['claim']?.['sessionId']);
       const entry = sessionRegistry.find((row) => row.sessionId === sessionId);
       // 没在本程序登记里的（主脑自己接的、别处起的）不碰别人的进程。
-      if (sessionId === '' || entry === undefined || entry.pid <= 0 || entry.pid === process.pid) continue;
+      if (sessionId === '' || entry === undefined || entry.pid <= 0 || entry.pid === process.pid)
+        continue;
       suppressedExits.add(sessionId);
       try {
         process.kill(entry.pid, 'SIGTERM');
       } catch {
         // 进程已经没了也照旧报退出，任务中心那件不会一直挂在做。
       }
-      reportProcessExited(
-        taskId,
-        '会话卡死，派活程序结束了会话进程',
-        str(item['text']),
-        sessionId,
-      );
+      reportProcessExited(taskId, '会话卡死，派活程序结束了会话进程', str(item['text']), sessionId);
     }
   }
 
@@ -411,7 +413,8 @@ export default async function apply(ctx, resources) {
       reportProcessExited(str(entry['taskId']), info.reason, info.tail, sessionId);
     }
     sessionErrors.delete(sessionId);
-    if (!suppressed && removeSessionRegistry(sessionRegistry, sessionId)) void saveSessionRegistry();
+    if (!suppressed && removeSessionRegistry(sessionRegistry, sessionId))
+      void saveSessionRegistry();
   }
   const pidIsAlive =
     isRecord(resources) && typeof resources['pidIsAlive'] === 'function'
@@ -2623,8 +2626,9 @@ export default async function apply(ctx, resources) {
       const attentionSessionId = str(attention['sessionId']);
       if (attentionSessionId !== '' && str(attention['reason']) !== 'completed') {
         const text =
-          [str(attention['title']), str(attention['body'])].filter((item) => item !== '').join('：') ||
-          str(attention['reason']);
+          [str(attention['title']), str(attention['body'])]
+            .filter((item) => item !== '')
+            .join('：') || str(attention['reason']);
         if (text !== '') sessionErrors.set(attentionSessionId, text);
       }
       followCenterMirror(payload);

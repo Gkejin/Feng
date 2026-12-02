@@ -63,7 +63,11 @@ function createHarness(configOverrides?: Record<string, string>): Harness {
             message.method === 'session/resume'
           ) {
             emitLine(
-              JSON.stringify({ jsonrpc: '2.0', id, result: { sessionId: 'env-session', configOptions: options() } }),
+              JSON.stringify({
+                jsonrpc: '2.0',
+                id,
+                result: { sessionId: 'env-session', configOptions: options() },
+              }),
             );
           } else if (message.method === 'session/set_config_option') {
             requests.push({ method: message.method, params });

@@ -874,7 +874,9 @@ button.attachment-chip:hover {
   color: var(--c-fg);
   text-align: left;
   cursor: pointer;
-  transition: background-color 150ms var(--ease-enter), border-color 150ms var(--ease-enter);
+  transition:
+    background-color 150ms var(--ease-enter),
+    border-color 150ms var(--ease-enter);
 }
 
 .first-chat-example:hover {

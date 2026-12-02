@@ -12,7 +12,11 @@ export default definePlugin({
   backend: 'groups',
   activate: startGroups,
   contributes: [
-    { slot: 'region.left', component: GroupList, region: { name: '帮手小组与对话', tab: '小组列表' } },
+    {
+      slot: 'region.left',
+      component: GroupList,
+      region: { name: '帮手小组与对话', tab: '小组列表' },
+    },
     { slot: 'app.overlay', component: GroupDialogs },
     { slot: 'app.status', component: LiveStatus, order: 20 },
   ],

@@ -700,22 +700,34 @@ ${verify}
           });
         })()`);
         const mine = Array.isArray(list)
-          ? list.find((item) => item.eid === cardId || item.fingerprint === cardId || item.cardId === cardId)
+          ? list.find(
+              (item) =>
+                item.eid === cardId || item.fingerprint === cardId || item.cardId === cardId,
+            )
           : undefined;
         state = mine === undefined || mine.done === true ? 'done' : 'waiting';
-        log('[marvis] 重启恢复：卡片 ' + cardId + (state === 'waiting' ? '仍在等确认，清记录让下一轮从头重查' : '已确认或不在列表，清记录'));
+        log(
+          '[marvis] 重启恢复：卡片 ' +
+            cardId +
+            (state === 'waiting'
+              ? '仍在等确认，清记录让下一轮从头重查'
+              : '已确认或不在列表，清记录'),
+        );
       } else {
         state = 'done';
       }
       clearProgress();
     } catch (error) {
-      log('[marvis] 重启恢复重查失败，保留记录：' + (error instanceof Error ? error.message : String(error)));
+      log(
+        '[marvis] 重启恢复重查失败，保留记录：' +
+          (error instanceof Error ? error.message : String(error)),
+      );
     }
     await showBadge(false);
     return { recovered: state !== 'unknown', state };
   }
 
-    async function waitDone(sessionId) {
+  async function waitDone(sessionId) {
     for (let i = 0; i < pollAttempts; i += 1) {
       const rows = await listConversations();
       const row = rows.find((item) => item.sessionId === sessionId);

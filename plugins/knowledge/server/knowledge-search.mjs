@@ -678,7 +678,10 @@ export function filterKnowledgePassages(passages, filters) {
   if (Object.keys(fields).length === 0) return passages.slice();
   return passages.filter((passage) => {
     if (fields.dir !== undefined) {
-      const dir = portable(typeof passage.dir === 'string' ? passage.dir : '').replace(/^\.\//u, '');
+      const dir = portable(typeof passage.dir === 'string' ? passage.dir : '').replace(
+        /^\.\//u,
+        '',
+      );
       if (dir !== fields.dir && !dir.startsWith(fields.dir + '/')) return false;
     }
     if (fields.heading !== undefined) {

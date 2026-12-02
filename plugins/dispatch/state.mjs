@@ -201,7 +201,9 @@ export function sessionExitInfo(payload, fallbackReason = '') {
   const conversation = Array.isArray(state['conversation']) ? state['conversation'] : [];
   const lines = [];
   for (const turn of conversation.slice(-5)) {
-    const text = textOfExitContent(isRecord(turn) ? (turn['text'] ?? turn['content'] ?? turn['body']) : turn);
+    const text = textOfExitContent(
+      isRecord(turn) ? (turn['text'] ?? turn['content'] ?? turn['body']) : turn,
+    );
     for (const line of text.split(/\r?\n/)) {
       const trimmed = line.trim();
       if (trimmed !== '') lines.push(trimmed);

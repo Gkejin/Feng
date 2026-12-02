@@ -142,14 +142,20 @@ export function lastActivityOf(task, center, taskId) {
   if (progress !== null && typeof progress.at === 'number') {
     const who = typeof progress.by === 'string' && progress.by !== '' ? progress.by : '';
     const body = typeof progress.text === 'string' ? progress.text : '';
-    candidates.push({ at: progress.at, text: body === '' ? '有进展' : `进展：${who === '' ? '' : who + '：'}${body}` });
+    candidates.push({
+      at: progress.at,
+      text: body === '' ? '有进展' : `进展：${who === '' ? '' : who + '：'}${body}`,
+    });
   }
   const events = Array.isArray(center?.events) ? center.events : [];
   for (const event of events) {
     if (isRecord(event) && event.taskId === taskId && typeof event.at === 'number') {
       candidates.push({
         at: event.at,
-        text: typeof event.text === 'string' && event.text !== '' ? event.text : (event.kind ?? '有动静'),
+        text:
+          typeof event.text === 'string' && event.text !== ''
+            ? event.text
+            : (event.kind ?? '有动静'),
       });
     }
   }
@@ -246,7 +252,14 @@ export async function pollTask({
         }
       }
     }
-    if (now() >= deadline) return snapshot('timeout', taskId, last, last.task === null ? '' : String(last.task.status ?? ''), now() - startedAt);
+    if (now() >= deadline)
+      return snapshot(
+        'timeout',
+        taskId,
+        last,
+        last.task === null ? '' : String(last.task.status ?? ''),
+        now() - startedAt,
+      );
     await sleep(everyMs);
   }
 }
@@ -279,9 +292,7 @@ export function describeWait(result) {
   }
   if (kind === 'failed') return resultText(taskId, null, failure, center, false);
   const title =
-    task !== null && typeof task.title === 'string' && task.title !== ''
-      ? task.title
-      : taskId;
+    task !== null && typeof task.title === 'string' && task.title !== '' ? task.title : taskId;
   const label = statusText(status);
   const activityLine =
     result.activity === null
@@ -291,7 +302,12 @@ export function describeWait(result) {
     const returned = ['accepted', 'completed', 'done', 'submitted'].includes(status);
     if (returned) {
       const body = task.review?.note ?? task.submission?.summary ?? task.review?.output ?? '已完成';
-      const lines = [`任务 ${taskId} 已交回`, `标题：${title}`, `结果：${body}`, `状态：${status}（${label}）`];
+      const lines = [
+        `任务 ${taskId} 已交回`,
+        `标题：${title}`,
+        `结果：${body}`,
+        `状态：${status}（${label}）`,
+      ];
       const events = Array.isArray(center?.events) ? center.events : [];
       for (const event of events
         .filter((item) => isRecord(item) && item.taskId === taskId)
@@ -301,30 +317,40 @@ export function describeWait(result) {
       return `${lines.join('\n')}\n`;
     }
     const reason =
-      task.stuckReason ?? task.cancelReason ?? task.failureReason ?? task.review?.note ?? '没交回结果';
-    return [
-      `任务 ${taskId} ${label}，不用再等`,
-      `标题：${title}`,
-      `原因：${reason}`,
-      `状态：${status}（${label}）`,
-      activityLine,
-    ].join('\n') + '\n';
+      task.stuckReason ??
+      task.cancelReason ??
+      task.failureReason ??
+      task.review?.note ??
+      '没交回结果';
+    return (
+      [
+        `任务 ${taskId} ${label}，不用再等`,
+        `标题：${title}`,
+        `原因：${reason}`,
+        `状态：${status}（${label}）`,
+        activityLine,
+      ].join('\n') + '\n'
+    );
   }
   const minutes = Math.round((waitedMs ?? 0) / 60_000);
   if (kind === 'quiet') {
-    return [
-      `任务 ${taskId} 可能卡住：${minutes} 分钟没有动静`,
-      `状态：${status}（${label}）`,
+    return (
+      [
+        `任务 ${taskId} 可能卡住：${minutes} 分钟没有动静`,
+        `状态：${status}（${label}）`,
+        `标题：${title}`,
+        activityLine,
+      ].join('\n') + '\n'
+    );
+  }
+  return (
+    [
+      `等了 ${minutes} 分钟还没交回`,
+      `状态：${status === '' ? '还没查到' : status + '（' + label + '）'}`,
       `标题：${title}`,
       activityLine,
-    ].join('\n') + '\n';
-  }
-  return [
-    `等了 ${minutes} 分钟还没交回`,
-    `状态：${status === '' ? '还没查到' : status + '（' + label + '）'}`,
-    `标题：${title}`,
-    activityLine,
-  ].join('\n') + '\n';
+    ].join('\n') + '\n'
+  );
 }
 
 /**
@@ -332,14 +358,7 @@ export function describeWait(result) {
  * sendCommand 可注入，便于用假管道或假回执测；
  * 风没开、管道断了都只当还没交回，接着按间隔重试，绝不报错退出。
  */
-export async function waitForTask({
-  taskId,
-  timeoutMs,
-  everyMs,
-  sendCommand,
-  sleep,
-  now,
-}) {
+export async function waitForTask({ taskId, timeoutMs, everyMs, sendCommand, sleep, now }) {
   const result = await pollTask({
     taskId,
     timeoutMs,

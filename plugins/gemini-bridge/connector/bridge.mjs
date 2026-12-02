@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
+import { URL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import {
   BRIDGE_PATH,

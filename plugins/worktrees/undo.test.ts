@@ -17,7 +17,11 @@ const base = {
 } as const;
 
 /** 只关心行数，其余字段按一条可用的撤销记录补齐。 */
-function makeItem(kind: 'create' | 'overwrite' | 'delete', beforeText: string | null, afterText: string) {
+function makeItem(
+  kind: 'create' | 'overwrite' | 'delete',
+  beforeText: string | null,
+  afterText: string,
+) {
   return toUndoItem({
     ...base,
     kind,

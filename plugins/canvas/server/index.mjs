@@ -62,9 +62,10 @@ function timestamp(value) {
 export default function apply(ctx, resources) {
   let disposed = false;
   // 和资料库插件一致：根来自 resources.dataDir（基座下发的数据文件夹），默认作用域可写。
-  const dataDir = isRecord(resources) && typeof resources['dataDir'] === 'string' && resources['dataDir'] !== ''
-    ? resources['dataDir']
-    : '';
+  const dataDir =
+    isRecord(resources) && typeof resources['dataDir'] === 'string' && resources['dataDir'] !== ''
+      ? resources['dataDir']
+      : '';
   // 画布落在风数据文件夹里本插件的那层「插件数据/canvas/画布」；不放「我的」，那是记忆仓库，图片会撑大它的 git。
   const root = dataDir === '' ? '' : join(dataDir, '画布');
   const scopedFs = typeof ctx?.fs === 'function' ? ctx.fs() : null;
@@ -100,7 +101,10 @@ export default function apply(ctx, resources) {
         const canvases = await listCanvases(scopedFs, root);
         return {
           ok: true,
-          canvases: canvases.map((item) => ({ name: item.name, updatedAt: timestamp(item.updatedAt) })),
+          canvases: canvases.map((item) => ({
+            name: item.name,
+            updatedAt: timestamp(item.updatedAt),
+          })),
         };
       }
       case 'canvas.create': {
@@ -124,11 +128,17 @@ export default function apply(ctx, resources) {
           return { ok: false, error: '画布名无效' };
         }
         try {
-          const reply = await hostAskerOf(ctx, resources)('canvasImport', { canvas: record['name'] });
+          const reply = await hostAskerOf(ctx, resources)('canvasImport', {
+            canvas: record['name'],
+          });
           if (isRecord(reply) && reply['canceled'] === true) {
             return { ok: true, canceled: true };
           }
-          if (!isRecord(reply) || !Array.isArray(reply['files']) || !Array.isArray(reply['skipped'])) {
+          if (
+            !isRecord(reply) ||
+            !Array.isArray(reply['files']) ||
+            !Array.isArray(reply['skipped'])
+          ) {
             return { ok: false, error: '导入结果无效' };
           }
           return { ok: true, files: reply['files'], skipped: reply['skipped'] };
@@ -138,9 +148,15 @@ export default function apply(ctx, resources) {
       }
       case 'canvas.export': {
         const files = record['files'];
-        if (!Array.isArray(files) || files.some((item) =>
-          !isRecord(item) || typeof item['fileName'] !== 'string' || typeof item['base64'] !== 'string'
-        )) {
+        if (
+          !Array.isArray(files) ||
+          files.some(
+            (item) =>
+              !isRecord(item) ||
+              typeof item['fileName'] !== 'string' ||
+              typeof item['base64'] !== 'string',
+          )
+        ) {
           return { ok: false, error: '参数不对' };
         }
         try {
@@ -148,8 +164,12 @@ export default function apply(ctx, resources) {
           if (isRecord(reply) && reply['canceled'] === true) {
             return { ok: true, canceled: true };
           }
-          if (!isRecord(reply) || typeof reply['folder'] !== 'string'
-            || !Array.isArray(reply['written']) || !Array.isArray(reply['failed'])) {
+          if (
+            !isRecord(reply) ||
+            typeof reply['folder'] !== 'string' ||
+            !Array.isArray(reply['written']) ||
+            !Array.isArray(reply['failed'])
+          ) {
             return { ok: false, error: '导出结果无效' };
           }
           return {

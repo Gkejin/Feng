@@ -68,6 +68,7 @@ export function useAsset(path: string): Asset | null {
 /** 不在组件里时取一张素材（导出用）；读不到就抛错，错误里写原因。 */
 export async function readAsset(scope: CanvasScope, path: string): Promise<string> {
   const asset = await load(scope, path);
-  if ('error' in asset) throw new Error(`「${path}」打不开（${asset.error}），确认文件还在、没被别的程序占着`);
+  if ('error' in asset)
+    throw new Error(`「${path}」打不开（${asset.error}），确认文件还在、没被别的程序占着`);
   return asset.url;
 }

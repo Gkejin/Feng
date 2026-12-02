@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { resolve } from 'node:path';
+import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { createBridge } from './bridge.mjs';
 import { loadOrCreateToken, parseConfig } from './config.mjs';

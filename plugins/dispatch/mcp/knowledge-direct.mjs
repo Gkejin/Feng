@@ -98,7 +98,8 @@ function modelCached(cacheDir, modelName) {
   const marker = sep + modelName.split('/').join(sep) + sep;
   const files = listFiles(cacheDir, 6).filter((file) => file.includes(marker));
   return (
-    files.some((file) => file.endsWith('.onnx')) && files.some((file) => file.endsWith('config.json'))
+    files.some((file) => file.endsWith('.onnx')) &&
+    files.some((file) => file.endsWith('config.json'))
   );
 }
 

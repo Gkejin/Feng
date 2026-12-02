@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 export const DEFAULT_PORT = 18765;
@@ -81,7 +82,7 @@ export function writeBootstrap(extensionDir, port, token) {
 export function sanitizeFileNamePart(text) {
   const head = [...String(text ?? '')].slice(0, 20).join('');
   const cleaned = head
-    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '')
+    .replace(/[<>:"/\\|?*\p{Cc}]/gu, '')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/[. ]+$/, '');

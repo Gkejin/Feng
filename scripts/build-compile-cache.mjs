@@ -61,7 +61,12 @@ if (warmChild) {
       await import(pathToFileURL(entry).href);
     } catch (error) {
       // 有的插件产物在 ESM 里动态 require 会报错；编译缓存照旧生成，不让一个插件挡住整轮。
-      console.warn('\u9884\u53d6 ' + entry + ' \u62a5\u9519\uff08\u7f13\u5b58\u7167\u65e7\u751f\u6210\uff09\uff1a' + String(error?.message ?? error));
+      console.warn(
+        '\u9884\u53d6 ' +
+          entry +
+          ' \u62a5\u9519\uff08\u7f13\u5b58\u7167\u65e7\u751f\u6210\uff09\uff1a' +
+          String(error?.message ?? error),
+      );
     }
   }
   module.flushCompileCache();
@@ -75,13 +80,21 @@ if (warmChild) {
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
-const result = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--out', out, '--warm-child'], {
-  cwd: root,
-  env: { ...process.env, NODE_COMPILE_CACHE: out, NODE_COMPILE_CACHE_PORTABLE: '1' },
-  stdio: ['ignore', 'inherit', 'inherit'],
-});
+const result = spawnSync(
+  process.execPath,
+  [fileURLToPath(import.meta.url), '--out', out, '--warm-child'],
+  {
+    cwd: root,
+    env: { ...process.env, NODE_COMPILE_CACHE: out, NODE_COMPILE_CACHE_PORTABLE: '1' },
+    stdio: ['ignore', 'inherit', 'inherit'],
+  },
+);
 if (result.status !== 0) {
-  throw new Error('\u9884\u751f\u6210 Node \u7f16\u8bd1\u7f13\u5b58\u6ca1\u8fc7\uff08\u9000\u51fa\u7801 ' + result.status + '\uff09');
+  throw new Error(
+    '\u9884\u751f\u6210 Node \u7f16\u8bd1\u7f13\u5b58\u6ca1\u8fc7\uff08\u9000\u51fa\u7801 ' +
+      result.status +
+      '\uff09',
+  );
 }
 const files = cacheFiles(out);
 if (files.length === 0) {
@@ -89,5 +102,10 @@ if (files.length === 0) {
 }
 const bytes = files.reduce((sum, file) => sum + statSync(file).size, 0);
 console.log(
-  '\u9884\u751f\u6210 Node \u7f16\u8bd1\u7f13\u5b58\uff1a' + files.length + ' \u4e2a\u6587\u4ef6\u3001' + (bytes / 1024).toFixed(1) + ' KiB \u2192 ' + out,
+  '\u9884\u751f\u6210 Node \u7f16\u8bd1\u7f13\u5b58\uff1a' +
+    files.length +
+    ' \u4e2a\u6587\u4ef6\u3001' +
+    (bytes / 1024).toFixed(1) +
+    ' KiB \u2192 ' +
+    out,
 );
