@@ -12,7 +12,7 @@ export const FORMATS: readonly {
   readonly label: string;
   readonly ext: string;
 }[] = [
-  { id: 'png', label: 'PNG（无损，带透明）', ext: 'png' },
+  { id: 'png', label: 'PNG（画质最好，保留透明背景）', ext: 'png' },
   { id: 'jpeg', label: 'JPG（体积小，不带透明）', ext: 'jpg' },
   { id: 'webp', label: 'WebP（体积更小）', ext: 'webp' },
 ];
@@ -62,7 +62,7 @@ function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const image = new Image();
     image.onload = () => resolve(image);
-    image.onerror = () => reject(new Error('图片解不开'));
+    image.onerror = () => reject(new Error('这张图片损坏了或格式不支持，换一张再导'));
     image.src = url;
   });
 }
@@ -81,7 +81,7 @@ export async function renderImage(
   canvas.width = size.width;
   canvas.height = size.height;
   const context = canvas.getContext('2d');
-  if (context === null) throw new Error('画不出来：浏览器没给画布');
+  if (context === null) throw new Error('图片画不出来，重启风再试');
   if (format === 'jpeg') {
     // JPG 不带透明，透明处铺白，免得变成黑底。
     context.fillStyle = 'white';

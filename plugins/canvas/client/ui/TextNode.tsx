@@ -46,7 +46,7 @@ export function TextNode({ id, data, selected }: NodeProps<TextFlowNode>) {
         className="cv-node-text nodrag nowheel"
         value={data.text}
         placeholder="写要求、风格参考……"
-        aria-label="文字块内容"
+        aria-label="文字内容"
         onChange={onChange}
       />
       <Handle type="source" position={Position.Right} className="cv-port" />

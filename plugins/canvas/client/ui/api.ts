@@ -72,9 +72,9 @@ function finite(value: unknown): number | undefined {
 export function errorText(code: string): string {
   switch (code) {
     case 'unknown-op':
-      return '画布后端还不认这个操作，更新后再试';
+      return '这个版本的风还不支持这个操作，更新风后再试';
     case 'timeout':
-      return '画布后端一直没回话';
+      return '画布没有响应，再试一次；一直这样就重启风';
     case 'invalid-name':
       return '名字不能有斜杠、冒号这类符号，也不能超过 60 个字';
     case 'exists':
@@ -82,9 +82,9 @@ export function errorText(code: string): string {
     case 'not-found':
       return '这个画布找不到了，可能被移走或删掉了';
     case 'bad-file':
-      return '画布文件坏了，读不出来';
+      return '这个画布的文件损坏了，打不开，新建一个画布接着用';
     default:
-      return code === '' ? '原因不明' : code;
+      return code === '' ? '出了没认出来的错，再试一次；一直这样就重启风' : code;
   }
 }
 
@@ -208,7 +208,7 @@ export function ask(
     );
     host.backend.command({ ...fields, op, requestId }).catch((error: unknown) => {
       host.log.error(`画布命令 ${op} 没发出去`, error);
-      finish({ ok: false, error: '画布后端没连上' });
+      finish({ ok: false, error: '画布还没准备好，稍等一下再试；一直这样就重启风' });
     });
   });
 }

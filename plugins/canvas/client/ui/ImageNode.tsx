@@ -75,7 +75,7 @@ export function ImageNode({ id, data, selected, width }: NodeProps<ImageFlowNode
   return (
     <div className="cv-node cv-image" data-selected={selected ? 'true' : 'false'}>
       <NodeToolbar isVisible={selected && url !== ''} position={Position.Top}>
-        <div className="cv-node-tools" role="toolbar" aria-label="图片块">
+        <div className="cv-node-tools" role="toolbar" aria-label="图片">
           <button type="button" className="btn" onClick={() => setCropping(true)}>
             裁剪
           </button>
@@ -95,10 +95,10 @@ export function ImageNode({ id, data, selected, width }: NodeProps<ImageFlowNode
       <Handle type="target" position={Position.Left} className="cv-port" />
       <div className="cv-image-frame">
         {asset === null ? (
-          <span className="cv-image-note">正在读图…</span>
+          <span className="cv-image-note">正在放入图片…</span>
         ) : 'error' in asset ? (
           <span className="cv-image-note" role="alert">
-            图读不出来：{asset.error}
+            图片打不开：{asset.error}
           </span>
         ) : (
           <img

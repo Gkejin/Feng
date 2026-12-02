@@ -15,7 +15,7 @@ export const CanvasScopeContext = createContext<CanvasScope | null>(null);
 
 export function useCanvasScope(): CanvasScope {
   const scope = useContext(CanvasScopeContext);
-  if (scope === null) throw new Error('画布里的块只能放在画布里用');
+  if (scope === null) throw new Error('画布显示出错，关掉画布再打开');
   return scope;
 }
 
@@ -37,7 +37,7 @@ function load(scope: CanvasScope, path: string): Promise<Asset> {
       const url = reply.fields['dataUrl'];
       return typeof url === 'string' && url.startsWith('data:image/')
         ? { url }
-        : { error: '图片读回来的格式不对' };
+        : { error: '不支持这张图片的格式，转成 PNG、JPG 或 WebP 再放' };
     },
   );
   cache.set(path, pending);
@@ -68,6 +68,6 @@ export function useAsset(path: string): Asset | null {
 /** 不在组件里时取一张素材（导出用）；读不到就抛错，错误里写原因。 */
 export async function readAsset(scope: CanvasScope, path: string): Promise<string> {
   const asset = await load(scope, path);
-  if ('error' in asset) throw new Error(`「${path}」读不出来：${asset.error}`);
+  if ('error' in asset) throw new Error(`「${path}」打不开（${asset.error}），确认文件还在、没被别的程序占着`);
   return asset.url;
 }

@@ -126,7 +126,7 @@ export function CanvasPage() {
   const refresh = useCallback(async (): Promise<CanvasSummary[]> => {
     const reply = await ask(host, 'canvas.list');
     if (!reply.ok) {
-      setListError(`画布清单读不出来：${reply.error}`);
+      setListError(`画布清单没读出来（${reply.error}），重启风再试`);
       setCanvases([]);
       return [];
     }
@@ -191,7 +191,7 @@ export function CanvasPage() {
           </ReactFlowProvider>
         ) : empty && !creating ? (
           <div className="cv-empty">
-            <p>还没有画布</p>
+            <p>还没有画布，起个名字新建一个</p>
             <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
               新建画布
             </button>
@@ -251,7 +251,7 @@ function NewCanvasForm({
       )}
       <div className="cv-new-actions">
         <button type="submit" className="btn btn-primary" disabled={busy || name.trim() === ''}>
-          {busy ? '正在建…' : '建好'}
+          {busy ? '正在新建…' : '新建'}
         </button>
         <button type="button" className="btn" onClick={onCancel}>
           取消
@@ -372,13 +372,13 @@ function Board({
     const reply = await ask(host, 'canvas.import', { name });
     setImporting(false);
     if (!reply.ok) {
-      setImportNote(`图片没放进来：${reply.error}`);
+      setImportNote(`图片没放进来（${reply.error}），再试一次或换一张`);
       return;
     }
     if (reply.fields['canceled'] === true) return;
     const files = importedOf(reply.fields['files']);
     const skipped = Array.isArray(reply.fields['skipped']) ? reply.fields['skipped'].length : 0;
-    if (skipped > 0) setImportNote(`有 ${skipped} 张没放进来：超过 50 MB 或不是图片`);
+    if (skipped > 0) setImportNote(`有 ${skipped} 张没放进来：单张不能超过 50 MB，也只认图片文件`);
     if (files.length === 0) return;
     const center = viewCenter();
     const added: ImageFlowNode[] = files.map((file, index) => {
@@ -449,10 +449,10 @@ function Board({
           <Controls showInteractive={false} />
           <MiniMap pannable zoomable />
           <Panel position="top-left">
-            <div className="cv-toolbar" role="toolbar" aria-label="往画布上放">
+            <div className="cv-toolbar" role="toolbar" aria-label="添加到画布">
               <button type="button" className="btn" onClick={addText} disabled={!loaded}>
                 <Icon name="pencil" />
-                文字块
+                文字
               </button>
               <button
                 type="button"
@@ -461,7 +461,7 @@ function Board({
                 disabled={!loaded || importing}
               >
                 <Icon name="photo" />
-                {importing ? '正在放图…' : '图片'}
+                {importing ? '正在放入图片…' : '图片'}
               </button>
               <span className="cv-toolbar-sep" aria-hidden="true" />
               <button
@@ -488,7 +488,7 @@ function Board({
             <SaveStatus state={save} onRetry={() => void flush()} />
           </Panel>
           {loaded && nodes.length === 0 ? (
-            <div className="cv-hint">点左上角「文字块」或「图片」放第一块</div>
+            <div className="cv-hint">点左上角「文字」或「图片」，往画布上放内容</div>
           ) : null}
         </ReactFlow>
       </div>

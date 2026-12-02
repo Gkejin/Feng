@@ -67,8 +67,8 @@ export function ExportDialog({
       const folder = typeof reply.fields['folder'] === 'string' ? reply.fields['folder'] : '';
       const failed = Array.isArray(reply.fields['failed']) ? reply.fields['failed'].length : 0;
       const notes = [
-        failed > 0 ? `${failed} 张没写进去` : '',
-        clamped > 0 ? `${clamped} 张太大，最长边缩到了 8192 像素` : '',
+        failed > 0 ? `${failed} 张没存上，看看文件夹能不能写、磁盘还有没有空间` : '',
+        clamped > 0 ? `${clamped} 张太大，导出时自动缩小了，原图没动` : '',
       ].filter((item) => item !== '');
       onClose({
         text: `已导出 ${files.length - failed} 张到 ${folder}${notes.length > 0 ? `；${notes.join('，')}` : ''}`,
@@ -94,7 +94,7 @@ export function ExportDialog({
             }}
           >
             <fieldset className="field">
-              <legend className="field-label">导哪些</legend>
+              <legend className="field-label">导出范围</legend>
               <div className="cv-choices">
                 <label className="check">
                   <input
