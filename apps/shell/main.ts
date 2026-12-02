@@ -1144,7 +1144,19 @@ function onHandshake(handshake: Handshake): void {
 const JOURNAL_RETRY_MS = [3_000, 15_000, 60_000] as const;
 // 每次打开风算一次：插件晚起来时这几次重放都不算新的没补进，别把正常的记录挪进「任务中心补不进」
 const JOURNAL_RUN_ID = `run-${Date.now()}`;
-const journalApplied = createTaskCenterStore(openStore(join(dataDirs.settings, 'settings.db')));
+let journalAppliedStore: ReturnType<typeof createTaskCenterStore> | null = null;
+let journalAppliedTried = false;
+function journalApplied(): ReturnType<typeof createTaskCenterStore> | undefined {
+  if (journalAppliedTried) return journalAppliedStore ?? undefined;
+  journalAppliedTried = true;
+  try {
+    journalAppliedStore = createTaskCenterStore(openStore(join(dataDirs.settings, 'settings.db')));
+  } catch (error) {
+    console.warn('任务中心台账打不开，补写不查台账：', error);
+    journalAppliedStore = null;
+  }
+  return journalAppliedStore ?? undefined;
+}
 let journalReplaying = false;
 function replayJournalSoon(attempt = 0): void {
   const delay = JOURNAL_RETRY_MS[attempt];
@@ -1157,7 +1169,7 @@ function replayJournalSoon(attempt = 0): void {
       dataDirs.settings,
       (command) => events.sendCommandWithState(command as unknown as ShellCommand, 30_000),
       JOURNAL_RUN_ID,
-      journalApplied,
+      journalApplied(),
     )
       .then(({ done, left }) => {
         if (done > 0) console.info(`任务中心补写了风没开时记下的 ${done} 条`);
