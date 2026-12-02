@@ -38,10 +38,9 @@ test('空状态只给一个动作，发不出去时同屏写原因', async () =>
   try {
     await setWindowWidth(electronApp, 1320);
     await expect(page.locator('.app')).toHaveAttribute('data-layout', 'wide');
-    await expect(page.getByRole('heading', { name: '还没有群' })).toBeVisible();
-    await expect(page.getByRole('button', { name: '建一个群' })).toBeVisible();
-    await expect(page.getByRole('textbox', { name: '消息输入框' })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: '发送' })).toHaveCount(0);
+    // 第一次打开就有「主对话」：不用先建群，直接能打字。
+    await expect(page.getByRole('heading', { name: '主对话', level: 2 })).toBeVisible();
+    await expect(page.getByRole('textbox', { name: '消息输入框' })).toBeVisible();
 
     // 建一个没有成员的群：能看到群，但发不出去，原因换成「没有成员」。
     await page.evaluate(async () => {
@@ -50,6 +49,12 @@ test('空状态只给一个动作，发不出去时同屏写原因', async () =>
           groupsCommand(payload: Record<string, unknown>): Promise<unknown>;
         }
       ).groupsCommand({ op: 'createGroup', id: 'g-empty', name: '空群', members: [] });
+      // 已经有「主对话」时建群不会自己切过去：这里点名切到空群。
+      await (
+        window.fengApp as unknown as {
+          groupsCommand(payload: Record<string, unknown>): Promise<unknown>;
+        }
+      ).groupsCommand({ op: 'switchGroup', groupId: 'g-empty' });
     });
     await expect(page.getByRole('heading', { name: '空群', level: 2 })).toBeVisible();
     await expect(page.getByRole('heading', { name: '这个群还没有成员' })).toBeVisible();

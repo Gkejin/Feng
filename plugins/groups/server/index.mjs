@@ -22,6 +22,7 @@ import {
   beginMemberPause,
   endMemberPause,
   closeSideQuestion,
+  createDefaultGroup,
   createGroup,
   createGroupState,
   createSession,
@@ -142,6 +143,8 @@ export default async function apply(ctx, resources) {
     }
     members = result;
     state.availableMembers = result;
+    // 名单第一次到达、库里从来没建过群：先建好「主对话」，打开就能直接打字，不用先看「还没有群」。
+    createDefaultGroup(state, result);
   }
 
   /** 这个会话和当前群「新会话」里没发的草稿：界面头一回看到这个会话时拿来填输入框。 */

@@ -1,5 +1,7 @@
 export const PAGE_SIZE: number;
 export const ROLE_TABLE: readonly string[];
+/** 第一次打开自动建的那个群叫什么。 */
+export const DEFAULT_GROUP_NAME: string;
 export const ACTIVITY_STATES: readonly string[];
 export const MESSAGE_SORTS: readonly string[];
 export const AVATAR_KINDS: readonly string[];
@@ -99,6 +101,8 @@ export interface GroupState {
   sideQuestions: Map<string, SideQuestionRecord>;
   memberPauses: Map<string, MemberPauseRecord>;
   availableMembers: { id: string; label: string }[];
+  /** 自动建过「主对话」没有：落盘记一次，删光了也不再建。 */
+  defaultGroupCreated?: boolean;
   allPaused: boolean;
   memberNotice: MemberPauseNotice | null;
   noticeSeq: number;
@@ -131,6 +135,17 @@ export function endMemberPause(
   message: string;
 } | null;
 export function createGroup(state: GroupState, input?: unknown): GroupRecord;
+/** 名单里哪个是管家；没有就取第一位，空名单给 null。 */
+export function butlerMemberOf(
+  members: unknown,
+): { id: string; label?: string; role?: string } | null;
+/** 库里建过群没有：现在有群，或者以前自动建过。 */
+export function hasGroupHistory(state: GroupState): boolean;
+/** 空库第一次收到名单时建「主对话」，只放管家并建一个空会话；已经有群或建过就给 null。 */
+export function createDefaultGroup(
+  state: GroupState,
+  members: unknown,
+): { group: GroupRecord; session: SessionRecord } | null;
 export function switchGroup(state: GroupState, groupId: string): GroupRecord | null;
 export function activeGroup(state: GroupState): GroupRecord | null;
 export function setGroupRoles(

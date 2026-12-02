@@ -65,11 +65,12 @@ for (const width of [1280, 1024]) {
       );
       const status = page.locator('.titlebar-status');
 
-      // 没有群：整张纸只给一个动作。
-      await expect(page.getByRole('heading', { name: '还没有群' })).toBeVisible();
-      await shot(page, '没有群', width);
+      // 第一次打开就有「主对话」：直接能打字。
+      await expect(page.getByRole('heading', { name: '主对话', level: 2 })).toBeVisible();
+      await expect(page.getByRole('textbox', { name: '消息输入框' })).toBeVisible();
+      await shot(page, '主对话', width);
 
-      await page.getByRole('button', { name: '建一个群' }).click();
+      await page.getByRole('button', { name: '新建', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: '新建群' });
       await dialog.getByLabel('群名').fill('文档站重构');
       await dialog.getByRole('checkbox', { name: FAKE.label, exact: true }).check();

@@ -29,6 +29,9 @@ const FIXED_MESSAGE_FIELDS = new Set([
   'seq',
 ]);
 
+/** 「自动建过主对话」这个标记在 group_extras 里的编号。 */
+const DEFAULT_GROUP_FLAG = 'default-group';
+
 /**
  * 群服务别的状态：类别 → 从内存里取出这一类的全部「编号、内容」。
  * 收件箱只存没读的；读过的从库里删掉，重启后也用不上。
@@ -40,6 +43,9 @@ const EXTRA_KINDS = Object.freeze({
   usage: (state) => state.usage.map((row) => [`${row.day}|${row.memberId}`, row]),
   compaction: (state) => state.context.map((row) => [row.id, row]),
   preview: (state) => (state.previews.sources.length > 0 ? [['state', state.previews]] : []),
+  /** 自动建过「主对话」没有：建过一次就记下，群被删光之后也不再自动建。 */
+  flag: (state) =>
+    state.defaultGroupCreated === true ? [[DEFAULT_GROUP_FLAG, { created: true }]] : [],
 });
 
 function isRecord(value) {
@@ -166,6 +172,10 @@ function restoreExtras(state, extras) {
       if (isRecord(payload)) state.usage.push({ ...payload });
     } else if (extra.kind === 'compaction') {
       if (isRecord(payload)) compactions.push({ ...payload });
+    } else if (extra.kind === 'flag') {
+      if (extra.id === DEFAULT_GROUP_FLAG && isRecord(payload)) {
+        state.defaultGroupCreated = payload['created'] === true;
+      }
     } else if (extra.kind === 'preview') {
       if (isRecord(payload) && Array.isArray(payload['sources'])) {
         state.previews = {

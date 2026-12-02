@@ -8,7 +8,8 @@ test('窗口显示中文占位与连接状态', async () => {
   try {
     await expect(page).toHaveTitle('风');
     await expect(page.getByRole('heading', { name: '风', exact: true })).toBeVisible();
-    await expect(page.getByRole('heading', { name: '还没有群' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '主对话', level: 2 })).toBeVisible();
+    await expect(page.getByRole('textbox', { name: '消息输入框' })).toBeVisible();
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
   } finally {
     await electronApp.close();

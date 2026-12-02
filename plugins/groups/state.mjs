@@ -17,6 +17,12 @@ export { createAvatarState, getAvatar, setAvatar, validateAvatarUpload };
 
 export const PAGE_SIZE = 30;
 export const ROLE_TABLE = Object.freeze(['管家', '主脑', '执行成员', '审阅成员', '观察成员']);
+/** 第一次打开自动建的那个群叫什么：界面以后可能改字，先在这里定。 */
+export const DEFAULT_GROUP_NAME = '主对话';
+
+/** 管家这个成员：注册表只报名号和显示名，没有角色字段，只能按编号或显示名认。 */
+const BUTLER_MEMBER_ID = 'feng';
+const BUTLER_LABEL = '管家';
 export const ACTIVITY_STATES = Object.freeze(['unread', 'running', 'waiting_reply', 'read']);
 export const MESSAGE_SORTS = Object.freeze(['time', 'reverse']);
 export const AVATAR_KINDS = Object.freeze(['guardian', 'official', 'custom-member', 'group']);
@@ -121,6 +127,8 @@ export function createGroupState(now = Date.now()) {
     // 单成员暂停与运行态一样是临时状态：不落盘，重启后由成员重新上线恢复。
     memberPauses: new Map(),
     availableMembers: [],
+    // 自动建过「主对话」没有：建过一次就记下，群被删光之后也不再自动建。
+    defaultGroupCreated: false,
     allPaused: false,
     memberNotice: null,
     noticeSeq: 0,
@@ -147,6 +155,49 @@ export function createGroup(state, input) {
     state.activeGroupId = group.id;
   }
   return group;
+}
+
+/** 名单里哪个是管家：注册表带了角色就按角色认，其次按编号或显示名，都没有就取第一位。 */
+export function butlerMemberOf(members) {
+  const list = (Array.isArray(members) ? members : []).filter(
+    (item) => isRecord(item) && str(item['id']) !== '',
+  );
+  const butler = list.find(
+    (item) =>
+      str(item['role']) === BUTLER_LABEL ||
+      str(item['label']) === BUTLER_LABEL ||
+      str(item['id']) === BUTLER_MEMBER_ID,
+  );
+  return butler ?? list[0] ?? null;
+}
+
+/** 库里建过群没有：现在有群，或者以前自动建过（删光了也不再建）。 */
+export function hasGroupHistory(state) {
+  return state.defaultGroupCreated === true || state.groups.length > 0;
+}
+
+/**
+ * 第一次打开就有一个能直接打字的对话：成员名单第一次到达、库里从来没建过群时，
+ * 建「主对话」，只放管家，角色照 createGroup 默认，再建一个空会话设为当前。
+ * 名单还没到、已经有群、或以前建过，返回 null 什么都不做。
+ */
+export function createDefaultGroup(state, members) {
+  if (hasGroupHistory(state)) {
+    return null;
+  }
+  const butler = butlerMemberOf(members);
+  if (butler === null) {
+    return null;
+  }
+  const id = str(butler['id']);
+  const group = createGroup(state, {
+    name: DEFAULT_GROUP_NAME,
+    members: [{ id, label: str(butler['label'], id) }],
+  });
+  // 老库里当前群指针可能停在已经不存在的群上，这里点名指到新群。
+  state.activeGroupId = group.id;
+  state.defaultGroupCreated = true;
+  return { group, session: createSession(state, { groupId: group.id }) };
 }
 
 /** 切群只是改当前指针，两个群的数据互不影响，来回切不重开服务。 */
@@ -854,10 +905,7 @@ export function viewState(state, sessionId = state.activeGroupId) {
     inbox: viewInbox(state),
     usage: usageView(state),
     env: Object.fromEntries(
-      Object.entries(isRecord(state.env) ? state.env : {}).map(([id, value]) => [
-        id,
-        { ...value },
-      ]),
+      Object.entries(isRecord(state.env) ? state.env : {}).map(([id, value]) => [id, { ...value }]),
     ),
     preview: previewView(state),
     memberPauses: [...memberPauseMap(state).values()].map((pause) => ({ ...pause })),

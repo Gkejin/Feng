@@ -251,11 +251,13 @@ test('S27c 整板全空只出居中空态和去群里说', async () => {
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
-    // 还没有群：没有输入框可去，空态不给「去群里说」
+    // 第一次打开就有「主对话」：输入框在，空态给「去群里说」
+    await expect(page.getByRole('heading', { name: '主对话', level: 2 })).toBeVisible();
+    await expect(page.getByRole('textbox', { name: '消息输入框' })).toBeVisible();
     await expect(page.locator('.board-empty.is-all')).toContainText('还没有任务');
     await expect(
       page.locator('.board-empty.is-all').getByRole('button', { name: '写下要做的事' }),
-    ).toHaveCount(0);
+    ).toBeVisible();
     await seedSession(page);
     await expect(page.locator('.board-empty.is-all')).toBeVisible();
     await expect(page.locator('.board-empty.is-all')).toContainText('还没有任务');
