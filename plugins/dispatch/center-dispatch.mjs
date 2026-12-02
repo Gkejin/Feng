@@ -142,6 +142,13 @@ function messageOf(error) {
 
 const DISPATCHER = Object.freeze({ role: 'dispatcher' });
 const RENEW_EVERY_MS = 60_000;
+/**
+ * 被叫停的会话最多替它续租这么久：叫停超过 30 分钟，会话多半早就不在了，
+ * 再续下去这件永远显示在做、谁也不能接，所以不再续，记一笔失联放回队里。
+ */
+const PAUSED_LEASE_MS = 30 * 60_000;
+/** 会话失联、放回队里时记的原因，任务详情里看得到。 */
+const LOST_REASON = '会话失联，放回队里';
 const SUMMARY_LIMIT = 2000;
 /** 整合出的方案本身就是交付，比普通交付的摘要放得长。 */
 const PROPOSAL_SUMMARY_LIMIT = 20_000;
@@ -275,6 +282,7 @@ export function createCenterDispatcher(deps) {
         version: claimed.task.version,
         reviewAt: claimed.task.review?.at ?? 0,
         renewedAt: deps.now(),
+        pausedAt: 0,
         busy: true,
         seenRunning: false,
         settling: false,
@@ -587,15 +595,54 @@ export function createCenterDispatcher(deps) {
     }
   }
 
-  /** 被叫停的会话停在原地：替它续租，免得暂停久了被当成失联、文件被放开给别人改。 */
+  /** 叫停超过 PAUSED_LEASE_MS 的会话不再当它在做：这么久没人接手，当它失联。 */
+  function pausedTooLong(entry, now) {
+    return entry.pausedAt > 0 && now - entry.pausedAt >= PAUSED_LEASE_MS;
+  }
+
+  /**
+   * 被叫停的会话停在原地：替它续租，免得暂停久了被当成失联、文件被放开给别人改。
+   * 叫停超过 PAUSED_LEASE_MS 就不续了，由 reclaimLost 记一笔失联放回队里。
+   */
   function renewPaused(center) {
+    const now = deps.now();
     for (const [sessionId, entry] of sessions) {
+      if (pausedTooLong(entry, now)) continue;
       if (entry.paused || deps.paused()) renewIfDue(sessionId, entry);
     }
     for (const entry of drafts.values()) {
       if (entry.paused || deps.paused()) renewDraftIfDue(entry);
     }
     void center;
+  }
+
+  /** 失联：记一笔失败（下回换人换模型），任务放回队里，会话位置让出来。 */
+  function loseSession(center, sessionId, entry) {
+    center.sessionFailed(DISPATCHER, {
+      taskId: entry.taskId,
+      kind: 'crashed',
+      message: LOST_REASON,
+    });
+    release(sessionId, entry);
+  }
+
+  /**
+   * 失联的放回队里：叫停超期不再续租的、租约已经过期（会话卡死、断了没再报活着）的，
+   * 记一笔失败再放回队里重派。赶在租约过期这一拍收：sweep 把任务标成「无响应」之后，
+   * 状态机只认还在做的那件，标过无响应的放不回队里，只能等主脑收拾。
+   */
+  function reclaimLost(center, view) {
+    const now = deps.now();
+    for (const [sessionId, entry] of [...sessions]) {
+      if (starting.has(entry.taskId) || proposals.has(entry.taskId)) continue;
+      const task = view.tasks.find((item) => item.id === entry.taskId);
+      if (task === undefined || task.status !== 'claimed') continue;
+      const expired =
+        pausedTooLong(entry, now) ||
+        (task.claim?.sessionId === sessionId && Number(task.leaseLeftMs ?? 1) <= 0);
+      if (!expired) continue;
+      loseSession(center, sessionId, entry);
+    }
   }
 
   /** 有能领的、成员有空位就派；派的过程中状态变了就再来一轮。 */
@@ -611,6 +658,7 @@ export function createCenterDispatcher(deps) {
         const center = service();
         if (center === null) return;
         renewPaused(center);
+        reclaimLost(center, center.view());
         if (deps.paused()) return;
         requeueOrphans(center, center.view());
         const view = center.view();
@@ -686,6 +734,7 @@ export function createCenterDispatcher(deps) {
     const entry = sessions.get(payload?.sessionId);
     if (entry === undefined) return;
     entry.paused = false;
+    entry.pausedAt = 0;
     renewIfDue(payload.sessionId, entry);
     if (payload?.kind !== 'message') return;
     if (typeof payload.round === 'number' && payload.round !== entry.round) {
@@ -731,7 +780,9 @@ export function createCenterDispatcher(deps) {
       entry.busy = false;
       if (kind === 'paused') {
         // 被人叫停：停在原地等接着做，派活替它续着租，不算失联；有了动静就当接着做了。
+        // 叫停超过 PAUSED_LEASE_MS 就不再续租，记一笔失联把任务放回队里，别让它永远显示在做。
         entry.paused = true;
+        entry.pausedAt = deps.now();
         center.note(DISPATCHER, {
           taskId: entry.taskId,
           kind: 'paused',
@@ -856,6 +907,8 @@ export function createCenterDispatcher(deps) {
         version: claimed.task.version,
         reviewAt: claimed.task.review?.at ?? 0,
         renewedAt: deps.now(),
+        paused: false,
+        pausedAt: 0,
         busy: true,
       });
       deps.log?.(`任务中心：${next.id} 接着在 ${entry.memberId} 的会话里做`);

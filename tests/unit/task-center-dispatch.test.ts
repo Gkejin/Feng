@@ -152,6 +152,16 @@ async function reply(
   await env.dispatcher.onAttention({ sessionId, reason, title: '', body: '' });
 }
 
+/** 会话被人叫停：停在原地，等接着做。 */
+async function pauseSession(env: ReturnType<typeof setup>, sessionId: string) {
+  await env.dispatcher.onAttention({
+    sessionId,
+    reason: 'aborted',
+    title: '成员已暂停',
+    body: '这一轮已停止',
+  });
+}
+
 describe('任务中心派活', () => {
   it('能领的派给有空位的成员，撞文件的等着；任务卡、工作目录、辅助蜂群角色都带上', async () => {
     const env = setup();
@@ -426,6 +436,84 @@ describe('任务中心派活', () => {
     env.center.edit(scheduler, { taskId: 't1', changes: { verify: '再跑一遍' }, note: '加一步' });
     await env.dispatcher.onCenterChanged();
     expect(env.prompts).toHaveLength(0);
+  });
+
+  it('被叫停 29 分钟还替它续租：暂停的人可能还想接着做', async () => {
+    const env = setup({ members: ['feng'] });
+    publish(env);
+    await env.dispatcher.tick();
+    const sessionId = String(env.started[0]?.config['sessionId']);
+    await pauseSession(env, sessionId);
+    const lease = env.center.view().tasks[0]?.claim?.leaseUntil ?? 0;
+    env.tickClock(29 * 60_000);
+    await env.dispatcher.tick();
+    expect(env.center.view().tasks[0]?.claim?.leaseUntil ?? 0).toBeGreaterThan(lease);
+    expect(env.center.view().tasks[0]?.failures).toEqual([]);
+    expect(env.closed).toEqual([]);
+  });
+
+  it('被叫停 31 分钟不再续租：记一笔失联，任务放回队里换备用模型重派', async () => {
+    const env = setup({ members: ['feng'], fallbacks: ['m-backup'] });
+    publish(env);
+    await env.dispatcher.tick();
+    const sessionId = String(env.started[0]?.config['sessionId']);
+    await pauseSession(env, sessionId);
+    // 先到 29 分钟：还在续租，租约没过期。
+    env.tickClock(29 * 60_000);
+    await env.dispatcher.tick();
+    // 31 分钟：不再续租，当场记失联、放回队里。先把自动派关掉，好看见放回队里这一步。
+    env.pause(true);
+    env.tickClock(2 * 60_000);
+    await env.dispatcher.tick();
+    const task = env.center.view().tasks[0];
+    expect(task?.status).toBe('open');
+    expect(task?.claim).toBeNull();
+    expect(task?.failures).toHaveLength(1);
+    expect(task?.failures[0]).toMatchObject({
+      memberId: 'feng',
+      kind: 'crashed',
+      message: '会话失联，放回队里',
+    });
+    expect(env.closed).toContain(sessionId);
+    // 打开自动派：同一个成员这件崩过一次，换它的备用模型再派。
+    env.pause(false);
+    await env.dispatcher.tick();
+    expect(env.center.view().tasks[0]?.status).toBe('claimed');
+    expect(env.started[1]?.config).toMatchObject({ memberId: 'feng', model: 'm-backup' });
+  });
+
+  it('会话失联（没再报活着）租约过期后放回队里：失败记一笔，换备用模型重派', async () => {
+    const env = setup({ members: ['feng'], fallbacks: ['m-backup'] });
+    publish(env);
+    await env.dispatcher.tick();
+    const sessionId = String(env.started[0]?.config['sessionId']);
+    env.tickClock(31 * 60_000);
+    await env.dispatcher.tick();
+    const task = env.center.view().tasks[0];
+    expect(task?.failures).toHaveLength(1);
+    expect(task?.failures[0]).toMatchObject({
+      memberId: 'feng',
+      message: '会话失联，放回队里',
+    });
+    expect(env.closed).toContain(sessionId);
+    expect(env.started[1]?.config).toMatchObject({ memberId: 'feng', model: 'm-backup' });
+  });
+
+  it('正常在做的照样续租：报着活着的会话不当失联', async () => {
+    const env = setup({ members: ['feng'] });
+    publish(env);
+    await env.dispatcher.tick();
+    const sessionId = String(env.started[0]?.config['sessionId']);
+    for (let round = 0; round < 4; round += 1) {
+      env.tickClock(10 * 60_000);
+      env.dispatcher.onAlive(sessionId);
+      await env.dispatcher.tick();
+    }
+    const task = env.center.view().tasks[0];
+    expect(task?.status).toBe('claimed');
+    expect(task?.failures).toEqual([]);
+    expect(env.closed).toEqual([]);
+    expect(env.started).toHaveLength(1);
   });
 
   it('需求改了：正在做的那个会话当场被告知新版本', async () => {
