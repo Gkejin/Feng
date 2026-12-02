@@ -20,7 +20,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { ensureBasePipeAddress, taskMcpPipeName, type BaseRuntimeAddress } from '@feng/contracts';
+import {
+  ensureBasePipeAddress,
+  isTaskMcpCommand,
+  taskMcpPipeName,
+  type BaseRuntimeAddress,
+} from '@feng/contracts';
 import { matchRunningBase } from '../../apps/shell/src/daemon';
 import { runtimeAddressPath } from '../../apps/base/src/data-dir';
 import { instanceLockPath } from '../../apps/base/src/single-instance';
@@ -397,6 +402,61 @@ describe.runIf(process.platform === 'win32')('后台服务的验收场景', () =
     if (stale.kind === 'stale') {
       expect(stale.address.pid).toBe(address.pid);
       expect(stale.address.port).toBe(address.port);
+    }
+
+    expect(await stopBase(base)).toBe(0);
+  }, 120_000);
+
+  it('窗口关着、只有后台时 Marvis 成员插件也装好、派活命令管道也认（不真连 Marvis）', async () => {
+    const pipePath = testPipePath();
+    const tmp = makeTempDir();
+    const dataDir = join(tmp, '数据');
+    const base = startBase({ bootDir, tmp, dataDir, pipePath });
+    const address = await waitForAddress(runtimeAddressPath(dataDir), base);
+
+    const bridge = await connectPipeBridge(pipePath, null, address.token);
+    try {
+      // 和派满风 marvisTick 开头那条一样：经管道发任务中心的只读快照命令，看回包里的插件清单。
+      const probeCommand = {
+        pluginId: 'task-board',
+        event: 'task-board/command',
+        payload: { op: 'state' },
+      };
+      interface ProbeReply {
+        readonly plugins?: readonly { pluginId?: string }[];
+        readonly states?: Record<string, { state?: unknown }>;
+      }
+      const probe = async (): Promise<ProbeReply> =>
+        (await bridge.sendCommand(probeCommand)) as ProbeReply;
+      const pluginIds = (reply: ProbeReply): string[] =>
+        (reply.plugins ?? []).map((plugin) => plugin.pluginId ?? '');
+
+      // member-marvis 是 deferred（基座握完手才装）：派满风照「每 3 秒重查、最多 60 秒」等它装好，
+      // 这里最多等 20 秒；只看回包里的插件清单，不真连 Marvis、也不真派活。
+      let reply = await probe();
+      const deadline = Date.now() + 20_000;
+      while (!pluginIds(reply).includes('member-marvis') && Date.now() < deadline) {
+        await sleep(300);
+        reply = await probe();
+      }
+
+      const ids = pluginIds(reply);
+      // 成员里有 marvis：member-marvis 插件装好了（窗口关着、只有后台也装得上）。
+      expect(ids).toContain('member-marvis');
+      // 派活插件可用：派活后端在清单里，任务中心那条快照命令也答得上（管道通到插件）。
+      expect(ids).toContain('dispatch');
+      expect(reply.states?.['task-board/state']?.state).toBeDefined();
+      // 管道认 Marvis 的派活命令（和 dispatch_task 转出来的那条同一个形状）：只判认不认，不真发。
+      expect(
+        isTaskMcpCommand({
+          type: 'plugin:event',
+          pluginId: 'dispatch',
+          event: 'dispatch/command',
+          payload: { op: 'dispatch', title: '只在测试里判命令形状', text: '', memberId: 'marvis' },
+        }),
+      ).toBe(true);
+    } finally {
+      await bridge.close();
     }
 
     expect(await stopBase(base)).toBe(0);
