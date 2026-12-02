@@ -793,11 +793,16 @@ export function renew(center, actor, input, now) {
   if (found.error) return fail(found.error);
   found.task.claim.leaseUntil = now + LEASE_MS;
   const note = str(found.record.note);
-  if (note !== '') {
-    found.task.progress = { text: note, at: now, by: found.task.claim.memberId };
+  const who = found.task.claim.memberId;
+  const changed = note !== '' && found.task.progress?.text !== note;
+  if (changed) {
+    found.task.progress = { text: note, at: now, by: who };
     found.task.updatedAt = now;
   }
-  return done(found.task, []);
+  const events = changed
+    ? [event(found.task.id, actor, 'progress', `${who}：${note}`, now)]
+    : [];
+  return done(found.task, events);
 }
 
 /**

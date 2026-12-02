@@ -27,6 +27,11 @@ function isFinished(task: CenterTaskItem): boolean {
 /** 详情里每件只看最近几条动静，全部记录在存档里。 */
 const RECENT_EVENTS = 5;
 
+/** 动静按类型给个说法，界面上 progress 显示成「报进展」。 */
+function eventKindText(kind: string): string {
+  return kind === 'progress' ? '报进展' : '';
+}
+
 /** 还剩多久没更新就标「无响应」：放进悬停提示，不挤在主信息里（Antigravity 审稿：倒计时放正文让人焦虑）。 */
 function leaseText(ms: number): string {
   if (ms < 60_000) return '不到 1 分钟没有更新就会标成「无响应」';
@@ -376,7 +381,8 @@ function Detail({
         <ol className="center-events" aria-label="最近的动静">
           {recent.map((event, index) => (
             <li key={`${event.at}-${index}`}>
-              <time>{clock(event.at)}</time> {event.text}
+              <time>{clock(event.at)}</time>{' '}
+              {eventKindText(event.kind) && `【${eventKindText(event.kind)}】`} {event.text}
             </li>
           ))}
         </ol>

@@ -363,6 +363,55 @@ describe('任务中心：交、验收、退回', () => {
     expect(center.tasks.get(id)?.progress?.text).toBe('改了一半');
   });
 
+  it('报进展写进动静：带 note 发一条 progress 事件', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng', 'feng-s1');
+    const result = renew(
+      center,
+      { role: 'executor', memberId: 'feng', sessionId: 'feng-s1' },
+      { taskId: id, note: '改了一半' },
+      NOW + 10,
+    );
+    expect(result.error).toBe('');
+    expect(result.events).toHaveLength(1);
+    expect(result.events[0]).toMatchObject({
+      taskId: id,
+      kind: 'progress',
+      text: 'feng：改了一半',
+      at: NOW + 10,
+    });
+    expect(result.events[0]?.actor).toContain('feng');
+  });
+
+  it('报进展写进动静：同样的 note 再报不发事件', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng', 'feng-s1');
+    const executor = { role: 'executor', memberId: 'feng', sessionId: 'feng-s1' } as const;
+    expect(renew(center, executor, { taskId: id, note: '改了一半' }, NOW + 10).events).toHaveLength(
+      1,
+    );
+    const again = renew(center, executor, { taskId: id, note: '改了一半' }, NOW + 20);
+    expect(again.error).toBe('');
+    expect(again.events).toHaveLength(0);
+    expect(center.tasks.get(id)?.claim?.leaseUntil).toBe(NOW + 20 + LEASE_MS);
+  });
+
+  it('报进展写进动静：不带 note 不发事件', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng', 'feng-s1');
+    const result = renew(
+      center,
+      { role: 'executor', memberId: 'feng', sessionId: 'feng-s1' },
+      { taskId: id },
+      NOW + 10,
+    );
+    expect(result.error).toBe('');
+    expect(result.events).toHaveLength(0);
+  });
+
   it('需求改了：按旧版本交的当场退回，告诉它改了什么，补做后再交就收', () => {
     const center = createCenter();
     const id = published(center);
