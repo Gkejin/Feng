@@ -28,9 +28,13 @@ function isFinished(task: CenterTaskItem): boolean {
 /** 详情里每件只看最近几条动静，全部记录在存档里。 */
 const RECENT_EVENTS = 5;
 
-/** 动静按类型给个说法，界面上 progress 显示成「报进展」。 */
+/** 动静按类型给个说法，界面上把报进展、进程退出、疑似卡死、没进展分开写。 */
 function eventKindText(kind: string): string {
-  return kind === 'progress' ? '报进展' : '';
+  if (kind === 'progress') return '报进展';
+  if (kind === 'process_exited') return '会话进程退出';
+  if (kind === 'hung') return '疑似卡死';
+  if (kind === 'no_progress') return '没进展';
+  return '';
 }
 
 /** 还剩多久没更新就标「无响应」：放进悬停提示，不挤在主信息里（Antigravity 审稿：倒计时放正文让人焦虑）。 */

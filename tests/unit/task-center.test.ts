@@ -8,8 +8,13 @@ import {
   current,
   edit,
   followUpOf,
+  heartbeat,
+  HUNG_AFTER_MS,
+  DEFAULT_DOING_TIMEOUT_MS,
+  EXIT_TAIL_LIMIT,
   LEASE_MS,
   mergeDone,
+  processExited,
   publish,
   reassign,
   reject,
@@ -919,5 +924,158 @@ describe('任务中心：断线、失败、调度不在', () => {
     claimFor(center, 'feng');
     const again = createCenter(JSON.parse(JSON.stringify(snapshotOf(center))) as CenterSnapshot);
     expect(viewCenter(again, NOW)).toEqual(viewCenter(center, NOW));
+  });
+});
+
+describe('任务中心：报平安和进程退出判存活', () => {
+  const executor = { role: 'executor', memberId: 'feng', sessionId: 'feng-s1' } as const;
+
+  it('报平安记下心跳字段并续租，执行者和派活都能报', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng', 'feng-s1');
+    const result = heartbeat(
+      center,
+      executor,
+      {
+        taskId: id,
+        doing: '跑长命令',
+        doingSince: NOW - 60_000,
+        doingTimeoutMs: 2 * 60_000,
+        pid: 4321,
+      },
+      NOW + 10,
+    );
+    expect(result.error).toBe('');
+    expect(result.events).toEqual([]);
+    expect(center.tasks.get(id)?.claim).toMatchObject({
+      heartbeatAt: NOW + 10,
+      leaseUntil: NOW + 10 + LEASE_MS,
+      doing: '跑长命令',
+      doingSince: NOW - 60_000,
+      doingTimeoutMs: 2 * 60_000,
+      pid: 4321,
+    });
+    expect(heartbeat(center, dispatcher, { taskId: id }, NOW + 20).error).toBe('');
+    expect(center.tasks.get(id)?.claim?.heartbeatAt).toBe(NOW + 20);
+    expect(center.tasks.get(id)?.claim?.leaseUntil).toBe(NOW + 20 + LEASE_MS);
+  });
+
+  it('进程退出还在做就标失联放开文件，记下原因和最后几行；已交的不动', () => {
+    const center = createCenter();
+    const first = published(center, { writeScope: ['src'] });
+    const second = published(center, { writeScope: ['src/a'] });
+    claimFor(center, 'feng', 's1');
+    const result = processExited(
+      center,
+      dispatcher,
+      { taskId: first, reason: '窗口被关', tail: '行'.repeat(EXIT_TAIL_LIMIT + 20) },
+      NOW + 5,
+    );
+    expect(result.error).toBe('');
+    expect(result.changed).toEqual([first]);
+    expect(center.tasks.get(first)).toMatchObject({
+      status: 'lost',
+      lastMemberId: 'feng',
+      claim: null,
+    });
+    expect(result.events).toHaveLength(1);
+    expect(result.events[0]).toMatchObject({ taskId: first, kind: 'process_exited' });
+    expect(result.events[0]?.text).toContain('会话进程退出：窗口被关');
+    expect(result.events[0]?.text).toContain('行'.repeat(EXIT_TAIL_LIMIT));
+    expect(result.events[0]?.text).not.toContain('行'.repeat(EXIT_TAIL_LIMIT + 1));
+    expect(
+      claim(center, dispatcher, { memberId: 'marvis', sessionId: 'm1' }, NOW + 6).task?.id,
+    ).toBe(second);
+
+    const third = published(center, { writeScope: ['docs'] });
+    claimFor(center, 'feng', 's3');
+    expect(submit(center, dispatcher, { taskId: third, changedFiles: [] }, NOW + 7).ok).toBe(true);
+    const after = processExited(
+      center,
+      dispatcher,
+      { taskId: third, reason: '崩了', tail: '日志' },
+      NOW + 8,
+    );
+    expect(after).toMatchObject({ ok: true, events: [], changed: [] });
+    expect(center.tasks.get(third)?.status).toBe('submitted');
+  });
+
+  it('90 秒没报平安标疑似卡死、只记一次；再报平安就清掉', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng', 'feng-s1');
+    expect(heartbeat(center, executor, { taskId: id }, NOW).error).toBe('');
+    expect(sweep(center, NOW + HUNG_AFTER_MS).changed).toEqual([]);
+    const first = sweep(center, NOW + HUNG_AFTER_MS + 1);
+    expect(first.changed).toEqual([id]);
+    expect(first.events.map((item) => item.kind)).toEqual(['hung']);
+    expect(first.events[0]?.text).toBe('90 秒没报平安，疑似卡死');
+    expect(center.tasks.get(id)?.status).toBe('claimed');
+    expect(center.tasks.get(id)?.claim).toMatchObject({ hung: true });
+    expect(sweep(center, NOW + HUNG_AFTER_MS + 2).events).toEqual([]);
+
+    expect(
+      heartbeat(center, executor, { taskId: id }, NOW + HUNG_AFTER_MS + 3).error,
+    ).toBe('');
+    expect(center.tasks.get(id)?.claim?.hung).toBe(false);
+    const again = sweep(center, NOW + 2 * HUNG_AFTER_MS + 4);
+    expect(again.events.map((item) => item.kind)).toEqual(['hung']);
+    expect(center.tasks.get(id)?.status).toBe('claimed');
+    expect(center.tasks.get(id)?.claim).not.toBeNull();
+  });
+
+  it('报着平安但很久没进展只提醒一次，换了正在做的事再算', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng', 'feng-s1');
+    expect(
+      heartbeat(center, executor, { taskId: id, doing: '等浏览器', doingSince: NOW }, NOW).error,
+    ).toBe('');
+    // 一直在报平安，只是这件事没进展：别让 90 秒卡死判定插进来。
+    expect(
+      heartbeat(
+        center,
+        executor,
+        { taskId: id, doing: '等浏览器' },
+        NOW + DEFAULT_DOING_TIMEOUT_MS - 2,
+      ).error,
+    ).toBe('');
+    expect(sweep(center, NOW + DEFAULT_DOING_TIMEOUT_MS - 1).events).toEqual([]);
+    expect(
+      heartbeat(center, executor, { taskId: id, doing: '等浏览器' }, NOW + DEFAULT_DOING_TIMEOUT_MS)
+        .error,
+    ).toBe('');
+    const first = sweep(center, NOW + DEFAULT_DOING_TIMEOUT_MS + 1);
+    expect(first.events.map((item) => item.kind)).toEqual(['no_progress']);
+    expect(first.events[0]?.text).toBe('10 分钟没有进展：正在 等浏览器');
+    expect(center.tasks.get(id)?.status).toBe('claimed');
+    expect(center.tasks.get(id)?.claim).not.toBeNull();
+    expect(sweep(center, NOW + DEFAULT_DOING_TIMEOUT_MS + 2).events).toEqual([]);
+
+    const since = NOW + DEFAULT_DOING_TIMEOUT_MS + 2;
+    expect(
+      heartbeat(
+        center,
+        executor,
+        { taskId: id, doing: '等接口', doingSince: since },
+        NOW + 2 * DEFAULT_DOING_TIMEOUT_MS - 1,
+      ).error,
+    ).toBe('');
+    const second = sweep(center, NOW + 2 * DEFAULT_DOING_TIMEOUT_MS + 3);
+    expect(second.events.map((item) => item.kind)).toEqual(['no_progress']);
+    expect(second.events[0]?.text).toBe('10 分钟没有进展：正在 等接口');
+  });
+
+  it('没报过平安的照旧 30 分钟没续租标失联', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng', 's1');
+    expect(center.tasks.get(id)?.claim?.heartbeatAt).toBeUndefined();
+    expect(sweep(center, NOW + LEASE_MS - 1).changed).toEqual([]);
+    const result = sweep(center, NOW + LEASE_MS + 1);
+    expect(result.changed).toEqual([id]);
+    expect(result.events.map((item) => item.kind)).toEqual(['lost']);
+    expect(center.tasks.get(id)?.status).toBe('lost');
   });
 });

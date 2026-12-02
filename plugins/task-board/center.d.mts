@@ -17,6 +17,15 @@ export interface TaskClaim {
   leaseUntil: number;
   model?: string;
   worktreePath?: string;
+  /** 会话最后一次报平安；有它才用心跳判存活，没有的照旧按续租判。 */
+  heartbeatAt?: number;
+  hung?: boolean;
+  hungNotified?: boolean;
+  noProgressKey?: string;
+  doing?: string;
+  doingSince?: number;
+  doingTimeoutMs?: number;
+  pid?: number | string;
 }
 
 export interface TaskFailure {
@@ -153,6 +162,9 @@ export const STATUS: Readonly<Record<TaskStatus, TaskStatus>>;
 export const STATUS_LABELS: Readonly<Record<TaskStatus, string>>;
 export const LEASE_MS: number;
 export const SELF_LEASE_MS: number;
+export const HUNG_AFTER_MS: number;
+export const DEFAULT_DOING_TIMEOUT_MS: number;
+export const EXIT_TAIL_LIMIT: number;
 export const MAX_REJECTS: number;
 export const MAX_SESSION_FAILURES: number;
 export const SCHEDULER_AWAY_MS: number;
@@ -171,6 +183,7 @@ export function edit(center: Center, actor: Actor, input: unknown, now: number):
 export function cancel(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
 export function claim(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
 export function renew(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
+export function heartbeat(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
 export function attachWorktree(
   center: Center,
   actor: Actor,
@@ -189,6 +202,12 @@ export function startBySelf(
 export function reject(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
 export function reassign(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
 export function sessionFailed(
+  center: Center,
+  actor: Actor,
+  input: unknown,
+  now: number,
+): ActionResult;
+export function processExited(
   center: Center,
   actor: Actor,
   input: unknown,

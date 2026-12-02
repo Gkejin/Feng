@@ -31,6 +31,12 @@ export const STATUS_LABELS = Object.freeze({
 export const LEASE_MS = 30 * 60_000;
 /** 主会话自己接的活多久没报进展算无响应：它一轮常做一两个小时，比成员宽；到点没报，界面上看得出没人在管了。 */
 export const SELF_LEASE_MS = 4 * 60 * 60_000;
+/** 会话每 30 秒报一声平安；连着 3 次没报（90 秒）标疑似卡死，文件先不放开，等派活收进程。 */
+export const HUNG_AFTER_MS = 90_000;
+/** 报平安时没给这一步自带的超时就按 10 分钟算；长命令跑自己的超时。 */
+export const DEFAULT_DOING_TIMEOUT_MS = 10 * 60_000;
+/** 会话进程退出时，会话记录最后几行最多留这么多字。 */
+export const EXIT_TAIL_LIMIT = 600;
 /** 验收不过几次就不再退回原人，等调度换人或拆细（用户 2026-11-28 定的特殊情况表：两次）。 */
 export const MAX_REJECTS = 2;
 /** 会话起不来、没登录、额度用完、中途崩这类失败，换人换模型重试几次后等调度重排。 */
@@ -821,6 +827,51 @@ export function renew(center, actor, input, now) {
   return done(found.task, events);
 }
 
+function doingKey(doing, since, timeout) {
+  return `${doing}|${since}|${timeout}`;
+}
+
+/**
+ * 报平安：会话里的计时器每 30 秒叫一次，顺手续租；doing / doingSince / doingTimeoutMs 把「活着但没进展」
+ * 和「卡死」分开，pid 给派活核进程还在不在。之前标的疑似卡死在这里清掉，下一段还能再标。
+ */
+export function heartbeat(center, actor, input, now) {
+  const denied = checkRole(center, actor, ['executor', 'dispatcher']);
+  if (denied !== '') return fail(denied);
+  const found = claimedBy(center, actor, input);
+  if (found.error) return fail(found.error);
+  const { task, record } = found;
+  const claim = task.claim;
+  claim.heartbeatAt = now;
+  claim.leaseUntil = now + LEASE_MS;
+  const pid = record.pid;
+  if (typeof pid === 'number' || typeof pid === 'string') claim.pid = pid;
+  if (Number.isFinite(record.doingTimeoutMs) && record.doingTimeoutMs > 0) {
+    claim.doingTimeoutMs = record.doingTimeoutMs;
+  }
+  const doing = str(record.doing);
+  if (doing !== '') {
+    const since = Number.isFinite(record.doingSince)
+      ? record.doingSince
+      : doing === claim.doing && Number.isFinite(claim.doingSince)
+        ? claim.doingSince
+        : now;
+    const timeout =
+      Number.isFinite(claim.doingTimeoutMs) && claim.doingTimeoutMs > 0
+        ? claim.doingTimeoutMs
+        : DEFAULT_DOING_TIMEOUT_MS;
+    // 换了正在做的事（或换了起点/超时），这一步的没进展提醒重新算。
+    if (claim.noProgressKey !== doingKey(doing, since, timeout)) claim.noProgressKey = '';
+    claim.doing = doing;
+    claim.doingSince = since;
+  }
+  if (claim.hung === true || claim.hungNotified === true) {
+    claim.hung = false;
+    claim.hungNotified = false;
+  }
+  return done(task, []);
+}
+
 /**
  * 补上工作副本的位置：领的时候还没建好，建好后由派活程序填。验收后领取记录清掉，位置还留在 workspace 里，
  * 合并时靠它找到副本；接着上一件做的没有自己的副本，baseCommit 记这一件从哪个提交开始，收改动只算这之后的。
@@ -1169,6 +1220,30 @@ export function sessionFailed(center, actor, input, now) {
   ]);
 }
 
+/**
+ * 会话进程退出：起进程的派活程序（或调度）知道了就当场记。还在做的标失联、放开文件；
+ * 已经交了的不动。会话记录最后几行截到 600 字，跟着事件一起留档。
+ */
+export function processExited(center, actor, input, now) {
+  const denied = checkRole(center, actor, ['dispatcher', 'scheduler']);
+  if (denied !== '') return fail(denied);
+  const record = isRecord(input) ? input : {};
+  const task = center.tasks.get(str(record.taskId));
+  if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
+  if (task.status !== STATUS.claimed) return { ok: true, error: '', events: [], changed: [] };
+  if (str(actor?.role) === 'scheduler') touchScheduler(center, actor, now);
+  closeSegment(task, now);
+  task.status = STATUS.lost;
+  task.lastMemberId = task.claim?.memberId ?? '';
+  task.lastSessionId = task.claim?.sessionId ?? '';
+  task.claim = null;
+  task.updatedAt = now;
+  const reason = str(record.reason) || '会话进程退出';
+  const tail = Array.from(str(record.tail)).slice(0, EXIT_TAIL_LIMIT).join('');
+  const text = `会话进程退出：${reason}` + (tail === '' ? '' : `\n会话记录最后几行：\n${tail}`);
+  return done(task, [event(task.id, actor, 'process_exited', text, now)]);
+}
+
 /** 成员上报的用量按会话记到任务上；没上报的字段保持未上报，不当成 0。 */
 export function recordUsage(center, actor, input, now) {
   const denied = checkRole(center, actor, ['dispatcher']);
@@ -1201,21 +1276,67 @@ export function recordUsage(center, actor, input, now) {
   return done(task, []);
 }
 
-/** 到点没续租的标无响应，放开文件占用，等调度定放回还是换人。 */
+/**
+ * 报了平安的会话按心跳判：90 秒没报标疑似卡死（文件先不放），报着平安但很久没进展只提醒一次；
+ * 没报过平安的（主脑自己接的、还没升级的会话）照旧按续租判，到点标失联、放开文件。
+ */
 export function sweep(center, now) {
   const changed = [];
   const events = [];
+  const markChanged = (task) => {
+    if (!changed.some((item) => item.id === task.id)) changed.push(task);
+  };
   for (const task of center.tasks.values()) {
-    if (task.status !== STATUS.claimed || task.claim === null || task.claim.leaseUntil > now)
+    if (task.status !== STATUS.claimed || task.claim === null) continue;
+    const claim = task.claim;
+    if (Number.isFinite(claim.heartbeatAt)) {
+      if (now - claim.heartbeatAt > HUNG_AFTER_MS) {
+        if (claim.hung !== true) {
+          claim.hung = true;
+          markChanged(task);
+        }
+        if (claim.hungNotified !== true) {
+          claim.hungNotified = true;
+          markChanged(task);
+          events.push(event(task.id, { role: 'system' }, 'hung', '90 秒没报平安，疑似卡死', now));
+        }
+      }
+      const doing = str(claim.doing);
+      if (doing !== '') {
+        const since = Number.isFinite(claim.doingSince) ? claim.doingSince : claim.heartbeatAt;
+        const timeout =
+          Number.isFinite(claim.doingTimeoutMs) && claim.doingTimeoutMs > 0
+            ? claim.doingTimeoutMs
+            : DEFAULT_DOING_TIMEOUT_MS;
+        if (now - since > timeout) {
+          const key = doingKey(doing, since, timeout);
+          if (claim.noProgressKey !== key) {
+            claim.noProgressKey = key;
+            markChanged(task);
+            const minutes = Math.round(timeout / 60_000);
+            events.push(
+              event(
+                task.id,
+                { role: 'system' },
+                'no_progress',
+                `${minutes} 分钟没有进展：正在 ${doing}`,
+                now,
+              ),
+            );
+          }
+        }
+      }
       continue;
-    const lease = task.claim.bySelf === true ? SELF_LEASE_MS : LEASE_MS;
+    }
+    if (claim.leaseUntil > now) continue;
+    const lease = claim.bySelf === true ? SELF_LEASE_MS : LEASE_MS;
     closeSegment(task, now);
     task.status = STATUS.lost;
-    task.lastMemberId = task.claim.memberId;
-    task.lastSessionId = task.claim.sessionId;
+    task.lastMemberId = claim.memberId;
+    task.lastSessionId = claim.sessionId;
     task.claim = null;
     task.updatedAt = now;
-    changed.push(task);
+    markChanged(task);
     events.push(
       event(
         task.id,

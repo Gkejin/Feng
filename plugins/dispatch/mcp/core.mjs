@@ -24,6 +24,8 @@ export const SCHEDULER_TOOL_NAMES = Object.freeze([
   'task_list',
   'task_pause',
   'task_resume',
+  'task_heartbeat',
+  'task_process_exited',
   'task_approve',
 ]);
 /** 谁都能用的：在用户的知识库里搜笔记、读原文；只读设置里选的知识目录，返回前先打码。 */
@@ -38,6 +40,7 @@ export const EXECUTOR_TOOL_NAMES = Object.freeze([
   'task_card',
   'task_stuck',
   'task_renew',
+  'task_heartbeat',
   'task_propose',
   ...KNOWLEDGE_TOOL_NAMES,
 ]);
@@ -323,6 +326,35 @@ const TOOLS = [
     },
   },
   {
+    name: 'task_heartbeat',
+    title: '报平安',
+    description: '会话里的计时器每 30 秒叫一次，证明进程还在；顺带写正在做什么、做了多久、这一步自带的超时和进程编号。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string', description: '任务编号；辅助蜂群可不填，按会话认' },
+        doing: { type: 'string', description: '正在做什么，一句话' },
+        doingSince: { type: 'number', description: '这一步从什么时候开始（毫秒时间戳）' },
+        doingTimeoutMs: { type: 'number', description: '这一步自带的超时，毫秒；没给按 10 分钟' },
+        pid: { type: ['number', 'string'], description: '会话进程编号' },
+      },
+    },
+  },
+  {
+    name: 'task_process_exited',
+    title: '报会话进程退出',
+    description: '派活程序或调度看到会话进程退了就报：还在做的当场标失联、放开文件，记下退出原因和会话记录最后几行；已经交了的不动。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string', description: '任务编号' },
+        reason: { type: 'string', description: '退出原因，一句话' },
+        tail: { type: 'string', description: '会话记录最后几行，最多留 600 字' },
+      },
+      required: ['taskId', 'reason'],
+    },
+  },
+  {
     name: 'task_propose',
     title: '递方案',
     description: '把想到该做的事递进任务中心，等主脑点头才会被领。',
@@ -580,6 +612,8 @@ const CENTER_ACTIONS = {
   task_card: 'current',
   task_stuck: 'stuck',
   task_renew: 'renew',
+  task_heartbeat: 'heartbeat',
+  task_process_exited: 'processExited',
   task_pause: 'pause',
   task_resume: 'resume',
   task_propose: 'propose',
@@ -983,8 +1017,11 @@ export function createMcpServer(options = {}) {
       ? status === 'stuck'
         ? String(task.stuckReason ?? '没报原因')
         : (events.findLast(
-            (event) => isRecord(event) && event.taskId === taskId && event.kind === 'lost',
-          )?.text ?? '30 分钟没动静，标无响应、放开文件')
+            (event) =>
+              isRecord(event) &&
+              event.taskId === taskId &&
+              (event.kind === 'lost' || event.kind === 'process_exited'),
+          )?.text ?? '会话没了，标无响应、放开文件')
       : '';
     const lastActivityAt = result.activity?.at;
     const lastProgressAt =

@@ -73,6 +73,42 @@ describe('任务中心的 MCP 工具', () => {
     expect(scheduler).not.toContain('task_claim');
   });
 
+  it('新工具：执行者报平安，调度报进程退出', async () => {
+    const executorTools = await listed(
+      await ready({ sendCommand: () => Promise.resolve({}), role: 'executor' }),
+    );
+    expect(executorTools).toContain('task_heartbeat');
+    expect(executorTools).not.toContain('task_process_exited');
+    const schedulerTools = await listed(await ready({ sendCommand: () => Promise.resolve({}) }));
+    expect(schedulerTools).toContain('task_heartbeat');
+    expect(schedulerTools).toContain('task_process_exited');
+  });
+
+  it('报平安和报进程退出经管道发到任务中心动作', async () => {
+    const fake = bridge(() => ({ ok: true, error: '' }));
+    const server = await ready({
+      sendCommand: fake.sendCommand,
+      role: 'executor',
+      memberId: 'feng',
+      sessionId: 's1',
+    });
+    await call(server, 'task_heartbeat', { doing: '跑长命令' });
+    expect(fake.sent.at(-1)?.['payload']).toMatchObject({
+      op: 'center',
+      action: 'heartbeat',
+      actor: { role: 'executor', memberId: 'feng', sessionId: 's1' },
+      input: { doing: '跑长命令' },
+    });
+    const boss = bridge(() => ({ ok: true, error: '' }));
+    const bossServer = await ready({ sendCommand: boss.sendCommand });
+    await call(bossServer, 'task_process_exited', { taskId: 't1', reason: '崩了' });
+    expect(boss.sent.at(-1)?.['payload']).toMatchObject({
+      op: 'center',
+      action: 'processExited',
+      input: { taskId: 't1', reason: '崩了' },
+    });
+  });
+
   it('辅助蜂群调不了改任务的工具', async () => {
     const server = await ready({
       sendCommand: () => Promise.resolve({}),
@@ -741,6 +777,42 @@ describe('task_wait 等交回', () => {
     expect(String(value.text)).toContain('遇到问题');
     expect(String(value.text)).toContain('缺接口文档');
     expect(reply.result?.isError).toBe(false);
+  });
+
+  it('进程退出标失联时说明退出原因，不拿旧续租借口', async () => {
+    const taskId = 't-wait-exit';
+    const clk = clock();
+    const task: Rpc = {
+      id: taskId,
+      title: '进程退了',
+      status: 'lost',
+      progress: { at: clk.now(), by: 'feng', text: '做到一半' },
+      updatedAt: clk.now(),
+    };
+    const board = () => ({
+      plugins: [],
+      states: {
+        'task-board/state': {
+          state: {
+            center: {
+              tasks: [task],
+              events: [
+                {
+                  taskId,
+                  actor: '派活',
+                  kind: 'process_exited',
+                  text: '会话进程退出：窗口被关',
+                  at: clk.now(),
+                },
+              ],
+            },
+          },
+        },
+      },
+    });
+    const reply = await waitCall(() => Promise.resolve(board()), clk, { taskId });
+    const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+    expect(value).toMatchObject({ status: 'lost', reason: '会话进程退出：窗口被关' });
   });
 
   it('交回照旧：状态和交回正文不变', async () => {
