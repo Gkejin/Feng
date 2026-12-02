@@ -854,6 +854,11 @@ export function submit(center, actor, input, now) {
   const found = claimedBy(center, actor, input);
   if (found.error) return fail(found.error);
   const { task, record } = found;
+  // 派活带会话来交，只认领这件那个会话；没带会话的是主助手或命令行自己标的在做，照旧放行。
+  const sessionId = str(actor?.sessionId);
+  if (sessionId !== '' && task.claim?.sessionId !== sessionId) {
+    return fail('这件不是这个会话领的');
+  }
   closeSegment(task, now);
   const summary = str(record.summary);
   const changedFiles = strings(record.changedFiles);

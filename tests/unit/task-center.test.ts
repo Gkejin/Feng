@@ -288,6 +288,53 @@ describe('任务中心：领', () => {
 });
 
 describe('任务中心：交、验收、退回', () => {
+  it('派活带会话交活：会话 B 交不了会话 A 领的，会话 A 交得了', () => {
+    const center = createCenter();
+    const id = published(center);
+    expect(claim(center, dispatcher, { memberId: 'feng', sessionId: 'A' }, NOW).ok).toBe(true);
+    const other = submit(
+      center,
+      { role: 'dispatcher', sessionId: 'B' },
+      { taskId: id, changedFiles: ['src/login/a.ts'] },
+      NOW,
+    );
+    expect(other.ok).toBe(false);
+    expect(other.error).toBe('这件不是这个会话领的');
+    expect(center.tasks.get(id)?.status).toBe('claimed');
+    expect(
+      submit(
+        center,
+        { role: 'dispatcher', sessionId: 'A' },
+        { taskId: id, changedFiles: ['src/login/a.ts'] },
+        NOW,
+      ).ok,
+    ).toBe(true);
+    expect(center.tasks.get(id)?.status).toBe('submitted');
+  });
+
+  it('主助手标的在做没带会话照旧能交；放回队里不受会话限制', () => {
+    const center = createCenter();
+    const mine = published(center);
+    expect(startBySelf(center, scheduler, { taskId: mine, who: 'Claude 主会话' }, NOW).error).toBe(
+      '',
+    );
+    expect(center.tasks.get(mine)?.claim?.bySelf).toBe(true);
+    expect(submit(center, dispatcher, { taskId: mine, changedFiles: ['src/login/a.ts'] }, NOW).ok).toBe(
+      true,
+    );
+
+    const theirs = published(center, { writeScope: ['docs'] });
+    expect(claim(center, dispatcher, { memberId: 'feng', sessionId: 'A' }, NOW).ok).toBe(true);
+    const requeued = requeue(
+      center,
+      { role: 'dispatcher', sessionId: 'B' },
+      { taskId: theirs, reason: '会话不在了' },
+      NOW,
+    );
+    expect(requeued.ok).toBe(true);
+    expect(center.tasks.get(theirs)?.status).toBe('open');
+  });
+
   it('主会话自己做完的待领任务：写明在哪做的就能直接打勾，没写不让过；在做的不能抢着打勾', () => {
     const center = createCenter();
     const mine = published(center);
