@@ -2,9 +2,10 @@ import { EventEmitter } from 'node:events';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
-import type { UtilityProcess } from 'electron';
+import type { ForkOptions, UtilityProcess } from 'electron';
 import { HANDSHAKE_MESSAGE_TYPE, STORE_FAULT_MESSAGE_TYPE } from '@feng/contracts';
 import {
+  APP_VERSION_ENV_KEY,
   baseForkEnv,
   BUNDLE_ROOT_ENV_KEY,
   buildBaseForkArgs,
@@ -19,6 +20,14 @@ import {
   stopChild,
 } from './daemon';
 import type { DataDirs } from './data-root';
+
+// 单测里没有 Electron：给一个固定的外壳版本和开发态标记，「版本随环境变量传给基座」这条才验得到。
+const TEST_APP_VERSION = vi.hoisted(() => '9.9.9-test');
+
+vi.mock('electron', () => ({
+  app: { isPackaged: false, getVersion: () => TEST_APP_VERSION },
+  utilityProcess: { fork: vi.fn() },
+}));
 
 const DATA_DIRS: DataDirs = {
   folder: 'C:\\data\\风',
@@ -136,6 +145,18 @@ describe('buildBaseForkArgs', () => {
     });
     expect(envOf(dev)[BUNDLE_ROOT_ENV_KEY]).toBeUndefined();
   });
+
+  it('把外壳认的版本放进 FENG_APP_VERSION，继承来的旧值一律覆盖', () => {
+    const inherited = { PATH: '/bin', [APP_VERSION_ENV_KEY]: '0.0.1-外面设的' };
+    const dev = buildBaseForkArgs('/repo/apps/shell/dist', DATA_DIRS, { env: inherited });
+    expect(envOf(dev)[APP_VERSION_ENV_KEY]).toBe(TEST_APP_VERSION);
+
+    const prod = buildBaseForkArgs('/repo/apps/shell/dist', DATA_DIRS, {
+      isPackaged: true,
+      env: inherited,
+    });
+    expect(envOf(prod)[APP_VERSION_ENV_KEY]).toBe(TEST_APP_VERSION);
+  });
 });
 
 describe('bundleRootOf', () => {
@@ -188,6 +209,18 @@ describe('consumeHandshakeMessage', () => {
 });
 
 describe('startBase', () => {
+  it('起基座时环境变量里带着外壳认的版本', () => {
+    const fake = createFakeUtility();
+    const seen: ForkOptions[] = [];
+    startBase('/repo/apps/shell/dist', DATA_DIRS, (_modulePath, _args, options) => {
+      seen.push(options);
+      return fake.child;
+    });
+
+    expect(seen).toHaveLength(1);
+    expect((seen[0]?.env ?? {})[APP_VERSION_ENV_KEY]).toBe(TEST_APP_VERSION);
+  });
+
   it('用假 utility 子进程验证握手消费，不真起进程', () => {
     const fake = createFakeUtility();
     const onHandshake = vi.fn();

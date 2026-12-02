@@ -32,6 +32,9 @@ export const SOURCE_CLIENT_ENV_KEY = 'FENG_ALLOW_SOURCE_CLIENT';
 /** 基座读这个环境变量决定装 build/bundle 里的打包产物；只由窗口壳按打包与否显式给。 */
 export const BUNDLE_ROOT_ENV_KEY = 'FENG_BUNDLE_ROOT';
 
+/** 外壳把自己认的版本放进这个变量给基座：发布版里基座在 asar 里读不到根 package.json，靠它报真实版本。 */
+export const APP_VERSION_ENV_KEY = 'FENG_APP_VERSION';
+
 /** 基座和它拉起的插件后端读这两个环境变量，用发布包里预生成的 Node 编译缓存。 */
 export const COMPILE_CACHE_ENV_KEY = 'NODE_COMPILE_CACHE';
 export const COMPILE_CACHE_PORTABLE_ENV_KEY = 'NODE_COMPILE_CACHE_PORTABLE';
@@ -71,6 +74,11 @@ function packagedApp(): boolean {
   return electron.app?.isPackaged === true;
 }
 
+/** 壳认的版本就是 electron.app.getVersion()；单测里没有 app，读不到当没有，不带这个变量。 */
+function appVersion(): string {
+  return electron.app?.getVersion() ?? '';
+}
+
 const forkUtility: ForkBase = (modulePath, args, options) =>
   electron.utilityProcess.fork(modulePath, args, options);
 
@@ -100,6 +108,14 @@ export function buildBaseForkArgs(
     options.env,
     bundleRootOf(shellDir, isPackaged),
   );
+  // 版本由壳给：发布版基座跑在 asar 里，读不到根 package.json 就只能报开发占位版本，窗口认不出旧后台。
+  // 继承来的同名变量一律覆盖，免得外面设的旧版本串进生产态。
+  const version = appVersion();
+  if (version === '') {
+    delete env[APP_VERSION_ENV_KEY];
+  } else {
+    env[APP_VERSION_ENV_KEY] = version;
+  }
   // 打包版把基座和它拉起的插件后端指到发布包里预生成的 Node 编译缓存；portable 让换盘符安装也能命中。
   // 目录不存在或 Node 版本对不上时 Node 自己会忽略缓存，照常启动。
   if (isPackaged) {
