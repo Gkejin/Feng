@@ -198,7 +198,7 @@ describe('派活会话登记存进库', () => {
     harness.close();
   });
 
-  it('登记里 pid 死了照旧重排，登记里也不再留着', async () => {
+  it('登记里 pid 死了当场报任务中心进程退出，登记里也不再留着', async () => {
     const store = new Map<string, string>();
     const center = createCenterService({ now: () => 1_000 });
     seedRegistry(store, 43_211);
@@ -228,13 +228,13 @@ describe('派活会话登记存进库', () => {
       state: { center: center.view(), tasks: [] },
     });
 
-    expect(taskOf(center, 'keep-task')?.status).toBe('open');
+    expect(taskOf(center, 'keep-task')?.status).toBe('lost');
     expect(taskOf(center, 'keep-task')?.claim).toBeNull();
-    expect(
-      center
-        .view()
-        .events.filter((item) => item.taskId === 'keep-task' && item.kind === 'requeued'),
-    ).toHaveLength(1);
+    const exited = center
+      .view()
+      .events.filter((item) => item.taskId === 'keep-task' && item.kind === 'process_exited');
+    expect(exited).toHaveLength(1);
+    expect(String(exited[0]?.text ?? '')).toContain('派活程序重启时发现会话进程已经没了');
     expect(registryOf(store)).toEqual([]);
     harness.close();
   });
@@ -270,6 +270,91 @@ describe('派活会话登记存进库', () => {
     });
 
     expect(registryOf(store)).toEqual([]);
+    harness.close();
+  });
+
+  it('会话退出没交回就报进程退出，带上退出原因和最后几行输出', async () => {
+    const store = new Map<string, string>();
+    const center = createCenterService({ now: () => 1_000 });
+    seedRegistry(store, 43_211);
+    center.publish(
+      { role: 'scheduler' },
+      {
+        id: 'keep-task',
+        title: '任务 keep',
+        goal: '把 keep 改好',
+        readOnly: false,
+        writeScope: ['*'],
+        steps: ['按任务卡做'],
+        verify: '跑单测',
+      },
+    );
+    center.claim(
+      { role: 'dispatcher' },
+      { taskId: 'keep-task', memberId: 'member-a', sessionId: 'keep-session' },
+    );
+
+    const harness = await makeHarness(store, center, () => true);
+    await harness.emit(ACP_STATE_EVENT, {
+      sessionId: 'keep-session',
+      memberId: 'member-a',
+      status: 'closed',
+      exitCode: 7,
+      state: {
+        conversation: [
+          { role: 'assistant', content: [{ type: 'text', text: '还在改文件' }] },
+          { role: 'assistant', content: [{ type: 'text', text: '进程崩了\n最后一行' }] },
+        ],
+      },
+    });
+
+    expect(taskOf(center, 'keep-task')?.status).toBe('lost');
+    const exited = center
+      .view()
+      .events.filter((item) => item.taskId === 'keep-task' && item.kind === 'process_exited');
+    expect(exited).toHaveLength(1);
+    expect(String(exited[0]?.text ?? '')).toContain('退出码 7');
+    expect(String(exited[0]?.text ?? '')).toContain('最后一行');
+    expect(registryOf(store)).toEqual([]);
+    harness.close();
+  });
+
+  it('已经交回的任务，会话关闭不再报进程退出', async () => {
+    const store = new Map<string, string>();
+    const center = createCenterService({ now: () => 1_000 });
+    seedRegistry(store, 43_211);
+    center.publish(
+      { role: 'scheduler' },
+      {
+        id: 'keep-task',
+        title: '任务 keep',
+        goal: '把 keep 改好',
+        readOnly: false,
+        writeScope: ['*'],
+        steps: ['按任务卡做'],
+        verify: '跑单测',
+      },
+    );
+    center.claim(
+      { role: 'dispatcher' },
+      { taskId: 'keep-task', memberId: 'member-a', sessionId: 'keep-session' },
+    );
+    center.submit({ role: 'dispatcher' }, { taskId: 'keep-task', summary: '做完了', changedFiles: [] });
+
+    const harness = await makeHarness(store, center, () => true);
+    await harness.emit(ACP_STATE_EVENT, {
+      sessionId: 'keep-session',
+      memberId: 'member-a',
+      status: 'closed',
+      exitCode: 7,
+    });
+
+    expect(taskOf(center, 'keep-task')?.status).toBe('submitted');
+    expect(
+      center
+        .view()
+        .events.filter((item) => item.taskId === 'keep-task' && item.kind === 'process_exited'),
+    ).toHaveLength(0);
     harness.close();
   });
 });

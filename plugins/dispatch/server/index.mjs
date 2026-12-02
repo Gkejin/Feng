@@ -30,6 +30,7 @@ import {
   recordOperation,
   removeSessionRegistry,
   serializeSessionRegistry,
+  sessionExitInfo,
   setMcpServers,
   setReadOnly,
   setQueuedTasks,
@@ -154,6 +155,11 @@ export default async function apply(ctx, resources) {
     isRecord(resources) && typeof resources.dataDir === 'string' ? resources.dataDir : '';
   // 会话登记存插件数据目录（和出新版那份状态一样）：风重启后据此认领还活着的成员会话。
   const sessionRegistry = [];
+  /** 成员报错（Marvis 那类）先按会话留一句，关会话时写进退出原因。 */
+  const sessionErrors = new Map();
+  const SCHEDULER_ACTOR = Object.freeze({ role: 'scheduler' });
+  const DISPATCHER_ACTOR = Object.freeze({ role: 'dispatcher' });
+  const centerMirror = new Map();
   const registryPath = join(pluginDataDir, SESSION_REGISTRY_FILE);
   const registryFs = typeof ctx.fs === 'function' ? ctx.fs() : null;
   let registryWrites = Promise.resolve();
@@ -221,7 +227,40 @@ export default async function apply(ctx, resources) {
       return saveSessionRegistry();
     });
   }
-  function noteSessionEnded(sessionId) {
+  /** 会话进程没交回就退了：当场报任务中心，还在做的标失联、放开文件；已交的中心不动作。 */
+  function reportProcessExited(taskId, reason, tail, sessionId = '') {
+    if (taskId === '') return false;
+    const center = centerOf();
+    if (center === null || typeof center['processExited'] !== 'function') return false;
+    let current;
+    try {
+      current = typeof center['view'] === 'function' ? center['view']() : null;
+    } catch {
+      return false;
+    }
+    const tasks = Array.isArray(current?.tasks) ? current.tasks : [];
+    if (!tasks.some((item) => isRecord(item) && item['id'] === taskId && item['status'] === 'claimed')) {
+      return false;
+    }
+    try {
+      const result = center['processExited'](DISPATCHER_ACTOR, { taskId, reason, tail });
+      if (result?.ok !== true) return false;
+      if (sessionId !== '') {
+        const mirror = centerMirror.get(sessionId);
+        if (mirror !== undefined) mirror.exited = true;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  function noteSessionEnded(sessionId, payload) {
+    const entry = sessionRegistry.find((item) => item.sessionId === sessionId);
+    if (entry !== undefined && str(entry['taskId']) !== '') {
+      const info = sessionExitInfo(payload, str(sessionErrors.get(sessionId)));
+      reportProcessExited(str(entry['taskId']), info.reason, info.tail, sessionId);
+    }
+    sessionErrors.delete(sessionId);
     if (removeSessionRegistry(sessionRegistry, sessionId)) void saveSessionRegistry();
   }
   const pidIsAlive =
@@ -245,7 +284,17 @@ export default async function apply(ctx, resources) {
     }
   }
   const reclaimed = reclaimLiveSessions(state, sessionRegistry, pidIsAlive);
-  if (reclaimed.dead.length > 0) await saveSessionRegistry();
+  if (reclaimed.dead.length > 0) {
+    for (const entry of reclaimed.dead) {
+      reportProcessExited(
+        str(entry['taskId']),
+        '派活程序重启时发现会话进程已经没了',
+        '',
+        str(entry['sessionId']),
+      );
+    }
+    await saveSessionRegistry();
+  }
   const selfRelease = createSelfRelease({
     run: (repo, logFile) => {
       if (typeof resources?.exec?.run !== 'function') {
@@ -310,9 +359,6 @@ export default async function apply(ctx, resources) {
    * 任务中心只有调度能改任务，所以这几笔用调度身份记：发布、标成在做、做完验收、失败作废。
    * sessionId 到任务中心那件的对照留着，成员那一轮出了结果照着改它。
    */
-  const SCHEDULER_ACTOR = Object.freeze({ role: 'scheduler' });
-  const DISPATCHER_ACTOR = Object.freeze({ role: 'dispatcher' });
-  const centerMirror = new Map();
   /** 续租最多一分钟一次：和任务中心派活那边一样，不每拍都写盘。 */
   const MIRROR_RENEW_EVERY_MS = 60_000;
 
@@ -468,16 +514,19 @@ export default async function apply(ctx, resources) {
       mirror,
       `${memberLabel(mirror.memberId)}没做完「${mirror.title}」：${cancelReason.slice(0, 80)}`,
     );
-    const cancelled = center['cancel']?.(SCHEDULER_ACTOR, {
-      taskId: mirror.taskId,
-      reason: cancelReason,
-      fromDispatch: true,
-    });
-    if (cancelled?.ok !== true) {
-      emitNotice(
-        'task_center',
-        `任务中心没记上「${mirror.title}」作废：${str(cancelled?.error, '没回应')}`,
-      );
+    if (mirror.exited !== true) {
+      // 已经报过进程退出的不用再作废：任务中心那件已是失联，再作废会盖掉退出原因。
+      const cancelled = center['cancel']?.(SCHEDULER_ACTOR, {
+        taskId: mirror.taskId,
+        reason: cancelReason,
+        fromDispatch: true,
+      });
+      if (cancelled?.ok !== true) {
+        emitNotice(
+          'task_center',
+          `任务中心没记上「${mirror.title}」作废：${str(cancelled?.error, '没回应')}`,
+        );
+      }
     }
   }
 
@@ -2248,7 +2297,7 @@ export default async function apply(ctx, resources) {
       };
       upsertRunningSession(state, session);
       if (session.status === 'closed') {
-        noteSessionEnded(session.sessionId);
+        noteSessionEnded(session.sessionId, payload);
         drainDeferred(session.memberId);
         // 会话关闭即没有再做的一轮：还有派活镜像就按失败作废（完成的那件上面已删镜像，这里不重复动）。
         followCenterMirror(
@@ -2409,6 +2458,14 @@ export default async function apply(ctx, resources) {
       centerDispatcher.onUpdate(payload);
     });
     const stopMemberAttention = ctx.on('member/attention', (payload) => {
+      const attention = isRecord(payload) ? payload : {};
+      const attentionSessionId = str(attention['sessionId']);
+      if (attentionSessionId !== '' && str(attention['reason']) !== 'completed') {
+        const text =
+          [str(attention['title']), str(attention['body'])].filter((item) => item !== '').join('：') ||
+          str(attention['reason']);
+        if (text !== '') sessionErrors.set(attentionSessionId, text);
+      }
       followCenterMirror(payload);
       runCenter(() => centerDispatcher.onAttention(payload));
     });

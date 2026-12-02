@@ -172,6 +172,44 @@ export function serializeSessionRegistry(registry) {
   return JSON.stringify({ version: 1, sessions });
 }
 
+function textOfExitContent(value) {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => (isRecord(item) ? str(item['text'] ?? item['content']) : str(item)))
+      .filter((item) => item !== '')
+      .join('\n');
+  }
+  if (isRecord(value)) return str(value['text'] ?? value['content']);
+  return '';
+}
+
+/** 会话退出时从状态事件里取退出原因和最后几行输出，给任务中心记「会话进程退出」。 */
+export function sessionExitInfo(payload, fallbackReason = '') {
+  const record = isRecord(payload) ? payload : {};
+  const errorText =
+    str(record['error']) || str(record['message']) || str(record['reason']) || str(fallbackReason);
+  const rawCode = record['exitCode'] ?? record['exit_code'];
+  const code = Number(rawCode ?? (typeof record['code'] === 'number' ? record['code'] : NaN));
+  const reason =
+    errorText !== ''
+      ? errorText
+      : Number.isFinite(code) && code !== 0
+        ? '退出码 ' + code
+        : '会话进程退出';
+  const state = isRecord(record['state']) ? record['state'] : record;
+  const conversation = Array.isArray(state['conversation']) ? state['conversation'] : [];
+  const lines = [];
+  for (const turn of conversation.slice(-5)) {
+    const text = textOfExitContent(isRecord(turn) ? (turn['text'] ?? turn['content'] ?? turn['body']) : turn);
+    for (const line of text.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (trimmed !== '') lines.push(trimmed);
+    }
+  }
+  return { reason, tail: lines.slice(-6).join('\n').slice(0, 600) };
+}
+
 /** 重启对账：pid 还活着的接回 runningSessions，死了的从登记里去掉，交回调用方照旧重排。 */
 export function reclaimLiveSessions(state, registry, isPidAlive) {
   const alive = [];
