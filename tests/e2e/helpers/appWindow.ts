@@ -434,13 +434,13 @@ export async function setTheme(page: Page, theme: Theme): Promise<void> {
 }
 
 /**
- * 开了首次启动（FENG_FIRST_RUN=1）、「我的」又是空的，窗口一连上就弹「接上你的记忆」，盖住底下的界面。
- * 不测这件事的用例先等它出来再按 Esc 关掉（等于「以后再说」，什么都不建）；不等就按，它晚到还会弹出来。
+ * 开了首次启动（FENG_FIRST_RUN=1）、「我的」又是空的，窗口一连上就在中栏顶上出一张记忆小卡
+ * （空白记忆这时候已经建好）。不测这件事的用例先等它出来再点「知道了」收起；不等就点，它晚到还会弹出来。
  */
 export async function dismissMemoryHomeChoice(page: Page): Promise<void> {
   const choice = page.getByTestId('memory-home-choice');
   await expect(choice).toBeVisible({ timeout: 60_000 });
-  await page.keyboard.press('Escape');
+  await choice.getByTestId('memory-home-blank').click();
   await expect(choice).toBeHidden();
 }
 

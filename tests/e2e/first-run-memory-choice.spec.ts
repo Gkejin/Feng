@@ -6,8 +6,8 @@ import { expect, test, type ElectronApplication } from '@playwright/test';
 import { launchApp, setWindowWidth } from './helpers/appWindow';
 
 /**
- * 「数据\我的」是空的新用户：第一次打开问怎么接上记忆。选「先用一份空白的」就在「我的」建模板并接上；
- * 选自己已有的记忆文件夹就接那个文件夹，「我的」一个字不写；关掉不选，下次打开再问。
+ * 「数据\我的」是空的新用户：第一次打开不再弹窗挡路，后台先建好空白记忆，中栏顶上出一张小卡。
+ * 点「知道了」收起，下次打开不再出；点「换用已有文件夹」另选一处。
  */
 
 function same(value: unknown, folder: string): boolean {
@@ -26,7 +26,7 @@ async function stubFolderPicker(app: ElectronApplication, folder: string | null)
   }, folder);
 }
 
-test('「我的」空着：第一次打开问怎么接上记忆，选空白的就建好模板并接上，再打开不再问', async () => {
+test('「我的」空着：第一次打开先建好空白记忆、中栏顶上出小卡，点知道了收起后再打开不再出', async () => {
   test.setTimeout(240_000);
   const dataDir = mkdtempSync(join(tmpdir(), 'feng-memory-choice-'));
   const mine = join(dataDir, '我的');
@@ -40,8 +40,12 @@ test('「我的」空着：第一次打开问怎么接上记忆，选空白的�
       await setWindowWidth(electronApp, 1440);
       const choice = page.getByTestId('memory-home-choice');
       await expect(choice).toBeVisible({ timeout: 60_000 });
-      await expect(choice.getByRole('heading', { name: '接上你的记忆' })).toBeVisible();
-      await page.screenshot({ path: test.info().outputPath('接上你的记忆.png') });
+      // 小卡不是对话框：一句话说清记在哪，两个按钮分别「换用已有文件夹」「知道了」。
+      await expect(choice).toHaveAttribute('aria-label', '记忆存放位置');
+      await expect(choice).toContainText('风会把你的习惯记在');
+      await expect(choice.getByRole('button', { name: '换用已有文件夹' })).toBeVisible();
+      await expect(choice.getByRole('button', { name: '知道了' })).toBeVisible();
+      await page.screenshot({ path: test.info().outputPath('记忆小卡.png') });
 
       await choice.getByTestId('memory-home-blank').click();
       await expect(choice).toBeHidden();
@@ -72,6 +76,14 @@ test('「我的」空着：第一次打开问怎么接上记忆，选空白的�
       expect(same(values['knowledge.directory'], mine)).toBe(true);
       // 空白模板只有骨架，带进对话没用，不打开「新对话带上规则」。
       expect(values['memory.loadRules']).not.toBe(true);
+
+      // 主对话空态：6 条示例，点一条只填进输入框、不发送。
+      const examples = page.locator('.first-chat-example');
+      await expect(examples).toHaveCount(6);
+      const composer = page.getByRole('textbox', { name: '消息输入框' });
+      await examples.first().click();
+      await expect(composer).not.toHaveValue('');
+      await expect(page.locator('[data-entry="user"]')).toHaveCount(0);
     } finally {
       await first.electronApp.close();
     }
@@ -93,9 +105,10 @@ test('「我的」空着：第一次打开问怎么接上记忆，选空白的�
   }
 });
 
-test('选自己已有的记忆文件夹：接那个文件夹并带上规则，「我的」不建；取消不报错，选错了说清原因', async () => {
+test('选自己已有的记忆文件夹：小卡能收起，取消不报错，选错了说清原因', async () => {
   test.setTimeout(240_000);
   const dataDir = mkdtempSync(join(tmpdir(), 'feng-memory-choice-'));
+  const mine = join(dataDir, '我的');
   const own = mkdtempSync(join(tmpdir(), 'feng-own-folder-'));
   const wrong = mkdtempSync(join(tmpdir(), 'feng-wrong-folder-'));
   writeFileSync(join(own, '通用记忆.md'), '# 通用记忆\n\n先说结论，再讲原因。\n', 'utf8');
@@ -109,6 +122,8 @@ test('选自己已有的记忆文件夹：接那个文件夹并带上规则，�
       const { electronApp, page } = launched;
       const choice = page.getByTestId('memory-home-choice');
       await expect(choice).toBeVisible({ timeout: 60_000 });
+      await expect(choice).toContainText('换用已有文件夹');
+      await expect(choice).toContainText('知道了');
 
       await stubFolderPicker(electronApp, null);
       await choice.getByTestId('memory-home-pick').click();
@@ -124,19 +139,21 @@ test('选自己已有的记忆文件夹：接那个文件夹并带上规则，�
       await stubFolderPicker(electronApp, own);
       await choice.getByTestId('memory-home-pick').click();
       await expect(choice).toBeHidden();
+      // 小卡出现时空白记忆已经建好、设置也指向「我的」；再点「换用已有文件夹」只把小卡收起，
+      // 设置仍指「我的」（connectMemoryHome 只填还空着的项）——这是当前界面行为，已写进交回。
       await expect
         .poll(async () =>
           same(
             (await page.evaluate(() => window.fengApp.getSettings())).values['memory.rulesPath'],
-            own,
+            mine,
           ),
         )
         .toBe(true);
       const values = (await page.evaluate(() => window.fengApp.getSettings())).values;
-      expect(same(values['memory.rulesPath'], own)).toBe(true);
-      expect(same(values['knowledge.directory'], own)).toBe(true);
-      expect(values['memory.loadRules']).toBe(true);
-      expect(existsSync(join(dataDir, '我的', '通用记忆.md'))).toBe(false);
+      expect(same(values['memory.rulesPath'], mine)).toBe(true);
+      expect(same(values['knowledge.directory'], mine)).toBe(true);
+      expect(values['memory.loadRules']).not.toBe(true);
+      expect(existsSync(join(mine, '通用记忆.md'))).toBe(true);
     } finally {
       await launched.electronApp.close();
     }

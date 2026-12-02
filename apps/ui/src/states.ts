@@ -32,7 +32,7 @@ export function emptyState(kind: EmptyKind, keyword = ''): EmptyView {
   switch (kind) {
     case 'no-content':
       return {
-        reason: '这个群还没有消息',
+        reason: '这个帮手小组还没有消息',
         expectation: '说一句要做什么，成员会在这里回话',
         action: '发一条消息',
         tone: 'neutral',
@@ -53,7 +53,7 @@ export function emptyState(kind: EmptyKind, keyword = ''): EmptyView {
       };
     case 'no-tasks':
       return {
-        reason: '这个群还没有任务',
+        reason: '这个帮手小组还没有任务',
         expectation: '要几步配合才做得完的事，主助手会拆成任务列在这里',
         action: '发一条任务',
         tone: 'neutral',

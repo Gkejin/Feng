@@ -38,7 +38,7 @@ test('走查截图：普通用户一路会看到的页面', async () => {
     if (capturing('画布')) await exportPageHtml(page, directory, file);
   }
   try {
-    // 照真用户第一次打开拍：建管家群、说第一句、问接哪份记忆这些首次启动的事都照常跑。
+    // 照真用户第一次打开拍：建管家群、说第一句、中栏顶上的记忆小卡这些首次启动的事都照常跑。
     const launched = await launchApp({
       env: { FENG_DISPATCH_CONFIG: config, FENG_FIRST_RUN: '1' },
     });
@@ -46,6 +46,10 @@ test('走查截图：普通用户一路会看到的页面', async () => {
     const { page } = launched;
     await expect(page.locator(CONNECTED)).toBeVisible();
     const memoryChoice = page.getByTestId('memory-home-choice');
+    if (await memoryChoice.isVisible()) {
+      await expect(memoryChoice).toContainText('换用已有文件夹');
+      await expect(memoryChoice).toContainText('知道了');
+    }
     await expect
       .poll(
         async () =>

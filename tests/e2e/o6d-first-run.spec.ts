@@ -68,9 +68,11 @@ test('O6d 首次启动各状态截图', async () => {
         timeout: 60_000,
       },
     );
-    // 「我的」是空的：第一屏上面盖着「接上你的记忆」。拍下这一屏，再选空白的，后面几次打开就不再问。
+    // 「我的」是空的：第一屏中栏顶上出记忆小卡（空白记忆已经建好）。拍下这一屏，再点「知道了」收起，后面几次打开就不再出。
     const choice = first.page.getByTestId('memory-home-choice');
     await expect(choice).toBeVisible();
+    await expect(choice).toContainText('换用已有文件夹');
+    await expect(choice).toContainText('知道了');
     await capture(first.electronApp, first.page, '首次打开');
     await choice.getByTestId('memory-home-blank').click();
     await expect(choice).toBeHidden();

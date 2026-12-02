@@ -349,7 +349,7 @@ test('S25 通知与用量卡三态截图：浅深两色 × 1280/1024', async () 
   const shotDir = shotOutputDir();
   const { electronApp, page } = await launchApp();
   try {
-    // 先真建群和对话：只往通知里灌状态的话，中栏背景是「还没有群」
+    // 先真建群和对话：只往通知里灌状态的话，中栏背景是「主对话」空态（6 条示例）
     await groups(page, 'createGroup', { id: 'g-shot', name: '截图群', members: SHOT_MEMBERS });
     await groups(page, 'createSession', { id: 's-shot', appTitle: '截图对话' });
     await groups(page, 'switchGroup', { groupId: 'g-shot' });
