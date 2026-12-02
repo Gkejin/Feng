@@ -664,11 +664,28 @@ describe('打包版装单文件产物', () => {
 });
 
 describe('可选依赖 optional', () => {
-  async function makePlugin(root: string, id: string, fengApp: Record<string, unknown>): Promise<void> {
+  async function makePlugin(
+    root: string,
+    id: string,
+    fengApp: Record<string, unknown>,
+  ): Promise<void> {
     await mkdir(join(root, id, 'server'), { recursive: true });
     await writeFile(
       join(root, id, 'package.json'),
-      JSON.stringify({ name: id, fengApp: { id, title: id, server: 'server/index.mjs', client: 'client/index.js', provides: [], requires: [], slots: [], permissions: [], ...fengApp } }),
+      JSON.stringify({
+        name: id,
+        fengApp: {
+          id,
+          title: id,
+          server: 'server/index.mjs',
+          client: 'client/index.js',
+          provides: [],
+          requires: [],
+          slots: [],
+          permissions: [],
+          ...fengApp,
+        },
+      }),
     );
     await writeFile(join(root, id, 'server', 'index.mjs'), NOOP_SERVER);
   }
@@ -754,7 +771,7 @@ describe('握手前后分组装载', () => {
       baseManifest('acp-driver', { requires: ['member-registry:registry'] }),
       baseManifest('dispatch', { requires: ['member-registry:registry'] }),
       baseManifest('member-registry', { provides: ['registry'] }),
-      baseManifest('marked-eager', { startup: 'eager' }) as PluginManifest,
+      baseManifest('marked-eager', { startup: 'eager' }),
       baseManifest('slow-panel'),
     ];
     const { eager, deferred } = splitStartupPlugins(manifests);
@@ -771,7 +788,11 @@ describe('握手前后分组装载', () => {
   });
 
   async function makeStartupRoot(
-    entries: readonly { readonly id: string; readonly fengApp?: Record<string, unknown>; readonly server?: string }[],
+    entries: readonly {
+      readonly id: string;
+      readonly fengApp?: Record<string, unknown>;
+      readonly server?: string;
+    }[],
   ): Promise<string> {
     const root = await mkdtemp(join(tmpdir(), 'assistant-startup-'));
     for (const entry of entries) {
@@ -783,10 +804,7 @@ describe('握手前后分组装载', () => {
           fengApp: { ...baseManifest(entry.id), ...entry.fengApp },
         }),
       );
-      await writeFile(
-        join(root, entry.id, 'server', 'index.mjs'),
-        entry.server ?? NOOP_SERVER,
-      );
+      await writeFile(join(root, entry.id, 'server', 'index.mjs'), entry.server ?? NOOP_SERVER);
     }
     return root;
   }
@@ -847,7 +865,7 @@ describe('握手前后分组装载', () => {
     const root = await makeStartupRoot([
       {
         id: 'boom-panel',
-        server: 'export default function apply() { throw new Error(\"boom\"); }\n',
+        server: 'export default function apply() { throw new Error("boom"); }\n',
       },
       { id: 'good-panel' },
     ]);

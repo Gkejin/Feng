@@ -43,15 +43,15 @@ describe('优雅关闭', () => {
 
   it('有在跑会话时先等落盘再关服务退出', async () => {
     const calls: string[] = [];
-    const prepare = vi.fn(async () => {
+    const prepare = vi.fn(() => {
       calls.push('prepare');
-      return 2;
+      return Promise.resolve(2);
     });
-    const waitForIdle = vi.fn(async (remaining: number, timeoutMs: number) => {
+    const waitForIdle = vi.fn((remaining: number, timeoutMs: number) => {
       calls.push('wait');
       expect(remaining).toBe(2);
       expect(timeoutMs).toBe(SHUTDOWN_SETTLE_TIMEOUT_MS);
-      return true;
+      return Promise.resolve(true);
     });
     const server = {
       close: vi.fn((callback: (error?: Error) => void) => {
@@ -61,9 +61,14 @@ describe('优雅关闭', () => {
     } as unknown as Server;
     const exit = vi.fn(() => calls.push('exit'));
 
-    await createShutdownHandler(server, exit, () => {
-      calls.push('dispose');
-    }, { prepare, waitForIdle })();
+    await createShutdownHandler(
+      server,
+      exit,
+      () => {
+        calls.push('dispose');
+      },
+      { prepare, waitForIdle },
+    )();
 
     expect(calls).toEqual(['prepare', 'wait', 'dispose', 'close', 'exit']);
     expect(exit).toHaveBeenCalledWith(0);
@@ -71,9 +76,9 @@ describe('优雅关闭', () => {
 
   it('等到上限也没等到归零照样退', async () => {
     const calls: string[] = [];
-    const waitForIdle = vi.fn(async () => {
+    const waitForIdle = vi.fn(() => {
       calls.push('wait');
-      return false;
+      return Promise.resolve(false);
     });
     const server = {
       close: vi.fn((callback: (error?: Error) => void) => {
@@ -83,9 +88,14 @@ describe('优雅关闭', () => {
     } as unknown as Server;
     const exit = vi.fn(() => calls.push('exit'));
 
-    await createShutdownHandler(server, exit, () => {
-      calls.push('dispose');
-    }, { prepare: () => 1, waitForIdle, timeoutMs: 10 })();
+    await createShutdownHandler(
+      server,
+      exit,
+      () => {
+        calls.push('dispose');
+      },
+      { prepare: () => 1, waitForIdle, timeoutMs: 10 },
+    )();
 
     expect(calls).toEqual(['wait', 'dispose', 'close', 'exit']);
     expect(waitForIdle).toHaveBeenCalledWith(1, 10);

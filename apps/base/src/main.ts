@@ -541,7 +541,10 @@ async function main(): Promise<void> {
   const addressProgramRoot = programRoot
     .replace(/\\/gu, '/')
     .replace(/^([A-Za-z]):/u, (_, drive: string) => `${drive.toLowerCase()}:`);
-  writeRuntimeAddress(runtimeAddressFile, buildRuntimeAddress(started.port, token, addressProgramRoot));
+  writeRuntimeAddress(
+    runtimeAddressFile,
+    buildRuntimeAddress(started.port, token, addressProgramRoot),
+  );
   // 不管怎么退（关停、崩了、测试造崩）都删掉，免得下一个进程读到已经连不上的死地址。
   process.once('exit', () => {
     removeRuntimeAddress(runtimeAddressFile);

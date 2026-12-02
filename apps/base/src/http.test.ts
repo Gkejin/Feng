@@ -4,7 +4,12 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it } from 'vitest';
 import { APP_CSP, AppError } from '@feng/contracts';
-import { SHUTDOWN_PREPARE_EVENT, SHUTDOWN_RUNNING_EVENT, startBaseServer, TOKEN_HEADER } from './http';
+import {
+  SHUTDOWN_PREPARE_EVENT,
+  SHUTDOWN_RUNNING_EVENT,
+  startBaseServer,
+  TOKEN_HEADER,
+} from './http';
 import { REQUEST_TIMEOUT_MS } from './request-guard';
 import { BASE_VERSION } from './version';
 

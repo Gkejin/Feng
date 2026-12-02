@@ -12,9 +12,8 @@ import {
 } from './version';
 
 const repoManifestPath = fileURLToPath(new URL('../../../package.json', import.meta.url));
-const repoVersion = (
-  JSON.parse(readFileSync(repoManifestPath, 'utf8')) as { version: string }
-).version;
+const repoVersion = (JSON.parse(readFileSync(repoManifestPath, 'utf8')) as { version: string })
+  .version;
 
 const tempDirs: string[] = [];
 
@@ -94,10 +93,14 @@ describe('resolveBaseVersion', () => {
   it('package.json 里没有版本号也退回开发占位版本', () => {
     const resources = makeTempDir();
     mkdirSync(join(resources, 'app.asar'), { recursive: true });
-    writeFileSync(join(resources, 'app.asar', 'package.json'), JSON.stringify({ name: '风' }), 'utf8');
-    expect(
-      resolveBaseVersion({ env: {}, resourcesPath: resources, repoManifestPath: '' }),
-    ).toBe(DEV_VERSION);
+    writeFileSync(
+      join(resources, 'app.asar', 'package.json'),
+      JSON.stringify({ name: '风' }),
+      'utf8',
+    );
+    expect(resolveBaseVersion({ env: {}, resourcesPath: resources, repoManifestPath: '' })).toBe(
+      DEV_VERSION,
+    );
   });
 });
 

@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import type * as ChildProcess from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +9,7 @@ import { log } from './log';
 import { writeRuntimeAddress } from './runtime-address';
 
 vi.mock('node:child_process', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('node:child_process')>();
+  const actual = await importOriginal<typeof ChildProcess>();
   return { ...actual, spawnSync: vi.fn(actual.spawnSync) };
 });
 
@@ -18,13 +19,12 @@ let realSpawn: typeof spawnSync;
 let dir = '';
 
 beforeAll(async () => {
-  realSpawn = (await vi.importActual<typeof import('node:child_process')>('node:child_process'))
-    .spawnSync;
+  realSpawn = (await vi.importActual<typeof ChildProcess>('node:child_process')).spawnSync;
 });
 
 beforeEach(() => {
   spawnMock.mockReset();
-  spawnMock.mockImplementation(realSpawn as unknown as (...args: unknown[]) => unknown);
+  spawnMock.mockImplementation(realSpawn);
 });
 
 afterEach(() => {
@@ -53,7 +53,7 @@ describe('运行时地址文件权限', () => {
   });
 
   it.skipIf(process.platform !== 'win32')('权限命令失败也照样写出文件，只记一行日志', () => {
-    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
     spawnMock.mockImplementation((...args: unknown[]) => {
       if (args[0] === 'icacls') {
         return {

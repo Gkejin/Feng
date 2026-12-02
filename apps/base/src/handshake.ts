@@ -39,7 +39,7 @@ export function buildHandshakeMessage(
 export function buildRuntimeAddress(
   port: number,
   token: string,
-  programRoot: string = '',
+  programRoot = '',
 ): BaseRuntimeAddress {
   return {
     port,

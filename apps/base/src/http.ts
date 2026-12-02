@@ -59,7 +59,8 @@ function isShutdownRunningPayload(value: unknown): value is ShutdownRunningPaylo
 export function prepareForBaseShutdown(
   replyMs: number = SHUTDOWN_PREPARE_REPLY_MS,
 ): Promise<number> {
-  const requestId = String(process.pid) + '-' + String(Date.now()) + '-' + Math.random().toString(16).slice(2);
+  const requestId =
+    String(process.pid) + '-' + String(Date.now()) + '-' + Math.random().toString(16).slice(2);
   const counts: number[] = [];
   const onRunning = (payload: unknown): void => {
     if (
@@ -70,12 +71,17 @@ export function prepareForBaseShutdown(
     }
   };
   process.on(SHUTDOWN_RUNNING_EVENT, onRunning);
-  (process.emit as (event: string, payload: unknown) => boolean)(SHUTDOWN_PREPARE_EVENT, { requestId });
+  (process.emit as (event: string, payload: unknown) => boolean)(SHUTDOWN_PREPARE_EVENT, {
+    requestId,
+  });
   return new Promise<number>((resolve) => {
-    setTimeout(() => {
-      process.removeListener(SHUTDOWN_RUNNING_EVENT, onRunning);
-      resolve(counts.reduce((sum, count) => sum + count, 0));
-    }, Math.max(0, replyMs));
+    setTimeout(
+      () => {
+        process.removeListener(SHUTDOWN_RUNNING_EVENT, onRunning);
+        resolve(counts.reduce((sum, count) => sum + count, 0));
+      },
+      Math.max(0, replyMs),
+    );
   });
 }
 
@@ -86,27 +92,23 @@ function nextShutdownRunningCount(waitMs: number): Promise<number | null> {
       return;
     }
     let done = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
     const finish = (value: number | null): void => {
       if (done) return;
       done = true;
       process.removeListener(SHUTDOWN_RUNNING_EVENT, onRunning);
-      if (timer !== undefined) clearTimeout(timer);
+      clearTimeout(timer);
       resolve(value);
     };
     const onRunning = (payload: unknown): void => {
       if (isShutdownRunningPayload(payload)) finish(Math.max(0, payload.count));
     };
     process.on(SHUTDOWN_RUNNING_EVENT, onRunning);
-    timer = setTimeout(() => finish(null), waitMs);
+    const timer = setTimeout(() => finish(null), waitMs);
   });
 }
 
 /** 等在跑的会话结束；收到 0 或到点都返回，调用方照常往下关。 */
-export async function waitForBaseShutdownIdle(
-  timeoutMs: number,
-  remaining: number = 0,
-): Promise<boolean> {
+export async function waitForBaseShutdownIdle(timeoutMs: number, remaining = 0): Promise<boolean> {
   const deadline = Date.now() + Math.max(0, timeoutMs);
   let count = remaining;
   while (count > 0) {
@@ -116,7 +118,6 @@ export async function waitForBaseShutdownIdle(
   }
   return true;
 }
-
 
 export interface PluginSource {
   readonly dir: string;
@@ -209,7 +210,6 @@ export function createBaseServer(
       return;
     }
     if (options.butlerSecretVault !== undefined && isButlerSecretPath(pathname)) {
-
       handleButlerSecretRequest(request, response, pathname, {
         vault: options.butlerSecretVault,
         token,
