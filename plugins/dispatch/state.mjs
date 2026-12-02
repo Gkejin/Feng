@@ -9,6 +9,9 @@ function str(value, fallback = '') {
   return typeof value === 'string' && value !== '' ? value : fallback;
 }
 
+/** 插件数据目录里存会话登记的文件：后台重拉后照它认领还活着的成员会话。 */
+export const SESSION_REGISTRY_FILE = '派活会话登记.json';
+
 export function createDispatchState(options = {}) {
   return {
     seq: 0,
@@ -103,6 +106,97 @@ export function upsertRunningSession(state, session) {
     state.runningSessions[index] = record;
   }
   return record;
+}
+
+/** 登记里的一条：会话编号是键；pid 认不出记 0，重启时按「死了」处理。 */
+export function normalizeSessionEntry(entry) {
+  if (!isRecord(entry)) return null;
+  const sessionId = str(entry['sessionId']);
+  if (sessionId === '') return null;
+  const pid = Number(entry['pid']);
+  const startedAt = Number(entry['startedAt']);
+  return {
+    taskId: str(entry['taskId']),
+    memberId: str(entry['memberId'], 'fake-member'),
+    sessionId,
+    pid: Number.isInteger(pid) && pid > 0 ? pid : 0,
+    startedAt: Number.isFinite(startedAt) && startedAt > 0 ? startedAt : 0,
+  };
+}
+
+export function upsertSessionRegistry(registry, entry) {
+  const record = normalizeSessionEntry(entry);
+  if (record === null) return null;
+  const index = registry.findIndex((item) => item.sessionId === record.sessionId);
+  if (index === -1) {
+    registry.push(record);
+  } else {
+    registry[index] = record;
+  }
+  return record;
+}
+
+export function removeSessionRegistry(registry, sessionId) {
+  const id = str(sessionId);
+  if (id === '') return false;
+  const index = registry.findIndex((item) => item.sessionId === id);
+  if (index === -1) return false;
+  registry.splice(index, 1);
+  return true;
+}
+
+export function parseSessionRegistry(text) {
+  let data;
+  try {
+    data = JSON.parse(typeof text === 'string' ? text : '');
+  } catch {
+    return [];
+  }
+  const rows = Array.isArray(data)
+    ? data
+    : isRecord(data) && Array.isArray(data['sessions'])
+      ? data['sessions']
+      : [];
+  const entries = [];
+  for (const row of rows) {
+    const record = normalizeSessionEntry(row);
+    if (record !== null) entries.push(record);
+  }
+  return entries;
+}
+
+export function serializeSessionRegistry(registry) {
+  const sessions = (Array.isArray(registry) ? registry : [])
+    .map((entry) => normalizeSessionEntry(entry))
+    .filter((entry) => entry !== null);
+  return JSON.stringify({ version: 1, sessions });
+}
+
+/** 重启对账：pid 还活着的接回 runningSessions，死了的从登记里去掉，交回调用方照旧重排。 */
+export function reclaimLiveSessions(state, registry, isPidAlive) {
+  const alive = [];
+  const dead = [];
+  for (const entry of [...registry]) {
+    let live = false;
+    try {
+      live = entry.pid > 0 && isPidAlive(entry.pid) === true;
+    } catch {
+      // 查 pid 出错就按死了处理。
+    }
+    if (live) {
+      upsertRunningSession(state, {
+        sessionId: entry.sessionId,
+        memberId: entry.memberId,
+        status: 'running',
+      });
+      alive.push(entry);
+    } else {
+      dead.push(entry);
+    }
+  }
+  registry.length = 0;
+  registry.push(...alive);
+  return { alive, dead };
 }
 
 export function setQueuedTasks(state, tasks) {

@@ -18,18 +18,24 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
+  SESSION_REGISTRY_FILE,
   beginPause,
   createDispatchState,
   endPause,
+  parseSessionRegistry,
+  reclaimLiveSessions,
   recordDecisionRejection,
   recordDispatchFailure,
   recordDispatchPlan,
   recordOperation,
+  removeSessionRegistry,
+  serializeSessionRegistry,
   setMcpServers,
   setReadOnly,
   setQueuedTasks,
   setToneScript,
   upsertRunningSession,
+  upsertSessionRegistry,
   viewState,
 } from '../state.mjs';
 import { checkToneCard } from '../tone-check.mjs';
@@ -146,6 +152,100 @@ export default async function apply(ctx, resources) {
   // 风改自己：改 Feng 源码的活并回去以后排队出新版（self-release.mjs），状态跟着派活状态发出去。
   const pluginDataDir =
     isRecord(resources) && typeof resources.dataDir === 'string' ? resources.dataDir : '';
+  // 会话登记存插件数据目录（和出新版那份状态一样）：风重启后据此认领还活着的成员会话。
+  const sessionRegistry = [];
+  const registryPath = join(pluginDataDir, SESSION_REGISTRY_FILE);
+  const registryFs = typeof ctx.fs === 'function' ? ctx.fs() : null;
+  let registryWrites = Promise.resolve();
+  function saveSessionRegistry() {
+    if (
+      registryFs === null ||
+      (typeof registryFs.writeTextAtomic !== 'function' && typeof registryFs.writeText !== 'function')
+    ) {
+      return Promise.resolve();
+    }
+    const text = serializeSessionRegistry(sessionRegistry);
+    registryWrites = registryWrites.then(async () => {
+      try {
+        if (typeof registryFs.writeTextAtomic === 'function') {
+          await registryFs.writeTextAtomic(registryPath, text);
+        } else {
+          await registryFs.writeText(registryPath, text);
+        }
+      } catch {
+        // 登记写不进去不影响派活，只是重启后认不回来。
+      }
+    });
+    return registryWrites;
+  }
+  /** pid 从派活命令里带；没带就从 pid 文件读（数字或 { pid/ grand }）。读不到记 0，重启按死了处理。 */
+  function readPidFromFile(pidFile) {
+    if (pidFile === '' || registryFs === null || typeof registryFs.readText !== 'function') {
+      return Promise.resolve(0);
+    }
+    return Promise.resolve(registryFs.readText(pidFile))
+      .then((text) => {
+        let parsed;
+        try {
+          parsed = JSON.parse(String(text));
+        } catch {
+          parsed = Number(String(text).trim());
+        }
+        const pid = Number(
+          isRecord(parsed) ? (parsed['pid'] ?? parsed['grand'] ?? parsed['child']) : parsed,
+        );
+        return Number.isInteger(pid) && pid > 0 ? pid : 0;
+      })
+      .catch(() => 0);
+  }
+  function noteSessionStarted(config) {
+    if (!isRecord(config)) return;
+    const sessionId = str(config['sessionId']);
+    if (sessionId === '') return;
+    const entry = {
+      taskId: str(config['taskId']),
+      memberId: str(config['memberId'], 'fake-member'),
+      sessionId,
+      startedAt: Date.now(),
+    };
+    const directPid = Number(config['pid']);
+    const pidReady =
+      Number.isInteger(directPid) && directPid > 0
+        ? Promise.resolve(directPid)
+        : readPidFromFile(
+            fileFor(config['pidFile'], entry.memberId) ||
+              (typeof config['pidFile'] === 'string' ? config['pidFile'] : ''),
+          );
+    void pidReady.then((pid) => {
+      upsertSessionRegistry(sessionRegistry, { ...entry, pid });
+      return saveSessionRegistry();
+    });
+  }
+  function noteSessionEnded(sessionId) {
+    if (removeSessionRegistry(sessionRegistry, sessionId)) void saveSessionRegistry();
+  }
+  const pidIsAlive =
+    isRecord(resources) && typeof resources['pidIsAlive'] === 'function'
+      ? resources['pidIsAlive']
+      : (pid) => {
+          if (!Number.isInteger(pid) || pid <= 0) return false;
+          try {
+            process.kill(pid, 0);
+            return true;
+          } catch (error) {
+            return error?.code === 'EPERM';
+          }
+        };
+  if (registryFs !== null && typeof registryFs.readText === 'function') {
+    try {
+      const text = await registryFs.readText(registryPath);
+      sessionRegistry.push(...parseSessionRegistry(text));
+    } catch {
+      // 没有登记文件就按老办法对账。
+    }
+  }
+  const reclaimed = reclaimLiveSessions(state, sessionRegistry, pidIsAlive);
+  if (reclaimed.dead.length > 0) await saveSessionRegistry();
   const selfRelease = createSelfRelease({
     run: (repo, logFile) => {
       if (typeof resources?.exec?.run !== 'function') {
@@ -1305,6 +1405,7 @@ export default async function apply(ctx, resources) {
       ...(typeof config.cwd === 'string' && config.cwd !== '' ? { cwd: config.cwd } : {}),
       ...withDraftMode(launchOverridesFor(config, memberId), config, memberId),
     });
+    noteSessionStarted(config);
     // 同一条成员会话只在头一件活带规则和记忆：后面接着在这条会话里做的，成员早读过，不再塞一遍。
     const firstText = sessionsGivenMemory.has(config.sessionId)
       ? null
@@ -1565,6 +1666,7 @@ export default async function apply(ctx, resources) {
         memberId: plannedMemberId,
         logFile: record['logFile'],
         pidFile: record['pidFile'],
+        pid: record['pid'],
         model: plannedModel,
         effort: plannedEffort,
         allowSubSessions: plannedAllowSubSessions,
@@ -1608,6 +1710,7 @@ export default async function apply(ctx, resources) {
       duty: record['duty'],
       logFile: record['logFile'],
       pidFile: record['pidFile'],
+      pid: record['pid'],
       model: plannedModel,
       effort: plannedEffort,
       allowSubSessions: plannedAllowSubSessions,
@@ -1708,6 +1811,7 @@ export default async function apply(ctx, resources) {
           duty,
           logFile: record['logFile'],
           pidFile: record['pidFile'],
+          pid: record['pid'],
           model: record['model'],
           effort: record['effort'],
           basePort: record['basePort'],
@@ -2144,6 +2248,7 @@ export default async function apply(ctx, resources) {
       };
       upsertRunningSession(state, session);
       if (session.status === 'closed') {
+        noteSessionEnded(session.sessionId);
         drainDeferred(session.memberId);
         // 会话关闭即没有再做的一轮：还有派活镜像就按失败作废（完成的那件上面已删镜像，这里不重复动）。
         followCenterMirror(

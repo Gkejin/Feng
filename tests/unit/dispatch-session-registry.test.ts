@@ -1,0 +1,275 @@
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { createCenterService } from '../../plugins/task-board/center-service.mjs';
+
+const dispatchUrl = new URL('../../plugins/dispatch/server/index.mjs', import.meta.url).href;
+const { default: applyDispatch } = (await import(dispatchUrl)) as {
+  default: (ctx: unknown, resources: unknown) => Promise<unknown>;
+};
+
+const COMMAND_EVENT = 'dispatch/command';
+const ACP_STATE_EVENT = 'acp/state';
+const ACP_PAUSE_EVENT = 'acp/pause';
+const BOARD_STATE_EVENT = 'task-board/state';
+const DISPATCH_STATE_EVENT = 'dispatch/state';
+const REGISTRY_FILE = '派活会话登记.json';
+const DATA_DIR = '/data/dispatch';
+
+type Listener = (payload: Record<string, unknown>) => void | Promise<void>;
+
+interface HarnessEvent {
+  readonly event: string;
+  readonly payload: Record<string, unknown>;
+}
+
+interface CenterTask {
+  readonly id: string;
+  readonly status: string;
+  readonly claim: Record<string, unknown> | null;
+}
+
+interface Harness {
+  readonly events: HarnessEvent[];
+  dispatch(payload: Record<string, unknown>): Promise<void>;
+  emit(event: string, payload: Record<string, unknown>): Promise<void>;
+  runningSessions(): Array<Record<string, unknown>>;
+  close(): void;
+}
+
+async function settle(): Promise<void> {
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+}
+
+function registryOf(store: Map<string, string>): Array<Record<string, unknown>> {
+  const raw = store.get(join(DATA_DIR, REGISTRY_FILE));
+  if (raw === undefined) return [];
+  const data = JSON.parse(raw) as { sessions?: Record<string, unknown>[] };
+  return Array.isArray(data.sessions) ? data.sessions : [];
+}
+
+function seedRegistry(store: Map<string, string>, pid: number): void {
+  store.set(
+    join(DATA_DIR, REGISTRY_FILE),
+    JSON.stringify({
+      version: 1,
+      sessions: [
+        {
+          taskId: 'keep-task',
+          memberId: 'member-a',
+          sessionId: 'keep-session',
+          pid,
+          startedAt: 1_000,
+        },
+      ],
+    }),
+  );
+}
+
+async function makeHarness(
+  store: Map<string, string>,
+  center: ReturnType<typeof createCenterService>,
+  pidAlive: (pid: number) => boolean,
+): Promise<Harness> {
+  const listeners = new Map<string, Listener[]>();
+  const events: HarnessEvent[] = [];
+  const cleanups: Array<() => void> = [];
+  const ctx: Record<string, unknown> = {
+    emit(event: string, payload: Record<string, unknown>): void {
+      events.push({ event, payload });
+      for (const handler of [...(listeners.get(event) ?? [])]) {
+        void handler(payload);
+      }
+    },
+    on(event: string, handler: Listener) {
+      const current = [...(listeners.get(event) ?? []), handler];
+      listeners.set(event, current);
+      return () => {
+        listeners.set(
+          event,
+          current.filter((item) => item !== handler),
+        );
+      };
+    },
+    effect(run: () => (() => void) | void) {
+      const stop = run();
+      if (typeof stop === 'function') cleanups.push(stop);
+      return () => undefined;
+    },
+    fs() {
+      return {
+        async readText(path: string): Promise<string> {
+          return store.get(path) ?? '';
+        },
+        async writeTextAtomic(path: string, text: string): Promise<void> {
+          store.set(path, text);
+        },
+      };
+    },
+    'settings:service': { all: () => ({ values: {} as Record<string, unknown> }) },
+    'task-board:center': center,
+  };
+  const resources = {
+    dataDir: DATA_DIR,
+    pluginDir: '/plugins/dispatch',
+    timer: { setInterval: () => ({ dispose: () => undefined }) },
+    pidIsAlive: pidAlive,
+  };
+  await applyDispatch(ctx, resources);
+  return {
+    events,
+    async dispatch(payload) {
+      for (const handler of [...(listeners.get(COMMAND_EVENT) ?? [])]) {
+        await handler({ op: 'dispatch', ...payload });
+      }
+      await settle();
+    },
+    async emit(event, payload) {
+      for (const handler of [...(listeners.get(event) ?? [])]) {
+        await handler(payload);
+      }
+      await settle();
+    },
+    runningSessions() {
+      const snapshot = events
+        .filter((item) => item.event === DISPATCH_STATE_EVENT)
+        .at(-1)?.payload['state'];
+      const sessions = snapshot !== undefined && typeof snapshot === 'object' && snapshot !== null
+        ? (snapshot as Record<string, unknown>)['runningSessions']
+        : [];
+      return Array.isArray(sessions) ? (sessions as Array<Record<string, unknown>>) : [];
+    },
+    close() {
+      for (const stop of cleanups.splice(0)) stop();
+    },
+  };
+}
+
+function taskOf(center: ReturnType<typeof createCenterService>, id: string): CenterTask | undefined {
+  return (center.view().tasks as unknown as CenterTask[]).find((item) => item.id === id);
+}
+
+function requeuedCount(events: HarnessEvent[], taskId: string): number {
+  return events.filter(
+    (item) =>
+      item.event === 'dispatch/notice' &&
+      item.payload['kind'] === 'task_center' &&
+      String(item.payload['message'] ?? '').includes(taskId),
+  ).length;
+}
+
+describe('派活会话登记存进库', () => {
+  it('登记里 pid 活着时重启不重排，会话接回 runningSessions', async () => {
+    const store = new Map<string, string>();
+    const center = createCenterService({ now: () => 1_000 });
+    seedRegistry(store, 43_211);
+    center.publish(
+      { role: 'scheduler' },
+      {
+        id: 'keep-task',
+        title: '任务 keep',
+        goal: '把 keep 改好',
+        readOnly: false,
+        writeScope: ['*'],
+        steps: ['按任务卡做'],
+        verify: '跑单测',
+      },
+    );
+    center.claim(
+      { role: 'dispatcher' },
+      { taskId: 'keep-task', memberId: 'member-a', sessionId: 'keep-session' },
+    );
+
+    const harness = await makeHarness(store, center, (pid) => pid === 43_211);
+    expect(harness.runningSessions()).toEqual([
+      expect.objectContaining({ sessionId: 'keep-session', memberId: 'member-a' }),
+    ]);
+
+    // 暂停派活，免得任务中心自己的派活程序抢先对账，只验派活这一处。
+    await harness.emit(ACP_PAUSE_EVENT, { paused: true });
+    await harness.emit(BOARD_STATE_EVENT, {
+      pluginId: 'task-board',
+      state: { center: center.view(), tasks: [] },
+    });
+
+    expect(taskOf(center, 'keep-task')?.status).toBe('claimed');
+    expect(taskOf(center, 'keep-task')?.claim?.['sessionId']).toBe('keep-session');
+    expect(requeuedCount(harness.events, 'keep-task')).toBe(0);
+    expect(registryOf(store)).toHaveLength(1);
+    harness.close();
+  });
+
+  it('登记里 pid 死了照旧重排，登记里也不再留着', async () => {
+    const store = new Map<string, string>();
+    const center = createCenterService({ now: () => 1_000 });
+    seedRegistry(store, 43_211);
+    center.publish(
+      { role: 'scheduler' },
+      {
+        id: 'keep-task',
+        title: '任务 keep',
+        goal: '把 keep 改好',
+        readOnly: false,
+        writeScope: ['*'],
+        steps: ['按任务卡做'],
+        verify: '跑单测',
+      },
+    );
+    center.claim(
+      { role: 'dispatcher' },
+      { taskId: 'keep-task', memberId: 'member-a', sessionId: 'keep-session' },
+    );
+
+    const harness = await makeHarness(store, center, () => false);
+    expect(harness.runningSessions()).toEqual([]);
+
+    await harness.emit(ACP_PAUSE_EVENT, { paused: true });
+    await harness.emit(BOARD_STATE_EVENT, {
+      pluginId: 'task-board',
+      state: { center: center.view(), tasks: [] },
+    });
+
+    expect(taskOf(center, 'keep-task')?.status).toBe('open');
+    expect(taskOf(center, 'keep-task')?.claim).toBeNull();
+    expect(
+      center
+        .view()
+        .events.filter((item) => item.taskId === 'keep-task' && item.kind === 'requeued'),
+    ).toHaveLength(1);
+    expect(registryOf(store)).toEqual([]);
+    harness.close();
+  });
+
+  it('起会话时写进登记，会话结束后删掉', async () => {
+    const store = new Map<string, string>();
+    const center = createCenterService({ now: () => 1_000 });
+    const harness = await makeHarness(store, center, () => true);
+
+    await harness.dispatch({
+      taskId: 'write-task',
+      sessionId: 'write-session',
+      memberId: 'member-b',
+      title: '任务 write',
+      text: '把 write 改好',
+      pid: 54_321,
+    });
+
+    const rows = registryOf(store);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toEqual({
+      taskId: 'write-task',
+      memberId: 'member-b',
+      sessionId: 'write-session',
+      pid: 54_321,
+      startedAt: expect.any(Number),
+    });
+
+    await harness.emit(ACP_STATE_EVENT, {
+      sessionId: 'write-session',
+      memberId: 'member-b',
+      status: 'closed',
+    });
+
+    expect(registryOf(store)).toEqual([]);
+    harness.close();
+  });
+});
