@@ -147,8 +147,10 @@ import {
 import { HOST_REPLY_EVENT, handleHostRequest, type HostBridgeDeps } from './src/host-bridge';
 import {
   copyFile as copyFileAsync,
+  lstat as lstatAsync,
   mkdir as mkdirAsync,
   readdir as readdirAsync,
+  realpath as realpathAsync,
   writeFile as writeFileAsync,
 } from 'node:fs/promises';
 import { handleKnowledgeMcpViaPlugin } from './src/knowledge-mcp-forward';
@@ -781,6 +783,22 @@ function acceptHealthReport(raw: unknown): void {
   });
 }
 
+/** 按会话编号问 render-run 的运行状态；读不到或没连上就当没有会话。旧任务资料包导出和插件代办共用这一份。 */
+async function readRenderRunState(sessionId: string): Promise<unknown> {
+  if (baseEvents === null) return null;
+  const reply = await baseEvents.sendCommandWithState(
+    {
+      type: 'plugin:event',
+      pluginId: 'render-run',
+      event: RENDER_RUN_COMMAND_EVENT,
+      payload: { op: 'state', sessionId },
+    },
+    30000,
+  );
+  const runEvent = reply.states[RENDER_RUN_STATE_EVENT];
+  return isRecord(runEvent) ? runEvent['state'] : null;
+}
+
 /** 插件请本体代办的几件事：弹另存为、选文件夹、在资源管理器里选中。 */
 const hostBridgeDeps: HostBridgeDeps = {
   saveDialog: async ({ title, defaultName, extensions }) => {
@@ -819,6 +837,31 @@ const hostBridgeDeps: HostBridgeDeps = {
   secretStatus: (request) => butlerSecretManager.status(request),
   secretClear: (request) => butlerSecretManager.clear(request),
   secretReveal: (request) => butlerSecretManager.reveal(request),
+  // 任务资料包四件代办：各项都复用外壳已有的那一份实现，不在宿主底座里另写。
+  dialog: {
+    showOpenDialog: ({ title, properties }) => {
+      const options = {
+        ...(title === undefined ? {} : { title }),
+        properties: [...properties],
+      };
+      return mainWindow === null || mainWindow.isDestroyed()
+        ? dialog.showOpenDialog(options)
+        : dialog.showOpenDialog(mainWindow, options);
+    },
+  },
+  fs: {
+    realpath: realpathAsync,
+    lstat: lstatAsync,
+    mkdir: (path, options) => mkdirAsync(path, options).then(() => undefined),
+    writeFile: (path, text, encoding) => writeFileAsync(path, text, encoding as BufferEncoding),
+    copyFile: copyFileAsync,
+  },
+  taskSnapshot: taskCenterTask,
+  renderRunState: readRenderRunState,
+  clipboard,
+  openPath: (path) => shell.openPath(path),
+  showItemInFolder: (path) => shell.showItemInFolder(path),
+  taskDeliveryValidator: (id) => taskDeliveryFileValidator(id),
   // 插件只给服务编号，地址、类型、密钥编号都由外壳从设置里现查。
   modelService: async (serviceId) => {
     const handshake = requireHandshake();
@@ -1829,18 +1872,9 @@ ipcMain.handle(HOST_TASK_HANDOFF_CHANNEL, async (event, payload: unknown) => {
   const title = typeof task['title'] === 'string' ? task['title'] : taskId;
   const sessionId = typeof task['lastSessionId'] === 'string' ? task['lastSessionId'] : '';
   let session: string | null = null;
-  if (sessionId !== '' && baseEvents !== null) {
-    const reply = await baseEvents.sendCommandWithState(
-      {
-        type: 'plugin:event',
-        pluginId: 'render-run',
-        event: RENDER_RUN_COMMAND_EVENT,
-        payload: { op: 'state', sessionId },
-      },
-      30000,
-    );
-    const runEvent = reply.states[RENDER_RUN_STATE_EVENT];
-    session = sessionMarkdown(isRecord(runEvent) ? runEvent['state'] : null, title, Date.now());
+  if (sessionId !== '') {
+    const run = await readRenderRunState(sessionId);
+    session = sessionMarkdown(run, title, Date.now());
   }
   const result = await writeHandoff(
     parent,
