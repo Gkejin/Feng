@@ -5,7 +5,7 @@ import type { FieldTemplateProps, ObjectFieldTemplateProps, RJSFSchema } from '@
 import validator from '@rjsf/validator-ajv8';
 import { definitionOf, validateSettingValue, type SettingProblem } from '@feng/contracts';
 import { messageOf } from '@host';
-import { UserPluginList } from './settings/UserPlugins';
+import { PluginSwitches } from './settings/PluginSwitches';
 import '../styles/settings-form.css';
 
 /** 设置页所有 RJSF 表单共用的 id 前缀，避免和聊天区同 id 串台。 */
@@ -91,7 +91,7 @@ interface SettingsUiContextValue {
   readonly onPlaceShortcut: (() => void) | undefined;
   readonly wakeStatus: string;
   readonly plugins: readonly { readonly pluginId: string; readonly title: string }[];
-  readonly onTogglePlugin: ((pluginId: string, disabled: boolean) => void) | undefined;
+  readonly onTogglePlugin: ((pluginIds: readonly string[], disabled: boolean) => void) | undefined;
   readonly startMenuPresent: boolean;
   readonly onToggleShortcut: (() => void) | undefined;
 }
@@ -379,7 +379,7 @@ function SettingsControl({
   readonly kind: ControlKind;
   readonly settingKey: string;
   readonly uiPlugins: readonly { readonly pluginId: string; readonly title: string }[];
-  readonly onPluginToggle: ((pluginId: string, disabled: boolean) => void) | undefined;
+  readonly onPluginToggle: ((pluginIds: readonly string[], disabled: boolean) => void) | undefined;
   readonly id: string;
   readonly labelId: string;
   readonly descriptionId: string | undefined;
@@ -494,62 +494,13 @@ function SettingsControl({
     );
   }
   if (kind === 'textarea' && settingKey === 'plugins.disabled') {
-    const disabled = Array.isArray(value) ? (value as readonly string[]) : [];
-    const fixedNote = '这个关了应用就用不了';
-    const rows = [
-      { pluginId: 'core', title: '内核', note: fixedNote, fixed: true },
-      { pluginId: 'butler', title: '管家', note: fixedNote, fixed: true },
-      { pluginId: 'health', title: '体检', note: fixedNote, fixed: true },
-      { pluginId: 'settings', title: '设置', note: fixedNote, fixed: true },
-      { pluginId: 'ui-frame', title: '界面框架', note: fixedNote, fixed: true },
-      ...uiPlugins.map((entry) => ({
-        pluginId: entry.pluginId,
-        title: entry.title,
-        note: '装进来的界面插件',
-        fixed: false,
-      })),
-    ];
     return (
-      <div className="settings-plugin-groups">
-        <div className="settings-plugin-list" role="list">
-          {rows.map((row) => {
-            const off = disabled.includes(row.pluginId);
-            return (
-              <div className="settings-plugin-row" key={row.pluginId} role="listitem">
-                <div className="settings-field-text">
-                  <label className="settings-field-label" htmlFor={'plugin-' + row.pluginId}>
-                    {row.title}
-                  </label>
-                  <p className="settings-field-description">{row.note}</p>
-                </div>
-                <div className="settings-field-control">
-                  <button
-                    id={'plugin-' + row.pluginId}
-                    type="button"
-                    role="switch"
-                    aria-checked={!off}
-                    aria-disabled={row.fixed ? true : undefined}
-                    aria-label={row.title}
-                    className={'settings-switch' + (!off ? ' is-on' : '')}
-                    disabled={row.fixed || disabled === undefined}
-                    onClick={() => {
-                      const next = off
-                        ? disabled.filter((id) => id !== row.pluginId)
-                        : [...disabled, row.pluginId];
-                      // 跟上表单自己的值，开关当场翻面；落盘仍走原来的插件通路。
-                      onChange(next, []);
-                      onPluginToggle?.(row.pluginId, !off);
-                    }}
-                  >
-                    <span className="settings-switch-thumb" />
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-        <UserPluginList />
-      </div>
+      <PluginSwitches
+        value={value}
+        uiPlugins={uiPlugins}
+        onChange={(next) => onChange(next, [])}
+        onApply={onPluginToggle}
+      />
     );
   }
   if (kind === 'textarea') {
@@ -857,7 +808,7 @@ export interface SettingsFormProps {
   readonly onPlaceShortcut?: () => void;
   readonly wakeStatus?: string;
   readonly plugins?: readonly { readonly pluginId: string; readonly title: string }[];
-  readonly onTogglePlugin?: (pluginId: string, disabled: boolean) => void;
+  readonly onTogglePlugin?: (pluginIds: readonly string[], disabled: boolean) => void;
   readonly startMenuPresent?: boolean;
   readonly onToggleShortcut?: () => void;
 }

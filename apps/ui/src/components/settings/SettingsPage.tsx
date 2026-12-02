@@ -473,7 +473,8 @@ export function SettingsPage({
   }, []);
 
   const togglePlugin = useCallback(
-    (pluginId: string, off: boolean): void => {
+    (pluginIds: readonly string[], off: boolean): void => {
+      // 连带的几个一次写进停用清单，不一个个写，免得中途别的改动插进来
       void window.fengApp
         .getSettings()
         .then((view) => {
@@ -481,9 +482,8 @@ export function SettingsPage({
           const ids = Array.isArray(current)
             ? current.filter((id): id is string => typeof id === 'string')
             : [];
-          const next = off
-            ? [...ids.filter((id) => id !== pluginId), pluginId]
-            : ids.filter((id) => id !== pluginId);
+          const rest = ids.filter((id) => !pluginIds.includes(id));
+          const next = off ? [...rest, ...pluginIds] : rest;
           return window.fengApp.patchSettings({ 'plugins.disabled': next });
         })
         .catch((error: unknown) => {

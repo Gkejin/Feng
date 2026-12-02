@@ -863,6 +863,29 @@
   flex: 0 0 auto;
 }
 
+/* 关、开一个插件连带别的插件时，在这一行下面就地说清；能撤回的动作，用中性底，不用危险色。 */
+.settings-plugin-confirm {
+  margin-bottom: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  background: var(--c-info-soft);
+}
+
+.settings-plugin-confirm p {
+  margin: 0;
+  color: var(--c-fg);
+  font-size: var(--text-caption);
+  line-height: var(--leading-label);
+}
+
+.settings-plugin-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
 /* 固定插件的开关点不动：轨道、圆钮和指针态都用已有禁用令牌，跟能改的开关一眼分开。 */
 .settings-plugin-row .settings-switch:disabled {
   border-color: var(--c-fg-disabled);
