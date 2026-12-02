@@ -44,6 +44,15 @@ function fakeWindow(minimized = false) {
   };
 }
 
+type FakeWindow = ReturnType<typeof fakeWindow>;
+
+function fakeHost(
+  getWindow: () => FakeWindow | null,
+  ensureWindow: () => Promise<FakeWindow | null> = async () => null,
+) {
+  return { getWindow, ensureWindow };
+}
+
 describe('全局快捷键随手问', () => {
   beforeEach(() => {
     appListeners.clear();
@@ -59,7 +68,7 @@ describe('全局快捷键随手问', () => {
   it('按设置值注册，按下后窗口显示聚焦并发事件', () => {
     register.mockReturnValue(true);
     const window = fakeWindow(true);
-    expect(installGlobalShortcut(() => window, HOTKEY)).toBe(true);
+    expect(installGlobalShortcut(fakeHost(() => window), HOTKEY)).toBe(true);
     expect(lastShortcutStatus()).toEqual({ accelerator: HOTKEY, ok: true });
     expect(window.webContents.send).toHaveBeenCalledTimes(1);
     expect(window.webContents.send).toHaveBeenCalledWith(SHORTCUT_STATUS_CHANNEL, {
@@ -74,10 +83,43 @@ describe('全局快捷键随手问', () => {
     expect(window.webContents.send).toHaveBeenCalledWith(FOCUS_COMPOSER_CHANNEL);
   });
 
+  it('没有窗口时按下会现建窗口，加载完再发聚焦事件', async () => {
+    register.mockReturnValue(true);
+    const created = fakeWindow();
+    let loaded = false;
+    const ensureWindow = vi.fn(async () => {
+      // 模拟 createWindow 等页面加载：让出一个微任务后窗口才算加载完。
+      await Promise.resolve();
+      loaded = true;
+      return created;
+    });
+    installGlobalShortcut(fakeHost(() => null, ensureWindow), HOTKEY);
+    register.mock.calls[0]?.[1]();
+    expect(ensureWindow).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => {
+      expect(created.webContents.send).toHaveBeenCalledWith(FOCUS_COMPOSER_CHANNEL);
+    });
+    expect(loaded).toBe(true);
+    expect(created.show).toHaveBeenCalled();
+    expect(created.focus).toHaveBeenCalled();
+  });
+
+  it('有窗口时按下直接聚焦，不重复建窗', () => {
+    register.mockReturnValue(true);
+    const window = fakeWindow();
+    const ensureWindow = vi.fn(async () => window);
+    installGlobalShortcut(fakeHost(() => window, ensureWindow), HOTKEY);
+    register.mock.calls[0]?.[1]();
+    expect(ensureWindow).not.toHaveBeenCalled();
+    expect(window.show).toHaveBeenCalled();
+    expect(window.focus).toHaveBeenCalled();
+    expect(window.webContents.send).toHaveBeenCalledWith(FOCUS_COMPOSER_CHANNEL);
+  });
+
   it('改键先注销旧键再注册新键，并推新键成功', () => {
     register.mockReturnValue(true);
     const window = fakeWindow();
-    installGlobalShortcut(() => window, HOTKEY);
+    installGlobalShortcut(fakeHost(() => window), HOTKEY);
     unregister.mockClear();
     register.mockClear();
     expect(updateQuickAskShortcut(OTHER)).toBe(true);
@@ -93,7 +135,7 @@ describe('全局快捷键随手问', () => {
   it('新键被占就退回旧键并推 ok:false', () => {
     register.mockImplementation((accelerator) => accelerator !== OTHER);
     const window = fakeWindow();
-    installGlobalShortcut(() => window, HOTKEY);
+    installGlobalShortcut(fakeHost(() => window), HOTKEY);
     unregister.mockClear();
     register.mockClear();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -109,15 +151,15 @@ describe('全局快捷键随手问', () => {
     warn.mockRestore();
   });
 
-  it('窗口不存在时按下不报错', () => {
+  it('窗口不存在又建不出来时按下不报错', () => {
     register.mockReturnValue(true);
-    installGlobalShortcut(() => null, HOTKEY);
+    installGlobalShortcut(fakeHost(() => null), HOTKEY);
     expect(() => register.mock.calls[0]?.[1]()).not.toThrow();
   });
 
   it('退出时注销全部快捷键', () => {
     register.mockReturnValue(true);
-    installGlobalShortcut(() => null, HOTKEY);
+    installGlobalShortcut(fakeHost(() => null), HOTKEY);
     appListeners.get('will-quit')?.();
     expect(unregisterAll).toHaveBeenCalled();
   });
@@ -126,7 +168,7 @@ describe('全局快捷键随手问', () => {
     register.mockReturnValue(false);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const window = fakeWindow();
-    expect(() => installGlobalShortcut(() => window, HOTKEY)).not.toThrow();
+    expect(() => installGlobalShortcut(fakeHost(() => window), HOTKEY)).not.toThrow();
     expect(window.webContents.send).toHaveBeenCalledTimes(1);
     expect(window.webContents.send).toHaveBeenCalledWith(SHORTCUT_STATUS_CHANNEL, {
       accelerator: HOTKEY,
@@ -141,7 +183,7 @@ describe('全局快捷键随手问', () => {
       throw new Error('boom');
     });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    expect(installGlobalShortcut(() => null, HOTKEY)).toBe(false);
+    expect(installGlobalShortcut(fakeHost(() => null), HOTKEY)).toBe(false);
     // 窗口都没建，推送发不出去，但结果要留给界面来取。
     expect(lastShortcutStatus()).toEqual({ accelerator: HOTKEY, ok: false });
     warn.mockRestore();

@@ -3221,6 +3221,22 @@ async function createWindow(options: { show?: boolean } = {}): Promise<void> {
 
 async function start(): Promise<void> {
   await app.whenReady();
+  // 应用就绪就注册随手问快捷键，不等窗口：开机只起后台时没有窗口也要能用。
+  // 键从设置读，设置还没到就用默认值，到了再由 applyShellSettings 重注册。
+  const savedHotkey = settingsValues[QUICK_ASK_SETTING_KEY];
+  installGlobalShortcut(
+    {
+      getWindow: () => mainWindow,
+      // 没有窗口时复用托盘那条建窗路径；createWindow 等页面加载完才返回，回来即可聚焦输入框。
+      ensureWindow: async () => {
+        await createWindow({ show: true });
+        return mainWindow;
+      },
+    },
+    typeof savedHotkey === 'string' && savedHotkey !== ''
+      ? savedHotkey
+      : DEFAULT_QUICK_ASK_ACCELERATOR,
+  );
   powerMonitor.on('resume', () => {
     if (baseEvents === null) {
       return;
@@ -3361,15 +3377,6 @@ async function start(): Promise<void> {
     // 窗口不干等握手：建好就出启动页（协议层这时给的就是启动页），握手在后台继续等。
     await createWindow();
   }
-  // 注册结果（成功/失败）由 global-shortcut 经 host:shortcut-status 推给界面。
-  // 键从设置读；设置还没到就用默认值，到了再按上面的变更监听重注册。
-  const savedHotkey = settingsValues[QUICK_ASK_SETTING_KEY];
-  installGlobalShortcut(
-    () => mainWindow,
-    typeof savedHotkey === 'string' && savedHotkey !== ''
-      ? savedHotkey
-      : DEFAULT_QUICK_ASK_ACCELERATOR,
-  );
   if (currentHandshake === null) {
     // 冷启动常要 8 秒，窗口先出来是常态，不是失败；先把现状推给启动页。
     pushHostState();
