@@ -1,9 +1,7 @@
 import { useState } from 'react';
 import {
   clock,
-  controlledFileCommand,
   Dialog,
-  exportTaskHandoff,
   memberDisplayName,
   messageOf,
   useHost,
@@ -17,6 +15,7 @@ import {
   type CenterEventItem,
   type CenterTaskItem,
 } from './session';
+import { deliveryFile, exportHandoff, type DeliveryFileAction } from './handoff';
 
 /** 做完的（作废的、通过且改动并回去了的）收进一行，展开才看；还在走的、改动没并回去的全摊开。 */
 function isFinished(task: CenterTaskItem): boolean {
@@ -83,9 +82,6 @@ function childrenMap(tasks: readonly CenterTaskItem[]): Map<string, CenterTaskIt
 }
 
 /** 一件活交了就把程序核过的交付摊开：改动、新产物、位置和提交时的差异。 */
-const TASK_DELIVERY_FILE_SOURCE = '任务交付';
-
-type DeliveryFileAction = 'open' | 'reveal';
 
 function Delivery({
   task,
@@ -94,6 +90,7 @@ function Delivery({
   readonly task: CenterTaskItem;
   readonly memberName: (id: string) => string;
 }) {
+  const host = useHost();
   const [copied, setCopied] = useState('');
   const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
   const [comparing, setComparing] = useState(false);
@@ -117,11 +114,7 @@ function Delivery({
   async function act(file: string, action: DeliveryFileAction): Promise<void> {
     setErrors((current) => ({ ...current, [file]: '' }));
     try {
-      const result = await controlledFileCommand(
-        TASK_DELIVERY_FILE_SOURCE,
-        `${task.id}:${file}`,
-        action,
-      );
+      const result = await deliveryFile(host, task.id, file, action);
       setErrors((current) => ({
         ...current,
         [file]: result.ok ? '' : (result.reason ?? '原因不明'),
@@ -262,13 +255,14 @@ function Delivery({
 
 /** 单件任务资料包：任务卡、对话、交付清单、相关记忆和产物副本放进你选的文件夹，导完打开它。 */
 function HandoffExport({ taskId }: { readonly taskId: string }) {
+  const host = useHost();
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
   async function run(): Promise<void> {
     setBusy(true);
     setNote('');
     try {
-      const result = await exportTaskHandoff(taskId);
+      const result = await exportHandoff(host, taskId);
       if (result.ok) {
         const missing =
           result.missing.length > 0

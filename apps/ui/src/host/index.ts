@@ -158,23 +158,6 @@ export function controlledFileCommand(
   return api.fengApp.controlledFileCommand({ source, id, action });
 }
 
-export type TaskHandoffResult =
-  | {
-      readonly ok: true;
-      readonly folder: string;
-      readonly copied: number;
-      readonly missing: readonly string[];
-    }
-  | { readonly ok: false; readonly canceled?: true; readonly reason: string };
-
-/** 单件任务资料包：插件只给任务编号，壳弹出选文件夹、导完打开那个文件夹。 */
-export function exportTaskHandoff(taskId: string): Promise<TaskHandoffResult> {
-  const api = window as unknown as {
-    fengApp: { taskHandoffExport(payload: { taskId: string }): Promise<TaskHandoffResult> };
-  };
-  return api.fengApp.taskHandoffExport({ taskId });
-}
-
 export type SessionExportResult =
   | { readonly ok: true; readonly path: string }
   | { readonly ok: false; readonly canceled?: true; readonly reason: string };
