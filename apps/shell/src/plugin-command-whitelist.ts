@@ -89,8 +89,9 @@ export function isGeminiBridgeCommandOp(value: unknown): value is GeminiBridgeCo
 }
 
 /**
- * 模型服务命令白名单：setKey 因带密钥明文只在外壳办，其余六条经基座转给插件。
- * 七条都登记在这里，让主进程先按旧口径挡掉不认识的 op，再决定本地办还是转交。
+ * 模型服务命令白名单：setKey 因带密钥明文只在外壳办，其余七条经基座转给插件。
+ * 八条都登记在这里，让主进程先按旧口径挡掉不认识的 op，再决定本地办还是转交。
+ * fengLaunch 是重连后外壳叫插件重算风模型启动配置的命令。
  */
 export const MODEL_SERVICES_COMMAND_OPS = [
   'list',
@@ -100,6 +101,7 @@ export const MODEL_SERVICES_COMMAND_OPS = [
   'clearKey',
   'test',
   'choose',
+  'fengLaunch',
 ] as const;
 
 export type ModelServicesCommandOp = (typeof MODEL_SERVICES_COMMAND_OPS)[number];

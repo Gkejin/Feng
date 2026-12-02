@@ -22,6 +22,7 @@ import {
   MODEL_SERVICES_COMMAND_EVENT,
   handleModelServicesCommand as handlePluginCommand,
 } from './commands.mjs';
+import { buildFengLaunchPayload } from './feng-launch.mjs';
 
 const SECRET_CAPABILITY = 'modelServicesSecret';
 
@@ -324,6 +325,10 @@ export default function apply(ctx, resources) {
           ? { op: 'test', id: input }
           : { op: 'test', ...(isRecord(input) ? input : {}) };
       return handleModelServicesCommand(payload, deps);
+    },
+    fengLaunch: async () => {
+      const { values } = await deps.getSettings();
+      return buildFengLaunchPayload(values);
     },
     choose: (input, choice) => {
       const payload =

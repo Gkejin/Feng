@@ -44,6 +44,9 @@ import {
   TASK_BOARD_COMMAND_EVENT,
   MODEL_SERVICES_COMMAND_EVENT,
   MODEL_SERVICES_SETTING_KEY,
+  FENG_MODEL_LAUNCH_PATH,
+  FENG_MODEL_LAUNCH_ROLES,
+  fengModelLaunchOf,
   parseModelServices,
   TASK_BOARD_LOG_EVENT,
   TASK_BOARD_STATE_EVENT,
@@ -133,7 +136,7 @@ import { createPortableUpdateService } from './src/portable-update';
 import { PORTABLE_LAYOUT, portableRootOf } from './src/portable-layout';
 import { createKnowledgeFileValidator } from './src/knowledge-file-validator';
 import { createButlerSecretManager, createButlerSecretStore } from './src/butler-secrets';
-import { handleModelSecretCommand, syncFengModelLaunch } from './src/model-secret';
+import { handleModelSecretCommand } from './src/model-secret';
 import {
   ensureMemoryHome,
   hasCoreMemoryFile,
@@ -295,6 +298,8 @@ const HOST_KNOWLEDGE_COMMAND_CHANNEL = 'host:knowledge-command';
 const HOST_KNOWLEDGE_RECOMMEND_CHANNEL = 'host:knowledge-recommend-command';
 const HOST_KNOWLEDGE_PASSAGES_CHANNEL = 'host:knowledge-passages-command';
 const HOST_MODEL_SERVICES_COMMAND_CHANNEL = 'host:model-services-command';
+const MODEL_SERVICES_STATE_EVENT = 'model-services/state';
+const FENG_LAUNCH_OP = 'fengLaunch';
 const HOST_LOGIN_ITEM_COMMAND_CHANNEL = 'host:login-item-command';
 const HOST_PICK_FOLDER_CHANNEL = 'host:pick-folder';
 const CONTROLLED_FILE_COMMAND_CHANNEL = 'host:controlled-file-command';
@@ -922,6 +927,12 @@ const hostBridgeDeps: HostBridgeDeps = {
 };
 
 function onShellEvent(event: PluginEvent): void {
+  if (event.type === MODEL_SERVICES_STATE_EVENT) {
+    const state = event as unknown as Record<string, unknown>;
+    if (state['op'] === FENG_LAUNCH_OP && isRecord(state['result'])) {
+      applyFengLaunchRoles(state['result']['roles'], currentHandshake);
+    }
+  }
   if (event.type === 'host/request') {
     void handleHostRequest(event, hostBridgeDeps).catch((error: unknown) => {
       console.error('替插件代办没回上话', error);
@@ -1079,8 +1090,7 @@ function onHandshake(handshake: Handshake): void {
     console.warn(`基座握上手，进程起来 ${process.uptime().toFixed(1)} 秒`);
   }
   currentHandshake = handshake;
-  // 基座每次（重新）起来内存都是空的：把用户给风成员选的模型再推一份过去。
-  pushFengModelLaunch(handshake);
+  // 基座每次（重新）起来内存都是空的，重连成功后再叫插件把用户选的模型推一份过去。
   if (!updateStarted) {
     // 带着 --更新完成 起来的新版：连上基座就写「启动成功」，启动器收工；再收拾上次更新留下的、开始定时查新版。
     updateStarted = true;
@@ -1119,6 +1129,8 @@ function onHandshake(handshake: Handshake): void {
         ensureStartupHealthCheck();
         pushDispatchQuota();
         replayJournalSoon();
+        // 基座重连后内存是空的：叫插件重算风成员、管家的启动模型，明文仍由外壳补。
+        pushFengModelLaunch();
       }
     },
     (plugins) => {
@@ -2289,17 +2301,63 @@ ipcMain.handle(HOST_LOGIN_ITEM_COMMAND_CHANNEL, (event, payload: unknown) => {
 /** 改了清单、密钥或选用以后，风成员下次启动要用的模型跟着变。 */
 const FENG_MODEL_RESYNC_OPS = new Set(['save', 'remove', 'setKey', 'clearKey', 'choose']);
 
-/** 把风成员选的模型推给基座内存；失败只记一行，风照旧走默认，下次握手或改设置再推。 */
-function pushFengModelLaunch(handshake: Handshake): void {
-  void syncFengModelLaunch({
-    getSettings: () => getSettings(handshake.port, handshake.token),
-    secretReveal: (request) => butlerSecretManager.reveal(request),
-    fetch,
-    port: handshake.port,
-    token: handshake.token,
-  }).then((outcome) => {
-    if (outcome === 'failed') console.warn('风成员用的模型没推到基座，这次先走默认');
+/**
+ * 插件算出的启动配置不带明文：外壳按服务编号查设置、解密钥、推给基座。
+ * 插件给的编号或模型认不出来就清掉那一位；失败只记一行，风照旧走默认。
+ */
+function applyFengLaunchRoles(rolesValue: unknown, handshake: Handshake | null): void {
+  const roles = Array.isArray(rolesValue) ? (rolesValue as readonly unknown[]) : null;
+  if (handshake === null || roles === null) return;
+  void Promise.all(
+    FENG_MODEL_LAUNCH_ROLES.map(async (role) => {
+      try {
+        const entry = roles.find(
+          (value): value is Record<string, unknown> => isRecord(value) && value['role'] === role,
+        );
+        let launch: ReturnType<typeof fengModelLaunchOf> | null = null;
+        if (
+          isRecord(entry) &&
+          typeof entry['serviceId'] === 'string' &&
+          typeof entry['model'] === 'string'
+        ) {
+          const { values } = await getSettings(handshake.port, handshake.token);
+          const service = parseModelServices(values[MODEL_SERVICES_SETTING_KEY]).services.find(
+            (item) => item.id === entry['serviceId'],
+          );
+          if (service !== undefined && service.enabled && service.models.includes(entry['model'])) {
+            const revealed = await butlerSecretManager.reveal({ secretRef: service.secretRef });
+            if (revealed.ok) {
+              launch = fengModelLaunchOf(service, entry['model'], revealed.plaintext);
+            }
+          }
+        }
+        const response = await fetch(
+          `http://127.0.0.1:${handshake.port}${FENG_MODEL_LAUNCH_PATH}?role=${role}`,
+          {
+            method: launch === null ? 'DELETE' : 'PUT',
+            headers: {
+              'content-type': 'application/json',
+              [TOKEN_HEADER]: handshake.token,
+            },
+            ...(launch === null ? {} : { body: JSON.stringify(launch) }),
+            signal: AbortSignal.timeout(3000),
+          },
+        );
+        return response.ok;
+      } catch {
+        return false;
+      }
+    }),
+  ).then((results) => {
+    if (results.some((ok) => !ok)) console.warn('风成员用的模型没推到基座，这次先走默认');
   });
+}
+
+/** 基座重连或模型设置变了：叫插件按当前设置重算，明文那步仍留在外壳。 */
+function pushFengModelLaunch(): void {
+  void sendM7PluginCommand('model-services', MODEL_SERVICES_COMMAND_EVENT, {
+    op: FENG_LAUNCH_OP,
+  }).catch(() => console.warn('风成员用的模型没推到基座，这次先走默认'));
 }
 
 /**
@@ -2325,7 +2383,7 @@ ipcMain.handle(HOST_MODEL_SERVICES_COMMAND_CHANNEL, async (event, payload: unkno
           secretSet: (request) => butlerSecretManager.set(request),
         })
       : await sendM7PluginCommand('model-services', MODEL_SERVICES_COMMAND_EVENT, payload);
-  if (FENG_MODEL_RESYNC_OPS.has(op)) pushFengModelLaunch(handshake);
+  if (FENG_MODEL_RESYNC_OPS.has(op)) pushFengModelLaunch();
   return result;
 });
 
