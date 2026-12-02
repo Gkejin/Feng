@@ -31,7 +31,11 @@ interface ConnectArg {
 
 interface GeneratedAgentModule {
   readonly connect: (arg: ConnectArg) => Record<string, string>;
-  readonly agent: { readonly ua?: string[]; readonly icon?: string };
+  readonly agent: {
+    readonly ua?: string[];
+    readonly icon?: string;
+    readonly library?: { readonly mcp?: string; readonly mcpFormat?: string };
+  };
 }
 
 /**
@@ -121,5 +125,18 @@ describe('Magpie 智能体插件', () => {
     const { agent } = loadAgentModule(code);
     expect(agent.ua).toEqual(['feng', 'magpie-feng']);
     expect(agent.icon?.startsWith('data:image/png;base64,')).toBe(true);
+  });
+
+  it('library 声明 MCP 文件在风的家，mcpFormat 为 claude', () => {
+    const code = magpieAgentPluginFiles('D:\\数据\\设置\\风')['feng.agent.js'] ?? '';
+    const { agent } = loadAgentModule(code);
+    expect(agent.library).toEqual({
+      mcp: 'D:/数据/设置/风/Magpie的MCP.json',
+      mcpFormat: 'claude',
+    });
+    // 家搬了路径跟着变，且只声明 mcp / mcpFormat 两项。
+    expect(magpieAgentPluginFiles('/new/home')['feng.agent.js']).toContain(
+      'mcp: "/new/home/Magpie的MCP.json"',
+    );
   });
 });
