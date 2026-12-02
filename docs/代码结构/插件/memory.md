@@ -29,6 +29,112 @@
 | --- | --- | --- |
 | `default()` | 函数 | M11 记忆面板只给后端状态留接口，界面阶段再做面板。 |
 
+### `client/ui/folder-groups.ts`
+
+记忆页左栏把规则、项目资料按所在文件夹分组：插件给的名字是从记忆文件夹算起的相对位置（/ 分隔）。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `FolderGroup` | 接口 | 记忆页左栏把规则、项目资料按所在文件夹分组：插件给的名字是从记忆文件夹算起的相对位置（/ 分隔）。 |
+| `baseName(name)` | 函数 | 最后一段：「记忆/AI应用专属规则/Claude-Code.md」→「Claude-Code.md」。 |
+| `groupByFolder(items)` | 函数 | 按所在文件夹分组；组的先后按第一次出现的先后，组里保持原来的顺序。 |
+| `ProjectGroup` | 接口 |  |
+| `groupByProject(items, projectsFolder)` | 函数 | 项目资料按项目分组：「项目/风/方案/总体.md」归「风」，显示「方案/总体.md」。 |
+
+### `client/ui/index.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `default` | 默认导出 |  |
+
+### `client/ui/memory-hash.ts`
+
+记忆页的深链：#/memory/<种类>/<编码过的值>，可带 /L<行号>；值编码过，里面不会有裸斜杠。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `MemoryPageTarget` | 接口 | 记忆页的深链：#/memory/<种类>/<编码过的值>，可带 /L<行号>；值编码过，里面不会有裸斜杠。 |
+| `memoryHash(kind, value, line)` | 函数 |  |
+| `parseMemoryHash(hash)` | 函数 |  |
+| `lineRange(text, line)` | 函数 | 第几行在整段文字里从哪到哪；行号超出就落到最后一行。 |
+
+### `client/ui/MemoryHomeChoice.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `MemoryHomeChoiceDialog({…})` | 函数 | 第一次打开不再拦着先选记忆：「我的」是空的、规则路径也没设过时，后台直接新建一份空白的，再在中栏顶上出一张可关的小卡，说清记在哪、以前用过别的记忆文件夹也能换。关掉记在本机，不再出现。依据：项目/风/调研/界面参考/首次打开.md「定下的做法」第 4 条。 |
+| `MemoryHomeCard()` | 函数 | 插槽里的这份：连上基座才去问记忆接在哪，连接状态由宿主给。 |
+
+### `client/ui/MemoryOverlay.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `openMemory(target)` | 函数 | 打开记忆页；已经开着就只换开到哪一处，不重记打开前的位置。 |
+| `openMemoryFromHash(hash)` | 函数 | 深链进来的：#/memory/… 交给记忆页，别的地址不动；地址照原样留着，不改写成去掉行号的样子。 |
+| `closeMemory()` | 函数 | 关页：地址退回打开前的样子，焦点还给打开它的那个按钮。 |
+| `MemoryOverlay()` | 函数 | 记忆页本体：桥照宿主给的接口搭，页里的命令、事件和设置读写都走它。 |
+
+### `client/ui/MemoryPage.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `lineRange、memoryHash、parseMemoryHash` | 转出 | 从 ./memory-hash |
+| `MemoryPageTarget` | 转出 | 从 ./memory-hash |
+| `MemoryPage({…})` | 函数 | 独立记忆管理页：三栏同屏，便签、规则、项目资料都在这里读、改、搜。纸面头三个动作：「同步」展开同步到哪些 AI 客户端和远程仓库，「检查」展开规则体检、对话复查和 Magpie 建议，「提交」把手上的改动写回去；没有改动时「提交」按不下去。 |
+
+### `client/ui/MemorySyncBlock.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `MemorySyncBlock()` | 函数 | 设置页「成员」末尾那块：同步到哪些 AI 客户端、上次同步的结果。数据照旧问记忆插件自己的后端；ready 可能在本块挂载前就发过，所以用 clients 命令补一次当前快照。 |
+
+### `client/ui/MemorySyncClients.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `MemorySyncClientsProps` | 接口 |  |
+| `MemorySyncClients({…})` | 函数 | 成员状态页只展示记忆插件回包的同一份客户端检测与同步结果。 |
+
+### `client/ui/MemoryTools.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `MemoryCheckTools({…})` | 函数 | 「检查」展开的结果：规则体检（每处能定位到原文那一行）、对话复查（几个对话反复说的结论，点了才记）、 Magpie 的待确认建议（只读，点了才记）。三样都不自动改记忆。 |
+| `MemorySyncTools({…})` | 函数 | 「同步」展开的：同步到哪些 AI 客户端、上次同步每一步的结果、远程仓库。 |
+
+### `client/ui/model.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `MemoryHealthReport` | 类型 |  |
+| `MemorySyncResult` | 类型 |  |
+| `MemorySessionReview` | 类型 |  |
+| `MemoryMagpieCandidate` | 类型 |  |
+| `MemoryClientStatus` | 类型 |  |
+| `MemoryRemoteSyncResult` | 类型 |  |
+
+### `client/ui/RemoteSync.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `RemoteSyncPanelProps` | 接口 |  |
+| `RemoteSyncPanel({…})` | 函数 | 远程 Git 同步：地址与自动推开关存设置；失败时按六步列出哪一步卡住、怎么修。 |
+
+### `client/ui/session.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `MemoryUiState` | 接口 | 记忆页「检查」「同步」两块要的状态：规则体检、对话复查、Magpie 建议、同步到哪些客户端、同步结果和远程仓库。便签和文档的读写在记忆页自己，不经这里。 |
+| `MemoryBridge` | 接口 |  |
+| `useMemory(bridge)` | 函数 |  |
+| `refreshHealth()` | 函数 |  |
+| `refreshSessions()` | 函数 |  |
+| `refreshClients()` | 函数 |  |
+| `refreshMagpie()` | 函数 |  |
+| `setRemoteDraft(url, auto)` | 函数 |  |
+| `saveRemoteSettings()` | 函数 | 只存设置，不上传；上传按钮会把当前输入一并存好再推。 |
+| `pushRemoteNow()` | 函数 | 手动上传：先存当前地址与开关，再跑一次远程同步。 |
+
 ### `ignored-conclusions.mjs`
 
 | 导出 | 种类 | 说明 |

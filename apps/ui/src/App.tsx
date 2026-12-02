@@ -14,8 +14,6 @@ import { Regions, StatusBar, TitleBar, type SideShortcut } from './components/Sh
 import { SettingsPage } from './components/settings/SettingsPage';
 import { modifiedSettingKeys } from './components/settings/settings-changes';
 import { Dialog } from './host';
-import { MemoryPage, parseMemoryHash, type MemoryPageTarget } from './components/memory/MemoryPage';
-import { MemoryHomeChoiceDialog } from './components/memory/MemoryHomeChoice';
 import { DialogCloseX } from './components/DialogCloseX';
 import { useNewUserPluginNotice } from './components/settings/UserPlugins';
 import { useUserTheme } from './components/settings/UserThemes';
@@ -109,12 +107,6 @@ export function App() {
   useUserTheme(settings?.values[THEME_CUSTOM_SETTING_KEY]);
   const previousStartMode = useRef<HostStatus['startMode'] | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [memoryOpen, setMemoryOpen] = useState(false);
-  const [memoryTarget, setMemoryTarget] = useState<MemoryPageTarget | null>(null);
-  const memoryReturn = useRef<{ hash: string; focus: HTMLElement | null }>({
-    hash: '',
-    focus: null,
-  });
   const [scheduleOpen, setScheduleOpen] = useState(false);
   // 插件整页工作区（画布这类）开着哪一页：存贡献的 key，空串是都没开。
   const [pageKey, setPageKey] = useState('');
@@ -322,39 +314,20 @@ export function App() {
     };
   }, [receive, applyAppearance]);
 
-  const openMemory = useCallback(
-    (target: MemoryPageTarget | null = null): void => {
-      if (!memoryOpen) {
-        memoryReturn.current = {
-          hash: window.location.hash,
-          focus: document.activeElement instanceof HTMLElement ? document.activeElement : null,
-        };
-      }
-      setMemoryTarget(target);
-      setMemoryOpen(true);
-      const suffix =
-        target === null
-          ? '#/memory'
-          : `#/memory/${target.kind}/${encodeURIComponent(target.value)}`;
-      window.history.replaceState(
-        null,
-        '',
-        `${window.location.pathname}${window.location.search}${suffix}`,
-      );
-    },
-    [memoryOpen],
-  );
-
   // 左栏底四个入口：做的事和命令面板里打开这几张页的命令一样。
-  const sideShortcuts = useMemo<readonly SideShortcut[]>(
-    () => [
-      {
+  // 记忆管理那条要记忆插件登记了命令才有：插件关着时命令表里没有它，这个入口也一起没有。
+  const sideShortcuts = useMemo<readonly SideShortcut[]>(() => {
+    const shortcuts: SideShortcut[] = [];
+    if (commandTable['memory.open'] !== undefined) {
+      shortcuts.push({
         id: 'memory',
         label: '记忆管理',
         icon: 'brain',
         testId: 'open-memory-page',
-        onOpen: () => openMemory(),
-      },
+        onOpen: () => runtime.runCommand('memory.open'),
+      });
+    }
+    shortcuts.push(
       ...Object.values(commandTable).flatMap((command) => {
         const side = command.sideShortcut;
         return side === undefined
@@ -390,33 +363,9 @@ export function App() {
         testId: 'open-settings-page',
         onOpen: () => setSettingsOpen(true),
       },
-    ],
-    [commandTable, openMemory, pages, runtime],
-  );
-
-  const closeMemory = useCallback((): void => {
-    setMemoryOpen(false);
-    setMemoryTarget(null);
-    window.history.replaceState(
-      null,
-      '',
-      `${window.location.pathname}${window.location.search}${memoryReturn.current.hash}`,
     );
-    if (memoryReturn.current.focus !== null) {
-      const focus = memoryReturn.current.focus;
-      window.setTimeout(() => focus.focus(), 0);
-    }
-  }, []);
-
-  useEffect(() => {
-    const onDraft = (event: Event): void => {
-      const detail = (event as CustomEvent<{ text?: unknown; label?: unknown }>).detail;
-      if (typeof detail?.text !== 'string' || typeof detail?.label !== 'string') return;
-      openMemory();
-    };
-    window.addEventListener('feng-memory-draft', onDraft);
-    return () => window.removeEventListener('feng-memory-draft', onDraft);
-  }, [openMemory]);
+    return shortcuts;
+  }, [commandTable, pages, runtime]);
 
   // 边看边改：从设置页打开就先收起设置页，让出整个窗口；已经开着就接着这一次，不重记打开前的样子。
   const openDesignPanel = useCallback((fromSettings: boolean): void => {
@@ -470,12 +419,6 @@ export function App() {
         },
       },
       {
-        id: 'shell.openMemory',
-        label: '打开记忆管理',
-        keywords: ['记忆', '规则', '小组记忆', '群记忆', '成员记忆', '项目资料', '撤销'],
-        run: () => openMemory(),
-      },
-      {
         id: 'shell.openSchedules',
         label: '打开定时任务',
         keywords: ['定时', '计划', '每天', '每周', '自动派活', 'cron'],
@@ -501,7 +444,7 @@ export function App() {
         run: () => openDesignPanel(false),
       },
     ];
-  }, [commandTable, runtime, dispatchPause, openMemory, openDesignPanel, pages]);
+  }, [commandTable, runtime, dispatchPause, openDesignPanel, pages]);
 
   // Esc / 点外面关面板时把焦点还回打开前的地方；执行了命令就让命令自己落焦点。
   const closePalette = (restoreFocus: boolean): void => {
@@ -574,25 +517,17 @@ export function App() {
       if (event.key === 'Escape' && settingsOpen) {
         closeSettings();
       }
-      if (event.key === 'Escape' && memoryOpen) {
-        closeMemory();
-      }
       if (event.key === 'Escape' && scheduleOpen) {
         setScheduleOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [drawerOpen, memoryOpen, scheduleOpen, paletteOpen, settingsOpen, tab, runtime, closeMemory]);
+  }, [drawerOpen, scheduleOpen, paletteOpen, settingsOpen, tab, runtime]);
 
   useEffect(() => {
+    // 记忆页的 #/memory/… 由记忆插件自己认；这里只管设置页的深链。
     const syncHash = (): void => {
-      const memory = parseMemoryHash(window.location.hash);
-      if (memory !== undefined) {
-        setMemoryTarget(memory);
-        setMemoryOpen(true);
-        return;
-      }
       const matched = /^#\/settings\/(.+)$/.exec(window.location.hash);
       if (matched === null) return;
       setDeepLinkId(decodeURIComponent(matched[1] ?? ''));
@@ -736,7 +671,9 @@ export function App() {
           securityOff={securityOff}
           onSecurityReenable={reenableSecurity}
           startupProblems={startupProblems}
-          onOpenMemory={() => openMemory()}
+          {...(commandTable['memory.open'] === undefined
+            ? {}
+            : { onOpenMemory: () => runtime.runCommand('memory.open') })}
           onOpenDesignPanel={() => openDesignPanel(true)}
           startMenuPresent={portable?.startMenu === 'present'}
           onToggleShortcut={() =>
@@ -757,26 +694,6 @@ export function App() {
         />
       )}
       {openPage === null ? null : <PluginPage page={openPage} onBack={() => setPageKey('')} />}
-      {memoryOpen ? (
-        <MemoryPage
-          bridge={{
-            command: (payload) => window.fengApp.memoryCommand(payload),
-            subscribe: (listener) => window.fengApp.onPluginEvent(listener),
-            getSettings: () => window.fengApp.getSettings(),
-            patchSettings: (values) => window.fengApp.patchSettings(values),
-          }}
-          target={memoryTarget}
-          onNavigate={(target) => {
-            setMemoryTarget(target);
-            window.history.replaceState(
-              null,
-              '',
-              `${window.location.pathname}${window.location.search}#/memory/${target.kind}/${encodeURIComponent(target.value)}`,
-            );
-          }}
-          onBack={closeMemory}
-        />
-      ) : null}
       <Dialog.Root open={scheduleOpen} onOpenChange={setScheduleOpen}>
         <Dialog.Overlay className="dialog-overlay" />
         <Dialog.Content className="dialog dialog-wide" aria-describedby={undefined}>
@@ -786,7 +703,6 @@ export function App() {
         </Dialog.Content>
       </Dialog.Root>
       <CommandPalette open={paletteOpen} items={paletteItems} onClose={closePalette} />
-      <MemoryHomeChoiceDialog connected={host?.connected === true} />
       <Slot name="app.overlay" />
     </div>
   );

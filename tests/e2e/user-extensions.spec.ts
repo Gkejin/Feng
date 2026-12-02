@@ -1,4 +1,4 @@
-// 覆盖：plugins/memory apps/ui/src/components/memory apps/风
+// 覆盖：plugins/memory plugins/memory/client/ui apps/风
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

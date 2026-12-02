@@ -79,6 +79,27 @@ export function usePortableState(): PortableStateView | null {
   return view;
 }
 
+/** 跟基座连上没有：装上时问一次初值，之后跟连接变化；插件不读 window.fengApp。 */
+export function useHostConnected(): boolean {
+  const bridge = useRuntime().bridge;
+  const [connected, setConnected] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void bridge
+      .getHostStatus()
+      .then((status) => {
+        if (alive) setConnected(status.connected);
+      })
+      .catch(() => undefined);
+    const off = bridge.onHostConnectionChange((next) => setConnected(next));
+    return () => {
+      alive = false;
+      off();
+    };
+  }, [bridge]);
+  return connected;
+}
+
 /** 插件定义里 requires 写了的服务：装上时一定有。 */
 export function useRequiredService<T>(ref: ServiceRef<T>): T {
   const service = useService(ref);

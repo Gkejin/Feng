@@ -11,7 +11,7 @@ import {
 } from './session';
 import { RemoteSyncPanel } from './RemoteSync';
 import { memoryHash } from './memory-hash';
-import { baseName } from '../../host/kit/format';
+import { baseName } from '@host';
 
 function clock(value: number): string {
   const date = new Date(value);

@@ -19,6 +19,8 @@ export interface SlotProps {
   readonly 'app.page': NoProps;
   /** 设置页里的插件小节（辅助蜂群对话清理）。 */
   readonly 'settings.section': NoProps;
+  /** 设置页「成员」末尾那一块：记忆同步到哪些 AI 客户端。 */
+  readonly 'settings.member-tier': NoProps;
   readonly 'region.left': NoProps;
   readonly 'region.center': NoProps;
   readonly 'region.right': NoProps;
@@ -74,6 +76,7 @@ export const SLOT_NAMES: readonly SlotName[] = [
   'app.overlay',
   'app.page',
   'settings.section',
+  'settings.member-tier',
   'region.left',
   'region.center',
   'region.right',

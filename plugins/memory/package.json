@@ -25,9 +25,11 @@
     "@feng/contracts": "workspace:*",
     "@feng/store": "workspace:*",
     "@feng/redact": "workspace:*",
-    "react": "19.3.1"
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@types/react": "19.3.0"
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0"
   }
 }

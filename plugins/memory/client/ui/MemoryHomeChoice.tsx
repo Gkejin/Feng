@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { messageOf } from '../../host';
+import { chooseMemoryHome, getMemoryHomeState, messageOf, useHostConnected } from '@host';
 
 const SEEN_KEY = 'feng.memoryHomeCardSeen';
 
@@ -24,9 +24,9 @@ export function MemoryHomeChoiceDialog({ connected }: { readonly connected: bool
     let alive = true;
     void (async () => {
       try {
-        const state = await window.fengApp.getMemoryHomeState();
+        const state = await getMemoryHomeState();
         if (!alive || !state.needsChoice) return;
-        const result = await window.fengApp.chooseMemoryHome('blank');
+        const result = await chooseMemoryHome('blank');
         if (!alive) return;
         if (result.ok) setDir(result.dir ?? state.dir);
         else setProblem(result.reason ?? '记忆文件夹没建成，到设置的「记忆」里再选一次');
@@ -49,7 +49,7 @@ export function MemoryHomeChoiceDialog({ connected }: { readonly connected: bool
     setBusy(true);
     setProblem('');
     try {
-      const result = await window.fengApp.chooseMemoryHome('existing');
+      const result = await chooseMemoryHome('existing');
       if (result.ok) close();
       else if (result.canceled !== true) setProblem(result.reason ?? '没换成，再试一次');
     } catch (error: unknown) {
@@ -103,4 +103,9 @@ export function MemoryHomeChoiceDialog({ connected }: { readonly connected: bool
       </div>
     </section>
   );
+}
+
+/** 插槽里的这份：连上基座才去问记忆接在哪，连接状态由宿主给。 */
+export function MemoryHomeCard() {
+  return <MemoryHomeChoiceDialog connected={useHostConnected()} />;
 }

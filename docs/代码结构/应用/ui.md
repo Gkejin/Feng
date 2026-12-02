@@ -159,96 +159,6 @@
 | `AudioPlayer({…})` | 函数 |  |
 | `VideoPlayer({…})` | 函数 |  |
 
-### `src/components/memory/folder-groups.ts`
-
-记忆页左栏把规则、项目资料按所在文件夹分组：插件给的名字是从记忆文件夹算起的相对位置（/ 分隔）。
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `FolderGroup` | 接口 | 记忆页左栏把规则、项目资料按所在文件夹分组：插件给的名字是从记忆文件夹算起的相对位置（/ 分隔）。 |
-| `baseName(name)` | 函数 | 最后一段：「记忆/AI应用专属规则/Claude-Code.md」→「Claude-Code.md」。 |
-| `groupByFolder(items)` | 函数 | 按所在文件夹分组；组的先后按第一次出现的先后，组里保持原来的顺序。 |
-| `ProjectGroup` | 接口 |  |
-| `groupByProject(items, projectsFolder)` | 函数 | 项目资料按项目分组：「项目/风/方案/总体.md」归「风」，显示「方案/总体.md」。 |
-
-### `src/components/memory/index.ts`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `default` | 默认导出 | 面板由宿主从命令面板打开；这里只登记插件身份，不重复挂设置页或左栏。 |
-
-### `src/components/memory/memory-hash.ts`
-
-记忆页的深链：#/memory/<种类>/<编码过的值>，可带 /L<行号>；值编码过，里面不会有裸斜杠。
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `MemoryPageTarget` | 接口 | 记忆页的深链：#/memory/<种类>/<编码过的值>，可带 /L<行号>；值编码过，里面不会有裸斜杠。 |
-| `memoryHash(kind, value, line)` | 函数 |  |
-| `parseMemoryHash(hash)` | 函数 |  |
-| `lineRange(text, line)` | 函数 | 第几行在整段文字里从哪到哪；行号超出就落到最后一行。 |
-
-### `src/components/memory/MemoryHomeChoice.tsx`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `MemoryHomeChoiceDialog({…})` | 函数 | 第一次打开不再拦着先选记忆：「我的」是空的、规则路径也没设过时，后台直接新建一份空白的，再在中栏顶上出一张可关的小卡，说清记在哪、以前用过别的记忆文件夹也能换。关掉记在本机，不再出现。依据：项目/风/调研/界面参考/首次打开.md「定下的做法」第 4 条。 |
-
-### `src/components/memory/MemoryPage.tsx`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `lineRange、memoryHash、parseMemoryHash` | 转出 | 从 ./memory-hash |
-| `MemoryPageTarget` | 转出 | 从 ./memory-hash |
-| `MemoryPage({…})` | 函数 | 独立记忆管理页：三栏同屏，便签、规则、项目资料都在这里读、改、搜。纸面头三个动作：「同步」展开同步到哪些 AI 客户端和远程仓库，「检查」展开规则体检、对话复查和 Magpie 建议，「提交」把手上的改动写回去；没有改动时「提交」按不下去。 |
-
-### `src/components/memory/MemorySyncClients.tsx`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `MemorySyncClientsProps` | 接口 |  |
-| `MemorySyncClients({…})` | 函数 | 成员状态页只展示记忆插件回包的同一份客户端检测与同步结果。 |
-
-### `src/components/memory/MemoryTools.tsx`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `MemoryCheckTools({…})` | 函数 | 「检查」展开的结果：规则体检（每处能定位到原文那一行）、对话复查（几个对话反复说的结论，点了才记）、 Magpie 的待确认建议（只读，点了才记）。三样都不自动改记忆。 |
-| `MemorySyncTools({…})` | 函数 | 「同步」展开的：同步到哪些 AI 客户端、上次同步每一步的结果、远程仓库。 |
-
-### `src/components/memory/model.ts`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `MemoryHealthReport` | 类型 |  |
-| `MemorySyncResult` | 类型 |  |
-| `MemorySessionReview` | 类型 |  |
-| `MemoryMagpieCandidate` | 类型 |  |
-| `MemoryClientStatus` | 类型 |  |
-| `MemoryRemoteSyncResult` | 类型 |  |
-
-### `src/components/memory/RemoteSync.tsx`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `RemoteSyncPanelProps` | 接口 |  |
-| `RemoteSyncPanel({…})` | 函数 | 远程 Git 同步：地址与自动推开关存设置；失败时按六步列出哪一步卡住、怎么修。 |
-
-### `src/components/memory/session.ts`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `MemoryUiState` | 接口 | 记忆页「检查」「同步」两块要的状态：规则体检、对话复查、Magpie 建议、同步到哪些客户端、同步结果和远程仓库。便签和文档的读写在记忆页自己，不经这里。 |
-| `MemoryBridge` | 接口 |  |
-| `useMemory(bridge)` | 函数 |  |
-| `refreshHealth()` | 函数 |  |
-| `refreshSessions()` | 函数 |  |
-| `refreshClients()` | 函数 |  |
-| `refreshMagpie()` | 函数 |  |
-| `setRemoteDraft(url, auto)` | 函数 |  |
-| `saveRemoteSettings()` | 函数 | 只存设置，不上传；上传按钮会把当前输入一并存好再推。 |
-| `pushRemoteNow()` | 函数 | 手动上传：先存当前地址与开关，再跑一次远程同步。 |
-
 ### `src/components/plugin-page/PluginPage.tsx`
 
 | 导出 | 种类 | 说明 |
@@ -1041,7 +951,7 @@
 | `RevealContext、useDisclosure` | 转出 | 从 ./kit/reveal |
 | `openPreview、previewKindOf` | 转出 | 从 ../components/preview/store |
 | `useNow` | 转出 | 从 ./kit/now |
-| `Slot、useFocusTarget、useHost、usePortableState、useRequiredService、useService` | 转出 | 从 ./react |
+| `Slot、useFocusTarget、useHost、useHostConnected、usePortableState、useRequiredService、useService` | 转出 | 从 ./react |
 | `Dialog、Popover` | 转出 | 从 ../components/preview/overlay |
 | `DialogCloseX` | 转出 | 从 ../components/DialogCloseX |
 | `PathLink` | 转出 | 从 ./kit/path-link |
@@ -1052,6 +962,8 @@
 | `getSettings()` | 函数 | 设置读写：插件只给要改的键，具体落在哪份设置文件由外壳定。 |
 | `patchSettings(values)` | 函数 |  |
 | `pickFolder(title)` | 函数 | 系统选文件夹窗口：选好回路径，取消回空串。 |
+| `getMemoryHomeState()` | 函数 | 第一次打开：记忆现在接在哪、还要不要选。 |
+| `chooseMemoryHome(choice)` | 函数 | 第一次打开选记忆放哪：existing 选自己已有的文件夹，blank 在「我的」建一份空白的。 |
 | `knowledgeCommand(payload)` | 函数 | 资料库自己的后端命令：图谱、图片搜索都走这一条。 |
 | `KnowledgePassage` | 接口 |  |
 | `KnowledgeSemanticStatus` | 类型 |  |
@@ -1196,6 +1108,7 @@
 | `useHost()` | 函数 | 插件组件里拿自己的 PluginHost。 |
 | `useService(ref)` | 函数 |  |
 | `usePortableState()` | 函数 | 停写（移动硬盘断开）状态：从宿主的便携状态接口拿，重连后自动恢复。 |
+| `useHostConnected()` | 函数 | 跟基座连上没有：装上时问一次初值，之后跟连接变化；插件不读 window.fengApp。 |
 | `useRequiredService(ref)` | 函数 | 插件定义里 requires 写了的服务：装上时一定有。 |
 | `useFocusTarget(prefix)` | 函数 | 等着落焦点的目标里前缀对得上的那个（去掉前缀后的部分）；焦点落好或找不到目标时调 done。 |
 | `PageEntry` | 接口 | 整页工作区一页：哪份贡献、叫什么。 |

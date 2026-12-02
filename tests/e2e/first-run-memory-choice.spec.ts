@@ -1,4 +1,4 @@
-// 覆盖：plugins/memory apps/ui/src/components/memory apps/知识库
+// 覆盖：plugins/memory plugins/memory/client/ui apps/知识库
 import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

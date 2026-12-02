@@ -1,4 +1,4 @@
-// 覆盖：plugins/health plugins/memory apps/ui/src/components/health apps/ui/src/components/memory
+// 覆盖：plugins/health plugins/memory apps/ui/src/components/health plugins/memory/client/ui
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';

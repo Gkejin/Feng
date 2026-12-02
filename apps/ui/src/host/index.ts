@@ -2,6 +2,7 @@
  * 界面插件能用的宿主接口：插件只 import 'react' 和 '@host'。
  * 这里按插件实际 import 逐项导出；新增能力先确认有插件使用，不整包 re-export。
  */
+import type { MemoryHomeChoice, MemoryHomeChoiceResult, MemoryHomeState } from '@feng/contracts';
 import { asDict, text } from './kit/read';
 export { definePlugin, serviceRef, type Badge, type Disposer, type PluginHost } from './define';
 export type { SlotProps } from './contracts/slots';
@@ -123,6 +124,7 @@ export {
   Slot,
   useFocusTarget,
   useHost,
+  useHostConnected,
   usePortableState,
   useRequiredService,
   useService,
@@ -180,6 +182,20 @@ export function patchSettings(values: Record<string, unknown>): Promise<unknown>
 export function pickFolder(title: string): Promise<string> {
   const api = window as unknown as { fengApp: { pickFolder(title: string): Promise<string> } };
   return api.fengApp.pickFolder(title);
+}
+
+/** 第一次打开：记忆现在接在哪、还要不要选。 */
+export function getMemoryHomeState(): Promise<MemoryHomeState> {
+  const api = window as unknown as { fengApp: { getMemoryHomeState(): Promise<MemoryHomeState> } };
+  return api.fengApp.getMemoryHomeState();
+}
+
+/** 第一次打开选记忆放哪：existing 选自己已有的文件夹，blank 在「我的」建一份空白的。 */
+export function chooseMemoryHome(choice: MemoryHomeChoice): Promise<MemoryHomeChoiceResult> {
+  const api = window as unknown as {
+    fengApp: { chooseMemoryHome(choice: MemoryHomeChoice): Promise<MemoryHomeChoiceResult> };
+  };
+  return api.fengApp.chooseMemoryHome(choice);
 }
 
 /** 资料库自己的后端命令：图谱、图片搜索都走这一条。 */

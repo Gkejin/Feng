@@ -34,6 +34,8 @@ export interface HostBridge {
   onHostPluginsChange(callback: (plugins: unknown) => void): () => void;
   onHostPluginHmr(callback: () => void): () => void;
   getPortableState(): Promise<PortableStateView>;
+  /** 跟基座连上没有的初值：插件装上时问一次，之后跟连接变化事件。 */
+  getHostStatus(): Promise<{ readonly connected: boolean }>;
   onPortableState(callback: (view: PortableStateView) => void): () => void;
 }
 

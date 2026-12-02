@@ -1,12 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  parseMemoryStateEvent,
   type DispatchConfigView,
   type DispatchMemberView,
   type MemberHealthReportView,
   type DispatchStateView,
-  type MemoryClientStatus,
-  type MemorySyncResult,
 } from '@feng/contracts';
 import {
   dispatchSaveFailureMessage,
@@ -22,8 +19,7 @@ import { FengMagpie } from './FengMagpie';
 import { FengMcp } from './FengMcp';
 import { FengRules } from './FengRules';
 import { memberRoleText, useMainSession } from './main-session';
-import { MemorySyncClients } from '../memory/MemorySyncClients';
-import { messageOf } from '@host';
+import { messageOf, Slot } from '@host';
 
 interface Props {
   readonly deepLinkId: string | null;
@@ -51,31 +47,8 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
   const [runningSessions, setRunningSessions] = useState<
     readonly { sessionId: string; memberId: string; status?: string }[]
   >([]);
-  const [memoryClients, setMemoryClients] = useState<readonly MemoryClientStatus[]>([]);
-  const [memorySync, setMemorySync] = useState<MemorySyncResult | null>(null);
-  const [memoryError, setMemoryError] = useState('');
   const configRequest = useRef(0);
   const mainSession = useMainSession();
-
-  useEffect(() => {
-    let active = true;
-    const off = window.fengApp.onPluginEvent((event: Record<string, unknown>) => {
-      const parsed = parseMemoryStateEvent(event);
-      if (parsed?.pluginId !== 'memory' || !active) return;
-      const state = parsed.state;
-      if (state.clients !== undefined) setMemoryClients(state.clients);
-      else if (state.sync?.clients !== undefined) setMemoryClients(state.sync.clients);
-      if (state.sync !== undefined) setMemorySync(state.sync);
-    });
-    // ready 可能在本页挂载前已经发过；用同一个 clients 命令补一次当前快照。
-    void window.fengApp.memoryCommand({ op: 'clients' }).catch((cause: unknown) => {
-      if (active) setMemoryError(messageOf(cause));
-    });
-    return () => {
-      active = false;
-      off();
-    };
-  }, []);
 
   useEffect(() => {
     let active = true;
@@ -450,7 +423,8 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
           </div>
         ))}
       </div>
-      <MemorySyncClients clients={memoryClients} sync={memorySync} error={memoryError} />
+      {/* 记忆同步到哪些 AI 客户端由记忆插件自己画：插件关着时这块不出现。 */}
+      <Slot name="settings.member-tier" />
     </section>
   );
 }

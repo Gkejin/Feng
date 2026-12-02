@@ -95,10 +95,7 @@ export const HOST_UI_DIRS = new Map([
 ]);
 
 /** 该搬进插件的界面目录，值是目标插件目录：只许删不许加，搬走一个删一行。 */
-export const PENDING_UI = new Map([
-  ['memory', 'plugins/memory'],
-  ['schedule', 'plugins/schedule'],
-]);
+export const PENDING_UI = new Map([['schedule', 'plugins/schedule']]);
 
 /** 列为插件的功能 → 插件目录：AGENTS.md 第 13 行点名的几类，目录不在就报错，别把功能塞回本体。 */
 export const PLUGIN_TARGETS = new Map([

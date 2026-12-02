@@ -19,7 +19,7 @@ import {
   useService,
   useStore,
   WORKSPACE,
-} from '../../host';
+} from '@host';
 import { baseName, groupByFolder, groupByProject } from './folder-groups';
 import { lineRange, type MemoryPageTarget } from './memory-hash';
 import { MemoryCheckTools, MemorySyncTools } from './MemoryTools';

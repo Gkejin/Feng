@@ -50,6 +50,7 @@ function harness(
     },
     onHostPluginHmr: () => () => undefined,
     getPortableState: () => Promise.resolve({} as PortableStateView),
+    getHostStatus: () => Promise.resolve({ connected: false }),
     onPortableState: () => () => undefined,
   };
   const fetchJson = vi.fn(() =>
