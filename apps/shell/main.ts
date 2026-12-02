@@ -706,14 +706,8 @@ function currentHostStatus() {
 }
 
 /**
- * 首窗口最多等这么多握手再出窗。放在 5 秒是因为：本机实测基座正常启动 8 秒左右连上，
- * 这 5 秒里能连上就照老路子「先握手、后建窗」，不闪启动页；连不上就先出窗给启动页。
- * 调成 0 就是窗口永远不等握手（每台机子启动都会先闪一眼启动页，e2e 首屏预算也跟着变紧）。
- */
-const WINDOW_HANDSHAKE_GRACE_MS = 5_000;
-
-/**
- * 启动阶段只等这一趟握手，等不到就按上限放弃（窗口和托盘已经在了，基座自己继续重拉）。
+ * 启动阶段在后台盯这一趟握手，等不到就按上限放弃（窗口和托盘已经在了，基座自己继续重拉）。
+ * 窗口不等它：建好就出启动页，握手到了由 onHandshake 换成真界面。
  * 只等第一趟，之后再握手不会复用这个已结算的结果。
  */
 let startupHandshakeWait: Promise<Handshake | null> | null = null;
@@ -2984,6 +2978,8 @@ async function createWindow(): Promise<void> {
   const workArea = screen.getPrimaryDisplay().workArea;
   const firstWidth = Math.min(1280, Math.max(1024, workArea.width - 32));
   const firstHeight = Math.min(800, Math.max(600, workArea.height - 64));
+  // 开机自动拉起只进托盘、不弹窗口；点托盘图标或再打开一次风才显示。e2e 用隐藏窗口跑。
+  const showWhenReady = !e2eHidden && !startedAtLogin(process.argv);
   const window = new BrowserWindow({
     ...(saved === null
       ? { width: firstWidth, height: firstHeight, useContentSize: true }
@@ -2996,12 +2992,9 @@ async function createWindow(): Promise<void> {
     titleBarOverlay: { color: '#f4f2ec', symbolColor: '#5f5a52', height: TITLE_BAR_HEIGHT },
     // 开发时窗口和任务栏用这张图；打包后 exe 自带的图标由安装包配置给（M15）。
     icon: APP_ICON_PATH,
-    // 开机自动拉起时只进托盘、不弹窗口；点托盘图标或再打开一次风才显示。
-    ...(e2eHidden
-      ? { show: false, paintWhenInitiallyHidden: true }
-      : startedAtLogin(process.argv)
-        ? { show: false }
-        : {}),
+    // 一律先不显示：首帧（启动页）画好再 show，窗口一露面就是启动页，不是一块白底。
+    show: false,
+    ...(e2eHidden ? { paintWhenInitiallyHidden: true } : {}),
     webPreferences: {
       preload: join(__dirname, 'preload.js'),
       nodeIntegration: false,
@@ -3047,6 +3040,12 @@ async function createWindow(): Promise<void> {
     });
   }
   mainWindow = window;
+  if (showWhenReady) {
+    // 窗口不等基座握手：启动页首帧画好就露面，握手到了再换成真界面。
+    window.once('ready-to-show', () => {
+      if (!window.isDestroyed() && !window.isVisible()) window.show();
+    });
+  }
   // 握手没到就先让协议层给启动页，握手到了由 onHandshake 换成真界面。
   windowShowsStartupPage = currentHandshake === null;
   windowLoading = true;
@@ -3057,6 +3056,10 @@ async function createWindow(): Promise<void> {
     console.error(error);
   } finally {
     windowLoading = false;
+  }
+  // ready-to-show 万一来不了（首帧没画成），加载收尾也把窗口露出来，别让人对着空桌面等。
+  if (showWhenReady && !window.isDestroyed() && !window.isVisible()) {
+    window.show();
   }
   if (uiSwitchPending && currentHandshake !== null) {
     uiSwitchPending = false;
@@ -3203,21 +3206,21 @@ async function start(): Promise<void> {
     }
   }
   getDaemonState = supervisedDaemon.getState;
-  // 只等到宽限为止，不把窗口卡在握手后面；没等到也照建窗（启动页先顶着）。
-  await Promise.race([
-    waitStartupHandshakeOnce(),
-    new Promise<void>((resolve) => {
-      setTimeout(resolve, WINDOW_HANDSHAKE_GRACE_MS);
-    }),
-  ]);
+  // 窗口不干等握手：建好就出启动页（协议层这时给的就是启动页），握手在后台继续等。
   await createWindow();
   // 注册结果（成功/失败）由 global-shortcut 经 host:shortcut-status 推给界面。
   installGlobalShortcut(() => mainWindow);
   if (currentHandshake === null) {
-    // 冷启动常要 8 秒，窗口先出来是常态，不是失败；真连不上看后面有没有「基座握上手」那一句（U48）。
-    console.warn('窗口先出来了：基座在宽限 5 秒内还没握上手，连上后自动换成真界面');
+    // 冷启动常要 8 秒，窗口先出来是常态，不是失败；先把现状推给启动页。
     pushHostState();
   }
+  void waitStartupHandshakeOnce().then((handshake) => {
+    // 超时照原来的收场：只在还没握上手时报一声、把现状再推一次，基座自己继续重拉。
+    // 真连不上看后面有没有「基座握上手」那一句（U48）。
+    if (handshake !== null || currentHandshake !== null) return;
+    console.warn('基座等太久还没握上手：窗口先停在启动页，连上后自动换成真界面');
+    pushHostState();
+  });
 }
 
 /** 第二次启动走到这里时只有已持有锁的第一个实例；把藏起来或最小化的窗口恢复、聚焦。 */
