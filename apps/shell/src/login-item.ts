@@ -7,6 +7,12 @@
 /** 开机拉起时带上这个参数：主窗口不显示，只进托盘。 */
 export const LOGIN_START_ARG = '--开机启动';
 
+/**
+ * 自启登记里再带一个后台标记：这次启动只把后台连上或拉起来，不建窗口；
+ * 用户点托盘图标或再打开一次风，才现建窗口。
+ */
+export const LOGIN_BACKGROUND_ARG = '--background';
+
 export interface LoginItemTarget {
   readonly path: string;
   readonly args: readonly string[];
@@ -37,7 +43,7 @@ export function loginItemTarget(
   if (env.platform !== 'win32') return { reason: '只有 Windows 上能设开机启动' };
   if (!env.isPackaged || env.testDataDir) return { reason: '开发版和测试环境不设开机启动' };
   if (env.launcherPath === null) return { reason: '找不到便携文件夹里的启动器，设不了开机启动' };
-  return { path: env.launcherPath, args: [LOGIN_START_ARG] };
+  return { path: env.launcherPath, args: [LOGIN_START_ARG, LOGIN_BACKGROUND_ARG] };
 }
 
 function isTarget(value: LoginItemTarget | { readonly reason: string }): value is LoginItemTarget {
@@ -67,4 +73,22 @@ export function writeLoginItem(
 /** 这次是不是开机自动拉起的：是的话主窗口先不显示。 */
 export function startedAtLogin(argv: readonly string[]): boolean {
   return argv.includes(LOGIN_START_ARG);
+}
+
+/** 这次是不是「只起后台」的那次启动：自启登记带的就是它。 */
+export function startedInBackground(argv: readonly string[]): boolean {
+  return argv.includes(LOGIN_BACKGROUND_ARG);
+}
+
+/** 这两个参数只属于开机自启：用户点出来的重开（换档、再试一次）不带过去。 */
+export function isLoginStartArg(arg: string): boolean {
+  return arg === LOGIN_START_ARG || arg === LOGIN_BACKGROUND_ARG;
+}
+
+/**
+ * 这次启动要不要建窗口：带后台标记就只把后台连上或拉起来，窗口等用户要的时候再建。
+ * 不带标记（手动打开、开始菜单、固定到任务栏）照旧建窗口。
+ */
+export function createsWindowOnStartup(argv: readonly string[]): boolean {
+  return !startedInBackground(argv);
 }

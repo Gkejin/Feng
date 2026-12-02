@@ -148,7 +148,14 @@ import {
   probeMemoryHome,
   type MemoryTemplateDeps,
 } from './src/memory-template';
-import { loginItemTarget, readLoginItem, startedAtLogin, writeLoginItem } from './src/login-item';
+import {
+  createsWindowOnStartup,
+  isLoginStartArg,
+  loginItemTarget,
+  readLoginItem,
+  startedAtLogin,
+  writeLoginItem,
+} from './src/login-item';
 import { HOST_REPLY_EVENT, handleHostRequest, type HostBridgeDeps } from './src/host-bridge';
 import { createCanvasImportHost } from './src/canvas-import';
 import { createCanvasExportHost } from './src/canvas-export';
@@ -2754,7 +2761,10 @@ function relaunchWith(extraArgs: readonly string[] | null): void {
     app.exit(0);
     return;
   }
-  const args = process.argv.slice(1).filter((arg) => !arg.startsWith(DATA_ROOT_ARG_PREFIX));
+  // 自启那两个参数也不带过去：换档、再试一次都是用户点出来的，重开后要开窗口。
+  const args = process.argv
+    .slice(1)
+    .filter((arg) => !arg.startsWith(DATA_ROOT_ARG_PREFIX) && !isLoginStartArg(arg));
   app.relaunch({ args: [...args, ...extraArgs] });
   app.exit(0);
 }
@@ -3055,7 +3065,7 @@ async function waitForHandshake(getState: () => DaemonState, timeoutMs = 5000): 
   return handshake;
 }
 
-async function createWindow(): Promise<void> {
+async function createWindow(options: { show?: boolean } = {}): Promise<void> {
   if (mainWindow !== null && !mainWindow.isDestroyed()) {
     return;
   }
@@ -3076,7 +3086,8 @@ async function createWindow(): Promise<void> {
   const firstWidth = Math.min(1280, Math.max(1024, workArea.width - 32));
   const firstHeight = Math.min(800, Math.max(600, workArea.height - 64));
   // 开机自动拉起只进托盘、不弹窗口；点托盘图标或再打开一次风才显示。e2e 用隐藏窗口跑。
-  const showWhenReady = !e2eHidden && !startedAtLogin(process.argv);
+  // 用户要来的窗口（点托盘、再打开一次）由调用方给 show: true，一律露面。
+  const showWhenReady = options.show ?? (!e2eHidden && !startedAtLogin(process.argv));
   const window = new BrowserWindow({
     ...(saved === null
       ? { width: firstWidth, height: firstHeight, useContentSize: true }
@@ -3271,6 +3282,9 @@ async function start(): Promise<void> {
     onShow: () => {
       if (mainWindow !== null) {
         mainWindow.show();
+      } else {
+        // 开机只起后台时还没有窗口：点托盘才现建一扇，建好就露出来。
+        void createWindow({ show: true });
       }
     },
     onCloseWindow: () => quitShell('close-window'),
@@ -3320,8 +3334,11 @@ async function start(): Promise<void> {
     }
   }
   getDaemonState = supervisedDaemon.getState;
-  // 窗口不干等握手：建好就出启动页（协议层这时给的就是启动页），握手在后台继续等。
-  await createWindow();
+  // 开机只起后台：后台上面已经连上或拉起来了，这里不建窗口，等用户点托盘或再打开一次风。
+  if (createsWindowOnStartup(process.argv)) {
+    // 窗口不干等握手：建好就出启动页（协议层这时给的就是启动页），握手在后台继续等。
+    await createWindow();
+  }
   // 注册结果（成功/失败）由 global-shortcut 经 host:shortcut-status 推给界面。
   // 键从设置读；设置还没到就用默认值，到了再按上面的变更监听重注册。
   const savedHotkey = settingsValues[QUICK_ASK_SETTING_KEY];
@@ -3348,6 +3365,8 @@ async function start(): Promise<void> {
 function restoreExistingWindow(): void {
   const window = mainWindow;
   if (window === null || window.isDestroyed()) {
+    // 开机只起后台时还没有窗口：再打开一次风就现建一扇，建好露出来。
+    void createWindow({ show: true });
     return;
   }
   if (window.isMinimized()) {

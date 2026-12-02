@@ -1,12 +1,26 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
+  LOGIN_BACKGROUND_ARG,
   LOGIN_START_ARG,
+  createsWindowOnStartup,
+  isLoginStartArg,
   loginItemTarget,
   readLoginItem,
   startedAtLogin,
+  startedInBackground,
   writeLoginItem,
   type LoginItemApi,
 } from './login-item';
+
+/** 外壳主进程起不来单测（要 Electron 运行时），启动流程只钉住源码里的顺序和条件。 */
+const mainSource = readFileSync(new URL('../main.ts', import.meta.url), 'utf8');
+
+function startBody(): string {
+  const index = mainSource.indexOf('async function start(): Promise<void>');
+  expect(index).toBeGreaterThanOrEqual(0);
+  return mainSource.slice(index);
+}
 
 /** 假的系统接口：只记在内存里，绝不碰真注册表。 */
 function fakeApi() {
@@ -31,7 +45,10 @@ const PACKAGED = {
 
 describe('开机启动', () => {
   it('打包后的 Windows 便携版：指向根目录启动器，带上开机启动参数', () => {
-    expect(loginItemTarget(PACKAGED)).toEqual({ path: 'D:\\风\\风.exe', args: [LOGIN_START_ARG] });
+    expect(loginItemTarget(PACKAGED)).toEqual({
+      path: 'D:\\风\\风.exe',
+      args: [LOGIN_START_ARG, LOGIN_BACKGROUND_ARG],
+    });
   });
 
   it('开发版、测试数据目录、不是 Windows、找不到启动器：都不提供，并说明原因', () => {
@@ -59,5 +76,43 @@ describe('开机启动', () => {
   it('认得开机拉起的那次启动', () => {
     expect(startedAtLogin(['风.exe', LOGIN_START_ARG])).toBe(true);
     expect(startedAtLogin(['风.exe'])).toBe(false);
+  });
+});
+
+describe('开机只起后台，不开窗口', () => {
+  it('自启登记的参数里带后台标记', () => {
+    const target = loginItemTarget(PACKAGED);
+    expect('args' in target ? target.args : []).toContain(LOGIN_BACKGROUND_ARG);
+  });
+
+  it('带标记启动：不建窗口，后台照旧连上或拉起来', () => {
+    const argv = ['风.exe', LOGIN_START_ARG, LOGIN_BACKGROUND_ARG];
+    expect(createsWindowOnStartup(argv)).toBe(false);
+    expect(startedInBackground(argv)).toBe(true);
+    // 外壳照旧先把后台连上或拉起来，建窗口那一步才是带条件的。
+    const body = startBody();
+    const startBase = body.indexOf('startSupervisedBase(');
+    const guard = body.indexOf('if (createsWindowOnStartup(process.argv))');
+    expect(startBase).toBeGreaterThanOrEqual(0);
+    expect(guard).toBeGreaterThan(startBase);
+    const create = body.indexOf('await createWindow();', guard);
+    expect(create).toBeGreaterThan(guard);
+    expect(create - guard).toBeLessThan(400);
+    // 托盘那条路：还没有窗口就现建一扇，建好露出来。
+    expect(mainSource).toContain('void createWindow({ show: true });');
+  });
+
+  it('不带标记照旧开窗口', () => {
+    expect(createsWindowOnStartup(['风.exe'])).toBe(true);
+    expect(createsWindowOnStartup(['风.exe', LOGIN_START_ARG])).toBe(true);
+    expect(startedInBackground(['风.exe', LOGIN_START_ARG])).toBe(false);
+    // 手动打开、开始菜单、任务栏进来时，启动流程里照旧建窗口。
+    expect(startBody()).toContain('await createWindow();');
+  });
+
+  it('这两个参数只属于自启：用户点出来的重开不带过去', () => {
+    expect(isLoginStartArg(LOGIN_START_ARG)).toBe(true);
+    expect(isLoginStartArg(LOGIN_BACKGROUND_ARG)).toBe(true);
+    expect(isLoginStartArg('--数据目录=D:\\风\\数据')).toBe(false);
   });
 });
