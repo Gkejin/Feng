@@ -91,6 +91,26 @@ describe('挑连哪些服务器', () => {
       'b',
     ]);
   });
+
+  it('Magpie 文件里的本机程序也算开着，--tools 点名 mcp:名字能接', () => {
+    const withMagpie: McpConfig = {
+      servers: [
+        { name: 'closed', url: 'http://127.0.0.1:1/mcp', enabled: false },
+        {
+          name: 'memory',
+          command: 'node',
+          args: ['m.mjs', 'memory'],
+          env: {},
+          enabled: true,
+          说明: 'Magpie 资源库',
+        },
+      ],
+    };
+    expect(selectMcpServers(withMagpie, undefined).map((server) => server.name)).toEqual([
+      'memory',
+    ]);
+    expect(selectMcpServers(withMagpie, ['memory'])).toEqual([withMagpie.servers[1]]);
+  });
 });
 
 describe('调用结果转成风的工具结果', () => {

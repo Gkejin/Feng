@@ -1,6 +1,6 @@
 // 风的 MCP 客户端：用官方 SDK 连服务器，和工具装配分开。
 // 配置文件里的按网址连（Streamable HTTP）；派活交来的起本机程序、经标准输入输出连（stdio）。
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -9,6 +9,12 @@ import { FENG_HOME } from './config.ts';
 
 /** 配置文件相对风的程序根目录；设了 FENG_HOME 就取那里的同名文件。 */
 export const MCP_CONFIG_FILE = join(FENG_HOME, 'MCP服务器.json');
+
+/** Magpie 按 claude 格式（{"mcpServers":{…}}）写的那份，和 MCP服务器.json 同目录；由 Magpie 的资源库勾选后写入。 */
+export const MAGPIE_MCP_FILE = join(FENG_HOME, 'Magpie的MCP.json');
+
+/** Magpie 勾上的那些在风这边一律算打开，说明栏写清来源。 */
+export const MAGPIE_MCP_DESCRIPTION = 'Magpie 资源库';
 
 /** 握手和列工具的默认超时，毫秒。 */
 export const DEFAULT_MCP_TIMEOUT_MS = 5_000;
@@ -29,6 +35,7 @@ export interface McpHttpServerConfig {
   name: string;
   url: string;
   enabled: boolean;
+  说明?: string;
 }
 
 /**
@@ -41,12 +48,13 @@ export interface McpStdioServerConfig {
   args: string[];
   env: Record<string, string>;
   enabled: boolean;
+  说明?: string;
 }
 
 export type McpServerConfig = McpHttpServerConfig | McpStdioServerConfig;
 
 export interface McpConfig {
-  servers: McpHttpServerConfig[];
+  servers: McpServerConfig[];
 }
 
 /** 派活把 ACP 会话的 mcpServers 原样转成 JSON 放在这个环境变量里交给风。 */
@@ -111,8 +119,16 @@ function secretFieldIn(value: unknown): string | undefined {
   return undefined;
 }
 
-/** 读配置并校验。密钥类字段一律拒绝（哪一层都查，网址的查询参数也查），配置只记连哪些端点。 */
-export function loadMcpConfig(filePath: string = MCP_CONFIG_FILE): McpConfig {
+/** 网址的查询参数里有没有密钥名；Magpie 那份用它来决定跳过，不打印参数值。 */
+function secretQueryKey(url: string): string | undefined {
+  for (const key of new URL(url).searchParams.keys()) {
+    if (SECRET_KEY.test(key)) return key;
+  }
+  return undefined;
+}
+
+/** 读并校验 MCP服务器.json；读坏了照旧抛错，由调用方记一行、这次不接。 */
+function parseMcpConfigFile(filePath: string): McpHttpServerConfig[] {
   const parsed: unknown = JSON.parse(readFileSync(filePath, 'utf8'));
   if (!isRecord(parsed) || !Array.isArray(parsed.servers)) {
     throw new Error(`MCP 配置格式不对：${filePath} 缺少 servers 数组`);
@@ -129,22 +145,115 @@ export function loadMcpConfig(filePath: string = MCP_CONFIG_FILE): McpConfig {
       throw new Error(`MCP 配置第 ${index + 1} 项的 name 不对`);
     if (typeof url !== 'string' || !/^https?:\/\//.test(url))
       throw new Error(`MCP 配置第 ${index + 1} 项的 url 不对`);
-    const query = new URL(url).searchParams;
-    for (const key of query.keys()) {
-      if (SECRET_KEY.test(key))
-        throw new Error(`MCP 配置第 ${index + 1} 项的 url 不能带密钥参数：${key}`);
-    }
+    const key = secretQueryKey(url);
+    if (key !== undefined)
+      throw new Error(`MCP 配置第 ${index + 1} 项的 url 不能带密钥参数：${key}`);
     if (typeof enabled !== 'boolean')
       throw new Error(`MCP 配置第 ${index + 1} 项的 enabled 不是布尔值`);
     return { name, url, enabled };
   });
   const names = new Set(servers.map((server) => server.name));
   if (names.size !== servers.length) throw new Error('MCP 配置的 name 不能重复');
-  return { servers };
+  return servers;
+}
+
+/**
+ * 读 Magpie 按 claude 格式写的 MCP 文件：网址型、命令型都认，全部算打开。
+ * 文件不在就当没有；读坏了、条目有问题都只记一行跳过那台，不拦别的服务器和任务，也不写任何值。
+ */
+export function loadMagpieMcpServers(
+  filePath: string = MAGPIE_MCP_FILE,
+  log: (line: string) => void = defaultLog,
+): McpServerConfig[] {
+  if (!existsSync(filePath)) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(filePath, 'utf8'));
+  } catch (error) {
+    log(`Magpie的MCP.json 读不了，这份里的 MCP 这次不接：${errorText(error)}`);
+    return [];
+  }
+  if (!isRecord(parsed) || !isRecord(parsed.mcpServers)) {
+    log('Magpie的MCP.json 格式不对（要 {"mcpServers":{…}}），这份里的 MCP 这次不接');
+    return [];
+  }
+  const servers: McpServerConfig[] = [];
+  for (const [name, raw] of Object.entries(parsed.mcpServers)) {
+    if (name.length === 0) {
+      log('Magpie的MCP.json 里有空名字的条目，跳过');
+      continue;
+    }
+    if (!isRecord(raw)) {
+      log(`Magpie的MCP.json 里的「${name}」不是对象，跳过`);
+      continue;
+    }
+    const secret = secretFieldIn(raw);
+    if (secret !== undefined) {
+      log(`Magpie的MCP.json 里的「${name}」有密钥字段 ${secret}，跳过`);
+      continue;
+    }
+    const type = raw.type;
+    if (type === 'sse') {
+      log(`Magpie的MCP.json 里的「${name}」是 sse 类型，风只接 http 和本机程序，跳过`);
+      continue;
+    }
+    if (typeof raw.command === 'string' && raw.command.length > 0) {
+      servers.push({
+        name,
+        command: raw.command,
+        args: Array.isArray(raw.args) ? raw.args.map((value) => envText(value)) : [],
+        env: envRecord(raw.env),
+        enabled: true,
+        说明: MAGPIE_MCP_DESCRIPTION,
+      });
+      continue;
+    }
+    if (typeof raw.url === 'string' && (type === undefined || type === 'http')) {
+      if (!/^https?:\/\//.test(raw.url)) {
+        log(`Magpie的MCP.json 里的「${name}」的 url 不对，跳过`);
+        continue;
+      }
+      const key = secretQueryKey(raw.url);
+      if (key !== undefined) {
+        log(`Magpie的MCP.json 里的「${name}」的 url 带密钥参数 ${key}，跳过`);
+        continue;
+      }
+      servers.push({
+        name,
+        url: raw.url,
+        enabled: true,
+        说明: MAGPIE_MCP_DESCRIPTION,
+      });
+      continue;
+    }
+    log(`Magpie的MCP.json 里的「${name}」既不是 http 网址也不是本机程序，跳过`);
+  }
+  return servers;
+}
+
+/**
+ * 开工时读配置：MCP服务器.json 先读，再并上 Magpie 写的那份；重名用 MCP服务器.json 那份。
+ * 两份都不在才报错；只有 Magpie 那份在时也能开工。Magpie 那份的毛病只记日志，不抛。
+ */
+export function loadMcpConfig(
+  filePath: string = MCP_CONFIG_FILE,
+  magpieFilePath: string = MAGPIE_MCP_FILE,
+  log: (line: string) => void = defaultLog,
+): McpConfig {
+  const primaryExists = existsSync(filePath);
+  if (!primaryExists && !existsSync(magpieFilePath)) {
+    throw new Error(`MCP 配置格式不对：${filePath} 缺少 servers 数组`);
+  }
+  const primary = primaryExists ? parseMcpConfigFile(filePath) : [];
+  const fromMagpie = loadMagpieMcpServers(magpieFilePath, log);
+  const names = new Set(primary.map((server) => server.name));
+  return {
+    servers: [...primary, ...fromMagpie.filter((server) => !names.has(server.name))],
+  };
 }
 
 /** 设置页点选后只连打开的那几个。 */
-export function enabledServers(config: McpConfig): McpHttpServerConfig[] {
+export function enabledServers(config: McpConfig): McpServerConfig[] {
   return config.servers.filter((server) => server.enabled);
 }
 

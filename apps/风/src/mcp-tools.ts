@@ -119,13 +119,14 @@ export function selectMcpServers(
   const unique = [...new Set(requested)];
   if (config === undefined && unique.length > 0) {
     throw new Error(
-      `没有可用的 MCP 配置（MCP服务器.json 不在或读不了），点名的「${unique.join('」「')}」接不上`,
+      `没有可用的 MCP 配置（MCP服务器.json 和 Magpie的MCP.json 都不在或读不了），点名的「${unique.join('」「')}」接不上`,
     );
   }
   const byName = new Map((config?.servers ?? []).map((server) => [server.name, server]));
   return unique.map((name) => {
     const server = byName.get(name);
-    if (server === undefined) throw new Error(`MCP服务器.json 里没有「${name}」这台服务器`);
+    if (server === undefined)
+      throw new Error(`MCP服务器.json 和 Magpie的MCP.json 里没有「${name}」这台服务器`);
     return server;
   });
 }

@@ -225,7 +225,7 @@ describe('MCP 配置', () => {
     expect(
       config.servers.some((server) => 'apiKey' in server || 'token' in server || 'key' in server),
     ).toBe(false);
-    expect(config.servers[4]?.url).toBe('https://mcp.deepwiki.com/mcp');
+    expect(config.servers[4]).toMatchObject({ url: 'https://mcp.deepwiki.com/mcp' });
   });
 
   it('只挑出打开的服务器', () => {
@@ -268,6 +268,146 @@ describe('MCP 配置', () => {
       loadMcpConfig(write({ ...base, url: 'https://example.com/mcp?token=假的' })),
     ).toThrow('token');
     expect(loadMcpConfig(write(base)).servers).toHaveLength(1);
+  });
+});
+
+describe('Magpie 写的 MCP 文件', () => {
+  const writePair = (
+    primary: unknown,
+    magpie: string | undefined,
+  ): { primaryPath: string; magpiePath: string; logs: string[] } => {
+    const dirPath = mkdtempSync(join(tmpdir(), 'feng-magpie-mcp-'));
+    cleanup.push(() => rmSync(dirPath, { recursive: true, force: true }));
+    const primaryPath = join(dirPath, 'MCP服务器.json');
+    const magpiePath = join(dirPath, 'Magpie的MCP.json');
+    writeFileSync(primaryPath, JSON.stringify(primary), 'utf8');
+    if (magpie !== undefined) writeFileSync(magpiePath, magpie, 'utf8');
+    return { primaryPath, magpiePath, logs: [] as string[] };
+  };
+
+  it('网址型（http 和只有 url）都转成开着的服务器，说明写 Magpie 资源库', () => {
+    const { primaryPath, magpiePath, logs } = writePair(
+      { servers: [] },
+      JSON.stringify({
+        mcpServers: {
+          deepwiki: { type: 'http', url: 'https://mcp.deepwiki.com/mcp' },
+          web: { url: 'http://127.0.0.1:3425/mcp/magpie/web-search' },
+        },
+      }),
+    );
+    const config = loadMcpConfig(primaryPath, magpiePath, (line) => logs.push(line));
+    expect(config.servers).toEqual([
+      {
+        name: 'deepwiki',
+        url: 'https://mcp.deepwiki.com/mcp',
+        enabled: true,
+        说明: 'Magpie 资源库',
+      },
+      {
+        name: 'web',
+        url: 'http://127.0.0.1:3425/mcp/magpie/web-search',
+        enabled: true,
+        说明: 'Magpie 资源库',
+      },
+    ]);
+    expect(logs).toEqual([]);
+  });
+
+  it('命令型转成走标准输入输出的本机程序，参数与环境变量照带', () => {
+    const { primaryPath, magpiePath, logs } = writePair(
+      { servers: [] },
+      JSON.stringify({
+        mcpServers: {
+          memory: {
+            command: 'node',
+            args: ['m.mjs', 'memory'],
+            env: { ROLE: 'reader', PORT: 52134 },
+          },
+        },
+      }),
+    );
+    const config = loadMcpConfig(primaryPath, magpiePath, (line) => logs.push(line));
+    expect(config.servers).toEqual([
+      {
+        name: 'memory',
+        command: 'node',
+        args: ['m.mjs', 'memory'],
+        env: { ROLE: 'reader', PORT: '52134' },
+        enabled: true,
+        说明: 'Magpie 资源库',
+      },
+    ]);
+    expect(logs).toEqual([]);
+  });
+
+  it('sse 那条跳过并记一行原因，别的照接', () => {
+    const { primaryPath, magpiePath, logs } = writePair(
+      { servers: [] },
+      JSON.stringify({
+        mcpServers: {
+          stream: { type: 'sse', url: 'http://127.0.0.1:3425/sse' },
+          web: { type: 'http', url: 'http://127.0.0.1:3425/mcp' },
+        },
+      }),
+    );
+    const config = loadMcpConfig(primaryPath, magpiePath, (line) => logs.push(line));
+    expect(config.servers.map((server) => server.name)).toEqual(['web']);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toContain('sse');
+    expect(logs[0]).toContain('stream');
+  });
+
+  it('文件不在或读坏了都不影响原配置，坏文件只记一行', () => {
+    const primary = { servers: [{ name: 'a', url: 'https://example.com/mcp', enabled: false }] };
+    const missing = writePair(primary, undefined);
+    expect(
+      loadMcpConfig(missing.primaryPath, missing.magpiePath, (line) => missing.logs.push(line))
+        .servers,
+    ).toEqual(primary.servers);
+    expect(missing.logs).toEqual([]);
+
+    const broken = writePair(primary, '{坏掉的 json');
+    expect(
+      loadMcpConfig(broken.primaryPath, broken.magpiePath, (line) => broken.logs.push(line))
+        .servers,
+    ).toEqual(primary.servers);
+    expect(broken.logs).toHaveLength(1);
+    expect(broken.logs[0]).toContain('读不了');
+  });
+
+  it('和 MCP服务器.json 重名时用 MCP服务器.json 那份', () => {
+    const primary = {
+      servers: [{ name: 'deepwiki', url: 'https://old.example.com/mcp', enabled: false }],
+    };
+    const { primaryPath, magpiePath, logs } = writePair(
+      primary,
+      JSON.stringify({
+        mcpServers: { deepwiki: { type: 'http', url: 'https://new.example.com/mcp' } },
+      }),
+    );
+    const config = loadMcpConfig(primaryPath, magpiePath, (line) => logs.push(line));
+    expect(config.servers).toHaveLength(1);
+    expect(config.servers[0]).toEqual(primary.servers[0]);
+    expect(logs).toEqual([]);
+  });
+
+  it('带密钥字段的跳过并记一行，不把值写进日志', () => {
+    const { primaryPath, magpiePath, logs } = writePair(
+      { servers: [] },
+      JSON.stringify({
+        mcpServers: {
+          good: { type: 'http', url: 'http://127.0.0.1:3425/mcp' },
+          badEnv: { command: 'node', env: { API_KEY: '绝不能出现的值' } },
+          auth: { command: 'node', env: { Authorization: 'Bearer 绝不能出现的值' } },
+          badUrl: { type: 'http', url: 'http://127.0.0.1:3425/mcp?token=绝不能出现的值' },
+        },
+      }),
+    );
+    const config = loadMcpConfig(primaryPath, magpiePath, (line) => logs.push(line));
+    expect(config.servers.map((server) => server.name)).toEqual(['good']);
+    expect(logs).toHaveLength(3);
+    expect(logs.every((line) => line.includes('密钥'))).toBe(true);
+    expect(logs.join('\n')).not.toContain('绝不能出现的值');
   });
 });
 

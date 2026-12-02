@@ -28,6 +28,8 @@
 
 派活还会经环境变量 `FENG_MCP_SERVERS` 交来几台（ACP 会话的 `mcpServers` 原样转成 JSON，比如任务中心给辅助蜂群看任务卡、报卡住的那台）：带 `command` 的起本机程序、经标准输入输出连，带 `url` 的按网址连；它们总是接上，和配置文件重名时用派活那份。里面有基座的令牌，只在内存里，不写日志、不进会话记录。
 
+`FENG_HOME` 目录下还可以放一份 `Magpie的MCP.json`，由 Magpie 写：在 Magpie 的「资源库 → MCP 服务器」给风勾选后，Magpie 按 claude 格式（`{"mcpServers":{名字:{…}}}`）写进来。风开工时一并读：`{"type":"http","url":…}` 或只写 `url` 的按网址连，`{"command":…,"args":[…],"env":{…}}` 起本机程序、经标准输入输出连；这些条目都算开着，说明写「Magpie 资源库」，`--tools mcp:名字` 也能点名。`type` 是 `sse` 的跳过并记一行原因。文件不在就当没有；读坏了、条目带密钥字段（字段名带 key、token、secret、password 或叫 Authorization）都只记一行 `mcp_warning`、跳过那台，不影响别的服务器和任务，日志里不写值。和 `MCP服务器.json` 重名时用 `MCP服务器.json` 那份，`FENG_MCP_SERVERS` 仍是最高优先级。
+
 客户端在 `src/mcp-client.ts`，用 `@modelcontextprotocol/sdk` 的 `Client` 加 `StreamableHTTPClientTransport`（按网址）或 `StdioClientTransport`（本机程序）连，不手写协议。`src/mcp-tools.ts` 把连上的服务器的工具包成风自己的工具，开工时并进工具表：
 
 - 接哪几台：没给 `--tools` 时连 `enabled` 为真的；给了 `--tools` 时只连写了 `mcp:服务器名` 的那几台，开没开都连，同一台写两遍只连一次，一台没写就一台不连。点名的服务器配置里没有、或整份配置都不在，直接报错，不开会话。
