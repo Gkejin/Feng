@@ -315,7 +315,7 @@ export function Timeline({
         ref={scrollRef}
         className="flow"
         role="log"
-        aria-label="群聊消息"
+        aria-label="对话消息"
         aria-live="off"
         onScroll={onScroll}
       >
@@ -362,7 +362,7 @@ export function Timeline({
         )}
         {forced === 'empty-primary' && (
           <div className="flow-empty">
-            <p className="flow-empty-title">这个群还没有消息</p>
+            <p className="flow-empty-title">这个帮手小组还没有消息</p>
             <p className="flow-hint">说一句要做什么，成员会在这里回话</p>
             <button
               type="button"
@@ -385,7 +385,7 @@ export function Timeline({
             </div>
           ) : entries.length === 0 && noMembers ? (
             <div className="sheet-empty">
-              <h2 className="sheet-empty-title">这个群还没有成员</h2>
+              <h2 className="sheet-empty-title">这个帮手小组还没有成员</h2>
               <p className="flow-hint">把要一起干活的成员拉进来，就能在这里跟他们说话。</p>
               <button
                 type="button"
@@ -400,7 +400,7 @@ export function Timeline({
             <FirstChat sessionId={sessionId} />
           ) : entries.length === 0 ? (
             <div className="flow-empty">
-              <p className="flow-empty-title">这个群还没有消息</p>
+              <p className="flow-empty-title">这个帮手小组还没有消息</p>
               <p className="flow-hint">说一句要做什么，成员会在这里回话</p>
               <button
                 type="button"

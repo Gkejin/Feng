@@ -97,14 +97,14 @@ function actorText(actor: string, memberName: NameOf): string {
   return actor === '' ? '未知操作者' : memberName(actor);
 }
 
-/** 一块记忆归谁：成员私有、某个群的，还是各群共用；名字从群和成员名单里查，查不到才露编号。 */
+/** 一块记忆归谁：成员私有、某个群的，还是各小组共用；名字从群和成员名单里查，查不到才露编号。 */
 function scopeText(
   block: Pick<MemoryBlock, 'scope' | 'groupId' | 'memberId'>,
   groupName: NameOf,
   memberName: NameOf,
 ): string {
   if (block.scope === 'member') return `${memberName(block.memberId)} 私有`;
-  return block.groupId === '' ? '各群共用' : `群「${groupName(block.groupId)}」`;
+  return block.groupId === '' ? '各小组共用' : `小组「${groupName(block.groupId)}」`;
 }
 
 /** 文件在记忆文件夹里的位置，用斜杠写；不在里面就照原样给。 */
@@ -691,7 +691,7 @@ export function MemoryPage({
     : currentBlock !== undefined && draft !== null
       ? `${scopeText(currentBlock, groupName, memberName)} · 改过 ${Math.max(0, draft.expectedVersion - 1)} 次 · 上次写 ${clock(currentBlock.updatedAt)}`
       : isNewBlock
-        ? '各群共用 · 起好名字再保存'
+        ? '各小组共用 · 起好名字再保存'
         : ''; // 标题已经写着「还没有打开内容」，下面这行不再重复一遍
   const currentContent = document === null ? (draft?.content ?? '') : documentDraft;
   const setCurrentContent = (value: string): void => {

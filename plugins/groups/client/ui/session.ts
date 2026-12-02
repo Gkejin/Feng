@@ -57,7 +57,7 @@ let current: Session | null = null;
 
 function live(): Session {
   if (current === null) {
-    throw new Error('群插件还没装上');
+    throw new Error('帮手小组插件还没装上');
   }
   return current;
 }
@@ -322,12 +322,12 @@ export function startGroups(host: PluginHost): Disposer {
   });
   // 命令都带上界面上的名字：命令面板照它列，名字与菜单、按钮同名。
   host.commands.register('groups.newGroup', {
-    label: '建一个群',
-    keywords: ['新建群', '起个群'],
+    label: '新建帮手小组',
+    keywords: ['新建小组', '创建小组', '起个小组', '建群', '新建群'],
     run: () => ui.getState().openDialog('new'),
   });
   host.commands.register('groups.openSettings', {
-    label: '群设置',
+    label: '小组设置',
     keywords: ['成员', '角色'],
     run: () => ui.getState().openDialog('settings'),
   });

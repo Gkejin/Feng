@@ -474,7 +474,7 @@ export function App() {
       {
         id: 'shell.openMemory',
         label: '打开记忆管理',
-        keywords: ['记忆', '规则', '群记忆', '成员记忆', '项目资料', '撤销'],
+        keywords: ['记忆', '规则', '小组记忆', '群记忆', '成员记忆', '项目资料', '撤销'],
         run: () => openMemory(),
       },
       {

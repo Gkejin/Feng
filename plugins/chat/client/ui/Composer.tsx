@@ -212,7 +212,7 @@ export function Composer({
   const blocked = storageBlocked
     ? '移动硬盘断开了，暂时发不出去'
     : noMembers
-      ? '这个群还没有成员，发了也没人接'
+      ? '这个帮手小组还没有成员，发了也没人接'
       : '';
   // 位置拿不到的附件发出去成员也读不到：先移除它再发
   const unreadable = chips.filter((chip) => chip.path === '');

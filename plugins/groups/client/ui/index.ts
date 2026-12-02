@@ -8,11 +8,11 @@ import './groups.css';
 /** 群：左栏的群列表和成员、新建群和群设置两个对话框；把群工作区作为服务给对话和审批插件用。 */
 export default definePlugin({
   id: 'groups',
-  title: '群',
+  title: '帮手小组',
   backend: 'groups',
   activate: startGroups,
   contributes: [
-    { slot: 'region.left', component: GroupList, region: { name: '群与对话', tab: '群列表' } },
+    { slot: 'region.left', component: GroupList, region: { name: '帮手小组与对话', tab: '小组列表' } },
     { slot: 'app.overlay', component: GroupDialogs },
     { slot: 'app.status', component: LiveStatus, order: 20 },
   ],

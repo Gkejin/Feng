@@ -43,6 +43,6 @@ export default definePlugin({
   requires: [WORKSPACE],
   activate: startChat,
   contributes: [
-    { slot: 'region.center', component: ChatSheet, region: { name: '群聊', tab: '群聊' } },
+    { slot: 'region.center', component: ChatSheet, region: { name: '对话', tab: '对话' } },
   ],
 });

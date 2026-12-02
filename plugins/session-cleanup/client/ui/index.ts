@@ -6,7 +6,7 @@ import './session-cleanup.css';
 /** 辅助蜂群对话清理：设置页里的一节，只列风和 Marvis 的辅助蜂群对话。 */
 export default definePlugin({
   id: 'session-cleanup',
-  title: '辅助蜂群对话清理',
+  title: '清理帮手对话',
   backend: 'session-cleanup',
   activate: startSessionCleanup,
   contributes: [{ slot: 'settings.section', component: SessionCleanupPanel }],

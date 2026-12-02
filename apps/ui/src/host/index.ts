@@ -273,7 +273,7 @@ function exportResultOf(
   const reply = asDict(state['exportFile']);
   if (reply['requestId'] !== requestId) return null;
   if (reply['ok'] !== true) {
-    return { ok: false, reason: text(reply['error'], '群服务没交回导出结果，再导一次试试') };
+    return { ok: false, reason: text(reply['error'], '导出结果没交回来，再导一次试试') };
   }
   const result = asDict(reply['result']);
   const path = text(result['path']);
@@ -299,7 +299,7 @@ export function exportSession(sessionId: string): Promise<SessionExportResult> {
       if (result !== null) finish(result);
     });
     timer = setTimeout(() => {
-      finish({ ok: false, reason: '群服务没回话，再导一次试试' });
+      finish({ ok: false, reason: '导出超时没回话，再导一次试试' });
     }, GROUPS_EXPORT_WAIT_MS);
     api.fengApp
       .groupsCommand({ op: 'exportToFile', sessionId, requestId })

@@ -517,15 +517,15 @@ export function GroupList() {
         <Icon name="search" />
         <input
           type="search"
-          aria-label="搜索群和对话"
-          placeholder="搜索群和对话"
+          aria-label="搜索帮手小组和对话"
+          placeholder="搜索小组和对话"
           value={keyword}
           onChange={(event) => onKeyword(event.target.value)}
         />
       </label>
       {!searching && (
         <div className="side-sec">
-          <span>群</span>
+          <span>帮手小组</span>
           <button type="button" className="side-add" onClick={() => openDialog('new')}>
             <Icon name="plus" small />
             新建
@@ -533,18 +533,18 @@ export function GroupList() {
         </div>
       )}
       {data.ready && data.groups.length === 0 && !searching && (
-        <p className="side-empty">还没有群</p>
+        <p className="side-empty">还没有帮手小组</p>
       )}
-      {nothingFound && <p className="side-empty">没找到含「{needle}」的群、对话或消息</p>}
+      {nothingFound && <p className="side-empty">没找到含「{needle}」的帮手小组、对话或消息</p>}
 
       {searching ? (
         <>
           {groupResults.length > 0 && (
             <>
               <div className="side-sec">
-                <span>群</span>
+                <span>帮手小组</span>
               </div>
-              <ul className="group-list" aria-label="群的搜索结果">
+              <ul className="group-list" aria-label="帮手小组的搜索结果">
                 {groupResults.map((group) => (
                   <li key={group.id}>
                     <button
@@ -625,7 +625,7 @@ export function GroupList() {
         </>
       ) : (
         <>
-          <ul className="group-list" aria-label="群列表">
+          <ul className="group-list" aria-label="帮手小组列表">
             {groups.map((group) => {
               const pending = pendingInGroup(data, waitingCards, group.id);
               const replying = runningInGroup(data, group.id).length;
@@ -778,7 +778,7 @@ export function GroupList() {
           {active !== null && active.members.length > 0 && (
             <>
               <div className="side-sec">
-                <span>群成员</span>
+                <span>小组成员</span>
               </div>
               <ul className="person-list" aria-label={`${active.name}的成员`}>
                 {active.members.map((member) => {

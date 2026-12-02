@@ -105,7 +105,7 @@ export function KnowledgeAsk({
       onNavigate?.();
       return;
     }
-    setMessage('还没有管家对话：先建一个有「风」的群，再来点这里');
+    setMessage('还没有管家对话：先新建一个有「风」的帮手小组，再来点这里');
   };
 
   const remember = (): void => {

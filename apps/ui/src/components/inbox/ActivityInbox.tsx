@@ -189,7 +189,7 @@ export function ActivityInbox({ onJump }: { readonly onJump: (item: ActivityItem
                       {memberDisplayName(item.memberName, item.memberId).slice(0, 1)}
                     </span>
                     <b>
-                      {memberDisplayName(item.memberName, item.memberId)} · {item.groupName || '群'}
+                      {memberDisplayName(item.memberName, item.memberId)} · {item.groupName || '小组'}
                     </b>
                     <time>{ago(item.at, now)}</time>
                   </div>

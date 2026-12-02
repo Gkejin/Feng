@@ -187,7 +187,7 @@ export function DecisionCard({ decisionId }: { decisionId: string }) {
             className="link-btn decision-fallback"
             onClick={() => askInGroup(`@${asker} 关于「${decision.question}」：`)}
           >
-            都不合适，回群里说
+            都不合适，回小组里说
           </button>
         </div>
         {error !== '' && (

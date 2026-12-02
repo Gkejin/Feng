@@ -35,7 +35,7 @@ export function parseGroup(value: unknown): GroupView | null {
     .filter((member): member is MemberOption => member !== null);
   return {
     id,
-    name: text(record['name'], '未命名的群'),
+    name: text(record['name'], '未命名小组'),
     members,
     roles: list(record['roles']).filter((role): role is string => typeof role === 'string'),
     createdAt: count(record['createdAt']),

@@ -22,7 +22,7 @@ function NewGroupDialog({ open, onClose }: { open: boolean; onClose: () => void 
   }, [open]);
 
   const blocked =
-    name.trim() === '' ? '先给群起个名字' : picked.length === 0 ? '至少拉一个成员进来' : '';
+    name.trim() === '' ? '先给帮手小组起个名字' : picked.length === 0 ? '至少拉一个成员进来' : '';
 
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -49,10 +49,10 @@ function NewGroupDialog({ open, onClose }: { open: boolean; onClose: () => void 
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay" />
         <Dialog.Content className="dialog" aria-describedby={undefined}>
-          <Dialog.Title className="dialog-title">新建群</Dialog.Title>
+          <Dialog.Title className="dialog-title">新建帮手小组</Dialog.Title>
           <form onSubmit={(event) => void submit(event)}>
             <label className="field">
-              <span className="field-label">群名</span>
+              <span className="field-label">小组名称</span>
               <input
                 className="field-input"
                 value={name}
@@ -116,7 +116,7 @@ function NewGroupDialog({ open, onClose }: { open: boolean; onClose: () => void 
                 aria-disabled={blocked !== '' || busy}
                 aria-describedby={blocked === '' ? undefined : 'new-group-blocked'}
               >
-                建群
+                新建小组
               </button>
             </div>
           </form>
@@ -154,7 +154,7 @@ function GroupSettingsDialog({ open, onClose }: { open: boolean; onClose: () => 
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay" />
         <Dialog.Content className="dialog" aria-describedby={undefined}>
-          <Dialog.Title className="dialog-title">群设置 · {group?.name}</Dialog.Title>
+          <Dialog.Title className="dialog-title">小组设置 · {group?.name}</Dialog.Title>
           <div className="field">
             <span className="field-label">成员</span>
             <ul className="person-list">
@@ -174,7 +174,7 @@ function GroupSettingsDialog({ open, onClose }: { open: boolean; onClose: () => 
             </ul>
           </div>
           <fieldset className="field">
-            <legend className="field-label">这个群用到的角色</legend>
+            <legend className="field-label">这个帮手小组用到的角色</legend>
             <ul className="check-list">
               {ROLE_TABLE.map((role) => (
                 <li key={role}>

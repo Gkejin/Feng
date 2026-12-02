@@ -74,9 +74,9 @@ export function ChatSheet() {
         <div className="sheet-empty">
           {ready ? (
             <>
-              <h2 className="sheet-empty-title">还没有群</h2>
+              <h2 className="sheet-empty-title">还没有帮手小组</h2>
               <p className="flow-hint">
-                建一个群，把要一起干活的成员拉进来，就能在这里跟他们说话。
+                新建一个帮手小组，把要一起干活的成员拉进来，就能在这里跟他们说话。
               </p>
               <button
                 type="button"
@@ -84,7 +84,7 @@ export function ChatSheet() {
                 onClick={() => host.commands.run('groups.newGroup')}
               >
                 <Icon name="plus" small />
-                建一个群
+                新建帮手小组
               </button>
             </>
           ) : (
@@ -146,8 +146,8 @@ export function ChatSheet() {
           <button
             type="button"
             className="icon-btn"
-            aria-label="群设置"
-            title="群设置"
+            aria-label="小组设置"
+            title="小组设置"
             onClick={() => host.commands.run('groups.openSettings')}
           >
             <Icon name="users" />
@@ -159,7 +159,7 @@ export function ChatSheet() {
       {/* 群里没成员时，新对话也先说缺成员：不然发不出去却看不到原因 */}
       {group.members.length === 0 && (sessionId === '' || newSessionPending) ? (
         <div className="sheet-empty">
-          <h2 className="sheet-empty-title">这个群还没有成员</h2>
+          <h2 className="sheet-empty-title">这个帮手小组还没有成员</h2>
           <p className="flow-hint">把要一起干活的成员拉进来，就能在这里跟他们说话。</p>
           <button
             type="button"
@@ -180,7 +180,7 @@ export function ChatSheet() {
       ) : sessionId === '' ? (
         <div className="flow">
           <div className="flow-empty">
-            <p className="flow-empty-title">这个群还没有消息</p>
+            <p className="flow-empty-title">这个帮手小组还没有消息</p>
             <p className="flow-hint">说一句要做什么，成员会在这里回话</p>
           </div>
         </div>
