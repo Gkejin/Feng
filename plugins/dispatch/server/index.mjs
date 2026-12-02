@@ -78,6 +78,23 @@ const APPROVAL_COMMAND_EVENT = 'approvals/command';
 const GROUPS_COMMAND_EVENT = 'groups/command';
 const GROUPS_STATE_EVENT = 'groups/state';
 const PLUGIN_ID = 'dispatch';
+/** 基座关停前广播的收手事件；字符串照 base/src/http.ts 写死，跨 .mjs 不引 TS。 */
+const SHUTDOWN_PREPARE_EVENT = 'shutdown/prepare';
+const SHUTDOWN_RUNNING_EVENT = 'shutdown/running';
+/** 进程级只挂一个监听，多个派活实例共用，免得测试或热重载把事件发射器撑爆。 */
+const liveShutdownPrepareHandlers = new Set();
+function broadcastProcessShutdownPrepare(payload) {
+  for (const handler of [...liveShutdownPrepareHandlers]) {
+    try {
+      handler(payload);
+    } catch {
+      // 单个实例收手失败不挡别家。
+    }
+  }
+}
+if (typeof process !== 'undefined' && typeof process.on === 'function') {
+  process.on(SHUTDOWN_PREPARE_EVENT, broadcastProcessShutdownPrepare);
+}
 const SCHEDULES_STORE_SERVICE = 'dispatch:schedules-store';
 const WORKTREES_STORE_SERVICE = 'worktrees:store';
 const DISPATCH_RULES_SERVICE = 'dispatch-rules:service';
@@ -372,6 +389,34 @@ export default async function apply(ctx, resources) {
     );
   }
 
+  /** 回给基座的在跑会话数：closed / idle 不算还占着成员。 */
+  function activeShutdownSessionCount() {
+    return state.runningSessions.filter(
+      (session) => session.status !== 'closed' && session.status !== 'idle',
+    ).length;
+  }
+
+  function reportShutdownRunning(requestId) {
+    const payload = {
+      pluginId: 'dispatch',
+      count: activeShutdownSessionCount(),
+      ...(typeof requestId === 'string' && requestId !== '' ? { requestId } : {}),
+    };
+    if (typeof process !== 'undefined' && typeof process.emit === 'function') {
+      process.emit(SHUTDOWN_RUNNING_EVENT, payload);
+    }
+    if (typeof ctx.emit === 'function') ctx.emit(SHUTDOWN_RUNNING_EVENT, payload);
+  }
+
+  function beginShutdownPrepare(payload) {
+    const requestId = isRecord(payload) ? str(payload['requestId']) : '';
+    if (!stoppingForShutdown) {
+      stoppingForShutdown = true;
+      emitState();
+    }
+    reportShutdownRunning(requestId);
+  }
+
   /**
    * 风重启后对账：任务中心里在做、却对不上现有会话的任务（派活程序领的），放回队里重派，不算谁失败。
    * 主助手自己标在做的（claim.bySelf 为 true）没有成员会话，不在此列，留着不动。
@@ -442,6 +487,8 @@ export default async function apply(ctx, resources) {
   let lastScheduleCatchUpAt = null;
   /** 风重启后对账只做一次：拿到任务中心状态后，把对不上会话的在做任务放回队里。 */
   let orphanRequeueStarted = false;
+  /** 收到准备关停就一直保持收手：不领新活、不起新会话，手上这轮照跑完。 */
+  let stoppingForShutdown = false;
   let lastReadOnlySnapshot = '';
   const queuedTaskTitles = new Map();
   let readOnlyStartedAt = null;
@@ -699,6 +746,7 @@ export default async function apply(ctx, resources) {
   }
 
   async function runMissedOnStartup() {
+    if (stoppingForShutdown) return;
     if (state.paused) {
       return;
     }
@@ -717,6 +765,7 @@ export default async function apply(ctx, resources) {
   }
 
   async function runScheduledDispatch() {
+    if (stoppingForShutdown) return;
     if (state.paused) {
       return;
     }
@@ -1156,6 +1205,7 @@ export default async function apply(ctx, resources) {
 
   /** 一个会话关闭后，把这家被挡下的任务按原顺序补派出去。 */
   function drainDeferred(memberId) {
+    if (stoppingForShutdown) return;
     for (const [taskId, deferred] of [...state.deferredDispatches]) {
       if (deferred.config.memberId !== memberId) {
         continue;
@@ -1224,6 +1274,7 @@ export default async function apply(ctx, resources) {
   }
 
   function startAndPrompt(config, prompt) {
+    if (stoppingForShutdown) return;
     const servers = mcpServersFor(config);
     const memberId = str(config.memberId, 'fake-member');
     const logFile =
@@ -1420,6 +1471,7 @@ export default async function apply(ctx, resources) {
   }
 
   async function dispatchTask(payload) {
+    if (stoppingForShutdown) return;
     const record = isRecord(payload) ? payload : {};
     const taskId = str(record['taskId'], `task-${Date.now()}`);
     const sessionId = str(record['sessionId'], `m9-${taskId}`);
@@ -1593,6 +1645,7 @@ export default async function apply(ctx, resources) {
   }
 
   async function dualDispatch(payload) {
+    if (stoppingForShutdown) return;
     const record = isRecord(payload) ? payload : {};
     const taskId = str(record['taskId'], `dual-${Date.now()}`);
     const requested = Array.isArray(record['memberIds'])
@@ -1945,6 +1998,7 @@ export default async function apply(ctx, resources) {
       ctx.emit('plugin/log', { type: 'plugin/log', pluginId: 'dispatch', level: 'info', message }),
   });
   const runCenter = (job) => {
+    if (stoppingForShutdown) return;
     void Promise.resolve()
       .then(job)
       .catch((error) => {
@@ -1956,6 +2010,7 @@ export default async function apply(ctx, resources) {
   };
   // 另外两件照旧每 30 秒：按成员清欠着的派活、任务中心领活。定时派活不搭这班车，见 armScheduleTick。
   const timer = resources.timer?.setInterval(() => {
+    if (stoppingForShutdown) return;
     for (const memberId of new Set(
       [...state.deferredDispatches.values()].map((item) => item.config.memberId),
     )) {
@@ -1967,6 +2022,8 @@ export default async function apply(ctx, resources) {
   // 定时派活单独走递归 setTimeout，同样走基座登记、卸载收回；装载完先排第一拍。
   rescheduleScheduleTick();
   ctx.effect(() => {
+    const stopShutdownPrepare = ctx.on(SHUTDOWN_PREPARE_EVENT, beginShutdownPrepare);
+    liveShutdownPrepareHandlers.add(beginShutdownPrepare);
     const stopCommand = ctx.on(DISPATCH_COMMAND_EVENT, (payload) => {
       void handleCommand(payload).catch((error) => {
         emitNotice('tone_blocked', error instanceof Error ? error.message : String(error));
@@ -2252,6 +2309,8 @@ export default async function apply(ctx, resources) {
     });
 
     return () => {
+      stopShutdownPrepare?.();
+      liveShutdownPrepareHandlers.delete(beginShutdownPrepare);
       // 卸载后不再排下一次：挂起的这支当场收回，回掉里再进来也直接返回。
       scheduleTicksStopped = true;
       scheduleTickHandle?.dispose();

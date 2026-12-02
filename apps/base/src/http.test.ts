@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it } from 'vitest';
 import { APP_CSP, AppError } from '@feng/contracts';
-import { startBaseServer, TOKEN_HEADER } from './http';
+import { SHUTDOWN_PREPARE_EVENT, SHUTDOWN_RUNNING_EVENT, startBaseServer, TOKEN_HEADER } from './http';
 import { REQUEST_TIMEOUT_MS } from './request-guard';
 import { BASE_VERSION } from './version';
 
@@ -65,6 +65,34 @@ describe('基座 HTTP 接口', () => {
     server = started.server;
     const response = await fetch(`http://127.0.0.1:${started.port}/version`, {
       headers: { [TOKEN_HEADER]: 'wrong' },
+    });
+    expect(response.status).toBe(401);
+  });
+
+  it('准备关停要令牌，广播后回在跑的派活会话数', async () => {
+    const started = await startBaseServer(TOKEN);
+    server = started.server;
+    const onPrepare = (payload: { requestId: string }): void => {
+      process.emit(SHUTDOWN_RUNNING_EVENT, { requestId: payload.requestId, count: 2 });
+    };
+    process.on(SHUTDOWN_PREPARE_EVENT, onPrepare);
+    try {
+      const response = await fetch(`http://127.0.0.1:${started.port}/shutdown/prepare`, {
+        method: 'POST',
+        headers: { [TOKEN_HEADER]: TOKEN },
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ runningSessions: 2 });
+    } finally {
+      process.removeListener(SHUTDOWN_PREPARE_EVENT, onPrepare);
+    }
+  });
+
+  it('准备关停没令牌返回 401', async () => {
+    const started = await startBaseServer(TOKEN);
+    server = started.server;
+    const response = await fetch(`http://127.0.0.1:${started.port}/shutdown/prepare`, {
+      method: 'POST',
     });
     expect(response.status).toBe(401);
   });

@@ -34,6 +34,90 @@ import { BASE_VERSION } from './version';
 export { TOKEN_HEADER };
 export type { SettingsRouteOptions } from './settings-routes';
 
+/**
+ * 关停前准备：经本机进程事件广播给插件，插件收手后回还在跑的派活会话数。
+ * 事件名两边都写死，派活插件（.mjs）不依赖基座的 TypeScript 模块。
+ */
+export const SHUTDOWN_PREPARE_EVENT = 'shutdown/prepare';
+export const SHUTDOWN_RUNNING_EVENT = 'shutdown/running';
+export const SHUTDOWN_PREPARE_REPLY_MS = 150;
+
+export interface ShutdownRunningPayload {
+  readonly requestId?: string;
+  readonly count: number;
+}
+
+function isShutdownRunningPayload(value: unknown): value is ShutdownRunningPayload {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as Record<string, unknown>)['count'] === 'number'
+  );
+}
+
+/** 广播准备关停，收齐回帧后给在跑的派活会话数；没有回帧按 0 算。 */
+export function prepareForBaseShutdown(
+  replyMs: number = SHUTDOWN_PREPARE_REPLY_MS,
+): Promise<number> {
+  const requestId = String(process.pid) + '-' + String(Date.now()) + '-' + Math.random().toString(16).slice(2);
+  const counts: number[] = [];
+  const onRunning = (payload: unknown): void => {
+    if (
+      isShutdownRunningPayload(payload) &&
+      (payload.requestId === undefined || payload.requestId === requestId)
+    ) {
+      counts.push(payload.count);
+    }
+  };
+  process.on(SHUTDOWN_RUNNING_EVENT, onRunning);
+  (process.emit as (event: string, payload: unknown) => boolean)(SHUTDOWN_PREPARE_EVENT, { requestId });
+  return new Promise<number>((resolve) => {
+    setTimeout(() => {
+      process.removeListener(SHUTDOWN_RUNNING_EVENT, onRunning);
+      resolve(counts.reduce((sum, count) => sum + count, 0));
+    }, Math.max(0, replyMs));
+  });
+}
+
+function nextShutdownRunningCount(waitMs: number): Promise<number | null> {
+  return new Promise<number | null>((resolve) => {
+    if (waitMs <= 0) {
+      resolve(null);
+      return;
+    }
+    let done = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (value: number | null): void => {
+      if (done) return;
+      done = true;
+      process.removeListener(SHUTDOWN_RUNNING_EVENT, onRunning);
+      if (timer !== undefined) clearTimeout(timer);
+      resolve(value);
+    };
+    const onRunning = (payload: unknown): void => {
+      if (isShutdownRunningPayload(payload)) finish(Math.max(0, payload.count));
+    };
+    process.on(SHUTDOWN_RUNNING_EVENT, onRunning);
+    timer = setTimeout(() => finish(null), waitMs);
+  });
+}
+
+/** 等在跑的会话结束；收到 0 或到点都返回，调用方照常往下关。 */
+export async function waitForBaseShutdownIdle(
+  timeoutMs: number,
+  remaining: number = 0,
+): Promise<boolean> {
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  let count = remaining;
+  while (count > 0) {
+    const next = await nextShutdownRunningCount(deadline - Date.now());
+    if (next === null) return false;
+    count = next;
+  }
+  return true;
+}
+
+
 export interface PluginSource {
   readonly dir: string;
   list(): readonly PluginManifest[];
@@ -117,7 +201,15 @@ export function createBaseServer(
     }
     response.setHeader('content-security-policy', APP_CSP);
 
+    if (request.method === 'POST' && pathname === '/shutdown/prepare') {
+      void prepareForBaseShutdown().then((runningSessions) => {
+        response.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+        response.end(JSON.stringify({ runningSessions }));
+      });
+      return;
+    }
     if (options.butlerSecretVault !== undefined && isButlerSecretPath(pathname)) {
+
       handleButlerSecretRequest(request, response, pathname, {
         vault: options.butlerSecretVault,
         token,
