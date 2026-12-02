@@ -222,7 +222,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     kind: 'string',
     defaultValue: DEFAULT_QUICK_ASK_ACCELERATOR,
     aliases: ['随手问快捷键', '随手问', '随手问按键', '全局快捷键'],
-    description: '在任何软件里按它，风到前台并把光标放进对话框',
+    description: '任何软件里按它，直接跳到风的对话框',
     requiresRestart: false,
   },
   {
