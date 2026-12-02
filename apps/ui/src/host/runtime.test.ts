@@ -36,6 +36,7 @@ function harness(
     taskBoardCommand: vi.fn((payload: Record<string, unknown>) => Promise.resolve(payload)),
     uiFrameCommand: vi.fn((payload: Record<string, unknown>) => Promise.resolve(payload)),
     knowledgeCommand: vi.fn((payload: Record<string, unknown>) => Promise.resolve(payload)),
+    memoryCommand: vi.fn((payload: Record<string, unknown>) => Promise.resolve(payload)),
     onPluginEvent: (callback) => {
       events.add(callback);
       return () => events.delete(callback);

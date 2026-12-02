@@ -29,6 +29,7 @@ export interface HostBridge {
   uiFrameCommand(payload: Record<string, unknown>): Promise<unknown>;
   canvasCommand(payload: Record<string, unknown>): Promise<unknown>;
   knowledgeCommand(payload: Record<string, unknown>): Promise<unknown>;
+  memoryCommand(payload: Record<string, unknown>): Promise<unknown>;
   onPluginEvent(callback: (event: Dict) => void): () => void;
   onHostConnectionChange(callback: (connected: boolean) => void): () => void;
   onHostPluginsChange(callback: (plugins: unknown) => void): () => void;
@@ -146,6 +147,7 @@ const BACKEND_CHANNELS: Readonly<
     | 'uiFrameCommand'
     | 'canvasCommand'
     | 'knowledgeCommand'
+    | 'memoryCommand'
   >
 > = {
   groups: 'groupsCommand',
@@ -158,6 +160,7 @@ const BACKEND_CHANNELS: Readonly<
   'ui-frame': 'uiFrameCommand',
   canvas: 'canvasCommand',
   knowledge: 'knowledgeCommand',
+  memory: 'memoryCommand',
 };
 
 /** 没有插件给某一栏起名时用的名字。 */

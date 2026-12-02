@@ -5,9 +5,11 @@ import { describe, expect, it } from 'vitest';
 import { isMemoryCommandOp } from '../../packages/contracts/src/index';
 
 /**
- * 界面直接发给外壳的命令（window.fengApp.xxxCommand({ op: '…' })）都要在外壳那条通道的白名单里。
+ * 发给外壳的命令都要在外壳那条通道的白名单里：界面直接调的（window.fengApp.xxxCommand({ op: '…' })）
+ * 和插件经宿主通道调的（host.backend.command({ op: '…' })）都算。
  * 2026-11-30 查到撤回中心「看撤回点会改什么」「撤到这个撤回点」两条命令一直被白名单挡着，记忆页的 listSkills
  * 也差点漏加：插件加了命令、界面也调了，就是外壳那份名单没跟上，单测和类型检查都看不出来。
+ * 记数也把插件调用点算进来：记忆页搬进插件后直接调用点从 10 处降到 6 处，但命令并没少发，只是改了路。
  */
 const root = fileURLToPath(new URL('../..', import.meta.url));
 
@@ -82,8 +84,30 @@ describe('界面发给外壳的命令都在白名单里', () => {
             : (allowed.get(channel)?.includes(op!) ?? true);
         if (!ok) blocked.push(`${relative(root, join(root, file))}：${method}({ op: '${op}' })`);
       }
+      // 插件拿不到 window.fengApp：后端命令经宿主的 backend.command 转给预加载那条通道；
+      // 另有少量跨插件命令仍走 @host 包装的 window.fengApp.xxxCommand（如撤回中心）。
+      if (parts[0] === 'plugins') {
+        // 有些插件只有服务端（如 acp-driver），没有 client/ui/index.ts 就不用找 backend。
+        const entry = join('plugins', parts[1] ?? '', 'client', 'ui', 'index.ts');
+        if (statSync(join(root, entry), { throwIfNoEntry: false }) !== undefined) {
+          const backend = /backend:\s*'([\w-]+)'/u.exec(read(entry))?.[1];
+          const channel = backend === undefined ? undefined : channels.get(`${backend}Command`);
+          for (const match of text.matchAll(/backend\.command\(\{\s*op:\s*'(\w+)'/gu)) {
+            const op = match[1]!;
+            if (channel === undefined) continue;
+            checked += 1;
+            const ok =
+              channel === 'host:memory-command'
+                ? isMemoryCommandOp(op)
+                : (allowed.get(channel)?.includes(op) ?? true);
+            if (!ok) blocked.push(`${relative(root, join(root, file))}：backend.command({ op: '${op}' })`);
+          }
+        }
+      }
     }
-    expect(checked).toBeGreaterThan(10);
+    // 下限按现状：记忆页搬进插件后，界面直连只剩 6 处，
+    // 加上插件经宿主通道的 3 处共 9 处，命令并没少发，只是改了路。
+    expect(checked).toBeGreaterThanOrEqual(9);
     expect(blocked).toEqual([]);
   });
 });
