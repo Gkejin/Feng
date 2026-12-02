@@ -107,14 +107,24 @@ describe('体检命令白名单', () => {
 
 describe('任务清单命令白名单', () => {
   it('界面只能要快照，任务中心里只能暂停领活、接着领活', () => {
-    expect([...TASK_BOARD_COMMAND_OPS]).toEqual(['state', 'center']);
-    for (const op of ['queue', 'accept', 'finish', '', null]) {
+    expect([...TASK_BOARD_COMMAND_OPS]).toEqual([
+      'state',
+      'center',
+      'exportHandoff',
+      'deliveryFile',
+    ]);
+    for (const op of ['queue', 'accept', 'finish', 'handoff', 'delivery', '', null]) {
       expect(isTaskBoardCommandOp(op)).toBe(false);
     }
     expect([...TASK_CENTER_USER_ACTIONS]).toEqual(['state', 'pause', 'resume']);
     for (const action of ['publish', 'edit', 'cancel', 'accept', 'reject', 'claim', 'submit', '']) {
       expect(isTaskCenterUserAction(action)).toBe(false);
     }
+  });
+
+  it('资料包导出和交付文件两条命令对界面放行', () => {
+    expect(isTaskBoardCommandOp('exportHandoff')).toBe(true);
+    expect(isTaskBoardCommandOp('deliveryFile')).toBe(true);
   });
 
   it('主进程转任务中心动作时自己拼载荷、不带身份，界面冒充不了调度', () => {

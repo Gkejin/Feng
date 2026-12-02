@@ -16,6 +16,8 @@ import {
 } from '../state.mjs';
 import { createCenterService } from '../center-service.mjs';
 import { buildTaskReports, buildDailyDiary } from '../report.mjs';
+import { deliveryManifestOf, handoffPlan } from './handoff.mjs';
+import { askHost } from '@feng/contracts';
 
 const TASK_BOARD_COMMAND_EVENT = 'task-board/command';
 const TASK_BOARD_STATE_EVENT = 'task-board/state';
@@ -23,6 +25,7 @@ const TASK_BOARD_LOG_EVENT = 'task-board/log';
 const USAGE_UPDATED_EVENT = 'usage/updated';
 const PLUGIN_ID = 'task-board';
 const TASK_CENTER_STORE_SERVICE = 'task-center:store';
+const KNOWLEDGE_SERVICE = 'knowledge:service';
 /** 多久查一次到点没续租的：查到就标失联、放开文件。 */
 const SWEEP_EVERY_MS = 60_000;
 /** 界面能做的只有暂停领活、接着领活；改任务只有调度能做（用户 2026-11-28 定的）。 */
@@ -50,6 +53,22 @@ function storeOf(ctx) {
   return isRecord(store) && typeof store.load === 'function' ? store : null;
 }
 
+/** 资料库服务：单测可经 resources.knowledgeService 注入替身，真实运行从 ctx 取。 */
+function knowledgeOf(ctx, resources) {
+  const injected = isRecord(resources) ? resources.knowledgeService : null;
+  const fromCtx = ctx?.[KNOWLEDGE_SERVICE];
+  return isRecord(injected) && typeof injected.search === 'function'
+    ? injected
+    : isRecord(fromCtx) && typeof fromCtx.search === 'function' ? fromCtx : null;
+}
+
+/** 请外壳代办：单测经 resources.askHost 注入假代办，真实运行用契约里的 askHost 走 host/request。 */
+function hostAskerOf(ctx, resources) {
+  return isRecord(resources) && typeof resources.askHost === 'function'
+    ? resources.askHost
+    : (op, args) => askHost(ctx, op, args);
+}
+
 /** 外面（MCP、调度）发来的动作带着角色和名字；界面发来的一律当用户。 */
 function actorOf(record) {
   const actor = isRecord(record['actor']) ? record['actor'] : {};
@@ -74,6 +93,8 @@ export default async function apply(ctx, resources) {
   }
   /** 最近一次任务中心动作的结果：MCP 拿请求编号来认是不是自己那次。 */
   let lastResult = null;
+  /** 最近一次资料包命令（导出/交付文件）的结果：请求编号随 task-board/state 回界面。 */
+  let lastHandoff = null;
   const center = createCenterService({
     store: storeOf(ctx),
     onChange: () => {
@@ -139,6 +160,7 @@ export default async function apply(ctx, resources) {
         ...viewState(state),
         center: { ...center.view(), lastResult },
         reports: buildTaskReports(center.view()),
+        handoff: lastHandoff,
       },
     });
   }
@@ -148,6 +170,113 @@ export default async function apply(ctx, resources) {
       return;
     }
     ctx.emit(TASK_BOARD_LOG_EVENT, { type: TASK_BOARD_LOG_EVENT, pluginId: PLUGIN_ID, log });
+  }
+
+  function emitHandoffResult(result) {
+    lastHandoff = result;
+    emitState();
+  }
+
+  /** 资料库问话用的目录，取设置里的 knowledge.directory。 */
+  async function knowledgeDirectory() {
+    const settings = ctx['settings:service'];
+    let view = null;
+    if (isRecord(settings) && typeof settings.all === 'function') {
+      view = await Promise.resolve(settings.all());
+    }
+    return str(isRecord(view) && isRecord(view.values) ? view.values['knowledge.directory'] : '');
+  }
+
+  /** 相关记忆走资料库服务；没连上、没设目录、问话出错都写成一句原因，不拦着导出。 */
+  async function relatedMemoryOf(task) {
+    const service = knowledgeOf(ctx, resources);
+    if (service === null) return { problem: '资料库服务没连上' };
+    try {
+      const directory = await knowledgeDirectory();
+      if (directory === '') return { problem: '设置里还没选资料文件夹' };
+      const question = `${str(task.title)} ${str(task.goal)}`.trim();
+      const found = await service.search(directory, question, 5);
+      const passages = Array.isArray(found?.passages)
+        ? found.passages.map((passage) => ({
+            file: str(passage.path),
+            heading: str(passage.heading),
+            startLine: num(passage.startLine),
+            endLine: num(passage.endLine),
+            text: str(passage.text),
+          }))
+        : [];
+      return { passages };
+    } catch (error) {
+      return { problem: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  /** 导出任务资料包：选文件夹 → 组四份说明 → 请外壳写盘，结果按 requestId 随状态回界面。 */
+  async function exportHandoffCommand(record) {
+    const requestId = str(record['requestId']);
+    const taskId = str(record['taskId']);
+    const base = { requestId, op: 'exportHandoff', taskId, ok: false };
+    let result;
+    try {
+      const hostAsk = hostAskerOf(ctx, resources);
+      const picked = await hostAsk('taskHandoffFolder', { title: '选任务资料包保存到哪' });
+      if (isRecord(picked) && picked['canceled'] === true) {
+        emitHandoffResult({ ...base, canceled: true });
+        return;
+      }
+      if (
+        !isRecord(picked) ||
+        typeof picked['token'] !== 'string' ||
+        typeof picked['folder'] !== 'string'
+      ) {
+        throw new Error('选文件夹没拿到有效结果');
+      }
+      const task = center.view().tasks.find((item) => item.id === taskId);
+      if (task === undefined) throw new Error(`找不到任务 ${taskId}`);
+      const related = await relatedMemoryOf(task);
+      const session = await hostAsk('taskHandoffSession', { taskId });
+      const run = isRecord(session) && isRecord(session['run']) ? session['run'] : null;
+      const files = deliveryManifestOf(task);
+      const plan = handoffPlan(task, files, related, run, Date.now());
+      const written = await hostAsk('taskHandoffWrite', {
+        token: picked['token'],
+        documents: plan.documents,
+        files: plan.files.map((file) => ({ taskId, relative: file.relative })),
+      });
+      const folder = isRecord(written) ? str(written['folder']) : '';
+      result = {
+        ...base,
+        ok: true,
+        folder: folder === '' ? picked['folder'] : folder,
+        copied: isRecord(written) && Array.isArray(written['copied']) ? written['copied'] : [],
+        missing:
+          isRecord(written) && Array.isArray(written['missing']) ? written['missing'] : plan.missing,
+      };
+    } catch (error) {
+      result = { ...base, error: error instanceof Error ? error.message : String(error) };
+    }
+    emitHandoffResult(result);
+  }
+
+  /** 交付文件的打开/定位/复制路径交外壳办；结果按 requestId 随状态回界面。 */
+  async function deliveryFileCommand(record) {
+    const requestId = str(record['requestId']);
+    const taskId = str(record['taskId']);
+    const relative = str(record['relative']);
+    const action = str(record['action']);
+    const base = { requestId, op: 'deliveryFile', taskId, ok: false };
+    let result;
+    try {
+      const hostAsk = hostAskerOf(ctx, resources);
+      const reply = await hostAsk('taskDeliveryFile', { taskId, relative, action });
+      result =
+        isRecord(reply) && reply['ok'] === true
+          ? { ...base, ok: true }
+          : { ...base, reason: isRecord(reply) ? str(reply['reason'], '外壳没办成') : '外壳没办成' };
+    } catch (error) {
+      result = { ...base, reason: error instanceof Error ? error.message : String(error) };
+    }
+    emitHandoffResult(result);
   }
 
   /** 任务中心的动作：结果连同请求编号放进状态里，发命令的一方按编号认。 */
@@ -180,7 +309,13 @@ export default async function apply(ctx, resources) {
       const record = isRecord(payload) ? payload : {};
       const op = str(record['op']);
 
-      if (op === 'state') {
+      if (op === 'exportHandoff') {
+        void exportHandoffCommand(record);
+        return;
+      } else if (op === 'deliveryFile') {
+        void deliveryFileCommand(record);
+        return;
+      } else if (op === 'state') {
         // 只读快照。
       } else if (op === 'center') {
         centerCommand(record);

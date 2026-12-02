@@ -53,7 +53,7 @@ export function isHealthCommandOp(value: unknown): value is HealthCommandOp {
  * 任务清单：界面要快照，再加任务中心里用户能做的两件（暂停领活、接着领活）。
  * 排活、定夺、改任务由别的插件和调度发，不从界面直接发（用户 2026-11-28：只有指定的 AI 能改任务）。
  */
-export const TASK_BOARD_COMMAND_OPS = ['state', 'center'] as const;
+export const TASK_BOARD_COMMAND_OPS = ['state', 'center', 'exportHandoff', 'deliveryFile'] as const;
 
 /** 任务中心里界面能发的动作；主进程只转这几个，并且不带身份，任务清单一律当用户。 */
 export const TASK_CENTER_USER_ACTIONS = ['state', 'pause', 'resume'] as const;

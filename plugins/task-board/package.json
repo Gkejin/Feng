@@ -17,7 +17,12 @@
       "settings:service"
     ],
     "slots": [],
-    "permissions": [],
+    "permissions": [
+      "host:taskHandoffFolder",
+      "host:taskHandoffWrite",
+      "host:taskHandoffSession",
+      "host:taskDeliveryFile"
+    ],
     "dispatchCommands": [
       "resolveDecision"
     ]
