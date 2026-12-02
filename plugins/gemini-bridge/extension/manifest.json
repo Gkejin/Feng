@@ -3,12 +3,21 @@
   "name": "风 · Gemini 助手",
   "version": "1.0.0",
   "permissions": ["alarms", "storage", "tabs"],
-  "host_permissions": ["https://gemini.google.com/*", "http://127.0.0.1/*"],
+  "host_permissions": [
+    "https://gemini.google.com/*",
+    "https://www.google.com/*",
+    "http://127.0.0.1/*"
+  ],
   "content_scripts": [
     {
       "matches": ["https://gemini.google.com/*"],
       "run_at": "document_idle",
       "js": ["src/content.js"]
+    },
+    {
+      "matches": ["https://www.google.com/search*"],
+      "run_at": "document_idle",
+      "js": ["src/ai-mode-content.js"]
     }
   ],
   "background": {

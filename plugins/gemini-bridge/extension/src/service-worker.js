@@ -14,6 +14,8 @@
   const MIN_BACKOFF_MS = 1000;
   const MAX_BACKOFF_MS = 60000;
   const GEMINI_NEW_CHAT = 'https://gemini.google.com/app';
+  // 谷歌搜索 AI 模式：/aimode 会 301 到这里，带上 udm=50 才是 AI 模式页。
+  const AI_MODE_NEW = 'https://www.google.com/search?udm=50';
   const CONTENT_READY_TIMEOUT_MS = 20000;
 
   // 引导文件由插件每次启动重写：self.FENG_BRIDGE = { url, token }。
@@ -38,7 +40,7 @@
   let backoffMs = MIN_BACKOFF_MS;
   let reconnectRequested = false;
 
-  // 一件题一个标签页：id -> { id, prompt, deepResearch, tabId }。
+  // 一件题一个标签页：id -> { id, prompt, deepResearch, site, tabId }。
   const asks = new Map();
 
   /** 只记状态，不记口令。 */
@@ -138,6 +140,7 @@
       id: job.id,
       prompt: job.prompt,
       deepResearch: job.deepResearch,
+      site: job.site,
     };
     let called = false;
     const once = function (ok) {
@@ -179,7 +182,8 @@
 
   /** 每件题开一个新标签页（后台，不抢焦点），就绪后把这件交过去，一件一页。 */
   function dispatchAsk(job) {
-    chrome.tabs.create({ url: GEMINI_NEW_CHAT, active: false }, function (tab) {
+    const url = job.site === 'search' ? AI_MODE_NEW : GEMINI_NEW_CHAT;
+    chrome.tabs.create({ url: url, active: false }, function (tab) {
       if (chrome.runtime.lastError || !tab || !tab.id) {
         postError(job.id, 'no-page:create-failed');
         return;
@@ -240,6 +244,7 @@
         id: String(msg.id),
         prompt: typeof msg.prompt === 'string' ? msg.prompt : '',
         deepResearch: msg.deepResearch === true,
+        site: msg.site === 'search' ? 'search' : 'gemini',
         tabId: null,
       };
       asks.set(job.id, job);

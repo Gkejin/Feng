@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 export const DEFAULT_PORT = 18765;
 export const DEFAULT_MAX_TABS = 3;
+export const DEFAULT_SITE = 'gemini';
 export const BRIDGE_PATH = '/gemini-bridge';
 export const REJECT_CLOSE_CODE = 4001;
 export const TOKEN_BYTES = 32;
@@ -91,21 +92,32 @@ function pad(value) {
   return String(value).padStart(2, '0');
 }
 
-export function markdownPath(saveDir, prompt, now = new Date()) {
+export function isSite(value) {
+  return value === 'gemini' || value === 'search';
+}
+
+/** 文件名前缀和 Markdown 标题用的站名。 */
+export function siteLabel(site) {
+  return site === 'search' ? '谷歌搜索' : 'Gemini';
+}
+
+export function markdownPath(saveDir, prompt, now = new Date(), site = DEFAULT_SITE) {
   const date = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
   const time = pad(now.getHours()) + '-' + pad(now.getMinutes());
   const part = sanitizeFileNamePart(prompt);
-  let file = join(saveDir, date, time + ' ' + part + '.md');
+  const prefix = siteLabel(site);
+  let file = join(saveDir, date, time + ' ' + prefix + ' ' + part + '.md');
   let n = 2;
   while (existsSync(file)) {
-    file = join(saveDir, date, time + ' ' + part + '-' + n + '.md');
+    file = join(saveDir, date, time + ' ' + prefix + ' ' + part + '-' + n + '.md');
     n += 1;
   }
   return file;
 }
 
 export function saveAnswer(saveDir, fields, now = new Date()) {
-  const file = markdownPath(saveDir, fields.prompt, now);
+  const site = isSite(fields.site) ? fields.site : DEFAULT_SITE;
+  const file = markdownPath(saveDir, fields.prompt, now, site);
   mkdirSync(dirname(file), { recursive: true });
   const links =
     Array.isArray(fields.links) && fields.links.length > 0
@@ -122,10 +134,11 @@ export function saveAnswer(saveDir, fields, now = new Date()) {
     ':' +
     pad(now.getMinutes());
   const md = [
-    '# Gemini 回答',
+    '# ' + siteLabel(site) + ' 回答',
     '',
     '- 时间：' + stamp,
-    '- 深度研究：' + (fields.deepResearch === true ? '是' : '否'),
+    '- 站：' + (site === 'search' ? '谷歌搜索 AI 模式' : 'Gemini 网页版'),
+    ...(site === 'search' ? [] : ['- 深度研究：' + (fields.deepResearch === true ? '是' : '否')]),
     '',
     '## 提示词',
     '',

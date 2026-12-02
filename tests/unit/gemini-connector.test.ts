@@ -29,7 +29,7 @@ interface ConfigModule {
 }
 
 interface BridgeLike {
-  readonly ask: (prompt: string, deepResearch?: boolean) => Record<string, unknown>;
+  readonly ask: (prompt: string, deepResearch?: boolean, site?: string) => Record<string, unknown>;
   readonly result: (id: string) => Record<string, unknown>;
   readonly isConnected: () => boolean;
   readonly maxTabs: () => number;
@@ -372,6 +372,74 @@ describe('Gemini 连接器：排队与回答', () => {
     expect(md).toContain(prompt);
     expect(md).toContain('这是回答全文');
     expect(md).toContain('https://example.com/a');
+  });
+
+  it('search 站交给扩展时带 site，文件名前加站名', async () => {
+    const ctx = await makeBridge(undefined, 1);
+    const info = readBootstrap(ctx.extensionDir);
+    const ws = await connect(info.url + '?token=' + info.token);
+    await hello(ws);
+
+    const asked = ctx.bridge.ask('今天有什么新闻', false, 'search');
+    expect(asked['id']).toBe('1');
+    const frame = await waitFrame(ws, (f) => f['type'] === 'ask' && f['id'] === '1');
+    expect(frame).toMatchObject({ site: 'search', deepResearch: false });
+
+    ws.send(
+      JSON.stringify({
+        type: 'answer',
+        id: '1',
+        text: '今天的新闻正文',
+        links: ['https://example.com/news'],
+      }),
+    );
+    const done = await waitStatus(ctx.bridge, '1', 'done');
+    expect(done['answer']).toBe('今天的新闻正文');
+
+    const now = new Date();
+    const dateDir = join(
+      ctx.saveDir,
+      now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()),
+    );
+    const files = readdirSync(dateDir).filter((name) => name.endsWith('.md'));
+    const name = files.find((item) => item.includes('谷歌搜索'));
+    if (name === undefined) throw new Error('没写出谷歌搜索的 Markdown');
+    expect(name).toMatch(/^\d{2}-\d{2} 谷歌搜索 .+\.md$/);
+    const md = readFileSync(join(dateDir, name), 'utf8');
+    expect(md).toContain('谷歌搜索 AI 模式');
+    ws.terminate();
+  });
+
+  it('search 和 gemini 共用同一个标签页上限', async () => {
+    const ctx = await makeBridge(undefined, 1);
+    const info = readBootstrap(ctx.extensionDir);
+    const ws = await connect(info.url + '?token=' + info.token);
+    await hello(ws);
+
+    ctx.bridge.ask('甲', false, 'search');
+    ctx.bridge.ask('乙', false, 'gemini');
+    const first = await waitFrame(ws, (f) => f['type'] === 'ask' && f['id'] === '1');
+    expect(first).toMatchObject({ prompt: '甲', site: 'search' });
+    await sleep(100);
+    const box = inboxes.get(ws);
+    if (box === undefined) throw new Error('连接没有收件箱');
+    expect(box.frames.some((f) => f['type'] === 'ask' && f['id'] === '2')).toBe(false);
+    expect(ctx.bridge.result('2')['status']).toBe('queued');
+
+    ws.send(JSON.stringify({ type: 'answer', id: '1', text: '甲答', links: [] }));
+    const second = await waitFrame(ws, (f) => f['type'] === 'ask' && f['id'] === '2');
+    expect(second).toMatchObject({ prompt: '乙', site: 'gemini' });
+    ws.send(JSON.stringify({ type: 'answer', id: '2', text: '乙答', links: [] }));
+    await waitStatus(ctx.bridge, '2', 'done');
+    ws.terminate();
+  });
+
+  it('site 不认识就报清楚', async () => {
+    const ctx = await makeBridge();
+    expect(ctx.bridge.ask('题', false, 'bing')).toEqual({
+      status: 'failed',
+      error: 'site 只能是 gemini 或 search',
+    });
   });
 
   it('扩展报错落到 failed', async () => {

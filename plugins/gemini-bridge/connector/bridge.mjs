@@ -4,8 +4,10 @@ import { createServer } from 'node:http';
 import { WebSocketServer } from 'ws';
 import {
   BRIDGE_PATH,
+  DEFAULT_SITE,
   NOT_CONNECTED_ERROR,
   REJECT_CLOSE_CODE,
+  isSite,
   saveAnswer,
   writeBootstrap,
 } from './config.mjs';
@@ -16,6 +18,7 @@ const WAITING_STEP = '等 Chrome 里的扩展连上';
 const DISCONNECT_ERROR = '扩展断开了';
 const CLOSE_ERROR = '连接器已关闭';
 const RATE_LIMIT_ERROR = 'Gemini 提示限流，已改成一次只跑一件';
+const RATE_LIMIT_ERROR_SEARCH = '谷歌搜索提示限流，已改成一次只跑一件';
 const DEFAULT_MAX_TABS = 3;
 
 function isRecord(value) {
@@ -108,6 +111,7 @@ export async function createBridge(options) {
         id: job.id,
         prompt: job.prompt,
         deepResearch: job.deepResearch,
+        site: job.site,
       });
     }
   }
@@ -127,9 +131,13 @@ export async function createBridge(options) {
     pump();
   }
 
-  function ask(prompt, deepResearch = false) {
+  function ask(prompt, deepResearch = false, site = DEFAULT_SITE) {
     if (typeof prompt !== 'string' || prompt.trim() === '') {
       return { status: 'failed', error: 'prompt 不能为空' };
+    }
+    const wantSite = site === undefined || site === null ? DEFAULT_SITE : String(site);
+    if (!isSite(wantSite)) {
+      return { status: 'failed', error: 'site 只能是 gemini 或 search' };
     }
     if (!connected || current === null) {
       return { status: 'failed', error: NOT_CONNECTED_ERROR };
@@ -138,7 +146,8 @@ export async function createBridge(options) {
     const job = {
       id,
       prompt,
-      deepResearch: deepResearch === true,
+      deepResearch: wantSite === 'gemini' && deepResearch === true,
+      site: wantSite,
       status: 'queued',
       step: '',
       answer: '',
@@ -208,6 +217,7 @@ export async function createBridge(options) {
               answer,
               links,
               deepResearch: job.deepResearch,
+              site: job.site,
             });
           } catch (error) {
             finish(job, 'failed', {
@@ -224,7 +234,9 @@ export async function createBridge(options) {
           const reason = typeof payload['reason'] === 'string' ? payload['reason'] : '';
           if (reason === 'rate-limited') {
             maxTabs = 1;
-            finish(job, 'failed', { error: RATE_LIMIT_ERROR });
+            finish(job, 'failed', {
+              error: job.site === 'search' ? RATE_LIMIT_ERROR_SEARCH : RATE_LIMIT_ERROR,
+            });
           } else {
             finish(job, 'failed', { error: reason !== '' ? reason : '扩展报错' });
           }
