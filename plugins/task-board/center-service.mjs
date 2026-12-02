@@ -87,33 +87,53 @@ export function createCenterService({
   /** 存档出的毛病，给界面看；整份读不出来时任务中心不接任何改动，免得空的盖掉存档里的。 */
   let storeProblem = '';
   let storeBroken = false;
-  if (store !== null) {
-    try {
-      loaded = store.load();
-      recent = store.recentEvents(RECENT_EVENT_LIMIT);
-    } catch (error) {
-      storeBroken = true;
-      storeProblem = `任务中心存档读不出来（${error instanceof Error ? error.message : String(error)}），先不接任何改动，重启应用再试`;
+  let center;
+  /** 重读存档、重建内存里的中心：直写桥在后台写进库的任务要重读才看得见；读不出来时留住现有内存。 */
+  function reload() {
+    let nextLoaded = { meta: null, tasks: [], skipped: [] };
+    let nextRecent = [];
+    let nextBroken = false;
+    let nextProblem = '';
+    if (store !== null) {
+      try {
+        nextLoaded = store.load();
+        nextRecent = store.recentEvents(RECENT_EVENT_LIMIT);
+      } catch (error) {
+        nextBroken = true;
+        nextProblem = `任务中心存档读不出来（${error instanceof Error ? error.message : String(error)}），先不接任何改动，重启应用再试`;
+      }
     }
+    if (nextBroken && center !== undefined) {
+      // 存档临时读不出来：不拿空表盖掉内存里已经有的任务。
+      storeBroken = true;
+      storeProblem = nextProblem;
+      return;
+    }
+    loaded = nextLoaded;
+    recent = nextRecent;
+    storeBroken = nextBroken;
+    storeProblem = nextProblem;
+    const skipped = Array.isArray(loaded.skipped) ? loaded.skipped : [];
+    const problems = [];
+    if (skipped.length > 0) {
+      problems.push(`存档里有 ${skipped.length} 件读不出来（${skipped.join('、')}），原样留着没动`);
+    }
+    if (loaded.metaBroken === true) {
+      // 暂停没暂停读不出来：先按暂停算，免得你按过暂停、重启后自己开工。
+      problems.push(
+        '存档里记暂停和序号的那一行读不出来，先按暂停算；看过没问题再打开「自动派给成员」',
+      );
+    }
+    if (problems.length > 0) storeProblem = problems.join('；');
+    center = createCenter({
+      ...(isRecord(loaded.meta) ? loaded.meta : {}),
+      ...(loaded.metaBroken === true ? { paused: true } : {}),
+      tasks: loaded.tasks,
+      reservedIds: skipped,
+    });
   }
-  const skipped = Array.isArray(loaded.skipped) ? loaded.skipped : [];
-  const problems = [];
-  if (skipped.length > 0) {
-    problems.push(`存档里有 ${skipped.length} 件读不出来（${skipped.join('、')}），原样留着没动`);
-  }
-  if (loaded.metaBroken === true) {
-    // 暂停没暂停读不出来：先按暂停算，免得你按过暂停、重启后自己开工。
-    problems.push(
-      '存档里记暂停和序号的那一行读不出来，先按暂停算；看过没问题再打开「自动派给成员」',
-    );
-  }
-  if (problems.length > 0) storeProblem = problems.join('；');
-  const center = createCenter({
-    ...(isRecord(loaded.meta) ? loaded.meta : {}),
-    ...(loaded.metaBroken === true ? { paused: true } : {}),
-    tasks: loaded.tasks,
-    reservedIds: skipped,
-  });
+
+  reload();
 
   function persist(result) {
     const changed = result.changed
@@ -149,6 +169,8 @@ export function createCenterService({
 
   const service = {
     view,
+    /** 重读库、重建内存中心：命令发现任务不在内存里时先调这个。 */
+    reload,
     card(taskId) {
       const task = center.tasks.get(taskId);
       return task === undefined ? '' : taskCard(task);

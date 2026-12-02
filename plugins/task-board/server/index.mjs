@@ -290,6 +290,11 @@ export default async function apply(ctx, resources) {
     } else if (action === 'state') {
       result = { ok: true, error: '', events: [], changed: [] };
     } else {
+      // 直写桥可能在后台往库里写了新任务，内存里还没有：找不到就先重读一次库再动作。
+      const taskId = str(input.taskId);
+      if (taskId !== '' && !center.view().tasks.some((task) => task.id === taskId)) {
+        center.reload();
+      }
       result = center.act(action, actor, input);
     }
     lastResult = {
