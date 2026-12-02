@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 import { TASK_MCP_PROTOCOL, taskMcpPipeName } from '@feng/contracts';
 import { createMcpServer } from './core.mjs';
+import { createDirectBridge } from './direct.mjs';
 import { createOfflineBridge } from './offline.mjs';
 
 const BASE_TOKEN_HEADER = 'x-assistant-token';
@@ -204,8 +205,9 @@ async function main() {
   const port = process.env['FENG_BASE_PORT'];
   const token = process.env['FENG_BASE_TOKEN'];
   const viaBase = port !== undefined && port !== '' && token !== undefined && token !== '';
-  // 管道用到才连，连不上下次再试：风后开也接得上。风没开时任务中心走离线（只读库、改动记进待写文件），
-  // 要 .mcp.json 给 FENG_DATA_DIR；没给就照旧报连不上。
+  // 管道用到才连，连不上下次再试：风后开也接得上。风没开时任务中心先直写任务库（direct 桥），
+  // 直写不成（库被占、读不出来、改不了）才退回记进待写文件，风下次打开补写；要 .mcp.json 给 FENG_DATA_DIR，
+  // 没给就照旧报连不上。
   let pipe = null;
   const connectPipe = () => {
     if (pipe === null) {
@@ -247,23 +249,53 @@ async function main() {
     return await failed(lastError);
   }
   const dataDir = process.env['FENG_DATA_DIR'];
-  const offline =
-    typeof dataDir === 'string' && dataDir !== '' ? createOfflineBridge(dataDir) : null;
+  const canOffline = typeof dataDir === 'string' && dataDir !== '';
+  // 直写桥在前、offline 桥在后：风没开也能把改动写进任务库，写不成才记待写。
+  const direct = canOffline ? createDirectBridge({ dataDir }) : null;
+  const offline = canOffline ? createOfflineBridge(dataDir) : null;
+  /** 连不上风时的兜底：先试直写任务库，成功就和在线一样回包、不写待写文件；直写也抛错才走原来的记待写。 */
+  async function fallback(command, error) {
+    if (direct !== null) {
+      try {
+        return await direct.sendCommand(command);
+      } catch {
+        // 直写失败（库被占、读不出来、改不了）：退回原来的 offline 记待写。
+      }
+    }
+    if (offline !== null) return await offline.sendCommand(command);
+    throw new Error(`连不上风：${error instanceof Error ? error.message : String(error)}`, {
+      cause: error,
+    });
+  }
+  // FENG_BASE_PORT 连不上也接同样的兜底：直写任务库、直写不成记待写，不再一上来就整个退出。
+  let baseBridge = null;
+  let baseError = null;
+  if (viaBase) {
+    try {
+      baseBridge = await connectBaseBridge(port, token);
+    } catch (error) {
+      baseError = error;
+    }
+  }
   const bridge = viaBase
-    ? await connectBaseBridge(port, token)
+    ? {
+        async sendCommand(command) {
+          if (baseBridge !== null) {
+            try {
+              return await baseBridge.sendCommand(command);
+            } catch (error) {
+              baseError = error;
+            }
+          }
+          return await fallback(command, baseError ?? new Error('连不上风'));
+        },
+        ...(baseBridge !== null ? { close: () => baseBridge.close() } : {}),
+      }
     : {
         async sendCommand(command) {
           return await withPipe(
             (live) => live.sendCommand(command),
-            async (error) => {
-              if (offline !== null) return await offline.sendCommand(command);
-              throw new Error(
-                `连不上风：${error instanceof Error ? error.message : String(error)}`,
-                {
-                  cause: error,
-                },
-              );
-            },
+            async (error) => fallback(command, error),
           );
         },
       };
