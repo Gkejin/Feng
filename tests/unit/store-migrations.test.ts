@@ -42,6 +42,7 @@ const migrationNames = [
   '015-groups-extras.sql',
   '016-approval-cards.sql',
   '017-session-trash.sql',
+  '018-task-center-applied.sql',
 ];
 
 describe('迁移脚本复制', () => {

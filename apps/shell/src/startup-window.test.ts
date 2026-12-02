@@ -14,7 +14,8 @@ describe('t48 启动：窗口不干等基座握手', () => {
   it('先建窗，握手在后台接着等', () => {
     const body = startBody();
     const createIndex = body.indexOf('await createWindow();');
-    const waitIndex = body.indexOf('waitStartupHandshakeOnce()');
+    // 只认 start() 末尾「void waitStartupHandshakeOnce()」那句；前面 replayJournalOnStartup 回调里也有 await 同函数，别先撞上。
+    const waitIndex = body.indexOf('void waitStartupHandshakeOnce()');
     expect(createIndex).toBeGreaterThanOrEqual(0);
     expect(waitIndex).toBeGreaterThan(createIndex);
   });
