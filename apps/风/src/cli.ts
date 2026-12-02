@@ -1,17 +1,17 @@
 // 风的命令行入口：读设置、建工具与智能体、逐行输出事件，跑完把会话写回。
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { createConnection, type Socket } from 'node:net';
 import { hostname, userInfo } from 'node:os';
+import { createConnection, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isContextOverflow } from '@earendil-works/pi-ai';
 import {
   cleanReportText,
+  clientTaskMcpPipePath,
   ensureBasePipeAddress,
   FENG_MODEL_ENV,
   TASK_MCP_PROTOCOL,
-  taskMcpPipeName,
 } from '@feng/contracts';
 import { streamSimple } from '@earendil-works/pi-ai/compat';
 import { FENG_HOME, getSessionsDir } from './config.ts';
@@ -171,7 +171,9 @@ export interface CliDeps {
   /** 换掉连任务中心管道的实现，测试里注入；不给就按 FENG_MCP_PIPE 或本机管道名连，连不上就是风没开。 */
   connectTaskPipe?: (path: string, token?: string) => Promise<TaskPipeLink>;
   /** 换掉「读基座地址、连不上就拉起」这段，测试里注入；不给就按数据文件夹自己找。 */
-  ensureBase?: (dataRoot: string) => Promise<{ readonly address: { readonly token: string } } | null>;
+  ensureBase?: (
+    dataRoot: string,
+  ) => Promise<{ readonly address: { readonly token: string } } | null>;
   /** 换掉直写任务库的桥，测试里注入；不给就按 FENG_DATA_DIR 直写任务库。 */
   openDirectTaskBridge?: (dataDir: string) => Promise<TaskBridge | undefined>;
   /** 监听关停信号的对象；不给就用 process，测试里注入假的。 */
@@ -313,11 +315,18 @@ const SHUTDOWN_SIGNAL_CODES: Readonly<Record<string, number>> = {
   SIGBREAK: 149,
 };
 
-/** 本机的任务中心管道名：给了 FENG_MCP_PIPE 就用它，没给按主机和用户算，和外壳起的管道同名。 */
-function taskPipePath(): string {
-  const override = process.env.FENG_MCP_PIPE;
-  if (typeof override === 'string' && override !== '') return override;
-  return taskMcpPipeName(`${hostname()}\\${userInfo().username}`);
+/**
+ * 连哪条管道：FENG_MCP_PIPE 最优先，其次是基座写在地址文件里的实际管道，
+ * 都没有才按主机、用户和数据文件夹算。没设 FENG_DATA_DIR 时也能连上正在跑的风。
+ */
+async function taskPipePath(): Promise<string> {
+  const identity = `${hostname()}\\${userInfo().username}`;
+  const dataRoot = (process.env.FENG_DATA_DIR ?? '').trim();
+  return await clientTaskMcpPipePath(
+    process.env.FENG_MCP_PIPE,
+    identity,
+    dataRoot === '' ? undefined : dataRoot,
+  );
 }
 
 /**
@@ -390,7 +399,9 @@ async function connectTaskPipeLink(path: string, token = ''): Promise<TaskPipeLi
         );
       }, TASK_PIPE_TIMEOUT_MS);
       pending.set(requestId, { resolve: resolveCommand, reject: rejectCommand, timer });
-      socket.write(`${JSON.stringify({ protocol: TASK_MCP_PROTOCOL, token, id: requestId, command })}\n`);
+      socket.write(
+        `${JSON.stringify({ protocol: TASK_MCP_PROTOCOL, token, id: requestId, command })}\n`,
+      );
     });
   }
   return {
@@ -431,7 +442,7 @@ async function openTaskBridge(
   }
   // 先试管道：连得上就经管道发，这条判断就是「风开没开」。
   try {
-    const pipe = await (deps.connectTaskPipe ?? connectTaskPipeLink)(taskPipePath(), token);
+    const pipe = await (deps.connectTaskPipe ?? connectTaskPipeLink)(await taskPipePath(), token);
     return {
       sendCommand: (command: unknown) => pipe.sendCommand(command),
       close: () => pipe.close(),

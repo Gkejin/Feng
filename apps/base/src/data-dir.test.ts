@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { AppError } from '@feng/contracts';
 import {
+  baseDataFolder,
   isStandaloneLaunch,
   resolveDataDirs,
   resolveProgramRoot,
@@ -77,5 +78,21 @@ describe('resolveProgramRoot', () => {
       resolveProgramRoot(['node', 'main.js', '--program-root', 'E:\\风'], 'E:\\风\\数据\\缓存'),
     ).toBe('E:\\风');
     expect(resolveProgramRoot(['node', 'main.js'], 'E:\\风\\数据\\缓存')).toBe('E:\\风');
+  });
+});
+
+describe('基座对外的数据文件夹', () => {
+  it('FENG_DATA_DIR 优先，没给才用 --data-dir', () => {
+    const argv = [
+      'node',
+      'main.js',
+      '--data-dir',
+      'D:/数据/缓存',
+      '--settings-dir',
+      'D:/数据/设置',
+    ];
+    expect(baseDataFolder(argv, { FENG_DATA_DIR: 'D:/数据' })).toBe('D:/数据');
+    expect(baseDataFolder(argv, {})).toBe('D:/数据/缓存');
+    expect(baseDataFolder(argv, { FENG_DATA_DIR: '   ' })).toBe('D:/数据/缓存');
   });
 });

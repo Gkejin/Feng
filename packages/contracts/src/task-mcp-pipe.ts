@@ -15,11 +15,38 @@ export const TASK_MCP_MESSAGE_MAX_BYTES = 1024 * 1024;
 export const TASK_MCP_PIPE_ENV = 'FENG_MCP_PIPE';
 
 /**
- * 管道名默认按主机和用户算，同一台电脑上开着的风都用这一个；给了环境变量就用它。
+ * 数据文件夹的指纹：同一个文件夹永远算出同一个，不同文件夹算出不同的。
+ * 路径写法不同（斜杠、盘符大小写、末尾斜杠）也算同一个文件夹，免得同一份数据算出两条管道。
+ */
+export function dataRootFingerprint(dataRoot: string): string {
+  const normalized = dataRoot.replace(/\\/g, '/').trim().replace(/\/+$/u, '');
+  const isWindows = typeof process !== 'undefined' && process.platform === 'win32';
+  return isWindows ? normalized.toLowerCase() : normalized;
+}
+
+/**
+ * 管道名按主机、用户和数据文件夹算：同一台电脑上同一个数据文件夹里的风都用这一个；
+ * 不同数据文件夹（端到端测试的临时目录、用户自己的数据目录）算出不同的管道名，
+ * 测试里的基座就不会和用户正开着的风抢同一条管道（2026-12-02 查出来的）。
  * 名字不是凭据，不能单靠它授权（见 taskMcpPipeName 的说明）。
  */
-export function resolveTaskMcpPipePath(override: string | undefined, identity: string): string {
+export function taskMcpPipeNameForDataRoot(identity: string, dataRoot: string): string {
+  return taskMcpPipeName(identity + '|' + dataRootFingerprint(dataRoot));
+}
+
+/**
+ * 管道名默认按主机、用户和数据文件夹算；给了环境变量就用它。
+ * 不知道数据文件夹时（老外壳那份不验令牌）退回只按主机和用户算的老名字。
+ */
+export function resolveTaskMcpPipePath(
+  override: string | undefined,
+  identity: string,
+  dataRoot?: string,
+): string {
   if (typeof override === 'string' && override !== '') return override;
+  if (typeof dataRoot === 'string' && dataRoot !== '') {
+    return taskMcpPipeNameForDataRoot(identity, dataRoot);
+  }
   return taskMcpPipeName(identity);
 }
 
@@ -41,8 +68,8 @@ export const BASE_RUNTIME_ADDRESS_FILE_NAME = '基座地址.json';
 
 /** 数据文件夹/运行/基座地址.json：MCP 和命令行照它拿令牌。 */
 export async function baseRuntimeAddressPath(dataRoot: string): Promise<string> {
-  const { join } = await import('node:path');
-  return join(dataRoot, BASE_RUNTIME_DIR_NAME, BASE_RUNTIME_ADDRESS_FILE_NAME);
+  const path = await import('node:path');
+  return path.join(dataRoot, BASE_RUNTIME_DIR_NAME, BASE_RUNTIME_ADDRESS_FILE_NAME);
 }
 
 /** 地址文件里的字段，和基座写下去的那份一致。 */
@@ -52,6 +79,8 @@ export interface BasePipeAddress {
   readonly pid: number;
   readonly version: string;
   readonly startedAt: string;
+  /** 基座实际开的管道路径；老地址文件没有这个字段，读成 undefined。 */
+  readonly pipe?: string | undefined;
 }
 
 /** 进程还活着没有；EPERM 只说明没权限发信号，也算活着。 */
@@ -72,24 +101,43 @@ export async function readBasePipeAddress(dataRoot: string): Promise<BasePipeAdd
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<BasePipeAddress>;
     if (
-      typeof parsed['port'] !== 'number' ||
-      typeof parsed['token'] !== 'string' ||
-      typeof parsed['pid'] !== 'number' ||
-      typeof parsed['version'] !== 'string' ||
-      typeof parsed['startedAt'] !== 'string'
+      typeof parsed.port !== 'number' ||
+      typeof parsed.token !== 'string' ||
+      typeof parsed.pid !== 'number' ||
+      typeof parsed.version !== 'string' ||
+      typeof parsed.startedAt !== 'string'
     ) {
       return null;
     }
     return {
-      port: parsed['port'],
-      token: parsed['token'],
-      pid: parsed['pid'],
-      version: parsed['version'],
-      startedAt: parsed['startedAt'],
+      port: parsed.port,
+      token: parsed.token,
+      pid: parsed.pid,
+      version: parsed.version,
+      startedAt: parsed.startedAt,
+      pipe: typeof parsed.pipe === 'string' && parsed.pipe !== '' ? parsed.pipe : undefined,
     };
   } catch {
     return null;
   }
+}
+
+/**
+ * 客户端连管道前先问地址文件：FENG_MCP_PIPE 最优先，其次是基座写下的实际管道，
+ * 都没有才按数据文件夹算（兼容还没写 pipe 的老基座）。
+ * 有的脚本没设 FENG_DATA_DIR，自己按老算法算会连到不存在的老管道、转去直写任务库，和开着的风打架。
+ */
+export async function clientTaskMcpPipePath(
+  override: string | undefined,
+  identity: string,
+  dataRoot?: string,
+): Promise<string> {
+  if (typeof override === 'string' && override !== '') return override;
+  if (typeof dataRoot === 'string' && dataRoot !== '') {
+    const address = await readBasePipeAddress(dataRoot);
+    if (address?.pipe !== undefined && address.pipe !== '') return address.pipe;
+  }
+  return resolveTaskMcpPipePath(override, identity, dataRoot);
 }
 
 /** 拉起来的基座进程：这几个字段够判断存活和收尾停掉。 */
@@ -119,7 +167,9 @@ export interface EnsureBasePipeOptions {
   readonly repoRoot?: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly timeoutMs?: number;
-  readonly launch?: (options: LaunchBaseOptions) => SpawnedBaseProcess | Promise<SpawnedBaseProcess>;
+  readonly launch?: (
+    options: LaunchBaseOptions,
+  ) => SpawnedBaseProcess | Promise<SpawnedBaseProcess>;
   readonly now?: () => number;
   readonly sleep?: (ms: number) => Promise<void>;
 }
@@ -167,13 +217,13 @@ async function defaultLaunchBase(options: LaunchBaseOptions): Promise<SpawnedBas
   const { existsSync, mkdtempSync, writeFileSync } = await import('node:fs');
   const { spawn } = await import('node:child_process');
   const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
-  const mainTs = join(options.repoRoot, 'apps', 'base', 'src', 'main.ts');
-  const esbuildDir = join(options.repoRoot, 'node_modules', 'esbuild');
-  let entry = join(options.repoRoot, 'apps', 'base', 'dist', 'main.js');
-  if (existsSync(mainTs) && existsSync(join(esbuildDir, 'package.json'))) {
-    const bootDir = mkdtempSync(join(tmpdir(), 'feng-base-launch-'));
-    entry = join(bootDir, '启动.cjs');
+  const path = await import('node:path');
+  const mainTs = path.join(options.repoRoot, 'apps', 'base', 'src', 'main.ts');
+  const esbuildDir = path.join(options.repoRoot, 'node_modules', 'esbuild');
+  let entry = path.join(options.repoRoot, 'apps', 'base', 'dist', 'main.js');
+  if (existsSync(mainTs) && existsSync(path.join(esbuildDir, 'package.json'))) {
+    const bootDir = mkdtempSync(path.join(tmpdir(), 'feng-base-launch-'));
+    entry = path.join(bootDir, '启动.cjs');
     writeFileSync(entry, baseBootstrapScript(mainTs, esbuildDir), 'utf8');
   }
   const child = spawn(
@@ -184,9 +234,9 @@ async function defaultLaunchBase(options: LaunchBaseOptions): Promise<SpawnedBas
       '--data-dir',
       options.dataRoot,
       '--settings-dir',
-      join(options.dataRoot, '设置'),
+      path.join(options.dataRoot, '设置'),
       '--plugin-data-dir',
-      join(options.dataRoot, '插件数据'),
+      path.join(options.dataRoot, '插件数据'),
       '--program-root',
       options.repoRoot,
     ],
@@ -212,8 +262,7 @@ export async function ensureBasePipeAddress(
   const timeoutMs = options.timeoutMs ?? 15_000;
   const now = options.now ?? Date.now;
   const sleep =
-    options.sleep ??
-    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(options.env ?? process.env)) {
     if (typeof value === 'string') env[key] = value;

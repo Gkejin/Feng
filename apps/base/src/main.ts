@@ -67,6 +67,7 @@ import {
 import { createUtilityProcessHost } from './kernel/host/utility-process-host';
 import { createKernelServices } from './kernel/services';
 import {
+  baseDataFolder,
   isStandaloneLaunch,
   resolveDataDirs,
   resolveProgramRoot,
@@ -537,17 +538,29 @@ async function main(): Promise<void> {
   // 端口和令牌先落进按数据文件夹隔离的运行时文件：单独跑（后台服务）时没有窗口壳收握手，
   // 别的进程照这份文件就能找到基座；有 parentPort 时也照写一份，命令行和调试工具不用等壳转交。
   const runtimeAddressFile = runtimeAddressPath(dirs.root);
+  // 窗口壳照 --data-dir（数据/缓存）那层读；MCP、命令行照 FENG_DATA_DIR（用户看到的数据文件夹）那层读。
+  // 生产态两层不同，两边各写一份，客户端才拿得到管道和令牌；测试里两层是同一个，只写一份。
+  const dataFolder = baseDataFolder(process.argv, process.env);
+  const clientAddressFile = dataFolder === dirs.root ? null : runtimeAddressPath(dataFolder);
   // 程序目录统一成正斜杠、小写盘符：窗口照这份路径认出连的是哪套程序（比如旧后台）。
   const addressProgramRoot = programRoot
     .replace(/\\/gu, '/')
     .replace(/^([A-Za-z]):/u, (_, drive: string) => `${drive.toLowerCase()}:`);
-  writeRuntimeAddress(
-    runtimeAddressFile,
-    buildRuntimeAddress(started.port, token, addressProgramRoot),
+  const runtimeAddress = buildRuntimeAddress(
+    started.port,
+    token,
+    addressProgramRoot,
+    taskMcpPipe.path,
   );
+  writeRuntimeAddress(runtimeAddressFile, runtimeAddress);
+  if (clientAddressFile !== null) writeRuntimeAddress(clientAddressFile, runtimeAddress);
+  // 基座里派出去的子进程（任务中心的 MCP 服务、风成员）继承这份管道名，
+  // 没设 FENG_DATA_DIR 的也照它连，不再按老算法算出一条没人听的管道。
+  process.env['FENG_MCP_PIPE'] = taskMcpPipe.path;
   // 不管怎么退（关停、崩了、测试造崩）都删掉，免得下一个进程读到已经连不上的死地址。
   process.once('exit', () => {
     removeRuntimeAddress(runtimeAddressFile);
+    if (clientAddressFile !== null) removeRuntimeAddress(clientAddressFile);
   });
   if (isStandaloneLaunch(process.argv)) {
     log.warn(

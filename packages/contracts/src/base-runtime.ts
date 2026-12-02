@@ -15,4 +15,6 @@ export interface BaseRuntimeAddress {
   readonly startedAt: string;
   /** 基座入口所在的程序目录（绝对路径，正斜杠、小写盘符）；旧地址文件里没有时读成空串。 */
   readonly programRoot: string;
+  /** 基座实际开的任务中心管道路径；老地址文件里没有时读成 undefined。 */
+  readonly pipe?: string | undefined;
 }

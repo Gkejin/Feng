@@ -58,6 +58,15 @@ export function resolveDataDirs(argv: readonly string[]): BaseDataDirs {
 }
 
 /**
+ * 基座对外认的「数据文件夹」：FENG_DATA_DIR 是用户看到的那层（生产态比 --data-dir 高一层「缓存」），
+ * 没给就退回 --data-dir。管道名和给客户端的地址文件都按它算，和 MCP、命令行同一口径。
+ */
+export function baseDataFolder(argv: readonly string[], env: NodeJS.ProcessEnv): string {
+  const override = (env['FENG_DATA_DIR'] ?? '').trim();
+  return override === '' ? resolveDataDirs(argv).root : override;
+}
+
+/**
  * 程序文件夹：打包后是 exe 所在文件夹，开发时是仓库根目录，由窗口壳经 --program-root 传下来。
  * 外部路径换了盘符要按它所在的盘解析；没传就按壳的布局倒推：基座收到的数据根目录是数据文件夹下的「缓存」，
  * 程序文件夹在它上两层。

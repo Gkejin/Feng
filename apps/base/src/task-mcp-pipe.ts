@@ -13,7 +13,7 @@ import {
   type PluginManifest,
 } from '@feng/contracts';
 import { executePluginCommand } from './command-handler';
-import { resolveDataDirs, runtimeAddressPath } from './data-dir';
+import { baseDataFolder, resolveDataDirs, runtimeAddressPath } from './data-dir';
 import { log } from './log';
 import { readRuntimeAddress } from './single-instance';
 
@@ -44,12 +44,26 @@ export interface BaseTaskMcpPipeOptions {
   readonly token?: string | undefined;
 }
 
-/** 管道名默认和外壳算的是同一个（主机 + 用户名），给了 FENG_MCP_PIPE 就用它。 */
-export function currentBaseTaskMcpPipePath(): string {
+/**
+ * 管道名默认和外壳、命令行算的是同一个（主机 + 用户名 + 数据文件夹），给了 FENG_MCP_PIPE 就用它。
+ * 带上数据文件夹：端到端测试的临时数据目录和用户自己的数据目录算出不同的管道名，
+ * 两边的基座不会抢同一条管道（2026-12-02 查出来的）。
+ */
+export function currentBaseTaskMcpPipePath(dataRoot?: string): string {
   return resolveTaskMcpPipePath(
     process.env[TASK_MCP_PIPE_ENV],
     `${hostname()}\\${userInfo().username}`,
+    dataRoot ?? baseDataRoot(),
   );
+}
+
+/** 这个基座自己的数据文件夹：命令行给的 --data-dir；读不到就 undefined（管道名退回老算法）。 */
+function baseDataRoot(): string | undefined {
+  try {
+    return baseDataFolder(process.argv, process.env);
+  } catch {
+    return undefined;
+  }
 }
 
 /**

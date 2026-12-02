@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 import * as contracts from '@feng/contracts';
 
-const { TASK_MCP_PROTOCOL, taskMcpPipeName } = contracts;
+const { TASK_MCP_PROTOCOL, taskMcpPipeName, taskMcpPipeNameForDataRoot, clientTaskMcpPipePath } =
+  contracts;
 import { createMcpServer } from './core.mjs';
 import { createDirectBridge } from './direct.mjs';
 import { createKnowledgeDirectBridge } from './knowledge-direct.mjs';
@@ -144,12 +145,27 @@ async function connectBaseBridge(port, token) {
   };
 }
 
-export async function connectPipeBridge(
-  path = process.env['FENG_MCP_PIPE'] || taskMcpPipeName(`${hostname()}\\${userInfo().username}`),
-  onclose = null,
-  token = '',
-) {
-  const socket = createConnection(path);
+/**
+ * 连哪条管道：FENG_MCP_PIPE 最优先，其次照基座地址文件里记的实际管道，
+ * 都没有才按数据文件夹算（兼容老版本）。没设 FENG_DATA_DIR 的外部脚本也能连上正在跑的风。
+ */
+export async function defaultTaskMcpPipePath() {
+  const override = process.env['FENG_MCP_PIPE'];
+  const identity = `${hostname()}\\${userInfo().username}`;
+  const dataRoot = (process.env['FENG_DATA_DIR'] ?? '').trim();
+  if (typeof clientTaskMcpPipePath === 'function') {
+    return await clientTaskMcpPipePath(override, identity, dataRoot === '' ? undefined : dataRoot);
+  }
+  if (typeof override === 'string' && override !== '') return override;
+  if (dataRoot !== '' && typeof taskMcpPipeNameForDataRoot === 'function') {
+    return taskMcpPipeNameForDataRoot(identity, dataRoot);
+  }
+  return taskMcpPipeName(identity);
+}
+
+export async function connectPipeBridge(path, onclose = null, token = '') {
+  const pipePath = path === undefined || path === '' ? await defaultTaskMcpPipePath() : path;
+  const socket = createConnection(pipePath);
   await new Promise((resolveReady, rejectReady) => {
     socket.once('connect', resolveReady);
     socket.once('error', rejectReady);
@@ -206,7 +222,9 @@ export async function connectPipeBridge(
         rejectCommand(timeoutError(command, timeoutMs));
       }, timeoutMs);
       pending.set(requestId, { resolve: resolveCommand, reject: rejectCommand, timer });
-      socket.write(`${JSON.stringify({ protocol: TASK_MCP_PROTOCOL, token, id: requestId, command })}\n`);
+      socket.write(
+        `${JSON.stringify({ protocol: TASK_MCP_PROTOCOL, token, id: requestId, command })}\n`,
+      );
     });
   }
   return {

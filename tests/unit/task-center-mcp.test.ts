@@ -233,14 +233,15 @@ describe('任务中心的 MCP 工具', () => {
     expect(reply.result?.isError).toBe(false);
   });
 
-
   it('发布和改任务的工具都声明 moreRounds，调度能把它带进任务中心', async () => {
     const server = await ready({ sendCommand: () => Promise.resolve({}) });
     const listedTools = (await server.handleMessage({
       jsonrpc: '2.0',
       id: 9,
       method: 'tools/list',
-    })) as { result: { tools: { name: string; inputSchema: { properties: Record<string, unknown> } }[] } };
+    })) as {
+      result: { tools: { name: string; inputSchema: { properties: Record<string, unknown> } }[] };
+    };
     const publishTool = listedTools.result.tools.find((item) => item.name === 'task_publish')!;
     expect(publishTool.inputSchema.properties).toHaveProperty('moreRounds');
     const editTool = listedTools.result.tools.find((item) => item.name === 'task_edit')!;
@@ -507,8 +508,6 @@ describe('搜索笔记、读原文', () => {
   });
 });
 
-
-
 /** 没有后台时 MCP 自己拉起基座：令牌对了能连上管道、发出查看清单的命令并拿到回包。 */
 describe('自己拉起基座的任务中心管道', () => {
   it('临时数据目录里自己拉起基座后连管道发 list 有回包，测完停掉', async () => {
@@ -516,10 +515,11 @@ describe('自己拉起基座的任务中心管道', () => {
     const { tmpdir } = await import('node:os');
     const { join } = await import('node:path');
     const { ensureBasePipeAddress, taskMcpPipeName } = await import('@feng/contracts');
-    const { createBaseBootDir, spawnStandaloneBase, stopBase } = await import(
-      './base-standalone-boot'
-    );
-    const { connectPipeBridge } = (await import(new URL('../../plugins/dispatch/mcp/server.mjs', import.meta.url).href)) as unknown as {
+    const { createBaseBootDir, spawnStandaloneBase, stopBase } =
+      await import('./base-standalone-boot');
+    const { connectPipeBridge } = (await import(
+      new URL('../../plugins/dispatch/mcp/server.mjs', import.meta.url).href
+    )) as unknown as {
       connectPipeBridge: (
         path: string,
         onclose: null,
@@ -534,10 +534,13 @@ describe('自己拉起基座的任务中心管道', () => {
     const bootDir = createBaseBootDir();
     const pipePath = taskMcpPipeName('mcp-autostart-' + Date.now() + '-' + Math.random());
     let spawned: BaseProcess | null = null;
+    // 这条单测就是要「自己拉起基座」：外层环境里的「不许自起」开关（开发态常用）这一趟不认它。
+    const autostartEnv = { ...process.env, FENG_MCP_PIPE: pipePath };
+    delete autostartEnv['FENG_NO_AUTOSTART'];
     try {
       const access = await ensureBasePipeAddress({
         dataRoot: join(tmp, '数据'),
-        env: { ...process.env, FENG_MCP_PIPE: pipePath },
+        env: autostartEnv,
         timeoutMs: 15_000,
         launch: ({ dataRoot, env }) => {
           spawned = spawnStandaloneBase({
@@ -616,7 +619,9 @@ describe('task_wait 等交回', () => {
     expect(tool!.description).toContain('不用另起等待命令');
     expect(tool!.description).toContain('疑似卡死');
     expect(tool!.description).toContain('没进展');
-    expect(await listed(await ready({ sendCommand: () => Promise.resolve({}), role: 'executor' }))).not.toContain('task_wait');
+    expect(
+      await listed(await ready({ sendCommand: () => Promise.resolve({}), role: 'executor' })),
+    ).not.toContain('task_wait');
   });
 
   it('交回即返回：第一拍就交回了，不空等', async () => {
@@ -710,11 +715,10 @@ describe('task_wait 等交回', () => {
   });
 
   it('编号不存在直接报错，不空等', async () => {
-    const reply = await waitCall(
-      () => Promise.resolve(boardState(null)),
-      clock(),
-      { taskId: 't-missing', maxMinutes: 20 },
-    );
+    const reply = await waitCall(() => Promise.resolve(boardState(null)), clock(), {
+      taskId: 't-missing',
+      maxMinutes: 20,
+    });
     expect(reply.result?.isError).toBe(true);
     expect(reply.result!.content[0]!.text).toContain('任务清单上没有 t-missing');
   });

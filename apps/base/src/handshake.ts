@@ -40,6 +40,7 @@ export function buildRuntimeAddress(
   port: number,
   token: string,
   programRoot = '',
+  pipe?: string,
 ): BaseRuntimeAddress {
   return {
     port,
@@ -48,6 +49,7 @@ export function buildRuntimeAddress(
     version: BASE_VERSION,
     startedAt: new Date().toISOString(),
     programRoot,
+    pipe,
   };
 }
 

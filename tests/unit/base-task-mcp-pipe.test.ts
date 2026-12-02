@@ -15,7 +15,11 @@ import {
 
 const serverUrl = new URL('../../plugins/dispatch/mcp/server.mjs', import.meta.url).href;
 const { connectPipeBridge } = (await import(serverUrl)) as unknown as {
-  connectPipeBridge: (path: string, onclose?: null, token?: string) => Promise<{
+  connectPipeBridge: (
+    path: string,
+    onclose?: null,
+    token?: string,
+  ) => Promise<{
     close: () => Promise<void>;
     sendCommand: (command: Record<string, unknown>) => Promise<unknown>;
   }>;
@@ -201,6 +205,8 @@ describe('基座自己开的任务中心管道', () => {
       });
       children.push(base);
       const address = await waitForAddress(runtimeAddressPath(dataDir), base);
+      // 基座把自己实际开的管道写进地址文件，客户端照它连。
+      expect(address.pipe).toBe(pipePath);
       // 外壳带起的基座没有 --standalone，照样把管道开出来。
       expect(base.child.spawnargs).not.toContain('--standalone');
       const bridge = await connectPipeBridge(pipePath, null, address.token);
@@ -210,7 +216,9 @@ describe('基座自己开的任务中心管道', () => {
           event: 'task-board/command',
           payload: { op: 'state' },
         });
-        expect(taskListStates(result).center.tasks[0]?.title).toBe('离线任务');
+        // 真的基座里任务中心是空的（没有塞种子任务）：这条只验「连得上、有回包、形状对」，
+        // 「离线任务」是上面那条用例里假总线的夹具，断言留在那里。
+        expect(Array.isArray(taskListStates(result).center.tasks)).toBe(true);
       } finally {
         await bridge.close();
         expect(await stopBase(base)).toBe(0);
@@ -229,6 +237,7 @@ describe('基座自己开的任务中心管道', () => {
       children.push(first);
       const address = await waitForAddress(runtimeAddressPath(join(tmp, '数据甲')), first);
       expect(address.pid).toBe(first.child.pid);
+      expect(address.pipe).toBe(pipePath);
       // 管道在地址文件之前就开好了，地址一出现就能连。
       const bridge = await connectPipeBridge(pipePath, null, address.token);
       try {
