@@ -13,6 +13,12 @@ import {
 } from '@earendil-works/pi-ai';
 import { FENG_MODEL_ENV, TASK_MCP_PROTOCOL, taskMcpPipeName } from '@feng/contracts';
 import { runCli, type Settings, type SignalSource, type TaskPipeLink } from './cli.ts';
+import {
+  DEFAULT_TOTAL_TIMEOUT_MS,
+  RUN_CODE_TOOL_NAME,
+  type PtcRuntime,
+  type PtcRunResult,
+} from './ptc/index.ts';
 import type { AgentEvent, StreamFn } from '@feng/agent-core';
 
 /** runCli 与智能体写回日志行里的事件，测试按 type 过滤、读 reason。 */
@@ -1931,6 +1937,200 @@ describe('命令行挂任务中心', () => {
     gated.release(replyOf('状态：没做完'));
     await running;
     expect(calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
+  });
+
+  /** 手动心跳计时器：tick 一下就是过了 30 秒。 */
+  const manualTicker = () => {
+    let tick: () => void = () => undefined;
+    let clears = 0;
+    let intervalMs = 0;
+    const setIntervalFn = ((fn: () => void, ms: number) => {
+      intervalMs = ms;
+      tick = fn;
+      return { unref: () => undefined } as unknown as ReturnType<typeof setInterval>;
+    }) as typeof globalThis.setInterval;
+    const clearIntervalFn = (() => {
+      clears += 1;
+      tick = () => undefined;
+    }) as typeof globalThis.clearInterval;
+    return {
+      setIntervalFn,
+      clearIntervalFn,
+      tick: () => tick(),
+      clears: () => clears,
+      intervalMs: () => intervalMs,
+    };
+  };
+
+  it('每 30 秒报一次平安，带 pid、doing、doingSince', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    const bridge = fakeTaskBridge();
+    const gated = gatedStream();
+    const running = runWithTask(
+      { taskId: 't12' },
+      { streamFn: gated.streamFn, taskBridge: bridge },
+    );
+    // 等 startBySelf 发出、心跳计时器挂上。
+    for (let i = 0; i < 20 && bridge.calls.length === 0; i += 1) {
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bridge.calls.length).toBeGreaterThan(0);
+    vi.advanceTimersByTime(30_000);
+    await vi.advanceTimersByTimeAsync(0);
+    const beats = bridge.calls.filter((call) => call.payload.action === 'heartbeat');
+    expect(beats).toHaveLength(1);
+    expect(beats[0]?.payload.input).toMatchObject({
+      pid: process.pid,
+      doing: '在想下一步',
+      doingSince: Date.parse('2026-01-01T00:00:00.000Z'),
+    });
+    expect(beats[0]?.payload.input).not.toHaveProperty('doingTimeoutMs');
+    vi.advanceTimersByTime(30_000);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bridge.calls.filter((call) => call.payload.action === 'heartbeat')).toHaveLength(2);
+    gated.release(replyOf('状态：做完'));
+    vi.useRealTimers();
+    await running;
+  });
+
+  it('工具开始和结束时 doing 跟着变，自带超时也带上', async () => {
+    const bridge = fakeTaskBridge();
+    const ticker = manualTicker();
+    let releaseRun: (result: PtcRunResult) => void = () => undefined;
+    const runGate = new Promise<PtcRunResult>((resolve) => {
+      releaseRun = resolve;
+    });
+    const ptcRuntime: PtcRuntime = { run: () => runGate };
+    let turns = 0;
+    let releaseSecond: ((final: AssistantMessage) => void) | undefined;
+    const secondGate = new Promise<AssistantMessage>((resolve) => {
+      releaseSecond = resolve;
+    });
+    const streamFn: StreamFn = () => {
+      turns += 1;
+      if (turns === 1) {
+        return streamOf(
+          message({
+            stopReason: 'toolUse',
+            content: [
+              {
+                type: 'toolCall',
+                id: 'tc-1',
+                name: RUN_CODE_TOOL_NAME,
+                arguments: { code: 'inspect(1)', description: '算一下' },
+              },
+            ] as AssistantMessage['content'],
+          }),
+        );
+      }
+      const stream = createAssistantMessageEventStream();
+      void secondGate.then((final) => {
+        stream.push({ type: 'start', partial: message({ content: [], stopReason: 'stop' }) });
+        stream.push({ type: 'done', reason: 'stop', message: final });
+      });
+      return stream;
+    };
+    const lines: string[] = [];
+    const running = runCli(
+      { task: '算一下', taskId: 't12', mode: 'ptc' },
+      {
+        settings,
+        streamFn,
+        sessionsDir: tempSessionsDir(),
+        log: (line) => lines.push(line),
+        taskBridge: bridge,
+        ptcRuntime,
+        setIntervalFn: ticker.setIntervalFn,
+        clearIntervalFn: ticker.clearIntervalFn,
+      },
+    );
+    await waitFor(() => lines.some((line) => line.includes('"type":"tool_execution_start"')));
+    expect(ticker.intervalMs()).toBe(30_000);
+    ticker.tick();
+    await waitFor(() => bridge.calls.some((call) => call.payload.action === 'heartbeat'));
+    const during = bridge.calls.find((call) => call.payload.action === 'heartbeat');
+    expect(String(during?.payload.input.doing)).toContain(RUN_CODE_TOOL_NAME);
+    expect(during?.payload.input.doingTimeoutMs).toBe(DEFAULT_TOTAL_TIMEOUT_MS);
+    expect(during?.payload.input.doingSince).toBeGreaterThan(0);
+
+    releaseRun({ ok: true });
+    await waitFor(() => turns >= 2);
+    ticker.tick();
+    await waitFor(() => bridge.calls.filter((call) => call.payload.action === 'heartbeat').length >= 2);
+    const after = bridge.calls.filter((call) => call.payload.action === 'heartbeat')[1];
+    expect(after?.payload.input.doing).toBe('在想下一步');
+    expect(after?.payload.input).not.toHaveProperty('doingTimeoutMs');
+    releaseSecond?.(replyOf('状态：做完'));
+    await running;
+  });
+
+  it('会话结束后不再报平安', async () => {
+    const bridge = fakeTaskBridge();
+    const ticker = manualTicker();
+    const gated = gatedStream();
+    const running = runCli(
+      { task: '改一行', taskId: 't12' },
+      {
+        settings,
+        streamFn: gated.streamFn,
+        sessionsDir: tempSessionsDir(),
+        log: () => undefined,
+        taskBridge: bridge,
+        setIntervalFn: ticker.setIntervalFn,
+        clearIntervalFn: ticker.clearIntervalFn,
+      },
+    );
+    await waitFor(() => bridge.calls.some((call) => call.payload.action === 'startBySelf'));
+    ticker.tick();
+    await waitFor(() => bridge.calls.some((call) => call.payload.action === 'heartbeat'));
+    expect(bridge.calls.filter((call) => call.payload.action === 'heartbeat')).toHaveLength(1);
+    gated.release(replyOf('状态：做完'));
+    await running;
+    ticker.tick();
+    expect(bridge.calls.filter((call) => call.payload.action === 'heartbeat')).toHaveLength(1);
+    expect(ticker.clears()).toBeGreaterThanOrEqual(1);
+  });
+
+  it('报平安失败只记一行，不退出，连续失败也照常干活', async () => {
+    const bridge = fakeTaskBridge();
+    const ticker = manualTicker();
+    let beats = 0;
+    const rawSend = bridge.sendCommand;
+    bridge.sendCommand = (command: unknown) => {
+      if ((command as TaskCommand).payload.action === 'heartbeat') {
+        beats += 1;
+        return Promise.reject(new Error('桥暂时不通'));
+      }
+      return rawSend(command);
+    };
+    const lines: string[] = [];
+    const gated = gatedStream();
+    const running = runCli(
+      { task: '改一行', taskId: 't12' },
+      {
+        settings,
+        streamFn: gated.streamFn,
+        sessionsDir: tempSessionsDir(),
+        log: (line) => lines.push(line),
+        taskBridge: bridge,
+        setIntervalFn: ticker.setIntervalFn,
+        clearIntervalFn: ticker.clearIntervalFn,
+      },
+    );
+    await waitFor(() => bridge.calls.some((call) => call.payload.action === 'startBySelf'));
+    ticker.tick();
+    ticker.tick();
+    await waitFor(() => beats >= 2);
+    await waitFor(
+      () =>
+        lines.filter(
+          (line) => line.includes('"action":"heartbeat"') && line.includes('"ok":false'),
+        ).length >= 2,
+    );
+    gated.release(replyOf('状态：做完'));
+    expect(await running).toBe(0);
   });
 
   // 任务中心管道是 Windows 命名管道，别的系统上没有这根东西。

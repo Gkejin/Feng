@@ -63,6 +63,7 @@ import { wrapToolDefinition } from './tools/tool-definition-wrapper.ts';
 import { createRunCodeToolDefinition } from './ptc/run-code.ts';
 import {
   createQuickJsRuntime,
+  DEFAULT_TOTAL_TIMEOUT_MS,
   DIRECT_NATIVE_CALL_MESSAGE,
   resolveWorkMode,
   RUN_CODE_TOOL_NAME,
@@ -152,6 +153,9 @@ export interface CliDeps {
   timeoutMs?: number;
   setTimeoutFn?: typeof globalThis.setTimeout;
   clearTimeoutFn?: typeof globalThis.clearTimeout;
+  /** 报平安的 30 秒计时器；测试里注入手动计时，不注入就用全局 setInterval。 */
+  setIntervalFn?: typeof globalThis.setInterval;
+  clearIntervalFn?: typeof globalThis.clearInterval;
   /** MCP 服务器配置；不给就不接 MCP，测试碰不到随包那份。main 读程序根目录的 MCP服务器.json。 */
   mcpConfig?: McpConfig;
   /** 调用方交来的服务器（派活经 FENG_MCP_SERVERS 交来），总是接上；和配置文件里的重名时用这份。 */
@@ -253,6 +257,38 @@ function centerResultOf(reply: unknown): { ok: boolean; error: string } {
     ok: false,
     error: typeof error === 'string' && error !== '' ? error : '任务中心没接这个动作',
   };
+}
+
+/** 报平安间隔：照方案每 30 秒一次，跟模型轮次、工具执行都无关。 */
+const HEARTBEAT_INTERVAL_MS = 30_000;
+/** 没在跑工具时 doing 写这个。 */
+const THINKING_DOING = '在想下一步';
+
+/** 工具参数里的超时换成毫秒：timeout 按秒算，timeoutMs 按毫秒算；run_code 用整段程序时限。 */
+function doingTimeoutMsOf(toolName: string, args: unknown): number | undefined {
+  if (isRecord(args)) {
+    const seconds = args.timeout;
+    if (typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0) {
+      return seconds * 1000;
+    }
+    const millis = args.timeoutMs;
+    if (typeof millis === 'number' && Number.isFinite(millis) && millis > 0) return millis;
+  }
+  return toolName === RUN_CODE_TOOL_NAME ? DEFAULT_TOTAL_TIMEOUT_MS : undefined;
+}
+
+/** doing：工具名加参数前 60 字；参数压成一行 JSON，非对象就直接用原文。 */
+function doingTextOf(toolName: string, args: unknown): string {
+  let text: string;
+  if (typeof args === 'string') text = args;
+  else {
+    try {
+      text = JSON.stringify(args ?? {});
+    } catch {
+      text = String(args);
+    }
+  }
+  return `${toolName} ${text.slice(0, 60)}`.trim();
 }
 
 /** 等风回一条任务中心命令的上限：风开着时管道就在本机，超时说明风没理，当连不上处理。 */
@@ -786,6 +822,54 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     return result;
   };
 
+  /** 报平安时带的当前动作：默认在想下一步；工具起落时换。 */
+  const doingState = {
+    text: THINKING_DOING,
+    since: Date.now(),
+    timeoutMs: undefined as number | undefined,
+  };
+  /** 换当前动作：起点记现在，超时只在工具自带时带。 */
+  const updateDoing = (text: string, timeoutMs?: number): void => {
+    doingState.text = text;
+    doingState.since = Date.now();
+    doingState.timeoutMs = timeoutMs;
+  };
+  /** 报一次平安：sendTaskCommand 自己记回执；桥抛错在这里记一行，绝不影响干活、退出。 */
+  const sendHeartbeat = async (): Promise<void> => {
+    if (taskBridge === undefined || taskId === undefined) return;
+    try {
+      await sendTaskCommand('heartbeat', 'dispatcher', {
+        pid: process.pid,
+        doing: doingState.text,
+        doingSince: doingState.since,
+        ...(doingState.timeoutMs !== undefined ? { doingTimeoutMs: doingState.timeoutMs } : {}),
+      });
+    } catch (error) {
+      log(
+        JSON.stringify({
+          type: 'task_board',
+          action: 'heartbeat',
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    }
+  };
+  /** 心跳计时器：unref 掉，不挂在模型轮次上；会话结束、被关停时清掉。 */
+  let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+  const intervalFn = deps.setIntervalFn ?? globalThis.setInterval;
+  const clearIntervalFn = deps.clearIntervalFn ?? globalThis.clearInterval;
+  const startHeartbeat = (): void => {
+    if (heartbeatTimer !== undefined) return;
+    heartbeatTimer = intervalFn(() => void sendHeartbeat(), HEARTBEAT_INTERVAL_MS);
+    (heartbeatTimer as { unref?: () => void }).unref?.();
+  };
+  const stopHeartbeat = (): void => {
+    if (heartbeatTimer === undefined) return;
+    clearIntervalFn(heartbeatTimer);
+    heartbeatTimer = undefined;
+  };
+
   const signalSource: SignalSource = deps.signalSource ?? process;
   const exitProcess = deps.exit ?? ((code: number) => process.exit(code));
   const shutdownTimeoutMs = deps.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
@@ -798,6 +882,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   const onShutdown = async (signal: string): Promise<void> => {
     if (shuttingDown) return;
     shuttingDown = true;
+    stopHeartbeat();
     if (taskStarted && !taskSettled && !taskSettling) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       let timedOut = false;
@@ -1078,6 +1163,14 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
 
   const skipped = new Set(['message_update', 'tool_execution_update']);
   agent.subscribe((event) => {
+    if (event.type === 'tool_execution_start') {
+      updateDoing(
+        doingTextOf(event.toolName, event.args),
+        doingTimeoutMsOf(event.toolName, event.args),
+      );
+    } else if (event.type === 'tool_execution_end') {
+      updateDoing(THINKING_DOING);
+    }
     const message =
       event.type === 'message_end' ? (event as { message?: AgentMessage }).message : undefined;
     if (event.type === 'message_end') {
@@ -1325,6 +1418,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       }
       if (!start.ok) return 1;
       taskStarted = true;
+      startHeartbeat();
     }
     await promptAgent(args.task);
     for (;;) {
@@ -1522,6 +1616,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       }),
     );
   } finally {
+    stopHeartbeat();
     // 起过活却没走到收尾（异常、被掐）：放回队里，别让这件一直挂在做上。
     if (taskStarted && !taskSettled) {
       try {
