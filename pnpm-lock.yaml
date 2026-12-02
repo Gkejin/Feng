@@ -550,9 +550,6 @@ importers:
       '@feng/store':
         specifier: workspace:*
         version: link:../../packages/store
-      croner:
-        specifier: 11.0.1
-        version: 11.0.1
       ws:
         specifier: 8.23.0
         version: 8.23.0
@@ -657,6 +654,15 @@ importers:
       '@feng/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+
+  plugins/schedule:
+    dependencies:
+      '@feng/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      croner:
+        specifier: 11.0.1
+        version: 11.0.1
 
   plugins/session-cleanup: {}
 

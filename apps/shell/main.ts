@@ -41,6 +41,9 @@ import {
   DISPATCH_COMMAND_EVENT,
   DISPATCH_NOTICE_EVENT,
   DISPATCH_STATE_EVENT,
+  SCHEDULE_COMMAND_EVENT,
+  SCHEDULE_NOTICE_EVENT,
+  SCHEDULE_STATE_EVENT,
   TASK_BOARD_COMMAND_EVENT,
   MODEL_SERVICES_COMMAND_EVENT,
   MODEL_SERVICES_SETTING_KEY,
@@ -102,6 +105,7 @@ import {
   type MemberHealthReportView,
   type DispatchQuota,
   type DispatchStateView,
+  type ScheduleView,
   type MemoryHomeChoiceResult,
   type MemoryHomeState,
   type UserPluginView,
@@ -695,6 +699,8 @@ let latestHealthReport: MemberHealthReportView | null = null;
 /** 插件发来的原样报告：界面要级别、用时、超时这些字段自己解析，壳那份只留派活用的几项。 */
 let latestHealthRaw: unknown = null;
 let latestDispatchState: DispatchStateView | null = null;
+// 定时任务的条目由定时任务插件发，界面照旧从派活状态里读：这里存一份，并进派活状态再发给界面。
+let latestSchedules: readonly ScheduleView[] = [];
 let daemonStatus: DaemonStatus = 'running';
 let quitting = false;
 /** e2e 隐藏窗口那次已经请后台收手过，别在重复进 before-quit 时又发一遍信号。 */
@@ -1035,12 +1041,26 @@ function onShellEvent(event: PluginEvent): void {
     );
   }
   if (event.type === DISPATCH_STATE_EVENT) {
-    latestDispatchState = event.state;
-    syncDispatchQuota(event.state);
+    // 定时任务的条目现在由定时任务插件管，界面这一轮还没搬：并进来再发，界面看到的和以前一样。
+    const state = { ...event.state, schedules: latestSchedules };
+    latestDispatchState = state;
+    syncDispatchQuota(state);
     (debugState.dispatchStates as Record<string, unknown>[]).push(
-      event.state as unknown as Record<string, unknown>,
+      state as unknown as Record<string, unknown>,
     );
-    sendToWindow(HOST_DISPATCH_STATE_CHANNEL, event.state);
+    sendToWindow(HOST_DISPATCH_STATE_CHANNEL, state);
+  }
+  if (event.type === SCHEDULE_STATE_EVENT) {
+    latestSchedules = event.state.schedules;
+    if (latestDispatchState !== null) {
+      const state = { ...latestDispatchState, schedules: latestSchedules };
+      latestDispatchState = state;
+      sendToWindow(HOST_DISPATCH_STATE_CHANNEL, state);
+    }
+  }
+  if (event.type === SCHEDULE_NOTICE_EVENT) {
+    // 定时任务的提示条也照旧走派活提示通道：界面上的提示条是同一套，这一轮不动界面。
+    sendToWindow(HOST_DISPATCH_NOTICE_CHANNEL, event);
   }
   if (event.type === DISPATCH_NOTICE_EVENT) {
     (debugState.dispatchNotices as Record<string, unknown>[]).push(
@@ -2142,6 +2162,13 @@ ipcMain.handle(HOST_DISPATCH_COMMAND_CHANNEL, async (event, payload: unknown) =>
     throw new Error('派活命令格式不对');
   }
   const op = payload['op'];
+  const scheduleOps = [
+    'schedule-add',
+    'schedule-pause',
+    'schedule-resume',
+    'schedule-remove',
+    'schedule-list',
+  ];
   const allowedOps = [
     'state',
     'configure',
@@ -2179,6 +2206,10 @@ ipcMain.handle(HOST_DISPATCH_COMMAND_CHANNEL, async (event, payload: unknown) =>
     commandPayload['baseToken'] = handshake.token;
   }
   try {
+    // 定时任务已经搬进自己的插件：这五条指令转给它，界面发命令的地方下一轮跟着搬。
+    if (scheduleOps.includes(op)) {
+      return await sendM7PluginCommand('schedule', SCHEDULE_COMMAND_EVENT, commandPayload);
+    }
     return await sendM7PluginCommand('dispatch', DISPATCH_COMMAND_EVENT, commandPayload);
   } catch (error: unknown) {
     throw toCommandError(error);
@@ -3288,7 +3319,7 @@ async function start(): Promise<void> {
     if (baseEvents === null) {
       return;
     }
-    void sendM7PluginCommand('dispatch', DISPATCH_COMMAND_EVENT, {
+    void sendM7PluginCommand('schedule', SCHEDULE_COMMAND_EVENT, {
       op: 'schedule-catch-up',
     }).catch((error: unknown) => {
       console.warn('醒来补跑派活失败：', error);

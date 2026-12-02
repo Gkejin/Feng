@@ -14,7 +14,7 @@
 | 后端入口 | `server/index.mjs` |
 | 前端入口 | `client/index.mjs` |
 | 提供的服务 | `service` |
-| 要用的服务 | `member-registry:registry`、`settings:service`、`dispatch:schedules-store`、`worktrees:store` |
+| 要用的服务 | `member-registry:registry`、`settings:service`、`worktrees:store` |
 | 权限 | 无 |
 | 插槽 | 无 |
 | 派活命令 | 无 |
@@ -142,23 +142,6 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `describeWait(result)` | 函数 | pollTask 的结果排版成给模型看的一段话：交回正文、超时、久无动静、编号不存在都在这。 |
 | `waitForTask({…})` | 函数 | 按间隔查一件派活的最终结果（命令行入口的判完成逻辑；task_wait 走 pollTask 更细的那份）。 sendCommand 可注入，便于用假管道或假回执测；风没开、管道断了都只当还没交回，接着按间隔重试，绝不报错退出。 |
 | `run(argv)` | 函数 | 命令行入口；返回的就是进程退出码：0 交回，1 失败，2 超时或参数错。 |
-
-### `schedule.mjs`
-
-M13 定时派活地基：用 croner 把 cron 表达式展开成后续若干个运行时刻（ISO 8601）。
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `nextRuns(pattern, {…})` | 函数 | 算从 from（含该时刻）往后 count 次命中的时间，返回 UTC 的 ISO 8601 字符串数组。 timezone 为 IANA 时区（如 Asia/Shanghai），表达式按该时区的墙上时间解释。 |
-| `missedRuns(pattern, {…})` | 函数 | 算 lastRun 之后、now 之前（不含 now）本该跑但没跑的时间点。 policy 为 'skip' 时全部丢弃；为 'latest' 时只补其中最晚的一次。返回 UTC 的 ISO 8601 字符串数组；没有错过返回空数组。 |
-
-### `schedules.mjs`
-
-M19 D6 第二步：纯逻辑的调度表。只在内存里算运行时间，不接插件、不自行读真实时钟。
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `createScheduleTable(options)` | 函数 | 建一张内存调度表。 |
 
 ### `self-release.mjs`
 

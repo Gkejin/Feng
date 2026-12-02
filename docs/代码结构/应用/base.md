@@ -201,7 +201,7 @@
 | `HostFactoryOptions` | 接口 |  |
 | `LoaderOptions` | 接口 |  |
 | `orderByDependencies(manifests)` | 函数 | 装载顺序：提供服务的插件排在要这个服务的插件前面。清单 provides 里的名字前面加上插件编号就是服务名（member-registry 的 provides: ['registry'] 对应 member-registry:registry）。没有依赖关系的插件保持目录顺序；成环、或要的服务没人提供时也保持原顺序，照旧在装载时报缺服务。 |
-| `HANDSHAKE_REQUIRED_PLUGIN_IDS` | 常量 | 握手前必须装好的插件：外壳起窗与首屏要用的基础插件（和安全模式同一组），再加任务中心、派活、模型服务。 dispatch 硬依赖 member-registry，由 splitStartupPlugins 的依赖闭包自动补进来，不写死在这里。 |
+| `HANDSHAKE_REQUIRED_PLUGIN_IDS` | 常量 | 握手前必须装好的插件：外壳起窗与首屏要用的基础插件（和安全模式同一组），再加任务中心、派活、模型服务。 dispatch 硬依赖 member-registry，由 splitStartupPlugins 的依赖闭包自动补进来，不写死在这里。定时任务也要先装：右栏和定时任务中心一打开就问它要清单，装晚了那一问会落空。 |
 | `StartupPluginGroups` | 接口 |  |
 | `splitStartupPlugins(manifests)` | 函数 | startup: 'eager' 或白名单里的算必需；再把必需插件硬依赖的提供方一起拉进必需组。 |
 | `DeferredLoadCallbacks` | 接口 |  |

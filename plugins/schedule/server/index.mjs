@@ -1,0 +1,491 @@
+/**
+ * 定时任务插件：按 cron 到点经派活插件派一件活；条目存在基座的调度存档服务里，数据位置和以前一样。
+ * 不读写派活插件的内部文件：派活、忙闲、额度、整体暂停都问派活插件的服务，任务清单的回帧也走事件。
+ */
+import {
+  DISPATCH_SERVICE,
+  SCHEDULES_STORE_SERVICE,
+  SCHEDULE_COMMAND_EVENT,
+  SCHEDULE_NOTICE_EVENT,
+  SCHEDULE_STATE_EVENT,
+  TASK_BOARD_COMMAND_EVENT,
+  TASK_BOARD_STATE_EVENT,
+} from '@feng/contracts';
+import { createScheduleTable } from '../schedules.mjs';
+
+const PLUGIN_ID = 'schedule';
+// 定时/补跑派活后，要等任务清单回一帧含该任务的状态才算被接收；没回就不记 lastRun，下次照样补。
+const BOARD_ACK_TIMEOUT_MS = 15_000;
+const BOARD_ACK_MAX_PENDING = 64;
+// 节拍按下一次到点算，不再 30 秒轮询：挂起一支递归 setTimeout，
+// 间隔取「离最近一条到点还有多少毫秒」和 60 秒里小的那个；没有条目、全部暂停时 60 秒。
+const SCHEDULE_TICK_MAX_MS = 60_000;
+// 已经到点却没派成的（成员忙、任务清单没回确认）会一直停在 overdue，
+// 按 0 毫秒重排会原地打转，这种情况回落到 30 秒节拍重试。
+const SCHEDULE_TICK_RETRY_MS = 30_000;
+// 电脑连着醒来两次只补一次。
+const CATCH_UP_THROTTLE_MS = 30_000;
+
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function str(value, fallback = '') {
+  return typeof value === 'string' && value !== '' ? value : fallback;
+}
+
+function errorMessage(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function writerOf(service) {
+  if (typeof service.put === 'function') {
+    return service.put.bind(service);
+  }
+  if (typeof service.upsert === 'function') {
+    return service.upsert.bind(service);
+  }
+  return null;
+}
+
+export default async function apply(ctx, resources) {
+  const timer = isRecord(resources) ? resources.timer : undefined;
+  const setTimeoutFn = typeof timer?.setTimeout === 'function' ? timer.setTimeout : null;
+  let stopping = false;
+  let scheduleTickHandle = null;
+  let startupCatchUpFallback = null;
+  let startupCatchUpStarted = false;
+  let lastCatchUpAt = null;
+  /** 已经为哪一次派活提醒过「等成员空闲」：同一时刻只提醒一次。 */
+  const deferredNotices = new Map();
+  /** 派出去还没被任务清单接收的：超时没回就当没被接收，这次不记 lastRun。 */
+  const awaitingBoardAck = new Map();
+  let scheduleTable;
+
+  /** 服务都经基座现取：插件开关、热加载之后同一个 ctx 上的服务可能换过。 */
+  function serviceOf(name) {
+    const reflect = ctx['reflect'];
+    if (isRecord(reflect) && typeof reflect['get'] === 'function') {
+      try {
+        const service = reflect['get'](name);
+        if (service !== null && service !== undefined) {
+          return service;
+        }
+      } catch {
+        // 取不到就当没有，下面按「没有这个服务」处理。
+      }
+    }
+    try {
+      return ctx[name] ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  function storeService() {
+    const service = serviceOf(SCHEDULES_STORE_SERVICE);
+    return service !== null && typeof service === 'object' ? service : null;
+  }
+
+  function dispatchService() {
+    const service = serviceOf(DISPATCH_SERVICE);
+    return service !== null &&
+      typeof service === 'object' &&
+      typeof service['dispatchScheduled'] === 'function'
+      ? service
+      : null;
+  }
+
+  /** 派活插件整体暂停时不派：到点的活留到恢复之后按补跑规则处理。 */
+  function dispatchPaused() {
+    const service = dispatchService();
+    if (service === null || typeof service['paused'] !== 'function') {
+      return false;
+    }
+    try {
+      return service['paused']() === true;
+    } catch {
+      return false;
+    }
+  }
+
+  function emitNotice(kind, message) {
+    ctx.emit(SCHEDULE_NOTICE_EVENT, {
+      type: SCHEDULE_NOTICE_EVENT,
+      pluginId: PLUGIN_ID,
+      kind,
+      message,
+      at: Date.now(),
+    });
+  }
+
+  function emitState() {
+    ctx.emit(SCHEDULE_STATE_EVENT, {
+      type: SCHEDULE_STATE_EVENT,
+      pluginId: PLUGIN_ID,
+      state: { schedules: scheduleTable.list() },
+    });
+  }
+
+  function emitTaskBoard(op, payload) {
+    ctx.emit(TASK_BOARD_COMMAND_EVENT, { ...payload, op });
+  }
+
+  async function saveSchedule(service, id) {
+    const write = writerOf(service);
+    if (write === null) {
+      emitNotice('schedule_storage', '调度存档服务不能写入，调度指令未执行');
+      return false;
+    }
+    const record = scheduleTable.toJSON().find((item) => item.id === id);
+    if (record === undefined) {
+      emitNotice('schedule_error', `找不到调度条目：${String(id)}`);
+      return false;
+    }
+    await write({ ...record });
+    return true;
+  }
+
+  async function saveSchedules(service) {
+    if (service === null || service === undefined) {
+      return;
+    }
+    const write = writerOf(service);
+    if (write === null) {
+      return;
+    }
+    for (const record of scheduleTable.toJSON()) {
+      await write({ ...record });
+    }
+  }
+
+  function scheduleInput(record) {
+    return {
+      ...record,
+      timezone: str(record['timezone'], 'Asia/Shanghai'),
+      sessionMode: str(record['sessionMode'], 'new'),
+      memberId: str(record['memberId'], 'fake-member'),
+      text: str(record['text'], ''),
+    };
+  }
+
+  function buildScheduledDispatchPayload(entry, at) {
+    const text = str(entry.text);
+    const memberId = str(entry.memberId, 'fake-member');
+    let sessionId;
+    if (entry.sessionMode === 'resume') {
+      sessionId = str(entry.sessionId);
+    } else {
+      sessionId = `sched-${entry.id}-${at.getTime()}`;
+    }
+    const title = `定时：${text.slice(0, 20)}`;
+    return {
+      taskId: `sched-${entry.id}-${at.getTime()}`,
+      sessionId,
+      memberId,
+      title,
+      text,
+      ...(entry.worktree === undefined || entry.worktree === null || entry.worktree === ''
+        ? {}
+        : { worktree: entry.worktree }),
+    };
+  }
+
+  function rememberBoardAck(taskId, entryId, at) {
+    const key = str(taskId);
+    if (key === '') {
+      return;
+    }
+    awaitingBoardAck.set(key, { entryId, at, deadline: Date.now() + BOARD_ACK_TIMEOUT_MS });
+    while (awaitingBoardAck.size > BOARD_ACK_MAX_PENDING) {
+      const oldest = awaitingBoardAck.keys().next();
+      if (oldest.done === true) {
+        break;
+      }
+      awaitingBoardAck.delete(oldest.value);
+    }
+  }
+
+  /** 任务清单回帧时结账：含该任务就记 lastRun，超时仍没有就当没被接收、这次不记。 */
+  function settleBoardAcks(tasks) {
+    if (awaitingBoardAck.size === 0) {
+      return { recorded: false };
+    }
+    const now = Date.now();
+    const taskIds = new Set();
+    for (const task of tasks) {
+      if (isRecord(task)) {
+        const id = str(task['id']);
+        if (id !== '') {
+          taskIds.add(id);
+        }
+      }
+    }
+    let recorded = false;
+    for (const [taskId, ack] of [...awaitingBoardAck]) {
+      if (taskIds.has(taskId)) {
+        scheduleTable.markRun(ack.entryId, ack.at);
+        awaitingBoardAck.delete(taskId);
+        recorded = true;
+        continue;
+      }
+      if (now >= ack.deadline) {
+        awaitingBoardAck.delete(taskId);
+        emitNotice(
+          'schedule_error',
+          `调度条目「${ack.entryId}」派活后任务清单没回状态，这次不记运行时间，下次照样补`,
+        );
+      }
+    }
+    return { recorded };
+  }
+
+  async function dispatchScheduledEntry(entry, at) {
+    const service = dispatchService();
+    if (service === null) {
+      emitNotice('schedule_error', `调度条目「${entry.id}」没派成：派活插件没在跑，装好再派`);
+      return;
+    }
+    const payload = buildScheduledDispatchPayload(entry, at);
+    // 先登记再接派活：任务清单可能在派活调用内同步回帧，晚登记会漏掉这次确认。
+    rememberBoardAck(payload['taskId'], entry.id, at);
+    let result;
+    try {
+      result = await service['dispatchScheduled'](payload);
+    } catch (error) {
+      awaitingBoardAck.delete(payload['taskId']);
+      emitNotice('schedule_error', `调度派活「${entry.id}」失败：${errorMessage(error)}`);
+      return;
+    }
+    if (isRecord(result) && result['ok'] === false) {
+      awaitingBoardAck.delete(payload['taskId']);
+      const key = `${entry.id}|${at.toISOString()}`;
+      if (deferredNotices.get(entry.id) !== key) {
+        deferredNotices.set(entry.id, key);
+        emitNotice(
+          'schedule_running',
+          result['reason'] === 'quota'
+            ? `调度条目「${entry.id}」的成员额度有问题，等额度恢复或成员空闲再派`
+            : `调度条目「${entry.id}」的上一次还没结束，等成员空闲再派`,
+        );
+      }
+      return;
+    }
+    deferredNotices.delete(entry.id);
+  }
+
+  /** 首次拿到任务清单状态再补跑；只跑一次，装载期不再直接跑。 */
+  function startStartupCatchUp() {
+    if (startupCatchUpStarted) {
+      return;
+    }
+    startupCatchUpStarted = true;
+    void runMissedOnStartup().catch((error) => {
+      emitNotice('schedule_error', `启动补跑失败：${errorMessage(error)}`);
+    });
+  }
+
+  async function runMissedOnStartup() {
+    if (stopping) return;
+    if (dispatchPaused()) {
+      return;
+    }
+    const service = storeService();
+    if (service === null || typeof service.list !== 'function') {
+      return;
+    }
+    const now = new Date();
+    const missed = scheduleTable.missedOnStartup(now);
+    for (const missedRun of missed) {
+      await dispatchScheduledEntry(missedRun.entry, now);
+    }
+    await saveSchedules(service);
+    // 补跑挪了锚点，下一次到点变了，重排一次。
+    rescheduleScheduleTick();
+  }
+
+  async function runScheduledDispatch() {
+    if (stopping) return;
+    if (dispatchPaused()) {
+      return;
+    }
+    const service = storeService();
+    if (service === null || typeof service.list !== 'function') {
+      return;
+    }
+    const now = new Date();
+    const due = scheduleTable.due(now);
+    if (due.length === 0) {
+      return;
+    }
+    for (const entry of due) {
+      await dispatchScheduledEntry(entry, now);
+    }
+    await saveSchedules(service);
+  }
+
+  /** 离最近一条到点还有多少毫秒；下一次到点用 scheduleTable 现有的 nextRun，不另算一套。 */
+  function nextScheduleTickDelay() {
+    const now = Date.now();
+    let earliest = null;
+    for (const view of scheduleTable.list()) {
+      if (view.nextRun === null || view.nextRun === undefined) continue;
+      const at = Date.parse(view.nextRun);
+      if (!Number.isFinite(at)) continue;
+      earliest = earliest === null ? at : Math.min(earliest, at);
+    }
+    if (earliest === null) return SCHEDULE_TICK_MAX_MS;
+    const delta = earliest - now;
+    if (delta <= 0) return SCHEDULE_TICK_RETRY_MS;
+    return Math.min(delta, SCHEDULE_TICK_MAX_MS);
+  }
+
+  function armScheduleTick(delay) {
+    if (stopping) return;
+    scheduleTickHandle?.dispose();
+    if (setTimeoutFn === null) {
+      scheduleTickHandle = null;
+      return;
+    }
+    scheduleTickHandle = setTimeoutFn(() => {
+      scheduleTickHandle = null;
+      if (stopping) return;
+      // 跑完再算下一次：链不能断，派活出错也要接着排。
+      void runScheduledDispatch()
+        .catch((error) => {
+          emitNotice('schedule_error', `定时任务出错：${errorMessage(error)}`);
+        })
+        .then(() => armScheduleTick(nextScheduleTickDelay()));
+    }, delay);
+  }
+
+  /** 条目新建、暂停、恢复、删除和补跑之后都重排一次，免得新条目要等满 60 秒。 */
+  function rescheduleScheduleTick() {
+    armScheduleTick(nextScheduleTickDelay());
+  }
+
+  async function handleScheduleCommand(record) {
+    const op = str(record['op']);
+    try {
+      if (op === 'schedule-catch-up') {
+        if (!dispatchPaused()) {
+          const now = Date.now();
+          if (lastCatchUpAt === null || now - lastCatchUpAt >= CATCH_UP_THROTTLE_MS) {
+            lastCatchUpAt = now;
+            await runMissedOnStartup();
+          }
+        }
+        emitState();
+        return;
+      }
+      const service = storeService();
+      if (service === null || typeof service.list !== 'function') {
+        emitNotice('schedule_storage', '调度存档服务不可用，调度指令未执行');
+        emitState();
+        return;
+      }
+      const needsWrite = op !== 'schedule-list' && op !== 'schedule-remove';
+      if (needsWrite && writerOf(service) === null) {
+        emitNotice('schedule_storage', '调度存档服务不能写入，调度指令未执行');
+        emitState();
+        return;
+      }
+      if (op === 'schedule-remove' && typeof service.remove !== 'function') {
+        emitNotice('schedule_storage', '调度存档服务不能删除，调度指令未执行');
+        emitState();
+        return;
+      }
+      if (op === 'schedule-add') {
+        const at = record['at'] === undefined ? undefined : new Date(String(record['at']));
+        const added = scheduleTable.add(scheduleInput(record), at);
+        await saveSchedule(service, added.id);
+        rescheduleScheduleTick();
+      } else if (op === 'schedule-pause') {
+        const id = str(record['id']);
+        scheduleTable.pause(id);
+        await saveSchedule(service, id);
+        rescheduleScheduleTick();
+      } else if (op === 'schedule-resume') {
+        const at = record['at'] === undefined ? undefined : new Date(String(record['at']));
+        const id = str(record['id']);
+        scheduleTable.resume(id, at);
+        await saveSchedule(service, id);
+        rescheduleScheduleTick();
+      } else if (op === 'schedule-remove') {
+        const id = str(record['id']);
+        scheduleTable.remove(id);
+        await service.remove(id);
+        rescheduleScheduleTick();
+      } else if (op !== 'schedule-list') {
+        return;
+      } else {
+        // 壳在握手后才接插件事件；启动补跑早于握手，任务清单那帧状态到不了壳侧。
+        // 列表查询时让任务清单重发一帧，保证补跑出来的任务在界面与调试快照里都看得到。
+        emitTaskBoard('state', {});
+      }
+    } catch (error) {
+      emitNotice('schedule_error', `任务安排没能完成（操作：${op}，原因：${errorMessage(error)}）`);
+    }
+    emitState();
+  }
+
+  const startupService = storeService();
+  let storedSchedules = [];
+  if (startupService === null || typeof startupService.list !== 'function') {
+    emitNotice('schedule_storage', '调度存档服务不可用，已按空表启动；调度指令暂不可用');
+  } else {
+    try {
+      const listed = await startupService.list();
+      if (Array.isArray(listed)) {
+        storedSchedules = listed;
+      } else {
+        emitNotice('schedule_storage', '调度存档服务返回的数据不对，已按空表启动');
+      }
+    } catch (error) {
+      emitNotice('schedule_storage', `调度存档读取失败，已按空表启动：${errorMessage(error)}`);
+    }
+  }
+  scheduleTable = createScheduleTable({ initial: storedSchedules });
+  for (const skipped of scheduleTable.skipped) {
+    emitNotice('schedule_skipped', `调度存档条目「${skipped.id}」已跳过：${skipped.reason}`);
+  }
+
+  ctx.effect(() => {
+    const stopCommand = ctx.on(SCHEDULE_COMMAND_EVENT, (payload) => {
+      void handleScheduleCommand(isRecord(payload) ? payload : {}).catch((error) => {
+        emitNotice('schedule_error', `任务安排没能完成（原因：${errorMessage(error)}）`);
+        emitState();
+      });
+    });
+    const stopBoard = ctx.on(TASK_BOARD_STATE_EVENT, (payload) => {
+      // 任务清单第一次回状态说明它已经订阅好了，这时才补跑，补跑事件不会再丢。
+      startStartupCatchUp();
+      const record = isRecord(payload) ? payload : {};
+      // ACK 必须来自任务清单自身：别处的状态快照里也有 tasks，拿它当回帧会把没进清单的当成已接收。
+      if (str(record['pluginId']) !== 'task-board') {
+        return;
+      }
+      const board = isRecord(record['state']) ? record['state'] : {};
+      const tasks = Array.isArray(board['tasks']) ? board['tasks'] : [];
+      if (settleBoardAcks(tasks).recorded) {
+        void saveSchedules(storeService());
+      }
+    });
+    return () => {
+      stopping = true;
+      scheduleTickHandle?.dispose();
+      startupCatchUpFallback?.dispose();
+      stopCommand?.();
+      stopBoard?.();
+    };
+  }, 'schedule:events');
+
+  // 补跑不在这里跑：此时任务清单插件还没订阅，补跑派出去的活会被丢掉。
+  // 改为等任务清单回第一帧状态再跑，见 startStartupCatchUp；等不到就 15 秒后兜底。
+  startupCatchUpFallback =
+    setTimeoutFn === null ? null : setTimeoutFn(() => startStartupCatchUp(), BOARD_ACK_TIMEOUT_MS);
+  // 装载完先排第一拍；节拍走基座登记的定时器，卸载时收回，泄漏检查也数得到。
+  rescheduleScheduleTick();
+  emitState();
+  return undefined;
+}

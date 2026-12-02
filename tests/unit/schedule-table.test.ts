@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createScheduleTable } from '../../plugins/dispatch/schedules.mjs';
+import { createScheduleTable } from '../../plugins/schedule/schedules.mjs';
 
 const timezone = 'Asia/Shanghai';
 const t0 = new Date('2026-11-19T00:00:00.000Z');
@@ -21,7 +21,7 @@ function minuteTask(overrides: Record<string, unknown> = {}) {
   };
 }
 
-describe('dispatch/schedules createScheduleTable', () => {
+describe('schedule 插件调度表 createScheduleTable', () => {
   it('每分钟任务到点进入 due，markRun 后同一时刻不再出现', () => {
     const table = createScheduleTable({ now: t0 });
     const added = table.add(minuteTask(), t0);

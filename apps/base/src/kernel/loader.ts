@@ -158,6 +158,7 @@ export function orderByDependencies(manifests: readonly PluginManifest[]): Plugi
 /**
  * 握手前必须装好的插件：外壳起窗与首屏要用的基础插件（和安全模式同一组），再加任务中心、派活、模型服务。
  * dispatch 硬依赖 member-registry，由 splitStartupPlugins 的依赖闭包自动补进来，不写死在这里。
+ * 定时任务也要先装：右栏和定时任务中心一打开就问它要清单，装晚了那一问会落空。
  */
 export const HANDSHAKE_REQUIRED_PLUGIN_IDS: readonly string[] = Object.freeze([
   'settings',
@@ -166,6 +167,7 @@ export const HANDSHAKE_REQUIRED_PLUGIN_IDS: readonly string[] = Object.freeze([
   'butler',
   'task-board',
   'dispatch',
+  'schedule',
   'model-services',
 ]);
 

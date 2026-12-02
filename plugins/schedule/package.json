@@ -1,0 +1,24 @@
+{
+  "name": "@feng/plugin-schedule",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "server/index.mjs",
+  "fengApp": {
+    "id": "schedule",
+    "title": "定时任务",
+    "server": "server/index.mjs",
+    "provides": [],
+    "requires": [
+      "dispatch:service",
+      "dispatch:schedules-store"
+    ],
+    "slots": [],
+    "permissions": []
+  },
+  "dependencies": {
+    "@feng/contracts": "workspace:*",
+    "croner": "11.0.1"
+  }
+}

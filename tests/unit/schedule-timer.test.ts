@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ScheduleRecord, SchedulesStore } from '../../packages/contracts/src/index';
 
-const dispatchUrl = new URL('../../plugins/dispatch/server/index.mjs', import.meta.url).href;
-const { default: applyDispatch } = (await import(dispatchUrl)) as {
+const scheduleUrl = new URL('../../plugins/schedule/server/index.mjs', import.meta.url).href;
+const { default: applySchedule } = (await import(scheduleUrl)) as {
   default: (ctx: unknown, resources: unknown) => Promise<unknown>;
 };
 
-const NOTICE_EVENT = 'dispatch/notice';
-const ACP_STATE_EVENT = 'acp/state';
+const NOTICE_EVENT = 'schedule/notice';
 const STORE_SERVICE = 'dispatch:schedules-store';
-const COMMAND_EVENT = 'dispatch/command';
+const DISPATCH_SERVICE = 'dispatch:service';
+const COMMAND_EVENT = 'schedule/command';
 
 type Listener = (payload: Record<string, unknown>) => void | Promise<void>;
 
@@ -96,6 +96,8 @@ interface Harness {
   stops: (() => void)[];
   dispatch: DispatchState;
   store: FakeStore;
+  setPaused(value: boolean): void;
+  setDispatchResult(reason: 'busy' | 'quota' | null): void;
   tick(): Promise<void>;
   command(op: string, payload?: Record<string, unknown>): Promise<void>;
   unload(): void;
@@ -105,10 +107,11 @@ async function makeHarness(
   options: {
     seed?: readonly ScheduleRecord[];
     dispatchTask?: (payload: Record<string, unknown>) => Promise<void>;
+    dispatchResult?: 'busy' | 'quota';
     now?: Date;
   } = {},
 ): Promise<Harness> {
-  const { seed = [], dispatchTask, now } = options;
+  const { seed = [], dispatchTask, dispatchResult: initialResult, now } = options;
   const fake = makeStore(seed);
   const listeners = new Map<string, Listener[]>();
   const events: HarnessEvent[] = [];
@@ -151,17 +154,29 @@ async function makeHarness(
       dispatch.payloads.push(payload);
       return Promise.resolve();
     });
+  // 定时任务只经派活插件的服务派活：这里按用例给一份假的，忙、额度、暂停都由它回。
+  const dispatchResult: { reason: 'busy' | 'quota' | null } = { reason: initialResult ?? null };
+  const paused = { value: false };
+  ctx[DISPATCH_SERVICE] = {
+    paused: () => paused.value,
+    async dispatchScheduled(payload: Record<string, unknown>) {
+      if (dispatchResult.reason !== null) {
+        return { ok: false, reason: dispatchResult.reason };
+      }
+      await dispatchTaskFn(payload);
+      return { ok: true };
+    },
+  };
   const resources = {
-    dataDir: '/data/dispatch',
-    pluginDir: '/plugins/dispatch',
+    dataDir: '/data/schedule',
+    pluginDir: '/plugins/schedule',
     timer,
-    dispatchTask: dispatchTaskFn,
   };
 
   if (now !== undefined) {
     vi.setSystemTime(now);
   }
-  await applyDispatch(ctx, resources);
+  await applySchedule(ctx, resources);
 
   return {
     events,
@@ -170,6 +185,12 @@ async function makeHarness(
     stops,
     dispatch,
     store: fake,
+    setPaused(value: boolean) {
+      paused.value = value;
+    },
+    setDispatchResult(reason: 'busy' | 'quota' | null) {
+      dispatchResult.reason = reason;
+    },
     async command(op, payload = {}) {
       for (const handler of [...(listeners.get(COMMAND_EVENT) ?? [])]) {
         await handler({ op, ...payload });
@@ -241,7 +262,7 @@ function baseRecord(id: string, overrides: Partial<ScheduleRecord> = {}): Schedu
   };
 }
 
-describe('dispatch/server 定时任务', () => {
+describe('schedule 插件定时任务', () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -308,7 +329,6 @@ describe('dispatch/server 定时任务', () => {
     expect(harness.store.rows.get('latest-1')?.lastRun).toBe('2026-11-19T00:00:00.000Z');
     await settleOnBoard(harness);
     expect(harness.store.rows.get('latest-1')?.lastRun).toBe('2026-11-19T00:05:00.000Z');
-    expect(harness.timer.intervals[0]?.ms).toBe(30_000);
   });
 
   it('醒来补跑按 missedOnStartup 规则只补 latest 的最近一次，skip 不补', async () => {
@@ -374,7 +394,7 @@ describe('dispatch/server 定时任务', () => {
       ],
     });
 
-    harness.ctx.emit('acp/pause', { paused: true });
+    harness.setPaused(true);
     await settleOnBoard(harness, []);
     await harness.command('schedule-catch-up');
 
@@ -388,11 +408,7 @@ describe('dispatch/server 定时任务', () => {
       seed: [baseRecord('skip-1', { cron: '*/1 * * * *', timezone: 'UTC', catchUp: 'skip' })],
     });
 
-    harness.ctx.emit(ACP_STATE_EVENT, {
-      status: 'running',
-      sessionId: 'existing-session',
-      memberId: 'member-1',
-    });
+    harness.setDispatchResult('busy');
 
     vi.setSystemTime(new Date('2026-11-19T00:01:00.000Z'));
     await harness.tick();
@@ -400,6 +416,26 @@ describe('dispatch/server 定时任务', () => {
     expect(harness.dispatch.count).toBe(0);
     expect(noticesOf(harness).some((item) => item['kind'] === 'schedule_running')).toBe(true);
     expect(harness.store.rows.get('skip-1')?.lastRun).toBeNull();
+  });
+
+  it('成员额度有问题时也等一等，不记成已跑', async () => {
+    vi.setSystemTime(new Date('2026-11-19T00:00:00.000Z'));
+    const harness = await makeHarness({
+      seed: [baseRecord('quota-1', { cron: '*/1 * * * *', timezone: 'UTC', catchUp: 'skip' })],
+    });
+
+    harness.setDispatchResult('quota');
+
+    vi.setSystemTime(new Date('2026-11-19T00:01:00.000Z'));
+    await harness.tick();
+
+    expect(harness.dispatch.count).toBe(0);
+    expect(
+      noticesOf(harness).some(
+        (item) => item['kind'] === 'schedule_running' && String(item['message']).includes('额度'),
+      ),
+    ).toBe(true);
+    expect(harness.store.rows.get('quota-1')?.lastRun).toBeNull();
   });
 
   it('定时条目带工作副本时，把 worktree 交给派活', async () => {
@@ -428,14 +464,11 @@ describe('dispatch/server 定时任务', () => {
       seed: [baseRecord('unload-1', { cron: '*/1 * * * *', timezone: 'UTC', catchUp: 'skip' })],
     });
 
-    expect(harness.timer.intervals.length).toBe(1);
-    expect(harness.timer.intervals[0]?.disposed).toBe(false);
     const scheduleTick = scheduleTickOf(harness.timer);
     expect(scheduleTick.disposed).toBe(false);
 
     harness.unload();
 
-    expect(harness.timer.intervals[0]?.disposed).toBe(true);
     expect(scheduleTick.disposed).toBe(true);
     const armedCount = harness.timer.timeouts.length;
     // 卸载后把挂起的那支硬拉一把：不派活，也不再排下一次。
@@ -447,7 +480,7 @@ describe('dispatch/server 定时任务', () => {
   });
 });
 
-describe('dispatch/server 定时任务的任务清单确认', () => {
+describe('schedule 插件定时任务的任务清单确认', () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -456,7 +489,7 @@ describe('dispatch/server 定时任务的任务清单确认', () => {
     vi.useRealTimers();
   });
 
-  it('任务清单晚于派活插件装载：装载时不派，首帧后补跑一次，确认后才记账', async () => {
+  it('任务清单晚于定时任务插件装载：装载时不派，首帧后补跑一次，确认后才记账', async () => {
     const harness = await makeHarness({
       now: new Date('2026-11-19T00:05:00.000Z'),
       seed: [
@@ -529,7 +562,7 @@ describe('dispatch/server 定时任务的任务清单确认', () => {
   });
 });
 
-describe('dispatch/server 定时任务的节拍', () => {
+describe('schedule 插件定时任务的节拍', () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -633,22 +666,17 @@ describe('dispatch/server 定时任务的节拍', () => {
     expect(scheduleTickOf(harness.timer).ms).toBe(60_000);
   });
 
-  it('另外两件照旧每 30 秒一次，定时任务不搭这班车', async () => {
+  it('不挂固定间隔，只排递归的调度节拍', async () => {
     vi.setSystemTime(new Date('2026-11-19T00:00:00.000Z'));
     const harness = await makeHarness({
       seed: [baseRecord('beat-split', { cron: '*/1 * * * *', timezone: 'UTC', catchUp: 'skip' })],
     });
 
-    expect(harness.timer.intervals.length).toBe(1);
-    expect(harness.timer.intervals[0]?.ms).toBe(30_000);
+    // 定时任务插件自己只挂一支递归的 setTimeout，不挂固定间隔。
+    expect(harness.timer.intervals.length).toBe(0);
 
-    // 到点时刻只跑 30 秒心跳：不派定时活。
+    // 到点那一刻才派。
     vi.setSystemTime(new Date('2026-11-19T00:01:00.000Z'));
-    await harness.timer.intervals[0]?.fn();
-    await flushMicrotasks();
-    expect(harness.dispatch.count).toBe(0);
-
-    // 调度节拍自己到点才派。
     await harness.tick();
     expect(harness.dispatch.count).toBe(1);
   });

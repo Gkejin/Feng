@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { nextRuns, missedRuns } from '../../plugins/dispatch/schedule.mjs';
+import { nextRuns, missedRuns } from '../../plugins/schedule/schedule.mjs';
 
 const timezone = 'Asia/Shanghai';
 const from = new Date('2026-11-19T00:00:00.000Z');
 
-describe('dispatch/schedule nextRuns', () => {
+describe('schedule 插件 nextRuns', () => {
   it('每天 9 点：从固定时刻起算 3 次（上海 09:00 = UTC 01:00）', () => {
     expect(nextRuns('0 9 * * *', { timezone, from, count: 3 })).toEqual([
       '2026-11-19T01:00:00.000Z',

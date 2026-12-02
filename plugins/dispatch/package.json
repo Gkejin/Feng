@@ -15,7 +15,6 @@
     "requires": [
       "member-registry:registry",
       "settings:service",
-      "dispatch:schedules-store",
       "worktrees:store"
     ],
     "slots": [],
@@ -24,7 +23,6 @@
   "dependencies": {
     "@feng/contracts": "workspace:*",
     "@feng/store": "workspace:*",
-    "croner": "11.0.1",
     "ws": "8.23.0"
   }
 }

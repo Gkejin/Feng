@@ -140,7 +140,10 @@ export interface DispatchStateView {
   }[];
   readonly decisionRejections: readonly string[];
   readonly deferredTaskIds?: readonly string[];
-  /** 定时派活的全部条目；老版本插件不带这一项。 */
+  /**
+   * 定时派活的全部条目。条目现在由定时任务插件管，外壳把它的状态并进派活状态再发给界面，
+   * 所以这一项照旧从派活状态里读；定时任务插件关掉时是空数组。
+   */
   readonly schedules?: readonly ScheduleView[];
   /** 收到的成员名额的指纹（dispatch-quota.ts）；还没收到是 null，外壳对不上就再交一次。 */
   readonly quotaStamp?: string | null;

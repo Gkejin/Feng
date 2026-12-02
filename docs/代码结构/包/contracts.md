@@ -409,6 +409,7 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `*` | 转出 | 从 ./memory.js |
 | `*` | 转出 | 从 ./worktrees.js |
 | `*` | 转出 | 从 ./schedules.js |
+| `*` | 转出 | 从 ./schedule-plugin.js |
 | `*` | 转出 | 从 ./dispatch-rules.js |
 | `*` | 转出 | 从 ./task-center.js |
 | `*` | 转出 | 从 ./member-feng.js |
@@ -751,6 +752,20 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `cleanReportText(value)` | 函数 | 去掉混进正文的思考段；代码块里的标记不算。 |
+
+### `src/schedule-plugin.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `SCHEDULE_COMMAND_EVENT` | 常量 |  |
+| `SCHEDULE_STATE_EVENT` | 常量 |  |
+| `SCHEDULE_NOTICE_EVENT` | 常量 |  |
+| `SCHEDULE_NOTICE_KINDS` | 常量 | 定时任务通知的全部种类，只在这一处列；壳按种类表放行，表外的在壳里就被丢掉、界面收不到。插件里新加一种通知要同时加进来，tests/unit/schedule-notice-kinds.test.ts 会扫插件源码对账。 |
+| `ScheduleNoticeKind` | 类型 |  |
+| `ScheduleStateView` | 接口 |  |
+| `ScheduleStateEvent` | 接口 |  |
+| `ScheduleNoticeEvent` | 接口 |  |
+| `parseScheduleEvent(value)` | 函数 | 状态事件和通知事件共用的解析；认不出或形状不对都回 null，壳不转给界面。 |
 
 ### `src/schedules.ts`
 

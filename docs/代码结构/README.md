@@ -54,7 +54,7 @@
 | [approvals](插件/approvals.md) | 集中管理成员危险动作的审批卡。 | 无 | `approvals:store` |
 | [butler](插件/butler.md) | 管家的修复工具和确认流程。 | `allowlist` | `settings:service`、`butler:secret` |
 | [canvas](插件/canvas.md) | 画布 | `service` | `settings:service` |
-| [dispatch](插件/dispatch.md) | 主脑派活后端 | `service` | `member-registry:registry`、`settings:service`、`dispatch:schedules-store`、`worktrees:store` |
+| [dispatch](插件/dispatch.md) | 主脑派活后端 | `service` | `member-registry:registry`、`settings:service`、`worktrees:store` |
 | [dispatch-rules](插件/dispatch-rules.md) | 按任务标签、成员规则和并发情况计算派给谁、用什么模型，并给出中文理由。 | `service` | `dispatch-rules:store` |
 | [gemini-bridge](插件/gemini-bridge.md) | Gemini 网页版 | `service` | 无 |
 | [groups](插件/groups.md) | 管理群、会话、消息和群工作区。 | 无 | `groups:store` |
@@ -73,6 +73,7 @@
 | [plugin-host](插件/plugin-host.md) | 插件宿主进程：基座把每个插件的后端放进单独的进程里跑，进程被杀时插件开的东西跟着消失 | 无 | 无 |
 | [render-run](插件/render-run.md) | 执行条的数据：把成员的 ACP 事件整理成一步步的执行记录，带还原、编辑重发、按步重跑 | 无 | 无 |
 | [sample-panel](插件/sample-panel.md) | 示例面板是装卸、热加载和壳侧假事件的验收夹具：只做能被观察、能卸干净的最小能力，不接成员、不建库、不写群聊。 | `samplePanel` | 无 |
+| [schedule](插件/schedule.md) | 定时任务 | 无 | `dispatch:service`、`dispatch:schedules-store` |
 | [session-cleanup](插件/session-cleanup.md) | 辅助蜂群会话清理后端 | 无 | 无 |
 | [settings](插件/settings.md) | settings 只把设置项的分组、schema 和深链声明给宿主。 | `declarations` | 无 |
 | [task-board](插件/task-board.md) | 右栏任务清单和它顶上的「任务中心」：所有任务在一处看，排队、谁在做、做到哪、改哪些文件都实时。 | `center` | `task-center:store`、`settings:service` |

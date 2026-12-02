@@ -8,6 +8,14 @@ export {
   type RepeatedConclusionOptions,
 } from './repeated-conclusions.js';
 export type { BaseRuntimeAddress } from './base-runtime.js';
+import {
+  parseScheduleEvent,
+  SCHEDULE_COMMAND_EVENT,
+  SCHEDULE_NOTICE_EVENT,
+  SCHEDULE_STATE_EVENT,
+  type ScheduleNoticeEvent,
+  type ScheduleStateEvent,
+} from './schedule-plugin.js';
 
 export {
   ACP_DRIVER_PLUGIN_ID,
@@ -530,7 +538,8 @@ export type PluginEventCommandName =
   | typeof HOST_REPLY_EVENT
   | typeof HEALTH_COMMAND_EVENT
   | typeof SESSION_CLEANUP_COMMAND_EVENT
-  | typeof UI_FRAME_COMMAND_EVENT;
+  | typeof UI_FRAME_COMMAND_EVENT
+  | typeof SCHEDULE_COMMAND_EVENT;
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim() !== '';
@@ -678,7 +687,9 @@ export type PluginEvent =
   | WorktreesPathEvent
   | MemoryStateEventT
   | DispatchRulesStateEventT
-  | MemberFengStateEventT;
+  | MemberFengStateEventT
+  | ScheduleStateEvent
+  | ScheduleNoticeEvent;
 
 /** 插件清单：没界面的插件不写 client，解析时当空串，下游按空串过滤掉界面入口。 */
 export function parsePluginManifest(value: unknown): PluginManifest | null {
@@ -870,6 +881,9 @@ export function parsePluginEvent(value: unknown): PluginEvent | null {
   }
   if (type === SESSION_CLEANUP_STATE_EVENT) {
     return value as SessionCleanupStateEvent;
+  }
+  if (type === SCHEDULE_STATE_EVENT || type === SCHEDULE_NOTICE_EVENT) {
+    return parseScheduleEvent(value);
   }
   if (PASS_THROUGH_EVENT_NAMES.includes(type as string)) {
     return value as PassThroughEvent;
@@ -1176,6 +1190,7 @@ export * from './plugin-host.js';
 export * from './memory.js';
 export * from './worktrees.js';
 export * from './schedules.js';
+export * from './schedule-plugin.js';
 export * from './dispatch-rules.js';
 export * from './task-center.js';
 export * from './member-feng.js';

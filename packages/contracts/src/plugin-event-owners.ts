@@ -42,6 +42,9 @@ export const BASE_PLUGIN_EVENT_OWNERS: Readonly<Record<string, readonly string[]
   'audit/entry': ['approvals', 'guard', 'member-marvis', 'worktrees'],
   'dispatch/state': ['dispatch'],
   'dispatch/notice': ['dispatch', 'member-marvis'],
+  // 定时任务插件从派活插件里分出来以后，自己的状态和通知由它发；外壳再把它们并回界面的派活状态。
+  'schedule/state': ['schedule'],
+  'schedule/notice': ['schedule'],
   'task-board/state': ['task-board'],
   'task-board/log': ['task-board'],
   'health/report': ['health'],

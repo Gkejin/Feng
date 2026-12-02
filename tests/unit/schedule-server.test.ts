@@ -1,15 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ScheduleRecord, SchedulesStore } from '../../packages/contracts/src/index';
 
-const dispatchUrl = new URL('../../plugins/dispatch/server/index.mjs', import.meta.url).href;
-const { default: applyDispatch } = (await import(dispatchUrl)) as {
+const scheduleUrl = new URL('../../plugins/schedule/server/index.mjs', import.meta.url).href;
+const { default: applySchedule } = (await import(scheduleUrl)) as {
   default: (ctx: unknown, resources: unknown) => Promise<unknown>;
 };
 
-const COMMAND_EVENT = 'dispatch/command';
-const STATE_EVENT = 'dispatch/state';
-const NOTICE_EVENT = 'dispatch/notice';
+const COMMAND_EVENT = 'schedule/command';
+const STATE_EVENT = 'schedule/state';
+const NOTICE_EVENT = 'schedule/notice';
 const STORE_SERVICE = 'dispatch:schedules-store';
+const DISPATCH_SERVICE = 'dispatch:service';
 const CREATED_AT = '2026-11-19T00:00:00.000Z';
 
 type Listener = (payload: Record<string, unknown>) => void | Promise<void>;
@@ -92,30 +93,33 @@ async function makeHarness(store?: SchedulesStore): Promise<Harness> {
       run();
       return () => undefined;
     },
-    'settings:service': { all: () => ({ values: {} as Record<string, unknown> }) },
+    // 派活插件给的服务：这份用例只验证调度指令，派活一律当成功。
+    [DISPATCH_SERVICE]: {
+      paused: () => false,
+      dispatchScheduled: () => Promise.resolve({ ok: true }),
+    },
   };
   if (store !== undefined) {
     ctx[STORE_SERVICE] = store;
   }
   let tick: () => void = () => undefined;
   const timer = {
-    // 定时任务搬到递归 setTimeout 后，tick 改成跑当前挂着的调度节拍；每次重排都覆盖，最后一支总是最新的。
     setInterval: () => ({ dispose: () => undefined }),
     setTimeout: (callback: () => void) => {
       tick = callback;
       return { dispose: () => undefined };
     },
   };
-  const resources = { dataDir: '/data/dispatch', pluginDir: '/plugins/dispatch', timer };
+  const resources = { dataDir: '/data/schedule', pluginDir: '/plugins/schedule', timer };
 
-  await applyDispatch(ctx, resources);
+  await applySchedule(ctx, resources);
   return {
     events,
     async command(op, payload = {}) {
       for (const handler of [...(listeners.get(COMMAND_EVENT) ?? [])]) {
         await handler({ op, ...payload });
       }
-      // 插件的 ctx.on 回调内部是 void handleCommand(...)，等一个宏任务让状态事件落地。
+      // 插件的 ctx.on 回调内部是 void handleScheduleCommand(...)，等一个宏任务让状态事件落地。
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
     },
     async emit(event, payload) {
@@ -171,7 +175,7 @@ function addPayload(id: string, cron = '*/1 * * * *') {
   };
 }
 
-describe('dispatch/server 调度指令', () => {
+describe('schedule/server 调度指令', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(CREATED_AT));
@@ -235,56 +239,6 @@ describe('dispatch/server 调度指令', () => {
     await harness.command('schedule-list');
     expect(schedulesOf(harness)).toEqual([]);
     expect(fake.rows.size).toBe(0);
-  });
-
-  it('成员忙时定时任务不记已跑，空闲后的下一轮继续派', async () => {
-    const fake = makeStore();
-    const harness = await makeHarness(fake.service);
-    await harness.command('schedule-add', addPayload('busy'));
-    await harness.emit('acp/state', {
-      status: 'running',
-      memberId: 'member-1',
-      sessionId: 'busy-session',
-    });
-    vi.setSystemTime(new Date('2026-11-19T00:01:00.000Z'));
-    await harness.tick();
-    expect(fake.rows.get('busy')?.lastRun).toBeNull();
-    await harness.emit('acp/state', {
-      status: 'closed',
-      memberId: 'member-1',
-      sessionId: 'busy-session',
-    });
-    await harness.tick();
-    const starts = harness.events.filter(
-      (event) => event.event === 'acp/command' && event.payload['op'] === 'start',
-    );
-    expect(starts).toHaveLength(1);
-    const queued = harness.events.find(
-      (event) => event.event === 'task-board/command' && event.payload['op'] === 'queue',
-    );
-    await harness.emit('task-board/state', {
-      pluginId: 'task-board',
-      state: { tasks: [{ id: queued?.payload['taskId'], status: 'queued' }] },
-    });
-    expect(fake.rows.get('busy')?.lastRun).not.toBeNull();
-  });
-
-  it('额度异常先排队，报告恢复后自动派', async () => {
-    const harness = await makeHarness(makeStore().service);
-    await harness.emit('health/report', {
-      report: { rows: [{ id: 'member-1', checks: [{ name: 'quota', status: '有问题' }] }] },
-    });
-    await harness.command('dispatch', {
-      taskId: 'quota-task',
-      memberId: 'member-1',
-      text: '做一件只读检查',
-    });
-    expect(stateOf(harness)['deferredTaskIds']).toEqual(['quota-task']);
-    expect(harness.events.some((event) => event.payload['kind'] === 'quota_blocked')).toBe(true);
-    await harness.emit('health/report', {
-      report: { rows: [{ id: 'member-1', checks: [{ name: 'quota', status: '正常' }] }] },
-    });
-    expect(stateOf(harness)['deferredTaskIds']).toEqual([]);
   });
 
   it('拿不到存档服务时插件照常启动，调度指令给中文提示', async () => {

@@ -51,7 +51,6 @@ import {
   isFengSourceManifest,
   logFileName,
 } from '../self-release.mjs';
-import { createScheduleTable } from '../schedules.mjs';
 import {
   concurrencyLimit,
   concurrencyBlockedMessage,
@@ -103,7 +102,6 @@ function broadcastProcessShutdownPrepare(payload) {
 if (typeof process !== 'undefined' && typeof process.on === 'function') {
   process.on(SHUTDOWN_PREPARE_EVENT, broadcastProcessShutdownPrepare);
 }
-const SCHEDULES_STORE_SERVICE = 'dispatch:schedules-store';
 const WORKTREES_STORE_SERVICE = 'worktrees:store';
 const DISPATCH_RULES_SERVICE = 'dispatch-rules:service';
 /** 成员注册表经服务取，不直接 import 注册表插件的文件；清单 requires 写了它，装载器先装注册表。 */
@@ -778,15 +776,9 @@ export default async function apply(ctx, resources) {
       ? { fs: ctx.fs({ allow: [tmpdir()] }), exec: resources.exec }
       : null;
   const groupRosters = new Map();
-  let scheduleTable;
+  // 定时任务插件到点经这个口子派活；宿主可以换一份实现（测试和离线补写用）。
   const scheduledDispatchTask =
     typeof resources?.dispatchTask === 'function' ? resources.dispatchTask : null;
-  // 定时/补跑派活后，要等任务清单回一帧含该任务的状态才算被接收；没回就不记 lastRun，下次照样补。
-  const BOARD_ACK_TIMEOUT_MS = 15_000;
-  const BOARD_ACK_MAX_PENDING = 64;
-  const awaitingBoardAck = new Map();
-  let startupCatchUpStarted = false;
-  let lastScheduleCatchUpAt = null;
   /** 风重启后对账只做一次：拿到任务中心状态后，把对不上会话的在做任务放回队里。 */
   let orphanRequeueStarted = false;
   /** 收到准备关停就一直保持收手：不领新活、不起新会话，手上这轮照跑完。 */
@@ -797,12 +789,6 @@ export default async function apply(ctx, resources) {
   let readOnlyDetails = [];
   const seenReadOnlyCards = new Set();
   const quotaBlockedMembers = new Set();
-  const deferredScheduleNotices = new Map();
-
-  function scheduleService() {
-    const service = ctx[SCHEDULES_STORE_SERVICE];
-    return service !== null && typeof service === 'object' ? service : null;
-  }
 
   /** 用 worktrees 插件现有 store 服务把 worktree 编号/任务号解析成工作副本路径。 */
   function worktreeCwdOf(worktree) {
@@ -846,40 +832,6 @@ export default async function apply(ctx, resources) {
     return { ok: true, cwd: row['worktreePath'] };
   }
 
-  function writerOf(service) {
-    if (typeof service.put === 'function') {
-      return service.put.bind(service);
-    }
-    if (typeof service.upsert === 'function') {
-      return service.upsert.bind(service);
-    }
-    return null;
-  }
-
-  async function saveSchedule(service, id) {
-    const write = writerOf(service);
-    if (write === null) {
-      emitNotice('schedule_storage', '调度存档服务不能写入，调度指令未执行');
-      return false;
-    }
-    const record = scheduleTable.toJSON().find((item) => item.id === id);
-    if (record === undefined) {
-      emitNotice('schedule_error', `找不到调度条目：${String(id)}`);
-      return false;
-    }
-    await write({ ...record });
-    return true;
-  }
-  function scheduleInput(record) {
-    return {
-      ...record,
-      timezone: str(record['timezone'], 'Asia/Shanghai'),
-      sessionMode: str(record['sessionMode'], 'new'),
-      memberId: str(record['memberId'], 'fake-member'),
-      text: str(record['text'], ''),
-    };
-  }
-
   function hasRunningSessionFor(memberId) {
     return state.runningSessions.some(
       (session) =>
@@ -918,300 +870,12 @@ export default async function apply(ctx, resources) {
     emitState();
   }
 
-  function buildScheduledDispatchPayload(entry, at) {
-    const text = str(entry.text);
-    const memberId = str(entry.memberId, 'fake-member');
-    let sessionId;
-    if (entry.sessionMode === 'resume') {
-      sessionId = str(entry.sessionId);
-    } else {
-      sessionId = `sched-${entry.id}-${at.getTime()}`;
-    }
-    const title = `定时：${text.slice(0, 20)}`;
-    return {
-      taskId: `sched-${entry.id}-${at.getTime()}`,
-      sessionId,
-      memberId,
-      title,
-      text,
-      ...(entry.worktree === undefined || entry.worktree === null || entry.worktree === ''
-        ? {}
-        : { worktree: entry.worktree }),
-    };
-  }
-
-  async function dispatchScheduledEntry(entry, at) {
-    const memberId = str(entry.memberId, 'fake-member');
-    if (hasRunningSessionFor(memberId) || quotaBlocked(memberId)) {
-      const key = `${entry.id}|${at.toISOString()}`;
-      if (deferredScheduleNotices.get(entry.id) !== key) {
-        deferredScheduleNotices.set(entry.id, key);
-        emitNotice(
-          'schedule_running',
-          quotaBlocked(memberId)
-            ? `调度条目「${entry.id}」的成员额度有问题，等额度恢复或成员空闲再派`
-            : `调度条目「${entry.id}」的上一次还没结束，等成员空闲再派`,
-        );
-      }
-      return;
-    }
-    deferredScheduleNotices.delete(entry.id);
-    const payload = buildScheduledDispatchPayload(entry, at);
-    const runDispatch = scheduledDispatchTask ?? dispatchTask;
-    // 先登记再接派活：任务清单可能在派活调用内同步回帧，晚登记会漏掉这次确认。
-    rememberBoardAck(payload['taskId'], entry.id, at);
-    try {
-      await runDispatch(payload);
-    } catch (error) {
-      awaitingBoardAck.delete(payload['taskId']);
-      emitNotice(
-        'schedule_error',
-        `调度派活「${entry.id}」失败：${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-  }
-
-  function rememberBoardAck(taskId, entryId, at) {
-    const key = str(taskId);
-    if (key === '') {
-      return;
-    }
-    awaitingBoardAck.set(key, { entryId, at, deadline: Date.now() + BOARD_ACK_TIMEOUT_MS });
-    while (awaitingBoardAck.size > BOARD_ACK_MAX_PENDING) {
-      const oldest = awaitingBoardAck.keys().next();
-      if (oldest.done === true) {
-        break;
-      }
-      awaitingBoardAck.delete(oldest.value);
-    }
-  }
-
-  /** 任务清单回帧时结账：含该任务就记 lastRun，超时仍没有就当没被接收、这次不记。 */
-  function settleBoardAcks(tasks) {
-    if (awaitingBoardAck.size === 0) {
-      return { recorded: false };
-    }
-    const now = Date.now();
-    const taskIds = new Set();
-    for (const task of tasks) {
-      if (isRecord(task)) {
-        const id = str(task['id']);
-        if (id !== '') {
-          taskIds.add(id);
-        }
-      }
-    }
-    let recorded = false;
-    for (const [taskId, ack] of [...awaitingBoardAck]) {
-      if (taskIds.has(taskId)) {
-        scheduleTable.markRun(ack.entryId, ack.at);
-        awaitingBoardAck.delete(taskId);
-        recorded = true;
-        continue;
-      }
-      if (now >= ack.deadline) {
-        awaitingBoardAck.delete(taskId);
-        emitNotice(
-          'schedule_error',
-          `调度条目「${ack.entryId}」派活后任务清单没回状态，这次不记运行时间，下次照样补`,
-        );
-      }
-    }
-    return { recorded };
-  }
-
-  /** 首次拿到任务清单状态再补跑；只跑一次，装载期不再直接跑。 */
-  function startStartupCatchUp() {
-    if (startupCatchUpStarted) {
-      return;
-    }
-    startupCatchUpStarted = true;
-    void runMissedOnStartup().catch((error) => {
-      emitNotice(
-        'schedule_error',
-        `启动补跑失败：${error instanceof Error ? error.message : String(error)}`,
-      );
-    });
-  }
-
-  async function saveSchedules(service) {
-    if (service === null || service === undefined) {
-      return;
-    }
-    const write = writerOf(service);
-    if (write === null) {
-      return;
-    }
-    for (const record of scheduleTable.toJSON()) {
-      await write({ ...record });
-    }
-  }
-
-  async function runMissedOnStartup() {
-    if (stoppingForShutdown) return;
-    if (state.paused) {
-      return;
-    }
-    const service = scheduleService();
-    if (service === null || typeof service.list !== 'function') {
-      return;
-    }
-    const now = new Date();
-    const missed = scheduleTable.missedOnStartup(now);
-    for (const missedRun of missed) {
-      await dispatchScheduledEntry(missedRun.entry, now);
-    }
-    await saveSchedules(service);
-    // 补跑挪了锚点，下一次到点变了，重排一次。
-    rescheduleScheduleTick();
-  }
-
-  async function runScheduledDispatch() {
-    if (stoppingForShutdown) return;
-    if (state.paused) {
-      return;
-    }
-    const service = scheduleService();
-    if (service === null || typeof service.list !== 'function') {
-      return;
-    }
-    const now = new Date();
-    const due = scheduleTable.due(now);
-    if (due.length === 0) {
-      return;
-    }
-    for (const entry of due) {
-      await dispatchScheduledEntry(entry, now);
-    }
-    await saveSchedules(service);
-  }
-
-  // 定时派活的节拍按下一次到点算，不再 30 秒轮询：挂起一支递归 setTimeout，
-  // 间隔取「离最近一条到点还有多少毫秒」和 60 秒里小的那个；没有条目、全部暂停时 60 秒。
-  const SCHEDULE_TICK_MAX_MS = 60_000;
-  // 已经到点却没派成的（成员忙、任务清单没回确认）会一直停在 overdue，
-  // 按 0 毫秒重排会原地打转，这种情况回落到老的 30 秒节拍重试。
-  const SCHEDULE_TICK_RETRY_MS = 30_000;
-  let scheduleTickHandle = null;
-  let scheduleTicksStopped = false;
-
-  /** 离最近一条到点还有多少毫秒；下一次到点用 scheduleTable 现有的 nextRun，不另算一套。 */
-  function nextScheduleTickDelay() {
-    const now = Date.now();
-    let earliest = null;
-    for (const view of scheduleTable.list()) {
-      if (view.nextRun === null || view.nextRun === undefined) continue;
-      const at = Date.parse(view.nextRun);
-      if (!Number.isFinite(at)) continue;
-      earliest = earliest === null ? at : Math.min(earliest, at);
-    }
-    if (earliest === null) return SCHEDULE_TICK_MAX_MS;
-    const delta = earliest - now;
-    if (delta <= 0) return SCHEDULE_TICK_RETRY_MS;
-    return Math.min(delta, SCHEDULE_TICK_MAX_MS);
-  }
-
-  function armScheduleTick(delay) {
-    if (scheduleTicksStopped) return;
-    scheduleTickHandle?.dispose();
-    const setTimeoutFn = resources.timer?.setTimeout;
-    if (typeof setTimeoutFn !== 'function') {
-      scheduleTickHandle = null;
-      return;
-    }
-    scheduleTickHandle = setTimeoutFn(() => {
-      scheduleTickHandle = null;
-      if (scheduleTicksStopped) return;
-      // 跑完再算下一次：链不能断，派活出错也要接着排。
-      void runScheduledDispatch()
-        .catch((error) => {
-          emitNotice(
-            'schedule_error',
-            `定时任务出错：${error instanceof Error ? error.message : String(error)}`,
-          );
-        })
-        .then(() => armScheduleTick(nextScheduleTickDelay()));
-    }, delay);
-  }
-
-  /** 条目新建、暂停、恢复、删除和补跑之后都重排一次，免得新条目要等满 60 秒。 */
-  function rescheduleScheduleTick() {
-    armScheduleTick(nextScheduleTickDelay());
-  }
-
-  async function handleScheduleCommand(op, record) {
-    try {
-      if (op === 'schedule-catch-up') {
-        if (!state.paused) {
-          const now = Date.now();
-          if (lastScheduleCatchUpAt === null || now - lastScheduleCatchUpAt >= 30_000) {
-            lastScheduleCatchUpAt = now;
-            await runMissedOnStartup();
-          }
-        }
-        emitState();
-        return;
-      }
-      const service = scheduleService();
-      if (service === null || typeof service.list !== 'function') {
-        emitNotice('schedule_storage', '调度存档服务不可用，调度指令未执行');
-        emitState();
-        return;
-      }
-      const needsWrite = op !== 'schedule-list' && op !== 'schedule-remove';
-      if (needsWrite && writerOf(service) === null) {
-        emitNotice('schedule_storage', '调度存档服务不能写入，调度指令未执行');
-        emitState();
-        return;
-      }
-      if (op === 'schedule-remove' && typeof service.remove !== 'function') {
-        emitNotice('schedule_storage', '调度存档服务不能删除，调度指令未执行');
-        emitState();
-        return;
-      }
-      if (op === 'schedule-add') {
-        const at = record['at'] === undefined ? undefined : new Date(String(record['at']));
-        const added = scheduleTable.add(scheduleInput(record), at);
-        await saveSchedule(service, added.id);
-        rescheduleScheduleTick();
-      } else if (op === 'schedule-pause') {
-        const id = str(record['id']);
-        scheduleTable.pause(id);
-        await saveSchedule(service, id);
-        rescheduleScheduleTick();
-      } else if (op === 'schedule-resume') {
-        const at = record['at'] === undefined ? undefined : new Date(String(record['at']));
-        const id = str(record['id']);
-        scheduleTable.resume(id, at);
-        await saveSchedule(service, id);
-        rescheduleScheduleTick();
-      } else if (op === 'schedule-remove') {
-        const id = str(record['id']);
-        scheduleTable.remove(id);
-        await service.remove(id);
-        rescheduleScheduleTick();
-      } else if (op !== 'schedule-list') {
-        return;
-      } else {
-        // 壳在握手后才接插件事件；启动补跑早于握手，任务清单那帧状态到不了壳侧。
-        // 列表查询时让任务清单重发一帧，保证补跑出来的任务在界面与调试快照里都看得到。
-        emitTaskBoard('state', {});
-      }
-    } catch (error) {
-      emitNotice(
-        'schedule_error',
-        `任务安排没能完成（操作：${op}，原因：${error instanceof Error ? error.message : String(error)}）`,
-      );
-    }
-    emitState();
-  }
   function emitState() {
     ctx.emit(DISPATCH_STATE_EVENT, {
       type: DISPATCH_STATE_EVENT,
       pluginId: PLUGIN_ID,
       state: {
         ...viewState(state),
-        schedules: scheduleTable === undefined ? [] : scheduleTable.list(),
         selfRelease: selfRelease.view(),
       },
     });
@@ -2156,11 +1820,6 @@ export default async function apply(ctx, resources) {
     const record = isRecord(payload) ? payload : {};
     const op = str(record['op']);
 
-    if (op.startsWith('schedule-')) {
-      await handleScheduleCommand(op, record);
-      return;
-    }
-
     if (op === 'state' || op === 'summary') {
       // 只读快照；带 taskId 时顺手问一次任务清单，供 MCP query_task 走同一条壳侧白名单。
       if (typeof record['taskId'] === 'string' && record['taskId'] !== '') {
@@ -2244,36 +1903,6 @@ export default async function apply(ctx, resources) {
     emitState();
   }
 
-  const startupService = scheduleService();
-  let storedSchedules = [];
-  if (startupService === null || typeof startupService.list !== 'function') {
-    emitNotice('schedule_storage', '调度存档服务不可用，已按空表启动；调度指令暂不可用');
-  } else {
-    try {
-      const listed = await startupService.list();
-      if (Array.isArray(listed)) {
-        storedSchedules = listed;
-      } else {
-        emitNotice('schedule_storage', '调度存档服务返回的数据不对，已按空表启动');
-      }
-    } catch (error) {
-      emitNotice(
-        'schedule_storage',
-        `调度存档读取失败，已按空表启动：${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-  }
-  scheduleTable = createScheduleTable({ initial: storedSchedules });
-  for (const skipped of scheduleTable.skipped) {
-    emitNotice('schedule_skipped', `调度存档条目「${skipped.id}」已跳过：${skipped.reason}`);
-  }
-  // 补跑不在这里跑：此时任务清单插件还没订阅，补跑派出去的活会被丢掉（M19 用例二的根因）。
-  // 改为等任务清单回第一帧状态再跑，见 startStartupCatchUp。
-  // 走基座登记的定时器，卸载时由基座收回，泄漏检查也数得到。
-  const startupCatchUpFallback = resources.timer?.setTimeout?.(
-    () => startStartupCatchUp(),
-    BOARD_ACK_TIMEOUT_MS,
-  );
   // 任务中心：有能领的活、成员有空位就替它领一件起会话，说完交上去等调度验收。
   // 上次风在出新版时被关掉的，接上来标成没出成，「关于与更新」里能再出一次。
   if (pluginDataDir !== '' && typeof ctx?.fs === 'function') void selfRelease.restore();
@@ -2335,8 +1964,6 @@ export default async function apply(ctx, resources) {
     syncCenterMirrors();
     runCenter(() => centerDispatcher.tick());
   }, 30_000);
-  // 定时派活单独走递归 setTimeout，同样走基座登记、卸载收回；装载完先排第一拍。
-  rescheduleScheduleTick();
   ctx.effect(() => {
     const stopShutdownPrepare = ctx.on(SHUTDOWN_PREPARE_EVENT, beginShutdownPrepare);
     liveShutdownPrepareHandlers.add(beginShutdownPrepare);
@@ -2498,10 +2125,8 @@ export default async function apply(ctx, resources) {
     });
     const stopHealth = ctx.on(HEALTH_REPORT_EVENT, applyHealthReport);
     const stopBoard = ctx.on(TASK_BOARD_STATE_EVENT, (payload) => {
-      // 任务清单第一次回状态说明它已经订阅好了，这时才补跑，补跑事件不会再丢。
-      startStartupCatchUp();
       const record = isRecord(payload) ? payload : {};
-      // ACK 必须来自任务清单自身：派活状态里也有完整的 schedules/tasks 快照，
+      // 状态帧必须来自任务清单自身：别处的状态快照里也有 tasks，
       // 拿它当回帧会让派出去却没进任务清单的任务被当成已接收。
       if (str(record['pluginId']) !== 'task-board') {
         return;
@@ -2523,9 +2148,6 @@ export default async function apply(ctx, resources) {
         }
       }
       setQueuedTasks(state, tasks);
-      if (settleBoardAcks(tasks).recorded) {
-        void saveSchedules(scheduleService());
-      }
       for (const [taskId, config] of [...state.pendingDispatches]) {
         const task = tasks.find((item) => isRecord(item) && item['id'] === taskId);
         if (!isRecord(task) || task['status'] !== 'queued' || config['waitingDecision'] === true) {
@@ -2638,10 +2260,6 @@ export default async function apply(ctx, resources) {
     return () => {
       stopShutdownPrepare?.();
       liveShutdownPrepareHandlers.delete(beginShutdownPrepare);
-      // 卸载后不再排下一次：挂起的这支当场收回，回掉里再进来也直接返回。
-      scheduleTicksStopped = true;
-      scheduleTickHandle?.dispose();
-      startupCatchUpFallback?.dispose();
       // 发话前打点的回帧监听还在等的，卸载时一并收掉。
       for (const settle of [...checkpointWatches]) settle();
       stopMemberUpdate?.();
@@ -2668,6 +2286,27 @@ export default async function apply(ctx, resources) {
       ? resources.provide('service', {
           schedulerMcpServers(payload) {
             return mcpServersFor({ ...(isRecord(payload) ? payload : {}), mcpRole: 'scheduler' });
+          },
+          /** 定时任务插件问：派活整体暂停了吗？暂停时到点的活留到恢复后再补。 */
+          paused() {
+            return state.paused;
+          },
+          /**
+           * 定时任务插件到点派活用：走派活的正常路子派一件，先按成员忙闲和额度挡一次。
+           * 挡下时回 { ok: false, reason }，由它自己排下一次、只提醒一次，这次不记运行时间。
+           */
+          async dispatchScheduled(payload) {
+            const record = isRecord(payload) ? payload : {};
+            const memberId = str(record['memberId'], 'fake-member');
+            if (quotaBlocked(memberId)) {
+              return { ok: false, reason: 'quota' };
+            }
+            if (hasRunningSessionFor(memberId)) {
+              return { ok: false, reason: 'busy' };
+            }
+            const runDispatch = scheduledDispatchTask ?? dispatchTask;
+            await runDispatch(record);
+            return { ok: true };
           },
         })
       : null;
