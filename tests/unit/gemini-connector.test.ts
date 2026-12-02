@@ -191,7 +191,7 @@ function firstText(result: unknown): string {
   const record = result as { content?: unknown };
   const content = Array.isArray(record.content) ? record.content : [];
   const first = content[0] as { type?: unknown; text?: unknown } | undefined;
-  if (first === undefined || first.type !== 'text' || typeof first.text !== 'string') {
+  if (first?.type !== 'text' || typeof first.text !== 'string') {
     throw new Error('没有文本回执');
   }
   return first.text;

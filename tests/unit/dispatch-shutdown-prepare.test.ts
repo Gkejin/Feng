@@ -6,7 +6,11 @@ const { default: applyDispatch } = (await import(dispatchUrl)) as {
   default: (ctx: unknown, resources: unknown) => Promise<unknown>;
 };
 const { planDispatch } = (await import(planUrl)) as {
-  planDispatch: (rules: Record<string, unknown>, request: Record<string, unknown>, running: Record<string, number>) => Record<string, unknown>;
+  planDispatch: (
+    rules: Record<string, unknown>,
+    request: Record<string, unknown>,
+    running: Record<string, number>,
+  ) => Record<string, unknown>;
 };
 
 const COMMAND_EVENT = 'dispatch/command';
@@ -36,7 +40,7 @@ async function settle(): Promise<void> {
 }
 
 interface Harness {
-  readonly events: Array<{ event: string; payload: Record<string, unknown> }>;
+  readonly events: { event: string; payload: Record<string, unknown> }[];
   dispatch(payload: Record<string, unknown>): Promise<void>;
   prepare(requestId: string): Promise<void>;
   startSession(sessionId: string): Promise<void>;
@@ -45,8 +49,8 @@ interface Harness {
 
 async function makeHarness(): Promise<Harness> {
   const listeners = new Map<string, Listener[]>();
-  const events: Array<{ event: string; payload: Record<string, unknown> }> = [];
-  const cleanups: Array<() => void> = [];
+  const events: { event: string; payload: Record<string, unknown> }[] = [];
+  const cleanups: (() => void)[] = [];
   const rulesService = {
     plan(request: Record<string, unknown>, running: Record<string, number>) {
       return planDispatch(RULES, request, running);
@@ -62,7 +66,11 @@ async function makeHarness(): Promise<Harness> {
     on(event: string, handler: Listener) {
       const current = [...(listeners.get(event) ?? []), handler];
       listeners.set(event, current);
-      return () => listeners.set(event, current.filter((item) => item !== handler));
+      return () =>
+        listeners.set(
+          event,
+          current.filter((item) => item !== handler),
+        );
     },
     effect(run: () => (() => void) | void) {
       const stop = run();
@@ -108,13 +116,14 @@ async function makeHarness(): Promise<Harness> {
   };
 }
 
-function startCommands(events: ReadonlyArray<{ event: string; payload: Record<string, unknown> }>) {
+function startCommands(events: readonly { event: string; payload: Record<string, unknown> }[]) {
   return events.filter(
-    (item) => item.event === ACP_COMMAND_EVENT && isRecord(item.payload) && item.payload['op'] === 'start',
+    (item) =>
+      item.event === ACP_COMMAND_EVENT && isRecord(item.payload) && item.payload['op'] === 'start',
   );
 }
 
-function runningReports(events: ReadonlyArray<{ event: string; payload: Record<string, unknown> }>) {
+function runningReports(events: readonly { event: string; payload: Record<string, unknown> }[]) {
   return events.filter((item) => item.event === SHUTDOWN_RUNNING_EVENT);
 }
 

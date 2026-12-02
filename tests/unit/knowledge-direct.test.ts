@@ -111,12 +111,10 @@ interface KnowledgeMcpModule {
     deps: Record<string, unknown>,
   ) => Promise<SearchResult>;
 }
-const { scanKnowledgeGraph, searchPassages } = (await import(
-  '../../plugins/knowledge/server/knowledge-search.mjs'
-)) as unknown as KnowledgeSearchModule;
-const { handleKnowledgeMcp } = (await import(
-  '../../plugins/knowledge/server/knowledge-mcp.mjs'
-)) as unknown as KnowledgeMcpModule;
+const { scanKnowledgeGraph, searchPassages } =
+  (await import('../../plugins/knowledge/server/knowledge-search.mjs')) as unknown as KnowledgeSearchModule;
+const { handleKnowledgeMcp } =
+  (await import('../../plugins/knowledge/server/knowledge-mcp.mjs')) as unknown as KnowledgeMcpModule;
 
 /** 插件在线那条路：同一套 handleKnowledgeMcp，只是文件能力由 Node fs 直接给。 */
 const graphFs = {
@@ -298,7 +296,7 @@ describe('风没开时的资料库直查', () => {
       ...filters,
     };
     const fromDirect = (await direct.sendCommand(command)) as SearchResult;
-    const fromOnline = (await online.sendCommand(command)) as SearchResult;
+    const fromOnline = await online.sendCommand(command);
     expect(fromOnline.passages).toEqual(fromDirect.passages);
     expect(fromDirect.passages.map((passage) => passage.file).sort()).toEqual([
       '项目/额度.md',
@@ -337,11 +335,11 @@ const 有扩展 = 扩展路径 !== undefined;
 
 /** 假嵌入：不下载模型。「界面」和「页面」落到同一维，只含同义词的块也能被向量那半搜到。 */
 function 假嵌入(): 嵌入函数 {
-  return async (文本) => {
+  return (文本) => {
     const 向量 = new Float32Array(默认向量维度);
     if (文本.includes('界面') || 文本.includes('页面')) 向量[1] = 1;
     else 向量[0] = 1;
-    return 向量;
+    return Promise.resolve(向量);
   };
 }
 
@@ -354,7 +352,11 @@ function 同义笔记(root: string): string {
     '# 界面对齐\n\n中文双字「对齐」要照规矩来。\n',
     'utf8',
   );
-  writeFileSync(join(directory, '记忆', '排版.md'), '# 排版\n\n页面上的按钮排得整整齐齐。\n', 'utf8');
+  writeFileSync(
+    join(directory, '记忆', '排版.md'),
+    '# 排版\n\n页面上的按钮排得整整齐齐。\n',
+    'utf8',
+  );
   return directory;
 }
 

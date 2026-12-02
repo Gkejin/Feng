@@ -513,10 +513,9 @@ describe('自己拉起基座的任务中心管道', () => {
   it('临时数据目录里自己拉起基座后连管道发 list 有回包，测完停掉', async () => {
     const { mkdtempSync, rmSync } = await import('node:fs');
     const { tmpdir } = await import('node:os');
-    const { join } = await import('node:path');
-    const { ensureBasePipeAddress, taskMcpPipeName } = await import('@feng/contracts');
-    const { createBaseBootDir, spawnStandaloneBase, stopBase } =
-      await import('./base-standalone-boot');
+    const nodePath = await import('node:path');
+    const contracts = await import('@feng/contracts');
+    const baseBoot = await import('./base-standalone-boot');
     const { connectPipeBridge } = (await import(
       new URL('../../plugins/dispatch/mcp/server.mjs', import.meta.url).href
     )) as unknown as {
@@ -530,20 +529,20 @@ describe('自己拉起基座的任务中心管道', () => {
       }>;
     };
 
-    const tmp = mkdtempSync(join(tmpdir(), 'feng-mcp-autostart-'));
-    const bootDir = createBaseBootDir();
-    const pipePath = taskMcpPipeName('mcp-autostart-' + Date.now() + '-' + Math.random());
+    const tmp = mkdtempSync(nodePath.join(tmpdir(), 'feng-mcp-autostart-'));
+    const bootDir = baseBoot.createBaseBootDir();
+    const pipePath = contracts.taskMcpPipeName('mcp-autostart-' + Date.now() + '-' + Math.random());
     let spawned: BaseProcess | null = null;
     // 这条单测就是要「自己拉起基座」：外层环境里的「不许自起」开关（开发态常用）这一趟不认它。
     const autostartEnv = { ...process.env, FENG_MCP_PIPE: pipePath };
-    delete autostartEnv['FENG_NO_AUTOSTART'];
+    delete autostartEnv.FENG_NO_AUTOSTART;
     try {
-      const access = await ensureBasePipeAddress({
-        dataRoot: join(tmp, '数据'),
+      const access = await contracts.ensureBasePipeAddress({
+        dataRoot: nodePath.join(tmp, '数据'),
         env: autostartEnv,
         timeoutMs: 15_000,
         launch: ({ dataRoot, env }) => {
-          spawned = spawnStandaloneBase({
+          spawned = baseBoot.spawnStandaloneBase({
             bootDir,
             tmp,
             dataDir: dataRoot,
@@ -567,7 +566,7 @@ describe('自己拉起基座的任务中心管道', () => {
         await bridge.close();
       }
     } finally {
-      if (spawned !== null) await stopBase(spawned);
+      if (spawned !== null) await baseBoot.stopBase(spawned);
       rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
       rmSync(bootDir, { recursive: true, force: true });
     }

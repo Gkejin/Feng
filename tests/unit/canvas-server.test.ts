@@ -86,9 +86,7 @@ function makeFs(): ScopedFsLike {
   return {
     readText(p) {
       const text = files.get(key(p));
-      return text === undefined
-        ? Promise.reject(new Error('ENOENT: ' + p))
-        : Promise.resolve(text);
+      return text === undefined ? Promise.reject(new Error('ENOENT: ' + p)) : Promise.resolve(text);
     },
     readBytes(p) {
       const bytes = blobs.get(key(p));
@@ -151,7 +149,9 @@ interface Harness {
   dispose: () => void;
 }
 
-function setup(askHostImpl?: (op: string, args: Record<string, unknown>) => Promise<unknown>): Harness {
+function setup(
+  askHostImpl?: (op: string, args: Record<string, unknown>) => Promise<unknown>,
+): Harness {
   const fs = makeFs();
   const on = vi.fn();
   const askHost = vi.fn(askHostImpl ?? (() => Promise.resolve({})));
@@ -200,7 +200,9 @@ describe('canvas server 命令路由', () => {
   it('create → load → list 逐个回执', async () => {
     const h = setup();
     expect(await h.send('c1', 'canvas.create', { name: '甲' })).toMatchObject({
-      requestId: 'c1', op: 'canvas.create', ok: true,
+      requestId: 'c1',
+      op: 'canvas.create',
+      ok: true,
     });
     const loaded = await h.send('l1', 'canvas.load', { name: '甲' });
     expect(loaded).toMatchObject({ requestId: 'l1', op: 'canvas.load', ok: true });
@@ -223,7 +225,9 @@ describe('canvas server 命令路由', () => {
       edges: [{ id: 'e1', source: 'n1', target: 'n1' }],
     };
     expect(await h.send('sv1', 'canvas.save', { name: '乙', canvas })).toMatchObject({
-      ok: true, op: 'canvas.save', requestId: 'sv1',
+      ok: true,
+      op: 'canvas.save',
+      requestId: 'sv1',
     });
     const after = JSON.parse(await h.fs.readText(canvasPaths(ROOT, '乙').file)) as {
       createdAt: string;
@@ -234,7 +238,8 @@ describe('canvas server 命令路由', () => {
     expect(after.nodes).toEqual(canvas.nodes);
     expect(after.edges).toEqual(canvas.edges);
     expect((await h.send('l2', 'canvas.load', { name: '乙' })).canvas).toEqual({
-      nodes: canvas.nodes, edges: canvas.edges,
+      nodes: canvas.nodes,
+      edges: canvas.edges,
     });
   });
 
@@ -265,23 +270,30 @@ describe('canvas server 命令路由', () => {
   it('未知 op 返回 unknown-op', async () => {
     const h = setup();
     expect(await h.send('u1', 'canvas.delete')).toMatchObject({
-      requestId: 'u1', op: 'canvas.delete', ok: false, error: 'unknown-op',
+      requestId: 'u1',
+      op: 'canvas.delete',
+      ok: false,
+      error: 'unknown-op',
     });
   });
 
   it('坏参数返回「参数不对」，不抛', async () => {
     const h = setup();
     expect(await h.send('b1', 'canvas.create', { name: 42 })).toMatchObject({
-      ok: false, error: '参数不对',
+      ok: false,
+      error: '参数不对',
     });
     expect(await h.send('b2', 'canvas.load', { name: null })).toMatchObject({
-      ok: false, error: '参数不对',
+      ok: false,
+      error: '参数不对',
     });
     expect(await h.send('b3', 'canvas.save', { name: '甲', canvas: [] })).toMatchObject({
-      ok: false, error: '参数不对',
+      ok: false,
+      error: '参数不对',
     });
     expect(await h.send('b4', 'canvas.save', { name: 42, canvas: {} })).toMatchObject({
-      ok: false, error: '参数不对',
+      ok: false,
+      error: '参数不对',
     });
   });
 
@@ -319,7 +331,11 @@ describe('canvas.import / canvas.asset', () => {
     const h = setup(() => Promise.resolve({ files, skipped }));
     const reply = await h.send('imp1', 'canvas.import', { name: '甲' });
     expect(reply).toMatchObject({
-      requestId: 'imp1', op: 'canvas.import', ok: true, files, skipped,
+      requestId: 'imp1',
+      op: 'canvas.import',
+      ok: true,
+      files,
+      skipped,
     });
     expect(h.askHost).toHaveBeenCalledWith('canvasImport', { canvas: '甲' });
   });
@@ -327,7 +343,10 @@ describe('canvas.import / canvas.asset', () => {
   it('import 取消回 canceled:true', async () => {
     const h = setup(() => Promise.resolve({ canceled: true }));
     expect(await h.send('imp2', 'canvas.import', { name: '甲' })).toMatchObject({
-      requestId: 'imp2', op: 'canvas.import', ok: true, canceled: true,
+      requestId: 'imp2',
+      op: 'canvas.import',
+      ok: true,
+      canceled: true,
     });
   });
 
@@ -345,9 +364,7 @@ describe('canvas.import / canvas.asset', () => {
     await h.fs.writeBytes!(abs, bytes);
     const reply = await h.send('as1', 'canvas.asset', { name: '甲', path: '素材/a.png' });
     expect(reply).toMatchObject({ requestId: 'as1', op: 'canvas.asset', ok: true });
-    expect(reply.dataUrl).toBe(
-      'data:image/png;base64,' + Buffer.from(bytes).toString('base64'),
-    );
+    expect(reply.dataUrl).toBe('data:image/png;base64,' + Buffer.from(bytes).toString('base64'));
   });
 
   it('asset 拒 .. 路径', async () => {
@@ -360,7 +377,8 @@ describe('canvas.import / canvas.asset', () => {
   it('asset 拒绝对路径', async () => {
     const h = setup();
     const reply = await h.send('as3', 'canvas.asset', {
-      name: '甲', path: 'D:/数据/画布/甲/素材/a.png',
+      name: '甲',
+      path: 'D:/数据/画布/甲/素材/a.png',
     });
     expect(reply.ok).toBe(false);
     expect(reply.error).toBeTypeOf('string');
@@ -395,8 +413,12 @@ describe('canvas.export', () => {
     );
     const reply = await h.send('ex1', 'canvas.export', { name: '甲', files });
     expect(reply).toMatchObject({
-      requestId: 'ex1', op: 'canvas.export', ok: true,
-      folder: 'D:/导出', written: ['a.png', 'a (2).png'], failed: [],
+      requestId: 'ex1',
+      op: 'canvas.export',
+      ok: true,
+      folder: 'D:/导出',
+      written: ['a.png', 'a (2).png'],
+      failed: [],
     });
     expect(h.askHost).toHaveBeenCalledWith('canvasExportFolder', { files });
   });
@@ -404,7 +426,10 @@ describe('canvas.export', () => {
   it('export 取消回 canceled:true', async () => {
     const h = setup(() => Promise.resolve({ canceled: true }));
     expect(await h.send('ex2', 'canvas.export', { name: '甲', files })).toMatchObject({
-      requestId: 'ex2', op: 'canvas.export', ok: true, canceled: true,
+      requestId: 'ex2',
+      op: 'canvas.export',
+      ok: true,
+      canceled: true,
     });
   });
 
@@ -418,12 +443,15 @@ describe('canvas.export', () => {
   it('export 坏参数回「参数不对」', async () => {
     const h = setup();
     expect(await h.send('ex4', 'canvas.export', { name: '甲', files: 'x' })).toMatchObject({
-      ok: false, error: '参数不对',
+      ok: false,
+      error: '参数不对',
     });
-    expect(await h.send('ex5', 'canvas.export', { name: '甲', files: [{ fileName: 'a.png' }] }))
-      .toMatchObject({ ok: false, error: '参数不对' });
-    expect(await h.send('ex6', 'canvas.export', { name: '甲', files: [{ base64: 'YWJj' }] }))
-      .toMatchObject({ ok: false, error: '参数不对' });
+    expect(
+      await h.send('ex5', 'canvas.export', { name: '甲', files: [{ fileName: 'a.png' }] }),
+    ).toMatchObject({ ok: false, error: '参数不对' });
+    expect(
+      await h.send('ex6', 'canvas.export', { name: '甲', files: [{ base64: 'YWJj' }] }),
+    ).toMatchObject({ ok: false, error: '参数不对' });
     expect(h.askHost).not.toHaveBeenCalled();
   });
 });

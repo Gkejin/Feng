@@ -73,12 +73,12 @@ export interface BaseProcess {
   readonly exited: Promise<number | null>;
 }
 
-type SpawnBaseOptions = {
+interface SpawnBaseOptions {
   readonly bootDir: string;
   readonly tmp: string;
   readonly dataDir: string;
   readonly env?: Record<string, string>;
-};
+}
 
 /** 起一个单独跑的基座：数据文件夹由调用方给，环境变量可以再补（比如管道名）。 */
 export function spawnStandaloneBase(options: SpawnBaseOptions): BaseProcess {

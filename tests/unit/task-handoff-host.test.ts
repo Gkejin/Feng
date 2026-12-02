@@ -1,15 +1,20 @@
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { createTaskHandoffHost, type TaskHandoffHost } from '../../apps/shell/src/task-handoff-host';
+import {
+  createTaskHandoffHost,
+  type TaskHandoffHost,
+} from '../../apps/shell/src/task-handoff-host';
 
 const root = resolve('D:/选中的资料包');
 
-function setup(overrides: {
-  links?: ReadonlySet<string>;
-  now?: () => number;
-  sessionTimeoutMs?: number;
-  renderRunState?: (sessionId: string) => Promise<unknown>;
-} = {}) {
+function setup(
+  overrides: {
+    links?: ReadonlySet<string>;
+    now?: () => number;
+    sessionTimeoutMs?: number;
+    renderRunState?: (sessionId: string) => Promise<unknown>;
+  } = {},
+) {
   const links = overrides.links ?? new Set<string>();
   const written: { path: string; text: string }[] = [];
   const copied: { from: string; to: string }[] = [];
@@ -39,10 +44,19 @@ function setup(overrides: {
     Promise.resolve(taskId === 't1' ? { lastSessionId: '会话-1' } : null),
   );
   const renderRunState =
-    overrides.renderRunState ?? vi.fn((sessionId: string) => Promise.resolve({ messages: [sessionId] }));
-  const clipboard = { writeText: vi.fn((text: string) => { pasted.push(text); }) };
-  const openPath = vi.fn((path: string) => { opened.push(path); });
-  const showItemInFolder = vi.fn((path: string) => { revealed.push(path); });
+    overrides.renderRunState ??
+    vi.fn((sessionId: string) => Promise.resolve({ messages: [sessionId] }));
+  const clipboard = {
+    writeText: vi.fn((text: string) => {
+      pasted.push(text);
+    }),
+  };
+  const openPath = vi.fn((path: string) => {
+    opened.push(path);
+  });
+  const showItemInFolder = vi.fn((path: string) => {
+    revealed.push(path);
+  });
   const host = createTaskHandoffHost({
     dialog: { showOpenDialog },
     fs,
@@ -56,7 +70,22 @@ function setup(overrides: {
     randomToken: () => 'tok',
     sessionTimeoutMs: overrides.sessionTimeoutMs,
   });
-  return { host, showOpenDialog, fs, validator, written, copied, opened, revealed, pasted, openPath, showItemInFolder, clipboard, taskSnapshot, renderRunState };
+  return {
+    host,
+    showOpenDialog,
+    fs,
+    validator,
+    written,
+    copied,
+    opened,
+    revealed,
+    pasted,
+    openPath,
+    showItemInFolder,
+    clipboard,
+    taskSnapshot,
+    renderRunState,
+  };
 }
 
 async function pick(host: TaskHandoffHost, pluginId = 'task-board') {
@@ -82,7 +111,10 @@ describe('任务资料包宿底座', () => {
     const result = await d.host.write('task-board', {
       token,
       documents: { '任务卡.md': '# 任务', '会话.md': '# 会话' },
-      files: [{ taskId: 't1', relative: 'src/a.ts' }, { taskId: 't1', relative: 'src/b.ts' }],
+      files: [
+        { taskId: 't1', relative: 'src/a.ts' },
+        { taskId: 't1', relative: 'src/b.ts' },
+      ],
     });
     expect(result).toEqual({ folder: root, copied: ['src/a.ts'], missing: ['src/b.ts'] });
     expect(d.written).toEqual([
@@ -98,24 +130,41 @@ describe('任务资料包宿底座', () => {
   it('token 绑插件、一次性、10 分钟过期', async () => {
     const d = setup();
     const { token } = await pick(d.host);
-    await expect(d.host.write('别的插件', { token, documents: {}, files: [] })).rejects.toThrow('不是这家插件');
-    const expired = setup({ now: (() => { let n = 0; return () => (n += 12 * 60 * 1000); })() });
+    await expect(d.host.write('别的插件', { token, documents: {}, files: [] })).rejects.toThrow(
+      '不是这家插件',
+    );
+    const expired = setup({
+      now: (() => {
+        let n = 0;
+        return () => (n += 12 * 60 * 1000);
+      })(),
+    });
     const { token: old } = await pick(expired.host);
-    await expect(expired.host.write('task-board', { token: old, documents: {}, files: [] })).rejects.toThrow('过期');
+    await expect(
+      expired.host.write('task-board', { token: old, documents: {}, files: [] }),
+    ).rejects.toThrow('过期');
     const reused = setup();
     const { token: once } = await pick(reused.host);
     await reused.host.write('task-board', { token: once, documents: {}, files: [] });
-    await expect(reused.host.write('task-board', { token: once, documents: {}, files: [] })).rejects.toThrow('已经用过');
+    await expect(
+      reused.host.write('task-board', { token: once, documents: {}, files: [] }),
+    ).rejects.toThrow('已经用过');
   });
 
   it('文档只认四个固定键，且内容不能超大', async () => {
     const d = setup();
     const { token } = await pick(d.host);
-    await expect(d.host.write('task-board', { token, documents: { '别的.md': 'x' }, files: [] })).rejects.toThrow('不认识');
+    await expect(
+      d.host.write('task-board', { token, documents: { '别的.md': 'x' }, files: [] }),
+    ).rejects.toThrow('不认识');
     const big = setup();
     const { token: bigToken } = await pick(big.host);
     await expect(
-      big.host.write('task-board', { token: bigToken, documents: { '会话.md': 'x'.repeat(2 * 1024 * 1024 + 1) }, files: [] }),
+      big.host.write('task-board', {
+        token: bigToken,
+        documents: { '会话.md': 'x'.repeat(2 * 1024 * 1024 + 1) },
+        files: [],
+      }),
     ).rejects.toThrow('太大');
   });
 
@@ -123,7 +172,11 @@ describe('任务资料包宿底座', () => {
     const d = setup({ links: new Set([resolve(root, '产物/src/a.ts')]) });
     const { token } = await pick(d.host);
     await expect(
-      d.host.write('task-board', { token, documents: {}, files: [{ taskId: 't1', relative: 'src/a.ts' }] }),
+      d.host.write('task-board', {
+        token,
+        documents: {},
+        files: [{ taskId: 't1', relative: 'src/a.ts' }],
+      }),
     ).rejects.toThrow('符号链接');
     expect(d.copied).toEqual([]);
   });
@@ -144,14 +197,24 @@ describe('任务资料包宿底座', () => {
 
   it('交付文件动作复用校验器：open/reveal/copyPath，失败回原因', async () => {
     const d = setup();
-    await expect(d.host.deliveryFile({ taskId: 't1', relative: 'src/a.ts', action: 'open' })).resolves.toEqual({ ok: true });
-    await expect(d.host.deliveryFile({ taskId: 't1', relative: 'src/a.ts', action: 'reveal' })).resolves.toEqual({ ok: true });
-    await expect(d.host.deliveryFile({ taskId: 't1', relative: 'src/a.ts', action: 'copyPath' })).resolves.toEqual({ ok: true });
+    await expect(
+      d.host.deliveryFile({ taskId: 't1', relative: 'src/a.ts', action: 'open' }),
+    ).resolves.toEqual({ ok: true });
+    await expect(
+      d.host.deliveryFile({ taskId: 't1', relative: 'src/a.ts', action: 'reveal' }),
+    ).resolves.toEqual({ ok: true });
+    await expect(
+      d.host.deliveryFile({ taskId: 't1', relative: 'src/a.ts', action: 'copyPath' }),
+    ).resolves.toEqual({ ok: true });
     const source = resolve('D:/工作目录', 'src/a.ts');
     expect(d.openPath).toHaveBeenCalledWith(source);
     expect(d.showItemInFolder).toHaveBeenCalledWith(source);
     expect(d.pasted).toEqual([source]);
-    await expect(d.host.deliveryFile({ taskId: 't1', relative: 'src/b.ts', action: 'open' })).resolves.toEqual({ ok: false, reason: '文件不在清单里' });
-    await expect(d.host.deliveryFile({ taskId: 't1', relative: 'src/a.ts', action: 'drag' } as never)).resolves.toEqual({ ok: false, reason: '不认识这个交付文件动作' });
+    await expect(
+      d.host.deliveryFile({ taskId: 't1', relative: 'src/b.ts', action: 'open' }),
+    ).resolves.toEqual({ ok: false, reason: '文件不在清单里' });
+    await expect(
+      d.host.deliveryFile({ taskId: 't1', relative: 'src/a.ts', action: 'drag' } as never),
+    ).resolves.toEqual({ ok: false, reason: '不认识这个交付文件动作' });
   });
 });

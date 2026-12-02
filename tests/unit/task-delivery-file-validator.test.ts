@@ -4,12 +4,14 @@ import { createTaskDeliveryFileValidator } from '../../apps/shell/src/task-deliv
 
 const workspace = 'D:/repo/项目';
 
-function setup(overrides: {
-  files?: readonly string[];
-  workspace?: string;
-  links?: ReadonlySet<string>;
-  realpaths?: Record<string, string>;
-} = {}) {
+function setup(
+  overrides: {
+    files?: readonly string[];
+    workspace?: string;
+    links?: ReadonlySet<string>;
+    realpaths?: Record<string, string>;
+  } = {},
+) {
   const links = overrides.links ?? new Set<string>();
   const realpaths = overrides.realpaths ?? {};
   const manifest = vi.fn((taskId: string) =>

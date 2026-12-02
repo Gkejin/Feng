@@ -35,10 +35,7 @@ interface ReplayResult {
 // .mjs 没有声明文件：在测试里给它一份本地类型，别让整份测试掉进 any。
 const replayJournalDirect = (
   replayModule as unknown as {
-    replayJournalDirect: (options: {
-      dataDir: string;
-      dryRun?: boolean;
-    }) => Promise<ReplayResult>;
+    replayJournalDirect: (options: { dataDir: string; dryRun?: boolean }) => Promise<ReplayResult>;
   }
 ).replayJournalDirect;
 
@@ -128,9 +125,7 @@ describe('风启动前直写待写清单', () => {
     const root = tempDataDir();
     const settings = realSettingsDir(root);
     const bridge = createDirectBridge({ dataDir: root });
-    const seeded = (await bridge.sendCommand(
-      publishCommand('seed-1', '旧活'),
-    )) as CenterReply;
+    const seeded = (await bridge.sendCommand(publishCommand('seed-1', '旧活'))) as CenterReply;
     const seededId = seeded.states['task-board/state'].state.center.tasks.find(
       (task) => task['title'] === '旧活',
     )?.['id'] as string;
@@ -172,9 +167,7 @@ describe('风启动前直写待写清单', () => {
     const root = tempDataDir();
     const settings = realSettingsDir(root);
     const bridge = createDirectBridge({ dataDir: root });
-    const seeded = (await bridge.sendCommand(
-      publishCommand('seed-dry', '旧活'),
-    )) as CenterReply;
+    const seeded = (await bridge.sendCommand(publishCommand('seed-dry', '旧活'))) as CenterReply;
     const seededId = seeded.states['task-board/state'].state.center.tasks.find(
       (task) => task['title'] === '旧活',
     )?.['id'] as string;

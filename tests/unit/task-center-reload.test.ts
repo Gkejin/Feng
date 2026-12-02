@@ -31,7 +31,7 @@ interface Harness {
 function setup(): Harness {
   const states: StatePayload[] = [];
   let handler: Handler = () => undefined;
-  let tasks: Record<string, unknown>[] = [];
+  const tasks: Record<string, unknown>[] = [];
   let loads = 0;
   const store = {
     load() {

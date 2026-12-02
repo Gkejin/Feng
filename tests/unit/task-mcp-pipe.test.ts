@@ -2,11 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  isTaskMcpCommand,
-  isTaskMcpKnowledgeCommand,
-  taskMcpPipeName,
-} from '@feng/contracts';
+import { isTaskMcpCommand, isTaskMcpKnowledgeCommand, taskMcpPipeName } from '@feng/contracts';
 const serverUrl = new URL('../../plugins/dispatch/mcp/server.mjs', import.meta.url).href;
 const { commandTimeoutMs, connectPipeBridge } = (await import(serverUrl)) as unknown as {
   commandTimeoutMs: (command: Record<string, unknown>) => number;

@@ -148,7 +148,9 @@ describe('插件清单写全服务依赖', () => {
         if (declaredOptional.includes(use.name)) {
           continue;
         }
-        problems.push(`${manifest.id} 取了 ${use.name}（${use.file}），清单 requires 和 optional 都没写`);
+        problems.push(
+          `${manifest.id} 取了 ${use.name}（${use.file}），清单 requires 和 optional 都没写`,
+        );
       }
     }
     for (const [pluginId, services] of Object.entries(OPTIONAL_READS)) {

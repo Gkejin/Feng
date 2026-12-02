@@ -26,8 +26,7 @@ interface Canvas {
 }
 
 type ParseResult =
-  | { ok: true; canvas: Canvas; droppedNodes: number }
-  | { ok: false; error: string };
+  { ok: true; canvas: Canvas; droppedNodes: number } | { ok: false; error: string };
 
 type SaveResult = { ok: true; canvas: Canvas } | { ok: false; error: string };
 
@@ -124,9 +123,7 @@ function makeFs(root: string, options: MakeFsOptions = {}): ScopedFsLike {
   const fake: ScopedFsLike = {
     readText(p) {
       const text = files.get(key(p));
-      return text === undefined
-        ? Promise.reject(new Error('ENOENT: ' + p))
-        : Promise.resolve(text);
+      return text === undefined ? Promise.reject(new Error('ENOENT: ' + p)) : Promise.resolve(text);
     },
     size(p) {
       const text = files.get(key(p));

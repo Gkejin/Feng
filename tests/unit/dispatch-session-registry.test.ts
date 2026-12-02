@@ -32,7 +32,7 @@ interface Harness {
   readonly events: HarnessEvent[];
   dispatch(payload: Record<string, unknown>): Promise<void>;
   emit(event: string, payload: Record<string, unknown>): Promise<void>;
-  runningSessions(): Array<Record<string, unknown>>;
+  runningSessions(): Record<string, unknown>[];
   close(): void;
 }
 
@@ -40,7 +40,7 @@ async function settle(): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
-function registryOf(store: Map<string, string>): Array<Record<string, unknown>> {
+function registryOf(store: Map<string, string>): Record<string, unknown>[] {
   const raw = store.get(join(DATA_DIR, REGISTRY_FILE));
   if (raw === undefined) return [];
   const data = JSON.parse(raw) as { sessions?: Record<string, unknown>[] };
@@ -72,7 +72,7 @@ async function makeHarness(
 ): Promise<Harness> {
   const listeners = new Map<string, Listener[]>();
   const events: HarnessEvent[] = [];
-  const cleanups: Array<() => void> = [];
+  const cleanups: (() => void)[] = [];
   const ctx: Record<string, unknown> = {
     emit(event: string, payload: Record<string, unknown>): void {
       events.push({ event, payload });
@@ -97,11 +97,12 @@ async function makeHarness(
     },
     fs() {
       return {
-        async readText(path: string): Promise<string> {
-          return store.get(path) ?? '';
+        readText(path: string): Promise<string> {
+          return Promise.resolve(store.get(path) ?? '');
         },
-        async writeTextAtomic(path: string, text: string): Promise<void> {
+        writeTextAtomic(path: string, text: string): Promise<void> {
           store.set(path, text);
+          return Promise.resolve();
         },
       };
     },
@@ -130,13 +131,14 @@ async function makeHarness(
       await settle();
     },
     runningSessions() {
-      const snapshot = events
-        .filter((item) => item.event === DISPATCH_STATE_EVENT)
-        .at(-1)?.payload['state'];
-      const sessions = snapshot !== undefined && typeof snapshot === 'object' && snapshot !== null
-        ? (snapshot as Record<string, unknown>)['runningSessions']
-        : [];
-      return Array.isArray(sessions) ? (sessions as Array<Record<string, unknown>>) : [];
+      const snapshot = events.filter((item) => item.event === DISPATCH_STATE_EVENT).at(-1)?.payload[
+        'state'
+      ];
+      const sessions =
+        snapshot !== undefined && typeof snapshot === 'object' && snapshot !== null
+          ? (snapshot as Record<string, unknown>)['runningSessions']
+          : [];
+      return Array.isArray(sessions) ? (sessions as Record<string, unknown>[]) : [];
     },
     close() {
       for (const stop of cleanups.splice(0)) stop();
@@ -144,17 +146,19 @@ async function makeHarness(
   };
 }
 
-function taskOf(center: ReturnType<typeof createCenterService>, id: string): CenterTask | undefined {
+function taskOf(
+  center: ReturnType<typeof createCenterService>,
+  id: string,
+): CenterTask | undefined {
   return (center.view().tasks as unknown as CenterTask[]).find((item) => item.id === id);
 }
 
 function requeuedCount(events: HarnessEvent[], taskId: string): number {
-  return events.filter(
-    (item) =>
-      item.event === 'dispatch/notice' &&
-      item.payload['kind'] === 'task_center' &&
-      String(item.payload['message'] ?? '').includes(taskId),
-  ).length;
+  return events.filter((item) => {
+    if (item.event !== 'dispatch/notice' || item.payload['kind'] !== 'task_center') return false;
+    const message = item.payload['message'];
+    return typeof message === 'string' && message.includes(taskId);
+  }).length;
 }
 
 describe('派活会话登记存进库', () => {
@@ -242,13 +246,13 @@ describe('派活会话登记存进库', () => {
 
     const rows = registryOf(store);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toEqual({
+    expect(rows[0]).toMatchObject({
       taskId: 'write-task',
       memberId: 'member-b',
       sessionId: 'write-session',
       pid: 54_321,
-      startedAt: expect.any(Number),
     });
+    expect(typeof rows[0]?.['startedAt']).toBe('number');
 
     await harness.emit(ACP_STATE_EVENT, {
       sessionId: 'write-session',
@@ -326,7 +330,10 @@ describe('派活会话登记存进库', () => {
       { role: 'dispatcher' },
       { taskId: 'keep-task', memberId: 'member-a', sessionId: 'keep-session' },
     );
-    center.submit({ role: 'dispatcher' }, { taskId: 'keep-task', summary: '做完了', changedFiles: [] });
+    center.submit(
+      { role: 'dispatcher' },
+      { taskId: 'keep-task', summary: '做完了', changedFiles: [] },
+    );
 
     const harness = await makeHarness(store, center, () => true);
     await harness.emit(ACP_STATE_EVENT, {
@@ -406,9 +413,8 @@ describe('派活会话登记存进库', () => {
       });
       const task = taskOf(center, 'keep-task');
       expect(task?.status).toBe('stuck');
-      const reason = String(
-        (task as unknown as Record<string, unknown> | undefined)?.['stuckReason'] ?? '',
-      );
+      const rawReason = (task as unknown as Record<string, unknown> | undefined)?.['stuckReason'];
+      const reason = typeof rawReason === 'string' ? rawReason : '';
       expect(reason).toContain('派活程序重启时发现会话进程已经没了');
       expect(reason).toContain('退出码 7');
       harness.close();
@@ -498,9 +504,8 @@ describe('派活会话登记存进库', () => {
 
       const task = taskOf(center, 'keep-task');
       expect(task?.status).toBe('stuck');
-      const reason = String(
-        (task as unknown as Record<string, unknown> | undefined)?.['stuckReason'] ?? '',
-      );
+      const rawReason = (task as unknown as Record<string, unknown> | undefined)?.['stuckReason'];
+      const reason = typeof rawReason === 'string' ? rawReason : '';
       expect(reason).toContain('退出码 7');
       expect(reason).toContain('退出码 9');
       expect(acpStartsOf(harness.events, 'keep-session')).toBe(1);

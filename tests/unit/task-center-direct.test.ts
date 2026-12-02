@@ -13,11 +13,11 @@ afterEach(() => {
 });
 
 type Center = Record<string, unknown>;
-type CenterReply = {
+interface CenterReply {
   states: {
     'task-board/state': { state: { center: Center } };
   };
-};
+}
 
 /** 造一个临时数据文件夹。 */
 function tempDataDir(): string {

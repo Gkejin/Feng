@@ -718,7 +718,6 @@ describe('任务中心：交、验收、退回', () => {
     });
   });
 
-
   it('分组标了还有下一轮：下级全通过也不收，还能接着往下派，改回 false 才当场收', () => {
     const center = createCenter();
     const parent = published(center, { container: true, moreRounds: true });
@@ -753,7 +752,9 @@ describe('任务中心：交、验收、退回', () => {
     expect(edited.events).toContainEqual(
       expect.objectContaining({ taskId: parent, kind: 'accepted', text: '下级都通过了，跟着通过' }),
     );
-    expect(viewCenter(center, NOW).tasks.find((task) => task.id === parent)?.moreRounds).toBe(false);
+    expect(viewCenter(center, NOW).tasks.find((task) => task.id === parent)?.moreRounds).toBe(
+      false,
+    );
   });
 
   it('moreRounds 默认 false，旧存档读出来也是 false，edit 能设 true', () => {
@@ -1064,9 +1065,7 @@ describe('任务中心：报平安和进程退出判存活', () => {
     expect(center.tasks.get(id)?.claim).toMatchObject({ hung: true });
     expect(sweep(center, NOW + HUNG_AFTER_MS + 2).events).toEqual([]);
 
-    expect(
-      heartbeat(center, executor, { taskId: id }, NOW + HUNG_AFTER_MS + 3).error,
-    ).toBe('');
+    expect(heartbeat(center, executor, { taskId: id }, NOW + HUNG_AFTER_MS + 3).error).toBe('');
     expect(center.tasks.get(id)?.claim?.hung).toBe(false);
     const again = sweep(center, NOW + 2 * HUNG_AFTER_MS + 4);
     expect(again.events.map((item) => item.kind)).toEqual(['hung']);

@@ -115,17 +115,21 @@ describe('画布导入宿主实现', () => {
   it('画布不存在或名字不合法时抛错，对话框都不弹', async () => {
     const dialog = fakeDialog({ canceled: false, filePaths: [] });
     const fs = fakeFs();
-    await expect(createCanvasImportHost(hostDeps(dialog.api, fs.api)).run({ canvas: '没有的画布' }))
-      .rejects.toThrow('画布不存在');
-    await expect(createCanvasImportHost(hostDeps(dialog.api, fs.api)).run({ canvas: 'a/b' }))
-      .rejects.toThrow('路径分隔符');
+    await expect(
+      createCanvasImportHost(hostDeps(dialog.api, fs.api)).run({ canvas: '没有的画布' }),
+    ).rejects.toThrow('画布不存在');
+    await expect(
+      createCanvasImportHost(hostDeps(dialog.api, fs.api)).run({ canvas: 'a/b' }),
+    ).rejects.toThrow('路径分隔符');
     expect(dialog.calls).toHaveLength(0);
   });
 
   it('对话框取消回 canceled，不建素材目录', async () => {
     const dialog = fakeDialog({ canceled: true, filePaths: [] });
     const fs = fakeFs(withCanvas());
-    const result = await createCanvasImportHost(hostDeps(dialog.api, fs.api)).run({ canvas: CANVAS });
+    const result = await createCanvasImportHost(hostDeps(dialog.api, fs.api)).run({
+      canvas: CANVAS,
+    });
     expect(result).toEqual({ canceled: true });
     expect(fs.made.has(ASSETS)).toBe(false);
   });
@@ -134,7 +138,9 @@ describe('画布导入宿主实现', () => {
     const src = 'D:/选图/我的图.png';
     const dialog = fakeDialog({ canceled: false, filePaths: [src] });
     const fs = fakeFs(withCanvas({ [src]: { size: 1024, bytes: new Uint8Array([0x89, 0x50]) } }));
-    const result = await createCanvasImportHost(hostDeps(dialog.api, fs.api)).run({ canvas: CANVAS });
+    const result = await createCanvasImportHost(hostDeps(dialog.api, fs.api)).run({
+      canvas: CANVAS,
+    });
     expect(dialog.calls[0]).toMatchObject({
       properties: ['openFile', 'multiSelections'],
       filters: [{ extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'] }],
@@ -158,7 +164,9 @@ describe('画布导入宿主实现', () => {
         [huge]: { size: MAX_CANVAS_IMPORT_BYTES + 1 },
       }),
     );
-    const result = await createCanvasImportHost(hostDeps(dialog.api, fs.api)).run({ canvas: CANVAS });
+    const result = await createCanvasImportHost(hostDeps(dialog.api, fs.api)).run({
+      canvas: CANVAS,
+    });
     expect(result).toEqual({
       files: [{ relative: '素材/1700000000000-画.svg' }],
       skipped: [
@@ -176,7 +184,9 @@ describe('画布导入宿主实现', () => {
     for (const source of sources) initial[source] = { size: 1 };
     const dialog = fakeDialog({ canceled: false, filePaths: sources });
     const fs = fakeFs(initial);
-    const result = await createCanvasImportHost(hostDeps(dialog.api, fs.api)).run({ canvas: CANVAS });
+    const result = await createCanvasImportHost(hostDeps(dialog.api, fs.api)).run({
+      canvas: CANVAS,
+    });
     const files = 'files' in result ? result.files : [];
     expect(files).toHaveLength(20);
     expect(files[0]).toEqual({

@@ -109,12 +109,11 @@ function publish(harness: Harness, id: string, scope: string): void {
 }
 
 function taskNoticeCount(events: HarnessEvent[], needle: string): number {
-  return events.filter(
-    (item) =>
-      item.event === NOTICE_EVENT &&
-      item.payload['kind'] === 'task_center' &&
-      String(item.payload['message'] ?? '').includes(needle),
-  ).length;
+  return events.filter((item) => {
+    if (item.event !== NOTICE_EVENT || item.payload['kind'] !== 'task_center') return false;
+    const message = item.payload['message'];
+    return typeof message === 'string' && message.includes(needle);
+  }).length;
 }
 
 describe('派活程序风重启后对账', () => {
