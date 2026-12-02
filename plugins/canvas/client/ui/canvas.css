@@ -392,12 +392,63 @@
 }
 
 .cv-toolbar-note {
-  max-width: 320px;
+  max-width: 360px;
   margin: var(--space-2) 0 0;
   padding: var(--space-1) var(--space-3);
   border-radius: var(--radius-sm);
-  background: var(--c-warning-soft);
-  color: var(--c-warning-fg);
+  background: var(--c-surface-raised);
+  color: var(--c-fg-muted);
   font-size: var(--text-caption);
   line-height: var(--leading-caption);
+}
+
+.cv-toolbar-note[data-tone='warn'] {
+  background: var(--c-warning-soft);
+  color: var(--c-warning-fg);
+}
+
+.cv-toolbar-sep {
+  align-self: stretch;
+  width: 1px;
+  margin: var(--space-1) 0;
+  background: var(--c-line-subtle);
+}
+
+/* 导出台：选项一组一行，倍率用分段按钮。 */
+.cv-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.cv-segment {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface-sunken);
+}
+
+.cv-segment-item {
+  min-width: 48px;
+  min-height: 28px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: calc(var(--radius-sm) - 2px);
+  background: transparent;
+  color: var(--c-fg-muted);
+  font-size: var(--text-label);
+  cursor: pointer;
+}
+
+.cv-segment-item[aria-checked='true'] {
+  background: var(--c-surface-raised);
+  color: var(--c-fg);
+  font-weight: var(--font-weight-semibold);
+  box-shadow: var(--shadow-sm);
+}
+
+.cv-segment-item:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
 }

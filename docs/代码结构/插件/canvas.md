@@ -14,7 +14,7 @@
 | 后端入口 | `server/index.mjs` |
 | 前端入口 | `client/index.mjs` |
 | 提供的服务 | `service` |
-| 要用的服务 | `settings:service`、`butler:secret`、`model-services:service`、`gemini-bridge:service` |
+| 要用的服务 | `settings:service` |
 | 权限 | `host:canvasFolder`、`host:canvasImport`、`host:canvasExportFolder` |
 | 插槽 | 无 |
 | 派活命令 | `canvasEdit` |
@@ -27,14 +27,121 @@
 | --- | --- | --- |
 | `mount()` | 函数 | iframe 入口留空：画布是进程内界面插件，在 client/ui/。 |
 
+### `client/ui/api.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `CanvasSummary` | 接口 |  |
+| `Crop` | 接口 | 裁剪框：按原图宽高的比例记（0~1），换了分辨率也对得上；原图不动。 |
+| `StoredNode` | 类型 | 画布里一块东西，和 画布.json 里 nodes 一项同形。 |
+| `StoredEdge` | 接口 |  |
+| `StoredCanvas` | 接口 |  |
+| `Reply` | 类型 |  |
+| `errorText(code)` | 函数 | 后端回的错误码换成一句人话；不认识的原样带上，方便对日志。 |
+| `replyOf(event, requestId)` | 函数 | 从 canvas/state 事件里认出某个 requestId 的回执；不是这一条返回 null。 |
+| `summariesOf(value)` | 函数 |  |
+| `cropOf(value)` | 函数 | 裁剪框四个数都得在 0~1 里、宽高大于 0、不出原图；不合格当没裁。 |
+| `assetPathOf(value)` | 函数 | 素材路径只认「素材/」下的相对路径，带 .. 或绝对路径的不要。 |
+| `canvasOf(value)` | 函数 | 读回来的画布只留界面认得的：未知类型、缺 id、坐标不是数、图片路径不对的都丢掉。 |
+| `ask(host, op, fields)` | 函数 | 发一条命令，等它的回执；超时、发不出去都回 ok:false，不抛。 |
+
+### `client/ui/assets.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `CanvasScope` | 接口 |  |
+| `CanvasScopeContext` | 常量 |  |
+| `useCanvasScope()` | 函数 |  |
+| `useAsset(path)` | 函数 | 取一张素材；读到前是 null。 |
+| `readAsset(scope, path)` | 函数 | 不在组件里时取一张素材（导出用）；读不到就抛错，错误里写原因。 |
+
+### `client/ui/CanvasPage.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `CanvasPage()` | 函数 |  |
+
+### `client/ui/crop.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `FULL` | 常量 |  |
+| `Corner` | 类型 |  |
+| `moveCrop(crop, dx, dy)` | 函数 | 整个框平移，碰到原图边就停。 |
+| `resizeCrop(crop, corner, dx, dy)` | 函数 | 拉一个角：对角那个点不动，拉的角夹在原图里，且框不小于最小值。 |
+| `isFull(crop)` | 函数 | 跟没裁一样（框就是整张图）时返回 true，存的时候就不写 crop。 |
+| `sizeFor(crop, natural, width)` | 函数 | 裁完后这块在画布上的宽高：宽不变，高按裁出来那块的比例算。 |
+
+### `client/ui/CropDialog.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `CropDialog({…})` | 函数 |  |
+
+### `client/ui/export.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `ExportFormat` | 类型 |  |
+| `FORMATS` | 常量 |  |
+| `SCALES` | 常量 |  |
+| `MAX_SIDE` | 常量 | 导出图最长边上限：再大浏览器的 canvas 可能画不出来。 |
+| `safeStem(stem)` | 函数 | 名字里 Windows 不认的字符换成「-」，首尾空格和点去掉；空了用「画布」。 |
+| `fileNameFor(stem, index, total, ext)` | 函数 | 第 index 张（从 0 数）的文件名：只有一张时不带序号，多张时补零到同样位数。 |
+| `outputSize(natural, crop, scale)` | 函数 | 裁出部分在原图上的像素尺寸乘倍率；最长边超上限就等比缩回上限。 |
+| `renderImage(url, crop, scale, format)` | 函数 | 画一张：取裁剪框那块，按倍率画到新画布，编码成 base64（不带 data: 前缀）。 |
+
+### `client/ui/ExportDialog.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `ExportOutcome` | 接口 |  |
+| `ExportDialog({…})` | 函数 |  |
+
+### `client/ui/ImageNode.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `ImageNodeData` | 接口 |  |
+| `ImageFlowNode` | 类型 |  |
+| `IMAGE_NODE_WIDTH` | 常量 | 新放进来的图默认宽 320，高按原图比例。 |
+| `ImageNode({…})` | 函数 |  |
+
 ### `client/ui/index.ts`
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `default` | 默认导出 | 画布：主区一个页签的画板，第 0 轮先留空壳，界面贡献后面几轮再填。 |
+| `default` | 默认导出 | 画布：左栏底部一个入口，打开是一整页无限画布；第一版放文字块，后面几轮加图片、导出、生成。 |
+
+### `client/ui/TextNode.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `TextNodeData` | 接口 |  |
+| `TextFlowNode` | 类型 |  |
+| `TEXT_NODE_SIZE` | 常量 | 新建文字块的默认大小；能缩到的最小值见 MIN_SIZE。 |
+| `TextNode({…})` | 函数 |  |
 
 ### `server/index.mjs`
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `default(ctx, resources)` | 函数 |  |
+
+### `server/store.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `CANVAS_VERSION` | 常量 |  |
+| `CANVAS_FILE` | 常量 |  |
+| `ASSETS_DIR` | 常量 |  |
+| `canvasNameValid(name)` | 函数 |  |
+| `canvasPaths(root, name)` | 函数 |  |
+| `parseCanvas(text)` | 函数 |  |
+| `serializeCanvas(canvas)` | 函数 |  |
+| `toAssetRelative(dir, absPath)` | 函数 |  |
+| `toAssetAbsolute(dir, relPath)` | 函数 |  |
+| `listCanvases(fs, root)` | 函数 |  |
+| `loadCanvas(fs, root, name)` | 函数 |  |
+| `saveCanvas(fs, root, name, canvas)` | 函数 |  |
+| `createCanvas(fs, root, name)` | 函数 |  |

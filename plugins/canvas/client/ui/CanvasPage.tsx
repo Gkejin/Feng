@@ -29,7 +29,8 @@ import {
   type StoredCanvas,
   type StoredNode,
 } from './api';
-import { CanvasScopeContext } from './assets';
+import { CanvasScopeContext, readAsset } from './assets';
+import { ExportDialog, type ExportOutcome } from './ExportDialog';
 import { IMAGE_NODE_WIDTH, ImageNode, type ImageFlowNode } from './ImageNode';
 import { TEXT_NODE_SIZE, TextNode, type TextFlowNode } from './TextNode';
 
@@ -359,7 +360,12 @@ function Board({
   }, [flow]);
 
   const [importing, setImporting] = useState(false);
-  const [importNote, setImportNote] = useState('');
+  // 工具条下面那一行提示：放图、导出的结果；warn 是有几张没成。
+  const [note, setNote] = useState<ExportOutcome | null>(null);
+  const setImportNote = useCallback(
+    (text: string) => setNote(text === '' ? null : { text, tone: 'warn' }),
+    [],
+  );
   const addImages = useCallback(async () => {
     setImporting(true);
     setImportNote('');
@@ -394,7 +400,7 @@ function Board({
       };
     });
     setNodes((list) => [...list.map((item) => ({ ...item, selected: false })), ...added]);
-  }, [host, name, setNodes, viewCenter]);
+  }, [host, name, setNodes, setImportNote, viewCenter]);
 
   const addText = useCallback(() => {
     const center = viewCenter();
@@ -410,6 +416,10 @@ function Board({
     setNodes((list) => [...list.map((item) => ({ ...item, selected: false })), node]);
   }, [setNodes, viewCenter]);
 
+  const scope = useMemo(() => ({ host, name }), [host, name]);
+  const [exporting, setExporting] = useState(false);
+  const images = nodes.filter((node): node is ImageFlowNode => node.type === 'image');
+
   if (loadError !== '') {
     return (
       <div className="cv-empty">
@@ -419,8 +429,6 @@ function Board({
       </div>
     );
   }
-
-  const scope = useMemo(() => ({ host, name }), [host, name]);
 
   return (
     <CanvasScopeContext.Provider value={scope}>
@@ -455,10 +463,24 @@ function Board({
                 <Icon name="photo" />
                 {importing ? '正在放图…' : '图片'}
               </button>
+              <span className="cv-toolbar-sep" aria-hidden="true" />
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setNote(null);
+                  setExporting(true);
+                }}
+                disabled={!loaded || images.length === 0}
+                title={images.length === 0 ? '画布上还没有图片' : undefined}
+              >
+                <Icon name="export" />
+                导出
+              </button>
             </div>
-            {importNote === '' ? null : (
-              <p className="cv-toolbar-note" role="status">
-                {importNote}
+            {note === null ? null : (
+              <p className="cv-toolbar-note" data-tone={note.tone} role="status">
+                {note.text}
               </p>
             )}
           </Panel>
@@ -470,6 +492,18 @@ function Board({
           ) : null}
         </ReactFlow>
       </div>
+      {exporting ? (
+        <ExportDialog
+          host={host}
+          name={name}
+          images={images}
+          readUrl={(src) => readAsset(scope, src)}
+          onClose={(outcome) => {
+            setExporting(false);
+            if (outcome !== null) setNote(outcome);
+          }}
+        />
+      ) : null}
     </CanvasScopeContext.Provider>
   );
 }

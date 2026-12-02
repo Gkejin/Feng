@@ -64,3 +64,10 @@ export function useAsset(path: string): Asset | null {
   }, [scope, path]);
   return asset;
 }
+
+/** 不在组件里时取一张素材（导出用）；读不到就抛错，错误里写原因。 */
+export async function readAsset(scope: CanvasScope, path: string): Promise<string> {
+  const asset = await load(scope, path);
+  if ('error' in asset) throw new Error(`「${path}」读不出来：${asset.error}`);
+  return asset.url;
+}
