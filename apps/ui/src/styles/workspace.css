@@ -825,3 +825,52 @@
   outline: var(--focus-ring);
   outline-offset: var(--focus-ring-offset);
 }
+
+/* 第一次打开的记忆小卡：不挡路的提示，浮在中栏顶上，关掉就不再出现（首次打开.md「定下的做法」第 4 条） */
+.memory-home-card {
+  position: fixed;
+  top: calc(var(--titlebar-height) + var(--space-3));
+  left: 50%;
+  z-index: 40;
+  width: min(560px, calc(100vw - var(--space-12)));
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+  box-shadow: var(--shadow-overlay);
+  animation: memory-home-in 200ms var(--ease-enter);
+}
+
+.memory-home-text {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg);
+}
+
+.memory-home-dir {
+  font-weight: var(--font-weight-semibold);
+}
+
+.memory-home-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+@keyframes memory-home-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .memory-home-card {
+    animation: none;
+  }
+}

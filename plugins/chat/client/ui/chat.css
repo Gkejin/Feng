@@ -848,3 +848,67 @@ button.attachment-chip:hover {
 .app-health-line svg {
   color: var(--c-success);
 }
+
+/* 「主对话」空态的示例：2 列 × 3 行的轻胶囊，左上浅灰「示例」小标；点了填进输入框（首次打开.md「定下的做法」第 2、3 条） */
+.first-chat-examples {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  width: min(560px, 100%);
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.first-chat-example {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+  color: var(--c-fg);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 150ms var(--ease-enter), border-color 150ms var(--ease-enter);
+}
+
+.first-chat-example:hover {
+  background: var(--c-surface-hover);
+}
+
+.first-chat-example:active {
+  border-color: var(--c-fg-muted);
+}
+
+.first-chat-example:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.first-chat-tag {
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-muted);
+}
+
+.first-chat-text {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+@media (max-width: 520px) {
+  .first-chat-examples {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .first-chat-example {
+    transition: none;
+  }
+}

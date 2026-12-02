@@ -12,6 +12,7 @@ import {
   type MemberLook,
 } from '@host';
 import { AppRow, AskRow, TurnRow, UserRow } from './Entries';
+import { FirstChat, MAIN_CHAT_GROUP_NAME } from './FirstChat';
 import { buildEntries, turnsOf, type Entry } from './grouping';
 import { useWorkspace, useWorkspaceService } from './workspace';
 
@@ -77,6 +78,12 @@ export function Timeline({
 }) {
   const timeline = useWorkspace((store) => store.timelines[sessionId] ?? EMPTY_TIMELINE);
   const running = useWorkspace((store) => store.running[sessionId] ?? NO_MEMBERS);
+  // 第一次打开自动建的「主对话」里，空对话给示例问题；别的群照旧只说一句、给一个去处。
+  const mainChat = useWorkspace(
+    (store) =>
+      store.groups.find((group) => group.id === store.activeGroupId)?.name ===
+      MAIN_CHAT_GROUP_NAME,
+  );
   const ws = useWorkspaceService();
   const host = useHost();
   const [focusApprovalId, clearFocus] = useFocusTarget('approval:');
@@ -389,6 +396,8 @@ export function Timeline({
                 去加成员
               </button>
             </div>
+          ) : entries.length === 0 && mainChat ? (
+            <FirstChat sessionId={sessionId} />
           ) : entries.length === 0 ? (
             <div className="flow-empty">
               <p className="flow-empty-title">这个群还没有消息</p>
