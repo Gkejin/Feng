@@ -155,6 +155,91 @@ export function orderByDependencies(manifests: readonly PluginManifest[]): Plugi
   return ordered;
 }
 
+/**
+ * 握手前必须装好的插件：外壳起窗与首屏要用的基础插件（和安全模式同一组），再加任务中心、派活、模型服务。
+ * dispatch 硬依赖 member-registry，由 splitStartupPlugins 的依赖闭包自动补进来，不写死在这里。
+ */
+export const HANDSHAKE_REQUIRED_PLUGIN_IDS: readonly string[] = Object.freeze([
+  'settings',
+  'ui-frame',
+  'health',
+  'butler',
+  'task-board',
+  'dispatch',
+  'model-services',
+]);
+
+interface ManifestWithStartup extends PluginManifest {
+  readonly startup?: 'eager';
+}
+
+export interface StartupPluginGroups {
+  readonly eager: PluginManifest[];
+  readonly deferred: PluginManifest[];
+}
+
+/** startup: 'eager' 或白名单里的算必需；再把必需插件硬依赖的提供方一起拉进必需组。 */
+export function splitStartupPlugins(manifests: readonly PluginManifest[]): StartupPluginGroups {
+  const byId = new Map(manifests.map((manifest) => [manifest.id, manifest]));
+  const providerOf = new Map<string, string>();
+  for (const manifest of manifests) {
+    for (const name of manifest.provides) {
+      providerOf.set(`${manifest.id}:${name}`, manifest.id);
+    }
+  }
+  const eagerIds = new Set<string>();
+  const pending: string[] = [];
+  for (const manifest of manifests) {
+    const marked = (manifest as ManifestWithStartup).startup === 'eager';
+    if (marked || HANDSHAKE_REQUIRED_PLUGIN_IDS.includes(manifest.id)) {
+      pending.push(manifest.id);
+    }
+  }
+  while (pending.length > 0) {
+    const id = pending.pop();
+    if (id === undefined || eagerIds.has(id)) {
+      continue;
+    }
+    eagerIds.add(id);
+    const manifest = byId.get(id);
+    if (manifest === undefined) {
+      continue;
+    }
+    for (const service of manifest.requires) {
+      const providerId = providerOf.get(service);
+      if (providerId !== undefined && !eagerIds.has(providerId)) {
+        pending.push(providerId);
+      }
+    }
+  }
+  const ordered = orderByDependencies(manifests);
+  return {
+    eager: ordered.filter((manifest) => eagerIds.has(manifest.id)),
+    deferred: ordered.filter((manifest) => !eagerIds.has(manifest.id)),
+  };
+}
+
+export interface DeferredLoadCallbacks {
+  /** 延后组装完：把新装上的插件补进已装清单，通知界面。 */
+  readonly onLoaded?: () => void;
+  /** 整批装载本身炸了才走这里；单个插件失败由 loader 自己记日志、不影响别的。 */
+  readonly onError?: (error: unknown) => void;
+}
+
+/** 握手之后再装延后组：setImmediate 让握手消息先发出去，慢插件不挡壳起窗。 */
+export function scheduleDeferredPlugins(
+  loader: PluginLoader,
+  manifests: readonly PluginManifest[],
+  callbacks: DeferredLoadCallbacks = {},
+): void {
+  setImmediate(() => {
+    void loader.loadAll(manifests).then(
+      () => callbacks.onLoaded?.(),
+      (error: unknown) => callbacks.onError?.(error),
+    );
+  });
+}
+
 async function readManifest(
   dir: string,
   pluginId: string,
@@ -171,10 +256,19 @@ async function readManifest(
     onInvalid(pluginId);
     return null;
   }
-  const manifest = parsePluginManifest((parsed as Record<string, unknown>)['fengApp']);
+  const raw = (parsed as Record<string, unknown>)['fengApp'];
+  const manifest = parsePluginManifest(raw);
   if (manifest === null) {
     onInvalid(pluginId);
     return null;
+  }
+  if (
+    typeof raw === 'object' &&
+    raw !== null &&
+    (raw as Record<string, unknown>)['startup'] === 'eager'
+  ) {
+    // parsePluginManifest 不认 startup；原样带过去给启动分组用，不改契约。
+    return { ...manifest, startup: 'eager' } as PluginManifest;
   }
   return manifest;
 }

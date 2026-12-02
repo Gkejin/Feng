@@ -57,7 +57,13 @@ import { createRuntimeErrorGuard, installProcessErrorHandlers } from './kernel/e
 import { resolveBundleRoot, startHotReloader } from './kernel/bundle-start';
 import { executePluginCommand } from './command-handler';
 import { STARTUP_STAGE_FILE_NAME, type StartupStage } from '@feng/contracts';
-import { createPluginLoader, scanPluginManifests, type PluginLoader } from './kernel/loader';
+import {
+  createPluginLoader,
+  scanPluginManifests,
+  scheduleDeferredPlugins,
+  splitStartupPlugins,
+  type PluginLoader,
+} from './kernel/loader';
 import { createUtilityProcessHost } from './kernel/host/utility-process-host';
 import { createKernelServices } from './kernel/services';
 import { resolveDataDirs, resolveProgramRoot } from './data-dir';
@@ -270,8 +276,9 @@ async function main(): Promise<void> {
   const manifests = testFixtures
     ? selection.manifests
     : selection.manifests.filter((manifest) => manifest.id !== 'sample-panel');
-  await loader.loadAll(manifests);
-  lap('装插件');
+  const startupGroups = splitStartupPlugins(manifests);
+  await loader.loadAll(startupGroups.eager);
+  lap('装必需插件');
   loadedManifests = loader.loaded.map((entry) => entry.manifest);
   slotHolder.current = (kernel.ctx as unknown as Record<string, SlotServiceView | undefined>)[
     'ui-frame:slots'
@@ -484,13 +491,24 @@ async function main(): Promise<void> {
   // 握手已经发出去，这一趟启动成功；阶段文件不再需要，失败详情也不该留到下一趟。
   clearStartupStage(startupStageFile);
   startupSettled = true;
+  // 慢插件（ACP 驱动等）握手后再装：单个失败由 loader 记日志并跳过，别的照装，不拖垮基座。
+  scheduleDeferredPlugins(loader, startupGroups.deferred, {
+    onLoaded: () => {
+      loadedManifests = loader.loaded.map((entry) => entry.manifest);
+      broadcastPluginState(webSocketServer, pluginClientEntries(loadedManifests));
+    },
+    onError: (error: unknown) => {
+      log.error('base:deferred-plugins', error);
+    },
+  });
   // 只有 normal 档才记「上次可用配置」：握手之后才开始计时，稳定跑满才落盘；
   // 降档装出的残缺组合不许当基线，所以 last-good 与 safe 档一律不写。
   const cancelLastGoodWrite = scheduleLastGoodWrite({
     mode: startMode,
     configPath: lastGoodConfigPath(dirs.root),
     pluginsDir,
-    pluginIds: loadedManifests.map((manifest) => manifest.id),
+    // 基线记本次选中的全部插件，不是此刻已装的必需组。
+    pluginIds: manifests.map((manifest) => manifest.id),
     onError: (error: unknown) => {
       log.error('base:start-mode', error);
     },

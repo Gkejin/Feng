@@ -3,7 +3,14 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { PluginEvent, PluginManifest } from '@feng/contracts';
-import { createPluginLoader, orderByDependencies, scanPluginManifests } from './loader';
+import {
+  createPluginLoader,
+  HANDSHAKE_REQUIRED_PLUGIN_IDS,
+  orderByDependencies,
+  scheduleDeferredPlugins,
+  scanPluginManifests,
+  splitStartupPlugins,
+} from './loader';
 import { createInProcessPluginHost } from './plugin-host';
 import { createKernel } from './index';
 import { createKernelServices } from './services';
@@ -726,5 +733,162 @@ describe('可选依赖 optional', () => {
     const provider: PluginManifest = { ...base('provider'), provides: ['svc'] };
     const ordered = orderByDependencies([consumer, provider]);
     expect(ordered.map((manifest) => manifest.id)).toEqual(['provider', 'consumer']);
+  });
+});
+
+describe('握手前后分组装载', () => {
+  const baseManifest = (id: string, extra: Record<string, unknown> = {}): PluginManifest => ({
+    id,
+    title: id,
+    server: 'server/index.mjs',
+    client: 'client/index.mjs',
+    provides: [],
+    requires: [],
+    slots: [],
+    permissions: [],
+    ...extra,
+  });
+
+  it('白名单和 startup:eager 进必需组，必需插件的硬依赖提供方也补进来', () => {
+    const manifests: PluginManifest[] = [
+      baseManifest('acp-driver', { requires: ['member-registry:registry'] }),
+      baseManifest('dispatch', { requires: ['member-registry:registry'] }),
+      baseManifest('member-registry', { provides: ['registry'] }),
+      baseManifest('marked-eager', { startup: 'eager' }) as PluginManifest,
+      baseManifest('slow-panel'),
+    ];
+    const { eager, deferred } = splitStartupPlugins(manifests);
+    expect(eager.map((manifest) => manifest.id).sort()).toEqual([
+      'dispatch',
+      'marked-eager',
+      'member-registry',
+    ]);
+    expect(deferred.map((manifest) => manifest.id).sort()).toEqual(['acp-driver', 'slow-panel']);
+    expect(eager.map((manifest) => manifest.id)).toContain('dispatch');
+    expect(eager.map((manifest) => manifest.id)).toContain('member-registry');
+    expect(HANDSHAKE_REQUIRED_PLUGIN_IDS).toContain('task-board');
+    expect(HANDSHAKE_REQUIRED_PLUGIN_IDS).toContain('model-services');
+  });
+
+  async function makeStartupRoot(
+    entries: readonly { readonly id: string; readonly fengApp?: Record<string, unknown>; readonly server?: string }[],
+  ): Promise<string> {
+    const root = await mkdtemp(join(tmpdir(), 'assistant-startup-'));
+    for (const entry of entries) {
+      await mkdir(join(root, entry.id, 'server'), { recursive: true });
+      await writeFile(
+        join(root, entry.id, 'package.json'),
+        JSON.stringify({
+          name: entry.id,
+          fengApp: { ...baseManifest(entry.id), ...entry.fengApp },
+        }),
+      );
+      await writeFile(
+        join(root, entry.id, 'server', 'index.mjs'),
+        entry.server ?? NOOP_SERVER,
+      );
+    }
+    return root;
+  }
+
+  it('必需组先装，延后组在握手回调之后才装', async () => {
+    const root = await makeStartupRoot([
+      { id: 'settings' },
+      { id: 'marked-eager', fengApp: { startup: 'eager' } },
+      { id: 'slow-panel' },
+    ]);
+    const kernel = await createKernel();
+    try {
+      const loader = createPluginLoader({
+        ctx: kernel.ctx,
+        pluginsDir: root,
+        pluginDataDir,
+        slots: createKernelServices().slots,
+      });
+      const { eager, deferred } = splitStartupPlugins(await scanPluginManifests(root));
+      expect(eager.map((manifest) => manifest.id).sort()).toEqual(['marked-eager', 'settings']);
+
+      await loader.loadAll(eager);
+      // 握手回调在必需组装完之后。
+      let handshakeCalls = 0;
+      handshakeCalls += 1;
+      expect(handshakeCalls).toBe(1);
+      expect(loader.loaded.map((entry) => entry.manifest.id).sort()).toEqual([
+        'marked-eager',
+        'settings',
+      ]);
+
+      let loadedNotified = false;
+      const deferredDone = new Promise<void>((resolve) => {
+        scheduleDeferredPlugins(loader, deferred, {
+          onLoaded: () => {
+            loadedNotified = true;
+            resolve();
+          },
+        });
+      });
+      // setImmediate 还没跑，握手回调之后但延后组尚未装。
+      expect(loader.loaded.map((entry) => entry.manifest.id)).not.toContain('slow-panel');
+      await deferredDone;
+      expect(loader.loaded.map((entry) => entry.manifest.id).sort()).toEqual([
+        'marked-eager',
+        'settings',
+        'slow-panel',
+      ]);
+      expect(loadedNotified).toBe(true);
+      expect(handshakeCalls).toBe(1);
+    } finally {
+      await kernel.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('延后组一个插件抛错，握手照样完成、别的延后插件照装', async () => {
+    const root = await makeStartupRoot([
+      {
+        id: 'boom-panel',
+        server: 'export default function apply() { throw new Error(\"boom\"); }\n',
+      },
+      { id: 'good-panel' },
+    ]);
+    const kernel = await createKernel();
+    const logs: string[] = [];
+    try {
+      const loader = createPluginLoader({
+        ctx: kernel.ctx,
+        pluginsDir: root,
+        pluginDataDir,
+        slots: createKernelServices().slots,
+        log: (message: string) => logs.push(message),
+      });
+      const { eager, deferred } = splitStartupPlugins(await scanPluginManifests(root));
+      expect(eager).toEqual([]);
+      expect(deferred).toHaveLength(2);
+
+      await loader.loadAll(eager);
+      let handshakeCalls = 0;
+      handshakeCalls += 1;
+      let loadErrors = 0;
+      const deferredDone = new Promise<void>((resolve) => {
+        scheduleDeferredPlugins(loader, deferred, {
+          onLoaded: () => resolve(),
+          onError: () => {
+            loadErrors += 1;
+            resolve();
+          },
+        });
+      });
+      await deferredDone;
+
+      // 握手已完成；单个插件抛错没打断整批装载。
+      expect(handshakeCalls).toBe(1);
+      expect(loader.loaded.map((entry) => entry.manifest.id)).toContain('good-panel');
+      expect(loader.loaded.map((entry) => entry.manifest.id)).not.toContain('boom-panel');
+      expect(loadErrors).toBe(0);
+      expect(logs.join('\n')).toContain('boom-panel');
+    } finally {
+      await kernel.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
