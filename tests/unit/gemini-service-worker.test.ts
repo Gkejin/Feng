@@ -66,7 +66,7 @@ function loadWorker(opts: {
     clearInterval: (id: unknown) => globalThis.clearInterval(id as never),
     importScripts: () => {
       if (opts.cachedToken) {
-        (context.self as { FENG_BRIDGE?: unknown }).FENG_BRIDGE = {
+        (context['self'] as { FENG_BRIDGE?: unknown }).FENG_BRIDGE = {
           url: 'ws://127.0.0.1:32275/gemini-bridge',
           token: opts.cachedToken,
         };

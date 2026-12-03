@@ -25,14 +25,14 @@ type Part = { tag: string; classes: string[]; attrs: AttrCmp[] };
 function parsePart(part: string): Part {
   const tagM = part.match(/^[a-zA-Z][\w-]*/);
   const classes: string[] = [];
-  for (const m of part.matchAll(/\.([\w-]+)/g)) classes.push(m[1]);
+  for (const m of part.matchAll(/\.([\w-]+)/g)) classes.push(m[1]!);
   const attrs: AttrCmp[] = [];
   for (const m of part.matchAll(/\[([^\]]+)\]/g)) {
-    const am = m[1].match(
+    const am = m[1]!.match(
       /^([\w-]+)(?:\s*([\^$*]?=)\s*(?:"([^"]*)"|'([^']*)'|([^\s\]i]+))\s*(i)?)?$/,
     );
     if (am) {
-      attrs.push({ name: am[1], op: am[2] || '', value: am[3] ?? am[4] ?? am[5] ?? '', ci: !!am[6] });
+      attrs.push({ name: am[1]!, op: am[2] || '', value: am[3] ?? am[4] ?? am[5] ?? '', ci: !!am[6] });
     }
   }
   return { tag: tagM ? tagM[0].toUpperCase() : '', classes, attrs };
@@ -43,7 +43,7 @@ function matchesPart(el: El, p: Part): boolean {
   for (const c of p.classes) if (!el.classes.has(c)) return false;
   for (const a of p.attrs) {
     const v = el.getAttribute(a.name);
-    if (v === null) return false;
+    if (v == null) return false;
     let actual = v;
     let expected = a.value;
     if (a.ci) {
@@ -92,13 +92,13 @@ function matchesAny(el: El, sel: string): boolean {
   for (const simple of sel.split(',')) {
     const parts = splitParts(simple.trim());
     if (!parts.length) continue;
-    if (!matchesPart(el, parsePart(parts[parts.length - 1]))) continue;
+    if (!matchesPart(el, parsePart(parts[parts.length - 1]!))) continue;
     let cur: El | null = el.parent;
     let ok = true;
     for (let i = parts.length - 2; i >= 0; i--) {
       let found = false;
       while (cur) {
-        if (matchesPart(cur, parsePart(parts[i]))) {
+        if (matchesPart(cur, parsePart(parts[i]!))) {
           found = true;
           cur = cur.parent;
           break;
@@ -296,7 +296,7 @@ describe('Gemini 扩展：深度研究点开始研究确认（功能代码）', 
     await vi.advanceTimersByTimeAsync(3_000);
     const answers = h.posted.filter((m) => m.type === 'answer');
     expect(answers.length).toBe(1);
-    expect(answers[0].text).toBe('研究结果');
+    expect(answers[0]!.text).toBe('研究结果');
     expect((startBtn as unknown as El).clicks).toBe(1);
   });
 
@@ -314,7 +314,7 @@ describe('Gemini 扩展：深度研究点开始研究确认（功能代码）', 
     await vi.advanceTimersByTimeAsync(61_000);
     const answers = h.posted.filter((m) => m.type === 'answer');
     expect(answers.length).toBe(1);
-    expect(answers[0].text).toBe('迟到结果');
+    expect(answers[0]!.text).toBe('迟到结果');
   });
 
   it('停止按钮可见时不回执，去掉后再稳定 60 秒才回执', async () => {
