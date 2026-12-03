@@ -34,12 +34,17 @@ import {
   waitForDetachedBaseAddress,
 } from './daemon';
 import type { DataDirs } from './data-root';
+import { createShellQuitter } from './tray';
 
 // 单测里没有 Electron：给一个固定的外壳版本和开发态标记，「版本随环境变量传给基座」这条才验得到。
 const TEST_APP_VERSION = vi.hoisted(() => '9.9.9-test');
 
 vi.mock('electron', () => ({
   app: { isPackaged: false, getVersion: () => TEST_APP_VERSION },
+  // 退出范围的单测要接上 tray.ts 的 createShellQuitter，托盘那三个导出跟着给上。
+  Menu: {},
+  nativeImage: {},
+  Tray: class {},
   utilityProcess: { fork: vi.fn() },
 }));
 
@@ -634,6 +639,7 @@ describe('基座地址文件', () => {
     try {
       writeAddress(dirs.cache, liveAddress());
       const forkBase = vi.fn(() => createFakeUtility().child);
+      const retire = vi.fn(() => Promise.resolve(true));
       const handshakes: unknown[] = [];
       const daemon = startSupervisedBase(
         '/repo/apps/shell/dist',
@@ -642,7 +648,7 @@ describe('基座地址文件', () => {
         forkBase,
         undefined,
         false,
-        { hooks: { programRoot: 'E:\\风' } },
+        { hooks: { programRoot: 'E:\\风' }, retire },
       );
 
       expect(forkBase).not.toHaveBeenCalled();
@@ -653,6 +659,8 @@ describe('基座地址文件', () => {
         status: 'running',
       });
       daemon.stop();
+      // 连上的后台也归 stop 管：托盘「退出风（含后台）」要连它一起停。
+      expect(retire).toHaveBeenCalledWith(process.pid);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -808,11 +816,12 @@ describe('基座地址文件', () => {
     expect(result).toBe(true);
   });
 
-  it('连上外面起的基座后 stop 不停它', () => {
+  it('连上外面起的基座后 stop 也请它退出', () => {
     const { root, dirs } = tempDirs();
     try {
       writeAddress(dirs.cache, liveAddress());
       const forkBase = vi.fn(() => createFakeUtility().child);
+      const retire = vi.fn(() => Promise.resolve(true));
       const daemon = startSupervisedBase(
         '/repo/apps/shell/dist',
         dirs,
@@ -820,10 +829,12 @@ describe('基座地址文件', () => {
         forkBase,
         undefined,
         false,
-        { hooks: { programRoot: 'E:\\风' } },
+        { hooks: { programRoot: 'E:\\风' }, retire },
       );
       daemon.stop();
       expect(forkBase).not.toHaveBeenCalled();
+      // 托盘「退出风（含后台）」：外面起的那个基座也一起停，不能留着继续占数据目录。
+      expect(retire).toHaveBeenCalledWith(process.pid);
       expect(daemon.getState().handshake).toBeNull();
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -866,6 +877,7 @@ describe('窗口自己起后台（脱离窗口）', () => {
         },
       );
       const handshakes: unknown[] = [];
+      const retire = vi.fn(() => Promise.resolve(true));
       const daemon = startSupervisedBase(
         '/repo/apps/shell/dist',
         dirs,
@@ -875,6 +887,7 @@ describe('窗口自己起后台（脱离窗口）', () => {
         false,
         {
           spawnBase,
+          retire,
           hooks: { programRoot: 'E:\\风' },
           // 假 pid 不是真进程：让等待直接用刚写下的地址文件，跳过 isBaseProcessAlive 检查。
           waitForAddress: () =>
@@ -910,8 +923,8 @@ describe('窗口自己起后台（脱离窗口）', () => {
       });
 
       daemon.stop();
-      // 关窗口不跟着停：stop 只放开连接，不杀进程、不发 parentPort 关停消息。
-      expect(fake.kill).not.toHaveBeenCalled();
+      // 托盘「退出风（含后台）」：脱离窗口起的基座也一起停，只请它收手，不发 parentPort 消息。
+      expect(retire).toHaveBeenCalledWith(7401);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -943,6 +956,101 @@ describe('窗口自己起后台（脱离窗口）', () => {
       daemon.stop();
     } finally {
       vi.useRealTimers();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('托盘退出（含后台）：连上的基座被请退，等不到退出再强杀', async () => {
+    const { root, dirs } = tempDirs();
+    const signal = vi.spyOn(process, 'kill').mockImplementation(() => true);
+    try {
+      const fake = createFakeDetachedChild(7403);
+      const retire = vi.fn(() => Promise.resolve(false));
+      const spawnBase = vi.fn(() => fake.child);
+      const daemon = startSupervisedBase(
+        '/repo/apps/shell/dist',
+        dirs,
+        undefined,
+        undefined,
+        undefined,
+        false,
+        {
+          spawnBase,
+          retire,
+          hooks: { programRoot: 'E:\\风' },
+          waitForAddress: () =>
+            Promise.resolve({
+              pid: fake.pid,
+              port: 52136,
+              token: 'detached-token',
+              version: TEST_APP_VERSION,
+              programRoot: 'e:/风',
+            }),
+        },
+      );
+      await vi.waitFor(() => {
+        expect(daemon.getState().pid).toBe(7403);
+      });
+
+      daemon.stop();
+      // 先请它自己收手。
+      expect(retire).toHaveBeenCalledWith(7403);
+      // 等不到它退就强杀，不让基座留在后台占着数据和单实例锁。
+      await vi.waitFor(() => {
+        expect(signal).toHaveBeenCalledWith(7403, 'SIGKILL');
+      });
+    } finally {
+      signal.mockRestore();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('只关窗口（ui-only）不进 stop：连上的基座照旧继续跑', async () => {
+    const { root, dirs } = tempDirs();
+    try {
+      const fake = createFakeDetachedChild(7404);
+      const retire = vi.fn(() => Promise.resolve(true));
+      const spawnBase = vi.fn(() => fake.child);
+      const daemon = startSupervisedBase(
+        '/repo/apps/shell/dist',
+        dirs,
+        undefined,
+        undefined,
+        undefined,
+        false,
+        {
+          spawnBase,
+          retire,
+          hooks: { programRoot: 'E:\\风' },
+          waitForAddress: () =>
+            Promise.resolve({
+              pid: fake.pid,
+              port: 52137,
+              token: 'detached-token',
+              version: TEST_APP_VERSION,
+              programRoot: 'e:/风',
+            }),
+        },
+      );
+      await vi.waitFor(() => {
+        expect(daemon.getState().pid).toBe(7404);
+      });
+
+      // 关窗口、Alt+F4 这些只退界面：main.ts 里只有范围是 with-base 才调 stopBase，基座不该被动。
+      const shutdownShell = vi.fn();
+      const quit = createShellQuitter({
+        prepareBaseShutdown: () => Promise.resolve(),
+        stopBase: () => daemon.stop(),
+        shutdownShell,
+      });
+      quit('close-window');
+
+      expect(shutdownShell).toHaveBeenCalledTimes(1);
+      expect(retire).not.toHaveBeenCalled();
+      expect(fake.kill).not.toHaveBeenCalled();
+      expect(daemon.getState().pid).toBe(7404);
+      daemon.stop();
+    } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });

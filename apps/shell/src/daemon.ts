@@ -314,6 +314,15 @@ export async function retireRunningBase(
   return !alive(pid);
 }
 
+/** 请退等不到退出时强杀：Windows 上 kill 就是 TerminateProcess，不能留基座占着数据和单实例锁。 */
+function forceKillBase(pid: number): void {
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch {
+    // 已经退了或者没权限：没有别的办法，不再重试。
+  }
+}
+
 const forkUtility: ForkBase = (modulePath, args, options) =>
   electron.utilityProcess.fork(modulePath, args, options);
 
@@ -777,14 +786,24 @@ export function startSupervisedBase(
         clearTimeout(retryTimer);
         retryTimer = null;
       }
-      // 连上的后台不归这个窗口管：窗口退了也让它继续跑，只把连接放开。
-      // detached 起的那条也在 adopted 里，这里一律不杀。
+      const adoptedPid = adopted?.pid ?? null;
       adopted = null;
       const child = current?.child;
       current = null;
       if (child !== undefined) {
         stopChild(child);
       }
+      if (adoptedPid === null) {
+        return;
+      }
+      // 托盘「退出风（含后台）」要连脱离窗口起的基座一起停：以前这里一律放手，用户以为全退了，
+      // 后台其实还占着数据和单实例锁。现在照样先请它收手，等不到退出再强杀。
+      // 只关窗口、Alt+F4 这些只退界面的出口不进 stop，基座照旧继续跑。
+      void retire(adoptedPid).then((retired) => {
+        if (!retired) {
+          forceKillBase(adoptedPid);
+        }
+      });
     },
     restart: () => {
       if (stopped) {
