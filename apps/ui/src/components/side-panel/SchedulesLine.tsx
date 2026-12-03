@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ScheduleView } from '@feng/contracts';
 import { useRuntime } from '../../host/react';
-import { nextRunLabel } from '../schedule/cron-text';
+import { nextRunLabel } from '../../host';
 import './side-panel.css';
 
 export interface NextSchedule {
@@ -52,7 +52,7 @@ export function SchedulesLine() {
         type="button"
         className="side-change"
         title={next.text}
-        onClick={() => runtime.runCommand('shell.openSchedules')}
+        onClick={() => runtime.runCommand('schedule.open')}
       >
         <span className="side-change-label">
           定时：{nextRunLabel(next.at, now)} {next.text}

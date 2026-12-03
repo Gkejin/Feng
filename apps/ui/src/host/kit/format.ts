@@ -136,6 +136,29 @@ export function dayLabel(at: number, now: number): string {
     : `${date.getFullYear()}-${monthDay}`;
 }
 
+const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+
+function startOfDay(at: number): number {
+  const date = new Date(at);
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
+
+/**
+ * 下一次什么时候跑：今天、明天直接说，再往后写「12月2日 周三」，都带 24 小时制的钟点。
+ * 系统的 toLocaleString 写出来是「11/30周一 18:30」，日期和星期挤在一起。
+ */
+export function nextRunLabel(at: number, now: number): string {
+  const when = new Date(at);
+  const days = Math.round((startOfDay(at) - startOfDay(now)) / 86_400_000);
+  const day =
+    days === 0
+      ? '今天'
+      : days === 1
+        ? '明天'
+        : `${when.getMonth() + 1}月${when.getDate()}日 ${WEEKDAYS[when.getDay()]}`;
+  return `${day} ${pad(when.getHours())}:${pad(when.getMinutes())}`;
+}
+
 /** 用时：12 秒、2 分 14 秒、1 小时 5 分。 */
 export function elapsed(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000));

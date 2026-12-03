@@ -9,16 +9,30 @@
     "id": "schedule",
     "title": "定时任务",
     "server": "server/index.mjs",
+    "client": "client/index.mjs",
     "provides": [],
     "requires": [
       "dispatch:service",
       "dispatch:schedules-store"
+    ],
+    "dispatchCommands": [
+      "schedule-list",
+      "schedule-add",
+      "schedule-remove",
+      "schedule-pause",
+      "schedule-resume"
     ],
     "slots": [],
     "permissions": []
   },
   "dependencies": {
     "@feng/contracts": "workspace:*",
-    "croner": "11.0.1"
+    "croner": "11.0.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0"
   }
 }

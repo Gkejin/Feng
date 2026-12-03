@@ -286,24 +286,6 @@
 | `SafeModeSkippedList({…})` | 函数 | 右栏在插件清单之后追加：只在退档档显示，空清单不造空行。 |
 | `SafeModeStatusChip({…})` | 函数 | 状态栏只报当前档位；窄窗口用短写，避免挤掉连接和体检信息。 |
 
-### `src/components/schedule/cron-text.ts`
-
-定时任务的 cron 写法翻成一句人话：只认常见的几种，认不出的原样给出，不猜。
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `CRON_PRESETS` | 常量 | 新建表单里点一下就填好的几种常用时间。 |
-| `nextRunLabel(at, now)` | 函数 | 下一次什么时候跑：今天、明天直接说，再往后写「12月2日 周二」，都带 24 小时制的钟点。系统的 toLocaleString 写出来是「11/30周一 18:30」，日期和星期挤在一起。 |
-| `cronText(cron)` | 函数 |  |
-
-### `src/components/schedule/ScheduleCenter.tsx`
-
-定时任务中心：到点自动把一件活派给选定的成员。条目由派活后端存，这里只发命令、看状态。
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `ScheduleCenter()` | 函数 |  |
-
 ### `src/components/settings/DesignPanel.tsx`
 
 | 导出 | 种类 | 说明 |
@@ -942,10 +924,11 @@
 | `HealthSettingsSection、HealthStatus` | 转出 | 从 ../components/health/HealthStatus |
 | `useHealthCard` | 转出 | 从 ../components/health/useHealth |
 | `acceptProgress、acceptReport、beginCheck、createHealthStore、failCheck、onlyNotInstalled、summaryLine` | 转出 | 从 ../components/health/store |
-| `HostCommandUnavailableError` | 转出 | 从 ./contracts/dispatch |
+| `dispatchCommand、HostCommandUnavailableError` | 转出 | 从 ./contracts/dispatch |
+| `REGISTRY_MEMBERS、RegistryMember` | 转出 | 从 ../components/settings/member-registry |
 | `asDict、count、list、text、Dict` | 转出 | 从 ./kit/read |
 | `createStore、useStore、StoreApi` | 转出 | 从 ./kit/store |
-| `baseName、clock、dayLabel、elapsed、memberDisplayName、messageOf、sealText、senderNameParts、shortName、shortPath` | 转出 | 从 ./kit/format |
+| `baseName、clock、dayLabel、elapsed、memberDisplayName、messageOf、nextRunLabel、sealText、senderNameParts、shortName、shortPath` | 转出 | 从 ./kit/format |
 | `Icon、TOOL_ICONS` | 转出 | 从 ./kit/icons |
 | `Markdown` | 转出 | 从 ./kit/Markdown |
 | `RevealContext、useDisclosure` | 转出 | 从 ./kit/reveal |
@@ -959,6 +942,8 @@
 | `useVirtualizer` | 转出 | 从 @tanstack/react-virtual |
 | `ControlledFileAction` | 类型 | 受控文件动作：插件只给来源名和文件标识，壳按来源校验过才打开、定位或复制位置。 |
 | `controlledFileCommand(source, id, action)` | 函数 |  |
+| `onDispatchState(listener)` | 函数 | 派活状态的订阅：定时任务界面只关心下次几点跑，外壳原样转给它。 |
+| `onDispatchNotice(listener)` | 函数 | 派活读写的提示：定时任务界面据此显示一条警告。 |
 | `getSettings()` | 函数 | 设置读写：插件只给要改的键，具体落在哪份设置文件由外壳定。 |
 | `patchSettings(values)` | 函数 |  |
 | `pickFolder(title)` | 函数 | 系统选文件夹窗口：选好回路径，取消回空串。 |
@@ -1033,6 +1018,7 @@
 | `memberDisplayName(candidate, memberId)` | 函数 | 成员显示名：名单里查不到（被移走或测试注入的假编号）时写「已移走的成员」，不露内部编号。 |
 | `clock(at)` | 函数 | 消息旁边的时刻：14:26。 |
 | `dayLabel(at, now)` | 函数 | 列表里的日子：今天写时刻，昨天写「昨天」，今年写月-日，更早写年-月-日。 |
+| `nextRunLabel(at, now)` | 函数 | 下一次什么时候跑：今天、明天直接说，再往后写「12月2日 周三」，都带 24 小时制的钟点。系统的 toLocaleString 写出来是「11/30周一 18:30」，日期和星期挤在一起。 |
 | `elapsed(ms)` | 函数 | 用时：12 秒、2 分 14 秒、1 小时 5 分。 |
 | `shortPath(path)` | 函数 | 路径太长时留最后三段，前面用「…/」代替；完整路径放提示和读屏文案里。 |
 | `baseName(path)` | 函数 | 路径的最后一段：工作副本、文件名只显示名字。 |

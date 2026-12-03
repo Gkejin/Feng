@@ -2,7 +2,13 @@
  * 界面插件能用的宿主接口：插件只 import 'react' 和 '@host'。
  * 这里按插件实际 import 逐项导出；新增能力先确认有插件使用，不整包 re-export。
  */
-import type { MemoryHomeChoice, MemoryHomeChoiceResult, MemoryHomeState } from '@feng/contracts';
+import type {
+  DispatchNoticeEvent,
+  DispatchStateView,
+  MemoryHomeChoice,
+  MemoryHomeChoiceResult,
+  MemoryHomeState,
+} from '@feng/contracts';
 import { asDict, text } from './kit/read';
 export { definePlugin, serviceRef, type Badge, type Disposer, type PluginHost } from './define';
 export type { SlotProps } from './contracts/slots';
@@ -100,7 +106,8 @@ export {
   onlyNotInstalled,
   summaryLine,
 } from '../components/health/store';
-export { HostCommandUnavailableError } from './contracts/dispatch';
+export { dispatchCommand, HostCommandUnavailableError } from './contracts/dispatch';
+export { REGISTRY_MEMBERS, type RegistryMember } from '../components/settings/member-registry';
 export { asDict, count, list, text, type Dict } from './kit/read';
 export { createStore, useStore, type StoreApi } from './kit/store';
 export {
@@ -110,6 +117,7 @@ export {
   elapsed,
   memberDisplayName,
   messageOf,
+  nextRunLabel,
   sealText,
   senderNameParts,
   shortName,
@@ -159,6 +167,22 @@ export function controlledFileCommand(
     };
   };
   return api.fengApp.controlledFileCommand({ source, id, action });
+}
+
+/** 派活状态的订阅：定时任务界面只关心下次几点跑，外壳原样转给它。 */
+export function onDispatchState(listener: (state: DispatchStateView) => void): () => void {
+  const api = window as unknown as {
+    fengApp: { onDispatchState(callback: (state: DispatchStateView) => void): () => void };
+  };
+  return api.fengApp.onDispatchState(listener);
+}
+
+/** 派活读写的提示：定时任务界面据此显示一条警告。 */
+export function onDispatchNotice(listener: (event: DispatchNoticeEvent) => void): () => void {
+  const api = window as unknown as {
+    fengApp: { onDispatchNotice(callback: (event: DispatchNoticeEvent) => void): () => void };
+  };
+  return api.fengApp.onDispatchNotice(listener);
 }
 
 /** 设置读写：插件只给要改的键，具体落在哪份设置文件由外壳定。 */

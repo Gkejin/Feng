@@ -1,4 +1,4 @@
-// 覆盖：apps/ui/src/components/schedule
+// 覆盖：plugins/schedule/client/ui
 import { expect, test } from '@playwright/test';
 import { launchApp, reviewShots } from './helpers/appWindow';
 

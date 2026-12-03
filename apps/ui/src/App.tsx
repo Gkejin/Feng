@@ -13,8 +13,6 @@ import { layoutForWidth, type LayoutMode } from './layout';
 import { Regions, StatusBar, TitleBar, type SideShortcut } from './components/ShellParts';
 import { SettingsPage } from './components/settings/SettingsPage';
 import { modifiedSettingKeys } from './components/settings/settings-changes';
-import { Dialog } from './host';
-import { DialogCloseX } from './components/DialogCloseX';
 import { useNewUserPluginNotice } from './components/settings/UserPlugins';
 import { useUserTheme } from './components/settings/UserThemes';
 import { Slot, usePages, useRuntime, useRuntimeState } from './host/react';
@@ -31,7 +29,6 @@ import { RecoveryBanner } from './components/recovery/RecoveryBanner';
 import { NoticeBar } from './components/status/NoticeBar';
 import { useQuickAskShortcut } from './components/quick-ask/useQuickAskShortcut';
 import { toRecoveryView } from './components/recovery/recovery-state';
-import { ScheduleCenter } from './components/schedule/ScheduleCenter';
 import {
   applyThemeOverrides,
   resolveAppearance,
@@ -107,7 +104,6 @@ export function App() {
   useUserTheme(settings?.values[THEME_CUSTOM_SETTING_KEY]);
   const previousStartMode = useRef<HostStatus['startMode'] | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [scheduleOpen, setScheduleOpen] = useState(false);
   // 插件整页工作区（画布这类）开着哪一页：存贡献的 key，空串是都没开。
   const [pageKey, setPageKey] = useState('');
   const pages = usePages();
@@ -327,6 +323,16 @@ export function App() {
         onOpen: () => runtime.runCommand('memory.open'),
       });
     }
+    // 定时任务那条要定时插件登记了 schedule.open 才有：插件关着时命令表里没有它，入口也一起没有。
+    if (commandTable['schedule.open'] !== undefined) {
+      shortcuts.push({
+        id: 'schedule',
+        label: '定时任务',
+        icon: 'clock',
+        testId: 'open-schedule-center',
+        onOpen: () => runtime.runCommand('schedule.open'),
+      });
+    }
     shortcuts.push(
       ...Object.values(commandTable).flatMap((command) => {
         const side = command.sideShortcut;
@@ -342,13 +348,6 @@ export function App() {
               },
             ];
       }),
-      {
-        id: 'schedule',
-        label: '定时任务',
-        icon: 'clock',
-        testId: 'open-schedule-center',
-        onOpen: () => setScheduleOpen(true),
-      },
       ...pages.map((page) => ({
         id: `page:${page.key}`,
         label: page.meta.label,
@@ -417,12 +416,6 @@ export function App() {
           placeholder: 'http://localhost:3000',
           submit: (value) => openPreviewUrl(value),
         },
-      },
-      {
-        id: 'shell.openSchedules',
-        label: '打开定时任务',
-        keywords: ['定时', '计划', '每天', '每周', '自动派活', 'cron'],
-        run: () => setScheduleOpen(true),
       },
       ...pages.map((page) => ({
         id: `shell.openPage:${page.key}`,
@@ -517,13 +510,10 @@ export function App() {
       if (event.key === 'Escape' && settingsOpen) {
         closeSettings();
       }
-      if (event.key === 'Escape' && scheduleOpen) {
-        setScheduleOpen(false);
-      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [drawerOpen, scheduleOpen, paletteOpen, settingsOpen, tab, runtime]);
+  }, [drawerOpen, paletteOpen, settingsOpen, tab, runtime]);
 
   useEffect(() => {
     // 记忆页的 #/memory/… 由记忆插件自己认；这里只管设置页的深链。
@@ -694,14 +684,6 @@ export function App() {
         />
       )}
       {openPage === null ? null : <PluginPage page={openPage} onBack={() => setPageKey('')} />}
-      <Dialog.Root open={scheduleOpen} onOpenChange={setScheduleOpen}>
-        <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content className="dialog dialog-wide" aria-describedby={undefined}>
-          <Dialog.Title className="dialog-title">定时任务</Dialog.Title>
-          <DialogCloseX />
-          <ScheduleCenter />
-        </Dialog.Content>
-      </Dialog.Root>
       <CommandPalette open={paletteOpen} items={paletteItems} onClose={closePalette} />
       <Slot name="app.overlay" />
     </div>

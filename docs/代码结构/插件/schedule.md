@@ -12,14 +12,52 @@
 | --- | --- |
 | 名称 | 定时任务 |
 | 后端入口 | `server/index.mjs` |
-| 前端入口 | 无 |
+| 前端入口 | `client/index.mjs` |
 | 提供的服务 | 无 |
 | 要用的服务 | `dispatch:service`、`dispatch:schedules-store` |
 | 权限 | 无 |
 | 插槽 | 无 |
-| 派活命令 | 无 |
+| 派活命令 | `schedule-list`、`schedule-add`、`schedule-remove`、`schedule-pause`、`schedule-resume` |
 
 ## 文件
+
+### `client/index.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `default()` | 函数 | iframe 入口留空：定时任务是进程内界面插件，在 client/ui/。 |
+
+### `client/ui/cron-text.ts`
+
+定时任务的 cron 写法翻成一句人话：只认常见的几种，认不出的原样给出，不猜。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `CRON_PRESETS` | 常量 | 新建表单里点一下就填好的几种常用时间。 |
+| `nextRunLabel` | 转出 | 从 @host |
+| `cronText(cron)` | 函数 |  |
+
+### `client/ui/index.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `default` | 默认导出 | 定时任务中心：到点自动把一件活派给选定的成员。条目由派活后端存，这里只发命令、看状态。 |
+
+### `client/ui/ScheduleCenter.tsx`
+
+定时任务中心：到点自动把一件活派给选定的成员。条目由派活后端存，这里只发命令、看状态。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `ScheduleCenter()` | 函数 |  |
+
+### `client/ui/ScheduleDialog.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `openSchedule()` | 函数 |  |
+| `closeSchedule()` | 函数 |  |
+| `ScheduleDialog()` | 函数 | 外壳原来在 App 里画的那层挪到插件自己的 app.overlay 贡献里。 |
 
 ### `schedule.mjs`
 
