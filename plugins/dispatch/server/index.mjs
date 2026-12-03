@@ -71,8 +71,8 @@ const TASK_BOARD_COMMAND_EVENT = 'task-board/command';
 const TASK_BOARD_STATE_EVENT = 'task-board/state';
 /** 任务中心里这些状态代表这件活已交回或已通过（同 mcp/wait.mjs 的 DONE_STATUSES）。 */
 const DONE_STATUSES = new Set(['accepted', 'completed', 'done', 'submitted']);
-/** 离手状态：会话放掉、名额让出来（同 center-dispatch.mjs 的 RELEASED）。 */
-const RELEASED = new Set(['cancelled', 'stuck', 'replan', 'lost', 'open']);
+/** 离手状态：会话放掉、名额让出来。不含 open：排队等派的活在任务中心本来就是 open，含了会被当场清掉。 */
+const RELEASED = new Set(['cancelled', 'stuck', 'replan', 'lost']);
 /** 任务清单的「任务中心」服务：出新版的开始和结果记到那几件任务上。 */
 const TASK_CENTER_SERVICE = 'task-board:center';
 const ACP_COMMAND_EVENT = 'acp/command';

@@ -139,4 +139,30 @@ describe('派活待派队列遇任务中心终态', () => {
       ),
     ).toBe(true);
   });
+
+  it('排队里还是 open 的活推任务中心状态后仍留在待派队列，排队记录不变', async () => {
+    const h = await makeHarness();
+    await h.fire('dispatch/command', {
+      op: 'dispatch',
+      taskId: 'still-open',
+      sessionId: 'still-open-session',
+      memberId: 'feng',
+      title: '还开着的活',
+      text: '这件在任务中心还是 open',
+      duty: { feng: false },
+    });
+    expect(deferredIds(h.latestState())).toEqual(['still-open']);
+    expect(dispatchRecord(h.latestState(), 'still-open')?.['queued']).toBe(true);
+
+    // 推一次任务中心状态：状态是 open，不是终态，不该清出待派队列。
+    await h.fire('task-board/state', {
+      pluginId: 'task-board',
+      state: {
+        tasks: [{ id: 'still-open', title: '还开着的活', status: 'open' }],
+      },
+    });
+    const afterBoard = h.latestState();
+    expect(deferredIds(afterBoard)).toEqual(['still-open']);
+    expect(dispatchRecord(afterBoard, 'still-open')?.['queued']).toBe(true);
+  });
 });
