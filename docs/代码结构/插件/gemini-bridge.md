@@ -109,6 +109,8 @@ Gemini 网页版
 
 ### `extension/src/ai-mode-content.js`
 
+### `extension/src/bootstrap.js`
+
 ### `extension/src/content.js`
 
 ### `extension/src/service-worker.js`
