@@ -1,10 +1,9 @@
-import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { WebSocket } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -519,34 +518,79 @@ describe('Gemini 连接器：排队与回答', () => {
 });
 
 describe('Gemini 连接器：MCP 入口', () => {
-  it('端口被占只报清楚错', async () => {
+  it('端口被占时以代问客户端身份照常起 MCP 服务', async () => {
     const port = await freePort();
-    const blocker = createServer();
-    await new Promise<void>((ok) => blocker.listen(port, '127.0.0.1', ok));
-    try {
-      const root = makeTemp();
-      const child = spawn(
-        process.execPath,
-        [
-          INDEX_FILE,
-          '--port',
-          String(port),
-          '--extension-dir',
-          join(root, 'ext'),
-          '--save-dir',
-          join(root, 'save'),
-        ],
-        { stdio: ['ignore', 'pipe', 'pipe'] },
-      );
-      let stderr = '';
-      child.stderr.on('data', (chunk: Buffer) => {
-        stderr += chunk.toString('utf8');
+    const root = makeTemp();
+    const extensionDir = join(root, 'ext');
+    const saveDir = join(root, 'save');
+    // 口令由 index.mjs 从这份临时目录里读，假服务按同一份文件核对，不碰本机真口令。
+    cfg.loadOrCreateToken(saveDir);
+    const tokenFile = cfg.tokenPath(saveDir);
+
+    // 先占住端口：冒充已经跑着的那个连接器，只开 /gemini-client 代问通道。
+    const paths: string[] = [];
+    const relay = new WebSocketServer({ host: '127.0.0.1', port });
+    relay.on('connection', (ws, req) => {
+      const url = new URL(req.url ?? '', 'http://127.0.0.1');
+      paths.push(url.pathname);
+      if (url.searchParams.get('token') !== readFileSync(tokenFile, 'utf8').trim()) {
+        ws.close(cfg.REJECT_CLOSE_CODE);
+        return;
+      }
+      ws.on('error', () => undefined);
+      ws.on('message', (data) => {
+        const frame = JSON.parse((data as Buffer).toString('utf8')) as {
+          id?: unknown;
+          args?: { prompt?: unknown };
+        };
+        ws.send(
+          JSON.stringify({
+            id: frame.id,
+            ok: true,
+            data: {
+              status: 'done',
+              answer: '代问服务答的：' + String(frame.args?.prompt),
+              links: [],
+            },
+          }),
+        );
       });
-      const code = await new Promise<number | null>((ok) => child.once('exit', ok));
-      expect(stderr).toContain('已有一个 Gemini 连接器在跑');
-      expect(code).toBe(1);
+    });
+    await new Promise<void>((ok) => {
+      if (relay.address() !== null) ok();
+      else relay.once('listening', () => ok());
+    });
+
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [
+        INDEX_FILE,
+        '--port',
+        String(port),
+        '--extension-dir',
+        extensionDir,
+        '--save-dir',
+        saveDir,
+      ],
+    });
+    const client = new Client({ name: 'test', version: '1.0.0' });
+    try {
+      await client.connect(transport);
+      const asked = await client.callTool({
+        name: 'gemini_ask',
+        arguments: { prompt: '端口被占也要能问' },
+      });
+      expect(JSON.parse(firstText(asked))).toEqual({
+        status: 'done',
+        answer: '代问服务答的：端口被占也要能问',
+        links: [],
+      });
+      // 走的确实是代问通道，端口归假服务占着。
+      expect(paths).toEqual(['/gemini-client']);
     } finally {
-      await new Promise<void>((ok) => blocker.close(() => ok()));
+      await client.close();
+      for (const ws of relay.clients) ws.terminate();
+      await new Promise<void>((ok) => relay.close(() => ok()));
     }
   });
 
