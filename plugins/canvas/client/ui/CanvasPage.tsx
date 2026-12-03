@@ -16,10 +16,17 @@ import {
   useReactFlow,
   type Connection,
   type Edge,
-} from '@xyflow/react';
-import '@xyflow/react/dist/style.css';
-import { Icon, useHost, type PluginHost } from '@host';
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+} from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
+import { Icon, useHost, type PluginHost } from "@host";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import {
   ask,
   assetPathOf,
@@ -28,11 +35,11 @@ import {
   type CanvasSummary,
   type StoredCanvas,
   type StoredNode,
-} from './api';
-import { CanvasScopeContext, readAsset } from './assets';
-import { ExportDialog, type ExportOutcome } from './ExportDialog';
-import { IMAGE_NODE_WIDTH, ImageNode, type ImageFlowNode } from './ImageNode';
-import { TEXT_NODE_SIZE, TextNode, type TextFlowNode } from './TextNode';
+} from "./api";
+import { CanvasScopeContext, readAsset } from "./assets";
+import { ExportDialog, type ExportOutcome } from "./ExportDialog";
+import { IMAGE_NODE_WIDTH, ImageNode, type ImageFlowNode } from "./ImageNode";
+import { TEXT_NODE_SIZE, TextNode, type TextFlowNode } from "./TextNode";
 
 const NODE_TYPES = { text: TextNode, image: ImageNode };
 const SAVE_DELAY_MS = 800;
@@ -40,14 +47,15 @@ const SAVE_DELAY_MS = 800;
 const STAGGER = 32;
 
 type FlowNode = TextFlowNode | ImageFlowNode;
-type SaveState = { kind: 'saved' } | { kind: 'saving' } | { kind: 'failed'; error: string };
+type SaveState =
+  { kind: "saved" } | { kind: "saving" } | { kind: "failed"; error: string };
 
 function toFlowNodes(canvas: StoredCanvas): FlowNode[] {
   return canvas.nodes.map((node): FlowNode => {
-    if (node.type === 'image') {
+    if (node.type === "image") {
       return {
         id: node.id,
-        type: 'image',
+        type: "image",
         position: node.position,
         width: node.data.width ?? IMAGE_NODE_WIDTH,
         height: node.data.height ?? IMAGE_NODE_WIDTH,
@@ -59,7 +67,7 @@ function toFlowNodes(canvas: StoredCanvas): FlowNode[] {
     }
     return {
       id: node.id,
-      type: 'text',
+      type: "text",
       position: node.position,
       width: node.data.width ?? TEXT_NODE_SIZE.width,
       height: node.data.height ?? TEXT_NODE_SIZE.height,
@@ -68,40 +76,60 @@ function toFlowNodes(canvas: StoredCanvas): FlowNode[] {
   });
 }
 
-function toStored(nodes: readonly FlowNode[], edges: readonly Edge[]): StoredCanvas {
+function toStored(
+  nodes: readonly FlowNode[],
+  edges: readonly Edge[],
+): StoredCanvas {
   return {
     nodes: nodes.map((node): StoredNode => {
-      const position = { x: Math.round(node.position.x), y: Math.round(node.position.y) };
-      const fallback = node.type === 'image' ? IMAGE_NODE_WIDTH : TEXT_NODE_SIZE.width;
+      const position = {
+        x: Math.round(node.position.x),
+        y: Math.round(node.position.y),
+      };
+      const fallback =
+        node.type === "image" ? IMAGE_NODE_WIDTH : TEXT_NODE_SIZE.width;
       const box = {
         width: Math.round(node.measured?.width ?? node.width ?? fallback),
         height: Math.round(node.measured?.height ?? node.height ?? fallback),
       };
-      if (node.type === 'image') {
+      if (node.type === "image") {
         const { src, crop } = node.data;
         return {
           id: node.id,
-          type: 'image',
+          type: "image",
           position,
           data: { src, ...(crop === undefined ? {} : { crop }), ...box },
         };
       }
-      return { id: node.id, type: 'text', position, data: { text: node.data.text, ...box } };
+      return {
+        id: node.id,
+        type: "text",
+        position,
+        data: { text: node.data.text, ...box },
+      };
     }),
-    edges: edges.map((edge) => ({ id: edge.id, source: edge.source, target: edge.target })),
+    edges: edges.map((edge) => ({
+      id: edge.id,
+      source: edge.source,
+      target: edge.target,
+    })),
   };
 }
 
 /** 后端 canvas.import 回来的每张图：素材相对路径，读得到宽高就带上。 */
-function importedOf(value: unknown): { src: string; width?: number; height?: number }[] {
+function importedOf(
+  value: unknown,
+): { src: string; width?: number; height?: number }[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item: unknown) => {
-    if (typeof item !== 'object' || item === null) return [];
+    if (typeof item !== "object" || item === null) return [];
     const record = item as Record<string, unknown>;
-    const src = assetPathOf(record['relative']);
+    const src = assetPathOf(record["relative"]);
     if (src === undefined) return [];
-    const width = typeof record['width'] === 'number' ? record['width'] : undefined;
-    const height = typeof record['height'] === 'number' ? record['height'] : undefined;
+    const width =
+      typeof record["width"] === "number" ? record["width"] : undefined;
+    const height =
+      typeof record["height"] === "number" ? record["height"] : undefined;
     return [
       {
         src,
@@ -119,26 +147,28 @@ function newId(prefix: string): string {
 export function CanvasPage() {
   const host = useHost();
   const [canvases, setCanvases] = useState<CanvasSummary[] | null>(null);
-  const [listError, setListError] = useState('');
-  const [current, setCurrent] = useState('');
+  const [listError, setListError] = useState("");
+  const [current, setCurrent] = useState("");
   const [creating, setCreating] = useState(false);
 
   const refresh = useCallback(async (): Promise<CanvasSummary[]> => {
-    const reply = await ask(host, 'canvas.list');
+    const reply = await ask(host, "canvas.list");
     if (!reply.ok) {
       setListError(`画布清单没读出来（${reply.error}），重启风再试`);
       setCanvases([]);
       return [];
     }
-    const list = summariesOf(reply.fields['canvases']);
-    setListError('');
+    const list = summariesOf(reply.fields["canvases"]);
+    setListError("");
     setCanvases(list);
     return list;
   }, [host]);
 
   useEffect(() => {
     void refresh().then((list) => {
-      setCurrent((name) => (name === '' && list.length > 0 ? (list[0]?.name ?? '') : name));
+      setCurrent((name) =>
+        name === "" && list.length > 0 ? (list[0]?.name ?? "") : name,
+      );
     });
   }, [refresh]);
 
@@ -157,14 +187,22 @@ export function CanvasPage() {
     <div className="cv-page">
       <nav className="cv-list" aria-label="画布清单">
         {creating ? (
-          <NewCanvasForm host={host} onDone={created} onCancel={() => setCreating(false)} />
+          <NewCanvasForm
+            host={host}
+            onDone={created}
+            onCancel={() => setCreating(false)}
+          />
         ) : (
-          <button type="button" className="btn cv-new" onClick={() => setCreating(true)}>
+          <button
+            type="button"
+            className="btn cv-new"
+            onClick={() => setCreating(true)}
+          >
             <Icon name="plus" />
             新建画布
           </button>
         )}
-        {listError === '' ? null : (
+        {listError === "" ? null : (
           <p className="cv-error" role="alert">
             {listError}
           </p>
@@ -175,7 +213,7 @@ export function CanvasPage() {
               <button
                 type="button"
                 className="cv-list-item"
-                aria-current={item.name === current ? 'page' : undefined}
+                aria-current={item.name === current ? "page" : undefined}
                 onClick={() => setCurrent(item.name)}
               >
                 {item.name}
@@ -185,14 +223,18 @@ export function CanvasPage() {
         </ul>
       </nav>
       <div className="cv-stage">
-        {current !== '' ? (
+        {current !== "" ? (
           <ReactFlowProvider key={current}>
             <Board host={host} name={current} onSaved={() => void refresh()} />
           </ReactFlowProvider>
         ) : empty && !creating ? (
           <div className="cv-empty">
             <p>还没有画布，起个名字新建一个</p>
-            <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setCreating(true)}
+            >
               新建画布
             </button>
           </div>
@@ -211,16 +253,16 @@ function NewCanvasForm({
   readonly onDone: (name: string) => void;
   readonly onCancel: () => void;
 }) {
-  const [name, setName] = useState('');
-  const [error, setError] = useState('');
+  const [name, setName] = useState("");
+  const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
     const trimmed = name.trim();
-    if (trimmed === '' || busy) return;
+    if (trimmed === "" || busy) return;
     setBusy(true);
-    const reply = await ask(host, 'canvas.create', { name: trimmed });
+    const reply = await ask(host, "canvas.create", { name: trimmed });
     setBusy(false);
     if (reply.ok) onDone(trimmed);
     else setError(reply.error);
@@ -233,25 +275,29 @@ function NewCanvasForm({
         value={name}
         placeholder="画布名字"
         aria-label="新画布的名字"
-        aria-invalid={error === '' ? undefined : true}
+        aria-invalid={error === "" ? undefined : true}
         // 点了「新建画布」就是要马上起名，焦点直接落进来。
         autoFocus
         onChange={(event) => {
           setName(event.target.value);
-          setError('');
+          setError("");
         }}
         onKeyDown={(event) => {
-          if (event.key === 'Escape') onCancel();
+          if (event.key === "Escape") onCancel();
         }}
       />
-      {error === '' ? null : (
+      {error === "" ? null : (
         <p className="cv-error" role="alert">
           {error}
         </p>
       )}
       <div className="cv-new-actions">
-        <button type="submit" className="btn btn-primary" disabled={busy || name.trim() === ''}>
-          {busy ? '正在新建…' : '新建'}
+        <button
+          type="submit"
+          className="btn btn-primary"
+          disabled={busy || name.trim() === ""}
+        >
+          {busy ? "正在新建…" : "新建"}
         </button>
         <button type="button" className="btn" onClick={onCancel}>
           取消
@@ -273,9 +319,9 @@ function Board({
   const flow = useReactFlow<FlowNode>();
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
-  const [loadError, setLoadError] = useState('');
+  const [loadError, setLoadError] = useState("");
   const [loaded, setLoaded] = useState(false);
-  const [save, setSave] = useState<SaveState>({ kind: 'saved' });
+  const [save, setSave] = useState<SaveState>({ kind: "saved" });
   const stage = useRef<HTMLDivElement>(null);
   // 最近一次没存的内容；切走、关页时靠它补存。
   const pending = useRef<StoredCanvas | null>(null);
@@ -288,19 +334,21 @@ function Board({
 
   useEffect(() => {
     let alive = true;
-    void ask(host, 'canvas.load', { name }).then((reply) => {
+    void ask(host, "canvas.load", { name }).then((reply) => {
       if (!alive) return;
       if (!reply.ok) {
         setLoadError(reply.error);
         return;
       }
-      const canvas = canvasOf(reply.fields['canvas']);
+      const canvas = canvasOf(reply.fields["canvas"]);
       setNodes(toFlowNodes(canvas));
       setEdges(canvas.edges.map((edge) => ({ ...edge })));
       setLoaded(true);
       // fitView 属性只在第一次挂上时算，那时画布还没读回来；读完再对准一次。
       if (canvas.nodes.length > 0) {
-        requestAnimationFrame(() => void flow.fitView({ padding: 0.2, maxZoom: 1 }));
+        requestAnimationFrame(
+          () => void flow.fitView({ padding: 0.2, maxZoom: 1 }),
+        );
       }
     });
     return () => {
@@ -312,15 +360,15 @@ function Board({
     const canvas = pending.current;
     if (canvas === null) return;
     pending.current = null;
-    setSave({ kind: 'saving' });
-    const reply = await ask(host, 'canvas.save', { name, canvas });
+    setSave({ kind: "saving" });
+    const reply = await ask(host, "canvas.save", { name, canvas });
     if (reply.ok) {
-      setSave({ kind: 'saved' });
+      setSave({ kind: "saved" });
       savedRef.current();
     } else {
       // 没存上的留着，下一次改动或切走时再试。
       pending.current = pending.current ?? canvas;
-      setSave({ kind: 'failed', error: reply.error });
+      setSave({ kind: "failed", error: reply.error });
     }
   }, [host, name]);
 
@@ -347,7 +395,7 @@ function Board({
 
   const onConnect = useCallback(
     (connection: Connection) => {
-      setEdges((list) => addEdge({ ...connection, id: newId('e') }, list));
+      setEdges((list) => addEdge({ ...connection, id: newId("e") }, list));
     },
     [setEdges],
   );
@@ -356,29 +404,37 @@ function Board({
     const rect = stage.current?.getBoundingClientRect();
     return rect === undefined
       ? { x: 0, y: 0 }
-      : flow.screenToFlowPosition({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+      : flow.screenToFlowPosition({
+          x: rect.left + rect.width / 2,
+          y: rect.top + rect.height / 2,
+        });
   }, [flow]);
 
   const [importing, setImporting] = useState(false);
   // 工具条下面那一行提示：放图、导出的结果；warn 是有几张没成。
   const [note, setNote] = useState<ExportOutcome | null>(null);
   const setImportNote = useCallback(
-    (text: string) => setNote(text === '' ? null : { text, tone: 'warn' }),
+    (text: string) => setNote(text === "" ? null : { text, tone: "warn" }),
     [],
   );
   const addImages = useCallback(async () => {
     setImporting(true);
-    setImportNote('');
-    const reply = await ask(host, 'canvas.import', { name });
+    setImportNote("");
+    const reply = await ask(host, "canvas.import", { name });
     setImporting(false);
     if (!reply.ok) {
       setImportNote(`图片没放进来（${reply.error}），再试一次或换一张`);
       return;
     }
-    if (reply.fields['canceled'] === true) return;
-    const files = importedOf(reply.fields['files']);
-    const skipped = Array.isArray(reply.fields['skipped']) ? reply.fields['skipped'].length : 0;
-    if (skipped > 0) setImportNote(`有 ${skipped} 张没放进来：单张不能超过 50 MB，也只认图片文件`);
+    if (reply.fields["canceled"] === true) return;
+    const files = importedOf(reply.fields["files"]);
+    const skipped = Array.isArray(reply.fields["skipped"])
+      ? reply.fields["skipped"].length
+      : 0;
+    if (skipped > 0)
+      setImportNote(
+        `有 ${skipped} 张没放进来：单张不能超过 50 MB，也只认图片文件`,
+      );
     if (files.length === 0) return;
     const center = viewCenter();
     const added: ImageFlowNode[] = files.map((file, index) => {
@@ -387,8 +443,8 @@ function Board({
           ? Math.round((IMAGE_NODE_WIDTH * file.height) / file.width)
           : IMAGE_NODE_WIDTH;
       return {
-        id: newId('image'),
-        type: 'image',
+        id: newId("image"),
+        type: "image",
         position: {
           x: center.x - IMAGE_NODE_WIDTH / 2 + index * STAGGER,
           y: center.y - height / 2 + index * STAGGER,
@@ -399,28 +455,39 @@ function Board({
         selected: index === files.length - 1,
       };
     });
-    setNodes((list) => [...list.map((item) => ({ ...item, selected: false })), ...added]);
+    setNodes((list) => [
+      ...list.map((item) => ({ ...item, selected: false })),
+      ...added,
+    ]);
   }, [host, name, setNodes, setImportNote, viewCenter]);
 
   const addText = useCallback(() => {
     const center = viewCenter();
     const node: TextFlowNode = {
-      id: newId('text'),
-      type: 'text',
-      position: { x: center.x - TEXT_NODE_SIZE.width / 2, y: center.y - TEXT_NODE_SIZE.height / 2 },
+      id: newId("text"),
+      type: "text",
+      position: {
+        x: center.x - TEXT_NODE_SIZE.width / 2,
+        y: center.y - TEXT_NODE_SIZE.height / 2,
+      },
       width: TEXT_NODE_SIZE.width,
       height: TEXT_NODE_SIZE.height,
-      data: { text: '' },
+      data: { text: "" },
       selected: true,
     };
-    setNodes((list) => [...list.map((item) => ({ ...item, selected: false })), node]);
+    setNodes((list) => [
+      ...list.map((item) => ({ ...item, selected: false })),
+      node,
+    ]);
   }, [setNodes, viewCenter]);
 
   const scope = useMemo(() => ({ host, name }), [host, name]);
   const [exporting, setExporting] = useState(false);
-  const images = nodes.filter((node): node is ImageFlowNode => node.type === 'image');
+  const images = nodes.filter(
+    (node): node is ImageFlowNode => node.type === "image",
+  );
 
-  if (loadError !== '') {
+  if (loadError !== "") {
     return (
       <div className="cv-empty">
         <p>
@@ -440,7 +507,7 @@ function Board({
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}
-          deleteKeyCode={['Backspace', 'Delete']}
+          deleteKeyCode={["Backspace", "Delete"]}
           minZoom={0.1}
           maxZoom={4}
           aria-label={`画布「${name}」`}
@@ -450,7 +517,12 @@ function Board({
           <MiniMap pannable zoomable />
           <Panel position="top-left">
             <div className="cv-toolbar" role="toolbar" aria-label="添加到画布">
-              <button type="button" className="btn" onClick={addText} disabled={!loaded}>
+              <button
+                type="button"
+                className="btn"
+                onClick={addText}
+                disabled={!loaded}
+              >
                 <Icon name="pencil" />
                 文字
               </button>
@@ -461,7 +533,7 @@ function Board({
                 disabled={!loaded || importing}
               >
                 <Icon name="photo" />
-                {importing ? '正在放入图片…' : '图片'}
+                {importing ? "正在放入图片…" : "图片"}
               </button>
               <span className="cv-toolbar-sep" aria-hidden="true" />
               <button
@@ -472,14 +544,18 @@ function Board({
                   setExporting(true);
                 }}
                 disabled={!loaded || images.length === 0}
-                title={images.length === 0 ? '画布上还没有图片' : undefined}
+                title={images.length === 0 ? "画布上还没有图片" : undefined}
               >
                 <Icon name="export" />
                 导出
               </button>
             </div>
             {note === null ? null : (
-              <p className="cv-toolbar-note" data-tone={note.tone} role="status">
+              <p
+                className="cv-toolbar-note"
+                data-tone={note.tone}
+                role="status"
+              >
                 {note.text}
               </p>
             )}
@@ -488,7 +564,28 @@ function Board({
             <SaveStatus state={save} onRetry={() => void flush()} />
           </Panel>
           {loaded && nodes.length === 0 ? (
-            <div className="cv-hint">点左上角「文字」或「图片」，往画布上放内容</div>
+            <div className="cv-empty-card">
+              <p className="cv-empty-title">这张画布还是空的</p>
+              <p className="cv-empty-note">点下面加文字或图片，就能开始摆</p>
+              <div className="cv-empty-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={addText}
+                >
+                  <Icon name="pencil" />
+                  文字
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void addImages()}
+                >
+                  <Icon name="photo" />
+                  图片
+                </button>
+              </div>
+            </div>
           ) : null}
         </ReactFlow>
       </div>
@@ -515,7 +612,7 @@ function SaveStatus({
   readonly state: SaveState;
   readonly onRetry: () => void;
 }) {
-  if (state.kind === 'failed') {
+  if (state.kind === "failed") {
     return (
       <div className="cv-save" data-state="failed" role="alert">
         没存上：{state.error}
@@ -527,7 +624,7 @@ function SaveStatus({
   }
   return (
     <div className="cv-save" data-state={state.kind} aria-live="polite">
-      {state.kind === 'saving' ? '正在保存…' : '已自动保存'}
+      {state.kind === "saving" ? "正在保存…" : "已自动保存"}
     </div>
   );
 }

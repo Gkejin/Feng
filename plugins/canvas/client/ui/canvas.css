@@ -52,7 +52,7 @@
   background: var(--c-surface-hover);
 }
 
-.cv-list-item[aria-current='page'] {
+.cv-list-item[aria-current="page"] {
   background: var(--c-surface-selected);
   font-weight: var(--font-weight-semibold);
 }
@@ -80,7 +80,7 @@
   font-size: var(--text-label);
 }
 
-.cv-input[aria-invalid='true'] {
+.cv-input[aria-invalid="true"] {
   border-color: var(--c-danger);
 }
 
@@ -127,7 +127,11 @@
   --xy-edge-stroke-selected-default: var(--c-accent);
   --xy-connectionline-stroke-default: var(--c-accent);
   --xy-minimap-background-color-default: var(--c-surface);
-  --xy-minimap-mask-background-color-default: color-mix(in oklab, var(--c-canvas) 60%, transparent);
+  --xy-minimap-mask-background-color-default: color-mix(
+    in oklab,
+    var(--c-canvas) 60%,
+    transparent
+  );
   --xy-minimap-node-background-color-default: var(--c-surface-selected);
   --xy-controls-button-background-color-default: var(--c-surface-raised);
   --xy-controls-button-background-color-hover-default: var(--c-surface-hover);
@@ -135,7 +139,11 @@
   --xy-controls-button-border-color-default: var(--c-line-subtle);
   --xy-controls-box-shadow-default: var(--shadow-sm);
   --xy-attribution-background-color-default: transparent;
-  --xy-selection-background-color-default: color-mix(in oklab, var(--c-accent) 8%, transparent);
+  --xy-selection-background-color-default: color-mix(
+    in oklab,
+    var(--c-accent) 8%,
+    transparent
+  );
   --xy-selection-border-default: 1px solid var(--c-accent);
   --xy-handle-background-color-default: var(--c-surface-raised);
   --xy-handle-border-color-default: var(--c-fg-subtle);
@@ -155,8 +163,9 @@
 
 .cv-toolbar {
   display: flex;
+  align-items: center;
   gap: var(--space-2);
-  padding: var(--space-1);
+  padding: var(--space-2);
   border: 1px solid var(--c-line-subtle);
   border-radius: var(--radius-md);
   background: var(--c-surface-raised);
@@ -164,6 +173,9 @@
 }
 
 .cv-toolbar .btn {
+  /* 36px：Excalidraw 工具条按钮 38px、M3 常用触达下限 40dp 之间取能塞进一行的值。 */
+  min-height: 36px;
+  padding: 0 var(--space-3);
   border-color: transparent;
   background: transparent;
 }
@@ -184,19 +196,42 @@
   line-height: var(--leading-caption);
 }
 
-.cv-save[data-state='failed'] {
+.cv-save[data-state="failed"] {
   background: var(--c-danger-soft);
   color: var(--c-danger-fg);
 }
 
-.cv-hint {
+/* 空画布：正中一句现状加两个入口，不用让人回头找左上角；直接放在画布上，不套卡片外框和阴影。 */
+.cv-empty-card {
   position: absolute;
   top: 50%;
   left: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 320px;
   transform: translate(-50%, -50%);
-  color: var(--c-fg-subtle);
+  text-align: center;
+}
+
+.cv-empty-title {
+  color: var(--c-fg);
+  font-size: var(--text-lg);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-lg);
+}
+
+.cv-empty-note {
+  color: var(--c-fg-muted);
   font-size: var(--text-label);
-  pointer-events: none;
+  line-height: var(--leading-label);
+}
+
+.cv-empty-actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
 }
 
 /* 文字块：顶上一条把手，下面整块编辑框；选中只换描边颜色，不加粗不位移。 */
@@ -211,8 +246,13 @@
   box-shadow: var(--shadow-sm);
 }
 
-.cv-node[data-selected='true'] {
+.cv-node[data-selected="true"] {
   border-color: var(--c-accent);
+  /* 选中靠三层同时说：描边换色、底子淡染、外面一圈柔光。只换描边在密排的块里看不出。 */
+  background: color-mix(in oklab, var(--c-accent) 6%, var(--c-surface-raised));
+  box-shadow:
+    var(--shadow-sm),
+    0 0 0 3px color-mix(in oklab, var(--c-accent) 16%, transparent);
 }
 
 .cv-node-head {
@@ -245,15 +285,29 @@
   cursor: text;
 }
 
+/* 实际 10px 好点中；平时缩到六成不挡内容，指上去放回原大。只动 transform（规范第五章）。 */
 .cv-flow .cv-port {
   width: 10px;
   height: 10px;
+  transform: scale(0.6);
+  transition: transform var(--duration-1) var(--ease-move);
 }
 
-/* 8px 的小方块，2px 圆角看不出来，令牌里也没有这一档，直接用直角。 */
+.cv-flow .cv-port:hover,
+.cv-flow .cv-port:focus-visible {
+  transform: scale(1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cv-flow .cv-port {
+    transition: none;
+  }
+}
+
+/* 12px：react-image-crop 的把手 12px、触屏 24px，这里按鼠标场景取小；太小抓不住，保持直角。 */
 .cv-flow .cv-resize-handle {
-  width: 8px;
-  height: 8px;
+  width: 12px;
+  height: 12px;
   border-radius: 0;
 }
 
@@ -292,7 +346,7 @@
   text-align: center;
 }
 
-.cv-image-note[role='alert'] {
+.cv-image-note[role="alert"] {
   color: var(--c-danger-fg);
 }
 
@@ -307,7 +361,7 @@
 }
 
 .cv-node-tools .btn {
-  min-height: 28px;
+  min-height: 32px;
   padding: 0 var(--space-3);
   border-color: transparent;
   background: transparent;
@@ -328,6 +382,14 @@
   padding: var(--space-4);
   border-radius: var(--radius-md);
   background: var(--c-surface-sunken);
+}
+
+.cv-crop-tip {
+  margin-top: var(--space-2);
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  text-align: center;
 }
 
 .cv-crop-stage {
@@ -360,31 +422,32 @@
 
 .cv-crop-corner {
   position: absolute;
-  width: 14px;
-  height: 14px;
+  /* 16px：小于这个鼠标难抓中（画布参考包「普通人挑」别学第 3 条） */
+  width: 16px;
+  height: 16px;
   border: 2px solid var(--c-fg-on-solid);
   background: var(--c-accent);
 }
 
-.cv-crop-corner[data-corner='nw'] {
+.cv-crop-corner[data-corner="nw"] {
   top: -1px;
   left: -1px;
   cursor: nwse-resize;
 }
 
-.cv-crop-corner[data-corner='ne'] {
+.cv-crop-corner[data-corner="ne"] {
   top: -1px;
   right: -1px;
   cursor: nesw-resize;
 }
 
-.cv-crop-corner[data-corner='sw'] {
+.cv-crop-corner[data-corner="sw"] {
   bottom: -1px;
   left: -1px;
   cursor: nesw-resize;
 }
 
-.cv-crop-corner[data-corner='se'] {
+.cv-crop-corner[data-corner="se"] {
   right: -1px;
   bottom: -1px;
   cursor: nwse-resize;
@@ -409,7 +472,7 @@
   line-height: var(--leading-caption);
 }
 
-.cv-toolbar-note[data-tone='warn'] {
+.cv-toolbar-note[data-tone="warn"] {
   background: var(--c-warning-soft);
   color: var(--c-warning-fg);
 }
@@ -439,7 +502,7 @@
 
 .cv-segment-item {
   min-width: 48px;
-  min-height: 28px;
+  min-height: 32px;
   padding: 0 var(--space-3);
   border: 0;
   border-radius: var(--radius-sm);
@@ -449,7 +512,7 @@
   cursor: pointer;
 }
 
-.cv-segment-item[aria-checked='true'] {
+.cv-segment-item[aria-checked="true"] {
   background: var(--c-surface-raised);
   color: var(--c-fg);
   font-weight: var(--font-weight-semibold);

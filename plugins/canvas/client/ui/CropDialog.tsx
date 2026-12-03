@@ -2,20 +2,20 @@
  * 裁剪对话框：整张原图摆在中间，上面一个裁剪框，框外压暗。拖框内部是移动，拖四个角是改大小；
  * 框有焦点时方向键每次挪 1%（按住 Shift 挪 5%）。「还原原图」只是把框拉回整张，点「裁好了」才生效。
  */
-import { Dialog } from '@host';
-import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import type { Crop } from './api';
-import { FULL, moveCrop, resizeCrop, type Corner } from './crop';
+import { Dialog } from "@host";
+import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import type { Crop } from "./api";
+import { FULL, moveCrop, resizeCrop, type Corner } from "./crop";
 
-const CORNERS: readonly Corner[] = ['nw', 'ne', 'sw', 'se'];
+const CORNERS: readonly Corner[] = ["nw", "ne", "sw", "se"];
 const CORNER_NAMES: Readonly<Record<Corner, string>> = {
-  nw: '左上角',
-  ne: '右上角',
-  sw: '左下角',
-  se: '右下角',
+  nw: "左上角",
+  ne: "右上角",
+  sw: "左下角",
+  se: "右下角",
 };
 
-type Drag = { kind: 'move' } | { kind: 'corner'; corner: Corner };
+type Drag = { kind: "move" } | { kind: "corner"; corner: Corner };
 
 export function CropDialog({
   url,
@@ -41,12 +41,18 @@ export function CropDialog({
   const onMove = (event: PointerEvent<HTMLElement>): void => {
     const current = drag.current;
     const rect = stage.current?.getBoundingClientRect();
-    if (current === null || rect === undefined || rect.width === 0 || rect.height === 0) return;
+    if (
+      current === null ||
+      rect === undefined ||
+      rect.width === 0 ||
+      rect.height === 0
+    )
+      return;
     const dx = (event.clientX - current.x) / rect.width;
     const dy = (event.clientY - current.y) / rect.height;
     drag.current = { ...current, x: event.clientX, y: event.clientY };
     setCrop((value) =>
-      current.mode.kind === 'move'
+      current.mode.kind === "move"
         ? moveCrop(value, dx, dy)
         : resizeCrop(value, current.mode.corner, dx, dy),
     );
@@ -74,7 +80,10 @@ export function CropDialog({
     <Dialog.Root open onOpenChange={(next) => (next ? undefined : onCancel())}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content className="dialog dialog-wide cv-crop" aria-describedby={undefined}>
+        <Dialog.Content
+          className="dialog dialog-wide cv-crop"
+          aria-describedby={undefined}
+        >
           <Dialog.Title className="dialog-title">裁剪图片</Dialog.Title>
           <div className="cv-crop-area">
             <div className="cv-crop-stage" ref={stage}>
@@ -90,7 +99,7 @@ export function CropDialog({
                   width: `${crop.width * 100}%`,
                   height: `${crop.height * 100}%`,
                 }}
-                onPointerDown={start({ kind: 'move' })}
+                onPointerDown={start({ kind: "move" })}
                 onPointerMove={onMove}
                 onPointerUp={stop}
                 onPointerCancel={stop}
@@ -102,7 +111,7 @@ export function CropDialog({
                     className="cv-crop-corner"
                     data-corner={corner}
                     aria-label={`拖${CORNER_NAMES[corner]}改大小`}
-                    onPointerDown={start({ kind: 'corner', corner })}
+                    onPointerDown={start({ kind: "corner", corner })}
                     onPointerMove={onMove}
                     onPointerUp={stop}
                     onPointerCancel={stop}
@@ -111,6 +120,11 @@ export function CropDialog({
               </div>
             </div>
           </div>
+          <p className="cv-crop-tip">
+            拖框移动，拖四角改大小
+            <br />
+            按方向键微调，按住 Shift 步子更大
+          </p>
           <div className="dialog-actions cv-crop-actions">
             <button type="button" className="btn" onClick={() => setCrop(FULL)}>
               还原原图
@@ -119,7 +133,11 @@ export function CropDialog({
             <button type="button" className="btn" onClick={onCancel}>
               取消
             </button>
-            <button type="button" className="btn btn-primary" onClick={() => onDone(crop)}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => onDone(crop)}
+            >
               裁好了
             </button>
           </div>
