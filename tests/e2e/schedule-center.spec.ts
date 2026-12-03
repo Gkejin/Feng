@@ -16,7 +16,8 @@ test('定时任务中心：新建、暂停、恢复、删除前确认', async ()
     await page.getByRole('option', { name: '打开定时任务' }).click();
     const panel = page.getByTestId('schedule-center');
     await expect(panel).toBeVisible();
-    await expect(panel).toContainText('还没有定时任务');
+    await expect(panel).not.toContainText('正在读定时清单');
+    await expect(panel).toContainText('还没有定时任务。可以从例子开始');
     await shot('定时任务-空');
 
     // 空清单的例子：点一下带进表单，文字和时间都填好，取消回到空清单。

@@ -121,7 +121,7 @@ test('带着自己数据的新用户：第一次打开就接上「我的」，�
       await page.getByTestId('open-knowledge-center').click();
       const panel = page.getByTestId('knowledge-center');
       await panel.getByRole('button', { name: '刷新资料' }).click();
-      await expect(panel.getByRole('button', { name: '派活笔记' })).toBeVisible();
+      await expect(panel.getByRole('button', { name: '复制为任务' }).first()).toBeVisible();
       await page.keyboard.press('Escape');
 
       // 派活给成员：新对话的第一条带着「我的」通用记忆；同一条对话接着派的活不再带一遍。

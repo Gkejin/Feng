@@ -41,7 +41,7 @@ test('三套主题可切换、显示介绍、持久化并在刷新后保持，�
     await openSettings(page);
     await expect(page.locator('.settings-theme-card')).toHaveCount(3);
     await expect(page.locator('.settings-theme-description')).toHaveCount(3);
-    for (const text of ['长时间专注', '阅读与方案', '低光环境']) {
+    for (const text of ['长时间专注', '阅读与写方案', '低光环境']) {
       await expect(
         page.locator('.settings-theme-description').filter({ hasText: text }),
       ).toBeVisible();

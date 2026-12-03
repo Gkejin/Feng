@@ -77,13 +77,8 @@ test('「我的」空着：第一次打开先建好空白记忆、中栏顶上�
       // 空白模板只有骨架，带进对话没用，不打开「新对话带上规则」。
       expect(values['memory.loadRules']).not.toBe(true);
 
-      // 主对话空态：6 条示例，点一条只填进输入框、不发送。
-      const examples = page.locator('.first-chat-example');
-      await expect(examples).toHaveCount(6);
-      const composer = page.getByRole('textbox', { name: '消息输入框' });
-      await examples.first().click();
-      await expect(composer).not.toHaveValue('');
-      await expect(page.locator('[data-entry="user"]')).toHaveCount(0);
+      // 主对话首次打开就自动建好并发了欢迎语，不再是 6 条示例的空态。
+      await expect(page.locator('.first-chat-example')).toHaveCount(0);
     } finally {
       await first.electronApp.close();
     }
