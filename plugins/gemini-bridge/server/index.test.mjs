@@ -1,17 +1,12 @@
-import { createRequire } from 'node:module';
-// 插件服务端禁源码静态导入 fs；测试替身只读写系统临时目录，用 CommonJS 入口取同一份内置模块。
-const require = createRequire(import.meta.url);
-const { existsSync, mkdtempSync, readFileSync, rmSync } = require('node:fs');
-const { mkdir, readFile, rm, writeFile } = require('node:fs/promises');
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { tokenPath } from '../connector/config.mjs';
 
 const serverUrl = new URL('./index.mjs', import.meta.url).href;
-const pluginDir = mkdtempSync(join(tmpdir(), 'gemini-bridge-server-'));
-const saveDir = mkdtempSync(join(tmpdir(), 'gemini-bridge-save-'));
+// 插件只经 ctx.fs 碰文件，测试替身用内存表：路径只是字符串，不落真实磁盘，也不留临时目录。
+const pluginDir = '/virtual/gemini-bridge';
+const saveDir = '/virtual/save';
 const bootstrapFile = join(pluginDir, 'extension', 'src', 'bootstrap.js');
 const tokenFile = tokenPath(saveDir);
 const disposers = [];
@@ -19,6 +14,33 @@ const usedPorts = [];
 
 function sleep(ms) {
   return new Promise((resolve) => globalThis.setTimeout(resolve, ms));
+}
+
+/** 内存文件系统：只实现插件用到的四个方法，读不到就报 ENOENT，和真实 fs 的判定一致。 */
+function createMemoryFs() {
+  const files = new Map();
+  const dirs = new Set();
+  return {
+    files,
+    dirs,
+    async readText(path) {
+      if (!files.has(path)) {
+        const error = new Error('ENOENT: ' + path);
+        error.code = 'ENOENT';
+        throw error;
+      }
+      return files.get(path);
+    },
+    async writeText(path, text) {
+      files.set(path, text);
+    },
+    async mkdir(path) {
+      dirs.add(path);
+    },
+    async remove(path) {
+      files.delete(path);
+    },
+  };
 }
 
 /** 找一个当前空闲的临时端口，测试不碰真实的 18765。 */
@@ -35,26 +57,12 @@ async function pickPort() {
   return port;
 }
 
-/** 服务端只按 ctx.fs(scope) 拿文件系统；测试替身忽略白名单，直接落系统临时目录。 */
-function makeCtx() {
+/** 服务端只按 ctx.fs(scope) 拿文件系统；替身忽略白名单，读写都落在内存表。 */
+function makeCtx(disk) {
   const listeners = new Map();
   const stops = [];
   return {
-    fs: () => ({
-      async readText(path) {
-        return readFile(path, 'utf8');
-      },
-      async writeText(path, text) {
-        await mkdir(dirname(path), { recursive: true });
-        await writeFile(path, text, 'utf8');
-      },
-      async mkdir(path, options) {
-        await mkdir(path, options ?? { recursive: true });
-      },
-      async remove(path) {
-        await rm(path, { force: true });
-      },
-    }),
+    fs: () => disk,
     emit() {},
     on(event, listener) {
       const list = listeners.get(event) ?? [];
@@ -75,9 +83,9 @@ function makeCtx() {
   };
 }
 
-async function applyPlugin(port) {
+async function applyPlugin(disk, port) {
   const mod = await import(serverUrl);
-  const ctx = makeCtx();
+  const ctx = makeCtx(disk);
   let service;
   const dispose = mod.default(ctx, {
     pluginDir,
@@ -103,12 +111,13 @@ function parseBridge(text) {
   return { url, token };
 }
 
-async function waitBootstrap(timeoutMs = 4000) {
+async function waitBootstrap(disk, timeoutMs = 4000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() <= deadline) {
-    if (existsSync(bootstrapFile)) {
+    const text = disk.files.get(bootstrapFile);
+    if (text !== undefined) {
       try {
-        return parseBridge(readFileSync(bootstrapFile, 'utf8'));
+        return parseBridge(text);
       } catch {
         // 文件刚建出来还没写完，下一轮再读。
       }
@@ -138,32 +147,32 @@ async function waitPortFree(port, timeoutMs = 4000) {
 afterEach(async () => {
   for (const dispose of disposers.splice(0).reverse()) dispose();
   for (const port of usedPorts.splice(0)) await waitPortFree(port).catch(() => {});
-  rmSync(bootstrapFile, { force: true });
-  rmSync(tokenFile, { force: true });
 });
 
 describe('Gemini 应用内插件与连接器共用固定端口和口令', () => {
   it('两次启动读到同一份口令，监听端口不随机漂移', async () => {
+    const disk = createMemoryFs();
     const port = await pickPort();
-    const first = await applyPlugin(port);
-    const firstBridge = await waitBootstrap();
+    const first = await applyPlugin(disk, port);
+    const firstBridge = await waitBootstrap(disk);
     expect(new URL(firstBridge.url).port).toBe(String(port));
     expect(firstBridge.token).toMatch(/^[0-9a-f]{64}$/);
-    expect(readFileSync(tokenFile, 'utf8').trim()).toBe(firstBridge.token);
+    expect(disk.files.get(tokenFile).trim()).toBe(firstBridge.token);
     expect(first.status()).toMatchObject({ port });
 
-    rmSync(bootstrapFile, { force: true });
+    disk.files.delete(bootstrapFile);
     for (const dispose of disposers.splice(0).reverse()) dispose();
     await waitPortFree(port);
 
-    const second = await applyPlugin(port);
-    const secondBridge = await waitBootstrap();
+    const second = await applyPlugin(disk, port);
+    const secondBridge = await waitBootstrap(disk);
     expect(secondBridge.token).toBe(firstBridge.token);
     expect(secondBridge.url).toBe(firstBridge.url);
     expect(second.status()).toMatchObject({ port });
   });
 
   it('端口被占时不写引导文件、不删已有引导文件，状态里说明由另一个连接器占着', async () => {
+    const disk = createMemoryFs();
     const port = await pickPort();
     const blocker = createServer();
     await new Promise((resolve, reject) => {
@@ -171,10 +180,9 @@ describe('Gemini 应用内插件与连接器共用固定端口和口令', () => 
       blocker.listen(port, '127.0.0.1', resolve);
     });
     try {
-      await mkdir(dirname(bootstrapFile), { recursive: true });
-      await writeFile(bootstrapFile, '旧引导文件', 'utf8');
+      disk.files.set(bootstrapFile, '旧引导文件');
 
-      const service = await applyPlugin(port);
+      const service = await applyPlugin(disk, port);
       const deadline = Date.now() + 4000;
       while (!service.status().bootstrapError) {
         if (Date.now() > deadline) throw new Error('等端口冲突状态超时');
@@ -182,8 +190,8 @@ describe('Gemini 应用内插件与连接器共用固定端口和口令', () => 
       }
       expect(service.status().bootstrapError).toContain('扩展由另一个连接器占着');
       expect(service.status().port).toBe(0);
-      expect(readFileSync(bootstrapFile, 'utf8')).toBe('旧引导文件');
-      expect(existsSync(tokenFile)).toBe(false);
+      expect(disk.files.get(bootstrapFile)).toBe('旧引导文件');
+      expect(disk.files.has(tokenFile)).toBe(false);
     } finally {
       for (const dispose of disposers.splice(0).reverse()) dispose();
       await new Promise((resolve) => blocker.close(resolve));
