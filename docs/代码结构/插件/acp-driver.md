@@ -47,6 +47,7 @@ A1 检查点：每轮提示前留一份可回退的代码与对话快照。
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `defaultAgentArgs()` | 函数 |  |
+| `defaultSessionCwd(dataDir)` | 函数 | 没指定工作目录的会话站在哪：成员进程是外部程序，站在「程序」文件夹里会让启动器换版改名被挡，所以只认数据文件夹，拿不到就用系统临时目录，任何情况下都不回落到 process.cwd()。 |
 | `createAcpDriver(ctx, resources, options)` | 函数 |  |
 
 ### `server/index.mjs`
