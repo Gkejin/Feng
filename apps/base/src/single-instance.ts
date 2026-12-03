@@ -1,4 +1,13 @@
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs';
+import {
+  closeSync,
+  linkSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { BaseRuntimeAddress } from '@feng/contracts';
 import { RUNTIME_DIR_NAME, runtimeAddressPath } from './data-dir';
@@ -7,6 +16,10 @@ import { RUNTIME_DIR_NAME, runtimeAddressPath } from './data-dir';
  * 同一个数据文件夹只起一个基座：两个进程同时开库会互相抢、把库写坏。
  * 占位靠一把独占创建的锁文件（放在数据文件夹/运行/，和数据文件夹一一对应），
  * 后来者拿不到锁时读地址文件，pid 还活着就把已有实例的地址交回去。
+ *
+ * 锁文件由「先把 pid 写进临时文件、再硬链接成锁文件」拿：硬链接只在目标不存在时成功（EEXIST），
+ * 是原子操作，别人要么看不到锁、要么看到的锁里已经有完整的 pid。旧实现先 openSync(file,'wx')
+ * 再 writeSync，中间那一瞬锁文件是空的，后来者读不出 pid 就当死锁删掉、两边都进了开库流程。
  */
 export const INSTANCE_LOCK_FILE_NAME = '基座.lock';
 
@@ -66,28 +79,42 @@ export function readRuntimeAddress(file: string): BaseRuntimeAddress | null {
   }
 }
 
-/** 锁里记的 pid；文件不在或内容不完整都当没有。 */
-function readLockPid(file: string): number | null {
+/**
+ * 锁文件里的 pid：'live' 活着、'dead' 确实死了、'unknown' 内容读不出来。
+ * 'unknown' 表示别的进程正在写这把锁（或文件坏了），一律按有人占着处理，绝不能删。
+ */
+type LockOwner =
+  { readonly kind: 'live' | 'dead'; readonly pid: number } | { readonly kind: 'unknown' };
+
+function readLockOwner(file: string): LockOwner {
+  let parsed: Partial<InstanceLock>;
   try {
-    const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<InstanceLock>;
-    if (typeof parsed.pid !== 'number' || !Number.isInteger(parsed.pid) || parsed.pid <= 0) {
-      return null;
-    }
-    return parsed.pid;
+    parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<InstanceLock>;
   } catch {
-    return null;
+    return { kind: 'unknown' };
   }
+  if (typeof parsed.pid !== 'number' || !Number.isInteger(parsed.pid) || parsed.pid <= 0) {
+    return { kind: 'unknown' };
+  }
+  return { kind: isProcessAlive(parsed.pid) ? 'live' : 'dead', pid: parsed.pid };
 }
 
-/** 独占创建（wx）：文件已经在就是别的进程先占了，返回 false，不动它。 */
+/** 每把临时文件都得独立命名：两个进程同时抢锁时不能共用同一个临时路径。 */
+function scratchPath(lockFile: string): string {
+  return `${lockFile}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+}
+
+/**
+ * 原子拿锁：先把 pid 写进临时文件，再 linkSync 成锁文件。硬链接只在目标不存在时成功，
+ * 成功时锁文件一出现就是写好的内容，不存在「锁在、pid 还没落盘」的窗口。
+ */
 function tryTakeLock(file: string, pid: number): boolean {
+  const scratch = scratchPath(file);
   let fd: number;
   try {
-    fd = openSync(file, 'wx', 0o600);
+    fd = openSync(scratch, 'wx', 0o600);
   } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-      return false;
-    }
+    removeFile(scratch);
     throw error;
   }
   try {
@@ -96,6 +123,16 @@ function tryTakeLock(file: string, pid: number): boolean {
   } finally {
     closeSync(fd);
   }
+  try {
+    linkSync(scratch, file);
+  } catch (error: unknown) {
+    removeFile(scratch);
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      return false;
+    }
+    throw error;
+  }
+  removeFile(scratch);
   return true;
 }
 
@@ -107,9 +144,25 @@ function removeFile(file: string): void {
   }
 }
 
+/**
+ * 原子地清掉死锁：把锁文件挪到一条唯一的名字下，挪成功的人才取得接管权。
+ * 两个进程同时判死锁时只有一个挪得动，另一个下一次循环读到的是新锁，老老实实当 busy。
+ */
+function claimStaleLock(file: string): boolean {
+  const claimed = scratchPath(file);
+  try {
+    renameSync(file, claimed);
+  } catch (error: unknown) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+  removeFile(claimed);
+  return true;
+}
+
 /** 放锁：只删自己那把，锁已经被别的进程接管时不动。 */
 function releaseLock(file: string, pid: number): void {
-  if (readLockPid(file) !== pid) {
+  const owner = readLockOwner(file);
+  if (owner.kind !== 'live' || owner.pid !== pid) {
     return;
   }
   removeFile(file);
@@ -117,7 +170,8 @@ function releaseLock(file: string, pid: number): void {
 
 /**
  * 按数据文件夹拿单实例锁。拿不到锁时读地址文件：pid 还活着就是已有实例，把地址交回去；
- * pid 已经死了（上一趟崩了、被杀）就是没清干净的旧锁，清掉旧锁和旧地址再拿一次。
+ * 只有锁里的 pid 确实死了（上一趟崩了、被杀）才清掉旧锁和旧地址再拿一次。
+ * 锁文件读不出 pid（正在写、坏了）一律按已有实例处理，绝不删别人的锁。
  */
 export function acquireSingleInstance(
   dataRoot: string,
@@ -127,19 +181,21 @@ export function acquireSingleInstance(
   const lockFile = instanceLockPath(dataRoot);
   const addressFile = runtimeAddressPath(dataRoot);
   mkdirSync(dirname(lockFile), { recursive: true });
-  if (tryTakeLock(lockFile, pid)) {
-    return { kind: 'acquired', release: () => releaseLock(lockFile, pid) };
+  for (;;) {
+    if (tryTakeLock(lockFile, pid)) {
+      return { kind: 'acquired', release: () => releaseLock(lockFile, pid) };
+    }
+    const address = readRuntimeAddress(addressFile);
+    const owner = readLockOwner(lockFile);
+    if (owner.kind !== 'dead') {
+      // 'live' 是已有实例；'unknown' 是别人正拿着、还没把 pid 写进去，都不能抢。
+      return { kind: 'busy', address };
+    }
+    // pid 确实死了：原子接管死锁；两个进程同时判死锁时只有一个挪得动。
+    if (!claimStaleLock(lockFile)) {
+      continue;
+    }
+    removeFile(addressFile);
+    // 接管后链接可能被别的进程抢了，回到循环重判：要么拿到，要么 busy。
   }
-  const address = readRuntimeAddress(addressFile);
-  const ownerPid = address?.pid ?? readLockPid(lockFile);
-  if (ownerPid !== null && isProcessAlive(ownerPid)) {
-    return { kind: 'busy', address };
-  }
-  removeFile(lockFile);
-  removeFile(addressFile);
-  if (tryTakeLock(lockFile, pid)) {
-    return { kind: 'acquired', release: () => releaseLock(lockFile, pid) };
-  }
-  // 清掉旧锁的一瞬间被别的进程抢了先：照旧当已有实例，它的地址可能还没写出来。
-  return { kind: 'busy', address: readRuntimeAddress(addressFile) };
 }

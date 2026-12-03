@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runtimeAddressPath } from './data-dir';
 import { acquireSingleInstance, instanceLockPath } from './single-instance';
@@ -146,4 +147,66 @@ describe('按数据文件夹的单实例锁', () => {
     }
     expect(lockPid(dataRoot)).toBe(process.ppid);
   });
+
+  it('两个几乎同时到达的进程只有一个拿到锁', async () => {
+    const dataRoot = makeDataRoot();
+    const repo = fileURLToPath(new URL('../../..', import.meta.url));
+    const barrier = join(dataRoot, '开跑');
+    const script = [
+      "const fs = require('node:fs');",
+      "const Module = require('node:module');",
+      `const { transformSync } = require(${JSON.stringify(join(repo, 'node_modules/esbuild'))});`,
+      'const orig = Module._resolveFilename;',
+      'Module._resolveFilename = function (req, parent, isMain, opts) {',
+      '  try { return orig.call(this, req, parent, isMain, opts); } catch (error) {',
+      "    if (!req.startsWith('.') || !parent || typeof parent.filename !== 'string') throw error;",
+      "    const base = require('node:path').resolve(require('node:path').dirname(parent.filename), req);",
+      "    for (const suffix of ['.ts', require('node:path').sep + 'index.ts']) {",
+      '      if (fs.existsSync(base + suffix)) return base + suffix;',
+      '    }',
+      '    throw error;',
+      '  }',
+      '};',
+      "require.extensions['.ts'] = function (module, filename) {",
+      "  const { code } = transformSync(fs.readFileSync(filename, 'utf8'), {",
+      "    loader: 'ts', format: 'cjs', target: 'node22', sourcefile: filename,",
+      '  });',
+      '  module._compile(code, filename);',
+      '};',
+      `const { acquireSingleInstance } = require(${JSON.stringify(join(repo, 'apps/base/src/single-instance.ts'))});`,
+      `while (!fs.existsSync(${JSON.stringify(barrier)})) {}`,
+      `const result = acquireSingleInstance(${JSON.stringify(dataRoot)});`,
+      'setTimeout(() => process.stdout.write(result.kind), 300);',
+    ].join('\n');
+    const scriptFile = join(dataRoot, '抢锁.cjs');
+    writeFileSync(scriptFile, script, 'utf8');
+    const children = [0, 1].map(() =>
+      spawn(process.execPath, [scriptFile], { stdio: ['ignore', 'pipe', 'pipe'] }),
+    );
+    const outputs = children.map(
+      (child) =>
+        new Promise<string>((resolve) => {
+          const chunks: string[] = [];
+          child.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk.toString()));
+          child.stderr?.on('data', (chunk: Buffer) => chunks.push(chunk.toString()));
+          child.once('exit', () => resolve(chunks.join('')));
+        }),
+    );
+    try {
+      writeFileSync(barrier, 'go', 'utf8');
+      const results = await Promise.all(outputs);
+      expect(results.filter((text) => text.includes('acquired'))).toHaveLength(1);
+      expect(results.filter((text) => text.includes('busy'))).toHaveLength(1);
+      // 赢家放锁之后，同一个数据文件夹可以再拿。
+      const again = acquireSingleInstance(dataRoot);
+      expect(again.kind).toBe('acquired');
+      if (again.kind === 'acquired') {
+        again.release();
+      }
+    } finally {
+      for (const child of children) {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      }
+    }
+  }, 30_000);
 });
