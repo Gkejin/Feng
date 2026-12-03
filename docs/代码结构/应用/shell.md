@@ -294,6 +294,8 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `KnowledgeIpcOp` | 类型 |  |
 | `KnowledgeSend` | 类型 |  |
 | `forwardKnowledgeIpcCommand(op, payload, send)` | 函数 | 发一条资料库命令给插件，把插件的 result 原样带回去；插件没开给人话。 |
+| `KnowledgeForward` | 接口 |  |
+| `createKnowledgeForward(send, timeoutMs)` | 函数 | 基座的命令回包里只有插件列表，插件那条 knowledge/state 是随后才到的另一条事件，而且 recentStates 只留同类型最后一条：图谱状态会把推荐状态挤掉，按 op 认就会认错。因此命令里带 requestId、插件原样回显，这里按它认领，等真正的那条回执。 |
 
 ### `src/knowledge-mcp-forward.ts`
 

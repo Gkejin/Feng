@@ -49,14 +49,18 @@ describe('应用图标和托盘图标', () => {
     // 256 的图每像素采样 64 次，单跑约 1 秒；全量并行时机器忙，给到 30 秒。
   }, 30_000);
 
-  it('16 像素托盘图的三个圆点落在整像素上，不发虚', () => {
+  it('16 像素托盘图的回风流线落在整像素上，不发虚', () => {
     const px = render(16);
     const alphaAt = (x: number, y: number): number => px[(y * 16 + x) * 4 + 3] ?? 0;
     const redAt = (x: number, y: number): number => px[(y * 16 + x) * 4] ?? 0;
-    // 圆点占第 4-5、7-8、10-11 列的第 6-7 行，颜色是深蓝，圆点之间是白色气泡。
-    expect(alphaAt(4, 6)).toBe(255);
-    expect(redAt(4, 6)).toBeLessThan(0x80);
-    expect(redAt(6, 6)).toBe(0xff);
-    expect(redAt(9, 7)).toBe(0xff);
+    // 左上辅笔是浅青雾白 #DDECE7，中上与下方主流线是暖宣纸白 #F7F5EF；底板是黛青。
+    expect(alphaAt(8, 2)).toBe(255);
+    expect(redAt(8, 2)).toBeLessThan(0x80);
+    expect(alphaAt(4, 4)).toBe(255);
+    expect(redAt(4, 4)).toBe(0xdd);
+    expect(alphaAt(6, 8)).toBe(255);
+    expect(redAt(6, 8)).toBe(0xf7);
+    expect(alphaAt(7, 11)).toBe(255);
+    expect(redAt(7, 11)).toBe(0xf7);
   });
 });
