@@ -273,6 +273,9 @@ async function main() {
           repoRoot: REPO_ROOT,
           env: process.env,
           timeoutMs: 15_000,
+          // 任务中心 MCP 一律不自己拉起开发版后台：连不上就走下面的直写兜底。
+          // 给一个「当场就退出」的空进程，ensureBasePipeAddress 立刻放弃，不会去 spawn 常驻后台。
+          launch: () => ({ exitCode: 1, kill() {} }),
         });
         if (access === null) throw new Error('基座连不上，也没能自己拉起来');
         return await connectPipeBridge(undefined, dropped, access.address.token);

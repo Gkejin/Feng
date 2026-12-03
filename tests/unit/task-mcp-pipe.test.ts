@@ -209,4 +209,55 @@ describe('任务中心本机 MCP 管道', () => {
       await entry.close();
     }
   });
+
+  it('环境没带 FENG_NO_AUTOSTART 时连不上也不拉起后台，照直写回包', async () => {
+    const { mkdtempSync, mkdirSync, readdirSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const nodePath = await import('node:path');
+    const { fileURLToPath } = await import('node:url');
+    const { openStore } = await import('../../packages/store/src/index');
+
+    const root = mkdtempSync(nodePath.join(tmpdir(), 'feng-mcp-noautostart-'));
+    try {
+      const dataDir = nodePath.join(root, '数据');
+      const spawnRoot = nodePath.join(root, '启动器');
+      mkdirSync(nodePath.join(dataDir, '设置'), { recursive: true });
+      mkdirSync(spawnRoot, { recursive: true });
+      // 直写桥要有真的 settings.db；否则退到待写文件，验不出「直写」。
+      const migrationsDir = fileURLToPath(
+        new URL('../../packages/store/migrations', import.meta.url),
+      );
+      const store = openStore(nodePath.join(dataDir, '设置', 'settings.db'), migrationsDir);
+      store.close();
+
+      // 把默认 launch 建启动器的目录隔出来：它一被调就会在这里留下 feng-base-launch-*。
+      // 外层可能带了开关，这一趟明确去掉，专验调用处自己不拉起。
+      const savedNoAutostart = process.env['FENG_NO_AUTOSTART'];
+      delete process.env['FENG_NO_AUTOSTART'];
+      let entry: ReturnType<typeof startEntry> | undefined;
+      try {
+        entry = startEntry({
+          FENG_DATA_DIR: dataDir,
+          FENG_MCP_PIPE: nodePath.join(root, '没有风的管道'),
+          FENG_BASE_PORT: '',
+          FENG_BASE_TOKEN: '',
+          TEMP: spawnRoot,
+          TMP: spawnRoot,
+        });
+        await entry.ready();
+        const task = await entry.tool(2, 'task_list');
+        // 连不上没报「连不上风」：走了直写桥，从 settings.db 读回任务中心。
+        expect(task.isError).toBe(false);
+        // 开关没带，也没调默认 launch 去 spawn 常驻后台。
+        expect(readdirSync(spawnRoot).some((name) => name.startsWith('feng-base-launch-'))).toBe(
+          false,
+        );
+      } finally {
+        if (entry !== undefined) await entry.close();
+        if (savedNoAutostart !== undefined) process.env['FENG_NO_AUTOSTART'] = savedNoAutostart;
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  });
 });
