@@ -360,13 +360,13 @@
   padding-top: var(--titlebar-height);
 }
 
-.app[data-layout='wide'] :is(.plugin-page, .memory-page) {
+.app[data-layout='wide'] :is(.plugin-page, .memory-page, .settings-page) {
   bottom: 0;
   padding-bottom: var(--statusbar-height);
 }
 
 .app[data-layout='wide'] > .titlebar,
-.app[data-layout='wide']:has(.plugin-page, .memory-page) > .statusbar {
+.app[data-layout='wide']:has(.plugin-page, .memory-page, .settings-page) > .statusbar {
   z-index: 101;
 }
 
