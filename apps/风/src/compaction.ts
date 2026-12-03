@@ -103,9 +103,9 @@ function textOf(message: AgentMessage, includeThinking = false): string {
   if (!Array.isArray(content)) return '';
   const parts: string[] = [];
   for (const raw of content as Record<string, unknown>[]) {
-    if (raw.type === 'text' && typeof raw.text === 'string') parts.push(raw.text);
-    else if (raw.type === 'thinking' && includeThinking && typeof raw.thinking === 'string') {
-      parts.push(raw.thinking);
+    if (raw['type'] === 'text' && typeof raw['text'] === 'string') parts.push(raw['text']);
+    else if (raw['type'] === 'thinking' && includeThinking && typeof raw['thinking'] === 'string') {
+      parts.push(raw['thinking']);
     }
   }
   return parts.join('\n');
@@ -114,7 +114,7 @@ function textOf(message: AgentMessage, includeThinking = false): string {
 function toolCallsOf(message: AgentMessage): Record<string, unknown>[] {
   const content = contentOf(message);
   if (!Array.isArray(content)) return [];
-  return (content as Record<string, unknown>[]).filter((item) => item.type === 'toolCall');
+  return (content as Record<string, unknown>[]).filter((item) => item['type'] === 'toolCall');
 }
 
 export function estimateMessageTokens(message: AgentMessage): number {
@@ -123,11 +123,11 @@ export function estimateMessageTokens(message: AgentMessage): number {
   if (!Array.isArray(content)) return 0;
   let total = 0;
   for (const raw of content as Record<string, unknown>[]) {
-    if (typeof raw.text === 'string') total += estimateTextTokens(raw.text);
-    else if (typeof raw.thinking === 'string') total += estimateTextTokens(raw.thinking);
-    else if (raw.type === 'toolCall') {
-      total += 16 + estimateTextTokens(JSON.stringify(raw.arguments ?? {}));
-    } else if (raw.type === 'image') total += 1024;
+    if (typeof raw['text'] === 'string') total += estimateTextTokens(raw['text']);
+    else if (typeof raw['thinking'] === 'string') total += estimateTextTokens(raw['thinking']);
+    else if (raw['type'] === 'toolCall') {
+      total += 16 + estimateTextTokens(JSON.stringify(raw['arguments'] ?? {}));
+    } else if (raw['type'] === 'image') total += 1024;
   }
   return total;
 }
@@ -300,10 +300,10 @@ export function collectFileOps(messages: AgentMessage[]): FileOps {
   for (const message of messages) {
     if (message.role !== 'assistant') continue;
     for (const call of toolCallsOf(message)) {
-      const name = (typeof call.name === 'string' ? call.name : '').toLowerCase();
+      const name = (typeof call['name'] === 'string' ? call['name'] : '').toLowerCase();
       const target = WRITE_TOOLS.has(name) ? changed : READ_TOOLS.has(name) ? read : undefined;
       if (!target) continue;
-      const args = (call.arguments ?? {}) as Record<string, unknown>;
+      const args = (call['arguments'] ?? {}) as Record<string, unknown>;
       for (const path of pathsInArgs(args)) push(target, path);
     }
   }
@@ -314,13 +314,13 @@ export function collectFileOps(messages: AgentMessage[]): FileOps {
     const rawName: unknown = (message as { toolName?: unknown }).toolName;
     if (rawName !== RUN_CODE_TOOL_NAME) continue;
     const details: unknown = (message as { details?: unknown }).details;
-    if (!isRecord(details) || !Array.isArray(details.subcallEvents)) continue;
-    for (const raw of details.subcallEvents) {
-      if (!isRecord(raw) || typeof raw.tool !== 'string') continue;
-      const name = raw.tool.toLowerCase();
+    if (!isRecord(details) || !Array.isArray(details['subcallEvents'])) continue;
+    for (const raw of details['subcallEvents']) {
+      if (!isRecord(raw) || typeof raw['tool'] !== 'string') continue;
+      const name = raw['tool'].toLowerCase();
       const target = WRITE_TOOLS.has(name) ? changed : READ_TOOLS.has(name) ? read : undefined;
-      if (!target || !Array.isArray(raw.paths)) continue;
-      for (const path of raw.paths) {
+      if (!target || !Array.isArray(raw['paths'])) continue;
+      for (const path of raw['paths']) {
         if (typeof path === 'string' && path.trim().length > 0) push(target, path.trim());
       }
     }
@@ -362,8 +362,8 @@ export function serializeConversation(messages: AgentMessage[]): string {
       const text = textOf(message).trim();
       lines.push(`[助手] ${text.length > 0 ? text : '（无正文）'}`);
       for (const call of toolCallsOf(message)) {
-        const args = typeof call.arguments === 'undefined' ? '{}' : JSON.stringify(call.arguments);
-        lines.push(`  → 调用 ${String(call.name)} ${truncate(args, TOOL_ARGS_MAX_CHARS)}`);
+        const args = typeof call['arguments'] === 'undefined' ? '{}' : JSON.stringify(call['arguments']);
+        lines.push(`  → 调用 ${String(call['name'])} ${truncate(args, TOOL_ARGS_MAX_CHARS)}`);
       }
     } else if (message.role === 'toolResult') {
       const rawName: unknown = (message as { toolName?: unknown }).toolName;
@@ -374,9 +374,9 @@ export function serializeConversation(messages: AgentMessage[]): string {
       );
       if (name === RUN_CODE_TOOL_NAME) {
         const details: unknown = (message as { details?: unknown }).details;
-        if (isRecord(details) && Array.isArray(details.subcallEvents)) {
-          const tools = details.subcallEvents
-            .map((event) => (isRecord(event) && typeof event.tool === 'string' ? event.tool : ''))
+        if (isRecord(details) && Array.isArray(details['subcallEvents'])) {
+          const tools = details['subcallEvents']
+            .map((event) => (isRecord(event) && typeof event['tool'] === 'string' ? event['tool'] : ''))
             .filter((tool) => tool.length > 0);
           if (tools.length > 0) lines.push(`  ↳ 子调用：${tools.join(', ')}`);
         }
@@ -658,8 +658,8 @@ export function isLengthEmptyReply(message: AgentMessage | undefined): boolean {
   if (!Array.isArray(content) || content.length === 0) return true;
   return !content.some((item) => {
     const raw = item as unknown as Record<string, unknown>;
-    if (raw.type === 'toolCall') return true;
-    return raw.type === 'text' && typeof raw.text === 'string' && raw.text.trim().length > 0;
+    if (raw['type'] === 'toolCall') return true;
+    return raw['type'] === 'text' && typeof raw['text'] === 'string' && raw['text'].trim().length > 0;
   });
 }
 
@@ -679,7 +679,7 @@ export function isLengthTruncatedReply(message: AgentMessage | undefined): boole
   if (Array.isArray(content)) {
     // 工具调用被截断是另一回事，不按上下文塞满处理。
     const hasToolCall = content.some(
-      (item) => (item as unknown as Record<string, unknown>).type === 'toolCall',
+      (item) => (item as unknown as Record<string, unknown>)['type'] === 'toolCall',
     );
     if (hasToolCall) return false;
   }
