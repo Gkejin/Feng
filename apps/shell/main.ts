@@ -182,7 +182,7 @@ import {
   stat as statAsync,
   writeFile as writeFileAsync,
 } from 'node:fs/promises';
-import { forwardKnowledgeIpcCommand } from './src/knowledge-ipc-forward';
+import { createKnowledgeForward } from './src/knowledge-ipc-forward';
 import { createTaskDeliveryFileValidator } from './src/task-delivery-file-validator';
 import { createButlerSecretPushClient } from './src/butler-secret-push';
 import { shellSafeStorage } from './src/safe-storage';
@@ -338,6 +338,7 @@ const SCHEDULE_COMMAND_OPS: readonly string[] = [
 const HOST_KNOWLEDGE_COMMAND_CHANNEL = 'host:knowledge-command';
 const HOST_KNOWLEDGE_RECOMMEND_CHANNEL = 'host:knowledge-recommend-command';
 const HOST_KNOWLEDGE_PASSAGES_CHANNEL = 'host:knowledge-passages-command';
+const KNOWLEDGE_STATE_EVENT = 'knowledge/state';
 const HOST_MODEL_SERVICES_COMMAND_CHANNEL = 'host:model-services-command';
 const MODEL_SERVICES_STATE_EVENT = 'model-services/state';
 const FENG_LAUNCH_OP = 'fengLaunch';
@@ -725,6 +726,14 @@ const modelServicesForward = createModelServicesForward((command) => {
   }
   return controller.sendCommandWithState(command, 30_000);
 });
+/** 资料库命令的回执 state 随后才到，按 requestId 认领，别拿上一次图谱的旧状态当答案。 */
+const knowledgeForward = createKnowledgeForward((command) => {
+  const controller = baseEvents;
+  if (controller === null) {
+    throw new Error('风的后台服务还没连上，资料库暂时不可用');
+  }
+  return controller.sendCommandWithState(command, 30_000);
+});
 let mainWindow: BrowserWindow | null = null;
 /** S26 预览窗格：整台应用只有一个控制器、一个原生视图，关掉预览只是藏起来。 */
 let previewController: PreviewController | null = null;
@@ -1009,6 +1018,10 @@ const hostBridgeDeps: HostBridgeDeps = {
 };
 
 function onShellEvent(event: PluginEvent): void {
+  if (event.type === KNOWLEDGE_STATE_EVENT) {
+    // 资料库命令的回执随后到，先交给转发处按 requestId 认领；认领了的事件不再往下走。
+    if (knowledgeForward.acceptEvent(event as unknown as Record<string, unknown>)) return;
+  }
   if (event.type === MODEL_SERVICES_STATE_EVENT) {
     const state = event as unknown as Record<string, unknown>;
     // 回显了 requestId 的那条是某条界面命令的回执，先交给转发处认领。
@@ -1880,13 +1893,6 @@ const knowledgeFileValidator = createKnowledgeFileValidator({
   indexed: () => knowledgeIndexedPaths,
 });
 
-function sendKnowledgeCommand(command: ShellCommand): Promise<unknown> {
-  if (baseEvents === null) {
-    throw new Error('风的后台服务还没连上，资料库暂时不可用');
-  }
-  return baseEvents.sendCommandWithState(command, 30_000);
-}
-
 ipcMain.handle(HOST_KNOWLEDGE_COMMAND_CHANNEL, async (event, payload: unknown) => {
   if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
     throw new Error('页面来源不被允许');
@@ -1916,19 +1922,15 @@ ipcMain.handle(HOST_KNOWLEDGE_COMMAND_CHANNEL, async (event, payload: unknown) =
   }
   const op = payload['op'];
   if (op === 'graph') {
-    return await forwardKnowledgeIpcCommand('graph', { directory }, sendKnowledgeCommand);
+    return await knowledgeForward.forward('graph', { directory });
   }
   if (op === 'images') {
-    const result = await forwardKnowledgeIpcCommand(
-      'images',
-      {
-        directory,
-        query: typeof payload['query'] === 'string' ? payload['query'] : '',
-        color: typeof payload['color'] === 'string' ? payload['color'] : '',
-        style: typeof payload['style'] === 'string' ? payload['style'] : '',
-      },
-      sendKnowledgeCommand,
-    );
+    const result = await knowledgeForward.forward('images', {
+      directory,
+      query: typeof payload['query'] === 'string' ? payload['query'] : '',
+      color: typeof payload['color'] === 'string' ? payload['color'] : '',
+      style: typeof payload['style'] === 'string' ? payload['style'] : '',
+    });
     // 受控文件命令仍认这次搜索登记过的文件：目录和路径集合在转插件后照旧刷新。
     knowledgeScanDirectory = directory;
     knowledgeIndexedPaths.clear();
@@ -1977,11 +1979,11 @@ ipcMain.handle(HOST_KNOWLEDGE_RECOMMEND_CHANNEL, async (event, payload: unknown)
   ) {
     throw new Error('资料文件夹和设置里选的文件夹不一致');
   }
-  return await forwardKnowledgeIpcCommand(
-    'recommend',
-    { directory, path: payload['path'], ...(limit === undefined ? {} : { limit }) },
-    sendKnowledgeCommand,
-  );
+  return await knowledgeForward.forward('recommend', {
+    directory,
+    path: payload['path'],
+    ...(limit === undefined ? {} : { limit }),
+  });
 });
 
 ipcMain.handle(HOST_KNOWLEDGE_PASSAGES_CHANNEL, async (event, payload: unknown) => {
@@ -2016,11 +2018,11 @@ ipcMain.handle(HOST_KNOWLEDGE_PASSAGES_CHANNEL, async (event, payload: unknown) 
   ) {
     throw new Error('资料文件夹和设置里选的文件夹不一致');
   }
-  return await forwardKnowledgeIpcCommand(
-    'passages',
-    { directory, question: payload['question'], ...(limit === undefined ? {} : { limit }) },
-    sendKnowledgeCommand,
-  );
+  return await knowledgeForward.forward('passages', {
+    directory,
+    question: payload['question'],
+    ...(limit === undefined ? {} : { limit }),
+  });
 });
 
 /** 任务中心里的一件任务（只读快照）；找不到是 null。 */

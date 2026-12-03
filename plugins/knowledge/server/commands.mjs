@@ -31,11 +31,12 @@ function samePath(left, right, platform) {
   return platform === 'win32' ? a.toLocaleLowerCase() === b.toLocaleLowerCase() : a === b;
 }
 
-function emitState(ctx, op, fields) {
+function emitState(ctx, op, fields, requestId) {
   const state = {
     type: KNOWLEDGE_STATE_EVENT,
     pluginId: KNOWLEDGE_PLUGIN_ID,
     op,
+    ...(typeof requestId === 'string' ? { requestId } : {}),
     ...fields,
   };
   ctx.emit(KNOWLEDGE_STATE_EVENT, state);
@@ -125,11 +126,16 @@ export async function handleKnowledgeCommand(ctx, service, payload, dependencies
       result = await service.mcp(command);
     }
 
-    return emitState(ctx, op, { ok: true, result });
+    return emitState(ctx, op, { ok: true, result }, record['requestId']);
   } catch (error) {
-    return emitState(ctx, op, {
-      ok: false,
-      error: error instanceof Error ? error.message : String(error),
-    });
+    return emitState(
+      ctx,
+      op,
+      {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      },
+      record['requestId'],
+    );
   }
 }

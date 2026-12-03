@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ShellCommand } from './base-events';
-import { forwardKnowledgeIpcCommand } from './knowledge-ipc-forward';
+import { createKnowledgeForward, forwardKnowledgeIpcCommand } from './knowledge-ipc-forward';
 
 const KB = 'C:/临时/知识';
 const NOTE = 'C:/临时/知识/笔记.md';
@@ -115,5 +115,51 @@ describe('界面资料库通道转给插件', () => {
     await expect(
       forwardKnowledgeIpcCommand('graph', { directory: KB }, fakeSend(null, true).send),
     ).rejects.toThrow('资料库插件没开：在设置的插件里打开它');
+  });
+});
+
+describe('资料库命令按 requestId 认领随后到的回执', () => {
+  /** send 只记命令、回一个空的插件列表；回执由 acceptEvent 过后送进来。 */
+  function harness() {
+    const sent: ShellCommand[] = [];
+    const forward = createKnowledgeForward((command) => {
+      sent.push(command);
+      return Promise.resolve({ plugins: [] });
+    }, 200);
+    return { forward, sent, requestId: () => String(payloadOf(sent[0])['requestId']) };
+  }
+  const receipt = (requestId: string, fields: Record<string, unknown>) => ({
+    type: 'knowledge/state',
+    pluginId: 'knowledge',
+    requestId,
+    ...fields,
+  });
+
+  it('recommend 等到带自己 requestId 的那条状态，拿回 result', async () => {
+    const h = harness();
+    const result0 = [{ path: NOTE, title: '笔记', reasons: ['互相链接'] }];
+    const done = h.forward.forward('recommend', { directory: KB, path: NOTE });
+    // 旧图谱那条状态先到（没有 requestId / 别的需求的 id），不能被当成推荐回执。
+    expect(
+      h.forward.acceptEvent(receipt('knowledge-other', { op: 'graph', ok: true, result: [] })),
+    ).toBe(false);
+    expect(h.forward.acceptEvent(receipt(h.requestId(), { op: 'recommend', ok: true, result: result0 }))).toBe(
+      true,
+    );
+    await expect(done).resolves.toEqual(result0);
+    expect(payloadOf(h.sent[0])).toMatchObject({ op: 'recommend', path: NOTE });
+  });
+
+  it('插件回失败状态时把原因交给界面', async () => {
+    const h = harness();
+    const done = h.forward.forward('recommend', { directory: KB, path: NOTE });
+    h.forward.acceptEvent(receipt(h.requestId(), { op: 'recommend', ok: false, error: '笔记不在扫描结果里' }));
+    await expect(done).rejects.toThrow('笔记不在扫描结果里');
+  });
+
+  it('始终没有回执时报人话，不悬着', async () => {
+    const h = harness();
+    const done = h.forward.forward('recommend', { directory: KB, path: NOTE });
+    await expect(done).rejects.toThrow('资料库插件没开：在设置的插件里打开它');
   });
 });

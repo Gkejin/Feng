@@ -77,3 +77,75 @@ export async function forwardKnowledgeIpcCommand(
   }
   return receipt['result'];
 }
+
+
+interface Waiter {
+  readonly resolve: (state: Record<string, unknown>) => void;
+  readonly reject: (error: Error) => void;
+  readonly timer: NodeJS.Timeout;
+}
+
+export interface KnowledgeForward {
+  /** 转一条命令给插件，等它按 requestId 回的那条状态，把 result 交回界面。 */
+  forward: (op: KnowledgeIpcOp, payload: Record<string, unknown>) => Promise<unknown>;
+  /** 壳收到插件事件时调它；认领了这一条回执返回 true。 */
+  acceptEvent: (event: unknown) => boolean;
+}
+
+/**
+ * 基座的命令回包里只有插件列表，插件那条 knowledge/state 是随后才到的另一条事件，
+ * 而且 recentStates 只留同类型最后一条：图谱状态会把推荐状态挤掉，按 op 认就会认错。
+ * 因此命令里带 requestId、插件原样回显，这里按它认领，等真正的那条回执。
+ */
+export function createKnowledgeForward(
+  send: KnowledgeSend,
+  timeoutMs = 30_000,
+): KnowledgeForward {
+  const waiters = new Map<string, Waiter>();
+
+  function acceptEvent(event: unknown): boolean {
+    if (!isRecord(event) || event['type'] !== KNOWLEDGE_STATE_EVENT) return false;
+    const requestId = event['requestId'];
+    if (typeof requestId !== 'string') return false;
+    const waiter = waiters.get(requestId);
+    if (waiter === undefined) return false;
+    waiters.delete(requestId);
+    clearTimeout(waiter.timer);
+    waiter.resolve(event);
+    return true;
+  }
+
+  async function forward(op: KnowledgeIpcOp, payload: Record<string, unknown>): Promise<unknown> {
+    const requestId = 'knowledge-' + randomUUID();
+    const receipt = new Promise<Record<string, unknown>>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        waiters.delete(requestId);
+        reject(new Error(NOT_ENABLED));
+      }, timeoutMs);
+      waiters.set(requestId, { resolve, reject, timer });
+    });
+    try {
+      await send({
+        type: 'plugin:event',
+        pluginId: PLUGIN_ID,
+        event: KNOWLEDGE_COMMAND_EVENT,
+        payload: { ...payload, op, requestId },
+      });
+    } catch {
+      const waiter = waiters.get(requestId);
+      if (waiter !== undefined) {
+        clearTimeout(waiter.timer);
+        waiters.delete(requestId);
+      }
+      throw new Error(NOT_ENABLED);
+    }
+    const state = await receipt;
+    if (state['ok'] === false) {
+      const reason = state['error'];
+      throw new Error(typeof reason === 'string' && reason !== '' ? reason : NOT_ENABLED);
+    }
+    return state['result'];
+  }
+
+  return { forward, acceptEvent };
+}
