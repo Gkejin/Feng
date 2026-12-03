@@ -127,6 +127,7 @@
     ]
   },
   "scripts": {
+    "prepare": "simple-git-hooks",
     "audit:verify": "node scripts/audit-verify.mjs",
     "audit:export": "node scripts/audit-export.mjs",
     "scan:secrets": "node scripts/scan-secrets.mjs",
@@ -183,6 +184,9 @@
     "typescript": "catalog:",
     "ws": "8.23.0"
   },
+  "simple-git-hooks": {
+    "pre-commit": "pnpm exec lint-staged --config config/lint-staged.config.mjs"
+  },
   "devDependencies": {
     "@agentclientprotocol/sdk": "2.8.0",
     "@electron/fuses": "1.8.0",
@@ -197,7 +201,9 @@
     "eslint": "10.15.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.14.0",
+    "lint-staged": "17.6.3",
     "prettier": "3.10.1",
+    "simple-git-hooks": "2.14.0",
     "stylelint": "catalog:",
     "typescript-eslint": "8.73.0",
     "vitest": "5.1.1"
