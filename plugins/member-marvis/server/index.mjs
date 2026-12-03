@@ -1,5 +1,5 @@
 /** M12 Marvis 插件宿主入口：真机运行要先经用户同意；本文件 import 时不连端口、不查进程、不启动 Marvis。 */
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { findMarvisExe } from '../connection.mjs';
 import { createMarvisDriver } from '../driver.mjs';
 import { createFakeMarvisDriver } from '../fake-driver.mjs';
@@ -49,8 +49,11 @@ async function hasMarvisProcess(exec) {
   }
 }
 
-/** 注入给真驱动的启动器：静默拉起，不等待用户交互，也不在结束时关闭 Marvis。 */
-function createLauncher(ctx, resources, fs) {
+/**
+ * 注入给真驱动的启动器：静默拉起，不等待用户交互，也不在结束时关闭 Marvis。
+ * 导出只为单测能直接验拉起参数（工作目录）。
+ */
+export function createLauncher(ctx, resources, fs) {
   const emitLaunchError = (message) => {
     ctx.emit('dispatch/notice', {
       type: 'dispatch/notice',
@@ -82,12 +85,14 @@ function createLauncher(ctx, resources, fs) {
     }
     // cmd 的 start 只负责把 GUI 程序拉起后立即返回，不等待 Marvis 退出；
     // 命令经基座 exec.run 登记，插件不在本模块直接拿 child_process。
+    // 工作目录给 Marvis 自己所在的目录：不给的话 Marvis 会继承风的「程序」文件夹，
+    // 风全退了它还占着，启动器换版改名就报「另一个进程正在使用此文件」。
     let result;
     try {
       result = await resources.exec.run(
         'cmd.exe',
         ['/d', '/s', '/c', 'start', '', exePath, ...args],
-        { timeoutMs: 5000 },
+        { timeoutMs: 5000, cwd: dirname(exePath) },
       );
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);

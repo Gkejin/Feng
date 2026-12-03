@@ -85,3 +85,6 @@ export declare function createAcpDriver(
 ): AcpDriver;
 
 export declare function defaultAgentArgs(): readonly string[];
+
+/** 没指定工作目录的会话站在哪：数据文件夹，拿不到就是系统临时目录，绝不回落到 process.cwd()。 */
+export declare function defaultSessionCwd(dataDir?: unknown): string;

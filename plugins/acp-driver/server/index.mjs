@@ -1,5 +1,5 @@
 /** ACP 驱动插件：命令与结果都走事件，不向独立进程宿主暴露函数服务。 */
-import { createAcpDriver, defaultAgentArgs } from '../driver.mjs';
+import { createAcpDriver, defaultAgentArgs, defaultSessionCwd } from '../driver.mjs';
 
 /** 成员注册表经服务取，不直接 import 别的插件的文件；清单 requires 写了它，装载器先装注册表。 */
 const MEMBER_REGISTRY_SERVICE = 'member-registry:registry';
@@ -29,7 +29,8 @@ export default async function apply(ctx, resources, options = {}) {
   // 每次用时再取服务：注册表插件热重载后拿到的是新登记的那份；取不到就按没登记处理。
   const registry = () => ctx[MEMBER_REGISTRY_SERVICE] ?? null;
   const driver = createAcpDriver(ctx, resources, {
-    cwd: process.cwd(),
+    // 成员进程的默认工作目录用数据文件夹：站在「程序」里会挡启动器换版改名。
+    cwd: defaultSessionCwd(resources?.['dataDir']),
     resolveLaunch: (memberId, overrides) => {
       if (e2eFakeMembers && memberId !== 'fake-member') {
         if (!fakeReported.has(memberId)) {

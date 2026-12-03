@@ -1,5 +1,6 @@
 /* global process, URL, setTimeout, clearTimeout */
 /** ACP 驱动核心（M5）：stdio JSON-RPC + 会话生命周期 + 事件投影 + 检查点。只依赖插件宿主下发的 job/stdio 能力。 */
+import { tmpdir } from 'node:os';
 import { isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -62,6 +63,14 @@ const STOP_NOTICES = Object.freeze({
 
 export function defaultAgentArgs() {
   return [fileURLToPath(new URL('../../tools/fake-agent/index.mjs', import.meta.url))];
+}
+
+/**
+ * 没指定工作目录的会话站在哪：成员进程是外部程序，站在「程序」文件夹里会让启动器换版改名被挡，
+ * 所以只认数据文件夹，拿不到就用系统临时目录，任何情况下都不回落到 process.cwd()。
+ */
+export function defaultSessionCwd(dataDir) {
+  return typeof dataDir === 'string' && dataDir.trim() !== '' ? dataDir.trim() : tmpdir();
 }
 
 function asRecord(value) {
@@ -435,7 +444,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
   async function resolveStartCwd(payload) {
     const requested = payload?.['cwd'];
     if (requested === undefined || requested === null || requested === '') {
-      return { cwd: options.cwd ?? process.cwd(), checked: false, requested: false };
+      return { cwd: options.cwd ?? defaultSessionCwd(), checked: false, requested: false };
     }
     if (typeof requested !== 'string' || !isAbsolute(requested)) {
       throw cwdError('工作目录必须是绝对路径', payload);
