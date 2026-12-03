@@ -165,10 +165,7 @@ function main() {
     }
     const text = readScannableText(file);
     if (text === null) continue;
-    const hits = findSecrets(text).filter(
-      (hit) =>
-        !(hit.rule === 'generic-assignment' && ENV_NAME.test(text.slice(hit.start, hit.end))),
-    );
+    const hits = findSecrets(text).filter((hit) => isSecretFinding(text, hit));
     if (hits.length === 0) {
       scanned += 1;
       continue;
@@ -198,4 +195,21 @@ function main() {
   return 0;
 }
 
-process.exitCode = main();
+/**
+ * 通用赋值命中里，只有右边是字符串字面量才算明文密钥。
+ * 函数调用、成员访问、标识符只是写了「去哪取值」，不是密钥本身。
+ * @param {string} text
+ * @param {{rule: string, start: number, end: number, length: number}} hit
+ */
+export function isSecretFinding(text, hit) {
+  if (hit.rule !== 'generic-assignment') return true;
+  const value = text.slice(hit.start, hit.end);
+  if (ENV_NAME.test(value)) return false;
+  const before = text[hit.start - 1];
+  return before === '"' || before === "'";
+}
+
+// 被单测 import 时不执行扫描；直接 node 运行时照旧。
+if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  process.exitCode = main();
+}
