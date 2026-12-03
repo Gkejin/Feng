@@ -216,7 +216,18 @@ function main() {
   run('pnpm', ['run', 'typecheck']);
   run('pnpm', ['run', 'lint']);
   run('pnpm', ['run', 'lint:tokens']);
-  if (fullUnit) run('vitest', ['run', '--config', 'config/vitest.config.ts', '--coverage']);
+  if (fullUnit)
+    run('vitest', [
+      'run',
+      '--config',
+      'config/vitest.config.ts',
+      '--coverage',
+      // 覆盖率模式显式带上全部单测根目录，保证发现和不带 --coverage 的全跑一致。
+      'apps',
+      'packages',
+      'plugins',
+      'tests/unit',
+    ]);
   else
     run('vitest', [
       'run',
