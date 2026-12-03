@@ -454,7 +454,7 @@ test('S34c：在跑数、上限改小超出提示与在跑对话保持', async (
 
     for (const id of ['s34c-1', 's34c-2', 's34c-3']) await startRunningSession(page, id);
     const feng = page.locator('.settings-member-block[data-member="feng"]');
-    await expect(feng).toContainText('正在处理 3 件事');
+    await expect(feng).toContainText('正在干 3 件');
     await expect(feng).not.toContainText('超过新上限');
 
     const limit = page.locator('#dispatch-limit-feng');
@@ -512,7 +512,7 @@ test('S34c 截图：并发正常、上限改小超出，浅深两色与两种宽
 
     await startRunningSession(page, 's34c-shot-2');
     await startRunningSession(page, 's34c-shot-3');
-    await expect(page.locator('.settings-member-block[data-member="feng"]')).toContainText('正在处理 3 件事');
+    await expect(page.locator('.settings-member-block[data-member="feng"]')).toContainText('正在干 3 件');
     const limit = page.locator('#dispatch-limit-feng');
     await limit.fill('2');
     await limit.blur();
