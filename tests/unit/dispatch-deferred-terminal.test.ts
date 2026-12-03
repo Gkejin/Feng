@@ -59,8 +59,8 @@ async function makeHarness() {
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
   };
   const latestState = (): Rpc => {
-    const last = events.filter((item) => item.event === 'dispatch/state').at(-1);
-    return isRecord(last?.payload['state']) ? last!.payload['state'] as Rpc : {};
+    const state = events.filter((item) => item.event === 'dispatch/state').at(-1)?.payload['state'];
+    return isRecord(state) ? state : {};
   };
   return { events, fire, latestState };
 }

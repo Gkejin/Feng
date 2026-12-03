@@ -7,7 +7,7 @@ const CODE = readFileSync(
   'utf8',
 );
 
-type Listener = (msg: any, sender: unknown, sendResponse: (v?: unknown) => void) => void;
+type Listener = (msg: unknown, sender: unknown, sendResponse: (v?: unknown) => void) => void;
 interface Posted {
   type: string;
   id?: string;
@@ -15,24 +15,24 @@ interface Posted {
   text?: string;
   links?: unknown[];
   step?: string;
-  [k: string]: any;
+  [k: string]: unknown;
 }
 
 /* ---------- 极简假 DOM：只实现 content.js 用到的那一小套选择器/事件 ---------- */
-type AttrCmp = { name: string; op: string; value: string; ci: boolean };
-type Part = { tag: string; classes: string[]; attrs: AttrCmp[] };
+interface AttrCmp { name: string; op: string; value: string; ci: boolean }
+interface Part { tag: string; classes: string[]; attrs: AttrCmp[] }
+interface ElEvent { type: string }
 
 function parsePart(part: string): Part {
-  const tagM = part.match(/^[a-zA-Z][\w-]*/);
+  const tagM = /^[a-zA-Z][\w-]*/.exec(part);
   const classes: string[] = [];
   for (const m of part.matchAll(/\.([\w-]+)/g)) classes.push(m[1]!);
   const attrs: AttrCmp[] = [];
   for (const m of part.matchAll(/\[([^\]]+)\]/g)) {
-    const am = m[1]!.match(
-      /^([\w-]+)(?:\s*([\^$*]?=)\s*(?:"([^"]*)"|'([^']*)'|([^\s\]i]+))\s*(i)?)?$/,
-    );
+    const am =
+      /^([\w-]+)(?:\s*([\^$*]?=)\s*(?:"([^"]*)"|'([^']*)'|([^\s\]i]+))\s*(i)?)?$/.exec(m[1]!);
     if (am) {
-      attrs.push({ name: am[1]!, op: am[2] || '', value: am[3] ?? am[4] ?? am[5] ?? '', ci: !!am[6] });
+      attrs.push({ name: am[1]!, op: am[2] ?? '', value: am[3] ?? am[4] ?? am[5] ?? '', ci: !!am[6] });
     }
   }
   return { tag: tagM ? tagM[0].toUpperCase() : '', classes, attrs };
@@ -126,13 +126,13 @@ class El {
   disabled = false;
   clicks = 0;
   onClick: (() => void) | null = null;
-  listeners: Record<string, Array<(e: any) => void>> = {};
+  listeners: Record<string, ((e: ElEvent) => void)[]> = {};
 
   constructor(tag: string, opts: { cls?: string; attrs?: Record<string, string>; text?: string } = {}) {
     this.tag = tag.toUpperCase();
-    this.classes = new Set((opts.cls || '').split(/\s+/).filter(Boolean));
-    this.attrs = { ...(opts.attrs || {}) };
-    this.text = opts.text || '';
+    this.classes = new Set((opts.cls ?? '').split(/\s+/).filter(Boolean));
+    this.attrs = { ...(opts.attrs ?? {}) };
+    this.text = opts.text ?? '';
   }
   append(child: El) {
     child.parent = this;
@@ -158,12 +158,12 @@ class El {
   getBoundingClientRect() {
     return { left: 0, top: 0, right: 100, bottom: 30, width: 100, height: 30 };
   }
-  focus() {}
-  addEventListener(type: string, fn: (e: any) => void) {
+  focus() { return undefined; }
+  addEventListener(type: string, fn: (e: ElEvent) => void) {
     (this.listeners[type] ||= []).push(fn);
   }
-  dispatchEvent(e: any) {
-    (this.listeners[e.type] || []).forEach((f) => f(e));
+  dispatchEvent(e: ElEvent) {
+    (this.listeners[e.type] ?? []).forEach((f) => f(e));
     return true;
   }
   click() {
@@ -171,15 +171,17 @@ class El {
     if (this.onClick) this.onClick();
   }
   closest(sel: string) {
-    let cur: El | null = this;
-    while (cur) {
-      if (matchesAny(cur, sel)) return cur;
-      cur = cur.parent;
-    }
-    return null;
+    const walk = (node: El | null): El | null => {
+      while (node) {
+        if (matchesAny(node, sel)) return node;
+        node = node.parent;
+      }
+      return null;
+    };
+    return walk(this);
   }
   querySelector(sel: string) {
-    return this.querySelectorAll(sel)[0] || null;
+    return this.querySelectorAll(sel)[0] ?? null;
   }
   querySelectorAll(sel: string) {
     const out: El[] = [];
@@ -195,7 +197,7 @@ class El {
 }
 
 interface Harness {
-  fire(job: any): void;
+  fire(job: unknown): void;
   posted: Posted[];
   send: El;
   editor: El;
@@ -207,18 +209,18 @@ function loadContent(): Harness {
   const posted: Posted[] = [];
   let listener: Listener | undefined;
   const root = new El('div');
-  const doc: any = {
+  const doc: Record<string, unknown> = {
     visibilityState: 'visible',
     body: root,
     querySelector: (sel: string) => root.querySelector(sel),
     querySelectorAll: (sel: string) => root.querySelectorAll(sel),
-    createRange: () => ({ selectNodeContents: () => {} }),
+    createRange: () => ({ selectNodeContents: () => undefined }),
     execCommand: () => true,
   };
-  const win: any = {
-    addEventListener: () => {},
+  const win: Record<string, unknown> = {
+    addEventListener: () => undefined,
     getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
-    getSelection: () => ({ removeAllRanges: () => {}, addRange: () => {} }),
+    getSelection: () => ({ removeAllRanges: () => undefined, addRange: () => undefined }),
   };
   class Ev {
     type: string;
@@ -226,7 +228,7 @@ function loadContent(): Harness {
       this.type = type;
     }
   }
-  const context: any = {
+  const context: Record<string, unknown> = {
     chrome: {
       runtime: {
         onMessage: { addListener: (fn: Listener) => { listener = fn; } },
@@ -250,7 +252,7 @@ function loadContent(): Harness {
   root.append(new El('button', { attrs: { 'aria-label': 'Deep Research' } }));
 
   return {
-    fire: (job) => listener!(job, undefined, () => {}),
+    fire: (job) => listener!(job, undefined, () => undefined),
     posted,
     send,
     editor,
@@ -303,7 +305,7 @@ describe('Gemini 扩展：深度研究点开始研究确认（功能代码）', 
   it('找不到「开始研究」按钮时等满 120 秒后照常等回答，不报错', async () => {
     useTimers();
     const h = loadContent();
-    h.send.onClick = () => {}; // 不出现开始研究按钮
+    h.send.onClick = () => undefined; // 不出现开始研究按钮
     globalThis.setTimeout(() => h.addResponse('迟到结果'), 122_000);
 
     h.fire({ type: 'ask', id: '2', prompt: '研究一下', deepResearch: true });

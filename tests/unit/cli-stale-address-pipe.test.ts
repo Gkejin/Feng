@@ -1,6 +1,6 @@
 // 基座地址文件过期时，命令行仍要把任务状态经管道交给开着的风，不能直写任务库。
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
+import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -72,7 +72,7 @@ async function startFakeBackend(): Promise<{
 }> {
   const path = taskMcpPipeName(`cli-stale-${process.pid}-${Math.random().toString(16).slice(2)}`);
   const seen: { token: string; command: Command }[] = [];
-  const sockets = new Set<import('node:net').Socket>();
+  const sockets = new Set<Socket>();
   const server = createServer((socket) => {
     sockets.add(socket);
     socket.on('close', () => sockets.delete(socket));
@@ -142,7 +142,7 @@ async function startFakeBackend(): Promise<{
 describe('命令行带 --task-id：基座地址过期时仍走管道', () => {
   const made: string[] = [];
   const saved: Record<string, string | undefined> = {};
-  afterEach(async () => {
+  afterEach(() => {
     for (const key of Object.keys(saved)) {
       const value = saved[key];
       if (value === undefined) delete process.env[key];
