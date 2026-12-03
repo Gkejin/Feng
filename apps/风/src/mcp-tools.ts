@@ -137,8 +137,8 @@ export function selectMcpServers(
  */
 function parametersOf(schema: unknown): TSchema | undefined {
   const base = isRecord(schema) ? schema : {};
-  if (base.type === undefined) return { type: 'object', properties: {}, ...base };
-  return base.type === 'object' ? base : undefined;
+  if (base['type'] === undefined) return { type: 'object', properties: {}, ...base };
+  return base['type'] === 'object' ? base : undefined;
 }
 
 function describeTool(server: string, tool: string, description: string | undefined): string {
@@ -161,34 +161,36 @@ export function toToolResult(
   tool: string,
 ): AgentToolResult<McpToolDetails> {
   const record = isRecord(raw) ? raw : {};
-  const items = Array.isArray(record.content) ? record.content : [];
+  const items = Array.isArray(record['content']) ? record['content'] : [];
   const texts: string[] = [];
   const images: { type: 'image'; data: string; mimeType: string }[] = [];
   let droppedImages = 0;
   for (const item of items) {
     if (!isRecord(item)) continue;
-    if (item.type === 'text' && typeof item.text === 'string') {
-      texts.push(item.text);
+    if (item['type'] === 'text' && typeof item['text'] === 'string') {
+      texts.push(item['text']);
     } else if (
-      item.type === 'image' &&
-      typeof item.data === 'string' &&
-      typeof item.mimeType === 'string'
+      item['type'] === 'image' &&
+      typeof item['data'] === 'string' &&
+      typeof item['mimeType'] === 'string'
     ) {
-      if (images.length < MAX_IMAGES_PER_RESULT && item.data.length <= MAX_IMAGE_BASE64_CHARS) {
-        images.push({ type: 'image', data: item.data, mimeType: item.mimeType });
+      if (images.length < MAX_IMAGES_PER_RESULT && item['data'].length <= MAX_IMAGE_BASE64_CHARS) {
+        images.push({ type: 'image', data: item['data'], mimeType: item['mimeType'] });
       } else {
         droppedImages += 1;
       }
-    } else if (item.type === 'resource' && isRecord(item.resource)) {
-      const uri = typeof item.resource.uri === 'string' ? item.resource.uri : '';
+    } else if (item['type'] === 'resource' && isRecord(item['resource'])) {
+      const uri = typeof item['resource']['uri'] === 'string' ? item['resource']['uri'] : '';
       texts.push(
-        typeof item.resource.text === 'string'
-          ? `[${uri}]\n${item.resource.text}`
+        typeof item['resource']['text'] === 'string'
+          ? `[${uri}]\n${item['resource']['text']}`
           : `[${uri}]（二进制内容，没带进对话）`,
       );
-    } else if (item.type === 'resource_link' && typeof item.uri === 'string') {
-      texts.push(`链接：${item.uri}${typeof item.name === 'string' ? `（${item.name}）` : ''}`);
-    } else if (item.type === 'audio') {
+    } else if (item['type'] === 'resource_link' && typeof item['uri'] === 'string') {
+      texts.push(
+        `链接：${item['uri']}${typeof item['name'] === 'string' ? `（${item['name']}）` : ''}`,
+      );
+    } else if (item['type'] === 'audio') {
       texts.push('（音频内容，没带进对话）');
     }
   }
@@ -197,7 +199,7 @@ export function toToolResult(
       `（还有 ${droppedImages} 张图没带进对话：一次最多 ${MAX_IMAGES_PER_RESULT} 张、每张不超过 5MB）`,
     );
   }
-  const structured = record.structuredContent;
+  const structured = record['structuredContent'];
   if (texts.length === 0 && structured !== undefined) texts.push(JSON.stringify(structured));
   if (texts.length === 0 && images.length === 0) texts.push('（工具没有返回内容）');
 
@@ -212,7 +214,7 @@ export function toToolResult(
     content: [...(text.length > 0 ? [{ type: 'text' as const, text }] : []), ...images],
     details: { server, tool, ...(truncation.truncated ? { truncated: true } : {}) },
     ...(structured !== undefined ? { structuredContent: structured as JsonValue } : {}),
-    ...(record.isError === true ? { isError: true } : {}),
+    ...(record['isError'] === true ? { isError: true } : {}),
   };
 }
 
