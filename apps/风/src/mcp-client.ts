@@ -130,17 +130,17 @@ function secretQueryKey(url: string): string | undefined {
 /** 读并校验 MCP服务器.json；读坏了照旧抛错，由调用方记一行、这次不接。 */
 function parseMcpConfigFile(filePath: string): McpHttpServerConfig[] {
   const parsed: unknown = JSON.parse(readFileSync(filePath, 'utf8'));
-  if (!isRecord(parsed) || !Array.isArray(parsed.servers)) {
+  if (!isRecord(parsed) || !Array.isArray(parsed['servers'])) {
     throw new Error(`MCP 配置格式不对：${filePath} 缺少 servers 数组`);
   }
-  const servers = parsed.servers.map((entry: unknown, index: number): McpHttpServerConfig => {
+  const servers = parsed['servers'].map((entry: unknown, index: number): McpHttpServerConfig => {
     if (!isRecord(entry)) throw new Error(`MCP 配置第 ${index + 1} 项不是对象`);
     const secret = secretFieldIn(entry);
     if (secret !== undefined)
       throw new Error(`MCP 配置第 ${index + 1} 项不能写密钥字段：${secret}`);
-    const name = entry.name;
-    const url = entry.url;
-    const enabled = entry.enabled;
+    const name = entry['name'];
+    const url = entry['url'];
+    const enabled = entry['enabled'];
     if (typeof name !== 'string' || name.length === 0)
       throw new Error(`MCP 配置第 ${index + 1} 项的 name 不对`);
     if (typeof url !== 'string' || !/^https?:\/\//.test(url))
@@ -173,12 +173,12 @@ export function loadMagpieMcpServers(
     log(`Magpie的MCP.json 读不了，这份里的 MCP 这次不接：${errorText(error)}`);
     return [];
   }
-  if (!isRecord(parsed) || !isRecord(parsed.mcpServers)) {
+  if (!isRecord(parsed) || !isRecord(parsed['mcpServers'])) {
     log('Magpie的MCP.json 格式不对（要 {"mcpServers":{…}}），这份里的 MCP 这次不接');
     return [];
   }
   const servers: McpServerConfig[] = [];
-  for (const [name, raw] of Object.entries(parsed.mcpServers)) {
+  for (const [name, raw] of Object.entries(parsed['mcpServers'])) {
     if (name.length === 0) {
       log('Magpie的MCP.json 里有空名字的条目，跳过');
       continue;
@@ -192,35 +192,35 @@ export function loadMagpieMcpServers(
       log(`Magpie的MCP.json 里的「${name}」有密钥字段 ${secret}，跳过`);
       continue;
     }
-    const type = raw.type;
+    const type = raw['type'];
     if (type === 'sse') {
       log(`Magpie的MCP.json 里的「${name}」是 sse 类型，风只接 http 和本机程序，跳过`);
       continue;
     }
-    if (typeof raw.command === 'string' && raw.command.length > 0) {
+    if (typeof raw['command'] === 'string' && raw['command'].length > 0) {
       servers.push({
         name,
-        command: raw.command,
-        args: Array.isArray(raw.args) ? raw.args.map((value) => envText(value)) : [],
-        env: envRecord(raw.env),
+        command: raw['command'],
+        args: Array.isArray(raw['args']) ? raw['args'].map((value) => envText(value)) : [],
+        env: envRecord(raw['env']),
         enabled: true,
         说明: MAGPIE_MCP_DESCRIPTION,
       });
       continue;
     }
-    if (typeof raw.url === 'string' && (type === undefined || type === 'http')) {
-      if (!/^https?:\/\//.test(raw.url)) {
+    if (typeof raw['url'] === 'string' && (type === undefined || type === 'http')) {
+      if (!/^https?:\/\//.test(raw['url'])) {
         log(`Magpie的MCP.json 里的「${name}」的 url 不对，跳过`);
         continue;
       }
-      const key = secretQueryKey(raw.url);
+      const key = secretQueryKey(raw['url']);
       if (key !== undefined) {
         log(`Magpie的MCP.json 里的「${name}」的 url 带密钥参数 ${key}，跳过`);
         continue;
       }
       servers.push({
         name,
-        url: raw.url,
+        url: raw['url'],
         enabled: true,
         说明: MAGPIE_MCP_DESCRIPTION,
       });
@@ -270,8 +270,8 @@ function envRecord(value: unknown): Record<string, string> {
     return Object.fromEntries(
       value
         .filter(isRecord)
-        .filter((item) => typeof item.name === 'string' && item.name !== '')
-        .map((item) => [item.name as string, envText(item.value)]),
+        .filter((item) => typeof item['name'] === 'string' && item['name'] !== '')
+        .map((item) => [item['name'] as string, envText(item['value'])]),
     );
   }
   if (!isRecord(value)) return {};
@@ -292,19 +292,19 @@ export function parseMcpServersEnv(raw: string | undefined): McpServerConfig[] {
   if (!Array.isArray(parsed)) throw new Error(`${MCP_SERVERS_ENV} 要是一个数组`);
   const servers = parsed.map((entry: unknown, index: number): McpServerConfig => {
     if (!isRecord(entry)) throw new Error(`${MCP_SERVERS_ENV} 第 ${index + 1} 项不是对象`);
-    const name = entry.name;
+    const name = entry['name'];
     if (typeof name !== 'string' || name.length === 0)
       throw new Error(`${MCP_SERVERS_ENV} 第 ${index + 1} 项的 name 不对`);
-    if (typeof entry.url === 'string') {
-      if (!/^https?:\/\//.test(entry.url))
+    if (typeof entry['url'] === 'string') {
+      if (!/^https?:\/\//.test(entry['url']))
         throw new Error(`${MCP_SERVERS_ENV} 第 ${index + 1} 项的 url 不对`);
-      return { name, url: entry.url, enabled: true };
+      return { name, url: entry['url'], enabled: true };
     }
-    const command = entry.command;
+    const command = entry['command'];
     if (typeof command !== 'string' || command.length === 0)
       throw new Error(`${MCP_SERVERS_ENV} 第 ${index + 1} 项既没有 url 也没有 command`);
-    const args = Array.isArray(entry.args) ? entry.args.map(String) : [];
-    return { name, command, args, env: envRecord(entry.env), enabled: true };
+    const args = Array.isArray(entry['args']) ? entry['args'].map(String) : [];
+    return { name, command, args, env: envRecord(entry['env']), enabled: true };
   });
   const names = new Set(servers.map((server) => server.name));
   if (names.size !== servers.length) throw new Error(`${MCP_SERVERS_ENV} 的 name 不能重复`);
@@ -316,7 +316,7 @@ export function parseMcpServersEnv(raw: string | undefined): McpServerConfig[] {
  * 风跑在 Electron 自带的 Node 里时，派活交来的命令往往就是同一个 electron.exe，要带上按 Node 跑的开关才起得来。
  */
 function stdioEnv(env: Record<string, string>): Record<string, string> {
-  const runAsNode = process.env.ELECTRON_RUN_AS_NODE;
+  const runAsNode = process.env['ELECTRON_RUN_AS_NODE'];
   return { ...(runAsNode ? { ELECTRON_RUN_AS_NODE: runAsNode } : {}), ...env };
 }
 
