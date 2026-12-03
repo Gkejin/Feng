@@ -21,6 +21,7 @@ const CLOSE_ERROR = '连接器已关闭';
 const RATE_LIMIT_ERROR = 'Gemini 提示限流，已改成一次只跑一件';
 const RATE_LIMIT_ERROR_SEARCH = '谷歌搜索提示限流，已改成一次只跑一件';
 const DEFAULT_MAX_TABS = 3;
+const CLIENT_PATH = '/gemini-client';
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -31,6 +32,17 @@ function tokenEquals(input, expected) {
   const b = Buffer.from(expected, 'utf8');
   if (a.length !== b.length) return false;
   return timingSafeEqual(a, b);
+}
+
+function isLoopbackOrigin(origin) {
+  // 本机非浏览器进程通常不带 Origin；浏览器带的话只认 127.0.0.1。
+  if (origin === undefined) return true;
+  if (typeof origin !== 'string') return false;
+  try {
+    return new URL(origin).hostname === '127.0.0.1';
+  } catch {
+    return false;
+  }
 }
 
 function send(ws, payload) {
@@ -262,29 +274,67 @@ export async function createBridge(options) {
     ws.on('error', drop);
   });
 
+  // 本机代问：占着端口的这一方把消息交给上面那套 ask/result，回执原路送回。
+  wss.on('gemini-client', (ws) => {
+    ws.on('message', (data) => {
+      const payload = readFrame(data);
+      if (payload === null) return;
+      const id = payload['id'];
+      const args = payload['args'];
+      const params = Array.isArray(args) ? args : [args];
+      let out;
+      if (payload['op'] === 'ask') {
+        const first = params[0];
+        out = isRecord(first)
+          ? ask(first['prompt'], first['deepResearch'] === true, first['site'])
+          : ask(first, params[1] === true, params[2]);
+      } else if (payload['op'] === 'result') {
+        const first = params[0];
+        out = result(isRecord(first) ? first['id'] : first);
+      } else {
+        send(ws, { id, ok: false, error: 'op 只能是 ask 或 result' });
+        return;
+      }
+      if (out['status'] === 'failed' && typeof out['error'] === 'string') {
+        send(ws, { id, ok: false, error: out['error'] });
+      } else {
+        send(ws, { id, ok: true, data: out });
+      }
+    });
+    ws.on('error', () => undefined);
+  });
+
   server.on('upgrade', (req, socket, head) => {
-    let pathOk = false;
+    let pathname = '';
     let tokenOk = false;
     let originOk = false;
     try {
       const url = new URL(req.url ?? '', 'http://127.0.0.1');
-      pathOk = url.pathname === BRIDGE_PATH;
+      pathname = url.pathname;
       tokenOk = tokenEquals(url.searchParams.get('token'), token);
       const origin = req.headers.origin;
-      originOk =
-        origin === undefined ||
-        (typeof origin === 'string' && /^chrome-extension:\/\//i.test(origin));
+      if (pathname === BRIDGE_PATH) {
+        originOk =
+          origin === undefined ||
+          (typeof origin === 'string' && /^chrome-extension:\/\//i.test(origin));
+      } else if (pathname === CLIENT_PATH) {
+        originOk = isLoopbackOrigin(origin);
+      }
     } catch {
       // 地址和头都不靠谱，按拒绝处理。
     }
-    if (!pathOk || !tokenOk || !originOk) {
+    const isBridge = pathname === BRIDGE_PATH;
+    const isClient = pathname === CLIENT_PATH;
+    if ((!isBridge && !isClient) || !tokenOk || !originOk) {
       wss.handleUpgrade(req, socket, head, (ws) => {
         ws.on('error', () => undefined);
         ws.close(REJECT_CLOSE_CODE);
       });
       return;
     }
-    wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+    wss.handleUpgrade(req, socket, head, (ws) =>
+      wss.emit(isClient ? 'gemini-client' : 'connection', ws, req),
+    );
   });
 
   async function close() {
