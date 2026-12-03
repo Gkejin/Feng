@@ -12,6 +12,7 @@ interface Harness {
   readonly emitted: EmittedEvent[];
   readonly requests: { method: string; params: Record<string, unknown> }[];
   driver: ReturnType<typeof createAcpDriver>;
+  dispatch(event: string, payload: unknown): void;
 }
 
 function createHarness(configOverrides?: Record<string, string>): Harness {
@@ -91,14 +92,20 @@ function createHarness(configOverrides?: Record<string, string>): Harness {
     },
   };
   const resources: AcpDriverResources = { job: { spawn: () => Promise.resolve(job) } };
+  const eventListeners = new Map<string, Array<(payload: unknown) => void>>();
   const ctx: AcpDriverContext = {
     emit(type, payload) {
       emitted.push({ type, payload });
     },
-    on() {
+    on(event, listener) {
+      const handlers = eventListeners.get(event) ?? [];
+      handlers.push(listener);
+      eventListeners.set(event, handlers);
       return {
         dispose(): void {
-          // 假上下文不需要释放监听。
+          const current = eventListeners.get(event) ?? [];
+          const index = current.indexOf(listener);
+          if (index >= 0) current.splice(index, 1);
         },
       };
     },
@@ -107,7 +114,10 @@ function createHarness(configOverrides?: Record<string, string>): Harness {
     cwd: process.cwd(),
     ...(configOverrides !== undefined ? { configOverrides } : {}),
   });
-  return { emitted, requests, driver };
+  const dispatch = (event: string, payload: unknown): void => {
+    for (const listener of [...(eventListeners.get(event) ?? [])]) listener(payload);
+  };
+  return { emitted, requests, driver, dispatch };
 }
 
 function envEvents(emitted: readonly EmittedEvent[]): EmittedEvent[] {
@@ -153,6 +163,63 @@ describe('会话环境事件', () => {
         model: 'haiku',
         permissionMode: 'auto',
       });
+    } finally {
+      await harness.driver.dispose();
+    }
+  });
+});
+
+describe('失效会话命令静默跳过', () => {
+  function command(op: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      type: 'acp/command',
+      targetPluginId: 'acp-driver',
+      pluginId: 'dispatch',
+      op,
+      ...extra,
+    };
+  }
+
+  function attentionEvents(emitted: readonly EmittedEvent[]): EmittedEvent[] {
+    return emitted.filter((item) => item.type === 'member/attention');
+  }
+
+  function flush(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  it('已失效会话收到命令不触发 attention，调用方仍拿到失败', async () => {
+    const harness = createHarness();
+    try {
+      harness.driver.apply();
+      await harness.driver.handle({ op: 'start' });
+      await harness.driver.handle({ op: 'kill-parent', sessionId: 'env-session' });
+
+      harness.dispatch(
+        'acp/command',
+        command('prompt', { sessionId: 'env-session', text: '再来一轮' }),
+      );
+      await flush();
+      expect(attentionEvents(harness.emitted)).toHaveLength(0);
+
+      await expect(
+        harness.driver.handle({ op: 'prompt', sessionId: 'env-session', text: '再来一轮' }),
+      ).rejects.toThrow(/已失效/);
+      expect(attentionEvents(harness.emitted)).toHaveLength(0);
+    } finally {
+      await harness.driver.dispose();
+    }
+  });
+
+  it('正常会话命令失败仍触发一次 attention', async () => {
+    const harness = createHarness();
+    try {
+      harness.driver.apply();
+      harness.dispatch('acp/command', command('no-such-op'));
+      await flush();
+      const events = attentionEvents(harness.emitted);
+      expect(events).toHaveLength(1);
+      expect(events[0].payload).toMatchObject({ reason: 'aborted', title: 'ACP 命令失败' });
     } finally {
       await harness.driver.dispose();
     }

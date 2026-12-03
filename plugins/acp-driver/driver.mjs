@@ -1421,7 +1421,11 @@ export function createAcpDriver(ctx, resources, options = {}) {
     const requested =
       typeof payload?.sessionId === 'string' && payload.sessionId !== '' ? payload.sessionId : null;
     if (requested !== null && deadSessions.has(requested)) {
-      throw new Error(`成员进程已退出，会话 ${requested} 已失效，请重新发起`);
+      // 失效会话是常态（成员每轮重连都会撞上）：调用方照常拿到失败，
+      // 但打上标记让命令入口的兜底播报静默跳过，不再每轮弹「ACP 命令失败」。
+      const error = new Error(`成员进程已退出，会话 ${requested} 已失效，请重新发起`);
+      error.sessionUnavailable = true;
+      throw error;
     }
     if (requested === null && active !== null) {
       // active 只属于启动它的成员，不能把别人的话塞进去。
@@ -1679,7 +1683,8 @@ export function createAcpDriver(ctx, resources, options = {}) {
     session.turns = session.turns
       .then(() => (session.closed ? undefined : job()))
       .catch((error) => {
-        if (session.closed) {
+        // 已关闭或已失效的会话不再发失败通知；别的失败照旧报。
+        if (session.closed || deadSessions.has(session.sessionId)) {
           return;
         }
         attention(session, 'aborted', failTitle, errorReason(error), false);
@@ -1951,7 +1956,11 @@ export function createAcpDriver(ctx, resources, options = {}) {
         return;
       }
       void handle(record).catch((error) => {
-        if (error instanceof Error && error.cwdNotified === true) {
+        // 会话已关闭/已失效是静默跳过；cwd 已在上面提示过；别的失败照旧播报。
+        if (
+          error instanceof Error &&
+          (error.cwdNotified === true || error.sessionUnavailable === true)
+        ) {
           return;
         }
         emit(MEMBER_ATTENTION_EVENT, {
