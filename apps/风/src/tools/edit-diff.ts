@@ -135,7 +135,7 @@ function getReplacementLineRange(lines: LineSpan[], replacement: TextReplacement
   let startLine = -1;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (replacementStart >= line.start && replacementStart < line.end) {
+    if (line && replacementStart >= line.start && replacementStart < line.end) {
       startLine = i;
       break;
     }
@@ -145,7 +145,7 @@ function getReplacementLineRange(lines: LineSpan[], replacement: TextReplacement
   }
 
   let endLine = startLine;
-  while (endLine < lines.length && lines[endLine].end < replacementEnd) {
+  while (endLine < lines.length && (lines[endLine]?.end ?? Infinity) < replacementEnd) {
     endLine++;
   }
   if (endLine >= lines.length) {
@@ -159,6 +159,7 @@ function applyReplacements(content: string, replacements: TextReplacement[], off
   let result = content;
   for (let i = replacements.length - 1; i >= 0; i--) {
     const replacement = replacements[i];
+    if (!replacement) continue;
     const matchIndex = replacement.matchIndex - offset;
     result =
       result.substring(0, matchIndex) +
@@ -205,12 +206,21 @@ function widenReplacementsToLines(
   }
 
   return groups.map((group) => {
-    const groupStartOffset = baseLines[group.startLine].start;
-    const groupEndOffset = baseLines[group.endLine - 1].end;
-    const originalStart = originalLines[group.startLine].start;
+    const baseStartLine = baseLines[group.startLine];
+    const baseEndLine = baseLines[group.endLine - 1];
+    const originalStartLine = originalLines[group.startLine];
+    const originalEndLine = originalLines[group.endLine - 1];
+    if (!baseStartLine || !baseEndLine || !originalStartLine || !originalEndLine) {
+      throw new Error(
+        'Cannot preserve unchanged lines because the base content has a different line count.',
+      );
+    }
+    const groupStartOffset = baseStartLine.start;
+    const groupEndOffset = baseEndLine.end;
+    const originalStart = originalStartLine.start;
     return {
       matchIndex: originalStart,
-      matchLength: originalLines[group.endLine - 1].end - originalStart,
+      matchLength: originalEndLine.end - originalStart,
       newText: applyReplacements(
         baseContent.slice(groupStartOffset, groupEndOffset),
         group.replacements,
@@ -363,7 +373,7 @@ export function applyEditsToNormalizedContent(
   }));
 
   for (let i = 0; i < normalizedEdits.length; i++) {
-    if (normalizedEdits[i].oldText.length === 0) {
+    if (normalizedEdits[i]?.oldText.length === 0) {
       throw getEmptyOldTextError(path, i, normalizedEdits.length);
     }
   }
@@ -379,6 +389,7 @@ export function applyEditsToNormalizedContent(
   const matchedEdits: MatchedEdit[] = [];
   for (let i = 0; i < normalizedEdits.length; i++) {
     const edit = normalizedEdits[i];
+    if (!edit) continue;
     const matchResult = fuzzyFindText(replacementBaseContent, edit.oldText);
     if (!matchResult.found) {
       throw getNotFoundError(path, i, normalizedEdits.length);
@@ -401,7 +412,7 @@ export function applyEditsToNormalizedContent(
   for (let i = 1; i < matchedEdits.length; i++) {
     const previous = matchedEdits[i - 1];
     const current = matchedEdits[i];
-    if (previous.matchIndex + previous.matchLength > current.matchIndex) {
+    if (previous && current && previous.matchIndex + previous.matchLength > current.matchIndex) {
       throw new Error(
         `edits[${previous.editIndex}] and edits[${current.editIndex}] overlap in ${path}. Merge them into one edit or target disjoint regions.`,
       );
@@ -488,6 +499,7 @@ function formatDisplayDiff(
 
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i];
+    if (!part) continue;
     const raw = part.value.split('\n');
     if (raw[raw.length - 1] === '') {
       raw.pop();
@@ -513,7 +525,8 @@ function formatDisplayDiff(
       lastWasChange = true;
     } else {
       // Context lines - only show a few before/after changes
-      const nextPartIsChange = i < parts.length - 1 && (parts[i + 1].added || parts[i + 1].removed);
+      const nextPartIsChange =
+        i < parts.length - 1 && ((parts[i + 1]?.added ?? false) || (parts[i + 1]?.removed ?? false));
       const hasLeadingChange = lastWasChange;
       const hasTrailingChange = nextPartIsChange;
 
