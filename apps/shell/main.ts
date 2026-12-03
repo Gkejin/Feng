@@ -275,6 +275,7 @@ import {
   createTray,
   handleWindowClose,
   notifyTrayHideOnce,
+  quitScopeOf,
   type ShellQuitTrigger,
   TRAY_HIDE_NOTICE_SETTING_KEY,
 } from './src/tray';
@@ -1379,6 +1380,10 @@ const quitShell = createShellQuitter({
 
 /** 连基座一起退：托盘「退出风（含后台）」、系统关机、换版本交接、启动失败走这条。 */
 function quitApp(trigger: ShellQuitTrigger = 'tray-quit'): void {
+  // 退出期间成员断线会冒「成员出错了」「ACP 命令失败」，这些不该再弹；只退界面时照旧提醒。
+  if (quitScopeOf(trigger) === 'with-base') {
+    notifier.setQuiet(true);
+  }
   quitShell(trigger);
 }
 

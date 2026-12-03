@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import {
   buildTrayMenuTemplate,
@@ -139,6 +140,34 @@ describe('托盘两项各退到哪一层', () => {
     quit('tray-quit');
     expect(prepareBaseShutdown).not.toHaveBeenCalled();
     expect(shutdownShell).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** 主进程起不来单测（要 Electron 运行时），退出静音只钉住 main.ts 里的接线。 */
+const mainSource = readFileSync(new URL('../main.ts', import.meta.url), 'utf8');
+
+function quitAppBody(): string {
+  const index = mainSource.indexOf('function quitApp(');
+  expect(index).toBeGreaterThanOrEqual(0);
+  return mainSource.slice(index, mainSource.indexOf('\n}', index));
+}
+
+describe('退出时通知静音', () => {
+  it('退出含后台时先静音再关停', () => {
+    const body = quitAppBody();
+    const mute = body.indexOf('notifier.setQuiet(true)');
+    const quitShell = body.indexOf('quitShell(trigger)');
+    expect(body).toContain("if (quitScopeOf(trigger) === 'with-base') {");
+    expect(mute).toBeGreaterThanOrEqual(0);
+    // 静音要在 quitShell 之前：喊基座收手、停基座都在这之后。
+    expect(quitShell).toBeGreaterThan(mute);
+  });
+
+  it('只关窗口不退后台时不静音', () => {
+    const shutdown = mainSource.indexOf('function shutdownShellUi(): void');
+    expect(shutdown).toBeGreaterThanOrEqual(0);
+    const body = mainSource.slice(shutdown, mainSource.indexOf('app.quit()', shutdown));
+    expect(body).not.toContain('setQuiet');
   });
 });
 
