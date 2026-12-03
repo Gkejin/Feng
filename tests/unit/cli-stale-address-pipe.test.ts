@@ -172,9 +172,9 @@ describe('命令行带 --task-id：基座地址过期时仍走管道', () => {
       saved[key] = process.env[key];
     }
     // 管道名经 FENG_MCP_PIPE 覆盖：和数据文件夹算出来的名字无关，照样是同一条已装版管道。
-    process.env.FENG_MCP_PIPE = backend.path;
-    process.env.FENG_DATA_DIR = dir;
-    process.env.FENG_NO_AUTOSTART = '1';
+    process.env['FENG_MCP_PIPE'] = backend.path;
+    process.env['FENG_DATA_DIR'] = dir;
+    process.env['FENG_NO_AUTOSTART'] = '1';
 
     let directOpened = false;
     const directCalls: string[] = [];

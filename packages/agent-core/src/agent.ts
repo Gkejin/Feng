@@ -73,9 +73,9 @@ type MutableAgentState = Omit<
   'isStreaming' | 'streamingMessage' | 'pendingToolCalls' | 'errorMessage'
 > & {
   isStreaming: boolean;
-  streamingMessage?: AgentMessage;
+  streamingMessage?: AgentMessage | undefined;
   pendingToolCalls: Set<string>;
-  errorMessage?: string;
+  errorMessage?: string | undefined;
 };
 
 /** Initial state for {@link Agent}. `systemPrompt` and `tools` become the leading system message unless `messages` already starts with one. */
@@ -212,45 +212,54 @@ export class Agent {
   private readonly followUpQueue: PendingMessageQueue;
 
   public convertToLlm: (messages: AgentMessage[]) => Message[] | Promise<Message[]>;
-  public transformContext?: (
-    messages: AgentMessage[],
-    signal?: AbortSignal,
-  ) => Promise<AgentMessage[]>;
+  public transformContext?:
+    | ((messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>)
+    | undefined;
   public streamFunction: StreamFn;
-  public getApiKey?: (provider: string) => Promise<string | undefined> | string | undefined;
+  public getApiKey?:
+    | ((provider: string) => Promise<string | undefined> | string | undefined)
+    | undefined;
   public onPayload?: SimpleStreamOptions['onPayload'];
   public onResponse?: SimpleStreamOptions['onResponse'];
   public onProviderStreamEvent?: SimpleStreamOptions['onProviderStreamEvent'];
-  public beforeToolCall?: (
-    context: BeforeToolCallContext,
-    signal?: AbortSignal,
-  ) => Promise<BeforeToolCallResult | undefined>;
-  public afterToolCall?: (
-    context: AfterToolCallContext,
-    signal?: AbortSignal,
-  ) => Promise<AfterToolCallResult | undefined>;
-  public finishTurn?: FinishTurn;
-  public prepareRequest?: PrepareRequest;
-  public prepareNextTurn?: (
-    signal?: AbortSignal,
-  ) => Promise<AgentLoopTurnUpdate | undefined> | AgentLoopTurnUpdate | undefined;
-  public prepareNextTurnWithContext?: (
-    context: PrepareNextTurnContext,
-    signal?: AbortSignal,
-  ) => Promise<AgentLoopTurnUpdate | undefined> | AgentLoopTurnUpdate | undefined;
-  private activeRun?: ActiveRun;
+  public beforeToolCall?:
+    | ((
+        context: BeforeToolCallContext,
+        signal?: AbortSignal,
+      ) => Promise<BeforeToolCallResult | undefined>)
+    | undefined;
+  public afterToolCall?:
+    | ((
+        context: AfterToolCallContext,
+        signal?: AbortSignal,
+      ) => Promise<AfterToolCallResult | undefined>)
+    | undefined;
+  public finishTurn?: FinishTurn | undefined;
+  public prepareRequest?: PrepareRequest | undefined;
+  public prepareNextTurn?:
+    | ((
+        signal?: AbortSignal,
+      ) => Promise<AgentLoopTurnUpdate | undefined> | AgentLoopTurnUpdate | undefined)
+    | undefined;
+  public prepareNextTurnWithContext?:
+    | ((
+        context: PrepareNextTurnContext,
+        signal?: AbortSignal,
+      ) => Promise<AgentLoopTurnUpdate | undefined> | AgentLoopTurnUpdate | undefined)
+    | undefined;
+  private activeRun?: ActiveRun | undefined;
   /** Session identifier forwarded to providers for cache-aware backends. */
-  public sessionId?: string;
+  public sessionId?: string | undefined;
   /** Optional per-level thinking token budgets forwarded to the stream function. */
-  public thinkingBudgets?: ThinkingBudgets;
+  public thinkingBudgets?: ThinkingBudgets | undefined;
   /** Preferred transport forwarded to the stream function. */
   public transport: Transport;
   /** Optional cap for provider-requested retry delays. */
-  public maxRetryDelayMs?: number;
+  public maxRetryDelayMs?: number | undefined;
   /** Tool execution strategy for assistant messages that contain multiple tool calls. */
   public toolExecution: ToolExecutionMode;
   /** Request identity forwarded to the stream function, over `DEFAULT_AGENT_IDENTITY`. */
-  public identity?: ClientIdentity;
+  public identity?: ClientIdentity | undefined;
 
   constructor(options: AgentOptions) {
     // Older compiled consumers may omit options or streamFn even though the current API requires them.
@@ -302,7 +311,7 @@ export class Agent {
    * Assigning `state.tools` or `state.messages` copies the provided top-level array.
    */
   get state(): AgentState {
-    return this._state;
+    return this._state as AgentState;
   }
 
   /** Controls how queued steering messages are drained. */
@@ -533,7 +542,7 @@ export class Agent {
         return Promise.resolve(this.steeringQueue.drain());
       },
       getFollowUpMessages: () => Promise.resolve(this.followUpQueue.drain()),
-    };
+    } as AgentLoopConfig;
   }
 
   private async runWithLifecycle(executor: (signal: AbortSignal) => Promise<void>): Promise<void> {
