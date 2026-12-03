@@ -165,11 +165,23 @@
       }, 0);
   }
 
-  /** 等 content script 注入；到点还没就绪就按细分原因报回去。 */
+  /** 等页面加载完、content script 注入后再投递；到点还没就绪就按细分原因报回去。 */
   function deliverWithRetry(tabId, job, deadline) {
     (function attempt() {
       const cur = asks.get(String(job.id));
       if (!cur || cur.tabId !== tabId) return;
+      // 页面还在加载时 sendMessage 会丢，先查标签页状态，complete 了才投递。
+      let tab;
+      try {
+        chrome.tabs.get(tabId, function (found) { tab = found; });
+      } catch (e) {
+        tab = null;
+      }
+      if (chrome.runtime.lastError || !tab || tab.status !== 'complete') {
+        if (Date.now() < deadline) setTimeout(attempt, 500);
+        else postError(job.id, 'no-page:not-loaded');
+        return;
+      }
       tryDeliver(tabId, job, deadline, function (ok) {
         const now = asks.get(String(job.id));
         if (!now || now.tabId !== tabId) return;
@@ -385,21 +397,22 @@
     }
   });
 
-  chrome.runtime.onInstalled.addListener(function () {
+  // 启动/唤醒先重读一次引导文件：importScripts 可能命中缓存里的旧口令，
+  // fetch 绕过缓存读最新的。口令变了 refreshBootstrap 会自己重连，没变就补连一次。
+  function startBridge() {
     ensureAlarm();
-    connect();
-  });
+    refreshBootstrap(function () {
+      if (!connected && !connecting) connect();
+    });
+  }
 
-  chrome.runtime.onStartup.addListener(function () {
-    ensureAlarm();
-    connect();
-  });
+  chrome.runtime.onInstalled.addListener(startBridge);
+  chrome.runtime.onStartup.addListener(startBridge);
 
-  ensureAlarm();
   if (hasPairing()) {
     setStatus('offline', '等待连接');
   } else {
     setStatus('unpaired', '没找到 src/bootstrap.js 里的配对信息');
   }
-  connect();
+  startBridge();
 })();
