@@ -15,6 +15,6 @@ describe('窗口 helper 的纯逻辑', () => {
 
   it('主题与宽度档位只有一处定义，示意图与门禁按同一顺序遍历', () => {
     expect(THEMES).toEqual(['light', 'dark']);
-    expect(SHOT_WIDTHS).toEqual([1280, 1024]);
+    expect(SHOT_WIDTHS).toEqual([1440, 1024]);
   });
 });
