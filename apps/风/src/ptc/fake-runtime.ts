@@ -50,7 +50,7 @@ interface Cursor {
 }
 
 function skipSpace(cursor: Cursor): void {
-  while (cursor.at < cursor.text.length && /\s/.test(cursor.text[cursor.at])) cursor.at += 1;
+  while (cursor.at < cursor.text.length && /\s/.test(cursor.text[cursor.at] ?? '')) cursor.at += 1;
 }
 
 function parseString(cursor: Cursor): string {
@@ -199,15 +199,17 @@ async function evaluate(
 
   const parallel = /^Promise\.all\(\s*\[([\s\S]*)\]\s*\)$/.exec(text);
   if (parallel) {
-    const items = splitTopLevel(parallel[1], ',').filter((item) => item.length > 0);
+    const items = splitTopLevel(parallel[1] ?? '', ',').filter((item) => item.length > 0);
     return Promise.all(items.map((item) => evaluate(item, request, env)));
   }
 
   const call = /^([A-Za-z_$][\w$]*)\(([\s\S]*)\)$/.exec(text);
   if (call) {
-    const binding = request.tools[call[1]];
-    if (!binding) throw new ParseError(`假运行时：没有绑定工具 ${call[1]}`);
-    const argsText = call[2].trim();
+    const name = call[1];
+    if (name === undefined) throw new ParseError('假运行时：解析不出工具调用名');
+    const binding = request.tools[name];
+    if (!binding) throw new ParseError(`假运行时：没有绑定工具 ${name}`);
+    const argsText = (call[2] ?? '').trim();
     const args = argsText.length === 0 ? {} : parseLiteralValue({ text: argsText, at: 0 }, env);
     if (typeof args !== 'object' || args === null || Array.isArray(args)) {
       throw new ParseError('假运行时：工具参数必须是对象');
@@ -245,21 +247,21 @@ export function createFakeRuntime(): PtcRuntime {
           /^throw\s+(?:new\s+Error\s*)?\(([\s\S]*)\)$/.exec(text) ??
           /^throw\s+([\s\S]+)$/.exec(text);
         if (thrown) {
-          const value = await evaluate(thrown[1], request, env);
+          const value = await evaluate(thrown[1] ?? '', request, env);
           throw new Error(String(value));
         }
 
         const inspectCall = /^inspect\(([\s\S]*)\)$/.exec(text);
         if (inspectCall) {
-          const args = splitTopLevel(inspectCall[1], ',').filter((arg) => arg.length > 0);
+          const args = splitTopLevel(inspectCall[1] ?? '', ',').filter((arg) => arg.length > 0);
           for (const arg of args) request.inspect(await evaluate(arg, request, env));
           continue;
         }
 
         const arrayAssignment = /^(?:const|let|var)\s*\[([\w$,\s]+)\]\s*=\s*([\s\S]+)$/.exec(text);
         if (arrayAssignment) {
-          const names = splitTopLevel(arrayAssignment[1], ',');
-          const values = await evaluate(arrayAssignment[2], request, env);
+          const names = splitTopLevel(arrayAssignment[1] ?? '', ',');
+          const values = await evaluate(arrayAssignment[2] ?? '', request, env);
           if (!Array.isArray(values)) throw new ParseError('假运行时：数组解构的右边不是数组');
           names.forEach((name, index) => {
             env[name] = values[index];
@@ -269,7 +271,9 @@ export function createFakeRuntime(): PtcRuntime {
 
         const assignment = /^(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([\s\S]+)$/.exec(text);
         if (assignment) {
-          env[assignment[1]] = await evaluate(assignment[2], request, env);
+          const name = assignment[1];
+          if (name === undefined) continue;
+          env[name] = await evaluate(assignment[2] ?? '', request, env);
           continue;
         }
 

@@ -48,6 +48,26 @@ function textBlocks(message: AssistantMessage): string[] {
 /** 把多次 length 续写的片段并成一条完整回复：正文按段拼接，用量按最后那次的输入算。 */
 function mergeSegments(segments: AssistantMessage[]): AssistantMessage {
   const last = segments[segments.length - 1];
+  if (last === undefined) {
+    // 没有可合并的片段：返回空回复占位（调用处保证至少有一段，此分支仅兜类型收窄）。
+    return {
+      role: 'assistant',
+      content: [],
+      api: 'openai-completions',
+      provider: 'openai',
+      model: '',
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+      stopReason: 'stop',
+      timestamp: Date.now(),
+    };
+  }
   const output = segments.reduce((sum, segment) => sum + (segment.usage?.output ?? 0), 0);
   return {
     ...last,

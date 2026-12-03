@@ -206,7 +206,7 @@ export function truncateToBytes(
   if (Buffer.byteLength(text, 'utf8') <= maxBytes) return { text, truncated: false };
   const head = Buffer.from(text, 'utf8').subarray(0, Math.max(0, maxBytes - 64));
   let cut = head.length;
-  while (cut > 0 && (head[cut - 1] & 0xc0) === 0x80) cut -= 1;
+  while (cut > 0 && ((head[cut - 1] ?? 0) & 0xc0) === 0x80) cut -= 1;
   const note = '\n…（已截断：交回结果超过字节上限）';
   return { text: `${head.subarray(0, cut).toString('utf8')}${note}`, truncated: true };
 }
@@ -469,6 +469,7 @@ export function createRunCodeToolDefinition(
           }
 
           const durationMs = Date.now() - callStarted;
+          const paths = pathsOfArgs(args);
           const event: PtcSubcallEvent = {
             type: 'ptc_subcall',
             parentToolCallId: toolCallId,
@@ -479,7 +480,7 @@ export function createRunCodeToolDefinition(
             resultBytes: bytesOf(output),
             ok: failed === undefined,
             ...(failed ? { error: failed } : {}),
-            ...(pathsOfArgs(args) ? { paths: pathsOfArgs(args) } : {}),
+            ...(paths ? { paths } : {}),
             timestamp: Date.now(),
           };
           emit(event);

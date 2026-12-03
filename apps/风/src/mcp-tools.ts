@@ -240,7 +240,7 @@ export async function loadMcpTools(
   const settled = await Promise.allSettled(servers.map((server) => connect(server, options)));
   const clients = settled.map((outcome, index) => {
     if (outcome.status === 'fulfilled') return outcome.value;
-    const reason = `MCP ${servers[index].name} 连接失败：${errorText(outcome.reason)}`;
+    const reason = `MCP ${servers[index]?.name ?? ''} 连接失败：${errorText(outcome.reason)}`;
     log(reason);
     return unreachable(reason);
   });
@@ -248,6 +248,7 @@ export async function loadMcpTools(
   const summaries: McpServerSummary[] = [];
   for (const [index, server] of servers.entries()) {
     const client = clients[index];
+    if (client === undefined) continue;
     const tools = await client.listTools();
     if (tools.length > MAX_TOOLS_PER_SERVER) {
       log(

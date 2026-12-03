@@ -186,12 +186,15 @@ export function measureContextSize(messages: AgentMessage[], reportedFrom = 0): 
   const start = Math.max(0, Math.min(reportedFrom, messages.length));
   for (let i = messages.length - 1; i >= start; i--) {
     const message = messages[i];
-    if (message.role !== 'assistant') continue;
+    if (message === undefined || message.role !== 'assistant') continue;
     const reportedUsage = contextUsageTokens(message.usage);
     if (reportedUsage <= 0) continue;
     let trailingTokens = 0;
-    for (let j = i + 1; j < messages.length; j++)
-      trailingTokens += estimateMessageTokens(messages[j]);
+    for (let j = i + 1; j < messages.length; j++) {
+      const later = messages[j];
+      if (later === undefined) continue;
+      trailingTokens += estimateMessageTokens(later);
+    }
     const reported = reportedUsage + trailingTokens;
     return {
       tokens: Math.max(estimated, reported),
@@ -224,11 +227,15 @@ export function estimateContextTokens(messages: AgentMessage[]): {
 } {
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i];
-    if (message.role !== 'assistant') continue;
+    if (message === undefined || message.role !== 'assistant') continue;
     const reported = usageTokens(message.usage);
     if (reported <= 0) continue;
     let trailing = 0;
-    for (let j = i + 1; j < messages.length; j++) trailing += estimateMessageTokens(messages[j]);
+    for (let j = i + 1; j < messages.length; j++) {
+      const later = messages[j];
+      if (later === undefined) continue;
+      trailing += estimateMessageTokens(later);
+    }
     return { tokens: reported + trailing, usageTokens: reported, trailingTokens: trailing };
   }
   let total = 0;
@@ -249,14 +256,20 @@ export function findCutPoint(messages: AgentMessage[], keepRecentTokens: number)
   let tokens = 0;
   let start = messages.length;
   for (let i = messages.length - 1; i >= 0; i--) {
-    tokens += estimateMessageTokens(messages[i]);
+    const message = messages[i];
+    if (message === undefined) continue;
+    tokens += estimateMessageTokens(message);
     if (tokens > keepRecentTokens) {
       start = i + 1;
       break;
     }
     start = i;
   }
-  while (start > 0 && !isCutCandidate(messages[start])) start -= 1;
+  while (start > 0) {
+    const candidate = messages[start];
+    if (candidate === undefined || isCutCandidate(candidate)) break;
+    start -= 1;
+  }
   if (start >= messages.length) start = messages.length - 1;
   return start > 0 ? start : 0;
 }
@@ -525,7 +538,7 @@ export function createCompactor(deps: CompactorDeps): Compactor {
   const tooFrequent = (): boolean => {
     const now = Date.now();
     const cutoff = now - COMPACTION_FREQUENCY_WINDOW_MS;
-    while (compactionTimes.length > 0 && compactionTimes[0] <= cutoff) compactionTimes.shift();
+    while (compactionTimes.length > 0 && compactionTimes[0] !== undefined && compactionTimes[0] <= cutoff) compactionTimes.shift();
     if (compactionTimes.length < MAX_COMPACTIONS_PER_WINDOW) return false;
     if (now - lastWarningAt >= COMPACTION_FREQUENCY_WINDOW_MS) {
       lastWarningAt = now;

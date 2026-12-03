@@ -98,13 +98,15 @@ export function prepareResumedMessages(messages: AgentMessage[]): AgentMessage[]
   const result = messages.slice();
 
   // 先丢掉末尾没收尾的助手半截，免得后面给它补出孤儿工具结果。
-  while (result.length > 0 && isUnfinishedAssistant(result[result.length - 1])) {
+  while (result.length > 0) {
+    const last = result[result.length - 1];
+    if (last === undefined || !isUnfinishedAssistant(last)) break;
     result.pop();
   }
 
   for (let i = result.length - 1; i >= 0; i -= 1) {
     const message = result[i];
-    if (message.role !== 'assistant') continue;
+    if (message === undefined || message.role !== 'assistant') continue;
     const calls = toolCallsOf(message);
     if (calls.length === 0) continue;
     const answered = new Set<string>();

@@ -221,6 +221,7 @@ function parseArgs(argv: string[]): CliArgs {
   ]);
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
+    if (arg === undefined) continue;
     if (valueFlags.has(arg)) {
       const next = argv[++i];
       if (next === undefined || next.startsWith('--')) {
@@ -241,7 +242,8 @@ function parseArgs(argv: string[]): CliArgs {
       positional.push(arg);
     }
   }
-  result.task = positional.at(-1);
+  const task = positional.at(-1);
+  if (task !== undefined) result.task = task;
   return result;
 }
 
@@ -1060,8 +1062,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   const sessionStream = withSessionAffinity(deps.streamFn ?? streamSimple, sessionId);
   const watchdoggedStream = withIdleWatchdog(sessionStream, {
     timeoutMs: deps.timeoutMs ?? DEFAULT_WATCHDOG_MS,
-    setTimeoutFn: deps.setTimeoutFn,
-    clearTimeoutFn: deps.clearTimeoutFn,
+    ...(deps.setTimeoutFn ? { setTimeoutFn: deps.setTimeoutFn } : {}),
+    ...(deps.clearTimeoutFn ? { clearTimeoutFn: deps.clearTimeoutFn } : {}),
     onIdle: () => {
       log(JSON.stringify({ type: 'timeout' }));
       agent.abort();
@@ -1480,7 +1482,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       const withReason = /^状态[：:]\s*没做完[：:]\s*(.+)$/u.exec(statusLine);
       input = {
         reason: withReason
-          ? withReason[1].trim()
+          ? (withReason[1] ?? '').trim()
           : statusLine !== ''
             ? statusLine
             : `交回没写状态行，请主助手看会话记录：${reply.slice(0, 200)}`,
@@ -1800,7 +1802,7 @@ async function main(): Promise<void> {
   const mcpConfig = noTask ? undefined : readMcpConfigOrSkip(log);
   const extraMcpServers = noTask ? [] : readExtraMcpServersOrSkip(log);
   process.exitCode = await runCli(args, {
-    settings,
+    ...(settings ? { settings } : {}),
     loadSystemPrompt: () => loadSystemPrompt(FENG_HOME),
     ...(mcpConfig ? { mcpConfig } : {}),
     ...(extraMcpServers.length > 0 ? { extraMcpServers } : {}),
