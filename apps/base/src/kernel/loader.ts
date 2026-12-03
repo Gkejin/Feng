@@ -380,7 +380,7 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
       const clientOnly: LoadedPlugin = {
         manifest,
         host: null,
-        dispose: async () => undefined,
+        dispose: () => Promise.resolve(),
       };
       loadedList.push(clientOnly);
       ctx.emit(PLUGIN_LOADED_EVENT, { type: PLUGIN_LOADED_EVENT, pluginId: manifest.id });

@@ -100,7 +100,8 @@ describe('界面发给外壳的命令都在白名单里', () => {
               channel === 'host:memory-command'
                 ? isMemoryCommandOp(op)
                 : (allowed.get(channel)?.includes(op) ?? true);
-            if (!ok) blocked.push(`${relative(root, join(root, file))}：backend.command({ op: '${op}' })`);
+            if (!ok)
+              blocked.push(`${relative(root, join(root, file))}：backend.command({ op: '${op}' })`);
           }
         }
       }
