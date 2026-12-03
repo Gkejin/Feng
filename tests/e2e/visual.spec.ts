@@ -99,7 +99,9 @@ test.describe('视觉基线', () => {
           await pinHealthReport(electronApp, null);
           await prepareShot({ electronApp, page, theme, width });
           await expect(page.locator(CONNECTED_TEXT)).toBeVisible();
-          await expect(page).toHaveScreenshot(shotFileName('主窗口', theme, width));
+          await expect(page).toHaveScreenshot(shotFileName('主窗口', theme, width), {
+            mask: movingParts(page),
+          });
         } finally {
           await electronApp.close();
         }
