@@ -251,14 +251,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** 任务中心回执里这一件的结果：和在线 task-board 的 centerCommand 同一形状，认不出就当没回。 */
 function centerResultOf(reply: unknown): { ok: boolean; error: string } {
-  const states = isRecord(reply) ? reply.states : undefined;
+  const states = isRecord(reply) ? reply['states'] : undefined;
   const board = isRecord(states) ? states['task-board/state'] : undefined;
-  const state = isRecord(board) ? board.state : undefined;
-  const center = isRecord(state) ? state.center : undefined;
-  const result = isRecord(center) ? center.lastResult : undefined;
+  const state = isRecord(board) ? board['state'] : undefined;
+  const center = isRecord(state) ? state['center'] : undefined;
+  const result = isRecord(center) ? center['lastResult'] : undefined;
   if (!isRecord(result)) return { ok: false, error: '任务中心没回这件的结果' };
-  if (result.ok === true) return { ok: true, error: '' };
-  const error = result.error;
+  if (result['ok'] === true) return { ok: true, error: '' };
+  const error = result['error'];
   return {
     ok: false,
     error: typeof error === 'string' && error !== '' ? error : '任务中心没接这个动作',
@@ -273,11 +273,11 @@ const THINKING_DOING = '在想下一步';
 /** 工具参数里的超时换成毫秒：timeout 按秒算，timeoutMs 按毫秒算；run_code 用整段程序时限。 */
 function doingTimeoutMsOf(toolName: string, args: unknown): number | undefined {
   if (isRecord(args)) {
-    const seconds = args.timeout;
+    const seconds = args['timeout'];
     if (typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0) {
       return seconds * 1000;
     }
-    const millis = args.timeoutMs;
+    const millis = args['timeoutMs'];
     if (typeof millis === 'number' && Number.isFinite(millis) && millis > 0) return millis;
   }
   return toolName === RUN_CODE_TOOL_NAME ? DEFAULT_TOTAL_TIMEOUT_MS : undefined;
@@ -327,9 +327,9 @@ const SHUTDOWN_SIGNAL_CODES: Readonly<Record<string, number>> = {
  */
 async function taskPipePath(): Promise<string> {
   const identity = `${hostname()}\\${userInfo().username}`;
-  const dataRoot = (process.env.FENG_DATA_DIR ?? '').trim();
+  const dataRoot = (process.env['FENG_DATA_DIR'] ?? '').trim();
   return await clientTaskMcpPipePath(
-    process.env.FENG_MCP_PIPE,
+    process.env['FENG_MCP_PIPE'],
     identity,
     dataRoot === '' ? undefined : dataRoot,
   );
@@ -376,18 +376,18 @@ async function connectTaskPipeLink(path: string, token = ''): Promise<TaskPipeLi
       } catch {
         continue;
       }
-      if (!isRecord(message) || message.protocol !== TASK_MCP_PROTOCOL) continue;
-      const id = typeof message.id === 'string' ? message.id : '';
+      if (!isRecord(message) || message['protocol'] !== TASK_MCP_PROTOCOL) continue;
+      const id = typeof message['id'] === 'string' ? message['id'] : '';
       const waiter = pending.get(id);
       if (waiter === undefined) continue;
       pending.delete(id);
       clearTimeout(waiter.timer);
-      if (message.ok === true) waiter.resolve(message.result);
+      if (message['ok'] === true) waiter.resolve(message['result']);
       else
         waiter.reject(
           new Error(
-            typeof message.error === 'string' && message.error !== ''
-              ? message.error
+            typeof message['error'] === 'string' && message['error'] !== ''
+              ? message['error']
               : '任务中心命令失败',
           ),
         );
@@ -612,7 +612,7 @@ function assistantText(message: AgentMessage): string {
   for (const part of content as unknown[]) {
     if (typeof part !== 'object' || part === null) continue;
     const record = part as Record<string, unknown>;
-    if (record.type === 'text' && typeof record.text === 'string') parts.push(record.text);
+    if (record['type'] === 'text' && typeof record['text'] === 'string') parts.push(record['text']);
   }
   return cleanReportText(parts.join('\n'));
 }
@@ -627,8 +627,8 @@ function cleanAssistantMessage(message: AgentMessage): AgentMessage {
     content: content.map((part: unknown) => {
       if (typeof part !== 'object' || part === null) return part;
       const record = part as Record<string, unknown>;
-      if (record.type !== 'text' || typeof record.text !== 'string') return part;
-      return { ...record, text: cleanReportText(record.text) };
+      if (record['type'] !== 'text' || typeof record['text'] !== 'string') return part;
+      return { ...record, text: cleanReportText(record['text']) };
     }),
   } as AgentMessage;
 }
@@ -717,7 +717,7 @@ export function redactImageDataForLog(value: unknown): unknown {
   const redacted: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(record)) {
     // 只换图片块的 base64：一张 5 MB 的图约 13 MB，整段进日志会把日志撑爆
-    if (key === 'data' && record.type === 'image' && typeof item === 'string') {
+    if (key === 'data' && record['type'] === 'image' && typeof item === 'string') {
       redacted[key] = `省略 ${item.length} 字符`;
     } else {
       redacted[key] = redactImageDataForLog(item);
@@ -852,7 +852,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   let ownTaskBridge = false;
   if (taskId !== undefined && taskBridge === undefined) {
     try {
-      taskBridge = await openTaskBridge(env.FENG_DATA_DIR, log, {
+      taskBridge = await openTaskBridge(env['FENG_DATA_DIR'], log, {
         connectTaskPipe: deps.connectTaskPipe ?? connectTaskPipeLink,
         // 测试注入了假管道就由它决定连不连，别拿真默认管道去探、误连到用户开着的后台。
         probeInstalledPipe:
@@ -997,7 +997,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       try {
         await Promise.race([
           sendTaskCommand('requeue', 'dispatcher', {
-            reason: SHUTDOWN_REQUEUE_REASONS[signal] ?? SHUTDOWN_REQUEUE_REASONS.SIGINT,
+            reason: SHUTDOWN_REQUEUE_REASONS[signal] ?? SHUTDOWN_REQUEUE_REASONS['SIGINT'],
           }),
           new Promise<void>((resolve) => {
             timer = setTimeout(() => {
