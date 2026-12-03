@@ -172,6 +172,8 @@ export interface CliDeps {
   taskBridge?: TaskBridge;
   /** 换掉连任务中心管道的实现，测试里注入；不给就按 FENG_MCP_PIPE 或本机管道名连，连不上就是风没开。 */
   connectTaskPipe?: (path: string, token?: string) => Promise<TaskPipeLink>;
+  /** 地址文件过期时空令牌探已装版后台；注入了 connectTaskPipe 的测试自己管管道，不再探真后台。 */
+  probeInstalledPipe?: () => Promise<TaskPipeLink | undefined>;
   /** 换掉「读基座地址、连不上就拉起」这段，测试里注入；不给就按数据文件夹自己找。 */
   ensureBase?: (
     dataRoot: string,
@@ -297,6 +299,8 @@ function doingTextOf(toolName: string, args: unknown): string {
 
 /** 等风回一条任务中心命令的上限：风开着时管道就在本机，超时说明风没理，当连不上处理。 */
 const TASK_PIPE_TIMEOUT_MS = 30_000;
+/** 基座地址文件过期时探已装版后台：两秒内有人答只读 state 才算后台在跑（和直写桥同一个判法）。 */
+const BARE_PIPE_PROBE_TIMEOUT_MS = 2_000;
 
 /** 收到关停信号后等任务中心回话的上限：发完就退，桥卡住也最多等这么久。 */
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 3_000;
@@ -416,6 +420,57 @@ async function connectTaskPipeLink(path: string, token = ''): Promise<TaskPipeLi
   };
 }
 
+/**
+ * 基座地址文件过期（pid 死了、令牌旧了）时，已装版后台还在默认管道上听着：
+ * 复用 plugins/dispatch/mcp/server.mjs 的 connectPipeBridge（3b7b656 那条路）按默认路径、空令牌连一次，
+ * 发只读 state 探通；两秒内有人答就把这条连接当任务中心的桥，没人答就返回 undefined，由调用方照旧试令牌或直写。
+ */
+async function connectInstalledBackendPipe(): Promise<TaskPipeLink | undefined> {
+  const { connectPipeBridge } = (await import('../../../plugins/dispatch/mcp/server.mjs')) as unknown as {
+    connectPipeBridge: (
+      path: string | undefined,
+      onclose: null,
+      token: string,
+    ) => Promise<TaskPipeLink>;
+  };
+  let link: TaskPipeLink | undefined;
+  let keep = false;
+  let settled = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<undefined>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('探任务中心管道超时')), BARE_PIPE_PROBE_TIMEOUT_MS);
+  });
+  try {
+    const answer = (async () => {
+      const open = await connectPipeBridge(undefined, null, '');
+      // 超时先到、连接才建好：当场关掉，别留一条挂着探通命令的管道。
+      if (settled) {
+        open.close();
+        return undefined;
+      }
+      link = open;
+      await open.sendCommand({
+        pluginId: 'task-board',
+        event: 'task-board/command',
+        payload: { op: 'state' },
+      });
+      return open;
+    })();
+    const found = await Promise.race([answer, deadline]);
+    if (found !== undefined) {
+      keep = true;
+      return found;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  } finally {
+    settled = true;
+    if (timer !== undefined) clearTimeout(timer);
+    if (!keep) link?.close();
+  }
+}
+
 /** 直写任务库的桥：照 plugins/dispatch/mcp/direct.mjs 的 createDirectBridge，写的是同一个任务库。 */
 async function openDirectTaskBridge(dataDir: string): Promise<TaskBridge | undefined> {
   const { createDirectBridge } = await import('../../../plugins/dispatch/mcp/direct.mjs');
@@ -442,13 +497,15 @@ function readPipeTokenFromAddressFile(dataDir: string): string {
 async function openTaskBridge(
   dataDir: string | undefined,
   log: (line: string) => void,
-  deps: Pick<CliDeps, 'connectTaskPipe' | 'openDirectTaskBridge' | 'ensureBase'>,
+  deps: Pick<CliDeps, 'connectTaskPipe' | 'openDirectTaskBridge' | 'ensureBase' | 'probeInstalledPipe'>,
 ): Promise<TaskBridge | undefined> {
   const dir = (dataDir ?? '').trim();
   let token = '';
+  let baseAlive = false;
   if (dir !== '' && deps.ensureBase !== undefined) {
     try {
       const access = await deps.ensureBase(dir);
+      baseAlive = access !== null;
       token = access?.address.token ?? '';
     } catch {
       // 地址读不到、基座没拉起来都当没有令牌；下面连不上管道就退回直写。
@@ -458,6 +515,18 @@ async function openTaskBridge(
   // 自己读出来带上，免得空令牌连管道被拒、退回直写又被「风后台在跑，改任务中心走管道」拒。
   if (token === '' && dir !== '') {
     token = readPipeTokenFromAddressFile(dir);
+  }
+  // 地址文件过期（pid 死了）时文件里的令牌是开发版留下的旧值，拿它连上也会被后台拒：
+  // 先按 3b7b656 的判法空令牌探一次默认管道，有人应答就说明已装版后台还在跑，这条连接直接用来发命令；
+  // 没人应答才照原来的令牌试连、连不上再直写。
+  if (!baseAlive && token !== '' && dir !== '') {
+    const installed = await (deps.probeInstalledPipe ?? connectInstalledBackendPipe)();
+    if (installed !== undefined) {
+      return {
+        sendCommand: (command: unknown) => installed.sendCommand(command),
+        close: () => installed.close(),
+      };
+    }
   }
   // 先试管道：连得上就经管道发，这条判断就是「风开没开」。
   // 照 派满风.cjs 的 connectOnce：令牌不对连不上就再不带令牌试一次（老版窗口的管道不验令牌）；
@@ -785,6 +854,11 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     try {
       taskBridge = await openTaskBridge(env.FENG_DATA_DIR, log, {
         connectTaskPipe: deps.connectTaskPipe ?? connectTaskPipeLink,
+        // 测试注入了假管道就由它决定连不连，别拿真默认管道去探、误连到用户开着的后台。
+        probeInstalledPipe:
+          deps.connectTaskPipe === undefined
+            ? connectInstalledBackendPipe
+            : (deps.probeInstalledPipe ?? (() => Promise.resolve(undefined))),
         openDirectTaskBridge: deps.openDirectTaskBridge ?? openDirectTaskBridge,
         ensureBase:
           deps.ensureBase ??
