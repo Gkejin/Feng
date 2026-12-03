@@ -2,7 +2,7 @@
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, parse } from 'node:path';
-import { expect, test, type ElectronApplication } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { launchApp } from './helpers/appWindow';
 
 /**
@@ -24,12 +24,6 @@ interface PortableRecordProbe {
   readonly welcomed?: boolean;
 }
 
-interface DebugProbe {
-  readonly groupStates?: readonly {
-    readonly groups?: readonly { readonly id: string }[];
-  }[];
-}
-
 function readRecord(exeDir: string): PortableRecordProbe | null {
   const file = join(exeDir, '数据', '缓存', '便携状态.json');
   if (!existsSync(file)) return null;
@@ -41,14 +35,9 @@ function readRecord(exeDir: string): PortableRecordProbe | null {
   }
 }
 
-function hasButlerGroup(electronApp: ElectronApplication): Promise<boolean> {
-  return electronApp.evaluate(() => {
-    const debug = (globalThis as typeof globalThis & { __fengAppDebug?: DebugProbe })
-      .__fengAppDebug;
-    return (debug?.groupStates ?? []).some((state) =>
-      (state.groups ?? []).some((group) => group.id === 'group-butler'),
-    );
-  });
+/** 第一次打开自动建好「主对话」，带着数据再开时当前群也可能是显式建的群：界面上总归有小组。 */
+async function groupCount(page: Page): Promise<number> {
+  return page.getByRole('list', { name: '帮手小组列表' }).locator('.group-item').count();
 }
 
 /** 应用关了以后基座和插件宿主还要一会儿才放开数据库文件，拷的时候碰上占用就等一等再拷。 */
@@ -78,9 +67,9 @@ async function openAndCheck(exeDir: string, exeName: string): Promise<void> {
       join(exeDir, '数据', '缓存', '应用').toLowerCase(),
     );
     await expect
-      .poll(() => hasButlerGroup(electronApp), { message: '管家群没出来', timeout: 60_000 })
-      .toBe(true);
-    // 打开记录写完才算这一次走完：首次启动建群、说第一句、跑体检之后写。
+      .poll(() => groupCount(page), { message: '主对话或小组没出来', timeout: 60_000 })
+      .toBeGreaterThan(0);
+    // 打开记录写完才算这一次走完：首次启动建主对话、说第一句、跑体检之后写。
     await expect
       .poll(() => readRecord(exeDir)?.programRoot?.toLowerCase(), {
         message: '便携状态里的程序文件夹没更新成这一次的位置',
@@ -111,7 +100,7 @@ test('便携版搬家：换两个临时文件夹各打开一次，数据跟着�
 
     await openAndCheck(first, exeName);
     const firstRecord = readRecord(first);
-    expect(firstRecord?.welcomed, '第一次打开要建管家群、说第一句').toBe(true);
+    expect(firstRecord?.welcomed, '第一次打开要建主对话、说第一句').toBe(true);
     // 程序生成的都在 数据\缓存\ 下面；数据文件夹第一层不另放东西。
     for (const sub of ['应用', '日志', '设置']) {
       expect(existsSync(join(first, '数据', '缓存', sub)), `数据\\缓存 下应当有 ${sub}`).toBe(true);

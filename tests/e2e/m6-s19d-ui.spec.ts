@@ -82,6 +82,8 @@ test.describe('S19e 空状态截图', () => {
         await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
         if (state === '群里没有成员') {
           await groups(page, { op: 'createGroup', id: 'g-empty', name: '接口联调', members: [] });
+          // 当前群已经是自动建的「主对话」，新建的群要切过去才看得到。
+          await groups(page, { op: 'switchGroup', groupId: 'g-empty' });
           await expect(page.getByRole('heading', { name: '这个帮手小组还没有成员' })).toBeVisible();
         }
         const dir = shotOutputDir();

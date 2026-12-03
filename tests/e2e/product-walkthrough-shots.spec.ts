@@ -74,6 +74,8 @@ test('走查截图：普通用户一路会看到的页面', async () => {
       name: '周末出行安排',
       members: [MEMBER],
     });
+    // 当前群已经是自动建的「主对话」，新建的群要切过去才看得到。
+    await groups(page, { op: 'switchGroup', groupId: 'g-walk' });
     const composer = page.getByRole('textbox', { name: '消息输入框' });
     await composer.fill('帮我把周五出发前要带的东西列个清单');
     await composer.press('Enter');
