@@ -263,6 +263,12 @@ contextBridge.exposeInMainWorld('fengApp', {
     }
     return ipcRenderer.invoke('host:memory-command', payload) as Promise<Record<string, unknown>>;
   },
+  scheduleCommand: (payload: Record<string, unknown>): Promise<unknown> => {
+    if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+      throw new Error('定时任务命令格式不合法');
+    }
+    return ipcRenderer.invoke('host:schedule-command', payload) as Promise<unknown>;
+  },
   knowledgeCommand: (payload: Record<string, unknown>): Promise<unknown> => {
     if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
       throw new Error('知识命令格式不合法');

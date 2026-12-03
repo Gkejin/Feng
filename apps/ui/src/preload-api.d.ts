@@ -131,6 +131,7 @@ declare global {
       groupsCommand(payload: Record<string, unknown>): Promise<readonly PluginClientEntry[]>;
       worktreesCommand(payload: Record<string, unknown>): Promise<readonly PluginClientEntry[]>;
       memoryCommand(payload: Record<string, unknown>): Promise<unknown>;
+      scheduleCommand(payload: Record<string, unknown>): Promise<unknown>;
       knowledgeCommand(payload: Record<string, unknown>): Promise<unknown>;
       knowledgeRecommendCommand(payload: {
         directory: string;

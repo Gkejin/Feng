@@ -325,6 +325,16 @@ const HOST_MEMBER_FENG_COMMAND_CHANNEL = 'host:member-feng-command';
 const HOST_MEMBER_MARVIS_COMMAND_CHANNEL = 'host:member-marvis-command';
 const HOST_BUTLER_COMMAND_CHANNEL = 'host:butler-command';
 const HOST_MEMORY_COMMAND_CHANNEL = 'host:memory-command';
+const HOST_SCHEDULE_COMMAND_CHANNEL = 'host:schedule-command';
+
+/** 定时任务插件的命令白名单：界面只能转这几条给它。 */
+const SCHEDULE_COMMAND_OPS: readonly string[] = [
+  'schedule-add',
+  'schedule-pause',
+  'schedule-resume',
+  'schedule-remove',
+  'schedule-list',
+];
 const HOST_KNOWLEDGE_COMMAND_CHANNEL = 'host:knowledge-command';
 const HOST_KNOWLEDGE_RECOMMEND_CHANNEL = 'host:knowledge-recommend-command';
 const HOST_KNOWLEDGE_PASSAGES_CHANNEL = 'host:knowledge-passages-command';
@@ -1845,6 +1855,24 @@ ipcMain.handle(HOST_MEMORY_COMMAND_CHANNEL, async (event, payload: unknown) => {
   }
 });
 
+ipcMain.handle(HOST_SCHEDULE_COMMAND_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload)) {
+    throw new Error('定时任务命令格式不对');
+  }
+  const op = payload['op'];
+  if (typeof op !== 'string' || !SCHEDULE_COMMAND_OPS.includes(op)) {
+    throw new Error('定时任务命令不在白名单里');
+  }
+  try {
+    return await sendM7PluginCommand('schedule', SCHEDULE_COMMAND_EVENT, { ...payload, op });
+  } catch (error: unknown) {
+    throw toCommandError(error);
+  }
+});
+
 let knowledgeScanDirectory = '';
 const knowledgeIndexedPaths = new Set<string>();
 const knowledgeFileValidator = createKnowledgeFileValidator({
@@ -2188,13 +2216,6 @@ ipcMain.handle(HOST_DISPATCH_COMMAND_CHANNEL, async (event, payload: unknown) =>
     throw new Error('派活命令格式不对');
   }
   const op = payload['op'];
-  const scheduleOps = [
-    'schedule-add',
-    'schedule-pause',
-    'schedule-resume',
-    'schedule-remove',
-    'schedule-list',
-  ];
   const allowedOps = [
     'state',
     'configure',
@@ -2233,7 +2254,7 @@ ipcMain.handle(HOST_DISPATCH_COMMAND_CHANNEL, async (event, payload: unknown) =>
   }
   try {
     // 定时任务已经搬进自己的插件：这五条指令转给它，界面发命令的地方下一轮跟着搬。
-    if (scheduleOps.includes(op)) {
+    if (SCHEDULE_COMMAND_OPS.includes(op)) {
       return await sendM7PluginCommand('schedule', SCHEDULE_COMMAND_EVENT, commandPayload);
     }
     return await sendM7PluginCommand('dispatch', DISPATCH_COMMAND_EVENT, commandPayload);
