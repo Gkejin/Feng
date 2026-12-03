@@ -1104,6 +1104,9 @@ function onShellEvent(event: PluginEvent): void {
     if (latestDispatchState !== null) {
       const state = { ...latestDispatchState, schedules: latestSchedules };
       latestDispatchState = state;
+      // e2e 调试快照也按 schedule-list 的频率记一份：分家前定时条目走派活状态，
+      // 现在得让这里跟着插件新算的 schedules 走，pollSchedule 才读得到刚处理完的命令。
+      (debugState.dispatchStates as Record<string, unknown>[]).push(state);
       sendToWindow(HOST_DISPATCH_STATE_CHANNEL, state);
     }
   }

@@ -10,7 +10,7 @@ export {
 export type { BaseRuntimeAddress } from './base-runtime.js';
 import {
   parseScheduleEvent,
-  type SCHEDULE_COMMAND_EVENT,
+  SCHEDULE_COMMAND_EVENT,
   SCHEDULE_NOTICE_EVENT,
   SCHEDULE_STATE_EVENT,
   type ScheduleNoticeEvent,
@@ -994,7 +994,8 @@ export function parsePluginCommand(value: unknown): AnyPluginCommand | null {
         event === HOST_REPLY_EVENT ||
         event === HEALTH_COMMAND_EVENT ||
         event === SESSION_CLEANUP_COMMAND_EVENT ||
-        event === UI_FRAME_COMMAND_EVENT
+        event === UI_FRAME_COMMAND_EVENT ||
+        event === SCHEDULE_COMMAND_EVENT
       ) ||
       !isRecord(payload)
     ) {

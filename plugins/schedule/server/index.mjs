@@ -119,11 +119,13 @@ export default async function apply(ctx, resources) {
     });
   }
 
-  function emitState() {
+  function emitState(requestId) {
     ctx.emit(SCHEDULE_STATE_EVENT, {
       type: SCHEDULE_STATE_EVENT,
       pluginId: PLUGIN_ID,
       state: { schedules: scheduleTable.list() },
+      // 命令回执：原样回显外壳给的 requestId，主动播报的状态不带这个字段。
+      ...(typeof requestId === 'string' && requestId !== '' ? { requestId } : {}),
     });
   }
 
@@ -366,6 +368,7 @@ export default async function apply(ctx, resources) {
 
   async function handleScheduleCommand(record) {
     const op = str(record['op']);
+    const requestId = str(record['requestId']);
     try {
       if (op === 'schedule-catch-up') {
         if (!dispatchPaused()) {
@@ -375,24 +378,24 @@ export default async function apply(ctx, resources) {
             await runMissedOnStartup();
           }
         }
-        emitState();
+        emitState(requestId);
         return;
       }
       const service = storeService();
       if (service === null || typeof service.list !== 'function') {
         emitNotice('schedule_storage', '调度存档服务不可用，调度指令未执行');
-        emitState();
+        emitState(requestId);
         return;
       }
       const needsWrite = op !== 'schedule-list' && op !== 'schedule-remove';
       if (needsWrite && writerOf(service) === null) {
         emitNotice('schedule_storage', '调度存档服务不能写入，调度指令未执行');
-        emitState();
+        emitState(requestId);
         return;
       }
       if (op === 'schedule-remove' && typeof service.remove !== 'function') {
         emitNotice('schedule_storage', '调度存档服务不能删除，调度指令未执行');
-        emitState();
+        emitState(requestId);
         return;
       }
       if (op === 'schedule-add') {
@@ -426,7 +429,7 @@ export default async function apply(ctx, resources) {
     } catch (error) {
       emitNotice('schedule_error', `任务安排没能完成（操作：${op}，原因：${errorMessage(error)}）`);
     }
-    emitState();
+    emitState(requestId);
   }
 
   const startupService = storeService();
