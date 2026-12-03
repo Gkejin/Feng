@@ -12,11 +12,11 @@
   const HEARTBEAT_MS = 20000;
   const BACKOFF_FACTOR = 1.8;
   const MIN_BACKOFF_MS = 1000;
-  const MAX_BACKOFF_MS = 60000;
+  const MAX_BACKOFF_MS = 5000;
   const GEMINI_NEW_CHAT = 'https://gemini.google.com/app';
   // 谷歌搜索 AI 模式：/aimode 会 301 到这里，带上 udm=50 才是 AI 模式页。
   const AI_MODE_NEW = 'https://www.google.com/search?udm=50';
-  const CONTENT_READY_TIMEOUT_MS = 20000;
+  const CONTENT_READY_TIMEOUT_MS = 60000;
 
   // 引导文件由插件每次启动重写：self.FENG_BRIDGE = { url, token }。
   try {

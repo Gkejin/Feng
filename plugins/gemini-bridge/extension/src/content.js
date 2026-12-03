@@ -63,7 +63,7 @@
   };
 
   const NORMAL_TIMEOUT_MS = 5 * 60 * 1000;
-  const DEEP_TIMEOUT_MS = 30 * 60 * 1000;
+  const DEEP_TIMEOUT_MS = 60 * 60 * 1000;
   const SETTLE_MS = 1000;
   // 页面上出现这些字样就算额度用完/被限流，交给连接器把并发退回 1 件。
   const RATE_LIMIT_RE =

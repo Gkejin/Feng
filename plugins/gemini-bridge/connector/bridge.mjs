@@ -14,7 +14,7 @@ import {
 } from './config.mjs';
 
 const NORMAL_TIMEOUT_MS = 5 * 60 * 1000;
-const DEEP_TIMEOUT_MS = 30 * 60 * 1000;
+const DEEP_TIMEOUT_MS = 60 * 60 * 1000;
 const WAITING_STEP = '等 Chrome 里的扩展连上';
 const DISCONNECT_ERROR = '扩展断开了';
 const CLOSE_ERROR = '连接器已关闭';
