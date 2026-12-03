@@ -2,21 +2,20 @@
 import { resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { createBridge } from './bridge.mjs';
+import { createGateway, startGatewayStdio } from './client.mjs';
 import { loadOrCreateToken, parseConfig } from './config.mjs';
-import { startStdio } from './mcp.mjs';
 
 export async function main() {
   const config = parseConfig();
   const token = loadOrCreateToken(config.saveDir);
-  const bridge = await createBridge({ ...config, token });
-  const server = await startStdio(bridge);
+  const gateway = createGateway({ ...config, token });
+  const server = await startGatewayStdio(gateway);
   const stop = () => {
     void server
       .close()
       .catch(() => undefined)
       .finally(() => {
-        void bridge
+        void gateway
           .close()
           .catch(() => undefined)
           .finally(() => process.exit(0));
@@ -24,7 +23,7 @@ export async function main() {
   };
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
-  return { bridge, server };
+  return { gateway, server };
 }
 
 const invokedDirectly =
