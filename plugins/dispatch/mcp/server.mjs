@@ -268,17 +268,40 @@ async function main() {
         if (typeof contracts.ensureBasePipeAddress !== 'function') {
           return await connectPipeBridge(undefined, dropped);
         }
-        const access = await contracts.ensureBasePipeAddress({
-          dataRoot: dir,
-          repoRoot: REPO_ROOT,
-          env: process.env,
-          timeoutMs: 15_000,
-          // 任务中心 MCP 一律不自己拉起开发版后台：连不上就走下面的直写兜底。
-          // 给一个「当场就退出」的空进程，ensureBasePipeAddress 立刻放弃，不会去 spawn 常驻后台。
-          launch: () => ({ exitCode: 1, kill() {} }),
-        });
-        if (access === null) throw new Error('基座连不上，也没能自己拉起来');
-        return await connectPipeBridge(undefined, dropped, access.address.token);
+        let access = null;
+        let baseError;
+        try {
+          access = await contracts.ensureBasePipeAddress({
+            dataRoot: dir,
+            repoRoot: REPO_ROOT,
+            env: process.env,
+            timeoutMs: 15_000,
+            // 任务中心 MCP 一律不自己拉起开发版后台：连不上就走下面的直写兜底。
+            // 给一个「当场就退出」的空进程，ensureBasePipeAddress 立刻放弃，不会去 spawn 常驻后台。
+            launch: () => ({ exitCode: 1, kill() {} }),
+          });
+        } catch (error) {
+          baseError = error;
+        }
+        if (access !== null) {
+          return await connectPipeBridge(undefined, dropped, access.address.token);
+        }
+        if (baseError === undefined) baseError = new Error('基座连不上，也没能自己拉起来');
+        // 地址文件过期（pid 已死）时，已装版后台开的管道还在，只是不认旧令牌：
+        // 按同一条路径再连一次空令牌，先发一条只读 task-board/state 探通；探不通才照原来的错退回直写。
+        let bare = null;
+        try {
+          bare = await connectPipeBridge(undefined, dropped, '');
+          await bare.sendCommand({
+            pluginId: 'task-board',
+            event: 'task-board/command',
+            payload: { op: 'state' },
+          });
+          return bare;
+        } catch {
+          bare?.close();
+          throw baseError;
+        }
       })().catch((error) => {
         if (pipe === link) pipe = null;
         throw error;
