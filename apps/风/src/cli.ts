@@ -428,7 +428,10 @@ async function connectTaskPipeLink(path: string, token = ''): Promise<TaskPipeLi
  * 发只读 state 探通；两秒内有人答就把这条连接当任务中心的桥，没人答就返回 undefined，由调用方照旧试令牌或直写。
  */
 async function connectInstalledBackendPipe(): Promise<TaskPipeLink | undefined> {
-  const { connectPipeBridge } = (await import('../../../plugins/dispatch/mcp/server.mjs')) as unknown as {
+  // 这个 .mjs 没有随附声明文件（TS7016）：说明符走变量让 tsc 不解析它的类型，
+  // 需要的那点形状在下面断言写清，运行期仍是同一条相对 import。
+  const 服务模块 = '../../../plugins/dispatch/mcp/server.mjs';
+  const { connectPipeBridge } = (await import(服务模块)) as unknown as {
     connectPipeBridge: (
       path: string | undefined,
       onclose: null,
@@ -1239,13 +1242,14 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
         });
       }
       const hit = toolLoopTracker.recordFromMessage(turn.message);
-      if (!hit) return;
+      if (!hit) return undefined;
       if (!handleRepeatHit(hit)) return { action: 'end' };
       agent.steer({
         role: 'user',
         content: [{ type: 'text', text: REPEAT_NUDGE }],
         timestamp: Date.now(),
       });
+      return undefined;
     },
   });
 
