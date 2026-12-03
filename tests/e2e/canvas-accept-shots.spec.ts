@@ -1,13 +1,16 @@
 // 覆盖：plugins/canvas
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { launchApp, setTheme, setWindowWidth, waitForFonts, clearHover } from './helpers/appWindow';
-
-const SHOT_DIR = process.env['FENG_SHOT_DIR'] ?? join(tmpdir(), 'feng-canvas-shots');
-const EMPTY_SHOT = join(SHOT_DIR, '验收-空画布-1440.png');
-const CROP_SHOT = join(SHOT_DIR, '验收-裁剪-1440.png');
+import {
+  launchApp,
+  setTheme,
+  setWindowWidth,
+  waitForFonts,
+  clearHover,
+  shotOutputDir,
+} from './helpers/appWindow';
 const WIDTH = 1440;
 const HEIGHT = 900;
 
@@ -38,7 +41,8 @@ async function shot(page: Page, path: string): Promise<void> {
 
 test('画布验收截图：空画布说明与裁剪弹窗', async () => {
   test.setTimeout(300_000);
-  mkdirSync(SHOT_DIR, { recursive: true });
+  // 截图一律进这条用例自己的输出目录（跑时加 --output 就落到那里）。
+  const shotDir = shotOutputDir();
   const fixture = mkdtempSync(join(tmpdir(), 'feng-canvas-shot-'));
   let electronApp: ElectronApplication | undefined;
   try {
@@ -58,7 +62,7 @@ test('画布验收截图：空画布说明与裁剪弹窗', async () => {
     await page.locator('.cv-new-form').getByRole('button', { name: '新建' }).click();
     await expect(page.locator('.cv-list-item').filter({ hasText: '验收空画布' })).toBeVisible();
     await expect(page.locator('.cv-empty-note')).toHaveText('点下面加文字或图片，就能开始摆');
-    await shot(page, EMPTY_SHOT);
+    await shot(page, join(shotDir, '验收-空画布-1440.png'));
 
     // 系统选图窗口点不了：换成直接交回临时目录里的一张真 PNG，走的仍是界面「图片」按钮。
     const png = await electronApp.evaluate(({ nativeImage }) => {
@@ -95,7 +99,7 @@ test('画布验收截图：空画布说明与裁剪弹窗', async () => {
     await expect(page.getByRole('heading', { name: '裁剪图片' })).toBeVisible();
     await expect(page.locator('.cv-crop-tip')).toContainText('按方向键微调，按住 Shift 步子更大');
     await expect(page.locator('.cv-crop-corner')).toHaveCount(4);
-    await shot(page, CROP_SHOT);
+    await shot(page, join(shotDir, '验收-裁剪-1440.png'));
   } finally {
     await electronApp?.close();
     rmSync(fixture, { recursive: true, force: true });
