@@ -8,6 +8,7 @@ import {
   resolveTaskMcpPipePath,
   taskMcpPipeNameForDataRoot,
 } from './task-mcp-pipe.js';
+import { taskMcpPipeName } from './mcp-bridge.js';
 
 const IDENTITY = 'HOST\\user';
 
@@ -75,6 +76,54 @@ describe('任务中心管道名按数据文件夹隔离', () => {
       );
       expect(await clientTaskMcpPipePath(undefined, IDENTITY, root)).toBe(pipe);
       expect(await clientTaskMcpPipePath('pipe-override', IDENTITY, root)).toBe('pipe-override');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('地址文件里 pid 已死时不采信它的 pipe，退回按身份算的管道名', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'feng-pipe-dead-pid-'));
+    try {
+      mkdirSync(join(root, '运行'), { recursive: true });
+      writeFileSync(
+        join(root, '运行', '基座地址.json'),
+        JSON.stringify({
+          port: 1234,
+          token: '旧令牌',
+          pid: 99999999,
+          version: '0.0.0',
+          startedAt: new Date().toISOString(),
+          pipe: 'pipe-from-dead-base',
+        }),
+        'utf8',
+      );
+      expect(await clientTaskMcpPipePath(undefined, IDENTITY, root)).toBe(taskMcpPipeName(IDENTITY));
+      expect(await clientTaskMcpPipePath(undefined, IDENTITY, root)).not.toBe(
+        taskMcpPipeNameForDataRoot(IDENTITY, root),
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('地址文件里 pid 活着时用地址文件里的 pipe', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'feng-pipe-live-pid-'));
+    try {
+      mkdirSync(join(root, '运行'), { recursive: true });
+      const pipe = 'pipe-from-live-base';
+      writeFileSync(
+        join(root, '运行', '基座地址.json'),
+        JSON.stringify({
+          port: 1234,
+          token: 'abc',
+          pid: process.pid,
+          version: '0.0.0',
+          startedAt: new Date().toISOString(),
+          pipe,
+        }),
+        'utf8',
+      );
+      expect(await clientTaskMcpPipePath(undefined, IDENTITY, root)).toBe(pipe);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

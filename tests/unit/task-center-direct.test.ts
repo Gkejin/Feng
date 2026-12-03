@@ -2,13 +2,22 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createTaskCenterStore, openStore } from '../../packages/store/src/index';
 import { createDirectBridge } from '../../plugins/dispatch/mcp/direct.mjs';
 
 const migrationsDir = fileURLToPath(new URL('../../packages/store/migrations', import.meta.url));
 const made: string[] = [];
+const savedMcpPipe = process.env['FENG_MCP_PIPE'];
+// 测试 premise 是「风没开」；本机可能正开着已装版后台在默认管道上听，
+// 给它一条没人听的管道，守卫探不到后台，才是在验直写本身。
+beforeEach(() => {
+  process.env['FENG_MCP_PIPE'] =
+    '\\.\pipe\feng-direct-test-no-backend-' + process.pid + '-' + Date.now();
+});
 afterEach(() => {
+  if (savedMcpPipe === undefined) delete process.env['FENG_MCP_PIPE'];
+  else process.env['FENG_MCP_PIPE'] = savedMcpPipe;
   for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 

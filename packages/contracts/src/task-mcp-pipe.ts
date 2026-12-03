@@ -135,7 +135,12 @@ export async function clientTaskMcpPipePath(
   if (typeof override === 'string' && override !== '') return override;
   if (typeof dataRoot === 'string' && dataRoot !== '') {
     const address = await readBasePipeAddress(dataRoot);
-    if (address?.pipe !== undefined && address.pipe !== '') return address.pipe;
+    if (address?.pipe !== undefined && address.pipe !== '') {
+      // 地址文件是死了的基座留下的，pipe 指向它的旧管道：退回只按主机和用户算的名字，
+      // 那才是已装版后台在听的管道，免得命令行和直写守卫连过去落空转直写。
+      if (!isBaseProcessAlive(address.pid)) return taskMcpPipeName(identity);
+      return address.pipe;
+    }
   }
   return resolveTaskMcpPipePath(override, identity, dataRoot);
 }
