@@ -311,7 +311,7 @@ export class Agent {
    * Assigning `state.tools` or `state.messages` copies the provided top-level array.
    */
   get state(): AgentState {
-    return this._state as AgentState;
+    return this._state;
   }
 
   /** Controls how queued steering messages are drained. */
@@ -542,7 +542,7 @@ export class Agent {
         return Promise.resolve(this.steeringQueue.drain());
       },
       getFollowUpMessages: () => Promise.resolve(this.followUpQueue.drain()),
-    } as AgentLoopConfig;
+    };
   }
 
   private async runWithLifecycle(executor: (signal: AbortSignal) => Promise<void>): Promise<void> {

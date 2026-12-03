@@ -102,7 +102,7 @@ function buildProxyRequestOptions(options: ProxyStreamOptions): ProxySerializabl
     transport: options.transport,
     thinkingBudgets: options.thinkingBudgets,
     maxRetryDelayMs: options.maxRetryDelayMs,
-  } as ProxySerializableStreamOptions;
+  };
 }
 
 export function streamProxy(
@@ -288,7 +288,7 @@ function processProxyEvent(
     case 'text_end': {
       const content = partial.content[proxyEvent.contentIndex];
       if (content?.type === 'text') {
-        content.textSignature = proxyEvent.contentSignature as string;
+        content.textSignature = proxyEvent.contentSignature;
         return {
           type: 'text_end',
           contentIndex: proxyEvent.contentIndex,
@@ -320,7 +320,7 @@ function processProxyEvent(
     case 'thinking_end': {
       const content = partial.content[proxyEvent.contentIndex];
       if (content?.type === 'thinking') {
-        content.thinkingSignature = proxyEvent.contentSignature as string;
+        content.thinkingSignature = proxyEvent.contentSignature;
         return {
           type: 'thinking_end',
           contentIndex: proxyEvent.contentIndex,
@@ -385,7 +385,7 @@ function processProxyEvent(
 
     case 'error':
       partial.stopReason = proxyEvent.reason;
-      partial.errorMessage = proxyEvent.errorMessage as string;
+      partial.errorMessage = proxyEvent.errorMessage;
       partial.usage = proxyEvent.usage;
       if (proxyEvent.providerThinkingLevel !== undefined) {
         partial.providerThinkingLevel = proxyEvent.providerThinkingLevel;

@@ -13,7 +13,6 @@ import {
   mergeClientIdentity,
   normalizeContext,
   PI_ATTRIBUTION,
-  type SimpleStreamOptions,
   type SystemMessage,
   type ToolResultMessage,
   type ToolStateChanges,
@@ -90,7 +89,7 @@ export function agentLoopContinue(
     throw new Error('Cannot continue: no messages in context');
   }
 
-  if (context.messages[context.messages.length - 1]!.role === 'assistant') {
+  if (context.messages[context.messages.length - 1].role === 'assistant') {
     throw new Error('Cannot continue from message role: assistant');
   }
 
@@ -155,7 +154,7 @@ export async function runAgentLoopContinue(
     throw new Error('Cannot continue: no messages in context');
   }
 
-  if (context.messages[context.messages.length - 1]!.role === 'assistant') {
+  if (context.messages[context.messages.length - 1].role === 'assistant') {
     throw new Error('Cannot continue from message role: assistant');
   }
 
@@ -222,7 +221,7 @@ async function runLoop(
                 : nextTurnSnapshot.thinkingLevel === 'off'
                   ? undefined
                   : nextTurnSnapshot.thinkingLevel,
-          } as AgentLoopConfig;
+          };
         }
         // Preparation can be long-running (for example, compaction). Pick up steering
         // queued while it ran. Only poll again if the earlier poll returned nothing;
@@ -263,7 +262,7 @@ async function runLoop(
               : requestUpdate.thinkingLevel === 'off'
                 ? undefined
                 : requestUpdate.thinkingLevel,
-        } as AgentLoopConfig;
+        };
       }
 
       // Stream assistant response
@@ -370,7 +369,7 @@ function declareToolChanges(
 ): AgentMessage[] {
   let systemIndex = -1;
   for (let i = pendingMessages.length - 1; i >= 0; i--) {
-    if (pendingMessages[i]!.role === 'system') {
+    if (pendingMessages[i].role === 'system') {
       systemIndex = i;
       break;
     }
@@ -452,7 +451,7 @@ async function streamAssistantResponse(
     apiKey: resolvedApiKey,
     identity: mergeClientIdentity(DEFAULT_AGENT_IDENTITY, config.identity),
     signal,
-  } as SimpleStreamOptions);
+  });
   // Record the requested level, whichever stream function answered.
   const result = async () =>
     Object.assign(await response.result(), { thinkingLevel: config.reasoning ?? 'off' });
@@ -993,7 +992,7 @@ async function finalizeExecutedToolCall(
           details: afterResult.details ?? result.details,
           usage: afterResult.usage ?? result.usage,
           terminate: afterResult.terminate ?? result.terminate,
-        } as AnyToolResult;
+        };
         if (structuredContent === undefined) delete result.structuredContent;
         else result.structuredContent = structuredContent;
         isError = afterResult.isError ?? isError;
@@ -1051,7 +1050,7 @@ function createToolResultMessage(finalized: FinalizedToolCallOutcome): ToolResul
     isError: finalized.isError,
     ...(finalized.durationMs === undefined ? {} : { durationMs: finalized.durationMs }),
     timestamp: Date.now(),
-  } as ToolResultMessage;
+  };
 }
 
 async function emitToolResultMessage(
