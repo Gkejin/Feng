@@ -69,6 +69,10 @@ const DISPATCH_STATE_EVENT = 'dispatch/state';
 const DISPATCH_NOTICE_EVENT = 'dispatch/notice';
 const TASK_BOARD_COMMAND_EVENT = 'task-board/command';
 const TASK_BOARD_STATE_EVENT = 'task-board/state';
+/** 任务中心里这些状态代表这件活已交回或已通过（同 mcp/wait.mjs 的 DONE_STATUSES）。 */
+const DONE_STATUSES = new Set(['accepted', 'completed', 'done', 'submitted']);
+/** 离手状态：会话放掉、名额让出来（同 center-dispatch.mjs 的 RELEASED）。 */
+const RELEASED = new Set(['cancelled', 'stuck', 'replan', 'lost', 'open']);
 /** 任务清单的「任务中心」服务：出新版的开始和结果记到那几件任务上。 */
 const TASK_CENTER_SERVICE = 'task-board:center';
 const ACP_COMMAND_EVENT = 'acp/command';
@@ -1177,7 +1181,8 @@ export default async function apply(ctx, resources) {
         continue;
       }
       if (!tryDispatch(deferred.config, deferred.prompt)) {
-        break;
+        // 这一件被挡住只是它自己的事，后面那几件照排。
+        continue;
       }
       state.deferredDispatches.delete(taskId);
     }
@@ -2148,6 +2153,23 @@ export default async function apply(ctx, resources) {
         }
       }
       setQueuedTasks(state, tasks);
+      // 任务中心里已经通过、作废或放回队里的活：不再留着等派，排队记录也撤掉。
+      const boardTasks = new Map(
+        tasks
+          .filter((task) => isRecord(task) && str(task['id']) !== '')
+          .map((task) => [str(task['id']), task]),
+      );
+      for (const taskId of [...state.deferredDispatches.keys()]) {
+        const status = boardTasks.get(taskId)?.['status'];
+        if (typeof status !== 'string' || (!DONE_STATUSES.has(status) && !RELEASED.has(status))) {
+          continue;
+        }
+        state.deferredDispatches.delete(taskId);
+        for (const record of state.dispatchRecords) {
+          if (record.taskId === taskId) record.queued = false;
+        }
+      }
+      emitState();
       for (const [taskId, config] of [...state.pendingDispatches]) {
         const task = tasks.find((item) => isRecord(item) && item['id'] === taskId);
         if (!isRecord(task) || task['status'] !== 'queued' || config['waitingDecision'] === true) {
