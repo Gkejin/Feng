@@ -43,9 +43,9 @@ function hasExplicitTimeout(
 ): boolean {
   return (
     hasTimeoutParameter(definition) &&
-    typeof args.timeout === 'number' &&
-    Number.isFinite(args.timeout) &&
-    args.timeout > 0
+    typeof args['timeout'] === 'number' &&
+    Number.isFinite(args['timeout']) &&
+    args['timeout'] > 0
   );
 }
 
@@ -56,7 +56,7 @@ export function subcallTimeoutMs(
   maxTimeoutMs: number,
 ): number {
   if (!hasTimeoutParameter(definition)) return fallbackMs;
-  const raw = args.timeout;
+  const raw = args['timeout'];
   const seconds =
     typeof raw === 'number' && Number.isFinite(raw) && raw > 0
       ? raw
@@ -139,20 +139,20 @@ export function commandAsProgram(
 ): { code: string; description: string } | undefined {
   if (typeof args !== 'object' || args === null || Array.isArray(args)) return undefined;
   const record = args as Record<string, unknown>;
-  if (typeof record.code === 'string') return undefined;
+  if (typeof record['code'] === 'string') return undefined;
   const text =
-    typeof record.command === 'string'
-      ? record.command
-      : typeof record.cmd === 'string'
-        ? record.cmd
+    typeof record['command'] === 'string'
+      ? record['command']
+      : typeof record['cmd'] === 'string'
+        ? record['cmd']
         : undefined;
   if (text === undefined) return undefined;
   if (looksLikeProgram(text, tools)) {
     return {
       code: text,
       description:
-        typeof record.description === 'string' && record.description !== ''
-          ? record.description
+        typeof record['description'] === 'string' && record['description'] !== ''
+          ? record['description']
           : '跑一段程序（写进了 cmd，按程序处理）',
     };
   }
@@ -160,13 +160,13 @@ export function commandAsProgram(
   if (shell === undefined) return undefined;
   const call = {
     command: text,
-    ...(typeof record.timeout === 'number' ? { timeout: record.timeout } : {}),
+    ...(typeof record['timeout'] === 'number' ? { timeout: record['timeout'] } : {}),
   };
   return {
     code: `const r = await ${shell}(${JSON.stringify(call)});\ninspect(r.text);`,
     description:
-      typeof record.description === 'string' && record.description !== ''
-        ? record.description
+      typeof record['description'] === 'string' && record['description'] !== ''
+        ? record['description']
         : `用 ${shell} 跑一条命令（run_code 只给了 command，按一条命令处理）`,
   };
 }
@@ -230,7 +230,7 @@ export function summarizeArgs(args: unknown): Record<string, string> {
 /** 文件类工具的路径供压缩器续接文件清单；非文件工具没有这个字段。 */
 function pathsOfArgs(args: unknown): string[] | undefined {
   if (typeof args !== 'object' || args === null || Array.isArray(args)) return undefined;
-  const value = (args as Record<string, unknown>).path;
+  const value = (args as Record<string, unknown>)['path'];
   if (typeof value !== 'string' || value.length === 0) return undefined;
   return [value];
 }

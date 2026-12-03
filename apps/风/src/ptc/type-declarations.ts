@@ -29,9 +29,9 @@ function jsdoc(description: unknown, indent: string): string {
 export function schemaToTs(schema: unknown, indent = ''): string {
   if (!isSchema(schema)) return 'unknown';
 
-  if ('const' in schema) return literal(schema.const);
-  if (Array.isArray(schema.enum) && schema.enum.length > 0) {
-    return schema.enum.map(literal).join(' | ');
+  if ('const' in schema) return literal(schema['const']);
+  if (Array.isArray(schema['enum']) && schema['enum'].length > 0) {
+    return schema['enum'].map(literal).join(' | ');
   }
   for (const key of ['anyOf', 'oneOf']) {
     const variants = schema[key];
@@ -39,30 +39,30 @@ export function schemaToTs(schema: unknown, indent = ''): string {
       return variants.map((variant) => schemaToTs(variant, indent)).join(' | ');
     }
   }
-  if (Array.isArray(schema.allOf) && schema.allOf.length > 0) {
-    return schema.allOf.map((variant) => schemaToTs(variant, indent)).join(' & ');
+  if (Array.isArray(schema['allOf']) && schema['allOf'].length > 0) {
+    return schema['allOf'].map((variant) => schemaToTs(variant, indent)).join(' & ');
   }
 
-  const type = schema.type;
+  const type = schema['type'];
   if (type === 'string') return 'string';
   if (type === 'number' || type === 'integer') return 'number';
   if (type === 'boolean') return 'boolean';
   if (type === 'null') return 'null';
   if (type === 'array') {
-    return `Array<${schemaToTs(schema.items, indent)}>`;
+    return `Array<${schemaToTs(schema['items'], indent)}>`;
   }
   if (type === 'object') {
-    const properties = isSchema(schema.properties) ? schema.properties : {};
+    const properties = isSchema(schema['properties']) ? schema['properties'] : {};
     const names = Object.keys(properties);
     if (names.length === 0) return 'Record<string, unknown>';
-    const required = Array.isArray(schema.required)
-      ? new Set(schema.required.filter((item): item is string => typeof item === 'string'))
+    const required = Array.isArray(schema['required'])
+      ? new Set(schema['required'].filter((item): item is string => typeof item === 'string'))
       : new Set<string>();
     const inner = `${indent}  `;
     const lines = names.map((name) => {
       const property = properties[name];
       const optional = required.has(name) ? '' : '?';
-      return `${jsdoc(isSchema(property) ? property.description : undefined, inner)}${inner}${identifier(name)}${optional}: ${schemaToTs(property, inner)};`;
+      return `${jsdoc(isSchema(property) ? property['description'] : undefined, inner)}${inner}${identifier(name)}${optional}: ${schemaToTs(property, inner)};`;
     });
     return `{\n${lines.join('\n')}\n${indent}}`;
   }
