@@ -4,7 +4,7 @@ import { createServer } from 'node:net';
 import { hostname, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TASK_MCP_PROTOCOL, taskMcpPipeNameForDataRoot } from '@feng/contracts';
 import { createTaskCenterStore, openStore } from '@feng/store';
 import { createDirectBridge } from './direct.mjs';
@@ -16,6 +16,26 @@ const SEP = String.fromCharCode(92);
 const IDENTITY = hostname() + SEP + userInfo().username;
 const made = [];
 const listeners = [];
+
+/**
+ * 每条用例自己的死管道：真风后台在听按「主机+用户」算的那条
+ * （地址文件 pid 已死时 clientTaskMcpPipePath 就退回它），这里换成当前用例的随机死管道，
+ * 测试不会连上真风后台。
+ */
+const pipes = vi.hoisted(() => ({ direct: '', dead: '' }));
+
+vi.mock('@feng/contracts', async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    // 只换地址文件那条：它退回的名字正是用户真风后台在听的那条。
+    clientTaskMcpPipePath: async (override, identity, dataRoot) => {
+      if (typeof override === 'string' && override !== '') return override;
+      if (typeof dataRoot === 'string' && dataRoot === pipes.direct) return pipes.dead;
+      return await actual.clientTaskMcpPipePath(override, identity, dataRoot);
+    },
+  };
+});
 
 afterEach(async () => {
   delete process.env['FENG_MCP_PIPE'];
@@ -47,6 +67,9 @@ function freshDirs() {
   const store = openStore(dbFile, MIGRATIONS_DIR);
   store.close();
   mkdirSync(join(direct, '运行'), { recursive: true });
+  // 这条用例自己的死管道：地址文件 pid 已死时退回的「主机+用户」名字由它顶替（见上面的 mock）。
+  pipes.direct = direct;
+  pipes.dead = deadPipePath();
   writeFileSync(
     join(direct, '运行', '基座地址.json'),
     JSON.stringify({
@@ -55,7 +78,7 @@ function freshDirs() {
       pid: 99999999,
       version: 'dev-stale',
       startedAt: new Date().toISOString(),
-      pipe: deadPipePath(),
+      pipe: pipes.dead,
     }),
   );
   process.env['FENG_DATA_DIR'] = installed;
