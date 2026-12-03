@@ -99,7 +99,7 @@
   min-height: 28px;
   padding: 0 var(--space-1);
   border: 0;
-  border-radius: var(--radius);
+  border-radius: var(--radius-md);
   background: transparent;
   font: inherit;
   font-size: var(--text-caption);
