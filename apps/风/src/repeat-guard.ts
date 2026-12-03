@@ -269,8 +269,8 @@ export function assistantBody(message: AgentMessage | undefined): string {
   for (const part of content as unknown[]) {
     if (typeof part !== 'object' || part === null) continue;
     const record = part as Record<string, unknown>;
-    if (record.type === 'thinking') parts.push(textField(record, 'thinking'));
-    else if (record.type === 'text') parts.push(textField(record, 'text'));
+    if (record['type'] === 'thinking') parts.push(textField(record, 'thinking'));
+    else if (record['type'] === 'text') parts.push(textField(record, 'text'));
   }
   return parts.join('\n');
 }

@@ -56,14 +56,14 @@ export function isHeavyCommand(command: string): boolean {
 }
 
 export function heavySlots(env: NodeJS.ProcessEnv = process.env): number {
-  const raw = env.PA_HEAVY_SLOTS;
+  const raw = env['PA_HEAVY_SLOTS'];
   if (raw === undefined || raw === '') return DEFAULT_HEAVY_SLOTS;
   const value = Number(raw);
   return Number.isFinite(value) && value >= 1 ? Math.floor(value) : DEFAULT_HEAVY_SLOTS;
 }
 
 export function heavySilentMinutes(env: NodeJS.ProcessEnv = process.env): number {
-  const raw = env.PA_HEAVY_SILENT_MINUTES;
+  const raw = env['PA_HEAVY_SILENT_MINUTES'];
   if (raw === undefined || raw === '') return DEFAULT_HEAVY_SILENT_MINUTES;
   const value = Number(raw);
   return Number.isFinite(value) && value > 0 ? value : DEFAULT_HEAVY_SILENT_MINUTES;
@@ -71,7 +71,7 @@ export function heavySilentMinutes(env: NodeJS.ProcessEnv = process.env): number
 
 /** 默认用系统临时目录；PA_HEAVY_SLOT_DIR 是给测试隔离用的接缝。 */
 export function getHeavySlotDir(env: NodeJS.ProcessEnv = process.env): string {
-  const configured = env.PA_HEAVY_SLOT_DIR?.trim();
+  const configured = env['PA_HEAVY_SLOT_DIR']?.trim();
   return (configured === '' ? undefined : configured) ?? join(tmpdir(), SLOT_DIR_NAME);
 }
 

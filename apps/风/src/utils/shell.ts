@@ -13,7 +13,7 @@ export interface ShellConfig {
 // Keep in sync with packages/durable/src/env/node.ts.
 function isLegacyWslBashPath(path: string): boolean {
   const normalized = win32.normalize(path).toLowerCase();
-  const systemRoot = process.env.SystemRoot;
+  const systemRoot = process.env['SystemRoot'];
   if (systemRoot) {
     if (!/^[a-z]:[\\/]/i.test(systemRoot)) return false;
     return ['System32', 'Sysnative'].some(
@@ -98,7 +98,7 @@ export function getShellConfig(customShellPath?: string): ShellConfig {
   if (process.platform === 'win32') {
     // 2. Try Git Bash in known locations
     const paths: string[] = [];
-    const programFiles = process.env.ProgramFiles;
+    const programFiles = process.env['ProgramFiles'];
     if (programFiles) {
       paths.push(`${programFiles}\\Git\\bin\\bash.exe`);
     }
@@ -157,14 +157,14 @@ export function getPowerShellConfig(): ShellConfig {
 
   let shell = findExecutableOnPath('pwsh.exe');
   // Installation directories may be on any drive and need not be on PATH.
-  const programFiles = process.env.ProgramFiles;
+  const programFiles = process.env['ProgramFiles'];
   if (!shell && programFiles) {
     const pwsh7 = win32.join(programFiles, 'PowerShell', '7', 'pwsh.exe');
     if (shellPathExists(pwsh7)) shell = pwsh7;
   }
 
   shell ??= findExecutableOnPath('powershell.exe');
-  const systemRoot = process.env.SystemRoot;
+  const systemRoot = process.env['SystemRoot'];
   if (!shell && systemRoot) {
     const windowsPowerShell = win32.join(
       systemRoot,
@@ -264,7 +264,7 @@ export function killProcessTree(pid: number): void {
     // Use the trusted System32 executable so cleanup does not depend on PATH.
     try {
       const child = spawn(
-        join(truthyOr(process.env.SystemRoot, 'C:\\Windows'), 'System32', 'taskkill.exe'),
+        join(truthyOr(process.env['SystemRoot'], 'C:\\Windows'), 'System32', 'taskkill.exe'),
         ['/F', '/T', '/PID', String(pid)],
         {
           stdio: 'ignore',

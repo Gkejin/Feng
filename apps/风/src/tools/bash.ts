@@ -275,11 +275,11 @@ function resolveSpawnContext(
   ctx: ExtensionContext | undefined,
 ): BashSpawnContext {
   const env = { ...getShellEnv() };
-  delete env.PI_SESSION_ID;
-  delete env.PI_SESSION_FILE;
-  delete env.PI_PROVIDER;
-  delete env.PI_MODEL;
-  delete env.PI_REASONING_LEVEL;
+  delete env['PI_SESSION_ID'];
+  delete env['PI_SESSION_FILE'];
+  delete env['PI_PROVIDER'];
+  delete env['PI_MODEL'];
+  delete env['PI_REASONING_LEVEL'];
   // 风不把会话编号、模型名这类 PI_* 环境变量传给子命令：辅助蜂群用不上，少一处泄露面
   void exposeSessionEnvironment;
   void ctx;

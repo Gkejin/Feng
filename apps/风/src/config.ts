@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 /** 风的根目录：`apps/风/`；设了 FENG_HOME 就用它。 */
 export const FENG_HOME =
-  process.env.FENG_HOME ?? join(dirname(fileURLToPath(import.meta.url)), '..');
+  process.env['FENG_HOME'] ?? join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** 放额外命令行程序的目录，shell.ts 找 bash 时会先看这里。 */
 export function getBinDir(): string {
