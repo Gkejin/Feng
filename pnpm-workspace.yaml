@@ -26,6 +26,10 @@ allowBuilds:
   protobufjs: false
   # electron-builder 的 squirrel-windows 目标带进来的；打包只出 --win --dir 文件夹，用不到安装器脚本（2026-11-24）
   electron-winstaller: false
+  # @huggingface/transformers 带进来的原生推理后端，知识库嵌入在 Node 上走它；win32/x64 的 postinstall requirements 为空、不联网下载，二进制随包附带（2026-12-04）
+  onnxruntime-node: true
+  # 根包 prepare 已执行 simple-git-hooks 装好 hooks，依赖自带的 install 脚本是重复动作（2026-12-04）
+  simple-git-hooks: false
 
 disallowWorkspaceCycles: true
 
