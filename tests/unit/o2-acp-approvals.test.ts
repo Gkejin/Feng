@@ -570,7 +570,7 @@ describe('O3 成员问你、进程退出、认不出的编号、自动放行', (
     expect(permissionAnswers(harness.fromDriver)).toHaveLength(0);
   });
 
-  it('成员进程退出后再发一句：明确报错，不往死掉的进程写话', async () => {
+  it('成员进程退出后再发一句：调用方拿到失败，不往死掉的进程写话，也不再弹报错', async () => {
     const harness = createHarness();
     harness.command({ op: 'prompt', sessionId: 's-dead', text: '第一句' });
     await until(() => attentions(harness.emitted, 'completed').length === 1, '第一轮完成');
@@ -580,20 +580,16 @@ describe('O3 成员问你、进程退出、认不出的编号、自动放行', (
     const spawnsBefore = harness.counts().spawns;
 
     harness.exitMember();
-    harness.command({ op: 'prompt', sessionId: 's-dead', text: '第二句' });
-
-    await until(
-      () =>
-        attentions(harness.emitted, 'aborted').some((event) => {
-          const body = event.payload['body'];
-          return typeof body === 'string' && body.includes('已失效');
-        }),
-      '会话已失效的明确报错',
-    );
+    // 失效会话是常态（成员每轮重连都会撞上）：调用方照常拿到失败，但不再每轮弹「ACP 命令失败」。
+    await expect(
+      harness.driver.handle({ op: 'prompt', sessionId: 's-dead', text: '第二句' }),
+    ).rejects.toThrow(/已失效/);
+    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(harness.counts().spawns).toBe(spawnsBefore);
     expect(harness.fromDriver.filter((frame) => frame.method === 'session/prompt')).toHaveLength(
       promptsBefore,
     );
+    expect(attentions(harness.emitted, 'aborted')).toHaveLength(0);
   });
 
   it('自己关的会话不算进程退出：关会话时挂着的卡照旧撤回', async () => {
