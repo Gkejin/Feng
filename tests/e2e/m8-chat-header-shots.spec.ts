@@ -41,6 +41,8 @@ test('截图：群聊页头副行 · 群名底下一行 / 状态不截 / 成员�
       name: '文档站重构',
       members: HEADER_MEMBERS.map((member) => ({ id: member.id, label: member.label })),
     });
+    // 当前群已经是自动建的「主对话」，新建的群要切过去才看得到。
+    await command(page, { op: 'switchGroup', groupId: GROUP_ID });
     await command(page, {
       op: 'createSession',
       id: SESSION_ID,

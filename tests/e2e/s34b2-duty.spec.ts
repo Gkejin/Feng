@@ -150,6 +150,8 @@ async function seedChat(page: Page): Promise<void> {
     name: '在岗效果群',
     members: [OFF_DUTY, ON_DUTY],
   });
+  // 当前群已经是自动建的「主对话」，新建的群要切过去才看得到。
+  await groups(page, { op: 'switchGroup', groupId: 'g-s34b2' });
   await groups(page, {
     op: 'createSession',
     id: 's-s34b2',

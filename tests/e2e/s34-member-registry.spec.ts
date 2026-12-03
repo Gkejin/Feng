@@ -908,6 +908,8 @@ test('S34f：并发上限 2 时第三个被挡，去改上限落到那一项', a
         name: '上限提示群',
         members: [{ id: 'feng', label: '风' }],
       });
+      // 当前群已经是自动建的「主对话」，新建的群要切过去才看得到。
+      await window.fengApp.groupsCommand({ op: 'switchGroup', groupId: 'g-s34f' });
       await window.fengApp.groupsCommand({
         op: 'createSession',
         id: 's-s34f',

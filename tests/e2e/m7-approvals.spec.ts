@@ -508,6 +508,8 @@ test('M7 审批签条：影响范围、删除二次确认、改一步三选项�
       name: 'S21审批',
       members: [{ id: 'fake-member', label: '假成员（M5）' }],
     });
+    // 当前群已经是自动建的「主对话」，新建的群要切过去才看得到。
+    await groups(page, { op: 'switchGroup', groupId: 'g-s21' });
     const ask = async (): Promise<string> => {
       await say(page, 'o2-danger 清掉构建目录');
       const slip = page.locator('section.slip[data-approval-id]').last();

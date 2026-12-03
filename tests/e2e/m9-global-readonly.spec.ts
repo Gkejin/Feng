@@ -353,6 +353,8 @@ test('S29b2 auto 成员切不成只读：先停成员，允许改文件才恢复
       name: 'auto 成员群',
       members: ['fake-member'],
     });
+    // 当前群已经是自动建的「主对话」，新建的群要切过去才看得到。
+    await groups(page, { op: 'switchGroup', groupId: 'g-u18b-auto' });
     await groups(page, {
       op: 'createSession',
       id: 's-u18b-auto',

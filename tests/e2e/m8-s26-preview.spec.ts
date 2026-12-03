@@ -592,6 +592,8 @@ test('S26 不在预览范围：点路径交默认程序，窗格不开也不换�
       name: '预览范围',
       members: [FAKE],
     });
+    // 当前群已经是自动建的「主对话」，新建的群要切过去才看得到。
+    await control(page, 'groupsCommand', 'switchGroup', { groupId: 'g-s26-txt' });
     await expect(page.getByRole('heading', { name: '预览范围' })).toBeVisible();
     await control(page, 'acpCommand', 'start', {
       sessionId: 's26-txt-session',
@@ -1470,8 +1472,9 @@ test('S26 成员回复里的本机链接：单击进预览', async () => {
       async ({ id, name, url }) => {
         const api = (window as unknown as PAWindow).fengApp;
         await api.groupsCommand({ op: 'createGroup', id, name });
-        await api.groupsCommand({ op: 'createSession', id: 's-link', appTitle: '链接对话' });
+        // 当前群已经是自动建的「主对话」，先切过去，下面的会话才建在「链接群」里。
         await api.groupsCommand({ op: 'switchGroup', groupId: id });
+        await api.groupsCommand({ op: 'createSession', id: 's-link', appTitle: '链接对话' });
         await api.groupsCommand({
           op: 'message',
           id: 'm-link',
