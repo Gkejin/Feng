@@ -493,7 +493,10 @@ function readPipeTokenFromAddressFile(dataDir: string): string {
 async function openTaskBridge(
   dataDir: string | undefined,
   log: (line: string) => void,
-  deps: Pick<CliDeps, 'connectTaskPipe' | 'openDirectTaskBridge' | 'ensureBase' | 'probeInstalledPipe'>,
+  deps: Pick<
+    CliDeps,
+    'connectTaskPipe' | 'openDirectTaskBridge' | 'ensureBase' | 'probeInstalledPipe'
+  >,
 ): Promise<TaskBridge | undefined> {
   const dir = (dataDir ?? '').trim();
   let token = '';
@@ -529,7 +532,10 @@ async function openTaskBridge(
   // 两次都连不上才算风没开，退回直写任务库。
   for (const attempt of token === '' ? [''] : [token, '']) {
     try {
-      const pipe = await (deps.connectTaskPipe ?? connectTaskPipeLink)(await taskPipePath(), attempt);
+      const pipe = await (deps.connectTaskPipe ?? connectTaskPipeLink)(
+        await taskPipePath(),
+        attempt,
+      );
       return {
         sendCommand: (command: unknown) => pipe.sendCommand(command),
         close: () => pipe.close(),

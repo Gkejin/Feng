@@ -48,9 +48,7 @@ export function wrapToolDefinition<TParams extends TSchema = TSchema, TDetails =
     ...(definition.prepareArguments !== undefined
       ? { prepareArguments: definition.prepareArguments }
       : {}),
-    ...(definition.executionMode !== undefined
-      ? { executionMode: definition.executionMode }
-      : {}),
+    ...(definition.executionMode !== undefined ? { executionMode: definition.executionMode } : {}),
     execute: (toolCallId, params, signal, onUpdate, ctx?: ExtensionToolContext) =>
       definition.execute(
         toolCallId,

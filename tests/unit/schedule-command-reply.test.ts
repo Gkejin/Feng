@@ -5,10 +5,7 @@ import {
   type PluginClientEntry,
   type PluginManifest,
 } from '../../packages/contracts/src/index';
-import {
-  executePluginCommand,
-  type CommandHandlerDeps,
-} from '../../apps/base/src/command-handler';
+import { executePluginCommand, type CommandHandlerDeps } from '../../apps/base/src/command-handler';
 
 const SCHEDULE_ENTRIES: readonly PluginClientEntry[] = [
   { pluginId: 'schedule', title: '定时任务', url: '/plugins/schedule/client/index.js' },
@@ -41,11 +38,15 @@ function harness() {
   const replies: { requestId: string }[] = [];
   const value: CommandHandlerDeps = {
     manifests: () => SCHEDULE_MANIFESTS,
-    emit: (event, payload) => { emitted.push({ event, payload }); },
+    emit: (event, payload) => {
+      emitted.push({ event, payload });
+    },
     load: () => Promise.resolve(),
     unload: () => Promise.resolve(),
     entries: () => SCHEDULE_ENTRIES,
-    reply: (_plugins, requestId) => { replies.push({ requestId }); },
+    reply: (_plugins, requestId) => {
+      replies.push({ requestId });
+    },
   };
   return { value, emitted, replies };
 }
@@ -79,7 +80,11 @@ describe('定时插件 plugin:event 命令回执', () => {
       on(event: string, handler: (payload: Record<string, unknown>) => void) {
         const next = [...(listeners.get(event) ?? []), handler];
         listeners.set(event, next);
-        return () => listeners.set(event, next.filter((item) => item !== handler));
+        return () =>
+          listeners.set(
+            event,
+            next.filter((item) => item !== handler),
+          );
       },
       effect(run: () => (() => void) | void) {
         run();

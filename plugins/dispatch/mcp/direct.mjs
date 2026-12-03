@@ -92,7 +92,10 @@ async function pipeAnswersState() {
   let settled = false;
   let timer = null;
   const deadline = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error('探任务中心管道超时')), PIPE_COMMAND_PROBE_TIMEOUT_MS);
+    timer = setTimeout(
+      () => reject(new Error('探任务中心管道超时')),
+      PIPE_COMMAND_PROBE_TIMEOUT_MS,
+    );
   });
   try {
     const answer = (async () => {

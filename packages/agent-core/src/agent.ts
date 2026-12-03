@@ -213,12 +213,10 @@ export class Agent {
 
   public convertToLlm: (messages: AgentMessage[]) => Message[] | Promise<Message[]>;
   public transformContext?:
-    | ((messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>)
-    | undefined;
+    ((messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>) | undefined;
   public streamFunction: StreamFn;
   public getApiKey?:
-    | ((provider: string) => Promise<string | undefined> | string | undefined)
-    | undefined;
+    ((provider: string) => Promise<string | undefined> | string | undefined) | undefined;
   public onPayload?: SimpleStreamOptions['onPayload'];
   public onResponse?: SimpleStreamOptions['onResponse'];
   public onProviderStreamEvent?: SimpleStreamOptions['onProviderStreamEvent'];

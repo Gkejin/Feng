@@ -78,7 +78,6 @@ export async function forwardKnowledgeIpcCommand(
   return receipt['result'];
 }
 
-
 interface Waiter {
   readonly resolve: (state: Record<string, unknown>) => void;
   readonly reject: (error: Error) => void;
@@ -97,10 +96,7 @@ export interface KnowledgeForward {
  * 而且 recentStates 只留同类型最后一条：图谱状态会把推荐状态挤掉，按 op 认就会认错。
  * 因此命令里带 requestId、插件原样回显，这里按它认领，等真正的那条回执。
  */
-export function createKnowledgeForward(
-  send: KnowledgeSend,
-  timeoutMs = 30_000,
-): KnowledgeForward {
+export function createKnowledgeForward(send: KnowledgeSend, timeoutMs = 30_000): KnowledgeForward {
   const waiters = new Map<string, Waiter>();
 
   function acceptEvent(event: unknown): boolean {

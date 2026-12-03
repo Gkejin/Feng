@@ -1379,7 +1379,11 @@ function gatedStream(): { streamFn: StreamFn; release: (final: AssistantMessage)
 
 /** 假的任务中心管道：linked 为假就是风没开（连不上）；给了 acceptToken 就只认这一个令牌，别的当场回「令牌不对」。 */
 function fakeTaskPipe(
-  options: { linked?: boolean; reject?: (command: TaskCommand) => Error; acceptToken?: string } = {},
+  options: {
+    linked?: boolean;
+    reject?: (command: TaskCommand) => Error;
+    acceptToken?: string;
+  } = {},
 ): {
   connectTaskPipe: (path: string, token?: string) => Promise<TaskPipeLink>;
   sent: TaskCommand[];

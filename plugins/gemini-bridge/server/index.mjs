@@ -9,12 +9,7 @@ import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { WebSocketServer } from 'ws';
-import {
-  DEFAULT_PORT,
-  TOKEN_BYTES,
-  parseConfig,
-  tokenPath,
-} from '../connector/config.mjs';
+import { DEFAULT_PORT, TOKEN_BYTES, parseConfig, tokenPath } from '../connector/config.mjs';
 
 export const GEMINI_BRIDGE_PATH = '/gemini-bridge';
 export const REJECT_CLOSE_CODE = 4001;
@@ -91,9 +86,7 @@ export default function apply(ctx, resources) {
   const tokenDir = dirname(tokenFile);
   // 生产固定 18765；测试可注入空闲端口，避免和本机真实连接器抢端口。
   const port =
-    typeof resources['connectorPort'] === 'number'
-      ? resources['connectorPort']
-      : DEFAULT_PORT;
+    typeof resources['connectorPort'] === 'number' ? resources['connectorPort'] : DEFAULT_PORT;
   // 引导文件和口令文件都不在本插件的默认可写范围内时，按 ctx.fs(scope) 的 allow 放行；
   // 打包版 asar 外面的扩展目录、用户 Documents 下的口令目录都在这里一并加上。
   const scopedFs = ctx.fs({
@@ -443,7 +436,8 @@ export default function apply(ctx, resources) {
       // 其他监听错误照旧报出去，不在这里吞。
       throw error;
     }
-    bootstrapError = '扩展由另一个连接器占着：127.0.0.1:' + port + ' 已被监听，本插件不改写引导文件';
+    bootstrapError =
+      '扩展由另一个连接器占着：127.0.0.1:' + port + ' 已被监听，本插件不改写引导文件';
   });
 
   // 和独立连接器共用固定端口；端口定了才读口令、写引导文件。

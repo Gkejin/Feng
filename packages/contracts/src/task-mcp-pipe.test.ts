@@ -97,7 +97,9 @@ describe('任务中心管道名按数据文件夹隔离', () => {
         }),
         'utf8',
       );
-      expect(await clientTaskMcpPipePath(undefined, IDENTITY, root)).toBe(taskMcpPipeName(IDENTITY));
+      expect(await clientTaskMcpPipePath(undefined, IDENTITY, root)).toBe(
+        taskMcpPipeName(IDENTITY),
+      );
       expect(await clientTaskMcpPipePath(undefined, IDENTITY, root)).not.toBe(
         taskMcpPipeNameForDataRoot(IDENTITY, root),
       );

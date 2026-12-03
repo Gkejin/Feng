@@ -136,7 +136,7 @@ export function createNotifier(
       ) {
         return false;
       }
-            const fingerprint = request.title + "\u0000" + request.body;
+      const fingerprint = request.title + '\u0000' + request.body;
       const currentMs = current.getTime();
       for (const [key, ts] of lastShownAt) {
         if (currentMs - ts > DEDUP_WINDOW_MS) {

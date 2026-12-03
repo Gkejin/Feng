@@ -152,10 +152,9 @@ describe('Gemini 连接器：本机代问入口', () => {
 
   it('来源不是 127.0.0.1 也 4001', async () => {
     const ctx = await makeBridge();
-    const ws = await connect(
-      'ws://127.0.0.1:' + ctx.port + '/gemini-client?token=' + ctx.token,
-      { Origin: 'http://localhost:34567' },
-    );
+    const ws = await connect('ws://127.0.0.1:' + ctx.port + '/gemini-client?token=' + ctx.token, {
+      Origin: 'http://localhost:34567',
+    });
     expect(await closeCode(ws)).toBe(REJECT_CLOSE_CODE);
   });
 });

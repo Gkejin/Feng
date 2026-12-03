@@ -1155,9 +1155,7 @@ function onShellEvent(event: PluginEvent): void {
   }
   if (event.type === CANVAS_STATE_EVENT) {
     // 画布回执也记进 e2e 调试快照：画布页的命令按 requestId 认领，这里留一份给端到端核对。
-    (debugState.canvasStates as Record<string, unknown>[]).push(
-      event['state'],
-    );
+    (debugState.canvasStates as Record<string, unknown>[]).push(event['state']);
   }
   if (event.type === MEMORY_STATE_EVENT) {
     (debugState.memoryStates as Record<string, unknown>[]).push(event.state);

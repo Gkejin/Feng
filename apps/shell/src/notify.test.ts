@@ -140,17 +140,17 @@ describe('去重与静音', () => {
       BASE,
       () => fakeNow,
     );
-    expect(notifier.notify({ title: '成员出错了', body: '示例成员已离线', taskComplete: false })).toBe(
-      true,
-    );
+    expect(
+      notifier.notify({ title: '成员出错了', body: '示例成员已离线', taskComplete: false }),
+    ).toBe(true);
     fakeNow = new Date('2026-11-19T10:00:05');
-    expect(notifier.notify({ title: '成员出错了', body: '示例成员已离线', taskComplete: false })).toBe(
-      false,
-    );
+    expect(
+      notifier.notify({ title: '成员出错了', body: '示例成员已离线', taskComplete: false }),
+    ).toBe(false);
     fakeNow = new Date('2026-11-19T10:00:09.999');
-    expect(notifier.notify({ title: '成员出错了', body: '示例成员已离线', taskComplete: false })).toBe(
-      false,
-    );
+    expect(
+      notifier.notify({ title: '成员出错了', body: '示例成员已离线', taskComplete: false }),
+    ).toBe(false);
     expect(shown).toHaveLength(1);
   });
 
@@ -168,9 +168,9 @@ describe('去重与静音', () => {
     );
     notifier.notify({ title: '成员出错了', body: '示例成员已离线', taskComplete: false });
     fakeNow = new Date('2026-11-19T10:00:10');
-    expect(notifier.notify({ title: '成员出错了', body: '示例成员已离线', taskComplete: false })).toBe(
-      true,
-    );
+    expect(
+      notifier.notify({ title: '成员出错了', body: '示例成员已离线', taskComplete: false }),
+    ).toBe(true);
     expect(shown).toHaveLength(2);
     expect(shown[1]).toEqual({ title: '成员出错了', body: '示例成员已离线', silent: false });
   });
@@ -183,9 +183,9 @@ describe('去重与静音', () => {
       },
     }));
     notifier.setQuiet(true);
-    expect(notifier.notify({ title: '成员出错了', body: '示例成员已离线', taskComplete: false })).toBe(
-      false,
-    );
+    expect(
+      notifier.notify({ title: '成员出错了', body: '示例成员已离线', taskComplete: false }),
+    ).toBe(false);
     expect(shown).toHaveLength(0);
   });
 });

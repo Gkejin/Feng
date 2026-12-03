@@ -74,7 +74,7 @@ function loadWorker(opts: {
     },
     fetch: (url: string) => {
       fetches.push(url);
-      const token = opts.freshToken === undefined ? opts.cachedToken ?? null : opts.freshToken;
+      const token = opts.freshToken === undefined ? (opts.cachedToken ?? null) : opts.freshToken;
       return Promise.resolve({
         ok: true,
         text: () => Promise.resolve(token === null ? '' : bootstrap(token)),

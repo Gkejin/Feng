@@ -526,7 +526,8 @@ function formatDisplayDiff(
     } else {
       // Context lines - only show a few before/after changes
       const nextPartIsChange =
-        i < parts.length - 1 && ((parts[i + 1]?.added ?? false) || (parts[i + 1]?.removed ?? false));
+        i < parts.length - 1 &&
+        ((parts[i + 1]?.added ?? false) || (parts[i + 1]?.removed ?? false));
       const hasLeadingChange = lastWasChange;
       const hasTrailingChange = nextPartIsChange;
 

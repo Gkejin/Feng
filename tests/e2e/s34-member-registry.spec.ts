@@ -503,7 +503,9 @@ test('S34c 截图：并发正常、上限改小超出，浅深两色与两种宽
     await injectHealth(app);
 
     await startRunningSession(page, 's34c-shot-1');
-    await expect(page.locator('.settings-member-block[data-member="feng"]')).toContainText('正在干 1 件');
+    await expect(page.locator('.settings-member-block[data-member="feng"]')).toContainText(
+      '正在干 1 件',
+    );
     for (const theme of THEMES) {
       for (const width of SHOT_WIDTHS) {
         await shot(launched.electronApp, page, theme, width, '并发正常');
@@ -512,7 +514,9 @@ test('S34c 截图：并发正常、上限改小超出，浅深两色与两种宽
 
     await startRunningSession(page, 's34c-shot-2');
     await startRunningSession(page, 's34c-shot-3');
-    await expect(page.locator('.settings-member-block[data-member="feng"]')).toContainText('正在干 3 件');
+    await expect(page.locator('.settings-member-block[data-member="feng"]')).toContainText(
+      '正在干 3 件',
+    );
     const limit = page.locator('#dispatch-limit-feng');
     await limit.fill('2');
     await limit.blur();
@@ -796,7 +800,9 @@ test('S34e：有在跑的先确认，选先不移什么都不动', async () => {
     await startupHealthDone(app);
     await startRunningSession(page, 's34e-running');
     await openSettings(page);
-    await expect(page.locator('.settings-member-block[data-member="feng"]')).toContainText('正在干 1 件');
+    await expect(page.locator('.settings-member-block[data-member="feng"]')).toContainText(
+      '正在干 1 件',
+    );
 
     await showRemoveLink(page, 'feng');
     await removeLink(page, 'feng').click();
@@ -809,7 +815,9 @@ test('S34e：有在跑的先确认，选先不移什么都不动', async () => {
 
     await expect(confirm).toHaveCount(0);
     await expect(page.locator('.settings-member-block[data-member="feng"]')).toBeVisible();
-    await expect(page.locator('.settings-member-block[data-member="feng"]')).toContainText('正在干 1 件');
+    await expect(page.locator('.settings-member-block[data-member="feng"]')).toContainText(
+      '正在干 1 件',
+    );
     const untouched = (
       JSON.parse(readFileSync(file, 'utf8')) as {
         ['成员注册表']?: { ['移出辅助蜂群']?: readonly string[] };
@@ -860,7 +868,9 @@ test('S34e 截图：悬停出链接、就地确认，浅深两色与两种宽度
     await startupHealthDone(app);
     await startRunningSession(page, 's34e-shot');
     await openSettings(page);
-    await expect(page.locator('.settings-member-block[data-member="feng"]')).toContainText('正在干 1 件');
+    await expect(page.locator('.settings-member-block[data-member="feng"]')).toContainText(
+      '正在干 1 件',
+    );
 
     for (const theme of THEMES) {
       for (const width of SHOT_WIDTHS) {

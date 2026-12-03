@@ -52,7 +52,7 @@
   background: var(--c-surface-hover);
 }
 
-.cv-list-item[aria-current="page"] {
+.cv-list-item[aria-current='page'] {
   background: var(--c-surface-selected);
   font-weight: var(--font-weight-semibold);
 }
@@ -80,7 +80,7 @@
   font-size: var(--text-label);
 }
 
-.cv-input[aria-invalid="true"] {
+.cv-input[aria-invalid='true'] {
   border-color: var(--c-danger);
 }
 
@@ -127,11 +127,7 @@
   --xy-edge-stroke-selected-default: var(--c-accent);
   --xy-connectionline-stroke-default: var(--c-accent);
   --xy-minimap-background-color-default: var(--c-surface);
-  --xy-minimap-mask-background-color-default: color-mix(
-    in oklab,
-    var(--c-canvas) 60%,
-    transparent
-  );
+  --xy-minimap-mask-background-color-default: color-mix(in oklab, var(--c-canvas) 60%, transparent);
   --xy-minimap-node-background-color-default: var(--c-surface-selected);
   --xy-controls-button-background-color-default: var(--c-surface-raised);
   --xy-controls-button-background-color-hover-default: var(--c-surface-hover);
@@ -139,11 +135,7 @@
   --xy-controls-button-border-color-default: var(--c-line-subtle);
   --xy-controls-box-shadow-default: var(--shadow-sm);
   --xy-attribution-background-color-default: transparent;
-  --xy-selection-background-color-default: color-mix(
-    in oklab,
-    var(--c-accent) 8%,
-    transparent
-  );
+  --xy-selection-background-color-default: color-mix(in oklab, var(--c-accent) 8%, transparent);
   --xy-selection-border-default: 1px solid var(--c-accent);
   --xy-handle-background-color-default: var(--c-surface-raised);
   --xy-handle-border-color-default: var(--c-fg-subtle);
@@ -196,7 +188,7 @@
   line-height: var(--leading-caption);
 }
 
-.cv-save[data-state="failed"] {
+.cv-save[data-state='failed'] {
   background: var(--c-danger-soft);
   color: var(--c-danger-fg);
 }
@@ -246,7 +238,7 @@
   box-shadow: var(--shadow-sm);
 }
 
-.cv-node[data-selected="true"] {
+.cv-node[data-selected='true'] {
   border-color: var(--c-accent);
   /* 选中靠三层同时说：描边换色、底子淡染、外面一圈柔光。只换描边在密排的块里看不出。 */
   background: color-mix(in oklab, var(--c-accent) 6%, var(--c-surface-raised));
@@ -346,7 +338,7 @@
   text-align: center;
 }
 
-.cv-image-note[role="alert"] {
+.cv-image-note[role='alert'] {
   color: var(--c-danger-fg);
 }
 
@@ -429,25 +421,25 @@
   background: var(--c-accent);
 }
 
-.cv-crop-corner[data-corner="nw"] {
+.cv-crop-corner[data-corner='nw'] {
   top: -1px;
   left: -1px;
   cursor: nwse-resize;
 }
 
-.cv-crop-corner[data-corner="ne"] {
+.cv-crop-corner[data-corner='ne'] {
   top: -1px;
   right: -1px;
   cursor: nesw-resize;
 }
 
-.cv-crop-corner[data-corner="sw"] {
+.cv-crop-corner[data-corner='sw'] {
   bottom: -1px;
   left: -1px;
   cursor: nesw-resize;
 }
 
-.cv-crop-corner[data-corner="se"] {
+.cv-crop-corner[data-corner='se'] {
   right: -1px;
   bottom: -1px;
   cursor: nwse-resize;
@@ -472,7 +464,7 @@
   line-height: var(--leading-caption);
 }
 
-.cv-toolbar-note[data-tone="warn"] {
+.cv-toolbar-note[data-tone='warn'] {
   background: var(--c-warning-soft);
   color: var(--c-warning-fg);
 }
@@ -512,7 +504,7 @@
   cursor: pointer;
 }
 
-.cv-segment-item[aria-checked="true"] {
+.cv-segment-item[aria-checked='true'] {
   background: var(--c-surface-raised);
   color: var(--c-fg);
   font-weight: var(--font-weight-semibold);

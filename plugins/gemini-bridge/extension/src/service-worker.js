@@ -173,7 +173,9 @@
       // 页面还在加载时 sendMessage 会丢，先查标签页状态，complete 了才投递。
       let tab;
       try {
-        chrome.tabs.get(tabId, function (found) { tab = found; });
+        chrome.tabs.get(tabId, function (found) {
+          tab = found;
+        });
       } catch (e) {
         tab = null;
       }

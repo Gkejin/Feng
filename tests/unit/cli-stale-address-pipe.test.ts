@@ -87,7 +87,8 @@ async function startFakeBackend(): Promise<{
         const request = JSON.parse(line) as Rpc;
         const reply = (ok: boolean, result: unknown, error?: string) =>
           socket.write(
-            JSON.stringify({ protocol: TASK_MCP_PROTOCOL, id: request.id, ok, result, error }) + '\n',
+            JSON.stringify({ protocol: TASK_MCP_PROTOCOL, id: request.id, ok, result, error }) +
+              '\n',
           );
         if (request.protocol !== TASK_MCP_PROTOCOL) continue;
         if (request.token !== '') {
@@ -183,7 +184,11 @@ describe('命令行带 --task-id：基座地址过期时仍走管道', () => {
       {
         settings,
         streamFn: () => streamOf('状态：做完'),
-        sessionsDir: (() => { const sessions = mkdtempSync(join(tmpdir(), 'cli-stale-sessions-')); made.push(sessions); return sessions; })(),
+        sessionsDir: (() => {
+          const sessions = mkdtempSync(join(tmpdir(), 'cli-stale-sessions-'));
+          made.push(sessions);
+          return sessions;
+        })(),
         log: () => undefined,
         env: { FENG_DATA_DIR: dir, FENG_NO_AUTOSTART: '1' },
         ensureBase: () => Promise.resolve(null),

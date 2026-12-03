@@ -3,13 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import {
-  launchApp,
-  setTheme,
-  setWindowWidth,
-  waitForFonts,
-  clearHover,
-} from './helpers/appWindow';
+import { launchApp, setTheme, setWindowWidth, waitForFonts, clearHover } from './helpers/appWindow';
 
 const SHOT_DIR = process.env.FENG_SHOT_DIR ?? join(tmpdir(), 'feng-canvas-shots');
 const EMPTY_SHOT = join(SHOT_DIR, '验收-空画布-1440.png');
@@ -80,16 +74,16 @@ test('画布验收截图：空画布说明与裁剪弹窗', async () => {
           pixels[at + 3] = 255;
         }
       }
-      return nativeImage.createFromBitmap(pixels, { width: w, height: h }).toPNG().toString('base64');
+      return nativeImage
+        .createFromBitmap(pixels, { width: w, height: h })
+        .toPNG()
+        .toString('base64');
     });
     const picture = join(fixture, '验收图片.png');
     writeFileSync(picture, Buffer.from(png, 'base64'));
-    await electronApp.evaluate(
-      ({ dialog }, file) => {
-        dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [file] });
-      },
-      picture,
-    );
+    await electronApp.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [file] });
+    }, picture);
     await page
       .getByRole('toolbar', { name: '添加到画布' })
       .getByRole('button', { name: '图片' })
@@ -97,10 +91,7 @@ test('画布验收截图：空画布说明与裁剪弹窗', async () => {
     await expect(page.locator('.cv-image')).toBeVisible();
     await expect(page.locator('.cv-image-note')).toHaveCount(0);
     await page.locator('.cv-image').click();
-    await page
-      .getByRole('toolbar', { name: '图片' })
-      .getByRole('button', { name: '裁剪' })
-      .click();
+    await page.getByRole('toolbar', { name: '图片' }).getByRole('button', { name: '裁剪' }).click();
     await expect(page.getByRole('heading', { name: '裁剪图片' })).toBeVisible();
     await expect(page.locator('.cv-crop-tip')).toContainText('按方向键微调，按住 Shift 步子更大');
     await expect(page.locator('.cv-crop-corner')).toHaveCount(4);

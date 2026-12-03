@@ -375,7 +375,8 @@ export function serializeConversation(messages: AgentMessage[]): string {
       const text = textOf(message).trim();
       lines.push(`[助手] ${text.length > 0 ? text : '（无正文）'}`);
       for (const call of toolCallsOf(message)) {
-        const args = typeof call['arguments'] === 'undefined' ? '{}' : JSON.stringify(call['arguments']);
+        const args =
+          typeof call['arguments'] === 'undefined' ? '{}' : JSON.stringify(call['arguments']);
         lines.push(`  → 调用 ${String(call['name'])} ${truncate(args, TOOL_ARGS_MAX_CHARS)}`);
       }
     } else if (message.role === 'toolResult') {
@@ -389,7 +390,9 @@ export function serializeConversation(messages: AgentMessage[]): string {
         const details: unknown = (message as { details?: unknown }).details;
         if (isRecord(details) && Array.isArray(details['subcallEvents'])) {
           const tools = details['subcallEvents']
-            .map((event) => (isRecord(event) && typeof event['tool'] === 'string' ? event['tool'] : ''))
+            .map((event) =>
+              isRecord(event) && typeof event['tool'] === 'string' ? event['tool'] : '',
+            )
             .filter((tool) => tool.length > 0);
           if (tools.length > 0) lines.push(`  ↳ 子调用：${tools.join(', ')}`);
         }
@@ -538,7 +541,12 @@ export function createCompactor(deps: CompactorDeps): Compactor {
   const tooFrequent = (): boolean => {
     const now = Date.now();
     const cutoff = now - COMPACTION_FREQUENCY_WINDOW_MS;
-    while (compactionTimes.length > 0 && compactionTimes[0] !== undefined && compactionTimes[0] <= cutoff) compactionTimes.shift();
+    while (
+      compactionTimes.length > 0 &&
+      compactionTimes[0] !== undefined &&
+      compactionTimes[0] <= cutoff
+    )
+      compactionTimes.shift();
     if (compactionTimes.length < MAX_COMPACTIONS_PER_WINDOW) return false;
     if (now - lastWarningAt >= COMPACTION_FREQUENCY_WINDOW_MS) {
       lastWarningAt = now;
@@ -672,7 +680,9 @@ export function isLengthEmptyReply(message: AgentMessage | undefined): boolean {
   return !content.some((item) => {
     const raw = item as unknown as Record<string, unknown>;
     if (raw['type'] === 'toolCall') return true;
-    return raw['type'] === 'text' && typeof raw['text'] === 'string' && raw['text'].trim().length > 0;
+    return (
+      raw['type'] === 'text' && typeof raw['text'] === 'string' && raw['text'].trim().length > 0
+    );
   });
 }
 

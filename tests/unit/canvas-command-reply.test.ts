@@ -6,10 +6,7 @@ import {
   type PluginClientEntry,
   type PluginManifest,
 } from '../../packages/contracts/src/index';
-import {
-  executePluginCommand,
-  type CommandHandlerDeps,
-} from '../../apps/base/src/command-handler';
+import { executePluginCommand, type CommandHandlerDeps } from '../../apps/base/src/command-handler';
 
 const CANVAS_ENTRIES: readonly PluginClientEntry[] = [
   { pluginId: 'canvas', title: '画布', url: '/plugins/canvas/client/index.js' },
@@ -42,11 +39,15 @@ function harness() {
   const replies: { requestId: string }[] = [];
   const value: CommandHandlerDeps = {
     manifests: () => CANVAS_MANIFESTS,
-    emit: (event, payload) => { emitted.push({ event, payload }); },
+    emit: (event, payload) => {
+      emitted.push({ event, payload });
+    },
     load: () => Promise.resolve(),
     unload: () => Promise.resolve(),
     entries: () => CANVAS_ENTRIES,
-    reply: (_plugins, requestId) => { replies.push({ requestId }); },
+    reply: (_plugins, requestId) => {
+      replies.push({ requestId });
+    },
   };
   return { value, emitted, replies };
 }
@@ -88,7 +89,11 @@ describe('画布插件 plugin:event 命令回执', () => {
       on(event: string, handler: (payload: Record<string, unknown>) => void) {
         const next = [...(listeners.get(event) ?? []), handler];
         listeners.set(event, next);
-        return () => listeners.set(event, next.filter((item) => item !== handler));
+        return () =>
+          listeners.set(
+            event,
+            next.filter((item) => item !== handler),
+          );
       },
       effect(run: () => (() => void) | void) {
         run();
@@ -114,8 +119,11 @@ describe('画布插件 plugin:event 命令回执', () => {
       const states = events.slice(before).filter((event) => event.event === CANVAS_STATE_EVENT);
       expect(states).toHaveLength(1);
       const state = states[0]?.payload['state'];
-      expect(state && typeof state === 'object' ? (state as Record<string, unknown>)['requestId'] : undefined)
-        .toBe(requestId);
+      expect(
+        state && typeof state === 'object'
+          ? (state as Record<string, unknown>)['requestId']
+          : undefined,
+      ).toBe(requestId);
     }
   });
 });

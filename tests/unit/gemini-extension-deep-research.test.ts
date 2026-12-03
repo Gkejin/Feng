@@ -19,9 +19,20 @@ interface Posted {
 }
 
 /* ---------- 极简假 DOM：只实现 content.js 用到的那一小套选择器/事件 ---------- */
-interface AttrCmp { name: string; op: string; value: string; ci: boolean }
-interface Part { tag: string; classes: string[]; attrs: AttrCmp[] }
-interface ElEvent { type: string }
+interface AttrCmp {
+  name: string;
+  op: string;
+  value: string;
+  ci: boolean;
+}
+interface Part {
+  tag: string;
+  classes: string[];
+  attrs: AttrCmp[];
+}
+interface ElEvent {
+  type: string;
+}
 
 function parsePart(part: string): Part {
   const tagM = /^[a-zA-Z][\w-]*/.exec(part);
@@ -29,10 +40,16 @@ function parsePart(part: string): Part {
   for (const m of part.matchAll(/\.([\w-]+)/g)) classes.push(m[1]!);
   const attrs: AttrCmp[] = [];
   for (const m of part.matchAll(/\[([^\]]+)\]/g)) {
-    const am =
-      /^([\w-]+)(?:\s*([\^$*]?=)\s*(?:"([^"]*)"|'([^']*)'|([^\s\]i]+))\s*(i)?)?$/.exec(m[1]!);
+    const am = /^([\w-]+)(?:\s*([\^$*]?=)\s*(?:"([^"]*)"|'([^']*)'|([^\s\]i]+))\s*(i)?)?$/.exec(
+      m[1]!,
+    );
     if (am) {
-      attrs.push({ name: am[1]!, op: am[2] ?? '', value: am[3] ?? am[4] ?? am[5] ?? '', ci: !!am[6] });
+      attrs.push({
+        name: am[1]!,
+        op: am[2] ?? '',
+        value: am[3] ?? am[4] ?? am[5] ?? '',
+        ci: !!am[6],
+      });
     }
   }
   return { tag: tagM ? tagM[0].toUpperCase() : '', classes, attrs };
@@ -128,7 +145,10 @@ class El {
   onClick: (() => void) | null = null;
   listeners: Record<string, ((e: ElEvent) => void)[]> = {};
 
-  constructor(tag: string, opts: { cls?: string; attrs?: Record<string, string>; text?: string } = {}) {
+  constructor(
+    tag: string,
+    opts: { cls?: string; attrs?: Record<string, string>; text?: string } = {},
+  ) {
     this.tag = tag.toUpperCase();
     this.classes = new Set((opts.cls ?? '').split(/\s+/).filter(Boolean));
     this.attrs = { ...(opts.attrs ?? {}) };
@@ -158,7 +178,9 @@ class El {
   getBoundingClientRect() {
     return { left: 0, top: 0, right: 100, bottom: 30, width: 100, height: 30 };
   }
-  focus() { return undefined; }
+  focus() {
+    return undefined;
+  }
   addEventListener(type: string, fn: (e: ElEvent) => void) {
     (this.listeners[type] ||= []).push(fn);
   }
@@ -231,16 +253,40 @@ function loadContent(): Harness {
   const context: Record<string, unknown> = {
     chrome: {
       runtime: {
-        onMessage: { addListener: (fn: Listener) => { listener = fn; } },
-        sendMessage: (msg: Posted) => { posted.push(msg); return undefined; },
+        onMessage: {
+          addListener: (fn: Listener) => {
+            listener = fn;
+          },
+        },
+        sendMessage: (msg: Posted) => {
+          posted.push(msg);
+          return undefined;
+        },
       },
     },
     window: win,
     document: doc,
     location: new URL('https://gemini.google.com/app'),
-    Date, Promise, Math, Set, Map, Array, Object, String, Number, Boolean, RegExp, Error, JSON, URL,
+    Date,
+    Promise,
+    Math,
+    Set,
+    Map,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Error,
+    JSON,
+    URL,
     setTimeout: (fn: () => void, ms: number) => globalThis.setTimeout(fn, ms),
-    Event: Ev, MouseEvent: Ev, PointerEvent: Ev, KeyboardEvent: Ev, InputEvent: Ev,
+    Event: Ev,
+    MouseEvent: Ev,
+    PointerEvent: Ev,
+    KeyboardEvent: Ev,
+    InputEvent: Ev,
   };
   runInNewContext(CODE, context);
   if (!listener) throw new Error('content.js 没注册 onMessage');
@@ -273,7 +319,9 @@ function loadContent(): Harness {
 afterEach(() => vi.useRealTimers());
 
 function useTimers() {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+  vi.useFakeTimers({
+    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+  });
 }
 
 describe('Gemini 扩展：深度研究点开始研究确认（功能代码）', () => {
@@ -322,7 +370,9 @@ describe('Gemini 扩展：深度研究点开始研究确认（功能代码）', 
   it('停止按钮可见时不回执，去掉后再稳定 60 秒才回执', async () => {
     useTimers();
     const h = loadContent();
-    h.send.onClick = () => { h.addStartButton('开始研究'); };
+    h.send.onClick = () => {
+      h.addStartButton('开始研究');
+    };
 
     h.fire({ type: 'ask', id: '3', prompt: '研究一下', deepResearch: true });
     await vi.advanceTimersByTimeAsync(1000);

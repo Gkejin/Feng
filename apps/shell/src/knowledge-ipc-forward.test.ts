@@ -143,9 +143,9 @@ describe('资料库命令按 requestId 认领随后到的回执', () => {
     expect(
       h.forward.acceptEvent(receipt('knowledge-other', { op: 'graph', ok: true, result: [] })),
     ).toBe(false);
-    expect(h.forward.acceptEvent(receipt(h.requestId(), { op: 'recommend', ok: true, result: result0 }))).toBe(
-      true,
-    );
+    expect(
+      h.forward.acceptEvent(receipt(h.requestId(), { op: 'recommend', ok: true, result: result0 })),
+    ).toBe(true);
     await expect(done).resolves.toEqual(result0);
     expect(payloadOf(h.sent[0])).toMatchObject({ op: 'recommend', path: NOTE });
   });
@@ -153,7 +153,9 @@ describe('资料库命令按 requestId 认领随后到的回执', () => {
   it('插件回失败状态时把原因交给界面', async () => {
     const h = harness();
     const done = h.forward.forward('recommend', { directory: KB, path: NOTE });
-    h.forward.acceptEvent(receipt(h.requestId(), { op: 'recommend', ok: false, error: '笔记不在扫描结果里' }));
+    h.forward.acceptEvent(
+      receipt(h.requestId(), { op: 'recommend', ok: false, error: '笔记不在扫描结果里' }),
+    );
     await expect(done).rejects.toThrow('笔记不在扫描结果里');
   });
 
