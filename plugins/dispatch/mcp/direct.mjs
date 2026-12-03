@@ -18,6 +18,7 @@ import { dirname, join } from 'node:path';
 import * as contracts from '@feng/contracts';
 import { createTaskCenterStore, openStore } from '@feng/store';
 import { createCenterService, RECENT_EVENT_LIMIT } from '../../task-board/center-service.mjs';
+import { connectPipeBridge } from './server.mjs';
 
 const require = createRequire(import.meta.url);
 /**
@@ -29,6 +30,8 @@ const STORE_MIGRATIONS_DIR = join(dirname(require.resolve('@feng/store')), 'migr
 const BACKEND_RUNNING_MESSAGE = '风后台在跑，改任务中心走管道';
 /** 探管道最多等多久：后台在跑一 connect 就通，连不上就是没开，不在这上面耗时间。 */
 const PIPE_PROBE_TIMEOUT_MS = 1000;
+/** 默认管道再探一次最多等多久：地址文件 pid 死了也照样问，两秒内有人答 state 才算后台在跑。 */
+const PIPE_COMMAND_PROBE_TIMEOUT_MS = 2000;
 /** 只读动作不改库：后台在跑也照旧直读，不必等管道。 */
 const READ_ONLY_ACTIONS = new Set(['state', 'current']);
 
@@ -79,6 +82,44 @@ function pipeReachable(pipePath) {
   });
 }
 
+/**
+ * 地址文件里的 pid 和管道名可能是死掉的开发版留下的；已装版后台还在默认管道上听着。
+ * 用 server.mjs 那条管道桥按默认路径、空令牌连一次，发只读 state 探通；两秒内有人答就当后台在跑。
+ * 连不上、不答、答得慢都当没开，照旧直写；不管哪条路，这次探通用出来的连接都关掉。
+ */
+async function pipeAnswersState() {
+  let bridge = null;
+  let settled = false;
+  let timer = null;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('探任务中心管道超时')), PIPE_COMMAND_PROBE_TIMEOUT_MS);
+  });
+  try {
+    const answer = (async () => {
+      const open = await connectPipeBridge(undefined, null, '');
+      // 超时先到、连接才建好：当场关掉，别留一条挂着探通命令的管道。
+      if (settled) {
+        open.close();
+        return false;
+      }
+      bridge = open;
+      await open.sendCommand({
+        pluginId: 'task-board',
+        event: 'task-board/command',
+        payload: { op: 'state' },
+      });
+      return true;
+    })();
+    return await Promise.race([answer, deadline]);
+  } catch {
+    return false;
+  } finally {
+    settled = true;
+    clearTimeout(timer);
+    bridge?.close();
+  }
+}
+
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -116,9 +157,15 @@ export function createDirectBridge({ dataDir }) {
       const action = op === 'state' ? 'state' : String(payload['action'] ?? '');
       const requestId = String(payload['requestId'] ?? '');
       // 后台在跑（2026-12 起能脱离窗口常驻）时后台内存里那份才是准的：直写会把它盖掉、丢改动。
-      // 写操作先探一次管道，连得上就不写；只读照旧。
-      if (!READ_ONLY_ACTIONS.has(action) && (await pipeReachable(await taskPipePath(dataDir)))) {
-        throw new Error(BACKEND_RUNNING_MESSAGE);
+      // 写操作先探管道：地址文件那条连不上也可能是 pid 死了、已装版在默认管道上听着，
+      // 所以再按 server.mjs 的默认路径空令牌发一条只读 state，有人答就不写；只读照旧。
+      if (!READ_ONLY_ACTIONS.has(action)) {
+        if (await pipeReachable(await taskPipePath(dataDir))) {
+          throw new Error(BACKEND_RUNNING_MESSAGE);
+        }
+        if (await pipeAnswersState()) {
+          throw new Error(BACKEND_RUNNING_MESSAGE);
+        }
       }
       // 库不在就直写不了：先查再开，openStore 会自己建库，不能拿一个空库当成功。
       if (!existsSync(dbFile)) {
