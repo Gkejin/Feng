@@ -176,6 +176,15 @@ async function waitFor(check: () => boolean, ms = 8000): Promise<void> {
   throw new Error('等不到预期的结果');
 }
 
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function startsOf(folder: string): string[] {
   const file = join(folder, '启动记录.txt');
   return existsSync(file)
@@ -327,6 +336,28 @@ describe.skipIf(csc === null)('便携版启动器', () => {
     await waitFor(() => startsOf(join(root, L.programDir)).includes(L.verifyArg));
     // 强杀要留一行日志说清是超时强杀。
     expect(logSince(logFrom)).toContain('2 秒没退，超时强杀');
+  });
+
+  it('风退了但还有脚本把「程序」当工作目录：先结束它，照样换上新版', async () => {
+    const root = makeRoot();
+    const current = program(root, L.programDir, '1.0.0', 'ok');
+    // 风带起来的脚本继承「程序」当工作目录，风退了它还在；有它在，Windows 就不让给「程序」改名。
+    const straggler = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], {
+      cwd: current,
+      detached: true,
+      stdio: 'ignore',
+    });
+    const pid = straggler.pid ?? 0;
+    if (pid !== 0) running.push(pid);
+    await waitFor(() => pid !== 0 && alive(pid));
+    stage(root, '2.0.0', 'ok');
+    const logFrom = logSize();
+    // 挪不动时只重试 2 秒：这条是给「没清掉占用的进程」留的快速失败。
+    expect(await runLauncher(root, [L.finishArg], { FENG_LAUNCHER_MOVE_SECONDS: '2' })).toBe(0);
+    expect(versionIn(join(root, L.programDir))).toBe('2.0.0');
+    expect(existsSync(join(root, L.stagedDir))).toBe(false);
+    expect(logSince(logFrom)).toContain('的工作目录就在「程序」里，先结束它');
+    await waitFor(() => !alive(pid));
   });
 
   it('换版本前带令牌请后台收手：地址里的后台收到 /shutdown/prepare，再等它自己退', async () => {

@@ -9,6 +9,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -159,6 +160,8 @@ internal static class Launcher
             WriteResult("notSwapped", from, to, toBuiltAt, "上一版留下的「程序.旧」删不掉，这次没换");
             return StartNormal(pass);
         }
+        // 风退了，但它带起来的脚本可能还站在「程序」里，那样这个文件夹改不了名；先清掉。
+        ClearStragglersIn(ProgramDir());
         bool hadProgram = Directory.Exists(ProgramDir());
         try
         {
@@ -201,6 +204,7 @@ internal static class Launcher
     // 把「程序」挪成「程序.坏」、「程序.旧」挪回「程序」；中途出错就尽量回到原样。换回来了返回 true。
     private static bool SwapBack()
     {
+        ClearStragglersIn(ProgramDir());
         try
         {
             if (Directory.Exists(BrokenDir())) TryDeleteDir(BrokenDir());
@@ -330,6 +334,110 @@ internal static class Launcher
         }
         return AllExited(dir);
     }
+
+    // 把「程序」当工作目录的进程。风退出后，它带起来的脚本（cmd、node、powershell）可能还站在里面；
+    // 这种进程按可执行文件路径找不出来，但 Windows 会因为它不让改「程序」的名字（报「另一个进程正在使用此文件」）。
+    private static List<Process> CwdIn(string dir)
+    {
+        string prefix = LongPath(Path.GetFullPath(dir)).TrimEnd('\\') + "\\";
+        int self = Process.GetCurrentProcess().Id;
+        List<Process> found = new List<Process>();
+        foreach (Process process in Process.GetProcesses())
+        {
+            try
+            {
+                if (process.Id == self) continue;
+                string cwd = WorkingDirOf(process.Id);
+                if (cwd == null || cwd.Length == 0) continue;
+                if ((LongPath(cwd).TrimEnd('\\') + "\\").StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) found.Add(process);
+            }
+            catch (Exception) { }
+        }
+        return found;
+    }
+
+    // 换版前把这些进程清掉，最多等 5 秒让它们退干净；清不掉的也接着换，日志里已经写着是谁占着。
+    private static void ClearStragglersIn(string dir)
+    {
+        DateTime deadline = DateTime.UtcNow.AddSeconds(5);
+        while (true)
+        {
+            List<Process> found = CwdIn(dir);
+            if (found.Count == 0) return;
+            foreach (Process process in found)
+            {
+                Log("「程序」被占着：pid " + process.Id + " " + process.ProcessName + " 的工作目录就在「程序」里，先结束它");
+                try { process.Kill(); } catch (Exception error) { Log("结束 pid " + process.Id + " 没成：" + error.Message); }
+            }
+            if (DateTime.UtcNow >= deadline) return;
+            Thread.Sleep(300);
+        }
+    }
+
+    // 别的进程不报自己的工作目录，只能读它的 PEB：先按 64 位布局读，读不出来再按 32 位布局读。
+    private static string WorkingDirOf(int pid)
+    {
+        IntPtr handle = OpenProcess(0x0410, false, pid);
+        if (handle == IntPtr.Zero) return null;
+        try
+        {
+            ProcessBasicInformation info = new ProcessBasicInformation();
+            int written;
+            if (NtQueryInformationProcess(handle, 0, ref info, Marshal.SizeOf(typeof(ProcessBasicInformation)), out written) != 0) return null;
+            if (info.PebBaseAddress == IntPtr.Zero) return null;
+            string path = ReadWorkingDir(handle, info.PebBaseAddress, 0x20, 0x38, true);
+            if (path == null || path.Length == 0) path = ReadWorkingDir(handle, info.PebBaseAddress, 0x10, 0x24, false);
+            return path;
+        }
+        catch (Exception) { return null; }
+        finally { CloseHandle(handle); }
+    }
+
+    private static string ReadWorkingDir(IntPtr handle, IntPtr peb, int parametersOffset, int currentDirOffset, bool wide)
+    {
+        IntPtr read;
+        int pointerSize = wide ? 8 : 4;
+        byte[] pointer = new byte[8];
+        if (!ReadProcessMemory(handle, Offset(peb, parametersOffset), pointer, pointerSize, out read)) return null;
+        long parameters = wide ? BitConverter.ToInt64(pointer, 0) : BitConverter.ToInt32(pointer, 0);
+        if (parameters == 0) return null;
+        byte[] currentDir = new byte[16];
+        if (!ReadProcessMemory(handle, new IntPtr(parameters + currentDirOffset), currentDir, pointerSize + 8, out read)) return null;
+        int length = BitConverter.ToInt16(currentDir, 0);
+        long buffer = wide ? BitConverter.ToInt64(currentDir, 8) : BitConverter.ToInt32(currentDir, 4);
+        if (length <= 0 || buffer == 0) return null;
+        byte[] text = new byte[length];
+        if (!ReadProcessMemory(handle, new IntPtr(buffer), text, length, out read)) return null;
+        return Encoding.Unicode.GetString(text);
+    }
+
+    private static IntPtr Offset(IntPtr pointer, int offset)
+    {
+        return new IntPtr(pointer.ToInt64() + offset);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessBasicInformation
+    {
+        public IntPtr Reserved1;
+        public IntPtr PebBaseAddress;
+        public IntPtr Reserved2a;
+        public IntPtr Reserved2b;
+        public IntPtr UniqueProcessId;
+        public IntPtr InheritedFromUniqueProcessId;
+    }
+
+    [DllImport("ntdll.dll")]
+    private static extern int NtQueryInformationProcess(IntPtr handle, int infoClass, ref ProcessBasicInformation info, int size, out int written);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(int access, bool inherit, int pid);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool ReadProcessMemory(IntPtr handle, IntPtr address, byte[] buffer, int size, out IntPtr read);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(IntPtr handle);
 
     // 换版本前先请后台收手：数据文件夹的「运行\基座地址.json」里有端口、令牌和 pid。
     // 读不到地址、pid 已经退了、令牌不对都照原来的流程走，不挡换版。
@@ -505,17 +613,21 @@ internal static class Launcher
         }
     }
 
-    // 刚解压出来的程序常被杀毒软件扫着，改名会短暂失败：最多重试 5 秒。
+    // 刚解压出来的程序常被杀毒软件扫着，改名会短暂失败：默认最多重试 30 秒（FENG_LAUNCHER_MOVE_SECONDS 可调）。
+    // 一直挪不动就把试了几次、最后什么错写进日志，别只留一句「另一个进程正在使用此文件」。
     private static void Move(string from, string to)
     {
+        int seconds = Seconds("FENG_LAUNCHER_MOVE_SECONDS", 30);
+        int attempts = seconds * 4;
         Exception last = null;
-        for (int attempt = 0; attempt < 20; attempt++)
+        for (int attempt = 0; attempt < attempts; attempt++)
         {
             try { Directory.Move(from, to); return; }
             catch (IOException error) { last = error; }
             catch (UnauthorizedAccessException error) { last = error; }
             Thread.Sleep(250);
         }
+        Log("挪不动 " + from + " → " + to + "：" + last.Message + "（" + seconds + " 秒里试了 " + attempts + " 次）");
         throw last;
     }
 
