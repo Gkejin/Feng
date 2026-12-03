@@ -100,8 +100,11 @@ export function shouldNotify(settings: NotifySettings, context: NotifyContext): 
 
 export interface Notifier {
   updateSettings(values: Readonly<Record<string, unknown>>): void;
+  setQuiet(quiet: boolean): void;
   notify(request: NotifyRequest): boolean;
 }
+
+const DEDUP_WINDOW_MS = 10 * 1000;
 
 /** 壳侧通知出口：判定与构造参数都在这里，测试可注入假 Notification，不真弹系统通知。 */
 export function createNotifier(
@@ -110,20 +113,41 @@ export function createNotifier(
   now: () => Date = () => new Date(),
 ): Notifier {
   let settings = initial;
+  let quiet = false;
+  const lastShownAt = new Map<string, number>();
   return {
     updateSettings(values) {
       settings = settingsFromValues(values);
     },
+    setQuiet(value) {
+      quiet = value;
+    },
     notify(request) {
+      if (quiet) {
+        return false;
+      }
+      const current = now();
       if (
         !shouldNotify(settings, {
           background: request.background ?? false,
           taskComplete: request.taskComplete,
-          now: now(),
+          now: current,
         })
       ) {
         return false;
       }
+            const fingerprint = request.title + "\u0000" + request.body;
+      const currentMs = current.getTime();
+      for (const [key, ts] of lastShownAt) {
+        if (currentMs - ts > DEDUP_WINDOW_MS) {
+          lastShownAt.delete(key);
+        }
+      }
+      const last = lastShownAt.get(fingerprint);
+      if (last !== undefined && currentMs - last < DEDUP_WINDOW_MS) {
+        return false;
+      }
+      lastShownAt.set(fingerprint, currentMs);
       factory({
         title: request.title,
         body: request.body,

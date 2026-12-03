@@ -126,3 +126,66 @@ describe('设置视图映射', () => {
     expect(settingsFromValues({ 'notify.mode': 1, 'notify.quietHours': 'bad' })).toEqual(BASE);
   });
 });
+
+describe('去重与静音', () => {
+  it('10 秒内同一条只弹一次', () => {
+    const shown: NotificationOptions[] = [];
+    let fakeNow = new Date('2026-11-19T10:00:00');
+    const notifier = createNotifier(
+      (options) => ({
+        show() {
+          shown.push(options);
+        },
+      }),
+      BASE,
+      () => fakeNow,
+    );
+    expect(notifier.notify({ title: '成员出错了', body: '示例成员已离线', taskComplete: false })).toBe(
+      true,
+    );
+    fakeNow = new Date('2026-11-19T10:00:05');
+    expect(notifier.notify({ title: '成员出错了', body: '示例成员已离线', taskComplete: false })).toBe(
+      false,
+    );
+    fakeNow = new Date('2026-11-19T10:00:09.999');
+    expect(notifier.notify({ title: '成员出错了', body: '示例成员已离线', taskComplete: false })).toBe(
+      false,
+    );
+    expect(shown).toHaveLength(1);
+  });
+
+  it('10 秒后再弹同一指纹', () => {
+    const shown: NotificationOptions[] = [];
+    let fakeNow = new Date('2026-11-19T10:00:00');
+    const notifier = createNotifier(
+      (options) => ({
+        show() {
+          shown.push(options);
+        },
+      }),
+      BASE,
+      () => fakeNow,
+    );
+    notifier.notify({ title: '成员出错了', body: '示例成员已离线', taskComplete: false });
+    fakeNow = new Date('2026-11-19T10:00:10');
+    expect(notifier.notify({ title: '成员出错了', body: '示例成员已离线', taskComplete: false })).toBe(
+      true,
+    );
+    expect(shown).toHaveLength(2);
+    expect(shown[1]).toEqual({ title: '成员出错了', body: '示例成员已离线', silent: false });
+  });
+
+  it('静音时不弹', () => {
+    const shown: NotificationOptions[] = [];
+    const notifier = createNotifier((options) => ({
+      show() {
+        shown.push(options);
+      },
+    }));
+    notifier.setQuiet(true);
+    expect(notifier.notify({ title: '成员出错了', body: '示例成员已离线', taskComplete: false })).toBe(
+      false,
+    );
+    expect(shown).toHaveLength(0);
+  });
+});
