@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -94,6 +95,12 @@ interface Applied {
   readonly dispose: () => void;
   readonly service: BridgeService;
   readonly harness: EventBus;
+  /** 这次注入的空闲端口：插件按固定端口监听，测试不碰本机真实连接器的 18765。 */
+  readonly port: number;
+  /** 这次注入的临时口令目录：口令文件和独立连接器共用一份，但测试不碰用户真实目录。 */
+  readonly saveDir: string;
+  /** 共用口令文件：引导文件里的口令应当就是这一份。 */
+  readonly tokenFile: string;
 }
 
 /** 插件入口是 .mjs，类型手写一份：动态导入拿到的是 any，断言后不再到处漏成 any。 */
@@ -145,12 +152,39 @@ function readBridge(): BridgeInfo {
   return { url, token };
 }
 
-async function applyPlugin(pluginDir = PLUGIN_DIR): Promise<Applied> {
+/** 找一个当前空闲的端口：插件按固定端口监听，注入临时值，不去占本机真实连接器的 18765。 */
+async function pickPort(): Promise<number> {
+  const probe = createServer();
+  await new Promise<void>((resolve, reject) => {
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => resolve());
+  });
+  const address = probe.address();
+  const port = typeof address === 'object' && address !== null ? address.port : 0;
+  await new Promise<void>((resolve) => probe.close(() => resolve()));
+  return port;
+}
+
+/** 共用口令文件的位置，和 connector/config.mjs 的 tokenPath 同一口径。 */
+function tokenFileOf(saveDir: string): string {
+  return join(saveDir, '.连接器', '口令');
+}
+
+async function applyPlugin(
+  pluginDir = PLUGIN_DIR,
+  saveDir = mkdtempSync(join(tmpdir(), 'gemini-bridge-save-')),
+): Promise<Applied> {
+  tempDirs.push(saveDir);
+  const port = await pickPort();
+  const tokenFile = tokenFileOf(saveDir);
   const mod = (await import(bridgeIndexUrl)) as BridgeModule;
   const provided = new Map<string, unknown>();
   const resources = {
     // 基座下发插件目录：引导文件的位置按它算，不按服务端文件所在位置算。
     pluginDir,
+    // 固定端口和共用口令文件都经 resources 注入临时值，不碰本机 18765 和用户真实口令。
+    connectorPort: port,
+    connectorSaveDir: saveDir,
     provide(name: string, value: unknown) {
       provided.set(name, value);
       return { dispose: () => undefined };
@@ -164,7 +198,7 @@ async function applyPlugin(pluginDir = PLUGIN_DIR): Promise<Applied> {
     throw new Error('插件没登记 service');
   }
   currentService = service as BridgeService;
-  return { dispose: stop, service: currentService, harness };
+  return { dispose: stop, service: currentService, harness, port, saveDir, tokenFile };
 }
 
 /** 引导文件里地址和口令是分开的，连接时把口令拼进查询串。 */
@@ -292,9 +326,15 @@ describe('Gemini 桥接插件后端：连接与配对', () => {
   });
 
   it('对上口令：hello 回 hello-ok、ping 回 pong，状态变已连接', async () => {
-    const { service } = await applyPlugin();
+    const { service, port, tokenFile } = await applyPlugin();
     const bridge = await waitForBootstrap();
     expect(service.status()).toMatchObject({ state: '未连接', version: '' });
+    // 端口固定注入多少就监听多少，不随机漂移；引导文件写的也是这个端口。
+    expect(service.status().port).toBe(port);
+    expect(new URL(bridge.url).port).toBe(String(port));
+    // 口令和连接器共用同一份文件：引导文件里的口令就是临时口令文件的内容。
+    expect(bridge.token).toBe(readFileSync(tokenFile, 'utf8').trim());
+    expect(bridge.token).toMatch(/^[0-9a-f]{64}$/);
 
     const ws = await connect(connectUrl(bridge));
     ws.send(JSON.stringify({ type: 'hello', extensionId: 'ext-test', version: '1.2.3' }));
@@ -304,6 +344,20 @@ describe('Gemini 桥接插件后端：连接与配对', () => {
     ws.send(JSON.stringify({ type: 'ping' }));
     expect(await nextMessage(ws)).toEqual({ type: 'pong' });
     ws.terminate();
+  });
+
+  it('口令取连接器同一份文件：已有口令就沿用，不另生成', async () => {
+    // 先按连接器的格式放一份口令进临时目录，插件应当原样沿用这一份。
+    const shared = 'b'.repeat(64);
+    const saveDir = mkdtempSync(join(tmpdir(), 'gemini-bridge-save-'));
+    mkdirSync(join(saveDir, '.连接器'), { recursive: true });
+    writeFileSync(tokenFileOf(saveDir), shared);
+    const { service, port } = await applyPlugin(PLUGIN_DIR, saveDir);
+    const bridge = await waitForBootstrap();
+    expect(bridge.token).toBe(shared);
+    expect(readFileSync(tokenFileOf(saveDir), 'utf8').trim()).toBe(shared);
+    expect(new URL(bridge.url).port).toBe(String(port));
+    expect(service.status().port).toBe(port);
   });
 
   it('引导文件写不出去时状态里报出来，不静默吞掉', async () => {
