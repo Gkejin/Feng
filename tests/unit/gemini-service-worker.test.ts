@@ -9,7 +9,7 @@ const CODE = readFileSync(
 
 interface Harness {
   sockets: string[];
-  sent: Array<{ tabId: number; msg: { type: string; id?: string; prompt?: string } }>;
+  sent: { tabId: number; msg: { type: string; id?: string; prompt?: string } }[];
   fetches: string[];
   getCalls: number[];
   emitAsk(job: { id: string; prompt: string }): void;
@@ -26,7 +26,7 @@ function loadWorker(opts: {
   const fetches: string[] = [];
   const getCalls: number[] = [];
   let tabStatus = opts.tabStatus ?? 'complete';
-  const listeners: Record<string, Array<(...args: unknown[]) => void>> = {};
+  const listeners: Record<string, ((...args: unknown[]) => void)[]> = {};
   const on = (name: string) => (fn: (...args: unknown[]) => void) => {
     (listeners[name] ||= []).push(fn);
   };
@@ -44,8 +44,8 @@ function loadWorker(opts: {
       sockets.push(url);
       FakeWebSocket.instances.push(this);
     }
-    send(_data: string) {}
-    close() {}
+    send = vi.fn();
+    close = vi.fn();
   }
   FakeWebSocket.instances = [];
 
@@ -74,7 +74,7 @@ function loadWorker(opts: {
     },
     fetch: (url: string) => {
       fetches.push(url);
-      const token = opts.freshToken === undefined ? (opts.cachedToken ?? null) : opts.freshToken;
+      const token = opts.freshToken ?? opts.cachedToken ?? null;
       return Promise.resolve({
         ok: true,
         text: () => Promise.resolve(token === null ? '' : bootstrap(token)),
@@ -118,8 +118,7 @@ function loadWorker(opts: {
     fetches,
     getCalls,
     emitAsk(job) {
-      const ws = FakeWebSocket.instances[0];
-      if (ws && ws.onmessage) ws.onmessage({ data: JSON.stringify({ type: 'ask', ...job }) });
+      FakeWebSocket.instances[0]?.onmessage?.({ data: JSON.stringify({ type: 'ask', ...job }) });
     },
     setTabStatus(status) {
       tabStatus = status;
@@ -140,8 +139,8 @@ describe('Gemini service worker：启动读口令 / 页面加载完再投递', (
     const h = loadWorker({ cachedToken: 'STALE_OLD', freshToken: 'FRESH_NEW' });
     await settle();
     expect(h.fetches.length).toBeGreaterThan(0);
-    expect(h.sockets.some((u) => u.indexOf('FRESH_NEW') !== -1)).toBe(true);
-    expect(h.sockets.some((u) => u.indexOf('STALE_OLD') !== -1)).toBe(false);
+    expect(h.sockets.some((u) => u.includes('FRESH_NEW'))).toBe(true);
+    expect(h.sockets.some((u) => u.includes('STALE_OLD'))).toBe(false);
   });
 
   it('页面未加载完先不投递，complete 后才投递', async () => {

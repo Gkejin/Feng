@@ -13,7 +13,7 @@ const savedMcpPipe = process.env['FENG_MCP_PIPE'];
 // 给它一条没人听的管道，守卫探不到后台，才是在验直写本身。
 beforeEach(() => {
   process.env['FENG_MCP_PIPE'] =
-    '\\.\pipe\feng-direct-test-no-backend-' + process.pid + '-' + Date.now();
+    '\\\\.\\pipe\\feng-direct-test-no-backend-' + process.pid + '-' + Date.now();
 });
 afterEach(() => {
   if (savedMcpPipe === undefined) delete process.env['FENG_MCP_PIPE'];
