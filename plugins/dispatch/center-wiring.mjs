@@ -1,12 +1,15 @@
+/* global process */
 /**
  * 任务中心派活接到派活插件上：拿任务清单的「任务中心」服务、派活规则、成员会话、工作副本和 git，
  * 拼成 createCenterDispatcher 要的那几样。只经服务和事件，不读别的插件的内部数据。
  */
 import { createCenterDispatcher } from './center-dispatch.mjs';
 import { collectDelivery } from './delivery.mjs';
+import { memberFitDuty } from './member-fit.mjs';
 
 const TASK_CENTER_SERVICE = 'task-board:center';
 const WORKTREES_STORE_SERVICE = 'worktrees:store';
+const MEMBER_REGISTRY_SERVICE = 'member-registry:registry';
 /** 工作副本的任务号前面加这一段，和普通派活建的工作副本分开。 */
 const WORKTREE_PREFIX = 'center-';
 const WORKTREE_WAIT_MS = 30_000;
@@ -73,6 +76,29 @@ export function planRequest(card, task, { memberId, duty, capacities }) {
     duty,
     ...(capacities === undefined ? {} : { capacities }),
   };
+}
+
+/**
+ * 本机可用成员名单：注册表里登记过、不是只给测试用的假成员（端到端换了假成员时照名单全收）。
+ * 读不到名单给 null，调用方只按活的类型划候选，不因为读不到就把人全划掉。
+ */
+export function availableMemberIdsOf(registry, env = process.env) {
+  if (!isRecord(registry) || typeof registry['list'] !== 'function') return null;
+  const showTestOnly = env?.['FENG_E2E_FAKE_MEMBERS'] === '1';
+  try {
+    const ids = [];
+    for (const member of registry['list']()) {
+      const id = isRecord(member) ? member['id'] : undefined;
+      if (typeof id !== 'string' || id === '') continue;
+      const testOnly =
+        typeof registry['get'] === 'function' && registry['get'](id)?.testOnly === true;
+      if (testOnly && !showTestOnly) continue;
+      ids.push(id);
+    }
+    return ids;
+  } catch {
+    return null;
+  }
 }
 
 /** 成员还剩几个空位：在休息的一个都不给，否则上限减去在跑的。 */
@@ -380,12 +406,20 @@ export function wireCenterDispatcher(deps) {
       return isRecord(service) && typeof service.view === 'function' ? service : null;
     },
     plan(card, { memberId, duty: failed, task }) {
-      // 不在岗、在休息、这件失败过的都不挑。
-      const duty = planDuty(deps.duty?.(), failed);
       const rules = deps.dispatchRulesService();
+      const members = rules?.get?.()?.members ?? [];
+      // 不在岗、在休息、这件失败过的都不挑；代码、脚本、测试类的活再只留风，本机没登记的不进候选。
+      const duty = {
+        ...planDuty(deps.duty?.(), failed),
+        ...memberFitDuty(task, {
+          memberId,
+          memberIds: members.map((member) => member.memberId),
+          available: availableMemberIdsOf(reflected(MEMBER_REGISTRY_SERVICE)),
+        }),
+      };
       if (rules === null) return memberId ? { memberId, fallbacks: [] } : null;
       const capacities = Object.fromEntries(
-        (deps.dispatchRulesService()?.get?.().members ?? [])
+        members
           .map((member) => member.memberId)
           .filter((memberId) => typeof memberId === 'string' && memberId !== '')
           .map((memberId) => [memberId, Number(deps.limitOf(memberId))]),

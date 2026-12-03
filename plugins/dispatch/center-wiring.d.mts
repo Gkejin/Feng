@@ -20,6 +20,10 @@ export function planDuty(
   configured: Readonly<Record<string, boolean>> | undefined,
   failed: Readonly<Record<string, boolean>> | undefined,
 ): Record<string, boolean>;
+export function availableMemberIdsOf(
+  registry: unknown,
+  env?: Readonly<Record<string, string | undefined>>,
+): string[] | null;
 export function freeSlotsOf(
   memberId: string,
   deps: {
