@@ -11,7 +11,7 @@ import {
   clearHover,
 } from './helpers/appWindow';
 
-const SHOT_DIR = String.raw`D:\工作库\Ai项目\风\数据\我的\项目\风\调研\界面参考\图\画布`;
+const SHOT_DIR = process.env.FENG_SHOT_DIR ?? join(tmpdir(), 'feng-canvas-shots');
 const EMPTY_SHOT = join(SHOT_DIR, '验收-空画布-1440.png');
 const CROP_SHOT = join(SHOT_DIR, '验收-裁剪-1440.png');
 const WIDTH = 1440;
