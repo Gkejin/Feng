@@ -466,12 +466,19 @@
 
   chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     if (!msg || msg.type !== 'ask') return;
+    // 后台等回执超时会把同一件重投一次：同一个编号不算新题，回执后直接忽略，别报 busy。
+    if (busy && String(currentId) === String(msg.id)) {
+      if (typeof sendResponse === 'function') sendResponse({ ok: true, duplicate: true });
+      return;
+    }
     if (busy) {
       post({ type: 'error', id: msg.id, reason: 'busy' });
+      if (typeof sendResponse === 'function') sendResponse({ ok: true, busy: true });
       return;
     }
     busy = true;
     currentId = msg.id;
+    if (typeof sendResponse === 'function') sendResponse({ ok: true });
     handleAsk(msg).catch(function () {
       fail(msg.id, 'page-changed');
     });
