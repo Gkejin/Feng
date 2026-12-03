@@ -41,10 +41,16 @@ export function wrapToolDefinition<TParams extends TSchema = TSchema, TDetails =
     label: definition.label,
     description: definition.description,
     parameters: definition.parameters,
-    outputSchema: definition.outputSchema,
-    constrainedSampling: definition.constrainedSampling,
-    prepareArguments: definition.prepareArguments,
-    executionMode: definition.executionMode,
+    ...(definition.outputSchema !== undefined ? { outputSchema: definition.outputSchema } : {}),
+    ...(definition.constrainedSampling !== undefined
+      ? { constrainedSampling: definition.constrainedSampling }
+      : {}),
+    ...(definition.prepareArguments !== undefined
+      ? { prepareArguments: definition.prepareArguments }
+      : {}),
+    ...(definition.executionMode !== undefined
+      ? { executionMode: definition.executionMode }
+      : {}),
     execute: (toolCallId, params, signal, onUpdate, ctx?: ExtensionToolContext) =>
       definition.execute(
         toolCallId,
@@ -78,10 +84,12 @@ export function createToolDefinitionFromAgentTool(
     label: tool.label,
     description: tool.description,
     parameters: tool.parameters,
-    outputSchema: tool.outputSchema,
-    constrainedSampling: tool.constrainedSampling,
-    prepareArguments: tool.prepareArguments,
-    executionMode: tool.executionMode,
+    ...(tool.outputSchema !== undefined ? { outputSchema: tool.outputSchema } : {}),
+    ...(tool.constrainedSampling !== undefined
+      ? { constrainedSampling: tool.constrainedSampling }
+      : {}),
+    ...(tool.prepareArguments !== undefined ? { prepareArguments: tool.prepareArguments } : {}),
+    ...(tool.executionMode !== undefined ? { executionMode: tool.executionMode } : {}),
     execute: async (toolCallId, params, signal, onUpdate) =>
       tool.execute(toolCallId, params as never, signal, onUpdate),
   };

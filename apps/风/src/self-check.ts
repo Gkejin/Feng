@@ -58,7 +58,7 @@ function settingsReadable(home: string, env: ModelEnvironment): string {
       地址: typeof model['地址'] === 'string' ? model['地址'] : '',
       模型名: typeof model['模型名'] === 'string' ? model['模型名'] : '',
       密钥: typeof model['密钥'] === 'string' ? model['密钥'] : '',
-      上下文窗口: typeof model['上下文窗口'] === 'number' ? model['上下文窗口'] : undefined,
+      ...(typeof model['上下文窗口'] === 'number' ? { 上下文窗口: model['上下文窗口'] } : {}),
       单次最多输出: typeof model['单次最多输出'] === 'number' ? model['单次最多输出'] : 0,
     },
   };

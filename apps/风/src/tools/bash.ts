@@ -255,7 +255,9 @@ export function createLocalShellOperations(
  * This is useful for extensions that intercept user_bash and still want pi's
  * standard local shell behavior while wrapping or rewriting commands.
  */
-export function createLocalBashOperations(options?: { shellPath?: string }): BashOperations {
+export function createLocalBashOperations(options?: {
+  shellPath?: string | undefined;
+}): BashOperations {
   return createLocalShellOperations('bash', () => getShellConfig(options?.shellPath));
 }
 
@@ -327,10 +329,9 @@ export function createShellToolDefinition(
     label: config.label,
     description: `Execute a ${config.shellName} command in the current working directory. Returns stdout and stderr. Output is truncated to first and last ${SHELL_MAX_LINES} lines or ${SHELL_MAX_BYTES / 1024}KB total (whichever is hit first). If truncated, full output is saved to a temp file. Commands are stopped after ${defaultTimeoutSeconds} seconds unless an explicit timeout is given. 长命令两条限制：连续 ${DEFAULT_HEAVY_SILENT_MINUTES} 分钟没有输出会被停；一条命令最长 ${MAX_COMMAND_MINUTES} 分钟，超过 ${MAX_COMMAND_MINUTES} 分钟的拆成几条。跑长命令要前台跑、输出直接打到屏幕上，不重定向、不放后台、不接管道。When searching code, narrow the scope to a specific directory first instead of searching 参考源码/, 交接/ and node_modules/ together.`,
     promptSnippet: config.promptSnippet,
-    promptGuidelines:
-      exposeSessionEnvironment && config.promptGuidelines
-        ? [...config.promptGuidelines]
-        : undefined,
+    ...(exposeSessionEnvironment && config.promptGuidelines
+      ? { promptGuidelines: [...config.promptGuidelines] }
+      : {}),
     parameters: bashSchema,
     outputSchema: bashOutputSchema,
     constrainedSampling: { type: 'json_schema', strict: 'prefer' },
@@ -385,8 +386,10 @@ export function createShellToolDefinition(
         onUpdate({
           content: [{ type: 'text', text: snapshot.content || '' }],
           details: {
-            truncation: snapshot.truncation.truncated ? snapshot.truncation : undefined,
-            fullOutputPath: snapshot.fullOutputPath,
+            ...(snapshot.truncation.truncated ? { truncation: snapshot.truncation } : {}),
+            ...(snapshot.fullOutputPath !== undefined
+              ? { fullOutputPath: snapshot.fullOutputPath }
+              : {}),
           },
         });
       };
@@ -441,7 +444,10 @@ export function createShellToolDefinition(
         let text = snapshot.content || emptyText;
         let details: BashToolDetails | undefined;
         if (truncation.truncated) {
-          details = { truncation, fullOutputPath: snapshot.fullOutputPath };
+          details =
+            snapshot.fullOutputPath === undefined
+              ? { truncation }
+              : { truncation, fullOutputPath: snapshot.fullOutputPath };
           if (truncation.lastLinePartial) {
             const lastLineSize = formatSize(output.getLastLineBytes());
             text += `\n\n[Showing head and tail, including the last ${formatSize(truncation.outputBytes)} of line ${truncation.totalLines} (line is ${lastLineSize}). Full output: ${snapshot.fullOutputPath}]`;
