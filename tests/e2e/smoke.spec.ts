@@ -16,32 +16,41 @@ test('窗口显示中文占位与连接状态', async () => {
   }
 });
 
+// 分步写：关窗后那步若再超时，报告里写着卡在哪一步（2026-12-03 有次卡在关窗后 evaluate 上）。
 test('关窗后基座仍在托盘运行', async () => {
-  const { electronApp, page } = await launchApp();
+  const { electronApp, page } = await test.step('起应用', () => launchApp());
   try {
-    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
-    const before = await page.evaluate(() => window.fengApp.getHostStatus());
-    expect(before.pid).toBeGreaterThan(0);
-
-    await electronApp.evaluate(({ BrowserWindow }) => {
-      BrowserWindow.getAllWindows()[0]?.close();
+    const before = await test.step('等第一次连上并记下基座 pid', async () => {
+      await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
+      const status = await page.evaluate(() => window.fengApp.getHostStatus());
+      expect(status.pid).toBeGreaterThan(0);
+      return status;
     });
 
-    await expect
-      .poll(async () =>
-        electronApp.evaluate(
-          ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible() ?? false,
-        ),
-      )
-      .toBe(false);
-    const after = await page.evaluate(() => window.fengApp.getHostStatus());
-    expect(after.pid).toBe(before.pid);
-    const listing = execFileSync('tasklist', ['/FI', `PID eq ${after.pid}`, '/NH'], {
-      encoding: 'utf8',
+    await test.step('关窗口', () =>
+      electronApp.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()[0]?.close();
+      }));
+
+    await test.step('等窗口不可见', () =>
+      expect
+        .poll(async () =>
+          electronApp.evaluate(
+            ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible() ?? false,
+          ),
+        )
+        .toBe(false));
+
+    await test.step('基座仍在跑', () => {
+      // 关窗后 page 的渲染进程已销毁，再在它上面 page.evaluate 会一直挂着（getHostStatus 的
+      // invoke 没人回执），所以改用关窗前记下的 pid 在 Node 侧查进程：还活着就说明基座留着。
+      const listing = execFileSync('tasklist', ['/FI', `PID eq ${before.pid}`, '/NH'], {
+        encoding: 'utf8',
+      });
+      expect(listing).toContain(String(before.pid));
     });
-    expect(listing).toContain(String(after.pid));
   } finally {
-    await electronApp.close();
+    await test.step('关应用', () => electronApp.close());
   }
 });
 
