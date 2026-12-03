@@ -7,12 +7,17 @@
 import { Buffer } from 'node:buffer';
 import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { WebSocketServer } from 'ws';
+import {
+  DEFAULT_PORT,
+  TOKEN_BYTES,
+  parseConfig,
+  tokenPath,
+} from '../connector/config.mjs';
 
 export const GEMINI_BRIDGE_PATH = '/gemini-bridge';
 export const REJECT_CLOSE_CODE = 4001;
-export const TOKEN_BYTES = 32;
 
 const NORMAL_TIMEOUT_MS = 5 * 60 * 1000;
 const DEEP_TIMEOUT_MS = 30 * 60 * 1000;
@@ -71,17 +76,45 @@ function readFrame(data) {
 }
 
 export default function apply(ctx, resources) {
-  const token = randomBytes(TOKEN_BYTES).toString('hex');
   // 插件目录由基座下发；没有就定不出引导文件位置，明说，不猜。
   if (!isRecord(resources) || typeof resources['pluginDir'] !== 'string') {
     throw new Error('gemini-bridge：resources 里没有 pluginDir，定不出扩展引导文件的位置');
   }
   const bootstrapFiles = bootstrapPaths(resources['pluginDir']);
-  // 引导文件落在插件自己的目录里，写盘一律走基座下发的 ctx.fs，不直接碰 fs；
-  // 打包版换到 asar 外面后已超出默认可写范围，按 ctx.fs(scope) 的 allow 把那个目录加进去。
-  const bootstrapFs = ctx.fs(
-    bootstrapFiles.outsidePluginDir ? { allow: [bootstrapFiles.dir] } : undefined,
-  );
+  // 口令文件和独立连接器共用一份：默认目录直接取 connector/config.mjs 的 parseConfig，
+  // 单测可经 connectorSaveDir 指到临时目录，不碰用户真实数据。
+  const saveDir =
+    typeof resources['connectorSaveDir'] === 'string'
+      ? resources['connectorSaveDir']
+      : parseConfig([], {}).saveDir;
+  const tokenFile = tokenPath(saveDir);
+  const tokenDir = dirname(tokenFile);
+  // 生产固定 18765；测试可注入空闲端口，避免和本机真实连接器抢端口。
+  const port =
+    typeof resources['connectorPort'] === 'number'
+      ? resources['connectorPort']
+      : DEFAULT_PORT;
+  // 引导文件和口令文件都不在本插件的默认可写范围内时，按 ctx.fs(scope) 的 allow 放行；
+  // 打包版 asar 外面的扩展目录、用户 Documents 下的口令目录都在这里一并加上。
+  const scopedFs = ctx.fs({
+    allow: [...(bootstrapFiles.outsidePluginDir ? [bootstrapFiles.dir] : []), tokenDir],
+  });
+
+  // 口令在成功监听后异步从同一份文件读出（没有就按连接器同格式建），连接校验用这个变量。
+  let token = '';
+  async function ensureToken() {
+    try {
+      const text = await scopedFs.readText(tokenFile);
+      const trimmed = text.trim();
+      if (trimmed !== '') return trimmed;
+    } catch (error) {
+      if (!isEnoent(error)) throw error;
+    }
+    const created = randomBytes(TOKEN_BYTES).toString('hex');
+    await scopedFs.mkdir(tokenDir, { recursive: true });
+    await scopedFs.writeText(tokenFile, created);
+    return created;
+  }
 
   // 引导文件写不出去扩展就连不上：记下原因，在状态里明说，不静默吞掉。
   let bootstrapError = '';
@@ -238,7 +271,7 @@ export default function apply(ctx, resources) {
     if (everConnected) return;
     everConnected = true;
     try {
-      await bootstrapFs.writeText(CONNECTED_FILE, JSON.stringify({ everConnected: true }));
+      await scopedFs.writeText(CONNECTED_FILE, JSON.stringify({ everConnected: true }));
     } catch {
       // 写不进去不影响本次会话，重启后可能记不得，但不拖累交题。
     }
@@ -376,24 +409,25 @@ export default function apply(ctx, resources) {
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
   });
 
-  /** 先建出 extension/src，再把地址和口令写进引导文件；两步都异步。 */
-  async function writeBootstrap(port) {
+  /** 先建出 extension/src，再把固定地址和同一份口令写进引导文件；两步都异步。 */
+  async function writeBootstrap(port, currentToken) {
     if (disposed) return;
+    // 和 connector/config.mjs 的 writeBootstrap 拼出逐字相同的一行，扩展不分是谁写的。
     const bootstrap =
       "self.FENG_BRIDGE = { url: 'ws://127.0.0.1:" +
       port +
       GEMINI_BRIDGE_PATH +
       "', token: '" +
-      token +
+      currentToken +
       "' };";
     try {
       if (disposed) return;
-      await bootstrapFs.mkdir(bootstrapFiles.dir, { recursive: true });
+      await scopedFs.mkdir(bootstrapFiles.dir, { recursive: true });
       if (disposed) return;
-      await bootstrapFs.writeText(bootstrapFiles.file, bootstrap);
+      await scopedFs.writeText(bootstrapFiles.file, bootstrap);
       if (disposed) {
         try {
-          await bootstrapFs.remove(bootstrapFiles.file);
+          await scopedFs.remove(bootstrapFiles.file);
         } catch {
           // 删不掉不影响卸载流程，afterEach 还会再删一次。
         }
@@ -403,12 +437,29 @@ export default function apply(ctx, resources) {
     }
   }
 
-  // 随机端口要等 listen 之后才知道，端口定了再把引导文件写进扩展目录。
+  // 端口被独立连接器占着时本插件不接管扩展：不写、也不删已有引导文件。
+  server.on('error', (error) => {
+    if (isEnoent(error) || !isRecord(error) || error['code'] !== 'EADDRINUSE') {
+      // 其他监听错误照旧报出去，不在这里吞。
+      throw error;
+    }
+    bootstrapError = '扩展由另一个连接器占着：127.0.0.1:' + port + ' 已被监听，本插件不改写引导文件';
+  });
+
+  // 和独立连接器共用固定端口；端口定了才读口令、写引导文件。
   let currentPort = 0;
-  server.listen(0, '127.0.0.1', () => {
+  server.listen(port, '127.0.0.1', () => {
     const address = server.address();
-    currentPort = typeof address === 'object' && address !== null ? address.port : 0;
-    void writeBootstrap(currentPort);
+    currentPort = typeof address === 'object' && address !== null ? address.port : port;
+    void (async () => {
+      try {
+        const sharedToken = await ensureToken();
+        token = sharedToken;
+        await writeBootstrap(currentPort, sharedToken);
+      } catch (error) {
+        bootstrapError = error instanceof Error ? error.message : String(error);
+      }
+    })();
   });
 
   const service = {
@@ -467,4 +518,8 @@ export default function apply(ctx, resources) {
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isEnoent(error) {
+  return isRecord(error) && error['code'] === 'ENOENT';
 }
