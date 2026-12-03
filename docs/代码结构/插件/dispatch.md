@@ -42,6 +42,7 @@
 | `statusEntries(output)` | 函数 | `git status --porcelain=v1 -z` 的输出：每条「两位状态 空格 路径」，用 NUL 隔开；改名、复制的后面再跟一条原来的路径，两条都收，原来那条标 old（文件已经不在那儿了）。 |
 | `planDuty(configured, failed)` | 函数 | 任务中心挑成员时的在岗表：外壳交来的在岗表（休息中的已标成不在岗）打底，这件失败过的成员再标成不在岗。 |
 | `planRequest(card, task, {…})` | 函数 | 交给派活规则的请求：任务卡全文只用来算字数；打标签只看任务自己写的标题、目标、步骤和补充，不看卡片模板里「步骤：」「怎么验：」这些每张卡都有的固定字样；步骤数照任务的步骤算。 |
+| `availableMemberIdsOf(registry, env)` | 函数 | 本机可用成员名单：注册表里登记过、不是只给测试用的假成员（端到端换了假成员时照名单全收）。读不到名单给 null，调用方只按活的类型划候选，不因为读不到就把人全划掉。 |
 | `freeSlotsOf(memberId, {…})` | 函数 | 成员还剩几个空位：在休息的一个都不给，否则上限减去在跑的。 |
 | `wireCenterDispatcher(deps)` | 函数 | deps：ctx、resources、startAndPrompt(config, prompt)、emitAcp(op, payload)、emitWorktree(op, payload)、promptCheckpoint({ taskId, memberId, worktreePath })、 dispatchRulesService()、runningCountsByMember()、limitOf(memberId)、duty()、resting(memberId)、paused()、log(text)。 duty() 是外壳交来的在岗表（休息中的也标成不在岗），resting(memberId) 说它此刻在不在休息，labelOf(memberId) 给成员的名字。 |
 
@@ -142,6 +143,17 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `describeWait(result)` | 函数 | pollTask 的结果排版成给模型看的一段话：交回正文、超时、久无动静、编号不存在都在这。 |
 | `waitForTask({…})` | 函数 | 按间隔查一件派活的最终结果（命令行入口的判完成逻辑；task_wait 走 pollTask 更细的那份）。 sendCommand 可注入，便于用假管道或假回执测；风没开、管道断了都只当还没交回，接着按间隔重试，绝不报错退出。 |
 | `run(argv)` | 函数 | 命令行入口；返回的就是进程退出码：0 交回，1 失败，2 超时或参数错。 |
+
+### `member-fit.mjs`
+
+挑成员之前先按活的类型和本机名单划一道人选：代码、脚本、测试类的活只派给风；本机没登记（或只给测试用的假成员）的不进候选。点了名的照旧，照点名派。只算内存里的表，不碰插件、不读盘。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `CODE_TASK_MEMBER_ID` | 常量 | 代码、脚本、测试归风：Marvis 只接系统环境、真实浏览器、看图。 |
+| `CODE_TASK_TYPES` | 常量 | 算代码活的类型：写代码、写脚本、跑测试。 |
+| `isCodeTask(task)` | 函数 | 代码、脚本、测试类的活：类型对得上，或者要往仓库里写文件（只读的活不算）。 |
+| `memberFitDuty(task, options)` | 函数 | 候选里要划掉谁：返回 { 成员编号: false }，交给派活规则当在岗表用（点名的成员一律照旧）。 available 给 null 表示本机名单读不到，这时只按活的类型划，不因为读不到就把人全划掉。 |
 
 ### `self-release.mjs`
 
