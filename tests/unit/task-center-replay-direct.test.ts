@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type * as Contracts from '@feng/contracts';
 import { createTaskCenterStore, openStore } from '../../packages/store/src/index';
 import { createDirectBridge } from '../../plugins/dispatch/mcp/direct.mjs';
 // .mjs 没有声明文件：按地址动态 import，类型由下面本地的接口说了算。
@@ -10,11 +11,44 @@ const replayModule = (await import(
   new URL('../../plugins/dispatch/mcp/replay-journal-direct.mjs', import.meta.url).href
 )) as Record<string, unknown>;
 
+/**
+ * 每条用例自己的死管道：真风后台在听按「主机+用户」算的那条
+ * （地址文件 pid 已死时 clientTaskMcpPipePath 就退回它，直写桥还会按默认路径空令牌探一次 state），
+ * 这里换成当前用例的随机死管道，测试不会连上真风后台。
+ */
+const pipes = vi.hoisted(() => ({ direct: '', dead: '' }));
+
+vi.mock('@feng/contracts', async (importOriginal) => {
+  const actual = await importOriginal<typeof Contracts>();
+  return {
+    ...actual,
+    // 只换按数据文件夹算的那条：它退回的名字正是用户真风后台在听的那条。
+    clientTaskMcpPipePath: async (
+      override: string | undefined,
+      identity: string,
+      dataRoot?: string,
+    ) => {
+      if (typeof override === 'string' && override !== '') return override;
+      if (typeof dataRoot === 'string' && dataRoot === pipes.direct) return pipes.dead;
+      return await actual.clientTaskMcpPipePath(override, identity, dataRoot);
+    },
+  };
+});
+
 const migrationsDir = fileURLToPath(new URL('../../packages/store/migrations', import.meta.url));
 const made: string[] = [];
 afterEach(() => {
+  delete process.env['FENG_DATA_DIR'];
   for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
+
+/** 这条用例的死管道：谁也不听，连上去就是失败。 */
+function deadPipePath(): string {
+  const tail = `${process.pid}-${Math.random().toString(36).slice(2)}`;
+  return process.platform === 'win32'
+    ? `\\\\.\\pipe\\feng-replay-direct-dead-${tail}`
+    : join(tmpdir(), `feng-replay-direct-dead-${tail}.sock`);
+}
 
 type Task = Record<string, unknown>;
 interface CenterReply {
@@ -45,6 +79,10 @@ const replayJournalDirect = (
 function tempDataDir(): string {
   const root = mkdtempSync(join(tmpdir(), 'feng-replay-direct-'));
   made.push(root);
+  // 直写桥按数据文件夹算管道，探默认路径时读的是 FENG_DATA_DIR：两处都指向这条用例的死管道。
+  pipes.direct = root;
+  pipes.dead = deadPipePath();
+  process.env['FENG_DATA_DIR'] = root;
   return root;
 }
 
