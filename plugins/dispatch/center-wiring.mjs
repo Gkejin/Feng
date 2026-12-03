@@ -303,12 +303,38 @@ export function wireCenterDispatcher(deps) {
     }
   }
 
+  /**
+   * 工作副本从没建成：目录不在，或者没记下起点提交。这时这件没有要并回去的改动，
+   * 不能记成没并回去，不然排在它后面的永远等下去。
+   */
+  async function neverBuiltReason(task, row) {
+    const path = String(isRecord(row) ? (row.worktreePath ?? '') : (task.workspace?.path ?? ''));
+    const baseCommit = String(task.workspace?.baseCommit ?? '');
+    if (path === '') return '没记下工作副本的位置';
+    let exists = false;
+    try {
+      exists = await ctx.fs({ readonlyAllow: [path] }).exists(path);
+    } catch {
+      // 看不到就当不在：没建成的副本不该把下游挡住。
+      exists = false;
+    }
+    if (!exists) return `工作副本目录不在（${path}）`;
+    if (baseCommit === '') return '没记下工作副本的起点提交';
+    return '';
+  }
+
   /** 验收通过：工作副本里的改动提交到它自己的分支，再由工作副本插件并回原来的分支；有冲突留给人定。 */
   async function merge(task) {
     if (task.readOnly) return { ok: true };
     const row = worktreeRow(task);
     // 记着在工作副本里做的却找不到副本：不能当并成了，不然后面的会从没有这件改动的代码上开工。
     if (!isRecord(row)) return { ok: false, error: '找不到这件的工作副本记录，改动没并回去' };
+    // 副本从没建成（目录不在、起点没记下）：没有要并的改动，跳过合并，别把下游一直挡着。
+    const neverBuilt = await neverBuiltReason(task, row);
+    if (neverBuilt !== '') {
+      deps.log?.(`任务中心：${task.id} 的工作副本没建成（${neverBuilt}），跳过合并`);
+      return { ok: true, skipped: true };
+    }
     try {
       if (
         statusEntries(await git(['status', '--porcelain=v1', '-z'], row.worktreePath)).length > 0
