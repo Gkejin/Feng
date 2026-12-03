@@ -1,5 +1,6 @@
 /*
  * 整窗骨架（纸面编辑稿）：顶栏 40、三栏 232 / 自适应 / 272、栏间 1px 分隔、底下一行状态。
+ * 宽档中栏通到窗口上下边：顶栏和状态栏只落在左右栏上，中间那段透明、不占高（见文末「宽档」一节）。
  * 1024–1280 右栏收成抽屉，窗口右缘留一条 28 宽的入口；
  * 更窄时只留中栏，左右栏收成标题栏入口、以浮层展开（规格 3.2）。
  */
@@ -298,6 +299,63 @@
   inset: 40px 0 0;
   z-index: 199;
   background: var(--c-overlay-drawer);
+}
+
+/*
+ * 宽档：中栏通到窗口上下边，不再被顶栏、状态栏各截一整行。
+ * 顶栏和状态栏改成浮在窗口上下边的透明层：「风」落在左栏顶，通知和窗口按钮落在右栏顶，
+ * 「已改 N 项」落在左栏底，用量和暂停落在右栏底；左右栏自己让出这两段高度。
+ * 透明层不接指针事件，只有里面的控件接；拖动照旧由顶栏的 app-region 管，
+ * 中栏里伸进顶栏高度的按钮、输入框一律 no-drag（Electron 按文档顺序用 no-drag 挖掉前面的 drag）。
+ */
+.app[data-layout='wide'] {
+  position: relative;
+}
+
+.app[data-layout='wide'] > .titlebar,
+.app[data-layout='wide'] > .statusbar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.app[data-layout='wide'] > .titlebar {
+  top: 0;
+}
+
+.app[data-layout='wide'] > .statusbar {
+  bottom: 0;
+}
+
+.app[data-layout='wide'] > .titlebar > *,
+.app[data-layout='wide'] > .statusbar > * {
+  pointer-events: auto;
+}
+
+/* 顶栏下面紧跟的横幅（恢复、存储告警这类）照旧从顶栏下开始，不被窗口按钮压住。 */
+.app[data-layout='wide'] > .titlebar + :not(.main) {
+  margin-top: var(--titlebar-height);
+}
+
+.app[data-layout='wide'] .main {
+  padding: 0;
+}
+
+.app[data-layout='wide'] .col-left,
+.app[data-layout='wide'] .col-right {
+  padding-top: var(--titlebar-height);
+  padding-bottom: var(--statusbar-height);
+}
+
+.app[data-layout='wide'] .col-center :is(button, a, input, select, textarea, [role='button']) {
+  app-region: no-drag;
+}
+
+/* 窄档中栏贴着窗口左右边，两条竖线就是多余的边框。 */
+.app[data-layout='narrow'] .sheet {
+  border-inline: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

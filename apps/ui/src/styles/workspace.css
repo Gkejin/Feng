@@ -275,12 +275,11 @@
   padding: 0 var(--space-1) var(--space-3);
 }
 
-/* ── 中栏：一张纸 ── */
+/* ── 中栏：平铺占满，不做卡片；和左右栏只隔一条 1px 线，没有圆角和阴影 ── */
 .sheet {
   position: relative;
   background: var(--c-surface);
-  border: 1px solid var(--c-line-subtle);
-  border-radius: var(--radius-lg);
+  border-inline: 1px solid var(--c-line-subtle);
 }
 
 .plugin-cards {
