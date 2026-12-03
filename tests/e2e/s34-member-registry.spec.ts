@@ -453,7 +453,7 @@ test('S34c：在跑数、上限改小超出提示与在跑对话保持', async (
     await injectHealth(app);
 
     for (const id of ['s34c-1', 's34c-2', 's34c-3']) await startRunningSession(page, id);
-    const feng = page.locator('[data-member="feng"]');
+    const feng = page.locator('.settings-member-block[data-member="feng"]');
     await expect(feng).toContainText('正在处理 3 件事');
     await expect(feng).not.toContainText('超过新上限');
 
@@ -503,7 +503,7 @@ test('S34c 截图：并发正常、上限改小超出，浅深两色与两种宽
     await injectHealth(app);
 
     await startRunningSession(page, 's34c-shot-1');
-    await expect(page.locator('[data-member="feng"]')).toContainText('正在干 1 件');
+    await expect(page.locator('.settings-member-block[data-member="feng"]')).toContainText('正在干 1 件');
     for (const theme of THEMES) {
       for (const width of SHOT_WIDTHS) {
         await shot(launched.electronApp, page, theme, width, '并发正常');
@@ -512,11 +512,11 @@ test('S34c 截图：并发正常、上限改小超出，浅深两色与两种宽
 
     await startRunningSession(page, 's34c-shot-2');
     await startRunningSession(page, 's34c-shot-3');
-    await expect(page.locator('[data-member="feng"]')).toContainText('正在处理 3 件事');
+    await expect(page.locator('.settings-member-block[data-member="feng"]')).toContainText('正在处理 3 件事');
     const limit = page.locator('#dispatch-limit-feng');
     await limit.fill('2');
     await limit.blur();
-    await expect(page.locator('[data-member="feng"]')).toContainText(
+    await expect(page.locator('.settings-member-block[data-member="feng"]')).toContainText(
       '正在处理 3 件事，超过新设定的 2 件；手头做完后不再新接',
     );
     for (const theme of THEMES) {
@@ -796,7 +796,7 @@ test('S34e：有在跑的先确认，选先不移什么都不动', async () => {
     await startupHealthDone(app);
     await startRunningSession(page, 's34e-running');
     await openSettings(page);
-    await expect(page.locator('[data-member="feng"]')).toContainText('正在干 1 件');
+    await expect(page.locator('.settings-member-block[data-member="feng"]')).toContainText('正在干 1 件');
 
     await showRemoveLink(page, 'feng');
     await removeLink(page, 'feng').click();
@@ -808,8 +808,8 @@ test('S34e：有在跑的先确认，选先不移什么都不动', async () => {
     await cancel.click();
 
     await expect(confirm).toHaveCount(0);
-    await expect(page.locator('[data-member="feng"]')).toBeVisible();
-    await expect(page.locator('[data-member="feng"]')).toContainText('正在干 1 件');
+    await expect(page.locator('.settings-member-block[data-member="feng"]')).toBeVisible();
+    await expect(page.locator('.settings-member-block[data-member="feng"]')).toContainText('正在干 1 件');
     const untouched = (
       JSON.parse(readFileSync(file, 'utf8')) as {
         ['成员注册表']?: { ['移出辅助蜂群']?: readonly string[] };
@@ -860,7 +860,7 @@ test('S34e 截图：悬停出链接、就地确认，浅深两色与两种宽度
     await startupHealthDone(app);
     await startRunningSession(page, 's34e-shot');
     await openSettings(page);
-    await expect(page.locator('[data-member="feng"]')).toContainText('正在干 1 件');
+    await expect(page.locator('.settings-member-block[data-member="feng"]')).toContainText('正在干 1 件');
 
     for (const theme of THEMES) {
       for (const width of SHOT_WIDTHS) {
