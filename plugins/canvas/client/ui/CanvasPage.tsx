@@ -514,7 +514,8 @@ function Board({
         >
           <Background variant={BackgroundVariant.Dots} gap={24} size={1} />
           <Controls showInteractive={false} />
-          <MiniMap pannable zoomable />
+          {/* 空画布上缩略图只是一块白框，什么也指不了：有了东西再出现 */}
+          {nodes.length > 0 ? <MiniMap pannable zoomable /> : null}
           <Panel position="top-left">
             <div className="cv-toolbar" role="toolbar" aria-label="添加到画布">
               <button
