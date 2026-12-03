@@ -1,3 +1,4 @@
+/* global setTimeout */
 import { describe, expect, it } from 'vitest';
 import { createCenterService } from '../task-board/center-service.mjs';
 import { wireCenterDispatcher } from './center-wiring.mjs';

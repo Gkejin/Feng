@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -79,7 +80,7 @@ async function nextFrame(ws, timeoutMs = 3000) {
   while (Date.now() <= deadline) {
     const frame = box.frames.shift();
     if (frame !== undefined) return frame;
-    await new Promise((ok) => setTimeout(ok, 10));
+    await new Promise((ok) => globalThis.setTimeout(ok, 10));
   }
   throw new Error('等帧超时');
 }

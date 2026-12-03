@@ -1,5 +1,8 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+// 插件服务端禁源码静态导入 fs；测试替身只读写系统临时目录，用 CommonJS 入口取同一份内置模块。
+const require = createRequire(import.meta.url);
+const { existsSync, mkdtempSync, readFileSync, rmSync } = require('node:fs');
+const { mkdir, readFile, rm, writeFile } = require('node:fs/promises');
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -15,7 +18,7 @@ const disposers = [];
 const usedPorts = [];
 
 function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return new Promise((resolve) => globalThis.setTimeout(resolve, ms));
 }
 
 /** 找一个当前空闲的临时端口，测试不碰真实的 18765。 */

@@ -311,7 +311,7 @@ export function wireCenterDispatcher(deps) {
     const path = String(isRecord(row) ? (row.worktreePath ?? '') : (task.workspace?.path ?? ''));
     const baseCommit = String(task.workspace?.baseCommit ?? '');
     if (path === '') return '没记下工作副本的位置';
-    let exists = false;
+    let exists;
     try {
       exists = await ctx.fs({ readonlyAllow: [path] }).exists(path);
     } catch {

@@ -92,7 +92,7 @@ function createHarness(configOverrides?: Record<string, string>): Harness {
     },
   };
   const resources: AcpDriverResources = { job: { spawn: () => Promise.resolve(job) } };
-  const eventListeners = new Map<string, Array<(payload: unknown) => void>>();
+  const eventListeners = new Map<string, ((payload: unknown) => void)[]>();
   const ctx: AcpDriverContext = {
     emit(type, payload) {
       emitted.push({ type, payload });

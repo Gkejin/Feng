@@ -1,4 +1,4 @@
-/* global process */
+/* global process, setTimeout, clearTimeout, URL */
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
