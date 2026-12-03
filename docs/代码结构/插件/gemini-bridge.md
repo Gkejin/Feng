@@ -67,6 +67,13 @@ Gemini 网页版
 | --- | --- | --- |
 | `createBridge(options)` | 函数 |  |
 
+### `connector/client.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `createGateway(options)` | 函数 | 连接器的门面：能占住端口就用本机 bridge；端口被占就以客户端身份连对方的 /gemini-client 代问。每次调用都先试一次占端口，占端口的一方退出后，下一次调用就换回本机 bridge。 |
+| `startGatewayStdio(gateway)` | 函数 | 工具层：工具名和参数沿用 mcp.mjs 的 TOOLS，接线是异步版——代问要过一次网络。 |
+
 ### `connector/config.mjs`
 
 | 导出 | 种类 | 说明 |
@@ -99,12 +106,8 @@ Gemini 网页版
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `TOOLS` | 常量 |  |
-| `createMcpServer(bridge)` | 函数 |  |
-| `startStdio(bridge)` | 函数 |  |
 
 ### `extension/src/ai-mode-content.js`
-
-### `extension/src/bootstrap.js`
 
 ### `extension/src/content.js`
 
@@ -116,7 +119,6 @@ Gemini 网页版
 | --- | --- | --- |
 | `GEMINI_BRIDGE_PATH` | 常量 |  |
 | `REJECT_CLOSE_CODE` | 常量 |  |
-| `TOKEN_BYTES` | 常量 |  |
 | `CONNECTED_FILE` | 常量 | 「连上过」标记落在插件私有数据目录；相对路径由 ctx.fs 按 dataDir 解析。 |
 | `unpackAsarPath(target)` | 函数 | 路径里有 app.asar 这一段（前后是路径分隔符）就换成 app.asar.unpacked，其余原样。 |
 | `bootstrapPaths(pluginDir)` | 函数 | 引导文件目录与文件：由基座下发的插件目录拼 extension/src，不按服务端文件位置算—— 打包版服务端是 build/bundle 里的单文件，落在 app.asar 里面，Chrome 加载的扩展在 asar 外面。 |
