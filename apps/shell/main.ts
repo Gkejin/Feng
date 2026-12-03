@@ -1024,7 +1024,7 @@ const hostBridgeDeps: HostBridgeDeps = {
 function onShellEvent(event: PluginEvent): void {
   if (event.type === KNOWLEDGE_STATE_EVENT) {
     // 资料库命令的回执随后到，先交给转发处按 requestId 认领；认领了的事件不再往下走。
-    if (knowledgeForward.acceptEvent(event as unknown as Record<string, unknown>)) return;
+    if (knowledgeForward.acceptEvent(event)) return;
   }
   if (event.type === MODEL_SERVICES_STATE_EVENT) {
     const state = event as unknown as Record<string, unknown>;
@@ -1156,7 +1156,7 @@ function onShellEvent(event: PluginEvent): void {
   if (event.type === CANVAS_STATE_EVENT) {
     // 画布回执也记进 e2e 调试快照：画布页的命令按 requestId 认领，这里留一份给端到端核对。
     (debugState.canvasStates as Record<string, unknown>[]).push(
-      event['state'] as unknown as Record<string, unknown>,
+      event['state'],
     );
   }
   if (event.type === MEMORY_STATE_EVENT) {

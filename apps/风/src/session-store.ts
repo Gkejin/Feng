@@ -106,7 +106,7 @@ export function prepareResumedMessages(messages: AgentMessage[]): AgentMessage[]
 
   for (let i = result.length - 1; i >= 0; i -= 1) {
     const message = result[i];
-    if (message === undefined || message.role !== 'assistant') continue;
+    if (message?.role !== 'assistant') continue;
     const calls = toolCallsOf(message);
     if (calls.length === 0) continue;
     const answered = new Set<string>();

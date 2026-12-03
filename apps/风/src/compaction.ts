@@ -186,7 +186,7 @@ export function measureContextSize(messages: AgentMessage[], reportedFrom = 0): 
   const start = Math.max(0, Math.min(reportedFrom, messages.length));
   for (let i = messages.length - 1; i >= start; i--) {
     const message = messages[i];
-    if (message === undefined || message.role !== 'assistant') continue;
+    if (message?.role !== 'assistant') continue;
     const reportedUsage = contextUsageTokens(message.usage);
     if (reportedUsage <= 0) continue;
     let trailingTokens = 0;
@@ -227,7 +227,7 @@ export function estimateContextTokens(messages: AgentMessage[]): {
 } {
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i];
-    if (message === undefined || message.role !== 'assistant') continue;
+    if (message?.role !== 'assistant') continue;
     const reported = usageTokens(message.usage);
     if (reported <= 0) continue;
     let trailing = 0;
