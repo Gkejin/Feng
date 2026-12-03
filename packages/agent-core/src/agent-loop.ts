@@ -43,6 +43,19 @@ export type AgentEventSink = (event: AgentEvent) => Promise<void> | void;
 export const DEFAULT_AGENT_IDENTITY: ClientIdentity = { attribution: PI_ATTRIBUTION };
 
 /**
+ * 换推理档位：关掉时把这一项整个去掉，不显式写 undefined（exactOptionalPropertyTypes 下不接受）。
+ */
+function withReasoning(
+  config: AgentLoopConfig,
+  reasoning: AgentLoopConfig['reasoning'] | undefined,
+): AgentLoopConfig {
+  const next: Partial<AgentLoopConfig> = { ...config };
+  if (reasoning === undefined) delete next.reasoning;
+  else next.reasoning = reasoning;
+  return next as AgentLoopConfig;
+}
+
+/**
  * Start an agent loop with a new prompt message.
  * The prompt is added to the context and events are emitted for it.
  */
@@ -89,7 +102,7 @@ export function agentLoopContinue(
     throw new Error('Cannot continue: no messages in context');
   }
 
-  if (context.messages[context.messages.length - 1].role === 'assistant') {
+  if (context.messages[context.messages.length - 1]?.role === 'assistant') {
     throw new Error('Cannot continue from message role: assistant');
   }
 
@@ -154,7 +167,7 @@ export async function runAgentLoopContinue(
     throw new Error('Cannot continue: no messages in context');
   }
 
-  if (context.messages[context.messages.length - 1].role === 'assistant') {
+  if (context.messages[context.messages.length - 1]?.role === 'assistant') {
     throw new Error('Cannot continue from message role: assistant');
   }
 
@@ -212,16 +225,14 @@ async function runLoop(
         if (nextTurnSnapshot) {
           currentContext = nextTurnSnapshot.context ?? currentContext;
           preparedMessages = nextTurnSnapshot.messages ?? [];
-          config = {
-            ...config,
-            model: nextTurnSnapshot.model ?? config.model,
-            reasoning:
-              nextTurnSnapshot.thinkingLevel === undefined
-                ? config.reasoning
-                : nextTurnSnapshot.thinkingLevel === 'off'
-                  ? undefined
-                  : nextTurnSnapshot.thinkingLevel,
-          };
+          config = withReasoning(
+            { ...config, model: nextTurnSnapshot.model ?? config.model },
+            nextTurnSnapshot.thinkingLevel === undefined
+              ? config.reasoning
+              : nextTurnSnapshot.thinkingLevel === 'off'
+                ? undefined
+                : nextTurnSnapshot.thinkingLevel,
+          );
         }
         // Preparation can be long-running (for example, compaction). Pick up steering
         // queued while it ran. Only poll again if the earlier poll returned nothing;
@@ -253,16 +264,14 @@ async function runLoop(
       );
       if (requestUpdate) {
         currentContext = requestUpdate.context ?? currentContext;
-        config = {
-          ...config,
-          model: requestUpdate.model ?? config.model,
-          reasoning:
-            requestUpdate.thinkingLevel === undefined
-              ? config.reasoning
-              : requestUpdate.thinkingLevel === 'off'
-                ? undefined
-                : requestUpdate.thinkingLevel,
-        };
+        config = withReasoning(
+          { ...config, model: requestUpdate.model ?? config.model },
+          requestUpdate.thinkingLevel === undefined
+            ? config.reasoning
+            : requestUpdate.thinkingLevel === 'off'
+              ? undefined
+              : requestUpdate.thinkingLevel,
+        );
       }
 
       // Stream assistant response
@@ -369,7 +378,7 @@ function declareToolChanges(
 ): AgentMessage[] {
   let systemIndex = -1;
   for (let i = pendingMessages.length - 1; i >= 0; i--) {
-    if (pendingMessages[i].role === 'system') {
+    if (pendingMessages[i]?.role === 'system') {
       systemIndex = i;
       break;
     }
@@ -446,11 +455,12 @@ async function streamAssistantResponse(
     config.apiKey,
   );
 
+  const identity = mergeClientIdentity(DEFAULT_AGENT_IDENTITY, config.identity);
   const response = await streamFunction(config.model, llmContext, {
     ...config,
-    apiKey: resolvedApiKey,
-    identity: mergeClientIdentity(DEFAULT_AGENT_IDENTITY, config.identity),
-    signal,
+    ...(resolvedApiKey === undefined ? {} : { apiKey: resolvedApiKey }),
+    ...(identity === undefined ? {} : { identity }),
+    ...(signal === undefined ? {} : { signal }),
   });
   // Record the requested level, whichever stream function answered.
   const result = async () =>
@@ -986,12 +996,14 @@ async function finalizeExecutedToolCall(
         const structuredContent =
           afterResult.structuredContent ??
           (afterResult.content ? undefined : result.structuredContent);
+        const nextUsage = afterResult.usage ?? result.usage;
+        const nextTerminate = afterResult.terminate ?? result.terminate;
         result = {
           ...result,
           content: afterResult.content ?? result.content,
           details: afterResult.details ?? result.details,
-          usage: afterResult.usage ?? result.usage,
-          terminate: afterResult.terminate ?? result.terminate,
+          ...(nextUsage === undefined ? {} : { usage: nextUsage }),
+          ...(nextTerminate === undefined ? {} : { terminate: nextTerminate }),
         };
         if (structuredContent === undefined) delete result.structuredContent;
         else result.structuredContent = structuredContent;
@@ -1044,9 +1056,10 @@ function createToolResultMessage(finalized: FinalizedToolCallOutcome): ToolResul
     // Untyped tools (JS extensions) can return results without content; normalize
     // so the null never enters session history or provider payloads.
     content: finalized.result.content ?? [],
-    details:
-      finalized.result.details === undefined ? undefined : asJsonValue(finalized.result.details),
-    usage: finalized.result.usage,
+    ...(finalized.result.details === undefined
+      ? {}
+      : { details: asJsonValue(finalized.result.details) }),
+    ...(finalized.result.usage === undefined ? {} : { usage: finalized.result.usage }),
     isError: finalized.isError,
     ...(finalized.durationMs === undefined ? {} : { durationMs: finalized.durationMs }),
     timestamp: Date.now(),

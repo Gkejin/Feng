@@ -432,11 +432,11 @@ export interface AgentState {
    */
   readonly isStreaming: boolean;
   /** Partial assistant message for the current streamed response, if any. */
-  readonly streamingMessage?: AgentMessage;
+  readonly streamingMessage?: AgentMessage | undefined;
   /** Tool call ids currently executing. */
   readonly pendingToolCalls: ReadonlySet<string>;
   /** Error message from the most recent failed or aborted assistant turn, if any. */
-  readonly errorMessage?: string;
+  readonly errorMessage?: string | undefined;
 }
 
 /** Final or partial result produced by a tool. */

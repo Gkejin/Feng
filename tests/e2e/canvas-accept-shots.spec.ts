@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { launchApp, setTheme, setWindowWidth, waitForFonts, clearHover } from './helpers/appWindow';
 
-const SHOT_DIR = process.env.FENG_SHOT_DIR ?? join(tmpdir(), 'feng-canvas-shots');
+const SHOT_DIR = process.env['FENG_SHOT_DIR'] ?? join(tmpdir(), 'feng-canvas-shots');
 const EMPTY_SHOT = join(SHOT_DIR, '验收-空画布-1440.png');
 const CROP_SHOT = join(SHOT_DIR, '验收-裁剪-1440.png');
 const WIDTH = 1440;

@@ -504,34 +504,39 @@ export class Agent {
 
   private createLoopConfig(options: { skipInitialSteeringPoll?: boolean } = {}): AgentLoopConfig {
     let skipInitialSteeringPoll = options.skipInitialSteeringPoll === true;
+    const prepareNextTurn = this.prepareNextTurnWithContext ?? this.prepareNextTurn;
+    // 没设的项整项去掉，不显式写 undefined：exactOptionalPropertyTypes 下可选属性不接受 undefined。
     return {
       model: this._state.model,
-      reasoning: this._state.thinkingLevel === 'off' ? undefined : this._state.thinkingLevel,
-      sessionId: this.sessionId,
-      onPayload: this.onPayload,
-      onResponse: this.onResponse,
-      onProviderStreamEvent: this.onProviderStreamEvent,
+      ...(this._state.thinkingLevel === 'off' ? {} : { reasoning: this._state.thinkingLevel }),
+      ...(this.sessionId === undefined ? {} : { sessionId: this.sessionId }),
+      ...(this.onPayload === undefined ? {} : { onPayload: this.onPayload }),
+      ...(this.onResponse === undefined ? {} : { onResponse: this.onResponse }),
+      ...(this.onProviderStreamEvent === undefined
+        ? {}
+        : { onProviderStreamEvent: this.onProviderStreamEvent }),
       transport: this.transport,
-      thinkingBudgets: this.thinkingBudgets,
-      maxRetryDelayMs: this.maxRetryDelayMs,
-      identity: this.identity,
+      ...(this.thinkingBudgets === undefined ? {} : { thinkingBudgets: this.thinkingBudgets }),
+      ...(this.maxRetryDelayMs === undefined ? {} : { maxRetryDelayMs: this.maxRetryDelayMs }),
+      ...(this.identity === undefined ? {} : { identity: this.identity }),
       toolExecution: this.toolExecution,
-      beforeToolCall: this.beforeToolCall,
-      afterToolCall: this.afterToolCall,
-      finishTurn: this.finishTurn,
-      prepareRequest: this.prepareRequest,
-      prepareNextTurn:
-        this.prepareNextTurnWithContext || this.prepareNextTurn
-          ? async (context) => {
+      ...(this.beforeToolCall === undefined ? {} : { beforeToolCall: this.beforeToolCall }),
+      ...(this.afterToolCall === undefined ? {} : { afterToolCall: this.afterToolCall }),
+      ...(this.finishTurn === undefined ? {} : { finishTurn: this.finishTurn }),
+      ...(this.prepareRequest === undefined ? {} : { prepareRequest: this.prepareRequest }),
+      ...(prepareNextTurn === undefined
+        ? {}
+        : {
+            prepareNextTurn: async (context) => {
               if (this.prepareNextTurnWithContext) {
                 return await this.prepareNextTurnWithContext(context, this.signal);
               }
               return await this.prepareNextTurn?.(this.signal);
-            }
-          : undefined,
+            },
+          }),
       convertToLlm: this.convertToLlm,
-      transformContext: this.transformContext,
-      getApiKey: this.getApiKey,
+      ...(this.transformContext === undefined ? {} : { transformContext: this.transformContext }),
+      ...(this.getApiKey === undefined ? {} : { getApiKey: this.getApiKey }),
       getSteeringMessages: () => {
         if (skipInitialSteeringPoll) {
           skipInitialSteeringPoll = false;

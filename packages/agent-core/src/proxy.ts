@@ -88,7 +88,12 @@ export interface ProxyStreamOptions extends ProxySerializableStreamOptions {
  * });
  * ```
  */
-function buildProxyRequestOptions(options: ProxyStreamOptions): ProxySerializableStreamOptions {
+/** 发给代理服务的选项：没设的项也照原样带上，序列化成 JSON 时自然去掉（exactOptionalPropertyTypes 下不能省成 undefined）。 */
+type ProxyRequestOptions = {
+  [K in keyof ProxySerializableStreamOptions]: ProxySerializableStreamOptions[K] | undefined;
+};
+
+function buildProxyRequestOptions(options: ProxyStreamOptions): ProxyRequestOptions {
   return {
     temperature: options.temperature,
     samplingParams: options.samplingParams,
@@ -288,7 +293,9 @@ function processProxyEvent(
     case 'text_end': {
       const content = partial.content[proxyEvent.contentIndex];
       if (content?.type === 'text') {
-        content.textSignature = proxyEvent.contentSignature;
+        if (proxyEvent.contentSignature !== undefined) {
+          content.textSignature = proxyEvent.contentSignature;
+        }
         return {
           type: 'text_end',
           contentIndex: proxyEvent.contentIndex,
@@ -320,7 +327,9 @@ function processProxyEvent(
     case 'thinking_end': {
       const content = partial.content[proxyEvent.contentIndex];
       if (content?.type === 'thinking') {
-        content.thinkingSignature = proxyEvent.contentSignature;
+        if (proxyEvent.contentSignature !== undefined) {
+          content.thinkingSignature = proxyEvent.contentSignature;
+        }
         return {
           type: 'thinking_end',
           contentIndex: proxyEvent.contentIndex,
@@ -385,7 +394,9 @@ function processProxyEvent(
 
     case 'error':
       partial.stopReason = proxyEvent.reason;
-      partial.errorMessage = proxyEvent.errorMessage;
+      if (proxyEvent.errorMessage !== undefined) {
+        partial.errorMessage = proxyEvent.errorMessage;
+      }
       partial.usage = proxyEvent.usage;
       if (proxyEvent.providerThinkingLevel !== undefined) {
         partial.providerThinkingLevel = proxyEvent.providerThinkingLevel;
