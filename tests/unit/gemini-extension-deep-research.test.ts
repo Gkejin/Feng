@@ -1,0 +1,338 @@
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const CODE = readFileSync(
+  new URL('../../plugins/gemini-bridge/extension/src/content.js', import.meta.url),
+  'utf8',
+);
+
+type Listener = (msg: any, sender: unknown, sendResponse: (v?: unknown) => void) => void;
+interface Posted {
+  type: string;
+  id?: string;
+  reason?: string;
+  text?: string;
+  links?: unknown[];
+  step?: string;
+  [k: string]: any;
+}
+
+/* ---------- 极简假 DOM：只实现 content.js 用到的那一小套选择器/事件 ---------- */
+type AttrCmp = { name: string; op: string; value: string; ci: boolean };
+type Part = { tag: string; classes: string[]; attrs: AttrCmp[] };
+
+function parsePart(part: string): Part {
+  const tagM = part.match(/^[a-zA-Z][\w-]*/);
+  const classes: string[] = [];
+  for (const m of part.matchAll(/\.([\w-]+)/g)) classes.push(m[1]);
+  const attrs: AttrCmp[] = [];
+  for (const m of part.matchAll(/\[([^\]]+)\]/g)) {
+    const am = m[1].match(
+      /^([\w-]+)(?:\s*([\^$*]?=)\s*(?:"([^"]*)"|'([^']*)'|([^\s\]i]+))\s*(i)?)?$/,
+    );
+    if (am) {
+      attrs.push({ name: am[1], op: am[2] || '', value: am[3] ?? am[4] ?? am[5] ?? '', ci: !!am[6] });
+    }
+  }
+  return { tag: tagM ? tagM[0].toUpperCase() : '', classes, attrs };
+}
+
+function matchesPart(el: El, p: Part): boolean {
+  if (p.tag && el.tag !== p.tag) return false;
+  for (const c of p.classes) if (!el.classes.has(c)) return false;
+  for (const a of p.attrs) {
+    const v = el.getAttribute(a.name);
+    if (v === null) return false;
+    let actual = v;
+    let expected = a.value;
+    if (a.ci) {
+      actual = actual.toLowerCase();
+      expected = expected.toLowerCase();
+    }
+    if (a.op === '=' && actual !== expected) return false;
+    if (a.op === '*=' && !actual.includes(expected)) return false;
+    if (a.op === '^=' && !actual.startsWith(expected)) return false;
+    if (a.op === '$=' && !actual.endsWith(expected)) return false;
+  }
+  return true;
+}
+
+/** 按后代关系拆选择器，但忽略 [attr*="a b" i] 括号/引号里的空格。 */
+function splitParts(s: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let depth = 0;
+  let quote = '';
+  for (const ch of s) {
+    if (quote) {
+      cur += ch;
+      if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === '[') depth++;
+    if (ch === ']') depth--;
+    if (/\s/.test(ch) && depth === 0) {
+      if (cur) out.push(cur);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+function matchesAny(el: El, sel: string): boolean {
+  for (const simple of sel.split(',')) {
+    const parts = splitParts(simple.trim());
+    if (!parts.length) continue;
+    if (!matchesPart(el, parsePart(parts[parts.length - 1]))) continue;
+    let cur: El | null = el.parent;
+    let ok = true;
+    for (let i = parts.length - 2; i >= 0; i--) {
+      let found = false;
+      while (cur) {
+        if (matchesPart(cur, parsePart(parts[i]))) {
+          found = true;
+          cur = cur.parent;
+          break;
+        }
+        cur = cur.parent;
+      }
+      if (!found) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return true;
+  }
+  return false;
+}
+
+class El {
+  tag: string;
+  classes: Set<string>;
+  attrs: Record<string, string>;
+  parent: El | null = null;
+  children: El[] = [];
+  text: string;
+  isConnected = true;
+  disabled = false;
+  clicks = 0;
+  onClick: (() => void) | null = null;
+  listeners: Record<string, Array<(e: any) => void>> = {};
+
+  constructor(tag: string, opts: { cls?: string; attrs?: Record<string, string>; text?: string } = {}) {
+    this.tag = tag.toUpperCase();
+    this.classes = new Set((opts.cls || '').split(/\s+/).filter(Boolean));
+    this.attrs = { ...(opts.attrs || {}) };
+    this.text = opts.text || '';
+  }
+  append(child: El) {
+    child.parent = this;
+    this.children.push(child);
+    return child;
+  }
+  getAttribute(k: string) {
+    return k in this.attrs ? this.attrs[k] : null;
+  }
+  get className() {
+    return [...this.classes].join(' ');
+  }
+  get innerText() {
+    return this.text;
+  }
+  get textContent() {
+    return this.text;
+  }
+  set textContent(v: string) {
+    this.text = String(v);
+    this.children = [];
+  }
+  getBoundingClientRect() {
+    return { left: 0, top: 0, right: 100, bottom: 30, width: 100, height: 30 };
+  }
+  focus() {}
+  addEventListener(type: string, fn: (e: any) => void) {
+    (this.listeners[type] ||= []).push(fn);
+  }
+  dispatchEvent(e: any) {
+    (this.listeners[e.type] || []).forEach((f) => f(e));
+    return true;
+  }
+  click() {
+    this.clicks++;
+    if (this.onClick) this.onClick();
+  }
+  closest(sel: string) {
+    let cur: El | null = this;
+    while (cur) {
+      if (matchesAny(cur, sel)) return cur;
+      cur = cur.parent;
+    }
+    return null;
+  }
+  querySelector(sel: string) {
+    return this.querySelectorAll(sel)[0] || null;
+  }
+  querySelectorAll(sel: string) {
+    const out: El[] = [];
+    const walk = (el: El) => {
+      for (const c of el.children) {
+        if (matchesAny(c, sel)) out.push(c);
+        walk(c);
+      }
+    };
+    walk(this);
+    return out;
+  }
+}
+
+interface Harness {
+  fire(job: any): void;
+  posted: Posted[];
+  send: El;
+  editor: El;
+  addStartButton(label?: string): El;
+  addResponse(text: string): El;
+}
+
+function loadContent(): Harness {
+  const posted: Posted[] = [];
+  let listener: Listener | undefined;
+  const root = new El('div');
+  const doc: any = {
+    visibilityState: 'visible',
+    body: root,
+    querySelector: (sel: string) => root.querySelector(sel),
+    querySelectorAll: (sel: string) => root.querySelectorAll(sel),
+    createRange: () => ({ selectNodeContents: () => {} }),
+    execCommand: () => true,
+  };
+  const win: any = {
+    addEventListener: () => {},
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
+    getSelection: () => ({ removeAllRanges: () => {}, addRange: () => {} }),
+  };
+  class Ev {
+    type: string;
+    constructor(type: string) {
+      this.type = type;
+    }
+  }
+  const context: any = {
+    chrome: {
+      runtime: {
+        onMessage: { addListener: (fn: Listener) => { listener = fn; } },
+        sendMessage: (msg: Posted) => { posted.push(msg); return undefined; },
+      },
+    },
+    window: win,
+    document: doc,
+    location: new URL('https://gemini.google.com/app'),
+    Date, Promise, Math, Set, Map, Array, Object, String, Number, Boolean, RegExp, Error, JSON, URL,
+    setTimeout: (fn: () => void, ms: number) => globalThis.setTimeout(fn, ms),
+    Event: Ev, MouseEvent: Ev, PointerEvent: Ev, KeyboardEvent: Ev, InputEvent: Ev,
+  };
+  runInNewContext(CODE, context);
+  if (!listener) throw new Error('content.js 没注册 onMessage');
+
+  const editor = new El('div', { cls: 'ql-editor', attrs: { contenteditable: 'true' } });
+  root.append(new El('rich-textarea')).append(editor);
+  const send = new El('button', { cls: 'send-button' });
+  root.append(send);
+  root.append(new El('button', { attrs: { 'aria-label': 'Deep Research' } }));
+
+  return {
+    fire: (job) => listener!(job, undefined, () => {}),
+    posted,
+    send,
+    editor,
+    addStartButton(label = '开始研究') {
+      const btn = new El('button', { attrs: { 'aria-label': label }, text: label });
+      root.append(btn);
+      return btn;
+    },
+    addResponse(text) {
+      const resp = new El('model-response');
+      resp.append(new El('div', { cls: 'markdown', text }));
+      root.append(resp);
+      return resp;
+    },
+  };
+}
+
+afterEach(() => vi.useRealTimers());
+
+function useTimers() {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+}
+
+describe('Gemini 扩展：深度研究点开始研究确认（功能代码）', () => {
+  it('点发送后把「开始研究」只点一次，回答连续 60 秒不变且没有停止按钮才回执', async () => {
+    useTimers();
+    const h = loadContent();
+    let startBtn: El | null = null;
+    h.send.onClick = () => {
+      startBtn = h.addStartButton('Start research');
+    };
+
+    h.fire({ type: 'ask', id: '1', prompt: '研究一下', deepResearch: true });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(startBtn).not.toBeNull();
+    expect((startBtn as unknown as El).clicks).toBe(1);
+    expect(h.posted.some((m) => m.type === 'error')).toBe(false);
+
+    h.addResponse('研究结果');
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(h.posted.filter((m) => m.type === 'answer')).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(3_000);
+    const answers = h.posted.filter((m) => m.type === 'answer');
+    expect(answers.length).toBe(1);
+    expect(answers[0].text).toBe('研究结果');
+    expect((startBtn as unknown as El).clicks).toBe(1);
+  });
+
+  it('找不到「开始研究」按钮时等满 120 秒后照常等回答，不报错', async () => {
+    useTimers();
+    const h = loadContent();
+    h.send.onClick = () => {}; // 不出现开始研究按钮
+    globalThis.setTimeout(() => h.addResponse('迟到结果'), 122_000);
+
+    h.fire({ type: 'ask', id: '2', prompt: '研究一下', deepResearch: true });
+    await vi.advanceTimersByTimeAsync(125_000);
+    expect(h.posted.some((m) => m.type === 'error')).toBe(false);
+    expect(h.posted.filter((m) => m.type === 'answer')).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(61_000);
+    const answers = h.posted.filter((m) => m.type === 'answer');
+    expect(answers.length).toBe(1);
+    expect(answers[0].text).toBe('迟到结果');
+  });
+
+  it('停止按钮可见时不回执，去掉后再稳定 60 秒才回执', async () => {
+    useTimers();
+    const h = loadContent();
+    h.send.onClick = () => { h.addStartButton('开始研究'); };
+
+    h.fire({ type: 'ask', id: '3', prompt: '研究一下', deepResearch: true });
+    await vi.advanceTimersByTimeAsync(1000);
+    const resp = h.addResponse('研究中');
+    const stop = new El('button', { attrs: { 'aria-label': 'Stop generating' } });
+    resp.parent!.append(stop);
+
+    await vi.advanceTimersByTimeAsync(70_000);
+    expect(h.posted.filter((m) => m.type === 'answer')).toEqual([]);
+
+    stop.isConnected = false;
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(h.posted.filter((m) => m.type === 'answer').length).toBe(1);
+  });
+});

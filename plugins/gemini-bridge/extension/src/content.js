@@ -58,6 +58,13 @@
       '[role="menuitemradio"][aria-label*="Deep Research" i]',
       '[role="option"][aria-label*="Deep Research" i]',
     ],
+    // 深度研究确认按钮：点发送后弹出的「开始研究 / Start research」，点一次才真正开跑
+    startResearch: [
+      'button[aria-label*="Start research" i]',
+      'button[aria-label*="开始研究"]',
+      '[role="button"][aria-label*="Start research" i]',
+      '[role="button"][aria-label*="开始研究"]',
+    ],
     // 回答里的外链：回复容器内指向外部站点的超链接
     links: ['a[href^="http"]'],
   };
@@ -65,6 +72,9 @@
   const NORMAL_TIMEOUT_MS = 5 * 60 * 1000;
   const DEEP_TIMEOUT_MS = 60 * 60 * 1000;
   const SETTLE_MS = 1000;
+  // 深度研究：点发送后等「开始研究」确认最多 120 秒；写完判定要连续 60 秒没变化且没有停止按钮。
+  const START_RESEARCH_WAIT_MS = 120 * 1000;
+  const DEEP_SETTLE_MS = 60 * 1000;
   // 页面上出现这些字样就算额度用完/被限流，交给连接器把并发退回 1 件。
   const RATE_LIMIT_RE =
     /(额度(已)?用完|配额(已)?用完|超出(了)?额度|额度不足|请稍后再试|请稍后重试|稍后再试|请求(过于)?频繁|操作(过于)?频繁|太频繁|已达上限|rate\s*limit|quota\s*exceeded|too\s*many\s*requests|resource_exhausted|try\s*again\s*later)/i;
@@ -256,6 +266,33 @@
     return null;
   }
 
+  const START_RESEARCH_RE = /开始研究|start\s*research/i;
+
+  /** 找「开始研究 / Start research」确认按钮：深度研究点发送后才出现。 */
+  function findStartResearch() {
+    for (const sel of SELECTORS.startResearch) {
+      const el = findVisible([sel]);
+      if (el) return el;
+    }
+    // 文案兜底：按钮/角色元素上写着「开始研究」或 Start research
+    const re = START_RESEARCH_RE;
+    for (const el of document.querySelectorAll(
+      'button, [role="button"], [role="menuitem"], [role="menuitemradio"], label, span, div',
+    )) {
+      if (!isVisible(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 16 || r.width > 320 || r.height < 14 || r.height > 120) continue;
+      const label =
+        norm(el.getAttribute('aria-label') || el.getAttribute('title') || '') +
+        ' ' +
+        norm(el.innerText || el.textContent || '');
+      if (re.test(label)) {
+        return el.closest('button, [role="button"]') || el;
+      }
+    }
+    return null;
+  }
+
   function isActiveToggle(el) {
     return (
       el.getAttribute('aria-pressed') === 'true' ||
@@ -394,27 +431,55 @@
       );
     }
 
-    progress(id, '等回答开始');
     const respSel = SELECTORS.response.join(',');
     const userSel = SELECTORS.userQuery.join(',');
     const respBefore = document.querySelectorAll(respSel).length;
     const userBefore = document.querySelectorAll(userSel).length;
+    const answerStarted = function () {
+      return (
+        stopVisible() ||
+        document.querySelectorAll(respSel).length > respBefore ||
+        document.querySelectorAll(userSel).length > userBefore
+      );
+    };
+
+    // 深度研究：点发送后会弹出「开始研究 / Start research」确认，点一次才真正开跑。
+    // 最多等 120 秒；期间回答已开始、页面跳走或限流就不再等它，照常往下走。
+    if (deep) {
+      progress(id, '点开始研究');
+      const startDeadline = Math.min(deadline, Date.now() + START_RESEARCH_WAIT_MS);
+      while (Date.now() < startDeadline) {
+        if (!onGeminiPage()) {
+          fail(id, 'page-changed');
+          return;
+        }
+        if (findRateLimit()) {
+          fail(id, 'rate-limited');
+          return;
+        }
+        const startBtn = findStartResearch();
+        if (startBtn) {
+          dispatchRealClick(startBtn);
+          break;
+        }
+        if (answerStarted()) break;
+        await sleep(200);
+      }
+    }
+
+    progress(id, '等回答开始');
     const acceptDeadline = Math.min(deadline, Date.now() + 15000);
     while (Date.now() < acceptDeadline) {
       if (findRateLimit()) {
         fail(id, 'rate-limited');
         return;
       }
-      if (stopVisible()) break;
-      if (
-        document.querySelectorAll(respSel).length > respBefore ||
-        document.querySelectorAll(userSel).length > userBefore
-      )
-        break;
+      if (answerStarted()) break;
       await sleep(200);
     }
 
     progress(id, '等回答写完');
+    const settleMs = deep ? DEEP_SETTLE_MS : SETTLE_MS;
     let lastText = '';
     let stableSince = Date.now();
     let container = null;
@@ -437,7 +502,7 @@
         lastText = text;
         stableSince = Date.now();
       }
-      if (!stopping && lastText && Date.now() - stableSince >= SETTLE_MS) {
+      if (!stopping && lastText && Date.now() - stableSince >= settleMs) {
         progress(id, '取回答');
         post({
           type: 'answer',
