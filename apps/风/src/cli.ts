@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isContextOverflow } from '@earendil-works/pi-ai';
 import {
+  BASE_RUNTIME_ADDRESS_FILE_NAME,
+  BASE_RUNTIME_DIR_NAME,
   cleanReportText,
   clientTaskMcpPipePath,
   ensureBasePipeAddress,
@@ -420,6 +422,18 @@ async function openDirectTaskBridge(dataDir: string): Promise<TaskBridge | undef
   return createDirectBridge({ dataDir });
 }
 
+/** 从数据文件夹的「运行/基座地址.json」读管道令牌；读不到就是空串（老版窗口开的管道不验令牌）。 */
+function readPipeTokenFromAddressFile(dataDir: string): string {
+  try {
+    const address = JSON.parse(
+      readFileSync(join(dataDir, BASE_RUNTIME_DIR_NAME, BASE_RUNTIME_ADDRESS_FILE_NAME), 'utf8'),
+    ) as Record<string, unknown>;
+    return typeof address['token'] === 'string' ? address['token'] : '';
+  } catch {
+    return '';
+  }
+}
+
 /**
  * 任务中心的桥：风开着就先连它暴露的管道，同一条 task-board/command 经管道发给风的内存任务中心
  * （直写会被风下一次保存盖掉，直写只在风没开时成立）；连不上管道（风没开）才直写任务库。
@@ -440,15 +454,24 @@ async function openTaskBridge(
       // 地址读不到、基座没拉起来都当没有令牌；下面连不上管道就退回直写。
     }
   }
+  // FENG_NO_AUTOSTART=1 时 ensureBase 不会拉起基座、直接返回 null；但后台在跑时地址文件里有令牌，
+  // 自己读出来带上，免得空令牌连管道被拒、退回直写又被「风后台在跑，改任务中心走管道」拒。
+  if (token === '' && dir !== '') {
+    token = readPipeTokenFromAddressFile(dir);
+  }
   // 先试管道：连得上就经管道发，这条判断就是「风开没开」。
-  try {
-    const pipe = await (deps.connectTaskPipe ?? connectTaskPipeLink)(await taskPipePath(), token);
-    return {
-      sendCommand: (command: unknown) => pipe.sendCommand(command),
-      close: () => pipe.close(),
-    };
-  } catch {
-    // 连不上就是风没开：退回直写任务库。
+  // 照 派满风.cjs 的 connectOnce：令牌不对连不上就再不带令牌试一次（老版窗口的管道不验令牌）；
+  // 两次都连不上才算风没开，退回直写任务库。
+  for (const attempt of token === '' ? [''] : [token, '']) {
+    try {
+      const pipe = await (deps.connectTaskPipe ?? connectTaskPipeLink)(await taskPipePath(), attempt);
+      return {
+        sendCommand: (command: unknown) => pipe.sendCommand(command),
+        close: () => pipe.close(),
+      };
+    } catch {
+      // 这次没连上：换下一种令牌再试；都连不上才走下面的直写。
+    }
   }
   if (dir === '') {
     log('没有 FENG_DATA_DIR：这次不挂任务中心，照常干活');

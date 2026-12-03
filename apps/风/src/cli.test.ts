@@ -1,5 +1,5 @@
 // 用假流函数验证催促重试与看门狗，不真的调接口。
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1377,9 +1377,9 @@ function gatedStream(): { streamFn: StreamFn; release: (final: AssistantMessage)
   return { streamFn, release };
 }
 
-/** 假的任务中心管道：linked 为假就是风没开（连不上），为真就回一根记下命令的管道。 */
+/** 假的任务中心管道：linked 为假就是风没开（连不上）；给了 acceptToken 就只认这一个令牌，别的当场回「令牌不对」。 */
 function fakeTaskPipe(
-  options: { linked?: boolean; reject?: (command: TaskCommand) => Error } = {},
+  options: { linked?: boolean; reject?: (command: TaskCommand) => Error; acceptToken?: string } = {},
 ): {
   connectTaskPipe: (path: string, token?: string) => Promise<TaskPipeLink>;
   sent: TaskCommand[];
@@ -1395,6 +1395,9 @@ function fakeTaskPipe(
     paths.push(path);
     tokens.push(token);
     if (options.linked === false) return Promise.reject(new Error('连不上风的任务中心管道'));
+    if (options.acceptToken !== undefined && token !== options.acceptToken) {
+      return Promise.reject(new Error('令牌不对'));
+    }
     return Promise.resolve({
       sendCommand(command: unknown): Promise<unknown> {
         const sentCommand = command as TaskCommand;
@@ -1729,6 +1732,91 @@ describe('命令行挂任务中心', () => {
 
     expect(code).toBe(0);
     expect(pipe.tokens).toEqual(['from-address-file']);
+  });
+
+  it('FENG_NO_AUTOSTART 下 ensureBase 不给令牌，从地址文件读到令牌仍能连上管道', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'feng-pipe-token-'));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    mkdirSync(join(dir, '运行'));
+    writeFileSync(
+      join(dir, '运行', '基座地址.json'),
+      JSON.stringify({ pid: 999999, pipe: 'ignored', token: 'secret-from-file' }),
+      'utf8',
+    );
+    const pipe = fakeTaskPipe({ linked: true, acceptToken: 'secret-from-file' });
+    const direct = fakeTaskBridge();
+    let directOpened = false;
+    const code = await runWithTask(
+      { taskId: 't12', who: '小风' },
+      {
+        streamFn: () => streamOf(replyOf('状态：做完，改好了')),
+        env: { FENG_DATA_DIR: dir, FENG_NO_AUTOSTART: '1' },
+        connectTaskPipe: pipe.connectTaskPipe,
+        ensureBase: () => Promise.resolve(null),
+        openDirectTaskBridge: () => {
+          directOpened = true;
+          return Promise.resolve(direct);
+        },
+      },
+    );
+
+    expect(code).toBe(0);
+    // ensureBase 空手回来也不影响：令牌从地址文件里读出来，第一下就带上连上了。
+    expect(pipe.tokens).toEqual(['secret-from-file']);
+    expect(pipe.sent.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
+    // 管道走通就不碰任务库，也不留没关的管道。
+    expect(directOpened).toBe(false);
+    expect(direct.calls).toEqual([]);
+    expect(pipe.closedCount()).toBe(1);
+  });
+
+  it('地址文件没有令牌时，不带令牌也照样试连一次（老版窗口管道）', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'feng-pipe-no-token-'));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const pipe = fakeTaskPipe({ linked: true, acceptToken: '' });
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () => streamOf(replyOf('状态：做完，改好了')),
+        env: { FENG_DATA_DIR: dir, FENG_NO_AUTOSTART: '1' },
+        connectTaskPipe: pipe.connectTaskPipe,
+        ensureBase: () => Promise.resolve(null),
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(pipe.tokens).toEqual(['']);
+    expect(pipe.sent.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
+  });
+
+  it('带令牌和不带令牌都连不上才退回直写任务库', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'feng-pipe-fail-'));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    mkdirSync(join(dir, '运行'));
+    writeFileSync(
+      join(dir, '运行', '基座地址.json'),
+      JSON.stringify({ pid: 999999, pipe: 'ignored', token: 'bad-token' }),
+      'utf8',
+    );
+    const pipe = fakeTaskPipe({ linked: false });
+    const direct = fakeTaskBridge();
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () => streamOf(replyOf('状态：没做完：卡在缺权限')),
+        env: { FENG_DATA_DIR: dir, FENG_NO_AUTOSTART: '1' },
+        connectTaskPipe: pipe.connectTaskPipe,
+        ensureBase: () => Promise.resolve(null),
+        openDirectTaskBridge: () => Promise.resolve(direct),
+      },
+    );
+
+    expect(code).toBe(0);
+    // 先带地址文件里的令牌试，再不带令牌试一次，两次都不通才直写。
+    expect(pipe.tokens).toEqual(['bad-token', '']);
+    expect(pipe.sent).toEqual([]);
+    expect(direct.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'stuck']);
+    expect(direct.calls[1]?.payload.input).toMatchObject({ reason: '卡在缺权限' });
   });
 
   it('拉基座超时连不上管道就退回直写任务库', async () => {
