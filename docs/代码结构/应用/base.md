@@ -369,7 +369,7 @@
 | `SingleInstanceResult` | 类型 | 拿锁的结果：拿到了（带释放函数），或者已有实例（带它的地址，地址还没写出来时为空）。 |
 | `isProcessAlive(pid)` | 函数 | 进程还活着没有：EPERM 说明进程在、只是没权限给它发信号，也算活着。 |
 | `readRuntimeAddress(file)` | 函数 | 读运行地址；文件不在、写了一半、字段不全都当没有。 |
-| `acquireSingleInstance(dataRoot, options)` | 函数 | 按数据文件夹拿单实例锁。拿不到锁时读地址文件：pid 还活着就是已有实例，把地址交回去； pid 已经死了（上一趟崩了、被杀）就是没清干净的旧锁，清掉旧锁和旧地址再拿一次。 |
+| `acquireSingleInstance(dataRoot, options)` | 函数 | 按数据文件夹拿单实例锁。拿不到锁时读地址文件：pid 还活着就是已有实例，把地址交回去；只有锁里的 pid 确实死了（上一趟崩了、被杀）才清掉旧锁和旧地址再拿一次。锁文件读不出 pid（正在写、坏了）一律按已有实例处理，绝不删别人的锁。 |
 
 ### `src/start-mode.ts`
 
