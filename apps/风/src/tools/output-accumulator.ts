@@ -18,7 +18,7 @@ export interface OutputAccumulatorOptions {
 export interface OutputSnapshot {
   content: string;
   truncation: TruncationResult;
-  fullOutputPath?: string;
+  fullOutputPath?: string | undefined;
 }
 
 export interface FullOutput {
@@ -209,7 +209,7 @@ export class OutputAccumulator {
       // and the tail skips leading continuation bytes.
       const headText = new TextDecoder().decode(head, { stream: true });
       let tailStart = 0;
-      while (tailStart < tail.length && (tail[tailStart] & 0xc0) === 0x80) tailStart++;
+      while (tailStart < tail.length && ((tail[tailStart] ?? 0) & 0xc0) === 0x80) tailStart++;
       const tailText = new TextDecoder().decode(tail.subarray(tailStart));
       const omitted = size - headBytes - tailBytes;
       return {
@@ -240,7 +240,7 @@ export class OutputAccumulator {
         if (room > 0) {
           const cutPiece = piece.subarray(0, room);
           let cut = cutPiece.length;
-          while (cut > 0 && (cutPiece[cut - 1] & 0xc0) === 0x80) cut -= 1;
+          while (cut > 0 && ((cutPiece[cut - 1] ?? 0) & 0xc0) === 0x80) cut -= 1;
           this.headBuffer = Buffer.concat([this.headBuffer, cutPiece.subarray(0, cut)]);
         }
         this.headDone = true;
@@ -281,7 +281,7 @@ export class OutputAccumulator {
     }
 
     let start = buffer.length - this.maxRollingBytes;
-    while (start < buffer.length && (buffer[start] & 0xc0) === 0x80) {
+    while (start < buffer.length && ((buffer[start] ?? 0) & 0xc0) === 0x80) {
       start++;
     }
 

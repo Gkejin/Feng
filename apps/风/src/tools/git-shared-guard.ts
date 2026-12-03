@@ -54,5 +54,5 @@ function executableCommandText(command: string): string {
 /** 执行前检查一条命令：命中那六种子命令就拦，其余放行。 */
 export function checkSharedWorkspaceGitCommand(command: string): SharedGitCheck {
   const match = DANGEROUS_GIT_RE.exec(executableCommandText(command));
-  return match ? block(`git ${match[1].toLowerCase()} 会冲掉别人没提交的改动`) : allow;
+  return match ? block(`git ${(match[1] ?? '').toLowerCase()} 会冲掉别人没提交的改动`) : allow;
 }

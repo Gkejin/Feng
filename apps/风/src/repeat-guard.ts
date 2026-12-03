@@ -235,7 +235,8 @@ export function detectContentLoop(text: string): RepeatHit | undefined {
 
       const recent = seen.slice(-CONTENT_LOOP_THRESHOLD);
       const average =
-        (recent[CONTENT_LOOP_THRESHOLD - 1] - recent[0]) / (CONTENT_LOOP_THRESHOLD - 1);
+        ((recent[CONTENT_LOOP_THRESHOLD - 1] ?? 0) - (recent[0] ?? 0)) /
+        (CONTENT_LOOP_THRESHOLD - 1);
       if (average > MAX_CONTENT_INTERVAL) continue;
 
       // hash 碰撞也会在这里被逐字比对挡掉；这里用原文做 key，仍然显式确认一次。

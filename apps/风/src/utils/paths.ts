@@ -123,7 +123,7 @@ export function normalizeWindowsShellPath(filePath: string): string {
   const match = /^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i.exec(filePath);
   if (!match) return filePath;
   const suffix = match[2]?.replaceAll('/', '\\');
-  return `${match[1].toUpperCase()}:\\${suffix ?? ''}`;
+  return `${(match[1] ?? '').toUpperCase()}:\\${suffix ?? ''}`;
 }
 
 export function normalizePath(input: string, options: PathInputOptions = {}): string {

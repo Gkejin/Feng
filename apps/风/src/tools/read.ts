@@ -99,7 +99,7 @@ export interface ReadOperations {
    */
   createReadStream?: (
     absolutePath: string,
-    options: { signal?: AbortSignal },
+    options: { signal?: AbortSignal | undefined },
   ) => AsyncIterable<Uint8Array>;
 }
 
@@ -216,7 +216,7 @@ function selectLinesFromBuffer(
   const endLine = limit === undefined ? undefined : Math.min(startLine + limit, allLines.length);
   const truncation = truncateHead(allLines.slice(startLine, endLine).join('\n'));
   const firstLineBytes = truncation.firstLineExceedsLimit
-    ? Buffer.byteLength(allLines[startLine], 'utf-8')
+    ? Buffer.byteLength(allLines[startLine] ?? '', 'utf-8')
     : 0;
   return { totalFileLines: allLines.length, truncation, firstLineBytes };
 }

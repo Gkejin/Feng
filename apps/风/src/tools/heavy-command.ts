@@ -28,21 +28,21 @@ function cleanToken(token: string): string {
 }
 
 function isHeavyScriptName(name: string): boolean {
-  const root = name.split(':')[0];
+  const root = name.split(':')[0] ?? '';
   return HEAVY_SCRIPTS.has(root);
 }
 
 function isHeavySegment(segment: string): boolean {
   const tokens = segment.trim().split(/\s+/).filter(Boolean).map(cleanToken);
   // 跳过 FOO=bar 这类前置环境变量。
-  while (tokens.length > 0 && /^[^=]+=/.test(tokens[0])) tokens.shift();
+  while (tokens.length > 0 && /^[^=]+=/.test(tokens[0] ?? '')) tokens.shift();
   if (tokens.length === 0) return false;
-  const first = tokens[0];
+  const first = tokens[0] ?? '';
   if (HEAVY_BINARIES.has(first)) return true;
   // pnpm / npm / npx / yarn 这类入口：后面跟的脚本名或可执行文件才算重活。
   if (first === 'pnpm' || first === 'npm' || first === 'npx' || first === 'yarn') {
     for (let i = 1; i < tokens.length; i += 1) {
-      const token = tokens[i];
+      const token = tokens[i] ?? '';
       if (token.startsWith('-')) continue;
       if (HEAVY_BINARIES.has(token) || isHeavyScriptName(token)) return true;
     }
