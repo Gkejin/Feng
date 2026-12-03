@@ -30,8 +30,9 @@ const SOURCE_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const L = PORTABLE_LAYOUT;
 
 // 假的「风」：照自己文件夹里的 mode.txt 行事。ok 见到 --更新完成 就写「启动成功」；crash 一起来就退出；hang 卡住不写。
+// spawn 带起一个站在自己文件夹里的 cmd 子进程再退，模拟风留下的脚本；子进程号写进「子进程.txt」。
 // 每次被起都在「启动记录.txt」记一行「起:参数」，没带参数也有一行；测试看哪一版被起了、带了什么参数。
-const FAKE_APP = `using System; using System.IO; using System.Reflection; using System.Threading;
+const FAKE_APP = `using System; using System.Diagnostics; using System.IO; using System.Reflection; using System.Threading;
 static class FakeFeng {
   static int Main(string[] args) {
     string dir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
@@ -40,6 +41,14 @@ static class FakeFeng {
     File.AppendAllText(Path.Combine(dir, "启动记录.txt"), "起:" + string.Join(" ", args) + "\\n");
     if (mode == "crash") return 3;
     if (mode == "hang") { Thread.Sleep(60000); return 0; }
+    if (mode == "spawn") {
+      ProcessStartInfo info = new ProcessStartInfo("cmd.exe", "/c ping -n 60 127.0.0.1 > nul");
+      info.WorkingDirectory = dir; info.UseShellExecute = false; info.CreateNoWindow = true;
+      Process child = Process.Start(info);
+      File.WriteAllText(Path.Combine(dir, "子进程.txt"), child.Id.ToString());
+      Thread.Sleep(1200);
+      return 0;
+    }
     if (Array.IndexOf(args, "--更新完成") >= 0) { Thread.Sleep(200); File.WriteAllText(Path.Combine(dir, ".启动成功"), "ok"); }
     Thread.Sleep(1500);
     return 0;
@@ -61,7 +70,9 @@ function makeRoot(): string {
 
 const BUILT_AT = '2026-11-29T10:00:00.000Z';
 
-function program(root: string, dir: string, version: string, mode: 'ok' | 'crash' | 'hang') {
+type FakeMode = 'ok' | 'crash' | 'hang' | 'spawn';
+
+function program(root: string, dir: string, version: string, mode: FakeMode) {
   const folder = join(root, dir);
   mkdirSync(folder, { recursive: true });
   copyFileSync(fakeExe, join(folder, L.mainExe));
@@ -138,7 +149,7 @@ async function fakeBase(respond: (token: string) => { status: number; body: stri
   };
 }
 
-function stage(root: string, version: string, mode: 'ok' | 'crash' | 'hang') {
+function stage(root: string, version: string, mode: FakeMode) {
   const folder = program(root, L.stagedDir, version, mode);
   writeFileSync(join(folder, L.readyMarker), JSON.stringify({ version }));
   return folder;
@@ -338,26 +349,54 @@ describe.skipIf(csc === null)('便携版启动器', () => {
     expect(logSince(logFrom)).toContain('2 秒没退，超时强杀');
   });
 
-  it('风退了但还有脚本把「程序」当工作目录：先结束它，照样换上新版', async () => {
+  it('风带起来的脚本还站在「程序」里：先结束它，照样换上新版', async () => {
     const root = makeRoot();
-    const current = program(root, L.programDir, '1.0.0', 'ok');
-    // 风带起来的脚本继承「程序」当工作目录，风退了它还在；有它在，Windows 就不让给「程序」改名。
-    const straggler = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], {
-      cwd: current,
-      detached: true,
-      stdio: 'ignore',
-    });
-    const pid = straggler.pid ?? 0;
-    if (pid !== 0) running.push(pid);
-    await waitFor(() => pid !== 0 && alive(pid));
+    const current = program(root, L.programDir, '1.0.0', 'spawn');
+    // 风自己带起一个继承「程序」当工作目录的 cmd，然后退；有它在，Windows 就不让给「程序」改名。
+    const child = spawn(join(current, L.mainExe), [], { detached: true, stdio: 'ignore' });
+    if (child.pid !== undefined) running.push(child.pid);
+    await waitFor(() => existsSync(join(current, '子进程.txt')));
+    const pid = Number(readFileSync(join(current, '子进程.txt'), 'utf8').trim());
+    expect(pid).toBeGreaterThan(0);
+    await waitFor(() => alive(pid));
     stage(root, '2.0.0', 'ok');
     const logFrom = logSize();
-    // 挪不动时只重试 2 秒：这条是给「没清掉占用的进程」留的快速失败。
-    expect(await runLauncher(root, [L.finishArg], { FENG_LAUNCHER_MOVE_SECONDS: '2' })).toBe(0);
+    expect(await runLauncher(root, [L.finishArg], { FENG_LAUNCHER_WAIT_SECONDS: '20' })).toBe(0);
     expect(versionIn(join(root, L.programDir))).toBe('2.0.0');
     expect(existsSync(join(root, L.stagedDir))).toBe(false);
     expect(logSince(logFrom)).toContain('的工作目录就在「程序」里，先结束它');
     await waitFor(() => !alive(pid));
+  });
+
+  it('外部程序占着「程序」：不杀、不换、日志点名，照旧起旧版', async () => {
+    const root = makeRoot();
+    const current = program(root, L.programDir, '1.0.0', 'ok');
+    stage(root, '2.0.0', 'ok');
+    // 用户自己开的程序（Marvis 这类）把「程序」当工作目录：它不是风带起来的，不能动。
+    const external = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], {
+      cwd: current,
+      detached: true,
+      stdio: 'ignore',
+    });
+    const pid = external.pid ?? 0;
+    if (pid !== 0) running.push(pid);
+    await waitFor(() => pid !== 0 && alive(pid));
+    const logFrom = logSize();
+    expect(await runLauncher(root, [L.finishArg])).toBe(0);
+    // 没杀：外部程序还活着。
+    expect(alive(pid)).toBe(true);
+    // 没换：还是旧版，备好的新版原地留着，下次接着换。
+    expect(versionIn(current)).toBe('1.0.0');
+    expect(existsSync(join(root, L.stagedDir))).toBe(true);
+    expect(existsSync(join(root, L.previousDir))).toBe(false);
+    // 日志点名，结果文件写同一句。
+    const said = `「程序」被外部程序占着：node ${pid}`;
+    expect(logSince(logFrom)).toContain(said);
+    const result = resultIn(current);
+    expect(result.kind).toBe('notSwapped');
+    expect(result.reason).toBe(said);
+    // 照旧把旧版起起来。
+    await waitFor(() => startsOf(current).length === 1);
   });
 
   it('换版本前带令牌请后台收手：地址里的后台收到 /shutdown/prepare，再等它自己退', async () => {

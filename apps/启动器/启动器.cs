@@ -63,6 +63,9 @@ internal static class Launcher
                 Log("等不到启动器锁，只起程序");
                 return StartNormal(pass);
             }
+            // 换版前先认下风自己这一棵树（可执行文件在「程序」下的进程和它们的子孙）。
+            // 风一退，它带起来的 cmd、node 就找不到爹了，只能靠这份名单认出是自己人。
+            RememberWindTree(ProgramDir());
             Recover();
             // 用户点了「重启完成更新」，或者上次备好新版后没换就关了：这次先换再起。
             if (StagedReady() && (finish || AllExited(ProgramDir())))
@@ -161,7 +164,13 @@ internal static class Launcher
             return StartNormal(pass);
         }
         // 风退了，但它带起来的脚本可能还站在「程序」里，那样这个文件夹改不了名；先清掉。
-        ClearStragglersIn(ProgramDir());
+        // 占着「程序」的要不是风树里的（用户自己开着的 Marvis 这类），不杀也不换，免得动到用户在用的东西。
+        string blocker = ClearStragglersIn(ProgramDir());
+        if (blocker != null)
+        {
+            WriteResult("notSwapped", from, to, toBuiltAt, blocker);
+            return StartNormal(pass);
+        }
         bool hadProgram = Directory.Exists(ProgramDir());
         try
         {
@@ -204,6 +213,7 @@ internal static class Launcher
     // 把「程序」挪成「程序.坏」、「程序.旧」挪回「程序」；中途出错就尽量回到原样。换回来了返回 true。
     private static bool SwapBack()
     {
+        // 外部程序占着的时候挪不动，这里照样往下走，让调用方按「换不回来」处理。
         ClearStragglersIn(ProgramDir());
         try
         {
@@ -337,6 +347,7 @@ internal static class Launcher
 
     // 把「程序」当工作目录的进程。风退出后，它带起来的脚本（cmd、node、powershell）可能还站在里面；
     // 这种进程按可执行文件路径找不出来，但 Windows 会因为它不让改「程序」的名字（报「另一个进程正在使用此文件」）。
+    // 这里面也可能有用户在用的别的程序，所以按可执行文件路径找出来的只是候选，谁是自己人由 InWindTree 定。
     private static List<Process> CwdIn(string dir)
     {
         string prefix = LongPath(Path.GetFullPath(dir)).TrimEnd('\\') + "\\";
@@ -356,20 +367,95 @@ internal static class Launcher
         return found;
     }
 
-    // 换版前把这些进程清掉，最多等 5 秒让它们退干净；清不掉的也接着换，日志里已经写着是谁占着。
-    private static void ClearStragglersIn(string dir)
+    // 风树里记下的进程：可执行文件在「程序」下的，加上它们的子孙（换版前记一次，见 RememberWindTree）。
+    private static readonly HashSet<int> windPids = new HashSet<int>();
+
+    // 换版前先认下风这一棵树：可执行文件在「程序」下的是根，按父进程号把子孙一层层加进来。
+    // 风退了以后子进程的父进程号还留着（指向已经不在的风），但那时没法再问「你爹是谁」，
+    // 所以趁风还开着的时候先记下来；用户自己开的程序不在这棵树里，永远不进来。
+    private static void RememberWindTree(string dir)
+    {
+        windPids.Clear();
+        Dictionary<int, int> parentOf = new Dictionary<int, int>();
+        foreach (Process process in Process.GetProcesses())
+        {
+            try { parentOf[process.Id] = ParentOf(process.Id); }
+            catch (Exception) { }
+        }
+        foreach (Process process in RunningFrom(dir)) windPids.Add(process.Id);
+        bool grew = true;
+        while (grew)
+        {
+            grew = false;
+            foreach (KeyValuePair<int, int> pair in parentOf)
+            {
+                if (windPids.Contains(pair.Key) || !windPids.Contains(pair.Value)) continue;
+                windPids.Add(pair.Key);
+                grew = true;
+            }
+        }
+    }
+
+    private static int ParentOf(int pid)
+    {
+        IntPtr handle = OpenProcess(0x0410, false, pid);
+        if (handle == IntPtr.Zero) return 0;
+        try
+        {
+            ProcessBasicInformation info = new ProcessBasicInformation();
+            int written;
+            if (NtQueryInformationProcess(handle, 0, ref info, Marshal.SizeOf(typeof(ProcessBasicInformation)), out written) != 0) return 0;
+            return info.InheritedFromUniqueProcessId.ToInt32();
+        }
+        catch (Exception) { return 0; }
+        finally { CloseHandle(handle); }
+    }
+
+    // 这个进程属不属于风自己：可执行文件在「程序」下，或者换版前记下的风树里有它。
+    private static bool InWindTree(Process process, string dir)
+    {
+        if (windPids.Contains(process.Id)) return true;
+        try
+        {
+            string prefix = LongPath(Path.GetFullPath(dir)).TrimEnd('\\') + "\\";
+            return LongPath(process.MainModule.FileName).StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception) { return false; }
+    }
+
+    // 换版前把风自己留下的进程清掉，最多等 5 秒让它们退干净；清不掉的也接着换，日志里已经写着是谁占着。
+    // 占着「程序」的要不是风树里的（用户自己开着的程序），一个都不动，把「名字 pid」交回去：这次不换。
+    private static string ClearStragglersIn(string dir)
     {
         DateTime deadline = DateTime.UtcNow.AddSeconds(5);
         while (true)
         {
-            List<Process> found = CwdIn(dir);
-            if (found.Count == 0) return;
-            foreach (Process process in found)
+            List<Process> ours = new List<Process>();
+            List<Process> others = new List<Process>();
+            foreach (Process process in CwdIn(dir))
+            {
+                if (InWindTree(process, dir)) ours.Add(process);
+                else others.Add(process);
+            }
+            foreach (Process process in ours)
             {
                 Log("「程序」被占着：pid " + process.Id + " " + process.ProcessName + " 的工作目录就在「程序」里，先结束它");
                 try { process.Kill(); } catch (Exception error) { Log("结束 pid " + process.Id + " 没成：" + error.Message); }
             }
-            if (DateTime.UtcNow >= deadline) return;
+            if (others.Count > 0)
+            {
+                StringBuilder names = new StringBuilder();
+                foreach (Process process in others)
+                {
+                    if (names.Length > 0) names.Append('、');
+                    names.Append(process.ProcessName).Append(' ').Append(process.Id);
+                }
+                string blocker = "「程序」被外部程序占着：" + names;
+                Log(blocker);
+                return blocker;
+            }
+            if (ours.Count == 0) return null;
+            if (DateTime.UtcNow >= deadline) return null;
             Thread.Sleep(300);
         }
     }
