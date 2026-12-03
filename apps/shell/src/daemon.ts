@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as electron from 'electron';
 import type { ForkOptions, UtilityProcess } from 'electron';
@@ -233,6 +234,15 @@ export async function waitForDetachedBaseAddress(
 }
 
 /**
+ * 常驻子进程站在哪：数据文件夹，拿不到（空串、没算出来）就用系统临时目录。
+ * 一律不站在「程序」文件夹里：基座和它拉起的插件后端（Gemini 连接器等）比窗口活得久，
+ * 风全退后还占着「程序」，启动器换版改名就报「另一个进程正在使用此文件」（a6a8ef9 同一个理由）。
+ */
+function residentCwd(folder: string | undefined): string {
+  return typeof folder === 'string' && folder.trim() !== '' ? folder.trim() : tmpdir();
+}
+
+/**
  * 窗口自己起后台改成脱离窗口的独立进程：process.execPath + ELECTRON_RUN_AS_NODE 跑基座入口。
  * 入口路径照旧沿用 buildBaseForkArgs 的算法，打包前后都对。
  */
@@ -255,6 +265,7 @@ export function buildStandaloneBaseSpawnPlan(
     args: [plan.modulePath, '--standalone', ...plan.args],
     options: {
       env,
+      cwd: residentCwd(dirs.folder),
       detached: true,
       stdio: 'ignore',
       windowsHide: true,
@@ -384,6 +395,8 @@ export function buildBaseForkArgs(
       ...(options.programRoot === undefined ? [] : ['--program-root', options.programRoot]),
     ],
     options: {
+      // 基座和它拉起的插件后端都比窗口活得久，工作目录不能跟着壳站在「程序」里。
+      cwd: residentCwd(dirs.folder),
       // 标准错误走管道、由壳转出，不用继承（inherit）：双击打开时壳没有控制台，
       // Electron 拉起基座要复制一个不存在的句柄，整个应用当场崩掉（2026-11-27 实测）。
       stdio: ['ignore', 'ignore', 'pipe'],

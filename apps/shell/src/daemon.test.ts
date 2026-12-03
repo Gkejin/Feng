@@ -132,6 +132,8 @@ describe('buildBaseForkArgs', () => {
     ]);
     // 双击打开时壳没有控制台，继承标准错误会让应用一启动就崩：只能走管道。
     expect(result.options.stdio).toEqual(['ignore', 'ignore', 'pipe']);
+    // 基座比窗口活得久，工作目录站在数据文件夹，不跟着壳站在「程序」里。
+    expect(result.options.cwd).toBe(DATA_DIRS.folder);
     // 旧断言「不再设 ELECTRON_RUN_AS_NODE」是改用 utilityProcess 时加的：那条路本身就是 Node 子进程，
     // 不需要也不设置这个变量；窗口自己起后台现在走 detached spawn，变量在下面的新测试里验。
     expect(envOf(result)[RUN_AS_NODE_ENV_KEY]).toBeUndefined();
@@ -222,10 +224,27 @@ describe('buildStandaloneBaseSpawnPlan', () => {
     expect(result.options.detached).toBe(true);
     expect(result.options.stdio).toBe('ignore');
     expect(result.options.windowsHide).toBe(true);
+    // 常驻进程的工作目录一律是数据文件夹：站在「程序」里会挡启动器换版改名。
+    expect(result.options.cwd).toBe(DATA_DIRS.folder);
     const env = result.options.env as Record<string, string>;
     expect(env[RUN_AS_NODE_ENV_KEY]).toBe('1');
     expect(env[FENG_DATA_DIR_ENV_KEY]).toBe(DATA_DIRS.folder);
     expect(env[APP_VERSION_ENV_KEY]).toBe(TEST_APP_VERSION);
+  });
+
+  it('数据文件夹拿不到时站系统临时目录，两条拉起路径都不落到「程序」', () => {
+    const emptyDirs: DataDirs = { ...DATA_DIRS, folder: '' };
+    expect(buildStandaloneBaseSpawnPlan('/repo/apps/shell/dist', emptyDirs).options.cwd).toBe(
+      tmpdir(),
+    );
+    expect(buildBaseForkArgs('/repo/apps/shell/dist', emptyDirs).options.cwd).toBe(tmpdir());
+
+    // 带程序文件夹也一样：cwd 是数据文件夹，和「程序」不是同一个地方。
+    const withProgramRoot = buildStandaloneBaseSpawnPlan('/repo/apps/shell/dist', DATA_DIRS, {
+      programRoot: 'E:\\风\\程序',
+    });
+    expect(withProgramRoot.options.cwd).toBe(DATA_DIRS.folder);
+    expect(withProgramRoot.options.cwd).not.toBe('E:\\风\\程序');
   });
 
   it('spawn 用的就是计划里的命令和参数', () => {
@@ -907,6 +926,8 @@ describe('窗口自己起后台（脱离窗口）', () => {
       expect(seen[0]?.options?.detached).toBe(true);
       expect(seen[0]?.options?.stdio).toBe('ignore');
       expect(seen[0]?.options?.windowsHide).toBe(true);
+      // 脱离窗口起的基座要活过窗口：cwd 落在数据文件夹，不在「程序」（hooks 里给的是 E:\风）。
+      expect(seen[0]?.options?.cwd).toBe(dirs.folder);
       const env = seen[0]?.options?.env as Record<string, string>;
       expect(env[RUN_AS_NODE_ENV_KEY]).toBe('1');
       expect(env[FENG_DATA_DIR_ENV_KEY]).toBe(dirs.folder);
