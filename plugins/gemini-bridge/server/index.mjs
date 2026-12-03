@@ -280,7 +280,7 @@ export default function apply(ctx, resources) {
   /** 启动时读回标记；首次读盘算初始化，只记签名并发一条当前状态。 */
   async function loadEverConnected() {
     try {
-      const text = await bootstrapFs.readText(CONNECTED_FILE);
+      const text = await scopedFs.readText(CONNECTED_FILE);
       const parsed = JSON.parse(text);
       everConnected = isRecord(parsed) && parsed['everConnected'] === true;
     } catch {
