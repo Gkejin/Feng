@@ -26,6 +26,7 @@ import {
   APPROVAL_NOTICE_EVENT,
   APPROVAL_STATE_EVENT,
   CANVAS_COMMAND_EVENT,
+  CANVAS_STATE_EVENT,
   GEMINI_BRIDGE_COMMAND_EVENT,
   GROUPS_COMMAND_EVENT,
   GROUPS_PREVIEW_EVENT,
@@ -367,6 +368,7 @@ interface ShellDebugState {
   readonly notifySettings: NotifySettings;
   readonly wakeLock: WakeLockStatus;
   readonly acpEvents: readonly AcpEvent[];
+  readonly canvasStates: readonly Record<string, unknown>[];
   readonly renderRunStates: readonly Record<string, unknown>[];
   readonly approvalStates: readonly Record<string, unknown>[];
   readonly approvalDecisions: readonly Record<string, unknown>[];
@@ -399,6 +401,7 @@ const debugState: ShellDebugState = {
   notifySettings: { mode: 'always', sound: true, quietHours: 'off', taskCompletion: true },
   wakeLock: { enabled: true, id: null, activeMembers: [] },
   acpEvents: [],
+  canvasStates: [],
   renderRunStates: [],
   approvalStates: [],
   approvalDecisions: [],
@@ -1147,6 +1150,12 @@ function onShellEvent(event: PluginEvent): void {
   if (event.type === WORKTREES_PATH_EVENT) {
     (debugState.worktreePaths as Record<string, unknown>[]).push(
       event as unknown as Record<string, unknown>,
+    );
+  }
+  if (event.type === CANVAS_STATE_EVENT) {
+    // 画布回执也记进 e2e 调试快照：画布页的命令按 requestId 认领，这里留一份给端到端核对。
+    (debugState.canvasStates as Record<string, unknown>[]).push(
+      event.state as unknown as Record<string, unknown>,
     );
   }
   if (event.type === MEMORY_STATE_EVENT) {

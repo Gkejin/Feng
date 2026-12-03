@@ -995,7 +995,8 @@ export function parsePluginCommand(value: unknown): AnyPluginCommand | null {
         event === HEALTH_COMMAND_EVENT ||
         event === SESSION_CLEANUP_COMMAND_EVENT ||
         event === UI_FRAME_COMMAND_EVENT ||
-        event === SCHEDULE_COMMAND_EVENT
+        event === SCHEDULE_COMMAND_EVENT ||
+        event === CANVAS_COMMAND_EVENT
       ) ||
       !isRecord(payload)
     ) {
