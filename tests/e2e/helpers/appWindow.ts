@@ -26,7 +26,7 @@ export type Theme = 'light' | 'dark';
 
 /** 主题与宽度档位只在这里定义：人看的示意图与视觉门禁按同一顺序遍历，不各写一套。 */
 export const THEMES: readonly Theme[] = ['light', 'dark'];
-export const SHOT_WIDTHS: readonly number[] = [1280, 1024];
+export const SHOT_WIDTHS: readonly number[] = [1440, 1024];
 
 const THEME_LABELS: Record<Theme, string> = { light: '浅色', dark: '深色' };
 const SHOT_HEIGHT = 800;
