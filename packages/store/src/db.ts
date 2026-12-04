@@ -106,6 +106,7 @@ function applyPragmas(db: DatabaseSync): void {
   db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS};`);
   // 已经是 WAL 就不用再切：省掉一次不必要的独占锁，也避免开库时的锁竞争。
   switchToWal(db);
+  db.exec('PRAGMA synchronous = FULL;');
   db.exec('PRAGMA foreign_keys = ON;');
   if (pragmaValue(db, 'foreign_keys') !== '1') {
     throw new AppError('store-pragma-failed', '数据库没能打开外键约束');
