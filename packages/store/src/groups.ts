@@ -205,9 +205,13 @@ export function createGroupsStore(store: Store): GroupsStore {
   `);
   const deleteExtra = db.prepare('DELETE FROM group_extras WHERE kind = ? AND id = ?');
   // 先删消息再删会话本身：消息的外键指向 sessions，顺序反了会删不掉。
+  // 审批卡、计划、定时调度都带 session_id，属这个会话的一起删，别让它们留成孤儿。
   // 收件箱、压缩记录这些挂在 group_extras 里，群服务按内存状态同步时自己删。
   const deleteSessionStatements = [
     db.prepare('DELETE FROM messages WHERE session_id = ?'),
+    db.prepare('DELETE FROM approvals WHERE session_id = ?'),
+    db.prepare('DELETE FROM approval_plans WHERE session_id = ?'),
+    db.prepare('DELETE FROM schedules WHERE session_id = ?'),
     db.prepare('DELETE FROM sessions WHERE id = ?'),
   ];
   /** node:sqlite 没有 .transaction()，事务边界手写：中途出错整次退回，不留半个会话。 */
