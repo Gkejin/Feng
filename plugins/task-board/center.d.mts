@@ -172,10 +172,29 @@ export interface ActionResult {
   empty?: boolean;
 }
 
+/** 排队为什么还没开始：暂停是整个任务中心的状态，不在这里。 */
+export type BlockedKind =
+  '' | 'proposal' | 'container' | 'pinned' | 'voidedDependency' | 'dependency' | 'scope';
+
+/** 卡住它的那件：依赖没做完的、作废的依赖、占着文件的那件。 */
+export interface BlockedRef {
+  id: string;
+  title: string;
+}
+
+export interface BlockedDetail {
+  kind: BlockedKind;
+  refs: BlockedRef[];
+}
+
 export interface CenterTaskView extends CenterTask {
   statusLabel: string;
   children: string[];
   blocked: string;
+  /** 排队为什么还没开始（右栏按它配短句）；不排队的是空串。 */
+  blockedKind: BlockedKind;
+  /** 卡住它的那几件；没有是空数组。 */
+  blockedRefs: BlockedRef[];
   leaseLeftMs: number | null;
 }
 
@@ -209,6 +228,7 @@ export function scopesOverlap(
 export function outOfScope(task: { writeScope?: string[] }, changedFiles: string[]): string[];
 export function createCenter(snapshot?: CenterSnapshot): Center;
 export function snapshotOf(center: Center): Required<Omit<CenterSnapshot, 'reservedIds'>>;
+export function blockedDetail(center: Center, task: CenterTask, memberId?: string): BlockedDetail;
 export function blockedReason(center: Center, task: CenterTask, memberId?: string): string;
 export function publish(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
 export function edit(center: Center, actor: Actor, input: unknown, now: number): ActionResult;

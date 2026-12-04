@@ -741,6 +741,34 @@ function unmetDependencies(center, task) {
   return task.dependsOn.filter((id) => !settled(center, center.tasks.get(id)));
 }
 
+/**
+ * 排队为什么还没开始，按种类给：kind 和 blockedReason 的拦截顺序一致，
+ * refs 是卡住它的那几件（依赖没做完的、作废的依赖、占着文件的那件）。
+ * 不看 paused：暂停是整个任务中心的状态，不是某一件自己的原因，右栏另说。
+ */
+export function blockedDetail(center, task, memberId = '') {
+  if (task.proposal) return { kind: 'proposal', refs: [] };
+  if (task.status !== STATUS.open) return { kind: '', refs: [] };
+  if (task.container || !isLeaf(center, task)) return { kind: 'container', refs: [] };
+  if (task.pinnedMember !== '' && memberId !== '' && task.pinnedMember !== memberId) {
+    return { kind: 'pinned', refs: [] };
+  }
+  const voided = task.dependsOn.filter((id) => center.tasks.get(id)?.status === STATUS.cancelled);
+  if (voided.length > 0) return { kind: 'voidedDependency', refs: refsOf(center, voided) };
+  const waiting = task.dependsOn.filter((id) => !settled(center, center.tasks.get(id)));
+  if (waiting.length > 0) return { kind: 'dependency', refs: refsOf(center, waiting) };
+  const clash = [...center.tasks.values()].find(
+    (other) => other.id !== task.id && HOLDING.has(other.status) && scopesOverlap(task, other),
+  );
+  if (clash !== undefined) return { kind: 'scope', refs: [{ id: clash.id, title: clash.title }] };
+  return { kind: '', refs: [] };
+}
+
+/** 任务编号换成 { id, title }：缺了的那件标题给空串，右栏退回用编号。 */
+function refsOf(center, ids) {
+  return ids.map((id) => ({ id, title: center.tasks.get(id)?.title ?? '' }));
+}
+
 /** 依赖都做完了、写范围没被占、没暂停、点名点的是它，才轮得到它领。 */
 export function blockedReason(center, task, memberId = '') {
   if (center.paused) return '待恢复安排';
@@ -753,7 +781,7 @@ export function blockedReason(center, task, memberId = '') {
   }
   const voided = task.dependsOn.filter((id) => center.tasks.get(id)?.status === STATUS.cancelled);
   if (voided.length > 0) {
-    return `前面的 ${voided.join('、')} 作废了，等主脑改掉这条依赖或一起作废`;
+    return `前面的 ${voided.join('、')} 作废了，等主助手改掉这条依赖或一起作废`;
   }
   const waiting = task.dependsOn.filter((id) => !settled(center, center.tasks.get(id)));
   if (waiting.length > 0) return `等前面的 ${waiting.join('、')} 通过并把改动并回去`;
@@ -1808,17 +1836,24 @@ export function isFinishedTask(task) {
 export function viewCenter(center, now) {
   const tasks = [...center.tasks.values()]
     .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
-    .map((task) => ({
-      ...clone(task),
-      needsSplit: task.needsSplit === true,
-      moreRounds: task.moreRounds === true,
-      doneBySelf: task.doneBySelf === true,
-      statusLabel: STATUS_LABELS[task.status],
-      children: childrenOf(center, task.id).map((child) => child.id),
-      blocked: task.status === STATUS.open ? blockedReason(center, task) : '',
-      // 老存档里没有 claim 字段时是 undefined，也得当成没领：不然取 leaseUntil 会报错。
-      leaseLeftMs: task.claim == null ? null : Math.max(0, task.claim.leaseUntil - now),
-    }));
+    .map((task) => {
+      const open = task.status === STATUS.open;
+      const detail = open ? blockedDetail(center, task) : { kind: '', refs: [] };
+      return {
+        ...clone(task),
+        needsSplit: task.needsSplit === true,
+        moreRounds: task.moreRounds === true,
+        doneBySelf: task.doneBySelf === true,
+        statusLabel: STATUS_LABELS[task.status],
+        children: childrenOf(center, task.id).map((child) => child.id),
+        blocked: open ? blockedReason(center, task) : '',
+        // 排队为什么还没开始，按种类给：暂停不盖住真原因，右栏照种类配短句。
+        blockedKind: detail.kind,
+        blockedRefs: detail.refs,
+        // 老存档里没有 claim 字段时是 undefined，也得当成没领：不然取 leaseUntil 会报错。
+        leaseLeftMs: task.claim == null ? null : Math.max(0, task.claim.leaseUntil - now),
+      };
+    });
   return {
     tasks,
     paused: center.paused,

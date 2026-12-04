@@ -1972,3 +1972,48 @@ describe('任务中心：收尾出口', () => {
     expect(center.tasks.get(id)?.status).toBe('cancelled');
   });
 });
+
+describe('任务中心：排队原因按种类给', () => {
+  it('暂停时等依赖的件还是 dependency：refs 带前一件标题，blockedReason 照旧回待恢复安排', () => {
+    const center = createCenter();
+    const first = published(center, { title: '改登录页', writeScope: ['a'] });
+    const second = published(center, {
+      title: '改注册页',
+      writeScope: ['b'],
+      dependsOn: [first],
+    });
+    expect(setPaused(center, user, true, NOW).ok).toBe(true);
+    const view = viewCenter(center, NOW).tasks.find((task) => task.id === second);
+    // 暂停压不住真实的等依赖。
+    expect(view?.blockedKind).toBe('dependency');
+    expect(view?.blockedRefs).toEqual([{ id: first, title: '改登录页' }]);
+    // 拼好的那句和领取判断照旧：暂停一律回待恢复安排。
+    expect(view?.blocked).toBe('待恢复安排');
+    expect(blockedReason(center, center.tasks.get(second)!, 'feng')).toBe('待恢复安排');
+  });
+
+  it('文件被占的件回 scope，refs 带占着的那件', () => {
+    const center = createCenter();
+    const first = published(center, { title: '改登录按钮', writeScope: ['src/login'] });
+    const clash = published(center, { title: '改登录样式', writeScope: ['src/login/Button.tsx'] });
+    expect(claimFor(center, 'feng', 's1').task?.id).toBe(first);
+    const view = viewCenter(center, NOW).tasks.find((task) => task.id === clash);
+    expect(view?.blockedKind).toBe('scope');
+    expect(view?.blockedRefs).toEqual([{ id: first, title: '改登录按钮' }]);
+    expect(view?.blocked).toContain('文件被');
+  });
+
+  it('什么都不卡的件回空种类空列表；不排队的也给空', () => {
+    const center = createCenter();
+    const id = published(center);
+    const open = viewCenter(center, NOW).tasks.find((task) => task.id === id);
+    expect(open?.blockedKind).toBe('');
+    expect(open?.blockedRefs).toEqual([]);
+    // 领走了不在排队：同样给空，别拿旧的种类糊住。
+    expect(claimFor(center, 'feng').task?.id).toBe(id);
+    const claimed = viewCenter(center, NOW).tasks.find((task) => task.id === id);
+    expect(claimed?.status).toBe('claimed');
+    expect(claimed?.blockedKind).toBe('');
+    expect(claimed?.blockedRefs).toEqual([]);
+  });
+});
