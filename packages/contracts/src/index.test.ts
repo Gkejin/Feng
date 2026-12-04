@@ -123,6 +123,22 @@ describe('parsePluginManifest', () => {
     expect(parsePluginManifest({ ...VALID_MANIFEST, server: '   ' })).toBeNull();
   });
 
+  it('读清单里的说明：去掉首尾空白再带出', () => {
+    expect(parsePluginManifest({ ...VALID_MANIFEST, summary: '  记下要办的事  ' })).toEqual({
+      ...VALID_MANIFEST,
+      summary: '记下要办的事',
+    });
+  });
+
+  it('没写说明或写了空串：没有这个键', () => {
+    expect(parsePluginManifest(VALID_MANIFEST)).not.toHaveProperty('summary');
+    expect(parsePluginManifest({ ...VALID_MANIFEST, summary: '' })).not.toHaveProperty('summary');
+  });
+
+  it('说明写了别的类型：整份清单不合格', () => {
+    expect(parsePluginManifest({ ...VALID_MANIFEST, summary: 42 })).toBeNull();
+  });
+
   it('解析声明的只读路径', () => {
     const withPaths = {
       ...VALID_MANIFEST,

@@ -574,6 +574,8 @@ export interface ServiceDefinition {
 export interface PluginManifest {
   readonly id: string;
   readonly title: string;
+  /** 设置页插件列表名字下面那句说明：开着能用到什么，30 字以内 */
+  readonly summary?: string;
   /** 后端入口（相对插件文件夹）。只有界面的插件不写，解析时当空串。 */
   readonly server: string;
   readonly client: string;
@@ -715,6 +717,7 @@ export function parsePluginManifest(value: unknown): PluginManifest | null {
   const {
     id,
     title,
+    summary: rawSummary,
     server,
     client: rawClient,
     provides,
@@ -729,9 +732,12 @@ export function parsePluginManifest(value: unknown): PluginManifest | null {
   // 没写、写空串都按没有算；写了别的类型仍不合格。
   const clientValue = rawClient === undefined || rawClient === '' ? '' : rawClient;
   const serverValue = server === undefined || server === '' ? '' : server;
+  // 说明没写、写空串、只写空白都当没有；写了别的类型仍不合格。
+  const summaryValue = typeof rawSummary === 'string' ? rawSummary.trim() : rawSummary;
   if (
     !isNonEmptyString(id) ||
     !isNonEmptyString(title) ||
+    (summaryValue !== undefined && typeof summaryValue !== 'string') ||
     (serverValue !== '' && !isNonEmptyString(serverValue)) ||
     (clientValue !== '' && !isNonEmptyString(clientValue)) ||
     !isStringArray(provides) ||
@@ -752,6 +758,7 @@ export function parsePluginManifest(value: unknown): PluginManifest | null {
   return {
     id,
     title,
+    ...(typeof summaryValue === 'string' && summaryValue !== '' ? { summary: summaryValue } : {}),
     server: serverValue,
     client: clientValue,
     provides,
@@ -919,6 +926,8 @@ export interface PluginClientEntry {
 export interface PluginCatalogEntry {
   readonly pluginId: string;
   readonly title: string;
+  /** 设置页插件列表名字下面那句说明；插件清单没写就没有这个键。 */
+  readonly summary?: string;
   /** 它硬依赖的别的插件编号：去重、不含自己。 */
   readonly requires: readonly string[];
 }

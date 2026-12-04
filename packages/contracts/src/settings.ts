@@ -12,7 +12,7 @@ export const DEFAULT_QUICK_ASK_ACCELERATOR = 'CommandOrControl+Shift+Space';
 
 /**
  * 安全模式必须保留的基础插件。即使设置里误写进停用清单，装载时也要忽略。
- * ui-frame 是内核界面框架，对应安全模式里的「内核」。
+ * ui-frame 现在界面上叫「基础界面」。
  */
 export const PROTECTED_PLUGIN_IDS: readonly string[] = Object.freeze([
   'butler',
