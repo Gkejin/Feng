@@ -147,12 +147,13 @@ globalThis.clickConv = (key) => {
   if (!/(^|\s)_active_/.test(String(item.className))) item.click();
   return '';
 };
-globalThis.replyOf = (taskKey) => {
+// 最后一张卡片里 Marvis 说过的全部正文，按出现顺序；思考段和交回正文是两条，别只取最后一条。
+globalThis.replyBodiesOf = (taskKey) => {
   const turn = findTurn(taskKey);
-  if (!turn) return '';
+  if (!turn) return [];
   const cards = turn.all('[dt-eid="xiaobao_agent_card"]');
   const card = cards.at(-1);
-  if (!card) return '';
+  if (!card) return [];
   let msg = null;
   const fk = Object.keys(card).find((k) => k.startsWith('__reactFiber'));
   for (let f = fk ? card[fk] : null, i = 0; f && i < 15; i++, f = f.return) {
@@ -160,7 +161,13 @@ globalThis.replyOf = (taskKey) => {
     if (p && p.message && Array.isArray(p.message.content)) { msg = p.message; break; }
   }
   const said = msg ? msg.content.filter((c) => c && c.type === 'message').map((c) => (Array.isArray(c.content) ? c.content : []).map((x) => (typeof x.text === 'string' ? x.text : '')).join('').trim()).filter(Boolean) : [];
-  return said.length ? said.at(-1) : (card.querySelector('.agent-card-content')?.innerText || card.innerText || '').trim();
+  if (said.length) return said;
+  const text = (card.querySelector('.agent-card-content')?.innerText || card.innerText || '').trim();
+  return text ? [text] : [];
+};
+globalThis.replyOf = (taskKey) => {
+  const said = replyBodiesOf(taskKey);
+  return said.length ? said.at(-1) : '';
 };
 `;
 
@@ -535,6 +542,15 @@ export function createMarvisDriver(options = {}) {
     });
   }
 
+  async function listReplyBodies(sessionId) {
+    await ensurePage();
+    return withUiLock(async () => {
+      await openConversation(page, sessionId);
+      const bodies = await page.evaluate(`replyBodiesOf(${JSON.stringify(sessionId)})`);
+      return Array.isArray(bodies) ? bodies.map((item) => String(item)) : [];
+    });
+  }
+
   async function stop(sessionId) {
     await ensurePage();
     return withUiLock(async () => {
@@ -817,6 +833,7 @@ ${verify}
     createConversation,
     listConversations,
     getReply,
+    listReplyBodies,
     stop,
     listPendingCards,
     clickCard,

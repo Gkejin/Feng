@@ -29,6 +29,29 @@ export const MARVIS_LIMIT_MESSAGE =
 
 const DRIVER_METHODS = MARVIS_DRIVER_OPERATIONS;
 
+/** Marvis 那轮没写带「状态：」行的交回正文时交回这条固定说明，不把思考段当交回。 */
+const MARVIS_NO_STATUS_REPLY =
+  '没写状态行：Marvis 本轮没写交回正文，这里回固定说明，不把思考段当交回。';
+
+/** 回固定说明时带上最后一条正文的前多少个字。 */
+const NO_STATUS_PREVIEW_CHARS = 200;
+
+/**
+ * 从后往前找第一条带「状态：」行的正文；一条都没有就回固定说明，并带上最后一条正文前 200 字。
+ * Marvis 常把思考段、计划排在交回正文后面，只取最后一段会取到思考段。
+ */
+function pickStatusReply(texts) {
+  const list = (Array.isArray(texts) ? texts : [])
+    .map((item) => (typeof item === 'string' ? item.trim() : ''))
+    .filter((item) => item !== '');
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    if (list[i].includes('状态：')) return list[i];
+  }
+  const last = list.length > 0 ? list[list.length - 1] : '';
+  if (last === '') return MARVIS_NO_STATUS_REPLY;
+  return `${MARVIS_NO_STATUS_REPLY}\n最后一条正文前 ${NO_STATUS_PREVIEW_CHARS} 字：${last.slice(0, NO_STATUS_PREVIEW_CHARS)}`;
+}
+
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -520,6 +543,25 @@ export function createMarvisService(options = {}) {
     return false;
   }
 
+  /**
+   * 这一轮 Marvis 说过的正文：真驱动给最后一张卡片里的全部正文，别的驱动只给最后一条。
+   * listReplyBodies 只是读取用的辅助口子，不在七操作里；没有它就退回 getReply 那一条。
+   */
+  async function replyBodies(session, lastReply) {
+    let bodies = [];
+    if (typeof driver.listReplyBodies === 'function') {
+      try {
+        const list = await driver.listReplyBodies(session.conversationId);
+        if (Array.isArray(list)) {
+          bodies = list.filter((item) => typeof item === 'string' && item.trim() !== '');
+        }
+      } catch {
+        bodies = [];
+      }
+    }
+    return bodies.length > 0 ? bodies : [lastReply];
+  }
+
   async function prompt(payload) {
     const sessionId = str(payload?.sessionId, `marvis-${Date.now()}`);
     let session = sessions.get(sessionId);
@@ -543,8 +585,13 @@ export function createMarvisService(options = {}) {
     session.conversation.push({ role: 'user', text });
     scheduleAutoConfirm();
     await waitDone(session);
-    const reply = await driver.getReply(session.conversationId);
-    session.conversation.push({ role: 'agent', text: reply });
+    const lastReply = await driver.getReply(session.conversationId);
+    const bodies = await replyBodies(session, lastReply);
+    const handback = pickStatusReply([
+      ...session.conversation.filter((item) => item.role === 'agent').map((item) => item.text),
+      ...bodies,
+    ]);
+    session.conversation.push({ role: 'agent', text: lastReply });
     emit(MEMBER_UPDATE_EVENT, {
       type: MEMBER_UPDATE_EVENT,
       pluginId: 'member-marvis',
@@ -552,7 +599,8 @@ export function createMarvisService(options = {}) {
       sessionId: session.id,
       round: session.round,
       kind: 'message',
-      text: reply,
+      text: handback,
+      rawText: lastReply,
     });
     emitAttention(session, 'completed', 'Marvis 已完成', `第 ${session.round} 轮完成。`);
     const cards = await driver.listPendingCards(session.conversationId);
@@ -562,7 +610,7 @@ export function createMarvisService(options = {}) {
       await close({ sessionId: session.id });
     }
     scheduleAutoConfirm();
-    return { sessionId: session.id, reply, approvalCards };
+    return { sessionId: session.id, reply: lastReply, handback, approvalCards };
   }
 
   async function cancel(payload) {

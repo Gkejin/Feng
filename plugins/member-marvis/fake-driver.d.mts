@@ -3,6 +3,8 @@ export interface MarvisDriver {
   createConversation(text: string): Promise<{ sessionId?: string }>;
   listConversations(): Promise<ReadonlyArray<Record<string, unknown>>>;
   getReply(sessionId: string): Promise<string>;
+  /** 本轮 Marvis 说过的全部正文，按顺序；驱动不给就只当最后一条。 */
+  listReplyBodies?(sessionId: string): Promise<readonly string[]>;
   stop(sessionId: string): Promise<unknown>;
   listPendingCards(sessionId: string): Promise<ReadonlyArray<Record<string, unknown>>>;
   clickCard(sessionId: string, cardId: string, choice: 'confirm' | 'cancel'): Promise<unknown>;
