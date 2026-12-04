@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTaskCenterStore, openStore } from '../../packages/store/src/index';
+import { createCenterService } from '../../plugins/task-board/center-service.mjs';
 
 const migrationsDir = fileURLToPath(new URL('../../packages/store/migrations', import.meta.url));
 const dirs: string[] = [];
@@ -113,6 +114,42 @@ describe('任务中心存档', () => {
       expect(store.recentEvents(1, 't1')).toEqual([
         { seq: 3, taskId: 't1', at: 3, actor: 'feng（派活）', kind: 'claimed', text: 'feng 领走' },
       ]);
+    } finally {
+      opened.close();
+    }
+  });
+
+  it('非法状态的任务经服务载入后记进 storeProblem，原样保留', () => {
+    const opened = openStore(tempDb(), migrationsDir);
+    try {
+      const store = createTaskCenterStore(opened);
+      store.save([{ id: 't1', updatedAt: 1, title: '坏状态', status: 'blocked' }], { seq: 1 });
+      const service = createCenterService({ store, now: () => 2 });
+      expect(service.view().storeProblem).toContain('t1');
+      expect(service.view().tasks.find((task) => task.id === 't1')?.status).toBe('blocked');
+    } finally {
+      opened.close();
+    }
+  });
+
+  it('sweep 把没领取记录的进行中任务回收并落盘', () => {
+    const opened = openStore(tempDb(), migrationsDir);
+    try {
+      const store = createTaskCenterStore(opened);
+      // 库里直写一件「进行中但没领取记录」的老数据，重读建服务时不崩。
+      store.save([{ id: 't1', updatedAt: 1, title: '孤儿', status: 'claimed', claim: null }], {
+        seq: 1,
+      });
+      const service = createCenterService({ store, now: () => 2 });
+      expect(service.view().tasks.find((task) => task.id === 't1')?.status).toBe('claimed');
+      const result = service.sweep();
+      expect(result.ok).toBe(true);
+      expect(result.changed).toEqual(['t1']);
+      // 落盘了：重读库里和界面上都是无响应、没领取记录。
+      const loaded = store.load();
+      expect(loaded.tasks).toHaveLength(1);
+      expect(loaded.tasks[0]).toMatchObject({ id: 't1', status: 'lost', claim: null });
+      expect(service.view().tasks.find((task) => task.id === 't1')?.status).toBe('lost');
     } finally {
       opened.close();
     }

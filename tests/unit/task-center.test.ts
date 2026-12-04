@@ -32,6 +32,7 @@ import {
   sweep,
   taskCard,
   viewCenter,
+  type ActionResult,
   type Center,
   type CenterSnapshot,
 } from '../../plugins/task-board/center.mjs';
@@ -1125,5 +1126,123 @@ describe('任务中心：报平安和进程退出判存活', () => {
     expect(result.changed).toEqual([id]);
     expect(result.events.map((item) => item.kind)).toEqual(['lost']);
     expect(center.tasks.get(id)?.status).toBe('lost');
+  });
+});
+
+describe('任务中心：载入防御和判空回收', () => {
+  const executor = { role: 'executor', memberId: 'feng', sessionId: 'feng-s1' } as const;
+  const problemsOf = (center: Center) => (center as unknown as { problems: string[] }).problems;
+
+  it('老存档缺字段不崩：兜底默认值，照常能看能派', () => {
+    // 老行只有编号和状态，卡片、范围、依赖、失败记录全没有。
+    const center = createCenter({
+      tasks: [{ id: 't1', status: 'open' }] as unknown as CenterSnapshot['tasks'],
+    });
+    expect(() => viewCenter(center, NOW)).not.toThrow();
+    expect(() => taskCard(center.tasks.get('t1')!)).not.toThrow();
+    expect(followUpOf(center, 't1', 'feng')).toBeNull();
+    const got = claim(center, dispatcher, { memberId: 'feng', sessionId: 'feng-s1' }, NOW);
+    expect(got.ok).toBe(true);
+    expect(center.tasks.get('t1')).toMatchObject({ claim: { memberId: 'feng' } });
+  });
+
+  it('不全的进行中老行也能看：没 claim 的 viewCenter 不崩', () => {
+    const center = createCenter({
+      tasks: [
+        { id: 't1', title: '老任务', status: 'claimed', claim: null },
+        { id: 't2', title: '另一件', status: 'open' },
+      ] as unknown as CenterSnapshot['tasks'],
+    });
+    const view = viewCenter(center, NOW);
+    expect(view.tasks.find((task) => task.id === 't1')?.leaseLeftMs).toBeNull();
+    expect(view.tasks.find((task) => task.id === 't1')?.status).toBe('claimed');
+    expect(view.counts.claimed).toBe(1);
+  });
+
+  it('非法状态原样保留不改成 open、不误派；依赖成环原样留着', () => {
+    const center = createCenter({
+      tasks: [
+        { id: 't1', title: '坏状态', status: 'blocked' },
+        { id: 't2', title: '正常', status: 'open' },
+      ] as unknown as CenterSnapshot['tasks'],
+    });
+    expect(center.tasks.get('t1')?.status).toBe('blocked');
+    expect(problemsOf(center).join('；')).toContain('t1');
+    // 状态非法按原样隔离：任何状态计数都不含它。
+    const view = viewCenter(center, NOW);
+    expect(view.counts.open).toBe(1);
+    expect(Object.values(view.counts).reduce((a, b) => a + b, 0)).toBe(1);
+    // 领「正常」那件能成，坏状态那件派不出去。
+    expect(claim(center, dispatcher, { taskId: 't2', memberId: 'feng' }, NOW).ok).toBe(true);
+    const blocked = claim(center, dispatcher, { taskId: 't1', memberId: 'feng' }, NOW);
+    expect(blocked.ok).toBe(false);
+    // 依赖成环的两件也原样保留、记进 problems，互相等着谁都派不出去。
+    const cycle = createCenter({
+      tasks: [
+        { id: 'c1', dependsOn: ['c2'], status: 'open' },
+        { id: 'c2', dependsOn: ['c1'], status: 'open' },
+      ] as unknown as CenterSnapshot['tasks'],
+    });
+    expect(problemsOf(cycle).join('；')).toContain('环');
+    expect(cycle.tasks.get('c1')?.status).toBe('open');
+    expect(claim(cycle, dispatcher, { taskId: 'c1', memberId: 'feng' }, NOW).ok).toBe(false);
+  });
+
+  it('进行中却没有领取记录：涉及领的那几个动作都回 ok:false 不崩', () => {
+    const center = createCenter({
+      tasks: [
+        { id: 't1', title: '孤儿', status: 'claimed', claim: null },
+      ] as unknown as CenterSnapshot['tasks'],
+    });
+    const actions: [string, () => ActionResult][] = [
+      ['current', () => current(center, dispatcher, { taskId: 't1' })],
+      ['renew', () => renew(center, dispatcher, { taskId: 't1' }, NOW)],
+      ['heartbeat', () => heartbeat(center, executor, { taskId: 't1' }, NOW)],
+      ['attachWorktree', () => attachWorktree(center, dispatcher, { taskId: 't1' }, NOW)],
+      ['submit', () => submit(center, dispatcher, { taskId: 't1', changedFiles: [] }, NOW)],
+      ['requeue', () => requeue(center, dispatcher, { taskId: 't1' }, NOW)],
+      ['sessionFailed', () => sessionFailed(center, dispatcher, { taskId: 't1' }, NOW)],
+    ];
+    for (const [name, run] of actions) {
+      const result = run();
+      expect(result.ok, name).toBe(false);
+      expect(result.error, name).not.toBe('');
+    }
+    expect(center.tasks.get('t1')?.status).toBe('claimed');
+    expect(center.tasks.get('t1')?.claim).toBeNull();
+  });
+
+  it('sweep 统一回收没有领取记录的进行中任务：标无响应、放开文件', () => {
+    const center = createCenter({
+      tasks: [
+        { id: 't1', title: '孤儿', status: 'claimed', claim: null },
+      ] as unknown as CenterSnapshot['tasks'],
+    });
+    const result = sweep(center, NOW + 1);
+    expect(result.ok).toBe(true);
+    expect(result.changed).toEqual(['t1']);
+    expect(result.events.map((item) => item.kind)).toEqual(['lost']);
+    expect(center.tasks.get('t1')).toMatchObject({ status: 'lost', claim: null });
+    // 回收过一次后就不再动它。
+    expect(sweep(center, NOW + 2).changed).toEqual([]);
+  });
+
+  it('待验收却没领取记录：edit 和 reject 都判空、不拼残缺 claim', () => {
+    const center = createCenter({
+      tasks: [
+        { id: 't1', title: '老交回', status: 'submitted', claim: null },
+      ] as unknown as CenterSnapshot['tasks'],
+    });
+    const edited = edit(
+      center,
+      scheduler,
+      { taskId: 't1', changes: { goal: '改改' }, note: '改' },
+      NOW,
+    );
+    expect(edited.ok).toBe(false);
+    expect(center.tasks.get('t1')?.claim).toBeNull();
+    const rejected = reject(center, scheduler, { taskId: 't1', reason: '重做' }, NOW);
+    expect(rejected.ok).toBe(false);
+    expect(center.tasks.get('t1')?.status).toBe('submitted');
   });
 });

@@ -151,6 +151,11 @@ export function createCenterService({
       tasks: loaded.tasks,
       reservedIds: skipped,
     });
+    // 载入查出来的毛病（非法状态、依赖成环）和读不出来的并在一起报给界面，任务本身原样留着。
+    if (Array.isArray(center.problems) && center.problems.length > 0) {
+      problems.push(...center.problems);
+    }
+    if (problems.length > 0) storeProblem = problems.join('；');
     const after = viewSignature(view());
     return before === null || before !== after;
   }

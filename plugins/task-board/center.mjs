@@ -201,6 +201,60 @@ function normalizeProposal(value) {
   return { by: str(value.by), at: Number.isFinite(value.at) ? value.at : 0 };
 }
 
+/** 老存档缺字段兜底：可选/新增的字段补默认值，缺了不崩、还照常能看能派。 */
+function normalizeTask(task) {
+  const loaded = { ...clone(task) };
+  // 字符串字段老任务可能没有：卡片、范围、依赖这些按空读，不影响继续用。
+  for (const field of [
+    'parentId',
+    'title',
+    'goal',
+    'repoPath',
+    'verify',
+    'stopWhen',
+    'notes',
+    'pinnedMember',
+    'taskType',
+    'versionNote',
+    'stuckReason',
+    'cancelReason',
+    'lastMemberId',
+    'lastSessionId',
+  ]) {
+    if (typeof loaded[field] !== 'string') loaded[field] = '';
+  }
+  loaded.writeScope = strings(loaded.writeScope);
+  loaded.steps = strings(loaded.steps);
+  loaded.dependsOn = strings(loaded.dependsOn);
+  loaded.failures = Array.isArray(loaded.failures)
+    ? loaded.failures.filter((item) => isRecord(item))
+    : [];
+  for (const field of ['readOnly', 'moreRounds', 'container', 'needsSplit']) {
+    if (typeof loaded[field] !== 'boolean') loaded[field] = false;
+  }
+  if (typeof loaded.sessionPolicy !== 'string' || !SESSION_POLICIES.has(loaded.sessionPolicy)) {
+    loaded.sessionPolicy = 'auto';
+  }
+  for (const field of ['order', 'createdAt', 'updatedAt', 'version', 'attempt', 'activeMs']) {
+    if (!Number.isFinite(loaded[field])) loaded[field] = 0;
+  }
+  for (const field of ['startedAt', 'finishedAt', 'segmentStartedAt']) {
+    if (loaded[field] !== null && typeof loaded[field] !== 'number') loaded[field] = null;
+  }
+  // 状态非法值原样保留、不改成 open：改成 open 会被当成能领的派出去重做。
+  if (typeof loaded.status !== 'string') loaded.status = '';
+  // 老存档没有 claim 字段：当场当成没领，别让取 leaseUntil / memberId 崩。
+  if (loaded.claim == null) loaded.claim = null;
+  loaded.progress = normalizeProgress(loaded.progress);
+  const proposal = normalizeProposal(loaded.proposal);
+  if (proposal === null) delete loaded.proposal;
+  else loaded.proposal = proposal;
+  for (const field of ['usage', 'merge', 'review', 'workspace', 'submission']) {
+    if (!isRecord(loaded[field])) loaded[field] = null;
+  }
+  return loaded;
+}
+
 /**
  * 从存档建任务中心。reservedIds：存档里读不出来的那几件的编号，新任务不许再用，免得盖掉它们。
  * 序号取存的序号和已有编号里最大的那个，存的序号丢了也不会撞号。
@@ -209,16 +263,24 @@ export function createCenter(snapshot = {}) {
   const tasks = new Map();
   for (const task of Array.isArray(snapshot.tasks) ? snapshot.tasks : []) {
     if (isRecord(task) && typeof task.id === 'string') {
-      const loaded = { ...clone(task), progress: normalizeProgress(task.progress) };
-      // 老存档没有「还有下一轮」这个标，读成 false，照原来的规则自动收上级。
-      if (typeof loaded.moreRounds !== 'boolean') loaded.moreRounds = false;
-      const proposal = normalizeProposal(task.proposal);
-      if (proposal === null) delete loaded.proposal;
-      else loaded.proposal = proposal;
-      tasks.set(task.id, loaded);
+      tasks.set(task.id, normalizeTask(task));
     }
   }
   const reserved = strings(snapshot.reservedIds);
+  const problems = [];
+  // 载入时查出来的毛病：状态取值非法、依赖成环。原样保留不改，由 center-service 记进
+  // storeProblem 让界面隔离；绝不改成 open，改了就当成能领的误派出去重做。
+  for (const task of tasks.values()) {
+    const status = typeof task.status === 'string' ? task.status : '';
+    if (!Object.values(STATUS).includes(status)) {
+      problems.push(
+        `任务 ${task.id} 的状态「${status === '' ? '空' : status}」不是任务中心认的，原样保留、不派发`,
+      );
+    }
+    if (makesCycle({ tasks }, task.id, task.dependsOn)) {
+      problems.push(`任务 ${task.id} 的依赖成了环，原样保留、不派发`);
+    }
+  }
   const highest = Math.max(0, ...[...tasks.keys(), ...reserved].map(seqOfId));
   return {
     seq: Math.max(Number.isFinite(snapshot.seq) ? snapshot.seq : 0, highest),
@@ -226,6 +288,8 @@ export function createCenter(snapshot = {}) {
     tasks,
     paused: snapshot.paused === true,
     schedulerSeenAt: Number.isFinite(snapshot.schedulerSeenAt) ? snapshot.schedulerSeenAt : 0,
+    // 载入发现的问题；center-service 并进 storeProblem 给界面看，任务本身原样留着。
+    problems,
   };
 }
 
@@ -495,6 +559,10 @@ export function edit(center, actor, input, now) {
   const task = center.tasks.get(str(record.taskId));
   if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
   if (FINAL.has(task.status)) return fail(`这件已经${STATUS_LABELS[task.status]}，不能再改`);
+  // 待验收却没领取记录：退回那一步会拼出缺 memberId 的残缺 claim，先拦住让调度放回队里。
+  if (task.status === STATUS.submitted && task.claim == null) {
+    return fail('这件待验收但没有领取记录，先放回队里再改');
+  }
   const note = str(record.note);
   if (note === '') return fail('改任务要写一句改了什么，交回时要拿它告诉辅助蜂群');
   if (!isRecord(record.changes) || !EDITABLE_FIELDS.some((field) => field in record.changes)) {
@@ -800,6 +868,10 @@ function claimedBy(center, actor, input) {
   }
   if (task.status !== STATUS.claimed) {
     return { error: `这件现在是「${STATUS_LABELS[task.status]}」，不在做`, task };
+  }
+  // 进行中却没领的记录（老存档/坏数据）：没人能续租，回结构化错误，等 sweep 统一回收。
+  if (task.claim == null) {
+    return { error: '这件标着进行中但没有领取记录，放回队里或等回收', task };
   }
   const memberId = str(actor?.memberId);
   if (executor && memberId !== task.claim?.memberId) {
@@ -1138,6 +1210,8 @@ export function reject(center, actor, input, now) {
   if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
   if (task.status !== STATUS.submitted)
     return fail(`这件是「${STATUS_LABELS[task.status]}」，还没交，不能退回`);
+  // 待验收却没领取记录：退不回原人，先放回队里重新派。
+  if (task.claim == null) return fail('这件待验收但没有领取记录，退不回原人，先放回队里重新派');
   const reason = str(record.reason);
   if (reason === '') return fail('退回要写哪里没过');
   task.attempt += 1;
@@ -1335,8 +1409,26 @@ export function sweep(center, now) {
     if (!changed.some((item) => item.id === task.id)) changed.push(task);
   };
   for (const task of center.tasks.values()) {
-    if (task.status !== STATUS.claimed || task.claim === null) continue;
+    if (task.status !== STATUS.claimed) continue;
     const claim = task.claim;
+    // 进行中却没领取记录（老存档/坏数据）：没人能续租，标无响应、放开文件，统一回收。
+    if (claim == null) {
+      closeSegment(task, now);
+      task.status = STATUS.lost;
+      task.claim = null;
+      task.updatedAt = now;
+      markChanged(task);
+      events.push(
+        event(
+          task.id,
+          { role: 'system' },
+          'lost',
+          '标着进行中却没有领取记录，标无响应、放开文件',
+          now,
+        ),
+      );
+      continue;
+    }
     if (Number.isFinite(claim.heartbeatAt)) {
       if (now - claim.heartbeatAt > HUNG_AFTER_MS) {
         if (claim.hung !== true) {
