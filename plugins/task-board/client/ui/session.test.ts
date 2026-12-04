@@ -9,7 +9,7 @@ vi.mock('@feng/contracts', async (importOriginal) => {
 });
 import { parseTaskBoardState, startTaskBoard, type TaskBoardData } from './session';
 
-describe('任务清单状态事件来源', () => {
+describe('任务中心状态事件来源', () => {
   it('本次交付解析产物、绝对位置和差异，旧状态没有这些字段也能读', () => {
     const state = parseTaskBoardState({
       center: {

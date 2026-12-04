@@ -5,7 +5,7 @@ import { PlanCard } from './PlanCard';
 import { NewApprovalNotice } from './NewApprovalNotice';
 import './approvals.css';
 
-/** 审批：时间线里的签条、右栏任务清单、顶栏待批件数；把审批队列作为服务给群插件标「N 件待批」。 */
+/** 审批：时间线里的签条、右栏任务中心、顶栏待批件数；把审批队列作为服务给群插件标「N 件待批」。 */
 export default definePlugin({
   id: 'approvals',
   title: '审批',

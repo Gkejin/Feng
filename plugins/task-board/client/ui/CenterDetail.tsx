@@ -1,0 +1,209 @@
+import { useState } from 'react';
+import { clock, dayLabel, useHost } from '@host';
+import type { CenterEventItem, CenterTaskItem } from './session';
+import { Delivery, HandoffExport } from './CenterDelivery';
+import { cancelTask, reopenTask, requeueTask, type CenterActionResult } from './center-actions';
+import { doerOf, type SectionKey } from './center-view';
+
+/** 点开一件只看最近几条动静，全部记录在存档里。 */
+const RECENT_EVENTS = 5;
+
+/** 动静按类型给个说法：报进展、会话结束、联系不上、没动静分开写。 */
+function eventKindText(kind: string): string {
+  if (kind === 'progress') return '报进展';
+  if (kind === 'process_exited') return '会话结束了';
+  if (kind === 'hung') return '联系不上';
+  if (kind === 'no_progress') return '没动静';
+  return '';
+}
+
+/** 展开后第一句：这件现在怎样了，用人话说。行里那句（排队原因、卡在哪）由上层传进来。 */
+function leadOf(
+  task: CenterTaskItem,
+  section: SectionKey,
+  rowText: string,
+  now: number,
+  nameOf: (memberId: string) => string,
+): string {
+  if (section === 'user') return task.goal === '' ? '照下面的步骤做' : task.goal;
+  if (section === 'running') {
+    if (task.progressText !== '') return `${task.progressText}（${clock(task.progressAt)}）`;
+    return task.claimDoing === '' ? '刚开始，还没报进展' : task.claimDoing;
+  }
+  if (section === 'review') {
+    if (task.status === 'accepted') return '验收通过了，正在把改动合进去';
+    const at = task.submittedAt > 0 ? `${dayLabel(task.submittedAt, now)} ` : '';
+    return `${nameOf(doerOf(task))} ${at}交回，等主助手验收`;
+  }
+  if (section === 'finished') {
+    if (task.status === 'cancelled') {
+      return task.cancelReason === '' ? '已取消' : `已取消：${task.cancelReason}`;
+    }
+    const at = task.finishedAt > 0 ? `${dayLabel(task.finishedAt, now)} ` : '';
+    return `${at}做完 · ${nameOf(doerOf(task))}`;
+  }
+  return rowText;
+}
+
+type ActionKind = 'cancel' | 'requeue' | 'reopen';
+
+/** 按状态最多两个动作；改动没合进去的、等本人的这里不给动作。 */
+function actionsOf(task: CenterTaskItem, section: SectionKey): readonly ActionKind[] {
+  if (section === 'queued') return ['cancel'];
+  if (section === 'stuck' && task.mergeStatus !== 'blocked') return ['requeue', 'cancel'];
+  if (section === 'finished' && task.status === 'cancelled') return ['reopen'];
+  return [];
+}
+
+const ACTION_TEXT: Readonly<Record<ActionKind, string>> = {
+  cancel: '取消',
+  requeue: '重新排队',
+  reopen: '重新打开',
+};
+
+/**
+ * 点开一件：先说现在怎样了，再给能做的事，再一句目标；步骤、文件、改动收在「详细要求和改动」里。
+ * section 是这件现在真正的状态（展开时挪了组也按真状态给动作），rowText 是行里那句。
+ */
+export function CenterDetail({
+  task,
+  section,
+  rowText,
+  now,
+  events,
+  nameOf,
+  sessionOf,
+  onOpenSession,
+  onCancelled,
+}: {
+  readonly task: CenterTaskItem;
+  readonly section: SectionKey;
+  readonly rowText: string;
+  readonly now: number;
+  readonly events: readonly CenterEventItem[];
+  readonly nameOf: (memberId: string) => string;
+  /** 这件在风里的对话编号；没有对话回空串。 */
+  readonly sessionOf: (task: CenterTaskItem) => string;
+  readonly onOpenSession: (sessionId: string) => void;
+  readonly onCancelled: (task: CenterTaskItem) => void;
+}) {
+  const host = useHost();
+  const [busy, setBusy] = useState<ActionKind | ''>('');
+  const [problem, setProblem] = useState('');
+  const recent = events.filter((event) => event.taskId === task.id).slice(-RECENT_EVENTS);
+  const sessionId = section === 'queued' || section === 'stuck' ? '' : sessionOf(task);
+  const actions = actionsOf(task, section);
+  const showSummary =
+    task.submissionSummary !== '' && (section === 'review' || section === 'finished');
+
+  async function run(kind: ActionKind): Promise<void> {
+    setBusy(kind);
+    setProblem('');
+    let result: CenterActionResult;
+    if (kind === 'cancel') result = await cancelTask(host, task.id);
+    else if (kind === 'requeue') result = await requeueTask(host, task.id);
+    else result = await reopenTask(host, task.id);
+    setBusy('');
+    if (!result.ok) {
+      setProblem(`没${ACTION_TEXT[kind]}成：${result.reason}`);
+      return;
+    }
+    if (kind === 'cancel') onCancelled(task);
+  }
+
+  return (
+    <div className="tc-detail">
+      <p className="tc-lead">{leadOf(task, section, rowText, now, nameOf)}</p>
+      {showSummary && <p className="tc-summary">{task.submissionSummary}</p>}
+      {(actions.length > 0 || sessionId !== '') && (
+        <div className="tc-actions">
+          {sessionId !== '' && (
+            <button type="button" className="tc-action" onClick={() => onOpenSession(sessionId)}>
+              去对话看
+            </button>
+          )}
+          {actions.map((kind) => (
+            <button
+              key={kind}
+              type="button"
+              className="tc-action"
+              aria-busy={busy === kind}
+              disabled={busy !== ''}
+              onClick={() => void run(kind)}
+            >
+              {ACTION_TEXT[kind]}
+            </button>
+          ))}
+        </div>
+      )}
+      {problem !== '' && (
+        <p className="tc-note is-warn" role="alert">
+          {problem}
+        </p>
+      )}
+      {section === 'user' && task.steps.length > 0 && (
+        <ol className="tc-steps">
+          {task.steps.map((step, index) => (
+            <li key={index}>{step}</li>
+          ))}
+        </ol>
+      )}
+      {section !== 'user' && task.goal !== '' && (
+        <p className="tc-goal">
+          <span>要做成</span>
+          {task.goal}
+        </p>
+      )}
+      <details className="tc-extra">
+        <summary>详细要求和改动</summary>
+        <dl className="tc-facts">
+          <dt>允许改</dt>
+          <dd>{task.readOnly ? '只看不改' : task.writeScope.join('、') || '没写范围'}</dd>
+          {section !== 'user' && task.steps.length > 0 && (
+            <>
+              <dt>步骤</dt>
+              <dd>
+                <ol>
+                  {task.steps.map((step, index) => (
+                    <li key={index}>{step}</li>
+                  ))}
+                </ol>
+              </dd>
+            </>
+          )}
+          {task.verify !== '' && (
+            <>
+              <dt>怎么验</dt>
+              <dd>{task.verify}</dd>
+            </>
+          )}
+          {task.version > 1 && task.versionNote !== '' && (
+            <>
+              <dt>改过要求（第 {task.version} 版）</dt>
+              <dd>{task.versionNote}</dd>
+            </>
+          )}
+          {task.reviewVerdict === 'rejected' && task.reviewNote !== '' && (
+            <>
+              <dt>上次没过</dt>
+              <dd>{task.reviewNote}</dd>
+            </>
+          )}
+        </dl>
+        <Delivery task={task} nameOf={nameOf} />
+        {recent.length > 0 && (
+          <ol className="tc-events" aria-label="最近的动静">
+            {recent.map((event, index) => (
+              <li key={`${String(event.at)}-${String(index)}`}>
+                <time>{dayLabel(event.at, now)}</time>
+                {eventKindText(event.kind) === '' ? ' ' : ` ${eventKindText(event.kind)}：`}
+                {event.text}
+              </li>
+            ))}
+          </ol>
+        )}
+        <HandoffExport taskId={task.id} />
+      </details>
+    </div>
+  );
+}

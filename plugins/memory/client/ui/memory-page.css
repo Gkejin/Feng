@@ -714,7 +714,7 @@
     grid-template-columns: 232px minmax(480px, 1fr) 28px;
   }
 
-  /* 入口条：和主界面任务清单的入口条同一套，竖排写「容量与搜索」。 */
+  /* 入口条：和主界面任务中心的入口条同一套，竖排写「容量与搜索」。 */
   .memory-page-rail {
     display: flex;
     flex-direction: column;

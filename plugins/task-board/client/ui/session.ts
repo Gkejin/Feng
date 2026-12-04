@@ -1,5 +1,5 @@
 /**
- * 任务清单前端数据：只收 task-board/state，按任务和决策门存下来；不自己编状态。
+ * 任务中心前端数据：只收 task-board/state，按任务和决策门存下来；不自己编状态。
  * e2e 用 task-board-test-state 造状态，和线上走同一个解析函数。
  */
 import {
@@ -116,6 +116,31 @@ export interface CenterTaskItem {
   readonly mergeStatus: string;
   readonly mergeError: string;
   readonly updatedAt: number;
+  readonly createdAt: number;
+  readonly finishedAt: number;
+  /** 交回的时刻；没交过为 0。 */
+  readonly submittedAt: number;
+  /** 只当分组、下面再拆的上级：不领不做，右栏不单列。 */
+  readonly container: boolean;
+  readonly dependsOn: readonly string[];
+  readonly pinnedMember: string;
+  /** 成员提出、等主助手点头的方案。 */
+  readonly proposal: boolean;
+  /** 排队为什么还没开始（后端结构化给的种类和卡住它的那几件）；老后端没有时为空。 */
+  readonly blockedKind: string;
+  readonly blockedRefs: readonly { readonly id: string; readonly title: string }[];
+  /** 在做的那个会话；去对话看用。 */
+  readonly claimSessionId: string;
+  readonly lastSessionId: string;
+  /** 后端标的：90 秒没报平安（疑似卡死）。 */
+  readonly claimHung: boolean;
+  /** 后端标的：正在做的这一步超时没进展。 */
+  readonly claimStalled: boolean;
+  /** 成员报平安时说的「正在做」和这一步从几点开始。 */
+  readonly claimDoing: string;
+  readonly claimDoingSince: number;
+  /** 最后一次报平安的时刻；没报过为 0。 */
+  readonly claimHeartbeatAt: number;
   readonly taskType: string;
   readonly activeMs: number;
   readonly usageInput: number;
@@ -151,6 +176,11 @@ export interface CenterData {
   readonly tasks: readonly CenterTaskItem[];
   readonly events: readonly CenterEventItem[];
   readonly paused: boolean;
+  /** 谁关的自动派给成员（user 或 scheduler）、几点关的；老后端没有时为空和 0。 */
+  readonly pausedBy: string;
+  readonly pausedAt: number;
+  /** 已结束的件一共多少；后端只发未结束的件时靠它显示件数，没给时为 -1。 */
+  readonly finishedTotal: number;
   readonly schedulerAway: boolean;
   readonly storeProblem: string;
   readonly reports: {
@@ -189,6 +219,8 @@ export interface CenterData {
 }
 
 export interface TaskBoardData {
+  /** 收到过后端的第一份状态；之前界面显示「正在读取」，不把空数据当成「还没有任务」。 */
+  readonly loaded: boolean;
   readonly tasks: readonly TaskItem[];
   readonly decisions: readonly DecisionItem[];
   readonly usageByGroup: readonly UsageByGroupItem[];
@@ -199,6 +231,9 @@ const EMPTY_CENTER: CenterData = {
   tasks: [],
   events: [],
   paused: false,
+  pausedBy: '',
+  pausedAt: 0,
+  finishedTotal: -1,
   schedulerAway: false,
   storeProblem: '',
   reports: {
@@ -209,7 +244,13 @@ const EMPTY_CENTER: CenterData = {
   },
 };
 
-const EMPTY: TaskBoardData = { tasks: [], decisions: [], usageByGroup: [], center: EMPTY_CENTER };
+const EMPTY: TaskBoardData = {
+  loaded: false,
+  tasks: [],
+  decisions: [],
+  usageByGroup: [],
+  center: EMPTY_CENTER,
+};
 
 function parseUsage(value: unknown): UsageByGroupItem | null {
   const record = asDict(value);
@@ -388,6 +429,26 @@ function parseCenterTask(value: unknown): CenterTaskItem | null {
     mergeStatus: str(merge['status']),
     mergeError: str(merge['error']),
     updatedAt: num(record['updatedAt']),
+    createdAt: num(record['createdAt']),
+    finishedAt: num(record['finishedAt']),
+    submittedAt: num(submission['at']),
+    container: record['container'] === true || strings(record['children']).length > 0,
+    dependsOn: strings(record['dependsOn']),
+    pinnedMember: str(record['pinnedMember']),
+    proposal: Object.keys(asDict(record['proposal'])).length > 0,
+    blockedKind: str(record['blockedKind']),
+    blockedRefs: list(record['blockedRefs']).flatMap((item) => {
+      const ref = asDict(item);
+      const refId = str(ref['id']);
+      return refId === '' ? [] : [{ id: refId, title: str(ref['title']) }];
+    }),
+    claimSessionId: str(claim['sessionId']),
+    lastSessionId: str(record['lastSessionId']),
+    claimHung: claim['hung'] === true,
+    claimStalled: str(claim['noProgressKey']) !== '',
+    claimDoing: str(claim['doing']),
+    claimDoingSince: num(claim['doingSince']),
+    claimHeartbeatAt: num(claim['heartbeatAt']),
     taskType: str(record['taskType']),
     activeMs: num(record['activeMs']),
     usageInput: num(usage['input']),
@@ -396,6 +457,13 @@ function parseCenterTask(value: unknown): CenterTaskItem | null {
     tokenReported: usage['tokenReported'] === true,
     costReported: usage['costReported'] === true,
   };
+}
+
+/** 一串任务原样数据转成界面用的；翻已结束时回执里带的那一页也走这里。 */
+export function parseCenterTaskList(value: unknown): CenterTaskItem[] {
+  return list(value)
+    .map(parseCenterTask)
+    .filter((task): task is CenterTaskItem => task !== null);
 }
 
 function parseStats(value: unknown) {
@@ -423,9 +491,7 @@ function parseCenter(value: unknown): CenterData {
   const reports = asDict(record['reports']);
   const diary = asDict(reports['diary']);
   return {
-    tasks: list(record['tasks'])
-      .map(parseCenterTask)
-      .filter((task): task is CenterTaskItem => task !== null),
+    tasks: parseCenterTaskList(record['tasks']),
     events: list(record['events']).map((item) => {
       const event = asDict(item);
       return {
@@ -437,6 +503,12 @@ function parseCenter(value: unknown): CenterData {
       };
     }),
     paused: record['paused'] === true,
+    pausedBy: str(record['pausedBy']),
+    pausedAt: num(record['pausedAt']),
+    finishedTotal:
+      typeof record['finishedTotal'] === 'number' && Number.isFinite(record['finishedTotal'])
+        ? record['finishedTotal']
+        : -1,
     schedulerAway: record['schedulerAway'] === true,
     storeProblem: str(record['storeProblem']),
     reports: {
@@ -455,6 +527,7 @@ function parseCenter(value: unknown): CenterData {
 export function parseTaskBoardState(value: unknown): TaskBoardData {
   const state = asDict(value);
   return {
+    loaded: true,
     center: parseCenter(state['center']),
     tasks: list(state['tasks'])
       .map(parseTask)
@@ -470,7 +543,7 @@ export function parseTaskBoardState(value: unknown): TaskBoardData {
 
 const store = createStore<TaskBoardData>(() => EMPTY);
 
-/** 顶栏用量浮层经服务读同一份任务清单账，不 import 插件内部文件。 */
+/** 顶栏用量浮层经服务读同一份任务中心账，不 import 插件内部文件。 */
 export const TASK_BOARD_USAGE = serviceRef<{ readonly store: typeof store }>('task-board.usage');
 
 export function useTaskBoard(): TaskBoardData {
@@ -495,9 +568,10 @@ export function startTaskBoard(host: PluginHost): () => void {
     store.setState(() => parseTaskBoardState(detail));
   };
   host.commands.register('task-board.show', {
-    label: '任务清单',
-    keywords: ['等你处理', '审批', '右栏'],
-    // 窄屏切到那一页，中宽开抽屉；宽档右栏本来就在，就只把焦点落到任务清单上。
+    label: '任务中心',
+    // 旧叫法留作别名，搜「任务清单」也找得到。
+    keywords: ['等你处理', '审批', '右栏', '任务清单'],
+    // 窄屏切到那一页，中宽开抽屉；宽档右栏本来就在，就只把焦点落到任务中心上。
     run: () => {
       host.layout.show('right');
       host.focus.request('task-board:top');

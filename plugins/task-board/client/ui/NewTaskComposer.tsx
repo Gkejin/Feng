@@ -4,7 +4,7 @@ import { publishTask, titleProblem } from './new-task';
 
 /**
  * 新任务：在任务中心顶上就地展开，不开弹窗。第一屏只有一句标题，补充说明可选；
- * 步骤、验收、写范围由主助手补全。回车发出，发完清空、留在原处好接着写下一件；
+ * 步骤、验收、写范围由主助手补全。回车发出，发出后收起、由上层露出刚发的那件；
  * Esc 或「收起」只收起，写了一半的留着，下次展开还在。
  */
 export function NewTaskComposer({
@@ -16,13 +16,13 @@ export function NewTaskComposer({
   readonly draft: { readonly title: string; readonly goal: string };
   readonly onDraft: (draft: { readonly title: string; readonly goal: string }) => void;
   readonly onClose: () => void;
-  readonly onCreated: (id: string) => void;
+  /** 发成了：新件的编号（后端没回编号时为空串）和标题。 */
+  readonly onCreated: (id: string, title: string) => void;
 }) {
   const host = useHost();
   const titleRef = useRef<HTMLInputElement>(null);
   const [problem, setProblem] = useState('');
   const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState('');
   const { title, goal } = draft;
 
   useEffect(() => {
@@ -44,10 +44,8 @@ export function NewTaskComposer({
       setProblem(`没发出去：${result.reason}`);
       return;
     }
-    setSent(`已发「${title.trim()}」，主助手补全后派出`);
     onDraft({ title: '', goal: '' });
-    titleRef.current?.focus();
-    if (result.id !== '') onCreated(result.id);
+    onCreated(result.id, title.trim());
   }
 
   function onKey(event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>): void {
@@ -93,7 +91,6 @@ export function NewTaskComposer({
           onChange={(event) => {
             onDraft({ title: event.target.value, goal });
             if (problem !== '') setProblem('');
-            if (sent !== '') setSent('');
           }}
           onKeyDown={onKey}
         />
@@ -110,13 +107,8 @@ export function NewTaskComposer({
         />
       </label>
       {problem !== '' && (
-        <p id="center-compose-error" className="center-note" role="alert">
+        <p id="center-compose-error" className="tc-note is-warn" role="alert">
           {problem}
-        </p>
-      )}
-      {sent !== '' && (
-        <p className="center-compose-sent" role="status">
-          {sent}
         </p>
       )}
       <div className="center-compose-actions">
@@ -128,7 +120,7 @@ export function NewTaskComposer({
         >
           发出
         </button>
-        <button type="button" className="center-pause" onClick={onClose}>
+        <button type="button" className="tc-action" onClick={onClose}>
           收起
         </button>
         <span className="center-compose-keys">回车发出 · Esc 收起</span>

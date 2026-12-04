@@ -102,7 +102,7 @@ export function TitleBar({
         <Slot name="app.status" />
         {jump !== undefined && <ActivityInbox onJump={jump} />}
       </p>
-      {narrow && <NarrowEntry region="right" label="任务清单" icon="list" />}
+      {narrow && <NarrowEntry region="right" label="任务中心" icon="list" />}
     </header>
   );
 }

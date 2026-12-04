@@ -1,4 +1,4 @@
-/** M9 任务清单后端阶段不做界面；任务清单与决策门卡留给前端阶段。 */
+/** iframe 入口留空：任务中心和决策卡是进程内界面插件，在 client/ui/。 */
 export function mount() {
   return () => undefined;
 }

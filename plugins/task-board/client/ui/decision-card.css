@@ -1,0 +1,166 @@
+/* S27b 决策门卡：三排选项 + 动作行，不预选任何一项。 */
+.decision-card .slip-head-note {
+  max-width: 60%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.decision-question {
+  margin: 0;
+  color: var(--c-fg);
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+}
+
+.decision-options {
+  align-self: stretch;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.decision-option {
+  position: relative;
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.decision-option:hover {
+  background: var(--c-surface-hover);
+}
+
+.decision-option.is-selected {
+  border-color: var(--c-fg);
+  background: var(--c-surface-selected);
+}
+
+.decision-option input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.decision-radio {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: var(--space-1);
+  display: grid;
+  place-items: center;
+  border: 1.5px solid var(--c-border);
+  border-radius: 999px;
+}
+
+.decision-option.is-selected .decision-radio::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--c-fg);
+}
+
+.decision-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.decision-label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  color: var(--c-fg);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  font-weight: var(--font-weight-semibold);
+}
+
+.decision-recommended {
+  margin-left: auto;
+  color: var(--c-accent-fg);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  font-weight: var(--font-weight-semibold);
+}
+
+.decision-cost,
+.decision-files {
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.decision-cost .is-ok {
+  color: var(--c-success-fg);
+}
+
+.decision-cost .is-danger {
+  color: var(--c-danger-fg);
+}
+
+.decision-files {
+  overflow: hidden;
+  color: var(--c-fg-muted);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.decision-actions {
+  flex-wrap: wrap;
+}
+
+.decision-actions-main {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.decision-fallback {
+  margin-left: auto;
+}
+
+.decision-hint {
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.decision-row {
+  padding: var(--space-3) 0;
+  display: grid;
+  /* 左边那一列跟 chat.css `.entry` 的 64px 同宽，
+     「定了：」收敛行才能跟消息正文左对齐；两处同值由 e2e 左对齐断言守。 */
+  grid-template-columns: 64px minmax(0, 1fr);
+  column-gap: var(--space-4);
+}
+
+.decision-row > * {
+  grid-column: 2;
+}
+
+.decision-done {
+  display: flex;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--c-fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.decision-done span {
+  font-variant-numeric: tabular-nums;
+}
+
+.decision-dialog {
+  width: 560px;
+  max-width: calc(100% - 48px);
+}

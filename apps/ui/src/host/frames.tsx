@@ -145,11 +145,11 @@ export function framePanels(bridge: HostBridge, getJson = fetchJson): UiPluginDe
     },
     contributes: [
       { slot: 'region.left', component: LeftPanels, order: 100 },
-      // 右栏五组按 order 排：工作环境 10、对话容量 20、生成文件 30、改动文件 40、任务清单 50。
+      // 右栏五组按 order 排：工作环境 10、对话容量 20、生成文件 30、改动文件 40、任务中心 50。
       { slot: 'region.right', component: EnvSection, order: 10 },
       { slot: 'region.right', component: ContextSection, order: 20 },
       { slot: 'region.right', component: ChangesSection, order: 40 },
-      // 任务清单（order 50）的末行
+      // 任务中心（order 50）的末行
       { slot: 'region.right', component: SchedulesLine, order: 51 },
       { slot: 'region.right', component: RightPanels, order: 100 },
       { slot: 'timeline.footer', component: FooterCards, order: 100 },
