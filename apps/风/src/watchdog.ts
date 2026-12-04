@@ -1,6 +1,6 @@
 // 每次模型请求的空闲看门狗：连续 timeoutMs 毫秒没有收到任何流事件就中止本次请求。
-// 首个流事件（连接级卡死）一个都不来时，150 秒一到就中止这次请求、立刻重发同一请求
-// （路由组可能换上游），最多重发 2 次，仍不行才按空闲超时中止；收到首个流事件后照常计时。
+// 首个内容流事件（连接级卡死，只有响应头的 start 不算）一个都不来时，150 秒一到就中止这次请求、
+// 立刻重发同一请求（路由组可能换上游），最多重发 2 次，仍不行才按空闲超时中止；收到首个内容事件后照常计时。
 // 同时在这里管两件跟请求额度有关的事：
 // - 不按猜出来的窗口夹输出额度：窗口交给上游判，输出留一个下限；
 // - 上游返回 length 截断时，带着半截正文自动续写，而不是把半截当收工、也不是按窗口压缩。
@@ -24,7 +24,7 @@ export const DEFAULT_WATCHDOG_MS = FIRST_EVENT_TIMEOUT_MS;
 /** 首个事件超时最多重发同一请求几次，超过后按现有空闲超时流程走。 */
 export const MAX_FIRST_EVENT_RETRIES = 2;
 
-/** 首包前（连接级卡死，一个流事件都没到）的空闲超时：默认 150 秒。 */
+/** 首包前（连接级卡死，只有响应头 start、没有内容事件）的空闲超时：默认 150 秒。 */
 export const DEFAULT_PRE_FIRST_EVENT_WATCHDOG_MS = DEFAULT_WATCHDOG_MS;
 
 /** 首包后（已经连上、在想）的空闲超时：放宽，避免长思考被误杀成 idle timeout。 */
@@ -123,8 +123,8 @@ function errorResult(model: AnyApiModel, error: unknown): AssistantMessage {
 
 /** length 续写时给外层看门狗报「有流事件」的保活口子。 */
 export interface LengthContinuationOptions {
-  /** 每收到一个来源流事件就调用一次（含续写段 attempt>0 的事件），用于刷新空闲看门狗。 */
-  onStreamEvent?: () => void;
+  /** 每收到一个来源流事件就调用一次（含续写段 attempt>0 的事件），用于刷新空闲看门狗；参数是事件类型。 */
+  onStreamEvent?: (type: AssistantMessageEvent['type']) => void;
 }
 
 /**
@@ -150,7 +150,7 @@ export function withLengthContinuation(
           const source = await inner(requestModel, nextContext, streamOptions);
           let final: AssistantMessage | undefined;
           for await (const event of source as AsyncIterable<AssistantMessageEvent>) {
-            options.onStreamEvent?.();
+            options.onStreamEvent?.(event.type);
             if (event.type === 'done') {
               final = event.message;
               break;
@@ -356,9 +356,11 @@ export function withIdleWatchdog(inner: StreamFn, options: WatchdogOptions): Str
       try {
         // 续写段（attempt>0）的流事件不转发给上层，但经保活回调刷新看门狗；只认当前尝试的。
         const continued = withLengthContinuation(inner, {
-          onStreamEvent: () => {
+          onStreamEvent: (type) => {
             if (id === attemptId) {
-              sawFirstEvent = true;
+              // start 只是响应头（网关先回 200、上游一字不回时只有它）：只重新计时，不算首个流事件，
+              // 首个事件超时照常算；内容事件（text/thinking/toolcall 的 start/delta/end，done、error）才算。
+              if (type !== 'start') sawFirstEvent = true;
               arm();
             }
           },

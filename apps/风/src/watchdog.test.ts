@@ -236,11 +236,17 @@ describe('空闲看门狗分档与续写保活', () => {
     vi.useFakeTimers();
     vi.setSystemTime(0);
     const onIdle = vi.fn();
-    // 先发一个 start（首包），之后一直不吐事件。
+    // 内容事件（text_delta）才算首包：先发 start 和一个 text_delta，之后一直不吐事件。
     const inner: StreamFn = () => {
       const stream = createAssistantMessageEventStream();
       queueMicrotask(() => {
         stream.push({ type: 'start', partial: assistantMessage('', 'stop') });
+        stream.push({
+          type: 'text_delta',
+          contentIndex: 0,
+          delta: '开头',
+          partial: assistantMessage('开头', 'stop'),
+        });
       });
       return stream;
     };
@@ -293,6 +299,84 @@ describe('空闲看门狗分档与续写保活', () => {
     expect(onIdle).not.toHaveBeenCalled();
   });
 
+  it('start 不算首个流事件：先回 start 再挂住，150 秒后仍中止并重发，重发那次成功', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const onIdle = vi.fn();
+    const logs: string[] = [];
+    let calls = 0;
+    const inner: StreamFn = () => {
+      calls += 1;
+      if (calls === 1) {
+        // 网关先回 200 响应头（start）、上游一字不回：只有 start，没有内容事件。
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          stream.push({ type: 'start', partial: assistantMessage('', 'stop') });
+        });
+        return stream;
+      }
+      return streamOf(assistantMessage('重发成功', 'stop'));
+    };
+    const stream = await withIdleWatchdog(inner, { onIdle, onLog: (line) => logs.push(line) })(
+      model(),
+      emptyContext(),
+      {},
+    );
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(1);
+    // start 只是响应头，不算首个流事件：150 秒一到仍中止这次请求并重发。
+    await vi.advanceTimersByTimeAsync(FIRST_EVENT_TIMEOUT_MS);
+    expect(calls).toBe(2);
+    expect(onIdle).not.toHaveBeenCalled();
+    const logged = logs.map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(logged).toEqual([{ type: 'error', reason: 'first-event-timeout', attempt: 1 }]);
+    await vi.advanceTimersByTimeAsync(0);
+    const result = await collect(stream);
+    expect(result.stopReason).toBe('stop');
+    expect(JSON.stringify(result.content)).toContain('重发成功');
+    expect(onIdle).not.toHaveBeenCalled();
+  });
+
+  it('收到内容事件（text_delta）才算首个流事件：之后挂住按首包后 15 分钟走，不重发', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const onIdle = vi.fn();
+    const logs: string[] = [];
+    let calls = 0;
+    const inner: StreamFn = () => {
+      calls += 1;
+      const stream = createAssistantMessageEventStream();
+      queueMicrotask(() => {
+        stream.push({ type: 'start', partial: assistantMessage('', 'stop') });
+        stream.push({
+          type: 'text_delta',
+          contentIndex: 0,
+          delta: '开头',
+          partial: assistantMessage('开头', 'stop'),
+        });
+      });
+      return stream;
+    };
+    await withIdleWatchdog(inner, { onIdle, onLog: (line) => logs.push(line) })(
+      model(),
+      emptyContext(),
+      {},
+    );
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(1);
+    // 首个流事件（text_delta）已到：150 秒档走完也不重发、不写日志。
+    await vi.advanceTimersByTimeAsync(FIRST_EVENT_TIMEOUT_MS);
+    expect(calls).toBe(1);
+    expect(logs).toHaveLength(0);
+    expect(onIdle).not.toHaveBeenCalled();
+    // 首包后默认 15 分钟空闲才中止，仍不重发。
+    await vi.advanceTimersByTimeAsync(15 * 60 * 1000 - FIRST_EVENT_TIMEOUT_MS);
+    expect(onIdle).toHaveBeenCalledTimes(1);
+    expect(calls).toBe(1);
+  });
+
   it('首个事件超时重发满 2 次后落回原空闲超时流程', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(0);
@@ -342,6 +426,12 @@ describe('空闲看门狗分档与续写保活', () => {
       const stream = createAssistantMessageEventStream();
       queueMicrotask(() => {
         stream.push({ type: 'start', partial: assistantMessage('', 'stop') });
+        stream.push({
+          type: 'text_delta',
+          contentIndex: 0,
+          delta: '开头',
+          partial: assistantMessage('开头', 'stop'),
+        });
       });
       return stream;
     };
