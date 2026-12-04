@@ -45,10 +45,11 @@ function leadOf(
   return rowText;
 }
 
-type ActionKind = 'cancel' | 'requeue' | 'reopen';
+type ActionKind = 'stop' | 'cancel' | 'requeue' | 'reopen';
 
 /** 按状态最多两个动作；改动没合进去的、等本人的这里不给动作。 */
 function actionsOf(task: CenterTaskItem, section: SectionKey): readonly ActionKind[] {
+  if (section === 'running') return ['stop'];
   if (section === 'queued') return ['cancel'];
   if (section === 'stuck' && task.mergeStatus !== 'blocked') return ['requeue', 'cancel'];
   if (section === 'finished' && task.status === 'cancelled') return ['reopen'];
@@ -56,6 +57,7 @@ function actionsOf(task: CenterTaskItem, section: SectionKey): readonly ActionKi
 }
 
 const ACTION_TEXT: Readonly<Record<ActionKind, string>> = {
+  stop: '停下',
   cancel: '取消',
   requeue: '重新排队',
   reopen: '重新打开',
@@ -64,6 +66,7 @@ const ACTION_TEXT: Readonly<Record<ActionKind, string>> = {
 /**
  * 点开一件：先说现在怎样了，再给能做的事，再一句目标；步骤、文件、改动收在「详细要求和改动」里。
  * section 是这件现在真正的状态（展开时挪了组也按真状态给动作），rowText 是行里那句。
+ * 「停下」点了就停、不弹确认，由上层发命令并记着「正在停」，收起再展开也还在。
  */
 export function CenterDetail({
   task,
@@ -73,6 +76,8 @@ export function CenterDetail({
   events,
   nameOf,
   sessionOf,
+  stopping,
+  onStop,
   onOpenSession,
   onCancelled,
 }: {
@@ -84,6 +89,9 @@ export function CenterDetail({
   readonly nameOf: (memberId: string) => string;
   /** 这件在风里的对话编号；没有对话回空串。 */
   readonly sessionOf: (task: CenterTaskItem) => string;
+  /** 点过「停下」、还在等它回到排队。 */
+  readonly stopping: boolean;
+  readonly onStop: (task: CenterTaskItem) => void;
   readonly onOpenSession: (sessionId: string) => void;
   readonly onCancelled: (task: CenterTaskItem) => void;
 }) {
@@ -97,6 +105,10 @@ export function CenterDetail({
     task.submissionSummary !== '' && (section === 'review' || section === 'finished');
 
   async function run(kind: ActionKind): Promise<void> {
+    if (kind === 'stop') {
+      onStop(task);
+      return;
+    }
     setBusy(kind);
     setProblem('');
     let result: CenterActionResult;
@@ -122,18 +134,21 @@ export function CenterDetail({
               去对话看
             </button>
           )}
-          {actions.map((kind) => (
-            <button
-              key={kind}
-              type="button"
-              className="tc-action"
-              aria-busy={busy === kind}
-              disabled={busy !== ''}
-              onClick={() => void run(kind)}
-            >
-              {ACTION_TEXT[kind]}
-            </button>
-          ))}
+          {actions.map((kind) => {
+            const waiting = kind === 'stop' && stopping;
+            return (
+              <button
+                key={kind}
+                type="button"
+                className="tc-action"
+                aria-busy={busy === kind || waiting}
+                disabled={busy !== '' || waiting}
+                onClick={() => void run(kind)}
+              >
+                {waiting ? '正在停下…' : ACTION_TEXT[kind]}
+              </button>
+            );
+          })}
         </div>
       )}
       {problem !== '' && (

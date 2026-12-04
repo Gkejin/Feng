@@ -31,7 +31,7 @@ import {
 import { RunningSection, type LiveReply } from './CenterRunning';
 import { FinishedSection } from './CenterFinished';
 import { CenterSwitches } from './CenterSwitches';
-import { reopenTask } from './center-actions';
+import { reopenTask, stopTask } from './center-actions';
 import { blockedText } from './capacity';
 import {
   doerName,
@@ -39,8 +39,11 @@ import {
   movedLabel,
   needsUser,
   sectionOf,
+  stopStateOf,
+  STOPPED_TEXT,
   UNDO_MS,
   type SectionKey,
+  type StopMark,
 } from './center-view';
 import { useTaskBoard, type CenterTaskItem, type DecisionItem, type TaskItem } from './session';
 
@@ -159,6 +162,7 @@ export function TaskBoard() {
   const [sent, setSent] = useState('');
   const sentTimer = useRef<number | undefined>(undefined);
   const [undo, setUndo] = useState<Undo | null>(null);
+  const [stops, setStops] = useState<ReadonlyMap<string, StopMark>>(() => new Map());
   const [note, setNote] = useState('');
   const [slow, setSlow] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -189,6 +193,21 @@ export function TaskBoard() {
 
   useEffect(() => () => window.clearTimeout(sentTimer.current), []);
 
+  // 点过「停下」的件换了人领、做完、取消或等太久，记号丢掉，以后别的原因回到排队时不再标成停下。
+  useEffect(() => {
+    setStops((current) => {
+      const kept = [...current].filter(
+        ([id, mark]) =>
+          stopStateOf(
+            center.tasks.find((task) => task.id === id),
+            mark,
+            now,
+          ) !== '',
+      );
+      return kept.length === current.size ? current : new Map(kept);
+    });
+  }, [center.tasks, now]);
+
   const labelOf = (memberId: string): string => lookOf(memberId).label;
   const nameOf = (memberId: string): string => doerName(memberId, labelOf);
   const sessionIds = new Set(
@@ -200,6 +219,11 @@ export function TaskBoard() {
   };
   const groupName = (groupId: string): string =>
     workspace.groups.find((group) => group.id === groupId)?.name ?? '';
+  const stopOf = (task: CenterTaskItem): ReturnType<typeof stopStateOf> =>
+    stopStateOf(task, stops.get(task.id), now);
+  const stoppedIds = new Set(
+    center.tasks.filter((task) => stopOf(task) === 'stopped').map((task) => task.id),
+  );
 
   // 按真状态分组；展开着的那件换了组时留在原组原位置，标一句它现在怎样了。
   const lists: Record<SectionKey, CenterTaskItem[]> = {
@@ -226,7 +250,7 @@ export function TaskBoard() {
       lists[actual] = lists[actual].filter((task) => task.id !== pinned.id);
       const target = lists[open.section];
       target.splice(Math.min(open.index, target.length), 0, pinned);
-      tags.set(pinned.id, movedLabel(pinned, actual));
+      tags.set(pinned.id, movedLabel(pinned, actual, stoppedIds.has(pinned.id)));
     }
   }
 
@@ -333,6 +357,25 @@ export function TaskBoard() {
       if (!result.ok) setNote(`没撤销成：${result.reason}。去已结束里点「重新打开」`);
     });
   }
+  /** 停下在跑的：先记着「正在停」，命令没发出去就撤掉记号、说原因。 */
+  function stop(task: CenterTaskItem): void {
+    const mark: StopMark = {
+      sessionId: task.claimSessionId,
+      claimedAt: task.claimedAt,
+      at: Date.now(),
+    };
+    setStops((current) => new Map(current).set(task.id, mark));
+    setNote('');
+    void stopTask(host, task.id, task.claimSessionId).then((result) => {
+      if (result.ok) return;
+      setStops((current) => {
+        const next = new Map(current);
+        next.delete(task.id);
+        return next;
+      });
+      setNote(`没停下成：${result.reason}`);
+    });
+  }
 
   const kit: RowKit = {
     now,
@@ -344,11 +387,13 @@ export function TaskBoard() {
       <CenterDetail
         task={task}
         section={sectionOf(task)}
-        rowText={rowText}
+        rowText={stoppedIds.has(task.id) ? STOPPED_TEXT : rowText}
         now={now}
         events={center.events}
         nameOf={nameOf}
         sessionOf={sessionOf}
+        stopping={stopOf(task) === 'stopping'}
+        onStop={stop}
         onOpenSession={jumpSession}
         onCancelled={(cancelled) => setUndo({ taskId: cancelled.id, title: cancelled.title })}
       />
@@ -468,7 +513,7 @@ export function TaskBoard() {
             tasks={lists.queued}
             oldTasks={oldQueued}
             kit={kit}
-            context={{ paused: center.paused, nameOf }}
+            context={{ paused: center.paused, nameOf, stopped: stoppedIds }}
             onJump={jumpSession}
           />
           <ReviewSection tasks={lists.review} kit={kit} nameOf={nameOf} />

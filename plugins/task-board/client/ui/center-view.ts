@@ -10,6 +10,10 @@ export const PREVIEW_COUNT = 5;
 export const FINISHED_PAGE = 20;
 /** 取消后能撤销多久：设计手册 08a 1.2 给 5–10 秒，长时间看屏有压力的人取长的那头。 */
 export const UNDO_MS = 10_000;
+/** 停下后回到排队的那件，行里这么写；再被领走就换回平常的排队原因。 */
+export const STOPPED_TEXT = '已停下 · 做了一半的改动留在原处';
+/** 点了「停下」等多久还没回到排队，就不再显示「正在停下」，按钮放开能再点。 */
+export const STOP_WAIT_MS = 60_000;
 
 const NEEDS_USER_TYPE = '等本人';
 const NEEDS_USER_PREFIX = /^等本人[：:]\s*/u;
@@ -137,10 +141,13 @@ export interface QueueContext {
   /** 任务中心的自动派给成员关着。 */
   readonly paused: boolean;
   readonly nameOf: (memberId: string) => string;
+  /** 刚在这里点了「停下」、已回到排队的件。 */
+  readonly stopped?: ReadonlySet<string>;
 }
 
 /** 排队的为什么还没开始：按后端给的种类配短句；老后端没给种类时用它拼好的那句。 */
 export function queueReason(task: CenterTaskItem, context: QueueContext): string {
+  if (context.stopped?.has(task.id) === true) return STOPPED_TEXT;
   if (task.needsSplit) return '等主助手补步骤';
   const ref = task.blockedRefs[0];
   const refTitle = ref === undefined ? '' : `《${ref.title === '' ? ref.id : ref.title}》`;
@@ -173,12 +180,36 @@ export function finishedOrder(a: CenterTaskItem, b: CenterTaskItem): number {
   return (b.finishedAt || b.updatedAt) - (a.finishedAt || a.updatedAt);
 }
 
-/** 展开着的那件换了组时，原地标一句它现在怎样了，收起后再挪过去。 */
-export function movedLabel(task: CenterTaskItem, to: SectionKey): string {
+/** 展开着的那件换了组时，原地标一句它现在怎样了，收起后再挪过去；stopped 是在这里点了「停下」的。 */
+export function movedLabel(task: CenterTaskItem, to: SectionKey, stopped = false): string {
   if (to === 'running') return '已开工';
   if (to === 'review') return '刚交回';
   if (to === 'stuck') return '卡住了';
-  if (to === 'queued') return '回到排队';
+  if (to === 'queued') return stopped ? '已停下' : '回到排队';
   if (to === 'finished') return task.status === 'cancelled' ? '已取消' : '刚做完';
   return '';
+}
+
+/** 点「停下」时记下的：停的是哪个会话、那次领取几点开工（认出还是不是那一次）、几点点的。 */
+export interface StopMark {
+  readonly sessionId: string;
+  readonly claimedAt: number;
+  readonly at: number;
+}
+
+/**
+ * 点过「停下」的件现在算什么：停的那个会话放回了排队是「停下了」；还是那一次领取、没等太久是「正在停」；
+ * 换了人领、做完、取消、等太久都回空串，调用方把记号丢掉，免得以后别的原因回到排队时又标成停下。
+ */
+export function stopStateOf(
+  task: CenterTaskItem | undefined,
+  mark: StopMark | undefined,
+  now: number,
+): 'stopping' | 'stopped' | '' {
+  if (task === undefined || mark === undefined) return '';
+  if (task.status === 'open') {
+    return mark.sessionId === '' || task.lastSessionId === mark.sessionId ? 'stopped' : '';
+  }
+  if (task.status !== 'claimed' || task.claimedAt !== mark.claimedAt) return '';
+  return now - mark.at < STOP_WAIT_MS ? 'stopping' : '';
 }

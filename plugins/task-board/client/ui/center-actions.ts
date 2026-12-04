@@ -1,9 +1,9 @@
 /**
- * 右栏对任务中心能做的几件事：取消、放回排队、重新打开、翻已结束。
- * 带 requestId 发 center 命令，等 task-board/state 里 center.lastResult 同一个 requestId 的回执；
- * 15 秒没回算失败。身份由外壳去掉、后端一律按本人收，能做什么由后端卡。
+ * 右栏对任务中心能做的几件事：取消、放回排队、重新打开、翻已结束，加上停下在跑的。
+ * 前四件带 requestId 发 center 命令，等 task-board/state 里 center.lastResult 同一个 requestId 的回执；
+ * 15 秒没回算失败。身份由外壳去掉、后端一律按本人收，能做什么由后端卡。停下走派活命令，见 stopTask。
  */
-import type { PluginHost } from '@host';
+import { messageOf, type PluginHost } from '@host';
 import { parseCenterTaskList, type CenterTaskItem } from './session';
 import { FINISHED_PAGE } from './center-view';
 
@@ -80,6 +80,24 @@ export function requeueTask(host: PluginHost, taskId: string): Promise<CenterAct
 /** 取消的重新打开，回到排队中。 */
 export function reopenTask(host: PluginHost, taskId: string): Promise<CenterActionResult> {
   return sendCenterAction(host, 'reopen', { taskId });
+}
+
+/**
+ * 在跑的停下：派活停掉这件的会话、放回排队，做了一半的改动留在原处。
+ * 派活命令不带回执：这里只管发没发出去，停没停成看任务中心状态，派活另发一条通知说清。
+ */
+export async function stopTask(
+  host: PluginHost,
+  taskId: string,
+  sessionId: string,
+): Promise<CenterActionResult> {
+  try {
+    await host.dispatch.command('stopTask', { taskId, sessionId });
+    return { ok: true, reply: {} };
+  } catch (error: unknown) {
+    host.log.error('「停下」没发出去', error);
+    return { ok: false, reason: messageOf(error) };
+  }
 }
 
 export type FinishedPage =
