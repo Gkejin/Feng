@@ -681,3 +681,93 @@ describe('member-marvis 自动确认你自己开的 Marvis 对话', () => {
     }
   });
 });
+
+describe('member-marvis 轮询不切会话、点卡才还原', () => {
+  it('轮询十次当前会话不变：查卡只读、不点侧栏、不改当前会话', async () => {
+    const { driver, service } = await harness();
+    try {
+      const conversationId = await runningSession(driver, service, []);
+      // 让这轮一直在跑，免得空卡一轮就被判完成、会话被关掉。
+      driver.conversations.get(conversationId).status = 'running';
+      driver.activeId = 'conv_mine';
+      for (let i = 0; i < 10; i += 1) await service.runAutoConfirm();
+      expect(driver.reads).toHaveLength(10);
+      expect(driver.reads.every((r: any) => r.keepActive === true)).toBe(true);
+      expect(driver.activeId).toBe('conv_mine');
+      expect(driver.shown).toEqual([]);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it('真点卡：先记下本人正看的会话，点完切回去', async () => {
+    const { driver, service } = await harness();
+    try {
+      const conversationId = await runningSession(driver, service, [card('plain')]);
+      driver.activeId = 'conv_mine';
+      await service.runAutoConfirm();
+      expect(driver.clicks.map((item: any) => item.cardId)).toEqual(['plain']);
+      expect(String(conversationId)).not.toBe('conv_mine');
+      expect(driver.activeId).toBe('conv_mine');
+      expect(driver.restores).toContain('conv_mine');
+      expect(driver.shown).toEqual([]);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it('本人切到别的会话后不被拉回：点完复查已不是原来那个就不切回', async () => {
+    const [driverModule, coreModule] = await Promise.all([driverPromise, corePromise]);
+    const driver = (driverModule.createFakeMarvisDriver as any)();
+    driver.conversations.set('conv_a', {
+      sessionId: 'conv_a',
+      status: 'running',
+      prompt: '',
+      reply: '',
+      cards: [card('a1')],
+    });
+    driver.conversations.set('conv_b', {
+      sessionId: 'conv_b',
+      status: 'requires_action',
+      prompt: '',
+      reply: '',
+      cards: [card('b1')],
+    });
+    driver.activeId = 'conv_a';
+    const shown: string[] = [];
+    let peeks = 0;
+    driver.peek = () => {
+      peeks += 1;
+      // 第一次 peek 时本人正看 conv_a；点完卡后的复查本人已切到 conv_z。
+      const activeId = peeks === 1 ? 'conv_a' : 'conv_z';
+      driver.activeId = activeId;
+      return Promise.resolve({
+        activeId,
+        focused: false,
+        rows: [...driver.conversations.values()].map((item: any) => ({
+          sessionId: item.sessionId,
+          status: item.status,
+        })),
+      });
+    };
+    driver.showBadge = () => Promise.resolve(true);
+    driver.showConversation = (id: string) => {
+      shown.push(id);
+      driver.activeId = id;
+      return Promise.resolve();
+    };
+    const service = (coreModule.createMarvisService as any)({
+      driver,
+      settings: { values: {} },
+      emit: () => undefined,
+    });
+    try {
+      await service.watchOnce();
+      expect(driver.clicks.map((item: any) => item.cardId)).toEqual(['a1', 'b1']);
+      expect(shown).toEqual([]);
+      expect(driver.activeId).toBe('conv_z');
+    } finally {
+      await service.dispose();
+    }
+  });
+});

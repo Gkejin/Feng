@@ -356,7 +356,7 @@ export function createMarvisService(options = {}) {
           }
           let cards;
           try {
-            cards = await driver.listPendingCards(session.conversationId);
+            cards = await driver.listPendingCards(session.conversationId, { keepActive: true });
           } catch {
             connected = false;
             connectFailures += 1;
@@ -857,7 +857,7 @@ export function createMarvisService(options = {}) {
   }
 
   async function confirmCardsIn(conversationId) {
-    const cards = await driver.listPendingCards(conversationId);
+    const cards = await driver.listPendingCards(conversationId, { keepActive: true });
     const human = Array.isArray(cards) ? cards.filter(needsHumanChoice) : [];
     const pending = Array.isArray(cards) ? cards.filter(eligibleAutoCard) : [];
     if (human.length > 0) {
@@ -930,13 +930,18 @@ export function createMarvisService(options = {}) {
       }
     }
     let switched = false;
+    let clicked = 0;
     for (const id of targets) {
       if (disposed || paused || !autoConfirmEnabled()) break;
       if (id !== activeId) switched = true;
-      await confirmCardsIn(id);
+      clicked += await confirmCardsIn(id);
     }
-    if (switched && activeId !== '') {
-      await driver.showConversation(activeId);
+    // 真点过卡、且本人还看着原来那个会话才切回去；本人刚切到别的会话就不拉回来。
+    if (switched && clicked > 0 && activeId !== '') {
+      const latest = await driver.peek();
+      if (latest && isRecord(latest) && str(latest['activeId']) === activeId) {
+        await driver.showConversation(activeId);
+      }
     }
   }
 

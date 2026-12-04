@@ -6,7 +6,10 @@ export interface MarvisDriver {
   /** 本轮 Marvis 说过的全部正文，按顺序；驱动不给就只当最后一条。 */
   listReplyBodies?(sessionId: string): Promise<readonly string[]>;
   stop(sessionId: string): Promise<unknown>;
-  listPendingCards(sessionId: string): Promise<ReadonlyArray<Record<string, unknown>>>;
+  listPendingCards(
+    sessionId: string,
+    options?: { keepActive?: boolean },
+  ): Promise<ReadonlyArray<Record<string, unknown>>>;
   /** 卡上两个及以上方案时不替你选：以 code: 'needs_human_options' 拒掉，options 带选项原文。 */
   clickCard(sessionId: string, cardId: string, choice: 'confirm' | 'cancel'): Promise<unknown>;
   dispose?(): unknown | Promise<unknown>;
@@ -26,5 +29,20 @@ export interface MarvisDriver {
 export interface FakeMarvisDriver extends MarvisDriver {
   readonly clicks: Array<{ sessionId: string; cardId: string; choice: 'confirm' | 'cancel' }>;
   readonly actions: Array<Record<string, unknown>>;
+  /** 每次查卡记下会话编号和有没有要求保留本人当前会话。 */
+  readonly reads: Array<{ sessionId: string; keepActive: boolean }>;
+  /** 真正切过去的会话（showConversation 调用）。 */
+  readonly shown: string[];
+  /** 点完卡后还原回本人原来那个会话。 */
+  readonly restores: string[];
+  /** 本人正看着的会话；测试可写它来模拟本人中途切走。 */
+  activeId: string;
+  peek(): Promise<{
+    activeId: string;
+    focused: boolean;
+    rows: ReadonlyArray<Record<string, unknown>>;
+  } | null>;
+  showBadge(on: boolean): Promise<unknown>;
+  showConversation(sessionId: string): Promise<unknown>;
 }
 export declare function createFakeMarvisDriver(options?: Record<string, unknown>): FakeMarvisDriver;

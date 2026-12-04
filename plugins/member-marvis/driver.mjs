@@ -535,6 +535,24 @@ export function createMarvisDriver(options = {}) {
     }
   }
 
+  /** 只读当前侧栏选中的会话编号：不点列表，也不改当前会话。 */
+  async function currentConversationId() {
+    await ensurePage();
+    return String(
+      (await page.evaluate(
+        `(() => { const active = activeItem(); return active ? keyOf(active) : ''; })()`,
+      )) ?? '',
+    );
+  }
+
+  /** 本人还看着我们切过去的那个会话才还原；已经切到别的会话就不拉回来。 */
+  async function restoreConversation(saved, switchedTo) {
+    if (saved === '' || saved === switchedTo) return false;
+    if ((await currentConversationId()) !== switchedTo) return false;
+    await withUiLock(() => openConversation(page, saved));
+    return true;
+  }
+
   async function getReply(sessionId) {
     await ensurePage();
     return withUiLock(async () => {
@@ -567,11 +585,14 @@ export function createMarvisDriver(options = {}) {
     });
   }
 
-  async function listPendingCards(sessionId) {
+  async function listPendingCards(sessionId, options = {}) {
     await ensurePage();
-    return withUiLock(async () => {
-      await openConversation(page, sessionId);
-      const cards = await page.evaluate(`(() => {
+    // 轮询查卡：记住本人正看的会话，读完就还原；不把界面留在那儿。
+    const saved = options?.keepActive === true ? await currentConversationId() : '';
+    const read = () =>
+      withUiLock(async () => {
+        await openConversation(page, sessionId);
+        const cards = await page.evaluate(`(() => {
         const turn = findTurn(${JSON.stringify(sessionId)});
         if (!turn) return [];
         const cards = askCards(turn.all('*'));
@@ -581,8 +602,13 @@ export function createMarvisDriver(options = {}) {
           return askInfo(card, indexOfType);
         }).filter(Boolean);
       })()`);
-      return Array.isArray(cards) ? cards : [];
-    });
+        return Array.isArray(cards) ? cards : [];
+      });
+    try {
+      return await read();
+    } finally {
+      if (saved !== '') await restoreConversation(saved, sessionId);
+    }
   }
 
   /**
@@ -591,22 +617,25 @@ export function createMarvisDriver(options = {}) {
    */
   async function clickCard(sessionId, cardId, choice) {
     await ensurePage();
-    return withUiLock(async () => {
-      await openConversation(page, sessionId);
-      const txnId = String(cardId) + '@' + Date.now();
-      const confirmChoice = choice === 'confirm';
-      const stepData = (step) => ({
-        txnId,
-        cardId: String(cardId),
-        sessionId,
-        choice,
-        step,
-        at: Date.now(),
-      });
-      writeProgress(stepData('opened'));
+    // 真要点卡：先记下本人正看的会话，点完（包括放弃）都还原；本人中途切走就不拉回来。
+    const saved = await currentConversationId();
+    const click = () =>
+      withUiLock(async () => {
+        await openConversation(page, sessionId);
+        const txnId = String(cardId) + '@' + Date.now();
+        const confirmChoice = choice === 'confirm';
+        const stepData = (step) => ({
+          txnId,
+          cardId: String(cardId),
+          sessionId,
+          choice,
+          step,
+          at: Date.now(),
+        });
+        writeProgress(stepData('opened'));
 
-      // 每步动手前都重新找一次卡片、重新看按钮状态；编号对不上或已确认就返回 mismatch。
-      const verify = `
+        // 每步动手前都重新找一次卡片、重新看按钮状态；编号对不上或已确认就返回 mismatch。
+        const verify = `
         const activeNow = activeItem();
         if (!activeNow || keyOf(activeNow) !== ${JSON.stringify(sessionId)}) return { error: '会话已切走，放弃这张卡', mismatch: true };
         const turnNow = findTurn(${JSON.stringify(sessionId)});
@@ -617,14 +646,14 @@ export function createMarvisDriver(options = {}) {
         if (!infoNow) return { error: '卡片已确认、禁用或带测试标记，放弃这张卡', mismatch: true };
       `;
 
-      const abandon = (message) => {
-        log('[marvis] 放弃自动确认卡片 ' + String(cardId) + '：' + message);
-        clearProgress();
-        throw new Error(message);
-      };
+        const abandon = (message) => {
+          log('[marvis] 放弃自动确认卡片 ' + String(cardId) + '：' + message);
+          clearProgress();
+          throw new Error(message);
+        };
 
-      writeProgress(stepData('selecting'));
-      const selectResult = await page.evaluate(`(async () => {
+        writeProgress(stepData('selecting'));
+        const selectResult = await page.evaluate(`(async () => {
 ${verify}
         if (!${confirmChoice ? 'true' : 'false'} || !infoNow.needSelect) return { ok: true, needPick: infoNow.needPick === true };
         const selectAll = cardNow.querySelector('[dt-eid="xiaobao_ask_user_file_select_all"]');
@@ -632,11 +661,11 @@ ${verify}
         selectAll.click();
         return { ok: true, needPick: infoNow.needPick === true };
       })()`);
-      if (selectResult?.ok !== true) abandon(String(selectResult?.error ?? '全选前重查失败'));
+        if (selectResult?.ok !== true) abandon(String(selectResult?.error ?? '全选前重查失败'));
 
-      if (confirmChoice && selectResult.needPick === true) {
-        writeProgress(stepData('picking'));
-        const pickResult = await page.evaluate(`(async () => {
+        if (confirmChoice && selectResult.needPick === true) {
+          writeProgress(stepData('picking'));
+          const pickResult = await page.evaluate(`(async () => {
 ${verify}
           const picks = askOptionEls(cardNow);
           if (picks.length > 1) {
@@ -651,24 +680,26 @@ ${verify}
           option.click();
           return { ok: true };
         })()`);
-        if (pickResult?.needsHuman === true) {
-          // 卡上有两个及以上方案：不替你选，只标成要本人选，由服务层发通知把人叫来。
-          const picks = Array.isArray(pickResult.options) ? pickResult.options.map(String) : [];
-          writeProgress(stepData('needs_human'));
-          clearProgress();
-          log('[marvis] 卡片 ' + String(cardId) + ' 上有 ' + picks.length + ' 个方案，留给本人选');
-          throw Object.assign(new Error('卡上有 ' + picks.length + ' 个方案，等本人选'), {
-            code: 'needs_human_options',
-            cardId: String(cardId),
-            options: picks,
-            question: String(pickResult.question ?? ''),
-          });
+          if (pickResult?.needsHuman === true) {
+            // 卡上有两个及以上方案：不替你选，只标成要本人选，由服务层发通知把人叫来。
+            const picks = Array.isArray(pickResult.options) ? pickResult.options.map(String) : [];
+            writeProgress(stepData('needs_human'));
+            clearProgress();
+            log(
+              '[marvis] 卡片 ' + String(cardId) + ' 上有 ' + picks.length + ' 个方案，留给本人选',
+            );
+            throw Object.assign(new Error('卡上有 ' + picks.length + ' 个方案，等本人选'), {
+              code: 'needs_human_options',
+              cardId: String(cardId),
+              options: picks,
+              question: String(pickResult.question ?? ''),
+            });
+          }
+          if (pickResult?.ok !== true) abandon(String(pickResult?.error ?? '选选项前重查失败'));
         }
-        if (pickResult?.ok !== true) abandon(String(pickResult?.error ?? '选选项前重查失败'));
-      }
 
-      writeProgress(stepData('confirming'));
-      const finalResult = await page.evaluate(`(async () => {
+        writeProgress(stepData('confirming'));
+        const finalResult = await page.evaluate(`(async () => {
 ${verify}
         let wanted = ${confirmChoice ? 'askAction(cardNow, true)' : 'askAction(cardNow, false)'};
         for (let i = 0; i < 12 && ${confirmChoice ? 'true' : 'false'} && wanted && askDisabled(wanted); i += 1) {
@@ -688,12 +719,17 @@ ${verify}
         wanted.click();
         return { ok: true, option: askText(wanted) };
       })()`);
-      if (finalResult?.ok !== true) abandon(String(finalResult?.error ?? '点确认前重查失败'));
+        if (finalResult?.ok !== true) abandon(String(finalResult?.error ?? '点确认前重查失败'));
 
-      writeProgress(stepData('clicked'));
-      clearProgress();
-      return finalResult;
-    });
+        writeProgress(stepData('clicked'));
+        clearProgress();
+        return finalResult;
+      });
+    try {
+      return await click();
+    } finally {
+      if (saved !== '') await restoreConversation(saved, sessionId);
+    }
   }
 
   /**

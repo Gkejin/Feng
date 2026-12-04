@@ -9,8 +9,17 @@ export function createFakeMarvisDriver(options = {}) {
   const conversations = new Map();
   const clicks = [];
   const actions = [];
+  const reads = [];
+  const shown = [];
+  const restores = [];
   let seq = 0;
+  let activeId = typeof options.activeId === 'string' ? options.activeId : '';
+  const focused = options.focused !== false;
   const maxPolls = typeof options.maxPolls === 'number' ? options.maxPolls : 10;
+  const shownRecord = (id) => {
+    activeId = id;
+    shown.push(id);
+  };
 
   function cardFor(text) {
     if (text.includes('选方案')) {
@@ -50,11 +59,57 @@ export function createFakeMarvisDriver(options = {}) {
     ];
   }
 
+  async function clickCardNow(sessionId, cardId, choice) {
+    const item = conversations.get(sessionId);
+    const card = item?.cards.find(
+      (entry) => entry.cardId === cardId || entry.fingerprint === cardId,
+    );
+    if (card === undefined) {
+      throw new Error(`假 Marvis 里找不到确认卡片：${textOf(cardId)}`);
+    }
+    if (
+      card.answered === true ||
+      card.historical === true ||
+      card.test === true ||
+      (card.disabled === true && card.needSelect !== true && card.needPick !== true)
+    ) {
+      throw new Error('假 Marvis 拒绝点击历史、禁用或测试卡片');
+    }
+    if (choice === 'confirm' && card.needSelect === true) {
+      actions.push({ sessionId, cardId, action: 'select-all' });
+      card.needSelect = false;
+    }
+    if (card.needPick === true && (card.options?.length ?? 0) > 1) {
+      // 卡上多个方案：真驱动也不点，这里照真驱动抛一样的标记。
+      throw Object.assign(new Error(`假 Marvis：卡上有 ${card.options.length} 个方案，等本人选`), {
+        code: 'needs_human_options',
+        options: [...card.options],
+      });
+    }
+    if (choice === 'confirm' && card.needPick === true) {
+      actions.push({ sessionId, cardId, action: 'pick-option', option: card.options?.[0] });
+      card.needPick = false;
+    }
+    card.answered = true;
+    card.choice = choice;
+    clicks.push({ sessionId, cardId, choice });
+    return { ok: true, choice };
+  }
+
   return {
     readonly: Object.freeze({ fake: true, maxPolls }),
     clicks,
     actions,
+    reads,
+    shown,
+    restores,
     conversations,
+    get activeId() {
+      return activeId;
+    },
+    set activeId(value) {
+      activeId = String(value ?? '');
+    },
     async connect() {
       return { action: 'reuse', launched: false };
     },
@@ -86,7 +141,9 @@ export function createFakeMarvisDriver(options = {}) {
       }
       return { stopped: item !== undefined };
     },
-    async listPendingCards(sessionId) {
+    // 查卡只读：不点侧栏、不改本人正看的会话，只记下调用方有没有要求保留当前会话。
+    async listPendingCards(sessionId, opts = {}) {
+      reads.push({ sessionId, keepActive: opts?.keepActive === true });
       const item = conversations.get(sessionId);
       if (item === undefined) {
         return [];
@@ -102,40 +159,35 @@ export function createFakeMarvisDriver(options = {}) {
         .map((card) => ({ ...card }));
     },
     async clickCard(sessionId, cardId, choice) {
-      const item = conversations.get(sessionId);
-      const card = item?.cards.find(
-        (entry) => entry.cardId === cardId || entry.fingerprint === cardId,
-      );
-      if (card === undefined) {
-        throw new Error(`假 Marvis 里找不到确认卡片：${textOf(cardId)}`);
+      const saved = activeId;
+      if (saved !== '' && saved !== sessionId) {
+        activeId = sessionId;
       }
-      if (
-        card.answered === true ||
-        card.historical === true ||
-        card.test === true ||
-        (card.disabled === true && card.needSelect !== true && card.needPick !== true)
-      ) {
-        throw new Error('假 Marvis 拒绝点击历史、禁用或测试卡片');
+      try {
+        return await clickCardNow(sessionId, cardId, choice);
+      } finally {
+        // 本人中途切到别的会话就不拉回来；还看着目标会话才切回原来那个。
+        if (saved !== '' && saved !== sessionId && activeId === sessionId) {
+          activeId = saved;
+          restores.push(saved);
+        }
       }
-      if (choice === 'confirm' && card.needSelect === true) {
-        actions.push({ sessionId, cardId, action: 'select-all' });
-        card.needSelect = false;
-      }
-      if (card.needPick === true && (card.options?.length ?? 0) > 1) {
-        // 卡上多个方案：真驱动也不点，这里照真驱动抛一样的标记。
-        throw Object.assign(
-          new Error(`假 Marvis：卡上有 ${card.options.length} 个方案，等本人选`),
-          { code: 'needs_human_options', options: [...card.options] },
-        );
-      }
-      if (choice === 'confirm' && card.needPick === true) {
-        actions.push({ sessionId, cardId, action: 'pick-option', option: card.options?.[0] });
-        card.needPick = false;
-      }
-      card.answered = true;
-      card.choice = choice;
-      clicks.push({ sessionId, cardId, choice });
-      return { ok: true, choice };
+    },
+    async peek() {
+      return {
+        activeId,
+        focused,
+        rows: [...conversations.values()].map((item) => ({
+          sessionId: item.sessionId,
+          status: item.status,
+        })),
+      };
+    },
+    async showBadge(on) {
+      return on;
+    },
+    async showConversation(id) {
+      shownRecord(id);
     },
     async dispose() {
       conversations.clear();
