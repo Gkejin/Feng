@@ -701,8 +701,13 @@ ${verify}
           if (pickResult?.needsHuman === true) {
             // 卡上有两个及以上方案：不替你选，只标成要本人选，由服务层发通知把人叫来。
             const picks = Array.isArray(pickResult.options) ? pickResult.options.map(String) : [];
-            writeProgress(stepData('needs_human'));
-            clearProgress();
+            // 进度留成「要本人选」，不马上清：重启后还认得出这张卡是留给本人的，不重复叫、
+            // 也不替你选；本人挑过后重启恢复才清掉。
+            writeProgress({
+              ...stepData('needs_human'),
+              options: picks,
+              question: String(pickResult.question ?? ''),
+            });
             log(
               '[marvis] 卡片 ' + String(cardId) + ' 上有 ' + picks.length + ' 个方案，留给本人选',
             );
@@ -767,6 +772,8 @@ ${verify}
       return { recovered: false };
     }
     let state = 'unknown';
+    // 记录留不留：要本人选的卡和会话还挂在 requires_action 时留着，其余按原样清掉重查。
+    let keep = false;
     try {
       if (page === null || page.closed === true) {
         if (!(await cdpUp())) {
@@ -779,41 +786,59 @@ ${verify}
       const cardId = String(pending.cardId ?? '');
       if (sessionId !== '') {
         await openConversation(page, sessionId);
-        const list = await page.evaluate(`(() => {
+        const listed = await page.evaluate(`(() => {
           const turn = findTurn(${JSON.stringify(sessionId)});
           const cards = turn ? askCards(turn.all('*')) : [];
-          return cards.map((card) => {
-            const index = cards.filter((other) => askType(other.getAttribute('dt-eid')) === askType(card.getAttribute('dt-eid'))).indexOf(card);
-            const eid = card.getAttribute('dt-eid') || '';
-            const fingerprint = askFingerprint(card, index);
-            const yes = askAction(card, true);
-            const cancel = askAction(card, false);
-            return {
-              eid,
-              fingerprint,
-              cardId: eid + '#' + fingerprint,
-              done: !yes || askTestNode(card) || askDone(yes) || !!(cancel && askDisabled(cancel)),
-            };
-          });
+          const row = [...document.querySelectorAll('[dt-eid="sidebar_conversation_item"]')].find((e) => keyOf(e) === ${JSON.stringify(sessionId)});
+          return {
+            status: row ? normalizeStatus(parseStatus(row.getAttribute('dt-params'))) : '',
+            cards: cards.map((card) => {
+              const index = cards.filter((other) => askType(other.getAttribute('dt-eid')) === askType(card.getAttribute('dt-eid'))).indexOf(card);
+              const eid = card.getAttribute('dt-eid') || '';
+              const fingerprint = askFingerprint(card, index);
+              const yes = askAction(card, true);
+              const cancel = askAction(card, false);
+              return {
+                eid,
+                fingerprint,
+                cardId: eid + '#' + fingerprint,
+                done: !yes || askTestNode(card) || askDone(yes) || !!(cancel && askDisabled(cancel)),
+              };
+            }),
+          };
         })()`);
-        const mine = Array.isArray(list)
-          ? list.find(
-              (item) =>
-                item.eid === cardId || item.fingerprint === cardId || item.cardId === cardId,
-            )
-          : undefined;
-        state = mine === undefined || mine.done === true ? 'done' : 'waiting';
+        const cards = Array.isArray(listed?.cards) ? listed.cards : [];
+        const mine = cards.find(
+          (item) => item.eid === cardId || item.fingerprint === cardId || item.cardId === cardId,
+        );
+        const cardGone = mine === undefined || mine.done === true;
+        // 侧栏状态也是中断点的判据：requires_action 是「有卡在等本人确认」，会话还活着，不算跑完。
+        const stillWaiting = /requires_action/i.test(String(listed?.status ?? ''));
+        if (pending.step === 'needs_human') {
+          // 多方案卡：卡还在就保留记录，重启后仍认得出这是留给本人选的，不重复叫也不替你选；
+          // 本人已经挑过（卡不在待选列表）才清记录。
+          state = cardGone ? 'done' : 'needs_human';
+          keep = state === 'needs_human';
+        } else {
+          state = cardGone && !stillWaiting ? 'done' : 'waiting';
+          // 卡还在就清记录、下一轮从头重查；会话仍挂在 requires_action 时保留记录，等它真正跑完。
+          keep = cardGone && stillWaiting;
+        }
         log(
           '[marvis] 重启恢复：卡片 ' +
             cardId +
-            (state === 'waiting'
-              ? '仍在等确认，清记录让下一轮从头重查'
-              : '已确认或不在列表，清记录'),
+            (state === 'needs_human'
+              ? '留给本人选，保留记录不再重复叫'
+              : state === 'waiting'
+                ? keep
+                  ? '会话仍在等确认（requires_action），保留记录下次再查'
+                  : '仍在等确认，清记录让下一轮从头重查'
+                : '已确认或不在列表，清记录'),
         );
       } else {
         state = 'done';
       }
-      clearProgress();
+      if (!keep) clearProgress();
     } catch (error) {
       log(
         '[marvis] 重启恢复重查失败，保留记录：' +

@@ -228,6 +228,9 @@ function makeDriver(dataDir: string, page: Any, hooks: Any = {}) {
       })) as Any,
     WebSocket: FakeWebSocket as Any,
     dataDir,
+    // 等跑完那一组按小间隔轮询，单测不用真等 30 秒。
+    pollMs: hooks.pollMs,
+    pollAttempts: hooks.pollAttempts,
     log: hooks.log ?? (() => undefined),
   });
 }
@@ -359,7 +362,96 @@ describe('Marvis 自动确认可中断：每张卡记进度，重启先重查', 
       expect(c.options.map((item: Any) => item.clicks)).toEqual([0, 0, 0]);
       expect(c.yes.clicks).toBe(0);
       expect(c.cancel.clicks).toBe(0);
+      // 进度留成「要本人选」，不再立刻清掉：重启后才认得出这张卡是留给本人的。
+      expect(readProgress(dataDir)?.step).toBe('needs_human');
+      await driver.dispose();
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('多方案卡标成要本人选后重启：不再重复叫、也不替人选，本人挑过才清记录', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'marvis-int-human-'));
+    try {
+      const page = createPage();
+      const c = setupConfirmCard(page.body, {
+        pick: true,
+        text: '用哪种方式改？',
+        options: ['方式甲', '方式乙', '方式丙'],
+      });
+      const first: Any = makeDriver(dataDir, page);
+      let caught: Any = null;
+      try {
+        await first.clickCard('conv_t', 'xiaobao_ask_user_text', 'confirm');
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught?.code).toBe('needs_human_options');
+      const saved = readProgress(dataDir);
+      expect(saved?.step).toBe('needs_human');
+      expect(saved?.cardId).toBe('xiaobao_ask_user_text');
+      expect(saved?.options).toEqual(['方式甲', '方式乙', '方式丙']);
+      await first.dispose();
+
+      // 重启：记录还在，仍报「要本人选」；一轮恢复一项都不点，也不当已经处理完。
+      const second: Any = makeDriver(dataDir, page);
+      expect((await second.recoverProgress())?.state).toBe('needs_human');
+      expect(readProgress(dataDir)?.step).toBe('needs_human');
+      expect(c.options.map((item: Any) => item.clicks)).toEqual([0, 0, 0]);
+      expect(c.yes.clicks).toBe(0);
+      expect(c.cancel.clicks).toBe(0);
+      // 再重启一次也一样：不因为进程重来就把这张卡当新的再叫一遍。
+      expect((await second.recoverProgress())?.state).toBe('needs_human');
+      expect(readProgress(dataDir)?.step).toBe('needs_human');
+      await second.dispose();
+
+      // 本人自己挑过（卡已确认）：记录才清掉。
+      c.yes.text = '已确认';
+      c.cancel.disabled = true;
+      const third: Any = makeDriver(dataDir, page);
+      expect((await third.recoverProgress())?.state).toBe('done');
       expect(readProgress(dataDir)).toBe(null);
+      expect(c.yes.clicks).toBe(0);
+      await third.dispose();
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('requires_action 等着时重启：接着等不当跑完，记录留到真跑完', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'marvis-int-action-'));
+    try {
+      const page = createPage();
+      const c = setupConfirmCard(page.body, { text: '这条改动要现在执行吗？' });
+      c.sidebar.setAttribute('dt-params', 'status=requires_action');
+      const probe: Any = makeDriver(dataDir, page);
+      const listed: Any = await probe.listPendingCards('conv_t');
+      const cardId = String(listed[0]?.cardId);
+      await probe.dispose();
+      const record = {
+        txnId: cardId + '@1',
+        cardId,
+        sessionId: 'conv_t',
+        choice: 'confirm',
+        step: 'confirming',
+        at: 1,
+      };
+      seedProgress(dataDir, record);
+      const driver: Any = makeDriver(dataDir, page, { pollMs: 1, pollAttempts: 2 });
+      // 卡还在、会话 requires_action：接着等，绝不当跑完，也不点确认。
+      expect((await driver.recoverProgress())?.state).toBe('waiting');
+      expect(c.yes.clicks).toBe(0);
+      expect(c.cancel.clicks).toBe(0);
+      // 卡片当下不在列表（还没渲染/在别的轮次）但会话仍 requires_action：保留记录，下次再查。
+      seedProgress(dataDir, { ...record, cardId: 'xiaobao_ask_user_text#text|0|别的卡' });
+      expect((await driver.recoverProgress())?.state).toBe('waiting');
+      expect(readProgress(dataDir)?.step).toBe('confirming');
+      // 等跑完那一步也认 requires_action：不算跑完，继续等。
+      expect(await driver.waitDone('conv_t')).toBe(false);
+      // 真跑完了（状态回到 completed）才算跑完。
+      c.sidebar.setAttribute('dt-params', 'status=completed');
+      expect(await driver.waitDone('conv_t')).toBe(true);
+      expect(c.yes.clicks).toBe(0);
       await driver.dispose();
     } finally {
       rmSync(dataDir, { recursive: true, force: true });
