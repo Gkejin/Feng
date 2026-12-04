@@ -2302,6 +2302,7 @@ ipcMain.handle(HOST_DISPATCH_COMMAND_CHANNEL, async (event, payload: unknown) =>
     'handoff',
     'pause',
     'resume',
+    'stopTask',
     'setReadOnly',
     'operation',
     'groupMessage',

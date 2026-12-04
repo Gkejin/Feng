@@ -29,7 +29,8 @@
     "dispatchCommands": [
       "resolveDecision",
       "pause",
-      "resume"
+      "resume",
+      "stopTask"
     ]
   },
   "dependencies": {
