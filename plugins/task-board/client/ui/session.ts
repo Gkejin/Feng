@@ -91,6 +91,8 @@ export interface CenterTaskItem {
   readonly blocked: string;
   /** 界面发的粗任务：只写了标题，等主助手补全步骤和验收再派。 */
   readonly needsSplit: boolean;
+  /** 在右栏点过「停下」放回排队的：停在队里不自动再派，点「接着派」才派。 */
+  readonly held: boolean;
   readonly claimMemberId: string;
   /** 主会话（Claude、Antigravity 这类）自己接的，不是成员经派活领的。 */
   readonly claimBySelf: boolean;

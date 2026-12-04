@@ -1,6 +1,6 @@
 /**
- * 右栏对任务中心能做的几件事：取消、放回排队、重新打开、翻已结束，加上停下在跑的。
- * 前四件带 requestId 发 center 命令，等 task-board/state 里 center.lastResult 同一个 requestId 的回执；
+ * 右栏对任务中心能做的几件事：取消、放回排队、重新打开、停下的接着派、翻已结束，加上停下在跑的。
+ * 停下以外的都带 requestId 发 center 命令，等 task-board/state 里 center.lastResult 同一个 requestId 的回执；
  * 15 秒没回算失败。身份由外壳去掉、后端一律按本人收，能做什么由后端卡。停下走派活命令，见 stopTask。
  */
 import { messageOf, type PluginHost } from '@host';
@@ -11,7 +11,7 @@ export type CenterActionResult =
   | { readonly ok: true; readonly reply: Readonly<Record<string, unknown>> }
   | { readonly ok: false; readonly reason: string };
 
-type CenterAction = 'cancel' | 'reassign' | 'reopen' | 'finishedPage';
+type CenterAction = 'cancel' | 'reassign' | 'reopen' | 'release' | 'finishedPage';
 
 const STATE_EVENT = 'task-board/state';
 const WAIT_MS = 15_000;
@@ -80,6 +80,11 @@ export function requeueTask(host: PluginHost, taskId: string): Promise<CenterAct
 /** 取消的重新打开，回到排队中。 */
 export function reopenTask(host: PluginHost, taskId: string): Promise<CenterActionResult> {
   return sendCenterAction(host, 'reopen', { taskId });
+}
+
+/** 点过停下、停在队里的接着派：清掉停住，照常排队等派。 */
+export function releaseTask(host: PluginHost, taskId: string): Promise<CenterActionResult> {
+  return sendCenterAction(host, 'release', { taskId });
 }
 
 /**

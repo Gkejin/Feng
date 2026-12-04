@@ -294,9 +294,11 @@ export function TaskBoard() {
           ? '没开动：自动派给成员关着'
           : lists.queued.length > 0 && lists.queued.every((task) => task.needsSplit)
             ? '没开动：排队的都在等主助手补步骤'
-            : blocked !== ''
-              ? `没开动：${blocked}`
-              : '没开动：派活程序还没派出';
+            : lists.queued.length > 0 && lists.queued.every((task) => task.held)
+              ? '没开动：排队的都停下了，点开一件点「接着派」'
+              : blocked !== ''
+                ? `没开动：${blocked}`
+                : '没开动：派活程序还没派出';
   const isEmpty =
     board.loaded &&
     center.tasks.length === 0 &&

@@ -198,15 +198,18 @@ export interface StopMark {
 }
 
 /**
- * 点过「停下」的件现在算什么：停的那个会话放回了排队是「停下了」；还是那一次领取、没等太久是「正在停」；
- * 换了人领、做完、取消、等太久都回空串，调用方把记号丢掉，免得以后别的原因回到排队时又标成停下。
+ * 点过「停下」的件现在算什么：后端记着停住（held）的、或停的那个会话放回了排队是「停下了」；
+ * 还是那一次领取、没等太久是「正在停」；换了人领、做完、取消、等太久都回空串，
+ * 调用方把记号丢掉，免得以后别的原因回到排队时又标成停下。
  */
 export function stopStateOf(
   task: CenterTaskItem | undefined,
   mark: StopMark | undefined,
   now: number,
 ): 'stopping' | 'stopped' | '' {
-  if (task === undefined || mark === undefined) return '';
+  if (task === undefined) return '';
+  if (task.status === 'open' && task.held) return 'stopped';
+  if (mark === undefined) return '';
   if (task.status === 'open') {
     return mark.sessionId === '' || task.lastSessionId === mark.sessionId ? 'stopped' : '';
   }

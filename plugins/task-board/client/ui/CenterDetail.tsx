@@ -2,7 +2,13 @@ import { useState } from 'react';
 import { clock, dayLabel, useHost } from '@host';
 import type { CenterEventItem, CenterTaskItem } from './session';
 import { Delivery, HandoffExport } from './CenterDelivery';
-import { cancelTask, reopenTask, requeueTask, type CenterActionResult } from './center-actions';
+import {
+  cancelTask,
+  releaseTask,
+  reopenTask,
+  requeueTask,
+  type CenterActionResult,
+} from './center-actions';
 import { doerOf, type SectionKey } from './center-view';
 
 /** 点开一件只看最近几条动静，全部记录在存档里。 */
@@ -45,12 +51,12 @@ function leadOf(
   return rowText;
 }
 
-type ActionKind = 'stop' | 'cancel' | 'requeue' | 'reopen';
+type ActionKind = 'stop' | 'release' | 'cancel' | 'requeue' | 'reopen';
 
-/** 按状态最多两个动作；改动没合进去的、等本人的这里不给动作。 */
+/** 按状态最多两个动作；改动没合进去的、等本人的这里不给动作。停下的件停在队里，先给「接着派」。 */
 function actionsOf(task: CenterTaskItem, section: SectionKey): readonly ActionKind[] {
   if (section === 'running') return ['stop'];
-  if (section === 'queued') return ['cancel'];
+  if (section === 'queued') return task.held ? ['release', 'cancel'] : ['cancel'];
   if (section === 'stuck' && task.mergeStatus !== 'blocked') return ['requeue', 'cancel'];
   if (section === 'finished' && task.status === 'cancelled') return ['reopen'];
   return [];
@@ -58,6 +64,7 @@ function actionsOf(task: CenterTaskItem, section: SectionKey): readonly ActionKi
 
 const ACTION_TEXT: Readonly<Record<ActionKind, string>> = {
   stop: '停下',
+  release: '接着派',
   cancel: '取消',
   requeue: '重新排队',
   reopen: '重新打开',
@@ -114,6 +121,7 @@ export function CenterDetail({
     let result: CenterActionResult;
     if (kind === 'cancel') result = await cancelTask(host, task.id);
     else if (kind === 'requeue') result = await requeueTask(host, task.id);
+    else if (kind === 'release') result = await releaseTask(host, task.id);
     else result = await reopenTask(host, task.id);
     setBusy('');
     if (!result.ok) {
