@@ -4,6 +4,7 @@ import type { CenterTaskItem, TaskItem } from './session';
 import { PlainRow, SectionHead, TaskRow, type RowKit } from './CenterRows';
 import { oldRunningText } from './CenterSections';
 import { doerName, doerOf, runningMeta } from './center-view';
+import { idleReason, laneRoom, type MemberCapacity } from './capacity';
 
 /** 群里正在回话的一位成员：不是任务中心里的件，也算在做事。 */
 export interface LiveReply {
@@ -20,14 +21,15 @@ interface Lane {
 }
 
 /**
- * 进行中：一个成员一组，组头是印章、名字和「在做 N」，组里每件一行。
- * 没活的成员收成组尾一行；进行中为 0 而排队有活时，用一行说破为什么没开动。
+ * 进行中：一个成员一组，组头是印章、名字和「在做 N」，知道名额时接「空 M」「已满」或卡着的原因。
+ * 没活的成员收成组尾一行，额度用完、在休息、内存不够的分开写；进行中为 0 而排队有活时，用一行说破为什么没开动。
  */
 export function RunningSection({
   tasks,
   oldTasks,
   live,
   members,
+  capacity,
   pausedIds,
   lookOf,
   kit,
@@ -38,6 +40,7 @@ export function RunningSection({
   readonly oldTasks: readonly TaskItem[];
   readonly live: readonly LiveReply[];
   readonly members: readonly MemberOption[];
+  readonly capacity: readonly MemberCapacity[];
   readonly pausedIds: ReadonlySet<string>;
   readonly lookOf: (memberId: string) => MemberLook;
   readonly kit: RowKit;
@@ -102,8 +105,24 @@ export function RunningSection({
   const off = idle.filter((member) => member.onDuty === false);
   const paused = idle.filter((member) => member.onDuty !== false && pausedIds.has(member.id));
   const free = idle.filter((member) => member.onDuty !== false && !pausedIds.has(member.id));
+  const capOf = (memberId: string): MemberCapacity | undefined =>
+    capacity.find((item) => item.id === memberId);
+  const roomOf = (lane: Lane): string =>
+    laneRoom(
+      capacity.find((item) => nameOf(item.id) === lane.name),
+      lane.rows.length,
+    );
+  // 没活又派不出去的（额度用完、在休息、内存不够）不算空着，按原因各写一截。
+  const held = new Map<string, MemberOption[]>();
+  const open: MemberOption[] = [];
+  for (const member of free) {
+    const reason = idleReason(capOf(member.id));
+    if (reason === '') open.push(member);
+    else held.set(reason, [...(held.get(reason) ?? []), member]);
+  }
   const idleText = [
-    free.length > 0 ? `空着：${listOf(free)}` : '',
+    open.length > 0 ? `空着：${listOf(open)}` : '',
+    ...[...held].map(([reason, items]) => `${reason}：${listOf(items)}`),
     paused.length > 0 ? `暂停着：${listOf(paused)}` : '',
     off.length > 0 ? `没开：${listOf(off)}` : '',
   ]
@@ -116,27 +135,33 @@ export function RunningSection({
       <SectionHead title="进行中" count={total} />
       {why !== '' && <p className="tc-why">{why}</p>}
       {total === 0 && why === '' && <p className="tc-empty">没有成员在做事</p>}
-      {ordered.map((lane) => (
-        <div
-          key={lane.name}
-          className="tc-lane"
-          role="group"
-          aria-label={`${lane.name}在做 ${String(lane.rows.length)} 件`}
-        >
-          <h4 className="tc-lane-head">
-            <span
-              className={lane.color === '' ? 'seal is-all' : 'seal'}
-              style={lane.color === '' ? undefined : { background: lane.color }}
-              aria-hidden="true"
-            >
-              {sealText(lane.name)}
-            </span>
-            <span className="tc-lane-name">{lane.name}</span>
-            <span className="tc-count">在做 {lane.rows.length}</span>
-          </h4>
-          <ul className="tc-list">{lane.rows}</ul>
-        </div>
-      ))}
+      {ordered.map((lane) => {
+        const room = roomOf(lane);
+        return (
+          <div
+            key={lane.name}
+            className="tc-lane"
+            role="group"
+            aria-label={`${lane.name}在做 ${String(lane.rows.length)} 件${room === '' ? '' : `，${room}`}`}
+          >
+            <h4 className="tc-lane-head">
+              <span
+                className={lane.color === '' ? 'seal is-all' : 'seal'}
+                style={lane.color === '' ? undefined : { background: lane.color }}
+                aria-hidden="true"
+              >
+                {sealText(lane.name)}
+              </span>
+              <span className="tc-lane-name">{lane.name}</span>
+              <span className="tc-count">
+                在做 {lane.rows.length}
+                {room === '' ? '' : ` · ${room}`}
+              </span>
+            </h4>
+            <ul className="tc-list">{lane.rows}</ul>
+          </div>
+        );
+      })}
       {idleText !== '' && <p className="tc-idle">{idleText}</p>}
     </section>
   );

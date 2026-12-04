@@ -32,6 +32,7 @@ import { RunningSection, type LiveReply } from './CenterRunning';
 import { FinishedSection } from './CenterFinished';
 import { CenterSwitches } from './CenterSwitches';
 import { reopenTask } from './center-actions';
+import { blockedText } from './capacity';
 import {
   doerName,
   isFinishedTask,
@@ -259,6 +260,7 @@ export function TaskBoard() {
   const decided = decidedCards(approvals);
   const runningCount = lists.running.length + oldRunning.length + live.length;
   const queuedCount = lists.queued.length + oldQueued.length;
+  const blocked = blockedText(board.capacity, nameOf);
   const why =
     runningCount > 0 || queuedCount === 0
       ? ''
@@ -268,7 +270,9 @@ export function TaskBoard() {
           ? '没开动：自动派给成员关着'
           : lists.queued.length > 0 && lists.queued.every((task) => task.needsSplit)
             ? '没开动：排队的都在等主助手补步骤'
-            : '没开动：派活程序还没派出';
+            : blocked !== ''
+              ? `没开动：${blocked}`
+              : '没开动：派活程序还没派出';
   const isEmpty =
     board.loaded &&
     center.tasks.length === 0 &&
@@ -453,6 +457,7 @@ export function TaskBoard() {
             oldTasks={oldRunning}
             live={live}
             members={workspace.availableMembers}
+            capacity={board.capacity}
             pausedIds={new Set(Object.keys(workspace.memberPauses))}
             lookOf={lookOf}
             kit={kit}

@@ -14,6 +14,7 @@ import {
   type PluginHost,
 } from '@host';
 import { pluginEventOwner } from '@feng/contracts';
+import { parseCapacity, type MemberCapacity } from './capacity';
 
 export interface TaskItem {
   readonly id: string;
@@ -225,6 +226,8 @@ export interface TaskBoardData {
   readonly decisions: readonly DecisionItem[];
   readonly usageByGroup: readonly UsageByGroupItem[];
   readonly center: CenterData;
+  /** 派活给的逐成员名额，组头「空 M」「已满」和没开动的原因靠它。 */
+  readonly capacity: readonly MemberCapacity[];
 }
 
 const EMPTY_CENTER: CenterData = {
@@ -250,6 +253,7 @@ const EMPTY: TaskBoardData = {
   decisions: [],
   usageByGroup: [],
   center: EMPTY_CENTER,
+  capacity: [],
 };
 
 function parseUsage(value: unknown): UsageByGroupItem | null {
@@ -538,6 +542,7 @@ export function parseTaskBoardState(value: unknown): TaskBoardData {
     usageByGroup: list(state['usageByGroup'])
       .map(parseUsage)
       .filter((usage): usage is UsageByGroupItem => usage !== null),
+    capacity: parseCapacity(state['members']),
   };
 }
 
