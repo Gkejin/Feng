@@ -14,6 +14,12 @@ import type { AnyApiModel, StreamFn } from '@feng/agent-core';
 
 export const DEFAULT_WATCHDOG_MS = 5 * 60 * 1000;
 
+/** 首包前（连接级卡死，一个流事件都没到）的空闲超时：仍按 5 分钟中止。 */
+export const DEFAULT_PRE_FIRST_EVENT_WATCHDOG_MS = DEFAULT_WATCHDOG_MS;
+
+/** 首包后（已经连上、在想）的空闲超时：放宽，避免长思考被误杀成 idle timeout。 */
+export const DEFAULT_POST_FIRST_EVENT_WATCHDOG_MS = 15 * 60 * 1000;
+
 /** 单次请求的输出额度下限：上下文再满也不让额度被夹到只剩几百 token。 */
 export const MIN_OUTPUT_TOKENS = 4096;
 
@@ -105,12 +111,23 @@ function errorResult(model: AnyApiModel, error: unknown): AssistantMessage {
   };
 }
 
+/** length 续写时给外层看门狗报「有流事件」的保活口子。 */
+export interface LengthContinuationOptions {
+  /** 每收到一个来源流事件就调用一次（含续写段 attempt>0 的事件），用于刷新空闲看门狗。 */
+  onStreamEvent?: () => void;
+}
+
 /**
  * 包住 StreamFn：length 截断时自动续写。
  * 续写的请求把半截助手消息和一句「接着写」放进上下文；对上层仍是一条回复（一个 done），
  * 这样会话循环不会把半截当最终结果，也不会按窗口去压缩。
+ * 续写段（attempt>0）的流事件不重复转发给上层，但会经 onStreamEvent 报给看门狗，
+ * 免得续写期间被空闲看门狗误杀。
  */
-export function withLengthContinuation(inner: StreamFn): StreamFn {
+export function withLengthContinuation(
+  inner: StreamFn,
+  options: LengthContinuationOptions = {},
+): StreamFn {
   return (model, context, streamOptions) => {
     const requestModel = normalizeRequestModel(model);
     const proxy = createAssistantMessageEventStream();
@@ -123,6 +140,7 @@ export function withLengthContinuation(inner: StreamFn): StreamFn {
           const source = await inner(requestModel, nextContext, streamOptions);
           let final: AssistantMessage | undefined;
           for await (const event of source as AsyncIterable<AssistantMessageEvent>) {
+            options.onStreamEvent?.();
             if (event.type === 'done') {
               final = event.message;
               break;
@@ -188,7 +206,10 @@ export function withLengthContinuation(inner: StreamFn): StreamFn {
 }
 
 export interface WatchdogOptions {
+  /** 首包前的空闲超时：连接级卡死（一个流事件都没到）就中止。 */
   timeoutMs?: number;
+  /** 首包后的空闲超时：已经连上、在想，放宽到这个时长。 */
+  postFirstEventTimeoutMs?: number;
   /** 空闲超时发生时调用。调用方在这里记 timeout 事件并执行 agent.abort()。 */
   onIdle: () => void;
   setTimeoutFn?: typeof globalThis.setTimeout;
@@ -218,33 +239,45 @@ function timeoutMessage(model: Parameters<StreamFn>[0]): AssistantMessage {
 
 /** 包住 StreamFn：每个事件都刷新定时器，空闲就回调 onIdle 并结束这次流。 */
 export function withIdleWatchdog(inner: StreamFn, options: WatchdogOptions): StreamFn {
-  const timeoutMs = options.timeoutMs ?? DEFAULT_WATCHDOG_MS;
+  const preFirstEventMs = options.timeoutMs ?? DEFAULT_PRE_FIRST_EVENT_WATCHDOG_MS;
+  const postFirstEventMs = options.postFirstEventTimeoutMs ?? DEFAULT_POST_FIRST_EVENT_WATCHDOG_MS;
   const setTimer = options.setTimeoutFn ?? globalThis.setTimeout;
   const clearTimer = options.clearTimeoutFn ?? globalThis.clearTimeout;
-  const continued = withLengthContinuation(inner);
 
   return async (model, context, streamOptions) => {
-    const source = await continued(model, context, streamOptions);
     const proxy = createAssistantMessageEventStream();
     let timer: ReturnType<typeof globalThis.setTimeout> | undefined;
     let timedOut = false;
     let finished = false;
+    let sawFirstEvent = false;
 
     const arm = () => {
       if (timer !== undefined) clearTimer(timer);
-      timer = setTimer(() => {
-        timedOut = true;
-        try {
-          options.onIdle();
-        } finally {
-          // 流可能永远不吐事件；给代理一个错误事件让它正常收尾。
-          if (!finished) {
-            finished = true;
-            proxy.push({ type: 'error', reason: 'aborted', error: timeoutMessage(model) });
+      timer = setTimer(
+        () => {
+          timedOut = true;
+          try {
+            options.onIdle();
+          } finally {
+            // 流可能永远不吐事件；给代理一个错误事件让它正常收尾。
+            if (!finished) {
+              finished = true;
+              proxy.push({ type: 'error', reason: 'aborted', error: timeoutMessage(model) });
+            }
           }
-        }
-      }, timeoutMs);
+        },
+        sawFirstEvent ? postFirstEventMs : preFirstEventMs,
+      );
     };
+
+    // 续写段（attempt>0）的流事件不转发给上层，但经保活回调刷新看门狗。
+    const continued = withLengthContinuation(inner, {
+      onStreamEvent: () => {
+        sawFirstEvent = true;
+        arm();
+      },
+    });
+    const source = await continued(model, context, streamOptions);
 
     const consume = async () => {
       arm();

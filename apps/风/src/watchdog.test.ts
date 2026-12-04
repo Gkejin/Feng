@@ -2,7 +2,7 @@
 import { mkdtempSync, rmSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createAssistantMessageEventStream,
   type AssistantMessage,
@@ -16,6 +16,7 @@ import {
   MAX_LENGTH_CONTINUATIONS,
   MIN_OUTPUT_TOKENS,
   normalizeRequestModel,
+  withIdleWatchdog,
   withLengthContinuation,
 } from './watchdog.ts';
 
@@ -91,6 +92,7 @@ const settings: Settings = {
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
+  vi.useRealTimers();
   while (cleanups.length > 0) cleanups.pop()?.();
 });
 
@@ -201,5 +203,70 @@ describe('length 截断自动续写', () => {
     const sessions = readdirSync(sessionsDir);
     expect(sessions).toHaveLength(1);
     expect(readFileSync(join(sessionsDir, sessions[0]), 'utf8')).toContain('后面接着写完');
+  });
+});
+
+describe('空闲看门狗分档与续写保活', () => {
+  it('续写段（attempt>0）的流事件也经保活回调报给看门狗', async () => {
+    const keptAlive: number[] = [];
+    const inner: StreamFn = () => {
+      const stream = createAssistantMessageEventStream();
+      queueMicrotask(() => {
+        stream.push({ type: 'start', partial: assistantMessage('', 'length', 10) });
+        stream.push({
+          type: 'done',
+          reason: 'length',
+          message: assistantMessage('半截', 'length', 10),
+        });
+      });
+      return stream;
+    };
+    const stream = await withLengthContinuation(inner, {
+      onStreamEvent: () => keptAlive.push(1),
+    })(model(), emptyContext(), {});
+    const result = await collect(stream);
+
+    expect(result.stopReason).toBe('length');
+    // 每一段（首段 + 每次续写）的 start/done 两个事件都保活一次。
+    expect(keptAlive.length).toBe(2 * (MAX_LENGTH_CONTINUATIONS + 1));
+  });
+
+  it('首包后放宽超时，超过首包前阈值也不误杀', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const onIdle = vi.fn();
+    // 先发一个 start（首包），之后一直不吐事件。
+    const inner: StreamFn = () => {
+      const stream = createAssistantMessageEventStream();
+      queueMicrotask(() => {
+        stream.push({ type: 'start', partial: assistantMessage('', 'stop') });
+      });
+      return stream;
+    };
+    await withIdleWatchdog(inner, {
+      timeoutMs: 1_000,
+      postFirstEventTimeoutMs: 3_000,
+      onIdle,
+    })(model(), emptyContext(), {});
+
+    // 让首包落地并按首包后档重新计时。
+    await vi.advanceTimersByTimeAsync(0);
+    // 首包后 1.5 秒，小于首包后档：不中止。
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(onIdle).not.toHaveBeenCalled();
+    // 首包后累计超过 3 秒，才中止。
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(onIdle).toHaveBeenCalledTimes(1);
+  });
+
+  it('首包前一个流事件都没到，仍按连接档 5 分钟中止', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const onIdle = vi.fn();
+    const inner: StreamFn = () => createAssistantMessageEventStream();
+    await withIdleWatchdog(inner, { timeoutMs: 1_000, onIdle })(model(), emptyContext(), {});
+
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(onIdle).toHaveBeenCalledTimes(1);
   });
 });
