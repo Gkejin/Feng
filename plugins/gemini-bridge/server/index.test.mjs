@@ -1,6 +1,7 @@
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { WebSocket } from 'ws';
 import { tokenPath } from '../connector/config.mjs';
 
 const serverUrl = new URL('./index.mjs', import.meta.url).href;
@@ -62,9 +63,15 @@ async function pickPort() {
 function makeCtx(disk) {
   const listeners = new Map();
   const stops = [];
+  // 插件主动上报都走 ctx.emit，按事件记下来，测试才好核对外壳收到了什么。
+  const events = [];
   return {
+    events,
     fs: () => disk,
-    emit() {},
+    emit(event, payload) {
+      events.push({ event, payload });
+      for (const listener of listeners.get(event) ?? []) listener(payload);
+    },
     on(event, listener) {
       const list = listeners.get(event) ?? [];
       list.push(listener);
@@ -102,6 +109,8 @@ async function applyPlugin(disk, port) {
     ctx.dispose();
   });
   if (!service) throw new Error('插件没登记 service');
+  // 测试要核对插件主动发出的状态事件，把替身记下的事件表挂上去。
+  service.events = ctx.events;
   return service;
 }
 
@@ -150,6 +159,40 @@ afterEach(async () => {
   for (const port of usedPorts.splice(0)) await waitPortFree(port).catch(() => {});
 });
 
+/** 扮扩展那一侧：带口令连上，发 hello，等到 hello-ok 才算真连上。 */
+async function connectExtension(bridge) {
+  const ws = new WebSocket(bridge.url + '?token=' + bridge.token);
+  await new Promise((resolve, reject) => {
+    ws.once('open', resolve);
+    ws.once('error', reject);
+  });
+  const frames = [];
+  ws.on('message', (data) => {
+    try {
+      frames.push(JSON.parse(data.toString('utf8')));
+    } catch {
+      // 坏帧按扩展侧忽略，测试只看发出去的帧。
+    }
+  });
+  ws.send(JSON.stringify({ type: 'hello', version: '1.0.0' }));
+  const deadline = Date.now() + 4000;
+  while (Date.now() <= deadline) {
+    if (frames.some((frame) => frame.type === 'hello-ok')) return { ws, frames };
+    await sleep(20);
+  }
+  throw new Error('等 hello-ok 超时');
+}
+
+/** 等一个条件成立，短轮询，超时抛错，避免测试无限挂着。 */
+async function waitUntil(check, hint, timeoutMs = 4000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() <= deadline) {
+    if (check()) return;
+    await sleep(20);
+  }
+  throw new Error('等' + hint + '超时');
+}
+
 describe('Gemini 应用内插件与连接器共用固定端口和口令', () => {
   it('两次启动读到同一份口令，监听端口不随机漂移', async () => {
     const disk = createMemoryFs();
@@ -197,5 +240,38 @@ describe('Gemini 应用内插件与连接器共用固定端口和口令', () => 
       for (const dispose of disposers.splice(0).reverse()) dispose();
       await new Promise((resolve) => blocker.close(resolve));
     }
+  });
+
+  it('带步骤后缀的 page-changed 仍把问题记成 page-error', async () => {
+    const disk = createMemoryFs();
+    const port = await pickPort();
+    const service = await applyPlugin(disk, port);
+    const bridge = await waitBootstrap(disk);
+    const { ws, frames } = await connectExtension(bridge);
+    disposers.push(() => {
+      try {
+        ws.close();
+      } catch {
+        // 已经断了的连接，忽略。
+      }
+    });
+
+    const id = service.ask('查一下这个题目');
+    // 连上后 pump 立刻把题发出去，等到真正发 ask 帧再回错误，免得错误先到、对不上编号。
+    await waitUntil(
+      () => frames.some((frame) => frame.type === 'ask' && frame.id === id),
+      'ask 帧',
+    );
+    ws.send(JSON.stringify({ type: 'error', id, reason: 'page-changed:deep-research:plus' }));
+
+    await waitUntil(() => service.result(id).status === 'failed', '失败结果');
+    expect(service.result(id)).toMatchObject({
+      status: 'failed',
+      error: 'page-changed:deep-research:plus',
+    });
+    const problems = service.events
+      .filter((item) => item.event === 'gemini-bridge/state')
+      .map((item) => item.payload.state.problem);
+    expect(problems).toContain('page-error');
   });
 });

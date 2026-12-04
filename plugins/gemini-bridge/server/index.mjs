@@ -351,7 +351,9 @@ export default function apply(ctx, resources) {
           if (runningJob !== null && payload['id'] === runningJob.id) {
             const reason = typeof payload['reason'] === 'string' ? payload['reason'] : '';
             if (reason === 'not-logged-in') setProblem('not-logged-in');
-            else if (reason === 'page-changed' || reason === 'no-page') setProblem('page-error');
+            // 扩展会在 page-changed 后面带步骤后缀（如 page-changed:deep-research:plus），按前缀认。
+            else if (reason.startsWith('page-changed') || reason === 'no-page')
+              setProblem('page-error');
             finish(runningJob, 'failed', {
               error: reason !== '' ? reason : '扩展报错',
             });
