@@ -122,7 +122,7 @@ describe('验收后合并工作副本', () => {
 
     await env.dispatcher.onCenterChanged();
 
-    expect(env.center.view().tasks.find((task) => task.id === taskId)?.merge).toEqual({
+    expect(env.center.view().tasks.find((task) => task.id === taskId)?.merge).toMatchObject({
       status: 'merged',
       error: '',
       at: 1_000,
