@@ -54,6 +54,8 @@ function setup(
   const prompts: { sessionId: string; text: string }[] = [];
   const closed: string[] = [];
   const merged: string[] = [];
+  /** 交给工作副本插件并回的那几件：递过去的是整件任务，副本靠里面的工作副本路径认。 */
+  const mergeTasks: { id: string; workspace?: { path?: string } }[] = [];
   const removedWorktrees: string[] = [];
   const mergeLog: number[] = [];
   let mergeActive = 0;
@@ -110,12 +112,13 @@ function setup(
       prompts.push({ sessionId, text }),
     close: ({ sessionId }: { sessionId: string }) => closed.push(sessionId),
     collectChanges: () => options.collect?.() ?? Promise.resolve({ changedFiles: changes }),
-    merge: async (task: { id: string }) => {
+    merge: async (task: { id: string; workspace?: { path?: string } }) => {
       mergeActive += 1;
       mergeLog.push(mergeActive);
       await new Promise((resolve) => setTimeout(resolve, 2));
       mergeActive -= 1;
       merged.push(task.id);
+      mergeTasks.push(task);
       return mergeError === ''
         ? { ok: true }
         : { ok: false, error: mergeError, retryable: mergeRetryable };
@@ -137,6 +140,7 @@ function setup(
     prompts,
     closed,
     merged,
+    mergeTasks,
     removedWorktrees,
     mergeLog,
     setChanges: (next: string[]) => {
@@ -410,6 +414,40 @@ describe('任务中心派活', () => {
     expect(view.tasks.find((task) => task.id === 't1')?.merge?.status).toBe('blocked');
     expect(view.tasks.find((task) => task.id === 't2')?.status).toBe('open');
     expect(env.started).toHaveLength(1);
+  });
+
+  it('验收合并成功后副本交给工作副本插件按撤销期删：这里不删；没并回的不标、不碰', async () => {
+    const env = setup();
+    publish(env);
+    await env.dispatcher.tick();
+    const sessionId = String(env.started[0]?.config['sessionId']);
+    await reply(env, sessionId, '做完了');
+    env.center.accept(scheduler, { taskId: 't1' });
+    await env.dispatcher.onCenterChanged();
+    // 并成：连副本路径一起交给工作副本插件，那边标 merged 并记下时间，撤销期一过由它自动删。
+    expect(env.mergeTasks.map((task) => task.workspace?.path)).toEqual(['D:/副本/t1']);
+    expect(env.center.view().tasks.find((task) => task.id === 't1')?.merge).toMatchObject({
+      status: 'merged',
+      at: 1_000,
+    });
+    // 派活自己不删副本：撤销期内还得能撤。
+    expect(env.removedWorktrees).toEqual([]);
+  });
+
+  it('并回没成、被挡的：不记已合并，也不碰副本', async () => {
+    const env = setup();
+    env.failMerge('冲突 src/a.ts');
+    publish(env);
+    await env.dispatcher.tick();
+    const sessionId = String(env.started[0]?.config['sessionId']);
+    await reply(env, sessionId, '做完了');
+    env.center.accept(scheduler, { taskId: 't1' });
+    await env.dispatcher.onCenterChanged();
+    const task = env.center.view().tasks.find((item) => item.id === 't1');
+    expect(task?.merge).toMatchObject({ status: 'blocked', error: '冲突 src/a.ts' });
+    // 没并成就不标已合并、也不删：副本原样留着等人定冲突。
+    expect(task?.workspace?.path).toBe('D:/副本/t1');
+    expect(env.removedWorktrees).toEqual([]);
   });
 
   it('同仓库两件一起验收：并回逐件串行，不叠着抢锁（L4）', async () => {

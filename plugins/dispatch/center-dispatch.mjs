@@ -1335,6 +1335,8 @@ export function createCenterDispatcher(deps) {
         return;
       }
       mergeAttempts.delete(task.id);
+      // 并回由工作副本插件干：成了的那边把登记标成 merged（带 mergedAt），撤销期一过由它自动删掉副本；
+      // 这里只记结果，不自己删目录；没并成、被挡的那边不动，副本原样留着等人定。
       const recorded = center.mergeDone(DISPATCHER, {
         taskId: task.id,
         ok: result.ok === true,
