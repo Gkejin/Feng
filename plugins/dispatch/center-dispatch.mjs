@@ -1,3 +1,5 @@
+import { heavyModeOf } from './heavy.mjs';
+
 /**
  * 任务中心派活：有能领的活、有空位的成员，就替成员领一件、给它备好工作目录、起会话；
  * 会话说完就把改动交上去等调度验收，出错就按原因记失败、下回换人换模型；通过了就并回去，再看后面那件能不能接着在同一个会话里做。
@@ -188,6 +190,27 @@ function skipReasonText(reason) {
   return SKIP_REASONS[reason] ?? String(reason ?? '');
 }
 
+/**
+ * 派活这一件前先看重活互斥：独占件在跑时一件都不起；轮到独占件而还有会话在跑就跳过、也不插队起后面的件；
+ * 重活（独占和副本）同一时间只跑一件。reason 空串表示能派，stop 表示连后面的件一起停下。
+ * runningModes：在跑的会话各自的重活模式（'独占'|'副本'|null）。
+ */
+/**
+ * @param {*} task
+ * @param {*} runningModes
+ * @returns {{reason: string, stop: boolean}}
+ */
+export function pick(task, runningModes) {
+  const mode = heavyModeOf(task);
+  const modes = Array.isArray(runningModes) ? runningModes : [];
+  if (modes.includes('独占')) return { reason: '独占件在跑', stop: true };
+  if (mode === '独占' && modes.length > 0) return { reason: '等在跑的交回再跑', stop: true };
+  if (mode !== null && modes.some((item) => item === '独占' || item === '副本')) {
+    return { reason: '重活一次一件', stop: false };
+  }
+  return { reason: '', stop: false };
+}
+
 export function createCenterDispatcher(deps) {
   /** 会话编号 → 这个会话在做的任务、谁、这一轮的回复、已经提醒过的版本和退回。 */
   const sessions = new Map();
@@ -245,7 +268,7 @@ export function createCenterDispatcher(deps) {
   }
 
   /** 挑成员：没登录、额度用完、起不来的不派；崩的次数超过它的备用模型数的排除再挑。 */
-  function pick(card, task) {
+  function pickMember(card, task) {
     const duty = {};
     for (const failure of task.failures) {
       if (failure.final || failure.kind === 'cannot_start') duty[failure.memberId] = false;
@@ -366,7 +389,8 @@ export function createCenterDispatcher(deps) {
 
   async function startOne(center, task) {
     const card = center.card(task.id);
-    const { plan, excluded } = pick(card, task);
+    const heavy = heavyModeOf(task);
+    const { plan, excluded } = pickMember(card, task);
     if (plan === null) {
       // 点名的成员选不出来（不在成员表里）和谁都接不了分开记：排查时一眼看出是等人还是没人。
       const pinned = task.pinnedMember ?? '';
@@ -441,6 +465,7 @@ export function createCenterDispatcher(deps) {
       }
       sessions.set(sessionId, {
         taskId: task.id,
+        heavy,
         memberId: plan.memberId,
         model,
         worktreePath: workspace.worktreePath ?? '',
@@ -887,6 +912,11 @@ export function createCenterDispatcher(deps) {
           endRound();
           continue;
         }
+        // 重活互斥：在跑的会话里有独占件就谁都别起；轮到独占件等交回、不插队；重活一次一件。
+        const runningModes = [...sessions.values(), ...drafts.values()].map((entry) => {
+          const running = view.tasks.find((item) => item.id === entry.taskId);
+          return running === undefined ? null : heavyModeOf(running);
+        });
         for (const task of view.tasks) {
           if (task.status !== 'open') continue;
           if (task.needsSplit === true) continue;
@@ -895,9 +925,17 @@ export function createCenterDispatcher(deps) {
             if (/文件被|写范围/u.test(String(task.blocked))) noteSkip(task.id, 'scope_clash');
             continue;
           }
+          const decision = pick(task, runningModes);
+          if (decision.reason !== '') {
+            noteSkip(task.id, decision.reason);
+            if (decision.stop) break;
+            continue;
+          }
           if (await startOne(center, task)) {
             again = true;
             round.dispatched += 1;
+            // 刚起的这件也算在跑：后面还有重活就不再起，两件重活不会在同一轮一起上。
+            runningModes.push(heavyModeOf(task));
           }
         }
         flushSkips();
