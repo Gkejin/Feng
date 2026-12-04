@@ -205,7 +205,8 @@ describe('任务中心派活', () => {
     const env = setup();
     publish(env, { writeScope: ['src/a'] });
     publish(env, { writeScope: ['src/a/b.ts'] });
-    publish(env, { writeScope: ['docs'] });
+    // 派活程序双写：写范围是具体文件，fromDispatch 的件照常派。
+    publish(env, { writeScope: ['docs/说明.md'], fromDispatch: true });
     await env.dispatcher.tick();
     expect(env.started.map((item) => item.config['title'])).toEqual(['改甲', '改甲']);
     expect(env.started[0]?.config).toMatchObject({
@@ -277,7 +278,8 @@ describe('任务中心派活', () => {
           diffs: { 'src/a.ts': '@@ -1 +1 @@\n-a\n+b' },
         }),
     });
-    publish(env, { writeScope: ['src', 'docs'] });
+    // 派活程序双写：写范围写到具体文件，fromDispatch 的件照常收产物。
+    publish(env, { writeScope: ['src', 'docs/交付.md'], fromDispatch: true });
     await env.dispatcher.tick();
     const sessionId = String(env.started[0]?.config['sessionId']);
     await reply(env, sessionId, '改好了');
