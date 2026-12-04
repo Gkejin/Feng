@@ -140,6 +140,48 @@ describe('派活重活互斥（端到端行为）', () => {
     expect(env.skipped).toMatchObject([{ reason: '独占件在跑' }]);
   });
 
+  it('写范围含 config/lint-staged.config.mjs 的件按独占派：有件在跑时不起、在跑归零后起、它在跑时不派新件', async () => {
+    const env = setup();
+    publish(env, '普通件', ['改 src/a.ts'], ['src/a.ts']);
+    await env.dispatcher.tick();
+    expect(env.started).toHaveLength(1);
+    const hookId = publish(
+      env,
+      '改提交钩子配置',
+      ['改 config/lint-staged.config.mjs'],
+      ['config/lint-staged.config.mjs'],
+    );
+    await env.dispatcher.tick();
+    // 有件在跑：钩子件不起，记「等在跑的交回再跑」，也不插队起后面的件
+    expect(env.started).toHaveLength(1);
+    expect(env.skipped).toMatchObject([{ reason: '等在跑的交回再跑' }]);
+    // 在跑归零：那件在跑的取消掉（不然清会话后会被当孤儿放回队里重派，又占着位），钩子件起来
+    env.center.cancel(scheduler, { taskId: 't1', reason: '测归零' });
+    env.dispatcher.sessions.clear();
+    await env.dispatcher.tick();
+    expect(env.started).toHaveLength(2);
+    expect(String(env.started[1]!.config['sessionId'])).toContain(hookId);
+    // 它在跑时不派新件
+    publish(env, '后面的普通件', ['改 src/b.ts'], ['src/b.ts']);
+    await env.dispatcher.tick();
+    expect(env.started).toHaveLength(2);
+    expect(env.skipped.at(-1)).toMatchObject({ reason: '独占件在跑' });
+  });
+
+  it('写范围只有 plugins/task-board/package.json 的件照常并行', async () => {
+    const env = setup();
+    publish(
+      env,
+      '改插件清单',
+      ['改 plugins/task-board/package.json'],
+      ['plugins/task-board/package.json'],
+    );
+    publish(env, '普通件', ['改 src/a.ts'], ['src/a.ts']);
+    await env.dispatcher.tick();
+    expect(env.started).toHaveLength(2);
+    expect(env.skipped).toHaveLength(0);
+  });
+
   it('独占件等不到 30 分钟照旧：轻活照常起、独占件仍排在后面等', async () => {
     const T0 = 1_000_000_000;
     let now = T0;

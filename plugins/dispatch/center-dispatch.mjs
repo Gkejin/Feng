@@ -195,7 +195,37 @@ function skipReasonText(reason) {
 }
 
 /**
+ * 提交钩子用的文件：写范围碰到这些路径的件按独占派。
+ * 它们是提交钩子（lint-staged、eslint、prettier、私密路径检查、密钥扫描）读着的文件，
+ * 改到一半会把在跑几件的提交一起拦了（2026-12-05 踩过：一件改 config/lint-staged.config.mjs 到一半，
+ * 同时在跑的三件提交全被钩子拦住），所以和重活一条规矩：在跑的都交回再起它，它在跑时不派新件。
+ * 只认根下的 package.json：清单里写的就是根目录那一份，plugins/task-board/package.json 这类不命中。
+ */
+export const COMMIT_HOOK_FILES = Object.freeze([
+  'config/lint-staged.config.mjs',
+  'config/eslint.config.js',
+  'config/.prettierrc',
+  'config/.prettierignore',
+  'scripts/check-private-paths.mjs',
+  'scripts/scan-secrets.mjs',
+  'package.json',
+  '.gitattributes',
+]);
+
+/** 任务写范围里有没有提交钩子用的文件：writeScope 逐项和清单比对（反斜杠先转正）。 */
+export function touchesHookFile(task) {
+  const scope = Array.isArray(task?.writeScope) ? task.writeScope : [];
+  return scope.some((path) => COMMIT_HOOK_FILES.includes(String(path).replace(/\\/g, '/')));
+}
+
+/** 互斥上这件算哪个档：写范围碰到提交钩子文件的直接算独占，其余照 heavy.mjs 的重活规则认。 */
+function exclusiveModeOf(task) {
+  return touchesHookFile(task) ? '独占' : heavyModeOf(task);
+}
+
+/**
  * 派活这一件前先看重活互斥：独占件在跑时一件都不起；轮到独占件而还有会话在跑就跳过、也不插队起后面的件；
+ * 写范围碰到提交钩子文件的件也算独占（见 COMMIT_HOOK_FILES），同样的规矩；
  * 重活（独占和副本）同一时间只跑一件。reason 空串表示能派，stop 表示连后面的件一起停下。
  * runningModes：在跑的会话各自的重活模式（'独占'|'副本'|null）。
  */
@@ -205,7 +235,7 @@ function skipReasonText(reason) {
  * @returns {{reason: string, stop: boolean}}
  */
 export function pick(task, runningModes) {
-  const mode = heavyModeOf(task);
+  const mode = exclusiveModeOf(task);
   const modes = Array.isArray(runningModes) ? runningModes : [];
   if (modes.includes('独占')) return { reason: '独占件在跑', stop: true };
   if (mode === '独占' && modes.length > 0) return { reason: '等在跑的交回再跑', stop: true };
@@ -936,7 +966,7 @@ export function createCenterDispatcher(deps) {
         // 重活互斥：在跑的会话里有独占件就谁都别起；轮到独占件等交回、不插队；重活一次一件。
         const runningModes = [...sessions.values(), ...drafts.values()].map((entry) => {
           const running = view.tasks.find((item) => item.id === entry.taskId);
-          return running === undefined ? null : heavyModeOf(running);
+          return running === undefined ? null : exclusiveModeOf(running);
         });
         // 防饿死：最早那件独占件排队超过 30 分钟还没起，就从这一拍起不再派新轻活，
         // 一律记「等独占件」，等在跑的交回先把它起起来。
@@ -976,7 +1006,7 @@ export function createCenterDispatcher(deps) {
             again = true;
             round.dispatched += 1;
             // 刚起的这件也算在跑：后面还有重活就不再起，两件重活不会在同一轮一起上。
-            runningModes.push(heavyModeOf(task));
+            runningModes.push(exclusiveModeOf(task));
             // 独占件起来了：防饿死窗口结束，后面的件照正常互斥判。
             if (starving !== null && task.id === starving.id) starving = null;
           }
