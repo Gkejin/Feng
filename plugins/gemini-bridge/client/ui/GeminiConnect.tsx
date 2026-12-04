@@ -55,7 +55,7 @@ function InstallSteps() {
         </button>
       </li>
       <li>
-        <span>选完就装好了，稍等几秒扩展会自动连上风，不用再设置。</span>
+        <span>选完就装好了，稍等几秒扩展会自动连上风，不用再设置；风以后换版也不用重装扩展。</span>
       </li>
     </ol>
   );

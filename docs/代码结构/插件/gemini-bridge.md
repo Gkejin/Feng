@@ -85,10 +85,16 @@ Gemini 网页版
 | `REJECT_CLOSE_CODE` | 常量 |  |
 | `TOKEN_BYTES` | 常量 |  |
 | `NOT_CONNECTED_ERROR` | 常量 |  |
+| `SOURCE_EXTENSION_DIR` | 常量 | 插件自带的扩展代码：同步到稳定目录的源头，换版后由它刷新。 |
+| `DEFAULT_SAVE_DIR` | 常量 |  |
+| `EXTENSION_HOME_NAME` | 常量 | 稳定扩展目录在口令旁边的这两段下面：都在用户目录里，换版只换「程序」，碰不到它。 |
+| `EXTENSION_PACKAGE_NAME` | 常量 |  |
+| `extensionHomeDir(saveDir)` | 函数 | 稳定扩展目录：Chrome 加载这一份，配对文件（src/bootstrap.js）也就落在这儿。 |
 | `parseConfig(argv, env)` | 函数 |  |
 | `tokenPath(saveDir)` | 函数 |  |
 | `loadOrCreateToken(saveDir)` | 函数 |  |
 | `writeBootstrap(extensionDir, port, token)` | 函数 |  |
+| `syncExtension(sourceDir, targetDir)` | 函数 | 把插件自带的扩展代码同步到稳定目录：换版只换「程序」里那份，稳定目录里的代码按新版刷新，配对文件原样留着。只覆盖内容变了的同名文件，不删稳定目录里多出来的东西。 |
 | `sanitizeFileNamePart(text)` | 函数 |  |
 | `isSite(value)` | 函数 |  |
 | `siteLabel(site)` | 函数 | 文件名前缀和 Markdown 标题用的站名。 |
@@ -109,8 +115,6 @@ Gemini 网页版
 
 ### `extension/src/ai-mode-content.js`
 
-### `extension/src/bootstrap.js`
-
 ### `extension/src/content.js`
 
 ### `extension/src/service-worker.js`
@@ -122,6 +126,5 @@ Gemini 网页版
 | `GEMINI_BRIDGE_PATH` | 常量 |  |
 | `REJECT_CLOSE_CODE` | 常量 |  |
 | `CONNECTED_FILE` | 常量 | 「连上过」标记落在插件私有数据目录；相对路径由 ctx.fs 按 dataDir 解析。 |
-| `unpackAsarPath(target)` | 函数 | 路径里有 app.asar 这一段（前后是路径分隔符）就换成 app.asar.unpacked，其余原样。 |
-| `bootstrapPaths(pluginDir)` | 函数 | 引导文件目录与文件：由基座下发的插件目录拼 extension/src，不按服务端文件位置算—— 打包版服务端是 build/bundle 里的单文件，落在 app.asar 里面，Chrome 加载的扩展在 asar 外面。 |
+| `bootstrapPaths(saveDir)` | 函数 | 引导文件（配对结果）的位置：落在口令旁边的稳定目录，不放在插件目录里—— 换版只替换「程序」，放在那儿的配对文件会被一起换掉，扩展就连不回来了。 |
 | `default(ctx, resources)` | 函数 |  |

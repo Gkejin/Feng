@@ -74,6 +74,7 @@ export const HOST_FILES = new Map([
   ['task-delivery-file-validator', '安全底线：受控文件「任务交付」来源校验'],
   ['task-handoff-host', '底座：替插件代办任务资料包的 token 仓、写包、读会话'],
   ['global-shortcut', '底座：系统级快捷键只有主进程能注册'],
+  ['gemini-extension', '底座：Chrome 加载的 Gemini 扩展放在用户目录的稳定那份，换版不重装'],
 ]);
 
 /** 该搬进插件、还没搬的：只许删不许加，现在归零。 */

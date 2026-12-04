@@ -1,4 +1,12 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -26,10 +34,7 @@ interface ConfigModule {
   ) => { extensionDir: string; saveDir: string; port: number; maxTabs: number };
   readonly writeBootstrap: (extensionDir: string, port: number, token: string) => string;
   readonly extensionHomeDir: (saveDir: string) => string;
-  readonly syncExtension: (
-    sourceDir: string,
-    targetDir: string,
-  ) => { dir: string; copied: number };
+  readonly syncExtension: (sourceDir: string, targetDir: string) => { dir: string; copied: number };
 }
 
 interface BridgeLike {

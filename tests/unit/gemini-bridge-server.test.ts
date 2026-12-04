@@ -10,7 +10,12 @@ import { createPluginCapabilities } from '../../apps/base/src/kernel/capabilitie
 const PLUGIN_DIR = fileURLToPath(new URL('../../plugins/gemini-bridge/', import.meta.url));
 const bridgeIndexUrl = new URL('../../plugins/gemini-bridge/server/index.mjs', import.meta.url)
   .href;
-const BOOTSTRAP_FILE = join(PLUGIN_DIR, 'extension', 'src', 'bootstrap.js');
+/** 引导文件跟着口令放在稳定目录（和 connector/config.mjs 的 extensionHomeDir 同一口径）。 */
+function bootstrapFileOf(saveDir: string): string {
+  return join(saveDir, '.扩展', 'gemini-bridge', 'src', 'bootstrap.js');
+}
+/** 当前用例的 saveDir：引导文件在它下面，读之前得知道是哪一个。 */
+let currentSaveDir = '';
 /** 插件私有数据目录只用来定 scope 边界，放系统临时目录，跑完删掉。 */
 const DATA_DIR = mkdtempSync(join(tmpdir(), 'gemini-bridge-unit-'));
 const tempDirs: string[] = [];
@@ -115,8 +120,9 @@ let currentService: BridgeService | undefined;
 /** 引导文件是监听回调里异步写的，等端口等于这次插件 status() 报的端口才返回。 */
 async function waitForBootstrap(service?: BridgeService, timeoutMs = 5000): Promise<BridgeInfo> {
   const deadline = Date.now() + timeoutMs;
+  const file = bootstrapFileOf(currentSaveDir);
   while (Date.now() <= deadline) {
-    if (existsSync(BOOTSTRAP_FILE)) {
+    if (existsSync(file)) {
       try {
         const info = readBridge();
         const target = service ?? currentService;
@@ -138,7 +144,7 @@ async function waitForBootstrap(service?: BridgeService, timeoutMs = 5000): Prom
 
 /** 从引导文件里读出地址和口令，它是自.FENG_BRIDGE 赋值，不是 JSON。 */
 function readBridge(): BridgeInfo {
-  const text = readFileSync(BOOTSTRAP_FILE, 'utf8');
+  const text = readFileSync(bootstrapFileOf(currentSaveDir), 'utf8');
   const urlMatch = /url:\s*'([^']+)'/.exec(text);
   const tokenMatch = /token:\s*'([^']+)'/.exec(text);
   if (urlMatch === null || tokenMatch === null) {
@@ -175,6 +181,7 @@ async function applyPlugin(
   saveDir = mkdtempSync(join(tmpdir(), 'gemini-bridge-save-')),
 ): Promise<Applied> {
   tempDirs.push(saveDir);
+  currentSaveDir = saveDir;
   const port = await pickPort();
   const tokenFile = tokenFileOf(saveDir);
   const mod = (await import(bridgeIndexUrl)) as BridgeModule;
@@ -287,8 +294,8 @@ afterEach(() => {
   dispose?.();
   dispose = undefined;
   currentService = undefined;
-  // 只删测试生成的引导文件；src 里还有扩展的源码，整个目录删掉会把扩展一起删没。
-  rmSync(BOOTSTRAP_FILE, { force: true });
+  // 引导文件在临时 saveDir 里，随 tempDirs 一起删；插件目录里的源码一个字都不动。
+  currentSaveDir = '';
   // 私有数据目录会被插件写入「连上过」标记，每条用例前清空，互不串味。
   rmSync(DATA_DIR, { recursive: true, force: true, maxRetries: 3 });
   mkdirSync(DATA_DIR, { recursive: true });
@@ -361,13 +368,11 @@ describe('Gemini 桥接插件后端：连接与配对', () => {
   });
 
   it('引导文件写不出去时状态里报出来，不静默吞掉', async () => {
-    // 插件目录里的 extension 被一个同名文件占住：建不出 extension/src，写盘必然失败。
-    const blockedRoot = mkdtempSync(join(tmpdir(), 'gemini-bridge-blocked-'));
-    tempDirs.push(blockedRoot);
-    const pluginDir = join(blockedRoot, 'plugin');
-    mkdirSync(pluginDir, { recursive: true });
-    writeFileSync(join(pluginDir, 'extension'), '占位');
-    const { service } = await applyPlugin(pluginDir);
+    // 稳定目录的位置被一个同名文件占住：建不出 .扩展/gemini-bridge/src，写盘必然失败。
+    const saveDir = mkdtempSync(join(tmpdir(), 'gemini-bridge-blocked-'));
+    tempDirs.push(saveDir);
+    writeFileSync(join(saveDir, '.扩展'), '占位');
+    const { service } = await applyPlugin(PLUGIN_DIR, saveDir);
     const deadline = Date.now() + 5000;
     let failed = service.status().bootstrapError;
     while (failed === undefined) {
@@ -745,59 +750,39 @@ describe('Gemini 桥接插件后端：设置页连接状态', () => {
   });
 });
 
-/** 引导文件位置的计算结果：目录、文件，以及是否已经不在插件目录下。 */
+/** 引导文件位置的计算结果：目录和文件。 */
 interface BootstrapPaths {
   readonly dir: string;
   readonly file: string;
-  readonly outsidePluginDir: boolean;
 }
 
-/** 只调路径计算函数：打包版那条路不能真去写 asar。 */
-async function bootstrapPathsOf(pluginDir: string): Promise<BootstrapPaths> {
+/** 只调路径计算函数：换版时「程序」被换掉也不该影响它的结果。 */
+async function bootstrapPathsOf(saveDir: string): Promise<BootstrapPaths> {
   const mod = (await import(bridgeIndexUrl)) as {
     bootstrapPaths: (dir: string) => BootstrapPaths;
   };
-  return mod.bootstrapPaths(pluginDir);
+  return mod.bootstrapPaths(saveDir);
 }
 
 describe('Gemini 桥接插件后端：引导文件位置', () => {
-  it('普通插件目录：写在 <pluginDir>/extension/src/bootstrap.js', async () => {
-    const paths = await bootstrapPathsOf(PLUGIN_DIR);
-    expect(paths.dir).toBe(join(PLUGIN_DIR, 'extension', 'src'));
-    expect(paths.file).toBe(BOOTSTRAP_FILE);
-    // 就在插件目录下，够得着 ctx.fs 的默认可写范围，不用额外放行。
-    expect(paths.outsidePluginDir).toBe(false);
+  it('跟着口令放在稳定目录，不写在插件目录里', async () => {
+    const saveDir = mkdtempSync(join(tmpdir(), 'gemini-bridge-save-'));
+    tempDirs.push(saveDir);
+    const paths = await bootstrapPathsOf(saveDir);
+    expect(paths.dir).toBe(join(saveDir, '.扩展', 'gemini-bridge', 'src'));
+    expect(paths.file).toBe(join(paths.dir, 'bootstrap.js'));
 
     // 真跑一遍：引导文件确实落在算出来的这个位置。
-    await applyPlugin();
+    await applyPlugin(PLUGIN_DIR, saveDir);
     await waitForBootstrap();
-    expect(existsSync(BOOTSTRAP_FILE)).toBe(true);
+    expect(existsSync(paths.file)).toBe(true);
   });
 
-  it('插件目录里有 app.asar 这一段：算到 app.asar.unpacked 下面', async () => {
-    const packedDir = join('/程序', 'resources', 'app.asar', 'plugins', 'gemini-bridge');
-    const paths = await bootstrapPathsOf(packedDir);
-    expect(paths.dir).toBe(
-      join(
-        '/程序',
-        'resources',
-        'app.asar.unpacked',
-        'plugins',
-        'gemini-bridge',
-        'extension',
-        'src',
-      ),
-    );
-    expect(paths.file).toBe(join(paths.dir, 'bootstrap.js'));
-    // 换到 asar 外面就不在插件目录下了，调用处据此把目录加进 ctx.fs 的允许范围。
-    expect(paths.outsidePluginDir).toBe(true);
-
-    // 已经是 .unpacked 的不再换第二遍；名字里只是带 app.asar 的普通目录也不动。
-    const alreadyUnpacked = join('/程序', 'resources', 'app.asar.unpacked', 'p');
-    expect((await bootstrapPathsOf(alreadyUnpacked)).dir).toBe(
-      join(alreadyUnpacked, 'extension', 'src'),
-    );
-    const lookalike = join('/程序', 'my-app.asar', 'p');
-    expect((await bootstrapPathsOf(lookalike)).dir).toBe(join(lookalike, 'extension', 'src'));
+  it('换版换了「程序」也不影响位置：结果只由 saveDir 定', async () => {
+    const saveDir = join('/home/u', 'Documents', 'Gemini');
+    const first = await bootstrapPathsOf(saveDir);
+    const second = await bootstrapPathsOf(saveDir);
+    expect(second).toEqual(first);
+    expect(first.file).toBe(join(saveDir, '.扩展', 'gemini-bridge', 'src', 'bootstrap.js'));
   });
 });
