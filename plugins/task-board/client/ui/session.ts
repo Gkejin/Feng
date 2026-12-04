@@ -417,6 +417,7 @@ function parseCenterTask(value: unknown): CenterTaskItem | null {
     verify: str(record['verify']),
     blocked: str(record['blocked']),
     needsSplit: record['needsSplit'] === true,
+    held: record['held'] === true,
     claimMemberId: str(claim['memberId']),
     claimBySelf: claim['bySelf'] === true,
     claimedAt: num(claim['claimedAt']),
