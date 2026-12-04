@@ -51,6 +51,10 @@ export const SCHEDULER_AWAY_MS = 30 * 60_000;
 export const TITLE_MAX = 120;
 /** 待验收太久没人验，发一次催验事件；不自动放开写范围，改动还在里面。 */
 export const REVIEW_NUDGE_MS = 60 * 60_000;
+/** 改动没并回去时自动再并的间隔：一次比一次等得久，免得一直撞同一个冲突把派活占死。 */
+const MERGE_RETRY_WAIT_MS = [30_000, 2 * 60_000, 5 * 60_000, 15 * 60_000, 30 * 60_000];
+/** 自动再并的次数上限；用完就停在「已完成、改动没并回去」，等人工出口。 */
+const MAX_MERGE_ATTEMPTS = MERGE_RETRY_WAIT_MS.length;
 
 import { resolve } from 'node:path';
 import { diffText, safeRelativePath } from '@feng/contracts';
@@ -455,9 +459,10 @@ function publishAs(center, actor, input, now, allowed, proposal) {
   if (parent !== null && HOLDING.has(parent.status)) {
     return fail('上级任务正有人在做，先作废它或等交回，再往下拆');
   }
-  center.seq += 1;
+  // 校验全过了才推序号，发布失败的别把号吃掉；显式给的编号照用，mcp-… 这种非 tN 的也收。
+  const nextSeq = center.seq + 1;
   const task = {
-    id: str(record.id) || `t${center.seq}`,
+    id: str(record.id) || `t${nextSeq}`,
     parentId,
     title: '',
     goal: '',
@@ -469,7 +474,7 @@ function publishAs(center, actor, input, now, allowed, proposal) {
     stopWhen: '',
     notes: '',
     dependsOn: [],
-    order: center.seq,
+    order: nextSeq,
     pinnedMember: '',
     sessionPolicy: 'auto',
     taskType: '未分类',
@@ -533,6 +538,8 @@ function publishAs(center, actor, input, now, allowed, proposal) {
   const cycle = checkDependsOn(center, task);
   if (cycle !== '') return fail(cycle);
   center.tasks.set(task.id, task);
+  // 显式 tN 的编号把序号推到它后面：以后自动编号不会撞上去，撞一次就报错停一次的老毛病没了（Z10）。
+  center.seq = Math.max(nextSeq, seqOfId(task.id));
   const events = [
     event(
       task.id,
@@ -698,14 +705,24 @@ export function cancel(center, actor, input, now) {
   return done(task, events, changed);
 }
 
+/** 改动算并完了：并回去了，或者明说了不再自动并（交给人手工处理）。 */
+function mergeSettled(task) {
+  const status = task.merge == null ? 'merged' : task.merge.status;
+  return status === 'merged' || status === 'abandoned';
+}
+
+/** 并回失败过几次：老存档没这项按 0 算。 */
+function mergeAttemptsOf(task) {
+  return Number.isFinite(task.merge?.attempts) ? task.merge.attempts : 0;
+}
+
 /**
  * 这件算不算彻底做完：通过了，改动也并回去了（没有工作副本的不用并）；上级要下级都做完。
  * 排在它后面的要等到这一步，免得从还没并进改动的旧代码上接着做。
  */
 function settled(center, task) {
   if (task === undefined || task.status !== STATUS.accepted) return false;
-  if (task.merge !== null && task.merge !== undefined && task.merge.status !== 'merged')
-    return false;
+  if (!mergeSettled(task)) return false;
   return childrenOf(center, task.id).every(
     (child) => child.status === STATUS.cancelled || settled(center, child),
   );
@@ -1183,7 +1200,9 @@ function settleFrom(center, parent, actor, now) {
     const children = childrenOf(center, current.id).filter(
       (child) => child.status !== STATUS.cancelled,
     );
-    if (children.length === 0 || children.some((child) => child.status !== STATUS.accepted)) break;
+    // 下级不光要通过，改动还得并回去才算结：不然上级先收了，排在它后面的活会从
+    // 还没并进改动的旧代码上接着做（M8）。
+    if (children.length === 0 || children.some((child) => !settled(center, child))) break;
     current.status = STATUS.accepted;
     closeSegment(current, now);
     current.finishedAt = now;
@@ -1209,10 +1228,14 @@ export function accept(center, actor, input, now) {
   const task = center.tasks.get(str(record.taskId));
   if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
   if (task.status === STATUS.accepted && task.merge?.status === 'blocked') {
-    // 改动没并回去的，冲突解决后再验收一次就再并一次。
-    task.merge = { status: 'pending', error: '', at: now };
+    // 改动没并回去的，冲突解决后再验收一次就再并一次；试了几次记在 merge 上，
+    // 自动再并有上限，人说了「解决完了，再并」就一直认（Z7）。
+    const attempts = mergeAttemptsOf(task);
+    task.merge = { status: 'pending', error: '', at: now, attempts };
     task.updatedAt = now;
-    return done(task, [event(task.id, actor, 'merge_retry', '再并一次改动', now)]);
+    return done(task, [
+      event(task.id, actor, 'merge_retry', `再并一次改动（第 ${attempts + 1} 次）`, now),
+    ]);
   }
   if (task.status === STATUS.accepted) {
     return fail(
@@ -1332,27 +1355,86 @@ export function reject(center, actor, input, now) {
  * 冲突在工作副本里解决后，主脑再验收一次就再并一次。
  */
 export function mergeDone(center, actor, input, now) {
-  const denied = checkRole(center, actor, ['dispatcher']);
-  if (denied !== '') return fail(denied);
   const record = isRecord(input) ? input : {};
+  // 并回去撞死在冲突上时的人手出口：派活记结果，主脑也能标「已手工并回」「放弃自动合并」（Z7）。
+  const manual = record.manual === true;
+  const abandon = record.abandon === true;
+  const denied = checkRole(
+    center,
+    actor,
+    manual || abandon ? ['dispatcher', 'scheduler'] : ['dispatcher'],
+  );
+  if (denied !== '') return fail(denied);
   const task = center.tasks.get(str(record.taskId));
   if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
-  if (task.status !== STATUS.accepted || task.merge?.status !== 'pending') {
+  if (task.status !== STATUS.accepted || task.merge == null) {
     return fail('这件没有在等并回去');
   }
-  const ok = record.ok === true;
-  task.merge = { status: ok ? 'merged' : 'blocked', error: ok ? '' : str(record.error), at: now };
-  task.updatedAt = now;
-  return done(task, [
-    ok
-      ? event(task.id, actor, 'merged', '改动已并回原来的分支', now)
-      : event(
+  const attempts = mergeAttemptsOf(task);
+  // 放弃自动合并：改动交给人手工处理，排在后面的照放行——不然一直卡着等一件永远并不回来的。
+  if (abandon) {
+    task.merge = {
+      status: 'abandoned',
+      error: str(record.error) || task.merge.error,
+      at: now,
+      attempts,
+    };
+    task.updatedAt = now;
+    const parents = settleParents(center, task, actor, now);
+    return done(
+      task,
+      [
+        event(task.id, actor, 'merge_abandoned', '放弃自动并回，改动由人手工处理', now),
+        ...parents.events,
+      ],
+      [task, ...parents.changed],
+    );
+  }
+  // 人工标「已手工并回」不挑状态：已经卡在 blocked 的那件也能这样收口；派活报结果只认 pending。
+  if (record.ok !== true && task.merge.status !== 'pending') return fail('这件没有在等并回去');
+  if (record.ok === true) {
+    task.merge = { status: 'merged', error: '', at: now, attempts, manual };
+    task.updatedAt = now;
+    // 下级并回去了，上级这时候才收得住（M8）。
+    const parents = settleParents(center, task, actor, now);
+    return done(
+      task,
+      [
+        event(
           task.id,
           actor,
-          'merge_blocked',
-          `改动没并回去：${str(record.error) || '没说原因'}。到工作副本里解决后，让主脑再验收一次`,
+          'merged',
+          manual ? '人工标记改动已并回原来的分支' : '改动已并回原来的分支',
           now,
         ),
+        ...parents.events,
+      ],
+      [task, ...parents.changed],
+    );
+  }
+  // 没并成：记下第几次、什么时候自动再并；次数用完就停在已完成里，等人工出口。
+  const failed = attempts + 1;
+  const wait = MERGE_RETRY_WAIT_MS[Math.min(failed, MERGE_RETRY_WAIT_MS.length) - 1];
+  task.merge = {
+    status: 'blocked',
+    error: str(record.error),
+    at: now,
+    attempts: failed,
+    nextRetryAt: now + wait,
+  };
+  task.updatedAt = now;
+  const next =
+    failed >= MAX_MERGE_ATTEMPTS
+      ? `自动再并的次数用完了（${failed} 次）：到工作副本里解决后让主脑再验收一次，或叫人手工并回、标放弃自动合并`
+      : `${Math.round(wait / 1000)} 秒后自动再并一次；也可以到工作副本里解决后让主脑再验收一次`;
+  return done(task, [
+    event(
+      task.id,
+      actor,
+      'merge_blocked',
+      `改动没并回去：${str(record.error) || '没说原因'}。${next}`,
+      now,
+    ),
   ]);
 }
 
@@ -1364,6 +1446,41 @@ export function reassign(center, actor, input, now) {
   const record = isRecord(input) ? input : {};
   const task = center.tasks.get(str(record.taskId));
   if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
+  // 作废是一道门：主脑改主意了从这儿重开（Z9）。残留一次清干净，放回队里；
+  // 上级已经通过或作废的不许重开，免得出现「上级结了、下级还在做」的分裂。
+  if (task.status === STATUS.cancelled) {
+    const parent = task.parentId === '' ? null : (center.tasks.get(task.parentId) ?? null);
+    if (parent !== null && FINAL.has(parent.status)) {
+      return fail(`上级任务 ${task.parentId} 已经${STATUS_LABELS[parent.status]}，不能重开`);
+    }
+    task.status = STATUS.open;
+    task.claim = null;
+    task.submission = null;
+    task.review = null;
+    task.workspace = null;
+    task.merge = null;
+    task.progress = null;
+    task.failures = [];
+    task.cancelReason = '';
+    task.stuckReason = '';
+    task.doneBySelf = false;
+    task.reviewNudgedAt = null;
+    task.finishedAt = null;
+    task.startedAt = null;
+    task.segmentStartedAt = null;
+    const reopenedTo = str(record.memberId);
+    task.pinnedMember = reopenedTo;
+    task.updatedAt = now;
+    return done(task, [
+      event(
+        task.id,
+        actor,
+        'reopened',
+        reopenedTo === '' ? '重开，放回队里' : `重开，点名给 ${reopenedTo}`,
+        now,
+      ),
+    ]);
+  }
   // 主会话自己接了又做不下去的，也从这里放回队里。
   const selfClaimed = task.status === STATUS.claimed && task.claim?.bySelf === true;
   const movable = [STATUS.stuck, STATUS.replan, STATUS.lost, STATUS.open].includes(task.status);
@@ -1522,6 +1639,27 @@ export function sweep(center, now) {
     events.push(event(task.id, { role: 'system' }, 'lost', text, now));
   };
   for (const task of center.tasks.values()) {
+    // 改动没并回去的：到点自动再并一次，次数有上限；到上限就留在「已完成、改动没并回去」，
+    // 等主脑在副本里解决冲突后验收、叫人手工并回、或标放弃自动合并（Z7）。
+    if (task.status === STATUS.accepted && task.merge?.status === 'blocked') {
+      const attempts = mergeAttemptsOf(task);
+      const retryAt = Number.isFinite(task.merge.nextRetryAt) ? task.merge.nextRetryAt : 0;
+      if (attempts < MAX_MERGE_ATTEMPTS && now >= retryAt) {
+        task.merge = { status: 'pending', error: task.merge.error ?? '', at: now, attempts };
+        task.updatedAt = now;
+        markChanged(task);
+        events.push(
+          event(
+            task.id,
+            { role: 'system' },
+            'merge_retry',
+            `改动还没并回去，再并一次（第 ${attempts + 1}/${MAX_MERGE_ATTEMPTS} 次）`,
+            now,
+          ),
+        );
+      }
+      continue;
+    }
     // Z6：待验收太久只发一次催验事件，不释放写范围——改动还在主仓或未合并的工作副本里。
     if (task.status === STATUS.submitted) {
       const submittedAt = Number.isFinite(task.submission?.at) ? task.submission.at : NaN;

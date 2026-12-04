@@ -80,7 +80,17 @@ export interface CenterTask {
   claim: TaskClaim | null;
   progress?: { text: string; at: number; by: string } | null;
   workspace?: { path: string; baseCommit: string; targetBranch?: string } | null;
-  merge?: { status: 'pending' | 'merged' | 'blocked'; error: string; at: number } | null;
+  merge?: {
+    status: 'pending' | 'merged' | 'blocked' | 'abandoned';
+    error: string;
+    at: number;
+    /** 并回失败过几次；自动再并的间隔按它算。 */
+    attempts?: number;
+    /** 下次自动再并的时刻；没有就是不等，或者已经不再自动并。 */
+    nextRetryAt?: number;
+    /** 并回去是人手工做的：派活没并成，叫人并完标一下。 */
+    manual?: boolean;
+  } | null;
   lastMemberId: string;
   lastSessionId: string;
   /** 主会话自己做完、没经成员领和交就验收的：报表单独统计，不拉低成员平均耗时。 */

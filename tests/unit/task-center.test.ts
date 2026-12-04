@@ -1738,3 +1738,198 @@ describe('任务中心：依赖与超时（Z4/Z6/Z11）', () => {
     expect(claimFor(center, 'feng').task?.id).toBe(id);
   });
 });
+
+// 缺卡 3 的收尾出口：Z7 合并卡住有上限地重试 + 人工出口、Z9 作废能重开、Z10 显式编号推进序号、M8 上级等下级并完再收。
+describe('任务中心：收尾出口', () => {
+  it('显式 t7 的编号把序号推到它后面，自动编号不撞号；mcp- 开头的照收不拒', () => {
+    const center = createCenter();
+    const explicit = publish(center, scheduler, leaf({ id: 't7', writeScope: ['src/a'] }), NOW);
+    expect(explicit.error).toBe('');
+    expect(explicit.task?.id).toBe('t7');
+    expect(center.seq).toBe(7);
+    // 后面自动编号接着 t8 往上走，不会撞到 t7、也不会撞一次就停一次。
+    expect(published(center, { writeScope: ['src/b'] })).toBe('t8');
+    // 真撞号照旧拦住，号不被吃掉。
+    const dup = publish(center, scheduler, leaf({ id: 't8', writeScope: ['src/c'] }), NOW);
+    expect(dup.ok).toBe(false);
+    expect(dup.error).toContain('已经有了');
+    expect(center.seq).toBe(8);
+    // 派活双写记的 mcp-… 编号照收，不因为不是 tN 就被拒。
+    const mirrored = publish(
+      center,
+      scheduler,
+      leaf({ id: 'mcp-abc', writeScope: ['src/d'], fromDispatch: true }),
+      NOW,
+    );
+    expect(mirrored.error).toBe('');
+    expect(mirrored.task?.id).toBe('mcp-abc');
+  });
+
+  it('上级等下级把改动并回去才收：下级还等着并，上级还是待接手', () => {
+    const center = createCenter();
+    const parent = publish(center, scheduler, leaf({ container: true }), NOW).task!.id;
+    const child = published(center, { parentId: parent, writeScope: ['a'] });
+    claimFor(center, 'feng');
+    attachWorktree(center, dispatcher, { taskId: child, worktreePath: 'D:/副本/t1' }, NOW);
+    submit(center, dispatcher, { taskId: child, changedFiles: ['a/x.ts'] }, NOW);
+    accept(center, scheduler, { taskId: child }, NOW);
+    expect(center.tasks.get(child)?.merge?.status).toBe('pending');
+    expect(center.tasks.get(parent)?.status).toBe('open');
+    // 并回去了：上级这时才跟着通过。
+    const merged = mergeDone(center, dispatcher, { taskId: child, ok: true }, NOW + 1);
+    expect(merged.changed).toContain(parent);
+    expect(center.tasks.get(parent)?.status).toBe('accepted');
+  });
+
+  it('改动没并回去：记下试了几次和下次再并的时刻，到点自动再并，次数用完留在已完成等人工', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng');
+    attachWorktree(center, dispatcher, { taskId: id, worktreePath: 'D:/副本/t1' }, NOW);
+    submit(center, dispatcher, { taskId: id, changedFiles: ['src/login/a.ts'] }, NOW);
+    accept(center, scheduler, { taskId: id }, NOW);
+    mergeDone(center, dispatcher, { taskId: id, ok: false, error: '冲突 src/login/a.ts' }, NOW);
+    expect(center.tasks.get(id)?.merge).toMatchObject({
+      status: 'blocked',
+      attempts: 1,
+      nextRetryAt: NOW + 30_000,
+    });
+    // 还是已完成这份终态，不退回待重新安排。
+    expect(center.tasks.get(id)?.status).toBe('accepted');
+    const retryEvents = (at: number) =>
+      sweep(center, at).events.filter((e) => e.kind === 'merge_retry').length;
+    // 还没到点：不动。
+    expect(retryEvents(NOW + 29_999)).toBe(0);
+    expect(center.tasks.get(id)?.merge?.status).toBe('blocked');
+    // 到点：自动再并（派活看到 pending 就再并一次），失败次数留着。
+    expect(retryEvents(NOW + 30_000)).toBe(1);
+    expect(center.tasks.get(id)?.merge).toMatchObject({ status: 'pending', attempts: 1 });
+    mergeDone(center, dispatcher, { taskId: id, ok: false, error: '还是冲突' }, NOW + 30_001);
+    expect(center.tasks.get(id)?.merge).toMatchObject({
+      status: 'blocked',
+      attempts: 2,
+      nextRetryAt: NOW + 30_001 + 2 * 60_000,
+    });
+    // 再撞三次到上限：之后不再自动再并，停在「已完成、改动没并回去」。
+    for (let round = 0; round < 3; round += 1) {
+      const at = center.tasks.get(id)!.merge!.nextRetryAt!;
+      expect(retryEvents(at)).toBe(1);
+      mergeDone(center, dispatcher, { taskId: id, ok: false, error: '还是冲突' }, at + 1);
+    }
+    expect(center.tasks.get(id)?.merge).toMatchObject({ status: 'blocked', attempts: 5 });
+    expect(center.tasks.get(id)?.status).toBe('accepted');
+    expect(retryEvents(NOW + 24 * 60 * 60_000)).toBe(0);
+  });
+
+  it('冲突解决后主脑再验收一次就再并：重试次数照留，还是终态', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng');
+    attachWorktree(center, dispatcher, { taskId: id, worktreePath: 'D:/副本/t1' }, NOW);
+    submit(center, dispatcher, { taskId: id, changedFiles: ['src/login/a.ts'] }, NOW);
+    accept(center, scheduler, { taskId: id }, NOW);
+    mergeDone(center, dispatcher, { taskId: id, ok: false, error: '冲突' }, NOW);
+    const retry = accept(center, scheduler, { taskId: id }, NOW + 1000);
+    expect(retry.events[0]?.kind).toBe('merge_retry');
+    expect(center.tasks.get(id)?.merge).toMatchObject({ status: 'pending', attempts: 1 });
+    expect(center.tasks.get(id)?.status).toBe('accepted');
+    // 再并成了：并完了。
+    mergeDone(center, dispatcher, { taskId: id, ok: true }, NOW + 2000);
+    expect(center.tasks.get(id)?.merge?.status).toBe('merged');
+  });
+
+  it('并不回去的人手出口：主脑标已手工并回，排在后面的能开工；执行、用户不能冒充', () => {
+    const center = createCenter();
+    const first = published(center);
+    const second = published(center, { writeScope: ['docs/说明.md'], dependsOn: [first] });
+    claimFor(center, 'feng');
+    attachWorktree(center, dispatcher, { taskId: first, worktreePath: 'D:/副本/t1' }, NOW);
+    submit(center, dispatcher, { taskId: first, changedFiles: ['src/login/a.ts'] }, NOW);
+    accept(center, scheduler, { taskId: first }, NOW);
+    mergeDone(center, dispatcher, { taskId: first, ok: false, error: '冲突' }, NOW);
+    // 排在后面的还等着。
+    expect(claimFor(center, 'marvis', 'm1').empty).toBe(true);
+    expect(
+      mergeDone(
+        center,
+        { role: 'executor', memberId: 'feng' },
+        { taskId: first, ok: true, manual: true },
+        NOW,
+      ).error,
+    ).toContain('不能做这件事');
+    const byHand = mergeDone(center, scheduler, { taskId: first, ok: true, manual: true }, NOW + 1);
+    expect(byHand.ok).toBe(true);
+    expect(center.tasks.get(first)?.merge).toMatchObject({ status: 'merged', manual: true });
+    expect(claimFor(center, 'marvis', 'm1').task?.id).toBe(second);
+  });
+
+  it('放弃自动合并也放行后面的：改动交给人手工处理，不卡着等一件永远并不回来的', () => {
+    const center = createCenter();
+    const first = published(center);
+    const second = published(center, { writeScope: ['docs/说明.md'], dependsOn: [first] });
+    claimFor(center, 'feng');
+    attachWorktree(center, dispatcher, { taskId: first, worktreePath: 'D:/副本/t1' }, NOW);
+    submit(center, dispatcher, { taskId: first, changedFiles: ['src/login/a.ts'] }, NOW);
+    accept(center, scheduler, { taskId: first }, NOW);
+    mergeDone(center, dispatcher, { taskId: first, ok: false, error: '两边都改了这一行' }, NOW);
+    expect(viewCenter(center, NOW).tasks.find((task) => task.id === second)?.blocked).toContain(
+      '并回去',
+    );
+    const given = mergeDone(
+      center,
+      scheduler,
+      { taskId: first, abandon: true, error: '人工合到主干' },
+      NOW + 1,
+    );
+    expect(given.ok).toBe(true);
+    expect(given.events[0]?.kind).toBe('merge_abandoned');
+    expect(center.tasks.get(first)?.merge).toMatchObject({
+      status: 'abandoned',
+      error: '人工合到主干',
+    });
+    expect(viewCenter(center, NOW + 2).tasks.find((task) => task.id === second)?.blocked).toBe('');
+    expect(claimFor(center, 'marvis', 'm1').task?.id).toBe(second);
+  });
+
+  it('作废的件能重开：残留清干净、放回队里；上级已经结了的不许重开', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng');
+    attachWorktree(center, dispatcher, { taskId: id, worktreePath: 'D:/副本/t1' }, NOW);
+    submit(center, dispatcher, { taskId: id, changedFiles: ['src/login/a.ts'] }, NOW);
+    cancel(center, scheduler, { taskId: id, reason: '先不做了' }, NOW);
+    expect(center.tasks.get(id)?.status).toBe('cancelled');
+    const again = reassign(center, scheduler, { taskId: id }, NOW + 1);
+    expect(again.ok).toBe(true);
+    expect(again.events[0]?.kind).toBe('reopened');
+    expect(center.tasks.get(id)).toMatchObject({
+      status: 'open',
+      claim: null,
+      submission: null,
+      review: null,
+      workspace: null,
+      merge: null,
+      cancelReason: '',
+      finishedAt: null,
+    });
+    expect(claimFor(center, 'marvis', 'm1').task?.id).toBe(id);
+
+    // 上级已经结了的：不许重开，免得「上级结了、下级还在做」。
+    const parent = publish(center, scheduler, leaf({ container: true, moreRounds: true }), NOW + 2)
+      .task!.id;
+    const child = published(center, { parentId: parent, writeScope: ['b'] });
+    cancel(center, scheduler, { taskId: child, reason: '不做了' }, NOW + 3);
+    expect(accept(center, scheduler, { taskId: parent, note: '主会话自己收' }, NOW + 4).error).toBe(
+      '',
+    );
+    expect(center.tasks.get(parent)?.status).toBe('accepted');
+    const denied = reassign(center, scheduler, { taskId: child }, NOW + 5);
+    expect(denied.ok).toBe(false);
+    expect(denied.error).toContain('不能重开');
+    expect(center.tasks.get(child)?.status).toBe('cancelled');
+    // 只有调度能重开。
+    cancel(center, scheduler, { taskId: id, reason: '再作废一次' }, NOW + 6);
+    expect(reassign(center, user, { taskId: id }, NOW + 7).ok).toBe(false);
+    expect(center.tasks.get(id)?.status).toBe('cancelled');
+  });
+});
