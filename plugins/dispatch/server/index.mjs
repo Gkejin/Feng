@@ -1431,12 +1431,37 @@ export default async function apply(ctx, resources) {
       pluginId: PLUGIN_ID,
       state: {
         ...viewState(state),
+        stall: centerDispatcher?.stall() ?? null,
         skipped: (centerDispatcher?.skipped() ?? state.skipped)
           .slice(0, SKIPPED_STATE_LIMIT)
           .map((item) => ({ ...item })),
         selfRelease: selfRelease.view(),
       },
     });
+  }
+
+  /** 上一回报出去的停摆（空串表示没停摆）：停摆是 tick 末尾才定的，进出时各补发一次状态。 */
+  let lastStallKey = '';
+
+  function stallKeyOf(item) {
+    const stall = item ?? null;
+    return stall === null ? '' : `${stall.since}|${stall.reason}`;
+  }
+
+  /**
+   * 跑一轮任务中心派活，再看停摆进没进出没出：state 的停摆只由派活那边在每轮末尾定，
+   * 这一轮没派出件、也没新记的没派原因时没人发状态，所以进出停摆时这里补发一次，停摆没变就不发。
+   */
+  function tickCenter() {
+    if (centerDispatcher === null) return Promise.resolve();
+    return Promise.resolve()
+      .then(() => centerDispatcher.tick())
+      .finally(() => {
+        const key = stallKeyOf(centerDispatcher?.stall?.());
+        if (key === lastStallKey) return;
+        lastStallKey = key;
+        emitState();
+      });
   }
 
   function emitNotice(kind, message, details = []) {
@@ -2784,7 +2809,7 @@ export default async function apply(ctx, resources) {
     syncCenterMirrors();
     probeSilentSessions();
     reconcileSessions();
-    runCenter(() => centerDispatcher.tick());
+    runCenter(tickCenter);
   }, 30_000);
   ctx.effect(() => {
     const stopShutdownPrepare = ctx.on(SHUTDOWN_PREPARE_EVENT, beginShutdownPrepare);
@@ -2931,7 +2956,7 @@ export default async function apply(ctx, resources) {
         centerDispatcher.onAlive(session.sessionId);
       } else {
         // 有会话停下或关了，空出位置：看看任务中心有没有能派的。
-        runCenter(() => centerDispatcher.tick());
+        runCenter(tickCenter);
       }
       if (!state.paused) {
         emitState();
