@@ -375,6 +375,22 @@ export default async function apply(ctx, resources) {
     }
   }
 
+  /**
+   * 旧内存队列（state.tasks）是派活时给右栏画的镜子：中心那件走到终态（通过/取消）时，
+   * 同编号的镜子跟着收口成 completed，不然 12-04 那批做完的旧表永远挂 queued，
+   * query_task 不带编号列出来的是僵尸行。只收口还没结束的（completed/failed 旧账不动，
+   * failed 带派活原因单独留给界面 failed 组）。
+   */
+  function closeOldQueueMirror(result) {
+    const task = isRecord(result) ? result['task'] : null;
+    if (task === null) return;
+    const status = str(task['status']);
+    if (status !== 'accepted' && status !== 'cancelled') return;
+    const old = state.tasks.find((item) => item.id === task.id);
+    if (old === undefined || old.status === 'completed' || old.status === 'failed') return;
+    finishTask(state, { taskId: task.id, memberId: str(task['memberId']), ok: true });
+  }
+
   /** centerCommand 的本体：按名字分派到状态机，结果写进 lastResult。 */
   function runCenterCommand(record, action) {
     const actor = actorOf(record);
@@ -426,6 +442,8 @@ export default async function apply(ctx, resources) {
         center.reload();
       }
       result = center.act(action, actor, input);
+      // 中心那件到终态，旧表同编号那件跟着收口，收完再照常 emitState。
+      closeOldQueueMirror(result);
     }
     lastResult = {
       requestId: str(record['requestId']),
