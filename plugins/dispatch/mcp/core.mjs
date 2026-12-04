@@ -126,6 +126,11 @@ const TASK_FIELDS = {
     description:
       '分组标了还有下一轮：下级全通过也不自动收，最后一轮做完用 task_edit 改回 false 才收',
   },
+  heavy: {
+    type: 'boolean',
+    description:
+      '这件会拉起整套界面跑测试或出包时写 true，派活一次只跑一件；只是谈到这类测试的写 false',
+  },
 };
 
 const TOOLS = [

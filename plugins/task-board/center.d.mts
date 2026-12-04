@@ -67,6 +67,11 @@ export interface CenterTask {
   taskType: string;
   /** 分组还要往下拆下一轮：下级全通过也不自动收，最后一轮做完由调度改成 false。 */
   moreRounds?: boolean;
+  /**
+   * 会拉起整套界面跑测试或出包的重活标记：true 一次只跑一件，false 明确不是，
+   * 没写（null 或没有这个字段）由派活照任务卡文字认。
+   */
+  heavy?: boolean | null;
   container?: boolean;
   /** 界面发得粗、等主助手补全步骤和写范围的：待领但不自动派。 */
   needsSplit?: boolean;

@@ -78,6 +78,7 @@ const EDITABLE_FIELDS = [
   'sessionPolicy',
   'taskType',
   'moreRounds',
+  'heavy',
 ];
 const SESSION_POLICIES = new Set(['auto', 'new', 'continue']);
 
@@ -245,6 +246,8 @@ function normalizeTask(task) {
   for (const field of ['readOnly', 'moreRounds', 'container', 'needsSplit', 'doneBySelf']) {
     if (typeof loaded[field] !== 'boolean') loaded[field] = false;
   }
+  // 重活标记：老存档没有按 null（不表态，派活照文字认）；只认 true/false。
+  loaded.heavy = typeof loaded.heavy === 'boolean' ? loaded.heavy : null;
   if (typeof loaded.sessionPolicy !== 'string' || !SESSION_POLICIES.has(loaded.sessionPolicy)) {
     loaded.sessionPolicy = 'auto';
   }
@@ -420,12 +423,16 @@ function missingFields(task) {
 }
 
 function applyFields(task, input) {
+  // 重活标记只收 true/false：写成别的当场报，别静默当成没表态。
+  if ('heavy' in input && input.heavy !== undefined && typeof input.heavy !== 'boolean') {
+    return '重活标记（heavy）只能写 true 或 false';
+  }
   for (const field of EDITABLE_FIELDS) {
     if (!(field in input)) continue;
     const value = input[field];
     if (field === 'writeScope' || field === 'steps' || field === 'dependsOn') {
       task[field] = strings(value);
-    } else if (field === 'readOnly' || field === 'moreRounds') {
+    } else if (field === 'readOnly' || field === 'moreRounds' || field === 'heavy') {
       task[field] = value === true;
     } else if (field === 'order') {
       task.order = Number.isFinite(value) ? value : task.order;
@@ -435,6 +442,7 @@ function applyFields(task, input) {
       task[field] = str(value);
     }
   }
+  return '';
 }
 
 function checkDependsOn(center, task) {
@@ -483,6 +491,7 @@ function publishAs(center, actor, input, now, allowed, proposal) {
     sessionPolicy: 'auto',
     taskType: '未分类',
     moreRounds: false,
+    heavy: null,
     status: STATUS.open,
     version: 1,
     versionNote: '',
@@ -518,7 +527,8 @@ function publishAs(center, actor, input, now, allowed, proposal) {
   if (center.tasks.has(task.id) || center.reservedIds?.has(task.id)) {
     return fail(`任务编号 ${task.id} 已经有了`);
   }
-  applyFields(task, record);
+  const badField = applyFields(task, record);
+  if (badField !== '') return fail(badField);
   // 标题超长单独报错，别塞进 missingFields 拼成「缺标题太长」；界面和状态机用同一个上限。
   if ([...task.title].length > TITLE_MAX) {
     return fail(`标题最多 ${TITLE_MAX} 个字，多的写进补充说明`);
@@ -605,7 +615,8 @@ export function edit(center, actor, input, now) {
   }
   const changes = record.changes;
   const next = clone(task);
-  applyFields(next, changes);
+  const badField = applyFields(next, changes);
+  if (badField !== '') return fail(badField);
   // 只在真改了标题时查长度：老存档里的超长标题不动它就不锁死。
   if ('title' in changes && [...next.title].length > TITLE_MAX) {
     return fail(`标题最多 ${TITLE_MAX} 个字，多的写进补充说明`);
@@ -1876,6 +1887,8 @@ export function viewCenter(center, now) {
         ...clone(task),
         needsSplit: task.needsSplit === true,
         moreRounds: task.moreRounds === true,
+        // 重活标记：true/false 是派活发布的表态，null 是没写、派活照文字认。
+        heavy: typeof task.heavy === 'boolean' ? task.heavy : null,
         doneBySelf: task.doneBySelf === true,
         statusLabel: STATUS_LABELS[task.status],
         children: childrenOf(center, task.id).map((child) => child.id),
@@ -1912,6 +1925,11 @@ export function taskCard(task) {
   lines.push(`怎么验：${task.verify}`);
   if (task.stopWhen !== '') lines.push(`这些情况停下交回：${task.stopWhen}`);
   if (task.notes !== '') lines.push(`补充：${task.notes}`);
+  if (task.heavy === true) {
+    lines.push('重活：会拉起整套界面跑测试或出包，跑起来别的会话都得让路，一次只跑一件');
+  } else if (task.heavy === false) {
+    lines.push('不是重活：不真跑整套界面、不出包，卡里谈到的测试只是顺带提到，照常排队');
+  }
   if (task.review?.verdict === 'rejected') {
     lines.push(`上次没过：${task.review.note}`);
     if (task.review.output !== '') lines.push(`没过的检查输出：\n${task.review.output}`);

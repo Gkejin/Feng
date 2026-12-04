@@ -28,13 +28,11 @@ const HEAVY_HINT = /\.spec\.ts|pack:发布|端到端|playwright|verify:e2e|verif
  * @returns {string|null}
  */
 export function heavyModeOf(task) {
-  // 显式字段 heavy 优先：'独占'/'副本' 照写；true/false 照派满风按只读/验收判。
-  if (task?.heavy !== undefined) {
-    const explicit = task.heavy;
-    if (explicit === '独占' || explicit === '副本') return explicit;
-    if (explicit === true) return isCopy(task) ? '副本' : '独占';
-    return null;
-  }
+  // 显式字段 heavy 优先：布尔以它为准（true 按只读/验收判副本，其余独占；false 不是重活），
+  // 老说法 '独占'/'副本' 也照写；没写才回去照文字认。
+  const explicit = task?.heavy;
+  if (typeof explicit === 'boolean') return explicit ? (isCopy(task) ? '副本' : '独占') : null;
+  if (explicit === '独占' || explicit === '副本') return explicit;
   if (!inFengRepo(task)) return null;
   const steps = Array.isArray(task?.steps) ? task.steps.join('\n') : String(task?.steps ?? '');
   const text = [task?.title, task?.notes, steps, task?.verify]
