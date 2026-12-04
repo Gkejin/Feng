@@ -12,6 +12,7 @@ import {
 import type { AnyApiModel, StreamFn } from '@feng/agent-core';
 import { runCli, type Settings } from './cli.ts';
 import {
+  FIRST_EVENT_TIMEOUT_MS,
   LENGTH_CONTINUE_NUDGE,
   MAX_LENGTH_CONTINUATIONS,
   MIN_OUTPUT_TOKENS,
@@ -259,14 +260,108 @@ describe('空闲看门狗分档与续写保活', () => {
     expect(onIdle).toHaveBeenCalledTimes(1);
   });
 
-  it('首包前一个流事件都没到，仍按连接档 5 分钟中止', async () => {
+  it('首个事件超时后中止这次请求、立刻重发同一请求，重发那次成功', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(0);
     const onIdle = vi.fn();
-    const inner: StreamFn = () => createAssistantMessageEventStream();
-    await withIdleWatchdog(inner, { timeoutMs: 1_000, onIdle })(model(), emptyContext(), {});
+    const logs: string[] = [];
+    let calls = 0;
+    const inner: StreamFn = () => {
+      calls += 1;
+      // 第一次请求一个流事件都不给，等看门狗掐掉并重发；重发那次正常回话。
+      if (calls === 1) return createAssistantMessageEventStream();
+      return streamOf(assistantMessage('重发成功', 'stop'));
+    };
+    const stream = await withIdleWatchdog(inner, { onIdle, onLog: (line) => logs.push(line) })(
+      model(),
+      emptyContext(),
+      {},
+    );
 
-    await vi.advanceTimersByTimeAsync(1_500);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(1);
+    // 请求发出 FIRST_EVENT_TIMEOUT_MS 还没等到首个流事件：中止这次请求并重发。
+    await vi.advanceTimersByTimeAsync(FIRST_EVENT_TIMEOUT_MS);
+    expect(calls).toBe(2);
+    expect(onIdle).not.toHaveBeenCalled();
+    const logged = logs.map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(logged).toEqual([{ type: 'error', reason: 'first-event-timeout', attempt: 1 }]);
+    await vi.advanceTimersByTimeAsync(0);
+    const result = await collect(stream);
+    expect(result.stopReason).toBe('stop');
+    expect(JSON.stringify(result.content)).toContain('重发成功');
+    expect(onIdle).not.toHaveBeenCalled();
+  });
+
+  it('首个事件超时重发满 2 次后落回原空闲超时流程', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const onIdle = vi.fn();
+    const logs: string[] = [];
+    let calls = 0;
+    // 每一请求都一个流事件都不给，直到重发次数用尽。
+    const inner: StreamFn = () => {
+      calls += 1;
+      return createAssistantMessageEventStream();
+    };
+    const stream = await withIdleWatchdog(inner, { onIdle, onLog: (line) => logs.push(line) })(
+      model(),
+      emptyContext(),
+      {},
+    );
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(1);
+    await vi.advanceTimersByTimeAsync(FIRST_EVENT_TIMEOUT_MS);
+    expect(calls).toBe(2);
+    expect(onIdle).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(FIRST_EVENT_TIMEOUT_MS);
+    expect(calls).toBe(3);
+    expect(onIdle).not.toHaveBeenCalled();
+    // 还差 1 毫秒到第 3 个超时点：还没触发。
+    await vi.advanceTimersByTimeAsync(FIRST_EVENT_TIMEOUT_MS - 1);
+    expect(onIdle).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
     expect(onIdle).toHaveBeenCalledTimes(1);
+    expect(calls).toBe(3);
+    const attempts = logs.map((line) => (JSON.parse(line) as { attempt: number }).attempt);
+    expect(attempts).toEqual([1, 2]);
+    const result = await collect(stream);
+    expect(result.stopReason).toBe('aborted');
+    expect(result.errorMessage).toBe('idle timeout');
+  });
+
+  it('收到首个流事件后首事件超时不再触发，只按原空闲超时走', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const onIdle = vi.fn();
+    const logs: string[] = [];
+    let calls = 0;
+    const inner: StreamFn = () => {
+      calls += 1;
+      const stream = createAssistantMessageEventStream();
+      queueMicrotask(() => {
+        stream.push({ type: 'start', partial: assistantMessage('', 'stop') });
+      });
+      return stream;
+    };
+    await withIdleWatchdog(inner, {
+      // 后档比首事件档还长，好确认首事件档走过去也不重发。
+      postFirstEventTimeoutMs: FIRST_EVENT_TIMEOUT_MS + 1_000,
+      onIdle,
+      onLog: (line) => logs.push(line),
+    })(model(), emptyContext(), {});
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(1);
+    // 首事件 150 秒档已经走完，但首包已经来过：绝不重发、也不写日志。
+    await vi.advanceTimersByTimeAsync(FIRST_EVENT_TIMEOUT_MS);
+    expect(calls).toBe(1);
+    expect(logs).toHaveLength(0);
+    expect(onIdle).not.toHaveBeenCalled();
+    // 后档空闲超时到点，按原流程 onIdle。
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(onIdle).toHaveBeenCalledTimes(1);
+    expect(calls).toBe(1);
   });
 });

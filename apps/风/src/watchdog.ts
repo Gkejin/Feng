@@ -1,4 +1,6 @@
 // 每次模型请求的空闲看门狗：连续 timeoutMs 毫秒没有收到任何流事件就中止本次请求。
+// 首个流事件（连接级卡死）一个都不来时，150 秒一到就中止这次请求、立刻重发同一请求
+// （路由组可能换上游），最多重发 2 次，仍不行才按空闲超时中止；收到首个流事件后照常计时。
 // 同时在这里管两件跟请求额度有关的事：
 // - 不按猜出来的窗口夹输出额度：窗口交给上游判，输出留一个下限；
 // - 上游返回 length 截断时，带着半截正文自动续写，而不是把半截当收工、也不是按窗口压缩。
@@ -7,14 +9,22 @@ import {
   normalizeContext,
   type AssistantMessage,
   type AssistantMessageEvent,
+  type AssistantMessageEventStream,
   type Message,
   type TranscriptContext,
 } from '@earendil-works/pi-ai';
 import type { AnyApiModel, StreamFn } from '@feng/agent-core';
 
-export const DEFAULT_WATCHDOG_MS = 5 * 60 * 1000;
+/** 首个流事件超时（连接级卡死，一个流事件都没到）：150 秒一到就中止这次请求并重发。 */
+export const FIRST_EVENT_TIMEOUT_MS = 150_000;
 
-/** 首包前（连接级卡死，一个流事件都没到）的空闲超时：仍按 5 分钟中止。 */
+/** 每次模型请求的空闲看门狗默认时长：按首个流事件超时 150 秒算。 */
+export const DEFAULT_WATCHDOG_MS = FIRST_EVENT_TIMEOUT_MS;
+
+/** 首个事件超时最多重发同一请求几次，超过后按现有空闲超时流程走。 */
+export const MAX_FIRST_EVENT_RETRIES = 2;
+
+/** 首包前（连接级卡死，一个流事件都没到）的空闲超时：默认 150 秒。 */
 export const DEFAULT_PRE_FIRST_EVENT_WATCHDOG_MS = DEFAULT_WATCHDOG_MS;
 
 /** 首包后（已经连上、在想）的空闲超时：放宽，避免长思考被误杀成 idle timeout。 */
@@ -206,12 +216,14 @@ export function withLengthContinuation(
 }
 
 export interface WatchdogOptions {
-  /** 首包前的空闲超时：连接级卡死（一个流事件都没到）就中止。 */
+  /** 首包前的空闲超时：连接级卡死（一个流事件都没到）就中止并重发，默认 150 秒。 */
   timeoutMs?: number;
   /** 首包后的空闲超时：已经连上、在想，放宽到这个时长。 */
   postFirstEventTimeoutMs?: number;
   /** 空闲超时发生时调用。调用方在这里记 timeout 事件并执行 agent.abort()。 */
   onIdle: () => void;
+  /** 首个事件超时重发时写日志（不传就不写）。 */
+  onLog?: (line: string) => void;
   setTimeoutFn?: typeof globalThis.setTimeout;
   clearTimeoutFn?: typeof globalThis.clearTimeout;
 }
@@ -237,63 +249,87 @@ function timeoutMessage(model: Parameters<StreamFn>[0]): AssistantMessage {
   };
 }
 
-/** 包住 StreamFn：每个事件都刷新定时器，空闲就回调 onIdle 并结束这次流。 */
+/** 包住 StreamFn：每个事件都刷新定时器；首个流事件超时中止请求并重发，空闲就回调 onIdle 并结束这次流。 */
 export function withIdleWatchdog(inner: StreamFn, options: WatchdogOptions): StreamFn {
   const preFirstEventMs = options.timeoutMs ?? DEFAULT_PRE_FIRST_EVENT_WATCHDOG_MS;
   const postFirstEventMs = options.postFirstEventTimeoutMs ?? DEFAULT_POST_FIRST_EVENT_WATCHDOG_MS;
   const setTimer = options.setTimeoutFn ?? globalThis.setTimeout;
   const clearTimer = options.clearTimeoutFn ?? globalThis.clearTimeout;
 
-  return async (model, context, streamOptions) => {
+  return (model, context, streamOptions) => {
     const proxy = createAssistantMessageEventStream();
     let timer: ReturnType<typeof globalThis.setTimeout> | undefined;
-    let timedOut = false;
     let finished = false;
     let sawFirstEvent = false;
+    let firstEventRetries = 0;
+    let attemptId = 0;
+    let attemptAbort: AbortController | undefined;
+    const externalSignal = streamOptions?.signal;
+
+    /** 空闲超时（含重发次数用尽后的首个事件超时）：按原流程回调 onIdle 并给代理一个错误事件收尾。 */
+    const onIdleTimeout = () => {
+      try {
+        options.onIdle();
+      } finally {
+        // 流可能永远不吐事件；给代理一个错误事件让它正常收尾。
+        if (!finished) {
+          finished = true;
+          proxy.push({ type: 'error', reason: 'aborted', error: timeoutMessage(model) });
+        }
+        // 把挂着的请求掐掉，别让它在后台继续占着上游。
+        attemptAbort?.abort();
+      }
+    };
 
     const arm = () => {
       if (timer !== undefined) clearTimer(timer);
       timer = setTimer(
         () => {
-          timedOut = true;
-          try {
-            options.onIdle();
-          } finally {
-            // 流可能永远不吐事件；给代理一个错误事件让它正常收尾。
-            if (!finished) {
-              finished = true;
-              proxy.push({ type: 'error', reason: 'aborted', error: timeoutMessage(model) });
-            }
+          if (sawFirstEvent) {
+            // 已收到首个流事件：按首包后的空闲超时走原流程，不再重发。
+            onIdleTimeout();
+          } else if (firstEventRetries < MAX_FIRST_EVENT_RETRIES) {
+            // 首个事件超时（连接级卡死）：中止这次请求、立刻重发同一请求（路由组可能换上游）。
+            firstEventRetries += 1;
+            options.onLog?.(
+              JSON.stringify({
+                type: 'error',
+                reason: 'first-event-timeout',
+                attempt: firstEventRetries,
+              }),
+            );
+            attemptAbort?.abort();
+            sawFirstEvent = false;
+            void startAttempt();
+          } else {
+            // 重发次数用尽：按现有空闲超时流程走。
+            onIdleTimeout();
           }
         },
         sawFirstEvent ? postFirstEventMs : preFirstEventMs,
       );
     };
 
-    // 续写段（attempt>0）的流事件不转发给上层，但经保活回调刷新看门狗。
-    const continued = withLengthContinuation(inner, {
-      onStreamEvent: () => {
-        sawFirstEvent = true;
-        arm();
-      },
-    });
-    const source = await continued(model, context, streamOptions);
-
-    const consume = async () => {
+    const consume = async (
+      source: AssistantMessageEventStream,
+      id: number,
+      onExternalAbort: () => void,
+    ) => {
       arm();
       try {
-        for await (const event of source as AsyncIterable<AssistantMessageEvent>) {
-          if (timedOut) break;
+        for await (const event of source) {
+          if (id !== attemptId || finished) break;
           arm();
           if (!finished) proxy.push(event);
           if (event.type === 'done' || event.type === 'error') finished = true;
         }
-        if (!timedOut && !finished) {
+        if (id === attemptId && !finished) {
           finished = true;
           proxy.end(await source.result());
         }
       } catch (error) {
-        if (!finished) {
+        // 被重发/中止判死的旧尝试抛出来的错不算失败，交给重发流程。
+        if (id === attemptId && !finished) {
           finished = true;
           const message = timeoutMessage(model);
           message.errorMessage = error instanceof Error ? error.message : String(error);
@@ -301,10 +337,55 @@ export function withIdleWatchdog(inner: StreamFn, options: WatchdogOptions): Str
           proxy.push({ type: 'error', reason: 'error', error: message });
         }
       } finally {
-        if (timer !== undefined) clearTimer(timer);
+        externalSignal?.removeEventListener('abort', onExternalAbort);
+        if (id === attemptId && timer !== undefined) clearTimer(timer);
       }
     };
-    void consume();
+
+    const startAttempt = async () => {
+      const id = ++attemptId;
+      const controller = new AbortController();
+      attemptAbort = controller;
+      // 把上游（agent run）的中断信号串到这一次尝试上：外部中止照样能掐断请求，
+      // 而首个事件超时只中止当前这一次，不影响整轮 run。
+      const onExternalAbort = () => controller.abort();
+      if (externalSignal !== undefined) {
+        if (externalSignal.aborted) controller.abort();
+        else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+      try {
+        // 续写段（attempt>0）的流事件不转发给上层，但经保活回调刷新看门狗；只认当前尝试的。
+        const continued = withLengthContinuation(inner, {
+          onStreamEvent: () => {
+            if (id === attemptId) {
+              sawFirstEvent = true;
+              arm();
+            }
+          },
+        });
+        const source = await continued(model, context, {
+          ...(streamOptions ?? {}),
+          signal: controller.signal,
+        });
+        if (id !== attemptId || finished) {
+          controller.abort();
+          externalSignal?.removeEventListener('abort', onExternalAbort);
+          return;
+        }
+        await consume(source, id, onExternalAbort);
+      } catch (error) {
+        externalSignal?.removeEventListener('abort', onExternalAbort);
+        if (id === attemptId && !finished) {
+          finished = true;
+          const message = timeoutMessage(model);
+          message.errorMessage = error instanceof Error ? error.message : String(error);
+          message.stopReason = 'error';
+          proxy.push({ type: 'error', reason: 'error', error: message });
+        }
+      }
+    };
+
+    void startAttempt();
     return proxy;
   };
 }
