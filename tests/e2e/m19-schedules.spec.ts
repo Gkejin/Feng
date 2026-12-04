@@ -170,7 +170,7 @@ async function pollSchedule(
   }
 }
 
-/** 等任务清单里的定时任务条数变成期望值；派活的板事件与状态事件不在同一条路上，各等到位再断言。 */
+/** 等任务中心里的定时任务条数变成期望值；派活的板事件与状态事件不在同一条路上，各等到位再断言。 */
 async function waitForSchedTaskCount(
   electronApp: ElectronApplication,
   count: number,
@@ -184,7 +184,7 @@ async function waitForSchedTaskCount(
     }
     if (Date.now() >= deadline) {
       throw new Error(
-        `等任务清单里的定时任务变成 ${count} 条超时（${timeoutMs} 毫秒），现在有 ${ids.length} 条：${JSON.stringify(ids)}`,
+        `等任务中心里的定时任务变成 ${count} 条超时（${timeoutMs} 毫秒），现在有 ${ids.length} 条：${JSON.stringify(ids)}`,
       );
     }
     await sleep(250);
@@ -216,7 +216,7 @@ test('M19 定时任务：每分钟任务派出一次后暂停就不再派', asyn
     expect(added.lastRun).toBeNull();
     expect(added.nextRun).not.toBeNull();
 
-    // 到点派活：状态里的 lastRun 有值，任务清单上多出一条 sched- 任务。
+    // 到点派活：状态里的 lastRun 有值，任务中心上多出一条 sched- 任务。
     const firstRun = await pollSchedule(
       page,
       electronApp,

@@ -214,7 +214,7 @@ test('S29b2 已禁止改文件群聊写文件与未知工具都出签条，批�
   }
 });
 
-test('S29b2 已禁止改文件任务清单写文件出签条，允许改文件后仍待批', async () => {
+test('S29b2 已禁止改文件任务中心写文件出签条，允许改文件后仍待批', async () => {
   const { electronApp, page, dataDir } = await launchApp();
   const taskFile = join(dataDir ?? '', 'u18-task.txt');
   try {
@@ -235,7 +235,7 @@ test('S29b2 已禁止改文件任务清单写文件出签条，允许改文件�
       memberId: 'fake-member',
       memberIds: ['fake-member'],
       sessionId: 's-u18-task',
-      text: `u18-write:${taskFile} 任务清单写文件`,
+      text: `u18-write:${taskFile} 任务中心写文件`,
     });
     await expect.poll(() => pendingCards(electronApp).then((cards) => cards.length)).toBe(1);
     expect(existsSync(taskFile)).toBe(false);
@@ -254,7 +254,8 @@ test('S29b2 已禁止改文件任务清单写文件出签条，允许改文件�
     await expect(exitNotice).toContainText('还有 1 条在等你批');
     await exitNotice.getByText('查看详情（1）').click();
     await expect(exitNotice).toContainText('写入测试文件');
-    await expect(page.locator('.app-notice')).not.toContainText(/ap-m9-/);
+    // 只看这条提示：并行跑时全局快捷键被另一个实例占用，界面上还会多一条快捷键提示条。
+    await expect(exitNotice).not.toContainText(/ap-m9-/);
   } finally {
     await electronApp.close();
   }

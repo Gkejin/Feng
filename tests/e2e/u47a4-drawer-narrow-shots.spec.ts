@@ -69,7 +69,7 @@ async function seedChat(page: Page): Promise<void> {
   await expect(page.locator('.sheet-title')).toHaveText('文档站重构');
 }
 
-/** 任务清单三件：一件在跑、一件排队、一件标题长到要省略。 */
+/** 任务中心三件：一件在跑、一件排队、一件标题长到要省略。 */
 async function seedBoard(page: Page): Promise<void> {
   await page.evaluate(
     (detail) => {
@@ -115,7 +115,7 @@ async function launch(): Promise<{ electronApp: ElectronApplication; page: Page 
   return launched;
 }
 
-test('U47a4 中档抽屉打开：1263 与 1024，浅深两色，三件任务、长标题单行省略', async () => {
+test('U47a4 中档抽屉打开：1263 与 1024，浅深两色，三件任务、长标题最多两行省略', async () => {
   test.setTimeout(240_000);
   const { electronApp, page } = await launch();
   try {
@@ -150,17 +150,29 @@ test('U47a4 中档抽屉打开：1263 与 1024，浅深两色，三件任务、�
           .evaluate((node) => node.getBoundingClientRect().top);
         expect(Math.round(overlayTop)).toBe(40);
 
-        // 长标题一行放不下就省略，不折第二行、不出半截字
+        // 长标题最多两行，再长截断，不横向溢出、不出半截字
         const long = drawer.getByText(LONG_TITLE, { exact: true });
         await expect(long).toBeVisible();
-        const line = await long.evaluate((node) => ({
-          rows: node.getClientRects().length,
-          clipped: node.scrollWidth > node.clientWidth,
-          ellipsis: getComputedStyle(node).textOverflow,
-        }));
+        const line = await long.evaluate((node) => {
+          const style = getComputedStyle(node);
+          const lineHeight = Number.parseFloat(style.lineHeight);
+          const lines = node.clientHeight / lineHeight;
+          return {
+            rows: node.getClientRects().length,
+            clamp: style.getPropertyValue('-webkit-line-clamp').trim(),
+            overflow: style.overflow,
+            lines: Math.round(lines),
+            whole: Math.abs(lines - Math.round(lines)) < 0.05,
+            spilled: node.scrollWidth > node.clientWidth + 1,
+          };
+        });
         expect(line.rows).toBe(1);
-        expect(line.clipped).toBe(true);
-        expect(line.ellipsis).toBe('ellipsis');
+        expect(line.clamp).toBe('2');
+        expect(line.overflow).toBe('hidden');
+        expect(line.lines).toBeGreaterThanOrEqual(1);
+        expect(line.lines).toBeLessThanOrEqual(2);
+        expect(line.whole).toBe(true);
+        expect(line.spilled).toBe(false);
 
         await save(page, '主界面-中档抽屉', theme, width);
       }
@@ -183,7 +195,7 @@ test('U47a4 真实窄档：1024 宽、文字放大 150%，收起、开左栏、�
       const shots = [
         { state: '收起', open: null },
         { state: '开左栏', open: '展开对话列表' },
-        { state: '开右栏', open: '展开任务清单' },
+        { state: '开右栏', open: '展开任务中心' },
       ] as const;
       for (const shot of shots) {
         await page.keyboard.press('Escape');
