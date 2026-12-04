@@ -27,7 +27,9 @@
       "host:taskDeliveryFile"
     ],
     "dispatchCommands": [
-      "resolveDecision"
+      "resolveDecision",
+      "pause",
+      "resume"
     ]
   },
   "dependencies": {

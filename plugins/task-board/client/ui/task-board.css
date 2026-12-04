@@ -63,18 +63,30 @@
   opacity: 0.7;
 }
 
-/* 自动派给成员这一行：中性色，常年关着也不亮警示，免得看麻木。 */
-.tc-switch {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-1) var(--space-2);
+/* 头部两个开关并排：中性色，常年关着也不亮警示，免得看麻木；每个开关下面一句淡字说管什么。 */
+.tc-switches {
+  display: grid;
+  row-gap: var(--space-2);
   margin: var(--space-2) var(--space-1) 0;
+}
+
+.tc-switch {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--space-2);
   font-size: var(--text-caption);
   line-height: var(--leading-caption);
-  color: var(--c-fg-subtle);
   font-variant-numeric: tabular-nums;
+}
+
+.tc-switch-state {
+  color: var(--c-fg-muted);
+}
+
+.tc-switch-hint {
+  grid-column: 1 / -1;
+  color: var(--c-fg-subtle);
 }
 
 .tc-note {
@@ -178,7 +190,7 @@
   width: 100%;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  row-gap: 2px;
+  row-gap: 0;
   padding: var(--space-2) var(--space-1);
   border-bottom: 1px solid var(--c-line-subtle);
   text-align: left;
@@ -240,7 +252,7 @@
   border: 1px solid var(--c-accent);
   border-radius: var(--radius-sm);
   font-size: var(--text-caption);
-  line-height: 22px;
+  line-height: var(--leading-caption);
   color: var(--c-accent-fg);
   white-space: nowrap;
 }
@@ -378,7 +390,7 @@
   align-items: center;
   gap: var(--space-2);
   margin-top: auto;
-  padding: var(--space-2) var(--space-3) 0;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--c-line);
   border-radius: var(--radius-md);
   background: var(--c-surface-raised);
@@ -394,10 +406,13 @@
   text-overflow: ellipsis;
 }
 
+/* 进度条贴着撤销条底边、左右到头：撤销条是 sticky，本身就是定位容器。 */
 .tc-undo-fuse {
-  grid-column: 1 / -1;
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
   height: 2px;
-  margin: 0 calc(-1 * var(--space-3));
   background: var(--c-accent);
   transform-origin: left center;
   animation-name: tc-burn;

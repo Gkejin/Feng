@@ -1,12 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   APPROVALS,
-  dayLabel,
   Dialog,
   decidedCards,
   EMPTY_APPROVALS_STORE,
   EMPTY_WORKSPACE_STORE,
-  messageOf,
   pendingCards,
   pendingPlans,
   useFocusTarget,
@@ -32,6 +30,7 @@ import {
 } from './CenterSections';
 import { RunningSection, type LiveReply } from './CenterRunning';
 import { FinishedSection } from './CenterFinished';
+import { CenterSwitches } from './CenterSwitches';
 import { reopenTask } from './center-actions';
 import {
   doerName,
@@ -160,7 +159,6 @@ export function TaskBoard() {
   const sentTimer = useRef<number | undefined>(undefined);
   const [undo, setUndo] = useState<Undo | null>(null);
   const [note, setNote] = useState('');
-  const [toggling, setToggling] = useState(false);
   const [slow, setSlow] = useState(false);
   const [retry, setRetry] = useState(0);
 
@@ -265,7 +263,7 @@ export function TaskBoard() {
     runningCount > 0 || queuedCount === 0
       ? ''
       : workspace.allPaused
-        ? '没开动：底栏全部暂停开着'
+        ? '没开动：全部暂停开着'
         : center.paused
           ? '没开动：自动派给成员关着'
           : lists.queued.length > 0 && lists.queued.every((task) => task.needsSplit)
@@ -306,14 +304,6 @@ export function TaskBoard() {
     return nameOf(task === undefined ? '' : task.memberId || (task.memberIds[0] ?? ''));
   }
 
-  function togglePause(): void {
-    setToggling(true);
-    setNote('');
-    host.backend
-      .command({ op: 'center', action: center.paused ? 'resume' : 'pause' })
-      .catch((error: unknown) => setNote(`没改成：${messageOf(error)}`))
-      .finally(() => setToggling(false));
-  }
   function onCreated(id: string, title: string): void {
     setComposing(false);
     setSent(
@@ -361,11 +351,6 @@ export function TaskBoard() {
     ),
   };
 
-  const pausedBy =
-    center.pausedBy === 'user' ? '你' : center.pausedBy === 'scheduler' ? '主助手' : '';
-  const pausedWhen = center.pausedAt > 0 ? dayLabel(center.pausedAt, now) : '';
-  const pausedWho = [pausedBy, pausedWhen].filter((part) => part !== '').join(' ');
-
   return (
     <div className="tc" ref={boardRef} tabIndex={-1}>
       <h2 className="side-head tc-title">
@@ -379,25 +364,15 @@ export function TaskBoard() {
           新任务
         </button>
       </h2>
-      {workspace.allPaused ? (
-        <p className="tc-switch">底栏全部暂停开着，成员都停着</p>
-      ) : (
-        <p className="tc-switch">
-          <span>
-            自动派给成员：{center.paused ? '关' : '开'}
-            {center.paused && pausedWho !== '' ? ` · ${pausedWho} 关的` : ''}
-          </span>
-          <button
-            type="button"
-            className="tc-action"
-            aria-busy={toggling}
-            disabled={toggling || !board.loaded}
-            onClick={togglePause}
-          >
-            {center.paused ? '打开' : '关掉'}
-          </button>
-        </p>
-      )}
+      <CenterSwitches
+        autoPaused={center.paused}
+        pausedBy={center.pausedBy}
+        pausedAt={center.pausedAt}
+        allPaused={workspace.allPaused}
+        ready={board.loaded}
+        now={now}
+        onFail={setNote}
+      />
       {center.schedulerAway && (
         <p className="tc-note">主助手不在：在做的照做，交回的等它回来验收</p>
       )}
