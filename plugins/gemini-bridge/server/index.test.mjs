@@ -1,7 +1,8 @@
+import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { WebSocket } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 import { tokenPath } from '../connector/config.mjs';
 
 const serverUrl = new URL('./index.mjs', import.meta.url).href;
@@ -15,6 +16,8 @@ const bootstrapFile = join(pluginDataDir, '扩展', 'src', 'bootstrap.js');
 const tokenFile = tokenPath(saveDir);
 const disposers = [];
 const usedPorts = [];
+// 扮独立连接器的假服务，收尾一并关掉；测试不碰真实磁盘和端口 18765。
+const connectorServers = [];
 
 function sleep(ms) {
   return new Promise((resolve) => globalThis.setTimeout(resolve, ms));
@@ -112,8 +115,9 @@ async function applyPlugin(disk, port) {
     ctx.dispose();
   });
   if (!service) throw new Error('插件没登记 service');
-  // 测试要核对插件主动发出的状态事件，把替身记下的事件表挂上去。
+  // 测试要核对插件主动发出的状态事件、也要发状态命令，把替身挂上去。
   service.events = ctx.events;
+  service.ctx = ctx;
   return service;
 }
 
@@ -159,6 +163,7 @@ async function waitPortFree(port, timeoutMs = 4000) {
 
 afterEach(async () => {
   for (const dispose of disposers.splice(0).reverse()) dispose();
+  for (const close of connectorServers.splice(0)) await close();
   for (const port of usedPorts.splice(0)) await waitPortFree(port).catch(() => {});
 });
 
@@ -184,6 +189,93 @@ async function connectExtension(bridge) {
     await sleep(20);
   }
   throw new Error('等 hello-ok 超时');
+}
+
+/** 插件主动上报过的连接状态，按发出去的顺序。 */
+function reportedStates(service) {
+  return service.events
+    .filter((item) => item.event === 'gemini-bridge/state')
+    .map((item) => item.payload.state);
+}
+
+/**
+ * 扮独立连接器占住端口：/gemini-bridge 收扩展 hello，/gemini-client 回 status。
+ * 形状和 bridge.mjs 一致，测试不碰真实连接器的数据目录。
+ */
+async function startConnector(port, token) {
+  const server = createHttpServer();
+  const wss = new WebSocketServer({ noServer: true });
+  let connected = false;
+  wss.on('connection', (ws) => {
+    ws.on('message', (data) => {
+      let frame;
+      try {
+        frame = JSON.parse(data.toString('utf8'));
+      } catch {
+        return;
+      }
+      if (frame.type === 'hello') {
+        connected = true;
+        ws.send(JSON.stringify({ type: 'hello-ok' }));
+      }
+    });
+    ws.on('close', () => {
+      connected = false;
+    });
+  });
+  wss.on('client', (ws) => {
+    ws.on('message', (data) => {
+      let frame;
+      try {
+        frame = JSON.parse(data.toString('utf8'));
+      } catch {
+        return;
+      }
+      if (frame.op !== 'status') return;
+      ws.send(
+        JSON.stringify({
+          id: frame.id,
+          ok: true,
+          data: { connected, problem: '', version: connected ? '1.0.0' : '' },
+        }),
+      );
+    });
+  });
+  server.on('upgrade', (req, socket, head) => {
+    let url;
+    try {
+      url = new URL(req.url ?? '', 'http://127.0.0.1');
+    } catch {
+      socket.destroy();
+      return;
+    }
+    const isClient = url.pathname === '/gemini-client';
+    if (
+      url.searchParams.get('token') !== token ||
+      (!isClient && url.pathname !== '/gemini-bridge')
+    ) {
+      socket.destroy();
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit(isClient ? 'client' : 'connection', ws);
+    });
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, '127.0.0.1', resolve);
+  });
+  connectorServers.push(async () => {
+    for (const ws of wss.clients) {
+      try {
+        ws.terminate();
+      } catch {
+        // 已经断了。
+      }
+    }
+    await new Promise((resolve) => wss.close(() => resolve()));
+    await new Promise((resolve) => server.close(() => resolve()));
+  });
 }
 
 /** 等一个条件成立，短轮询，超时抛错，避免测试无限挂着。 */
@@ -276,5 +368,112 @@ describe('Gemini 应用内插件与连接器共用固定端口和口令', () => 
       .filter((item) => item.event === 'gemini-bridge/state')
       .map((item) => item.payload.state.problem);
     expect(problems).toContain('page-error');
+  });
+
+  it('本进程占着端口时状态看自己的扩展，host 是 feng，还带连接器入口路径', async () => {
+    const disk = createMemoryFs();
+    const port = await pickPort();
+    const service = await applyPlugin(disk, port);
+    const bridge = await waitBootstrap(disk);
+    const { ws } = await connectExtension(bridge);
+    disposers.push(() => {
+      try {
+        ws.close();
+      } catch {
+        // 已经断了的连接，忽略。
+      }
+    });
+
+    await waitUntil(
+      () => reportedStates(service).some((state) => state.connection === 'connected'),
+      '插件上报已连接',
+    );
+    const state = reportedStates(service).at(-1);
+    expect(state).toMatchObject({ connection: 'connected', host: 'feng' });
+    expect(isAbsolute(state.connectorPath)).toBe(true);
+    expect(state.connectorPath.replace(/\\/g, '/')).toMatch(/\/connector\/index\.mjs$/);
+  });
+
+  it('端口被独立连接器占着时问它的 status，扩展连上后报已连接、host 是 connector', async () => {
+    const disk = createMemoryFs();
+    const port = await pickPort();
+    const token = 'b'.repeat(64);
+    await startConnector(port, token);
+    // 连接器那份口令同步进插件的内存盘：插件拿它去问 /gemini-client。
+    disk.files.set(tokenFile, token);
+    const service = await applyPlugin(disk, port);
+
+    await waitUntil(
+      () => reportedStates(service).some((state) => state.host === 'connector'),
+      '问到的连接器状态',
+    );
+    // 扩展还没连：问得到，但没连上。
+    expect(reportedStates(service).at(-1)).toMatchObject({ connection: 'never' });
+
+    const { ws } = await connectExtension({
+      url: 'ws://127.0.0.1:' + port + '/gemini-bridge',
+      token,
+    });
+    disposers.push(() => {
+      try {
+        ws.close();
+      } catch {
+        // 已经断了的连接，忽略。
+      }
+    });
+
+    await waitUntil(
+      () =>
+        reportedStates(service).some(
+          (state) => state.host === 'connector' && state.connection === 'connected',
+        ),
+      '连接器报扩展已连',
+    );
+    expect(reportedStates(service).at(-1)).toMatchObject({
+      connection: 'connected',
+      host: 'connector',
+      extensionVersion: '1.0.0',
+      problem: '',
+    });
+
+    // 设置页走的就是 status 命令：回执里也得带 host 和连接器入口。
+    service.ctx.emit('gemini-bridge/command', { op: 'status', requestId: 'r1' });
+    await waitUntil(
+      () => reportedStates(service).some((state) => state.requestId === 'r1'),
+      'status 命令回执',
+    );
+    const reply = reportedStates(service).find((state) => state.requestId === 'r1');
+    expect(reply).toMatchObject({
+      op: 'status',
+      ok: true,
+      connection: 'connected',
+      host: 'connector',
+    });
+    expect(reply.connectorPath.replace(/\\/g, '/')).toMatch(/\/connector\/index\.mjs$/);
+  });
+
+  it('端口被别的程序占着、连接器不答时 host 为空，连接是 never', async () => {
+    const disk = createMemoryFs();
+    const port = await pickPort();
+    // 一个不听 /gemini-client 的普通网页服务：端口有人占，但没人替扩展转交。
+    const blocker = createHttpServer();
+    await new Promise((resolve, reject) => {
+      blocker.once('error', reject);
+      blocker.listen(port, '127.0.0.1', resolve);
+    });
+    try {
+      disk.files.set(tokenFile, 'a'.repeat(64));
+      const service = await applyPlugin(disk, port);
+      await waitUntil(() => service.status().bootstrapError !== '', '端口冲突状态');
+      // 让探针问完一轮：没人答，就一直没有人在转交。
+      await sleep(300);
+      expect(reportedStates(service).every((state) => state.host === '')).toBe(true);
+      const state = reportedStates(service).at(-1);
+      expect(state).toMatchObject({ connection: 'never', host: '', problem: '' });
+      expect(isAbsolute(state.connectorPath)).toBe(true);
+    } finally {
+      for (const dispose of disposers.splice(0).reverse()) dispose();
+      await new Promise((resolve) => blocker.close(resolve));
+    }
   });
 });

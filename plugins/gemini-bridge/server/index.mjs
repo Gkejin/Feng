@@ -8,7 +8,8 @@ import { Buffer } from 'node:buffer';
 import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { dirname, join } from 'node:path';
-import { WebSocketServer } from 'ws';
+import { fileURLToPath } from 'node:url';
+import { WebSocket, WebSocketServer } from 'ws';
 import {
   DEFAULT_PORT,
   EXTENSION_SUBDIR_NAME,
@@ -31,6 +32,16 @@ const STATE_EVENT = 'gemini-bridge/state';
 const PLUGIN_ID = 'gemini-bridge';
 /** 「连上过」标记落在插件私有数据目录；相对路径由 ctx.fs 按 dataDir 解析。 */
 export const CONNECTED_FILE = 'gemini-bridge-connected.json';
+
+/** 独立连接器（connector/client.mjs）代问的路径，和它那边的 CLIENT_PATH 一致。 */
+const CONNECTOR_CLIENT_PATH = '/gemini-client';
+// 端口被独立连接器占着时多久问一次：问到的连接情况变了才主动上报。
+const CONNECTOR_POLL_MS = 2000;
+const CONNECTOR_QUERY_TIMEOUT_MS = 3000;
+const HOST_FENG = 'feng';
+const HOST_CONNECTOR = 'connector';
+/** 设置页「给 AI 客户端接上连接器」那步要显示的入口：连接器程序的绝对路径。 */
+const CONNECTOR_ENTRY_PATH = fileURLToPath(new URL('../connector/index.mjs', import.meta.url));
 
 /**
  * 扩展的稳定目录：跟着插件数据目录走（基座下发的 resources.dataDir 就是 设置/插件数据/gemini-bridge），
@@ -131,6 +142,15 @@ export default function apply(ctx, resources) {
   let problem = '';
   // 主动上报用：只在连接状态或 problem 变化时发，记住上次发过什么。
   let lastStatusSig = null;
+  // 转交端口在谁手里：'feng' 本进程 / 'connector' 独立连接器 / '' 没人替扩展转交。
+  let host = '';
+  // 独立连接器问回来的连接情况；问不到（没答、没口令）时是 null。
+  let connectorStatus = null;
+  // 本进程没占上端口（EADDRINUSE），才会去问独立连接器。
+  let portBusy = false;
+  let pollTimer = null;
+  // 问连接器时开着的探针连接，卸载时一并断掉。
+  const probeSockets = new Set();
 
   // 交题队列：一次只跑一件，按进来的顺序发。
   let seq = 0;
@@ -230,10 +250,27 @@ export default function apply(ctx, resources) {
     });
   }
 
-  /** 三种连接状态：正连着 / 连过但断了 / 从没连过。 */
+  /**
+   * 三种连接状态：正连着 / 连过但断了 / 从没连过。
+   * 端口在自己手里就看自己的扩展；端口被独立连接器占着就看它报来的连接情况。
+   */
   function connectionState() {
+    if (host === HOST_CONNECTOR && connectorStatus !== null) {
+      if (connectorStatus.connected) return 'connected';
+      return everConnected ? 'disconnected' : 'never';
+    }
     if (connected) return 'connected';
     return everConnected ? 'disconnected' : 'never';
+  }
+
+  /** 问题跟着转交的一方走：连接器在转交就报它记下的问题。 */
+  function currentProblem() {
+    return host === HOST_CONNECTOR && connectorStatus !== null ? connectorStatus.problem : problem;
+  }
+
+  /** 扩展版本同理：连接器在转交时是它那边扩展报来的版本。 */
+  function currentVersion() {
+    return host === HOST_CONNECTOR && connectorStatus !== null ? connectorStatus.version : version;
   }
 
   /** 状态命令和主动上报共用同一组字段，形状保持一致。 */
@@ -242,8 +279,11 @@ export default function apply(ctx, resources) {
       op: 'status',
       ok: true,
       connection: connectionState(),
-      problem,
-      extensionVersion: version,
+      problem: currentProblem(),
+      extensionVersion: currentVersion(),
+      // 谁在替扩展转交、连接器入口在哪儿：设置页照这两个字段显示在不在线、给 AI 客户端接哪一步。
+      host,
+      connectorPath: CONNECTOR_ENTRY_PATH,
     };
   }
 
@@ -252,9 +292,14 @@ export default function apply(ctx, resources) {
     emitState({ requestId: typeof requestId === 'string' ? requestId : '', ...statusFields() });
   }
 
+  /** 连接状态、问题或谁在转交变了就重发。 */
+  function statusSig() {
+    return connectionState() + '|' + currentProblem() + '|' + host;
+  }
+
   /** 连接状态或 problem 变了才主动发，避免重复刷屏。 */
   function maybeEmitStatus() {
-    const sig = connectionState() + '|' + problem;
+    const sig = statusSig();
     if (sig === lastStatusSig) return;
     lastStatusSig = sig;
     emitStatus();
@@ -265,6 +310,115 @@ export default function apply(ctx, resources) {
     if (problem === next) return;
     problem = next;
     maybeEmitStatus();
+  }
+
+  /**
+   * 问独立连接器的连接情况：读它写的那同一份口令，走 /gemini-client 的 status 口子
+   * （connector/client.mjs 的「占端口 / 代问」那套，bridge.mjs 回 connected、problem、version）。
+   * 问不到就回 null——没口令、没人答、答的不是那形状，都算问不到。
+   */
+  async function queryConnector() {
+    let sharedToken = '';
+    try {
+      const text = await scopedFs.readText(tokenFile);
+      sharedToken = text.trim();
+    } catch {
+      // 口令还没落盘，问不到。
+      return null;
+    }
+    if (sharedToken === '' || disposed) return null;
+    return await new Promise((resolveQuery) => {
+      const probe = new WebSocket(
+        'ws://127.0.0.1:' +
+          port +
+          CONNECTOR_CLIENT_PATH +
+          '?token=' +
+          encodeURIComponent(sharedToken),
+      );
+      probeSockets.add(probe);
+      let settled = false;
+      let timer;
+      const settle = (value) => {
+        if (settled) return;
+        settled = true;
+        globalThis.clearTimeout(timer);
+        probeSockets.delete(probe);
+        try {
+          probe.close();
+        } catch {
+          // 已经断了。
+        }
+        resolveQuery(value);
+      };
+      timer = globalThis.setTimeout(() => settle(null), CONNECTOR_QUERY_TIMEOUT_MS);
+      probe.once('open', () => {
+        try {
+          probe.send(JSON.stringify({ id: 'status', op: 'status' }));
+        } catch {
+          settle(null);
+        }
+      });
+      probe.on('message', (data) => {
+        const frame = readFrame(data);
+        if (frame === null) return;
+        const payload = frame['data'];
+        settle(
+          frame['ok'] === true && isRecord(payload)
+            ? {
+                connected: payload['connected'] === true,
+                problem: typeof payload['problem'] === 'string' ? payload['problem'] : '',
+                version: typeof payload['version'] === 'string' ? payload['version'] : '',
+              }
+            : null,
+        );
+      });
+      probe.on('error', () => settle(null));
+      probe.once('close', () => settle(null));
+    });
+  }
+
+  /** 端口在独立连接器手里：问一次。连接器上线、下线、扩展断连都会让签名变化，跟着主动上报。 */
+  async function refreshConnector() {
+    if (disposed || !portBusy) return;
+    const snapshot = await queryConnector();
+    if (disposed || !portBusy) return;
+    connectorStatus = snapshot;
+    // 问到了才算它在转交；没人答就是没人占着这活，host 留空。
+    host = snapshot === null ? '' : HOST_CONNECTOR;
+    if (snapshot !== null && snapshot.connected) void markEverConnected();
+    maybeEmitStatus();
+  }
+
+  /** 起轮询：先立刻问一次，之后按间隔问，连接器后起来也认得。 */
+  function startPolling() {
+    if (pollTimer !== null || disposed) return;
+    void refreshConnector();
+    pollTimer = globalThis.setInterval(() => {
+      void refreshConnector();
+    }, CONNECTOR_POLL_MS);
+  }
+
+  /** 停轮询、断探针连接：卸载时把自己开的连接和定时器全释放。 */
+  function stopPolling() {
+    if (pollTimer !== null) {
+      globalThis.clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    for (const probe of probeSockets) {
+      try {
+        probe.terminate();
+      } catch {
+        // 已经断了。
+      }
+    }
+    probeSockets.clear();
+  }
+
+  /** status 命令：连接器在转交时先问一次再回，回的是当下的事实。 */
+  async function answerStatus(requestId) {
+    if (portBusy) await refreshConnector();
+    if (disposed) return;
+    emitStatus(requestId);
   }
 
   /** 连上过一次就落盘，相对路径走 ctx.fs 落进插件私有数据目录。 */
@@ -287,7 +441,7 @@ export default function apply(ctx, resources) {
     } catch {
       everConnected = false;
     }
-    lastStatusSig = connectionState() + '|' + problem;
+    lastStatusSig = statusSig();
     emitStatus();
   }
 
@@ -305,7 +459,7 @@ export default function apply(ctx, resources) {
       const id = typeof record['id'] === 'string' ? record['id'] : '';
       emitState({ requestId, op, ok: true, id, ...result(id) });
     } else if (op === 'status') {
-      emitStatus(requestId);
+      void answerStatus(requestId);
     } else {
       emitState({
         requestId,
@@ -448,6 +602,9 @@ export default function apply(ctx, resources) {
     }
     bootstrapError =
       '扩展由另一个连接器占着：127.0.0.1:' + port + ' 已被监听，本插件不改写引导文件';
+    // 转交交给独立连接器：隔一会儿问一次扩展连没连上，别只看本进程。
+    portBusy = true;
+    startPolling();
   });
 
   // 和独立连接器共用固定端口；端口定了才读口令、写引导文件。
@@ -455,6 +612,8 @@ export default function apply(ctx, resources) {
   server.listen(port, '127.0.0.1', () => {
     const address = server.address();
     currentPort = typeof address === 'object' && address !== null ? address.port : port;
+    // 端口自己占着，扩展就连到自己这里，状态照旧看本进程。
+    host = HOST_FENG;
     void (async () => {
       try {
         const sharedToken = await ensureToken();
@@ -485,6 +644,10 @@ export default function apply(ctx, resources) {
   return () => {
     if (disposed) return;
     disposed = true;
+    // 问连接器的轮询和探针连接先断，别留着定时器。
+    stopPolling();
+    host = '';
+    connectorStatus = null;
     // 定时器全清，排队和在跑的一并拒掉，不留永远查不到结果的编号。
     for (const job of jobs) {
       if (job.timer !== undefined) {
