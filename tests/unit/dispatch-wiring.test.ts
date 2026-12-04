@@ -6,6 +6,13 @@ import { createCenterService } from '../../plugins/task-board/center-service.mjs
 import { createDispatchState, viewState } from '../../plugins/dispatch/state.mjs';
 
 const scheduler = { role: 'scheduler', memberId: 'main-brain' } as const;
+
+/** 派活跳过表里的一条。 */
+interface SkippedEntry {
+  taskId: string;
+  reason: string;
+  at: number;
+}
 const noop = () => undefined;
 
 function setupSummary() {
@@ -38,9 +45,7 @@ function setupSummary() {
 
 function setupSkipped() {
   const center = createCenterService({ now: () => 1_000 });
-  const state = createDispatchState() as unknown as {
-    skipped: { taskId: string; reason: string; at: number }[];
-  };
+  const state = createDispatchState() as unknown as { skipped: SkippedEntry[] };
   const dispatcher = wireCenterDispatcher({
     ctx: { 'task-board:center': center },
     resources: {},
@@ -57,7 +62,7 @@ function setupSkipped() {
     paused: () => false,
     freemem: () => 8 * 1024 ** 3,
     log: noop,
-    recordSkipped: (entry: { taskId: string; reason: string; at: number }) => {
+    recordSkipped: (entry: SkippedEntry) => {
       state.skipped.unshift(entry);
       if (state.skipped.length > 50) state.skipped.length = 50;
     },
@@ -103,7 +108,8 @@ describe('内置派活生产接线', () => {
     expect(published.error).toBe('');
     await env.dispatcher.tick();
 
-    const skipped = viewState(env.state).skipped;
+    const raw = viewState(env.state)['skipped'];
+    const skipped: SkippedEntry[] = Array.isArray(raw) ? (raw as SkippedEntry[]) : [];
     expect(skipped).toHaveLength(1);
     expect(skipped[0]).toMatchObject({ taskId: published.task!.id, reason: 'no_member' });
     expect(env.dispatcher.skipped()).toEqual(skipped);

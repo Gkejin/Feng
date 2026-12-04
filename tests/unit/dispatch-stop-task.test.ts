@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { Actor } from '../../plugins/task-board/center.mjs';
 import { createCenterService } from '../../plugins/task-board/center-service.mjs';
 
 const dispatchUrl = new URL('../../plugins/dispatch/server/index.mjs', import.meta.url).href;
@@ -11,8 +12,8 @@ const ACP_COMMAND_EVENT = 'acp/command';
 const ACP_STATE_EVENT = 'acp/state';
 const NOTICE_EVENT = 'dispatch/notice';
 
-const SCHEDULER_ACTOR = { role: 'scheduler' };
-const DISPATCHER_ACTOR = { role: 'dispatcher' };
+const SCHEDULER_ACTOR: Actor = { role: 'scheduler' };
+const DISPATCHER_ACTOR: Actor = { role: 'dispatcher' };
 
 type Payload = Record<string, unknown>;
 type Listener = (payload: Payload) => void | Promise<void>;
@@ -77,7 +78,10 @@ async function makeHarness(options: { softTimeoutMs?: number; hardTimeoutMs?: nu
     emit,
     taskOf,
     eventsOf: (taskId: string) =>
-      center.view().events.filter((item) => item.taskId === taskId) as Payload[],
+      center
+        .view()
+        .events.filter((item) => item.taskId === taskId)
+        .map((item) => ({ ...item })),
     /** 停会话发出去的那几条（派活本身起的 start/prompt 不算）。 */
     stopOps: () =>
       acpCommands
@@ -146,7 +150,7 @@ describe('右栏「停下」：按任务编号停掉会话再放回排队', () =
     // 停完是排队待领，不是作废，也不是失联。
     expect(h.taskOf('stop-soft')?.status).toBe('open');
     expect(h.taskOf('stop-soft')?.statusLabel).toBe('待接手');
-    const kinds = h.eventsOf('stop-soft').map((item) => item['kind']);
+    const kinds = h.eventsOf('stop-soft').map((item) => item.kind);
     expect(kinds).toContain('requeued');
     expect(kinds).not.toContain('cancelled');
     // 关会话那条回帧落在放回之前，也不该把这件按进程退出记失联。
@@ -283,6 +287,6 @@ describe('右栏「停下」：按任务编号停掉会话再放回排队', () =
 
     await waitFor(() => h.taskOf('stop-cmd')?.status === 'open');
     expect(h.stopOps()).toEqual(['cancel']);
-    expect(h.eventsOf('stop-cmd').map((item) => item['kind'])).toContain('requeued');
+    expect(h.eventsOf('stop-cmd').map((item) => item.kind)).toContain('requeued');
   });
 });

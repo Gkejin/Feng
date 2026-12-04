@@ -178,9 +178,9 @@ describe('派活停摆', () => {
   it('派活状态带出 stall：默认 null，置了带 { since, reason }', () => {
     const state = createDispatchState() as Record<string, unknown>;
     expect(viewState(state)['stall']).toBeNull();
-    state.stall = { since: 2_000, reason: '没成员能接' };
+    state['stall'] = { since: 2_000, reason: '没成员能接' };
     expect(viewState(state)['stall']).toEqual({ since: 2_000, reason: '没成员能接' });
-    state.stall = null;
+    state['stall'] = null;
     expect(viewState(state)['stall']).toBeNull();
   });
 });
