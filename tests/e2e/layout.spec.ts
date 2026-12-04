@@ -208,3 +208,52 @@ test('1440 宽档设置页：顶栏状态栏压在整页上面，风和通知、
     await electronApp.close();
   }
 });
+
+/**
+ * 宽档设置页的吸顶：顶栏那 40 像素是整页的上边框、不在滚动区里，所以吸顶页头滚到哪都钉在 40；
+ * 左目录的 top 从吸顶区下沿算起，不许压进页头。（2026-12-04 之前让位用内边距，吸顶页头滚上去会滑到 0，
+ * 左目录少算这 40 像素顶进页头。）
+ */
+test('1440 宽档设置页：吸顶页头钉在顶栏下沿，左目录从页头下沿开始', async () => {
+  const { electronApp, page } = await launchApp();
+  try {
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
+    await setWindowWidth(electronApp, WIDE_WIDTH);
+    await page.getByTestId('open-settings-page').click();
+    await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
+    // 窄了左目录收起来，这条用例量的就是它。
+    await expect(page.locator('.settings-nav')).toBeVisible();
+
+    const geometry = () =>
+      page.evaluate(() => {
+        const root = document.querySelector('.settings-page');
+        const sticky = document.querySelector('.settings-sticky');
+        const nav = document.querySelector('.settings-nav');
+        if (root === null || sticky === null || nav === null) return null;
+        const stickyBox = sticky.getBoundingClientRect();
+        return {
+          scrollTop: Math.round(root.scrollTop),
+          stickyTop: Math.round(stickyBox.top),
+          stickyBottom: Math.round(stickyBox.bottom),
+          navTop: Math.round(nav.getBoundingClientRect().top),
+        };
+      });
+
+    const atOpen = await geometry();
+    expect(atOpen, '量得到吸顶页头和左目录').not.toBeNull();
+    expect(atOpen!.stickyTop, '打开时吸顶页头在顶栏下沿').toBe(TITLEBAR_HEIGHT);
+    expect(atOpen!.navTop, '打开时左目录不压页头').toBeGreaterThanOrEqual(atOpen!.stickyBottom);
+
+    // 滚到底：内容全滚过去，吸顶页头还钉在顶栏下沿，左目录还在页头下面。
+    await page.evaluate(() => {
+      const root = document.querySelector('.settings-page');
+      if (root !== null) root.scrollTop = root.scrollHeight;
+    });
+    await expect.poll(async () => (await geometry())?.scrollTop ?? 0, '滚到底').toBeGreaterThan(0);
+    const atBottom = await geometry();
+    expect(atBottom!.stickyTop, '滚到底吸顶页头仍在顶栏下沿').toBe(TITLEBAR_HEIGHT);
+    expect(atBottom!.navTop, '滚到底左目录不压页头').toBeGreaterThanOrEqual(atBottom!.stickyBottom);
+  } finally {
+    await electronApp.close();
+  }
+});
