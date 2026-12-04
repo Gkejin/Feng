@@ -10,6 +10,8 @@ import {
   followUpOf,
   heartbeat,
   HUNG_AFTER_MS,
+  HUNG_RELEASE_MS,
+  MAX_CLAIM_MS,
   DEFAULT_DOING_TIMEOUT_MS,
   EXIT_TAIL_LIMIT,
   LEASE_MS,
@@ -1244,5 +1246,118 @@ describe('任务中心：载入防御和判空回收', () => {
     const rejected = reject(center, scheduler, { taskId: 't1', reason: '重做' }, NOW);
     expect(rejected.ok).toBe(false);
     expect(center.tasks.get('t1')?.status).toBe('submitted');
+  });
+});
+
+describe('任务中心：心跳失联回收和领取代际号', () => {
+  const executor = { role: 'executor', memberId: 'feng', sessionId: 'feng-s1' } as const;
+
+  it('报过心跳后失联也收得回来：5 分钟没再报就标无响应、放开文件', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng', 'feng-s1');
+    expect(heartbeat(center, executor, { taskId: id }, NOW).error).toBe('');
+    // 租期本来还有 30 分钟：心跳一断也要按时收，不能永远挂在进行中。
+    sweep(center, NOW + HUNG_RELEASE_MS - 1);
+    expect(center.tasks.get(id)?.status).toBe('claimed');
+    const result = sweep(center, NOW + HUNG_RELEASE_MS + 1);
+    expect(result.changed).toEqual([id]);
+    expect(result.events.map((item) => item.kind)).toEqual(['lost']);
+    expect(result.events[0]?.text).toContain('报过平安');
+    expect(center.tasks.get(id)).toMatchObject({ status: 'lost', claim: null });
+    // 放开文件后调度放回队里，别人就能领。
+    expect(reassign(center, scheduler, { taskId: id }, NOW + HUNG_RELEASE_MS + 2).ok).toBe(true);
+    expect(
+      claim(center, dispatcher, { memberId: 'marvis', sessionId: 'm1' }, NOW + HUNG_RELEASE_MS + 3)
+        .ok,
+    ).toBe(true);
+  });
+
+  it('一直报着心跳但这一段挂了 12 小时还没交，也照样标无响应', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng', 'feng-s1');
+    expect(heartbeat(center, executor, { taskId: id }, NOW + MAX_CLAIM_MS).error).toBe('');
+    const result = sweep(center, NOW + MAX_CLAIM_MS + 1);
+    expect(result.changed).toEqual([id]);
+    expect(result.events.map((item) => item.kind)).toEqual(['lost']);
+    expect(result.events[0]?.text).toContain('12 小时');
+    expect(center.tasks.get(id)?.status).toBe('lost');
+  });
+
+  it('旧会话迟到的交回被代际号挡住：换人以后交、放回、报失败都不算数', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng', 'feng-s1');
+    const firstEpoch = center.tasks.get(id)!.claim!.claimEpoch!;
+    expect(typeof firstEpoch).toBe('number');
+    // 会话没了，派活放回队里，另一个人重新领：代际号往前走。
+    expect(requeue(center, dispatcher, { taskId: id, claimEpoch: firstEpoch }, NOW + 1).ok).toBe(
+      true,
+    );
+    expect(claim(center, dispatcher, { memberId: 'marvis', sessionId: 'm1' }, NOW + 2).ok).toBe(
+      true,
+    );
+    const secondEpoch = center.tasks.get(id)!.claim!.claimEpoch!;
+    expect(secondEpoch).toBeGreaterThan(firstEpoch);
+
+    const late = { taskId: id, changedFiles: [] as string[], claimEpoch: firstEpoch };
+    for (const [name, result] of [
+      ['submit', submit(center, dispatcher, late, NOW + 3)],
+      ['requeue', requeue(center, dispatcher, late, NOW + 4)],
+      ['sessionFailed', sessionFailed(center, dispatcher, late, NOW + 5)],
+    ] as const) {
+      expect(result.ok, name).toBe(false);
+      expect(result.error, name).toContain('代际');
+    }
+    // 挡住迟到的以后，这一代照常交得了。
+    expect(center.tasks.get(id)?.status).toBe('claimed');
+    expect(center.tasks.get(id)?.claim?.memberId).toBe('marvis');
+    expect(
+      submit(
+        center,
+        dispatcher,
+        { taskId: id, changedFiles: ['src/login/a.ts'], claimEpoch: secondEpoch },
+        NOW + 6,
+      ).ok,
+    ).toBe(true);
+  });
+
+  it('bySelf 心跳不误缩租期：主脑替主会话报平安还是 4 小时，成员的心跳照旧 30 分钟', () => {
+    const center = createCenter();
+    const id = published(center);
+    expect(
+      startBySelf(
+        center,
+        scheduler,
+        { taskId: id, who: 'Claude 主会话', sessionId: 'main-s1' },
+        NOW,
+      ).error,
+    ).toBe('');
+    expect(center.tasks.get(id)?.claim).toMatchObject({
+      bySelf: true,
+      sessionId: 'main-s1',
+      leaseUntil: NOW + SELF_LEASE_MS,
+    });
+    // 主脑替主会话报平安：租期按主会话算，不缩成 30 分钟。
+    expect(heartbeat(center, scheduler, { taskId: id }, NOW + 10).error).toBe('');
+    expect(center.tasks.get(id)?.claim).toMatchObject({
+      heartbeatAt: NOW + 10,
+      leaseUntil: NOW + 10 + SELF_LEASE_MS,
+    });
+
+    const other = published(center, { writeScope: ['src/other'] });
+    claimFor(center, 'feng', 'feng-s1');
+    expect(heartbeat(center, executor, { taskId: other }, NOW + 20).error).toBe('');
+    expect(center.tasks.get(other)?.claim?.leaseUntil).toBe(NOW + 20 + LEASE_MS);
+    // 成员领的活不归主脑报平安。
+    expect(heartbeat(center, scheduler, { taskId: other }, NOW + 30).error).toContain('主会话');
+
+    // 按成员的 5 分钟不误杀主会话；到它自己的 4 小时才收。
+    sweep(center, NOW + HUNG_RELEASE_MS - 1);
+    expect(center.tasks.get(id)?.status).toBe('claimed');
+    expect(center.tasks.get(other)?.status).toBe('claimed');
+    expect(sweep(center, NOW + SELF_LEASE_MS + 11).changed).toContain(id);
+    expect(center.tasks.get(id)?.status).toBe('lost');
   });
 });

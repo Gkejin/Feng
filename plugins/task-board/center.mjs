@@ -33,6 +33,10 @@ export const LEASE_MS = 30 * 60_000;
 export const SELF_LEASE_MS = 4 * 60 * 60_000;
 /** 会话每 30 秒报一声平安；连着 3 次没报（90 秒）标疑似卡死，文件先不放开，等派活收进程。 */
 export const HUNG_AFTER_MS = 90_000;
+/** 报过平安的会话也可能是死了：连着 5 分钟一声没报就标无响应、放开文件，别让任务永远挂在进行中。 */
+export const HUNG_RELEASE_MS = 5 * 60_000;
+/** 一件活从领走到现在挂了这么久（12 小时）还没交，准是会话死了没人收拾：照样标无响应、放开文件。 */
+export const MAX_CLAIM_MS = 12 * 60 * 60_000;
 /** 报平安时没给这一步自带的超时就按 10 分钟算；长命令跑自己的超时。 */
 export const DEFAULT_DOING_TIMEOUT_MS = 10 * 60_000;
 /** 会话进程退出时，会话记录最后几行最多留这么多字。 */
@@ -235,7 +239,15 @@ function normalizeTask(task) {
   if (typeof loaded.sessionPolicy !== 'string' || !SESSION_POLICIES.has(loaded.sessionPolicy)) {
     loaded.sessionPolicy = 'auto';
   }
-  for (const field of ['order', 'createdAt', 'updatedAt', 'version', 'attempt', 'activeMs']) {
+  for (const field of [
+    'order',
+    'createdAt',
+    'updatedAt',
+    'version',
+    'attempt',
+    'activeMs',
+    'claimEpoch',
+  ]) {
     if (!Number.isFinite(loaded[field])) loaded[field] = 0;
   }
   for (const field of ['startedAt', 'finishedAt', 'segmentStartedAt']) {
@@ -244,7 +256,9 @@ function normalizeTask(task) {
   // 状态非法值原样保留、不改成 open：改成 open 会被当成能领的派出去重做。
   if (typeof loaded.status !== 'string') loaded.status = '';
   // 老存档没有 claim 字段：当场当成没领，别让取 leaseUntil / memberId 崩。
+  // 老的领取记录没有代际号：当成第 task.claimEpoch 代（默认 0），带代际号的迟交回照样拦得住。
   if (loaded.claim == null) loaded.claim = null;
+  else if (!Number.isFinite(loaded.claim.claimEpoch)) loaded.claim.claimEpoch = loaded.claimEpoch;
   loaded.progress = normalizeProgress(loaded.progress);
   const proposal = normalizeProposal(loaded.proposal);
   if (proposal === null) delete loaded.proposal;
@@ -776,9 +790,12 @@ export function claim(center, actor, input, now) {
   task.status = STATUS.claimed;
   if (task.startedAt === null) task.startedAt = now;
   task.segmentStartedAt = now;
+  // 每领一次代际号加一：旧会话迟到的交回、放回、报失败带着旧号，一律不算数。
+  task.claimEpoch = (Number.isFinite(task.claimEpoch) ? task.claimEpoch : 0) + 1;
   task.claim = {
     memberId,
     sessionId,
+    claimEpoch: task.claimEpoch,
     version: task.version,
     claimedAt: now,
     leaseUntil: now + LEASE_MS,
@@ -808,6 +825,9 @@ export function startBySelf(center, actor, input, now) {
   const note = str(record.note);
   if (task.status === STATUS.claimed && task.claim?.bySelf === true) {
     if (task.claim.memberId !== who) return fail(`这件是 ${task.claim.memberId} 在做，不是 ${who}`);
+    // 主会话的会话号经这里补上（派活只听得到会话号、拿不到 startBySelf 的返回时用）。
+    const sessionId = str(record.sessionId);
+    if (sessionId !== '') task.claim.sessionId = sessionId;
     task.claim.leaseUntil = now + SELF_LEASE_MS;
     task.updatedAt = now;
     if (note !== '') task.progress = { text: note, at: now, by: who };
@@ -829,10 +849,12 @@ export function startBySelf(center, actor, input, now) {
   task.status = STATUS.claimed;
   if (task.startedAt === null) task.startedAt = now;
   task.segmentStartedAt = now;
+  task.claimEpoch = (Number.isFinite(task.claimEpoch) ? task.claimEpoch : 0) + 1;
   task.claim = {
     memberId: who,
-    sessionId: '',
+    sessionId: str(record.sessionId),
     bySelf: true,
+    claimEpoch: task.claimEpoch,
     version: task.version,
     claimedAt: now,
     leaseUntil: now + SELF_LEASE_MS,
@@ -879,6 +901,15 @@ function claimedBy(center, actor, input) {
   }
   if (executor && sessionId !== '' && task.claim?.sessionId !== sessionId) {
     return { error: '这件是别的会话在做，不是你这个会话' };
+  }
+  // 带着代际号来的：号对不上就是旧会话迟到的交回，挡住，别让它覆写新会话刚领下的活。
+  const epoch = Number(record.claimEpoch);
+  const current = Number.isFinite(task.claim?.claimEpoch) ? task.claim.claimEpoch : 0;
+  if (Number.isFinite(epoch) && epoch !== current) {
+    return {
+      error: `这件已经换人做了（代际号 ${epoch}，现在是第 ${current} 代），迟到的交回不算数`,
+      task,
+    };
   }
   return { task, record };
 }
@@ -945,14 +976,19 @@ function doingKey(doing, since, timeout) {
  * 和「卡死」分开，pid 给派活核进程还在不在。之前标的疑似卡死在这里清掉，下一段还能再标。
  */
 export function heartbeat(center, actor, input, now) {
-  const denied = checkRole(center, actor, ['executor', 'dispatcher']);
+  const denied = checkRole(center, actor, ['executor', 'dispatcher', 'scheduler']);
   if (denied !== '') return fail(denied);
   const found = claimedBy(center, actor, input);
   if (found.error) return fail(found.error);
   const { task, record } = found;
   const claim = task.claim;
+  // 主脑替主会话自己接的活报平安；成员领的活只有派活能替它续。
+  if (str(actor?.role) === 'scheduler' && claim.bySelf !== true) {
+    return fail('成员领的活由派活报平安，主脑只给主会话自己接的活报');
+  }
   claim.heartbeatAt = now;
-  claim.leaseUntil = now + LEASE_MS;
+  // 主会话自己接的活按自己的租期续：不能按成员的 30 分钟缩，不然它一轮没做完就被判无响应。
+  claim.leaseUntil = now + (claim.bySelf === true ? SELF_LEASE_MS : LEASE_MS);
   const pid = record.pid;
   if (typeof pid === 'number' || typeof pid === 'string') claim.pid = pid;
   if (Number.isFinite(record.doingTimeoutMs) && record.doingTimeoutMs > 0) {
@@ -1400,6 +1436,7 @@ export function recordUsage(center, actor, input, now) {
 
 /**
  * 报了平安的会话按心跳判：90 秒没报标疑似卡死（文件先不放），报着平安但很久没进展只提醒一次；
+ * 心跳断了很久（HUNG_RELEASE_MS）或这一段挂了太久（MAX_CLAIM_MS）同样标无响应、放开文件，报过平安也会死；
  * 没报过平安的（主脑自己接的、还没升级的会话）照旧按续租判，到点标失联、放开文件。
  */
 export function sweep(center, now) {
@@ -1407,6 +1444,17 @@ export function sweep(center, now) {
   const events = [];
   const markChanged = (task) => {
     if (!changed.some((item) => item.id === task.id)) changed.push(task);
+  };
+  /** 标无响应、放开文件：心跳断了的、租期过了的都是这一套，别各写一遍。 */
+  const lose = (task, claim, text) => {
+    closeSegment(task, now);
+    task.status = STATUS.lost;
+    task.lastMemberId = claim.memberId ?? '';
+    task.lastSessionId = claim.sessionId ?? '';
+    task.claim = null;
+    task.updatedAt = now;
+    markChanged(task);
+    events.push(event(task.id, { role: 'system' }, 'lost', text, now));
   };
   for (const task of center.tasks.values()) {
     if (task.status !== STATUS.claimed) continue;
@@ -1430,6 +1478,19 @@ export function sweep(center, now) {
       continue;
     }
     if (Number.isFinite(claim.heartbeatAt)) {
+      // 报过平安也会死：心跳断了 HUNG_RELEASE_MS，或这一段挂了 MAX_CLAIM_MS 还没交，照样回收。
+      // 主会话自己接的活按自己的租期（4 小时）判：它一轮常做一两个小时，别按成员的 5 分钟误杀。
+      const alive = claim.bySelf === true ? SELF_LEASE_MS : HUNG_RELEASE_MS;
+      const beatGap = now - claim.heartbeatAt;
+      const heldFor = Number.isFinite(claim.claimedAt) ? now - claim.claimedAt : 0;
+      if (beatGap > alive || (claim.bySelf !== true && heldFor > MAX_CLAIM_MS)) {
+        const reason =
+          beatGap > alive
+            ? `${claim.memberId} 报过平安，后来 ${Math.round(beatGap / 60_000)} 分钟没再报`
+            : `${claim.memberId} 这一段做了 ${Math.round(heldFor / 3_600_000)} 小时还没交`;
+        lose(task, claim, `${reason}，标无响应、放开文件`);
+        continue;
+      }
       if (now - claim.heartbeatAt > HUNG_AFTER_MS) {
         if (claim.hung !== true) {
           claim.hung = true;
@@ -1470,22 +1531,7 @@ export function sweep(center, now) {
     }
     if (claim.leaseUntil > now) continue;
     const lease = claim.bySelf === true ? SELF_LEASE_MS : LEASE_MS;
-    closeSegment(task, now);
-    task.status = STATUS.lost;
-    task.lastMemberId = claim.memberId;
-    task.lastSessionId = claim.sessionId;
-    task.claim = null;
-    task.updatedAt = now;
-    markChanged(task);
-    events.push(
-      event(
-        task.id,
-        { role: 'system' },
-        'lost',
-        `${task.lastMemberId} ${lease / 60_000} 分钟没动静，标无响应、放开文件`,
-        now,
-      ),
-    );
+    lose(task, claim, `${claim.memberId} ${lease / 60_000} 分钟没动静，标无响应、放开文件`);
   }
   return { ok: true, error: '', events, changed: changed.map((task) => task.id) };
 }

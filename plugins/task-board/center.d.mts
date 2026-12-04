@@ -12,6 +12,8 @@ export interface Actor {
 export interface TaskClaim {
   memberId: string;
   sessionId: string;
+  /** 这一代的号：每领一次加一，旧会话带旧号来交回、放回、报失败一律被拒。 */
+  claimEpoch?: number;
   version: number;
   claimedAt: number;
   leaseUntil: number;
@@ -73,6 +75,8 @@ export interface CenterTask {
   versionNote: string;
   attempt: number;
   failures: TaskFailure[];
+  /** 这件已经领到第几代；旧存档没有这个字段按 0 读。 */
+  claimEpoch?: number;
   claim: TaskClaim | null;
   progress?: { text: string; at: number; by: string } | null;
   workspace?: { path: string; baseCommit: string; targetBranch?: string } | null;
@@ -165,6 +169,8 @@ export const STATUS_LABELS: Readonly<Record<TaskStatus, string>>;
 export const LEASE_MS: number;
 export const SELF_LEASE_MS: number;
 export const HUNG_AFTER_MS: number;
+export const HUNG_RELEASE_MS: number;
+export const MAX_CLAIM_MS: number;
 export const DEFAULT_DOING_TIMEOUT_MS: number;
 export const EXIT_TAIL_LIMIT: number;
 export const MAX_REJECTS: number;
