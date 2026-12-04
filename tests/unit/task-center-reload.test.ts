@@ -54,7 +54,9 @@ function setup(): Harness {
   const store = {
     load() {
       loads += 1;
-      return { meta: null, tasks, skipped: [] };
+      // 真 store 每次 load 都新建数组，reload 前后比指纹靠「新数组」和「旧数组」区分；
+      // 这里也照做，不能把同一个数组引用交出去（否则写进去后 reload 前后看到的是一份）。
+      return { meta: null, tasks: [...tasks], skipped: [] };
     },
     recentEvents: () => [],
     save: () => undefined,
@@ -349,6 +351,43 @@ describe('任务中心服务层写冲突重读重算', () => {
         .recentEvents(50)
         .filter((item: { kind: string }) => item.kind === 'published');
       expect(published.length).toBe(1);
+    } finally {
+      p.close();
+    }
+  });
+});
+
+describe('任务中心定时重读：库没变不重建、变了发一次且是新的', () => {
+  it('库没变时 reload 不触发 onChange', () => {
+    const path = tempDb();
+    const db = openStore(path, migrationsDir);
+    const store = createTaskCenterStore(db);
+    store.save([], { seq: 0, paused: false });
+    const onChange = vi.fn();
+    const service = createCenterService({ store, onChange }) as ServiceLike;
+    try {
+      // 载入后库没人动过：两次 reload 都认「没变」，不重建、不发状态。
+      expect(service.reload()).toBe(false);
+      expect(service.reload()).toBe(false);
+      expect(onChange).not.toHaveBeenCalled();
+    } finally {
+      db.close();
+    }
+  });
+
+  it('另一个连接写过一件，reload 触发一次且内容是新的', () => {
+    const p = paired();
+    try {
+      const pub = p.b.publish(scheduler, validInput('另一个连接发布的活'));
+      expect(pub.ok).toBe(true);
+      const id = String(pub.task?.id);
+      // A 的内存里还没有这件；另一个连接（B）已经写进库。
+      expect(p.a.view().tasks.some((task) => task.id === id)).toBe(false);
+      // reload 触发一次：重建后内容是新的。
+      expect(p.a.reload()).toBe(true);
+      expect(p.a.view().tasks.some((task) => task.id === id)).toBe(true);
+      // 库没再变：再 reload 不触发。
+      expect(p.a.reload()).toBe(false);
     } finally {
       p.close();
     }

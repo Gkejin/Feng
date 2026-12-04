@@ -30,7 +30,7 @@ const TASK_CENTER_STORE_SERVICE = 'task-center:store';
 const KNOWLEDGE_SERVICE = 'knowledge:service';
 /** 多久查一次到点没续租的：查到就标失联、放开文件。 */
 const SWEEP_EVERY_MS = 60_000;
-/** 基座没有窗口获焦/右栏可见事件，插件存活期间每 10 秒重读一次库，接住外部直写。 */
+/** 基座没有窗口获焦/右栏可见事件，插件存活期间每 10 秒重读一次库，接住外部直写；库没变（重读先比便宜指纹）就不发状态。 */
 const CENTER_RELOAD_EVERY_MS = 10_000;
 /** 已结束件一页最多给多少：要得再大也不一次把载荷撑回原来的样子。 */
 const MAX_FINISHED_PAGE_SIZE = 200;

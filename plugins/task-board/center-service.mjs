@@ -73,23 +73,39 @@ function metaOf(center) {
   };
 }
 
+/** 库的便宜指纹：meta 的 rev、任务条数、各任务 rev 之和；三样全一样就认为库没变。 */
+function fingerprintOf(loaded) {
+  const revs = isRecord(loaded?.taskRevs) ? loaded.taskRevs : {};
+  let sum = 0;
+  for (const rev of Object.values(revs)) {
+    if (Number.isFinite(rev)) sum += rev;
+  }
+  const count = Array.isArray(loaded?.tasks) ? loaded.tasks.length : 0;
+  const meta = Number.isFinite(loaded?.metaRev) ? loaded.metaRev : 0;
+  return `${meta}:${count}:${sum}`;
+}
+
 /**
- * 定时重读用的指纹：去掉随当前时间飘的租约剩余/调度在否，只留库里真正的内容。
- * 库没变就别惊动界面。
+ * 视图签名：按编号排序的「编号:rev」短串（末尾带 meta 的 rev），不 JSON.stringify 整份任务。
+ * 内容没变串就不变；库没变时要重建前的这份和重建后比，一样就不发状态。
  */
-function viewSignature(view) {
-  const tasks = view.tasks.map((task) => {
-    const rest = { ...task };
-    delete rest.leaseLeftMs;
-    return rest;
-  });
-  return JSON.stringify({
-    tasks,
-    paused: view.paused,
-    counts: view.counts,
-    events: view.events,
-    storeProblem: view.storeProblem,
-  });
+function viewSignature(tasks, revs, metaRev) {
+  const entries = (Array.isArray(tasks) ? tasks : [])
+    .map((task) => ({
+      id: typeof task?.id === 'string' ? task.id : '',
+      rev: Number.isFinite(revs?.[task?.id]) ? revs[task.id] : 0,
+    }))
+    .sort((left, right) => {
+      const leftNumber = /^t(\d+)$/.exec(left.id);
+      const rightNumber = /^t(\d+)$/.exec(right.id);
+      if (leftNumber !== null && rightNumber !== null) {
+        return Number(leftNumber[1]) - Number(rightNumber[1]) || left.rev - right.rev;
+      }
+      return left.id < right.id ? -1 : left.id > right.id ? 1 : left.rev - right.rev;
+    })
+    .map((entry) => `${entry.id}:${entry.rev}`)
+    .join('|');
+  return Number.isFinite(metaRev) ? `${entries}@${metaRev}` : entries;
 }
 
 /**
@@ -112,17 +128,30 @@ export function createCenterService({
   /** 读库时一并存下的行版本，写盘时按它做条件写；不带 rev 的存档（老代码/替身）这两样是空。 */
   let taskRevs = {};
   let metaRev;
-  /** 重读存档、重建内存里的中心：直写桥在后台写进库的任务要重读才看得见；读不出来时留住现有内存。 */
+  /** 上一次重读时库的便宜指纹（meta 的 rev、任务条数、rev 之和）：没变就不重建、不发事件。 */
+  let lastFingerprint = null;
+  /** 重读存档：先比库里的便宜指纹（meta 的 rev、任务条数、各任务 rev 之和），没变就不重建、不发事件；
+   *  变了才重建内存里的中心（直写桥在后台写进库的任务要重读才看得见）；读不出来时留住现有内存。 */
   function reload() {
-    const before = center === undefined ? null : viewSignature(view());
+    const wasBroken = storeBroken;
+    const before = center === undefined ? null : viewSignature(loaded.tasks, taskRevs, metaRev);
     let nextLoaded = { meta: null, tasks: [], skipped: [] };
     let nextRecent = [];
     let nextBroken = false;
     let nextProblem = '';
+    /** 这次读出来、和上次不一样的指纹；全部读成功后才记帐，中途出错不算。 */
+    let nextFingerprint = null;
     if (store !== null) {
       try {
         nextLoaded = store.load();
+        const fingerprint = fingerprintOf(nextLoaded);
+        if (fingerprint === lastFingerprint && !storeBroken) {
+          // 库没变：不重建 center、不读事件、不发状态。
+          // 刚才是坏档（storeBroken）时不早退：这次读出来了要把坏档状态清掉，界面才能继续接改动。
+          return false;
+        }
         nextRecent = store.recentEvents(RECENT_EVENT_LIMIT);
+        nextFingerprint = fingerprint;
       } catch (error) {
         nextBroken = true;
         nextProblem = `任务中心存档读不出来（${error instanceof Error ? error.message : String(error)}），先不接任何改动，重启应用再试`;
@@ -134,6 +163,7 @@ export function createCenterService({
       storeProblem = nextProblem;
       return false;
     }
+    lastFingerprint = nextFingerprint;
     loaded = nextLoaded;
     taskRevs = isRecord(nextLoaded?.taskRevs) ? { ...nextLoaded.taskRevs } : {};
     metaRev = Number.isFinite(nextLoaded?.metaRev) ? nextLoaded.metaRev : undefined;
@@ -163,8 +193,10 @@ export function createCenterService({
       problems.push(...center.problems);
     }
     if (problems.length > 0) storeProblem = problems.join('；');
-    const after = viewSignature(view());
-    return before === null || before !== after;
+    const after = viewSignature(loaded.tasks, taskRevs, metaRev);
+    // 坏档刚恢复（storeBroken 从真变假）也算变：签名里没有 storeProblem，不比这个界面上的
+    // 「读不出来」提示不会清掉。
+    return before === null || before !== after || wasBroken !== storeBroken;
   }
 
   reload();
