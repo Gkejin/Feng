@@ -4,7 +4,7 @@
 
 位置：`plugins/task-board`（包名 `@feng/task-board`）
 
-右栏任务清单和它顶上的「任务中心」：所有任务在一处看，排队、谁在做、做到哪、改哪些文件都实时。
+右栏任务中心：所有任务在一处看，要你处理的、卡住的、谁在做、排队的、做完的都实时。
 
 为什么这么做、怎么用：[README](../../../plugins/task-board/README.md)
 
@@ -19,7 +19,7 @@
 | 要用的服务 | `task-center:store`、`settings:service` |
 | 权限 | `host:taskHandoffFolder`、`host:taskHandoffWrite`、`host:taskHandoffSession`、`host:taskDeliveryFile` |
 | 插槽 | 无 |
-| 派活命令 | `resolveDecision` |
+| 派活命令 | `resolveDecision`、`pause`、`resume`、`stopTask` |
 
 ## 文件
 
@@ -36,16 +36,20 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `STATUS` | 常量 | 状态：待接手、进行中、待验收、已完成、遇到问题、待重新安排、无响应、已取消。 |
+| `STATUS` | 常量 | 状态：排队中、进行中、待验收、已完成、卡住、待重排、失联、已取消。 |
 | `STATUS_LABELS` | 常量 |  |
 | `LEASE_MS` | 常量 | 领到以后多久没续就算无响应：续租由辅助蜂群的任何一次调用、或派活看到会话还在跑时自动做。 |
 | `SELF_LEASE_MS` | 常量 | 主会话自己接的活多久没报进展算无响应：它一轮常做一两个小时，比成员宽；到点没报，界面上看得出没人在管了。 |
 | `HUNG_AFTER_MS` | 常量 | 会话每 30 秒报一声平安；连着 3 次没报（90 秒）标疑似卡死，文件先不放开，等派活收进程。 |
+| `HUNG_RELEASE_MS` | 常量 | 报过平安的会话也可能是死了：连着 5 分钟一声没报就标无响应、放开文件，别让任务永远挂在进行中。 |
+| `MAX_CLAIM_MS` | 常量 | 一件活从领走到现在挂了这么久（12 小时）还没交，准是会话死了没人收拾：照样标无响应、放开文件。 |
 | `DEFAULT_DOING_TIMEOUT_MS` | 常量 | 报平安时没给这一步自带的超时就按 10 分钟算；长命令跑自己的超时。 |
 | `EXIT_TAIL_LIMIT` | 常量 | 会话进程退出时，会话记录最后几行最多留这么多字。 |
 | `MAX_REJECTS` | 常量 | 验收不过几次就不再退回原人，等调度换人或拆细（用户 2026-11-28 定的特殊情况表：两次）。 |
 | `MAX_SESSION_FAILURES` | 常量 | 会话起不来、没登录、额度用完、中途崩这类失败，换人换模型重试几次后等调度重排。 |
 | `SCHEDULER_AWAY_MS` | 常量 | 调度（群里的主脑）多久没动静就在界面上标「主脑不在」：进行中的照做，待验收的排着等它回来验。 |
+| `TITLE_MAX` | 常量 | 标题是任务列表里一行的字，太长折成几行看不清；和界面 new-task.ts 同一个上限。 |
+| `REVIEW_NUDGE_MS` | 常量 | 待验收太久没人验，发一次催验事件；不自动放开写范围，改动还在里面。 |
 | `normalizeScopePath(path)` | 函数 | 路径统一成正斜杠、去掉开头的 ./ 和结尾的 /、Windows 上不分大小写；空串表示整个仓库。 |
 | `scopesOverlap(a, b)` | 函数 | 两份写范围有没有交集：同一个仓库里，一方是另一方本身或上级目录就算撞。 |
 | `outOfScope(task, changedFiles)` | 函数 | 改了的文件里，哪些不在写范围内。 |
@@ -56,7 +60,8 @@
 | `approveProposal(center, actor, input, now)` | 函数 |  |
 | `edit(center, actor, input, now)` | 函数 |  |
 | `cancel(center, actor, input, now)` | 函数 |  |
-| `blockedReason(center, task, memberId)` | 函数 | 依赖都做完了、写范围没被占、没暂停、点名点的是它，才轮得到它领。 |
+| `blockedDetail(center, task, memberId, viewIndex)` | 函数 | 排队为什么还没开始，按种类给：kind 和 blockedReason 的拦截顺序一致， refs 是卡住它的那几件（依赖没做完的、作废的依赖、占着文件的那件）。不看 paused：暂停是整个任务中心的状态，不是某一件自己的原因，右栏另说。 viewIndex 是 viewCenter 一次建好的上级索引；别处单件调用不传，照旧现扫全表。 |
+| `blockedReason(center, task, memberId, viewIndex)` | 函数 | 依赖都做完了、写范围没被占、没暂停、点名点的是它，才轮得到它领。 viewIndex 同 blockedDetail：viewCenter 传建好的索引，别处不传就现扫。 |
 | `followUpOf(center, taskId, memberId)` | 函数 | 刚验收完的这件之后，哪件接着在同一个会话里做：排在它后面（依赖它）、轮得到这个成员、调度没要新会话。「接着」（continue）一律接；「看情况」（auto）要同一个仓库、都只读或写同一批文件，上下文缓存才用得上。 |
 | `claim(center, actor, input, now)` | 函数 | 领一件：派活程序替成员领。同一个会话手上有活就不能再领。 |
 | `startBySelf(center, actor, input, now)` | 函数 | 主会话（Claude、Antigravity 这类直接和用户对话的）自己接下一件：标成「进行中」并写明是谁，别的成员就领不到它，也领不到写范围撞上的活；再调一次就是报一声进展、续上。用户 2026-12-02：「以后所有AI做任务都要跟着任务中心来，并且要有及时跟进每个任务的状态，免得不同AI执行的时候产生冲突或造成误导。」暂停只挡成员自动领，不挡主会话自己做。做完用 accept 带 note 打勾，做不下去用 reassign 放回队里。 |
@@ -70,12 +75,14 @@
 | `accept(center, actor, input, now)` | 函数 |  |
 | `reject(center, actor, input, now)` | 函数 | 验收不过：退回原人原会话改，附没过的检查输出；退回满两次就等调度换人或拆细。 |
 | `mergeDone(center, actor, input, now)` | 函数 | 并回去的结果，由派活记：并成了排在后面的才开工；没并成留在已完成里、标「改动没并回去」，冲突在工作副本里解决后，主脑再验收一次就再并一次。 |
-| `reassign(center, actor, input, now)` | 函数 | 遇到问题、待重新安排、无响应的放回队里，可以点名换给谁；换人从头算退回次数，点名的人在这件上的失败记录清掉。 |
+| `reassign(center, actor, input, now)` | 函数 | 遇到问题、待重新安排、无响应的放回队里；调度可以点名换给谁，界面用户只放回队里。换人从头算退回次数，点名的人在这件上的失败记录清掉。 |
+| `reopen(center, actor, input, now)` | 函数 | 重新打开：界面右栏把取消的件放回排队中，残留一次清干净（Z9）。 reassign 处理取消件的老路留着当别名，也转到这里。 |
 | `sessionFailed(center, actor, input, now)` | 函数 | 会话出了毛病（起不来、没登录、额度用完、中途崩）：放开这件、记下谁在哪个模型上失败，派活下回换人换模型；失败满三次等调度重排。没登录、额度用完这两种同一个人再派也没用，记成不再派给他。 |
 | `processExited(center, actor, input, now)` | 函数 | 会话进程退出：起进程的派活程序（或调度）知道了就当场记。还在做的标失联、放开文件；已经交了的不动。会话记录最后几行截到 600 字，跟着事件一起留档。 |
 | `recordUsage(center, actor, input, now)` | 函数 | 成员上报的用量按会话记到任务上；没上报的字段保持未上报，不当成 0。 |
-| `sweep(center, now)` | 函数 | 报了平安的会话按心跳判：90 秒没报标疑似卡死（文件先不放），报着平安但很久没进展只提醒一次；没报过平安的（主脑自己接的、还没升级的会话）照旧按续租判，到点标失联、放开文件。 |
+| `sweep(center, now)` | 函数 | 报了平安的会话按心跳判：90 秒没报标疑似卡死（文件先不放），报着平安但很久没进展只提醒一次；心跳断了很久（HUNG_RELEASE_MS）或这一段挂了太久（MAX_CLAIM_MS）同样标无响应、放开文件，报过平安也会死；没报过平安的（主脑自己接的、还没升级的会话）照旧按续租判，到点标失联、放开文件。 |
 | `setPaused(center, actor, paused, now)` | 函数 |  |
+| `isFinishedTask(task)` | 函数 | 一件活算不算已结束：作废的算；验收通过但改动还没并回去（正在并、没并成）的，界面还要看，算没结束。和界面 TaskCenter 的 isFinished 同一套判断，状态只带未结束件时两端才对得上。 |
 | `viewCenter(center, now)` | 函数 | 给界面和 MCP 看的整份：每件带上下级、能不能领、为什么领不了、续租还剩多久。 |
 | `taskCard(task)` | 函数 | 给辅助蜂群的任务卡：最小那层写清改哪、每一步、怎么验、什么情况停下交回。 |
 
@@ -83,7 +90,111 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `mount()` | 函数 | M9 任务清单后端阶段不做界面；任务清单与决策门卡留给前端阶段。 |
+| `mount()` | 函数 | iframe 入口留空：任务中心和决策卡是进程内界面插件，在 client/ui/。 |
+
+### `client/ui/capacity.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `MemberCapacity` | 接口 | 派活给的一位成员的名额：上限、在跑几件、空着的原因；没装派活插件时整份为空。 |
+| `parseCapacity(value)` | 函数 |  |
+| `idleReason(capacity)` | 函数 | 空着的成员为什么空：额度用完、在休息、内存不够；没原因为空串，算真空着。 |
+| `laneRoom(capacity, doing)` | 函数 | 组头「在做 N」后面接的一截：占满写「已满」，额度、休息、内存卡着写原因，知道上限写「空 M」，不知道上限不接。 |
+| `blockedText(capacity, nameOf)` | 函数 | 进行中为 0 而排队有活时，按成员说破卡在哪：「风内存不够、Antigravity 额度用完」；都没原因为空串。 |
+
+### `client/ui/center-actions.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `CenterActionResult` | 类型 |  |
+| `centerReplyOf(event, requestId)` | 函数 | 从 task-board/state 事件里认出这一条命令的回执；不是这一条回 null。 |
+| `cancelTask(host, taskId)` | 函数 |  |
+| `requeueTask(host, taskId)` | 函数 | 卡住的放回排队，不换人。 |
+| `reopenTask(host, taskId)` | 函数 | 取消的重新打开，回到排队中。 |
+| `stopTask(host, taskId, sessionId)` | 函数 | 在跑的停下：派活停掉这件的会话、放回排队，做了一半的改动留在原处。派活命令不带回执：这里只管发没发出去，停没停成看任务中心状态，派活另发一条通知说清。 |
+| `FinishedPage` | 类型 |  |
+| `fetchFinishedPage(host, page)` | 函数 | 已结束的第几页（从 1 数），新的在前。 |
+
+### `client/ui/center-view.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `PREVIEW_COUNT` | 常量 | 卡住、排队中先露几件，其余「还有 N 件」原地展开：两组同一个折叠阈值。 |
+| `FINISHED_PAGE` | 常量 | 已结束一次取多少件。 |
+| `UNDO_MS` | 常量 | 取消后能撤销多久：设计手册 08a 1.2 给 5–10 秒，长时间看屏有压力的人取长的那头。 |
+| `STOPPED_TEXT` | 常量 | 停下后回到排队的那件，行里这么写；再被领走就换回平常的排队原因。 |
+| `STOP_WAIT_MS` | 常量 | 点了「停下」等多久还没回到排队，就不再显示「正在停下」，按钮放开能再点。 |
+| `SectionKey` | 类型 |  |
+| `isFinishedTask(task)` | 函数 | 一件活算不算已结束：取消的算；验收通过但改动还在合或没合成的，界面还要看，算没结束。 |
+| `needsUser(task)` | 函数 | 要本人出面的件：任务类型写「等本人」，老数据按标题前缀认。 |
+| `displayTitle(task)` | 函数 | 列表里的标题：「等本人：」已经由所在的组说了，不再重复。 |
+| `sectionOf(task)` | 函数 | 一件活归哪一组。只当分组的上级不单列。 |
+| `spanText(ms)` | 函数 | 一段时长的说法：不到 1 分钟回空串，由调用方说「刚开始」这类话。 |
+| `doerName(memberId, labelOf)` | 函数 | 执行人：名单里有的写名字；主助手自己接的写主助手；领的时候报了名字的照写；真查不到写未知成员。 |
+| `doerOf(task)` | 函数 | 这件现在在谁手里（在做的看领的人，别的看最后一个经手的）。 |
+| `MetaLine` | 接口 |  |
+| `runningMeta(task, now)` | 函数 | 进行中那一行：做了多久 · 最新进展；联系不上、很久没动静时换成警示。 |
+| `stuckReason(task, name)` | 函数 | 卡在哪：合不进去、长时间没回音、没做成、成员自己报的原因。 |
+| `stuckMeta(task, now, name)` | 函数 | 卡住那一行：卡了多久 · 卡在哪。 |
+| `QueueContext` | 接口 |  |
+| `queueReason(task, context)` | 函数 | 排队的为什么还没开始：按后端给的种类配短句；老后端没给种类时用它拼好的那句。 |
+| `finishedOrder(a, b)` | 函数 | 已结束的件按结束时刻新的在前。 |
+| `movedLabel(task, to, stopped)` | 函数 | 展开着的那件换了组时，原地标一句它现在怎样了，收起后再挪过去；stopped 是在这里点了「停下」的。 |
+| `StopMark` | 接口 | 点「停下」时记下的：停的是哪个会话、那次领取几点开工（认出还是不是那一次）、几点点的。 |
+| `stopStateOf(task, mark, now)` | 函数 | 点过「停下」的件现在算什么：停的那个会话放回了排队是「停下了」；还是那一次领取、没等太久是「正在停」；换了人领、做完、取消、等太久都回空串，调用方把记号丢掉，免得以后别的原因回到排队时又标成停下。 |
+
+### `client/ui/CenterDelivery.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `Delivery({…})` | 函数 | 交回的东西：程序核过的改动、新生成的文件、几份原稿；右栏太窄，原稿要并排比就开宽弹窗。 |
+| `HandoffExport({…})` | 函数 | 单件任务资料包：任务卡、对话、交付清单、相关记忆和产物副本放进选的文件夹，导完打开它。 |
+
+### `client/ui/CenterDetail.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `CenterDetail({…})` | 函数 | 点开一件：先说现在怎样了，再给能做的事，再一句目标；步骤、文件、改动收在「详细要求和改动」里。 section 是这件现在真正的状态（展开时挪了组也按真状态给动作），rowText 是行里那句。「停下」点了就停、不弹确认，由上层发命令并记着「正在停」，收起再展开也还在。 |
+
+### `client/ui/CenterFinished.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `FinishedSection({…})` | 函数 | 已结束：默认收起；展开先露最近 20 件，「再看 20 件」按页取。新后端只发没结束的件、已结束的按页要；老后端整份都发，就在本地切页。 |
+
+### `client/ui/CenterRows.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `RowKit` | 接口 | 各组共用的行工具：现在几点、哪件展开着、点开收起、展开后画什么、挪了组的那件标什么。 |
+| `SectionHead({…})` | 函数 |  |
+| `TaskRow({…})` | 函数 | 任务中心里的一件：点一下原地展开，再点收起；一次只开一件。 |
+| `PlainRow({…})` | 函数 | 不在任务中心里的一行（审批、计划、决策、旧派活记录、在回话的对话）：点了去它那里。 |
+| `Preview({…})` | 函数 | 先露 PREVIEW_COUNT 件，其余「还有 N 件」原地展开。 keep 是必须露出来的那一件的位置（展开着的、刚发的），没有给 -1。 |
+
+### `client/ui/CenterRunning.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `LiveReply` | 接口 | 群里正在回话的一位成员：不是任务中心里的件，也算在做事。 |
+| `RunningSection({…})` | 函数 | 进行中：一个成员一组，组头是印章、名字和「在做 N」，知道名额时接「空 M」「已满」或卡着的原因。没活的成员收成组尾一行，额度用完、在休息、内存不够的分开写；进行中为 0 而排队有活时，用一行说破为什么没开动。 |
+
+### `client/ui/CenterSections.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `WaitingSection({…})` | 函数 | 等你处理：审批、计划、决策、要本人出面的件；只收真要本人出面的。 |
+| `StuckSection({…})` | 函数 | 卡住：主助手处理，不进等你处理；先露 5 件。 |
+| `QueueSection({…})` | 函数 | 排队中：按派活顺序先露 5 件，每件写为什么还没开始。 |
+| `ReviewSection({…})` | 函数 | 待验收：默认收起，主助手会验收。 |
+| `ReportPanel({…})` | 函数 | 工作统计与导出：收在最底；没统计到的用量和费用不写。 |
+| `oldRunningText(task, now)` | 函数 | 旧派活记录里在做的一件：有步骤写第几步，没有写做了多久。 |
+
+### `client/ui/CenterSwitches.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `CenterSwitches({…})` | 函数 | 头部两个开关并排，各写一句管什么：「自动派给成员」只停新派；「全部暂停」停新派、在跑的也停。全部暂停和底栏那个是同一个开关，状态取自工作区，按下走派活命令，两处一起变。 |
 
 ### `client/ui/decision-command.ts`
 
@@ -123,7 +234,7 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `default` | 默认导出 | 任务清单：右栏四组，跨所有群列出要你处理的、在做的、排队的和做完的。 |
+| `default` | 默认导出 | 任务中心：右栏一块，跨所有群列出要你处理的、卡住的、在做的、排队的和做完的。 |
 
 ### `client/ui/new-task.ts`
 
@@ -139,7 +250,7 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `NewTaskComposer({…})` | 函数 | 新任务：在任务中心顶上就地展开，不开弹窗。第一屏只有一句标题，补充说明可选；步骤、验收、写范围由主助手补全。回车发出，发完清空、留在原处好接着写下一件； Esc 或「收起」只收起，写了一半的留着，下次展开还在。 |
+| `NewTaskComposer({…})` | 函数 | 新任务：在任务中心顶上就地展开，不开弹窗。第一屏只有一句标题，补充说明可选；步骤、验收、写范围由主助手补全。回车发出，发出后收起、由上层露出刚发的那件； Esc 或「收起」只收起，写了一半的留着，下次展开还在。 |
 
 ### `client/ui/OutputsSection.tsx`
 
@@ -164,8 +275,9 @@
 | `CenterEventItem` | 接口 |  |
 | `CenterData` | 接口 |  |
 | `TaskBoardData` | 接口 |  |
+| `parseCenterTaskList(value)` | 函数 | 一串任务原样数据转成界面用的；翻已结束时回执里带的那一页也走这里。 |
 | `parseTaskBoardState(value)` | 函数 |  |
-| `TASK_BOARD_USAGE` | 常量 | 顶栏用量浮层经服务读同一份任务清单账，不 import 插件内部文件。 |
+| `TASK_BOARD_USAGE` | 常量 | 顶栏用量浮层经服务读同一份任务中心账，不 import 插件内部文件。 |
 | `useTaskBoard()` | 函数 |  |
 | `startTaskBoard(host)` | 函数 |  |
 
@@ -173,14 +285,8 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `useWaitingBadge()` | 函数 | 抽屉条上的件数：等你处理那组有多少件。 |
-| `TaskBoard()` | 函数 | 右栏总任务清单：等你处理、执行中、排队、已完成四组。 |
-
-### `client/ui/TaskCenter.tsx`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `TaskCenter()` | 函数 | 任务中心：你和各个 AI 在同一处看所有任务——排队、谁在做、做到哪、改哪些文件。改任务只有调度能做；这里能发新任务（写一句就行，主助手补全）和开关「自动派给成员」。 |
+| `useWaitingBadge()` | 函数 | 抽屉条、竖条上的件数：等你处理那组有多少件。 |
+| `TaskBoard()` | 函数 | 右栏任务中心：等你处理、卡住、进行中（按成员分组）、排队中、待验收、已结束，自上而下。展开着的那件换了组时原地标一句、收起后再挪，按钮不会在鼠标底下换成别的件。 |
 
 ### `report.mjs`
 
@@ -209,6 +315,16 @@
 | --- | --- | --- |
 | `usageSessionId(record)` | 函数 | 用量归群只认派活时登记的 sessionId；conversationId 只是兼容备用键。 |
 | `default(ctx, resources)` | 函数 |  |
+
+### `state-payload.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `ACTIVE_EVENT_LIMIT` | 常量 | 状态里只带最近多少条事件：响应的主要开销在事件表，心跳这类高频动作不把它撑大。 |
+| `FINISHED_PAGE_SIZE` | 常量 | 已结束件一页多少条。 |
+| `activeTasksOf(view)` | 函数 | 从整份视图里挑未结束的件。 |
+| `finishedPageOf(view, page, pageSize)` | 函数 | 从整份视图里挑已结束的件，按页切。返回 { page, pageSize, total, tasks }。 |
+| `buildCenterState(view, extra)` | 函数 | 组装随 task-board/state 发出去的中心部分：tasks 只带未结束的件、events 只留最近一批。 |
 
 ### `state.mjs`
 

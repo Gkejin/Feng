@@ -4,7 +4,9 @@
 
 位置：`plugins/session-cleanup`（包名 `@feng/plugin-session-cleanup`）
 
-辅助蜂群会话清理后端
+设置页里的「清理帮手对话」：每天自动把派活用过、已经不用的帮手对话清掉，也能自己挑几条马上清；只碰风和 Marvis 干活留下的对话，别的对话不列也不碰，清掉的进回收站。
+
+为什么这么做、怎么用：[README](../../../plugins/session-cleanup/README.md)
 
 ## 插件清单
 

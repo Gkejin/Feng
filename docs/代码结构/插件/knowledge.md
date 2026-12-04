@@ -4,7 +4,9 @@
 
 位置：`plugins/knowledge`（包名 `@feng/plugin-knowledge`）
 
-资料库
+把你定的一个文件夹里的笔记、图片和设计稿收进来，在本机按词或按意思找到最相关的原文，点开就能看；也能让各家 AI 照你定的资料文件夹查笔记、读原文。
+
+为什么这么做、怎么用：[README](../../../plugins/knowledge/README.md)
 
 ## 插件清单
 

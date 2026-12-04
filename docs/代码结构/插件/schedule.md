@@ -4,7 +4,9 @@
 
 位置：`plugins/schedule`（包名 `@feng/plugin-schedule`）
 
-定时任务
+定时任务：你定好「几点、做什么、派给谁」，到点风就自动把这件事派给那位成员干；电脑关着或睡着了错过的，开机或醒来按你选的规矩补上。
+
+为什么这么做、怎么用：[README](../../../plugins/schedule/README.md)
 
 ## 插件清单
 

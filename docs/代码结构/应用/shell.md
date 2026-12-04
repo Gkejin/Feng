@@ -93,6 +93,8 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `CanvasImportFs` | 接口 |  |
 | `CanvasImportNativeImage` | 接口 |  |
 | `CanvasImportHostDeps` | 接口 |  |
+| `CanvasPutAssetFile` | 接口 | putAssets 放进画布的那一份：原文件名 + 相对路径 + 宽高（svg 往往读不到宽高就不给）。 |
+| `CanvasPutAssetResult` | 接口 | putAssets 的返回：放进去的逐张列出，没放的带原因，和 canvas.import 的路数一致。 |
 | `CanvasImportHost` | 接口 |  |
 | `createCanvasImportHost(deps)` | 函数 |  |
 
@@ -450,9 +452,10 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `HealthCommandOp` | 类型 |  |
 | `isHealthCommandOp(value)` | 函数 |  |
 | `TASK_BOARD_COMMAND_OPS` | 常量 | 任务清单：界面要快照，再加任务中心里用户能做的两件（暂停领活、接着领活）。排活、定夺、改任务由别的插件和调度发，不从界面直接发（用户 2026-11-28：只有指定的 AI 能改任务）。 |
-| `TASK_CENTER_USER_ACTIONS` | 常量 | 任务中心里界面能发的动作；主进程只转这几个，并且不带身份，任务清单一律当用户。 |
+| `TASK_CENTER_USER_ACTIONS` | 常量 | 任务中心里界面能发的动作：发新任务、取消、放回排队、重新打开、翻看已结束、开关自动派给成员、要快照。主进程只转这几个，并且不带身份，身份由后端按 role user 卡。 |
 | `TaskCenterUserAction` | 类型 |  |
 | `isTaskCenterUserAction(value)` | 函数 |  |
+| `taskCenterUserInput(action, input)` | 函数 | 按动作只挑白名单字段，别的字段（memberId、actor、role 这类）一律丢掉。 |
 | `TaskBoardCommandOp` | 类型 |  |
 | `isTaskBoardCommandOp(value)` | 函数 |  |
 | `BUTLER_COMMAND_OPS` | 常量 | 管家插件的三个指令；带密钥的问话仍走 HOST_BUTLER_ASK_CHANNEL，不经过本白名单。 |

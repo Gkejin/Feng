@@ -53,32 +53,32 @@
 | [acp-driver](插件/acp-driver.md) | 通过 stdio 上的 JSON-RPC 管理 ACP 成员进程、会话和轮次。 | 无 | `member-registry:registry` |
 | [approvals](插件/approvals.md) | 集中管理成员危险动作的审批卡。 | 无 | `approvals:store` |
 | [butler](插件/butler.md) | 管家的修复工具和确认流程。 | `allowlist` | `settings:service`、`butler:secret` |
-| [canvas](插件/canvas.md) | 画布 | `service` | `settings:service` |
-| [dispatch](插件/dispatch.md) | 主脑派活后端 | `service` | `member-registry:registry`、`settings:service`、`worktrees:store` |
+| [canvas](插件/canvas.md) | 左栏底部一个「画布」入口，打开是一整页无限画布：写字块、放图片、拉线连起来，图片能裁剪、按想要的格式和倍率导到文件夹，改动自己存好。 | `service` | `settings:service` |
+| [dispatch](插件/dispatch.md) | 把任务中心里能领的活替成员领出来、起会话做完再交回去：挑人、名额、出稿、停下、卡死收尾、停摆判定和给各角色的 MCP 工具都在这，是任务中心真正干活的发动机。 | `service` | `member-registry:registry`、`settings:service`、`worktrees:store` |
 | [dispatch-rules](插件/dispatch-rules.md) | 按任务标签、成员规则和并发情况计算派给谁、用什么模型，并给出中文理由。 | `service` | `dispatch-rules:store` |
-| [gemini-bridge](插件/gemini-bridge.md) | Gemini 网页版 | `service` | 无 |
+| [gemini-bridge](插件/gemini-bridge.md) | 装上风自带的 Chrome 扩展后，风就能用你自己的 Gemini 网页版账号帮你提问、做深度研究并取回答案，不花额外的钱，也不用把密码交给风。 | `service` | 无 |
 | [groups](插件/groups.md) | 管理群、会话、消息和群工作区。 | 无 | `groups:store` |
-| [guard](插件/guard.md) | 统一危险动作闸门 | 无 | 无 |
+| [guard](插件/guard.md) | 给成员干的活装一道闸门：成员一碰到删除、强杀进程、`git push`、改全局配置、碰敏感文件、联网外发这类动作，当场拦下、写清楚为什么，并强制送进审批，不能悄悄执行。 | 无 | 无 |
 | [health](插件/health.md) | 按需检查应用、数据目录、Git、注册表中的已知成员和管家模型，逐行返回结论、修法与原始输出。 | `report` | 无 |
-| [knowledge](插件/knowledge.md) | 资料库 | `service` | `settings:service`、`butler:secret`、`model-services:service` |
-| [leak-check](插件/leak-check.md) | 卸载验收探针 | 无 | 无 |
+| [knowledge](插件/knowledge.md) | 把你定的一个文件夹里的笔记、图片和设计稿收进来，在本机按词或按意思找到最相关的原文，点开就能看；也能让各家 AI 照你定的资料文件夹查笔记、读原文。 | `service` | `settings:service`、`butler:secret`、`model-services:service` |
+| [leak-check](插件/leak-check.md) | 只给验收脚本 `npx pnpm verify:leak` 用，平时不启动——环境变量 `FENG_LEAK_CHECK` 没被脚本置成 `1` 时它直接返回，不占任何资源。 | 无 | 无 |
 | [magpie-agent](插件/magpie-agent.md) | 让风出现在 Magpie 的智能体列表里，在 Magpie 里给风换模型。 | 无 | 无 |
 | [member-antigravity](插件/member-antigravity.md) | Antigravity 成员：会话彻底删掉后清掉它为用户目录里这个会话文件夹存的对话记录 | 无 | 无 |
 | [member-claude](插件/member-claude.md) | Claude 成员：风自己的 ACP 端拉起原样不改的官方 claude，登录体检命令和输出解析，删会话时清自己的对话记录 | 无 | 无 |
 | [member-codex](插件/member-codex.md) | Codex 成员：生成 codex exec 的无界面启动参数、登录体检命令，解析命令输出，删会话时清自己的对话记录 | 无 | 无 |
 | [member-feng](插件/member-feng.md) | 把自建辅助蜂群「风」接进群聊：起风自己的 ACP 端、登记成员，并在设置页读写风的系统提示词、开关风能接的外部工具。 | `service` | 无 |
 | [member-gemini](插件/member-gemini.md) | Gemini 命令行成员：会话彻底删掉后清掉它为用户目录里这个会话文件夹存的对话记录 | 无 | 无 |
-| [member-marvis](插件/member-marvis.md) | Marvis 专用成员 | 无 | `settings:service` |
+| [member-marvis](插件/member-marvis.md) | 只经驱动接口用本机调试端口驱动用户自己开的 Marvis 界面完成派活、取回答和确认；成员本身没有独立界面，成员状态、确认卡和通知都走基座成员栏、审批队列与通知中心。 | 无 | `settings:service` |
 | [member-registry](插件/member-registry.md) | 成员注册表：登记有哪些成员、各自怎么启动，派活和设置页都从这里认成员 | `registry` | 无 |
 | [memory](插件/memory.md) | 记忆后端：便签读写、撤销、容量、首句拼装、引用回链、同步、体检与会话复盘。 | `citations`、`compose` | `memory:store`、`memory:rules`、`settings:service` |
-| [model-services](插件/model-services.md) | 模型服务 | `service` | `settings:service`、`butler:secret` |
+| [model-services](插件/model-services.md) | 你自己接入模型服务商、填密钥、给管家和风各挑一个模型，风和成员就用你接的模型跑；不用自己接模型的用户可以把整个插件关掉，风照默认走。 | `service` | `settings:service`、`butler:secret` |
 | [plugin-host](插件/plugin-host.md) | 插件宿主进程：基座把每个插件的后端放进单独的进程里跑，进程被杀时插件开的东西跟着消失 | 无 | 无 |
 | [render-run](插件/render-run.md) | 执行条的数据：把成员的 ACP 事件整理成一步步的执行记录，带还原、编辑重发、按步重跑 | 无 | 无 |
 | [sample-panel](插件/sample-panel.md) | 示例面板是装卸、热加载和壳侧假事件的验收夹具：只做能被观察、能卸干净的最小能力，不接成员、不建库、不写群聊。 | `samplePanel` | 无 |
-| [schedule](插件/schedule.md) | 定时任务 | 无 | `dispatch:service`、`dispatch:schedules-store` |
-| [session-cleanup](插件/session-cleanup.md) | 辅助蜂群会话清理后端 | 无 | 无 |
+| [schedule](插件/schedule.md) | 定时任务：你定好「几点、做什么、派给谁」，到点风就自动把这件事派给那位成员干；电脑关着或睡着了错过的，开机或醒来按你选的规矩补上。 | 无 | `dispatch:service`、`dispatch:schedules-store` |
+| [session-cleanup](插件/session-cleanup.md) | 设置页里的「清理帮手对话」：每天自动把派活用过、已经不用的帮手对话清掉，也能自己挑几条马上清；只碰风和 Marvis 干活留下的对话，别的对话不列也不碰，清掉的进回收站。 | 无 | 无 |
 | [settings](插件/settings.md) | settings 只把设置项的分组、schema 和深链声明给宿主。 | `declarations` | 无 |
-| [task-board](插件/task-board.md) | 右栏任务清单和它顶上的「任务中心」：所有任务在一处看，排队、谁在做、做到哪、改哪些文件都实时。 | `center` | `task-center:store`、`settings:service` |
+| [task-board](插件/task-board.md) | 右栏任务中心：所有任务在一处看，要你处理的、卡住的、谁在做、排队的、做完的都实时。 | `center` | `task-center:store`、`settings:service` |
 | [ui-frame](插件/ui-frame.md) | ui-frame 把 iframe 面板声明给宿主、提供插件侧消息桥 SDK，并承载提示词模板库和总体状态两件事：后端存模板、算状态，进程内界面（`client/ui/`）把状态画进底部状态栏、把模板交给设置页和输入框。 | `slots` | 无 |
-| [undo-center](插件/undo-center.md) | 撤回中心 | 无 | 无 |
-| [worktrees](插件/worktrees.md) | 代码工作副本后端 | 无 | `worktrees:store` |
+| [undo-center](插件/undo-center.md) | 把工作副本的改动、恢复点、记忆撤回和归档对话放在一个对话框里看和撤；两个撤回引擎留在各自的插件，这里只经命令调它们。 | 无 | 无 |
+| [worktrees](插件/worktrees.md) | 给改代码的活单独开一份工作副本，让成员在里面动手，主项目不被半成品弄脏；做完能看改动、并回去，也能在窗口内撤销、过期自动清理。 | 无 | `worktrees:store` |

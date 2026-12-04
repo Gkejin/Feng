@@ -486,6 +486,9 @@ M9 派活、任务清单与决策门的后端契约：手写类型守卫，沿�
 | --- | --- | --- |
 | `TASK_MCP_PROTOCOL` | 常量 |  |
 | `taskMcpPipeName(identity)` | 函数 | 管道名按 Windows 用户和主机隔离；名字不是凭据，不能单靠它授权。 |
+| `TaskMcpCommandRejection` | 类型 | 命令校验给出「原因码 + 提示」，网关据此回具体文案，调用方也能按 reason 自查。布尔版 isTaskMcpCommand 保留给现有调用方兼容。 |
+| `TaskMcpCommandCheck` | 类型 |  |
+| `explainTaskMcpCommand(value)` | 函数 |  |
 | `isTaskMcpCommand(value)` | 函数 |  |
 | `KNOWLEDGE_SEARCH_MAX` | 常量 | 搜索笔记一次最多给几段。 |
 | `TaskMcpKnowledgeCommand` | 类型 | 搜索笔记、读原文：外壳自己答，不转给插件；只读设置里选的知识目录。知识目录、按意思找的索引都在外壳里，所以这两样只走本机管道。 |

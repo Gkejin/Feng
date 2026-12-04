@@ -4,7 +4,9 @@
 
 位置：`plugins/dispatch`（包名 `@feng/dispatch`）
 
-主脑派活后端
+把任务中心里能领的活替成员领出来、起会话做完再交回去：挑人、名额、出稿、停下、卡死收尾、停摆判定和给各角色的 MCP 工具都在这，是任务中心真正干活的发动机。
+
+为什么这么做、怎么用：[README](../../../plugins/dispatch/README.md)
 
 ## 插件清单
 
@@ -33,6 +35,7 @@
 | `draftPrompt(card)` | 函数 | 交给出稿成员的话：几家各出一份，只出方案不动手。 |
 | `integratePrompt(card, drafts)` | 函数 | 交给整合成员的话：几家的方案原样附上，先并排比各自的好处和代价，再取长补短合成一份。 drafts：[{ label, ok, text }]，没出成的那家写明原因，整合时知道少了谁。 |
 | `returnPrompt(reason, card)` | 函数 | 退回时连任务卡再给一遍：上下文压缩过的也知道原本要改什么。 |
+| `pick(task, runningModes)` | 函数 |  |
 | `createCenterDispatcher(deps)` | 函数 |  |
 
 ### `center-wiring.mjs`
@@ -43,7 +46,8 @@
 | `planDuty(configured, failed)` | 函数 | 任务中心挑成员时的在岗表：外壳交来的在岗表（休息中的已标成不在岗）打底，这件失败过的成员再标成不在岗。 |
 | `planRequest(card, task, {…})` | 函数 | 交给派活规则的请求：任务卡全文只用来算字数；打标签只看任务自己写的标题、目标、步骤和补充，不看卡片模板里「步骤：」「怎么验：」这些每张卡都有的固定字样；步骤数照任务的步骤算。 |
 | `availableMemberIdsOf(registry, env)` | 函数 | 本机可用成员名单：注册表里登记过、不是只给测试用的假成员（端到端换了假成员时照名单全收）。读不到名单给 null，调用方只按活的类型划候选，不因为读不到就把人全划掉。 |
-| `freeSlotsOf(memberId, {…})` | 函数 | 成员还剩几个空位：在休息的一个都不给，否则上限减去在跑的。 |
+| `memorySlots(freeBytes)` | 函数 | 按可用内存还能起几个会话：留 1.5GB 给系统、每个会话按 0.6GB 算，不小于 0。 |
+| `freeSlotsOf(memberId, {…})` | 函数 | 成员还剩几个空位：在休息的一个都不给，否则上限减去在跑的；可用内存不够再按内存闸门收（取二者小者），原因经 log 记一行（同一句 10 分钟内不重复）。可用内存默认取 os.freemem，测试可注入 freemem、log、now。 |
 | `wireCenterDispatcher(deps)` | 函数 | deps：ctx、resources、startAndPrompt(config, prompt)、emitAcp(op, payload)、emitWorktree(op, payload)、promptCheckpoint({ taskId, memberId, worktreePath })、 dispatchRulesService()、runningCountsByMember()、limitOf(memberId)、duty()、resting(memberId)、paused()、log(text)。 duty() 是外壳交来的在岗表（休息中的也标成不在岗），resting(memberId) 说它此刻在不在休息，labelOf(memberId) 给成员的名字。 |
 
 ### `client/index.mjs`
@@ -73,7 +77,28 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `collectDelivery({…})` | 函数 | changedFiles：程序从 git 状态／起点差异收来的相对路径。 addedFiles：其中本次新生成的文件；root：这件实际工作目录。 |
+| `statusSummaryOf(text)` | 函数 | 成员最后一条回复里的交回摘要：取第一条以「状态：」开头的行（全角半角冒号都认，前面带列表、引用、加粗记号也认），连同其后最多 20 行；没有状态行就取最后一段正文前 500 字。 |
+| `collectDelivery({…})` | 函数 | changedFiles：程序从 git 状态／起点差异收来的相对路径。 addedFiles：其中本次新生成的文件；root：这件实际工作目录。 reply：成员最后一条助手回复，交回摘要从它抽（statusSummaryOf）。 |
+
+### `heavy.mjs`
+
+认重活：会拉起整套界面跑测试的件（端到端、playwright、verify:e2e 这些）和出测试版的件，跑起来时别的会话都得让路。判法照派满风的 e2eMode（t647）：标题、补充、步骤、验收一起看，先把「不跑端到端」这类禁令去掉再认，只认 Feng 仓库的件；再加「出测试版」。 '独占'：改代码的这类件，轮到它得等在跑的都交回；'副本'：只读或验收类，一次也只跑一件；null：不是重活。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `heavyModeOf(task)` | 函数 |  |
+
+### `magpie-probe.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `MAGPIE_DEFAULT_ADDRESS` | 常量 | Magpie 默认听这个地址；风的家那份设置里有「模型.地址」时以设置为准。 |
+| `MAGPIE_PROBE_TIMEOUT_MS` | 常量 | 连一下最多等这么久：本机半开连接也就几毫秒，2 秒还没连上就当没开。 |
+| `MAGPIE_PROBE_CACHE_MS` | 常量 | 探测结果缓存多久：派活一秒可能好几件，30 秒内不重复连。 |
+| `magpieAddressIn(text)` | 函数 | 风的设置正文里「模型」那一段的地址；没有这一段（风没接 Magpie）或读坏了给空串，调用方据此不探。 |
+| `magpieEndpoint(address)` | 函数 | 地址里的主机和端口；没写端口按协议默认（http 80、https 443），地址写坏了给 null。 |
+| `probeMagpie(address, options)` | 函数 | 连得上没有。同一地址 30 秒内只用一次连接的结果；地址写坏了算连不上，没配地址算不用探。 options.connect 换成假的连接、options.now 换成假时钟，单测用。 |
+| `resetMagpieProbe()` | 函数 | 清掉记下的结果：插件关掉再打开时用，下次派活重新探一次。 |
 
 ### `mcp/core.mjs`
 
@@ -82,14 +107,16 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `SUPPORTED_PROTOCOL_VERSION` | 常量 |  |
 | `DISPATCH_OFFLINE_ERROR` | 常量 | 派活只有风后台在跑才行：连不上时直接报这句，不静默写进任务库或待写文件。 |
 | `DISPATCH_BACKEND_DOWN` | 常量 | 派活专用通道连不上后台时回这个哨兵，core 见到就报上面的错，不读回执。 |
-| `LEGACY_TOOL_NAMES` | 常量 | 主脑原有的三件：派活、查任务、发群消息。 |
+| `LEGACY_TOOL_NAMES` | 常量 | 主助手原有的三件：派活、查任务、发群消息。 |
 | `WAIT_TOOL_NAMES` | 常量 | 等交回：派完活调它，不用另起等待命令。 |
-| `SCHEDULER_TOOL_NAMES` | 常量 | 任务中心里调度能做的：发布、改、作废、验收、退回、换人、看全部、暂停领活、接着领活。 |
+| `SCHEDULER_TOOL_NAMES` | 常量 | 任务中心里调度能做的：发布、改、取消、验收、退回、换人、看全部、暂停领活、接着领活。 |
 | `KNOWLEDGE_TOOL_NAMES` | 常量 | 谁都能用的：在用户的知识库里搜笔记、读原文；只读设置里选的知识目录，返回前先打码。 |
 | `GEMINI_TOOL_NAMES` | 常量 | 只给主会话的：把题交给用户自己订阅的 Gemini 网页版（能开深度研究），过后按编号取回答。 |
 | `EXECUTOR_TOOL_NAMES` | 常量 | 任务中心里辅助蜂群能做的：再看一遍任务卡、报卡住、报一声还在做，加上查知识库；看不到改任务的工具。领和交由派活替它做：说完一轮自动交、改了哪些文件由程序收，不靠模型自己报，弱模型也不会漏交、报错文件。 |
 | `BUTLER_TOOL_NAMES` | 常量 |  |
-| `TOOL_NAMES` | 常量 | 不给角色时（主脑）列出的全部工具。 |
+| `TOOL_NAMES` | 常量 | 不给角色时（主助手）列出的全部工具。 |
+| `TOOLS` | 常量 |  |
+| `checkToolArgs(name, args)` | 函数 | 校验一次 tools/call 的参数：有问题的字段逐条写清该怎么写；全都对得上回空串。离线桥（offline.mjs）复用它，离线也先拦不合法参数。 |
 | `toolNamesFor(role, options)` | 函数 |  |
 | `createMcpServer(options)` | 函数 |  |
 
@@ -133,12 +160,17 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `WAIT_STOP_STATUSES` | 常量 | task_wait 等交回时看到这些状态就回来：待验收、已通过、卡住、待重新安排、失联、已作废。 |
+| `WAIT_STOP_STATUSES` | 常量 | task_wait 等交回时看到这些状态就回来：待验收、已通过、卡住（含没做成等重新安排的）、失联、已取消。 |
 | `statusText(status)` | 函数 |  |
 | `parseArgs(argv)` | 函数 | 命令行参数：<taskId> 加可选的超时、间隔（分钟、秒）。 |
-| `taskFromReply(reply, taskId)` | 函数 | 派出去的活记在任务中心（dispatch/state 只记派活回执，没有交回正文）。 query_task 走的是任务清单的旧队列 tasks，这里直接读同一份 state 的 center.tasks。 |
+| `taskFromReply(reply, taskId)` | 函数 | 派出去的活记在任务中心（dispatch/state 只记派活回执，没有交回正文）。 query_task 走的是任务中心的旧队列 tasks，这里直接读同一份 state 的 center.tasks。 |
+| `lookupCommandOf(taskIds)` | 函数 | 取已结束的件用的一条命令：广播里只有未结束的件，回执按 requestId 认。 |
+| `lookedUpTasks(reply, requestId)` | 函数 | lookup 的回执里按请求编号认这次的结果；没认到回 null，不拿别人的回执当自己的。 |
+| `activeOnlyCenter(center)` | 函数 | 在线载荷只带未结束的件、另带 finishedTotal；直写和离线回的本就是全量，不用再补取。 |
+| `activeOnlyPayload(reply)` | 函数 | 同一个判断，看整份回包。 |
+| `lookUpTask(sendCommand, taskId)` | 函数 | 单独取一件的全量字段：查不到、连不上、回执丢了都回 null，绝不抛。 |
 | `lastActivityOf(task, center, taskId)` | 函数 | 最近一次动静：进展（progress.at）、这件任务的最后一条事件、任务更新时间，取时间最晚那次。事件和进展都是查到什么报什么，不自己记轮次，所以离线/管道断了也不丢。 |
-| `returnedToQueue(task, center, taskId)` | 函数 | 放回队里：做过的任务又回到待接手（open），才算交回来；刚发布还没人领的不算。 |
+| `returnedToQueue(task, center, taskId)` | 函数 | 放回队里：做过的任务又回到排队中（open），才算交回来；刚发布还没人领的不算。 |
 | `pollTask({…})` | 函数 | 按间隔查一件活，查到有结果就回来：交回/失败/久无动静/超时/编号编不出来。命令行和 MCP 的 task_wait 共用这一份；sendCommand 可注入（测试传假的），风没开、管道断了都只当还没交回，下一拍重连再查，绝不报错退出。 stopStatuses：看到这些状态就立刻回来（task_wait 用 WAIT_STOP_STATUSES，命令行只认交回/失败）。 quietMs > 0 时，最近一次动静早于这么长时间就先回来报「可能卡住」；0 表示不查。 missingIsError：编号在任务中心和派活那里都认不到时，直接回来报编号不存在。 |
 | `describeWait(result)` | 函数 | pollTask 的结果排版成给模型看的一段话：交回正文、超时、久无动静、编号不存在都在这。 |
 | `waitForTask({…})` | 函数 | 按间隔查一件派活的最终结果（命令行入口的判完成逻辑；task_wait 走 pollTask 更细的那份）。 sendCommand 可注入，便于用假管道或假回执测；风没开、管道断了都只当还没交回，接着按间隔重试，绝不报错退出。 |
@@ -181,6 +213,7 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | --- | --- | --- |
 | `MEMBERS_READ_PROJECT_RULES` | 常量 | 成员会不会自己读项目规则文件（AGENTS.md）：风、Claude Code、Codex、Antigravity 开会话时自己带； Marvis 不会，派活卡要在开头提醒它先读仓库根的那份。 |
 | `withProjectRulesCard(prompt, memberId, cwd, exists)` | 函数 | 拼卡片正文：不会自己读项目规则的成员（Marvis），仓库根有 AGENTS.md 时在卡开头加一句提醒。风、Claude Code、Codex、Antigravity 自己会读，不加；卡里已经写过 AGENTS.md 的不重复加。 exists(path) 由调用方注入：插件里走 ctx.fs，测试里换成假的。 |
+| `cardWithRules(memberId, card, task)` | 函数 | 拼卡首规矩（口径照派满风 cardOf，对照表见 docs/诊断/内置派活收编派满风缺口.md「卡开头加的规矩」行）：所有成员的卡开头都加统一规矩：交回第一行写「状态：做完」或「状态：没做完：原因」、做完写提交号；有写范围（task.writeScope 非空且 task.readOnly 不是 true）的再加提交规矩——只用 git commit -m "<说明>" -- <文件> 提交、不 git add，碰到 .git/index.lock 被占每 15 秒重试、最多等 10 分钟、不删锁；不启动、不操作浏览器；单测只跑改动碰到的文件，不跑整个 tests/unit，不跑全量端到端。只读件（writeScope 空或 readOnly）不加提交那句；Marvis 另加「先读 AGENTS.md」（现有那句）。 task：{ cwd?, exists?, writeScope?, readOnly? }；cwd/exists 给 Marvis 那句用，缺了就不加。 |
 | `default(ctx, resources)` | 函数 |  |
 
 ### `session-registry.mjs`

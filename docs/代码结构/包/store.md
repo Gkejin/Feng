@@ -24,6 +24,19 @@ SQLite 存档和迁移：群、审批、设置、记忆、派活规则、工作�
 | `ApprovalsStore` | 接口 |  |
 | `createApprovalsStore(store)` | 函数 |  |
 
+### `src/backup.ts`
+
+库的整份备份（体检 C6 前半）：VACUUM INTO 直接导出一个独立的库文件，主库坏了还能拿它顶回去。导出的文件是重排过的库：WAL 里的内容并了进去，拿普通连接就能打开。备份、留几份、隔多久备一次都放在这里，接进基座是另外一件事。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `BACKUP_INTERVAL_MS` | 常量 | 隔多久备一次：一天。一天里反复重启也只会备第一份。 |
+| `DEFAULT_BACKUP_KEEP` | 常量 | 手上留几份：最新的一份坏了还能往前退两次。 |
+| `BackupResult` | 类型 |  |
+| `MaybeBackupResult` | 类型 | 没到点就不备：path 为 null 表示最新的那份还不到一天。 |
+| `backupDatabase(db, dir, keep)` | 函数 | 备一份：VACUUM INTO 写 settings-<日期时间>.db 到 dir，再删到只剩 keep 份。出什么错都回 { ok: false, error }，不抛：备份失败不该把正在跑的基座带下去。 |
+| `maybeBackup(db, dir, now, keep)` | 函数 | 到点才备：dir 里最新一份超过 24 小时才做新的，一天里反复开库只备第一份。判断用文件的修改时间而不是名字里的时间：备份文件被人复制、挪回来时名字不可信，修改时间才是它落盘的时刻。 |
+
 ### `src/db.ts`
 
 | 导出 | 种类 | 说明 |
@@ -64,6 +77,7 @@ SQLite 存档和迁移：群、审批、设置、记忆、派活规则、工作�
 | `createSchedulesStore、SCHEDULES_STORE_SERVICE、ScheduleRecord、SchedulesStore` | 转出 | 从 ./schedules |
 | `createDispatchRulesStore、DISPATCH_RULES_STORE_SERVICE、DispatchRulesRecord、DispatchRulesStore` | 转出 | 从 ./dispatch-rules |
 | `createTaskCenterStore、TASK_CENTER_STORE_SERVICE、TaskCenterEventRecord、TaskCenterLoaded、TaskCenterStore` | 转出 | 从 ./task-center |
+| `backupDatabase、maybeBackup、BACKUP_INTERVAL_MS、DEFAULT_BACKUP_KEEP、BackupResult、MaybeBackupResult` | 转出 | 从 ./backup |
 | `createGroupsStore、GROUPS_STORE_SERVICE、GroupExtraRecord、GroupRecord、GroupSessionRecord、GroupMessageRecord、GroupsSnapshot、GroupsStore` | 转出 | 从 ./groups |
 | `APPROVALS_STORE_SERVICE、createApprovalsStore、ApprovalsLoadOptions、ApprovalsSnapshot、ApprovalsStore、StoredApprovalCard、StoredApprovalPlan` | 转出 | 从 ./approvals |
 
@@ -101,6 +115,11 @@ SQLite 存档和迁移：群、审批、设置、记忆、派活规则、工作�
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
+| `TaskCenterSaveTask` | 接口 | 存档按编号整份写回的任务：至少要编号和更新时间，别的字段原样存。 |
+| `TASK_CENTER_META_CONFLICT` | 常量 | meta 那一行在冲突列表里的记法（meta 是单行，没有任务编号）。 |
+| `TaskCenterSaveExpected` | 接口 | 一批按旧行版本做条件写（CAS）的期望值：填了哪件就只比对哪件，没填的整行覆盖（老调用方行为）。 |
+| `TaskCenterSaveResult` | 类型 | 存一批的结果：都写进去了回 ok；有旧 rev 对不上的回冲突，整个事务回滚、一件都没写。 meta 那一行冲突时，conflicts 里放 {@link TASK_CENTER_META_CONFLICT}。 |
+| `TaskCenterLoadedWithRevs` | 接口 | load 出来的东西，另带每行读出来时的 rev，save 用它做条件写。 |
 | `TaskCenterAppliedStore` | 接口 | 存档 + 已应用台账：同一个请求只应用一次，重放时先问 isApplied。 |
 | `createTaskCenterStore(store)` | 函数 |  |
 

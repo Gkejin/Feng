@@ -4,7 +4,9 @@
 
 位置：`plugins/member-marvis`（包名 `@feng/member-marvis`）
 
-Marvis 专用成员
+只经驱动接口用本机调试端口驱动用户自己开的 Marvis 界面完成派活、取回答和确认；成员本身没有独立界面，成员状态、确认卡和通知都走基座成员栏、审批队列与通知中心。
+
+为什么这么做、怎么用：[README](../../../plugins/member-marvis/README.md)
 
 ## 插件清单
 

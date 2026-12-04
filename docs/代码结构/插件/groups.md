@@ -185,6 +185,7 @@ M18 组播点名解析（纯函数）。
 | --- | --- | --- |
 | `PAGE_SIZE` | 常量 |  |
 | `ROLE_TABLE` | 常量 |  |
+| `normalizeGroupRoles(roles)` | 函数 | 老叫法换成现在的名字；不认识的照旧返回，接着按 ROLE_TABLE 过滤。 |
 | `DEFAULT_GROUP_NAME` | 常量 | 第一次打开自动建的那个群叫什么：界面以后可能改字，先在这里定。 |
 | `ACTIVITY_STATES` | 常量 |  |
 | `MESSAGE_SORTS` | 常量 |  |

@@ -4,7 +4,9 @@
 
 位置：`plugins/undo-center`（包名 `@feng/plugin-undo-center`）
 
-撤回中心
+把工作副本的改动、恢复点、记忆撤回和归档对话放在一个对话框里看和撤；两个撤回引擎留在各自的插件，这里只经命令调它们。
+
+为什么这么做、怎么用：[README](../../../plugins/undo-center/README.md)
 
 ## 插件清单
 

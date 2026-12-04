@@ -4,7 +4,9 @@
 
 位置：`plugins/model-services`（包名 `@feng/plugin-model-services`）
 
-模型服务
+你自己接入模型服务商、填密钥、给管家和风各挑一个模型，风和成员就用你接的模型跑；不用自己接模型的用户可以把整个插件关掉，风照默认走。
+
+为什么这么做、怎么用：[README](../../../plugins/model-services/README.md)
 
 ## 插件清单
 

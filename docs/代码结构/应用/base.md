@@ -22,6 +22,16 @@
 | --- | --- | --- |
 | `createAvatarStore(store, dataDir)` | 函数 | 头像读取接口：库里只存引用，文件落在应用数据目录；没记录就返回默认图标名。 |
 
+### `src/backup-schedule.ts`
+
+设置库整份备份的定时触发：启动先备一次（maybeBackup 自己看最新那份到没到 24 小时，到了才真备），之后每 6 小时再查一次。失败只记一行日志，不挡启动、不弹窗。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `BACKUP_CHECK_INTERVAL_MS` | 常量 | 隔多久查一次：一天一备由 maybeBackup 把关，查勤一点是让失败的那次有机会补上。 |
+| `BackupScheduleOptions` | 接口 |  |
+| `startBackupSchedule(db, dir, options)` | 函数 | 启动先备一次，再每 6 小时查一次；返回停止函数，退出时调用清掉定时器。 |
+
 ### `src/butler-secret-routes.ts`
 
 | 导出 | 种类 | 说明 |

@@ -4,7 +4,9 @@
 
 位置：`plugins/gemini-bridge`（包名 `@feng/plugin-gemini-bridge`）
 
-Gemini 网页版
+装上风自带的 Chrome 扩展后，风就能用你自己的 Gemini 网页版账号帮你提问、做深度研究并取回答案，不花额外的钱，也不用把密码交给风。
+
+为什么这么做、怎么用：[README](../../../plugins/gemini-bridge/README.md)
 
 ## 插件清单
 

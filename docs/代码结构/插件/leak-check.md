@@ -4,7 +4,9 @@
 
 位置：`plugins/leak-check`（包名 `@feng/plugin-leak-check`）
 
-卸载验收探针
+只给验收脚本 `npx pnpm verify:leak` 用，平时不启动——环境变量 `FENG_LEAK_CHECK` 没被脚本置成 `1` 时它直接返回，不占任何资源。
+
+为什么这么做、怎么用：[README](../../../plugins/leak-check/README.md)
 
 ## 插件清单
 
