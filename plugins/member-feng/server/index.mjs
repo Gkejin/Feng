@@ -6,7 +6,13 @@
  */
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MEMORY_COMPOSE_SERVICE, MEMORY_SKILLS_DIR_NAME } from '@feng/contracts';
+import {
+  GROUPS_SESSION_DELETED_EVENT,
+  MEMORY_COMPOSE_SERVICE,
+  MEMORY_SKILLS_DIR_NAME,
+  parseGroupsSessionDeletedEvent,
+} from '@feng/contracts';
+import { fengSessionIdOf } from '../agent/acp-agent.mjs';
 import { readMcpServers, setMcpServerEnabled } from '../mcp.mjs';
 import { readState, resetSection, restorePrevious, writeSection } from '../system-prompt.mjs';
 
@@ -25,6 +31,36 @@ function isRecord(value) {
 
 function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * 风把这个会话的记录存在哪：风的家目录下 sessions/<编号>.jsonl，
+ * 和 apps/风/src/config.ts 的 getSessionsDir 同一口径；编号怎么算见 agent/acp-agent.mjs 的 fengSessionIdOf
+ * （风成员接会话时拿同一个编号当 --session-id）。
+ */
+function fengSessionFile(home, sessionId) {
+  return join(home, 'sessions', `${fengSessionIdOf(sessionId)}.jsonl`);
+}
+
+/**
+ * 群会话彻底删掉后，风自己那份会话记录一起删；删没删掉都行——文件本来就不在当没事。
+ * 文件读写一律经注入的 openFs，只放行 sessions 这一个目录（同 system-prompt.mjs）。
+ */
+async function removeFengSessionFile(openFs, home, sessionId) {
+  if (
+    typeof home !== 'string' ||
+    home === '' ||
+    typeof sessionId !== 'string' ||
+    sessionId === ''
+  ) {
+    return false;
+  }
+  const dir = join(home, 'sessions');
+  const file = fengSessionFile(home, sessionId);
+  const fs = openFs([dir]);
+  if (!(await fs.exists(file))) return false;
+  await fs.remove(file, { force: true });
+  return true;
 }
 
 /**
@@ -91,8 +127,9 @@ function memoryHome(ctx) {
 }
 
 export default async function apply(ctx, resources) {
+  const home = fengHome();
   const service = createMemberFengService({
-    home: fengHome(),
+    home,
     dataDir: isRecord(resources) ? resources.dataDir : undefined,
     openFs: (allow) => ctx.fs({ allow }),
     extraSkillDirs: () => {
@@ -155,7 +192,27 @@ export default async function apply(ctx, resources) {
         })
       : null;
 
+  /**
+   * 会话被彻底删掉（不是进「最近删除」）时，风自己那份记录一起删。
+   * 别的插件各清各的，这里只管风的家目录；删不掉就留着，不挡删会话本身，也不回给界面报错。
+   */
+  async function forgetSession(payload) {
+    const deleted = parseGroupsSessionDeletedEvent(payload);
+    if (deleted === null) return;
+    try {
+      await removeFengSessionFile((allow) => ctx.fs({ allow }), home, deleted.sessionId);
+    } catch {
+      // 文件被占用、目录不在：记不下来就算了，会话已经删掉。
+    }
+  }
+
+  const stopSessionDeleted =
+    typeof ctx.on === 'function'
+      ? ctx.on(GROUPS_SESSION_DELETED_EVENT, (payload) => forgetSession(payload))
+      : null;
+
   return () => {
+    stopSessionDeleted?.();
     stopCommand?.();
     stopProvide?.dispose?.();
   };

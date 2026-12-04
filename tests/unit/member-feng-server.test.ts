@@ -13,7 +13,9 @@ import {
 import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { GROUPS_SESSION_DELETED_EVENT } from '@feng/contracts';
 import { digestOf, loadSystemPrompt } from '../../apps/风/src/system-prompt';
+import { fengSessionIdOf } from '../../plugins/member-feng/agent/acp-agent.mjs';
 
 const serverUrl = new URL('../../plugins/member-feng/server/index.mjs', import.meta.url).href;
 const { default: applyMemberFeng } = (await import(serverUrl)) as {
@@ -67,7 +69,8 @@ function inside(root: string, target: string): boolean {
 }
 
 async function makeHarness(dataDir: string, extra: Record<string, unknown> = {}) {
-  const listeners = new Map<string, ((payload: unknown) => void)[]>();
+  // 监听者可以交回 promise：发事件时等它做完，删文件这类异步活才验得准。
+  const listeners = new Map<string, ((payload: unknown) => unknown)[]>();
   const states: State[] = [];
   const allowed: string[][] = [];
   let provided: unknown = null;
@@ -100,9 +103,16 @@ async function makeHarness(dataDir: string, extra: Record<string, unknown> = {})
           renameSync(check(from), check(to));
           return Promise.resolve();
         },
+        remove: (path: string, options?: { recursive?: boolean; force?: boolean }) => {
+          rmSync(check(path), {
+            recursive: options?.recursive ?? true,
+            force: options?.force ?? false,
+          });
+          return Promise.resolve();
+        },
       };
     },
-    on(event: string, listener: (payload: unknown) => void) {
+    on(event: string, listener: (payload: unknown) => unknown) {
       listeners.set(event, [...(listeners.get(event) ?? []), listener]);
       return () =>
         listeners.set(
@@ -133,7 +143,21 @@ async function makeHarness(dataDir: string, extra: Record<string, unknown> = {})
     if (last === undefined) throw new Error('插件没发回状态');
     return last;
   };
-  return { command, states, allowed, provided: () => provided, dispose, listeners };
+  /** 发一条事件给插件的监听者：监听者要做事时等它做完。 */
+  const emitEvent = async (event: string, payload: unknown): Promise<void> => {
+    for (const listener of listeners.get(event) ?? []) {
+      await listener(payload);
+    }
+  };
+  return {
+    command,
+    emitEvent,
+    states,
+    allowed,
+    provided: () => provided,
+    dispose,
+    listeners,
+  };
 }
 
 let home = '';
@@ -459,5 +483,79 @@ describe('风成员插件：开关 MCP 服务器', () => {
       '不能写密钥字段',
     );
     expect(readFileSync(mcpFile(), 'utf8')).toBe(before);
+  });
+});
+
+describe('风成员插件：会话彻底删掉后风自己的记录跟着删', () => {
+  const SESSION_ID = 'm9-t900';
+  const sessionsDir = () => join(home, 'sessions');
+  const record = (id: string) => join(sessionsDir(), `${id}.jsonl`);
+
+  function deletedEvent(sessionId: string): Record<string, unknown> {
+    return {
+      type: GROUPS_SESSION_DELETED_EVENT,
+      pluginId: 'groups',
+      sessionId,
+      memberIds: ['feng', 'claude'],
+    };
+  }
+
+  it('会话彻底删掉后，风自己那份记录一起删掉，别的会话的记录不动', async () => {
+    mkdirSync(sessionsDir(), { recursive: true });
+    writeFileSync(record(SESSION_ID), '{"type":"session"}\n', 'utf8');
+    writeFileSync(record('m9-t901'), '{"type":"session"}\n', 'utf8');
+    const harness = await makeHarness(dataDir);
+
+    await harness.emitEvent(GROUPS_SESSION_DELETED_EVENT, deletedEvent(SESSION_ID));
+
+    expect(existsSync(record(SESSION_ID))).toBe(false);
+    expect(existsSync(record('m9-t901'))).toBe(true);
+  });
+
+  it('编号里带文件名不能用的字：按接会话时同一套规则算出的文件名删', async () => {
+    const odd = 'm9/../删掉我';
+    const name = fengSessionIdOf(odd);
+    expect(name).toMatch(/^h-[0-9a-f]{40}$/u);
+    mkdirSync(sessionsDir(), { recursive: true });
+    writeFileSync(record(name), '{"type":"session"}\n', 'utf8');
+    const harness = await makeHarness(dataDir);
+
+    await harness.emitEvent(GROUPS_SESSION_DELETED_EVENT, deletedEvent(odd));
+
+    expect(existsSync(record(name))).toBe(false);
+  });
+
+  it('记录文件本来就不在：不报错，插件照常收发', async () => {
+    const harness = await makeHarness(dataDir);
+    await expect(
+      harness.emitEvent(GROUPS_SESSION_DELETED_EVENT, deletedEvent('m9-没这个文件')),
+    ).resolves.toBeUndefined();
+    // 删完照样能用：命令还回状态。
+    expect((await harness.command({ op: 'get' })).error).toBeUndefined();
+  });
+
+  it('载荷过不了契约守卫：一个文件都不删', async () => {
+    mkdirSync(sessionsDir(), { recursive: true });
+    writeFileSync(record(SESSION_ID), '{"type":"session"}\n', 'utf8');
+    const harness = await makeHarness(dataDir);
+
+    await harness.emitEvent(GROUPS_SESSION_DELETED_EVENT, { sessionId: SESSION_ID });
+    await harness.emitEvent(GROUPS_SESSION_DELETED_EVENT, {
+      ...deletedEvent(SESSION_ID),
+      type: '别的',
+    });
+
+    expect(existsSync(record(SESSION_ID))).toBe(true);
+  });
+
+  it('插件关掉后不再订阅：会话删了记录留着', async () => {
+    mkdirSync(sessionsDir(), { recursive: true });
+    writeFileSync(record(SESSION_ID), '{"type":"session"}\n', 'utf8');
+    const harness = await makeHarness(dataDir);
+    harness.dispose();
+
+    await harness.emitEvent(GROUPS_SESSION_DELETED_EVENT, deletedEvent(SESSION_ID));
+
+    expect(existsSync(record(SESSION_ID))).toBe(true);
   });
 });
