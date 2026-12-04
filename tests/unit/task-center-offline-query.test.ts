@@ -186,7 +186,8 @@ describe('风没开时 query_task 也查得到', () => {
   it('离线参数不合法被拒的：不记待写，查任务时待补数不涨', async () => {
     const root = mkdtempSync(join(tmpdir(), 'feng-offline-args-'));
     made.push(root);
-    const server = await ready(createOfflineBridge(root).sendCommand);
+    const bridge = createOfflineBridge(root);
+    const server = await ready((command: Rpc) => bridge.sendCommand(command) as Promise<Rpc>);
     // task_edit 把 title 写在外层、没给 changes：离线也先拦下，不写待写。
     const rejected = await call(server, 'task_edit', {
       taskId: 't1',
