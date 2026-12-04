@@ -171,6 +171,8 @@ const RELEASED = new Set(['cancelled', 'stuck', 'replan', 'lost', 'open']);
 const MERGE_RETRY_LIMIT = 3;
 /** 重试间隔逐次加长：5 秒、30 秒、2 分钟。 */
 const MERGE_RETRY_BACKOFF_MS = [5_000, 30_000, 120_000];
+/** 作废件的工作副本删不掉：进重试队列，派活每一拍再试一次；连续失败这么多次就停试、报原因等人清。 */
+const CLEANUP_RETRY_LIMIT = 5;
 /** 跳过原因：代码 → 大白话，日志和状态表里都按这套叫，免得排查时各说各的。 */
 const SKIP_REASONS = Object.freeze({
   slot_full: '名额满',
@@ -222,6 +224,10 @@ export function createCenterDispatcher(deps) {
   const dirtyWorktrees = new Set();
   /** 并回瞬时错的重试进度：任务号 → { count, nextRetryAt }，还没到点先不并。 */
   const mergeAttempts = new Map();
+  /** 作废件的工作副本没删掉：任务号 → { count }，派活每一拍再试一次，删掉就出队。 */
+  const cleanupRetries = new Map();
+  /** 连续试满次数还删不掉的：任务号 → 报出去的原因，不再试，等人到数据目录里手动清。 */
+  const cleanupGaveUp = new Map();
   /** 没成员能接时已经记过一笔的任务（编号 → 记的时候失败几次），同样的情况不重复记。 */
   const noMemberNoted = new Map();
   /**
@@ -887,6 +893,9 @@ export function createCenterDispatcher(deps) {
     // 上一轮没走到末尾就退出（暂停、中心不在）：攒着的跳过原因不带进这一轮。
     pendingSkips = [];
     try {
+      // 作废件的工作副本删不掉：每一拍再试一次，删掉的出队；删副本不等派活，暂停时也试。
+      const retryCenter = service();
+      if (retryCenter !== null) await retryCancelledCleanup(retryCenter);
       do {
         again = false;
         const center = service();
@@ -1276,6 +1285,64 @@ export function createCenterDispatcher(deps) {
     }
   }
 
+  /**
+   * 作废件的工作副本删掉（Z9）：删不掉就进重试队列，派活每一拍再试一次；同一件连续失败
+   * CLEANUP_RETRY_LIMIT 次就停试，在派活状态里报一句原因，等人到数据目录里手动清。
+   */
+  async function cleanupCancelledWorktree(center, task) {
+    if (typeof deps.removeWorktree !== 'function') return;
+    // 停过试的不再碰：原因已经报出去了，别每一拍再空转一遍。
+    if (cleanupGaveUp.has(task.id)) return;
+    const removed = await deps.removeWorktree(task);
+    if (removed?.ok === true) {
+      // 删掉了：出队，不再试。
+      cleanupRetries.delete(task.id);
+      return;
+    }
+    const error = removed?.error ?? '删不掉';
+    const count = (cleanupRetries.get(task.id)?.count ?? 0) + 1;
+    if (count < CLEANUP_RETRY_LIMIT) {
+      cleanupRetries.set(task.id, { count });
+      deps.log?.(
+        '任务中心：' +
+          task.id +
+          ' 的工作副本没删掉（' +
+          error +
+          '），下一拍再试（第 ' +
+          count +
+          '/' +
+          CLEANUP_RETRY_LIMIT +
+          ' 次）',
+      );
+      return;
+    }
+    cleanupRetries.delete(task.id);
+    const reason =
+      '工作副本连续 ' + CLEANUP_RETRY_LIMIT + ' 次没删掉：' + error + '，到数据目录里手动清';
+    cleanupGaveUp.set(task.id, reason);
+    center.note(DISPATCHER, { taskId: task.id, kind: 'cleanup', text: reason });
+    // 派活状态里也报一句：排查这件为什么还占着盘，不用翻日志。
+    const entry = { taskId: task.id, reason, at: deps.now() };
+    skipped.unshift(entry);
+    if (skipped.length > SKIP_KEEP) skipped.length = SKIP_KEEP;
+    deps.recordSkipped?.(entry);
+    deps.log?.('任务中心：' + task.id + ' 停试删工作副本，' + reason);
+  }
+
+  /** 每一拍把重试队列里的作废件副本再删一次：删掉的出队，停试的不碰，已经不是作废件的也出队。 */
+  async function retryCancelledCleanup(center) {
+    if (cleanupRetries.size === 0) return;
+    const tasks = new Map(center.view().tasks.map((task) => [task.id, task]));
+    for (const taskId of [...cleanupRetries.keys()]) {
+      const task = tasks.get(taskId);
+      if (task === undefined || task.status !== 'cancelled') {
+        cleanupRetries.delete(taskId);
+        continue;
+      }
+      await cleanupCancelledWorktree(center, task);
+    }
+  }
+
   /** 任务中心一变：通过了还没并回去的并掉（重启后也接着并）；离手的放掉会话；再看看有没有能派的。 */
   async function onCenterChanged() {
     const center = service();
@@ -1292,14 +1359,8 @@ export function createCenterDispatcher(deps) {
       const path = task.workspace?.path ?? '';
       if (path === '' || !RELEASED.has(task.status)) continue;
       if (task.status === 'cancelled') {
-        const removed = await deps.removeWorktree?.(task);
-        if (removed?.ok !== true) {
-          center.note(DISPATCHER, {
-            taskId: task.id,
-            kind: 'cleanup',
-            text: `工作副本没删掉：${removed?.error ?? '删不掉'}，到数据目录里手动清`,
-          });
-        }
+        // 删不掉就进重试队列，由派活每一拍再试（次数和停试由 cleanupCancelledWorktree 管）。
+        if (!cleanupRetries.has(task.id)) await cleanupCancelledWorktree(center, task);
       } else {
         dirtyWorktrees.add(task.id);
       }
