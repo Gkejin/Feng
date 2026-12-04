@@ -47,7 +47,7 @@ function loadAgentModule(code: string): GeneratedAgentModule {
   return runInNewContext(body) as GeneratedAgentModule;
 }
 
-describe('Magpie 智能体插件', () => {
+describe('Magpie 换模型插件', () => {
   it('package.json 指向 agent 文件，路径写成正斜杠并带上风的设置文件', () => {
     const files = magpieAgentPluginFiles('D:\\数据\\设置\\风');
     const pkg = JSON.parse(files['package.json'] ?? '') as { magpie: { agent: string } };

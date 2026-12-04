@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { capturing, launchApp, shotOutputDir } from './helpers/appWindow';
 
-test('风那一块「用 Magpie 换模型」：复制位置时按风的家写好插件文件夹', async () => {
+test('风那一块「Magpie 换模型」：复制位置时按风的家写好插件文件夹', async () => {
   const home = mkdtempSync(join(tmpdir(), 'feng-magpie-e2e-'));
   let electronApp: Awaited<ReturnType<typeof launchApp>>['electronApp'] | undefined;
   try {

@@ -38,7 +38,7 @@ function fakeHost() {
   return { host, sent, push, service: () => services.get(TEMPLATES.id) as TemplatesService };
 }
 
-describe('界面框架：模板库和总体状态的界面那份', () => {
+describe('基础界面：模板库和总体状态的界面那份', () => {
   it('装上就要一次模板列表和总体状态；列表到了才算读好', () => {
     const { host, sent, push, service } = fakeHost();
     startUiFrame(host);
