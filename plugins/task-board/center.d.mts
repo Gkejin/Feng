@@ -253,6 +253,7 @@ export function startBySelf(
 ): ActionResult;
 export function reject(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
 export function reassign(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
+export function reopen(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
 export function sessionFailed(
   center: Center,
   actor: Actor,

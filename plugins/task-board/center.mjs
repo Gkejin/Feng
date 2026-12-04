@@ -672,7 +672,7 @@ export function edit(center, actor, input, now) {
 }
 
 export function cancel(center, actor, input, now) {
-  const denied = checkRole(center, actor, ['scheduler']);
+  const denied = checkRole(center, actor, ['scheduler', 'user']);
   if (denied !== '') return fail(denied);
   const record = isRecord(input) ? input : {};
   // 派活程序双写记的几笔（input 带 fromDispatch）不代表主脑在场。
@@ -682,6 +682,17 @@ export function cancel(center, actor, input, now) {
   const reason = str(record.reason);
   if (reason === '') return fail('作废要写原因');
   if (task.status === STATUS.accepted) return fail('已经验收通过的不能作废');
+  const isUser = str(actor?.role) === 'user';
+  if (isUser) {
+    // 界面右栏只给排队中和卡住的件取消；进行中、待验收的不从这里取消。
+    if (![STATUS.open, STATUS.stuck, STATUS.replan, STATUS.lost].includes(task.status)) {
+      return fail('进行中和待验收的件不能在这里取消');
+    }
+    // 有下级的是分组，界面不许整组取消，去对话里让主助手做。
+    if (childrenOf(center, task.id).length > 0) {
+      return fail('有下级，去对话里让主助手取消');
+    }
+  }
   const changed = [];
   const events = [];
   const stack = [task];
@@ -1470,56 +1481,34 @@ export function mergeDone(center, actor, input, now) {
   ]);
 }
 
-/** 遇到问题、待重新安排、无响应的放回队里，可以点名换给谁；换人从头算退回次数，点名的人在这件上的失败记录清掉。 */
+/** 遇到问题、待重新安排、无响应的放回队里；调度可以点名换给谁，界面用户只放回队里。换人从头算退回次数，点名的人在这件上的失败记录清掉。 */
 export function reassign(center, actor, input, now) {
-  const denied = checkRole(center, actor, ['scheduler']);
+  const denied = checkRole(center, actor, ['scheduler', 'user']);
   if (denied !== '') return fail(denied);
   touchScheduler(center, actor, now);
   const record = isRecord(input) ? input : {};
   const task = center.tasks.get(str(record.taskId));
   if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
-  // 作废是一道门：主脑改主意了从这儿重开（Z9）。残留一次清干净，放回队里；
-  // 上级已经通过或作废的不许重开，免得出现「上级结了、下级还在做」的分裂。
+  const isUser = str(actor?.role) === 'user';
+  // 作废的重开：老入口留着当别名，转给 reopen；界面用户不从这里重开，走 reopen。
   if (task.status === STATUS.cancelled) {
-    const parent = task.parentId === '' ? null : (center.tasks.get(task.parentId) ?? null);
-    if (parent !== null && FINAL.has(parent.status)) {
-      return fail(`上级任务 ${task.parentId} 已经${STATUS_LABELS[parent.status]}，不能重开`);
+    if (isUser) return fail('界面重开请用「重新打开」');
+    return reopen(center, actor, input, now);
+  }
+  if (isUser) {
+    // 界面右栏只把卡住的放回排队；进行中、待验收的不放，也不许点名换人。
+    if (![STATUS.stuck, STATUS.replan, STATUS.lost].includes(task.status)) {
+      return fail('进行中和待验收的件不能在这里放回排队');
     }
-    task.status = STATUS.open;
-    task.claim = null;
-    task.submission = null;
-    task.review = null;
-    task.workspace = null;
-    task.merge = null;
-    task.progress = null;
-    task.failures = [];
-    task.cancelReason = '';
-    task.stuckReason = '';
-    task.doneBySelf = false;
-    task.reviewNudgedAt = null;
-    task.finishedAt = null;
-    task.startedAt = null;
-    task.segmentStartedAt = null;
-    const reopenedTo = str(record.memberId);
-    task.pinnedMember = reopenedTo;
-    task.updatedAt = now;
-    return done(task, [
-      event(
-        task.id,
-        actor,
-        'reopened',
-        reopenedTo === '' ? '重开，放回队里' : `重开，点名给 ${reopenedTo}`,
-        now,
-      ),
-    ]);
   }
   // 主会话自己接了又做不下去的，也从这里放回队里。
-  const selfClaimed = task.status === STATUS.claimed && task.claim?.bySelf === true;
+  const selfClaimed = !isUser && task.status === STATUS.claimed && task.claim?.bySelf === true;
   const movable = [STATUS.stuck, STATUS.replan, STATUS.lost, STATUS.open].includes(task.status);
   if (!selfClaimed && !movable) {
     return fail(`这件是「${STATUS_LABELS[task.status]}」，不能换人`);
   }
-  const memberId = str(record.memberId);
+  // 界面用户忽略点名，只放回队里；调度的 point 照旧。
+  const memberId = isUser ? '' : str(record.memberId);
   if (selfClaimed) closeSegment(task, now);
   task.status = STATUS.open;
   task.claim = null;
@@ -1528,9 +1517,53 @@ export function reassign(center, actor, input, now) {
   // 主脑点名给谁，就是认为他现在能做了（比如重新登录过）：他在这件上的失败不再拦着。
   if (memberId !== '') task.failures = task.failures.filter((item) => item.memberId !== memberId);
   task.updatedAt = now;
-  return done(task, [
-    event(task.id, actor, 'reassigned', memberId === '' ? '放回队里' : `换给 ${memberId}`, now),
-  ]);
+  const why = isUser ? '在界面放回排队' : memberId === '' ? '放回队里' : `换给 ${memberId}`;
+  return done(task, [event(task.id, actor, 'reassigned', why, now)]);
+}
+
+/**
+ * 重新打开：界面右栏把取消的件放回待接手，残留一次清干净（Z9）。
+ * reassign 处理取消件的老路留着当别名，也转到这里。
+ */
+export function reopen(center, actor, input, now) {
+  const denied = checkRole(center, actor, ['scheduler', 'user']);
+  if (denied !== '') return fail(denied);
+  touchScheduler(center, actor, now);
+  const record = isRecord(input) ? input : {};
+  const task = center.tasks.get(str(record.taskId));
+  if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
+  if (task.status !== STATUS.cancelled) return fail('只有取消的件能重新打开');
+  // 上级已经通过或作废的不许重开，免得出现「上级结了、下级还在做」的分裂。
+  const parent = task.parentId === '' ? null : (center.tasks.get(task.parentId) ?? null);
+  if (parent !== null && FINAL.has(parent.status)) {
+    return fail(`上级任务 ${task.parentId} 已经${STATUS_LABELS[parent.status]}，不能重开`);
+  }
+  task.status = STATUS.open;
+  task.claim = null;
+  task.submission = null;
+  task.review = null;
+  task.workspace = null;
+  task.merge = null;
+  task.progress = null;
+  task.failures = [];
+  task.cancelReason = '';
+  task.stuckReason = '';
+  task.doneBySelf = false;
+  task.reviewNudgedAt = null;
+  task.finishedAt = null;
+  task.startedAt = null;
+  task.segmentStartedAt = null;
+  // 界面用户只放回队里，不点名；调度的点名照旧。
+  const reopenedTo = str(actor?.role) === 'user' ? '' : str(record.memberId);
+  task.pinnedMember = reopenedTo;
+  task.updatedAt = now;
+  const why =
+    str(actor?.role) === 'user'
+      ? '在界面重新打开'
+      : reopenedTo === ''
+        ? '重开，放回队里'
+        : `重开，点名给 ${reopenedTo}`;
+  return done(task, [event(task.id, actor, 'reopened', why, now)]);
 }
 
 /**

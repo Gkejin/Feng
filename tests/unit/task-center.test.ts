@@ -22,6 +22,7 @@ import {
   REVIEW_NUDGE_MS,
   reassign,
   recordUsage,
+  reopen,
   reject,
   renew,
   requeue,
@@ -1970,6 +1971,84 @@ describe('任务中心：收尾出口', () => {
     cancel(center, scheduler, { taskId: id, reason: '再作废一次' }, NOW + 6);
     expect(reassign(center, user, { taskId: id }, NOW + 7).ok).toBe(false);
     expect(center.tasks.get(id)?.status).toBe('cancelled');
+  });
+});
+
+describe('任务中心：界面右栏的取消、放回排队、重新打开', () => {
+  it('用户能取消排队中的件，原因照记、actor 是用户', () => {
+    const center = createCenter();
+    const id = published(center);
+    const result = cancel(center, user, { taskId: id, reason: '在界面取消' }, NOW);
+    expect(result.error).toBe('');
+    expect(center.tasks.get(id)?.status).toBe('cancelled');
+    expect(center.tasks.get(id)?.cancelReason).toBe('在界面取消');
+    expect(result.events[0]).toMatchObject({ actor: 'user', kind: 'cancelled' });
+    expect(result.events[0]?.text).toContain('在界面取消');
+  });
+
+  it('进行中的件用户不能从界面取消', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng');
+    expect(center.tasks.get(id)?.status).toBe('claimed');
+    const result = cancel(center, user, { taskId: id, reason: '在界面取消' }, NOW);
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('进行中和待验收的件不能在这里取消');
+    expect(center.tasks.get(id)?.status).toBe('claimed');
+  });
+
+  it('用户能把卡住的件放回排队，记在界面放回排队', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng');
+    stuck(center, dispatcher, { taskId: id, reason: '找不到文件' }, NOW);
+    expect(center.tasks.get(id)?.status).toBe('stuck');
+    const result = reassign(center, user, { taskId: id }, NOW + 1);
+    expect(result.error).toBe('');
+    expect(center.tasks.get(id)?.status).toBe('open');
+    expect(result.events[0]).toMatchObject({
+      actor: 'user',
+      kind: 'reassigned',
+      text: '在界面放回排队',
+    });
+  });
+
+  it('进行中的件用户不能从界面放回排队', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng');
+    const result = reassign(center, user, { taskId: id }, NOW);
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('进行中和待验收的件不能在这里放回排队');
+    expect(center.tasks.get(id)?.status).toBe('claimed');
+  });
+
+  it('用户放回排队忽略点名，不换人', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng');
+    stuck(center, dispatcher, { taskId: id, reason: '找不到文件' }, NOW);
+    const result = reassign(center, user, { taskId: id, memberId: 'marvis' }, NOW + 1);
+    expect(result.error).toBe('');
+    expect(center.tasks.get(id)?.status).toBe('open');
+    expect(center.tasks.get(id)?.pinnedMember).toBe('');
+    expect(result.events[0]?.text).toBe('在界面放回排队');
+  });
+
+  it('用户能重新打开刚取消的件，回到排队并清掉取消原因', () => {
+    const center = createCenter();
+    const id = published(center);
+    expect(cancel(center, user, { taskId: id, reason: '在界面取消' }, NOW).error).toBe('');
+    expect(center.tasks.get(id)?.status).toBe('cancelled');
+    const result = reopen(center, user, { taskId: id }, NOW + 1);
+    expect(result.error).toBe('');
+    expect(center.tasks.get(id)?.status).toBe('open');
+    expect(center.tasks.get(id)?.cancelReason).toBe('');
+    expect(result.events[0]).toMatchObject({
+      actor: 'user',
+      kind: 'reopened',
+      text: '在界面重新打开',
+    });
   });
 });
 
