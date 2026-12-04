@@ -35,6 +35,16 @@ async function box(locator: Locator): Promise<{ right: number; middle: number }>
   return { right: rect.x + rect.width, middle: rect.y + rect.height / 2 };
 }
 
+/** 已结束那组默认收起：展开才看得到批过、拒过的记录。 */
+async function openFinished(page: Page): Promise<Locator> {
+  const finished = page.getByRole('region', { name: '已结束', exact: true });
+  const fold = finished.locator('button.tc-fold');
+  if ((await fold.getAttribute('aria-expanded')) !== 'true') {
+    await fold.click();
+  }
+  return finished;
+}
+
 /** 中宽时右栏收成抽屉：从右缘的入口条打开；宽屏右栏常驻，不用开。 */
 async function openBoard(page: Page, width: number): Promise<void> {
   if (width >= 1280) {
@@ -101,7 +111,7 @@ for (const width of [1280, 1024]) {
       // 右栏队列读后端真实事件；点一条跳到签条，焦点落在「不允许」上。
       await openBoard(page, width);
       const queue = page.getByRole('region', { name: '等你处理', exact: true });
-      const queued = queue.locator('button.board-item').filter({ hasText: DELETE_TITLE });
+      const queued = queue.locator('li.tc-item button.tc-row').filter({ hasText: DELETE_TITLE });
       await expect(queued).toBeVisible();
       await shot(page, '审批队列', width);
       await queued.click();
@@ -116,9 +126,7 @@ for (const width of [1280, 1024]) {
       await expect(status).not.toContainText('待批准');
       await expect(status).not.toContainText('在回话');
       await openBoard(page, width);
-      await expect(page.getByRole('region', { name: '已完成' })).toContainText(
-        `批了：${DELETE_TITLE}`,
-      );
+      await expect(await openFinished(page)).toContainText(`已批准：${DELETE_TITLE}`);
       await closeBoard(page, width);
 
       // 执行条三层：展开看每一步，原始证据默认收起，点开才出来。
@@ -151,9 +159,7 @@ for (const width of [1280, 1024]) {
           .filter({ hasText: `我没有批准「${DELETE_TITLE}」。理由：${REASON}` }),
       ).toBeVisible();
       await openBoard(page, width);
-      await expect(page.getByRole('region', { name: '已完成' })).toContainText(
-        `没批：${DELETE_TITLE}`,
-      );
+      await expect(await openFinished(page)).toContainText(`已拒绝：${DELETE_TITLE}`);
       await closeBoard(page, width);
 
       // 七类事件各一张卡：回复、思考、配置、压缩、用量直接看得见，工具调用和计划在执行条里。

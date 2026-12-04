@@ -175,8 +175,10 @@ test('S29b 状态栏全部暂停：进程树消失、排队任务保留，可恢
       ),
     ).toBe(false);
 
-    await page.getByRole('button', { name: '全部继续', exact: true }).click();
-    await expect(page.getByRole('button', { name: '全部暂停', exact: true })).toBeVisible();
+    // 宽屏右栏常驻，头部「全部暂停」开关的按钮也叫「全部继续」，这里认底栏那一个。
+    const barActions = page.locator('.statusbar-actions');
+    await barActions.getByRole('button', { name: '全部继续', exact: true }).click();
+    await expect(barActions.getByRole('button', { name: '全部暂停', exact: true })).toBeVisible();
     const notice = page.locator('.dispatch-pause-notice');
     await expect(notice).toBeVisible();
     await expect(notice).toContainText(/停了.*分钟/);
