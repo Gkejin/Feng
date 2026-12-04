@@ -313,6 +313,7 @@ const HOST_APPROVAL_COMMAND_CHANNEL = 'host:approval-command';
 const HOST_SESSION_CLEANUP_COMMAND_CHANNEL = 'host:session-cleanup-command';
 const HOST_GEMINI_BRIDGE_COMMAND_CHANNEL = 'host:gemini-bridge-command';
 const HOST_CANVAS_COMMAND_CHANNEL = 'host:canvas-command';
+const CANVAS_PUT_ASSET_CHANNEL = 'canvas:putAsset';
 const HOST_HEALTH_COMMAND_CHANNEL = 'host:health-command';
 const HOST_TASK_BOARD_COMMAND_CHANNEL = 'host:task-board-command';
 const HOST_UI_FRAME_COMMAND_CHANNEL = 'host:ui-frame-command';
@@ -924,6 +925,7 @@ const canvasImportHost = createCanvasImportHost({
     mkdir: (path, options) => mkdirAsync(path, options).then(() => undefined),
     copyFile: copyFileAsync,
     readFile: (path) => readFileAsync(path),
+    writeFile: (path, bytes) => writeFileAsync(path, bytes).then(() => undefined),
   },
   nativeImage,
 });
@@ -1677,6 +1679,26 @@ ipcMain.handle(HOST_CANVAS_COMMAND_CHANNEL, async (event, payload: unknown) => {
       ...payload,
       op,
     });
+  } catch (error: unknown) {
+    throw toCommandError(error);
+  }
+});
+
+// 画布粘贴、拖入的图片字节直接经 IPC 交外壳落盘，绕开基座 ws 的 64 KB 上限。
+ipcMain.handle(CANVAS_PUT_ASSET_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload)) {
+    throw new Error('画布素材格式不对');
+  }
+  try {
+    return await canvasImportHost.putAssets(
+      payload as {
+        readonly canvas: string;
+        readonly files: readonly { readonly fileName: string; readonly base64: string }[];
+      },
+    );
   } catch (error: unknown) {
     throw toCommandError(error);
   }

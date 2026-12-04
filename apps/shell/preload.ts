@@ -480,6 +480,30 @@ contextBridge.exposeInMainWorld('fengApp', {
       readonly PluginClientEntry[]
     >;
   },
+  /** 粘贴、拖入的图片字节直接交外壳落盘，不经过基座 ws。 */
+  canvasPutAsset: (payload: {
+    readonly canvas: string;
+    readonly files: readonly { readonly fileName: string; readonly base64: string }[];
+  }): Promise<
+    readonly {
+      readonly fileName: string;
+      readonly relative: string;
+      readonly width?: number;
+      readonly height?: number;
+    }[]
+  > => {
+    if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+      throw new Error('画布素材格式不合法');
+    }
+    return ipcRenderer.invoke('canvas:putAsset', payload) as Promise<
+      readonly {
+        readonly fileName: string;
+        readonly relative: string;
+        readonly width?: number;
+        readonly height?: number;
+      }[]
+    >;
+  },
   healthCommand: (payload: Record<string, unknown>): Promise<unknown> => {
     if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
       throw new Error('体检命令格式不合法');

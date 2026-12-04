@@ -1,4 +1,5 @@
-import { join } from 'node:path';
+import { Buffer } from 'node:buffer';
+import { isAbsolute, join } from 'node:path';
 import type {
   CanvasImportArgs,
   CanvasImportCanceled,
@@ -15,6 +16,11 @@ import type {
 /** 一次最多拷 20 张；单张上限 50 MiB。 */
 export const MAX_CANVAS_IMPORT_FILES = 20;
 export const MAX_CANVAS_IMPORT_BYTES = 50 * 1024 * 1024;
+
+/** 画布素材认的图片扩展名，选图对话框和粘贴落盘共用这一份。 */
+const ASSET_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'] as const;
+/** base64 串超过这个长度，解码后必定大于 50 MiB，先挡掉免得白解一遍。 */
+const MAX_ASSET_BASE64_LEN = Math.ceil((MAX_CANVAS_IMPORT_BYTES * 4) / 3);
 
 /** 和 plugins/canvas/server/store.mjs 的 WINDOWS_RESERVED 同一份。 */
 const WINDOWS_RESERVED = new Set([
@@ -48,6 +54,7 @@ export function canvasNameError(name: unknown): string | null {
   if ([...name].length > 60) return '画布名最多 60 字';
   if (name.includes('/') || name.includes('\\')) return '画布名不能包含路径分隔符';
   if (name.includes('..')) return '画布名不能包含 ..';
+  if (isAbsolute(name)) return '画布名不能是绝对路径';
   if (/[ .]$/u.test(name)) return '画布名不能以空格或点结尾';
   const stem = name.split('.')[0]!.toUpperCase();
   if (WINDOWS_RESERVED.has(stem)) return '画布名不能用系统保留名';
@@ -90,6 +97,8 @@ export interface CanvasImportFs {
   mkdir(path: string, options?: { recursive?: boolean }): Promise<unknown>;
   copyFile(from: string, to: string): Promise<void>;
   readFile(path: string): Promise<Uint8Array>;
+  /** 粘贴、拖入落盘用：把字节写进素材目录；只导入文件时可以不给。 */
+  writeFile?(path: string, bytes: Uint8Array): Promise<void>;
 }
 
 export interface CanvasImportNativeImage {
@@ -109,6 +118,18 @@ export interface CanvasImportHostDeps {
 
 export interface CanvasImportHost {
   run(args: CanvasImportArgs): Promise<CanvasImportResult | CanvasImportCanceled>;
+  /** 渲染进程把图片 base64 经 IPC 直接交外壳落盘，绕开基座 ws 的 64 KB 上限。 */
+  putAssets(args: {
+    readonly canvas: string;
+    readonly files: readonly { readonly fileName: string; readonly base64: string }[];
+  }): Promise<
+    readonly {
+      readonly fileName: string;
+      readonly relative: string;
+      readonly width?: number;
+      readonly height?: number;
+    }[]
+  >;
 }
 
 /** 撞名就在扩展名前加 -1、-2……；不覆盖已有文件。 */
@@ -122,6 +143,42 @@ async function uniqueName(fs: CanvasImportFs, dir: string, name: string): Promis
       dot > 0 ? `${name.slice(0, dot)}-${sequence}${name.slice(dot)}` : `${name}-${sequence}`;
   }
   return candidate;
+}
+
+/** 落盘一张素材：安全名+撞名序号，字节写进素材目录，回相对路径和 nativeImage 宽高。 */
+async function saveAsset(
+  fs: CanvasImportFs,
+  nativeImage: CanvasImportNativeImage,
+  assets: string,
+  name: string,
+  stamp: string,
+  bytes: Uint8Array,
+  write: (target: string) => Promise<void>,
+): Promise<{ relative: string; width?: number; height?: number }> {
+  const target = await uniqueName(fs, assets, `${stamp}-${safeAssetName(name)}`);
+  await write(target);
+  let size: { width: number; height: number } | undefined;
+  try {
+    size = nativeImage.createFromBuffer(bytes).getSize?.();
+  } catch {
+    size = undefined;
+  }
+  const dimensions =
+    size !== undefined &&
+    Number.isInteger(size.width) &&
+    size.width > 0 &&
+    Number.isInteger(size.height) &&
+    size.height > 0
+      ? { width: size.width, height: size.height }
+      : undefined;
+  return { relative: `素材/${target}`, ...(dimensions ?? {}) };
+}
+
+/** IPC 传来的文件列表：运行时确认为数组，类型上仍保留每个文件的字段。 */
+function isAssetFileList(
+  value: unknown,
+): value is readonly { readonly fileName: string; readonly base64: string }[] {
+  return Array.isArray(value);
 }
 
 export function createCanvasImportHost(deps: CanvasImportHostDeps): CanvasImportHost {
@@ -140,7 +197,7 @@ export function createCanvasImportHost(deps: CanvasImportHostDeps): CanvasImport
 
       const picked = await dialog.showOpenDialog({
         title: '选图片放进画布',
-        filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'] }],
+        filters: [{ name: '图片', extensions: [...ASSET_EXTENSIONS] }],
         properties: ['openFile', 'multiSelections'],
       });
       if (picked.canceled) return { canceled: true };
@@ -176,35 +233,65 @@ export function createCanvasImportHost(deps: CanvasImportHostDeps): CanvasImport
           continue;
         }
 
-        const target = await uniqueName(fs, assets, `${stamp}-${safeAssetName(name)}`);
+        let bytes: Uint8Array = new Uint8Array();
         try {
-          await fs.copyFile(source, join(assets, target));
+          bytes = await fs.readFile(source);
+        } catch {
+          // 字节读不到就不给宽高，文件照常拷
+        }
+        try {
+          files.push(
+            await saveAsset(fs, nativeImage, assets, name, stamp, bytes, (target) =>
+              fs.copyFile(source, join(assets, target)),
+            ),
+          );
         } catch {
           skipped.push({ name, reason: '拷贝失败' });
           continue;
         }
-
-        let size: { width: number; height: number } | undefined;
-        try {
-          size = nativeImage.createFromBuffer(await fs.readFile(source)).getSize?.();
-        } catch {
-          size = undefined;
-        }
-        const dimensions =
-          size !== undefined &&
-          Number.isInteger(size.width) &&
-          size.width > 0 &&
-          Number.isInteger(size.height) &&
-          size.height > 0
-            ? { width: size.width, height: size.height }
-            : undefined;
-        files.push({
-          relative: `素材/${target}`,
-          ...(dimensions ?? {}),
-        });
       }
 
       return { files, skipped };
+    },
+
+    async putAssets(args) {
+      const invalid = canvasNameError(args.canvas);
+      if (invalid !== null) throw new Error(invalid);
+      const canvasDir = join(canvasRoot, args.canvas);
+      const assets = join(canvasDir, '素材');
+      if (!(await fs.exists(join(canvasDir, '画布.json')))) throw new Error('画布不存在');
+      if (!isAssetFileList(args.files)) throw new Error('素材文件列表不合法');
+      if (args.files.length > MAX_CANVAS_IMPORT_FILES) {
+        throw new Error(`超过 ${MAX_CANVAS_IMPORT_FILES} 张上限`);
+      }
+      await fs.mkdir(assets, { recursive: true });
+      const stamp = String(now());
+      const result: {
+        fileName: string;
+        relative: string;
+        width?: number;
+        height?: number;
+      }[] = [];
+      for (const file of args.files) {
+        const name = file?.fileName;
+        const base64 = file?.base64;
+        if (typeof name !== 'string' || typeof base64 !== 'string') {
+          throw new Error('素材文件不合法');
+        }
+        const ext = name.split('.').pop()?.toLowerCase() ?? '';
+        if (!(ASSET_EXTENSIONS as readonly string[]).includes(ext)) {
+          throw new Error(`不支持的图片格式：${ext}`);
+        }
+        if (base64.length > MAX_ASSET_BASE64_LEN) throw new Error('单张超过 50 MB');
+        const bytes = Buffer.from(base64, 'base64');
+        if (bytes.length > MAX_CANVAS_IMPORT_BYTES) throw new Error('单张超过 50 MB');
+        const saved = await saveAsset(fs, nativeImage, assets, name, stamp, bytes, (target) => {
+          if (fs.writeFile === undefined) throw new Error('外壳不支持写入素材');
+          return fs.writeFile(join(assets, target), bytes);
+        });
+        result.push({ fileName: name, ...saved });
+      }
+      return result;
     },
   };
 }

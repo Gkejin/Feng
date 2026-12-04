@@ -185,6 +185,18 @@ declare global {
       uiFrameCommand(payload: Record<string, unknown>): Promise<unknown>;
       /** 画布：列出、新建、打开、保存画布；结果经 canvas/state 事件按 requestId 回。 */
       canvasCommand(payload: Record<string, unknown>): Promise<unknown>;
+      /** 粘贴、拖入的图片字节直接交外壳落盘，绕开基座 ws 的 64 KB 上限。 */
+      canvasPutAsset(payload: {
+        readonly canvas: string;
+        readonly files: readonly { readonly fileName: string; readonly base64: string }[];
+      }): Promise<
+        readonly {
+          readonly fileName: string;
+          readonly relative: string;
+          readonly width?: number;
+          readonly height?: number;
+        }[]
+      >;
       /** 开机启动：读状态或开关；开发版、测试环境回不可用和原因。 */
       loginItemCommand(
         payload: { readonly op: 'state' } | { readonly op: 'set'; readonly openAtLogin: boolean },
