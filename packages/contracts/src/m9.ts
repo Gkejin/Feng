@@ -149,6 +149,8 @@ export interface DispatchStateView {
   readonly quotaStamp?: string | null;
   /** 最近一次出新版；没出过是 null，老版本插件不带这一项。 */
   readonly selfRelease?: SelfReleaseView | null;
+  /** 派活停摆：连着三轮有件没派出时是几点起、卡在哪；派得动了是 null，老版本插件不带这一项。 */
+  readonly stall?: { readonly since: number; readonly reason: string } | null;
 }
 
 export interface DispatchStateEvent {
