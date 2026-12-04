@@ -117,9 +117,13 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `placedNote(placed, failed)` | 函数 | 放图结果的一行提示：全成是 ok，有没放进来的是 warn。 |
+| `SkippedFile` | 接口 | 没放进来的一张：文件名和原因（外壳按张判出来的，或界面先认出的「不是图片」）。 |
+| `skippedOf(value)` | 函数 | 外壳回来的 skipped 列表；旧外壳不带就当空。 |
+| `placedNote(placed, skipped)` | 函数 | 放图结果的一行提示：全成是 ok；有没放进来的是 warn，按原因归拢直说，不让人猜（「2 张超过 50 MB、1 个不是图片」）。 |
+| `DragKind` | 类型 | 拖进来的东西里有没有图片：拖动途中只看得到类型，看不到文件名。 |
+| `dragKindOf(transfer)` | 函数 |  |
 | `base64Of(file)` | 函数 |  |
-| `isEditable(target)` | 函数 | 焦点在输入框、文字块里时粘贴归它，画布不抢。 |
+| `isEditable(target)` | 函数 | 焦点在输入框、文字块里时粘贴的文字归它，画布不抢；剪贴板里是图片时画布照接（文字框放不了图）。 |
 
 ### `client/ui/TextNode.tsx`
 
