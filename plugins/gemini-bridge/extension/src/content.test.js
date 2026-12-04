@@ -389,3 +389,24 @@ test('输入框里已有「Deep Research」标签就算已开，不点菜单直�
   );
   assert.equal(h.posted.filter((m) => m.type === 'answer').length, 1);
 });
+
+test('普通提问：一个回复里多个正文块（多节长文）都取回，不只取第一句', async () => {
+  const h = loadContent();
+  h.send.onClick = () => {
+    const resp = h.root.append(new El('model-response', { w: 600, h: 200 }));
+    resp.append(
+      new El('div', { cls: 'markdown', text: '当前回合系统未分配联网检索额度，', w: 600, h: 40 }),
+    );
+    resp.append(new El('div', { cls: 'markdown', text: '第二节：正文继续。', w: 600, h: 40 }));
+    resp.append(new El('div', { cls: 'markdown', text: '第三节：更多内容。', w: 600, h: 40 }));
+  };
+
+  h.fire({ type: 'ask', id: '5', prompt: '普通提问', deepResearch: false });
+  await until(() => h.posted.some((m) => m.type === 'answer' || m.type === 'error'));
+
+  const answers = h.posted.filter((m) => m.type === 'answer');
+  assert.equal(answers.length, 1);
+  assert.match(answers[0].text, /当前回合系统未分配联网检索额度/);
+  assert.match(answers[0].text, /第二节：正文继续/);
+  assert.match(answers[0].text, /第三节：更多内容/);
+});

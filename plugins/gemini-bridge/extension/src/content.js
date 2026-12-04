@@ -80,7 +80,9 @@
 
   const NORMAL_TIMEOUT_MS = 5 * 60 * 1000;
   const DEEP_TIMEOUT_MS = 60 * 60 * 1000;
-  const SETTLE_MS = 1000;
+  // 普通题：流式输出首句出来后，模型常停顿 1 秒以上才续写下一节（思考/联网检索），
+  // 稳定窗口要长过这段停顿，否则首句一出就判完成、只取回第一句。
+  const SETTLE_MS = 3000;
   // 深度研究：点发送后等「开始研究」确认最多 120 秒；写完判定要连续 60 秒没变化且没有停止按钮。
   const START_RESEARCH_WAIT_MS = 120 * 1000;
   const DEEP_SETTLE_MS = 60 * 1000;
@@ -485,15 +487,20 @@
   }
 
   function answerText(container) {
-    let body = null;
+    // 一个回答可能分成多个正文块（多节长文），全部取齐再拼，别只取第一个把后面几节漏掉。
+    let bodies = null;
     for (const sel of SELECTORS.answerBody) {
-      const el = container.querySelector(sel);
-      if (el && isVisible(el)) {
-        body = el;
+      const list = Array.prototype.filter.call(container.querySelectorAll(sel), isVisible);
+      if (list.length) {
+        bodies = list;
         break;
       }
     }
-    const raw = (body || container).innerText || (body || container).textContent || '';
+    const raw = (bodies || [container])
+      .map(function (el) {
+        return el.innerText || el.textContent || '';
+      })
+      .join('\n\n');
     return String(raw)
       .replace(/\r/g, '')
       .replace(/\n{3,}/g, '\n\n')
@@ -640,6 +647,7 @@
     const settleMs = deep ? DEEP_SETTLE_MS : SETTLE_MS;
     let lastText = '';
     let stableSince = Date.now();
+    let lastStopAt = 0;
     let container = null;
     while (Date.now() < deadline) {
       if (!onGeminiPage()) {
@@ -656,11 +664,19 @@
       container = list.length ? list[list.length - 1] : null;
       const text = container ? answerText(container) : '';
       const stopping = stopVisible();
+      if (stopping) lastStopAt = Date.now();
       if (text && text !== lastText) {
         lastText = text;
         stableSince = Date.now();
       }
-      if (!stopping && lastText && Date.now() - stableSince >= settleMs) {
+      // 文本要稳定满一个窗口，且停止按钮也得消失满一个窗口，才算写完：
+      // 只靠「文本 1 秒没变」会在首句和下一节之间的停顿里误判。
+      if (
+        !stopping &&
+        lastText &&
+        Date.now() - stableSince >= settleMs &&
+        Date.now() - lastStopAt >= settleMs
+      ) {
         progress(id, '取回答');
         post({
           type: 'answer',
