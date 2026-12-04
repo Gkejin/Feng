@@ -1613,7 +1613,7 @@ describe('任务中心：依赖与超时（Z4/Z6/Z11）', () => {
     expect(blocked.ok).toBe(false);
     expect(blocked.error).toContain(first);
     expect(center.tasks.get(second)?.status).toBe('open');
-    // 暂停不该挡主会话自接：blockedReason 第一行会返回「待恢复安排」，自接不能套它。
+    // 暂停不该挡主会话自接：自接不套 blockedReason，暂停、有下级都不挡自接。
     setPaused(center, user, true, NOW);
     const pausedOk = startBySelf(
       center,
@@ -2081,7 +2081,7 @@ describe('任务中心：界面右栏的取消、放回排队、重新打开', (
 });
 
 describe('任务中心：排队原因按种类给', () => {
-  it('暂停时等依赖的件还是 dependency：refs 带前一件标题，blockedReason 照旧回待恢复安排', () => {
+  it('暂停时等依赖的件还是 dependency：refs 带前一件标题，blockedReason 回等依赖的真原因', () => {
     const center = createCenter();
     const first = published(center, { title: '改登录页', writeScope: ['a'] });
     const second = published(center, {
@@ -2094,9 +2094,9 @@ describe('任务中心：排队原因按种类给', () => {
     // 暂停压不住真实的等依赖。
     expect(view?.blockedKind).toBe('dependency');
     expect(view?.blockedRefs).toEqual([{ id: first, title: '改登录页' }]);
-    // 拼好的那句和领取判断照旧：暂停一律回待恢复安排。
-    expect(view?.blocked).toBe('待恢复安排');
-    expect(blockedReason(center, center.tasks.get(second)!, 'feng')).toBe('待恢复安排');
+    // 暂停盖不住真原因：拼好的那句和领取判断都回等依赖。
+    expect(view?.blocked).toContain(first);
+    expect(blockedReason(center, center.tasks.get(second)!, 'feng')).toContain(first);
   });
 
   it('文件被占的件回 scope，refs 带占着的那件', () => {

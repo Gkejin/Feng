@@ -842,7 +842,6 @@ function refsOf(center, ids) {
  * viewIndex 同 blockedDetail：viewCenter 传建好的索引，别处不传就现扫。
  */
 export function blockedReason(center, task, memberId = '', viewIndex = null) {
-  if (center.paused) return '待恢复安排';
   if (task.proposal) return '成员提出的，等主助手同意后才能接手';
   if (task.status !== STATUS.open) return STATUS_LABELS[task.status];
   // 停下放回的件停在队里等人点「接着派」：自动派活的选件和领件都跳过它。
@@ -862,7 +861,8 @@ export function blockedReason(center, task, memberId = '', viewIndex = null) {
     (other) => other.id !== task.id && HOLDING.has(other.status) && scopesOverlap(task, other),
   );
   if (clash !== undefined) return `文件被「${clash.title}」占着`;
-  return '';
+  // 依赖、写范围、点名都查过没有原因，暂停开着才说「待恢复安排」。
+  return center.paused ? '待恢复安排' : '';
 }
 
 function sortedOpen(center) {
