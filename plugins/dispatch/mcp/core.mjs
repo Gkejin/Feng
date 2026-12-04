@@ -661,6 +661,148 @@ function toolResult(value, isError = false) {
   };
 }
 
+/** 参数校验：按工具自己的 inputSchema 查必填、类型、枚举、数组元素和认不得的字段，问题逐条写清该怎么写。 */
+const TYPE_LABELS = Object.freeze({
+  string: '字符串',
+  number: '数字',
+  integer: '整数',
+  boolean: 'true/false',
+  object: '对象',
+  array: '数组',
+});
+/** task_edit 的 changes 里另认 order（任务中心的排序位，见 center.mjs 的可改字段表）。 */
+const EDIT_CHANGES_EXTRA_FIELDS = Object.freeze(['order']);
+/**
+ * 自己有逐字段校验的工具：知识库、Gemini、管家。
+ * 它们的报错文案已在用（例如筛选不合格），通用校验不再插一道，免得同一个错误有两种说法。
+ */
+const SELF_CHECKED_TOOL_NAMES = Object.freeze([
+  ...KNOWLEDGE_TOOL_NAMES,
+  ...GEMINI_TOOL_NAMES,
+  ...BUTLER_TOOL_NAMES,
+]);
+
+function schemaTypes(schema) {
+  const declared = isRecord(schema) ? schema.type : undefined;
+  if (Array.isArray(declared)) return declared;
+  return typeof declared === 'string' ? [declared] : [];
+}
+
+function valueType(value) {
+  if (Array.isArray(value)) return 'array';
+  if (value === null) return 'null';
+  if (typeof value === 'number') return Number.isInteger(value) ? 'integer' : 'number';
+  return typeof value;
+}
+
+/** 说清现在给的是什么，例如 字符串「甲」、数字 3、数组。 */
+function valueText(value) {
+  const type = valueType(value);
+  if (type === 'string') return `字符串「${value}」`;
+  if (type === 'integer' || type === 'number') return `数字 ${String(value)}`;
+  if (type === 'boolean') return String(value);
+  if (type === 'array') return '数组';
+  if (type === 'null') return 'null';
+  return '对象';
+}
+
+function typeMatches(type, value) {
+  const actual = valueType(value);
+  if (type === 'number') return actual === 'number' || actual === 'integer';
+  return type === actual;
+}
+
+/** 这个字段该写成什么样：类型名带一个例子，例如 steps 要写成数组，每一项是字符串，例如 ["…"]。 */
+function writeItText(field, schema) {
+  const types = schemaTypes(schema);
+  if (types.length === 0) return `${field} 要填上`;
+  const names = types.map((type) => TYPE_LABELS[type] ?? type);
+  if (types.length === 1 && types[0] === 'array') {
+    const item = TYPE_LABELS[schemaTypes(schema.items)[0]] ?? '值';
+    return `${field} 要写成数组，每一项是${item}，例如 ["…"]`;
+  }
+  if (types.length === 1 && types[0] === 'object' && isRecord(schema.properties)) {
+    const keys = Object.keys(schema.properties).slice(0, 3);
+    const example = keys.length === 0 ? '{}' : `{ ${keys.map((key) => `${key}: …`).join(', ')} }`;
+    return `${field} 要写成对象，例如 ${example}`;
+  }
+  return `${field} 要写成${names.join(' 或 ')}`;
+}
+
+/** 查一个字段的值：类型、枚举、数组元素、对象里的必填和认不得的键，一层层看下去。 */
+function checkValueText(field, schema, value) {
+  const types = schemaTypes(schema);
+  if (types.length > 0 && !types.some((type) => typeMatches(type, value))) {
+    return `${writeItText(field, schema)}，现在给的是${valueText(value)}`;
+  }
+  if (Array.isArray(schema.enum) && !schema.enum.includes(value)) {
+    const allowed = schema.enum.map((item) => String(item)).join(' / ');
+    return `${field} 只能填 ${allowed}，现在给的是${valueText(value)}`;
+  }
+  if (Array.isArray(value) && isRecord(schema.items)) {
+    for (const [index, item] of value.entries()) {
+      const problem = checkValueText(`${field}[${index}]`, schema.items, item);
+      if (problem !== '') return problem;
+    }
+  }
+  if (isRecord(value) && isRecord(schema.properties)) {
+    const nestedRequired = Array.isArray(schema.required) ? schema.required : [];
+    for (const key of nestedRequired) {
+      if (value[key] === undefined) {
+        return `${field} 里缺 ${key}：${writeItText(`${field}.${key}`, schema.properties[key])}`;
+      }
+    }
+    const known = Object.keys(schema.properties);
+    const extra = field === 'changes' ? [...EDIT_CHANGES_EXTRA_FIELDS] : [];
+    for (const [key, nested] of Object.entries(value)) {
+      if (nested === undefined) continue;
+      if (!known.includes(key) && !extra.includes(key)) {
+        return `${field} 里不认 ${key}；能填的是 ${[...known, ...extra].join('、')}`;
+      }
+      if (known.includes(key)) {
+        const problem = checkValueText(`${field}.${key}`, schema.properties[key], nested);
+        if (problem !== '') return problem;
+      }
+    }
+  }
+  return '';
+}
+
+/** 校验一次 tools/call 的参数：有问题的字段逐条写清该怎么写；全都对得上回空串。 */
+function checkToolArgs(name, args) {
+  if (SELF_CHECKED_TOOL_NAMES.includes(name)) return '';
+  const tool = TOOLS.find((item) => item.name === name);
+  const schema = isRecord(tool?.inputSchema) ? tool.inputSchema : null;
+  if (schema === null || !isRecord(schema.properties)) return '';
+  const properties = schema.properties;
+  const known = Object.keys(properties);
+  const problems = [];
+  const required = Array.isArray(schema.required) ? schema.required : [];
+  for (const field of required) {
+    if (args[field] === undefined)
+      problems.push(`缺 ${field}：${writeItText(field, properties[field])}`);
+  }
+  const changesFields =
+    name === 'task_edit' && isRecord(properties.changes) && isRecord(properties.changes.properties)
+      ? Object.keys(properties.changes.properties)
+      : [];
+  for (const [field, value] of Object.entries(args)) {
+    if (value === undefined) continue;
+    const fieldSchema = properties[field];
+    if (!isRecord(fieldSchema)) {
+      problems.push(
+        changesFields.includes(field)
+          ? `${field} 要改的字段放进 changes 里：写成 changes: { ${field}: … }；${name} 外层只收 ${known.join('、')}`
+          : `${name} 不认 ${field}；它只收 ${known.join('、')}`,
+      );
+      continue;
+    }
+    const problem = checkValueText(field, fieldSchema, value);
+    if (problem !== '') problems.push(problem);
+  }
+  return problems.join('；');
+}
+
 export function toolNamesFor(role, options = {}) {
   const base = role === 'executor' ? EXECUTOR_TOOL_NAMES : TOOL_NAMES;
   return options.butler === true ? [...base, ...BUTLER_TOOL_NAMES] : base;
@@ -1244,6 +1386,12 @@ export function createMcpServer(options = {}) {
         return fail(id ?? 0, -32602, `未知工具：${String(name)}`);
       }
       const args = isRecord(params['arguments']) ? params['arguments'] : {};
+      // 先按工具自己的定义查一遍参数：缺必填、类型不对、枚举不在范围、认不得的字段都当场回绝，
+      // 不往下发命令，免得状态机静默吞掉（task_edit 把字段写在外层会白抬版本）。
+      const argProblem = checkToolArgs(name, args);
+      if (argProblem !== '') {
+        return ok(id, toolResult({ error: `参数不对：${argProblem}` }, true));
+      }
       try {
         if (BUTLER_TOOL_NAMES.includes(name)) {
           const { value, isError } = await callButler(name, args);
