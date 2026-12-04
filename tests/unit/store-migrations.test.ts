@@ -24,26 +24,9 @@ afterEach(() => {
   }
 });
 
-const migrationNames = [
-  '001-init.sql',
-  '002-approval-hash.sql',
-  '003-audit.sql',
-  '004-groups.sql',
-  '005-worktrees.sql',
-  '006-memory.sql',
-  '007-audit-chain.sql',
-  '008-session-history.sql',
-  '009-worktree-note.sql',
-  '010-schedules.sql',
-  '011-dispatch-rules.sql',
-  '012-groups-message-extra.sql',
-  '013-task-center.sql',
-  '014-worktree-undo.sql',
-  '015-groups-extras.sql',
-  '016-approval-cards.sql',
-  '017-session-trash.sql',
-  '018-task-center-applied.sql',
-];
+const migrationNames = readdirSync(sourceDir)
+  .filter((name) => name.endsWith('.sql'))
+  .sort();
 
 describe('迁移脚本复制', () => {
   it('把 .sql 原样复制到目标目录', () => {
