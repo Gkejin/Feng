@@ -356,9 +356,27 @@ export default async function apply(ctx, resources) {
     emitHandoffResult(result);
   }
 
-  /** 任务中心的动作：结果连同请求编号放进状态里，发命令的一方按编号认。 */
+  /**
+   * 任务中心的动作：结果连同请求编号放进状态里，发命令的一方按编号认。
+   * 存档写不进去、动作自己算错都不往插件里抛：回一张 ok:false 回执，状态照发一次，界面不留鬼影。
+   */
   function centerCommand(record) {
     const action = str(record['action']);
+    try {
+      runCenterCommand(record, action);
+    } catch (error) {
+      lastResult = {
+        requestId: str(record['requestId']),
+        action,
+        ok: false,
+        error: `任务中心这次没办成（${error instanceof Error ? error.message : String(error)}）`,
+      };
+      emitState();
+    }
+  }
+
+  /** centerCommand 的本体：按名字分派到状态机，结果写进 lastResult。 */
+  function runCenterCommand(record, action) {
     const actor = actorOf(record);
     const input = isRecord(record['input']) ? record['input'] : {};
     let result;

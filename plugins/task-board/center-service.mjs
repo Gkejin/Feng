@@ -169,6 +169,27 @@ export function createCenterService({
 
   reload();
 
+  /** 动作前的整份内存快照：存档写不进去时按它退回，界面不会先看见改动、10 秒后又变回来。 */
+  function snapshotCenter() {
+    return { ...snapshotOf(center), reservedIds: [...center.reservedIds] };
+  }
+
+  /** 退回动作前的内存：存档没写成，库里就是动作前那样，按快照重建一份内存中心。 */
+  function restoreCenter(snapshot) {
+    center = createCenter(snapshot);
+  }
+
+  /** 写盘失败的回报：给调用方一句中文原因，不把裸异常抛出去。 */
+  function saveFailure(error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false,
+      error: `任务没存进任务库（${reason}），这次动作没算，请稍后再试`,
+      events: [],
+      changed: [],
+    };
+  }
+
   /**
    * 把这次动作的结果按读到时的行版本写盘。存档层回冲突（别处刚改过这件）就重读库、在新状态上
    * 把这次动作整个重跑一遍，最多 3 次；还冲突就回 ok:false 让调用方重试，绝不拿旧内存硬写。
@@ -187,19 +208,36 @@ export function createCenterService({
       }
     }
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const result = run();
+      // 没有存档时 save 不会抛，也就不用拷快照。
+      const snapshot = store === null ? null : snapshotCenter();
+      let result;
+      try {
+        result = run();
+      } catch (error) {
+        // 动作算到一半出错：内存可能已经改了，退回动作前再回 ok:false。
+        if (snapshot !== null) restoreCenter(snapshot);
+        return saveFailure(error);
+      }
       if (result.changed.length > 0 || result.events.length > 0) {
         const changed = result.changed
           .map((id) => center.tasks.get(id))
           .filter((task) => task !== undefined);
         const expected = { tasks: { ...taskRevs }, meta: metaRev };
-        const saved = store?.save(
-          changed,
-          metaOf(center),
-          result.events,
-          key === '' ? undefined : key,
-          expected,
-        );
+        let saved;
+        try {
+          saved = store?.save(
+            changed,
+            metaOf(center),
+            result.events,
+            key === '' ? undefined : key,
+            expected,
+          );
+        } catch (error) {
+          // 存不进库（盘满、只读、SQLITE_BUSY、停写守卫拒写）：状态机已经改过内存，先退回动作前
+          // 再回 ok:false——界面和调用方看见的是「没成」，不会出现 10 秒后自己变回去的鬼影。
+          if (snapshot !== null) restoreCenter(snapshot);
+          return saveFailure(error);
+        }
         if (saved !== undefined && saved.ok === false) {
           // 别处先写了：重读库、在新状态上重跑这次动作，而不是拿旧内存把人家的覆盖掉。
           reload();
