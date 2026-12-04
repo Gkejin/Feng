@@ -4,7 +4,17 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { CenterTaskItem } from './session';
-import { doerName, movedLabel, queueReason, runningMeta, sectionOf, spanText } from './center-view';
+import {
+  STOP_WAIT_MS,
+  STOPPED_TEXT,
+  doerName,
+  movedLabel,
+  queueReason,
+  runningMeta,
+  sectionOf,
+  spanText,
+  stopStateOf,
+} from './center-view';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -315,5 +325,63 @@ describe('换组时原地标的那句', () => {
   it('挪到不标的那几组回空串', () => {
     expect(movedLabel(makeTask(), 'user')).toBe('');
     expect(movedLabel(makeTask(), 'hidden')).toBe('');
+  });
+});
+
+describe('点了「停下」的件', () => {
+  const context = { paused: false, nameOf: (id: string) => id };
+
+  it('已回到排队的件在排队原因里写停下了，不在记号里的照旧', () => {
+    expect(queueReason(makeTask({ id: 't1' }), { ...context, stopped: new Set(['t1']) })).toBe(
+      STOPPED_TEXT,
+    );
+    expect(queueReason(makeTask({ id: 't1' }), { ...context, stopped: new Set(['t2']) })).toBe(
+      '等空位',
+    );
+    expect(queueReason(makeTask({ id: 't1' }), context)).toBe('等空位');
+    const waiting = makeTask({ id: 't1', blockedKind: 'dependency' });
+    expect(queueReason(waiting, { ...context, stopped: new Set(['t1']) })).toBe(STOPPED_TEXT);
+    expect(queueReason(waiting, context)).toBe('等前面的件做完');
+  });
+
+  it('挪回排队时标已停下，不带这个记号还是回到排队', () => {
+    expect(movedLabel(makeTask(), 'queued', true)).toBe('已停下');
+    expect(movedLabel(makeTask(), 'queued')).toBe('回到排队');
+  });
+});
+
+describe('停下的记号现在算什么', () => {
+  const now = 10 * HOUR;
+
+  it('没记号、件已经不在列表里都回空串', () => {
+    expect(stopStateOf(makeTask({ status: 'open' }), undefined, now)).toBe('');
+    expect(stopStateOf(undefined, { sessionId: 's1', claimedAt: 5, at: now }, now)).toBe('');
+  });
+
+  it('回到排队、还是停的那个会话就是停下了，换了会话不算', () => {
+    const mark = { sessionId: 's1', claimedAt: 5, at: now };
+    expect(stopStateOf(makeTask({ status: 'open', lastSessionId: 's1' }), mark, now)).toBe(
+      'stopped',
+    );
+    expect(stopStateOf(makeTask({ status: 'open', lastSessionId: 's2' }), mark, now)).toBe('');
+  });
+
+  it('记号没记会话（不知道停的是哪一次）时，回到排队就算停下了', () => {
+    const mark = { sessionId: '', claimedAt: 0, at: now };
+    expect(stopStateOf(makeTask({ status: 'open', lastSessionId: 's9' }), mark, now)).toBe(
+      'stopped',
+    );
+  });
+
+  it('还是那次领取、没等太久是正在停，等够一分钟就回空串', () => {
+    const mark = { sessionId: 's1', claimedAt: 5, at: now };
+    const claimed = makeTask({ status: 'claimed', claimedAt: 5 });
+    expect(stopStateOf(claimed, mark, now + STOP_WAIT_MS - 1)).toBe('stopping');
+    expect(stopStateOf(claimed, mark, now + STOP_WAIT_MS)).toBe('');
+  });
+
+  it('换了人领（那次领取的开工时刻不同）就不认这个记号了', () => {
+    const mark = { sessionId: 's1', claimedAt: 5, at: now };
+    expect(stopStateOf(makeTask({ status: 'claimed', claimedAt: 6 }), mark, now)).toBe('');
   });
 });
