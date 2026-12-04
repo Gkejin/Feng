@@ -638,49 +638,56 @@ export function createMarvisService(options = {}) {
     if (session === undefined || session.status === 'closed') {
       session = await start({ ...payload, sessionId });
     }
-    const text = str(payload?.text);
-    await ensureConnected();
-    session.taskId = str(payload?.taskId, session.taskId);
-    if (session.conversationId === '') {
-      const created = await driver.createConversation(text);
-      session.conversationId = str(created?.sessionId);
+    try {
+      const text = str(payload?.text);
+      await ensureConnected();
+      session.taskId = str(payload?.taskId, session.taskId);
       if (session.conversationId === '') {
-        throw new Error('Marvis 新建对话后没有拿到对话编号');
+        const created = await driver.createConversation(text);
+        session.conversationId = str(created?.sessionId);
+        if (session.conversationId === '') {
+          throw new Error('Marvis 新建对话后没有拿到对话编号');
+        }
       }
+      session.round += 1;
+      session.sawRunning = false;
+      session.idleChecks = 0;
+      session.code = `code-${session.round}`;
+      session.conversation.push({ role: 'user', text });
+      scheduleAutoConfirm();
+      await waitDone(session);
+      const lastReply = await driver.getReply(session.conversationId);
+      const bodies = await replyBodies(session, lastReply);
+      const handback = pickStatusReply([
+        ...session.conversation.filter((item) => item.role === 'agent').map((item) => item.text),
+        ...bodies,
+      ]);
+      session.conversation.push({ role: 'agent', text: lastReply });
+      emit(MEMBER_UPDATE_EVENT, {
+        type: MEMBER_UPDATE_EVENT,
+        pluginId: 'member-marvis',
+        memberId: MARVIS_MEMBER_ID,
+        sessionId: session.id,
+        round: session.round,
+        kind: 'message',
+        text: handback,
+        rawText: lastReply,
+      });
+      emitAttention(session, 'completed', 'Marvis 已完成', `第 ${session.round} 轮完成。`);
+      const cards = await driver.listPendingCards(session.conversationId);
+      const approvalCards = await enqueueCards(session, Array.isArray(cards) ? cards : []);
+      emitState(session.id, 'running', session);
+      if (approvalCards.length === 0) {
+        await close({ sessionId: session.id });
+      }
+      scheduleAutoConfirm();
+      return { sessionId: session.id, reply: lastReply, handback, approvalCards };
+    } catch (error) {
+      // 这一轮出错（Marvis 没开、连不上、取不到回答）：跟 close 一样收口，
+      // 不把会话留在 running 一直占名额；原因照旧抛回派活。
+      await closeOut(session.id);
+      throw error;
     }
-    session.round += 1;
-    session.sawRunning = false;
-    session.idleChecks = 0;
-    session.code = `code-${session.round}`;
-    session.conversation.push({ role: 'user', text });
-    scheduleAutoConfirm();
-    await waitDone(session);
-    const lastReply = await driver.getReply(session.conversationId);
-    const bodies = await replyBodies(session, lastReply);
-    const handback = pickStatusReply([
-      ...session.conversation.filter((item) => item.role === 'agent').map((item) => item.text),
-      ...bodies,
-    ]);
-    session.conversation.push({ role: 'agent', text: lastReply });
-    emit(MEMBER_UPDATE_EVENT, {
-      type: MEMBER_UPDATE_EVENT,
-      pluginId: 'member-marvis',
-      memberId: MARVIS_MEMBER_ID,
-      sessionId: session.id,
-      round: session.round,
-      kind: 'message',
-      text: handback,
-      rawText: lastReply,
-    });
-    emitAttention(session, 'completed', 'Marvis 已完成', `第 ${session.round} 轮完成。`);
-    const cards = await driver.listPendingCards(session.conversationId);
-    const approvalCards = await enqueueCards(session, Array.isArray(cards) ? cards : []);
-    emitState(session.id, 'running', session);
-    if (approvalCards.length === 0) {
-      await close({ sessionId: session.id });
-    }
-    scheduleAutoConfirm();
-    return { sessionId: session.id, reply: lastReply, handback, approvalCards };
   }
 
   async function cancel(payload) {
@@ -699,11 +706,14 @@ export function createMarvisService(options = {}) {
     return { stopped: session !== undefined };
   }
 
-  async function close(payload) {
-    const sessionId = str(payload?.sessionId);
+  /**
+   * 收口一条会话：置 closed、从在跑表删掉、清掉自动确认重试和审批残留，再给派活发一帧 closed。
+   * close 和 prompt 出错共用，免得出错那一轮把会话留在 running 一直占名额。
+   */
+  async function closeOut(sessionId) {
     const session = sessions.get(sessionId);
     if (session === undefined) {
-      return { closed: false };
+      return false;
     }
     session.status = 'closed';
     sessions.delete(sessionId);
@@ -717,7 +727,12 @@ export function createMarvisService(options = {}) {
       }
     }
     emitState(sessionId, 'closed', session);
-    return { closed: true };
+    return true;
+  }
+
+  async function close(payload) {
+    const closed = await closeOut(str(payload?.sessionId));
+    return { closed };
   }
 
   async function handleAcpCommand(payload) {
@@ -1037,6 +1052,7 @@ export function createMarvisService(options = {}) {
     watchOnce,
     openMarvis,
     autoConfirmEnabled,
+    activeCount,
     dispose,
     limit: () => limitOf(settings),
     label: labelOf,
