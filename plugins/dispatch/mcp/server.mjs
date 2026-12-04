@@ -17,8 +17,7 @@ import { createOfflineBridge } from './offline.mjs';
 const BASE_TOKEN_HEADER = 'x-assistant-token';
 const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const COMMAND_TIMEOUT_MS = 30000;
-// 交 Gemini 要等它写完（深度研究报告要十几分钟），查知识库可能翻不少文件：各自放宽，其余照旧 30 秒。
-const GEMINI_TIMEOUT_MS = 10 * 60 * 1000;
+// 查知识库可能翻不少文件：放宽到两分钟，其余照旧 30 秒。
 const KNOWLEDGE_TIMEOUT_MS = 2 * 60 * 1000;
 
 function isRecord(value) {
@@ -28,7 +27,6 @@ function isRecord(value) {
 /** 按命令算该等多久：两处等回复的地方都用它，别各写一份。 */
 export function commandTimeoutMs(command) {
   const type = isRecord(command) ? command['type'] : undefined;
-  if (type === 'gemini') return GEMINI_TIMEOUT_MS;
   if (type === 'knowledge') return KNOWLEDGE_TIMEOUT_MS;
   return COMMAND_TIMEOUT_MS;
 }
@@ -38,7 +36,7 @@ function timeoutError(command, timeoutMs) {
   const type = isRecord(command) ? command['type'] : undefined;
   const waited = `${Math.round(timeoutMs / 60000)} 分钟`;
   // 普通插件命令的 type 是 plugin:event，报给人看没意义，就不带类型了。
-  if (type === 'gemini' || type === 'knowledge') {
+  if (type === 'knowledge') {
     return new Error(`任务中心管道超时（${type}，等了 ${waited}）`);
   }
   return new Error(`任务中心管道超时（等了 ${waited}）`);
@@ -46,7 +44,7 @@ function timeoutError(command, timeoutMs) {
 
 /**
  * 管道查知识库失败后的兜底：风没开时先直查本地笔记，直查也失败才抛原来的错。
- * Gemini 只有外壳能答，不走直查；没给数据文件夹时也没有直查桥。
+ * 没给数据文件夹时也没有直查桥。
  */
 export async function knowledgeFallback(command, error, direct) {
   if (direct !== null && isRecord(command) && command['type'] === 'knowledge') {
@@ -57,7 +55,7 @@ export async function knowledgeFallback(command, error, direct) {
     }
   }
   throw new Error(
-    `连不上风，${isRecord(command) && command['type'] === 'gemini' ? '交不了 Gemini' : '查不了知识库'}：${error instanceof Error ? error.message : String(error)}`,
+    `连不上风，查不了知识库：${error instanceof Error ? error.message : String(error)}`,
     { cause: error },
   );
 }
@@ -418,8 +416,6 @@ async function main() {
     memberId: process.env['FENG_MEMBER_ID'],
     sessionId: process.env['FENG_SESSION_ID'],
     knowledge,
-    // 交给 Gemini 也只有外壳答得了（Gemini 窗口在外壳里），和查知识库走同一条本机管道。
-    gemini: knowledge,
     // 派活给管家群里的风起会话时写进来：多给它管家的修复工具，确认卡挂在那段群会话里。
     butler: process.env['FENG_BUTLER_TOOLS'] === '1',
     conversationId: process.env['FENG_CONVERSATION_ID'],

@@ -21,6 +21,12 @@ function listedTools(): string[] {
 }
 
 describe('task-board README 的 MCP 工具清单跟实际一致', () => {
+  it('README 不把已移走的 Gemini 工具列进任务中心工具清单', () => {
+    const text = readFileSync(README, 'utf8');
+    expect(text).not.toMatch(/gemini_(ask|result)/);
+    expect(listedTools().filter((name) => name.startsWith('gemini'))).toEqual([]);
+  });
+
   it('列的工具名等于调度与执行两组工具名的并集，多了少了都报名字', () => {
     const actual = new Set<string>([...SCHEDULER_TOOL_NAMES, ...EXECUTOR_TOOL_NAMES]);
     const listed = new Set<string>(listedTools());

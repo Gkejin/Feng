@@ -78,6 +78,18 @@ describe('任务中心的 MCP 工具', () => {
     expect(scheduler).not.toContain('task_claim');
   });
 
+  it('任务中心 MCP 不带 Gemini 工具：问 Gemini 只走独立连接器', async () => {
+    const boss = await ready({ sendCommand: () => Promise.resolve({}) });
+    const tools = await listed(boss);
+    expect(tools.filter((name) => name.startsWith('gemini'))).toEqual([]);
+    for (const name of ['ask', 'result'].map((op) => `gemini_${op}`)) {
+      const reply = await call(boss, name, { prompt: '问一句' });
+      expect(reply.error).toMatchObject({
+        message: `未知工具：${name}。先看 tools/list 里能用的工具`,
+      });
+    }
+  });
+
   it('心跳、进程退出只在跑活那头：执行者看得到报平安，主会话的工具清单里没有', async () => {
     const executorTools = await listed(
       await ready({ sendCommand: () => Promise.resolve({}), role: 'executor' }),
