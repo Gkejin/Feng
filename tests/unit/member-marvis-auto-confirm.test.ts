@@ -229,6 +229,36 @@ describe('member-marvis 自动确认（fake driver 与离线 DOM）', () => {
     }
   });
 
+  it('requires_action（有卡等本人确认）不算跑完：轮询多轮也不关会话', async () => {
+    const { driver, service } = await harness();
+    try {
+      const conversationId = await runningSession(driver, service, []);
+      driver.conversations.get(conversationId).status = 'requires_action';
+      const readsBefore = Number(driver.reads.length);
+      await service.runAutoConfirm();
+      await service.runAutoConfirm();
+      await service.runAutoConfirm();
+      await service.runAutoConfirm();
+      // 多轮都看到 requires_action，会话不能按「跑完」关掉，卡片才有机会被读到。
+      expect(Number(driver.reads.length)).toBeGreaterThanOrEqual(readsBefore + 4);
+      expect(service.sessions.has('mine')).toBe(true);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it('跑完（completed）的会话才按跑完关掉', async () => {
+    const { driver, service } = await harness();
+    try {
+      const conversationId = await runningSession(driver, service, []);
+      driver.conversations.get(conversationId).status = 'completed';
+      await service.runAutoConfirm();
+      expect(service.sessions.has('mine')).toBe(false);
+    } finally {
+      await service.dispose();
+    }
+  });
+
   it('单卡点击失败最多重试两次，不无限点', async () => {
     const { driver, service } = await harness();
     try {

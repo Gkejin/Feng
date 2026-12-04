@@ -174,6 +174,7 @@ function makeDriver(dataDir: string, page: Any, hooks: Any = {}) {
     }
     send(raw: string) {
       const msg = JSON.parse(raw);
+      hooks.onCommand?.(String(msg.method ?? ''), msg.params);
       const expr = String(msg.params?.expression ?? '');
       const n = this.calls++;
       setTimeout(() => {
@@ -359,6 +360,38 @@ describe('Marvis 自动确认可中断：每张卡记进度，重启先重查', 
       expect(c.yes.clicks).toBe(0);
       expect(c.cancel.clicks).toBe(0);
       expect(readProgress(dataDir)).toBe(null);
+      await driver.dispose();
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('peek 只读不硬仿真焦点：开驱动不开焦点仿真，真点卡时才开、点完关', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'marvis-focus-emu-'));
+    try {
+      const page = createPage();
+      // 补上真实页面有的两个属性，peek 按它报 focused。
+      page.document.visibilityState = 'visible';
+      page.document.hasFocus = () => true;
+      const commands: string[] = [];
+      const driver = makeDriver(dataDir, page, {
+        onCommand: (method: string) => commands.push(method),
+      });
+      // 只读不点：绝不能硬把焦点仿真开起来，focused 就该跟真实焦点一致。
+      expect((await driver.peek())?.focused).toBe(true);
+      expect(commands.filter((m) => m === 'Emulation.setFocusEmulationEnabled')).toEqual([]);
+      // 页面失焦：focused 如实变 false，服务层「后台才点别的会话」的判断才走得到。
+      page.document.hasFocus = () => false;
+      expect((await driver.peek())?.focused).toBe(false);
+      // 真点卡：点的时候开仿真、点完关掉，别留在那儿骗下一次 peek。
+      const c = setupConfirmCard(page.body, { text: '确认吗' });
+      await driver.clickCard('conv_t', 'xiaobao_ask_user_confirm', 'confirm');
+      expect(commands.filter((m) => m === 'Emulation.setFocusEmulationEnabled')).toEqual([
+        'Emulation.setFocusEmulationEnabled',
+        'Emulation.setFocusEmulationEnabled',
+      ]);
+      expect(c.yes.clicks).toBe(1);
+      expect((await driver.peek())?.focused).toBe(false);
       await driver.dispose();
     } finally {
       rmSync(dataDir, { recursive: true, force: true });

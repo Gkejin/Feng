@@ -213,7 +213,9 @@ class CdpPage {
       ws.onerror = () => reject(new Error('连不上 Marvis 页面的调试通道'));
     });
     const page = new CdpPage(ws);
-    await page.call('Emulation.setFocusEmulationEnabled', { enabled: true });
+    // 不在一上线就开焦点仿真：开了 document.hasFocus() 恒真，peek 报的 focused 永远 true，
+    // 服务层「Marvis 在后台才去点别的会话」那段就成了走不到的死分支。
+    // 真要点卡时由 withPageFocus 临时开、点完关（见 createMarvisDriver）。
     return page;
   }
 
@@ -611,6 +613,22 @@ export function createMarvisDriver(options = {}) {
     }
   }
 
+  // 焦点仿真只在真点卡时开：点完（含放弃）就关，peek 才读得到真实焦点。
+  // 旧版一上线就开，document.hasFocus() 恒真，服务层按 focused 区分前后台的分支成了死分支。
+  async function withPageFocus(task) {
+    if (page === null || page.closed === true) return task();
+    try {
+      await page.call('Emulation.setFocusEmulationEnabled', { enabled: true });
+      return await task();
+    } finally {
+      try {
+        await page.call('Emulation.setFocusEmulationEnabled', { enabled: false });
+      } catch {
+        // 调试连接断了就算了，下一次操作会重连。
+      }
+    }
+  }
+
   /**
    * 多步确认：切会话→全选→选选项→点确认。每步动手前重查卡片编号和按钮状态，
    * 对不上就放弃这张卡并记一条日志，绝不猜着点；进度写进数据目录供重启恢复。
@@ -725,11 +743,16 @@ ${verify}
         clearProgress();
         return finalResult;
       });
-    try {
-      return await click();
-    } finally {
-      if (saved !== '') await restoreConversation(saved, sessionId);
-    }
+    // 整段点卡（含还原本人会话）都包在焦点仿真里：仿真只在真点卡时开、点完关，
+    // 别像旧版那样一上线就开，把 peek 的 focused 顶成恒真。
+    const run = async () => {
+      try {
+        return await click();
+      } finally {
+        if (saved !== '') await restoreConversation(saved, sessionId);
+      }
+    };
+    return withPageFocus(run);
   }
 
   /**

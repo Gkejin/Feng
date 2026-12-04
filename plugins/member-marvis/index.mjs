@@ -102,10 +102,12 @@ const IDLE_CHECKS_WITHOUT_RUNNING = 4;
  * 记一次侧栏状态，返回这一轮跑完没有。旧版 Marvis 跑完标 completed；
  * 1.60 起跑完回到 none（侧栏 dt-params 里 status=none），而 none 也是刚建好、刚点完确认卡的样子，
  * 所以 none 要连续看到几次才算跑完。
+ * requires_action 是「有卡在等本人确认」，会话还活着：不算跑完，也不累加空闲次数。
  */
 function observeDone(session, status) {
   if (/complet|done|finish/i.test(String(status ?? ''))) return true;
-  if (isRunning(status)) {
+  // requires_action（卡在等确认）跟 in_progress/running/generating 一样算没跑完，继续等。
+  if (isRunning(status) || /requires_action/i.test(String(status ?? ''))) {
     session.sawRunning = true;
     session.idleChecks = 0;
     return false;
