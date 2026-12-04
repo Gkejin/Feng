@@ -1,6 +1,6 @@
 # plugins/memory
 
-记忆后端：便签读写、撤销、容量、首句拼装、引用回链、同步、体检与会话复盘。界面由宿主应用的「记忆管理」提供，本插件的 `client/index.mjs` 为空，不重复画控件；它提供 `citations` 服务，并接 `memory/command` 事件。
+记忆管理：便签读写、撤销、容量、首句拼装、引用回链、同步、体检与会话复盘。界面由宿主应用的「记忆管理」提供，本插件的 `client/index.mjs` 为空，不重复画控件；它提供 `citations` 服务，并接 `memory/command` 事件。
 
 ## 已实现
 

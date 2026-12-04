@@ -6,7 +6,8 @@
   "type": "module",
   "fengApp": {
     "id": "task-board",
-    "title": "任务板后端",
+    "title": "任务中心",
+    "summary": "右栏发任务、看进度、验收，还能导出汇总和日记。",
     "server": "server/index.mjs",
     "client": "client/index.mjs",
     "provides": [

@@ -6,7 +6,8 @@
   "type": "module",
   "fengApp": {
     "id": "guard",
-    "title": "统一危险动作闸门",
+    "title": "危险动作拦截",
+    "summary": "成员要做危险的事先拦下，等你批准才放行。",
     "server": "server/index.mjs",
     "client": "client/index.mjs",
     "provides": [],

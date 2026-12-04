@@ -11,6 +11,7 @@
   "fengApp": {
     "id": "member-codex",
     "title": "Codex 成员",
+    "summary": "把 Codex 当成员干活，删对话时顺手清掉旧记录。",
     "server": "server/index.mjs",
     "provides": [],
     "requires": [],

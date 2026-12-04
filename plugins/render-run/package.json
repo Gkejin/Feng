@@ -7,7 +7,8 @@
   "type": "module",
   "fengApp": {
     "id": "render-run",
-    "title": "执行条渲染后端",
+    "title": "执行条",
+    "summary": "把成员干活的每一步画成能折叠的执行条，失败能重试、能还原。",
     "server": "server/index.mjs",
     "client": "client/index.mjs",
     "provides": [],

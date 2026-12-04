@@ -6,7 +6,8 @@
   "type": "module",
   "fengApp": {
     "id": "dispatch-rules",
-    "title": "派活规则后端",
+    "title": "分工规则",
+    "summary": "按你定的规矩挑哪件活派给哪个成员、用哪个模型。",
     "server": "server/index.mjs",
     "client": "client/index.mjs",
     "provides": [

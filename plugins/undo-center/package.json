@@ -7,6 +7,7 @@
   "fengApp": {
     "id": "undo-center",
     "title": "撤回中心",
+    "summary": "工作副本改动、恢复点和记忆，都在这一处看和撤回。",
     "client": "client/index.mjs",
     "provides": [],
     "requires": [],

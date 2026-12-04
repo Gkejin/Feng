@@ -11,7 +11,8 @@
   },
   "fengApp": {
     "id": "member-claude",
-    "title": "Claude 专用成员",
+    "title": "Claude Code 成员",
+    "summary": "把 Claude Code 当成员干活，接它的提问和批准，删对话时清旧记录。",
     "server": "server/index.mjs",
     "provides": [],
     "requires": [],

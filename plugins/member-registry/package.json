@@ -7,7 +7,8 @@
   "type": "module",
   "fengApp": {
     "id": "member-registry",
-    "title": "成员注册表",
+    "title": "成员管理",
+    "summary": "记住有哪些成员、怎么启动，设置里加减成员靠它。",
     "server": "server/index.mjs",
     "client": "client/index.mjs",
     "provides": [

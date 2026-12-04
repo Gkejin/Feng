@@ -6,7 +6,8 @@
   "type": "module",
   "fengApp": {
     "id": "acp-driver",
-    "title": "ACP 成员驱动",
+    "title": "成员连接",
+    "summary": "让各家成员能在群里回话、报进展、提问，批了才动手。",
     "server": "server/index.mjs",
     "client": "client/index.mjs",
     "provides": [],

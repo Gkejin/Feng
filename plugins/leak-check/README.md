@@ -1,4 +1,4 @@
-# 卸载验收探针（leak-check）插件
+# 卸载检查（开发用）（leak-check）插件
 
 只给验收脚本 `npx pnpm verify:leak` 用，平时不启动——环境变量 `FENG_LEAK_CHECK` 没被脚本置成 `1` 时它直接返回，不占任何资源。
 

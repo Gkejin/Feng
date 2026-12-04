@@ -6,7 +6,8 @@
   "type": "module",
   "fengApp": {
     "id": "ui-frame",
-    "title": "界面框架",
+    "title": "基础界面",
+    "summary": "底栏成员状态、各处插件小窗和输入「/」挑模板都靠它。",
     "server": "server/index.mjs",
     "client": "client/index.mjs",
     "provides": [

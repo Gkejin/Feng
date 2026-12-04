@@ -6,7 +6,8 @@
   "type": "module",
   "fengApp": {
     "id": "worktrees",
-    "title": "代码工作副本后端",
+    "title": "工作副本",
+    "summary": "改代码的活在独立副本里做，做完能看改动、并回或撤回。",
     "server": "server/index.mjs",
     "client": "client/index.mjs",
     "provides": [],

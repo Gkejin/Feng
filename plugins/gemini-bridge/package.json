@@ -8,6 +8,7 @@
   "fengApp": {
     "id": "gemini-bridge",
     "title": "Gemini 网页版",
+    "summary": "连上你浏览器里的 Gemini 网页版，用自己的账号提问、做深度研究。",
     "server": "server/index.mjs",
     "client": "client/index.mjs",
     "provides": [

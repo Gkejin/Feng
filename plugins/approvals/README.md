@@ -1,4 +1,4 @@
-# approvals（审批队列）
+# approvals（审批）
 
 集中管理成员危险动作的审批卡。接收 `approvals/command`，广播队列状态、决定、提醒和审计；本身不执行命令。
 

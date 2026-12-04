@@ -7,7 +7,8 @@
   "main": "server/index.mjs",
   "fengApp": {
     "id": "session-cleanup",
-    "title": "辅助蜂群会话清理后端",
+    "title": "清理帮手对话",
+    "summary": "每天自动清掉风和 Marvis 留下的帮手对话，也能一条条删。",
     "server": "server/index.mjs",
     "client": "client/index.mjs",
     "provides": [],

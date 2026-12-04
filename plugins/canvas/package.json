@@ -8,6 +8,7 @@
   "fengApp": {
     "id": "canvas",
     "title": "画布",
+    "summary": "一块能放文字和图片的白板，能裁剪、导出成图。",
     "server": "server/index.mjs",
     "client": "client/index.mjs",
     "provides": [

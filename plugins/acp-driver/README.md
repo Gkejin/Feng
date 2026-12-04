@@ -1,4 +1,4 @@
-# acp-driver（ACP 驱动）
+# acp-driver（成员连接）
 
 通过 stdio 上的 JSON-RPC 管理 ACP 成员进程、会话和轮次。启动配置从 `member-registry:registry` 取，本插件不直接读取成员登录目录。
 

@@ -1,4 +1,4 @@
-# member-gemini（Gemini 命令行成员）
+# member-gemini（Gemini 成员）
 
 Gemini 命令行（`gemini`）成员的插件入口。目前只管一件事：群会话彻底删掉后，把 Gemini 为这次会话的工作目录（`数据/会话/<编号>`）存在用户目录里的对话记录一起删；用户自己平时用命令行留下的记录一律不碰。成员进程本身由 `acp-driver` 按 `member-registry` 的启动参数拉起，风不碰它的登录。
 

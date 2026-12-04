@@ -6,7 +6,8 @@
   "type": "module",
   "fengApp": {
     "id": "memory",
-    "title": "记忆管理、同步、体检与会话复查后端",
+    "title": "记忆管理",
+    "summary": "让风记住你说过的事，能改能撤回，还会同步和复查对话。",
     "server": "server/index.mjs",
     "client": "client/index.mjs",
     "provides": [

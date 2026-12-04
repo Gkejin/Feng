@@ -8,6 +8,7 @@
   "fengApp": {
     "id": "schedule",
     "title": "定时任务",
+    "summary": "定好时间，到点自动把活派给指定成员。",
     "server": "server/index.mjs",
     "client": "client/index.mjs",
     "provides": [],
