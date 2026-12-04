@@ -337,6 +337,45 @@ describe('任务中心：领', () => {
     setPaused(center, user, false, NOW);
     expect(claimFor(center, 'marvis', 'm1').task?.id).toBe(pinned);
   });
+
+  it('暂停记下谁关的、几点：user 关的 viewCenter 带出 pausedBy/pausedAt', () => {
+    const center = createCenter();
+    setPaused(center, user, true, NOW);
+    expect(center.pausedBy).toBe('user');
+    expect(center.pausedAt).toBe(NOW);
+    expect(viewCenter(center, NOW).pausedBy).toBe('user');
+    expect(viewCenter(center, NOW).pausedAt).toBe(NOW);
+  });
+
+  it('暂停记下谁关的、几点：scheduler 关的记 scheduler', () => {
+    const center = createCenter();
+    setPaused(center, scheduler, true, NOW);
+    expect(center.pausedBy).toBe('scheduler');
+    expect(center.pausedAt).toBe(NOW);
+    expect(viewCenter(center, NOW).pausedBy).toBe('scheduler');
+  });
+
+  it('打开时清空谁关的、几点', () => {
+    const center = createCenter();
+    setPaused(center, user, true, NOW);
+    setPaused(center, user, false, NOW + 1);
+    expect(center.pausedBy).toBe('');
+    expect(center.pausedAt).toBe(0);
+    expect(viewCenter(center, NOW + 1).pausedBy).toBe('');
+    expect(viewCenter(center, NOW + 1).pausedAt).toBe(0);
+  });
+
+  it('存库重载后保留；老快照缺字段按空串和 0', () => {
+    const center = createCenter();
+    setPaused(center, scheduler, true, NOW);
+    const again = createCenter(JSON.parse(JSON.stringify(snapshotOf(center))) as CenterSnapshot);
+    expect(again.pausedBy).toBe('scheduler');
+    expect(again.pausedAt).toBe(NOW);
+    expect(viewCenter(again, NOW).pausedBy).toBe('scheduler');
+    const old = createCenter({ paused: true });
+    expect(old.pausedBy).toBe('');
+    expect(old.pausedAt).toBe(0);
+  });
 });
 
 describe('任务中心：交、验收、退回', () => {

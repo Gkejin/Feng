@@ -310,6 +310,8 @@ export function createCenter(snapshot = {}) {
     reservedIds: new Set(reserved),
     tasks,
     paused: snapshot.paused === true,
+    pausedBy: typeof snapshot.pausedBy === 'string' ? snapshot.pausedBy : '',
+    pausedAt: Number.isFinite(snapshot.pausedAt) ? snapshot.pausedAt : 0,
     schedulerSeenAt: Number.isFinite(snapshot.schedulerSeenAt) ? snapshot.schedulerSeenAt : 0,
     // 载入发现的问题；center-service 并进 storeProblem 给界面看，任务本身原样留着。
     problems,
@@ -322,6 +324,8 @@ export function snapshotOf(center) {
     seq: center.seq,
     tasks: [...center.tasks.values()].map(clone),
     paused: center.paused,
+    pausedBy: center.pausedBy,
+    pausedAt: center.pausedAt,
     schedulerSeenAt: center.schedulerSeenAt,
   };
 }
@@ -1766,6 +1770,13 @@ export function setPaused(center, actor, paused, now) {
   if (denied !== '') return fail(denied);
   touchScheduler(center, actor, now);
   center.paused = paused === true;
+  if (center.paused) {
+    center.pausedBy = actor.role === 'user' || actor.role === 'scheduler' ? actor.role : '';
+    center.pausedAt = now;
+  } else {
+    center.pausedBy = '';
+    center.pausedAt = 0;
+  }
   return {
     ok: true,
     error: '',
@@ -1811,6 +1822,8 @@ export function viewCenter(center, now) {
   return {
     tasks,
     paused: center.paused,
+    pausedBy: center.pausedBy,
+    pausedAt: center.pausedAt,
     schedulerAway: now - center.schedulerSeenAt > SCHEDULER_AWAY_MS,
     counts: Object.fromEntries(
       Object.keys(STATUS).map((key) => [key, tasks.filter((task) => task.status === key).length]),

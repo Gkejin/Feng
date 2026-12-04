@@ -147,6 +147,8 @@ export interface Center {
   reservedIds: Set<string>;
   tasks: Map<string, CenterTask>;
   paused: boolean;
+  pausedBy: string;
+  pausedAt: number;
   schedulerSeenAt: number;
 }
 
@@ -155,6 +157,8 @@ export interface CenterSnapshot {
   reservedIds?: string[];
   tasks?: CenterTask[];
   paused?: boolean;
+  pausedBy?: string;
+  pausedAt?: number;
   schedulerSeenAt?: number;
 }
 
