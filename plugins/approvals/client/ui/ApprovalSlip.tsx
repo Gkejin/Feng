@@ -371,7 +371,7 @@ export function ApprovalSlip({
               ) : (
                 <span className="is-danger">
                   <Icon name="alert" small />
-                  不能撤回
+                  不可撤销
                 </span>
               ))}
           </div>

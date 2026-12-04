@@ -4,7 +4,7 @@ import { publishTask, titleProblem } from './new-task';
 
 /**
  * 新任务：在任务中心顶上就地展开，不开弹窗。第一屏只有一句标题，补充说明可选；
- * 步骤、验收、写范围由主助手补全。回车发出，发出后收起、由上层露出刚发的那件；
+ * 步骤、验收、写范围由主助手补全。标题里回车、补充里 Ctrl+回车发出，发出后收起、由上层露出刚发的那件；
  * Esc 或「收起」只收起，写了一半的留着，下次展开还在。
  */
 export function NewTaskComposer({
@@ -125,7 +125,7 @@ export function NewTaskComposer({
         <button type="button" className="tc-action" onClick={onClose}>
           收起
         </button>
-        <span className="tc-compose-keys">回车发出 · Esc 收起</span>
+        <span className="tc-compose-keys">回车发出，补充里按 Ctrl+回车 · Esc 收起</span>
       </div>
     </form>
   );

@@ -6,12 +6,14 @@ import { fetchFinishedPage } from './center-actions';
 import { doerOf, FINISHED_PAGE, finishedOrder, isFinishedTask } from './center-view';
 
 const DECIDED: Readonly<Record<string, string>> = {
-  approved: '批了',
-  rejected: '没批',
+  approved: '已批准',
+  rejected: '已拒绝',
   auto: '自动放行',
-  withdrawn: '撤回了',
+  withdrawn: '已撤回',
   expired: '已失效',
 };
+/** 没登记的审批状态不把英文状态码露给人看。 */
+const DECIDED_OTHER = '已处理';
 
 interface Pages {
   readonly tasks: readonly CenterTaskItem[];
@@ -90,10 +92,12 @@ export function FinishedSection({
   }
 
   const tasks = paged ? (pages?.tasks ?? []) : local.slice(0, shown);
+  // 定稿：已完成、已取消各带标签和时间（「已完成 · 14:20 · Claude」「已取消 · 昨天 18:05」）。
   const metaOf = (task: CenterTaskItem): string => {
     const at = task.finishedAt > 0 ? dayLabel(task.finishedAt, kit.now) : '';
-    if (task.status === 'cancelled') return at === '' ? '已取消' : `${at} 取消`;
-    return [at === '' ? '做完' : `${at} 做完`, nameOf(doerOf(task))].join(' · ');
+    const parts =
+      task.status === 'cancelled' ? ['已取消', at] : ['已完成', at, nameOf(doerOf(task))];
+    return parts.filter((part) => part !== '').join(' · ');
   };
 
   return (
@@ -111,7 +115,7 @@ export function FinishedSection({
       </h3>
       {open && (
         <>
-          {paged && pages === null && <p className="tc-empty">正在取…</p>}
+          {paged && pages === null && <p className="tc-empty">正在读取…</p>}
           {tasks.length > 0 && (
             <ul className="tc-list">
               {tasks.map((task, index) => (
@@ -128,7 +132,7 @@ export function FinishedSection({
           )}
           {pages !== null && pages.problem !== '' && (
             <p className="tc-note is-warn" role="alert">
-              已结束的没取到：{pages.problem}
+              已结束的任务没读出来：{pages.problem}
             </p>
           )}
           {tasks.length < total && (pages !== null || !paged) && (
@@ -140,7 +144,7 @@ export function FinishedSection({
               onClick={() => void more()}
             >
               {loadingMore
-                ? '正在取…'
+                ? '正在读取…'
                 : `再看 ${String(Math.min(FINISHED_PAGE, total - tasks.length))} 件`}
             </button>
           )}
@@ -151,7 +155,7 @@ export function FinishedSection({
                 {decided.slice(0, FINISHED_PAGE).map((card) => (
                   <PlainRow
                     key={card.approvalId}
-                    title={`${DECIDED[card.status] ?? card.status}：${card.title}`}
+                    title={`${DECIDED[card.status] ?? DECIDED_OTHER}：${card.title}`}
                     meta={[nameOf(card.memberId), dayLabel(card.updatedAt, kit.now), card.reason]
                       .filter((part) => part !== '')
                       .join(' · ')}

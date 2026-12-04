@@ -83,6 +83,16 @@ function join(...parts: readonly string[]): string {
   return parts.filter((part) => part !== '').join(' · ');
 }
 
+/**
+ * 西文名字挨着汉字时空一格（「指定给 Marvis」「Claude 没做成」），中文名字原样；
+ * side 说名字哪一边挨着汉字，挨着标点的那边不空。
+ */
+export function padLatin(name: string, side: 'before' | 'after' | 'both'): string {
+  const before = side !== 'after' && /^[A-Za-z0-9]/u.test(name) ? ' ' : '';
+  const after = side !== 'before' && /[A-Za-z0-9]$/u.test(name) ? ' ' : '';
+  return `${before}${name}${after}`;
+}
+
 /** 执行人：名单里有的写名字；主助手自己接的写主助手；领的时候报了名字的照写；真查不到写未知成员。 */
 export function doerName(memberId: string, labelOf: (id: string) => string): string {
   const id = memberId.trim();
@@ -115,32 +125,34 @@ function latestNote(task: CenterTaskItem): { readonly note: string; readonly fro
   return { note: progress, fromDoing: false };
 }
 
-/** 进行中那一行：做了多久 · 最新进展；联系不上、很久没动静时换成警示。 */
+/**
+ * 进行中那一行：「做了 12 分钟 · 最新一句进展」。联系不上、很久没动静时整行换成警示
+ * （「5 分钟联系不上」「10 分钟没动静」）：272px 窄栏里警示放在后面会被省略号截掉。
+ */
 export function runningMeta(task: CenterTaskItem, now: number): MetaLine {
   const since = task.claimedAt;
   const span = since > 0 ? spanText(now - since) : '';
   const doneFor = since <= 0 ? '' : span === '' ? '刚开始' : `做了 ${span}`;
   if (task.claimHung) {
     const gap = spanText(now - (task.claimHeartbeatAt || since)) || '1 分钟';
-    return { text: join(doneFor, `${gap}联系不上`), warn: true };
+    return { text: `${gap}联系不上`, warn: true };
   }
   const { note, fromDoing } = latestNote(task);
-  const noteSpan =
-    fromDoing && task.claimDoingSince > 0 ? spanText(now - task.claimDoingSince) : '';
   if (task.claimStalled) {
-    const quiet = `${noteSpan === '' ? '好一阵' : noteSpan}没动静`;
-    return { text: join(doneFor, note === '' ? quiet : `${note}，${quiet}`), warn: true };
+    const quiet = fromDoing && task.claimDoingSince > 0 ? spanText(now - task.claimDoingSince) : '';
+    return { text: `${quiet === '' ? '好一阵' : quiet}没动静`, warn: true };
   }
-  return { text: join(doneFor, noteSpan === '' ? note : `${note} ${noteSpan}`), warn: false };
+  return { text: join(doneFor, note), warn: false };
 }
 
-/** 卡在哪：合不进去、长时间没回音、没做成、成员自己报的原因。 */
+/**
+ * 卡在哪：合不进去、长时间没回音、没做成、成员自己报的原因。
+ * 合不进去的原始报错多是 git 冲突原文，不放进行里，收在「详细要求和改动」。
+ */
 export function stuckReason(task: CenterTaskItem, name: string): string {
-  if (task.mergeStatus === 'blocked') {
-    return task.mergeError === '' ? '改动没合进去' : `改动没合进去：${task.mergeError}`;
-  }
-  if (task.status === 'lost') return `${name}长时间没回音`;
-  if (task.status === 'replan') return `${name}没做成，等主助手重新安排`;
+  if (task.mergeStatus === 'blocked') return '改动没合进去';
+  if (task.status === 'lost') return `${padLatin(name, 'after')}长时间没回音`;
+  if (task.status === 'replan') return `${padLatin(name, 'after')}没做成，等主助手重新安排`;
   return task.stuckReason === '' ? '没写原因' : task.stuckReason;
 }
 
@@ -163,18 +175,19 @@ export function queueReason(task: CenterTaskItem, context: QueueContext): string
   if (context.stopped?.has(task.id) === true) return STOPPED_TEXT;
   if (task.needsSplit) return '等主助手补步骤';
   const ref = task.blockedRefs[0];
-  const refTitle = ref === undefined ? '' : `《${ref.title === '' ? ref.id : ref.title}》`;
+  // 关联的件没带标题时不拿编号顶上：编号人看不懂，说「前面的任务」就够了。
+  const refTitle = ref === undefined || ref.title === '' ? '' : `《${ref.title}》`;
   const pinned =
     task.pinnedMember === ''
       ? '指定了成员，等它空出来'
-      : `指定给${context.nameOf(task.pinnedMember)}，等它空出来`;
+      : `指定给${padLatin(context.nameOf(task.pinnedMember), 'before')}，等它空出来`;
   switch (task.blockedKind) {
     case 'dependency':
-      return refTitle === '' ? '等前面的件做完' : `等${refTitle}做完`;
+      return refTitle === '' ? '等前面的任务做完' : `等${refTitle}做完`;
     case 'voidedDependency':
-      return `等的${refTitle === '' ? '那件' : refTitle}已取消，等主助手重新安排`;
+      return `等的${refTitle === '' ? '那个任务' : refTitle}已取消，等主助手重新安排`;
     case 'scope':
-      return refTitle === '' ? '要改的文件被别的件占着' : `和${refTitle}改同一批文件`;
+      return refTitle === '' ? '要改的文件被别的任务占着' : `和${refTitle}改同一批文件`;
     case 'pinned':
       return pinned;
     case 'proposal':
@@ -197,7 +210,7 @@ export function finishedOrder(a: CenterTaskItem, b: CenterTaskItem): number {
 export function movedLabel(task: CenterTaskItem, to: SectionKey, stopped = false): string {
   if (to === 'running') return '已开工';
   if (to === 'review') return '刚交回';
-  if (to === 'stuck') return '卡住了';
+  if (to === 'stuck') return '卡住';
   if (to === 'queued') return stopped ? '已停下' : '回到排队';
   if (to === 'finished') return task.status === 'cancelled' ? '已取消' : '刚做完';
   return '';
@@ -211,7 +224,7 @@ export interface StopMark {
 }
 
 /**
- * 点过「停下」的件现在算什么：排队的只认后端记的停住（held），点「接着派」清掉后就不算停下，
+ * 点过「停下」的件现在算什么：排队的只认后端记的停住（held），点「接着做」清掉后就不算停下，
  * 本机记号还在也一样；还是那一次领取、没等太久是「正在停」；换了人领、做完、取消、等太久都回空串，
  * 调用方把记号丢掉，免得以后别的原因回到排队时又标成停下。
  */

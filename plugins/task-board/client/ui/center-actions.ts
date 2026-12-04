@@ -1,5 +1,5 @@
 /**
- * 右栏对任务中心能做的几件事：取消、放回排队、重新打开、停下的接着派、翻已结束，加上停下在跑的。
+ * 右栏对任务中心能做的几件事：取消、放回排队、重新打开、停下的接着做、翻已结束，加上停下在跑的。
  * 停下以外的都带 requestId 发 center 命令，等 task-board/state 里 center.lastResult 同一个 requestId 的回执；
  * 15 秒没回算失败。身份由外壳去掉、后端一律按本人收，能做什么由后端卡。停下走派活命令，见 stopTask。
  */
@@ -69,7 +69,7 @@ function sendCenterAction(
 }
 
 export function cancelTask(host: PluginHost, taskId: string): Promise<CenterActionResult> {
-  return sendCenterAction(host, 'cancel', { taskId, reason: '在界面取消' });
+  return sendCenterAction(host, 'cancel', { taskId, reason: '在任务中心点了取消' });
 }
 
 /** 卡住的放回排队，不换人。 */
@@ -82,7 +82,7 @@ export function reopenTask(host: PluginHost, taskId: string): Promise<CenterActi
   return sendCenterAction(host, 'reopen', { taskId });
 }
 
-/** 点过停下、停在队里的接着派：清掉停住，照常排队等派。 */
+/** 点过停下、停在队里的接着做：清掉停住，照常排队等派。 */
 export function releaseTask(host: PluginHost, taskId: string): Promise<CenterActionResult> {
   return sendCenterAction(host, 'release', { taskId });
 }

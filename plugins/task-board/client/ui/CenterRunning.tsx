@@ -3,8 +3,8 @@ import { sealText, type MemberLook, type MemberOption } from '@host';
 import type { CenterTaskItem, TaskItem } from './session';
 import { PlainRow, SectionHead, TaskRow, type RowKit } from './CenterRows';
 import { oldRunningText } from './CenterSections';
-import { doerName, doerOf, runningMeta } from './center-view';
-import { idleReason, laneRoom, type MemberCapacity } from './capacity';
+import { doerName, doerOf, padLatin, runningMeta } from './center-view';
+import { idleReason, laneRoom, laneRoomSpoken, type MemberCapacity } from './capacity';
 
 /** 群里正在回话的一位成员：不是任务中心里的件，也算在做事。 */
 export interface LiveReply {
@@ -107,11 +107,8 @@ export function RunningSection({
   const free = idle.filter((member) => member.onDuty !== false && !pausedIds.has(member.id));
   const capOf = (memberId: string): MemberCapacity | undefined =>
     capacity.find((item) => item.id === memberId);
-  const roomOf = (lane: Lane): string =>
-    laneRoom(
-      capacity.find((item) => nameOf(item.id) === lane.name),
-      lane.rows.length,
-    );
+  const capOfLane = (lane: Lane): MemberCapacity | undefined =>
+    capacity.find((item) => nameOf(item.id) === lane.name);
   // 没活又派不出去的（额度用完、在休息、内存不够）不算空着，按原因各写一截。
   const held = new Map<string, MemberOption[]>();
   const open: MemberOption[] = [];
@@ -136,13 +133,14 @@ export function RunningSection({
       {why !== '' && <p className="tc-why">{why}</p>}
       {total === 0 && why === '' && <p className="tc-empty">没有成员在做事</p>}
       {ordered.map((lane) => {
-        const room = roomOf(lane);
+        const room = laneRoom(capOfLane(lane), lane.rows.length);
+        const spoken = laneRoomSpoken(capOfLane(lane), lane.rows.length);
         return (
           <div
             key={lane.name}
             className="tc-lane"
             role="group"
-            aria-label={`${lane.name}在做 ${String(lane.rows.length)} 件${room === '' ? '' : `，${room}`}`}
+            aria-label={`${padLatin(lane.name, 'after')}在做 ${String(lane.rows.length)} 件${spoken === '' ? '' : `，${spoken}`}`}
           >
             <h4 className="tc-lane-head">
               <span

@@ -34,7 +34,7 @@ export async function resolveTaskBoardDecision(
     await submitDecision(body, host.dispatch.command);
   } catch (failure: unknown) {
     if (failure instanceof HostCommandUnavailableError) {
-      throw new Error('派活命令不可用', { cause: failure });
+      throw new Error('「派活」插件关着，先到设置页的插件列表里打开它', { cause: failure });
     }
     throw failure;
   }

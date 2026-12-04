@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { dayLabel, messageOf, useHost } from '@host';
 
 /**
@@ -23,6 +23,7 @@ export function CenterSwitches({
   readonly onFail: (text: string) => void;
 }) {
   const host = useHost();
+  const ids = useId();
   const [busy, setBusy] = useState<'' | 'auto' | 'all'>('');
   const who = pausedBy === 'user' ? '你' : pausedBy === 'scheduler' ? '主助手' : '';
   const when = pausedAt > 0 ? dayLabel(pausedAt, now) : '';
@@ -36,41 +37,51 @@ export function CenterSwitches({
       .finally(() => setBusy(''));
   }
 
+  // 开着时那句说关掉会怎样；关着时先说谁几点关的，再说现在只停了新派（定稿「主助手 07:41 关的 · 只停新派」）。
+  const autoHint = autoPaused
+    ? [byWhom === '' ? '' : `${byWhom} 关的`, '只停新派'].filter((part) => part !== '').join(' · ')
+    : '关掉只停新派，在跑的不停';
+
   return (
     <div className="tc-switches">
       <div className="tc-switch">
-        <span className="tc-switch-state">自动派给成员：{autoPaused ? '关' : '开'}</span>
+        <span className="tc-switch-state" id={`${ids}-auto`}>
+          自动派给成员：{autoPaused ? '关' : '开'}
+        </span>
+        {/* 按钮字只有「打开」「关掉」，读屏靠描述知道切的是哪个开关。 */}
         <button
           type="button"
           className="tc-action"
+          aria-describedby={`${ids}-auto`}
           aria-busy={busy === 'auto'}
           disabled={busy !== '' || !ready}
           onClick={() =>
             run(
               'auto',
               () => host.backend.command({ op: 'center', action: autoPaused ? 'resume' : 'pause' }),
-              '没改成',
+              autoPaused ? '没能打开自动派给成员' : '没能关掉自动派给成员',
             )
           }
         >
           {autoPaused ? '打开' : '关掉'}
         </button>
-        <span className="tc-switch-hint">
-          只停新派{autoPaused && byWhom !== '' ? ` · ${byWhom} 关的` : ''}
-        </span>
+        <span className="tc-switch-hint">{autoHint}</span>
       </div>
       <div className="tc-switch">
-        <span className="tc-switch-state">全部暂停：{allPaused ? '开' : '关'}</span>
+        <span className="tc-switch-state" id={`${ids}-all`}>
+          全部暂停：{allPaused ? '开' : '关'}
+        </span>
         <button
           type="button"
           className="tc-action"
+          aria-describedby={`${ids}-all`}
           aria-busy={busy === 'all'}
           disabled={busy !== ''}
           onClick={() =>
             run(
               'all',
               () => host.dispatch.command(allPaused ? 'resume' : 'pause', {}),
-              allPaused ? '没恢复成' : '没暂停成',
+              allPaused ? '没能恢复' : '没能全部暂停',
             )
           }
         >

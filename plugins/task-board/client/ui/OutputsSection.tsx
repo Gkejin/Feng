@@ -3,7 +3,7 @@ import { useHost } from '@host';
 import { deliveryFile } from './handoff';
 import { useTaskBoard, type CenterTaskItem } from './session';
 
-/** 右栏只列最近几份，全部的在任务中心各件的「本次交付」里。 */
+/** 右栏只列最近几份，全部的在任务中心各项任务的「详细要求和改动」里。 */
 export const OUTPUTS_SHOWN = 8;
 
 export interface OutputRow {
@@ -77,11 +77,11 @@ export function OutputsSection() {
                 onClick={() => void open(row)}
               >
                 <span className="side-change-label">{row.name}</span>
-                <span className="side-output-task">{row.taskId}</span>
+                <span className="side-output-task">{row.taskTitle}</span>
               </button>
               {error?.key === row.key && (
                 <p className="side-error" role="status">
-                  打不开：{error.reason}
+                  没能打开：{error.reason}
                 </p>
               )}
             </li>
@@ -89,7 +89,7 @@ export function OutputsSection() {
           {rows.length > OUTPUTS_SHOWN && (
             <li>
               <p className="side-empty">
-                另有 {rows.length - OUTPUTS_SHOWN} 份在任务中心各件的交付里
+                另有 {rows.length - OUTPUTS_SHOWN} 份，在任务中心各项任务的「详细要求和改动」里
               </p>
             </li>
           )}

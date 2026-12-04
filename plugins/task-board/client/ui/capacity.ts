@@ -1,5 +1,6 @@
 /** 成员名额：派活给的上限、在跑几件、空着的原因，拼成进行中组头、组尾和没开动那句话。 */
 import { asDict, count, list, text } from '@host';
+import { padLatin } from './center-view';
 
 /** 派活给的一位成员的名额：上限、在跑几件、空着的原因；没装派活插件时整份为空。 */
 export interface MemberCapacity {
@@ -49,18 +50,30 @@ export function laneRoom(capacity: MemberCapacity | undefined, doing: number): s
   return why === '' ? `空 ${String(capacity.limit - doing)}` : why;
 }
 
-/** 进行中为 0 而排队有活时，按成员说破卡在哪：「风内存不够、Antigravity 额度用完」；都没原因为空串。 */
+/** 读屏念的那截：组头的「空 2」念成「还能接 2 件」，别的照组头。 */
+export function laneRoomSpoken(capacity: MemberCapacity | undefined, doing: number): string {
+  const room = laneRoom(capacity, doing);
+  if (capacity === undefined || !room.startsWith('空 ')) return room;
+  return `还能接 ${String(capacity.limit - doing)} 件`;
+}
+
+/**
+ * 进行中为 0 而排队有活时，按成员说破卡在哪：「Antigravity 额度用完、风在休息」；都没原因为空串。
+ * 内存是整台电脑的事，不按成员一个个写，合成一句放在最前：「电脑内存不够，暂缓开新任务；Antigravity 额度用完」。
+ */
 export function blockedText(
   capacity: readonly MemberCapacity[],
   nameOf: (memberId: string) => string,
 ): string {
-  return capacity
+  const memory = capacity.some((item) => item.reason === 'memory');
+  const members = capacity
     .flatMap((item) => {
+      if (item.reason === 'memory') return [];
       const why = idleReason(item);
-      if (why === '') return [];
-      const name = nameOf(item.id);
-      // 西文名和中文之间空一格：「Antigravity 额度用完」「风内存不够」。
-      return [`${name}${/[A-Za-z0-9]$/.test(name) ? ' ' : ''}${why}`];
+      return why === '' ? [] : [`${padLatin(nameOf(item.id), 'after')}${why}`];
     })
     .join('、');
+  return [memory ? '电脑内存不够，暂缓开新任务' : '', members]
+    .filter((part) => part !== '')
+    .join('；');
 }

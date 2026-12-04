@@ -76,7 +76,7 @@ export function DecisionCard({ decisionId }: { decisionId: string }) {
     const picked = decision.options.find((item) => item.id === decision.selectedOptionId);
     return (
       <p className="decision-done" data-kind="decision-done" data-decision={decision.id}>
-        定了：{picked?.label ?? decision.selectedOptionId} ·{' '}
+        定了：{picked?.label ?? '已选的方案'} ·{' '}
         <span>{clock(decision.resolvedAt || decision.createdAt)}</span>
       </p>
     );
@@ -93,7 +93,7 @@ export function DecisionCard({ decisionId }: { decisionId: string }) {
     try {
       await resolveTaskBoardDecision({ decisionId: decision.id, optionId: target.id }, host);
     } catch (failure: unknown) {
-      setError(`没定成：${failure instanceof Error ? failure.message : String(failure)}`);
+      setError(`没能定下来：${failure instanceof Error ? failure.message : String(failure)}`);
     } finally {
       setBusy(false);
     }
@@ -152,17 +152,17 @@ export function DecisionCard({ decisionId }: { decisionId: string }) {
                   {item.files.length === 0 ? '不改文件' : `改 ${item.files.length} 个文件`} ·{' '}
                   {duration(item.estimateMinutes)} ·{' '}
                   <span className={item.reversible ? 'is-ok' : 'is-danger'}>
-                    {item.reversible ? '可撤销' : '不能撤回'}
+                    {item.reversible ? '可撤销' : '不可撤销'}
                   </span>{' '}
                   · 把握：{CONFIDENCE[item.confidence] ?? '拿不准'}
                 </span>
-                <span className="decision-files" title={item.files.join('\n')}>
-                  {item.files.length === 0
-                    ? '不改文件'
-                    : `${item.files.slice(0, 3).map(shortPath).join('、')}${
-                        item.files.length > 3 ? ` +${item.files.length - 3}` : ''
-                      }`}
-                </span>
+                {/* 不改文件时上一行已经写了「不改文件」，这里不再重复。 */}
+                {item.files.length > 0 && (
+                  <span className="decision-files" title={item.files.join('\n')}>
+                    {item.files.slice(0, 3).map(shortPath).join('、')}
+                    {item.files.length > 3 ? `，另 ${String(item.files.length - 3)} 个` : ''}
+                  </span>
+                )}
               </span>
             </label>
           ))}

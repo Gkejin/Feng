@@ -144,10 +144,14 @@
 }
 
 /* 生成文件组（task-board 插件贡献）复用 .side-change 的行；右边是来自哪件任务的编号，比文件名淡一档。 */
+/* 生成文件那行右边写出自哪件任务：标题长就截断，文件名优先占位。 */
 .side-output-task {
-  flex: none;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
+  flex: 0 1 auto;
+  max-width: 45%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--c-fg-subtle);
 }
 

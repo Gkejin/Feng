@@ -2,8 +2,16 @@ import { useState } from 'react';
 import { Dialog, messageOf, useHost } from '@host';
 import type { CenterTaskItem } from './session';
 import { deliveryFile, exportHandoff, type DeliveryFileAction } from './handoff';
+import { padLatin } from './center-view';
 
-/** 交回的东西：程序核过的改动、新生成的文件、几份原稿；右栏太窄，原稿要并排比就开宽弹窗。 */
+/** 打开、在文件夹里显示没成时各自的说法。 */
+const FAILED: Readonly<Record<DeliveryFileAction, string>> = {
+  open: '没能打开',
+  reveal: '没能在文件夹里显示',
+  copyPath: '没能复制位置',
+};
+
+/** 交回的内容：程序核过的改动、新生成的文件、几份初稿；右栏太窄，初稿要并排比就开宽弹窗。 */
 export function Delivery({
   task,
   nameOf,
@@ -39,10 +47,10 @@ export function Delivery({
       const result = await deliveryFile(host, task.id, file, action);
       setErrors((current) => ({
         ...current,
-        [file]: result.ok ? '' : (result.reason ?? '原因不明'),
+        [file]: result.ok ? '' : `${FAILED[action]}：${result.reason ?? '原因不明'}`,
       }));
     } catch {
-      setErrors((current) => ({ ...current, [file]: '文件可能已被移动或删除' }));
+      setErrors((current) => ({ ...current, [file]: `${FAILED[action]}：文件可能已被移动或删除` }));
     }
   }
   const fileActions = (file: string) => (
@@ -58,14 +66,14 @@ export function Delivery({
       </button>
       {(errors[file] ?? '') !== '' && (
         <span className="tc-files" role="status">
-          打开失败：{errors[file]}
+          {errors[file]}
         </span>
       )}
     </>
   );
 
   return (
-    <section className="tc-delivery" aria-label="交回的东西">
+    <section className="tc-delivery" aria-label="交回的内容">
       {task.drafts.length > 0 && (
         <>
           <div className="tc-drafts-head">
@@ -79,7 +87,7 @@ export function Delivery({
               <section
                 key={draft.memberId}
                 className="tc-draft"
-                aria-label={`${nameOf(draft.memberId)}的原稿`}
+                aria-label={`${padLatin(nameOf(draft.memberId), 'after')}的初稿`}
               >
                 <h6>
                   {nameOf(draft.memberId)}
@@ -96,7 +104,7 @@ export function Delivery({
                 className="dialog dialog-wide tc-compare"
                 aria-describedby={undefined}
               >
-                <Dialog.Title className="dialog-title">{task.title} · 并排看原稿</Dialog.Title>
+                <Dialog.Title className="dialog-title">{task.title} · 并排看初稿</Dialog.Title>
                 <div className="tc-compare-columns">
                   {task.submissionSummary !== '' && (
                     <section className="tc-compare-column" aria-label="整合后">
@@ -108,7 +116,7 @@ export function Delivery({
                     <section
                       key={draft.memberId}
                       className="tc-compare-column"
-                      aria-label={`${nameOf(draft.memberId)}出的方案`}
+                      aria-label={`${padLatin(nameOf(draft.memberId), 'after')}的初稿`}
                     >
                       <h6>
                         {nameOf(draft.memberId)}
@@ -185,9 +193,9 @@ export function HandoffExport({ taskId }: { readonly taskId: string }) {
       if (result.ok) {
         const missing =
           result.missing.length > 0
-            ? `；${String(result.missing.length)} 个没能复制，原因写在交付清单里`
+            ? `；${String(result.missing.length)} 个没能复制，原因写在包里的「交付清单.md」`
             : '';
-        setNote(`已导出到 ${result.folder}，拷了 ${String(result.copied)} 个文件${missing}`);
+        setNote(`已导出到 ${result.folder}，复制了 ${String(result.copied)} 个文件${missing}`);
       } else if (result.canceled !== true) {
         setNote(`没导出：${result.reason}`);
       }
@@ -200,7 +208,7 @@ export function HandoffExport({ taskId }: { readonly taskId: string }) {
   return (
     <p className="tc-handoff">
       <button type="button" className="link-btn" disabled={busy} onClick={() => void run()}>
-        {busy ? '正在导出…' : '打包导出这件的资料'}
+        {busy ? '正在导出…' : '打包导出这项任务的资料'}
       </button>
       {note !== '' && (
         <span className="tc-files" role="status">

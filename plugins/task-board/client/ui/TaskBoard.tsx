@@ -314,12 +314,12 @@ export function TaskBoard() {
           : lists.queued.length > 0 && lists.queued.every((task) => task.needsSplit)
             ? '没开动：排队的都在等主助手补步骤'
             : lists.queued.length > 0 && lists.queued.every((task) => task.held)
-              ? '没开动：排队的都停下了，点开一件点「接着派」'
+              ? '没开动：排队的都停下了，点开一件选「接着做」'
               : stalled !== ''
                 ? `没开动：${stalled}`
                 : blocked !== ''
                   ? `没开动：${blocked}`
-                  : '没开动：派活程序还没派出';
+                  : '没开动：还没派给成员';
   const isEmpty =
     board.loaded &&
     center.tasks.length === 0 &&
@@ -377,7 +377,7 @@ export function TaskBoard() {
   function undoCancel(target: Undo): void {
     setUndo(null);
     void reopenTask(host, target.taskId).then((result) => {
-      if (!result.ok) setNote(`没撤销成：${result.reason}。去已结束里点「重新打开」`);
+      if (!result.ok) setNote(`没能撤销：${result.reason}。去已结束里点「重新打开」`);
     });
   }
   /** 停下在跑的：先记着「正在停」，命令没发出去就撤掉记号、说原因。 */
@@ -396,7 +396,7 @@ export function TaskBoard() {
         next.delete(task.id);
         return next;
       });
-      setNote(`没停下成：${result.reason}`);
+      setNote(`没能停下：${result.reason}`);
     });
   }
 
@@ -565,7 +565,7 @@ export function TaskBoard() {
         <Dialog.Portal>
           <Dialog.Overlay className="dialog-overlay" />
           <Dialog.Content className="dialog decision-dialog" aria-describedby={undefined}>
-            <Dialog.Title className="dialog-title">任务决策</Dialog.Title>
+            <Dialog.Title className="dialog-title">等你定</Dialog.Title>
             {dialogDecision !== '' && <DecisionCard decisionId={dialogDecision} />}
           </Dialog.Content>
         </Dialog.Portal>

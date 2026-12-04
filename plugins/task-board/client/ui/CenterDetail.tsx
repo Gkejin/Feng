@@ -17,7 +17,7 @@ const RECENT_EVENTS = 5;
 /** 动静按类型给个说法：报进展、会话结束、联系不上、没动静分开写。 */
 function eventKindText(kind: string): string {
   if (kind === 'progress') return '报进展';
-  if (kind === 'process_exited') return '会话结束了';
+  if (kind === 'process_exited') return '对话结束了';
   if (kind === 'hung') return '联系不上';
   if (kind === 'no_progress') return '没动静';
   return '';
@@ -45,15 +45,17 @@ function leadOf(
     if (task.status === 'cancelled') {
       return task.cancelReason === '' ? '已取消' : `已取消：${task.cancelReason}`;
     }
-    const at = task.finishedAt > 0 ? `${dayLabel(task.finishedAt, now)} ` : '';
-    return `${at}做完 · ${nameOf(doerOf(task))}`;
+    const at = task.finishedAt > 0 ? dayLabel(task.finishedAt, now) : '';
+    return ['已完成', at, nameOf(doerOf(task))].filter((part) => part !== '').join(' · ');
   }
+  // 合不进去的原始报错多是 git 原文，收在「详细要求和改动」里；这里只说谁在管。
+  if (section === 'stuck' && task.mergeStatus === 'blocked') return '改动没合进去，主助手在处理';
   return rowText;
 }
 
 type ActionKind = 'stop' | 'release' | 'cancel' | 'requeue' | 'reopen';
 
-/** 按状态最多两个动作；改动没合进去的、等本人的这里不给动作。停下的件停在队里，先给「接着派」。 */
+/** 按状态最多两个动作；改动没合进去的、等本人的这里不给动作。停下的件停在队里，先给「接着做」。 */
 function actionsOf(task: CenterTaskItem, section: SectionKey): readonly ActionKind[] {
   if (section === 'running') return ['stop'];
   if (section === 'queued') return task.held ? ['release', 'cancel'] : ['cancel'];
@@ -64,7 +66,7 @@ function actionsOf(task: CenterTaskItem, section: SectionKey): readonly ActionKi
 
 const ACTION_TEXT: Readonly<Record<ActionKind, string>> = {
   stop: '停下',
-  release: '接着派',
+  release: '接着做',
   cancel: '取消',
   requeue: '重新排队',
   reopen: '重新打开',
@@ -125,7 +127,7 @@ export function CenterDetail({
     else result = await reopenTask(host, task.id);
     setBusy('');
     if (!result.ok) {
-      setProblem(`没${ACTION_TEXT[kind]}成：${result.reason}`);
+      setProblem(`没能${ACTION_TEXT[kind]}：${result.reason}`);
       return;
     }
     if (kind === 'cancel') onCancelled(task);
@@ -173,15 +175,21 @@ export function CenterDetail({
       )}
       {section !== 'user' && task.goal !== '' && (
         <p className="tc-goal">
-          <span>要做成</span>
+          <span>目标</span>
           {task.goal}
         </p>
       )}
       <details className="tc-extra">
         <summary>详细要求和改动</summary>
         <dl className="tc-facts">
-          <dt>允许改</dt>
-          <dd>{task.readOnly ? '只看不改' : task.writeScope.join('、') || '没写范围'}</dd>
+          <dt>允许改的文件</dt>
+          <dd>{task.readOnly ? '只看不改' : task.writeScope.join('、') || '没限定范围'}</dd>
+          {task.mergeStatus === 'blocked' && task.mergeError !== '' && (
+            <>
+              <dt>没合进去的原因</dt>
+              <dd>{task.mergeError}</dd>
+            </>
+          )}
           {section !== 'user' && task.steps.length > 0 && (
             <>
               <dt>步骤</dt>
@@ -202,10 +210,9 @@ export function CenterDetail({
           )}
           {task.submissionCommit !== '' && (
             <>
-              <dt>交回时的提交</dt>
+              <dt>提交号</dt>
               <dd>
                 <code>{task.submissionCommit.slice(0, 7)}</code>
-                {task.submissionBranch === '' ? '' : ` · 分支 ${task.submissionBranch}`}
               </dd>
             </>
           )}

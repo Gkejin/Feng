@@ -52,7 +52,7 @@ export function WaitingSection({
               title={card.title}
               meta={`${nameOf(card.memberId)} ${when(card.createdAt)} 提出${
                 card.category === 'delete'
-                  ? ' · 删除'
+                  ? ' · 请求删除'
                   : card.category === 'question'
                     ? ' · 问你'
                     : ''
@@ -64,8 +64,8 @@ export function WaitingSection({
           {decisions.map((decision) => (
             <PlainRow
               key={decision.id}
-              title={`决策：${decision.question}`}
-              meta={`${decisionMember(decision)} ${when(decision.createdAt)} 提出 · 等你定`}
+              title={`等你定：${decision.question}`}
+              meta={`${decisionMember(decision)} ${when(decision.createdAt)} 提出`}
               go
               onClick={() => onDecision(decision)}
             />
@@ -176,7 +176,7 @@ export function QueueSection({
     <section className="tc-section" aria-label="排队中">
       <SectionHead title="排队中" count={total} />
       {total === 0 ? (
-        <p className="tc-empty">没有排队的活</p>
+        <p className="tc-empty">没有排队的任务</p>
       ) : (
         <Preview rows={rows} keep={tasks.findIndex((task) => task.id === kit.openId)} />
       )}
@@ -199,7 +199,7 @@ export function ReviewSection({
   if (tasks.length === 0) return null;
   const shown = open || holdsOpen;
   const metaOf = (task: CenterTaskItem): string => {
-    if (task.status === 'accepted') return '通过了，正在合改动';
+    if (task.status === 'accepted') return '验收通过，正在把改动合进去';
     const at = task.submittedAt > 0 ? `${dayLabel(task.submittedAt, kit.now)} ` : '';
     return `${nameOf(doerOf(task))} ${at}交回`;
   };
@@ -235,6 +235,20 @@ export function ReviewSection({
   );
 }
 
+/** 用量过万按万写（「用量 12.3 万」），不到一万照写。 */
+function amountText(n: number): string {
+  if (n < 10_000) return String(n);
+  return `${(n / 10_000).toFixed(1).replace(/\.0$/u, '')} 万`;
+}
+
+const CURRENCY: Readonly<Record<string, string>> = { USD: '美元', CNY: '元', RMB: '元' };
+
+/** 费用带单位：美元、元写中文，别的币种照后端给的写。 */
+function costText(cost: number, currency: string): string {
+  const unit = CURRENCY[currency.trim().toUpperCase()] ?? currency.trim();
+  return `费用 ${cost.toFixed(2)} ${unit}`.trim();
+}
+
 function download(name: string, text: string): void {
   const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
   const link = document.createElement('a');
@@ -254,8 +268,8 @@ export function ReportPanel({ reports }: { readonly reports: CenterData['reports
           {[
             `${row.name}：${String(row.tasks)} 件，通过 ${String(row.accepted)} 件`,
             row.duration === '' ? '' : `做了 ${row.duration}`,
-            row.tokenReported ? `用量 ${String(row.input)}` : '',
-            row.costReported ? `${String(row.cost)} ${row.currency}`.trim() : '',
+            row.tokenReported ? `用量 ${amountText(row.input)}` : '',
+            row.costReported ? costText(row.cost, row.currency) : '',
           ]
             .filter((part) => part !== '')
             .join('，')}
