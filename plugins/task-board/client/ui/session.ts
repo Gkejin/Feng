@@ -398,7 +398,7 @@ function parseCenterTask(value: unknown): CenterTaskItem | null {
     goal: str(record['goal']),
     repoPath: str(record['repoPath']),
     status: str(record['status']) || 'open',
-    statusLabel: str(record['statusLabel']) || '待接手',
+    statusLabel: str(record['statusLabel']) || '排队中',
     version: num(record['version']),
     versionNote: str(record['versionNote']),
     writeScope: strings(record['writeScope']),
