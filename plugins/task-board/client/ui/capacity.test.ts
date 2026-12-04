@@ -3,7 +3,7 @@
  * 这些字符串就是用户看到的话，改一个字都要在这里有对应的一例。
  */
 import { describe, expect, it } from 'vitest';
-import { blockedText, idleReason, laneRoom, parseCapacity } from './capacity';
+import { blockedText, idleReason, laneRoom, laneRoomSpoken, parseCapacity } from './capacity';
 
 describe('拆派活给的名额', () => {
   it('不是数组时整份为空', () => {
@@ -89,6 +89,36 @@ describe('组头组尾那一截', () => {
   });
 });
 
+describe('组头读屏念的那截', () => {
+  const cap = (overrides: Partial<{ limit: number; reason: string }> = {}) => ({
+    id: 'm1',
+    limit: 3,
+    running: 0,
+    reason: '',
+    ...overrides,
+  });
+
+  it('知道上限没占满念还能接几件', () => {
+    expect(laneRoomSpoken(cap({ limit: 3 }), 1)).toBe('还能接 2 件');
+    expect(laneRoomSpoken(cap({ limit: 3 }), 0)).toBe('还能接 3 件');
+  });
+
+  it('占满念已满', () => {
+    expect(laneRoomSpoken(cap({ limit: 2 }), 2)).toBe('已满');
+    expect(laneRoomSpoken(cap({ limit: 2 }), 5)).toBe('已满');
+  });
+
+  it('额度用完念额度用完，别的照组头', () => {
+    expect(laneRoomSpoken(cap({ reason: 'quota' }), 1)).toBe('额度用完');
+    expect(laneRoomSpoken(cap({ reason: 'rest' }), 1)).toBe('在休息');
+  });
+
+  it('不知道上限回空串', () => {
+    expect(laneRoomSpoken(undefined, 1)).toBe('');
+    expect(laneRoomSpoken(cap({ limit: 0 }), 1)).toBe('');
+  });
+});
+
 describe('没开动那句话', () => {
   const nameOf = (id: string) => (id === 'feng' ? '风' : id);
 
@@ -96,8 +126,14 @@ describe('没开动那句话', () => {
     expect(
       blockedText([{ id: 'Antigravity', limit: 2, running: 2, reason: 'quota' }], (id) => id),
     ).toBe('Antigravity 额度用完');
+    expect(blockedText([{ id: 'feng', limit: 2, running: 2, reason: 'rest' }], nameOf)).toBe(
+      '风在休息',
+    );
+  });
+
+  it('内存是整台电脑的事，合成一句放最前', () => {
     expect(blockedText([{ id: 'feng', limit: 2, running: 2, reason: 'memory' }], nameOf)).toBe(
-      '风内存不够',
+      '电脑内存不够，暂缓开新任务',
     );
   });
 
@@ -119,11 +155,23 @@ describe('没开动那句话', () => {
       blockedText(
         [
           { id: 'm1', limit: 1, running: 1, reason: 'quota' },
+          { id: 'm2', limit: 1, running: 1, reason: 'rest' },
+        ],
+        (id) => id,
+      ),
+    ).toBe('m1 额度用完、m2 在休息');
+  });
+
+  it('内存那句在前，成员的按顿号跟在后面用分号隔开', () => {
+    expect(
+      blockedText(
+        [
+          { id: 'm1', limit: 1, running: 1, reason: 'quota' },
           { id: '风', limit: 1, running: 1, reason: 'memory' },
         ],
         (id) => id,
       ),
-    ).toBe('m1 额度用完、风内存不够');
+    ).toBe('电脑内存不够，暂缓开新任务；m1 额度用完');
   });
 
   it('没有要说的回空串', () => {
