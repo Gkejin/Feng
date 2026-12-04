@@ -52,6 +52,14 @@ export {
   type TaskCenterStore,
 } from './task-center';
 export {
+  backupDatabase,
+  maybeBackup,
+  BACKUP_INTERVAL_MS,
+  DEFAULT_BACKUP_KEEP,
+  type BackupResult,
+  type MaybeBackupResult,
+} from './backup';
+export {
   createGroupsStore,
   GROUPS_STORE_SERVICE,
   type GroupExtraRecord,
