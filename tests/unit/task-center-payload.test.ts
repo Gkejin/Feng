@@ -30,6 +30,70 @@ function viewWith(center: ReturnType<typeof createCenter>, events: unknown[] = [
 }
 
 type View = ReturnType<typeof viewWith>;
+type Handler = (payload: unknown) => void;
+
+const serverUrl = new URL('../../plugins/task-board/server/index.mjs', import.meta.url).href;
+const { default: applyServer } = (await import(serverUrl)) as {
+  default: (ctx: unknown, resources: unknown) => unknown;
+};
+
+/** 发出去的和回执都从真实的 task-board/state 里看：这一段测的是插件的 emitState 和 centerCommand。 */
+interface EmittedState {
+  state: {
+    center: {
+      tasks: { id: string }[];
+      events: { at: number }[];
+      finishedTotal: number;
+      lastResult: Record<string, unknown>;
+    };
+  };
+}
+
+interface ServerHarness {
+  handler: Handler;
+  states: EmittedState[];
+}
+
+/** 起插件，存档里放给定的件和事件；界面上能看到的就只有它发出去的东西。 */
+function setupServer(
+  tasks: Record<string, unknown>[],
+  events: Record<string, unknown>[] = [],
+): ServerHarness {
+  const states: EmittedState[] = [];
+  let handler: Handler = () => undefined;
+  const ctx = {
+    on(event: string, listener: Handler) {
+      if (event === 'task-board/command') handler = listener;
+      return () => undefined;
+    },
+    emit(event: string, payload: Record<string, unknown>) {
+      if (event === 'task-board/state') states.push(payload as unknown as EmittedState);
+    },
+    effect(fn: () => (() => void) | void) {
+      fn();
+    },
+    fs: () => undefined,
+    'settings:service': { all: () => ({ values: {} }) },
+    'task-center:store': {
+      load: () => ({ meta: null, tasks, skipped: [] }),
+      recentEvents: () => events,
+      save: () => undefined,
+    },
+  };
+  const resources = {
+    timer: {
+      setInterval: () => ({ dispose: () => undefined }),
+      setTimeout: () => ({ dispose: () => undefined }),
+    },
+  };
+  void applyServer(ctx, resources);
+  return { handler: (payload) => handler(payload), states };
+}
+
+/** 发一条任务中心命令，取它自己这次的回执。 */
+function lastResultOf(h: ServerHarness): Record<string, unknown> {
+  return h.states.at(-1)!.state.center.lastResult;
+}
 /** 载荷层是 .mjs，测试里显式写一份签名，免得 ESLint 把整条链当 any。 */
 interface PayloadApi {
   ACTIVE_EVENT_LIMIT: number;
@@ -47,6 +111,142 @@ interface PayloadApi {
 }
 const { ACTIVE_EVENT_LIMIT, buildCenterState, finishedPageOf } =
   payloadModule as unknown as PayloadApi;
+
+describe('任务中心状态只发未结束的件', () => {
+  it('载荷只含未结束的件，另带已结束件数；事件只留最近 20 条', () => {
+    const events = Array.from({ length: 25 }, (_, index) => ({
+      taskId: 't1',
+      actor: '调度',
+      kind: 'note',
+      text: `第 ${index} 条`,
+      at: NOW + index,
+    }));
+    const h = setupServer(
+      [
+        record('t1', 'open'),
+        record('t2', 'claimed'),
+        // 验收通过但还没并回去的，界面还要看，算没结束。
+        record('t7', 'accepted', { merge: { status: 'pending', error: '', at: NOW } }),
+        record('t9', 'accepted', {
+          merge: { status: 'merged', error: '', at: NOW },
+          finishedAt: NOW + 5,
+        }),
+        record('t11', 'cancelled', { finishedAt: NOW + 3 }),
+      ],
+      events,
+    );
+
+    const center = h.states.at(-1)!.state.center;
+    expect(center.tasks.map((task) => task.id)).toEqual(['t1', 't2', 't7']);
+    expect(center.finishedTotal).toBe(2);
+    expect(center.events).toHaveLength(20);
+    expect(center.events.at(-1)?.at).toBe(NOW + 24);
+  });
+
+  it('已结束的件不进状态载荷，翻页命令才拿得到', () => {
+    const h = setupServer([
+      record('t1', 'open'),
+      record('t9', 'accepted', {
+        merge: { status: 'merged', error: '', at: NOW },
+        finishedAt: NOW + 5,
+      }),
+    ]);
+    expect(h.states.at(-1)!.state.center.tasks.map((task) => task.id)).toEqual(['t1']);
+    expect(h.states.at(-1)!.state.center.finishedTotal).toBe(1);
+  });
+});
+
+describe('已结束件按页取', () => {
+  /** 三件已结束的：结束时间新的在前，没有结束时间的按更新时间。 */
+  function finishedHarness(): ServerHarness {
+    return setupServer([
+      record('t30', 'cancelled', { finishedAt: NOW + 10 }),
+      record('t31', 'accepted', {
+        merge: { status: 'merged', error: '', at: NOW },
+        updatedAt: NOW + 20,
+      }),
+      record('t32', 'accepted', {
+        merge: { status: 'merged', error: '', at: NOW },
+        finishedAt: NOW + 30,
+      }),
+      record('t33', 'open'),
+    ]);
+  }
+
+  interface PageResult {
+    page: number;
+    pageSize: number;
+    total: number;
+    tasks: { id: string }[];
+  }
+
+  it('第 1、2 页内容和对得上，回执带 requestId、走 task-board/state 同一条路', () => {
+    const h = finishedHarness();
+    const before = h.states.length;
+
+    h.handler({
+      op: 'center',
+      action: 'finishedPage',
+      requestId: 'r-page-1',
+      actor: { role: 'user' },
+      input: { page: 1, pageSize: 2 },
+    });
+    expect(h.states.length).toBe(before + 1);
+    const first = lastResultOf(h);
+    expect(first).toMatchObject({
+      requestId: 'r-page-1',
+      action: 'finishedPage',
+      ok: true,
+      error: '',
+    });
+    const page1 = first['page'] as PageResult;
+    expect(page1.page).toBe(1);
+    expect(page1.pageSize).toBe(2);
+    expect(page1.total).toBe(3);
+    expect(page1.tasks.map((task) => task.id)).toEqual(['t32', 't31']);
+    // 已结束的件不进状态载荷。
+    expect(h.states.at(-1)!.state.center.tasks.map((task) => task.id)).toEqual(['t33']);
+
+    h.handler({
+      op: 'center',
+      action: 'finishedPage',
+      requestId: 'r-page-2',
+      actor: { role: 'user' },
+      input: { page: 2, pageSize: 2 },
+    });
+    const second = lastResultOf(h);
+    expect(second).toMatchObject({ requestId: 'r-page-2', action: 'finishedPage', ok: true });
+    const page2 = second['page'] as PageResult;
+    expect(page2.page).toBe(2);
+    expect(page2.tasks.map((task) => task.id)).toEqual(['t30']);
+  });
+
+  it('不给页号和页大小时按第 1 页、一页 20 条；越界页返回空', () => {
+    const h = finishedHarness();
+    h.handler({
+      op: 'center',
+      action: 'finishedPage',
+      requestId: 'r-page-default',
+      actor: { role: 'user' },
+    });
+    const page = lastResultOf(h)['page'] as PageResult;
+    expect(page.page).toBe(1);
+    expect(page.pageSize).toBe(20);
+    expect(page.total).toBe(3);
+    expect(page.tasks.map((task) => task.id)).toEqual(['t32', 't31', 't30']);
+
+    h.handler({
+      op: 'center',
+      action: 'finishedPage',
+      requestId: 'r-page-far',
+      actor: { role: 'user' },
+      input: { page: 9, pageSize: 20 },
+    });
+    const far = lastResultOf(h);
+    expect(far).toMatchObject({ requestId: 'r-page-far', ok: true });
+    expect((far['page'] as PageResult).tasks).toEqual([]);
+  });
+});
 
 describe('任务中心状态载荷', () => {
   it('状态里只有未结束的件：待接手、进行中、待验收、遇到问题、待重排、无响应都在；取消和并完的收进已结束', () => {

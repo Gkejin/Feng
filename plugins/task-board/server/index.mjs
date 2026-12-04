@@ -15,6 +15,8 @@ import {
   viewState,
 } from '../state.mjs';
 import { createCenterService } from '../center-service.mjs';
+import { isFinishedTask } from '../center.mjs';
+import { buildCenterState, finishedPageOf, FINISHED_PAGE_SIZE } from '../state-payload.mjs';
 import { buildTaskReports, buildDailyDiary } from '../report.mjs';
 import { deliveryManifestOf, handoffPlan } from './handoff.mjs';
 import { askHost } from '@feng/contracts';
@@ -30,6 +32,8 @@ const KNOWLEDGE_SERVICE = 'knowledge:service';
 const SWEEP_EVERY_MS = 60_000;
 /** 基座没有窗口获焦/右栏可见事件，插件存活期间每 10 秒重读一次库，接住外部直写。 */
 const CENTER_RELOAD_EVERY_MS = 10_000;
+/** 已结束件一页最多给多少：要得再大也不一次把载荷撑回原来的样子。 */
+const MAX_FINISHED_PAGE_SIZE = 200;
 /** 界面能做的只有暂停领活、接着领活；改任务只有调度能做（用户 2026-11-28 定的）。 */
 const USER_ACTOR = Object.freeze({ role: 'user' });
 
@@ -48,6 +52,34 @@ function str(value, fallback = '') {
 
 function num(value, fallback = 0) {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+/** 结束时间：没有就按更新时间，两样都没有算 0。 */
+function finishedAtOf(task) {
+  return num(task?.['finishedAt'], num(task?.['updatedAt']));
+}
+
+/** 已结束的件，结束时间新的在前；同一时间按序号倒序，翻页才稳定。 */
+function finishedTasksOf(view) {
+  const tasks = Array.isArray(view?.tasks) ? view.tasks : [];
+  return tasks
+    .filter((task) => isFinishedTask(task))
+    .sort((a, b) => finishedAtOf(b) - finishedAtOf(a) || num(b?.['order']) - num(a?.['order']));
+}
+
+/** 页号从 1 起：给 0、负数、小数、给不成数的，都按第 1 页。 */
+function pageNumberOf(value) {
+  const page = Math.floor(num(value, 1));
+  return page < 1 ? 1 : page;
+}
+
+/** 一页多少条：缺省、给不成数、给 0 都按默认，超过上限按上限。 */
+function pageSizeOf(value) {
+  const fallback = FINISHED_PAGE_SIZE;
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  const size = Math.floor(value);
+  if (size < 1) return fallback;
+  return size > MAX_FINISHED_PAGE_SIZE ? MAX_FINISHED_PAGE_SIZE : size;
 }
 
 function storeOf(ctx) {
@@ -156,14 +188,19 @@ export default async function apply(ctx, resources) {
       ? resources.provide('center', center)
       : null;
 
+  /** 中心这一截只发未结束的件和最近 20 条事件：已结束的件改按页取，整份载荷从 800KB 降到几十 KB。 */
   function emitState() {
+    const view = center.view();
     ctx.emit(TASK_BOARD_STATE_EVENT, {
       type: TASK_BOARD_STATE_EVENT,
       pluginId: PLUGIN_ID,
       state: {
         ...viewState(state),
-        center: { ...center.view(), lastResult },
-        reports: buildTaskReports(center.view()),
+        center: {
+          ...buildCenterState(view, { finishedTotal: finishedTasksOf(view).length }),
+          lastResult,
+        },
+        reports: buildTaskReports(view),
         handoff: lastHandoff,
       },
     });
@@ -298,6 +335,21 @@ export default async function apply(ctx, resources) {
       result = center.setPaused(actor, action === 'pause');
     } else if (action === 'state') {
       result = { ok: true, error: '', events: [], changed: [] };
+    } else if (action === 'finishedPage') {
+      // 已结束的件不在 emitState 那份载荷里：右栏翻到哪页要哪页，页里的件照旧带完整字段。
+      const view = center.view();
+      lastResult = {
+        requestId: str(record['requestId']),
+        action,
+        ok: true,
+        error: '',
+        page: finishedPageOf(
+          { ...view, tasks: finishedTasksOf(view) },
+          pageNumberOf(input['page']),
+          pageSizeOf(input['pageSize']),
+        ),
+      };
+      return;
     } else {
       // 直写桥可能在后台往库里写了新任务，内存里还没有：找不到就先重读一次库再动作。
       const taskId = str(input.taskId);
