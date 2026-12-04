@@ -3,7 +3,7 @@ import { Dialog, messageOf, sealText } from '@host';
 import { createGroup, setRoles, useLookOf, useUi, useWorkspace } from './session';
 
 /** 群里能用的角色，和群服务的角色表（plugins/groups/state.mjs 的 ROLE_TABLE）一致。 */
-const ROLE_TABLE = ['管家', '主脑', '执行成员', '审阅成员', '观察成员'] as const;
+const ROLE_TABLE = ['管家', '主助手', '执行成员', '审阅成员', '观察成员'] as const;
 
 function NewGroupDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const members = useWorkspace((store) => store.availableMembers);
