@@ -7,14 +7,40 @@ import { TASK_MCP_PROTOCOL } from '@feng/contracts';
 
 type Rpc = Record<string, unknown>;
 const waitUrl = new URL('../../plugins/dispatch/mcp/wait.mjs', import.meta.url).href;
-const { waitForTask } = (await import(waitUrl)) as unknown as {
-  waitForTask: (options: {
-    taskId: string;
-    timeoutMs: number;
-    everyMs: number;
-    sendCommand: (command: Rpc) => Promise<Rpc>;
-  }) => Promise<{ code: number; output: string }>;
+interface WaitResult {
+  kind: string;
+  taskId: string;
+  status: string;
+  waitedMs: number;
+  task: Rpc | null;
+  activity: { at: number; text: string } | null;
+}
+interface PollOptions {
+  taskId: string;
+  timeoutMs: number;
+  everyMs: number;
+  quietMs?: number;
+  sendCommand: (command: Rpc) => Promise<Rpc>;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+}
+const { waitForTask, pollTask, describeWait } = (await import(waitUrl)) as unknown as {
+  waitForTask: (options: PollOptions) => Promise<{ code: number; output: string }>;
+  pollTask: (options: PollOptions) => Promise<WaitResult>;
+  describeWait: (result: WaitResult) => string;
 };
+
+/** 假时钟：不真等，sleep 一次就往前走一格。 */
+function fakeClock() {
+  let at = 0;
+  return {
+    now: () => at,
+    sleep: (ms: number) => {
+      at += ms;
+      return Promise.resolve();
+    },
+  };
+}
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const script = join(repoRoot, 'plugins/dispatch/mcp/wait.mjs');
@@ -150,7 +176,7 @@ describe('dispatch_task 交回等待脚本', () => {
     try {
       const result = await runCli(pipe.path, taskId);
       expect(result.code).toBe(2);
-      expect(result.stdout.trim()).toBe('还没交回');
+      expect(result.stdout).toContain('还没交回');
     } finally {
       await pipe.close();
     }
@@ -178,5 +204,112 @@ describe('dispatch_task 交回等待脚本', () => {
     expect(result.code).toBe(0);
     expect(calls).toBe(2);
     expect(result.output).toContain('好了');
+  });
+
+  it('排队件被挡超过 quietMs：先回 quiet，文案带挡着的原因', async () => {
+    const clock = fakeClock();
+    const result = await pollTask({
+      taskId: 'mcp-test-blocked',
+      timeoutMs: 60_000,
+      everyMs: 1_000,
+      quietMs: 10_000,
+      sendCommand: () =>
+        Promise.resolve(
+          stateReply({
+            id: 'mcp-test-blocked',
+            title: '改丁',
+            status: 'open',
+            blocked: '等审批：改乙还没过',
+          }),
+        ),
+      sleep: clock.sleep,
+      now: clock.now,
+    });
+    expect(result.kind).toBe('quiet');
+    expect(result.waitedMs).toBe(10_000);
+    const text = describeWait(result);
+    expect(text).toContain('可能卡住');
+    expect(text).toContain('挡着：等审批：改乙还没过');
+  });
+
+  it('blocked 中途变了：重新计时，按新的原因报', async () => {
+    let polls = 0;
+    const clock = fakeClock();
+    const result = await pollTask({
+      taskId: 'mcp-test-blocked-change',
+      timeoutMs: 60_000,
+      everyMs: 1_000,
+      quietMs: 5_000,
+      sendCommand: () => {
+        polls += 1;
+        return Promise.resolve(
+          stateReply({
+            id: 'mcp-test-blocked-change',
+            title: '改戊',
+            status: 'open',
+            blocked: polls <= 3 ? '等审批：甲' : '等审批：乙',
+          }),
+        );
+      },
+      sleep: clock.sleep,
+      now: clock.now,
+    });
+    expect(result.kind).toBe('quiet');
+    // 前三拍挡在甲，第四拍换成乙；从乙起算满 5 分钟才回来，不是一直按甲的 5 分钟。
+    expect(polls).toBe(9);
+    expect(result.waitedMs).toBe(8_000);
+    expect(describeWait(result)).toContain('挡着：等审批：乙');
+  });
+
+  it('quietMs 为 0 不提前回：超时文案带挡着的原因', async () => {
+    const clock = fakeClock();
+    const result = await pollTask({
+      taskId: 'mcp-test-timeout-blocked',
+      timeoutMs: 2_000,
+      everyMs: 1_000,
+      quietMs: 0,
+      sendCommand: () =>
+        Promise.resolve(
+          stateReply({
+            id: 'mcp-test-timeout-blocked',
+            title: '改己',
+            status: 'open',
+            blocked: '等审批：改乙',
+          }),
+        ),
+      sleep: clock.sleep,
+      now: clock.now,
+    });
+    expect(result.kind).toBe('timeout');
+    const text = describeWait(result);
+    expect(text).toContain('还没交回');
+    expect(text).toContain('挡着：等审批：改乙');
+  });
+
+  it('命令行默认 quietMs 10 分钟：被挡到 10 分钟先回「可能卡住」和原因', async () => {
+    const clock = fakeClock();
+    let polls = 0;
+    const result = await waitForTask({
+      taskId: 'mcp-test-blocked-cli',
+      timeoutMs: 3_600_000,
+      everyMs: 60_000,
+      sendCommand: () => {
+        polls += 1;
+        return Promise.resolve(
+          stateReply({
+            id: 'mcp-test-blocked-cli',
+            title: '改庚',
+            status: 'open',
+            blocked: '等审批：改乙',
+          }),
+        );
+      },
+      sleep: clock.sleep,
+      now: clock.now,
+    });
+    expect(result.code).toBe(2);
+    expect(polls).toBe(11);
+    expect(result.output).toContain('可能卡住');
+    expect(result.output).toContain('挡着：等审批：改乙');
   });
 });

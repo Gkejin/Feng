@@ -257,6 +257,8 @@ function snapshot(kind, taskId, last, status, waitedMs) {
  * 风没开、管道断了都只当还没交回，下一拍重连再查，绝不报错退出。
  * stopStatuses：看到这些状态就立刻回来（task_wait 用 WAIT_STOP_STATUSES，命令行只认交回/失败）。
  * quietMs > 0 时，最近一次动静早于这么长时间就先回来报「可能卡住」；0 表示不查。
+ * 排队中（open）的件带着 blocked 原因：从第一次看到这个原因起超过 quietMs 也先回来报「可能卡住」，
+ * 文案里带原因；blocked 变了重新计时，不再被挡就清掉；quietMs 为 0 时不查。
  * missingIsError：编号在任务中心和派活那里都认不到时，直接回来报编号不存在。
  */
 export async function pollTask({
@@ -273,6 +275,8 @@ export async function pollTask({
   const startedAt = now();
   const deadline = startedAt + timeoutMs;
   let last = { task: null, failure: null, center: null, activity: null };
+  // 排队件被挡：第一次看到这个 blocked 的时间，换了原因就从头算。
+  let blockedSince = { value: '', at: 0 };
   for (;;) {
     let reply = null;
     try {
@@ -309,6 +313,15 @@ export async function pollTask({
         if (status === 'open' && returnedToQueue(task, center, taskId)) {
           return snapshot('settled', taskId, last, 'open', now() - startedAt);
         }
+        const blocked = String(task.blocked ?? '');
+        if (status === 'open' && blocked !== '' && quietMs > 0) {
+          if (blockedSince.value !== blocked) blockedSince = { value: blocked, at: now() };
+          if (now() - blockedSince.at >= quietMs) {
+            return snapshot('quiet', taskId, last, status, now() - startedAt);
+          }
+        } else if (blockedSince.value !== '') {
+          blockedSince = { value: '', at: 0 };
+        }
         if (quietMs > 0 && activity !== null && now() - activity.at >= quietMs) {
           return snapshot('quiet', taskId, last, status, now() - startedAt);
         }
@@ -344,6 +357,11 @@ function resultText(taskId, task, failure, center, done) {
     if (typeof event.text === 'string' && event.text !== '') lines.push(`记录：${event.text}`);
   }
   return `${lines.join('\n')}\n`;
+}
+
+/** 排队件被谁挡着：空字符串表示没记原因。 */
+function blockedOf(task) {
+  return String(task?.blocked ?? '').trim();
 }
 
 /** pollTask 的结果排版成给模型看的一段话：交回正文、超时、久无动静、编号不存在都在这。 */
@@ -395,11 +413,15 @@ export function describeWait(result) {
     );
   }
   const minutes = Math.round((waitedMs ?? 0) / 60_000);
+  const blocked = blockedOf(task);
+  // 被挡着的话，把原因写在状态那行后面，别让模型只看到「排队中」还得自己猜。
+  const blockedLine = blocked === '' ? [] : [`挡着：${blocked}`];
   if (kind === 'quiet') {
     return (
       [
         `任务 ${taskId} 可能卡住：${minutes} 分钟没有动静`,
         `状态：${status}（${label}）`,
+        ...blockedLine,
         `标题：${title}`,
         activityLine,
       ].join('\n') + '\n'
@@ -409,6 +431,7 @@ export function describeWait(result) {
     [
       `等了 ${minutes} 分钟还没交回`,
       `状态：${status === '' ? '还没查到' : status + '（' + label + '）'}`,
+      ...blockedLine,
       `标题：${title}`,
       activityLine,
     ].join('\n') + '\n'
@@ -419,12 +442,22 @@ export function describeWait(result) {
  * 按间隔查一件派活的最终结果（命令行入口的判完成逻辑；task_wait 走 pollTask 更细的那份）。
  * sendCommand 可注入，便于用假管道或假回执测；
  * 风没开、管道断了都只当还没交回，接着按间隔重试，绝不报错退出。
+ * quietMs 默认 10 分钟：排队件被挡这么久就先回来报「可能卡住」和挡着的原因；调用方传了的照用。
  */
-export async function waitForTask({ taskId, timeoutMs, everyMs, sendCommand, sleep, now }) {
+export async function waitForTask({
+  taskId,
+  timeoutMs,
+  everyMs,
+  quietMs = 600_000,
+  sendCommand,
+  sleep,
+  now,
+}) {
   const result = await pollTask({
     taskId,
     timeoutMs,
     everyMs,
+    quietMs,
     stopStatuses: [...DONE_STATUSES, ...FAILED_STATUSES],
     sendCommand,
     ...(sleep === undefined ? {} : { sleep }),
@@ -439,6 +472,10 @@ export async function waitForTask({ taskId, timeoutMs, everyMs, sendCommand, sle
   }
   if (result.kind === 'failed') {
     return { code: 1, output: resultText(taskId, null, result.failure, result.center, false) };
+  }
+  // 可能卡住、超时都用同一份文案：带上状态和挡着的原因，命令行这边也别只说一句「还没交回」。
+  if (result.kind === 'quiet' || result.kind === 'timeout') {
+    return { code: 2, output: describeWait(result) };
   }
   return { code: 2, output: '还没交回\n' };
 }
