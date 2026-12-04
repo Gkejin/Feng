@@ -1,11 +1,14 @@
 /* global process, URL, setTimeout, clearTimeout */
 /** ACP 驱动核心（M5）：stdio JSON-RPC + 会话生命周期 + 事件投影 + 检查点。只依赖插件宿主下发的 job/stdio 能力。 */
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { isAbsolute } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ACP_DRIVER_PLUGIN_ID,
+  GROUPS_SESSION_DELETED_EVENT,
   isPluginCommandForTarget,
+  parseGroupsSessionDeletedEvent,
   questionAnswers,
   questionFieldsFrom,
   SESSION_ENV_EVENT,
@@ -71,6 +74,25 @@ export function defaultAgentArgs() {
  */
 export function defaultSessionCwd(dataDir) {
   return typeof dataDir === 'string' && dataDir.trim() !== '' ? dataDir.trim() : tmpdir();
+}
+
+/** 会话编号里有不安全字符时换成 h-<sha256 前 40 位>，和 member-feng 存会话记录的文件名同一规则。 */
+const SAFE_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
+/** 没显式给工作目录的会话，各自站在数据文件夹下的这个子目录里。 */
+const SESSION_DIR_NAME = '会话';
+
+function sessionDirNameOf(sessionId) {
+  return SAFE_SESSION_ID.test(sessionId)
+    ? sessionId
+    : `h-${createHash('sha256').update(sessionId, 'utf8').digest('hex').slice(0, 40)}`;
+}
+
+/**
+ * 一个会话自己的文件夹：<数据文件夹>/会话/<会话编号>。
+ * 成员的临时产物落在里面，会话彻底删掉时整目录一起删，不用再猜谁在里面留了什么。
+ */
+function sessionCwdIn(dataDir, sessionId) {
+  return join(defaultSessionCwd(dataDir), SESSION_DIR_NAME, sessionDirNameOf(sessionId));
 }
 
 function asRecord(value) {
@@ -329,6 +351,13 @@ function updateKind(sessionUpdate) {
 
 export function createAcpDriver(ctx, resources, options = {}) {
   const sessions = new Map();
+  /** 数据文件夹：没显式给工作目录的会话，目录落在它下面的「会话/<会话编号>」里。 */
+  const dataDir =
+    typeof options.dataDir === 'string' && options.dataDir.trim() !== ''
+      ? options.dataDir.trim()
+      : null;
+  /** 会话号 → 起会话时用的目录；界面或任务显式给了 cwd 的记成 explicit，删会话时不替用户删。 */
+  const sessionDirs = new Map();
   // 所有起进程/发话路径的唯一暂停权威。UI 插件只保留这份状态的投影。
   let readOnly = false;
   /** 只读前的模式按成员记，暂停重开后仍能恢复。 */
@@ -357,6 +386,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
   let active = null;
   let commandDispose = null;
   let decisionDispose = null;
+  let sessionDeletedDispose = null;
   let permissionSeq = 0;
   const traffic =
     options.traffic ??
@@ -434,6 +464,61 @@ export function createAcpDriver(ctx, resources, options = {}) {
     }
   }
 
+  /** 会话目录靠基座的受限文件接口建和删；拿不到这份能力就只给路径，不假装建过。 */
+  function dataFs() {
+    if (typeof ctx?.fs !== 'function' || dataDir === null) {
+      return null;
+    }
+    try {
+      const scoped = ctx.fs({ allow: [dataDir] });
+      return scoped !== null && typeof scoped === 'object' && typeof scoped.mkdir === 'function'
+        ? scoped
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** 起会话前把会话目录建出来：成员的临时产物才有地方落，删会话时整目录删。 */
+  async function ensureSessionDir(dir, payload) {
+    const fs = dataFs();
+    if (fs === null) {
+      return;
+    }
+    try {
+      await fs.mkdir(dir, { recursive: true });
+    } catch (error) {
+      throw cwdError(`会话目录建不出来：${dir}（${errorReason(error)}）`, payload);
+    }
+  }
+
+  /**
+   * 会话彻底删掉（不是进「最近删除」）时把这个会话的文件夹整个删掉。
+   * 目录本来就不在当没事；界面或任务显式给了 cwd 的，那份目录不是驱动建的，不替用户删。
+   */
+  async function forgetSessionDir(payload) {
+    const deleted = parseGroupsSessionDeletedEvent(payload);
+    if (deleted === null) {
+      return;
+    }
+    const known = sessionDirs.get(deleted.sessionId);
+    sessionDirs.delete(deleted.sessionId);
+    if (known?.explicit === true) {
+      return;
+    }
+    const dir = known?.dir ?? (dataDir === null ? null : sessionCwdIn(dataDir, deleted.sessionId));
+    const fs = dataFs();
+    if (dir === null || fs === null) {
+      return;
+    }
+    try {
+      await fs.remove(dir, { recursive: true, force: true });
+    } catch (error) {
+      // 成员进程还占着文件、目录被删掉一半：记一笔就完，不挡删会话本身，也不回给界面报错。
+      log('warn', `会话目录没删掉：${dir}（${errorReason(error)}）`);
+    }
+  }
+
   function errorReason(error) {
     if (error instanceof Error && error.message !== '') {
       return error.message;
@@ -441,9 +526,16 @@ export function createAcpDriver(ctx, resources, options = {}) {
     return typeof error === 'string' && error !== '' ? error : '未知错误';
   }
 
-  async function resolveStartCwd(payload) {
+  async function resolveStartCwd(payload, sessionId) {
     const requested = payload?.['cwd'];
     if (requested === undefined || requested === null || requested === '') {
+      // 没显式给就按会话分开：每个会话一个文件夹，成员的临时产物落在里面。
+      if (dataDir !== null && typeof sessionId === 'string' && sessionId !== '') {
+        const dir = sessionCwdIn(dataDir, sessionId);
+        await ensureSessionDir(dir, payload);
+        sessionDirs.set(sessionId, { dir, explicit: false });
+        return { cwd: dir, checked: false, requested: false };
+      }
       return { cwd: options.cwd ?? defaultSessionCwd(), checked: false, requested: false };
     }
     if (typeof requested !== 'string' || !isAbsolute(requested)) {
@@ -451,12 +543,18 @@ export function createAcpDriver(ctx, resources, options = {}) {
     }
     const scoped = scopedFsFor(requested);
     if (scoped === null) {
+      if (typeof sessionId === 'string' && sessionId !== '') {
+        sessionDirs.set(sessionId, { dir: requested, explicit: true });
+      }
       return { cwd: requested, checked: false, requested: true };
     }
     try {
       await scoped.list(requested);
     } catch {
       throw cwdError(`工作目录不存在、不可访问或不是文件夹：${requested}`, payload);
+    }
+    if (typeof sessionId === 'string' && sessionId !== '') {
+      sessionDirs.set(sessionId, { dir: requested, explicit: true });
     }
     return { cwd: requested, checked: true, requested: true };
   }
@@ -1472,7 +1570,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
     starting.set(sessionId, startEntry);
 
     try {
-      const cwdResolution = await resolveStartCwd(payload);
+      const cwdResolution = await resolveStartCwd(payload, sessionId);
       if (startEntry.stopRequested) {
         return await abortStarting(startEntry);
       }
@@ -1951,6 +2049,10 @@ export function createAcpDriver(ctx, resources, options = {}) {
 
   function apply(commandEvent = ACP_COMMAND_EVENT, intercept = null) {
     decisionDispose = ctx.on(APPROVAL_DECISION_EVENT, resolveDecision);
+    // 会话彻底删掉后把它的文件夹一起删；删不掉只记日志，不挡删会话。
+    sessionDeletedDispose = ctx.on(GROUPS_SESSION_DELETED_EVENT, (payload) => {
+      void forgetSessionDir(payload);
+    });
     commandDispose = ctx.on(commandEvent, (payload) => {
       const record = asRecord(payload);
       // 插件自定义命令先分派；返回 true 表示已经处理完，不再进 ACP 命令队列。
@@ -1992,6 +2094,8 @@ export function createAcpDriver(ctx, resources, options = {}) {
     commandDispose = null;
     stopListening(decisionDispose);
     decisionDispose = null;
+    stopListening(sessionDeletedDispose);
+    sessionDeletedDispose = null;
     for (const session of [...sessions.values()]) {
       await close({ sessionId: session.sessionId });
     }

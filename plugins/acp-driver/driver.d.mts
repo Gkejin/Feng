@@ -29,6 +29,13 @@ export interface AcpDriverFsScope {
 
 export interface AcpDriverScopedFs {
   list(path: string): Promise<string[]>;
+  /** 建会话目录用；基座给的受限接口都有，测试里的假接口可以只给 list。 */
+  mkdir?(path: string, options?: { readonly recursive?: boolean }): Promise<void>;
+  /** 删会话目录用；force 让「本来就不在」不算错。 */
+  remove?(
+    path: string,
+    options?: { readonly recursive?: boolean; readonly force?: boolean },
+  ): Promise<void>;
 }
 
 export interface AcpDriverContext {
@@ -56,6 +63,8 @@ export interface AcpDriverMemberDefinition {
 
 export interface CreateAcpDriverOptions {
   readonly cwd?: string;
+  /** 数据文件夹：没显式给工作目录的会话落在它下面的「会话/<会话编号>」。 */
+  readonly dataDir?: string;
   readonly agentCommand?: string;
   readonly agentArgs?: readonly string[];
   /** 会话建好后要覆盖的 config option 值，按 configId 逐项下发 session/set_config_option。 */

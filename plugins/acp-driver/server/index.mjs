@@ -31,6 +31,8 @@ export default async function apply(ctx, resources, options = {}) {
   const driver = createAcpDriver(ctx, resources, {
     // 成员进程的默认工作目录用数据文件夹：站在「程序」里会挡启动器换版改名。
     cwd: defaultSessionCwd(resources?.['dataDir']),
+    // 没显式给工作目录的会话落在「数据/会话/<会话编号>」里，删会话时整目录删。
+    dataDir: resources?.['dataDir'],
     resolveLaunch: (memberId, overrides) => {
       if (e2eFakeMembers && memberId !== 'fake-member') {
         if (!fakeReported.has(memberId)) {
