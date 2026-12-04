@@ -214,16 +214,19 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `GROUPS_STATE_EVENT` | 常量 |  |
 | `GROUPS_PREVIEW_EVENT` | 常量 |  |
 | `GROUPS_TIMELINE_EVENT` | 常量 |  |
+| `GROUPS_SESSION_DELETED_EVENT` | 常量 | 一个会话被彻底删除（不是进「最近删除」）：别的插件据此清自己那份文件和登记。 |
 | `AVATAR_UPDATED_EVENT` | 常量 |  |
 | `AVATAR_UPLOAD_CHANNEL` | 常量 |  |
 | `AVATAR_GET_CHANNEL` | 常量 |  |
 | `GroupsStateEvent` | 接口 |  |
 | `GroupsTimelineEvent` | 接口 | 群会话时间线的增量：成员边生成边推，界面按条目 id 覆盖本地那一条，不必每来一个字就重拉整份群状态。running 是这个会话里还在回话的成员编号。 |
 | `GroupsPreviewEvent` | 接口 |  |
+| `GroupsSessionDeletedEvent` | 接口 | 会话被彻底删掉了：sessionId 是被删的那个会话，memberIds 是在这个会话里说过话的成员编号，别的插件按这两样清自己的文件与登记，插件之间不直接碰对方数据。 |
 | `AvatarUpdatedEvent` | 接口 |  |
 | `AvatarUploadRequest` | 接口 |  |
 | `AvatarView` | 接口 |  |
 | `parseGroupsPreviewEvent(value)` | 函数 |  |
+| `parseGroupsSessionDeletedEvent(value)` | 函数 |  |
 | `parseGroupsTimelineEvent(value)` | 函数 |  |
 | `parseAvatarUpdatedEvent(value)` | 函数 |  |
 
@@ -287,8 +290,8 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `findRepeatedConclusions、RepeatedConclusion、RepeatedConclusionOptions` | 转出 | 从 ./repeated-conclusions.js |
 | `BaseRuntimeAddress` | 转出 | 从 ./base-runtime.js |
 | `ACP_DRIVER_PLUGIN_ID、BASE_PLUGIN_EVENT_OWNERS、PLUGIN_COMMAND_ROUTES、PLUGIN_EVENT_OWNERS、PLUGIN_TARGET_FIELD、isBasePluginEvent、isPluginCommandForTarget、pluginCommandRoute、pluginEventOwner、withPluginSource` | 转出 | 从 ./plugin-event-owners.js |
-| `AVATAR_UPLOAD_CHANNEL、AVATAR_GET_CHANNEL、parseGroupsTimelineEvent` | 转出 | 从 ./groups.js |
-| `AvatarUpdatedEvent、AvatarUploadRequest、AvatarView、GroupsPreviewEvent、GroupsStateEvent、GroupsTimelineEvent` | 转出 | 从 ./groups.js |
+| `AVATAR_UPLOAD_CHANNEL、AVATAR_GET_CHANNEL、parseGroupsSessionDeletedEvent、parseGroupsTimelineEvent` | 转出 | 从 ./groups.js |
+| `AvatarUpdatedEvent、AvatarUploadRequest、AvatarView、GroupsPreviewEvent、GroupsSessionDeletedEvent、GroupsStateEvent、GroupsTimelineEvent` | 转出 | 从 ./groups.js |
 | `DISPATCH_NOTICE_KINDS、isSelfReleaseView、isSubmittableDecision、parseDecisionOption、parseDispatchEvent` | 转出 | 从 ./m9.js |
 | `DispatchNoticeKind、DecisionConfidence、DecisionGateStatus、DecisionGateView、DecisionOptionView、DispatchEvent、DispatchNoticeEvent、DispatchOperationView、DispatchStateEvent、DispatchStateView、ScheduleView、SelfReleaseView、TaskBoardEvent、TaskBoardLogEvent、TaskBoardLogView、TaskBoardStateEvent、TaskBoardStateView、TaskStatus、TaskView、UsageByGroupView` | 转出 | 从 ./m9.js |
 | `TASK_HANDOFF_DOCUMENT_NAMES、CanvasImportArgs、CanvasImportCanceled、CanvasImportFile、CanvasImportResult、CanvasImportSkipped、CanvasExportArgs、CanvasExportCanceled、CanvasExportFailed、CanvasExportFile、CanvasExportResult、TaskDeliveryFileArgs、TaskDeliveryFileResult、TaskHandoffCanceled、TaskHandoffDocumentName、TaskHandoffFileRef、TaskHandoffFolderArgs、TaskHandoffFolderResult、TaskHandoffSessionArgs、TaskHandoffSessionResult、TaskHandoffWriteArgs、TaskHandoffWriteResult` | 转出 | 从 ./host-bridge.js |

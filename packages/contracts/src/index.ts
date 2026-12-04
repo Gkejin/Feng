@@ -54,6 +54,7 @@ import {
 import type {
   AvatarUpdatedEvent as AvatarUpdatedEventT,
   GroupsPreviewEvent as GroupsPreviewEventT,
+  GroupsSessionDeletedEvent as GroupsSessionDeletedEventT,
   GroupsStateEvent as GroupsStateEventT,
   GroupsTimelineEvent as GroupsTimelineEventT,
 } from './groups.js';
@@ -61,25 +62,34 @@ import {
   AVATAR_UPDATED_EVENT,
   GROUPS_COMMAND_EVENT,
   GROUPS_PREVIEW_EVENT,
+  GROUPS_SESSION_DELETED_EVENT,
   GROUPS_STATE_EVENT,
   GROUPS_TIMELINE_EVENT,
   parseAvatarUpdatedEvent,
   parseGroupsPreviewEvent,
+  parseGroupsSessionDeletedEvent,
   parseGroupsTimelineEvent,
 } from './groups.js';
 export {
   GROUPS_COMMAND_EVENT,
+  GROUPS_SESSION_DELETED_EVENT,
   GROUPS_STATE_EVENT,
   GROUPS_TIMELINE_EVENT,
   AVATAR_UPDATED_EVENT,
   GROUPS_PREVIEW_EVENT,
 };
-export { AVATAR_UPLOAD_CHANNEL, AVATAR_GET_CHANNEL, parseGroupsTimelineEvent } from './groups.js';
+export {
+  AVATAR_UPLOAD_CHANNEL,
+  AVATAR_GET_CHANNEL,
+  parseGroupsSessionDeletedEvent,
+  parseGroupsTimelineEvent,
+} from './groups.js';
 export type {
   AvatarUpdatedEvent,
   AvatarUploadRequest,
   AvatarView,
   GroupsPreviewEvent,
+  GroupsSessionDeletedEvent,
   GroupsStateEvent,
   GroupsTimelineEvent,
 } from './groups.js';
@@ -673,6 +683,7 @@ export type PluginEvent =
   | GroupsStateEventT
   | GroupsTimelineEventT
   | GroupsPreviewEventT
+  | GroupsSessionDeletedEventT
   | AvatarUpdatedEventT
   | AcpEvent
   | ApprovalStateEvent
@@ -840,6 +851,9 @@ export function parsePluginEvent(value: unknown): PluginEvent | null {
   }
   if (type === GROUPS_PREVIEW_EVENT) {
     return parseGroupsPreviewEvent(value);
+  }
+  if (type === GROUPS_SESSION_DELETED_EVENT) {
+    return parseGroupsSessionDeletedEvent(value);
   }
   if (type === AVATAR_UPDATED_EVENT) {
     return parseAvatarUpdatedEvent(value);

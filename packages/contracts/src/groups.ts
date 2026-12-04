@@ -11,6 +11,8 @@ export const GROUPS_COMMAND_EVENT = 'groups/command';
 export const GROUPS_STATE_EVENT = 'groups/state';
 export const GROUPS_PREVIEW_EVENT = 'groups/preview';
 export const GROUPS_TIMELINE_EVENT = 'groups/timeline';
+/** 一个会话被彻底删除（不是进「最近删除」）：别的插件据此清自己那份文件和登记。 */
+export const GROUPS_SESSION_DELETED_EVENT = 'groups/session-deleted';
 export const AVATAR_UPDATED_EVENT = 'avatar/updated';
 export const AVATAR_UPLOAD_CHANNEL = 'avatar:upload';
 export const AVATAR_GET_CHANNEL = 'avatar:get';
@@ -41,6 +43,17 @@ export interface GroupsPreviewEvent {
   readonly instanceId?: string;
   readonly opens?: number;
   readonly sources?: readonly Record<string, unknown>[];
+}
+
+/**
+ * 会话被彻底删掉了：sessionId 是被删的那个会话，memberIds 是在这个会话里说过话的成员编号，
+ * 别的插件按这两样清自己的文件与登记，插件之间不直接碰对方数据。
+ */
+export interface GroupsSessionDeletedEvent {
+  readonly type: typeof GROUPS_SESSION_DELETED_EVENT;
+  readonly pluginId: string;
+  readonly sessionId: string;
+  readonly memberIds: readonly string[];
 }
 
 export interface AvatarUpdatedEvent {
@@ -90,6 +103,27 @@ export function parseGroupsPreviewEvent(value: unknown): GroupsPreviewEvent | nu
     ...(typeof value['instanceId'] === 'string' ? { instanceId: value['instanceId'] } : {}),
     ...(typeof value['opens'] === 'number' ? { opens: value['opens'] } : {}),
     ...(Array.isArray(sources) ? { sources } : {}),
+  };
+}
+
+export function parseGroupsSessionDeletedEvent(value: unknown): GroupsSessionDeletedEvent | null {
+  if (
+    !isRecord(value) ||
+    value['type'] !== GROUPS_SESSION_DELETED_EVENT ||
+    !isNonEmptyString(value['pluginId']) ||
+    !isNonEmptyString(value['sessionId'])
+  ) {
+    return null;
+  }
+  const memberIds = value['memberIds'];
+  if (!Array.isArray(memberIds) || !memberIds.every((id: unknown) => typeof id === 'string')) {
+    return null;
+  }
+  return {
+    type: GROUPS_SESSION_DELETED_EVENT,
+    pluginId: value['pluginId'],
+    sessionId: value['sessionId'],
+    memberIds,
   };
 }
 

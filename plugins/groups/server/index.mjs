@@ -68,6 +68,7 @@ const GROUPS_COMMAND_EVENT = 'groups/command';
 const GROUPS_STATE_EVENT = 'groups/state';
 const GROUPS_PREVIEW_EVENT = 'groups/preview';
 const GROUPS_TIMELINE_EVENT = 'groups/timeline';
+const GROUPS_SESSION_DELETED_EVENT = 'groups/session-deleted';
 const ACP_COMMAND_EVENT = 'acp/command';
 const ACP_PAUSE_EVENT = 'acp/pause';
 const APPROVAL_DECISION_EVENT = 'approvals/decision';
@@ -395,13 +396,25 @@ export default async function apply(ctx, resources) {
     return result;
   }
 
-  /** 彻底删一个会话：内存和库里连消息一起删。成员还在回话就不删，返回 false。 */
+  /** 彻底删一个会话：内存和库里连消息一起删，删成了再广播出去。成员还在回话就不删，返回 false。 */
   function purge(sessionId) {
-    const messageIds = state.messages
-      .filter((message) => message.sessionId === sessionId)
-      .map((message) => message.id);
+    const messages = state.messages.filter((message) => message.sessionId === sessionId);
+    const messageIds = messages.map((message) => message.id);
+    // 说过话的成员要跟着事件发出去：会话一删就查不到了，别的插件还得按成员清自己的会话记录。
+    const memberIds = [
+      ...new Set(
+        messages.map((message) => message.memberId).filter((memberId) => str(memberId) !== ''),
+      ),
+    ].filter((memberId) => memberId !== 'user');
     if (deleteSession(state, sessionId) === null) return false;
     persistence.deleteSession(sessionId, messageIds);
+    // 插件之间不碰对方数据：只报「这个会话没了、里面有谁」，各插件自己清自己的文件和登记。
+    ctx.emit(GROUPS_SESSION_DELETED_EVENT, {
+      type: GROUPS_SESSION_DELETED_EVENT,
+      pluginId: PLUGIN_ID,
+      sessionId,
+      memberIds,
+    });
     return true;
   }
 
