@@ -287,7 +287,13 @@ function centerResultOf(reply: unknown): { ok: boolean; error: string } {
 
 /** 报平安间隔：照方案每 30 秒一次，跟模型轮次、工具执行都无关。 */
 const HEARTBEAT_INTERVAL_MS = 30_000;
-/** 没在跑工具时 doing 写这个。 */
+/** 请求发出后、第一个流事件前：上游还没回话。 */
+const WAITING_DOING = '等模型回话';
+/** 收到思考增量：模型正在想。 */
+const REASONING_DOING = '模型在想';
+/** 收到正文或工具调用增量：模型正在写回复。 */
+const WRITING_DOING = '在写回复';
+/** 没在跑工具、也没有新流事件时 doing 写这个。 */
 const THINKING_DOING = '在想下一步';
 
 /** 工具参数里的超时换成毫秒：timeout 按秒算，timeoutMs 按毫秒算；run_code 用整段程序时限。 */
@@ -967,16 +973,21 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     return result;
   };
 
-  /** 报平安时带的当前动作：默认在想下一步；工具起落时换。 */
+  /** 报平安时带的当前动作：请求一发出就是等模型回话；流事件与工具起落时换。 */
   const doingState = {
-    text: THINKING_DOING,
+    text: WAITING_DOING,
     since: Date.now(),
     timeoutMs: undefined as number | undefined,
   };
-  /** 换当前动作：起点记现在，超时只在工具自带时带。 */
+  /** 本次请求的起点与首个流事件是否已记：每次请求（turn_start）重置。 */
+  let requestStartMs = doingState.since;
+  let firstEventLogged = false;
+  /** 换当前动作：只有文字真的变了才改起点；状态没变就保持 doingSince，超时只在工具自带时带。 */
   const updateDoing = (text: string, timeoutMs?: number): void => {
-    doingState.text = text;
-    doingState.since = Date.now();
+    if (doingState.text !== text) {
+      doingState.text = text;
+      doingState.since = Date.now();
+    }
     doingState.timeoutMs = timeoutMs;
   };
   /** 报一次平安：sendTaskCommand 自己记回执；桥抛错在这里记一行，绝不影响干活、退出。 */
@@ -1311,6 +1322,36 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
 
   const skipped = new Set(['message_update', 'tool_execution_update']);
   agent.subscribe((event) => {
+    if (event.type === 'turn_start') {
+      // 一次模型请求开始：先报等模型回话，记下起点，等第一个流事件。
+      requestStartMs = Date.now();
+      firstEventLogged = false;
+      updateDoing(WAITING_DOING);
+    }
+    if (event.type === 'message_start' && event.message.role === 'assistant' && !firstEventLogged) {
+      // 助手消息的 start 就是第一个流事件：记这次请求等多久才回话。
+      firstEventLogged = true;
+      log(JSON.stringify({ type: 'first_event', ms: Date.now() - requestStartMs }));
+    }
+    if (event.type === 'message_update') {
+      const streamEventType = event.assistantMessageEvent.type;
+      if (
+        streamEventType === 'thinking_start' ||
+        streamEventType === 'thinking_delta' ||
+        streamEventType === 'thinking_end'
+      ) {
+        updateDoing(REASONING_DOING);
+      } else if (
+        streamEventType === 'text_start' ||
+        streamEventType === 'text_delta' ||
+        streamEventType === 'text_end' ||
+        streamEventType === 'toolcall_start' ||
+        streamEventType === 'toolcall_delta' ||
+        streamEventType === 'toolcall_end'
+      ) {
+        updateDoing(WRITING_DOING);
+      }
+    }
     if (event.type === 'tool_execution_start') {
       // 按工具名记下这个会话写过哪些文件：共享主仓交回时只认这一份，不读 git。
       const written = writtenPathOf(event.toolName, event.args, cwd);

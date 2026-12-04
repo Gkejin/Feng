@@ -50,6 +50,7 @@ type LogEvent =
   | { type: 'error'; message: string; reason?: string }
   | { type: 'task_board'; action: string; ok: boolean; error: string }
   | { type: 'request_budget'; level: string; 请求次数: number }
+  | { type: 'first_event'; ms: number }
   | AgentEvent;
 
 function parseLog(line: string): LogEvent {
@@ -2302,7 +2303,7 @@ describe('命令行挂任务中心', () => {
     expect(beats).toHaveLength(1);
     expect(beats[0]?.payload.input).toMatchObject({
       pid: process.pid,
-      doing: '在想下一步',
+      doing: '等模型回话',
       doingSince: Date.parse('2026-01-01T00:00:00.000Z'),
     });
     expect(beats[0]?.payload.input).not.toHaveProperty('doingTimeoutMs');
@@ -2381,12 +2382,134 @@ describe('命令行挂任务中心', () => {
       () => bridge.calls.filter((call) => call.payload.action === 'heartbeat').length >= 2,
     );
     const after = bridge.calls.filter((call) => call.payload.action === 'heartbeat')[1];
-    expect(after?.payload.input.doing).toBe('在想下一步');
+    expect(after?.payload.input.doing).toBe('等模型回话');
     expect(after?.payload.input).not.toHaveProperty('doingTimeoutMs');
     releaseSecond?.(replyOf('状态：做完'));
     await running;
   });
 
+  it('流事件让 doing 依次变化、doingSince 只在状态变时更新、first_event 记耗时', async () => {
+    const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+    const bridge = fakeTaskBridge();
+    const ticker = manualTicker();
+    const firstStream = createAssistantMessageEventStream();
+    let turns = 0;
+    let releaseRun: (result: PtcRunResult) => void = () => undefined;
+    const runGate = new Promise<PtcRunResult>((resolve) => {
+      releaseRun = resolve;
+    });
+    const streamFn: StreamFn = () => {
+      turns += 1;
+      if (turns === 1) return firstStream;
+      const stream = createAssistantMessageEventStream();
+      queueMicrotask(() => {
+        stream.push({ type: 'start', partial: message({ content: [], stopReason: 'stop' }) });
+        stream.push({ type: 'done', reason: 'stop', message: replyOf('状态：做完') });
+      });
+      return stream;
+    };
+    const lines: string[] = [];
+    const running = runCli(
+      { task: '算一下', taskId: 't', mode: 'ptc' },
+      {
+        settings,
+        streamFn,
+        sessionsDir: tempSessionsDir(),
+        log: (line) => lines.push(line),
+        taskBridge: bridge,
+        ptcRuntime: { run: () => runGate },
+        setIntervalFn: ticker.setIntervalFn,
+        clearIntervalFn: ticker.clearIntervalFn,
+      },
+    );
+    const lastBeat = (): Record<string, unknown> | undefined =>
+      bridge.calls.filter((call) => call.payload.action === 'heartbeat').at(-1)?.payload.input;
+    const beat = async (): Promise<void> => {
+      ticker.tick();
+      await sleep(0);
+    };
+    const until = async (check: () => boolean, rounds = 400): Promise<void> => {
+      for (let i = 0; i < rounds && !check(); i += 1) await sleep(5);
+      if (!check()) throw new Error('等太久了');
+    };
+
+    // 1) 请求已发出、第一个流事件前：等模型回话。
+    await until(() => turns >= 1);
+    await beat();
+    expect(lastBeat()?.['doing']).toBe('等模型回话');
+    const sinceWait = lastBeat()?.['doingSince'] as number;
+
+    // 2) start 到达：记一行 first_event，耗时是从 turn_start 起算的真实毫秒数。
+    await sleep(40);
+    firstStream.push({ type: 'start', partial: message({ content: [], stopReason: 'stop' }) });
+    await until(() => lines.some((line) => line.includes('"type":"first_event"')));
+    const firstEvent = lines.map(parseLog).find((e) => e.type === 'first_event') as
+      { type: string; ms: number } | undefined;
+    expect(firstEvent?.ms).toBeGreaterThanOrEqual(30);
+    expect(firstEvent?.ms).toBeLessThan(1000);
+
+    // 3) 思考增量：模型在想；状态变了，doingSince 更新。
+    firstStream.push({
+      type: 'thinking_delta',
+      contentIndex: 0,
+      delta: '想',
+      partial: message({ content: [{ type: 'thinking', thinking: '想' }], stopReason: 'stop' }),
+    });
+    await sleep(20);
+    await beat();
+    expect(lastBeat()?.['doing']).toBe('模型在想');
+    const sinceThink = lastBeat()?.['doingSince'] as number;
+    expect(sinceThink).toBeGreaterThanOrEqual(sinceWait);
+
+    // 4) 再来一条思考增量：状态没变，doingSince 不动。
+    await sleep(20);
+    firstStream.push({
+      type: 'thinking_delta',
+      contentIndex: 0,
+      delta: '法',
+      partial: message({ content: [{ type: 'thinking', thinking: '想法' }], stopReason: 'stop' }),
+    });
+    await sleep(20);
+    await beat();
+    expect(lastBeat()?.['doing']).toBe('模型在想');
+    expect(lastBeat()?.['doingSince']).toBe(sinceThink);
+
+    // 5) 正文增量：在写回复；状态变了，doingSince 更新。
+    await sleep(20);
+    firstStream.push({
+      type: 'text_delta',
+      contentIndex: 0,
+      delta: '写',
+      partial: message({ content: [{ type: 'text', text: '写' }], stopReason: 'stop' }),
+    });
+    await sleep(20);
+    await beat();
+    expect(lastBeat()?.['doing']).toBe('在写回复');
+    expect(lastBeat()?.['doingSince'] as number).toBeGreaterThan(sinceThink);
+
+    // 6) 工具调用随 done 到达、工具执行中：报工具名。
+    firstStream.push({
+      type: 'done',
+      reason: 'stop',
+      message: message({
+        stopReason: 'toolUse',
+        content: [
+          {
+            type: 'toolCall',
+            id: 'tc',
+            name: RUN_CODE_TOOL_NAME,
+            arguments: { code: 'inspect(1)', description: '算一下' },
+          },
+        ] as AssistantMessage['content'],
+      }),
+    });
+    await until(() => lines.some((line) => line.includes('"type":"tool_execution_start"')));
+    await beat();
+    expect(String(lastBeat()?.['doing'])).toContain(RUN_CODE_TOOL_NAME);
+
+    releaseRun({ ok: true });
+    await running;
+  });
   it('会话结束后不再报平安', async () => {
     const bridge = fakeTaskBridge();
     const ticker = manualTicker();
