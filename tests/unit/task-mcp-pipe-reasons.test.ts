@@ -5,7 +5,7 @@ import {
   type TaskMcpPipeSocket,
 } from '../../packages/contracts/src/task-mcp-pipe';
 
-const TOKEN = 'super-secret-token-xyz';
+const TOKEN = 'test-token';
 
 function makeSocket() {
   let dataListener: ((chunk: string) => void) | undefined;
