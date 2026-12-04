@@ -2618,6 +2618,8 @@ export default async function apply(ctx, resources) {
         const result = center['requeue'](DISPATCHER_ACTOR, {
           taskId,
           reason: '右栏停下，放回队里',
+          // 停下的件停在队里等人点「接着派」：派活下一拍不再领走重做。
+          hold: true,
         });
         requeued = result?.ok === true;
         if (!requeued) error = str(result?.error, '没回应');

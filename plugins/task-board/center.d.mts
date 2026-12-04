@@ -75,6 +75,8 @@ export interface CenterTask {
   container?: boolean;
   /** 界面发得粗、等主助手补全步骤和写范围的：待领但不自动派。 */
   needsSplit?: boolean;
+  /** 右栏「停下」放回的件停在队里等人点「接着派」：自动派活不领它。 */
+  held?: boolean;
   status: TaskStatus;
   version: number;
   versionNote: string;
@@ -277,6 +279,7 @@ export function sweep(center: Center, now: number): ActionResult;
 export function setPaused(center: Center, actor: Actor, paused: boolean, now: number): ActionResult;
 export function current(center: Center, actor: Actor, input: unknown): ActionResult;
 export function requeue(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
+export function release(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
 export function recordUsage(
   center: Center,
   actor: Actor,

@@ -254,7 +254,8 @@ function normalizeTask(task) {
     ? loaded.failures.filter((item) => isRecord(item))
     : [];
   // doneBySelf：主会话自己做完直接打勾的（没经成员领和交），报表靠它单独统计，不拉低成员耗时。
-  for (const field of ['readOnly', 'moreRounds', 'container', 'needsSplit', 'doneBySelf']) {
+  // held：右栏「停下」放回的件停在队里，等人点「接着派」；正常放回是 false。
+  for (const field of ['readOnly', 'moreRounds', 'container', 'needsSplit', 'doneBySelf', 'held']) {
     if (typeof loaded[field] !== 'boolean') loaded[field] = false;
   }
   // 重活标记：老存档没有按 null（不表态，派活照文字认）；只认 true/false。
@@ -688,6 +689,8 @@ export function edit(center, actor, input, now) {
     updatedAt: now,
     // 主助手补全了步骤、怎么验、写范围：不再待拆，派活程序可以自动派了。
     needsSplit: false,
+    // 改过的件不再是「停下等人接着派」：停住记号跟着清掉，照常排队。
+    held: false,
   });
   const events = [event(task.id, actor, 'edited', `改成第 ${task.version} 版：${note}`, now)];
   if (
@@ -842,6 +845,8 @@ export function blockedReason(center, task, memberId = '', viewIndex = null) {
   if (center.paused) return '待恢复安排';
   if (task.proposal) return '成员提出的，等主助手同意后才能接手';
   if (task.status !== STATUS.open) return STATUS_LABELS[task.status];
+  // 停下放回的件停在队里等人点「接着派」：自动派活的选件和领件都跳过它。
+  if (task.held) return '已停下，点接着派再派';
   if (task.container || !leafIn(center, task, viewIndex)) return '有下级，领下级';
   if (task.needsSplit) return '等主助手补步骤';
   if (task.pinnedMember !== '' && memberId !== '' && task.pinnedMember !== memberId) {
@@ -1078,6 +1083,8 @@ function closeSegment(task, now) {
  * 退回次数照留，下一个领到的人从任务卡里看得到上次没过的原因。
  */
 export function requeue(center, actor, input, now) {
+  // 界面「接着派」和派活的放回是同一件事：清掉停住、照常排队；用户身份只认停住的件（见 release）。
+  if (str(actor?.role) === 'user') return release(center, actor, input, now);
   const denied = checkRole(center, actor, ['dispatcher']);
   if (denied !== '') return fail(denied);
   const found = claimedBy(center, actor, input);
@@ -1088,9 +1095,27 @@ export function requeue(center, actor, input, now) {
   task.lastMemberId = task.claim.memberId;
   task.lastSessionId = task.claim.sessionId;
   task.claim = null;
+  // 右栏「停下」放回的带 hold：记 held 停在队里，派活不领，等人点「接着派」；别的放回照常排队。
+  task.held = record.hold === true;
   task.updatedAt = now;
   const reason = str(record.reason) || '放回队里重派';
   return done(task, [event(task.id, actor, 'requeued', reason, now)]);
+}
+
+/**
+ * 接着派：清掉「停下」留在件上的停住记号，重新照常排队等派。
+ * 只给界面用户：停下是用户在右栏点的，放行也由用户点；调度和派活不从这里放行。
+ */
+export function release(center, actor, input, now) {
+  const denied = checkRole(center, actor, ['user']);
+  if (denied !== '') return fail(denied);
+  const record = isRecord(input) ? input : {};
+  const task = center.tasks.get(str(record.taskId));
+  if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
+  if (task.held !== true) return fail('这件没有停下，不用接着派');
+  task.held = false;
+  task.updatedAt = now;
+  return done(task, [event(task.id, actor, 'released', '接着派：清掉停住，照常排队', now)]);
 }
 
 export function renew(center, actor, input, now) {
@@ -1569,6 +1594,8 @@ export function reassign(center, actor, input, now) {
   if (selfClaimed) closeSegment(task, now);
   task.status = STATUS.open;
   task.claim = null;
+  // 放回队里（换人或不换）就不再是停下等人接着派：停住记号清掉。
+  task.held = false;
   task.pinnedMember = memberId;
   if (memberId !== '' && memberId !== task.lastMemberId) task.attempt = 0;
   // 主脑点名给谁，就是认为他现在能做了（比如重新登录过）：他在这件上的失败不再拦着。
@@ -1934,6 +1961,8 @@ export function viewCenter(center, now) {
       return {
         ...clone(task),
         needsSplit: task.needsSplit === true,
+        // 停下放回的件：右栏这一行给「接着派」，别处不领。
+        held: task.held === true,
         moreRounds: task.moreRounds === true,
         // 重活标记：true/false 是派活发布的表态，null 是没写、派活照文字认。
         heavy: typeof task.heavy === 'boolean' ? task.heavy : null,

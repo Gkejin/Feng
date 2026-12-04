@@ -149,7 +149,7 @@ describe('右栏「停下」：按任务编号停掉会话再放回排队', () =
     expect(h.stopOps()).toEqual(['cancel']);
     // 停完是排队待领，不是作废，也不是失联。
     expect(h.taskOf('stop-soft')?.status).toBe('open');
-    expect(h.taskOf('stop-soft')?.statusLabel).toBe('待接手');
+    expect(h.taskOf('stop-soft')?.statusLabel).toBe('排队中');
     const kinds = h.eventsOf('stop-soft').map((item) => item.kind);
     expect(kinds).toContain('requeued');
     expect(kinds).not.toContain('cancelled');

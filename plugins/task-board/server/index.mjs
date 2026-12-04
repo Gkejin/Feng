@@ -416,6 +416,9 @@ export default async function apply(ctx, resources) {
         tasks: wanted === null ? all : all.filter((task) => wanted.includes(task.id)),
       };
       return;
+    } else if (action === 'release') {
+      // 界面「接着派」：清掉停下留的停住记号；状态机的 release 只放用户角色，经放回排队那条路进来。
+      result = center.act('requeue', actor, { ...input, hold: false });
     } else {
       // 直写桥可能在后台往库里写了新任务，内存里还没有：找不到就先重读一次库再动作。
       const taskId = str(input.taskId);
