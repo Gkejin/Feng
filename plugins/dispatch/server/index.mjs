@@ -299,10 +299,14 @@ export default async function apply(ctx, resources) {
     return true;
   }
 
-  /** 把重派的会话记进调度器会话表，免得下一拍被当成没会话跟着的又放回队里。 */
-  function rememberCenterSession(nextTask, sessionId, taskId, memberId) {
+  /**
+   * 把会话记进调度器会话表，免得下一拍被当成没会话跟着的又放回队里。
+   * external：这条会话是派活按中心里已有的编号领下来起的，交回由派活这一侧写回中心，那边只续租、放登记。
+   */
+  function rememberCenterSession(nextTask, sessionId, taskId, memberId, external = false) {
     if (centerDispatcher === null) return;
     centerDispatcher.sessions.set(sessionId, {
+      ...(external ? { external: true } : {}),
       taskId,
       memberId,
       model: str(nextTask['claim']?.['model']),
@@ -552,12 +556,83 @@ export default async function apply(ctx, resources) {
     return scope.length > 0 ? scope : ['*'];
   }
 
-  /** 发旧队列的同时往任务中心发布一件，记清标题、派给谁、只读还是改文件。 */
+  /** 任务中心里同编号的那件；没有就是 null。 */
+  function centerTaskOf(center, taskId) {
+    try {
+      const current = typeof center['view'] === 'function' ? center['view']() : null;
+      const tasks = Array.isArray(current?.tasks) ? current.tasks : [];
+      return tasks.find((item) => isRecord(item) && item['id'] === taskId) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** 某一步没挂上任务中心：落一条事件进事件表（事后查得到），再发一句提示，不静默吞掉。 */
+  function noteCenterStep(center, taskId, title, kind, text) {
+    if (center !== null && typeof center['note'] === 'function') {
+      try {
+        center['note'](DISPATCHER_ACTOR, { taskId, kind, text });
+      } catch {
+        // 连事件也记不上：下面的提示照发，不因为记不上就不报。
+      }
+    }
+    emitNotice('task_center', `任务中心没记上「${title}」：${text}`);
+  }
+
+  /**
+   * 中心里已经有这个编号（用户先在任务中心建好这件，再让派活按编号派）：替成员领下来接着做。
+   * 领不到就退回标成「自己在做」，免得中心那件一直停在待领、被任务中心派活再派一遍。
+   * 会话登记进调度器会话表，让那条路认得出这条会话、替它续租，不把它当成丢了会话的孤儿。
+   */
+  function attachToCenter(center, record, taskId, sessionId, memberId, title) {
+    const claimed = center['claim']?.(DISPATCHER_ACTOR, { taskId, memberId, sessionId });
+    const started =
+      claimed?.ok === true
+        ? claimed
+        : center['startBySelf']?.(SCHEDULER_ACTOR, {
+            taskId,
+            who: memberId,
+            note: `经 dispatch_task 派出，${memberLabel(memberId)} 在做`,
+          });
+    if (started?.ok !== true) {
+      noteCenterStep(
+        center,
+        taskId,
+        title,
+        'dispatch_attach_failed',
+        `领不下来：${str(claimed?.error, '没回应')}；标成在做也没成：${str(started?.error, '没回应')}`,
+      );
+      return null;
+    }
+    const task = isRecord(started['task']) ? started['task'] : {};
+    const mirror = {
+      taskId,
+      memberId,
+      title: str(task['title'], title),
+      doing: true,
+      source: 'claim',
+      renewedAt: Date.now(),
+      requesterConversationId: str(record['requesterConversationId']),
+    };
+    centerMirror.set(sessionId, mirror);
+    // 真领下来的才登记会话：退回「自己在做」的那件没有成员会话，交回由派活这一侧写回中心。
+    if (claimed?.ok === true) rememberCenterSession(task, sessionId, taskId, memberId, true);
+    return mirror;
+  }
+
+  /**
+   * 发旧队列的同时往任务中心挂一件：中心里已经有同编号的（用户先建的）就领下来，查不到才发布。
+   * 返回的镜像记着这件是发布来的还是领来的，成员那一轮出结果时按来源收尾。
+   */
   function publishToCenter(record, taskId, sessionId, memberId) {
     const center = centerOf();
     if (center === null || typeof center['publish'] !== 'function') return null;
     const title = str(record['title'], '未命名任务');
     const text = str(record['text']);
+    // 编号已经有了：发布会被「任务编号已经有了」挡下，中心那件就永远停在待领，还会被再派一遍。
+    if (centerTaskOf(center, taskId) !== null) {
+      return attachToCenter(center, record, taskId, sessionId, memberId, title);
+    }
     const readOnly = record['readOnly'] === true;
     const published = center['publish'](SCHEDULER_ACTOR, {
       id: taskId,
@@ -574,7 +649,13 @@ export default async function apply(ctx, resources) {
       fromDispatch: true,
     });
     if (published?.ok !== true) {
-      emitNotice('task_center', `任务中心没记上「${title}」：${str(published?.error, '没回应')}`);
+      noteCenterStep(
+        center,
+        taskId,
+        title,
+        'dispatch_attach_failed',
+        `发布没成：${str(published?.error, '没回应')}`,
+      );
       return null;
     }
     const mirror = {
@@ -582,6 +663,7 @@ export default async function apply(ctx, resources) {
       memberId,
       title,
       doing: false,
+      source: 'publish',
       renewedAt: 0,
       requesterConversationId: str(record['requesterConversationId']),
     };
@@ -591,6 +673,8 @@ export default async function apply(ctx, resources) {
 
   /** 派出去就标成在做：任务中心别再把这件当待领的活派一遍（同一件活起两个会话白花钱）。 */
   function markCenterDoing(mirror) {
+    // 照中心里已有的编号领下来的那件已经在做，不再标一遍（再标会被「这件是在做」挡下）。
+    if (mirror.doing === true) return;
     const center = centerOf();
     if (center === null || typeof center['startBySelf'] !== 'function') return;
     const started = center['startBySelf'](SCHEDULER_ACTOR, {
@@ -634,7 +718,19 @@ export default async function apply(ctx, resources) {
     });
   }
 
-  /** 成员那一轮出了结果：任务中心那件跟着变——做完验收带说明，失败作废带原因。 */
+  /** 交回正文：成员这一轮报上来的话；没正文就明说，不拿空串糊过去。 */
+  function centerSubmitSummary(record) {
+    const detail = [str(record['title']), str(record['body'])]
+      .filter((item) => item !== '')
+      .join('：')
+      .trim();
+    return detail === '' ? '成员没写交回正文' : detail.slice(0, 2000);
+  }
+
+  /**
+   * 成员那一轮出了结果：任务中心那件跟着变——发布来的那件做完验收带说明，
+   * 照已有编号领来的那件交上去等验收，失败作废带原因。
+   */
   function followCenterMirror(payload, sessionClosedWithoutResult = false) {
     const record = isRecord(payload) ? payload : {};
     const sessionId = str(record['sessionId']);
@@ -649,25 +745,50 @@ export default async function apply(ctx, resources) {
     if (center === null) return;
     centerMirror.delete(sessionId);
     if (reason === 'completed') {
-      const accepted = center['accept']?.(SCHEDULER_ACTOR, {
-        taskId: mirror.taskId,
-        note: `成员做完，按会话结果验收（经 dispatch_task 派出）：${mirror.title}`,
-        fromDispatch: true,
-      });
       const handoff = str(record['body']).split('\n')[0].slice(0, 80);
       notifyRequester(
         mirror,
         `${memberLabel(mirror.memberId)}做完了「${mirror.title}」：${handoff}`,
       );
+      // 照中心里已有的编号领下来的这件：交上去等调度验收，不替调度直接打勾（打勾会跳过待验收）。
+      if (mirror.source === 'claim') {
+        const submitted = center['submit']?.(DISPATCHER_ACTOR, {
+          taskId: mirror.taskId,
+          summary: centerSubmitSummary(record),
+          fromDispatch: true,
+        });
+        if (submitted?.ok !== true) {
+          const status = str(centerTaskOf(center, mirror.taskId)?.['status']);
+          // 已经交过的（重复收尾）不再记一笔，其余落事件，别静默。
+          if (status !== 'submitted' && status !== 'accepted') {
+            noteCenterStep(
+              center,
+              mirror.taskId,
+              mirror.title,
+              'dispatch_submit_failed',
+              `交回没记上：${str(submitted?.error, '没回应')}`,
+            );
+          }
+        }
+        return;
+      }
+      const accepted = center['accept']?.(SCHEDULER_ACTOR, {
+        taskId: mirror.taskId,
+        note: `成员做完，按会话结果验收（经 dispatch_task 派出）：${mirror.title}`,
+        fromDispatch: true,
+      });
       if (accepted?.ok !== true) {
-        // 已经验收过的（重复验收）不再发提示，只有真没记上才提示。
+        // 已经验收过的（重复验收）不再记，只有真没记上才提示。
         const current = typeof center['view'] === 'function' ? center['view']() : null;
         const alreadyAccepted =
           current?.tasks?.find((item) => item['id'] === mirror.taskId)?.status === 'accepted';
         if (!alreadyAccepted) {
-          emitNotice(
-            'task_center',
-            `任务中心没记上「${mirror.title}」验收：${str(accepted?.error, '没回应')}`,
+          noteCenterStep(
+            center,
+            mirror.taskId,
+            mirror.title,
+            'dispatch_accept_failed',
+            `验收没成：${str(accepted?.error, '没回应')}`,
           );
         }
       }
@@ -689,9 +810,12 @@ export default async function apply(ctx, resources) {
         fromDispatch: true,
       });
       if (cancelled?.ok !== true) {
-        emitNotice(
-          'task_center',
-          `任务中心没记上「${mirror.title}」作废：${str(cancelled?.error, '没回应')}`,
+        noteCenterStep(
+          center,
+          mirror.taskId,
+          mirror.title,
+          'dispatch_cancel_failed',
+          `作废没成：${str(cancelled?.error, '没回应')}`,
         );
       }
     }

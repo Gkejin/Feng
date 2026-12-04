@@ -797,6 +797,11 @@ export function createCenterDispatcher(deps) {
       return;
     }
     if (reason === 'aborted') {
+      // 派活照中心里已有的编号领下来的会话：失败已经由派活那一侧写回中心（作废带原因），这里不重复记。
+      if (entry.external === true) {
+        sessions.delete(sessionId);
+        return;
+      }
       const kind = classifyFailure(payload?.title, payload?.body);
       entry.busy = false;
       if (kind === 'paused') {
@@ -842,14 +847,19 @@ export function createCenterDispatcher(deps) {
 
   /** 成员说完一轮：报了卡住就交回调度；否则收改动交上去，退回的在原会话接着说。 */
   async function settleTurn(center, sessionId, entry) {
+    const task = center.view().tasks.find((item) => item.id === entry.taskId);
+    if (task === undefined || task.status !== 'claimed') {
+      // 这件已经不在做：派活照中心里已有的编号领下来的会话，交回由派活那一侧写回中心，
+      // 这里只放掉会话登记，不再替它收改动；会话本身归派活管，不关它。
+      sessions.delete(sessionId);
+      return;
+    }
     const stuckReason = stuckReasonOf(entry.reply);
     if (stuckReason !== '') {
       center.stuck(DISPATCHER, { taskId: entry.taskId, reason: stuckReason });
       release(sessionId, entry);
       return;
     }
-    const task = center.view().tasks.find((item) => item.id === entry.taskId);
-    if (task === undefined || task.status !== 'claimed') return;
     const changes = await deps.collectChanges(task, entry.baseline);
     if (changes.error) {
       // 只读的活往仓库里提交了：重派也回退不了，交回调度让人处理。
