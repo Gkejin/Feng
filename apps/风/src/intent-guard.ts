@@ -16,7 +16,7 @@ export const INTENT_ONLY_NUDGE_LIMIT = 2;
 
 /** 下一步打算的开头词：命中这些开头才可能算「只谈打算」。 */
 const PLAN_OPENERS =
-  /^\s*(?:我先|让我|接下来|下一步|我准备|我打算|待我先|稍后我|然后我|接着我|下面我|之后我)/;
+  /^\s*(?:我先|让我|接下来|下一步|我准备|我打算|待我先|稍后我|然后我|接着我|下面我|之后我|第一步|先读|接着读|继续读|还没读|还需要)/;
 
 /** 交代了结果的关键词：正文出现这些就认为已经交了结果，不算「只谈打算」。 */
 const RESULT_MARKERS =
@@ -31,4 +31,26 @@ export function isIntentOnlyReply(body: string): boolean {
   if (trimmed.length === 0) return false;
   if (!PLAN_OPENERS.test(trimmed)) return false;
   return !RESULT_MARKERS.test(trimmed);
+}
+
+/** 「状态：没做完」开头：全角、半角冒号都认。 */
+const UNFINISHED_HEAD = /^\s*状态\s*[：:]\s*没做完/;
+
+/** 续做词：正文出现这些说明还打算接着做，没有真收尾。 */
+const CONTINUATION_MARKERS = /(?:继续|接着|下一步|还没|尚未|待读)/;
+
+/** 真卡住词：出现这些是客观受阻，不算「只说没做完的打算」。 */
+const STALLED_MARKERS = /(?:缺权限|没登录|等本人|浏览器没开)/;
+
+/**
+ * 一条交回是不是「没做完、只交代状态并打算接着做」：
+ * 开头是「状态：没做完」，正文带续做词，且不含真卡住词。
+ * 纯缺权限、已经做完的交回不会被误判。
+ */
+export function isUnfinishedReport(body: string): boolean {
+  const trimmed = body.trim();
+  if (trimmed.length === 0) return false;
+  if (!UNFINISHED_HEAD.test(trimmed)) return false;
+  if (!CONTINUATION_MARKERS.test(trimmed)) return false;
+  return !STALLED_MARKERS.test(trimmed);
 }

@@ -1,6 +1,6 @@
 // 早停判定的窄规则单测：只认「我先 / 接下来 / 让我」这类打算开头，正常交报告不误判。
 import { describe, expect, it } from 'vitest';
-import { isIntentOnlyReply } from './intent-guard.ts';
+import { isIntentOnlyReply, isUnfinishedReport } from './intent-guard.ts';
 
 describe('isIntentOnlyReply', () => {
   it('命中「我先 / 接下来 / 让我」这类下一步打算开头', () => {
@@ -28,5 +28,23 @@ describe('isIntentOnlyReply', () => {
   it('不是打算开头的正文不误判', () => {
     expect(isIntentOnlyReply('读取任务卡内容，看看里面有什么具体要求')).toBe(false);
     expect(isIntentOnlyReply('我需要先检查一下再动手')).toBe(false);
+  });
+
+  it('中文打算开头「第一步」只说打算也算', () => {
+    expect(isIntentOnlyReply('第一步只拿到文档，继续读…')).toBe(true);
+  });
+});
+
+describe('isUnfinishedReport', () => {
+  it('「状态：没做完」且带续做词算没做完', () => {
+    expect(isUnfinishedReport('状态：没做完：核心源码还没读，继续读…')).toBe(true);
+  });
+
+  it('「状态：没做完」但真卡住（缺权限）不算', () => {
+    expect(isUnfinishedReport('状态：没做完：缺权限')).toBe(false);
+  });
+
+  it('已做完的交回不算', () => {
+    expect(isUnfinishedReport('状态：做完')).toBe(false);
   });
 });
