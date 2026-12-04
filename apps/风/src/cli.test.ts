@@ -611,7 +611,7 @@ describe('空回复处理', () => {
 });
 
 describe('看门狗', () => {
-  it('5 分钟没有流事件就中止并重试一次', async () => {
+  it('首个事件超时就中止当前请求并重发，重发成功就收工', async () => {
     let calls = 0;
     let aborted = false;
     const streamFn: StreamFn = (_model, _context, options) => {
@@ -640,12 +640,15 @@ describe('看门狗', () => {
     expect(code).toBe(0);
     expect(calls).toBe(2);
     const events = lines.map(parseLog);
-    expect(events.filter((event) => event.type === 'timeout')).toHaveLength(1);
-    expect(events.filter((event) => event.type === 'nudge')).toHaveLength(1);
+    // 首个事件超时走看门狗内部重发：第一炮被掐断即重发，不报 timeout、不催模型，
+    // 重发那条回复的 message_end 才记 first_event（首个内容事件）。
+    expect(events.filter((event) => event.type === 'timeout')).toHaveLength(0);
+    expect(events.filter((event) => event.type === 'nudge')).toHaveLength(0);
+    expect(events.filter((event) => event.type === 'first_event')).toHaveLength(1);
     expect(aborted).toBe(true);
   });
 
-  it('看门狗两次都超时时退出码非 0', async () => {
+  it('看门狗首包重发两次都超时时退出码非 0', async () => {
     let calls = 0;
     const streamFn: StreamFn = () => {
       calls += 1;
@@ -663,8 +666,9 @@ describe('看门狗', () => {
       },
     );
 
+    // 一轮 = 原请求 + 最多两次重发 = 3 次请求；超时催一轮后又是 3 次，共 6 次。
     expect(code).toBe(1);
-    expect(calls).toBe(2);
+    expect(calls).toBe(6);
     const events = lines.map(parseLog);
     expect(events.filter((event) => event.type === 'timeout')).toHaveLength(2);
     expect(events.filter((event) => event.type === 'nudge')).toHaveLength(1);
@@ -2204,6 +2208,35 @@ describe('命令行挂任务中心', () => {
     expect(lines.join('\n')).toContain('任务中心不收交回，交回只在会话记录里');
   });
 
+  it('交回、卡住、放回全被拒时会话记录最后一行是能解析的 task_board JSON', async () => {
+    const refused = new Set(['submit', 'stuck', 'requeue']);
+    const pipe = fakeTaskPipe({
+      linked: true,
+      reject: (command) =>
+        refused.has(command.payload.action) ? new Error('不是允许的任务中心命令') : undefined,
+    });
+    const lines: string[] = [];
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () => streamOf(replyOf('状态：做完，改好了')),
+        env: { FENG_DATA_DIR: 'D:/假数据' },
+        connectTaskPipe: pipe.connectTaskPipe,
+        ensureBase: () => Promise.resolve(null),
+        log: (line) => lines.push(line),
+      },
+    );
+
+    expect(code).toBe(0);
+    const last = parseLog(lines.at(-1) ?? '{}');
+    expect(last.type).toBe('task_board');
+    if (last.type === 'task_board') {
+      expect(last.action).toBe('settle');
+      expect(last.ok).toBe(false);
+      expect(last.error).toBe('任务中心不收交回，交回只在会话记录里');
+    }
+  });
+
   it('收到 SIGTERM 时把还在做上的任务放回队里，退出码 143', async () => {
     const bridge = fakeTaskBridge();
     const signals = fakeSignalSource();
@@ -2494,7 +2527,7 @@ describe('命令行挂任务中心', () => {
     await running;
   });
 
-  it('流事件让 doing 依次变化、doingSince 只在状态变时更新、first_event 记耗时', async () => {
+  it('流事件让 doing 依次变化、doingSince 只在状态变时更新、first_event 记首个内容事件耗时', async () => {
     const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
     const bridge = fakeTaskBridge();
     const ticker = manualTicker();
@@ -2545,22 +2578,24 @@ describe('命令行挂任务中心', () => {
     expect(lastBeat()?.['doing']).toBe('等模型回话');
     const sinceWait = lastBeat()?.['doingSince'] as number;
 
-    // 2) start 到达：记一行 first_event，耗时是从 turn_start 起算的真实毫秒数。
+    // 2) start 只是响应头：不算首个内容事件，不记 first_event。
     await sleep(40);
     firstStream.push({ type: 'start', partial: message({ content: [], stopReason: 'stop' }) });
-    await until(() => lines.some((line) => line.includes('"type":"first_event"')));
-    const firstEvent = lines.map(parseLog).find((e) => e.type === 'first_event') as
-      { type: string; ms: number } | undefined;
-    expect(firstEvent?.ms).toBeGreaterThanOrEqual(30);
-    expect(firstEvent?.ms).toBeLessThan(1000);
+    await sleep(20);
+    expect(lines.some((line) => line.includes('"type":"first_event"'))).toBe(false);
 
-    // 3) 思考增量：模型在想；状态变了，doingSince 更新。
+    // 3) 首个内容事件（思考增量）才记 first_event，耗时从 turn_start 起算；模型在想，doingSince 更新。
     firstStream.push({
       type: 'thinking_delta',
       contentIndex: 0,
       delta: '想',
       partial: message({ content: [{ type: 'thinking', thinking: '想' }], stopReason: 'stop' }),
     });
+    await until(() => lines.some((line) => line.includes('"type":"first_event"')));
+    const firstEvent = lines.map(parseLog).find((e) => e.type === 'first_event') as
+      { type: string; ms: number } | undefined;
+    expect(firstEvent?.ms).toBeGreaterThanOrEqual(30);
+    expect(firstEvent?.ms).toBeLessThan(1000);
     await sleep(20);
     await beat();
     expect(lastBeat()?.['doing']).toBe('模型在想');

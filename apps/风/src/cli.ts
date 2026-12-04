@@ -1343,21 +1343,25 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     }),
   );
 
+  /** 首个内容事件（text/thinking/toolcall 的 start/delta/end，以及 done/error）才记首包耗时；start 只是响应头不算。 */
+  const noteFirstContentEvent = (): void => {
+    if (firstEventLogged) return;
+    firstEventLogged = true;
+    log(JSON.stringify({ type: 'first_event', ms: Date.now() - requestStartMs }));
+  };
+
   const skipped = new Set(['message_update', 'tool_execution_update']);
   agent.subscribe((event) => {
     if (event.type === 'turn_start') {
-      // 一次模型请求开始：先报等模型回话，记下起点，等第一个流事件。
+      // 一次模型请求开始：先报等模型回话，记下起点，等第一个内容事件。
       requestStartMs = Date.now();
       firstEventLogged = false;
       updateDoing(WAITING_DOING);
     }
-    if (event.type === 'message_start' && event.message.role === 'assistant' && !firstEventLogged) {
-      // 助手消息的 start 就是第一个流事件：记这次请求等多久才回话。
-      firstEventLogged = true;
-      log(JSON.stringify({ type: 'first_event', ms: Date.now() - requestStartMs }));
-    }
     if (event.type === 'message_update') {
       const streamEventType = event.assistantMessageEvent.type;
+      // text/thinking/toolcall 的 start/delta/end 都是内容事件，第一个到达才算上游真开口。
+      noteFirstContentEvent();
       if (
         streamEventType === 'thinking_start' ||
         streamEventType === 'thinking_delta' ||
@@ -1389,6 +1393,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     const message =
       event.type === 'message_end' ? (event as { message?: AgentMessage }).message : undefined;
     if (event.type === 'message_end') {
+      // done / error 没有 message_update，助手消息的 end 也是首个内容事件。
+      if (message?.role === 'assistant') noteFirstContentEvent();
       if (hasAssistantOutput(message)) resetConsecutive(counters);
       // 每条消息（用户、助手、工具结果）完成就落盘，进程被杀也不丢已写的。
       sessionWriter.sync(agent.state.messages);
@@ -1884,7 +1890,15 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       try {
         const sent = await sendTaskCommand('requeue', 'dispatcher', { reason: '会话中断' });
         // 交回、卡住、放回全被风应用拒了：这件的结果只留在会话记录里。
-        if (!sent.ok) log(TASK_SETTLE_ONLY_IN_SESSION);
+        if (!sent.ok)
+          log(
+            JSON.stringify({
+              type: 'task_board',
+              action: 'settle',
+              ok: false,
+              error: TASK_SETTLE_ONLY_IN_SESSION,
+            }),
+          );
       } catch {
         // 桥也不通了：错误已经记过一行，这里不再盖掉原来的异常。
       }
