@@ -19,7 +19,7 @@ import { isFinishedTask } from '../center.mjs';
 import { buildCenterState, finishedPageOf, FINISHED_PAGE_SIZE } from '../state-payload.mjs';
 import { buildTaskReports, buildDailyDiary } from '../report.mjs';
 import { deliveryManifestOf, handoffPlan } from './handoff.mjs';
-import { askHost } from '@feng/contracts';
+import { DISPATCH_SERVICE, askHost } from '@feng/contracts';
 
 const TASK_BOARD_COMMAND_EVENT = 'task-board/command';
 const TASK_BOARD_STATE_EVENT = 'task-board/state';
@@ -96,6 +96,36 @@ function knowledgeOf(ctx, resources) {
     : isRecord(fromCtx) && typeof fromCtx.search === 'function'
       ? fromCtx
       : null;
+}
+
+/** 派活插件的只读名额服务：现取（热加载或插件开关后可能换过），没装派活就取不到。 */
+function dispatchCapacityOf(ctx) {
+  let service;
+  try {
+    service = ctx?.reflect?.get?.(DISPATCH_SERVICE) ?? ctx?.[DISPATCH_SERVICE] ?? null;
+  } catch {
+    service = null;
+  }
+  return isRecord(service) && typeof service['memberCapacity'] === 'function' ? service : null;
+}
+
+/** 逐成员名额：派活服务给出 id/limit/running/reason；没装派活插件就给空数组，不碰派活内部状态。 */
+function membersOf(ctx) {
+  const service = dispatchCapacityOf(ctx);
+  if (service === null) return [];
+  let raw;
+  try {
+    raw = service['memberCapacity']();
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(isRecord).map((item) => ({
+    id: str(item['id']),
+    limit: num(item['limit']),
+    running: num(item['running']),
+    reason: str(item['reason']),
+  }));
 }
 
 /** 请外壳代办：单测经 resources.askHost 注入假代办，真实运行用契约里的 askHost 走 host/request。 */
@@ -196,6 +226,7 @@ export default async function apply(ctx, resources) {
       pluginId: PLUGIN_ID,
       state: {
         ...viewState(state),
+        members: membersOf(ctx),
         center: {
           ...buildCenterState(view, { finishedTotal: finishedTasksOf(view).length }),
           lastResult,

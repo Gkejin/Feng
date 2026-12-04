@@ -1921,6 +1921,44 @@ export default async function apply(ctx, resources) {
     return counts;
   }
 
+  /**
+   * 任务中心右栏用的逐成员名额快照（只读）：上限、在跑数、空着原因，现算不落盘、不对外写。
+   * 成员来源：配置里的成员、在岗表、在跑的、额度有问题的。
+   */
+  function memberCapacity() {
+    const running = runningCountsByMember();
+    const members = new Set([
+      ...Object.keys(state.memberQuota?.members ?? {}),
+      ...Object.keys(state.memberQuota?.duty ?? {}),
+      ...Object.keys(running),
+      ...quotaBlockedMembers,
+    ]);
+    return [...members].map((id) => ({
+      id,
+      limit: limitOf(id),
+      running: running[id] ?? 0,
+      reason: memberIdleReason(id),
+    }));
+  }
+
+  /** 空着原因：额度问题优先，再休息、不在岗、内存不够；都没有给空串。 */
+  function memberIdleReason(memberId) {
+    if (quotaBlocked(memberId)) return 'quota';
+    if (restingUntil(memberId) !== null) return 'rest';
+    if (state.memberQuota?.duty?.[memberId] === false) return 'offDuty';
+    if (
+      state.dispatchFailures.some(
+        (failure) =>
+          failure.memberId === memberId &&
+          Array.isArray(failure.reasons) &&
+          failure.reasons.includes('memory_low'),
+      )
+    ) {
+      return 'memory';
+    }
+    return '';
+  }
+
   /** 把请求原样交给派活规则算方案；算不出来返回 null，由调用方回退到旧行为并提示。 */
   function planOf(record, text) {
     const service = dispatchRulesService();
@@ -2681,7 +2719,12 @@ export default async function apply(ctx, resources) {
         memberId: str(record['memberId'], 'fake-member'),
         status: status === 'closed' || status === 'idle' ? status : 'running',
       };
+      const runningBefore = JSON.stringify(runningCountsByMember());
       upsertRunningSession(state, session);
+      if (JSON.stringify(runningCountsByMember()) !== runningBefore) {
+        // 在跑数变了：让任务中心重发一次状态，右栏「在做 N」当场跟上，不靠定时轮询。
+        emitTaskBoard('state', {});
+      }
       if (session.status === 'running') noteSessionAlive(session.sessionId);
       if (session.status === 'closed') {
         noteSessionEnded(session.sessionId, payload);
@@ -2927,6 +2970,10 @@ export default async function apply(ctx, resources) {
       ? resources.provide('service', {
           schedulerMcpServers(payload) {
             return mcpServersFor({ ...(isRecord(payload) ? payload : {}), mcpRole: 'scheduler' });
+          },
+          /** 任务中心右栏逐成员名额（只读）：随取随算，插件卸载时随服务一起撤掉。 */
+          memberCapacity() {
+            return memberCapacity();
           },
           /** 定时任务插件问：派活整体暂停了吗？暂停时到点的活留到恢复后再补。 */
           paused() {
