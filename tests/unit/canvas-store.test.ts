@@ -50,7 +50,10 @@ interface CanvasStore {
   serializeCanvas: (canvas: Canvas) => string;
   toAssetRelative: (dir: string, absPath: string) => string | null;
   toAssetAbsolute: (dir: string, relPath: string) => string | null;
-  listCanvases: (fs: ScopedFsLike, root: string) => Promise<{ name: string; updatedAt: string }[]>;
+  listCanvases: (
+    fs: ScopedFsLike,
+    root: string,
+  ) => Promise<{ ok: false; error: string } | { name: string; updatedAt: string }[]>;
   loadCanvas: (fs: ScopedFsLike, root: string, name: string) => Promise<ParseResult>;
   saveCanvas: (fs: ScopedFsLike, root: string, name: string, canvas: Canvas) => Promise<SaveResult>;
   createCanvas: (fs: ScopedFsLike, root: string, name: string) => Promise<SaveResult>;
@@ -412,10 +415,14 @@ describe('listCanvases', () => {
     ]);
   });
 
-  it('root 列不出来时返回空数组', async () => {
+  it('root 列不出来时回 ok:false 并带原因，不吞成空表', async () => {
     const root = makeTempDir();
     const fs = makeFs(root, { failList: true });
-    expect(await listCanvases(fs, root)).toEqual([]);
+    const result = await listCanvases(fs, root);
+    expect(Array.isArray(result)).toBe(false);
+    if (Array.isArray(result)) return;
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('列目录失败');
   });
 });
 

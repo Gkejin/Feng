@@ -186,8 +186,8 @@ export async function listCanvases(fs, root) {
   let names;
   try {
     names = await fs.list(root);
-  } catch {
-    return [];
+  } catch (error) {
+    return { ok: false, error: `画布目录读不出来：${message(error)}` };
   }
   const result = [];
   for (const name of names) {

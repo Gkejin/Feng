@@ -98,10 +98,11 @@ export default function apply(ctx, resources) {
     }
     switch (op) {
       case 'canvas.list': {
-        const canvases = await listCanvases(scopedFs, root);
+        const listed = await listCanvases(scopedFs, root);
+        if (isRecord(listed) && listed.ok === false) return listed;
         return {
           ok: true,
-          canvases: canvases.map((item) => ({
+          canvases: listed.map((item) => ({
             name: item.name,
             updatedAt: timestamp(item.updatedAt),
           })),
