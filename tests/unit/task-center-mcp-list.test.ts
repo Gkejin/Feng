@@ -102,12 +102,12 @@ describe('task_list 服务端筛选、摘要与分页', () => {
       claimedBy: 'm1',
       blocked: '等人验收',
     });
-    expect(summary.tasks[0].submission).toBeUndefined();
-    expect(summary.tasks[0].review).toBeUndefined();
+    expect(summary.tasks[0]!['submission']).toBeUndefined();
+    expect(summary.tasks[0]!['review']).toBeUndefined();
 
     const full = await listIds(server, { detail: 'full' });
-    expect(full.tasks[0].submission).toEqual({ summary: '改完了' });
-    expect(full.tasks[0].review).toEqual({ note: '验收通过' });
+    expect(full.tasks[0]!['submission']).toEqual({ summary: '改完了' });
+    expect(full.tasks[0]!['review']).toEqual({ note: '验收通过' });
   });
 
   it('status 参数中文叫法和英文键都认', async () => {
@@ -115,10 +115,10 @@ describe('task_list 服务端筛选、摘要与分页', () => {
       tasks: [task('t1', { status: 'submitted', statusLabel: '待验收' }), task('t2')],
     });
     const server = await ready({ sendCommand: fake.sendCommand });
-    expect((await listIds(server, { status: '待验收' })).tasks.map((item) => item.id)).toEqual([
+    expect((await listIds(server, { status: '待验收' })).tasks.map((item) => item['id'])).toEqual([
       't1',
     ]);
-    expect((await listIds(server, { status: 'open' })).tasks.map((item) => item.id)).toEqual([
+    expect((await listIds(server, { status: 'open' })).tasks.map((item) => item['id'])).toEqual([
       't2',
     ]);
   });
@@ -129,17 +129,17 @@ describe('task_list 服务端筛选、摘要与分页', () => {
     const server = await ready({ sendCommand: fake.sendCommand });
 
     const page1 = await listIds(server, { limit: 2 });
-    expect(page1.tasks.map((item) => item.id)).toEqual(['t1', 't2']);
+    expect(page1.tasks.map((item) => item['id'])).toEqual(['t1', 't2']);
     expect(page1.total).toBe(5);
     expect(page1.hasMore).toBe(true);
     expect(page1.nextCursor).toBe('2');
 
     const page2 = await listIds(server, { limit: 2, cursor: page1.nextCursor });
-    expect(page2.tasks.map((item) => item.id)).toEqual(['t3', 't4']);
+    expect(page2.tasks.map((item) => item['id'])).toEqual(['t3', 't4']);
     expect(page2.nextCursor).toBe('4');
 
     const page3 = await listIds(server, { limit: 2, cursor: page2.nextCursor });
-    expect(page3.tasks.map((item) => item.id)).toEqual(['t5']);
+    expect(page3.tasks.map((item) => item['id'])).toEqual(['t5']);
     expect(page3.hasMore).toBe(false);
   });
 
@@ -152,20 +152,19 @@ describe('task_list 服务端筛选、摘要与分页', () => {
       ],
     });
     const server = await ready({ sendCommand: fake.sendCommand });
-    expect((await listIds(server, { parentId: 'p1' })).tasks.map((item) => item.id)).toEqual([
+    expect((await listIds(server, { parentId: 'p1' })).tasks.map((item) => item['id'])).toEqual([
       't1',
       't3',
     ]);
-    expect((await listIds(server, { memberId: 'm1' })).tasks.map((item) => item.id)).toEqual([
+    expect((await listIds(server, { memberId: 'm1' })).tasks.map((item) => item['id'])).toEqual([
       't1',
-      't3',
-    ]);
-    expect((await listIds(server, { updatedAfter: 1_500 })).tasks.map((item) => item.id)).toEqual([
-      't2',
       't3',
     ]);
     expect(
-      (await listIds(server, { parentId: 'p1', memberId: 'm2' })).tasks.map((item) => item.id),
+      (await listIds(server, { updatedAfter: 1_500 })).tasks.map((item) => item['id']),
+    ).toEqual(['t2', 't3']);
+    expect(
+      (await listIds(server, { parentId: 'p1', memberId: 'm2' })).tasks.map((item) => item['id']),
     ).toEqual([]);
   });
 });
