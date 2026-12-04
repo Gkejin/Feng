@@ -6,10 +6,83 @@
  *   风下次打开时外壳按顺序重放进任务中心（apps/shell/src/task-center-journal.ts）。
  * 数据文件夹由环境变量 FENG_DATA_DIR 给（工作库根的 .mcp.json 里写）；没给就不提供离线，照旧报连不上。
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { TASK_CENTER_JOURNAL_FILE } from '@feng/contracts';
+
+/**
+ * 待写文件的跨进程锁：在「设置」里建一个锁目录，谁建成了谁算拿到（两个进程同时建只有一个能成）。
+ * 风没开时的 MCP（本文件）往里追加、风打开后重放（plugins/dispatch/mcp/replay-journal-direct.mjs、
+ * apps/shell/src/task-center-journal.ts）覆盖写，都抢这一把锁——重放途中追加的行才不会给重放的覆盖写冲掉。
+ * 三个文件用的是同一个目录名，改名字要三处一起改。
+ */
+const JOURNAL_LOCK_DIR = '任务中心待写.lock';
+const JOURNAL_LOCK_TIMEOUT_MS = 5_000;
+const JOURNAL_LOCK_STALE_MS = 30_000;
+
+/** 同步等一小会儿：这里在同步的 MCP 回包路径上，等不了 Promise。 */
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * 拿到锁再动待写文件：拿到回 true，等超时回 false（调用方自己决定怎么办）。
+ * 持锁的进程崩了没删锁时，挂过 JOURNAL_LOCK_STALE_MS 就当它没了，清掉重来。
+ */
+function withJournalLock(settingsDir, run) {
+  const dir = join(settingsDir, JOURNAL_LOCK_DIR);
+  const started = Date.now();
+  for (;;) {
+    try {
+      mkdirSync(dir);
+      break;
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error;
+      try {
+        if (Date.now() - statSync(dir).mtimeMs > JOURNAL_LOCK_STALE_MS) {
+          rmSync(dir, { recursive: true, force: true });
+          continue;
+        }
+      } catch {
+        // 锁刚被放掉：下一轮再建
+      }
+      if (Date.now() - started >= JOURNAL_LOCK_TIMEOUT_MS) return false;
+      sleepSync(5 + Math.floor(Math.random() * 10));
+    }
+  }
+  try {
+    run();
+    return true;
+  } finally {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // 删不掉就等它过时（JOURNAL_LOCK_STALE_MS），别把这一行丢了
+    }
+  }
+}
+
+/** 一行落下就 fsync：断电也不会只写半行还当作写下过。 */
+function appendLine(file, line) {
+  const fd = openSync(file, 'a');
+  try {
+    writeFileSync(fd, line, 'utf8');
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
 
 /** 离线时能记下、等风打开再补写的动作；查看走只读库，其余（领、交、报卡住）只有在跑的风能做。 */
 export const JOURNAL_ACTIONS = Object.freeze([
@@ -132,11 +205,11 @@ export function createOfflineBridge(dataDir, now = Date.now) {
       }
       mkdirSync(settingsDir, { recursive: true });
       const entry = { at: now(), command: { ...command, payload: { ...payload } } };
-      appendFileSync(
-        join(settingsDir, TASK_CENTER_JOURNAL_FILE),
-        `${JSON.stringify(entry)}\n`,
-        'utf8',
-      );
+      const file = join(settingsDir, TASK_CENTER_JOURNAL_FILE);
+      const line = `${JSON.stringify(entry)}\n`;
+      // 锁着写：风打开后重放也在同一把锁下覆盖这份文件，不会把这一行冲掉。
+      // 万一等锁超时也照旧追加——追加不动已有行，重放那边发现文件变了就不覆盖，用户的改动不能丢。
+      if (!withJournalLock(settingsDir, () => appendLine(file, line))) appendLine(file, line);
       center.lastResult = { requestId, ok: true, error: '', queued: true };
       center.pendingCount = pending.length + 1;
       return Promise.resolve({ states: { 'task-board/state': { state: { center } } } });

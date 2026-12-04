@@ -1,4 +1,14 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,10 +79,23 @@ interface ReplayResult {
   readonly plan: readonly ReplayPlanItem[];
 }
 
+/** 重放可以换掉发命令的一头、模拟 Windows 改名抖动、指定算作哪一回。 */
+interface ReplayOptions {
+  readonly dataDir: string;
+  readonly dryRun?: boolean;
+  readonly runId?: string;
+  readonly bridge?: { sendCommand: (command: unknown) => Promise<unknown> };
+  readonly io?: {
+    readonly renameSync?: (from: string, to: string) => void;
+    readonly sleep?: (ms: number) => void;
+    readonly warn?: (message: string) => void;
+  };
+}
+
 // .mjs 没有声明文件：在测试里给它一份本地类型，别让整份测试掉进 any。
 const replayJournalDirect = (
   replayModule as unknown as {
-    replayJournalDirect: (options: { dataDir: string; dryRun?: boolean }) => Promise<ReplayResult>;
+    replayJournalDirect: (options: ReplayOptions) => Promise<ReplayResult>;
   }
 ).replayJournalDirect;
 
@@ -246,5 +269,106 @@ describe('风启动前直写待写清单', () => {
     expect(result.plan.map((item) => item.outcome)).toEqual(['kept-error', 'kept-stopped']);
     expect(readFileSync(pending, 'utf8')).toBe(before);
     expect(existsSync(join(root, '设置', '任务中心补不进.jsonl'))).toBe(false);
+  });
+});
+
+/** 真插件补成一条时的回包形状。 */
+function okReply(requestId: string) {
+  return {
+    states: { 'task-board/state': { state: { center: { lastResult: { requestId, ok: true } } } } },
+  };
+}
+
+describe('毒丸与 Windows 抖动', () => {
+  it('连续 3 次都补不进的那条挪进补不进文件，后面的照常落地', async () => {
+    const root = tempDataDir();
+    const settings = realSettingsDir(root);
+    const pending = writePending(root, [
+      pendingLine(1, publishCommand('r-poison', '毒丸')),
+      pendingLine(2, publishCommand('r-after', '后面的活')),
+    ]);
+    const bridge = {
+      sendCommand: (command: unknown) => {
+        const requestId = (command as { payload: { requestId: string } }).payload.requestId;
+        if (requestId === 'r-poison') return Promise.reject(new Error('库忙'));
+        return Promise.resolve(okReply(requestId));
+      },
+    };
+    expect(await replayJournalDirect({ dataDir: root, bridge, runId: 'run-1' })).toMatchObject({
+      done: 0,
+      failed: 0,
+      left: 2,
+    });
+    expect(await replayJournalDirect({ dataDir: root, bridge, runId: 'run-2' })).toMatchObject({
+      done: 0,
+      failed: 0,
+      left: 2,
+    });
+    expect(await replayJournalDirect({ dataDir: root, bridge, runId: 'run-3' })).toMatchObject({
+      done: 1,
+      failed: 1,
+      left: 0,
+    });
+    expect(existsSync(pending)).toBe(false);
+    const stuck = readFileSync(join(settings, '任务中心补不进.jsonl'), 'utf8');
+    expect(stuck).toContain('r-poison');
+    expect(stuck).not.toContain('r-after');
+  });
+
+  it('补写途中追加的新行接在后面留着，一行不丢', async () => {
+    const root = tempDataDir();
+    realSettingsDir(root);
+    const pending = writePending(root, [pendingLine(1, publishCommand('r-first', '先的活'))]);
+    const bridge = {
+      sendCommand: (command: unknown) => {
+        const requestId = (command as { payload: { requestId: string } }).payload.requestId;
+        // 补写正跑到一半，另一个进程（风没开时的 MCP）又追加了一条
+        appendFileSync(
+          pending,
+          pendingLine(2, publishCommand('r-late', '后来的活')) + '\n',
+          'utf8',
+        );
+        return Promise.resolve(okReply(requestId));
+      },
+    };
+    const result = await replayJournalDirect({ dataDir: root, bridge, runId: 'run-1' });
+    expect(result).toMatchObject({ done: 1, left: 1 });
+    const leftLines = readFileSync(pending, 'utf8')
+      .split('\n')
+      .filter((line) => line.trim() !== '');
+    expect(leftLines).toHaveLength(1);
+    expect(leftLines[0]).toContain('r-late');
+  });
+
+  it('改名被占（EBUSY）抖两下：等一会儿重试成功后不留临时文件', async () => {
+    const root = tempDataDir();
+    realSettingsDir(root);
+    const pending = writePending(root, [pendingLine(1, publishCommand('r-hold', '留下的活'))]);
+    const bridge = { sendCommand: () => Promise.reject(new Error('库忙')) };
+    let failures = 2;
+    const slept: number[] = [];
+    const result = await replayJournalDirect({
+      dataDir: root,
+      bridge,
+      runId: 'run-1',
+      io: {
+        sleep: (ms: number) => {
+          slept.push(ms);
+        },
+        renameSync: (from: string, to: string) => {
+          if (failures > 0) {
+            failures -= 1;
+            throw Object.assign(new Error('EBUSY: resource busy or locked, rename'), {
+              code: 'EBUSY',
+            });
+          }
+          renameSync(from, to);
+        },
+      },
+    });
+    expect(result).toMatchObject({ done: 0, failed: 0, left: 1 });
+    expect(slept).toHaveLength(2);
+    expect(readdirSync(join(root, '设置')).filter((name) => name.includes('.tmp'))).toEqual([]);
+    expect(readFileSync(pending, 'utf8')).toContain('r-hold');
   });
 });

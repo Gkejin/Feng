@@ -3,10 +3,12 @@ import {
   closeSync,
   existsSync,
   fsyncSync,
+  mkdirSync,
   openSync,
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -26,6 +28,11 @@ import { TASK_CENTER_JOURNAL_FILE } from '@feng/contracts';
  *
  * 次数按「打开风的次数」算，不按一次运行里的重放次数算：插件可能比连上基座晚起来，同一次打开风里会连着重放几次，
  * 那几次都没结果只算一次没补进。每行记下最后一次算数的运行 lastRunId，runId 没变就不再加 attempts。
+ *
+ * 风没开时的 MCP（plugins/dispatch/mcp/offline.mjs）会在补写途中往同一个文件追加，所以补写这么做：
+ * - 开工先照一张快照当这一批，照它一条条补；补写途中追加的行都接在快照后面。
+ * - 收尾在跨进程锁里合并：留下的行 + 快照之后追加的新行，按记下的先后重写回去，一行不丢。
+ *   文件被别人整份改过（对不上快照）或等不到锁，就一个字节都不动，留给下次打开风再补。
  */
 
 export interface JournalReplayResult {
@@ -44,6 +51,16 @@ export interface TaskCenterJournalApplied {
 
 /** 连续这么多次打开风都没补成，就不再挡着后面记下的改动。 */
 export const JOURNAL_MAX_ATTEMPTS = 3;
+
+/**
+ * 待写文件的跨进程锁目录名：和 plugins/dispatch/mcp/offline.mjs、replay-journal-direct.mjs 用同一个，
+ * 三处抢同一把锁，改名字要三处一起改。
+ */
+const JOURNAL_LOCK_DIR = '任务中心待写.lock';
+const JOURNAL_LOCK_TIMEOUT_MS = 5_000;
+const JOURNAL_LOCK_STALE_MS = 30_000;
+/** 等锁最多转这么多圈：写盘依赖里的等待被换成空实现时也不会死转。 */
+const JOURNAL_LOCK_MAX_ROUNDS = 20_000;
 
 /** 补不进的记录挪到这里，不再反复重放，也不丢。 */
 export const TASK_CENTER_JOURNAL_STUCK_FILE = '任务中心补不进.jsonl';
@@ -159,6 +176,102 @@ async function writeJournalFile(
   }
 }
 
+/** 待写文件里现有的行；文件不在就当空的。 */
+function readJournalLines(file: string): string[] {
+  if (!existsSync(file)) return [];
+  return readFileSync(file, 'utf8')
+    .split('\n')
+    .filter((line) => line.trim() !== '');
+}
+
+/** 现在的文件还是开工那张快照打头：后面接的都是补写途中追加的新行。 */
+function samePrefix(current: readonly string[], snapshot: readonly string[]): boolean {
+  if (current.length < snapshot.length) return false;
+  return snapshot.every((line, index) => current[index] === line);
+}
+
+/**
+ * 拿待写文件的跨进程锁：锁目录建成就拿到了（风没开时的 MCP 也在同一把锁下追加）。
+ * 持锁的进程崩了没删锁，挂过 JOURNAL_LOCK_STALE_MS 就当它没了；等超时回 false，调用方一个文件都不动。
+ */
+async function acquireJournalLock(settingsDir: string, deps: JournalWriteFs): Promise<boolean> {
+  const dir = join(settingsDir, JOURNAL_LOCK_DIR);
+  const started = Date.now();
+  for (let round = 0; round < JOURNAL_LOCK_MAX_ROUNDS; round += 1) {
+    try {
+      mkdirSync(dir);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      try {
+        if (Date.now() - statSync(dir).mtimeMs > JOURNAL_LOCK_STALE_MS) {
+          rmSync(dir, { recursive: true, force: true });
+          continue;
+        }
+      } catch {
+        // 锁刚被放掉：下一轮再建
+      }
+      if (Date.now() - started >= JOURNAL_LOCK_TIMEOUT_MS) return false;
+      await deps.sleep(5 + Math.floor(Math.random() * 10));
+    }
+  }
+  return false;
+}
+
+function releaseJournalLock(settingsDir: string): void {
+  try {
+    rmSync(join(settingsDir, JOURNAL_LOCK_DIR), { recursive: true, force: true });
+  } catch {
+    // 删不掉就等它过时，不影响这次已经合好的待写文件
+  }
+}
+
+/** 删待写文件：Windows 上文件被占着会抖一下，隔一会儿再试几次。 */
+async function removeJournalFile(file: string, deps: JournalWriteFs): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      deps.unlinkSync(file);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT') return;
+      if (attempt >= JOURNAL_RENAME_ATTEMPTS || !busyError(error)) throw error;
+      await deps.sleep(JOURNAL_RENAME_RETRY_MS * attempt);
+    }
+  }
+}
+
+/**
+ * 收尾合并：留下的行在前、快照之后追加的新行在后，都在锁里做，别的进程追加的行不会给冲掉。
+ * 回合并后待写里还剩几行；等不到锁、文件被别人整份改过、写不进去时原文件一个字节都不动，回留下的行数。
+ */
+async function mergeJournalLines(
+  settingsDir: string,
+  snapshot: readonly string[],
+  keep: readonly string[],
+  writeFs: JournalWriteFs,
+): Promise<number> {
+  const file = join(settingsDir, TASK_CENTER_JOURNAL_FILE);
+  const locked = await acquireJournalLock(settingsDir, writeFs);
+  if (!locked) {
+    writeFs.warn('待写清单被别的程序占着，这次先不覆盖，下次打开风再补');
+    return keep.length;
+  }
+  try {
+    const current = readJournalLines(file);
+    if (!samePrefix(current, snapshot)) {
+      writeFs.warn('待写清单在补写途中被别的程序整份改过，这次不覆盖，下次打开风再补');
+      return keep.length;
+    }
+    const next = [...keep, ...current.slice(snapshot.length)];
+    if (next.length === 0) await removeJournalFile(file, writeFs);
+    else await writeJournalFile(file, `${next.join('\n')}\n`, writeFs);
+    return next.length;
+  } finally {
+    releaseJournalLock(settingsDir);
+  }
+}
+
 /**
  * @param runId 这一次打开风的标识（启动时生成一个）。同一次运行里重放多少次，没补进都只算一次。
  */
@@ -171,13 +284,12 @@ export async function replayTaskCenterJournal(
 ): Promise<JournalReplayResult> {
   const file = join(settingsDir, TASK_CENTER_JOURNAL_FILE);
   if (!existsSync(file)) return { done: 0, left: 0 };
-  const lines = readFileSync(file, 'utf8')
-    .split('\n')
-    .filter((line) => line.trim() !== '');
+  // 开工先照一张快照当这一批：补写途中追加的行都接在它后面，收尾合并时原样留住
+  const snapshot = readJournalLines(file);
   const left: string[] = [];
   const stuck: string[] = [];
   let done = 0;
-  for (const line of lines) {
+  for (const line of snapshot) {
     let entry: unknown;
     try {
       entry = JSON.parse(line);
@@ -230,9 +342,7 @@ export async function replayTaskCenterJournal(
       left.push(...stuck); // 挪不出去就先留着，别把用户的改动弄丢
     }
   }
-  if (left.length === 0) rmSync(file, { force: true });
-  else await writeJournalFile(file, `${left.join('\n')}\n`, writeFs);
-  return { done, left: left.length };
+  return { done, left: await mergeJournalLines(settingsDir, snapshot, left, writeFs) };
 }
 
 /**

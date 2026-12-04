@@ -1,10 +1,26 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { TASK_CENTER_JOURNAL_FILE } from '@feng/contracts';
-import { replayTaskCenterJournal } from '../../apps/shell/src/task-center-journal';
+import {
+  replayTaskCenterJournal,
+  type JournalWriteFs,
+} from '../../apps/shell/src/task-center-journal';
 import { createMcpServer } from '../../plugins/dispatch/mcp/core.mjs';
 import { createOfflineBridge, readJournal } from '../../plugins/dispatch/mcp/offline.mjs';
 
@@ -218,5 +234,115 @@ describe('风没开时的任务中心', () => {
       taskId: 't-pending',
       pending: [{ action: 'publish', taskId: 't-pending', title: '待补写的活' }],
     });
+  });
+});
+/** 插件回了这一条的结果：和在线补写的回包一个形状。 */
+function landedReply(requestId: string) {
+  return {
+    states: { 'task-board/state': { state: { center: { lastResult: { requestId, ok: true } } } } },
+  };
+}
+
+/** 照真实文件系统造一份写盘依赖，单测里换掉其中一步来模拟 Windows 上文件被占着。 */
+function writeFs(overrides: Partial<JournalWriteFs> = {}): JournalWriteFs {
+  return {
+    openSync: (path, flags) => openSync(path, flags),
+    writeFileSync: (fd, text, encoding) => writeFileSync(fd, text, encoding),
+    fsyncSync: (fd) => fsyncSync(fd),
+    closeSync: (fd) => closeSync(fd),
+    renameSync: (from, to) => renameSync(from, to),
+    existsSync: (path) => existsSync(path),
+    unlinkSync: (path) => unlinkSync(path),
+    sleep: () => Promise.resolve(),
+    warn: () => undefined,
+    pid: process.pid,
+    ...overrides,
+  };
+}
+
+/** Windows 上文件被别的程序占着时改名抛的错。 */
+function busyRenameError(code: string): NodeJS.ErrnoException {
+  return Object.assign(new Error(code + ': operation not permitted, rename'), { code });
+}
+
+/** 待写文件里还剩哪几条（按记下的顺序）。 */
+function pendingIds(settings: string): string[] {
+  return readJournal(settings).map((entry) => {
+    const command = (entry as { command?: { payload?: { requestId?: unknown } } }).command;
+    const id = command?.payload?.requestId;
+    return typeof id === 'string' ? id : '';
+  });
+}
+
+describe('补写途中并发追加与 Windows 抖动', () => {
+  it('补写跑到一半风没开的一侧又记下一条：新行接在后面留着，一行不丢', async () => {
+    const { root, settings } = dataDir();
+    const bridge = createOfflineBridge(root);
+    for (const id of ['a', 'b']) {
+      await bridge.sendCommand({
+        pluginId: 'task-board',
+        event: 'task-board/command',
+        payload: { op: 'center', action: 'edit', requestId: id, input: { taskId: 't1' } },
+      });
+    }
+    const sent: string[] = [];
+    const result = await replayTaskCenterJournal(
+      settings,
+      async (command) => {
+        const requestId = (command as { payload: { requestId: string } }).payload.requestId;
+        sent.push(requestId);
+        if (requestId === 'a') {
+          // 补写正跑到一半，另一个进程（风没开时的 MCP）又追加了一条
+          await bridge.sendCommand({
+            pluginId: 'task-board',
+            event: 'task-board/command',
+            payload: { op: 'center', action: 'edit', requestId: 'late', input: { taskId: 't1' } },
+          });
+        }
+        return landedReply(requestId);
+      },
+      'run-1',
+    );
+    expect(sent).toEqual(['a', 'b']);
+    expect(result).toEqual({ done: 2, left: 1 });
+    expect(pendingIds(settings)).toEqual(['late']);
+  });
+
+  it('改名被占（EBUSY）抖两下：隔一会儿重试成功后不留临时文件', async () => {
+    const { root, settings } = dataDir();
+    const bridge = createOfflineBridge(root);
+    await bridge.sendCommand({
+      pluginId: 'task-board',
+      event: 'task-board/command',
+      payload: { op: 'center', action: 'edit', requestId: 'a', input: { taskId: 't1' } },
+    });
+    let failures = 2;
+    const renamed: string[] = [];
+    const slept: number[] = [];
+    const result = await replayTaskCenterJournal(
+      settings,
+      () => Promise.resolve({}),
+      'run-1',
+      undefined,
+      writeFs({
+        renameSync: (from, to) => {
+          renamed.push(from);
+          if (failures > 0) {
+            failures -= 1;
+            throw busyRenameError('EBUSY');
+          }
+          renameSync(from, to);
+        },
+        sleep: (ms) => {
+          slept.push(ms);
+          return Promise.resolve();
+        },
+      }),
+    );
+    expect(result).toEqual({ done: 0, left: 1 });
+    expect(renamed).toHaveLength(3);
+    expect(slept).toHaveLength(2);
+    expect(readdirSync(settings).filter((name) => name.includes('.tmp'))).toEqual([]);
+    expect(pendingIds(settings)).toEqual(['a']);
   });
 });
