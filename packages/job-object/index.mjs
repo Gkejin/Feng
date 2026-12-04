@@ -238,6 +238,77 @@ export async function spawnInJob(command, args = [], options = {}) {
   };
 }
 
+/**
+ * 真进程表：创建时刻用 Get-Process 的 FILETIME 时间戳，整树结束用 taskkill /T /F。
+ * 单测可传自己的进程表进来：只查表、只记账，不碰真进程。
+ */
+const realProcessTable = {
+  creationTimeOf(pid) {
+    if (!Number.isInteger(pid) || pid <= 0) return 0;
+    const result = spawnSync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p) { $p.StartTime.ToFileTimeUtc() }`,
+      ],
+      { encoding: 'utf8', windowsHide: true },
+    );
+    if (result.status !== 0) return 0;
+    const value = Number(String(result.stdout ?? '').trim());
+    return Number.isInteger(value) && value > 0 ? value : 0;
+  },
+  killTree(pid) {
+    const result = spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)], {
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    return result.status === 0;
+  },
+};
+
+/** 读进程创建时刻（FILETIME 时间戳），读不到返回 0。processTable 可注入假表。 */
+export function readProcessCreationTime(pid, processTable = realProcessTable) {
+  if (!Number.isInteger(pid) || pid <= 0) return 0;
+  try {
+    return processTable.creationTimeOf(pid);
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * 按编号结束整棵进程树。先核创建时刻和登记一致，对不上说明编号被复用，不杀并回原因。
+ * @returns {{ killed: boolean, reason: string }}
+ */
+export function killProcessTree(pid, options = {}) {
+  const { createdAt, processTable = realProcessTable } = options;
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return { killed: false, reason: '无效进程编号' };
+  }
+  let current;
+  try {
+    current = processTable.creationTimeOf(pid);
+  } catch {
+    current = 0;
+  }
+  if (!Number.isFinite(current) || current <= 0) {
+    return { killed: false, reason: '进程已不存在，未结束' };
+  }
+  if (Number.isFinite(createdAt) && createdAt > 0 && current !== createdAt) {
+    return { killed: false, reason: '进程编号已被复用（创建时刻不符），未结束' };
+  }
+  try {
+    const ok = processTable.killTree(pid);
+    return ok === false
+      ? { killed: false, reason: '结束进程树失败' }
+      : { killed: true, reason: '' };
+  } catch (error) {
+    return { killed: false, reason: `结束进程树失败：${String(error?.message ?? error)}` };
+  }
+}
+
 process.once('exit', () => {
   helper?.child.kill();
 });

@@ -17,6 +17,7 @@ import {
   parseGroupsSessionDeletedEvent,
   restStatusAt,
 } from '@feng/contracts';
+import { killProcessTree, readProcessCreationTime } from '../../../packages/job-object/index.mjs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout, clearTimeout } from 'node:timers';
@@ -336,6 +337,11 @@ export default async function apply(ctx, resources) {
   const probeDeadlines = new Map();
   /** 问活的定时器：插件关掉时一起收掉。 */
   const probeTimers = new Set();
+  /** 进程表可注入：单测塞假表，不真读进程、不真杀；生产走 job-object 的真 Windows 进程表。 */
+  const processTable =
+    isRecord(resources) && isRecord(resources['processTable'])
+      ? resources['processTable']
+      : undefined;
   /** 问成员等多久：默认 20 秒；单测经 resources 调小。 */
   const probeTimeoutMs = durationFromResources('sessionProbeTimeoutMs', SESSION_PROBE_TIMEOUT_MS);
   /** 右栏「停下」的软停等多久：这段时间没关会话就硬停。单测经 resources 调小。 */
@@ -394,6 +400,15 @@ export default async function apply(ctx, resources) {
           );
     void pidReady.then((pid) => {
       upsertSessionRegistry(sessionRegistry, { ...entry, pid });
+      // 记下进程创建时刻：卡死结束前据此认出编号被复用的进程，不误杀新人。
+      // 只放在内存登记里（序列化不保留）：重启后认领的旧登记没这个字段，按老办法单进程结束。
+      if (pid > 0) {
+        const createdAt = processTable
+          ? readProcessCreationTime(pid, processTable)
+          : readProcessCreationTime(pid);
+        const stored = sessionRegistry.find((row) => row.sessionId === sessionId);
+        if (stored !== undefined && createdAt > 0) stored['createdAt'] = createdAt;
+      }
       return saveSessionRegistry();
     });
   }
@@ -558,10 +573,18 @@ export default async function apply(ctx, resources) {
       if (sessionId === '' || entry === undefined || entry.pid <= 0 || entry.pid === process.pid)
         continue;
       suppressedExits.add(sessionId);
-      try {
-        process.kill(entry.pid, 'SIGTERM');
-      } catch {
-        // 进程已经没了也照旧报退出，任务中心那件不会一直挂在做。
+      const createdAt = Number(entry['createdAt']);
+      if (Number.isFinite(createdAt) && createdAt > 0) {
+        // 记下了创建时刻：核过一致才整棵结束，编号被复用就不杀。
+        const options = processTable ? { createdAt, processTable } : { createdAt };
+        killProcessTree(entry.pid, options);
+      } else {
+        // 没记创建时刻的（重启后从盘上认领的旧登记）：按老办法只结束单个 pid。
+        try {
+          process.kill(entry.pid, 'SIGTERM');
+        } catch {
+          // 进程已经没了也照旧报退出，任务中心那件不会一直挂在做。
+        }
       }
       reportProcessExited(taskId, '会话卡死，派活程序结束了会话进程', str(item['text']), sessionId);
     }

@@ -26,6 +26,27 @@ export interface JobSpawnOptions {
   readonly env?: Readonly<Record<string, string>>;
 }
 
+export interface ProcessTable {
+  creationTimeOf(pid: number): number;
+  killTree(pid: number): boolean;
+}
+
+export interface KillProcessTreeOptions {
+  readonly createdAt?: number;
+  readonly processTable?: ProcessTable;
+}
+
+export interface KillProcessTreeResult {
+  readonly killed: boolean;
+  readonly reason: string;
+}
+
+export function readProcessCreationTime(pid: number, processTable?: ProcessTable): number;
+export function killProcessTree(
+  pid: number,
+  options?: KillProcessTreeOptions,
+): KillProcessTreeResult;
+
 export function isProcessAlive(pid: number): Promise<boolean>;
 export function spawnInJob(
   command: string,
