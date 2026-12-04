@@ -104,6 +104,9 @@ export interface CenterTaskItem {
   readonly lastMemberId: string;
   readonly attempt: number;
   readonly submissionSummary: string;
+  /** 交回时任务仓库的提交号和分支（风命令行带上的）；只读件、读不到 git 的为空。只在详细里给主助手核对。 */
+  readonly submissionCommit: string;
+  readonly submissionBranch: string;
   /** 方案并行稿交上来的几份原稿；不是并行稿的为空。 */
   readonly drafts: readonly CenterDraftItem[];
   readonly changedFiles: readonly string[];
@@ -422,6 +425,8 @@ function parseCenterTask(value: unknown): CenterTaskItem | null {
     lastMemberId: str(record['lastMemberId']),
     attempt: num(record['attempt']),
     submissionSummary: str(submission['summary']),
+    submissionCommit: str(submission['commit']),
+    submissionBranch: str(submission['branch']),
     drafts: parseDrafts(submission['drafts']),
     changedFiles: strings(submission['changedFiles']),
     artifacts: parseArtifacts(submission['artifacts']),

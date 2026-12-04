@@ -47,6 +47,8 @@ function makeTask(overrides: Partial<CenterTaskItem> = {}): CenterTaskItem {
     lastMemberId: '',
     attempt: 1,
     submissionSummary: '',
+    submissionCommit: '',
+    submissionBranch: '',
     drafts: [],
     changedFiles: [],
     artifacts: [],

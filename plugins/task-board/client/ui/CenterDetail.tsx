@@ -192,6 +192,15 @@ export function CenterDetail({
               <dd>{task.verify}</dd>
             </>
           )}
+          {task.submissionCommit !== '' && (
+            <>
+              <dt>交回时的提交</dt>
+              <dd>
+                <code>{task.submissionCommit.slice(0, 7)}</code>
+                {task.submissionBranch === '' ? '' : ` · 分支 ${task.submissionBranch}`}
+              </dd>
+            </>
+          )}
           {task.version > 1 && task.versionNote !== '' && (
             <>
               <dt>改过要求（第 {task.version} 版）</dt>
