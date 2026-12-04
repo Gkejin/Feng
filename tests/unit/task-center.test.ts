@@ -42,6 +42,7 @@ import {
   type ActionResult,
   type Center,
   type CenterSnapshot,
+  type CenterTask,
 } from '../../plugins/task-board/center.mjs';
 
 const scheduler = { role: 'scheduler', memberId: 'main-brain' } as const;
@@ -1204,11 +1205,12 @@ describe('任务中心：报平安和进程退出判存活', () => {
 describe('任务中心：载入防御和判空回收', () => {
   const executor = { role: 'executor', memberId: 'feng', sessionId: 'feng-s1' } as const;
   const problemsOf = (center: Center) => (center as unknown as { problems: string[] }).problems;
+  const legacyTasks = (items: object[]): CenterTask[] => items.map((item) => item as CenterTask);
 
   it('老存档缺字段不崩：兜底默认值，照常能看能派', () => {
     // 老行只有编号和状态，卡片、范围、依赖、失败记录全没有。
     const center = createCenter({
-      tasks: [{ id: 't1', status: 'open' }] as unknown as CenterSnapshot['tasks'],
+      tasks: legacyTasks([{ id: 't1', status: 'open' }]),
     });
     expect(() => viewCenter(center, NOW)).not.toThrow();
     expect(() => taskCard(center.tasks.get('t1')!)).not.toThrow();
@@ -1220,10 +1222,10 @@ describe('任务中心：载入防御和判空回收', () => {
 
   it('不全的进行中老行也能看：没 claim 的 viewCenter 不崩', () => {
     const center = createCenter({
-      tasks: [
+      tasks: legacyTasks([
         { id: 't1', title: '老任务', status: 'claimed', claim: null },
         { id: 't2', title: '另一件', status: 'open' },
-      ] as unknown as CenterSnapshot['tasks'],
+      ]),
     });
     const view = viewCenter(center, NOW);
     expect(view.tasks.find((task) => task.id === 't1')?.leaseLeftMs).toBeNull();
@@ -1233,10 +1235,10 @@ describe('任务中心：载入防御和判空回收', () => {
 
   it('非法状态原样保留不改成 open、不误派；依赖成环原样留着', () => {
     const center = createCenter({
-      tasks: [
+      tasks: legacyTasks([
         { id: 't1', title: '坏状态', status: 'blocked' },
         { id: 't2', title: '正常', status: 'open' },
-      ] as unknown as CenterSnapshot['tasks'],
+      ]),
     });
     expect(center.tasks.get('t1')?.status).toBe('blocked');
     expect(problemsOf(center).join('；')).toContain('t1');
@@ -1250,10 +1252,10 @@ describe('任务中心：载入防御和判空回收', () => {
     expect(blocked.ok).toBe(false);
     // 依赖成环的两件也原样保留、记进 problems，互相等着谁都派不出去。
     const cycle = createCenter({
-      tasks: [
+      tasks: legacyTasks([
         { id: 'c1', dependsOn: ['c2'], status: 'open' },
         { id: 'c2', dependsOn: ['c1'], status: 'open' },
-      ] as unknown as CenterSnapshot['tasks'],
+      ]),
     });
     expect(problemsOf(cycle).join('；')).toContain('环');
     expect(cycle.tasks.get('c1')?.status).toBe('open');
@@ -1262,9 +1264,7 @@ describe('任务中心：载入防御和判空回收', () => {
 
   it('进行中却没有领取记录：涉及领的那几个动作都回 ok:false 不崩', () => {
     const center = createCenter({
-      tasks: [
-        { id: 't1', title: '孤儿', status: 'claimed', claim: null },
-      ] as unknown as CenterSnapshot['tasks'],
+      tasks: legacyTasks([{ id: 't1', title: '孤儿', status: 'claimed', claim: null }]),
     });
     const actions: [string, () => ActionResult][] = [
       ['current', () => current(center, dispatcher, { taskId: 't1' })],
@@ -1286,9 +1286,7 @@ describe('任务中心：载入防御和判空回收', () => {
 
   it('sweep 统一回收没有领取记录的进行中任务：标失联、放开文件', () => {
     const center = createCenter({
-      tasks: [
-        { id: 't1', title: '孤儿', status: 'claimed', claim: null },
-      ] as unknown as CenterSnapshot['tasks'],
+      tasks: legacyTasks([{ id: 't1', title: '孤儿', status: 'claimed', claim: null }]),
     });
     const result = sweep(center, NOW + 1);
     expect(result.ok).toBe(true);
@@ -1301,9 +1299,7 @@ describe('任务中心：载入防御和判空回收', () => {
 
   it('待验收却没领取记录：edit 和 reject 都判空、不拼残缺 claim', () => {
     const center = createCenter({
-      tasks: [
-        { id: 't1', title: '老交回', status: 'submitted', claim: null },
-      ] as unknown as CenterSnapshot['tasks'],
+      tasks: legacyTasks([{ id: 't1', title: '老交回', status: 'submitted', claim: null }]),
     });
     const edited = edit(
       center,
@@ -1551,7 +1547,11 @@ describe('任务中心：交回版本与主会话自做', () => {
     expect(reloaded.tasks.get(id)?.doneBySelf).toBe(false);
     // 老存档没有这个字段：读成「不是自做」，不崩。
     const old = createCenter({
-      tasks: snapshotOf(center).tasks.map((task) => ({ ...task, doneBySelf: undefined })),
+      tasks: snapshotOf(center).tasks.map((task) => {
+        const copy = { ...task };
+        delete copy.doneBySelf;
+        return copy;
+      }),
     });
     expect(old.tasks.get(mine)?.doneBySelf).toBe(false);
   });

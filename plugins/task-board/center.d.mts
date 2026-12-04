@@ -206,6 +206,8 @@ export interface CenterTaskView extends CenterTask {
 export interface CenterView {
   tasks: CenterTaskView[];
   paused: boolean;
+  pausedBy: string;
+  pausedAt: number;
   schedulerAway: boolean;
   counts: Record<TaskStatus, number>;
 }
