@@ -756,7 +756,8 @@ describe('复读死循环', () => {
 });
 
 describe('收尾催写中文报告', () => {
-  const NUDGE_TEXT = '请用中文写出最终报告，只写报告本身，不写思考过程。';
+  const NUDGE_TEXT =
+    '任务没做完就接着做完再交回；都做完了就用中文写最终报告，首行写「状态：」，只写报告本身，不写思考过程。';
   const properReport =
     '已完成修改：cli.ts 加了收尾检查，cli.test.ts 补了单测，四条命令退出码都是 0。';
   const sessionText = (dir: string): string =>
@@ -964,6 +965,36 @@ describe('早停判定：只说下一步打算不真动手', () => {
     expect(lines.map(parseLog).filter(isIntentOnlyStopEvent)).toHaveLength(0);
     // 催促文案作为用户消息真的进了对话，并写回了会话。
     expect(sessionText(sessionsDir)).toContain('直接调用工具把这一步做完');
+  });
+
+  it('英文进展句只说下一步打算时走催动手，不催写报告', async () => {
+    const intent =
+      'Now I have a full picture of removeWorktree (it already does prune internally).';
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      return streamOf(
+        message({ content: [{ type: 'text', text: calls === 1 ? intent : properReport }] }),
+      );
+    };
+    const lines: string[] = [];
+    const sessionsDir = tempSessionsDir();
+    const code = await runCli(
+      { task: '改文件' },
+      { settings, streamFn, sessionsDir, log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(0);
+    expect(calls).toBe(2);
+    const events = lines.map(parseLog);
+    // 走催动手，不再当成「没交正式报告」去催；追加的也不是旧的催报告文案。
+    expect(events.filter(isIntentOnlyNudgeEvent)).toHaveLength(1);
+    expect(events.filter(isReportNudgeEvent)).toHaveLength(0);
+    const session = sessionText(sessionsDir);
+    expect(session).toContain('直接调用工具把这一步做完');
+    expect(session).not.toContain(
+      '任务没做完就接着做完再交回；都做完了就用中文写最终报告，首行写「状态：」，只写报告本身，不写思考过程。',
+    );
   });
 
   it('正常交报告的回复不被补，也不标记', async () => {

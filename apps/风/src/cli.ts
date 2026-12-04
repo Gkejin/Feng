@@ -633,7 +633,8 @@ function outputTokensOf(message: AgentMessage | undefined): number {
 }
 
 /** 收尾催写中文报告的文案；同一个任务只追加一次。 */
-const REPORT_NUDGE = '请用中文写出最终报告，只写报告本身，不写思考过程。';
+const REPORT_NUDGE =
+  '任务没做完就接着做完再交回；都做完了就用中文写最终报告，首行写「状态：」，只写报告本身，不写思考过程。';
 // 超长报错压完早期轮次后用它续话：压缩结果以用户消息结尾（assistant 结尾没法 continue），
 // 同时这条消息也把「已压成摘要」的事实告诉模型，让它接着干而不是从头重来。
 const OVERFLOW_CONTINUE =
@@ -641,6 +642,9 @@ const OVERFLOW_CONTINUE =
 
 /** 英文打草稿的开头，不分大小写；命中就当作还没交正式报告。 */
 const DRAFT_REPLY_PREFIX = /^\s*(?:we\s+need|i\s+need|let\s+me|need)\b/i;
+
+/** 英文只说下一步打算的开头，不分大小写；交给催动手那支，别当成正式报告催。 */
+const ENGLISH_PLAN_OPENERS = /^\s*(?:now|let\s+me|let's|i'll|i\s+will|next|we'll)\b/i;
 
 /** 取助手消息里的正文（只算 text 块，不含 thinking 与工具调用）。 */
 function assistantText(message: AgentMessage): string {
@@ -1766,7 +1770,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
         // 追加用户消息让它直接动手；最多补两次，补满还这样就照常结束并在结果里标明。
         if (!hasToolCall(last)) {
           const body = assistantText(last);
-          if (isIntentOnlyReply(body)) {
+          if (isIntentOnlyReply(body) || ENGLISH_PLAN_OPENERS.test(body)) {
             if (intentOnlyNudges < INTENT_ONLY_NUDGE_LIMIT) {
               intentOnlyNudges += 1;
               log(
