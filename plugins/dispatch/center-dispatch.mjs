@@ -1011,7 +1011,7 @@ export function createCenterDispatcher(deps) {
       release(sessionId, entry);
       return;
     }
-    const changes = await deps.collectChanges(task, entry.baseline);
+    const changes = await deps.collectChanges(task, entry.baseline, entry.reply);
     if (changes.error) {
       // 只读的活往仓库里提交了：重派也回退不了，交回调度让人处理。
       if (changes.stuck === true) {
@@ -1028,9 +1028,13 @@ export function createCenterDispatcher(deps) {
     }
     // 方案并行稿：整合出的方案就是交付，放得长些；几家的原稿跟着交上去，任务详情里并排看。
     const proposal = Array.isArray(entry.drafts);
+    const summary =
+      typeof changes.summary === 'string'
+        ? changes.summary
+        : entry.reply.trim().slice(0, proposal ? PROPOSAL_SUMMARY_LIMIT : SUMMARY_LIMIT);
     const result = center.submit(DISPATCHER, {
       taskId: entry.taskId,
-      summary: entry.reply.trim().slice(0, proposal ? PROPOSAL_SUMMARY_LIMIT : SUMMARY_LIMIT),
+      summary,
       changedFiles: changes.changedFiles,
       artifacts: changes.artifacts,
       diffs: changes.diffs,

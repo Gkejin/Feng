@@ -276,6 +276,8 @@ function isReadOnlyCommand(command, paths, requestedKind) {
 }
 
 export default async function apply(ctx, resources) {
+  /** 派活跳过表只留最近 50 条，新的在前。 */
+  const SKIPPED_STATE_LIMIT = 50;
   const state = createDispatchState();
   // 风改自己：改 Feng 源码的活并回去以后排队出新版（self-release.mjs），状态跟着派活状态发出去。
   const pluginDataDir =
@@ -1363,6 +1365,9 @@ export default async function apply(ctx, resources) {
       pluginId: PLUGIN_ID,
       state: {
         ...viewState(state),
+        skipped: (centerDispatcher?.skipped() ?? state.skipped)
+          .slice(0, SKIPPED_STATE_LIMIT)
+          .map((item) => ({ ...item })),
         selfRelease: selfRelease.view(),
       },
     });
@@ -2558,6 +2563,12 @@ export default async function apply(ctx, resources) {
     resting: (memberId) => restingUntil(memberId) !== null,
     labelOf: memberLabel,
     paused: () => state.paused,
+    // 没派成的件和原因进派活状态；emitState 按 dispatcher.skipped() 报最新的 50 条。
+    recordSkipped: (entry) => {
+      state.skipped.unshift({ ...entry });
+      if (state.skipped.length > SKIPPED_STATE_LIMIT) state.skipped.length = SKIPPED_STATE_LIMIT;
+      emitState();
+    },
     log: (message) =>
       ctx.emit('plugin/log', { type: 'plugin/log', pluginId: 'dispatch', level: 'info', message }),
   });

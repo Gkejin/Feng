@@ -557,6 +557,7 @@ export function wireCenterDispatcher(deps) {
     headOf,
     paused: deps.paused,
     now: () => Date.now(),
+    recordSkipped: (entry) => deps.recordSkipped?.(entry),
     log: deps.log,
   });
 }

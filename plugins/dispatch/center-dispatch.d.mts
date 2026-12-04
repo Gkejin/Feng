@@ -16,4 +16,6 @@ export function createCenterDispatcher(deps: Record<string, unknown>): {
   sessions: Map<string, Record<string, unknown>>;
   /** 出稿会话：会话编号 → 哪件任务、哪家、攒着的回复。 */
   drafts: Map<string, Record<string, unknown>>;
+  /** 没派成的件和原因（新的在前，最多 50 条）。 */
+  skipped(): { taskId: string; reason: string; at: number }[];
 };
