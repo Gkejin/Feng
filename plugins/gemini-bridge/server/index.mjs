@@ -44,6 +44,24 @@ const HOST_CONNECTOR = 'connector';
 const CONNECTOR_ENTRY_PATH = fileURLToPath(new URL('../connector/index.mjs', import.meta.url));
 
 /**
+ * 一整套连接器启动配置：别的插件挂 MCP、设置页生成客户端配置都从这里取，不各写一份。
+ * command 用当前运行时（打包后的风靠 ELECTRON_RUN_AS_NODE=1 自己当 Node 跑，不指望用户装 node）；
+ * env 带上 FENG_DATA_DIR，连接器才和插件认同一份口令（connector/config.mjs 的 dataFolderFromEnv）。
+ */
+function connectorLaunchOf() {
+  const rawDataDir = process.env.FENG_DATA_DIR;
+  const dataDir = typeof rawDataDir === 'string' ? rawDataDir.trim() : '';
+  return {
+    command: process.execPath,
+    args: [CONNECTOR_ENTRY_PATH],
+    env: {
+      ELECTRON_RUN_AS_NODE: '1',
+      ...(dataDir === '' ? {} : { FENG_DATA_DIR: dataDir }),
+    },
+  };
+}
+
+/**
  * 扩展的稳定目录：跟着插件数据目录走（基座下发的 resources.dataDir 就是 设置/插件数据/gemini-bridge），
  * 便携版的数据跟着风走，扩展不落到 C 盘用户目录；没有数据目录时回落到口令旁边，和连接器同一口径。
  */
@@ -284,6 +302,8 @@ export default function apply(ctx, resources) {
       // 谁在替扩展转交、连接器入口在哪儿：设置页照这两个字段显示在不在线、给 AI 客户端接哪一步。
       host,
       connectorPath: CONNECTOR_ENTRY_PATH,
+      // 设置页照着这套起连接器、写客户端配置，和 service 上的同一份。
+      connectorLaunch: connectorLaunchOf(),
     };
   }
 
@@ -634,6 +654,11 @@ export default function apply(ctx, resources) {
     }),
     ask,
     result,
+    // 连接器入口和整套启动配置：别的插件挂 MCP 用，只读。
+    connectorEntry: CONNECTOR_ENTRY_PATH,
+    get connectorLaunch() {
+      return connectorLaunchOf();
+    },
   };
 
   const stopProvide =

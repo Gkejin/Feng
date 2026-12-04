@@ -191,6 +191,12 @@ async function connectExtension(bridge) {
   throw new Error('等 hello-ok 超时');
 }
 
+/** 改过 process.env 的用例收尾要还原，免得串到同文件后面的用例。 */
+function restoreEnv(key, previous) {
+  if (previous === undefined) delete process.env[key];
+  else process.env[key] = previous;
+}
+
 /** 插件主动上报过的连接状态，按发出去的顺序。 */
 function reportedStates(service) {
   return service.events
@@ -392,6 +398,53 @@ describe('Gemini 应用内插件与连接器共用固定端口和口令', () => 
     expect(state).toMatchObject({ connection: 'connected', host: 'feng' });
     expect(isAbsolute(state.connectorPath)).toBe(true);
     expect(state.connectorPath.replace(/\\/g, '/')).toMatch(/\/connector\/index\.mjs$/);
+  });
+
+  it('状态帧和 service 都带整套连接器启动配置，没设 FENG_DATA_DIR 时不带这个键', async () => {
+    const previous = process.env.FENG_DATA_DIR;
+    const disk = createMemoryFs();
+    const port = await pickPort();
+    try {
+      delete process.env.FENG_DATA_DIR;
+      const service = await applyPlugin(disk, port);
+      const launch = service.connectorLaunch;
+      // 打包后的风用自己的程序当 Node 跑，不写死 node。
+      expect(launch.command).toBe(process.execPath);
+      expect(isAbsolute(launch.command)).toBe(true);
+      expect(launch.args).toHaveLength(1);
+      expect(isAbsolute(launch.args[0])).toBe(true);
+      expect(launch.args[0].replace(/\\/g, '/')).toMatch(/\/connector\/index\.mjs$/);
+      expect(launch.env).toEqual({ ELECTRON_RUN_AS_NODE: '1' });
+      // connectorEntry 还是那个入口，和启动配置里的同一个。
+      expect(service.connectorEntry).toBe(launch.args[0]);
+
+      // 设置页走 status 命令拿这套配置：回执里也得带。
+      service.ctx.emit('gemini-bridge/command', { op: 'status', requestId: 'launch' });
+      await waitUntil(
+        () => reportedStates(service).some((state) => state.requestId === 'launch'),
+        'status 命令回执',
+      );
+      const state = reportedStates(service).find((item) => item.requestId === 'launch');
+      expect(state.connectorLaunch).toEqual(launch);
+    } finally {
+      restoreEnv('FENG_DATA_DIR', previous);
+    }
+  });
+
+  it('插件进程环境有 FENG_DATA_DIR 时 connectorLaunch 带上同值', async () => {
+    const previous = process.env.FENG_DATA_DIR;
+    const disk = createMemoryFs();
+    const port = await pickPort();
+    try {
+      process.env.FENG_DATA_DIR = '/virtual/feng-data';
+      const service = await applyPlugin(disk, port);
+      expect(service.connectorLaunch.env).toEqual({
+        ELECTRON_RUN_AS_NODE: '1',
+        FENG_DATA_DIR: '/virtual/feng-data',
+      });
+    } finally {
+      restoreEnv('FENG_DATA_DIR', previous);
+    }
   });
 
   it('端口被独立连接器占着时问它的 status，扩展连上后报已连接、host 是 connector', async () => {
