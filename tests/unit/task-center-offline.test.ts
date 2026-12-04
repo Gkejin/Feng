@@ -94,7 +94,11 @@ describe('风没开时的任务中心', () => {
   it('改任务：记进待写文件，回「已记下」，再看时待补数跟着涨', async () => {
     const { root, settings } = dataDir();
     const server = await ready(createOfflineBridge(root, () => 42).sendCommand);
-    const { isError, value } = await call(server, 'task_edit', { taskId: 't1', note: '做完一半' });
+    const { isError, value } = await call(server, 'task_edit', {
+      taskId: 't1',
+      note: '做完一半',
+      changes: { goal: '做完一半' },
+    });
     expect(isError).toBe(false);
     expect(value).toMatchObject({ ok: true, queued: true });
     const journal = readJournal(settings);

@@ -104,7 +104,8 @@ describe('任务中心：成员提出方案的 MCP 工具', () => {
     expect(names).toContain('task_propose');
     expect(names).not.toContain('task_approve');
     const reply = await call(server, 'task_approve', { taskId: 't1' });
-    expect(reply.error).toMatchObject({ message: '未知工具：task_approve' });
+    const messagePrefix: unknown = expect.stringMatching(/^未知工具：task_approve/);
+    expect(reply.error).toMatchObject({ message: messagePrefix });
     const scheduler = await listed(await ready({ sendCommand: send }));
     expect(scheduler).toContain('task_approve');
     expect(scheduler).not.toContain('task_propose');
