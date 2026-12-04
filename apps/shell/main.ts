@@ -246,6 +246,7 @@ import {
   isMemberMarvisCommandOp,
   isTaskBoardCommandOp,
   isTaskCenterUserAction,
+  taskCenterUserInput,
 } from './src/plugin-command-whitelist';
 import { buildHostStatus, DAEMON_STATUS_CHANNEL, HOST_STATUS_CHANNEL } from './src/host-status';
 import { TITLE_BAR_COLORS_CHANNEL, TITLE_BAR_HEIGHT, titleBarColorsOf } from './src/title-bar';
@@ -1739,14 +1740,22 @@ ipcMain.handle(HOST_TASK_BOARD_COMMAND_CHANNEL, async (event, payload: unknown) 
   if (!isTaskBoardCommandOp(op)) {
     throw new Error('任务清单命令不在白名单里');
   }
-  // 任务中心：只转用户能做的几件，载荷在这里重新拼、不带身份，任务清单一律当用户，界面冒充不了调度。
+  // 任务中心：只转用户能做的几件，载荷在这里按动作挑字段重拼、不带身份，身份由后端按 role user 卡，界面冒充不了调度。
   let command: Record<string, unknown> = { op };
   if (op === 'center') {
     const action = payload['action'];
     if (!isTaskCenterUserAction(action)) {
-      throw new Error('任务中心里界面只能关闭自动派给成员、打开自动派给成员');
+      throw new Error(
+        '任务中心里界面能做的只有：发新任务、取消、放回排队、重新打开、翻看已结束、开关自动派给成员',
+      );
     }
-    command = { op: 'center', action, input: {} };
+    const requestId = payload['requestId'];
+    command = {
+      op: 'center',
+      action,
+      input: taskCenterUserInput(action, payload['input']),
+      ...(typeof requestId === 'string' && requestId.length <= 200 ? { requestId } : {}),
+    };
   }
   // 任务资料包和交付文件：只转这几个字段，路径、文件夹由插件请外壳代办时再核。
   if (op === 'exportHandoff' || op === 'deliveryFile') {

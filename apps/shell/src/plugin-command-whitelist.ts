@@ -55,13 +55,74 @@ export function isHealthCommandOp(value: unknown): value is HealthCommandOp {
  */
 export const TASK_BOARD_COMMAND_OPS = ['state', 'center', 'exportHandoff', 'deliveryFile'] as const;
 
-/** 任务中心里界面能发的动作；主进程只转这几个，并且不带身份，任务清单一律当用户。 */
-export const TASK_CENTER_USER_ACTIONS = ['state', 'pause', 'resume'] as const;
+/**
+ * 任务中心里界面能发的动作：发新任务、取消、放回排队、重新打开、翻看已结束、开关自动派给成员、要快照。
+ * 主进程只转这几个，并且不带身份，身份由后端按 role user 卡。
+ */
+export const TASK_CENTER_USER_ACTIONS = [
+  'state',
+  'pause',
+  'resume',
+  'publish',
+  'cancel',
+  'reassign',
+  'reopen',
+  'finishedPage',
+] as const;
 
 export type TaskCenterUserAction = (typeof TASK_CENTER_USER_ACTIONS)[number];
 
 export function isTaskCenterUserAction(value: unknown): value is TaskCenterUserAction {
   return TASK_CENTER_USER_ACTIONS.some((action) => action === value);
+}
+
+/** 按动作只挑白名单字段，别的字段（memberId、actor、role 这类）一律丢掉。 */
+export function taskCenterUserInput(
+  action: TaskCenterUserAction,
+  input: unknown,
+): Record<string, unknown> {
+  const record: Record<string, unknown> =
+    input !== null && typeof input === 'object' && !Array.isArray(input)
+      ? (input as Record<string, unknown>)
+      : {};
+  const pickString = (key: string): string | undefined => {
+    const value = record[key];
+    return typeof value === 'string' ? value.trim() : undefined;
+  };
+  const pickInt = (key: string, fallback: number): number => {
+    const value = record[key];
+    return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : fallback;
+  };
+  switch (action) {
+    case 'publish': {
+      const picked: Record<string, unknown> = {};
+      const title = pickString('title');
+      const goal = pickString('goal');
+      if (title !== undefined) picked['title'] = title;
+      if (goal !== undefined) picked['goal'] = goal;
+      return picked;
+    }
+    case 'cancel': {
+      const picked: Record<string, unknown> = {};
+      const taskId = pickString('taskId');
+      const reason = pickString('reason');
+      if (taskId !== undefined) picked['taskId'] = taskId;
+      if (reason !== undefined) picked['reason'] = reason;
+      return picked;
+    }
+    case 'reassign':
+    case 'reopen': {
+      const taskId = pickString('taskId');
+      return taskId !== undefined ? { taskId } : {};
+    }
+    case 'finishedPage': {
+      const page = Math.min(pickInt('page', 1), 1000);
+      const pageSize = Math.min(pickInt('pageSize', 20), 50);
+      return { page, pageSize };
+    }
+    default:
+      return {};
+  }
 }
 
 export type TaskBoardCommandOp = (typeof TASK_BOARD_COMMAND_OPS)[number];

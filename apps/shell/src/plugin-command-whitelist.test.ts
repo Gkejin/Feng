@@ -13,6 +13,7 @@ import {
   isMemberFengCommandOp,
   isTaskBoardCommandOp,
   isTaskCenterUserAction,
+  taskCenterUserInput,
   TASK_CENTER_USER_ACTIONS,
   MEMBER_FENG_COMMAND_OPS,
   TASK_BOARD_COMMAND_OPS,
@@ -106,7 +107,7 @@ describe('体检命令白名单', () => {
 });
 
 describe('任务清单命令白名单', () => {
-  it('界面只能要快照，任务中心里只能暂停领活、接着领活', () => {
+  it('界面只能要快照，任务中心里能发新任务、取消、放回排队、重新打开、翻已结束、开关自动派给成员', () => {
     expect([...TASK_BOARD_COMMAND_OPS]).toEqual([
       'state',
       'center',
@@ -116,8 +117,17 @@ describe('任务清单命令白名单', () => {
     for (const op of ['queue', 'accept', 'finish', 'handoff', 'delivery', '', null]) {
       expect(isTaskBoardCommandOp(op)).toBe(false);
     }
-    expect([...TASK_CENTER_USER_ACTIONS]).toEqual(['state', 'pause', 'resume']);
-    for (const action of ['publish', 'edit', 'cancel', 'accept', 'reject', 'claim', 'submit', '']) {
+    expect([...TASK_CENTER_USER_ACTIONS]).toEqual([
+      'state',
+      'pause',
+      'resume',
+      'publish',
+      'cancel',
+      'reassign',
+      'reopen',
+      'finishedPage',
+    ]);
+    for (const action of ['edit', 'accept', 'reject', 'claim', 'submit', '']) {
       expect(isTaskCenterUserAction(action)).toBe(false);
     }
   });
@@ -130,6 +140,48 @@ describe('任务清单命令白名单', () => {
   it('主进程转任务中心动作时自己拼载荷、不带身份，界面冒充不了调度', () => {
     expect(mainSource).toContain('isTaskCenterUserAction(action)');
     expect(mainSource).toMatch(/op: 'center',\s*action,/u);
+    expect(mainSource).toContain("input: taskCenterUserInput(action, payload['input'])");
+  });
+
+  it('任务中心界面载荷按动作只挑白名单字段，别的字段一律丢掉', () => {
+    expect(
+      taskCenterUserInput('publish', {
+        title: '  写周报  ',
+        goal: '  汇总本周情况 ',
+        actor: 'marvis',
+        role: 'planner',
+        memberId: 'm1',
+      }),
+    ).toEqual({ title: '写周报', goal: '汇总本周情况' });
+
+    expect(
+      taskCenterUserInput('cancel', { taskId: 't-1', reason: ' 不需要了 ', assignee: '二号' }),
+    ).toEqual({ taskId: 't-1', reason: '不需要了' });
+
+    expect(
+      taskCenterUserInput('reassign', { taskId: 't-2', memberId: 'm9', actor: 'user' }),
+    ).toEqual({ taskId: 't-2' });
+
+    expect(taskCenterUserInput('reopen', { taskId: 't-3', reason: '重新来' })).toEqual({
+      taskId: 't-3',
+    });
+
+    expect(taskCenterUserInput('finishedPage', { page: '三', pageSize: -5 })).toEqual({
+      page: 1,
+      pageSize: 20,
+    });
+    expect(taskCenterUserInput('finishedPage', { page: 0, pageSize: 0 })).toEqual({
+      page: 1,
+      pageSize: 20,
+    });
+    expect(taskCenterUserInput('finishedPage', { page: 5000, pageSize: 99 })).toEqual({
+      page: 1000,
+      pageSize: 50,
+    });
+
+    expect(taskCenterUserInput('state', { memberId: 'm1' })).toEqual({});
+    expect(taskCenterUserInput('pause', { taskId: 't-9' })).toEqual({});
+    expect(taskCenterUserInput('resume', { taskId: 't-9' })).toEqual({});
   });
 
   it('主进程注册了通道并带来源校验，preload 暴露了转发方法', () => {
