@@ -6,6 +6,7 @@ import {
   FENG_MODEL_LAUNCH_SERVICE,
   GROUPS_SESSION_DELETED_EVENT,
   HEALTH_REPORT_EVENT,
+  MEMBER_ATTENTION_EVENT,
   MEMORY_COMPOSE_SERVICE,
   MEMORY_MCP_DIR_NAME,
   MEMORY_SKILLS_DIR_NAME,
@@ -1157,6 +1158,54 @@ export default async function apply(ctx, resources) {
         );
       }
     }
+  }
+
+  /**
+   * 成员会话没起来（acp-driver 那条「ACP 命令失败」的 attention，reason 是 aborted）：
+   * 派活记着在跑的这条标成已关、记一笔派活失败（dispatch_task 回执据此报 failed 带原因），
+   * 中心那件放回队里——syncCenterMirrors 看不到在跑的会话，不再替它续租。
+   * 在跑表里没有这条会话的不理：别把别处的失败算到派活头上。
+   */
+  function handleAcpStartFailed(payload) {
+    const attention = isRecord(payload) ? payload : {};
+    if (str(attention['reason']) !== 'aborted') return false;
+    const sessionId = str(attention['sessionId']);
+    if (sessionId === '') return false;
+    const running = state.runningSessions.find((item) => item.sessionId === sessionId);
+    if (running === undefined) return false;
+    const memberId = str(running.memberId, str(attention['memberId'], 'fake-member'));
+    upsertRunningSession(state, { sessionId, memberId, status: 'closed' });
+    // 这条会话再没有回帧了：上一次的判活结论作废，别让它接着算在跑。
+    forgetSessionAlive(sessionId);
+    const mirror = centerMirror.get(sessionId);
+    const taskId =
+      mirror === undefined ? str(registryEntryOf(sessionId)?.['taskId']) : mirror.taskId;
+    const reason =
+      [str(attention['title']), str(attention['body'])].filter((item) => item !== '').join('：') ||
+      'ACP 命令失败';
+    recordDispatchFailure(state, { taskId, memberId, reasons: [reason] });
+    if (mirror !== undefined) {
+      centerMirror.delete(sessionId);
+      const center = centerOf();
+      if (center !== null) {
+        // 放回队里：会话没起来等于没派成，等下一拍重新派给能做的成员。
+        const putBack = center['reassign']?.(SCHEDULER_ACTOR, {
+          taskId: mirror.taskId,
+          memberId: '',
+        });
+        if (putBack?.ok !== true) {
+          noteCenterStep(
+            center,
+            mirror.taskId,
+            mirror.title,
+            'dispatch_reassign_failed',
+            `放回队里没成：${str(putBack?.error, '没回应')}`,
+          );
+        }
+      }
+    }
+    emitState();
+    return true;
   }
 
   /** 会话还在不在：风重启后会话表是空的，闭掉的也不算。 */
@@ -3155,6 +3204,12 @@ export default async function apply(ctx, resources) {
       startAndPrompt({ ...config, memberId }, `${recap}\n请接着做：${config.title}`);
     });
 
+    // 成员会话没起来：先按失败收口（标已关、记派活失败、中心那件放回队里），
+    // 下面那条 attention 处理再看时镜像已经删了，不会把同一件事当会话中断再作废一遍。
+    const stopAcpStartFailed = ctx.on(MEMBER_ATTENTION_EVENT, (payload) => {
+      handleAcpStartFailed(payload);
+    });
+
     const stopMemberUpdate = ctx.on('member/update', (payload) => {
       centerDispatcher.onUpdate(payload);
     });
@@ -3181,6 +3236,7 @@ export default async function apply(ctx, resources) {
       for (const settle of [...checkpointWatches]) settle();
       stopMemberUpdate?.();
       stopMemberAttention?.();
+      stopAcpStartFailed?.();
       stopCommand?.();
       stopSessionDeleted?.();
       stopReadOnlyExited?.();
