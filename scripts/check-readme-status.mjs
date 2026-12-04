@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readmeSectionText } from './gen-code-docs.mjs';
@@ -41,11 +41,35 @@ export function missingReadmeSections(root) {
   });
 }
 
+/**
+ * 每个能装载的插件（package.json 里带 fengApp）都得有说明书，光看已有的 README 查不出整个插件漏写。
+ */
+export function missingPluginReadmes(root) {
+  let entries;
+  try {
+    entries = readdirSync(join(root, 'plugins'), { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries.flatMap((entry) => {
+    if (!entry.isDirectory()) return [];
+    const dir = join(root, 'plugins', entry.name);
+    let pkg;
+    try {
+      pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+    } catch {
+      return [];
+    }
+    if (!pkg?.fengApp) return [];
+    return existsSync(join(dir, 'README.md')) ? [] : [`plugins/${entry.name}：缺说明书`];
+  });
+}
+
 const invokedFile =
   process.argv[1] === undefined ? '' : fileURLToPath(pathToFileURL(process.argv[1]));
 if (invokedFile === fileURLToPath(import.meta.url)) {
   const root = fileURLToPath(new URL('..', import.meta.url));
-  const missing = missingReadmeSections(root);
+  const missing = [...missingPluginReadmes(root), ...missingReadmeSections(root)];
   if (missing.length > 0) {
     console.error('README 功能状态检查没过：');
     for (const item of missing) console.error('  - ' + item);
