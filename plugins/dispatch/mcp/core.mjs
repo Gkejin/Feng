@@ -296,10 +296,31 @@ const TOOLS = [
   {
     name: 'task_list',
     title: '看任务中心',
-    description: '列出任务中心全部任务：状态、谁在做、为什么领不了、改哪些文件。',
+    description:
+      '列出任务中心的任务：按状态、上级、执行人、更新时间筛选，用 limit/cursor 翻页。默认只回摘要（编号、标题、状态、版本、执行人、排队原因），要连提交内容、验收结果一起看传 detail: full。',
     inputSchema: {
       type: 'object',
-      properties: { status: { type: 'string', description: '只看这个状态的，例如 submitted' } },
+      properties: {
+        status: {
+          type: 'string',
+          description:
+            '只看这个状态的：英文键（open/claimed/submitted/accepted/stuck/replan/lost/cancelled）或中文叫法（待接手/进行中/待验收/已完成/遇到问题/待重新安排/无响应/已取消）都认',
+        },
+        parentId: { type: 'string', description: '只看这个上级任务编号下的下级' },
+        memberId: { type: 'string', description: '只看这个执行人接的任务（按执行人筛）' },
+        updatedAfter: {
+          type: 'number',
+          description: '只看这个毫秒时间戳之后更新过的任务',
+        },
+        limit: { type: 'number', description: '一页最多回几条，默认 50' },
+        cursor: { type: 'string', description: '上一页返回的 nextCursor，翻下一页时带上' },
+        detail: {
+          type: 'string',
+          enum: ['summary', 'full'],
+          description:
+            'summary（默认）只回编号、标题、状态、版本、执行人、排队原因；full 才带 submission、review',
+        },
+      },
     },
   },
   {
@@ -865,6 +886,29 @@ function centerResultOf(reply, requestId) {
   return { center, result };
 }
 
+/** 任务状态的中文叫法反查：只取一次状态机的 STATUS_LABELS。 */
+let statusLabelsPromise = null;
+async function statusLabelsOf() {
+  if (statusLabelsPromise === null) {
+    statusLabelsPromise = import('../../task-board/center.mjs').then(
+      (mod) => mod.STATUS_LABELS ?? null,
+    );
+  }
+  return statusLabelsPromise;
+}
+
+/** task_list 的 status 参数：英文键直接过，中文叫法照 STATUS_LABELS 反查成英文键。 */
+function taskStatusKey(labels, raw) {
+  if (typeof raw !== 'string' || raw.trim() === '') return '';
+  const trimmed = raw.trim();
+  if (labels !== null && trimmed in labels) return trimmed;
+  if (labels !== null) {
+    const matched = Object.entries(labels).find(([, label]) => label === trimmed);
+    if (matched !== undefined) return matched[0];
+  }
+  return trimmed;
+}
+
 /** 给模型看的任务摘要：不塞整份事件，只给判断要用的几样。 */
 function summarize(task) {
   return {
@@ -882,6 +926,19 @@ function summarize(task) {
     submission: task.submission,
     review: task.review,
     stuckReason: task.stuckReason,
+  };
+}
+
+/** task_list 默认摘要档：只有编号、标题、状态、版本、执行人、排队原因，不带 submission/review。 */
+function summarizeBrief(task) {
+  return {
+    id: task.id,
+    title: task.title,
+    status: task.status,
+    statusLabel: task.statusLabel,
+    version: task.version,
+    claimedBy: task.claim?.memberId ?? '',
+    blocked: task.blocked,
   };
 }
 
@@ -1095,16 +1152,38 @@ export function createMcpServer(options = {}) {
       });
       const { center, result } = centerResultOf(reply, requestId);
       if (name === 'task_list') {
-        const status = typeof args['status'] === 'string' ? args['status'] : '';
+        const labels = await statusLabelsOf();
+        const status = taskStatusKey(labels, args['status']);
+        const parentId = typeof args['parentId'] === 'string' ? args['parentId'] : '';
+        const memberId = typeof args['memberId'] === 'string' ? args['memberId'] : '';
+        const updatedAfter =
+          typeof args['updatedAfter'] === 'number' && Number.isFinite(args['updatedAfter'])
+            ? args['updatedAfter']
+            : 0;
+        const detail = args['detail'] === 'full' ? 'full' : 'summary';
+        const limit = positiveNumber(args['limit'], 50);
+        const cursor = typeof args['cursor'] === 'string' ? Number(args['cursor']) : 0;
+        const start = Number.isFinite(cursor) && cursor > 0 ? Math.floor(cursor) : 0;
         // 广播里只有未结束的件：不带状态看整张板、或专看已结束的状态，单独取一次全量。
         // 风没开时直写和离线回的本就是全量，不用再取。
         const wantsAll = status === '' || FINISHED_STATUSES.includes(status);
         const looked = wantsAll && activeOnlyCenter(center) ? await lookedUpAll() : null;
         const tasks = looked ?? (Array.isArray(center?.tasks) ? center.tasks : []);
+        const matched = tasks.filter(
+          (task) =>
+            (status === '' || task.status === status) &&
+            (parentId === '' || task.parentId === parentId) &&
+            (memberId === '' || task.claim?.memberId === memberId) &&
+            (updatedAfter === 0 || Number(task.updatedAt) > updatedAfter),
+        );
+        const page = matched.slice(start, start + limit);
+        const nextCursor = start + page.length < matched.length ? String(start + page.length) : '';
         return {
           value: {
             paused: center?.paused === true,
-            tasks: tasks.filter((task) => status === '' || task.status === status).map(summarize),
+            tasks: page.map((task) => (detail === 'full' ? summarize(task) : summarizeBrief(task))),
+            total: matched.length,
+            ...(nextCursor === '' ? { hasMore: false } : { nextCursor, hasMore: true }),
             // 风没开时读的是库里的存档，另报还有几条记下了、等风打开补写
             ...(center?.offline === true
               ? {
