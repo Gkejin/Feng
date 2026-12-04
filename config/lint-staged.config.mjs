@@ -1,4 +1,6 @@
 // 提交前只检查暂存的文件：不跑类型检查、不跑测试，几秒内结束。
+// 钩子带 --no-stash：不备份、不还原暂存区和工作区。成员都按路径整文件提交，
+// 几件活同时提交时不会把别人的暂存区盖回旧版；钩子失败后 prettier 写过的格式留在工作区，得人工收。
 // 用仓库同一份 eslint / prettier 配置，参数和 `pnpm lint:eslint`、`pnpm format` 保持一致
 // （prettier 的 --config / --ignore-path 与 format 脚本相同，只是加 --write）。
 export default {

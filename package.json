@@ -185,7 +185,7 @@
     "ws": "8.23.0"
   },
   "simple-git-hooks": {
-    "pre-commit": "pnpm exec lint-staged --config config/lint-staged.config.mjs"
+    "pre-commit": "pnpm exec lint-staged --no-stash --config config/lint-staged.config.mjs"
   },
   "devDependencies": {
     "@agentclientprotocol/sdk": "2.8.0",
