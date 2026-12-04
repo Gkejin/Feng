@@ -1,6 +1,6 @@
-import { mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
 
 /**
  * 库的整份备份（体检 C6 前半）：VACUUM INTO 直接导出一个独立的库文件，主库坏了还能拿它顶回去。
@@ -10,6 +10,9 @@ import type { DatabaseSync } from 'node:sqlite';
 
 /** 备份文件名 settings-2026-12-04T10-00-00-123Z.db：时间戳放名字里，按名字排序就是按时间排序。 */
 const BACKUP_NAME_PATTERN = /^settings-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.db$/;
+
+/** 备份文件名后面加这个后缀表示还没验过活，不是一份备份，也不参与轮转。 */
+const TEMP_SUFFIX = '.tmp';
 
 /** 隔多久备一次：一天。一天里反复重启也只会备第一份。 */
 export const BACKUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -57,6 +60,57 @@ function limitOf(keep: number): number {
   return Number.isFinite(keep) ? Math.max(1, Math.trunc(keep)) : DEFAULT_BACKUP_KEEP;
 }
 
+/**
+ * 上次进程崩在半途（VACUUM 或验活中间）留下的 .tmp：删掉。
+ * 它们本来就不匹配备份名、不算份数；删不掉（被别的程序占着）也不耽误这次备份，下次再试。
+ */
+function clearStaleTemps(dir: string): void {
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!name.endsWith(TEMP_SUFFIX)) {
+      continue;
+    }
+    if (!BACKUP_NAME_PATTERN.test(name.slice(0, -TEMP_SUFFIX.length))) {
+      continue;
+    }
+    try {
+      rmSync(join(dir, name), { force: true });
+    } catch {
+      // 占着就留着，不是正式备份，不影响轮转。
+    }
+  }
+}
+
+/**
+ * 验活：拿只读连接打开刚导出的文件跑 PRAGMA quick_check(1)，返回 null 表示结果 ok。
+ * 文件根本不是库、读不动时把 SQLite 的报错带回来，同样当作没通过。
+ * 只读打开：验的时候不会顺手改到这份备份。
+ */
+function quickCheckFailure(path: string): string | null {
+  let check: DatabaseSync | undefined;
+  try {
+    check = new DatabaseSync(path, { readOnly: true });
+    const row = check.prepare('PRAGMA quick_check(1)').get() as Record<string, unknown> | undefined;
+    const verdict: unknown = row === undefined ? undefined : Object.values(row)[0];
+    if (verdict === 'ok') {
+      return null;
+    }
+    // 不过时第一列是问题描述；quick_check(1) 只报第一条，够说明这份备份不能用。
+    return typeof verdict === 'string'
+      ? verdict
+      : 'quick_check 结果异常：' + JSON.stringify(verdict ?? null);
+  } catch (error: unknown) {
+    return errorSummary(error);
+  } finally {
+    check?.close();
+  }
+}
+
 /** 删到只剩 keep 份：按名字排序丢最旧的。删不掉的（被别的程序占着）报出来，不静默放过。 */
 function pruneBackups(dir: string, keep: number): void {
   const names = backupNames(dir);
@@ -66,7 +120,9 @@ function pruneBackups(dir: string, keep: number): void {
 }
 
 /**
- * 备一份：VACUUM INTO 写 settings-<日期时间>.db 到 dir，再删到只剩 keep 份。
+ * 备一份：VACUUM INTO 先写 settings-<日期时间>.db.tmp，验活通过才改名成正式备份，再删到只剩 keep 份。
+ * 落盘前先验活：直接写正式名字的话，导出的库坏了就会顶着「最新备份」的名字留下来，
+ * 还会按份数把好备份轮转掉。验不过就删掉 .tmp、一份旧备份都不动，把原因回给调用方。
  * 出什么错都回 { ok: false, error }，不抛：备份失败不该把正在跑的基座带下去。
  */
 export function backupDatabase(
@@ -74,13 +130,31 @@ export function backupDatabase(
   dir: string,
   keep: number = DEFAULT_BACKUP_KEEP,
 ): BackupResult {
+  let temp: string | undefined;
   try {
     mkdirSync(dir, { recursive: true });
+    // 上次崩在半途留下的 .tmp 先清掉，别越积越多。
+    clearStaleTemps(dir);
     const target = join(dir, backupFileName(Date.now()));
-    db.prepare('VACUUM INTO ?').run(target);
+    temp = target + TEMP_SUFFIX;
+    rmSync(temp, { force: true });
+    db.prepare('VACUUM INTO ?').run(temp);
+    const broken = quickCheckFailure(temp);
+    if (broken !== null) {
+      rmSync(temp, { force: true });
+      return { ok: false, error: '备份没通过 quick_check，已丢弃：' + broken };
+    }
+    renameSync(temp, target);
     pruneBackups(dir, limitOf(keep));
     return { ok: true, path: target };
   } catch (error: unknown) {
+    if (temp !== undefined) {
+      try {
+        rmSync(temp, { force: true });
+      } catch {
+        // 删不掉就留给下次备份前的清理。
+      }
+    }
     return { ok: false, error: errorSummary(error) };
   }
 }

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -28,6 +28,24 @@ function openFilledDb(path: string, rows: number): DatabaseSync {
     insert.run('第' + index + '行');
   }
   return db;
+}
+
+/** 半途留下的 .tmp：正经备份名后面挂 .tmp。 */
+function tempFiles(dir: string): string[] {
+  return readdirSync(dir)
+    .filter((name) => name.endsWith('.tmp'))
+    .sort();
+}
+
+/** 替身连接：VACUUM INTO 时往目标写一段不是库的字节，模拟导出的库坏了。 */
+function brokenVacuumDb(): DatabaseSync {
+  return {
+    prepare: () => ({
+      run: (path: string) => {
+        writeFileSync(path, '这不是一个 SQLite 库');
+      },
+    }),
+  } as unknown as DatabaseSync;
 }
 
 function rowCount(db: DatabaseSync): number {
@@ -100,6 +118,67 @@ describe('backupDatabase', () => {
       expect(result.ok).toBe(true);
       expect(existsSync(dirBackup)).toBe(true);
       expect(backupFiles(dirBackup)).toHaveLength(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('备完之后目录里不留 .tmp', () => {
+    const dir = tempDir();
+    const db = openFilledDb(join(dir, 'settings.db'), 2);
+    try {
+      const result = backupDatabase(db, dir);
+      expect(result.ok).toBe(true);
+      expect(tempFiles(dir)).toEqual([]);
+      expect(backupFiles(dir)).toHaveLength(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('导出的库 quick_check 不过就丢掉，旧备份一份不少', async () => {
+    const dir = tempDir();
+    const db = openFilledDb(join(dir, 'settings.db'), 1);
+    try {
+      const good = backupDatabase(db, dir);
+      expect(good.ok).toBe(true);
+      const before = backupFiles(dir);
+      expect(before).toHaveLength(1);
+      // 名字精确到毫秒：隔开 5 毫秒，失败那次的 .tmp 不会和上一份同名。
+      await new Promise((resolve) => setTimeout(resolve, 5));
+
+      const result = backupDatabase(brokenVacuumDb(), dir);
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error.length).toBeGreaterThan(0);
+      }
+      // 坏的不顶掉好的：旧备份一份不少、还能打开，半截的 .tmp 也不留。
+      expect(backupFiles(dir)).toEqual(before);
+      expect(tempFiles(dir)).toEqual([]);
+      const restored = new DatabaseSync(join(dir, before[0] ?? ''));
+      try {
+        expect(rowCount(restored)).toBe(1);
+      } finally {
+        restored.close();
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it('上次崩在半途留下的 .tmp 下次备份时清掉', () => {
+    const dir = tempDir();
+    const db = openFilledDb(join(dir, 'settings.db'), 1);
+    try {
+      const stale = join(dir, 'settings-2026-12-04T10-00-00-000Z.db.tmp');
+      writeFileSync(stale, '半截的备份');
+      expect(existsSync(stale)).toBe(true);
+
+      const result = backupDatabase(db, dir);
+      expect(result.ok).toBe(true);
+      expect(existsSync(stale)).toBe(false);
+      expect(tempFiles(dir)).toEqual([]);
+      expect(backupFiles(dir)).toHaveLength(1);
     } finally {
       db.close();
     }
