@@ -136,7 +136,7 @@ describe('member-marvis 自动确认（fake driver 与离线 DOM）', () => {
           fingerprint: 'text|0|选择方式',
           disabled: true,
           needPick: true,
-          options: ['方式甲', '方式乙'],
+          options: ['方式甲'],
         }),
         card('plain'),
       ]);
@@ -327,6 +327,66 @@ describe('member-marvis 自动确认（fake driver 与离线 DOM）', () => {
       expect(first).toBe(second);
       await first;
       expect(driver.clicks).toHaveLength(1);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it('卡上三个方案留给本人选：不点、审批卡带方案清单、只通知一次', async () => {
+    const { driver, service, events } = await harness();
+    try {
+      await runningSession(driver, service, [
+        card('pick3', {
+          type: 'text',
+          fingerprint: 'text|0|用哪种方式改？',
+          text: '用哪种方式改？',
+          raw: '用哪种方式改？\n1. 方式甲\n2. 方式乙\n3. 方式丙',
+          question: '用哪种方式改？',
+          disabled: true,
+          needPick: true,
+          optionCount: 3,
+          options: ['方式甲', '方式乙', '方式丙'],
+        }),
+      ]);
+      await service.runAutoConfirm();
+      await service.runAutoConfirm();
+      await service.runAutoConfirm();
+      expect(driver.clicks).toEqual([]);
+      expect(driver.actions).toEqual([]);
+      const attention = events.filter(
+        (item) =>
+          item.event === 'member/attention' && item.payload.title === 'Marvis 有张卡要挑方案',
+      );
+      expect(attention).toHaveLength(1);
+      expect(attention[0].payload.reason).toBe('waiting_answer');
+      expect(attention[0].payload.body).toContain('用哪种方式改？');
+      expect(attention[0].payload.body).toContain('3. 方式丙');
+      const enqueued = events.filter(
+        (item) => item.event === 'approvals/command' && item.payload.op === 'enqueue',
+      );
+      expect(enqueued).toHaveLength(1);
+      expect(String(enqueued[0].payload.card.command)).toContain('方式乙');
+      expect(service.approvals.size).toBe(1);
+      expect(service.sessions.has('mine')).toBe(true);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it('只有一个确认按钮的卡照旧自动点，不惊动本人', async () => {
+    const { driver, service, events } = await harness();
+    try {
+      const conversationId = await runningSession(driver, service, [card('plain')]);
+      await service.runAutoConfirm();
+      expect(driver.clicks).toEqual([
+        { sessionId: conversationId, cardId: 'plain', choice: 'confirm' },
+      ]);
+      expect(
+        events.filter(
+          (item) =>
+            item.event === 'member/attention' && item.payload.title === 'Marvis 有张卡要挑方案',
+        ),
+      ).toHaveLength(0);
     } finally {
       await service.dispose();
     }
@@ -562,6 +622,37 @@ describe('member-marvis 自动确认你自己开的 Marvis 对话', () => {
       service.sessions.get('mine').conversationId = 'conv_b';
       await service.watchOnce();
       expect(driver.clicks.map((item: any) => item.cardId)).toEqual(['a1']);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it('你自己开的对话里多方案的卡：不点，只通知一次', async () => {
+    const { driver, service, events } = await watchHarness(false);
+    try {
+      driver.conversations.get('conv_b').cards = [
+        card('pickB', {
+          type: 'text',
+          fingerprint: 'text|0|用哪种方式改？',
+          text: '用哪种方式改？',
+          raw: '用哪种方式改？\n1. 方式甲\n2. 方式乙\n3. 方式丙',
+          question: '用哪种方式改？',
+          disabled: true,
+          needPick: true,
+          optionCount: 3,
+          options: ['方式甲', '方式乙', '方式丙'],
+        }),
+      ];
+      await service.watchOnce();
+      await service.watchOnce();
+      expect(driver.clicks.map((item: any) => item.cardId)).toEqual(['a1']);
+      const attention = events.filter(
+        (item) =>
+          item.event === 'member/attention' && item.payload.title === 'Marvis 有张卡要挑方案',
+      );
+      expect(attention).toHaveLength(1);
+      expect(attention[0].payload.sessionId).toBe('conv_b');
+      expect(attention[0].payload.body).toContain('3. 方式丙');
     } finally {
       await service.dispose();
     }

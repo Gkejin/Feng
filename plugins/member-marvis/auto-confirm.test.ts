@@ -114,12 +114,18 @@ function setupConfirmCard(body: Any, opts: Any = {}) {
   new OfflineElement('div', '', { 'dt-eid': 'chat_input' }, body);
   new OfflineElement('div', '', { 'dt-eid': 'xiaobao_user_message_content' }, body);
   new OfflineElement('div', '', { 'dt-eid': 'xiaobao_agent_card' }, body);
-  const eid = opts.file ? 'xiaobao_ask_user_file' : 'xiaobao_ask_user_confirm';
+  const eid = opts.file
+    ? 'xiaobao_ask_user_file'
+    : opts.pick
+      ? 'xiaobao_ask_user_text'
+      : 'xiaobao_ask_user_confirm';
   const card = new OfflineElement('div', '', { 'dt-eid': eid }, body);
   const label = new OfflineElement('div', opts.text ?? '确认吗', {}, card);
   const yesEid = opts.file
     ? 'xiaobao_ask_user_file_confirm_btn'
-    : 'xiaobao_ask_user_confirm_yes_btn';
+    : opts.pick
+      ? 'xiaobao_ask_user_text_confirm_btn'
+      : 'xiaobao_ask_user_confirm_yes_btn';
   const yes = new OfflineElement(
     'button',
     opts.confirmed ? '已确认' : '确认',
@@ -139,6 +145,20 @@ function setupConfirmCard(body: Any, opts: Any = {}) {
     selectAll.onClick = () => {
       yes.disabled = false;
     };
+  }
+  if (opts.pick) {
+    // 选项卡：确认按钮一开始禁用，选中一项才可点。
+    yes.disabled = true;
+    const options = (Array.isArray(opts.options) ? opts.options : ['方式甲']).map(
+      (text: string) => {
+        const option = new OfflineElement('div', text, { role: 'option' }, card);
+        option.onClick = () => {
+          yes.disabled = false;
+        };
+        return option;
+      },
+    );
+    return { sidebar, card, label, yes, cancel, options };
   }
   return { sidebar, card, label, yes, cancel };
 }
@@ -310,6 +330,34 @@ describe('Marvis 自动确认可中断：每张卡记进度，重启先重查', 
       expect(threw).toBe(true);
       expect(c.yes.clicks).toBe(0);
       expect(logs.some((m) => m.includes('卡片编号对不上'))).toBe(true);
+      expect(readProgress(dataDir)).toBe(null);
+      await driver.dispose();
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('卡上三个方案时不替你选：一项都不点、确认也不点，标成要本人选', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'marvis-int-pick-'));
+    try {
+      const page = createPage();
+      const c = setupConfirmCard(page.body, {
+        pick: true,
+        text: '用哪种方式改？',
+        options: ['方式甲', '方式乙', '方式丙'],
+      });
+      const driver = makeDriver(dataDir, page);
+      let caught: Any = null;
+      try {
+        await driver.clickCard('conv_t', 'xiaobao_ask_user_text', 'confirm');
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught?.code).toBe('needs_human_options');
+      expect(caught?.options).toEqual(['方式甲', '方式乙', '方式丙']);
+      expect(c.options.map((item: Any) => item.clicks)).toEqual([0, 0, 0]);
+      expect(c.yes.clicks).toBe(0);
+      expect(c.cancel.clicks).toBe(0);
       expect(readProgress(dataDir)).toBe(null);
       await driver.dispose();
     } finally {

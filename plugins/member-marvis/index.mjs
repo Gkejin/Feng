@@ -121,6 +121,38 @@ function defaultSleep(ms) {
   return new Promise((resolve) => globalThis.setTimeout(resolve, ms));
 }
 
+/** 卡上由 askOptionEls 认出的方案个数：驱动报了 optionCount 就用它，老驱动没报就看选项卡上的选项。 */
+function cardOptionCount(card) {
+  if (!isRecord(card)) return 0;
+  const given = card['optionCount'];
+  if (typeof given === 'number' && Number.isFinite(given)) return given;
+  const options = Array.isArray(card['options']) ? card['options'] : [];
+  return card['needPick'] === true ? options.length : 0;
+}
+
+/** 卡上两个及以上方案：自动确认不替你选，标成要本人选。 */
+function needsHumanChoice(card) {
+  if (!isRecord(card) || card['historical'] === true || card['test'] === true) return false;
+  return cardOptionCount(card) > 1;
+}
+
+/** 要本人选的通知正文：卡上的问题加全部选项原文，再说去哪挑。 */
+function humanChoiceBody(card, options) {
+  const record = isRecord(card) ? card : {};
+  const question = str(
+    record['question'],
+    str(record['raw'], str(record['text'], '这张卡要挑方案')),
+  );
+  const list = (Array.isArray(options) ? options : [])
+    .map((option) => String(option))
+    .filter(Boolean);
+  return [
+    question,
+    ...list.map((option, index) => `${index + 1}. ${option}`),
+    '不替你选，到 Marvis 界面自己挑一个。',
+  ].join('\n');
+}
+
 /** M7 审批卡带齐五样，同时把 Marvis 卡片原文和选项原样写进命令与理由。 */
 export function buildApprovalCard({ sessionId, taskId, card }) {
   const record = isRecord(card) ? card : {};
@@ -188,6 +220,8 @@ export function createMarvisService(options = {}) {
   const approvals = new Map();
   const decidingApprovals = new Set();
   const autoRetries = new Map();
+  // 要本人选的多选项卡：同一张卡只通知一次。
+  const humanNotified = new Set();
   let connected = false;
   let paused = false;
   let disposed = false;
@@ -203,6 +237,10 @@ export function createMarvisService(options = {}) {
 
   function eligibleAutoCard(card) {
     if (!isRecord(card) || card['historical'] === true || card['test'] === true) {
+      return false;
+    }
+    // 两个及以上方案不替你选，自动确认碰都不碰。
+    if (needsHumanChoice(card)) {
       return false;
     }
     if (card['disabled'] === true && card['needSelect'] !== true && card['needPick'] !== true) {
@@ -336,9 +374,15 @@ export function createMarvisService(options = {}) {
             continue;
           }
           connectFailures = 0;
+          // 要本人选的卡先挑出来：一张都不点，只通知一次；剩下的才照旧自动确认。
+          const human = Array.isArray(cards) ? cards.filter(needsHumanChoice) : [];
           const pending = Array.isArray(cards) ? cards.filter(eligibleAutoCard) : [];
           const seen = new Set();
           let unresolved = false;
+          if (human.length > 0) {
+            unresolved = true;
+            await notifyHumanChoice(session, human);
+          }
           for (const card of pending) {
             if (disposed || paused || !autoConfirmEnabled()) {
               break;
@@ -458,6 +502,30 @@ export function createMarvisService(options = {}) {
       body,
       taskComplete: reason === 'completed',
     });
+  }
+
+  /** 要本人选的卡按「会话加卡片编号」去重，同一张卡轮询多少轮都只叫一次。 */
+  async function notifyHumanChoice(session, cards) {
+    const fresh = [];
+    for (const card of cards) {
+      const key = session.id + '|' + str(card['cardId'], str(card['fingerprint']));
+      if (humanNotified.has(key)) continue;
+      humanNotified.add(key);
+      fresh.push(card);
+    }
+    if (fresh.length === 0) return [];
+    // 审批队列里也留一张：卡片原文和方案清单都在审批卡上，谁都不会替你选。
+    const built = await enqueueCards(session, fresh);
+    for (const card of fresh) {
+      const options = Array.isArray(card['options']) ? card['options'] : [];
+      emitAttention(
+        session,
+        'waiting_answer',
+        'Marvis 有张卡要挑方案',
+        humanChoiceBody(card, options),
+      );
+    }
+    return built;
   }
 
   function activeCount() {
@@ -710,12 +778,30 @@ export function createMarvisService(options = {}) {
     }
     const choice = record['allowed'] === true ? 'confirm' : 'cancel';
     decidingApprovals.add(approvalId);
+    let needsHuman = null;
     try {
       await driver.clickCard(pending.conversationId, pending.cardId, choice);
       const owner = sessions.get(pending.sessionId);
       if (owner !== undefined) owner.idleChecks = 0;
+    } catch (error) {
+      // 卡上多个方案：驱动不替你选；审批卡留在队列里，请本人到 Marvis 界面挑。
+      if (isRecord(error) && error['code'] === 'needs_human_options') {
+        needsHuman = Array.isArray(error['options']) ? error['options'] : [];
+      } else {
+        throw error;
+      }
     } finally {
       decidingApprovals.delete(approvalId);
+    }
+    if (needsHuman !== null) {
+      const card = isRecord(pending.card) ? pending.card : {};
+      emitAttention(
+        { id: pending.sessionId, round: 0, conversationId: pending.conversationId },
+        'waiting_answer',
+        'Marvis 有张卡要挑方案',
+        humanChoiceBody(card, needsHuman.length > 0 ? needsHuman : card['options']),
+      );
+      return { handled: false, needsHuman: true, approvalId };
     }
     approvals.delete(approvalId);
     emit(AUDIT_ENTRY_EVENT, {
@@ -772,7 +858,12 @@ export function createMarvisService(options = {}) {
 
   async function confirmCardsIn(conversationId) {
     const cards = await driver.listPendingCards(conversationId);
+    const human = Array.isArray(cards) ? cards.filter(needsHumanChoice) : [];
     const pending = Array.isArray(cards) ? cards.filter(eligibleAutoCard) : [];
+    if (human.length > 0) {
+      // 这是你自己开的对话，不在 sessions 里：用对话编号当会话编号通知你。
+      await notifyHumanChoice({ id: conversationId, round: 0, taskId: '', conversationId }, human);
+    }
     let clicked = 0;
     for (const card of pending) {
       if (disposed || paused || !autoConfirmEnabled()) break;
@@ -925,6 +1016,7 @@ export function createMarvisService(options = {}) {
     approvals.clear();
     decidingApprovals.clear();
     autoRetries.clear();
+    humanNotified.clear();
     await driver.dispose();
   }
 

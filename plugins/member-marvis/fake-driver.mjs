@@ -13,6 +13,24 @@ export function createFakeMarvisDriver(options = {}) {
   const maxPolls = typeof options.maxPolls === 'number' ? options.maxPolls : 10;
 
   function cardFor(text) {
+    if (text.includes('选方案')) {
+      // 多方案的卡：认得出三个选项，谁都不替你选。
+      const options = ['方式甲', '方式乙', '方式丙'];
+      return [
+        {
+          cardId: 'ask-pick',
+          text: '用哪种方式改？选项：方式甲、方式乙、方式丙',
+          question: '用哪种方式改？',
+          options,
+          optionCount: options.length,
+          raw: '用哪种方式改？\n1. 方式甲\n2. 方式乙\n3. 方式丙',
+          type: 'text',
+          fingerprint: 'text|0|用哪种方式改？',
+          needSelect: false,
+          needPick: true,
+        },
+      ];
+    }
     if (!text.includes('确认-批准') && !text.includes('确认-拒绝')) {
       return [];
     }
@@ -25,6 +43,7 @@ export function createFakeMarvisDriver(options = {}) {
         raw: '这条改动要现在执行吗？\n1. 确认\n2. 取消',
         type: 'confirm',
         fingerprint: 'confirm|0|这条改动要现在执行吗？',
+        optionCount: 0,
         needSelect: false,
         needPick: false,
       },
@@ -101,6 +120,13 @@ export function createFakeMarvisDriver(options = {}) {
       if (choice === 'confirm' && card.needSelect === true) {
         actions.push({ sessionId, cardId, action: 'select-all' });
         card.needSelect = false;
+      }
+      if (card.needPick === true && (card.options?.length ?? 0) > 1) {
+        // 卡上多个方案：真驱动也不点，这里照真驱动抛一样的标记。
+        throw Object.assign(
+          new Error(`假 Marvis：卡上有 ${card.options.length} 个方案，等本人选`),
+          { code: 'needs_human_options', options: [...card.options] },
+        );
       }
       if (choice === 'confirm' && card.needPick === true) {
         actions.push({ sessionId, cardId, action: 'pick-option', option: card.options?.[0] });

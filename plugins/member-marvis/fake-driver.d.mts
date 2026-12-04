@@ -7,6 +7,7 @@ export interface MarvisDriver {
   listReplyBodies?(sessionId: string): Promise<readonly string[]>;
   stop(sessionId: string): Promise<unknown>;
   listPendingCards(sessionId: string): Promise<ReadonlyArray<Record<string, unknown>>>;
+  /** 卡上两个及以上方案时不替你选：以 code: 'needs_human_options' 拒掉，options 带选项原文。 */
   clickCard(sessionId: string, cardId: string, choice: 'confirm' | 'cancel'): Promise<unknown>;
   dispose?(): unknown | Promise<unknown>;
   /** Marvis 带调试端口开着就返回侧栏状态，没开就返回 null；不拉起 Marvis。 */

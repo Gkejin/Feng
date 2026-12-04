@@ -129,6 +129,7 @@ globalThis.askInfo = (card, index) => {
     raw,
     question: raw,
     options: options.map(askText),
+    optionCount: options.length,
     hasInput: !!askInputOf(card),
   };
 };
@@ -637,11 +638,32 @@ ${verify}
         writeProgress(stepData('picking'));
         const pickResult = await page.evaluate(`(async () => {
 ${verify}
-          const option = askOptionEls(cardNow)[0];
+          const picks = askOptionEls(cardNow);
+          if (picks.length > 1) {
+            return {
+              needsHuman: true,
+              options: picks.map(askText),
+              question: String(infoNow.question || infoNow.raw || ''),
+            };
+          }
+          const option = picks[0];
           if (!option) return { error: '选项卡没有可选项目', mismatch: true };
           option.click();
           return { ok: true };
         })()`);
+        if (pickResult?.needsHuman === true) {
+          // 卡上有两个及以上方案：不替你选，只标成要本人选，由服务层发通知把人叫来。
+          const picks = Array.isArray(pickResult.options) ? pickResult.options.map(String) : [];
+          writeProgress(stepData('needs_human'));
+          clearProgress();
+          log('[marvis] 卡片 ' + String(cardId) + ' 上有 ' + picks.length + ' 个方案，留给本人选');
+          throw Object.assign(new Error('卡上有 ' + picks.length + ' 个方案，等本人选'), {
+            code: 'needs_human_options',
+            cardId: String(cardId),
+            options: picks,
+            question: String(pickResult.question ?? ''),
+          });
+        }
         if (pickResult?.ok !== true) abandon(String(pickResult?.error ?? '选选项前重查失败'));
       }
 
