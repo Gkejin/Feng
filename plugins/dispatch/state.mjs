@@ -40,6 +40,7 @@ function str(value, fallback = '') {
 export function createDispatchState(options = {}) {
   return {
     seq: 0,
+    stall: null,
     paused: false,
     readOnly: false,
     readOnlyPending: false,
@@ -80,6 +81,7 @@ export function viewState(state) {
     readOnly: state.readOnly,
     readOnlyPending: state.readOnlyPending,
     readOnlyStoppedMembers: [...state.readOnlyStoppedMembers],
+    stall: state.stall === null || state.stall === undefined ? null : { ...state.stall },
     pauseStartedAt: state.pauseStartedAt,
     pauseStoppedRounds: state.pauseStoppedRounds,
     pauseBlockedPrompts: state.pauseBlockedPrompts,

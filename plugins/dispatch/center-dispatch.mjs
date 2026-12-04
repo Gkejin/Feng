@@ -214,6 +214,12 @@ export function createCenterDispatcher(deps) {
   const skipLoggedAt = new Map();
   /** 这一轮攒下的跳过原因，tick 每轮末尾统一入表、记日志。 */
   let pendingSkips = [];
+  /** 停摆窗口：最多留最近 3 个「有件却没派成」的轮；派出一件或排队空了就清空。 */
+  const stallWindow = [];
+  /** 当前停摆：{ since, reason }，reason 是停摆这几轮跳过原因里最多的那条（大白话）；派出一件就清掉。 */
+  let stall = null;
+  /** 当前轮统计：{ hasWork, dispatched, counts }；noteSkip 往 counts 记，每轮开头重置。 */
+  let round = null;
   let ticking = false;
   let again = false;
 
@@ -261,6 +267,10 @@ export function createCenterDispatcher(deps) {
     if (typeof taskId !== 'string' || taskId === '' || reason === '') return;
     if (pendingSkips.some((item) => item.taskId === taskId && item.reason === reason)) return;
     pendingSkips.push({ taskId, reason });
+    // 停摆判定按这轮记下的原因数：同任务同原因这轮只算一次。
+    if (round !== null) {
+      round.counts.set(reason, (round.counts.get(reason) ?? 0) + 1);
+    }
   }
 
   /** 名额不够是内存卡的还是名额满：可用内存读出 0 就记内存不够，否则记名额满。 */
@@ -290,6 +300,53 @@ export function createCenterDispatcher(deps) {
       deps.recordSkipped?.(entry);
     }
     pendingSkips = [];
+  }
+
+  /**
+   * 这一轮收尾：按「有没有能派的件、派出几件、跳过原因」更新停摆窗口和停摆状态。
+   * 连着三轮有件却 0 派出就停摆，reason 取这几轮跳过原因里最多的那条；派出一件就解除。
+   */
+  function endRound() {
+    if (round === null) return;
+    const current = round;
+    round = null;
+    if (current.dispatched > 0) {
+      // 派出一件就清掉：窗口和停摆都解除。
+      stallWindow.length = 0;
+      if (stall !== null) {
+        stall = null;
+        deps.log?.('停摆解除');
+      }
+      return;
+    }
+    if (!current.hasWork) {
+      // 排队里没有能派的件：不算停摆轮，窗口清掉，等再有件重新数。
+      stallWindow.length = 0;
+      return;
+    }
+    stallWindow.push(current);
+    if (stallWindow.length > 3) stallWindow.splice(0, stallWindow.length - 3);
+    if (stallWindow.length >= 3 && stall === null) {
+      const totals = new Map();
+      for (const item of stallWindow) {
+        for (const [reason, count] of item.counts) {
+          totals.set(reason, (totals.get(reason) ?? 0) + count);
+        }
+      }
+      let top = '';
+      let topCount = 0;
+      for (const [reason, count] of totals) {
+        if (count > topCount) {
+          top = reason;
+          topCount = count;
+        }
+      }
+      // 有件却 0 派出却一条原因都没记（不该发生）就按没成员能接兜底，别留下空原因。
+      const base = top === '' ? 'no_member' : top;
+      const reason = skipReasonText(base);
+      stall = { since: deps.now(), reason };
+      deps.log?.('停摆：' + reason);
+    }
   }
 
   /** 失败过、现在谁都接不了的：在任务里记一笔原因，让主脑看得到，不每轮重复记。 */
@@ -815,6 +872,11 @@ export function createCenterDispatcher(deps) {
         requeueOrphans(center, center.view());
         const view = center.view();
         if (view.paused) return;
+        // 这一轮从这开始算：有能派的件（排队里待派的，不含要拆分的）；暂停（自动派关着、全部暂停）在前面直接退了，不进窗口。
+        round = { hasWork: false, dispatched: 0, counts: new Map() };
+        round.hasWork = view.tasks.some(
+          (task) => task.status === 'open' && task.needsSplit !== true,
+        );
         if (typeof deps.magpieReachable === 'function' && deps.magpieReachable() === false) {
           // Magpie 连不上：这一轮一件也起不了，照实把没派的件和原因记下来。
           for (const task of view.tasks) {
@@ -822,6 +884,7 @@ export function createCenterDispatcher(deps) {
             noteSkip(task.id, 'magpie_down');
           }
           flushSkips();
+          endRound();
           continue;
         }
         for (const task of view.tasks) {
@@ -832,9 +895,13 @@ export function createCenterDispatcher(deps) {
             if (/文件被|写范围/u.test(String(task.blocked))) noteSkip(task.id, 'scope_clash');
             continue;
           }
-          if (await startOne(center, task)) again = true;
+          if (await startOne(center, task)) {
+            again = true;
+            round.dispatched += 1;
+          }
         }
         flushSkips();
+        endRound();
         followReturns(center, center.view());
       } while (again);
     } finally {
@@ -1236,5 +1303,7 @@ export function createCenterDispatcher(deps) {
     drafts,
     /** 没派成的件和原因（新的在前，最多 50 条）：界面排查「为什么没派」时看这张表。 */
     skipped: () => skipped.map((item) => ({ ...item })),
+    /** 停摆：连着三轮有件却 0 派出；派出一件就清掉。 */
+    stall: () => (stall === null ? null : { ...stall }),
   };
 }
