@@ -20,23 +20,34 @@ const block = (reason: string): KillCheck => ({ verdict: 'block', reason });
 const allow: KillCheck = { verdict: 'allow' };
 
 /**
+ * 「命令位置」的前缀：行首、空白，或 ; & | ( 反引号、$( 之后。
+ * 只有作为独立 shell 词出现的结束进程命令才被识别，
+ * 文件名里的 kill（如 dispatch-hung-kill.test.ts）不会被当成结束进程命令。
+ * 全用非捕获组与零宽断言，保证后面的捕获组仍是进程号列表。
+ */
+const COMMAND_WORD_PREFIX = '(?:^|[\\s;&|(\\x60]|\\$\\()[ \\t]*(?<![-/\\\\._])';
+
+/** 拼出「命令位置的结束进程词」；尾部词边界避免 kill 命中 killall 的前缀。 */
+const commandWord = (word: string): string => COMMAND_WORD_PREFIX + word + '\\b';
+
+/**
  * 「按名字 / 命令行 / 通配 / 先筛再杀」的写法——无论目标是哪个进程都拦。
  * 只在同一行内匹配，避免跨语句误判；管道符那条专门覆盖先筛后杀。
  */
 const BULK_KILL_PATTERNS: readonly RegExp[] = [
   // taskkill 按镜像名或过滤器批量结束
-  /\btaskkill\b[^\r\n]*?\/(?:IM|FI)\b/i,
+  new RegExp(commandWord('taskkill') + '[^\\r\\n]*?\\/(?:IM|FI)\\b', 'i'),
   // PowerShell 按进程名结束（含常见缩写）
-  /\bStop-Process\b[^\r\n]*?\b-(?:Name|ProcessName|n)\b/i,
+  new RegExp(commandWord('Stop-Process') + '[^\\r\\n]*?\\b-(?:Name|ProcessName|n)\\b', 'i'),
   // 按名字匹配的 Unix 命令
-  /\bpkill\b/i,
-  /\bkillall\b/i,
+  new RegExp(commandWord('pkill'), 'i'),
+  new RegExp(commandWord('killall'), 'i'),
   // wmic process ... delete
   /\bwmic\b[^\r\n]*\bprocess\b[^\r\n]*\bdelete\b/i,
   // 管道里先筛再结束进程（即使参数写成 -Id，目标也是筛出来的，不属明确进程号）
-  /\|[^\r\n]*?\b(?:Stop-Process|taskkill|pkill|killall|kill)\b/i,
+  /\|[^\r\n]*?(?<![-/\\._])\b(?:Stop-Process|taskkill|pkill|killall|kill)\b/i,
   // 给 kill 传信号而非明确进程号（kill -9 / kill -TERM / kill -- -1）
-  /\bkill\b[^\r\n]*?\s-+\d/i,
+  new RegExp(commandWord('kill') + '[^\\r\\n]*?\\s-+\\d', 'i'),
 ];
 
 /**
@@ -44,14 +55,22 @@ const BULK_KILL_PATTERNS: readonly RegExp[] = [
  * 第一个捕获组是进程号列表，便于在校验通过后把这段从命令里抹掉。
  */
 const EXPLICIT_PID_PATTERNS: readonly RegExp[] = [
-  /\bStop-Process\b[^\r\n|;&]*?\s-Id\s*:?\s*([\d][\d,\s]*)[^\r\n|;&]*/gi,
-  /\btaskkill\b[^\r\n|;&]*?\/PID\s+([\d][\d,\s]*)[^\r\n|;&]*/gi,
-  /\bkill\b[^\r\n|;&]*?\s+([\d][\d\s]*)/gi,
+  new RegExp(
+    commandWord('Stop-Process') + '[^\\r\\n|;&]*?\\s-Id\\s*:?\\s*([\\d][\\d,\\s]*)[^\\r\\n|;&]*',
+    'gi',
+  ),
+  new RegExp(
+    commandWord('taskkill') + '[^\\r\\n|;&]*?\\/PID\\s+([\\d][\\d,\\s]*)[^\\r\\n|;&]*',
+    'gi',
+  ),
+  new RegExp(commandWord('kill') + '[^\\r\\n|;&]*?\\s+([\\d][\\d\\s]*)', 'gi'),
 ];
 
 /** 抹掉明确进程号调用后，命令里若还残留结束进程的意图，就说明有没识别到的写法。 */
-const KILL_INTENT_PATTERN =
-  /\b(?:Stop-Process|taskkill|pkill|killall|kill)\b|\bwmic\b[^\r\n]*\bdelete\b/i;
+const KILL_INTENT_PATTERN = new RegExp(
+  commandWord('(?:Stop-Process|taskkill|pkill|killall|kill)') + '|\\bwmic\\b[^\\r\\n]*\\bdelete\\b',
+  'i',
+);
 
 /** 从匹配到的捕获组里取全部进程号。 */
 function extractPids(captured: string): number[] {

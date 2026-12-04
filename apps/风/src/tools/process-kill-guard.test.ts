@@ -13,6 +13,10 @@ const isOwn = (pid: number): boolean => pid === OWN_PID;
 
 describe('checkProcessKillCommand', () => {
   it.each([
+    ['pkill node', 'pkill node'],
+    ['taskkill /IM 不带 /F', 'taskkill /IM node.exe'],
+    ['Get-Process 管道 Stop-Process', 'Get-Process | Stop-Process'],
+    ['kill 传信号', 'kill -9 1'],
     ['taskkill /IM', 'taskkill /IM node.exe /F'],
     ['taskkill 带 /FI', 'taskkill /FI "imagename eq electron.exe"'],
     ['Stop-Process -Name', 'Stop-Process -Name node -Force'],
@@ -54,6 +58,8 @@ describe('checkProcessKillCommand', () => {
     'git status --short',
     'node --version',
     'Get-Process node',
+    'npx vitest run tests/unit/dispatch-hung-kill.test.ts',
+    'npx vitest run tests/unit/dispatch-hung-kill.test.ts 2>&1 | tail -5',
     `echo "Stop-Process -Id ${OWN_PID}"`,
   ])('普通命令不受影响：%s', (command) => {
     expect(checkProcessKillCommand(command, isOwn).verdict).toBe('allow');
