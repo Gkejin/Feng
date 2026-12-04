@@ -27,18 +27,33 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `mount()` | 函数 | iframe 入口留空：「连接你的 Gemini」是进程内界面插件，在 client/ui/。 |
+| `mount()` | 函数 | iframe 入口留空：「Gemini 网页版」是进程内界面插件，在 client/ui/。 |
+
+### `client/ui/client-config.ts`
+
+给别的 AI 客户端的连接器配置：启动配置整份由插件后端给（状态里的 connectorLaunch），这里只排成客户端能直接贴的 JSON 和 TOML，不自己拼路径。纯函数，单测直接引这份。规格见记忆仓库 项目/风/调研/界面参考/设置页/Gemini设置接连接器.md「配置框里是什么」。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `ConnectorLaunch` | 接口 | 连接器怎么起：风自己的程序当 Node 跑连接器入口，环境变量带风的数据文件夹。 |
+| `SERVER_NAME` | 常量 | 服务名：和风派活给会话挂的那个、已有的配置同名，工具名不变。 |
+| `launchOf(value)` | 函数 | 从状态帧里读启动配置；没带或形状不对（老后端）回 null，界面就不显示这一块。 |
+| `jsonConfig(launch)` | 函数 | Claude Code、Antigravity 这类认的 JSON：mcpServers 下一项；反斜杠由 JSON.stringify 转义。 |
+| `tomlString(value)` | 函数 | TOML 字符串：能用单引号字面量就用（Windows 路径不用转义）；带单引号或换行退回双引号转义写法。 |
+| `tomlConfig(launch)` | 函数 | Codex 认的 TOML：config.toml 里一节 [mcp_servers.gemini]。 |
 
 ### `client/ui/connection.ts`
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `GeminiLink` | 转出 | 从 ./link |
+| `CopiedKind` | 类型 | 哪个复制按钮刚复制好：扩展页地址、JSON 配置、TOML 配置各管各的「已复制」。 |
 | `ConnectionState` | 接口 |  |
 | `EXTENSIONS_PAGE` | 常量 | Chrome 的扩展程序页：网页打不开 chrome:// 地址，只能让人粘贴进地址栏。 |
 | `useConnection()` | 函数 |  |
 | `recheck()` | 函数 | 问一次插件现在连没连上；扩展断了会自己重连，这里只是重新看一眼。 |
 | `copyExtensionsPage()` | 函数 |  |
+| `copyClientConfig(kind)` | 函数 | 复制给别的 AI 客户端的配置：json 给 Claude Code、Antigravity 这类，toml 给 Codex。 |
 | `openExtensionFolder()` | 函数 |  |
 | `startConnection(host)` | 函数 |  |
 
@@ -46,13 +61,13 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `GeminiConnectPanel()` | 函数 | 设置页里的「连接你的 Gemini」：状态一行、安装步骤、隐私说明。连上后步骤收起，要重装时再展开。 |
+| `GeminiConnectPanel()` | 函数 | 设置页里的「Gemini 网页版」：状态一行、装扩展四步、给别的 AI 客户端接上、隐私说明。装扩展四步只在从没连上过时摊开，别的状态收进折叠（还没收到状态时也收着，免得先摊开又塌回去）。 |
 
 ### `client/ui/index.ts`
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `default` | 默认导出 | 连接你的 Gemini：设置页里的一节，引导装 Chrome 扩展、显示连接状态。 |
+| `default` | 默认导出 | Gemini 网页版：设置页里的一节，引导装 Chrome 扩展、显示连接状态。 |
 
 ### `client/ui/link.ts`
 
@@ -60,8 +75,8 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `GeminiLink` | 类型 | 五种状态各对应设置页一句状态文字；checking 是还没收到插件回话。 |
-| `linkOf(connection, problem)` | 函数 | 有问题先报问题（没登录、页面出错），没问题再按连没连上分。 |
+| `GeminiLink` | 类型 | 每种状态对应设置页一句状态文字；checking 是还没收到插件回话， port-busy 是风要用的本机连接被不是连接器的程序占着。 |
+| `linkOf(connection, problem)` | 函数 | 有问题先报问题（没登录、页面出错、本机连接被占），没问题再按连没连上分。 |
 
 ### `connector/bridge.mjs`
 
@@ -100,6 +115,9 @@
 | `parseConfig(argv, env)` | 函数 |  |
 | `tokenPath(saveDir)` | 函数 |  |
 | `loadOrCreateToken(saveDir)` | 函数 |  |
+| `pairedExtensionPath(saveDir)` | 函数 | 配对记录：和口令放同一个目录，记下首次连上的扩展来源。记录里连口令一起存，换口令后旧记录按 token 失配自动作废，下次连接重新配对。 |
+| `loadPairedExtension(saveDir)` | 函数 |  |
+| `savePairedExtension(saveDir, token, extensionId)` | 函数 |  |
 | `writeBootstrap(extensionDir, port, token)` | 函数 |  |
 | `syncExtension(sourceDir, targetDir)` | 函数 | 把插件自带的扩展代码同步到稳定目录：换版只换「程序」里那份，稳定目录里的代码按新版刷新，配对文件原样留着。只覆盖内容变了的同名文件，不删稳定目录里多出来的东西。 |
 | `sanitizeFileNamePart(text)` | 函数 |  |

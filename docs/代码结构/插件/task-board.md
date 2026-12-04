@@ -19,7 +19,7 @@
 | 要用的服务 | `task-center:store`、`settings:service` |
 | 权限 | `host:taskHandoffFolder`、`host:taskHandoffWrite`、`host:taskHandoffSession`、`host:taskDeliveryFile` |
 | 插槽 | 无 |
-| 派活命令 | `resolveDecision`、`pause`、`resume`、`stopTask` |
+| 派活命令 | `resolveDecision`、`pause`、`resume`、`stopTask`、`state` |
 
 ## 文件
 
@@ -67,6 +67,7 @@
 | `startBySelf(center, actor, input, now)` | 函数 | 主会话（Claude、Antigravity 这类直接和用户对话的）自己接下一件：标成「进行中」并写明是谁，别的成员就领不到它，也领不到写范围撞上的活；再调一次就是报一声进展、续上。用户 2026-12-02：「以后所有AI做任务都要跟着任务中心来，并且要有及时跟进每个任务的状态，免得不同AI执行的时候产生冲突或造成误导。」暂停只挡成员自动领，不挡主会话自己做。做完用 accept 带 note 打勾，做不下去用 reassign 放回队里。 |
 | `current(center, actor, input)` | 函数 | 辅助蜂群再看一遍手上这件的任务卡：上下文压缩过、记不清要改哪里时用。不改任何东西。 |
 | `requeue(center, actor, input, now)` | 函数 | 派活把进行中的放回队里，不算谁失败：会话不在了（应用重启过、会话被关）、接着做没接上。退回次数照留，下一个领到的人从任务卡里看得到上次没过的原因。 |
+| `release(center, actor, input, now)` | 函数 | 接着派：清掉「停下」留在件上的停住记号，重新照常排队等派。只给界面用户：停下是用户在右栏点的，放行也由用户点；调度和派活不从这里放行。 |
 | `renew(center, actor, input, now)` | 函数 |  |
 | `heartbeat(center, actor, input, now)` | 函数 | 报平安：会话里的计时器每 30 秒叫一次，顺手续租；doing / doingSince / doingTimeoutMs 把「活着但没进展」和「卡死」分开，pid 给派活核进程还在不在。之前标的疑似卡死在这里清掉，下一段还能再标。 |
 | `attachWorktree(center, actor, input, now)` | 函数 | 补上工作副本的位置：领的时候还没建好，建好后由派活程序填。验收后领取记录清掉，位置还留在 workspace 里，合并时靠它找到副本；接着上一件做的没有自己的副本，baseCommit 记这一件从哪个提交开始，收改动只算这之后的。 |
@@ -111,6 +112,7 @@
 | `cancelTask(host, taskId)` | 函数 |  |
 | `requeueTask(host, taskId)` | 函数 | 卡住的放回排队，不换人。 |
 | `reopenTask(host, taskId)` | 函数 | 取消的重新打开，回到排队中。 |
+| `releaseTask(host, taskId)` | 函数 | 点过停下、停在队里的接着派：清掉停住，照常排队等派。 |
 | `stopTask(host, taskId, sessionId)` | 函数 | 在跑的停下：派活停掉这件的会话、放回排队，做了一半的改动留在原处。派活命令不带回执：这里只管发没发出去，停没停成看任务中心状态，派活另发一条通知说清。 |
 | `FinishedPage` | 类型 |  |
 | `fetchFinishedPage(host, page)` | 函数 | 已结束的第几页（从 1 数），新的在前。 |
@@ -130,6 +132,8 @@
 | `displayTitle(task)` | 函数 | 列表里的标题：「等本人：」已经由所在的组说了，不再重复。 |
 | `sectionOf(task)` | 函数 | 一件活归哪一组。只当分组的上级不单列。 |
 | `spanText(ms)` | 函数 | 一段时长的说法：不到 1 分钟回空串，由调用方说「刚开始」这类话。 |
+| `DispatchStall` | 接口 | 派活程序连着几轮派不出件时报的停摆：几点起、卡在哪。派得动了、老版本没带这项时为空。 |
+| `stallText(stall, now)` | 函数 | 停摆那句：「没成员能接 · 停了 12 分钟」；不到 1 分钟只写原因，没停摆回空串。 |
 | `doerName(memberId, labelOf)` | 函数 | 执行人：名单里有的写名字；主助手自己接的写主助手；领的时候报了名字的照写；真查不到写未知成员。 |
 | `doerOf(task)` | 函数 | 这件现在在谁手里（在做的看领的人，别的看最后一个经手的）。 |
 | `MetaLine` | 接口 |  |
@@ -141,7 +145,7 @@
 | `finishedOrder(a, b)` | 函数 | 已结束的件按结束时刻新的在前。 |
 | `movedLabel(task, to, stopped)` | 函数 | 展开着的那件换了组时，原地标一句它现在怎样了，收起后再挪过去；stopped 是在这里点了「停下」的。 |
 | `StopMark` | 接口 | 点「停下」时记下的：停的是哪个会话、那次领取几点开工（认出还是不是那一次）、几点点的。 |
-| `stopStateOf(task, mark, now)` | 函数 | 点过「停下」的件现在算什么：停的那个会话放回了排队是「停下了」；还是那一次领取、没等太久是「正在停」；换了人领、做完、取消、等太久都回空串，调用方把记号丢掉，免得以后别的原因回到排队时又标成停下。 |
+| `stopStateOf(task, mark, now)` | 函数 | 点过「停下」的件现在算什么：排队的只认后端记的停住（held），点「接着派」清掉后就不算停下，本机记号还在也一样；还是那一次领取、没等太久是「正在停」；换了人领、做完、取消、等太久都回空串，调用方把记号丢掉，免得以后别的原因回到排队时又标成停下。 |
 
 ### `client/ui/CenterDelivery.tsx`
 

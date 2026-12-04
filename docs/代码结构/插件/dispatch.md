@@ -35,6 +35,8 @@
 | `draftPrompt(card)` | 函数 | 交给出稿成员的话：几家各出一份，只出方案不动手。 |
 | `integratePrompt(card, drafts)` | 函数 | 交给整合成员的话：几家的方案原样附上，先并排比各自的好处和代价，再取长补短合成一份。 drafts：[{ label, ok, text }]，没出成的那家写明原因，整合时知道少了谁。 |
 | `returnPrompt(reason, card)` | 函数 | 退回时连任务卡再给一遍：上下文压缩过的也知道原本要改什么。 |
+| `COMMIT_HOOK_FILES` | 常量 | 提交钩子用的文件：写范围碰到这些路径的件按独占派。它们是提交钩子（lint-staged、eslint、prettier、私密路径检查、密钥扫描）读着的文件，改到一半会把在跑几件的提交一起拦了（2026-12-05 踩过：一件改 config/lint-staged.config.mjs 到一半，同时在跑的三件提交全被钩子拦住），所以和重活一条规矩：在跑的都交回再起它，它在跑时不派新件。只认根下的 package.json：清单里写的就是根目录那一份，plugins/task-board/package.json 这类不命中。 |
+| `touchesHookFile(task)` | 函数 | 任务写范围里有没有提交钩子用的文件：writeScope 逐项和清单比对（反斜杠先转正）。 |
 | `pick(task, runningModes)` | 函数 |  |
 | `createCenterDispatcher(deps)` | 函数 |  |
 

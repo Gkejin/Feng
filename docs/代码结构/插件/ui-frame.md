@@ -37,7 +37,7 @@ ui-frame 把 iframe 面板声明给宿主、提供插件侧消息桥 SDK，并�
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `default` | 默认导出 | 界面框架的进程内界面：底部状态栏里成员的总体状态、设置页里的提示词模板，再把模板库交给输入框用。 iframe 面板的桥 SDK 在上一层的 client/index.mjs，和这里互不相干。 |
+| `default` | 默认导出 | 基础界面的进程内界面：底部状态栏里成员的总体状态、设置页里的提示词模板，再把模板库交给输入框用。 iframe 面板的桥 SDK 在上一层的 client/index.mjs，和这里互不相干。 |
 
 ### `client/ui/OverallStatus.tsx`
 

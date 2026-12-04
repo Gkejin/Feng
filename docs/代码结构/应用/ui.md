@@ -325,7 +325,7 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `FengMagpie({…})` | 函数 | 成员组风那一块里的「用 Magpie 换模型」：风自动写好一个插件文件夹，用户在 Magpie 的 Plugins → Add a plugin 里选它，风就出现在 Magpie 的 Agents 页，能在那里给风换模型。文件夹由壳按风现在的家现写（受控来源「Magpie插件」），界面只要位置。 |
+| `FengMagpie({…})` | 函数 | 成员组风那一块里的「Magpie 换模型」：风自动写好一个插件文件夹，用户在 Magpie 的 Plugins → Add a plugin 里选它，风就出现在 Magpie 的 Agents 页，能在那里给风换模型。文件夹由壳按风现在的家现写（受控来源「Magpie插件」），界面只要位置。 |
 
 ### `src/components/settings/FengMcp.tsx`
 
@@ -349,11 +349,11 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `BUTLER_SESSION` | 常量 | 没在派活规则里选过主会话时，由风的管家当。 |
-| `mainSessionFrom(rules)` | 函数 | 从派活规则的一帧状态里取主会话；这帧没带规则就返回 null，调用方保持原值。 |
-| `useMainSession()` | 函数 | 现在谁当主会话：跟着派活规则里的设置走，成员列表据此标「主会话」。 |
-| `BUTLER_MEMBER_ID` | 常量 | 管家由风这个成员来当：主会话选「风的管家」时，主会话标在风身上。 |
-| `memberRoleText(memberId, baseRole, mainSession)` | 函数 | 成员名后面那个身份词：本来的身份（比如风是管家）加上「主会话」标记。 |
+| `BUTLER_SESSION` | 常量 | 没在分工规则里选过主助手时，由风的管家当。 |
+| `mainSessionFrom(rules)` | 函数 | 从分工规则的一帧状态里取主助手；这帧没带规则就返回 null，调用方保持原值。 |
+| `useMainSession()` | 函数 | 现在谁当主助手：跟着分工规则里的设置走，成员列表据此标「主助手」。 |
+| `BUTLER_MEMBER_ID` | 常量 | 管家由风这个成员来当：主助手选「风的管家」时，主助手标在风身上。 |
+| `memberRoleText(memberId, baseRole, mainSession)` | 函数 | 成员名后面那个身份词：本来的身份（比如风是管家）加上「主助手」标记。 |
 
 ### `src/components/settings/member-registry.ts`
 
@@ -393,7 +393,7 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `PluginSwitches({…})` | 函数 | 设置「插件」里的开关列表。规格见记忆仓库 项目/风/调研/界面参考/设置插件开关.md「定下的做法」：没有连带的直接翻面；关一个而开着的插件里有靠它的、或开一个而它靠的关着，先在这一行下面说清连带哪些，点「一起关掉 N 个」「一起打开 N 个」才改。 |
+| `PluginSwitches({…})` | 函数 | 设置「插件」里的开关列表。规格见记忆仓库 项目/风/调研/界面参考/设置页/设置插件开关.md「定下的做法」：没有连带的直接翻面；关一个而开着的插件里有靠它的、或开一个而它靠的关着，先在这一行下面说清连带哪些，点「一起关掉 N 个」「一起打开 N 个」才改。 |
 
 ### `src/components/settings/settings-changes.ts`
 
