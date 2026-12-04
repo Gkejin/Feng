@@ -601,15 +601,34 @@ importers:
 
   plugins/magpie-agent: {}
 
+  plugins/member-antigravity:
+    dependencies:
+      '@feng/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+
   plugins/member-claude:
     dependencies:
+      '@feng/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       cross-spawn:
         specifier: 7.0.6
         version: 7.0.6
 
-  plugins/member-codex: {}
+  plugins/member-codex:
+    dependencies:
+      '@feng/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
 
   plugins/member-feng:
+    dependencies:
+      '@feng/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+
+  plugins/member-gemini:
     dependencies:
       '@feng/contracts':
         specifier: workspace:*
