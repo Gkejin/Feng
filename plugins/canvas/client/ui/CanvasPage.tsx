@@ -41,13 +41,24 @@ import {
 import { CanvasScopeContext, readAsset } from './assets';
 import { ExportDialog, type ExportOutcome } from './ExportDialog';
 import { IMAGE_NODE_WIDTH, ImageNode, type ImageFlowNode } from './ImageNode';
-import { base64Of, isEditable, placedNote } from './paste';
+import {
+  base64Of,
+  dragKindOf,
+  isEditable,
+  placedNote,
+  skippedOf,
+  type DragKind,
+  type SkippedFile,
+} from './paste';
 import { TEXT_NODE_SIZE, TextNode, type TextFlowNode } from './TextNode';
 
 const NODE_TYPES = { text: TextNode, image: ImageNode };
 const SAVE_DELAY_MS = 800;
 /** 一次放进多张图时，后一张往右下错开这么多，免得叠成一摞。 */
 const STAGGER = 32;
+// 一次放多张时排成网格：最多 4 列，图与图之间留 24 的缝。
+const GRID_COLUMNS = 4;
+const GRID_GAP = 24;
 
 type FlowNode = TextFlowNode | ImageFlowNode;
 type SaveState = { kind: 'saved' } | { kind: 'saving' } | { kind: 'failed'; error: string };
@@ -134,7 +145,12 @@ function importedOf(value: unknown): { src: string; width?: number; height?: num
   });
 }
 
-const UNSUPPORTED_NOTE = '暂不支持这种格式，换成 JPG 或 PNG 再放';
+// 拖进来时盖层那句话：是图片才说「放进画布」，不是图片当场说清，不等松手再翻脸。
+const DROP_HINTS: Readonly<Record<Exclude<DragKind, null>, string>> = {
+  image: '松开鼠标，把图片放在这里',
+  file: '这里只能放图片',
+  web: '网页里的图片拖不进来，右键「复制图片」再按 Ctrl+V',
+};
 
 function newId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -393,32 +409,74 @@ function Board({
     (text: string) => setNote(text === '' ? null : { text, tone: 'warn' }),
     [],
   );
-  // 放好的图摆上画布：at 是拖入的落点，不给就摆在视野正中；几张错开一点，选中最后一张。
+  // 放好的提示 4 秒后自己收；没放进来的警告留着，等人点 × 或下一次放图。
+  useEffect(() => {
+    if (note?.tone !== 'ok') return undefined;
+    const timer = window.setTimeout(() => setNote(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [note]);
+
+  // 鼠标最后停在画布上的位置：Ctrl+V 贴到鼠标那儿，鼠标不在画布上才贴到视野正中。
+  const pointer = useRef<{ x: number; y: number } | null>(null);
+  const anchor = useCallback(
+    (): XYPosition =>
+      pointer.current === null ? viewCenter() : flow.screenToFlowPosition(pointer.current),
+    [flow, viewCenter],
+  );
+
+  /**
+   * 放好的图摆上画布：以 at 为中心排成最多 4 列的网格，图与图留一格缝，一批全选中，
+   * 顺手就能整批挪走或删掉；落点正好压着已有的东西就往右下错开，不把旧图盖住。
+   */
   const placeImages = useCallback(
-    (files: readonly { src: string; width?: number; height?: number }[], at?: XYPosition) => {
+    (files: readonly { src: string; width?: number; height?: number }[], at: XYPosition) => {
       if (files.length === 0) return;
-      const center = at ?? viewCenter();
-      const added: ImageFlowNode[] = files.map((file, index) => {
-        const height =
+      const sized = files.map((file) => ({
+        src: file.src,
+        height:
           file.width !== undefined && file.height !== undefined && file.width > 0
             ? Math.round((IMAGE_NODE_WIDTH * file.height) / file.width)
-            : IMAGE_NODE_WIDTH;
-        return {
-          id: newId('image'),
-          type: 'image',
-          position: {
-            x: center.x - IMAGE_NODE_WIDTH / 2 + index * STAGGER,
-            y: center.y - height / 2 + index * STAGGER,
-          },
-          width: IMAGE_NODE_WIDTH,
-          height,
-          data: { src: file.src },
-          selected: index === files.length - 1,
-        };
+            : IMAGE_NODE_WIDTH,
+      }));
+      const columns = Math.min(GRID_COLUMNS, sized.length);
+      const rows: number[] = [];
+      sized.forEach((file, index) => {
+        const row = Math.floor(index / columns);
+        rows[row] = Math.max(rows[row] ?? 0, file.height);
       });
-      setNodes((list) => [...list.map((item) => ({ ...item, selected: false })), ...added]);
+      const width = columns * IMAGE_NODE_WIDTH + (columns - 1) * GRID_GAP;
+      const height = rows.reduce((sum, row) => sum + row, 0) + (rows.length - 1) * GRID_GAP;
+      setNodes((list) => {
+        let left = at.x - width / 2;
+        let top = at.y - height / 2;
+        const taken = (x: number, y: number) =>
+          list.some(
+            (node) => Math.abs(node.position.x - x) < 8 && Math.abs(node.position.y - y) < 8,
+          );
+        while (taken(left, top)) {
+          left += STAGGER;
+          top += STAGGER;
+        }
+        const added: ImageFlowNode[] = sized.map((file, index) => {
+          const row = Math.floor(index / columns);
+          const above = rows.slice(0, row).reduce((sum, h) => sum + h + GRID_GAP, 0);
+          return {
+            id: newId('image'),
+            type: 'image',
+            position: {
+              x: left + (index % columns) * (IMAGE_NODE_WIDTH + GRID_GAP),
+              y: top + above,
+            },
+            width: IMAGE_NODE_WIDTH,
+            height: file.height,
+            data: { src: file.src },
+            selected: true,
+          };
+        });
+        return [...list.map((item) => ({ ...item, selected: false })), ...added];
+      });
     },
-    [setNodes, viewCenter],
+    [setNodes],
   );
 
   const addImages = useCallback(async () => {
@@ -432,24 +490,32 @@ function Board({
     }
     if (reply.fields['canceled'] === true) return;
     const files = importedOf(reply.fields['files']);
-    const skipped = Array.isArray(reply.fields['skipped']) ? reply.fields['skipped'].length : 0;
-    setNote(placedNote(files.length, skipped));
-    placeImages(files);
-  }, [host, name, setImportNote, placeImages]);
+    setNote(placedNote(files.length, skippedOf(reply.fields['skipped'])));
+    placeImages(files, viewCenter());
+  }, [host, name, setImportNote, placeImages, viewCenter]);
 
   // 粘贴、拖入：图片字节经外壳直接落进素材文件夹，不走 64 KB 上限的命令通道。
+  const busy = useRef(false);
   const addFiles = useCallback(
-    async (picked: readonly File[], at?: XYPosition) => {
+    async (picked: readonly File[], at: XYPosition) => {
+      if (busy.current) {
+        setImportNote('上一批图片还在放，稍等一下再放');
+        return;
+      }
       const put = host.backend.putCanvasAsset;
       const images = picked.filter((file) => file.type.startsWith('image/'));
+      const notImages: SkippedFile[] = picked
+        .filter((file) => !file.type.startsWith('image/'))
+        .map((file) => ({ name: file.name, reason: '不是图片，画布只能放图片' }));
       if (images.length === 0) {
-        setImportNote(UNSUPPORTED_NOTE);
+        setNote(placedNote(0, notImages));
         return;
       }
       if (put === undefined) {
         setImportNote('这一版风还不能粘贴或拖入图片，请点「图片」选择');
         return;
       }
+      busy.current = true;
       setImporting(true);
       setImportNote('');
       try {
@@ -459,73 +525,104 @@ function Board({
             base64: await base64Of(file),
           })),
         );
-        const files = importedOf(await put({ canvas: name, files: payload }));
-        setNote(placedNote(files.length, picked.length - files.length));
+        const reply = await put({ canvas: name, files: payload });
+        // 新外壳回 {files, skipped}，逐张说原因；旧外壳只回放好的那组
+        const record =
+          typeof reply === 'object' && reply !== null && !Array.isArray(reply)
+            ? (reply as Record<string, unknown>)
+            : { files: reply };
+        if (typeof record['error'] === 'string') {
+          setImportNote(record['error']);
+          return;
+        }
+        const files = importedOf(record['files']);
+        const skipped = [...notImages, ...skippedOf(record['skipped'])];
+        const missing = images.length - files.length - skippedOf(record['skipped']).length;
+        for (let i = 0; i < missing; i += 1) skipped.push({ name: '', reason: '没放进来' });
+        setNote(placedNote(files.length, skipped));
         placeImages(files, at);
-      } catch (error) {
-        setImportNote(
-          error instanceof Error && error.message !== '' ? error.message : UNSUPPORTED_NOTE,
-        );
+      } catch {
+        setImportNote('图片没放进来，再试一次；还是不行就点「图片」选择');
       } finally {
+        busy.current = false;
         setImporting(false);
       }
     },
     [host, name, setImportNote, placeImages],
   );
 
+  const addText = useCallback(
+    (text = '', at?: XYPosition) => {
+      const center = at ?? viewCenter();
+      const node: TextFlowNode = {
+        id: newId('text'),
+        type: 'text',
+        position: {
+          x: center.x - TEXT_NODE_SIZE.width / 2,
+          y: center.y - TEXT_NODE_SIZE.height / 2,
+        },
+        width: TEXT_NODE_SIZE.width,
+        height: TEXT_NODE_SIZE.height,
+        data: { text },
+        selected: true,
+      };
+      setNodes((list) => [...list.map((item) => ({ ...item, selected: false })), node]);
+    },
+    [setNodes, viewCenter],
+  );
+
   useEffect(() => {
     if (!loaded) return undefined;
     const onPaste = (event: ClipboardEvent) => {
-      if (isEditable(event.target)) return;
+      // 导出、裁剪这类弹窗开着时，粘贴归弹窗，背后的画布不动
+      if (document.querySelector('[role="dialog"]') !== null) return;
       const files = Array.from(event.clipboardData?.files ?? []);
-      if (files.length === 0) return;
+      if (files.length > 0) {
+        event.preventDefault();
+        void addFiles(files, anchor());
+        return;
+      }
+      if (isEditable(event.target)) return;
+      const text = event.clipboardData?.getData('text/plain').trim() ?? '';
+      if (text === '') return;
+      // 在画布空白处贴文字：建一个文字块把字放进去
       event.preventDefault();
-      void addFiles(files);
+      addText(text, anchor());
     };
     document.addEventListener('paste', onPaste);
     return () => document.removeEventListener('paste', onPaste);
-  }, [loaded, addFiles]);
+  }, [loaded, addFiles, addText, anchor]);
 
-  const [dragging, setDragging] = useState(false);
+  const [dragging, setDragging] = useState<DragKind>(null);
   const onDragOver = useCallback((event: DragEvent<HTMLDivElement>) => {
-    if (!event.dataTransfer.types.includes('Files')) return;
+    const kind = dragKindOf(event.dataTransfer);
+    if (kind === null) return;
     // 不拦下来，Electron 会把拖进来的文件当成要打开的网页
     event.preventDefault();
+    // 不是图片也收下松手，好当场说清为什么放不了；设 none 就收不到松手了
     event.dataTransfer.dropEffect = 'copy';
-    setDragging(true);
+    setDragging(kind);
   }, []);
   const onDragLeave = useCallback((event: DragEvent<HTMLDivElement>) => {
     const next = event.relatedTarget;
     if (next instanceof Node && event.currentTarget.contains(next)) return;
-    setDragging(false);
+    setDragging(null);
   }, []);
   const onDrop = useCallback(
     (event: DragEvent<HTMLDivElement>) => {
-      if (!event.dataTransfer.types.includes('Files')) return;
+      const kind = dragKindOf(event.dataTransfer);
+      if (kind === null) return;
       event.preventDefault();
-      setDragging(false);
+      setDragging(null);
+      if (kind === 'web') {
+        setImportNote('网页里的图片拖不进来：在网页上右键「复制图片」，再到画布按 Ctrl+V');
+        return;
+      }
       const at = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY });
       void addFiles(Array.from(event.dataTransfer.files), at);
     },
-    [addFiles, flow],
+    [addFiles, flow, setImportNote],
   );
-
-  const addText = useCallback(() => {
-    const center = viewCenter();
-    const node: TextFlowNode = {
-      id: newId('text'),
-      type: 'text',
-      position: {
-        x: center.x - TEXT_NODE_SIZE.width / 2,
-        y: center.y - TEXT_NODE_SIZE.height / 2,
-      },
-      width: TEXT_NODE_SIZE.width,
-      height: TEXT_NODE_SIZE.height,
-      data: { text: '' },
-      selected: true,
-    };
-    setNodes((list) => [...list.map((item) => ({ ...item, selected: false })), node]);
-  }, [setNodes, viewCenter]);
 
   const scope = useMemo(() => ({ host, name }), [host, name]);
   const [exporting, setExporting] = useState(false);
@@ -549,10 +646,21 @@ function Board({
         onDragOver={onDragOver}
         onDragLeave={onDragLeave}
         onDrop={onDrop}
+        onMouseMove={(event) => {
+          pointer.current = { x: event.clientX, y: event.clientY };
+        }}
+        onMouseLeave={() => {
+          pointer.current = null;
+        }}
       >
-        {dragging ? (
-          <div className="cv-drop-hint" aria-hidden="true">
-            松开鼠标，把图片放进画布
+        {dragging === null ? null : (
+          <div className="cv-drop-hint" data-kind={dragging} aria-hidden="true">
+            <span className="cv-drop-hint-text">{DROP_HINTS[dragging]}</span>
+          </div>
+        )}
+        {importing ? (
+          <div className="cv-drop-hint" data-kind="busy" role="status">
+            <span className="cv-drop-hint-text">正在放入图片…</span>
           </div>
         ) : null}
         <ReactFlow
@@ -573,7 +681,7 @@ function Board({
           {nodes.length > 0 ? <MiniMap pannable zoomable /> : null}
           <Panel position="top-left">
             <div className="cv-toolbar" role="toolbar" aria-label="添加到画布">
-              <button type="button" className="btn" onClick={addText} disabled={!loaded}>
+              <button type="button" className="btn" onClick={() => addText()} disabled={!loaded}>
                 <Icon name="pencil" />
                 文字
               </button>
@@ -603,7 +711,15 @@ function Board({
             </div>
             {note === null ? null : (
               <p className="cv-toolbar-note" data-tone={note.tone} role="status">
-                {note.text}
+                <span>{note.text}</span>
+                <button
+                  type="button"
+                  className="cv-toolbar-note-close"
+                  aria-label="关掉这条提示"
+                  onClick={() => setNote(null)}
+                >
+                  <Icon name="x" />
+                </button>
               </p>
             )}
           </Panel>
@@ -617,7 +733,7 @@ function Board({
                 点下面加文字或图片，也可以把图片拖进来或按 Ctrl+V 粘贴
               </p>
               <div className="cv-empty-actions">
-                <button type="button" className="btn btn-primary" onClick={addText}>
+                <button type="button" className="btn btn-primary" onClick={() => addText()}>
                   <Icon name="pencil" />
                   文字
                 </button>

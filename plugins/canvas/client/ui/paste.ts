@@ -4,16 +4,51 @@
  */
 import type { ExportOutcome } from './ExportDialog';
 
-/** 放图结果的一行提示：全成是 ok，有没放进来的是 warn。 */
-export function placedNote(placed: number, failed: number): ExportOutcome | null {
-  if (failed > 0) {
-    const head = placed > 0 ? `已放入 ${placed} 张图片，另有` : '有';
-    return {
-      text: `${head} ${failed} 张没放进来（可能格式不支持、超过 50 MB 或超出 20 张）`,
-      tone: 'warn',
-    };
+/** 没放进来的一张：文件名和原因（外壳按张判出来的，或界面先认出的「不是图片」）。 */
+export interface SkippedFile {
+  readonly name: string;
+  readonly reason: string;
+}
+
+/** 外壳回来的 skipped 列表；旧外壳不带就当空。 */
+export function skippedOf(value: unknown): SkippedFile[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item: unknown) => {
+    if (typeof item !== 'object' || item === null) return [];
+    const record = item as Record<string, unknown>;
+    const name = typeof record['name'] === 'string' ? record['name'] : '';
+    const reason = typeof record['reason'] === 'string' ? record['reason'] : '没放进来';
+    return [{ name, reason }];
+  });
+}
+
+/**
+ * 放图结果的一行提示：全成是 ok；有没放进来的是 warn，按原因归拢直说，不让人猜
+ * （「2 张超过 50 MB、1 个不是图片」）。
+ */
+export function placedNote(placed: number, skipped: readonly SkippedFile[]): ExportOutcome | null {
+  if (skipped.length > 0) {
+    const counts = new Map<string, number>();
+    for (const item of skipped) counts.set(item.reason, (counts.get(item.reason) ?? 0) + 1);
+    const reasons = [...counts].map(([reason, count]) => `${count} 个${reason}`).join('，');
+    const head = placed > 0 ? `已放入 ${placed} 张图片；` : '';
+    return { text: `${head}没放进来的：${reasons}`, tone: 'warn' };
   }
   return placed > 0 ? { text: `已放入 ${placed} 张图片`, tone: 'ok' } : null;
+}
+
+/** 拖进来的东西里有没有图片：拖动途中只看得到类型，看不到文件名。 */
+export type DragKind = 'image' | 'file' | 'web' | null;
+
+export function dragKindOf(transfer: DataTransfer): DragKind {
+  const items = Array.from(transfer.items);
+  if (items.some((item) => item.kind === 'file' && item.type.startsWith('image/'))) return 'image';
+  if (transfer.types.includes('Files')) return 'file';
+  // 从网页拖图只带网址不带文件
+  if (transfer.types.includes('text/uri-list') || transfer.types.includes('text/html')) {
+    return 'web';
+  }
+  return null;
 }
 
 export async function base64Of(file: File): Promise<string> {
@@ -26,7 +61,7 @@ export async function base64Of(file: File): Promise<string> {
   return btoa(binary);
 }
 
-/** 焦点在输入框、文字块里时粘贴归它，画布不抢。 */
+/** 焦点在输入框、文字块里时粘贴的文字归它，画布不抢；剪贴板里是图片时画布照接（文字框放不了图）。 */
 export function isEditable(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLElement &&
