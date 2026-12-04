@@ -10,6 +10,7 @@ import {
 } from '../../plugins/dispatch/center-dispatch.mjs';
 import { statusEntries } from '../../plugins/dispatch/center-wiring.mjs';
 import { createCenterService } from '../../plugins/task-board/center-service.mjs';
+import { createDispatchState, viewState } from '../../plugins/dispatch/state.mjs';
 
 const scheduler = { role: 'scheduler', memberId: 'main-brain' } as const;
 
@@ -48,6 +49,8 @@ function setup(
   let clock = 1_000;
   const center = createCenterService({ now: () => clock });
   const started: Started[] = [];
+  /** 派活交出来的跳过记录（{ taskId, reason, at }）。 */
+  const skippedRecords: { taskId: string; reason: string; at: number }[] = [];
   const prompts: { sessionId: string; text: string }[] = [];
   const closed: string[] = [];
   const merged: string[] = [];
@@ -123,11 +126,14 @@ function setup(
     labelOf: (memberId: string) => ({ claude: 'Claude Code', feng: '风' })[memberId] ?? memberId,
     paused: () => paused,
     now: () => clock,
+    recordSkipped: (entry: { taskId: string; reason: string; at: number }) =>
+      skippedRecords.push(entry),
   });
   return {
     center,
     dispatcher,
     started,
+    skipped: skippedRecords,
     prompts,
     closed,
     merged,
@@ -503,6 +509,56 @@ describe('任务中心派活', () => {
     publish(env, { writeScope: ['b'] });
     await env.dispatcher.tick();
     expect(env.started).toHaveLength(1);
+  });
+
+  it('名额满没派：记一件 slot_full；同任务同原因 10 分钟内只记一次，过了再记', async () => {
+    const env = setup({ members: ['feng'], slots: 1 });
+    publish(env, { writeScope: ['a'] });
+    publish(env, { writeScope: ['b'] });
+    await env.dispatcher.tick();
+    expect(env.started).toHaveLength(1);
+    expect(env.skipped).toEqual([{ taskId: 't2', reason: 'slot_full', at: 1_000 }]);
+    await env.dispatcher.tick();
+    expect(env.skipped).toHaveLength(1);
+    env.tickClock(10 * 60_000);
+    await env.dispatcher.tick();
+    expect(env.skipped.map((item) => item.taskId)).toEqual(['t2', 't2']);
+  });
+
+  it('写范围撞没派：记一件 scope_clash，不重复记', async () => {
+    const env = setup();
+    publish(env, { writeScope: ['src/a'] });
+    publish(env, { writeScope: ['src/a'] });
+    await env.dispatcher.tick();
+    await env.dispatcher.tick();
+    expect(env.started).toHaveLength(1);
+    expect(env.skipped).toEqual([{ taskId: 't2', reason: 'scope_clash', at: 1_000 }]);
+  });
+
+  it('没成员能接：记一件 no_member', async () => {
+    const env = setup({ members: [] });
+    publish(env);
+    await env.dispatcher.tick();
+    expect(env.started).toHaveLength(0);
+    expect(env.skipped).toEqual([{ taskId: 't1', reason: 'no_member', at: 1_000 }]);
+  });
+
+  it('派活状态带跳过表：最多 50 条，新的在前', () => {
+    const state = createDispatchState() as unknown as {
+      skipped: { taskId: string; reason: string; at: number }[];
+    };
+    expect(viewState(state).skipped).toEqual([]);
+    state.skipped = [{ taskId: 't9', reason: 'slot_full', at: 1_000 }];
+    expect(viewState(state).skipped).toEqual([{ taskId: 't9', reason: 'slot_full', at: 1_000 }]);
+    state.skipped = Array.from({ length: 60 }, (_, index) => ({
+      taskId: `x${index}`,
+      reason: 'no_member',
+      at: 2_000 + index,
+    }));
+    const skipped = viewState(state).skipped;
+    expect(skipped).toHaveLength(50);
+    expect(skipped[0]).toMatchObject({ taskId: 'x0', reason: 'no_member' });
+    expect(skipped[49]).toMatchObject({ taskId: 'x49' });
   });
 
   it('起会话半路出错：记成起不来、放开这件，不卡在「在做」里', async () => {

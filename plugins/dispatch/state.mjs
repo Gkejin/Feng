@@ -26,6 +26,9 @@ export {
   upsertSessionRegistry,
 };
 
+/** 跳过表最多留这么多条（派活那边也按这个数截）：只看最近为什么没派，不攒成流水。 */
+const SKIPPED_LIMIT = 50;
+
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -49,6 +52,7 @@ export function createDispatchState(options = {}) {
     operations: [],
     dispatchRecords: [],
     dispatchFailures: [],
+    skipped: [],
     decisionRejections: [],
     mcpServerName: str(options.mcpServerName, 'feng'),
     mcpServers: [],
@@ -84,6 +88,9 @@ export function viewState(state) {
     operations: state.operations.map((item) => ({ ...item })),
     dispatchRecords: state.dispatchRecords.map((item) => ({ ...item })),
     dispatchFailures: state.dispatchFailures.map((item) => ({ ...item })),
+    skipped: (Array.isArray(state.skipped) ? state.skipped : [])
+      .slice(0, SKIPPED_LIMIT)
+      .map((item) => ({ ...item })),
     decisionRejections: [...state.decisionRejections],
     deferredTaskIds: [...state.deferredDispatches.keys()],
     quotaStamp: state.memberQuota?.stamp ?? null,

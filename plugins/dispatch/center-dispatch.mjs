@@ -169,6 +169,24 @@ const RELEASED = new Set(['cancelled', 'stuck', 'replan', 'lost', 'open']);
 const MERGE_RETRY_LIMIT = 3;
 /** 重试间隔逐次加长：5 秒、30 秒、2 分钟。 */
 const MERGE_RETRY_BACKOFF_MS = [5_000, 30_000, 120_000];
+/** 跳过原因：代码 → 大白话，日志和状态表里都按这套叫，免得排查时各说各的。 */
+const SKIP_REASONS = Object.freeze({
+  slot_full: '名额满',
+  scope_clash: '写范围撞',
+  pinned_missing: '指定成员不在',
+  no_member: '没成员能接',
+  memory_low: '内存不够',
+  magpie_down: 'Magpie 连不上',
+});
+/** 同任务同原因这么久只记一次日志，免得每轮都刷同一句。 */
+const SKIP_LOG_WINDOW_MS = 10 * 60_000;
+/** 跳过表最多留这么多条，新的在前。 */
+const SKIP_KEEP = 50;
+
+/** 跳过原因说成大白话：认不出的原样给，不吞掉。 */
+function skipReasonText(reason) {
+  return SKIP_REASONS[reason] ?? String(reason ?? '');
+}
 
 export function createCenterDispatcher(deps) {
   /** 会话编号 → 这个会话在做的任务、谁、这一轮的回复、已经提醒过的版本和退回。 */
@@ -190,6 +208,12 @@ export function createCenterDispatcher(deps) {
   const proposals = new Map();
   /** 出稿会话：会话编号 → 哪件任务、哪家、这一轮攒着的回复。也占名额，说完的话不当交付。 */
   const drafts = new Map();
+  /** 没派成的件和原因：[{ taskId, reason, at }]，新的在前；同任务同原因 10 分钟内只留一条。 */
+  const skipped = [];
+  /** `任务|原因` → 上次记的时间，用来做 10 分钟去重。 */
+  const skipLoggedAt = new Map();
+  /** 这一轮攒下的跳过原因，tick 每轮末尾统一入表、记日志。 */
+  let pendingSkips = [];
   let ticking = false;
   let again = false;
 
@@ -232,6 +256,42 @@ export function createCenterDispatcher(deps) {
     return { plan: null, excluded: Object.keys(duty) };
   }
 
+  /** 这一轮记一件没派成：同任务同原因本轮只算一次，等 tick 末尾再入表和记日志。 */
+  function noteSkip(taskId, reason) {
+    if (typeof taskId !== 'string' || taskId === '' || reason === '') return;
+    if (pendingSkips.some((item) => item.taskId === taskId && item.reason === reason)) return;
+    pendingSkips.push({ taskId, reason });
+  }
+
+  /** 名额不够是内存卡的还是名额满：可用内存读出 0 就记内存不够，否则记名额满。 */
+  function slotSkipReason() {
+    const left = typeof deps.memorySlots === 'function' ? Number(deps.memorySlots()) : NaN;
+    return Number.isFinite(left) && left <= 0 ? 'memory_low' : 'slot_full';
+  }
+
+  /**
+   * 这一轮攒的跳过原因入表：同任务同原因 10 分钟内只记一次日志、表里也只留一条；
+   * 超过窗口的再记一次（还卡着就说明新的一轮确实还是同一个原因）。
+   */
+  function flushSkips() {
+    if (pendingSkips.length === 0) return;
+    const at = deps.now();
+    for (const [key, time] of skipLoggedAt) {
+      if (at - time >= SKIP_LOG_WINDOW_MS) skipLoggedAt.delete(key);
+    }
+    for (const item of pendingSkips) {
+      const key = `${item.taskId}|${item.reason}`;
+      if (skipLoggedAt.has(key)) continue;
+      skipLoggedAt.set(key, at);
+      const entry = { taskId: item.taskId, reason: item.reason, at };
+      skipped.unshift(entry);
+      if (skipped.length > SKIP_KEEP) skipped.length = SKIP_KEEP;
+      deps.log?.(`任务中心：${item.taskId} 没派，${skipReasonText(item.reason)}`);
+      deps.recordSkipped?.(entry);
+    }
+    pendingSkips = [];
+  }
+
   /** 失败过、现在谁都接不了的：在任务里记一笔原因，让主脑看得到，不每轮重复记。 */
   function noteNoMember(center, task, excluded) {
     if (task.failures.length === 0 || noMemberNoted.get(task.id) === task.failures.length) return;
@@ -251,13 +311,22 @@ export function createCenterDispatcher(deps) {
     const card = center.card(task.id);
     const { plan, excluded } = pick(card, task);
     if (plan === null) {
+      // 点名的成员选不出来（不在成员表里）和谁都接不了分开记：排查时一眼看出是等人还是没人。
+      const pinned = task.pinnedMember ?? '';
+      noteSkip(
+        task.id,
+        pinned !== '' && !excluded.includes(pinned) ? 'pinned_missing' : 'no_member',
+      );
       noteNoMember(center, task, excluded);
       return false;
     }
     if (plan.mode === 'proposal' && Array.isArray(plan.drafters) && plan.drafters.length >= 2) {
       return startProposal(center, task, card, plan);
     }
-    if (freeSlots(plan.memberId) <= 0) return false;
+    if (freeSlots(plan.memberId) <= 0) {
+      noteSkip(task.id, slotSkipReason());
+      return false;
+    }
     const model = modelFor(task, plan);
     const sessionId = deps.newSessionId(plan.memberId, task.id);
     const claimed = center.claim(DISPATCHER, {
@@ -266,7 +335,11 @@ export function createCenterDispatcher(deps) {
       taskId: task.id,
       model,
     });
-    if (!claimed.ok) return false;
+    if (!claimed.ok) {
+      // 领不到多半是写范围被占：照实记原因；其它（手上还有活）不算没派原因。
+      if (/占着|写范围/u.test(String(claimed.error ?? ''))) noteSkip(task.id, 'scope_clash');
+      return false;
+    }
     starting.add(task.id);
     try {
       if (dirtyWorktrees.has(task.id)) {
@@ -366,7 +439,10 @@ export function createCenterDispatcher(deps) {
       typeof plan.integrator === 'string' && plan.integrator !== ''
         ? plan.integrator
         : plan.memberId;
-    if (drafters.some((memberId) => freeSlots(memberId) <= 0)) return false;
+    if (drafters.some((memberId) => freeSlots(memberId) <= 0)) {
+      noteSkip(task.id, slotSkipReason());
+      return false;
+    }
     const sessionId = deps.newSessionId(integrator, task.id);
     const claimed = center.claim(DISPATCHER, {
       memberId: integrator,
@@ -726,6 +802,8 @@ export function createCenterDispatcher(deps) {
       return;
     }
     ticking = true;
+    // 上一轮没走到末尾就退出（暂停、中心不在）：攒着的跳过原因不带进这一轮。
+    pendingSkips = [];
     try {
       do {
         again = false;
@@ -737,11 +815,26 @@ export function createCenterDispatcher(deps) {
         requeueOrphans(center, center.view());
         const view = center.view();
         if (view.paused) return;
+        if (typeof deps.magpieReachable === 'function' && deps.magpieReachable() === false) {
+          // Magpie 连不上：这一轮一件也起不了，照实把没派的件和原因记下来。
+          for (const task of view.tasks) {
+            if (task.status !== 'open' || task.needsSplit === true) continue;
+            noteSkip(task.id, 'magpie_down');
+          }
+          flushSkips();
+          continue;
+        }
         for (const task of view.tasks) {
-          if (task.status !== 'open' || task.blocked !== '') continue;
+          if (task.status !== 'open') continue;
           if (task.needsSplit === true) continue;
+          if (task.blocked !== '') {
+            // 写范围被别的件占着：中心不让领，记下来，别人问「这件怎么没动」有据可查。
+            if (/文件被|写范围/u.test(String(task.blocked))) noteSkip(task.id, 'scope_clash');
+            continue;
+          }
           if (await startOne(center, task)) again = true;
         }
+        flushSkips();
         followReturns(center, center.view());
       } while (again);
     } finally {
@@ -1129,5 +1222,15 @@ export function createCenterDispatcher(deps) {
     await tick();
   }
 
-  return { tick, onUpdate, onAlive, onAttention, onCenterChanged, sessions, drafts };
+  return {
+    tick,
+    onUpdate,
+    onAlive,
+    onAttention,
+    onCenterChanged,
+    sessions,
+    drafts,
+    /** 没派成的件和原因（新的在前，最多 50 条）：界面排查「为什么没派」时看这张表。 */
+    skipped: () => skipped.map((item) => ({ ...item })),
+  };
 }
