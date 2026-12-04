@@ -292,6 +292,8 @@ export default async function apply(ctx, resources) {
   const SCHEDULER_ACTOR = Object.freeze({ role: 'scheduler' });
   const DISPATCHER_ACTOR = Object.freeze({ role: 'dispatcher' });
   const centerMirror = new Map();
+  /** 已经记过「派出后一帧都没有」的会话：同一会话只记一次日志。 */
+  const noFrameRenewNotes = new Set();
   /** 同一件任务意外退出过几次、每次什么原因：第一次接着原会话重派，第二次标卡住等人看。 */
   const unexpectedExits = new Map();
   /** 已经处理过的 hung 事件（任务号|发生时间）：任务中心每次回状态都会重放最近的事件。 */
@@ -868,6 +870,12 @@ export default async function apply(ctx, resources) {
   /** 续租最多一分钟一次：和任务中心派活那边一样，不每拍都写盘。 */
   const MIRROR_RENEW_EVERY_MS = 60_000;
 
+  /**
+   * 派出后这么久一帧回帧都没有（也没有进展、心跳）：不再替它续租，
+   * 租期到了让任务中心照常回收成失联、放回队里，不再假装在跑。
+   */
+  const NO_FRAME_RENEW_LIMIT_MS = 10 * 60_000;
+
   /** 任务中心服务：热重载后取到的是新登记的那份，没起来就是 null。 */
   function centerOf() {
     try {
@@ -949,6 +957,7 @@ export default async function apply(ctx, resources) {
       title: str(task['title'], title),
       doing: true,
       source: 'claim',
+      startedAt: Date.now(),
       renewedAt: Date.now(),
       requesterConversationId: str(record['requesterConversationId']),
     };
@@ -1003,6 +1012,7 @@ export default async function apply(ctx, resources) {
       title,
       doing: false,
       source: 'publish',
+      startedAt: Date.now(),
       renewedAt: 0,
       requesterConversationId: str(record['requesterConversationId']),
     };
@@ -1024,7 +1034,30 @@ export default async function apply(ctx, resources) {
     mirror.doing = started?.ok === true;
   }
 
-  /** 没标成在做的接着标，在做着的续上租，别让任务中心把还在跑的那件当成失联。 */
+  /** 这条会话记下的起始时刻：会话登记里记的派出时间，没有就用镜像建出来时记的。 */
+  function sessionStartedAt(sessionId, mirror) {
+    const fromEntry = Number(registryEntryOf(sessionId)?.['startedAt']);
+    if (Number.isFinite(fromEntry) && fromEntry > 0) return fromEntry;
+    const fromMirror = Number(mirror?.['startedAt']);
+    return Number.isFinite(fromMirror) && fromMirror > 0 ? fromMirror : 0;
+  }
+
+  /** 这条会话真有动静吗：收到过 acp/state 回帧，或者派出还不满 NO_FRAME_RENEW_LIMIT_MS。 */
+  function sessionHasTraffic(sessionId, mirror, now) {
+    const running = state.runningSessions.find((item) => item.sessionId === sessionId);
+    const lastFrameAt = Number(running?.['lastFrameAt']);
+    if (Number.isFinite(lastFrameAt) && lastFrameAt > 0) return true;
+    const startedAt = sessionStartedAt(sessionId, mirror);
+    // 起始时刻不知道（重启后认领的旧登记）：照老办法续，别把真在跑的判成失联。
+    if (startedAt <= 0) return true;
+    return now - startedAt < NO_FRAME_RENEW_LIMIT_MS;
+  }
+
+  /**
+   * 没标成在做的接着标，在做着的续上租，别让任务中心把还在跑的那件当成失联。
+   * 续租前先看这条会话真有动静：派出后收到过 acp/state 回帧才续；
+   * 一帧都没有又过了 NO_FRAME_RENEW_LIMIT_MS 就不续，租期到了由任务中心照常回收成失联、放回队里。
+   */
   function syncCenterMirrors() {
     const center = centerOf();
     if (center === null) return;
@@ -1038,9 +1071,25 @@ export default async function apply(ctx, resources) {
       if (state.runningSessions.find((item) => item.sessionId === sessionId)?.status === 'closed') {
         continue;
       }
+      if (!sessionHasTraffic(sessionId, mirror, now)) {
+        // 同一会话只记一次：这一拍之后每 30 秒还会走到这里。
+        if (!noFrameRenewNotes.has(sessionId)) {
+          noFrameRenewNotes.add(sessionId);
+          emitNotice(
+            'center_renew_skipped',
+            `「${mirror.title}」派出后 ${NO_FRAME_RENEW_LIMIT_MS / 60_000} 分钟一帧回帧都没有，不再续租，等任务中心按失联回收`,
+            [mirror.memberId],
+          );
+        }
+        continue;
+      }
       if (now - mirror.renewedAt < MIRROR_RENEW_EVERY_MS) continue;
       center['renew']?.(DISPATCHER_ACTOR, { taskId: mirror.taskId, memberId: mirror.memberId });
       mirror.renewedAt = now;
+    }
+    // 镜像已经收了的会话不再留着记号。
+    for (const sessionId of noFrameRenewNotes) {
+      if (!centerMirror.has(sessionId)) noFrameRenewNotes.delete(sessionId);
     }
   }
 
@@ -2452,6 +2501,7 @@ export default async function apply(ctx, resources) {
             title: childTitle,
             doing: false,
             source: 'publish',
+            startedAt: Date.now(),
             renewedAt: 0,
             requesterConversationId: str(record['requesterConversationId']),
           };
@@ -3007,7 +3057,9 @@ export default async function apply(ctx, resources) {
         status: status === 'closed' || status === 'idle' ? status : 'running',
       };
       const runningBefore = JSON.stringify(runningCountsByMember());
-      upsertRunningSession(state, session);
+      const stored = upsertRunningSession(state, session);
+      // 收到回帧就记一笔：续租前要看这条会话真有动静（见 syncCenterMirrors）。
+      if (isRecord(stored)) stored['lastFrameAt'] = Date.now();
       if (JSON.stringify(runningCountsByMember()) !== runningBefore) {
         // 在跑数变了：让任务中心重发一次状态，右栏「在做 N」当场跟上，不靠定时轮询。
         emitTaskBoard('state', {});

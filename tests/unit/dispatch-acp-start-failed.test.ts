@@ -150,6 +150,30 @@ async function dispatchOne(harness: Harness, taskId: string): Promise<string> {
   return sessionId;
 }
 
+/** 派一件给成员，但不补 acp/state 帧：模拟会话派出后一帧都没回。 */
+async function dispatchWithoutFrame(harness: Harness, taskId: string): Promise<string> {
+  const sessionId = `m9-${taskId}`;
+  await harness.dispatch({
+    taskId,
+    sessionId,
+    memberId: 'marvis',
+    title: `任务 ${taskId}`,
+    text: `把 ${taskId} 改好`,
+  });
+  return sessionId;
+}
+
+/** 把时钟往后拨 offsetMs 再跑一拍，跑完拨回来。 */
+function tickAt(harness: Harness, offsetMs: number): void {
+  const base = Date.now();
+  const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(base + offsetMs);
+  try {
+    harness.tick();
+  } finally {
+    nowSpy.mockRestore();
+  }
+}
+
 /** acp-driver 起会话失败时发的那条 attention（照 driver.mjs 的字段）。 */
 function startFailed(
   sessionId: string,
@@ -224,5 +248,40 @@ describe('成员会话起不来（ACP 命令失败）', () => {
 
     expect(harness.renews()).toBe(1);
     expect(harness.task('no-renew')?.status).toBe('open');
+  });
+});
+
+describe('会话没回帧就不续租', () => {
+  it('派出不到 10 分钟、一帧都没回：照常续租', async () => {
+    const harness = await makeHarness();
+    await dispatchWithoutFrame(harness, 'no-frame-early');
+    // 暂停派活：这一拍只管续租，不让任务中心自己把件重新派出去。
+    await harness.emit(ACP_PAUSE_EVENT, { paused: true });
+
+    tickAt(harness, 5 * 60_000);
+
+    expect(harness.renews()).toBe(1);
+    expect(harness.task('no-frame-early')?.status).toBe('claimed');
+  });
+
+  it('派出满 10 分钟、一帧都没回：不再续租', async () => {
+    const harness = await makeHarness();
+    await dispatchWithoutFrame(harness, 'no-frame-late');
+    await harness.emit(ACP_PAUSE_EVENT, { paused: true });
+
+    tickAt(harness, 11 * 60_000);
+
+    expect(harness.renews()).toBe(0);
+  });
+
+  it('收到过回帧的，过了 10 分钟照常续租', async () => {
+    const harness = await makeHarness();
+    // dispatchOne 会补一条 acp/state 回帧。
+    await dispatchOne(harness, 'framed-late');
+    await harness.emit(ACP_PAUSE_EVENT, { paused: true });
+
+    tickAt(harness, 11 * 60_000);
+
+    expect(harness.renews()).toBe(1);
   });
 });
