@@ -233,7 +233,8 @@ function normalizeTask(task) {
   loaded.failures = Array.isArray(loaded.failures)
     ? loaded.failures.filter((item) => isRecord(item))
     : [];
-  for (const field of ['readOnly', 'moreRounds', 'container', 'needsSplit']) {
+  // doneBySelf：主会话自己做完直接打勾的（没经成员领和交），报表靠它单独统计，不拉低成员耗时。
+  for (const field of ['readOnly', 'moreRounds', 'container', 'needsSplit', 'doneBySelf']) {
     if (typeof loaded[field] !== 'boolean') loaded[field] = false;
   }
   if (typeof loaded.sessionPolicy !== 'string' || !SESSION_POLICIES.has(loaded.sessionPolicy)) {
@@ -1107,12 +1108,17 @@ export function submit(center, actor, input, now) {
     };
   }
   task.status = STATUS.submitted;
+  // 走成员交回这条路的，不是主会话自做。
+  task.doneBySelf = false;
   const drafts = draftsOf(record.drafts);
   task.submission = {
     at: now,
     version: task.version,
     summary,
     changedFiles,
+    // 交回带提交号和分支：验收时照着看改了哪些提交（117 件交回查不出改了什么，就是这两项一直空着）。
+    commit: str(record.commit),
+    branch: str(record.branch),
     artifacts: delivery.artifacts,
     diffs: delivery.diffs,
     memberId: task.claim.memberId,
@@ -1208,6 +1214,21 @@ export function accept(center, actor, input, now) {
         ? '主助手自己做完的，验收时在 note 写明在哪做的（提交号或文件），就能直接通过'
         : `这件是「${STATUS_LABELS[task.status]}」，还没交，不能验收`,
     );
+  // 交回的是哪一版做的：需求改过（版本推进了）就不能拿旧版的改动当这件做完了。
+  if (task.status === STATUS.submitted) {
+    const submittedVersion = Number(task.submission?.version);
+    if (!Number.isFinite(submittedVersion)) {
+      return fail('这件待验收但没有交回记录（不知道是第几版做的、改了什么）：放回队里重新交');
+    }
+    if (submittedVersion !== task.version) {
+      const note = task.versionNote === '' ? '' : `（${task.versionNote}）`;
+      return fail(
+        `交回的是第 ${submittedVersion} 版做的，这件现在是第 ${task.version} 版${note}：退回照新版补做再交`,
+      );
+    }
+  }
+  // 记下这件是主会话自做的：报表单独统计，不拉低成员平均耗时。
+  task.doneBySelf = doneBySelf;
   task.status = STATUS.accepted;
   closeSegment(task, now);
   task.finishedAt = now;
@@ -1408,10 +1429,22 @@ export function recordUsage(center, actor, input, now) {
   if (denied !== '') return fail(denied);
   const record = isRecord(input) ? input : {};
   const sessionId = str(record.sessionId);
-  const task = [...center.tasks.values()].find(
-    (item) => item.claim?.sessionId === sessionId || item.lastSessionId === sessionId,
-  );
-  if (task === undefined) return fail(`找不到会话 ${sessionId} 对应的任务`);
+  const taskId = str(record.taskId);
+  // 会话号空的不能拿去匹配：老存档大量 lastSessionId 是空串，会把这笔用量记到第一件上。
+  if (sessionId === '' && taskId === '') {
+    return fail('记用量要带任务编号或会话，不然不知道记到哪件上');
+  }
+  const task =
+    taskId !== ''
+      ? center.tasks.get(taskId)
+      : [...center.tasks.values()].find(
+          (item) =>
+            sessionId !== '' &&
+            (item.claim?.sessionId === sessionId || item.lastSessionId === sessionId),
+        );
+  if (task === undefined) {
+    return fail(taskId !== '' ? `找不到任务 ${taskId}` : `找不到会话 ${sessionId} 对应的任务`);
+  }
   const usage = isRecord(task.usage) ? task.usage : {};
   const tokenReported = record.tokenReported === true;
   const costReported = record.costReported === true;
@@ -1576,6 +1609,7 @@ export function viewCenter(center, now) {
       ...clone(task),
       needsSplit: task.needsSplit === true,
       moreRounds: task.moreRounds === true,
+      doneBySelf: task.doneBySelf === true,
       statusLabel: STATUS_LABELS[task.status],
       children: childrenOf(center, task.id).map((child) => child.id),
       blocked: task.status === STATUS.open ? blockedReason(center, task) : '',

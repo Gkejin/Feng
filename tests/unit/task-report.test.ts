@@ -1,4 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import {
+  accept,
+  claim,
+  createCenter,
+  publish,
+  submit,
+  viewCenter,
+} from '../../plugins/task-board/center.mjs';
 import { buildDailyDiary, buildTaskReports } from '../../plugins/task-board/report.mjs';
 
 describe('任务统计与交接导出', () => {
@@ -102,5 +110,57 @@ describe('任务统计与交接导出', () => {
     expect(diary.text).toContain('今天的活');
     expect(diary.text).toContain('a.ts');
     expect(diary.text).not.toContain('昨天的活');
+  });
+
+  it('主会话自做的验收后记成自做：报表里单列「未派」，不拉低成员的耗时', () => {
+    const now = 1_000_000;
+    const center = createCenter();
+    const scheduler = { role: 'scheduler' } as const;
+    const dispatcher = { role: 'dispatcher' } as const;
+    const leaf = (title: string, writeScope: string[]) => ({
+      title,
+      goal: '能跑',
+      repoPath: '',
+      writeScope,
+      steps: ['改'],
+      verify: '看',
+    });
+    const mine = publish(center, scheduler, leaf('主会话自己收尾', ['src/self/a.ts']), now).task!
+      .id;
+    expect(
+      accept(center, scheduler, { taskId: mine, note: '主会话做完，提交 abc1234' }, now).error,
+    ).toBe('');
+
+    const theirs = publish(center, scheduler, leaf('成员做的', ['src/member/b.ts']), now).task!.id;
+    claim(center, dispatcher, { memberId: 'feng', sessionId: 'feng-s1', taskId: theirs }, now);
+    submit(
+      center,
+      dispatcher,
+      { taskId: theirs, changedFiles: ['src/member/b.ts'] },
+      now + 120_000,
+    );
+    accept(center, scheduler, { taskId: theirs }, now + 120_001);
+
+    const view = viewCenter(center, now + 120_001);
+    expect(view.tasks.find((task) => task.id === mine)?.doneBySelf).toBe(true);
+    const reports = buildTaskReports(view, now + 120_001);
+    // 成员那行只算自己的 120000 毫秒，自做件的 0 秒没并进来。
+    expect(reports.stats.byMember.find((row) => row.name === 'feng')).toMatchObject({
+      tasks: 1,
+      accepted: 1,
+      activeMs: 120_000,
+    });
+    // 自做件单列在「未派」一行。
+    expect(reports.stats.byMember.find((row) => row.name === '未派')).toMatchObject({
+      tasks: 1,
+      accepted: 1,
+    });
+    expect(reports.stats.byMember).toHaveLength(2);
+    expect(reports.handoff).toContain('验收：主会话做完，提交 abc1234');
+    // 自做件在交接里挂在「未派」下，成员的活照旧挂在自己名下。
+    expect(reports.handoff).toContain('成员：未派');
+    expect(reports.handoff).toContain('成员：feng');
+    expect(reports.changes).toContain('## t1 主会话自己收尾');
+    expect(reports.changes).toContain('## t2 成员做的');
   });
 });

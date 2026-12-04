@@ -19,6 +19,7 @@ import {
   processExited,
   publish,
   reassign,
+  recordUsage,
   reject,
   renew,
   requeue,
@@ -1359,5 +1360,173 @@ describe('任务中心：心跳失联回收和领取代际号', () => {
     expect(center.tasks.get(other)?.status).toBe('claimed');
     expect(sweep(center, NOW + SELF_LEASE_MS + 11).changed).toContain(id);
     expect(center.tasks.get(id)?.status).toBe('lost');
+  });
+});
+
+describe('任务中心：交回版本与主会话自做', () => {
+  it('交回带提交号和分支，验收时存着看；没写的照旧能交、不编一个', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng');
+    const sent = submit(
+      center,
+      dispatcher,
+      {
+        taskId: id,
+        changedFiles: ['src/login/a.ts'],
+        commit: 'abc1234',
+        branch: 'feat/login',
+      },
+      NOW,
+    );
+    expect(sent.ok).toBe(true);
+    expect(center.tasks.get(id)?.submission).toMatchObject({
+      version: 1,
+      changedFiles: ['src/login/a.ts'],
+      commit: 'abc1234',
+      branch: 'feat/login',
+    });
+    // 界面和验收看到的是同一份交回：改动、提交号、分支都在。
+    expect(viewCenter(center, NOW).tasks.find((task) => task.id === id)?.submission).toMatchObject({
+      commit: 'abc1234',
+      branch: 'feat/login',
+    });
+    expect(accept(center, scheduler, { taskId: id }, NOW).error).toBe('');
+
+    const other = published(center, { writeScope: ['src/login/b.ts'] });
+    claimFor(center, 'feng', 'feng-s2');
+    expect(submit(center, dispatcher, { taskId: other, changedFiles: [] }, NOW).ok).toBe(true);
+    expect(center.tasks.get(other)?.submission).toMatchObject({ commit: '', branch: '' });
+  });
+
+  it('交回的是旧版本：验收不放过，退回照新版补做再收', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng');
+    submit(
+      center,
+      dispatcher,
+      { taskId: id, changedFiles: ['src/login/a.ts'], commit: 'abc1234' },
+      NOW,
+    );
+    // 另一个进程把需求改了、写进存档：这件成了第 2 版，交回还停在第 1 版做的。
+    const drifted = createCenter({
+      tasks: snapshotOf(center).tasks.map((task) =>
+        task.id === id ? { ...task, version: 2, versionNote: '加记住我' } : task,
+      ),
+    });
+    const stale = accept(drifted, scheduler, { taskId: id }, NOW);
+    expect(stale.ok).toBe(false);
+    expect(stale.error).toContain('第 1 版');
+    expect(stale.error).toContain('第 2 版（加记住我）');
+    expect(drifted.tasks.get(id)?.status).toBe('submitted');
+
+    // 退回照新版补做，按第 3 版重新交过，验收才收。
+    expect(
+      edit(
+        drifted,
+        scheduler,
+        { taskId: id, changes: { goal: '还要记住我' }, note: '加记住我' },
+        NOW,
+      ).ok,
+    ).toBe(true);
+    expect(
+      submit(
+        drifted,
+        dispatcher,
+        { taskId: id, changedFiles: ['src/login/a.ts'], commit: 'def5678', branch: 'feat/login' },
+        NOW,
+      ).ok,
+    ).toBe(true);
+    expect(drifted.tasks.get(id)?.submission?.version).toBe(3);
+    expect(accept(drifted, scheduler, { taskId: id }, NOW).error).toBe('');
+    expect(drifted.tasks.get(id)?.status).toBe('accepted');
+  });
+
+  it('待验收却没有交回记录：不验收，让放回队里重新交', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng');
+    submit(center, dispatcher, { taskId: id, changedFiles: ['src/login/a.ts'] }, NOW);
+    const broken = createCenter({
+      tasks: snapshotOf(center).tasks.map((task) =>
+        task.id === id ? { ...task, submission: null } : task,
+      ),
+    });
+    const result = accept(broken, scheduler, { taskId: id }, NOW);
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('交回记录');
+    expect(broken.tasks.get(id)?.status).toBe('submitted');
+  });
+
+  it('主会话自做的打勾记下自做；成员领了交回的不带这个标记，存档读回来照样分得清', () => {
+    const center = createCenter();
+    const mine = published(center);
+    expect(
+      accept(center, scheduler, { taskId: mine, note: '主会话做完，提交 abc1234' }, NOW).error,
+    ).toBe('');
+    expect(center.tasks.get(mine)?.doneBySelf).toBe(true);
+    expect(viewCenter(center, NOW).tasks.find((task) => task.id === mine)?.doneBySelf).toBe(true);
+
+    const id = published(center, { writeScope: ['src/login/b.ts'] });
+    claimFor(center, 'feng');
+    submit(center, dispatcher, { taskId: id, changedFiles: ['src/login/b.ts'] }, NOW);
+    accept(center, scheduler, { taskId: id }, NOW);
+    expect(center.tasks.get(id)?.doneBySelf).toBe(false);
+    expect(viewCenter(center, NOW).tasks.find((task) => task.id === id)?.doneBySelf).toBe(false);
+
+    const reloaded = createCenter(snapshotOf(center));
+    expect(reloaded.tasks.get(mine)?.doneBySelf).toBe(true);
+    expect(reloaded.tasks.get(id)?.doneBySelf).toBe(false);
+    // 老存档没有这个字段：读成「不是自做」，不崩。
+    const old = createCenter({
+      tasks: snapshotOf(center).tasks.map((task) => ({ ...task, doneBySelf: undefined })),
+    });
+    expect(old.tasks.get(mine)?.doneBySelf).toBe(false);
+  });
+
+  it('用量按任务编号记到任务上；只带空会话的不记，不误记到别件', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng', 'feng-s1');
+    // 不带编号也不带会话：不知道记到哪件，直接不记（老任务 lastSessionId 多半是空串，按空串匹配会记错件）。
+    expect(recordUsage(center, dispatcher, { tokenReported: true, used: 100 }, NOW).ok).toBe(false);
+    expect(recordUsage(center, dispatcher, { sessionId: '', used: 100 }, NOW).ok).toBe(false);
+    expect(center.tasks.get(id)?.usage?.input).toBe(0);
+
+    expect(
+      recordUsage(
+        center,
+        dispatcher,
+        {
+          taskId: id,
+          tokenReported: true,
+          used: 100,
+          size: 4000,
+          costReported: true,
+          cost: 0.3,
+          currency: 'CNY',
+        },
+        NOW,
+      ).ok,
+    ).toBe(true);
+    expect(center.tasks.get(id)?.usage).toMatchObject({
+      input: 100,
+      contextSize: 4000,
+      cost: 0.3,
+      currency: 'CNY',
+      tokenReported: true,
+      costReported: true,
+    });
+    // 按会话记的照旧归账，两笔叠加。
+    expect(
+      recordUsage(center, dispatcher, { sessionId: 'feng-s1', tokenReported: true, used: 5 }, NOW)
+        .ok,
+    ).toBe(true);
+    expect(center.tasks.get(id)?.usage?.input).toBe(105);
+    // 编号写错的报找不到，不落到别的任务上。
+    expect(
+      recordUsage(center, dispatcher, { taskId: 't999', tokenReported: true, used: 1 }, NOW).error,
+    ).toContain('找不到任务');
   });
 });

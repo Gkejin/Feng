@@ -83,11 +83,17 @@ export interface CenterTask {
   merge?: { status: 'pending' | 'merged' | 'blocked'; error: string; at: number } | null;
   lastMemberId: string;
   lastSessionId: string;
+  /** 主会话自己做完、没经成员领和交就验收的：报表单独统计，不拉低成员平均耗时。 */
+  doneBySelf?: boolean;
   submission: {
     at: number;
     version: number;
     summary: string;
     changedFiles: string[];
+    /** 交回时的提交号；没写的空串（验收靠它看改了哪些提交）。 */
+    commit: string;
+    /** 交回时所在的分支；没写的空串。 */
+    branch: string;
     /** 程序从工作目录收集到的新文件；路径已核对在写范围内。 */
     artifacts?: DeliveryArtifact[];
     /** 相对路径 → 提交时的差异文本，超过上限会明确截断。 */
