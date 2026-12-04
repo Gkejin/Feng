@@ -98,8 +98,8 @@ const DISPATCH_INDEX = [
   {
     key: 'dispatch.feng.magpie',
     groupName: '成员',
-    name: '用 Magpie 换模型',
-    aliases: ['接进 Magpie', 'Magpie', 'Magpie 插件', '风的模型', '给风换模型'],
+    name: 'Magpie 换模型',
+    aliases: ['用 Magpie 换模型', '接进 Magpie', 'Magpie', 'Magpie 插件', '风的模型', '给风换模型'],
   },
   {
     key: 'dispatch.rules',

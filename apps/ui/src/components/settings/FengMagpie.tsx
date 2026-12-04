@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from 'react';
 import { controlledFileCommand, messageOf } from '../../host';
 
 /**
- * 成员组风那一块里的「用 Magpie 换模型」：风自动写好一个插件文件夹，用户在 Magpie 的
+ * 成员组风那一块里的「Magpie 换模型」：风自动写好一个插件文件夹，用户在 Magpie 的
  * Plugins → Add a plugin 里选它，风就出现在 Magpie 的 Agents 页，能在那里给风换模型。
  * 文件夹由壳按风现在的家现写（受控来源「Magpie插件」），界面只要位置。
  */
@@ -10,7 +10,7 @@ export function FengMagpie({ highlighted }: { readonly highlighted: boolean }) {
   const [copied, setCopied] = useState(false);
   const [problem, setProblem] = useState('');
   const labelId = useId();
-  // 「Magpie 智能体」是可选的内置插件：在设置的插件里关掉了，这一行就不出现。
+  // 「Magpie 换模型」是可选的内置插件：在设置的插件里关掉了，这一行就不出现。
   const [pluginOn, setPluginOn] = useState(true);
   useEffect(() => {
     const read = (): void => {
@@ -49,7 +49,7 @@ export function FengMagpie({ highlighted }: { readonly highlighted: boolean }) {
     >
       <div className="settings-field-text">
         <span className="settings-field-label" id={labelId}>
-          用 Magpie 换模型
+          Magpie 换模型
         </span>
         <p className="settings-field-description" role="status">
           {copied

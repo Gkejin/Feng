@@ -61,13 +61,13 @@ function InstallSteps() {
   );
 }
 
-/** 设置页里的「连接你的 Gemini」：状态一行、安装步骤、隐私说明。连上后步骤收起，要重装时再展开。 */
+/** 设置页里的「Gemini 网页版」：状态一行、安装步骤、隐私说明。连上后步骤收起，要重装时再展开。 */
 export function GeminiConnectPanel() {
   const state = useConnection();
   const connected = state.link === 'connected';
   return (
-    <section className="settings-group" data-group="连接你的 Gemini" data-testid="gemini-connect">
-      <h2 className="settings-group-title">连接你的 Gemini</h2>
+    <section className="settings-group" data-group="Gemini 网页版" data-testid="gemini-connect">
+      <h2 className="settings-group-title">Gemini 网页版</h2>
       <p className="gb-lead">
         装上风自带的 Chrome 扩展后，风就能用你自己的 Gemini
         账号帮你提问、做深度研究并取回答案，不花额外的钱，也不用把密码交给风。

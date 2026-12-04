@@ -1,5 +1,5 @@
 /**
- * 「连接你的 Gemini」的前端状态：只留插件推来的连接状态，界面不轮询。
+ * 「Gemini 网页版」的前端状态：只留插件推来的连接状态，界面不轮询。
  * 插件在 gemini-bridge/state 上发 { op:'status', connection, problem }，连接或问题变了会主动再发一次。
  */
 import {

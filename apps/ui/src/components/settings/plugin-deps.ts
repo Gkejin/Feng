@@ -5,6 +5,8 @@ export interface PluginDepEntry {
   readonly title: string;
   /** 它硬依赖的别的插件编号，由基座 /plugin-catalog 按清单的 requires 推出。 */
   readonly requires: readonly string[];
+  /** 开着时能用到什么的一句话，基座从清单的 summary 带出来；旧版基座没有。 */
+  readonly summary?: string;
 }
 
 /** 关掉 pluginId 后会跟着停的插件：现在开着、直接或隔几层靠它的。 */

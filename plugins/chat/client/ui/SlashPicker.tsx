@@ -33,7 +33,7 @@ export interface SlashPicker {
 
 /**
  * 输入框里打「/」挑提示词模板：「/」后面的字按名字开头、名字包含、正文包含排，常用的在前；
- * 挑中的模板正文换掉框里的「/…」，还能接着改。没装界面框架插件就什么都不出。
+ * 挑中的模板正文换掉框里的「/…」，还能接着改。没装基础界面插件就什么都不出。
  */
 export function useSlashPicker(
   value: string,
