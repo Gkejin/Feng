@@ -9,12 +9,14 @@ import {
   STOPPED_TEXT,
   doerName,
   movedLabel,
+  padLatin,
   queueReason,
   runningMeta,
   sectionOf,
   spanText,
   stallText,
   stopStateOf,
+  stuckReason,
 } from './center-view';
 
 const MINUTE = 60_000;
@@ -180,6 +182,29 @@ describe('一段时长怎么说', () => {
   });
 });
 
+describe('西文名字挨着汉字时空一格', () => {
+  it('名字在汉字后面只空后面', () => {
+    expect(padLatin('Marvis', 'after')).toBe('Marvis ');
+  });
+
+  it('名字在汉字前面只空前面', () => {
+    expect(padLatin('Marvis', 'before')).toBe(' Marvis');
+  });
+
+  it('两边都挨着汉字就两边都空', () => {
+    expect(padLatin('Marvis', 'both')).toBe(' Marvis ');
+    expect(padLatin('gpt-4', 'both')).toBe(' gpt-4 ');
+  });
+
+  it('中文名字原样，看的是挨着汉字那一头', () => {
+    expect(padLatin('阿蜂', 'before')).toBe('阿蜂');
+    expect(padLatin('阿蜂', 'after')).toBe('阿蜂');
+    expect(padLatin('阿蜂', 'both')).toBe('阿蜂');
+    expect(padLatin('1号', 'after')).toBe('1号');
+    expect(padLatin('1号', 'before')).toBe(' 1号');
+  });
+});
+
 describe('进行中那一行', () => {
   it('做了多久配最新一句进展', () => {
     const now = 10 * HOUR;
@@ -190,7 +215,7 @@ describe('进行中那一行', () => {
       claimDoingSince: now - 5 * MINUTE,
     });
     expect(runningMeta(task, now)).toEqual({
-      text: '做了 1 小时 5 分钟 · 改测试 5 分钟',
+      text: '做了 1 小时 5 分钟 · 改测试',
       warn: false,
     });
   });
@@ -216,45 +241,63 @@ describe('进行中那一行', () => {
     expect(runningMeta(makeTask({}), now)).toEqual({ text: '', warn: false });
   });
 
-  it('联系不上的换警示色并说多久没联系上', () => {
+  it('联系不上时整行只写多久没联系上', () => {
     const now = 10 * HOUR;
     const task = makeTask({
       claimedAt: now - 30 * MINUTE,
       claimHung: true,
-      claimHeartbeatAt: now - 2 * MINUTE,
+      claimHeartbeatAt: now - 5 * MINUTE,
     });
-    expect(runningMeta(task, now)).toEqual({
-      text: '做了 30 分钟 · 2 分钟联系不上',
-      warn: true,
-    });
+    expect(runningMeta(task, now)).toEqual({ text: '5 分钟联系不上', warn: true });
     const never = makeTask({ claimedAt: now - 30_000, claimHung: true });
-    expect(runningMeta(never, now)).toEqual({ text: '刚开始 · 1 分钟联系不上', warn: true });
+    expect(runningMeta(never, now)).toEqual({ text: '1 分钟联系不上', warn: true });
   });
 
-  it('很久没动静的换警示色并带上这一步做了多久', () => {
+  it('很久没动静时整行只写多久没动静，不知道就说好一阵', () => {
     const now = 10 * HOUR;
     const task = makeTask({
       claimedAt: now - 20 * MINUTE,
       claimStalled: true,
       claimDoing: '改测试',
-      claimDoingSince: now - 5 * MINUTE,
+      claimDoingSince: now - 10 * MINUTE,
     });
-    expect(runningMeta(task, now)).toEqual({
-      text: '做了 20 分钟 · 改测试，5 分钟没动静',
-      warn: true,
-    });
+    expect(runningMeta(task, now)).toEqual({ text: '10 分钟没动静', warn: true });
     const quiet = makeTask({ claimedAt: now - 20 * MINUTE, claimStalled: true });
-    expect(runningMeta(quiet, now)).toEqual({
-      text: '做了 20 分钟 · 好一阵没动静',
-      warn: true,
-    });
+    expect(runningMeta(quiet, now)).toEqual({ text: '好一阵没动静', warn: true });
+  });
+});
+
+describe('卡在哪', () => {
+  it('合不进去只回一句，原始报错不进行里', () => {
+    expect(
+      stuckReason(makeTask({ mergeStatus: 'blocked', stuckReason: '冲突在 3 个文件' }), '阿蜂'),
+    ).toBe('改动没合进去');
+  });
+
+  it('失联的说是谁长时间没回音，西文名字空一格', () => {
+    expect(stuckReason(makeTask({ status: 'lost' }), 'Claude')).toBe('Claude 长时间没回音');
+    expect(stuckReason(makeTask({ status: 'lost' }), '阿蜂')).toBe('阿蜂长时间没回音');
+  });
+
+  it('待重排的说是谁没做成、等主助手重新安排', () => {
+    expect(stuckReason(makeTask({ status: 'replan' }), 'Claude')).toBe(
+      'Claude 没做成，等主助手重新安排',
+    );
+    expect(stuckReason(makeTask({ status: 'replan' }), '阿蜂')).toBe(
+      '阿蜂没做成，等主助手重新安排',
+    );
+  });
+
+  it('成员自己报的原因照写，没写就说没写原因', () => {
+    expect(stuckReason(makeTask({ stuckReason: '缺一份配置' }), '阿蜂')).toBe('缺一份配置');
+    expect(stuckReason(makeTask({}), '阿蜂')).toBe('没写原因');
   });
 });
 
 describe('排队的为什么还没开始', () => {
   const context = {
     paused: false,
-    nameOf: (id: string) => (id === 'm1' ? '阿蜂' : id),
+    nameOf: (id: string) => (id === 'm1' ? '阿蜂' : id === 'marvis' ? 'Marvis' : id),
   };
   const ref = { id: 't0', title: '后端' };
 
@@ -268,7 +311,7 @@ describe('排队的为什么还没开始', () => {
     expect(queueReason(makeTask({ blockedKind: 'dependency', blockedRefs: [ref] }), context)).toBe(
       '等《后端》做完',
     );
-    expect(queueReason(makeTask({ blockedKind: 'dependency' }), context)).toBe('等前面的件做完');
+    expect(queueReason(makeTask({ blockedKind: 'dependency' }), context)).toBe('等前面的任务做完');
     expect(queueReason(makeTask({ blockedKind: 'dependency', blockedRefs: [ref] }), context)).toBe(
       '等《后端》做完',
     );
@@ -276,27 +319,38 @@ describe('排队的为什么还没开始', () => {
       queueReason(makeTask({ blockedKind: 'voidedDependency', blockedRefs: [ref] }), context),
     ).toBe('等的《后端》已取消，等主助手重新安排');
     expect(queueReason(makeTask({ blockedKind: 'voidedDependency' }), context)).toBe(
-      '等的那件已取消，等主助手重新安排',
+      '等的那个任务已取消，等主助手重新安排',
     );
     expect(queueReason(makeTask({ blockedKind: 'scope', blockedRefs: [ref] }), context)).toBe(
       '和《后端》改同一批文件',
     );
-    expect(queueReason(makeTask({ blockedKind: 'scope' }), context)).toBe('要改的文件被别的件占着');
+    expect(queueReason(makeTask({ blockedKind: 'scope' }), context)).toBe(
+      '要改的文件被别的任务占着',
+    );
     expect(queueReason(makeTask({ blockedKind: 'proposal' }), context)).toBe('等主助手点头');
   });
 
-  it('没标题的件用编号认', () => {
+  it('关联的件没带标题时不说编号', () => {
     expect(
       queueReason(
         makeTask({ blockedKind: 'dependency', blockedRefs: [{ id: 't0', title: '' }] }),
         context,
       ),
-    ).toBe('等《t0》做完');
+    ).toBe('等前面的任务做完');
+    expect(
+      queueReason(
+        makeTask({ blockedKind: 'scope', blockedRefs: [{ id: 't0', title: '' }] }),
+        context,
+      ),
+    ).toBe('要改的文件被别的任务占着');
   });
 
   it('指定了成员就说在等哪个成员空出来', () => {
     expect(queueReason(makeTask({ blockedKind: 'pinned', pinnedMember: 'm1' }), context)).toBe(
       '指定给阿蜂，等它空出来',
+    );
+    expect(queueReason(makeTask({ blockedKind: 'pinned', pinnedMember: 'marvis' }), context)).toBe(
+      '指定给 Marvis，等它空出来',
     );
     expect(queueReason(makeTask({ blockedKind: 'pinned' }), context)).toBe(
       '指定了成员，等它空出来',
@@ -320,7 +374,7 @@ describe('换组时原地标的那句', () => {
   it('每种挪组都有自己的说法', () => {
     expect(movedLabel(makeTask(), 'running')).toBe('已开工');
     expect(movedLabel(makeTask(), 'review')).toBe('刚交回');
-    expect(movedLabel(makeTask(), 'stuck')).toBe('卡住了');
+    expect(movedLabel(makeTask(), 'stuck')).toBe('卡住');
     expect(movedLabel(makeTask(), 'queued')).toBe('回到排队');
     expect(movedLabel(makeTask({ status: 'accepted' }), 'finished')).toBe('刚做完');
     expect(movedLabel(makeTask({ status: 'cancelled' }), 'finished')).toBe('已取消');
@@ -345,7 +399,7 @@ describe('点了「停下」的件', () => {
     expect(queueReason(makeTask({ id: 't1' }), context)).toBe('等空位');
     const waiting = makeTask({ id: 't1', blockedKind: 'dependency' });
     expect(queueReason(waiting, { ...context, stopped: new Set(['t1']) })).toBe(STOPPED_TEXT);
-    expect(queueReason(waiting, context)).toBe('等前面的件做完');
+    expect(queueReason(waiting, context)).toBe('等前面的任务做完');
   });
 
   it('挪回排队时标已停下，不带这个记号还是回到排队', () => {
@@ -356,45 +410,33 @@ describe('点了「停下」的件', () => {
 
 describe('停下的记号现在算什么', () => {
   const now = 10 * HOUR;
+  const mark = { sessionId: 's1', claimedAt: 5, at: now };
 
-  it('没记号、件已经不在列表里都回空串', () => {
-    expect(stopStateOf(makeTask({ status: 'open' }), undefined, now)).toBe('');
-    expect(stopStateOf(undefined, { sessionId: 's1', claimedAt: 5, at: now }, now)).toBe('');
+  it('件已经不在列表里回空串', () => {
+    expect(stopStateOf(undefined, mark, now)).toBe('');
   });
 
-  it('后端记着停住的排队件，就算没有本机记号也算停下', () => {
+  it('排队的只认后端记的停住，本机记号不算', () => {
     expect(stopStateOf(makeTask({ status: 'open', held: true }), undefined, now)).toBe('stopped');
-  });
-
-  it('没停住又没记号还是空串', () => {
+    expect(stopStateOf(makeTask({ status: 'open', held: true }), mark, now)).toBe('stopped');
+    expect(stopStateOf(makeTask({ status: 'open', held: false }), mark, now)).toBe('');
     expect(stopStateOf(makeTask({ status: 'open', held: false }), undefined, now)).toBe('');
   });
 
-  it('回到排队、还是停的那个会话就是停下了，换了会话不算', () => {
-    const mark = { sessionId: 's1', claimedAt: 5, at: now };
-    expect(stopStateOf(makeTask({ status: 'open', lastSessionId: 's1' }), mark, now)).toBe(
-      'stopped',
-    );
-    expect(stopStateOf(makeTask({ status: 'open', lastSessionId: 's2' }), mark, now)).toBe('');
-  });
-
-  it('记号没记会话（不知道停的是哪一次）时，回到排队就算停下了', () => {
-    const mark = { sessionId: '', claimedAt: 0, at: now };
-    expect(stopStateOf(makeTask({ status: 'open', lastSessionId: 's9' }), mark, now)).toBe(
-      'stopped',
-    );
-  });
-
   it('还是那次领取、没等太久是正在停，等够一分钟就回空串', () => {
-    const mark = { sessionId: 's1', claimedAt: 5, at: now };
     const claimed = makeTask({ status: 'claimed', claimedAt: 5 });
     expect(stopStateOf(claimed, mark, now + STOP_WAIT_MS - 1)).toBe('stopping');
     expect(stopStateOf(claimed, mark, now + STOP_WAIT_MS)).toBe('');
   });
 
-  it('换了人领（那次领取的开工时刻不同）就不认这个记号了', () => {
-    const mark = { sessionId: 's1', claimedAt: 5, at: now };
+  it('换了人领、没记号都不认这个记号', () => {
     expect(stopStateOf(makeTask({ status: 'claimed', claimedAt: 6 }), mark, now)).toBe('');
+    expect(stopStateOf(makeTask({ status: 'claimed', claimedAt: 5 }), undefined, now)).toBe('');
+  });
+
+  it('交回、取消的件不算停下', () => {
+    expect(stopStateOf(makeTask({ status: 'submitted', held: true }), mark, now)).toBe('');
+    expect(stopStateOf(makeTask({ status: 'cancelled', held: true }), mark, now)).toBe('');
   });
 });
 
