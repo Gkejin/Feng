@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import {
   addWorktree,
   configureGitDeps,
@@ -13,6 +13,7 @@ import {
   previewMerge,
   removeWorktree,
   restoreWorktreeCheckpoint,
+  runGit,
   snapshotWorktree,
   undoMerge,
   worktreeHasConflicts,
@@ -233,6 +234,19 @@ export default async function apply(ctx, resources) {
     };
   }, 'worktrees:approvals');
 
+  /**
+   * 回状态时捎带的登记列表只是附带信息；表读不出来就给空列表，
+   * 否则连「对账跳过」这类提示都发不出去（emitState 会先把整个启动带崩）。
+   */
+  const rowsForState = () => {
+    try {
+      const rows = store.list();
+      return Array.isArray(rows) ? rows : [];
+    } catch {
+      return [];
+    }
+  };
+
   const emitState = (
     op,
     errors = [],
@@ -246,7 +260,7 @@ export default async function apply(ctx, resources) {
       type: WORKTREES_STATE_EVENT,
       pluginId: PLUGIN_ID,
       state: {
-        rows: store.list(),
+        rows: rowsForState(),
         op,
         errors: [...errors],
         ...(merge === null ? {} : { merge }),
@@ -654,30 +668,98 @@ export default async function apply(ctx, resources) {
   };
 
   /**
+   * 副本里的 `.git` 是一个文件，内容形如 `gitdir: <源仓库>/.git/worktrees/<名字>`；
+   * 从这里还原出源仓库根，用来清掉源仓库里那条失效登记。不是链接副本（没有这个文件）就返回 null。
+   */
+  const sourceRepoOfWorktree = async (directory) => {
+    if (typeof scopedFs.readText !== 'function') {
+      return null;
+    }
+    let text;
+    try {
+      const gitFile = join(directory, '.git');
+      if (!(await scopedFs.exists(gitFile))) {
+        return null;
+      }
+      text = await scopedFs.readText(gitFile);
+    } catch {
+      return null;
+    }
+    const match = /^gitdir:\s*(.+)$/m.exec(String(text));
+    if (match === null) {
+      return null;
+    }
+    const worktreesDir = dirname(match[1].trim());
+    const dotGitDir = dirname(worktreesDir);
+    if (
+      basename(worktreesDir).toLowerCase() !== 'worktrees' ||
+      basename(dotGitDir).toLowerCase() !== '.git'
+    ) {
+      return null;
+    }
+    return dirname(dotGitDir);
+  };
+
+  /**
    * 启动时对账：`工作副本` 下库里已无对应行的目录是应用自己留下的临时副本，
    * 产品里直接永久删除（不送回收站），免得越攒越占地方。
+   *
+   * 两道保险：表读失败、读出来不是列表、或表里一条都没有而磁盘上有目录时一律不删，只记一条提示；
+   * 删掉的目录若是 git 链接副本，再去它指着的源仓库跑一次 `git worktree prune`，
+   * 免得源仓库的 `.git/worktrees` 里留着指向已删目录的登记。
    */
   const reconcileWorktreeDirectories = async () => {
     const removed = [];
     const errors = [];
+    let notice = '';
     // 基座没给目录列举能力就无从对账，静默跳过，不影响别的功能。
     if (typeof scopedFs.list !== 'function') {
-      return { removed, errors };
+      return { removed, errors, notice };
     }
     const rootDir = join(resources.dataDir, '工作副本');
     if (!(await pathExists(rootDir))) {
-      return { removed, errors };
+      return { removed, errors, notice };
     }
     let names;
     try {
       names = await scopedFs.list(rootDir);
     } catch (error) {
-      return { removed, errors: [`工作副本目录读不出来：${messageOf(error)}`] };
+      return { removed, errors: [`工作副本目录读不出来：${messageOf(error)}`], notice };
+    }
+    let rows;
+    try {
+      rows = store.list();
+    } catch (error) {
+      notice = `工作副本对账跳过：工作副本表读不出来（${messageOf(error)}），这次不删任何目录`;
+      return { removed, errors, notice };
+    }
+    if (!Array.isArray(rows)) {
+      notice = '工作副本对账跳过：工作副本表读出来不是一个列表，这次不删任何目录';
+      return { removed, errors, notice };
+    }
+    if (rows.length === 0 && names.length > 0) {
+      notice = `工作副本对账跳过：工作副本表里一条登记都没有，磁盘上却有 ${names.length} 个目录，这次不删`;
+      return { removed, errors, notice };
     }
     const caseInsensitive = process.platform === 'win32';
     const keep = new Set(
-      store.list().map((row) => directoryKey(taskDirectory(row.taskId), caseInsensitive)),
+      rows.map((row) => directoryKey(taskDirectory(row.taskId), caseInsensitive)),
     );
+    // 先记下要删的目录指着的源仓库，再去删：删完目录就读不到 .git 了。
+    const sourceRepos = new Map();
+    for (const name of names) {
+      if (keep.has(directoryKey(name, caseInsensitive))) {
+        continue;
+      }
+      const repoPath = await sourceRepoOfWorktree(join(rootDir, name));
+      if (repoPath === null) {
+        continue;
+      }
+      const key = directoryKey(repoPath, caseInsensitive);
+      if (!sourceRepos.has(key)) {
+        sourceRepos.set(key, repoPath);
+      }
+    }
     for (const name of names) {
       if (keep.has(directoryKey(name, caseInsensitive))) {
         continue;
@@ -689,7 +771,14 @@ export default async function apply(ctx, resources) {
         errors.push(`${name} 删不掉：${messageOf(error)}`);
       }
     }
-    return { removed, errors };
+    for (const repoPath of sourceRepos.values()) {
+      try {
+        await runGit(['worktree', 'prune'], { cwd: repoPath });
+      } catch (error) {
+        errors.push(`源仓库（${repoPath}）清工作副本登记失败：${messageOf(error)}`);
+      }
+    }
+    return { removed, errors, notice };
   };
 
   const removeRecord = async (payload) => {
@@ -1265,16 +1354,14 @@ export default async function apply(ctx, resources) {
 
   // 启动时先对账：库里已无登记的副本目录清掉（应用自己产生的临时副本，永久删除）。
   const startupReconcile = await reconcileWorktreeDirectories();
-  if (startupReconcile.removed.length > 0 || startupReconcile.errors.length > 0) {
-    emitState(
-      'reconcile',
-      startupReconcile.errors,
-      null,
-      null,
-      startupReconcile.removed.length > 0
+  const startupNotice =
+    startupReconcile.notice !== ''
+      ? startupReconcile.notice
+      : startupReconcile.removed.length > 0
         ? `已清掉 ${startupReconcile.removed.length} 个库里已无登记的工作副本目录`
-        : '',
-    );
+        : '';
+  if (startupNotice !== '' || startupReconcile.errors.length > 0) {
+    emitState('reconcile', startupReconcile.errors, null, null, startupNotice);
   }
 
   emitState('ready');

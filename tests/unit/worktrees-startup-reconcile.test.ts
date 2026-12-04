@@ -3,13 +3,14 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { removeTempDirSync } from './helpers/remove-temp-dir';
@@ -29,6 +30,7 @@ const controlledFs = {
   },
   exists: (path: string) => Promise.resolve(existsSync(path)),
   list: (path: string) => Promise.resolve(readdirSync(path)),
+  readText: (path: string) => Promise.resolve(readFileSync(path, 'utf8')),
   remove: (path: string) => {
     rmSync(path, { recursive: true, force: true });
     return Promise.resolve();
@@ -99,7 +101,21 @@ function record(taskId: string, worktreePath: string): WorktreeRecord {
   };
 }
 
-async function applyPlugin(worktrees: ReturnType<typeof createWorktreeStore>, dataDir: string) {
+type WorktreeStore = ReturnType<typeof createWorktreeStore>;
+
+async function applyPlugin(
+  worktrees: WorktreeStore,
+  dataDir: string,
+  exec: {
+    run: (
+      command: string,
+      args: string[],
+      options: { cwd?: string },
+    ) => Promise<{ code: number; stdout: string; stderr: string }>;
+  } = {
+    run: () => Promise.reject(new Error('对账不该跑 git')),
+  },
+) {
   const events: { event: string; payload: Record<string, unknown> }[] = [];
   const ctx: Record<string, unknown> = {
     'worktrees:store': worktrees,
@@ -114,7 +130,7 @@ async function applyPlugin(worktrees: ReturnType<typeof createWorktreeStore>, da
   };
   const resources = {
     dataDir,
-    exec: { run: () => Promise.reject(new Error('对账不该跑 git')) },
+    exec,
     file: {
       open: () => Promise.resolve({ write: () => Promise.resolve(), dispose: () => undefined }),
     },
@@ -172,12 +188,84 @@ describe('工作副本启动对账', () => {
     mkdirSync(join(dataDir, '别的东西'), { recursive: true });
     writeFileSync(join(dataDir, '说明.txt'), '不动我\n');
     const worktrees = makeStore();
+    // 表里留一条登记：空表按新规矩整体跳过，这里要验的是删的落点。
+    worktrees.insert(record('keep-task', join(dataDir, '工作副本', 'keep-task')));
 
     await applyPlugin(worktrees, dataDir);
 
     expect(existsSync(join(dataDir, '工作副本', 'orphan-one'))).toBe(false);
     expect(existsSync(join(dataDir, '别的东西'))).toBe(true);
     expect(existsSync(join(dataDir, '说明.txt'))).toBe(true);
+  });
+
+  it('工作副本表读不出来时一个目录都不删，只发一条跳过提示', async () => {
+    const dataDir = makeDataDir(['orphan-one']);
+    const worktrees = makeStore();
+    const broken = {
+      ...worktrees,
+      list: () => {
+        throw new Error('settings.db 读不出来');
+      },
+    } as unknown as WorktreeStore;
+
+    const { states } = await applyPlugin(broken, dataDir);
+
+    expect(existsSync(join(dataDir, '工作副本', 'orphan-one', 'src.ts'))).toBe(true);
+    const reconcile = states.find((item) => item.op === 'reconcile');
+    expect(reconcile?.notice).toContain('工作副本对账跳过');
+    expect(reconcile?.notice).toContain('settings.db 读不出来');
+    expect(states.at(-1)?.op).toBe('ready');
+  });
+
+  it('工作副本表一条登记都没有而磁盘上有目录时同样不删，只发提示', async () => {
+    const dataDir = makeDataDir(['orphan-one', 'orphan-two']);
+    const worktrees = makeStore();
+
+    const { states } = await applyPlugin(worktrees, dataDir);
+
+    expect(existsSync(join(dataDir, '工作副本', 'orphan-one'))).toBe(true);
+    expect(existsSync(join(dataDir, '工作副本', 'orphan-two'))).toBe(true);
+    expect(readdirSync(join(dataDir, '工作副本'))).toEqual(['orphan-one', 'orphan-two']);
+    const reconcile = states.find((item) => item.op === 'reconcile');
+    expect(reconcile?.errors).toEqual([]);
+    expect(reconcile?.notice).toContain('工作副本对账跳过');
+    expect(states.at(-1)?.op).toBe('ready');
+  });
+
+  it('删掉的目录是 git 副本时，按 .git 指到的源仓库去重各跑一次 git worktree prune', async () => {
+    const dataDir = makeDataDir(['keep-task', 'orphan-one', 'orphan-two']);
+    const scratch = mkdtempSync(
+      join(tmpdir(), `pa-${process.env['FENG_TEST_RUN_MARKER'] ?? ''}wt-reconcile-repo-`),
+    );
+    temporaryDirs.push(scratch);
+    const repo = join(scratch, '原项目');
+    // 两个孤儿目录指着同一个源仓库：删完只该 prune 一次。
+    for (const name of ['orphan-one', 'orphan-two']) {
+      const gitDir = join(repo, '.git', 'worktrees', name);
+      mkdirSync(gitDir, { recursive: true });
+      writeFileSync(join(dataDir, '工作副本', name, '.git'), `gitdir: ${gitDir}\n`);
+    }
+    const worktrees = makeStore();
+    worktrees.insert(record('keep-task', join(dataDir, '工作副本', 'keep-task')));
+    const calls: { args: string[]; cwd?: string }[] = [];
+    const exec = {
+      run: (_command: string, args: string[], options: { cwd?: string }) => {
+        calls.push({ args: [...args], ...(options.cwd === undefined ? {} : { cwd: options.cwd }) });
+        return Promise.resolve({ code: 0, stdout: '', stderr: '' });
+      },
+    };
+
+    const { states } = await applyPlugin(worktrees, dataDir, exec);
+
+    expect(existsSync(join(dataDir, '工作副本', 'orphan-one'))).toBe(false);
+    expect(existsSync(join(dataDir, '工作副本', 'orphan-two'))).toBe(false);
+    expect(existsSync(join(dataDir, '工作副本', 'keep-task', 'src.ts'))).toBe(true);
+    const prunes = calls.filter(
+      (call) => call.args.includes('worktree') && call.args.includes('prune'),
+    );
+    expect(prunes).toHaveLength(1);
+    expect(resolve(prunes[0]?.cwd ?? '')).toBe(resolve(repo));
+    expect(states.find((item) => item.op === 'reconcile')?.errors).toEqual([]);
   });
 
   it('「工作副本」目录本来就不存在时不报错，也不发对账事件', async () => {
