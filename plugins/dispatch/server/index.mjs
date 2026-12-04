@@ -150,6 +150,59 @@ function str(value, fallback = '') {
   return typeof value === 'string' && value !== '' ? value : fallback;
 }
 
+/**
+ * 标题里的占位词：调用方图省事写 x、test、未命名任务这类，入队后看不出要做什么。
+ * 只列确定是占位的写法，正常短标题（「删旧日志」）不受影响。
+ */
+const TITLE_PLACEHOLDERS = new Set([
+  'x',
+  'xx',
+  'xxx',
+  'test',
+  'tests',
+  'testing',
+  'tmp',
+  'temp',
+  'demo',
+  'todo',
+  'task',
+  'untitled',
+  'placeholder',
+  'none',
+  'null',
+  '未命名',
+  '未命名任务',
+  '无标题',
+  '没有标题',
+  '占位',
+  '测试',
+  '测试任务',
+  '待定',
+  '随便',
+]);
+/** 退回标题时都带上这句，调用方一眼知道该改哪里。 */
+const TITLE_HINT = '标题写清要做什么';
+
+/**
+ * 标题过不过关：过关回空串，没过回一句给人看的提示（都含「标题写清要做什么」）。
+ * 只看标题本身不看正文——排队、执行中、任务中心都只显示标题，正文再细也救不回来。
+ */
+function titleProblemOf(value) {
+  const title = typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim() : '';
+  if (title === '') return `${TITLE_HINT}：标题空着`;
+  // 只剩标点、符号、数字的标题，等于什么都没写。
+  if (!/\p{L}/u.test(title)) return `${TITLE_HINT}：标题里要写清是哪件事`;
+  // 去掉标点和末尾编号再看：'Test 1'、'test1' 这种都按占位词算。
+  const bare = title
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '')
+    .replace(/\d+$/u, '');
+  if (/^[a-z]$/u.test(bare) || TITLE_PLACEHOLDERS.has(bare)) {
+    return `${TITLE_HINT}：占位词不能当标题`;
+  }
+  return '';
+}
+
 const READ_FILTER =
   /^(?:head|tail|wc|uniq|sort|cut|tr|column|more|select-object|select-string|measure-object)\b/i;
 const READ_COMMAND =
@@ -1613,6 +1666,13 @@ export default async function apply(ctx, resources) {
   async function dispatchTask(payload) {
     if (stoppingForShutdown) return;
     const record = isRecord(payload) ? payload : {};
+    // 标题是占位词或空白就不入队：旧任务队列里那几条「x」「test」是这么来的（docs/诊断/右栏执行中排队任务中心数据乱与不刷新.md）。
+    const titleProblem = titleProblemOf(record['title']);
+    if (titleProblem !== '') {
+      emitNotice('tone_blocked', titleProblem);
+      emitState();
+      return;
+    }
     const taskId = str(record['taskId'], `task-${Date.now()}`);
     const sessionId = str(record['sessionId'], `m9-${taskId}`);
     const text = str(record['text']);
