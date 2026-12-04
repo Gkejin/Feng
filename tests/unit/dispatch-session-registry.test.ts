@@ -41,6 +41,16 @@ async function settle(): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
+async function waitFor(ms: number): Promise<void> {
+  await new Promise<void>((resolve) => setTimeout(resolve, ms));
+  await settle();
+}
+
+interface HarnessOptions {
+  /** 问成员会话还在不在等多久（默认 20 秒）：单测调小，别真等。 */
+  readonly probeTimeoutMs?: number;
+}
+
 function registryOf(store: Map<string, string>): Record<string, unknown>[] {
   const raw = store.get(join(DATA_DIR, REGISTRY_FILE));
   if (raw === undefined) return [];
@@ -70,6 +80,7 @@ async function makeHarness(
   store: Map<string, string>,
   center: ReturnType<typeof createCenterService>,
   pidAlive: (pid: number) => boolean,
+  options: HarnessOptions = {},
 ): Promise<Harness> {
   const listeners = new Map<string, Listener[]>();
   const events: HarnessEvent[] = [];
@@ -113,8 +124,17 @@ async function makeHarness(
   const resources = {
     dataDir: DATA_DIR,
     pluginDir: '/plugins/dispatch',
-    timer: { setInterval: () => ({ dispose: () => undefined }) },
+    timer: {
+      setInterval: () => ({ dispose: () => undefined }),
+      setTimeout: (run: () => void, ms: number) => {
+        const handle = globalThis.setTimeout(run, ms);
+        return { dispose: () => globalThis.clearTimeout(handle) };
+      },
+    },
     pidIsAlive: pidAlive,
+    ...(options.probeTimeoutMs === undefined
+      ? {}
+      : { sessionProbeTimeoutMs: options.probeTimeoutMs }),
   };
   await applyDispatch(ctx, resources);
   return {
@@ -461,6 +481,49 @@ describe('派活会话登记存进库', () => {
       }
     });
 
+    it('卡死结束会话后登记同步清掉，不再算在跑', async () => {
+      const store = new Map<string, string>();
+      const center = createCenterService({ now: () => 1_000 });
+      seedRegistry(store, 43_211);
+      seedClaimedTask(center);
+      const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
+      try {
+        const harness = await makeHarness(store, center, () => true);
+        const view = center.view();
+        await harness.emit(BOARD_STATE_EVENT, {
+          pluginId: 'task-board',
+          state: {
+            center: {
+              ...view,
+              events: [
+                ...view.events,
+                {
+                  taskId: 'keep-task',
+                  actor: '系统',
+                  kind: 'hung',
+                  text: '90 秒没报平安，疑似卡死',
+                  at: 2_000,
+                },
+              ],
+            },
+            tasks: [],
+          },
+        });
+        expect(kill).toHaveBeenCalledWith(43_211, 'SIGTERM');
+
+        // 本程序结束进程后会话关闭帧到了：登记要跟着清掉，别留着下次启动又认成在跑。
+        await harness.emit(ACP_STATE_EVENT, {
+          sessionId: 'keep-session',
+          memberId: 'member-a',
+          status: 'closed',
+        });
+        expect(registryOf(store)).toEqual([]);
+        harness.close();
+      } finally {
+        kill.mockRestore();
+      }
+    });
+
     it('第一次意外退出自动重派，续原会话编号', async () => {
       const store = new Map<string, string>();
       const center = createCenterService({ now: () => 1_000 });
@@ -529,6 +592,80 @@ describe('派活会话登记存进库', () => {
 
       expect(taskOf(center, 'keep-task')?.status).toBe('lost');
       expect(acpStartsOf(harness.events, 'keep-session')).toBe(0);
+      harness.close();
+    });
+  });
+
+  describe('没有 pid 的成员会话判活', () => {
+    function seedPendingTask(center: ReturnType<typeof createCenterService>): void {
+      center.publish(
+        { role: 'scheduler' },
+        {
+          id: 'keep-task',
+          title: '任务 keep',
+          goal: '把 keep 改好',
+          readOnly: false,
+          writeScope: ['*'],
+          steps: ['按任务卡做'],
+          verify: '跑单测',
+        },
+      );
+      center.claim(
+        { role: 'dispatcher' },
+        { taskId: 'keep-task', memberId: 'marvis', sessionId: 'keep-session' },
+      );
+    }
+
+    function exitedEvents(center: ReturnType<typeof createCenterService>): unknown[] {
+      return center
+        .view()
+        .events.filter((item) => item.taskId === 'keep-task' && item.kind === 'process_exited');
+    }
+
+    it('pid 0 重启不判死，成员回帧说在跑就接着算', async () => {
+      const store = new Map<string, string>();
+      const center = createCenterService({ now: () => 1_000 });
+      seedRegistry(store, 0);
+      seedPendingTask(center);
+
+      const harness = await makeHarness(store, center, () => false, { probeTimeoutMs: 10 });
+
+      // 认不出 pid 不等于会话没了：不报进程退出、不重排，登记先留着等成员回话。
+      expect(exitedEvents(center)).toHaveLength(0);
+      expect(taskOf(center, 'keep-task')?.status).toBe('claimed');
+      expect(registryOf(store)).toHaveLength(1);
+
+      // Marvis 回帧说这个对话还开着：登记不收口，接着算在跑。
+      await harness.emit(ACP_STATE_EVENT, {
+        sessionId: 'keep-session',
+        memberId: 'marvis',
+        status: 'running',
+      });
+      await waitFor(30);
+
+      expect(registryOf(store)[0]?.['status']).toBeUndefined();
+      expect(harness.runningSessions()).toContainEqual(
+        expect.objectContaining({ sessionId: 'keep-session' }),
+      );
+      expect(taskOf(center, 'keep-task')?.status).toBe('claimed');
+      harness.close();
+    });
+
+    it('成员不回话：超时收 closed 并把任务放回队里', async () => {
+      const store = new Map<string, string>();
+      const center = createCenterService({ now: () => 1_000 });
+      seedRegistry(store, 0);
+      seedPendingTask(center);
+
+      const harness = await makeHarness(store, center, () => false, { probeTimeoutMs: 10 });
+      await waitFor(40);
+
+      expect(registryOf(store)[0]?.['status']).toBe('closed');
+      expect(harness.runningSessions()).toContainEqual(
+        expect.objectContaining({ sessionId: 'keep-session', status: 'closed' }),
+      );
+      expect(taskOf(center, 'keep-task')?.status).toBe('open');
+      expect(exitedEvents(center)).toHaveLength(0);
       harness.close();
     });
   });

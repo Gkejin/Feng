@@ -29,7 +29,10 @@ function isClosedStatus(status) {
   return status === 'closed' || status === 'idle';
 }
 
-/** 登记里的一条：会话编号是键；pid 认不出记 0，重启时按「死了」处理。 */
+/** 问成员插件「这个会话还在吗」，等这么久没回话就按失联收口（Marvis 那类没有 pid 的会话）。 */
+export const SESSION_PROBE_TIMEOUT_MS = 20_000;
+
+/** 登记里的一条：会话编号是键；pid 认不出记 0，重启时问成员插件判活，不直接判死。 */
 export function normalizeSessionEntry(entry) {
   if (!isRecord(entry)) return null;
   const sessionId = str(entry['sessionId']);
@@ -115,6 +118,14 @@ export function serializeSessionRegistry(registry) {
     .map((entry) => normalizeSessionEntry(entry))
     .filter((entry) => entry !== null);
   return JSON.stringify({ version: 1, sessions });
+}
+
+/** 登记里还没收口、又认不出 pid 的会话：这些只能靠成员插件说还活着。 */
+export function sessionsToProbe(registry) {
+  return (Array.isArray(registry) ? registry : []).filter(
+    (entry) =>
+      isRecord(entry) && !isClosedStatus(str(entry['status'])) && Number(entry['pid']) <= 0,
+  );
 }
 
 /**

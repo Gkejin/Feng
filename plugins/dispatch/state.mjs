@@ -1,6 +1,7 @@
 /** M9 派活后端状态：两个全局开关、暂停事件、作业登记、审批化写操作与口吻配置。 */
 import { configuredScriptPath } from './tone-check.mjs';
 import {
+  SESSION_PROBE_TIMEOUT_MS,
   SESSION_REGISTRY_FILE,
   closeSessionRegistry,
   normalizeSessionEntry,
@@ -8,10 +9,12 @@ import {
   reconcileSessionRegistry,
   removeSessionRegistry,
   serializeSessionRegistry,
+  sessionsToProbe,
   upsertSessionRegistry,
 } from './session-registry.mjs';
 
 export {
+  SESSION_PROBE_TIMEOUT_MS,
   SESSION_REGISTRY_FILE,
   closeSessionRegistry,
   normalizeSessionEntry,
@@ -19,6 +22,7 @@ export {
   reconcileSessionRegistry,
   removeSessionRegistry,
   serializeSessionRegistry,
+  sessionsToProbe,
   upsertSessionRegistry,
 };
 
@@ -166,19 +170,29 @@ export function sessionExitInfo(payload, fallbackReason = '') {
   return { reason, tail: lines.slice(-6).join('\n').slice(0, 600) };
 }
 
-/** 重启对账：pid 还活着的接回 runningSessions，死了的从登记里去掉，交回调用方照旧重排。 */
+/**
+ * 重启对账：pid 还活着的接回 runningSessions，认不出 pid 的留着等成员插件回答，
+ * 死了的从登记里去掉，交回调用方照旧重排。
+ */
 export function reclaimLiveSessions(state, registry, isPidAlive) {
   const alive = [];
   const dead = [];
+  /** 没有 pid 的会话（Marvis 那类）：先不判死，等问过成员再说。 */
+  const pending = [];
   for (const entry of [...registry]) {
     // 已经收口的登记不认领，免得重启后又算一次在跑。
     if (entry.status === 'closed' || entry.status === 'idle') {
       alive.push(entry);
       continue;
     }
+    if (!(entry.pid > 0)) {
+      // pid 认不出来不代表会话没了：交给调用方问成员插件，等不到回话再收口。
+      pending.push(entry);
+      continue;
+    }
     let live = false;
     try {
-      live = entry.pid > 0 && isPidAlive(entry.pid) === true;
+      live = isPidAlive(entry.pid) === true;
     } catch {
       // 查 pid 出错就按死了处理。
     }
@@ -200,8 +214,8 @@ export function reclaimLiveSessions(state, registry, isPidAlive) {
     }
   }
   registry.length = 0;
-  registry.push(...alive);
-  return { alive, dead };
+  registry.push(...alive, ...pending);
+  return { alive, pending, dead };
 }
 
 export function setQueuedTasks(state, tasks) {

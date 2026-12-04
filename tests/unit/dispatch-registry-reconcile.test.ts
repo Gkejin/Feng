@@ -31,6 +31,7 @@ const mod = (await import(registryUrl)) as {
   ) => string[];
   removeSessionRegistry: (this: void, registry: RegistryEntry[], sessionId: string) => boolean;
   serializeSessionRegistry: (this: void, registry: RegistryEntry[]) => string;
+  sessionsToProbe: (this: void, registry: RegistryEntry[]) => RegistryEntry[];
   upsertSessionRegistry: (
     this: void,
     registry: RegistryEntry[],
@@ -59,6 +60,7 @@ const {
   reconcileSessionRegistry,
   removeSessionRegistry,
   serializeSessionRegistry,
+  sessionsToProbe,
   upsertSessionRegistry,
 } = mod;
 const { createDispatchState, reclaimLiveSessions, upsertRunningSession } = stateMod;
@@ -148,6 +150,25 @@ describe('派活会话登记收口', () => {
       taskStatusOf: () => 'claimed',
     });
     expect(registry[0]?.status).toBeUndefined();
+  });
+
+  it('启动对账：pid 认不出的登记不判死，留着等成员回话', () => {
+    const registry = [row()];
+    const state = createDispatchState();
+    reclaimLiveSessions(state, registry, () => false);
+    expect(registry.map((item) => item.sessionId)).toEqual(['marvis-1']);
+    expect(registry[0]?.status).toBeUndefined();
+    // 没问过成员前不算在跑，也不当死了从登记里删掉。
+    expect(state.runningSessions).toEqual([]);
+  });
+
+  it('问活候选只挑没有 pid 又没收口的登记', () => {
+    const registry = [
+      row(),
+      row({ sessionId: 'closed-1', status: 'closed' }),
+      row({ sessionId: 'pid-1', pid: 42 }),
+    ];
+    expect(sessionsToProbe(registry).map((item) => item.sessionId)).toEqual(['marvis-1']);
   });
 
   it('启动对账：已 closed 的登记不再认领成在跑', () => {

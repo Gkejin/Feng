@@ -685,6 +685,19 @@ export function createMarvisService(options = {}) {
       emitState('idle', 'idle');
       return { op, ok: true };
     }
+    if (op === 'probe-alive') {
+      // 派活问「这些对话还在吗」：自己手上还开着的照原样回一次状态帧，
+      // 没有的不出声，派活那边等不到回话就按失联收口（Marvis 的对话没有进程可供它验）。
+      const wanted = Array.isArray(record['sessionIds'])
+        ? record['sessionIds'].filter((item) => typeof item === 'string' && item !== '')
+        : [];
+      for (const session of sessions.values()) {
+        if (session.status === 'closed') continue;
+        if (wanted.length > 0 && !wanted.includes(session.id)) continue;
+        emitState(session.id, 'running', session);
+      }
+      return { op, ok: true };
+    }
     return { ignored: true };
   }
 

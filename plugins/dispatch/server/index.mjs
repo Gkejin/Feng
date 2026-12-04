@@ -20,12 +20,14 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
+  SESSION_PROBE_TIMEOUT_MS,
   SESSION_REGISTRY_FILE,
   beginPause,
   createDispatchState,
   endPause,
   parseSessionRegistry,
   reclaimLiveSessions,
+  reconcileSessionRegistry,
   recordDecisionRejection,
   recordDispatchFailure,
   recordDispatchPlan,
@@ -37,6 +39,7 @@ import {
   setReadOnly,
   setQueuedTasks,
   setToneScript,
+  sessionsToProbe,
   upsertRunningSession,
   upsertSessionRegistry,
   viewState,
@@ -282,7 +285,25 @@ export default async function apply(ctx, resources) {
     });
     return registryWrites;
   }
-  /** pid 从派活命令里带；没带就从 pid 文件读（数字或 { pid/ grand }）。读不到记 0，重启按死了处理。 */
+  /**
+   * 会话判活：有 pid 的看进程；认不出 pid 的（Marvis 那类）问成员插件，等不到回话就按失联收口。
+   * 问活只问自己会回答的成员：其余成员的会话由 acp-driver 起进程、回 acp/state 帧，对不上就不用问。
+   */
+  const PROBE_ALIVE_MEMBERS = new Set(['marvis']);
+  /** 本程序确认过还活着的会话：回帧说在跑、成员答「还在」都记这里。 */
+  const memberAliveSessions = new Set();
+  /** 问过成员、还没回话的会话：到点就按失联收口。 */
+  const probeDeadlines = new Map();
+  /** 问活的定时器：插件关掉时一起收掉。 */
+  const probeTimers = new Set();
+  /** 问成员等多久：默认 20 秒；单测经 resources 调小。 */
+  const probeTimeoutMs = (() => {
+    const given = isRecord(resources) ? resources['sessionProbeTimeoutMs'] : undefined;
+    return typeof given === 'number' && Number.isFinite(given) && given >= 0
+      ? given
+      : SESSION_PROBE_TIMEOUT_MS;
+  })();
+  /** pid 从派活命令里带；没带就从 pid 文件读（数字或 { pid/ grand }）。读不到记 0，改问成员插件判活。 */
   function readPidFromFile(pidFile) {
     if (pidFile === '' || registryFs === null || typeof registryFs.readText !== 'function') {
       return Promise.resolve(0);
@@ -306,6 +327,9 @@ export default async function apply(ctx, resources) {
     if (!isRecord(config)) return;
     const sessionId = str(config['sessionId']);
     if (sessionId === '') return;
+    // 同一个会话编号重派：上一次的问活结论不算数，按这次的回帧重新判。
+    memberAliveSessions.delete(sessionId);
+    probeDeadlines.delete(sessionId);
     const entry = {
       taskId: str(config['taskId']),
       memberId: str(config['memberId'], 'fake-member'),
@@ -503,8 +527,129 @@ export default async function apply(ctx, resources) {
       reportProcessExited(str(entry['taskId']), info.reason, info.tail, sessionId);
     }
     sessionErrors.delete(sessionId);
-    if (!suppressed && removeSessionRegistry(sessionRegistry, sessionId))
-      void saveSessionRegistry();
+    forgetSessionAlive(sessionId);
+    // 登记一律清掉：卡死那条也是本程序结束的，留着它下次启动还会被认成在跑。
+    if (removeSessionRegistry(sessionRegistry, sessionId)) void saveSessionRegistry();
+  }
+
+  function registryEntryOf(sessionId) {
+    return sessionRegistry.find((item) => item.sessionId === sessionId);
+  }
+
+  /** 这条登记现在还活着吗：pid 认得出就看进程；认不出就看成员回帧、问活的结果。 */
+  function entryAliveNow(entry) {
+    if (!isRecord(entry)) return false;
+    if (entry.status === 'closed' || entry.status === 'idle') return false;
+    if (entry.pid > 0) {
+      try {
+        return pidIsAlive(entry.pid) === true;
+      } catch {
+        return false;
+      }
+    }
+    if (memberAliveSessions.has(entry.sessionId)) return true;
+    const deadline = probeDeadlines.get(entry.sessionId);
+    if (deadline !== undefined) return Date.now() < deadline;
+    // 刚起的会话还没回帧：留一个问活的窗口，别当场判失联。
+    return entry.startedAt > 0 && Date.now() - entry.startedAt <= probeTimeoutMs;
+  }
+
+  /** 会话回帧说还在跑：记下来，问活的等待当场结掉。 */
+  function noteSessionAlive(sessionId) {
+    const id = str(sessionId);
+    if (id === '') return;
+    memberAliveSessions.add(id);
+    probeDeadlines.delete(id);
+  }
+
+  /** 会话关了或重开了：上一次的判活结论作废。 */
+  function forgetSessionAlive(sessionId) {
+    const id = str(sessionId);
+    if (id === '') return;
+    memberAliveSessions.delete(id);
+    probeDeadlines.delete(id);
+  }
+
+  /** 问成员插件这些没有 pid 的会话还在吗：活着的会回 acp/state 帧，到点没回话就算失联。 */
+  function probeMemberSessions(entries) {
+    const now = Date.now();
+    const byMember = new Map();
+    for (const entry of entries) {
+      probeDeadlines.set(entry.sessionId, now + probeTimeoutMs);
+      if (!PROBE_ALIVE_MEMBERS.has(entry.memberId)) continue;
+      const list = byMember.get(entry.memberId) ?? [];
+      list.push(entry.sessionId);
+      byMember.set(entry.memberId, list);
+    }
+    for (const [memberId, sessionIds] of byMember) {
+      ctx.emit(ACP_COMMAND_EVENT, { op: 'probe-alive', memberId, sessionIds });
+    }
+    const timer = resources?.timer?.setTimeout?.(() => {
+      probeTimers.delete(timer);
+      reconcileSessions();
+    }, probeTimeoutMs);
+    if (timer !== undefined && timer !== null) probeTimers.add(timer);
+  }
+
+  /** 扫一遍没人判过的登记：没有 pid、本程序又没有它的回帧的会话，问成员插件。 */
+  function probeSilentSessions() {
+    const now = Date.now();
+    const candidates = sessionsToProbe(sessionRegistry).filter(
+      (entry) =>
+        !memberAliveSessions.has(entry.sessionId) &&
+        !probeDeadlines.has(entry.sessionId) &&
+        !(entry.startedAt > 0 && now - entry.startedAt <= probeTimeoutMs),
+    );
+    if (candidates.length > 0) probeMemberSessions(candidates);
+  }
+
+  /**
+   * 会话登记对账：成员说会话不在了、或任务中心说这件已交回，登记和在跑表一起收 closed，
+   * 不再算在跑；收掉的是失联（不是已交回）的，把任务放回队里重派，不一挂着就一直算在跑。
+   */
+  function reconcileSessions() {
+    const center = centerOf();
+    let tasks = [];
+    if (center !== null && typeof center['view'] === 'function') {
+      try {
+        const view = center['view']();
+        tasks = Array.isArray(view?.tasks) ? view.tasks : [];
+      } catch {
+        tasks = [];
+      }
+    }
+    const statusOf = (taskId) => {
+      const row = tasks.find((item) => isRecord(item) && item['id'] === taskId);
+      return isRecord(row) ? str(row['status']) : '';
+    };
+    const closedSessions = reconcileSessionRegistry({
+      registry: sessionRegistry,
+      state,
+      sessionAlive: (sessionId) => entryAliveNow(registryEntryOf(sessionId)),
+      taskStatusOf: statusOf,
+    });
+    if (closedSessions.length === 0) return [];
+    for (const sessionId of closedSessions) forgetSessionAlive(sessionId);
+    void saveSessionRegistry();
+    for (const sessionId of closedSessions) {
+      const row = tasks.find(
+        (item) =>
+          isRecord(item) &&
+          isRecord(item['claim']) &&
+          str(item['claim']['sessionId']) === sessionId,
+      );
+      if (!isRecord(row) || str(row['status']) !== 'claimed') continue;
+      try {
+        center['requeue']?.(DISPATCHER_ACTOR, {
+          taskId: str(row['id']),
+          reason: '成员会话失联，放回队里重派',
+        });
+      } catch {
+        // 这一件刚好被改掉了：跳过，别拦着其余的。
+      }
+    }
+    emitState();
+    return closedSessions;
   }
   /**
    * 会话被彻底删掉（不是进「最近删除」）：登记里这条跟着去掉并落盘，别等重启再认领一个已经不存在的会话。
@@ -537,6 +682,8 @@ export default async function apply(ctx, resources) {
     }
   }
   const reclaimed = reclaimLiveSessions(state, sessionRegistry, pidIsAlive);
+  // 没有 pid 的登记不判死：先问成员插件还在不在，等不到回话由问活定时器收口。
+  if (reclaimed.pending.length > 0) probeMemberSessions(reclaimed.pending);
   if (reclaimed.dead.length > 0) {
     for (const entry of reclaimed.dead) {
       reportProcessExited(
@@ -906,9 +1053,14 @@ export default async function apply(ctx, resources) {
   /** 会话还在不在：风重启后会话表是空的，闭掉的也不算。 */
   function isSessionAlive(sessionId) {
     if (sessionId === '') return false;
-    return state.runningSessions.some(
-      (item) => item.sessionId === sessionId && item.status !== 'closed',
-    );
+    if (
+      state.runningSessions.some((item) => item.sessionId === sessionId && item.status !== 'closed')
+    ) {
+      return true;
+    }
+    // 没有 pid 的会话还没回帧：登记里认得出活着就不当孤儿重排。
+    const entry = registryEntryOf(sessionId);
+    return entry !== undefined && entryAliveNow(entry);
   }
 
   /** 回给基座的在跑会话数：closed / idle 不算还占着成员。 */
@@ -2195,6 +2347,8 @@ export default async function apply(ctx, resources) {
       drainDeferred(memberId);
     }
     syncCenterMirrors();
+    probeSilentSessions();
+    reconcileSessions();
     runCenter(() => centerDispatcher.tick());
   }, 30_000);
   ctx.effect(() => {
@@ -2322,6 +2476,7 @@ export default async function apply(ctx, resources) {
         status: status === 'closed' || status === 'idle' ? status : 'running',
       };
       upsertRunningSession(state, session);
+      if (session.status === 'running') noteSessionAlive(session.sessionId);
       if (session.status === 'closed') {
         noteSessionEnded(session.sessionId, payload);
         drainDeferred(session.memberId);
@@ -2370,6 +2525,9 @@ export default async function apply(ctx, resources) {
       const board = isRecord(record['state']) ? record['state'] : {};
       if (isRecord(board['center'])) {
         handleHungEvents(board['center']);
+        // 每回收一次任务中心状态都对一次账：成员没关会话、任务已交回的登记在这里收口。
+        probeSilentSessions();
+        reconcileSessions();
         runCenter(() => centerDispatcher.onCenterChanged());
         // 风重启后第一次拿到任务中心状态：把对不上会话的在做任务放回队里，只做一次。
         if (!orphanRequeueStarted) {
@@ -2529,6 +2687,11 @@ export default async function apply(ctx, resources) {
       stopBoard?.();
       stopWorktrees?.();
       stopHandoff?.();
+      // 问活的定时器一并收掉：插件关了就不该再回帧判活。
+      for (const handle of probeTimers) handle?.dispose?.();
+      probeTimers.clear();
+      probeDeadlines.clear();
+      memberAliveSessions.clear();
       timer?.dispose();
       stopService?.();
     };

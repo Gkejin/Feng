@@ -118,7 +118,7 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `replayJournalDirect({…})` | 函数 | 按待写文件里的先后补写，返回 { done, failed, left, plan }。 done 是删掉的行数（含读不出的坏行），failed 是挪进补不进的行数，left 是留在待写里的行数。 dryRun 不算 done/failed/left，只把每行「做什么、会怎样」放进 plan。 |
+| `replayJournalDirect({…})` | 函数 | 按待写文件里的先后补写，返回 { done, failed, left, plan }。 done 是删掉的行数（含读不出的坏行），failed 是挪进补不进的行数，left 是留在待写里的行数。 dryRun 不算 done/failed/left，只把每行「做什么、会怎样」放进 plan。 bridge / io / runId 只给单测用：换掉发命令的一头、模拟 Windows 上改名抖动、把一次重放算作哪一回。 |
 
 ### `mcp/server.mjs`
 
@@ -180,26 +180,35 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `MEMBERS_READ_PROJECT_RULES` | 常量 | 成员会不会自己读项目规则文件（AGENTS.md）：风、Claude Code、Codex、Antigravity 开会话时自己带； Marvis 不会，派活卡要在开头提醒它先读仓库根的那份。 |
-| `withProjectRulesCard(prompt, memberId, cwd, exists)` | 函数 | 拼卡片正文：不会自己读项目规则的成员（Marvis），仓库根有 AGENTS.md 时在卡开头加一句提醒。 风、Claude Code、Codex、Antigravity 自己会读，不加；卡里已经写过 AGENTS.md 的不重复加。 exists(path) 由调用方注入：插件里走 ctx.fs，测试里换成假的。 |
+| `withProjectRulesCard(prompt, memberId, cwd, exists)` | 函数 | 拼卡片正文：不会自己读项目规则的成员（Marvis），仓库根有 AGENTS.md 时在卡开头加一句提醒。风、Claude Code、Codex、Antigravity 自己会读，不加；卡里已经写过 AGENTS.md 的不重复加。 exists(path) 由调用方注入：插件里走 ctx.fs，测试里换成假的。 |
 | `default(ctx, resources)` | 函数 |  |
+
+### `session-registry.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `SESSION_REGISTRY_FILE` | 常量 | 插件数据目录里存会话登记的文件：后台重拉后照它认领还活着的成员会话。 |
+| `SESSION_PROBE_TIMEOUT_MS` | 常量 | 问成员插件「这个会话还在吗」，等这么久没回话就按失联收口（Marvis 那类没有 pid 的会话）。 |
+| `normalizeSessionEntry(entry)` | 函数 | 登记里的一条：会话编号是键；pid 认不出记 0，重启时问成员插件判活，不直接判死。 |
+| `upsertSessionRegistry(registry, entry)` | 函数 |  |
+| `closeSessionRegistry(registry, sessionId)` | 函数 | 会话结束/超时/出错/作废：登记留一条 closed，别从盘上消失，重启也不能再认领。 |
+| `removeSessionRegistry(registry, sessionId)` | 函数 |  |
+| `parseSessionRegistry(text)` | 函数 |  |
+| `serializeSessionRegistry(registry)` | 函数 |  |
+| `sessionsToProbe(registry)` | 函数 | 登记里还没收口、又认不出 pid 的会话：这些只能靠成员插件说还活着。 |
+| `reconcileSessionRegistry(options)` | 函数 | 读登记 / 启动时对账：成员插件说会话不在了（sessionAlive 回 false），或任务中心说这件已验收、已作废（taskStatusOf 回终态），登记和 runningSessions 一起收 closed。只收口，不删条目：界面和名额看状态，不看有没有这一行。 |
 
 ### `state.mjs`
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `SESSION_REGISTRY_FILE` | 常量 | 插件数据目录里存会话登记的文件：后台重拉后照它认领还活着的成员会话。 |
 | `createDispatchState(options)` | 函数 |  |
 | `viewState(state)` | 函数 |  |
 | `setToneScript(state, scriptPath)` | 函数 |  |
 | `setRunningSessions(state, sessions)` | 函数 |  |
 | `upsertRunningSession(state, session)` | 函数 | acp/state 是单会话事件；按 sessionId 合并，不能把同家其他会话冲掉。 |
-| `normalizeSessionEntry(entry)` | 函数 | 登记里的一条：会话编号是键；pid 认不出记 0，重启时按「死了」处理。 |
-| `upsertSessionRegistry(registry, entry)` | 函数 |  |
-| `removeSessionRegistry(registry, sessionId)` | 函数 |  |
-| `parseSessionRegistry(text)` | 函数 |  |
-| `serializeSessionRegistry(registry)` | 函数 |  |
 | `sessionExitInfo(payload, fallbackReason)` | 函数 | 会话退出时从状态事件里取退出原因和最后几行输出，给任务中心记「会话进程退出」。 |
-| `reclaimLiveSessions(state, registry, isPidAlive)` | 函数 | 重启对账：pid 还活着的接回 runningSessions，死了的从登记里去掉，交回调用方照旧重排。 |
+| `reclaimLiveSessions(state, registry, isPidAlive)` | 函数 | 重启对账：pid 还活着的接回 runningSessions，认不出 pid 的留着等成员插件回答，死了的从登记里去掉，交回调用方照旧重排。 |
 | `setQueuedTasks(state, tasks)` | 函数 |  |
 | `beginPause(state, now)` | 函数 |  |
 | `endPause(state, now, options)` | 函数 |  |
