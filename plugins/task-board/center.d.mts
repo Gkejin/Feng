@@ -103,6 +103,8 @@ export interface CenterTask {
     drafts?: { memberId: string; ok: boolean; text: string }[];
   } | null;
   review: { at: number; verdict: 'accepted' | 'rejected'; note: string; output: string } | null;
+  /** 待验收超时催验的发出时刻；有它就不重复催，改需求重交时清空。 */
+  reviewNudgedAt?: number | null;
   stuckReason: string;
   cancelReason: string;
   createdAt: number;
@@ -182,6 +184,8 @@ export const EXIT_TAIL_LIMIT: number;
 export const MAX_REJECTS: number;
 export const MAX_SESSION_FAILURES: number;
 export const SCHEDULER_AWAY_MS: number;
+export const TITLE_MAX: number;
+export const REVIEW_NUDGE_MS: number;
 
 export function normalizeScopePath(path: string): string;
 export function scopesOverlap(

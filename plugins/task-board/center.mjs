@@ -47,6 +47,10 @@ export const MAX_REJECTS = 2;
 export const MAX_SESSION_FAILURES = 3;
 /** 调度（群里的主脑）多久没动静就在界面上标「主脑不在」：进行中的照做，待验收的排着等它回来验。 */
 export const SCHEDULER_AWAY_MS = 30 * 60_000;
+/** 标题是任务列表里一行的字，太长折成几行看不清；和界面 new-task.ts 同一个上限。 */
+export const TITLE_MAX = 120;
+/** 待验收太久没人验，发一次催验事件；不自动放开写范围，改动还在里面。 */
+export const REVIEW_NUDGE_MS = 60 * 60_000;
 
 import { resolve } from 'node:path';
 import { diffText, safeRelativePath } from '@feng/contracts';
@@ -251,7 +255,7 @@ function normalizeTask(task) {
   ]) {
     if (!Number.isFinite(loaded[field])) loaded[field] = 0;
   }
-  for (const field of ['startedAt', 'finishedAt', 'segmentStartedAt']) {
+  for (const field of ['startedAt', 'finishedAt', 'segmentStartedAt', 'reviewNudgedAt']) {
     if (loaded[field] !== null && typeof loaded[field] !== 'number') loaded[field] = null;
   }
   // 状态非法值原样保留、不改成 open：改成 open 会被当成能领的派出去重做。
@@ -483,6 +487,7 @@ function publishAs(center, actor, input, now, allowed, proposal) {
     lastSessionId: '',
     submission: null,
     review: null,
+    reviewNudgedAt: null,
     stuckReason: '',
     cancelReason: '',
     createdAt: now,
@@ -505,6 +510,10 @@ function publishAs(center, actor, input, now, allowed, proposal) {
     return fail(`任务编号 ${task.id} 已经有了`);
   }
   applyFields(task, record);
+  // 标题超长单独报错，别塞进 missingFields 拼成「缺标题太长」；界面和状态机用同一个上限。
+  if ([...task.title].length > TITLE_MAX) {
+    return fail(`标题最多 ${TITLE_MAX} 个字，多的写进补充说明`);
+  }
   const container = record.container === true;
   if (!container && !task.readOnly && record.fromDispatch !== true) {
     const broad = sharedScopeHit(task.writeScope, task.repoPath);
@@ -586,6 +595,10 @@ export function edit(center, actor, input, now) {
   const changes = record.changes;
   const next = clone(task);
   applyFields(next, changes);
+  // 只在真改了标题时查长度：老存档里的超长标题不动它就不锁死。
+  if ('title' in changes && [...next.title].length > TITLE_MAX) {
+    return fail(`标题最多 ${TITLE_MAX} 个字，多的写进补充说明`);
+  }
   // 只在真改了写范围时拦共享目录：老存档里的 ['docs']/['*'] 不动它就不锁死。
   if (
     'writeScope' in changes &&
@@ -698,12 +711,22 @@ function settled(center, task) {
   );
 }
 
+/**
+ * 只查依赖有没有做完：给 startBySelf 和 accept(selfHeld) 用。
+ * 不套 blockedReason——暂停、进行中、有下级、写范围被占都挡不住主会话自己做的活，
+ * 但前面的依赖确实没做完（或作废了）就是没做完，自接也得等。
+ */
+function unmetDependencies(center, task) {
+  return task.dependsOn.filter((id) => !settled(center, center.tasks.get(id)));
+}
+
 /** 依赖都做完了、写范围没被占、没暂停、点名点的是它，才轮得到它领。 */
 export function blockedReason(center, task, memberId = '') {
   if (center.paused) return '待恢复安排';
   if (task.proposal) return '成员提出的，等主助手同意后才能接手';
   if (task.status !== STATUS.open) return STATUS_LABELS[task.status];
   if (task.container || !isLeaf(center, task)) return '有下级，领下级';
+  if (task.needsSplit) return '等主助手补步骤';
   if (task.pinnedMember !== '' && memberId !== '' && task.pinnedMember !== memberId) {
     return `点名给 ${task.pinnedMember}`;
   }
@@ -840,6 +863,8 @@ export function startBySelf(center, actor, input, now) {
     return fail(`这件是「${STATUS_LABELS[task.status]}」${holder}，不能接`);
   }
   if (task.container || !isLeaf(center, task)) return fail('这件有下级，接下级那件');
+  const unmet = unmetDependencies(center, task);
+  if (unmet.length > 0) return fail(`等前面的 ${unmet.join('、')} 做完并把改动并回去才能接`);
   const clash = [...center.tasks.values()].find(
     (other) => other.id !== task.id && HOLDING.has(other.status) && scopesOverlap(task, other),
   );
@@ -1108,6 +1133,8 @@ export function submit(center, actor, input, now) {
     };
   }
   task.status = STATUS.submitted;
+  // 新的一版交回，催验窗口重开。
+  task.reviewNudgedAt = null;
   // 走成员交回这条路的，不是主会话自做。
   task.doneBySelf = false;
   const drafts = draftsOf(record.drafts);
@@ -1214,6 +1241,11 @@ export function accept(center, actor, input, now) {
         ? '主助手自己做完的，验收时在 note 写明在哪做的（提交号或文件），就能直接通过'
         : `这件是「${STATUS_LABELS[task.status]}」，还没交，不能验收`,
     );
+  // 主会话自己打勾也得等依赖满足，不能绕过依赖。
+  if (selfHeld) {
+    const unmet = unmetDependencies(center, task);
+    if (unmet.length > 0) return fail(`等前面的 ${unmet.join('、')} 做完并把改动并回去才能验收`);
+  }
   // 交回的是哪一版做的：需求改过（版本推进了）就不能拿旧版的改动当这件做完了。
   if (task.status === STATUS.submitted) {
     const submittedVersion = Number(task.submission?.version);
@@ -1490,6 +1522,28 @@ export function sweep(center, now) {
     events.push(event(task.id, { role: 'system' }, 'lost', text, now));
   };
   for (const task of center.tasks.values()) {
+    // Z6：待验收太久只发一次催验事件，不释放写范围——改动还在主仓或未合并的工作副本里。
+    if (task.status === STATUS.submitted) {
+      const submittedAt = Number.isFinite(task.submission?.at) ? task.submission.at : NaN;
+      if (
+        Number.isFinite(submittedAt) &&
+        now - submittedAt > REVIEW_NUDGE_MS &&
+        !Number.isFinite(task.reviewNudgedAt)
+      ) {
+        task.reviewNudgedAt = now;
+        markChanged(task);
+        events.push(
+          event(
+            task.id,
+            { role: 'system' },
+            'awaiting_review_too_long',
+            '待验收太久没人验，催一下',
+            now,
+          ),
+        );
+      }
+      continue;
+    }
     if (task.status !== STATUS.claimed) continue;
     const claim = task.claim;
     // 进行中却没领取记录（老存档/坏数据）：没人能续租，标无响应、放开文件，统一回收。

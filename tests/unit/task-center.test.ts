@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   accept,
   attachWorktree,
+  blockedReason,
   cancel,
   claim,
   createCenter,
@@ -18,6 +19,7 @@ import {
   mergeDone,
   processExited,
   publish,
+  REVIEW_NUDGE_MS,
   reassign,
   recordUsage,
   reject,
@@ -34,6 +36,7 @@ import {
   submit,
   sweep,
   taskCard,
+  TITLE_MAX,
   viewCenter,
   type ActionResult,
   type Center,
@@ -1528,5 +1531,210 @@ describe('任务中心：交回版本与主会话自做', () => {
     expect(
       recordUsage(center, dispatcher, { taskId: 't999', tokenReported: true, used: 1 }, NOW).error,
     ).toContain('找不到任务');
+  });
+});
+
+describe('任务中心：依赖与超时（Z4/Z6/Z11）', () => {
+  // Z4：主会话自接（startBySelf）和直接打勾（accept selfHeld）也要查依赖。
+  it('自接查依赖：前面的没做完接不了，做完了才接得了；暂停和有下级不挡自接（不套 blockedReason）', () => {
+    const center = createCenter();
+    const first = published(center, { writeScope: ['a'] });
+    const second = published(center, { writeScope: ['b'], dependsOn: [first] });
+    // 依赖没做完：自接被挡，错误里点名卡在前面的哪件。
+    const blocked = startBySelf(center, scheduler, { taskId: second, who: 'Claude 主会话' }, NOW);
+    expect(blocked.ok).toBe(false);
+    expect(blocked.error).toContain(first);
+    expect(center.tasks.get(second)?.status).toBe('open');
+    // 暂停不该挡主会话自接：blockedReason 第一行会返回「待恢复安排」，自接不能套它。
+    setPaused(center, user, true, NOW);
+    const pausedOk = startBySelf(
+      center,
+      scheduler,
+      { taskId: first, who: 'Claude 主会话' },
+      NOW + 1,
+    );
+    expect(pausedOk.error).toBe('');
+    setPaused(center, user, false, NOW + 2);
+    // 前面这件做完、验收过：依赖才算满足。
+    claimFor(center, 'feng', 'feng-s1');
+    submit(center, dispatcher, { taskId: first, changedFiles: ['a/x'] }, NOW + 3);
+    accept(center, scheduler, { taskId: first }, NOW + 4);
+    // 前面做完了：自接成功。
+    const ok = startBySelf(center, scheduler, { taskId: second, who: 'Claude 主会话' }, NOW + 5);
+    expect(ok.error).toBe('');
+    expect(center.tasks.get(second)?.claim).toMatchObject({
+      memberId: 'Claude 主会话',
+      bySelf: true,
+    });
+  });
+
+  it('主会话直接打勾也查依赖：前面的没做完不给过，做完才给过；不因暂停误拒', () => {
+    const center = createCenter();
+    const first = published(center, { writeScope: ['a'] });
+    const second = published(center, { writeScope: ['b'], dependsOn: [first] });
+    setPaused(center, user, true, NOW);
+    // 依赖没做完就打勾：挡住（不是因为暂停——暂停本身不挡主会话打勾）。
+    const blocked = accept(
+      center,
+      scheduler,
+      { taskId: second, note: '主会话做完了，提交 abc1234' },
+      NOW,
+    );
+    expect(blocked.ok).toBe(false);
+    expect(blocked.error).toContain(first);
+    expect(center.tasks.get(second)?.status).toBe('open');
+    setPaused(center, user, false, NOW + 1);
+    // 无依赖的照常打勾过。
+    const noDeps = published(center, { writeScope: ['c'] });
+    // 依赖这件还没做完：带依赖的分组也打勾不过。
+    const parent = publish(
+      center,
+      scheduler,
+      { title: '分组', container: true, dependsOn: [first] },
+      NOW + 2,
+    ).task!.id;
+    expect(
+      accept(center, scheduler, { taskId: parent, note: '分组自己收' }, NOW + 3).error,
+    ).toContain(first);
+    // 依赖这件自接、打勾做完。
+    expect(
+      startBySelf(center, scheduler, { taskId: first, who: 'Claude 主会话' }, NOW + 4).error,
+    ).toBe('');
+    expect(accept(center, scheduler, { taskId: first, note: '提交 abc1234' }, NOW + 5).error).toBe(
+      '',
+    );
+    // 依赖满足后：无依赖的、带依赖的分组都能打勾过。
+    expect(accept(center, scheduler, { taskId: noDeps, note: '提交 def5678' }, NOW + 6).error).toBe(
+      '',
+    );
+    expect(accept(center, scheduler, { taskId: parent, note: '分组自己收' }, NOW + 7).error).toBe(
+      '',
+    );
+    expect(center.tasks.get(parent)?.status).toBe('accepted');
+  });
+
+  // Z6：待验收太久只发一次催验事件，不释放写范围。
+  it('待验收超时催一次验、不重复、不释放写范围；没到点不催', () => {
+    const center = createCenter();
+    const reviewed = published(center, { writeScope: ['src/a'] });
+    claimFor(center, 'feng', 'feng-s1');
+    submit(center, dispatcher, { taskId: reviewed, changedFiles: ['src/a/x.ts'] }, NOW);
+    // 另一件写范围撞上的：待验收占着写范围，它领不到。
+    const clash = published(center, { writeScope: ['src/a'] });
+    expect(claim(center, dispatcher, { memberId: 'marvis', sessionId: 'm1' }, NOW).ok).toBe(false);
+    // 没到点：不催，也没有催验事件。
+    const early = sweep(center, NOW + REVIEW_NUDGE_MS - 1);
+    expect(early.events.filter((e) => e.kind === 'awaiting_review_too_long')).toHaveLength(0);
+    // 到点：催一次，任务仍是待验收、claim 还在、写范围还占着。
+    const due = sweep(center, NOW + REVIEW_NUDGE_MS + 1);
+    const nudges = due.events.filter((e) => e.kind === 'awaiting_review_too_long');
+    expect(nudges).toHaveLength(1);
+    expect(nudges[0]?.taskId).toBe(reviewed);
+    expect(nudges[0]?.text).toContain('催');
+    expect(due.changed).toContain(reviewed);
+    expect(center.tasks.get(reviewed)).toMatchObject({ status: 'submitted' });
+    expect(center.tasks.get(reviewed)?.claim).not.toBeNull();
+    expect(center.tasks.get(reviewed)?.reviewNudgedAt).toBe(NOW + REVIEW_NUDGE_MS + 1);
+    expect(
+      claim(center, dispatcher, { memberId: 'marvis', sessionId: 'm1' }, NOW + REVIEW_NUDGE_MS + 1)
+        .ok,
+    ).toBe(false);
+    expect(center.tasks.get(clash)?.status).toBe('open');
+    // 再扫几次：去重标记在，不再发。
+    const again = sweep(center, NOW + REVIEW_NUDGE_MS + 2);
+    expect(again.events.filter((e) => e.kind === 'awaiting_review_too_long')).toHaveLength(0);
+  });
+
+  it('催验标记在改需求重交后清空，新一轮到点还能再催', () => {
+    const center = createCenter();
+    const id = published(center, { writeScope: ['a'] });
+    claimFor(center, 'feng', 'feng-s1');
+    submit(center, dispatcher, { taskId: id, changedFiles: ['a/x'] }, NOW);
+    const first = sweep(center, NOW + REVIEW_NUDGE_MS + 1);
+    expect(first.events.filter((e) => e.kind === 'awaiting_review_too_long')).toHaveLength(1);
+    // 改需求后退回，重新交回：催验标记清空，能再催一次。
+    edit(
+      center,
+      scheduler,
+      { taskId: id, changes: { goal: '改主意了' }, note: '改目标' },
+      NOW + REVIEW_NUDGE_MS + 2,
+    );
+    reject(center, scheduler, { taskId: id, note: '退回照新版补做' }, NOW + REVIEW_NUDGE_MS + 3);
+    claimFor(center, 'feng', 'feng-s2');
+    submit(center, dispatcher, { taskId: id, changedFiles: ['a/x'] }, NOW + REVIEW_NUDGE_MS + 4);
+    expect(center.tasks.get(id)?.reviewNudgedAt).toBeNull();
+    const second = sweep(center, NOW + 2 * REVIEW_NUDGE_MS + 5);
+    expect(second.events.filter((e) => e.kind === 'awaiting_review_too_long')).toHaveLength(1);
+  });
+
+  // Z11：标题上限独立报错、edit 兼容老标题、blockedReason 拦 needsSplit。
+  it('标题超长独立报错，不拼成「缺标题」；上限内照常发布', () => {
+    const center = createCenter();
+    const tooLong = publish(center, scheduler, leaf({ title: '长'.repeat(TITLE_MAX + 1) }), NOW);
+    expect(tooLong.ok).toBe(false);
+    expect(tooLong.error).toContain('标题最多');
+    expect(tooLong.error).not.toContain('缺标题');
+    expect(tooLong.error).not.toContain('不够清楚');
+    // 正好到上限：能发布。
+    expect(publish(center, scheduler, leaf({ title: '短'.repeat(TITLE_MAX) }), NOW).error).toBe('');
+    // 界面粗任务也走同一个上限。
+    expect(publish(center, user, { title: '长'.repeat(TITLE_MAX + 1) }, NOW).error).toContain(
+      '标题最多',
+    );
+  });
+
+  it('edit 改标题超长拦住，但不动标题的老存档超长标题放过', () => {
+    const center = createCenter();
+    const id = published(center);
+    const bad = edit(
+      center,
+      scheduler,
+      { taskId: id, changes: { title: '长'.repeat(TITLE_MAX + 1) }, note: '改标题' },
+      NOW,
+    );
+    expect(bad.ok).toBe(false);
+    expect(bad.error).toContain('标题最多');
+    // 老存档里本来就是超长标题：edit 别的地方，不锁死。
+    center.tasks.get(id)!.title = '长'.repeat(TITLE_MAX + 5);
+    const ok = edit(
+      center,
+      scheduler,
+      { taskId: id, changes: { goal: '改目标' }, note: '只改目标' },
+      NOW + 1,
+    );
+    expect(ok.error).toBe('');
+    expect(center.tasks.get(id)?.title).toBe('长'.repeat(TITLE_MAX + 5));
+  });
+
+  it('待拆的粗任务 blockedReason 标出来、领不了；补全后能领', () => {
+    const center = createCenter();
+    const id = publish(center, user, { title: '改一下登录页' }, NOW).task!.id;
+    const task = center.tasks.get(id)!;
+    expect(task.needsSplit).toBe(true);
+    expect(blockedReason(center, task)).toBe('等主助手补步骤');
+    expect(viewCenter(center, NOW).tasks.find((t) => t.id === id)?.blocked).toBe('等主助手补步骤');
+    // 没点名时返回「没有能领的」；点名这件时能看清为什么领不了。
+    expect(claimFor(center, 'feng').empty).toBe(true);
+    expect(
+      claim(center, dispatcher, { memberId: 'feng', sessionId: 'f1', taskId: id }, NOW).error,
+    ).toContain('补步骤');
+    // 补全步骤等：needsSplit 清掉，就能领了。
+    edit(
+      center,
+      scheduler,
+      {
+        taskId: id,
+        changes: {
+          goal: '登录按钮点了有反应',
+          steps: ['改 src/login/Button.tsx'],
+          verify: '跑单测',
+          writeScope: ['src/login'],
+        },
+        note: '拆细了',
+      },
+      NOW + 1,
+    );
+    expect(blockedReason(center, center.tasks.get(id)!)).toBe('');
+    expect(claimFor(center, 'feng').task?.id).toBe(id);
   });
 });
