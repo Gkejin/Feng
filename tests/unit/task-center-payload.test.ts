@@ -423,3 +423,54 @@ describe('任务中心状态载荷', () => {
     expect(finishedPageOf(view, 1).tasks.length).toBeGreaterThan(0);
   });
 });
+
+describe('视图一次建好上级索引和状态计数', () => {
+  /**
+   * 三层：上级 t1，下面 t2（自己还带着下级）和 t3；t2 下面是叶子 t4 和作废的 t5，
+   * t4 下面只有一件作废的 t6——作废的下级不算下级，t4 还是叶子。
+   */
+  function treeCenter() {
+    return createCenter({
+      tasks: [
+        record('t1', 'open'),
+        record('t2', 'open', { parentId: 't1' }),
+        record('t3', 'claimed', { parentId: 't1' }),
+        record('t4', 'open', { parentId: 't2' }),
+        record('t5', 'cancelled', { parentId: 't2' }),
+        record('t6', 'cancelled', { parentId: 't4' }),
+      ],
+    });
+  }
+
+  it('下级列表、叶子标记、各状态计数逐项对得上', () => {
+    const view = viewCenter(treeCenter(), NOW);
+    const byId = new Map(view.tasks.map((task) => [task.id, task]));
+    expect(view.tasks.map((task) => task.id)).toEqual(['t1', 't2', 't3', 't4', 't5', 't6']);
+
+    // 下级列表：按上级分好，一件不落也不多给。
+    expect(byId.get('t1')?.children).toEqual(['t2', 't3']);
+    expect(byId.get('t2')?.children).toEqual(['t4', 't5']);
+    expect(byId.get('t4')?.children).toEqual(['t6']);
+    expect(byId.get('t3')?.children).toEqual([]);
+    expect(byId.get('t5')?.children).toEqual([]);
+    expect(byId.get('t6')?.children).toEqual([]);
+
+    // 叶子标记：有下级的算分组，挡住它被领；作废的下级不算下级，t4 还是叶子。
+    expect(byId.get('t1')).toMatchObject({ blockedKind: 'container', blocked: '有下级，领下级' });
+    expect(byId.get('t2')).toMatchObject({ blockedKind: 'container', blocked: '有下级，领下级' });
+    expect(byId.get('t4')).toMatchObject({ blockedKind: '', blocked: '' });
+    expect(byId.get('t5')).toMatchObject({ blockedKind: '', blocked: '' });
+
+    // 计数一遍数完：8 个状态齐全，各状态件数对，加总等于任务总件数。
+    expect(view.counts).toEqual({
+      open: 3,
+      claimed: 1,
+      submitted: 0,
+      accepted: 0,
+      stuck: 0,
+      replan: 0,
+      lost: 0,
+      cancelled: 2,
+    });
+  });
+});

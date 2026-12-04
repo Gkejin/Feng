@@ -352,6 +352,30 @@ function isLeaf(center, task) {
   return !childrenOf(center, task.id).some((child) => child.status !== STATUS.cancelled);
 }
 
+/**
+ * 视图要用的两样东西一遍建好：按上级分好的下级（先后和存档里一致）和各状态的件数。
+ * 每件都现扫全表的话，件数一多就是平方开销——10 秒一次的刷新会越跑越慢。
+ */
+function indexForView(center) {
+  const children = new Map();
+  const counts = Object.fromEntries(Object.keys(STATUS).map((key) => [key, 0]));
+  for (const task of center.tasks.values()) {
+    const siblings = children.get(task.parentId);
+    if (siblings === undefined) children.set(task.parentId, [task]);
+    else siblings.push(task);
+    // 认不出的状态原样保留但不数：界面只认这几个，别让计数里冒出别的字段。
+    if (Object.hasOwn(counts, task.status)) counts[task.status] += 1;
+  }
+  return { children, counts };
+}
+
+/** 这件是不是叶子：带了视图索引就用索引，别处单件调用照旧现扫全表。 */
+function leafIn(center, task, viewIndex) {
+  if (viewIndex === null) return isLeaf(center, task);
+  const children = viewIndex.children.get(task.id);
+  return children === undefined || !children.some((child) => child.status !== STATUS.cancelled);
+}
+
 function fail(error, extra = {}) {
   return { ok: false, error, events: [], changed: [], ...extra };
 }
@@ -783,11 +807,14 @@ function unmetDependencies(center, task) {
  * 排队为什么还没开始，按种类给：kind 和 blockedReason 的拦截顺序一致，
  * refs 是卡住它的那几件（依赖没做完的、作废的依赖、占着文件的那件）。
  * 不看 paused：暂停是整个任务中心的状态，不是某一件自己的原因，右栏另说。
+ * viewIndex 是 viewCenter 一次建好的上级索引；别处单件调用不传，照旧现扫全表。
  */
-export function blockedDetail(center, task, memberId = '') {
+export function blockedDetail(center, task, memberId = '', viewIndex = null) {
   if (task.proposal) return { kind: 'proposal', refs: [] };
   if (task.status !== STATUS.open) return { kind: '', refs: [] };
-  if (task.container || !isLeaf(center, task)) return { kind: 'container', refs: [] };
+  if (task.container || !leafIn(center, task, viewIndex)) {
+    return { kind: 'container', refs: [] };
+  }
   if (task.pinnedMember !== '' && memberId !== '' && task.pinnedMember !== memberId) {
     return { kind: 'pinned', refs: [] };
   }
@@ -807,12 +834,15 @@ function refsOf(center, ids) {
   return ids.map((id) => ({ id, title: center.tasks.get(id)?.title ?? '' }));
 }
 
-/** 依赖都做完了、写范围没被占、没暂停、点名点的是它，才轮得到它领。 */
-export function blockedReason(center, task, memberId = '') {
+/**
+ * 依赖都做完了、写范围没被占、没暂停、点名点的是它，才轮得到它领。
+ * viewIndex 同 blockedDetail：viewCenter 传建好的索引，别处不传就现扫。
+ */
+export function blockedReason(center, task, memberId = '', viewIndex = null) {
   if (center.paused) return '待恢复安排';
   if (task.proposal) return '成员提出的，等主助手同意后才能接手';
   if (task.status !== STATUS.open) return STATUS_LABELS[task.status];
-  if (task.container || !isLeaf(center, task)) return '有下级，领下级';
+  if (task.container || !leafIn(center, task, viewIndex)) return '有下级，领下级';
   if (task.needsSplit) return '等主助手补步骤';
   if (task.pinnedMember !== '' && memberId !== '' && task.pinnedMember !== memberId) {
     return `点名给 ${task.pinnedMember}`;
@@ -1894,11 +1924,13 @@ export function isFinishedTask(task) {
 
 /** 给界面和 MCP 看的整份：每件带上下级、能不能领、为什么领不了、续租还剩多久。 */
 export function viewCenter(center, now) {
+  // 下级和计数一遍建好，下面每件只查表：别再一件件扫全表。
+  const viewIndex = indexForView(center);
   const tasks = [...center.tasks.values()]
     .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
     .map((task) => {
       const open = task.status === STATUS.open;
-      const detail = open ? blockedDetail(center, task) : { kind: '', refs: [] };
+      const detail = open ? blockedDetail(center, task, '', viewIndex) : { kind: '', refs: [] };
       return {
         ...clone(task),
         needsSplit: task.needsSplit === true,
@@ -1907,8 +1939,8 @@ export function viewCenter(center, now) {
         heavy: typeof task.heavy === 'boolean' ? task.heavy : null,
         doneBySelf: task.doneBySelf === true,
         statusLabel: STATUS_LABELS[task.status],
-        children: childrenOf(center, task.id).map((child) => child.id),
-        blocked: open ? blockedReason(center, task) : '',
+        children: (viewIndex.children.get(task.id) ?? []).map((child) => child.id),
+        blocked: open ? blockedReason(center, task, '', viewIndex) : '',
         // 排队为什么还没开始，按种类给：暂停不盖住真原因，右栏照种类配短句。
         blockedKind: detail.kind,
         blockedRefs: detail.refs,
@@ -1922,9 +1954,7 @@ export function viewCenter(center, now) {
     pausedBy: center.pausedBy,
     pausedAt: center.pausedAt,
     schedulerAway: now - center.schedulerSeenAt > SCHEDULER_AWAY_MS,
-    counts: Object.fromEntries(
-      Object.keys(STATUS).map((key) => [key, tasks.filter((task) => task.status === key).length]),
-    ),
+    counts: viewIndex.counts,
   };
 }
 
