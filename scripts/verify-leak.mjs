@@ -175,13 +175,14 @@ async function main() {
     await acp.invoke('invoke', { channel: 'ping' });
     const acpCounts = (await acp.invoke('invoke', { channel: 'resources' }))?.counts ?? {};
     await acp.dispose();
-    // 驱动装载期只该有两条订阅：acp/command 收命令，approvals/decision 收审批结果；
-    // 卸载后宿主进程句柄数要回基线。
+    // 驱动装载期三条订阅：acp/command 收命令，approvals/decision 收审批结果，
+    // groups/session-deleted 收会话删除事件清理会话目录（e29eec1 加的第三条）。
+    // 三条都在 driver.dispose() 里经 stopListening 逐个退订，卸载后句柄数回基线。
     if (
       acpCounts.child !== 0 ||
       acpCounts.port !== 0 ||
       acpCounts.timer !== 0 ||
-      acpCounts.listener !== 2 ||
+      acpCounts.listener !== 3 ||
       acpCounts.file !== 0
     ) {
       failures.push(`第 ${i + 1} 轮 ACP 驱动装载期资源计数异常：${JSON.stringify(acpCounts)}`);
