@@ -24,12 +24,16 @@ export function availableMemberIdsOf(
   registry: unknown,
   env?: Readonly<Record<string, string | undefined>>,
 ): string[] | null;
+export function memorySlots(freeBytes: number): number;
 export function freeSlotsOf(
   memberId: string,
   deps: {
     readonly resting?: (memberId: string) => boolean;
     readonly limitOf: (memberId: string) => number;
     readonly runningCountsByMember: () => Readonly<Record<string, number>>;
+    readonly freemem?: () => number;
+    readonly log?: (message: string) => void;
+    readonly now?: () => number;
   },
 ): number;
 export function wireCenterDispatcher(

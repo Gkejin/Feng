@@ -6,6 +6,7 @@
 import { createCenterDispatcher } from './center-dispatch.mjs';
 import { collectDelivery } from './delivery.mjs';
 import { memberFitDuty } from './member-fit.mjs';
+import { freemem } from 'node:os';
 
 const TASK_CENTER_SERVICE = 'task-board:center';
 const WORKTREES_STORE_SERVICE = 'worktrees:store';
@@ -106,10 +107,49 @@ export function availableMemberIdsOf(registry, env = process.env) {
   }
 }
 
-/** 成员还剩几个空位：在休息的一个都不给，否则上限减去在跑的。 */
-export function freeSlotsOf(memberId, { resting, limitOf, runningCountsByMember }) {
+/** 内存闸门：照派满风的算法，留 1.5GB 给系统、每起一个会话按 0.6GB 算。 */
+const MEMORY_SYSTEM_RESERVE_BYTES = 1.5 * 1024 ** 3;
+const MEMORY_PER_SESSION_BYTES = 0.6 * 1024 ** 3;
+/** 同一句原因 10 分钟内只记一次。 */
+const MEMORY_LOG_WINDOW_MS = 10 * 60 * 1000;
+/** 键是记过的那句原因，值是上一次记的时间。 */
+const memoryLogTimes = new Map();
+
+/** 按可用内存还能起几个会话：留 1.5GB 给系统、每个会话按 0.6GB 算，不小于 0。 */
+export function memorySlots(freeBytes) {
+  const free = Number(freeBytes);
+  if (!Number.isFinite(free) || free <= 0) return 0;
+  return Math.max(0, Math.floor((free - MEMORY_SYSTEM_RESERVE_BYTES) / MEMORY_PER_SESSION_BYTES));
+}
+
+/**
+ * 成员还剩几个空位：在休息的一个都不给，否则上限减去在跑的；
+ * 可用内存不够再按内存闸门收（取二者小者），原因经 log 记一行（同一句 10 分钟内不重复）。
+ * 可用内存默认取 os.freemem，测试可注入 freemem、log、now。
+ */
+export function freeSlotsOf(
+  memberId,
+  { resting, limitOf, runningCountsByMember, freemem: readFree, log, now },
+) {
   if (resting?.(memberId) === true) return 0;
-  return Number(limitOf(memberId)) - (runningCountsByMember()[memberId] ?? 0);
+  const quotaSlots = Number(limitOf(memberId)) - (runningCountsByMember()[memberId] ?? 0);
+  const freeBytes = typeof readFree === 'function' ? readFree() : freemem();
+  const byMemory = memorySlots(freeBytes);
+  const slots = Math.min(quotaSlots, byMemory);
+  if (byMemory < quotaSlots) {
+    const gb = (Number(freeBytes) / 1024 ** 3).toFixed(1);
+    const reason = `内存只剩 ${gb} GB，这一轮最多起 ${byMemory} 个`;
+    const at = typeof now === 'function' ? now() : Date.now();
+    const lastAt = memoryLogTimes.get(reason);
+    if (lastAt === undefined || at - lastAt >= MEMORY_LOG_WINDOW_MS) {
+      for (const [key, time] of memoryLogTimes) {
+        if (at - time >= MEMORY_LOG_WINDOW_MS) memoryLogTimes.delete(key);
+      }
+      memoryLogTimes.set(reason, at);
+      log?.(reason);
+    }
+  }
+  return slots;
 }
 
 /**
