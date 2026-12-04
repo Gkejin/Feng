@@ -1,10 +1,10 @@
-/* 画布整页：左边清单最宽 232、窗口窄时缩到 180，右边画布铺满；固定 232 不收缩时窄窗口把左栏挤出可视区，左边被切一截。
+/* 画布整页：左边清单最宽 232、整页窄时按整页宽的四分之一缩、最窄 180，右边画布铺满；固定 232 不收缩时窄窗口把左栏挤出可视区，左边被切一截。
    React Flow 的颜色变量全换成令牌，深浅主题跟着走。 */
 .cv-page {
   position: absolute;
   inset: 0;
   display: grid;
-  grid-template-columns: clamp(180px, 18vw, 232px) minmax(0, 1fr);
+  grid-template-columns: clamp(180px, 25%, 232px) minmax(0, 1fr);
   overflow: hidden;
 }
 
