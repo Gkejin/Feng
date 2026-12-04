@@ -2036,6 +2036,25 @@ export default async function apply(ctx, resources) {
       targetBranch,
       diffs: new Map(),
     });
+    // 双方案也进任务中心：父件用 propose 挂上「等拍板」，子件各挂父件、派出即标在做。
+    // 旧任务队列照写，右栏撤表后从中心仍能看见这一整件。
+    const center = centerOf();
+    const goal = text === '' ? title : text;
+    const childReadOnly = record['readOnly'] === true;
+    if (center !== null && typeof center['propose'] === 'function') {
+      center['propose'](SCHEDULER_ACTOR, {
+        id: taskId,
+        title,
+        goal,
+        container: true,
+        repoPath,
+        notes: `双方案：${memberIds
+          .map((memberId) => memberLabel(memberId))
+          .join('、')} 各出一版，两份交回后由你拍板；旧任务队列编号 ${taskId}`,
+        taskType: '双方案',
+        fromDispatch: true,
+      });
+    }
     emitTaskBoard('queue', {
       taskId,
       title,
@@ -2054,6 +2073,38 @@ export default async function apply(ctx, resources) {
         targetBranch,
         memberId,
       });
+      if (center !== null && typeof center['publish'] === 'function') {
+        const childTitle = `【双方案】${title} · ${memberLabel(memberId)} 的方案`;
+        const childPublished = center['publish'](SCHEDULER_ACTOR, {
+          id: childTaskId,
+          parentId: taskId,
+          title: childTitle,
+          goal,
+          repoPath,
+          readOnly: childReadOnly,
+          // 两份方案各在自己那套工作副本里做，写范围分开记，免得中心当成撞文件。
+          writeScope: childReadOnly ? [] : [childTaskId],
+          steps: [`按 ${memberLabel(memberId)} 的思路做一版`],
+          verify: '两份方案并排比较后由主助手拍板',
+          notes: `双方案子件：旧任务队列编号 ${childTaskId}`,
+          pinnedMember: memberId,
+          taskType: '双方案',
+          fromDispatch: true,
+        });
+        if (childPublished?.ok === true) {
+          const mirror = {
+            taskId: childTaskId,
+            memberId,
+            title: childTitle,
+            doing: false,
+            source: 'publish',
+            renewedAt: 0,
+            requesterConversationId: str(record['requesterConversationId']),
+          };
+          centerMirror.set(`dual-${taskId}-${memberId}`, mirror);
+          markCenterDoing(mirror);
+        }
+      }
       tryDispatch(
         {
           taskId: childTaskId,
@@ -2602,6 +2653,22 @@ export default async function apply(ctx, resources) {
       });
       if (plan['diffs'].size !== plan['memberIds'].length) {
         return;
+      }
+      // 两份都交回：摘要写回任务中心父件（propose 已经让它挂着「等拍板」），
+      // 右栏撤了旧表也看得见这件在等选哪份。
+      const center = centerOf();
+      if (center !== null && typeof center['edit'] === 'function') {
+        const summaries = plan['memberIds'].map((memberId, index) => {
+          const diff = plan['diffs'].get(plan['childTaskIds'][index]);
+          return `${memberLabel(memberId)}：${str(diff?.['stat'], '没有改动摘要')}`;
+        });
+        center['edit'](SCHEDULER_ACTOR, {
+          taskId: plan['taskId'],
+          note: '两套方案都交回了，等用户拍板',
+          changes: {
+            notes: `双方案两套都交回，等你拍板：\n${summaries.join('\n')}`,
+          },
+        });
       }
       const options = buildDualPlanOptions({
         memberIds: plan['memberIds'],
