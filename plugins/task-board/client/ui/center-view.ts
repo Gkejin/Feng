@@ -66,6 +66,19 @@ export function spanText(ms: number): string {
   return rest === 0 ? `${String(hours)} 小时` : `${String(hours)} 小时 ${String(rest)} 分钟`;
 }
 
+/** 派活程序连着几轮派不出件时报的停摆：几点起、卡在哪。派得动了、老版本没带这项时为空。 */
+export interface DispatchStall {
+  readonly since: number;
+  readonly reason: string;
+}
+
+/** 停摆那句：「没成员能接 · 停了 12 分钟」；不到 1 分钟只写原因，没停摆回空串。 */
+export function stallText(stall: DispatchStall | null | undefined, now: number): string {
+  if (stall === null || stall === undefined || stall.reason === '') return '';
+  const span = spanText(now - stall.since);
+  return span === '' ? stall.reason : `${stall.reason} · 停了 ${span}`;
+}
+
 function join(...parts: readonly string[]): string {
   return parts.filter((part) => part !== '').join(' · ');
 }

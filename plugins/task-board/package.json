@@ -31,7 +31,8 @@
       "resolveDecision",
       "pause",
       "resume",
-      "stopTask"
+      "stopTask",
+      "state"
     ]
   },
   "dependencies": {

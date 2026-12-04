@@ -5,6 +5,7 @@ import {
   decidedCards,
   EMPTY_APPROVALS_STORE,
   EMPTY_WORKSPACE_STORE,
+  onDispatchState,
   pendingCards,
   pendingPlans,
   useFocusTarget,
@@ -39,9 +40,11 @@ import {
   movedLabel,
   needsUser,
   sectionOf,
+  stallText,
   stopStateOf,
   STOPPED_TEXT,
   UNDO_MS,
+  type DispatchStall,
   type SectionKey,
   type StopMark,
 } from './center-view';
@@ -166,6 +169,7 @@ export function TaskBoard() {
   const [note, setNote] = useState('');
   const [slow, setSlow] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [stall, setStall] = useState<DispatchStall | null>(null);
 
   // 命令面板的「任务中心」把焦点落到整块上：宽档右栏本来就在，这一步就是它的可见反应。
   useEffect(() => {
@@ -182,6 +186,19 @@ export function TaskBoard() {
     refresh();
     window.addEventListener('focus', refresh);
     return () => window.removeEventListener('focus', refresh);
+  }, [host]);
+
+  // 派活停摆跟着派活状态走；推送只在进出停摆时发，打开时要一次当前的。
+  useEffect(() => {
+    let active = true;
+    const off = onDispatchState((view) => {
+      if (active) setStall(view.stall ?? null);
+    });
+    host.dispatch.command('state', {}).catch(() => undefined);
+    return () => {
+      active = false;
+      off();
+    };
   }, [host]);
 
   // 15 秒还没收到第一份状态：说没读出来，给「重新读取」。
@@ -285,6 +302,7 @@ export function TaskBoard() {
   const runningCount = lists.running.length + oldRunning.length + live.length;
   const queuedCount = lists.queued.length + oldQueued.length;
   const blocked = blockedText(board.capacity, nameOf);
+  const stalled = stallText(stall, now);
   const why =
     runningCount > 0 || queuedCount === 0
       ? ''
@@ -296,9 +314,11 @@ export function TaskBoard() {
             ? '没开动：排队的都在等主助手补步骤'
             : lists.queued.length > 0 && lists.queued.every((task) => task.held)
               ? '没开动：排队的都停下了，点开一件点「接着派」'
-              : blocked !== ''
-                ? `没开动：${blocked}`
-                : '没开动：派活程序还没派出';
+              : stalled !== ''
+                ? `没开动：${stalled}`
+                : blocked !== ''
+                  ? `没开动：${blocked}`
+                  : '没开动：派活程序还没派出';
   const isEmpty =
     board.loaded &&
     center.tasks.length === 0 &&
