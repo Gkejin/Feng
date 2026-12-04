@@ -34,6 +34,7 @@ interface ConfigModule {
   ) => { extensionDir: string; saveDir: string; port: number; maxTabs: number };
   readonly writeBootstrap: (extensionDir: string, port: number, token: string) => string;
   readonly extensionHomeDir: (saveDir: string) => string;
+  readonly dataFolderExtensionDir: (dataFolder: string) => string;
   readonly syncExtension: (sourceDir: string, targetDir: string) => { dir: string; copied: number };
 }
 
@@ -246,7 +247,7 @@ describe('Gemini 连接器：参数与配对', () => {
     expect(defaults.port).toBe(cfg.DEFAULT_PORT);
     expect(defaults.maxTabs).toBe(cfg.DEFAULT_MAX_TABS);
     expect(cfg.DEFAULT_MAX_TABS).toBe(3);
-    // 配对文件放稳定目录（口令旁边），不放在「程序」里的插件目录：换版碰不到它。
+    // 没有风的数据文件夹时回落到口令旁边，不放在「程序」里的插件目录：换版碰不到它。
     expect(defaults.extensionDir).toBe(cfg.extensionHomeDir(defaults.saveDir));
     expect(defaults.extensionDir.replace(/\\/g, '/')).toMatch(
       /Documents\/Gemini\/\.扩展\/gemini-bridge$/,
@@ -279,6 +280,34 @@ describe('Gemini 连接器：参数与配对', () => {
       port: 19998,
       maxTabs: 3,
     });
+  });
+
+  it('扩展目录的三种来源：命令行优先，其次风的数据文件夹，最后口令旁边', () => {
+    const root = makeTemp();
+    const dataFolder = join(root, '数据');
+    const saveDir = join(root, 'save');
+
+    // 一、命令行 --extension-dir 最优先，同时有 FENG_DATA_DIR 也照它。
+    const fromArg = cfg.parseConfig(['--extension-dir', join(root, 'ext')], {
+      FENG_DATA_DIR: dataFolder,
+    });
+    expect(fromArg.extensionDir).toBe(resolve(join(root, 'ext')));
+
+    // 二、没给命令行时按风的数据文件夹推：<数据>/设置/插件数据/gemini-bridge/扩展。
+    const fromData = cfg.parseConfig([], { FENG_DATA_DIR: dataFolder });
+    expect(fromData.extensionDir.replace(/\\/g, '/')).toBe(
+      join(dataFolder, '设置', '插件数据', 'gemini-bridge', '扩展').replace(/\\/g, '/'),
+    );
+    expect(cfg.dataFolderExtensionDir(resolve(dataFolder))).toBe(fromData.extensionDir);
+    // 环境变量是空白等于没给。
+    expect(cfg.parseConfig([], { FENG_DATA_DIR: '   ' }).extensionDir).toBe(
+      cfg.extensionHomeDir(cfg.parseConfig([], {}).saveDir),
+    );
+
+    // 三、没有风时回落到口令旁边：--save-dir 换了，扩展目录跟着走。
+    expect(cfg.parseConfig(['--save-dir', saveDir], {}).extensionDir).toBe(
+      cfg.extensionHomeDir(resolve(saveDir)),
+    );
   });
 
   it('--max-tabs 和同名环境变量都认，最小 1', () => {
@@ -642,7 +671,7 @@ describe('Gemini 连接器：MCP 入口', () => {
     }
   });
 
-  it('用 SDK 的 stdio 服务给出两个工具和结果', async () => {
+  it('用 SDK 的 stdio 服务给出三个工具和结果', async () => {
     const port = await freePort();
     const root = makeTemp();
     const transport = new StdioClientTransport({
@@ -661,7 +690,11 @@ describe('Gemini 连接器：MCP 入口', () => {
     await client.connect(transport);
     try {
       const listed = await client.listTools();
-      expect(listed.tools.map((tool) => tool.name)).toEqual(['gemini_ask', 'gemini_result']);
+      expect(listed.tools.map((tool) => tool.name)).toEqual([
+        'gemini_ask',
+        'gemini_result',
+        'gemini_wait',
+      ]);
       const asked = await client.callTool({
         name: 'gemini_ask',
         arguments: { prompt: '测试一下' },

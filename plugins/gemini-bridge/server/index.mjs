@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path';
 import { WebSocketServer } from 'ws';
 import {
   DEFAULT_PORT,
+  EXTENSION_SUBDIR_NAME,
   TOKEN_BYTES,
   extensionHomeDir,
   parseConfig,
@@ -32,12 +33,21 @@ const PLUGIN_ID = 'gemini-bridge';
 export const CONNECTED_FILE = 'gemini-bridge-connected.json';
 
 /**
- * 引导文件（配对结果）的位置：落在口令旁边的稳定目录，不放在插件目录里——
+ * 扩展的稳定目录：跟着插件数据目录走（基座下发的 resources.dataDir 就是 设置/插件数据/gemini-bridge），
+ * 便携版的数据跟着风走，扩展不落到 C 盘用户目录；没有数据目录时回落到口令旁边，和连接器同一口径。
+ */
+export function extensionDirOf(dataDir, saveDir) {
+  const trimmed = typeof dataDir === 'string' ? dataDir.trim() : '';
+  return trimmed === '' ? extensionHomeDir(saveDir) : join(trimmed, EXTENSION_SUBDIR_NAME);
+}
+
+/**
+ * 引导文件（配对结果）的位置：落在扩展稳定目录的 src 下，不放在插件目录里——
  * 换版只替换「程序」，放在那儿的配对文件会被一起换掉，扩展就连不回来了。
  */
-export function bootstrapPaths(saveDir) {
-  const dir = join(extensionHomeDir(saveDir), 'src');
-  // 稳定目录在插件目录之外，写盘前要把它加进 ctx.fs 的允许范围。
+export function bootstrapPaths(extensionDir) {
+  // 扩展目录在插件目录之外（回落到口令旁边时也在），写盘前要把它加进 ctx.fs 的允许范围。
+  const dir = join(extensionDir, 'src');
   return { dir, file: join(dir, 'bootstrap.js') };
 }
 
@@ -77,15 +87,18 @@ export default function apply(ctx, resources) {
     typeof resources['connectorSaveDir'] === 'string'
       ? resources['connectorSaveDir']
       : parseConfig([], {}).saveDir;
-  // 引导文件跟着口令放在稳定目录，和连接器同一口径（connector/config.mjs 的 extensionHomeDir）。
-  const bootstrapFiles = bootstrapPaths(saveDir);
+  // 扩展目录跟着风的数据文件夹走（<数据>/设置/插件数据/gemini-bridge/扩展），
+  // 没有数据目录时回落到口令旁边，和连接器同一口径（connector/config.mjs 的 extensionHomeDir）。
+  const dataDir =
+    isRecord(resources) && typeof resources['dataDir'] === 'string' ? resources['dataDir'] : '';
+  const bootstrapFiles = bootstrapPaths(extensionDirOf(dataDir, saveDir));
   const tokenFile = tokenPath(saveDir);
   const tokenDir = dirname(tokenFile);
   // 生产固定 18765；测试可注入空闲端口，避免和本机真实连接器抢端口。
   const port =
     typeof resources['connectorPort'] === 'number' ? resources['connectorPort'] : DEFAULT_PORT;
   // 引导文件和口令文件都在插件目录之外，按 ctx.fs(scope) 的 allow 放行：
-  // 稳定扩展目录（口令旁边）和口令目录一并加上。
+  // 扩展稳定目录（插件数据里那份，或回落时口令旁边那份）和口令目录一并加上。
   const scopedFs = ctx.fs({ allow: [bootstrapFiles.dir, tokenDir] });
 
   // 口令在成功监听后异步从同一份文件读出（没有就按连接器同格式建），连接校验用这个变量。

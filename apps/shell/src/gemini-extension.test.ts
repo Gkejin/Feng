@@ -30,16 +30,16 @@ function makeSource(dir: string): string {
 }
 
 describe('Gemini 扩展的稳定目录', () => {
-  it('稳定目录在用户目录的 Gemini/.扩展 下，不在程序目录里', () => {
-    expect(stableExtensionDir('/home/u/Documents').replace(/\\/g, '/')).toBe(
-      '/home/u/Documents/Gemini/.扩展/gemini-bridge',
+  it('稳定目录在风的数据文件夹里（设置/插件数据/gemini-bridge/扩展），不在用户目录和程序目录里', () => {
+    expect(stableExtensionDir('/data/风/设置/插件数据').replace(/\\/g, '/')).toBe(
+      '/data/风/设置/插件数据/gemini-bridge/扩展',
     );
   });
 
   it('换版后按新版刷新代码，配对文件原样留着', () => {
     const root = temp();
     const source = makeSource(join(root, '程序', 'extension'));
-    const target = stableExtensionDir(join(root, 'Documents'));
+    const target = stableExtensionDir(join(root, '数据', '设置', '插件数据'));
 
     // 第一次：稳定目录还没有，全量刷一遍，配对文件不写（只由连接器写）。
     expect(syncExtension(source, target)).toBe(2);

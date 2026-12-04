@@ -8,8 +8,10 @@ const serverUrl = new URL('./index.mjs', import.meta.url).href;
 // 插件只经 ctx.fs 碰文件，测试替身用内存表：路径只是字符串，不落真实磁盘，也不留临时目录。
 const pluginDir = '/virtual/gemini-bridge';
 const saveDir = '/virtual/save';
-// 引导文件跟着口令放在稳定目录，不再写在插件目录里。
-const bootstrapFile = join(saveDir, '.扩展', 'gemini-bridge', 'src', 'bootstrap.js');
+// 插件数据目录：基座下发的 resources.dataDir，扩展目录就在它下面一层。
+const pluginDataDir = '/virtual/data/设置/插件数据/gemini-bridge';
+// 引导文件落在插件数据目录里的扩展稳定目录，不再写在插件目录里。
+const bootstrapFile = join(pluginDataDir, '扩展', 'src', 'bootstrap.js');
 const tokenFile = tokenPath(saveDir);
 const disposers = [];
 const usedPorts = [];
@@ -97,6 +99,7 @@ async function applyPlugin(disk, port) {
   let service;
   const dispose = mod.default(ctx, {
     pluginDir,
+    dataDir: pluginDataDir,
     connectorSaveDir: saveDir,
     connectorPort: port,
     provide(name, value) {

@@ -1,13 +1,19 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
+/** 插件编号：数据文件夹里的插件数据按它再分一层。 */
+const PLUGIN_ID = 'gemini-bridge';
+/** 扩展目录在插件数据里的那一段名，和 connector/config.mjs 的 EXTENSION_SUBDIR_NAME 一致。 */
+const EXTENSION_SUBDIR_NAME = '扩展';
+
 /**
- * Chrome 加载的 Gemini 扩展放在哪儿：跟口令一样在用户目录里，不在「程序」里。
+ * Chrome 加载的 Gemini 扩展放在哪儿：风的数据文件夹里（设置/插件数据/gemini-bridge/扩展），
+ * 便携版的数据跟着风走，扩展不落到 C 盘用户目录；不在「程序」里。
  * 换版只替换「程序」，这里的扩展代码按新版刷新，配对文件（src/bootstrap.js）原样留着，
  * 扩展不用重装、也不会指回旧版写的端口。
  */
-export function stableExtensionDir(documentsDir: string): string {
-  return join(documentsDir, 'Gemini', '.扩展', 'gemini-bridge');
+export function stableExtensionDir(pluginDataDir: string): string {
+  return join(pluginDataDir, PLUGIN_ID, EXTENSION_SUBDIR_NAME);
 }
 
 /** 配对文件是配对结果，同步代码时不碰它；写它只由连接器负责。 */

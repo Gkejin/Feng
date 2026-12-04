@@ -2114,8 +2114,9 @@ const controlledFileSources: Record<string, (id: string) => Promise<string>> = {
       ? Promise.resolve(dir)
       : Promise.reject(new Error('还没有插件文件夹：到设置的插件里打开「Magpie 智能体」'));
   },
-  // Chrome 加载的 Gemini 扩展文件夹：交出的是用户目录里的稳定那份（和口令同一个位置），
-  // 不交「程序」里那份——换版会把「程序」整个换掉，配对文件跟着没了，扩展就连不回来。
+  // Chrome 加载的 Gemini 扩展文件夹：交出的是风的数据文件夹里那份（设置/插件数据/gemini-bridge/扩展），
+  // 便携版跟着风走，不落到 C 盘用户目录；不交「程序」里那份——换版会把「程序」整个换掉，
+  // 配对文件跟着没了，扩展就连不回来。
   // 每次先按「程序」里的新版代码刷新稳定目录，配对文件由连接器写、这里不碰。
   Gemini扩展: (id) => {
     if (id !== 'folder') return Promise.reject(new Error('只有 folder 有 Gemini 扩展'));
@@ -2129,7 +2130,7 @@ const controlledFileSources: Record<string, (id: string) => Promise<string>> = {
     if (!existsSync(source)) {
       return Promise.reject(new Error('找不到扩展文件夹：到设置的插件里打开「Gemini 网页版」'));
     }
-    const dir = stableExtensionDir(app.getPath('documents'));
+    const dir = stableExtensionDir(dataDirs.pluginData);
     try {
       syncExtension(source, dir);
     } catch (error: unknown) {

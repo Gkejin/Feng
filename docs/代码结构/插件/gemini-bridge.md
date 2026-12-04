@@ -86,10 +86,15 @@ Gemini 网页版
 | `TOKEN_BYTES` | 常量 |  |
 | `NOT_CONNECTED_ERROR` | 常量 |  |
 | `SOURCE_EXTENSION_DIR` | 常量 | 插件自带的扩展代码：同步到稳定目录的源头，换版后由它刷新。 |
-| `DEFAULT_SAVE_DIR` | 常量 |  |
-| `EXTENSION_HOME_NAME` | 常量 | 稳定扩展目录在口令旁边的这两段下面：都在用户目录里，换版只换「程序」，碰不到它。 |
+| `DEFAULT_SAVE_DIR` | 常量 | 没有风时口令和落盘的默认位置：单独跑连接器的人还照老地方用。 |
+| `DATA_SETTINGS_DIR_NAME` | 常量 | 风的数据文件夹下面的「设置」：和 apps/shell/src/data-root.ts 同一布局。 |
+| `DATA_PLUGIN_DIR_NAME` | 常量 | 「设置」下面的「插件数据」，再下面按插件编号分一层。 |
+| `EXTENSION_SUBDIR_NAME` | 常量 | 插件数据里放扩展的那一层：<数据>/设置/插件数据/gemini-bridge/扩展。 |
 | `EXTENSION_PACKAGE_NAME` | 常量 |  |
-| `extensionHomeDir(saveDir)` | 函数 | 稳定扩展目录：Chrome 加载这一份，配对文件（src/bootstrap.js）也就落在这儿。 |
+| `EXTENSION_HOME_NAME` | 常量 | 没有风时的回落：扩展目录在口令旁边的这两段下面。 |
+| `dataFolderExtensionDir(dataFolder)` | 函数 | 扩展的稳定目录：在风的数据文件夹里，Chrome 加载这一份，配对文件（src/bootstrap.js）也落在这儿。便携版的数据跟着风走，扩展就不落到 C 盘用户目录；换版只换「程序」，碰不到它。 |
+| `extensionHomeDir(saveDir)` | 函数 | 没有风的数据文件夹时的回落：扩展跟口令放同一处。 |
+| `dataFolderFromEnv(env)` | 函数 | 风的数据文件夹：风拉起连接器时随环境带下来；单独跑连接器时没有。 |
 | `parseConfig(argv, env)` | 函数 |  |
 | `tokenPath(saveDir)` | 函数 |  |
 | `loadOrCreateToken(saveDir)` | 函数 |  |
@@ -126,5 +131,6 @@ Gemini 网页版
 | `GEMINI_BRIDGE_PATH` | 常量 |  |
 | `REJECT_CLOSE_CODE` | 常量 |  |
 | `CONNECTED_FILE` | 常量 | 「连上过」标记落在插件私有数据目录；相对路径由 ctx.fs 按 dataDir 解析。 |
-| `bootstrapPaths(saveDir)` | 函数 | 引导文件（配对结果）的位置：落在口令旁边的稳定目录，不放在插件目录里—— 换版只替换「程序」，放在那儿的配对文件会被一起换掉，扩展就连不回来了。 |
+| `extensionDirOf(dataDir, saveDir)` | 函数 | 扩展的稳定目录：跟着插件数据目录走（基座下发的 resources.dataDir 就是 设置/插件数据/gemini-bridge），便携版的数据跟着风走，扩展不落到 C 盘用户目录；没有数据目录时回落到口令旁边，和连接器同一口径。 |
+| `bootstrapPaths(extensionDir)` | 函数 | 引导文件（配对结果）的位置：落在扩展稳定目录的 src 下，不放在插件目录里—— 换版只替换「程序」，放在那儿的配对文件会被一起换掉，扩展就连不回来了。 |
 | `default(ctx, resources)` | 函数 |  |

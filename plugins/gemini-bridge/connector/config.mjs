@@ -16,17 +16,42 @@ export const NOT_CONNECTED_ERROR = 'Chrome 里的 Gemini 扩展没连上：打�
 const CONNECTOR_DIR = dirname(fileURLToPath(import.meta.url));
 /** 插件自带的扩展代码：同步到稳定目录的源头，换版后由它刷新。 */
 export const SOURCE_EXTENSION_DIR = resolve(CONNECTOR_DIR, '..', 'extension');
+/** 没有风时口令和落盘的默认位置：单独跑连接器的人还照老地方用。 */
 export const DEFAULT_SAVE_DIR = join(homedir(), 'Documents', 'Gemini');
-/** 稳定扩展目录在口令旁边的这两段下面：都在用户目录里，换版只换「程序」，碰不到它。 */
-export const EXTENSION_HOME_NAME = '.扩展';
+/** 风的数据文件夹下面的「设置」：和 apps/shell/src/data-root.ts 同一布局。 */
+export const DATA_SETTINGS_DIR_NAME = '设置';
+/** 「设置」下面的「插件数据」，再下面按插件编号分一层。 */
+export const DATA_PLUGIN_DIR_NAME = '插件数据';
+/** 插件数据里放扩展的那一层：<数据>/设置/插件数据/gemini-bridge/扩展。 */
+export const EXTENSION_SUBDIR_NAME = '扩展';
 export const EXTENSION_PACKAGE_NAME = 'gemini-bridge';
+/** 没有风时的回落：扩展目录在口令旁边的这两段下面。 */
+export const EXTENSION_HOME_NAME = '.扩展';
 
-/** 稳定扩展目录：Chrome 加载这一份，配对文件（src/bootstrap.js）也就落在这儿。 */
+/**
+ * 扩展的稳定目录：在风的数据文件夹里，Chrome 加载这一份，配对文件（src/bootstrap.js）也落在这儿。
+ * 便携版的数据跟着风走，扩展就不落到 C 盘用户目录；换版只换「程序」，碰不到它。
+ */
+export function dataFolderExtensionDir(dataFolder) {
+  return join(
+    dataFolder,
+    DATA_SETTINGS_DIR_NAME,
+    DATA_PLUGIN_DIR_NAME,
+    EXTENSION_PACKAGE_NAME,
+    EXTENSION_SUBDIR_NAME,
+  );
+}
+
+/** 没有风的数据文件夹时的回落：扩展跟口令放同一处。 */
 export function extensionHomeDir(saveDir) {
   return join(saveDir, EXTENSION_HOME_NAME, EXTENSION_PACKAGE_NAME);
 }
 
-const DEFAULT_EXTENSION_DIR = extensionHomeDir(DEFAULT_SAVE_DIR);
+/** 风的数据文件夹：风拉起连接器时随环境带下来；单独跑连接器时没有。 */
+export function dataFolderFromEnv(env = process.env) {
+  const value = env['FENG_DATA_DIR'];
+  return typeof value === 'string' && value.trim() !== '' ? resolve(value.trim()) : undefined;
+}
 
 function firstValue(argv, flag, env, name) {
   const at = argv.indexOf(flag);
@@ -52,9 +77,16 @@ export function parseConfig(argv = process.argv.slice(2), env = process.env) {
     throw new Error('并发数不对：' + String(maxTabsArg));
   }
   const saveDir = saveArg === undefined ? DEFAULT_SAVE_DIR : resolve(saveArg);
+  const dataFolder = dataFolderFromEnv(env);
   return {
-    // 不指定就跟口令放同一处：--save-dir 换了，配对文件也跟着走，不会两处各写一份。
-    extensionDir: extensionArg === undefined ? extensionHomeDir(saveDir) : resolve(extensionArg),
+    // 优先序：--extension-dir → 风的数据文件夹里的固定位置 → 没有风时跟口令放同一处
+    // （--save-dir 换了，配对文件也跟着走，不会两处各写一份）。
+    extensionDir:
+      extensionArg !== undefined
+        ? resolve(extensionArg)
+        : dataFolder === undefined
+          ? extensionHomeDir(saveDir)
+          : dataFolderExtensionDir(dataFolder),
     saveDir,
     port,
     maxTabs,
