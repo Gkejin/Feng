@@ -1,6 +1,6 @@
 # member-codex（Codex 适配）
 
-Codex 的 headless 启动参数、登录和 token 用量解析工具包，供 `member-registry` 调用；本身不是可装载插件。
+Codex 的 headless 启动参数、登录和 token 用量解析工具包，供 `member-registry` 调用；另有一个只做会话记录清理的后端入口（`server/index.mjs`）。
 
 ## 已实现
 
@@ -10,6 +10,7 @@ Codex 的 headless 启动参数、登录和 token 用量解析工具包，供 `m
 - 从 `turn.completed` 等事件提取输入、缓存输入和输出 token，汇总用量。
 - 提供 `checkAuth`、`checkQuota` 执行器适配函数，但不自行执行命令或读取登录文件。
 - 成员注册表已收集参数和解析函数；模型或强度覆盖时会生成 `codex exec` 启动参数。
+- 删会话清记录（`server/index.mjs` + `history.mjs`）：订阅 `groups/session-deleted`，扫 `.codex/sessions` 下的 rollout，只删第一行 `session_meta.payload.cwd` 正好是 `数据/会话/<编号>` 的那份；用户自己项目的记录留着；路径算不出在 `.codex/sessions` 下就不删并记一条日志；插件关掉时退订。
 
 ## 计划开发
 

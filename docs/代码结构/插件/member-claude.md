@@ -4,7 +4,7 @@
 
 位置：`plugins/member-claude`（包名 `@feng/member-claude`）
 
-Claude 成员：风自己的 ACP 端拉起原样不改的官方 claude，登录体检命令和输出解析
+Claude 成员：风自己的 ACP 端拉起原样不改的官方 claude，登录体检命令和输出解析，删会话时清自己的对话记录
 
 为什么这么做、怎么用：[README](../../../plugins/member-claude/README.md)
 
@@ -13,7 +13,7 @@ Claude 成员：风自己的 ACP 端拉起原样不改的官方 claude，登录�
 | 项 | 值 |
 | --- | --- |
 | 名称 | Claude 专用成员 |
-| 后端入口 | 无 |
+| 后端入口 | `server/index.mjs` |
 | 前端入口 | 无 |
 | 提供的服务 | 无 |
 | 要用的服务 | 无 |
@@ -59,6 +59,18 @@ Claude 成员：风自己的 ACP 端拉起原样不改的官方 claude，登录�
 | `translateEvent(event, turn)` | 函数 | claude 输出的一行 → 要发给驱动的 ACP 更新；result 那行另给 done（这一轮怎么结束）和 usage。子会话（parent_tool_use_id 不为空）的内部消息不摊开：执行条上那一步就是开子会话的工具调用。 |
 | `configOptions(session)` | 函数 | 配置项：模式（驱动只读时切到 ask）、模型、思考强度；当前值随会话变。 |
 
+### `history.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `CLAUDE_PROJECTS_DIR` | 常量 |  |
+| `claudeProjectDirName(cwd)` | 函数 | 工作目录 → claude 的项目目录名：字母数字原样留，其余每个字符换一个 '-'。 |
+| `samePath(left, right)` | 函数 | 两个路径是不是同一个目录：分隔符和结尾斜杠不计，Windows 上不分大小写。 |
+| `isInsideDir(parent, child)` | 函数 | child 是不是 parent 里面的一层（不含 parent 自己）。 |
+| `readHead(file, bytes)` | 函数 | 读文件开头一段：找 cwd 够用，不用把几百兆整份读进来。 |
+| `firstCwd(text)` | 函数 | 一份 claude 记录里写的 cwd；开头几行都没有就是空串。 |
+| `removeClaudeSessionRecords(options)` | 函数 | 删掉工作目录正好是 sessionDir 的 claude 记录，返回删了哪些、留了几份。只碰 <home>/.claude/projects 下按会话文件夹转写出来的那一层。 |
+
 ### `launch.mjs`
 
 global process, URL
@@ -75,3 +87,12 @@ global process, URL
 | `checkAuth(executor)` | 函数 | 用注入的执行器跑登录体检。executor(argv) -> { stdout, stderr, exitCode }。 |
 | `parseQuota(authStatus, usageEvents)` | 函数 | 额度识别：把登录体检与会话用量事件整理成一份额度视图。 usageEvents 形如 { used, size, cost }，与 M5 的 usage/updated 事件对齐。 |
 | `checkQuota(executor, usageEvents)` | 函数 | 用注入的执行器跑额度识别（登录体检 + 会话用量）。 |
+
+### `server/index.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `PLUGIN_ID` | 常量 |  |
+| `MEMBER_IDS` | 常量 | 本插件认的成员编号。 |
+| `sessionDirOf(dataDir, sessionId)` | 函数 | 这个会话的独立工作目录：<数据文件夹>/会话/<编号>，和 acp-driver 的 t559 口径一致。 |
+| `default(ctx, resources)` | 函数 |  |

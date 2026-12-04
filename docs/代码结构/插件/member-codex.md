@@ -4,11 +4,35 @@
 
 位置：`plugins/member-codex`（包名 `@feng/member-codex`）
 
-Codex 成员：生成 codex exec 的无界面启动参数、登录体检命令，解析命令输出
+Codex 成员：生成 codex exec 的无界面启动参数、登录体检命令，解析命令输出，删会话时清自己的对话记录
 
 为什么这么做、怎么用：[README](../../../plugins/member-codex/README.md)
 
+## 插件清单
+
+| 项 | 值 |
+| --- | --- |
+| 名称 | Codex 成员 |
+| 后端入口 | `server/index.mjs` |
+| 前端入口 | 无 |
+| 提供的服务 | 无 |
+| 要用的服务 | 无 |
+| 权限 | 无 |
+| 插槽 | 无 |
+| 派活命令 | 无 |
+
 ## 文件
+
+### `history.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `CODEX_SESSIONS_DIR` | 常量 |  |
+| `samePath(left, right)` | 函数 | 两个路径是不是同一个目录：分隔符和结尾斜杠不计，Windows 上不分大小写。 |
+| `isInsideDir(parent, child)` | 函数 | child 是不是 parent 里面的一层（不含 parent 自己）。 |
+| `readHead(file, bytes)` | 函数 | 读文件开头一段：第一行就够判断，不整份读。 |
+| `codexCwdOfRecord(text)` | 函数 | 一份 codex rollout 记录里写的工作目录：session_meta 的 payload.cwd。 |
+| `removeCodexSessionRecords(options)` | 函数 | 删掉工作目录正好是 sessionDir 的 codex 记录，返回删了哪些、留了几份。只碰 <home>/.codex/sessions 下面。 |
 
 ### `launch.mjs`
 
@@ -24,3 +48,12 @@ Codex 成员适配：headless 启动参数、登录体检、额度识别的解�
 | `checkAuth(executor)` | 函数 | 用注入的执行器跑登录体检。 |
 | `parseQuota(events)` | 函数 | 额度识别：从 codex exec --json 的事件流里提取 token 用量。事件形如 { type: 'turn.completed', usage: { input_tokens, cached_input_tokens, output_tokens } }。 |
 | `checkQuota(executor, events)` | 函数 | 用注入的执行器跑额度识别（登录体检 + 事件流用量）。 |
+
+### `server/index.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `PLUGIN_ID` | 常量 |  |
+| `MEMBER_IDS` | 常量 | 本插件认的成员编号。 |
+| `sessionDirOf(dataDir, sessionId)` | 函数 | 这个会话的独立工作目录：<数据文件夹>/会话/<编号>，和 acp-driver 的 t559 口径一致。 |
+| `default(ctx, resources)` | 函数 |  |

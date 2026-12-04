@@ -1,0 +1,21 @@
+{
+  "name": "@feng/member-gemini",
+  "version": "0.0.0",
+  "license": "MIT",
+  "description": "Gemini 命令行成员：会话彻底删掉后清掉它为用户目录里这个会话文件夹存的对话记录",
+  "private": true,
+  "type": "module",
+  "main": "server/index.mjs",
+  "dependencies": {
+    "@feng/contracts": "workspace:*"
+  },
+  "fengApp": {
+    "id": "member-gemini",
+    "title": "Gemini 成员",
+    "server": "server/index.mjs",
+    "provides": [],
+    "requires": [],
+    "slots": [],
+    "permissions": []
+  }
+}

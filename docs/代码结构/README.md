@@ -63,9 +63,11 @@
 | [knowledge](插件/knowledge.md) | 资料库 | `service` | `settings:service`、`butler:secret`、`model-services:service` |
 | [leak-check](插件/leak-check.md) | 卸载验收探针 | 无 | 无 |
 | [magpie-agent](插件/magpie-agent.md) | 让风出现在 Magpie 的智能体列表里，在 Magpie 里给风换模型。 | 无 | 无 |
-| [member-claude](插件/member-claude.md) | Claude 成员：风自己的 ACP 端拉起原样不改的官方 claude，登录体检命令和输出解析 | 无 | 无 |
-| [member-codex](插件/member-codex.md) | Codex 成员：生成 codex exec 的无界面启动参数、登录体检命令，解析命令输出 | 无 | 无 |
+| [member-antigravity](插件/member-antigravity.md) | Antigravity 成员：会话彻底删掉后清掉它为用户目录里这个会话文件夹存的对话记录 | 无 | 无 |
+| [member-claude](插件/member-claude.md) | Claude 成员：风自己的 ACP 端拉起原样不改的官方 claude，登录体检命令和输出解析，删会话时清自己的对话记录 | 无 | 无 |
+| [member-codex](插件/member-codex.md) | Codex 成员：生成 codex exec 的无界面启动参数、登录体检命令，解析命令输出，删会话时清自己的对话记录 | 无 | 无 |
 | [member-feng](插件/member-feng.md) | 把自建辅助蜂群「风」接进群聊：起风自己的 ACP 端、登记成员，并在设置页读写风的系统提示词、开关风能接的外部工具。 | `service` | 无 |
+| [member-gemini](插件/member-gemini.md) | Gemini 命令行成员：会话彻底删掉后清掉它为用户目录里这个会话文件夹存的对话记录 | 无 | 无 |
 | [member-marvis](插件/member-marvis.md) | Marvis 专用成员 | 无 | `settings:service` |
 | [member-registry](插件/member-registry.md) | 成员注册表：登记有哪些成员、各自怎么启动，派活和设置页都从这里认成员 | `registry` | 无 |
 | [memory](插件/memory.md) | 记忆后端：便签读写、撤销、容量、首句拼装、引用回链、同步、体检与会话复盘。 | `citations`、`compose` | `memory:store`、`memory:rules`、`settings:service` |
