@@ -57,6 +57,28 @@ function textMessage(text: string): FakeMessage {
   return assistantMessage({ content: [{ type: 'text', text }], stopReason: 'stop' });
 }
 
+/**
+ * 假模型：管家内核每轮都重新调一次 streamFn，这里照着逐次回脚本里的一条消息。
+ * 调用参数（模型、整理好的对话、请求选项）照样收下来，方便查内核喂了什么。
+ * 脚本用完就重复最后一条，方便断言「又调了一次模型」。
+ */
+function fakeModel(script: FakeMessage[]) {
+  const calls: unknown[][] = [];
+  const streamFn = (...args: unknown[]): AssistantMessageEventStream => {
+    const reply = script[Math.min(calls.length, script.length - 1)];
+    calls.push(args);
+    if (reply === undefined) {
+      throw new Error('假模型的脚本是空的');
+    }
+    return streamOf(reply);
+  };
+  return {
+    streamFn,
+    calls,
+    reset: () => calls.splice(0, calls.length),
+  };
+}
+
 function createSettings(initial: Record<string, unknown>) {
   const values = { ...initial };
   return {
@@ -102,6 +124,26 @@ async function settle() {
   }
 }
 
+function stateEventCount(ctx: ReturnType<typeof createCtx>): number {
+  return ctx.emit.mock.calls.filter((call) => call[0] === 'butler/state').length;
+}
+
+/** 管家第一次被问时才去装智能体内核，问完才发状态：等新的 butler/state 事件，不靠固定 tick 数。 */
+async function waitForNewState(
+  ctx: ReturnType<typeof createCtx>,
+  after: number,
+  timeoutMs = 5000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (stateEventCount(ctx) <= after) {
+    if (Date.now() > deadline) {
+      throw new Error('等管家发新的 butler/state 事件超时');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  await settle();
+}
+
 function latestState(ctx: ReturnType<typeof createCtx>) {
   const calls = ctx.emit.mock.calls.filter((call) => call[0] === 'butler/state');
   expect(calls.length).toBeGreaterThan(0);
@@ -132,8 +174,9 @@ async function command(
 ): Promise<void> {
   const listener = ctx.listeners.get('butler/command')?.[0];
   expect(listener).toBeTypeOf('function');
+  const before = stateEventCount(ctx);
   listener?.(payload);
-  await settle();
+  await waitForNewState(ctx, before);
 }
 
 describe('GJ2 管家智能体循环', () => {
@@ -145,25 +188,22 @@ describe('GJ2 管家智能体循环', () => {
   });
 
   it('只读问题：假模型调读设置再回答，状态里有回答', async () => {
-    let calls = 0;
-    const streamFn = () => {
-      calls += 1;
-      return calls === 1
-        ? streamOf(toolCallMessage('BUTLER-004', { key: 'theme' }))
-        : streamOf(textMessage('已从管家读到 system，可以回答。'));
-    };
+    const model = fakeModel([
+      toolCallMessage('BUTLER-004', { key: 'theme' }),
+      textMessage('已从管家读到 system，可以回答。'),
+    ]);
 
     const ctx = createCtx();
     const settings = createSettings({ theme: 'system' });
     Object.assign(ctx, { 'settings:service': settings });
     const dispose = await applyButler(ctx, {
       provide: vi.fn(),
-      butlerStreamFn: streamFn,
+      butlerStreamFn: model.streamFn,
     });
 
     await command(ctx, { op: 'ask', question: '当前主题是什么？' });
 
-    expect(calls).toBe(2);
+    expect(model.calls).toHaveLength(2);
     expect(latestState(ctx).state.answer).toContain('system');
     expect(latestState(ctx).state.pendingConfirmation).toBeNull();
     expect(latestState(ctx).state.lastError).toBe('');
@@ -171,31 +211,23 @@ describe('GJ2 管家智能体循环', () => {
   });
 
   it('写设置：先出待确认卡，取消不改，确认后才改', async () => {
-    let calls = 0;
-    const streamFn = () =>
-      streamOf(
-        toolCallMessage('BUTLER-005', {
-          key: 'theme',
-          newValue: 'dark',
-          oldValue: '模型乱给的旧值',
-        }),
-      );
+    const model = fakeModel([
+      toolCallMessage('BUTLER-005', {
+        key: 'theme',
+        newValue: 'dark',
+        oldValue: '模型乱给的旧值',
+      }),
+    ]);
 
     const ctx = createCtx();
     const settings = createSettings({ theme: 'system' });
     Object.assign(ctx, { 'settings:service': settings });
-    const resources = {
-      provide: vi.fn(),
-      butlerStreamFn: () => {
-        calls += 1;
-        return streamFn();
-      },
-    };
+    const resources = { provide: vi.fn(), butlerStreamFn: model.streamFn };
     const dispose = await applyButler(ctx, resources);
 
     await command(ctx, { op: 'ask', question: '把主题改成深色' });
 
-    expect(calls).toBe(1);
+    expect(model.calls).toHaveLength(1);
     expect(settings.get).toHaveBeenCalledWith('theme');
     expect(settings.set).not.toHaveBeenCalled();
     expect(settings.values['theme']).toBe('system');
@@ -210,7 +242,7 @@ describe('GJ2 管家智能体循环', () => {
     expect(settings.set).not.toHaveBeenCalled();
     expect(settings.values['theme']).toBe('system');
 
-    calls = 0;
+    model.reset();
     await command(ctx, { op: 'ask', question: '再把主题改成深色' });
     expect(latestState(ctx).state.pendingConfirmation?.toolId).toBe('BUTLER-005');
     await command(ctx, { op: 'confirm' });
