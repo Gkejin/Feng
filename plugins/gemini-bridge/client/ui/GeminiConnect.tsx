@@ -1,4 +1,7 @@
+import { useId } from 'react';
+import { jsonConfig, tomlConfig } from './client-config';
 import {
+  copyClientConfig,
   copyExtensionsPage,
   openExtensionFolder,
   recheck,
@@ -6,22 +9,43 @@ import {
   type GeminiLink,
 } from './connection';
 
-/** 状态文字照 Antigravity 定稿；「重新检查」只是再看一眼，扩展断了会自己重连。 */
-const STATUS_TEXT: Readonly<Record<GeminiLink, string>> = {
-  checking: '正在看扩展连没连上…',
+/**
+ * 文字和显隐照定稿：记忆仓库 项目/风/调研/界面参考/设置页/Gemini设置接连接器.md。
+ * 「重新检查」只是再看一眼，扩展断了会自己重连。
+ */
+const STATUS_TEXT: Readonly<Record<Exclude<GeminiLink, 'connected'>, string>> = {
+  checking: '正在看 Chrome 扩展连没连上…',
   never: '还没检测到 Chrome 扩展，按下面的步骤装一次就能开始用。',
-  disconnected: '暂时没连上扩展，请确认 Chrome 已打开且扩展没有被关掉，然后点「重新检查」试试。',
-  connected: '已连上 Chrome 里的 Gemini，现在可以直接让风帮你提问和做深度研究了。',
+  disconnected:
+    '暂时没连上 Chrome 扩展，请确认 Chrome 已打开且扩展没有被关掉，然后点「重新检查」试试。',
   'not-logged-in':
-    'Chrome 里还没登录 Gemini，请打开 gemini.google.com 登录你的谷歌账号，登好后会自动恢复。',
-  'page-error': 'Gemini 网页出了点问题，请切回 Chrome 刷新一下 Gemini 页面，确认能正常聊天后再试。',
+    'Chrome 里还没登录 Gemini 网页版，请打开 gemini.google.com 登录你的谷歌账号，登好后会自动恢复。',
+  'page-error': 'Gemini 网页版页面出了点问题，请切回 Chrome 刷新一下页面，确认能正常聊天后再试。',
+  'port-busy': '风要用的本机连接被别的程序占着，扩展暂时连不上；关掉那个程序后点「重新检查」试试。',
 };
+
+/** 连上了再按谁连着说：别的 AI 客户端带起的连接器连着时，关掉风也不断。出问题时只报问题。 */
+function statusText(link: GeminiLink, host: string): string {
+  if (link !== 'connected') return STATUS_TEXT[link];
+  if (host === 'feng') {
+    return '已连上 Chrome 里的 Gemini 网页版（现在由风连着），可以直接提问和做深度研究。';
+  }
+  if (host === 'connector') {
+    return '已连上 Chrome 里的 Gemini 网页版（现在由别的 AI 客户端带起的连接器连着），可以直接提问和做深度研究，关掉风也不会断。';
+  }
+  return '已连上 Chrome 里的 Gemini 网页版，可以直接提问和做深度研究。';
+}
 
 /** 状态点的语气：连上是好，出问题是警示，其余中性。 */
 function toneOf(link: GeminiLink): 'ok' | 'warn' | 'idle' {
   if (link === 'connected') return 'ok';
-  if (link === 'not-logged-in' || link === 'page-error' || link === 'disconnected') return 'warn';
-  return 'idle';
+  if (link === 'checking' || link === 'never') return 'idle';
+  return 'warn';
+}
+
+/** 断了、本机连接被占时给「重新检查」；别的状态扩展自己会报上来。 */
+function canRecheck(link: GeminiLink): boolean {
+  return link === 'disconnected' || link === 'port-busy';
 }
 
 /** 安装四步：一步一个动作，第 1、3 步各带一个按钮。 */
@@ -37,7 +61,7 @@ function InstallSteps() {
           data-testid="gb-copy"
           onClick={() => void copyExtensionsPage()}
         >
-          {state.copied ? '已复制' : '复制扩展页地址'}
+          {state.copied === 'page' ? '已复制' : '复制扩展页地址'}
         </button>
       </li>
       <li>
@@ -55,22 +79,111 @@ function InstallSteps() {
         </button>
       </li>
       <li>
-        <span>选完就装好了，稍等几秒扩展会自动连上风，不用再设置；风以后换版也不用重装扩展。</span>
+        <span>
+          选完就装好了，稍等几秒会自动连上，不用再设置；平时保持「开发者模式」开着，风以后换版也不用重装扩展。
+        </span>
       </li>
     </ol>
   );
 }
 
-/** 设置页里的「Gemini 网页版」：状态一行、安装步骤、隐私说明。连上后步骤收起，要重装时再展开。 */
+/** 一份能直接贴的配置：标签、复制按钮、单行不折可横滚的配置框；还没读到配置时按钮不能点。 */
+function ConfigBox({
+  label,
+  kind,
+  text,
+  hint,
+}: {
+  readonly label: string;
+  readonly kind: 'json' | 'toml';
+  readonly text: string;
+  readonly hint?: string;
+}) {
+  const state = useConnection();
+  const labelId = useId();
+  return (
+    <div className="gb-config">
+      <div className="gb-config-head">
+        <span className="gb-config-label" id={labelId}>
+          {label}
+        </span>
+        <button
+          type="button"
+          className="gb-btn"
+          data-testid={'gb-copy-' + kind}
+          disabled={text === ''}
+          onClick={() => void copyClientConfig(kind)}
+        >
+          {state.copied === kind ? '已复制' : '复制配置'}
+        </button>
+      </div>
+      {/* 能用键盘滚动和选中：剪贴板不让写时，点进框里全选复制拿到的也是完整路径。 */}
+      <pre className="gb-config-text" aria-labelledby={labelId} tabIndex={0}>
+        {text === '' ? '正在读取连接器位置…' : text}
+      </pre>
+      {hint === undefined ? null : <p className="gb-config-hint">{hint}</p>}
+    </div>
+  );
+}
+
+/**
+ * 给别的 AI 客户端接上（可选）：一直默认收着，只在风里用的人不用管。
+ * 还没收到状态时照样在（免得打开设置页跳一下）；收到了却没带启动配置（老后端）整块不出。
+ */
+function ClientSetup() {
+  const state = useConnection();
+  const launch = state.launch;
+  if (launch === null && state.link !== 'checking') return null;
+  return (
+    <details className="gb-fold" data-testid="gb-clients">
+      <summary>给别的 AI 客户端接上（可选）</summary>
+      <p className="gb-fold-lead">
+        只在风里用的不用管这一块。平时还用 Claude Code、Codex 这类别的 AI 客户端、想在里面直接问
+        Gemini 网页版的，把风自带的连接器登记进它的 MCP
+        配置（客户端用来接外部工具的配置），客户端一开就会带起连接器，风关着也能用。
+      </p>
+      <ol className="gb-steps">
+        <li>
+          <span>
+            先按上面的步骤装好 Chrome 扩展，等上面显示「已连上」（和风共用同一个扩展，不用重装）。
+          </span>
+        </li>
+        <li>
+          <span>复制下面对应的配置，贴进那个客户端的 MCP 配置：</span>
+          <ConfigBox
+            label="Claude Code、Antigravity 这类"
+            kind="json"
+            text={launch === null ? '' : jsonConfig(launch)}
+            hint={'配置里已经有 "mcpServers" 的，只把 "gemini" 这一项加进去。'}
+          />
+          <ConfigBox label="Codex" kind="toml" text={launch === null ? '' : tomlConfig(launch)} />
+        </li>
+        <li>
+          <span>
+            保存后重启那个客户端，工具里多出
+            gemini_ask（提问）、gemini_wait（等回答）、gemini_result（查状态）就是接好了。
+          </span>
+        </li>
+      </ol>
+      <p className="gb-fold-lead">
+        风和别的 AI 客户端共用同一个 Chrome 扩展，谁先开就由谁连着，同时开着也不会打架。
+      </p>
+    </details>
+  );
+}
+
+/**
+ * 设置页里的「Gemini 网页版」：状态一行、装扩展四步、给别的 AI 客户端接上、隐私说明。
+ * 装扩展四步只在从没连上过时摊开，别的状态收进折叠（还没收到状态时也收着，免得先摊开又塌回去）。
+ */
 export function GeminiConnectPanel() {
   const state = useConnection();
-  const connected = state.link === 'connected';
   return (
     <section className="settings-group" data-group="Gemini 网页版" data-testid="gemini-connect">
       <h2 className="settings-group-title">Gemini 网页版</h2>
       <p className="gb-lead">
-        装上风自带的 Chrome 扩展后，风就能用你自己的 Gemini
-        账号帮你提问、做深度研究并取回答案，不花额外的钱，也不用把密码交给风。
+        装上风自带的 Chrome 扩展，就能用你自己的 Gemini
+        网页版账号提问、做深度研究并取回答案，不额外花钱，也不用交密码。
       </p>
       <div
         className="gb-status"
@@ -79,8 +192,8 @@ export function GeminiConnectPanel() {
         data-tone={toneOf(state.link)}
       >
         <span className="gb-dot" aria-hidden="true" />
-        <span className="gb-status-text">{STATUS_TEXT[state.link]}</span>
-        {state.link === 'disconnected' ? (
+        <span className="gb-status-text">{statusText(state.link, state.host)}</span>
+        {canRecheck(state.link) ? (
           <button
             type="button"
             className="gb-btn"
@@ -91,22 +204,26 @@ export function GeminiConnectPanel() {
           </button>
         ) : null}
       </div>
-      {connected ? (
-        <details className="gb-reinstall">
+      {state.link === 'never' ? (
+        <>
+          <h3 className="gb-subtitle">安装 Chrome 扩展</h3>
+          <InstallSteps />
+        </>
+      ) : (
+        <details className="gb-fold">
           <summary>重新安装扩展的步骤</summary>
           <InstallSteps />
         </details>
-      ) : (
-        <InstallSteps />
       )}
+      <ClientSetup />
       {state.error !== '' ? (
         <p className="gb-error" role="alert" data-testid="gb-error">
           {state.error}
         </p>
       ) : null}
       <p className="gb-note">
-        这个扩展只在 gemini.google.com
-        页面工作，不会读取你的其他网页和浏览记录；不过谷歌条款对这类代填操作没有明文禁止也没有明文允许，使用存在一定账号风险，请自行权衡。
+        这个扩展只在 Gemini 网页版（gemini.google.com）和谷歌搜索页（google.com，查谷歌搜索 AI
+        模式的实时网页用）工作，只在你的电脑上和风或连接器通信，不会读取你的其他网页和浏览记录，也不会保存你的谷歌账号密码；不过谷歌条款对这类代填操作没有明文禁止也没有明文允许，使用存在一定账号风险，请自行权衡。
       </p>
     </section>
   );

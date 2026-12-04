@@ -1,4 +1,4 @@
-/* 连接你的 Gemini：和设置页别的节一样用组标题和组内行，不画外框；颜色只用令牌。 */
+/* Gemini 网页版：和设置页别的节一样用组标题和组内行，不画外框；颜色只用令牌。 */
 .gb-lead,
 .gb-note {
   margin: var(--space-1) 0 0;
@@ -80,14 +80,91 @@
   outline-offset: var(--focus-ring-offset);
 }
 
-.gb-reinstall {
+/* 还没读到配置时复制按钮不能点：字变浅、悬停不变底色。 */
+.gb-btn:disabled {
+  color: var(--c-fg-disabled);
+  cursor: not-allowed;
+}
+
+.gb-btn:disabled:hover {
+  background: var(--c-surface);
+}
+
+/* 从没连上过时四步摊开，前面一个小标题。 */
+.gb-subtitle {
+  margin: var(--space-4) 0 0;
+  color: var(--c-fg);
+  font-size: var(--text-label);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-label);
+}
+
+/* 两个折叠（重新安装扩展的步骤、给别的 AI 客户端接上）收着时只露一行小字。 */
+.gb-fold {
   margin-top: var(--space-3);
   color: var(--c-fg-muted);
   font-size: var(--text-caption);
 }
 
-.gb-reinstall summary {
+.gb-fold summary {
   cursor: pointer;
+}
+
+.gb-fold summary:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.gb-fold-lead,
+.gb-config-label,
+.gb-config-hint {
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.gb-fold-lead {
+  margin: var(--space-2) 0 0;
+}
+
+/* 配置框：标签和复制按钮一行，下面一块等宽字。 */
+.gb-config {
+  min-width: 0;
+  margin-top: var(--space-2);
+}
+
+.gb-config-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+/*
+ * 单行不折、横向能滚：路径要完整才能选中复制，不截断。
+ * contain: inline-size 让长路径不把设置页撑宽，宽度只跟着这一栏走。
+ */
+.gb-config-text {
+  contain: inline-size;
+  margin: var(--space-1) 0 0;
+  padding: var(--space-2) var(--space-3);
+  overflow-x: auto;
+  border-radius: var(--radius-sm);
+  background: var(--c-code-bg);
+  color: var(--c-fg);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  white-space: pre;
+}
+
+.gb-config-text:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.gb-config-hint {
+  margin: var(--space-1) 0 0;
 }
 
 .gb-error {

@@ -1,6 +1,7 @@
 /**
  * 「Gemini 网页版」的前端状态：只留插件推来的连接状态，界面不轮询。
- * 插件在 gemini-bridge/state 上发 { op:'status', connection, problem }，连接或问题变了会主动再发一次。
+ * 插件在 gemini-bridge/state 上发 { op:'status', connection, problem, host, connectorLaunch }，
+ * 连接或问题变了会主动再发一次。
  */
 import {
   createStore,
@@ -11,19 +12,32 @@ import {
   controlledFileCommand,
   messageOf,
 } from '@host';
+import { jsonConfig, launchOf, tomlConfig, type ConnectorLaunch } from './client-config';
 import { linkOf, type GeminiLink } from './link';
 
 export type { GeminiLink } from './link';
 
+/** 哪个复制按钮刚复制好：扩展页地址、JSON 配置、TOML 配置各管各的「已复制」。 */
+export type CopiedKind = '' | 'page' | 'json' | 'toml';
+
 export interface ConnectionState {
   readonly link: GeminiLink;
-  /** 复制地址、打开文件夹没做成的原因；空串就是没出错。 */
+  /** 谁连着扩展：feng 是风自己，connector 是别的 AI 客户端带起的连接器，空串是不知道。 */
+  readonly host: string;
+  /** 给别的 AI 客户端的启动配置；老后端没带时是 null。 */
+  readonly launch: ConnectorLaunch | null;
+  /** 复制地址、复制配置、打开文件夹没做成的原因；空串就是没出错。 */
   readonly error: string;
-  /** 刚复制好地址时给一句提示。 */
-  readonly copied: boolean;
+  readonly copied: CopiedKind;
 }
 
-const EMPTY: ConnectionState = { link: 'checking', error: '', copied: false };
+const EMPTY: ConnectionState = {
+  link: 'checking',
+  host: '',
+  launch: null,
+  error: '',
+  copied: '',
+};
 const EVENT = 'gemini-bridge/state';
 /** Chrome 的扩展程序页：网页打不开 chrome:// 地址，只能让人粘贴进地址栏。 */
 export const EXTENSIONS_PAGE = 'chrome://extensions';
@@ -56,15 +70,32 @@ export async function recheck(): Promise<void> {
   }
 }
 
-export async function copyExtensionsPage(): Promise<void> {
+/** 写进剪贴板，成了让那个按钮显示「已复制」3 秒；没成把原因和手动的办法交给调用方。 */
+async function copyText(
+  text: string,
+  kind: Exclude<CopiedKind, ''>,
+  fallback: string,
+): Promise<void> {
   try {
-    await navigator.clipboard.writeText(EXTENSIONS_PAGE);
-    patch({ copied: true, error: '' });
+    await navigator.clipboard.writeText(text);
+    patch({ copied: kind, error: '' });
     if (copiedTimer !== null) clearTimeout(copiedTimer);
-    copiedTimer = setTimeout(() => patch({ copied: false }), 3000);
+    copiedTimer = setTimeout(() => patch({ copied: '' }), 3000);
   } catch (error) {
-    patch({ error: `没复制上：${messageOf(error)}。可以在地址栏手动输入 ${EXTENSIONS_PAGE}` });
+    patch({ error: `没复制上：${messageOf(error)}。${fallback}` });
   }
+}
+
+export async function copyExtensionsPage(): Promise<void> {
+  await copyText(EXTENSIONS_PAGE, 'page', `可以在地址栏手动输入 ${EXTENSIONS_PAGE}`);
+}
+
+/** 复制给别的 AI 客户端的配置：json 给 Claude Code、Antigravity 这类，toml 给 Codex。 */
+export async function copyClientConfig(kind: 'json' | 'toml'): Promise<void> {
+  const launch = storeRef?.getState().launch ?? null;
+  if (launch === null) return;
+  const text = kind === 'json' ? jsonConfig(launch) : tomlConfig(launch);
+  await copyText(text, kind, '可以选中上面框里的内容手动复制');
 }
 
 export async function openExtensionFolder(): Promise<void> {
@@ -84,7 +115,11 @@ export function startConnection(host: PluginHost): Disposer {
     const state =
       typeof inner === 'object' && inner !== null ? (inner as Record<string, unknown>) : event;
     if (asText(state['op']) !== 'status' || state['ok'] !== true) return;
-    patch({ link: linkOf(asText(state['connection']), asText(state['problem'])) });
+    patch({
+      link: linkOf(asText(state['connection']), asText(state['problem'])),
+      host: asText(state['host']),
+      launch: launchOf(state['connectorLaunch']),
+    });
   });
   const offConnection = host.connection.on((connected) => {
     if (connected) void recheck();
