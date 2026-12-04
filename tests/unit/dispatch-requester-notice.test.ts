@@ -130,7 +130,7 @@ describe('成员交回后往派活方对话发通知', () => {
     expect(h.messages()).toHaveLength(1);
   });
 
-  it('作废时也往派活方对话发一条，带上失败原因', async () => {
+  it('取消时也往派活方对话发一条，带上失败原因', async () => {
     const h = await makeHarness();
     await h.dispatch({ ...task, taskId: 't-cancel-notice', sessionId: 'm-cancel-notice' });
     await h.emit(ATTENTION_EVENT, {

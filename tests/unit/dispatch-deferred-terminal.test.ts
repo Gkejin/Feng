@@ -78,16 +78,16 @@ function dispatchRecord(state: Rpc, taskId: string): Rpc | undefined {
 }
 
 describe('派活待派队列遇任务中心终态', () => {
-  it('已作废的活清出待派队列且排队记录撤销，被挡的一件不堵住后到的新活', async () => {
+  it('已取消的活清出待派队列且排队记录撤销，被挡的一件不堵住后到的新活', async () => {
     const h = await makeHarness();
-    // 顺序：作废、被挡、新活。被挡的一件 duty 为 false，重排时会被挡下。
+    // 顺序：取消、被挡、新活。被挡的一件 duty 为 false，重排时会被挡下。
     await h.fire('dispatch/command', {
       op: 'dispatch',
       taskId: 'cancelled',
       sessionId: 'cancelled-session',
       memberId: 'feng',
-      title: '已作废',
-      text: '这件已作废',
+      title: '已取消',
+      text: '这件已取消',
       duty: { feng: false },
     });
     await h.fire('dispatch/command', {
@@ -111,12 +111,12 @@ describe('派活待派队列遇任务中心终态', () => {
     expect(deferredIds(h.latestState())).toEqual(['cancelled', 'blocked', 'fresh']);
     expect(dispatchRecord(h.latestState(), 'cancelled')?.['queued']).toBe(true);
 
-    // 推一次任务中心状态：作废的已经是终态，另外两件还在队里。
+    // 推一次任务中心状态：取消的已经是终态，另外两件还在队里。
     await h.fire('task-board/state', {
       pluginId: 'task-board',
       state: {
         tasks: [
-          { id: 'cancelled', title: '已作废', status: 'cancelled' },
+          { id: 'cancelled', title: '已取消', status: 'cancelled' },
           { id: 'blocked', title: '被挡的活', status: 'queued' },
           { id: 'fresh', title: '新活', status: 'queued' },
         ],

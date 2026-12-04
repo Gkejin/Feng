@@ -439,7 +439,7 @@ export default async function apply(ctx, resources) {
       });
       emitNotice(
         'dispatch_exit_stuck',
-        `「${str(nextTask['title'], taskId)}」两次意外退出，标成遇到问题等人看`,
+        `「${str(nextTask['title'], taskId)}」两次意外退出，标成卡住等人看`,
       );
       return true;
     }
@@ -1149,7 +1149,7 @@ export default async function apply(ctx, resources) {
           mirror.taskId,
           mirror.title,
           'dispatch_cancel_failed',
-          `作废没成：${str(cancelled?.error, '没回应')}`,
+          `取消没成：${str(cancelled?.error, '没回应')}`,
         );
       }
     }
