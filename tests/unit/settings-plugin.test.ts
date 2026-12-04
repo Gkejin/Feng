@@ -35,7 +35,7 @@ describe('设置插件声明', () => {
       '安全',
       '通用',
       '任务日记',
-      '知识',
+      '资料库',
     ]);
     for (const group of view.groups) {
       const schema = group.schema as { properties?: Record<string, unknown> };

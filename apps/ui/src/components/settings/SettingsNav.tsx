@@ -19,7 +19,7 @@ export const SETTINGS_CATEGORIES: readonly {
   { name: '记忆与同步', sections: ['记忆', '记忆同步', '远程同步', '技能同步', '对话复查'] },
   { name: '界面与通知', sections: ['外观', '阅读', '通知'] },
   { name: '安全与系统', sections: ['安全', '通用'] },
-  { name: '日记与资料库', sections: ['任务日记', '知识'] },
+  { name: '日记与资料库', sections: ['任务日记', '资料库'] },
   { name: '维护与模板', sections: ['体检', '清理帮手对话', '提示词模板'] },
 ];
 const LAST_CATEGORY = SETTINGS_CATEGORIES[SETTINGS_CATEGORIES.length - 1]?.name ?? '';

@@ -65,8 +65,8 @@ export const SETTING_GROUPS = [
   },
   {
     id: 'knowledge',
-    group: '知识',
-    aliases: ['笔记', '图片搜索', '知识库'],
+    group: '资料库',
+    aliases: ['知识', '笔记', '图片搜索', '知识库'],
     description: '本地知识资料',
   },
 ];

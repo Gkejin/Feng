@@ -449,11 +449,11 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'knowledge.directory',
-    group: '知识',
+    group: '资料库',
     kind: 'string',
     defaultValue: '',
-    aliases: ['资料文件夹', '知识库目录', '知识目录', '笔记目录', '图片目录'],
-    description: '只读知识笔记和图片',
+    aliases: ['知识', '资料文件夹', '知识库目录', '知识目录', '笔记目录', '图片目录'],
+    description: '资料库读笔记和图片的文件夹，只读不改',
   },
   {
     key: 'security.mode',

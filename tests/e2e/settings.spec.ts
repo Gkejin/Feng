@@ -39,7 +39,7 @@ test('设置声明、分级恢复与基座重启通路都走后端接口', async
       '安全',
       '通用',
       '任务日记',
-      '知识',
+      '资料库',
     ]);
     expect(declarations.index.map((entry) => entry.id)).toContain('reading.fontSize');
 
