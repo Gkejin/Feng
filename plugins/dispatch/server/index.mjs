@@ -19,6 +19,7 @@ import {
 } from '@feng/contracts';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   SESSION_PROBE_TIMEOUT_MS,
   SESSION_REGISTRY_FILE,
@@ -47,6 +48,12 @@ import {
 import { checkToneCard } from '../tone-check.mjs';
 import { wireCenterDispatcher } from '../center-wiring.mjs';
 import { classifyFailure } from '../center-dispatch.mjs';
+import {
+  MAGPIE_PROBE_CACHE_MS,
+  magpieAddressIn,
+  probeMagpie,
+  resetMagpieProbe,
+} from '../magpie-probe.mjs';
 import {
   LOG_DIR as SELF_RELEASE_LOG_DIR,
   RELEASE_TIMEOUT_MS,
@@ -113,6 +120,8 @@ if (typeof process !== 'undefined' && typeof process.on === 'function') {
 }
 const WORKTREES_STORE_SERVICE = 'worktrees:store';
 const DISPATCH_RULES_SERVICE = 'dispatch-rules:service';
+/** Magpie 探活失败时记的那一句：只在状态变了时记一次，不每轮刷屏。 */
+const MAGPIE_DOWN_NOTICE = 'Magpie 连不上，风成员先不派';
 /** 成员注册表经服务取，不直接 import 注册表插件的文件；清单 requires 写了它，装载器先装注册表。 */
 const MEMBER_REGISTRY_SERVICE = 'member-registry:registry';
 /**
@@ -396,7 +405,7 @@ export default async function apply(ctx, resources) {
     } else {
       rememberCenterSession(nextTask, sessionId, taskId, memberId);
       // 走普通派活那条路：成员还没就绪（不在岗、休息、额度、并发满了）就排进待派队列，等空出来再起。
-      tryDispatch(config, prompt);
+      void tryDispatch(config, prompt);
     }
     emitNotice(
       'dispatch_exit_redispatch',
@@ -1127,6 +1136,82 @@ export default async function apply(ctx, resources) {
   const settings = ctx['settings:service'];
   // 每次用时再取：注册表插件热重载后拿到的是新登记的那份。
   const registry = () => ctx[MEMBER_REGISTRY_SERVICE] ?? null;
+
+  /** 风的家：和风自己一样，设了 FENG_HOME 就用它，否则是仓库里的 apps/风/。 */
+  function fengHomeDir() {
+    return process.env['FENG_HOME'] ?? fileURLToPath(new URL('../../../apps/风/', import.meta.url));
+  }
+
+  /**
+   * 风走 Magpie 时设置里「模型.地址」那一段：最多 30 秒读一次盘，派活一秒好几件也只读一次。
+   * 读不到（风没接 Magpie、插件拿不到文件）给空串，调用方据此不探。
+   */
+  let magpieAddressAt = -MAGPIE_PROBE_CACHE_MS;
+  let magpieAddressText = '';
+  function magpieAddress() {
+    const now = Date.now();
+    if (now - magpieAddressAt < MAGPIE_PROBE_CACHE_MS) return magpieAddressText;
+    magpieAddressAt = now;
+    magpieAddressText = '';
+    try {
+      const fs = typeof ctx.fs === 'function' ? ctx.fs({ readonlyAllow: [fengHomeDir()] }) : null;
+      if (fs !== null && typeof fs.readText === 'function') {
+        magpieAddressText = magpieAddressIn(fs.readText(join(fengHomeDir(), '设置.json')));
+      }
+    } catch {
+      magpieAddressText = '';
+    }
+    return magpieAddressText;
+  }
+
+  /** 地址结尾的斜杠不算区别。 */
+  function withoutSlash(value) {
+    return String(value ?? '')
+      .trim()
+      .replace(/\/+$/u, '');
+  }
+
+  /**
+   * 这个成员的模型是不是走本机 Magpie：只有风这个成员默认走（它的设置里「模型.地址」就是 Magpie），
+   * 别的成员各走自己的命令行。风改用自己接入的模型服务时请求不经过 Magpie，不用探。
+   * 返回要探的地址，空串表示不探。
+   */
+  function magpieAddressFor(memberId, config) {
+    if (memberId !== FENG_MEMBER_ID) return '';
+    const address = magpieAddress();
+    if (address === '') return '';
+    const role = config?.groupId === BUTLER_GROUP_ID ? 'butler' : 'feng';
+    const launch = fengModelLaunch(role);
+    if (launch !== null && withoutSlash(launch.baseUrl) !== withoutSlash(address)) return '';
+    return address;
+  }
+
+  /** Magpie 上一次探活是连不上还是连得上：只记状态变了那一次，免得每 30 秒刷一条通知。 */
+  let magpieWasDown = false;
+
+  /**
+   * Magpie 这会儿连不上没有：探一次（结果缓存 30 秒），连不上时状态变了才记一条通知。
+   * 只在真要探的成员上调用，别的成员连拿地址这一步都不走，派活快慢不受影响。
+   */
+  async function magpieDown(address) {
+    const probe =
+      typeof resources?.magpieProbe === 'function' ? resources.magpieProbe : probeMagpie;
+    let up;
+    try {
+      up = (await probe(address)) === true;
+    } catch {
+      up = false;
+    }
+    if (up) {
+      magpieWasDown = false;
+      return false;
+    }
+    if (!magpieWasDown) {
+      magpieWasDown = true;
+      emitNotice('duty_blocked', MAGPIE_DOWN_NOTICE);
+    }
+    return true;
+  }
   /** 成员显示名：注册表登记的名字优先；风、Marvis 没登记时也叫得出名字。 */
   function memberLabel(memberId) {
     const label = registry()?.get?.(memberId)?.label;
@@ -1239,7 +1324,7 @@ export default async function apply(ctx, resources) {
         typeof item === 'string' ? item : item.config.memberId,
       ),
     )) {
-      if (!quotaBlocked(memberId)) drainDeferred(memberId);
+      if (!quotaBlocked(memberId)) void drainDeferred(memberId);
     }
     emitState();
   }
@@ -1485,7 +1570,7 @@ export default async function apply(ctx, resources) {
   }
 
   /** 到上限就留排队并提示；提示里的数字来自设置，文案不写死 2。 */
-  function tryDispatch(config, prompt) {
+  async function tryDispatch(config, prompt) {
     const memberId = str(config.memberId, 'fake-member');
     const duty = dutyOf(config);
     if (duty[memberId] === false) {
@@ -1538,19 +1623,26 @@ export default async function apply(ctx, resources) {
       return false;
     }
     config['limited'] = false;
+    // 走 Magpie 的成员先探一下 Magpie 开没开：连不上就留着排队，不白白起一条会话再烧成卡住。
+    // 先取地址（同步）：不走 Magpie 的成员一个 await 都不多花，派活照旧顺手。
+    const magpieAddress = magpieAddressFor(memberId, config);
+    if (magpieAddress !== '' && (await magpieDown(magpieAddress))) {
+      state.deferredDispatches.set(config.taskId, { config, prompt });
+      return false;
+    }
     state.deferredDispatches.delete(config.taskId);
     startAndPrompt(config, prompt);
     return true;
   }
 
   /** 一个会话关闭后，把这家被挡下的任务按原顺序补派出去。 */
-  function drainDeferred(memberId) {
+  async function drainDeferred(memberId) {
     if (stoppingForShutdown) return;
     for (const [taskId, deferred] of [...state.deferredDispatches]) {
       if (deferred.config.memberId !== memberId) {
         continue;
       }
-      if (!tryDispatch(deferred.config, deferred.prompt)) {
+      if (!(await tryDispatch(deferred.config, deferred.prompt))) {
         // 这一件被挡住只是它自己的事，后面那几件照排。
         continue;
       }
@@ -1994,7 +2086,7 @@ export default async function apply(ctx, resources) {
       emitState();
       return;
     }
-    tryDispatch(config, prompt);
+    await tryDispatch(config, prompt);
     emitState();
   }
 
@@ -2105,7 +2197,7 @@ export default async function apply(ctx, resources) {
           markCenterDoing(mirror);
         }
       }
-      tryDispatch(
+      void tryDispatch(
         {
           taskId: childTaskId,
           sessionId: `dual-${taskId}-${memberId}`,
@@ -2232,7 +2324,7 @@ export default async function apply(ctx, resources) {
         baseSessionId.includes('{memberId}') || baseSessionId.includes('*')
           ? baseSessionId.replaceAll('{memberId}', memberId).replaceAll('*', memberId)
           : `${baseSessionId}-${memberId}`;
-      tryDispatch(
+      void tryDispatch(
         {
           taskId: `m18-${groupId || 'group'}-${Date.now()}-${index}-${memberId}`,
           sessionId,
@@ -2331,7 +2423,8 @@ export default async function apply(ctx, resources) {
       for (const memberId of new Set(
         [...state.deferredDispatches.values()].map((item) => item.config.memberId),
       )) {
-        drainDeferred(memberId);
+        // 等这一轮重排走完再报状态：外壳拿到的排队名单和刚派出去的活对得上。
+        await drainDeferred(memberId);
       }
     } else {
       return;
@@ -2376,7 +2469,7 @@ export default async function apply(ctx, resources) {
   for (const memberId of new Set(
     [...state.deferredDispatches.values()].map((item) => item.config.memberId),
   )) {
-    drainDeferred(memberId);
+    void drainDeferred(memberId);
   }
   const runCenter = (job) => {
     if (stoppingForShutdown) return;
@@ -2395,7 +2488,7 @@ export default async function apply(ctx, resources) {
     for (const memberId of new Set(
       [...state.deferredDispatches.values()].map((item) => item.config.memberId),
     )) {
-      drainDeferred(memberId);
+      void drainDeferred(memberId);
     }
     syncCenterMirrors();
     probeSilentSessions();
@@ -2530,7 +2623,7 @@ export default async function apply(ctx, resources) {
       if (session.status === 'running') noteSessionAlive(session.sessionId);
       if (session.status === 'closed') {
         noteSessionEnded(session.sessionId, payload);
-        drainDeferred(session.memberId);
+        void drainDeferred(session.memberId);
         // 会话关闭即没有再做的一轮：还有派活镜像就按失败作废（完成的那件上面已删镜像，这里不重复动）。
         followCenterMirror(
           { sessionId: session.sessionId, title: '', body: '会话已关闭，没交回结果' },
@@ -2617,7 +2710,7 @@ export default async function apply(ctx, resources) {
         }
         state.pendingDispatches.delete(taskId);
         if (!state.paused) {
-          tryDispatch(config, `【任务卡】${config.title}\n${config.text}`);
+          void tryDispatch(config, `【任务卡】${config.title}\n${config.text}`);
         }
       }
     });
@@ -2737,6 +2830,8 @@ export default async function apply(ctx, resources) {
 
     return () => {
       stopShutdownPrepare?.();
+      // 关掉再打开时 Magpie 可能已经起停过：探活结果不带着走，下次派活重新探。
+      resetMagpieProbe();
       liveShutdownPrepareHandlers.delete(beginShutdownPrepare);
       // 发话前打点的回帧监听还在等的，卸载时一并收掉。
       for (const settle of [...checkpointWatches]) settle();
