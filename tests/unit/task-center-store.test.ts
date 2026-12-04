@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTaskCenterStore, openStore } from '../../packages/store/src/index';
@@ -26,7 +27,7 @@ describe('任务中心存档', () => {
     const first = openStore(path, migrationsDir);
     try {
       const store = createTaskCenterStore(first);
-      expect(store.load()).toEqual({ meta: null, tasks: [], skipped: [] });
+      expect(store.load()).toEqual({ meta: null, tasks: [], skipped: [], taskRevs: {} });
       // 存档不管任务长什么样，整份原样存；这里多带一个标题看它存没存全。
       const created = [
         { id: 't1', updatedAt: 1, title: '甲' },
@@ -47,6 +48,9 @@ describe('任务中心存档', () => {
           { id: 't2', updatedAt: 2, title: '乙' },
         ],
         skipped: [],
+        // t1 写了两次，rev 走到 2；t2 只写过一次，还是 1；meta 也是两次，到 2。
+        taskRevs: { t1: 2, t2: 1 },
+        metaRev: 2,
       });
     } finally {
       second.close();
@@ -67,6 +71,8 @@ describe('任务中心存档', () => {
         meta: { seq: 2 },
         tasks: [{ id: 't2', updatedAt: 2 }],
         skipped: ['t1'],
+        taskRevs: { t2: 1 },
+        metaRev: 2,
       });
     } finally {
       opened.close();
@@ -91,6 +97,7 @@ describe('任务中心存档', () => {
         tasks: [{ id: 't2', updatedAt: 2 }],
         skipped: ['t1'],
         metaBroken: true,
+        taskRevs: { t2: 1 },
       });
     } finally {
       opened.close();
@@ -150,6 +157,137 @@ describe('任务中心存档', () => {
       expect(loaded.tasks).toHaveLength(1);
       expect(loaded.tasks[0]).toMatchObject({ id: 't1', status: 'lost', claim: null });
       expect(service.view().tasks.find((task) => task.id === 't1')?.status).toBe('lost');
+    } finally {
+      opened.close();
+    }
+  });
+});
+
+describe('乐观锁 rev 与取号', () => {
+  it('两个连接按同一旧 rev 写同一件：后写的回冲突、整批回滚，库里是先写的', () => {
+    const path = tempDb();
+    const a = openStore(path, migrationsDir);
+    const b = openStore(path, migrationsDir);
+    try {
+      const sa = createTaskCenterStore(a);
+      sa.save([{ id: 't1', updatedAt: 1, title: '原始' }], { seq: 1 });
+      const sb = createTaskCenterStore(b);
+      // 两个连接读到同一旧 rev。
+      const la = sa.load();
+      const lb = sb.load();
+      expect(la.taskRevs['t1']).toBe(1);
+      expect(lb.taskRevs['t1']).toBe(1);
+
+      // 先到的按旧 rev=1 写进去，rev 走到 2。
+      const first = sa.save(
+        [{ id: 't1', updatedAt: 2, title: 'A 改' }],
+        { seq: 1 },
+        [],
+        undefined,
+        { tasks: { t1: la.taskRevs['t1']! } },
+      );
+      expect(first).toEqual({ ok: true });
+
+      // 后到的还拿着旧 rev=1：撞车，整批回滚，回冲突编号。
+      const second = sb.save(
+        [{ id: 't1', updatedAt: 2, title: 'B 改' }],
+        { seq: 1 },
+        [],
+        undefined,
+        { tasks: { t1: lb.taskRevs['t1']! } },
+      );
+      expect(second).toEqual({ ok: false, conflicts: ['t1'] });
+
+      // 库里是先写的那份，B 的没写进去。
+      const after = sa.load();
+      expect(after.tasks).toEqual([{ id: 't1', updatedAt: 2, title: 'A 改' }]);
+      expect(after.taskRevs['t1']).toBe(2);
+    } finally {
+      a.close();
+      b.close();
+    }
+  });
+
+  it('meta 按旧 rev 条件写：后写的回冲突，库里是先写的', () => {
+    const path = tempDb();
+    const a = openStore(path, migrationsDir);
+    const b = openStore(path, migrationsDir);
+    try {
+      const sa = createTaskCenterStore(a);
+      sa.save([], { seq: 1, paused: false });
+      const sb = createTaskCenterStore(b);
+      const la = sa.load();
+      const lb = sb.load();
+      expect(la.metaRev).toBe(1);
+      expect(lb.metaRev).toBe(1);
+
+      const first = sa.save([], { seq: 1, paused: true }, [], undefined, { meta: la.metaRev! });
+      expect(first).toEqual({ ok: true });
+
+      // 后到的拿着旧 meta rev=1 写，撞车。
+      const second = sb.save([], { seq: 1, paused: false }, [], undefined, { meta: lb.metaRev! });
+      expect(second).toEqual({ ok: false, conflicts: ['meta'] });
+
+      const after = sa.load();
+      expect(after.meta).toEqual({ seq: 1, paused: true });
+      expect(after.metaRev).toBe(2);
+    } finally {
+      a.close();
+      b.close();
+    }
+  });
+
+  it('两个连接交替取号不重复', () => {
+    const path = tempDb();
+    const a = openStore(path, migrationsDir);
+    const b = openStore(path, migrationsDir);
+    try {
+      const sa = createTaskCenterStore(a);
+      const sb = createTaskCenterStore(b);
+      const seen: number[] = [];
+      for (let index = 0; index < 6; index += 1) {
+        seen.push(index % 2 === 0 ? sa.allocateSeq() : sb.allocateSeq());
+      }
+      expect(seen).toEqual([1, 2, 3, 4, 5, 6]);
+      expect(new Set(seen).size).toBe(6);
+    } finally {
+      a.close();
+      b.close();
+    }
+  });
+
+  it('老库升上来每行 rev=1', () => {
+    const path = tempDb();
+    // 造一份 019 之前的库：任务表、meta 表没有 rev 列，版本停在 18。
+    const raw = new DatabaseSync(path);
+    raw.exec(`
+      CREATE TABLE task_center_tasks (
+        id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE task_center_events (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, at INTEGER NOT NULL,
+        actor TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE task_center_meta (slot INTEGER PRIMARY KEY CHECK (slot = 1), data TEXT NOT NULL) STRICT;
+      CREATE TABLE task_center_applied (request_id TEXT PRIMARY KEY, applied_at INTEGER NOT NULL) STRICT;
+    `);
+    raw
+      .prepare('INSERT INTO task_center_tasks (id, data, updated_at) VALUES (?, ?, ?)')
+      .run('t1', JSON.stringify({ id: 't1', updatedAt: 1 }), 1);
+    raw
+      .prepare('INSERT INTO task_center_meta (slot, data) VALUES (1, ?)')
+      .run(JSON.stringify({ seq: 1 }));
+    raw.exec('PRAGMA user_version = 18');
+    raw.close();
+
+    // 开库时跑 019，老行 rev 补 1。
+    const opened = openStore(path, migrationsDir);
+    try {
+      const loaded = createTaskCenterStore(opened).load();
+      expect(loaded.tasks).toEqual([{ id: 't1', updatedAt: 1 }]);
+      expect(loaded.taskRevs).toEqual({ t1: 1 });
+      expect(loaded.meta).toEqual({ seq: 1 });
+      expect(loaded.metaRev).toBe(1);
     } finally {
       opened.close();
     }
