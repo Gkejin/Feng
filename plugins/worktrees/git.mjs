@@ -157,6 +157,7 @@ export function parseWorktreeList(output) {
     let head = '';
     let branch = '';
     let prunable = false;
+    let locked = false;
     for (const line of block.split(/\r?\n/)) {
       if (line.startsWith('worktree ')) {
         path = line.slice('worktree '.length).trim();
@@ -166,10 +167,13 @@ export function parseWorktreeList(output) {
         branch = line.slice('branch refs/heads/'.length);
       } else if (line.startsWith('prunable ')) {
         prunable = true;
+      } else if (line.startsWith('locked')) {
+        // “locked” 或 “locked <原因>”（如 initializing）：锁着的工作树 git worktree remove 会直接拒。
+        locked = true;
       }
     }
     if (path !== '') {
-      result.push({ path, head, branch, prunable });
+      result.push({ path, head, branch, prunable, locked });
     }
   }
   return result;
@@ -254,6 +258,15 @@ function isAlreadyGone(error) {
   return ALREADY_GONE_PATTERN.test(error instanceof Error ? error.message : String(error));
 }
 
+/** 查不到登记（仓库不可用）就返回 null：调用方照老办法试一次 remove，报错仍进 errors。 */
+async function listWorktreesOrNull(repoPath) {
+  try {
+    return await listWorktrees(repoPath);
+  } catch {
+    return null;
+  }
+}
+
 export async function removeWorktree(options) {
   const errors = [];
   const step = async (name, action) => {
@@ -268,11 +281,41 @@ export async function removeWorktree(options) {
   };
   const worktreePath = (await resolvePathForRepo(options.worktreePath)).path;
 
-  await step('git worktree remove', async () => {
-    await runGit(['worktree', 'remove', '--force', worktreePath], {
-      cwd: options.repoPath,
+  // 先看 git 自己的登记：锁着的（如 initializing 没跑完）工作树 git worktree remove 直接拒，
+  // 没登记的目录（登记被 prune 掉、目录是手工拷来的）报 “is not a working tree”，两种都得换走法。
+  const listed = await listWorktreesOrNull(options.repoPath);
+  const entry =
+    listed === null
+      ? null
+      : listed.find(
+          (item) =>
+            sameGitPath(item.path, worktreePath) || sameGitPath(item.path, options.worktreePath),
+        );
+  const unregistered = listed !== null && entry === undefined;
+
+  if (!unregistered) {
+    let unlockError = null;
+    if (entry?.locked === true) {
+      try {
+        await runGit(['worktree', 'unlock', entry.path], { cwd: options.repoPath });
+      } catch (error) {
+        unlockError = error;
+      }
+    }
+    const errorsBeforeRemove = errors.length;
+    await step('git worktree remove', async () => {
+      await runGit(['worktree', 'remove', '--force', worktreePath], {
+        cwd: options.repoPath,
+      });
     });
-  });
+    // 解锁失败本身不算删不掉：remove 也失败时把解锁的报错一并留下，方便查为什么删不掉。
+    if (unlockError !== null && errors.length > errorsBeforeRemove) {
+      errors.push({
+        step: 'git worktree unlock',
+        message: unlockError instanceof Error ? unlockError.message : String(unlockError),
+      });
+    }
+  }
 
   // 文件接口按基座授权作用域内的路径走：git 解出来的长路径和基座授的短路径（8.3）字面不同，
   // 拿长路径核 scope 会被判越界，兜底删除就永远落空；服务端删副本时把作用域内路径传进来。

@@ -712,6 +712,54 @@ describe('M10 删副本不留半截', () => {
     }
   });
 
+  it('git 标了 locked 的工作树先解锁再删，删得掉', async () => {
+    const { root: scratch, repoPath } = makeRepo();
+    const baseRef = await gitHead(repoPath);
+    const branch = 'pa/m10-locked';
+    const worktreePath = join(scratch, 'data', '工作副本', 'm10-locked');
+    await addWorktree({ repoPath, worktreePath, branch, baseRef });
+    execFileSync('git', ['worktree', 'lock', worktreePath], { cwd: repoPath });
+    // 锁着的副本 git worktree remove 会直接拒，必须先 git worktree unlock 再删。
+    const lockedRow = (await listWorktrees(repoPath)).find(
+      (item: { path: string }) => normalizePath(item.path) === normalizePath(worktreePath),
+    );
+    expect((lockedRow as { locked?: boolean } | undefined)?.locked).toBe(true);
+
+    const result = await removeWorktree({ repoPath, worktreePath, branch });
+
+    expect(result.errors).toEqual([]);
+    expect(existsSync(worktreePath)).toBe(false);
+    expect(
+      (await listWorktrees(repoPath)).some(
+        (item: { path: string }) => normalizePath(item.path) === normalizePath(worktreePath),
+      ),
+    ).toBe(false);
+    expect(await listBranches(repoPath)).not.toContain(branch);
+  });
+
+  it('目录在 git 里没登记时跳过 worktree remove，直接删目录', async () => {
+    const { root: scratch, repoPath } = makeRepo();
+    const baseRef = await gitHead(repoPath);
+    const branch = 'pa/m10-unregistered';
+    const worktreePath = join(scratch, 'data', '工作副本', 'm10-unregistered');
+    execFileSync('git', ['branch', branch, baseRef], { cwd: repoPath });
+    // 造一个 git 完全不知道的副本目录（像登记已被 prune 掉、目录是手工拷来的）：
+    // git worktree remove 必报 “is not a working tree”，只能跳过它直接删目录。
+    mkdirSync(join(worktreePath, 'src'), { recursive: true });
+    writeFileSync(join(worktreePath, 'src', 'app.ts'), 'export const ok = false;\n');
+    expect(
+      (await listWorktrees(repoPath)).some(
+        (item: { path: string }) => normalizePath(item.path) === normalizePath(worktreePath),
+      ),
+    ).toBe(false);
+
+    const result = await removeWorktree({ repoPath, worktreePath, branch });
+
+    expect(result.errors).toEqual([]);
+    expect(existsSync(worktreePath)).toBe(false);
+    expect(await listBranches(repoPath)).not.toContain(branch);
+  });
+
   it('工作树目录已被手工删掉时，先清登记再删分支，删干净后登记也删', async () => {
     const { root: scratch, repoPath } = makeRepo();
     const { worktrees } = makeStore();
