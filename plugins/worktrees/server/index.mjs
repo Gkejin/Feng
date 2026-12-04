@@ -54,6 +54,7 @@ const AUDIT_ENTRY_EVENT = 'audit/entry';
 const DISCLOSURE_APPROVAL_TYPE = 'disclosure';
 const APPROVAL_SESSION = 'worktrees';
 const DAY_MS = 24 * 60 * 60 * 1000;
+const EXPIRE_CHECK_MS = 60 * 60 * 1000;
 const PLUGIN_ID = 'worktrees';
 
 function isRecord(value) {
@@ -109,6 +110,11 @@ function formatTime(timestamp) {
   const date = new Date(timestamp);
   const pad = (value) => String(value).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** 合并时写下撤销截止；老登记没写截止就按合并时间加一天算。 */
+function undoDeadlineOf(row) {
+  return row.undoDeadline ?? (row.mergedAt === null ? null : row.mergedAt + DAY_MS);
 }
 
 function mergeNotice(fileCount, deadline) {
@@ -781,13 +787,84 @@ export default async function apply(ctx, resources) {
     return { removed, errors, notice };
   };
 
+  /**
+   * 过了撤销期的 merged 副本走现有的删除流程：删成功清登记（removeWorktree 里会
+   * prune 源仓库、删 pa/ 分支），删不掉把原因发出来、保留登记，下一拍再试。
+   */
+  const expireMergedWorktrees = async () => {
+    const removed = [];
+    const errors = [];
+    let rows;
+    try {
+      rows = store.list();
+    } catch (error) {
+      emitState('expire', [`撤销期检查跳过：工作副本表读不出来（${messageOf(error)}）`]);
+      return { removed, errors };
+    }
+    if (!Array.isArray(rows)) {
+      emitState('expire', ['撤销期检查跳过：工作副本表读出来不是一个列表']);
+      return { removed, errors };
+    }
+    const now = Date.now();
+    for (const row of rows) {
+      if (row.status !== 'merged') {
+        continue;
+      }
+      const deadline = undoDeadlineOf(row);
+      if (deadline === null || now < deadline) {
+        continue;
+      }
+      const directory = taskDirectory(row.taskId);
+      try {
+        const result = await removeWorktree({
+          repoPath: row.repoPath,
+          worktreePath: row.worktreePath,
+          fsPath: join(resources.dataDir, '工作副本', directory),
+          branch: row.branch,
+        });
+        if (result.errors.length > 0) {
+          for (const error of result.errors) {
+            const reason = formatErrors([error]);
+            errors.push(`${directory} 自动删除失败，下次再试：${reason}`);
+          }
+          audit(row.taskId, `worktree-expire-${row.id}`, 'worktree_expire_failed', {
+            reasons: result.errors.map((error) => formatErrors([error])),
+          });
+          continue;
+        }
+        store.markUndoByWorktree(row.id, {
+          state: 'stale',
+          reason: '撤销期已过，工作副本已自动删除',
+        });
+        store.remove(row.id);
+        removed.push(directory);
+        audit(row.taskId, `worktree-expire-${row.id}`, 'worktree_expired', { deadline });
+      } catch (error) {
+        errors.push(`${directory} 自动删除失败，下次再试：${messageOf(error)}`);
+        audit(row.taskId, `worktree-expire-${row.id}`, 'worktree_expire_failed', {
+          reasons: [messageOf(error)],
+        });
+      }
+    }
+    if (removed.length > 0 || errors.length > 0) {
+      emitState(
+        'expire',
+        errors,
+        null,
+        null,
+        removed.length > 0 ? `已自动清掉 ${removed.length} 个过了撤销期的工作副本` : '',
+      );
+    }
+    return { removed, errors };
+  };
+
   const removeRecord = async (payload) => {
     const row = findRecord(payload);
     if (row === null) {
       emitState('remove', ['找不到要删除的工作副本']);
       return;
     }
-    const deadline = row.undoDeadline ?? (row.mergedAt === null ? null : row.mergedAt + DAY_MS);
+    const deadline = undoDeadlineOf(row);
     if (row.status === 'merged' && deadline !== null && Date.now() < deadline) {
       emitState('remove', [
         `改动生效后 24 小时内还可以撤销，暂时不能删除工作副本；撤销截止 ${formatTime(deadline)}`,
@@ -1352,7 +1429,9 @@ export default async function apply(ctx, resources) {
     return stop;
   }, 'worktrees:commands');
 
-  // 启动时先对账：库里已无登记的副本目录清掉（应用自己产生的临时副本，永久删除）。
+  // 启动时先清过了撤销期的 merged 副本：删成功的登记和目录都没了，剩下的登记照旧由对账保留。
+  await expireMergedWorktrees();
+  // 再对账：库里已无登记的副本目录清掉（应用自己产生的临时副本，永久删除）。
   const startupReconcile = await reconcileWorktreeDirectories();
   const startupNotice =
     startupReconcile.notice !== ''
@@ -1363,6 +1442,27 @@ export default async function apply(ctx, resources) {
   if (startupNotice !== '' || startupReconcile.errors.length > 0) {
     emitState('reconcile', startupReconcile.errors, null, null, startupNotice);
   }
+
+  // 每小时查一次过了撤销期的 merged 副本；定时器在插件卸载时一起释放。
+  const setExpireTimer =
+    typeof resources?.timer?.setInterval === 'function'
+      ? (callback, ms) => resources.timer.setInterval(callback, ms)
+      : (callback, ms) => globalThis.setInterval(callback, ms);
+  const expireTimer = setExpireTimer(() => {
+    void expireMergedWorktrees().catch((error) => {
+      emitState('expire', [`撤销期检查失败：${messageOf(error)}`]);
+    });
+  }, EXPIRE_CHECK_MS);
+  ctx.effect(
+    () => () => {
+      if (typeof expireTimer?.dispose === 'function') {
+        void expireTimer.dispose();
+      } else if (expireTimer !== null && expireTimer !== undefined) {
+        globalThis.clearInterval(expireTimer);
+      }
+    },
+    'worktrees:expire',
+  );
 
   emitState('ready');
 }
