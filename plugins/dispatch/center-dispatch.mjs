@@ -149,6 +149,8 @@ const RENEW_EVERY_MS = 60_000;
  * 再续下去这件永远显示在做、谁也不能接，所以不再续，记一笔失联放回队里。
  */
 const PAUSED_LEASE_MS = 30 * 60_000;
+/** 独占件排队超过这么久还起不来，就不再让新轻活插队，先把它起起来，免得一直饿着。 */
+const HEAVY_STARVE_MS = 30 * 60_000;
 /**
  * 等批准、等回答最多等这么久：这么久没人答，多半是不会再答了，
  * 再等下去这件永远显示在做、占着名额，所以放回队里。
@@ -211,6 +213,16 @@ export function pick(task, runningModes) {
     return { reason: '重活一次一件', stop: false };
   }
   return { reason: '', stop: false };
+}
+
+/**
+ * 独占件进队到现在的等待毫秒数：按任务中心的 createdAt（publish 时刻）算。
+ * 时间缺失或不可信返回 0，不触发防饿死，免得误伤。
+ */
+function waitMsSinceQueued(task, now) {
+  const created = Number(task?.createdAt);
+  if (!Number.isFinite(created) || created <= 0 || created > now) return 0;
+  return now - created;
 }
 
 export function createCenterDispatcher(deps) {
@@ -926,12 +938,32 @@ export function createCenterDispatcher(deps) {
           const running = view.tasks.find((item) => item.id === entry.taskId);
           return running === undefined ? null : heavyModeOf(running);
         });
+        // 防饿死：最早那件独占件排队超过 30 分钟还没起，就从这一拍起不再派新轻活，
+        // 一律记「等独占件」，等在跑的交回先把它起起来。
+        const now = deps.now();
+        let starving = null;
+        let starvingMs = 0;
+        for (const task of view.tasks) {
+          if (task.status !== 'open' || task.needsSplit === true) continue;
+          if (heavyModeOf(task) !== '独占') continue;
+          const waited = waitMsSinceQueued(task, now);
+          if (waited >= HEAVY_STARVE_MS && (starving === null || waited > starvingMs)) {
+            starving = task;
+            starvingMs = waited;
+          }
+        }
         for (const task of view.tasks) {
           if (task.status !== 'open') continue;
           if (task.needsSplit === true) continue;
           if (task.blocked !== '') {
             // 写范围被别的件占着：中心不让领，记下来，别人问「这件怎么没动」有据可查。
             if (/文件被|写范围/u.test(String(task.blocked))) noteSkip(task.id, 'scope_clash');
+            continue;
+          }
+          // 防饿死：独占件等超时了，新轻活一件也不插队，跳过原因写明在等谁、等了多久。
+          if (starving !== null && heavyModeOf(task) === null) {
+            const minutes = Math.floor(starvingMs / 60_000);
+            noteSkip(task.id, `等独占件：${starving.id} 已等 ${minutes} 分钟`);
             continue;
           }
           const decision = pick(task, runningModes);
@@ -945,6 +977,8 @@ export function createCenterDispatcher(deps) {
             round.dispatched += 1;
             // 刚起的这件也算在跑：后面还有重活就不再起，两件重活不会在同一轮一起上。
             runningModes.push(heavyModeOf(task));
+            // 独占件起来了：防饿死窗口结束，后面的件照正常互斥判。
+            if (starving !== null && task.id === starving.id) starving = null;
           }
         }
         flushSkips();

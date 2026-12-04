@@ -62,8 +62,8 @@ describe('heavyModeOf', () => {
 });
 
 describe('派活重活互斥（端到端行为）', () => {
-  function setup() {
-    const center = createCenterService({ now: () => 1_000 });
+  function setup(nowFn = () => 1_000) {
+    const center = createCenterService({ now: nowFn });
     const started: { config: Record<string, unknown> }[] = [];
     const skipped: { taskId: string; reason: string; at: number }[] = [];
     const dispatcher = createCenterDispatcher({
@@ -80,7 +80,7 @@ describe('派活重活互斥（端到端行为）', () => {
       snapshot: () => Promise.resolve({ head: 'h', dirty: {} }),
       limitOf: () => 3,
       paused: () => false,
-      now: () => 1_000,
+      now: nowFn,
       recordSkipped: (entry: { taskId: string; reason: string; at: number }) => skipped.push(entry),
     });
     return { center, dispatcher, started, skipped };
@@ -138,5 +138,44 @@ describe('派活重活互斥（端到端行为）', () => {
     await env.dispatcher.tick();
     expect(env.started).toHaveLength(1);
     expect(env.skipped).toMatchObject([{ reason: '独占件在跑' }]);
+  });
+
+  it('独占件等不到 30 分钟照旧：轻活照常起、独占件仍排在后面等', async () => {
+    const T0 = 1_000_000_000;
+    let now = T0;
+    const env = setup(() => now);
+    publish(env, '普通件甲', ['改 src/a.ts'], ['src/a.ts']);
+    await env.dispatcher.tick();
+    expect(env.started).toHaveLength(1);
+    publish(env, '普通件乙', ['改 src/b.ts'], ['src/b.ts']);
+    now = T0 - 10 * 60_000; // 独占件 10 分钟前进队，不到 30 分钟
+    publish(env, '跑整套端到端', ['npx playwright test tests/e2e'], ['src/c.ts']);
+    now = T0;
+    await env.dispatcher.tick();
+    expect(env.started).toHaveLength(2);
+    expect(env.skipped).toMatchObject([{ reason: '等在跑的交回再跑' }]);
+    expect(env.skipped.some((s) => s.reason.includes('等独占件'))).toBe(false);
+  });
+
+  it('独占件排队超过 30 分钟：轻活进跳过表、在跑归零就起独占件', async () => {
+    const T0 = 1_000_000_000;
+    let now = T0;
+    const env = setup(() => now);
+    publish(env, '普通件甲', ['改 src/a.ts'], ['src/a.ts']);
+    await env.dispatcher.tick();
+    expect(env.started).toHaveLength(1);
+    publish(env, '普通件乙', ['改 src/b.ts'], ['src/b.ts']);
+    now = T0 - 31 * 60_000; // 独占件 31 分钟前进队，超过 30 分钟
+    const heavyId = publish(env, '跑整套端到端', ['npx playwright test tests/e2e'], ['src/c.ts']);
+    now = T0;
+    await env.dispatcher.tick();
+    // 新轻活一件不起，跳过原因写明在等谁、等了多久
+    expect(env.started).toHaveLength(1);
+    expect(env.skipped.some((s) => s.reason === `等独占件：${heavyId} 已等 31 分钟`)).toBe(true);
+    // 在跑的会话归零：独占件起来
+    env.dispatcher.sessions.clear();
+    await env.dispatcher.tick();
+    expect(env.started).toHaveLength(2);
+    expect(String(env.started[1]!.config['sessionId'])).toContain(heavyId);
   });
 });
