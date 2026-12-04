@@ -26,6 +26,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** 要插件真在跑才有回应的命令：插件没加载时没人回状态，界面只能空等到超时。 */
+function needsLoadedPlugin(command: AnyPluginCommand): boolean {
+  return command.type === 'plugin:event' || command.type === 'acp:command';
+}
+
+/**
+ * 插件在不在跑，看的是 loader.loaded：基座把 loaded 的清单映射成 entries 传进来，这里查的就是它。
+ * 没声明界面的插件不会出现在 entries 里，据此看不出来，按放行处理（装不装由 loader 自己判断）。
+ */
+function isLoadedPlugin(command: AnyPluginCommand, deps: CommandHandlerDeps): boolean {
+  const manifest = deps.manifests().find((item) => item.id === command.pluginId);
+  const client: string | undefined = manifest?.client;
+  if (client === undefined || client === '') return true;
+  return deps.entries().some((entry) => entry.pluginId === command.pluginId);
+}
+
 export function toCommandFailure(error: unknown): CommandFailure {
   if (error instanceof AppError) {
     return { code: error.code, message: redactSecrets(error.message) };
@@ -56,6 +72,13 @@ export async function executePluginCommand(
     const allowed = deps.manifests().some((manifest) => manifest.id === command.pluginId);
     if (!allowed) {
       throw new AppError('PLUGIN_NOT_FOUND', `插件「${command.pluginId}」不在清单里，命令没执行。`);
+    }
+    // 没加载的插件收不到命令、也不会回状态：先按失败回包，别让界面干等超时。
+    if (needsLoadedPlugin(command) && !isLoadedPlugin(command, deps)) {
+      throw new AppError(
+        'PLUGIN_NOT_LOADED',
+        `插件「${command.pluginId}」还没加载，命令没送到，先启动它再重试。`,
+      );
     }
     if (command.type === 'acp:command') {
       deps.emit(ACP_COMMAND_EVENT, {
