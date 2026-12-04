@@ -388,14 +388,16 @@ describe('member-marvis 自动确认（fake driver 与离线 DOM）', () => {
           item.event === 'member/attention' && item.payload.title === 'Marvis 有张卡要挑方案',
       );
       expect(attention).toHaveLength(1);
-      expect(attention[0].payload.reason).toBe('waiting_answer');
-      expect(attention[0].payload.body).toContain('用哪种方式改？');
-      expect(attention[0].payload.body).toContain('3. 方式丙');
+      expect(attention[0]).toBeDefined();
+      expect(attention[0]?.payload.reason).toBe('waiting_answer');
+      expect(attention[0]?.payload.body).toContain('用哪种方式改？');
+      expect(attention[0]?.payload.body).toContain('3. 方式丙');
       const enqueued = events.filter(
         (item) => item.event === 'approvals/command' && item.payload.op === 'enqueue',
       );
       expect(enqueued).toHaveLength(1);
-      expect(String(enqueued[0].payload.card.command)).toContain('方式乙');
+      expect(enqueued[0]).toBeDefined();
+      expect(String(enqueued[0]?.payload.card.command)).toContain('方式乙');
       expect(service.approvals.size).toBe(1);
       expect(service.sessions.has('mine')).toBe(true);
     } finally {
@@ -681,8 +683,9 @@ describe('member-marvis 自动确认你自己开的 Marvis 对话', () => {
           item.event === 'member/attention' && item.payload.title === 'Marvis 有张卡要挑方案',
       );
       expect(attention).toHaveLength(1);
-      expect(attention[0].payload.sessionId).toBe('conv_b');
-      expect(attention[0].payload.body).toContain('3. 方式丙');
+      expect(attention[0]).toBeDefined();
+      expect(attention[0]?.payload.sessionId).toBe('conv_b');
+      expect(attention[0]?.payload.body).toContain('3. 方式丙');
     } finally {
       await service.dispose();
     }
