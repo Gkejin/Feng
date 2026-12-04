@@ -1,4 +1,4 @@
-import { readdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -8,12 +8,24 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const SKIP = new Set(['node_modules', 'dist', '.git', '参考源码', 'coverage']);
 
 function testFiles(dir: string): string[] {
-  return readdirSync(dir).flatMap((name) => {
-    if (SKIP.has(name)) return [];
-    const path = join(dir, name);
-    if (statSync(path).isDirectory()) return testFiles(path);
-    return /\.test\.[cm]?[jt]sx?$/.test(name) ? [relative(root, path).split(sep).join('/')] : [];
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    // 「apps/风/技能」里指回本机记忆仓库的技能是链接，不是本仓库的源码，链接不跟进去
+    // （同 scripts/check-private-paths.mjs）；风自带的「改风」是真文件夹，照收。
+    if (entry.isSymbolicLink()) return [];
+    if (SKIP.has(entry.name)) return [];
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return testFiles(path);
+    return /\.test\.[cm]?[jt]sx?$/.test(entry.name)
+      ? [relative(root, path).split(sep).join('/')]
+      : [];
   });
+}
+
+/** 自带 node --test 跑法的测试（文件头写明跑法）由 node 跑，不经 vitest，不用往 include 里加。 */
+function runsUnderNodeTest(file: string): boolean {
+  return /(?:from\s+['"]node:test['"]|require\(\s*['"]node:test['"]\s*\))/u.test(
+    readFileSync(join(root, file), 'utf8'),
+  );
 }
 
 /** vitest 的 include 只用到 ** 和 * 两种写法，照它们换成正则。 */
@@ -39,6 +51,9 @@ describe('单测文件都在 vitest 的收录范围里', () => {
       .flatMap((dir) => testFiles(join(root, dir)))
       .filter((file) => !file.startsWith('tests/e2e/'));
     expect(files.length).toBeGreaterThan(100);
-    expect(files.filter((file) => !include.some((pattern) => pattern.test(file)))).toEqual([]);
+    const uncollected = files.filter(
+      (file) => !include.some((pattern) => pattern.test(file)) && !runsUnderNodeTest(file),
+    );
+    expect(uncollected).toEqual([]);
   });
 });
