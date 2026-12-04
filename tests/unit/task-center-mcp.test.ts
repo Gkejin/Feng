@@ -569,7 +569,7 @@ describe('搜索笔记、读原文', () => {
     expect(asked).toEqual([]);
   });
 
-  it('主脑和辅助蜂群都看得到；参数原样换成发给外壳的知识库命令', async () => {
+  it('主助手和辅助蜂群都看得到；参数原样换成发给外壳的知识库命令', async () => {
     const asked: unknown[] = [];
     const knowledge = (command: Rpc) => {
       asked.push(command);
@@ -731,7 +731,7 @@ describe('task_wait 等交回', () => {
     return call(server, 'task_wait', args);
   }
 
-  it('主脑看得到 task_wait，说明里写了不用另起等待命令', async () => {
+  it('主助手看得到 task_wait，说明里写了不用另起等待命令', async () => {
     const server = await ready({ sendCommand: () => Promise.resolve({}) });
     const result = (await server.handleMessage({
       jsonrpc: '2.0',
@@ -916,11 +916,11 @@ describe('task_wait 等交回', () => {
       taskId,
       returned: false,
       status: 'stuck',
-      statusLabel: '遇到问题',
+      statusLabel: '卡住',
       reason: '缺接口文档',
     });
     expect(value.lastProgressAt).toBe(new Date(progressAt).toISOString());
-    expect(String(value.text)).toContain('遇到问题');
+    expect(String(value.text)).toContain('卡住');
     expect(String(value.text)).toContain('缺接口文档');
     expect(reply.result?.isError).toBe(false);
   });

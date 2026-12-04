@@ -37,7 +37,7 @@ const READ_ONLY_ACTIONS = new Set(['state', 'current']);
 
 /** 和 offline 桥同一句：不是任务中心能直写的命令，别的人看不到这句。 */
 const NOT_TASK_BOARD_MESSAGE =
-  '风没开：这件只有风开着才能做（任务中心的查看和发布、改、作废、验收、退回、换人、关闭自动派给成员、打开自动派给成员风关着也能记）';
+  '风没开：这件只有风开着才能做（任务中心的查看和发布、改、取消、验收、退回、换人、关闭自动派给成员、打开自动派给成员风关着也能记）';
 
 /**
  * 客户端会连的那条管道：顺序和 server.mjs 的 defaultTaskMcpPipePath 一样（FENG_MCP_PIPE 最优先，

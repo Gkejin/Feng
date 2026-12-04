@@ -122,7 +122,7 @@ describe('dispatch_task 交回等待脚本', () => {
     }
   });
 
-  it('任务中心作废：打印失败原因，退出 1', async () => {
+  it('任务中心取消：打印失败原因，退出 1', async () => {
     const taskId = 'mcp-test-failed';
     const pipe = await startFakePipe(() =>
       stateReply({

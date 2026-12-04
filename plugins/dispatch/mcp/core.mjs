@@ -20,7 +20,7 @@ export const DISPATCH_OFFLINE_ERROR = '风后台没在跑，派不了：开风�
 /** 派活专用通道连不上后台时回这个哨兵，core 见到就报上面的错，不读回执。 */
 export const DISPATCH_BACKEND_DOWN = Object.freeze({ backendDown: true });
 
-/** 主脑原有的三件：派活、查任务、发群消息。 */
+/** 主助手原有的三件：派活、查任务、发群消息。 */
 export const LEGACY_TOOL_NAMES = Object.freeze([
   'dispatch_task',
   'query_task',
@@ -28,7 +28,7 @@ export const LEGACY_TOOL_NAMES = Object.freeze([
 ]);
 /** 等交回：派完活调它，不用另起等待命令。 */
 export const WAIT_TOOL_NAMES = Object.freeze(['task_wait']);
-/** 任务中心里调度能做的：发布、改、作废、验收、退回、换人、看全部、暂停领活、接着领活。 */
+/** 任务中心里调度能做的：发布、改、取消、验收、退回、换人、看全部、暂停领活、接着领活。 */
 export const SCHEDULER_TOOL_NAMES = Object.freeze([
   'task_publish',
   'task_start',
@@ -85,7 +85,7 @@ function positiveNumber(value, fallback) {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
-/** 不给角色时（主脑）列出的全部工具。 */
+/** 不给角色时（主助手）列出的全部工具。 */
 export const TOOL_NAMES = Object.freeze([
   ...LEGACY_TOOL_NAMES,
   ...WAIT_TOOL_NAMES,
@@ -163,7 +163,7 @@ const TOOLS = [
   {
     name: 'send_group_message',
     title: '发群消息',
-    description: '把一条主脑消息写进指定群会话的时间线。',
+    description: '把一条主助手消息写进指定群会话的时间线。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -249,8 +249,8 @@ const TOOLS = [
   },
   {
     name: 'task_cancel',
-    title: '作废任务',
-    description: '改动大到前面白做时作废，连下级一起，放开占着的文件；要写原因。',
+    title: '取消任务',
+    description: '改动大到前面白做时取消，连下级一起，放开占着的文件；要写原因。',
     inputSchema: {
       type: 'object',
       properties: { taskId: { type: 'string' }, reason: { type: 'string' } },
@@ -376,7 +376,7 @@ const TOOLS = [
   {
     name: 'task_propose',
     title: '递方案',
-    description: '把想到该做的事递进任务中心，等主脑点头才会被领。',
+    description: '把想到该做的事递进任务中心，等主助手点头才会被领。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1175,7 +1175,7 @@ export function createMcpServer(options = {}) {
   /** 已经因某条事件回来过的记下来：同一条没进展再等不算新动静。按服务实例存，换连接重新算。 */
   const answeredWaitEvents = new Map();
 
-  /** task_wait：派完活等交回，交回/无响应/遇到问题/超时/久无动静/编号不存在都有话回。 */
+  /** task_wait：派完活等交回，交回/无响应/卡住/超时/久无动静/编号不存在都有话回。 */
   async function callTaskWait(args) {
     const taskId = typeof args['taskId'] === 'string' ? args['taskId'].trim() : '';
     if (taskId === '') {
@@ -1256,7 +1256,7 @@ export function createMcpServer(options = {}) {
       }
       return reply;
     };
-    // 结束态：交回类加上无响应、遇到问题，再加事件哨兵，看到就当场回来，不用等超时。
+    // 结束态：交回类加上无响应、卡住，再加事件哨兵，看到就当场回来，不用等超时。
     const endStatuses = Object.freeze([...WAIT_STOP_STATUSES, 'lost', 'stuck', eventStatus]);
     const result = await pollTask({
       taskId,
@@ -1292,7 +1292,7 @@ export function createMcpServer(options = {}) {
     const lastActivityAt = result.activity?.at;
     const lastProgressAt =
       typeof task.progress?.at === 'number' ? task.progress.at : lastActivityAt;
-    const statusLabel = trouble ? (status === 'lost' ? '无响应' : '遇到问题') : statusText(status);
+    const statusLabel = trouble ? (status === 'lost' ? '无响应' : '卡住') : statusText(status);
     const doingLine =
       eventHit === null
         ? ''
@@ -1382,7 +1382,7 @@ export function createMcpServer(options = {}) {
         instructions: [
           role === 'executor'
             ? '任务中心辅助蜂群：一次领一件，做完交，做不下去报卡住；要查用户的规矩和资料，用搜索笔记、读原文。'
-            : '派活、查任务、发群消息，加上任务中心的发布、改、作废、验收、退回、换人、关闭自动派给成员、打开自动派给成员；要查用户的规矩和资料，用搜索笔记、读原文。',
+            : '派活、查任务、发群消息，加上任务中心的发布、改、取消、验收、退回、换人、关闭自动派给成员、打开自动派给成员；要查用户的规矩和资料，用搜索笔记、读原文。',
           ...(options.butler === true
             ? [
                 '你现在是风的管家：只管风这个软件里的事。先用 butler_read_logs、butler_health_check、butler_acp_traffic 查清楚，再说怎么修；要改设置或开关插件，用 butler_change_setting、butler_toggle_plugin 放确认卡，等用户批了才算改好；不碰各家命令行的登录文件和用户的项目文件。',

@@ -9,7 +9,7 @@ const DEFAULT_TIMEOUT_MIN = 90;
 const DEFAULT_EVERY_SEC = 20;
 const DONE_STATUSES = new Set(['accepted', 'completed', 'done', 'submitted']);
 const FAILED_STATUSES = new Set(['cancelled', 'failed', 'lost']);
-/** task_wait 等交回时看到这些状态就回来：待验收、已通过、卡住、待重新安排、失联、已作废。 */
+/** task_wait 等交回时看到这些状态就回来：待验收、已通过、卡住（含没做成等重新安排的）、失联、已取消。 */
 export const WAIT_STOP_STATUSES = Object.freeze([
   'submitted',
   'accepted',
@@ -24,14 +24,14 @@ export const WAIT_STOP_STATUSES = Object.freeze([
 
 /** 状态的中文名：回来报的时候用，别让模型自己猜。 */
 const STATUS_TEXT = Object.freeze({
-  open: '待接手',
+  open: '排队中',
   claimed: '进行中',
   submitted: '待验收',
   accepted: '已通过',
   stuck: '卡住',
-  replan: '待重新安排',
+  replan: '卡住',
   lost: '失联',
-  cancelled: '已作废',
+  cancelled: '已取消',
   failed: '派活失败',
 });
 
@@ -225,7 +225,7 @@ export function lastActivityOf(task, center, taskId) {
   return best;
 }
 
-/** 放回队里：做过的任务又回到待接手（open），才算交回来；刚发布还没人领的不算。 */
+/** 放回队里：做过的任务又回到排队中（open），才算交回来；刚发布还没人领的不算。 */
 export function returnedToQueue(task, center, taskId) {
   if (task === null || task.status !== 'open') return false;
   if (typeof task.lastMemberId === 'string' && task.lastMemberId !== '') return true;
