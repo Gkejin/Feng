@@ -154,6 +154,34 @@ export async function withProjectRulesCard(prompt, memberId, cwd, exists) {
   return hit ? `动手前先读 ${cwd}/AGENTS.md，照里面的规矩做\n${prompt}` : prompt;
 }
 
+/**
+ * 拼卡首规矩（口径照派满风 cardOf，对照表见 docs/诊断/内置派活收编派满风缺口.md「卡开头加的规矩」行）：
+ * 所有成员的卡开头都加统一规矩：交回第一行写「状态：做完」或「状态：没做完：原因」、做完写提交号；
+ * 有写范围（task.writeScope 非空且 task.readOnly 不是 true）的再加提交规矩——只用
+ * git commit -m "<说明>" -- <文件> 提交、不 git add，碰到 .git/index.lock 被占每 15 秒重试、最多等 10 分钟、
+ * 不删锁；不启动、不操作浏览器；单测只跑改动碰到的文件，不跑整个 tests/unit，不跑全量端到端。
+ * 只读件（writeScope 空或 readOnly）不加提交那句；Marvis 另加「先读 AGENTS.md」（现有那句）。
+ * task：{ cwd?, exists?, writeScope?, readOnly? }；cwd/exists 给 Marvis 那句用，缺了就不加。
+ */
+export async function cardWithRules(memberId, card, task) {
+  const readOnly =
+    task?.readOnly === true || (Array.isArray(task?.writeScope) && task.writeScope.length === 0);
+  const head = ['交回第一行写「状态：做完」或「状态：没做完：原因」，做完写提交号。'];
+  if (!readOnly) {
+    head.push(
+      '只用 git commit -m "<说明>" -- <文件> 提交、不 git add；碰到 .git/index.lock 被占，每 15 秒重试一次、最多等 10 分钟，不删锁。',
+    );
+  }
+  head.push('不启动、不操作浏览器（Chrome、Edge），浏览器没开就在交回写卡住。');
+  head.push('单测只跑改动碰到的文件，不跑整个 tests/unit，不跑全量端到端。');
+  let text = `${head.join('\n')}\n${card}`;
+  if (typeof task?.cwd === 'string' && task.cwd !== '') {
+    const exists = typeof task?.exists === 'function' ? task.exists : async () => false;
+    text = await withProjectRulesCard(text, memberId, task.cwd, exists);
+  }
+  return text;
+}
+
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -1706,12 +1734,46 @@ export default async function apply(ctx, resources) {
     }
   }
 
+  /** startAndPrompt 拼卡首规矩用的范围：中心里找得到这件就按中心的只读/写范围，找不到按 config 带上算，再没有就当有写范围。 */
+  function cardRuleScopeOf(config) {
+    const center = centerOf();
+    let found = null;
+    if (center !== null) {
+      found = centerTaskOf(center, str(config.taskId));
+      if (!isRecord(found) && typeof center['view'] === 'function') {
+        try {
+          const sessionId = str(config.sessionId);
+          found =
+            (center['view']()?.tasks ?? []).find(
+              (item) =>
+                isRecord(item) &&
+                isRecord(item['claim']) &&
+                item['claim']?.['sessionId'] === sessionId,
+            ) ?? null;
+        } catch {
+          found = null;
+        }
+      }
+    }
+    const centerWriteScope =
+      isRecord(found) && Array.isArray(found['writeScope']) ? found['writeScope'] : null;
+    return {
+      readOnly: (isRecord(found) && found['readOnly'] === true) || config.readOnly === true,
+      writeScope:
+        centerWriteScope ?? (Array.isArray(config.writeScope) ? config.writeScope : ['*']),
+    };
+  }
+
   async function startAndPrompt(config, prompt) {
     if (stoppingForShutdown) return;
     const memberId = str(config.memberId, 'fake-member');
-    const cardText = await withProjectRulesCard(prompt, memberId, config.cwd, (path) =>
-      ctx.fs({ readonlyAllow: [config.cwd] }).exists(path),
-    );
+    const scope = cardRuleScopeOf(config);
+    const cardText = await cardWithRules(memberId, prompt, {
+      cwd: config.cwd,
+      exists: (path) => ctx.fs({ readonlyAllow: [config.cwd] }).exists(path),
+      readOnly: scope.readOnly,
+      writeScope: scope.writeScope,
+    });
     const servers = mcpServersFor(config);
     const logFile =
       fileFor(config.logFile, memberId) ||
