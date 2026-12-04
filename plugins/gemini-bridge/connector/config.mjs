@@ -109,6 +109,42 @@ export function loadOrCreateToken(saveDir) {
   return token;
 }
 
+/**
+ * 配对记录：和口令放同一个目录，记下首次连上的扩展来源。
+ * 记录里连口令一起存，换口令后旧记录按 token 失配自动作废，下次连接重新配对。
+ */
+export function pairedExtensionPath(saveDir) {
+  return join(saveDir, '.连接器', '配对扩展');
+}
+
+export function loadPairedExtension(saveDir) {
+  try {
+    const record = JSON.parse(readFileSync(pairedExtensionPath(saveDir), 'utf8'));
+    if (
+      typeof record === 'object' &&
+      record !== null &&
+      !Array.isArray(record) &&
+      typeof record['token'] === 'string' &&
+      typeof record['extensionId'] === 'string' &&
+      record['extensionId'] !== ''
+    ) {
+      return { token: record['token'], extensionId: record['extensionId'] };
+    }
+  } catch {
+    // 没记过或文件坏了，都当作还没配对。
+  }
+  return undefined;
+}
+
+export function savePairedExtension(saveDir, token, extensionId) {
+  const file = pairedExtensionPath(saveDir);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ token, extensionId }), {
+    encoding: 'utf8',
+    mode: 0o600,
+  });
+}
+
 export function writeBootstrap(extensionDir, port, token) {
   const dir = join(extensionDir, 'src');
   mkdirSync(dir, { recursive: true });

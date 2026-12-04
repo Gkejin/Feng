@@ -6,7 +6,12 @@ import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createBridge } from './bridge.mjs';
-import { NOT_CONNECTED_ERROR, REJECT_CLOSE_CODE, loadOrCreateToken } from './config.mjs';
+import {
+  NOT_CONNECTED_ERROR,
+  REJECT_CLOSE_CODE,
+  loadOrCreateToken,
+  loadPairedExtension,
+} from './config.mjs';
 
 const openBridges = [];
 const tempDirs = [];
@@ -44,7 +49,7 @@ async function makeBridge() {
     writePairing: true,
   });
   openBridges.push(bridge);
-  return { bridge, port, token };
+  return { bridge, port, token, saveDir };
 }
 
 function connect(url, headers) {
@@ -232,5 +237,57 @@ describe('Gemini 连接器：本机代问入口', () => {
       Origin: 'http://localhost:34567',
     });
     expect(await closeCode(ws)).toBe(REJECT_CLOSE_CODE);
+  });
+});
+
+describe('Gemini 连接器：扩展来源配对', () => {
+  const EXT_A = 'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  const EXT_B = 'chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+
+  function bridgeUrl(port, token) {
+    return 'ws://127.0.0.1:' + port + '/gemini-bridge?token=' + encodeURIComponent(token);
+  }
+
+  it('首次配对记下来源扩展编号', async () => {
+    const ctx = await makeBridge();
+    expect(loadPairedExtension(ctx.saveDir)).toBeUndefined();
+    await connect(bridgeUrl(ctx.port, ctx.token), { Origin: EXT_A });
+    expect(loadPairedExtension(ctx.saveDir)).toEqual({ token: ctx.token, extensionId: EXT_A });
+  });
+
+  it('同编号再连放行', async () => {
+    const ctx = await makeBridge();
+    await connect(bridgeUrl(ctx.port, ctx.token), { Origin: EXT_A });
+    const again = await connect(bridgeUrl(ctx.port, ctx.token), { Origin: EXT_A });
+    again.send(JSON.stringify({ type: 'hello', version: '1.0.0' }));
+    expect(await nextFrame(again)).toEqual({ type: 'hello-ok' });
+    expect(loadPairedExtension(ctx.saveDir)).toEqual({ token: ctx.token, extensionId: EXT_A });
+  });
+
+  it('异编号带对口令被拒', async () => {
+    const ctx = await makeBridge();
+    await connect(bridgeUrl(ctx.port, ctx.token), { Origin: EXT_A });
+    const other = await connect(bridgeUrl(ctx.port, ctx.token), { Origin: EXT_B });
+    expect(await closeCode(other)).toBe(REJECT_CLOSE_CODE);
+    expect(loadPairedExtension(ctx.saveDir)).toEqual({ token: ctx.token, extensionId: EXT_A });
+  });
+
+  it('换口令后新编号放行', async () => {
+    const ctx = await makeBridge();
+    await connect(bridgeUrl(ctx.port, ctx.token), { Origin: EXT_A });
+    const nextToken = ctx.token + '-new';
+    const nextPort = await freePort();
+    const bridge = await createBridge({
+      port: nextPort,
+      extensionDir: join(ctx.saveDir, 'extension-new'),
+      saveDir: ctx.saveDir,
+      token: nextToken,
+      writePairing: true,
+    });
+    openBridges.push(bridge);
+    const accepted = await connect(bridgeUrl(nextPort, nextToken), { Origin: EXT_B });
+    accepted.send(JSON.stringify({ type: 'hello', version: '1.0.0' }));
+    expect(await nextFrame(accepted)).toEqual({ type: 'hello-ok' });
+    expect(loadPairedExtension(ctx.saveDir)).toEqual({ token: nextToken, extensionId: EXT_B });
   });
 });

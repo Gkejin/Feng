@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
+import process from 'node:process';
 import { URL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import {
@@ -11,7 +12,9 @@ import {
   REJECT_CLOSE_CODE,
   SOURCE_EXTENSION_DIR,
   isSite,
+  loadPairedExtension,
   saveAnswer,
+  savePairedExtension,
   syncExtension,
   writeBootstrap,
 } from './config.mjs';
@@ -369,15 +372,38 @@ export async function createBridge(options) {
     let pathname = '';
     let tokenOk = false;
     let originOk = false;
+    let extensionId;
+    let paired;
+    let rejectReason = '';
     try {
       const url = new URL(req.url ?? '', 'http://127.0.0.1');
       pathname = url.pathname;
       tokenOk = tokenEquals(url.searchParams.get('token'), token);
       const origin = req.headers.origin;
       if (pathname === BRIDGE_PATH) {
-        originOk =
-          origin === undefined ||
-          (typeof origin === 'string' && /^chrome-extension:\/\//i.test(origin));
+        const record = loadPairedExtension(saveDir);
+        // 换口令后旧配对作废：带新口令连上的第一个扩展重新配对。
+        paired = record !== undefined && record.token === token ? record : undefined;
+        if (origin === undefined) {
+          if (paired === undefined) {
+            // 还没记过编号，照旧放行；没有来源可记，也就不会占住配对。
+            originOk = true;
+          } else {
+            originOk = false;
+            rejectReason = '来源没带扩展编号';
+          }
+        } else if (typeof origin === 'string' && /^chrome-extension:\/\//i.test(origin)) {
+          extensionId = origin;
+          if (paired !== undefined && paired.extensionId !== extensionId) {
+            originOk = false;
+            rejectReason = '来源 ' + origin + ' 不是已配对的 ' + paired.extensionId;
+          } else {
+            originOk = true;
+          }
+        } else {
+          originOk = false;
+          rejectReason = '来源 ' + String(origin) + ' 不是扩展';
+        }
       } else if (pathname === CLIENT_PATH) {
         originOk = isLoopbackOrigin(origin);
       }
@@ -387,15 +413,31 @@ export async function createBridge(options) {
     const isBridge = pathname === BRIDGE_PATH;
     const isClient = pathname === CLIENT_PATH;
     if ((!isBridge && !isClient) || !tokenOk || !originOk) {
+      if (isBridge && rejectReason !== '') {
+        process.stderr.write(
+          'Gemini 连接器：拒绝连接，' +
+            rejectReason +
+            '；只认已配对扩展' +
+            (paired === undefined ? '' : ' ' + paired.extensionId) +
+            '。重新配对：换口令后重新连一次。\n',
+        );
+      }
       wss.handleUpgrade(req, socket, head, (ws) => {
         ws.on('error', () => undefined);
         ws.close(REJECT_CLOSE_CODE);
       });
       return;
     }
-    wss.handleUpgrade(req, socket, head, (ws) =>
-      wss.emit(isClient ? 'gemini-client' : 'connection', ws, req),
-    );
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      if (isBridge && extensionId !== undefined && paired === undefined) {
+        try {
+          savePairedExtension(saveDir, token, extensionId);
+        } catch {
+          // 记不下来下次连接再记，不因此断掉已经放行的扩展。
+        }
+      }
+      wss.emit(isClient ? 'gemini-client' : 'connection', ws, req);
+    });
   });
 
   async function close() {
