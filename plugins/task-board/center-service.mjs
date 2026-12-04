@@ -107,6 +107,11 @@ export function createCenterService({
   let storeProblem = '';
   let storeBroken = false;
   let center;
+  /** 同一请求的重放回执：带 requestId 的请求只应用一次，重复的回上次结果，不重跑、不重复记事件。 */
+  const appliedResults = new Map();
+  /** 读库时一并存下的行版本，写盘时按它做条件写；不带 rev 的存档（老代码/替身）这两样是空。 */
+  let taskRevs = {};
+  let metaRev;
   /** 重读存档、重建内存里的中心：直写桥在后台写进库的任务要重读才看得见；读不出来时留住现有内存。 */
   function reload() {
     const before = center === undefined ? null : viewSignature(view());
@@ -130,6 +135,8 @@ export function createCenterService({
       return false;
     }
     loaded = nextLoaded;
+    taskRevs = isRecord(nextLoaded?.taskRevs) ? { ...nextLoaded.taskRevs } : {};
+    metaRev = Number.isFinite(nextLoaded?.metaRev) ? nextLoaded.metaRev : undefined;
     recent = nextRecent;
     storeBroken = nextBroken;
     storeProblem = nextProblem;
@@ -162,28 +169,66 @@ export function createCenterService({
 
   reload();
 
-  function persist(result) {
-    const changed = result.changed
-      .map((id) => center.tasks.get(id))
-      .filter((task) => task !== undefined);
-    store?.save(changed, metaOf(center), result.events);
-    recent = [...recent, ...result.events].slice(-RECENT_EVENT_LIMIT);
-  }
-
-  /** 有改动才写盘、才通知：没领到、到点没人失联这类空动作不惊动界面。 */
-  function after(result) {
-    if (result.changed.length > 0 || result.events.length > 0) {
-      persist(result);
-      onChange(view(), result);
+  /**
+   * 把这次动作的结果按读到时的行版本写盘。存档层回冲突（别处刚改过这件）就重读库、在新状态上
+   * 把这次动作整个重跑一遍，最多 3 次；还冲突就回 ok:false 让调用方重试，绝不拿旧内存硬写。
+   * meta 也按 rev 写，这样别处改的暂停、露面时间不会被这边的旧内存冲掉。
+   * requestId 和任务、事件同一个事务记进台账；重复的请求不再跑动作，回上次结果。
+   */
+  function commit(requestId, run) {
+    const key = typeof requestId === 'string' && requestId !== '' ? requestId : '';
+    if (key !== '') {
+      const cached = appliedResults.get(key);
+      if (cached !== undefined) return cached;
+      if (typeof store?.isApplied === 'function' && store.isApplied(key)) {
+        const replay = { ok: true, error: '', events: [], changed: [], returned: true };
+        appliedResults.set(key, replay);
+        return replay;
+      }
     }
-    return result;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const result = run();
+      if (result.changed.length > 0 || result.events.length > 0) {
+        const changed = result.changed
+          .map((id) => center.tasks.get(id))
+          .filter((task) => task !== undefined);
+        const expected = { tasks: { ...taskRevs }, meta: metaRev };
+        const saved = store?.save(
+          changed,
+          metaOf(center),
+          result.events,
+          key === '' ? undefined : key,
+          expected,
+        );
+        if (saved !== undefined && saved.ok === false) {
+          // 别处先写了：重读库、在新状态上重跑这次动作，而不是拿旧内存把人家的覆盖掉。
+          reload();
+          continue;
+        }
+        // 写成了：本地行版本跟着往前走，下回条件写才对得上库。
+        if (saved !== undefined) {
+          for (const task of changed) {
+            taskRevs[task.id] = Number.isFinite(taskRevs[task.id]) ? taskRevs[task.id] + 1 : 1;
+          }
+          if (metaRev !== undefined) metaRev += 1;
+        }
+        recent = [...recent, ...result.events].slice(-RECENT_EVENT_LIMIT);
+        if (key !== '') appliedResults.set(key, result);
+        onChange(view(), result);
+        return result;
+      }
+      // 空动作不写盘、不惊动界面；重复请求的回执也记一下。
+      if (key !== '') appliedResults.set(key, result);
+      return result;
+    }
+    return { ok: false, error: '别处刚改过这件，请重试', events: [], changed: [] };
   }
 
   function view() {
     return { ...viewCenter(center, now()), events: recent, storeProblem };
   }
 
-  function act(name, actor, input) {
+  function act(name, actor, input, requestId) {
     const action = ACTIONS[name];
     if (action === undefined) {
       return { ok: false, error: `任务中心没有「${name}」这个动作`, events: [], changed: [] };
@@ -191,7 +236,7 @@ export function createCenterService({
     if (storeBroken && name !== 'current') {
       return { ok: false, error: storeProblem, events: [], changed: [] };
     }
-    return after(action(center, actor, input, now()));
+    return commit(requestId, () => action(center, actor, input, now()));
   }
 
   const service = {
@@ -207,12 +252,12 @@ export function createCenterService({
     followUp(taskId, memberId) {
       return followUpOf(center, taskId, memberId)?.id ?? '';
     },
-    setPaused(actor, paused) {
+    setPaused(actor, paused, requestId) {
       if (storeBroken) return { ok: false, error: storeProblem, events: [], changed: [] };
-      return after(setPaused(center, actor, paused, now()));
+      return commit(requestId, () => setPaused(center, actor, paused, now()));
     },
     /** 只记一条事件、不改任务：派活记下并没并回去这类结果。 */
-    note(actor, input) {
+    note(actor, input, requestId) {
       const record = isRecord(input) ? input : {};
       const taskId = typeof record.taskId === 'string' ? record.taskId : '';
       if (!center.tasks.has(taskId)) {
@@ -220,7 +265,7 @@ export function createCenterService({
       }
       if (storeBroken) return { ok: false, error: storeProblem, events: [], changed: [] };
       const role = actor?.role === 'dispatcher' ? '派活' : '程序';
-      return after({
+      return commit(requestId, () => ({
         ok: true,
         error: '',
         events: [
@@ -233,15 +278,15 @@ export function createCenterService({
           },
         ],
         changed: [],
-      });
+      }));
     },
-    sweep() {
+    sweep(requestId) {
       if (storeBroken) return { ok: false, error: storeProblem, events: [], changed: [] };
-      return after(sweep(center, now()));
+      return commit(requestId, () => sweep(center, now()));
     },
   };
   for (const name of Object.keys(ACTIONS)) {
-    service[name] = (actor, input) => act(name, actor, input);
+    service[name] = (actor, input, requestId) => act(name, actor, input, requestId);
   }
   return service;
 }

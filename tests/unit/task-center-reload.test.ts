@@ -1,5 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createTaskCenterStore, openStore } from '../../packages/store/src/index';
 import { createCenter, publish } from '../../plugins/task-board/center.mjs';
+import { createCenterService } from '../../plugins/task-board/center-service.mjs';
 
 interface StatePayload {
   type: string;
@@ -210,5 +216,141 @@ describe('任务中心外部直写后定时重读', () => {
     h.tick();
     expect(h.states.length).toBe(statesBefore);
     expect(h.loadCount()).toBe(loadsBefore);
+  });
+});
+
+// 两个服务实例开同一份库：写冲突时重读重算，暂停/编号/状态都不被旧内存冲掉。
+const migrationsDir = fileURLToPath(new URL('../../packages/store/migrations', import.meta.url));
+const tempDirs: string[] = [];
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+function tempDb(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'task-center-reload-'));
+  tempDirs.push(dir);
+  return join(dir, 'center.db');
+}
+function validInput(title: string) {
+  return {
+    title,
+    goal: '把事做好',
+    steps: ['第一步'],
+    verify: '跑测试全过',
+    writeScope: ['src/a.ts'],
+  };
+}
+interface ServiceLike {
+  view(): { tasks: { id: string; status?: string }[]; paused: boolean };
+  reload(): boolean;
+  setPaused(actor: unknown, paused: boolean): { ok: boolean };
+  publish(
+    actor: unknown,
+    input: unknown,
+    requestId?: string,
+  ): { ok: boolean; task: { id: string } };
+  cancel(actor: unknown, input: unknown): { ok: boolean };
+  edit(actor: unknown, input: unknown): { ok: boolean; error: string };
+}
+
+/** 同一库文件上起两个独立实例；先落一行 meta，两实例都读到同一个 rev。 */
+function paired() {
+  const path = tempDb();
+  const dbA = openStore(path, migrationsDir);
+  const dbB = openStore(path, migrationsDir);
+  const sa = createTaskCenterStore(dbA);
+  const sb = createTaskCenterStore(dbB);
+  sa.save([], { seq: 0, paused: false });
+  const a = createCenterService({ store: sa }) as ServiceLike;
+  const b = createCenterService({ store: sb }) as ServiceLike;
+  return {
+    a,
+    b,
+    sa,
+    path,
+    close: () => {
+      dbA.close();
+      dbB.close();
+    },
+  };
+}
+
+describe('任务中心服务层写冲突重读重算', () => {
+  it('A 暂停后 B 做动作，暂停不被 B 的旧内存冲掉', () => {
+    const p = paired();
+    try {
+      expect(p.a.setPaused(scheduler, true).ok).toBe(true);
+      expect(p.b.view().paused).toBe(false); // B 内存还是旧的
+      const res = p.b.publish(scheduler, validInput('B 发的活'));
+      expect(res.ok).toBe(true);
+      expect(p.b.view().paused).toBe(true); // B 重读后看见了 A 的暂停
+      expect((p.sa.load().meta as Record<string, unknown>)?.['paused']).toBe(true); // 库里保住了
+    } finally {
+      p.close();
+    }
+  });
+
+  it('A、B 各发一件，编号不重', () => {
+    const p = paired();
+    try {
+      const ra = p.a.publish(scheduler, validInput('甲的活'));
+      const rb = p.b.publish(scheduler, validInput('乙的活'));
+      expect(ra.ok).toBe(true);
+      expect(rb.ok).toBe(true);
+      expect(ra.task.id).not.toBe(rb.task.id);
+      const ids = p.sa.load().tasks.map((task: { id: string }) => task.id);
+      expect(ids).toEqual([ra.task.id, rb.task.id].sort());
+    } finally {
+      p.close();
+    }
+  });
+
+  it('B 拿旧状态交回，被重读后按新状态判', () => {
+    const p = paired();
+    try {
+      const pub = p.a.publish(scheduler, validInput('会被作废的活'));
+      const id = String(pub.task.id);
+      p.b.reload(); // B 这时读到的是 open 的旧状态
+      const viewBefore = p.b.view() as { tasks: { id: string }[] };
+      expect(viewBefore.tasks.some((task) => task.id === id)).toBe(true);
+      expect(p.a.cancel(scheduler, { taskId: id, reason: '不做了' }).ok).toBe(true);
+      // B 内存还是 open，拿旧状态去改：应因冲突重读，按已作废的新状态判失败。
+      const res = p.b.edit(scheduler, {
+        taskId: id,
+        note: '改标题',
+        changes: { title: '新标题' },
+      });
+      expect(res.ok).toBe(false);
+      expect(String(res.error)).toContain('不能再改');
+      const stored = p.sa.load().tasks as { id: string; status: string }[];
+      expect(stored.find((task) => task.id === id)?.status).toBe('cancelled');
+    } finally {
+      p.close();
+    }
+  });
+
+  it('同一 requestId 发两次只记一次事件', () => {
+    const p = paired();
+    try {
+      const input = validInput('只发一次的活');
+      const r1 = p.a.publish(scheduler, input, 'rid-dup');
+      expect(r1.ok).toBe(true);
+      const r2 = p.a.publish(scheduler, input, 'rid-dup');
+      expect(r2.ok).toBe(true);
+      expect(r2.task.id).toBe(r1.task.id); // 同一实例回上次的回执
+      // 换一个实例连同一库再发：查 task_center_applied 命中，不重跑。
+      const dbC = openStore(p.path, migrationsDir);
+      try {
+        const c = createCenterService({ store: createTaskCenterStore(dbC) });
+        expect(c.publish(scheduler, input, 'rid-dup').ok).toBe(true);
+      } finally {
+        dbC.close();
+      }
+      const published = p.sa
+        .recentEvents(50)
+        .filter((item: { kind: string }) => item.kind === 'published');
+      expect(published.length).toBe(1);
+    } finally {
+      p.close();
+    }
   });
 });
