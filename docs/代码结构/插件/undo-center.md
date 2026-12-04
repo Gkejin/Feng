@@ -39,8 +39,8 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `undoStateLabel(item, expired)` | 函数 | 撤回中心每一条写入记录的状态说明。普通写入一离开「可撤」状态 undoable 就是 false：先按状态说清是合并了、撤过了还是失效了，都不是才笼统写「不可撤回」。2026-11-30 查到先看 undoable 时，合并、撤过的条目全写成了「不可撤回」。 |
-| `checkpointStateLabel(item, expired)` | 函数 | 检查点的状态说明：回到这个点会连同它之后的步骤一起撤。 |
+| `undoStateLabel(item, expired)` | 函数 | 撤回中心每一条写入记录的状态说明。普通写入一离开「可撤」状态 undoable 就是 false：先按状态说清是并回了、撤过了还是失效了，都不是才笼统写「不可撤回」。2026-11-30 查到先看 undoable 时，合并、撤过的条目全写成了「不可撤回」。动作一律叫「撤回」，跟插件名字定稿「撤回中心」一致；写入记录现在都是危险档，撤回要先过审批。 |
+| `checkpointStateLabel(item, expired)` | 函数 | 检查点的状态说明：回到这个点会连同它之后的步骤一起撤回。 |
 
 ### `client/ui/UndoCenter.tsx`
 

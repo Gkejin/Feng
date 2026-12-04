@@ -9,17 +9,40 @@ import {
   type WorktreeUndoPreview,
 } from '@feng/contracts';
 import {
+  createStore,
   EMPTY_WORKSPACE_STORE,
   groupsCommand,
+  memberDisplayName,
   memoryCommand,
+  messageOf,
   onPluginEvent,
+  serviceRef,
+  useMemberLook,
   useService,
   useStore,
   WORKSPACE,
   worktreesCommand,
+  type StoreApi,
 } from '@host';
 import { checkpointStateLabel, undoStateLabel } from './undo-copy';
 import './undo-center.css';
+
+/** 任务中心那份账里没结束的件带标题：撤回中心只借它把任务编号换成标题，查不到就不露编号。 */
+interface CenterTitles {
+  readonly center: { readonly tasks: readonly { readonly id: string; readonly title: string }[] };
+}
+const TASK_BOARD = serviceRef<{ readonly store: StoreApi<CenterTitles> }>('task-board.usage');
+const EMPTY_TASK_BOARD = createStore<CenterTitles>(() => ({ center: { tasks: [] } }));
+
+/** 记忆页、撤回中心自己做的改动记成这几个操作者，显示成「我」（同记忆管理页）。 */
+const SELF_ACTORS = new Set(['memory-page', 'undo-center']);
+
+/** 工作副本后端回的报错按是哪一步说清：别的插件的操作出错也会传到这里，统一写「没能…」。 */
+const OP_FAILED: Readonly<Partial<Record<string, string>>> = {
+  undoWrite: '没能撤回',
+  undoCheckpoint: '没能回到这个恢复点',
+  previewUndoCheckpoint: '没能预览这个恢复点',
+};
 
 function time(value: number): string {
   return new Date(value).toLocaleString('zh-CN');
@@ -31,9 +54,24 @@ function unique(values: readonly string[]): string[] {
   );
 }
 
+/** 成员动用的工具写成一个动作，英文工具名放悬停：普通人看「跑命令」比看 bash 明白。 */
+function toolText(tool: string | undefined): string {
+  const name = (tool ?? '').trim();
+  if (name === '' || name === 'worktree-write') return '改文件';
+  if (/^git\b/i.test(name)) return '版本操作';
+  if (/bash|shell|powershell|cmd|terminal|exec|command/i.test(name)) return '跑命令';
+  if (/delete|remove|unlink/i.test(name)) return '删文件';
+  if (/write|edit|create|patch|apply|replace/i.test(name)) return '改文件';
+  if (/fetch|http|web|browser|url/i.test(name)) return '上网';
+  return '其他操作';
+}
+
 export function UndoCenter() {
   const workspace = useService(WORKSPACE);
   const data = useStore(workspace?.store ?? EMPTY_WORKSPACE_STORE);
+  const look = useMemberLook(workspace);
+  const taskBoard = useService(TASK_BOARD);
+  const centerTasks = useStore(taskBoard?.store ?? EMPTY_TASK_BOARD, (board) => board.center.tasks);
   const [memory, setMemory] = useState<readonly MemoryUndoItem[]>([]);
   const [worktreeRows, setWorktreeRows] = useState<readonly WorktreeRecord[]>([]);
   const [worktreeUndo, setWorktreeUndo] = useState<readonly WorktreeUndoItem[]>([]);
@@ -41,7 +79,8 @@ export function UndoCenter() {
     [],
   );
   const [undoPreview, setUndoPreview] = useState<WorktreeUndoPreview | null>(null);
-  const [selectedUndo, setSelectedUndo] = useState('');
+  // 撤回前先就地确认：点「撤回…」露出后果和「确认撤回」，同一时刻只确认一条。
+  const [confirming, setConfirming] = useState('');
   const [taskFilter, setTaskFilter] = useState('');
   const [memberFilter, setMemberFilter] = useState('');
   const [fromFilter, setFromFilter] = useState('');
@@ -54,19 +93,33 @@ export function UndoCenter() {
   const [refreshing, setRefreshing] = useState(false);
   const [loaded, setLoaded] = useState(false);
 
+  const memberName = (memberId: string): string =>
+    memberDisplayName(look(memberId).label, memberId);
+  const actorText = (actor: string): string =>
+    SELF_ACTORS.has(actor) || actor.startsWith('memory-panel-') ? '我' : memberName(actor);
+  const taskTitle = (taskId: string): string =>
+    centerTasks.find((task) => task.id === taskId)?.title ?? '';
+  const taskText = (taskId: string): string => {
+    const title = taskTitle(taskId);
+    return title === '' ? '' : ` · 任务「${title}」`;
+  };
+
   const refresh = useCallback(async (): Promise<void> => {
     setError('');
     setRefreshing(true);
+    // 两份清单各读各的，哪份没读到都要说出来，不让后一句盖掉前一句。
+    const problems: string[] = [];
     try {
       await memoryCommand({ op: 'undoHistory' });
-    } catch {
-      setError('记忆撤回清单没读到，请稍后重试');
+    } catch (failure: unknown) {
+      problems.push(`没能读到记忆的撤回记录：${messageOf(failure)}`);
     }
     try {
       await worktreesCommand({ op: 'undoHistory' });
-    } catch {
-      setError('工作副本的撤回清单没读到，请稍后重试');
+    } catch (failure: unknown) {
+      problems.push(`没能读到工作副本的撤回记录：${messageOf(failure)}`);
     }
+    if (problems.length > 0) setError(`${problems.join('；')}。点「刷新」再试一次`);
     setRefreshing(false);
     setLoaded(true);
   }, []);
@@ -90,7 +143,8 @@ export function UndoCenter() {
           setUndoPreview(parsedWorktrees.state.undoPreview);
         }
         if (parsedWorktrees.state.errors.length > 0) {
-          setError(`工作副本操作没成：${parsedWorktrees.state.errors.join('；')}`);
+          const failed = OP_FAILED[parsedWorktrees.state.op] ?? '工作副本没能办完这一步';
+          setError(`${failed}：${parsedWorktrees.state.errors.join('；')}`);
         }
         if (parsedWorktrees.state.notice !== undefined && parsedWorktrees.state.notice !== '') {
           setNotice(parsedWorktrees.state.notice);
@@ -104,6 +158,7 @@ export function UndoCenter() {
   const undoMemory = async (item: MemoryUndoItem): Promise<void> => {
     setBusy(item.blockId);
     setError('');
+    setNotice('');
     try {
       await memoryCommand({
         op: 'undo',
@@ -112,9 +167,12 @@ export function UndoCenter() {
         actor: 'undo-center',
         requestId: `undo-center-${Date.now()}`,
       });
+      setConfirming('');
       await refresh();
-    } catch {
-      setError('这条记忆没撤成，可能已被别人改过');
+    } catch (failure: unknown) {
+      setError(
+        `没能把「${item.label}」改回上一版：${messageOf(failure)}。可能刚被改过，点「刷新」看最新的再试`,
+      );
     } finally {
       setBusy('');
     }
@@ -126,10 +184,11 @@ export function UndoCenter() {
     setNotice('');
     try {
       await worktreesCommand({ op: 'undoWrite', id: item.id });
-      setNotice('撤销请求已送出；危险档要等任务中心批准后才真正执行');
+      setConfirming('');
+      setNotice('撤回已发出，到「审批」里批准后才会改回文件');
       await refresh();
-    } catch {
-      setError('这条工作副本的改动没撤回成功，请重试');
+    } catch (failure: unknown) {
+      setError(`没能撤回「${item.label}」：${messageOf(failure)}。再点一次「确认撤回」试试`);
     } finally {
       setBusy('');
     }
@@ -142,8 +201,8 @@ export function UndoCenter() {
     setUndoPreview(null);
     try {
       await worktreesCommand({ op: 'previewUndoCheckpoint', id: item.id });
-    } catch {
-      setError('恢复点预览没读到，请重试');
+    } catch (failure: unknown) {
+      setError(`没能预览这个恢复点：${messageOf(failure)}。再点一次「预览回到这里」试试`);
     } finally {
       setBusy('');
     }
@@ -159,11 +218,15 @@ export function UndoCenter() {
         id: preview.checkpointId,
         expectedCurrentTree: preview.expectedCurrentTree,
       });
-      setNotice('撤销请求已送出；危险档要等任务中心批准后才真正执行');
+      setNotice(
+        preview.requiresApproval
+          ? '已发出，到「审批」里批准后才会回到这个恢复点'
+          : '已发出，马上回到这个恢复点',
+      );
       setUndoPreview(null);
       await refresh();
-    } catch {
-      setError('没能回到这个恢复点，请重试');
+    } catch (failure: unknown) {
+      setError(`没能回到这个恢复点：${messageOf(failure)}。重新预览一次再试`);
     } finally {
       setBusy('');
     }
@@ -172,11 +235,12 @@ export function UndoCenter() {
   const restoreSession = async (sessionId: string, title: string): Promise<void> => {
     setBusy(sessionId);
     setError('');
+    setNotice('');
     try {
       await groupsCommand({ op: 'restoreSession', sessionId });
-      setError(`已恢复「${title}」`);
-    } catch {
-      setError(`「${title}」没恢复成，请重试`);
+      setNotice(`已恢复对话「${title}」`);
+    } catch (failure: unknown) {
+      setError(`没能恢复对话「${title}」：${messageOf(failure)}。再试一次`);
     } finally {
       setBusy('');
     }
@@ -220,7 +284,9 @@ export function UndoCenter() {
   return (
     <section className="undo-center" data-testid="undo-center">
       <div className="undo-toolbar">
-        <p>这里列出工作副本的操作和恢复点；已过期、有改动重叠或无法撤回的操作不会强行执行。</p>
+        <p>
+          工作副本改动、恢复点、记忆和归档的对话都在这里撤回；过了期限或和后来的改动撞上的，不会硬撤。
+        </p>
         <button className="ctl" type="button" disabled={refreshing} onClick={() => void refresh()}>
           {refreshing ? '正在刷新…' : '刷新'}
         </button>
@@ -235,7 +301,7 @@ export function UndoCenter() {
           {notice}
         </p>
       ) : null}
-      <div className="undo-filters" aria-label="撤回记录筛选">
+      <div className="undo-filters" aria-label="筛选工作副本改动和恢复点">
         <label>
           任务
           <select
@@ -246,7 +312,7 @@ export function UndoCenter() {
             <option value="">全部任务</option>
             {taskOptions.map((taskId) => (
               <option key={taskId} value={taskId}>
-                {taskId}
+                {taskTitle(taskId) === '' ? `任务 ${taskId}` : taskTitle(taskId)}
               </option>
             ))}
           </select>
@@ -261,13 +327,13 @@ export function UndoCenter() {
             <option value="">全部成员</option>
             {memberOptions.map((memberId) => (
               <option key={memberId} value={memberId}>
-                {memberId}
+                {memberName(memberId)}
               </option>
             ))}
           </select>
         </label>
         <label>
-          从
+          开始时间
           <input
             type="datetime-local"
             data-testid="undo-filter-from"
@@ -276,7 +342,7 @@ export function UndoCenter() {
           />
         </label>
         <label>
-          到
+          结束时间
           <input
             type="datetime-local"
             data-testid="undo-filter-to"
@@ -285,9 +351,9 @@ export function UndoCenter() {
           />
         </label>
       </div>
-      <h3>工作副本动作</h3>
+      <h3>工作副本改动</h3>
       {filteredUndo.length === 0 ? (
-        <p className="undo-empty">{loaded ? '没有符合筛选条件的工作副本操作。' : '正在读…'}</p>
+        <p className="undo-empty">{loaded ? '没有符合筛选条件的工作副本改动。' : '正在读…'}</p>
       ) : null}
       <ul className="undo-list worktree-undo-list">
         {filteredUndo.map((item) => {
@@ -302,58 +368,69 @@ export function UndoCenter() {
             >
               <div className="undo-item-body">
                 <strong>{item.label}</strong>
-                <span>
-                  {item.memberId} · 任务 {item.taskId} · {item.tool ?? 'worktree-write'} ·{' '}
-                  {time(item.createdAt)}
+                <span title={item.tool ?? ''}>
+                  {memberName(item.memberId)} · {toolText(item.tool)}
+                  {taskText(item.taskId)} · {time(item.createdAt)}
                 </span>
-                <p>
-                  对象：{item.relativePath}（{item.path}）
-                </p>
+                {item.relativePath === '' ? null : (
+                  <p>
+                    文件：<span title={item.path}>{item.relativePath}</span>
+                  </p>
+                )}
                 <p>影响：{item.impact}</p>
                 {item.kind === 'external' ? null : (
                   <>
                     <p className="undo-preview">
-                      写入前：{item.beforePreview === '' ? '没有这个文件' : item.beforePreview}
+                      改之前：{item.beforePreview === '' ? '没有这个文件' : item.beforePreview}
                     </p>
-                    <p className="undo-preview">写入后：{item.afterPreview}</p>
+                    <p className="undo-preview">改之后：{item.afterPreview}</p>
                   </>
                 )}
                 <span className={canUndo ? 'undo-risk' : 'undo-muted'}>
                   {undoStateLabel(item, expired)}
-                  {canUndo ? ` · 撤销截止 ${time(item.deadline)}` : ''}
+                  {canUndo ? `，${time(item.deadline)} 前有效` : ''}
                 </span>
               </div>
-              <div className="undo-actions">
-                {canUndo ? (
-                  <>
+              {canUndo ? (
+                <div className="undo-actions">
+                  {confirming === item.id ? (
+                    <>
+                      <span className="undo-muted">
+                        文件会改回改之前的样子，要先在「审批」里批准
+                      </span>
+                      <button
+                        className="ctl"
+                        type="button"
+                        data-testid="worktree-undo-run"
+                        aria-label={`确认撤回「${item.label}」`}
+                        disabled={busy !== ''}
+                        onClick={() => void undoWorktree(item)}
+                      >
+                        {busy === item.id ? '正在撤回…' : '确认撤回'}
+                      </button>
+                      <button className="ctl" type="button" onClick={() => setConfirming('')}>
+                        不撤
+                      </button>
+                    </>
+                  ) : (
                     <button
                       className="ctl"
                       type="button"
-                      aria-pressed={selectedUndo === item.id}
-                      onClick={() => setSelectedUndo(item.id)}
+                      aria-label={`撤回「${item.label}」`}
+                      disabled={busy !== ''}
+                      onClick={() => setConfirming(item.id)}
                     >
-                      选中
+                      撤回…
                     </button>
-                    <button
-                      className="ctl"
-                      type="button"
-                      data-testid="worktree-undo-run"
-                      disabled={selectedUndo !== item.id || busy !== ''}
-                      onClick={() => void undoWorktree(item)}
-                    >
-                      {busy === item.id ? '正在撤回…' : '撤销（需审批）'}
-                    </button>
-                  </>
-                ) : (
-                  <span className="undo-muted">不从这里回滚</span>
-                )}
-              </div>
+                  )}
+                </div>
+              ) : null}
             </li>
           );
         })}
       </ul>
       <h3>恢复点</h3>
-      <p className="undo-empty">选一个点预览；确认后会把该点之后的步骤一起撤回去。</p>
+      <p className="undo-empty">选一个点预览；确认后，这个点之后的改动会一起撤回。</p>
       {filteredCheckpoints.length === 0 ? (
         <p className="undo-empty">{loaded ? '没有符合筛选条件的恢复点。' : '正在读…'}</p>
       ) : null}
@@ -370,8 +447,9 @@ export function UndoCenter() {
             >
               <div className="undo-item-body">
                 <strong>{item.label}</strong>
-                <span>
-                  {item.memberId} · 任务 {item.taskId} · {item.tool} · {time(item.createdAt)}
+                <span title={item.tool}>
+                  {memberName(item.memberId)} · {toolText(item.tool)}
+                  {taskText(item.taskId)} · {time(item.createdAt)}
                 </span>
                 <span className={canUndo ? 'undo-risk' : 'undo-muted'}>
                   {checkpointStateLabel(item, expired)}
@@ -382,10 +460,11 @@ export function UndoCenter() {
                   className="ctl"
                   type="button"
                   data-testid="worktree-checkpoint-preview"
+                  aria-label={`预览回到「${item.label}」这个恢复点`}
                   disabled={!canUndo || busy !== ''}
                   onClick={() => void previewCheckpoint(item)}
                 >
-                  {busy === `preview:${item.id}` ? '预览中…' : '预览回到这里'}
+                  {busy === `preview:${item.id}` ? '正在读预览…' : '预览回到这里'}
                 </button>
               </div>
             </li>
@@ -394,13 +473,14 @@ export function UndoCenter() {
       </ul>
       {undoPreview !== null ? (
         <section className="undo-checkpoint-preview" data-testid="worktree-undo-preview">
-          <h4>回到这个恢复点会撤回这些文件的改动</h4>
+          <h4>回到这个恢复点，会撤回这些文件的改动</h4>
           <p>
-            {undoPreview.label} · {undoPreview.memberId} · 任务 {undoPreview.taskId}
+            {undoPreview.label} · {memberName(undoPreview.memberId)}
+            {taskText(undoPreview.taskId)}
           </p>
           {undoPreview.blocked ? (
             <p className="undo-error" role="alert">
-              不可撤回：{undoPreview.reason}
+              回不到这个恢复点：{undoPreview.reason}
             </p>
           ) : (
             <>
@@ -414,7 +494,9 @@ export function UndoCenter() {
                 </ul>
               )}
               <p>
-                {undoPreview.requiresApproval ? '需要审批确认后才会恢复文件。' : '不需要审批。'}
+                {undoPreview.requiresApproval
+                  ? '要先在「审批」里批准，批准后才会改回这些文件。'
+                  : '不用审批，确认后马上改回这些文件。'}
               </p>
               <button
                 className="ctl"
@@ -423,37 +505,65 @@ export function UndoCenter() {
                 disabled={busy !== '' || undoPreview.blocked}
                 onClick={() => void undoCheckpoint(undoPreview)}
               >
-                {busy === undoPreview.checkpointId ? '正在撤回…' : '确认回到恢复点（要你批准）'}
+                {busy === undoPreview.checkpointId
+                  ? '正在撤回…'
+                  : undoPreview.requiresApproval
+                    ? '确认回到这个恢复点（需审批）'
+                    : '确认回到这个恢复点'}
               </button>
             </>
           )}
+          <button className="ctl" type="button" onClick={() => setUndoPreview(null)}>
+            不回了
+          </button>
         </section>
       ) : null}
-      <h3>记忆撤回</h3>
-      {memory.length === 0 ? <p className="undo-empty">没有可撤回的记忆改动。</p> : null}
+      <h3>记忆</h3>
+      {memory.length === 0 ? (
+        <p className="undo-empty">{loaded ? '没有能撤回的记忆改动。' : '正在读…'}</p>
+      ) : null}
       <ul className="undo-list">
         {memory.map((item) => (
           <li key={item.blockId}>
             <div>
               <strong>{item.label}</strong>
               <span>
-                {item.actor} · {time(item.createdAt)}
+                {actorText(item.actor)} · {time(item.createdAt)}
               </span>
-              <p>{item.afterText === '' ? '清空内容' : item.afterText.slice(0, 120)}</p>
+              <p>{item.afterText === '' ? '（改成了空白）' : item.afterText.slice(0, 120)}</p>
             </div>
-            <button
-              className="ctl"
-              type="button"
-              disabled={busy !== ''}
-              onClick={() => void undoMemory(item)}
-            >
-              {busy === item.blockId ? '撤回中…' : '回到上一版'}
-            </button>
+            {confirming === `memory:${item.blockId}` ? (
+              <div className="undo-actions">
+                <span className="undo-muted">现在的内容会换成上一版</span>
+                <button
+                  className="ctl"
+                  type="button"
+                  aria-label={`确认把「${item.label}」改回上一版`}
+                  disabled={busy !== ''}
+                  onClick={() => void undoMemory(item)}
+                >
+                  {busy === item.blockId ? '正在撤回…' : '确认改回'}
+                </button>
+                <button className="ctl" type="button" onClick={() => setConfirming('')}>
+                  不改
+                </button>
+              </div>
+            ) : (
+              <button
+                className="ctl"
+                type="button"
+                aria-label={`把「${item.label}」改回上一版`}
+                disabled={busy !== ''}
+                onClick={() => setConfirming(`memory:${item.blockId}`)}
+              >
+                回到上一版…
+              </button>
+            )}
           </li>
         ))}
       </ul>
-      <h3>归档对话恢复</h3>
-      {archived.length === 0 ? <p className="undo-empty">没有已归档对话。</p> : null}
+      <h3>归档的对话</h3>
+      {archived.length === 0 ? <p className="undo-empty">没有归档的对话。</p> : null}
       <ul className="undo-list">
         {archived.map((session) => (
           <li key={session.id}>
@@ -464,10 +574,11 @@ export function UndoCenter() {
             <button
               className="ctl"
               type="button"
+              aria-label={`恢复对话「${session.title}」`}
               disabled={busy !== ''}
               onClick={() => void restoreSession(session.id, session.title)}
             >
-              {busy === session.id ? '恢复中…' : '恢复对话'}
+              {busy === session.id ? '正在恢复…' : '恢复对话'}
             </button>
           </li>
         ))}

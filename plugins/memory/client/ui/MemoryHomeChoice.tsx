@@ -29,9 +29,13 @@ export function MemoryHomeChoiceDialog({ connected }: { readonly connected: bool
         const result = await chooseMemoryHome('blank');
         if (!alive) return;
         if (result.ok) setDir(result.dir ?? state.dir);
-        else setProblem(result.reason ?? '记忆文件夹没建成，到设置的「记忆」里再选一次');
+        else
+          setProblem(
+            `没能建好记忆文件夹：${result.reason ?? '没收到原因'}。到设置的「记忆」里再选一次`,
+          );
       } catch (error: unknown) {
-        if (alive) setProblem(messageOf(error));
+        if (alive)
+          setProblem(`没能建好记忆文件夹：${messageOf(error)}。到设置的「记忆」里再选一次`);
       }
     })();
     return () => {
@@ -51,9 +55,10 @@ export function MemoryHomeChoiceDialog({ connected }: { readonly connected: bool
     try {
       const result = await chooseMemoryHome('existing');
       if (result.ok) close();
-      else if (result.canceled !== true) setProblem(result.reason ?? '没换成，再试一次');
+      else if (result.canceled !== true)
+        setProblem(`没能换成这个文件夹：${result.reason ?? '没收到原因'}。再选一次`);
     } catch (error: unknown) {
-      setProblem(messageOf(error));
+      setProblem(`没能换成这个文件夹：${messageOf(error)}。再选一次`);
     } finally {
       setBusy(false);
     }

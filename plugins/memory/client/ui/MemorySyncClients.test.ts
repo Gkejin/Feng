@@ -23,11 +23,11 @@ describe('成员页记忆同步客户端状态', () => {
     const html = renderToStaticMarkup(
       createElement(MemorySyncClients, { clients, sync: null, error: '' }),
     );
-    expect(html).toContain('记忆同步到的客户端');
+    expect(html).toContain('记忆同步到的 AI 应用');
     expect(html).toContain('data-memory-client="claude" data-status="installed"');
     expect(html).toContain('已安装 · 已勾选');
     expect(html).toContain('data-memory-client="codex" data-status="missing"');
-    expect(html).toContain('没装');
+    expect(html).toContain('未安装');
     expect(html).toContain('data-memory-client="feng" data-status="error"');
     expect(html).toContain('同步出错');
     expect(html).toContain('技能目录不可写');

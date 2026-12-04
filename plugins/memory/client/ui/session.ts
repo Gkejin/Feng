@@ -64,6 +64,16 @@ const TOOL_OPS: ReadonlySet<string> = new Set([
   'ignoreRepeatedConclusion',
 ]);
 
+/** 这几种回包出错时说清是哪件事没做成（报错一律「没能…：原因」）。 */
+const TOOL_OP_TEXT: Readonly<Partial<Record<string, string>>> = {
+  health: '做规则体检',
+  reviewSessions: '复查对话',
+  magpieCandidates: '读 Magpie 建议',
+  clients: '读各 AI 应用的同步状态',
+  remoteSync: '上传到远程仓库',
+  ignoreRepeatedConclusion: '忽略这条建议',
+};
+
 type Dict = Record<string, unknown>;
 
 export interface MemoryBridge {
@@ -122,7 +132,7 @@ async function command(payload: Record<string, unknown>): Promise<void> {
       reviewLoading: false,
       magpieLoading: false,
       remoteLoading: false,
-      actionError: '记忆命令没发出去：' + reasonOf(error),
+      actionError: `没能发给「记忆管理」：${reasonOf(error)}。稍后再试`,
     });
   }
 }
@@ -185,7 +195,7 @@ export function saveRemoteSettings(): void {
   void saveRemoteValues()
     .then(() => patch({ remoteLoading: false, notice: '远程同步设置已保存' }))
     .catch((error) =>
-      patch({ remoteLoading: false, remoteError: '远程设置没存上：' + reasonOf(error) }),
+      patch({ remoteLoading: false, remoteError: `没能保存远程同步设置：${reasonOf(error)}` }),
     );
 }
 
@@ -196,7 +206,10 @@ export function pushRemoteNow(): void {
   void saveRemoteValues()
     .then(() => command({ op: 'remoteSync' }))
     .catch((error) =>
-      patch({ remoteLoading: false, remoteError: '远程设置没存上：' + reasonOf(error) }),
+      patch({
+        remoteLoading: false,
+        remoteError: `没能保存远程同步设置，这次没上传：${reasonOf(error)}`,
+      }),
     );
 }
 
@@ -223,7 +236,7 @@ function receive(event: Dict): void {
       state.op === 'remoteSync' && state.remoteSync !== undefined ? '' : before.remoteError,
     actionError:
       state.code !== undefined && !magpieOff && TOOL_OPS.has(state.op)
-        ? '没做成：' + (state.error ?? '请重试')
+        ? `没能${TOOL_OP_TEXT[state.op] ?? '办成这件事'}：${state.error ?? '没收到原因'}。再试一次`
         : before.actionError,
   });
 }

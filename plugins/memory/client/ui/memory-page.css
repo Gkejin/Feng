@@ -355,6 +355,19 @@
   flex: none;
 }
 
+/* 「回到上一版」就地确认：一句后果加两个按钮，窄时整组换行，不挤标题 */
+.memory-undo-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: var(--space-1) var(--space-3);
+  max-width: 50%;
+  color: var(--c-fg-subtle);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
 .memory-sheet-empty {
   display: grid;
   place-items: center;

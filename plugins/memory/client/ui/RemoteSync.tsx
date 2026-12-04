@@ -30,10 +30,10 @@ export function RemoteSyncPanel({
       data-testid="memory-remote"
       aria-busy={loading}
     >
-      <strong>远程 Git 同步（可选）</strong>
+      <strong>上传到自己的 Git 仓库（可选）</strong>
       <p>
-        填自己的 Git 仓库地址，登录交给系统 Git 凭据管理器；地址里不要写用户名、口令或令牌。
-        不填地址时只在本机同步。
+        填自己的 Git 仓库地址，登录由 Git 自带的凭据工具弹窗完成；地址里别写账号、密码或令牌。
+        不填地址时记忆只存在这台电脑上。
       </p>
       <label className="memory-field">
         仓库地址
@@ -54,7 +54,7 @@ export function RemoteSyncPanel({
           onChange={(event) => onAutoChange(event.target.checked)}
           data-testid="memory-remote-auto"
         />
-        <span>保存记忆后自动推送</span>
+        <span>保存记忆后自动上传</span>
       </label>
       <div className="memory-actions">
         <button
@@ -73,7 +73,7 @@ export function RemoteSyncPanel({
           disabled={loading}
           data-testid="memory-remote-push"
         >
-          {loading ? '上传中…' : '立即上传'}
+          {loading ? '正在上传…' : '立即上传'}
         </button>
       </div>
       {error !== '' ? (
@@ -84,20 +84,22 @@ export function RemoteSyncPanel({
       {result === null ? null : (
         <div data-testid="memory-remote-status" data-status={result.status}>
           {result.status === 'disabled' ? (
-            <p className="memory-hint">没填仓库地址：记忆只在本机同步。</p>
+            <p className="memory-hint">没填仓库地址：记忆只存在这台电脑上。</p>
           ) : null}
           {result.status === 'synced' ? (
-            <p className="memory-hint">
-              已同步到 {result.remote}
-              {result.commit === undefined ? '' : `（提交 ${result.commit}）`}
+            <p
+              className="memory-hint"
+              title={result.commit === undefined ? undefined : `提交 ${result.commit}`}
+            >
+              已上传到 {result.remote}
             </p>
           ) : null}
           {result.status === 'up-to-date' ? (
-            <p className="memory-hint">远程记忆已是最新，这次没有新改动。</p>
+            <p className="memory-hint">仓库里已是最新，这次没有新改动要上传。</p>
           ) : null}
           {result.status === 'error' ? (
             <div className="memory-remote-failure is-error" role="alert">
-              <p>{result.error ?? '远程同步没做成'}</p>
+              <p>没能上传：{result.error ?? '没收到原因'}</p>
               {result.hint === undefined ? null : <p>{result.hint}</p>}
             </div>
           ) : null}
@@ -106,7 +108,7 @@ export function RemoteSyncPanel({
               {result.steps.map((step) => (
                 <li key={step.id} data-step={step.id} data-status={step.status}>
                   <span className="memory-remote-step-name">{step.label}</span>
-                  <span>{step.message === '' ? '没走到' : step.message}</span>
+                  <span>{step.message === '' ? '没执行到这一步' : step.message}</span>
                   {step.hint === undefined ? null : (
                     <span className="memory-remote-fix">{step.hint}</span>
                   )}

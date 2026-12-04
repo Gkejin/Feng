@@ -11,12 +11,37 @@ import {
 } from './session';
 import { RemoteSyncPanel } from './RemoteSync';
 import { memoryHash } from './memory-hash';
-import { baseName } from '@host';
+import { baseName, EMPTY_WORKSPACE_STORE, messageOf, useService, useStore, WORKSPACE } from '@host';
 
 function clock(value: number): string {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return '—';
   return `${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+/** Magpie 给的分类多是英文词：认得的换成中文，本来就是中文的照写，认不得的不显示。 */
+const MAGPIE_KIND_TEXT: Readonly<Partial<Record<string, string>>> = {
+  preference: '偏好',
+  fact: '事实',
+  rule: '规矩',
+  correction: '纠正',
+  habit: '习惯',
+  profile: '个人情况',
+  project: '项目',
+  instruction: '要求',
+  feedback: '反馈',
+};
+
+function kindText(kind: string): string {
+  const mapped = MAGPIE_KIND_TEXT[kind.trim().toLowerCase()];
+  if (mapped !== undefined) return mapped;
+  return /\p{Script=Han}/u.test(kind) ? kind.trim() : '';
+}
+
+/** 建议里的一句话太长时，读屏名只取开头一段，够分清是哪一条。 */
+function brief(text: string): string {
+  const flat = text.replace(/\s+/gu, ' ').trim();
+  return flat.length > 20 ? `${flat.slice(0, 20)}…` : flat;
 }
 
 /** 旧版存在 localStorage 的忽略编号只搬一次，之后由插件按数据文件夹保存。 */
@@ -44,9 +69,16 @@ export function MemoryCheckTools({
 }: {
   readonly bridge: MemoryBridge;
   readonly state: MemoryUiState;
-  /** 把一条建议填进新记忆，由记忆页打开编辑，确认后再提交。 */
+  /** 把一条建议填进新便签，由记忆页打开编辑，确认后再提交。 */
   readonly onSuggest: (text: string, label: string) => void;
 }) {
+  const workspace = useService(WORKSPACE);
+  const sessions = useStore(workspace?.store ?? EMPTY_WORKSPACE_STORE, (data) => data.sessions);
+  // 出处写对话标题；对话删了、查不到标题的写时刻，不露一长串对话编号。
+  const sourceText = (source: { readonly sessionId: string; readonly at: number }): string => {
+    const title = sessions.find((session) => session.id === source.sessionId)?.title ?? '';
+    return title === '' ? `${clock(source.at)} 的对话` : `「${title}」（${clock(source.at)}）`;
+  };
   const migrated = useRef(false);
   useEffect(() => {
     if (migrated.current) return;
@@ -95,7 +127,7 @@ export function MemoryCheckTools({
       ) : null}
       <section className="memory-health" data-testid="memory-health-report" aria-live="polite">
         {state.health === null ? (
-          <strong>{state.healthLoading ? '规则体检中…' : '规则体检还没跑'}</strong>
+          <strong>{state.healthLoading ? '正在做规则体检…' : '还没做规则体检'}</strong>
         ) : (
           <>
             <strong>
@@ -131,14 +163,14 @@ export function MemoryCheckTools({
       </section>
       <section className="memory-health" data-testid="memory-session-report" aria-live="polite">
         {state.review === null ? (
-          <strong>{state.reviewLoading ? '对话复查中…' : '对话复查还没跑'}</strong>
+          <strong>{state.reviewLoading ? '正在复查对话…' : '还没复查对话'}</strong>
         ) : (
           <>
             <strong>
-              对话复查：读了 {state.review.sessionsScanned} 份，发现 {state.review.issues.length}{' '}
-              条提醒
+              对话复查：看了 {state.review.sessionsScanned} 个对话，发现{' '}
+              {state.review.issues.length} 条提醒
             </strong>
-            {state.review.issues.length === 0 ? <p>没有发现明显的工具失败或超长对话。</p> : null}
+            {state.review.issues.length === 0 ? <p>没有发现明显出错或太长的对话。</p> : null}
             <ul>
               {state.review.issues.map((issue, index) => (
                 <li
@@ -157,24 +189,22 @@ export function MemoryCheckTools({
                     <span>
                       {suggestion.text}（{suggestion.count} 个对话）
                       <span className="memory-suggestion-sources">
-                        {/* 对话编号多是一长串，露前 8 位够认，时刻帮着对上是哪一次。 */}
-                        出自{' '}
-                        {suggestion.sessions
-                          .map((source) => `${source.sessionId.slice(0, 8)}（${clock(source.at)}）`)
-                          .join('、')}
+                        出自 {suggestion.sessions.map(sourceText).join('、')}
                       </span>
                     </span>
                     <span className="memory-actions">
                       <button
                         className="ctl"
                         type="button"
+                        aria-label={`记为便签：${brief(suggestion.text)}`}
                         onClick={() => onSuggest(suggestion.text, suggestion.suggestedLabel)}
                       >
-                        记为记忆
+                        记为便签
                       </button>
                       <button
                         className="ctl"
                         type="button"
+                        aria-label={`忽略建议：${brief(suggestion.text)}`}
                         data-testid="memory-suggestion-ignore"
                         onClick={() => ignore(suggestion.id)}
                       >
@@ -195,7 +225,7 @@ export function MemoryCheckTools({
             <p>要看 Magpie 里等你确认的记忆，到设置的「记忆」里打开「接入 Magpie 记忆」。</p>
           </>
         ) : state.magpie === null ? (
-          <strong>{state.magpieLoading ? '正在读 Magpie 建议…' : 'Magpie 建议还没读'}</strong>
+          <strong>{state.magpieLoading ? '正在读 Magpie 建议…' : '还没读 Magpie 建议'}</strong>
         ) : (
           <>
             <strong>Magpie 待确认建议：{state.magpie.length} 条</strong>
@@ -203,14 +233,16 @@ export function MemoryCheckTools({
             {state.magpie.map((candidate) => (
               <div key={candidate.id} className="memory-suggestion">
                 <span>
-                  {candidate.text}（{candidate.kind}）
+                  {candidate.text}
+                  {kindText(candidate.kind) === '' ? '' : `（${kindText(candidate.kind)}）`}
                 </span>
                 <button
                   className="ctl"
                   type="button"
+                  aria-label={`记为便签：${brief(candidate.text)}`}
                   onClick={() => onSuggest(candidate.text, candidate.text.slice(0, 24))}
                 >
-                  记为记忆
+                  记为便签
                 </button>
               </div>
             ))}
@@ -237,8 +269,8 @@ export function MemorySyncTools({
     try {
       await bridge.patchSettings({ 'memory.syncClients': next });
       refreshClients();
-    } catch {
-      setClientError('客户端勾选没存上，请重试');
+    } catch (error: unknown) {
+      setClientError(`没能改要同步的 AI 应用：${messageOf(error)}。再勾一次试试`);
     }
   };
   return (
@@ -250,8 +282,10 @@ export function MemorySyncTools({
       ) : null}
       {state.notice !== '' ? <p className="memory-hint">{state.notice}</p> : null}
       <section className="memory-health" data-testid="memory-clients">
-        <strong>同步到 AI 客户端</strong>
-        <p>勾选的客户端在保存记忆后更新托管的那一块；没勾的一个字都不改。</p>
+        <strong>同步到其他 AI 应用</strong>
+        <p>
+          勾上的 AI 应用，保存记忆后只更新风写进去的那一段，它们原来的内容不动；没勾的一个字都不改。
+        </p>
         {state.clients.map((client) => (
           <label key={client.id} className="memory-client">
             <input
@@ -261,7 +295,7 @@ export function MemorySyncTools({
               onChange={() => void toggleClient(client.id)}
             />
             <span>
-              {client.label} · {client.installed ? '已安装' : '没装'}
+              {client.label} · {client.installed ? '已安装' : '未安装'}
             </span>
           </label>
         ))}
@@ -274,7 +308,7 @@ export function MemorySyncTools({
       ) : null}
       {state.sync?.status === 'synced' ? (
         <p className="memory-hint" data-testid="memory-sync-ok">
-          已同步到 {state.sync.path}
+          已同步到 <span title={state.sync.path}>{baseName(state.sync.path)}</span>
         </p>
       ) : null}
       {state.sync?.steps !== undefined && state.sync.steps.length > 0 ? (

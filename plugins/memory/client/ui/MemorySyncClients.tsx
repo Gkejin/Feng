@@ -1,5 +1,15 @@
 import type { MemoryClientStatus, MemorySyncResult } from '@feng/contracts';
 
+/** 路径只写最后一段，完整路径放悬停，免得一串本机路径占满一行。 */
+function lastPart(path: string): string {
+  return (
+    path
+      .split(/[\\/]/u)
+      .filter((part) => part !== '')
+      .at(-1) ?? path
+  );
+}
+
 export interface MemorySyncClientsProps {
   readonly clients: readonly MemoryClientStatus[];
   readonly sync: MemorySyncResult | null;
@@ -10,7 +20,7 @@ export interface MemorySyncClientsProps {
 export function MemorySyncClients({ clients, sync, error }: MemorySyncClientsProps) {
   return (
     <div className="settings-member-tier" data-testid="memory-sync-clients">
-      <h3 className="settings-member-tier-title">记忆同步到的客户端</h3>
+      <h3 className="settings-member-tier-title">记忆同步到的 AI 应用</h3>
       <div className="settings-member-list">
         {clients.map((client) => {
           const status = !client.installed
@@ -19,7 +29,7 @@ export function MemorySyncClients({ clients, sync, error }: MemorySyncClientsPro
               ? 'installed'
               : 'error';
           const statusText = !client.installed
-            ? '没装'
+            ? '未安装'
             : client.error === undefined
               ? client.selected
                 ? '已安装 · 已勾选'
@@ -46,12 +56,15 @@ export function MemorySyncClients({ clients, sync, error }: MemorySyncClientsPro
                 <span className="settings-member-duty-label">{statusText}</span>
               </div>
               <p className="settings-member-description">
-                {!client.installed
-                  ? '这台电脑上没装这个 AI 应用，不会同步给它。'
-                  : (client.error ??
-                    (client.path === ''
-                      ? '风自带这项功能，不需要同步到其他 AI 应用的文件夹。'
-                      : client.path))}
+                {!client.installed ? (
+                  '这台电脑上没装这个 AI 应用，不会同步给它。'
+                ) : (client.error ?? '') !== '' ? (
+                  `没能同步给它：${client.error ?? ''}`
+                ) : client.path === '' ? (
+                  '风自带这项功能，不需要同步到其他 AI 应用的文件夹。'
+                ) : (
+                  <span title={client.path}>同步到它的 {lastPart(client.path)}</span>
+                )}
               </p>
               {client.hint === undefined ? null : (
                 <p className="settings-field-error settings-member-save-error" role="alert">
@@ -64,13 +77,13 @@ export function MemorySyncClients({ clients, sync, error }: MemorySyncClientsPro
       </div>
       {sync?.status === 'error' ? (
         <p className="settings-field-error" role="alert">
-          {sync.error ?? '本机同步没做成'}
+          没能同步到这台电脑上的 AI 应用：{sync.error ?? '没收到原因'}
           {sync.hint === undefined ? '' : '；' + sync.hint}
         </p>
       ) : null}
       {error === '' ? null : (
         <p className="settings-field-error" role="alert">
-          客户端状态读不到：{error}
+          没能读到各 AI 应用的同步状态：{error}
         </p>
       )}
     </div>

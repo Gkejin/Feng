@@ -14,6 +14,7 @@ import {
 import {
   EMPTY_WORKSPACE_STORE,
   Icon,
+  memberDisplayName,
   messageOf,
   useMemberLook,
   useService,
@@ -41,7 +42,7 @@ const MEDIUM_LAYOUT = '(max-width: 1279.98px)';
 
 /** 等记忆插件回话的上限：搜项目资料要读不少文件，留足时间；过了还没回就报原因，不一直转圈。 */
 const REPLY_TIMEOUT_MS = 30_000;
-const NO_REPLY = '记忆插件没回话：到设置里看它有没有被关掉，开着的话重开风再试';
+const NO_REPLY = '「记忆管理」插件没有回话，到设置的「插件」里看看它开着没有；开着的话重启风再试';
 
 /** 地址里的一处位置写成一个键：同一个键已经打开过，就不再打开一遍。 */
 function targetKey(target: MemoryPageTarget): string {
@@ -93,11 +94,13 @@ function clock(value: number): string {
 type NameOf = (id: string) => string;
 
 function actorText(actor: string, memberName: NameOf): string {
-  if (actor === PAGE_ACTOR || actor.startsWith('memory-panel-')) return '我';
-  return actor === '' ? '未知操作者' : memberName(actor);
+  if (actor === PAGE_ACTOR || actor === 'undo-center' || actor.startsWith('memory-panel-')) {
+    return '我';
+  }
+  return memberName(actor);
 }
 
-/** 一块记忆归谁：成员私有、某个群的，还是各小组共用；名字从群和成员名单里查，查不到才露编号。 */
+/** 一条便签归谁：成员私有、某个群的，还是各小组共用；名字从群和成员名单里查，查不到写「未知成员」「未知小组」。 */
 function scopeText(
   block: Pick<MemoryBlock, 'scope' | 'groupId' | 'memberId'>,
   groupName: NameOf,
@@ -206,16 +209,22 @@ function mcpState(entry: UserMcpEntry): 'problem' | 'off' | 'on' {
   return entry.enabled ? 'on' : 'off';
 }
 
+/** 一份外部工具在左栏的说明：有说明写说明，没有只写开着还是关着；启动命令和网址放悬停（mcpDetail）。 */
 function mcpNote(entry: UserMcpEntry): string {
   if (entry.problem !== undefined) return `用不了：${entry.problem}`;
-  const what =
-    entry.description ??
-    (entry.server === undefined
+  const what = entry.description ?? '';
+  if (!entry.enabled) return `关着${what === '' ? '' : `：${what}`}`;
+  return what === '' ? '开着' : what;
+}
+
+function mcpDetail(entry: UserMcpEntry): string {
+  const how =
+    entry.server === undefined
       ? ''
       : 'url' in entry.server
         ? entry.server.url
-        : entry.server.command);
-  return entry.enabled ? what : `关着${what === '' ? '' : `：${what}`}`;
+        : entry.server.command;
+  return how === '' ? entry.file : `${entry.file}\n${how}`;
 }
 
 function isDocument(value: unknown): value is DocumentView {
@@ -251,8 +260,8 @@ export function MemoryPage({
   const workspace = useService(WORKSPACE);
   const groups = useStore(workspace?.store ?? EMPTY_WORKSPACE_STORE, (data) => data.groups);
   const look = useMemberLook(workspace);
-  const memberName: NameOf = (id) => look(id).label;
-  const groupName: NameOf = (id) => groups.find((group) => group.id === id)?.name ?? id;
+  const memberName: NameOf = (id) => memberDisplayName(look(id).label, id);
+  const groupName: NameOf = (id) => groups.find((group) => group.id === id)?.name ?? '未知小组';
   const [panel, setPanel] = useState<'check' | 'sync' | null>(null);
   const [sideOpen, setSideOpen] = useState(false);
   const railRef = useRef<HTMLButtonElement | null>(null);
@@ -276,7 +285,10 @@ export function MemoryPage({
   const [hits, setHits] = useState<readonly SearchHit[]>([]);
   const [query, setQuery] = useState('');
   const [fullQuery, setFullQuery] = useState('');
-  const [busy, setBusy] = useState(false);
+  // 正在做的事写成一句（正在保存、正在搜索…），空串就是闲着；状态栏照它说，不一律写「写回」。
+  const [busy, setBusy] = useState('');
+  // 「回到上一版」先就地确认：现在的内容会被换掉。
+  const [confirmUndo, setConfirmUndo] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
@@ -377,7 +389,7 @@ export function MemoryPage({
   }, [rulesPath, run]);
 
   useEffect(() => {
-    void refreshBlocks().catch((cause) => setError(messageOf(cause)));
+    void refreshBlocks().catch((cause) => setError(`没能读到便签：${messageOf(cause)}`));
   }, [refreshBlocks]);
   useEffect(() => {
     void refreshRules().catch(() => undefined);
@@ -399,10 +411,12 @@ export function MemoryPage({
   const toggleLoadRules = (): void => {
     const next = !loadRules;
     setLoadRules(next);
-    void Promise.resolve(bridge.patchSettings({ 'memory.loadRules': next })).catch(() => {
-      setLoadRules(!next);
-      setError('「新对话带上通用记忆」没存上，请重试');
-    });
+    void Promise.resolve(bridge.patchSettings({ 'memory.loadRules': next })).catch(
+      (cause: unknown) => {
+        setLoadRules(!next);
+        setError(`没能改「新对话带上通用记忆」：${messageOf(cause)}。再点一次试试`);
+      },
+    );
   };
 
   const loadChanges = useCallback(
@@ -416,6 +430,7 @@ export function MemoryPage({
 
   const selectBlock = useCallback(
     (block: MemoryBlock): void => {
+      setConfirmUndo(false);
       setSelectedId(block.id);
       setDraft({ label: block.label, content: block.content, expectedVersion: block.version });
       setBlockConflict(null);
@@ -431,8 +446,9 @@ export function MemoryPage({
     [navigate, loadChanges],
   );
 
-  /** 新建一块记忆：从「+ 新建」进来是空的，从检查里的建议进来带着那句话。先放跨群共用，起好名字再提交。 */
+  /** 新建一条便签：从「+ 新建」进来是空的，从检查里的建议进来带着那句话。先放跨群共用，起好名字再提交。 */
   const startNewBlock = (label: string, content: string): void => {
+    setConfirmUndo(false);
     setSelectedId('');
     setDraft({ label, content, expectedVersion: 0 });
     setBlockConflict(null);
@@ -448,9 +464,10 @@ export function MemoryPage({
     async (kind: 'rule' | 'project', path: string): Promise<void> => {
       const state = await run({ op: kind === 'rule' ? 'readRule' : 'readProjectFile', path });
       if (state.code !== undefined || !isDocument(state.document)) {
-        setError(state.error ?? '文件读不到');
+        setError(`没能打开这份文件：${state.error ?? '没读到内容'}`);
         return;
       }
+      setConfirmUndo(false);
       setDocument(state.document);
       setDocumentDraft(state.document.content);
       setConflictDocument(null);
@@ -478,7 +495,9 @@ export function MemoryPage({
       if (block !== undefined) selectBlock(block);
       return;
     }
-    void openDocument(target.kind, target.value).catch((cause) => setError(messageOf(cause)));
+    void openDocument(target.kind, target.value).catch((cause) =>
+      setError(`没能打开这份文件：${messageOf(cause)}`),
+    );
   }, [target, blocks, selectBlock, openDocument]);
 
   useEffect(() => {
@@ -507,10 +526,10 @@ export function MemoryPage({
   const saveBlock = async (): Promise<void> => {
     if (draft === null) return;
     if (isNewBlock && draft.label.trim() === '') {
-      setError('先给这块记忆起个名字');
+      setError('先给这条便签起个名字');
       return;
     }
-    setBusy(true);
+    setBusy('正在保存…');
     setError('');
     try {
       const state = await run({
@@ -527,7 +546,7 @@ export function MemoryPage({
         // 版本对不上：手上的字不动，冲突条上说清别人改过，要不要换成最新版你自己点。
         setBlockConflict(state.current);
       } else if (state.code !== undefined) {
-        setError(state.error ?? '没写回去');
+        setError(`没能保存：${state.error ?? '没收到原因'}。再点一次「保存」试试`);
       } else if (isBlock(state.block)) {
         setSelectedId(state.block.id);
         setDraft({
@@ -543,15 +562,15 @@ export function MemoryPage({
         navigate({ kind: 'block', value: state.block.id });
       }
     } catch (cause) {
-      setError(messageOf(cause));
+      setError(`没能保存：${messageOf(cause)}`);
     } finally {
-      setBusy(false);
+      setBusy('');
     }
   };
 
   const undoBlock = async (): Promise<void> => {
     if (currentBlock === undefined) return;
-    setBusy(true);
+    setBusy('正在回到上一版…');
     setError('');
     try {
       const state = await run({
@@ -560,8 +579,9 @@ export function MemoryPage({
         expectedVersion: currentBlock.version,
         actor: PAGE_ACTOR,
       });
+      setConfirmUndo(false);
       if (state.code !== undefined) {
-        setError(state.error ?? '没撤成');
+        setError(`没能回到上一版：${state.error ?? '没收到原因'}。再试一次`);
       } else if (isBlock(state.block)) {
         setDraft({
           label: state.block.label,
@@ -572,18 +592,18 @@ export function MemoryPage({
         setChanges(state.changes);
         setCapacity(state.capacity ?? null);
         setBlockConflict(null);
-        setNotice('已撤销，内容回到上一版');
+        setNotice('已回到上一版');
       }
     } catch (cause) {
-      setError(messageOf(cause));
+      setError(`没能回到上一版：${messageOf(cause)}`);
     } finally {
-      setBusy(false);
+      setBusy('');
     }
   };
 
   const saveDocument = async (): Promise<void> => {
     if (document === null) return;
-    setBusy(true);
+    setBusy('正在保存…');
     setError('');
     try {
       const state = await run({
@@ -600,7 +620,7 @@ export function MemoryPage({
         return;
       }
       if (state.code !== undefined) {
-        setError(state.error ?? '没写回去');
+        setError(`没能保存：${state.error ?? '没收到原因'}。再点一次「保存」试试`);
         return;
       }
       if (isDocument(state.document)) {
@@ -610,22 +630,22 @@ export function MemoryPage({
         setNotice('已保存');
       }
     } catch (cause) {
-      setError(messageOf(cause));
+      setError(`没能保存：${messageOf(cause)}`);
     } finally {
-      setBusy(false);
+      setBusy('');
     }
   };
 
   const search = async (): Promise<void> => {
     if (fullQuery.trim() === '') return;
-    setBusy(true);
+    setBusy('正在搜索…');
     try {
       const state = await run({ op: 'searchProjectFiles', query: fullQuery });
       setHits((state.searchResults ?? []).filter(isHit));
     } catch (cause) {
-      setError(messageOf(cause));
+      setError(`没能搜索：${messageOf(cause)}`);
     } finally {
-      setBusy(false);
+      setBusy('');
     }
   };
 
@@ -641,7 +661,7 @@ export function MemoryPage({
       refreshMagpie();
     } else {
       refreshClients();
-      void refreshBlocks().catch((cause) => setError(messageOf(cause)));
+      void refreshBlocks().catch((cause) => setError(`没能读到便签：${messageOf(cause)}`));
     }
   };
 
@@ -673,7 +693,9 @@ export function MemoryPage({
               type="button"
               title={rule.name}
               onClick={() =>
-                void openDocument('rule', rule.path).catch((cause) => setError(messageOf(cause)))
+                void openDocument('rule', rule.path).catch((cause) =>
+                  setError(`没能打开这份文件：${messageOf(cause)}`),
+                )
               }
             >
               <span>{baseName(rule.name)}</span>
@@ -685,7 +707,7 @@ export function MemoryPage({
     ));
 
   const editorTitle =
-    openSkill?.name ?? document?.name ?? (isNewBlock ? '新建记忆' : (draft?.label ?? ''));
+    openSkill?.name ?? document?.name ?? (isNewBlock ? '新建便签' : (draft?.label ?? ''));
   const editorMeta = document
     ? `${documentKind} · ${relativeTo(projectRoot, document.path)}`
     : currentBlock !== undefined && draft !== null
@@ -709,16 +731,18 @@ export function MemoryPage({
         (currentBlock === undefined
           ? draft.label.trim() !== '' || draft.content !== ''
           : draft.content !== currentBlock.content || draft.label !== currentBlock.label);
-  const submitBlocked = !dirty || busy;
+  const submitBlocked = !dirty || busy !== '';
 
   return (
     <section className="memory-page" data-testid="memory-page" aria-label="记忆管理">
       <header className="memory-page-head">
         <button className="btn" type="button" onClick={onBack} data-testid="memory-back">
-          ← 返回
+          <span aria-hidden="true">←</span> 返回
         </button>
         <strong>记忆管理</strong>
-        <span className="memory-page-sub">你的记忆文件夹：通用记忆、记忆、经验、技能、项目</span>
+        <span className="memory-page-sub">
+          便签，加上记忆文件夹里的通用记忆、记忆、经验、技能、外部工具和项目
+        </span>
         <div className="memory-page-actions">
           <button
             className="btn"
@@ -727,7 +751,7 @@ export function MemoryPage({
             data-testid="memory-sync"
             onClick={() => togglePanel('sync')}
           >
-            同步到其他 AI
+            同步到其他 AI 应用
           </button>
           <button
             className="btn"
@@ -755,7 +779,7 @@ export function MemoryPage({
       </header>
       {conflictDocument !== null ? (
         <div className="memory-conflict-bar" role="alert" data-testid="memory-conflict">
-          文件在打开后被别人改过，你手上的不是最新版，没有覆盖。
+          这份文件在你打开后被别人改过，手上的改动没有存进去。换成最新版会丢掉手上没存的改动，要留就先复制出来。
           <button
             className="link-btn"
             type="button"
@@ -765,16 +789,16 @@ export function MemoryPage({
               setConflictDocument(null);
             }}
           >
-            看它的版本
+            换成最新版
           </button>
           <button className="link-btn" type="button" onClick={() => setConflictDocument(null)}>
-            用我的版本
+            先不换
           </button>
         </div>
       ) : null}
       {blockConflict !== null ? (
         <div className="memory-conflict-bar" role="alert" data-testid="memory-block-conflict">
-          这块记忆在你打开后被别人改过，你手上的字没有覆盖上去。
+          这条便签在你打开后被别人改过，手上的改动没有存进去。换成最新版会丢掉手上没存的改动，要留就先复制出来。
           <button className="link-btn" type="button" onClick={() => selectBlock(blockConflict)}>
             换成最新版
           </button>
@@ -805,10 +829,11 @@ export function MemoryPage({
               <button
                 className="link-btn"
                 type="button"
+                aria-label="新建便签"
                 data-testid="memory-new"
                 onClick={() => startNewBlock('', '')}
               >
-                + 新建
+                <span aria-hidden="true">+</span> 新建
               </button>
             </div>
             {loading ? <div className="memory-skeleton" /> : null}
@@ -883,7 +908,7 @@ export function MemoryPage({
                   title={skill.description}
                   onClick={() =>
                     void openDocument('project', skill.path).catch((cause) =>
-                      setError(messageOf(cause)),
+                      setError(`没能打开这份文件：${messageOf(cause)}`),
                     )
                   }
                 >
@@ -894,15 +919,15 @@ export function MemoryPage({
             ))}
           </div>
           <div className="memory-side-section" data-testid="memory-mcp">
-            <div className="memory-side-title">MCP</div>
+            <div className="memory-side-title">外部工具（MCP）</div>
             {rulesPath !== '' && mcp.length === 0 ? (
-              <p className="memory-empty-line">「MCP」文件夹里还没有服务器</p>
+              <p className="memory-empty-line">「MCP」文件夹里还没有外部工具</p>
             ) : null}
             {mcp.map((entry) => (
               <div
                 className="memory-rule-item memory-mcp-item"
                 key={entry.file}
-                title={entry.file}
+                title={mcpDetail(entry)}
                 data-testid="memory-mcp-item"
                 data-state={mcpState(entry)}
               >
@@ -923,7 +948,7 @@ export function MemoryPage({
                   data-testid="memory-page-file"
                   onClick={() =>
                     void openDocument('project', item.path).catch((cause) =>
-                      setError(messageOf(cause)),
+                      setError(`没能打开这份文件：${messageOf(cause)}`),
                     )
                   }
                 >
@@ -956,15 +981,37 @@ export function MemoryPage({
               <p>{editorMeta}</p>
             </div>
             {currentBlock !== undefined && currentBlock.version > 1 ? (
-              <button
-                className="link-btn"
-                type="button"
-                disabled={busy}
-                data-testid="memory-undo"
-                onClick={() => void undoBlock()}
-              >
-                回到上一版
-              </button>
+              confirmUndo ? (
+                <div className="memory-undo-confirm" role="group" aria-label="确认回到上一版">
+                  <span>
+                    {dirty
+                      ? '现在的内容会换成上一版，手上没存的改动也会丢掉'
+                      : '现在的内容会换成上一版'}
+                  </span>
+                  <button
+                    className="link-btn"
+                    type="button"
+                    disabled={busy !== ''}
+                    data-testid="memory-undo-confirm"
+                    onClick={() => void undoBlock()}
+                  >
+                    确认回到上一版
+                  </button>
+                  <button className="link-btn" type="button" onClick={() => setConfirmUndo(false)}>
+                    不改
+                  </button>
+                </div>
+              ) : (
+                <button
+                  className="link-btn"
+                  type="button"
+                  disabled={busy !== ''}
+                  data-testid="memory-undo"
+                  onClick={() => setConfirmUndo(true)}
+                >
+                  回到上一版…
+                </button>
+              )
             ) : null}
           </div>
           {panel === 'check' ? (
@@ -973,15 +1020,13 @@ export function MemoryPage({
               state={tools}
               onSuggest={(text, label) => {
                 startNewBlock(label, text);
-                setNotice('已把建议填进新记忆，确认后点「保存」');
+                setNotice('已把建议填进新便签，确认后点「保存」');
               }}
             />
           ) : null}
           {panel === 'sync' ? <MemorySyncTools bridge={bridge} state={tools} /> : null}
           {draft === null && document === null ? (
-            <div className="memory-sheet-empty">
-              从左边选一份记忆、经验、技能或项目文件，也可以新建一块。
-            </div>
+            <div className="memory-sheet-empty">从左边选一条便签或一份文件，也可以新建便签。</div>
           ) : (
             <>
               {isNewBlock ? (
@@ -1013,7 +1058,7 @@ export function MemoryPage({
                   {dirty ? '有改动还没保存' : '没有要保存的改动'}
                 </span>
                 <span role="status" data-testid="memory-notice">
-                  {busy ? '正在写回…' : notice}
+                  {busy !== '' ? busy : notice}
                 </span>
               </div>
             </>
@@ -1047,7 +1092,7 @@ export function MemoryPage({
         >
           <div className="memory-side-title">篇幅</div>
           {draft === null ? (
-            <p className="memory-empty-line">—</p>
+            <p className="memory-empty-line">打开一条便签才显示篇幅</p>
           ) : (
             <CapacityRow
               label={draft.label || '未命名'}
@@ -1107,7 +1152,8 @@ export function MemoryPage({
                     })
                   }
                 >
-                  {hit.name}:{hit.line} {hit.lineText}
+                  <span title={hit.name}>{baseName(hit.name)}</span> · 第 {hit.line} 行：
+                  {hit.lineText}
                 </button>
               </li>
             ))}
@@ -1115,7 +1161,7 @@ export function MemoryPage({
           <div className="memory-side-title">修改记录</div>
           {changes.length === 0 ? (
             <p className="memory-empty-line">
-              {currentBlock === undefined ? '选一块记忆看它改过几次' : '还没有改动'}
+              {currentBlock === undefined ? '选一条便签看它的修改记录' : '还没有改动'}
             </p>
           ) : (
             <ol className="memory-change-list" data-testid="memory-changes">
@@ -1128,7 +1174,7 @@ export function MemoryPage({
                       <span className="num">{clock(change.createdAt)}</span>
                       <strong>{actorText(change.actor, memberName)}</strong>
                       <span>{changeSummary(change)}</span>
-                      <span className="memory-change-version num">v{change.version}</span>
+                      <span className="memory-change-version num">第 {change.version} 版</span>
                     </span>
                     {changedLine(change) === '' ? null : (
                       <code className="memory-change-line">{changedLine(change)}</code>

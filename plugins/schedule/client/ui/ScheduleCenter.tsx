@@ -45,15 +45,22 @@ const EXAMPLES: readonly {
   },
 ];
 
+/** 成员名字：名单里查不到（被移走）写「未知成员」，跟界面别处同一个说法，不露内部编号。 */
 function memberName(id: string): string {
-  return REGISTRY_MEMBERS.find((member) => member.id === id)?.name ?? id;
+  return REGISTRY_MEMBERS.find((member) => member.id === id)?.name ?? '未知成员';
 }
 
 function nextRunText(entry: ScheduleView): string {
   if (entry.paused) return '已暂停';
   const at = entry.nextRun === null ? Number.NaN : Date.parse(entry.nextRun);
-  if (Number.isNaN(at)) return '算不出下一次';
+  if (Number.isNaN(at)) return '排不出下一次，检查一下时间设置';
   return `下一次 ${nextRunLabel(at, Date.now())}`;
+}
+
+/** 列表里的时间：认得出的写人话，认不出的写「自定义时间」，原来的写法放悬停。 */
+function whenText(cron: string): { readonly text: string; readonly raw: string } {
+  const text = cronText(cron);
+  return text === cron.trim() ? { text: '自定义时间', raw: cron } : { text, raw: '' };
 }
 
 export function ScheduleCenter() {
@@ -79,7 +86,7 @@ export function ScheduleCenter() {
       }
     });
     void host.dispatch.command('schedule-list', {}).catch((error: unknown) => {
-      if (active) setProblem(`定时清单没读到：${messageOf(error)}`);
+      if (active) setProblem(`没能读到定时任务：${messageOf(error)}。关掉定时任务再打开试试`);
     });
     return () => {
       active = false;
@@ -89,14 +96,14 @@ export function ScheduleCenter() {
   }, [host]);
 
   const send = useCallback(
-    async (key: string, op: string, payload: Record<string, unknown>) => {
+    async (key: string, op: string, payload: Record<string, unknown>, failText: string) => {
       setBusy(key);
       setProblem('');
       try {
         await host.dispatch.command(op, payload);
         return true;
       } catch (error: unknown) {
-        setProblem(`没做成：${messageOf(error)}`);
+        setProblem(`${failText}：${messageOf(error)}。再试一次`);
         return false;
       } finally {
         setBusy('');
@@ -108,14 +115,19 @@ export function ScheduleCenter() {
   async function save(event: FormEvent): Promise<void> {
     event.preventDefault();
     if (draft === null || draft.text.trim() === '' || draft.cron.trim() === '') return;
-    const ok = await send('add', 'schedule-add', {
-      text: draft.text.trim(),
-      memberId: draft.memberId,
-      cron: draft.cron.trim(),
-      timezone: LOCAL_TIMEZONE,
-      sessionMode: 'new',
-      catchUp: draft.catchUp,
-    });
+    const ok = await send(
+      'add',
+      'schedule-add',
+      {
+        text: draft.text.trim(),
+        memberId: draft.memberId,
+        cron: draft.cron.trim(),
+        timezone: LOCAL_TIMEZONE,
+        sessionMode: 'new',
+        catchUp: draft.catchUp,
+      },
+      '没能保存定时任务',
+    );
     if (ok) setDraft(null);
   }
 
@@ -140,7 +152,7 @@ export function ScheduleCenter() {
       {draft !== null ? (
         <form
           className="schedule-form"
-          aria-label="新建定时"
+          aria-label="新建定时任务"
           onSubmit={(event) => void save(event)}
         >
           <label className="field" htmlFor={`${formId}-text`}>
@@ -189,15 +201,15 @@ export function ScheduleCenter() {
             </div>
             <input
               className="field-input schedule-cron-input"
-              aria-label="cron 写法"
+              aria-label="自定义时间（高级写法）"
               spellCheck={false}
               value={draft.cron}
               onChange={(event) => setDraft({ ...draft, cron: event.target.value })}
             />
             <p className="field-hint" aria-live="polite">
               {understood
-                ? `${human}，按本机时区 ${LOCAL_TIMEZONE}`
-                : `按 cron 写法：分 时 日 月 星期；保存时会核对写法，按本机时区 ${LOCAL_TIMEZONE}`}
+                ? `${human}，按这台电脑的时间`
+                : '高级写法：依次写分、时、日、月、星期，比如「30 8 * * 1-5」是工作日 08:30；保存时会核对写法，按这台电脑的时间'}
             </p>
           </fieldset>
           <fieldset className="field">
@@ -238,7 +250,7 @@ export function ScheduleCenter() {
       ) : null}
 
       {!loaded ? (
-        <p className="schedule-empty">正在读定时清单…</p>
+        <p className="schedule-empty">正在读定时任务…</p>
       ) : schedules.length === 0 && draft === null ? (
         <div className="schedule-empty">
           <p>还没有定时任务。可以从例子开始，点一下带进表单，改好再存：</p>
@@ -256,62 +268,79 @@ export function ScheduleCenter() {
           </div>
         </div>
       ) : (
-        <ul className="schedule-list" aria-label="定时清单">
-          {schedules.map((entry) => (
-            <li key={entry.id} className={entry.paused ? 'is-paused' : undefined}>
-              <div className="schedule-main">
-                <p className="schedule-title">{entry.text || '（没写做什么）'}</p>
-                <span className="schedule-meta">
-                  {cronText(entry.cron)} · 派给 {memberName(entry.memberId)} · {nextRunText(entry)}
-                </span>
-              </div>
-              {confirmRemove === entry.id ? (
-                <div className="schedule-actions" role="group" aria-label="确认删除">
-                  <span className="schedule-confirm">删掉就不再派了</span>
-                  <button
-                    type="button"
-                    className="btn btn-danger"
-                    disabled={busy !== ''}
-                    onClick={() =>
-                      void send(`remove:${entry.id}`, 'schedule-remove', { id: entry.id }).then(
-                        () => setConfirmRemove(''),
-                      )
-                    }
-                  >
-                    删除
-                  </button>
-                  <button type="button" className="btn" onClick={() => setConfirmRemove('')}>
-                    不删
-                  </button>
+        <ul className="schedule-list" aria-label="定时任务">
+          {schedules.map((entry) => {
+            const name = entry.text || '（没写做什么）';
+            const when = whenText(entry.cron);
+            return (
+              <li key={entry.id} className={entry.paused ? 'is-paused' : undefined}>
+                <div className="schedule-main">
+                  <p className="schedule-title">{name}</p>
+                  <span className="schedule-meta">
+                    <span title={when.raw === '' ? undefined : when.raw}>{when.text}</span> · 派给{' '}
+                    {memberName(entry.memberId)} · {nextRunText(entry)}
+                  </span>
                 </div>
-              ) : (
-                <div className="schedule-actions">
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={busy !== ''}
-                    onClick={() =>
-                      void send(
-                        `toggle:${entry.id}`,
-                        entry.paused ? 'schedule-resume' : 'schedule-pause',
-                        { id: entry.id },
-                      )
-                    }
+                {confirmRemove === entry.id ? (
+                  <div
+                    className="schedule-actions"
+                    role="group"
+                    aria-label={`确认删除定时任务「${name}」`}
                   >
-                    {entry.paused ? '恢复' : '暂停'}
-                  </button>
-                  <button
-                    type="button"
-                    className="link-btn"
-                    disabled={busy !== ''}
-                    onClick={() => setConfirmRemove(entry.id)}
-                  >
-                    删除
-                  </button>
-                </div>
-              )}
-            </li>
-          ))}
+                    <span className="schedule-confirm">
+                      删除后到点不再派活，已经派出去的不受影响；删了找不回来
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      disabled={busy !== ''}
+                      onClick={() =>
+                        void send(
+                          `remove:${entry.id}`,
+                          'schedule-remove',
+                          { id: entry.id },
+                          '没能删除定时任务',
+                        ).then(() => setConfirmRemove(''))
+                      }
+                    >
+                      删除
+                    </button>
+                    <button type="button" className="btn" onClick={() => setConfirmRemove('')}>
+                      不删
+                    </button>
+                  </div>
+                ) : (
+                  <div className="schedule-actions">
+                    <button
+                      type="button"
+                      className="btn"
+                      aria-label={`${entry.paused ? '继续' : '暂停'}定时任务「${name}」`}
+                      disabled={busy !== ''}
+                      onClick={() =>
+                        void send(
+                          `toggle:${entry.id}`,
+                          entry.paused ? 'schedule-resume' : 'schedule-pause',
+                          { id: entry.id },
+                          entry.paused ? '没能继续定时任务' : '没能暂停定时任务',
+                        )
+                      }
+                    >
+                      {entry.paused ? '继续' : '暂停'}
+                    </button>
+                    <button
+                      type="button"
+                      className="link-btn"
+                      aria-label={`删除定时任务「${name}」`}
+                      disabled={busy !== ''}
+                      onClick={() => setConfirmRemove(entry.id)}
+                    >
+                      删除
+                    </button>
+                  </div>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>
