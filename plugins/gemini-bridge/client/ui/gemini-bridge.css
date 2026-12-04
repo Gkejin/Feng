@@ -156,6 +156,8 @@
   font-size: var(--text-caption);
   line-height: var(--leading-caption);
   white-space: pre;
+  /* 点一下就整段选中，免得手动拖选漏掉一截路径。 */
+  user-select: all;
 }
 
 .gb-config-text:focus-visible {

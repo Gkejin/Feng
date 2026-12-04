@@ -107,18 +107,29 @@ function ConfigBox({
         <span className="gb-config-label" id={labelId}>
           {label}
         </span>
+        {/* 两个按钮字一样，读屏靠描述分清是哪一份。 */}
         <button
           type="button"
           className="gb-btn"
           data-testid={'gb-copy-' + kind}
+          aria-describedby={labelId}
           disabled={text === ''}
           onClick={() => void copyClientConfig(kind)}
         >
           {state.copied === kind ? '已复制' : '复制配置'}
         </button>
       </div>
-      {/* 能用键盘滚动和选中：剪贴板不让写时，点进框里全选复制拿到的也是完整路径。 */}
-      <pre className="gb-config-text" aria-labelledby={labelId} tabIndex={0}>
+      {/*
+       * 能横滚的框要能用键盘进去（带名字的 region）；点一下或 Tab 进来就整段选中，
+       * 剪贴板不让写时按 Ctrl+C 拿到的也是完整配置。
+       */}
+      <pre
+        className="gb-config-text"
+        role="region"
+        aria-labelledby={labelId}
+        tabIndex={0}
+        onFocus={(event) => window.getSelection()?.selectAllChildren(event.currentTarget)}
+      >
         {text === '' ? '正在读取连接器位置…' : text}
       </pre>
       {hint === undefined ? null : <p className="gb-config-hint">{hint}</p>}
