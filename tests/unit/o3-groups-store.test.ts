@@ -7,6 +7,14 @@ import { createGroupsStore, openStore } from '../../packages/store/src/index';
 
 const { createGroup, createGroupState, setGroupRoles } =
   await import('../../plugins/groups/state.mjs');
+const persistUrl = new URL('../../plugins/groups/persist.mjs', import.meta.url).href;
+const { createGroupsPersistence } = (await import(persistUrl)) as unknown as {
+  createGroupsPersistence: (store: unknown) => {
+    restore: (state: unknown) => void;
+    sync: (state: unknown) => void;
+    saveItems: (state: unknown, items: unknown[]) => void;
+  };
+};
 
 const migrationsDir = fileURLToPath(new URL('../../packages/store/migrations', import.meta.url));
 const dirs: string[] = [];
@@ -136,6 +144,24 @@ describe('群与消息落盘', () => {
     createGroup(state, { id: 'g-1', name: '文档站重构' });
     const group = setGroupRoles(state, 'g-1', ['管家', '主脑']);
     expect(group?.roles).toEqual(['管家', '主助手']);
+  });
+
+  it('库里存着旧叫法「主脑」的群：走 restore() 载入内存换成「主助手」', () => {
+    const path = tempDb();
+    const first = openStore(path, migrationsDir);
+    const store = createGroupsStore(first);
+    expect(store.putGroup({ ...GROUP, roles: ['管家', '主脑'] })).toBe(true);
+    first.close();
+
+    const second = openStore(path, migrationsDir);
+    try {
+      const persistence = createGroupsPersistence(createGroupsStore(second));
+      const state = createGroupState();
+      persistence.restore(state);
+      expect(state.groups[0]?.roles).toEqual(['管家', '主助手']);
+    } finally {
+      second.close();
+    }
   });
 
   it('分叉来源和归档时刻跟着会话存；别的状态按类别和编号存，给 null 就删', () => {

@@ -6,7 +6,7 @@
  */
 import { draftEntries, normalizeDraft, setDraft } from './drafts.mjs';
 import { queueEntries, restoreQueue } from './queue.mjs';
-import { upsertInbox } from './state.mjs';
+import { normalizeGroupRoles, upsertInbox } from './state.mjs';
 
 /** 和存储包的 GROUPS_STORE_SERVICE 同值；群服务的清单 requires 里写了它。 */
 export const GROUPS_STORE_SERVICE = 'groups:store';
@@ -310,7 +310,7 @@ export function createGroupsPersistence(store) {
           name: record.name,
           members: roster.map((member) => String(member['id'] ?? '')).filter((id) => id !== ''),
           roster,
-          roles: [...record.roles],
+          roles: normalizeGroupRoles(record.roles),
           createdAt: record.createdAt,
           updatedAt: record.updatedAt,
         });
