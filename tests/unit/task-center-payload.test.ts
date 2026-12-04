@@ -1,31 +1,64 @@
 import { describe, expect, it } from 'vitest';
-import { createCenter, viewCenter } from '../../plugins/task-board/center.mjs';
-import * as payloadModule from '../../plugins/task-board/state-payload.mjs';
+import { createCenter, viewCenter, type CenterTask } from '../../plugins/task-board/center.mjs';
 
 const NOW = 1_700_000_000_000;
 
 /** 造一件任务的快照：状态机要用的字段给全，缺的就按默认，够 viewCenter 展示就行。 */
-function record(id: string, status: string, extra: Record<string, unknown> = {}) {
+function record(
+  id: string,
+  status: CenterTask['status'],
+  extra: Partial<CenterTask> = {},
+): CenterTask {
   return {
     id,
-    title: `任务 ${id}`,
-    status,
-    order: Number(id.replace('t', '')),
-    createdAt: NOW,
     parentId: '',
-    container: false,
-    pinnedMember: '',
-    dependsOn: [],
-    writeScope: [],
+    title: `任务 ${id}`,
+    goal: `做完 ${id}`,
     repoPath: '',
+    writeScope: [],
     readOnly: false,
+    steps: [`改 ${id}`],
+    verify: '跑相关单测',
+    stopWhen: '',
+    notes: '',
+    dependsOn: [],
+    order: Number(id.replace('t', '')),
+    pinnedMember: '',
+    sessionPolicy: 'auto',
+    taskType: '功能',
+    version: 0,
+    versionNote: '',
+    attempt: 0,
+    failures: [],
     claim: null,
+    lastMemberId: '',
+    lastSessionId: '',
+    submission: null,
+    review: null,
+    stuckReason: '',
+    cancelReason: '',
+    createdAt: NOW,
+    updatedAt: NOW,
+    startedAt: null,
+    finishedAt: null,
+    segmentStartedAt: null,
+    activeMs: 0,
+    usage: {
+      input: 0,
+      contextSize: 0,
+      cost: 0,
+      currency: '',
+      tokenReported: false,
+      costReported: false,
+      estimated: false,
+    },
+    status,
     ...extra,
   };
 }
 
 /** 组装成 center-service.view() 的样子：视图 + 事件 + 存档问题。 */
-function viewWith(center: ReturnType<typeof createCenter>, events: unknown[] = []) {
+function viewWith(center: ReturnType<typeof createCenter>, events: { at: number }[] = []) {
   return { ...viewCenter(center, NOW), events, storeProblem: '' };
 }
 
@@ -55,10 +88,7 @@ interface ServerHarness {
 }
 
 /** 起插件，存档里放给定的件和事件；界面上能看到的就只有它发出去的东西。 */
-function setupServer(
-  tasks: Record<string, unknown>[],
-  events: Record<string, unknown>[] = [],
-): ServerHarness {
+function setupServer(tasks: CenterTask[], events: Record<string, unknown>[] = []): ServerHarness {
   const states: EmittedState[] = [];
   let handler: Handler = () => undefined;
   const ctx = {
@@ -109,8 +139,9 @@ interface PayloadApi {
     pageSize?: number,
   ) => { page: number; pageSize: number; total: number; tasks: { id: string }[] };
 }
-const { ACTIVE_EVENT_LIMIT, buildCenterState, finishedPageOf } =
-  payloadModule as unknown as PayloadApi;
+const { ACTIVE_EVENT_LIMIT, buildCenterState, finishedPageOf } = (await import(
+  new URL('../../plugins/task-board/state-payload.mjs', import.meta.url).href
+)) as unknown as PayloadApi;
 
 describe('任务中心状态只发未结束的件', () => {
   it('载荷只含未结束的件，另带已结束件数；事件只留最近 20 条', () => {
@@ -348,11 +379,11 @@ describe('任务中心状态载荷', () => {
   });
 
   it('老存档里没有 claim 字段的件不报错：续租还剩多久按没领算', () => {
-    const center = createCenter({
-      tasks: [{ ...record('t1', 'open'), claim: undefined }, record('t2', 'claimed')],
-    });
+    const old = record('t1', 'open');
+    delete (old as { claim?: CenterTask['claim'] }).claim;
+    const center = createCenter({ tasks: [old, record('t2', 'claimed')] });
     const view = viewCenter(center, NOW);
-    expect(view.tasks[0].leaseLeftMs).toBe(null);
+    expect(view.tasks[0]?.leaseLeftMs).toBe(null);
   });
 
   it('事件只留最近 20 条，按时间顺序保留最新一段', () => {
@@ -366,7 +397,7 @@ describe('任务中心状态载荷', () => {
     const center = createCenter({ tasks: [record('t1', 'open')] });
     const state = buildCenterState(viewWith(center, events));
     expect(state.events).toHaveLength(ACTIVE_EVENT_LIMIT);
-    expect(state.events[0].at).toBe(NOW + 10);
+    expect(state.events[0]?.at).toBe(NOW + 10);
     expect(state.events.at(-1)?.at).toBe(NOW + 29);
   });
 

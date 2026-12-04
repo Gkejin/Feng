@@ -13,19 +13,27 @@ interface ServerModule {
   sessionDirOf(dataDir: string, sessionId: string): string;
 }
 
-const claudeServer =
-  (await import('../../plugins/member-claude/server/index.mjs')) as unknown as ServerModule;
-const codexServer =
-  (await import('../../plugins/member-codex/server/index.mjs')) as unknown as ServerModule;
-const geminiServer =
-  (await import('../../plugins/member-gemini/server/index.mjs')) as unknown as ServerModule;
-const antigravityServer =
-  (await import('../../plugins/member-antigravity/server/index.mjs')) as unknown as ServerModule;
+const claudeServer = (await import(
+  new URL('../../plugins/member-claude/server/index.mjs', import.meta.url).href
+)) as unknown as ServerModule;
+const codexServer = (await import(
+  new URL('../../plugins/member-codex/server/index.mjs', import.meta.url).href
+)) as unknown as ServerModule;
+const geminiServer = (await import(
+  new URL('../../plugins/member-gemini/server/index.mjs', import.meta.url).href
+)) as unknown as ServerModule;
+const antigravityServer = (await import(
+  new URL('../../plugins/member-antigravity/server/index.mjs', import.meta.url).href
+)) as unknown as ServerModule;
 
-const claudeHistory = (await import('../../plugins/member-claude/history.mjs')) as unknown as {
+const claudeHistory = (await import(
+  new URL('../../plugins/member-claude/history.mjs', import.meta.url).href
+)) as unknown as {
   claudeProjectDirName(cwd: string): string;
 };
-const geminiHistory = (await import('../../plugins/member-gemini/history.mjs')) as unknown as {
+const geminiHistory = (await import(
+  new URL('../../plugins/member-gemini/history.mjs', import.meta.url).href
+)) as unknown as {
   geminiProjectHash(cwd: string): string;
 };
 

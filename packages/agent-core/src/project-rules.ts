@@ -66,7 +66,7 @@ export function projectRuleDirs(cwd: string): string[] {
 /** 按 UTF-8 边界往前退：切在汉字中间会读出乱码。 */
 function utf8SafeEnd(buffer: Buffer, max: number): number {
   let end = max;
-  while (end > 0 && (buffer[end] & 0b1100_0000) === 0b1000_0000) end -= 1;
+  while (end > 0 && ((buffer[end] ?? 0) & 0b1100_0000) === 0b1000_0000) end -= 1;
   return end;
 }
 

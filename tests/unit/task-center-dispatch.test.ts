@@ -418,9 +418,9 @@ describe('任务中心派活', () => {
     publish(env, { title: '改乙', writeScope: ['docs/b'] });
     await env.dispatcher.tick();
     expect(env.started).toHaveLength(2);
-    await reply(env, String(env.started[0].config['sessionId']), '做完了');
+    await reply(env, String(env.started[0]?.config['sessionId']), '做完了');
     env.setChanges(['docs/b/x.ts']);
-    await reply(env, String(env.started[1].config['sessionId']), '做完了');
+    await reply(env, String(env.started[1]?.config['sessionId']), '做完了');
     expect(
       env.center
         .view()
@@ -549,15 +549,19 @@ describe('任务中心派活', () => {
     const state = createDispatchState() as unknown as {
       skipped: { taskId: string; reason: string; at: number }[];
     };
-    expect(viewState(state).skipped).toEqual([]);
+    expect(viewState(state)['skipped']).toEqual([]);
     state.skipped = [{ taskId: 't9', reason: 'slot_full', at: 1_000 }];
-    expect(viewState(state).skipped).toEqual([{ taskId: 't9', reason: 'slot_full', at: 1_000 }]);
+    expect(viewState(state)['skipped']).toEqual([{ taskId: 't9', reason: 'slot_full', at: 1_000 }]);
     state.skipped = Array.from({ length: 60 }, (_, index) => ({
       taskId: `x${index}`,
       reason: 'no_member',
       at: 2_000 + index,
     }));
-    const skipped = viewState(state).skipped;
+    const skipped = viewState(state)['skipped'] as {
+      taskId: string;
+      reason: string;
+      at: number;
+    }[];
     expect(skipped).toHaveLength(50);
     expect(skipped[0]).toMatchObject({ taskId: 'x0', reason: 'no_member' });
     expect(skipped[49]).toMatchObject({ taskId: 'x49' });

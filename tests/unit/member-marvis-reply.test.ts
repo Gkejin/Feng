@@ -21,7 +21,7 @@ function makeService(rounds: Round[]) {
     const events: Event[] = [];
     let cursor = 0;
     let lastIndex = 0;
-    const roundOf = (index: number) => rounds[Math.min(index, rounds.length - 1)];
+    const roundOf = (index: number): Round => rounds[Math.min(index, rounds.length - 1)]!;
     const driver = {
       connect: () => Promise.resolve({ action: 'reuse', launched: false }),
       createConversation: () => Promise.resolve({ sessionId: 'conv_1' }),

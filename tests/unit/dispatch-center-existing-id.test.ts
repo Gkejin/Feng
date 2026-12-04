@@ -8,7 +8,7 @@ const { default: applyDispatch } = (await import(dispatchUrl)) as {
 
 const COMMAND_EVENT = 'dispatch/command';
 const ATTENTION_EVENT = 'member/attention';
-const SCHEDULER = { role: 'scheduler' };
+const SCHEDULER = { role: 'scheduler' } as const;
 
 type Listener = (payload: Record<string, unknown>) => void | Promise<void>;
 
@@ -53,20 +53,15 @@ async function makeHarness() {
     center,
     /** 用户先在任务中心建好这件，还没人领。 */
     prepublish(taskId: string, title: string) {
-      const result = center.act(
-        'publish',
-        SCHEDULER,
-        {
-          id: taskId,
-          title,
-          goal: title,
-          steps: [`改 ${taskId}`],
-          verify: '跑相关单测',
-          writeScope: ['*'],
-          taskType: '功能',
-        },
-        undefined,
-      );
+      const result = center.act('publish', SCHEDULER, {
+        id: taskId,
+        title,
+        goal: title,
+        steps: [`改 ${taskId}`],
+        verify: '跑相关单测',
+        writeScope: ['*'],
+        taskType: '功能',
+      });
       expect(result.ok).toBe(true);
       expect(result.task?.status).toBe('open');
     },
@@ -148,7 +143,6 @@ describe('派活按任务中心里已有的编号派', () => {
       'claim',
       { role: 'dispatcher' },
       { taskId: 'ex-2', memberId: 'marvis', sessionId: 'm9-ex-2' },
-      undefined,
     );
     expect(h.task('ex-2').status).toBe('claimed');
 
