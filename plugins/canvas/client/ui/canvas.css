@@ -197,6 +197,24 @@
 }
 
 /* 空画布：正中一句现状加两个入口，不用让人回头找左上角；直接放在画布上，不套卡片外框和阴影。 */
+/* 拖图片进来时盖一层：虚线框加一句话，松手就放；不拦鼠标，落点照常算到画布上。 */
+.cv-drop-hint {
+  position: absolute;
+  inset: var(--space-3);
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed var(--c-accent);
+  border-radius: var(--radius-md);
+  background: var(--c-canvas);
+  color: var(--c-fg);
+  opacity: 0.92;
+  font-size: var(--text-lg);
+  font-weight: var(--font-weight-semibold);
+  pointer-events: none;
+}
+
 .cv-empty-card {
   position: absolute;
   top: 50%;

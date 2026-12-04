@@ -16,10 +16,19 @@ import {
   useReactFlow,
   type Connection,
   type Edge,
+  type XYPosition,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { Icon, useHost, type PluginHost } from '@host';
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type FormEvent,
+} from 'react';
 import {
   ask,
   assetPathOf,
@@ -122,6 +131,39 @@ function importedOf(value: unknown): { src: string; width?: number; height?: num
       },
     ];
   });
+}
+
+const UNSUPPORTED_NOTE = '暂不支持这种格式，换成 JPG 或 PNG 再放';
+
+/** 放图结果的一行提示：全成是 ok，有没放进来的是 warn。 */
+function placedNote(placed: number, failed: number): ExportOutcome | null {
+  if (failed > 0) {
+    const head = placed > 0 ? `已放入 ${placed} 张图片，另有` : '有';
+    return {
+      text: `${head} ${failed} 张没放进来（可能格式不支持、超过 50 MB 或超出 20 张）`,
+      tone: 'warn',
+    };
+  }
+  return placed > 0 ? { text: `已放入 ${placed} 张图片`, tone: 'ok' } : null;
+}
+
+async function base64Of(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  // 分段转，一次塞几十万个参数进 fromCharCode 会爆调用栈
+  for (let start = 0; start < bytes.length; start += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(start, start + 0x8000));
+  }
+  return btoa(binary);
+}
+
+/** 焦点在输入框、文字块里时粘贴归它，画布不抢。 */
+function isEditable(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable ||
+      target.closest('input, textarea, [contenteditable="true"]') !== null)
+  );
 }
 
 function newId(prefix: string): string {
@@ -381,41 +423,122 @@ function Board({
     (text: string) => setNote(text === '' ? null : { text, tone: 'warn' }),
     [],
   );
+  // 放好的图摆上画布：at 是拖入的落点，不给就摆在视野正中；几张错开一点，选中最后一张。
+  const placeImages = useCallback(
+    (files: readonly { src: string; width?: number; height?: number }[], at?: XYPosition) => {
+      if (files.length === 0) return;
+      const center = at ?? viewCenter();
+      const added: ImageFlowNode[] = files.map((file, index) => {
+        const height =
+          file.width !== undefined && file.height !== undefined && file.width > 0
+            ? Math.round((IMAGE_NODE_WIDTH * file.height) / file.width)
+            : IMAGE_NODE_WIDTH;
+        return {
+          id: newId('image'),
+          type: 'image',
+          position: {
+            x: center.x - IMAGE_NODE_WIDTH / 2 + index * STAGGER,
+            y: center.y - height / 2 + index * STAGGER,
+          },
+          width: IMAGE_NODE_WIDTH,
+          height,
+          data: { src: file.src },
+          selected: index === files.length - 1,
+        };
+      });
+      setNodes((list) => [...list.map((item) => ({ ...item, selected: false })), ...added]);
+    },
+    [setNodes, viewCenter],
+  );
+
   const addImages = useCallback(async () => {
     setImporting(true);
     setImportNote('');
     const reply = await ask(host, 'canvas.import', { name });
     setImporting(false);
     if (!reply.ok) {
-      setImportNote(`图片没放进来（${reply.error}），再试一次或换一张`);
+      setImportNote(reply.error);
       return;
     }
     if (reply.fields['canceled'] === true) return;
     const files = importedOf(reply.fields['files']);
     const skipped = Array.isArray(reply.fields['skipped']) ? reply.fields['skipped'].length : 0;
-    if (skipped > 0) setImportNote(`有 ${skipped} 张没放进来：单张不能超过 50 MB，也只认图片文件`);
-    if (files.length === 0) return;
-    const center = viewCenter();
-    const added: ImageFlowNode[] = files.map((file, index) => {
-      const height =
-        file.width !== undefined && file.height !== undefined && file.width > 0
-          ? Math.round((IMAGE_NODE_WIDTH * file.height) / file.width)
-          : IMAGE_NODE_WIDTH;
-      return {
-        id: newId('image'),
-        type: 'image',
-        position: {
-          x: center.x - IMAGE_NODE_WIDTH / 2 + index * STAGGER,
-          y: center.y - height / 2 + index * STAGGER,
-        },
-        width: IMAGE_NODE_WIDTH,
-        height,
-        data: { src: file.src },
-        selected: index === files.length - 1,
-      };
-    });
-    setNodes((list) => [...list.map((item) => ({ ...item, selected: false })), ...added]);
-  }, [host, name, setNodes, setImportNote, viewCenter]);
+    setNote(placedNote(files.length, skipped));
+    placeImages(files);
+  }, [host, name, setImportNote, placeImages]);
+
+  // 粘贴、拖入：图片字节经外壳直接落进素材文件夹，不走 64 KB 上限的命令通道。
+  const addFiles = useCallback(
+    async (picked: readonly File[], at?: XYPosition) => {
+      const put = host.backend.putCanvasAsset;
+      const images = picked.filter((file) => file.type.startsWith('image/'));
+      if (images.length === 0) {
+        setImportNote(UNSUPPORTED_NOTE);
+        return;
+      }
+      if (put === undefined) {
+        setImportNote('这一版风还不能粘贴或拖入图片，请点「图片」选择');
+        return;
+      }
+      setImporting(true);
+      setImportNote('');
+      try {
+        const payload = await Promise.all(
+          images.map(async (file, index) => ({
+            fileName: file.name === '' ? `粘贴-${Date.now().toString(36)}-${index}.png` : file.name,
+            base64: await base64Of(file),
+          })),
+        );
+        const files = importedOf(await put({ canvas: name, files: payload }));
+        setNote(placedNote(files.length, picked.length - files.length));
+        placeImages(files, at);
+      } catch (error) {
+        setImportNote(
+          error instanceof Error && error.message !== '' ? error.message : UNSUPPORTED_NOTE,
+        );
+      } finally {
+        setImporting(false);
+      }
+    },
+    [host, name, setImportNote, placeImages],
+  );
+
+  useEffect(() => {
+    if (!loaded) return undefined;
+    const onPaste = (event: ClipboardEvent) => {
+      if (isEditable(event.target)) return;
+      const files = Array.from(event.clipboardData?.files ?? []);
+      if (files.length === 0) return;
+      event.preventDefault();
+      void addFiles(files);
+    };
+    document.addEventListener('paste', onPaste);
+    return () => document.removeEventListener('paste', onPaste);
+  }, [loaded, addFiles]);
+
+  const [dragging, setDragging] = useState(false);
+  const onDragOver = useCallback((event: DragEvent<HTMLDivElement>) => {
+    if (!event.dataTransfer.types.includes('Files')) return;
+    // 不拦下来，Electron 会把拖进来的文件当成要打开的网页
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    setDragging(true);
+  }, []);
+  const onDragLeave = useCallback((event: DragEvent<HTMLDivElement>) => {
+    const next = event.relatedTarget;
+    if (next instanceof Node && event.currentTarget.contains(next)) return;
+    setDragging(false);
+  }, []);
+  const onDrop = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      if (!event.dataTransfer.types.includes('Files')) return;
+      event.preventDefault();
+      setDragging(false);
+      const at = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY });
+      void addFiles(Array.from(event.dataTransfer.files), at);
+    },
+    [addFiles, flow],
+  );
 
   const addText = useCallback(() => {
     const center = viewCenter();
@@ -450,7 +573,18 @@ function Board({
 
   return (
     <CanvasScopeContext.Provider value={scope}>
-      <div className="cv-flow" ref={stage}>
+      <div
+        className="cv-flow"
+        ref={stage}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={onDrop}
+      >
+        {dragging ? (
+          <div className="cv-drop-hint" aria-hidden="true">
+            松开鼠标，把图片放进画布
+          </div>
+        ) : null}
         <ReactFlow
           nodes={nodes}
           edges={edges}
@@ -509,7 +643,9 @@ function Board({
           {loaded && nodes.length === 0 ? (
             <div className="cv-empty-card">
               <p className="cv-empty-title">这张画布还是空的</p>
-              <p className="cv-empty-note">点下面加文字或图片，就能开始摆</p>
+              <p className="cv-empty-note">
+                点下面加文字或图片，也可以把图片拖进来或按 Ctrl+V 粘贴
+              </p>
               <div className="cv-empty-actions">
                 <button type="button" className="btn btn-primary" onClick={addText}>
                   <Icon name="pencil" />

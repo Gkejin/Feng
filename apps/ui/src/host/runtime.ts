@@ -4,6 +4,7 @@
  */
 import type {
   AnyContribution,
+  CanvasAssetPayload,
   CommandDefinition,
   Disposer,
   PluginHost,
@@ -28,6 +29,8 @@ export interface HostBridge {
   taskBoardCommand(payload: Record<string, unknown>): Promise<unknown>;
   uiFrameCommand(payload: Record<string, unknown>): Promise<unknown>;
   canvasCommand(payload: Record<string, unknown>): Promise<unknown>;
+  /** 粘贴、拖入的图片直交外壳落盘；旧外壳没有这条时画布只认按钮选图。 */
+  canvasPutAsset?(payload: CanvasAssetPayload): Promise<unknown>;
   knowledgeCommand(payload: Record<string, unknown>): Promise<unknown>;
   memoryCommand(payload: Record<string, unknown>): Promise<unknown>;
   scheduleCommand(payload: Record<string, unknown>): Promise<unknown>;
@@ -314,6 +317,15 @@ export function createHostRuntime(options: RuntimeOptions): HostRuntime {
             return Promise.reject(new Error(`界面插件 ${pluginId} 已经卸下`));
           }
           return bridge[channel](payload);
+        },
+        putCanvasAsset: (payload) => {
+          if (plugin.backend !== 'canvas' || bridge.canvasPutAsset === undefined) {
+            return Promise.reject(new Error(`界面插件 ${pluginId} 不能往画布放图片`));
+          }
+          if (!alive()) {
+            return Promise.reject(new Error(`界面插件 ${pluginId} 已经卸下`));
+          }
+          return bridge.canvasPutAsset(payload);
         },
       },
       dispatch: {

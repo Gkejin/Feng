@@ -9,6 +9,12 @@ import type { IconName } from './kit/icons';
 
 export type Disposer = () => void;
 
+/** 画布放图：画布名和每张图的文件名、base64 字节。 */
+export interface CanvasAssetPayload {
+  readonly canvas: string;
+  readonly files: readonly { readonly fileName: string; readonly base64: string }[];
+}
+
 /** 服务引用：编号写成「提供方插件编号.名字」，宿主据此拦下冒名登记；type 只给类型推断用。 */
 export interface ServiceRef<T> {
   readonly id: string;
@@ -81,6 +87,8 @@ export interface PluginHost {
   /** 给自己的后端插件发命令。 */
   readonly backend: {
     readonly command: (payload: Record<string, unknown>) => Promise<unknown>;
+    /** 只给画布：图片字节经外壳直接落进画布素材文件夹，不走 64 KB 上限的命令通道。 */
+    readonly putCanvasAsset?: (payload: CanvasAssetPayload) => Promise<unknown>;
   };
   /** 派活命令能力：只有插件清单声明过的 op 才能发。 */
   readonly dispatch: {
