@@ -152,6 +152,80 @@ describe('Gemini 连接器：本机代问入口', () => {
     expect(await closeCode(ws)).toBe(REJECT_CLOSE_CODE);
   });
 
+  it('wait：回答写完当场返回 done 全文', async () => {
+    const ctx = await makeBridge();
+    const extension = await connect(
+      'ws://127.0.0.1:' + ctx.port + '/gemini-bridge?token=' + ctx.token,
+    );
+    extension.send(JSON.stringify({ type: 'hello', version: '1.0.0' }));
+    expect(await nextFrame(extension)).toEqual({ type: 'hello-ok' });
+
+    const asked = ctx.bridge.ask('等一句回答');
+    const waiting = ctx.bridge.wait(asked.id, 5000);
+    expect(await nextFrame(extension)).toMatchObject({ type: 'ask', id: asked.id });
+    extension.send(
+      JSON.stringify({ type: 'answer', id: asked.id, text: '写完了的全文', links: [] }),
+    );
+    const done = await waiting;
+    expect(done).toMatchObject({ status: 'done', answer: '写完了的全文', links: [] });
+    expect(done.file).toContain('等一句回答');
+  });
+
+  it('wait：扩展报错当场返回 failed 和原因', async () => {
+    const ctx = await makeBridge();
+    const extension = await connect(
+      'ws://127.0.0.1:' + ctx.port + '/gemini-bridge?token=' + ctx.token,
+    );
+    extension.send(JSON.stringify({ type: 'hello', version: '1.0.0' }));
+    expect(await nextFrame(extension)).toEqual({ type: 'hello-ok' });
+
+    const asked = ctx.bridge.ask('会出错的一句');
+    const waiting = ctx.bridge.wait(asked.id, 5000);
+    expect(await nextFrame(extension)).toMatchObject({ type: 'ask', id: asked.id });
+    extension.send(JSON.stringify({ type: 'error', id: asked.id, reason: '页面没登录' }));
+    expect(await waiting).toEqual({ status: 'failed', error: '页面没登录' });
+  });
+
+  it('wait：等满上限还没好就返回 running，让调用方再调', async () => {
+    const ctx = await makeBridge();
+    const extension = await connect(
+      'ws://127.0.0.1:' + ctx.port + '/gemini-bridge?token=' + ctx.token,
+    );
+    extension.send(JSON.stringify({ type: 'hello', version: '1.0.0' }));
+    expect(await nextFrame(extension)).toEqual({ type: 'hello-ok' });
+
+    const asked = ctx.bridge.ask('还在写的一句');
+    const startedAt = Date.now();
+    expect(await ctx.bridge.wait(asked.id, 150)).toEqual({ status: 'running' });
+    expect(Date.now() - startedAt).toBeLessThan(5000);
+    // 到点回来不是失败：job 还在跑，再调一次 wait 照样能等到。
+    expect(await nextFrame(extension)).toMatchObject({ type: 'ask', id: asked.id });
+  });
+
+  it('wait：代问那条路（op wait）回答写完原路回全文', async () => {
+    const ctx = await makeBridge();
+    const extension = await connect(
+      'ws://127.0.0.1:' + ctx.port + '/gemini-bridge?token=' + ctx.token,
+    );
+    extension.send(JSON.stringify({ type: 'hello', version: '1.0.0' }));
+    expect(await nextFrame(extension)).toEqual({ type: 'hello-ok' });
+
+    const client = await connect(
+      'ws://127.0.0.1:' + ctx.port + '/gemini-client?token=' + ctx.token,
+      { Origin: 'http://127.0.0.1:34567' },
+    );
+    client.send(JSON.stringify({ id: 'ask-1', op: 'ask', args: { prompt: '代问等一句' } }));
+    expect(await nextFrame(client)).toEqual({ id: 'ask-1', ok: true, data: { id: '1' } });
+    client.send(JSON.stringify({ id: 'wait-1', op: 'wait', args: { id: '1', maxWaitMs: 5000 } }));
+    expect(await nextFrame(extension)).toMatchObject({ type: 'ask', id: '1' });
+    extension.send(JSON.stringify({ type: 'answer', id: '1', text: '代问的全文', links: [] }));
+    expect(await nextFrame(client)).toMatchObject({
+      id: 'wait-1',
+      ok: true,
+      data: { status: 'done', answer: '代问的全文', links: [] },
+    });
+  });
+
   it('来源不是 127.0.0.1 也 4001', async () => {
     const ctx = await makeBridge();
     const ws = await connect('ws://127.0.0.1:' + ctx.port + '/gemini-client?token=' + ctx.token, {

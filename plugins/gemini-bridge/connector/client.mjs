@@ -11,6 +11,17 @@ const BUSY_MESSAGE = '已有一个 Gemini 连接器在跑';
 const CLIENT_PATH = '/gemini-client';
 const CLOSED_ERROR = '连接器已关闭';
 const REQUEST_TIMEOUT_MS = 30 * 1000;
+// 一次 wait 最多等 9 分钟（低于客户端每次工具调用的上限），到点没好就回 running 让调用方再调。
+const WAIT_MAX_MINUTES = 9;
+const WAIT_DEFAULT_MINUTES = 5;
+// 代问那条路要给对端的等待留出比自己的等待更宽的回执时间。
+const WAIT_SLACK_MS = 10 * 1000;
+
+function clampWaitMinutes(value) {
+  const minutes = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(minutes) || minutes <= 0) return WAIT_DEFAULT_MINUTES;
+  return Math.min(Math.max(minutes, 1), WAIT_MAX_MINUTES);
+}
 
 function isPortBusy(error) {
   if (typeof error !== 'object' || error === null) return false;
@@ -116,7 +127,7 @@ export function createGateway(options) {
     }
   }
 
-  async function request(op, args) {
+  async function request(op, args, timeoutMs = REQUEST_TIMEOUT_MS) {
     let ws;
     try {
       ws = await ensureRelay();
@@ -128,7 +139,7 @@ export function createGateway(options) {
       const timer = globalThis.setTimeout(() => {
         pending.delete(id);
         resolveReply({ ok: false, error: NOT_CONNECTED_ERROR });
-      }, REQUEST_TIMEOUT_MS);
+      }, timeoutMs);
       pending.set(id, (frame) => {
         globalThis.clearTimeout(timer);
         resolveReply(frame);
@@ -169,6 +180,15 @@ export function createGateway(options) {
     return toResult(await request('result', { id: String(id) }));
   }
 
+  async function wait(id, maxMinutes) {
+    if (disposed) return { status: 'failed', error: CLOSED_ERROR };
+    const maxWaitMs = Math.round(clampWaitMinutes(maxMinutes) * 60 * 1000);
+    const bridge = await takeLocal();
+    if (bridge !== null) return bridge.wait(id, maxWaitMs);
+    const reply = await request('wait', { id: String(id), maxWaitMs }, maxWaitMs + WAIT_SLACK_MS);
+    return toResult(reply);
+  }
+
   function isConnected() {
     if (local !== null) return local.isConnected();
     return socket !== null && socket.readyState === 1;
@@ -187,6 +207,7 @@ export function createGateway(options) {
   return {
     ask,
     result,
+    wait,
     isConnected,
     close,
     port: options.port,
@@ -225,6 +246,11 @@ export async function startGatewayStdio(gateway) {
       const id = args['id'];
       if (typeof id !== 'string' || id === '') return textResult('id 不能为空', true);
       return textResult(await gateway.result(id));
+    }
+    if (name === 'gemini_wait') {
+      const id = args['id'];
+      if (typeof id !== 'string' || id === '') return textResult('id 不能为空', true);
+      return textResult(await gateway.wait(id, args['maxMinutes']));
     }
     return textResult('不认识的工具：' + String(name), true);
   });

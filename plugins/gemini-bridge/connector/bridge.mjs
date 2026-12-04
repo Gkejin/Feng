@@ -25,6 +25,9 @@ const RATE_LIMIT_ERROR = 'Gemini 提示限流，已改成一次只跑一件';
 const RATE_LIMIT_ERROR_SEARCH = '谷歌搜索提示限流，已改成一次只跑一件';
 const DEFAULT_MAX_TABS = 3;
 const CLIENT_PATH = '/gemini-client';
+// 一次 wait 最多盯 9 分钟：低于客户端每次工具调用的墙钟上限，到点先回去让调用方再调一次。
+const WAIT_MAX_MS = 9 * 60 * 1000;
+const WAIT_DEFAULT_MS = 5 * 60 * 1000;
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -159,7 +162,15 @@ export async function createBridge(options) {
     if (typeof fields.error === 'string') job.error = fields.error;
     if (typeof fields.file === 'string') job.file = fields.file;
     runningJobs.delete(job.id);
+    wakeWaiters(job);
     pump();
+  }
+
+  // 等着的调用方就在 finish() 这一下被叫醒，回答写完当场拿到全文。
+  function wakeWaiters(job) {
+    const waiters = Array.from(job.waiters);
+    job.waiters.clear();
+    for (const wake of waiters) wake();
   }
 
   function ask(prompt, deepResearch = false, site = DEFAULT_SITE) {
@@ -186,6 +197,7 @@ export async function createBridge(options) {
       error: '',
       file: '',
       timer: undefined,
+      waiters: new Set(),
     };
     byId.set(id, job);
     jobs.push(job);
@@ -208,6 +220,31 @@ export async function createBridge(options) {
       out.error = job.error;
     }
     return out;
+  }
+
+  // 盯着一个 job：done/failed 立刻返回，等满 maxWaitMs 还没好就返回当前状态（running/queued）。
+  function wait(id, maxWaitMs) {
+    const key = String(id);
+    const job = byId.get(key);
+    if (job === undefined) return Promise.resolve({ status: 'failed', error: '没有这个编号' });
+    if (job.status === 'done' || job.status === 'failed') return Promise.resolve(result(key));
+    const limit =
+      Number.isFinite(maxWaitMs) && maxWaitMs > 0
+        ? Math.min(maxWaitMs, WAIT_MAX_MS)
+        : WAIT_DEFAULT_MS;
+    return new Promise((resolveWait) => {
+      let timer;
+      const wake = () => {
+        globalThis.clearTimeout(timer);
+        job.waiters.delete(wake);
+        resolveWait(result(key));
+      };
+      timer = globalThis.setTimeout(() => {
+        job.waiters.delete(wake);
+        resolveWait(result(key));
+      }, limit);
+      job.waiters.add(wake);
+    });
   }
 
   function isConnected() {
@@ -294,7 +331,7 @@ export async function createBridge(options) {
 
   // 本机代问：占着端口的这一方把消息交给上面那套 ask/result，回执原路送回。
   wss.on('gemini-client', (ws) => {
-    ws.on('message', (data) => {
+    ws.on('message', async (data) => {
       const payload = readFrame(data);
       if (payload === null) return;
       const id = payload['id'];
@@ -309,8 +346,14 @@ export async function createBridge(options) {
       } else if (payload['op'] === 'result') {
         const first = params[0];
         out = result(isRecord(first) ? first['id'] : first);
+      } else if (payload['op'] === 'wait') {
+        const first = params[0];
+        const waiting = isRecord(first)
+          ? wait(first['id'], first['maxWaitMs'])
+          : wait(first, params[1]);
+        out = await waiting;
       } else {
-        send(ws, { id, ok: false, error: 'op 只能是 ask 或 result' });
+        send(ws, { id, ok: false, error: 'op 只能是 ask、result 或 wait' });
         return;
       }
       if (out['status'] === 'failed' && typeof out['error'] === 'string') {
@@ -366,6 +409,7 @@ export async function createBridge(options) {
       if (job.status === 'queued' || job.status === 'running') {
         job.status = 'failed';
         job.error = CLOSE_ERROR;
+        wakeWaiters(job);
       }
     }
     runningJobs.clear();
@@ -395,6 +439,7 @@ export async function createBridge(options) {
   return {
     ask,
     result,
+    wait,
     isConnected,
     close,
     port,
