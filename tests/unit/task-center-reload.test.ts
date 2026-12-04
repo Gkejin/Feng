@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTaskCenterStore, openStore } from '../../packages/store/src/index';
 import { createCenter, publish } from '../../plugins/task-board/center.mjs';
 import { createCenterService } from '../../plugins/task-board/center-service.mjs';
+import type { Actor, ActionResult } from '../../plugins/task-board/center.mjs';
+import type { CenterService } from '../../plugins/task-board/center-service.mjs';
 
 interface StatePayload {
   type: string;
@@ -241,17 +243,25 @@ function validInput(title: string) {
     writeScope: ['src/a.ts'],
   };
 }
-interface ServiceLike {
-  view(): { tasks: { id: string; status?: string }[]; paused: boolean };
+function taskIdOf(task: unknown): string {
+  if (typeof task === 'object' && task !== null && 'id' in task && typeof task.id === 'string') {
+    return task.id;
+  }
+  throw new Error('存档里的任务没有编号');
+}
+function resultTask(result: ActionResult): { id: string } {
+  if (result.task === undefined) throw new Error(result.error || '服务没返回任务');
+  return result.task;
+}
+/** 测试替身接口：沿用服务层声明，只补 d.mts 没写的 reload 和 publish 的 requestId。 */
+interface ServiceLike extends CenterService {
   reload(): boolean;
-  setPaused(actor: unknown, paused: boolean): { ok: boolean };
-  publish(
-    actor: unknown,
-    input: unknown,
-    requestId?: string,
-  ): { ok: boolean; task: { id: string } };
-  cancel(actor: unknown, input: unknown): { ok: boolean };
-  edit(actor: unknown, input: unknown): { ok: boolean; error: string };
+  publish(actor: Actor, input: unknown, requestId?: string): ActionResult;
+}
+
+/** 运行时服务比声明多这两个能力；收窄到测试接口，不改行为。 */
+function asServiceLike(service: CenterService): ServiceLike {
+  return service as ServiceLike;
 }
 
 /** 同一库文件上起两个独立实例；先落一行 meta，两实例都读到同一个 rev。 */
@@ -262,8 +272,8 @@ function paired() {
   const sa = createTaskCenterStore(dbA);
   const sb = createTaskCenterStore(dbB);
   sa.save([], { seq: 0, paused: false });
-  const a = createCenterService({ store: sa }) as ServiceLike;
-  const b = createCenterService({ store: sb }) as ServiceLike;
+  const a = asServiceLike(createCenterService({ store: sa }));
+  const b = asServiceLike(createCenterService({ store: sb }));
   return {
     a,
     b,
@@ -298,9 +308,9 @@ describe('任务中心服务层写冲突重读重算', () => {
       const rb = p.b.publish(scheduler, validInput('乙的活'));
       expect(ra.ok).toBe(true);
       expect(rb.ok).toBe(true);
-      expect(ra.task.id).not.toBe(rb.task.id);
-      const ids = p.sa.load().tasks.map((task: { id: string }) => task.id);
-      expect(ids).toEqual([ra.task.id, rb.task.id].sort());
+      expect(resultTask(ra).id).not.toBe(resultTask(rb).id);
+      const ids = p.sa.load().tasks.map(taskIdOf);
+      expect(ids).toEqual([resultTask(ra).id, resultTask(rb).id].sort());
     } finally {
       p.close();
     }
@@ -310,7 +320,7 @@ describe('任务中心服务层写冲突重读重算', () => {
     const p = paired();
     try {
       const pub = p.a.publish(scheduler, validInput('会被作废的活'));
-      const id = String(pub.task.id);
+      const id = resultTask(pub).id;
       p.b.reload(); // B 这时读到的是 open 的旧状态
       const viewBefore = p.b.view() as { tasks: { id: string }[] };
       expect(viewBefore.tasks.some((task) => task.id === id)).toBe(true);
@@ -338,11 +348,11 @@ describe('任务中心服务层写冲突重读重算', () => {
       expect(r1.ok).toBe(true);
       const r2 = p.a.publish(scheduler, input, 'rid-dup');
       expect(r2.ok).toBe(true);
-      expect(r2.task.id).toBe(r1.task.id); // 同一实例回上次的回执
+      expect(resultTask(r2).id).toBe(resultTask(r1).id); // 同一实例回上次的回执
       // 换一个实例连同一库再发：查 task_center_applied 命中，不重跑。
       const dbC = openStore(p.path, migrationsDir);
       try {
-        const c = createCenterService({ store: createTaskCenterStore(dbC) });
+        const c = asServiceLike(createCenterService({ store: createTaskCenterStore(dbC) }));
         expect(c.publish(scheduler, input, 'rid-dup').ok).toBe(true);
       } finally {
         dbC.close();
@@ -364,7 +374,7 @@ describe('任务中心定时重读：库没变不重建、变了发一次且是�
     const store = createTaskCenterStore(db);
     store.save([], { seq: 0, paused: false });
     const onChange = vi.fn();
-    const service = createCenterService({ store, onChange }) as ServiceLike;
+    const service = asServiceLike(createCenterService({ store, onChange }));
     try {
       // 载入后库没人动过：两次 reload 都认「没变」，不重建、不发状态。
       expect(service.reload()).toBe(false);
