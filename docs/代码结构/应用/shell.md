@@ -130,6 +130,7 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `retireRunningBase(pid, options)` | 函数 | 请已经在跑的旧基座退出，等它真的退了。基座只认 SIGTERM 这一条外部关停通路（parentPort 的关停消息只对壳自己 fork 的基座有用），所以这里发信号再看 pid。等不到也照样返回，由新基座照单实例锁自己判断，别把窗口卡死在这里。 |
 | `BaseForkOptions` | 接口 |  |
 | `buildBaseForkArgs(shellDir, dirs, options)` | 函数 |  |
+| `createBaseStderrLog(logsDir, now)` | 函数 | 基座标准错误另存一份：数据/缓存/日志/基座-stderr-<日期>.log，单文件 20 MB 轮转 3 份。目录由外壳启动时探过并建好（main.ts 的 probeDataDirs），这里只写不建；写不进去就只丢这一份，不抛错。 |
 | `forwardBaseStderr(child, write)` | 函数 | 基座的标准错误转到壳的标准错误：开发和测试时照常看得到；双击打开时壳的标准错误只是空写入，丢掉也不崩。 |
 | `consumeHandshakeMessage(message, state)` | 函数 |  |
 | `BaseHooks` | 接口 | 基座除握手之外报给壳的事，和随启动参数带下去的程序文件夹。 |

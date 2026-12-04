@@ -251,13 +251,13 @@
 
 ### `src/log.ts`
 
-基座唯一写日志出口。业务代码不许直接 console.*；所有文本先脱敏再写出。默认写到 stderr，既保留纯文本调试日志，又不带口令（口令只走 parentPort）。
-
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `LogWriter` | 类型 | 基座唯一写日志出口。业务代码不许直接 console.*；所有文本先脱敏再写出。默认写到 stderr，既保留纯文本调试日志，又不带口令（口令只走 parentPort）。 |
+| `LogWriter` | 类型 |  |
 | `Log` | 接口 |  |
 | `redactSecrets(text)` | 函数 | 保留前后各 2 位，其余打码；不留连续 4 位原文，私钥块整块替换。 |
+| `LogFileOptions` | 接口 |  |
+| `writeLogLine(options, line)` | 函数 | 追加一行到按日期分的日志文件；目录不存在自动建，写满上限就把当前文件轮转掉。 |
 | `createLog(writer)` | 函数 |  |
 | `log` | 常量 |  |
 

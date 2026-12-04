@@ -1,7 +1,11 @@
 /**
  * 基座唯一写日志出口。业务代码不许直接 console.*；所有文本先脱敏再写出。
- * 默认写到 stderr，既保留纯文本调试日志，又不带口令（口令只走 parentPort）。
+ * 默认写两份：stderr 保留纯文本调试日志（不带口令，口令只走 parentPort），
+ * 另一份追加到 数据/缓存/日志/基座-<日期>.log，单文件 20 MB 写满就轮转，最多留 3 份旧文件。
  */
+import { appendFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { resolveDataDirs } from './data-dir';
 
 export type LogWriter = (line: string) => void;
 
@@ -54,8 +58,95 @@ export function redactSecrets(text: string): string {
     );
 }
 
+/** 日志目录名：数据文件夹「缓存」下面的「日志」，和外壳 DataDirs.logs 指同一层，名字只在这里定一次。 */
+const LOG_DIR_NAME = '日志';
+/** 基座自己的日志文件名前缀，实际写成 基座-<日期>.log。 */
+const BASE_LOG_PREFIX = '基座';
+/** 单个日志文件写到这么大就轮转。 */
+const LOG_FILE_MAX_BYTES = 20 * 1024 * 1024;
+/** 轮转后最多留几份旧文件（.1.log 到 .3.log），当前文件另算。 */
+const LOG_FILE_KEEP = 3;
+
+export interface LogFileOptions {
+  /** 日志目录，不存在就自动建。 */
+  readonly dir: string;
+  /** 文件名前缀，实际写成 <前缀>-<日期>.log。 */
+  readonly prefix: string;
+  /** 单文件上限（字节），默认 20 MB。 */
+  readonly maxBytes?: number;
+  /** 旧文件保留份数，默认 3 份。 */
+  readonly keep?: number;
+  /** 取当前时间，跨天换文件和轮转靠它，测试里替换成固定时刻。 */
+  readonly now?: () => Date;
+}
+
+/** 本地日期：日志文件名用它，用户对得上自己那一天。 */
+function dateStamp(now: Date): string {
+  const month = `${now.getMonth() + 1}`.padStart(2, '0');
+  const day = `${now.getDate()}`.padStart(2, '0');
+  return `${now.getFullYear()}-${month}-${day}`;
+}
+
+function sizeOf(path: string): number {
+  try {
+    return statSync(path).size;
+  } catch {
+    return 0;
+  }
+}
+
+/** 当前文件挪成 .1.log，旧的往后挪一格，超出保留份数的直接删。 */
+function rotate(path: string, keep: number): void {
+  rmSync(`${path}.${keep}`, { force: true });
+  for (let index = keep - 1; index >= 1; index -= 1) {
+    const from = `${path}.${index}`;
+    if (existsSync(from)) {
+      renameSync(from, `${path}.${index + 1}`);
+    }
+  }
+  renameSync(path, `${path}.1`);
+}
+
+/** 追加一行到按日期分的日志文件；目录不存在自动建，写满上限就把当前文件轮转掉。 */
+export function writeLogLine(options: LogFileOptions, line: string): void {
+  const stamp = dateStamp((options.now ?? (() => new Date()))());
+  const maxBytes = options.maxBytes ?? LOG_FILE_MAX_BYTES;
+  const keep = options.keep ?? LOG_FILE_KEEP;
+  const file = join(options.dir, `${options.prefix}-${stamp}.log`);
+  const text = `${line}\n`;
+  const bytes = Buffer.byteLength(text, 'utf8');
+  mkdirSync(options.dir, { recursive: true });
+  // 单行就超上限时照写：轮转留到下一行，免得这一行写不进去。
+  const size = sizeOf(file);
+  if (size > 0 && size + bytes > maxBytes) {
+    rotate(file, keep);
+  }
+  appendFileSync(file, text, 'utf8');
+}
+
+/**
+ * 默认日志目录：基座收到的 --data-dir 就是数据文件夹下的「缓存」，日志落在它下面的「日志」。
+ * 没带这个参数（单测、插件宿主自己跑）就不落文件、只走 stderr；每次写入时按启动参数算，不缓存。
+ */
+function defaultLogDir(): string | null {
+  try {
+    return join(resolveDataDirs(process.argv).root, LOG_DIR_NAME);
+  } catch {
+    return null;
+  }
+}
+
 const defaultWriter: LogWriter = (line) => {
   process.stderr.write(`${line}\n`);
+  const dir = defaultLogDir();
+  if (dir === null) {
+    return;
+  }
+  try {
+    writeLogLine({ dir, prefix: BASE_LOG_PREFIX }, line);
+  } catch {
+    // 盘满、只读、没权限时只丢文件这一份：stderr 已经写过了，不能让写日志把基座带崩。
+  }
 };
 
 export function createLog(writer: LogWriter = defaultWriter): Log {

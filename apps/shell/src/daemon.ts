@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as electron from 'electron';
@@ -406,6 +406,77 @@ export function buildBaseForkArgs(
   };
 }
 
+/** 基座标准错误另存一份的文件名前缀：数据/缓存/日志/基座-stderr-<日期>.log。 */
+const BASE_STDERR_LOG_PREFIX = '基座-stderr';
+/** 这份副本单文件上限和保留份数，和基座自己的日志同一套规矩。 */
+const STDERR_LOG_MAX_BYTES = 20 * 1024 * 1024;
+const STDERR_LOG_KEEP = 3;
+
+function stderrLogStamp(now: Date): string {
+  const month = `${now.getMonth() + 1}`.padStart(2, '0');
+  const day = `${now.getDate()}`.padStart(2, '0');
+  return `${now.getFullYear()}-${month}-${day}`;
+}
+
+function fileSizeOf(path: string): number {
+  try {
+    return statSync(path).size;
+  } catch {
+    return 0;
+  }
+}
+
+/** 写满上限就把当前文件改成 .1.log，旧的往后挪，超出保留份数的删掉。 */
+function rotateStderrLog(path: string): void {
+  rmSync(`${path}.${STDERR_LOG_KEEP}`, { force: true });
+  for (let index = STDERR_LOG_KEEP - 1; index >= 1; index -= 1) {
+    const from = `${path}.${index}`;
+    if (existsSync(from)) {
+      renameSync(from, `${path}.${index + 1}`);
+    }
+  }
+  renameSync(path, `${path}.1`);
+}
+
+/**
+ * 基座标准错误另存一份：数据/缓存/日志/基座-stderr-<日期>.log，单文件 20 MB 轮转 3 份。
+ * 目录由外壳启动时探过并建好（main.ts 的 probeDataDirs），这里只写不建；写不进去就只丢这一份，不抛错。
+ */
+export function createBaseStderrLog(
+  logsDir: string,
+  now: () => Date = () => new Date(),
+): (chunk: Buffer | string) => void {
+  let dirReady = false;
+  let stamp = '';
+  let file = '';
+  let size = 0;
+  return (chunk) => {
+    try {
+      if (!dirReady) {
+        if (!existsSync(logsDir)) {
+          return;
+        }
+        dirReady = true;
+      }
+      const current = stderrLogStamp(now());
+      if (current !== stamp) {
+        stamp = current;
+        file = join(logsDir, `${BASE_STDERR_LOG_PREFIX}-${current}.log`);
+        size = fileSizeOf(file);
+      }
+      const bytes = Buffer.byteLength(chunk);
+      if (size > 0 && size + bytes > STDERR_LOG_MAX_BYTES) {
+        rotateStderrLog(file);
+        size = 0;
+      }
+      appendFileSync(file, chunk);
+      size += bytes;
+    } catch {
+      // 盘满、只读、没权限：stderr 那一份照常走，这里只丢文件副本。
+    }
+  };
+}
+
 /** 基座的标准错误转到壳的标准错误：开发和测试时照常看得到；双击打开时壳的标准错误只是空写入，丢掉也不崩。 */
 export function forwardBaseStderr(
   child: UtilityProcess,
@@ -447,7 +518,12 @@ export function startBase(
     ...(hooks.programRoot === undefined ? {} : { programRoot: hooks.programRoot }),
   });
   const child = forkBase(modulePath, args, options);
-  forwardBaseStderr(child);
+  // 打包版壳没有控制台，父进程 stderr 等于黑洞：另存一份到 数据/缓存/日志，画布这类插件报错才查得到。
+  const stderrLog = createBaseStderrLog(dirs.logs);
+  forwardBaseStderr(child, (chunk) => {
+    process.stderr.write(chunk);
+    stderrLog(chunk);
+  });
   let state: DaemonState = { pid: child.pid ?? null, handshake: null, status: 'running' };
   child.on('message', (message: unknown) => {
     const fault = parseStoreFaultMessage(message);
