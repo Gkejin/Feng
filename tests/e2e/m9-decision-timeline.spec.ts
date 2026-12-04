@@ -210,7 +210,7 @@ test('U27 时间线决策卡截图：没定 / 已定 · 浅深两色 · 1280 与
       }
     }
 
-    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setViewportSize({ width: 1440, height: 800 });
     await chooseAndSubmit(page, card, 0);
     await expect(page.locator('.flow [data-kind="decision-done"]')).toContainText(/定了：短版/);
     for (const theme of THEMES) {

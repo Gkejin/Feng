@@ -116,7 +116,7 @@ test('S27b 决策卡默认不预选，真点击与真命令完成决策', async 
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
-    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setViewportSize({ width: 1440, height: 800 });
     await seedSession(page);
     await queueDecision(page, 't-dec', 'd-dec', 2000, [SESSION_ID]);
 
@@ -125,9 +125,7 @@ test('S27b 决策卡默认不预选，真点击与真命令完成决策', async 
     await expect(card).toContainText('推荐');
     await expect(card.locator('input[type="radio"]')).toHaveCount(2);
     await expect(card.locator('input[type="radio"]').first()).not.toBeChecked();
-    await expect(
-      page.getByRole('region', { name: '等你处理' }).getByText(/\d{2}:\d{2} 提出 · 等你定/),
-    ).toBeVisible();
+    await expect(page.getByRole('region', { name: '等你处理' }).getByText(/提出$/)).toBeVisible();
     await expect(page.getByText('还没有任务')).toHaveCount(0);
     const rowPadding = await page.locator('.flow .decision-row').evaluate((row) => {
       const style = getComputedStyle(row);
@@ -135,7 +133,7 @@ test('S27b 决策卡默认不预选，真点击与真命令完成决策', async 
     });
     expect(rowPadding.top).toBeGreaterThan(0);
     expect(rowPadding.bottom).toBe(rowPadding.top);
-    await expect(page.getByRole('region', { name: '已完成' })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: '已结束' })).toHaveCount(0);
     const fallback = await card.locator('.decision-fallback').boundingBox();
     const box = await card.boundingBox();
     expect(fallback !== null && box !== null).toBe(true);
@@ -164,11 +162,9 @@ test('S27b 决策卡默认不预选，真点击与真命令完成决策', async 
       expect(Math.abs(doneBox.x - messageBox.x)).toBeLessThan(2);
     }
     await expect(page.getByRole('region', { name: '等你处理' })).not.toContainText(
-      '决策：用哪种改法？',
+      '等你定：用哪种改法？',
     );
-    await expect(page.getByRole('region', { name: '等你处理' })).toContainText(
-      '只读动作已按你的设置自动放行',
-    );
+    await expect(page.getByRole('region', { name: '等你处理' })).toContainText('没有要你处理的事');
     await expect(page.locator('[role="dialog"]')).toHaveCount(0);
   } finally {
     await electronApp.close();
@@ -179,7 +175,7 @@ test('S27c 一个对话两件任务两张决策：未定逐张出，已定只留
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
-    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setViewportSize({ width: 1440, height: 800 });
     await seedSession(page);
     // 后提出的先入数组，断言必须靠 createdAt 排序，不能靠数组原序。
     await queueDecision(page, 't-new', 'd-new', 3000, [SESSION_ID], ['新事短版', '新事彻底改']);
@@ -224,22 +220,23 @@ test('S27c 挂不上对话的决策走右栏对话框', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
-    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setViewportSize({ width: 1440, height: 800 });
     await seedSession(page);
     await queueDecision(page, 't-dialog', 'd-dialog', 4000, []);
     await expect(page.locator('.flow [data-kind="decision-card"]')).toHaveCount(0);
     await expect(page.getByRole('region', { name: '等你处理' })).toBeVisible();
 
-    const item = page.getByRole('region', { name: '等你处理' }).getByText('决策：用哪种改法？');
+    const item = page.getByRole('region', { name: '等你处理' }).getByText('等你定：用哪种改法？');
     await item.click();
     const dialog = page.locator('.dialog.decision-dialog');
     await expect(dialog).toBeVisible();
+    await expect(dialog.locator('.dialog-title')).toHaveText('等你定');
     await expect(dialog.locator('[data-kind="decision-card"]')).toBeVisible();
 
     await chooseAndSubmit(dialog, 0);
     await expect(dialog.locator('[data-kind="decision-done"]')).toContainText(/定了：短版/);
     await expect(
-      page.getByRole('region', { name: '等你处理' }).getByText('决策：用哪种改法？'),
+      page.getByRole('region', { name: '等你处理' }).getByText('等你定：用哪种改法？'),
     ).toHaveCount(0);
   } finally {
     await electronApp.close();
@@ -250,22 +247,23 @@ test('S27c 整板全空只出居中空态和去群里说', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
-    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setViewportSize({ width: 1440, height: 800 });
     // 第一次打开就有「主对话」：输入框在，空态给「去群里说」
     await expect(page.getByRole('heading', { name: '主对话', level: 2 })).toBeVisible();
     await expect(page.getByRole('textbox', { name: '消息输入框' })).toBeVisible();
-    await expect(page.locator('.board-empty.is-all')).toContainText('还没有任务');
+    await expect(page.locator('h2.tc-title')).toContainText('任务中心');
+    await expect(page.locator('.tc-blank')).toContainText('还没有任务');
     await expect(
-      page.locator('.board-empty.is-all').getByRole('button', { name: '写下要做的事' }),
+      page.locator('.tc-blank').getByRole('button', { name: '写下要做的事' }),
     ).toBeVisible();
     await seedSession(page);
-    await expect(page.locator('.board-empty.is-all')).toBeVisible();
-    await expect(page.locator('.board-empty.is-all')).toContainText('还没有任务');
+    await expect(page.locator('.tc-blank')).toBeVisible();
+    await expect(page.locator('.tc-blank')).toContainText('还没有任务');
     await expect(
-      page.locator('.board-empty.is-all').getByRole('button', { name: '写下要做的事' }),
+      page.locator('.tc-blank').getByRole('button', { name: '写下要做的事' }),
     ).toBeVisible();
-    await expect(page.locator('.board-group')).toHaveCount(0);
-    await expect(page.locator('.board-group .board-empty')).toHaveCount(0);
+    await expect(page.locator('.tc-section')).toHaveCount(0);
+    await expect(page.locator('.tc-section .tc-blank')).toHaveCount(0);
   } finally {
     await electronApp.close();
   }
@@ -275,7 +273,7 @@ test('S27c 临时新对话不借用群里上一张旧决策卡', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
-    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setViewportSize({ width: 1440, height: 800 });
     await seedSession(page);
     await queueDecision(page, 't-pending', 'd-pending', 2000, [SESSION_ID]);
     await expect(page.locator('.flow [data-decision="d-pending"]')).toBeVisible();
@@ -291,7 +289,7 @@ test('S27c 没有 open 决策的 blocked 任务仍不算整板空', async () => 
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
-    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setViewportSize({ width: 1440, height: 800 });
     await seedSession(page);
     await page.evaluate((sessionId) => {
       window.dispatchEvent(
@@ -311,8 +309,8 @@ test('S27c 没有 open 决策的 blocked 任务仍不算整板空', async () => 
         }),
       );
     }, SESSION_ID);
-    await expect(page.locator('.board-empty.is-all')).toHaveCount(0);
-    await expect(page.locator('.board-group')).toHaveCount(3);
+    await expect(page.locator('.tc-blank')).toHaveCount(0);
+    await expect(page.locator('.tc-section')).toHaveCount(3);
   } finally {
     await electronApp.close();
   }

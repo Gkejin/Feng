@@ -51,7 +51,7 @@ test('U15 接手提示跨群跳到上一位的目标对话', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
-    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setViewportSize({ width: 1440, height: 800 });
     await groups(page, 'createGroup', { id: 'u15-current', name: '当前群' });
     await groups(page, 'createGroup', { id: 'u15-target', name: '上一位的群' });
     await groups(page, 'createSession', { id: 'u15-current-session', groupId: 'u15-current' });
@@ -109,7 +109,7 @@ test('U15 对话不存在时刷新并提示，不静默', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
-    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setViewportSize({ width: 1440, height: 800 });
     await injectBoard(page, {
       tasks: [
         {
@@ -125,7 +125,10 @@ test('U15 对话不存在时刷新并提示，不静默', async () => {
       ],
       decisions: [],
     });
-    await page.locator('.board-item').filter({ hasText: '找不到对话的任务' }).click();
+    const row = page
+      .getByRole('region', { name: '进行中' })
+      .getByRole('button', { name: /找不到对话的任务/ });
+    await row.click();
     await expect(page.locator('.notice-bar').filter({ hasText: '这个对话不在了' })).toBeVisible();
   } finally {
     await electronApp.close();
