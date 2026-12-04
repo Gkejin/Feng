@@ -179,6 +179,8 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
+| `MEMBERS_READ_PROJECT_RULES` | 常量 | 成员会不会自己读项目规则文件（AGENTS.md）：风、Claude Code、Codex、Antigravity 开会话时自己带； Marvis 不会，派活卡要在开头提醒它先读仓库根的那份。 |
+| `withProjectRulesCard(prompt, memberId, cwd, exists)` | 函数 | 拼卡片正文：不会自己读项目规则的成员（Marvis），仓库根有 AGENTS.md 时在卡开头加一句提醒。 风、Claude Code、Codex、Antigravity 自己会读，不加；卡里已经写过 AGENTS.md 的不重复加。 exists(path) 由调用方注入：插件里走 ctx.fs，测试里换成假的。 |
 | `default(ctx, resources)` | 函数 |  |
 
 ### `state.mjs`

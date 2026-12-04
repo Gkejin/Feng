@@ -112,6 +112,35 @@ const WORKTREES_STORE_SERVICE = 'worktrees:store';
 const DISPATCH_RULES_SERVICE = 'dispatch-rules:service';
 /** 成员注册表经服务取，不直接 import 注册表插件的文件；清单 requires 写了它，装载器先装注册表。 */
 const MEMBER_REGISTRY_SERVICE = 'member-registry:registry';
+/**
+ * 成员会不会自己读项目规则文件（AGENTS.md）：风、Claude Code、Codex、Antigravity 开会话时自己带；
+ * Marvis 不会，派活卡要在开头提醒它先读仓库根的那份。
+ */
+export const MEMBERS_READ_PROJECT_RULES = {
+  feng: true,
+  claude: true,
+  codex: true,
+  antigravity: true,
+  marvis: false,
+};
+
+/**
+ * 拼卡片正文：不会自己读项目规则的成员（Marvis），仓库根有 AGENTS.md 时在卡开头加一句提醒。
+ * 风、Claude Code、Codex、Antigravity 自己会读，不加；卡里已经写过 AGENTS.md 的不重复加。
+ * exists(path) 由调用方注入：插件里走 ctx.fs，测试里换成假的。
+ */
+export async function withProjectRulesCard(prompt, memberId, cwd, exists) {
+  if (MEMBERS_READ_PROJECT_RULES[memberId] !== false) return prompt;
+  if (typeof cwd !== 'string' || cwd === '') return prompt;
+  if (prompt.includes('AGENTS.md')) return prompt;
+  let hit;
+  try {
+    hit = (await exists(join(cwd, 'AGENTS.md'))) === true;
+  } catch {
+    return prompt;
+  }
+  return hit ? `动手前先读 ${cwd}/AGENTS.md，照里面的规矩做\n${prompt}` : prompt;
+}
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -1380,10 +1409,13 @@ export default async function apply(ctx, resources) {
     }
   }
 
-  function startAndPrompt(config, prompt) {
+  async function startAndPrompt(config, prompt) {
     if (stoppingForShutdown) return;
-    const servers = mcpServersFor(config);
     const memberId = str(config.memberId, 'fake-member');
+    const cardText = await withProjectRulesCard(prompt, memberId, config.cwd, (path) =>
+      ctx.fs({ readonlyAllow: [config.cwd] }).exists(path),
+    );
+    const servers = mcpServersFor(config);
     const logFile =
       fileFor(config.logFile, memberId) ||
       (typeof config.logFile === 'string' ? config.logFile : '');
@@ -1416,12 +1448,12 @@ export default async function apply(ctx, resources) {
     // 同一条成员会话只在头一件活带规则和记忆：后面接着在这条会话里做的，成员早读过，不再塞一遍。
     const firstText = sessionsGivenMemory.has(config.sessionId)
       ? null
-      : firstMessageWithMemory(config, memberId, prompt);
+      : firstMessageWithMemory(config, memberId, cardText);
     sessionsGivenMemory.add(config.sessionId);
     emitAcp('prompt', {
       sessionId: config.sessionId,
       memberId,
-      text: prompt,
+      text: cardText,
       ...(firstText === null ? {} : { firstText }),
     });
   }
