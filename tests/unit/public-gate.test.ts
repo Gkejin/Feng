@@ -39,7 +39,10 @@ function writeTracked(file: string, text = 'fixture\n'): void {
   git('add', '--', file);
 }
 
-function makeRunner(overrides: Partial<Record<ScriptCommand['script'], ScriptResult>> = {}): {
+function makeRunner(
+  overrides: Partial<Record<ScriptCommand['script'], ScriptResult>> = {},
+  username = 'GateUser',
+): {
   calls: { cwd: string; command: ScriptCommand }[];
   exitCode: number;
   lines: string[];
@@ -52,7 +55,7 @@ function makeRunner(overrides: Partial<Record<ScriptCommand['script'], ScriptRes
   };
   const exitCode = runPublicGate({
     cwd: repo,
-    username: 'GateUser',
+    username,
     runScript,
     log: (line) => lines.push(line),
   });
@@ -144,6 +147,21 @@ describe('公开门禁', () => {
     expect(lines[1]).toBe('过：私人路径');
     expect(lines[4]).toBe('不过：既未跟踪也未忽略的文件');
     expect(lines).toContain('  - untracked.txt');
+  });
+
+  it('本机用户名的 8.3 短名写法也算本机用户目录', () => {
+    writeTracked('docs/short-name.md', 'C:\\Users\\GATEUS~1\\project\n');
+    const { exitCode, lines } = makeRunner({}, 'GateUserLongName');
+    expect(exitCode).toBe(1);
+    expect(lines[1]).toBe('不过：私人路径');
+    expect(lines).toContain('  - docs/short-name.md:1: 出现本机用户目录');
+  });
+
+  it('别的账户的 8.3 短名不算本机用户目录', () => {
+    writeTracked('docs/other-short.md', 'C:\\Users\\OTHERU~1\\project\n');
+    const { exitCode, lines } = makeRunner({}, 'GateUserLongName');
+    expect(exitCode).toBe(0);
+    expect(lines[1]).toBe('过：私人路径');
   });
 
   it('跟踪的用户数据目录和数据库文件全部列出', () => {

@@ -75,8 +75,13 @@ function commandDetails(result) {
  */
 function localUserPathProblems(cwd, files, username) {
   if (username === '') return [];
+  const userPatterns = [escapeRegExp(username)];
+  // Windows 8.3 短名：用户名去掉空格和点后取前 6 个字符，再接 ~ 和数字
+  if (username.length > 8 || /[ .]/u.test(username)) {
+    userPatterns.push(escapeRegExp(username.replace(/[ .]/gu, '').slice(0, 6)) + '~\\d+');
+  }
   const pattern = new RegExp(
-    '[A-Za-z]:[\\\\/]+Users[\\\\/]+' + escapeRegExp(username) + '[\\\\/]+',
+    '[A-Za-z]:[\\\\/]+Users[\\\\/]+(?:' + userPatterns.join('|') + ')[\\\\/]+',
     'iu',
   );
   const problems = [];
