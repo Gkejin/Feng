@@ -84,6 +84,11 @@ function pathInfo(resolution) {
   };
 }
 
+/** Windows 上目录名大小写不敏感，对账时按同一口径比。 */
+function directoryKey(name, caseInsensitive) {
+  return caseInsensitive ? String(name).toLowerCase() : String(name);
+}
+
 function newId() {
   return `wt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -646,6 +651,45 @@ export default async function apply(ctx, resources) {
     }
     emitState('list', errors, null, pathResolutions.length > 0 ? pathResolutions : null);
     return store.list();
+  };
+
+  /**
+   * 启动时对账：`工作副本` 下库里已无对应行的目录是应用自己留下的临时副本，
+   * 产品里直接永久删除（不送回收站），免得越攒越占地方。
+   */
+  const reconcileWorktreeDirectories = async () => {
+    const removed = [];
+    const errors = [];
+    // 基座没给目录列举能力就无从对账，静默跳过，不影响别的功能。
+    if (typeof scopedFs.list !== 'function') {
+      return { removed, errors };
+    }
+    const rootDir = join(resources.dataDir, '工作副本');
+    if (!(await pathExists(rootDir))) {
+      return { removed, errors };
+    }
+    let names;
+    try {
+      names = await scopedFs.list(rootDir);
+    } catch (error) {
+      return { removed, errors: [`工作副本目录读不出来：${messageOf(error)}`] };
+    }
+    const caseInsensitive = process.platform === 'win32';
+    const keep = new Set(
+      store.list().map((row) => directoryKey(taskDirectory(row.taskId), caseInsensitive)),
+    );
+    for (const name of names) {
+      if (keep.has(directoryKey(name, caseInsensitive))) {
+        continue;
+      }
+      try {
+        await scopedFs.remove(join(rootDir, name));
+        removed.push(name);
+      } catch (error) {
+        errors.push(`${name} 删不掉：${messageOf(error)}`);
+      }
+    }
+    return { removed, errors };
   };
 
   const removeRecord = async (payload) => {
@@ -1218,6 +1262,20 @@ export default async function apply(ctx, resources) {
     });
     return stop;
   }, 'worktrees:commands');
+
+  // 启动时先对账：库里已无登记的副本目录清掉（应用自己产生的临时副本，永久删除）。
+  const startupReconcile = await reconcileWorktreeDirectories();
+  if (startupReconcile.removed.length > 0 || startupReconcile.errors.length > 0) {
+    emitState(
+      'reconcile',
+      startupReconcile.errors,
+      null,
+      null,
+      startupReconcile.removed.length > 0
+        ? `已清掉 ${startupReconcile.removed.length} 个库里已无登记的工作副本目录`
+        : '',
+    );
+  }
 
   emitState('ready');
 }
