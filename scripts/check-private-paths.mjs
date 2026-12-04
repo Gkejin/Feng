@@ -65,9 +65,37 @@ export function privatePathProblems(repoRoot) {
   return problems;
 }
 
+/** 只查给定文件（提交钩子按 lint-staged 传进的暂存文件查），检测规则和全仓库一致。 */
+export function privatePathProblemsInFiles(files) {
+  const problems = [];
+  for (const file of files) {
+    const parts = file.split(/[\\/]+/u);
+    if (parts.some((part) => SKIP_DIRS.has(part))) continue;
+    if (!SOURCE_FILE.test(parts[parts.length - 1])) continue;
+    let lines;
+    try {
+      lines = readFileSync(file, 'utf8').split(/\r?\n/u);
+    } catch {
+      continue;
+    }
+    lines.forEach((line, index) => {
+      for (const match of line.matchAll(DRIVE_PATH)) {
+        if (isPrivateDrivePath(match[0])) {
+          problems.push(`${file.replace(/\\/g, '/')}:${index + 1}: 出现私人工作区路径`);
+          break;
+        }
+      }
+    });
+  }
+  return problems;
+}
+
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const repoRoot = process.argv[2] ?? join(dirname(fileURLToPath(import.meta.url)), '..');
-  const problems = privatePathProblems(repoRoot);
+  const args = process.argv.slice(2);
+  const problems =
+    args[0] === '--files'
+      ? privatePathProblemsInFiles(args.slice(1))
+      : privatePathProblems(args[0] ?? join(dirname(fileURLToPath(import.meta.url)), '..'));
   if (problems.length > 0) {
     console.error(problems.join('\n'));
     console.error(`私人路径检查没过：${problems.length} 处；夹具请改用通用路径。`);

@@ -7,8 +7,10 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { privatePathProblems } from '../../scripts/check-private-paths.mjs';
 
@@ -47,5 +49,34 @@ describe('私人路径检查', () => {
     write(join(repo, '发布', 'feng-update.json'), `{"from":"${PRIVATE_PATH}"}\n`);
 
     expect(privatePathProblems(repo)).toEqual(['apps/风/技能/改风/SKILL.md:2: 出现私人工作区路径']);
+  });
+});
+
+const SCRIPT = fileURLToPath(new URL('../../scripts/check-private-paths.mjs', import.meta.url));
+
+function runCli(args: string[], cwd: string) {
+  return spawnSync(process.execPath, [SCRIPT, ...args], { cwd, encoding: 'utf8' });
+}
+
+describe('--files 用法', () => {
+  it('只查给定文件：名单外的私人路径不报，名单里的报出来退出 1', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'feng-private-files-'));
+    made.push(repo);
+    write(join(repo, 'a.ts'), `配置在 ${PRIVATE_PATH} 下\n`);
+    write(join(repo, 'b.ts'), `配置在 ${PRIVATE_PATH} 下\n`);
+
+    const run = runCli(['--files', 'b.ts'], repo);
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain('b.ts:1:');
+    expect(run.stderr).not.toContain('a.ts');
+  });
+
+  it('干净文件退出 0', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'feng-private-clean-'));
+    made.push(repo);
+    write(join(repo, 'clean.ts'), 'const ok = 1;\n');
+
+    const run = runCli(['--files', 'clean.ts'], repo);
+    expect(run.status).toBe(0);
   });
 });
