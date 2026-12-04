@@ -1382,6 +1382,17 @@ export function setPaused(center, actor, paused, now) {
   };
 }
 
+/**
+ * 一件活算不算已结束：作废的算；验收通过但改动还没并回去（正在并、没并成）的，界面还要看，算没结束。
+ * 和界面 TaskCenter 的 isFinished 同一套判断，状态只带未结束件时两端才对得上。
+ */
+export function isFinishedTask(task) {
+  if (task.status === STATUS.cancelled) return true;
+  if (task.status !== STATUS.accepted) return false;
+  const mergeStatus = task.merge?.status ?? '';
+  return mergeStatus !== 'pending' && mergeStatus !== 'blocked';
+}
+
 /** 给界面和 MCP 看的整份：每件带上下级、能不能领、为什么领不了、续租还剩多久。 */
 export function viewCenter(center, now) {
   const tasks = [...center.tasks.values()]
@@ -1393,7 +1404,8 @@ export function viewCenter(center, now) {
       statusLabel: STATUS_LABELS[task.status],
       children: childrenOf(center, task.id).map((child) => child.id),
       blocked: task.status === STATUS.open ? blockedReason(center, task) : '',
-      leaseLeftMs: task.claim === null ? null : Math.max(0, task.claim.leaseUntil - now),
+      // 老存档里没有 claim 字段时是 undefined，也得当成没领：不然取 leaseUntil 会报错。
+      leaseLeftMs: task.claim == null ? null : Math.max(0, task.claim.leaseUntil - now),
     }));
   return {
     tasks,
