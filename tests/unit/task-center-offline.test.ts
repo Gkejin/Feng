@@ -114,7 +114,13 @@ describe('风没开时的任务中心', () => {
       await bridge.sendCommand({
         pluginId: 'task-board',
         event: 'task-board/command',
-        payload: { op: 'center', action, requestId: action, input: { taskId: 't1' } },
+        payload: {
+          op: 'center',
+          action,
+          requestId: action,
+          // propose 要写清递的什么：离线桥和在线一样先校验参数，不合法不记
+          input: action === 'propose' ? { title: '递方案' } : { taskId: 't1' },
+        },
       });
     }
     const journal = readJournal(settings);
@@ -146,7 +152,12 @@ describe('风没开时的任务中心', () => {
       await bridge.sendCommand({
         pluginId: 'task-board',
         event: 'task-board/command',
-        payload: { op: 'center', action: 'edit', requestId: id, input: { taskId: 't1' } },
+        payload: {
+          op: 'center',
+          action: 'edit',
+          requestId: id,
+          input: { taskId: 't1', changes: { title: '改' }, note: '改' },
+        },
       });
     }
     const sent: string[] = [];
@@ -286,7 +297,12 @@ describe('补写途中并发追加与 Windows 抖动', () => {
       await bridge.sendCommand({
         pluginId: 'task-board',
         event: 'task-board/command',
-        payload: { op: 'center', action: 'edit', requestId: id, input: { taskId: 't1' } },
+        payload: {
+          op: 'center',
+          action: 'edit',
+          requestId: id,
+          input: { taskId: 't1', changes: { title: '改' }, note: '改' },
+        },
       });
     }
     const sent: string[] = [];
@@ -300,7 +316,12 @@ describe('补写途中并发追加与 Windows 抖动', () => {
           await bridge.sendCommand({
             pluginId: 'task-board',
             event: 'task-board/command',
-            payload: { op: 'center', action: 'edit', requestId: 'late', input: { taskId: 't1' } },
+            payload: {
+              op: 'center',
+              action: 'edit',
+              requestId: 'late',
+              input: { taskId: 't1', changes: { title: '改' }, note: '改' },
+            },
           });
         }
         return landedReply(requestId);
@@ -318,7 +339,12 @@ describe('补写途中并发追加与 Windows 抖动', () => {
     await bridge.sendCommand({
       pluginId: 'task-board',
       event: 'task-board/command',
-      payload: { op: 'center', action: 'edit', requestId: 'a', input: { taskId: 't1' } },
+      payload: {
+        op: 'center',
+        action: 'edit',
+        requestId: 'a',
+        input: { taskId: 't1', changes: { title: '改' }, note: '改' },
+      },
     });
     let failures = 2;
     const renamed: string[] = [];

@@ -133,7 +133,7 @@ const TASK_FIELDS = {
   },
 };
 
-const TOOLS = [
+export const TOOLS = [
   {
     name: 'dispatch_task',
     title: '派活',
@@ -792,8 +792,8 @@ function checkValueText(field, schema, value) {
   return '';
 }
 
-/** 校验一次 tools/call 的参数：有问题的字段逐条写清该怎么写；全都对得上回空串。 */
-function checkToolArgs(name, args) {
+/** 校验一次 tools/call 的参数：有问题的字段逐条写清该怎么写；全都对得上回空串。离线桥（offline.mjs）复用它，离线也先拦不合法参数。 */
+export function checkToolArgs(name, args) {
   if (SELF_CHECKED_TOOL_NAMES.includes(name)) return '';
   const tool = TOOLS.find((item) => item.name === name);
   const schema = isRecord(tool?.inputSchema) ? tool.inputSchema : null;

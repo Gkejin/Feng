@@ -20,6 +20,7 @@ import {
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { TASK_CENTER_JOURNAL_FILE } from '@feng/contracts';
+import { checkToolArgs } from './core.mjs';
 
 /**
  * 待写文件的跨进程锁：在「设置」里建一个锁目录，谁建成了谁算拿到（两个进程同时建只有一个能成）。
@@ -98,6 +99,21 @@ export const JOURNAL_ACTIONS = Object.freeze([
   'propose',
   'approveProposal',
 ]);
+
+/** 离线动作名对到在线工具名：校验按工具的 inputSchema 走，和在线 tools/call 同一道（checkToolArgs）。 */
+const JOURNAL_TOOL_NAMES = Object.freeze({
+  publish: 'task_publish',
+  startBySelf: 'task_start',
+  edit: 'task_edit',
+  cancel: 'task_cancel',
+  accept: 'task_accept',
+  reject: 'task_reject',
+  reassign: 'task_reassign',
+  pause: 'task_pause',
+  resume: 'task_resume',
+  propose: 'task_propose',
+  approveProposal: 'task_approve',
+});
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -202,6 +218,20 @@ export function createOfflineBridge(dataDir, now = Date.now) {
       }
       if (!JOURNAL_ACTIONS.includes(action)) {
         return Promise.reject(new Error(`风没开：「${action}」只有风开着才能做`));
+      }
+      // 记下前先按工具的 inputSchema 校验参数，和在线 tools/call 是同一道：
+      // 不合法的不写待写文件，回 ok:false 带原因；queued:true 只表示合法且已记下。
+      const toolName = JOURNAL_TOOL_NAMES[action];
+      const input = isRecord(payload['input']) ? payload['input'] : {};
+      const argProblem = toolName === undefined ? '' : checkToolArgs(toolName, input);
+      if (argProblem !== '') {
+        center.lastResult = {
+          requestId,
+          ok: false,
+          error: `参数不对：${argProblem}`,
+          queued: false,
+        };
+        return Promise.resolve({ states: { 'task-board/state': { state: { center } } } });
       }
       mkdirSync(settingsDir, { recursive: true });
       const entry = { at: now(), command: { ...command, payload: { ...payload } } };

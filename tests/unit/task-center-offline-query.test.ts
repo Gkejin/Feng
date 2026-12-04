@@ -1,7 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
 import { createMcpServer } from '../../plugins/dispatch/mcp/core.mjs';
+import { createOfflineBridge } from '../../plugins/dispatch/mcp/offline.mjs';
 
 type Rpc = Record<string, unknown>;
+
+const made: string[] = [];
+afterEach(() => {
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 async function ready(sendCommand: (command: Rpc) => Promise<Rpc>) {
   const server = createMcpServer({ sendCommand });
@@ -171,6 +180,27 @@ describe('风没开时 query_task 也查得到', () => {
     expect(isError).toBe(true);
     expect(value).toEqual({
       error: '任务中心没有 t-missing：核对编号，或先用 task_list 看现在有哪些任务',
+    });
+  });
+
+  it('离线参数不合法被拒的：不记待写，查任务时待补数不涨', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'feng-offline-args-'));
+    made.push(root);
+    const server = await ready(createOfflineBridge(root).sendCommand);
+    // task_edit 把 title 写在外层、没给 changes：离线也先拦下，不写待写。
+    const rejected = await call(server, 'task_edit', {
+      taskId: 't1',
+      title: '外层字段',
+      note: '改标题',
+    });
+    expect(rejected.isError).toBe(true);
+    expect(String(rejected.value['error'])).toContain('changes');
+    expect(rejected.value['queued']).toBeUndefined();
+    const { isError, value } = await query(server, 't1');
+    expect(isError).toBe(true);
+    // 没记待写：查不到 t1，也没有待补条目可认领。
+    expect(value).toEqual({
+      error: '任务中心没有 t1：核对编号，或先用 task_list 看现在有哪些任务',
     });
   });
 
