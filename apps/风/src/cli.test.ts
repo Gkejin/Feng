@@ -1314,6 +1314,13 @@ function taskReply(
   };
 }
 
+/** 假的 git：默认什么也读不到（交回就按没改动交），需要的用例自己给每条命令的输出。 */
+function fakeGit(
+  outputs: (args: string[]) => string | undefined = () => undefined,
+): (args: string[]) => Promise<string | undefined> {
+  return (args) => Promise.resolve(outputs(args));
+}
+
 /** 假的任务中心桥：记下每条命令，回一份和直写桥同形状的回执。 */
 function fakeTaskBridge(reply: { ok: boolean; error: string } = { ok: true, error: '' }): {
   calls: TaskCommand[];
@@ -1492,6 +1499,8 @@ describe('命令行挂任务中心', () => {
       signalSource?: SignalSource;
       exit?: (code: number) => void;
       shutdownTimeoutMs?: number;
+      timeoutMs?: number;
+      gitRun?: (args: string[]) => Promise<string | undefined>;
     },
   ): Promise<number> =>
     runCli(
@@ -1515,6 +1524,9 @@ describe('命令行挂任务中心', () => {
         ...(options.shutdownTimeoutMs === undefined
           ? {}
           : { shutdownTimeoutMs: options.shutdownTimeoutMs }),
+        ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+        // 交回前那条 git 采集在单测里走假命令，别去读真仓库。
+        gitRun: options.gitRun ?? fakeGit(),
       },
     );
 
@@ -1556,7 +1568,7 @@ describe('命令行挂任务中心', () => {
 
     expect(code).toBe(0);
     expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'stuck']);
-    expect(bridge.calls[1]?.payload.actor).toEqual({ role: 'dispatcher', memberId: '风' });
+    expect(bridge.calls[1]?.payload.actor).toEqual({ role: 'dispatcher', memberId: 'feng' });
     expect(bridge.calls[1]?.payload.input).toMatchObject({
       taskId: 't12',
       reason: '没有权限改配置',
@@ -1579,6 +1591,121 @@ describe('命令行挂任务中心', () => {
       taskId: 't12',
       reason: `交回没写状态行，请主助手看会话记录：${reply.slice(0, 200)}`,
     });
+  });
+
+  it('交回按 git 采集改了哪些文件和提交号', async () => {
+    const bridge = fakeTaskBridge();
+    let heads = 0;
+    const gitRun = fakeGit((args) => {
+      const key = args.join(' ');
+      if (key === 'rev-parse HEAD') {
+        heads += 1;
+        return heads === 1 ? 'base111\n' : 'head222\n';
+      }
+      if (key === 'diff --name-only base111..head222') return 'apps/风/src/cli.ts\n';
+      if (key === 'status --porcelain --untracked-files=all') {
+        return ' M apps/风/src/cli.ts\n?? apps/风/src/cli.test.ts\n';
+      }
+      return undefined;
+    });
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () => streamOf(replyOf('状态：做完，改好了')),
+        taskBridge: bridge,
+        gitRun,
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
+    expect(bridge.calls[1]?.payload.input).toMatchObject({
+      taskId: 't12',
+      commit: 'head222',
+      changedFiles: ['apps/风/src/cli.test.ts', 'apps/风/src/cli.ts'],
+    });
+  });
+
+  it('交回被退回时改标卡住，带上退回原因和交回摘要', async () => {
+    const bridge = fakeTaskBridge();
+    const rawSend = bridge.sendCommand;
+    const returned = '需求改过了（第 3 版）：照新版本补做再交';
+    bridge.sendCommand = (command: unknown) => {
+      const sent = command as TaskCommand;
+      if (sent.payload.action === 'submit') {
+        bridge.calls.push(sent);
+        return Promise.resolve(taskReply(sent, { ok: false, error: returned }));
+      }
+      return rawSend(command);
+    };
+    const code = await runWithTask(
+      { taskId: 't12' },
+      { streamFn: () => streamOf(replyOf('状态：做完，改好了')), taskBridge: bridge },
+    );
+
+    expect(code).toBe(0);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual([
+      'startBySelf',
+      'submit',
+      'stuck',
+    ]);
+    const stuck = bridge.calls[2];
+    expect(stuck?.payload.actor).toEqual({ role: 'dispatcher', memberId: 'feng' });
+    const reason = String(stuck?.payload.input.reason);
+    expect(reason).toContain(returned);
+    expect(reason).toContain('状态：做完，改好了');
+  });
+
+  it('交回被退回、标卡住也不成时才落 finally 放回队里', async () => {
+    const bridge = fakeTaskBridge();
+    const rawSend = bridge.sendCommand;
+    bridge.sendCommand = (command: unknown) => {
+      const sent = command as TaskCommand;
+      if (sent.payload.action === 'submit' || sent.payload.action === 'stuck') {
+        bridge.calls.push(sent);
+        return Promise.resolve(taskReply(sent, { ok: false, error: '改了写范围以外的文件' }));
+      }
+      return rawSend(command);
+    };
+    const code = await runWithTask(
+      { taskId: 't12' },
+      { streamFn: () => streamOf(replyOf('状态：做完，改好了')), taskBridge: bridge },
+    );
+
+    expect(code).toBe(0);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual([
+      'startBySelf',
+      'submit',
+      'stuck',
+      'requeue',
+    ]);
+    expect(bridge.calls[3]?.payload.input).toMatchObject({ taskId: 't12', reason: '会话中断' });
+  });
+
+  it('空闲超时满次数整件停下也放回队里，原因写空闲超时中断', async () => {
+    const bridge = fakeTaskBridge();
+    const lines: string[] = [];
+    // 一直不发流事件：两次都被看门狗按空闲超时掐断，催促次数用满，这一件整件停下。
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () => createAssistantMessageEventStream(),
+        taskBridge: bridge,
+        timeoutMs: 10,
+        log: (line) => lines.push(line),
+      },
+    );
+
+    expect(code).toBe(1);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
+    expect(bridge.calls[1]?.payload.input).toMatchObject({
+      taskId: 't12',
+      reason: '空闲超时中断',
+    });
+    const events = lines.map(parseLog);
+    expect(events.some((event) => event.type === 'error' && event.reason === 'idle-timeout')).toBe(
+      true,
+    );
   });
 
   it('请求超上限是程序自己判出来的中断，照旧放回队里', async () => {

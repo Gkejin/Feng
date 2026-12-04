@@ -1,4 +1,5 @@
 // 风的命令行入口：读设置、建工具与智能体、逐行输出事件，跑完把会话写回。
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { hostname, userInfo } from 'node:os';
@@ -195,7 +196,15 @@ export interface CliDeps {
   exit?: (code: number) => void;
   /** 收到关停信号后等任务中心回话的上限；缺省 3 秒，测试里调小免得干等。 */
   shutdownTimeoutMs?: number;
+  /** 跑一条 git 命令读工作目录改了什么；测试注入假的，不给就照工作目录真跑。 */
+  gitRun?: (args: string[]) => Promise<string | undefined>;
 }
+
+/** 跑一条 git 命令（工作目录由调用方带上）并读回输出；跑不了（没装 git、不是仓库）回 undefined，绝不拦任务。 */
+type GitRunner = (args: string[]) => Promise<string | undefined>;
+
+/** 空闲超时催促的次数用满、整件被停掉时放回队里的原因：回看会话记录能对上是哪一种中断。 */
+const IDLE_TIMEOUT_REQUEUE_REASON = '空闲超时中断';
 
 /** 监听关停信号的最小接口：process 满足它，测试里注入假的按需发信号。 */
 export interface SignalSource {
@@ -864,7 +873,12 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
 
   // 任务中心：给了 --task-id 就把这一轮挂上去，编号定下来就标「在做」，占了就报原因不开工。
   const taskId = args.taskId;
-  const taskWho = args.who ?? '风';
+  // 成员编号用 feng：任务中心和右栏按它认人，写成显示名「风」会被当成「已移走的成员」。
+  const taskWho = args.who ?? 'feng';
+  /** 按 git 读这次改了什么、最后交在哪个提交上；测试注入假的。 */
+  const gitRun: GitRunner = deps.gitRun ?? makeGitRunner(cwd);
+  /** 开工时的提交号：交回时按它和现在的差别算这次改了哪些文件。 */
+  let taskBaseCommit: string | undefined;
   let taskBridge = deps.taskBridge;
   /** 这座桥是这次自己开的（连管道或直写），跑完要关；调用方交来的桥不关。 */
   let ownTaskBridge = false;
@@ -1156,6 +1170,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   let stoppedByBudget = false;
   /** 上下文超长、压不动了：程序自己判出来的中断，照旧放回队里重派。 */
   let stoppedByCompaction = false;
+  /** 空闲超时催促的次数用满、整件停下：也是程序自己判出来的中断，同样放回队里重派。 */
+  let stoppedByIdleTimeout = false;
 
   // MCP 工具和风自己的工具一样进工具表；连不上的服务器只记一行，任务照常跑。连接从这里起，到收尾的 finally 关掉。
   const mcp = await loadMcpTools(mcpServers, {
@@ -1484,16 +1500,24 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     const statusLine = lines.find((line) => /^状态[：:]/u.test(line)) ?? '';
     const firstLine = lines[0] ?? '';
     const finished = /^状态[：:]\s*做完/u.test(statusLine);
-    // 程序自己判出来的中断：照旧放回队里，原因仍写回复第一行。
-    const interrupted = stoppedByBudget || stoppedByCompaction;
+    // 程序自己判出来的中断：照旧放回队里，原因仍写回复第一行；空闲超时满次数整件停下也归这里。
+    const interrupted = stoppedByBudget || stoppedByCompaction || stoppedByIdleTimeout;
     let action: 'submit' | 'requeue' | 'stuck';
     let input: Record<string, unknown>;
     if (interrupted) {
       action = 'requeue';
-      input = { reason: firstLine === '' ? '没写状态' : firstLine };
+      input = {
+        reason:
+          stoppedByIdleTimeout && !stoppedByBudget && !stoppedByCompaction
+            ? IDLE_TIMEOUT_REQUEUE_REASON
+            : firstLine === ''
+              ? '没写状态'
+              : firstLine,
+      };
     } else if (finished) {
       action = 'submit';
-      input = { summary: statusLine, changedFiles: [] };
+      // 改了哪些文件、交在哪个提交上按 git 读，不再固定传空数组；读不到就当没改动，不拦交回。
+      input = { summary: statusLine, ...(await collectChangesOf(gitRun, taskBaseCommit)) };
     } else {
       action = 'stuck';
       const withReason = /^状态[：:]\s*没做完[：:]\s*(.+)$/u.exec(statusLine);
@@ -1508,8 +1532,16 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     // 交回命令发出去到回话之间算「正在交回」：这期间收到关停不再重复发命令。
     taskSettling = true;
     try {
-      await sendTaskCommand(action, 'dispatcher', input);
-      taskSettled = true;
+      const sent = await sendTaskCommand(action, 'dispatcher', input);
+      if (action === 'submit' && !sent.ok) {
+        // 交回被退回（需求改过、改了写范围以外的文件）：任务中心没接，别当成已收尾挂着不动，
+        // 改标卡住，把退回原因和交回摘要一起交出去让调度看；标卡住也不成才落 finally 放回队里。
+        const reason = `交回被退回：${sent.error === '' ? '任务中心没给原因' : sent.error}；交回摘要：${statusLine}`;
+        const fallback = await sendTaskCommand('stuck', 'dispatcher', { reason });
+        taskSettled = fallback.ok;
+      } else {
+        taskSettled = true;
+      }
     } catch (error) {
       // 桥出错（库被占、读不出来）：留给 finally 按「会话中断」放回队里，别让这件一直挂在做上。
       log(
@@ -1546,6 +1578,13 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       if (!start.ok) return 1;
       taskStarted = true;
       startHeartbeat();
+      // 记下开工时的提交号：交回时按它算这次改了哪些文件，不信模型自己报的。
+      try {
+        const base = (await gitRun(['rev-parse', 'HEAD']))?.trim();
+        taskBaseCommit = base === undefined || base === '' ? undefined : base;
+      } catch {
+        taskBaseCommit = undefined;
+      }
     }
     await promptAgent(args.task);
     for (;;) {
@@ -1706,6 +1745,16 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
               total: counters.total,
             }),
           );
+        } else if (action.reason === 'nudge-limit' && classifyTurn(last) === 'aborted') {
+          // 空闲超时催促的次数用满：这一件整件停下，但仍是程序自己判出来的中断，收尾按中断放回队里。
+          stoppedByIdleTimeout = true;
+          log(
+            JSON.stringify({
+              type: 'error',
+              reason: 'idle-timeout',
+              message: `${IDLE_TIMEOUT_REQUEUE_REASON}：空闲超时催促满次数，这一件整件停下，放回队里重派`,
+            }),
+          );
         }
         failed = true;
         break;
@@ -1762,6 +1811,66 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   }
 
   return failed ? 1 : 0;
+}
+
+/** 照工作目录真跑一次 git：另起一条子进程，读不到（没装 git、不是仓库）就交回 undefined。 */
+function makeGitRunner(cwd: string): GitRunner {
+  return (args) =>
+    new Promise((resolve) => {
+      execFile(
+        'git',
+        ['-C', cwd, ...args],
+        { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, windowsHide: true },
+        (error, stdout) => {
+          resolve(error === null ? stdout : undefined);
+        },
+      );
+    });
+}
+
+/** git 给带空格、非 ASCII 的路径加双引号；去掉引号，路径统一用正斜杠。 */
+function unquotePath(path: string): string | undefined {
+  let text = path.trim();
+  if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) text = text.slice(1, -1);
+  return text === '' ? undefined : text.replace(/\\/gu, '/');
+}
+
+/** 从 `git status --porcelain` 的一行里拆出路径：去掉状态列，改名的取箭头后面那个。 */
+function statusLinePath(line: string): string | undefined {
+  const rest = line.slice(3).trim();
+  if (rest === '') return undefined;
+  const arrow = rest.lastIndexOf(' -> ');
+  return unquotePath(arrow === -1 ? rest : rest.slice(arrow + 4));
+}
+
+/**
+ * 交回前按 git 采集这次改了什么：开工时的提交号到现在的提交、以及工作区里还没提交的改动。
+ * 读不到 git 就回空清单，不影响交回。
+ */
+async function collectChangesOf(
+  run: GitRunner,
+  baseCommit: string | undefined,
+): Promise<{ changedFiles: string[]; commit?: string }> {
+  const head = (await run(['rev-parse', 'HEAD']))?.trim();
+  const commit = head === undefined || head === '' ? undefined : head;
+  const files = new Set<string>();
+  if (baseCommit !== undefined && commit !== undefined && baseCommit !== commit) {
+    const diff = await run(['diff', '--name-only', `${baseCommit}..${commit}`]);
+    for (const line of (diff ?? '').split(/\r?\n/u)) {
+      const path = line.trim() === '' ? undefined : unquotePath(line);
+      if (path !== undefined) files.add(path);
+    }
+  }
+  const status = await run(['status', '--porcelain', '--untracked-files=all']);
+  for (const line of (status ?? '').split(/\r?\n/u)) {
+    if (line.trim() === '') continue;
+    const path = statusLinePath(line);
+    if (path !== undefined) files.add(path);
+  }
+  return {
+    changedFiles: [...files].sort(),
+    ...(commit === undefined ? {} : { commit }),
+  };
 }
 
 /** 程序根目录有任一份 MCP 配置就读：先 MCP服务器.json，再并上 Magpie 写的那份；读坏了只记一行、不拦任务。 */
