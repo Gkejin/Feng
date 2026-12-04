@@ -96,7 +96,7 @@ describe('M8 群、角色表与消息时间线', () => {
     expect(state.activeGroupId).toBe('g-b');
     switchGroup(state, 'g-a');
     expect(state.activeGroupId).toBe('g-a');
-    expect(ROLE_TABLE).toContain('主脑');
+    expect(ROLE_TABLE).toContain('主助手');
     setGroupRoles(state, 'g-a', ['管家', '审阅成员']);
     expect(state.groups[0]?.roles).toEqual(['管家', '审阅成员']);
     expect(state.groups[1]?.roles).toEqual(['管家', '执行成员']);

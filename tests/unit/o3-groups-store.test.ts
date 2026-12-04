@@ -5,6 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createGroupsStore, openStore } from '../../packages/store/src/index';
 
+const { createGroup, createGroupState, setGroupRoles } =
+  await import('../../plugins/groups/state.mjs');
+
 const migrationsDir = fileURLToPath(new URL('../../packages/store/migrations', import.meta.url));
 const dirs: string[] = [];
 afterEach(() => {
@@ -113,6 +116,12 @@ describe('群与消息落盘', () => {
       const loaded = store.load();
       expect(loaded.groups).toHaveLength(1);
       expect(loaded.groups[0]?.roles).toEqual(['主脑']);
+      // 库里照旧存着旧叫法：过一遍载入（createGroup）就换成「主助手」，不会被角色表过滤掉。
+      const stored = loaded.groups[0];
+      if (stored === undefined) throw new Error('群没载回来');
+      const state = createGroupState();
+      createGroup(state, stored);
+      expect(state.groups[0]?.roles).toEqual(['主助手']);
       expect(loaded.groups[0]?.updatedAt).toBe(2000);
       expect(loaded.messages).toHaveLength(1);
       expect(loaded.messages[0]?.text).toBe('删除旧的构建目录 build（第二次）');
@@ -120,6 +129,13 @@ describe('群与消息落盘', () => {
     } finally {
       opened.close();
     }
+  });
+
+  it('设角色传旧叫法「主脑」：换成「主助手」存进群', () => {
+    const state = createGroupState();
+    createGroup(state, { id: 'g-1', name: '文档站重构' });
+    const group = setGroupRoles(state, 'g-1', ['管家', '主脑']);
+    expect(group?.roles).toEqual(['管家', '主助手']);
   });
 
   it('分叉来源和归档时刻跟着会话存；别的状态按类别和编号存，给 null 就删', () => {

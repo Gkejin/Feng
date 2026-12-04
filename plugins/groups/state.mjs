@@ -16,7 +16,15 @@ import { normalizeGroupMembers } from './mentions.mjs';
 export { createAvatarState, getAvatar, setAvatar, validateAvatarUpload };
 
 export const PAGE_SIZE = 30;
-export const ROLE_TABLE = Object.freeze(['管家', '主脑', '执行成员', '审阅成员', '观察成员']);
+export const ROLE_TABLE = Object.freeze(['管家', '主助手', '执行成员', '审阅成员', '观察成员']);
+/** 改名前存下的角色叫法：「主脑」现在叫「主助手」，老数据读到先换名，别被角色表过滤掉。 */
+const LEGACY_ROLES = new Map([['主脑', '主助手']]);
+
+/** 老叫法换成现在的名字；不认识的照旧返回，接着按 ROLE_TABLE 过滤。 */
+export function normalizeGroupRoles(roles) {
+  if (!Array.isArray(roles)) return [];
+  return roles.map((item) => LEGACY_ROLES.get(str(item)) ?? str(item));
+}
 /** 第一次打开自动建的那个群叫什么：界面以后可能改字，先在这里定。 */
 export const DEFAULT_GROUP_NAME = '主对话';
 
@@ -138,9 +146,7 @@ export function createGroupState(now = Date.now()) {
 
 export function createGroup(state, input) {
   const record = isRecord(input) ? input : {};
-  const roles = Array.isArray(record['roles'])
-    ? record['roles'].filter((item) => ROLE_TABLE.includes(str(item)))
-    : [];
+  const roles = normalizeGroupRoles(record['roles']).filter((item) => ROLE_TABLE.includes(item));
   const roster = normalizeGroupMembers(record['members']);
   const group = {
     id: str(record['id'], nextId('group')),
@@ -219,9 +225,7 @@ export function setGroupRoles(state, groupId, roles) {
   if (group === undefined) {
     return null;
   }
-  const nextRoles = Array.isArray(roles)
-    ? roles.filter((item) => ROLE_TABLE.includes(str(item)))
-    : [];
+  const nextRoles = normalizeGroupRoles(roles).filter((item) => ROLE_TABLE.includes(item));
   group.roles = nextRoles.length > 0 ? [...new Set(nextRoles)] : ['管家', '执行成员'];
   group.updatedAt = Date.now();
   return group;
