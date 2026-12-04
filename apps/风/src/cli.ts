@@ -328,6 +328,18 @@ const TASK_PIPE_TIMEOUT_MS = 30_000;
 /** 基座地址文件过期时探已装版后台：两秒内有人答只读 state 才算后台在跑（和直写桥同一个判法）。 */
 const BARE_PIPE_PROBE_TIMEOUT_MS = 2_000;
 
+/** 风应用不认这条任务动作时回的这一句（版本旧）：只停用这一个动作，别的动作照发。 */
+const TASK_ACTION_REFUSED = '不是允许的任务中心命令';
+/** 停用之后这个动作再发一律回这一句；交回类动作被拒时按卡住、放回的老兜底走。 */
+const TASK_ACTION_DISABLED_ERROR = '风应用不认这个动作';
+/** 交回、卡住、放回全被风应用拒了：这件的结果只留在会话记录里。 */
+const TASK_SETTLE_ONLY_IN_SESSION = '任务中心不收交回，交回只在会话记录里';
+
+/** 这条回执是「风应用不认这个动作、命令根本没发出去」，不是任务中心收了却不收。 */
+function isTaskActionRefused(reply: { ok: boolean; error: string }): boolean {
+  return !reply.ok && reply.error === TASK_ACTION_DISABLED_ERROR;
+}
+
 /** 收到关停信号后等任务中心回话的上限：发完就退，桥卡住也最多等这么久。 */
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 3_000;
 
@@ -932,6 +944,10 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   let taskSettled = false;
   /** 交回（submit）已经发出去还没回：这时收到关停不再放回，免得把交上去的又放回队里。 */
   let taskSettling = false;
+  /**
+   * 风应用拒过的动作：只停用这一个，桥留着给别的动作（版本旧时心跳、交回全被拒，会话照常做完）。
+   */
+  const refusedActions = new Set<string>();
   /** 发一条任务中心命令：动作、这个动作认的角色、除编号外的入参。没挂上就什么也不发。 */
   const sendTaskCommand = async (
     action: string,
@@ -939,6 +955,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     input: Record<string, unknown>,
   ): Promise<{ ok: boolean; error: string }> => {
     if (taskBridge === undefined || taskId === undefined) return { ok: true, error: '' };
+    // 风应用已经拒过这个动作：不再往管道里发，别的动作照发。
+    if (refusedActions.has(action)) return { ok: false, error: TASK_ACTION_DISABLED_ERROR };
     const command = {
       pluginId: 'task-board',
       event: 'task-board/command',
@@ -955,16 +973,19 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     try {
       reply = await taskBridge.sendCommand(command);
     } catch (error) {
-      // 风应用版本旧、不认这条命令时回的就是这一句：这一条和后面都不走任务中心，照常干活，不退。
+      // 风应用版本旧、不认这个动作时回的就是这一句：只停用这一个动作并记一行，桥留着给别的动作，照常干活、不退。
       const message = error instanceof Error ? error.message : String(error);
-      if (message.includes('不是允许的任务中心命令')) {
-        log('风应用版本旧，这次不挂任务中心');
-        if (ownTaskBridge) {
-          ownTaskBridge = false;
-          taskBridge?.close?.();
-        }
-        taskBridge = undefined;
-        return { ok: true, error: '' };
+      if (message.includes(TASK_ACTION_REFUSED)) {
+        refusedActions.add(action);
+        log(
+          JSON.stringify({
+            type: 'task_board',
+            action,
+            ok: false,
+            error: TASK_ACTION_DISABLED_ERROR,
+          }),
+        );
+        return { ok: false, error: TASK_ACTION_DISABLED_ERROR };
       }
       throw error;
     }
@@ -994,12 +1015,14 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   const sendHeartbeat = async (): Promise<void> => {
     if (taskBridge === undefined || taskId === undefined) return;
     try {
-      await sendTaskCommand('heartbeat', 'dispatcher', {
+      const sent = await sendTaskCommand('heartbeat', 'dispatcher', {
         pid: process.pid,
         doing: doingState.text,
         doingSince: doingState.since,
         ...(doingState.timeoutMs !== undefined ? { doingTimeoutMs: doingState.timeoutMs } : {}),
       });
+      // 心跳被风应用拒了：只停心跳计时器，交回、卡住、放回别的动作照发。
+      if (isTaskActionRefused(sent)) stopHeartbeat();
     } catch (error) {
       log(
         JSON.stringify({
@@ -1596,7 +1619,9 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
         const fallback = await sendTaskCommand('stuck', 'dispatcher', { reason });
         taskSettled = fallback.ok;
       } else {
-        taskSettled = true;
+        // 风应用不认这个动作、命令根本没发出去：留给 finally 按「会话中断」放回队里；
+        // 任务中心回话收了、或回了不收，都算收尾完毕。
+        taskSettled = !isTaskActionRefused(sent);
       }
     } catch (error) {
       // 桥出错（库被占、读不出来）：留给 finally 按「会话中断」放回队里，别让这件一直挂在做上。
@@ -1631,15 +1656,20 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
         );
         return 1;
       }
-      if (!start.ok) return 1;
-      taskStarted = true;
-      startHeartbeat();
-      // 记下开工时的提交号：交回时按它算这次改了哪些文件，不信模型自己报的。
-      try {
-        const base = (await gitRun(['rev-parse', 'HEAD']))?.trim();
-        taskBaseCommit = base === undefined || base === '' ? undefined : base;
-      } catch {
-        taskBaseCommit = undefined;
+      if (!start.ok) {
+        // 任务中心回话不收（被别人占着这类）：照旧报原因不开工。
+        // 风应用不认这个动作（版本旧）：这一轮不挂任务中心，照常开工，收尾只留在会话记录里。
+        if (!isTaskActionRefused(start)) return 1;
+      } else {
+        taskStarted = true;
+        startHeartbeat();
+        // 记下开工时的提交号：交回时按它算这次改了哪些文件，不信模型自己报的。
+        try {
+          const base = (await gitRun(['rev-parse', 'HEAD']))?.trim();
+          taskBaseCommit = base === undefined || base === '' ? undefined : base;
+        } catch {
+          taskBaseCommit = undefined;
+        }
       }
     }
     await promptAgent(args.task);
@@ -1852,7 +1882,9 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     // 起过活却没走到收尾（异常、被掐）：放回队里，别让这件一直挂在做上。
     if (taskStarted && !taskSettled) {
       try {
-        await sendTaskCommand('requeue', 'dispatcher', { reason: '会话中断' });
+        const sent = await sendTaskCommand('requeue', 'dispatcher', { reason: '会话中断' });
+        // 交回、卡住、放回全被风应用拒了：这件的结果只留在会话记录里。
+        if (!sent.ok) log(TASK_SETTLE_ONLY_IN_SESSION);
       } catch {
         // 桥也不通了：错误已经记过一行，这里不再盖掉原来的异常。
       }

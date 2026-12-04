@@ -121,6 +121,31 @@ describe('任务中心本机 MCP 管道', () => {
     expect(isTaskMcpCommand(command('member', 'publish'))).toBe(false);
   });
 
+  it('派活角色经管道能做心跳、交回、卡住、放回、续期、看当前，调度仍不认这一套', () => {
+    const command = (role: string, action: string) => ({
+      type: 'plugin:event',
+      pluginId: 'task-board',
+      event: 'task-board/command',
+      payload: { op: 'center', action, actor: { role, memberId: 'm', sessionId: 's' } },
+    });
+    // 命令行会话跑活的是派发角色：这六个以前全被管道拦住，做完的活从没进过待验收。
+    for (const action of ['heartbeat', 'submit', 'stuck', 'requeue', 'renew', 'current']) {
+      expect(isTaskMcpCommand(command('dispatcher', action))).toBe(true);
+    }
+    // 调度不变：交回、心跳这些是跑活的那头干的。
+    expect(isTaskMcpCommand(command('scheduler', 'publish'))).toBe(true);
+    expect(isTaskMcpCommand(command('scheduler', 'submit'))).toBe(false);
+    expect(isTaskMcpCommand(command('scheduler', 'heartbeat'))).toBe(false);
+    expect(isTaskMcpCommand(command('scheduler', 'requeue'))).toBe(false);
+    // 执行者只认看当前、卡住、续期。
+    for (const action of ['current', 'stuck', 'renew']) {
+      expect(isTaskMcpCommand(command('executor', action))).toBe(true);
+    }
+    for (const action of ['submit', 'heartbeat', 'requeue', 'publish', 'accept']) {
+      expect(isTaskMcpCommand(command('executor', action))).toBe(false);
+    }
+  });
+
   it('查知识库的命令：问题不能空、段数 1 到 10、行号从 1 起', () => {
     const search = (extra: Record<string, unknown>) => ({
       type: 'knowledge',

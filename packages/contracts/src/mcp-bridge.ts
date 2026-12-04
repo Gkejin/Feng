@@ -33,7 +33,8 @@ export function isTaskMcpCommand(value: unknown): boolean {
     const action = payload['action'];
     if (role === 'executor') return ['current', 'stuck', 'renew'].includes(action);
     if (role === 'member') return ['propose'].includes(action);
-    if (role === 'scheduler' || role === 'dispatcher') {
+    // 调度和派发分开列：派活角色跑的是命令行会话，心跳、交回、卡住、放回、续期、看当前任务中心都认。
+    if (role === 'scheduler') {
       return [
         'publish',
         'edit',
@@ -47,6 +48,28 @@ export function isTaskMcpCommand(value: unknown): boolean {
         'resume',
         'propose',
         'approveProposal',
+      ].includes(action);
+    }
+    if (role === 'dispatcher') {
+      return [
+        'publish',
+        'edit',
+        'cancel',
+        'accept',
+        'reject',
+        'reassign',
+        'state',
+        'startBySelf',
+        'pause',
+        'resume',
+        'propose',
+        'approveProposal',
+        'heartbeat',
+        'submit',
+        'stuck',
+        'requeue',
+        'renew',
+        'current',
       ].includes(action);
     }
     return false;

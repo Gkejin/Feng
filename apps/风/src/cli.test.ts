@@ -1395,7 +1395,7 @@ function gatedStream(): { streamFn: StreamFn; release: (final: AssistantMessage)
 function fakeTaskPipe(
   options: {
     linked?: boolean;
-    reject?: (command: TaskCommand) => Error;
+    reject?: (command: TaskCommand) => Error | undefined;
     acceptToken?: string;
   } = {},
 ): {
@@ -2071,7 +2071,7 @@ describe('命令行挂任务中心', () => {
     expect(direct.calls[1]?.payload.input).toMatchObject({ reason: '拉基座超时' });
   });
 
-  it('风应用版本旧回「不是允许的任务中心命令」时打一行提示，照常干活不退', async () => {
+  it('风应用不认开工这个动作时只停这一个，桥留着，会话照常干活不退', async () => {
     const pipe = fakeTaskPipe({
       linked: true,
       reject: () => new Error('不是允许的任务中心命令'),
@@ -2091,11 +2091,117 @@ describe('命令行挂任务中心', () => {
 
     expect(code).toBe(0);
     expect(streamFn).toHaveBeenCalled();
-    expect(lines.join('\n')).toContain('风应用版本旧，这次不挂任务中心');
-    // 报错的这条之后不再往风里发，也不把失败当收尾报出来。
+    // 开工这条被拒只记一行，不把桥丢掉；这一轮没挂上任务中心，后面也不再往风里发。
+    expect(lines.join('\n')).toContain('"action":"startBySelf"');
+    expect(lines.join('\n')).toContain('风应用不认这个动作');
     expect(pipe.sent.map((call) => call.payload.action)).toEqual(['startBySelf']);
-    expect(lines.join('\n')).not.toContain('"ok":false');
     expect(pipe.closedCount()).toBe(1);
+  });
+
+  it('心跳被拒只停心跳：交回照样发出，还记一行「风应用不认这个动作」', async () => {
+    const ticker = manualTicker();
+    const calls: TaskCommand[] = [];
+    const bridge = {
+      sendCommand: (command: unknown) => {
+        const sent = command as TaskCommand;
+        calls.push(sent);
+        return sent.payload.action === 'heartbeat'
+          ? Promise.reject(new Error('不是允许的任务中心命令'))
+          : Promise.resolve(taskReply(sent));
+      },
+    };
+    const lines: string[] = [];
+    const gated = gatedStream();
+    const running = runCli(
+      { task: '改一行', taskId: 't12' },
+      {
+        settings,
+        streamFn: gated.streamFn,
+        sessionsDir: tempSessionsDir(),
+        log: (line) => lines.push(line),
+        taskBridge: bridge,
+        gitRun: fakeGit(),
+        setIntervalFn: ticker.setIntervalFn,
+        clearIntervalFn: ticker.clearIntervalFn,
+      },
+    );
+    await waitFor(() => calls.some((call) => call.payload.action === 'startBySelf'));
+    ticker.tick();
+    await waitFor(() => lines.some((line) => line.includes('"action":"heartbeat"')));
+    // 心跳停用后计时器也停了：再 tick 不再发。
+    ticker.tick();
+    gated.release(replyOf('状态：做完，改好了'));
+    expect(await running).toBe(0);
+    expect(calls.map((call) => call.payload.action)).toEqual([
+      'startBySelf',
+      'heartbeat',
+      'submit',
+    ]);
+    expect(
+      lines.some(
+        (line) => line.includes('"action":"heartbeat"') && line.includes('风应用不认这个动作'),
+      ),
+    ).toBe(true);
+    expect(
+      lines.some((line) => line.includes('"action":"submit"') && line.includes('"ok":true')),
+    ).toBe(true);
+  });
+
+  it('交回被拒时改标卡住，卡住发得出去就不再放回', async () => {
+    const pipe = fakeTaskPipe({
+      linked: true,
+      reject: (command) =>
+        command.payload.action === 'submit' ? new Error('不是允许的任务中心命令') : undefined,
+    });
+    const lines: string[] = [];
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () => streamOf(replyOf('状态：做完，改好了')),
+        env: { FENG_DATA_DIR: 'D:/假数据' },
+        connectTaskPipe: pipe.connectTaskPipe,
+        ensureBase: () => Promise.resolve(null),
+        log: (line) => lines.push(line),
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(pipe.sent.map((call) => call.payload.action)).toEqual([
+      'startBySelf',
+      'submit',
+      'stuck',
+    ]);
+    expect(String(pipe.sent[2]?.payload.input['reason'])).toContain('交回被退回');
+    expect(lines.join('\n')).toContain('"error":"风应用不认这个动作"');
+  });
+
+  it('交回、卡住、放回全被拒时日志留一行，退出不抛错', async () => {
+    const refused = new Set(['submit', 'stuck', 'requeue']);
+    const pipe = fakeTaskPipe({
+      linked: true,
+      reject: (command) =>
+        refused.has(command.payload.action) ? new Error('不是允许的任务中心命令') : undefined,
+    });
+    const lines: string[] = [];
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () => streamOf(replyOf('状态：做完，改好了')),
+        env: { FENG_DATA_DIR: 'D:/假数据' },
+        connectTaskPipe: pipe.connectTaskPipe,
+        ensureBase: () => Promise.resolve(null),
+        log: (line) => lines.push(line),
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(pipe.sent.map((call) => call.payload.action)).toEqual([
+      'startBySelf',
+      'submit',
+      'stuck',
+      'requeue',
+    ]);
+    expect(lines.join('\n')).toContain('任务中心不收交回，交回只在会话记录里');
   });
 
   it('收到 SIGTERM 时把还在做上的任务放回队里，退出码 143', async () => {
