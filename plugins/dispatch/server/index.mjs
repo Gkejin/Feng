@@ -4,6 +4,7 @@ import {
   BUTLER_GROUP_ID,
   EXTRA_SKILL_DIRS_ENV,
   FENG_MODEL_LAUNCH_SERVICE,
+  GROUPS_SESSION_DELETED_EVENT,
   HEALTH_REPORT_EVENT,
   MEMORY_COMPOSE_SERVICE,
   MEMORY_MCP_DIR_NAME,
@@ -13,6 +14,7 @@ import {
   USER_MCP_DIR_ENV,
   fengModelEnv,
   parseDispatchQuota,
+  parseGroupsSessionDeletedEvent,
   restStatusAt,
 } from '@feng/contracts';
 import { tmpdir } from 'node:os';
@@ -417,6 +419,16 @@ export default async function apply(ctx, resources) {
     sessionErrors.delete(sessionId);
     if (!suppressed && removeSessionRegistry(sessionRegistry, sessionId))
       void saveSessionRegistry();
+  }
+  /**
+   * 会话被彻底删掉（不是进「最近删除」）：登记里这条跟着去掉并落盘，别等重启再认领一个已经不存在的会话。
+   * 别的插件各清各的，这里只管派活自己的登记和留着的报错。
+   */
+  function forgetDeletedSession(payload) {
+    const deleted = parseGroupsSessionDeletedEvent(payload);
+    if (deleted === null) return;
+    sessionErrors.delete(deleted.sessionId);
+    if (removeSessionRegistry(sessionRegistry, deleted.sessionId)) void saveSessionRegistry();
   }
   const pidIsAlive =
     isRecord(resources) && typeof resources['pidIsAlive'] === 'function'
@@ -1978,6 +1990,9 @@ export default async function apply(ctx, resources) {
         emitState();
       });
     });
+    const stopSessionDeleted = ctx.on(GROUPS_SESSION_DELETED_EVENT, (payload) => {
+      forgetDeletedSession(payload);
+    });
     const stopReadOnlyExited = ctx.on(APPROVAL_READ_ONLY_EXITED_EVENT, (payload) => {
       const record = isRecord(payload) ? payload : {};
       const remaining = typeof record['remaining'] === 'number' ? record['remaining'] : 0;
@@ -2287,6 +2302,7 @@ export default async function apply(ctx, resources) {
       stopMemberUpdate?.();
       stopMemberAttention?.();
       stopCommand?.();
+      stopSessionDeleted?.();
       stopReadOnlyExited?.();
       stopApprovals?.();
       stopReadOnly?.();

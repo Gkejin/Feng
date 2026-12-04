@@ -11,6 +11,7 @@ const COMMAND_EVENT = 'dispatch/command';
 const ACP_STATE_EVENT = 'acp/state';
 const ACP_PAUSE_EVENT = 'acp/pause';
 const BOARD_STATE_EVENT = 'task-board/state';
+const GROUPS_SESSION_DELETED_EVENT = 'groups/session-deleted';
 const DISPATCH_STATE_EVENT = 'dispatch/state';
 const REGISTRY_FILE = '派活会话登记.json';
 const DATA_DIR = '/data/dispatch';
@@ -529,6 +530,55 @@ describe('派活会话登记存进库', () => {
       expect(taskOf(center, 'keep-task')?.status).toBe('lost');
       expect(acpStartsOf(harness.events, 'keep-session')).toBe(0);
       harness.close();
+    });
+  });
+
+  describe('会话彻底删掉后清登记', () => {
+    function sessionDeletedEvent(sessionId: string): Record<string, unknown> {
+      return {
+        type: GROUPS_SESSION_DELETED_EVENT,
+        pluginId: 'groups',
+        sessionId,
+        memberIds: ['member-a'],
+      };
+    }
+
+    it('会话已删事件到了就把这条从登记里去掉并落盘', async () => {
+      const store = new Map<string, string>();
+      const center = createCenterService({ now: () => 1_000 });
+      seedRegistry(store, 43_211);
+      const harness = await makeHarness(store, center, (pid) => pid === 43_211);
+      expect(registryOf(store)).toHaveLength(1);
+
+      await harness.emit(GROUPS_SESSION_DELETED_EVENT, sessionDeletedEvent('keep-session'));
+
+      expect(registryOf(store)).toEqual([]);
+      harness.close();
+    });
+
+    it('删的是别的会话，登记里这条留着', async () => {
+      const store = new Map<string, string>();
+      const center = createCenterService({ now: () => 1_000 });
+      seedRegistry(store, 43_211);
+      const harness = await makeHarness(store, center, (pid) => pid === 43_211);
+
+      await harness.emit(GROUPS_SESSION_DELETED_EVENT, sessionDeletedEvent('other-session'));
+
+      expect(registryOf(store)).toHaveLength(1);
+      expect(registryOf(store)[0]?.['sessionId']).toBe('keep-session');
+      harness.close();
+    });
+
+    it('插件关掉后取消订阅，再来事件也不动登记', async () => {
+      const store = new Map<string, string>();
+      const center = createCenterService({ now: () => 1_000 });
+      seedRegistry(store, 43_211);
+      const harness = await makeHarness(store, center, (pid) => pid === 43_211);
+
+      harness.close();
+      await harness.emit(GROUPS_SESSION_DELETED_EVENT, sessionDeletedEvent('keep-session'));
+
+      expect(registryOf(store)).toHaveLength(1);
     });
   });
 });
