@@ -1292,8 +1292,6 @@ export function createMcpServer(options = {}) {
           center.tasks
             .filter((task) => isRecord(task) && typeof task.id === 'string')
             .map((task) => {
-              // 假快照里进行中的任务可能没带 claim，补成 null 让 sweep 照常跳过。
-              if (task.status === 'claimed' && !isRecord(task.claim)) task.claim = null;
               return [task.id, task];
             }),
         );

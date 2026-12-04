@@ -883,11 +883,11 @@ describe('task_wait 等交回', () => {
       returned: false,
       status: 'lost',
       statusLabel: '无响应',
-      reason: 'feng 30 分钟没动静，标无响应、放开文件',
+      reason: 'feng 30 分钟没动静，标失联、放开文件',
     });
     expect(value.lastProgressAt).toBe(new Date(progressAt).toISOString());
-    expect(String(value.text)).toContain('无响应');
-    expect(String(value.text)).toContain('feng 30 分钟没动静，标无响应、放开文件');
+    expect(String(value.text)).toContain('失联');
+    expect(String(value.text)).toContain('feng 30 分钟没动静，标失联、放开文件');
     expect(reply.result?.isError).toBe(false);
   });
 
