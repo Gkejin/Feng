@@ -201,8 +201,14 @@ describe('任务中心续聊发话', () => {
       freeSlots: () => 3,
       limitOf: () => 3,
       newSessionId: (memberId: string, taskId: string) => `center-${taskId}-${memberId}`,
+      // 工作副本要带起点提交：派活规则不给起点提交就不开工（25e8a21 起），不补上这件根本派不出去。
       prepareWorkspace: () =>
-        Promise.resolve({ cwd: WORKTREE_PATH, worktreePath: WORKTREE_PATH, targetBranch: 'main' }),
+        Promise.resolve({
+          cwd: WORKTREE_PATH,
+          worktreePath: WORKTREE_PATH,
+          targetBranch: 'main',
+          baseCommit: 'base-1',
+        }),
       start: (config: Record<string, unknown>) => {
         startedSessionId = String(config['sessionId']);
       },

@@ -5,6 +5,11 @@ import { clockText, restBlockedMessage, restMessage } from '../../plugins/dispat
 const at = (day: number, hour: number, minute: number): number =>
   new Date(2026, 10, day, hour, minute).getTime();
 
+/** 可用内存写死成 16GB：内存闸门能起 24 个会话，不会卡住名额，用例也不随本机内存高低变。 */
+const PLENTY_BYTES = 16 * 1024 ** 3;
+/** 可用内存写死成 1GB：闸门只留 1.5GB 给系统，一个会话也起不了。 */
+const TIGHT_BYTES = 1 * 1024 ** 3;
+
 describe('派活照成员名额挡活的小判断', () => {
   it('任务中心挑成员：设置里的在岗打底，这件失败过的再标不在岗', () => {
     expect(planDuty({ feng: true, marvis: false }, { feng: false })).toEqual({
@@ -20,6 +25,7 @@ describe('派活照成员名额挡活的小判断', () => {
       limitOf: () => 3,
       runningCountsByMember: () => ({ feng: 1 }),
       resting: (memberId: string) => memberId === 'marvis',
+      freemem: () => PLENTY_BYTES,
     };
     expect(freeSlotsOf('feng', deps)).toBe(2);
     expect(freeSlotsOf('marvis', deps)).toBe(0);
@@ -27,8 +33,19 @@ describe('派活照成员名额挡活的小判断', () => {
       freeSlotsOf('feng', {
         limitOf: deps.limitOf,
         runningCountsByMember: deps.runningCountsByMember,
+        freemem: () => PLENTY_BYTES,
       }),
     ).toBe(2);
+  });
+
+  it('可用内存不够：名额还有也按内存闸门收，一个都不给', () => {
+    const deps = {
+      limitOf: () => 3,
+      runningCountsByMember: () => ({}),
+      freemem: () => TIGHT_BYTES,
+    };
+    expect(freeSlotsOf('feng', deps)).toBe(0);
+    expect(freeSlotsOf('feng', { ...deps, freemem: () => PLENTY_BYTES })).toBe(3);
   });
 
   it('休到几点：同一天只写时分，跨天前面加月日', () => {
