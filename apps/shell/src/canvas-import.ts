@@ -116,20 +116,26 @@ export interface CanvasImportHostDeps {
   readonly now?: () => number;
 }
 
+/** putAssets 放进画布的那一份：原文件名 + 相对路径 + 宽高（svg 往往读不到宽高就不给）。 */
+export interface CanvasPutAssetFile {
+  readonly fileName: string;
+  readonly relative: string;
+  readonly width?: number;
+  readonly height?: number;
+}
+/** putAssets 的返回：放进去的逐张列出，没放的带原因，和 canvas.import 的路数一致。 */
+export interface CanvasPutAssetResult {
+  readonly files: readonly CanvasPutAssetFile[];
+  readonly skipped: readonly CanvasImportSkipped[];
+}
+
 export interface CanvasImportHost {
   run(args: CanvasImportArgs): Promise<CanvasImportResult | CanvasImportCanceled>;
   /** 渲染进程把图片 base64 经 IPC 直接交外壳落盘，绕开基座 ws 的 64 KB 上限。 */
   putAssets(args: {
     readonly canvas: string;
     readonly files: readonly { readonly fileName: string; readonly base64: string }[];
-  }): Promise<
-    readonly {
-      readonly fileName: string;
-      readonly relative: string;
-      readonly width?: number;
-      readonly height?: number;
-    }[]
-  >;
+  }): Promise<CanvasPutAssetResult>;
 }
 
 /** 撞名就在扩展名前加 -1、-2……；不覆盖已有文件。 */
@@ -261,37 +267,53 @@ export function createCanvasImportHost(deps: CanvasImportHostDeps): CanvasImport
       const assets = join(canvasDir, '素材');
       if (!(await fs.exists(join(canvasDir, '画布.json')))) throw new Error('画布不存在');
       if (!isAssetFileList(args.files)) throw new Error('素材文件列表不合法');
-      if (args.files.length > MAX_CANVAS_IMPORT_FILES) {
-        throw new Error(`超过 ${MAX_CANVAS_IMPORT_FILES} 张上限`);
-      }
       await fs.mkdir(assets, { recursive: true });
       const stamp = String(now());
-      const result: {
-        fileName: string;
-        relative: string;
-        width?: number;
-        height?: number;
-      }[] = [];
+      const files: CanvasPutAssetFile[] = [];
+      const skipped: CanvasImportSkipped[] = [];
       for (const file of args.files) {
         const name = file?.fileName;
         const base64 = file?.base64;
         if (typeof name !== 'string' || typeof base64 !== 'string') {
-          throw new Error('素材文件不合法');
+          skipped.push({
+            name: typeof name === 'string' ? name : '未知文件',
+            reason: '素材文件不合法',
+          });
+          continue;
+        }
+        if (files.length >= MAX_CANVAS_IMPORT_FILES) {
+          skipped.push({ name, reason: `一次最多放 ${MAX_CANVAS_IMPORT_FILES} 张` });
+          continue;
         }
         const ext = name.split('.').pop()?.toLowerCase() ?? '';
         if (!(ASSET_EXTENSIONS as readonly string[]).includes(ext)) {
-          throw new Error(`不支持的图片格式：${ext}`);
+          skipped.push({
+            name,
+            reason: `只能放图片（${ASSET_EXTENSIONS.map((e) => e.toUpperCase()).join('、')}）`,
+          });
+          continue;
         }
-        if (base64.length > MAX_ASSET_BASE64_LEN) throw new Error('单张超过 50 MB');
+        if (base64.length > MAX_ASSET_BASE64_LEN) {
+          skipped.push({ name, reason: '超过 50 MB' });
+          continue;
+        }
         const bytes = Buffer.from(base64, 'base64');
-        if (bytes.length > MAX_CANVAS_IMPORT_BYTES) throw new Error('单张超过 50 MB');
-        const saved = await saveAsset(fs, nativeImage, assets, name, stamp, bytes, (target) => {
-          if (fs.writeFile === undefined) throw new Error('外壳不支持写入素材');
-          return fs.writeFile(join(assets, target), bytes);
-        });
-        result.push({ fileName: name, ...saved });
+        if (bytes.length > MAX_CANVAS_IMPORT_BYTES) {
+          skipped.push({ name, reason: '超过 50 MB' });
+          continue;
+        }
+        try {
+          const saved = await saveAsset(fs, nativeImage, assets, name, stamp, bytes, (target) => {
+            if (fs.writeFile === undefined) throw new Error('外壳不支持写入素材');
+            return fs.writeFile(join(assets, target), bytes);
+          });
+          files.push({ fileName: name, ...saved });
+        } catch {
+          skipped.push({ name, reason: '拷贝失败' });
+          continue;
+        }
       }
-      return result;
+      return { files, skipped };
     },
   };
 }

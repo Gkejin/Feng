@@ -1686,13 +1686,13 @@ ipcMain.handle(HOST_CANVAS_COMMAND_CHANNEL, async (event, payload: unknown) => {
 
 // 画布粘贴、拖入的图片字节直接经 IPC 交外壳落盘，绕开基座 ws 的 64 KB 上限。
 ipcMain.handle(CANVAS_PUT_ASSET_CHANNEL, async (event, payload: unknown) => {
-  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
-    throw new Error('页面来源不被允许');
-  }
-  if (!isRecord(payload)) {
-    throw new Error('画布素材格式不对');
-  }
   try {
+    if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+      throw new Error('页面来源不被允许');
+    }
+    if (!isRecord(payload)) {
+      throw new Error('画布素材格式不对');
+    }
     return await canvasImportHost.putAssets(
       payload as {
         readonly canvas: string;
@@ -1700,7 +1700,8 @@ ipcMain.handle(CANVAS_PUT_ASSET_CHANNEL, async (event, payload: unknown) => {
       },
     );
   } catch (error: unknown) {
-    throw toCommandError(error);
+    // 整体错误回 {error: 中文}，不让 Electron 的英文前缀露到渲染进程。
+    return { error: error instanceof Error ? error.message : String(error) };
   }
 });
 

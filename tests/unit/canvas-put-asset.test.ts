@@ -73,14 +73,17 @@ describe('canvasPutAsset 直接落盘', () => {
       canvas: CANVAS,
       files: [{ fileName: '贴进来的图.png', base64: png() }],
     });
-    expect(result).toEqual([
-      {
-        fileName: '贴进来的图.png',
-        relative: '素材/1700000000000-贴进来的图.png',
-        width: 320,
-        height: 240,
-      },
-    ]);
+    expect(result).toEqual({
+      files: [
+        {
+          fileName: '贴进来的图.png',
+          relative: '素材/1700000000000-贴进来的图.png',
+          width: 320,
+          height: 240,
+        },
+      ],
+      skipped: [],
+    });
     expect(fs.files.get(join(ASSETS, '1700000000000-贴进来的图.png'))?.bytes[0]).toBe(0x89);
   });
 
@@ -91,30 +94,79 @@ describe('canvasPutAsset 直接落盘', () => {
       canvas: CANVAS,
       files: [{ fileName: '图.png', base64: png() }],
     });
-    expect(result[0]?.relative).toBe('素材/1700000000000-图-1.png');
+    expect(result.files[0]?.relative).toBe('素材/1700000000000-图-1.png');
     expect(fs.files.get(existing)?.bytes[0]).toBe(9);
   });
 
-  it('超过 20 张、单张超过 50 MiB 都拒', async () => {
+  it('超过 20 张：前 20 张照放，其余记「一次最多放 20 张」', async () => {
     const fs = fakeFs(withCanvas());
     const host = createCanvasImportHost(deps(fs.api));
-    const many = Array.from({ length: 21 }, () => ({ fileName: '图.png', base64: png() }));
-    await expect(host.putAssets({ canvas: CANVAS, files: many })).rejects.toThrow('20 张上限');
-    const huge = 'A'.repeat(Math.ceil((MAX_CANVAS_IMPORT_BYTES * 4) / 3) + 4);
-    await expect(
-      host.putAssets({ canvas: CANVAS, files: [{ fileName: '大.png', base64: huge }] }),
-    ).rejects.toThrow('50 MB');
+    const many = Array.from({ length: 21 }, (_, i) => ({
+      fileName: `图${i + 1}.png`,
+      base64: png(),
+    }));
+    const result = await host.putAssets({ canvas: CANVAS, files: many });
+    expect(result.files).toHaveLength(20);
+    expect(result.skipped).toEqual([{ name: '图21.png', reason: '一次最多放 20 张' }]);
   });
 
-  it('非法画布名拒：.. 和绝对路径都不落盘', async () => {
+  it('单张超过 50 MB 跳过，其余照放', async () => {
+    const fs = fakeFs(withCanvas());
+    const host = createCanvasImportHost(deps(fs.api));
+    const huge = 'A'.repeat(Math.ceil((MAX_CANVAS_IMPORT_BYTES * 4) / 3) + 4);
+    const result = await host.putAssets({
+      canvas: CANVAS,
+      files: [
+        { fileName: '小1.png', base64: png() },
+        { fileName: '大.png', base64: huge },
+        { fileName: '小2.png', base64: png() },
+      ],
+    });
+    expect(result.files.map((f) => f.fileName)).toEqual(['小1.png', '小2.png']);
+    expect(result.skipped).toEqual([{ name: '大.png', reason: '超过 50 MB' }]);
+  });
+
+  it('格式不支持的跳过，其余照放', async () => {
+    const fs = fakeFs(withCanvas());
+    const host = createCanvasImportHost(deps(fs.api));
+    const result = await host.putAssets({
+      canvas: CANVAS,
+      files: [
+        { fileName: 'a.png', base64: png() },
+        { fileName: '说明.txt', base64: 'bm90IGltYWdl' },
+        { fileName: 'b.webp', base64: png() },
+      ],
+    });
+    expect(result.files.map((f) => f.fileName)).toEqual(['a.png', 'b.webp']);
+    expect(result.skipped[0]?.reason).toContain('只能放图片（');
+  });
+
+  it('非法画布名拒：.. 和路径分隔符都不落盘', async () => {
     const fs = fakeFs(withCanvas());
     const host = createCanvasImportHost(deps(fs.api));
     await expect(
       host.putAssets({ canvas: 'a..b', files: [{ fileName: '图.png', base64: png() }] }),
-    ).rejects.toThrow('..');
+    ).rejects.toThrow('画布名不能包含 ..');
     await expect(
       host.putAssets({ canvas: 'D:/abs', files: [{ fileName: '图.png', base64: png() }] }),
-    ).rejects.toThrow();
+    ).rejects.toThrow('画布名不能包含路径分隔符');
     expect([...fs.files.keys()].some((path) => path.includes(ASSETS))).toBe(false);
+  });
+
+  it('画布不存在是整体错误，中文 throw，一张都不放', async () => {
+    const fs = fakeFs();
+    const host = createCanvasImportHost(deps(fs.api));
+    await expect(
+      host.putAssets({ canvas: '没建过的画布', files: [{ fileName: '图.png', base64: png() }] }),
+    ).rejects.toThrow('画布不存在');
+    expect([...fs.files.keys()].some((path) => path.includes(ASSETS))).toBe(false);
+  });
+
+  it('列表格式不对是整体错误，中文 throw', async () => {
+    const fs = fakeFs(withCanvas());
+    const host = createCanvasImportHost(deps(fs.api));
+    await expect(
+      host.putAssets({ canvas: CANVAS, files: '不是列表' as unknown as never }),
+    ).rejects.toThrow('素材文件列表不合法');
   });
 });

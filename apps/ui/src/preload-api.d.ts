@@ -190,12 +190,16 @@ declare global {
         readonly canvas: string;
         readonly files: readonly { readonly fileName: string; readonly base64: string }[];
       }): Promise<
-        readonly {
-          readonly fileName: string;
-          readonly relative: string;
-          readonly width?: number;
-          readonly height?: number;
-        }[]
+        | {
+            readonly files: readonly {
+              readonly fileName: string;
+              readonly relative: string;
+              readonly width?: number;
+              readonly height?: number;
+            }[];
+            readonly skipped: readonly { readonly name: string; readonly reason: string }[];
+          }
+        | { readonly error: string }
       >;
       /** 开机启动：读状态或开关；开发版、测试环境回不可用和原因。 */
       loginItemCommand(
