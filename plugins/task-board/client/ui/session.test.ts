@@ -43,6 +43,38 @@ describe('任务中心状态事件来源', () => {
     expect(state.center.tasks[1]).toMatchObject({ artifacts: [], diffs: {} });
   });
 
+  it('交回里带提交号和分支时一起解析出来', () => {
+    const state = parseTaskBoardState({
+      center: {
+        tasks: [
+          {
+            id: 't1',
+            submission: {
+              summary: '改好了',
+              commit: '8ad959b',
+              branch: 'feat/task-board-commit',
+              changedFiles: ['plugins/task-board/client/ui/session.ts'],
+            },
+          },
+        ],
+      },
+    });
+    expect(state.center.tasks[0]).toMatchObject({
+      submissionCommit: '8ad959b',
+      submissionBranch: 'feat/task-board-commit',
+    });
+  });
+
+  it('交回里没有提交号和分支时读成空串', () => {
+    const state = parseTaskBoardState({
+      center: { tasks: [{ id: 'old', submission: { summary: '改好了' } }] },
+    });
+    expect(state.center.tasks[0]).toMatchObject({
+      submissionCommit: '',
+      submissionBranch: '',
+    });
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
   });
