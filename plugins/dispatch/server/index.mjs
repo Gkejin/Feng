@@ -19,6 +19,7 @@ import {
 } from '@feng/contracts';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { setTimeout, clearTimeout } from 'node:timers';
 import { fileURLToPath } from 'node:url';
 import {
   SESSION_PROBE_TIMEOUT_MS,
@@ -336,12 +337,20 @@ export default async function apply(ctx, resources) {
   /** 问活的定时器：插件关掉时一起收掉。 */
   const probeTimers = new Set();
   /** 问成员等多久：默认 20 秒；单测经 resources 调小。 */
-  const probeTimeoutMs = (() => {
-    const given = isRecord(resources) ? resources['sessionProbeTimeoutMs'] : undefined;
-    return typeof given === 'number' && Number.isFinite(given) && given >= 0
-      ? given
-      : SESSION_PROBE_TIMEOUT_MS;
-  })();
+  const probeTimeoutMs = durationFromResources('sessionProbeTimeoutMs', SESSION_PROBE_TIMEOUT_MS);
+  /** 右栏「停下」的软停等多久：这段时间没关会话就硬停。单测经 resources 调小。 */
+  const stopSoftTimeoutMs = durationFromResources('stopSoftTimeoutMs', 5_000);
+  /** 硬停再等多久：等不到关闭回帧就照实说明，不一直挂着。 */
+  const stopHardTimeoutMs = durationFromResources('stopHardTimeoutMs', 5_000);
+  /** 等会话停下的登记：会话编号 → 各个等它关闭的人，关闭帧一到一起结。 */
+  const stopWaiters = new Map();
+  /** 等停下的定时器：插件关掉时一起收掉。 */
+  const stopWaiterTimers = new Set();
+  /** 从 resources 取毫秒数：没给、不是有限数或负数就照默认。 */
+  function durationFromResources(key, fallback) {
+    const given = isRecord(resources) ? resources[key] : undefined;
+    return typeof given === 'number' && Number.isFinite(given) && given >= 0 ? given : fallback;
+  }
   /** pid 从派活命令里带；没带就从 pid 文件读（数字或 { pid/ grand }）。读不到记 0，改问成员插件判活。 */
   function readPidFromFile(pidFile) {
     if (pidFile === '' || registryFs === null || typeof registryFs.readText !== 'function') {
@@ -607,6 +616,40 @@ export default async function apply(ctx, resources) {
     if (id === '') return;
     memberAliveSessions.delete(id);
     probeDeadlines.delete(id);
+  }
+
+  /**
+   * 等会话真停下：关闭帧一到就结；到点还没关就算没停，由调用方硬停。
+   * 单测和停机都不会留定时器在外面：句柄记在 stopWaiterTimers，卸载时一并收掉。
+   */
+  function waitSessionStopped(sessionId, timeoutMs) {
+    if (sessionId === '' || !isSessionAlive(sessionId)) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      let timer = null;
+      const settle = (stopped) => {
+        const waiters = stopWaiters.get(sessionId);
+        waiters?.delete(settle);
+        if (waiters !== undefined && waiters.size === 0) stopWaiters.delete(sessionId);
+        if (timer !== null) {
+          clearTimeout(timer);
+          stopWaiterTimers.delete(timer);
+        }
+        resolve(stopped);
+      };
+      timer = setTimeout(() => settle(!isSessionAlive(sessionId)), Math.max(0, timeoutMs));
+      timer?.unref?.();
+      stopWaiterTimers.add(timer);
+      const waiters = stopWaiters.get(sessionId) ?? new Set();
+      waiters.add(settle);
+      stopWaiters.set(sessionId, waiters);
+    });
+  }
+
+  /** 这个会话关了：等它停下的人当场结掉。 */
+  function settleStopWaiters(sessionId) {
+    const waiters = stopWaiters.get(sessionId);
+    if (waiters === undefined) return;
+    for (const settle of [...waiters]) settle(true);
   }
 
   /** 问成员插件这些没有 pid 的会话还在吗：活着的会回 acp/state 帧，到点没回话就算失联。 */
@@ -2449,6 +2492,115 @@ export default async function apply(ctx, resources) {
     }
   }
 
+  /**
+   * 这件任务在跑的会话：派活自己的镜像最准，其次任务中心领的会话，再看会话登记，最后用调用方给的编号。
+   * 返回 null 表示没有会话跟着这件（主脑自己接的、已经停了的）。
+   */
+  function sessionOfTask(taskId, hintSessionId) {
+    for (const [sessionId, mirror] of centerMirror) {
+      if (mirror.taskId !== taskId) continue;
+      return { sessionId, memberId: mirror.memberId, title: mirror.title };
+    }
+    const center = centerOf();
+    const task = centerTaskOf(center, taskId);
+    const claim = isRecord(task?.['claim']) ? task['claim'] : {};
+    const title = str(task?.['title'], taskId);
+    const claimSessionId = str(claim['sessionId']);
+    if (claimSessionId !== '') {
+      return {
+        sessionId: claimSessionId,
+        memberId: str(claim['memberId'], str(task?.['lastMemberId'])),
+        title,
+      };
+    }
+    for (const entry of sessionRegistry) {
+      if (str(entry['taskId']) !== taskId || str(entry['sessionId']) === '') continue;
+      return { sessionId: str(entry['sessionId']), memberId: str(entry['memberId']), title };
+    }
+    if (hintSessionId !== '') {
+      return { sessionId: hintSessionId, memberId: str(task?.['lastMemberId']), title };
+    }
+    return null;
+  }
+
+  /**
+   * 右栏「停下」：按任务编号停掉它在跑的成员会话，再以派活身份把任务放回排队。
+   * 顺序照 docs/诊断/右栏停下-停会话口子与改法.md 第二节：先清镜像（留着它，会话一关就会被当成失败作废），
+   * 再软停（ACP cancel；Marvis 走它自己的 cancel），等不到关闭就硬停（kill-parent；没有进程可杀的成员走 close），
+   * 最后 requeue 放回排队，任务不被作废。做了一半的改动留在原处，不还原文件。
+   * 找不到会话时只把任务放回排队，并在说明里写清「没有会话可停」。
+   */
+  async function stopTaskCommand(record) {
+    const taskId = str(record['taskId']);
+    if (taskId === '') {
+      emitNotice('task_center', '停下要指明是哪一件：命令里没带任务编号');
+      return { ok: false, error: '没带任务编号' };
+    }
+    const center = centerOf();
+    const found = sessionOfTask(taskId, str(record['sessionId']));
+    let stop = 'none';
+    if (found !== null) {
+      // 先清镜像再发停止：随后那条关闭回帧就不会把这件按失败作废。
+      centerMirror.delete(found.sessionId);
+      // 这一次关闭是本程序叫停的：退出照常记，但不算意外断。
+      suppressedExits.add(found.sessionId);
+      emitAcp('cancel', { sessionId: found.sessionId, memberId: found.memberId });
+      if (await waitSessionStopped(found.sessionId, stopSoftTimeoutMs)) {
+        stop = 'soft';
+      } else if (PROBE_ALIVE_MEMBERS.has(found.memberId)) {
+        // 没有进程可杀的成员（Marvis）：硬停用它的 close，不往 acp-driver 发 kill-parent。
+        emitAcp('close', { sessionId: found.sessionId, memberId: found.memberId });
+        stop = (await waitSessionStopped(found.sessionId, stopHardTimeoutMs))
+          ? 'hard'
+          : 'hard-wait';
+      } else {
+        emitAcp('kill-parent', { sessionId: found.sessionId });
+        stop = (await waitSessionStopped(found.sessionId, stopHardTimeoutMs))
+          ? 'hard'
+          : 'hard-wait';
+      }
+    }
+    const title = found?.title ?? str(centerTaskOf(center, taskId)?.['title'], taskId);
+    let requeued = false;
+    let error = '';
+    if (center === null || typeof center['requeue'] !== 'function') {
+      error = '任务中心没接上';
+    } else {
+      try {
+        const result = center['requeue'](DISPATCHER_ACTOR, {
+          taskId,
+          reason: '右栏停下，放回队里',
+        });
+        requeued = result?.ok === true;
+        if (!requeued) error = str(result?.error, '没回应');
+      } catch (thrown) {
+        error = thrown instanceof Error ? thrown.message : String(thrown);
+      }
+    }
+    const stopped =
+      stop === 'none'
+        ? `没找到「${title}」在跑的会话，只把任务放回排队`
+        : stop === 'soft'
+          ? `已停下「${title}」的会话，任务放回排队`
+          : stop === 'hard'
+            ? `「${title}」的会话没响应软停，已直接结束，任务放回排队`
+            : `「${title}」的会话还没停下（硬停后也没等到关闭回帧），任务先放回排队`;
+    const message = requeued
+      ? `${stopped}，做了一半的改动留在原处`
+      : `${stopped}；放回排队没成：${error}`;
+    emitNotice('task_center', message);
+    return {
+      ok: requeued,
+      taskId,
+      sessionId: found?.sessionId ?? '',
+      memberId: found?.memberId ?? '',
+      stopped: stop,
+      requeued,
+      error,
+      message,
+    };
+  }
+
   async function handleCommand(payload) {
     const record = isRecord(payload) ? payload : {};
     const op = str(record['op']);
@@ -2512,6 +2664,11 @@ export default async function apply(ctx, resources) {
       if (!enabled) {
         ctx.emit(APPROVAL_COMMAND_EVENT, { op: 'mark-read-only-exited' });
       }
+    } else if (op === 'stopTask' || op === 'stopSession') {
+      // 右栏「停下」：停掉这件在跑的会话，再以派活身份放回排队；停完（或超时）才继续往下。
+      // 两个名字都认：stopTask 是本插件的主叫法，stopSession 照 docs/诊断 里给任务中心的写法。
+      await stopTaskCommand(record);
+      return;
     } else if (op === 'operation') {
       runOperation(record);
       return;
@@ -2739,6 +2896,7 @@ export default async function apply(ctx, resources) {
       if (session.status === 'running') noteSessionAlive(session.sessionId);
       if (session.status === 'closed') {
         noteSessionEnded(session.sessionId, payload);
+        settleStopWaiters(session.sessionId);
         void drainDeferred(session.memberId);
         // 会话关闭即没有再做的一轮：还有派活镜像就按失败作废（完成的那件上面已删镜像，这里不重复动）。
         followCenterMirror(
@@ -2965,6 +3123,12 @@ export default async function apply(ctx, resources) {
       stopBoard?.();
       stopWorktrees?.();
       stopHandoff?.();
+      // 等停下的定时器和等它的人一并收掉：插件关了不再占着会话，也不留悬着的 Promise。
+      for (const handle of [...stopWaiterTimers]) clearTimeout(handle);
+      stopWaiterTimers.clear();
+      for (const waiters of [...stopWaiters.values()])
+        for (const settle of [...waiters]) settle(false);
+      stopWaiters.clear();
       // 问活的定时器一并收掉：插件关了就不该再回帧判活。
       for (const handle of probeTimers) handle?.dispose?.();
       probeTimers.clear();
@@ -2989,6 +3153,13 @@ export default async function apply(ctx, resources) {
           /** 定时任务插件问：派活整体暂停了吗？暂停时到点的活留到恢复后再补。 */
           paused() {
             return state.paused;
+          },
+          /**
+           * 右栏「停下」：任务中心按任务编号停会话，等停完（或超时）拿到回执，
+           * 找不到会话时只把任务放回排队，并在回执和通知里写清。
+           */
+          async stopTask(payload) {
+            return await stopTaskCommand(isRecord(payload) ? payload : {});
           },
           /**
            * 定时任务插件到点派活用：走派活的正常路子派一件，先按成员忙闲和额度挡一次。
