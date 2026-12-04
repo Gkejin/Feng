@@ -756,8 +756,7 @@ describe('复读死循环', () => {
 });
 
 describe('收尾催写中文报告', () => {
-  const NUDGE_TEXT =
-    '任务没做完就接着做完再交回；都做完了就用中文写最终报告，首行写「状态：」，只写报告本身，不写思考过程。';
+  const NUDGE_TEXT = '没做完不写状态行，直接调工具接着做，做完再交回。';
   const properReport =
     '已完成修改：cli.ts 加了收尾检查，cli.test.ts 补了单测，四条命令退出码都是 0。';
   const sessionText = (dir: string): string =>
@@ -992,9 +991,7 @@ describe('早停判定：只说下一步打算不真动手', () => {
     expect(events.filter(isReportNudgeEvent)).toHaveLength(0);
     const session = sessionText(sessionsDir);
     expect(session).toContain('直接调用工具把这一步做完');
-    expect(session).not.toContain(
-      '任务没做完就接着做完再交回；都做完了就用中文写最终报告，首行写「状态：」，只写报告本身，不写思考过程。',
-    );
+    expect(session).not.toContain('没做完不写状态行，直接调工具接着做，做完再交回。');
   });
 
   it('正常交报告的回复不被补，也不标记', async () => {
@@ -1043,6 +1040,74 @@ describe('早停判定：只说下一步打算不真动手', () => {
     expect(stops[0].reason).toContain('照常结束');
     // 三次只说打算都留在会话里，标明是哪一轮停的。
     expect(sessionText(sessionsDir).split(intent).length - 1).toBe(3);
+  });
+
+  it('没做完交回接着读时催动手，不催写报告，会话不结束', async () => {
+    const unfinished = '状态：没做完：还需要继续读任务卡里的剩余要求，读完再动手改。';
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      return streamOf(
+        message({ content: [{ type: 'text', text: calls === 1 ? unfinished : properReport }] }),
+      );
+    };
+    const lines: string[] = [];
+    const sessionsDir = tempSessionsDir();
+    const code = await runCli(
+      { task: '改文件' },
+      { settings, streamFn, sessionsDir, log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(0);
+    expect(calls).toBe(2);
+    const events = lines.map(parseLog);
+    expect(events.filter(isIntentOnlyNudgeEvent)).toHaveLength(1);
+    expect(events.filter(isReportNudgeEvent)).toHaveLength(0);
+    // 催促话进了会话，这一轮没有直接收工。
+    expect(sessionText(sessionsDir)).toContain('直接调用工具把这一步做完');
+  });
+
+  it('没做完交回催满两次仍接着读，记一条停止', async () => {
+    const unfinished = '状态：没做完：还需要继续读任务卡里的剩余要求，读完再动手改。';
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      return streamOf(message({ content: [{ type: 'text', text: unfinished }] }));
+    };
+    const lines: string[] = [];
+    const sessionsDir = tempSessionsDir();
+    const code = await runCli(
+      { task: '改文件' },
+      { settings, streamFn, sessionsDir, log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(0);
+    expect(calls).toBe(3); // 首次 + 两次催促
+    const events = lines.map(parseLog);
+    expect(events.filter(isIntentOnlyNudgeEvent)).toHaveLength(2);
+    const stops = events.filter(isIntentOnlyStopEvent);
+    expect(stops).toHaveLength(1);
+    expect(stops[0].nudges).toBe(2);
+  });
+
+  it('真卡住的没做完交回不催', async () => {
+    const stalled = '状态：没做完：缺权限，没法继续读和改。';
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      return streamOf(message({ content: [{ type: 'text', text: stalled }] }));
+    };
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '改文件' },
+      { settings, streamFn, sessionsDir: tempSessionsDir(), log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(0);
+    expect(calls).toBe(1);
+    const events = lines.map(parseLog);
+    expect(events.filter(isIntentOnlyNudgeEvent)).toHaveLength(0);
+    expect(events.filter(isReportNudgeEvent)).toHaveLength(0);
   });
 });
 

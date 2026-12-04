@@ -47,7 +47,12 @@ import {
   isLengthTruncatedReply,
   measureContextSize,
 } from './compaction.ts';
-import { INTENT_ONLY_NUDGE, INTENT_ONLY_NUDGE_LIMIT, isIntentOnlyReply } from './intent-guard.ts';
+import {
+  INTENT_ONLY_NUDGE,
+  INTENT_ONLY_NUDGE_LIMIT,
+  isIntentOnlyReply,
+  isUnfinishedReport,
+} from './intent-guard.ts';
 import {
   createRepeatEscalation,
   describeHit,
@@ -633,8 +638,7 @@ function outputTokensOf(message: AgentMessage | undefined): number {
 }
 
 /** 收尾催写中文报告的文案；同一个任务只追加一次。 */
-const REPORT_NUDGE =
-  '任务没做完就接着做完再交回；都做完了就用中文写最终报告，首行写「状态：」，只写报告本身，不写思考过程。';
+const REPORT_NUDGE = '没做完不写状态行，直接调工具接着做，做完再交回。';
 // 超长报错压完早期轮次后用它续话：压缩结果以用户消息结尾（assistant 结尾没法 continue），
 // 同时这条消息也把「已压成摘要」的事实告诉模型，让它接着干而不是从头重来。
 const OVERFLOW_CONTINUE =
@@ -1767,10 +1771,14 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
           continue;
         }
         // 早停判定：这轮没调工具、正文只说了下一步打算（「我先」「接下来」「让我」这类开头、没交代结果），
-        // 追加用户消息让它直接动手；最多补两次，补满还这样就照常结束并在结果里标明。
+        // 或交回是「状态：没做完、打算接着做」；追加用户消息让它直接动手；最多补两次，补满还这样就照常结束并在结果里标明。
         if (!hasToolCall(last)) {
           const body = assistantText(last);
-          if (isIntentOnlyReply(body) || ENGLISH_PLAN_OPENERS.test(body)) {
+          if (
+            isIntentOnlyReply(body) ||
+            isUnfinishedReport(body) ||
+            ENGLISH_PLAN_OPENERS.test(body)
+          ) {
             if (intentOnlyNudges < INTENT_ONLY_NUDGE_LIMIT) {
               intentOnlyNudges += 1;
               log(
