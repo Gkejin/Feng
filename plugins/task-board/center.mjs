@@ -98,6 +98,26 @@ export function normalizeScopePath(path) {
     .toLowerCase();
 }
 
+/**
+ * 整段写这些共享目录会把不相关的活串成一条队（12-04 七个空位只跑一件），必须写到具体文件。
+ * 只拦非 container、非 readOnly、非 fromDispatch 的件；老存档 edit 没改范围时照常放过。
+ */
+const SHARED_SCOPE_DIRS = new Set(['tests', 'tests/unit', 'docs', 'docs/代码结构']);
+
+/** 把写范围条目归成仓库相对路径并查是不是整段共享目录，是就返回那条原文。 */
+function sharedScopeHit(writeScope, repoPath) {
+  const root = normalizeScopePath(repoPath ?? '');
+  for (const entry of writeScope ?? []) {
+    let path = normalizeScopePath(entry);
+    // 绝对路径按 repoPath 转成相对路径再判。
+    if (root !== '' && (path === root || path.startsWith(`${root}/`))) {
+      path = path === root ? '' : path.slice(root.length + 1);
+    }
+    if (SHARED_SCOPE_DIRS.has(path)) return entry;
+  }
+  return null;
+}
+
 function within(path, scope) {
   return scope === '' || scope === '*' || path === scope || path.startsWith(`${scope}/`);
 }
@@ -406,8 +426,12 @@ function publishAs(center, actor, input, now, allowed, proposal) {
     return fail(`任务编号 ${task.id} 已经有了`);
   }
   applyFields(task, record);
-  const missing = missingFields(task);
   const container = record.container === true;
+  if (!container && !task.readOnly && record.fromDispatch !== true) {
+    const broad = sharedScopeHit(task.writeScope, task.repoPath);
+    if (broad !== null) return fail(`写范围要写到具体文件，不能写整个共享目录「${broad}」`);
+  }
+  const missing = missingFields(task);
   // 界面（用户身份）发来的只要求写标题：目标、步骤、怎么验、写范围写得粗的先进待主助手拆，
   // 标 needsSplit、状态照常待领，但派活程序不自动派它，等主助手补全。
   const rough = str(actor?.role) === 'user' && !container && task.title !== '';
@@ -473,9 +497,22 @@ export function edit(center, actor, input, now) {
   if (FINAL.has(task.status)) return fail(`这件已经${STATUS_LABELS[task.status]}，不能再改`);
   const note = str(record.note);
   if (note === '') return fail('改任务要写一句改了什么，交回时要拿它告诉辅助蜂群');
-  const changes = isRecord(record.changes) ? record.changes : {};
+  if (!isRecord(record.changes) || !EDITABLE_FIELDS.some((field) => field in record.changes)) {
+    return fail('没写要改什么：改的字段放进 changes');
+  }
+  const changes = record.changes;
   const next = clone(task);
   applyFields(next, changes);
+  // 只在真改了写范围时拦共享目录：老存档里的 ['docs']/['*'] 不动它就不锁死。
+  if (
+    'writeScope' in changes &&
+    !next.container &&
+    !next.readOnly &&
+    record.fromDispatch !== true
+  ) {
+    const broad = sharedScopeHit(next.writeScope, next.repoPath);
+    if (broad !== null) return fail(`写范围要写到具体文件，不能写整个共享目录「${broad}」`);
+  }
   const missing = next.container ? [] : missingFields(next);
   if (missing.length > 0) return fail(`改完还缺${missing.join('、')}，不能这样改`);
   const cycle = checkDependsOn(center, next);

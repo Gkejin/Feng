@@ -194,7 +194,7 @@ describe('任务中心：发布和改', () => {
     expect(cancelled.error).toBe('');
     expect(center.schedulerSeenAt).toBe(0);
     // 主脑自己发布一件：这才算在场。
-    published(center, { writeScope: ['docs'] });
+    published(center, { writeScope: ['docs/说明.md'] });
     expect(center.schedulerSeenAt).toBe(NOW);
   });
 });
@@ -268,7 +268,7 @@ describe('任务中心：领', () => {
     const center = createCenter();
     const first = published(center, { writeScope: ['src/login'] });
     const same = published(center, { writeScope: ['src/login/Form.tsx'], dependsOn: [first] });
-    const other = published(center, { writeScope: ['docs'], dependsOn: [first] });
+    const other = published(center, { writeScope: ['docs/说明.md'], dependsOn: [first] });
     const told = published(center, {
       writeScope: ['docs/b'],
       dependsOn: [first],
@@ -368,7 +368,7 @@ describe('任务中心：交、验收、退回', () => {
       submit(center, dispatcher, { taskId: mine, changedFiles: ['src/login/a.ts'] }, NOW).ok,
     ).toBe(true);
 
-    const theirs = published(center, { writeScope: ['docs'] });
+    const theirs = published(center, { writeScope: ['docs/说明.md'] });
     expect(claim(center, dispatcher, { memberId: 'feng', sessionId: 'A' }, NOW).ok).toBe(true);
     const requeued = requeue(
       center,
@@ -650,7 +650,7 @@ describe('任务中心：交、验收、退回', () => {
       diffs: { 'src/login/a.ts': '@@ -1 +1 @@\n-old\n+new' },
     });
 
-    const outside = published(center, { writeScope: ['docs'] });
+    const outside = published(center, { writeScope: ['docs/说明.md'] });
     claimFor(center, 'marvis');
     const rejected = submit(
       center,
@@ -866,7 +866,7 @@ describe('任务中心：断线、失败、调度不在', () => {
   it('通过后要并回去：并完之前排在后面的不开工；没并成的标出来，再验收一次就再并', () => {
     const center = createCenter();
     const first = published(center);
-    const second = published(center, { writeScope: ['docs'], dependsOn: [first] });
+    const second = published(center, { writeScope: ['docs/说明.md'], dependsOn: [first] });
     claimFor(center, 'feng');
     attachWorktree(center, dispatcher, { taskId: first, worktreePath: 'D:/副本/t1' }, NOW);
     submit(center, dispatcher, { taskId: first, changedFiles: ['src/login/a.ts'] }, NOW);
@@ -891,7 +891,7 @@ describe('任务中心：断线、失败、调度不在', () => {
   it('验收过的再点验收：在并的说在并，并完的说已经通过；前面作废了的写明等主脑改依赖', () => {
     const center = createCenter();
     const first = published(center);
-    const second = published(center, { writeScope: ['docs'], dependsOn: [first] });
+    const second = published(center, { writeScope: ['docs/说明.md'], dependsOn: [first] });
     claimFor(center, 'feng');
     attachWorktree(center, dispatcher, { taskId: first, worktreePath: 'D:/副本/t1' }, NOW);
     submit(center, dispatcher, { taskId: first, changedFiles: ['src/login/a.ts'] }, NOW);
@@ -1038,7 +1038,7 @@ describe('任务中心：报平安和进程退出判存活', () => {
       claim(center, dispatcher, { memberId: 'marvis', sessionId: 'm1' }, NOW + 6).task?.id,
     ).toBe(second);
 
-    const third = published(center, { writeScope: ['docs'] });
+    const third = published(center, { writeScope: ['docs/说明.md'] });
     claimFor(center, 'feng', 's3');
     expect(submit(center, dispatcher, { taskId: third, changedFiles: [] }, NOW + 7).ok).toBe(true);
     const after = processExited(
