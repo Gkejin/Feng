@@ -41,7 +41,7 @@ const OFFLINE: ErrorGuidance = guidance(
 );
 const TIMEOUT: ErrorGuidance = guidance(
   '等待回应超时',
-  '操作没有在预期时间内完成，可能是网络较慢或服务暂时无响应，请稍后重试。',
+  '操作没有在预期时间内完成，可能是网络较慢或服务暂时没有回应，请稍后重试。',
   action('重试', 'retry'),
   action('查看连接设置', 'settings'),
   action('知道了', 'dismiss'),

@@ -4,7 +4,7 @@
  * 只有调度能改任务，辅助蜂群只能领、续、交、报遇到问题；同一批文件同时只有一件在做。
  */
 
-/** 状态：待接手、进行中、待验收、已完成、遇到问题、待重新安排、无响应、已取消。 */
+/** 状态：排队中、进行中、待验收、已完成、卡住、待重排、失联、已取消。 */
 export const STATUS = Object.freeze({
   open: 'open',
   claimed: 'claimed',
@@ -17,13 +17,13 @@ export const STATUS = Object.freeze({
 });
 
 export const STATUS_LABELS = Object.freeze({
-  open: '待接手',
+  open: '排队中',
   claimed: '进行中',
   submitted: '待验收',
   accepted: '已完成',
-  stuck: '遇到问题',
-  replan: '待重新安排',
-  lost: '无响应',
+  stuck: '卡住',
+  replan: '待重排',
+  lost: '失联',
   cancelled: '已取消',
 });
 
@@ -469,7 +469,7 @@ function publishAs(center, actor, input, now, allowed, proposal) {
     return fail(`上级任务已经${STATUS_LABELS[parent.status]}，不能往下拆`);
   }
   if (parent !== null && HOLDING.has(parent.status)) {
-    return fail('上级任务正有人在做，先作废它或等交回，再往下拆');
+    return fail('上级任务正有人在做，先取消它或等交回，再往下拆');
   }
   // 校验全过了才推序号，发布失败的别把号吃掉；显式给的编号照用，mcp-… 这种非 tN 的也收。
   const nextSeq = center.seq + 1;
@@ -691,8 +691,8 @@ export function cancel(center, actor, input, now) {
   const task = center.tasks.get(str(record.taskId));
   if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
   const reason = str(record.reason);
-  if (reason === '') return fail('作废要写原因');
-  if (task.status === STATUS.accepted) return fail('已经验收通过的不能作废');
+  if (reason === '') return fail('取消要写原因');
+  if (task.status === STATUS.accepted) return fail('已经验收通过的不能取消');
   const isUser = str(actor?.role) === 'user';
   if (isUser) {
     // 界面右栏只给排队中和卡住的件取消；进行中、待验收的不从这里取消。
@@ -723,7 +723,7 @@ export function cancel(center, actor, input, now) {
         item.id,
         actor,
         'cancelled',
-        item === task ? `作废：${reason}` : `上级作废，跟着作废`,
+        item === task ? `取消：${reason}` : `上级取消，跟着取消`,
         now,
       ),
     );
@@ -803,7 +803,7 @@ export function blockedReason(center, task, memberId = '') {
   }
   const voided = task.dependsOn.filter((id) => center.tasks.get(id)?.status === STATUS.cancelled);
   if (voided.length > 0) {
-    return `前面的 ${voided.join('、')} 作废了，等主助手改掉这条依赖或一起作废`;
+    return `前面的 ${voided.join('、')} 取消了，等主助手改掉这条依赖或一起取消`;
   }
   const waiting = task.dependsOn.filter((id) => !settled(center, center.tasks.get(id)));
   if (waiting.length > 0) return `等前面的 ${waiting.join('、')} 通过并把改动并回去`;
@@ -1081,7 +1081,7 @@ export function heartbeat(center, actor, input, now) {
   const claim = task.claim;
   // 主脑替主会话自己接的活报平安；成员领的活只有派活能替它续。
   if (str(actor?.role) === 'scheduler' && claim.bySelf !== true) {
-    return fail('成员领的活由派活报平安，主脑只给主会话自己接的活报');
+    return fail('成员领的活由派活报平安，主助手只给自己接的活报');
   }
   claim.heartbeatAt = now;
   // 主会话自己接的活按自己的租期续：不能按成员的 30 分钟缩，不然它一轮没做完就被判无响应。
@@ -1194,7 +1194,7 @@ export function submit(center, actor, input, now) {
       delivery.error ??
       (task.readOnly
         ? `这件只读，却改了 ${outside.join('、')}。改回去再交`
-        : `改了写范围以外的文件：${outside.join('、')}。改回去再交，确实要改就报遇到问题让调度改范围`);
+        : `改了写范围以外的文件：${outside.join('、')}。改回去再交，确实要改就报卡住让调度改范围`);
     task.updatedAt = now;
     return {
       ...done(task, [event(task.id, actor, 'returned_scope', reason, now)]),
@@ -1234,14 +1234,14 @@ export function stuck(center, actor, input, now) {
   const found = claimedBy(center, actor, input);
   if (found.error) return fail(found.error);
   const reason = str(found.record.reason);
-  if (reason === '') return fail('报遇到问题要写卡在哪');
+  if (reason === '') return fail('报卡住要写卡在哪');
   const { task } = found;
   closeSegment(task, now);
   task.status = STATUS.stuck;
   task.stuckReason = reason;
   task.claim = null;
   task.updatedAt = now;
-  return done(task, [event(task.id, actor, 'stuck', `遇到问题：${reason}`, now)]);
+  return done(task, [event(task.id, actor, 'stuck', `卡住：${reason}`, now)]);
 }
 
 /** 上级任务的下级都通过了，上级跟着通过；标了「还有下一轮」的停住，也不再往上冒。 */
@@ -1308,7 +1308,7 @@ export function accept(center, actor, input, now) {
     }
   }
   // 主会话自己做完、没经过成员领和交的（包括只用来记事的上级任务），写明在哪做的就能直接打勾；
-  // 不然任务中心一直挂着「待接手」，用户看到的和实际做到哪对不上（用户 2026-12-02 要求根治）。
+  // 不然任务中心一直挂着「排队中」，用户看到的和实际做到哪对不上（用户 2026-12-02 要求根治）。
   const selfHeld =
     task.status === STATUS.open || (task.status === STATUS.claimed && task.claim?.bySelf === true);
   const doneBySelf = selfHeld && str(record.note) !== '';
@@ -1479,8 +1479,8 @@ export function mergeDone(center, actor, input, now) {
   task.updatedAt = now;
   const next =
     failed >= MAX_MERGE_ATTEMPTS
-      ? `自动再并的次数用完了（${failed} 次）：到工作副本里解决后让主脑再验收一次，或叫人手工并回、标放弃自动合并`
-      : `${Math.round(wait / 1000)} 秒后自动再并一次；也可以到工作副本里解决后让主脑再验收一次`;
+      ? `自动再并的次数用完了（${failed} 次）：到工作副本里解决后让主助手再验收一次，或叫人手工并回、标放弃自动合并`
+      : `${Math.round(wait / 1000)} 秒后自动再并一次；也可以到工作副本里解决后让主助手再验收一次`;
   return done(task, [
     event(
       task.id,
@@ -1533,7 +1533,7 @@ export function reassign(center, actor, input, now) {
 }
 
 /**
- * 重新打开：界面右栏把取消的件放回待接手，残留一次清干净（Z9）。
+ * 重新打开：界面右栏把取消的件放回排队中，残留一次清干净（Z9）。
  * reassign 处理取消件的老路留着当别名，也转到这里。
  */
 export function reopen(center, actor, input, now) {
@@ -1772,7 +1772,7 @@ export function sweep(center, now) {
           task.id,
           { role: 'system' },
           'lost',
-          '标着进行中却没有领取记录，标无响应、放开文件',
+          '标着进行中却没有领取记录，标失联、放开文件',
           now,
         ),
       );
@@ -1789,7 +1789,7 @@ export function sweep(center, now) {
           beatGap > alive
             ? `${claim.memberId} 报过平安，后来 ${Math.round(beatGap / 60_000)} 分钟没再报`
             : `${claim.memberId} 这一段做了 ${Math.round(heldFor / 3_600_000)} 小时还没交`;
-        lose(task, claim, `${reason}，标无响应、放开文件`);
+        lose(task, claim, `${reason}，标失联、放开文件`);
         continue;
       }
       if (now - claim.heartbeatAt > HUNG_AFTER_MS) {
@@ -1832,7 +1832,7 @@ export function sweep(center, now) {
     }
     if (claim.leaseUntil > now) continue;
     const lease = claim.bySelf === true ? SELF_LEASE_MS : LEASE_MS;
-    lose(task, claim, `${claim.memberId} ${lease / 60_000} 分钟没动静，标无响应、放开文件`);
+    lose(task, claim, `${claim.memberId} ${lease / 60_000} 分钟没动静，标失联、放开文件`);
   }
   return { ok: true, error: '', events, changed: changed.map((task) => task.id) };
 }
@@ -1857,7 +1857,7 @@ export function setPaused(center, actor, paused, now) {
         '',
         actor,
         paused ? 'paused' : 'resumed',
-        paused ? '关闭自动派给成员：进行中的照常做完，待接手的不再派' : '打开自动派给成员',
+        paused ? '关闭自动派给成员：进行中的照常做完，排队中的不再派' : '打开自动派给成员',
         now,
       ),
     ],
@@ -1919,7 +1919,7 @@ export function taskCard(task) {
   lines.push(
     task.readOnly
       ? '只读：不改任何文件'
-      : `只改这些文件或目录：${task.writeScope.join('、')}；别的文件不碰，确实要改就报遇到问题`,
+      : `只改这些文件或目录：${task.writeScope.join('、')}；别的文件不碰，确实要改就报卡住`,
   );
   lines.push('步骤：', ...task.steps.map((step, index) => `${index + 1}. ${step}`));
   lines.push(`怎么验：${task.verify}`);

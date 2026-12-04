@@ -170,7 +170,7 @@ describe('任务中心：发布和改', () => {
     expect(cancel(center, scheduler, { taskId: parent, reason: '' }, NOW).error).toContain('原因');
   });
 
-  it('派活程序双写记的几笔不刷新「主脑在场」：带 fromDispatch 的不变，不带才变', () => {
+  it('派活程序双写记的几笔不刷新「主助手在场」：带 fromDispatch 的不变，不带才变', () => {
     const center = createCenter();
     expect(center.schedulerSeenAt).toBe(0);
     const mirrored = publish(center, scheduler, leaf({ fromDispatch: true }), NOW);
@@ -935,7 +935,7 @@ describe('任务中心：断线、失败、调度不在', () => {
     expect(claimFor(center, 'marvis', 'm1').task?.id).toBe(second);
   });
 
-  it('验收过的再点验收：在并的说在并，并完的说已经通过；前面作废了的写明等主脑改依赖', () => {
+  it('验收过的再点验收：在并的说在并，并完的说已经通过；前面取消了的写明等主助手改依赖', () => {
     const center = createCenter();
     const first = published(center);
     const second = published(center, { writeScope: ['docs/说明.md'], dependsOn: [first] });
@@ -952,7 +952,7 @@ describe('任务中心：断线、失败、调度不在', () => {
     const fourth = published(center, { writeScope: ['etc'], dependsOn: [third] });
     cancel(center, scheduler, { taskId: third, reason: '不要了' }, NOW);
     expect(viewCenter(center, NOW).tasks.find((task) => task.id === fourth)?.blocked).toContain(
-      '作废了',
+      '取消了',
     );
     expect(viewCenter(center, NOW).tasks.find((task) => task.id === second)?.blocked).toBe('');
   });
@@ -992,7 +992,7 @@ describe('任务中心：断线、失败、调度不在', () => {
     expect(stuck(center, mine, { reason: '看不懂' }, NOW).ok).toBe(true);
   });
 
-  it('主脑点名换给谁，他在这件上的失败记录清掉，能再派给他', () => {
+  it('主助手点名换给谁，他在这件上的失败记录清掉，能再派给他', () => {
     const center = createCenter();
     const id = published(center);
     claimFor(center, 'feng');
@@ -1258,7 +1258,7 @@ describe('任务中心：载入防御和判空回收', () => {
     expect(center.tasks.get('t1')?.claim).toBeNull();
   });
 
-  it('sweep 统一回收没有领取记录的进行中任务：标无响应、放开文件', () => {
+  it('sweep 统一回收没有领取记录的进行中任务：标失联、放开文件', () => {
     const center = createCenter({
       tasks: [
         { id: 't1', title: '孤儿', status: 'claimed', claim: null },
@@ -1296,7 +1296,7 @@ describe('任务中心：载入防御和判空回收', () => {
 describe('任务中心：心跳失联回收和领取代际号', () => {
   const executor = { role: 'executor', memberId: 'feng', sessionId: 'feng-s1' } as const;
 
-  it('报过心跳后失联也收得回来：5 分钟没再报就标无响应、放开文件', () => {
+  it('报过心跳后失联也收得回来：5 分钟没再报就标失联、放开文件', () => {
     const center = createCenter();
     const id = published(center);
     claimFor(center, 'feng', 'feng-s1');
@@ -1317,7 +1317,7 @@ describe('任务中心：心跳失联回收和领取代际号', () => {
     ).toBe(true);
   });
 
-  it('一直报着心跳但这一段挂了 12 小时还没交，也照样标无响应', () => {
+  it('一直报着心跳但这一段挂了 12 小时还没交，也照样标失联', () => {
     const center = createCenter();
     const id = published(center);
     claimFor(center, 'feng', 'feng-s1');
@@ -1367,7 +1367,7 @@ describe('任务中心：心跳失联回收和领取代际号', () => {
     ).toBe(true);
   });
 
-  it('bySelf 心跳不误缩租期：主脑替主会话报平安还是 4 小时，成员的心跳照旧 30 分钟', () => {
+  it('bySelf 心跳不误缩租期：主助手替主会话报平安还是 4 小时，成员的心跳照旧 30 分钟', () => {
     const center = createCenter();
     const id = published(center);
     expect(
@@ -1395,7 +1395,9 @@ describe('任务中心：心跳失联回收和领取代际号', () => {
     expect(heartbeat(center, executor, { taskId: other }, NOW + 20).error).toBe('');
     expect(center.tasks.get(other)?.claim?.leaseUntil).toBe(NOW + 20 + LEASE_MS);
     // 成员领的活不归主脑报平安。
-    expect(heartbeat(center, scheduler, { taskId: other }, NOW + 30).error).toContain('主会话');
+    expect(heartbeat(center, scheduler, { taskId: other }, NOW + 30).error).toContain(
+      '主助手只给自己接的活报',
+    );
 
     // 按成员的 5 分钟不误杀主会话；到它自己的 4 小时才收。
     sweep(center, NOW + HUNG_RELEASE_MS - 1);
@@ -1805,7 +1807,7 @@ describe('任务中心：收尾出口', () => {
     expect(mirrored.task?.id).toBe('mcp-abc');
   });
 
-  it('上级等下级把改动并回去才收：下级还等着并，上级还是待接手', () => {
+  it('上级等下级把改动并回去才收：下级还等着并，上级还是排队中', () => {
     const center = createCenter();
     const parent = publish(center, scheduler, leaf({ container: true }), NOW).task!.id;
     const child = published(center, { parentId: parent, writeScope: ['a'] });
@@ -1861,7 +1863,7 @@ describe('任务中心：收尾出口', () => {
     expect(retryEvents(NOW + 24 * 60 * 60_000)).toBe(0);
   });
 
-  it('冲突解决后主脑再验收一次就再并：重试次数照留，还是终态', () => {
+  it('冲突解决后主助手再验收一次就再并：重试次数照留，还是终态', () => {
     const center = createCenter();
     const id = published(center);
     claimFor(center, 'feng');
@@ -1878,7 +1880,7 @@ describe('任务中心：收尾出口', () => {
     expect(center.tasks.get(id)?.merge?.status).toBe('merged');
   });
 
-  it('并不回去的人手出口：主脑标已手工并回，排在后面的能开工；执行、用户不能冒充', () => {
+  it('并不回去的人手出口：主助手标已手工并回，排在后面的能开工；执行、用户不能冒充', () => {
     const center = createCenter();
     const first = published(center);
     const second = published(center, { writeScope: ['docs/说明.md'], dependsOn: [first] });

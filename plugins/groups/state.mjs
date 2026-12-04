@@ -18,7 +18,7 @@ export { createAvatarState, getAvatar, setAvatar, validateAvatarUpload };
 export const PAGE_SIZE = 30;
 export const ROLE_TABLE = Object.freeze(['管家', '主助手', '执行成员', '审阅成员', '观察成员']);
 /** 改名前存下的角色叫法：「主脑」现在叫「主助手」，老数据读到先换名，别被角色表过滤掉。 */
-const LEGACY_ROLES = new Map([['主脑', '主助手']]);
+const LEGACY_ROLES = new Map([['主脑', '主助手']]); // 文案检查：放行 迁移老存档里的旧角色名，必须保留
 
 /** 老叫法换成现在的名字；不认识的照旧返回，接着按 ROLE_TABLE 过滤。 */
 export function normalizeGroupRoles(roles) {
