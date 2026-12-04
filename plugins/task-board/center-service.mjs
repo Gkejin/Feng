@@ -69,6 +69,9 @@ function metaOf(center) {
   return {
     seq: snapshot.seq,
     paused: snapshot.paused,
+    // 谁关的、几点关的也进存档：重读或重启后界面还看得见，不用翻事件表。
+    pausedBy: snapshot.pausedBy,
+    pausedAt: snapshot.pausedAt,
     schedulerSeenAt: snapshot.schedulerSeenAt,
   };
 }
