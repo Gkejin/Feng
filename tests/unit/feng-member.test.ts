@@ -1,5 +1,7 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 interface FengLaunch {
   command: string;
@@ -47,6 +49,21 @@ const { default: applyDispatch } = (await import(dispatchUrl)) as {
 const agentPath: unknown = expect.stringMatching(
   /plugins[\\/]member-feng[\\/]agent[\\/]acp-agent\.mjs$/,
 );
+
+// 每例一个自己的数据目录，几件同时跑不互相串；测完删掉。
+const tempDirs: string[] = [];
+
+function tempDataDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'feng-member-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 function makeHarness(extra: Record<string, unknown> = {}) {
   const listeners = new Map<string, HarnessHandler[]>();
@@ -123,7 +140,7 @@ describe('风成员启动参数', () => {
     const harness = makeHarness();
     await applyDispatch(harness.ctx, {
       pluginDir: 'D:\\plugins\\dispatch',
-      dataDir: 'D:\\tmp-feng-dispatch',
+      dataDir: tempDataDir(),
     });
     await harness.command('dispatch/command', {
       op: 'dispatch',
@@ -141,7 +158,10 @@ describe('风成员启动参数', () => {
     const prompt = harness.events.find(
       (item) => item.event === 'acp/command' && item.payload['op'] === 'prompt',
     );
-    expect(prompt?.payload['text']).toBe('【任务卡】整理交接\n把风接进派活');
+    // 卡开头按派活当前口径会加交回/提交等规矩，这里只认任务标题和正文都在卡里。
+    const text = prompt?.payload['text'] as string;
+    expect(text).toContain('【任务卡】整理交接');
+    expect(text).toContain('把风接进派活');
   });
 
   it('用户给风选了模型：派活从基座服务取那份配置，经环境变量交给风，事件里不带密钥', async () => {
@@ -158,7 +178,7 @@ describe('风成员启动参数', () => {
     });
     await applyDispatch(harness.ctx, {
       pluginDir: 'D:\\plugins\\dispatch',
-      dataDir: 'D:\\tmp-feng-dispatch-model',
+      dataDir: tempDataDir(),
     });
     await harness.command('dispatch/command', {
       op: 'dispatch',
@@ -183,7 +203,7 @@ describe('风成员启动参数', () => {
     const harness = makeHarness({ 'memory:compose': { homeDir: () => home } });
     await applyDispatch(harness.ctx, {
       pluginDir: 'D:\\plugins\\dispatch',
-      dataDir: 'D:\\tmp-feng-dispatch-memory',
+      dataDir: tempDataDir(),
     });
     await harness.command('dispatch/command', {
       op: 'dispatch',
@@ -201,7 +221,7 @@ describe('风成员启动参数', () => {
     const unset = makeHarness({ 'memory:compose': { homeDir: () => '' } });
     await applyDispatch(unset.ctx, {
       pluginDir: 'D:\\plugins\\dispatch',
-      dataDir: 'D:\\tmp-feng-dispatch-memory-unset',
+      dataDir: tempDataDir(),
     });
     await unset.command('dispatch/command', {
       op: 'dispatch',
@@ -234,7 +254,7 @@ describe('风成员启动参数', () => {
     });
     await applyDispatch(harness.ctx, {
       pluginDir: 'D:\\plugins\\dispatch',
-      dataDir: 'D:\\tmp-feng-dispatch-butler',
+      dataDir: tempDataDir(),
     });
     await harness.command('dispatch/command', {
       op: 'groupMessage',
@@ -284,7 +304,7 @@ describe('风成员启动参数', () => {
     });
     await applyDispatch(harness.ctx, {
       pluginDir: 'D:\\plugins\\dispatch',
-      dataDir: 'D:\\tmp-feng-dispatch-other',
+      dataDir: tempDataDir(),
     });
     await harness.command('dispatch/command', {
       op: 'groupMessage',
