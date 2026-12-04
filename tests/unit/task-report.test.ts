@@ -112,7 +112,7 @@ describe('任务统计与交接导出', () => {
     expect(diary.text).not.toContain('昨天的活');
   });
 
-  it('主会话自做的验收后记成自做：报表里单列「未派」，不拉低成员的耗时', () => {
+  it('主会话自做的验收后记成自做：报表单列「主助手自做」行，不拉低成员的耗时', () => {
     const now = 1_000_000;
     const center = createCenter();
     const scheduler = { role: 'scheduler' } as const;
@@ -141,17 +141,28 @@ describe('任务统计与交接导出', () => {
     );
     accept(center, scheduler, { taskId: theirs }, now + 120_001);
 
+    const theirs2 = publish(center, scheduler, leaf('成员做的第二件', ['src/member/c.ts']), now)
+      .task!.id;
+    claim(center, dispatcher, { memberId: 'feng', sessionId: 'feng-s1', taskId: theirs2 }, now);
+    submit(
+      center,
+      dispatcher,
+      { taskId: theirs2, changedFiles: ['src/member/c.ts'] },
+      now + 60_000,
+    );
+    accept(center, scheduler, { taskId: theirs2 }, now + 60_001);
+
     const view = viewCenter(center, now + 120_001);
     expect(view.tasks.find((task) => task.id === mine)?.doneBySelf).toBe(true);
     const reports = buildTaskReports(view, now + 120_001);
-    // 成员那行只算自己的 120000 毫秒，自做件的 0 秒没并进来。
+    // 成员那行只算两件成员自己的 180000 毫秒，自做件的耗时没并进来。
     expect(reports.stats.byMember.find((row) => row.name === 'feng')).toMatchObject({
-      tasks: 1,
-      accepted: 1,
-      activeMs: 120_000,
+      tasks: 2,
+      accepted: 2,
+      activeMs: 180_000,
     });
-    // 自做件单列在「未派」一行。
-    expect(reports.stats.byMember.find((row) => row.name === '未派')).toMatchObject({
+    // 自做件单列在「主助手自做」一行。
+    expect(reports.stats.byMember.find((row) => row.name === '主助手自做')).toMatchObject({
       tasks: 1,
       accepted: 1,
     });
@@ -162,5 +173,6 @@ describe('任务统计与交接导出', () => {
     expect(reports.handoff).toContain('成员：feng');
     expect(reports.changes).toContain('## t1 主会话自己收尾');
     expect(reports.changes).toContain('## t2 成员做的');
+    expect(reports.changes).toContain('## t3 成员做的第二件');
   });
 });

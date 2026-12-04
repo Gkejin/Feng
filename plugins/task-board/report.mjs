@@ -88,7 +88,11 @@ export function buildTaskReports(center, now = Date.now()) {
   const byMember = new Map();
   const byType = new Map();
   for (const task of tasks) {
-    addRow(byMember, task.lastMemberId || task.claim?.memberId || '未派', task, now);
+    // 主会话自做的件单列一行，不混进成员的件数和耗时；老存档没有 doneBySelf 的照旧。
+    const memberKey = task.doneBySelf
+      ? '主助手自做'
+      : task.lastMemberId || task.claim?.memberId || '未派';
+    addRow(byMember, memberKey, task, now);
     addRow(byType, task.taskType || '未分类', task, now);
   }
   const stats = {
