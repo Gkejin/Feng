@@ -80,7 +80,9 @@ async function cancelTask(env: ReturnType<typeof setup>) {
     verify: '跑单测',
   });
   expect(published.error).toBe('');
-  const taskId = published.task.id;
+  expect(published.task).toBeDefined();
+  if (!published.task) throw new Error('派活未返回任务');
+  const taskId: string = published.task.id;
   await env.dispatcher.tick();
   env.center.cancel(scheduler, { taskId, reason: '不用做了' });
   return taskId;
