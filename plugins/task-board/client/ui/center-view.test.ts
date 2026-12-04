@@ -13,6 +13,7 @@ import {
   runningMeta,
   sectionOf,
   spanText,
+  stallText,
   stopStateOf,
 } from './center-view';
 
@@ -361,6 +362,14 @@ describe('停下的记号现在算什么', () => {
     expect(stopStateOf(undefined, { sessionId: 's1', claimedAt: 5, at: now }, now)).toBe('');
   });
 
+  it('后端记着停住的排队件，就算没有本机记号也算停下', () => {
+    expect(stopStateOf(makeTask({ status: 'open', held: true }), undefined, now)).toBe('stopped');
+  });
+
+  it('没停住又没记号还是空串', () => {
+    expect(stopStateOf(makeTask({ status: 'open', held: false }), undefined, now)).toBe('');
+  });
+
   it('回到排队、还是停的那个会话就是停下了，换了会话不算', () => {
     const mark = { sessionId: 's1', claimedAt: 5, at: now };
     expect(stopStateOf(makeTask({ status: 'open', lastSessionId: 's1' }), mark, now)).toBe(
@@ -386,5 +395,24 @@ describe('停下的记号现在算什么', () => {
   it('换了人领（那次领取的开工时刻不同）就不认这个记号了', () => {
     const mark = { sessionId: 's1', claimedAt: 5, at: now };
     expect(stopStateOf(makeTask({ status: 'claimed', claimedAt: 6 }), mark, now)).toBe('');
+  });
+});
+
+describe('派活停摆那句', () => {
+  const now = 10 * HOUR;
+
+  it('没停摆回空串', () => {
+    expect(stallText(null, now)).toBe('');
+    expect(stallText(undefined, now)).toBe('');
+  });
+
+  it('不到 1 分钟只回原因', () => {
+    expect(stallText({ since: now - 59_000, reason: '没成员能接' }, now)).toBe('没成员能接');
+  });
+
+  it('停了 12 分钟带上停了多久', () => {
+    expect(stallText({ since: now - 12 * MINUTE, reason: '没成员能接' }, now)).toBe(
+      '没成员能接 · 停了 12 分钟',
+    );
   });
 });

@@ -1,15 +1,34 @@
 /**
  * 右栏的「停下」：走派活命令 stopTask，发出去算发成功；没发出去要带回原话并记日志。
+ * 停住的件「接着派」走 center 命令 release，认同一 requestId 的回执。
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { PluginHost } from '@host';
-import { stopTask } from './center-actions';
+import { releaseTask, stopTask } from './center-actions';
 
 function fakeHost() {
   const command = vi.fn<(op: string, payload: Record<string, unknown>) => Promise<unknown>>();
   const error = vi.fn();
   const host = { dispatch: { command }, log: { error } } as unknown as PluginHost;
   return { host, command, error };
+}
+
+function fakeCenterHost() {
+  let receive: ((event: unknown) => void) | null = null;
+  const command = vi.fn<(payload: Record<string, unknown>) => Promise<void>>();
+  command.mockResolvedValue(undefined);
+  const error = vi.fn();
+  const host = {
+    events: {
+      on: (_type: string, listener: (event: unknown) => void) => {
+        receive = listener;
+        return () => undefined;
+      },
+    },
+    backend: { command },
+    log: { error },
+  } as unknown as PluginHost;
+  return { host, command, error, receive: () => receive };
 }
 
 describe('停下在跑的', () => {
@@ -30,5 +49,32 @@ describe('停下在跑的', () => {
       reason: '风的后台服务暂时无法响应操作',
     });
     expect(error).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('停下的件接着派', () => {
+  it('发的是 center 命令 release，带上件；同 requestId 的回执认下来', async () => {
+    const { host, command, receive } = fakeCenterHost();
+    const pending = releaseTask(host, 't1');
+    expect(command).toHaveBeenCalledTimes(1);
+    const payload = command.mock.calls[0]?.[0];
+    expect(payload).toMatchObject({ op: 'center', action: 'release' });
+    expect(payload?.['input']).toEqual({ taskId: 't1' });
+    const requestId = payload?.['requestId'];
+    expect(typeof requestId).toBe('string');
+    const listener = receive();
+    expect(listener).not.toBeNull();
+    (listener as (event: unknown) => void)({
+      type: 'task-board/state',
+      state: {
+        center: {
+          lastResult: { requestId, ok: true, done: true },
+        },
+      },
+    });
+    await expect(pending).resolves.toEqual({
+      ok: true,
+      reply: { requestId, ok: true, done: true },
+    });
   });
 });

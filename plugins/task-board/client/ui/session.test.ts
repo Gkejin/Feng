@@ -75,6 +75,14 @@ describe('任务中心状态事件来源', () => {
     });
   });
 
+  it('任务停住时读出 held，老任务没这项读成 false', () => {
+    const state = parseTaskBoardState({
+      center: { tasks: [{ id: 't1', held: true }, { id: 'old' }] },
+    });
+    expect(state.center.tasks[0]?.held).toBe(true);
+    expect(state.center.tasks[1]?.held).toBe(false);
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
   });
