@@ -1153,3 +1153,77 @@ describe('task_wait 等交回', () => {
     expect(reply.result?.isError).toBe(false);
   });
 });
+
+describe('任务中心请求编号：每次随机、回执各存各的', () => {
+  /** 编号形如 mcp-center-<UUID>：随机那截是标准 UUID，不再按进程号和序号拼。 */
+  const UUID = /^mcp-center-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+  function requestIdsOf(sent: Rpc[]): string[] {
+    return sent.map((command) => {
+      const payload = (command['payload'] ?? {}) as Rpc;
+      return typeof payload['requestId'] === 'string' ? payload['requestId'] : '';
+    });
+  }
+
+  it('发出去的请求编号是 UUID，两条命令各不相同', async () => {
+    const fake = bridge(() => ({ ok: true, error: '' }));
+    const server = await ready({ sendCommand: fake.sendCommand });
+    await call(server, 'task_accept', { taskId: 't-uuid-a' });
+    await call(server, 'task_accept', { taskId: 't-uuid-b' });
+    const ids = requestIdsOf(fake.sent);
+    expect(ids).toHaveLength(2);
+    for (const id of ids) expect(id).toMatch(UUID);
+    expect(ids[0]).not.toBe(ids[1]);
+  });
+
+  it('并发两条命令各拿各的回执：lastResult 被别的命令顶掉，多槽 results 里照样取得到自己那条', async () => {
+    // 服务端按请求编号分槽留回执；lastResult 是「最后到的那条」，可能是别的命令的。
+    const sendCommand = (command: Rpc) => {
+      const payload = (command['payload'] ?? {}) as Rpc;
+      const input = (payload['input'] ?? {}) as Rpc;
+      const requestId = typeof payload['requestId'] === 'string' ? payload['requestId'] : '';
+      const taskId = typeof input['taskId'] === 'string' ? input['taskId'] : '';
+      const receipt = {
+        requestId,
+        action: typeof payload['action'] === 'string' ? payload['action'] : '',
+        ok: true,
+        error: '',
+        task: { id: taskId, title: '并发件', status: 'claimed', version: 1 },
+      };
+      return Promise.resolve({
+        plugins: [],
+        states: {
+          'task-board/state': {
+            state: {
+              center: {
+                tasks: [],
+                results: { [requestId]: receipt },
+                // 别的命令刚好在这一刻回包：lastResult 不是这一次的。
+                lastResult: {
+                  requestId: 'mcp-other-command',
+                  action: 'cancel',
+                  ok: false,
+                  error: '别件的回执',
+                },
+              },
+            },
+          },
+        },
+      });
+    };
+    const server = await ready({ sendCommand });
+    const [a, b] = await Promise.all([
+      call(server, 'task_accept', { taskId: 't-slot-a' }),
+      call(server, 'task_cancel', { taskId: 't-slot-b', reason: '乙作废' }),
+    ]);
+    const valueA = JSON.parse(a.result!.content[0]!.text) as Rpc;
+    const valueB = JSON.parse(b.result!.content[0]!.text) as Rpc;
+    expect(valueA).toMatchObject({ ok: true, task: { id: 't-slot-a' } });
+    expect(valueB).toMatchObject({ ok: true, task: { id: 't-slot-b' } });
+    // 谁也没把「别件的回执」当成自己的，也没误报没等到回执。
+    expect(valueA['error']).toBeUndefined();
+    expect(valueB['error']).toBeUndefined();
+    expect(a.result?.isError).toBe(false);
+    expect(b.result?.isError).toBe(false);
+  });
+});

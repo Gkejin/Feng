@@ -10,7 +10,7 @@
  * → 跑这次命令 → 带 requestId 保存（同事务记台账）
  * → 关库。库文件不存在、表不存在、SQLITE_BUSY、任何异常都原样抛出，由调用方退回记待写。
  */
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createConnection } from 'node:net';
 import { hostname, userInfo } from 'node:os';
@@ -34,6 +34,19 @@ const PIPE_PROBE_TIMEOUT_MS = 1000;
 const PIPE_COMMAND_PROBE_TIMEOUT_MS = 2000;
 /** 只读动作不改库：后台在跑也照旧直读，不必等管道。 */
 const READ_ONLY_ACTIONS = new Set(['state', 'current']);
+
+/** 离线待写文件名：和 offline.mjs 写的是同一个（契约里定死的名字）。 */
+const TASK_JOURNAL_FILE = contracts.TASK_CENTER_JOURNAL_FILE ?? '任务中心待写.jsonl';
+
+/**
+ * 已应用台账清理期。台账用来认重放：待写文件在风打开前可能压很久，台账必须比它活得久，
+ * 清早了会把还没补写的请求当成没做过、补写时再应用一遍。
+ * 30 天是给待写文件留的余量；待写文件还在时一条都不清。
+ */
+const APPLIED_LEDGER_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** 回执多槽只留最近这些条：回执给这一阵并发中的命令认领，不必长留。 */
+const RECEIPT_SLOTS_LIMIT = 8;
 
 /** 和 offline 桥同一句：不是任务中心能直写的命令，别的人看不到这句。 */
 const NOT_TASK_BOARD_MESSAGE =
@@ -127,6 +140,18 @@ function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/**
+ * 清掉过了清理期的已应用台账。待写文件还在（还有离线改动没补写）就一条都不清：
+ * 清了之后那几条补写时会被当成没做过，同一件事在库里落两遍。
+ */
+function pruneAppliedLedger(store, settingsDir, now) {
+  const journal = join(settingsDir, TASK_JOURNAL_FILE);
+  if (existsSync(journal) && statSync(journal).size > 0) return;
+  store.db
+    .prepare('DELETE FROM task_center_applied WHERE applied_at < ?')
+    .run(now - APPLIED_LEDGER_RETENTION_MS);
+}
+
 function str(value) {
   return typeof value === 'string' ? value : '';
 }
@@ -150,6 +175,8 @@ function actorOf(payload) {
 export function createDirectBridge({ dataDir }) {
   const settingsDir = join(dataDir, '设置');
   const dbFile = join(settingsDir, 'settings.db');
+  /** 回执按请求编号分槽：两条命令并发时各占一格，后到的盖不掉先到的。 */
+  const receiptSlots = new Map();
   return {
     async sendCommand(command) {
       const payload = isRecord(command?.payload) ? command.payload : {};
@@ -212,7 +239,14 @@ export function createDirectBridge({ dataDir }) {
             isRecord(payload['input']) ? payload['input'] : {},
           );
         }
+        // 清台账放在这一条命令写完以后：清理动到的是老记录，不影响这次的结果；清不动也不让命令失败。
+        try {
+          pruneAppliedLedger(store, settingsDir, Date.now());
+        } catch {
+          // 台账多留几行不碍事，不能因此把这条命令判成失败。
+        }
         // 回执形状和在线 task-board/server 的 centerCommand 一样：请求编号 + ok/error + 任务和卡片。
+        // 多槽 results：按请求编号各存各的，并发时谁也不用去抢那唯一一条 lastResult。
         const lastResult = {
           requestId,
           action,
@@ -223,8 +257,26 @@ export function createDirectBridge({ dataDir }) {
           ...(result.task === undefined ? {} : { task: result.task }),
           ...(result.task === undefined ? {} : { card: service.card(result.task.id) }),
         };
+        if (requestId !== '') {
+          receiptSlots.set(requestId, lastResult);
+          while (receiptSlots.size > RECEIPT_SLOTS_LIMIT) {
+            const oldest = receiptSlots.keys().next();
+            if (oldest.done === true) break;
+            receiptSlots.delete(oldest.value);
+          }
+        }
         return {
-          states: { 'task-board/state': { state: { center: { ...service.view(), lastResult } } } },
+          states: {
+            'task-board/state': {
+              state: {
+                center: {
+                  ...service.view(),
+                  lastResult,
+                  ...(receiptSlots.size === 0 ? {} : { results: Object.fromEntries(receiptSlots) }),
+                },
+              },
+            },
+          },
         };
       } finally {
         store.close();

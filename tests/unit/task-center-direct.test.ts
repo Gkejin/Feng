@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -64,6 +64,30 @@ function setLease(root: string, taskId: string, leaseUntil: number): void {
     if (task === undefined) throw new Error(`库里没有任务 ${taskId}`);
     (task['claim'] as Center)['leaseUntil'] = leaseUntil;
     tc.save([task as unknown as { id: string; updatedAt: number }], loaded.meta);
+  } finally {
+    store.close();
+  }
+}
+
+/** 直接往台账里塞一条老记录：模拟很久以前应用过的请求。 */
+function seedApplied(root: string, requestId: string, appliedAt: number): void {
+  const store = openStore(join(root, '设置', 'settings.db'), migrationsDir);
+  try {
+    store.db
+      .prepare('INSERT OR REPLACE INTO task_center_applied (request_id, applied_at) VALUES (?, ?)')
+      .run(requestId, appliedAt);
+  } finally {
+    store.close();
+  }
+}
+
+/** 库里记下的事件种类：重放只记一次的用例照它数。 */
+function eventKinds(root: string): string[] {
+  const store = openStore(join(root, '设置', 'settings.db'), migrationsDir);
+  try {
+    return createTaskCenterStore(store)
+      .recentEvents(200)
+      .map((event) => event.kind);
   } finally {
     store.close();
   }
@@ -251,5 +275,66 @@ describe('风没开时的任务中心直写', () => {
     const kept = readTasks(root).find((task) => task['id'] === taskId);
     expect(kept?.['status']).toBe('claimed');
     expect(kept?.['claim']).toMatchObject({ memberId: '关着的时候自己', leaseUntil });
+  });
+
+  it('两条命令并发发下去各拿各的回执：多槽里各占一格，不互相覆盖', async () => {
+    const root = tempDataDir();
+    realSettingsDir(root);
+    const bridge = createDirectBridge({ dataDir: root });
+    const [first, second] = await Promise.all([
+      send(bridge, publishCommand('r-concurrent-a')),
+      send(bridge, publishCommand('r-concurrent-b')),
+    ]);
+    // 两条都拿到自己那条：谁也没被另一条顶成「没等到回执」。
+    expect(first.states['task-board/state'].state.center['lastResult']).toMatchObject({
+      requestId: 'r-concurrent-a',
+      ok: true,
+    });
+    expect(second.states['task-board/state'].state.center['lastResult']).toMatchObject({
+      requestId: 'r-concurrent-b',
+      ok: true,
+    });
+    // 再取一次快照：多槽 results 里两条回执各占一格，后到的没把先到的盖掉。
+    const snapshot = await send(bridge, stateCommand);
+    const slots = snapshot.states['task-board/state'].state.center['results'] as Center;
+    expect(slots['r-concurrent-a']).toMatchObject({ requestId: 'r-concurrent-a', ok: true });
+    expect(slots['r-concurrent-b']).toMatchObject({ requestId: 'r-concurrent-b', ok: true });
+    // 库里两件都在、两条请求都记了台账。
+    expect(readTasks(root)).toHaveLength(2);
+    expect(isApplied(root, 'r-concurrent-a')).toBe(true);
+    expect(isApplied(root, 'r-concurrent-b')).toBe(true);
+  });
+
+  it('同一请求编号重放只记一次：任务和事件都不多出一份', async () => {
+    const root = tempDataDir();
+    realSettingsDir(root);
+    const bridge = createDirectBridge({ dataDir: root });
+    await send(bridge, publishCommand('r-replay-once'));
+    const tasksAfterFirst = readTasks(root).length;
+    const eventsAfterFirst = eventKinds(root).length;
+    expect(tasksAfterFirst).toBe(1);
+    // 回包丢了、调用方原样重发：台账认这笔，不再跑一遍动作。
+    await send(bridge, publishCommand('r-replay-once'));
+    await send(bridge, publishCommand('r-replay-once'));
+    expect(readTasks(root)).toHaveLength(tasksAfterFirst);
+    expect(eventKinds(root)).toHaveLength(eventsAfterFirst);
+  });
+
+  it('台账清理：没有待写文件才清老记录，待写文件还在就一条不动', async () => {
+    const root = tempDataDir();
+    const settings = realSettingsDir(root);
+    const bridge = createDirectBridge({ dataDir: root });
+    const ninetyDaysAgo = Date.now() - 90 * 24 * 60 * 60 * 1000;
+    seedApplied(root, 'r-old-applied', ninetyDaysAgo);
+    // 待写文件还在：这几条离线改动没补写完，清台账会把它们的编号当成没做过。
+    writeFileSync(join(settings, '任务中心待写.jsonl'), '{"at":1,"command":{}}\n');
+    await send(bridge, publishCommand('r-prune-guarded'));
+    expect(isApplied(root, 'r-old-applied')).toBe(true);
+    // 待写文件补写完删掉了：老记录这时才清，最近应用的一条都不动。
+    rmSync(join(settings, '任务中心待写.jsonl'), { force: true });
+    await send(bridge, publishCommand('r-prune-run'));
+    expect(isApplied(root, 'r-old-applied')).toBe(false);
+    expect(isApplied(root, 'r-prune-run')).toBe(true);
+    expect(isApplied(root, 'r-prune-guarded')).toBe(true);
   });
 });

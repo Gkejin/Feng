@@ -1,5 +1,6 @@
 /* global process, setTimeout */
 /** M9 MCP 核心：手写 JSON-RPC 2.0 + 最小生命周期 + tools/list/call，不依赖 MCP SDK。 */
+import { randomUUID } from 'node:crypto';
 import {
   activeOnlyCenter,
   activeOnlyPayload,
@@ -881,14 +882,55 @@ function commandFor(name, args, conversationId) {
   };
 }
 
-/** 任务中心的动作发给任务中心服务，带上请求编号；回来的状态快照里按编号认出这一次的结果。 */
-function centerResultOf(reply, requestId) {
+/** 回包里的任务中心快照：没有就当 null。 */
+function centerOfReply(reply) {
   const states = isRecord(reply?.states) ? reply.states : {};
   const board = states['task-board/state'];
-  const center = isRecord(board?.state?.center) ? board.state.center : null;
-  const result = center?.lastResult;
-  if (!isRecord(result) || result.requestId !== requestId) return { center, result: null };
-  return { center, result };
+  return isRecord(board?.state?.center) ? board.state.center : null;
+}
+
+/** 某条回执是不是这一次的：请求编号对上才算，空编号不算。 */
+function receiptOf(value, requestId) {
+  return isRecord(value) && requestId !== '' && value.requestId === requestId ? value : null;
+}
+
+/** 攒下的回执只留最近这些条：回执只在这一阵并发里认领用，不必长留。 */
+const RECEIPT_SLOTS_LIMIT = 32;
+
+/**
+ * 任务中心的动作发给任务中心服务，带上请求编号；回来的状态快照里按编号认出这一次的结果。
+ * 服务端能在 results[requestId] 里分槽留回执时各取各的；只留 lastResult 的老服务端靠排队，
+ * 排过队还认不到就翻这条连接攒下的回执，不把别人那条当成自己的。
+ */
+function centerResultOf(reply, requestId, receipts) {
+  const center = centerOfReply(reply);
+  const slots = isRecord(center?.results) ? center.results : null;
+  const slot = slots === null ? null : receiptOf(slots[requestId], requestId);
+  if (slot !== null) return { center, result: slot };
+  const last = receiptOf(center?.lastResult, requestId);
+  if (last !== null) return { center, result: last };
+  const kept = receipts === undefined ? null : receiptOf(receipts.get(requestId), requestId);
+  return { center, result: kept };
+}
+
+/** 每次回包把里面的回执按请求编号收起来：多槽 results 里那份、lastResult 那份都收。 */
+function absorbReceipts(center, receipts) {
+  if (!isRecord(center)) return;
+  const slots = isRecord(center.results) ? center.results : null;
+  if (slots !== null) {
+    for (const [requestId, receipt] of Object.entries(slots)) {
+      if (receiptOf(receipt, requestId) !== null) receipts.set(requestId, receipt);
+    }
+  }
+  const last = center.lastResult;
+  if (isRecord(last) && typeof last.requestId === 'string' && last.requestId !== '') {
+    receipts.set(last.requestId, last);
+  }
+  while (receipts.size > RECEIPT_SLOTS_LIMIT) {
+    const oldest = receipts.keys().next();
+    if (oldest.done === true) break;
+    receipts.delete(oldest.value);
+  }
 }
 
 /** 任务状态的中文叫法反查：只取一次状态机的 STATUS_LABELS。 */
@@ -1084,8 +1126,6 @@ function groupOutcome(reply) {
   return { ok: reply !== null && reply !== undefined };
 }
 
-let requestSeq = 0;
-
 /** 服务端只留最近一条任务中心回执，并发命令会把先到的顶掉；按到达顺序排队，保证每一条都拿到自己的回执。 */
 let centerQueue = Promise.resolve();
 function enqueueCenter(task) {
@@ -1123,6 +1163,8 @@ export function createMcpServer(options = {}) {
   const memberActor = { role: 'member', memberId };
   const allowed = toolNamesFor(role, { butler: options.butler === true });
   let initialized = false;
+  /** 这条连接见过的任务中心回执按请求编号存一份：并发里另一条命中的回包带上我这份时也取得到。 */
+  const centerReceipts = new Map();
   const waitNow = typeof options.now === 'function' ? options.now : Date.now;
   const waitSleep = typeof options.sleep === 'function' ? options.sleep : sleep;
 
@@ -1141,8 +1183,8 @@ export function createMcpServer(options = {}) {
 
   async function callCenter(name, args) {
     return await enqueueCenter(async () => {
-      requestSeq += 1;
-      const requestId = `mcp-center-${process.pid}-${requestSeq}`;
+      // 请求编号每次随机：同一进程里重开服务、两个进程同时起都不会撞号，台账才不会把两件事认成一件。
+      const requestId = `mcp-center-${randomUUID()}`;
       const action = CENTER_ACTIONS[name];
       const reply = await sendCommand({
         pluginId: 'task-board',
@@ -1155,7 +1197,8 @@ export function createMcpServer(options = {}) {
           requestId,
         },
       });
-      const { center, result } = centerResultOf(reply, requestId);
+      absorbReceipts(centerOfReply(reply), centerReceipts);
+      const { center, result } = centerResultOf(reply, requestId, centerReceipts);
       if (name === 'task_list') {
         const labels = await statusLabelsOf();
         const status = taskStatusKey(labels, args['status']);
@@ -1228,8 +1271,7 @@ export function createMcpServer(options = {}) {
 
   /** 管家的工具：发给管家插件，按请求编号等它回结果；体检这类要跑一会儿的多等几轮。 */
   async function callButler(name, args) {
-    requestSeq += 1;
-    const requestId = `mcp-butler-${process.pid}-${requestSeq}`;
+    const requestId = `mcp-butler-${randomUUID()}`;
     let reply = await sendCommand({
       pluginId: 'butler',
       event: 'butler/command',
