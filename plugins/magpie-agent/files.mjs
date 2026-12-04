@@ -21,7 +21,7 @@ export function magpieAgentPluginFiles(fengHome) {
   const home = slashed(fengHome);
   const agent = [
     '// 风（Feng）作为 Magpie 的智能体：在 Magpie 的 Agents 页给风选模型，Magpie 写进风的 设置.json。',
-    '// 这份由风的「Magpie 智能体」插件自动生成，风的家搬了会自动重写。',
+    '// 这份由风的「Magpie 换模型」插件自动生成，风的家搬了会自动重写。',
     'export const agent = {',
     '  id: "feng",',
     '  name: "风",',

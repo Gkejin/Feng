@@ -1,4 +1,4 @@
-/** Magpie 智能体插件：装载时在风的家里写好「Magpie插件」文件夹，用户在 Magpie 里导入后风出现在它的智能体列表。 */
+/** Magpie 换模型插件：装载时在风的家里写好「Magpie插件」文件夹，用户在 Magpie 里导入后风出现在它的智能体列表。 */
 import { fileURLToPath } from 'node:url';
 import { ensureMagpieAgentPlugin } from '../files.mjs';
 

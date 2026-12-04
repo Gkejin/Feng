@@ -2137,14 +2137,14 @@ const taskDeliveryFileValidator = createTaskDeliveryFileValidator({
 // 来源表里一行一个来源，新来源登记进来即可，命令本身不用改。
 const controlledFileSources: Record<string, (id: string) => Promise<string>> = {
   知识库: knowledgeFileValidator,
-  // 「用 Magpie 换模型」要的插件文件夹：由「Magpie 智能体」插件写在风的家里，壳只交出位置。
+  // 「用 Magpie 换模型」要的插件文件夹：由「Magpie 换模型」插件写在风的家里，壳只交出位置。
   Magpie插件: (id) => {
     if (id !== '风') return Promise.reject(new Error('只有风有 Magpie 插件'));
     const home = process.env['FENG_HOME'] ?? join(app.getAppPath(), 'apps', '风');
     const dir = join(home, 'Magpie插件');
     return existsSync(dir)
       ? Promise.resolve(dir)
-      : Promise.reject(new Error('还没有插件文件夹：到设置的插件里打开「Magpie 智能体」'));
+      : Promise.reject(new Error('还没有插件文件夹：到设置的插件里打开「Magpie 换模型」'));
   },
   // Chrome 加载的 Gemini 扩展文件夹：交出的是风的数据文件夹里那份（设置/插件数据/gemini-bridge/扩展），
   // 便携版跟着风走，不落到 C 盘用户目录；不交「程序」里那份——换版会把「程序」整个换掉，
