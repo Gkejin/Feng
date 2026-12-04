@@ -518,15 +518,40 @@ describe('Gemini 应用内插件与连接器共用固定端口和口令', () => 
       disk.files.set(tokenFile, 'a'.repeat(64));
       const service = await applyPlugin(disk, port);
       await waitUntil(() => service.status().bootstrapError !== '', '端口冲突状态');
-      // 让探针问完一轮：没人答，就一直没有人在转交。
-      await sleep(300);
+      // 让探针问完一轮（没人答要等到探针超时）：一直没有人转交，host 一直是空的。
+      await waitUntil(
+        () => reportedStates(service).some((state) => state.problem === 'port-busy'),
+        '端口被占状态',
+        8000,
+      );
       expect(reportedStates(service).every((state) => state.host === '')).toBe(true);
       const state = reportedStates(service).at(-1);
-      expect(state).toMatchObject({ connection: 'never', host: '', problem: '' });
+      // 端口被无关程序占着、又问不到独立连接器：报 port-busy，不是「还没检测到扩展」。
+      expect(state).toMatchObject({ connection: 'never', host: '', problem: 'port-busy' });
       expect(isAbsolute(state.connectorPath)).toBe(true);
     } finally {
       for (const dispose of disposers.splice(0).reverse()) dispose();
       await new Promise((resolve) => blocker.close(resolve));
     }
+  });
+
+  it('端口被会答话的独立连接器占着时照旧报连接器的问题，不是 port-busy', async () => {
+    const disk = createMemoryFs();
+    const port = await pickPort();
+    const token = 'c'.repeat(64);
+    await startConnector(port, token);
+    // 连接器那份口令同步进插件的内存盘：插件拿它去问 /gemini-client。
+    disk.files.set(tokenFile, token);
+    const service = await applyPlugin(disk, port);
+
+    await waitUntil(
+      () => reportedStates(service).some((state) => state.host === 'connector'),
+      '问到的连接器状态',
+    );
+    const state = reportedStates(service).at(-1);
+    // 连接器在转交：问题跟着它走（它报没连上、没别的毛病）。
+    expect(state.host).toBe('connector');
+    expect(state.problem).not.toBe('port-busy');
+    expect(state.problem).toBe('');
   });
 });

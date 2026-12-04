@@ -281,9 +281,15 @@ export default function apply(ctx, resources) {
     return everConnected ? 'disconnected' : 'never';
   }
 
-  /** 问题跟着转交的一方走：连接器在转交就报它记下的问题。 */
+  /**
+   * 问题跟着转交的一方走：连接器在转交就报它记下的问题。
+   * 端口被别的程序占着、又问不到独立连接器（host 为空）时没人替扩展转交，报 port-busy：
+   * 设置页据此提示关掉占着的程序，不当成没装扩展。
+   */
   function currentProblem() {
-    return host === HOST_CONNECTOR && connectorStatus !== null ? connectorStatus.problem : problem;
+    if (host === HOST_CONNECTOR && connectorStatus !== null) return connectorStatus.problem;
+    if (portBusy && host === '') return 'port-busy';
+    return problem;
   }
 
   /** 扩展版本同理：连接器在转交时是它那边扩展报来的版本。 */
