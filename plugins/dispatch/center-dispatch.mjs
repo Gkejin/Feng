@@ -165,6 +165,10 @@ const DRAFT_LIMIT = 12_000;
 const MAX_PLAN_ROUNDS = 6;
 /** 离手的任务状态：会话放掉、名额让出来。 */
 const RELEASED = new Set(['cancelled', 'stuck', 'replan', 'lost', 'open']);
+/** 并回撞上瞬时错（仓库锁、文件被占用）退避重试的上限；超过就记成没并回，等人处理。 */
+const MERGE_RETRY_LIMIT = 3;
+/** 重试间隔逐次加长：5 秒、30 秒、2 分钟。 */
+const MERGE_RETRY_BACKOFF_MS = [5_000, 30_000, 120_000];
 
 export function createCenterDispatcher(deps) {
   /** 会话编号 → 这个会话在做的任务、谁、这一轮的回复、已经提醒过的版本和退回。 */
@@ -173,6 +177,10 @@ export function createCenterDispatcher(deps) {
   const starting = new Set();
   /** 正在并回去的任务。 */
   const merging = new Set();
+  /** 离了手、再派时要换新工作副本的任务（重派/换人，M12）：上一任的半成品不让下一任继承。 */
+  const dirtyWorktrees = new Set();
+  /** 并回瞬时错的重试进度：任务号 → { count, nextRetryAt }，还没到点先不并。 */
+  const mergeAttempts = new Map();
   /** 没成员能接时已经记过一笔的任务（编号 → 记的时候失败几次），同样的情况不重复记。 */
   const noMemberNoted = new Map();
   /**
@@ -261,6 +269,19 @@ export function createCenterDispatcher(deps) {
     if (!claimed.ok) return false;
     starting.add(task.id);
     try {
+      if (dirtyWorktrees.has(task.id)) {
+        // 重派（会话没了放回队里、退回重做）：先删掉上一任的工作副本，再建新的。
+        const removed = await deps.removeWorktree?.(claimed.task);
+        if (removed?.ok !== true) {
+          center.sessionFailed(DISPATCHER, {
+            taskId: task.id,
+            kind: 'cannot_start',
+            message: `重派前没删掉旧工作副本：${removed?.error ?? '删不掉'}`,
+          });
+          return true;
+        }
+        dirtyWorktrees.delete(task.id);
+      }
       const workspace = await deps.prepareWorkspace(claimed.task, plan.memberId);
       if (workspace.error) {
         center.sessionFailed(DISPATCHER, {
@@ -271,9 +292,20 @@ export function createCenterDispatcher(deps) {
         return true;
       }
       if (workspace.worktreePath) {
+        if (workspace.baseCommit === '' || workspace.baseCommit == null) {
+          // 没记下起点提交不敢开工：收改动算不清哪些是这件改的，
+          // 更怕后面并回时把上一任的改动也带进去。
+          center.sessionFailed(DISPATCHER, {
+            taskId: task.id,
+            kind: 'cannot_start',
+            message: '工作副本没记下起点提交，不敢开工',
+          });
+          return true;
+        }
         center.attachWorktree(DISPATCHER, {
           taskId: task.id,
           worktreePath: workspace.worktreePath,
+          baseCommit: workspace.baseCommit,
           targetBranch: workspace.targetBranch ?? '',
         });
       }
@@ -345,6 +377,19 @@ export function createCenterDispatcher(deps) {
     if (!claimed.ok) return false;
     starting.add(task.id);
     try {
+      if (dirtyWorktrees.has(task.id)) {
+        // 重派（方案稿散伙、退回重做）：先删掉上一任的工作副本，再建新的。
+        const removed = await deps.removeWorktree?.(claimed.task);
+        if (removed?.ok !== true) {
+          center.sessionFailed(DISPATCHER, {
+            taskId: task.id,
+            kind: 'cannot_start',
+            message: `重派前没删掉旧工作副本：${removed?.error ?? '删不掉'}`,
+          });
+          return true;
+        }
+        dirtyWorktrees.delete(task.id);
+      }
       const workspace = await deps.prepareWorkspace(claimed.task, integrator);
       if (workspace.error) {
         center.sessionFailed(DISPATCHER, {
@@ -355,9 +400,18 @@ export function createCenterDispatcher(deps) {
         return true;
       }
       if (workspace.worktreePath) {
+        if (workspace.baseCommit === '' || workspace.baseCommit == null) {
+          center.sessionFailed(DISPATCHER, {
+            taskId: task.id,
+            kind: 'cannot_start',
+            message: '工作副本没记下起点提交，不敢开工',
+          });
+          return true;
+        }
         center.attachWorktree(DISPATCHER, {
           taskId: task.id,
           worktreePath: workspace.worktreePath,
+          baseCommit: workspace.baseCommit,
           targetBranch: workspace.targetBranch ?? '',
         });
       }
@@ -601,6 +655,10 @@ export function createCenterDispatcher(deps) {
         taskId: task.id,
         reason: '会话不在了（应用重启过或会话被关掉），放回队里重派',
       });
+      // 上一任的工作副本留着会让下一任继承半成品，重派时换新的。
+      if (task.workspace?.path !== undefined && task.workspace?.path !== '') {
+        dirtyWorktrees.add(task.id);
+      }
     }
   }
 
@@ -978,12 +1036,30 @@ export function createCenterDispatcher(deps) {
   async function mergeTask(center, task) {
     merging.add(task.id);
     try {
+      // 瞬时错（仓库锁、文件被占用）还没到重试点：保持「待并回」，下一拍再试。
+      const attempt = mergeAttempts.get(task.id) ?? { count: 0, nextRetryAt: 0 };
+      if (attempt.nextRetryAt > deps.now()) return;
       let result;
       try {
         result = await deps.merge(task);
       } catch (error) {
-        result = { ok: false, error: messageOf(error) };
+        result = { ok: false, error: messageOf(error), retryable: true };
       }
+      if (result.ok !== true && result.retryable === true && attempt.count < MERGE_RETRY_LIMIT) {
+        // 瞬时错：退避重试，不记成没并回（保持待并回，重试成功后下游才放行）。
+        const count = attempt.count + 1;
+        const backoff =
+          MERGE_RETRY_BACKOFF_MS[count - 1] ??
+          MERGE_RETRY_BACKOFF_MS[MERGE_RETRY_BACKOFF_MS.length - 1];
+        mergeAttempts.set(task.id, { count, nextRetryAt: deps.now() + backoff });
+        center.note(DISPATCHER, {
+          taskId: task.id,
+          kind: 'merge_retry',
+          text: `并回撞上瞬时错（${result.error}），${Math.ceil(backoff / 1000)} 秒后再试（第 ${count}/${MERGE_RETRY_LIMIT} 次）`,
+        });
+        return;
+      }
+      mergeAttempts.delete(task.id);
       const recorded = center.mergeDone(DISPATCHER, {
         taskId: task.id,
         ok: result.ok === true,
@@ -1008,6 +1084,24 @@ export function createCenterDispatcher(deps) {
       }
     }
     const view = center.view();
+    // 离了手还带着工作副本的：作废是终态、当场清掉副本（Z9）；别的（放回队里、卡住、退回、失联）
+    // 等再派时换新的，不让下一任继承上一任的半成品（M12）。接着同一会话做的不经过这里，副本照留。
+    for (const task of view.tasks) {
+      const path = task.workspace?.path ?? '';
+      if (path === '' || !RELEASED.has(task.status)) continue;
+      if (task.status === 'cancelled') {
+        const removed = await deps.removeWorktree?.(task);
+        if (removed?.ok !== true) {
+          center.note(DISPATCHER, {
+            taskId: task.id,
+            kind: 'cleanup',
+            text: `工作副本没删掉：${removed?.error ?? '删不掉'}，到数据目录里手动清`,
+          });
+        }
+      } else {
+        dirtyWorktrees.add(task.id);
+      }
+    }
     // 出稿中的那几件：作废了、卡住了、被改派给别的会话了，就关掉出稿会话不再整合。
     for (const [taskId, proposal] of [...proposals]) {
       const task = view.tasks.find((item) => item.id === taskId);

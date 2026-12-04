@@ -26,6 +26,11 @@ function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** git 报的瞬时错（仓库锁、文件被占用）值得过一会儿重试；普通失败（冲突等）当场就不算并成。 */
+function transientGitError(text) {
+  return /index\.lock|EBUSY|EPERM|被占用|another process|locking|locked/iu.test(String(text ?? ''));
+}
+
 function nulSplit(text) {
   return String(text ?? '')
     .split('\0')
@@ -218,6 +223,15 @@ export function wireCenterDispatcher(deps) {
     return (await git(['rev-parse', '--abbrev-ref', 'HEAD'], repoPath)).trim();
   }
 
+  /** 工作副本现在的提交；读不到给空串，由调用方决定还敢不敢开工。 */
+  async function headOf(path) {
+    try {
+      return (await git(['rev-parse', 'HEAD'], path)).trim();
+    } catch {
+      return '';
+    }
+  }
+
   /** 改代码的活一人一份工作副本，几件同时改也撞不上；只读的、没写仓库的就在仓库里或默认目录跑。 */
   async function prepareWorkspace(task, memberId) {
     if (task.readOnly || task.repoPath === '' || task.writeScope.length === 0) {
@@ -244,7 +258,10 @@ export function wireCenterDispatcher(deps) {
     for (let waited = 0; waited <= WORKTREE_WAIT_MS; waited += POLL_MS) {
       const row = worktreeRow(task);
       if (isRecord(row) && typeof row.worktreePath === 'string' && row.worktreePath !== '') {
-        return { cwd: row.worktreePath, worktreePath: row.worktreePath, targetBranch };
+        // 起点提交：副本建时源仓库的 HEAD（插件的 baseRef）；记不上就当场读副本 HEAD。
+        // 收改动只算这之后的，派活 startOne/startProposal 必须拿到非空才敢开工。
+        const baseCommit = String(row.baseRef ?? '') || (await headOf(row.worktreePath));
+        return { cwd: row.worktreePath, worktreePath: row.worktreePath, targetBranch, baseCommit };
       }
       await wait(POLL_MS);
     }
@@ -335,7 +352,6 @@ export function wireCenterDispatcher(deps) {
    */
   async function neverBuiltReason(task, row) {
     const path = String(isRecord(row) ? (row.worktreePath ?? '') : (task.workspace?.path ?? ''));
-    const baseCommit = String(task.workspace?.baseCommit ?? '');
     if (path === '') return '没记下工作副本的位置';
     let exists;
     try {
@@ -345,8 +361,33 @@ export function wireCenterDispatcher(deps) {
       exists = false;
     }
     if (!exists) return `工作副本目录不在（${path}）`;
-    if (baseCommit === '') return '没记下工作副本的起点提交';
+    // 目录在就照常并回：起点提交没记下只影响算改动范围，不影响合并；
+    // 不能因为没记起点就把有改动的副本当成没建成跳过，那是静默丢代码。
     return '';
+  }
+
+  /**
+   * 任务作废或重派：把上一任的工作副本删掉（M12/Z9）。删不掉不算成，调用方记失败、下拍再试。
+   * 删了就没了：作废是明确不要了；重派是放弃上一任的半成品，不让新成员继承。
+   */
+  async function removeWorktree(task) {
+    const taskId = `${WORKTREE_PREFIX}${task.id}`;
+    deps.emitWorktree('remove', { taskId });
+    for (let waited = 0; waited <= WORKTREE_WAIT_MS; waited += POLL_MS) {
+      const store = ctx[WORKTREES_STORE_SERVICE];
+      let gone = true;
+      if (isRecord(store) && typeof store.getByTask === 'function') {
+        try {
+          if (isRecord(store.getByTask(taskId))) gone = false;
+        } catch {
+          // 登记读不出来就当删了：副本不在登记里，下游不会再找到它。
+          gone = true;
+        }
+      }
+      if (gone) return { ok: true };
+      await wait(POLL_MS);
+    }
+    return { ok: false, error: `${WORKTREE_WAIT_MS / 1000} 秒内没删掉工作副本` };
   }
 
   /** 验收通过：工作副本里的改动提交到它自己的分支，再由工作副本插件并回原来的分支；有冲突留给人定。 */
@@ -383,7 +424,12 @@ export function wireCenterDispatcher(deps) {
           if (state.op !== 'merge' || info.taskId !== row.taskId) return;
           stop?.();
           const errors = Array.isArray(state.errors) ? state.errors : [];
-          resolve(errors.length === 0 ? { ok: true } : { ok: false, error: errors.join('；') });
+          const message = errors.join('；');
+          resolve(
+            errors.length === 0
+              ? { ok: true }
+              : { ok: false, error: message, retryable: transientGitError(message) },
+          );
         });
         void wait(MERGE_WAIT_MS).then(() => {
           stop?.();
@@ -396,7 +442,8 @@ export function wireCenterDispatcher(deps) {
       if (result.ok === true) deps.onMerged?.(task, row.repoPath);
       return result;
     } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      const message = error instanceof Error ? error.message : String(error);
+      return { ok: false, error: message, retryable: transientGitError(message) };
     }
   }
 
@@ -462,14 +509,9 @@ export function wireCenterDispatcher(deps) {
     collectChanges,
     merge,
     snapshot,
+    removeWorktree,
     /** 接着做的那件从哪个提交开始；读不到就从副本建时算。 */
-    async headOf(path) {
-      try {
-        return (await git(['rev-parse', 'HEAD'], path)).trim();
-      } catch {
-        return '';
-      }
-    },
+    headOf,
     paused: deps.paused,
     now: () => Date.now(),
     log: deps.log,

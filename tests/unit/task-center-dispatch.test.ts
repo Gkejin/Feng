@@ -51,6 +51,10 @@ function setup(
   const prompts: { sessionId: string; text: string }[] = [];
   const closed: string[] = [];
   const merged: string[] = [];
+  const removedWorktrees: string[] = [];
+  const mergeLog: number[] = [];
+  let mergeActive = 0;
+  let mergeRetryable = false;
   const members = options.members ?? ['feng', 'marvis'];
   let paused = false;
   let changes: string[] = ['src/a.ts'];
@@ -86,7 +90,15 @@ function setup(
           closed.length,
     newSessionId: (memberId: string, taskId: string) => `${taskId}-${memberId}-${started.length}`,
     prepareWorkspace: (task: { id: string }) =>
-      Promise.resolve({ cwd: `D:/副本/${task.id}`, worktreePath: `D:/副本/${task.id}` }),
+      Promise.resolve({
+        cwd: `D:/副本/${task.id}`,
+        worktreePath: `D:/副本/${task.id}`,
+        baseCommit: 'base-1',
+      }),
+    removeWorktree: (task: { id: string }) => {
+      removedWorktrees.push(task.id);
+      return Promise.resolve({ ok: true });
+    },
     start: (config: Record<string, unknown>, prompt: string) => {
       if (options.failStart === true) throw new Error('spawn 失败');
       started.push({ config, prompt });
@@ -95,9 +107,15 @@ function setup(
       prompts.push({ sessionId, text }),
     close: ({ sessionId }: { sessionId: string }) => closed.push(sessionId),
     collectChanges: () => options.collect?.() ?? Promise.resolve({ changedFiles: changes }),
-    merge: (task: { id: string }) => {
+    merge: async (task: { id: string }) => {
+      mergeActive += 1;
+      mergeLog.push(mergeActive);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      mergeActive -= 1;
       merged.push(task.id);
-      return Promise.resolve(mergeError === '' ? { ok: true } : { ok: false, error: mergeError });
+      return mergeError === ''
+        ? { ok: true }
+        : { ok: false, error: mergeError, retryable: mergeRetryable };
     },
     headOf: () => Promise.resolve('head-1'),
     snapshot: () => Promise.resolve({ head: 'h', dirty: {} }),
@@ -113,11 +131,16 @@ function setup(
     prompts,
     closed,
     merged,
+    removedWorktrees,
+    mergeLog,
     setChanges: (next: string[]) => {
       changes = next;
     },
     failMerge: (error: string) => {
       mergeError = error;
+    },
+    setMergeRetryable: (next: boolean) => {
+      mergeRetryable = next;
     },
     pause: (next: boolean) => {
       paused = next;
@@ -379,6 +402,74 @@ describe('任务中心派活', () => {
     expect(view.tasks.find((task) => task.id === 't1')?.merge?.status).toBe('blocked');
     expect(view.tasks.find((task) => task.id === 't2')?.status).toBe('open');
     expect(env.started).toHaveLength(1);
+  });
+
+  it('同仓库两件一起验收：并回逐件串行，不叠着抢锁（L4）', async () => {
+    const env = setup();
+    publish(env);
+    publish(env, { title: '改乙', writeScope: ['docs/b'] });
+    await env.dispatcher.tick();
+    expect(env.started).toHaveLength(2);
+    await reply(env, String(env.started[0].config['sessionId']), '做完了');
+    env.setChanges(['docs/b/x.ts']);
+    await reply(env, String(env.started[1].config['sessionId']), '做完了');
+    expect(
+      env.center
+        .view()
+        .tasks.map((t) => `${t.id}:${t.status}`)
+        .join('|'),
+    ).toBe('t1:submitted|t2:submitted');
+    env.center.accept(scheduler, { taskId: 't1' });
+    env.center.accept(scheduler, { taskId: 't2' });
+    await env.dispatcher.onCenterChanged();
+    expect(env.merged).toEqual(['t1', 't2']);
+    // 两件先后进 merge，每次进去时前面那件已并完：没有叠着抢锁。
+    expect(env.mergeLog).toEqual([1, 1]);
+    expect(env.center.view().tasks.find((t) => t.id === 't1')?.merge?.status).toBe('merged');
+    expect(env.center.view().tasks.find((t) => t.id === 't2')?.merge?.status).toBe('merged');
+  });
+
+  it('重派拿到干净工作副本：再派前先删掉上一任的，不让下一任继承半成品（M12）', async () => {
+    const env = setup();
+    publish(env);
+    await env.dispatcher.tick();
+    expect(env.started).toHaveLength(1);
+    // 上一任做了一半、会话没了：放回队里重派。
+    env.center.requeue({ role: 'dispatcher' }, { taskId: 't1', reason: '会话失联重派' });
+    await env.dispatcher.onCenterChanged();
+    expect(env.removedWorktrees).toContain('t1');
+    expect(env.started).toHaveLength(2);
+    expect(env.center.view().tasks.find((item) => item.id === 't1')?.status).toBe('claimed');
+  });
+
+  it('任务作废：当场清掉工作副本，不带改动的副本留在盘上（Z9）', async () => {
+    const env = setup();
+    publish(env);
+    await env.dispatcher.tick();
+    env.center.cancel(scheduler, { taskId: 't1', reason: '不用做了' });
+    await env.dispatcher.onCenterChanged();
+    expect(env.removedWorktrees).toContain('t1');
+  });
+
+  it('并回撞上瞬时错（锁）：按退避重试，不误报没并回；重试成功才算并回（Z7）', async () => {
+    const env = setup();
+    env.setMergeRetryable(true);
+    publish(env);
+    await env.dispatcher.tick();
+    const sessionId = String(env.started[0]?.config['sessionId']);
+    await reply(env, sessionId, '做完了');
+    env.center.accept(scheduler, { taskId: 't1' });
+    env.failMerge('index.lock 被别的进程占着');
+    await env.dispatcher.onCenterChanged();
+    // 第一次撞锁：保持待并回，记一笔还得再试，不把下游放行。
+    expect(env.center.view().tasks.find((task) => task.id === 't1')?.merge?.status).toBe('pending');
+    expect(env.center.view().events.map((item) => item.kind)).toContain('merge_retry');
+    // 锁没了：过了退避时间重试并回成功。
+    env.tickClock(6_000);
+    env.failMerge('');
+    await env.dispatcher.onCenterChanged();
+    expect(env.center.view().tasks.find((task) => task.id === 't1')?.merge?.status).toBe('merged');
+    expect(env.center.view().events.map((item) => item.kind)).toContain('merged');
   });
 
   it('在做却没有会话跟着的（应用重启过）放回队里重派，不算失败', async () => {
