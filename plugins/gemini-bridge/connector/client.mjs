@@ -49,6 +49,24 @@ function toResult(reply) {
   };
 }
 
+/** status 一律回同一形状：对端答不上来就按没连上，原文当问题。 */
+function toStatus(reply) {
+  if (reply['ok'] === true) {
+    const data = asRecord(reply['data']);
+    return {
+      connected: data['connected'] === true,
+      problem: typeof data['problem'] === 'string' ? data['problem'] : '',
+      version: typeof data['version'] === 'string' ? data['version'] : '',
+    };
+  }
+  const error = reply['error'];
+  return {
+    connected: false,
+    problem: typeof error === 'string' && error !== '' ? error : NOT_CONNECTED_ERROR,
+    version: '',
+  };
+}
+
 /**
  * 连接器的门面：能占住端口就用本机 bridge；端口被占就以客户端身份连对方的 /gemini-client 代问。
  * 每次调用都先试一次占端口，占端口的一方退出后，下一次调用就换回本机 bridge。
@@ -189,6 +207,13 @@ export function createGateway(options) {
     return toResult(reply);
   }
 
+  async function status() {
+    if (disposed) return { connected: false, problem: CLOSED_ERROR, version: '' };
+    const bridge = await takeLocal();
+    if (bridge !== null) return bridge.status();
+    return toStatus(await request('status', undefined));
+  }
+
   function isConnected() {
     if (local !== null) return local.isConnected();
     return socket !== null && socket.readyState === 1;
@@ -208,6 +233,7 @@ export function createGateway(options) {
     ask,
     result,
     wait,
+    status,
     isConnected,
     close,
     port: options.port,

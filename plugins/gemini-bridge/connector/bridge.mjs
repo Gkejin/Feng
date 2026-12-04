@@ -89,6 +89,8 @@ export async function createBridge(options) {
   let current = null;
   let connected = false;
   let version = '';
+  // 最近一次交题暴露的问题：'' / 'not-logged-in' / 'page-error'；status 原样报给本机代问。
+  let problem = '';
   let seq = 0;
   let disposed = false;
   const jobs = [];
@@ -254,6 +256,11 @@ export async function createBridge(options) {
     return connected;
   }
 
+  // 给本机代问问状态：不碰扩展、不交题，只回本进程记着的连接和问题。
+  function status() {
+    return { connected: connected && current !== null, problem, version };
+  }
+
   wss.on('connection', (ws) => {
     ws.on('message', (data) => {
       const payload = readFrame(data);
@@ -296,6 +303,7 @@ export async function createBridge(options) {
             });
             break;
           }
+          problem = '';
           finish(job, 'done', { answer, links, file });
           break;
         }
@@ -303,6 +311,10 @@ export async function createBridge(options) {
           const job = runningJobs.get(String(payload['id']));
           if (job === undefined) break;
           const reason = typeof payload['reason'] === 'string' ? payload['reason'] : '';
+          // 问题只在变化时记：没登录、页面出错（page-changed 后面可能还带步骤后缀）。
+          if (reason === 'not-logged-in') problem = 'not-logged-in';
+          else if (reason.startsWith('page-changed') || reason === 'no-page')
+            problem = 'page-error';
           if (reason === 'rate-limited') {
             maxTabs = 1;
             finish(job, 'failed', {
@@ -355,8 +367,10 @@ export async function createBridge(options) {
           ? wait(first['id'], first['maxWaitMs'])
           : wait(first, params[1]);
         out = await waiting;
+      } else if (payload['op'] === 'status') {
+        out = status();
       } else {
-        send(ws, { id, ok: false, error: 'op 只能是 ask、result 或 wait' });
+        send(ws, { id, ok: false, error: 'op 只能是 ask、result、wait 或 status' });
         return;
       }
       if (out['status'] === 'failed' && typeof out['error'] === 'string') {
@@ -482,6 +496,7 @@ export async function createBridge(options) {
     ask,
     result,
     wait,
+    status,
     isConnected,
     close,
     port,

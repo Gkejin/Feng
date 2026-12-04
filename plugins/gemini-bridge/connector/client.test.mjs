@@ -80,6 +80,10 @@ async function startFakeRelay(port, token) {
         reply({ id: frame.id, ok: true, data: { id } });
         return;
       }
+      if (frame.op === 'status') {
+        reply({ id: frame.id, ok: true, data: { connected: true, problem: '', version: '1.0.0' } });
+        return;
+      }
       if (frame.op === 'result') {
         const asked = String(frame.args?.id ?? frame.args);
         const answer = answers.get(asked);
@@ -190,6 +194,17 @@ describe('Gemini 连接器：端口被占时代问', () => {
     const done = await gateway.result('7');
     expect(done).toEqual({ status: 'done', answer: '代问的回答', links: [] });
     expect(relay.seen[1]).toMatchObject({ op: 'result', args: { id: '7' } });
+    expect(gateway.usingRelay()).toBe(true);
+  });
+
+  it('status() 经代问入口发 op status，回对端给的连接状态', async () => {
+    const port = await freePort();
+    const token = loadOrCreateToken(makeDirs().saveDir);
+    const relay = await startFakeRelay(port, token);
+    const gateway = await makeGateway(port, token);
+
+    expect(await gateway.status()).toEqual({ connected: true, problem: '', version: '1.0.0' });
+    expect(relay.seen[0]).toMatchObject({ op: 'status' });
     expect(gateway.usingRelay()).toBe(true);
   });
 

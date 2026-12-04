@@ -149,6 +149,56 @@ describe('Gemini 连接器：本机代问入口', () => {
     });
   });
 
+  it('status：扩展没连上时回 connected:false，不交题', async () => {
+    const ctx = await makeBridge();
+    const client = await connect(
+      'ws://127.0.0.1:' + ctx.port + '/gemini-client?token=' + ctx.token,
+      { Origin: 'http://127.0.0.1:34567' },
+    );
+    client.send(JSON.stringify({ id: 'st-1', op: 'status' }));
+    expect(await nextFrame(client)).toEqual({
+      id: 'st-1',
+      ok: true,
+      data: { connected: false, problem: '', version: '' },
+    });
+  });
+
+  it('status：扩展连上后回 connected:true 和版本，不碰扩展，交题暴露的问题也报出来', async () => {
+    const ctx = await makeBridge();
+    const extension = await connect(
+      'ws://127.0.0.1:' + ctx.port + '/gemini-bridge?token=' + ctx.token,
+    );
+    extension.send(JSON.stringify({ type: 'hello', version: '1.0.0' }));
+    expect(await nextFrame(extension)).toEqual({ type: 'hello-ok' });
+
+    const client = await connect(
+      'ws://127.0.0.1:' + ctx.port + '/gemini-client?token=' + ctx.token,
+      { Origin: 'http://127.0.0.1:34567' },
+    );
+    client.send(JSON.stringify({ id: 'st-2', op: 'status' }));
+    expect(await nextFrame(client)).toEqual({
+      id: 'st-2',
+      ok: true,
+      data: { connected: true, problem: '', version: '1.0.0' },
+    });
+    // 扩展那边一句都没收到：status 不提交题目。
+    await expect(nextFrame(extension, 200)).rejects.toThrow();
+
+    // 交题暴露的问题也经 status 报出来。
+    const asked = ctx.bridge.ask('要登录的一句');
+    expect(await nextFrame(extension)).toMatchObject({ type: 'ask', id: asked.id });
+    extension.send(JSON.stringify({ type: 'error', id: asked.id, reason: 'not-logged-in' }));
+    expect(await ctx.bridge.wait(asked.id, 3000)).toEqual({
+      status: 'failed',
+      error: 'not-logged-in',
+    });
+    expect(ctx.bridge.status()).toEqual({
+      connected: true,
+      problem: 'not-logged-in',
+      version: '1.0.0',
+    });
+  });
+
   it('口令错 4001', async () => {
     const ctx = await makeBridge();
     const ws = await connect(
