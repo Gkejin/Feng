@@ -48,6 +48,15 @@
     userQuery: ['user-query', '.user-query-container', '[data-test-id="user-query"]'],
     // 登录入口：未登录时页面只有 Sign in / 登录，没有输入框
     login: ['a[href*="accounts.google.com"]', 'button', 'a', '[role="button"]'],
+    // 「+」按钮：输入框左侧的工具入口，页面上就是个加号，aria-label 常写「上传文件」「添加文件」
+    plusButton: [
+      'button[aria-label="+" i]',
+      'button[aria-label*="上传"]',
+      'button[aria-label*="添加"]',
+      'button[aria-label*="Upload" i]',
+      'button[aria-label*="Add" i]',
+      'button[aria-label*="tools" i]',
+    ],
     // Deep Research 开关：深度研究模式的按钮或菜单项，按 aria-label 命中
     deepResearch: [
       'button[aria-label*="Deep Research" i]',
@@ -75,6 +84,8 @@
   // 深度研究：点发送后等「开始研究」确认最多 120 秒；写完判定要连续 60 秒没变化且没有停止按钮。
   const START_RESEARCH_WAIT_MS = 120 * 1000;
   const DEEP_SETTLE_MS = 60 * 1000;
+  // 深度研究在「+」→「更多工具」子菜单里，每展开一步最多等 5 秒。
+  const MENU_STEP_TIMEOUT_MS = 5 * 1000;
   // 页面上出现这些字样就算额度用完/被限流，交给连接器把并发退回 1 件。
   const RATE_LIMIT_RE =
     /(额度(已)?用完|配额(已)?用完|超出(了)?额度|额度不足|请稍后再试|请稍后重试|稍后再试|请求(过于)?频繁|操作(过于)?频繁|太频繁|已达上限|rate\s*limit|quota\s*exceeded|too\s*many\s*requests|resource_exhausted|try\s*again\s*later)/i;
@@ -238,6 +249,77 @@
     return null;
   }
 
+  /** 点开菜单后等目标出现：最多等 5 秒，每 100ms 找一次。 */
+  async function waitFor(finder, timeoutMs) {
+    const until = Date.now() + timeoutMs;
+    for (;;) {
+      const el = finder();
+      if (el) return el;
+      if (Date.now() >= until) return null;
+      await sleep(100);
+    }
+  }
+
+  /** 输入框左侧的「+」按钮：先按 aria-label（上传/添加/Upload/Add/工具），再按文字就是加号兜底。 */
+  function findPlusButton() {
+    for (const sel of SELECTORS.plusButton) {
+      const el = findVisible([sel]);
+      if (el) return el;
+    }
+    for (const el of document.querySelectorAll('button, [role="button"], [role="menuitem"]')) {
+      if (!isVisible(el)) continue;
+      const text = norm(el.innerText || el.textContent || '');
+      if (text === '+' || text === '＋') return el;
+    }
+    return null;
+  }
+
+  // 菜单项可能写成 button、menuitem、option，文字也常包在 span/div 里，都扫一遍。
+  const MENU_ITEM_SEL =
+    'button, [role="menuitem"], [role="menuitemradio"], [role="option"], [role="button"], label, span, div';
+
+  /** 按文字/aria-label 找菜单项：整条文字以给定文案开头就算命中（「更多工具 ›」也算）。 */
+  function findMenuItem(re) {
+    for (const el of document.querySelectorAll(MENU_ITEM_SEL)) {
+      if (!isVisible(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 16 || r.width > 400 || r.height < 14 || r.height > 90) continue;
+      const label = norm(el.getAttribute('aria-label') || el.getAttribute('title') || '');
+      const text = norm(el.innerText || el.textContent || '');
+      if (!re.test(label) && !re.test(text)) continue;
+      return (
+        el.closest(
+          'button, [role="menuitem"], [role="menuitemradio"], [role="option"], [role="button"], label',
+        ) || el
+      );
+    }
+    return null;
+  }
+
+  const MORE_TOOLS_RE = /^(更多工具|more\s*tools)/i;
+
+  /**
+   * 打开深度研究入口：现行页面上它在「+」→「更多工具」→「Deep Research」三级菜单里。
+   * 每一步都等菜单出现，最多 5 秒；失败时回 step，交给调用方写进错误原因。
+   */
+  async function openDeepResearchMenu() {
+    const plus = await waitFor(findPlusButton, MENU_STEP_TIMEOUT_MS);
+    if (!plus) return { ok: false, step: 'plus' };
+    dispatchRealClick(plus);
+    await sleep(100);
+
+    const more = await waitFor(function () {
+      return findMenuItem(MORE_TOOLS_RE);
+    }, MENU_STEP_TIMEOUT_MS);
+    if (!more) return { ok: false, step: 'more-tools' };
+    dispatchRealClick(more);
+    await sleep(100);
+
+    const item = await waitFor(findDeepResearchToggle, MENU_STEP_TIMEOUT_MS);
+    if (!item) return { ok: false, step: 'deep-research' };
+    return { ok: true, toggle: item };
+  }
+
   function findDeepResearchToggle() {
     for (const sel of SELECTORS.deepResearch) {
       const el = findVisible([sel]);
@@ -293,12 +375,78 @@
     return null;
   }
 
+  const DEEP_CHIP_RE = /^(deep\s*research|深度研究)$/i;
+  const DEEP_PLACEHOLDER_RE = /你想研究什么|what\s*do\s*you\s*want\s*to\s*research/i;
+  // 菜单里的同名项不算「已开」：只认输入框容器里的标签。
+  const MENU_ANCESTOR_SEL =
+    '[role="menu"], [role="menuitem"], [role="menuitemradio"], [role="option"], [role="listbox"], [role="dialog"]';
+
+  /** 在给定范围内找文字/aria-label 正好是 Deep Research（深度研究）的标签。 */
+  function chipIn(scope) {
+    if (!scope || !scope.querySelectorAll) return null;
+    for (const el of scope.querySelectorAll(
+      'span, div, button, label, [role="button"], [role="chip"]',
+    )) {
+      if (!isVisible(el)) continue;
+      if (el.closest && el.closest(MENU_ANCESTOR_SEL)) continue;
+      const text = norm(el.innerText || el.textContent || '');
+      const label = norm(el.getAttribute('aria-label') || '');
+      if (DEEP_CHIP_RE.test(text) || DEEP_CHIP_RE.test(label)) return el;
+    }
+    return null;
+  }
+
+  /** 输入框里（含往上三层容器）的「Deep Research」标签：选中深度研究后出现在输入框上方。 */
+  function findDeepResearchChip() {
+    let node = findEditor();
+    for (let i = 0; node && i <= 3; i++) {
+      const hit = chipIn(node);
+      if (hit) return hit;
+      node = node.parentElement || null;
+    }
+    return null;
+  }
+
+  /** 占位字变成「你想研究什么？ / What do you want to research?」作辅证。 */
+  function hasDeepResearchPlaceholder() {
+    const editor = findEditor();
+    const scope = (editor && editor.parentElement) || document.body;
+    if (!scope) return false;
+    for (const el of scope.querySelectorAll('[placeholder], [data-placeholder], [aria-label]')) {
+      const text = norm(
+        el.getAttribute('placeholder') ||
+          el.getAttribute('data-placeholder') ||
+          el.getAttribute('aria-label') ||
+          '',
+      );
+      if (DEEP_PLACEHOLDER_RE.test(text)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * 深度研究是否已开：现行页面看输入框里有没有「Deep Research」标签（主判据），
+   * 占位字「你想研究什么？」作辅证，老页面的 aria-pressed/aria-checked/class 兜底。
+   */
   function isActiveToggle(el) {
+    if (findDeepResearchChip()) return true;
+    if (hasDeepResearchPlaceholder()) return true;
+    if (!el || !el.getAttribute) return false;
     return (
       el.getAttribute('aria-pressed') === 'true' ||
       el.getAttribute('aria-checked') === 'true' ||
       /selected|active|checked|mdc-tab--active/i.test(String(el.className || ''))
     );
+  }
+
+  /** 点完 Deep Research 后等输入框里出现标签；最多等 5 秒，等不到也照常往下填词。 */
+  async function waitDeepResearchOn() {
+    const until = Date.now() + MENU_STEP_TIMEOUT_MS;
+    for (;;) {
+      if (isActiveToggle(null)) return true;
+      if (Date.now() >= until) return false;
+      await sleep(100);
+    }
   }
 
   /** 清空编辑器后整段插入（contenteditable 不接受 value=），并显式触发 input 事件。 */
@@ -397,15 +545,25 @@
 
     if (deep) {
       progress(id, '打开深度研究开关');
-      const toggle = findDeepResearchToggle();
-      if (!toggle) {
-        fail(id, 'page-changed');
-        return;
+      if (!isActiveToggle(null)) {
+        const direct = findDeepResearchToggle();
+        if (direct) {
+          // 老页面：工具条上直接就有开关，点它再等 400ms 让页面切换。
+          dispatchRealClick(direct);
+          await sleep(400);
+        } else {
+          // 现行页面：入口在「+」→「更多工具」→「Deep Research」，先连点三步打开。
+          const opened = await openDeepResearchMenu();
+          if (!opened.ok) {
+            fail(id, 'page-changed:deep-research:' + opened.step);
+            return;
+          }
+          dispatchRealClick(opened.toggle);
+          await waitDeepResearchOn();
+        }
       }
-      if (!isActiveToggle(toggle)) {
-        dispatchRealClick(toggle);
-        await sleep(400);
-      }
+      // 菜单交互可能重建输入框，填词前重新取一次。
+      editor = findEditor() || editor;
     }
 
     progress(id, '填入提示词');
