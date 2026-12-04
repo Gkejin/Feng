@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { removeTempDirSync } from './helpers/remove-temp-dir';
 import {
   ACP_COMMAND_EVENT,
@@ -328,21 +328,18 @@ describe('M12 成员启动与并发上限', () => {
       text: '把三家的交接记录整理成清单',
     });
 
-    const notice = harness.events
-      .filter((item) => item.event === DISPATCH_NOTICE_EVENT)
-      .map((item) => item.payload)
-      .find((item) => item.kind === 'concurrency');
-    expect(notice?.message).toBe(
-      'Marvis已经有 2 个对话在跑，等其中一个结束再派，或者到设置里调高上限。',
-    );
-    const state = harness.events.filter((item) => item.event === DISPATCH_STATE_EVENT).at(-1)
-      ?.payload.state;
-    expect(state.deferredTaskIds).toContain('q3');
-    expect(
-      harness.events.filter(
-        (item) => item.event === ACP_COMMAND_EVENT && item.payload.op === 'start',
-      ),
-    ).toHaveLength(0);
+    // 派活命令里还有等着的口吻检查和成员探活，挡下这件、把它排进延后是命令之后才落定的。
+    await vi.waitFor(() => {
+      const notice = harness.events
+        .filter((item) => item.event === DISPATCH_NOTICE_EVENT)
+        .map((item) => item.payload)
+        .find((item) => item.kind === 'concurrency');
+      expect(notice?.message).toBe(
+        'Marvis已经有 2 个对话在跑，等其中一个结束再派，或者到设置里调高上限。',
+      );
+      expect(latestDispatchState(harness.events).deferredTaskIds).toContain('q3');
+    });
+    expect(startedSessions(harness.events)).toHaveLength(0);
 
     harness.fire(ACP_STATE_EVENT, {
       type: ACP_STATE_EVENT,
@@ -351,13 +348,13 @@ describe('M12 成员启动与并发上限', () => {
       status: 'closed',
       state: { sessionId: 'q1', round: 0, code: 'code-0', conversation: [] },
     });
-    const started = harness.events
-      .filter((item) => item.event === ACP_COMMAND_EVENT && item.payload.op === 'start')
-      .map((item) => item.payload.sessionId);
-    expect(started).toContain('q3');
-    const after = harness.events.filter((item) => item.event === DISPATCH_STATE_EVENT).at(-1)
-      ?.payload.state;
-    expect(after.deferredTaskIds).not.toContain('q3');
+    // 补派也要等会话真正起手、延后名单里撤掉这件，才谈得上「自动补派」。
+    await vi.waitFor(() => {
+      expect(startedSessions(harness.events)).toContain('q3');
+    });
+    await vi.waitFor(() => {
+      expect(latestDispatchState(harness.events).deferredTaskIds).not.toContain('q3');
+    });
   });
 
   it('派活配置交来的上限压过默认：风上限 1 时第二件排队，调到 2 马上补派；起会话时把上限交给成员', async () => {
