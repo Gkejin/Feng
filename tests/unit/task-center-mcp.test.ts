@@ -388,6 +388,122 @@ describe('任务中心的 MCP 工具', () => {
   });
 });
 
+describe('已结束的件用 lookup 补取', () => {
+  const active: Rpc[] = [
+    { id: 't1', title: '甲', status: 'open', claim: null, writeScope: [], attempt: 0 },
+  ];
+  const finished: Rpc[] = [
+    {
+      id: 't9',
+      title: '乙',
+      status: 'accepted',
+      review: { note: '按会话结果验收：乙' },
+      finishedAt: 1_700_000_000_000,
+      claim: null,
+      writeScope: [],
+      attempt: 0,
+    },
+  ];
+
+  /** 在线的广播只带未结束的件（另带 finishedTotal）：已结束的件得靠 lookup 取回来。 */
+  function pagedBridge(activeTasks: Rpc[], finishedTasks: Rpc[]) {
+    const sent: Rpc[] = [];
+    const sendCommand = (command: Rpc) => {
+      sent.push(command);
+      const payload = (command['payload'] ?? {}) as Rpc;
+      const requestId = typeof payload['requestId'] === 'string' ? payload['requestId'] : '';
+      const action = typeof payload['action'] === 'string' ? payload['action'] : '';
+      const input = (payload['input'] ?? {}) as Rpc;
+      const wanted = Array.isArray(input['taskIds']) ? (input['taskIds'] as string[]) : null;
+      const isLookup = action === 'lookup';
+      const pool = isLookup ? [...activeTasks, ...finishedTasks] : activeTasks;
+      const tasks = pool.filter((task) => wanted === null || wanted.includes(String(task['id'])));
+      return Promise.resolve({
+        plugins: [],
+        states: {
+          'task-board/state': {
+            state: {
+              center: {
+                tasks: activeTasks,
+                finishedTotal: finishedTasks.length,
+                lastResult: {
+                  requestId,
+                  action,
+                  ok: true,
+                  error: '',
+                  ...(isLookup ? { tasks } : {}),
+                },
+              },
+            },
+          },
+        },
+      });
+    };
+    return { sent, sendCommand };
+  }
+
+  /** 假时钟：等待用例只测判断，真等轮询在测试里不现实。 */
+  function fakeClock() {
+    let now = Date.parse('2025-01-01T00:00:00Z');
+    return {
+      now: () => now,
+      sleep: (ms: number) => {
+        now += ms;
+        return Promise.resolve();
+      },
+    };
+  }
+
+  it('query_task 查得到已结束的件：广播里没有就按编号 lookup 取回来', async () => {
+    const fake = pagedBridge(active, finished);
+    const server = await ready({ sendCommand: fake.sendCommand });
+    const reply = await call(server, 'query_task', { taskId: 't9' });
+    expect(reply.result?.isError).toBe(false);
+    const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+    expect(value).toMatchObject({
+      task: { id: 't9', status: 'accepted' },
+      status: 'accepted',
+      result: '按会话结果验收：乙',
+    });
+    // 只补取这一件，不把整张板拖回来。
+    const lookup = fake.sent.find((command) => (command['payload'] as Rpc)['action'] === 'lookup');
+    expect(lookup).toBeDefined();
+    expect((lookup!['payload'] as Rpc)['input']).toMatchObject({ taskIds: ['t9'] });
+  });
+
+  it('task_list 不带状态列得全：已结束的件也在；按已结束状态筛也看得见', async () => {
+    const fake = pagedBridge(active, finished);
+    const server = await ready({ sendCommand: fake.sendCommand });
+    const read = async (args: Rpc = {}) =>
+      JSON.parse((await call(server, 'task_list', args)).result!.content[0]!.text) as {
+        tasks: { id: string }[];
+      };
+    expect((await read()).tasks.map((task) => task.id)).toEqual(['t1', 't9']);
+    expect((await read({ status: 'accepted' })).tasks.map((task) => task.id)).toEqual(['t9']);
+    // 只看未结束的件本来就在广播里，不用再补取。
+    const before = fake.sent.length;
+    expect((await read({ status: 'open' })).tasks.map((task) => task.id)).toEqual(['t1']);
+    expect(fake.sent.length).toBe(before + 1);
+  });
+
+  it('等待能等到已结束的件：广播里没有，lookup 取回来看见它已交回', async () => {
+    const fake = pagedBridge([], finished);
+    const clk = fakeClock();
+    const server = await ready({ sendCommand: fake.sendCommand, now: clk.now, sleep: clk.sleep });
+    const reply = await call(server, 'task_wait', { taskId: 't9', maxMinutes: 5 });
+    expect(reply.result?.isError).toBe(false);
+    const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+    expect(value).toMatchObject({
+      taskId: 't9',
+      returned: true,
+      status: 'accepted',
+      statusLabel: '已通过',
+    });
+    expect(String(value.text)).toContain('已交回');
+    expect(String(value.text)).toContain('按会话结果验收：乙');
+  });
+});
+
 describe('搜索笔记、读原文', () => {
   it('工具定义列出目录、标题、标签筛选，合格条件原样换成知识库命令', async () => {
     const asked: Rpc[] = [];

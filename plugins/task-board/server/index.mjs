@@ -350,6 +350,23 @@ export default async function apply(ctx, resources) {
         ),
       };
       return;
+    } else if (action === 'lookup') {
+      // 广播里只有未结束的件：查已结束的件、列整张板的人按编号单独取，回执和 finishedPage 同一条路。
+      const view = center.view();
+      const all = Array.isArray(view?.tasks) ? view.tasks : [];
+      const wanted = Array.isArray(input['taskIds'])
+        ? input['taskIds'].filter((id) => str(id) !== '')
+        : null;
+      lastResult = {
+        requestId: str(record['requestId']),
+        action,
+        ok: true,
+        error: '',
+        total: all.length,
+        // 给了编号只回这几件的全量字段；没给就回全部任务（含已结束的）。
+        tasks: wanted === null ? all : all.filter((task) => wanted.includes(task.id)),
+      };
+      return;
     } else {
       // 直写桥可能在后台往库里写了新任务，内存里还没有：找不到就先重读一次库再动作。
       const taskId = str(input.taskId);

@@ -248,6 +248,78 @@ describe('已结束件按页取', () => {
   });
 });
 
+describe('按编号取已结束的件', () => {
+  /** 两件已结束、一件验收完还没并回去、一件在做的：广播里只有后两件。 */
+  function lookupHarness(): ServerHarness {
+    return setupServer([
+      record('t1', 'open'),
+      record('t30', 'cancelled', { finishedAt: NOW + 10 }),
+      record('t32', 'accepted', {
+        merge: { status: 'merged', error: '', at: NOW },
+        finishedAt: NOW + 30,
+      }),
+      record('t33', 'accepted', { merge: { status: 'pending', error: '', at: NOW } }),
+    ]);
+  }
+
+  interface LookupTask {
+    id: string;
+    title: string;
+    status: string;
+    finishedAt?: number;
+  }
+
+  it('给编号只回这几件的全量字段，回执带 requestId、和 finishedPage 同一条路', () => {
+    const h = lookupHarness();
+    const before = h.states.length;
+    h.handler({
+      op: 'center',
+      action: 'lookup',
+      requestId: 'r-lookup-1',
+      actor: { role: 'scheduler' },
+      input: { taskIds: ['t30'] },
+    });
+    expect(h.states.length).toBe(before + 1);
+    const result = lastResultOf(h);
+    expect(result).toMatchObject({
+      requestId: 'r-lookup-1',
+      action: 'lookup',
+      ok: true,
+      error: '',
+      total: 4,
+    });
+    const tasks = result['tasks'] as LookupTask[];
+    expect(tasks.map((task) => task.id)).toEqual(['t30']);
+    // 全量字段：标题、状态、什么时候结束的都在，不是只给编号和状态。
+    expect(tasks[0]).toMatchObject({
+      title: '任务 t30',
+      status: 'cancelled',
+      finishedAt: NOW + 10,
+    });
+  });
+
+  it('不给编号回全部任务，含已结束的', () => {
+    const h = lookupHarness();
+    h.handler({ op: 'center', action: 'lookup', requestId: 'r-lookup-all' });
+    const tasks = lastResultOf(h)['tasks'] as LookupTask[];
+    expect(tasks.map((task) => task.id)).toEqual(['t1', 't30', 't32', 't33']);
+  });
+
+  it('lookup 只回到请求方，不进广播：已经结束的件还是不在状态载荷里', () => {
+    const h = lookupHarness();
+    h.handler({
+      op: 'center',
+      action: 'lookup',
+      requestId: 'r-lookup-quiet',
+      input: { taskIds: ['t32'] },
+    });
+    expect((lastResultOf(h)['tasks'] as LookupTask[]).map((task) => task.id)).toEqual(['t32']);
+    // 广播那一份照旧只有未结束的件，条数没变。
+    expect(h.states.at(-1)!.state.center.tasks.map((task) => task.id)).toEqual(['t1', 't33']);
+    expect(h.states.at(-1)!.state.center.finishedTotal).toBe(2);
+  });
+});
+
 describe('任务中心状态载荷', () => {
   it('状态里只有未结束的件：待接手、进行中、待验收、遇到问题、待重排、无响应都在；取消和并完的收进已结束', () => {
     const center = createCenter({

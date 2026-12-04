@@ -116,6 +116,62 @@ export function taskFromReply(reply, taskId) {
   return { task: null, failure, center };
 }
 
+/** lookup 命令的请求编号自己排：每发一次取一件或一批已结束的件的全量字段。 */
+let lookupSeq = 0;
+
+/** 取已结束的件用的一条命令：广播里只有未结束的件，回执按 requestId 认。 */
+export function lookupCommandOf(taskIds) {
+  lookupSeq += 1;
+  const requestId = `center-lookup-${process.pid}-${lookupSeq}`;
+  return {
+    requestId,
+    command: {
+      pluginId: 'task-board',
+      event: 'task-board/command',
+      payload: {
+        op: 'center',
+        action: 'lookup',
+        input: Array.isArray(taskIds) ? { taskIds } : {},
+        requestId,
+      },
+    },
+  };
+}
+
+/** lookup 的回执里按请求编号认这次的结果；没认到回 null，不拿别人的回执当自己的。 */
+export function lookedUpTasks(reply, requestId) {
+  const states = isRecord(reply?.states) ? reply.states : {};
+  const board = states['task-board/state'];
+  const center = isRecord(board?.state?.center) ? board.state.center : null;
+  const result = center?.lastResult;
+  if (!isRecord(result) || result.requestId !== requestId) return null;
+  return Array.isArray(result.tasks) ? result.tasks : null;
+}
+
+/** 在线载荷只带未结束的件、另带 finishedTotal；直写和离线回的本就是全量，不用再补取。 */
+export function activeOnlyCenter(center) {
+  return isRecord(center) && typeof center['finishedTotal'] === 'number';
+}
+
+/** 同一个判断，看整份回包。 */
+export function activeOnlyPayload(reply) {
+  const states = isRecord(reply?.states) ? reply.states : {};
+  const board = states['task-board/state'];
+  return activeOnlyCenter(isRecord(board?.state?.center) ? board.state.center : null);
+}
+
+/** 单独取一件的全量字段：查不到、连不上、回执丢了都回 null，绝不抛。 */
+export async function lookUpTask(sendCommand, taskId) {
+  const { requestId, command } = lookupCommandOf([taskId]);
+  try {
+    const tasks = lookedUpTasks(await sendCommand(command), requestId);
+    if (!Array.isArray(tasks)) return null;
+    return tasks.find((item) => isRecord(item) && item.id === taskId) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** 编号在派活那边有没有着落：还排着队、正在派、已经记过失败都不算编不出来。 */
 function dispatchHas(taskId, reply) {
   if (taskId === '') return false;
@@ -229,7 +285,13 @@ export async function pollTask({
       // 风没开、还没起来或管道中途断了：不报错，下一拍重连再查。
     }
     if (reply !== null) {
-      const { task, failure, center } = taskFromReply(reply, taskId);
+      const found = taskFromReply(reply, taskId);
+      // 已结束的件不在广播里：查不到就按编号单独取一次，等一件已结束的活才等得到它结束。
+      if (found.task === null && activeOnlyPayload(reply)) {
+        const lookedUp = await lookUpTask(sendCommand, taskId);
+        if (lookedUp !== null) found.task = lookedUp;
+      }
+      const { task, failure, center } = found;
       const activity = lastActivityOf(task, center, taskId);
       last = { task, failure, center, activity };
       if (task === null) {

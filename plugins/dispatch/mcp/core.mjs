@@ -1,6 +1,17 @@
 /* global process, setTimeout */
 /** M9 MCP 核心：手写 JSON-RPC 2.0 + 最小生命周期 + tools/list/call，不依赖 MCP SDK。 */
-import { describeWait, pollTask, statusText, taskFromReply, WAIT_STOP_STATUSES } from './wait.mjs';
+import {
+  activeOnlyCenter,
+  activeOnlyPayload,
+  describeWait,
+  lookedUpTasks,
+  lookupCommandOf,
+  lookUpTask,
+  pollTask,
+  statusText,
+  taskFromReply,
+  WAIT_STOP_STATUSES,
+} from './wait.mjs';
 
 export const SUPPORTED_PROTOCOL_VERSION = '2025-06-18';
 
@@ -69,6 +80,8 @@ const BUTLER_POLL_MS = 200;
 const WAIT_EVERY_MS = 15_000;
 const WAIT_MAX_MIN = 20;
 const WAIT_QUIET_MIN = 15;
+/** 这两个状态要连已结束的件一起看：广播里只带未结束的，按状态筛这些得先 lookup 取全量。 */
+const FINISHED_STATUSES = Object.freeze(['accepted', 'cancelled']);
 
 function positiveNumber(value, fallback) {
   const n = Number(value);
@@ -777,15 +790,22 @@ function pendingByTitle(pending, title) {
   );
 }
 
-/** 查任务：只回任务清单里的任务和决策门，带 taskId 时只回那一件。 */
-function boardOutcome(reply, taskId) {
+/** 查任务：只回任务清单里的任务和决策门，带 taskId 时只回那一件。lookUp 用来补取已结束的件。 */
+async function boardOutcome(reply, taskId, lookUp = null) {
   const state = pluginState(reply, 'task-board/state');
   if (state === null)
     return { value: { error: '没拿到任务清单的回执，应用可能没开任务清单' }, isError: true };
   const wanted = typeof taskId === 'string' && taskId !== '' ? taskId : '';
   if (wanted !== '') {
     // 跟等交回的脚本读同一处：先看任务中心的真状态，找不到再退回旧队列。
-    const { task, center } = taskFromReply(reply, wanted);
+    const found = taskFromReply(reply, wanted);
+    const center = found.center;
+    // 广播里只有未结束的件：已结束的件按编号单独取一次，查过去的活才查得到。
+    const lookedUp =
+      found.task === null && lookUp !== null && activeOnlyPayload(reply)
+        ? await lookUp(wanted)
+        : null;
+    const task = found.task ?? lookedUp;
     // 风没开时新发布、新改的只在 pending 里，tasks 还是上次写盘的旧样子。
     const pendingChanges = center?.offline === true ? pendingFor(center.pending, wanted) : [];
     if (task === null) {
@@ -810,9 +830,9 @@ function boardOutcome(reply, taskId) {
     const decisions = (Array.isArray(state.decisions) ? state.decisions : []).filter(
       (item) => item?.taskId === wanted,
     );
-    const inCenter = (Array.isArray(center?.tasks) ? center.tasks : []).some(
-      (item) => item?.id === wanted,
-    );
+    const inCenter =
+      lookedUp !== null ||
+      (Array.isArray(center?.tasks) ? center.tasks : []).some((item) => item?.id === wanted);
     const events = Array.isArray(center?.events) ? center.events : [];
     return {
       value: {
@@ -887,6 +907,19 @@ export function createMcpServer(options = {}) {
   const waitNow = typeof options.now === 'function' ? options.now : Date.now;
   const waitSleep = typeof options.sleep === 'function' ? options.sleep : sleep;
 
+  /** 单独取一件的全量字段：已结束的件不在广播里。 */
+  const lookUpOne = (taskId) => lookUpTask(sendCommand, taskId);
+
+  /** 发一次 lookup 取全量（不传编号就是全部，含已结束）：连不上、回执丢了都回 null。 */
+  async function lookedUpAll(taskIds) {
+    const { requestId, command } = lookupCommandOf(taskIds);
+    try {
+      return lookedUpTasks(await sendCommand(command), requestId);
+    } catch {
+      return null;
+    }
+  }
+
   async function callCenter(name, args) {
     requestSeq += 1;
     const requestId = `mcp-center-${process.pid}-${requestSeq}`;
@@ -904,8 +937,12 @@ export function createMcpServer(options = {}) {
     });
     const { center, result } = centerResultOf(reply, requestId);
     if (name === 'task_list') {
-      const tasks = Array.isArray(center?.tasks) ? center.tasks : [];
       const status = typeof args['status'] === 'string' ? args['status'] : '';
+      // 广播里只有未结束的件：不带状态看整张板、或专看已结束的状态，单独取一次全量。
+      // 风没开时直写和离线回的本就是全量，不用再取。
+      const wantsAll = status === '' || FINISHED_STATUSES.includes(status);
+      const looked = wantsAll && activeOnlyCenter(center) ? await lookedUpAll() : null;
+      const tasks = looked ?? (Array.isArray(center?.tasks) ? center.tasks : []);
       return {
         value: {
           paused: center?.paused === true,
@@ -1253,7 +1290,7 @@ export function createMcpServer(options = {}) {
         }
         const reply = await sendCommand(commandFor(name, args, conversationId));
         if (name === 'query_task') {
-          const { value, isError } = boardOutcome(reply, args['taskId']);
+          const { value, isError } = await boardOutcome(reply, args['taskId'], lookUpOne);
           return ok(id, toolResult(value, isError));
         }
         return ok(id, toolResult(groupOutcome(reply)));
