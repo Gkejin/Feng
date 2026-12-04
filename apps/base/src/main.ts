@@ -97,6 +97,7 @@ import { startTaskMcpPipe, type BaseTaskMcpPipe } from './task-mcp-pipe';
 import { pluginClientEntries } from './plugins-routes';
 import { watchParentPortForShutdown, type ParentPortLike } from './parent-port-shutdown';
 import { log } from './log';
+import { startBackupSchedule } from './backup-schedule';
 import { createSettingsChangeNotifier } from './settings-change';
 import { createDisabledPluginSync } from './plugin-disabled-sync';
 import { createUserPluginManager, type UserPluginManager } from './user-plugins';
@@ -165,6 +166,18 @@ async function main(): Promise<void> {
       });
     },
   });
+  // 设置库一天一备、留 3 份：启动先备一次（maybeBackup 看最新那份到没到 24 小时，到了才真备），
+  // 之后每 6 小时再查一次；盘满、只读这类失败只记一行日志，不挡启动、不弹窗。
+  const stopBackupSchedule = startBackupSchedule<NodeJS.Timeout>(
+    store.db,
+    join(dirs.settings, '备份'),
+    {
+      now: () => Date.now(),
+      setInterval: (handler, ms) => setInterval(handler, ms),
+      clearInterval: (handle) => clearInterval(handle),
+      log: (message) => log.error('base:backup', message),
+    },
+  );
   const { findSecrets, redact } = await import('../../../packages/redact/index.mjs');
   const audit = createAuditWriter(store);
   const settingsChangeHolder: {
@@ -634,6 +647,7 @@ async function main(): Promise<void> {
     },
     async () => {
       cancelLastGoodWrite();
+      stopBackupSchedule();
       await taskMcpPipe.close();
       await reloader?.close();
       await userPlugins.close();
