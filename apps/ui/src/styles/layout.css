@@ -354,15 +354,14 @@
 }
 
 /* 宽档的顶栏、状态栏是透明叠层：整页（设置、记忆、插件页）从窗口顶铺起，把两条一起盖住，
-   不让中栏的标题和输入框从缝里露出来；顶栏的字和拖动区、整页留出的状态栏照旧压在整页上面。 */
+   不让中栏的标题和输入框从缝里露出来；顶栏的字和拖动区、整页留出的状态栏照旧压在整页上面。
+   让位用同色边框不用内边距：内边距在滚动区里，内容滚上去会从顶栏那条带里露出来，吸顶页头也钉不到
+   顶栏下沿（2026-12-04 设置页空带和遮挡）；边框在滚动区外，内容只在两条之间滚。 */
 .app[data-layout='wide'] :is(.plugin-page, .memory-page, .settings-page) {
   top: 0;
-  padding-top: var(--titlebar-height);
-}
-
-.app[data-layout='wide'] :is(.plugin-page, .memory-page, .settings-page) {
   bottom: 0;
-  padding-bottom: var(--statusbar-height);
+  border-top: var(--titlebar-height) solid var(--c-canvas);
+  border-bottom: var(--statusbar-height) solid var(--c-canvas);
 }
 
 .app[data-layout='wide'] > .titlebar,

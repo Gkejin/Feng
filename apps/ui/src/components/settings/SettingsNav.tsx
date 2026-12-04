@@ -108,7 +108,8 @@ export function SettingsNav({ rootRef }: { readonly rootRef: RefObject<HTMLEleme
         const next = headingsOf(root);
         setItems((prev) => (sameItems(prev, next) ? prev : next));
         setActive(activeIndexOf(root, next));
-        setTop(root.getBoundingClientRect().top + stickyHeight(root));
+        // clientTop 是宽档整页给顶栏让位的上边框，不算上目录会顶进页头
+        setTop(root.getBoundingClientRect().top + root.clientTop + stickyHeight(root));
       });
     };
     refresh();
