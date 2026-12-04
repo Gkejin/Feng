@@ -349,6 +349,29 @@ describe.skipIf(csc === null)('便携版启动器', () => {
     expect(logSince(logFrom)).toContain('2 秒没退，超时强杀');
   });
 
+  it('请旧版关停之后每 10 秒记一次还剩哪些风进程、有没有窗口', async () => {
+    const root = makeRoot();
+    const current = program(root, L.programDir, '1.0.0', 'hang');
+    const child = spawn(join(current, L.mainExe), [], { detached: true, stdio: 'ignore' });
+    if (child.pid !== undefined) running.push(child.pid);
+    await waitFor(() => startsOf(current).length === 1);
+    stage(root, '2.0.0', 'ok');
+    const logFrom = logSize();
+    expect(
+      await runLauncher(root, [L.finishArg], {
+        FENG_LAUNCHER_WAIT_SECONDS: '6',
+        FENG_LAUNCHER_REPORT_SECONDS: '2',
+      }),
+    ).toBe(0);
+    // 假风卡着不退、也没有窗口：等的时候隔一段记一行，点名 pid 和「没窗口」，下次看得出卡在没窗口的那一段。
+    const lines = logSince(logFrom)
+      .split('\n')
+      .filter((line) => line.includes('还在等旧版退：'));
+    expect(lines.length).toBeGreaterThanOrEqual(2);
+    for (const line of lines) expect(line).toContain(`pid ${child.pid} 风 没窗口`);
+    expect(versionIn(join(root, L.programDir))).toBe('2.0.0');
+  });
+
   it('风带起来的脚本还站在「程序」里：先结束它，照样换上新版', async () => {
     const root = makeRoot();
     const current = program(root, L.programDir, '1.0.0', 'spawn');

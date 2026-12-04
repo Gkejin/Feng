@@ -9,7 +9,13 @@ import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { WebSocketServer } from 'ws';
-import { DEFAULT_PORT, TOKEN_BYTES, parseConfig, tokenPath } from '../connector/config.mjs';
+import {
+  DEFAULT_PORT,
+  TOKEN_BYTES,
+  extensionHomeDir,
+  parseConfig,
+  tokenPath,
+} from '../connector/config.mjs';
 
 export const GEMINI_BRIDGE_PATH = '/gemini-bridge';
 export const REJECT_CLOSE_CODE = 4001;
@@ -25,23 +31,14 @@ const PLUGIN_ID = 'gemini-bridge';
 /** 「连上过」标记落在插件私有数据目录；相对路径由 ctx.fs 按 dataDir 解析。 */
 export const CONNECTED_FILE = 'gemini-bridge-connected.json';
 
-/** 打包版里 app.asar 是归档文件，Chrome 读不了它，扩展的真实位置在同名的 .unpacked 目录。 */
-const ASAR_SEGMENT_IN_PATH = /([\\/])app\.asar(?=[\\/]|$)/i;
-
-/** 路径里有 app.asar 这一段（前后是路径分隔符）就换成 app.asar.unpacked，其余原样。 */
-export function unpackAsarPath(target) {
-  return target.replace(ASAR_SEGMENT_IN_PATH, '$1app.asar.unpacked');
-}
-
 /**
- * 引导文件目录与文件：由基座下发的插件目录拼 extension/src，不按服务端文件位置算——
- * 打包版服务端是 build/bundle 里的单文件，落在 app.asar 里面，Chrome 加载的扩展在 asar 外面。
+ * 引导文件（配对结果）的位置：落在口令旁边的稳定目录，不放在插件目录里——
+ * 换版只替换「程序」，放在那儿的配对文件会被一起换掉，扩展就连不回来了。
  */
-export function bootstrapPaths(pluginDir) {
-  const pluginSrc = join(pluginDir, 'extension', 'src');
-  const dir = unpackAsarPath(pluginSrc);
-  // 换到 asar 外面后已经不在插件目录下，写盘前要把这个目录加进 ctx.fs 的允许范围。
-  return { dir, file: join(dir, 'bootstrap.js'), outsidePluginDir: dir !== pluginSrc };
+export function bootstrapPaths(saveDir) {
+  const dir = join(extensionHomeDir(saveDir), 'src');
+  // 稳定目录在插件目录之外，写盘前要把它加进 ctx.fs 的允许范围。
+  return { dir, file: join(dir, 'bootstrap.js') };
 }
 
 /** 恒定时间比较口令；长度不等直接不等，口令本身是定长的。 */
@@ -71,27 +68,25 @@ function readFrame(data) {
 }
 
 export default function apply(ctx, resources) {
-  // 插件目录由基座下发；没有就定不出引导文件位置，明说，不猜。
-  if (!isRecord(resources) || typeof resources['pluginDir'] !== 'string') {
-    throw new Error('gemini-bridge：resources 里没有 pluginDir，定不出扩展引导文件的位置');
+  if (!isRecord(resources)) {
+    throw new Error('gemini-bridge：resources 不是对象，定不出扩展引导文件的位置');
   }
-  const bootstrapFiles = bootstrapPaths(resources['pluginDir']);
   // 口令文件和独立连接器共用一份：默认目录直接取 connector/config.mjs 的 parseConfig，
   // 单测可经 connectorSaveDir 指到临时目录，不碰用户真实数据。
   const saveDir =
     typeof resources['connectorSaveDir'] === 'string'
       ? resources['connectorSaveDir']
       : parseConfig([], {}).saveDir;
+  // 引导文件跟着口令放在稳定目录，和连接器同一口径（connector/config.mjs 的 extensionHomeDir）。
+  const bootstrapFiles = bootstrapPaths(saveDir);
   const tokenFile = tokenPath(saveDir);
   const tokenDir = dirname(tokenFile);
   // 生产固定 18765；测试可注入空闲端口，避免和本机真实连接器抢端口。
   const port =
     typeof resources['connectorPort'] === 'number' ? resources['connectorPort'] : DEFAULT_PORT;
-  // 引导文件和口令文件都不在本插件的默认可写范围内时，按 ctx.fs(scope) 的 allow 放行；
-  // 打包版 asar 外面的扩展目录、用户 Documents 下的口令目录都在这里一并加上。
-  const scopedFs = ctx.fs({
-    allow: [...(bootstrapFiles.outsidePluginDir ? [bootstrapFiles.dir] : []), tokenDir],
-  });
+  // 引导文件和口令文件都在插件目录之外，按 ctx.fs(scope) 的 allow 放行：
+  // 稳定扩展目录（口令旁边）和口令目录一并加上。
+  const scopedFs = ctx.fs({ allow: [bootstrapFiles.dir, tokenDir] });
 
   // 口令在成功监听后异步从同一份文件读出（没有就按连接器同格式建），连接校验用这个变量。
   let token = '';

@@ -116,6 +116,7 @@ import {
 } from '@feng/contracts';
 import { createModelServicesForward } from './src/model-services-ipc-forward';
 import { getUserPlugins, listUserThemes } from './src/user-extensions';
+import { stableExtensionDir, syncExtension } from './src/gemini-extension';
 import { getAppInfo } from './src/app-info';
 import {
   installGlobalShortcut,
@@ -752,6 +753,8 @@ let latestDispatchState: DispatchStateView | null = null;
 let latestSchedules: readonly ScheduleView[] = [];
 let daemonStatus: DaemonStatus = 'running';
 let quitting = false;
+/** 界面只清一趟，和 quitting 分开：quitting 还用来判断窗口 close 要不要拦。 */
+let uiShutdown = false;
 /** e2e 隐藏窗口那次已经请后台收手过，别在重复进 before-quit 时又发一遍信号。 */
 let e2eBaseStopStarted = false;
 /** 基座还没连上也要记住提示已经弹过，别在启动阶段反复弹。 */
@@ -1339,9 +1342,12 @@ function replayJournalSoon(attempt = 0, sendOverride?: JournalSend): void {
 
 /** 只退界面：清托盘、断管道、收锁，基座留着继续跑。关窗口、Alt+F4、before-quit 都走这条。 */
 function shutdownShellUi(): void {
-  if (quitting) {
+  // 只防重入：界面清一趟就够。不能看 quitting——系统关机、before-quit 会先把 quitting 置真，
+  // 那时这里若直接返回，app.quit() 就永远发不出去，换版时旧版会一直挂着等到启动器超时强杀。
+  if (uiShutdown) {
     return;
   }
+  uiShutdown = true;
   quitting = true;
   tray?.destroy();
   tray = null;
@@ -1362,6 +1368,8 @@ async function prepareBaseShutdown(): Promise<void> {
   const response = await fetch(`http://127.0.0.1:${handshake.port}/shutdown/prepare`, {
     method: 'POST',
     headers: { [TOKEN_HEADER]: handshake.token },
+    // 基座卡住不应答时不能把整条退出链一起挂住：换版时启动器等旧版退，等满就强杀。
+    signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) {
     throw new Error(`基座没答应收手：HTTP ${response.status}`);
@@ -2106,16 +2114,32 @@ const controlledFileSources: Record<string, (id: string) => Promise<string>> = {
       ? Promise.resolve(dir)
       : Promise.reject(new Error('还没有插件文件夹：到设置的插件里打开「Magpie 智能体」'));
   },
-  // Chrome 加载的 Gemini 扩展文件夹：打包版在 asar 外面（Chrome 读不了 asar 里的文件夹），
-  // 壳只认来源和 id，交出扩展的真实磁盘路径。
+  // Chrome 加载的 Gemini 扩展文件夹：交出的是用户目录里的稳定那份（和口令同一个位置），
+  // 不交「程序」里那份——换版会把「程序」整个换掉，配对文件跟着没了，扩展就连不回来。
+  // 每次先按「程序」里的新版代码刷新稳定目录，配对文件由连接器写、这里不碰。
   Gemini扩展: (id) => {
     if (id !== 'folder') return Promise.reject(new Error('只有 folder 有 Gemini 扩展'));
     const appPath = app.getAppPath();
-    const root = app.isPackaged ? `${appPath}.unpacked` : appPath;
-    const dir = join(root, 'plugins', 'gemini-bridge', 'extension');
-    return existsSync(dir)
-      ? Promise.resolve(dir)
-      : Promise.reject(new Error('找不到扩展文件夹：到设置的插件里打开「Gemini 网页版」'));
+    const source = join(
+      app.isPackaged ? `${appPath}.unpacked` : appPath,
+      'plugins',
+      'gemini-bridge',
+      'extension',
+    );
+    if (!existsSync(source)) {
+      return Promise.reject(new Error('找不到扩展文件夹：到设置的插件里打开「Gemini 网页版」'));
+    }
+    const dir = stableExtensionDir(app.getPath('documents'));
+    try {
+      syncExtension(source, dir);
+    } catch (error: unknown) {
+      return Promise.reject(
+        new Error(
+          '扩展文件夹没准备好：' + (error instanceof Error ? error.message : String(error)),
+        ),
+      );
+    }
+    return Promise.resolve(dir);
   },
 };
 

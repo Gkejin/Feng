@@ -145,7 +145,8 @@ internal static class Launcher
         // 先请后台收手（停领新活、在跑的轮次落盘），再等旧版自己退；到点还不退才强杀。
         AskBaseToStandDown(pass);
         int waitSeconds = Seconds("FENG_LAUNCHER_WAIT_SECONDS", 90);
-        if (!WaitAllExit(ProgramDir(), waitSeconds))
+        // 请旧版关停（WM_CLOSE）之后到点还不退的，等的时候每 10 秒记一次还剩谁，下次一眼看出卡在壳还是基座。
+        if (!WaitAllExit(ProgramDir(), waitSeconds, true))
         {
             Log("旧版 " + waitSeconds + " 秒没退，超时强杀");
             KillAllUnder(ProgramDir());
@@ -334,15 +335,40 @@ internal static class Launcher
         return RunningFrom(dir).Count == 0 && !MainExeInUse(dir);
     }
 
-    private static bool WaitAllExit(string dir, int seconds)
+    // 等「程序」里的风全退。noteRemaining 为真时（请旧版关停之后）每 10 秒记一行还剩哪些风进程、
+    // 各自有没有窗口：有窗口的是外壳，没窗口的多半是基座，下次超时强杀前能分清卡在哪一段。
+    private static bool WaitAllExit(string dir, int seconds, bool noteRemaining = false)
     {
         DateTime deadline = DateTime.UtcNow.AddSeconds(seconds);
+        int reportSeconds = Seconds("FENG_LAUNCHER_REPORT_SECONDS", 10);
+        DateTime nextNote = DateTime.UtcNow.AddSeconds(reportSeconds);
         while (DateTime.UtcNow < deadline)
         {
             if (AllExited(dir)) return true;
+            if (noteRemaining && DateTime.UtcNow >= nextNote)
+            {
+                Log("还在等旧版退：" + RemainingWind(dir));
+                nextNote = DateTime.UtcNow.AddSeconds(reportSeconds);
+            }
             Thread.Sleep(300);
         }
         return AllExited(dir);
+    }
+
+    // 「pid 1234 风 有窗口；pid 5678 风 没窗口」。名字、窗口读不到就照实写，别让一行日志把整段等待吞掉。
+    private static string RemainingWind(string dir)
+    {
+        List<string> parts = new List<string>();
+        foreach (Process process in RunningFrom(dir))
+        {
+            string name = "读不到名字";
+            bool window = false;
+            try { name = process.ProcessName; } catch (Exception) { }
+            try { window = process.MainWindowHandle != IntPtr.Zero; } catch (Exception) { }
+            parts.Add("pid " + process.Id + " " + name + (window ? " 有窗口" : " 没窗口"));
+        }
+        if (parts.Count == 0) parts.Add("枚举不到进程，主程序文件还被占着");
+        return string.Join("；", parts);
     }
 
     // 把「程序」当工作目录的进程。风退出后，它带起来的脚本（cmd、node、powershell）可能还站在里面；

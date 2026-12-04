@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
@@ -14,8 +14,19 @@ export const TOKEN_BYTES = 32;
 export const NOT_CONNECTED_ERROR = 'Chrome 里的 Gemini 扩展没连上：打开 Chrome，确认扩展已装、已开';
 
 const CONNECTOR_DIR = dirname(fileURLToPath(import.meta.url));
-const DEFAULT_EXTENSION_DIR = resolve(CONNECTOR_DIR, '..', 'extension');
-const DEFAULT_SAVE_DIR = join(homedir(), 'Documents', 'Gemini');
+/** 插件自带的扩展代码：同步到稳定目录的源头，换版后由它刷新。 */
+export const SOURCE_EXTENSION_DIR = resolve(CONNECTOR_DIR, '..', 'extension');
+export const DEFAULT_SAVE_DIR = join(homedir(), 'Documents', 'Gemini');
+/** 稳定扩展目录在口令旁边的这两段下面：都在用户目录里，换版只换「程序」，碰不到它。 */
+export const EXTENSION_HOME_NAME = '.扩展';
+export const EXTENSION_PACKAGE_NAME = 'gemini-bridge';
+
+/** 稳定扩展目录：Chrome 加载这一份，配对文件（src/bootstrap.js）也就落在这儿。 */
+export function extensionHomeDir(saveDir) {
+  return join(saveDir, EXTENSION_HOME_NAME, EXTENSION_PACKAGE_NAME);
+}
+
+const DEFAULT_EXTENSION_DIR = extensionHomeDir(DEFAULT_SAVE_DIR);
 
 function firstValue(argv, flag, env, name) {
   const at = argv.indexOf(flag);
@@ -40,9 +51,11 @@ export function parseConfig(argv = process.argv.slice(2), env = process.env) {
   if (!Number.isInteger(maxTabs) || maxTabs < 1) {
     throw new Error('并发数不对：' + String(maxTabsArg));
   }
+  const saveDir = saveArg === undefined ? DEFAULT_SAVE_DIR : resolve(saveArg);
   return {
-    extensionDir: extensionArg === undefined ? DEFAULT_EXTENSION_DIR : resolve(extensionArg),
-    saveDir: saveArg === undefined ? DEFAULT_SAVE_DIR : resolve(saveArg),
+    // 不指定就跟口令放同一处：--save-dir 换了，配对文件也跟着走，不会两处各写一份。
+    extensionDir: extensionArg === undefined ? extensionHomeDir(saveDir) : resolve(extensionArg),
+    saveDir,
     port,
     maxTabs,
   };
@@ -77,6 +90,39 @@ export function writeBootstrap(extensionDir, port, token) {
     "' };";
   writeFileSync(file, text, 'utf8');
   return file;
+}
+
+/** 配对文件是配对结果，同步代码时不碰它，否则换版会把「连回哪个连接器」抹掉。 */
+const BOOTSTRAP_REL = join('src', 'bootstrap.js');
+
+/**
+ * 把插件自带的扩展代码同步到稳定目录：换版只换「程序」里那份，稳定目录里的代码按新版刷新，
+ * 配对文件原样留着。只覆盖内容变了的同名文件，不删稳定目录里多出来的东西。
+ */
+export function syncExtension(sourceDir, targetDir) {
+  const source = resolve(sourceDir);
+  const target = resolve(targetDir);
+  if (source === target || !existsSync(source)) return { dir: target, copied: 0 };
+  let copied = 0;
+  const walk = (rel) => {
+    for (const entry of readdirSync(join(source, rel), { withFileTypes: true })) {
+      const childRel = rel === '' ? entry.name : join(rel, entry.name);
+      const to = join(target, childRel);
+      if (entry.isDirectory()) {
+        mkdirSync(to, { recursive: true });
+        walk(childRel);
+        continue;
+      }
+      if (!entry.isFile() || childRel === BOOTSTRAP_REL) continue;
+      const next = readFileSync(join(source, childRel));
+      if (existsSync(to) && readFileSync(to).equals(next)) continue;
+      mkdirSync(dirname(to), { recursive: true });
+      writeFileSync(to, next);
+      copied += 1;
+    }
+  };
+  walk('');
+  return { dir: target, copied };
 }
 
 export function sanitizeFileNamePart(text) {

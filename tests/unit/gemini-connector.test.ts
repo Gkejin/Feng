@@ -25,6 +25,11 @@ interface ConfigModule {
     env?: Record<string, string | undefined>,
   ) => { extensionDir: string; saveDir: string; port: number; maxTabs: number };
   readonly writeBootstrap: (extensionDir: string, port: number, token: string) => string;
+  readonly extensionHomeDir: (saveDir: string) => string;
+  readonly syncExtension: (
+    sourceDir: string,
+    targetDir: string,
+  ) => { dir: string; copied: number };
 }
 
 interface BridgeLike {
@@ -42,6 +47,7 @@ interface BridgeModule {
     saveDir: string;
     token: string;
     maxTabs?: number;
+    writePairing?: boolean;
   }) => Promise<BridgeLike>;
 }
 
@@ -221,6 +227,8 @@ async function makeBridge(port?: number, maxTabs?: number) {
     extensionDir,
     saveDir,
     token,
+    // 单测跑在临时端口上；写配对默认只给占住 18765 的那个连接器，这里显式打开。
+    writePairing: true,
     ...(maxTabs === undefined ? {} : { maxTabs }),
   });
   bridges.push(bridge);
@@ -233,7 +241,11 @@ describe('Gemini 连接器：参数与配对', () => {
     expect(defaults.port).toBe(cfg.DEFAULT_PORT);
     expect(defaults.maxTabs).toBe(cfg.DEFAULT_MAX_TABS);
     expect(cfg.DEFAULT_MAX_TABS).toBe(3);
-    expect(defaults.extensionDir.replace(/\\/g, '/')).toMatch(/plugins\/gemini-bridge\/extension$/);
+    // 配对文件放稳定目录（口令旁边），不放在「程序」里的插件目录：换版碰不到它。
+    expect(defaults.extensionDir).toBe(cfg.extensionHomeDir(defaults.saveDir));
+    expect(defaults.extensionDir.replace(/\\/g, '/')).toMatch(
+      /Documents\/Gemini\/\.扩展\/gemini-bridge$/,
+    );
     expect(defaults.saveDir.replace(/\\/g, '/')).toMatch(/(^|\/)Documents\/Gemini$/);
 
     const root = makeTemp();
@@ -287,6 +299,37 @@ describe('Gemini 连接器：参数与配对', () => {
     );
     cfg.writeBootstrap(extensionDir, cfg.DEFAULT_PORT, cfg.loadOrCreateToken(saveDir));
     expect(readBootstrap(extensionDir).token).toBe(first);
+  });
+
+  it('换端口的连接器不写配对文件，免得扩展指到没人听的端口', async () => {
+    const root = makeTemp();
+    const extensionDir = join(root, 'extension');
+    const saveDir = join(root, 'save');
+    const port = await freePort();
+    expect(port).not.toBe(cfg.DEFAULT_PORT);
+    const bridge = await bridgeMod.createBridge({
+      port,
+      extensionDir,
+      saveDir,
+      token: cfg.loadOrCreateToken(saveDir),
+    });
+    bridges.push(bridge);
+    expect(existsSync(join(extensionDir, 'src', 'bootstrap.js'))).toBe(false);
+  });
+
+  it('同步扩展代码到稳定目录时不碰配对文件', () => {
+    const root = makeTemp();
+    const source = join(root, '程序', 'extension');
+    mkdirSync(join(source, 'src'), { recursive: true });
+    writeFileSync(join(source, 'src', 'service-worker.js'), '新代码');
+    writeFileSync(join(source, 'src', 'bootstrap.js'), '不该被复制');
+    const target = cfg.extensionHomeDir(join(root, 'Documents', 'Gemini'));
+    mkdirSync(join(target, 'src'), { recursive: true });
+    writeFileSync(join(target, 'src', 'bootstrap.js'), '配对结果');
+
+    expect(cfg.syncExtension(source, target)).toEqual({ dir: resolve(target), copied: 1 });
+    expect(readFileSync(join(target, 'src', 'service-worker.js'), 'utf8')).toBe('新代码');
+    expect(readFileSync(join(target, 'src', 'bootstrap.js'), 'utf8')).toBe('配对结果');
   });
 
   it('口令、路径和来源不对都 4001', async () => {

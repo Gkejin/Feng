@@ -7,7 +7,8 @@ const serverUrl = new URL('./index.mjs', import.meta.url).href;
 // 插件只经 ctx.fs 碰文件，测试替身用内存表：路径只是字符串，不落真实磁盘，也不留临时目录。
 const pluginDir = '/virtual/gemini-bridge';
 const saveDir = '/virtual/save';
-const bootstrapFile = join(pluginDir, 'extension', 'src', 'bootstrap.js');
+// 引导文件跟着口令放在稳定目录，不再写在插件目录里。
+const bootstrapFile = join(saveDir, '.扩展', 'gemini-bridge', 'src', 'bootstrap.js');
 const tokenFile = tokenPath(saveDir);
 const disposers = [];
 const usedPorts = [];

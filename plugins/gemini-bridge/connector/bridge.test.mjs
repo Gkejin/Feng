@@ -40,6 +40,8 @@ async function makeBridge() {
     extensionDir: join(root, 'extension'),
     saveDir,
     token,
+    // 临时端口上跑，显式打开写配对：生产默认只给占住 18765 的那个连接器写。
+    writePairing: true,
   });
   openBridges.push(bridge);
   return { bridge, port, token };

@@ -731,6 +731,7 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `ShellQuitScope` | 类型 |  |
 | `quitScopeOf(trigger)` | 函数 | 关窗口、Alt+F4、before-quit（app.quit()、换版本交接）只退界面：基座留着继续跑，下次打开风直接连上；托盘「退出风（含后台）」和系统关机、注销要连基座一起退，先让基座把手里的话收干净。 |
 | `ShellQuitDeps` | 接口 |  |
+| `SHELL_QUIT_WATCHDOG_MS` | 常量 | 「含后台」退出链的整体兜底：喊收手、停基座、关界面三步有一处挂着，到点就自己退。 |
 | `createShellQuitter(deps)` | 函数 | 各退出入口统一走这里：按入口定范围，「含后台」先等基座收手再关停。重复进来（连点托盘、关到一半系统又关机）只走一趟，免得收手和关停交织。 |
 | `createTray(handlers)` | 函数 |  |
 

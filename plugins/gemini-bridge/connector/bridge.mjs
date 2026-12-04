@@ -5,11 +5,14 @@ import { URL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import {
   BRIDGE_PATH,
+  DEFAULT_PORT,
   DEFAULT_SITE,
   NOT_CONNECTED_ERROR,
   REJECT_CLOSE_CODE,
+  SOURCE_EXTENSION_DIR,
   isSite,
   saveAnswer,
+  syncExtension,
   writeBootstrap,
 } from './config.mjs';
 
@@ -61,7 +64,18 @@ function readFrame(data) {
 }
 
 export async function createBridge(options) {
-  const { port, extensionDir, saveDir, token, maxTabs: maxTabsOption } = options;
+  const {
+    port,
+    extensionDir,
+    saveDir,
+    token,
+    maxTabs: maxTabsOption,
+    writePairing: writePairingOption,
+  } = options;
+  // 只有占住默认端口的连接器写配对：换端口的临时连接器一写，它退出后扩展就指着没人听的端口
+  // （12-04 那次引导文件被临时连接器改成 18766 就是这么来的）。
+  const writePairing =
+    typeof writePairingOption === 'boolean' ? writePairingOption : port === DEFAULT_PORT;
   let maxTabs =
     Number.isInteger(maxTabsOption) && maxTabsOption >= 1 ? maxTabsOption : DEFAULT_MAX_TABS;
   const wss = new WebSocketServer({ noServer: true });
@@ -91,7 +105,11 @@ export async function createBridge(options) {
   }
   server.on('error', () => undefined);
   try {
-    writeBootstrap(extensionDir, port, token);
+    if (writePairing) {
+      // 先把扩展代码刷到稳定目录，再写配对文件：两者都在换版碰不到的地方。
+      syncExtension(SOURCE_EXTENSION_DIR, extensionDir);
+      writeBootstrap(extensionDir, port, token);
+    }
   } catch (error) {
     try {
       wss.close();

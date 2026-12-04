@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { Menu, nativeImage, Tray, type MenuItemConstructorOptions } from 'electron';
+import { app, Menu, nativeImage, Tray, type MenuItemConstructorOptions } from 'electron';
 import type { StartMode } from '@feng/contracts';
 
 /**
@@ -113,7 +113,14 @@ export interface ShellQuitDeps {
   shutdownShell: () => void;
   /** 基座没答应收手时记一笔，不拦关停。 */
   warn?: (message: string, error: unknown) => void;
+  /** 整体兜底到点就强退进程，默认 app.exit(0)；单测替换掉。 */
+  exitProcess?: () => void;
+  /** 整体兜底时长，默认 SHELL_QUIT_WATCHDOG_MS；单测调小。 */
+  watchdogMs?: number;
 }
+
+/** 「含后台」退出链的整体兜底：喊收手、停基座、关界面三步有一处挂着，到点就自己退。 */
+export const SHELL_QUIT_WATCHDOG_MS = 15_000;
 
 /**
  * 各退出入口统一走这里：按入口定范围，「含后台」先等基座收手再关停。
@@ -128,12 +135,24 @@ export function createShellQuitter(deps: ShellQuitDeps): (trigger: ShellQuitTrig
       deps.shutdownShell();
       return;
     }
+    // 整体兜底：这几步只要有一处挂着进程就一直不退，换版时启动器等旧版退会等到超时强杀。
+    let finished = false;
+    const watchdog = setTimeout(() => {
+      if (finished) return;
+      finished = true;
+      console.warn('退出链没走完，直接退进程');
+      (deps.exitProcess ?? (() => app.exit(0)))();
+    }, deps.watchdogMs ?? SHELL_QUIT_WATCHDOG_MS);
     void deps
       .prepareBaseShutdown()
       .catch((error: unknown) => {
         (deps.warn ?? console.warn)('基座没来得及收手，照样关停', error);
       })
       .finally(() => {
+        // 兜底已经退过一次就不再收手、关停，免得两边交织。
+        if (finished) return;
+        finished = true;
+        clearTimeout(watchdog);
         deps.stopBase?.();
         deps.shutdownShell();
       });

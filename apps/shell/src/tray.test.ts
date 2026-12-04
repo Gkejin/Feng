@@ -6,12 +6,14 @@ import {
   handleWindowClose,
   notifyTrayHideOnce,
   quitScopeOf,
+  SHELL_QUIT_WATCHDOG_MS,
   TRAY_HIDE_NOTICE_MESSAGE,
   TRAY_HIDE_NOTICE_SETTING_KEY,
   type TrayHandlers,
 } from './tray';
 
 vi.mock('electron', () => ({
+  app: { exit: vi.fn() },
   Menu: {},
   nativeImage: {},
   Tray: class {},
@@ -207,5 +209,88 @@ describe('关窗口缩到右下角', () => {
     expect(notifyTrayHideOnce({ settings, setSetting, notify })).toBe(false);
     expect(notify).not.toHaveBeenCalled();
     expect(setSetting).not.toHaveBeenCalled();
+  });
+});
+
+describe('含后台退出的整体兜底', () => {
+  it('兜底默认 15 秒', () => {
+    expect(SHELL_QUIT_WATCHDOG_MS).toBe(15_000);
+  });
+
+  it('基座一直不回话时到点强退进程，不再干等', async () => {
+    const shutdownShell = vi.fn();
+    const stopBase = vi.fn();
+    const exitProcess = vi.fn();
+    const quit = createShellQuitter({
+      prepareBaseShutdown: () => new Promise<never>(() => undefined),
+      stopBase,
+      shutdownShell,
+      exitProcess,
+      watchdogMs: 20,
+    });
+    quit('tray-quit');
+    // 刚喊完收手不许立刻退：基座还在跑的话要给它落盘的机会。
+    expect(exitProcess).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(exitProcess).toHaveBeenCalledTimes(1));
+    expect(stopBase).not.toHaveBeenCalled();
+    expect(shutdownShell).not.toHaveBeenCalled();
+  });
+
+  it('走完关停就撤掉兜底，不再强退', async () => {
+    const exitProcess = vi.fn();
+    const shutdownShell = vi.fn();
+    const quit = createShellQuitter({
+      prepareBaseShutdown: () => Promise.resolve(undefined),
+      shutdownShell,
+      exitProcess,
+      watchdogMs: 20,
+    });
+    quit('tray-quit');
+    await vi.waitFor(() => expect(shutdownShell).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(exitProcess).not.toHaveBeenCalled();
+  });
+
+  it('兜底退过之后基座才回话，不再补一遍收手和关停', async () => {
+    const shutdownShell = vi.fn();
+    const stopBase = vi.fn();
+    const exitProcess = vi.fn();
+    let release: () => void = () => undefined;
+    const quit = createShellQuitter({
+      prepareBaseShutdown: () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+      stopBase,
+      shutdownShell,
+      exitProcess,
+      watchdogMs: 20,
+    });
+    quit('tray-quit');
+    await vi.waitFor(() => expect(exitProcess).toHaveBeenCalledTimes(1));
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(stopBase).not.toHaveBeenCalled();
+    expect(shutdownShell).not.toHaveBeenCalled();
+  });
+});
+
+describe('换版关停不卡住（钉住 main.ts 的接线）', () => {
+  it('prepare 的 fetch 带 10 秒超时', () => {
+    const start = mainSource.indexOf('async function prepareBaseShutdown');
+    expect(start).toBeGreaterThanOrEqual(0);
+    const body = mainSource.slice(start, mainSource.indexOf('\n}', start));
+    expect(body).toContain('/shutdown/prepare');
+    expect(body).toContain('AbortSignal.timeout(10_000)');
+  });
+
+  it('shutdownShellUi 只防自己的重入，不因 quitting 已置真跳过 app.quit()', () => {
+    const start = mainSource.indexOf('function shutdownShellUi(): void');
+    expect(start).toBeGreaterThanOrEqual(0);
+    const body = mainSource.slice(start, mainSource.indexOf('\n  app.quit();', start));
+    expect(body).not.toContain('if (quitting)');
+    expect(body).toContain('if (uiShutdown)');
+    expect(body).toContain('uiShutdown = true');
+    expect(body).toContain('quitting = true;');
   });
 });
