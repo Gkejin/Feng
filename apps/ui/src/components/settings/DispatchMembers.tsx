@@ -174,7 +174,7 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
     } catch (cause: unknown) {
       setSaveFailure({
         name: removeTarget.name,
-        message: messageOf(cause),
+        message: `没能停下${removeTarget.name}在跑的对话：${messageOf(cause)}；稍后再点一次「停下并移出」`,
       });
       return;
     }
@@ -228,8 +228,10 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
       )}
       {readFailure !== '' ? (
         <div className="settings-dispatch-error" role="alert">
-          <p className="settings-field-error">读不到成员配置：{readFailure}</p>
-          <p className="settings-field-description">同时干几件和定时休息暂时改不了，没有默认值。</p>
+          <p className="settings-field-error">没能读到成员设置：{readFailure}</p>
+          <p className="settings-field-description">
+            「同时最多干几件」和「定时休息」暂时改不了；关掉设置再打开试试，还不行就重启风。
+          </p>
         </div>
       ) : null}
       <div
@@ -341,7 +343,7 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
                     </p>
                     {saveFailure?.name === member.name && saveFailure.message !== '' ? (
                       <p className="settings-field-error settings-member-save-error" role="alert">
-                        没存上：{saveFailure.message}
+                        {saveFailure.message}
                       </p>
                     ) : null}
                     {installed === false && installHelp === member.id ? (
@@ -405,7 +407,7 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
                     aria-expanded={addOpen}
                     onClick={() => setAddOpen((open) => !open)}
                   >
-                    + 加一个执行成员
+                    + 加一个帮手
                   </button>
                   {addOpen ? (
                     <ExecutionMemberCandidates
@@ -447,7 +449,11 @@ function ExecutionMemberCandidates({
       installedState(row) === true,
   );
   return (
-    <div className="popover settings-member-candidates" role="dialog" aria-label="选择执行成员">
+    <div
+      className="popover settings-member-candidates"
+      role="dialog"
+      aria-label="选一个成员加进帮手"
+    >
       {candidates.length === 0 ? (
         <p className="settings-member-candidate-empty">暂时没有装好、还没加进帮手的成员</p>
       ) : (
@@ -521,7 +527,12 @@ function MemberHead({
       {dutyAvailable ? (
         <div className="settings-member-duty">
           {onRemove === undefined ? null : (
-            <button type="button" className="link-btn settings-member-remove" onClick={onRemove}>
+            <button
+              type="button"
+              className="link-btn settings-member-remove"
+              aria-label={`把${member.name}移出帮手`}
+              onClick={onRemove}
+            >
               移出帮手
             </button>
           )}
@@ -590,8 +601,10 @@ function MemberGroup({
           {member.note !== '' ? <p className="settings-field-description">{member.note}</p> : null}
         </div>
         <div className="settings-field-control">
+          {/* 每个帮手都有这一项：读屏名带上成员名，连着念时分得清是谁的。 */}
           <input
             id={`dispatch-limit-${id}`}
+            aria-label={`${member.name}同时最多干几件`}
             className="settings-control settings-control-number"
             type="number"
             min={1}
@@ -636,7 +649,7 @@ function MemberGroup({
               type="button"
               role="switch"
               aria-checked={member.restEnabled}
-              aria-labelledby={`dispatch-rest-${id}-label`}
+              aria-label={`${member.name}定时休息`}
               aria-describedby={`dispatch-rest-${id}-desc`}
               className={'settings-switch' + (member.restEnabled ? ' is-on' : '')}
               disabled={disabled}

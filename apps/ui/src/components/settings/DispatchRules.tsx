@@ -1,12 +1,47 @@
 import { Dialog, messageOf } from '@host';
 import { parseDispatchRulesStateEvent } from '@feng/contracts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { REGISTRY_MEMBERS } from './member-registry';
 import './dispatch-rules.css';
 
 interface TaskTag {
   id: string;
   name: string;
   keywords: string[];
+}
+
+/** 规则里存成员编号，界面写设置页成员列表里的名字；没登记的（自己加的帮手）照编号写。 */
+function memberName(id: string): string {
+  return REGISTRY_MEMBERS.find((member) => member.id === id)?.name ?? id;
+}
+
+/** 规则里存标签编号，界面写「任务标签」里登记的名字；没登记的照原样。 */
+function tagNames(ids: readonly string[], tags: readonly TaskTag[]): string {
+  return ids
+    .map((id) => {
+      // 标签名还空着（刚加、没起名）时照编号写，不显示成空白
+      const name = tags.find((tag) => tag.id === id)?.name ?? '';
+      return name === '' ? id : name;
+    })
+    .join('、');
+}
+
+/** 输入框里按名字填的标签换回编号存；填的不是登记过的名字就照原样存。 */
+function tagIds(text: string, tags: readonly TaskTag[]): string[] {
+  return text
+    .split(/[、,]/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((name) => tags.find((tag) => tag.name === name)?.id ?? name);
+}
+
+/** 成员先后同理：按名字填，换回编号存。 */
+function memberIds(text: string): string[] {
+  return text
+    .split(/[、,]/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((name) => REGISTRY_MEMBERS.find((member) => member.name === name)?.id ?? name);
 }
 type MemberTier = 'main' | 'swarm';
 interface MemberRule {
@@ -79,7 +114,7 @@ interface Preflight {
 
 const BUTLER = 'butler';
 const TIERS: readonly (readonly [MemberTier, string, string])[] = [
-  ['main', '主力', '三家主力按职责接活，也能当主助手'],
+  ['main', '主力成员', '三家主力按职责接活，也能当主助手'],
   ['swarm', '帮手', '只接调研、查资料、局部的杂活；活要拆小，一轮做完验过再派下一轮'],
 ];
 
@@ -211,14 +246,17 @@ function useDispatchRules() {
       if (state.op === 'preflight' && state.preflight !== undefined) {
         setPreflight(state.preflight as unknown as Preflight);
       }
+      // 三处报错各带「没能…」开头说清是哪件事没做成，界面直接显示，不再统一套「没存上」。
       if (state.op === 'set') {
+        const failed =
+          state.error === undefined || state.error === '' ? '' : `没能保存：${state.error}`;
         setLoaded(true);
-        setProblem(state.error ?? '');
-        waiters.current.shift()?.(state.error ?? '');
+        setProblem(failed);
+        waiters.current.shift()?.(failed);
       }
     });
     window.fengApp.dispatchRulesCommand({ op: 'get' }).catch((error: unknown) => {
-      setProblem(messageOf(error));
+      setProblem(`没能读到分工规则：${messageOf(error)}`);
       setLoaded(true);
     });
     return off;
@@ -232,7 +270,7 @@ function useDispatchRules() {
           .dispatchRulesCommand({ op: 'set', data: toBackend(next) })
           .catch((error: unknown) => {
             waiters.current = waiters.current.filter((waiter) => waiter !== resolve);
-            resolve(messageOf(error));
+            resolve(`没能保存：${messageOf(error)}`);
           });
       }),
     [],
@@ -243,7 +281,7 @@ function useDispatchRules() {
     window.fengApp
       .dispatchRulesCommand({ op: 'preflight', request, running: {} })
       .catch((error: unknown) => {
-        setProblem(messageOf(error));
+        setProblem(`没能试算：${messageOf(error)}`);
       });
   }, []);
 
@@ -303,7 +341,9 @@ export function DispatchRules() {
         <div className="settings-field-text">
           <span className="settings-field-label">先派给谁、用哪个模型</span>
           <p className="settings-field-description">
-            {state.loaded ? '按任务标签挑成员，再按成员和标签选模型；每次派活前先预检' : '正在读…'}
+            {state.loaded
+              ? '按任务标签挑成员，再按成员和标签选模型；能先试算一件活会派给谁'
+              : '正在读…'}
           </p>
           {state.problem === '' ? null : (
             <p className="settings-field-error" role="alert">
@@ -346,7 +386,7 @@ export function DispatchRules() {
                     <option value={BUTLER}>风的管家</option>
                     {mainMembers.map((member) => (
                       <option key={member} value={member}>
-                        {member}
+                        {memberName(member)}
                       </option>
                     ))}
                   </select>
@@ -366,7 +406,7 @@ export function DispatchRules() {
                         <div className="dispatch-rule-card" key={member.memberId || index}>
                           <label>
                             成员
-                            <input value={member.memberId} readOnly />
+                            <input value={memberName(member.memberId)} readOnly />
                           </label>
                           <label>
                             擅长
@@ -387,7 +427,7 @@ export function DispatchRules() {
                           <label>
                             任务标签
                             <input
-                              value={member.tags.join('、')}
+                              value={tagNames(member.tags, draft.taskTags)}
                               onChange={(event) =>
                                 setDraft((current) => ({
                                   ...current,
@@ -395,10 +435,7 @@ export function DispatchRules() {
                                     at === index
                                       ? {
                                           ...item,
-                                          tags: event.target.value
-                                            .split(/[、,]/)
-                                            .map((tag) => tag.trim())
-                                            .filter(Boolean),
+                                          tags: tagIds(event.target.value, current.taskTags),
                                         }
                                       : item,
                                   ),
@@ -425,7 +462,7 @@ export function DispatchRules() {
                               />
                             </label>
                             <label>
-                              默认强度
+                              默认思考深度
                               <input
                                 value={member.defaultEffort}
                                 placeholder="不指定"
@@ -487,7 +524,7 @@ export function DispatchRules() {
                                   })
                                 }
                               />
-                              允许给自己开同一家模型的子对话
+                              允许它自己开同一家模型的子对话分头干
                             </label>
                           ) : null}
                         </div>
@@ -573,19 +610,13 @@ export function DispatchRules() {
                     <label>
                       命中标签
                       <input
-                        value={rule.tags.join('、')}
+                        value={tagNames(rule.tags, draft.taskTags)}
                         onChange={(event) =>
                           setDraft((current) => ({
                             ...current,
                             assignmentRules: current.assignmentRules.map((item, at) =>
                               at === index
-                                ? {
-                                    ...item,
-                                    tags: event.target.value
-                                      .split(/[、,]/)
-                                      .map((tag) => tag.trim())
-                                      .filter(Boolean),
-                                  }
+                                ? { ...item, tags: tagIds(event.target.value, current.taskTags) }
                                 : item,
                             ),
                           }))
@@ -615,7 +646,7 @@ export function DispatchRules() {
                               }))
                             }
                           />
-                          {member}
+                          {memberName(member)}
                         </label>
                       ))}
                     </fieldset>
@@ -682,14 +713,9 @@ export function DispatchRules() {
                     <label>
                       命中标签
                       <input
-                        value={rule.tags.join('、')}
+                        value={tagNames(rule.tags, draft.taskTags)}
                         onChange={(event) =>
-                          patchProposal(index, {
-                            tags: event.target.value
-                              .split(/[、,]/)
-                              .map((tag) => tag.trim())
-                              .filter(Boolean),
-                          })
+                          patchProposal(index, { tags: tagIds(event.target.value, draft.taskTags) })
                         }
                       />
                     </label>
@@ -708,7 +734,7 @@ export function DispatchRules() {
                               })
                             }
                           />
-                          {member}
+                          {memberName(member)}
                         </label>
                       ))}
                     </fieldset>
@@ -722,7 +748,7 @@ export function DispatchRules() {
                       >
                         {mainMembers.map((member) => (
                           <option key={member} value={member}>
-                            {member}
+                            {memberName(member)}
                           </option>
                         ))}
                       </select>
@@ -777,7 +803,7 @@ export function DispatchRules() {
                 </button>
               </details>
               <details>
-                <summary>模型路由</summary>
+                <summary>按任务选模型</summary>
                 {draft.modelRoutes.map((route, index) => (
                   <div className="dispatch-rule-card" key={route.id || index}>
                     <label>
@@ -795,26 +821,22 @@ export function DispatchRules() {
                       >
                         <option value="">所有成员</option>
                         {members.map((member) => (
-                          <option key={member}>{member}</option>
+                          <option key={member} value={member}>
+                            {memberName(member)}
+                          </option>
                         ))}
                       </select>
                     </label>
                     <label>
                       命中标签
                       <input
-                        value={route.tags.join('、')}
+                        value={tagNames(route.tags, draft.taskTags)}
                         onChange={(event) =>
                           setDraft((current) => ({
                             ...current,
                             modelRoutes: current.modelRoutes.map((item, at) =>
                               at === index
-                                ? {
-                                    ...item,
-                                    tags: event.target.value
-                                      .split(/[、,]/)
-                                      .map((tag) => tag.trim())
-                                      .filter(Boolean),
-                                  }
+                                ? { ...item, tags: tagIds(event.target.value, current.taskTags) }
                                 : item,
                             ),
                           }))
@@ -837,7 +859,7 @@ export function DispatchRules() {
                         />
                       </label>
                       <label>
-                        强度
+                        思考深度
                         <input
                           value={route.effort}
                           onChange={(event) =>
@@ -908,7 +930,7 @@ export function DispatchRules() {
                     }))
                   }
                 >
-                  加路由
+                  加一条
                 </button>
               </details>
               <details>
@@ -916,21 +938,18 @@ export function DispatchRules() {
                 <label>
                   默认成员先后
                   <input
-                    value={draft.defaultMemberOrder.join('、')}
+                    value={draft.defaultMemberOrder.map(memberName).join('、')}
                     onChange={(event) =>
                       setDraft((current) => ({
                         ...current,
-                        defaultMemberOrder: event.target.value
-                          .split(/[、,]/)
-                          .map((member) => member.trim())
-                          .filter(Boolean),
+                        defaultMemberOrder: memberIds(event.target.value),
                       }))
                     }
                   />
                 </label>
                 <div className="dispatch-rule-grid">
                   <label>
-                    任务卡最多字数
+                    每件任务说明最多几个字
                     <input
                       type="number"
                       min={1}
@@ -958,7 +977,7 @@ export function DispatchRules() {
                     />
                   </label>
                   <label>
-                    总并发上限
+                    全部成员同时最多干几件
                     <input
                       type="number"
                       min={1}
@@ -976,11 +995,11 @@ export function DispatchRules() {
                   </label>
                 </div>
                 <p className="settings-field-description">
-                  成员各自并发上限在「成员」里改，这里只改总上限。
+                  每个成员各自「同时最多干几件」在「成员」里改，这里只管全部加起来的上限。
                 </p>
               </details>
               <details open>
-                <summary>分配前预检</summary>
+                <summary>试试会派给谁</summary>
                 <label>
                   试一件活
                   <textarea
@@ -997,7 +1016,9 @@ export function DispatchRules() {
                   >
                     <option value="">按规则挑</option>
                     {members.map((member) => (
-                      <option key={member}>{member}</option>
+                      <option key={member} value={member}>
+                        {memberName(member)}
+                      </option>
                     ))}
                   </select>
                 </label>
@@ -1009,16 +1030,18 @@ export function DispatchRules() {
                     state.check({ text: testText, ...(testMember ? { memberId: testMember } : {}) })
                   }
                 >
-                  预检
+                  试算
                 </button>
                 {dirty ? (
-                  <p className="settings-field-description">先存好，再按存好的规则预检。</p>
+                  <p className="settings-field-description">先存好，再按存好的规则试算。</p>
                 ) : null}
                 {state.preflight === null ? null : (
                   <div className="dispatch-preflight" role="status">
                     <strong>{state.preflight.ok ? '可以派' : '不能派'}</strong>
                     <span>
-                      {state.preflight.plan.memberId ?? '没有成员'}
+                      {state.preflight.plan.memberId === null
+                        ? '没有成员'
+                        : memberName(state.preflight.plan.memberId)}
                       {state.preflight.plan.model ? ` · ${state.preflight.plan.model}` : ''}
                       {state.preflight.plan.queued ? ' · 排队' : ''}
                     </span>
@@ -1035,7 +1058,7 @@ export function DispatchRules() {
                 {state.problem === '' ? (
                   <span>{dirty ? '有没存的改动' : '已和存好的一致'}</span>
                 ) : (
-                  <span role="alert">没存上：{state.problem}</span>
+                  <span role="alert">{state.problem}</span>
                 )}
                 <button
                   type="button"

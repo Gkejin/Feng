@@ -24,7 +24,7 @@ const HANDLER_OF: Readonly<Record<ErrorActionKind, keyof ErrorNextStepHandlers>>
 };
 
 /** 没有管家对话时的那句话。 */
-export const NO_BUTLER_HINT = '还没有管家对话：先新建一个有「风」的帮手小组，再点这里';
+export const NO_BUTLER_HINT = '还没有和「风」的对话：先新建一个有「风」的帮手小组，再点这里';
 
 export function ErrorNextSteps({
   guidance,

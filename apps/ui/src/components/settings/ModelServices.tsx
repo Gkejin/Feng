@@ -130,7 +130,7 @@ export function ModelServices() {
       setProblem('');
       return next;
     } catch (error: unknown) {
-      setProblem(`模型服务清单没读到：${messageOf(error)}`);
+      setProblem(`没能读到模型服务清单：${messageOf(error)}`);
       return EMPTY;
     } finally {
       setLoaded(true);
@@ -141,13 +141,14 @@ export function ModelServices() {
     void refresh();
   }, [refresh]);
 
-  async function run(payload: Record<string, unknown>): Promise<boolean> {
+  /** failText 说没做成的是哪件事（「没能换模型」「没能删除服务」），后面接原因。 */
+  async function run(payload: Record<string, unknown>, failText: string): Promise<boolean> {
     try {
       await command(payload);
       await refresh();
       return true;
     } catch (error: unknown) {
-      setProblem(`没做成：${messageOf(error)}`);
+      setProblem(`${failText}：${messageOf(error)}`);
       return false;
     }
   }
@@ -187,7 +188,7 @@ export function ModelServices() {
         defaultLabel="默认（风自己的设置）"
         value={view.fengModel}
         choices={choices}
-        onChange={(choice) => void run({ op: 'choose', target: 'feng', choice })}
+        onChange={(choice) => void run({ op: 'choose', target: 'feng', choice }, '没能换模型')}
         problems={[...(problem === '' ? [] : [problem]), ...view.problems]}
         action={
           <button
@@ -224,7 +225,7 @@ export function ModelServices() {
                     disabled={removing}
                     onClick={() => {
                       setRemoving(true);
-                      void run({ op: 'remove', id: service.id })
+                      void run({ op: 'remove', id: service.id }, '没能删除服务')
                         .then(() => setConfirmRemove(''))
                         .finally(() => setRemoving(false));
                     }}
@@ -237,9 +238,11 @@ export function ModelServices() {
                 </div>
               ) : (
                 <div className="model-service-actions">
+                  {/* 每个服务一组同名按钮：读屏名带上服务名，连着念时分得清是哪个。 */}
                   <button
                     type="button"
                     className="btn"
+                    aria-label={`改${service.name}`}
                     onClick={() => setEditing(draftOf(service))}
                   >
                     改
@@ -248,6 +251,7 @@ export function ModelServices() {
                   <button
                     type="button"
                     className="link-btn"
+                    aria-label={`删除${service.name}`}
                     onClick={() => setConfirmRemove(service.id)}
                   >
                     删除
@@ -265,16 +269,16 @@ export function ModelServices() {
         defaultLabel="和风一样"
         value={view.butlerModel}
         choices={choices}
-        onChange={(choice) => void run({ op: 'choose', target: 'butler', choice })}
+        onChange={(choice) => void run({ op: 'choose', target: 'butler', choice }, '没能换模型')}
       />
       <ModelPicker
         settingKey="knowledge.embeddingModel"
-        label="按意思找笔记用的模型"
-        description="选了，笔记会分段发给它算"
+        label="资料库按意思找用的模型"
+        description="选了，资料库的笔记会分段发给这个服务，按意思也能找到；按用量收费的服务会产生费用"
         defaultLabel="不用，只按词找"
         value={view.knowledgeModel}
         choices={embeddingChoices}
-        onChange={(choice) => void run({ op: 'choose', target: 'knowledge', choice })}
+        onChange={(choice) => void run({ op: 'choose', target: 'knowledge', choice }, '没能换模型')}
       />
       {editing === null ? null : (
         <ServiceEditor
@@ -406,7 +410,7 @@ function ServiceEditor({
     let id = draft.id;
     if (id === '') {
       id = [...saved.services].sort((left, right) => right.secretRef - left.secretRef)[0]?.id ?? '';
-      if (id === '') throw new Error('服务存上了，但没拿到它的编号，请刷新后再试');
+      if (id === '') throw new Error('服务已存上，但没读回它的状态；关掉这个窗口再打开看看');
       patch({ id });
     }
     if (draft.apiKey.trim() !== '') {
@@ -431,12 +435,12 @@ function ServiceEditor({
         setResult(`连上了，取到 ${models.length} 个模型，勾上要用的再保存`);
       } else {
         setFailed(true);
-        setResult(text(test['reason']) || '没连上，原因不明');
+        setResult(text(test['reason']) || '没连上，也没收到原因；看看密钥、地址和网络，再试一次');
       }
       await onSaved();
     } catch (error: unknown) {
       setFailed(true);
-      setResult(`没做成：${messageOf(error)}`);
+      setResult(`没能连上：${messageOf(error)}`);
     } finally {
       setBusy('');
     }
@@ -450,7 +454,7 @@ function ServiceEditor({
       onClose();
     } catch (error: unknown) {
       setFailed(true);
-      setResult(`没存上：${messageOf(error)}`);
+      setResult(`没能保存：${messageOf(error)}`);
     } finally {
       setBusy('');
     }

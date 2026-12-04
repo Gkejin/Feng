@@ -47,7 +47,9 @@ function useFengRules(): { readonly state: FengRulesState; readonly write: Write
     });
     const timer = window.setTimeout(() => {
       setState((current) =>
-        current.kind === 'loading' ? { kind: 'failed', reason: '风的插件没有回话' } : current,
+        current.kind === 'loading'
+          ? { kind: 'failed', reason: '「风成员」插件没有回话，到设置的「插件」里看看它开着没有' }
+          : current,
       );
     }, READ_TIMEOUT_MS);
     api.memberFengCommand({ op: 'get' }).catch((error: unknown) => {
@@ -110,7 +112,7 @@ export function FengRules({ highlighted }: { readonly highlighted: boolean }) {
         </p>
         {restoreProblem === '' ? null : (
           <p className="settings-field-error" role="alert">
-            没存上：{restoreProblem}
+            没能回到上一版：{restoreProblem}
           </p>
         )}
       </div>
@@ -266,6 +268,10 @@ function FengRulesDialog({
                     <span className="feng-rules-diff-mark" aria-hidden="true">
                       {line.kind === 'added' ? '+' : line.kind === 'removed' ? '−' : ''}
                     </span>
+                    {/* 加减号读屏不念：另给一句只念不显示的，听得出这行是加的还是删的。 */}
+                    {line.kind === 'added' || line.kind === 'removed' ? (
+                      <span className="sr-only">{line.kind === 'added' ? '新增：' : '删去：'}</span>
+                    ) : null}
                     <span className="feng-rules-diff-text">{line.text}</span>
                   </li>
                 ))}
@@ -297,7 +303,7 @@ function FengRulesDialog({
               <p className="feng-rules-status">{changeText(change)}</p>
             ) : (
               <p className="feng-rules-status is-error" role="alert">
-                没存上：{problem}
+                没能保存：{problem}
               </p>
             )}
             <button type="button" className="btn" onClick={onClose}>

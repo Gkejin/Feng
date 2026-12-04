@@ -95,7 +95,9 @@ export function PlanCard({
         await revisePlan(plan!, reason);
       }
     } catch (failure: unknown) {
-      setError(`${action === 'execute' ? '按此执行' : '接着改'}没发出去：${messageOf(failure)}`);
+      setError(
+        `${action === 'execute' ? '没能按此执行' : '修改意见没发出去'}：${messageOf(failure)}`,
+      );
     } finally {
       setBusy(false);
     }
@@ -148,7 +150,7 @@ export function PlanCard({
         )}
         <p className="plan-held">
           {plan.held.length > 0
-            ? `已拦下 ${plan.held.length} 个写操作，点「按此执行」才做`
+            ? `已拦下 ${plan.held.length} 处文件改动，点「按此执行」才做`
             : '点「按此执行」前不会动文件'}
         </p>
         <div className="slip-actions plan-actions">

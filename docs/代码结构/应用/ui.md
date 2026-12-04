@@ -365,7 +365,7 @@
 | `healthRowOf(report, member)` | 函数 |  |
 | `installedState(row)` | 函数 |  |
 | `memberDescription(member, row)` | 函数 |  |
-| `dispatchSaveFailureMessage(reason)` | 函数 | 写入失败只给用户后果话；原始错误由调用方 console.error 留日志。 |
+| `dispatchSaveFailureMessage(reason)` | 函数 | 写入失败只给用户后果话；原始错误由调用方 console.error 留日志。在岗开关、同时最多干几件、定时休息都走这里，所以说「设置」不说「开关」。 |
 | `needsLogin(row)` | 函数 |  |
 
 ### `src/components/settings/ModelServices.tsx`
@@ -566,7 +566,7 @@
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `DispatchFailureOperation` | 类型 |  |
-| `dispatchFailureLabel(op, value)` | 函数 | 开关没生效：只出规格里的句式，原因由调用方接在后面。 |
+| `dispatchFailureLabel(op, value)` | 函数 | 开关没生效：一律「没能 + 按钮上的字」，原因由调用方接在后面。 |
 | `dispatchNoticeTone(kind)` | 函数 |  |
 
 ### `src/components/status/DispatchPause.tsx`
@@ -1016,7 +1016,7 @@
 | `sealText(label)` | 函数 | 印章上的字：中文取第一个字；英文多词取各词首字母（Claude Code → CC），单词取前两个字母。 |
 | `shortName(label)` | 函数 | 时间线左栏那一小格放不下长名字：去掉末尾括号里的注释（假成员（M5） → 假成员），全名放在提示里。 |
 | `senderNameParts(name)` | 函数 | 时间线左栏名字切段（规格 03 第 44 行）：英文按空格和小写接大写处切成词，词内不断；其余字符一个一段，中文在字间换行。AlexandriaMontgomery → Alexandria、Montgomery。 |
-| `memberDisplayName(candidate, memberId)` | 函数 | 成员显示名：名单里查不到（被移走或测试注入的假编号）时写「已移走的成员」，不露内部编号。 |
+| `memberDisplayName(candidate, memberId)` | 函数 | 成员显示名：名单里查不到（被移走或测试注入的假编号）时写「未知成员」（跟右栏任务中心同一个说法），不露内部编号。 |
 | `clock(at)` | 函数 | 消息旁边的时刻：14:26。 |
 | `dayLabel(at, now)` | 函数 | 列表里的日子：今天写时刻，昨天写「昨天」，今年写月-日，更早写年-月-日。 |
 | `nextRunLabel(at, now)` | 函数 | 下一次什么时候跑：今天、明天直接说，再往后写「12月2日 周三」，都带 24 小时制的钟点。系统的 toLocaleString 写出来是「11/30周一 18:30」，日期和星期挤在一起。 |

@@ -6,15 +6,6 @@ import { ErrorNextSteps } from './ErrorNextSteps';
 
 export type { CommandFailureView };
 
-const SAFE_CODES = new Set([
-  'PLUGIN_NOT_FOUND',
-  'COMMAND_FAILED',
-  'UNLOAD_BLOCKED',
-  'BASE_DISCONNECTED',
-  'BASE_NOT_READY',
-  'COMMAND_TIMEOUT',
-]);
-
 /** 交给管家的摘要：哪个插件、做什么没成、分到哪一类、脱敏后的原始信息。 */
 export function butlerSummary(failure: CommandFailureView, title: string): string {
   const verb = failure.action === 'plugin:load' ? '加载' : '卸载';
@@ -46,9 +37,6 @@ export function CommandFailureBanner({
       <span className="app-notice-text">
         <strong>{message}</strong>
       </span>
-      {SAFE_CODES.has(failure.code) ? (
-        <code className="state-code app-notice-detail">{failure.code}</code>
-      ) : null}
       <ErrorNextSteps
         guidance={guidance}
         labels={failure.code === 'PLUGIN_NOT_FOUND' ? { retry: '重试' } : {}}

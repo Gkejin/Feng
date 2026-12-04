@@ -21,7 +21,9 @@ export function LoginItemRow() {
         if (alive) setState(next);
       })
       .catch(() => {
-        if (alive) setState({ available: false, reason: '读不到开机启动的状态' });
+        if (alive) {
+          setState({ available: false, reason: '没能读到开机启动的状态，关掉设置再打开试试' });
+        }
       });
     return () => {
       alive = false;
@@ -33,7 +35,9 @@ export function LoginItemRow() {
     void window.fengApp
       .loginItemCommand({ op: 'set', openAtLogin })
       .then(setState)
-      .catch(() => setError(openAtLogin ? '没打开成，再试一次' : '没关掉，再试一次'))
+      .catch(() =>
+        setError(openAtLogin ? '没能打开开机启动，再试一次' : '没能关掉开机启动，再试一次'),
+      )
       .finally(() => setConfirming(false));
   };
 

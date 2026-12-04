@@ -70,7 +70,7 @@
 | [member-gemini](插件/member-gemini.md) | Gemini 命令行成员：会话彻底删掉后清掉它为用户目录里这个会话文件夹存的对话记录 | 无 | 无 |
 | [member-marvis](插件/member-marvis.md) | 只经驱动接口用本机调试端口驱动用户自己开的 Marvis 界面完成派活、取回答和确认；成员本身没有独立界面，成员状态、确认卡和通知都走基座成员栏、审批队列与通知中心。 | 无 | `settings:service` |
 | [member-registry](插件/member-registry.md) | 成员注册表：登记有哪些成员、各自怎么启动，派活和设置页都从这里认成员 | `registry` | 无 |
-| [memory](插件/memory.md) | 记忆后端：便签读写、撤销、容量、首句拼装、引用回链、同步、体检与会话复盘。 | `citations`、`compose` | `memory:store`、`memory:rules`、`settings:service` |
+| [memory](插件/memory.md) | 记忆管理：便签读写、撤销、容量、首句拼装、引用回链、同步、体检与会话复盘。 | `citations`、`compose` | `memory:store`、`memory:rules`、`settings:service` |
 | [model-services](插件/model-services.md) | 你自己接入模型服务商、填密钥、给管家和风各挑一个模型，风和成员就用你接的模型跑；不用自己接模型的用户可以把整个插件关掉，风照默认走。 | `service` | `settings:service`、`butler:secret` |
 | [plugin-host](插件/plugin-host.md) | 插件宿主进程：基座把每个插件的后端放进单独的进程里跑，进程被杀时插件开的东西跟着消失 | 无 | 无 |
 | [render-run](插件/render-run.md) | 执行条的数据：把成员的 ACP 事件整理成一步步的执行记录，带还原、编辑重发、按步重跑 | 无 | 无 |

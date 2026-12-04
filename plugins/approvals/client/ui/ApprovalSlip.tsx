@@ -103,7 +103,7 @@ export function ApprovalSlip({
     return (
       <section
         className={gone ? 'slip is-settled' : 'slip'}
-        aria-label={`${gone ? '没人等了' : '等你批准'}：${title}`}
+        aria-label={`${gone ? settledHead(status, expiredBy === 'restart') : '等你批准'}：${title}`}
       >
         <header className="slip-head">
           <span>{gone ? settledHead(status, expiredBy === 'restart') : '等你批准'}</span>
@@ -171,7 +171,18 @@ export function ApprovalSlip({
     try {
       await decide(card, allowed, allowed ? '' : reason, filled);
     } catch (failure: unknown) {
-      const verb = asking ? (allowed ? '同意' : '不同意') : allowed ? '批准' : '拒绝';
+      // 带表单的提问卡按钮叫「交回答案」「不答」，报错跟按钮走。
+      const verb = asking
+        ? fields.length > 0
+          ? allowed
+            ? '答案'
+            : '「不答」'
+          : allowed
+            ? '同意'
+            : '不同意'
+        : allowed
+          ? '批准'
+          : '拒绝';
       setError(`${verb}没发出去：${messageOf(failure)}`);
     } finally {
       setBusy(false);
@@ -235,7 +246,7 @@ export function ApprovalSlip({
     if (choice === '改参数') {
       const command = paramValue.trim();
       return command !== ''
-        ? { option: choice, patch: { option: choice, command }, detail: `把参数换成 ${command}` }
+        ? { option: choice, patch: { option: choice, command }, detail: `把命令换成 ${command}` }
         : null;
     }
     return files.length > 0
@@ -260,7 +271,7 @@ export function ApprovalSlip({
       setChoice('');
       setConfirmDelete(false);
     } catch (failure: unknown) {
-      setEditError(`改一步没发出去：${messageOf(failure)}`);
+      setEditError(`修改要求没发出去：${messageOf(failure)}`);
     } finally {
       setBusy(false);
     }
@@ -271,7 +282,7 @@ export function ApprovalSlip({
       className={settled ? 'slip is-settled' : isDelete && irreversible ? 'slip is-danger' : 'slip'}
       id={`slip-${card.approvalId}`}
       data-approval-id={card.approvalId}
-      aria-label={`${asking ? '等你回答' : '等你批准'}：${card.title}`}
+      aria-label={`${headWord}：${card.title}`}
       aria-busy={busy}
       onKeyDown={onSlipKey}
     >
@@ -284,14 +295,18 @@ export function ApprovalSlip({
           {asking || settled
             ? ''
             : merged > 1
-              ? `${merged} 件，涉及 ${card.paths.length} 个文件`
-              : `${isDelete ? '删' : '改'} ${card.paths.length} 个文件`}
+              ? card.paths.length > 0
+                ? `${merged} 件，涉及 ${card.paths.length} 个文件`
+                : `${merged} 件`
+              : card.paths.length > 0
+                ? `${isDelete ? '删' : '改'} ${card.paths.length} 个文件`
+                : ''}
         </span>
       </header>
       <div className="slip-body">
         <p className="slip-why">{card.why}</p>
         {!settled && card.readOnlyExited === true && (
-          <p className="slip-note">只读已经退出，还等你批</p>
+          <p className="slip-note">已经允许改文件了，这一步还要你批准</p>
         )}
         {!settled && (card.ifNot !== '' || card.alternative !== '') && (
           <p className="slip-note">{card.ifNot !== '' ? card.ifNot : card.alternative}</p>
@@ -353,13 +368,15 @@ export function ApprovalSlip({
                 <Icon name="file" small />
                 {isDelete ? '删除 ' : ''}
                 {card.paths.slice(0, PATHS_SHOWN).map(shortPath).join('、')}
-                {card.paths.length > PATHS_SHOWN ? ` +${card.paths.length - PATHS_SHOWN}` : ''}
+                {card.paths.length > PATHS_SHOWN
+                  ? `，另 ${String(card.paths.length - PATHS_SHOWN)} 个`
+                  : ''}
               </span>
             )}
             {card.workCopy !== '' && (
               <span title={card.workCopy}>
                 <Icon name="branch" small />
-                影响：{baseName(card.workCopy)}
+                改在 {baseName(card.workCopy)}
               </span>
             )}
             {!settled &&
@@ -414,7 +431,7 @@ export function ApprovalSlip({
                 asking
                   ? fields.length > 0
                     ? '不答的话说一句为什么，会发给成员，可留空'
-                    : '写下你的回答或理由，可留空'
+                    : '不同意的话说一句理由，会发给成员，可留空'
                   : '说一句理由，会发给成员，可留空'
               }
               value={reason}
@@ -472,7 +489,7 @@ export function ApprovalSlip({
                         {choice === '改参数' && (
                           <input
                             className="field-input slip-edit-input"
-                            aria-label="新的参数"
+                            aria-label="新的命令"
                             value={paramValue}
                             onChange={(event) => setParamValue(event.target.value)}
                           />
@@ -500,7 +517,7 @@ export function ApprovalSlip({
                               ))}
                             </ul>
                           ) : (
-                            <p className="slip-edit-hint">这张卡没有列出文件</p>
+                            <p className="slip-edit-hint">这一步没有列出文件</p>
                           ))}
                         <p className="slip-edit-hint">这次先不批，成员按你改的重新申请，还要你批</p>
                         <div className="slip-edit-buttons">
@@ -552,11 +569,15 @@ export function ApprovalSlip({
         )}
         {confirmDelete && (
           <div className="slip-confirm" role="group" aria-label="删除确认">
-            <span>删了就找不回来：{card.paths.join('、')}</span>
+            <span title={card.paths.join('\n')}>
+              {card.paths.length > 0
+                ? `删了就找不回来：${card.paths.map(shortPath).join('、')}`
+                : '删了就找不回来，确定要删吗？'}
+            </span>
             <button
               type="button"
               className="btn btn-danger"
-              title={`${approveKey} 删除`}
+              title="确认删除"
               disabled={busy}
               onClick={() => void submit(true)}
             >

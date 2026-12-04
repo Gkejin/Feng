@@ -101,11 +101,11 @@ export function senderNameParts(name: string): { readonly text: string; readonly
   return parts;
 }
 
-/** 成员显示名：名单里查不到（被移走或测试注入的假编号）时写「已移走的成员」，不露内部编号。 */
+/** 成员显示名：名单里查不到（被移走或测试注入的假编号）时写「未知成员」（跟右栏任务中心同一个说法），不露内部编号。 */
 export function memberDisplayName(candidate: string, memberId = ''): string {
   const trimmed = candidate.trim();
   if (trimmed === '' || (memberId !== '' && trimmed === memberId)) {
-    return '已移走的成员';
+    return '未知成员';
   }
   return trimmed;
 }

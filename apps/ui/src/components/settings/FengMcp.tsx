@@ -42,7 +42,9 @@ export function FengMcp({ highlighted }: { readonly highlighted: boolean }) {
     });
     const timer = window.setTimeout(() => {
       setState((current) =>
-        current.kind === 'loading' ? { kind: 'failed', reason: '风的插件没有回话' } : current,
+        current.kind === 'loading'
+          ? { kind: 'failed', reason: '「风成员」插件没有回话，到设置的「插件」里看看它开着没有' }
+          : current,
       );
     }, READ_TIMEOUT_MS);
     api.memberFengCommand({ op: 'mcpGet' }).catch((error: unknown) => {
@@ -85,7 +87,7 @@ export function FengMcp({ highlighted }: { readonly highlighted: boolean }) {
         </p>
         {problem === '' ? null : (
           <p className="settings-field-error" role="alert">
-            没改成：{problem}
+            没能改开关：{problem}
           </p>
         )}
       </div>

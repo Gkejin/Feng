@@ -20,7 +20,7 @@ export function useUserThemes(active = true): {
         setThemes(list);
         setReadError('');
       })
-      .catch((error: unknown) => setReadError(`主题文件夹没读到：${messageOf(error)}`));
+      .catch((error: unknown) => setReadError(`没能读到主题文件夹：${messageOf(error)}`));
   }, []);
   useEffect(() => {
     if (!active) return;

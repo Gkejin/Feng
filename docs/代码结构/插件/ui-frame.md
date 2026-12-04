@@ -12,7 +12,7 @@ ui-frame 把 iframe 面板声明给宿主、提供插件侧消息桥 SDK，并�
 
 | 项 | 值 |
 | --- | --- |
-| 名称 | 界面框架 |
+| 名称 | 基础界面 |
 | 后端入口 | `server/index.mjs` |
 | 前端入口 | `client/index.mjs` |
 | 提供的服务 | `slots` |

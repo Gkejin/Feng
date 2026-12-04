@@ -12,7 +12,7 @@
 
 | 项 | 值 |
 | --- | --- |
-| 名称 | 任务板后端 |
+| 名称 | 任务中心 |
 | 后端入口 | `server/index.mjs` |
 | 前端入口 | `client/index.mjs` |
 | 提供的服务 | `center` |
@@ -63,7 +63,7 @@
 | `blockedDetail(center, task, memberId, viewIndex)` | 函数 | 排队为什么还没开始，按种类给：kind 和 blockedReason 的拦截顺序一致， refs 是卡住它的那几件（依赖没做完的、作废的依赖、占着文件的那件）。不看 paused：暂停是整个任务中心的状态，不是某一件自己的原因，右栏另说。 viewIndex 是 viewCenter 一次建好的上级索引；别处单件调用不传，照旧现扫全表。 |
 | `blockedReason(center, task, memberId, viewIndex)` | 函数 | 依赖都做完了、写范围没被占、没暂停、点名点的是它，才轮得到它领。 viewIndex 同 blockedDetail：viewCenter 传建好的索引，别处不传就现扫。 |
 | `followUpOf(center, taskId, memberId)` | 函数 | 刚验收完的这件之后，哪件接着在同一个会话里做：排在它后面（依赖它）、轮得到这个成员、调度没要新会话。「接着」（continue）一律接；「看情况」（auto）要同一个仓库、都只读或写同一批文件，上下文缓存才用得上。 |
-| `claim(center, actor, input, now)` | 函数 | 领一件：派活程序替成员领。同一个会话手上有活就不能再领。 |
+| `claim(center, actor, input, now)` | 函数 | 领一件：派活程序替成员领。同一个会话手上有活就不能再领。入参带 manual:true 的是点名派（用户或主助手按编号点名要它做），暂停只挡自动派，不挡这一种。 |
 | `startBySelf(center, actor, input, now)` | 函数 | 主会话（Claude、Antigravity 这类直接和用户对话的）自己接下一件：标成「进行中」并写明是谁，别的成员就领不到它，也领不到写范围撞上的活；再调一次就是报一声进展、续上。用户 2026-12-02：「以后所有AI做任务都要跟着任务中心来，并且要有及时跟进每个任务的状态，免得不同AI执行的时候产生冲突或造成误导。」暂停只挡成员自动领，不挡主会话自己做。做完用 accept 带 note 打勾，做不下去用 reassign 放回队里。 |
 | `current(center, actor, input)` | 函数 | 辅助蜂群再看一遍手上这件的任务卡：上下文压缩过、记不清要改哪里时用。不改任何东西。 |
 | `requeue(center, actor, input, now)` | 函数 | 派活把进行中的放回队里，不算谁失败：会话不在了（应用重启过、会话被关）、接着做没接上。退回次数照留，下一个领到的人从任务卡里看得到上次没过的原因。 |

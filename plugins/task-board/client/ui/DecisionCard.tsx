@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import {
   clock,
-  memberDisplayName,
+  messageOf,
   shortPath,
   useHost,
   useMemberLook,
@@ -57,6 +57,7 @@ export function DecisionCard({ decisionId }: { decisionId: string }) {
 
   const [last, setLast] = useState<{ optionId: string; option: DecisionOptionItem } | null>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
+  const hintId = useId();
   const shownId = useRef('');
 
   useEffect(() => {
@@ -83,7 +84,10 @@ export function DecisionCard({ decisionId }: { decisionId: string }) {
   }
 
   const option = decision.options.find((item) => item.id === selected) ?? null;
-  const asker = memberDisplayName(lookOf(task.memberIds[0] ?? '').label, task.memberIds[0] ?? '');
+  // 查不到提问的成员时不 @ 人，免得发给一个不存在的名字。
+  const askerId = task.memberIds[0] ?? '';
+  const askerLabel = lookOf(askerId).label.trim();
+  const mention = askerLabel !== '' && askerLabel !== askerId ? `@${askerLabel} ` : '';
 
   async function submit(target: DecisionOptionItem): Promise<void> {
     if (busy || decision === null) return;
@@ -93,7 +97,7 @@ export function DecisionCard({ decisionId }: { decisionId: string }) {
     try {
       await resolveTaskBoardDecision({ decisionId: decision.id, optionId: target.id }, host);
     } catch (failure: unknown) {
-      setError(`没能定下来：${failure instanceof Error ? failure.message : String(failure)}`);
+      setError(`没能定下来：${messageOf(failure)}`);
     } finally {
       setBusy(false);
     }
@@ -174,18 +178,23 @@ export function DecisionCard({ decisionId }: { decisionId: string }) {
               className="btn btn-primary"
               ref={primaryRef}
               disabled={busy || option === null}
+              aria-describedby={option === null ? hintId : undefined}
               onClick={() => {
                 if (option !== null) void submit(option);
               }}
             >
               按这个做
             </button>
-            {option === null && <span className="decision-hint">先选一个</span>}
+            {option === null && (
+              <span className="decision-hint" id={hintId}>
+                先选一个
+              </span>
+            )}
           </span>
           <button
             type="button"
             className="link-btn decision-fallback"
-            onClick={() => askInGroup(`@${asker} 关于「${decision.question}」：`)}
+            onClick={() => askInGroup(`${mention}关于「${decision.question}」：`)}
           >
             都不合适，回小组里说
           </button>

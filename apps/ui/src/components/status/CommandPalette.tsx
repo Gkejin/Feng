@@ -203,7 +203,7 @@ export function CommandPalette({
               className="command-palette-input"
               type="text"
               role="combobox"
-              aria-label="搜命令"
+              aria-label="搜你想做的事"
               aria-expanded="true"
               aria-controls={listId}
               aria-activedescendant={current >= 0 ? optionId(current) : undefined}
@@ -249,10 +249,10 @@ export function CommandPalette({
             </form>
           ) : matches.length === 0 ? (
             <p className="command-palette-empty" role="status">
-              没有叫「{query.trim()}」的命令。换一个词试试：{HINTS.join('、')}。
+              没找到和「{query.trim()}」有关的操作。换一个词试试：{HINTS.join('、')}。
             </p>
           ) : (
-            <ul className="command-palette-list" id={listId} role="listbox" aria-label="命令">
+            <ul className="command-palette-list" id={listId} role="listbox" aria-label="可以做的事">
               {matches.map((item, index) => (
                 <li
                   key={item.id}

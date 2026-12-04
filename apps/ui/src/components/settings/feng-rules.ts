@@ -34,12 +34,13 @@ export function fengRulesFrom(
   preview?: FengPromptPreview,
 ): FengRulesState {
   const mine = sections.find((section) => section.name === MINE_SECTION);
+  // 缺段、缺文件都是风自带的规矩文件不全：说后果和怎么办，不露清单、段名这些内部结构。
   if (mine === undefined) {
-    return { kind: 'failed', reason: `清单里没有「${MINE_SECTION}」这一段` };
+    return { kind: 'failed', reason: '风自带的规矩文件不全，重启风试试，还不行就重装一次' };
   }
   const missing = sections.find((section) => section.missing === true);
   if (missing !== undefined) {
-    return { kind: 'failed', reason: `「${missing.name}」那份文件不在了` };
+    return { kind: 'failed', reason: '风自带的规矩文件少了一份，重启风试试，还不行就重装一次' };
   }
   const builtIn = joinSystemPrompt(
     sections.filter((section) => section !== mine).map((section) => section.text),

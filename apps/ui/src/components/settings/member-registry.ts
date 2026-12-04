@@ -89,15 +89,18 @@ export function memberDescription(member: RegistryMember, row: MemberHealthRowVi
   return member.duty + '；现在能干活';
 }
 
-/** 写入失败只给用户后果话；原始错误由调用方 console.error 留日志。 */
+/**
+ * 写入失败只给用户后果话；原始错误由调用方 console.error 留日志。
+ * 在岗开关、同时最多干几件、定时休息都走这里，所以说「设置」不说「开关」。
+ */
 export function dispatchSaveFailureMessage(reason: unknown): string {
   const text = reason instanceof Error ? reason.message : String(reason);
   const upper = text.toUpperCase();
   if (upper.includes('ENOENT') || text.includes('文件不在')) {
-    return '成员配置文件不见了，开关回到了原来的样子。';
+    return '成员配置文件不见了，这次改动没存上，设置已恢复原样。';
   }
   if (upper.includes('EACCES') || upper.includes('EPERM') || text.includes('权限')) {
-    return '没有权限写成员配置文件，开关回到了原来的样子。';
+    return '没有权限写成员配置文件，这次改动没存上，设置已恢复原样。';
   }
   if (
     upper.includes('EEXIST') ||
@@ -105,9 +108,9 @@ export function dispatchSaveFailureMessage(reason: unknown): string {
     text.includes('正被别的程序占着') ||
     text.includes('正被别处写')
   ) {
-    return '成员配置文件正被别的程序占着，开关回到了原来的样子。';
+    return '成员配置文件正被别的程序占着，这次改动没存上，设置已恢复原样；稍等一会儿再改一次。';
   }
-  return '成员配置没写进去，开关回到了原来的样子。';
+  return '成员配置没写进去，这次改动没存上，设置已恢复原样；稍后再改一次。';
 }
 
 export function needsLogin(row: MemberHealthRowView | null): boolean {

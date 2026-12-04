@@ -12,7 +12,7 @@
 
 | 项 | 值 |
 | --- | --- |
-| 名称 | 成员注册表 |
+| 名称 | 成员管理 |
 | 后端入口 | `server/index.mjs` |
 | 前端入口 | `client/index.mjs` |
 | 提供的服务 | `registry` |

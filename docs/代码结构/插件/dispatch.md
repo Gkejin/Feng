@@ -12,7 +12,7 @@
 
 | 项 | 值 |
 | --- | --- |
-| 名称 | 主脑派活后端 |
+| 名称 | 派活 |
 | 后端入口 | `server/index.mjs` |
 | 前端入口 | `client/index.mjs` |
 | 提供的服务 | `service` |

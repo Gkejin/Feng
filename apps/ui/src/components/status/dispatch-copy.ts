@@ -1,10 +1,10 @@
 export type DispatchFailureOperation = 'pause' | 'resume' | 'setReadOnly';
 
-/** 开关没生效：只出规格里的句式，原因由调用方接在后面。 */
+/** 开关没生效：一律「没能 + 按钮上的字」，原因由调用方接在后面。 */
 export function dispatchFailureLabel(op: DispatchFailureOperation, value?: boolean): string {
-  if (op === 'pause') return '没暂停成';
-  if (op === 'resume') return '没恢复成';
-  return value === true ? '没能禁止改文件' : '没能恢复改文件';
+  if (op === 'pause') return '没能全部暂停';
+  if (op === 'resume') return '没能全部继续';
+  return value === true ? '没能禁止改文件' : '没能允许改文件';
 }
 
 /**

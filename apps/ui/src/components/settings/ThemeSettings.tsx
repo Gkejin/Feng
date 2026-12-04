@@ -37,6 +37,18 @@ function modeValue(value: unknown): ThemeMode {
   return THEME_MODES.includes(value as ThemeMode) ? (value as ThemeMode) : 'system';
 }
 
+/** 启动时读坏的那项现在用的值，按界面上的叫法说（主题包名、浅色深色），不露内部取值。 */
+function valueLabel(key: string, value: unknown): string {
+  if (key === 'theme' && THEME_MODES.includes(value as ThemeMode)) {
+    return MODE_LABELS[value as ThemeMode];
+  }
+  if (key === 'theme.package') {
+    const found = THEME_PACKAGE_DEFINITIONS.find((item) => item.id === value);
+    if (found !== undefined) return found.label;
+  }
+  return '默认值';
+}
+
 /** 外观组保留三段式字段外壳；主题包用卡片展示每套介绍，明暗仍存旧 theme 值。 */
 export function ThemeSettings({
   values,
@@ -70,8 +82,7 @@ export function ThemeSettings({
         )}
         {startup === undefined ? null : (
           <p className="settings-field-startup" data-testid={'settings-field-startup-' + key}>
-            刚才读到的是 {typeof startup.badValue === 'string' ? startup.badValue : '无效值'}
-            ，现在用的是 {typeof startup.value === 'string' ? startup.value : '默认值'}
+            刚才读出来的值不对，现在用的是「{valueLabel(key, startup.value)}」
           </p>
         )}
       </>
@@ -123,6 +134,7 @@ export function ThemeSettings({
                 type="button"
                 className="link-btn settings-restore-link"
                 data-testid="settings-restore-theme.package"
+                aria-label="恢复默认主题包"
                 onClick={() => onRestoreKey('theme.package')}
               >
                 恢复
@@ -187,6 +199,7 @@ export function ThemeSettings({
                 type="button"
                 className="link-btn settings-restore-link"
                 data-testid="settings-restore-theme"
+                aria-label="恢复默认明暗模式"
                 onClick={() => onRestoreKey('theme')}
               >
                 恢复
@@ -219,8 +232,9 @@ export function ThemeSettings({
         {/* 颜色、字号、间距和圆角在「边看边改」面板里改：设置页盖着整个窗口，看不到别的页面。 */}
         <div className="settings-field" data-settings-key="theme.overrides">
           <div className="settings-field-text">
+            {/* 这一项和打开的面板同叫「边看边改」，按钮只写「打开」，不在相邻两处用两个名字。 */}
             <span className="settings-field-label">
-              实时改设计
+              边看边改
               {modified.has('theme.overrides') ? (
                 <span className="settings-modified-tag">已改</span>
               ) : null}
@@ -237,7 +251,7 @@ export function ThemeSettings({
                 className="link-btn settings-restore-link"
                 onClick={() => onRestoreKey('theme.overrides')}
               >
-                恢复主题包
+                清除自定义调整
               </button>
             ) : null}
             {onOpenDesignPanel === undefined ? null : (
@@ -246,9 +260,10 @@ export function ThemeSettings({
                 className="btn"
                 data-testid="settings-open-design-panel"
                 data-deeplink-focus=""
+                aria-label="打开边看边改面板"
                 onClick={onOpenDesignPanel}
               >
-                边看边改
+                打开
               </button>
             )}
           </div>

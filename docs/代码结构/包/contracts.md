@@ -806,7 +806,7 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | `DISABLED_PLUGINS_SETTING_KEY` | 常量 | 正式插件停用清单：值是插件编号数组，空数组表示不停用任何插件。 |
 | `QUICK_ASK_SETTING_KEY` | 常量 | 随手问全局快捷键的设置键与默认值；外壳启动时按它注册，设置里改了就重新注册。 |
 | `DEFAULT_QUICK_ASK_ACCELERATOR` | 常量 |  |
-| `PROTECTED_PLUGIN_IDS` | 常量 | 安全模式必须保留的基础插件。即使设置里误写进停用清单，装载时也要忽略。 ui-frame 是内核界面框架，对应安全模式里的「内核」。 |
+| `PROTECTED_PLUGIN_IDS` | 常量 | 安全模式必须保留的基础插件。即使设置里误写进停用清单，装载时也要忽略。 ui-frame 现在界面上叫「基础界面」。 |
 | `SettingSource` | 类型 |  |
 | `SettingKind` | 类型 |  |
 | `THEME_MODES` | 常量 | 明暗模式保留旧设置值；system 由渲染进程按当前主题包解析成 light 或 dark。 |

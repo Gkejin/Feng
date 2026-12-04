@@ -110,8 +110,8 @@ const DISPATCH_INDEX = [
   {
     key: 'dispatch.marvis.limit',
     groupName: '成员',
-    name: '并发上限',
-    aliases: ['Marvis上限', 'Marvis并发'],
+    name: '同时最多干几件',
+    aliases: ['并发上限', 'Marvis上限', 'Marvis并发'],
   },
   {
     key: 'dispatch.marvis.rest',
@@ -149,8 +149,8 @@ const DISPATCH_INDEX = [
   {
     key: 'knowledge.embeddingModel',
     groupName: '模型服务',
-    name: '知识问答按意思找用的模型',
-    aliases: ['按意思找', '嵌入模型', '向量模型'],
+    name: '资料库按意思找用的模型',
+    aliases: ['按意思找', '知识问答按意思找用的模型', '嵌入模型', '向量模型'],
   },
   // 风改自己的两处：各有专门的界面，不在通用声明里，搜索单列。
   {
@@ -496,7 +496,7 @@ export function SettingsPage({
           return window.fengApp.patchSettings({ 'plugins.disabled': next });
         })
         .catch((error: unknown) => {
-          flash(`插件开关没改成：${messageOf(error)}`);
+          flash(`没能改插件开关：${messageOf(error)}`);
         });
     },
     [flash],
@@ -526,15 +526,18 @@ export function SettingsPage({
           taskComplete: false,
         });
         // 壳侧同一套判定（永不 / 后台才弹 / 免打扰），测试环境只记假通知，不真弹。
-        const blocked =
-          mode === 'never' ||
-          (mode === 'background' && !background) ||
-          isQuietNow(values['notify.quietHours']);
+        // 没弹的原因按判定顺序说：永不在前，窗口在前面挡住「只在后台提醒」其次，最后才是免打扰。
+        const blockedReason =
+          mode === 'never'
+            ? '没弹：设成了从不'
+            : mode === 'background' && !background
+              ? '没弹：设成了只在后台提醒，现在窗口正开在前面'
+              : isQuietNow(values['notify.quietHours'])
+                ? '没弹：现在是免打扰时段'
+                : '';
         setNotifyResult(
-          blocked
-            ? mode === 'never'
-              ? '没弹：设成了从不'
-              : '没弹：现在是免打扰时段'
+          blockedReason !== ''
+            ? blockedReason
             : values['notify.sound'] === true
               ? '弹了系统通知，响了一声'
               : '弹了系统通知，没响',
@@ -681,7 +684,8 @@ export function SettingsPage({
           </div>
           {startupProblems.length > 0 ? (
             <div className="settings-startup-banner" role="alert">
-              有 {startupProblems.length} 项设置没存上，已退回上次能用的值
+              有 {startupProblems.length} 项设置读出来不对，已退回上次能用的值
+              {/* 按钮写设置项的名字：好几项时并排一串「定位」，看和读屏都分不清哪个对哪项。 */}
               {startupProblems.map((problem) => (
                 <button
                   key={problem.key}
@@ -690,7 +694,7 @@ export function SettingsPage({
                   data-testid={'settings-bad-locate-' + problem.key}
                   onClick={() => locateProblem(problem)}
                 >
-                  定位
+                  {settingTitleOf(problem.key)}
                 </button>
               ))}
             </div>
@@ -725,12 +729,15 @@ export function SettingsPage({
           ) : null}
           {restoreError !== '' ? (
             <p className="settings-field-error" role="alert">
-              没存上：{restoreError}
+              没能恢复：{restoreError}
             </p>
           ) : null}
           {snapshotPath !== '' ? (
             <div className="settings-restore-bar" role="status" data-testid="settings-restore-bar">
-              <span>已恢复全部默认，原来的设置存在 {snapshotPath}</span>
+              {/* 整条路径只放悬停提示：正文露本机绝对路径，普通使用者看不懂也用不上。 */}
+              <span title={snapshotPath}>
+                已恢复全部默认，原来的设置另存了一份，点「还原」能换回来
+              </span>
               <button
                 type="button"
                 className="link-btn"
@@ -816,7 +823,9 @@ export function SettingsPage({
               <Slot name="settings.section" />
               <section className="settings-danger" data-testid="settings-danger-zone">
                 <h2 className="settings-danger-title">恢复全部默认</h2>
-                <p className="settings-danger-note">会先把现在的设置存一份快照，能一键还原</p>
+                <p className="settings-danger-note">
+                  恢复前会先把现在的设置另存一份，不满意能一键还原
+                </p>
                 <button
                   type="button"
                   className="settings-danger-button"
@@ -839,12 +848,12 @@ export function SettingsPage({
                   <LoginItemRow />
                   {[
                     {
-                      label: '程序在哪',
+                      label: '程序文件夹',
                       path: aboutPaths.program,
                       testId: 'settings-about-program',
                     },
-                    { label: '数据在哪', path: aboutPaths.data, testId: 'settings-about-data' },
-                    { label: '日志在哪', path: aboutPaths.logs, testId: 'settings-about-logs' },
+                    { label: '数据文件夹', path: aboutPaths.data, testId: 'settings-about-data' },
+                    { label: '日志文件夹', path: aboutPaths.logs, testId: 'settings-about-logs' },
                   ].map((row) => (
                     <div className="settings-about-row" key={row.testId}>
                       <dt>{row.label}</dt>
@@ -871,12 +880,15 @@ export function SettingsPage({
                                 : window.fengApp.previewOpenExternal({ path: row.path });
                             void open
                               .then((ok) => {
-                                if (ok === false) flash(`没打开：${row.label}`);
+                                if (ok === false) {
+                                  flash(`没能打开${row.label}，可以照左边写的位置自己打开`);
+                                }
                               })
                               .catch((error: unknown) => {
-                                flash(`没打开：${messageOf(error)}`);
+                                flash(`没能打开${row.label}：${messageOf(error)}`);
                               });
                           }}
+                          aria-label={`打开${row.label}`}
                         >
                           打开
                         </button>

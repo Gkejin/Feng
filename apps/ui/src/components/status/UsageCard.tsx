@@ -46,7 +46,7 @@ const TASK_BOARD_USAGE = serviceRef<{ readonly store: StoreApi<UsageBoardData> }
 );
 const EMPTY_USAGE_STORE = createStore<UsageBoardData>(() => ({ usageByGroup: [] }));
 
-/** 成员显示名跟界面别处同一套：先看成员注册表，再看各群名单；都查不到写「已移走的成员」，不露内部编号。 */
+/** 成员显示名跟界面别处同一套：先看成员注册表，再看各群名单；都查不到写「未知成员」，不露内部编号。 */
 function useMemberName(): (memberId: string) => string {
   const look = useMemberLook(useService(WORKSPACE));
   return (memberId) => memberDisplayName(look(memberId).label, memberId);
@@ -57,14 +57,14 @@ export function contextLine(
   noUsage: boolean,
 ): { title: string; hint: string; value: number | null; estimated: boolean } {
   if (noUsage && !row?.reported)
-    return { title: '没报 token 数', hint: '', value: null, estimated: false };
+    return { title: '没报对话容量', hint: '', value: null, estimated: false };
   if (!row?.reported)
     return { title: '这个成员还没报过对话容量', hint: '', value: null, estimated: false };
   const value = percent(row);
   if (value === null)
     return { title: '这个成员还没报过对话容量', hint: '', value: null, estimated: false };
   return {
-    title: row.estimated ? '对话容量 约' + value + '%（估算）' : '对话容量 ' + value + '%',
+    title: '对话容量 ' + value + '%' + estimatedMark(row.estimated),
     hint: '已用 ' + formatCount(row.used) + ' / 共 ' + formatCount(row.size),
     value,
     estimated: row.estimated,
@@ -222,8 +222,16 @@ function formatCosts(costs: CostBuckets): string {
         ? formatUsageCost(amount, '').replace(/^花费 /, '')
         : formatUsageCost(amount, currency).replace(/^花费 /, ''),
     );
-  if (parts.length === 0) return '没报花费';
+  if (parts.length === 0) return NO_COST;
   return parts.length === 1 ? '花费 ' + parts[0] : '多币种：' + parts.join(' + ');
+}
+
+const NO_COST = '没报花费';
+
+/** 花费那一截：没报花费时不再接「（估算）」，免得出现「没报花费（估算）」。 */
+function costText(costs: CostBuckets, estimated: boolean): string {
+  const text = formatCosts(costs);
+  return text === NO_COST ? text : text + estimatedMark(estimated);
 }
 
 /** 有 token 时按占用比；整页只有花费时按花费比，避免条全空。 */
@@ -296,7 +304,7 @@ function UsageBoard({
                 <span className="usage-group-total">
                   {group.tokenReported
                     ? '占用 ' + formatCount(group.used) + estimatedMark(group.estimated)
-                    : '没报 token 数'}
+                    : '没报用量'}
                 </span>
               </button>
               <div className="usage-group-bar" role="presentation">
@@ -306,10 +314,7 @@ function UsageBoard({
                   }}
                 />
               </div>
-              <p className="usage-group-cost">
-                {formatCosts(group.costs)}
-                {group.estimated ? estimatedMark(true) : ''}
-              </p>
+              <p className="usage-group-cost">{costText(group.costs, group.estimated)}</p>
               {expanded === group.groupId && (
                 <div className="usage-members">
                   {group.members.map((member) => (
@@ -328,10 +333,9 @@ function UsageBoard({
                       <span className="usage-member-value">
                         {member.tokenReported
                           ? formatCount(member.used) + estimatedMark(member.estimated)
-                          : '没报 token 数'}
+                          : '没报用量'}
                         {' · '}
-                        {formatCosts(member.costs)}
-                        {member.estimated ? estimatedMark(true) : ''}
+                        {costText(member.costs, member.estimated)}
                       </span>
                     </div>
                   ))}

@@ -81,11 +81,12 @@ export function CenterSwitches({
             run(
               'all',
               () => host.dispatch.command(allPaused ? 'resume' : 'pause', {}),
-              allPaused ? '没能恢复' : '没能全部暂停',
+              allPaused ? '没能全部继续' : '没能全部暂停',
             )
           }
         >
-          {allPaused ? '恢复' : '暂停'}
+          {/* 开着时按钮跟底栏、命令面板同叫「全部继续」；关着时前面已写「全部暂停：关」，按钮只写「暂停」。 */}
+          {allPaused ? '全部继续' : '暂停'}
         </button>
         <span className="tc-switch-hint">
           {allPaused ? '成员都停着，排队的不动' : '停新派，在跑的也停'}

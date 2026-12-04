@@ -144,7 +144,7 @@ export function DispatchReadOnlyState({ actions }: { readonly actions: DispatchP
     <span className="dispatch-state">
       已禁止改文件
       {actions.readOnlyStoppedMembers.length > 0
-        ? ` · 已停 ${actions.readOnlyStoppedMembers.length} 个`
+        ? ` · 已停 ${actions.readOnlyStoppedMembers.length} 个成员`
         : ''}
     </span>
   );
@@ -167,7 +167,7 @@ export function DispatchPauseButton({
       disabled={actions.pending}
       onClick={() => void actions.resume()}
     >
-      恢复
+      全部继续
     </button>
   ) : (
     <button
@@ -202,11 +202,11 @@ export function DispatchReadOnlyButton({
     <button
       type="button"
       className="dispatch-pause-btn dispatch-readonly-btn is-exit"
-      aria-label={actions.readOnlyPending ? '已排队' : '允许改文件'}
+      aria-label={actions.readOnlyPending ? '允许改文件已排队，全部继续后生效' : '允许改文件'}
       aria-pressed="true"
       title={
         actions.readOnlyPending
-          ? '已排队，恢复后生效'
+          ? '已排队，全部继续后生效'
           : actions.readOnlyStoppedMembers.length === 0
             ? '允许改文件'
             : `允许改文件；这几个成员没法禁止，已停：${actions.readOnlyStoppedMembers.join('、')}`
@@ -220,14 +220,14 @@ export function DispatchReadOnlyButton({
     <button
       type="button"
       className="dispatch-pause-btn dispatch-readonly-btn"
-      aria-label={actions.readOnlyPending ? '已排队' : '禁止改文件'}
+      aria-label={actions.readOnlyPending ? '禁止改文件已排队，全部继续后生效' : '禁止改文件'}
       aria-pressed="false"
       title={
         actions.readOnlyPending
-          ? '已排队，恢复后生效'
+          ? '已排队，全部继续后生效'
           : actions.readOnlyStoppedMembers.length === 0
-            ? '让成员只能读，写操作一件件送你批'
-            : `让成员只能读，写操作一件件送你批；这几个成员没法禁止，已停：${actions.readOnlyStoppedMembers.join('、')}`
+            ? '不让成员直接改文件，每次改动都先问你'
+            : `不让成员直接改文件，每次改动都先问你；这几个成员没法禁止，已停：${actions.readOnlyStoppedMembers.join('、')}`
       }
       disabled={actions.pending || actions.readOnlyPending}
       onClick={() => void actions.setReadOnly(true)}

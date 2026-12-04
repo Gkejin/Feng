@@ -8,7 +8,8 @@ import { controlledFileCommand, messageOf } from '../../host';
  */
 export function FengMagpie({ highlighted }: { readonly highlighted: boolean }) {
   const [copied, setCopied] = useState(false);
-  const [problem, setProblem] = useState('');
+  // null：没出错；空串：没复制成，壳没给原因。
+  const [problem, setProblem] = useState<string | null>(null);
   const labelId = useId();
   // 「Magpie 换模型」是可选的内置插件：在设置的插件里关掉了，这一行就不出现。
   const [pluginOn, setPluginOn] = useState(true);
@@ -28,11 +29,11 @@ export function FengMagpie({ highlighted }: { readonly highlighted: boolean }) {
 
   async function copy(): Promise<void> {
     setCopied(false);
-    setProblem('');
+    setProblem(null);
     try {
       const result = await controlledFileCommand('Magpie插件', '风', 'copyPath');
       if (!result.ok) {
-        setProblem(result.reason ?? '没成功');
+        setProblem(result.reason ?? '');
         return;
       }
       setCopied(true);
@@ -56,9 +57,9 @@ export function FengMagpie({ highlighted }: { readonly highlighted: boolean }) {
             ? '已复制：到 Magpie 的 Plugins（插件）→ Add a plugin（添加插件）粘贴这个位置'
             : '先点「复制位置」，再到 Magpie 的 Plugins（插件）→ Add a plugin（添加插件）粘贴这个位置'}
         </p>
-        {problem === '' ? null : (
+        {problem === null ? null : (
           <p className="settings-field-error" role="alert">
-            没成功：{problem}
+            {problem === '' ? '没能复制位置，再点一次试试' : `没能复制位置：${problem}`}
           </p>
         )}
       </div>

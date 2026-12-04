@@ -3,7 +3,7 @@ import type { ApprovalCard } from '@host';
 /** 界面文字照规格；value 与后端 state.mjs 的 EDIT_OPTIONS 一一对应。 */
 export const EDIT_CHOICES = [
   { value: '改路径', label: '换个位置' },
-  { value: '改参数', label: '换个参数' },
+  { value: '改参数', label: '换个命令' },
   { value: '缩小到指定文件', label: '只动这几个文件' },
 ] as const;
 

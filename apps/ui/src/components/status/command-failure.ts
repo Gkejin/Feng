@@ -12,11 +12,11 @@ export interface CommandFailureView {
 }
 
 const MESSAGES: Readonly<Record<string, string>> = {
-  PLUGIN_NOT_FOUND: '插件不在清单里，这次没改动插件。',
+  PLUGIN_NOT_FOUND: '找不到这个插件，这次没做改动。',
   UNLOAD_BLOCKED: '还有成员在用，这次没卸掉。',
-  BASE_DISCONNECTED: '风的后台服务断开了，这次操作没发出去。',
-  BASE_NOT_READY: '风的后台服务还没连上，这次操作暂时发不出去。',
-  COMMAND_TIMEOUT: '命令超时，插件状态没改动。',
+  BASE_DISCONNECTED: '风的后台断开了，这次操作没发出去。',
+  BASE_NOT_READY: '风的后台还没连上，这次操作暂时发不出去。',
+  COMMAND_TIMEOUT: '等了太久没回应，插件状态没改动。',
 };
 
 /** 只有登记过的码才有专门文案；COMMAND_FAILED 这类笼统码交给错误指引。 */

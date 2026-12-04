@@ -46,7 +46,7 @@ const DENSITY_OPTIONS = [
   { value: 'comfortable', label: '宽松' },
 ] as const;
 
-/** 主题包自己的取值，不含「实时改设计」的覆盖。 */
+/** 主题包自己的取值，不含「边看边改」的覆盖。 */
 interface PackageTokens {
   readonly colors: Readonly<Record<ThemeColorKey, string>>;
   /** 按钮实底上的字色，量强调色够不够用。 */
@@ -326,7 +326,7 @@ export function DesignPanel({ values, onChange, onDone, onCancel }: DesignPanelP
           </select>
         </div>
         <div className="design-panel-field">
-          <span id={`${id}-mode`}>明暗</span>
+          <span id={`${id}-mode`}>明暗模式</span>
           <Segmented
             labelledBy={`${id}-mode`}
             options={THEME_MODES.map((mode) => ({ value: mode, label: MODE_LABELS[mode] }))}
@@ -349,15 +349,23 @@ export function DesignPanel({ values, onChange, onDone, onCancel }: DesignPanelP
             />
           ),
         )}
+        {/* 正文说看得出的后果和怎么调；对比度数值只放悬停提示，给想核对的人看。 */}
         {textContrast !== null && textContrast < MIN_TEXT_CONTRAST ? (
-          <p className="design-panel-warning" role="status">
-            正文和背景的对比度只有 {textContrast.toFixed(1)}:1，低于 4.5:1，字会看不清。
+          <p
+            className="design-panel-warning"
+            role="status"
+            title={`对比度 ${textContrast.toFixed(1)}:1，至少要 4.5:1`}
+          >
+            正文和背景颜色太接近，字会看不清；把其中一个调深或调浅些。
           </p>
         ) : null}
         {buttonContrast !== null && buttonContrast < MIN_TEXT_CONTRAST ? (
-          <p className="design-panel-warning" role="status">
-            强调色按钮上的字对比度只有 {buttonContrast.toFixed(1)}:1，低于
-            4.5:1，按钮上的字会看不清。
+          <p
+            className="design-panel-warning"
+            role="status"
+            title={`对比度 ${buttonContrast.toFixed(1)}:1，至少要 4.5:1`}
+          >
+            按钮上的字和强调色太接近，会看不清；把强调色调深或调浅些。
           </p>
         ) : null}
 
@@ -384,12 +392,12 @@ export function DesignPanel({ values, onChange, onDone, onCancel }: DesignPanelP
           min={0}
           max={24}
           value={radius}
-          unit="px"
+          unit=" 像素"
           onChange={(next) => save({ ...overrides, radius: next })}
         />
         {Object.keys(overrides).length > 0 ? (
           <button type="button" className="link-btn design-panel-reset" onClick={() => save({})}>
-            恢复主题包
+            清除自定义调整
           </button>
         ) : null}
       </div>

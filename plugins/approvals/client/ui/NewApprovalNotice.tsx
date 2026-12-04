@@ -89,13 +89,17 @@ export function NewApprovalNotice() {
   const first = pending[0] ?? '';
   const card = cards.find((item) => item.approvalId === first);
   const plan = plans.find((item) => item.id === first);
-  const title = card?.title ?? plan?.goal ?? '新的待批准';
+  const title = card?.title ?? plan?.goal ?? '';
   const focus = card !== undefined ? `approval:${card.approvalId}` : `plan:${plan?.taskId ?? ''}`;
 
   return (
     <div className="approval-notice" role="status">
       <span>
-        {pending.length === 1 ? `有 1 件新的待批准：${title}` : `有 ${pending.length} 件新的待批准`}
+        {pending.length > 1
+          ? `有 ${pending.length} 件新的待批准`
+          : title === ''
+            ? '有 1 件新的待批准'
+            : `有 1 件新的待批准：${title}`}
       </span>
       <button
         type="button"

@@ -12,6 +12,7 @@ import {
 import { layoutForWidth, type LayoutMode } from './layout';
 import { Regions, StatusBar, TitleBar, type SideShortcut } from './components/ShellParts';
 import { SettingsPage } from './components/settings/SettingsPage';
+import { settingTitleOf } from './components/SettingsForm';
 import { modifiedSettingKeys } from './components/settings/settings-changes';
 import { useNewUserPluginNotice } from './components/settings/UserPlugins';
 import { useUserTheme } from './components/settings/UserThemes';
@@ -604,7 +605,8 @@ export function App() {
       )}
       {startupProblems.length > 0 ? (
         <div className="app-settings-banner" role="alert">
-          有 {startupProblems.length} 项设置没存上，已退回上次能用的值
+          有 {startupProblems.length} 项设置读出来不对，已退回上次能用的值
+          {/* 按钮写设置项的名字，和设置页里那条横幅一样，好几项时分得清哪个对哪项。 */}
           {startupProblems.map((problem) => (
             <button
               key={problem.key}
@@ -612,7 +614,7 @@ export function App() {
               className="link-btn"
               onClick={() => locateStartupProblem(problem.key)}
             >
-              定位
+              {settingTitleOf(problem.key)}
             </button>
           ))}
         </div>

@@ -12,7 +12,7 @@ const REFRESH_MS = 8_000;
 
 const STATE_TEXT: Readonly<Record<UserPluginState, string>> = {
   pending: '新放进来的，还没装：打开就装上',
-  loaded: '装着，改了代码会自己重载',
+  loaded: '开着，插件更新后会自动生效',
   disabled: '装过，现在关着',
   failed: '打开了，但没起来',
   invalid: '装不了',
@@ -40,7 +40,7 @@ export function useUserPlugins(): {
         setPlugins(list);
         setReadError('');
       })
-      .catch((error: unknown) => setReadError(`插件清单没读到：${messageOf(error)}`));
+      .catch((error: unknown) => setReadError(`没能读到插件清单：${messageOf(error)}`));
   }, []);
   useEffect(() => {
     refresh();
@@ -76,9 +76,11 @@ export function UserPluginList() {
           : approved.filter((id) => id !== plugin.id),
         [DISABLED_PLUGINS_SETTING_KEY]: disabled.filter((id) => id !== plugin.id),
       });
-      if (result.rejected.length > 0) setProblem('设置没存上，再点一次');
+      if (result.rejected.length > 0) {
+        setProblem(`没能${on ? '打开' : '关掉'}「${plugin.title}」，再点一次`);
+      }
     } catch (error: unknown) {
-      setProblem(messageOf(error));
+      setProblem(`没能${on ? '打开' : '关掉'}「${plugin.title}」：${messageOf(error)}`);
     } finally {
       setBusy('');
       refresh();
@@ -118,7 +120,7 @@ export function UserPluginList() {
         </p>
       ) : plugins.length === 0 ? (
         <p className="settings-field-description" data-testid="settings-user-plugins-empty">
-          还没有。插件放进数据文件夹的「设置\插件」，这里就会列出来。
+          还没有。点右上角「打开插件文件夹」，把插件放进去，这里就会列出来。
         </p>
       ) : (
         <div className="settings-plugin-list" role="list">

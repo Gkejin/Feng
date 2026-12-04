@@ -12,7 +12,7 @@
 
 | 项 | 值 |
 | --- | --- |
-| 名称 | 风成员后端 |
+| 名称 | 风成员 |
 | 后端入口 | `server/index.mjs` |
 | 前端入口 | `client/index.mjs` |
 | 提供的服务 | `service` |

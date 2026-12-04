@@ -2,8 +2,8 @@
 export function NoPluginPanel() {
   return (
     <div className="no-plugin-panel" role="status" data-kind="no-plugin-panel">
-      <p className="no-plugin-panel-title">没有已加载的插件面板</p>
-      <p className="state-reason">插件这次没加载，回到正常启动后会重新加载。</p>
+      <p className="no-plugin-panel-title">这次没打开插件</p>
+      <p className="state-reason">这次启动没开插件，正常重启风以后会自动打开。</p>
       <button
         type="button"
         className="link-btn"

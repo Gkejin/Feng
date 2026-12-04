@@ -12,7 +12,7 @@ Claude 成员：风自己的 ACP 端拉起原样不改的官方 claude，登录�
 
 | 项 | 值 |
 | --- | --- |
-| 名称 | Claude 专用成员 |
+| 名称 | Claude Code 成员 |
 | 后端入口 | `server/index.mjs` |
 | 前端入口 | 无 |
 | 提供的服务 | 无 |
