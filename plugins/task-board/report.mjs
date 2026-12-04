@@ -124,7 +124,7 @@ export function buildTaskReports(center, now = Date.now()) {
         `| ${row.name} | ${row.tasks} | ${row.accepted} | ${row.duration} | ${row.tokenReported ? row.input : '未上报'} | ${row.costReported ? `${row.cost} ${row.currency}`.trim() : '未上报'} |`,
     ),
     '',
-    '## 任务清单',
+    '## 任务中心',
     '',
   ];
   for (const task of tasks) {

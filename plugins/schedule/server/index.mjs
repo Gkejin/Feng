@@ -235,7 +235,7 @@ export default async function apply(ctx, resources) {
         awaitingBoardAck.delete(taskId);
         emitNotice(
           'schedule_error',
-          `调度条目「${ack.entryId}」派活后任务清单没回状态，这次不记运行时间，下次照样补`,
+          `调度条目「${ack.entryId}」派活后任务中心没回状态，这次不记运行时间，下次照样补`,
         );
       }
     }

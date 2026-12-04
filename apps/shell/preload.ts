@@ -512,7 +512,7 @@ contextBridge.exposeInMainWorld('fengApp', {
   },
   taskBoardCommand: (payload: Record<string, unknown>): Promise<unknown> => {
     if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
-      throw new Error('任务清单命令格式不合法');
+      throw new Error('任务中心命令格式不合法');
     }
     return ipcRenderer.invoke('host:task-board-command', payload);
   },

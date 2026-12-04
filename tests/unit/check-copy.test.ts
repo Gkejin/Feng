@@ -12,6 +12,9 @@ describe('文案检查：一样东西只用一个名字', () => {
       '1: 「知识中心」已改名「资料库」',
     ]);
     expect(retiredNameIssues('<span>任务板</span>')).toHaveLength(1);
+    expect(retiredNameIssues("const title = '任务清单';")).toEqual([
+      '1: 「任务清单」已改名「任务中心」',
+    ]);
   });
 
   it('aliases、keywords 里留的旧名和注释不报', () => {
@@ -22,7 +25,7 @@ describe('文案检查：一样东西只用一个名字', () => {
       "    '记忆块',",
       '  ],',
       '// 原来叫知识目录',
-      ' * 任务板改名任务清单',
+      ' * 任务清单改名任务中心',
     ].join('\n');
     expect(retiredNameIssues(text)).toEqual([]);
   });

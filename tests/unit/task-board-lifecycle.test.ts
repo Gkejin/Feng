@@ -10,7 +10,7 @@ const {
   viewState,
 } = await import('../../plugins/task-board/state.mjs');
 
-describe('S27 任务清单接手与收工', () => {
+describe('S27 任务中心接手与收工', () => {
   it('接手后进执行中，记下第几步、共几步和谁在做', () => {
     const state = createTaskBoardState();
     queueTask(state, { taskId: 't-1', title: '改三处内链', memberIds: ['fake-member'] });

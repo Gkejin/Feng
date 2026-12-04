@@ -134,7 +134,7 @@ async function waitForAddress(
 }
 
 describe('基座自己开的任务中心管道', () => {
-  it('MCP 客户端连上就能拿到任务清单，回包和外壳那条管道一个形状', async () => {
+  it('MCP 客户端连上就能拿到任务中心，回包和外壳那条管道一个形状', async () => {
     const path = testPipePath();
     const bus = createFakeBus();
     const sent: unknown[] = [];

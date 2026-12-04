@@ -70,6 +70,7 @@ export function copySpacingIssues(line) {
 export const RETIRED_NAMES = Object.freeze({
   记忆块: '便签',
   任务板: '任务清单',
+  任务清单: '任务中心',
   知识中心: '资料库',
   知识目录: '资料文件夹',
   知识库目录: '资料文件夹',

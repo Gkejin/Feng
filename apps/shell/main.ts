@@ -1734,11 +1734,11 @@ ipcMain.handle(HOST_TASK_BOARD_COMMAND_CHANNEL, async (event, payload: unknown) 
     throw new Error('页面来源不被允许');
   }
   if (!isRecord(payload)) {
-    throw new Error('任务清单命令格式不对');
+    throw new Error('任务中心命令格式不对');
   }
   const op = payload['op'];
   if (!isTaskBoardCommandOp(op)) {
-    throw new Error('任务清单命令不在白名单里');
+    throw new Error('任务中心命令不在白名单里');
   }
   // 任务中心：只转用户能做的几件，载荷在这里按动作挑字段重拼、不带身份，身份由后端按 role user 卡，界面冒充不了调度。
   let command: Record<string, unknown> = { op };
@@ -2084,7 +2084,7 @@ ipcMain.handle(HOST_KNOWLEDGE_PASSAGES_CHANNEL, async (event, payload: unknown) 
 
 /** 任务中心里的一件任务（只读快照）；找不到是 null。 */
 async function taskCenterTask(taskId: string): Promise<Record<string, unknown> | null> {
-  if (baseEvents === null) throw new Error('风的后台服务还没连上，暂时打不开任务清单');
+  if (baseEvents === null) throw new Error('风的后台服务还没连上，暂时打不开任务中心');
   const reply = await baseEvents.sendCommandWithState(
     {
       type: 'plugin:event',
