@@ -33,7 +33,9 @@ function movingParts(page: Page): Locator[] {
     '.step-time',
     '.thought-head',
     '.group-badge',
-    '.board-item-meta',
+    '.tc-row-meta',
+    '.tc-switch-hint',
+    '.side-env-list',
   ].map((selector) => page.locator(selector));
 }
 
@@ -80,6 +82,26 @@ async function timelineSettled(page: Page): Promise<void> {
         const now = await flow.evaluate(
           (element) => `${element.scrollTop}/${element.scrollHeight}`,
         );
+        const same = now === last;
+        last = now;
+        return same;
+      },
+      { intervals: [1500], timeout: 30_000 },
+    )
+    .toBe(true);
+}
+
+/**
+ * 右栏任务中心也要停稳再拍：计划、审批这些件是一帧一帧补进「等你处理」的，
+ * 刚补进来时组头的人数和提示还会变；连着两次读到的右栏文字一样才算停稳。
+ */
+async function centerSettled(page: Page): Promise<void> {
+  const center = page.locator('section.tc');
+  let last = '';
+  await expect
+    .poll(
+      async () => {
+        const now = await center.evaluate((element) => element.textContent ?? '');
         const same = now === last;
         last = now;
         return same;
@@ -165,6 +187,7 @@ test.describe('主链路基线', () => {
       await turn.locator('.work-toggle').click();
       await expect(turn.locator('[data-kind="plan"]')).toBeInViewport();
       await timelineSettled(page);
+      await centerSettled(page);
       await expect(page).toHaveScreenshot('主链路-执行条七类-浅色-1280.png', {
         mask: movingParts(page),
         timeout: 30_000,
