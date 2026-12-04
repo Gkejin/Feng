@@ -1,0 +1,81 @@
+import { describe, expect, it } from 'vitest';
+import { collectDelivery, statusSummaryOf } from '../../plugins/dispatch/delivery.mjs';
+
+/** 一次什么都不改的交付收集：只看交回摘要怎么抽。 */
+async function deliver(reply: string) {
+  return await collectDelivery({
+    changedFiles: [],
+    addedFiles: [],
+    root: 'D:/副本/t1',
+    base: '',
+    git: () => Promise.resolve(''),
+    size: () => Promise.resolve(0),
+    readText: () => Promise.resolve(''),
+    reply,
+  });
+}
+
+describe('交回摘要从成员最后一条回复抽', () => {
+  it('有状态行：取状态行和它后面的行，前面的铺垫不算', () => {
+    const summary = statusSummaryOf(
+      [
+        '看了一圈，先改了交付收集。',
+        '状态：做完',
+        '提交号：abc1234',
+        '验收：两个单测文件全过',
+      ].join('\n'),
+    );
+    expect(summary).toBe('状态：做完\n提交号：abc1234\n验收：两个单测文件全过');
+  });
+
+  it('状态行前面带列表、引用、加粗记号也认，摘要里留着干净的那行', () => {
+    expect(statusSummaryOf('- **状态：做完**\n改了：plugins/dispatch/delivery.mjs')).toBe(
+      '状态：做完\n改了：plugins/dispatch/delivery.mjs',
+    );
+    expect(statusSummaryOf('> 状态：没做完：等浏览器开\n卡在：Chrome 没开')).toBe(
+      '状态：没做完：等浏览器开\n卡在：Chrome 没开',
+    );
+    expect(statusSummaryOf('1. 先跑单测\n2. 状态：做完\n提交号：abc1234')).toBe(
+      '状态：做完\n提交号：abc1234',
+    );
+  });
+
+  it('半角冒号也认', () => {
+    expect(statusSummaryOf('状态: 做完\n提交号：abc1234')).toBe('状态: 做完\n提交号：abc1234');
+  });
+
+  it('状态行后面最多取 20 行', () => {
+    const tail = Array.from({ length: 30 }, (_, index) => `第 ${index + 1} 行`);
+    const lines = statusSummaryOf(['状态：做完', ...tail].join('\n')).split('\n');
+    expect(lines).toHaveLength(21);
+    expect(lines[0]).toBe('状态：做完');
+    expect(lines[20]).toBe('第 20 行');
+  });
+
+  it('没有状态行：取最后一段正文', () => {
+    expect(
+      statusSummaryOf(['第一段：先看代码。', '', '第二段：改完了，单测过了。', ''].join('\n')),
+    ).toBe('第二段：改完了，单测过了。');
+  });
+
+  it('没有状态行时最后一段超过 500 字截断', () => {
+    const long = '字'.repeat(600);
+    expect(statusSummaryOf(`开头一句\n\n${long}`)).toBe('字'.repeat(500));
+  });
+
+  it('什么都没回：摘要为空', () => {
+    expect(statusSummaryOf('')).toBe('');
+    expect(statusSummaryOf(undefined)).toBe('');
+  });
+
+  it('交回时把摘要带上：collectDelivery 的 summary 就是抽出来的那段', async () => {
+    const result = await deliver('状态：做完\n提交号：abc1234\n验收：两个单测文件全过');
+    expect(result.summary).toBe('状态：做完\n提交号：abc1234\n验收：两个单测文件全过');
+    expect(result.changedFiles).toEqual([]);
+  });
+
+  it('成员没写状态行：交回摘要退成最后一段正文', async () => {
+    const result = await deliver('改好了，单测也过了。');
+    expect(result.summary).toBe('改好了，单测也过了。');
+  });
+});

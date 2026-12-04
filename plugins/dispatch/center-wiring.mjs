@@ -4,7 +4,7 @@
  * 拼成 createCenterDispatcher 要的那几样。只经服务和事件，不读别的插件的内部数据。
  */
 import { createCenterDispatcher } from './center-dispatch.mjs';
-import { collectDelivery } from './delivery.mjs';
+import { collectDelivery, statusSummaryOf } from './delivery.mjs';
 import { memberFitDuty } from './member-fit.mjs';
 import { freemem } from 'node:os';
 
@@ -312,8 +312,9 @@ export function wireCenterDispatcher(deps) {
    * 交的时候列出改了哪些文件，验收前不提交，钩子留到并回去时跑。
    * 工作副本里：相对起点提交过的加上还没提交的；起点是副本建时的提交，接着上一件做的从接手时算。
    * 在仓库里原地跑的：和开工时记的那份比，HEAD 动过的、没提交的文件新出现或内容变了的都算。
+   * reply：成员最后一条助手回复，交回摘要（「状态：」行连同其后几行）从它抽，跟着改动一起交上去。
    */
-  async function collectChanges(task, baseline) {
+  async function collectChanges(task, baseline, reply = '') {
     try {
       const path = task.claim?.worktreePath ?? '';
       if (path !== '') {
@@ -340,6 +341,7 @@ export function wireCenterDispatcher(deps) {
           addedFiles,
           root: path,
           base,
+          reply,
           git: (args) => git(args, path),
           size: async (file) => {
             const fs = ctx.fs({ readonlyAllow: [path] });
@@ -351,7 +353,7 @@ export function wireCenterDispatcher(deps) {
           },
         });
       }
-      if (task.repoPath === '') return { changedFiles: [] };
+      if (task.repoPath === '') return { changedFiles: [], summary: statusSummaryOf(reply) };
       if (!isRecord(baseline)) return { error: '开工时没记下仓库的样子，改动没法核' };
       const now = await snapshot(task.repoPath);
       if (now.head !== baseline.head) {
@@ -371,6 +373,7 @@ export function wireCenterDispatcher(deps) {
         addedFiles,
         root: task.repoPath,
         base: baseline.head,
+        reply,
         git: (args) => git(args, task.repoPath),
         size: async (file) => {
           const fs = ctx.fs({ readonlyAllow: [task.repoPath] });
