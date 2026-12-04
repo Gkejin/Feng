@@ -10,7 +10,7 @@ import {
 import { heavyModeOf } from '../../plugins/dispatch/heavy.mjs';
 
 const scheduler = { role: 'scheduler', memberId: 'main-brain' } as const;
-const FENG = 'D:/工作库/Ai项目/开源项目/Feng';
+const FENG = 'D:/repo/开源项目/Feng';
 const NOW = 1_000_000;
 
 function leaf(extra: Record<string, unknown> = {}) {

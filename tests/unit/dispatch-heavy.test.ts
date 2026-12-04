@@ -4,7 +4,7 @@ import { heavyModeOf } from '../../plugins/dispatch/heavy.mjs';
 import { createCenterDispatcher } from '../../plugins/dispatch/center-dispatch.mjs';
 import { createCenterService } from '../../plugins/task-board/center-service.mjs';
 
-const FENG = 'D:/工作库/Ai项目/开源项目/Feng';
+const FENG = 'D:/repo/开源项目/Feng';
 const scheduler = { role: 'scheduler', memberId: 'main-brain' } as const;
 
 function task(overrides: Record<string, unknown> = {}) {

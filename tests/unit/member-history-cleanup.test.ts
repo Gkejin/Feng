@@ -100,8 +100,8 @@ function writeFile(path: string, content: string): void {
 }
 
 describe('Claude 成员的对话记录清理', () => {
-  it('工作目录转写名和本机实测一致：D:\\工作库\\Ai项目 → D------Ai--', () => {
-    expect(claudeHistory.claudeProjectDirName('D:\\工作库\\Ai项目')).toBe('D------Ai--');
+  it('工作目录转写名：字母数字原样留，其余各换一个 -', () => {
+    expect(claudeHistory.claudeProjectDirName('D:\\workspace\\demo')).toBe('D--workspace-demo');
   });
 
   it('只删工作目录正好是会话文件夹的那份，别的目录的记录留着', async () => {
