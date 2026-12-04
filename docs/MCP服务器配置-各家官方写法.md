@@ -1,10 +1,11 @@
-# MCP 服务器配置：Claude Code 和 Antigravity 的官方写法
+# MCP 服务器配置：Claude Code、Antigravity 和 Codex 的官方写法
 
-给设置页「Gemini 网页版」里那段「给别的 AI 客户端接上」的可粘贴配置做依据：两家认哪个文件名、放在哪、`mcpServers` 每一项能写哪些字段。
-结论全部取自两家官方文档页面（2026-12-05 用 curl 抓的 markdown 原文，不带浏览器），字段名照原文，示例只留官方给的通用路径。
+给设置页「Gemini 网页版」里那段「给别的 AI 客户端接上」的可粘贴配置做依据：各家认哪个文件名、放在哪、每项能写哪些字段。
+结论全部取自各家官方文档页面（2026-12-05 用 curl 抓的 markdown 原文，不带浏览器），字段名照原文，示例只留官方给的通用路径。
 
 - Claude Code：<https://code.claude.com/docs/en/mcp>（`docs.claude.com/en/docs/claude-code/mcp` 跳到这里，抓 `.md` 原文）
 - Antigravity：<https://antigravity.google/docs/mcp>（页面上「View Markdown」对应 `.md`）
+- Codex：<https://developers.openai.com/codex/mcp>（页面加 `.md` 即得 markdown 原文；仓库里的 `docs/config.md`、`docs/example-config.md` 现在只跳到这里和 <https://developers.openai.com/codex/config-sample>，不再自带正文）
 
 ## 结论速览
 
@@ -13,8 +14,9 @@
 | Claude Code 项目级 | 项目根 `.mcp.json` | 根对象 `mcpServers`，每项 `type`+`command`/`args`/`env` 或 `type`+`url`/`headers` |
 | Claude Code 用户级 | `~/.claude.json` 顶层 `mcpServers`（local 级在同文件的 `projects["<项目路径>"].mcpServers`） | 同上 |
 | Antigravity | `~/.gemini/config/mcp_config.json`（全局）、`<workspace>/.agents/mcp_config.json`（工作区）、`<plugin-root>/mcp_config.json`（插件） | 根对象 `mcpServers`，每项 `command`+`args`/`env`（本机）或 `serverUrl`+`headers`（远程）；**没有 `type` 字段** |
+| Codex | `~/.codex/config.toml`（默认），项目级 `.codex/config.toml`（只受信任项目） | TOML 表 `[mcp_servers.<server-name>]`，stdio 项写 `command`+`args`/`env`/`cwd`，远程项写 `url`；**没有 `mcpServers` 这个键** |
 
-两家都是 `mcpServers` 写法，一个只写 `command`+`args`+`env` 的项两边都能直接用（见文末「对风的用处」）。
+写法不通用：Claude Code 和 Antigravity 认 `mcpServers`（JSON），Codex 认 `[mcp_servers.<名字>]`（TOML）。一个只写 `command`+`args`+`env` 的项，在 Claude Code 和 Antigravity 里能直接用，在 Codex 里要包进 TOML 表（见文末「对风的用处」）。
 
 ## Claude Code
 
@@ -183,6 +185,78 @@ App 里在 Customizations → Installed → MCP Servers 管，节点头上有「
 - 远程只认 Streamable HTTP：「Remote MCP servers must use the Streamable HTTP transport. Set the server's endpoint in `serverUrl` (`url` also works). The legacy HTTP+SSE transport and the `httpUrl` field aren't supported.」
 - 多余字段会不会被拒，官方没写，未查到。
 
+## Codex
+
+### 配置文件叫什么、在哪
+
+原文（Connect Codex to an MCP server 一节）：
+
+> Codex stores MCP configuration in `config.toml` alongside other Codex configuration settings. By default this is `~/.codex/config.toml`, but you can also scope MCP servers to a project with `.codex/config.toml` (trusted projects only).
+
+### 表名格式
+
+原文（Configure with config.toml 一节）：
+
+> Configure each MCP server with a `[mcp_servers.<server-name>]` table in the configuration file.
+
+不是 `mcpServers`，也没有 `type`：写 `command` 就是本机 stdio，写 `url` 就是远程 Streamable HTTP。
+
+### stdio 一项的字段（官方原文）
+
+原文（STDIO servers 一节）：
+
+> - `command` (required): The command that starts the server.
+> - `args` (optional): Arguments to pass to the server.
+> - `env` (optional): Environment variables to set for the server.
+> - `env_vars` (optional): Environment variables to allow and forward.
+> - `cwd` (optional): Working directory to start the server from.
+
+官方给的 config.toml 示例（config.toml examples 一节，原样）：
+
+```toml
+[mcp_servers.context7]
+command = "npx"
+args = ["-y", "@upstash/context7-mcp"]
+env_vars = ["LOCAL_TOKEN"]
+
+[mcp_servers.context7.env]
+MY_ENV_VAR = "MY_ENV_VALUE"
+```
+
+config-sample 页给的 STDIO 写法（原样，注释是官方的）：
+
+```toml
+[mcp_servers]
+# --- Example: STDIO transport ---
+# [mcp_servers.docs]
+# enabled = true # optional; default true
+# required = true # require this server to be ready at startup
+# command = "docs-server" # required
+# args = ["--port", "4000"] # optional
+# env = { "API_KEY" = "value" } # optional key/value pairs copied as-is
+# env_vars = ["ANOTHER_SECRET"] # optional: forward local parent env vars
+# cwd = "/path/to/server" # optional working directory override
+```
+
+### 三个字段怎么写
+
+| 字段 | 类型 | 原文 |
+| - | - | - |
+| `command` | string，stdio 必填 | 「The command that starts the server.」；仓库 schema 里 `command` 是 `string` |
+| `args` | string 数组，可选 | 「Arguments to pass to the server.」；仓库 schema 里 `args` 是 `array<string>` |
+| `env` | 字符串键值（内联表），可选 | 「Environment variables to set for the server.」；仓库 schema 里 `env` 是 `object`（值全为 string） |
+
+- **`env` 是内联表（或同层子表），不是数组，也不是 `env_vars`**。官方两种写法都给：内联表 `env = { "API_KEY" = "value" }`（config-sample），子表 `[mcp_servers.<名字>.env]` 加 `MY_ENV_VAR = "MY_ENV_VALUE"`（mcp 页）。键值都是字符串。
+- **`env_vars` 和 `env` 不是一回事**：`env` 是给这个服务器进程设的环境变量，`env_vars` 是「allow and forward」——转发 Codex 自己已有的变量，值不写在配置里。
+- 远程（Streamable HTTP）项不写这三个，写 `url`（必填）加 `bearer_token_env_var`、`http_headers` 等。
+- 字段类型取自仓库 `codex-rs/core/config.schema.json` 的 `RawMcpServerConfig`（`command`: string、`args`: array of string、`env`: object 且值全为 string、`cwd`: string），和官方文档一致。
+
+### Windows 路径要不要转义
+
+**官方未查到专门说明**：`codex/mcp`、`config-reference`、`config-advanced`、`config-sample` 四个页面和仓库 `docs/` 里都没有讲 Windows 路径或反斜杠怎么写的段落，示例全是 `/path/to/...` 这类 POSIX 路径。
+
+能定的只有 TOML 本身的规则：TOML 里双引号是基本字符串，反斜杠是转义字符，Windows 路径 `C:\Users\...` 写进去必须写成 `"C:\\Users\\..."`；单引号是字面量字符串，反斜杠原样，`'C:\Users\...'` 不用转义。官方示例一律用双引号（`command = "npx"`），没给单引号的例子。设置页现有代码 `plugins/gemini-bridge/client/ui/client-config.ts` 的 `tomlString()` 用单引号字面量写 Windows 路径，属于 TOML 合法写法，不在官方文档的明确范围内。
+
 ## 本机核对（只看键名，没抄值、没改文件）
 
 - `~/.claude.json`：顶层有 `mcpServers` 键，和官方说的用户级位置一致。
@@ -190,10 +264,12 @@ App 里在 Customizations → Installed → MCP Servers 管，节点头上有「
 
 ## 对风的用处
 
-设置页「Gemini 网页版」→「给别的 AI 客户端接上」那段 JSON 由 `plugins/gemini-bridge/client/ui/client-config.ts` 的 `jsonConfig()` 生成，形状是 `{"mcpServers":{"gemini":{"command":…,"args":[…],"env":{…}}}}`。
+设置页「Gemini 网页版」→「给别的 AI 客户端接上」那两个配置框由 `plugins/gemini-bridge/client/ui/client-config.ts` 生成：`jsonConfig()` 出 `{"mcpServers":{"gemini":{"command":…,"args":[…],"env":{…}}}}`，`tomlConfig()` 出 Codex 的 TOML。
 
-对照两家官方写法：
+对照三家官方写法：
 
 - Claude Code：省掉 `type` 的项按 stdio 读，`command`+`args`+`env` 够用，可以直接粘进项目根 `.mcp.json` 或 `~/.claude.json` 顶层。
 - Antigravity：`command`+`args`+`env` 就是它表里的 stdio 写法，能直接粘进 `~/.gemini/config/mcp_config.json`；它没有 `type` 字段，所以**不要**给这段配置加 `type`。
-- `command` 写风的程序绝对路径符合两家原文（Claude「give the script as an absolute path」；Antigravity「Executable path or command name」），Windows 的 `.exe` 后缀官方都没点名，保留现在的完整路径写法即可。
+- Codex：`tomlConfig()` 生成的 `[mcp_servers.gemini]` + `command`/`args`/`env` 内联表，与官方 `[mcp_servers.<server-name>]` 表名、`command`/`args`/`env` 三个字段、`env` 内联表写法一致，可直接粘进 `~/.codex/config.toml`；**不要**把 `env_vars` 写进这段（官方说它是转发已有变量，不是设值）。
+- `command` 写风的程序绝对路径符合三家原文（Claude「give the script as an absolute path」；Antigravity「Executable path or command name」；Codex「The command that starts the server」，另有可选 `cwd`），Windows 的 `.exe` 后缀官方都没点名，保留现在的完整路径写法即可。
+- Windows 路径：Codex 官方未查到专门说明。`tomlConfig()` 用单引号字面量（`'C:\...'`）不转义，是 TOML 合法写法；若以后改成双引号，反斜杠要写成 `\\`。
