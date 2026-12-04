@@ -28,6 +28,8 @@ const TASK_CENTER_STORE_SERVICE = 'task-center:store';
 const KNOWLEDGE_SERVICE = 'knowledge:service';
 /** 多久查一次到点没续租的：查到就标失联、放开文件。 */
 const SWEEP_EVERY_MS = 60_000;
+/** 基座没有窗口获焦/右栏可见事件，插件存活期间每 10 秒重读一次库，接住外部直写。 */
+const CENTER_RELOAD_EVERY_MS = 10_000;
 /** 界面能做的只有暂停领活、接着领活；改任务只有调度能做（用户 2026-11-28 定的）。 */
 const USER_ACTOR = Object.freeze({ role: 'user' });
 
@@ -365,6 +367,11 @@ export default async function apply(ctx, resources) {
       emitState();
     });
 
+    const stopReload =
+      resources?.timer?.setInterval?.(() => {
+        if (center.reload()) emitState();
+      }, CENTER_RELOAD_EVERY_MS) ?? null;
+
     const stopUsage = ctx.on(USAGE_UPDATED_EVENT, (payload) => {
       const record = isRecord(payload) ? payload : {};
       center.recordUsage({ role: 'dispatcher' }, record);
@@ -393,6 +400,7 @@ export default async function apply(ctx, resources) {
     return () => {
       stopCommand?.();
       stopUsage?.();
+      stopReload?.dispose?.();
       stopProvide?.dispose?.();
     };
   }, 'task-board:events');

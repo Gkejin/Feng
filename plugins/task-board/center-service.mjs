@@ -74,6 +74,25 @@ function metaOf(center) {
 }
 
 /**
+ * 定时重读用的指纹：去掉随当前时间飘的租约剩余/调度在否，只留库里真正的内容。
+ * 库没变就别惊动界面。
+ */
+function viewSignature(view) {
+  const tasks = view.tasks.map((task) => {
+    const rest = { ...task };
+    delete rest.leaseLeftMs;
+    return rest;
+  });
+  return JSON.stringify({
+    tasks,
+    paused: view.paused,
+    counts: view.counts,
+    events: view.events,
+    storeProblem: view.storeProblem,
+  });
+}
+
+/**
  * store：任务中心存档（task-center:store），没有就只在内存里（单测和存档坏了时）。
  * onChange(view, result)：每次动作后调用，插件拿它发状态事件。
  */
@@ -90,6 +109,7 @@ export function createCenterService({
   let center;
   /** 重读存档、重建内存里的中心：直写桥在后台写进库的任务要重读才看得见；读不出来时留住现有内存。 */
   function reload() {
+    const before = center === undefined ? null : viewSignature(view());
     let nextLoaded = { meta: null, tasks: [], skipped: [] };
     let nextRecent = [];
     let nextBroken = false;
@@ -107,7 +127,7 @@ export function createCenterService({
       // 存档临时读不出来：不拿空表盖掉内存里已经有的任务。
       storeBroken = true;
       storeProblem = nextProblem;
-      return;
+      return false;
     }
     loaded = nextLoaded;
     recent = nextRecent;
@@ -131,6 +151,8 @@ export function createCenterService({
       tasks: loaded.tasks,
       reservedIds: skipped,
     });
+    const after = viewSignature(view());
+    return before === null || before !== after;
   }
 
   reload();
