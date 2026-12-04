@@ -2,6 +2,7 @@
   "manifest_version": 3,
   "name": "风 · Gemini 助手",
   "version": "1.0.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2s7/YWxY/hMtVLFQJ/lpoI/ulEc5yg1DpNF3EtUFZkH/wJ6jJcCnBSnkvVzaajKHmM/ArDBdWAtqetOXNIG2lU/RmmAaryAy2np1CKatxE9FFMzFLBtt6zqIXXWcxDF5eG/pNb3uw4KA6oUBnGU1f5Bv1E/ylT4qpb0mL5eMfQDpxHgd2w/1lFr3VzUZuYab+Q1zT0JuVwSL36SlFwWyQfKzj2tQoi/S+tLsZ9R6xC+/HxNn4z9L0sLs4OoTQ37aXQErTOptlte4tl9ChWUEmhMdGyEH3DQL48sy6tBnu2Jj9NqAE7opcYjRQw8QtLBRWKiQLxMuOcXbMN1Lu0NQ1QIDAQAB",
   "permissions": ["alarms", "storage", "tabs"],
   "host_permissions": [
     "https://gemini.google.com/*",
