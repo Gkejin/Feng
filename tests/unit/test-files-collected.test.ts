@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -19,13 +19,6 @@ function testFiles(dir: string): string[] {
       ? [relative(root, path).split(sep).join('/')]
       : [];
   });
-}
-
-/** 自带 node --test 跑法的测试（文件头写明跑法）由 node 跑，不经 vitest，不用往 include 里加。 */
-function runsUnderNodeTest(file: string): boolean {
-  return /(?:from\s+['"]node:test['"]|require\(\s*['"]node:test['"]\s*\))/u.test(
-    readFileSync(join(root, file), 'utf8'),
-  );
 }
 
 /** vitest 的 include 只用到 ** 和 * 两种写法，照它们换成正则。 */
@@ -51,9 +44,7 @@ describe('单测文件都在 vitest 的收录范围里', () => {
       .flatMap((dir) => testFiles(join(root, dir)))
       .filter((file) => !file.startsWith('tests/e2e/'));
     expect(files.length).toBeGreaterThan(100);
-    const uncollected = files.filter(
-      (file) => !include.some((pattern) => pattern.test(file)) && !runsUnderNodeTest(file),
-    );
+    const uncollected = files.filter((file) => !include.some((pattern) => pattern.test(file)));
     expect(uncollected).toEqual([]);
   });
 });

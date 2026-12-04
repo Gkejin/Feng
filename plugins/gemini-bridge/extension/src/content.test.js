@@ -1,12 +1,12 @@
 /*
  * 风 · Gemini 助手 content.js 单测：深度研究入口走「+」→「更多工具」→「Deep Research」。
- * 跑法：node --test plugins/gemini-bridge/extension
- * 假 DOM 只实现 content.js 用到的那一小套选择器和事件，不起浏览器、不连连接器。
+ * 跑法：npx vitest run plugins/gemini-bridge/extension/src/content.test.js
+ * 假 DOM 只实现 content.js 用到的那一小套选择器和事件，不起浏览器、不连连接器；
+ * 这里不碰真 DOM，用 vitest 默认的 node 环境就够，不用 jsdom。
  */
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import assert from 'node:assert/strict';
-import test from 'node:test';
+import { describe, expect, it } from 'vitest';
 
 const CODE = readFileSync(new URL('./content.js', import.meta.url), 'utf8');
 
@@ -326,87 +326,83 @@ function addPlusMenu(h, clicks, withMoreTools) {
   return plus;
 }
 
-test('三步都在：按「+」→「更多工具」→「Deep Research」依次点，出现标签后照常发题', async () => {
-  const h = loadContent();
-  const clicks = [];
-  addPlusMenu(h, clicks, true);
-  h.send.onClick = () => h.addResponse('研究结果');
+describe('Gemini 助手 content.js', () => {
+  it('三步都在：按「+」→「更多工具」→「Deep Research」依次点，出现标签后照常发题', async () => {
+    const h = loadContent();
+    const clicks = [];
+    addPlusMenu(h, clicks, true);
+    h.send.onClick = () => h.addResponse('研究结果');
 
-  h.fire({ type: 'ask', id: '1', prompt: '研究一下', deepResearch: true });
-  await until(() => h.posted.some((m) => m.type === 'answer' || m.type === 'error'));
+    h.fire({ type: 'ask', id: '1', prompt: '研究一下', deepResearch: true });
+    await until(() => h.posted.some((m) => m.type === 'answer' || m.type === 'error'));
 
-  assert.deepEqual(clicks, ['plus', 'more-tools', 'deep-research']);
-  assert.deepEqual(
-    h.posted.filter((m) => m.type === 'error'),
-    [],
-  );
-  const answers = h.posted.filter((m) => m.type === 'answer');
-  assert.equal(answers.length, 1);
-  assert.equal(answers[0].text, '研究结果');
-});
+    expect(clicks).toEqual(['plus', 'more-tools', 'deep-research']);
+    expect(h.posted.filter((m) => m.type === 'error')).toEqual([]);
+    const answers = h.posted.filter((m) => m.type === 'answer');
+    expect(answers.length).toBe(1);
+    expect(answers[0].text).toBe('研究结果');
+  });
 
-test('缺「更多工具」：错误原因写明卡在 more-tools，不再往下点 Deep Research', async () => {
-  const h = loadContent();
-  const clicks = [];
-  addPlusMenu(h, clicks, false);
+  it('缺「更多工具」：错误原因写明卡在 more-tools，不再往下点 Deep Research', async () => {
+    const h = loadContent();
+    const clicks = [];
+    addPlusMenu(h, clicks, false);
 
-  h.fire({ type: 'ask', id: '2', prompt: '研究一下', deepResearch: true });
-  await until(() => h.posted.some((m) => m.type === 'error'));
+    h.fire({ type: 'ask', id: '2', prompt: '研究一下', deepResearch: true });
+    await until(() => h.posted.some((m) => m.type === 'error'));
 
-  const errors = h.posted.filter((m) => m.type === 'error');
-  assert.equal(errors.length, 1);
-  assert.match(errors[0].reason, /^page-changed/);
-  assert.match(errors[0].reason, /more-tools/);
-  assert.deepEqual(clicks, ['plus']);
-});
+    const errors = h.posted.filter((m) => m.type === 'error');
+    expect(errors.length).toBe(1);
+    expect(errors[0].reason).toMatch(/^page-changed/);
+    expect(errors[0].reason).toMatch(/more-tools/);
+    expect(clicks).toEqual(['plus']);
+  });
 
-test('连「+」都找不到：错误原因写明卡在 plus', async () => {
-  const h = loadContent();
+  it('连「+」都找不到：错误原因写明卡在 plus', async () => {
+    const h = loadContent();
 
-  h.fire({ type: 'ask', id: '3', prompt: '研究一下', deepResearch: true });
-  await until(() => h.posted.some((m) => m.type === 'error'));
+    h.fire({ type: 'ask', id: '3', prompt: '研究一下', deepResearch: true });
+    await until(() => h.posted.some((m) => m.type === 'error'));
 
-  const errors = h.posted.filter((m) => m.type === 'error');
-  assert.equal(errors.length, 1);
-  assert.match(errors[0].reason, /^page-changed/);
-  assert.match(errors[0].reason, /plus/);
-});
+    const errors = h.posted.filter((m) => m.type === 'error');
+    expect(errors.length).toBe(1);
+    expect(errors[0].reason).toMatch(/^page-changed/);
+    expect(errors[0].reason).toMatch(/plus/);
+  });
 
-test('输入框里已有「Deep Research」标签就算已开，不点菜单直接发题', async () => {
-  const h = loadContent();
-  const clicks = [];
-  addPlusMenu(h, clicks, true);
-  h.inputArea.append(new El('span', { attrs: { role: 'chip' }, text: 'Deep Research' }));
-  h.send.onClick = () => h.addResponse('研究结果');
+  it('输入框里已有「Deep Research」标签就算已开，不点菜单直接发题', async () => {
+    const h = loadContent();
+    const clicks = [];
+    addPlusMenu(h, clicks, true);
+    h.inputArea.append(new El('span', { attrs: { role: 'chip' }, text: 'Deep Research' }));
+    h.send.onClick = () => h.addResponse('研究结果');
 
-  h.fire({ type: 'ask', id: '4', prompt: '研究一下', deepResearch: true });
-  await until(() => h.posted.some((m) => m.type === 'answer' || m.type === 'error'));
+    h.fire({ type: 'ask', id: '4', prompt: '研究一下', deepResearch: true });
+    await until(() => h.posted.some((m) => m.type === 'answer' || m.type === 'error'));
 
-  assert.deepEqual(clicks, []);
-  assert.deepEqual(
-    h.posted.filter((m) => m.type === 'error'),
-    [],
-  );
-  assert.equal(h.posted.filter((m) => m.type === 'answer').length, 1);
-});
+    expect(clicks).toEqual([]);
+    expect(h.posted.filter((m) => m.type === 'error')).toEqual([]);
+    expect(h.posted.filter((m) => m.type === 'answer').length).toBe(1);
+  });
 
-test('普通提问：一个回复里多个正文块（多节长文）都取回，不只取第一句', async () => {
-  const h = loadContent();
-  h.send.onClick = () => {
-    const resp = h.root.append(new El('model-response', { w: 600, h: 200 }));
-    resp.append(
-      new El('div', { cls: 'markdown', text: '当前回合系统未分配联网检索额度，', w: 600, h: 40 }),
-    );
-    resp.append(new El('div', { cls: 'markdown', text: '第二节：正文继续。', w: 600, h: 40 }));
-    resp.append(new El('div', { cls: 'markdown', text: '第三节：更多内容。', w: 600, h: 40 }));
-  };
+  it('普通提问：一个回复里多个正文块（多节长文）都取回，不只取第一句', async () => {
+    const h = loadContent();
+    h.send.onClick = () => {
+      const resp = h.root.append(new El('model-response', { w: 600, h: 200 }));
+      resp.append(
+        new El('div', { cls: 'markdown', text: '当前回合系统未分配联网检索额度，', w: 600, h: 40 }),
+      );
+      resp.append(new El('div', { cls: 'markdown', text: '第二节：正文继续。', w: 600, h: 40 }));
+      resp.append(new El('div', { cls: 'markdown', text: '第三节：更多内容。', w: 600, h: 40 }));
+    };
 
-  h.fire({ type: 'ask', id: '5', prompt: '普通提问', deepResearch: false });
-  await until(() => h.posted.some((m) => m.type === 'answer' || m.type === 'error'));
+    h.fire({ type: 'ask', id: '5', prompt: '普通提问', deepResearch: false });
+    await until(() => h.posted.some((m) => m.type === 'answer' || m.type === 'error'));
 
-  const answers = h.posted.filter((m) => m.type === 'answer');
-  assert.equal(answers.length, 1);
-  assert.match(answers[0].text, /当前回合系统未分配联网检索额度/);
-  assert.match(answers[0].text, /第二节：正文继续/);
-  assert.match(answers[0].text, /第三节：更多内容/);
+    const answers = h.posted.filter((m) => m.type === 'answer');
+    expect(answers.length).toBe(1);
+    expect(answers[0].text).toMatch(/当前回合系统未分配联网检索额度/);
+    expect(answers[0].text).toMatch(/第二节：正文继续/);
+    expect(answers[0].text).toMatch(/第三节：更多内容/);
+  });
 });
