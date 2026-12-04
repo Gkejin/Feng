@@ -1,6 +1,6 @@
 // 覆盖：plugins/dispatch plugins/task-board
-import { expect, test, type Page } from '@playwright/test';
-import { launchApp, reviewShots } from './helpers/appWindow';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { launchApp, reviewShots, setWindowWidth } from './helpers/appWindow';
 
 type TestWindow = Window & {
   fengApp: Window['fengApp'] & {
@@ -33,29 +33,29 @@ const card = {
   alternative: '先移到回收站',
 };
 
-const task = (id: string, title: string, status: string, extra: Record<string, unknown> = {}) => ({
-  id,
-  title,
-  status,
-  groupId: 'g-1',
-  memberIds: ['fake-member'],
-  memberId: 'fake-member',
-  sessionIds: ['s-' + id],
-  createdAt: Date.now(),
-  ...extra,
-});
+/** 任务中心的一件：字段名照 task-board 解析那套，没写的按排队中的新件算。 */
+function centerTask(
+  id: string,
+  title: string,
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> {
+  const now = Date.now();
+  return { id, title, status: 'open', createdAt: now - 600_000, updatedAt: now - 60_000, ...extra };
+}
 
-test('S27 任务清单四组接真实状态', async () => {
+test('S27 任务中心六组接真实状态', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await expect(page.locator('.board')).toContainText('还没有任务');
+    // 窗口 1440 起三栏并排：1280 时页面不到 1280，右栏收成抽屉，右栏里的东西点不到。
+    await setWindowWidth(electronApp, 1440);
+    const region = page.locator('.tc');
+    await expect(region).toContainText('还没有任务');
     await page.evaluate(async () => {
       const api = (window as unknown as TestWindow).fengApp;
       // 两个群都带成员：不然时间线里那几句的发言人写成「已移走的成员」
       const members = [{ id: 'fake-member', label: '假成员（M5）' }];
-      await api.groupsCommand({ op: 'createGroup', id: 'g-1', name: '任务清单目标群', members });
+      await api.groupsCommand({ op: 'createGroup', id: 'g-1', name: '任务中心目标群', members });
       await api.groupsCommand({ op: 'createGroup', id: 'g-current', name: '当前群', members });
       await api.groupsCommand({ op: 'createSession', id: 's-run-1', groupId: 'g-1' });
       await api.groupsCommand({
@@ -64,7 +64,7 @@ test('S27 任务清单四组接真实状态', async () => {
         sessionId: 's-run-1',
         memberId: 'fake-member',
         role: 'message',
-        text: '任务清单目标对话的最后一轮',
+        text: '任务中心目标对话的最后一轮',
         at: Date.now() - 1000,
       });
       await api.groupsCommand({ op: 'createSession', id: 's-current', groupId: 'g-current' });
@@ -87,40 +87,102 @@ test('S27 任务清单四组接真实状态', async () => {
       memberId: 'fake-member',
       ...card,
     });
+    const now = Date.now();
     const boardState = {
-      tasks: [
-        task('run-1', '改三处内链', 'running', {
-          groupId: 'g-1',
-          sessionIds: ['s-run-1'],
-          currentStep: 4,
-          totalSteps: 7,
-          startedAt: Date.now() - 134000,
-        }),
-        task('queue-1', '补文档', 'queued'),
-        task('queue-2', '修侧栏', 'queued'),
-        task('blocked-1', '选改法', 'blocked', { decisionId: 'd-1' }),
-        task('fail-1', '跑测试', 'failed', { failureReason: '端口被占' }),
-        task('orphan-1', '没人接的活', 'queued', { sessionIds: [] }),
-        task('done-1', '已完成一', 'completed', { durationMs: 192000 }),
-        task('done-2', '已完成二', 'completed', { durationMs: 1000 }),
-        task('done-3', '已完成三', 'completed', { durationMs: 2000 }),
-        task('done-4', '已完成四', 'completed', { durationMs: 3000 }),
+      center: {
+        tasks: [
+          centerTask('run-1', '改三处内链', {
+            status: 'claimed',
+            claim: { memberId: 'fake-member', sessionId: 's-run-1', claimedAt: now - 134_000 },
+            progress: { text: '改到第二处', at: now - 60_000 },
+            steps: ['改第一处', '改第二处', '改第三处'],
+          }),
+          centerTask('queue-1', '补文档'),
+          centerTask('queue-2', '修侧栏'),
+          centerTask('stuck-1', '选改法', {
+            status: 'stuck',
+            stuckReason: '端口被占',
+            updatedAt: now - 120_000,
+          }),
+          centerTask('user-1', '等本人：看下这版', {
+            taskType: '等本人',
+            goal: '看一眼这版行不行',
+            steps: ['看一遍', '说一句'],
+          }),
+          centerTask('review-1', '跑测试', {
+            status: 'submitted',
+            submission: { summary: '测试都过了', at: now - 60_000 },
+          }),
+          centerTask('done-1', '已完成一', {
+            status: 'accepted',
+            merge: { status: 'merged' },
+            finishedAt: now - 3_600_000,
+          }),
+          centerTask('done-2', '已完成二', {
+            status: 'accepted',
+            merge: { status: 'merged' },
+            finishedAt: now - 3_000_000,
+          }),
+          centerTask('done-3', '已完成三', {
+            status: 'accepted',
+            merge: { status: 'merged' },
+            finishedAt: now - 2_400_000,
+          }),
+          centerTask('done-4', '已完成四', {
+            status: 'accepted',
+            merge: { status: 'merged' },
+            finishedAt: now - 1_800_000,
+          }),
+        ],
+        events: [],
+      },
+      decisions: [
+        {
+          id: 'd-1',
+          taskId: 'stuck-1',
+          question: '用哪种改法？',
+          status: 'open',
+          createdAt: now - 120_000,
+        },
       ],
-      decisions: [{ id: 'd-1', taskId: 'blocked-1', question: '用哪种改法？', status: 'open' }],
     };
     await injectBoard(page, boardState);
 
-    const waiting = page.getByRole('region', { name: '等你处理' });
-    await expect(waiting.locator('.board-head')).toContainText('4');
+    const group = (name: string): Locator =>
+      region.locator(`section.tc-section[aria-label="${name}"]`);
+
+    // 等你处理：审批、决策、要本人出面的件合成一组
+    const waiting = group('等你处理');
+    await expect(waiting.locator('.tc-head-name')).toHaveText('等你处理');
+    await expect(waiting.locator('.tc-head .tc-count')).toHaveText('3');
     await expect(waiting).toContainText('清掉旧构建目录');
     await expect(waiting).toContainText('决策：用哪种改法？');
-    await expect(waiting).toContainText('没成：端口被占');
-    await expect(waiting).toContainText('没派出去：没有可用成员');
+    await expect(waiting).toContainText('看下这版');
 
-    const working = page.getByRole('region', { name: '执行中' });
-    await expect(working.locator('.board-head')).toContainText('1');
-    await expect(working).toContainText('第 4 步，共 7 步');
-    // 1024 宽右栏收进抽屉：拍前打开抽屉；抽屉里任务清单是重新挂上的，再灌一次状态
+    // 卡住
+    const stuck = group('卡住');
+    await expect(stuck.locator('.tc-head .tc-count')).toHaveText('1');
+    await expect(stuck).toContainText('选改法');
+    await expect(stuck).toContainText('端口被占');
+
+    // 进行中：一个成员一条泳道，写做了多久和成员报的进展
+    const running = group('进行中');
+    await expect(running.locator('.tc-head .tc-count')).toHaveText('1');
+    await expect(running.locator('.tc-lane')).toHaveCount(1);
+    const lane = running.locator('.tc-lane');
+    await expect(lane).toContainText('改三处内链');
+    await expect(lane.locator('.tc-row-meta')).toContainText('做了 2 分钟');
+    await expect(lane.locator('.tc-row-meta')).toContainText('改到第二处');
+
+    // 排队中：写为什么还没开工，卡住的那件不混进来
+    const queued = group('排队中');
+    await expect(queued.locator('.tc-head .tc-count')).toHaveText('2');
+    await expect(queued).toContainText('补文档');
+    await expect(queued).toContainText('修侧栏');
+    await expect(queued.locator('.tc-row-meta').first()).toContainText('等空位');
+    await expect(queued).not.toContainText('选改法');
+
+    // 拍审查截图前把状态再灌一次：抽屉里任务中心是重新挂上的，组和展开状态都会丢
     const showBoard = async (): Promise<void> => {
       const app = page.locator('.app');
       if (
@@ -131,45 +193,56 @@ test('S27 任务清单四组接真实状态', async () => {
         await expect(app).toHaveAttribute('data-drawer', 'open');
       }
       await injectBoard(page, boardState);
-      await expect(page.getByRole('region', { name: '执行中' })).toContainText('第 4 步，共 7 步');
+      await expect(page.locator('.tc')).toContainText('改三处内链');
       await page.mouse.move(-1, -1);
     };
     await reviewShots({
       electronApp,
       page,
       screen: 'S27',
-      subject: 'S27-四组',
+      subject: 'S27-六组',
       arrange: showBoard,
     });
+
+    // 待验收、已结束默认收着，点组头才露出来
+    const review = group('待验收');
+    await expect(review.locator('.tc-head-name')).toHaveText('待验收');
+    await expect(review.locator('.tc-head .tc-count')).toHaveText('1');
+    await expect(review.locator('.tc-item')).toHaveCount(0);
+    await review.locator('button.tc-fold').click();
+    await expect(review.locator('button.tc-fold')).toHaveAttribute('aria-expanded', 'true');
+    await expect(review.locator('.tc-item')).toHaveCount(1);
+    await expect(review).toContainText('跑测试');
+    await expect(review.locator('.tc-row-meta')).toContainText('交回');
+
+    const finished = group('已结束');
+    await expect(finished.locator('.tc-head .tc-count')).toHaveText('4');
+    await expect(finished.locator('.tc-item')).toHaveCount(0);
+    await finished.locator('button.tc-fold').click();
+    await expect(finished.locator('.tc-item')).toHaveCount(4);
+    await expect(finished).toContainText('已完成一');
+
+    // 点开一件：先说现在怎样，再给能做的事，步骤和改动收在「详细要求和改动」里
+    const row = running.locator('li.tc-item[data-task-id="run-1"] button.tc-row');
+    await row.click();
+    await expect(row).toHaveAttribute('aria-expanded', 'true');
+    const detail = running.locator('li.tc-item[data-task-id="run-1"] .tc-detail');
+    await expect(detail.locator('.tc-lead')).toContainText('改到第二处');
+    await expect(detail.locator('details.tc-extra > summary')).toHaveText('详细要求和改动');
+    await expect(detail.getByRole('button', { name: '去对话看' })).toBeVisible();
+
     await expect(page.locator('.group-item[aria-current="true"]')).toContainText('当前群');
     // 对话项只显示标题（U21c），两条对话都还叫「新对话」：按对话 id 认现在开着的是哪条
-    await expect(page.locator('[data-session-id="s-current"] .session-item')).toHaveAttribute(
-      'aria-current',
-      'true',
-    );
     await expect(page.locator('[data-entry="turn"]')).not.toContainText(
-      '任务清单目标对话的最后一轮',
+      '任务中心目标对话的最后一轮',
     );
-    await working.locator('.board-item').filter({ hasText: '改三处内链' }).click();
-    await expect(page.locator('.group-item[aria-current="true"]')).toContainText('任务清单目标群');
-    // 对话项只显示标题（U21c），两条对话都还叫「新对话」：按对话 id 认现在开着的是哪条
+    await detail.getByRole('button', { name: '去对话看' }).click();
+    await expect(page.locator('.group-item[aria-current="true"]')).toContainText('任务中心目标群');
     await expect(page.locator('[data-session-id="s-run-1"] .session-item')).toHaveAttribute(
       'aria-current',
       'true',
     );
-    await expect(page.locator('[data-entry="turn"]')).toContainText('任务清单目标对话的最后一轮');
-
-    const queued = page.getByRole('region', { name: '排队' });
-    await expect(queued.locator('.board-head')).toContainText('2');
-    await expect(queued).toContainText('等空位');
-    await expect(queued).toContainText('前面还有 1 件');
-    await expect(queued).not.toContainText('选改法');
-
-    const done = page.getByRole('region', { name: '已完成' });
-    await expect(done.locator('.board-head')).toContainText('4');
-    await expect(done.locator('.board-item')).toHaveCount(3);
-    await done.getByRole('button', { name: '还有 1 件' }).click();
-    await expect(done.locator('.board-item')).toHaveCount(4);
+    await expect(page.locator('[data-entry="turn"]')).toContainText('任务中心目标对话的最后一轮');
   } finally {
     await electronApp.close();
   }

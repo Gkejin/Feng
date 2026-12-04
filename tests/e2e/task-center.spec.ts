@@ -21,6 +21,10 @@ interface CenterTaskProbe {
 interface CenterProbe {
   readonly tasks?: readonly CenterTaskProbe[];
   readonly paused?: boolean;
+  readonly lastResult?: {
+    readonly action?: string;
+    readonly page?: { readonly tasks?: readonly CenterTaskProbe[] };
+  };
 }
 
 interface DebugProbe {
@@ -65,8 +69,22 @@ async function statusOf(electronApp: ElectronApplication, title: string): Promis
   return (await center(electronApp)).tasks?.find((task) => task.title === title)?.status ?? '';
 }
 
+/** 已结束的件不随状态广播发，按页要一页才拿得到；回执落在最近一次中心状态里。 */
+async function finishedTasks(
+  electronApp: ElectronApplication,
+): Promise<readonly CenterTaskProbe[]> {
+  await schedule(electronApp, 'finishedPage', { page: 1, pageSize: 50 });
+  return await electronApp.evaluate(() => {
+    const debug = (globalThis as typeof globalThis & { __fengAppDebug?: DebugProbe })
+      .__fengAppDebug;
+    const last = debug?.taskBoardStates?.at(-1)?.center?.lastResult;
+    return last?.action === 'finishedPage' ? (last.page?.tasks ?? []) : [];
+  });
+}
+
+/** 右栏任务中心整块：新界面根节点是个 div，没有 region 角色，按类名认。 */
 function board(page: Page) {
-  return page.getByRole('region', { name: '任务中心' });
+  return page.locator('.tc');
 }
 
 test('任务中心：发布后派给成员，说完自动交，调度验收通过；界面看得到每一步', async () => {
@@ -85,13 +103,22 @@ test('任务中心：发布后派给成员，说完自动交，调度验收通�
     // 页面宽 1280 起三栏并排；窗口 1280 时页面不到 1280，右栏收进抽屉，所以拉到 1440。
     await setWindowWidth(electronApp, 1440);
     const region = board(page);
-    await expect(region.getByText('待验收', { exact: true })).toBeVisible();
-    await expect(region.getByText('看一眼说明')).toBeVisible();
+    // 待验收默认收着，点组头展开才看得见那件
+    const review = region.locator('section[aria-label="待验收"]');
+    await expect(review.locator('.tc-head-name')).toHaveText('待验收');
+    await review.locator('button.tc-fold').click();
+    await expect(review.getByText('看一眼说明')).toBeVisible();
 
     await schedule(electronApp, 'accept', { taskId: task?.id, note: '看过了' });
-    await expect.poll(() => statusOf(electronApp, '看一眼说明')).toBe('accepted');
-    // 已结束的收起来，点开才看。
-    await expect(region.getByRole('button', { name: '已结束 1 件（含已取消）' })).toBeVisible();
+    await expect
+      .poll(
+        async () =>
+          (await finishedTasks(electronApp)).find((item) => item.title === '看一眼说明')?.status ??
+          '',
+      )
+      .toBe('accepted');
+    // 已结束的也收着，组头写着件数。
+    await expect(region.locator('section[aria-label="已结束"] .tc-count')).toHaveText('1');
   } finally {
     await electronApp.close();
   }
@@ -106,19 +133,16 @@ test('任务中心：界面关掉自动派给成员后发布的不派，打开�
     await expect.poll(() => statusOf(electronApp, '先等着'), { timeout: 60_000 }).toBe('submitted');
     await setWindowWidth(electronApp, 1440);
     const region = board(page);
-    await region.getByRole('switch', { name: /自动派给成员/ }).click();
-    await region
-      .getByRole('alertdialog', { name: '关闭自动派给成员' })
-      .getByRole('button', { name: '确定关闭' })
-      .click();
+    // 栏顶那句写着开关状态，按钮按状态写「关掉」「打开」，点了就改，不再弹确认
+    await region.getByRole('button', { name: '关掉', exact: true }).click();
     await expect.poll(async () => (await center(electronApp)).paused).toBe(true);
-    await expect(region.getByText(/已关闭.*自动派给成员/)).toBeVisible();
+    await expect(region.getByText('自动派给成员：关')).toBeVisible();
 
     await schedule(electronApp, 'publish', readOnlyTask('暂停时发的'));
     await page.waitForTimeout(3_000);
     expect(await statusOf(electronApp, '暂停时发的')).toBe('open');
 
-    // 界面那条路只认用户：冒充调度发布会被主进程挡下。
+    // 界面那条路只认用户：冒充调度验收被主进程挡在动作白名单外。
     const forged = await page.evaluate(async () => {
       try {
         await (
@@ -127,21 +151,47 @@ test('任务中心：界面关掉自动派给成员后发布的不派，打开�
           }
         ).fengApp.taskBoardCommand({
           op: 'center',
-          action: 'publish',
+          action: 'accept',
           actor: { role: 'scheduler', memberId: 'main-brain' },
-          input: { title: '冒充' },
+          input: { taskId: 'x', note: '冒充' },
         });
         return 'sent';
       } catch (error) {
         return String(error);
       }
     });
-    expect(forged).toContain('任务中心里界面只能');
+    expect(forged).toContain('任务中心里界面能做的只有');
 
-    await region.getByRole('switch', { name: /自动派给成员/ }).click();
+    await region.getByRole('button', { name: '打开', exact: true }).click();
+    await expect(region.getByText('自动派给成员：开')).toBeVisible();
     await expect
       .poll(() => statusOf(electronApp, '暂停时发的'), { timeout: 60_000 })
       .toBe('submitted');
+  } finally {
+    await electronApp.close();
+  }
+});
+
+test('任务中心：点「新任务」写一句发出，栏里露出刚发的那件', async () => {
+  test.setTimeout(120_000);
+  const { electronApp, page } = await launchApp();
+  try {
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
+    await setWindowWidth(electronApp, 1440);
+    const region = board(page);
+    await region.getByRole('button', { name: '新任务' }).click();
+    const compose = page.getByRole('form', { name: '新任务' });
+    await expect(compose).toBeVisible();
+    const title = '端到端新任务：写一句总结';
+    await compose.getByLabel('要做什么').fill(title);
+    await compose.getByLabel('要做什么').press('Enter');
+    // 发出后表单收起，那件在栏里就地展开：先说它现在怎样
+    await expect(compose).toHaveCount(0);
+    const row = region.locator('li.tc-item').filter({ hasText: title });
+    await expect(row.locator('.tc-row-title')).toHaveText(title);
+    await expect(row.locator('button.tc-row')).toHaveAttribute('aria-expanded', 'true');
+    await expect(row.locator('.tc-detail')).toBeVisible();
+    await expect(row.locator('.tc-lead')).toBeVisible();
   } finally {
     await electronApp.close();
   }
@@ -164,7 +214,10 @@ test('任务中心：通过后排在后面的那件接着在同一个对话里�
     await expect
       .poll(() => statusOf(electronApp, '接着看乙'), { timeout: 60_000 })
       .toBe('submitted');
-    const tasks = (await center(electronApp)).tasks ?? [];
+    const tasks = [
+      ...((await center(electronApp)).tasks ?? []),
+      ...(await finishedTasks(electronApp)),
+    ];
     const first = tasks.find((task) => task.title === '先看甲');
     const second = tasks.find((task) => task.title === '接着看乙');
     expect(second?.lastSessionId).not.toBe('');
@@ -225,18 +278,17 @@ test('任务中心审查截图：分组、在等前面、待验收、已取消�
         await expect(app).toHaveAttribute('data-drawer', 'open');
       }
       const region = board(page);
+      const fold = region.locator('section[aria-label="待验收"] button.tc-fold');
+      if ((await fold.getAttribute('aria-expanded')) !== 'true') await fold.click();
       const row = region.getByRole('button', { name: /看一眼更新日志/u });
       if ((await row.getAttribute('aria-expanded')) !== 'true') await row.click();
-      await expect(region.locator('.center-detail')).toBeVisible();
+      const extra = region.locator('details.tc-extra');
+      if ((await extra.getAttribute('open')) === null)
+        await extra.locator('summary').first().click();
+      await expect(region.locator('.tc-detail')).toBeVisible();
       await page.mouse.move(-1, -1);
     };
-    await board(page)
-      .getByRole('switch', { name: /自动派给成员/ })
-      .click();
-    await board(page)
-      .getByRole('alertdialog', { name: '关闭自动派给成员' })
-      .getByRole('button', { name: '确定关闭' })
-      .click();
+    await board(page).getByRole('button', { name: '关掉', exact: true }).click();
     await reviewShots({ electronApp, page, screen: 'S27', subject: 'S27-任务中心', arrange: show });
   } finally {
     await electronApp.close();
@@ -299,12 +351,24 @@ test('任务中心：方案并行稿——几家各出一份、整合的那家�
 
     await setWindowWidth(electronApp, 1440);
     const region = board(page);
-    const row = region.getByRole('button', { name: /出一份整理说明的方案/u });
-    if ((await row.getAttribute('aria-expanded')) !== 'true') await row.click();
+    // 交回的件在待验收里，那组默认收着；点开一件后原稿收在「详细要求和改动」里
+    const fold = region.locator('section[aria-label="待验收"] button.tc-fold');
+    const row = region
+      .locator('li.tc-item')
+      .filter({ hasText: '出一份整理说明的方案' })
+      .locator('button.tc-row');
+    const extra = region.locator('details.tc-extra');
+    const openDetail = async (): Promise<void> => {
+      if ((await fold.getAttribute('aria-expanded')) !== 'true') await fold.click();
+      if ((await row.getAttribute('aria-expanded')) !== 'true') await row.click();
+      if ((await extra.getAttribute('open')) === null)
+        await extra.locator('summary').first().click();
+    };
+    await openDetail();
     await expect(region.getByRole('heading', { name: '整合前各成员的初稿' })).toBeVisible();
     await expect(region.getByRole('region', { name: 'Claude Code的原稿' })).toBeVisible();
-    await expect(region.locator('.center-draft')).toHaveCount(2);
-    // 中宽时任务清单收在抽屉里，截图前先打开。
+    await expect(region.locator('.tc-draft')).toHaveCount(2);
+    // 中宽时任务中心收在抽屉里，截图前先打开。
     const openBoard = async (): Promise<void> => {
       const app = page.locator('.app');
       if (
@@ -314,7 +378,7 @@ test('任务中心：方案并行稿——几家各出一份、整合的那家�
         await page.locator('.rail').click();
         await expect(app).toHaveAttribute('data-drawer', 'open');
       }
-      if ((await row.getAttribute('aria-expanded')) !== 'true') await row.click();
+      await openDetail();
     };
     await reviewShots({
       electronApp,
@@ -329,7 +393,7 @@ test('任务中心：方案并行稿——几家各出一份、整合的那家�
     // 并排看：整合后的放第一栏，几家原稿跟在后面。
     await region.getByRole('button', { name: '并排看' }).click();
     const compare = page.getByRole('dialog', { name: /并排看原稿/u });
-    await expect(compare.locator('.center-compare-column')).toHaveCount(3);
+    await expect(compare.locator('.tc-compare-column')).toHaveCount(3);
     await expect(compare.getByRole('region', { name: 'Codex出的方案' })).toBeVisible();
     await reviewShots({
       electronApp,
