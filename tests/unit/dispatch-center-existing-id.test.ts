@@ -8,9 +8,15 @@ const { default: applyDispatch } = (await import(dispatchUrl)) as {
 
 const COMMAND_EVENT = 'dispatch/command';
 const ATTENTION_EVENT = 'member/attention';
+const ACP_EVENT = 'acp/command';
 const SCHEDULER = { role: 'scheduler' } as const;
 
-type Listener = (payload: Record<string, unknown>) => void | Promise<void>;
+type Listener = (payload: Record<string, unknown>) => unknown;
+
+interface DispatchResult {
+  readonly ok?: boolean;
+  readonly error?: string;
+}
 
 interface CenterTask {
   readonly id: string;
@@ -23,6 +29,13 @@ interface CenterTask {
 async function makeHarness() {
   const listeners = new Map<string, Listener[]>();
   const center = createCenterService({ now: () => 1_000 });
+  // 起成员会话走 acp/command 的 start：记下会话号，用来断言「没起会话」。
+  const starts: string[] = [];
+  listeners.set(ACP_EVENT, [
+    (payload) => {
+      if (payload['op'] === 'start') starts.push(String(payload['sessionId']));
+    },
+  ]);
   const ctx: Record<string, unknown> = {
     emit(event: string, payload: Record<string, unknown>): void {
       for (const handler of [...(listeners.get(event) ?? [])]) void handler(payload);
@@ -51,8 +64,10 @@ async function makeHarness() {
   await applyDispatch(ctx, resources);
   return {
     center,
+    /** 起过成员会话的会话号，按顺序。 */
+    starts,
     /** 用户先在任务中心建好这件，还没人领。 */
-    prepublish(taskId: string, title: string) {
+    prepublish(taskId: string, title: string, extra: Record<string, unknown> = {}) {
       const result = center.act('publish', SCHEDULER, {
         id: taskId,
         title,
@@ -61,14 +76,17 @@ async function makeHarness() {
         verify: '跑相关单测',
         writeScope: ['*'],
         taskType: '功能',
+        ...extra,
       });
       expect(result.ok).toBe(true);
       expect(result.task?.status).toBe('open');
     },
     async dispatch(payload: Record<string, unknown>) {
+      let result: DispatchResult | undefined;
       for (const handler of [...(listeners.get(COMMAND_EVENT) ?? [])])
-        await handler({ op: 'dispatch', ...payload });
+        result = (await handler({ op: 'dispatch', ...payload })) as DispatchResult | undefined;
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      return result;
     },
     async emit(event: string, payload: Record<string, unknown>) {
       for (const handler of [...(listeners.get(event) ?? [])]) await handler(payload);
@@ -151,6 +169,47 @@ describe('派活按任务中心里已有的编号派', () => {
     expect(h.kinds('ex-2')).toContain('dispatch_attach_failed');
     // 中心那件不被改成别的状态。
     expect(h.task('ex-2').status).toBe('claimed');
+  });
+
+  it('自动派关着也照领：点名派的那件变成进行中并记下成员会话', async () => {
+    const h = await makeHarness();
+    h.prepublish('off-1', '用户先建好的这件');
+    h.center.setPaused(SCHEDULER, true);
+    expect(h.center.view().paused).toBe(true);
+
+    await h.dispatch(dispatchPayload('off-1'));
+
+    // 暂停只挡自动派，不挡点名派：中心那件领下来、会话记进 claim，交回才写得回中心。
+    const claimed = h.task('off-1');
+    expect(claimed.status).toBe('claimed');
+    expect(claimed.claim).toMatchObject({ memberId: 'marvis', sessionId: 'm9-off-1' });
+  });
+
+  it('依赖没通过：回失败带依赖编号，不起成员会话', async () => {
+    const h = await makeHarness();
+    h.prepublish('dep-a', '前面那件');
+    h.prepublish('dep-b', '等 dep-a 的这件', { dependsOn: ['dep-a'] });
+
+    const result = await h.dispatch(dispatchPayload('dep-b'));
+
+    expect(result?.ok).toBe(false);
+    expect(String(result?.error)).toContain('dep-a');
+    // 中心那件没被改状态，也没起成员会话。
+    expect(h.task('dep-b').status).toBe('open');
+    expect(h.starts).not.toContain('m9-dep-b');
+  });
+
+  it('主会话已自己接着的那件再按编号派：补上会话号', async () => {
+    const h = await makeHarness();
+    h.prepublish('self-1', '主会话自己接的这件');
+    const started = h.center.act('startBySelf', SCHEDULER, { taskId: 'self-1', who: 'marvis' });
+    expect(started.ok).toBe(true);
+    expect(h.task('self-1').claim?.sessionId).toBe('');
+
+    await h.dispatch(dispatchPayload('self-1'));
+
+    expect(h.task('self-1').status).toBe('claimed');
+    expect(h.task('self-1').claim?.sessionId).toBe('m9-self-1');
   });
 
   it('新编号：照旧发布并标成在做，交回后直接验收', async () => {

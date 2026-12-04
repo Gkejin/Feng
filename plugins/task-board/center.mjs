@@ -898,7 +898,10 @@ export function followUpOf(center, taskId, memberId) {
   );
 }
 
-/** 领一件：派活程序替成员领。同一个会话手上有活就不能再领。 */
+/**
+ * 领一件：派活程序替成员领。同一个会话手上有活就不能再领。
+ * 入参带 manual:true 的是点名派（用户或主助手按编号点名要它做），暂停只挡自动派，不挡这一种。
+ */
 export function claim(center, actor, input, now) {
   const denied = checkRole(center, actor, ['dispatcher']);
   if (denied !== '') return fail(denied);
@@ -906,7 +909,10 @@ export function claim(center, actor, input, now) {
   const memberId = str(record.memberId) || str(actor?.memberId);
   const sessionId = str(record.sessionId);
   if (memberId === '') return fail('领任务要说是谁');
-  if (center.paused) return fail('自动派给成员关着，先不领');
+  const manual = record.manual === true;
+  if (center.paused && !manual) return fail('自动派给成员关着，先不领');
+  // 手动派的按「没暂停」查原因：依赖没做完、写范围撞车这些照旧挡，只是不再盖成「待恢复安排」。
+  const gate = manual && center.paused ? { ...center, paused: false } : center;
   const holding = [...center.tasks.values()].find(
     (task) =>
       task.status === STATUS.claimed &&
@@ -922,13 +928,13 @@ export function claim(center, actor, input, now) {
   const task = candidates.find(
     (item) =>
       !avoid.has(item.id) &&
-      blockedReason(center, item, memberId) === '' &&
+      blockedReason(gate, item, memberId) === '' &&
       !item.failures.some((failure) => failure.memberId === memberId && failure.final === true),
   );
   if (task === undefined) {
     if (wanted !== '' && candidates[0] !== undefined) {
       return fail(
-        `领不了：${blockedReason(center, candidates[0], memberId) || '这个成员在这件上失败过'}`,
+        `领不了：${blockedReason(gate, candidates[0], memberId) || '这个成员在这件上失败过'}`,
       );
     }
     return fail('没有能领的', { empty: true });

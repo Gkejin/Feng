@@ -917,26 +917,29 @@ export default async function apply(ctx, resources) {
    * 中心里已经有这个编号（用户先在任务中心建好这件，再让派活按编号派）：替成员领下来接着做。
    * 领不到就退回标成「自己在做」，免得中心那件一直停在待领、被任务中心派活再派一遍。
    * 会话登记进调度器会话表，让那条路认得出这条会话、替它续租，不把它当成丢了会话的孤儿。
+   * 按编号点名派的是手动派（manual）：自动派关着也照领，暂停只挡自动派。
+   * 中心不让接（依赖没通过、文件撞车这类）回 { ok:false, error }，由 dispatchTask 当场回失败、不起会话。
    */
   function attachToCenter(center, record, taskId, sessionId, memberId, title) {
-    const claimed = center['claim']?.(DISPATCHER_ACTOR, { taskId, memberId, sessionId });
+    const claimed = center['claim']?.(DISPATCHER_ACTOR, {
+      taskId,
+      memberId,
+      sessionId,
+      manual: true,
+    });
     const started =
       claimed?.ok === true
         ? claimed
         : center['startBySelf']?.(SCHEDULER_ACTOR, {
             taskId,
             who: memberId,
+            sessionId,
             note: `经 dispatch_task 派出，${memberLabel(memberId)} 在做`,
           });
     if (started?.ok !== true) {
-      noteCenterStep(
-        center,
-        taskId,
-        title,
-        'dispatch_attach_failed',
-        `领不下来：${str(claimed?.error, '没回应')}；标成在做也没成：${str(started?.error, '没回应')}`,
-      );
-      return null;
+      const reason = `任务中心不让接：领不下来（${str(claimed?.error, '没回应')}），标成在做也没成（${str(started?.error, '没回应')}）`;
+      noteCenterStep(center, taskId, title, 'dispatch_attach_failed', reason);
+      return { ok: false, error: reason };
     }
     const task = isRecord(started['task']) ? started['task'] : {};
     const mirror = {
@@ -956,7 +959,8 @@ export default async function apply(ctx, resources) {
 
   /**
    * 发旧队列的同时往任务中心挂一件：中心里已经有同编号的（用户先建的）就领下来，查不到才发布。
-   * 返回的镜像记着这件是发布来的还是领来的，成员那一轮出结果时按来源收尾。
+   * 返回的镜像记着这件是发布来的还是领来的，成员那一轮出结果时按来源收尾；
+   * 中心不让接那件时回 { ok:false, error }，调用方据此当场回失败，不起成员会话。
    */
   function publishToCenter(record, taskId, sessionId, memberId) {
     const center = centerOf();
@@ -2149,7 +2153,7 @@ export default async function apply(ctx, resources) {
       });
       // 没派成也在任务中心记一件再作废：看得见「这件派过、没派出去、为什么」。
       const failedMirror = publishToCenter(record, taskId, sessionId, requestedMemberId);
-      if (failedMirror !== null) {
+      if (failedMirror !== null && failedMirror['ok'] !== false) {
         centerMirror.delete(sessionId);
         centerOf()?.['cancel']?.(SCHEDULER_ACTOR, {
           taskId: failedMirror.taskId,
@@ -2229,6 +2233,19 @@ export default async function apply(ctx, resources) {
     });
     // 旧队列照发，同时也往任务中心记一件，成员做完或失败时它跟着变。
     const centerMirrorOfTask = publishToCenter(record, taskId, sessionId, plannedMemberId);
+    if (centerMirrorOfTask !== null && centerMirrorOfTask['ok'] === false) {
+      // 中心不让接（依赖没通过、文件撞车这类）：当场回失败带原因，不起成员会话。
+      // 记进 dispatchFailures，dispatchOutcome 就会回 failed 带原因，不再是一句 sent。
+      const centerReason = str(centerMirrorOfTask['error'], '任务中心不让接这件');
+      recordDispatchFailure(state, {
+        taskId,
+        memberId: plannedMemberId,
+        ruleId: rulePlan === null ? '' : rulePlan.ruleId,
+        reasons: [centerReason],
+      });
+      emitState();
+      return { ok: false, error: centerReason };
+    }
     if (centerMirrorOfTask !== null) markCenterDoing(centerMirrorOfTask);
     emitTaskBoard('staticContext', { taskId, sessionId });
     emitTaskBoard('dynamicContext', { taskId, sessionId, text: `派活前取动态层：${taskId}` });
@@ -2681,8 +2698,7 @@ export default async function apply(ctx, resources) {
       resolveDualPlan(record);
       emitTaskBoard('resolve', record);
     } else if (op === 'dispatch') {
-      await dispatchTask(record);
-      return;
+      return await dispatchTask(record);
     } else if (op === 'dualDispatch') {
       await dualDispatch(record);
       return;
@@ -2817,10 +2833,14 @@ export default async function apply(ctx, resources) {
     const stopShutdownPrepare = ctx.on(SHUTDOWN_PREPARE_EVENT, beginShutdownPrepare);
     liveShutdownPrepareHandlers.add(beginShutdownPrepare);
     const stopCommand = ctx.on(DISPATCH_COMMAND_EVENT, (payload) => {
-      void handleCommand(payload).catch((error) => {
+      // 把这一条命令的处理结果交回去（ok / error）：哪件没派成、为什么，调用方和测试要看得出；
+      // 出错照旧只发提示，不把拒绝抛给宿主。
+      const running = handleCommand(payload);
+      void running.catch((error) => {
         emitNotice('tone_blocked', error instanceof Error ? error.message : String(error));
         emitState();
       });
+      return running;
     });
     const stopSessionDeleted = ctx.on(GROUPS_SESSION_DELETED_EVENT, (payload) => {
       forgetDeletedSession(payload);
