@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-call -- .mjs 导出在 type-aware lint 下类型不可解析 */
 import { describe, expect, it } from 'vitest';
 import { heavyModeOf } from '../../plugins/dispatch/heavy.mjs';
-import { createCenterDispatcher, pick } from '../../plugins/dispatch/center-dispatch.mjs';
+import { createCenterDispatcher } from '../../plugins/dispatch/center-dispatch.mjs';
 import { createCenterService } from '../../plugins/task-board/center-service.mjs';
 
 const FENG = 'D:/工作库/Ai项目/开源项目/Feng';
@@ -41,35 +41,23 @@ describe('heavyModeOf', () => {
     expect(heavyModeOf(task({ title: '端到端验收' }))).toBe('副本');
   });
 
+  it('验收要求里写了跑端到端也算重活', () => {
+    expect(heavyModeOf(task({ verify: 'npx playwright test tests/e2e' }))).toBe('独占');
+  });
+
+  it('步骤整段写成字符串也认', () => {
+    expect(heavyModeOf(task({ steps: '先改代码，再跑 npx playwright test' }))).toBe('独占');
+  });
+
+  it('显式 heavy 最优先：别的仓库的也照写，配只读算副本', () => {
+    expect(heavyModeOf(task({ repoPath: 'D:/记忆/ai-memory', heavy: '独占' }))).toBe('独占');
+    expect(heavyModeOf(task({ title: '随便', readOnly: true, heavy: true }))).toBe('副本');
+  });
+
   it('出测试版算独占；显式 heavy 优先', () => {
     expect(heavyModeOf(task({ title: '出测试版' }))).toBe('独占');
     expect(heavyModeOf(task({ title: '跑端到端', heavy: false }))).toBeNull();
     expect(heavyModeOf(task({ title: '随便', heavy: '副本' }))).toBe('副本');
-  });
-});
-
-describe('pick 重活互斥', () => {
-  it('独占件在跑时一件都不起', () => {
-    expect(pick(task(), ['独占'])).toEqual({ reason: '独占件在跑', stop: true });
-    expect(pick(task({ title: '跑端到端' }), ['独占'])).toEqual({
-      reason: '独占件在跑',
-      stop: true,
-    });
-  });
-
-  it('轮到独占件而还有会话在跑：跳过、不插队、原因记等在跑的交回再跑', () => {
-    expect(pick(task({ title: '跑端到端' }), [null])).toEqual({
-      reason: '等在跑的交回再跑',
-      stop: true,
-    });
-  });
-
-  it('两件重活同一时间只跑一件，轻活照常', () => {
-    expect(pick(task({ title: '端到端验收', readOnly: true }), ['副本'])).toEqual({
-      reason: '重活一次一件',
-      stop: false,
-    });
-    expect(pick(task(), ['副本'])).toEqual({ reason: '', stop: false });
   });
 });
 
@@ -118,12 +106,14 @@ describe('派活重活互斥（端到端行为）', () => {
     return result.task!.id;
   }
 
-  it('两件重活只起一件，另一件记跳过走 recordSkipped', async () => {
+  it('两件重活只起一件，另一件记跳过走 recordSkipped，轻活照常起', async () => {
     const env = setup();
     publish(env, '端到端验收甲', ['npx playwright test'], ['src/a.ts'], { readOnly: true });
     publish(env, '端到端验收乙', ['npx playwright test'], ['src/b.ts'], { readOnly: true });
+    publish(env, '普通件', ['改 src/c.ts'], ['src/c.ts']);
     await env.dispatcher.tick();
-    expect(env.started).toHaveLength(1);
+    // 甲起、乙跳过不挡后面的轻活：跳过原因只有重活那条，没有白记的。
+    expect(env.started).toHaveLength(2);
     expect(env.skipped).toMatchObject([{ reason: '重活一次一件' }]);
   });
 
