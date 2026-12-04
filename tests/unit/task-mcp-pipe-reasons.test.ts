@@ -65,9 +65,9 @@ describe('管道拒绝说清原因', () => {
       }),
     );
     const [reply] = await io.replies();
-    expect(reply?.ok).toBe(false);
-    expect(String(reply?.error)).toContain('payload');
-    expect(reply?.reason).toBe('missing-payload');
+    expect(reply?.['ok']).toBe(false);
+    expect(String(reply?.['error'])).toContain('payload');
+    expect(reply?.['reason']).toBe('missing-payload');
     expect(JSON.stringify(reply)).not.toContain(TOKEN);
     expect(sendCommand).not.toHaveBeenCalled();
   });
@@ -86,11 +86,11 @@ describe('管道拒绝说清原因', () => {
       }),
     );
     const [reply] = await io.replies();
-    expect(reply?.ok).toBe(false);
-    expect(String(reply?.error)).toContain('scheduler');
-    expect(String(reply?.error)).toContain('heartbeat');
-    expect(String(reply?.error)).toContain('可用');
-    expect(reply?.reason).toBe('role-action-not-allowed');
+    expect(reply?.['ok']).toBe(false);
+    expect(String(reply?.['error'])).toContain('scheduler');
+    expect(String(reply?.['error'])).toContain('heartbeat');
+    expect(String(reply?.['error'])).toContain('可用');
+    expect(reply?.['reason']).toBe('role-action-not-allowed');
     expect(JSON.stringify(reply)).not.toContain(TOKEN);
     expect(sendCommand).not.toHaveBeenCalled();
   });
@@ -106,9 +106,9 @@ describe('管道拒绝说清原因', () => {
       }),
     );
     const [reply] = await io.replies();
-    expect(reply?.ok).toBe(false);
-    expect(String(reply?.error)).toContain(TASK_MCP_PROTOCOL);
-    expect(reply?.reason).toBe('bad-protocol');
+    expect(reply?.['ok']).toBe(false);
+    expect(String(reply?.['error'])).toContain(TASK_MCP_PROTOCOL);
+    expect(reply?.['reason']).toBe('bad-protocol');
     expect(JSON.stringify(reply)).not.toContain(TOKEN);
     expect(sendCommand).not.toHaveBeenCalled();
   });
@@ -125,8 +125,8 @@ describe('管道拒绝说清原因', () => {
       }),
     );
     const [reply] = await io.replies();
-    expect(reply?.ok).toBe(false);
-    expect(String(reply?.error)).toContain('令牌');
+    expect(reply?.['ok']).toBe(false);
+    expect(String(reply?.['error'])).toContain('令牌');
     expect(JSON.stringify(reply)).not.toContain(TOKEN);
     expect(io.isDestroyed()).toBe(true);
   });
