@@ -11,7 +11,13 @@ function listedTools(): string[] {
   const row = text.split('\n').find((line) => line.includes('主助手与成员工具'));
   if (!row)
     throw new Error('README 找不到「主助手与成员工具」这行，工具清单换了地方就同步改这份测试');
-  return [...new Set([...row.matchAll(/`([a-z][a-z0-9_]*)`/g)].map((m) => m[1]))];
+  return [
+    ...new Set(
+      [...row.matchAll(/`([a-z][a-z0-9_]*)`/g)]
+        .map((m) => m[1])
+        .filter((name): name is string => name !== undefined),
+    ),
+  ];
 }
 
 describe('task-board README 的 MCP 工具清单跟实际一致', () => {

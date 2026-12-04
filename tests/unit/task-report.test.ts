@@ -154,7 +154,11 @@ describe('任务统计与交接导出', () => {
 
     const view = viewCenter(center, now + 120_001);
     expect(view.tasks.find((task) => task.id === mine)?.doneBySelf).toBe(true);
-    const reports = buildTaskReports(view, now + 120_001);
+    // 报表函数收的是纯记录数组；把视图里的任务摊成新对象传进去，内容一致，类型是记录。
+    const reports = buildTaskReports(
+      { tasks: view.tasks.map((task) => ({ ...task })) },
+      now + 120_001,
+    );
     // 成员那行只算两件成员自己的 180000 毫秒，自做件的耗时没并进来。
     expect(reports.stats.byMember.find((row) => row.name === 'feng')).toMatchObject({
       tasks: 2,

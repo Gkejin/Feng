@@ -160,7 +160,7 @@ async function applyPlugin(options: {
       return Promise.resolve({ code: 0, stdout: '', stderr: '', timedOut: false });
     },
   };
-  configureGitDeps({ exec, fs, timer });
+  configureGitDeps({ exec, fs });
   configurePathDeps({ exec, fs });
   configureStateDeps({ exists: fs.exists });
 

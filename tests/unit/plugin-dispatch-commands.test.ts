@@ -19,11 +19,17 @@ const dedicatedChannelCommands = new Set(['@feng/plugin-canvas: canvasEdit']);
 function shellDispatchOps(): string[] {
   const mainText = readFileSync(join(repoRoot, 'apps/shell/main.ts'), 'utf8');
   const arrays = [...mainText.matchAll(/const allowedOps = \[([\s\S]*?)\];/g)];
-  const dispatch = arrays.find((m) => /'resolveDecision'/.test(m[1]));
+  const dispatch = arrays.find((m) => m[1]?.includes("'resolveDecision'") === true);
   if (!dispatch) {
     throw new Error('apps/shell/main.ts 里找不到派活命令的 allowedOps 白名单数组字面量');
   }
-  const ops = [...dispatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  const body = dispatch[1];
+  if (body === undefined) {
+    throw new Error('apps/shell/main.ts 的派活 allowedOps 白名单数组字面量读不出内容');
+  }
+  const ops = [...body.matchAll(/'([^']+)'/g)]
+    .map((m) => m[1])
+    .filter((op): op is string => op !== undefined);
   if (ops.length === 0) {
     throw new Error('apps/shell/main.ts 的派活 allowedOps 白名单读出来是空的');
   }
