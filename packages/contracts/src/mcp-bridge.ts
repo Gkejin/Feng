@@ -10,74 +10,152 @@ export function taskMcpPipeName(identity: string): string {
   return `\\\\.\\pipe\\feng-task-mcp-${(hash >>> 0).toString(16)}`;
 }
 
-export function isTaskMcpCommand(value: unknown): boolean {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+/**
+ * 命令校验给出「原因码 + 提示」，网关据此回具体文案，调用方也能按 reason 自查。
+ * 布尔版 isTaskMcpCommand 保留给现有调用方兼容。
+ */
+export type TaskMcpCommandRejection =
+  | 'bad-shape'
+  | 'missing-payload'
+  | 'unknown-command'
+  | 'bad-op'
+  | 'bad-action'
+  | 'bad-actor'
+  | 'unknown-role'
+  | 'role-action-not-allowed';
+
+export type TaskMcpCommandCheck =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: TaskMcpCommandRejection; readonly hint: string };
+
+const TASK_BOARD_ACTIONS = new Map<string, readonly string[]>([
+  ['executor', ['current', 'stuck', 'renew']],
+  ['member', ['propose']],
+  [
+    'scheduler',
+    [
+      'publish',
+      'edit',
+      'cancel',
+      'accept',
+      'reject',
+      'reassign',
+      'state',
+      'startBySelf',
+      'pause',
+      'resume',
+      'propose',
+      'approveProposal',
+    ],
+  ],
+  [
+    'dispatcher',
+    [
+      'publish',
+      'edit',
+      'cancel',
+      'accept',
+      'reject',
+      'reassign',
+      'state',
+      'startBySelf',
+      'pause',
+      'resume',
+      'propose',
+      'approveProposal',
+      'heartbeat',
+      'submit',
+      'stuck',
+      'requeue',
+      'renew',
+      'current',
+    ],
+  ],
+]);
+
+function rejectCommand(reason: TaskMcpCommandRejection, hint: string): TaskMcpCommandCheck {
+  return { ok: false, reason, hint };
+}
+
+export function explainTaskMcpCommand(value: unknown): TaskMcpCommandCheck {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return rejectCommand('bad-shape', '命令要是一个 JSON 对象');
+  }
   const command = value as Record<string, unknown>;
+  if (command['type'] !== 'plugin:event') {
+    return rejectCommand('bad-shape', '命令的 type 要写成 plugin:event');
+  }
+  const payload = command['payload'];
+  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+    return rejectCommand('missing-payload', '命令缺 payload（要是对象）');
+  }
   const pluginId = command['pluginId'];
   const event = command['event'];
-  const payload = command['payload'] as Record<string, unknown>;
-  if (
-    command['type'] !== 'plugin:event' ||
-    typeof payload !== 'object' ||
-    payload === null ||
-    Array.isArray(payload)
-  ) {
-    return false;
-  }
+  const body = payload as Record<string, unknown>;
+
   if (pluginId === 'task-board' && event === 'task-board/command') {
-    if (payload['op'] === 'state') return true;
-    if (payload['op'] !== 'center' || typeof payload['action'] !== 'string') return false;
-    const actor = payload['actor'];
-    if (typeof actor !== 'object' || actor === null || Array.isArray(actor)) return false;
+    if (body['op'] === 'state') return { ok: true };
+    if (body['op'] !== 'center') {
+      return rejectCommand(
+        'bad-op',
+        '任务中心命令的 op 要写成 center 或 state，收到的是 ' + JSON.stringify(body['op']),
+      );
+    }
+    if (typeof body['action'] !== 'string') {
+      return rejectCommand('bad-action', '任务中心命令缺字符串 action');
+    }
+    const actor = body['actor'];
+    if (typeof actor !== 'object' || actor === null || Array.isArray(actor)) {
+      return rejectCommand('bad-actor', '任务中心命令缺 actor（含 role 的对象）');
+    }
     const role = (actor as Record<string, unknown>)['role'];
-    const action = payload['action'];
-    if (role === 'executor') return ['current', 'stuck', 'renew'].includes(action);
-    if (role === 'member') return ['propose'].includes(action);
-    // 调度和派发分开列：派活角色跑的是命令行会话，心跳、交回、卡住、放回、续期、看当前任务中心都认。
-    if (role === 'scheduler') {
-      return [
-        'publish',
-        'edit',
-        'cancel',
-        'accept',
-        'reject',
-        'reassign',
-        'state',
-        'startBySelf',
-        'pause',
-        'resume',
-        'propose',
-        'approveProposal',
-      ].includes(action);
+    const action = body['action'];
+    const allowed = TASK_BOARD_ACTIONS.get(typeof role === 'string' ? role : '');
+    if (allowed === undefined) {
+      return rejectCommand(
+        'unknown-role',
+        '不认识的角色 ' +
+          JSON.stringify(role) +
+          '；可用角色：executor、member、scheduler、dispatcher',
+      );
     }
-    if (role === 'dispatcher') {
-      return [
-        'publish',
-        'edit',
-        'cancel',
-        'accept',
-        'reject',
-        'reassign',
-        'state',
-        'startBySelf',
-        'pause',
-        'resume',
-        'propose',
-        'approveProposal',
-        'heartbeat',
-        'submit',
-        'stuck',
-        'requeue',
-        'renew',
-        'current',
-      ].includes(action);
+    if (!allowed.includes(action)) {
+      return rejectCommand(
+        'role-action-not-allowed',
+        String(role) + ' 不能做 ' + String(action) + '，可用：' + allowed.join('/'),
+      );
     }
-    return false;
+    return { ok: true };
   }
+
   if (pluginId === 'dispatch' && event === 'dispatch/command') {
-    return payload['op'] === 'dispatch';
+    if (body['op'] !== 'dispatch') {
+      return rejectCommand(
+        'bad-op',
+        '派活命令的 op 要写成 dispatch，收到的是 ' + JSON.stringify(body['op']),
+      );
+    }
+    return { ok: true };
   }
-  return pluginId === 'groups' && event === 'groups/command' && payload['op'] === 'message';
+
+  if (pluginId === 'groups' && event === 'groups/command') {
+    if (body['op'] !== 'message') {
+      return rejectCommand(
+        'bad-op',
+        '群消息命令的 op 要写成 message，收到的是 ' + JSON.stringify(body['op']),
+      );
+    }
+    return { ok: true };
+  }
+
+  return rejectCommand(
+    'unknown-command',
+    '不认识的命令：pluginId=' + JSON.stringify(pluginId) + '，event=' + JSON.stringify(event),
+  );
+}
+
+export function isTaskMcpCommand(value: unknown): boolean {
+  return explainTaskMcpCommand(value).ok;
 }
 
 /** 搜索笔记一次最多给几段。 */

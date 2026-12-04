@@ -1,6 +1,6 @@
 import {
   TASK_MCP_PROTOCOL,
-  isTaskMcpCommand,
+  explainTaskMcpCommand,
   isTaskMcpGeminiCommand,
   isTaskMcpKnowledgeCommand,
   taskMcpPipeName,
@@ -371,15 +371,36 @@ export function serveTaskMcpConnection(
           return;
         }
         const command = record['command'];
+        if (record['protocol'] !== TASK_MCP_PROTOCOL) {
+          writeLine(socket, {
+            id,
+            ok: false,
+            reason: 'bad-protocol',
+            error:
+              '协议版本要 ' +
+              TASK_MCP_PROTOCOL +
+              '，收到的是 ' +
+              JSON.stringify(record['protocol']),
+          });
+          continue;
+        }
+        if (id === '') {
+          writeLine(socket, {
+            id,
+            ok: false,
+            reason: 'missing-id',
+            error: '命令缺 id，每条命令要带一个非空字符串 id',
+          });
+          continue;
+        }
         const knowledge = isTaskMcpKnowledgeCommand(command) ? command : null;
         const gemini = isTaskMcpGeminiCommand(command) ? command : null;
-        if (
-          record['protocol'] !== TASK_MCP_PROTOCOL ||
-          id === '' ||
-          (knowledge === null && gemini === null && !isTaskMcpCommand(command))
-        ) {
-          writeLine(socket, { id, ok: false, error: '不是允许的任务中心命令' });
-          continue;
+        if (knowledge === null && gemini === null) {
+          const check = explainTaskMcpCommand(command);
+          if (!check.ok) {
+            writeLine(socket, { id, ok: false, reason: check.reason, error: check.hint });
+            continue;
+          }
         }
         try {
           if (knowledge !== null && handlers.knowledge === undefined) {
