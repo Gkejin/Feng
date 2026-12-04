@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * 密钥扫描：npx pnpm scan:secrets [--target <目录>]...
- * 命中不为 0 退出码 1，为 0 退出码 0。允许清单在 config/.secrets-allow。
+ * 密钥扫描：npx pnpm scan:secrets [--target <目录>]... | [--files <文件>]...
+ * 不给 --target / --files 时扫全仓库；--files 只扫传进来的文件（提交钩子用），
+ * 规则、允许清单和全仓扫描一致。命中不为 0 退出码 1，为 0 退出码 0。允许清单在 config/.secrets-allow。
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
@@ -15,12 +16,23 @@ const MAX_LINE_SHOWN = 200;
 /** 值长这样的是环境变量名（FENG_MODEL_API_KEY、GITHUB_TOKEN）：只写了去哪读密钥，不是密钥本身。 */
 const ENV_NAME = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/u;
 
-function parseTargets(argv) {
+function parseArgs(argv) {
   const targets = [];
+  const files = [];
+  let sawFiles = false;
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--') {
       // pnpm 会把 `pnpm run x -- --target ...` 里的分隔符原样透传，忽略它。
+      continue;
+    }
+    if (arg === '--files') {
+      // --files 后面全部当文件路径（lint-staged 把暂存文件接在后面）。
+      sawFiles = true;
+      continue;
+    }
+    if (sawFiles) {
+      files.push(resolve(arg));
       continue;
     }
     if (arg === '--target' || arg === '-t') {
@@ -35,13 +47,17 @@ function parseTargets(argv) {
       if (value === '') throw new Error('--target 后面要跟一个目录');
       targets.push(resolve(value));
     } else if (arg === '--help' || arg === '-h') {
-      console.log('用法：node scripts/scan-secrets.mjs [--target <目录>]...');
+      console.log('用法：node scripts/scan-secrets.mjs [--target <目录>]... | [--files <文件>]...');
       process.exit(0);
     } else {
       throw new Error(`不认识的参数：${arg}`);
     }
   }
-  return targets.length > 0 ? targets : [REPO_ROOT];
+  if (sawFiles) {
+    if (files.length === 0) throw new Error('--files 后面要跟至少一个文件');
+    return { targets: [], files };
+  }
+  return { targets: targets.length > 0 ? targets : [REPO_ROOT], files: [] };
 }
 
 function globToRegExp(glob) {
@@ -103,6 +119,17 @@ function collectFiles(root, files) {
   }
 }
 
+/** --files 传进来的路径：跳过不存在、不是文件、落在跳过目录里和重复的。 */
+function isScannableFile(file) {
+  const parts = file.split(/[\\/]+/u);
+  if (parts.some((part) => SKIP_DIRS.has(part))) return false;
+  try {
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
 function readScannableText(file) {
   let size;
   try {
@@ -141,10 +168,10 @@ function lineOf(lineStarts, offset) {
 }
 
 function main() {
-  let targets;
+  let args;
   let allowList;
   try {
-    targets = parseTargets(process.argv.slice(2));
+    args = parseArgs(process.argv.slice(2));
     allowList = loadAllowList();
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
@@ -152,7 +179,16 @@ function main() {
   }
 
   const files = [];
-  for (const target of targets) collectFiles(target, files);
+  if (args.files.length > 0) {
+    const seen = new Set();
+    for (const file of args.files) {
+      if (seen.has(file) || !isScannableFile(file)) continue;
+      seen.add(file);
+      files.push(file);
+    }
+  } else {
+    for (const target of args.targets) collectFiles(target, files);
+  }
 
   let scanned = 0;
   let allowed = 0;

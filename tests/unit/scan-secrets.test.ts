@@ -20,6 +20,28 @@ function scan(source: string): number | null {
   return spawnSync(process.execPath, [script, '--target', dir], { encoding: 'utf8' }).status;
 }
 
+/**
+ * 按 --files 只扫指定的几个文件（提交钩子的用法），返回退出码和输出。
+ * @param sources 目录里放哪些文件（文件名 → 内容）
+ * @param selected 传进 --files 的文件名
+ */
+function scanFiles(
+  sources: Record<string, string>,
+  selected: string[],
+): { status: number | null; output: string } {
+  const dir = mkdtempSync(join(tmpdir(), 'feng-scan-secrets-files-'));
+  dirs.push(dir);
+  for (const [name, source] of Object.entries(sources)) {
+    writeFileSync(join(dir, name), source);
+  }
+  const result = spawnSync(
+    process.execPath,
+    [script, '--files', ...selected.map((name) => join(dir, name))],
+    { encoding: 'utf8' },
+  );
+  return { status: result.status, output: `${result.stdout}${result.stderr}` };
+}
+
 describe('密钥扫描', () => {
   it('赋值右边是函数调用不算命中：从函数取值，不是明文密钥', () => {
     expect(scan('token = readPipeTokenFromAddressFile(dir);\n')).toBe(0);
@@ -44,5 +66,23 @@ describe('密钥扫描', () => {
   it('赋值右边是字符串字面量照旧报', () => {
     const fake = ['token = "Xk92mPq7', 'LzR4wT5v";\n'].join('');
     expect(scan(fake)).toBe(1);
+  });
+
+  it('--files 只报传进来的文件：没传进来的带密钥文件不报', () => {
+    const fake = ['Xk92mPq7', 'LzR4wT5v'].join('');
+    const sources = {
+      'clean.ts': 'export const answer = 42;\n',
+      'dirty.ts': `const config = { apiKey: '${fake}' };\n`,
+    };
+    expect(scanFiles(sources, ['dirty.ts']).status).toBe(1);
+    const clean = scanFiles(sources, ['clean.ts']);
+    expect(clean.status).toBe(0);
+    expect(clean.output).not.toContain('dirty.ts');
+  });
+
+  it('--files 传干净文件退出 0', () => {
+    const result = scanFiles({ 'clean.ts': 'export const answer = 42;\n' }, ['clean.ts']);
+    expect(result.status).toBe(0);
+    expect(result.output).toContain('扫描 1 个文件');
   });
 });
