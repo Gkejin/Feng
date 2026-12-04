@@ -19,6 +19,7 @@ import {
   type PtcRuntime,
   type PtcRunResult,
 } from './ptc/index.ts';
+import { EMPTY_PROJECT_RULES } from '@feng/agent-core';
 import type { AgentEvent, StreamFn } from '@feng/agent-core';
 
 /** runCli 与智能体写回日志行里的事件，测试按 type 过滤、读 reason。 */
@@ -1010,6 +1011,8 @@ describe('早停判定：只说下一步打算不真动手', () => {
 });
 
 describe('系统提示词', () => {
+  // 项目规则（工作目录沿路的 AGENTS.md）另有用例覆盖；这里只验清单拼出来的那几段，不读真仓库的规则。
+  const noProjectRules = { readProjectRules: () => EMPTY_PROJECT_RULES };
   const prompt = (text: string) => ({
     text,
     sections: [{ 名称: '规矩', 文件: 'D:/x/规矩.txt', 字数: text.length }],
@@ -1037,6 +1040,7 @@ describe('系统提示词', () => {
         streamFn,
         sessionsDir,
         loadSystemPrompt: () => prompt('删东西进回收站。'),
+        ...noProjectRules,
         log: (line) => lines.push(line),
       },
     );
@@ -1063,6 +1067,7 @@ describe('系统提示词', () => {
         streamFn: () => streamOf(message()),
         sessionsDir,
         loadSystemPrompt: () => prompt('旧规矩'),
+        ...noProjectRules,
         log: (line) => firstLines.push(line),
       },
     );
@@ -1081,6 +1086,7 @@ describe('系统提示词', () => {
         },
         sessionsDir,
         loadSystemPrompt: loader,
+        ...noProjectRules,
         log: (line) => resumedLines.push(line),
       },
     );

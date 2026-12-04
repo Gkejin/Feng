@@ -15,6 +15,7 @@ import {
   skillIndexText as joinSkillIndex,
   type FengSkillEntry,
 } from '@feng/contracts';
+import type { ProjectRules } from '@feng/agent-core';
 
 /** 技能目录：风的根目录下 技能/；没有就不列。 */
 export const SKILLS_DIR = FENG_SKILLS_DIR;
@@ -162,6 +163,31 @@ export function loadSystemPrompt(home: string): LoadedSystemPrompt {
   }
   const text = joinSystemPrompt(parts, skillIndexText(home));
   return { text, sections, digest: digestOf(text) };
+}
+
+/**
+ * 把工作目录沿路的项目规则（AGENTS.md）接到提示词后面：风的规矩在前，项目规则在后，具体项目说了算。
+ * 没有清单也照接：风成员在一个项目里干活时，规则不用派活卡提醒，开会话就带进去。
+ * 每份规则前加一行出处（文件路径），会话日志里能看出这次依据的是哪几份。
+ */
+export function withProjectRules(
+  prompt: LoadedSystemPrompt,
+  rules: ProjectRules,
+): LoadedSystemPrompt {
+  if (rules.files.length === 0 || rules.text === '') return prompt;
+  const text = [prompt.text, rules.text].filter((part) => part !== '').join('\n\n');
+  return {
+    text,
+    sections: [
+      ...prompt.sections,
+      ...rules.files.map((file) => ({
+        名称: '项目规则',
+        文件: file.path,
+        字数: file.text.length,
+      })),
+    ],
+    digest: digestOf(text),
+  };
 }
 
 /** 提示词版本号：sha256 前 12 位；空提示词记空串。 */

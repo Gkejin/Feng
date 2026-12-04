@@ -39,9 +39,24 @@ Agent loop that works with AgentMessage throughout. Transforms to Message[] only
 | --- | --- | --- |
 | `Agent` | 转出 | 从 ./agent.ts |
 | `agentLoop、agentLoopContinue、runAgentLoop、runAgentLoopContinue、runToolCall` | 转出 | 从 ./agent-loop.ts |
+| `EMPTY_PROJECT_RULES、PROJECT_RULES_FILE、PROJECT_RULES_MAX_BYTES、collectProjectRules、findRepoRoot、projectRuleDirs` | 转出 | 从 ./project-rules.ts |
+| `ProjectRuleFile、ProjectRules` | 转出 | 从 ./project-rules.ts |
 | `streamProxy` | 转出 | 从 ./proxy.ts |
 | `getDefaultStreamFn、setDefaultStreamFn` | 转出 | 从 ./stream-fn.ts |
 | `AgentContext、AgentEvent、AgentLoopConfig、AgentMessage、AgentState、AgentTool、AgentToolResult、AgentToolUpdateCallback、AnyAgentTool、AnyApiModel、FinishTurn、PrepareRequest、QueueMode、StreamFn、ToolExecutionMode` | 转出 | 从 ./types.ts |
+
+### `src/project-rules.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `PROJECT_RULES_FILE` | 常量 | 沿路认的项目规则文件名，和 Codex、Claude Code 一样叫 AGENTS.md。 |
+| `PROJECT_RULES_MAX_BYTES` | 常量 | 单个规则文件最多读这么多字节：再长会挤掉真正要干活的上下文，超出部分截断并注明。 |
+| `ProjectRuleFile` | 接口 | 沿路读到的一份规则文件。 |
+| `ProjectRules` | 接口 | 一次开会话读到的全部项目规则。 |
+| `EMPTY_PROJECT_RULES` | 常量 |  |
+| `findRepoRoot(start)` | 函数 | 从工作目录往上找 git 仓库根（`.git` 是目录，worktree 里是文件）；找不到返回 undefined。 |
+| `projectRuleDirs(cwd)` | 函数 | 沿路要看的目录：仓库根 → 当前目录；不在仓库里就只看当前目录这一层。 |
+| `collectProjectRules(cwd)` | 函数 | 读工作目录沿路的项目规则：仓库根在前、近的在后，每份前面一行出处。一份都没有就返回空串，不报错。 |
 
 ### `src/proxy.ts`
 

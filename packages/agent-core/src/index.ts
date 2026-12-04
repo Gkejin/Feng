@@ -12,6 +12,15 @@ export {
   runAgentLoopContinue,
   runToolCall,
 } from './agent-loop.ts';
+export {
+  EMPTY_PROJECT_RULES,
+  PROJECT_RULES_FILE,
+  PROJECT_RULES_MAX_BYTES,
+  collectProjectRules,
+  findRepoRoot,
+  projectRuleDirs,
+} from './project-rules.ts';
+export type { ProjectRuleFile, ProjectRules } from './project-rules.ts';
 export { streamProxy } from './proxy.ts';
 export { getDefaultStreamFn, setDefaultStreamFn } from './stream-fn.ts';
 export type {

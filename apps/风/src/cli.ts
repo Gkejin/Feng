@@ -23,8 +23,14 @@ import {
   readSession,
   sessionFile,
 } from './session-store.ts';
-import { Agent } from '@feng/agent-core';
-import type { AgentMessage, AnyAgentTool, AnyApiModel, StreamFn } from '@feng/agent-core';
+import { Agent, collectProjectRules } from '@feng/agent-core';
+import type {
+  AgentMessage,
+  AnyAgentTool,
+  AnyApiModel,
+  ProjectRules,
+  StreamFn,
+} from '@feng/agent-core';
 import {
   classifyTurn,
   hasAssistantOutput,
@@ -97,6 +103,7 @@ import {
   digestOf,
   EMPTY_SYSTEM_PROMPT,
   loadSystemPrompt,
+  withProjectRules,
   type LoadedSystemPrompt,
 } from './system-prompt.ts';
 
@@ -151,6 +158,8 @@ export interface CliDeps {
   sessionsDir?: string;
   /** 新开会话时调一次拿系统提示词；续接会话不调（沿用会话开头那份）。不给就不发系统提示词。 */
   loadSystemPrompt?: () => LoadedSystemPrompt;
+  /** 新开会话时读一次工作目录沿路的项目规则（AGENTS.md）；测试注入假规则，不给就照工作目录真读。 */
+  readProjectRules?: (cwd: string) => ProjectRules;
   log?: (line: string) => void;
   timeoutMs?: number;
   setTimeoutFn?: typeof globalThis.setTimeout;
@@ -832,7 +841,14 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
 
   // 系统提示词只在新开会话时拼一次：续接时会话开头已有那份，换掉它整段缓存就废了。
   // 缺段落文件在这里就报错退出，不建会话文件，也不带着半份规矩开工。
-  const loadedPrompt = resumeId ? undefined : (deps.loadSystemPrompt?.() ?? EMPTY_SYSTEM_PROMPT);
+  // 项目规则跟着一起进：工作目录从 git 仓库根到当前目录，每层有 AGENTS.md 就读，根在前、近的在后。
+  // 中途切工作目录不重读（续接沿用会话开头那份），下次开会话再读。
+  const loadedPrompt = resumeId
+    ? undefined
+    : withProjectRules(
+        deps.loadSystemPrompt?.() ?? EMPTY_SYSTEM_PROMPT,
+        (deps.readProjectRules ?? collectProjectRules)(cwd),
+      );
 
   const userAgent = `feng/${FENG_VERSION} (${process.platform}; node/${process.version}; ${process.arch})`;
   let sessionId: string;
