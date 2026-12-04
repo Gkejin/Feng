@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   APPROVALS,
   Dialog,
@@ -156,7 +156,8 @@ export function TaskBoard() {
   const workspace = useStore(workspaceService?.store ?? EMPTY_WORKSPACE_STORE);
   const lookOf = useMemberLook(workspaceService);
   const now = useMinuteNow();
-  const boardRef = useRef<HTMLDivElement | null>(null);
+  const boardRef = useRef<HTMLElement | null>(null);
+  const titleId = useId();
   const [focusTarget, focusDone] = useFocusTarget('task-board:');
   const [open, setOpen] = useState<{ id: string; section: SectionKey; index: number } | null>(null);
   const [dialogDecision, setDialogDecision] = useState('');
@@ -423,9 +424,10 @@ export function TaskBoard() {
   };
 
   return (
-    <div className="tc" ref={boardRef} tabIndex={-1}>
+    // 带名字的 section 就是「任务中心」区域：读屏和用例都按名字找到它，不靠类名；标题里还有按钮，名字只取那几个字。
+    <section className="tc" ref={boardRef} tabIndex={-1} aria-labelledby={titleId}>
       <h2 className="side-head tc-title">
-        <span>任务中心</span>
+        <span id={titleId}>任务中心</span>
         <button
           type="button"
           className="tc-new"
@@ -568,6 +570,6 @@ export function TaskBoard() {
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
-    </div>
+    </section>
   );
 }

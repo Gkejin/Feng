@@ -1,7 +1,7 @@
 /*
  * 右栏任务中心：等你处理、卡住、进行中（按成员分组）、排队中、待验收、已结束，自上而下。
  * 一个状态只用一个记号：组名换色，行不换色；件数和时长用等宽数字。
- * 决策卡、点开后的详情、新任务表单的样式分在 decision-card.css、center-detail.css、center-compose.css。
+ * 决策卡、点开后的详情、新任务表单的样式分在 decision-card.css、center-detail.css、tc-compose.css。
  */
 .tc {
   display: flex;

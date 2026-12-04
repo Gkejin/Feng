@@ -5,7 +5,7 @@ import { startTaskBoard } from './session';
 import { TaskBoard, useWaitingBadge } from './TaskBoard';
 import './task-board.css';
 import './center-detail.css';
-import './center-compose.css';
+import './tc-compose.css';
 import './decision-card.css';
 
 /** 任务中心：右栏一块，跨所有群列出要你处理的、卡住的、在做的、排队的和做完的。 */

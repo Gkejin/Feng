@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useHost } from '@host';
 import { publishTask, titleProblem } from './new-task';
 
@@ -21,6 +21,8 @@ export function NewTaskComposer({
 }) {
   const host = useHost();
   const titleRef = useRef<HTMLInputElement>(null);
+  // 提示和报错的 id 每个表单各一份，不写死，免得和页面上别的元素撞名。
+  const ids = useId();
   const [problem, setProblem] = useState('');
   const [sending, setSending] = useState(false);
   const { title, goal } = draft;
@@ -65,19 +67,21 @@ export function NewTaskComposer({
   }
 
   const invalid = problem !== '' && titleProblem(title) !== '';
+  const hintId = `${ids}-hint`;
+  const errorId = `${ids}-error`;
   return (
     <form
-      className="center-compose"
+      className="tc-compose"
       aria-label="新任务"
       onSubmit={(event) => {
         event.preventDefault();
         if (!sending) void submit();
       }}
     >
-      <p id="center-compose-hint" className="center-compose-hint">
+      <p id={hintId} className="tc-compose-hint">
         写一句就能发，主助手会补上步骤和验收再派给成员
       </p>
-      <label className="center-compose-field">
+      <label className="tc-compose-field">
         <span>要做什么</span>
         <input
           ref={titleRef}
@@ -85,9 +89,7 @@ export function NewTaskComposer({
           placeholder="比如：设置页加一个导出按钮…"
           spellCheck={false}
           aria-invalid={invalid}
-          aria-describedby={
-            invalid ? 'center-compose-hint center-compose-error' : 'center-compose-hint'
-          }
+          aria-describedby={invalid ? `${hintId} ${errorId}` : hintId}
           onChange={(event) => {
             onDraft({ title: event.target.value, goal });
             if (problem !== '') setProblem('');
@@ -95,7 +97,7 @@ export function NewTaskComposer({
           onKeyDown={onKey}
         />
       </label>
-      <label className="center-compose-field">
+      <label className="tc-compose-field">
         <span>补充说明（可选）</span>
         <textarea
           value={goal}
@@ -107,14 +109,14 @@ export function NewTaskComposer({
         />
       </label>
       {problem !== '' && (
-        <p id="center-compose-error" className="tc-note is-warn" role="alert">
+        <p id={errorId} className="tc-note is-warn" role="alert">
           {problem}
         </p>
       )}
-      <div className="center-compose-actions">
+      <div className="tc-compose-actions">
         <button
           type="submit"
-          className="center-compose-send"
+          className="tc-compose-send"
           aria-busy={sending}
           aria-disabled={sending}
         >
@@ -123,7 +125,7 @@ export function NewTaskComposer({
         <button type="button" className="tc-action" onClick={onClose}>
           收起
         </button>
-        <span className="center-compose-keys">回车发出 · Esc 收起</span>
+        <span className="tc-compose-keys">回车发出 · Esc 收起</span>
       </div>
     </form>
   );
