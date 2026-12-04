@@ -307,7 +307,7 @@ export const TOOLS = [
         status: {
           type: 'string',
           description:
-            '只看这个状态的：英文键（open/claimed/submitted/accepted/stuck/replan/lost/cancelled）或中文叫法（待接手/进行中/待验收/已完成/遇到问题/待重新安排/无响应/已取消）都认',
+            '只看这个状态的：英文键（open/claimed/submitted/accepted/stuck/replan/lost/cancelled）或中文叫法（排队中/进行中/待验收/已完成/卡住/待重排/失联/已取消）都认',
         },
         parentId: { type: 'string', description: '只看这个上级任务编号下的下级' },
         memberId: { type: 'string', description: '只看这个执行人接的任务（按执行人筛）' },
@@ -1358,12 +1358,12 @@ export function createMcpServer(options = {}) {
               isRecord(event) &&
               event.taskId === taskId &&
               (event.kind === 'lost' || event.kind === 'process_exited'),
-          )?.text ?? '会话没了，标无响应、放开文件')
+          )?.text ?? '会话没了，标失联、放开文件')
       : '';
     const lastActivityAt = result.activity?.at;
     const lastProgressAt =
       typeof task.progress?.at === 'number' ? task.progress.at : lastActivityAt;
-    const statusLabel = trouble ? (status === 'lost' ? '无响应' : '卡住') : statusText(status);
+    const statusLabel = trouble ? (status === 'lost' ? '失联' : '卡住') : statusText(status);
     const doingLine =
       eventHit === null
         ? ''

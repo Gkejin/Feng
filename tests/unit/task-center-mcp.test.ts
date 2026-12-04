@@ -875,7 +875,7 @@ describe('task_wait 等交回', () => {
     );
   });
 
-  it('等的任务被 sweep 标无响应时当场返回状态和原因', async () => {
+  it('等的任务被 sweep 标失联时当场返回状态和原因', async () => {
     const taskId = 't-wait-lost';
     const clk = clock();
     const start = clk.now();
@@ -894,7 +894,7 @@ describe('task_wait 等交回', () => {
       taskId,
       returned: false,
       status: 'lost',
-      statusLabel: '无响应',
+      statusLabel: '失联',
       reason: 'feng 30 分钟没动静，标失联、放开文件',
     });
     expect(value.lastProgressAt).toBe(new Date(progressAt).toISOString());
