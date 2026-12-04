@@ -165,9 +165,16 @@ function ClientSetup() {
             label="Claude Code、Antigravity 这类"
             kind="json"
             text={launch === null ? '' : jsonConfig(launch)}
-            hint={'配置里已经有 "mcpServers" 的，只把 "gemini" 这一项加进去。'}
+            hint={
+              'Claude Code 贴进项目文件夹根目录的 .mcp.json，Antigravity 贴进用户文件夹下的 .gemini\\config\\mcp_config.json；文件里已经有 "mcpServers" 的，只把 "gemini" 这一项加进去。'
+            }
           />
-          <ConfigBox label="Codex" kind="toml" text={launch === null ? '' : tomlConfig(launch)} />
+          <ConfigBox
+            label="Codex"
+            kind="toml"
+            text={launch === null ? '' : tomlConfig(launch)}
+            hint={'贴进用户文件夹下的 .codex\\config.toml。'}
+          />
         </li>
         <li>
           <span>
