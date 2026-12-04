@@ -17,7 +17,8 @@
       "settings:service"
     ],
     "optional": [
-      "knowledge:service"
+      "knowledge:service",
+      "dispatch:service"
     ],
     "slots": [],
     "permissions": [
