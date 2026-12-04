@@ -98,6 +98,17 @@ function strings(value) {
     : [];
 }
 
+/** 报错里说清收到的是什么类型，别让调用方照着「缺步骤」去补。 */
+function receivedType(value) {
+  if (value === null) return '空值';
+  if (Array.isArray(value)) return '数组';
+  if (typeof value === 'string') return '字符串';
+  if (typeof value === 'number') return '数字';
+  if (typeof value === 'boolean') return '布尔值';
+  if (typeof value === 'object') return '对象';
+  return typeof value;
+}
+
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }
@@ -430,10 +441,15 @@ function applyFields(task, input) {
   for (const field of EDITABLE_FIELDS) {
     if (!(field in input)) continue;
     const value = input[field];
+    if (value === undefined) continue;
     if (field === 'writeScope' || field === 'steps' || field === 'dependsOn') {
+      // 字段在但类型不对就直接说类型，别先转成空数组再让 missingFields 报缺什么。
+      if (!Array.isArray(value)) return `${field} 要写成字符串数组，收到的是${receivedType(value)}`;
       task[field] = strings(value);
     } else if (field === 'readOnly' || field === 'moreRounds' || field === 'heavy') {
-      task[field] = value === true;
+      if (typeof value !== 'boolean')
+        return `${field} 要写成 true 或 false，收到的是${receivedType(value)}`;
+      task[field] = value;
     } else if (field === 'order') {
       task.order = Number.isFinite(value) ? value : task.order;
     } else if (field === 'sessionPolicy') {

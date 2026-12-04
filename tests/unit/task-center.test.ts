@@ -84,6 +84,32 @@ describe('任务中心：发布和改', () => {
     expect(publish(center, scheduler, leaf({ writeScope: [], readOnly: true }), NOW).ok).toBe(true);
   });
 
+  it('steps 传成字符串报类型不对，不先兜成空值再报缺步骤', () => {
+    const center = createCenter();
+    const result = publish(center, scheduler, leaf({ steps: '改 Button.tsx，再跑单测' }), NOW);
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('steps 要写成字符串数组，收到的是字符串');
+    expect(result.error).not.toContain('缺步骤');
+    expect(center.tasks.size).toBe(0);
+  });
+
+  it('writeScope 传成字符串报类型不对，不先兜成空值再报缺改哪些文件', () => {
+    const center = createCenter();
+    const result = publish(center, scheduler, leaf({ writeScope: 'src/login' }), NOW);
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('writeScope 要写成字符串数组，收到的是字符串');
+    expect(result.error).not.toContain('缺改哪些文件');
+    expect(center.tasks.size).toBe(0);
+  });
+
+  it('readOnly 传成字符串报类型不对，不静默变成 false', () => {
+    const center = createCenter();
+    const result = publish(center, scheduler, leaf({ readOnly: 'true' }), NOW);
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('readOnly 要写成 true 或 false，收到的是字符串');
+    expect(center.tasks.size).toBe(0);
+  });
+
   it('发布只有调度和界面能做，辅助蜂群、派活程序不行；改任务还是只有调度', () => {
     const center = createCenter();
     expect(publish(center, { role: 'executor', memberId: 'feng' }, leaf(), NOW).error).toContain(
