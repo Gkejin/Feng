@@ -1487,9 +1487,10 @@ describe('命令行挂任务中心', () => {
 
   /** 带 --task-id 跑一轮；streamFn、桥、日志按这件的需要给。 */
   const runWithTask = (
-    args: { taskId?: string; who?: string },
+    args: { taskId?: string; who?: string; cwd?: string },
     options: {
       streamFn: StreamFn;
+      settings?: Settings;
       taskBridge?: ReturnType<typeof fakeTaskBridge>;
       connectTaskPipe?: (path: string, token?: string) => Promise<TaskPipeLink>;
       ensureBase?: (dataRoot: string) => Promise<{ address: { token: string } } | null>;
@@ -1506,7 +1507,7 @@ describe('命令行挂任务中心', () => {
     runCli(
       { task: '改一行', ...args },
       {
-        settings,
+        settings: options.settings ?? settings,
         streamFn: options.streamFn,
         sessionsDir: tempSessionsDir(),
         log: options.log ?? (() => undefined),
@@ -1593,11 +1594,14 @@ describe('命令行挂任务中心', () => {
     });
   });
 
-  it('交回按 git 采集改了哪些文件和提交号', async () => {
+  it('独立工作副本按 git 采集改了哪些文件和提交号', async () => {
     const bridge = fakeTaskBridge();
     let heads = 0;
     const gitRun = fakeGit((args) => {
       const key = args.join(' ');
+      // 独立工作副本：git 目录和公共目录不是同一个，git 读出来的只有这一件自己的改动。
+      if (key === 'rev-parse --git-dir') return '.git/worktrees/wt-feng\n';
+      if (key === 'rev-parse --git-common-dir') return '.git\n';
       if (key === 'rev-parse HEAD') {
         heads += 1;
         return heads === 1 ? 'base111\n' : 'head222\n';
@@ -1624,6 +1628,96 @@ describe('命令行挂任务中心', () => {
       commit: 'head222',
       changedFiles: ['apps/风/src/cli.test.ts', 'apps/风/src/cli.ts'],
     });
+  });
+
+  it('共享主仓只报本会话写过的文件，别人的改动和提交不算', async () => {
+    const bridge = fakeTaskBridge();
+    const cwd = tempSessionsDir();
+    const gitRun = fakeGit((args) => {
+      const key = args.join(' ');
+      // 共享主仓：git 目录和公共目录是同一个。status 和 diff 里混着别的成员的活。
+      if (key === 'rev-parse --git-dir') return '.git\n';
+      if (key === 'rev-parse --git-common-dir') return '.git\n';
+      if (key === 'rev-parse HEAD') return 'head222\n';
+      if (key === 'diff --name-only base111..head222') return 'plugins/task-board/center.mjs\n';
+      if (key === 'status --porcelain --untracked-files=all') {
+        return ' M plugins/canvas/client/ui/canvas.css\n?? tests/unit/canvas-paste.test.ts\n';
+      }
+      return undefined;
+    });
+    let turns = 0;
+    const streamFn: StreamFn = () => {
+      turns += 1;
+      if (turns === 1) {
+        return streamOf(
+          message({
+            stopReason: 'toolUse',
+            content: [
+              {
+                type: 'toolCall',
+                id: 'tc-1',
+                name: 'write',
+                arguments: { path: 'src/b.ts', content: 'b\n' },
+              },
+              {
+                type: 'toolCall',
+                id: 'tc-2',
+                name: 'write',
+                arguments: { path: 'src/a.ts', content: 'a\n' },
+              },
+            ] as AssistantMessage['content'],
+          }),
+        );
+      }
+      return streamOf(replyOf('状态：做完，写了两个文件'));
+    };
+    const code = await runWithTask(
+      { taskId: 't12', cwd },
+      {
+        streamFn,
+        taskBridge: bridge,
+        gitRun,
+        // 让 write 真跑一遍（写到临时工作目录里），参数里的 path 就是模型给的那个。
+        settings: { ...settings, 工具: { write: true } },
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
+    const submit = bridge.calls[1];
+    expect(submit?.payload.input).toMatchObject({
+      taskId: 't12',
+      changedFiles: ['src/a.ts', 'src/b.ts'],
+    });
+    expect(submit?.payload.input).not.toHaveProperty('commit');
+  });
+
+  it('共享主仓里只读件没写过文件，交回空清单也不带提交号', async () => {
+    const bridge = fakeTaskBridge();
+    const gitRun = fakeGit((args) => {
+      const key = args.join(' ');
+      if (key === 'rev-parse --git-dir') return '.git\n';
+      if (key === 'rev-parse --git-common-dir') return '.git\n';
+      if (key === 'rev-parse HEAD') return 'head222\n';
+      if (key === 'status --porcelain --untracked-files=all') {
+        return ' M plugins/task-board/center.mjs\n';
+      }
+      return undefined;
+    });
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () => streamOf(replyOf('状态：做完，只读了代码')),
+        taskBridge: bridge,
+        gitRun,
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
+    const submit = bridge.calls[1];
+    expect(submit?.payload.input).toMatchObject({ taskId: 't12', changedFiles: [] });
+    expect(submit?.payload.input).not.toHaveProperty('commit');
   });
 
   it('交回被退回时改标卡住，带上退回原因和交回摘要', async () => {

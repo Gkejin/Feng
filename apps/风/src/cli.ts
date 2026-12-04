@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { hostname, userInfo } from 'node:os';
 import { createConnection, type Socket } from 'node:net';
-import { join } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isContextOverflow } from '@earendil-works/pi-ai';
 import {
@@ -879,6 +879,11 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   const gitRun: GitRunner = deps.gitRun ?? makeGitRunner(cwd);
   /** 开工时的提交号：交回时按它和现在的差别算这次改了哪些文件。 */
   let taskBaseCommit: string | undefined;
+  /**
+   * 本会话写文件、改文件这两个工具写过的路径（相对工作目录、正斜杠）。
+   * 共享主仓里的 git 改动混着别的成员没提交的活和别人的提交，交回只报这一份。
+   */
+  const sessionWrittenFiles = new Set<string>();
   let taskBridge = deps.taskBridge;
   /** 这座桥是这次自己开的（连管道或直写），跑完要关；调用方交来的桥不关。 */
   let ownTaskBridge = false;
@@ -1307,6 +1312,9 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   const skipped = new Set(['message_update', 'tool_execution_update']);
   agent.subscribe((event) => {
     if (event.type === 'tool_execution_start') {
+      // 按工具名记下这个会话写过哪些文件：共享主仓交回时只认这一份，不读 git。
+      const written = writtenPathOf(event.toolName, event.args, cwd);
+      if (written !== undefined) sessionWrittenFiles.add(written);
       updateDoing(
         doingTextOf(event.toolName, event.args),
         doingTimeoutMsOf(event.toolName, event.args),
@@ -1486,7 +1494,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   };
 
   /**
-   * 收尾：回复里有「状态：做完」就交回（改动清单由派活收，命令行这边给空）；
+   * 收尾：回复里有「状态：做完」就交回（改动清单按工作目录是共享主仓还是独立工作副本采集）；
    * 被关掉、请求超上限、上下文压不动这些程序自己判出来的中断照旧放回队里（重派有意义）；
    * 其余没做完、没写状态行的都标卡住，等主助手看过会话再决定，不再马上放回队里。
    */
@@ -1516,8 +1524,15 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       };
     } else if (finished) {
       action = 'submit';
-      // 改了哪些文件、交在哪个提交上按 git 读，不再固定传空数组；读不到就当没改动，不拦交回。
-      input = { summary: statusLine, ...(await collectChangesOf(gitRun, taskBaseCommit)) };
+      // 改了哪些文件、交在哪个提交上：独立工作副本按 git 读，共享主仓只报本会话写文件类工具写过的。
+      input = {
+        summary: statusLine,
+        ...(await collectChangesOf(gitRun, {
+          cwd,
+          baseCommit: taskBaseCommit,
+          sessionFiles: sessionWrittenFiles,
+        })),
+      };
     } else {
       action = 'stuck';
       const withReason = /^状态[：:]\s*没做完[：:]\s*(.+)$/u.exec(statusLine);
@@ -1843,14 +1858,52 @@ function statusLinePath(line: string): string | undefined {
   return unquotePath(arrow === -1 ? rest : rest.slice(arrow + 4));
 }
 
+/** 写文件、改文件这两个工具的参数名都是 path：照工作目录转成相对路径，正斜杠。 */
+function writtenPathOf(toolName: string, args: unknown, cwd: string): string | undefined {
+  if (toolName !== 'write' && toolName !== 'edit') return undefined;
+  if (typeof args !== 'object' || args === null) return undefined;
+  const raw = (args as { path?: unknown }).path;
+  if (typeof raw !== 'string' || raw.trim() === '') return undefined;
+  const rel = relative(cwd, resolve(cwd, raw.trim())).replace(/\\/gu, '/');
+  // 工作目录外的（临时脚本这类）不是这件在仓库里的改动，报上去会凭空判成改了写范围以外的文件。
+  if (rel === '' || rel === '.' || rel === '..' || rel.startsWith('../')) return undefined;
+  return rel;
+}
+
 /**
- * 交回前按 git 采集这次改了什么：开工时的提交号到现在的提交、以及工作区里还没提交的改动。
+ * 工作目录是不是独立工作副本（linked worktree）：两个 git 目录按工作目录解析成绝对路径后不同就是；
+ * 读不出来（没装 git、不是仓库）按共享主仓算。
+ */
+async function isLinkedWorktree(run: GitRunner, cwd: string): Promise<boolean> {
+  let gitDir: string;
+  let commonDir: string;
+  try {
+    gitDir = (await run(['rev-parse', '--git-dir']))?.trim() ?? '';
+    commonDir = (await run(['rev-parse', '--git-common-dir']))?.trim() ?? '';
+  } catch {
+    return false;
+  }
+  if (gitDir === '' || commonDir === '') return false;
+  const of = (path: string): string => resolve(cwd, path).replace(/\\/gu, '/');
+  const left = of(gitDir);
+  const right = of(commonDir);
+  return process.platform === 'win32' ? left.toLowerCase() !== right.toLowerCase() : left !== right;
+}
+
+/**
+ * 交回前采集这次改了什么。
+ * 工作目录是独立工作副本时按 git 读：开工时的提交号到现在的提交、以及工作区里还没提交的改动。
+ * 共享主仓里这些读出来混着别的成员没提交的改动和别人的提交，一件就整件被退回，只报本会话写文件类工具写过的路径，不带提交号。
  * 读不到 git 就回空清单，不影响交回。
  */
 async function collectChangesOf(
   run: GitRunner,
-  baseCommit: string | undefined,
+  options: { cwd: string; baseCommit: string | undefined; sessionFiles: Iterable<string> },
 ): Promise<{ changedFiles: string[]; commit?: string }> {
+  if (!(await isLinkedWorktree(run, options.cwd))) {
+    return { changedFiles: [...new Set(options.sessionFiles)].sort() };
+  }
+  const baseCommit = options.baseCommit;
   const head = (await run(['rev-parse', 'HEAD']))?.trim();
   const commit = head === undefined || head === '' ? undefined : head;
   const files = new Set<string>();
