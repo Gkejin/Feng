@@ -25,7 +25,12 @@ function harness(
   );
   const geminiBridgeCommand = vi.fn((payload: Record<string, unknown>) => Promise.resolve(payload));
   const canvasCommand = vi.fn((payload: Record<string, unknown>) => Promise.resolve(payload));
+  // 画布放图不走命令通道，直落素材文件夹；返回的是一份放好的图。
+  const canvasPutAsset = vi.fn(() =>
+    Promise.resolve([{ relative: '放在画布素材里', width: 10, height: 10 }]),
+  );
   const bridge: HostBridge = {
+    canvasPutAsset,
     groupsCommand,
     approvalCommand,
     renderRunCommand,
@@ -64,6 +69,8 @@ function harness(
   const runtime = createHostRuntime({ bridge, plugins, fetchJson, log, ...options });
   return {
     runtime,
+    bridge,
+    canvasPutAsset,
     groupsCommand,
     approvalCommand,
     renderRunCommand,
@@ -586,5 +593,74 @@ describe('同一插槽按声明 order 出场', () => {
     after.runtime.start();
     await settle();
     expect(orderOf(after)).toEqual(['panel-b', 'panel-a']);
+  });
+});
+
+describe('画布放图只走 canvas 自己的落盘口', () => {
+  const canvasPlugin = (hosts: Map<string, PluginHost>) =>
+    definePlugin({
+      id: 'canvas',
+      title: '画布',
+      backend: 'canvas',
+      activate: (host) => {
+        hosts.set('canvas', host);
+      },
+      contributes: [],
+    });
+  const payload = { canvas: 'c-1', files: [{ fileName: 'a.png', base64: 'AAAA' }] };
+
+  it('canvas 插件调 putCanvasAsset，原样转给 bridge.canvasPutAsset', async () => {
+    const hosts = new Map<string, PluginHost>();
+    const test = harness([canvasPlugin(hosts)], ['canvas']);
+    const stop = test.runtime.start();
+    try {
+      await settle();
+      const reply = await hosts.get('canvas')?.backend.putCanvasAsset?.(payload);
+      expect(test.canvasPutAsset).toHaveBeenCalledWith(payload);
+      expect(test.canvasPutAsset).toHaveBeenCalledTimes(1);
+      expect(reply).toEqual([{ relative: '放在画布素材里', width: 10, height: 10 }]);
+    } finally {
+      stop();
+    }
+  });
+
+  it('别的插件调 putCanvasAsset 直接被拒，桥一次都不走', async () => {
+    const hosts = new Map<string, PluginHost>();
+    const other = definePlugin({
+      id: 'groups',
+      title: '群',
+      backend: 'groups',
+      activate: (host) => {
+        hosts.set('groups', host);
+      },
+      contributes: [],
+    });
+    const test = harness([canvasPlugin(hosts), other], ['canvas', 'groups']);
+    const stop = test.runtime.start();
+    try {
+      await settle();
+      await expect(hosts.get('groups')?.backend.putCanvasAsset?.(payload)).rejects.toThrow(
+        '不能往画布放图片',
+      );
+      expect(test.canvasPutAsset).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
+  });
+
+  it('bridge 没这条口子时也拒，不留别的退路', async () => {
+    const hosts = new Map<string, PluginHost>();
+    const test = harness([canvasPlugin(hosts)], ['canvas']);
+    delete test.bridge.canvasPutAsset;
+    const stop = test.runtime.start();
+    try {
+      await settle();
+      await expect(hosts.get('canvas')?.backend.putCanvasAsset?.(payload)).rejects.toThrow(
+        '不能往画布放图片',
+      );
+      expect(test.canvasPutAsset).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
   });
 });

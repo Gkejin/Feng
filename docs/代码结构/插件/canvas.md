@@ -113,6 +113,14 @@
 | --- | --- | --- |
 | `default` | 默认导出 | 画布：左栏底部一个入口，打开是一整页无限画布；第一版放文字块，后面几轮加图片、导出、生成。 |
 
+### `client/ui/paste.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `placedNote(placed, failed)` | 函数 | 放图结果的一行提示：全成是 ok，有没放进来的是 warn。 |
+| `base64Of(file)` | 函数 |  |
+| `isEditable(target)` | 函数 | 焦点在输入框、文字块里时粘贴归它，画布不抢。 |
+
 ### `client/ui/TextNode.tsx`
 
 | 导出 | 种类 | 说明 |

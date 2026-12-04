@@ -41,6 +41,7 @@ import {
 import { CanvasScopeContext, readAsset } from './assets';
 import { ExportDialog, type ExportOutcome } from './ExportDialog';
 import { IMAGE_NODE_WIDTH, ImageNode, type ImageFlowNode } from './ImageNode';
+import { base64Of, isEditable, placedNote } from './paste';
 import { TEXT_NODE_SIZE, TextNode, type TextFlowNode } from './TextNode';
 
 const NODE_TYPES = { text: TextNode, image: ImageNode };
@@ -134,37 +135,6 @@ function importedOf(value: unknown): { src: string; width?: number; height?: num
 }
 
 const UNSUPPORTED_NOTE = '暂不支持这种格式，换成 JPG 或 PNG 再放';
-
-/** 放图结果的一行提示：全成是 ok，有没放进来的是 warn。 */
-function placedNote(placed: number, failed: number): ExportOutcome | null {
-  if (failed > 0) {
-    const head = placed > 0 ? `已放入 ${placed} 张图片，另有` : '有';
-    return {
-      text: `${head} ${failed} 张没放进来（可能格式不支持、超过 50 MB 或超出 20 张）`,
-      tone: 'warn',
-    };
-  }
-  return placed > 0 ? { text: `已放入 ${placed} 张图片`, tone: 'ok' } : null;
-}
-
-async function base64Of(file: File): Promise<string> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let binary = '';
-  // 分段转，一次塞几十万个参数进 fromCharCode 会爆调用栈
-  for (let start = 0; start < bytes.length; start += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(start, start + 0x8000));
-  }
-  return btoa(binary);
-}
-
-/** 焦点在输入框、文字块里时粘贴归它，画布不抢。 */
-function isEditable(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLElement &&
-    (target.isContentEditable ||
-      target.closest('input, textarea, [contenteditable="true"]') !== null)
-  );
-}
 
 function newId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
