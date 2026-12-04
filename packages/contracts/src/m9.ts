@@ -183,6 +183,7 @@ export const DISPATCH_NOTICE_KINDS = [
   'quota_blocked',
   'rest',
   'task_center',
+  'task_stopped',
   'worktree_missing',
   'self_release',
   'self_release_done',

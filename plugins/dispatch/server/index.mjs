@@ -2636,7 +2636,7 @@ export default async function apply(ctx, resources) {
     const message = requeued
       ? `${stopped}，做了一半的改动留在原处`
       : `${stopped}；放回排队没成：${error}`;
-    emitNotice('task_center', message);
+    emitNotice(requeued ? 'task_stopped' : 'task_center', message);
     return {
       ok: requeued,
       taskId,

@@ -152,6 +152,8 @@ describe('右栏「停下」：按任务编号停掉会话再放回排队', () =
     // 关会话那条回帧落在放回之前，也不该把这件按进程退出记失联。
     expect(kinds).not.toContain('process_exited');
     expect(String(h.notices.at(-1)?.['message'])).toContain('已停下');
+    // 停下成功是正常结果，用普通色通知（task_stopped 不在提醒名单里）。
+    expect(h.notices.at(-1)?.['kind']).toBe('task_stopped');
   });
 
   it('软停不落地就转硬停：kill-parent 之后才算停下', async () => {
@@ -232,6 +234,32 @@ describe('右栏「停下」：按任务编号停掉会话再放回排队', () =
     const message = String(h.notices.at(-1)?.['message']);
     expect(message).toContain('没找到');
     expect(message).toContain('放回排队');
+  });
+
+  it('放回排队没成时通知仍用提醒色 task_center', async () => {
+    const h = await makeHarness();
+    await h.dispatch({ taskId: 'stop-fail', sessionId: 's-fail', memberId: 'feng', ...TASK });
+    await h.emit(ACP_STATE_EVENT, {
+      sessionId: 's-fail',
+      memberId: 'feng',
+      status: 'running',
+    });
+    h.respondAcpCommand((payload) => {
+      if (payload['op'] !== 'cancel') return;
+      void h.emit(ACP_STATE_EVENT, {
+        sessionId: 's-fail',
+        memberId: 'feng',
+        status: 'closed',
+      });
+    });
+    // 任务中心放回失败：这条通知仍归提醒色。
+    (h.center as unknown as Payload)['requeue'] = () => ({ ok: false, error: '放回没成' });
+
+    const result = await h.service()['stopTask']?.({ taskId: 'stop-fail' });
+
+    expect(result).toMatchObject({ ok: false, requeued: false });
+    const notice = h.notices.find((item) => String(item['message']).includes('放回排队没成'));
+    expect(notice?.['kind']).toBe('task_center');
   });
 
   it('命令入口发 stopTask 走同一条路：任务回到排队', async () => {
