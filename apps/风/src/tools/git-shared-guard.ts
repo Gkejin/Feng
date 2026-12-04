@@ -3,12 +3,12 @@
  *
  * 几个辅助蜂群同时在同一个工作区干活，git reset / checkout / switch / restore /
  * stash / clean 会把别人没提交的改动一起还原。要撤自己的改动，只把自己的文件改回去；
- * 提交只走 git提交.cjs。这里在真正 spawn 之前挡回去，不碰仓库也不产生输出。
+ * 提交只按路径 git commit。这里在真正 spawn 之前挡回去，不碰仓库也不产生输出。
  */
 
 /** 拦下时回给模型的一句话，指向派活固定规矩.txt 的共用工作区那条。 */
 export const SHARED_GIT_GUARD_MESSAGE =
-  '共用工作区里不跑 git reset、git checkout、git switch、git restore、git stash、git clean；要撤自己的改动，只把自己的文件改回去；提交只用 git提交.cjs。';
+  '共用工作区里不跑 git reset、git checkout、git switch、git restore、git stash、git clean；要撤自己的改动，只把自己的文件改回去；提交只用 git commit -m <说明> -- <改过的文件>，新文件先 git add -N -- <文件>。';
 
 export type SharedGitCheck =
   { readonly verdict: 'allow' } | { readonly verdict: 'block'; readonly reason: string };
