@@ -56,6 +56,8 @@ const APPROVAL_SESSION = 'worktrees';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const EXPIRE_CHECK_MS = 60 * 60 * 1000;
 const PLUGIN_ID = 'worktrees';
+/** 任务中心服务名：和派活读的是同一个，借基座 reflect 取，不新增清单依赖。 */
+const TASK_CENTER_SERVICE = 'task-board:center';
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -115,6 +117,21 @@ function formatTime(timestamp) {
 /** 合并时写下撤销截止；老登记没写截止就按合并时间加一天算。 */
 function undoDeadlineOf(row) {
   return row.undoDeadline ?? (row.mergedAt === null ? null : row.mergedAt + DAY_MS);
+}
+
+/**
+ * 过期判定用的截止：登记写了就照写；没写就按任务合并时间；再没有就按登记时间，都加一天。
+ * 合并走任务中心那批老登记没写 mergedAt，得靠任务的合并时间才够得着撤销期。
+ */
+function expireDeadlineOf(row, taskMerge) {
+  const registered = undoDeadlineOf(row);
+  if (registered !== null) {
+    return registered;
+  }
+  if (isRecord(taskMerge) && Number.isFinite(taskMerge['at'])) {
+    return taskMerge['at'] + DAY_MS;
+  }
+  return Number.isFinite(row.createdAt) ? row.createdAt + DAY_MS : null;
 }
 
 function mergeNotice(fileCount, deadline) {
@@ -805,12 +822,35 @@ export default async function apply(ctx, resources) {
       emitState('expire', ['撤销期检查跳过：工作副本表读出来不是一个列表']);
       return { removed, errors };
     }
+    // 合并走任务中心那批老登记停在 active、没写 mergedAt，只看登记状态够不着；
+    // 借基座 reflect 读任务中心（和派活同一个服务名），对上的算已合并。
+    let tasks = [];
+    try {
+      const reflect = ctx['reflect'];
+      const center =
+        isRecord(reflect) && typeof reflect['get'] === 'function'
+          ? reflect['get'](TASK_CENTER_SERVICE)
+          : ctx[TASK_CENTER_SERVICE];
+      const view =
+        isRecord(center) && typeof center['view'] === 'function' ? center['view']() : null;
+      tasks = Array.isArray(view?.tasks) ? view.tasks : [];
+    } catch {
+      tasks = [];
+    }
+    const taskOf = (taskId) =>
+      tasks.find((item) => isRecord(item) && item['id'] === taskId) ?? null;
     const now = Date.now();
     for (const row of rows) {
-      if (row.status !== 'merged') {
+      const task = taskOf(row.taskId);
+      const taskMerge = isRecord(task) && isRecord(task['merge']) ? task['merge'] : null;
+      const merged =
+        row.status === 'merged' ||
+        Number.isFinite(row.mergedAt) ||
+        (taskMerge !== null && taskMerge['status'] === 'merged');
+      if (!merged) {
         continue;
       }
-      const deadline = undoDeadlineOf(row);
+      const deadline = expireDeadlineOf(row, taskMerge);
       if (deadline === null || now < deadline) {
         continue;
       }

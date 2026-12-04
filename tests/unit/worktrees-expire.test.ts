@@ -61,6 +61,25 @@ function makeDataDir(...names: string[]) {
   return dataDir;
 }
 
+function activeRecord(id: string, worktreePath: string, createdAt: number): WorktreeRecord {
+  return {
+    id: `wt-${id}`,
+    taskId: id,
+    memberId: 'coder',
+    repoPath: join(tmpdir(), 'pa-wt-expire-repo'),
+    worktreePath,
+    branch: `pa/${id}`,
+    baseRef: 'HEAD',
+    allowedPaths: ['src/**'],
+    status: 'active',
+    createdAt,
+    mergedCommit: null,
+    preMergeHead: null,
+    mergedAt: null,
+    undoDeadline: null,
+  };
+}
+
 function mergedRecord(id: string, worktreePath: string, deadline: number): WorktreeRecord {
   return {
     id: `wt-${id}`,
@@ -112,6 +131,9 @@ async function applyPlugin(options: {
   dataDir: string;
   timer: ReturnType<typeof makeTimer>;
   failRemove?: () => boolean;
+  /** 让 `git worktree list --porcelain` 列出这个工作树，删副本时才走 `git worktree remove`（failRemove 挂在这一步）。 */
+  worktreeListPath?: string;
+  center?: { view: () => { tasks: readonly unknown[] } };
 }) {
   const { worktrees, dataDir, timer } = options;
   const fs = {
@@ -149,6 +171,18 @@ async function applyPlugin(options: {
           timedOut: false,
         });
       }
+      if (
+        options.worktreeListPath !== undefined &&
+        args.includes('worktree') &&
+        args.includes('list')
+      ) {
+        return Promise.resolve({
+          code: 0,
+          stdout: `worktree ${options.worktreeListPath}\nHEAD 0000000\nbranch refs/heads/pa/work\n`,
+          stderr: '',
+          timedOut: false,
+        });
+      }
       if (options.failRemove?.() === true && args.includes('worktree') && args.includes('remove')) {
         return Promise.resolve({
           code: 1,
@@ -168,6 +202,7 @@ async function applyPlugin(options: {
   const cleanups: (() => void)[] = [];
   const ctx: Record<string, unknown> = {
     'worktrees:store': worktrees,
+    ...(options.center === undefined ? {} : { 'task-board:center': options.center }),
     fs: () => fs,
     on: () => () => undefined,
     emit: (event: string, payload: Record<string, unknown>) => {
@@ -235,6 +270,51 @@ describe('工作副本撤销期到期自动删除', () => {
     expect(prunes.length).toBeGreaterThan(0);
   });
 
+  it('登记停在 active 但任务中心那件已合并、过了撤销期的副本被删', async () => {
+    const now = Date.now();
+    const dataDir = makeDataDir('task-merged-task');
+    const worktrees = makeStore();
+    const directory = join(dataDir, '工作副本', 'task-merged-task');
+    const row = activeRecord('task-merged-task', directory, now - 5 * DAY_MS);
+    worktrees.insert(row);
+    const timer = makeTimer();
+    const center = {
+      view: () => ({
+        tasks: [{ id: 'task-merged-task', merge: { status: 'merged', at: now - 2 * DAY_MS } }],
+      }),
+    };
+
+    const { states } = await applyPlugin({ worktrees, dataDir, timer, center });
+
+    expect(existsSync(directory)).toBe(false);
+    expect(worktrees.getById(row.id)).toBeNull();
+    const expire = states().find((item) => item.op === 'expire');
+    expect(expire?.errors).toEqual([]);
+    expect(expire?.notice).toContain('已自动清掉 1 个');
+  });
+
+  it('登记停在 active、任务中心那件还没合并的不动', async () => {
+    const now = Date.now();
+    const dataDir = makeDataDir('task-active-task');
+    const worktrees = makeStore();
+    const directory = join(dataDir, '工作副本', 'task-active-task');
+    const row = activeRecord('task-active-task', directory, now - 5 * DAY_MS);
+    worktrees.insert(row);
+    const timer = makeTimer();
+    const center = {
+      view: () => ({ tasks: [{ id: 'task-active-task', merge: null }] }),
+    };
+
+    const { states, unload } = await applyPlugin({ worktrees, dataDir, timer, center });
+    timer.tick();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(existsSync(join(directory, 'src.ts'))).toBe(true);
+    expect(worktrees.getById(row.id)).not.toBeNull();
+    expect(states().some((item) => item.op === 'expire')).toBe(false);
+    unload();
+  });
+
   it('没过截止的 merged 副本启动时和检查时都不动', async () => {
     const dataDir = makeDataDir('fresh-task');
     const worktrees = makeStore();
@@ -269,6 +349,7 @@ describe('工作副本撤销期到期自动删除', () => {
       dataDir,
       timer,
       failRemove: () => failRemove,
+      worktreeListPath: directory,
     });
 
     vi.spyOn(Date, 'now').mockReturnValue(now + 2000);
