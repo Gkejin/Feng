@@ -78,18 +78,18 @@ describe('任务中心的 MCP 工具', () => {
     expect(scheduler).not.toContain('task_claim');
   });
 
-  it('新工具：执行者报平安，调度报进程退出', async () => {
+  it('心跳、进程退出只在跑活那头：执行者看得到报平安，主会话的工具清单里没有', async () => {
     const executorTools = await listed(
       await ready({ sendCommand: () => Promise.resolve({}), role: 'executor' }),
     );
     expect(executorTools).toContain('task_heartbeat');
     expect(executorTools).not.toContain('task_process_exited');
     const schedulerTools = await listed(await ready({ sendCommand: () => Promise.resolve({}) }));
-    expect(schedulerTools).toContain('task_heartbeat');
-    expect(schedulerTools).toContain('task_process_exited');
+    expect(schedulerTools).not.toContain('task_heartbeat');
+    expect(schedulerTools).not.toContain('task_process_exited');
   });
 
-  it('报平安和报进程退出经管道发到任务中心动作', async () => {
+  it('执行者报平安经管道发到任务中心动作；主会话调进程退出被拒，不列在清单里', async () => {
     const fake = bridge(() => ({ ok: true, error: '' }));
     const server = await ready({
       sendCommand: fake.sendCommand,
@@ -104,13 +104,10 @@ describe('任务中心的 MCP 工具', () => {
       actor: { role: 'executor', memberId: 'feng', sessionId: 's1' },
       input: { doing: '跑长命令' },
     });
-    const boss = bridge(() => ({ ok: true, error: '' }));
-    const bossServer = await ready({ sendCommand: boss.sendCommand });
-    await call(bossServer, 'task_process_exited', { taskId: 't1', reason: '崩了' });
-    expect(boss.sent.at(-1)?.['payload']).toMatchObject({
-      op: 'center',
-      action: 'processExited',
-      input: { taskId: 't1', reason: '崩了' },
+    const boss = await ready({ sendCommand: () => Promise.resolve({}) });
+    const denied = await call(boss, 'task_process_exited', { taskId: 't1', reason: '崩了' });
+    expect(denied.error).toMatchObject({
+      message: '未知工具：task_process_exited。先看 tools/list 里能用的工具',
     });
   });
 
@@ -121,7 +118,9 @@ describe('任务中心的 MCP 工具', () => {
       memberId: 'feng',
     });
     const reply = await call(server, 'task_publish', { title: '偷偷发布' });
-    expect(reply.error).toMatchObject({ message: '未知工具：task_publish' });
+    expect(reply.error).toMatchObject({
+      message: '未知工具：task_publish。先看 tools/list 里能用的工具',
+    });
   });
 
   it('辅助蜂群看任务卡：带上自己的名字、会话和角色，不用写编号，拿回任务卡', async () => {
@@ -172,10 +171,10 @@ describe('任务中心的 MCP 工具', () => {
     });
     expect(reply.result?.isError).toBe(true);
     expect((await call(server, 'task_claim')).error).toMatchObject({
-      message: '未知工具：task_claim',
+      message: '未知工具：task_claim。先看 tools/list 里能用的工具',
     });
     expect((await call(server, 'task_submit', { summary: 'x' })).error).toMatchObject({
-      message: '未知工具：task_submit',
+      message: '未知工具：task_submit。先看 tools/list 里能用的工具',
     });
   });
 
@@ -318,7 +317,9 @@ describe('任务中心的 MCP 工具', () => {
     const server = await ready({ sendCommand: () => Promise.resolve({ plugins: [], states: {} }) });
     const reply = await call(server, 'task_accept', { taskId: 't1' });
     expect(reply.result?.isError).toBe(true);
-    expect(reply.result!.content[0]!.text).toContain('没拿到任务中心的回执');
+    expect(reply.result!.content[0]!.text).toContain(
+      '没等到这条命令的回执：稍后重查任务中心确认结果',
+    );
   });
 
   it('query_task 读任务中心的真状态：center 已验收、旧队列还排着队时回 accepted', async () => {
@@ -790,6 +791,13 @@ describe('task_wait 等交回', () => {
             id: taskId,
             title: '还在做',
             status: 'claimed',
+            // 真实的进行中一定有领取记录；租期放到一小时后，sweep 不把它当坏数据回收。
+            claim: {
+              memberId: 'feng',
+              sessionId: 's1',
+              leaseUntil: clk.now() + 60 * 60_000,
+              bySelf: false,
+            },
             updatedAt: clk.now(), // 动静一直很新，只测超时
           }),
         ),
@@ -820,6 +828,13 @@ describe('task_wait 等交回', () => {
             id: taskId,
             title: '没了动静',
             status: 'claimed',
+            // 真实的进行中一定有领取记录；租期放到一小时后，sweep 不把它当坏数据回收。
+            claim: {
+              memberId: 'feng',
+              sessionId: 's1',
+              leaseUntil: start + 60 * 60_000,
+              bySelf: false,
+            },
             updatedAt: start, // 查的时候时间在往前走，进展停在原地
           }),
         ),
@@ -843,7 +858,9 @@ describe('task_wait 等交回', () => {
       maxMinutes: 20,
     });
     expect(reply.result?.isError).toBe(true);
-    expect(reply.result!.content[0]!.text).toContain('任务清单上没有 t-missing');
+    expect(reply.result!.content[0]!.text).toContain(
+      '任务中心没有 t-missing：核对编号，或先用 task_list 看现在有哪些任务',
+    );
   });
 
   it('等的任务被 sweep 标无响应时当场返回状态和原因', async () => {

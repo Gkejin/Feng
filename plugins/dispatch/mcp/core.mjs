@@ -40,8 +40,6 @@ export const SCHEDULER_TOOL_NAMES = Object.freeze([
   'task_list',
   'task_pause',
   'task_resume',
-  'task_heartbeat',
-  'task_process_exited',
   'task_approve',
 ]);
 /** 谁都能用的：在用户的知识库里搜笔记、读原文；只读设置里选的知识目录，返回前先打码。 */
@@ -154,7 +152,7 @@ const TOOLS = [
   {
     name: 'query_task',
     title: '查任务',
-    description: '查共享任务清单上的任务、决策门与用量汇总。',
+    description: '查共享任务中心的任务、决策门与用量汇总。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -857,7 +855,7 @@ function commandFor(name, args, conversationId) {
   };
 }
 
-/** 任务中心的动作发给任务清单，带上请求编号；回来的状态快照里按编号认出这一次的结果。 */
+/** 任务中心的动作发给任务中心服务，带上请求编号；回来的状态快照里按编号认出这一次的结果。 */
 function centerResultOf(reply, requestId) {
   const states = isRecord(reply?.states) ? reply.states : {};
   const board = states['task-board/state'];
@@ -932,11 +930,14 @@ function pendingByTitle(pending, title) {
   );
 }
 
-/** 查任务：只回任务清单里的任务和决策门，带 taskId 时只回那一件。lookUp 用来补取已结束的件。 */
+/** 查任务：只回任务中心里的任务和决策门，带 taskId 时只回那一件。lookUp 用来补取已结束的件。 */
 async function boardOutcome(reply, taskId, lookUp = null) {
   const state = pluginState(reply, 'task-board/state');
   if (state === null)
-    return { value: { error: '没拿到任务清单的回执，应用可能没开任务清单' }, isError: true };
+    return {
+      value: { error: '没等到任务中心的回执：稍后重试查询，别当成任务不存在' },
+      isError: true,
+    };
   const wanted = typeof taskId === 'string' && taskId !== '' ? taskId : '';
   if (wanted !== '') {
     // 跟等交回的脚本读同一处：先看任务中心的真状态，找不到再退回旧队列。
@@ -967,7 +968,10 @@ async function boardOutcome(reply, taskId, lookUp = null) {
           isError: false,
         };
       }
-      return { value: { error: `任务清单上没有 ${wanted}` }, isError: true };
+      return {
+        value: { error: `任务中心没有 ${wanted}：核对编号，或先用 task_list 看现在有哪些任务` },
+        isError: true,
+      };
     }
     const decisions = (Array.isArray(state.decisions) ? state.decisions : []).filter(
       (item) => item?.taskId === wanted,
@@ -1020,6 +1024,17 @@ function groupOutcome(reply) {
 
 let requestSeq = 0;
 
+/** 服务端只留最近一条任务中心回执，并发命令会把先到的顶掉；按到达顺序排队，保证每一条都拿到自己的回执。 */
+let centerQueue = Promise.resolve();
+function enqueueCenter(task) {
+  const run = centerQueue.then(task);
+  centerQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
 export function createMcpServer(options = {}) {
   const sendCommand = options.sendCommand;
   // 派活单独一条通道：连不上风后台时由它回哨兵，不走 sendCommand 的直写/待写兜底。
@@ -1063,63 +1078,68 @@ export function createMcpServer(options = {}) {
   }
 
   async function callCenter(name, args) {
-    requestSeq += 1;
-    const requestId = `mcp-center-${process.pid}-${requestSeq}`;
-    const action = CENTER_ACTIONS[name];
-    const reply = await sendCommand({
-      pluginId: 'task-board',
-      event: 'task-board/command',
-      payload: {
-        op: 'center',
-        action,
-        actor: name === 'task_propose' ? memberActor : actor,
-        input: args,
-        requestId,
-      },
-    });
-    const { center, result } = centerResultOf(reply, requestId);
-    if (name === 'task_list') {
-      const status = typeof args['status'] === 'string' ? args['status'] : '';
-      // 广播里只有未结束的件：不带状态看整张板、或专看已结束的状态，单独取一次全量。
-      // 风没开时直写和离线回的本就是全量，不用再取。
-      const wantsAll = status === '' || FINISHED_STATUSES.includes(status);
-      const looked = wantsAll && activeOnlyCenter(center) ? await lookedUpAll() : null;
-      const tasks = looked ?? (Array.isArray(center?.tasks) ? center.tasks : []);
-      return {
-        value: {
-          paused: center?.paused === true,
-          tasks: tasks.filter((task) => status === '' || task.status === status).map(summarize),
-          // 风没开时读的是库里的存档，另报还有几条记下了、等风打开补写
-          ...(center?.offline === true
-            ? {
-                offline: true,
-                pendingCount: Number(center.pendingCount) || 0,
-                pending: Array.isArray(center.pending) ? center.pending : [],
-              }
-            : {}),
+    return await enqueueCenter(async () => {
+      requestSeq += 1;
+      const requestId = `mcp-center-${process.pid}-${requestSeq}`;
+      const action = CENTER_ACTIONS[name];
+      const reply = await sendCommand({
+        pluginId: 'task-board',
+        event: 'task-board/command',
+        payload: {
+          op: 'center',
+          action,
+          actor: name === 'task_propose' ? memberActor : actor,
+          input: args,
+          requestId,
         },
-        isError: center === null,
+      });
+      const { center, result } = centerResultOf(reply, requestId);
+      if (name === 'task_list') {
+        const status = typeof args['status'] === 'string' ? args['status'] : '';
+        // 广播里只有未结束的件：不带状态看整张板、或专看已结束的状态，单独取一次全量。
+        // 风没开时直写和离线回的本就是全量，不用再取。
+        const wantsAll = status === '' || FINISHED_STATUSES.includes(status);
+        const looked = wantsAll && activeOnlyCenter(center) ? await lookedUpAll() : null;
+        const tasks = looked ?? (Array.isArray(center?.tasks) ? center.tasks : []);
+        return {
+          value: {
+            paused: center?.paused === true,
+            tasks: tasks.filter((task) => status === '' || task.status === status).map(summarize),
+            // 风没开时读的是库里的存档，另报还有几条记下了、等风打开补写
+            ...(center?.offline === true
+              ? {
+                  offline: true,
+                  pendingCount: Number(center.pendingCount) || 0,
+                  pending: Array.isArray(center.pending) ? center.pending : [],
+                }
+              : {}),
+          },
+          isError: center === null,
+        };
+      }
+      if (result === null) {
+        return {
+          value: { error: '没等到这条命令的回执：稍后重查任务中心确认结果，别直接重试写操作' },
+          isError: true,
+        };
+      }
+      const value = {
+        ok: result.ok,
+        ...(result.error === '' ? {} : { error: result.error }),
+        ...(result.returned === true ? { returned: true } : {}),
+        ...(result.queued === true
+          ? { queued: true, note: '风没开，已记下；风下次打开时自动补写进任务中心' }
+          : {}),
+        ...(name === 'task_pause' || name === 'task_resume'
+          ? { paused: result.queued === true ? name === 'task_pause' : center?.paused === true }
+          : {}),
+        ...(isRecord(result.task)
+          ? { task: summarize({ ...result.task, statusLabel: '', blocked: '' }) }
+          : {}),
+        ...(name === 'task_card' && typeof result.card === 'string' ? { card: result.card } : {}),
       };
-    }
-    if (result === null) {
-      return { value: { error: '没拿到任务中心的回执，应用可能没开任务清单' }, isError: true };
-    }
-    const value = {
-      ok: result.ok,
-      ...(result.error === '' ? {} : { error: result.error }),
-      ...(result.returned === true ? { returned: true } : {}),
-      ...(result.queued === true
-        ? { queued: true, note: '风没开，已记下；风下次打开时自动补写进任务中心' }
-        : {}),
-      ...(name === 'task_pause' || name === 'task_resume'
-        ? { paused: result.queued === true ? name === 'task_pause' : center?.paused === true }
-        : {}),
-      ...(isRecord(result.task)
-        ? { task: summarize({ ...result.task, statusLabel: '', blocked: '' }) }
-        : {}),
-      ...(name === 'task_card' && typeof result.card === 'string' ? { card: result.card } : {}),
-    };
-    return { value, isError: !result.ok };
+      return { value, isError: !result.ok };
+    });
   }
 
   /** 管家的工具：发给管家插件，按请求编号等它回结果；体检这类要跑一会儿的多等几轮。 */
@@ -1383,7 +1403,7 @@ export function createMcpServer(options = {}) {
     if (method === 'tools/call') {
       const name = params['name'];
       if (typeof name !== 'string' || !allowed.includes(name)) {
-        return fail(id ?? 0, -32602, `未知工具：${String(name)}`);
+        return fail(id ?? 0, -32602, `未知工具：${String(name)}。先看 tools/list 里能用的工具`);
       }
       const args = isRecord(params['arguments']) ? params['arguments'] : {};
       // 先按工具自己的定义查一遍参数：缺必填、类型不对、枚举不在范围、认不得的字段都当场回绝，

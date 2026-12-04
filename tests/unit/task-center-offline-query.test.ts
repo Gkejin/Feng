@@ -169,7 +169,9 @@ describe('风没开时 query_task 也查得到', () => {
     );
     const { isError, value } = await query(server, 't-missing');
     expect(isError).toBe(true);
-    expect(value).toEqual({ error: '任务清单上没有 t-missing' });
+    expect(value).toEqual({
+      error: '任务中心没有 t-missing：核对编号，或先用 task_list 看现在有哪些任务',
+    });
   });
 
   it('风开着时 pending 不掺进来', async () => {

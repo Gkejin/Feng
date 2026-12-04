@@ -96,7 +96,7 @@ export function parseArgs(argv) {
 
 /**
  * 派出去的活记在任务中心（dispatch/state 只记派活回执，没有交回正文）。
- * query_task 走的是任务清单的旧队列 tasks，这里直接读同一份 state 的 center.tasks。
+ * query_task 走的是任务中心的旧队列 tasks，这里直接读同一份 state 的 center.tasks。
  */
 export function taskFromReply(reply, taskId) {
   const states = isRecord(reply?.states) ? reply.states : {};
@@ -350,7 +350,7 @@ function resultText(taskId, task, failure, center, done) {
 export function describeWait(result) {
   const { kind, taskId, task, failure, center, status, waitedMs } = result;
   if (kind === 'missing') {
-    return `任务清单上没有 ${taskId}：核对编号，或先用 task_list 看现在有哪些任务\n`;
+    return `任务中心没有 ${taskId}：核对编号，或先用 task_list 看现在有哪些任务\n`;
   }
   if (kind === 'failed') return resultText(taskId, null, failure, center, false);
   const title =
