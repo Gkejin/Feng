@@ -1915,14 +1915,22 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   return failed ? 1 : 0;
 }
 
-/** 照工作目录真跑一次 git：另起一条子进程，读不到（没装 git、不是仓库）就交回 undefined。 */
+/** 跑一条 git 命令的上限：工作目录卡住（锁文件、网络盘）也别把交回拖住，超时按读不到算、留空。 */
+const GIT_TIMEOUT_MS = 5_000;
+
+/** 照工作目录真跑一次 git：另起一条子进程，读不到（没装 git、不是仓库、超时）就交回 undefined。 */
 function makeGitRunner(cwd: string): GitRunner {
   return (args) =>
     new Promise((resolve) => {
       execFile(
         'git',
         ['-C', cwd, ...args],
-        { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, windowsHide: true },
+        {
+          encoding: 'utf8',
+          maxBuffer: 4 * 1024 * 1024,
+          windowsHide: true,
+          timeout: GIT_TIMEOUT_MS,
+        },
         (error, stdout) => {
           resolve(error === null ? stdout : undefined);
         },
@@ -1978,21 +1986,48 @@ async function isLinkedWorktree(run: GitRunner, cwd: string): Promise<boolean> {
 }
 
 /**
- * 交回前采集这次改了什么。
+ * 读工作目录当前的提交号和分支名：验收照着看这件落在哪个提交、哪条分支上；
+ * 117 件交回查不出改了什么，就是这两项一直空着。读不到（没装 git、不是仓库、超时）就空着，不拦交回。
+ */
+async function headAndBranchOf(run: GitRunner): Promise<{ commit?: string; branch?: string }> {
+  let head: string | undefined;
+  let branch: string | undefined;
+  try {
+    [head, branch] = await Promise.all([
+      run(['rev-parse', 'HEAD']),
+      run(['rev-parse', '--abbrev-ref', 'HEAD']),
+    ]);
+  } catch {
+    return {};
+  }
+  const commit = head?.trim() ?? '';
+  const name = branch?.trim() ?? '';
+  return {
+    ...(commit === '' ? {} : { commit }),
+    // 分离头指针时 git 回的是 HEAD，不算分支名。
+    ...(name === '' || name === 'HEAD' ? {} : { branch: name }),
+  };
+}
+
+/**
+ * 交回前采集这次改了什么、交在哪个提交上。
  * 工作目录是独立工作副本时按 git 读：开工时的提交号到现在的提交、以及工作区里还没提交的改动。
- * 共享主仓里这些读出来混着别的成员没提交的改动和别人的提交，一件就整件被退回，只报本会话写文件类工具写过的路径，不带提交号。
- * 读不到 git 就回空清单，不影响交回。
+ * 共享主仓里这些读出来混着别的成员没提交的改动和别人的提交，一件就整件被退回，只报本会话写文件类工具写过的路径；
+ * 提交号和分支照样填，验收靠它们看这件落在哪个提交上。
+ * 只读件（本会话没写过文件）不带提交号和分支：那些提交不是它改的。读不到 git 就回空清单，不影响交回。
  */
 async function collectChangesOf(
   run: GitRunner,
   options: { cwd: string; baseCommit: string | undefined; sessionFiles: Iterable<string> },
-): Promise<{ changedFiles: string[]; commit?: string }> {
+): Promise<{ changedFiles: string[]; commit?: string; branch?: string }> {
+  const sessionFiles = [...new Set(options.sessionFiles)].sort();
   if (!(await isLinkedWorktree(run, options.cwd))) {
-    return { changedFiles: [...new Set(options.sessionFiles)].sort() };
+    if (sessionFiles.length === 0) return { changedFiles: [] };
+    return { changedFiles: sessionFiles, ...(await headAndBranchOf(run)) };
   }
   const baseCommit = options.baseCommit;
-  const head = (await run(['rev-parse', 'HEAD']))?.trim();
-  const commit = head === undefined || head === '' ? undefined : head;
+  const headAndBranch = await headAndBranchOf(run);
+  const { commit } = headAndBranch;
   const files = new Set<string>();
   if (baseCommit !== undefined && commit !== undefined && baseCommit !== commit) {
     const diff = await run(['diff', '--name-only', `${baseCommit}..${commit}`]);
@@ -2007,10 +2042,7 @@ async function collectChangesOf(
     const path = statusLinePath(line);
     if (path !== undefined) files.add(path);
   }
-  return {
-    changedFiles: [...files].sort(),
-    ...(commit === undefined ? {} : { commit }),
-  };
+  return { changedFiles: [...files].sort(), ...headAndBranch };
 }
 
 /** 程序根目录有任一份 MCP 配置就读：先 MCP服务器.json，再并上 Magpie 写的那份；读坏了只记一行、不拦任务。 */
