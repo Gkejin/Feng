@@ -51,30 +51,28 @@ describe('派活配置写入失败话术', () => {
       dispatchSaveFailureMessage(
         new Error('ENOENT: no such file or directory, open C:\\x\\派活配置.json'),
       ),
-    ).toBe('成员配置文件不见了，开关回到了原来的样子。');
+    ).toBe('成员配置文件不见了，这次改动没存上，设置已恢复原样。');
   });
 
   it('没权限给权限后果', () => {
     expect(dispatchSaveFailureMessage('EACCES: permission denied')).toBe(
-      '没有权限写成员配置文件，开关回到了原来的样子。',
+      '没有权限写成员配置文件，这次改动没存上，设置已恢复原样。',
     );
     expect(dispatchSaveFailureMessage('EPERM: operation not permitted')).toBe(
-      '没有权限写成员配置文件，开关回到了原来的样子。',
+      '没有权限写成员配置文件，这次改动没存上，设置已恢复原样。',
     );
   });
 
   it('被占用给占用后果', () => {
-    expect(dispatchSaveFailureMessage('EBUSY: resource busy')).toBe(
-      '成员配置文件正被别的程序占着，开关回到了原来的样子。',
-    );
-    expect(dispatchSaveFailureMessage('配置正被别处写，请重试')).toBe(
-      '成员配置文件正被别的程序占着，开关回到了原来的样子。',
-    );
+    const busy =
+      '成员配置文件正被别的程序占着，这次改动没存上，设置已恢复原样；稍等一会儿再改一次。';
+    expect(dispatchSaveFailureMessage('EBUSY: resource busy')).toBe(busy);
+    expect(dispatchSaveFailureMessage('配置正被别处写，请重试')).toBe(busy);
   });
 
   it('其他错误给通用后果', () => {
     expect(dispatchSaveFailureMessage("Error invoking remote method 'dispatch:patch'")).toBe(
-      '成员配置没写进去，开关回到了原来的样子。',
+      '成员配置没写进去，这次改动没存上，设置已恢复原样；稍后再改一次。',
     );
   });
 });

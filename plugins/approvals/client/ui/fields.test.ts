@@ -18,7 +18,7 @@ describe('审批签条的固定选项与可提交条件', () => {
     expect(EDIT_CHOICES.map((item) => item.value)).toEqual(['改路径', '改参数', '缩小到指定文件']);
     expect(EDIT_CHOICES.map((item) => item.label)).toEqual([
       '换个位置',
-      '换个参数',
+      '换个命令',
       '只动这几个文件',
     ]);
   });

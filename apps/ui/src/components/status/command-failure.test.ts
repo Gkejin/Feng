@@ -3,14 +3,16 @@ import { failureMessage, specificFailureMessage, toCommandFailure } from './comm
 
 describe('命令失败首层文案', () => {
   it('把英文错误码翻成中文，不把原始码塞进主句', () => {
-    expect(failureMessage('PLUGIN_NOT_FOUND')).toBe('插件不在清单里，这次没改动插件。');
+    expect(failureMessage('PLUGIN_NOT_FOUND')).toBe('没能改插件开关：找不到这个插件，什么都没动。');
     expect(failureMessage('PLUGIN_NOT_FOUND')).not.toContain('PLUGIN_NOT_FOUND');
   });
 
   it('只有专门码才有专门文案，笼统码交给错误指引', () => {
-    expect(specificFailureMessage('PLUGIN_NOT_FOUND')).toBe('插件不在清单里，这次没改动插件。');
+    expect(specificFailureMessage('PLUGIN_NOT_FOUND')).toBe(
+      '没能改插件开关：找不到这个插件，什么都没动。',
+    );
     expect(specificFailureMessage('COMMAND_FAILED')).toBeUndefined();
-    expect(failureMessage('COMMAND_FAILED')).toBe('这一步没成，插件状态没改动。');
+    expect(failureMessage('COMMAND_FAILED')).toBe('没能改插件开关：插件状态没动。再试一次。');
   });
 
   it('保留错误码与原始信息供错误指引分类', () => {

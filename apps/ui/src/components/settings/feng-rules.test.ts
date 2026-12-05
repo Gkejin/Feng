@@ -36,14 +36,16 @@ describe('风的固定规矩：设置页那一块', () => {
     expect(state.skillIndex).toBe('可用技能：甲');
   });
 
-  it('缺你加的那段、文件不在，都算读不到并写明原因', () => {
-    expect(fengRulesFrom([section('风的工作方式', 'x')])).toEqual({
+  it('缺你加的那段、文件不在，都算读不到并给下一步，不露清单和段名', () => {
+    const lacksMine = fengRulesFrom([section('风的工作方式', 'x')]);
+    expect(lacksMine).toEqual({
       kind: 'failed',
-      reason: '清单里没有「派活固定规矩」这一段',
+      reason: '风自带的规矩文件不全，重启风试试，还不行就重装一次',
     });
+    expect(lacksMine.kind === 'failed' ? lacksMine.reason : '').not.toContain(MINE_SECTION);
     expect(
       fengRulesFrom([section('风的工作方式', '', { missing: true }), section(MINE_SECTION, 'y')]),
-    ).toEqual({ kind: 'failed', reason: '「风的工作方式」那份文件不在了' });
+    ).toEqual({ kind: 'failed', reason: '风自带的规矩文件少了一份，重启风试试，还不行就重装一次' });
   });
 
   it('最后发给风的样子：按清单顺序拼，你加的换成稿子，空段不拼，技能索引接在最后', () => {
