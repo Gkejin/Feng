@@ -171,6 +171,93 @@ describe('回到这句之前：把收起点和它之后的消息标成已收起'
   });
 });
 
+describe('收起后要补上下文的成员：被点名没回话的也算', () => {
+  /** 建一个带名单的群会话：成员 claude、codex，会话在 g-1 里。 */
+  function groupWithMembers() {
+    const state = createGroupState();
+    createGroup(state, { id: 'g-1', name: '甲群', members: ['claude', 'codex'] });
+    const session = createSession(state, { id: 's-main', appTitle: '帮手小组', groupId: 'g-1' });
+    return { state, session };
+  }
+
+  it('一句点名甲乙、只有甲回话：收起后名单有甲也有乙', () => {
+    const { state, session } = groupWithMembers();
+    const asked = appendMessage(state, {
+      id: 'm-1',
+      sessionId: session.id,
+      text: '甲乙都来看这句',
+      memberId: 'user',
+      role: 'user',
+      at: 1,
+    });
+    // timeline.mjs sendMessage 会在 user 消息上记 to：这句实际发给了甲乙
+    asked.to = ['claude', 'codex'];
+    appendMessage(state, {
+      id: 'm-2',
+      sessionId: session.id,
+      text: '只有甲回了',
+      memberId: 'claude',
+      role: 'message',
+      at: 2,
+    });
+    const result = rewindSession(state, {
+      sessionId: session.id,
+      messageId: 'm-1',
+    }) as unknown as RewindOk;
+    expect(result.ok).toBe(true);
+    // 甲回了话进名单；乙被点名没回话，靠这句的 to 也进名单
+    expect(result.rewindPending).toEqual(['claude', 'codex']);
+  });
+
+  it('收起点之前那句的 to 不算进名单', () => {
+    const { state, session } = groupWithMembers();
+    const asked = appendMessage(state, {
+      id: 'm-1',
+      sessionId: session.id,
+      text: '甲乙都来看这句',
+      memberId: 'user',
+      role: 'user',
+      at: 1,
+    });
+    asked.to = ['claude', 'codex'];
+    appendMessage(state, {
+      id: 'm-2',
+      sessionId: session.id,
+      text: '只有甲回了',
+      memberId: 'claude',
+      role: 'message',
+      at: 2,
+    });
+    // 收起点在 m-2：m-1 那句虽然带 to，但没收起，不带进名单
+    const result = rewindSession(state, {
+      sessionId: session.id,
+      messageId: 'm-2',
+    }) as unknown as RewindOk;
+    expect(result.ok).toBe(true);
+    expect(result.rewindPending).toEqual(['claude']);
+  });
+
+  it('没有 to 的旧 user 消息被收起时名单是全群成员', () => {
+    const { state, session } = groupWithMembers();
+    // 加 to 这个字段之前发的旧消息：没有 to
+    appendMessage(state, {
+      id: 'm-1',
+      sessionId: session.id,
+      text: '旧话',
+      memberId: 'user',
+      role: 'user',
+      at: 1,
+    });
+    const result = rewindSession(state, {
+      sessionId: session.id,
+      messageId: 'm-1',
+    }) as unknown as RewindOk;
+    expect(result.ok).toBe(true);
+    // 不知道实际发给谁，就把整个群名单都算上
+    expect(result.rewindPending).toEqual(['claude', 'codex']);
+  });
+});
+
 describe('收起之后给成员补上下文', () => {
   it('拼上没收起的历史，收起的和正要说的这句都不带', () => {
     const { state, session } = seeded();

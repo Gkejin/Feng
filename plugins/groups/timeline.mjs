@@ -374,6 +374,8 @@ export function sendMessage(state, input, now = Date.now()) {
     at: now,
   });
   message.updatedAt = now;
+  // 帮手小组：记下这句实际发给的成员，收起时给点名没回话的也补上下文。
+  message.to = [...memberIds];
   const askId = memberIds.length > 1 ? nextAskId() : '';
   const askMap = askIdMap(state);
   for (const memberId of memberIds) {

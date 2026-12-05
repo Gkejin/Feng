@@ -63,6 +63,8 @@ export interface MessageRecord {
   rewound?: boolean;
   /** 工具调用、审批进度这类细节。 */
   detail?: Record<string, unknown>;
+  /** 帮手小组：这句 user 消息实际发给过的成员；加这个字段之前发的旧消息没有。 */
+  to?: string[];
 }
 
 export interface MessagePage {

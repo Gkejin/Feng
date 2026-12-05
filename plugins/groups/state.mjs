@@ -526,13 +526,26 @@ export function rewindSession(state, input) {
       marked.push(message);
     }
   }
-  // 要补上下文的成员：这个会话里所有被收起消息的发话者（用户和系统消息不算）。
+  // 要补上下文的成员：这个会话里所有被收起消息的发话者（用户和系统消息不算），
+  // 加上被收起 user 消息实际发给过的成员（点名没回话、回到一半停下的也算）。
+  // 没有 to 的旧 user 消息（加这个字段之前发的）把整个群名单都算上，取法照 timeline.mjs recipientsFor。
   const pending = new Set();
+  const group = state.groups.find((item) => item.id === session.groupId) ?? null;
+  const roster = normalizeGroupMembers(
+    Array.isArray(group?.roster) && group.roster.length > 0 ? group.roster : (group?.members ?? []),
+  );
   for (const message of ordered) {
     if (message.rewound !== true) continue;
     const memberId = message.memberId;
     if (memberId !== 'user' && memberId !== 'system' && memberId !== '') {
       pending.add(memberId);
+    }
+    if (Array.isArray(message.to) && message.to.length > 0) {
+      for (const target of message.to) {
+        if (typeof target === 'string' && target !== '') pending.add(target);
+      }
+    } else if (memberId === 'user') {
+      for (const member of roster) pending.add(member.id);
     }
   }
   session.rewoundAt = Date.now();
