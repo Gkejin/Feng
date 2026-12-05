@@ -133,7 +133,8 @@ export const RETIRED_NAMES = Object.freeze({
   加一个执行成员: '加一个帮手',
   日记与知识: '日记与资料库',
   知识问答按意思找用的模型: '资料库按意思找用的模型',
-  不能撤回: '不可撤销',
+  不能撤回: '不可撤回',
+  可撤销: '可撤回',
 });
 
 const ALIAS_LIST = /(aliases|keywords)\s*:\s*\[/;
