@@ -29,7 +29,7 @@ describe('S25 用量三态与金额', () => {
     expect(contextLine(undefined, false).title).toBe('这个成员还没报过对话容量');
   });
   it('成员明确不上报 token 时说人话，不把未报写成 0', () => {
-    expect(contextLine(undefined, true).title).toBe('没报 token 数');
+    expect(contextLine(undefined, true).title).toBe('没报对话容量');
   });
   it('只报花费时保留花费，只写没报 token，不再说完全不上报用量', async () => {
     applyActivityEvent('usage/updated', {
@@ -39,7 +39,7 @@ describe('S25 用量三态与金额', () => {
     });
     const state = (await import('./store')).activityState();
     expect(state.noUsage.has('cost-only')).toBe(true);
-    expect(contextLine(state.usage['cost-only'], true).title).toBe('没报 token 数');
+    expect(contextLine(state.usage['cost-only'], true).title).toBe('没报对话容量');
     expect(formatCost(state.usage['cost-only'])).toBe('花费 1.23（没报币种）');
   });
   it('线上走群状态：没报 token、只报钱、估算三种跟测试事件落成一样', async () => {
@@ -56,13 +56,13 @@ describe('S25 用量三态与金额', () => {
     });
     const state = (await import('./store')).activityState();
     expect(state.noUsage.has('no-tokens')).toBe(true);
-    expect(contextLine(state.usage['no-tokens'], true).title).toBe('没报 token 数');
+    expect(contextLine(state.usage['no-tokens'], true).title).toBe('没报对话容量');
     expect(formatCost(state.usage['money'])).toBe('花费 2.00（没报币种）');
     expect(state.noUsage.has('guess')).toBe(false);
-    expect(contextLine(state.usage['guess'], false).title).toBe('对话容量 约10%（估算）');
+    expect(contextLine(state.usage['guess'], false).title).toBe('对话容量 10%（估算）');
   });
   it('估算态显式标估算，size 为 0 不冒充不可用', () => {
-    expect(contextLine(row({ estimated: true }), false).title).toBe('对话容量 约22%（估算）');
+    expect(contextLine(row({ estimated: true }), false).title).toBe('对话容量 22%（估算）');
     expect(percent(row({ used: 0, size: 0 }))).toBeNull();
   });
 });

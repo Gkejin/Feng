@@ -12,7 +12,9 @@ describe('命令失败首层文案', () => {
       '没能改插件开关：找不到这个插件，什么都没动。',
     );
     expect(specificFailureMessage('COMMAND_FAILED')).toBeUndefined();
-    expect(failureMessage('COMMAND_FAILED')).toBe('没能改插件开关：插件状态没动。再试一次。');
+    expect(failureMessage('COMMAND_FAILED')).toBe(
+      '没能改插件开关：原因不明，插件状态没动。再试一次。',
+    );
   });
 
   it('保留错误码与原始信息供错误指引分类', () => {
