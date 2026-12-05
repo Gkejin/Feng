@@ -377,6 +377,7 @@ function restorePayload(): Record<string, unknown> {
     sessionId: WORKTREE_SESSION_ID,
     memberId: 'fake-member',
     messageId: 'msg-1',
+    requestId: 'req-restore-1',
   };
 }
 
@@ -388,6 +389,14 @@ describe('派活退回文件：按工作副本恢复点退文件', () => {
     const result = (await harness.command(restorePayload())) as Record<string, unknown>;
 
     expect(result).toEqual({ ok: false, reason: '没能退回文件：这个对话没用工作副本，不留恢复点' });
+    expect(stateFrames(harness.events, 'restore')).toEqual([
+      {
+        requestId: 'req-restore-1',
+        ok: false,
+        reason: '没能退回文件：这个对话没用工作副本，不留恢复点',
+        label: '',
+      },
+    ]);
     expect(ops).toEqual(['findCheckpointForMessage']);
     const sent = opsOf(harness.events, WORKTREES_COMMAND_EVENT, 'findCheckpointForMessage')[0];
     expect(sent).toMatchObject({ messageId: 'msg-1' });
@@ -402,6 +411,10 @@ describe('派活退回文件：按工作副本恢复点退文件', () => {
     const result = (await harness.command(restorePayload())) as Record<string, unknown>;
 
     expect(result).toEqual({ ok: false, reason: '没能退回文件：这句之前没有恢复点' });
+    const frames = stateFrames(harness.events, 'restore');
+    expect(frames).toHaveLength(1);
+    expect(frames[0]).toMatchObject({ requestId: 'req-restore-1', ok: false });
+    expect(frames[0]?.['reason']).toBe(result['reason']);
   });
 
   it('找到恢复点：依次发找、预览、撤回三条命令，回标签和打点时间', async () => {
@@ -415,6 +428,9 @@ describe('派活退回文件：按工作副本恢复点退文件', () => {
     const result = (await harness.command(restorePayload())) as Record<string, unknown>;
 
     expect(result).toEqual({ ok: true, label: '第 1 轮开始前', createdAt: 900 });
+    expect(stateFrames(harness.events, 'restore')).toEqual([
+      { requestId: 'req-restore-1', ok: true, reason: '', label: '第 1 轮开始前' },
+    ]);
     expect(ops).toEqual(['findCheckpointForMessage', 'previewUndoCheckpoint', 'undoCheckpoint']);
     const sent = opsOf(harness.events, WORKTREES_COMMAND_EVENT, 'findCheckpointForMessage')[0];
     expect(sent).toMatchObject({ messageId: 'msg-1' });
@@ -484,6 +500,10 @@ describe('派活退回文件：按工作副本恢复点退文件', () => {
       expect(result['ok']).toBe(false);
       expect(String(result['reason']).startsWith('没能退回文件：')).toBe(true);
       expect(String(result['reason'])).toContain(item.contains);
+      const frames = stateFrames(harness.events, 'restore');
+      expect(frames).toHaveLength(1);
+      expect(frames[0]).toMatchObject({ requestId: 'req-restore-1', ok: false });
+      expect(frames[0]?.['reason']).toBe(result['reason']);
       expect(ops).toEqual([...item.ops]);
     }
   });
@@ -495,6 +515,7 @@ function findRestorePayload(): Record<string, unknown> {
     sessionId: WORKTREE_SESSION_ID,
     memberId: 'fake-member',
     messageId: 'msg-1',
+    requestId: 'req-find-1',
   };
 }
 
@@ -506,6 +527,15 @@ describe('派活查恢复点：只查这句能不能退', () => {
     const result = (await harness.command(findRestorePayload())) as Record<string, unknown>;
 
     expect(result).toEqual({ ok: false, reason: '这个对话没用工作副本，不留恢复点' });
+    expect(stateFrames(harness.events, 'restorePoint')).toEqual([
+      {
+        requestId: 'req-find-1',
+        ok: false,
+        reason: '这个对话没用工作副本，不留恢复点',
+        label: '',
+        createdAt: 0,
+      },
+    ]);
     expect(ops).toEqual(['findCheckpointForMessage']);
     expect(opsOf(harness.events, WORKTREES_COMMAND_EVENT, 'previewUndoCheckpoint')).toHaveLength(0);
     expect(opsOf(harness.events, WORKTREES_COMMAND_EVENT, 'undoCheckpoint')).toHaveLength(0);
@@ -518,6 +548,15 @@ describe('派活查恢复点：只查这句能不能退', () => {
     const result = (await harness.command(findRestorePayload())) as Record<string, unknown>;
 
     expect(result).toEqual({ ok: true, label: '第 1 轮开始前', createdAt: 900 });
+    expect(stateFrames(harness.events, 'restorePoint')).toEqual([
+      {
+        requestId: 'req-find-1',
+        ok: true,
+        reason: '',
+        label: '第 1 轮开始前',
+        createdAt: 900,
+      },
+    ]);
     expect(ops).toEqual(['findCheckpointForMessage']);
     const sent = opsOf(harness.events, WORKTREES_COMMAND_EVENT, 'findCheckpointForMessage')[0];
     expect(sent).toMatchObject({ messageId: 'msg-1' });
@@ -544,6 +583,9 @@ describe('派活查恢复点：只查这句能不能退', () => {
       const result = (await harness.command(findRestorePayload())) as Record<string, unknown>;
 
       expect(result).toEqual({ ok: false, reason });
+      const frames = stateFrames(harness.events, 'restorePoint');
+      expect(frames).toHaveLength(1);
+      expect(frames[0]).toMatchObject({ requestId: 'req-find-1', ok: false, reason, createdAt: 0 });
       expect(ops).toEqual(['findCheckpointForMessage']);
     }
   });
@@ -556,22 +598,28 @@ function checkpointPayload(): Record<string, unknown> {
     memberId: 'fake-member',
     messageId: 'msg-1',
     label: '发这句之前',
+    requestId: 'req-checkpoint-1',
   };
+}
+
+/** dispatch/state 里带某个键的帧（restore、restorePoint、checkpoint），按发出顺序取。 */
+function stateFrames(events: HarnessEvent[], key: string): Record<string, unknown>[] {
+  return events
+    .filter((item) => item.event === DISPATCH_STATE_EVENT)
+    .map((item) => {
+      const state = item.payload['state'];
+      if (typeof state !== 'object' || state === null) return null;
+      const frame = (state as Record<string, unknown>)[key];
+      return typeof frame === 'object' && frame !== null
+        ? (frame as Record<string, unknown>)
+        : null;
+    })
+    .filter((frame): frame is Record<string, unknown> => frame !== null);
 }
 
 /** 回出去的 dispatch/state 里带 pending 帧的那几条：界面据此知道正在打点。 */
 function pendingFrames(events: HarnessEvent[]): number {
-  return events.filter((item) => {
-    if (item.event !== DISPATCH_STATE_EVENT) return false;
-    const state = item.payload['state'];
-    if (typeof state !== 'object' || state === null) return false;
-    const frame = (state as Record<string, unknown>)['checkpointForMessage'];
-    return (
-      typeof frame === 'object' &&
-      frame !== null &&
-      (frame as Record<string, unknown>)['pending'] === true
-    );
-  }).length;
+  return stateFrames(events, 'checkpoint').filter((frame) => frame['pending'] === true).length;
 }
 
 describe('发话前给这句话钉恢复点：op checkpointForMessage', () => {
@@ -584,9 +632,13 @@ describe('发话前给这句话钉恢复点：op checkpointForMessage', () => {
       memberId: 'fake-member',
       messageId: 'msg-1',
       label: '发这句之前',
+      requestId: 'req-checkpoint-early',
     })) as Record<string, unknown>;
 
     expect(result).toEqual({ ok: false, reason: '这个对话没用工作副本，不留恢复点' });
+    expect(stateFrames(harness.events, 'checkpoint')).toEqual([
+      { requestId: 'req-checkpoint-early', ok: false, reason: '这个对话没用工作副本，不留恢复点' },
+    ]);
     expect(harness.events.filter((item) => item.event === WORKTREES_COMMAND_EVENT)).toHaveLength(0);
     expect(pendingFrames(harness.events)).toBe(0);
   });
@@ -597,6 +649,9 @@ describe('发话前给这句话钉恢复点：op checkpointForMessage', () => {
     const result = (await harness.command(checkpointPayload())) as Record<string, unknown>;
 
     expect(result).toEqual({ ok: false, reason: '这个对话没用工作副本，不留恢复点' });
+    expect(stateFrames(harness.events, 'checkpoint')).toEqual([
+      { requestId: 'req-checkpoint-1', ok: false, reason: '这个对话没用工作副本，不留恢复点' },
+    ]);
     expect(harness.events.filter((item) => item.event === WORKTREES_COMMAND_EVENT)).toHaveLength(0);
   });
 
@@ -609,13 +664,17 @@ describe('发话前给这句话钉恢复点：op checkpointForMessage', () => {
     expect(result).toEqual({ ok: true, checkpointId: 'cp-new' });
     expect(ops).toEqual(['checkpoint']);
     expect(pendingFrames(harness.events)).toBe(1);
+    expect(stateFrames(harness.events, 'checkpoint')).toEqual([
+      { requestId: 'req-checkpoint-1', pending: true },
+      { requestId: 'req-checkpoint-1', ok: true, checkpointId: 'cp-new' },
+    ]);
     const pendingAt = harness.events.findIndex(
       (item) =>
         item.event === DISPATCH_STATE_EVENT &&
         typeof item.payload['state'] === 'object' &&
         item.payload['state'] !== null &&
         (
-          (item.payload['state'] as Record<string, unknown>)['checkpointForMessage'] as
+          (item.payload['state'] as Record<string, unknown>)['checkpoint'] as
             Record<string, unknown> | undefined
         )?.['pending'] === true,
     );
@@ -640,6 +699,10 @@ describe('发话前给这句话钉恢复点：op checkpointForMessage', () => {
     const result = (await harness.command(checkpointPayload())) as Record<string, unknown>;
 
     expect(result).toEqual({ ok: false, reason: 'git 快照失败' });
+    expect(stateFrames(harness.events, 'checkpoint')).toEqual([
+      { requestId: 'req-checkpoint-1', pending: true },
+      { requestId: 'req-checkpoint-1', ok: false, reason: 'git 快照失败' },
+    ]);
   });
 
   it('worktrees 超时没回帧：等到点回没打上', async () => {
@@ -649,5 +712,10 @@ describe('发话前给这句话钉恢复点：op checkpointForMessage', () => {
 
     expect(result['ok']).toBe(false);
     expect(String(result['reason'])).toContain('没回话');
+    const frames = stateFrames(harness.events, 'checkpoint');
+    expect(frames).toHaveLength(2);
+    expect(frames[0]).toEqual({ requestId: 'req-checkpoint-1', pending: true });
+    expect(frames[1]).toMatchObject({ requestId: 'req-checkpoint-1', ok: false });
+    expect(String(frames[1]?.['reason'])).toContain('没回话');
   });
 });

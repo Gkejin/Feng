@@ -1924,17 +1924,23 @@ export default async function apply(ctx, resources) {
 
   /**
    * 发话前给这句话钉恢复点：会话的工作目录在工作副本里才打，不在（含会话还没起、
-   * 没收到 session/env）马上回一句原因，一条 worktrees 命令都不发。在就先回一帧 pending，
-   * 再发 worktrees checkpoint（带 messageId、label）等回帧，等满 30 秒没回就说没打上。
+   * 没收到 session/env）马上回一句原因和结果帧，一条 worktrees 命令都不发。在就先回一帧 pending，
+   * 再发 worktrees checkpoint（带 messageId、label）等回帧，最后按 requestId 发一帧结果。
    */
-  async function checkpointForMessage(sessionId, memberId, messageId, label) {
+  async function checkpointForMessage(sessionId, memberId, messageId, label, requestId) {
+    const rid = str(requestId);
+    const emitCheckpoint = (frame) => emitState({ checkpoint: { requestId: rid, ...frame } });
     const cwd = cwdOfSession(str(sessionId));
     const row = cwd === '' ? null : worktreeRowForCwd(cwd);
-    if (row === null) return { ok: false, reason: '这个对话没用工作副本，不留恢复点' };
+    if (row === null) {
+      const result = { ok: false, reason: '这个对话没用工作副本，不留恢复点' };
+      emitCheckpoint(result);
+      return result;
+    }
     const worktreeId = str(row['id']);
     const message = str(messageId);
     const labelText = str(label);
-    emitState({ checkpointForMessage: { pending: true } });
+    emitCheckpoint({ pending: true });
     const view = await emitWorktreeAndWait(
       'checkpoint',
       {
@@ -1945,12 +1951,26 @@ export default async function apply(ctx, resources) {
       },
       RESTORE_FIND_TIMEOUT_MS,
     );
-    if (view === null) return { ok: false, reason: '工作副本那边没回话，恢复点没打上' };
+    if (view === null) {
+      const result = { ok: false, reason: '工作副本那边没回话，恢复点没打上' };
+      emitCheckpoint(result);
+      return result;
+    }
     const problem = worktreeErrorsOf(view);
-    if (problem !== '') return { ok: false, reason: problem };
+    if (problem !== '') {
+      const result = { ok: false, reason: problem };
+      emitCheckpoint(result);
+      return result;
+    }
     const checkpointId = checkpointIdFromView(view, worktreeId, labelText);
-    if (checkpointId === '') return { ok: false, reason: '恢复点没打上' };
-    return { ok: true, checkpointId };
+    if (checkpointId === '') {
+      const result = { ok: false, reason: '恢复点没打上' };
+      emitCheckpoint(result);
+      return result;
+    }
+    const result = { ok: true, checkpointId };
+    emitCheckpoint(result);
+    return result;
   }
 
   /** 发话前给在工作副本里干活的成员打一个检查点；打不上不挡活，回帧说没打上再补一条通知。 */
@@ -3161,19 +3181,44 @@ export default async function apply(ctx, resources) {
       return;
     } else if (op === 'findRestorePoint') {
       // 「回到这句之前」开菜单时只查这句有没有恢复点：不预览、不撤回、文件不动。
+      // 结果按 requestId 发一帧 dispatch/state，别的插件也收得到。
       const found = await findRestorePoint(record['sessionId'], record['messageId']);
+      emitState({
+        restorePoint: {
+          requestId: str(record['requestId']),
+          ok: found.ok === true,
+          reason: str(found['reason']),
+          label: str(found['label']),
+          createdAt: typeof found['createdAt'] === 'number' ? found['createdAt'] : 0,
+        },
+      });
       if (found.ok !== true) return { ok: false, reason: found.reason };
       return { ok: true, label: found['label'], createdAt: found['createdAt'] };
     } else if (op === 'restoreWorktree') {
       // 「回到这句之前」退文件：按这句钉住的恢复点退，不在副本里就照实回没有恢复点。
-      return await rewindWorktree(record['sessionId'], record['memberId'], record['messageId']);
+      // 执行条等的是 dispatch/state 的 state.restore，按 requestId 对上才算回话。
+      const restored = await rewindWorktree(
+        record['sessionId'],
+        record['memberId'],
+        record['messageId'],
+      );
+      emitState({
+        restore: {
+          requestId: str(record['requestId']),
+          ok: restored.ok === true,
+          reason: str(restored['reason']),
+          label: str(restored['label']),
+        },
+      });
+      return restored;
     } else if (op === 'checkpointForMessage') {
-      // 发话前给这句钉恢复点：先回一帧 pending，再等 worktrees 打点的回帧。
+      // 发话前给这句钉恢复点：pending 和结果两帧都按 requestId 发出去。
       return await checkpointForMessage(
         record['sessionId'],
         record['memberId'],
         record['messageId'],
         record['label'],
+        record['requestId'],
       );
     } else if (op === 'operation') {
       runOperation(record);
