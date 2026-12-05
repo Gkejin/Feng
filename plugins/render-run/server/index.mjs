@@ -1,6 +1,6 @@
 /**
  * render-run 插件服务端（M6）：订阅 ACP 事件，按会话维护执行条状态，
- * 并把排队/插话、编辑重发、检查点还原、按步重跑接到驱动与检查点上。
+ * 并把排队/插话、编辑重发、按步重跑接到驱动上。
  * 附件跟着你那句话一起发（对话插件拼进正文），路径由宿主直接打开，都不经这里。
  *
  * 还原（「回到这句之前」）按方式分两路：文件交给派活按工作副本恢复点退，对话交给帮手小组收起；
@@ -10,7 +10,6 @@
  */
 import { ACP_DRIVER_PLUGIN_ID, PLUGIN_TARGET_FIELD } from '@feng/contracts';
 import {
-  buildRestoreMenu,
   clearDeterminacy,
   createRunState,
   DETERMINACY_LEVELS,
@@ -27,8 +26,6 @@ const MEMBER_UPDATE_EVENT = 'member/update';
 const USAGE_UPDATED_EVENT = 'usage/updated';
 const CONTEXT_COMPACTED_EVENT = 'context/compacted';
 const MEMBER_ATTENTION_EVENT = 'member/attention';
-const CHECKPOINT_CREATED_EVENT = 'checkpoint/created';
-const CHECKPOINT_RESTORED_EVENT = 'checkpoint/restored';
 const ACP_STATE_EVENT = 'acp/state';
 const ACP_COMMAND_EVENT = 'acp/command';
 const RENDER_RUN_COMMAND_EVENT = 'render-run/command';
@@ -60,7 +57,6 @@ function newSession(sessionId) {
   return {
     sessionId,
     state: createRunState(),
-    checkpoints: [],
     restores: [],
     restoring: null,
     restoreOptions: {},
@@ -100,7 +96,6 @@ export default async function apply(ctx, resources) {
       bars: session.state.bars.map((bar) => ({ ...bar })),
       grouped: groupBars(session.state.bars),
       steps: session.state.steps.map((step) => ({ ...step, resends: [...step.resends] })),
-      restoreMenu: session.state.restoreMenu.map((entry) => ({ ...entry })),
       restores: session.restores.map((entry) => ({ ...entry })),
       restoreOptions: Object.fromEntries(
         Object.entries(session.restoreOptions).map(([messageId, option]) => [
@@ -111,7 +106,6 @@ export default async function apply(ctx, resources) {
       restoring: session.restoring === null ? null : { ...session.restoring },
       determinacy: session.state.determinacy,
       summary: session.state.summary,
-      checkpoints: session.checkpoints.map((entry) => ({ ...entry })),
       acp: session.acp === null ? null : { ...session.acp },
     };
     ctx.emit(RENDER_RUN_STATE_EVENT, {
@@ -407,45 +401,13 @@ export default async function apply(ctx, resources) {
       emitState(session);
     });
 
-    const stopCheckpointCreated = ctx.on(CHECKPOINT_CREATED_EVENT, (payload) => {
-      const record = asRecord(payload);
-      const session = sessionFor(record);
-      const checkpoint = {
-        id: str(record['id']),
-        round: typeof record['round'] === 'number' ? record['round'] : 0,
-        state: record['state'],
-      };
-      const index = session.checkpoints.findIndex((item) => item.id === checkpoint.id);
-      if (index >= 0) {
-        session.checkpoints[index] = checkpoint;
-      } else {
-        session.checkpoints.push(checkpoint);
-      }
-      session.state.restoreMenu = buildRestoreMenu(session.checkpoints);
-      emitState(session);
-    });
-
-    // 驱动那边另起的卡会清掉这条事件；这儿先留着监听，但还原记录只由本插件的两路还原写，不从这里写。
-    const stopRestored = ctx.on(CHECKPOINT_RESTORED_EVENT, (payload) => {
-      const record = asRecord(payload);
-      const session = sessionFor(record);
-      const restored = str(record['id']);
-      setDeterminacy(
-        session.state,
-        'certain',
-        restored === '' ? '恢复点已还原' : `已还原恢复点 ${restored}`,
-      );
-      emitState(session);
-    });
-
-    // 驱动把轮次、代码、对话放在事件的 state 里；以前读顶层，三项永远是 0 和空
+    // 驱动把轮次、对话放在事件的 state 里；以前读顶层，两项永远是 0 和空
     const stopAcpState = ctx.on(ACP_STATE_EVENT, (payload) => {
       const record = asRecord(payload);
       const session = sessionFor(record);
       const view = asRecord(record['state']);
       session.acp = {
         round: typeof view['round'] === 'number' ? view['round'] : 0,
-        code: str(view['code']),
         conversationLength: Array.isArray(view['conversation']) ? view['conversation'].length : 0,
       };
       emitState(session);
@@ -456,8 +418,6 @@ export default async function apply(ctx, resources) {
       stopUsage?.();
       stopCompacted?.();
       stopAttention?.();
-      stopCheckpointCreated?.();
-      stopRestored?.();
       stopAcpState?.();
     };
   }, 'render-run:events');

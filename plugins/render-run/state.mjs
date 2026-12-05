@@ -1,6 +1,6 @@
 /**
  * render-run 后端状态（M6）：把 ACP/M5 的事件整理成执行条数据，并提供
- * 还原菜单、编辑重发排队插话、确定性标记与按步重跑。
+ * 编辑重发排队插话、确定性标记与按步重跑。
  *
  * 全部为纯逻辑，命令执行走注入的包装函数；测试用假成员与 spy，
  * 本模块不执行任何真实命令、不打开编辑器、不读登录文件。
@@ -30,7 +30,6 @@ export function createRunState() {
   return {
     bars: [],
     steps: [],
-    restoreMenu: [],
     // 后端没给就不出标记（规格 01 第 71 行）：成员一轮做完才有
     determinacy: '',
     summary: '',
@@ -165,31 +164,6 @@ export function groupedBars(state) {
     groups[kind] = state.bars.filter((bar) => bar.kind === kind);
   }
   return groups;
-}
-
-/** 检查点还原菜单数据：三种模式，每种带 id 与文案，供前端直接渲染。 */
-export function buildRestoreMenu(checkpoints) {
-  const labels = {
-    code: '只还原代码',
-    conversation: '只还原对话',
-    both: '代码和对话都还原',
-  };
-  const list = Array.isArray(checkpoints) ? checkpoints : [];
-  const menu = [];
-  for (const checkpoint of list) {
-    if (!isRecord(checkpoint) || typeof checkpoint.id !== 'string') {
-      continue;
-    }
-    for (const mode of RESTORE_MODES) {
-      menu.push({
-        checkpointId: checkpoint.id,
-        mode,
-        label: labels[mode],
-        round: typeof checkpoint.round === 'number' ? checkpoint.round : 0,
-      });
-    }
-  }
-  return menu;
 }
 
 /** 三档确定性标记 + 摘要口径：「拿不准」只说事实，不写界面上没有的确认动作。 */

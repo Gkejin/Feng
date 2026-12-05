@@ -59,12 +59,6 @@ export interface RunStep {
 export interface RunState {
   bars: RunBar[];
   steps: RunStep[];
-  restoreMenu: {
-    checkpointId: string;
-    mode: RestoreMode;
-    label: string;
-    round: number;
-  }[];
   determinacy: Determinacy;
   summary: string;
 }
@@ -76,9 +70,6 @@ export function projectUpdate(
   options?: CitationExtractionOptions,
 ): RunBar;
 export function groupedBars(state: RunState): Record<MemberUpdateKind, readonly RunBar[]>;
-export function buildRestoreMenu(
-  checkpoints: readonly (Record<string, unknown> | null)[],
-): RunState['restoreMenu'];
 export function setDeterminacy(
   state: RunState,
   level: Determinacy | string,

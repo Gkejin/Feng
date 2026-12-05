@@ -4,7 +4,6 @@ const {
   createRunState,
   projectUpdate,
   groupedBars,
-  buildRestoreMenu,
   editResend,
   recordStep,
   setDeterminacy,
@@ -37,20 +36,6 @@ describe('render-run 执行条数据整理', () => {
     const bar = projectUpdate(state, { kind: '不认识', text: '兜底' });
     expect(bar.kind).toBe('config');
     expect(bar.body).toBe('兜底');
-  });
-});
-
-describe('render-run 检查点还原菜单', () => {
-  it('一个检查点产出三种还原方式', () => {
-    const menu = buildRestoreMenu([{ id: 'cp-1', round: 2 }]);
-    expect(menu).toHaveLength(3);
-    expect(menu.map((item) => item.mode)).toEqual(['code', 'conversation', 'both']);
-    expect(menu.every((item) => item.checkpointId === 'cp-1')).toBe(true);
-    expect(menu.every((item) => item.label.length > 0)).toBe(true);
-  });
-
-  it('非法检查点被跳过', () => {
-    expect(buildRestoreMenu([null, {}, { id: 'ok', round: 1 }])).toHaveLength(3);
   });
 });
 
