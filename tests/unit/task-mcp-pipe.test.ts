@@ -4,8 +4,11 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isTaskMcpCommand, isTaskMcpKnowledgeCommand, taskMcpPipeName } from '@feng/contracts';
 const serverUrl = new URL('../../plugins/dispatch/mcp/server.mjs', import.meta.url).href;
-const { commandTimeoutMs, connectPipeBridge } = (await import(serverUrl)) as unknown as {
+const { commandTimeoutMs, connectPipeBridge, formatWaitDuration } = (await import(
+  serverUrl
+)) as unknown as {
   commandTimeoutMs: (command: Record<string, unknown>) => number;
+  formatWaitDuration: (ms: number) => string;
   connectPipeBridge: (path: string) => Promise<{
     close: () => Promise<void>;
     sendCommand: (command: Record<string, unknown>) => Promise<unknown>;
@@ -174,6 +177,10 @@ describe('任务中心本机 MCP 管道', () => {
     expect(commandTimeoutMs({ type: 'knowledge', op: 'search', question: '按钮' })).toBe(120000);
     // 派活 MCP 已不带 Gemini 工具（问 Gemini 只走独立连接器），不再有 10 分钟那档，照普通命令等。
     expect(commandTimeoutMs({ type: 'gemini', op: 'result', id: 'g1' })).toBe(30000);
+    // 报给用户的时长按真实时间写：不满一分钟按秒说，满一分钟才按分钟说。
+    expect(formatWaitDuration(30000)).toBe('30 秒');
+    expect(formatWaitDuration(120000)).toBe('2 分钟');
+    expect(formatWaitDuration(600000)).toBe('10 分钟');
 
     // 风那头收下了却一直不答，专看入口什么时候放弃。
     const path = testPipePath();
@@ -184,12 +191,20 @@ describe('任务中心本机 MCP 管道', () => {
     await new Promise<void>((resolve) => server.listen(path, () => resolve()));
     const bridge = await connectPipeBridge(path);
     try {
-      const seen: { normal?: Error; gemini?: Error; geminiDone: boolean } = { geminiDone: false };
+      const seen: { normal?: Error; gemini?: Error; knowledge?: Error; geminiDone: boolean } = {
+        geminiDone: false,
+      };
       const normal = bridge
         .sendCommand({ pluginId: 'task-board', event: 'task-board/command', payload: {} })
         .catch((error: Error) => {
           seen.normal = error;
         });
+      const knowledge = bridge.send({ type: 'knowledge', op: 'search', question: '按钮' }).then(
+        () => undefined,
+        (error: Error) => {
+          seen.knowledge = error;
+        },
+      );
       const gemini = bridge.send({ type: 'gemini', op: 'result', id: 'g1' }).then(
         () => {
           seen.geminiDone = true;
@@ -202,11 +217,16 @@ describe('任务中心本机 MCP 管道', () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
       await vi.advanceTimersByTimeAsync(30000);
       await normal;
-      expect(seen.normal?.message).toBe('任务中心管道超时（等了 1 分钟）');
+      // 等 30 秒就放弃，照实数报 30 秒，别写成「等了 1 分钟」。
+      expect(seen.normal?.message).toBe('任务中心管道超时（等了 30 秒）');
       // Gemini 那条也照普通命令处理：30 秒一起放弃，报同一句，不带类型名。
       await gemini;
       expect(seen.geminiDone).toBe(true);
-      expect(seen.gemini?.message).toBe('任务中心管道超时（等了 1 分钟）');
+      expect(seen.gemini?.message).toBe('任务中心管道超时（等了 30 秒）');
+      // 查知识库那档等两分钟，报「等了 2 分钟」，带类型名。
+      await vi.advanceTimersByTimeAsync(90000);
+      await knowledge;
+      expect(seen.knowledge?.message).toBe('任务中心管道超时（knowledge，等了 2 分钟）');
     } finally {
       await bridge.close();
       await new Promise<void>((resolve) => server.close(() => resolve()));

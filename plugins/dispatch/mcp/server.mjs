@@ -31,10 +31,16 @@ export function commandTimeoutMs(command) {
   return COMMAND_TIMEOUT_MS;
 }
 
-/** 超时的话把命令类型和等了几分钟写进去，别只丢一句「超时」。 */
+/** 把等了几毫秒写成给人看的话：不满一分钟按秒写，满一分钟才按分钟写（30 秒别报成 1 分钟）。 */
+export function formatWaitDuration(ms) {
+  if (ms < 60000) return `${Math.max(1, Math.round(ms / 1000))} 秒`;
+  return `${Math.round(ms / 60000)} 分钟`;
+}
+
+/** 超时的话把命令类型和等了多久写进去，别只丢一句「超时」。 */
 function timeoutError(command, timeoutMs) {
   const type = isRecord(command) ? command['type'] : undefined;
-  const waited = `${Math.round(timeoutMs / 60000)} 分钟`;
+  const waited = formatWaitDuration(timeoutMs);
   // 普通插件命令的 type 是 plugin:event，报给人看没意义，就不带类型了。
   if (type === 'knowledge') {
     return new Error(`任务中心管道超时（${type}，等了 ${waited}）`);
@@ -118,7 +124,7 @@ async function connectBaseBridge(port, token) {
       return await new Promise((resolveCommand, rejectCommand) => {
         const timer = setTimeout(() => {
           pending.delete(requestId);
-          rejectCommand(new Error(`插件命令超时（等了 ${Math.round(timeoutMs / 60000)} 分钟）`));
+          rejectCommand(new Error(`插件命令超时（等了 ${formatWaitDuration(timeoutMs)}）`));
         }, timeoutMs);
         pending.set(requestId, { resolve: resolveCommand, reject: rejectCommand, timer });
         socket.send(
