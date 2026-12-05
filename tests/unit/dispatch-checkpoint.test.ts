@@ -445,3 +445,73 @@ describe('派活退回文件：按工作副本恢复点退文件', () => {
     }
   });
 });
+
+function findRestorePayload(): Record<string, unknown> {
+  return {
+    op: 'findRestorePoint',
+    sessionId: WORKTREE_SESSION_ID,
+    memberId: 'fake-member',
+    at: 5_000,
+  };
+}
+
+describe('派活查恢复点：只查这句之前能不能退', () => {
+  it('会话不在工作副本里：ok 为 false，reason 说清不在工作副本里，不发命令', async () => {
+    const harness = await makeHarness();
+
+    const result = (await harness.command({
+      op: 'findRestorePoint',
+      sessionId: 'sess-plain',
+      memberId: 'fake-member',
+      at: 5_000,
+    })) as Record<string, unknown>;
+
+    expect(result['ok']).toBe(false);
+    expect(String(result['reason'])).toContain('不在工作副本里');
+    expect(harness.events.filter((item) => item.event === WORKTREES_COMMAND_EVENT)).toHaveLength(0);
+  });
+
+  it('有恢复点：只发找恢复点一条命令，不预览不撤回', async () => {
+    const harness = await worktreeSessionHarness();
+    const ops = answerWorktrees(harness, { findCheckpointBefore: FOUND_CHECKPOINT });
+
+    const result = (await harness.command(findRestorePayload())) as Record<string, unknown>;
+
+    expect(result).toEqual({ ok: true, label: '第 1 轮开始前', createdAt: 900 });
+    expect(ops).toEqual(['findCheckpointBefore']);
+    expect(opsOf(harness.events, WORKTREES_COMMAND_EVENT, 'findCheckpointBefore')[0]).toMatchObject(
+      {
+        cwd: WORKTREE_PATH,
+        worktreeId: 'wt-1',
+        at: 5_000,
+      },
+    );
+    expect(opsOf(harness.events, WORKTREES_COMMAND_EVENT, 'previewUndoCheckpoint')).toHaveLength(0);
+    expect(opsOf(harness.events, WORKTREES_COMMAND_EVENT, 'undoCheckpoint')).toHaveLength(0);
+  });
+
+  it('worktrees 回 reason：原样带出，不预览不撤回', async () => {
+    const reasons = [
+      '这句之前没有打过恢复点',
+      '恢复点超过 24 小时已经失效',
+      '这句之前的恢复点已经撤回过，不能再用',
+    ];
+
+    for (const reason of reasons) {
+      const harness = await worktreeSessionHarness();
+      const ops = answerWorktrees(harness, {
+        findCheckpointBefore: {
+          op: 'findCheckpointBefore',
+          rows: [],
+          errors: [],
+          checkpointBefore: { reason },
+        },
+      });
+
+      const result = (await harness.command(findRestorePayload())) as Record<string, unknown>;
+
+      expect(result).toEqual({ ok: false, reason });
+      expect(ops).toEqual(['findCheckpointBefore']);
+    }
+  });
+});

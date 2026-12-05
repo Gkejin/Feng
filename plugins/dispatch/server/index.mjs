@@ -1823,15 +1823,14 @@ export default async function apply(ctx, resources) {
   }
 
   /**
-   * 「回到这句之前」退文件：按会话的工作目录找工作副本，找 at 之前最近的恢复点，
-   * 再照现有规矩预览、过审批卡撤回到那棵树；哪一步不成把原因照实写出来，文件不动。
+   * 「回到这句之前」共用的第一段：按会话工作目录找工作副本，找 at 之前最近的可用恢复点。
+   * 只查，不发预览和撤回；查到给 id、标签和打点时间，查不到给一句大白话原因。
    */
-  async function rewindWorktree(sessionId, memberId, at) {
-    const refuse = (reason) => ({ ok: false, reason: `没能退回文件：${reason}` });
+  async function findRestorePoint(sessionId, memberId, at) {
     const cwd = cwdOfSession(str(sessionId));
     const row = cwd === '' ? null : worktreeRowForCwd(cwd);
     if (row === null) {
-      return refuse('这个对话不在工作副本里，没有可退的恢复点');
+      return { ok: false, reason: '这个对话不在工作副本里，没有可退的恢复点' };
     }
     const atValue = Number(at);
     const found = await emitWorktreeAndWait(
@@ -1844,17 +1843,36 @@ export default async function apply(ctx, resources) {
       },
       RESTORE_FIND_TIMEOUT_MS,
     );
-    if (found === null) return refuse('工作副本那边没回话，没找到这句之前的恢复点');
+    if (found === null) {
+      return { ok: false, reason: '工作副本那边没回话，没找到这句之前的恢复点' };
+    }
     const foundProblem = worktreeErrorsOf(found);
-    if (foundProblem !== '') return refuse(foundProblem);
+    if (foundProblem !== '') return { ok: false, reason: foundProblem };
     const anchor = isRecord(found['checkpointBefore']) ? found['checkpointBefore'] : null;
     const checkpointId = anchor === null ? '' : str(anchor['id']);
     if (checkpointId === '') {
       const reason = anchor === null ? '' : str(anchor['reason']);
-      return refuse(reason === '' ? '这句之前没有可退的恢复点' : reason);
+      return { ok: false, reason: reason === '' ? '这句之前没有打过恢复点' : reason };
     }
-    const label = str(anchor['label']);
-    const createdAt = typeof anchor['createdAt'] === 'number' ? anchor['createdAt'] : 0;
+    return {
+      ok: true,
+      checkpointId,
+      label: str(anchor['label']),
+      createdAt: typeof anchor['createdAt'] === 'number' ? anchor['createdAt'] : 0,
+    };
+  }
+
+  /**
+   * 「回到这句之前」退文件：先共用那段找恢复点，再照现有规矩预览、
+   * 过审批卡撤回到那棵树；哪一步不成把原因照实写出来，文件不动。
+   */
+  async function rewindWorktree(sessionId, memberId, at) {
+    const refuse = (reason) => ({ ok: false, reason: `没能退回文件：${reason}` });
+    const found = await findRestorePoint(sessionId, memberId, at);
+    if (found.ok !== true) return refuse(found.reason);
+    const checkpointId = str(found['checkpointId']);
+    const label = str(found['label']);
+    const createdAt = typeof found['createdAt'] === 'number' ? found['createdAt'] : 0;
     const previewView = await emitWorktreeAndWait(
       'previewUndoCheckpoint',
       { id: checkpointId, memberId: str(memberId) },
@@ -3078,6 +3096,11 @@ export default async function apply(ctx, resources) {
       // 两个名字都认：stopTask 是本插件的主叫法，stopSession 照 docs/诊断 里给任务中心的写法。
       await stopTaskCommand(record);
       return;
+    } else if (op === 'findRestorePoint') {
+      // 「回到这句之前」开菜单时只查有没有能退的恢复点：不预览、不撤回、文件不动。
+      const found = await findRestorePoint(record['sessionId'], record['memberId'], record['at']);
+      if (found.ok !== true) return { ok: false, reason: found.reason };
+      return { ok: true, label: found['label'], createdAt: found['createdAt'] };
     } else if (op === 'restoreWorktree') {
       // 「回到这句之前」退文件：这个会话在工作副本里就走恢复点，不在就照实回没有恢复点。
       return await rewindWorktree(record['sessionId'], record['memberId'], record['at']);
