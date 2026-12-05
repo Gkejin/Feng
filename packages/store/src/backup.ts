@@ -8,22 +8,36 @@ import { DatabaseSync } from 'node:sqlite';
  * 备份、留几份、隔多久备一次都放在这里，接进基座是另外一件事。
  */
 
+/** 备份档位：每小时、每天、每周。传给出备份的函数决定隔多久才再备一份。 */
+export type BackupSchedule = 'hourly' | 'daily' | 'weekly';
+
+/** 三档各自的间隔（毫秒）：1 小时、1 天、1 周。 */
+export const BACKUP_INTERVALS: Readonly<Record<BackupSchedule, number>> = {
+  hourly: 60 * 60 * 1000,
+  daily: 24 * 60 * 60 * 1000,
+  weekly: 7 * 24 * 60 * 60 * 1000,
+};
+
+/** 默认档位：每周。没点档位的调用方按这一档走。 */
+export const DEFAULT_BACKUP_SCHEDULE: BackupSchedule = 'weekly';
+
 /** 备份文件名 settings-2026-12-04T10-00-00-123Z.db：时间戳放名字里，按名字排序就是按时间排序。 */
 const BACKUP_NAME_PATTERN = /^settings-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.db$/;
 
 /** 备份文件名后面加这个后缀表示还没验过活，不是一份备份，也不参与轮转。 */
 const TEMP_SUFFIX = '.tmp';
 
-/** 隔多久备一次：一天。一天里反复重启也只会备第一份。 */
-export const BACKUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+/** 默认档位（每周）的间隔：给老调用方一个不变的出口。 */
+export const BACKUP_INTERVAL_MS = BACKUP_INTERVALS[DEFAULT_BACKUP_SCHEDULE];
 
 /** 手上留几份：最新的一份坏了还能往前退两次。 */
 export const DEFAULT_BACKUP_KEEP = 3;
 
 export type BackupResult =
-  { readonly ok: true; readonly path: string } | { readonly ok: false; readonly error: string };
+  | { readonly ok: true; readonly path: string; readonly schedule: BackupSchedule }
+  | { readonly ok: false; readonly error: string };
 
-/** 没到点就不备：path 为 null 表示最新的那份还不到一天。 */
+/** 没到点就不备：path 为 null 表示最新的那份还没到档位间隔。 */
 export type MaybeBackupResult =
   | { readonly ok: true; readonly path: string | null }
   | { readonly ok: false; readonly error: string };
@@ -129,6 +143,7 @@ export function backupDatabase(
   db: DatabaseSync,
   dir: string,
   keep: number = DEFAULT_BACKUP_KEEP,
+  schedule: BackupSchedule = DEFAULT_BACKUP_SCHEDULE,
 ): BackupResult {
   let temp: string | undefined;
   try {
@@ -146,7 +161,7 @@ export function backupDatabase(
     }
     renameSync(temp, target);
     pruneBackups(dir, limitOf(keep));
-    return { ok: true, path: target };
+    return { ok: true, path: target, schedule };
   } catch (error: unknown) {
     if (temp !== undefined) {
       try {
@@ -160,7 +175,7 @@ export function backupDatabase(
 }
 
 /**
- * 到点才备：dir 里最新一份超过 24 小时才做新的，一天里反复开库只备第一份。
+ * 到点才备：dir 里最新一份比所选档位的间隔还新就不做，反复开库只备第一份。
  * 判断用文件的修改时间而不是名字里的时间：备份文件被人复制、挪回来时名字不可信，修改时间才是它落盘的时刻。
  */
 export function maybeBackup(
@@ -168,18 +183,19 @@ export function maybeBackup(
   dir: string,
   now: number = Date.now(),
   keep: number = DEFAULT_BACKUP_KEEP,
+  schedule: BackupSchedule = DEFAULT_BACKUP_SCHEDULE,
 ): MaybeBackupResult {
   try {
     const names = backupNames(dir);
     const newest = names[names.length - 1];
     if (newest !== undefined) {
       const stat = statSync(join(dir, newest));
-      // 没到一天就不备（时钟被回拨时 mtime 会比 now 晚，同样当作刚备过）。
-      if (now - stat.mtimeMs < BACKUP_INTERVAL_MS) {
+      // 没到档位间隔就不备（时钟被回拨时 mtime 会比 now 晚，同样当作刚备过）。
+      if (now - stat.mtimeMs < BACKUP_INTERVALS[schedule]) {
         return { ok: true, path: null };
       }
     }
-    return backupDatabase(db, dir, keep);
+    return backupDatabase(db, dir, keep, schedule);
   } catch (error: unknown) {
     return { ok: false, error: errorSummary(error) };
   }

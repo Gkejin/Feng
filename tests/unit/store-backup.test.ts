@@ -3,7 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
-import { BACKUP_INTERVAL_MS, backupDatabase, maybeBackup } from '@feng/store';
+import {
+  BACKUP_INTERVALS,
+  BACKUP_INTERVAL_MS,
+  backupDatabase,
+  maybeBackup,
+  type BackupSchedule,
+} from '@feng/store';
 
 const temporaryDirs: string[] = [];
 
@@ -240,6 +246,65 @@ describe('maybeBackup', () => {
       const result = maybeBackup(db, join(dir, '备份'), Date.now());
       expect(result.ok).toBe(true);
       expect(backupFiles(join(dir, '备份'))).toHaveLength(1);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe('备份档位', () => {
+  it('三档间隔正好是 1 小时、1 天、1 周', () => {
+    expect(BACKUP_INTERVALS.hourly).toBe(3_600_000);
+    expect(BACKUP_INTERVALS.daily).toBe(86_400_000);
+    expect(BACKUP_INTERVALS.weekly).toBe(604_800_000);
+    expect(BACKUP_INTERVAL_MS).toBe(BACKUP_INTERVALS.weekly);
+  });
+
+  it('每一档都是没到间隔不备、过了间隔才备', () => {
+    const tiers: BackupSchedule[] = ['hourly', 'daily', 'weekly'];
+    for (const tier of tiers) {
+      const dir = tempDir();
+      const db = openFilledDb(join(dir, 'settings.db'), 1);
+      try {
+        const first = backupDatabase(db, dir);
+        expect(first.ok).toBe(true);
+        if (!first.ok) {
+          return;
+        }
+        const interval = BACKUP_INTERVALS[tier];
+        const early = new Date(Date.now() - interval + 60_000);
+        utimesSync(first.path, early, early);
+        expect(maybeBackup(db, dir, Date.now(), 3, tier)).toEqual({ ok: true, path: null });
+        expect(backupFiles(dir)).toHaveLength(1);
+
+        const late = new Date(Date.now() - interval - 60_000);
+        utimesSync(first.path, late, late);
+        const result = maybeBackup(db, dir, Date.now(), 3, tier);
+        expect(result.ok).toBe(true);
+        if (result.ok) {
+          expect(result.path).not.toBeNull();
+        }
+        expect(backupFiles(dir)).toHaveLength(2);
+      } finally {
+        db.close();
+      }
+    }
+  });
+
+  it('没点档位时按默认的 weekly 走', () => {
+    const dir = tempDir();
+    const db = openFilledDb(join(dir, 'settings.db'), 1);
+    try {
+      const first = backupDatabase(db, dir);
+      expect(first.ok).toBe(true);
+      if (!first.ok) {
+        return;
+      }
+      // 两天：按老的一天一备会再备一份，按默认每周则不会。
+      const twoDaysAgo = new Date(Date.now() - 2 * BACKUP_INTERVALS.daily);
+      utimesSync(first.path, twoDaysAgo, twoDaysAgo);
+      expect(maybeBackup(db, dir, Date.now())).toEqual({ ok: true, path: null });
+      expect(backupFiles(dir)).toHaveLength(1);
     } finally {
       db.close();
     }

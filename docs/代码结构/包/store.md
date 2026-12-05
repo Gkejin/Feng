@@ -30,12 +30,15 @@ SQLite 存档和迁移：群、审批、设置、记忆、派活规则、工作�
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `BACKUP_INTERVAL_MS` | 常量 | 隔多久备一次：一天。一天里反复重启也只会备第一份。 |
+| `BackupSchedule` | 类型 | 备份档位：每小时、每天、每周。传给出备份的函数决定隔多久才再备一份。 |
+| `BACKUP_INTERVALS` | 常量 | 三档各自的间隔（毫秒）：1 小时、1 天、1 周。 |
+| `DEFAULT_BACKUP_SCHEDULE` | 常量 | 默认档位：每周。没点档位的调用方按这一档走。 |
+| `BACKUP_INTERVAL_MS` | 常量 | 默认档位（每周）的间隔：给老调用方一个不变的出口。 |
 | `DEFAULT_BACKUP_KEEP` | 常量 | 手上留几份：最新的一份坏了还能往前退两次。 |
 | `BackupResult` | 类型 |  |
-| `MaybeBackupResult` | 类型 | 没到点就不备：path 为 null 表示最新的那份还不到一天。 |
-| `backupDatabase(db, dir, keep)` | 函数 | 备一份：VACUUM INTO 先写 settings-<日期时间>.db.tmp，验活通过才改名成正式备份，再删到只剩 keep 份。落盘前先验活：直接写正式名字的话，导出的库坏了就会顶着「最新备份」的名字留下来，还会按份数把好备份轮转掉。验不过就删掉 .tmp、一份旧备份都不动，把原因回给调用方。出什么错都回 { ok: false, error }，不抛：备份失败不该把正在跑的基座带下去。 |
-| `maybeBackup(db, dir, now, keep)` | 函数 | 到点才备：dir 里最新一份超过 24 小时才做新的，一天里反复开库只备第一份。判断用文件的修改时间而不是名字里的时间：备份文件被人复制、挪回来时名字不可信，修改时间才是它落盘的时刻。 |
+| `MaybeBackupResult` | 类型 | 没到点就不备：path 为 null 表示最新的那份还没到档位间隔。 |
+| `backupDatabase(db, dir, keep, schedule)` | 函数 | 备一份：VACUUM INTO 先写 settings-<日期时间>.db.tmp，验活通过才改名成正式备份，再删到只剩 keep 份。落盘前先验活：直接写正式名字的话，导出的库坏了就会顶着「最新备份」的名字留下来，还会按份数把好备份轮转掉。验不过就删掉 .tmp、一份旧备份都不动，把原因回给调用方。出什么错都回 { ok: false, error }，不抛：备份失败不该把正在跑的基座带下去。 |
+| `maybeBackup(db, dir, now, keep, schedule)` | 函数 | 到点才备：dir 里最新一份比所选档位的间隔还新就不做，反复开库只备第一份。判断用文件的修改时间而不是名字里的时间：备份文件被人复制、挪回来时名字不可信，修改时间才是它落盘的时刻。 |
 
 ### `src/db.ts`
 
@@ -77,7 +80,8 @@ SQLite 存档和迁移：群、审批、设置、记忆、派活规则、工作�
 | `createSchedulesStore、SCHEDULES_STORE_SERVICE、ScheduleRecord、SchedulesStore` | 转出 | 从 ./schedules |
 | `createDispatchRulesStore、DISPATCH_RULES_STORE_SERVICE、DispatchRulesRecord、DispatchRulesStore` | 转出 | 从 ./dispatch-rules |
 | `createTaskCenterStore、TASK_CENTER_STORE_SERVICE、TaskCenterEventRecord、TaskCenterLoaded、TaskCenterStore` | 转出 | 从 ./task-center |
-| `backupDatabase、maybeBackup、BACKUP_INTERVAL_MS、DEFAULT_BACKUP_KEEP、BackupResult、MaybeBackupResult` | 转出 | 从 ./backup |
+| `backupDatabase、maybeBackup、BACKUP_INTERVALS、BACKUP_INTERVAL_MS、DEFAULT_BACKUP_KEEP、DEFAULT_BACKUP_SCHEDULE、BackupResult、BackupSchedule、MaybeBackupResult` | 转出 | 从 ./backup |
+| `listBackups、pickLatestGood、restoreFromBackup、RestoreResult` | 转出 | 从 ./restore |
 | `createGroupsStore、GROUPS_STORE_SERVICE、GroupExtraRecord、GroupRecord、GroupSessionRecord、GroupMessageRecord、GroupsSnapshot、GroupsStore` | 转出 | 从 ./groups |
 | `APPROVALS_STORE_SERVICE、createApprovalsStore、ApprovalsLoadOptions、ApprovalsSnapshot、ApprovalsStore、StoredApprovalCard、StoredApprovalPlan` | 转出 | 从 ./approvals |
 
@@ -93,6 +97,17 @@ SQLite 存档和迁移：群、审批、设置、记忆、派活规则、工作�
 | `MemoryStore` | 接口 |  |
 | `MemoryStoreDependencies` | 接口 |  |
 | `createMemoryStore(store, dependencies)` | 函数 |  |
+
+### `src/restore.ts`
+
+坏库自动恢复：主库打不开时从备份目录倒着找一份验过 quick_check 的备份顶回去。坏库不直接删：连 WAL 一起改名留档，真出事还能人工翻回来。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `RestoreResult` | 接口 | 恢复结果：哪份备份顶了上来、什么时候恢复的。 |
+| `listBackups(dir)` | 函数 | 备份目录里所有正式备份的完整路径，按名字（UTC 时间戳）倒序：最新在前。 |
+| `pickLatestGood(dir)` | 函数 | 从最新一份往回找，第一份通过 quick_check 的就是能用的；一份都没有回 null。 |
+| `restoreFromBackup(dbPath, backupPath)` | 函数 | 拿好备份顶回坏库：坏的 db 和 -wal 连同同一时间戳改名留档，-shm 直接删，再把备份复制成 db。先确认备份存在再动坏库；留档和替换之间不做事务，任何一步失败都把错抛给调用方。 |
 
 ### `src/schedules.ts`
 

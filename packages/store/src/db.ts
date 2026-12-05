@@ -1,19 +1,26 @@
 import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { AppError } from '@feng/contracts';
 import { auditRowHash } from '../audit-chain.cjs';
+import { pickLatestGood, restoreFromBackup, type RestoreResult } from './restore';
 import { createWriteGuard, type DiskFault } from './write-guard';
 
 export interface Store {
   readonly db: DatabaseSync;
   readonly path: string;
+  /** 这次开库是否从备份恢复过：没恢复为 null，恢复了带备份路径和时刻。 */
+  readonly restoreResult?: RestoreResult | null;
   close(): void;
 }
 
 export interface OpenStoreOptions {
   /** 数据盘读写出错、停下写入时调一次；基座拿它告诉壳出横幅。 */
   readonly onDiskFault?: (fault: DiskFault) => void;
+  /** 备份目录：默认是库文件旁边的「备份」子目录。 */
+  readonly backupDir?: string;
+  /** 自动从备份恢复成功时调一次，给基座记日志用。 */
+  readonly onRestored?: (result: RestoreResult) => void;
 }
 
 interface Migration {
@@ -190,20 +197,91 @@ function runMigrations(db: DatabaseSync, dir: string): void {
   }
 }
 
+/** 锁竞争不是库坏了，别拿备份去顶还在被别的进程写的库。 */
+function isLockError(error: unknown): boolean {
+  if (error instanceof Error) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === 'string' && /SQLITE_BUSY|SQLITE_LOCKED/.test(code)) {
+      return true;
+    }
+    return /locked|busy/i.test(error.message);
+  }
+  return false;
+}
+
+/** 开库前先体检：坏库上切 WAL、跑迁移只会让损坏扩散。 */
+function assertQuickCheck(db: DatabaseSync, path: string): void {
+  let row: Record<string, unknown> | undefined;
+  try {
+    row = db.prepare('PRAGMA quick_check(1)').get();
+  } catch (error: unknown) {
+    if (isLockError(error)) {
+      throw error;
+    }
+    throw new Error(`数据库没通过 quick_check：${path}`, { cause: error });
+  }
+  const verdict = row === undefined ? undefined : Object.values(row)[0];
+  if (verdict !== 'ok') {
+    throw new Error(
+      `数据库没通过 quick_check：${path}${typeof verdict === 'string' ? '（' + verdict + '）' : ''}`,
+    );
+  }
+}
+
+interface OpenAttempt {
+  readonly db?: DatabaseSync;
+  readonly error?: unknown;
+}
+
+/** 一次完整的开库：体检、注册审计哈希函数、切 WAL、跑迁移；失败时关掉连接把错带回去。 */
+function openAndMigrate(path: string, migrationsDir: string): OpenAttempt {
+  let db: DatabaseSync;
+  try {
+    db = new DatabaseSync(path);
+  } catch (error: unknown) {
+    return { error };
+  }
+  try {
+    assertQuickCheck(db, path);
+    registerAuditHash(db);
+    applyPragmas(db);
+    runMigrations(db, migrationsDir);
+    return { db };
+  } catch (error: unknown) {
+    db.close();
+    return { error };
+  }
+}
+
 export function openStore(
   path: string,
   migrationsDir: string = defaultMigrationsDir(),
   options: OpenStoreOptions = {},
 ): Store {
-  const db = new DatabaseSync(path);
-  try {
-    registerAuditHash(db);
-    applyPragmas(db);
-    runMigrations(db, migrationsDir);
-  } catch (error: unknown) {
-    db.close();
-    throw error;
+  let attempt = openAndMigrate(path, migrationsDir);
+  let restoreResult: RestoreResult | null = null;
+
+  // 开库失败（含体检不过）时找最新一份好备份顶回去，再开一次。
+  // 锁竞争不算坏库，别在别的进程正写着的时候换库。
+  if (attempt.db === undefined && !isLockError(attempt.error)) {
+    const backupDir = options.backupDir ?? join(dirname(path), '备份');
+    const good = pickLatestGood(backupDir);
+    if (good !== null) {
+      try {
+        restoreResult = restoreFromBackup(path, good);
+        options.onRestored?.(restoreResult);
+        attempt = openAndMigrate(path, migrationsDir);
+      } catch {
+        // 恢复没成：保留第一次开库的错，别拿恢复的错盖掉真正的病因。
+        restoreResult = null;
+      }
+    }
   }
+
+  if (attempt.db === undefined) {
+    throw attempt.error;
+  }
+  const db = attempt.db;
   // 开库和迁移阶段的错照常抛给调用方；开好以后的读写才过停写守卫。
   const guard = createWriteGuard(
     options.onDiskFault === undefined ? {} : { onFault: options.onDiskFault },
@@ -211,6 +289,7 @@ export function openStore(
   return {
     db: guard.wrap(db),
     path,
+    restoreResult,
     close: () => {
       db.close();
     },

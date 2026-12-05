@@ -54,11 +54,15 @@ export {
 export {
   backupDatabase,
   maybeBackup,
+  BACKUP_INTERVALS,
   BACKUP_INTERVAL_MS,
   DEFAULT_BACKUP_KEEP,
+  DEFAULT_BACKUP_SCHEDULE,
   type BackupResult,
+  type BackupSchedule,
   type MaybeBackupResult,
 } from './backup';
+export { listBackups, pickLatestGood, restoreFromBackup, type RestoreResult } from './restore';
 export {
   createGroupsStore,
   GROUPS_STORE_SERVICE,
