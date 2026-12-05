@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-call -- .mjs 导出在 type-aware lint 下类型不可解析 */
 import { describe, expect, it } from 'vitest';
 import { heavyModeOf } from '../../plugins/dispatch/heavy.mjs';
 import { createCenterDispatcher } from '../../plugins/dispatch/center-dispatch.mjs';
