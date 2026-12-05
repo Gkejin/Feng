@@ -248,11 +248,16 @@ function isHit(value: unknown): value is SearchHit {
 export function MemoryPage({
   bridge,
   target,
+  draftRequest = null,
+  onDraftTaken,
   onNavigate,
   onBack,
 }: {
   readonly bridge: MemoryBridge;
   readonly target: MemoryPageTarget | null;
+  /** 别处递来的一段话（资料库「存进记忆」）：填进一条新便签后调 onDraftTaken 清掉。 */
+  readonly draftRequest?: { readonly label: string; readonly content: string } | null;
+  readonly onDraftTaken?: () => void;
   readonly onNavigate: (target: MemoryPageTarget) => void;
   readonly onBack: () => void;
 }) {
@@ -446,8 +451,8 @@ export function MemoryPage({
     [navigate, loadChanges],
   );
 
-  /** 新建一条便签：从「+ 新建」进来是空的，从检查里的建议进来带着那句话。先放跨群共用，起好名字再提交。 */
-  const startNewBlock = (label: string, content: string): void => {
+  /** 新建一条便签：从「+ 新建」进来是空的，从检查里的建议、别处递来的草稿进来带着那段话。先放跨群共用，起好名字再提交。 */
+  const startNewBlock = useCallback((label: string, content: string): void => {
     setConfirmUndo(false);
     setSelectedId('');
     setDraft({ label, content, expectedVersion: 0 });
@@ -458,7 +463,15 @@ export function MemoryPage({
     setDocumentDraft('');
     setConflictDocument(null);
     setError('');
-  };
+  }, []);
+
+  // 别处递来的草稿：填进新便签、说一句怎么存，填完就清掉，同一段不会填两次。
+  useEffect(() => {
+    if (draftRequest === null) return;
+    startNewBlock(draftRequest.label, draftRequest.content);
+    setNotice('已把这段填进新便签，确认后点「保存」');
+    onDraftTaken?.();
+  }, [draftRequest, startNewBlock, onDraftTaken]);
 
   const openDocument = useCallback(
     async (kind: 'rule' | 'project', path: string): Promise<void> => {

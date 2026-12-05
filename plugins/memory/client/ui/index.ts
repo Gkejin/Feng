@@ -1,6 +1,12 @@
 import { definePlugin, type Disposer, type PluginHost } from '@host';
 import { MemoryHomeCard } from './MemoryHomeChoice';
-import { MemoryOverlay, closeMemory, openMemory, openMemoryFromHash } from './MemoryOverlay';
+import {
+  MemoryOverlay,
+  closeMemory,
+  openMemory,
+  openMemoryDraft,
+  openMemoryFromHash,
+} from './MemoryOverlay';
 import { MemorySyncBlock } from './MemorySyncBlock';
 
 /**
@@ -19,10 +25,13 @@ function startMemoryPage(host: PluginHost): Disposer {
   // 装上时地址里可能已经带着深链（体检的「定位」就这么开），先认一次。
   onHash();
   window.addEventListener('hashchange', onHash);
+  // 别处递来的草稿（资料库「存进记忆」）：开记忆页、填进一条新便签，确认后点「保存」才写；
+  // preventDefault 告诉递草稿的那边有人接了。
   const onDraft = (event: Event): void => {
     const detail = (event as CustomEvent<{ text?: unknown; label?: unknown }>).detail;
     if (typeof detail?.text !== 'string' || typeof detail?.label !== 'string') return;
-    openMemory();
+    event.preventDefault();
+    openMemoryDraft(detail.label, detail.text);
   };
   window.addEventListener('feng-memory-draft', onDraft);
   return () => {

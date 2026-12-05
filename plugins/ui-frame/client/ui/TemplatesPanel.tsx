@@ -79,7 +79,7 @@ function Editor({
           存好
         </button>
         <button type="button" className="link-btn" onClick={onCancel}>
-          不改了
+          {value.id === '' ? '不加了' : '不改了'}
         </button>
       </div>
     </form>
@@ -163,9 +163,9 @@ export function TemplatesPanel() {
           <span
             className="templates-confirm"
             role="group"
-            aria-label={`删掉「${template.name}」？`}
+            aria-label={`删掉「${template.name}」？删了找不回`}
           >
-            删掉「{template.name}」？
+            删掉「{template.name}」？删了找不回
             <button
               type="button"
               className="btn btn-danger"
@@ -189,7 +189,7 @@ export function TemplatesPanel() {
               type="button"
               className="icon-btn"
               aria-label={`改「${template.name}」`}
-              title="改"
+              title="改这条"
               onClick={() => {
                 setConfirming('');
                 setEditing({ id: template.id, name: template.name, body: template.body });
@@ -200,8 +200,8 @@ export function TemplatesPanel() {
             <button
               type="button"
               className="icon-btn"
-              aria-label={`删「${template.name}」`}
-              title="删"
+              aria-label={`删掉「${template.name}」`}
+              title="删掉这条"
               onClick={() => {
                 setEditing(null);
                 setConfirming(template.id);
@@ -246,7 +246,9 @@ export function TemplatesPanel() {
       {!data.ready ? (
         <p className="templates-empty">正在读取…</p>
       ) : data.all.length === 0 ? (
-        editing === null && <p className="templates-empty">还没有模板</p>
+        editing === null && (
+          <p className="templates-empty">还没有提示词模板，点上面的「加一条」把常用的话存下来</p>
+        )
       ) : (
         <ul className="templates-list" aria-label="提示词模板">
           {data.all.map(row)}

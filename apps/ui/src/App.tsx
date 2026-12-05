@@ -342,7 +342,7 @@ export function App() {
           : [
               {
                 id: command.id,
-                label: command.label,
+                label: side.sideLabel ?? command.label,
                 icon: side.icon,
                 testId: side.testId,
                 onOpen: () => runtime.runCommand(command.id),

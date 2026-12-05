@@ -1,7 +1,10 @@
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { CHAT_COMPOSER, knowledgePassagesCommand, requestMemoryDraft, useService } from '@host';
 
 /** 资料库的问答：本机按问题找出最相关的几段原文，再交给管家按这几段回答。 */
+
+/** 「存进记忆」没人接：记忆管理插件关着。 */
+export const MEMORY_OFF = '没能存进记忆：「记忆管理」插件关着。到设置的「插件」里打开它，再点一次';
 
 export interface Passage {
   readonly path: string;
@@ -25,13 +28,16 @@ export type SemanticStatus =
 /** 这次按意思找用没用上，一句话告诉用户。 */
 export function semanticNote(status: SemanticStatus | null): string {
   if (status === null || status.state === 'off') {
-    return '现在只按字面找。想按意思找，到设置的「模型服务」里选一个嵌入模型。';
+    return '现在只按字面找。想按意思找，到设置的「模型服务」里选好「资料库按意思找用的模型」。';
   }
-  if (status.state === 'ready') return `按字面和按意思一起找的（${status.total} 段笔记都算好了）。`;
+  if (status.state === 'ready') {
+    return `按字面和按意思一起找的（${status.total} 段笔记都整理好了）。`;
+  }
   if (status.state === 'indexing') {
-    return `正在给笔记算「意思」（${status.done}/${status.total} 段），这次先用已经算好的部分。`;
+    return `正在整理笔记，好按意思找（已整理 ${status.done}/${status.total} 段），这次先用整理好的部分。`;
   }
-  return `这次没用上按意思找：${status.reason}`;
+  // 原因里各自带着下一步（检查网络、重新保存密钥这类），这里只补一句这次是怎么找的。
+  return `没能按意思找：${status.reason}。这次先按字面找了。`;
 }
 
 /** 一段的出处写法：笔记标题、小标题、行号，回答里每句都按这个标。 */
@@ -44,17 +50,21 @@ export function passageSource(passage: Passage): string {
   return `${passage.title}${heading} · ${lines}`;
 }
 
-/** 交给管家的那段话：问题、要求、几段原文带出处；管家只按这几段答，答不了就直说。 */
-export function butlerPrompt(question: string, passages: readonly Passage[]): string {
-  const blocks = passages.map(
+/** 几段原文带序号和出处，交给管家和存进记忆都用这一份。 */
+function passageBlocks(passages: readonly Passage[]): readonly string[] {
+  return passages.map(
     (passage, index) =>
       `【${index + 1}】${passageSource(passage)}\n文件：${passage.path}\n${passage.text}`,
   );
+}
+
+/** 交给管家的那段话：问题、要求、几段原文带出处；管家只按这几段答，答不了就直说。 */
+export function butlerPrompt(question: string, passages: readonly Passage[]): string {
   return [
     `请只根据下面几段原文回答：${question}`,
     '每句后面用【序号】标出处；原文里没有的就直说没找到，不要补充原文以外的内容。',
     '',
-    ...blocks,
+    ...passageBlocks(passages),
   ].join('\n');
 }
 
@@ -75,6 +85,9 @@ export function KnowledgeAsk({
   const [semantic, setSemantic] = useState<SemanticStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  // 每段的两个按钮同名，读屏说明指向那段的出处。
+  const passageId = useId();
+  const noFolder = directory === '';
 
   async function search(event: FormEvent): Promise<void> {
     event.preventDefault();
@@ -110,10 +123,16 @@ export function KnowledgeAsk({
     setMessage('还没有管家对话：先新建一个有「风」的帮手小组，再来点这里');
   };
 
+  // 记忆管理接住了就关掉资料库，让出记忆页：这几段已经填进一条新便签，确认后点「保存」。
   const remember = (): void => {
     if (passages === null || passages.length === 0) return;
-    requestMemoryDraft(butlerPrompt(asked, passages).slice(0, 4000), asked.slice(0, 24));
-    setMessage('已放进记忆草稿，到记忆管理里确认后保存');
+    if (
+      requestMemoryDraft(passageBlocks(passages).join('\n\n').slice(0, 4000), asked.slice(0, 24))
+    ) {
+      onNavigate?.();
+      return;
+    }
+    setMessage(MEMORY_OFF);
   };
 
   const copyTask = async (): Promise<void> => {
@@ -131,15 +150,16 @@ export function KnowledgeAsk({
       <form className="knowledge-actions" onSubmit={(event) => void search(event)}>
         <input
           className="settings-control"
-          aria-label="问题"
+          aria-label="在资料库里提问"
           value={question}
           onChange={(event) => setQuestion(event.target.value)}
           placeholder="想查什么，直接问"
         />
-        <button className="ctl" type="submit" disabled={busy || question.trim() === ''}>
+        <button className="ctl" type="submit" disabled={busy || noFolder || question.trim() === ''}>
           {busy ? '正在找…' : '找原文'}
         </button>
       </form>
+      {noFolder ? <p className="knowledge-empty">先在上面选一个放资料的文件夹</p> : null}
       <p className="knowledge-hint">
         先找出最相关的几段原文，再交给管家按这几段回答；原文一个字都不改。
       </p>
@@ -153,35 +173,40 @@ export function KnowledgeAsk({
       ) : (
         <>
           <ol className="knowledge-passages" aria-label="找到的原文">
-            {passages.map((passage) => (
-              <li key={`${passage.path}:${passage.startLine}`}>
-                <strong>{passageSource(passage)}</strong>
-                <span className="knowledge-passage-meta">
-                  {passage.matched.length > 0
-                    ? `命中：${passage.matched.join('、')}`
-                    : '按意思找到的'}
-                </span>
-                <p className="knowledge-excerpt">{passage.text.slice(0, 240)}</p>
-                <div className="knowledge-actions">
-                  <button
-                    className="ctl"
-                    type="button"
-                    onClick={() =>
-                      void onFileAction(passage.path, 'open', `已打开「${passage.title}」`)
-                    }
-                  >
-                    打开原文
-                  </button>
-                  <button
-                    className="ctl"
-                    type="button"
-                    onClick={() => void onFileAction(passage.path, 'reveal', '已在文件夹中显示')}
-                  >
-                    在文件夹中显示
-                  </button>
-                </div>
-              </li>
-            ))}
+            {passages.map((passage, index) => {
+              const sourceId = `${passageId}-${index}`;
+              return (
+                <li key={`${passage.path}:${passage.startLine}`}>
+                  <strong id={sourceId}>{passageSource(passage)}</strong>
+                  <span className="knowledge-passage-meta">
+                    {passage.matched.length > 0
+                      ? `包含关键词：${passage.matched.join('、')}`
+                      : '按意思找到的'}
+                  </span>
+                  <p className="knowledge-excerpt">{passage.text.slice(0, 240)}</p>
+                  <div className="knowledge-actions">
+                    <button
+                      className="ctl"
+                      type="button"
+                      aria-describedby={sourceId}
+                      onClick={() =>
+                        void onFileAction(passage.path, 'open', `已打开「${passage.title}」`)
+                      }
+                    >
+                      打开原文
+                    </button>
+                    <button
+                      className="ctl"
+                      type="button"
+                      aria-describedby={sourceId}
+                      onClick={() => void onFileAction(passage.path, 'reveal', '已在文件夹中显示')}
+                    >
+                      在文件夹中显示
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
           </ol>
           <div className="knowledge-actions">
             <button className="ctl" type="button" onClick={askButler}>

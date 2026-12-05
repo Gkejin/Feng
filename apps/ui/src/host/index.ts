@@ -288,9 +288,14 @@ export function knowledgeRecommendCommand(payload: {
   return api.fengApp.knowledgeRecommendCommand(payload);
 }
 
-/** 往记忆管理送一段草稿：外壳监听这个事件，插件不直接读记忆页。 */
-export function requestMemoryDraft(text: string, label: string): void {
-  window.dispatchEvent(new CustomEvent('feng-memory-draft', { detail: { text, label } }));
+/**
+ * 往记忆管理送一段草稿：记忆插件接住就开记忆页、填进一条新便签，插件不直接读记忆页。
+ * 返回有没有人接：记忆插件关着时没人接，调用方要自己告诉人怎么办。
+ */
+export function requestMemoryDraft(text: string, label: string): boolean {
+  return !window.dispatchEvent(
+    new CustomEvent('feng-memory-draft', { detail: { text, label }, cancelable: true }),
+  );
 }
 
 export type SessionExportResult =

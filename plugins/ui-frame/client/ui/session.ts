@@ -110,7 +110,8 @@ export function startUiFrame(host: PluginHost): Disposer {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         waiters.delete(requestId);
-        reject(new Error('模板库没回话，再试一次'));
+        // 只说原因：设置页那句「没能…」后面自己接「再点一次试试」。
+        reject(new Error('模板库等太久没回应'));
       }, REPLY_WAIT_MS);
       waiters.set(requestId, { resolve, reject, timer });
       host.backend.command({ op, requestId, ...payload }).catch((error: unknown) => {

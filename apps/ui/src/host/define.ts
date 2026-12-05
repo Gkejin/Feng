@@ -72,8 +72,15 @@ export interface CommandDefinition {
   readonly keywords?: readonly string[];
   /** 写成「Ctrl+K」这种；和 07-六 键位表一致。 */
   readonly shortcut?: string;
-  /** 给了就在左栏底也放一个入口；图标和 testId 跟按钮原样写。 */
-  readonly sideShortcut?: { readonly icon: IconName; readonly testId: string };
+  /**
+   * 给了就在左栏底也放一个入口；图标和 testId 跟按钮原样写。
+   * 左栏入口一排都是名词（记忆管理、定时任务）：label 写「打开…」时用 sideLabel 另给入口上的名字。
+   */
+  readonly sideShortcut?: {
+    readonly icon: IconName;
+    readonly testId: string;
+    readonly sideLabel?: string;
+  };
   readonly run: () => void;
 }
 

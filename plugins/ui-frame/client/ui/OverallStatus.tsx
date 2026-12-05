@@ -1,12 +1,13 @@
-import { useHost, useMemberLook, useService, WORKSPACE } from '@host';
+import { memberDisplayName, useHost, useMemberLook, useService, WORKSPACE } from '@host';
 import { useOverall, type OverallState } from './session';
 
 /** 名字多了只写头两个：状态栏一行放不下长名单。 */
 const NAMES_SHOWN = 2;
 
+/** 后面跟冒号和名单：「要你回话：Codex」「卡住了：Claude」，不重复说「有成员」。 */
 const WORDS: Readonly<Record<Exclude<OverallState, '就绪'>, string>> = {
   需输入: '要你回话',
-  阻塞: '有成员卡住了',
+  阻塞: '卡住了',
   运行中: '成员在干活',
 };
 
@@ -30,7 +31,8 @@ export function OverallStatus() {
   );
   // 都有空时不说：成员旁已经写着状态，状态栏只留要人管的事。
   if (!ready || !anyone || status === '就绪') return null;
-  const names = namesText(ids.map((id) => lookOf(id).label));
+  // 查不到的成员写「未知成员」，不把内部编号露在状态栏上。
+  const names = namesText(ids.map((id) => memberDisplayName(lookOf(id).label, id)));
   const word =
     status === '需输入' || status === '阻塞'
       ? `${WORDS[status]}：${names}`
@@ -48,6 +50,8 @@ export function OverallStatus() {
         type="button"
         className="link-btn overall-status"
         data-status={status}
+        title="打开通知"
+        aria-label={`${word}，打开通知`}
         onClick={() => host.commands.run('groups.openInbox')}
       >
         {content}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import {
   controlledFileCommand,
   getSettings,
@@ -9,7 +9,7 @@ import {
   pickFolder,
   requestMemoryDraft,
 } from '@host';
-import { KnowledgeAsk } from './KnowledgeAsk';
+import { KnowledgeAsk, MEMORY_OFF } from './KnowledgeAsk';
 import './knowledge-center.css';
 
 interface NoteNode {
@@ -67,20 +67,24 @@ function excerptOf(node: NoteNode, limit: number): string {
 /** 受控文件命令里知识库这个来源的名字，和壳里登记的一致。 */
 const KNOWLEDGE_FILE_SOURCE = '知识库';
 
-const COLORS = [
-  'red',
-  'orange',
-  'yellow',
-  'green',
-  'cyan',
-  'blue',
-  'purple',
-  'pink',
-  'black',
-  'white',
-  'gray',
+/** 颜色的值是图片分析给的英文名，筛选照它传给后端；界面只显示中文名。 */
+const COLORS: readonly { readonly value: string; readonly label: string }[] = [
+  { value: 'red', label: '红色' },
+  { value: 'orange', label: '橙色' },
+  { value: 'yellow', label: '黄色' },
+  { value: 'green', label: '绿色' },
+  { value: 'cyan', label: '青色' },
+  { value: 'blue', label: '蓝色' },
+  { value: 'purple', label: '紫色' },
+  { value: 'pink', label: '粉色' },
+  { value: 'black', label: '黑色' },
+  { value: 'white', label: '白色' },
+  { value: 'gray', label: '灰色' },
 ];
 const STYLES = ['鲜艳', '柔和', '明亮', '暗色', '黑白'];
+
+const colorName = (value: string): string =>
+  COLORS.find((item) => item.value === value)?.label ?? value;
 
 const extensionLabel = (name: string): string => {
   const dot = name.lastIndexOf('.');
@@ -91,14 +95,30 @@ const extensionLabel = (name: string): string => {
 const dimensionLabel = (image: ImageRow): string =>
   image.width > 0 && image.height > 0 ? `${image.width} × ${image.height}` : '尺寸未知';
 
-const colorLabel = (value: string): string => (value === '' ? '—' : value);
-
-const styleLabel = (value: string): string => (value === '' ? '—' : value);
+/** 图片卡上那行：类型、尺寸、颜色、风格；没分析出来的那段不写，不拿「—」占位。 */
+const imageMeta = (image: ImageRow): string =>
+  [
+    image.kind === 'design' ? '设计稿' : '',
+    dimensionLabel(image),
+    colorName(image.color),
+    image.style,
+  ]
+    .filter((part) => part !== '')
+    .join(' · ');
 
 /** 路径最后一级的文件夹名；盘符根目录（D:\）原样给。 */
 function folderName(path: string): string {
   const parts = path.split(/[\\/]+/).filter((part) => part !== '');
   return parts.length <= 1 ? path : (parts[parts.length - 1] ?? path);
+}
+
+/** 资料在资料文件夹里的位置：去掉资料文件夹那一段；不在里面的原样给。整条路径放悬停提示。 */
+function insideFolder(directory: string, path: string): string {
+  const base = directory.replace(/[\\/]+$/u, '');
+  if (base === '' || path.length <= base.length) return path;
+  const rest = path.slice(base.length);
+  if (path.slice(0, base.length).toLocaleLowerCase() !== base.toLocaleLowerCase()) return path;
+  return /^[\\/]/u.test(rest) ? rest.replace(/^[\\/]+/u, '') : path;
 }
 
 /** onNavigate：从资料库跳去别处（比如管家对话）时，由外面关掉资料库。 */
@@ -116,6 +136,10 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
   // 分清「还没读过」和「读了但是空的」，空列表才说得出该怎么办。
   const [notesScanned, setNotesScanned] = useState(false);
   const [imagesSearched, setImagesSearched] = useState(false);
+  // 上次搜图带没带条件：没带条件还是空的，是文件夹里本来没图，不叫人换条件。
+  const [imagesFiltered, setImagesFiltered] = useState(false);
+  // 一排卡片里同名的按钮靠卡片标题区分：按钮的读屏说明指向那张卡的标题。
+  const cardId = useId();
   /** 正在看的那篇；null 是在看全部笔记的列表。 */
   const [openId, setOpenId] = useState<string | null>(null);
   /** 从哪几篇一路点过来的，「返回」按这个往回走。 */
@@ -153,7 +177,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
         // 篇数和连接数上面那行已经写着，这里只说做完了。
         setNotice('资料刷新好了');
       } catch {
-        setNotice('没能扫描笔记：资料文件夹读不了。点上面的「换一个文件夹」看看选对没有');
+        setNotice('没能刷新资料：资料文件夹读不了。点上面的「换一个文件夹」看看选对没有');
       } finally {
         setLoading(false);
       }
@@ -167,7 +191,9 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
     try {
       chosen = await pickFolder('选放资料的文件夹');
     } catch (error: unknown) {
-      setNotice(`没打开选文件夹的窗口：${messageOf(error)}`);
+      setNotice(
+        `没能打开选文件夹的窗口：${messageOf(error)}。再点一次「${directory === '' ? '选择文件夹' : '换一个文件夹'}」试试`,
+      );
       return;
     }
     if (chosen === '') return;
@@ -190,9 +216,11 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
       })) as ImageRow[];
       setImages(result);
       setImagesSearched(true);
-      setNotice(`找到 ${result.length} 个图片和设计稿`);
+      setImagesFiltered(query.trim() !== '' || color !== '' || style !== '');
+      // 一张没找到时列表那里已经说了怎么办，底下不再报「找到 0 个」。
+      setNotice(result.length === 0 ? '' : `找到 ${result.length} 个图片和设计稿`);
     } catch {
-      setNotice('没能找图片：资料文件夹读不了。点上面的「换一个文件夹」看看选对没有');
+      setNotice('没能搜索图片：资料文件夹读不了。点上面的「换一个文件夹」看看选对没有');
     } finally {
       setLoading(false);
     }
@@ -213,8 +241,13 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
     }
   };
 
+  // 记忆管理接住了就关掉资料库，让出记忆页：那段已经填进一条新便签，确认后点「保存」。
   const remember = (node: NoteNode): void => {
-    requestMemoryDraft(node.text.slice(0, 4000), node.title.slice(0, 24));
+    if (requestMemoryDraft(node.text.slice(0, 4000), node.title.slice(0, 24))) {
+      onNavigate?.();
+      return;
+    }
+    setNotice(MEMORY_OFF);
   };
 
   const taskCard = async (node: NoteNode): Promise<void> => {
@@ -270,14 +303,16 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
       : !notesScanned
         ? '点「刷新资料」把这个文件夹读进来'
         : nodes.length === 0
-          ? '这个文件夹里还没有 .md 资料'
-          : `没找到含「${query.trim()}」的资料`;
+          ? '这个文件夹里还没有 Markdown 笔记（.md 文件）。放进去后点「刷新资料」，或点上面的「换一个文件夹」'
+          : `没找到含「${query.trim()}」的资料，换个词，或清空搜索框看全部`;
   const imagesEmptyText =
     directory === ''
       ? '先在上面选一个放资料的文件夹'
       : !imagesSearched
         ? '点「搜索图片」列出这个文件夹里的图片和设计稿'
-        : '没找到符合条件的图片，换个关键词、颜色或风格再试';
+        : imagesFiltered
+          ? '没找到符合条件的图片，换个关键词、颜色或风格再试'
+          : '这个文件夹里还没有图片或设计稿。放进去后再点「搜索图片」，或点上面的「换一个文件夹」';
   const visibleNodes = nodes.filter((node) => {
     const needle = query.trim().toLocaleLowerCase();
     return needle === '' || `${node.title}\n${node.text}`.toLocaleLowerCase().includes(needle);
@@ -302,7 +337,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
           </button>
         </div>
       </div>
-      <div className="knowledge-tabs" role="tablist" aria-label="知识工具">
+      <div className="knowledge-tabs" role="tablist" aria-label="资料库功能">
         <button
           type="button"
           role="tab"
@@ -333,6 +368,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
           <div className="knowledge-actions">
             <input
               className="settings-control"
+              aria-label="搜索资料的标题或正文"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="搜标题或正文"
@@ -343,12 +379,12 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
               disabled={loading}
               onClick={() => void scanNotes()}
             >
-              {loading ? '扫描中…' : '刷新资料'}
+              {loading ? '正在刷新…' : '刷新资料'}
             </button>
           </div>
           <p className="knowledge-hint">
-            已读进 {nodes.length} 份资料、{links.length} 处互相引用；目前只读 .md
-            文本文件，不会改你的原文件。
+            已读进 {nodes.length} 份资料、{links.length} 处链接；目前只读 Markdown 笔记（.md
+            文件），不会改你的原文件。
           </p>
           {openNode !== undefined ? (
             <article className="knowledge-detail" aria-label={openNode.title}>
@@ -358,12 +394,14 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
                 </button>
                 {trail.length > 0 ? (
                   <button type="button" className="link-btn" onClick={closeNote}>
-                    回到列表
+                    返回列表
                   </button>
                 ) : null}
               </div>
               <h3>{openNode.title}</h3>
-              <p className="knowledge-hint">{openNode.path}</p>
+              <p className="knowledge-hint" title={openNode.path}>
+                {insideFolder(directory, openNode.path)}
+              </p>
               <p className="knowledge-excerpt">{excerptOf(openNode, 300)}</p>
               <div className="knowledge-actions">
                 <button
@@ -383,7 +421,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
                   在文件夹中显示
                 </button>
                 <button className="ctl" type="button" onClick={() => remember(openNode)}>
-                  记为记忆
+                  存进记忆
                 </button>
                 <button className="ctl" type="button" onClick={() => void taskCard(openNode)}>
                   复制为任务
@@ -398,7 +436,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
                 <p className="knowledge-hint">正在找相关的笔记…</p>
               ) : related.length === 0 ? (
                 <p className="knowledge-hint">
-                  没找到相关的笔记：没有互相链接，也没有少见的共同词。
+                  没找到相关的笔记：和别的笔记之间没有链接，也没有共同的关键词。
                 </p>
               ) : (
                 <ul className="knowledge-related">
@@ -427,11 +465,12 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
           ) : null}
           <div className="knowledge-nodes" hidden={openNode !== undefined}>
             {visibleNodes.length === 0 ? <p className="knowledge-empty">{notesEmptyText}</p> : null}
-            {visibleNodes.map((node) => {
+            {visibleNodes.map((node, index) => {
               const backlinks = links.filter((link) => link.target === node.id).length;
+              const titleId = `${cardId}-note-${index}`;
               return (
-                <article key={node.id} className="knowledge-node">
-                  <h3>
+                <article key={node.id} className="knowledge-node" aria-labelledby={titleId}>
+                  <h3 id={titleId}>
                     <button
                       type="button"
                       className="link-btn"
@@ -441,15 +480,25 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
                     </button>
                   </h3>
                   <p>{excerptOf(node, 120)}</p>
-                  <p>{node.path}</p>
+                  <p title={node.path}>{insideFolder(directory, node.path)}</p>
                   <span className="knowledge-node-stats">
-                    连出 {node.links.length} · 被连 {backlinks}
+                    链接了 {node.links.length} 处 · 被链接 {backlinks} 处
                   </span>
                   <div className="knowledge-actions">
-                    <button className="ctl" type="button" onClick={() => remember(node)}>
-                      记为记忆
+                    <button
+                      className="ctl"
+                      type="button"
+                      aria-describedby={titleId}
+                      onClick={() => remember(node)}
+                    >
+                      存进记忆
                     </button>
-                    <button className="ctl" type="button" onClick={() => void taskCard(node)}>
+                    <button
+                      className="ctl"
+                      type="button"
+                      aria-describedby={titleId}
+                      onClick={() => void taskCard(node)}
+                    >
                       复制为任务
                     </button>
                   </div>
@@ -469,24 +518,27 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
           <div className="knowledge-actions">
             <input
               className="settings-control"
+              aria-label="搜索图片的文件名或关键词"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="文件名或关键词"
             />
             <select
               className="settings-control"
+              aria-label="按颜色筛选"
               value={color}
               onChange={(event) => setColor(event.target.value)}
             >
               <option value="">全部颜色</option>
               {COLORS.map((item) => (
-                <option key={item} value={item}>
-                  {item}
+                <option key={item.value} value={item.value}>
+                  {item.label}
                 </option>
               ))}
             </select>
             <select
               className="settings-control"
+              aria-label="按风格筛选"
               value={style}
               onChange={(event) => setStyle(event.target.value)}
             >
@@ -503,65 +555,68 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
               disabled={loading}
               onClick={() => void scanImages()}
             >
-              {loading ? '搜索中…' : '搜索图片'}
+              {loading ? '正在搜索…' : '搜索图片'}
             </button>
           </div>
           <p className="knowledge-hint">
-            颜色和风格由图片像素自动分析；svg 和 pdf、设计源文件按文件名或所在文件夹搜索；
-            只读取你选定的文件夹，不会上传。
+            图片的颜色和风格自动识别；SVG、PDF 和设计稿只按文件名或所在文件夹找；
+            只读你选定的文件夹，不会上传。
           </p>
           <div className="knowledge-images">
             {images.length === 0 ? <p className="knowledge-empty">{imagesEmptyText}</p> : null}
-            {images.map((image) => (
-              <article key={image.path} className="knowledge-image">
-                <div
-                  className="knowledge-thumb"
-                  draggable
-                  title="拖出去直接用"
-                  onDragStart={(event) => {
-                    event.preventDefault();
-                    void runFileAction(image.path, 'drag', `已开始拖出「${image.name}」`);
-                  }}
-                >
-                  {image.thumbnail !== '' ? (
-                    <img src={image.thumbnail} alt={image.name} />
-                  ) : (
-                    <span className="knowledge-thumb-icon">{extensionLabel(image.name)}</span>
-                  )}
-                </div>
-                <strong>{image.name}</strong>
-                <span>
-                  {image.kind === 'design' ? '设计稿 · ' : ''}
-                  {dimensionLabel(image)} · {colorLabel(image.color)} · {styleLabel(image.style)}
-                </span>
-                <small>{image.path}</small>
-                <div className="knowledge-actions">
-                  <button
-                    className="ctl"
-                    type="button"
-                    onClick={() =>
-                      void runFileAction(image.path, 'open', `已打开「${image.name}」`)
-                    }
+            {images.map((image, index) => {
+              const nameId = `${cardId}-image-${index}`;
+              return (
+                <article key={image.path} className="knowledge-image" aria-labelledby={nameId}>
+                  <div
+                    className="knowledge-thumb"
+                    draggable
+                    title="拖出去直接用"
+                    onDragStart={(event) => {
+                      event.preventDefault();
+                      void runFileAction(image.path, 'drag', `已开始拖出「${image.name}」`);
+                    }}
                   >
-                    打开
-                  </button>
-                  <button
-                    className="ctl"
-                    type="button"
-                    onClick={() => void runFileAction(image.path, 'reveal', '已在文件夹中显示')}
-                  >
-                    在文件夹中显示
-                  </button>
-                  <button
-                    className="ctl"
-                    type="button"
-                    onClick={() => void runFileAction(image.path, 'copyPath', '位置已复制')}
-                  >
-                    复制位置
-                  </button>
-                </div>
-              </article>
-            ))}
+                    {image.thumbnail !== '' ? (
+                      <img src={image.thumbnail} alt={image.name} />
+                    ) : (
+                      <span className="knowledge-thumb-icon">{extensionLabel(image.name)}</span>
+                    )}
+                  </div>
+                  <strong id={nameId}>{image.name}</strong>
+                  <span>{imageMeta(image)}</span>
+                  <small title={image.path}>{insideFolder(directory, image.path)}</small>
+                  <div className="knowledge-actions">
+                    <button
+                      className="ctl"
+                      type="button"
+                      aria-describedby={nameId}
+                      onClick={() =>
+                        void runFileAction(image.path, 'open', `已打开「${image.name}」`)
+                      }
+                    >
+                      打开
+                    </button>
+                    <button
+                      className="ctl"
+                      type="button"
+                      aria-describedby={nameId}
+                      onClick={() => void runFileAction(image.path, 'reveal', '已在文件夹中显示')}
+                    >
+                      在文件夹中显示
+                    </button>
+                    <button
+                      className="ctl"
+                      type="button"
+                      aria-describedby={nameId}
+                      onClick={() => void runFileAction(image.path, 'copyPath', '位置已复制')}
+                    >
+                      复制位置
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
           </div>
         </>
       )}
