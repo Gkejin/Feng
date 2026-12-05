@@ -27,6 +27,31 @@ export const STATUS_LABELS = Object.freeze({
   cancelled: '已取消',
 });
 
+/**
+ * 方案里给这几个状态起了另一种叫法：和界面叫法（STATUS_LABELS）一样认，
+ * 筛任务、查任务都从这里取，别处不另记一份，免得两边叫法走岔。
+ */
+export const STATUS_ALIASES = Object.freeze({
+  open: ['待领'],
+  claimed: ['在做'],
+  submitted: ['已交'],
+  accepted: ['通过'],
+  replan: ['要重排'],
+  cancelled: ['作废'],
+});
+
+/** 英文键、界面叫法、方案叫法都认成英文状态键；认不出的原样回，调用方自己看得出筛不到。 */
+export function statusKeyOf(raw) {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (trimmed === '') return '';
+  if (Object.hasOwn(STATUS_LABELS, trimmed)) return trimmed;
+  const labeled = Object.entries(STATUS_LABELS).find(([, label]) => label === trimmed);
+  if (labeled !== undefined) return labeled[0];
+  const aliased = Object.entries(STATUS_ALIASES).find(([, names]) => names.includes(trimmed));
+  if (aliased !== undefined) return aliased[0];
+  return trimmed;
+}
+
 /** 领到以后多久没续就算无响应：续租由辅助蜂群的任何一次调用、或派活看到会话还在跑时自动做。 */
 export const LEASE_MS = 30 * 60_000;
 /** 主会话自己接的活多久没报进展算无响应：它一轮常做一两个小时，比成员宽；到点没报，界面上看得出没人在管了。 */

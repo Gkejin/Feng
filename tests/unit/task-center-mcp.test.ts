@@ -499,6 +499,38 @@ describe('已结束的件用 lookup 补取', () => {
     expect(fake.sent.length).toBe(before + 1);
   });
 
+  it('方案里的叫法也筛得到：待领、在做、已交、通过、要重排、作废', async () => {
+    const doing: Rpc[] = [
+      { id: 't1', title: '甲', status: 'open', claim: null, writeScope: [], attempt: 0 },
+      { id: 't2', title: '乙', status: 'claimed', claim: null, writeScope: [], attempt: 0 },
+      { id: 't3', title: '丙', status: 'submitted', claim: null, writeScope: [], attempt: 0 },
+      { id: 't4', title: '丁', status: 'replan', claim: null, writeScope: [], attempt: 0 },
+    ];
+    const ended: Rpc[] = [
+      { id: 't5', title: '戊', status: 'accepted', claim: null, writeScope: [], attempt: 0 },
+      { id: 't6', title: '己', status: 'cancelled', claim: null, writeScope: [], attempt: 0 },
+    ];
+    const fake = pagedBridge(doing, ended);
+    const server = await ready({ sendCommand: fake.sendCommand });
+    const read = async (status: string) =>
+      JSON.parse((await call(server, 'task_list', { status })).result!.content[0]!.text) as {
+        tasks: { id: string }[];
+      };
+    // 六个方案叫法各筛一次，界面上的叫法照旧认。
+    const cases: [string, string][] = [
+      ['待领', 't1'],
+      ['在做', 't2'],
+      ['已交', 't3'],
+      ['通过', 't5'],
+      ['要重排', 't4'],
+      ['作废', 't6'],
+    ];
+    for (const [alias, id] of cases) {
+      expect((await read(alias)).tasks.map((task) => task.id)).toEqual([id]);
+    }
+    expect((await read('排队中')).tasks.map((task) => task.id)).toEqual(['t1']);
+  });
+
   it('等待能等到已结束的件：广播里没有，lookup 取回来看见它已交回', async () => {
     const fake = pagedBridge([], finished);
     const clk = fakeClock();

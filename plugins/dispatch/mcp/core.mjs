@@ -309,7 +309,7 @@ export const TOOLS = [
         status: {
           type: 'string',
           description:
-            '只看这个状态的：英文键（open/claimed/submitted/accepted/stuck/replan/lost/cancelled）或中文叫法（排队中/进行中/待验收/已完成/卡住/待重排/失联/已取消）都认',
+            '只看这个状态的，三种叫法都认：英文键（open/claimed/submitted/accepted/stuck/replan/lost/cancelled）、界面叫法（排队中/进行中/待验收/已完成/卡住/待重排/失联/已取消）、方案叫法（待领/在做/已交/通过/要重排/作废）',
         },
         parentId: { type: 'string', description: '只看这个上级任务编号下的下级' },
         memberId: { type: 'string', description: '只看这个执行人接的任务（按执行人筛）' },
@@ -883,27 +883,25 @@ function absorbReceipts(center, receipts) {
   }
 }
 
-/** 任务状态的中文叫法反查：只取一次状态机的 STATUS_LABELS。 */
-let statusLabelsPromise = null;
-async function statusLabelsOf() {
-  if (statusLabelsPromise === null) {
-    statusLabelsPromise = import('../../task-board/center.mjs').then(
-      (mod) => mod.STATUS_LABELS ?? null,
-    );
+/**
+ * 任务状态的叫法只取一次状态机那份：界面叫法（STATUS_LABELS）、方案叫法（STATUS_ALIASES）
+ * 和反查（statusKeyOf）都在状态机里，这里不另记一份。
+ */
+let statusNamingPromise = null;
+async function statusNamingOf() {
+  if (statusNamingPromise === null) {
+    statusNamingPromise = import('../../task-board/center.mjs').then((mod) => ({
+      labels: mod.STATUS_LABELS ?? null,
+      keyOf: typeof mod.statusKeyOf === 'function' ? mod.statusKeyOf : null,
+    }));
   }
-  return statusLabelsPromise;
+  return statusNamingPromise;
 }
 
-/** task_list 的 status 参数：英文键直接过，中文叫法照 STATUS_LABELS 反查成英文键。 */
-function taskStatusKey(labels, raw) {
+/** task_list 的 status 参数：英文键、界面上叫法、方案里叫法都照状态机那张表认成英文键。 */
+function taskStatusKey(naming, raw) {
   if (typeof raw !== 'string' || raw.trim() === '') return '';
-  const trimmed = raw.trim();
-  if (labels !== null && trimmed in labels) return trimmed;
-  if (labels !== null) {
-    const matched = Object.entries(labels).find(([, label]) => label === trimmed);
-    if (matched !== undefined) return matched[0];
-  }
-  return trimmed;
+  return naming.keyOf === null ? raw.trim() : String(naming.keyOf(raw) ?? raw.trim());
 }
 
 /** 给模型看的任务摘要：不塞整份事件，只给判断要用的几样。 */
@@ -1149,7 +1147,7 @@ export function createMcpServer(options = {}) {
 
   /** 写范围和没结束的旧活撞了：只提醒，发布照样成功。 */
   async function overlapHintOf(overlaps) {
-    const labels = await statusLabelsOf();
+    const { labels } = await statusNamingOf();
     return overlaps
       .map((item) => {
         const rec = isRecord(item) ? item : {};
@@ -1191,8 +1189,8 @@ export function createMcpServer(options = {}) {
           : [];
       const overlapHint = overlaps.length === 0 ? '' : await overlapHintOf(overlaps);
       if (name === 'task_list') {
-        const labels = await statusLabelsOf();
-        const status = taskStatusKey(labels, args['status']);
+        const naming = await statusNamingOf();
+        const status = taskStatusKey(naming, args['status']);
         const parentId = typeof args['parentId'] === 'string' ? args['parentId'] : '';
         const memberId = typeof args['memberId'] === 'string' ? args['memberId'] : '';
         const updatedAfter =
