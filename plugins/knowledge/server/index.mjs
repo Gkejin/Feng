@@ -218,7 +218,10 @@ export default function apply(ctx, resources) {
     if (!revealed.ok) {
       return {
         passages: [],
-        status: { state: 'failed', reason: '这个服务的密钥没保存好，请去模型服务里重新保存一次' },
+        status: {
+          state: 'failed',
+          reason: '这个服务的密钥没保存好，到设置的「模型服务」里重新保存一次',
+        },
       };
     }
     const target = {

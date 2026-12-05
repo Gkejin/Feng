@@ -54,7 +54,10 @@ export async function embedTexts(target, texts, fetchImpl, timeoutMs = 30_000) {
     if (!response.ok) return { ok: false, reason: embeddingFailure(response.status) };
     const rows = embeddingsFrom(await response.json(), texts.length);
     if (rows === null)
-      return { ok: false, reason: '服务商回来的向量条数或格式不对，换一个嵌入模型试试' };
+      return {
+        ok: false,
+        reason: '服务商返回的结果不对，到设置的「模型服务」换一个「资料库按意思找用的模型」试试',
+      };
     return { ok: true, vectors: rows.map(normalize) };
   } catch {
     return { ok: false, reason: '连不上这个服务，检查网络或服务地址' };
@@ -108,10 +111,13 @@ export function createKnowledgeIndexer(deps) {
     loaded.set(identity, index);
     return index;
   }
-  async function run(job, identity, index, missing, target) {
+  async function run(job, identity, index, missing, passages, target) {
     let batches = 0;
-    for (let start = 0; start < missing.length; start += EMBEDDING_BATCH_SIZE) {
-      const batch = missing.slice(start, start + EMBEDDING_BATCH_SIZE);
+    let queue = missing;
+    let cursor = 0;
+    let dropped = false;
+    while (cursor < queue.length) {
+      const batch = queue.slice(cursor, cursor + EMBEDDING_BATCH_SIZE);
       const result = await embedTexts(
         target,
         batch.map((item) => item.text),
@@ -123,11 +129,21 @@ export function createKnowledgeIndexer(deps) {
       }
       const dims = result.vectors[0]?.length ?? 0;
       if (index.dims !== 0 && dims !== index.dims) {
-        lastFailure = {
-          identity,
-          reason: '这个模型给的向量长度变了，删掉知识索引里的按意思找文件后重算',
-        };
-        break;
+        // 换过模型，旧的对不上：自己丢掉从头算，不让人去资料文件夹里找文件删。
+        if (dropped) {
+          lastFailure = { identity, reason: '换了模型，正在重新整理，等整理完再问' };
+          break;
+        }
+        dropped = true;
+        index.dims = 0;
+        index.keys = [];
+        index.vectors = [];
+        await saveIndex(fs, deps.dir, identity, index);
+        queue = passages;
+        cursor = 0;
+        job.done = 0;
+        job.total = passages.length;
+        continue;
       }
       index.dims = dims;
       batch.forEach((item, offset) => {
@@ -137,6 +153,7 @@ export function createKnowledgeIndexer(deps) {
       job.done += batch.length;
       batches += 1;
       if (batches % saveEvery === 0) await saveIndex(fs, deps.dir, identity, index);
+      cursor += EMBEDDING_BATCH_SIZE;
     }
     await saveIndex(fs, deps.dir, identity, index);
   }
@@ -176,7 +193,7 @@ export function createKnowledgeIndexer(deps) {
         promise: Promise.resolve(),
       };
       running = job;
-      job.promise = run(job, identity, index, missing, target).finally(() => {
+      job.promise = run(job, identity, index, missing, passages, target).finally(() => {
         if (running === job) running = null;
       });
       return previous === null
@@ -191,7 +208,7 @@ export function createKnowledgeIndexer(deps) {
       if (!result.ok) return result;
       const query = result.vectors[0];
       if (query.length !== index.dims)
-        return { ok: false, reason: '问题和笔记用的不是同一个模型算的，等它重算完再问' };
+        return { ok: false, reason: '笔记还没按现在这个模型整理完，等整理完再问' };
       const hits = index.vectors.map((vector, row) => {
         let score = 0;
         for (let i = 0; i < query.length; i += 1) score += query[i] * vector[i];

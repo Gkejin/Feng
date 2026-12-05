@@ -31,7 +31,7 @@ const { createKnowledgeIndexer, embedTexts, mergeByRank, passageKey } = (await i
       question: string,
       target: EmbeddingTarget,
       limit: number,
-    ) => Promise<{ ok: boolean; hits: { key: string }[] }>;
+    ) => Promise<{ ok: true; hits: { key: string }[] } | { ok: false; reason: string }>;
   };
   mergeByRank: <T>(lists: T[][], keyOf: (item: T) => string, k?: number) => T[];
 };
@@ -55,10 +55,13 @@ const TARGET: EmbeddingTarget = {
 };
 
 const TEST_FS = { mkdir, readFile, rename, writeFile };
+type WidthOption = number | ((call: number) => number);
 /** 假服务：按「猫」「狗」两个字出现的次数给三维向量，意思近的段落向量就近。 */
-function fakeEmbeddingService(options: { failOnCall?: number } = {}) {
+function fakeEmbeddingService(options: { failOnCall?: number; width?: WidthOption } = {}) {
   const sent: string[][] = [];
   let calls = 0;
+  const widthOf = (call: number) =>
+    typeof options.width === 'function' ? options.width(call) : (options.width ?? 3);
   const fetchImpl = ((url: string, init: RequestInit) => {
     calls += 1;
     expect(url).toBe('https://embed.example.com/v1/embeddings');
@@ -68,14 +71,17 @@ function fakeEmbeddingService(options: { failOnCall?: number } = {}) {
     };
     sent.push(body.input);
     if (options.failOnCall === calls) return Promise.resolve(new Response('{}', { status: 401 }));
-    const data = body.input.map((text, index) => ({
-      index,
-      embedding: [
-        [...text].filter((c) => c === '猫').length,
-        [...text].filter((c) => c === '狗').length,
-        1,
-      ],
-    }));
+    const width = widthOf(calls);
+    const data = body.input.map((text, index) => {
+      const 猫 = [...text].filter((c) => c === '猫').length;
+      const 狗 = [...text].filter((c) => c === '狗').length;
+      return {
+        index,
+        embedding: Array.from({ length: width }, (_, position) =>
+          position === 0 ? 猫 : position === 1 ? 狗 : 1,
+        ),
+      };
+    });
     return Promise.resolve(new Response(JSON.stringify({ data: data.reverse() }), { status: 200 }));
   }) as unknown as typeof fetch;
   return { fetchImpl, sent, calls: () => calls };
@@ -104,6 +110,20 @@ describe('算向量', () => {
       fakeEmbeddingService({ failOnCall: 1 }).fetchImpl,
     );
     expect(denied).toEqual({ ok: false, reason: '密钥不对或没有权限，去服务商那边核对密钥' });
+
+    // 条数对不上：说人话，指到设置里换模型，不露内部词。
+    const wrongCount = (() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ data: [{ index: 0, embedding: [1, 2, 3] }] }), {
+          status: 200,
+        }),
+      )) as unknown as typeof fetch;
+    const broken = await embedTexts(TARGET, ['猫', '狗'], wrongCount);
+    expect(broken).toEqual({
+      ok: false,
+      reason: '服务商返回的结果不对，到设置的「模型服务」换一个「资料库按意思找用的模型」试试',
+    });
+    if (!broken.ok) expect(broken.reason).not.toMatch(/向量|嵌入|索引/);
   });
 });
 
@@ -163,6 +183,89 @@ describe('按意思找的索引', () => {
     expect(retry).toEqual({ state: 'failed', reason: '密钥不对或没有权限，去服务商那边核对密钥' });
     await indexer.idle();
     expect(await indexer.ensure(all, TARGET)).toEqual({ state: 'ready', total: 40 });
+  });
+
+  it('换了模型、算出来的长度对不上：旧的就地丢掉从头重算，不用人去翻文件夹删文件', async () => {
+    const dir = tempDir();
+    const all = passages(4, '猫');
+    const first = createKnowledgeIndexer({
+      ...TEST_FS,
+      dir,
+      fetch: fakeEmbeddingService({ width: 3 }).fetchImpl,
+      saveEvery: 1,
+    });
+    await first.ensure(all, TARGET);
+    await first.idle();
+
+    const changed = [...all, ...passages(1, '狗')];
+    const second = createKnowledgeIndexer({
+      ...TEST_FS,
+      dir,
+      fetch: fakeEmbeddingService({ width: 5 }).fetchImpl,
+      saveEvery: 1,
+    });
+    expect(await second.ensure(changed, TARGET)).toEqual({ state: 'indexing', done: 4, total: 5 });
+    await second.idle();
+    // 5 段全按新长度重算好了，没有留着不能用的旧数据
+    expect(await second.ensure(changed, TARGET)).toEqual({ state: 'ready', total: 5 });
+    expect(readdirSync(dir)).toHaveLength(2);
+    const found = await second.search('狗', TARGET, 1);
+    expect(found.ok).toBe(true);
+    if (found.ok) expect(found.hits[0]?.key).toBe(changed[4]!.key);
+  });
+
+  it('服务商每次给的结果长度都不一样：说人话，不出现向量、嵌入、索引', async () => {
+    const dir = tempDir();
+    const seed = passages(40, '猫');
+    const first = createKnowledgeIndexer({
+      ...TEST_FS,
+      dir,
+      fetch: fakeEmbeddingService({ width: 3 }).fetchImpl,
+      saveEvery: 1,
+    });
+    await first.ensure(seed, TARGET);
+    await first.idle();
+
+    const widths = [5, 3, 5];
+    const changed = [...seed, ...passages(1, '狗')];
+    const second = createKnowledgeIndexer({
+      ...TEST_FS,
+      dir,
+      fetch: fakeEmbeddingService({ width: (call) => widths[call - 1] ?? 3 }).fetchImpl,
+      saveEvery: 1,
+    });
+    expect(await second.ensure(changed, TARGET)).toEqual({
+      state: 'indexing',
+      done: 40,
+      total: 41,
+    });
+    await second.idle();
+    const retry = await second.ensure(changed, TARGET);
+    expect(retry).toEqual({ state: 'failed', reason: '换了模型，正在重新整理，等整理完再问' });
+    expect(String(retry['reason'])).not.toMatch(/向量|嵌入|索引/);
+    await second.idle();
+    expect(await second.ensure(changed, TARGET)).toEqual({ state: 'ready', total: 41 });
+  });
+
+  it('问的时候长度对不上：说清还在整理，不出现内部词', async () => {
+    const dir = tempDir();
+    const all = passages(3, '猫');
+    const first = createKnowledgeIndexer({
+      ...TEST_FS,
+      dir,
+      fetch: fakeEmbeddingService({ width: 3 }).fetchImpl,
+    });
+    await first.ensure(all, TARGET);
+    await first.idle();
+
+    const second = createKnowledgeIndexer({
+      ...TEST_FS,
+      dir,
+      fetch: fakeEmbeddingService({ width: 5 }).fetchImpl,
+    });
+    const found = await second.search('猫', TARGET, 3);
+    expect(found).toEqual({ ok: false, reason: '笔记还没按现在这个模型整理完，等整理完再问' });
+    if (!found.ok) expect(found.reason).not.toMatch(/向量|嵌入|索引/);
   });
 });
 
