@@ -48,6 +48,7 @@ import {
   upsertSessionRegistry,
   viewState,
 } from '../state.mjs';
+import { closeOrphanRunningSessions, isFinishedTaskStatus } from '../session-registry.mjs';
 import { checkToneCard } from '../tone-check.mjs';
 import { wireCenterDispatcher } from '../center-wiring.mjs';
 import { classifyFailure } from '../center-dispatch.mjs';
@@ -716,6 +717,7 @@ export default async function apply(ctx, resources) {
   /**
    * 会话登记对账：成员说会话不在了、或任务中心说这件已交回，登记和在跑表一起收 closed，
    * 不再算在跑；收掉的是失联（不是已交回）的，把任务放回队里重派，不一挂着就一直算在跑。
+   * 在跑表里不在登记、任务又已经收口（或查不到这件）的孤儿行一并收掉，别一直占着名额。
    */
   function reconcileSessions() {
     const center = centerOf();
@@ -732,12 +734,24 @@ export default async function apply(ctx, resources) {
       const row = tasks.find((item) => isRecord(item) && item['id'] === taskId);
       return isRecord(row) ? str(row['status']) : '';
     };
-    const closedSessions = reconcileSessionRegistry({
-      registry: sessionRegistry,
-      state,
-      sessionAlive: (sessionId) => entryAliveNow(registryEntryOf(sessionId)),
-      taskStatusOf: statusOf,
-    });
+    // 任务中心查不到这件也算收口：登记和会话都不可信的孤儿行，留着只会一直算在跑。
+    const taskFinishedOrGone = (taskId) => {
+      const row = tasks.find((item) => isRecord(item) && item['id'] === taskId);
+      return isRecord(row) ? isFinishedTaskStatus(str(row['status'])) : true;
+    };
+    const closedSessions = [
+      ...reconcileSessionRegistry({
+        registry: sessionRegistry,
+        state,
+        sessionAlive: (sessionId) => entryAliveNow(registryEntryOf(sessionId)),
+        taskStatusOf: statusOf,
+      }),
+      ...closeOrphanRunningSessions({
+        runningSessions: state.runningSessions,
+        registry: sessionRegistry,
+        taskFinished: taskFinishedOrGone,
+      }),
+    ];
     if (closedSessions.length === 0) return [];
     for (const sessionId of closedSessions) forgetSessionAlive(sessionId);
     void saveSessionRegistry();

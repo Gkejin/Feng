@@ -133,6 +133,52 @@ export function sessionsToProbe(registry) {
  * 或任务中心说这件已验收、已作废（taskStatusOf 回终态），登记和 runningSessions 一起收 closed。
  * 只收口，不删条目：界面和名额看状态，不看有没有这一行。
  */
+/** 任务中心这些状态代表已交回、作废：登记对账和在跑表的孤儿行都照它收口。 */
+export function isFinishedTaskStatus(status) {
+  return FINISHED_TASK_STATUSES.has(str(status).toLowerCase());
+}
+
+/**
+ * 会话编号按 `m9-<任务号>` 起（index.mjs 的 startAndPrompt），这里反推回任务号去问任务中心。
+ * 认不出任务号的不动：宁可多算一条在跑，也不误关一条正干着的会话。
+ */
+function taskIdOfSession(sessionId) {
+  const id = str(sessionId);
+  return id.startsWith('m9-') ? id.slice('m9-'.length) : '';
+}
+
+/**
+ * 在跑表里的孤儿行：不在登记里（这一行是本程序在跑表自己记的，成员那边没有它的档案）、
+ * 还没收口、对应任务在任务中心已经收口（taskFinished 回 true，查不到这件也算），一并置 closed，
+ * 不再一直占着名额。返回被关的会话编号。
+ * taskFinished 由调用方注入：任务中心怎么查、哪些状态算结束由它定，这里不另开接口。
+ */
+export function closeOrphanRunningSessions(options = {}) {
+  const record = isRecord(options) ? options : {};
+  const runningSessions = Array.isArray(record['runningSessions']) ? record['runningSessions'] : [];
+  const registry = Array.isArray(record['registry']) ? record['registry'] : [];
+  const taskFinished =
+    typeof record['taskFinished'] === 'function' ? record['taskFinished'] : () => false;
+  const registered = new Set();
+  for (const entry of registry) {
+    if (isRecord(entry)) registered.add(str(entry['sessionId']));
+  }
+  const closed = [];
+  for (const row of runningSessions) {
+    if (!isRecord(row)) continue;
+    const sessionId = str(row['sessionId']);
+    // 登记里有的交给 reconcileSessionRegistry 判：那边还认 pid 和成员回帧。
+    if (sessionId === '' || registered.has(sessionId)) continue;
+    if (isClosedStatus(str(row['status']))) continue;
+    const taskId = taskIdOfSession(sessionId);
+    if (taskId === '') continue;
+    if (taskFinished(taskId) !== true) continue;
+    row.status = 'closed';
+    closed.push(sessionId);
+  }
+  return closed;
+}
+
 export function reconcileSessionRegistry(options = {}) {
   const record = isRecord(options) ? options : {};
   const registry = Array.isArray(record['registry']) ? record['registry'] : [];
