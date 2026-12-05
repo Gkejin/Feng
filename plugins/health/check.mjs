@@ -158,7 +158,7 @@ function makeItem(name, status, detail, extra = {}) {
     fix: typeof extra.fix === 'string' ? extra.fix : null,
     executablePath: typeof extra.executablePath === 'string' ? extra.executablePath : null,
     version: typeof extra.version === 'string' ? extra.version : null,
-    // 命令到点没返回：那一行写「这次没查完，重新检测试试」，不当成没装或没登录
+    // 命令到点没返回：那一行写「这次没查完，重新检查试试」，不当成没装或没登录
     timedOut: extra.timedOut === true,
   };
 }
@@ -485,7 +485,7 @@ async function checkGit(dependencies) {
 function gitLine(installed, version, offPath) {
   if (offPath) return 'Git 装了但没加进 PATH，工作副本功能用不了';
   if (installed.status === STATUS_PROBLEM) return 'Git 没装，工作副本功能用不了';
-  if (version.timedOut) return 'Git 这次没查完，重新检测试试';
+  if (version.timedOut) return 'Git 这次没查完，重新检查试试';
   if (version.status === STATUS_PROBLEM) return 'Git 装了但跑不起来，工作副本功能用不了';
   return 'Git 装了，工作副本能用';
 }
@@ -534,7 +534,7 @@ async function checkDataDir(dependencies) {
     : unavailable
       ? makeItem('installed', STATUS_UNKNOWN, summary)
       : makeItem('installed', STATUS_PROBLEM, String(result?.detail ?? summary), {
-          fix: '换个能写的数据目录后重新检测',
+          fix: '换个能写的数据目录后重新检查',
         });
   const row = buildRow('data-dir', '数据目录', [installed]);
   return {
@@ -572,7 +572,7 @@ function cannotWork() {
 function memberLine(id, target, label, installed, version, login) {
   if (installed.status === STATUS_PROBLEM) return `这台电脑上还没装 ${label}，装完就能一起干活`;
   if (installed.status !== STATUS_OK) return `${label} 装没装这次没法查`;
-  if (version.timedOut || login.timedOut) return `${label} 这次没查完，重新检测试试`;
+  if (version.timedOut || login.timedOut) return `${label} 这次没查完，重新检查试试`;
   if (target.builtin === true && typeof target.installedLine === 'string')
     return target.installedLine;
   if (version.status === STATUS_PROBLEM) return `${label} 装了，但跑不起来，${cannotWork()}`;
