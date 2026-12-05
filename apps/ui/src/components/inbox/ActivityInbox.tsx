@@ -1,5 +1,5 @@
 /**
- * S25 活动通知：等你回复 / 新回复 / 进展三栏，一键跳到那条消息，标看过可撤销。
+ * S25 活动通知：等你回复 / 新回复 / 进展三栏，一键跳到那条消息，标看过可撤回。
  * 入口在 app.status，件数只在浮层里写；有等你回复时圆点用强调色。
  */
 import {
@@ -19,15 +19,25 @@ const TABS = [
   { kind: 'progress' as const, label: '进展' },
 ];
 
+/** 一小时内写几分钟前；同一天写几点几分，跨天再带上日期。 */
 function ago(at: number, now: number): string {
   const seconds = Math.max(0, Math.floor((now - at) / 1000));
   if (seconds < 60) return '刚才';
   if (seconds < 3600) return Math.floor(seconds / 60) + ' 分钟前';
   const date = new Date(at);
-  return (
-    String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0')
-  );
+  const time =
+    String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0');
+  return date.toDateString() === new Date(now).toDateString()
+    ? time
+    : `${date.getMonth() + 1}月${date.getDate()}日 ${time}`;
 }
+
+/** 每栏空着时说清什么时候会有内容。 */
+const EMPTY: Record<(typeof TABS)[number]['kind'], string> = {
+  waiting_reply: '没有等你回复的事。成员问你问题时会出现在这里',
+  new_reply: '没有新回复。成员发出新消息后会出现在这里',
+  progress: '没有新的进展。成员做完或停下手头的事时会出现在这里',
+};
 
 function subtitle(item: ActivityItem): string {
   if (item.kind === 'progress')
@@ -161,13 +171,7 @@ export function ActivityInbox({ onJump }: { readonly onJump: (item: ActivityItem
           </div>
           <div className="inbox-list" role="tabpanel">
             {current.length === 0 ? (
-              <p className="inbox-empty">
-                {tab === 'waiting_reply'
-                  ? '没有等你回复的事'
-                  : tab === 'new_reply'
-                    ? '没有新回复'
-                    : '没有新的进展'}
-              </p>
+              <p className="inbox-empty">{EMPTY[tab]}</p>
             ) : (
               current.map((item) => (
                 <div
@@ -198,6 +202,13 @@ export function ActivityInbox({ onJump }: { readonly onJump: (item: ActivityItem
                   <button
                     type="button"
                     className="link-btn inbox-seen"
+                    aria-label={
+                      '看过了（' +
+                      memberDisplayName(item.memberName, item.memberId) +
+                      ' · ' +
+                      (item.groupName || '小组') +
+                      '）'
+                    }
                     onClick={(event) => {
                       event.stopPropagation();
                       markRead([item.id]);
@@ -213,6 +224,7 @@ export function ActivityInbox({ onJump }: { readonly onJump: (item: ActivityItem
             <button
               type="button"
               className="link-btn"
+              disabled={current.length === 0}
               onClick={() => markRead(current.map((item) => item.id))}
             >
               这一栏都看过了
@@ -224,7 +236,7 @@ export function ActivityInbox({ onJump }: { readonly onJump: (item: ActivityItem
                 data-kind="inbox-undo"
                 onClick={undoRead}
               >
-                撤销
+                撤回
               </button>
             )}
           </div>
