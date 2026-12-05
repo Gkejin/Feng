@@ -214,7 +214,7 @@ describe('按意思找的索引', () => {
     if (found.ok) expect(found.hits[0]?.key).toBe(changed[4]!.key);
   });
 
-  it('服务商每次给的结果长度都不一样：说人话，不出现向量、嵌入、索引', async () => {
+  it('服务商每次给的结果长度都不一样：说人话，说清模型不稳、换一个，不出现向量、嵌入、索引', async () => {
     const dir = tempDir();
     const seed = passages(40, '猫');
     const first = createKnowledgeIndexer({
@@ -241,8 +241,14 @@ describe('按意思找的索引', () => {
     });
     await second.idle();
     const retry = await second.ensure(changed, TARGET);
-    expect(retry).toEqual({ state: 'failed', reason: '换了模型，正在重新整理，等整理完再问' });
+    // 丢掉重算后长度还对不上：已经停下了，说清这个模型结果不稳、换一个，不说「正在重新整理」。
+    expect(retry).toEqual({
+      state: 'failed',
+      reason:
+        '这个模型每次给的结果长短不一样，到设置的「模型服务」换一个「资料库按意思找用的模型」试试',
+    });
     expect(String(retry['reason'])).not.toMatch(/向量|嵌入|索引/);
+    expect(String(retry['reason'])).not.toContain('正在重新整理');
     await second.idle();
     expect(await second.ensure(changed, TARGET)).toEqual({ state: 'ready', total: 41 });
   });

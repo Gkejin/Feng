@@ -130,8 +130,14 @@ export function createKnowledgeIndexer(deps) {
       const dims = result.vectors[0]?.length ?? 0;
       if (index.dims !== 0 && dims !== index.dims) {
         // 换过模型，旧的对不上：自己丢掉从头算，不让人去资料文件夹里找文件删。
+        // 丢掉重算后长度还对不上，说明这个模型每次给的结果长短不一样：此时已经停下、
+        // 不会再自己整理好，不能说「正在重新整理」，要说清实情和下一步。
         if (dropped) {
-          lastFailure = { identity, reason: '换了模型，正在重新整理，等整理完再问' };
+          lastFailure = {
+            identity,
+            reason:
+              '这个模型每次给的结果长短不一样，到设置的「模型服务」换一个「资料库按意思找用的模型」试试',
+          };
           break;
         }
         dropped = true;
