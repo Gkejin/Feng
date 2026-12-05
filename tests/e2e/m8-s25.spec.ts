@@ -355,7 +355,7 @@ test('S25 时间线各状态截图：浅深两色 × 1280/1024', async () => {
   }
 });
 
-test('S25 通知与用量卡三态截图：浅深两色 × 1280/1024', async () => {
+test('S25 通知与用量卡三态截图：浅深两色 × 1440/1024', async () => {
   test.setTimeout(420_000);
   const shotDir = shotOutputDir();
   const { electronApp, page } = await launchApp();
@@ -519,6 +519,84 @@ test('S25 通知页签：点哪个显示哪栏', async () => {
     await expect(page.locator('[data-kind="inbox-popover"]')).not.toContainText('新回复内容');
     await page.getByRole('tab', { name: /等你回复/ }).click();
     await expect(page.locator('[data-kind="inbox-item"]').first()).toContainText('等你批');
+  } finally {
+    await electronApp.close();
+  }
+});
+
+test('S25 通知文案：空栏说清何时有内容、撤回、读屏名带对象、跨天带日期', async () => {
+  const shotDir = shotOutputDir();
+  const { electronApp, page } = await launchApp();
+  try {
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
+    // 两天前的一件事：跨天的时间要带日期，当天才只写几点几分
+    const at = Date.now() - 2 * 24 * 60 * 60 * 1000;
+    const day = new Date(at);
+    const clock =
+      String(day.getHours()).padStart(2, '0') + ':' + String(day.getMinutes()).padStart(2, '0');
+    await inject(page, 'groups/state', {
+      state: {
+        groups: [{ id: 'g-copy', name: '文案群' }],
+        availableMembers: [{ id: 'fake-member', label: '假成员' }],
+        inbox: [
+          {
+            id: 'c1',
+            sessionId: 's-copy',
+            groupId: 'g-copy',
+            memberId: 'fake-member',
+            kind: 'waiting_reply',
+            reason: 'waiting_approval',
+            message: '等你批',
+            at,
+          },
+        ],
+      },
+    });
+    await page.locator('[data-kind="inbox-trigger"]').click();
+    const item = page.locator('[data-kind="inbox-item"]').first();
+    await expect(item.locator('time')).toHaveText(
+      `${day.getMonth() + 1}月${day.getDate()}日 ${clock}`,
+    );
+    // 「看过了」的读屏名带上成员和小组，盲人不用猜点的是哪一条
+    await expect(item.getByRole('button', { name: /^看过了/ })).toHaveAttribute(
+      'aria-label',
+      '看过了（假成员 · 文案群）',
+    );
+    await item.getByRole('button', { name: /^看过了/ }).click();
+    await expect(page.locator('[data-kind="inbox-item"]')).toHaveCount(0);
+    // 标过看过就有撤销条，条上写「撤回」
+    await expect(page.getByRole('button', { name: '撤回' })).toBeVisible();
+    await page.getByRole('button', { name: '撤回' }).click();
+    await expect(page.locator('[data-kind="inbox-item"]')).toHaveCount(1);
+    await expect(page.getByRole('button', { name: '撤回' })).toHaveCount(0);
+    // 空栏说清什么时候会有内容，这时「这一栏都看过了」不能点
+    const empty = page.locator('.inbox-empty');
+    await page.getByRole('tab', { name: /新回复/ }).click();
+    await expect(empty).toHaveText('没有新回复。成员发出新消息后会出现在这里');
+    await expect(page.getByRole('button', { name: '这一栏都看过了' })).toBeDisabled();
+    await page.getByRole('tab', { name: /进展/ }).click();
+    await expect(empty).toHaveText('没有新的进展。成员做完或停下手头的事时会出现在这里');
+    await expect(page.getByRole('button', { name: '这一栏都看过了' })).toBeDisabled();
+    // 回到这栏，「这一栏都看过了」有条目时能点，点完栏空了写清什么时候会有内容
+    await page.getByRole('tab', { name: /等你回复/ }).click();
+    const clearTab = page.getByRole('button', { name: '这一栏都看过了' });
+    await expect(clearTab).toBeEnabled();
+    await clearTab.click();
+    await expect(empty).toHaveText('没有等你回复的事。成员问你问题时会出现在这里');
+    await expect(clearTab).toBeDisabled();
+    // 空栏截图：重载后通知里一件都没有，脚下也不挂「撤回」，浅深两色各拍一张 1440 宽的
+    await page.reload();
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
+    await setWindowWidth(electronApp, 1440);
+    for (const theme of THEMES) {
+      await prepareShot({ electronApp, page, theme, width: 1440 });
+      await page.locator('[data-kind="inbox-trigger"]').click();
+      await expect(page.locator('[data-kind="inbox-popover"]')).toBeVisible();
+      await expect(empty).toHaveText('没有等你回复的事。成员问你问题时会出现在这里');
+      await page.mouse.move(-1, -1);
+      await page.screenshot({ path: join(shotDir, shotFileName('通知-空栏', theme, 1440)) });
+      await page.keyboard.press('Escape');
+    }
   } finally {
     await electronApp.close();
   }

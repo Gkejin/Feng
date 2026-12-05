@@ -532,7 +532,8 @@ test('M7 审批签条：影响范围、删除二次确认、改一步三选项�
 
     const firstId = await ask();
     const first = page.locator(`section.slip[data-approval-id="${firstId}"]`);
-    await expect(first.locator('.slip-why')).toHaveText('假成员（M5）要删除旧的构建目录 build');
+    // 没点名时按派活配置的默认成员派活（44094c7），这里等来的是「风」，不再是群里的假成员
+    await expect(first.locator('.slip-why')).toHaveText('风要删除旧的构建目录 build');
     await expect(first.locator('.slip-note')).toHaveCount(1);
     await expect(first.locator('.slip-note')).toHaveText(
       '不允许的话，成员会换个做法或停下来问你。',
