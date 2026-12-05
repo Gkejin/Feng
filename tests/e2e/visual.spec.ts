@@ -40,20 +40,19 @@ function movingParts(page: Page): Locator[] {
 }
 
 /**
- * 审批卡「影响」那一项是成员的工作目录名：假成员没给目录，用的是启动时所在的文件夹，也就是源码文件夹叫什么。
+ * 审批卡「改在」那一项是成员的工作副本名：假成员没给工作副本，用的是启动时所在的文件夹，也就是源码文件夹叫什么。
  * 2026-11-30 源码文件夹从「风」改名「Feng」，这张基线就对不上了；别人把源码放在别的文件夹里也一样。
  * 拍之前钉回基线里的「风」，别的像素照常比。
  */
 async function pinWorkCopyName(page: Page): Promise<void> {
-  await page
-    .locator('section.slip .slip-facts > span')
-    .filter({ hasText: '影响：' })
-    .evaluate((element) => {
-      const texts = [...element.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE);
-      texts.forEach((node, index) => {
-        node.textContent = index === 0 ? '影响：风' : '';
-      });
+  const workCopy = page.locator('section.slip .slip-facts > span').filter({ hasText: '改在' });
+  await expect(workCopy).toBeVisible();
+  await workCopy.evaluate((element) => {
+    const texts = [...element.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE);
+    texts.forEach((node, index) => {
+      node.textContent = index === 0 ? '改在 ' : index === 1 ? '风' : '';
     });
+  });
 }
 
 async function groups(page: Page, payload: Record<string, unknown>): Promise<void> {
