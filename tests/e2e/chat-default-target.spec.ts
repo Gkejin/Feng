@@ -1,5 +1,6 @@
 // 覆盖：plugins/chat/client/ui apps/ui/src/components/settings
-import { mkdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -19,6 +20,10 @@ const TARGET_ROW = '[data-settings-key="dispatch.chatDefaultTarget"]';
 const SHOT_WIDTH = 1440;
 /** 截图交回主会话判：放系统临时目录，不往仓库里堆图。 */
 const SHOT_DIR = join(tmpdir(), '风派活', '截图-没点名');
+/** 排队条与不在岗点名的截图：同样放系统临时目录，交回里给人看路径。 */
+const SHOT_DIR_QUEUE = join(tmpdir(), '风派活', '截图-排队条');
+/** 派活配置里写着不在岗的成员：点名它时框下说清没人接。 */
+const OFF_DUTY = { id: 'marvis', label: 'Marvis' };
 
 /** 输入框下那行字：没点名时发给谁，后面跟着「改」。 */
 function hintOf(page: Page): Locator {
@@ -65,6 +70,27 @@ async function shotAround(page: Page, parts: readonly Locator[], file: string): 
   expect(width).toBeGreaterThan(0);
   expect(height).toBeGreaterThan(0);
   return page.screenshot({ path: file, clip: { x, y, width, height }, animations: 'disabled' });
+}
+
+/** 本用例自己建的临时配置目录统一送回收站，不永久删除。 */
+function recycleDir(dir: string): void {
+  const escaped = dir.replace(/'/g, "''");
+  const script = [
+    'Add-Type -AssemblyName Microsoft.VisualBasic',
+    `if (Test-Path -LiteralPath '${escaped}' -PathType Container) {`,
+    `  [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory('${escaped}', [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs, [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin)`,
+    '}',
+  ].join('\n');
+  execFileSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-EncodedCommand',
+      Buffer.from(script, 'utf16le').toString('base64'),
+    ],
+    { stdio: 'ignore' },
+  );
 }
 
 test('输入框下写清没点名时发给谁，点「改」跳到设置那一行，改了默认框下跟着换名字', async () => {
@@ -163,5 +189,109 @@ test('输入框下写清没点名时发给谁，点「改」跳到设置那一�
     expect(shots.get('框下light')?.equals(shots.get('框下dark') ?? Buffer.alloc(0))).toBe(false);
   } finally {
     await electronApp.close();
+  }
+});
+
+test('没成员回话时不出现排队条', async () => {
+  test.setTimeout(240_000);
+  const { electronApp, page } = await launchApp();
+  try {
+    await seed(page);
+    const composer = page.getByRole('textbox', { name: '消息输入框' });
+    const queue = page.locator('[data-kind="queue"]');
+
+    // 没成员在回话：一条也没排着，排队条不出现
+    await expect(queue).toHaveCount(0);
+
+    // 打一句话也只直接发，不排队：排队条还是不出现
+    await composer.fill('没成员回话时发一句');
+    await expect(queue).toHaveCount(0);
+
+    // 浅深各一张：1440 宽，输入框上方没有排队条
+    mkdirSync(SHOT_DIR_QUEUE, { recursive: true });
+    for (const theme of THEMES) {
+      const label = themeLabel(theme);
+      await prepareShot({ electronApp, page, theme, width: SHOT_WIDTH });
+      await expect(queue).toHaveCount(0);
+      const shotPath = join(
+        SHOT_DIR_QUEUE,
+        '没成员回话-不出现排队条-' + label + '-' + SHOT_WIDTH + '.png',
+      );
+      await shotAround(page, [page.locator('.composer')], shotPath);
+      console.log('[截图] ' + shotPath);
+    }
+  } finally {
+    await electronApp.close();
+  }
+});
+
+test('点名不在岗成员时框下说清没人接，带去分工规则，不提示成员还在回话', async () => {
+  test.setTimeout(240_000);
+  const root = mkdtempSync(join(tmpdir(), 'chat-offduty-'));
+  const file = join(root, '派活配置.json');
+  writeFileSync(
+    file,
+    JSON.stringify({
+      说明: '不在岗点名测试配置：Marvis 不在岗',
+      成员注册表: { 在岗: { feng: true, marvis: false } },
+    }),
+    'utf8',
+  );
+  let app: Awaited<ReturnType<typeof launchApp>>['electronApp'] | undefined;
+  try {
+    const launched = await launchApp({ env: { FENG_DISPATCH_CONFIG: file } });
+    app = launched.electronApp;
+    const { page } = launched;
+    await expect(page.locator(CONNECTED)).toBeVisible();
+    await groups(page, {
+      op: 'createGroup',
+      id: 'g-offduty',
+      name: '不在岗点名群',
+      members: [FAKE, OFF_DUTY],
+    });
+    await groups(page, { op: 'switchGroup', groupId: 'g-offduty' });
+    await groups(page, {
+      op: 'createSession',
+      id: 's-offduty',
+      groupId: 'g-offduty',
+      appTitle: '不在岗点名对话',
+    });
+    await expect(page.getByRole('heading', { name: '不在岗点名群' })).toBeVisible();
+
+    const composer = page.getByRole('textbox', { name: '消息输入框' });
+    const dialog = page.getByRole('dialog', { name: '设置' });
+
+    // 点名不在岗成员：框下写清没人接，带去分工规则，不提示「成员还在回话」
+    await composer.fill('@Marvis');
+    await expect(hintOf(page)).toContainText('@Marvis 不在岗，发出去没人接');
+    await expect(hintOf(page).getByRole('button', { name: '去分工规则' })).toBeVisible();
+    await expect(hintOf(page)).not.toContainText('成员还在回话');
+
+    // 点「去分工规则」：设置打开，分工规则那一行在视口里
+    await hintOf(page).getByRole('button', { name: '去分工规则' }).click();
+    await expect(dialog).toBeVisible();
+    const rulesRow = page.locator('[data-settings-key="dispatch.rules"]');
+    await expect(rulesRow).toBeInViewport();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+
+    // 浅深各一张：1440 宽，输入框下「@Marvis 不在岗，发出去没人接 去分工规则」
+    mkdirSync(SHOT_DIR_QUEUE, { recursive: true });
+    for (const theme of THEMES) {
+      const label = themeLabel(theme);
+      await prepareShot({ electronApp: launched.electronApp, page, theme, width: SHOT_WIDTH });
+      // 关掉点名浮层再拍：只留框下这句
+      await composer.press('Escape');
+      await expect(hintOf(page)).toContainText('@Marvis 不在岗，发出去没人接');
+      const shotPath = join(
+        SHOT_DIR_QUEUE,
+        '不在岗点名-没人接-' + label + '-' + SHOT_WIDTH + '.png',
+      );
+      await shotAround(page, [page.locator('.composer')], shotPath);
+      console.log('[截图] ' + shotPath);
+    }
+  } finally {
+    if (app) await app.close();
+    recycleDir(root);
   }
 });
