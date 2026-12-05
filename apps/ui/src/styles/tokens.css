@@ -54,6 +54,8 @@
   );
 
   --measure-text: 480px;
+  /* 「回到这句之前」收起的一行：左边让出名字槽（64）加一条间距，和正文列对齐。 */
+  --entry-fold-indent: calc(64px + var(--space-4));
 
   --focus-ring-width: 2px;
   --focus-ring-offset: 2px;

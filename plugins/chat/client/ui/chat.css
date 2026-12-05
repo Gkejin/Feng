@@ -395,7 +395,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: var(--space-3) 0 var(--space-3) calc(64px + var(--space-4));
+  padding: var(--space-3) 0 var(--space-3) var(--entry-fold-indent);
 }
 
 /* 展开来看的收起内容：整行压淡，成员已不再记得；字仍要读得清，不再往下压。 */
