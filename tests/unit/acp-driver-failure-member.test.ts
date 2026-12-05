@@ -88,10 +88,31 @@ describe('ACP 命令失败的兜底事件带真实成员号', () => {
     expect(event?.payload['level']).toBe('warn');
     const messageValue = event?.payload['message'];
     const message = typeof messageValue === 'string' ? messageValue : '';
-    expect(message).toContain('起会话失败');
-    expect(message).toContain('member-42');
-    expect(message).toContain('sess-failure');
-    expect(message).toContain('x-unhandled-op');
+    // 兜底接的是所有 ACP 命令，日志里要写清是哪条命令失败，不一律叫「起会话失败」。
+    expect(message).toContain(
+      'ACP 命令失败（x-unhandled-op）：成员 member-42，会话 sess-failure：',
+    );
+    await driver.dispose();
+  });
+
+  it('发话命令失败时日志写的是发话那条命令名', async () => {
+    const { driver, logs, emit } = harness();
+    emit('acp/command', {
+      type: 'acp/command',
+      pluginId: 'dispatch',
+      targetPluginId: 'acp-driver',
+      op: 'prompt',
+      memberId: 'member-7',
+      sessionId: 'sess-prompt',
+    });
+
+    // 会话起不来（这里的成员进程被故意设成起不来），失败从发话这条命令上冒出来。
+    await expect.poll(() => logs().length).toBe(1);
+
+    const messageValue = logs()[0]?.payload['message'];
+    const message = typeof messageValue === 'string' ? messageValue : '';
+    expect(message).toContain('ACP 命令失败（prompt）：成员 member-7，会话 sess-prompt：');
+    expect(message).not.toContain('起会话失败');
     await driver.dispose();
   });
 });

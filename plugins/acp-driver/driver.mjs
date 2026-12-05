@@ -2088,7 +2088,13 @@ export function createAcpDriver(ctx, resources, options = {}) {
         const reason = (error instanceof Error ? error.message : String(error))
           .replace(/\s+/g, ' ')
           .trim();
-        log('warn', `起会话失败：成员 ${memberId}，会话 ${sessionId}：${reason}`);
+        // 兜底接的是所有 ACP 命令，日志得写明是哪条命令失败，别一律叫「起会话失败」。
+        const commandName =
+          typeof record['op'] === 'string' && record['op'] !== '' ? record['op'] : '未知命令';
+        log(
+          'warn',
+          `ACP 命令失败（${commandName}）：成员 ${memberId}，会话 ${sessionId}：${reason}`,
+        );
         emit(MEMBER_ATTENTION_EVENT, {
           type: MEMBER_ATTENTION_EVENT,
           pluginId: PLUGIN_ID,
