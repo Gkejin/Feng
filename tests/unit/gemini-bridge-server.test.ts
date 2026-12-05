@@ -11,6 +11,14 @@ import { createPluginCapabilities } from '../../apps/base/src/kernel/capabilitie
 const PLUGIN_DIR = fileURLToPath(new URL('../../plugins/gemini-bridge/', import.meta.url));
 const bridgeIndexUrl = new URL('../../plugins/gemini-bridge/server/index.mjs', import.meta.url)
   .href;
+const connectorConfigUrl = new URL(
+  '../../plugins/gemini-bridge/connector/config.mjs',
+  import.meta.url,
+).href;
+/** 假连接器要报当前版本，否则会被插件当成旧连接器；动态导入避开 TS 对 .mjs 的声明检查。 */
+const CONNECTOR_VERSION: string = (
+  (await import(connectorConfigUrl)) as { CONNECTOR_VERSION: string }
+).CONNECTOR_VERSION;
 
 /** 插件数据目录：基座下发 resources.dataDir 时就是 <数据>/设置/插件数据/gemini-bridge。 */
 function pluginDataDirOf(saveDir: string): string {
@@ -86,6 +94,7 @@ interface ConnectorSnapshot {
   readonly connected: boolean;
   readonly problem: string;
   readonly version: string;
+  readonly connectorVersion: string;
 }
 
 interface FakeConnector {
@@ -255,7 +264,12 @@ describe('Gemini 桥接插件后端：连接器状态探针', () => {
     const address = blocker.address();
     const port = typeof address === 'object' && address !== null ? address.port : 0;
     try {
-      const { harness } = await applyPlugin({ port });
+      // 探针先读口令：没口令就按 no-token 处理、不去撞端口；
+      // 先落盘口令，这轮探针才会真的去问连接器、认出端口被别的程序占着。
+      const saveDir = mkdtempSync(join(tmpdir(), 'gemini-bridge-busy-'));
+      mkdirSync(join(saveDir, '.连接器'), { recursive: true });
+      writeFileSync(tokenFileOf(saveDir), 'c'.repeat(64));
+      const { harness } = await applyPlugin({ port, saveDir });
       const receipt = await waitStatus(harness, { problem: 'port-busy' });
       expect(receipt['connection']).toBe('never');
       expect(receipt['host']).toBe('');
@@ -270,6 +284,7 @@ describe('Gemini 桥接插件后端：连接器状态探针', () => {
       connected: true,
       problem: '',
       version: '2.0.0',
+      connectorVersion: CONNECTOR_VERSION,
     });
     try {
       const { harness } = await applyPlugin({ port: connector.port, saveDir });
@@ -290,6 +305,7 @@ describe('Gemini 桥接插件后端：连接器状态探针', () => {
       connected: true,
       problem: 'not-logged-in',
       version: '2.0.0',
+      connectorVersion: CONNECTOR_VERSION,
     });
     try {
       const { harness } = await applyPlugin({ port: connector.port, saveDir });
@@ -306,6 +322,7 @@ describe('Gemini 桥接插件后端：连接器状态探针', () => {
       connected: true,
       problem: '',
       version: '2.0.0',
+      connectorVersion: CONNECTOR_VERSION,
     });
     try {
       const first = await applyPlugin({ port: connector.port, saveDir });
@@ -330,11 +347,17 @@ describe('Gemini 桥接插件后端：连接器状态探针', () => {
       connected: false,
       problem: '',
       version: '1.0.0',
+      connectorVersion: CONNECTOR_VERSION,
     });
     try {
       const { harness } = await applyPlugin({ port: connector.port, saveDir });
       await waitStatus(harness, { connection: 'never' });
-      connector.setStatus({ connected: true, problem: '', version: '1.1.0' });
+      connector.setStatus({
+        connected: true,
+        problem: '',
+        version: '1.1.0',
+        connectorVersion: CONNECTOR_VERSION,
+      });
       const deadline = Date.now() + 5000;
       while (Date.now() <= deadline) {
         const active = statusReceipts(harness).filter((r) => r['requestId'] === '');
@@ -386,10 +409,11 @@ interface BridgePathsModule {
 }
 
 describe('Gemini 桥接插件后端：扩展目录与引导文件位置', () => {
-  it('扩展目录跟着插件数据目录走：设置/插件数据/gemini-bridge/扩展', async () => {
+  it('扩展目录跟着风的数据文件夹走：设置/插件数据/gemini-bridge/扩展', async () => {
     const mod = (await import(bridgeIndexUrl)) as BridgePathsModule;
-    const dataDir = join('/home/u', '数据', '设置', '插件数据', 'gemini-bridge');
-    expect(mod.extensionDirOf(dataDir, '/home/u/Documents/Gemini').replace(/\\/g, '/')).toBe(
+    // 第一参是风的数据文件夹根；扩展落在 <数据>/设置/插件数据/gemini-bridge/扩展。
+    const dataFolder = join('/home/u', '数据');
+    expect(mod.extensionDirOf(dataFolder, '/home/u/Documents/Gemini').replace(/\\/g, '/')).toBe(
       '/home/u/数据/设置/插件数据/gemini-bridge/扩展',
     );
     expect(mod.extensionDirOf('', '/home/u/Documents/Gemini').replace(/\\/g, '/')).toBe(
