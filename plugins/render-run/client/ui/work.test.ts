@@ -106,6 +106,21 @@ describe('执行条摘要', () => {
     });
   });
 
+  it('提问那步：摘要跟展开后的步骤标签用同一个词', () => {
+    const title = '要不要接着跑全部测试？';
+    for (const approval of ['pending', 'rejected'] as const) {
+      const asking = item({
+        id: `q-${approval}`,
+        role: 'tool_call',
+        text: title,
+        detail: { kind: 'question', status: 'pending', approval },
+      });
+      expect(describeWork(work([asking]), false).summary).toBe(
+        `${stepStateText(stepOf(asking))}：${title}`,
+      );
+    }
+  });
+
   it('不再回话但有步骤没做完：停下了', () => {
     const halfway = item({
       id: 't5',
@@ -135,8 +150,27 @@ describe('执行条摘要', () => {
       },
     });
     const view = describeWork(work([edited], plan), false);
-    expect(view.summary).toBe('做完了，动了 1 个文件，可回退');
+    expect(view.summary).toBe('做完了，动了 1 个文件');
     expect([view.done, view.total]).toEqual([2, 3]);
+  });
+
+  it('做完只说查得到的影响：跑过命令也算，动过文件就报数', () => {
+    const ran = item({
+      id: 'c1',
+      role: 'tool_call',
+      text: 'pnpm build',
+      detail: { kind: 'execute', status: 'completed' },
+    });
+    expect(describeWork(work([ran]), false).summary).toBe('做完了，共 1 步，跑了 1 条命令');
+    const edited = item({
+      id: 'c2',
+      role: 'tool_call',
+      text: '改文件',
+      detail: { kind: 'edit', status: 'completed', locations: [{ path: 'docs/a.md' }] },
+    });
+    expect(describeWork(work([edited, ran]), false).summary).toBe(
+      '做完了，动了 1 个文件，跑了 1 条命令',
+    );
   });
 });
 
@@ -210,6 +244,9 @@ describe('S18 三档确定性标记', () => {
     expect(planStateText('pending', false)).toBe('排队');
     expect(planStateText('pending', true)).toBe('没做');
     expect(planStateText('completed', true)).toBe('成功');
+    expect(planStateText('failed', false)).toBe('失败');
+    expect(planStateText('cancelled', false)).toBe('已取消');
+    expect(planStateText('weird', false)).toBe('状态没取到');
   });
 });
 
@@ -262,7 +299,8 @@ describe('S19 执行条整理', () => {
       ]),
       false,
     );
-    expect(changed.summary).toContain('可回退');
+    expect(changed.summary).toBe('做完了，动了 1 个文件');
+    expect(changed.summary).not.toContain('撤回');
     const clean = describeWork(
       work([
         item({
@@ -279,6 +317,25 @@ describe('S19 执行条整理', () => {
 });
 
 describe('每一步的证据', () => {
+  it('终端编号不上界面：只带编号时拿原始输出顶上', () => {
+    const step = stepOf(
+      item({
+        id: 't10',
+        role: 'tool_call',
+        text: '跑命令',
+        detail: {
+          kind: 'execute',
+          status: 'completed',
+          content: [{ type: 'terminal', terminalId: 'term-1' }],
+          rawOutput: 'hello',
+        },
+      }),
+    );
+    expect(step.output).toBe('hello');
+    expect(step.output).not.toContain('term-1');
+    expect(step.output).not.toContain('终端');
+  });
+
   it('命令取原始入参；有正文就只看正文，原始输出不重复摆', () => {
     const step = stepOf(
       item({
