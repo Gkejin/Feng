@@ -137,6 +137,11 @@ export const RETIRED_NAMES = Object.freeze({
   可撤销: '可撤回',
   记为记忆: '存进记忆',
   回到列表: '返回列表',
+  换个参数: '换个命令',
+  换个路径: '换个位置',
+  放附件: '添加附件',
+  可回退: '可撤回',
+  从这句分出去: '从这句分出新对话',
 });
 
 const ALIAS_LIST = /(aliases|keywords)\s*:\s*\[/;
