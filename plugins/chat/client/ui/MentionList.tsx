@@ -7,16 +7,16 @@ import { Icon, Popover, sealText, type MemberLook } from '@host';
 import { MENTION_ALL, mentionToken } from './mention-token';
 import { filterMentionChoices, type MentionChoice } from './useMentionList';
 
-/** 一次最多列这么多个成员，再多就接着打字缩小范围；「所有成员」那行另算。 */
+/** 一次最多列这么多个成员，再多就接着打字缩小范围；「所有人」那行另算。 */
 const SHOWN = 8;
 /** 光标前是「@」加一串不带空格的字、@ 在开头或空白后面才弹：邮箱里的 @ 不算。 */
 const TRIGGER = /(?:^|\s)@([^\s@]*)$/u;
-/** 「所有成员」那行：筛的时候和成员一样，按名字和插进框里的字比。 */
-const EVERYONE = { id: MENTION_ALL, label: '所有成员' } as const;
+/** 「所有人」那行：叫法和插进框里的字是同一个，筛的时候和成员一样按名字比。 */
+const EVERYONE = { id: MENTION_ALL, label: MENTION_ALL } as const;
 
 type LookOf = (memberId: string) => MemberLook;
 
-/** 一行的样子：印章、名字，不在岗的标出来；「所有成员」带上插进框里的字。两份名单共用。 */
+/** 一行的样子：印章、名字，不在岗的标出来。两份名单共用。 */
 function MentionFace({
   choice,
   lookOf,
@@ -31,7 +31,6 @@ function MentionFace({
           全
         </span>
         {EVERYONE.label}
-        <span className="mention-id">@{MENTION_ALL}</span>
       </>
     );
   }
@@ -48,7 +47,7 @@ function MentionFace({
 
 interface Row {
   readonly token: string;
-  /** null 是「所有成员」那行。 */
+  /** null 是「所有人」那行。 */
   readonly choice: MentionChoice | null;
   readonly off: boolean;
 }

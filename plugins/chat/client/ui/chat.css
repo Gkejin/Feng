@@ -755,14 +755,6 @@ button.attachment-chip:hover {
   line-height: var(--leading-label);
 }
 
-.mention-id {
-  margin-left: auto;
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
-  color: var(--c-fg-subtle);
-}
-
 /* 打「@」弹出的点名名单：和 @ 按钮同样的行，从输入区上方弹出，挑中的那行底色加深。 */
 .mention-picker {
   width: min(280px, var(--radix-popover-content-available-width, 280px));
