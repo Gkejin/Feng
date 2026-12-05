@@ -366,6 +366,14 @@ export interface Handshake {
   readonly startModeReason?: string;
   /** 上次可用配置的写入时间（ISO）；老基座不带这项时按空串处理。 */
   readonly lastGoodAt?: string;
+  /** 这次开库从备份恢复过才带上；没恢复或老基座不带这项。 */
+  readonly storeRecovery?: StoreRecovery | null;
+}
+
+/** 开库时从备份恢复的结果：哪份备份顶了上来、什么时候恢复的。 */
+export interface StoreRecovery {
+  readonly restoredFrom: string;
+  readonly at: number;
 }
 
 export interface HostStatus {
@@ -385,6 +393,8 @@ export interface HostStatus {
   readonly startModeSwitch: StartModeSwitch | null;
   /** 基座没握手就退出时从阶段文件读到的失败；没有或读坏时为 null。 */
   readonly startupFailure: StartupFailure | null;
+  /** 基座这次开库从备份恢复过时带备份路径和时刻；没恢复或老基座不带这项时为 null。 */
+  readonly storeRecovery: StoreRecovery | null;
 }
 
 export const HANDSHAKE_MESSAGE_TYPE = 'handshake';
@@ -441,6 +451,7 @@ export function parseHandshakeMessage(value: unknown): HandshakeMessage | null {
   const startModeReason =
     typeof record['startModeReason'] === 'string' ? record['startModeReason'] : undefined;
   const lastGoodAt = typeof record['lastGoodAt'] === 'string' ? record['lastGoodAt'] : undefined;
+  const storeRecovery = parseStoreRecovery(record['storeRecovery']);
   return {
     type: HANDSHAKE_MESSAGE_TYPE,
     version,
@@ -450,7 +461,22 @@ export function parseHandshakeMessage(value: unknown): HandshakeMessage | null {
     ...(skippedPlugins !== undefined ? { skippedPlugins } : {}),
     ...(startModeReason !== undefined ? { startModeReason } : {}),
     ...(lastGoodAt !== undefined ? { lastGoodAt } : {}),
+    ...(storeRecovery !== undefined ? { storeRecovery } : {}),
   };
+}
+
+/** 恢复结果只认 { restoredFrom: 非空字符串, at: 有限数字 }；缺项或坏形状整份当作没带。 */
+function parseStoreRecovery(value: unknown): StoreRecovery | undefined {
+  if (typeof value !== 'object' || value === null) {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const restoredFrom = record['restoredFrom'];
+  const at = record['at'];
+  if (!isNonEmptyString(restoredFrom) || typeof at !== 'number' || !Number.isFinite(at)) {
+    return undefined;
+  }
+  return { restoredFrom, at };
 }
 
 export interface SlotSource {
