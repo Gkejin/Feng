@@ -137,7 +137,7 @@ function expireDeadlineOf(row, taskMerge) {
 }
 
 function mergeNotice(fileCount, deadline) {
-  return `已将 ${fileCount} 个文件的改动并回原项目。撤销截止 ${formatTime(deadline)}，如果在此之前原项目有新的版本记录，就无法撤销。`;
+  return `已将 ${fileCount} 个文件的改动并回原项目。撤回截止 ${formatTime(deadline)}，如果在此之前原项目有新的版本记录，就无法撤回。`;
 }
 
 export default async function apply(ctx, resources) {
@@ -152,7 +152,7 @@ export default async function apply(ctx, resources) {
     typeof store.updateUndo !== 'function' ||
     typeof store.markUndoByWorktree !== 'function'
   ) {
-    throw new Error('工作副本功能缺少撤销记录服务，暂时不可用，请重启风试试');
+    throw new Error('工作副本功能缺少撤回记录服务，暂时不可用，请重启风试试');
   }
 
   // 基座把受控执行和作用域文件接口都放在入口参数里；缺一个就不加载插件。
@@ -440,13 +440,13 @@ export default async function apply(ctx, resources) {
       return entry.reason || '这个恢复点已经失效';
     }
     if (row.status !== 'active') {
-      return '这个工作副本已生效或已放弃，不能从这里撤销';
+      return '这个工作副本已生效或已放弃，不能从这里撤回';
     }
     if (now >= entry.deadline) {
-      return '已过撤销窗口，请从版本历史另找路';
+      return '已过撤回窗口，请从版本历史另找路';
     }
     if (checkpoint === null) {
-      return '恢复点元数据损坏，不能撤销';
+      return '恢复点元数据损坏，不能撤回';
     }
     return '';
   };
@@ -458,10 +458,10 @@ export default async function apply(ctx, resources) {
       throw new Error(problem);
     }
     if (await worktreeHasConflicts(row.worktreePath)) {
-      throw new Error('这个工作副本里有改动重叠还没处理，暂时不能撤销');
+      throw new Error('这个工作副本里有改动重叠还没处理，暂时不能撤回');
     }
     if (!(await gitTreeExists(row.worktreePath, checkpoint.tree))) {
-      throw new Error('这个恢复点对应的历史记录已经不在了，无法撤销');
+      throw new Error('这个恢复点对应的历史记录已经不在了，无法撤回');
     }
     const currentTree = await snapshotWorktree(row.worktreePath);
     const files = await diffWorktreeTrees(row.worktreePath, checkpoint.tree, currentTree);
@@ -493,12 +493,12 @@ export default async function apply(ctx, resources) {
     }
     const row = store.getById(entry.worktreeId);
     if (row === null) {
-      emitState('undoCheckpoint', ['工作副本已删除，这个恢复点不能撤销']);
+      emitState('undoCheckpoint', ['工作副本已删除，这个恢复点不能撤回']);
       return;
     }
     const expectedCurrentTree = str(payload['expectedCurrentTree']);
     if (expectedCurrentTree === '') {
-      emitState('undoCheckpoint', ['缺少预览时的版本校验，请先预览再撤销']);
+      emitState('undoCheckpoint', ['没有预览时的版本记录，先点「预览回到这里」再撤回']);
       return;
     }
     let preview;
@@ -513,7 +513,7 @@ export default async function apply(ctx, resources) {
       return;
     }
     if (preview.expectedCurrentTree !== expectedCurrentTree) {
-      emitState('undoCheckpoint', ['文件已被改过，撤销会覆盖新改动，已拒绝']);
+      emitState('undoCheckpoint', ['文件后来又被改过，撤回会盖掉新改动，这次没撤回']);
       return;
     }
     const checkpoint = toCheckpointItem(entry);
@@ -536,7 +536,7 @@ export default async function apply(ctx, resources) {
         entryId: entry.id,
         reason: decision.reason,
       });
-      emitState('undoCheckpoint', [], null, null, '撤销没成：审批没通过，文件保持原样');
+      emitState('undoCheckpoint', [], null, null, '没能撤回：审批没通过，文件保持原样');
       return;
     }
     try {
@@ -546,7 +546,7 @@ export default async function apply(ctx, resources) {
         return;
       }
       if (checked.expectedCurrentTree !== expectedCurrentTree) {
-        emitState('undoCheckpoint', ['文件已被改过，撤销会覆盖新改动，已拒绝']);
+        emitState('undoCheckpoint', ['文件后来又被改过，撤回会盖掉新改动，这次没撤回']);
         return;
       }
       await restoreWorktreeCheckpoint(row.worktreePath, checkpoint.tree);
@@ -575,7 +575,7 @@ export default async function apply(ctx, resources) {
       [],
       null,
       null,
-      `已回到恢复点：${checkpoint.label}，共撤销 ${preview.files.length} 个文件`,
+      `已回到恢复点：${checkpoint.label}，共撤回 ${preview.files.length} 个文件`,
     );
   };
 
@@ -867,11 +867,11 @@ export default async function apply(ctx, resources) {
     try {
       rows = store.list();
     } catch (error) {
-      emitState('expire', [`撤销期检查跳过：工作副本表读不出来（${messageOf(error)}）`]);
+      emitState('expire', [`撤回期检查跳过：工作副本表读不出来（${messageOf(error)}）`]);
       return { removed, errors };
     }
     if (!Array.isArray(rows)) {
-      emitState('expire', ['撤销期检查跳过：工作副本表读出来不是一个列表']);
+      emitState('expire', ['撤回期检查跳过：工作副本表读出来不是一个列表']);
       return { removed, errors };
     }
     // 合并走任务中心那批老登记停在 active、没写 mergedAt，只看登记状态够不着；
@@ -926,7 +926,7 @@ export default async function apply(ctx, resources) {
         }
         store.markUndoByWorktree(row.id, {
           state: 'stale',
-          reason: '撤销期已过，工作副本已自动删除',
+          reason: '撤回期已过，工作副本已自动删除',
         });
         store.remove(row.id);
         removed.push(directory);
@@ -944,7 +944,7 @@ export default async function apply(ctx, resources) {
         errors,
         null,
         null,
-        removed.length > 0 ? `已自动清掉 ${removed.length} 个过了撤销期的工作副本` : '',
+        removed.length > 0 ? `已自动清掉 ${removed.length} 个过了撤回期的工作副本` : '',
       );
     }
     return { removed, errors };
@@ -959,7 +959,7 @@ export default async function apply(ctx, resources) {
     const deadline = undoDeadlineOf(row);
     if (row.status === 'merged' && deadline !== null && Date.now() < deadline) {
       emitState('remove', [
-        `改动生效后 24 小时内还可以撤销，暂时不能删除工作副本；撤销截止 ${formatTime(deadline)}`,
+        `改动生效后 24 小时内还可以撤回，暂时不能删除工作副本；撤回截止 ${formatTime(deadline)}`,
       ]);
       return;
     }
@@ -1117,7 +1117,7 @@ export default async function apply(ctx, resources) {
       conflicts: [],
       stat: '',
       files: [],
-      message: `已撤销这次生效的改动，原项目已退回到并回前的版本（${result.head}）`,
+      message: `已撤回这次生效的改动，原项目已退回到并回前的版本（${result.head}）`,
     });
   };
 
@@ -1129,12 +1129,12 @@ export default async function apply(ctx, resources) {
     const id = str(payload['id']);
     const entry = id === '' ? null : store.getUndo(id);
     if (entry === null) {
-      emitState('undoWrite', ['找不到这条撤销记录']);
+      emitState('undoWrite', ['找不到这条撤回记录']);
       return;
     }
     const row = store.getById(entry.worktreeId);
     if (row === null) {
-      emitState('undoWrite', ['工作副本已删除，这条记录不能撤销']);
+      emitState('undoWrite', ['工作副本已删除，这条记录不能撤回']);
       return;
     }
     const validate = async () =>
@@ -1170,7 +1170,7 @@ export default async function apply(ctx, resources) {
           path: entry.path,
           reason: decision.reason,
         });
-        emitState('undoWrite', [], null, null, '撤销没成：审批没通过，文件保持原样');
+        emitState('undoWrite', [], null, null, '没能撤回：审批没通过，文件保持原样');
         return;
       }
       // 批准到执行之间用户可能又改了文件，执行前再核一次，不能拿旧哈希覆盖新内容。
@@ -1186,7 +1186,7 @@ export default async function apply(ctx, resources) {
     } else {
       await fs.writeTextAtomic(entry.path, entry.beforeText);
     }
-    store.updateUndo(entry.id, { state: 'undone', reason: '已撤销', undoneAt: Date.now() });
+    store.updateUndo(entry.id, { state: 'undone', reason: '已撤回', undoneAt: Date.now() });
     audit(entry.taskId, `wt-undo-${entry.id}`, 'path', {
       action: 'worktree_undo',
       entryId: entry.id,
@@ -1195,7 +1195,7 @@ export default async function apply(ctx, resources) {
       beforeHash: entry.beforeHash,
       afterHash: entry.afterHash,
     });
-    emitState('undoWrite', [], null, null, `已撤销：${entry.relativePath}`);
+    emitState('undoWrite', [], null, null, `已撤回：${entry.relativePath}`);
   };
 
   /** 越界披露才用无作用域的受控文件句柄；副本内的写入一律走 ctx.fs(scope)。 */
@@ -1230,7 +1230,7 @@ export default async function apply(ctx, resources) {
       reversible: true,
       why: '这次修改会改到工作副本以外的文件，需要提前告知并经你确认后再执行',
       ifNot: '不提前确认就直接保存，可能会改到工作副本以外的文件',
-      alternative: '撤销方式：这次越界写入不进撤回中心，需按审批记录手工处理，别自动猜用户文件',
+      alternative: '撤回方式：这次越界写入不进撤回中心，需按审批记录手工处理，别自动猜用户文件',
       sessionSkipAvailable: false,
     };
     ctx.emit(APPROVAL_COMMAND_EVENT, {
@@ -1340,7 +1340,7 @@ export default async function apply(ctx, resources) {
         snapshotTooLarge(beforeText)
       ) {
         emitState('write', [
-          '目标文件不是可留快照的纯文本或超过 256 KB，这次没写；不能留假撤销记录',
+          '目标文件不是可留快照的纯文本或超过 256 KB，这次没写；不能留假撤回记录',
         ]);
         return;
       }
@@ -1352,7 +1352,7 @@ export default async function apply(ctx, resources) {
         .writeText(target, text)
         .then(() => readCurrentText(row, target));
       if (afterText === null) {
-        emitState('write', ['文件写完读不回来，没留下撤销快照']);
+        emitState('write', ['文件写完读不回来，没留下撤回快照']);
         return;
       }
       const { kind, risk } = classifyWrite(beforeText);
@@ -1542,7 +1542,7 @@ export default async function apply(ctx, resources) {
       : (callback, ms) => globalThis.setInterval(callback, ms);
   const expireTimer = setExpireTimer(() => {
     void expireMergedWorktrees().catch((error) => {
-      emitState('expire', [`撤销期检查失败：${messageOf(error)}`]);
+      emitState('expire', [`撤回期检查失败：${messageOf(error)}`]);
     });
   }, EXPIRE_CHECK_MS);
   ctx.effect(

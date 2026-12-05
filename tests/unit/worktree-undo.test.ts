@@ -308,7 +308,7 @@ describe('工作副本撤销快照', () => {
       reason: '',
     });
     expect(undo.canUndoWrite({ entry, row, currentText: '用户改过' }).reason).toContain(
-      '文件已被改过',
+      '文件后来又被改过',
     );
     expect(undo.canUndoWrite({ entry, row, currentText: null }).reason).toContain('文件已经不在了');
     expect(
@@ -414,7 +414,7 @@ describe('工作副本撤销快照', () => {
 
     writeFileSync(target, '用户后来改的版本\n', 'utf8');
     await harness.command({ op: 'undoWrite', id: entry.id });
-    expect(harness.states('undoWrite').at(-1)?.errors.join('\n')).toContain('文件已被改过');
+    expect(harness.states('undoWrite').at(-1)?.errors.join('\n')).toContain('文件后来又被改过');
     expect(readFileSync(target, 'utf8')).toBe('用户后来改的版本\n');
 
     await harness.command({
@@ -665,7 +665,9 @@ describe('工作副本撤销快照', () => {
       id: checkpoint.id,
       expectedCurrentTree: preview!.expectedCurrentTree,
     });
-    expect(harness.states('undoCheckpoint').at(-1)?.errors.join('\n')).toContain('文件已被改过');
+    expect(harness.states('undoCheckpoint').at(-1)?.errors.join('\n')).toContain(
+      '文件后来又被改过',
+    );
     expect(harness.approvalCards()).toEqual([]);
     expect(readFileSync(target, 'utf8')).toBe('预览后别人又改\n');
   }, 30_000);
@@ -870,7 +872,7 @@ describe('工作副本撤销快照', () => {
             risk: 'danger',
             state: 'available',
             reason: '',
-            impact: '撤销会删除本次新建的文件',
+            impact: '撤回会删除本次新建的文件',
             beforePreview: '',
             afterPreview: 'v1',
             createdAt: 1,
@@ -878,12 +880,12 @@ describe('工作副本撤销快照', () => {
             undoneAt: null,
           },
         ],
-        notice: '已撤销',
+        notice: '已撤回',
       },
     };
     const parsed = parseWorktreesStateEvent(event);
     expect(parsed?.state.undoHistory?.[0]?.label).toBe('新建 src/a.ts');
-    expect(parsed?.state.notice).toBe('已撤销');
+    expect(parsed?.state.notice).toBe('已撤回');
     expect(
       parseWorktreesStateEvent({ ...event, state: { ...event.state, undoHistory: [{}] } }),
     ).toBeNull();

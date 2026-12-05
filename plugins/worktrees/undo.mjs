@@ -135,12 +135,12 @@ export function undoLabel(entry) {
 
 export function undoImpact(entry) {
   if (entry.kind === 'create') {
-    return '撤销会删除本次新建的文件，回到没有这个文件的状态';
+    return '撤回会删除本次新建的文件，回到没有这个文件的状态';
   }
   if (entry.kind === 'delete') {
-    return '撤销会恢复本次删除的文件';
+    return '撤回会恢复本次删除的文件';
   }
-  return '撤销会用写入前的版本覆盖当前文件，当前内容会被替换';
+  return '撤回会用写入前的版本覆盖当前文件，当前内容会被替换';
 }
 
 /**
@@ -149,22 +149,22 @@ export function undoImpact(entry) {
  */
 export function canUndoWrite({ entry, row, currentText, now = Date.now() }) {
   if (entry.state !== 'available') {
-    return { ok: false, reason: entry.reason || '这条撤销记录已经失效' };
+    return { ok: false, reason: entry.reason || '这条撤回记录已经失效' };
   }
   if (row.status !== 'active') {
-    return { ok: false, reason: '工作副本已并回或放弃，改动已不在副本里，不能从这里撤销' };
+    return { ok: false, reason: '工作副本已并回或放弃，改动已不在副本里，不能从这里撤回' };
   }
   if (now >= entry.deadline) {
-    return { ok: false, reason: '已过撤销窗口，请从版本历史另找路' };
+    return { ok: false, reason: '已过撤回窗口，请从版本历史另找路' };
   }
   if (!isInside(row.worktreePath, entry.path)) {
-    return { ok: false, reason: '撤销记录的路径不在当前工作副本内' };
+    return { ok: false, reason: '撤回记录的路径不在当前工作副本内' };
   }
   if (currentText === null) {
-    return { ok: false, reason: '文件已经不在了，不能撤销' };
+    return { ok: false, reason: '文件已经不在了，不能撤回' };
   }
   if (sha256(currentText) !== entry.afterHash) {
-    return { ok: false, reason: '文件已被改过，撤销会覆盖别人的改动，已拒绝' };
+    return { ok: false, reason: '文件后来又被改过，撤回会盖掉新改动，这次没撤回' };
   }
   return { ok: true, reason: '' };
 }
@@ -183,8 +183,8 @@ export function buildUndoApprovalCard(entry, row, approvalId) {
     workCopy: row.worktreePath,
     reversible: true,
     why: '撤回中心要恢复成员在工作副本里的改动，可能覆盖或删除当前文件',
-    ifNot: '不批准就保留当前内容，这次撤销不执行',
-    alternative: '不撤销；先把当前文件另存一份，再从撤回中心重试',
+    ifNot: '不批准就保留当前内容，这次撤回不执行',
+    alternative: '不撤回；先把当前文件另存一份，再从撤回中心重试',
     sessionSkipAvailable: false,
   };
 }
@@ -299,9 +299,9 @@ export function buildCheckpointApprovalCard(checkpoint, row, approvalId, paths) 
     paths,
     workCopy: row.worktreePath,
     reversible: true,
-    why: `撤回中心要撤销恢复点后的 ${paths.length} 个文件，可能覆盖或删除当前内容`,
-    ifNot: '不批准就保留当前内容，这次撤销不执行',
-    alternative: '不撤销；先保存当前改动，再从撤回中心重试',
+    why: `撤回中心要撤回恢复点后的 ${paths.length} 个文件，可能覆盖或删除当前内容`,
+    ifNot: '不批准就保留当前内容，这次撤回不执行',
+    alternative: '不撤回；先保存当前改动，再从撤回中心重试',
     sessionSkipAvailable: false,
   };
 }
