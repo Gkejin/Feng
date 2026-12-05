@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
@@ -16,8 +16,16 @@ export const NOT_CONNECTED_ERROR = 'Chrome 里的 Gemini 扩展没连上：打�
 const CONNECTOR_DIR = dirname(fileURLToPath(import.meta.url));
 /** 插件自带的扩展代码：同步到稳定目录的源头，换版后由它刷新。 */
 export const SOURCE_EXTENSION_DIR = resolve(CONNECTOR_DIR, '..', 'extension');
-/** 没有风时口令和落盘的默认位置：单独跑连接器的人还照老地方用。 */
+/** 连接器版本：和 connector/client.mjs 对 MCP 报的版本一致；状态帧据此认出旧连接器。 */
+export const CONNECTOR_VERSION = '1.0.0';
+/** 找不到风的数据文件夹时，口令和落盘才回老地方。 */
 export const DEFAULT_SAVE_DIR = join(homedir(), 'Documents', 'Gemini');
+/** 打包后数据文件夹名，和 apps/shell/src/data-root.ts 同一套。 */
+export const PACKAGED_DATA_ROOT_NAME = '数据';
+/** 开发时数据文件夹名，和 apps/shell/src/data-root.ts 同一套。 */
+export const DEV_DATA_ROOT_NAME = '运行数据';
+/** 便携版「程序」文件夹名，和 apps/shell/src/portable-layout.ts 同一套。 */
+export const PROGRAM_DIR_NAME = '程序';
 /** 风的数据文件夹下面的「设置」：和 apps/shell/src/data-root.ts 同一布局。 */
 export const DATA_SETTINGS_DIR_NAME = '设置';
 /** 「设置」下面的「插件数据」，再下面按插件编号分一层。 */
@@ -53,6 +61,39 @@ export function dataFolderFromEnv(env = process.env) {
   return typeof value === 'string' && value.trim() !== '' ? resolve(value.trim()) : undefined;
 }
 
+/** 风的数据文件夹下面、这个插件自己的数据层：口令、配对、回答都落这里。 */
+export function dataFolderSaveDir(dataFolder) {
+  return join(dataFolder, DATA_SETTINGS_DIR_NAME, DATA_PLUGIN_DIR_NAME, EXTENSION_PACKAGE_NAME);
+}
+
+/**
+ * 照风找数据文件夹的同一办法补上没带 FENG_DATA_DIR 的那一路：
+ * 打包后 exe 在「程序」里，数据在上一级的 数据\；平铺版在 exe 旁边的 数据\；
+ * 开发时在仓库根目录下的 运行数据\（仓库根由连接器自身位置推）。都找不到才回 undefined。
+ * options 只给单测注入，运行时用当前的 exe 和连接器位置。
+ */
+export function findDataFolder(env = process.env, options = {}) {
+  const fromEnv = dataFolderFromEnv(env);
+  if (fromEnv !== undefined) return fromEnv;
+  const exePath = typeof options.execPath === 'string' ? options.execPath : process.execPath;
+  const exeDir = dirname(exePath);
+  if (basename(exeDir) === PROGRAM_DIR_NAME) {
+    return join(dirname(exeDir), PACKAGED_DATA_ROOT_NAME);
+  }
+  const besideExe = join(exeDir, PACKAGED_DATA_ROOT_NAME);
+  if (existsSync(besideExe)) return besideExe;
+  const connectorDir =
+    typeof options.connectorDir === 'string' ? options.connectorDir : CONNECTOR_DIR;
+  const devData = join(resolve(connectorDir, '..', '..', '..'), DEV_DATA_ROOT_NAME);
+  return existsSync(devData) ? devData : undefined;
+}
+
+/** 默认口令/落盘目录：先找风的数据文件夹，找不到才用 Documents\Gemini。 */
+export function defaultSaveDir(env = process.env, options = {}) {
+  const dataFolder = findDataFolder(env, options);
+  return dataFolder === undefined ? DEFAULT_SAVE_DIR : dataFolderSaveDir(dataFolder);
+}
+
 function firstValue(argv, flag, env, name) {
   const at = argv.indexOf(flag);
   if (at >= 0) return argv[at + 1];
@@ -76,11 +117,11 @@ export function parseConfig(argv = process.argv.slice(2), env = process.env) {
   if (!Number.isInteger(maxTabs) || maxTabs < 1) {
     throw new Error('并发数不对：' + String(maxTabsArg));
   }
-  const saveDir = saveArg === undefined ? DEFAULT_SAVE_DIR : resolve(saveArg);
-  const dataFolder = dataFolderFromEnv(env);
+  const dataFolder = findDataFolder(env);
+  const saveDir = saveArg === undefined ? defaultSaveDir(env) : resolve(saveArg);
   return {
     // 优先序：--extension-dir → 风的数据文件夹里的固定位置 → 没有风时跟口令放同一处
-    // （--save-dir 换了，配对文件也跟着走，不会两处各写一份）。
+    // （没带 FENG_DATA_DIR 也照风的办法找数据文件夹；口令、配对、回答都跟着同一个默认目录）。
     extensionDir:
       extensionArg !== undefined
         ? resolve(extensionArg)

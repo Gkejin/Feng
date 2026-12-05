@@ -4,14 +4,17 @@
  * 设置页要的连接状态从独立连接器（connector/bridge.mjs 的 /gemini-client status）问来；
  * 端口被别的程序占着又问不到连接器时报 port-busy。
  */
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 import {
+  CONNECTOR_VERSION,
   DEFAULT_PORT,
-  EXTENSION_SUBDIR_NAME,
+  DEFAULT_SAVE_DIR,
+  dataFolderExtensionDir,
+  dataFolderSaveDir,
   extensionHomeDir,
-  parseConfig,
+  findDataFolder,
   tokenPath,
 } from '../connector/config.mjs';
 
@@ -71,10 +74,10 @@ function portFromEnv(value) {
   return port >= 1 && port <= 65535 ? port : DEFAULT_PORT;
 }
 
-/** 扩展稳定目录：跟着插件数据目录走；没有数据目录时回落到口令旁边，和连接器同一口径。 */
-export function extensionDirOf(dataDir, saveDir) {
-  const trimmed = typeof dataDir === 'string' ? dataDir.trim() : '';
-  return trimmed === '' ? extensionHomeDir(saveDir) : join(trimmed, EXTENSION_SUBDIR_NAME);
+/** 扩展稳定目录：dataFolder 是风的数据文件夹；找不到时回落到口令旁边，和连接器同一口径。 */
+export function extensionDirOf(dataFolder, saveDir) {
+  const trimmed = typeof dataFolder === 'string' ? dataFolder.trim() : '';
+  return trimmed === '' ? extensionHomeDir(saveDir) : dataFolderExtensionDir(trimmed);
 }
 
 /** 引导文件位置只留纯计算；写盘由连接器负责，风这边不再改写引导文件。 */
@@ -100,12 +103,24 @@ export default function apply(ctx, resources) {
     throw new Error('gemini-bridge：resources 不是对象，定不出连接器入口和口令位置');
   }
   const connectorEntryPath = connectorEntryOf(resources['pluginDir']);
+  const dataFolder = findDataFolder(process.env);
+  const defaultSaveDir =
+    dataFolder === undefined ? DEFAULT_SAVE_DIR : dataFolderSaveDir(dataFolder);
   const saveDir =
     typeof resources['connectorSaveDir'] === 'string'
       ? resources['connectorSaveDir']
-      : parseConfig([], {}).saveDir;
+      : defaultSaveDir;
+  // 没带 FENG_DATA_DIR 时也和连接器认同一个扩展目录；显式换了 saveDir 就跟口令走。
+  const extensionDir =
+    dataFolder !== undefined && resolve(saveDir) === resolve(defaultSaveDir)
+      ? extensionDirOf(dataFolder, saveDir)
+      : extensionHomeDir(saveDir);
+  const { file: bootstrapFile } = bootstrapPaths(extensionDir);
   const tokenFile = tokenPath(saveDir);
   const scopedFs = ctx.fs({ allow: [dirname(tokenFile)] });
+  const extensionFs = ctx.fs({
+    allow: [extensionDir, dirname(bootstrapFile)],
+  });
   const port =
     typeof resources['connectorPort'] === 'number'
       ? resources['connectorPort']
@@ -116,7 +131,10 @@ export default function apply(ctx, resources) {
   // 'connector' 独立连接器在代问 / 答；'' 没人替扩展转交，端口可能被别的程序占着。
   let host = '';
   let connectorStatus = null;
+  let connectorVersion = '';
   let portBusy = false;
+  let extensionReady = false;
+  let bootstrapReady = false;
   let pollTimer = null;
   const probeSockets = new Set();
   let disposed = false;
@@ -133,14 +151,49 @@ export default function apply(ctx, resources) {
     return everConnected ? 'disconnected' : 'never';
   }
 
+  /** 占着端口的连接器版本不对：按旧连接器处理，不静默当它还在正常代问。 */
+  function isOldConnector() {
+    return connectorStatus !== null && connectorVersion !== CONNECTOR_VERSION;
+  }
+
+  function connectorNotice() {
+    if (!isOldConnector()) return '';
+    return (
+      '有旧连接器占着端口（它报的版本 ' +
+      (connectorVersion === '' ? '未知' : connectorVersion) +
+      '，当前连接器版本 ' +
+      CONNECTOR_VERSION +
+      '），不再静默代问；退出旧连接器后重开风。'
+    );
+  }
+
   function currentProblem() {
+    if (isOldConnector()) return 'port-busy';
     if (host === HOST_CONNECTOR && connectorStatus !== null) return connectorStatus.problem;
     if (portBusy && host === '') return 'port-busy';
     return '';
   }
 
   function currentVersion() {
+    if (isOldConnector()) return '';
     return host === HOST_CONNECTOR && connectorStatus !== null ? connectorStatus.version : '';
+  }
+
+  /** 文件在不在走 ctx.fs 的能力口子，不在插件服务端直接读盘。 */
+  async function canRead(file) {
+    try {
+      await extensionFs.readText(file);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function refreshExtensionFiles() {
+    const manifest = await canRead(join(extensionDir, 'manifest.json'));
+    const worker = await canRead(join(extensionDir, 'src', 'service-worker.js'));
+    extensionReady = manifest && worker;
+    bootstrapReady = await canRead(bootstrapFile);
   }
 
   function statusFields() {
@@ -150,6 +203,11 @@ export default function apply(ctx, resources) {
       connection: connectionState(),
       problem: currentProblem(),
       extensionVersion: currentVersion(),
+      connectorVersion,
+      connectorNotice: connectorNotice(),
+      extensionDir,
+      extensionReady,
+      bootstrapReady,
       host,
       connectorPath: connectorEntryPath,
       connectorLaunch: connectorLaunchOf(connectorEntryPath, port),
@@ -161,7 +219,19 @@ export default function apply(ctx, resources) {
   }
 
   function statusSig() {
-    return connectionState() + '|' + currentProblem() + '|' + host;
+    return (
+      connectionState() +
+      '|' +
+      currentProblem() +
+      '|' +
+      host +
+      '|' +
+      connectorVersion +
+      '|' +
+      String(extensionReady) +
+      '|' +
+      String(bootstrapReady)
+    );
   }
 
   function maybeEmitStatus() {
@@ -180,8 +250,10 @@ export default function apply(ctx, resources) {
     try {
       sharedToken = (await scopedFs.readText(tokenFile)).trim();
     } catch {
-      // 口令还没落盘：照样探端口，只是问不到连接器状态。
+      // 口令还没落盘。
     }
+    // 没口令就别拿空口令去撞连接器：被 4001 拒掉会被误判成端口被占。
+    if (sharedToken === '') return { kind: 'no-token' };
     if (disposed) return { kind: 'free' };
     return await new Promise((resolveQuery) => {
       const url =
@@ -208,7 +280,7 @@ export default function apply(ctx, resources) {
       timer = globalThis.setTimeout(() => settle({ kind: 'busy' }), CONNECTOR_QUERY_TIMEOUT_MS);
       probe.once('open', () => {
         try {
-          probe.send(JSON.stringify({ id: 'status', op: 'status' }));
+          probe.send(JSON.stringify({ id: 'status', op: 'status', withConnectorVersion: true }));
         } catch {
           settle({ kind: 'busy' });
         }
@@ -224,6 +296,10 @@ export default function apply(ctx, resources) {
                 connected: payload['connected'] === true,
                 problem: typeof payload['problem'] === 'string' ? payload['problem'] : '',
                 version: typeof payload['version'] === 'string' ? payload['version'] : '',
+                connectorVersion:
+                  typeof payload['connectorVersion'] === 'string'
+                    ? payload['connectorVersion']
+                    : '',
               }
             : { kind: 'busy' },
         );
@@ -239,12 +315,16 @@ export default function apply(ctx, resources) {
   /** 问一次，更新状态；连接器上线、下线、扩展断连都会让签名变化，跟着主动上报。 */
   async function refreshConnector() {
     if (disposed) return;
+    await refreshExtensionFiles();
     const snapshot = await queryConnector();
     if (disposed) return;
     connectorStatus = snapshot.kind === 'status' ? snapshot : null;
+    connectorVersion = snapshot.kind === 'status' ? snapshot.connectorVersion : '';
     portBusy = snapshot.kind === 'busy';
-    host = snapshot.kind === 'status' ? HOST_CONNECTOR : '';
-    if (snapshot.kind === 'status' && snapshot.connected) void markEverConnected();
+    host = snapshot.kind === 'status' && !isOldConnector() ? HOST_CONNECTOR : '';
+    if (snapshot.kind === 'status' && snapshot.connected && !isOldConnector()) {
+      void markEverConnected();
+    }
     maybeEmitStatus();
   }
 
@@ -347,6 +427,7 @@ export default function apply(ctx, resources) {
     stopPolling();
     host = '';
     connectorStatus = null;
+    connectorVersion = '';
     portBusy = false;
     if (isRecord(stopProvide) && typeof stopProvide.dispose === 'function') {
       stopProvide.dispose();

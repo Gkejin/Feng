@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const CONNECTOR_DIR_URL = new URL('../../plugins/gemini-bridge/connector/', import.meta.url).href;
 const INDEX_FILE = fileURLToPath(
@@ -24,6 +24,8 @@ const INDEX_FILE = fileURLToPath(
 interface ConfigModule {
   readonly DEFAULT_PORT: number;
   readonly DEFAULT_MAX_TABS: number;
+  readonly CONNECTOR_VERSION: string;
+  readonly DEFAULT_SAVE_DIR: string;
   readonly REJECT_CLOSE_CODE: number;
   readonly NOT_CONNECTED_ERROR: string;
   readonly loadOrCreateToken: (saveDir: string) => string;
@@ -35,6 +37,11 @@ interface ConfigModule {
   readonly writeBootstrap: (extensionDir: string, port: number, token: string) => string;
   readonly extensionHomeDir: (saveDir: string) => string;
   readonly dataFolderExtensionDir: (dataFolder: string) => string;
+  readonly dataFolderSaveDir: (dataFolder: string) => string;
+  readonly findDataFolder: (
+    env?: Record<string, string | undefined>,
+    options?: { execPath?: string; connectorDir?: string },
+  ) => string | undefined;
   readonly syncExtension: (sourceDir: string, targetDir: string) => { dir: string; copied: number };
 }
 
@@ -42,6 +49,7 @@ interface BridgeLike {
   readonly ask: (prompt: string, deepResearch?: boolean, site?: string) => Record<string, unknown>;
   readonly result: (id: string) => Record<string, unknown>;
   readonly isConnected: () => boolean;
+  readonly status: (withConnectorVersion?: boolean) => Record<string, unknown>;
   readonly maxTabs: () => number;
   readonly close: () => Promise<void>;
 }
@@ -247,12 +255,16 @@ describe('Gemini 连接器：参数与配对', () => {
     expect(defaults.port).toBe(cfg.DEFAULT_PORT);
     expect(defaults.maxTabs).toBe(cfg.DEFAULT_MAX_TABS);
     expect(cfg.DEFAULT_MAX_TABS).toBe(3);
-    // 没有风的数据文件夹时回落到口令旁边，不放在「程序」里的插件目录：换版碰不到它。
-    expect(defaults.extensionDir).toBe(cfg.extensionHomeDir(defaults.saveDir));
-    expect(defaults.extensionDir.replace(/\\/g, '/')).toMatch(
-      /Documents\/Gemini\/\.扩展\/gemini-bridge$/,
+    // 没带 FENG_DATA_DIR 也照风的办法找数据文件夹；找不到才回老地方。
+    const dataFolder = cfg.findDataFolder({});
+    expect(defaults.saveDir).toBe(
+      dataFolder === undefined ? cfg.DEFAULT_SAVE_DIR : cfg.dataFolderSaveDir(dataFolder),
     );
-    expect(defaults.saveDir.replace(/\\/g, '/')).toMatch(/(^|\/)Documents\/Gemini$/);
+    expect(defaults.extensionDir).toBe(
+      dataFolder === undefined
+        ? cfg.extensionHomeDir(defaults.saveDir)
+        : cfg.dataFolderExtensionDir(dataFolder),
+    );
 
     const root = makeTemp();
     const extensionDir = join(root, 'ext');
@@ -299,15 +311,65 @@ describe('Gemini 连接器：参数与配对', () => {
       join(dataFolder, '设置', '插件数据', 'gemini-bridge', '扩展').replace(/\\/g, '/'),
     );
     expect(cfg.dataFolderExtensionDir(resolve(dataFolder))).toBe(fromData.extensionDir);
-    // 环境变量是空白等于没给。
-    expect(cfg.parseConfig([], { FENG_DATA_DIR: '   ' }).extensionDir).toBe(
-      cfg.extensionHomeDir(cfg.parseConfig([], {}).saveDir),
+    // 环境变量是空白等于没给，走同一套自动寻找。
+    expect(cfg.parseConfig([], { FENG_DATA_DIR: '   ' })).toEqual(cfg.parseConfig([], {}));
+    // 带 FENG_DATA_DIR 时口令、配对、落盘都进风的数据文件夹，和风自己起的一致。
+    const fromEnv = cfg.parseConfig([], { FENG_DATA_DIR: dataFolder });
+    expect(fromEnv.saveDir).toBe(cfg.dataFolderSaveDir(resolve(dataFolder)));
+    expect(cfg.tokenPath(fromEnv.saveDir)).toBe(
+      join(cfg.dataFolderSaveDir(resolve(dataFolder)), '.连接器', '口令'),
     );
 
-    // 三、没有风时回落到口令旁边：--save-dir 换了，扩展目录跟着走。
-    expect(cfg.parseConfig(['--save-dir', saveDir], {}).extensionDir).toBe(
-      cfg.extensionHomeDir(resolve(saveDir)),
+    // 三、显式 --save-dir 只改落盘；扩展仍优先跟数据文件夹，找不到数据文件夹才跟口令走。
+    const found = cfg.findDataFolder({});
+    const explicit = cfg.parseConfig(['--save-dir', saveDir], {});
+    expect(explicit.saveDir).toBe(resolve(saveDir));
+    expect(explicit.extensionDir).toBe(
+      found === undefined
+        ? cfg.extensionHomeDir(resolve(saveDir))
+        : cfg.dataFolderExtensionDir(found),
     );
+    expect(cfg.extensionHomeDir(resolve(saveDir)).replace(/\\/g, '/')).toMatch(
+      /\.扩展\/gemini-bridge$/,
+    );
+  });
+
+  it('照风的办法找数据文件夹：程序旁边、exe 旁边、开发目录，找不到才回落', () => {
+    const portable = makeTemp();
+    mkdirSync(join(portable, '程序'), { recursive: true });
+    mkdirSync(join(portable, '数据'), { recursive: true });
+    expect(
+      cfg.findDataFolder(
+        {},
+        { execPath: join(portable, '程序', '风.exe'), connectorDir: join(portable, '别处') },
+      ),
+    ).toBe(join(portable, '数据'));
+
+    const flat = makeTemp();
+    mkdirSync(join(flat, '数据'), { recursive: true });
+    expect(
+      cfg.findDataFolder({}, { execPath: join(flat, '风.exe'), connectorDir: join(flat, '别处') }),
+    ).toBe(join(flat, '数据'));
+
+    const repo = makeTemp();
+    mkdirSync(join(repo, '运行数据'), { recursive: true });
+    expect(
+      cfg.findDataFolder(
+        {},
+        {
+          execPath: join(tmpdir(), 'node.exe'),
+          connectorDir: join(repo, 'plugins', 'gemini-bridge', 'connector'),
+        },
+      ),
+    ).toBe(join(repo, '运行数据'));
+
+    expect(
+      cfg.findDataFolder(
+        {},
+        { execPath: join(makeTemp(), 'node.exe'), connectorDir: join(makeTemp(), 'connector') },
+      ),
+    ).toBeUndefined();
+    expect(cfg.findDataFolder({ FENG_DATA_DIR: flat })).toBe(resolve(flat));
   });
 
   it('--max-tabs 和同名环境变量都认，最小 1', () => {
@@ -333,6 +395,29 @@ describe('Gemini 连接器：参数与配对', () => {
     );
     cfg.writeBootstrap(extensionDir, cfg.DEFAULT_PORT, cfg.loadOrCreateToken(saveDir));
     expect(readBootstrap(extensionDir).token).toBe(first);
+  });
+
+  it('非默认端口起时记日志说清不刷 bootstrap', async () => {
+    const root = makeTemp();
+    const port = await freePort();
+    expect(port).not.toBe(cfg.DEFAULT_PORT);
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const logs: string[] = [];
+    try {
+      const bridge = await bridgeMod.createBridge({
+        port,
+        extensionDir: join(root, 'extension'),
+        saveDir: join(root, 'save'),
+        token: '测试口令',
+      });
+      bridges.push(bridge);
+    } finally {
+      logs.push(write.mock.calls.map((call) => String(call[0])).join(''));
+      write.mockRestore();
+    }
+    const log = logs.join('');
+    expect(log).toContain('不刷新');
+    expect(log.toLowerCase()).toContain('bootstrap');
   });
 
   it('换端口的连接器不写配对文件，免得扩展指到没人听的端口', async () => {
@@ -390,6 +475,17 @@ describe('Gemini 连接器：参数与配对', () => {
 });
 
 describe('Gemini 连接器：排队与回答', () => {
+  it('status 帧带上连接器版本，普通 status 仍保持老三件', async () => {
+    const ctx = await makeBridge();
+    expect(ctx.bridge.status()).toEqual({ connected: false, problem: '', version: '' });
+    expect(ctx.bridge.status(true)).toEqual({
+      connected: false,
+      problem: '',
+      version: '',
+      connectorVersion: cfg.CONNECTOR_VERSION,
+    });
+  });
+
   it('扩展没连上时 ask 直接回 failed 和原因', async () => {
     const ctx = await makeBridge();
     expect(ctx.bridge.ask('问一句')).toEqual({ status: 'failed', error: cfg.NOT_CONNECTED_ERROR });

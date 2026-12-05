@@ -6,6 +6,7 @@ import { URL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import {
   BRIDGE_PATH,
+  CONNECTOR_VERSION,
   DEFAULT_PORT,
   DEFAULT_SITE,
   NOT_CONNECTED_ERROR,
@@ -82,6 +83,15 @@ export async function createBridge(options) {
   // （12-04 那次引导文件被临时连接器改成 18766 就是这么来的）。
   const writePairing =
     typeof writePairingOption === 'boolean' ? writePairingOption : port === DEFAULT_PORT;
+  if (!writePairing) {
+    process.stderr.write(
+      'Gemini 连接器：非默认端口 ' +
+        port +
+        '，不刷新扩展目录和 bootstrap.js（配对仍由默认端口 ' +
+        DEFAULT_PORT +
+        ' 的连接器维护）。\n',
+    );
+  }
   let maxTabs =
     Number.isInteger(maxTabsOption) && maxTabsOption >= 1 ? maxTabsOption : DEFAULT_MAX_TABS;
   const wss = new WebSocketServer({ noServer: true });
@@ -257,8 +267,11 @@ export async function createBridge(options) {
   }
 
   // 给本机代问问状态：不碰扩展、不交题，只回本进程记着的连接和问题。
-  function status() {
-    return { connected: connected && current !== null, problem, version };
+  function status(withConnectorVersion = false) {
+    const out = { connected: connected && current !== null, problem, version };
+    // 老客户端的 status 帧仍是三件；本机探针带上标记才多报连接器版本。
+    if (withConnectorVersion === true) out.connectorVersion = CONNECTOR_VERSION;
+    return out;
   }
 
   wss.on('connection', (ws) => {
@@ -368,7 +381,7 @@ export async function createBridge(options) {
           : wait(first, params[1]);
         out = await waiting;
       } else if (payload['op'] === 'status') {
-        out = status();
+        out = status(payload['withConnectorVersion'] === true);
       } else {
         send(ws, { id, ok: false, error: 'op 只能是 ask、result、wait 或 status' });
         return;

@@ -12,8 +12,8 @@
 | 占端口就用本机、被占就代问 | `connector/client.mjs`、`connector/bridge.mjs`：连接门面每次调用先试着占本机端口，占住就跑本机 bridge；端口被另一个连接器占了，就以客户端身份走本机 /gemini-client 请它代问。占端口那方退出后，下一次调用自动换回本机 bridge，不用重配。 |
 | 排队、并发和限流 | `connector/bridge.mjs`：独立连接器默认最多同时跑 3 件（启动带 --max-tabs 或设 MAX_TABS 可改），排不上的排队，普通题 5 分钟、深度研究单独放宽超时；Gemini 或谷歌搜索提示限流时自动降成一次只跑一件，正在跑的不打断。扩展断开时排队和正在跑的都明确报错，不留查不到结果的编号。 |
 | 口令校验只认本机 | `connector/bridge.mjs`、`server/index.mjs`：WebSocket 只开在 127.0.0.1，扩展带口令连 /gemini-bridge，口令用恒定时间比较，路径或口令不对就 4001 关掉；代问端点只认本机来源，口令只写进不进 Git 的引导文件、不进日志。 |
-| 回答落盘、扩展放稳定目录 | `connector/config.mjs`、`connector/bridge.mjs`：回答写成 Markdown 存到日期目录（含提示词、回答、引用链接、是否深度研究），文件名带站名和提示词前缀。扩展代码放风的数据文件夹里，便携版跟着风走、不落 C 盘用户目录；换版只换程序、按新版刷新扩展代码，但保留配对文件 bootstrap.js（抹掉它扩展就连不回来）。口令文件和独立连接器共用一份。 |
-| 后端连扩展和状态上报 | `server/index.mjs`：风里的后端连上扩展、排队交题、收回答，把连接状态和问题（没登录、页面出错）主动推给设置页；「连上过」标记落在插件私有数据目录，风重启后还认得。提供 service（status / ask / result），接 gemini-bridge/command 的 ask / result / status（风里一次只跑一件）；端口被独立连接器占着时本插件不改写引导文件。卸载时定时器、排队、WebSocket、provide 全释放。 |
+| 回答落盘、扩展放稳定目录 | `connector/config.mjs`、`connector/bridge.mjs`：没带 FENG_DATA_DIR 也照风找数据文件夹的同一办法（打包版跟着「程序」旁边的「数据」、开发版跟着仓库的「运行数据」）定位，口令、配对和回答落进这个插件的数据层，和风自己起的连接器共用一份；都找不到才退回 Documents\Gemini。回答写成 Markdown 存到日期目录（含提示词、回答、引用链接、是否深度研究），文件名带站名和提示词前缀。扩展代码放风的数据文件夹里，便携版跟着风走、不落 C 盘用户目录；换版只换程序、按新版刷新扩展代码，但保留配对文件 bootstrap.js（抹掉它扩展就连不回来）。非默认端口起连接器会记日志说明不刷 bootstrap，避免临时端口把扩展引到没人听的地方。 |
+| 后端连扩展和状态上报 | `server/index.mjs`：状态帧带 extensionDir、extensionReady、bootstrapReady 和连接器版本；占端口的连接器版本对不上就写明有旧连接器占着、不再静默代问，口令文件缺失也不误报 port-busy。风里的后端把连接状态和问题（没登录、页面出错）主动推给设置页，「连上过」标记落在插件私有数据目录，风重启后还认得。提供 service（连接器入口和启动配置），接 gemini-bridge/command 的 status；端口被独立连接器占着时本插件不改写引导文件。卸载时定时器和 WebSocket、provide 全释放。 |
 | Chrome 扩展本体 | `extension/`：manifest v3，只在 gemini.google.com 和 google.com 搜索页注入内容脚本，service-worker 按引导文件连回本机连接器，内容脚本在页面上填提示词、点发送、把回答和引用链接送回来。 |
 
 ## 结构
@@ -21,7 +21,7 @@
 - `client/index.mjs`：iframe 入口留空，真正的界面是进程内界面插件，在 `client/ui/`。
 - `client/ui/`：`index.ts` 挂到设置页，`GeminiConnect.tsx` 是那一节，`connection.ts` 管状态、复制地址、开文件夹、重新检查，`link.ts` 把连接情况归成六种状态。
 - `connector/`：能单独跑的连接器。`index.mjs` 起 stdio 服务，`mcp.mjs` 定义三个工具，`client.mjs` 是门面（占端口或代问），`bridge.mjs` 是本机桥接（WebSocket、排队、限流、落盘），`config.mjs` 管配置、口令、扩展目录和回答落盘。
-- `server/index.mjs`：风里的后端，连扩展、状态上报、提供 service。
+- `server/index.mjs`：风里的后端，问连接器状态、核版本、上报扩展目录和准备情况、提供启动配置。
 - `extension/`：风自带的 Chrome 扩展源码；上游说明见该目录里的 README，保持原样。
 
 ## 计划开发

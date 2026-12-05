@@ -6,6 +6,7 @@ import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocketServer } from 'ws';
+import { CONNECTOR_VERSION, extensionHomeDir, tokenPath } from '../connector/config.mjs';
 
 const bridgeUrl = new URL('./index.mjs', import.meta.url).href;
 // 插件目录只用来拼连接器入口，不落真实磁盘。
@@ -96,6 +97,8 @@ async function pickPort() {
 
 async function applyPlugin(options = {}) {
   const disk = options.disk ?? createMemoryFs();
+  // 探针先读口令；没口令时不该把连接器的拒绝当成端口被占。
+  if (options.token !== false) disk.files.set(tokenPath(saveDir), '测试口令');
   const harness = makeHarness();
   const port = options.port ?? (await pickPort());
   const mod = await import(bridgeUrl);
@@ -103,7 +106,7 @@ async function applyPlugin(options = {}) {
   const stop = mod.default(makeCtx(harness, disk), {
     pluginDir,
     connectorPort: port,
-    connectorSaveDir: saveDir,
+    connectorSaveDir: options.saveDir ?? saveDir,
     provide(name, value) {
       provided.set(name, value);
       return { dispose() {} };
@@ -236,6 +239,7 @@ describe('Gemini 网页版插件后端：只问连接器状态', () => {
       connected: true,
       problem: '',
       version: '2.0.0',
+      connectorVersion: CONNECTOR_VERSION,
     });
     try {
       const { harness } = await applyPlugin({ port: connector.port });
@@ -243,6 +247,7 @@ describe('Gemini 网页版插件后端：只问连接器状态', () => {
       expect(receipt).toMatchObject({
         problem: '',
         extensionVersion: '2.0.0',
+        connectorVersion: CONNECTOR_VERSION,
         host: 'connector',
       });
     } finally {
@@ -255,6 +260,7 @@ describe('Gemini 网页版插件后端：只问连接器状态', () => {
       connected: true,
       problem: 'not-logged-in',
       version: '2.0.0',
+      connectorVersion: CONNECTOR_VERSION,
     });
     try {
       const { harness } = await applyPlugin({ port: connector.port });
@@ -266,7 +272,12 @@ describe('Gemini 网页版插件后端：只问连接器状态', () => {
   });
 
   it('连接器下线：disconnected，重启插件后还认得', async () => {
-    const connector = await startFakeConnector({ connected: true, problem: '', version: '2.0.0' });
+    const connector = await startFakeConnector({
+      connected: true,
+      problem: '',
+      version: '2.0.0',
+      connectorVersion: CONNECTOR_VERSION,
+    });
     try {
       const first = await applyPlugin({ port: connector.port });
       await waitStatus(first.harness, { connection: 'connected' });
@@ -288,11 +299,21 @@ describe('Gemini 网页版插件后端：只问连接器状态', () => {
   });
 
   it('连接器状态变化会主动上报，不用界面轮询', async () => {
-    const connector = await startFakeConnector({ connected: false, problem: '', version: '1.0.0' });
+    const connector = await startFakeConnector({
+      connected: false,
+      problem: '',
+      version: '1.0.0',
+      connectorVersion: CONNECTOR_VERSION,
+    });
     try {
       const { harness } = await applyPlugin({ port: connector.port });
       await waitStatus(harness, { connection: 'never' });
-      connector.setStatus({ connected: true, problem: '', version: '1.1.0' });
+      connector.setStatus({
+        connected: true,
+        problem: '',
+        version: '1.1.0',
+        connectorVersion: CONNECTOR_VERSION,
+      });
       const deadline = Date.now() + 5000;
       while (Date.now() <= deadline) {
         const active = statusReceipts(harness).filter((receipt) => receipt.requestId === '');
@@ -311,13 +332,71 @@ describe('Gemini 网页版插件后端：只问连接器状态', () => {
     }
   });
 
-  it('status 命令按 requestId 回当下状态', async () => {
+  it('status 命令按 requestId 回当下状态，带上扩展目录和两件准备情况', async () => {
     const { harness } = await applyPlugin();
-    expect(await sendStatus(harness, 'req-status')).toMatchObject({
+    const receipt = await sendStatus(harness, 'req-status');
+    expect(receipt).toMatchObject({
       requestId: 'req-status',
       op: 'status',
       ok: true,
+      connectorVersion: '',
+      connectorNotice: '',
+      extensionDir: extensionHomeDir(saveDir),
+      extensionReady: false,
+      bootstrapReady: false,
     });
+  });
+
+  it('扩展目录和引导文件备好后状态如实报出来', async () => {
+    const save = '/virtual/save-ready';
+    const ext = extensionHomeDir(save);
+    const disk = createMemoryFs();
+    disk.files.set(join(ext, 'manifest.json'), '{}');
+    disk.files.set(join(ext, 'src', 'service-worker.js'), '');
+    const { harness } = await applyPlugin({ saveDir: save, disk });
+    expect(await sendStatus(harness, 'req-ready')).toMatchObject({
+      extensionDir: ext,
+      extensionReady: true,
+      bootstrapReady: false,
+    });
+    disk.files.set(join(ext, 'src', 'bootstrap.js'), 'self.FENG_BRIDGE = {};');
+    expect(await waitStatus(harness, { bootstrapReady: true })).toMatchObject({
+      extensionReady: true,
+      bootstrapReady: true,
+    });
+  });
+
+  it('旧连接器占着端口：写明版本不符，不静默当它还在代问', async () => {
+    const connector = await startFakeConnector({
+      connected: true,
+      problem: '',
+      version: '2.0.0',
+      connectorVersion: '0.9.0',
+    });
+    try {
+      const { harness } = await applyPlugin({ port: connector.port });
+      const receipt = await waitStatus(harness, { problem: 'port-busy' });
+      expect(receipt).toMatchObject({ connectorVersion: '0.9.0', host: '', connection: 'never' });
+      expect(receipt.connectorNotice).toContain('旧连接器占着端口');
+      expect(receipt.connectorNotice).toContain('0.9.0');
+    } finally {
+      await connector.close();
+    }
+  });
+
+  it('口令文件缺失：不把占端口误报成 port-busy', async () => {
+    const blocker = createServer();
+    blocker.on('connection', (socket) => socket.destroy());
+    await new Promise((resolve) => blocker.listen(0, '127.0.0.1', resolve));
+    const address = blocker.address();
+    const port = typeof address === 'object' && address !== null ? address.port : 0;
+    try {
+      const { harness } = await applyPlugin({ port, token: false });
+      const receipt = await sendStatus(harness, 'req-no-token');
+      expect(receipt).toMatchObject({ problem: '', host: '', connection: 'never' });
+    } finally {
+      await new Promise((resolve) => blocker.close(resolve));
+    }
   });
 
   it('未知 op 回错误；ask / result 已不认识', async () => {
@@ -357,9 +436,9 @@ describe('Gemini 网页版插件后端：只问连接器状态', () => {
 describe('Gemini 网页版插件后端：扩展目录与引导文件位置', () => {
   it('扩展目录跟着插件数据目录走，没数据目录时回落到口令旁边', async () => {
     const mod = await import(bridgeUrl);
-    expect(
-      mod.extensionDirOf('/data/设置/插件数据/gemini-bridge', '/save').replace(/\\/g, '/'),
-    ).toBe('/data/设置/插件数据/gemini-bridge/扩展');
+    expect(mod.extensionDirOf('/data', '/save').replace(/\\/g, '/')).toBe(
+      '/data/设置/插件数据/gemini-bridge/扩展',
+    );
     expect(mod.extensionDirOf('', '/save/Gemini').replace(/\\/g, '/')).toBe(
       '/save/Gemini/.扩展/gemini-bridge',
     );
