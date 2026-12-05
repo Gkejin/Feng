@@ -18,6 +18,9 @@
       "settings:service",
       "worktrees:store"
     ],
+    "optional": [
+      "gemini-bridge:service"
+    ],
     "slots": [],
     "permissions": []
   },

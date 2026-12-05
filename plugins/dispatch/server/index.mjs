@@ -90,6 +90,8 @@ const DONE_STATUSES = new Set(['accepted', 'completed', 'done', 'submitted']);
 const RELEASED = new Set(['cancelled', 'stuck', 'replan', 'lost']);
 /** 任务清单的「任务中心」服务：出新版的开始和结果记到那几件任务上。 */
 const TASK_CENTER_SERVICE = 'task-board:center';
+/** 连接器插件：它给的启动配置照搬给成员和主会话挂一个 Gemini MCP；没装就少这一项。 */
+const GEMINI_SERVICE = 'gemini-bridge:service';
 const ACP_COMMAND_EVENT = 'acp/command';
 const ACP_STATE_EVENT = 'acp/state';
 const ACP_PAUSE_EVENT = 'acp/pause';
@@ -1876,6 +1878,77 @@ export default async function apply(ctx, resources) {
     }
   }
 
+  /**
+   * 连接器插件给的 Gemini MCP 启动配置：command、参数、环境变量照搬 connectorLaunch；
+   * 插件没装、服务还没起来、形状不对就是 null，不报错也不挡派活。
+   */
+  function geminiConnectorLaunch() {
+    let service = undefined;
+    const reflect = ctx['reflect'];
+    if (isRecord(reflect) && typeof reflect['get'] === 'function') {
+      try {
+        service = reflect['get'](GEMINI_SERVICE);
+      } catch {
+        service = undefined;
+      }
+    }
+    if (service === undefined) {
+      try {
+        service = ctx[GEMINI_SERVICE];
+      } catch {
+        service = undefined;
+      }
+    }
+    if (!isRecord(service)) return null;
+    let launch;
+    try {
+      launch = service['connectorLaunch'];
+    } catch {
+      return null;
+    }
+    if (!isRecord(launch)) return null;
+    const command = typeof launch['command'] === 'string' ? launch['command'] : '';
+    const args = Array.isArray(launch['args'])
+      ? launch['args'].filter((item) => typeof item === 'string')
+      : [];
+    if (command === '' || (args[0] ?? '') === '') return null;
+    return { command, args, env: isRecord(launch['env']) ? { ...launch['env'] } : {} };
+  }
+
+  /**
+   * 连接器入口文件在不在：插件服务端不能直接碰 fs，走 ctx.fs 异步查一次、按入口路径缓存结论。
+   * 查不到（没服务、越界、文件不在）一律当没有。
+   */
+  const geminiEntryReady = new Map();
+
+  async function refreshGeminiEntry() {
+    const launch = geminiConnectorLaunch();
+    if (launch === null) {
+      geminiEntryReady.clear();
+      return;
+    }
+    const entry = launch.args[0];
+    try {
+      geminiEntryReady.set(
+        entry,
+        (await ctx.fs({ readonlyAllow: [entry] }).exists(entry)) === true,
+      );
+    } catch {
+      geminiEntryReady.set(entry, false);
+    }
+  }
+
+  /** 挂给成员和主会话的那一项：入口文件确认在才给；这一拍还没查到就先不挂，查到后下一次就带上。 */
+  function geminiMcpServer() {
+    const launch = geminiConnectorLaunch();
+    if (launch === null) return null;
+    if (geminiEntryReady.get(launch.args[0]) !== true) {
+      void refreshGeminiEntry();
+      return null;
+    }
+    return { name: 'gemini', ...launch };
+  }
+
   function mcpServersFor(payload) {
     const port = str(payload?.['basePort'], process.env['FENG_BASE_PORT'] ?? '');
     const token = str(payload?.['baseToken'], process.env['FENG_BASE_TOKEN'] ?? '');
@@ -1912,6 +1985,11 @@ export default async function apply(ctx, resources) {
         },
       },
     ];
+    // 群聊里直接对话的成员、主会话、管家都经连接器用 Gemini；任务中心派出去的辅助蜂群不挂，省内存。
+    if (!executor) {
+      const gemini = geminiMcpServer();
+      if (gemini !== null) servers.push(gemini);
+    }
     // 状态里亮出来的是主脑那一份；辅助蜂群那份只给它自己的会话，不盖掉主脑的。
     if (!executor && !scheduler) setMcpServers(state, servers);
     return servers;
@@ -1972,6 +2050,8 @@ export default async function apply(ctx, resources) {
       readOnly: scope.readOnly,
       writeScope: scope.writeScope,
     });
+    // 起会话前核一次入口文件：连接器没装好或被删了就不挂，别让成员带个起不来的 MCP。
+    if (str(config?.['mcpRole']) !== 'executor') await refreshGeminiEntry();
     const servers = mcpServersFor(config);
     const logFile =
       fileFor(config.logFile, memberId) ||
@@ -2918,6 +2998,7 @@ export default async function apply(ctx, resources) {
   // 另外两件照旧每 30 秒：按成员清欠着的派活、任务中心领活。定时派活不搭这班车，见 armScheduleTick。
   const timer = resources.timer?.setInterval(() => {
     if (stoppingForShutdown) return;
+    void refreshGeminiEntry();
     for (const memberId of new Set(
       [...state.deferredDispatches.values()].map((item) => item.config.memberId),
     )) {
@@ -2929,6 +3010,8 @@ export default async function apply(ctx, resources) {
     runCenter(tickCenter);
   }, 30_000);
   ctx.effect(() => {
+    // 起来先查一次连接器入口：连接器插件排在前面起来时，第一次派活就带得上 Gemini。
+    void refreshGeminiEntry();
     const stopShutdownPrepare = ctx.on(SHUTDOWN_PREPARE_EVENT, beginShutdownPrepare);
     liveShutdownPrepareHandlers.add(beginShutdownPrepare);
     const stopCommand = ctx.on(DISPATCH_COMMAND_EVENT, (payload) => {
