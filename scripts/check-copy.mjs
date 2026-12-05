@@ -135,6 +135,8 @@ export const RETIRED_NAMES = Object.freeze({
   知识问答按意思找用的模型: '资料库按意思找用的模型',
   不能撤回: '不可撤回',
   可撤销: '可撤回',
+  记为记忆: '存进记忆',
+  回到列表: '返回列表',
 });
 
 const ALIAS_LIST = /(aliases|keywords)\s*:\s*\[/;
