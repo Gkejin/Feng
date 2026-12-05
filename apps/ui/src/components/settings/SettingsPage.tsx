@@ -102,6 +102,12 @@ const DISPATCH_INDEX = [
     aliases: ['用 Magpie 换模型', '接进 Magpie', 'Magpie', 'Magpie 插件', '风的模型', '给风换模型'],
   },
   {
+    key: 'dispatch.chatDefaultTarget',
+    groupName: '分工规则',
+    name: '没点名时发给',
+    aliases: ['默认发给', '默认对象', '默认成员', '没点名', '没 @ 时发给谁', '不点名发给谁'],
+  },
+  {
     key: 'dispatch.rules',
     groupName: '分工规则',
     name: '先派给谁、用哪个模型',

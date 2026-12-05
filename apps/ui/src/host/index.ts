@@ -2,12 +2,13 @@
  * 界面插件能用的宿主接口：插件只 import 'react' 和 '@host'。
  * 这里按插件实际 import 逐项导出；新增能力先确认有插件使用，不整包 re-export。
  */
-import type {
-  DispatchNoticeEvent,
-  DispatchStateView,
-  MemoryHomeChoice,
-  MemoryHomeChoiceResult,
-  MemoryHomeState,
+import {
+  parseDispatchRulesStateEvent,
+  type DispatchNoticeEvent,
+  type DispatchStateView,
+  type MemoryHomeChoice,
+  type MemoryHomeChoiceResult,
+  type MemoryHomeState,
 } from '@feng/contracts';
 import { asDict, text } from './kit/read';
 export { definePlugin, serviceRef, type Badge, type Disposer, type PluginHost } from './define';
@@ -382,4 +383,41 @@ export function onPluginEvent(listener: (event: Record<string, unknown>) => void
     fengApp: { onPluginEvent(callback: (event: Record<string, unknown>) => void): () => void };
   };
   return api.fengApp.onPluginEvent(listener);
+}
+
+/** 分工规则没写或读不到时交给风（成员编号 feng），和派活规则插件 plan.mjs 的默认一致。 */
+const CHAT_DEFAULT_FALLBACK = 'feng';
+let chatDefaultTarget = CHAT_DEFAULT_FALLBACK;
+let chatDefaultAsked = false;
+let chatDefaultOff: (() => void) | null = null;
+const chatDefaultListeners = new Set<(memberId: string) => void>();
+
+/**
+ * 帮手小组里说话没 @ 谁时交给谁（成员编号）：读分工规则里的 chatDefaultTarget，规则一改就再报一次。
+ * 整个窗口只问一次后台、只挂一个监听：设置页「分工规则」也听这份状态，多问一次会把它正改着的稿冲掉。
+ */
+export function onChatDefaultTarget(listener: (memberId: string) => void): () => void {
+  chatDefaultListeners.add(listener);
+  listener(chatDefaultTarget);
+  chatDefaultOff ??= onPluginEvent((raw) => {
+    const rules = parseDispatchRulesStateEvent(raw)?.state.rules;
+    if (rules === undefined) return;
+    const next = text(asDict(rules)['chatDefaultTarget']) || CHAT_DEFAULT_FALLBACK;
+    if (next === chatDefaultTarget) return;
+    chatDefaultTarget = next;
+    for (const notify of chatDefaultListeners) notify(next);
+  });
+  if (!chatDefaultAsked) {
+    chatDefaultAsked = true;
+    const api = window as unknown as {
+      fengApp: { dispatchRulesCommand(payload: Record<string, unknown>): Promise<unknown> };
+    };
+    // 没问成就留到下一个监听再问一次
+    void api.fengApp.dispatchRulesCommand({ op: 'get' }).catch(() => {
+      chatDefaultAsked = false;
+    });
+  }
+  return () => {
+    chatDefaultListeners.delete(listener);
+  };
 }

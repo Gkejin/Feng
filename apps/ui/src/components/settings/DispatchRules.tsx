@@ -86,6 +86,8 @@ interface ProposalRule {
 interface Rules {
   /** 主会话的成员编号；butler 是风的管家。 */
   mainSession: string;
+  /** 帮手小组里说话没 @ 谁时交给谁（成员编号），默认风。 */
+  chatDefaultTarget: string;
   taskTags: TaskTag[];
   members: MemberRule[];
   assignmentRules: AssignmentRule[];
@@ -113,6 +115,8 @@ interface Preflight {
 }
 
 const BUTLER = 'butler';
+/** 没点名时默认交给风（成员编号 feng），和派活规则插件 plan.mjs 的默认一致。 */
+const FENG = 'feng';
 const TIERS: readonly (readonly [MemberTier, string, string])[] = [
   ['main', '主力成员', '三家主力按职责接活，也能当主助手'],
   ['swarm', '帮手', '只接调研、查资料、局部的杂活；活要拆小，一轮做完验过再派下一轮'],
@@ -120,6 +124,7 @@ const TIERS: readonly (readonly [MemberTier, string, string])[] = [
 
 const EMPTY_RULES: Rules = {
   mainSession: BUTLER,
+  chatDefaultTarget: FENG,
   taskTags: [],
   members: [],
   assignmentRules: [],
@@ -156,6 +161,8 @@ function rulesFrom(value: unknown): Rules {
   const limits = record(raw['limits']);
   return {
     mainSession: text(raw['mainSession']) || BUTLER,
+    // toBackend 整份回写：这里不读进来，存别的规则时会把已选的人抹回默认
+    chatDefaultTarget: text(raw['chatDefaultTarget']) || FENG,
     taskTags: records(raw['taskTags']).map((tag) => ({
       id: text(tag['id']),
       name: text(tag['name']),
@@ -288,6 +295,77 @@ function useDispatchRules() {
   return { rules, setRules, loaded, problem, setProblem, preflight, save, check };
 }
 
+/**
+ * 「没点名时发给」：帮手小组里说话没 @ 谁时交给哪个成员，存在分工规则的 chatDefaultTarget。
+ * 只列分工规则里开着的成员；已选的成员后来关了，照样列出来标「没开」，免得下拉显示成别人。
+ * 改了当场存；没存上就退回原来的人，原因写在这一行下面。
+ */
+function ChatDefaultTargetRow({ state }: { readonly state: ReturnType<typeof useDispatchRules> }) {
+  const [pending, setPending] = useState<string | null>(null);
+  const [failure, setFailure] = useState('');
+  const current = pending ?? state.rules.chatDefaultTarget;
+  const enabled = state.rules.members
+    .filter((member) => member.enabled && member.memberId !== '')
+    .map((member) => member.memberId);
+  const off = state.loaded && !enabled.includes(current);
+  const ids = enabled.includes(current) ? enabled : [...enabled, current];
+
+  async function choose(next: string): Promise<void> {
+    if (next === state.rules.chatDefaultTarget) return;
+    setPending(next);
+    setFailure('');
+    const problem = await state.save({ ...state.rules, chatDefaultTarget: next });
+    setPending(null);
+    if (problem === '') return;
+    // 存规则的报错默认写在「先派给谁」那行下；这次是这一行没存上，挪到这一行说
+    state.setProblem('');
+    setFailure(`没能改成发给 ${memberName(next)}：${problem.replace(/^没能保存：/u, '')}`);
+  }
+
+  return (
+    <div
+      className="settings-group-row settings-field"
+      data-settings-key="dispatch.chatDefaultTarget"
+    >
+      <div className="settings-field-text">
+        <label className="settings-field-label" htmlFor="dispatch-chat-default">
+          没点名时发给
+        </label>
+        <p className="settings-field-description" id="dispatch-chat-default-desc">
+          在帮手小组里说话没 @ 谁，就交给它；@ 了谁就只发给谁
+        </p>
+        {off ? (
+          <p className="settings-field-error" role="status">
+            {memberName(current)}{' '}
+            在分工规则里关着，没点名的话没人接：换一个，或在「看和改」里把它打开
+          </p>
+        ) : null}
+        {failure === '' ? null : (
+          <p className="settings-field-error" role="alert">
+            {failure}
+          </p>
+        )}
+      </div>
+      <div className="settings-field-control">
+        <select
+          id="dispatch-chat-default"
+          className="settings-control settings-control-select"
+          aria-describedby="dispatch-chat-default-desc"
+          value={current}
+          disabled={!state.loaded || pending !== null}
+          onChange={(event) => void choose(event.target.value)}
+        >
+          {ids.map((id) => (
+            <option key={id} value={id}>
+              {enabled.includes(id) || !state.loaded ? memberName(id) : `${memberName(id)}（没开）`}
+            </option>
+          ))}
+        </select>
+      </div>
+    </div>
+  );
+}
+
 export function DispatchRules() {
   const state = useDispatchRules();
   const [open, setOpen] = useState(false);
@@ -337,6 +415,7 @@ export function DispatchRules() {
   return (
     <section className="settings-group dispatch-rules" data-group="分工规则">
       <h2 className="settings-group-title">分工规则</h2>
+      <ChatDefaultTargetRow state={state} />
       <div className="settings-group-row settings-field" data-settings-key="dispatch.rules">
         <div className="settings-field-text">
           <span className="settings-field-label">先派给谁、用哪个模型</span>
@@ -392,7 +471,7 @@ export function DispatchRules() {
                   </select>
                 </label>
                 <p className="settings-field-description">
-                  你只跟主助手对话：它负责定方向、派活和检查，也能直接处理；哪家主力没装，它那摊活归主助手。
+                  主助手负责定方向、派活和检查，也能直接处理；哪家主力没装，它那摊活归主助手。
                 </p>
               </details>
               <details open>

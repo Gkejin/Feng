@@ -236,6 +236,9 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | --- | --- | --- |
 | `stableExtensionDir(pluginDataDir)` | 函数 | Chrome 加载的 Gemini 扩展放在哪儿：风的数据文件夹里（设置/插件数据/gemini-bridge/扩展），便携版的数据跟着风走，扩展不落到 C 盘用户目录；不在「程序」里。换版只替换「程序」，这里的扩展代码按新版刷新，配对文件（src/bootstrap.js）原样留着，扩展不用重装、也不会指回旧版写的端口。 |
 | `syncExtension(sourceDir, targetDir)` | 函数 | 把「程序」里那份扩展代码同步到稳定目录：只覆盖内容变了的同名文件，不删稳定目录里多出来的东西。返回刷新了几个文件。 |
+| `extensionSourceDir(isPackaged, appPath)` | 函数 | 「程序」里扩展代码的源目录：打包后跟着 .unpacked 那份，开发时就是仓库那份。 |
+| `bridgePortFromEnv(env)` | 函数 | 端口和插件后端同一口径：FENG_GEMINI_PORT 合法就用，没给或不对就 18765。 |
+| `prepareExtensionDir(sourceDir, pluginDataDir, env)` | 函数 | 启动/换版时把「程序」里的扩展代码备到稳定目录，并在缺配对文件时按口令补一份：源目录不在只记日志、不拦启动；口令在而 bootstrap 不在时按连接器同格式补写，连接器起来后照旧覆盖它。返回稳定目录。 |
 
 ### `src/global-shortcut.ts`
 

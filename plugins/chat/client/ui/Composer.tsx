@@ -6,6 +6,7 @@ import {
   EMPTY_CHAT_COMPOSER,
   fileSizeText,
   Icon,
+  onChatDefaultTarget,
   pathForFile,
   Popover,
   useHost,
@@ -21,6 +22,7 @@ import {
 } from '@host';
 import { composerValue, DRAFT_SAVE_DELAY_MS } from './composer-draft';
 import { MentionMenu, useMentionPicker } from './MentionList';
+import { MENTION_ALL, mentionToken } from './mention-token';
 import { QueueBar } from './QueueBar';
 import { useSlashPicker } from './SlashPicker';
 import { useMentionList } from './useMentionList';
@@ -147,6 +149,9 @@ export function Composer({
   });
   // 光标前打了「@…」时弹出点名名单；和 @ 按钮列的是同一份，挑中的换掉「@…」。
   const choices = useMentionList(group);
+  // 没 @ 谁时这句交给谁：设置「分工规则」里的「没点名时发给」，默认风。
+  const [defaultTarget, setDefaultTarget] = useState('feng');
+  useEffect(() => onChatDefaultTarget(setDefaultTarget), []);
   const mentions = useMentionPicker({
     value,
     caret,
@@ -311,6 +316,14 @@ export function Composer({
     !allPaused && !storageBlocked && noMembers && !emptyNoMembers
       ? { label: '去加成员', run: () => host.commands.run('groups.openSettings') }
       : null;
+  // 框里有字、没 @ 谁、也没别的话要说时，写清这句交给谁，带「改」跳到设置那一行。
+  const mentioned =
+    value.includes('@' + MENTION_ALL) ||
+    choices.some((choice) => value.includes('@' + mentionToken(choice.label, choice.id)));
+  const addressee =
+    hint === '' && !archived && !mentions.open && value.trim() !== '' && !mentioned
+      ? `没点名，发给 ${choices.find((choice) => choice.id === defaultTarget)?.label ?? defaultTarget}`
+      : '';
   return (
     <div ref={root} className="composer">
       <QueueBar sessionId={sessionId} />
@@ -360,7 +373,7 @@ export function Composer({
               className="composer-field"
               disabled={archived}
               aria-label="消息输入框"
-              aria-describedby={hint === '' ? undefined : hintId}
+              aria-describedby={hint === '' && addressee === '' ? undefined : hintId}
               aria-activedescendant={slash.activeId ?? mentions.activeId}
               placeholder={
                 storageBlocked ? '移动硬盘断开了，暂时发不出去' : '@ 一个成员，或直接说要做什么'
@@ -425,7 +438,7 @@ export function Composer({
               type="button"
               className="btn btn-primary"
               aria-disabled={!canSend}
-              aria-describedby={hint === '' ? undefined : hintId}
+              aria-describedby={hint === '' && addressee === '' ? undefined : hintId}
               onClick={() => void send(false)}
             >
               <Icon name="send" small />
@@ -445,6 +458,19 @@ export function Composer({
             onClick={() => host.commands.run('groups.restoreCurrent')}
           >
             恢复
+          </button>
+        </p>
+      ) : addressee !== '' ? (
+        <p id={hintId} className="composer-hint">
+          {addressee}{' '}
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() =>
+              host.navigation.request('settings', { targetId: 'dispatch.chatDefaultTarget' })
+            }
+          >
+            改
           </button>
         </p>
       ) : (

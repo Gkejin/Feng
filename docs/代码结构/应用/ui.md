@@ -966,6 +966,7 @@
 | `memoryCommand(payload)` | 函数 |  |
 | `groupsCommand(payload)` | 函数 |  |
 | `onPluginEvent(listener)` | 函数 | 撤回中心同时听工作副本和记忆两边的状态：一个插件只跟一个后端，这里给一条不按后端编号过滤的监听。 |
+| `onChatDefaultTarget(listener)` | 函数 | 帮手小组里说话没 @ 谁时交给谁（成员编号）：读分工规则里的 chatDefaultTarget，规则一改就再报一次。整个窗口只问一次后台、只挂一个监听：设置页「分工规则」也听这份状态，多问一次会把它正改着的稿冲掉。 |
 
 ### `src/host/kit/activity-store.ts`
 
