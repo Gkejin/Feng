@@ -171,6 +171,65 @@ describe('回到这句之前：把收起点和它之后的消息标成已收起'
   });
 });
 
+describe('收起状态跟着会话存盘、重启读回', () => {
+  it('收起后存盘，新建一份 state 从同一个 store 读回，会话上三项都在', () => {
+    const store = memoryStore();
+    const { state, session } = seeded();
+    const persistence = createGroupsPersistence(store);
+    persistence.sync(state);
+    const result = rewindSession(state, {
+      sessionId: session.id,
+      messageId: 'm-2',
+    }) as unknown as RewindOk;
+    expect(result.ok).toBe(true);
+    persistence.saveItems(state, result.items);
+    const reloaded = createGroupState();
+    createGroupsPersistence(store).restore(reloaded);
+    const restored = reloaded.sessions.find((item) => item.id === session.id);
+    expect(restored).toBeDefined();
+    expect(typeof restored?.rewoundAt).toBe('number');
+    expect(restored?.rewoundAt).toBe(session.rewoundAt);
+    expect(restored?.rewoundCount).toBe(2);
+    expect(restored?.rewindPending).toEqual(['claude', 'codex']);
+  });
+
+  it('名单清空后存盘读回为空数组', () => {
+    const store = memoryStore();
+    const { state, session } = seeded();
+    const persistence = createGroupsPersistence(store);
+    persistence.sync(state);
+    rewindSession(state, { sessionId: session.id, messageId: 'm-2' });
+    // 成员补过一次上下文，名单清空
+    session.rewindPending = [];
+    persistence.sync(state);
+    const reloaded = createGroupState();
+    createGroupsPersistence(store).restore(reloaded);
+    const restored = reloaded.sessions.find((item) => item.id === session.id);
+    expect(restored?.rewindPending).toEqual([]);
+  });
+
+  it('库里没有这三项的旧会话读回不报错，也不带这三项', () => {
+    const store = memoryStore();
+    // 旧版本写进库的会话：没有 rewoundAt/rewoundCount/rewindPending
+    store.putSession({
+      id: 's-old',
+      groupId: 'g-1',
+      title: '旧会话',
+      titleSource: 'auto',
+      archived: false,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    const reloaded = createGroupState();
+    expect(() => createGroupsPersistence(store).restore(reloaded)).not.toThrow();
+    const restored = reloaded.sessions.find((item) => item.id === 's-old');
+    expect(restored).toBeDefined();
+    expect(restored?.rewoundAt).toBeUndefined();
+    expect(restored?.rewoundCount).toBeUndefined();
+    expect(restored?.rewindPending).toBeUndefined();
+  });
+});
+
 describe('收起后要补上下文的成员：被点名没回话的也算', () => {
   /** 建一个带名单的群会话：成员 claude、codex，会话在 g-1 里。 */
   function groupWithMembers() {

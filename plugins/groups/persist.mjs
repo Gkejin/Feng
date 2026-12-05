@@ -88,6 +88,9 @@ function sessionRecord(session) {
     forkMessageId: session.forkMessageId ?? null,
     archivedAt: session.archivedAt ?? null,
     deletedAt: session.deletedAt ?? null,
+    rewoundAt: session.rewoundAt ?? null,
+    rewoundCount: session.rewoundCount ?? null,
+    rewindPending: session.rewindPending ?? null,
   };
 }
 
@@ -106,6 +109,14 @@ function sessionFromRecord(record) {
   if (typeof record.forkMessageId === 'string') session.forkMessageId = record.forkMessageId;
   if (typeof record.archivedAt === 'number') session.archivedAt = record.archivedAt;
   if (typeof record.deletedAt === 'number') session.deletedAt = record.deletedAt;
+  if (typeof record.rewoundAt === 'number') session.rewoundAt = record.rewoundAt;
+  if (typeof record.rewoundCount === 'number') session.rewoundCount = record.rewoundCount;
+  if (
+    Array.isArray(record.rewindPending) &&
+    record.rewindPending.every((id) => typeof id === 'string')
+  ) {
+    session.rewindPending = [...record.rewindPending];
+  }
   return session;
 }
 
