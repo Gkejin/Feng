@@ -435,7 +435,7 @@ export async function recommendRelatedNotes(path, options) {
             weight(right) - weight(left) || (left < right ? -1 : left > right ? 1 : 0),
         )
         .slice(0, REASON_TERM_LIMIT);
-      reasons.push(`共同的词：${telling.join('、')}`);
+      reasons.push(`共同的关键词：${telling.join('、')}`);
     }
     if (sameFolder) {
       const folder = portable(relative(root, dirname(source.path)));

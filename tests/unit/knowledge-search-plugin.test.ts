@@ -323,7 +323,7 @@ describe('recommendRelatedNotes', () => {
     });
     expect(results.map((item) => item.path)).toEqual([key('重叠多.md'), key('重叠少.md')]);
     expect(results.map((item) => item.score)).toEqual([51, 38]);
-    expect(results[0]!.reasons).toEqual(['共同的词：发布、接口、设计', '都在资料文件夹最外层']);
+    expect(results[0]!.reasons).toEqual(['共同的关键词：发布、接口、设计', '都在资料文件夹最外层']);
   });
 
   it('中英文常用虚词不参与词项重叠', async () => {
@@ -357,7 +357,7 @@ describe('recommendRelatedNotes', () => {
         path: key('sub/旧笔记.md'),
         title: '旧笔记',
         score: 128,
-        reasons: ['当前笔记链接了它', '共同的词：接口、设计', '在同一个文件夹：sub'],
+        reasons: ['当前笔记链接了它', '共同的关键词：接口、设计', '在同一个文件夹：sub'],
       },
     ]);
     const reverse = await recommendRelatedNotes(key('sub/旧笔记.md'), {
@@ -367,7 +367,7 @@ describe('recommendRelatedNotes', () => {
     });
     expect(reverse[0]!.reasons).toEqual([
       '它链接了当前笔记',
-      '共同的词：接口、设计',
+      '共同的关键词：接口、设计',
       '在同一个文件夹：sub',
     ]);
   });
@@ -439,7 +439,7 @@ describe('recommendRelatedNotes', () => {
       realpath: dependencies.realpath,
     });
     expect(results.map((item) => item.path)).toEqual([key('同.md')]);
-    const words = results[0]!.reasons[0]!.replace('共同的词：', '').split('、');
+    const words = results[0]!.reasons[0]!.replace('共同的关键词：', '').split('、');
     expect(words).toHaveLength(5);
     expect(words).not.toContain('笔记');
   });
