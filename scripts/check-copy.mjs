@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 // 截图复核一张张挑过好几回（U43f3「停了不到1分钟」「排队的1件没动」），这里在源码里先挡：
 // 去掉注释后，汉字紧挨阿拉伯数字，或汉字紧挨一个算数字的占位（模板 ${…}、JSX {…}）就报。
 // 占位里带引号的（三元出标点或整句）不算数字。真要紧挨的，在那一行写注释「文案检查：放行」并写原因。
+// 插件清单 plugins/*/package.json 的 fengApp.title、fengApp.summary 会显示在设置页，两条都查。
 
 const HAN = '\\u4e00-\\u9fff';
 const NUMERIC =
@@ -81,7 +82,7 @@ export const RETIRED_NAMES = Object.freeze({
   笔记网络: '全部资料',
   旁问一句: '顺便问一句',
   网页版助手: '网页帮手',
-  '接进 Magpie': '用 Magpie 换模型',
+  '接进 Magpie': 'Magpie 换模型',
   让管家看看: '问风怎么处理',
   顺便问一句: '分出新对话',
   导出这个对话: '导出对话',
@@ -104,6 +105,31 @@ export const RETIRED_NAMES = Object.freeze({
   无响应: '失联',
   护眼: '暖灰',
   纸面: '米白',
+  '用 Magpie 换模型': 'Magpie 换模型',
+  'Magpie 智能体': 'Magpie 换模型',
+  'ACP 成员驱动': '成员连接',
+  审批队列后端: '审批',
+  派活规则后端: '分工规则',
+  群与消息时间线后端: '帮手小组',
+  统一危险动作闸门: '危险动作拦截',
+  卸载验收探针: '卸载检查（开发用）',
+  'Claude 专用成员': 'Claude Code 成员',
+  风成员后端: '风成员',
+  'Marvis 专用成员': 'Marvis 成员',
+  执行条渲染后端: '执行条',
+  辅助蜂群会话清理后端: '清理帮手对话',
+  代码工作副本后端: '工作副本',
+  界面框架: '基础界面',
+  '连接你的 Gemini': 'Gemini 网页版',
+  已移走的成员: '未知成员',
+  实时改设计: '边看边改',
+  恢复主题包: '清除自定义调整',
+  模型路由: '按任务选模型',
+  分配前预检: '试试会派给谁',
+  加一个执行成员: '加一个帮手',
+  日记与知识: '日记与资料库',
+  知识问答按意思找用的模型: '资料库按意思找用的模型',
+  不能撤回: '不可撤销',
 });
 
 const ALIAS_LIST = /(aliases|keywords)\s*:\s*\[/;
@@ -130,6 +156,48 @@ export function retiredNameIssues(text) {
     }
   });
   return issues;
+}
+
+/** 插件清单里会显示在设置页的字段：插件名和下面那句说明。 */
+const MANIFEST_FIELDS = ['title', 'summary'];
+
+/** 一段会显示给人的清单文字里的旧叫法和数字空格毛病。 */
+function manifestValueIssues(value) {
+  const issues = [];
+  for (const [old, current] of Object.entries(RETIRED_NAMES)) {
+    if (value.includes(old)) issues.push(`「${old}」已改名「${current}」`);
+  }
+  issues.push(...copySpacingIssues(value));
+  return issues;
+}
+
+/** 一份插件清单里的毛病，每处一句「fengApp.title: 说明」。 */
+function manifestCopyIssues(manifest) {
+  const app = manifest?.fengApp ?? {};
+  const issues = [];
+  for (const field of MANIFEST_FIELDS) {
+    const value = app[field];
+    if (typeof value !== 'string') continue;
+    for (const issue of manifestValueIssues(value)) issues.push(`fengApp.${field}: ${issue}`);
+  }
+  return issues;
+}
+
+/** plugins 下每份插件清单的路径。 */
+function pluginManifests(repoRoot) {
+  let entries;
+  try {
+    entries = readdirSync(join(repoRoot, 'plugins'), { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const found = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const file = join(repoRoot, 'plugins', entry.name, 'package.json');
+    if (existsSync(file)) found.push(file);
+  }
+  return found;
 }
 
 const SCAN_ROOTS = [
@@ -174,6 +242,16 @@ export function copySpacingProblems(repoRoot) {
         }
       });
     }
+  }
+  for (const file of pluginManifests(repoRoot)) {
+    let manifest;
+    try {
+      manifest = JSON.parse(readFileSync(file, 'utf8'));
+    } catch {
+      continue;
+    }
+    const name = relative(repoRoot, file).split(sep).join('/');
+    for (const issue of manifestCopyIssues(manifest)) problems.push(`${name}:${issue}`);
   }
   return problems;
 }

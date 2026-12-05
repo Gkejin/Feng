@@ -1,10 +1,26 @@
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   copySpacingIssues,
   copySpacingProblems,
   retiredNameIssues,
 } from '../../scripts/check-copy.mjs';
+
+/** 在一个临时仓库里放一份插件清单，扫完就删。 */
+function withPluginManifest(manifest: unknown, run: (repoRoot: string) => void) {
+  const repoRoot = mkdtempSync(join(tmpdir(), 'check-copy-'));
+  try {
+    const dir = join(repoRoot, 'plugins', '某插件');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest));
+    run(repoRoot);
+  } finally {
+    rmSync(repoRoot, { recursive: true, force: true });
+  }
+}
 
 describe('文案检查：一样东西只用一个名字', () => {
   it('界面字串和 JSX 文字里的旧叫法都报，并说出现在的名字', () => {
@@ -28,6 +44,36 @@ describe('文案检查：一样东西只用一个名字', () => {
       ' * 任务清单改名任务中心',
     ].join('\n');
     expect(retiredNameIssues(text)).toEqual([]);
+  });
+
+  it('决策卡、审批卡的「不能撤回」也登记成旧叫法', () => {
+    expect(retiredNameIssues("const hint = '不能撤回';")).toEqual([
+      '1: 「不能撤回」已改名「不可撤销」',
+    ]);
+  });
+});
+
+describe('文案检查：插件清单的插件名和说明', () => {
+  it('清单 title 写旧名字会报，并写明是哪个字段', () => {
+    withPluginManifest({ fengApp: { title: '统一危险动作闸门' } }, (repoRoot) => {
+      expect(copySpacingProblems(repoRoot)).toEqual([
+        'plugins/某插件/package.json:fengApp.title: 「统一危险动作闸门」已改名「危险动作拦截」',
+      ]);
+    });
+  });
+
+  it('清单 summary 里汉字紧挨数字会报', () => {
+    withPluginManifest({ fengApp: { summary: '一键查3个成员' } }, (repoRoot) => {
+      expect(copySpacingProblems(repoRoot)).toEqual([
+        'plugins/某插件/package.json:fengApp.summary: 「查3」数字和汉字之间要留半角空格',
+      ]);
+    });
+  });
+
+  it('清单里没有 fengApp 的不报', () => {
+    withPluginManifest({ name: 'plugin-host' }, (repoRoot) => {
+      expect(copySpacingProblems(repoRoot)).toEqual([]);
+    });
   });
 });
 
