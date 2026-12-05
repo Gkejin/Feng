@@ -426,6 +426,68 @@ const debugState: ShellDebugState = {
   realNotificationShowCount: 0,
   healthCheckCount: 0,
 };
+
+/**
+ * 端到端调试快照只在端到端（FENG_E2E_HIDDEN=1）和源码运行时记：装好的风平时用，
+ * 主进程不再无上限地攒插件事件，私有内存不随派活时长一直涨。
+ */
+const debugRecording = process.env['FENG_E2E_HIDDEN'] === '1' || !app.isPackaged;
+/** 整份状态快照留最后几份，逐条事件留最后几条；端到端断言读的是末尾、整体计数和最近几条。 */
+const DEBUG_SNAPSHOT_KEEP = 50;
+const DEBUG_EVENT_KEEP = 500;
+/** acp 事件端到端会从绝对下标往后读（m9-global-pause 的 eventsBeforeChat），留得比别的逐条事件宽。 */
+const DEBUG_ACP_EVENT_KEEP = 2000;
+
+type DebugListKey =
+  | 'acpEvents'
+  | 'canvasStates'
+  | 'renderRunStates'
+  | 'approvalStates'
+  | 'approvalDecisions'
+  | 'approvalNotices'
+  | 'guardHits'
+  | 'groupStates'
+  | 'groupTimelines'
+  | 'groupPreviews'
+  | 'avatarViews'
+  | 'dispatchStates'
+  | 'dispatchNotices'
+  | 'taskBoardStates'
+  | 'taskBoardLogs'
+  | 'worktreeStates'
+  | 'worktreePaths'
+  | 'memoryStates';
+
+const debugKeepLimit: Record<DebugListKey, number> = {
+  acpEvents: DEBUG_ACP_EVENT_KEEP,
+  canvasStates: DEBUG_EVENT_KEEP,
+  renderRunStates: DEBUG_SNAPSHOT_KEEP,
+  approvalStates: DEBUG_EVENT_KEEP,
+  approvalDecisions: DEBUG_EVENT_KEEP,
+  approvalNotices: DEBUG_EVENT_KEEP,
+  guardHits: DEBUG_EVENT_KEEP,
+  groupStates: DEBUG_SNAPSHOT_KEEP,
+  groupTimelines: DEBUG_SNAPSHOT_KEEP,
+  groupPreviews: DEBUG_EVENT_KEEP,
+  avatarViews: DEBUG_EVENT_KEEP,
+  dispatchStates: DEBUG_SNAPSHOT_KEEP,
+  dispatchNotices: DEBUG_EVENT_KEEP,
+  taskBoardStates: DEBUG_SNAPSHOT_KEEP,
+  taskBoardLogs: DEBUG_EVENT_KEEP,
+  worktreeStates: DEBUG_SNAPSHOT_KEEP,
+  worktreePaths: DEBUG_EVENT_KEEP,
+  memoryStates: DEBUG_EVENT_KEEP,
+};
+
+/** 记一份调试快照：没在记就整条跳过；记的每一份 push 完就裁到上限（整份换的写法照 auditRows）。 */
+function recordDebug(key: DebugListKey, value: unknown): void {
+  if (!debugRecording) return;
+  const list = debugState[key] as unknown as unknown[];
+  list.push(value);
+  const limit = debugKeepLimit[key];
+  if (list.length > limit) list.splice(0, list.length - limit);
+}
+
 // PDF 探针开关在主进程启动时定一次；正式包一律不开，结果经启动参数递给 preload。
 const previewTestMode = isPreviewTestMode(process.env, app.isPackaged);
 // 只有 e2e 启动的主进程挂注入探针；渲染进程没有这条 IPC，也不能伪造体检结论。
@@ -439,9 +501,11 @@ if (process.env['FENG_E2E_HIDDEN'] === '1') {
   debugState.worktreesCommand = (payload) =>
     sendM7PluginCommand('worktrees', WORKTREES_COMMAND_EVENT, payload);
 }
-// e2e 读主进程判定结果；不进渲染进程、不进日志。
-(globalThis as typeof globalThis & { __fengAppDebug?: ShellDebugState }).__fengAppDebug =
-  debugState;
+// e2e 读主进程判定结果；不进渲染进程、不进日志。正式包平时不挂，免得留一份没人读的状态。
+if (debugRecording) {
+  (globalThis as typeof globalThis & { __fengAppDebug?: ShellDebugState }).__fengAppDebug =
+    debugState;
+}
 
 const notifier = createNotifier((options) => {
   if (process.env['FENG_TEST_NOTIFY'] === '1') {
@@ -1057,39 +1121,33 @@ function onShellEvent(event: PluginEvent): void {
     acceptHealthReport(null);
   }
   if (event.type === RENDER_RUN_STATE_EVENT) {
-    (debugState.renderRunStates as Record<string, unknown>[]).push(event.state);
+    recordDebug('renderRunStates', event.state);
   }
   if (event.type === GROUPS_STATE_EVENT) {
-    (debugState.groupStates as Record<string, unknown>[]).push(event.state);
+    recordDebug('groupStates', event.state);
     groupsStateWaiter.notify(readGroupsSnapshot(event.state));
   }
   if (event.type === GROUPS_TIMELINE_EVENT) {
-    (debugState.groupTimelines as Record<string, unknown>[]).push(
-      event as unknown as Record<string, unknown>,
-    );
+    recordDebug('groupTimelines', event);
   }
   if (event.type === GROUPS_PREVIEW_EVENT) {
-    (debugState.groupPreviews as Record<string, unknown>[]).push(
-      event as unknown as Record<string, unknown>,
-    );
+    recordDebug('groupPreviews', event);
   }
   if (event.type === AVATAR_UPDATED_EVENT) {
-    (debugState.avatarViews as Record<string, unknown>[]).push(
-      event as unknown as Record<string, unknown>,
-    );
+    recordDebug('avatarViews', event);
   }
   if (event.type === APPROVAL_STATE_EVENT) {
-    (debugState.approvalStates as Record<string, unknown>[]).push(event.state);
+    recordDebug('approvalStates', event.state);
   }
   if (event.type === APPROVAL_DECISION_EVENT) {
-    (debugState.approvalDecisions as Record<string, unknown>[]).push({
+    recordDebug('approvalDecisions', {
       approvalId: event.approvalId,
       allowed: event.allowed,
       ...(event.reason === undefined ? {} : { reason: event.reason }),
     });
   }
   if (event.type === APPROVAL_NOTICE_EVENT) {
-    (debugState.approvalNotices as Record<string, unknown>[]).push({
+    recordDebug('approvalNotices', {
       taskId: event.taskId,
       category: event.category,
       delayed: event.delayed,
@@ -1097,16 +1155,14 @@ function onShellEvent(event: PluginEvent): void {
     });
   }
   if (event.type === GUARD_HIT_EVENT) {
-    (debugState.guardHits as Record<string, unknown>[]).push(
-      event.hit as unknown as Record<string, unknown>,
-    );
+    recordDebug('guardHits', event.hit);
   }
   if (event.type === DISPATCH_STATE_EVENT) {
     // 定时任务的条目现在由定时任务插件管，界面这一轮还没搬：并进来再发，界面看到的和以前一样。
     const state = { ...event.state, schedules: latestSchedules };
     latestDispatchState = state;
     syncDispatchQuota(state);
-    (debugState.dispatchStates as Record<string, unknown>[]).push(state);
+    recordDebug('dispatchStates', state);
     sendToWindow(HOST_DISPATCH_STATE_CHANNEL, state);
   }
   if (event.type === SCHEDULE_STATE_EVENT) {
@@ -1116,7 +1172,7 @@ function onShellEvent(event: PluginEvent): void {
       latestDispatchState = state;
       // e2e 调试快照也按 schedule-list 的频率记一份：分家前定时条目走派活状态，
       // 现在得让这里跟着插件新算的 schedules 走，pollSchedule 才读得到刚处理完的命令。
-      (debugState.dispatchStates as Record<string, unknown>[]).push(state);
+      recordDebug('dispatchStates', state);
       sendToWindow(HOST_DISPATCH_STATE_CHANNEL, state);
     }
   }
@@ -1125,9 +1181,7 @@ function onShellEvent(event: PluginEvent): void {
     sendToWindow(HOST_DISPATCH_NOTICE_CHANNEL, event);
   }
   if (event.type === DISPATCH_NOTICE_EVENT) {
-    (debugState.dispatchNotices as Record<string, unknown>[]).push(
-      event as unknown as Record<string, unknown>,
-    );
+    recordDebug('dispatchNotices', event);
     sendToWindow(HOST_DISPATCH_NOTICE_CHANNEL, event);
     // 出新版要跑一阵，出好、没出成都弹一条，人不在窗口前也知道；开始出只上提示条。
     if (event.kind === 'self_release_done' || event.kind === 'self_release_failed') {
@@ -1140,38 +1194,28 @@ function onShellEvent(event: PluginEvent): void {
     }
   }
   if (event.type === TASK_BOARD_STATE_EVENT) {
-    (debugState.taskBoardStates as Record<string, unknown>[]).push(
-      event.state as unknown as Record<string, unknown>,
-    );
+    recordDebug('taskBoardStates', event.state);
   }
   if (event.type === TASK_BOARD_LOG_EVENT) {
-    (debugState.taskBoardLogs as Record<string, unknown>[]).push(
-      event.log as unknown as Record<string, unknown>,
-    );
+    recordDebug('taskBoardLogs', event.log);
   }
   if (event.type === WORKTREES_STATE_EVENT) {
-    (debugState.worktreeStates as Record<string, unknown>[]).push(
-      event.state as unknown as Record<string, unknown>,
-    );
+    recordDebug('worktreeStates', event.state);
   }
   if (event.type === WORKTREES_PATH_EVENT) {
-    (debugState.worktreePaths as Record<string, unknown>[]).push(
-      event as unknown as Record<string, unknown>,
-    );
+    recordDebug('worktreePaths', event);
   }
   if (event.type === CANVAS_STATE_EVENT) {
     // 画布回执也记进 e2e 调试快照：画布页的命令按 requestId 认领，这里留一份给端到端核对。
-    (debugState.canvasStates as Record<string, unknown>[]).push(
-      event['state'] as Record<string, unknown>,
-    );
+    recordDebug('canvasStates', event['state']);
   }
   if (event.type === MEMORY_STATE_EVENT) {
-    (debugState.memoryStates as Record<string, unknown>[]).push(event.state);
+    recordDebug('memoryStates', event.state);
   }
   if (ACP_EVENT_NAMES.includes(event.type)) {
     const acpEvent = parseAcpEvent(event);
     if (acpEvent !== null) {
-      (debugState.acpEvents as AcpEvent[]).push(acpEvent);
+      recordDebug('acpEvents', acpEvent);
     }
   }
   if (event.type === MEMBER_ATTENTION_EVENT) {
