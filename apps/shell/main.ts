@@ -1602,6 +1602,8 @@ ipcMain.handle(HOST_APPROVAL_COMMAND_CHANNEL, async (event, payload: unknown) =>
     'plan',
     'planWrite',
     'executePlan',
+    // 计划卡「接着改」：不放行计划，把理由回给成员重新规划。
+    'revisePlan',
     'interrupt',
   ];
   if (typeof op !== 'string' || !allowedOps.includes(op)) {
