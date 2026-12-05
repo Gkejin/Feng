@@ -1406,12 +1406,21 @@ export function accept(center, actor, input, now) {
   }
   // 分组要等下级都结了才能验收：下级还在做就打勾，会把没做完的活一起算完（用户 2026-12-02 提的 t279 误收）。
   if (task.container === true || !isLeaf(center, task)) {
-    const unfinished = childrenOf(center, task.id).filter(
-      (child) => child.status !== STATUS.accepted && child.status !== STATUS.cancelled,
+    const children = childrenOf(center, task.id).filter(
+      (child) => child.status !== STATUS.cancelled,
     );
+    const unfinished = children.filter((child) => child.status !== STATUS.accepted);
     if (unfinished.length > 0) {
       return fail(
         `还有 ${unfinished.length} 件下级没做完：${unfinished.map((child) => child.id).join('、')}`,
+      );
+    }
+    // 下级通过了但改动还没并回去也算没结：不然上级先收了，排在它后面的活会从
+    // 还没并进改动的旧代码上接着做（M8），跟 settleFrom 的判法一样。
+    const notMerged = children.filter((child) => !settled(center, child));
+    if (notMerged.length > 0) {
+      return fail(
+        `等下级 ${notMerged.map((child) => child.id).join('、')} 把改动并回去才能验收上级`,
       );
     }
   }

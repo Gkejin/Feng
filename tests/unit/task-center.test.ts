@@ -494,6 +494,33 @@ describe('任务中心：交、验收、退回', () => {
     expect(center.tasks.get(parent)?.status).toBe('open');
   });
 
+  it('下级通过了但改动还没并回去：上级验收被拦，说清在等哪件；并回后才收', () => {
+    const center = createCenter();
+    const parent = publish(
+      center,
+      scheduler,
+      { title: '分组', container: true, moreRounds: true },
+      NOW,
+    ).task!.id;
+    const child = published(center, { parentId: parent, writeScope: ['a'] });
+    claimFor(center, 'feng');
+    attachWorktree(center, dispatcher, { taskId: child, worktreePath: 'D:/副本/t1' }, NOW);
+    submit(center, dispatcher, { taskId: child, changedFiles: ['a/x.ts'] }, NOW);
+    accept(center, scheduler, { taskId: child }, NOW);
+    expect(center.tasks.get(child)?.merge?.status).toBe('pending');
+    // 下级通过了但改动还没并回：上级不能验收，说清在等哪件并回。
+    const blocked = accept(center, scheduler, { taskId: parent, note: '主会话自己收' }, NOW);
+    expect(blocked.ok).toBe(false);
+    expect(blocked.error).toContain(child);
+    expect(blocked.error).toContain('并回');
+    expect(center.tasks.get(parent)?.status).toBe('open');
+    // 并回后能验收。
+    mergeDone(center, dispatcher, { taskId: child, ok: true }, NOW + 1);
+    const ok = accept(center, scheduler, { taskId: parent, note: '下级都结了' }, NOW + 2);
+    expect(ok.error).toBe('');
+    expect(center.tasks.get(parent)?.status).toBe('accepted');
+  });
+
   it('分组下级都结了：带 note 验收照旧通过', () => {
     const center = createCenter();
     const parent = publish(
