@@ -43,6 +43,10 @@ const DEFAULT_SESSION = 'idle';
 const RESTORE_TALK_TIMEOUT_MS = 30_000;
 /** 等派活退文件：找恢复点 30 秒，撤回还要等审批卡最多 10 分钟（派活的 RESTORE_UNDO_TIMEOUT_MS）。 */
 const RESTORE_FILE_TIMEOUT_MS = 660_000;
+/** 开菜单只查恢复点：派活那边查 30 秒，等不到就写「等太久没回应」。 */
+const RESTORE_OPTIONS_TIMEOUT_MS = 30_000;
+/** 查过的句子只留最近 20 条，旧的丢掉。 */
+const RESTORE_OPTIONS_LIMIT = 20;
 
 function asRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : {};
@@ -59,6 +63,7 @@ function newSession(sessionId) {
     checkpoints: [],
     restores: [],
     restoring: null,
+    restoreOptions: {},
     acp: null,
   };
 }
@@ -97,6 +102,12 @@ export default async function apply(ctx, resources) {
       steps: session.state.steps.map((step) => ({ ...step, resends: [...step.resends] })),
       restoreMenu: session.state.restoreMenu.map((entry) => ({ ...entry })),
       restores: session.restores.map((entry) => ({ ...entry })),
+      restoreOptions: Object.fromEntries(
+        Object.entries(session.restoreOptions).map(([messageId, option]) => [
+          messageId,
+          { ...option, file: { ...option.file } },
+        ]),
+      ),
       restoring: session.restoring === null ? null : { ...session.restoring },
       determinacy: session.state.determinacy,
       summary: session.state.summary,
@@ -220,8 +231,9 @@ export default async function apply(ctx, resources) {
     ctx.emit(DISPATCH_COMMAND_EVENT, {
       type: DISPATCH_COMMAND_EVENT,
       op: 'restoreWorktree',
-      sessionId: session.sessionId,
+      sessionId: memberSessionKey(session.sessionId, input.memberId),
       memberId: input.memberId,
+      messageId: input.messageId,
       at: input.at,
       requestId,
     });
@@ -234,6 +246,51 @@ export default async function apply(ctx, resources) {
       reason: str(reply['reason']),
       label: str(reply['label']),
     };
+  }
+
+  /** 界面给的是对话编号，派活按成员的工作副本找恢复点，用成员会话键（帮手小组的拼法）。 */
+  function memberSessionKey(conversationId, memberId) {
+    return `${conversationId}~${memberId}`;
+  }
+
+  /** 开「回到这句之前」菜单时只查这句能不能退文件：问派活要恢复点，按 requestId 对回帧。 */
+  async function checkRestoreOptions(session, input) {
+    restoreSequence += 1;
+    const requestId = `restore-options-${Date.now().toString(36)}-${String(restoreSequence)}`;
+    const waiting = waitFrame(
+      DISPATCH_STATE_EVENT,
+      (payload) => {
+        const point = asRecord(asRecord(payload['state'])['restorePoint']);
+        if (str(point['requestId']) !== requestId) return null;
+        return point;
+      },
+      RESTORE_OPTIONS_TIMEOUT_MS,
+    );
+    ctx.emit(DISPATCH_COMMAND_EVENT, {
+      type: DISPATCH_COMMAND_EVENT,
+      op: 'findRestorePoint',
+      sessionId: memberSessionKey(session.sessionId, input.memberId),
+      memberId: input.memberId,
+      messageId: input.messageId,
+      at: input.at,
+      requestId,
+    });
+    const reply = await waiting;
+    const file =
+      reply === null
+        ? { ok: false, reason: '等太久没回应', label: '', createdAt: 0, retry: true }
+        : {
+            ok: reply['ok'] === true,
+            reason: str(reply['reason']),
+            label: str(reply['label']),
+            createdAt: typeof reply['createdAt'] === 'number' ? reply['createdAt'] : 0,
+            retry: false,
+          };
+    session.restoreOptions[input.messageId] = { file, checkedAt: Date.now() };
+    const keys = Object.keys(session.restoreOptions);
+    for (const old of keys.slice(0, Math.max(0, keys.length - RESTORE_OPTIONS_LIMIT))) {
+      delete session.restoreOptions[old];
+    }
   }
 
   /**
@@ -423,8 +480,14 @@ export default async function apply(ctx, resources) {
         await restoreByMode(session, {
           memberId: str(record['memberId']),
           messageId: str(record['messageId']),
-          at: typeof record['at'] === 'number' && record['at'] > 0 ? record['at'] : Date.now(),
+          at: typeof record['at'] === 'number' ? record['at'] : 0,
           mode: str(record['mode'], 'both'),
+        });
+      } else if (op === 'restoreOptions') {
+        await checkRestoreOptions(session, {
+          memberId: str(record['memberId']),
+          messageId: str(record['messageId']),
+          at: typeof record['at'] === 'number' ? record['at'] : 0,
         });
       } else if (op === 'rerun') {
         const stepId = str(record['stepId']);

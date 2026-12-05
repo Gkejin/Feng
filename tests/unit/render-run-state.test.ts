@@ -155,6 +155,8 @@ interface RestoreHarness {
   /** 发一条命令，不等它跑完：还原要等两路回帧，测试得先把回帧发回来。 */
   start(payload: Dict): Promise<unknown>;
   emit(event: string, payload: Dict): Promise<void>;
+  /** 手动定时器下触发等回帧的超时分支。 */
+  fireTimers(): void;
 }
 
 async function tick(): Promise<void> {
@@ -162,9 +164,12 @@ async function tick(): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
-async function makeRestoreHarness(): Promise<RestoreHarness> {
+async function makeRestoreHarness(
+  options: { manualTimers?: boolean } = {},
+): Promise<RestoreHarness> {
   const listeners = new Map<string, Listener[]>();
   const events: HarnessEvent[] = [];
+  const pendingTimers: (() => void)[] = [];
   const emit = (event: string, payload: Dict): void => {
     events.push({ event, payload });
     for (const handler of [...(listeners.get(event) ?? [])]) {
@@ -192,6 +197,10 @@ async function makeRestoreHarness(): Promise<RestoreHarness> {
   await applyRenderRun(ctx, {
     timer: {
       setTimeout(callback: () => void, ms: number) {
+        if (options.manualTimers === true) {
+          pendingTimers.push(callback);
+          return { dispose: () => undefined };
+        }
         const id = setTimeout(callback, ms);
         return { dispose: () => clearTimeout(id) };
       },
@@ -207,6 +216,10 @@ async function makeRestoreHarness(): Promise<RestoreHarness> {
     async emit(event, payload) {
       emit(event, payload);
       await tick();
+    },
+    fireTimers() {
+      for (const callback of [...pendingTimers]) callback();
+      pendingTimers.length = 0;
     },
   };
 }
@@ -249,7 +262,12 @@ describe('render-run 还原按方式分两路', () => {
 
     const sent = opsOf(harness.events, DISPATCH_COMMAND, 'restoreWorktree');
     expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ sessionId: 'sess-1', memberId: 'member-1', at: 500 });
+    expect(sent[0]).toMatchObject({
+      sessionId: 'sess-1~member-1',
+      memberId: 'member-1',
+      messageId: 'msg-1',
+      at: 500,
+    });
     expect(typeof sent[0]?.['requestId']).toBe('string');
     expect(opsOf(harness.events, GROUPS_COMMAND, 'rewindSession')).toHaveLength(0);
     expect(acpRestores(harness.events)).toHaveLength(0);
@@ -348,5 +366,111 @@ describe('render-run 还原按方式分两路', () => {
     expect(restores[0]?.['rewoundCount']).toBe(2);
     expect(restores[0]?.['mode']).toBe('both');
     expect(acpRestores(harness.events)).toHaveLength(0);
+  });
+});
+
+function restoreOptionsOf(overrides: Dict): Dict {
+  return {
+    op: 'restoreOptions',
+    sessionId: 'sess-1',
+    memberId: 'member-1',
+    messageId: 'msg-1',
+    at: 500,
+    ...overrides,
+  };
+}
+
+describe('render-run 开菜单先查能不能退文件', () => {
+  it('发派活 findRestorePoint：带成员会话键、成员编号、这句的编号和发来的时间', async () => {
+    const harness = await makeRestoreHarness({ manualTimers: true });
+
+    const running = harness.start(restoreOptionsOf({}));
+    await tick();
+
+    const sent = opsOf(harness.events, DISPATCH_COMMAND, 'findRestorePoint');
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      sessionId: 'sess-1~member-1',
+      memberId: 'member-1',
+      messageId: 'msg-1',
+      at: 500,
+    });
+    expect(typeof sent[0]?.['requestId']).toBe('string');
+    expect(opsOf(harness.events, GROUPS_COMMAND, 'rewindSession')).toHaveLength(0);
+    expect(acpRestores(harness.events)).toHaveLength(0);
+
+    harness.fireTimers();
+    await running;
+  });
+
+  it('派活回帧写进 restoreOptions[messageId]，按 requestId 对上', async () => {
+    const harness = await makeRestoreHarness();
+
+    const running = harness.start(restoreOptionsOf({ messageId: 'msg-2' }));
+    await tick();
+    const sent = opsOf(harness.events, DISPATCH_COMMAND, 'findRestorePoint');
+    expect(sent).toHaveLength(1);
+
+    await harness.emit(DISPATCH_STATE, {
+      state: {
+        restorePoint: {
+          requestId: sent[0]?.['requestId'],
+          ok: true,
+          reason: '',
+          label: '第 2 轮开始前',
+          createdAt: 1234,
+        },
+      },
+    });
+    await running;
+
+    const options = lastState(harness.events)['restoreOptions'] as Dict;
+    expect(typeof (options['msg-2'] as Dict)['checkedAt']).toBe('number');
+    expect(options['msg-2']).toMatchObject({
+      file: { ok: true, reason: '', label: '第 2 轮开始前', createdAt: 1234, retry: false },
+    });
+  });
+
+  it('派活超时没回帧记等太久没回应、可重试', async () => {
+    const harness = await makeRestoreHarness({ manualTimers: true });
+
+    const running = harness.start(restoreOptionsOf({}));
+    await tick();
+    harness.fireTimers();
+    await running;
+
+    const options = lastState(harness.events)['restoreOptions'] as Dict;
+    expect(typeof (options['msg-1'] as Dict)['checkedAt']).toBe('number');
+    expect(options['msg-1']).toMatchObject({
+      file: { ok: false, reason: '等太久没回应', retry: true },
+    });
+  });
+
+  it('查过的句子只留最近 20 条，旧的丢掉', async () => {
+    const harness = await makeRestoreHarness();
+
+    for (let i = 0; i < 21; i += 1) {
+      const running = harness.start(restoreOptionsOf({ messageId: `msg-${i}` }));
+      await tick();
+      const sent = opsOf(harness.events, DISPATCH_COMMAND, 'findRestorePoint');
+      const last = sent[sent.length - 1];
+      await harness.emit(DISPATCH_STATE, {
+        state: {
+          restorePoint: {
+            requestId: last?.['requestId'],
+            ok: true,
+            reason: '',
+            label: `第 ${i} 轮开始前`,
+            createdAt: i,
+          },
+        },
+      });
+      await running;
+    }
+
+    const options = lastState(harness.events)['restoreOptions'] as Dict;
+    expect(Object.keys(options)).toHaveLength(20);
+    expect(options['msg-0']).toBeUndefined();
+    expect(options['msg-20']).toBeDefined();
   });
 });
