@@ -13,9 +13,9 @@ export const RUNNER = fileURLToPath(new URL('./self-release/runner.mjs', import.
 /** 整轮检查加打包一般十几分钟，三个小时还没完就当卡住了。 */
 export const RELEASE_TIMEOUT_MS = 3 * 60 * 60 * 1000;
 /** 插件数据目录里存这一份状态的文件。 */
-export const STATE_FILE = '出新版.json';
+export const STATE_FILE = '做新版.json';
 /** 插件数据目录里放每次记录的文件夹。 */
-export const LOG_DIR = '出新版记录';
+export const LOG_DIR = '做新版记录';
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -111,7 +111,7 @@ export function failedStepOf(log) {
 export function logFileName(now) {
   const at = new Date(now);
   const two = (value) => String(value).padStart(2, '0');
-  return `出新版-${at.getFullYear()}${two(at.getMonth() + 1)}${two(at.getDate())}-${two(at.getHours())}${two(at.getMinutes())}${two(at.getSeconds())}.txt`;
+  return `做新版-${at.getFullYear()}${two(at.getMonth() + 1)}${two(at.getDate())}-${two(at.getHours())}${two(at.getMinutes())}${two(at.getSeconds())}.txt`;
 }
 
 function isView(value) {
@@ -164,8 +164,8 @@ export function createSelfRelease(deps) {
       taskIds: [...taskIds],
     };
     publish();
-    deps.emitNotice('self_release', '改动并回去了，正在出新版：跑整轮检查再打包，一般要十几分钟');
-    deps.note(taskIds, '改动并回去了，开始出新版');
+    deps.emitNotice('self_release', '改动并回去了，正在做新版：跑整轮检查再打包，一般要十几分钟');
+    deps.note(taskIds, '改动并回去了，开始做新版');
     const logFile = view.logFile;
     running = (async () => {
       let result;

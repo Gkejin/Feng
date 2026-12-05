@@ -68,7 +68,7 @@ describe('认 Feng 的源码、读出发布的记录', () => {
 
   it('记录文件名按时间排得开', () => {
     expect(logFileName(new Date(2026, 10, 30, 9, 5, 7).getTime())).toBe(
-      '出新版-20261130-090507.txt',
+      '做新版-20261130-090507.txt',
     );
   });
 });
@@ -115,7 +115,7 @@ function harness(
       saved = text;
       return Promise.resolve();
     },
-    logFile: (now) => `D:/数据/出新版记录/${now}.txt`,
+    logFile: (now) => `D:/数据/做新版记录/${now}.txt`,
     emitNotice: (kind, message) => notices.push({ kind, message }),
     note: (taskIds, text) => notes.push({ taskIds, text }),
     changed: () => undefined,
@@ -126,7 +126,7 @@ function harness(
   return { release, notices, notes, runs, logs, saved: () => saved, tick };
 }
 
-describe('改动并回去以后排队出新版', () => {
+describe('改动并回去以后排队做新版', () => {
   it('不是 Feng 的源码不出；是的话开始出，出好了记版本号、发通知、记到任务上', async () => {
     const other = harness({ feng: false });
     expect(await other.release.request('D:/别的仓库', 'T0')).toBe('skipped');
@@ -147,7 +147,7 @@ describe('改动并回去以后排队出新版', () => {
       message: '风做好了新版 0.1.2，到设置的「关于与更新」点「重启完成更新」换上',
     });
     expect(h.notes.map((note) => note.text)).toEqual([
-      '改动并回去了，开始出新版',
+      '改动并回去了，开始做新版',
       '风做好了新版 0.1.2',
     ]);
     expect(JSON.parse(h.saved())).toMatchObject({ repoPath: 'D:/Feng', view: { status: 'done' } });
@@ -246,7 +246,7 @@ describe('改动并回去以后排队出新版', () => {
       finishedAt: null,
       version: '',
       failedStep: '',
-      logFile: 'D:/数据/出新版记录/1.txt',
+      logFile: 'D:/数据/做新版记录/1.txt',
       queued: false,
       taskIds: ['T0'],
     };
@@ -258,7 +258,7 @@ describe('改动并回去以后排队出新版', () => {
     expect(h.release.view()).toMatchObject({ status: 'running', taskIds: ['T9'] });
   });
 
-  it('风在出新版时被关掉：下次打开标成没出成，能再出一次', async () => {
+  it('风在做新版时被关掉：下次打开标成没出成，能再出一次', async () => {
     const saved = JSON.stringify({
       repoPath: 'D:/Feng',
       view: {
@@ -267,7 +267,7 @@ describe('改动并回去以后排队出新版', () => {
         finishedAt: null,
         version: '',
         failedStep: '',
-        logFile: 'D:/数据/出新版记录/1.txt',
+        logFile: 'D:/数据/做新版记录/1.txt',
         queued: false,
         taskIds: ['T1'],
       },
@@ -288,7 +288,7 @@ describe('改动并回去以后排队出新版', () => {
   });
 });
 
-describe('出新版的跑腿程序', () => {
+describe('做新版的跑腿程序', () => {
   it('风自己的环境变量不带过去，别的照抄', () => {
     expect(
       releaseEnv({
@@ -318,7 +318,7 @@ describe('出新版的跑腿程序', () => {
     () => {
       const repo = tempDir();
       const bin = tempDir();
-      const logFile = join(tempDir(), '记录', '出新版.txt');
+      const logFile = join(tempDir(), '记录', '做新版.txt');
       // 假的 npx：报出它在哪个文件夹、拿到什么参数、看不看得见风的变量，再用 3 退出。
       writeFileSync(
         join(bin, 'npx.cmd'),
@@ -345,7 +345,7 @@ describe('出新版的跑腿程序', () => {
       expect(log).toContain(`CWD=${repo}`);
       expect(log).toContain('ARGS=pnpm');
       expect(log).not.toContain('LEAK');
-      expect(log).toContain('出新版退出码 3');
+      expect(log).toContain('做新版退出码 3');
     },
   );
 });

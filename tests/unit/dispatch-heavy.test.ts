@@ -220,14 +220,14 @@ describe('派活重活互斥（端到端行为）', () => {
     expect(String(env.started[1]!.config['sessionId'])).toContain(heavyId);
   });
 
-  it('点名主助手这类主脑自领件：自动派不认领、不起会话', async () => {
+  it('点名主助手这类自己领的件：自动派不认领、不起会话', async () => {
     const env = setup();
     const id = publish(env, '主助手自己来做', ['改 src/a.ts'], ['src/a.ts'], {
       pinnedMember: '主助手',
     });
     await env.dispatcher.tick();
     expect(env.started).toHaveLength(0);
-    expect(env.skipped.some((s) => s.taskId === id && s.reason.includes('主脑自领'))).toBe(true);
+    expect(env.skipped.some((s) => s.taskId === id && s.reason.includes('自己领的件'))).toBe(true);
   });
 
   it('点名 feng 的件留给派满风：自动派不认领、不起会话', async () => {

@@ -188,9 +188,8 @@ const SKIP_REASONS = Object.freeze({
 /** 主脑自己领的叫法：自动派不替它们认领、不起会话，免得起出假成员。 */
 const MAIN_BRAIN_PINS = new Set([
   '主助手',
-  '主脑',
-  'claude 主会话',
-  'claude主会话',
+  'claude 主助手',
+  'claude主助手',
   'main-brain',
   'main_brain',
   'main brain',
@@ -216,7 +215,7 @@ function isFengPin(memberId) {
 /** 点名里自动派该跳过的：返回写明原因的跳过理由，空串表示照常派。 */
 function pinnedSkipReason(task) {
   const pinned = String(task?.pinnedMember ?? '').trim();
-  if (isMainBrainPin(pinned)) return '点名主助手这类主脑自领件，自动派不接';
+  if (isMainBrainPin(pinned)) return '点名主助手这类自己领的件，自动派不接';
   if (isFengPin(pinned)) return '点名风的件留给派满风，自动派不接';
   return '';
 }
