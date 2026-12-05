@@ -88,7 +88,7 @@ export function ChatSheet() {
               </button>
             </>
           ) : (
-            <p className="flow-hint">正在连接风的后台服务…</p>
+            <p className="flow-hint">正在读取帮手小组…</p>
           )}
         </div>
       </>
@@ -174,14 +174,14 @@ export function ChatSheet() {
         <div className="flow">
           <div className="flow-empty">
             <p className="flow-empty-title">新对话</p>
-            <p className="flow-hint">说一句要做什么，第一句话就是这个对话的名字</p>
+            <p className="flow-hint">在下面的输入框说一句要做什么，第一句话就是这个对话的名字</p>
           </div>
         </div>
       ) : sessionId === '' ? (
         <div className="flow">
           <div className="flow-empty">
             <p className="flow-empty-title">这个帮手小组还没有消息</p>
-            <p className="flow-hint">说一句要做什么，成员会在这里回话</p>
+            <p className="flow-hint">在下面的输入框说一句要做什么，成员会在这里回话</p>
           </div>
         </div>
       ) : (

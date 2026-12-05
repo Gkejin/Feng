@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { explainError } from '@feng/contracts';
 import {
   CHAT_COMPOSER,
@@ -81,9 +81,7 @@ function Output({ value }: { value: string }) {
     const shown = clipped ? lines.slice(-MAX_LINES) : lines;
     return (
       <>
-        {clipped && (
-          <p className="evidence-note">只显示最后 {MAX_LINES} 行，完整日志在原始记录里</p>
-        )}
+        {clipped && <p className="evidence-note">只显示最后 {MAX_LINES} 行，更早的没显示</p>}
         {shown.length > VIRTUAL_FROM ? (
           <VirtualLines lines={shown} />
         ) : (
@@ -108,8 +106,19 @@ function Output({ value }: { value: string }) {
   );
 }
 
-/** 没成那一步的一等动作与整轮重跑；浮层不等网络，发不出去就地留着让人重试。 */
-function FailedActions({ step, sessionId }: { step: StepView; sessionId: string }) {
+/**
+ * 没成那一步的一等动作与整轮重跑；浮层不等网络，发不出去就地留着让人重试。
+ * 好几步没成时按钮同名，读屏靠 titleId 指到这一步的标题分清是哪一步。
+ */
+function FailedActions({
+  step,
+  sessionId,
+  titleId,
+}: {
+  step: StepView;
+  sessionId: string;
+  titleId: string;
+}) {
   const host = useHost();
   const composer = useService(CHAT_COMPOSER);
   // 按这一步的输出分出人话；输出空着就按标题分，分不出来给「操作没有完成」。
@@ -152,11 +161,14 @@ function FailedActions({ step, sessionId }: { step: StepView; sessionId: string 
       setError('没能整轮重跑：' + reason(failure));
     }
   };
+  // 三个说法跟审批卡「改一步」那三项同名（plugins/approvals/client/ui/fields.ts）。
   const options = [
     { value: 'path' as const, label: '换个位置' },
-    { value: 'param' as const, label: '换个参数' },
+    { value: 'param' as const, label: '换个命令' },
     { value: 'files' as const, label: '只动这几个文件' },
   ];
+  // 只动这几个文件却一个可勾的都没有：按了也没东西可跑，按钮先不让按。
+  const nothingToPick = choice === 'files' && step.paths.length === 0;
   return (
     <div className="step-actions">
       <Popover.Root
@@ -168,7 +180,7 @@ function FailedActions({ step, sessionId }: { step: StepView; sessionId: string 
         }}
       >
         <Popover.Trigger asChild>
-          <button type="button" className="btn">
+          <button type="button" className="btn" aria-describedby={titleId}>
             改这一步再跑
           </button>
         </Popover.Trigger>
@@ -206,7 +218,7 @@ function FailedActions({ step, sessionId }: { step: StepView; sessionId: string 
                 {choice === 'param' && (
                   <input
                     className="field-input mono-input"
-                    aria-label="新的参数"
+                    aria-label="新的命令"
                     value={param}
                     onChange={(event) => setParam(event.target.value)}
                   />
@@ -234,13 +246,21 @@ function FailedActions({ step, sessionId }: { step: StepView; sessionId: string 
                       ))}
                     </ul>
                   ) : (
-                    <p className="rerun-note">这一步没有可勾选的文件</p>
+                    <p className="rerun-note">
+                      这一步没碰到文件，没有可勾的。{' '}
+                      <button type="button" className="link-btn" onClick={() => setChoice('')}>
+                        换个改法
+                      </button>
+                    </p>
                   ))}
                 <div className="rerun-buttons">
                   <button
                     type="button"
                     className="btn btn-primary"
-                    onClick={() => void rerun(patchOf())}
+                    aria-disabled={nothingToPick}
+                    onClick={() => {
+                      if (!nothingToPick) void rerun(patchOf());
+                    }}
                   >
                     按这个再跑
                   </button>
@@ -269,7 +289,12 @@ function FailedActions({ step, sessionId }: { step: StepView; sessionId: string 
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>
-      <button type="button" className="link-btn" onClick={() => void rerunAll()}>
+      <button
+        type="button"
+        className="link-btn"
+        aria-describedby={titleId}
+        onClick={() => void rerunAll()}
+      >
         整轮重跑
       </button>
       <p className="step-guidance">
@@ -323,6 +348,7 @@ function Step({
     }
   }
   const hasEvidence = step.command !== '' || step.output !== '' || step.paths.length > 0;
+  const titleId = useId();
   return (
     <li
       className={'work-step is-' + step.status + (failed ? ' is-failed' : '')}
@@ -338,7 +364,9 @@ function Step({
       >
         <Icon name={TOOL_ICONS[step.kind] ?? 'terminal'} small />
         <span className="step-verb">{step.verb}</span>
-        <span className="step-title">{step.title}</span>
+        <span className="step-title" id={titleId}>
+          {step.title}
+        </span>
         <span className="step-state">{stepStateText(step)}</span>
         <span className="step-time">{elapsed(step.updatedAt - step.at)}</span>
       </button>
@@ -360,7 +388,7 @@ function Step({
           {step.output !== '' && <Output value={step.output} />}
         </div>
       )}
-      {failed && <FailedActions step={step} sessionId={sessionId} />}
+      {failed && <FailedActions step={step} sessionId={sessionId} titleId={titleId} />}
     </li>
   );
 }
@@ -517,7 +545,13 @@ export function ExecutionBar({
           <Icon name={expanded ? 'chevronDown' : 'chevronRight'} small />
         </button>
         {live && onStop !== undefined && (
-          <button type="button" className="link-btn" onClick={onStop}>
+          <button
+            type="button"
+            className="link-btn"
+            aria-label={`停止${memberLabel}这一轮`}
+            title={`停止${memberLabel}这一轮，已改的文件不会撤回`}
+            onClick={onStop}
+          >
             停止
           </button>
         )}

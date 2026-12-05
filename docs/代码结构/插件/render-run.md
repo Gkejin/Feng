@@ -46,7 +46,7 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `UserActions({…})` | 函数 | 你说的话右上角：回到这句之前、改了重发。还原菜单选中后要给一次明确确认。 |
+| `UserActions({…})` | 函数 | 你说的话右上角：回到这句之前、改了重发、从这句分出新对话。还原菜单选中后要给一次明确确认。每句话都有这三个同名按钮，读屏名后面带上这句的时间分清是哪句；悬停提示不带。 |
 
 ### `client/ui/session.ts`
 
@@ -85,8 +85,8 @@
 | `Determinacy` | 类型 |  |
 | `DETERMINACY_WORDS` | 常量 | 三档确定性标记只有字，不加颜色、底色、边框，也不做成按钮。 |
 | `summaryWithDeterminacy(view, level, backendSummary)` | 函数 | 拿不准时摘要只陈述后端给的事实；其余档位保留执行条自己算出的摘要。 |
-| `planStateText(status, done)` | 函数 | 做完那一轮里没动的计划项写「没做」，不写「排队」。 |
-| `PLAN_STATE_WORDS` | 常量 |  |
+| `planStateText(status, done)` | 函数 | 做完那一轮里没动的计划项写「没做」，不写「排队」；成员给了认不出的状态写「状态没取到」，不露英文。 |
+| `PLAN_STATE_WORDS` | 常量 | ACP 规范只有前三个；有的成员会给失败、取消，照 4.7 的主态词说。 |
 | `stepStateText(step)` | 函数 | 单个词的状态标签统一用 4.7 的六个主态词；整句摘要与提示仍说口语。 |
 | `WorkStatus` | 类型 |  |
 | `WorkView` | 接口 |  |

@@ -46,7 +46,7 @@ export function setAsideOpen(open: boolean): void {
 /** 导出对话：交给群服务拼正文、本体弹另存为；存好后资源管理器里会选中它。 */
 export async function exportCurrent(sessionId: string): Promise<void> {
   if (sessionId === '') {
-    showNotice('error', '这个对话还没有内容，没东西可导');
+    showNotice('error', '没能导出对话：这个对话还没有消息，先说一句再导出');
     return;
   }
   try {
@@ -54,10 +54,10 @@ export async function exportCurrent(sessionId: string): Promise<void> {
     if (result.ok) {
       showNotice('done', `已导出到 ${result.path}`);
     } else if (result.canceled !== true) {
-      showNotice('error', `没导出：${result.reason}`);
+      showNotice('error', `没能导出对话：${result.reason}。换个位置再导出一次试试`);
     }
   } catch (error: unknown) {
-    showNotice('error', `没导出：${messageOf(error)}`);
+    showNotice('error', `没能导出对话：${messageOf(error)}。再导出一次试试`);
   }
 }
 

@@ -21,6 +21,7 @@ import {
   type MemberLook,
 } from '@host';
 import { composerValue, DRAFT_SAVE_DELAY_MS } from './composer-draft';
+import { MENTION_ALL, mentionToken } from './mention-token';
 import { QueueBar } from './QueueBar';
 import { useSlashPicker } from './SlashPicker';
 import { useWorkspace, useWorkspaceService } from './workspace';
@@ -258,12 +259,12 @@ export function Composer({
     void send(event.ctrlKey);
   }
 
-  function mention(memberId: string): void {
+  function mention(token: string): void {
     const element = field.current;
     const at = element?.selectionStart ?? value.length;
     const before = value.slice(0, at);
     const spacer = before === '' || /\s$/.test(before) ? '' : ' ';
-    const inserted = spacer + '@' + memberId + ' ';
+    const inserted = spacer + '@' + token + ' ';
     setText(before + inserted + value.slice(at));
     setMentionOpen(false);
     window.requestAnimationFrame(() => {
@@ -276,13 +277,13 @@ export function Composer({
   // 停写横幅和占位字已经说了原因，框下不再重复；入口也不跟着停写乱配。
   const notice = !emptyNoMembers && !storageBlocked && blocked !== '';
   const hint = allPaused
-    ? '全部暂停中，发出去的话等恢复后才有人接'
+    ? '全部暂停中，发出去的话等继续后才有人接'
     : notice
       ? blocked
       : sendError !== ''
         ? sendError
         : unreadable.length > 0
-          ? '有附件拿不到它在电脑上的位置，成员读不到；先移除它再发'
+          ? '有附件没附上，先移除它再发'
           : running.length > 0
             ? '成员还在回话：回车排队，Ctrl+回车下一步就发'
             : '';
@@ -322,8 +323,8 @@ export function Composer({
                 ))}
                 {unreadable.length > 0 && (
                   <p className="attachment-error">
-                    拿不到「{unreadable.map((chip) => chip.name).join('、')}
-                    」在电脑上的位置，成员读不到
+                    没能附上「{unreadable.map((chip) => chip.name).join('、')}
+                    」：找不到它在电脑上的位置。移除它，再点「添加附件」从电脑里选
                   </p>
                 )}
               </div>
@@ -348,11 +349,14 @@ export function Composer({
               }}
               onKeyDown={onKeyDown}
             />
+            {/* 真正选文件的框藏起来、不进 Tab 和读屏：人只碰下面那个「添加附件」按钮，免得同一件事两个入口两个名字 */}
             <input
               ref={file}
               className="visually-hidden"
               type="file"
               multiple
+              tabIndex={-1}
+              aria-hidden="true"
               aria-label="选择附件"
               onChange={(event) => {
                 const picked = chipsOf(event.target.files);
@@ -363,8 +367,8 @@ export function Composer({
             <button
               type="button"
               className="icon-btn"
-              aria-label="放附件"
-              title="放附件"
+              aria-label="添加附件"
+              title="添加附件"
               disabled={archived}
               onClick={() => file.current?.click()}
             >
@@ -392,7 +396,7 @@ export function Composer({
                             'mention-item' + (member.onDuty === false ? ' is-off-duty' : '')
                           }
                           disabled={member.onDuty === false}
-                          onClick={() => mention(member.id)}
+                          onClick={() => mention(mentionToken(member.label, member.id))}
                         >
                           <span className="seal" style={{ background: lookOf(member.id).color }}>
                             {sealText(member.label)}
@@ -405,10 +409,14 @@ export function Composer({
                       </li>
                     ))}
                     <li>
-                      <button type="button" className="mention-item" onClick={() => mention('all')}>
+                      <button
+                        type="button"
+                        className="mention-item"
+                        onClick={() => mention(MENTION_ALL)}
+                      >
                         <span className="seal is-all">全</span>
                         所有成员
-                        <span className="mention-id">@all</span>
+                        <span className="mention-id">@{MENTION_ALL}</span>
                       </button>
                     </li>
                   </ul>
@@ -416,7 +424,12 @@ export function Composer({
               </Popover.Portal>
             </Popover.Root>
             {running.length > 0 && (
-              <button type="button" className="btn" onClick={() => void ws.stop(sessionId)}>
+              <button
+                type="button"
+                className="btn"
+                title="停下这个对话里所有成员这一轮，已改的文件不会撤回"
+                onClick={() => void ws.stop(sessionId)}
+              >
                 <Icon name="stop" small />
                 停止
               </button>

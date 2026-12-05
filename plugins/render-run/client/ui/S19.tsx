@@ -20,21 +20,35 @@ function modesFor(laterCount: number) {
       why: `这句之后的 ${String(laterCount)} 条收起，文件不动`,
       action: `收起 ${String(laterCount)} 条`,
     },
-    { mode: 'both', name: '文件和对话都还原', why: '两样都回到这句之前', action: '都还原' },
+    {
+      mode: 'both',
+      name: '文件和对话都还原',
+      why: `文件回到原样，这句之后的 ${String(laterCount)} 条收起`,
+      action: '都还原',
+    },
   ] as const;
 }
 
-/** 你说的话右上角：回到这句之前、改了重发。还原菜单选中后要给一次明确确认。 */
+/** 还原过后那一行照实说还原了哪样：只还原对话时不能说成还原了文件。 */
+function restoredText(mode: string, at: number): string {
+  const what = mode === 'code' ? '文件' : mode === 'conversation' ? '对话' : '文件和对话都';
+  return `你把${what}还原到了 ${clock(at)} 这句之前`;
+}
+
+/**
+ * 你说的话右上角：回到这句之前、改了重发、从这句分出新对话。还原菜单选中后要给一次明确确认。
+ * 每句话都有这三个同名按钮，读屏名后面带上这句的时间分清是哪句；悬停提示不带。
+ */
 export function UserActions({ userId, at, isLast, laterCount, onEdit, onFork }: UserProps) {
   const send = useRequiredService(RENDER_RUN_SEND);
   const state = useS19();
   const [open, setOpen] = useState(false);
+  const which = `（${clock(at)}）`;
   const modes = modesFor(laterCount);
   const [picked, setPicked] = useState<ReturnType<typeof modesFor>[number] | null>(null);
   const [error, setError] = useState('');
   const latest = state.checkpoints[0]?.id ?? '';
-  const note =
-    isLast && state.restores.length > 0 ? state.restores[state.restores.length - 1] : null;
+  const note = isLast ? (state.restores.at(-1) ?? null) : null;
   const run = async (): Promise<void> => {
     if (picked === null || latest === '') {
       return;
@@ -60,7 +74,7 @@ export function UserActions({ userId, at, isLast, laterCount, onEdit, onFork }: 
             <button
               type="button"
               className="icon-btn"
-              aria-label="回到这句之前"
+              aria-label={'回到这句之前' + which}
               title="回到这句之前"
             >
               <Icon name="undo" small />
@@ -110,7 +124,7 @@ export function UserActions({ userId, at, isLast, laterCount, onEdit, onFork }: 
         <button
           type="button"
           className="icon-btn"
-          aria-label="改了重发"
+          aria-label={'改了重发' + which}
           title="改了重发"
           onClick={onEdit}
         >
@@ -120,8 +134,8 @@ export function UserActions({ userId, at, isLast, laterCount, onEdit, onFork }: 
           <button
             type="button"
             className="icon-btn"
-            aria-label="从这句分出去"
-            title="从这句分出去"
+            aria-label={'从这句分出新对话' + which}
+            title="从这句分出新对话"
             onClick={onFork}
           >
             <Icon name="branch" small />
@@ -130,7 +144,7 @@ export function UserActions({ userId, at, isLast, laterCount, onEdit, onFork }: 
       </div>
       {note !== null && (
         <p className="entry-notice" data-kind="restore">
-          你把文件还原到了 {clock(at)} 这句之前
+          {restoredText(note.mode, at)}
         </p>
       )}
       <span hidden data-user-id={userId} />

@@ -36,7 +36,7 @@ export function AsideButton({ sessionId }: { sessionId: string }) {
           type="button"
           className="icon-btn"
           aria-label="分出新对话"
-          title="分出新对话：带上这里到现在的内容另开一个对话去问"
+          title="分出新对话：带上到目前为止的对话，另开一个去问"
           disabled={disabled}
         >
           <Icon name="ask" />
@@ -67,7 +67,7 @@ export function AsideButton({ sessionId }: { sessionId: string }) {
               placeholder="@ 一个成员，或直接问"
               onChange={(event) => setQuestion(event.target.value)}
             />
-            <p className="aside-hint">会另开一个对话去问，带上这里到现在的内容；这个对话不动。</p>
+            <p className="aside-hint">会另开一个对话去问，带上到目前为止的对话；这个对话不动。</p>
             {error !== '' && (
               <p className="aside-error" role="alert">
                 {error}
@@ -89,14 +89,14 @@ export function AsideButton({ sessionId }: { sessionId: string }) {
   );
 }
 
-/** 导出：这个对话存成 Markdown，存到哪在另存为里选。 */
+/** 导出：这个对话存成 Markdown，存到哪在另存为里选；界面上不说 Markdown 这个词，写成「文字文件（.md）」。 */
 export function ExportButton({ sessionId }: { sessionId: string }) {
   return (
     <button
       type="button"
       className="icon-btn"
       aria-label="导出对话"
-      title="导出对话：存成一个 Markdown 文件"
+      title="导出对话：存成一份文字文件（.md）"
       disabled={sessionId === ''}
       onClick={() => void exportCurrent(sessionId)}
     >

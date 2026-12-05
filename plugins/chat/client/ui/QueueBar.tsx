@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { Icon, splitAttachments, withAttachments, type QueuedMessage, messageOf } from '@host';
 import { useWorkspace, useWorkspaceService } from './workspace';
 
@@ -31,6 +31,8 @@ export function QueueBar({ sessionId }: { sessionId: string }) {
   const [failure, setFailure] = useState<{ message: string; retry: () => void } | null>(null);
   // 失焦也会存：Esc 先把它清掉，存的时候认它，免得放弃的改动又被失焦存进去
   const editingRef = useRef('');
+  // 每句后面三个按钮同名：读屏靠 aria-describedby 指到这句的正文，分清是对哪句
+  const baseId = useId();
   if (queue.length === 0) {
     return null;
   }
@@ -126,13 +128,14 @@ export function QueueBar({ sessionId }: { sessionId: string }) {
                 }}
               />
             ) : (
-              <span className="queue-text" title={queuedText(item.text)}>
+              <span className="queue-text" id={baseId + item.id} title={queuedText(item.text)}>
                 {queuedText(item.text)}
               </span>
             )}
             <button
               type="button"
               className="link-btn"
+              aria-describedby={baseId + item.id}
               onClick={() => run('发这句', () => ws.sendQueued(sessionId, item.id))}
             >
               {waiting ? '下一步就发' : '现在发'}
@@ -141,6 +144,7 @@ export function QueueBar({ sessionId }: { sessionId: string }) {
               type="button"
               className="icon-btn"
               aria-label="改这句"
+              aria-describedby={baseId + item.id}
               title="改这句"
               onClick={() => startEdit(item)}
             >
@@ -150,6 +154,7 @@ export function QueueBar({ sessionId }: { sessionId: string }) {
               type="button"
               className="icon-btn"
               aria-label="删这句"
+              aria-describedby={baseId + item.id}
               title="删这句"
               onClick={() => run('删这句', () => ws.removeQueued(sessionId, item.id))}
             >

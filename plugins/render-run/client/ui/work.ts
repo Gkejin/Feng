@@ -117,9 +117,8 @@ function outputOf(detail: Readonly<Record<string, unknown>>): string {
       }
     } else if (type === 'diff') {
       parts.push(`改动：${text(record['path'])}`);
-    } else if (type === 'terminal') {
-      parts.push(`终端输出：${text(record['terminalId'])}`);
     }
+    // terminal 只带一个终端编号：风不接成员的终端、拿不到里面的字，编号对人没用，跳过它让原始输出顶上。
   }
   if (parts.length > 0) {
     return parts.join('\n');
@@ -203,18 +202,22 @@ export function summaryWithDeterminacy(
   return level === 'uncertain' && backendSummary !== '' ? backendSummary : view.summary;
 }
 
-/** 做完那一轮里没动的计划项写「没做」，不写「排队」。 */
+/** 做完那一轮里没动的计划项写「没做」，不写「排队」；成员给了认不出的状态写「状态没取到」，不露英文。 */
 export function planStateText(status: string, done: boolean): string {
   if (done && status === 'pending') {
     return '没做';
   }
-  return PLAN_STATE_WORDS[status] ?? status;
+  return PLAN_STATE_WORDS[status] ?? '状态没取到';
 }
 
+/** ACP 规范只有前三个；有的成员会给失败、取消，照 4.7 的主态词说。 */
 export const PLAN_STATE_WORDS: Readonly<Record<string, string>> = {
   completed: '成功',
   in_progress: '执行中',
   pending: '排队',
+  failed: '失败',
+  cancelled: '已取消',
+  canceled: '已取消',
 };
 
 /** 单个词的状态标签统一用 4.7 的六个主态词；整句摘要与提示仍说口语。 */
@@ -309,8 +312,10 @@ export function describeWork(block: WorkBlock, live: boolean): WorkView {
     endedAt,
   };
 
+  // 提问那步跟展开后的步骤标签说同一个词：等你回答、你没同意，不说批准。
   if (waiting !== undefined) {
-    return { ...base, status: 'waiting', summary: `等你批准：${waiting.title}` };
+    const head = waiting.kind === 'question' ? '等你回答' : '等你批准';
+    return { ...base, status: 'waiting', summary: `${head}：${waiting.title}` };
   }
   if (live) {
     const doing =
@@ -324,7 +329,8 @@ export function describeWork(block: WorkBlock, live: boolean): WorkView {
     return { ...base, status: 'failed', summary: `第 ${index} 步没成：${failed.title}` };
   }
   if (rejected !== undefined) {
-    return { ...base, status: 'rejected', summary: `你没批准：${rejected.title}` };
+    const head = rejected.kind === 'question' ? '你没同意' : '你没批准';
+    return { ...base, status: 'rejected', summary: `${head}：${rejected.title}` };
   }
   if (current !== undefined) {
     return { ...base, status: 'stopped', summary: `停下了，做完 ${done}/${total} 步` };
@@ -339,7 +345,7 @@ export function describeWork(block: WorkBlock, live: boolean): WorkView {
     status: 'done',
     summary:
       files.size > 0
-        ? `做完了，动了 ${files.size} 个文件，可回退`
+        ? `做完了，动了 ${files.size} 个文件，可撤回`
         : `做完了，共 ${steps.length} 步，没动文件，不用撤回`,
   };
 }

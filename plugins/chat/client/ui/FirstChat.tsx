@@ -14,7 +14,8 @@ const EXAMPLES: readonly string[] = [
 ];
 
 /**
- * 「主对话」里一句话还没说时的空状态：两句说清这是哪、能做什么，下面 6 条示例。
+ * 「主对话」里一句话还没说时的空状态：两句都用风的口吻，说清在跟谁说话、能做什么，下面 6 条示例。
+ * 不写「和风的对话」：「和风」会被读成日式和风。
  * 示例点了只填进输入框、光标放末尾，按回车才发：文件类示例一点就发会吓人。
  */
 export function FirstChat({ sessionId }: { readonly sessionId: string }) {
@@ -27,7 +28,7 @@ export function FirstChat({ sessionId }: { readonly sessionId: string }) {
 
   return (
     <div className="flow-empty first-chat" data-kind="first-chat">
-      <p className="flow-empty-title">这里是和风的对话，有事直接说。</p>
+      <p className="flow-empty-title">我是风，有事直接说。</p>
       <p className="flow-hint">写东西、查资料、整理文件，都能交给我。</p>
       <ul className="first-chat-examples" aria-label="示例问题，点一下填进输入框">
         {EXAMPLES.map((example) => (

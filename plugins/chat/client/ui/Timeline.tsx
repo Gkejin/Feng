@@ -3,6 +3,7 @@ import {
   asDict,
   EMPTY_TIMELINE,
   Icon,
+  messageOf,
   RevealContext,
   Slot,
   text,
@@ -144,7 +145,7 @@ export function Timeline({
     void ws
       .loadOlder(sessionId)
       .then(() => setLoadedOlderOnce(true))
-      .catch(() => setOlderError('更早的消息没加载出来'));
+      .catch((failure: unknown) => setOlderError('没能加载更早的消息：' + messageOf(failure)));
   }, [ws, sessionId, timeline.hasMore]);
   const onScroll = (): void => {
     const element = scrollRef.current;
@@ -198,7 +199,7 @@ export function Timeline({
       const detail = (event as CustomEvent<{ state: string; sessionId?: string; itemId?: string }>)
         .detail;
       if (detail === undefined) return;
-      if (detail.state === 'older-error') setOlderError('更早的消息没加载出来');
+      if (detail.state === 'older-error') setOlderError('没能加载更早的消息：风没回应');
       if (detail.state === 'older-end') setLoadedOlderOnce(true);
       if (detail.state === 'new-capsule') setHasNew(true);
       if (detail.state === 'message-missing') setMissing(true);
@@ -348,7 +349,7 @@ export function Timeline({
                 virtualizer.scrollToEnd();
               }}
             >
-              去该对话最近一页
+              回到最新消息
             </button>
           </div>
         )}

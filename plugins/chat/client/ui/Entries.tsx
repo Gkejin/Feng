@@ -105,9 +105,18 @@ function Thought({ item }: { item: TimelineItem }) {
   );
 }
 
+/** 群插件没拿到成员给的摘要时补的那句（plugins/groups/timeline.mjs summaryOf），跟开头重复就不再接。 */
+const COMPACTION_FALLBACK = '对话容量已压缩';
+
+/** 对话容量满了的那一行：说成员把前面的内容缩成了摘要，不说「压缩」；成员给了摘要就接在后面。 */
+function compactionText(summary: string): string {
+  const head = '对话容量满了，前面的内容缩成了一段摘要';
+  return summary === '' || summary === COMPACTION_FALLBACK ? head : `${head}：${summary}`;
+}
+
 function Notice({ item }: { item: TimelineItem }) {
   const host = useHost();
-  const body = item.role === 'compaction' ? `对话容量满了，压缩过一次：${item.text}` : item.text;
+  const body = item.role === 'compaction' ? compactionText(item.text.trim()) : item.text;
   const detail = asDict(item.detail);
   const memberId = text(detail['memberId']);
   // 挡活提示有两种：并发满了去改上限，在休息去改休息时段；都直达设置里那个成员的那一项。
@@ -195,7 +204,7 @@ function HandoffNotice({
               aria-expanded={all}
               onClick={() => setAll(!all)}
             >
-              {all ? '收起' : '展开全部'}
+              {all ? '收起' : '展开全文'}
             </button>
           )}
         </>

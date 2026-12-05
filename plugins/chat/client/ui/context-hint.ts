@@ -10,5 +10,7 @@ export function contextHint(used: number, size: number): string | null {
   const ratio = used / size;
   if (ratio < CONTEXT_HINT_RATIO) return null;
   const percent = Math.min(100, Math.round(ratio * 100));
-  return `这段对话快满了（已用 ${String(percent)}%），再聊下去成员会忘掉前面的内容，可以开个新对话接着聊`;
+  // 已经用满时不能再说「快满了」
+  const state = percent >= 100 ? '满了' : '快满了';
+  return `这段对话${state}（已用 ${String(percent)}%），再聊下去成员会忘掉前面的内容，可以开个新对话接着聊`;
 }

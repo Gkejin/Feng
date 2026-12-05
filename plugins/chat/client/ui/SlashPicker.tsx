@@ -130,11 +130,12 @@ export function useSlashPicker(
           </ul>
         ) : (
           <p className="slash-empty">
-            {hasAny ? `没有对得上「${keyword}」的模板` : '还没有提示词模板'}
+            {hasAny ? `没找到带「${keyword}」的模板，换个词试试` : '还没有提示词模板'}
           </p>
         )}
         <div className="slash-foot">
-          <span>回车放进框里 · Esc 关掉</span>
+          {/* 一条都没对上时回车会直接把框里的字发出去，不能再写「回车放进框里」 */}
+          <span>{choices.length > 0 ? '回车放进框里 · Esc 关掉' : 'Esc 关掉'}</span>
           <button
             type="button"
             className="link-btn"
