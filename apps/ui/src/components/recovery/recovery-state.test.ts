@@ -84,7 +84,7 @@ describe('退档视图', () => {
 
 describe('退档文案格式化', () => {
   it('跳过清单为空和非空各有文案', () => {
-    expect(skippedSummary(0)).toBe('这次没有跳过的插件');
+    expect(skippedSummary(0)).toBe('插件都启动了');
     expect(skippedSummary(3)).toBe('3 个，清单在下面');
   });
 

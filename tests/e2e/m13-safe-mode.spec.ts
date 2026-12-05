@@ -140,13 +140,13 @@ async function assertRecoveryLayout(
   ]);
   await expect(page.getByTestId('safe-skipped')).toBeVisible();
   await expect(page.getByTestId('safe-skipped-summary')).toHaveText(
-    skippedCount === 0 ? '这次没有跳过的插件' : skippedCount + ' 个，清单在下面',
+    skippedCount === 0 ? '插件都启动了' : skippedCount + ' 个，清单在下面',
   );
   await expect(page.getByTestId('safe-skipped-item')).toHaveCount(skippedCount);
   await expect(page.getByTestId('safe-mode-center')).toBeVisible();
   await expect(page.locator('[data-kind="health-card"]')).toBeVisible();
   await expect(page.getByTestId('safe-butler-fallback')).toContainText(
-    '管家这次没启动成功，先点上方提示里的「回到正常启动」',
+    '没能启动管家：原因记在日志里。先点上方提示里的「回到正常启动」',
   );
   await assertStatusChip(page, chipText);
 }
@@ -190,7 +190,7 @@ test('normal 档起不来时，应用退到 last-good 档起来', async () => {
     await expect(page.getByTestId('recovery-banner-title')).toHaveText('上次没启动起来');
     await expect(banner).toContainText('这次用的是 11-20 14:03 那份能用的配置');
     await expect(page.getByTestId('recovery-back-to-normal')).toBeVisible();
-    await expect(page.getByTestId('recovery-toggle-detail')).toHaveText('看是哪里坏了');
+    await expect(page.getByTestId('recovery-toggle-detail')).toHaveText('看是哪里出了问题');
     await expect(page.getByTestId('recovery-banner-detail')).toHaveCount(0);
 
     await expect(page.getByTestId('safe-mode-nav')).toHaveCount(0);
@@ -204,7 +204,7 @@ test('normal 档起不来时，应用退到 last-good 档起来', async () => {
     await expect(page.getByTestId('recovery-toggle-detail')).toHaveText('收起');
     const detail = page.getByTestId('recovery-banner-detail');
     await expect(detail).toBeVisible();
-    await expect(detail).toContainText('这次没加载');
+    await expect(detail).toContainText('这次没启动的插件');
     await captureAllSizes(electronApp, page, '上次可用配置-横幅展开');
   } finally {
     await electronApp.close();

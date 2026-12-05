@@ -266,7 +266,7 @@
 | `RecoveryView` | 接口 |  |
 | `formatSwitchTime(at)` | 函数 | epoch 毫秒 → 'MM-DD HH:mm'（本地时区，两位补零）；非法值不制造假时间。 |
 | `formatConfigTime(iso)` | 函数 | ISO 字符串 → 'MM-DD HH:mm'；非法或空串返回 ''。 |
-| `skippedSummary(count)` | 函数 | 右栏汇总句：0 条 → '这次没有跳过的插件'；n 条 → '{n} 个，清单在下面'。 |
+| `skippedSummary(count)` | 函数 | 右栏汇总句：0 条 → '插件都启动了'；n 条 → '{n} 个，清单在下面'。 |
 | `isSafeModeLayout(view)` | 函数 | 安全模式才出安全三栏；上次可用配置档保留正常三栏，只多一条横幅。 |
 | `toRecoveryView(status)` | 函数 | 正常档返回 null：所有恢复组件只用这一处判断是否出现。 |
 | `useRecoveryView()` | 函数 | 窗口内所有 recovery 组件共用一份状态；初始未拉到或正常档都返回 null。 |
@@ -706,7 +706,7 @@
 | --- | --- | --- |
 | `useSelfRelease()` | 函数 | 派活状态里最近一次出新版：风改了自己的源码、改动并回去以后，派活排队出的那一版。 |
 | `selfReleaseText(view, now)` | 函数 | 出新版的话：在出、出好了、没出成各一句。 |
-| `SelfReleaseRow({…})` | 函数 | 「关于与更新」里出新版那一行：只在风改过自己的源码以后出现。没出成的能看记录、能再出一次；出好了的交给上面「更新」那行备好、换上。 |
+| `SelfReleaseRow({…})` | 函数 | 「关于与更新」里出新版那一行：只在风改过自己的源码以后出现。没出成的能看日志、能再出一次；出好了的交给上面「更新」那行备好、换上。 |
 
 ### `src/components/update/UpdateNotice.tsx`
 
