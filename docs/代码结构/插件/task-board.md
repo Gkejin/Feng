@@ -328,7 +328,7 @@
 | `ACTIVE_EVENT_LIMIT` | 常量 | 状态里只带最近多少条事件：响应的主要开销在事件表，心跳这类高频动作不把它撑大。 |
 | `FINISHED_PAGE_SIZE` | 常量 | 已结束件一页多少条。 |
 | `activeTasksOf(view)` | 函数 | 从整份视图里挑未结束的件。 |
-| `finishedPageOf(view, page, pageSize)` | 函数 | 从整份视图里挑已结束的件，按页切。返回 { page, pageSize, total, tasks }。 |
+| `finishedPageOf(view, page, pageSize)` | 函数 | 从整份视图里挑已结束的件，按结束时刻新的在前排好再按页切。返回 { page, pageSize, total, tasks }。 |
 | `buildCenterState(view, extra)` | 函数 | 组装随 task-board/state 发出去的中心部分：tasks 只带未结束的件、events 只留最近一批。 |
 
 ### `state.mjs`
