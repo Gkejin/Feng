@@ -198,8 +198,8 @@ export function createSelfRelease(deps) {
                 : '跑完了，可「发布」里的更新清单不是这次打的'
               : failedStepOf(log);
         view = { ...view, status: 'failed', finishedAt, failedStep };
-        deps.emitNotice('self_release_failed', `新版没出成：${failedStep}`, [`记录在 ${logFile}`]);
-        deps.note(taskIds, `新版没出成：${failedStep}`);
+        deps.emitNotice('self_release_failed', `没能出新版：${failedStep}`, [`记录在 ${logFile}`]);
+        deps.note(taskIds, `没能出新版：${failedStep}`);
       }
       const next = pending;
       pending = null;

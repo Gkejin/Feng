@@ -208,7 +208,7 @@ describe('改动并回去以后排队出新版', () => {
     await h.tick();
     expect(h.release.view()).toMatchObject({ status: 'failed', failedStep: '打包验收没过' });
     expect(h.notices.at(-1)?.kind).toBe('self_release_failed');
-    expect(h.notes.at(-1)?.text).toBe('新版没出成：打包验收没过');
+    expect(h.notes.at(-1)?.text).toBe('没能出新版：打包验收没过');
   });
 
   it('退出码是 0、记录里也没写没出成：清单读不出、缺版本号、不是这次打的，各自说清', async () => {
