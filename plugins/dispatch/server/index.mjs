@@ -171,7 +171,9 @@ export async function withProjectRulesCard(prompt, memberId, cwd, exists) {
  * 所有成员的卡开头都加统一规矩：交回第一行写「状态：做完」或「状态：没做完：原因」、做完写提交号；
  * 有写范围（task.writeScope 非空且 task.readOnly 不是 true）的再加提交规矩——只用
  * git commit -m "<说明>" -- <文件> 提交、不 git add，碰到 .git/index.lock 被占每 15 秒重试、最多等 10 分钟、
- * 不删锁；不启动、不操作浏览器；单测只跑改动碰到的文件，不跑整个 tests/unit，不跑全量端到端。
+ * 不删锁；不启动、不操作浏览器；删文件一律送回收站（附 Windows 自带 FileSystem + SendToRecycleBin 的写法，
+ * 不写本机脚本路径），只有测试代码自己建的临时目录由测试收尾时自己删；单测只跑改动碰到的文件，
+ * 不跑整个 tests/unit，不跑全量端到端。
  * 只读件（writeScope 空或 readOnly）不加提交那句；Marvis 另加「先读 AGENTS.md」（现有那句）。
  * task：{ cwd?, exists?, writeScope?, readOnly? }；cwd/exists 给 Marvis 那句用，缺了就不加。
  */
@@ -185,6 +187,9 @@ export async function cardWithRules(memberId, card, task) {
     );
   }
   head.push('不启动、不操作浏览器（Chrome、Edge），浏览器没开就在交回写卡住。');
+  head.push(
+    "删文件一律送回收站，不用 rm、del、Remove-Item、rimraf；只有测试代码自己建的临时目录由测试收尾时自己删。送法：PowerShell 先 Add-Type -AssemblyName Microsoft.VisualBasic，再用 [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('<路径>','OnlyErrorDialogs','SendToRecycleBin') 删文件、DeleteDirectory('<路径>','OnlyErrorDialogs','SendToRecycleBin') 删目录。",
+  );
   head.push('单测只跑改动碰到的文件，不跑整个 tests/unit，不跑全量端到端。');
   let text = `${head.join('\n')}\n${card}`;
   if (typeof task?.cwd === 'string' && task.cwd !== '') {
