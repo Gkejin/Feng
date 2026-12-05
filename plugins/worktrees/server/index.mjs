@@ -516,7 +516,11 @@ export default async function apply(ctx, resources) {
     return found;
   };
 
-  /** 按 messageId 找不到时回一句原因：没打过、副本没了、用过了还是过期了。 */
+  /**
+   * 按 messageId 找不到时回一句原因，只有四种说法：这句之前没打过点、用过了、
+   * 超过 24 小时、副本已经并回或放弃。只写原因本身，派活接「没能退回文件：」、
+   * 界面接「，文件退不了」由两边各自加，不在这里拼。
+   */
   const checkpointReasonForMessage = (row, messageId) => {
     const candidates =
       messageId === ''
@@ -536,12 +540,13 @@ export default async function apply(ctx, resources) {
       entry.createdAt > best.createdAt ? entry : best,
     );
     if (newest.state === 'undone') {
-      return '这个恢复点已经用过，不能再用';
+      return '这个恢复点已经用过';
     }
     if (Date.now() >= newest.deadline) {
-      return '恢复点超过 24 小时已经失效';
+      return '恢复点已超过 24 小时';
     }
-    return '这个恢复点已经不能用了';
+    // checkpointProblem 里还剩元数据损坏这类，归到「用过」这一句，不给规格外的第五种说法。
+    return '这个恢复点已经用过';
   };
 
   /** 按 worktreeId 或副本目录找这个副本；两样都没给或都对不上就回 null。 */
@@ -1643,8 +1648,9 @@ export default async function apply(ctx, resources) {
             case 'findCheckpointForMessage': {
               const row = resolveRowFromPayload(payload);
               if (row === null) {
+                // 登记已经删掉（副本删了或从没存在），按「并回或放弃」这一句回，原因仍然只有四种。
                 emitState('findCheckpointForMessage', [], null, null, '', null, null, {
-                  reason: '找不到这个工作副本',
+                  reason: '这个工作副本已经并回或放弃',
                 });
                 return;
               }

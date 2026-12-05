@@ -1092,7 +1092,7 @@ describe('工作副本撤销快照', () => {
       messageId: 'msg-used',
     });
     expect(harness.states('findCheckpointForMessage').at(-1)?.checkpointForMessage?.reason).toBe(
-      '这个恢复点已经用过，不能再用',
+      '这个恢复点已经用过',
     );
 
     await harness.command({
@@ -1101,7 +1101,18 @@ describe('工作副本撤销快照', () => {
       messageId: 'msg-expired',
     });
     expect(harness.states('findCheckpointForMessage').at(-1)?.checkpointForMessage?.reason).toBe(
-      '恢复点超过 24 小时已经失效',
+      '恢复点已超过 24 小时',
+    );
+
+    // 副本放弃以后，这句话钉住的恢复点也退不了。
+    worktrees.setStatus(row.id, 'discarded');
+    await harness.command({
+      op: 'findCheckpointForMessage',
+      worktreeId: row.id,
+      messageId: 'msg-expired',
+    });
+    expect(harness.states('findCheckpointForMessage').at(-1)?.checkpointForMessage?.reason).toBe(
+      '这个工作副本已经并回或放弃',
     );
   }, 30_000);
 

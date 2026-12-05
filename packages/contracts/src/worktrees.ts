@@ -106,7 +106,10 @@ export interface WorktreeMergeInfo {
   readonly message?: string;
 }
 
-/** findCheckpointBefore 的回帧：找到的那条恢复点，或没找到的原因。 */
+/**
+ * 找恢复点（findCheckpointBefore、findCheckpointForMessage）的回帧：找到的那条恢复点，
+ * 或没找到的原因。原因只写原因本身，界面接「，文件退不了」、派活接「没能退回文件：」。
+ */
 export type WorktreeCheckpointAnchor =
   | { readonly id: string; readonly label: string; readonly createdAt: number }
   | { readonly reason: string };
@@ -126,7 +129,11 @@ export interface WorktreesStateView {
   readonly notice?: string;
   /** 找 at 之前最近的恢复点：找到给出编号、标签和打点时间，找不到说为什么没有。 */
   readonly checkpointBefore?: WorktreeCheckpointAnchor;
-  /** 按发话钉住的恢复点：messageId 相同、还能用的那条；找不到说为什么没有。 */
+  /**
+   * 按发话钉住的恢复点：messageId 相同、还能用的那条；找不到说为什么没有：
+   * 「这句之前没有恢复点」「恢复点已超过 24 小时」「这个恢复点已经用过」
+   * 「这个工作副本已经并回或放弃」，只有这四种。
+   */
   readonly checkpointForMessage?: WorktreeCheckpointAnchor;
 }
 
