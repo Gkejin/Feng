@@ -35,7 +35,9 @@ describe('模型服务一节读壳回来的清单', () => {
 
   it('密钥状态说成人话，只露末尾几位', () => {
     expect(keyStateText(undefined)).toBe('还没保存密钥');
-    expect(keyStateText({ state: 'undecryptable', maskedTail: '' })).toContain('密钥读取失败');
+    expect(keyStateText({ state: 'undecryptable', maskedTail: '' })).toContain(
+      '没能读出存着的密钥',
+    );
     expect(keyStateText({ state: 'available', maskedTail: '1234' })).toBe('密钥已存 ····1234');
   });
 

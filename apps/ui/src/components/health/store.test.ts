@@ -138,7 +138,7 @@ describe('体检视图模型', () => {
       row: row('claude', '有问题', 'suggested', 'Claude Code：有问题'),
     });
     expect(headMeta(progress)).toBe('正在查 3/7');
-    expect(headMeta(failCheck(EMPTY_HEALTH_STATE, '体检插件没有回话'))).toBe('体检没跑成');
+    expect(headMeta(failCheck(EMPTY_HEALTH_STATE, '体检插件没有回话'))).toBe('没能做完体检');
     expect(failCheck(EMPTY_HEALTH_STATE, '').error).toBe('');
   });
 
