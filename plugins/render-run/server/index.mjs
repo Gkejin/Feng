@@ -3,6 +3,9 @@
  * 并把排队/插话、编辑重发、检查点还原、按步重跑接到驱动与检查点上。
  * 附件跟着你那句话一起发（对话插件拼进正文），路径由宿主直接打开，都不经这里。
  *
+ * 还原（「回到这句之前」）按方式分两路：文件交给派活按工作副本恢复点退，对话交给帮手小组收起；
+ * 两路结果都收齐才记一条还原记录，不再交给驱动。
+ *
  * 纯状态逻辑在 ../state.mjs；本文件只做事件/命令接线，不执行真实命令、不打开编辑器。
  */
 import { ACP_DRIVER_PLUGIN_ID, PLUGIN_TARGET_FIELD } from '@feng/contracts';
@@ -15,6 +18,7 @@ import {
   projectUpdate,
   recordStep,
   rerunStep,
+  RESTORE_MODES,
   setDeterminacy,
   UPDATE_KINDS,
 } from '../state.mjs';
@@ -29,8 +33,16 @@ const ACP_STATE_EVENT = 'acp/state';
 const ACP_COMMAND_EVENT = 'acp/command';
 const RENDER_RUN_COMMAND_EVENT = 'render-run/command';
 const RENDER_RUN_STATE_EVENT = 'render-run/state';
+const DISPATCH_COMMAND_EVENT = 'dispatch/command';
+const DISPATCH_STATE_EVENT = 'dispatch/state';
+const GROUPS_COMMAND_EVENT = 'groups/command';
+const GROUPS_STATE_EVENT = 'groups/state';
 const PLUGIN_ID = 'render-run';
 const DEFAULT_SESSION = 'idle';
+/** 等帮手小组收起对话的回帧：收起是本地动作，等得短。 */
+const RESTORE_TALK_TIMEOUT_MS = 30_000;
+/** 等派活退文件：找恢复点 30 秒，撤回还要等审批卡最多 10 分钟（派活的 RESTORE_UNDO_TIMEOUT_MS）。 */
+const RESTORE_FILE_TIMEOUT_MS = 660_000;
 
 function asRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : {};
@@ -46,12 +58,25 @@ function newSession(sessionId) {
     state: createRunState(),
     checkpoints: [],
     restores: [],
+    restoring: null,
     acp: null,
   };
 }
 
-export default async function apply(ctx) {
+export default async function apply(ctx, resources) {
   const sessions = new Map();
+
+  /** 起一个定时器，回收掉它的函数：插件服务端碰不到全局定时器，走宿主给的那套。 */
+  function armTimer(callback, ms) {
+    const timers = asRecord(asRecord(resources)['timer']);
+    const start = timers['setTimeout'];
+    if (typeof start !== 'function') return () => undefined;
+    const handle = start.call(timers, callback, ms);
+    return () => {
+      const dispose = asRecord(handle)['dispose'];
+      if (typeof dispose === 'function') void dispose.call(handle);
+    };
+  }
 
   function sessionFor(payload) {
     const record = asRecord(payload);
@@ -72,6 +97,7 @@ export default async function apply(ctx) {
       steps: session.state.steps.map((step) => ({ ...step, resends: [...step.resends] })),
       restoreMenu: session.state.restoreMenu.map((entry) => ({ ...entry })),
       restores: session.restores.map((entry) => ({ ...entry })),
+      restoring: session.restoring === null ? null : { ...session.restoring },
       determinacy: session.state.determinacy,
       summary: session.state.summary,
       checkpoints: session.checkpoints.map((entry) => ({ ...entry })),
@@ -111,6 +137,146 @@ export default async function apply(ctx) {
       sessionId: session.sessionId,
       text,
     });
+  }
+
+  // 等回帧的监听：插件卸下时一并收掉，不让定时器留在内核里。
+  const restoreWaiters = new Set();
+  let restoreSequence = 0;
+
+  /**
+   * 等一帧指定的状态回帧：到点没回就当没等到（null），监听和定时器当场收掉。
+   * 写法照派活等工作副本回帧那段。
+   */
+  function waitFrame(event, match, timeoutMs) {
+    return new Promise((resolveWait) => {
+      let finished = false;
+      let stop = null;
+      let disarm = null;
+      const settle = (frame) => {
+        if (finished) return;
+        finished = true;
+        restoreWaiters.delete(settle);
+        if (typeof stop === 'function') stop();
+        stop = null;
+        if (disarm !== null) {
+          disarm();
+          disarm = null;
+        }
+        resolveWait(frame);
+      };
+      restoreWaiters.add(settle);
+      stop = ctx.on(event, (payload) => {
+        const frame = match(asRecord(payload));
+        if (frame !== null) settle(frame);
+      });
+      disarm = armTimer(() => settle(null), timeoutMs);
+    });
+  }
+
+  /** 对话那路：让帮手小组把这条消息（含）之后收起，回收起条数。 */
+  async function rewindConversation(session, input) {
+    const waiting = waitFrame(
+      GROUPS_STATE_EVENT,
+      (payload) => {
+        const view = asRecord(payload['state']);
+        const rewind = asRecord(view['rewind']);
+        if (Object.keys(rewind).length === 0) return null;
+        const viewId = str(view['id'], str(view['sessionId']));
+        if (viewId !== '' && viewId !== session.sessionId) return null;
+        return rewind;
+      },
+      RESTORE_TALK_TIMEOUT_MS,
+    );
+    ctx.emit(GROUPS_COMMAND_EVENT, {
+      type: GROUPS_COMMAND_EVENT,
+      op: 'rewindSession',
+      sessionId: session.sessionId,
+      messageId: input.messageId,
+    });
+    const rewind = await waiting;
+    if (rewind === null) {
+      return { ok: false, rewoundCount: 0, reason: '帮手小组那边没回话，对话没动' };
+    }
+    if (rewind['ok'] !== true) {
+      return { ok: false, rewoundCount: 0, reason: str(rewind['error'], '没收起对话') };
+    }
+    const count = typeof rewind['rewoundCount'] === 'number' ? rewind['rewoundCount'] : 0;
+    return { ok: true, rewoundCount: count, reason: '' };
+  }
+
+  /** 文件那路：交给派活按工作副本恢复点退文件，等它回帧说退成没退成。 */
+  async function restoreFiles(session, input) {
+    restoreSequence += 1;
+    const requestId = `restore-${Date.now().toString(36)}-${String(restoreSequence)}`;
+    const waiting = waitFrame(
+      DISPATCH_STATE_EVENT,
+      (payload) => {
+        const restore = asRecord(asRecord(payload['state'])['restore']);
+        if (str(restore['requestId']) !== requestId) return null;
+        return restore;
+      },
+      RESTORE_FILE_TIMEOUT_MS,
+    );
+    ctx.emit(DISPATCH_COMMAND_EVENT, {
+      type: DISPATCH_COMMAND_EVENT,
+      op: 'restoreWorktree',
+      sessionId: session.sessionId,
+      memberId: input.memberId,
+      at: input.at,
+      requestId,
+    });
+    const reply = await waiting;
+    if (reply === null) {
+      return { ok: false, reason: '派活那边没回话，文件没动', label: '' };
+    }
+    return {
+      ok: reply['ok'] === true,
+      reason: str(reply['reason']),
+      label: str(reply['label']),
+    };
+  }
+
+  /**
+   * 「回到这句之前」按方式分两路：code 只退文件，conversation 只收起对话，both 两样都来。
+   * 两路结果收齐才记一条还原记录；都还原时先收起对话，文件那路接着等审批。
+   */
+  async function restoreByMode(session, input) {
+    const mode = RESTORE_MODES.includes(input.mode) ? input.mode : 'both';
+    const filesWanted = mode === 'code' || mode === 'both';
+    const talkWanted = mode === 'conversation' || mode === 'both';
+    session.restoring = {
+      messageId: input.messageId,
+      mode,
+      since: Date.now(),
+    };
+    emitState(session);
+    const talk = talkWanted
+      ? await rewindConversation(session, input)
+      : { ok: true, rewoundCount: 0, reason: '' };
+    const files = filesWanted
+      ? await restoreFiles(session, input)
+      : { ok: true, reason: '', label: '' };
+    session.restoring = null;
+    session.restores.push({
+      id: `${String(session.restores.length + 1)}`,
+      mode,
+      at: input.at,
+      messageId: input.messageId,
+      files: {
+        ok: files.ok === true,
+        reason: str(files.reason),
+        label: str(files.label),
+      },
+      rewoundCount: typeof talk.rewoundCount === 'number' ? talk.rewoundCount : 0,
+    });
+    const what = mode === 'code' ? '文件' : mode === 'conversation' ? '对话' : '文件和对话都';
+    const problem = files.ok === true ? str(talk.reason) : str(files.reason, '没能退回文件');
+    if (problem === '') {
+      setDeterminacy(session.state, 'certain', `已把${what}还原到这句之前`);
+    } else {
+      setDeterminacy(session.state, 'uncertain', problem);
+    }
+    emitState(session);
   }
 
   ctx.effect(() => {
@@ -202,21 +368,16 @@ export default async function apply(ctx) {
       emitState(session);
     });
 
+    // 驱动那边另起的卡会清掉这条事件；这儿先留着监听，但还原记录只由本插件的两路还原写，不从这里写。
     const stopRestored = ctx.on(CHECKPOINT_RESTORED_EVENT, (payload) => {
       const record = asRecord(payload);
       const session = sessionFor(record);
-      const restoredState = asRecord(record['state']);
-      const entry = {
-        id: str(record['id']),
-        mode: str(record['mode'], 'both'),
-        round: typeof record['round'] === 'number' ? record['round'] : 0,
-        code: str(restoredState['code']),
-        conversationLength: Array.isArray(restoredState['conversation'])
-          ? restoredState['conversation'].length
-          : 0,
-      };
-      session.restores.push(entry);
-      setDeterminacy(session.state, 'certain', `已还原恢复点 ${entry.id}（${entry.mode}）`);
+      const restored = str(record['id']);
+      setDeterminacy(
+        session.state,
+        'certain',
+        restored === '' ? '恢复点已还原' : `已还原恢复点 ${restored}`,
+      );
       emitState(session);
     });
 
@@ -245,7 +406,7 @@ export default async function apply(ctx) {
   }, 'render-run:events');
 
   ctx.effect(() => {
-    const stopCommand = ctx.on(RENDER_RUN_COMMAND_EVENT, (payload) => {
+    const stopCommand = ctx.on(RENDER_RUN_COMMAND_EVENT, async (payload) => {
       const record = asRecord(payload);
       const op = str(record['op']);
       const session = sessionFor(record);
@@ -258,12 +419,11 @@ export default async function apply(ctx) {
           sendPrompt(session, str(changed.params['text']));
         }
       } else if (op === 'restore') {
-        ctx.emit(ACP_COMMAND_EVENT, {
-          type: ACP_COMMAND_EVENT,
-          [PLUGIN_TARGET_FIELD]: ACP_DRIVER_PLUGIN_ID,
-          op: 'restore',
-          sessionId: session.sessionId,
-          id: str(record['id']),
+        // 文件交给派活退工作副本、对话交给帮手小组收起；驱动不再管还原。
+        await restoreByMode(session, {
+          memberId: str(record['memberId']),
+          messageId: str(record['messageId']),
+          at: typeof record['at'] === 'number' && record['at'] > 0 ? record['at'] : Date.now(),
           mode: str(record['mode'], 'both'),
         });
       } else if (op === 'rerun') {
@@ -294,6 +454,7 @@ export default async function apply(ctx) {
     });
     return () => {
       stopCommand?.();
+      for (const settle of [...restoreWaiters]) settle(null);
     };
   }, 'render-run:commands');
 

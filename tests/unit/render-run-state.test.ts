@@ -129,3 +129,224 @@ describe('render-run 按步重跑', () => {
     expect(executor).not.toHaveBeenCalled();
   });
 });
+
+type Dict = Record<string, unknown>;
+type Listener = (payload: Dict) => void | Promise<void>;
+
+interface HarnessEvent {
+  readonly event: string;
+  readonly payload: Dict;
+}
+
+const RENDER_RUN_COMMAND = 'render-run/command';
+const RENDER_RUN_STATE = 'render-run/state';
+const DISPATCH_COMMAND = 'dispatch/command';
+const DISPATCH_STATE = 'dispatch/state';
+const GROUPS_COMMAND = 'groups/command';
+const GROUPS_STATE = 'groups/state';
+
+const renderRunUrl = new URL('../../plugins/render-run/server/index.mjs', import.meta.url).href;
+const { default: applyRenderRun } = (await import(renderRunUrl)) as {
+  default: (ctx: unknown, resources: unknown) => Promise<unknown>;
+};
+
+interface RestoreHarness {
+  readonly events: HarnessEvent[];
+  /** 发一条命令，不等它跑完：还原要等两路回帧，测试得先把回帧发回来。 */
+  start(payload: Dict): Promise<unknown>;
+  emit(event: string, payload: Dict): Promise<void>;
+}
+
+async function tick(): Promise<void> {
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+}
+
+async function makeRestoreHarness(): Promise<RestoreHarness> {
+  const listeners = new Map<string, Listener[]>();
+  const events: HarnessEvent[] = [];
+  const emit = (event: string, payload: Dict): void => {
+    events.push({ event, payload });
+    for (const handler of [...(listeners.get(event) ?? [])]) {
+      void handler(payload);
+    }
+  };
+  const ctx: Record<string, unknown> = {
+    emit: (event: string, payload: Dict): void => emit(event, payload),
+    on(event: string, handler: Listener) {
+      const current = [...(listeners.get(event) ?? []), handler];
+      listeners.set(event, current);
+      return () => {
+        listeners.set(
+          event,
+          current.filter((item) => item !== handler),
+        );
+      };
+    },
+    effect(run: () => (() => void) | void) {
+      run();
+      return () => undefined;
+    },
+    reflect: { get: () => undefined },
+  };
+  await applyRenderRun(ctx, {
+    timer: {
+      setTimeout(callback: () => void, ms: number) {
+        const id = setTimeout(callback, ms);
+        return { dispose: () => clearTimeout(id) };
+      },
+    },
+  });
+  return {
+    events,
+    start(payload) {
+      const handlers = [...(listeners.get(RENDER_RUN_COMMAND) ?? [])];
+      events.push({ event: RENDER_RUN_COMMAND, payload });
+      return Promise.all(handlers.map((handler) => Promise.resolve(handler(payload))));
+    },
+    async emit(event, payload) {
+      emit(event, payload);
+      await tick();
+    },
+  };
+}
+
+/** 命令监听发出去的那几条。 */
+function opsOf(events: HarnessEvent[], event: string, op: string): Dict[] {
+  return events
+    .filter((item) => item.event === event && item.payload['op'] === op)
+    .map((item) => item.payload);
+}
+
+/** 最近一帧执行条状态：还原记在哪、restoring 报成什么样，都从这儿看。 */
+function lastState(events: HarnessEvent[]): Dict {
+  const found = [...events].reverse().find((item) => item.event === RENDER_RUN_STATE);
+  const state = found === undefined ? undefined : found.payload['state'];
+  return typeof state === 'object' && state !== null ? (state as Dict) : {};
+}
+
+function acpRestores(events: HarnessEvent[]): Dict[] {
+  return opsOf(events, 'acp/command', 'restore');
+}
+
+function restoreOf(overrides: Dict): Dict {
+  return {
+    op: 'restore',
+    sessionId: 'sess-1',
+    memberId: 'member-1',
+    messageId: 'msg-1',
+    at: 500,
+    ...overrides,
+  };
+}
+
+describe('render-run 还原按方式分两路', () => {
+  it('只还原文件：只发派活 restoreWorktree，不发收对话、也不给驱动发 restore', async () => {
+    const harness = await makeRestoreHarness();
+
+    const running = harness.start(restoreOf({ mode: 'code' }));
+    await tick();
+
+    const sent = opsOf(harness.events, DISPATCH_COMMAND, 'restoreWorktree');
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ sessionId: 'sess-1', memberId: 'member-1', at: 500 });
+    expect(typeof sent[0]?.['requestId']).toBe('string');
+    expect(opsOf(harness.events, GROUPS_COMMAND, 'rewindSession')).toHaveLength(0);
+    expect(acpRestores(harness.events)).toHaveLength(0);
+    expect(lastState(harness.events)['restoring']).toMatchObject({
+      messageId: 'msg-1',
+      mode: 'code',
+    });
+
+    await harness.emit(DISPATCH_STATE, {
+      state: {
+        restore: {
+          requestId: sent[0]?.['requestId'],
+          ok: true,
+          reason: '',
+          label: '第 1 轮开始前',
+        },
+      },
+    });
+    await running;
+
+    const state = lastState(harness.events);
+    expect(state['restoring']).toBeNull();
+    expect(state['restores']).toEqual([
+      {
+        id: '1',
+        mode: 'code',
+        at: 500,
+        messageId: 'msg-1',
+        files: { ok: true, reason: '', label: '第 1 轮开始前' },
+        rewoundCount: 0,
+      },
+    ]);
+  });
+
+  it('只还原对话：只发帮手小组 rewindSession，收起条数照记，一条 worktree 命令都不发', async () => {
+    const harness = await makeRestoreHarness();
+
+    const running = harness.start(restoreOf({ mode: 'conversation' }));
+    await tick();
+
+    expect(opsOf(harness.events, DISPATCH_COMMAND, 'restoreWorktree')).toHaveLength(0);
+    const rewind = opsOf(harness.events, GROUPS_COMMAND, 'rewindSession');
+    expect(rewind).toHaveLength(1);
+    expect(rewind[0]).toMatchObject({ sessionId: 'sess-1', messageId: 'msg-1' });
+    expect(acpRestores(harness.events)).toHaveLength(0);
+
+    await harness.emit(GROUPS_STATE, {
+      state: { id: 'sess-1', rewind: { ok: true, rewoundCount: 3, rewindPending: ['member-1'] } },
+    });
+    await running;
+
+    const restores = lastState(harness.events)['restores'] as Dict[];
+    expect(restores).toHaveLength(1);
+    expect(restores[0]).toMatchObject({
+      mode: 'conversation',
+      at: 500,
+      files: { ok: true, reason: '', label: '' },
+      rewoundCount: 3,
+    });
+  });
+
+  it('都还原：对话先收起再退文件，文件退不成也照样记收起条数', async () => {
+    const harness = await makeRestoreHarness();
+
+    const running = harness.start(restoreOf({ mode: 'both', at: 700 }));
+    await tick();
+
+    expect(opsOf(harness.events, GROUPS_COMMAND, 'rewindSession')).toHaveLength(1);
+    expect(opsOf(harness.events, DISPATCH_COMMAND, 'restoreWorktree')).toHaveLength(0);
+    expect(lastState(harness.events)['restoring']).toMatchObject({ mode: 'both' });
+
+    await harness.emit(GROUPS_STATE, {
+      state: { id: 'sess-1', rewind: { ok: true, rewoundCount: 2, rewindPending: [] } },
+    });
+    await tick();
+
+    const sent = opsOf(harness.events, DISPATCH_COMMAND, 'restoreWorktree');
+    expect(sent).toHaveLength(1);
+    await harness.emit(DISPATCH_STATE, {
+      state: {
+        restore: {
+          requestId: sent[0]?.['requestId'],
+          ok: false,
+          reason: '没能退回文件：预览没回话，文件没动',
+          label: '',
+        },
+      },
+    });
+    await running;
+
+    const restores = lastState(harness.events)['restores'] as Dict[];
+    expect(restores).toHaveLength(1);
+    const files = restores[0]?.['files'] as Dict;
+    expect(files['ok']).toBe(false);
+    expect(String(files['reason'])).toContain('没能退回文件');
+    expect(restores[0]?.['rewoundCount']).toBe(2);
+    expect(restores[0]?.['mode']).toBe('both');
+    expect(acpRestores(harness.events)).toHaveLength(0);
+  });
+});
