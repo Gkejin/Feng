@@ -1149,6 +1149,62 @@ describe('工作副本撤销快照', () => {
     expect(state?.reason).toBe('这句之前没有恢复点');
   }, 30_000);
 
+  it('不给副本也按 messageId 在所有副本里找得到', async () => {
+    const { scratch, repoPath } = makeRepo();
+    const { repoPath: otherRepoPath } = makeRepo();
+    const { worktrees } = makeStore();
+    const harness = await makeHarness(join(scratch, 'data'), worktrees);
+    for (const [taskId, path] of [
+      ['wtu-msg-all-a', repoPath],
+      ['wtu-msg-all-b', otherRepoPath],
+    ] as const) {
+      await harness.command({
+        op: 'create',
+        taskId,
+        memberId: '陈默',
+        repoPath: path,
+        allowedPaths: ['src/**'],
+      });
+    }
+    await harness.command({
+      op: 'checkpoint',
+      taskId: 'wtu-msg-all-a',
+      tool: 'bash',
+      label: '甲副本第一句前',
+      messageId: 'msg-a',
+    });
+    await harness.command({
+      op: 'checkpoint',
+      taskId: 'wtu-msg-all-b',
+      tool: 'bash',
+      label: '乙副本第一句前',
+      messageId: 'msg-b',
+    });
+    const byLabel = (label: string) =>
+      worktrees.listUndo().find((entry) => undo.toCheckpointItem(entry)?.['label'] === label)!;
+    const first = byLabel('甲副本第一句前');
+    const second = byLabel('乙副本第一句前');
+
+    // 重启后会话工作目录没了、副本编号也没传，照样按 messageId 落到那一个副本上。
+    await harness.command({ op: 'findCheckpointForMessage', messageId: 'msg-a' });
+    expect(harness.states('findCheckpointForMessage').at(-1)?.checkpointForMessage).toEqual({
+      id: first.id,
+      label: '甲副本第一句前',
+      createdAt: first.createdAt,
+    });
+
+    await harness.command({ op: 'findCheckpointForMessage', messageId: 'msg-b' });
+    expect(harness.states('findCheckpointForMessage').at(-1)?.checkpointForMessage).toMatchObject({
+      id: second.id,
+      label: '乙副本第一句前',
+    });
+
+    await harness.command({ op: 'findCheckpointForMessage', messageId: 'msg-nope' });
+    expect(harness.states('findCheckpointForMessage').at(-1)?.checkpointForMessage?.reason).toBe(
+      '这句之前没有恢复点',
+    );
+  }, 30_000);
+
   it('状态事件带撤销清单，契约守卫认新条目', () => {
     const { store } = makeStore();
     const columns = store.db

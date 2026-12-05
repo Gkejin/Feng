@@ -498,17 +498,29 @@ export default async function apply(ctx, resources) {
     }
   };
 
+  /** 这次找哪几个副本的记录：给了一个副本就只取它的，什么都没给就取所有副本的。 */
+  const checkpointEntriesForRows = (rows) => {
+    if (rows.length === 1) {
+      return store.listUndo(rows[0].id);
+    }
+    const ids = new Set(rows.map((row) => row.id));
+    return store.listUndo().filter((entry) => ids.has(entry.worktreeId));
+  };
+
   /**
-   * 「发这句话之前」钉住的恢复点：同一个副本里 messageId 相同、而且还能用的那条。
+   * 「发这句话之前」钉住的恢复点：这些副本里 messageId 相同、而且还能用的那条。
    * 同一句打过好几个点时取最新的一个。
    */
-  const findCheckpointRecordByMessage = (row, messageId) => {
+  const findCheckpointRecordByMessage = (rows, messageId) => {
     if (messageId === '') return null;
+    const rowById = new Map(rows.map((row) => [row.id, row]));
     let found = null;
-    for (const entry of store.listUndo(row.id)) {
+    for (const entry of checkpointEntriesForRows(rows)) {
       if (!isCheckpointRecord(entry)) continue;
       if (checkpointMessageId(entry) !== messageId) continue;
       if (found !== null && entry.createdAt <= found.createdAt) continue;
+      const row = rowById.get(entry.worktreeId);
+      if (row === undefined) continue;
       const checkpoint = toCheckpointItem(entry);
       if (checkpointProblem(entry, row, checkpoint) !== '') continue;
       found = checkpoint;
@@ -521,24 +533,23 @@ export default async function apply(ctx, resources) {
    * 超过 24 小时、副本已经并回或放弃。只写原因本身，派活接「没能退回文件：」、
    * 界面接「，文件退不了」由两边各自加，不在这里拼。
    */
-  const checkpointReasonForMessage = (row, messageId) => {
+  const checkpointReasonForMessage = (rows, messageId) => {
     const candidates =
       messageId === ''
         ? []
-        : store
-            .listUndo(row.id)
-            .filter(
-              (entry) => isCheckpointRecord(entry) && checkpointMessageId(entry) === messageId,
-            );
+        : checkpointEntriesForRows(rows).filter(
+            (entry) => isCheckpointRecord(entry) && checkpointMessageId(entry) === messageId,
+          );
     if (candidates.length === 0) {
       return '这句之前没有恢复点';
-    }
-    if (row.status !== 'active') {
-      return '这个工作副本已经并回或放弃';
     }
     const newest = candidates.reduce((best, entry) =>
       entry.createdAt > best.createdAt ? entry : best,
     );
+    const row = rows.find((item) => item.id === newest.worktreeId) ?? null;
+    if (row === null || row.status !== 'active') {
+      return '这个工作副本已经并回或放弃';
+    }
     if (newest.state === 'undone') {
       return '这个恢复点已经用过';
     }
@@ -1646,19 +1657,23 @@ export default async function apply(ctx, resources) {
               return;
             }
             case 'findCheckpointForMessage': {
-              const row = resolveRowFromPayload(payload);
-              if (row === null) {
+              const messageId = str(payload['messageId']);
+              // 派活记的会话工作目录只在内存里，重启后就没了；worktreeId 和 cwd 都不给时
+              // 在所有副本的记录里按 messageId 找。给了一个就只在这个副本里找。
+              const scoped = str(payload['worktreeId']) !== '' || str(payload['cwd']) !== '';
+              const row = scoped ? resolveRowFromPayload(payload) : null;
+              if (scoped && row === null) {
                 // 登记已经删掉（副本删了或从没存在），按「并回或放弃」这一句回，原因仍然只有四种。
                 emitState('findCheckpointForMessage', [], null, null, '', null, null, {
                   reason: '这个工作副本已经并回或放弃',
                 });
                 return;
               }
-              const messageId = str(payload['messageId']);
-              const checkpoint = findCheckpointRecordByMessage(row, messageId);
+              const rows = row === null ? store.list() : [row];
+              const checkpoint = findCheckpointRecordByMessage(rows, messageId);
               if (checkpoint === null) {
                 emitState('findCheckpointForMessage', [], null, null, '', null, null, {
-                  reason: checkpointReasonForMessage(row, messageId),
+                  reason: checkpointReasonForMessage(rows, messageId),
                 });
                 return;
               }
