@@ -6,6 +6,7 @@ type TestWindow = Window & {
   fengApp: Window['fengApp'] & {
     approvalCommand(payload: Record<string, unknown>): Promise<unknown>;
     groupsCommand(payload: Record<string, unknown>): Promise<unknown>;
+    acpCommand(payload: { op: string; payload?: Record<string, unknown> }): Promise<unknown>;
   };
 };
 
@@ -243,6 +244,61 @@ test('S27 任务中心六组接真实状态', async () => {
       'true',
     );
     await expect(page.locator('[data-entry="turn"]')).toContainText('任务中心目标对话的最后一轮');
+  } finally {
+    await electronApp.close();
+  }
+});
+
+test('S27b 和成员聊着天时，任务中心进行中不把这条回话算成一件', async () => {
+  const { electronApp, page } = await launchApp();
+  try {
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
+    await setWindowWidth(electronApp, 1440);
+    // 主对话里放一位假成员，用要批准的那句让它卡在这一轮上：这期间工作区就记着它在回话。
+    await page.evaluate(async () => {
+      const api = (window as unknown as TestWindow).fengApp;
+      const members = [{ id: 'fake-member', label: '假成员（M5）' }];
+      await api.groupsCommand({ op: 'createGroup', id: 'g-chat', name: '聊天群', members });
+      await api.groupsCommand({ op: 'createSession', id: 's-chat', groupId: 'g-chat' });
+      await api.groupsCommand({ op: 'switchGroup', groupId: 'g-chat' });
+      await api.acpCommand({
+        op: 'start',
+        payload: { memberId: 'fake-member', sessionId: 's-chat~fake-member' },
+      });
+      await api.groupsCommand({
+        op: 'send',
+        sessionId: 's-chat',
+        memberIds: ['fake-member'],
+        text: 'o2-danger 把旧的构建目录清掉',
+      });
+    });
+    // 它确实还在这一轮里：左栏写着等你批准，聊天面板副行写着「1 个在回话」。
+    // 旧版正是拿这条工作区状态往进行中里拼一行「在回话」，这里先确认它真在。
+    await expect(page.locator('[data-member-id="fake-member"]')).toContainText('等你批准');
+    await expect(page.locator('.sheet-meta .meta-status')).toHaveText('1 个在回话');
+
+    const now = Date.now();
+    await injectBoard(page, {
+      center: {
+        tasks: [
+          centerTask('run-1', '改三处内链', {
+            status: 'claimed',
+            claim: { memberId: 'fake-member', sessionId: 's-run-1', claimedAt: now - 134_000 },
+          }),
+        ],
+        events: [],
+      },
+      decisions: [],
+    });
+
+    const region = page.getByRole('region', { name: '任务中心' });
+    const running = region.locator('section.tc-section[aria-label="进行中"]');
+    await expect(running).toContainText('改三处内链');
+    // 进行中只算任务中心的件：一件就是一件，聊天那条不算，也不出现「在回话」行。
+    await expect(running.locator('.tc-head .tc-count')).toHaveText('1');
+    await expect(running.locator('li.tc-item')).toHaveCount(1);
+    await expect(running).not.toContainText('在回话');
+    await expect(region).not.toContainText('在回话');
   } finally {
     await electronApp.close();
   }

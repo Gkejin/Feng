@@ -83,6 +83,12 @@ describe('组头组尾那一截', () => {
     expect(laneRoom(cap({ reason: 'rest' }), 1)).toBe('在休息');
   });
 
+  it('关掉的成员手上还有件写没开，不写空的几件', () => {
+    // 名额原因是 offDuty：写「空 M」会让人以为还能派给它；读屏念的也照字面念「没开」。
+    expect(laneRoom(cap({ reason: 'offDuty' }), 1)).toBe('没开');
+    expect(laneRoomSpoken(cap({ reason: 'offDuty' }), 1)).toBe('没开');
+  });
+
   it('没原因写空的几件', () => {
     expect(laneRoom(cap({ limit: 3, reason: '' }), 1)).toBe('空 2');
     expect(laneRoom(cap({ limit: 3, reason: '' }), 0)).toBe('空 3');
