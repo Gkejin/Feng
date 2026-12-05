@@ -1579,12 +1579,37 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   const settleTask = async (): Promise<void> => {
     if (!taskStarted || taskSettled) return;
     const reply = lastAssistantText(agent.state.messages);
-    const lines = reply
-      .split(/\r?\n/u)
-      .map((line) => line.trim())
-      .filter((line) => line !== '');
-    const statusLine = lines.find((line) => /^状态[：:]/u.test(line)) ?? '';
-    const firstLine = lines[0] ?? '';
+    const lines = reply.split(/\r?\n/u);
+    // 从后往前找最后一处状态行：行首可带 Markdown 标题号 #、加粗 *、空格和全角空格，
+    // 状态写在行中间也认（和派满风.cjs 的 STATUS_LINE／宽松匹配对齐）；同一条回话重写了状态按最后一句算。
+    const STATUS_LINE = /^[\s\u3000#*]*状态[：:]/u;
+    const STATUS_INLINE = /状态[：:]\s*(?:做完|没做完)/gu;
+    let at = -1;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (STATUS_LINE.test(lines[i] ?? '')) {
+        at = i;
+        break;
+      }
+    }
+    let statusLine = '';
+    for (let i = lines.length - 1; i >= Math.max(at, 0); i--) {
+      const line = lines[i] ?? '';
+      const matches = [...line.matchAll(STATUS_INLINE)];
+      const last = matches[matches.length - 1];
+      if (last !== undefined) {
+        statusLine = line.slice(last.index).trim().replace(/\*+$/u, '').trim();
+        break;
+      }
+    }
+    if (statusLine === '' && at >= 0) {
+      const line = lines[at] ?? '';
+      statusLine = line
+        .slice(line.search(/状态[：:]/u))
+        .trim()
+        .replace(/\*+$/u, '')
+        .trim();
+    }
+    const firstLine = lines.map((line) => line.trim()).find((line) => line !== '') ?? '';
     const finished = /^状态[：:]\s*做完/u.test(statusLine);
     // 程序自己判出来的中断：照旧放回队里，原因仍写回复第一行；空闲超时满次数整件停下也归这里。
     const interrupted = stoppedByBudget || stoppedByCompaction || stoppedByIdleTimeout;

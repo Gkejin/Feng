@@ -1695,6 +1695,53 @@ describe('命令行挂任务中心', () => {
     });
   });
 
+  it('前言在前、状态行在中段认作做完', async () => {
+    const bridge = fakeTaskBridge();
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () =>
+          streamOf(
+            replyOf(
+              [
+                'All verified. Final report in Chinese…',
+                '提交号：abc1234',
+                '状态：做完',
+                '报告：改好了，测试过了',
+              ].join('\n'),
+            ),
+          ),
+        taskBridge: bridge,
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
+    expect(bridge.calls[1]?.payload.input).toMatchObject({
+      taskId: 't12',
+      summary: '状态：做完',
+    });
+  });
+
+  it('状态行带 Markdown 加粗认作做完', async () => {
+    const bridge = fakeTaskBridge();
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () =>
+          streamOf(replyOf(['先说结论。', '**状态：做完**', '提交号：def5678'].join('\n'))),
+        taskBridge: bridge,
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
+    expect(bridge.calls[1]?.payload.input).toMatchObject({
+      taskId: 't12',
+      summary: '状态：做完',
+    });
+  });
+
   it('独立工作副本按 git 采集改了哪些文件和提交号', async () => {
     const bridge = fakeTaskBridge();
     let heads = 0;
