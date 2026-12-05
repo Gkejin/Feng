@@ -18,8 +18,12 @@ const CONNECTOR_DIR = dirname(fileURLToPath(import.meta.url));
 export const SOURCE_EXTENSION_DIR = resolve(CONNECTOR_DIR, '..', 'extension');
 /** 连接器版本：和 connector/client.mjs 对 MCP 报的版本一致；状态帧据此认出旧连接器。 */
 export const CONNECTOR_VERSION = '1.0.0';
-/** 找不到风的数据文件夹时，口令和落盘才回老地方。 */
+/** 找不到风的数据文件夹时，回答和口令/配对才回老地方。 */
 export const DEFAULT_SAVE_DIR = join(homedir(), 'Documents', 'Gemini');
+/** 用户自己的东西所在的「我的」：放规则、记忆、项目资料；程序不往里写（唯一例外是 Gemini 回答，见下）。 */
+export const DATA_MY_DIR_NAME = '我的';
+/** 「我的」下面 Gemini 回答的默认目录名。 */
+export const MY_GEMINI_DIR_NAME = 'Gemini';
 /** 打包后数据文件夹名，和 apps/shell/src/data-root.ts 同一套。 */
 export const PACKAGED_DATA_ROOT_NAME = '数据';
 /** 开发时数据文件夹名，和 apps/shell/src/data-root.ts 同一套。 */
@@ -36,18 +40,25 @@ export const EXTENSION_PACKAGE_NAME = 'gemini-bridge';
 /** 没有风时的回落：扩展目录在口令旁边的这两段下面。 */
 export const EXTENSION_HOME_NAME = '.扩展';
 
+/** 风的数据文件夹下面、这个插件自己管的数据层（口令、配对、扩展）：设置/插件数据/gemini-bridge。 */
+export function dataFolderStateDir(dataFolder) {
+  return join(dataFolder, DATA_SETTINGS_DIR_NAME, DATA_PLUGIN_DIR_NAME, EXTENSION_PACKAGE_NAME);
+}
+
 /**
  * 扩展的稳定目录：在风的数据文件夹里，Chrome 加载这一份，配对文件（src/bootstrap.js）也落在这儿。
  * 便携版的数据跟着风走，扩展就不落到 C 盘用户目录；换版只换「程序」，碰不到它。
  */
 export function dataFolderExtensionDir(dataFolder) {
-  return join(
-    dataFolder,
-    DATA_SETTINGS_DIR_NAME,
-    DATA_PLUGIN_DIR_NAME,
-    EXTENSION_PACKAGE_NAME,
-    EXTENSION_SUBDIR_NAME,
-  );
+  return join(dataFolderStateDir(dataFolder), EXTENSION_SUBDIR_NAME);
+}
+
+/**
+ * 风的用户默认回答目录：我的/Gemini。按规格，Gemini 回答默认落这里；
+ * 口令和配对仍在 dataFolderStateDir，不跟着进「我的」。
+ */
+export function dataFolderMyGeminiDir(dataFolder) {
+  return join(dataFolder, DATA_MY_DIR_NAME, MY_GEMINI_DIR_NAME);
 }
 
 /** 没有风的数据文件夹时的回落：扩展跟口令放同一处。 */
@@ -59,11 +70,6 @@ export function extensionHomeDir(saveDir) {
 export function dataFolderFromEnv(env = process.env) {
   const value = env['FENG_DATA_DIR'];
   return typeof value === 'string' && value.trim() !== '' ? resolve(value.trim()) : undefined;
-}
-
-/** 风的数据文件夹下面、这个插件自己的数据层：口令、配对、回答都落这里。 */
-export function dataFolderSaveDir(dataFolder) {
-  return join(dataFolder, DATA_SETTINGS_DIR_NAME, DATA_PLUGIN_DIR_NAME, EXTENSION_PACKAGE_NAME);
 }
 
 /**
@@ -88,10 +94,16 @@ export function findDataFolder(env = process.env, options = {}) {
   return existsSync(devData) ? devData : undefined;
 }
 
-/** 默认口令/落盘目录：先找风的数据文件夹，找不到才用 Documents\Gemini。 */
+/** 默认回答目录：先找风的数据文件夹，找到就是 我的/Gemini，找不到才用 Documents\Gemini。 */
 export function defaultSaveDir(env = process.env, options = {}) {
   const dataFolder = findDataFolder(env, options);
-  return dataFolder === undefined ? DEFAULT_SAVE_DIR : dataFolderSaveDir(dataFolder);
+  return dataFolder === undefined ? DEFAULT_SAVE_DIR : dataFolderMyGeminiDir(dataFolder);
+}
+
+/** 默认口令/配对目录：找到风的数据文件夹就是 设置/插件数据/gemini-bridge，找不到才用 Documents\Gemini。 */
+export function defaultStateDir(env = process.env, options = {}) {
+  const dataFolder = findDataFolder(env, options);
+  return dataFolder === undefined ? DEFAULT_SAVE_DIR : dataFolderStateDir(dataFolder);
 }
 
 function firstValue(argv, flag, env, name) {
@@ -119,9 +131,12 @@ export function parseConfig(argv = process.argv.slice(2), env = process.env) {
   }
   const dataFolder = findDataFolder(env);
   const saveDir = saveArg === undefined ? defaultSaveDir(env) : resolve(saveArg);
+  // 口令/配对目录：显式 --save-dir / SAVE_DIR 时跟它走（老行为，单独调试和单测用）；
+  // 否则默认在风的数据文件夹的 设置/插件数据/gemini-bridge，不随回答进「我的」。
+  const stateDir = saveArg === undefined ? defaultStateDir(env) : saveDir;
   return {
     // 优先序：--extension-dir → 风的数据文件夹里的固定位置 → 没有风时跟口令放同一处
-    // （没带 FENG_DATA_DIR 也照风的办法找数据文件夹；口令、配对、回答都跟着同一个默认目录）。
+    // （没带 FENG_DATA_DIR 也照风的办法找数据文件夹；回答在 saveDir，口令/配对在 stateDir）。
     extensionDir:
       extensionArg !== undefined
         ? resolve(extensionArg)
@@ -129,17 +144,18 @@ export function parseConfig(argv = process.argv.slice(2), env = process.env) {
           ? extensionHomeDir(saveDir)
           : dataFolderExtensionDir(dataFolder),
     saveDir,
+    stateDir,
     port,
     maxTabs,
   };
 }
 
-export function tokenPath(saveDir) {
-  return join(saveDir, '.连接器', '口令');
+export function tokenPath(stateDir) {
+  return join(stateDir, '.连接器', '口令');
 }
 
-export function loadOrCreateToken(saveDir) {
-  const file = tokenPath(saveDir);
+export function loadOrCreateToken(stateDir) {
+  const file = tokenPath(stateDir);
   mkdirSync(dirname(file), { recursive: true });
   if (existsSync(file)) {
     const old = readFileSync(file, 'utf8').trim();
@@ -154,13 +170,13 @@ export function loadOrCreateToken(saveDir) {
  * 配对记录：和口令放同一个目录，记下首次连上的扩展来源。
  * 记录里连口令一起存，换口令后旧记录按 token 失配自动作废，下次连接重新配对。
  */
-export function pairedExtensionPath(saveDir) {
-  return join(saveDir, '.连接器', '配对扩展');
+export function pairedExtensionPath(stateDir) {
+  return join(stateDir, '.连接器', '配对扩展');
 }
 
-export function loadPairedExtension(saveDir) {
+export function loadPairedExtension(stateDir) {
   try {
-    const record = JSON.parse(readFileSync(pairedExtensionPath(saveDir), 'utf8'));
+    const record = JSON.parse(readFileSync(pairedExtensionPath(stateDir), 'utf8'));
     if (
       typeof record === 'object' &&
       record !== null &&
@@ -177,8 +193,8 @@ export function loadPairedExtension(saveDir) {
   return undefined;
 }
 
-export function savePairedExtension(saveDir, token, extensionId) {
-  const file = pairedExtensionPath(saveDir);
+export function savePairedExtension(stateDir, token, extensionId) {
+  const file = pairedExtensionPath(stateDir);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify({ token, extensionId }), {
     encoding: 'utf8',

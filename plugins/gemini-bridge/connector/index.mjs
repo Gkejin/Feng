@@ -7,7 +7,7 @@ import { loadOrCreateToken, parseConfig } from './config.mjs';
 
 export async function main() {
   const config = parseConfig();
-  const token = loadOrCreateToken(config.saveDir);
+  const token = loadOrCreateToken(config.stateDir);
   const gateway = createGateway({ ...config, token });
   const server = await startGatewayStdio(gateway);
   const stop = () => {

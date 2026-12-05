@@ -12,7 +12,8 @@ import {
   DEFAULT_PORT,
   DEFAULT_SAVE_DIR,
   dataFolderExtensionDir,
-  dataFolderSaveDir,
+  dataFolderMyGeminiDir,
+  dataFolderStateDir,
   extensionHomeDir,
   findDataFolder,
   tokenPath,
@@ -104,19 +105,22 @@ export default function apply(ctx, resources) {
   }
   const connectorEntryPath = connectorEntryOf(resources['pluginDir']);
   const dataFolder = findDataFolder(process.env);
+  // 回答默认落 我的/Gemini；口令和配对仍在 设置/插件数据/gemini-bridge，不随回答进「我的」。
   const defaultSaveDir =
-    dataFolder === undefined ? DEFAULT_SAVE_DIR : dataFolderSaveDir(dataFolder);
-  const saveDir =
-    typeof resources['connectorSaveDir'] === 'string'
-      ? resources['connectorSaveDir']
-      : defaultSaveDir;
+    dataFolder === undefined ? DEFAULT_SAVE_DIR : dataFolderMyGeminiDir(dataFolder);
+  const hasSaveOverride = typeof resources['connectorSaveDir'] === 'string';
+  const saveDir = hasSaveOverride ? resources['connectorSaveDir'] : defaultSaveDir;
+  // 口令/配对目录：显式 connectorSaveDir（单测或嵌入方指定）时跟它走；
+  // 否则留在风的数据文件夹的 设置/插件数据/gemini-bridge。
+  const stateDir =
+    hasSaveOverride || dataFolder === undefined ? saveDir : dataFolderStateDir(dataFolder);
   // 没带 FENG_DATA_DIR 时也和连接器认同一个扩展目录；显式换了 saveDir 就跟口令走。
   const extensionDir =
     dataFolder !== undefined && resolve(saveDir) === resolve(defaultSaveDir)
       ? extensionDirOf(dataFolder, saveDir)
       : extensionHomeDir(saveDir);
   const { file: bootstrapFile } = bootstrapPaths(extensionDir);
-  const tokenFile = tokenPath(saveDir);
+  const tokenFile = tokenPath(stateDir);
   const scopedFs = ctx.fs({ allow: [dirname(tokenFile)] });
   const extensionFs = ctx.fs({
     allow: [extensionDir, dirname(bootstrapFile)],

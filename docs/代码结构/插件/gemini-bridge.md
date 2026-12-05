@@ -112,7 +112,9 @@
 | `NOT_CONNECTED_ERROR` | 常量 |  |
 | `SOURCE_EXTENSION_DIR` | 常量 | 插件自带的扩展代码：同步到稳定目录的源头，换版后由它刷新。 |
 | `CONNECTOR_VERSION` | 常量 | 连接器版本：和 connector/client.mjs 对 MCP 报的版本一致；状态帧据此认出旧连接器。 |
-| `DEFAULT_SAVE_DIR` | 常量 | 找不到风的数据文件夹时，口令和落盘才回老地方。 |
+| `DEFAULT_SAVE_DIR` | 常量 | 找不到风的数据文件夹时，回答和口令/配对才回老地方。 |
+| `DATA_MY_DIR_NAME` | 常量 | 用户自己的东西所在的「我的」：放规则、记忆、项目资料；程序不往里写（唯一例外是 Gemini 回答，见下）。 |
+| `MY_GEMINI_DIR_NAME` | 常量 | 「我的」下面 Gemini 回答的默认目录名。 |
 | `PACKAGED_DATA_ROOT_NAME` | 常量 | 打包后数据文件夹名，和 apps/shell/src/data-root.ts 同一套。 |
 | `DEV_DATA_ROOT_NAME` | 常量 | 开发时数据文件夹名，和 apps/shell/src/data-root.ts 同一套。 |
 | `PROGRAM_DIR_NAME` | 常量 | 便携版「程序」文件夹名，和 apps/shell/src/portable-layout.ts 同一套。 |
@@ -121,18 +123,20 @@
 | `EXTENSION_SUBDIR_NAME` | 常量 | 插件数据里放扩展的那一层：<数据>/设置/插件数据/gemini-bridge/扩展。 |
 | `EXTENSION_PACKAGE_NAME` | 常量 |  |
 | `EXTENSION_HOME_NAME` | 常量 | 没有风时的回落：扩展目录在口令旁边的这两段下面。 |
+| `dataFolderStateDir(dataFolder)` | 函数 | 风的数据文件夹下面、这个插件自己管的数据层（口令、配对、扩展）：设置/插件数据/gemini-bridge。 |
 | `dataFolderExtensionDir(dataFolder)` | 函数 | 扩展的稳定目录：在风的数据文件夹里，Chrome 加载这一份，配对文件（src/bootstrap.js）也落在这儿。便携版的数据跟着风走，扩展就不落到 C 盘用户目录；换版只换「程序」，碰不到它。 |
+| `dataFolderMyGeminiDir(dataFolder)` | 函数 | 风的用户默认回答目录：我的/Gemini。按规格，Gemini 回答默认落这里；口令和配对仍在 dataFolderStateDir，不跟着进「我的」。 |
 | `extensionHomeDir(saveDir)` | 函数 | 没有风的数据文件夹时的回落：扩展跟口令放同一处。 |
 | `dataFolderFromEnv(env)` | 函数 | 风的数据文件夹：风拉起连接器时随环境带下来；单独跑连接器时没有。 |
-| `dataFolderSaveDir(dataFolder)` | 函数 | 风的数据文件夹下面、这个插件自己的数据层：口令、配对、回答都落这里。 |
 | `findDataFolder(env, options)` | 函数 | 照风找数据文件夹的同一办法补上没带 FENG_DATA_DIR 的那一路：打包后 exe 在「程序」里，数据在上一级的 数据\；平铺版在 exe 旁边的 数据\；开发时在仓库根目录下的 运行数据\（仓库根由连接器自身位置推）。都找不到才回 undefined。 options 只给单测注入，运行时用当前的 exe 和连接器位置。 |
-| `defaultSaveDir(env, options)` | 函数 | 默认口令/落盘目录：先找风的数据文件夹，找不到才用 Documents\Gemini。 |
+| `defaultSaveDir(env, options)` | 函数 | 默认回答目录：先找风的数据文件夹，找到就是 我的/Gemini，找不到才用 Documents\Gemini。 |
+| `defaultStateDir(env, options)` | 函数 | 默认口令/配对目录：找到风的数据文件夹就是 设置/插件数据/gemini-bridge，找不到才用 Documents\Gemini。 |
 | `parseConfig(argv, env)` | 函数 |  |
-| `tokenPath(saveDir)` | 函数 |  |
-| `loadOrCreateToken(saveDir)` | 函数 |  |
-| `pairedExtensionPath(saveDir)` | 函数 | 配对记录：和口令放同一个目录，记下首次连上的扩展来源。记录里连口令一起存，换口令后旧记录按 token 失配自动作废，下次连接重新配对。 |
-| `loadPairedExtension(saveDir)` | 函数 |  |
-| `savePairedExtension(saveDir, token, extensionId)` | 函数 |  |
+| `tokenPath(stateDir)` | 函数 |  |
+| `loadOrCreateToken(stateDir)` | 函数 |  |
+| `pairedExtensionPath(stateDir)` | 函数 | 配对记录：和口令放同一个目录，记下首次连上的扩展来源。记录里连口令一起存，换口令后旧记录按 token 失配自动作废，下次连接重新配对。 |
+| `loadPairedExtension(stateDir)` | 函数 |  |
+| `savePairedExtension(stateDir, token, extensionId)` | 函数 |  |
 | `writeBootstrap(extensionDir, port, token)` | 函数 |  |
 | `syncExtension(sourceDir, targetDir)` | 函数 | 把插件自带的扩展代码同步到稳定目录：换版只换「程序」里那份，稳定目录里的代码按新版刷新，配对文件原样留着。只覆盖内容变了的同名文件，不删稳定目录里多出来的东西。 |
 | `sanitizeFileNamePart(text)` | 函数 |  |

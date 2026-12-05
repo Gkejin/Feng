@@ -78,6 +78,16 @@ describe('resolveDataDirs', () => {
       expect(dir).not.toContain('我的');
     }
   });
+
+  // 唯一例外：Gemini 连接器的回答按规格默认存 <数据>/我的/Gemini，
+  // 那是插件自己拼的路径（plugins/gemini-bridge/connector/config.mjs 的 dataFolderMyGeminiDir），
+  // 不在本模块产出的程序目录里；口令、配对仍在 设置/插件数据/gemini-bridge。
+  it('Gemini 回答的「我的/Gemini」是插件自拼的，不在本模块的程序目录里', () => {
+    const geminiAnswerDir = join('D:\\数据根', '我的', 'Gemini');
+    for (const dir of Object.values(resolveDataDirs('D:\\数据根'))) {
+      expect(dir).not.toBe(geminiAnswerDir);
+    }
+  });
 });
 
 describe('resolveRuntimeDataDirs', () => {

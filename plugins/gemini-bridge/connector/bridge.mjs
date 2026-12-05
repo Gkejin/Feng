@@ -75,10 +75,14 @@ export async function createBridge(options) {
     port,
     extensionDir,
     saveDir,
+    stateDir: stateDirOption,
     token,
     maxTabs: maxTabsOption,
     writePairing: writePairingOption,
   } = options;
+  // 口令和配对落 stateDir；回答落 saveDir。没显式给 stateDir 时跟 saveDir 走（单测、单独调试）。
+  const stateDir =
+    typeof stateDirOption === 'string' && stateDirOption !== '' ? stateDirOption : saveDir;
   // 只有占住默认端口的连接器写配对：换端口的临时连接器一写，它退出后扩展就指着没人听的端口
   // （12-04 那次引导文件被临时连接器改成 18766 就是这么来的）。
   const writePairing =
@@ -408,7 +412,7 @@ export async function createBridge(options) {
       tokenOk = tokenEquals(url.searchParams.get('token'), token);
       const origin = req.headers.origin;
       if (pathname === BRIDGE_PATH) {
-        const record = loadPairedExtension(saveDir);
+        const record = loadPairedExtension(stateDir);
         // 换口令后旧配对作废：带新口令连上的第一个扩展重新配对。
         paired = record !== undefined && record.token === token ? record : undefined;
         if (origin === undefined) {
@@ -458,7 +462,7 @@ export async function createBridge(options) {
     wss.handleUpgrade(req, socket, head, (ws) => {
       if (isBridge && extensionId !== undefined && paired === undefined) {
         try {
-          savePairedExtension(saveDir, token, extensionId);
+          savePairedExtension(stateDir, token, extensionId);
         } catch {
           // 记不下来下次连接再记，不因此断掉已经放行的扩展。
         }
@@ -515,6 +519,7 @@ export async function createBridge(options) {
     port,
     token,
     saveDir,
+    stateDir,
     extensionDir,
     version: () => version,
     maxTabs: () => maxTabs,

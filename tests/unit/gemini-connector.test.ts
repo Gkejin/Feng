@@ -33,11 +33,16 @@ interface ConfigModule {
   readonly parseConfig: (
     argv?: string[],
     env?: Record<string, string | undefined>,
-  ) => { extensionDir: string; saveDir: string; port: number; maxTabs: number };
+  ) => { extensionDir: string; saveDir: string; stateDir: string; port: number; maxTabs: number };
   readonly writeBootstrap: (extensionDir: string, port: number, token: string) => string;
   readonly extensionHomeDir: (saveDir: string) => string;
   readonly dataFolderExtensionDir: (dataFolder: string) => string;
-  readonly dataFolderSaveDir: (dataFolder: string) => string;
+  readonly dataFolderStateDir: (dataFolder: string) => string;
+  readonly dataFolderMyGeminiDir: (dataFolder: string) => string;
+  readonly defaultStateDir: (
+    env?: Record<string, string | undefined>,
+    options?: { execPath?: string; connectorDir?: string },
+  ) => string;
   readonly findDataFolder: (
     env?: Record<string, string | undefined>,
     options?: { execPath?: string; connectorDir?: string },
@@ -258,7 +263,10 @@ describe('Gemini 连接器：参数与配对', () => {
     // 没带 FENG_DATA_DIR 也照风的办法找数据文件夹；找不到才回老地方。
     const dataFolder = cfg.findDataFolder({});
     expect(defaults.saveDir).toBe(
-      dataFolder === undefined ? cfg.DEFAULT_SAVE_DIR : cfg.dataFolderSaveDir(dataFolder),
+      dataFolder === undefined ? cfg.DEFAULT_SAVE_DIR : cfg.dataFolderMyGeminiDir(dataFolder),
+    );
+    expect(defaults.stateDir).toBe(
+      dataFolder === undefined ? cfg.DEFAULT_SAVE_DIR : cfg.dataFolderStateDir(dataFolder),
     );
     expect(defaults.extensionDir).toBe(
       dataFolder === undefined
@@ -277,6 +285,7 @@ describe('Gemini 连接器：参数与配对', () => {
     ).toEqual({
       extensionDir: resolve(extensionDir),
       saveDir: resolve(saveDir),
+      stateDir: resolve(saveDir),
       port: 19999,
       maxTabs: 3,
     });
@@ -289,6 +298,7 @@ describe('Gemini 连接器：参数与配对', () => {
     ).toEqual({
       extensionDir: resolve(extensionDir),
       saveDir: resolve(saveDir),
+      stateDir: resolve(saveDir),
       port: 19998,
       maxTabs: 3,
     });
@@ -313,17 +323,20 @@ describe('Gemini 连接器：参数与配对', () => {
     expect(cfg.dataFolderExtensionDir(resolve(dataFolder))).toBe(fromData.extensionDir);
     // 环境变量是空白等于没给，走同一套自动寻找。
     expect(cfg.parseConfig([], { FENG_DATA_DIR: '   ' })).toEqual(cfg.parseConfig([], {}));
-    // 带 FENG_DATA_DIR 时口令、配对、落盘都进风的数据文件夹，和风自己起的一致。
+    // 带 FENG_DATA_DIR 时回答进 我的/Gemini，口令、配对进 设置/插件数据，和风自己起的一致。
     const fromEnv = cfg.parseConfig([], { FENG_DATA_DIR: dataFolder });
-    expect(fromEnv.saveDir).toBe(cfg.dataFolderSaveDir(resolve(dataFolder)));
-    expect(cfg.tokenPath(fromEnv.saveDir)).toBe(
-      join(cfg.dataFolderSaveDir(resolve(dataFolder)), '.连接器', '口令'),
+    expect(fromEnv.saveDir).toBe(cfg.dataFolderMyGeminiDir(resolve(dataFolder)));
+    expect(fromEnv.stateDir).toBe(cfg.dataFolderStateDir(resolve(dataFolder)));
+    expect(cfg.tokenPath(fromEnv.stateDir)).toBe(
+      join(cfg.dataFolderStateDir(resolve(dataFolder)), '.连接器', '口令'),
     );
 
     // 三、显式 --save-dir 只改落盘；扩展仍优先跟数据文件夹，找不到数据文件夹才跟口令走。
     const found = cfg.findDataFolder({});
     const explicit = cfg.parseConfig(['--save-dir', saveDir], {});
     expect(explicit.saveDir).toBe(resolve(saveDir));
+    // 显式 --save-dir 时口令也跟着它走（老行为），回答和口令都在这个目录。
+    expect(explicit.stateDir).toBe(resolve(saveDir));
     expect(explicit.extensionDir).toBe(
       found === undefined
         ? cfg.extensionHomeDir(resolve(saveDir))

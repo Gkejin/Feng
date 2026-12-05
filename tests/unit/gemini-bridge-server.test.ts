@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
@@ -427,5 +427,33 @@ describe('Gemini 桥接插件后端：扩展目录与引导文件位置', () => 
     const paths = mod.bootstrapPaths(extensionDir);
     expect(paths.dir).toBe(join(extensionDir, 'src'));
     expect(paths.file).toBe(join(paths.dir, 'bootstrap.js'));
+  });
+});
+
+describe('Gemini 桥接插件后端：回答与口令分家', () => {
+  it('回答默认 我的/Gemini，口令/配对仍在 设置/插件数据/gemini-bridge', async () => {
+    const cfg = (await import(connectorConfigUrl)) as {
+      dataFolderMyGeminiDir: (folder: string) => string;
+      dataFolderStateDir: (folder: string) => string;
+      defaultSaveDir: (env: Record<string, string | undefined>) => string;
+      defaultStateDir: (env: Record<string, string | undefined>) => string;
+      tokenPath: (dir: string) => string;
+    };
+    const dataFolder = join('/home/u', '数据');
+    const resolved = resolve(dataFolder);
+    const slash = (text: string): string => text.replace(/\\/g, '/');
+    expect(slash(cfg.dataFolderMyGeminiDir(dataFolder))).toBe('/home/u/数据/我的/Gemini');
+    expect(slash(cfg.dataFolderStateDir(dataFolder))).toBe(
+      '/home/u/数据/设置/插件数据/gemini-bridge',
+    );
+    expect(cfg.defaultSaveDir({ FENG_DATA_DIR: dataFolder })).toBe(
+      cfg.dataFolderMyGeminiDir(resolved),
+    );
+    expect(cfg.defaultStateDir({ FENG_DATA_DIR: dataFolder })).toBe(
+      cfg.dataFolderStateDir(resolved),
+    );
+    const token = cfg.tokenPath(cfg.defaultStateDir({ FENG_DATA_DIR: dataFolder }));
+    expect(token).toBe(join(cfg.dataFolderStateDir(resolved), '.连接器', '口令'));
+    expect(token).not.toContain('我的');
   });
 });
