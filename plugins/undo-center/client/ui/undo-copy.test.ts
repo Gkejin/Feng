@@ -47,9 +47,9 @@ function checkpoint(patch: Partial<WorktreeCheckpointItem>): WorktreeCheckpointI
 describe('撤回中心写入记录的状态说明', () => {
   it('离开可撤状态的普通写入按状态说清，不笼统写不可撤回', () => {
     expect(undoStateLabel(write({ state: 'merged', undoable: false }), false)).toBe(
-      '已并入主线 · 不从这里回滚',
+      '已并回原项目 · 不能在这里撤回',
     );
-    expect(undoStateLabel(write({ state: 'undone', undoable: false }), false)).toBe('已撤销');
+    expect(undoStateLabel(write({ state: 'undone', undoable: false }), false)).toBe('已撤回');
     expect(
       undoStateLabel(write({ state: 'stale', undoable: false, reason: '副本已删' }), false),
     ).toBe('副本已删');
@@ -63,23 +63,23 @@ describe('撤回中心写入记录的状态说明', () => {
   });
 
   it('还能撤的看有没有过撤销窗口', () => {
-    expect(undoStateLabel(write({}), true)).toBe('已过撤销窗口');
-    expect(undoStateLabel(write({}), false)).toBe('可撤销 · 需审批确认');
+    expect(undoStateLabel(write({}), true)).toBe('已过撤回期限');
+    expect(undoStateLabel(write({}), false)).toBe('可撤回 · 需审批');
     expect(undoStateLabel(write({ undoable: false }), false)).toBe('不可撤回');
   });
 });
 
 describe('撤回中心检查点的状态说明', () => {
   it('每种状态各有一句', () => {
-    expect(checkpointStateLabel(checkpoint({ state: 'undone' }), false)).toBe('已撤销');
+    expect(checkpointStateLabel(checkpoint({ state: 'undone' }), false)).toBe('已撤回');
     expect(checkpointStateLabel(checkpoint({ state: 'merged' }), false)).toBe(
-      '已并入主线 · 不从这里回滚',
+      '已并回原项目 · 不能在这里撤回',
     );
     expect(
       checkpointStateLabel(checkpoint({ state: 'stale', reason: '文件已被改过' }), false),
     ).toBe('文件已被改过');
     expect(checkpointStateLabel(checkpoint({ state: 'stale' }), false)).toBe('已失效');
-    expect(checkpointStateLabel(checkpoint({}), true)).toBe('已过撤销窗口');
-    expect(checkpointStateLabel(checkpoint({}), false)).toBe('可回到这个点 · 需审批确认');
+    expect(checkpointStateLabel(checkpoint({}), true)).toBe('已过撤回期限');
+    expect(checkpointStateLabel(checkpoint({}), false)).toBe('可回到这个点 · 需审批');
   });
 });
