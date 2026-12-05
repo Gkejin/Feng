@@ -215,7 +215,7 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | --- | --- | --- |
 | `MEMBERS_READ_PROJECT_RULES` | 常量 | 成员会不会自己读项目规则文件（AGENTS.md）：风、Claude Code、Codex、Antigravity 开会话时自己带； Marvis 不会，派活卡要在开头提醒它先读仓库根的那份。 |
 | `withProjectRulesCard(prompt, memberId, cwd, exists)` | 函数 | 拼卡片正文：不会自己读项目规则的成员（Marvis），仓库根有 AGENTS.md 时在卡开头加一句提醒。风、Claude Code、Codex、Antigravity 自己会读，不加；卡里已经写过 AGENTS.md 的不重复加。 exists(path) 由调用方注入：插件里走 ctx.fs，测试里换成假的。 |
-| `cardWithRules(memberId, card, task)` | 函数 | 拼卡首规矩（口径照派满风 cardOf，对照表见 docs/诊断/内置派活收编派满风缺口.md「卡开头加的规矩」行）：所有成员的卡开头都加统一规矩：交回第一行写「状态：做完」或「状态：没做完：原因」、做完写提交号；有写范围（task.writeScope 非空且 task.readOnly 不是 true）的再加提交规矩——只用 git commit -m "<说明>" -- <文件> 提交、不 git add，碰到 .git/index.lock 被占每 15 秒重试、最多等 10 分钟、不删锁；不启动、不操作浏览器；单测只跑改动碰到的文件，不跑整个 tests/unit，不跑全量端到端。只读件（writeScope 空或 readOnly）不加提交那句；Marvis 另加「先读 AGENTS.md」（现有那句）。 task：{ cwd?, exists?, writeScope?, readOnly? }；cwd/exists 给 Marvis 那句用，缺了就不加。 |
+| `cardWithRules(memberId, card, task)` | 函数 | 拼卡首规矩（口径照派满风 cardOf，对照表见 docs/诊断/内置派活收编派满风缺口.md「卡开头加的规矩」行）：所有成员的卡开头都加统一规矩：交回第一行写「状态：做完」或「状态：没做完：原因」、做完写提交号；有写范围（task.writeScope 非空且 task.readOnly 不是 true）的再加提交规矩——只用 git commit -m "<说明>" -- <文件> 提交、不 git add，碰到 .git/index.lock 被占每 15 秒重试、最多等 10 分钟、不删锁；不启动、不操作浏览器；删文件一律送回收站（附 Windows 自带 FileSystem + SendToRecycleBin 的写法，不写本机脚本路径），只有测试代码自己建的临时目录由测试收尾时自己删；单测只跑改动碰到的文件，不跑整个 tests/unit，不跑全量端到端。只读件（writeScope 空或 readOnly）不加提交那句；Marvis 另加「先读 AGENTS.md」（现有那句）。 task：{ cwd?, exists?, writeScope?, readOnly? }；cwd/exists 给 Marvis 那句用，缺了就不加。 |
 | `default(ctx, resources)` | 函数 |  |
 
 ### `session-registry.mjs`
