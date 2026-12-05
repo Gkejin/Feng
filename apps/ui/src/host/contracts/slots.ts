@@ -50,16 +50,28 @@ export interface SlotProps {
     /** 成员这一轮还在跑：计划没到之前才说「还在路上」。 */
     readonly live?: boolean;
   };
-  /** 你那句话右上角的几个动作与还原后的说明行。 */
+  /** 你那句话右上角的几个动作与只退文件后的说明行。 */
   readonly 'timeline.user-actions': {
+    /** 这句话的消息编号。 */
     readonly userId: string;
+    /** 这句话所在的对话。 */
+    readonly sessionId: string;
+    /** 这句发给的第一个成员：退文件只问这个成员的恢复点；没记下发给谁时是空串。 */
+    readonly memberId: string;
     readonly at: number;
-    readonly isLast: boolean;
-    /** 时间线里这句之后还有几条（还原菜单写「这句之后的 N 条收起」用）。 */
+    /** 时间线里这句之后还没收起的条数（还原菜单写「从这句起的 N 条收起」时再加上这句本身）。 */
     readonly laterCount: number;
+    /** 这个对话有成员正在回话：还原三项都不能点，先停下这一轮。 */
+    readonly running: boolean;
+    readonly onStop: () => void;
     readonly onEdit: () => void;
     /** 从这句分出一个新对话；不给就不出这个按钮。 */
     readonly onFork?: () => void;
+  };
+  /** 收起那一行上面：退文件在等批准、退成了还是没退成。 */
+  readonly 'timeline.rewound-notice': {
+    /** 收起从哪句话起（这句话的消息编号）。 */
+    readonly messageId: string;
   };
 
   /** 对话头右侧、群设置按钮左边的一排小控件。 */
@@ -86,6 +98,7 @@ export const SLOT_NAMES: readonly SlotName[] = [
   'timeline.plan',
   'chat.header-actions',
   'timeline.user-actions',
+  'timeline.rewound-notice',
   'timeline.footer',
 ];
 

@@ -290,7 +290,7 @@
   /* 宽度跟着最长一行走，左右都留 12（外框 4 + 项内 8），字不贴边 */
   width: max-content;
   max-width: 360px;
-  max-height: min(280px, var(--radix-popover-content-available-height, 280px));
+  max-height: min(400px, var(--radix-popover-content-available-height, 400px));
   overflow: auto;
 }
 
@@ -326,11 +326,45 @@
   line-height: var(--leading-caption);
 }
 
+/* 查不到恢复点、有成员在回话时：还能聚焦、读屏照读原因，点了不动 */
+.restore-option[aria-disabled='true'] {
+  cursor: not-allowed;
+}
+
+.restore-option[aria-disabled='true']:hover {
+  background: transparent;
+}
+
+.restore-option[aria-disabled='true'] span {
+  color: var(--c-fg-muted);
+}
+
+.restore-blocked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  padding: 0 var(--space-2);
+  color: var(--c-warning-fg);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
 .restore-confirm {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-4);
+  gap: var(--space-1) var(--space-4);
   padding: var(--space-1) var(--space-2);
+}
+
+/* 确认那行的不可撤回提醒：独占一行，在按钮上面 */
+.restore-warn {
+  flex-basis: 100%;
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
 }
 
 .restore-error {

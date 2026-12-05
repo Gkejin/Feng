@@ -971,6 +971,7 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | `WorktreeUndoPreview` | 接口 | 撤销检查点前的预览：文件清单、审批闸门和预览后版本校验值。 |
 | `WorktreeRecord` | 接口 |  |
 | `WorktreeMergeInfo` | 接口 |  |
+| `WorktreeCheckpointAnchor` | 类型 | 找恢复点（findCheckpointBefore、findCheckpointForMessage）的回帧：找到的那条恢复点，或没找到的原因。原因只写原因本身，界面接「，文件退不了」、派活接「没能退回文件：」。 |
 | `WorktreesStateView` | 接口 |  |
 | `WorktreesStateEvent` | 接口 |  |
 | `WorktreesPathEvent` | 接口 |  |

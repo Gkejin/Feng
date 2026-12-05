@@ -1,6 +1,6 @@
 import { definePlugin } from '@host';
 import { DetailSwitch, ExecutionBar } from './ExecutionBar';
-import { UserActions } from './S19';
+import { RewoundNotice, UserActions } from './S19';
 import { startRenderRun } from './session';
 import './render-run.css';
 
@@ -14,5 +14,6 @@ export default definePlugin({
     { slot: 'chat.header-actions', component: DetailSwitch },
     { slot: 'timeline.work', component: ExecutionBar },
     { slot: 'timeline.user-actions', component: UserActions },
+    { slot: 'timeline.rewound-notice', component: RewoundNotice },
   ],
 });

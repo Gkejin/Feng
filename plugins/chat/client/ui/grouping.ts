@@ -5,7 +5,8 @@
  * - 换成员接手时的提示排在新成员那一轮的最前面，他真开口说的话接在同一轮里；
  * - 一轮里的工具调用和计划收进一段执行条，放在第一次动手的位置；
  * - 用量挂在这一轮末尾，配置变化和上下文压缩各占一行提示；
- * - 一句话同时发给几个成员（一问多答），各成员这一轮并排成一行，排在最先开口的那位的位置。
+ * - 一句话同时发给几个成员（一问多答），各成员这一轮并排成一行，排在最先开口的那位的位置；
+ * - 「回到这句之前」收起的连成一段折成一行，展开后那几行灰着画。
  */
 import { isUserItem, type TimelineItem, type WorkBlock } from '@host';
 
@@ -203,4 +204,92 @@ export function buildEntries(items: readonly TimelineItem[]): readonly Entry[] {
     });
   }
   return out;
+}
+
+/** 一轮里排在最前的那条：「回到这句之前」按它判这一轮收没收起。 */
+function firstItem(turn: TurnEntry): TimelineItem | null {
+  const block = turn.blocks[0];
+  if (block === undefined) return turn.usage;
+  if (block.kind === 'work') return block.steps[0] ?? block.plan;
+  return block.item;
+}
+
+/** 这一行是不是被「回到这句之前」收起了：一问多答要每一轮都收起才算。 */
+export function isRewound(entry: Entry): boolean {
+  if (entry.kind === 'user' || entry.kind === 'app') return entry.item.rewound === true;
+  const turns = turnsOf(entry);
+  return turns.length > 0 && turns.every((turn) => firstItem(turn)?.rewound === true);
+}
+
+/** 时间线实际画的行：没收起的照常一行；收起的连成一段折成一行，展开后那几行跟在后面、灰着画。 */
+export type Row =
+  | {
+      readonly kind: 'entry';
+      readonly key: string;
+      readonly entry: Entry;
+      readonly rewound: boolean;
+    }
+  | {
+      readonly kind: 'fold';
+      readonly key: string;
+      readonly at: number;
+      /** 收起从哪句话起：这段第一行的编号（你说的那句话就是消息编号）。 */
+      readonly messageId: string;
+      readonly entries: readonly Entry[];
+      readonly open: boolean;
+    };
+
+export function foldRows(entries: readonly Entry[], opened: ReadonlySet<string>): readonly Row[] {
+  const rows: Row[] = [];
+  let run: Entry[] = [];
+  const flush = (): void => {
+    const first = run[0];
+    if (first === undefined) return;
+    const key = 'fold:' + first.key;
+    const open = opened.has(key);
+    rows.push({ kind: 'fold', key, at: first.at, messageId: first.key, entries: run, open });
+    if (open) {
+      for (const entry of run) rows.push({ kind: 'entry', key: entry.key, entry, rewound: true });
+    }
+    run = [];
+  };
+  for (const entry of entries) {
+    if (isRewound(entry)) {
+      run.push(entry);
+      continue;
+    }
+    flush();
+    rows.push({ kind: 'entry', key: entry.key, entry, rewound: false });
+  }
+  flush();
+  return rows;
+}
+
+/** 按条件找要滚到的那一行；它在一段收着的里面时回那段的编号，先展开再找。 */
+export function findRow(
+  rows: readonly Row[],
+  test: (entry: Entry) => boolean,
+):
+  | { readonly kind: 'row'; readonly index: number }
+  | { readonly kind: 'fold'; readonly key: string }
+  | null {
+  for (const [index, row] of rows.entries()) {
+    if (row.kind === 'entry' && test(row.entry)) return { kind: 'row', index };
+    if (row.kind === 'fold' && !row.open && row.entries.some(test))
+      return { kind: 'fold', key: row.key };
+  }
+  return null;
+}
+
+/** 每句你说的话之后还有几行没收起：还原菜单写「从这句起的 N 条」时再加上这句本身。 */
+export function laterCounts(entries: readonly Entry[]): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  let after = 0;
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index];
+    if (entry === undefined) continue;
+    if (entry.kind === 'user') counts.set(entry.key, after);
+    if (!isRewound(entry)) after += 1;
+  }
+  return counts;
 }

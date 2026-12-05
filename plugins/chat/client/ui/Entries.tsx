@@ -410,17 +410,53 @@ export function AskRow({
 /** 改了重发的那句话开头带「改自 14:26 那句：」，成员看得懂；界面上拆成正文下面一行小字（规格 01 第 85 行）。 */
 const EDITED = /^改自 (\d{1,2}:\d{2}) 那句：/u;
 
+/**
+ * 「回到这句之前」收起的一段折成的那一行（规格 01 第 84 行）：收着时说几点起收了几条，
+ * 展开后说下面这几条成员不再记得；退文件的结果由执行条插件挂在上面。
+ */
+export function FoldRow({
+  messageId,
+  at,
+  count: rowCount,
+  open,
+  onToggle,
+}: {
+  messageId: string;
+  at: number;
+  count: number;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const n = String(rowCount);
+  return (
+    <div className="entry-fold" data-kind="rewound-fold">
+      <Slot name="timeline.rewound-notice" props={{ messageId }} />
+      <p className="entry-notice" data-kind="rewound">
+        {open ? `以下 ${n} 条，成员不再记得` : `${clock(at)} 起的 ${n} 条已收起`}
+        <button type="button" className="link-btn" aria-expanded={open} onClick={onToggle}>
+          {open ? '收起' : '展开看'}
+        </button>
+      </p>
+    </div>
+  );
+}
+
 /** 你说的一句话；发给谁写在下面一行，拒绝理由标明是哪一步的；附件挂在正文下面，点得开。 */
 export function UserRow({
   entry,
   lookOf,
-  isLast,
+  rewound,
   laterCount,
+  running,
+  onStop,
 }: {
   entry: UserEntry;
   lookOf: (memberId: string) => MemberLook;
-  isLast: boolean;
+  /** 已经收起、展开来看的：只读，不再出还原、重发这些按钮。 */
+  rewound: boolean;
   laterCount: number;
+  running: boolean;
+  onStop: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const { body: said, files } = splitAttachments(entry.item.text);
@@ -437,9 +473,8 @@ export function UserRow({
     }
     void ws.send(withAttachments('改自 ' + clock(entry.at) + ' 那句：' + draft, files));
   };
-  const to = list(detail['to'])
-    .filter((id): id is string => typeof id === 'string')
-    .map((id) => lookOf(id).label);
+  const toIds = list(detail['to']).filter((id): id is string => typeof id === 'string');
+  const to = toIds.map((id) => lookOf(id).label);
   const replyTo = text(asDict(detail['replyTo'])['title']);
   // 群里只有一个成员时「发给谁」不用说（挑刺第二轮第 21 条）；有好几个、或点名了别人才写
   const memberCount = useWorkspace((data) => {
@@ -507,24 +542,29 @@ export function UserRow({
         )}
         {edited !== null && <p className="entry-meta">改自 {edited[1]} 那句</p>}
         {to.length > 0 && memberCount !== 1 && <p className="entry-meta">发给 {to.join('、')}</p>}
-        <Slot
-          name="timeline.user-actions"
-          props={{
-            userId: entry.item.id,
-            at: entry.at,
-            isLast,
-            laterCount,
-            onEdit: () => {
-              setDraft(body);
-              setEditing(true);
-            },
-            onFork: () => {
-              ws.fork(entry.item.sessionId, entry.item.id).catch((error: unknown) => {
-                showNotice('error', `没能从这句分出新对话：${messageOf(error)}。再点一次试试`);
-              });
-            },
-          }}
-        />
+        {!rewound && (
+          <Slot
+            name="timeline.user-actions"
+            props={{
+              userId: entry.item.id,
+              sessionId: entry.item.sessionId,
+              memberId: toIds[0] ?? '',
+              at: entry.at,
+              laterCount,
+              running,
+              onStop,
+              onEdit: () => {
+                setDraft(body);
+                setEditing(true);
+              },
+              onFork: () => {
+                ws.fork(entry.item.sessionId, entry.item.id).catch((error: unknown) => {
+                  showNotice('error', `没能从这句分出新对话：${messageOf(error)}。再点一次试试`);
+                });
+              },
+            }}
+          />
+        )}
       </div>
     </article>
   );

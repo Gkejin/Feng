@@ -18,6 +18,8 @@ export interface TimelineItem {
   readonly detail: Dict;
   /** 一问多答：同一句话发给几个成员时，各成员这一轮的回答带同一个编号。 */
   readonly askId?: string;
+  /** 「回到这句之前」收起了这条：内容还在，时间线折成一行，成员不再记得。 */
+  readonly rewound?: boolean;
 }
 
 /** 一轮里的工具调用和计划收成的一段，交给执行条画。 */

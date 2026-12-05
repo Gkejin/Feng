@@ -12,9 +12,9 @@ import {
   useVirtualizer,
   type MemberLook,
 } from '@host';
-import { AppRow, AskRow, TurnRow, UserRow } from './Entries';
+import { AppRow, AskRow, FoldRow, TurnRow, UserRow } from './Entries';
 import { FirstChat, MAIN_CHAT_GROUP_NAME } from './FirstChat';
-import { buildEntries, turnsOf, type Entry } from './grouping';
+import { buildEntries, findRow, foldRows, laterCounts, turnsOf, type Entry } from './grouping';
 import { useWorkspace, useWorkspaceService } from './workspace';
 
 const NO_MEMBERS: readonly string[] = [];
@@ -96,10 +96,21 @@ export function Timeline({
   const [loadedOlderOnce, setLoadedOlderOnce] = useState(false);
   const [hasNew, setHasNew] = useState(false);
   const entries = useMemo(() => buildEntries(timeline.items), [timeline.items]);
-  const lastUserIndex = entries.reduce(
-    (last, entry, index) => (entry.kind === 'user' ? index : last),
-    -1,
-  );
+  // 「回到这句之前」收起的那几段默认折成一行，点「展开看」才铺开
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
+  const rows = useMemo(() => foldRows(entries, opened), [entries, opened]);
+  const later = useMemo(() => laterCounts(entries), [entries]);
+  const toggleFold = useCallback((key: string): void => {
+    setOpened((current) => {
+      const next = new Set(current);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  }, []);
+  // 要跳到的那条在收着的一段里：先把那段展开，展开后下一轮再滚过去
+  const openFold = useCallback((key: string): void => {
+    setOpened((current) => (current.has(key) ? current : new Set(current).add(key)));
+  }, []);
   const liveKeys = useMemo(() => {
     // 还在回话的成员，算它最后那一轮是「活的」：执行条走表、出「停止」。
     const keys = new Set<string>();
@@ -118,11 +129,11 @@ export function Timeline({
   }, [entries, running]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
-  const itemKey = useCallback((index: number) => entries[index]?.key ?? index, [entries]);
+  const itemKey = useCallback((index: number) => rows[index]?.key ?? index, [rows]);
   // 顶上那条提示单独占一块位置，别压住第一条消息：有提示时把列表起始留够。
   const showOlder = timeline.hasMore || (loadedOlderOnce && timeline.loaded && entries.length > 0);
   const virtualizer = useVirtualizer({
-    count: entries.length,
+    count: rows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => 96,
     getItemKey: itemKey,
@@ -225,8 +236,13 @@ export function Timeline({
     const targetSession = target.slice(0, separator);
     const itemId = target.slice(separator + 1);
     if (targetSession !== sessionId) return;
-    const index = entries.findIndex((entry) => matchesEntry(entry, itemId));
-    if (index >= 0) {
+    const found = findRow(rows, (entry) => matchesEntry(entry, itemId));
+    if (found?.kind === 'fold') {
+      openFold(found.key);
+      return;
+    }
+    if (found !== null) {
+      const index = found.index;
       setMissing(false);
       virtualizer.scrollToIndex(index, { align: 'center' });
       window.setTimeout(() => {
@@ -246,7 +262,7 @@ export function Timeline({
   }, [
     focusMessage,
     testFocus,
-    entries,
+    rows,
     sessionId,
     timeline.loaded,
     timeline.hasMore,
@@ -254,6 +270,7 @@ export function Timeline({
     virtualizer,
     clearMessage,
     loadOlder,
+    openFold,
   ]);
 
   // 展开执行条、某一步的证据或思考时：先让虚拟列表记下这一行的新高度（贴着底时它顺势跟到底），
@@ -274,31 +291,39 @@ export function Timeline({
     if (focusApprovalId === '' || !timeline.loaded) {
       return;
     }
-    const index = entries.findIndex((entry) => hasApproval(entry, focusApprovalId));
-    if (index < 0) {
+    const found = findRow(rows, (entry) => hasApproval(entry, focusApprovalId));
+    if (found?.kind === 'fold') {
+      openFold(found.key);
+      return;
+    }
+    if (found === null) {
       clearFocus();
       return;
     }
-    virtualizer.scrollToIndex(index, { align: 'center' });
+    virtualizer.scrollToIndex(found.index, { align: 'center' });
     const timer = window.setTimeout(() => {
       const slip = document.getElementById(`slip-${focusApprovalId}`);
       slip?.querySelector<HTMLButtonElement>('[data-safe-action]')?.focus();
       clearFocus();
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [focusApprovalId, entries, timeline.loaded, virtualizer, clearFocus]);
+  }, [focusApprovalId, rows, timeline.loaded, virtualizer, clearFocus, openFold]);
 
   // 从右栏的计划条目点过来：滚到那张计划卡，焦点给「接着改」。
   useEffect(() => {
     if (focusPlanTask === '' || !timeline.loaded) {
       return;
     }
-    const index = entries.findIndex((entry) => hasPlan(entry, focusPlanTask));
-    if (index < 0) {
+    const found = findRow(rows, (entry) => hasPlan(entry, focusPlanTask));
+    if (found?.kind === 'fold') {
+      openFold(found.key);
+      return;
+    }
+    if (found === null) {
       clearPlanFocus();
       return;
     }
-    virtualizer.scrollToIndex(index, { align: 'center' });
+    virtualizer.scrollToIndex(found.index, { align: 'center' });
     const timer = window.setTimeout(() => {
       document
         .getElementById(`plan-${focusPlanTask}`)
@@ -307,7 +332,7 @@ export function Timeline({
       clearPlanFocus();
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [focusPlanTask, entries, timeline.loaded, virtualizer, clearPlanFocus]);
+  }, [focusPlanTask, rows, timeline.loaded, virtualizer, clearPlanFocus, openFold]);
 
   return (
     <RevealContext.Provider value={reveal}>
@@ -415,26 +440,49 @@ export function Timeline({
             </div>
           ) : (
             <div className="flow-list" style={{ height: totalSize }}>
-              {virtualizer.getVirtualItems().map((row) => {
-                const entry = entries[row.index];
-                if (entry === undefined) {
+              {virtualizer.getVirtualItems().map((virtualRow) => {
+                const row = rows[virtualRow.index];
+                if (row === undefined) {
                   return null;
                 }
+                if (row.kind === 'fold') {
+                  return (
+                    <div
+                      key={virtualRow.key}
+                      ref={virtualizer.measureElement}
+                      data-index={virtualRow.index}
+                      data-message-id={row.messageId}
+                      className="flow-row"
+                      style={{ transform: `translateY(${virtualRow.start}px)` }}
+                    >
+                      <FoldRow
+                        messageId={row.messageId}
+                        at={row.at}
+                        count={row.entries.length}
+                        open={row.open}
+                        onToggle={() => toggleFold(row.key)}
+                      />
+                    </div>
+                  );
+                }
+                const entry = row.entry;
                 return (
                   <div
-                    key={row.key}
+                    key={virtualRow.key}
                     ref={virtualizer.measureElement}
-                    data-index={row.index}
+                    data-index={virtualRow.index}
                     data-message-id={entryId(entry)}
-                    className="flow-row"
-                    style={{ transform: `translateY(${row.start}px)` }}
+                    className={row.rewound ? 'flow-row is-rewound' : 'flow-row'}
+                    style={{ transform: `translateY(${virtualRow.start}px)` }}
                   >
                     {entry.kind === 'user' ? (
                       <UserRow
                         entry={entry}
                         lookOf={lookOf}
-                        isLast={row.index === lastUserIndex}
-                        laterCount={entries.length - 1 - row.index}
+                        rewound={row.rewound}
+                        laterCount={later.get(entry.key) ?? 0}
+                        running={running.length > 0}
+                        onStop={onStop}
                       />
                     ) : entry.kind === 'app' ? (
                       <AppRow entry={entry} />

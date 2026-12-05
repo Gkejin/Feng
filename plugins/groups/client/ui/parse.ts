@@ -83,5 +83,6 @@ export function parseItem(value: unknown): TimelineItem | null {
     streaming: record['streaming'] === true,
     detail: asDict(record['detail']),
     ...(text(record['askId']) === '' ? {} : { askId: text(record['askId']) }),
+    ...(record['rewound'] === true ? { rewound: true } : {}),
   };
 }

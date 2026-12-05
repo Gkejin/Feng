@@ -382,11 +382,25 @@
   color: var(--c-fg-muted);
 }
 
-.entry-notice[data-kind='concurrency'] {
+.entry-notice[data-kind='concurrency'],
+.entry-notice[data-kind='rewound'] {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: var(--space-2) var(--space-3);
+}
+
+/* 「回到这句之前」收起的一段折成的那一行：和正文列对齐（左边让出名字槽 64 + 间距 16）。 */
+.entry-fold {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) 0 var(--space-3) calc(64px + var(--space-4));
+}
+
+/* 展开来看的收起内容：整行压淡，成员已不再记得；字仍要读得清，不再往下压。 */
+.flow-row.is-rewound .entry {
+  opacity: 0.72;
 }
 
 /* S28：接手提示，新成员那一轮的第一块；提要就地展开成代码底，超 8 行先露 8 行。 */

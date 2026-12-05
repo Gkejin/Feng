@@ -26,27 +26,46 @@ export const DETERMINACY = serviceRef<{ readonly store: StoreApi<DeterminacyData
   'render-run.determinacy',
 );
 
-export interface RestoreItem {
-  readonly id: string;
-  readonly mode: string;
-  readonly round: number;
-}
-export interface RestoreMenuEntry {
-  readonly checkpointId: string;
-  readonly mode: string;
+/** 退文件那一路的结果：没退成时 reason 是派活回的原话（「没能退回文件：…」）。 */
+export interface FileResult {
+  readonly ok: boolean;
+  readonly reason: string;
   readonly label: string;
-  readonly round: number;
+}
+/** 还原过的一次：从哪句话起、按什么方式；只收起对话时 file 为空。 */
+export interface RestoreItem {
+  readonly messageId: string;
+  readonly mode: string;
+  readonly at: number;
+  readonly file: FileResult | null;
+  readonly rewoundCount: number;
+}
+/** 正在还原的那次：退文件要等批准，等的时候界面照实说在等。 */
+export interface RestoringItem {
+  readonly messageId: string;
+  readonly mode: string;
+  readonly since: number;
+}
+/** 菜单打开时问回来的：这句能不能退文件。retry 是没等到回应，关掉菜单再问一次。 */
+export interface RestoreOption {
+  readonly ok: boolean;
+  readonly reason: string;
+  readonly label: string;
+  readonly createdAt: number;
+  readonly retry: boolean;
+  readonly checkedAt: number;
 }
 export interface S19Data {
-  readonly restoreMenu: readonly RestoreMenuEntry[];
   readonly restores: readonly RestoreItem[];
-  readonly checkpoints: readonly { readonly id: string; readonly round: number }[];
+  readonly restoring: RestoringItem | null;
+  /** 按消息编号存。 */
+  readonly restoreOptions: Readonly<Record<string, RestoreOption>>;
 }
 
 export const EMPTY_S19: S19Data = {
-  restoreMenu: [],
   restores: [],
-  checkpoints: [],
+  restoring: null,
+  restoreOptions: {},
 };
 
 interface Session {
@@ -76,28 +95,83 @@ function levelOf(value: unknown): Determinacy {
   return value === 'certain' || value === 'likely' || value === 'uncertain' ? value : '';
 }
 
-function dataOf(state: Dict): S19Data {
-  const restores = Array.isArray(state['restores']) ? (state['restores'] as Dict[]) : [];
+function textOf(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function numberOf(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+function dictOf(value: unknown): Dict | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Dict)
+    : null;
+}
+
+function fileOf(value: unknown): FileResult | null {
+  const record = dictOf(value);
+  if (record === null) {
+    return null;
+  }
   return {
-    restoreMenu: Array.isArray(state['restoreMenu'])
-      ? (state['restoreMenu'] as Dict[]).map((entry) => ({
-          checkpointId: typeof entry['checkpointId'] === 'string' ? entry['checkpointId'] : '',
-          mode: typeof entry['mode'] === 'string' ? entry['mode'] : '',
-          label: typeof entry['label'] === 'string' ? entry['label'] : '',
-          round: typeof entry['round'] === 'number' ? entry['round'] : 0,
-        }))
-      : [],
-    restores: restores.map((entry) => ({
-      id: typeof entry['id'] === 'string' ? entry['id'] : '',
-      mode: typeof entry['mode'] === 'string' ? entry['mode'] : '',
-      round: typeof entry['round'] === 'number' ? entry['round'] : 0,
-    })),
-    checkpoints: Array.isArray(state['checkpoints'])
-      ? (state['checkpoints'] as Dict[]).map((entry) => ({
-          id: typeof entry['id'] === 'string' ? entry['id'] : '',
-          round: typeof entry['round'] === 'number' ? entry['round'] : 0,
-        }))
-      : [],
+    ok: record['ok'] === true,
+    reason: textOf(record['reason']),
+    label: textOf(record['label']),
+  };
+}
+
+function optionOf(value: unknown): RestoreOption | null {
+  const record = dictOf(value);
+  const file = dictOf(record?.['file']);
+  if (record === null || file === null) {
+    return null;
+  }
+  return {
+    ok: file['ok'] === true,
+    reason: textOf(file['reason']),
+    label: textOf(file['label']),
+    createdAt: numberOf(file['createdAt']),
+    retry: file['retry'] === true,
+    checkedAt: numberOf(record['checkedAt']),
+  };
+}
+
+function dataOf(state: Dict): S19Data {
+  const restores = Array.isArray(state['restores']) ? (state['restores'] as unknown[]) : [];
+  const restoring = dictOf(state['restoring']);
+  const options: Record<string, RestoreOption> = {};
+  for (const [messageId, value] of Object.entries(dictOf(state['restoreOptions']) ?? {})) {
+    const option = optionOf(value);
+    if (option !== null) {
+      options[messageId] = option;
+    }
+  }
+  return {
+    restores: restores.flatMap((value) => {
+      const entry = dictOf(value);
+      return entry === null
+        ? []
+        : [
+            {
+              messageId: textOf(entry['messageId']),
+              mode: textOf(entry['mode']),
+              at: numberOf(entry['at']),
+              // 服务端每次都写 files，只收起对话那次也写个空的成功，这里按方式滤掉。
+              file: entry['mode'] === 'conversation' ? null : fileOf(entry['files']),
+              rewoundCount: numberOf(entry['rewoundCount']),
+            },
+          ];
+    }),
+    restoring:
+      restoring === null || textOf(restoring['messageId']) === ''
+        ? null
+        : {
+            messageId: textOf(restoring['messageId']),
+            mode: textOf(restoring['mode']),
+            since: numberOf(restoring['since']),
+          },
+    restoreOptions: options,
   };
 }
 
@@ -133,10 +207,12 @@ export function startRenderRun(host: PluginHost): Disposer {
   host.services.provide(DETERMINACY, { store: determinacy });
   const command = (op: string, payload: Record<string, unknown> = {}): Promise<unknown> =>
     host.backend.command({ op, payload });
-  const sessionId = (): string => determinacy.getState().sessionId;
   const send: RenderRunSend = {
-    restore: async (id, mode) => {
-      await command('restore', { sessionId: sessionId(), id, mode });
+    restore: async (target, mode) => {
+      await command('restore', { ...target, mode });
+    },
+    restoreOptions: async (target) => {
+      await command('restoreOptions', { ...target });
     },
   };
   const stopService = host.services.provide(RENDER_RUN_SEND, send);
