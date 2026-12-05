@@ -47,15 +47,15 @@ function notifyFailureReason(error: unknown): string {
           ? 'BASE_DISCONNECTED'
           : '');
   if (code === 'BASE_NOT_READY' || code === 'BASE_DISCONNECTED') {
-    return '试发没成功：提醒通道还没连上，请稍后再试';
+    return '没能试发提醒：风的后台还没连上，稍等一会儿再点「发一条试试」';
   }
   if (code === 'COMMAND_TIMEOUT') {
-    return '试发没成功：提醒通道响应超时，请再试一次';
+    return '没能试发提醒：等了太久没回话，再点一次「发一条试试」';
   }
   if (code === 'PLUGIN_NOT_FOUND') {
-    return '试发没成功：提醒组件暂时不可用，请稍后再试';
+    return '没能试发提醒：风的提醒功能暂时用不了，重启风再试';
   }
-  return '试发没成功：提醒通道暂时用不了，请再试一次';
+  return '没能试发提醒：这台电脑的系统提醒暂时用不了，再点一次「发一条试试」';
 }
 
 /** 免打扰跨夜：结束早于开始也算在时段里，和壳侧判定一致。 */
@@ -705,7 +705,7 @@ export function SettingsPage({
               role="alert"
               data-testid="settings-error-summary"
             >
-              <span>有 {rejected.length} 项没存上</span>
+              <span>没能保存这 {rejected.length} 项设置，点名字跳过去看原因：</span>
               {rejected.map((item) => (
                 <button
                   key={item.key}

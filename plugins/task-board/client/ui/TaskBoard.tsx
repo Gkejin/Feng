@@ -472,7 +472,10 @@ export function TaskBoard() {
       {!board.loaded ? (
         slow ? (
           <div className="tc-loading">
-            <p>任务中心没读出来</p>
+            <p>
+              没能读到任务中心：等了 {String(LOAD_WAIT_MS / 1000)}{' '}
+              秒还没回话。点「重新读取」再试一次
+            </p>
             <button
               type="button"
               className="tc-action"

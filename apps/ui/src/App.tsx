@@ -291,7 +291,7 @@ export function App() {
       })
       .catch(() => {
         if (active) {
-          setSettingsError('设置读取失败，先用出厂设置显示');
+          setSettingsError('没能读到设置：先按出厂设置显示。重启风再试');
           themeRef.current = { mode: 'system', packageId: DEFAULT_THEME_PACKAGE };
           applyAppearance();
         }

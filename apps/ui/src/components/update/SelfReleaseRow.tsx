@@ -40,7 +40,7 @@ export function selfReleaseText(view: SelfReleaseView, now = Date.now()): string
   if (view.status === 'done') {
     return `新版 ${view.version} 出好了（${clock(view.finishedAt, now)}），更新程序备好后点「重启完成更新」换上`;
   }
-  return `没出成：${view.failedStep}（${clock(view.finishedAt, now)}）`;
+  return `没能出新版：${view.failedStep}（${clock(view.finishedAt, now)}）`;
 }
 
 /**
@@ -56,7 +56,7 @@ export function SelfReleaseRow({ view }: { readonly view: SelfReleaseView }) {
     void window.fengApp
       .dispatchCommand({ op: 'selfRelease' })
       .catch((error: unknown) => {
-        setProblem(`没排上：${messageOf(error)}`);
+        setProblem(`没能开始出新版：${messageOf(error)}。稍后再点一次「再出一次」`);
       })
       .finally(() => setRetrying(false));
   };
@@ -87,7 +87,7 @@ export function SelfReleaseRow({ view }: { readonly view: SelfReleaseView }) {
                   setProblem('');
                   window.fengApp
                     .previewOpenExternal({ path: view.logFile })
-                    .catch((error: unknown) => setProblem(`记录没打开：${messageOf(error)}`));
+                    .catch((error: unknown) => setProblem(`没能打开记录：${messageOf(error)}`));
                 }}
               >
                 看记录

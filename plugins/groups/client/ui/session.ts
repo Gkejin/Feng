@@ -201,7 +201,9 @@ export function startGroups(host: PluginHost): Disposer {
         }
         return true;
       } catch (error: unknown) {
-        store.setState({ sendError: `没发出去：${messageOf(error)}` });
+        store.setState({
+          sendError: `没能发出这条消息：${messageOf(error)}。消息还在输入框里，再点「发送」试试`,
+        });
         return false;
       }
     },
@@ -226,7 +228,9 @@ export function startGroups(host: PluginHost): Disposer {
         keepDraft(sessionId, EMPTY_DRAFT);
         return true;
       } catch (error: unknown) {
-        store.setState({ sendError: `没发出去：${messageOf(error)}` });
+        store.setState({
+          sendError: `没能把这条排进队：${messageOf(error)}。消息还在输入框里，再发一次试试`,
+        });
         return false;
       }
     },

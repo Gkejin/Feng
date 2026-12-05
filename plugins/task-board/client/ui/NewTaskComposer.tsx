@@ -43,7 +43,7 @@ export function NewTaskComposer({
     const result = await publishTask(host, title, goal);
     setSending(false);
     if (!result.ok) {
-      setProblem(`没发出去：${result.reason}`);
+      setProblem(`没能发出这件任务：${result.reason}。写的内容还在，再点「发出」试试`);
       return;
     }
     onDraft({ title: '', goal: '' });

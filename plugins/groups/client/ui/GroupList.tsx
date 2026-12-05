@@ -169,7 +169,7 @@ export function GroupList() {
     void action(memberId).catch((error: unknown) => {
       setNotice({
         kind: 'error',
-        text: `${isPaused ? '恢复' : '暂停'}没成：${messageOf(error)}`,
+        text: `没能${isPaused ? '继续' : '暂停'}「${label}」：${messageOf(error)}`,
         retry: () => toggleMemberPause(memberId, label),
       });
     });
@@ -216,7 +216,7 @@ export function GroupList() {
     void renameSession(session.id, state.value.trim()).catch((error: unknown) => {
       setNotice({
         kind: 'error',
-        text: `改名没存上：${String(error)}`,
+        text: `没能给「${session.title}」改名：${messageOf(error)}`,
         retry: () => void renameSession(session.id, state.value.trim()).catch(() => undefined),
       });
     });
@@ -231,7 +231,7 @@ export function GroupList() {
       .catch((error: unknown) => {
         setNotice({
           kind: 'error',
-          text: `没归档成：${String(error)}`,
+          text: `没能归档「${session.title}」：${messageOf(error)}`,
           retry: () => void archiveSessionAndSwitch(session.id).catch(() => undefined),
         });
       });
@@ -251,7 +251,7 @@ export function GroupList() {
       .catch((error: unknown) => {
         setNotice({
           kind: 'error',
-          text: `没删成：${String(error)}`,
+          text: `没能删除「${session.title}」：${messageOf(error)}`,
           retry: () => doDelete(session),
         });
       });
@@ -267,7 +267,7 @@ export function GroupList() {
     void untrashSession(session.id).catch((error: unknown) => {
       setNotice({
         kind: 'error',
-        text: `没恢复成：${String(error)}`,
+        text: `没能把「${session.title}」从「最近删除」里恢复：${messageOf(error)}`,
         retry: () => doUntrash(session),
       });
     });
@@ -278,7 +278,11 @@ export function GroupList() {
     setMenuFor(null);
     if (!window.confirm(`彻底删除「${session.title}」？连同里面的消息一起删，删了找不回。`)) return;
     void purgeSession(session.id).catch((error: unknown) => {
-      setNotice({ kind: 'error', text: `没删成：${String(error)}`, retry: () => doPurge(session) });
+      setNotice({
+        kind: 'error',
+        text: `没能彻底删除「${session.title}」：${messageOf(error)}`,
+        retry: () => doPurge(session),
+      });
     });
   }
 
@@ -287,7 +291,7 @@ export function GroupList() {
     void emptyTrash().catch((error: unknown) => {
       setNotice({
         kind: 'error',
-        text: `没清空成：${String(error)}`,
+        text: `没能清空「最近删除」：${messageOf(error)}`,
         retry: () => doEmptyTrash(count),
       });
     });
@@ -298,7 +302,7 @@ export function GroupList() {
     void restoreSession(session.id).catch((error: unknown) => {
       setNotice({
         kind: 'error',
-        text: `没恢复成：${String(error)}`,
+        text: `没能恢复已归档的「${session.title}」：${messageOf(error)}`,
         retry: () => void restoreSession(session.id).catch(() => undefined),
       });
     });

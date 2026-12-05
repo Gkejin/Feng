@@ -96,7 +96,7 @@ export function PlanCard({
       }
     } catch (failure: unknown) {
       setError(
-        `${action === 'execute' ? '没能按此执行' : '修改意见没发出去'}：${messageOf(failure)}`,
+        `${action === 'execute' ? '没能按此执行' : '没能发出修改意见'}：${messageOf(failure)}`,
       );
     } finally {
       setBusy(false);

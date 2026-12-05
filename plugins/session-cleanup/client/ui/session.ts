@@ -137,11 +137,12 @@ export function startSessionCleanup(host: PluginHost): Disposer {
     const ok = event['ok'] === true;
     const op = asText(event['op']);
     if (!ok) {
-      const prefix = op === 'list' ? '对话列表读不到：' : '没清掉：';
+      const prefix = op === 'list' ? '没能读到帮手对话列表：' : '没能清理选中的帮手对话：';
+      const next = op === 'list' ? '。关掉设置再打开试试' : '。再清理一次试试';
       patch({
         cleaning: false,
         loading: false,
-        error: prefix + asText(event['message'], '没做成'),
+        error: prefix + asText(event['message'], '原因不明') + next,
       });
       return;
     }
@@ -209,7 +210,7 @@ export async function cleanSelected(ids: readonly string[]): Promise<void> {
     await hostRef.backend.command({ op: 'cleanSome', sessionIds: [...ids] });
     await hostRef.backend.command({ op: 'cleanSome', sessionIds: [...ids], confirm: true });
   } catch (error) {
-    patch({ cleaning: false, error: '没清掉：清理命令没发出去' });
+    patch({ cleaning: false, error: '没能清理选中的帮手对话：清理命令没发给后台。稍后再试' });
     hostRef.log.error('清理没发出去', error);
   }
 }

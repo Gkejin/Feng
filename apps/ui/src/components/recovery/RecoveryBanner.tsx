@@ -108,7 +108,7 @@ export function RecoveryBanner({
           data-testid="recovery-banner-detail"
         >
           {view.switchText !== '' && <p>{view.switchText}</p>}
-          {failure !== null && <p>失败阶段：{failure.stage}</p>}
+          {failure !== null && <p>卡在哪一步：{failure.stage}</p>}
           {location !== '' && (
             <p>
               出错位置：{location}

@@ -166,7 +166,7 @@ export function CanvasPage() {
   const refresh = useCallback(async (): Promise<CanvasSummary[]> => {
     const reply = await ask(host, 'canvas.list');
     if (!reply.ok) {
-      setListError(`画布清单没读出来（${reply.error}），重启风再试`);
+      setListError(`没能读到画布清单：${reply.error}。重启风再试`);
       setCanvases([]);
       return [];
     }
@@ -772,7 +772,7 @@ function SaveStatus({
   if (state.kind === 'failed') {
     return (
       <div className="cv-save" data-state="failed" role="alert">
-        没存上：{state.error}
+        没能保存画布：{state.error}
         <button type="button" className="link-btn" onClick={onRetry}>
           再存一次
         </button>

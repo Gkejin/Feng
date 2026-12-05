@@ -11,7 +11,10 @@ import { useHealthCard } from './useHealth';
  */
 function triggerOf(state: HealthUiState): { text: string; tone: string } | null {
   if (state.phase === 'failed') {
-    return { text: '体检没跑成：' + (state.error === '' ? '原因不明' : state.error), tone: 'bad' };
+    return {
+      text: '没能做完体检：' + (state.error === '' ? '原因不明' : state.error),
+      tone: 'bad',
+    };
   }
   if (state.report === null) return null;
   const problems = state.report.rows.filter(

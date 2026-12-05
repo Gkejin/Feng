@@ -12,11 +12,11 @@ export interface CommandFailureView {
 }
 
 const MESSAGES: Readonly<Record<string, string>> = {
-  PLUGIN_NOT_FOUND: '找不到这个插件，这次没做改动。',
-  UNLOAD_BLOCKED: '还有成员在用，这次没卸掉。',
-  BASE_DISCONNECTED: '风的后台断开了，这次操作没发出去。',
-  BASE_NOT_READY: '风的后台还没连上，这次操作暂时发不出去。',
-  COMMAND_TIMEOUT: '等了太久没回应，插件状态没改动。',
+  PLUGIN_NOT_FOUND: '没能改插件开关：找不到这个插件，什么都没动。',
+  UNLOAD_BLOCKED: '没能关掉这个插件：还有成员在用它。等它们做完再关。',
+  BASE_DISCONNECTED: '没能把这一步发给风的后台：后台断开了。重启风再试。',
+  BASE_NOT_READY: '没能把这一步发给风的后台：后台还没连上。稍等一会儿再试。',
+  COMMAND_TIMEOUT: '没能改插件开关：等了太久没回话，插件状态没动。再试一次。',
 };
 
 /** 只有登记过的码才有专门文案；COMMAND_FAILED 这类笼统码交给错误指引。 */
@@ -26,7 +26,7 @@ export function specificFailureMessage(code: string): string | undefined {
 
 /** 未登记的码也给人话，不把英文码塞进主句。 */
 export function failureMessage(code: string): string {
-  return specificFailureMessage(code) ?? '这一步没成，插件状态没改动。';
+  return specificFailureMessage(code) ?? '没能改插件开关：插件状态没动。再试一次。';
 }
 
 /** 错误对象里的文字统一打码，令牌、密码和本机路径不进界面。 */

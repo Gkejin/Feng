@@ -124,7 +124,7 @@ export function startUiFrame(host: PluginHost): Disposer {
   async function change(op: string, payload: Record<string, unknown>): Promise<void> {
     const reply = await send(op, payload);
     if (reply['ok'] === false) {
-      throw new Error(text(reply['error'], '没改成'));
+      throw new Error(text(reply['error'], '原因不明'));
     }
   }
 
@@ -186,7 +186,7 @@ export function startUiFrame(host: PluginHost): Disposer {
     stopConnection();
     for (const waiter of waiters.values()) {
       clearTimeout(waiter.timer);
-      waiter.reject(new Error('界面框架插件卸下了'));
+      waiter.reject(new Error('基础界面插件卸下了'));
     }
     waiters.clear();
     if (overallStore === overall) overallStore = null;

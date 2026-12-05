@@ -24,7 +24,11 @@ export function useHealthRun(): () => Promise<void> {
 /** 「问风怎么处理」填进输入框的话：没跑成说原因，有要处理的逐行列出来，不直接发。 */
 export function askButlerText(state: HealthUiState): string {
   if (state.phase === 'failed') {
-    return '帮我看看体检没跑成：' + (state.error === '' ? '原因不明' : state.error);
+    return (
+      '帮我看看体检为什么没做完：' +
+      (state.error === '' ? '原因不明' : state.error) +
+      '，接下来怎么处理？'
+    );
   }
   const report = state.report;
   if (report === null) return '帮我看看这次体检结果';

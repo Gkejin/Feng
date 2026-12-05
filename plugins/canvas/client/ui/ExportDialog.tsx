@@ -67,7 +67,9 @@ export function ExportDialog({
       const folder = typeof reply.fields['folder'] === 'string' ? reply.fields['folder'] : '';
       const failed = Array.isArray(reply.fields['failed']) ? reply.fields['failed'].length : 0;
       const notes = [
-        failed > 0 ? `${failed} 张没存上，看看文件夹能不能写、磁盘还有没有空间` : '',
+        failed > 0
+          ? `没能导出其中 ${failed} 张：看看文件夹能不能写、磁盘还有没有空间，再导出一次`
+          : '',
         clamped > 0 ? `${clamped} 张太大，导出时自动缩小了，原图没动` : '',
       ].filter((item) => item !== '');
       onClose({

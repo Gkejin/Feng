@@ -37,6 +37,13 @@ interface ImageRow {
 }
 
 type FileAction = 'open' | 'reveal' | 'copyPath' | 'drag';
+/** 报错「没能…」后面接的那件事，跟按钮上的字走。 */
+const FILE_ACTION_TEXT: Readonly<Record<FileAction, string>> = {
+  open: '打开这个文件',
+  reveal: '在文件夹里显示它',
+  copyPath: '复制它的位置',
+  drag: '拖出这个文件',
+};
 
 interface RelatedNote {
   readonly path: string;
@@ -123,7 +130,9 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
         if (typeof value === 'string') setDirectory(value);
       })
       .catch((error: unknown) => {
-        setNotice(`没读到资料文件夹的设置：${messageOf(error)}`);
+        setNotice(
+          `没能读到资料文件夹的设置：${messageOf(error)}。点上面的「选择文件夹」重新选一次`,
+        );
       });
   }, []);
 
@@ -144,7 +153,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
         // 篇数和连接数上面那行已经写着，这里只说做完了。
         setNotice('资料刷新好了');
       } catch {
-        setNotice('没能扫描到笔记，请检查文件夹位置是否正确，以及风是否有权限打开它');
+        setNotice('没能扫描笔记：资料文件夹读不了。点上面的「换一个文件夹」看看选对没有');
       } finally {
         setLoading(false);
       }
@@ -183,7 +192,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
       setImagesSearched(true);
       setNotice(`找到 ${result.length} 个图片和设计稿`);
     } catch {
-      setNotice('没能扫描到图片，请检查文件夹位置是否正确，以及风是否有权限打开它');
+      setNotice('没能找图片：资料文件夹读不了。点上面的「换一个文件夹」看看选对没有');
     } finally {
       setLoading(false);
     }
@@ -192,9 +201,11 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
   const runFileAction = async (id: string, action: FileAction, done: string): Promise<void> => {
     try {
       const result = await controlledFileCommand(KNOWLEDGE_FILE_SOURCE, id, action);
-      setNotice(result.ok ? done : `没做成：${result.reason ?? '原因不明'}`);
+      setNotice(
+        result.ok ? done : `没能${FILE_ACTION_TEXT[action]}：${result.reason ?? '原因不明'}`,
+      );
     } catch {
-      setNotice('操作没做成，请确认文件还在资料文件夹里');
+      setNotice(`没能${FILE_ACTION_TEXT[action]}：先确认文件还在资料文件夹里，再试一次`);
     }
   };
 
@@ -208,7 +219,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
       await navigator.clipboard.writeText(text);
       setNotice('任务卡已复制，粘贴发给主助手即可发布');
     } catch {
-      setNotice('复制失败，请手动选择笔记正文');
+      setNotice('没能复制任务卡：剪贴板暂时用不了。手动选中笔记正文复制，再发给主助手');
     }
   };
 
@@ -228,7 +239,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
         }),
       );
     } catch {
-      setRelatedError('相关笔记没算出来，请先点「刷新资料」再试');
+      setRelatedError('没能找出相关笔记：资料可能还没扫过。先点「刷新资料」，再点开这篇试试');
     }
   };
 

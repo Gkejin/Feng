@@ -250,7 +250,7 @@ export function TemplatesPanel() {
       )}
       {error !== '' && (
         <p className="templates-error" role="alert">
-          没改成：{error}
+          没能改提示词模板：{error}
         </p>
       )}
     </section>

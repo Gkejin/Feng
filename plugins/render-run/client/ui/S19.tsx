@@ -45,7 +45,11 @@ export function UserActions({ userId, at, isLast, laterCount, onEdit, onFork }: 
       setOpen(false);
       setPicked(null);
     } catch (failure) {
-      setError('没发出去：' + (failure instanceof Error ? failure.message : String(failure)));
+      setError(
+        '没能回到这句之前：' +
+          (failure instanceof Error ? failure.message : String(failure)) +
+          '。再点一次试试',
+      );
     }
   };
   return (

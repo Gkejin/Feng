@@ -35,18 +35,19 @@ export function QueueBar({ sessionId }: { sessionId: string }) {
     return null;
   }
 
-  const run = (action: () => Promise<void>): void => {
+  // doing 是这一步要做的事，报错写成「没能<doing>：原因」，旁边给「重试」
+  const run = (doing: string, action: () => Promise<void>): void => {
     setFailure(null);
     action().catch((error: unknown) => {
       setFailure({
-        message: messageOf(error),
-        retry: () => run(action),
+        message: `没能${doing}：${messageOf(error)}`,
+        retry: () => run(doing, action),
       });
     });
   };
   const move = (id: string, to: number): void => {
     if (to >= 0 && to < queue.length) {
-      run(() => ws.moveQueued(sessionId, id, to));
+      run('挪这句的位置', () => ws.moveQueued(sessionId, id, to));
     }
   };
   const startEdit = (item: QueuedMessage): void => {
@@ -66,7 +67,7 @@ export function QueueBar({ sessionId }: { sessionId: string }) {
     stopEdit();
     const { body, files } = splitAttachments(item.text);
     if (draft.trim() !== '' && draft !== body) {
-      run(() => ws.editQueued(sessionId, item.id, withAttachments(draft, files)));
+      run('改这句', () => ws.editQueued(sessionId, item.id, withAttachments(draft, files)));
     }
   };
   const shown = open ? queue : queue.slice(0, SHOWN);
@@ -132,7 +133,7 @@ export function QueueBar({ sessionId }: { sessionId: string }) {
             <button
               type="button"
               className="link-btn"
-              onClick={() => run(() => ws.sendQueued(sessionId, item.id))}
+              onClick={() => run('发这句', () => ws.sendQueued(sessionId, item.id))}
             >
               {waiting ? '下一步就发' : '现在发'}
             </button>
@@ -150,7 +151,7 @@ export function QueueBar({ sessionId }: { sessionId: string }) {
               className="icon-btn"
               aria-label="删这句"
               title="删这句"
-              onClick={() => run(() => ws.removeQueued(sessionId, item.id))}
+              onClick={() => run('删这句', () => ws.removeQueued(sessionId, item.id))}
             >
               <Icon name="trash" small />
             </button>
@@ -169,7 +170,7 @@ export function QueueBar({ sessionId }: { sessionId: string }) {
       )}
       {failure !== null && (
         <p className="queue-error" role="alert">
-          没发出去：{failure.message}{' '}
+          {failure.message}{' '}
           <button type="button" className="link-btn" onClick={failure.retry}>
             重试
           </button>

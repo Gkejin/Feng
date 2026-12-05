@@ -93,7 +93,9 @@ export function KnowledgeAsk({
       setAsked(text);
     } catch {
       setPassages(null);
-      setMessage('没找成：先点「刷新资料」扫一遍文件夹，再来问');
+      setMessage(
+        '没能找原文：资料可能还没扫过。先到「全部资料」点「刷新资料」，再回来点「找原文」',
+      );
     } finally {
       setBusy(false);
     }
@@ -120,7 +122,7 @@ export function KnowledgeAsk({
       await navigator.clipboard.writeText(`# ${asked}\n\n${butlerPrompt(asked, passages)}`);
       setMessage('任务卡已复制，粘贴发给主助手即可发布');
     } catch {
-      setMessage('复制失败，请手动选中原文');
+      setMessage('没能复制任务卡：剪贴板暂时用不了。手动选中原文复制，再发给主助手');
     }
   };
 

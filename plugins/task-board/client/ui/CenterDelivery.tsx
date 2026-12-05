@@ -91,7 +91,7 @@ export function Delivery({
               >
                 <h6>
                   {nameOf(draft.memberId)}
-                  {draft.ok ? '' : ' · 没出成'}
+                  {draft.ok ? '' : ' · 没能写出初稿'}
                 </h6>
                 <p>{draft.text}</p>
               </section>
@@ -120,7 +120,7 @@ export function Delivery({
                     >
                       <h6>
                         {nameOf(draft.memberId)}
-                        {draft.ok ? '' : ' · 没出成'}
+                        {draft.ok ? '' : ' · 没能写出初稿'}
                       </h6>
                       <p>{draft.text}</p>
                     </section>

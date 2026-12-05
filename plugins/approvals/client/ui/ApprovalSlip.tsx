@@ -171,19 +171,19 @@ export function ApprovalSlip({
     try {
       await decide(card, allowed, allowed ? '' : reason, filled);
     } catch (failure: unknown) {
-      // 带表单的提问卡按钮叫「交回答案」「不答」，报错跟按钮走。
+      // 带表单的提问卡按钮叫「交回答案」「不答」，报错跟按钮走：「没能把<按钮上的字>发出去」。
       const verb = asking
         ? fields.length > 0
           ? allowed
             ? '答案'
             : '「不答」'
           : allowed
-            ? '同意'
-            : '不同意'
+            ? '「同意」'
+            : '「不同意」'
         : allowed
-          ? '批准'
-          : '拒绝';
-      setError(`${verb}没发出去：${messageOf(failure)}`);
+          ? '「批准」'
+          : '「拒绝」';
+      setError(`没能把${verb}发出去：${messageOf(failure)}`);
     } finally {
       setBusy(false);
     }
@@ -271,7 +271,7 @@ export function ApprovalSlip({
       setChoice('');
       setConfirmDelete(false);
     } catch (failure: unknown) {
-      setEditError(`修改要求没发出去：${messageOf(failure)}`);
+      setEditError(`没能发出修改要求：${messageOf(failure)}`);
     } finally {
       setBusy(false);
     }

@@ -90,7 +90,7 @@ export function WaitingSection({
 /** 旧派活记录里没进任务中心的失败件：没派出去、没做成。 */
 function oldFailureText(task: TaskItem): string {
   const reason = task.failureReason === '' ? '没有说明' : task.failureReason;
-  return task.sessionIds.length === 0 ? `没派出去：${reason}` : `没做成：${reason}`;
+  return task.sessionIds.length === 0 ? `没能派出去：${reason}` : `没能做完：${reason}`;
 }
 
 /** 卡住：主助手处理，不进等你处理；先露 5 件。 */

@@ -81,7 +81,8 @@ export function listViewFrom(value: unknown): ListView {
 
 export function keyStateText(key: KeyView | undefined): string {
   if (key === undefined || key.state === 'unconfigured') return '还没保存密钥';
-  if (key.state === 'undecryptable') return '密钥读取失败，请重新填一次';
+  if (key.state === 'undecryptable')
+    return '没能读出存着的密钥：多半是换了电脑或系统账户。重新填一次';
   return key.maskedTail === '' ? '密钥已存' : `密钥已存 ····${key.maskedTail}`;
 }
 

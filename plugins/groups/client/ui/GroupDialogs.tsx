@@ -38,7 +38,7 @@ function NewGroupDialog({ open, onClose }: { open: boolean; onClose: () => void 
       );
       onClose();
     } catch (failure: unknown) {
-      setError(`没建成：${messageOf(failure)}`);
+      setError(`没能新建帮手小组：${messageOf(failure)}。再点一次「新建小组」试试`);
     } finally {
       setBusy(false);
     }
@@ -142,7 +142,7 @@ function GroupSettingsDialog({ open, onClose }: { open: boolean; onClose: () => 
     try {
       await setRoles(group.id, roles);
     } catch (failure: unknown) {
-      setError(`没改成：${messageOf(failure)}`);
+      setError(`没能改「${role}」这个角色：${messageOf(failure)}。再勾一次试试`);
     }
   }
 

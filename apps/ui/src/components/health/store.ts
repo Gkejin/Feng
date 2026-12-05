@@ -234,7 +234,7 @@ export function headMeta(state: HealthUiState): string {
       ? '正在查…'
       : '正在查 ' + state.progress.done + '/' + state.progress.total;
   }
-  if (state.phase === 'failed') return '体检没跑成';
+  if (state.phase === 'failed') return '没能做完体检';
   if (state.report === null) return '还没查';
   const seconds = (state.report.durationMs / 1000).toFixed(1);
   return (

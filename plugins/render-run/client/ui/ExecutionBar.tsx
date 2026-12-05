@@ -140,7 +140,7 @@ function FailedActions({ step, sessionId }: { step: StepView; sessionId: string 
       await host.backend.command({ op: 'rerun', sessionId, stepId: step.id, patch });
       setOpen(false);
     } catch (failure) {
-      setError('没发出去：' + reason(failure));
+      setError('没能按改过的这一步重跑：' + reason(failure));
     }
   };
   const rerunAll = async (): Promise<void> => {
@@ -149,7 +149,7 @@ function FailedActions({ step, sessionId }: { step: StepView; sessionId: string 
     try {
       await host.backend.command({ op: 'rerunAll', sessionId });
     } catch (failure) {
-      setError('没发出去：' + reason(failure));
+      setError('没能整轮重跑：' + reason(failure));
     }
   };
   const options = [

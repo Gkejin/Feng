@@ -132,7 +132,7 @@ export function FinishedSection({
           )}
           {pages !== null && pages.problem !== '' && (
             <p className="tc-note is-warn" role="alert">
-              已结束的任务没读出来：{pages.problem}
+              没能读到已结束的任务：{pages.problem}。收起「已结束」再展开试试
             </p>
           )}
           {tasks.length < total && (pages !== null || !paged) && (
