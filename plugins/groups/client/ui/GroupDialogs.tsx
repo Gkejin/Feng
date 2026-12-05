@@ -1,9 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Dialog, messageOf, sealText } from '@host';
-import { createGroup, setRoles, useLookOf, useUi, useWorkspace } from './session';
-
-/** 群里能用的角色，和群服务的角色表（plugins/groups/state.mjs 的 ROLE_TABLE）一致。 */
-const ROLE_TABLE = ['管家', '主助手', '执行成员', '审阅成员', '观察成员'] as const;
+import { createGroup, useLookOf, useUi, useWorkspace } from './session';
 
 function NewGroupDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const members = useWorkspace((store) => store.availableMembers);
@@ -131,20 +128,6 @@ function GroupSettingsDialog({ open, onClose }: { open: boolean; onClose: () => 
     (store) => store.groups.find((item) => item.id === store.activeGroupId) ?? null,
   );
   const lookOf = useLookOf();
-  const [error, setError] = useState('');
-
-  async function toggleRole(role: string, on: boolean): Promise<void> {
-    if (group === null) {
-      return;
-    }
-    const roles = on ? [...group.roles, role] : group.roles.filter((item) => item !== role);
-    setError('');
-    try {
-      await setRoles(group.id, roles);
-    } catch (failure: unknown) {
-      setError(`没能改「${role}」这个角色：${messageOf(failure)}。再点一次试试`);
-    }
-  }
 
   return (
     <Dialog.Root
@@ -168,34 +151,11 @@ function GroupSettingsDialog({ open, onClose }: { open: boolean; onClose: () => 
                     {sealText(member.label)}
                   </span>
                   <span className="person-name">{member.label}</span>
-                  <em title="在输入框里打 @ 点它，消息里会写成这样">@{member.id}</em>
+                  <em title="在输入框里打 @ 点它，消息里会写成这样">@{member.label}</em>
                 </li>
               ))}
             </ul>
           </div>
-          <fieldset className="field">
-            <legend className="field-label">这个帮手小组用到的角色</legend>
-            <ul className="check-list">
-              {ROLE_TABLE.map((role) => (
-                <li key={role}>
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      checked={group?.roles.includes(role) ?? false}
-                      onChange={(event) => void toggleRole(role, event.target.checked)}
-                    />
-                    {role}
-                  </label>
-                </li>
-              ))}
-            </ul>
-            <p className="field-hint">改了马上生效，不用保存。</p>
-          </fieldset>
-          {error !== '' && (
-            <p className="field-error" role="alert">
-              {error}
-            </p>
-          )}
           <div className="dialog-actions">
             <Dialog.Close asChild>
               <button type="button" className="btn">
