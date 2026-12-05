@@ -14,6 +14,9 @@
     "requires": [
       "worktrees:store"
     ],
+    "optional": [
+      "task-board:center"
+    ],
     "slots": [],
     "permissions": []
   },
