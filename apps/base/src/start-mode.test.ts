@@ -10,9 +10,9 @@ import {
   type StartModeSelection,
 } from './start-mode';
 
-const manifest = (id: string): PluginManifest => ({
+const manifest = (id: string, title = id): PluginManifest => ({
   id,
-  title: id,
+  title,
   server: 'server/index.js',
   client: 'client/index.js',
   provides: [],
@@ -54,14 +54,18 @@ describe('档位选择携带上次可用配置时间', () => {
     const selection = await selectStartPlugins({
       mode: 'safe',
       pluginsDir: '',
-      manifests: [manifest('sample-panel')],
+      manifests: [manifest('sample-panel', '示例面板')],
       configPath: '',
     });
 
     expect(selection.lastGoodAt).toBe('');
+    expect(selection.skippedPlugins).toEqual([{ id: 'sample-panel', title: '示例面板' }]);
     expect(selection.skipReasons.some((reason) => reason.includes('不在安全模式名单里'))).toBe(
       true,
     );
+    // 原因句里写的是中文名，不是插件编号。
+    expect(selection.skipReasons[0]).toContain('示例面板');
+    expect(selection.skipReasons[0]).not.toContain('sample-panel');
   });
 
   it('上次可用配置存在时带上它的写入时间', async () => {
@@ -79,14 +83,16 @@ describe('档位选择携带上次可用配置时间', () => {
     const selection = await selectStartPlugins({
       mode: 'last-good',
       pluginsDir: '',
-      manifests: [manifest('sample-panel')],
+      manifests: [manifest('sample-panel', '示例面板')],
       configPath,
     });
 
     expect(selection.lastGoodAt).toBe('2026-11-20T06:03:00.000Z');
+    expect(selection.skippedPlugins).toEqual([{ id: 'sample-panel', title: '示例面板' }]);
     expect(selection.skipReasons.some((reason) => reason.includes('不在上次可用配置里'))).toBe(
       true,
     );
+    expect(selection.skipReasons[0]).toContain('示例面板');
   });
 
   it('没有上次可用配置时不带时间，并把缺失本身作为第一条原因', async () => {

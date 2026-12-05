@@ -1,12 +1,18 @@
 import { useSyncExternalStore } from 'react';
-import type { HostStatus, StartMode, StartupFailure, StartModeSwitch } from '@feng/contracts';
+import type {
+  HostStatus,
+  SkippedPlugin,
+  StartMode,
+  StartupFailure,
+  StartModeSwitch,
+} from '@feng/contracts';
 
 export interface RecoveryView {
   readonly kind: StartMode;
   readonly title: string;
   readonly reason: string;
   readonly lastGoodAtText: string;
-  readonly skipped: readonly string[];
+  readonly skipped: readonly SkippedPlugin[];
   readonly switched: StartModeSwitch | null;
   readonly switchText: string;
   readonly startupFailure: StartupFailure | null;

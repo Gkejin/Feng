@@ -124,10 +124,10 @@ export function RecoveryBanner({
           ) : (
             <p>
               这次没启动的插件：
-              {view.skipped.map((name, index) => (
-                <span key={name}>
+              {view.skipped.map((item, index) => (
+                <span key={item.id}>
                   {index > 0 ? '、' : ''}
-                  <span className="recovery-skip-name">{name}</span>
+                  <span className="recovery-skip-name">{item.title}</span>
                 </span>
               ))}
             </p>

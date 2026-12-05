@@ -314,6 +314,7 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `StartModeSwitch` | 接口 | 一次降档的事实：从哪档、到哪档、什么时候、连败几次。 |
 | `isStartMode(value)` | 函数 |  |
 | `parseStartMode(value)` | 函数 | 不传或不认识的取值一律按正常档，避免一个写错的变量把应用锁在安全模式里。 |
+| `SkippedPlugin` | 接口 | 一次降档里被跳过装载的插件：编号给逻辑对账，中文名给界面显示。 |
 | `Handshake` | 接口 |  |
 | `HostStatus` | 接口 |  |
 | `HANDSHAKE_MESSAGE_TYPE` | 常量 |  |

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
-import type { PluginManifest, StartMode } from '@feng/contracts';
+import type { PluginManifest, SkippedPlugin, StartMode } from '@feng/contracts';
 import { parseStartMode, START_MODE_ENV_KEY } from '@feng/contracts';
 
 /**
@@ -43,7 +43,7 @@ export interface StartModeSelection {
   readonly mode: StartMode;
   /** 这一档真正要装上的插件。 */
   readonly manifests: readonly PluginManifest[];
-  readonly skippedPlugins: readonly string[];
+  readonly skippedPlugins: readonly SkippedPlugin[];
   /** 每跳过一个插件一行，写明原因；由调用方逐行写日志。 */
   readonly skipReasons: readonly string[];
   /** 上次可用配置的写入时间（ISO）；没有这份配置时为空串。 */
@@ -234,22 +234,22 @@ export function scheduleLastGoodWrite(options: ScheduleLastGoodOptions): () => v
 
 interface SelectionCore {
   readonly manifests: readonly PluginManifest[];
-  readonly skippedPlugins: readonly string[];
+  readonly skippedPlugins: readonly SkippedPlugin[];
   readonly skipReasons: readonly string[];
 }
 
 /** 安全模式：只留名单里有的；名单里但没装的不管，其余每跳过一个都记原因。 */
 function selectSafeMode(manifests: readonly PluginManifest[]): SelectionCore {
   const kept: PluginManifest[] = [];
-  const skipped: string[] = [];
+  const skipped: SkippedPlugin[] = [];
   const reasons: string[] = [];
   for (const manifest of manifests) {
     if (SAFE_MODE_PLUGIN_IDS.includes(manifest.id)) {
       kept.push(manifest);
       continue;
     }
-    skipped.push(manifest.id);
-    reasons.push(`插件「${manifest.id}」不在安全模式名单里，本次跳过。`);
+    skipped.push({ id: manifest.id, title: manifest.title });
+    reasons.push(`插件「${manifest.title}」不在安全模式名单里，本次跳过。`);
   }
   return { manifests: kept, skippedPlugins: skipped, skipReasons: reasons };
 }
@@ -293,20 +293,20 @@ export async function selectStartPlugins(
   }
   const recorded = new Map(config.plugins.map((entry) => [entry.id, entry]));
   const kept: PluginManifest[] = [];
-  const skipped: string[] = [];
+  const skipped: SkippedPlugin[] = [];
   const reasons: string[] = [];
   for (const manifest of options.manifests) {
     const previous = recorded.get(manifest.id);
     if (previous === undefined) {
-      skipped.push(manifest.id);
-      reasons.push(`插件「${manifest.id}」不在上次可用配置里，本次跳过。`);
+      skipped.push({ id: manifest.id, title: manifest.title });
+      reasons.push(`插件「${manifest.title}」不在上次可用配置里，本次跳过。`);
       continue;
     }
     const fingerprint = await fingerprintPlugin(join(options.pluginsDir, manifest.id));
     if (fingerprint.hash !== previous.hash) {
-      skipped.push(manifest.id);
+      skipped.push({ id: manifest.id, title: manifest.title });
       reasons.push(
-        `插件「${manifest.id}」内容与上次可用配置不一致（${fingerprint.hash.slice(0, 12)} ≠ ${previous.hash.slice(0, 12)}），本次跳过。`,
+        `插件「${manifest.title}」内容与上次可用配置不一致（${fingerprint.hash.slice(0, 12)} ≠ ${previous.hash.slice(0, 12)}），本次跳过。`,
       );
       continue;
     }

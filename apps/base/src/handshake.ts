@@ -2,6 +2,7 @@ import {
   HANDSHAKE_MESSAGE_TYPE,
   type BaseRuntimeAddress,
   type HandshakeMessage,
+  type SkippedPlugin,
   type StartMode,
 } from '@feng/contracts';
 import { BASE_VERSION } from './version';
@@ -9,8 +10,8 @@ import { BASE_VERSION } from './version';
 export interface HandshakeExtras {
   /** 本次基座实际所在的档位。 */
   readonly startMode: StartMode;
-  /** 被档位跳过装载的插件编号。 */
-  readonly skippedPlugins: readonly string[];
+  /** 被档位跳过装载的插件，带中文名。 */
+  readonly skippedPlugins: readonly SkippedPlugin[];
   /** 降档原因一句话；正常档为空串。 */
   readonly startModeReason?: string;
   /** 上次可用配置的写入时间（ISO）；没有这份配置时为空串。 */

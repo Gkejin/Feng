@@ -348,14 +348,20 @@ export function parseStartMode(value: string | undefined): StartMode {
   return isStartMode(value) ? value : 'normal';
 }
 
+/** 一次降档里被跳过装载的插件：编号给逻辑对账，中文名给界面显示。 */
+export interface SkippedPlugin {
+  readonly id: string;
+  readonly title: string;
+}
+
 export interface Handshake {
   readonly version: string;
   readonly port: number;
   readonly token: string;
   /** 本次基座实际所在的档位；老基座不带这一项，壳按正常档看。 */
   readonly startMode?: StartMode;
-  /** 因档位被跳过装载的插件编号；老基座不带这一项。 */
-  readonly skippedPlugins?: readonly string[];
+  /** 因档位被跳过装载的插件；老基座不带这一项。 */
+  readonly skippedPlugins?: readonly SkippedPlugin[];
   /** 降档原因一句话；正常档为空串。老基座不带这项时按空串处理。 */
   readonly startModeReason?: string;
   /** 上次可用配置的写入时间（ISO）；老基座不带这项时按空串处理。 */
@@ -369,8 +375,8 @@ export interface HostStatus {
   readonly status: DaemonStatus;
   /** 当前所在档位，界面据此提示「已退回上次可用配置 / 安全模式」。 */
   readonly startMode: StartMode;
-  /** 被档位跳过装载的插件编号，界面只展示不改装载。 */
-  readonly skippedPlugins: readonly string[];
+  /** 被档位跳过装载的插件，界面只展示不改装载。 */
+  readonly skippedPlugins: readonly SkippedPlugin[];
   /** 降档原因一句话；正常档为空串。 */
   readonly startModeReason: string;
   /** 上次可用配置的写入时间（ISO）；非 last-good 或没有基线时为空串。 */
@@ -385,6 +391,30 @@ export const HANDSHAKE_MESSAGE_TYPE = 'handshake';
 
 export interface HandshakeMessage extends Handshake {
   readonly type: typeof HANDSHAKE_MESSAGE_TYPE;
+}
+
+/**
+ * 跳过清单只认 { id, title } 两个非空字符串。
+ * 老基座发的是纯编号数组，形状对不上就整份丢掉，不半信半疑地留一半。
+ */
+function parseSkippedPlugins(value: unknown): SkippedPlugin[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const items: SkippedPlugin[] = [];
+  for (const item of value as unknown[]) {
+    if (typeof item !== 'object' || item === null) {
+      return undefined;
+    }
+    const entry = item as Record<string, unknown>;
+    const id = entry['id'];
+    const title = entry['title'];
+    if (!isNonEmptyString(id) || !isNonEmptyString(title)) {
+      return undefined;
+    }
+    items.push({ id, title });
+  }
+  return items;
 }
 
 /** 握手只走 utilityProcess 的 postMessage，不从 stdout 字符串解析（token 绝不进日志）。 */
@@ -407,12 +437,7 @@ export function parseHandshakeMessage(value: unknown): HandshakeMessage | null {
   }
   // 档位与跳过清单是老基座没有的字段：认不出来就不写进结果，别把 undefined 塞进对象。
   const startMode = isStartMode(record['startMode']) ? record['startMode'] : undefined;
-  const rawSkipped: unknown = record['skippedPlugins'];
-  const skippedItems: unknown[] = Array.isArray(rawSkipped) ? rawSkipped : [];
-  const skippedPlugins =
-    Array.isArray(rawSkipped) && skippedItems.every((item: unknown) => typeof item === 'string')
-      ? skippedItems
-      : undefined;
+  const skippedPlugins = parseSkippedPlugins(record['skippedPlugins']);
   const startModeReason =
     typeof record['startModeReason'] === 'string' ? record['startModeReason'] : undefined;
   const lastGoodAt = typeof record['lastGoodAt'] === 'string' ? record['lastGoodAt'] : undefined;

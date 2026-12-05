@@ -46,12 +46,37 @@ describe('parseHandshakeMessage', () => {
     const downgraded = {
       ...message,
       startMode: 'last-good' as const,
-      skippedPlugins: ['task-board'],
-      startModeReason: '插件「task-board」不在上次可用配置里，本次跳过',
+      skippedPlugins: [{ id: 'task-board', title: '任务看板' }],
+      startModeReason: '插件「任务看板」不在上次可用配置里，本次跳过',
       lastGoodAt: '2026-11-20T06:03:00.000Z',
     };
 
     expect(parseHandshakeMessage(downgraded)).toEqual(downgraded);
+  });
+
+  it('跳过清单只认带中文名的对象，老基座的纯编号数组整份丢掉', () => {
+    expect(parseHandshakeMessage({ ...message, skippedPlugins: ['task-board'] })).toEqual(message);
+    // 缺中文名、编号为空串、项不是对象，都按形状不对处理。
+    expect(
+      parseHandshakeMessage({
+        ...message,
+        skippedPlugins: [{ id: 'task-board' }],
+      }),
+    ).toEqual(message);
+    expect(
+      parseHandshakeMessage({
+        ...message,
+        skippedPlugins: [{ id: '', title: '任务看板' }],
+      }),
+    ).toEqual(message);
+    expect(parseHandshakeMessage({ ...message, skippedPlugins: ['task-board', 1] })).toEqual(
+      message,
+    );
+    // 空清单本身是合法值，照原样带出来。
+    expect(parseHandshakeMessage({ ...message, skippedPlugins: [] })).toEqual({
+      ...message,
+      skippedPlugins: [],
+    });
   });
 
   it('忽略老基座没有的档位扩展字段', () => {

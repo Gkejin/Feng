@@ -41,13 +41,19 @@ describe('退档视图', () => {
       host({
         startMode: 'last-good',
         lastGoodAt: new Date(2026, 10, 20, 14, 3).toISOString(),
-        skippedPlugins: ['task-board'],
+        skippedPlugins: [
+          { id: 'task-board', title: '任务看板' },
+          { id: 'memory', title: '记忆' },
+        ],
       }),
     );
 
     expect(view?.title).toBe('上次没启动起来');
     expect(view?.reason).toBe('这次用的是 11-20 14:03 那份能用的配置');
-    expect(view?.skipped).toEqual(['task-board']);
+    expect(view?.skipped).toEqual([
+      { id: 'task-board', title: '任务看板' },
+      { id: 'memory', title: '记忆' },
+    ]);
   });
 
   it('上次可用配置没有时间时不编造时间', () => {

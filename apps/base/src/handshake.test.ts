@@ -43,6 +43,16 @@ describe('握手消息', () => {
     });
   });
 
+  it('跳过清单带中文名一起报给壳', () => {
+    const message = buildHandshakeMessage(52134, 'abc123', {
+      startMode: 'safe',
+      skippedPlugins: [{ id: 'task-board', title: '任务看板' }],
+    });
+
+    expect(message.startMode).toBe('safe');
+    expect(message.skippedPlugins).toEqual([{ id: 'task-board', title: '任务看板' }]);
+  });
+
   it('sendHandshake 只走 parentPort，不写 stdout', () => {
     const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     const post = vi.fn();

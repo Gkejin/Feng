@@ -38,7 +38,7 @@ export function SafeModeLeftNav({ view }: { readonly view: RecoveryView }) {
   }, []);
 
   const rows = SAFE_ROWS.filter(
-    (row) => !(row.id === 'settings' && view.skipped.includes('settings')),
+    (row) => !(row.id === 'settings' && view.skipped.some((item) => item.id === 'settings')),
   );
   return (
     <nav className="safe-nav" aria-label="安全模式" data-testid="safe-mode-nav">
@@ -105,9 +105,9 @@ export function SafeModeSkippedList({ view }: { readonly view: RecoveryView }) {
       {skipped.length > 0 && (
         <>
           <ul className="safe-skipped-items">
-            {skipped.map((pluginId) => (
-              <li key={pluginId} data-testid="safe-skipped-item">
-                <span className="safe-skipped-name">{pluginId}</span>
+            {skipped.map((item) => (
+              <li key={item.id} data-testid="safe-skipped-item">
+                <span className="safe-skipped-name">{item.title}</span>
                 <span className="safe-skipped-state">没启动</span>
               </li>
             ))}

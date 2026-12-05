@@ -52,6 +52,24 @@ describe('buildHostStatus', () => {
     });
   });
 
+  it('跳过清单连中文名一起交给界面', () => {
+    const state: DaemonState = {
+      pid: 123,
+      handshake: {
+        version: '0.1.0',
+        port: 52134,
+        token: 'secret-token',
+        startMode: 'safe',
+        skippedPlugins: [{ id: 'task-board', title: '任务看板' }],
+      },
+      status: 'running',
+    };
+
+    expect(buildHostStatus(state, true).skippedPlugins).toEqual([
+      { id: 'task-board', title: '任务看板' },
+    ]);
+  });
+
   it('第三参把阶段失败如实带出，默认兜底为 null', () => {
     const failure = {
       stage: '装插件' as const,

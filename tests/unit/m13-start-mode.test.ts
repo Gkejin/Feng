@@ -19,6 +19,11 @@ function makeTempDir(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix));
 }
 
+/** 测试插件的中文名：故意和编号大小写不同，能看出界面和原因句用的是中文名不是编号。 */
+function pluginTitle(id: string): string {
+  return `${id.toUpperCase()} 插件`;
+}
+
 interface FakePluginOptions {
   readonly id: string;
   readonly version?: string;
@@ -38,7 +43,7 @@ function makePlugin(pluginsDir: string, options: FakePluginOptions): PluginManif
         version: options.version ?? '0.1.0',
         fengApp: {
           id: options.id,
-          title: options.id,
+          title: pluginTitle(options.id),
           server: 'server/index.mjs',
           client: 'client/index.mjs',
           provides: [],
@@ -67,7 +72,7 @@ function makePlugin(pluginsDir: string, options: FakePluginOptions): PluginManif
   }
   return {
     id: options.id,
-    title: options.id,
+    title: pluginTitle(options.id),
     server: 'server/index.mjs',
     client: 'client/index.mjs',
     provides: [],
@@ -80,7 +85,7 @@ function makePlugin(pluginsDir: string, options: FakePluginOptions): PluginManif
 function makeManifests(ids: readonly string[]): PluginManifest[] {
   return ids.map((id) => ({
     id,
-    title: id,
+    title: pluginTitle(id),
     server: 'server/index.mjs',
     client: 'client/index.mjs',
     provides: [],
@@ -252,8 +257,8 @@ describe('selectStartPlugins', () => {
     });
     expect(selection.mode).toBe('last-good');
     expect(selection.manifests.map((manifest) => manifest.id)).toEqual(['settings', 'alpha']);
-    expect(selection.skippedPlugins).toEqual(['beta']);
-    expect(selection.skipReasons.join('\n')).toContain('beta');
+    expect(selection.skippedPlugins).toEqual([{ id: 'beta', title: 'BETA 插件' }]);
+    expect(selection.skipReasons.join('\n')).toContain('BETA 插件');
   });
 
   it('last-good 档：新加的插件也跳过', async () => {
@@ -280,7 +285,7 @@ describe('selectStartPlugins', () => {
       configPath,
     });
     expect(selection.manifests.map((manifest) => manifest.id)).toEqual(['settings', 'alpha']);
-    expect(selection.skippedPlugins).toEqual(['gamma']);
+    expect(selection.skippedPlugins).toEqual([{ id: 'gamma', title: 'GAMMA 插件' }]);
   });
 
   it('没有上次可用配置时，last-good 按安全模式装', async () => {
@@ -297,8 +302,12 @@ describe('selectStartPlugins', () => {
       configPath: lastGoodConfigPath(dataDir),
     });
     expect(selection.manifests.map((manifest) => manifest.id)).toEqual(['settings', 'ui-frame']);
-    expect(selection.skippedPlugins).toEqual(['alpha', 'beta']);
+    expect(selection.skippedPlugins).toEqual([
+      { id: 'alpha', title: 'ALPHA 插件' },
+      { id: 'beta', title: 'BETA 插件' },
+    ]);
     expect(selection.skipReasons[0]).toContain('没有读到上次可用配置');
+    expect(selection.skipReasons.join('\n')).toContain('ALPHA 插件');
   });
 
   it('配置内容读不出来（不是合法 JSON）时也按安全模式装', async () => {
@@ -334,7 +343,11 @@ describe('selectStartPlugins', () => {
     });
     expect(selection.mode).toBe('safe');
     expect(selection.manifests.map((manifest) => manifest.id)).toEqual(['settings', 'health']);
-    expect(selection.skippedPlugins).toEqual(['alpha', 'beta']);
+    expect(selection.skippedPlugins).toEqual([
+      { id: 'alpha', title: 'ALPHA 插件' },
+      { id: 'beta', title: 'BETA 插件' },
+    ]);
+    expect(selection.skipReasons.join('\n')).toContain('ALPHA 插件');
     expect(SAFE_MODE_PLUGIN_IDS).toEqual(['settings', 'ui-frame', 'health', 'butler']);
   });
 });
