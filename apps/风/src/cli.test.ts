@@ -1677,6 +1677,79 @@ describe('命令行挂任务中心', () => {
     });
   });
 
+  it('状态：已完成认作做完', async () => {
+    const bridge = fakeTaskBridge();
+    const code = await runWithTask(
+      { taskId: 't12', who: '小风' },
+      {
+        streamFn: () => streamOf(replyOf(['状态：已完成', '报告：改好了，测试过了'].join('\n'))),
+        taskBridge: bridge,
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
+    expect(bridge.calls[1]?.payload.input).toMatchObject({
+      taskId: 't12',
+      summary: '状态：已完成',
+    });
+  });
+
+  it('状态：完成也认作做完', async () => {
+    const bridge = fakeTaskBridge();
+    const code = await runWithTask(
+      { taskId: 't12', who: '小风' },
+      {
+        streamFn: () => streamOf(replyOf(['状态：完成', '报告：改好了，测试过了'].join('\n'))),
+        taskBridge: bridge,
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
+    expect(bridge.calls[1]?.payload.input).toMatchObject({
+      taskId: 't12',
+      summary: '状态：完成',
+    });
+  });
+
+  it('状态：未完成：原因认作没做完并带原因', async () => {
+    const bridge = fakeTaskBridge();
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () =>
+          streamOf(replyOf(['状态：未完成：没有权限改配置', '详情见会话记录'].join('\n'))),
+        taskBridge: bridge,
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'stuck']);
+    expect(bridge.calls[1]?.payload.input).toMatchObject({
+      taskId: 't12',
+      reason: '没有权限改配置',
+    });
+  });
+
+  it('状态后面是别的字照旧标卡住', async () => {
+    const bridge = fakeTaskBridge();
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () => streamOf(replyOf(['状态：知道', '详情见会话记录'].join('\n'))),
+        taskBridge: bridge,
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'stuck']);
+    expect(bridge.calls[1]?.payload.input).toMatchObject({
+      taskId: 't12',
+      reason: '状态：知道',
+    });
+  });
+
   it('没写状态行标卡住，原因附上回复前 200 字', async () => {
     const bridge = fakeTaskBridge();
     const reply =
