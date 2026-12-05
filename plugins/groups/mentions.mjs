@@ -2,7 +2,8 @@
  * M18 组播点名解析（纯函数）。
  *
  * members 里每个成员至少有编号、名字、状态、所在工作副本编号；这里只认文本里的
- * @all / @idle / @成员名或编号 / @worktree:<工作副本编号>，并把识别到的点名从正文里去掉。
+ * @all（同 @所有人 / @全部 / @全体）/ @idle / @成员名或编号（名字里的空格可以省掉，@ClaudeCode 等同 @Claude Code）/
+ * @worktree:<工作副本编号>，并把识别到的点名从正文里去掉。
  * 认不出的 @xxx 一律原样留在正文里，不抛错、不改派活规则。
  */
 
@@ -90,9 +91,14 @@ function equalsToken(left, right) {
   return text(left).toLowerCase() === text(right).toLowerCase();
 }
 
+/** 去掉所有空白再小写：「Claude Code」和「ClaudeCode」算同一个名字。 */
+function squashedToken(value) {
+  return text(value).replace(/\s+/gu, '').toLowerCase();
+}
+
 function idsForMention(raw, members) {
   const lower = raw.toLowerCase();
-  if (lower === 'all') {
+  if (['all', '所有人', '全部', '全体'].includes(lower)) {
     return members.filter((member) => member.status !== 'offline').map((member) => member.id);
   }
   if (lower === 'idle') {
@@ -109,8 +115,14 @@ function idsForMention(raw, members) {
       .map((member) => member.id);
     return matched.length > 0 ? matched : null;
   }
+  const squashedRaw = squashedToken(raw);
   const matched = members
-    .filter((member) => equalsToken(member.id, raw) || equalsToken(member.name, raw))
+    .filter(
+      (member) =>
+        equalsToken(member.id, raw) ||
+        equalsToken(member.name, raw) ||
+        (squashedRaw !== '' && squashedToken(member.name) === squashedRaw),
+    )
     .map((member) => member.id);
   return matched.length > 0 ? matched : null;
 }

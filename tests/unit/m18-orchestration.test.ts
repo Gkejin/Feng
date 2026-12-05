@@ -22,6 +22,30 @@ describe('M18 组播点名', () => {
     expect(result.text).toBe('请看一下');
   });
 
+  it('@所有人 / @全部 / @全体 等同 @all，跳过离线成员', () => {
+    for (const token of ['@所有人', '@全部', '@全体']) {
+      expect(resolveMentions(`${token} 请看一下`, members)).toMatchObject({
+        memberIds: ['m1', 'm2', 'm4'],
+        text: '请看一下',
+      });
+    }
+  });
+
+  it('@ClaudeCode 点到名字是「Claude Code」的成员', () => {
+    const spaced = [
+      { id: 'm5', name: 'Claude Code', status: '空闲', worktreeId: 'wt-5' },
+      { id: 'm6', name: 'Nova', status: '忙碌', worktreeId: 'wt-6' },
+    ];
+    expect(resolveMentions('@claudecode 看一下', spaced)).toMatchObject({
+      memberIds: ['m5'],
+      text: '看一下',
+    });
+    expect(resolveMentions('@ClaudeCode @Nova 看一下', spaced)).toMatchObject({
+      memberIds: ['m5', 'm6'],
+      text: '看一下',
+    });
+  });
+
   it('@idle 只要空闲成员', () => {
     const result = resolveMentions('@idle 回一下', members);
     expect(result.memberIds).toEqual(['m1', 'm4']);
