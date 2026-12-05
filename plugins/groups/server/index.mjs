@@ -71,6 +71,8 @@ const GROUPS_STATE_EVENT = 'groups/state';
 const GROUPS_PREVIEW_EVENT = 'groups/preview';
 const GROUPS_TIMELINE_EVENT = 'groups/timeline';
 const GROUPS_SESSION_DELETED_EVENT = 'groups/session-deleted';
+const DISPATCH_COMMAND_EVENT = 'dispatch/command';
+const DISPATCH_STATE_EVENT = 'dispatch/state';
 const ACP_COMMAND_EVENT = 'acp/command';
 const ACP_PAUSE_EVENT = 'acp/pause';
 const APPROVAL_DECISION_EVENT = 'approvals/decision';
@@ -88,6 +90,10 @@ const PLUGIN_ID = 'groups';
 const RUNNING_STALE_MS = 3 * 60 * 1000;
 /** 多久查一次超时：比清掉的时长密，清得及时，也不用每个事件都算一遍。 */
 const RUNNING_SWEEP_MS = 30 * 1000;
+/** 发话前等派活钉恢复点：3 秒没收到任何回帧就当派活不在，照常发。 */
+const CHECKPOINT_FIRST_TIMEOUT_MS = 3_000;
+/** 收到 pending 后等结果的上限：结果回来（含不在工作副本）马上发。 */
+const CHECKPOINT_RESULT_TIMEOUT_MS = 30_000;
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -114,6 +120,11 @@ export default async function apply(ctx, resources) {
   const runBars = new Map();
   /** 每个会话「在回话」最后一次有动静的时刻：超时兜底只看这里。 */
   const runningSeenAt = new Map();
+  /** 派活发恢复点命令 3 秒没回帧就当它不在，之后的话不再等；收到派活任何状态事件再恢复。 */
+  let checkpointAbsent = false;
+  /** 派活装好时会发一帧状态：没见过它出声就不等，免得没装派活时每句都白等 3 秒。 */
+  let dispatchSeen = false;
+  let checkpointSequence = 0;
 
   /** 还能接话的成员：在回话、且没被暂停。全群暂停时一个也没有。 */
   function acceptingMembers(sessionId) {
@@ -312,48 +323,135 @@ export default async function apply(ctx, resources) {
   }
 
   /**
+   * 等一帧派活状态回帧：到点没回就当没等到（null），监听和定时器当场收掉。
+   * 写法照 plugins/render-run/server/index.mjs 等 state.restore 那一段。
+   */
+  function waitCheckpointFrame(match, timeoutMs) {
+    return new Promise((resolveWait) => {
+      let finished = false;
+      let stop = null;
+      let timer = null;
+      const settle = (frame) => {
+        if (finished) return;
+        finished = true;
+        if (typeof stop === 'function') stop();
+        stop = null;
+        if (timer !== null) {
+          globalThis.clearTimeout(timer);
+          timer = null;
+        }
+        resolveWait(frame);
+      };
+      stop = ctx.on(DISPATCH_STATE_EVENT, (payload) => {
+        const frame = match(isRecord(payload) ? payload : {});
+        if (frame !== null) settle(frame);
+      });
+      timer = globalThis.setTimeout(() => settle(null), timeoutMs);
+    });
+  }
+
+  /**
+   * 发话前给这句钉恢复点：命令带 requestId，按它对齐派活状态回帧。
+   * 3 秒没收到任何回帧就当派活不在，之后不再等；回 pending 就再等结果最多 30 秒；
+   * 拿到恢复点编号记进这条 user 消息的 checkpoints[memberId]，存盘、推时间线。
+   */
+  async function collectCheckpoints(conversationId, memberIds, text, messageId) {
+    if (checkpointAbsent === true || messageId === '' || memberIds.length === 0) return;
+    await Promise.all(
+      memberIds.map(async (memberId) => {
+        const requestId = `checkpoint-${Date.now().toString(36)}-${(checkpointSequence += 1)}`;
+        const match = (payload) => {
+          const view = isRecord(payload['state']) ? payload['state'] : {};
+          const checkpoint = isRecord(view['checkpoint']) ? view['checkpoint'] : {};
+          return str(checkpoint['requestId']) === requestId ? checkpoint : null;
+        };
+        const first = waitCheckpointFrame(match, CHECKPOINT_FIRST_TIMEOUT_MS);
+        ctx.emit(DISPATCH_COMMAND_EVENT, {
+          type: DISPATCH_COMMAND_EVENT,
+          op: 'checkpointForMessage',
+          sessionId: memberSessionKey(conversationId, memberId),
+          memberId,
+          messageId,
+          label: `${text.slice(0, 16)}之前`,
+          requestId,
+        });
+        let frame = await first;
+        if (frame === null) {
+          checkpointAbsent = true;
+          return;
+        }
+        if (frame['pending'] === true) {
+          frame = await waitCheckpointFrame(match, CHECKPOINT_RESULT_TIMEOUT_MS);
+        }
+        if (frame === null) return;
+        const checkpointId = str(frame['checkpointId']);
+        if (checkpointId === '') return;
+        const message = state.messages.find((item) => item.id === messageId);
+        if (message === undefined) return;
+        if (!isRecord(message['checkpoints'])) message['checkpoints'] = {};
+        message['checkpoints'][memberId] = checkpointId;
+        emitTimeline(conversationId, [message]);
+      }),
+    );
+  }
+
+  /**
    * 一句话经 ACP 驱动交给成员：同一群会话里每个成员各一条成员会话，回复带着群会话号回来。
    * 分出去的会话里，成员头一回收到的话前面带上分出来之前的对话。
    * 会话「回到这句之前」收起过、这个成员还没补上上下文的：先关掉它那条旧会话重开，
    * 头一句话前面带上没收起的历史；带过一次就从名单里去掉。
    */
   function promptMembers(conversationId, memberIds, text, messageId = '') {
-    const session =
-      sessions.get(conversationId) ?? state.sessions.find((item) => item.id === conversationId);
-    const labelOf = (id) => memberLabelOf(state, id);
-    const pending = Array.isArray(session?.rewindPending) ? session.rewindPending : [];
-    // 这次要补上下文的成员：名单里、这次也要发给它。
-    const rewinding = new Set(pending.filter((id) => memberIds.includes(id)));
-    for (const memberId of memberIds) {
-      const sessionId = memberSessionKey(conversationId, memberId);
-      const schedulerServers = schedulerMcpServersFor(conversationId, memberId, sessionId);
-      const afterRound = lastRound(state, conversationId, memberId);
-      const needsRewind = rewinding.has(memberId);
-      // 驱动按收到的顺序处理：先关掉旧会话，这句就从新会话开头接上。
-      if (needsRewind) {
-        emitAcp('close', { memberId, sessionId, conversationId });
+    const sendToMembers = () => {
+      const session =
+        sessions.get(conversationId) ?? state.sessions.find((item) => item.id === conversationId);
+      const labelOf = (id) => memberLabelOf(state, id);
+      const pending = Array.isArray(session?.rewindPending) ? session.rewindPending : [];
+      // 这次要补上下文的成员：名单里、这次也要发给它。
+      const rewinding = new Set(pending.filter((id) => memberIds.includes(id)));
+      for (const memberId of memberIds) {
+        const sessionId = memberSessionKey(conversationId, memberId);
+        const schedulerServers = schedulerMcpServersFor(conversationId, memberId, sessionId);
+        const afterRound = lastRound(state, conversationId, memberId);
+        const needsRewind = rewinding.has(memberId);
+        // 驱动按收到的顺序处理：先关掉旧会话，这句就从新会话开头接上。
+        if (needsRewind) {
+          emitAcp('close', { memberId, sessionId, conversationId });
+        }
+        const said = needsRewind
+          ? withRewindContext(state, conversationId, text, labelOf, str(messageId))
+          : withForkContext(state, conversationId, memberId, text, labelOf);
+        // 这位成员在这条群会话里还没回过话，就是新对话：第一条换成记忆插件拼好的那段。
+        const firstText = afterRound === 0 ? firstMessageFor(conversationId, memberId, said) : null;
+        // 能否动只由 driver 判断；暂停时它会把这条 prompt 按顺序存起来。
+        emitAcp('prompt', {
+          memberId,
+          sessionId,
+          conversationId,
+          afterRound,
+          text: said,
+          ...(firstText === null ? {} : { firstText }),
+          ...(schedulerServers.length > 0 ? { mcpServers: schedulerServers } : {}),
+        });
       }
-      const said = needsRewind
-        ? withRewindContext(state, conversationId, text, labelOf, str(messageId))
-        : withForkContext(state, conversationId, memberId, text, labelOf);
-      // 这位成员在这条群会话里还没回过话，就是新对话：第一条换成记忆插件拼好的那段。
-      const firstText = afterRound === 0 ? firstMessageFor(conversationId, memberId, said) : null;
-      // 能否动只由 driver 判断；暂停时它会把这条 prompt 按顺序存起来。
-      emitAcp('prompt', {
-        memberId,
-        sessionId,
-        conversationId,
-        afterRound,
-        text: said,
-        ...(firstText === null ? {} : { firstText }),
-        ...(schedulerServers.length > 0 ? { mcpServers: schedulerServers } : {}),
-      });
+      if (rewinding.size > 0 && session !== undefined) {
+        session.rewindPending = pending.filter((id) => !rewinding.has(id));
+        // 名单用过就落盘，别让重开应用后再补一遍同样的历史。
+        persistence.sync(state);
+      }
+    };
+    // 派活发过状态才等它钉恢复点；没见它出声、或上次等超时记着它不在，照常直接发。
+    if (
+      dispatchSeen === false ||
+      checkpointAbsent === true ||
+      messageId === '' ||
+      memberIds.length === 0
+    ) {
+      sendToMembers();
+      return;
     }
-    if (rewinding.size > 0 && session !== undefined) {
-      session.rewindPending = pending.filter((id) => !rewinding.has(id));
-      // 名单用过就落盘，别让重开应用后再补一遍同样的历史。
-      persistence.sync(state);
-    }
+    // 发话前先钉恢复点；结果记在这条消息上，等完再发。
+    void collectCheckpoints(conversationId, memberIds, text, messageId).then(sendToMembers);
   }
 
   /**
@@ -411,7 +509,7 @@ export default async function apply(ctx, resources) {
       return '';
     }
     sessions.set(sent.session.id, sent.session);
-    promptMembers(sent.session.id, sent.memberIds, sent.text, sent.message.id);
+    void promptMembers(sent.session.id, sent.memberIds, sent.text, sent.message.id);
     emitTimeline(sent.session.id, [sent.message]);
     touchRunning(sent.session.id);
     return sent.session.id;
@@ -915,7 +1013,7 @@ export default async function apply(ctx, resources) {
       if (sent === null) {
         return;
       }
-      promptMembers(
+      void promptMembers(
         sent.session.id,
         sent.memberIds,
         `我没有批准「${title}」。理由：${reason}`,
@@ -1050,6 +1148,12 @@ export default async function apply(ctx, resources) {
       });
     });
 
+    const stopDispatchState = ctx.on(DISPATCH_STATE_EVENT, () => {
+      // 派活发来任何状态事件就说明它还在：下句话恢复发话前等恢复点。
+      dispatchSeen = true;
+      checkpointAbsent = false;
+    });
+
     const stopMembers = ctx.on(MEMBER_REGISTRY_STATE_EVENT, (payload) => {
       const record = isRecord(payload) ? payload : {};
       rememberMembers(record['members']);
@@ -1069,6 +1173,7 @@ export default async function apply(ctx, resources) {
       stopSessionEnv?.();
       stopCompaction?.();
       stopRenderRun?.();
+      stopDispatchState?.();
       stopMembers?.();
     };
   }, 'groups:events');
