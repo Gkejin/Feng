@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { MODEL_SERVICES_SETTING_KEY, parseModelServices } from '@feng/contracts';
+import {
+  KNOWLEDGE_EMBEDDING_SETTING_KEY,
+  MODEL_SERVICES_SETTING_KEY,
+  parseModelServices,
+} from '@feng/contracts';
 
 const serverUrl = new URL('../../plugins/model-services/server/index.mjs', import.meta.url).href;
 const { default: applyPlugin, buildModelListRequest } = (await import(serverUrl)) as {
@@ -287,6 +291,27 @@ describe('model-services 插件后端', () => {
     expect(newest).toMatchObject({ name: 'DeepSeek', secretRef: 2 });
     expect(rows.some((row) => row['id'] === newest?.['id'])).toBe(true);
     expect(harness.settings.values[MODEL_SERVICES_SETTING_KEY]).toBeDefined();
+  });
+
+  it('知识问答选了 Anthropic 的服务：回绝并说清换哪种模型', async () => {
+    const harness = await makeHarness();
+    const saved = await harness.service.save({
+      name: 'Anthropic',
+      type: 'anthropic',
+      baseUrl: 'https://api.anthropic.com',
+      models: ['claude-sonnet'],
+      enabled: true,
+    });
+    const rows = saved['services'] as Record<string, unknown>[];
+    const choice = `${String(rows[0]?.['id'])}/claude-sonnet`;
+    const error = await harness.service.choose('knowledge', choice).then(
+      () => '',
+      (reason: unknown) => String(reason),
+    );
+    expect(error).toContain('embedding 或 bge');
+    expect(error).not.toContain('向量');
+    expect(error).not.toContain('嵌入模型');
+    expect(harness.settings.values[KNOWLEDGE_EMBEDDING_SETTING_KEY]).toBeUndefined();
   });
 
   it('插件不提供 setKey：新密钥只走外壳专用通道', async () => {

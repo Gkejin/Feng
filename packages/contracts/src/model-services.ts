@@ -277,7 +277,7 @@ export function embeddingsFrom(body: unknown, expected: number): number[][] | nu
 /** 算向量失败时的人话：按状态码分，不回显服务商原文。 */
 export function embeddingFailure(status: number): string {
   if (status === 400 || status === 404)
-    return '这个模型算不了向量，换一个名字里带 embedding 或 bge 的';
+    return '这个模型不能用来按意思找，换一个名字里带 embedding 或 bge 的';
   return modelListFailure(status);
 }
 

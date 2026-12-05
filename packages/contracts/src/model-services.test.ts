@@ -140,7 +140,8 @@ describe('按意思找算向量', () => {
     ]);
     expect(embeddingsFrom(body, 3)).toBeNull();
     expect(embeddingsFrom({ data: [{ index: 0, embedding: ['x'] }] }, 1)).toBeNull();
-    expect(embeddingFailure(404)).toContain('算不了向量');
+    expect(embeddingFailure(404)).toContain('不能用来按意思找');
+    expect(embeddingFailure(400)).not.toContain('向量');
     expect(embeddingFailure(401)).toContain('密钥不对');
   });
 });

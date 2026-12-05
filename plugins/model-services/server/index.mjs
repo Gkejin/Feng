@@ -258,7 +258,9 @@ async function chooseModel(deps, payload) {
     resolved !== null &&
     resolved.service.type !== 'openai-compatible'
   ) {
-    throw new Error('Anthropic 没有算向量的接口，按意思找要选 OpenAI 兼容服务里的嵌入模型');
+    throw new Error(
+      'Anthropic 的模型不能用来按意思找，要选 OpenAI 兼容服务里名字带 embedding 或 bge 的模型',
+    );
   }
   const key =
     target === 'butler'
