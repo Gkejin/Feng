@@ -647,7 +647,7 @@ export function createPortableUpdateService(deps: PortableUpdateDeps): PortableU
     if (deps.mode() === 'manual') {
       return update({
         phase: 'idle',
-        message: `有新版 ${describeBuild(manifest)}，点「更新到 ${manifest.version}」开始准备`,
+        message: `有新版 ${describeBuild(manifest)}：点「更新到 ${manifest.version}」先在后台备好，备好后重启风就换上`,
       });
     }
     if (!manual && failed !== null && sameBuild(failed, manifest)) {

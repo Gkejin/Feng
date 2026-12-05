@@ -1132,7 +1132,7 @@ function onShellEvent(event: PluginEvent): void {
     // 出新版要跑一阵，出好、没出成都弹一条，人不在窗口前也知道；开始出只上提示条。
     if (event.kind === 'self_release_done' || event.kind === 'self_release_failed') {
       notifier.notify({
-        title: event.kind === 'self_release_done' ? '风的新版出好了' : '没能出风的新版',
+        title: event.kind === 'self_release_done' ? '风做好了新版' : '风没能做成新版',
         body: event.message,
         taskComplete: true,
         background: mainWindow === null || mainWindow.isDestroyed() || !mainWindow.isFocused(),

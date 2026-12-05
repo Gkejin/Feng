@@ -63,7 +63,7 @@ describe('认 Feng 的源码、读出发布的记录', () => {
     expect(failedStepOf(e2e.join('\n'))).toBe('端到端测试没过：审批卡 浅色 1280、S13：三段选择');
     expect(failedStepOf('== electron-builder 出程序\n出错了')).toBe('打包程序没过');
     expect(failedStepOf('== 新加的一步\n')).toBe('「新加的一步」这一步没过');
-    expect(failedStepOf('npx 不是内部或外部命令')).toBe('没跑起来，看记录');
+    expect(failedStepOf('npx 不是内部或外部命令')).toBe('没跑起来');
   });
 
   it('记录文件名按时间排得开', () => {
@@ -144,11 +144,11 @@ describe('改动并回去以后排队出新版', () => {
     expect(h.release.view()).toMatchObject({ status: 'done', version: '0.1.2', failedStep: '' });
     expect(h.notices.at(-1)).toEqual({
       kind: 'self_release_done',
-      message: '新版 0.1.2 出好了，到设置的「关于与更新」点「重启完成更新」换上',
+      message: '风做好了新版 0.1.2，到设置的「关于与更新」点「重启完成更新」换上',
     });
     expect(h.notes.map((note) => note.text)).toEqual([
       '改动并回去了，开始出新版',
-      '新版 0.1.2 出好了',
+      '风做好了新版 0.1.2',
     ]);
     expect(JSON.parse(h.saved())).toMatchObject({ repoPath: 'D:/Feng', view: { status: 'done' } });
   });
@@ -208,7 +208,7 @@ describe('改动并回去以后排队出新版', () => {
     await h.tick();
     expect(h.release.view()).toMatchObject({ status: 'failed', failedStep: '打包验收没过' });
     expect(h.notices.at(-1)?.kind).toBe('self_release_failed');
-    expect(h.notes.at(-1)?.text).toBe('没能出新版：打包验收没过');
+    expect(h.notes.at(-1)?.text).toBe('风没能做成新版：打包验收没过');
   });
 
   it('退出码是 0、记录里也没写没出成：清单读不出、缺版本号、不是这次打的，各自说清', async () => {
@@ -276,7 +276,7 @@ describe('改动并回去以后排队出新版', () => {
     await h.release.restore();
     expect(h.release.view()).toMatchObject({
       status: 'failed',
-      failedStep: '出到一半风被关掉了，点「再出一次」重新出',
+      failedStep: '做到一半风被关掉了',
     });
     expect(h.release.retry()).toBe(true);
     expect(h.runs[0]?.repo).toBe('D:/Feng');

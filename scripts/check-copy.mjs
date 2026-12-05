@@ -142,6 +142,7 @@ export const RETIRED_NAMES = Object.freeze({
   放附件: '添加附件',
   可回退: '可撤回',
   从这句分出去: '从这句分出新对话',
+  再出一次: '再做一次',
 });
 
 const ALIAS_LIST = /(aliases|keywords)\s*:\s*\[/;

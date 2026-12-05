@@ -70,7 +70,7 @@ function nameOf(table, text) {
 
 /**
  * 从记录里找卡在哪一步，用日常话说：哪个阶段（整轮检查里再细到哪一项）没过；
- * 端到端没过的再带上最多三条用例名。找不到就说「没跑起来」，让人看记录。
+ * 端到端没过的再带上最多三条用例名。找不到就说「没跑起来」。
  */
 export function failedStepOf(log) {
   const lines = String(log ?? '').split(/\r?\n/u);
@@ -82,7 +82,7 @@ export function failedStepOf(log) {
       phase = line.slice(3).trim();
     }
   });
-  if (phaseAt === -1) return '没跑起来，看记录';
+  if (phaseAt === -1) return '没跑起来';
   let step = nameOf(PHASES, phase) ?? `「${phase}」这一步`;
   if (step === '整轮检查') {
     for (let index = lines.length - 1; index > phaseAt; index -= 1) {
@@ -182,9 +182,9 @@ export function createSelfRelease(deps) {
       const builtAt = Date.parse(typeof release?.builtAt === 'string' ? release.builtAt : '');
       if (version !== '' && builtAt >= startedAt) {
         view = { ...view, status: 'done', finishedAt, version };
-        const text = `新版 ${version} 出好了，到设置的「关于与更新」点「重启完成更新」换上`;
+        const text = `风做好了新版 ${version}，到设置的「关于与更新」点「重启完成更新」换上`;
         deps.emitNotice('self_release_done', text);
-        deps.note(taskIds, `新版 ${version} 出好了`);
+        deps.note(taskIds, `风做好了新版 ${version}`);
       } else {
         const log = await deps.readText(logFile).catch(() => '');
         // 记录里写了「没出成」就照记录说卡在哪；没写却也没有新清单，直说清单的毛病，不拿最后一个阶段充数。
@@ -198,8 +198,10 @@ export function createSelfRelease(deps) {
                 : '跑完了，可「发布」里的更新清单不是这次打的'
               : failedStepOf(log);
         view = { ...view, status: 'failed', finishedAt, failedStep };
-        deps.emitNotice('self_release_failed', `没能出新版：${failedStep}`, [`记录在 ${logFile}`]);
-        deps.note(taskIds, `没能出新版：${failedStep}`);
+        deps.emitNotice('self_release_failed', `风没能做成新版：${failedStep}`, [
+          `日志在 ${logFile}`,
+        ]);
+        deps.note(taskIds, `风没能做成新版：${failedStep}`);
       }
       const next = pending;
       pending = null;
@@ -225,7 +227,7 @@ export function createSelfRelease(deps) {
             ...view,
             status: 'failed',
             finishedAt: deps.now(),
-            failedStep: '出到一半风被关掉了，点「再出一次」重新出',
+            failedStep: '做到一半风被关掉了',
             queued: false,
           };
           publish();
@@ -247,7 +249,7 @@ export function createSelfRelease(deps) {
         };
         view = { ...view, queued: true };
         publish();
-        deps.note(taskIds, '改动并回去了，正在出的那版出完再出一次');
+        deps.note(taskIds, '改动并回去了，正在出的那版出完再做一次');
         return 'queued';
       }
       start(repo, taskIds);
