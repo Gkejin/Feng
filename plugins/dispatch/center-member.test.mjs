@@ -5,6 +5,10 @@ import { createCenterService } from '../task-board/center-service.mjs';
 import { wireCenterDispatcher } from './center-wiring.mjs';
 
 const SCHEDULER = { role: 'scheduler', memberId: 'main-brain' };
+/** 充足内存：选成员单测不随本机可用内存起伏。 */
+const PLENTY_MEMORY_BYTES = 8 * 1024 ** 3;
+/** 低内存：够不着系统预留，内存闸门该把会话全拦下。 */
+const LOW_MEMORY_BYTES = 0.5 * 1024 ** 3;
 
 /** 规则里 Marvis 排第一、Claude 第二、风最后：不划候选时先派的不是风。 */
 function rules({ order = ['marvis', 'claude', 'feng'] } = {}) {
@@ -19,7 +23,11 @@ function rules({ order = ['marvis', 'claude', 'feng'] } = {}) {
 }
 
 /** 一套够领活起会话的派活：本机名单给 available，规则照真派活规则算。 */
-function harness({ available = ['marvis', 'claude', 'feng'], config = rules() } = {}) {
+function harness({
+  available = ['marvis', 'claude', 'feng'],
+  config = rules(),
+  freemem = PLENTY_MEMORY_BYTES,
+} = {}) {
   const started = [];
   const center = createCenterService({ now: () => 1_000 });
   const registry = {
@@ -42,6 +50,7 @@ function harness({ available = ['marvis', 'claude', 'feng'], config = rules() } 
       preflight: (request, running) => preflightDispatch(config, request, running),
     }),
     runningCountsByMember: () => ({}),
+    freemem,
     limitOf: () => 2,
     duty: () => ({}),
     resting: () => false,
@@ -130,5 +139,15 @@ describe('自动挑成员时按活的类型划候选', () => {
       },
     });
     expect(started).toEqual(['marvis']);
+  });
+
+  it('本机可用内存不足时内存闸门拦下，不起会话', async () => {
+    const { started } = await whoTakes({
+      title: '改丙',
+      goal: '丙能用',
+      fields: { taskType: '代码' },
+      env: { freemem: LOW_MEMORY_BYTES },
+    });
+    expect(started).toEqual([]);
   });
 });

@@ -125,7 +125,7 @@ export function memorySlots(freeBytes) {
 /**
  * 成员还剩几个空位：在休息的一个都不给，否则上限减去在跑的；
  * 可用内存不够再按内存闸门收（取二者小者），原因经 log 记一行（同一句 10 分钟内不重复）。
- * 可用内存默认取 os.freemem，测试可注入 freemem、log、now。
+ * 可用内存默认取 os.freemem，可从外面注入函数或字节数，测试还可注入 log、now。
  */
 export function freeSlotsOf(
   memberId,
@@ -133,7 +133,7 @@ export function freeSlotsOf(
 ) {
   if (resting?.(memberId) === true) return 0;
   const quotaSlots = Number(limitOf(memberId)) - (runningCountsByMember()[memberId] ?? 0);
-  const freeBytes = typeof readFree === 'function' ? readFree() : freemem();
+  const freeBytes = typeof readFree === 'function' ? readFree() : (readFree ?? freemem());
   const byMemory = memorySlots(freeBytes);
   const slots = Math.min(quotaSlots, byMemory);
   if (byMemory < quotaSlots) {
@@ -154,7 +154,8 @@ export function freeSlotsOf(
 
 /**
  * deps：ctx、resources、startAndPrompt(config, prompt)、emitAcp(op, payload)、emitWorktree(op, payload)、promptCheckpoint({ taskId, memberId, worktreePath })、
- * dispatchRulesService()、runningCountsByMember()、limitOf(memberId)、duty()、resting(memberId)、paused()、log(text)。
+ * dispatchRulesService()、runningCountsByMember()、limitOf(memberId)、duty()、resting(memberId)、paused()、log(text)、
+ * freemem()（可用内存字节数，默认读 os.freemem，测试可注入函数或字节数）。
  * duty() 是外壳交来的在岗表（休息中的也标成不在岗），resting(memberId) 说它此刻在不在休息，labelOf(memberId) 给成员的名字。
  */
 export function wireCenterDispatcher(deps) {
