@@ -20,8 +20,8 @@ function LineCount({ item }: { item: WorktreeUndoItem }) {
       className="side-change-count"
       aria-label={`加 ${item.added ?? 0} 行，删 ${item.removed ?? 0} 行`}
     >
-      <span className="side-change-add">+{item.added ?? 0}</span>
-      <span className="side-change-del">−{item.removed ?? 0}</span>
+      <span className="side-change-add">+{item.added ?? 0} 行</span>
+      <span className="side-change-del">−{item.removed ?? 0} 行</span>
     </span>
   );
 }
@@ -50,7 +50,19 @@ export function ChangesSection() {
   const changes = visibleChanges(items);
   // 撤回中心是能单独关的插件：关着时命令没人接，右栏只说一句，不报错也不弹窗。
   const open = () => {
-    setNotice(runtime.runCommand('undo-center.open') ? '' : '撤回中心关着');
+    setNotice(
+      runtime.runCommand('undo-center.open')
+        ? ''
+        : '没能打开撤回中心：撤回中心插件关着。到设置「插件」里打开它后再试',
+    );
+  };
+  /** 一行的读屏名和悬停提示：去撤回中心看哪个文件，带上增删几行。 */
+  const nameOf = (item: WorktreeUndoItem): string => {
+    const count =
+      item.added === undefined && item.removed === undefined
+        ? ''
+        : `（加 ${item.added ?? 0} 行，删 ${item.removed ?? 0} 行）`;
+    return `在撤回中心看 ${item.label} 的改动${count}`;
   };
   return (
     <section className="side-group" aria-label="改动文件" data-kind="side-changes">
@@ -60,12 +72,18 @@ export function ChangesSection() {
       </h3>
       {notice !== '' ? <p className="side-empty">{notice}</p> : null}
       {changes.length === 0 ? (
-        <p className="side-empty">这次会话还没有改动文件</p>
+        <p className="side-empty">这次对话还没有改动文件，成员改了文件会列在这里</p>
       ) : (
         <ul className="side-list">
           {changes.slice(0, CHANGES_SHOWN).map((item) => (
             <li key={item.id}>
-              <button type="button" className="side-change" title={item.path} onClick={open}>
+              <button
+                type="button"
+                className="side-change"
+                title={nameOf(item)}
+                aria-label={nameOf(item)}
+                onClick={open}
+              >
                 <span className="side-change-label">{item.label}</span>
                 <LineCount item={item} />
               </button>
@@ -74,7 +92,7 @@ export function ChangesSection() {
           {changes.length > CHANGES_SHOWN && (
             <li>
               <button type="button" className="side-more" onClick={open}>
-                在撤回中心看全部 {changes.length} 条
+                在撤回中心看全部 {changes.length} 个文件
               </button>
             </li>
           )}

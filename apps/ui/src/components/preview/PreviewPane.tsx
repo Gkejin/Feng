@@ -29,6 +29,12 @@ import './preview.css';
 const PROGRESS_AFTER_MS = 300;
 const SLOW_AFTER_MS = 1000;
 
+/** 最近看过的列表主文字用文件名（路径最后一段），完整路径放悬停提示。 */
+function fileNameOf(path: string): string {
+  const parts = path.split(/[\\/]/u).filter((part) => part !== '');
+  return parts[parts.length - 1] ?? path;
+}
+
 export function PreviewPane({ mode }: { readonly mode: 'rail' | 'overlay' }) {
   const open = usePreview((state) => state.open);
   const status = usePreview((state) => state.status);
@@ -237,6 +243,7 @@ export function PreviewPane({ mode }: { readonly mode: 'rail' | 'overlay' }) {
             type="button"
             className="preview-recents"
             aria-label="最近看过的"
+            title="最近看过的"
             aria-haspopup="menu"
             aria-expanded={recentsOpen}
             data-kind="preview-recents"
@@ -282,7 +289,9 @@ export function PreviewPane({ mode }: { readonly mode: 'rail' | 'overlay' }) {
                     }
                     small
                   />
-                  {middleEllipsis(entry.path, 52)}
+                  {entry.kind === 'app'
+                    ? middleEllipsis(entry.path, 52)
+                    : middleEllipsis(fileNameOf(entry.path), 52)}
                 </button>
               </li>
             ))}
@@ -304,8 +313,8 @@ export function PreviewPane({ mode }: { readonly mode: 'rail' | 'overlay' }) {
           <button
             type="button"
             className="icon-btn"
-            aria-label="用默认程序打开"
-            title="用默认程序打开"
+            aria-label={missing ? '找不到这个文件，打不开' : '用默认程序打开'}
+            title={missing ? '找不到这个文件，打不开' : '用默认程序打开'}
             aria-disabled={missing ? true : undefined}
             data-kind="preview-default-open"
             onClick={() => {
@@ -325,8 +334,8 @@ export function PreviewPane({ mode }: { readonly mode: 'rail' | 'overlay' }) {
             <button
               type="button"
               className="icon-btn"
-              aria-label="关上预览"
-              title="关上预览"
+              aria-label="关闭预览"
+              title="关闭预览"
               onClick={closePreview}
             >
               <Icon name="x" small />
@@ -341,19 +350,16 @@ export function PreviewPane({ mode }: { readonly mode: 'rail' | 'overlay' }) {
           <div className="preview-failure" data-kind="preview-failure">
             <p className="preview-failure-title">{failure.title}</p>
             {failure.reason === 'missing' ? (
-              <p
-                className="preview-failure-message"
-                data-kind="preview-failure-path"
-                title={failure.message}
-              >
-                {middleEllipsisKeepTail(failure.message, 48)}
-              </p>
-            ) : (
-              failure.message !== '' && (
-                <p className="preview-failure-message" title={failure.message}>
-                  {middleEllipsisKeepTail(failure.message, 48)}
+              <>
+                <p className="preview-failure-message">
+                  没能打开：找不到这个文件，可能被挪走、改名或删掉了。确认它还在，再点「重试」
                 </p>
-              )
+                <p className="preview-failure-message" data-kind="preview-failure-path">
+                  {failure.message}
+                </p>
+              </>
+            ) : (
+              failure.message !== '' && <p className="preview-failure-message">{failure.message}</p>
             )}
             <p className="preview-failure-actions">
               <button type="button" className="btn" onClick={refreshPreview}>
@@ -361,7 +367,7 @@ export function PreviewPane({ mode }: { readonly mode: 'rail' | 'overlay' }) {
               </button>
               {failure.reason !== 'missing' && (
                 <button type="button" className="link-btn" onClick={openPreviewWithDefaultApp}>
-                  用默认程序打开
+                  改用系统默认程序打开
                 </button>
               )}
             </p>

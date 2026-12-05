@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import type { HealthLevel, HealthRowView, HealthUiState } from '../../host/contracts/health';
-import { clock } from '../../host/kit/format';
+import { clock, elapsed } from '../../host/kit/format';
 import { Icon } from '../../host/kit/icons';
 
 import {
+  failedText,
   headMeta,
   levelOf,
   nextAction,
@@ -53,13 +54,7 @@ function openLogs(): void {
 function rawText(state: HealthUiState): string {
   const report = state.report;
   if (report === null) return state.error === '' ? '还没有体检结果' : state.error;
-  const lines = [
-    '检查时刻：' +
-      clock(report.checkedAt) +
-      '，用时 ' +
-      (report.durationMs / 1000).toFixed(1) +
-      ' 秒',
-  ];
+  const lines = ['检查时间：' + clock(report.checkedAt) + '，用时 ' + elapsed(report.durationMs)];
   for (const row of report.rows) {
     lines.push(row.label + '（' + LEVEL_TEXT[row.level] + '）：' + row.status + '。' + row.line);
     for (const check of row.checks) {
@@ -128,6 +123,7 @@ function HealthRowLine({
         <button
           type="button"
           className="link-btn health-row-action"
+          aria-label={action.label + '（' + row.label + '）'}
           aria-expanded={action.kind === 'install' ? help : undefined}
           onClick={run}
         >
@@ -136,7 +132,7 @@ function HealthRowLine({
       ) : null}
       {help ? (
         <p className="health-row-help" role="status">
-          {row.fix ?? '装好以后点「重新检测」。'}
+          {row.fix ?? '装好以后点「重新检查」。'}
         </p>
       ) : null}
     </div>
@@ -178,9 +174,9 @@ export function HealthCard({
 }) {
   const report = state.report;
   const rows = report === null ? [] : sortRows(report.rows);
-  let summary = '还没查';
+  let summary = '还没体检，点「重新检查」开始';
   if (state.phase === 'failed') {
-    summary = '没能做完体检：' + (state.error === '' ? '原因不明' : state.error);
+    summary = failedText(state.error) + '。点「重新检查」再试，或点「问风怎么处理」';
   } else if (state.phase === 'checking') {
     summary = headMeta(state);
   } else if (report !== null) {
@@ -194,12 +190,12 @@ export function HealthCard({
       return tone === 'bad' || tone === 'warn';
     });
   return (
-    <section className="health-card" data-kind="health-card" aria-label="本地体检">
+    <section className="health-card" data-kind="health-card" aria-label="体检">
       <header className="health-head">
         <span className="health-head-icon" aria-hidden="true">
           <Icon name="shieldCheck" />
         </span>
-        <strong className="health-head-title">本地体检</strong>
+        <strong className="health-head-title">体检</strong>
         <span className="health-head-meta">{headMeta(state)}</span>
         <button
           type="button"
@@ -207,7 +203,7 @@ export function HealthCard({
           data-kind="health-recheck"
           onClick={onRecheck}
         >
-          重新检测
+          重新检查
         </button>
       </header>
       <p className="health-summary" data-kind="health-summary">
@@ -219,7 +215,9 @@ export function HealthCard({
           <HealthRowLine key={row.id} row={row} onRecheck={onRecheck} />
         ))}
         {state.phase !== 'checking' && rows.length === 0 ? (
-          <div className="health-row health-empty">还没登记成员</div>
+          <div className="health-row health-empty">
+            还没有能体检的成员：到设置「成员」里添加并打开，会显示在这里
+          </div>
         ) : null}
       </div>
       <footer className="health-footer">

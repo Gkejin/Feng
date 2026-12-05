@@ -17,21 +17,20 @@ const STATUS_TEXT: Readonly<Record<Exclude<GeminiLink, 'connected'>, string>> = 
   checking: '正在看 Chrome 扩展连没连上…',
   never: '还没检测到 Chrome 扩展，按下面的步骤装一次就能开始用。',
   disconnected:
-    '暂时没连上 Chrome 扩展，请确认 Chrome 已打开且扩展没有被关掉，然后点「重新检查」试试。',
+    '没能连上 Chrome 扩展：没找到在运行的扩展。确认 Chrome 开着、扩展已打开，再点「重新检查」。',
   'not-logged-in':
     'Chrome 里还没登录 Gemini 网页版，请打开 gemini.google.com 登录你的谷歌账号，登好后会自动恢复。',
-  'page-error': 'Gemini 网页版页面出了点问题，请切回 Chrome 刷新一下页面，确认能正常聊天后再试。',
-  'port-busy': '风要用的本机连接被别的程序占着，扩展暂时连不上；关掉那个程序后点「重新检查」试试。',
+  'page-error':
+    '没能用上 Gemini 网页版：网页没加载好或要重新验证。切回 Chrome 刷新一下页面，确认能正常聊天后再试。',
+  'port-busy':
+    '没能连上 Chrome 扩展：要用的端口被别的程序占着（多半是别的 AI 工具带起的 Gemini 连接）。关掉那个工具再点「重新检查」。',
 };
 
-/** 连上了再按谁连着说：别的 AI 客户端带起的连接器连着时，关掉风也不断。出问题时只报问题。 */
+/** 连上了只说连上；别的 AI 工具带起的连接器连着时补一句，关掉风也不断。出问题时只报问题。 */
 function statusText(link: GeminiLink, host: string): string {
   if (link !== 'connected') return STATUS_TEXT[link];
-  if (host === 'feng') {
-    return '已连上 Chrome 里的 Gemini 网页版（现在由风连着），可以直接提问和做深度研究。';
-  }
   if (host === 'connector') {
-    return '已连上 Chrome 里的 Gemini 网页版（现在由别的 AI 客户端带起的连接器连着），可以直接提问和做深度研究，关掉风也不会断。';
+    return '已连上 Chrome 里的 Gemini 网页版（正由别的 AI 工具连着），可以直接提问和做深度研究，关掉风也不会断。';
   }
   return '已连上 Chrome 里的 Gemini 网页版，可以直接提问和做深度研究。';
 }
@@ -80,7 +79,7 @@ function InstallSteps() {
       </li>
       <li>
         <span>
-          选完就装好了，稍等几秒会自动连上，不用再设置；平时保持「开发者模式」开着，风以后换版也不用重装扩展。
+          选完就装好了，稍等几秒会自动连上，不用再设置；平时保持「开发者模式」开着，风以后更新到新版也不用重装扩展。
         </span>
       </li>
     </ol>
@@ -107,12 +106,12 @@ function ConfigBox({
         <span className="gb-config-label" id={labelId}>
           {label}
         </span>
-        {/* 两个按钮字一样，读屏靠描述分清是哪一份。 */}
+        {/* 两个按钮字一样，读屏名带上是哪一份。 */}
         <button
           type="button"
           className="gb-btn"
           data-testid={'gb-copy-' + kind}
-          aria-describedby={labelId}
+          aria-label={(state.copied === kind ? '已复制' : '复制配置') + '（' + label + '）'}
           disabled={text === ''}
           onClick={() => void copyClientConfig(kind)}
         >
@@ -130,7 +129,7 @@ function ConfigBox({
         tabIndex={0}
         onFocus={(event) => window.getSelection()?.selectAllChildren(event.currentTarget)}
       >
-        {text === '' ? '正在读取连接器位置…' : text}
+        {text === '' ? '正在准备配置内容…' : text}
       </pre>
       {hint === undefined ? null : <p className="gb-config-hint">{hint}</p>}
     </div>
@@ -150,8 +149,8 @@ function ClientSetup() {
       <summary>给别的 AI 客户端接上（可选）</summary>
       <p className="gb-fold-lead">
         只在风里用的不用管这一块。平时还用 Claude Code、Codex 这类别的 AI 客户端、想在里面直接问
-        Gemini 网页版的，把风自带的连接器登记进它的 MCP
-        配置（客户端用来接外部工具的配置），客户端一开就会带起连接器，风关着也能用。
+        Gemini
+        网页版的，把风自带的连接器登记进它的外部工具配置（MCP），客户端一开就会带起连接器，风关着也能用。
       </p>
       <ol className="gb-steps">
         <li>
@@ -160,20 +159,22 @@ function ClientSetup() {
           </span>
         </li>
         <li>
-          <span>复制下面对应的配置，贴进那个客户端的 MCP 配置：</span>
+          <span>复制下面对应的配置，贴进那个客户端的外部工具配置（MCP）：</span>
           <ConfigBox
             label="Claude Code、Antigravity 这类"
             kind="json"
             text={launch === null ? '' : jsonConfig(launch)}
             hint={
-              'Claude Code 贴进项目文件夹根目录的 .mcp.json，Antigravity 贴进用户文件夹下的 .gemini\\config\\mcp_config.json；文件里已经有 "mcpServers" 的，只把 "gemini" 这一项加进去。'
+              '贴进个人主文件夹下的 .gemini\\config\\mcp_config.json（Antigravity 用），或项目文件夹根目录的 .mcp.json（Claude Code 用）；个人主文件夹在资源管理器地址栏输入 %USERPROFILE% 回车就能打开。文件里已经有 "mcpServers" 的，只把 "gemini" 这一项加进去。'
             }
           />
           <ConfigBox
             label="Codex"
             kind="toml"
             text={launch === null ? '' : tomlConfig(launch)}
-            hint={'贴进用户文件夹下的 .codex\\config.toml。'}
+            hint={
+              '贴进个人主文件夹下的 .codex\\config.toml（Codex 用）；个人主文件夹在资源管理器地址栏输入 %USERPROFILE% 回车就能打开。'
+            }
           />
         </li>
         <li>
@@ -229,7 +230,7 @@ export function GeminiConnectPanel() {
         </>
       ) : (
         <details className="gb-fold">
-          <summary>重新安装扩展的步骤</summary>
+          <summary>安装或重装扩展的步骤</summary>
           <InstallSteps />
         </details>
       )}
@@ -241,7 +242,7 @@ export function GeminiConnectPanel() {
       ) : null}
       <p className="gb-note">
         这个扩展只在 Gemini 网页版（gemini.google.com）和谷歌搜索页（google.com，查谷歌搜索 AI
-        模式的实时网页用）工作，只在你的电脑上和风或连接器通信，不会读取你的其他网页和浏览记录，也不会保存你的谷歌账号密码；不过谷歌条款对这类代填操作没有明文禁止也没有明文允许，使用存在一定账号风险，请自行权衡。
+        模式的实时网页用）工作，只在你的电脑上和风传消息，不会读取你的其他网页和浏览记录，也不会保存你的谷歌账号密码；不过谷歌条款对在网页里替你提问、取回答案这类操作没有明文禁止也没有明文允许，使用存在一定账号风险，请自行权衡。
       </p>
     </section>
   );

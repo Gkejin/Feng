@@ -354,7 +354,12 @@ export function App() {
         label: page.meta.label,
         icon: page.meta.icon,
         testId: `open-page-${page.pluginId}-${page.meta.id}`,
-        onOpen: () => setPageKey(page.key),
+        onOpen: () => {
+          // 开插件页先收起设置页：页头「← 回到对话」点了就回到对话，不落回设置页。
+          setSettingsOpen(false);
+          setDeepLinkId(null);
+          setPageKey(page.key);
+        },
       })),
       {
         id: 'settings',
@@ -422,7 +427,11 @@ export function App() {
         id: `shell.openPage:${page.key}`,
         label: `打开${page.meta.label}`,
         keywords: page.meta.keywords ?? [],
-        run: () => setPageKey(page.key),
+        run: () => {
+          setSettingsOpen(false);
+          setDeepLinkId(null);
+          setPageKey(page.key);
+        },
       })),
       {
         id: 'shell.openSettings',

@@ -75,7 +75,7 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `HealthSettingsSection()` | 函数 | 设置页里的「体检」一块：平时从这里看各成员能不能干活、重新检测。 |
+| `HealthSettingsSection()` | 函数 | 设置页里的「体检」一块：平时从这里看各成员能不能干活、重新检查。 |
 | `HealthStatus()` | 函数 |  |
 
 ### `src/components/health/store.ts`
@@ -95,7 +95,8 @@
 | `onlyNotInstalled(row)` | 函数 | 这一行有问题只是因为没装：可选的成员没装不算要处理，到设置里当「可添加」看（挑刺 2026-12-01 第 8 条）。 |
 | `summaryLine(report)` | 函数 |  |
 | `headMeta(state)` | 函数 |  |
-| `nextAction(row)` | 函数 | 只给点了真能做成的事：能从这里拉起登录的只有 Claude Code 和 Codex，别家没登录只给重新检测。 |
+| `failedText(error)` | 函数 | 体检没做完那句：有原因写原因，没有写「没拿到原因」；原因自带的句号去掉，后面好接下一步。 |
+| `nextAction(row)` | 函数 | 只给点了真能做成的事：能从这里拉起登录的只有 Claude Code 和 Codex，别家没登录只给重新检查。 |
 
 ### `src/components/health/useHealth.ts`
 
@@ -519,7 +520,8 @@
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `shortPath(cwd)` | 函数 | 工作目录太长时只留最后两层，完整路径放进悬停提示：右栏 272px 放不下整条路径。 |
-| `EnvSection()` | 函数 | 右栏第一组「环境」：每个在回话的成员一块，写它在哪个目录干活、用的哪个模型、权限是什么档。数据来自群后端转进 groups/state 的 env（acp-driver 的 session/env）。规格见记忆仓库 项目/风/调研/界面参考/右侧面板.md「定下的做法」。 |
+| `permissionText(mode)` | 函数 |  |
+| `EnvSection()` | 函数 | 右栏第一组「环境」：每个在回话的成员一块，写它在哪个文件夹干活、用的哪个模型、权限是什么档。数据来自群后端转进 groups/state 的 env（acp-driver 的 session/env）。规格见记忆仓库 项目/风/调研/界面参考/右侧面板.md「定下的做法」。 |
 
 ### `src/components/side-panel/SchedulesLine.tsx`
 

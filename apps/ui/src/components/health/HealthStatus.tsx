@@ -2,7 +2,7 @@ import type { HealthUiState } from '../../host/contracts/health';
 import { Popover } from '../preview/overlay';
 
 import { HealthCard } from './HealthCard';
-import { onlyNotInstalled } from './store';
+import { failedText, onlyNotInstalled } from './store';
 import { useHealthCard } from './useHealth';
 
 /**
@@ -11,10 +11,7 @@ import { useHealthCard } from './useHealth';
  */
 function triggerOf(state: HealthUiState): { text: string; tone: string } | null {
   if (state.phase === 'failed') {
-    return {
-      text: '没能做完体检：' + (state.error === '' ? '原因不明' : state.error),
-      tone: 'bad',
-    };
+    return { text: failedText(state.error) + '。点这里看详情再重查', tone: 'bad' };
   }
   if (state.report === null) return null;
   const problems = state.report.rows.filter(
@@ -23,7 +20,7 @@ function triggerOf(state: HealthUiState): { text: string; tone: string } | null 
   return problems > 0 ? { text: '体检：' + String(problems) + ' 项要处理', tone: 'warn' } : null;
 }
 
-/** 设置页里的「体检」一块：平时从这里看各成员能不能干活、重新检测。 */
+/** 设置页里的「体检」一块：平时从这里看各成员能不能干活、重新检查。 */
 export function HealthSettingsSection() {
   const { state, recheck, askButler } = useHealthCard();
   return (
@@ -45,7 +42,7 @@ export function HealthStatus() {
           type="button"
           className={'link-btn health-trigger health-trigger--' + trigger.tone}
           data-kind="health-trigger"
-          aria-label="体检"
+          title="点开看体检详情"
         >
           {trigger.text}
         </button>

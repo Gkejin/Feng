@@ -1,5 +1,5 @@
 /**
- * 插件整页工作区的外框：页头只放「← 返回」和页名，下面整块交给插件画。
+ * 插件整页工作区的外框：页头只放「← 回到对话」和页名，下面整块交给插件画。
  * 和记忆管理页同一种盖法（盖住三栏、留出标题栏和状态栏）；Esc 不关页，画布这类要拿 Esc 取消选中。
  */
 import { PageSlot, type PageEntry } from '../../host/react';
@@ -20,7 +20,7 @@ export function PluginPage({
     >
       <header className="plugin-page-head">
         <button className="btn" type="button" onClick={onBack} data-testid="plugin-page-back">
-          ← 返回
+          ← 回到对话
         </button>
         <strong>{page.meta.label}</strong>
       </header>

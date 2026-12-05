@@ -46,17 +46,17 @@ export function SchedulesLine() {
 
   const next = nextSchedule(schedules);
   if (next === null) return null;
+  const line = `下次定时：${nextRunLabel(next.at, now)} ${next.text}`;
   return (
     <div className="side-tail" data-kind="side-schedules">
       <button
         type="button"
         className="side-change"
-        title={next.text}
+        title={`${next.text}（点开管理定时任务）`}
+        aria-label={`${line}，点开管理定时任务`}
         onClick={() => runtime.runCommand('schedule.open')}
       >
-        <span className="side-change-label">
-          定时：{nextRunLabel(next.at, now)} {next.text}
-        </span>
+        <span className="side-change-label">{line}</span>
         {next.active > 1 && <span className="side-output-task">共 {next.active} 个</span>}
       </button>
     </div>

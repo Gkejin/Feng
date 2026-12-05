@@ -181,14 +181,13 @@
   color: var(--c-fg);
 }
 
+/* 报错写全：原因和路径都不截断，长路径在任意处折行。 */
 .preview-failure-message {
   margin: 0;
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   color: var(--c-fg-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .preview-failure-actions {

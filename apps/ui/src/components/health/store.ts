@@ -1,5 +1,5 @@
 /** 体检卡的前端状态机与视图模型：后端给什么就显示什么，级别、用时和进度都不在前端推算。 */
-import { clock } from '../../host/kit/format';
+import { clock, elapsed } from '../../host/kit/format';
 import { createStore, type StoreApi } from '../../host/kit/store';
 
 import type {
@@ -235,19 +235,23 @@ export function headMeta(state: HealthUiState): string {
       : '正在查 ' + state.progress.done + '/' + state.progress.total;
   }
   if (state.phase === 'failed') return '没能做完体检';
-  if (state.report === null) return '还没查';
-  const seconds = (state.report.durationMs / 1000).toFixed(1);
+  if (state.report === null) return '还没体检';
   return (
     state.report.rows.length +
     ' 项 · ' +
     clock(state.report.checkedAt) +
     ' 查完 · 用时 ' +
-    seconds +
-    ' 秒'
+    elapsed(state.report.durationMs)
   );
 }
 
-/** 只给点了真能做成的事：能从这里拉起登录的只有 Claude Code 和 Codex，别家没登录只给重新检测。 */
+/** 体检没做完那句：有原因写原因，没有写「没拿到原因」；原因自带的句号去掉，后面好接下一步。 */
+export function failedText(error: string): string {
+  const reason = error.trim().replace(/[。.]+$/u, '');
+  return '没能做完体检：' + (reason === '' ? '没拿到原因' : reason);
+}
+
+/** 只给点了真能做成的事：能从这里拉起登录的只有 Claude Code 和 Codex，别家没登录只给重新检查。 */
 export function nextAction(
   row: HealthRowView,
 ): { label: string; kind: 'login' | 'install' | 'path' | 'retry' } | null {
@@ -255,7 +259,7 @@ export function nextAction(
   if (login?.status === '有问题') {
     return row.id === 'claude' || row.id === 'codex'
       ? { label: '去登录', kind: 'login' }
-      : { label: '重新检测', kind: 'retry' };
+      : { label: '重新检查', kind: 'retry' };
   }
   const installed = row.checks.find((check) => check.name === 'installed');
   if (installed?.status === '有问题') {
@@ -263,6 +267,6 @@ export function nextAction(
       ? { label: '换个数据目录', kind: 'path' }
       : { label: '看怎么装', kind: 'install' };
   }
-  if (row.fix !== null) return { label: '重新检测', kind: 'retry' };
+  if (row.fix !== null) return { label: '重新检查', kind: 'retry' };
   return null;
 }
