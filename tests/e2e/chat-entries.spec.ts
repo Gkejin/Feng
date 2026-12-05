@@ -79,7 +79,8 @@ test('群聊入口：从一句话分出去、顺便问一句、导出 Markdown�
     // 从这句分出去：开一个新对话，带着到这句为止的对话；头下写从哪分出来，点得回去。
     const userEntry = page.locator('[data-entry="user"]').filter({ hasText: '先说第一句' });
     await userEntry.hover();
-    await userEntry.getByRole('button', { name: '从这句分出去' }).click();
+    // 按钮读屏名后面跟着这句的时间（「从这句分出新对话（14:20）」），按前缀认。
+    await userEntry.getByRole('button', { name: '从这句分出新对话' }).click();
     const forkLine = page.locator('.sheet-fork');
     await expect(forkLine).toContainText(`从「${original}」分出来的`);
     await expect(flow.getByText('先说第一句')).toBeVisible();
@@ -88,7 +89,8 @@ test('群聊入口：从一句话分出去、顺便问一句、导出 Markdown�
     await expect(topic).toHaveText(original);
 
     // 顺便问一句：分出一个新对话去问，原来的对话一个字不多。
-    await page.getByRole('button', { name: '分出新对话' }).click();
+    // 别撞上聊天卡里每句话的「从这句分出新对话」，这里的旁问按钮读屏名就是原样的「分出新对话」。
+    await page.getByRole('button', { name: '分出新对话', exact: true }).click();
     await page.getByPlaceholder('@ 一个成员，或直接问').fill('顺口问一句');
     await page.getByRole('button', { name: '去问' }).click();
     await expect(topic).toHaveText('顺口问一句');
