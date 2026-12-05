@@ -54,6 +54,20 @@ describe('parseHandshakeMessage', () => {
     expect(parseHandshakeMessage(downgraded)).toEqual(downgraded);
   });
 
+  it('备份恢复结果只认路径和时刻，坏形状整份丢掉', () => {
+    const restored = {
+      ...message,
+      storeRecovery: { restoredFrom: 'D:/数据/备份/settings-2026-12-04T10-00-00-123Z.db', at: 123 },
+    };
+    expect(parseHandshakeMessage(restored)).toEqual(restored);
+    // 显式 null 等于没带；缺路径、时刻不是数字都按坏形状处理。
+    expect(parseHandshakeMessage({ ...message, storeRecovery: null })).toEqual(message);
+    expect(parseHandshakeMessage({ ...message, storeRecovery: { at: 1 } })).toEqual(message);
+    expect(
+      parseHandshakeMessage({ ...message, storeRecovery: { restoredFrom: 'x', at: 'now' } }),
+    ).toEqual(message);
+  });
+
   it('跳过清单只认带中文名的对象，老基座的纯编号数组整份丢掉', () => {
     expect(parseHandshakeMessage({ ...message, skippedPlugins: ['task-board'] })).toEqual(message);
     // 缺中文名、编号为空串、项不是对象，都按形状不对处理。
