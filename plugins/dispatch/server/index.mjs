@@ -1100,7 +1100,7 @@ export default async function apply(ctx, resources) {
           noFrameRenewNotes.add(sessionId);
           emitNotice(
             'center_renew_skipped',
-            `「${mirror.title}」派出后 ${NO_FRAME_RENEW_LIMIT_MS / 60_000} 分钟一帧回帧都没有，不再续租，等任务中心按失联回收`,
+            `「${mirror.title}」派出去 ${NO_FRAME_RENEW_LIMIT_MS / 60_000} 分钟一点动静都没有，先不等了，任务中心会按失联收回重排`,
             [mirror.memberId],
           );
         }

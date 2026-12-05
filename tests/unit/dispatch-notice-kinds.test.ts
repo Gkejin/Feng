@@ -52,4 +52,16 @@ describe('派活通知种类对账', () => {
       }),
     ).toBeNull();
   });
+
+  it('center_renew_skipped 的提示对用户说大白话，不带内部词', () => {
+    const server = readFileSync(join(DISPATCH_DIR, 'server', 'index.mjs'), 'utf8');
+    const at = server.indexOf("'center_renew_skipped'");
+    expect(at).toBeGreaterThan(-1);
+    const tail = server.slice(at, at + 300);
+    expect(tail).not.toContain('回帧');
+    expect(tail).not.toContain('续租');
+    expect(tail).toContain('失联');
+    expect(tail).toContain('派出去');
+    expect(tail).toContain('按失联收回重排');
+  });
 });
