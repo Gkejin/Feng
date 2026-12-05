@@ -12,6 +12,7 @@ const ACP_COMMAND_EVENT = 'acp/command';
 const NOTICE_EVENT = 'dispatch/notice';
 const WORKTREES_COMMAND_EVENT = 'worktrees/command';
 const WORKTREES_STATE_EVENT = 'worktrees/state';
+const SESSION_ENV_EVENT = 'session/env';
 const WORKTREE_TASK_ID = 'center-task-1';
 const WORKTREE_PATH = 'D:/副本/center-task-1';
 
@@ -25,6 +26,8 @@ interface HarnessEvent {
 interface Harness {
   readonly events: HarnessEvent[];
   dispatch(payload: Record<string, unknown>): Promise<void>;
+  command(payload: Record<string, unknown>): Promise<unknown>;
+  on(event: string, handler: Listener): () => void;
   emit(event: string, payload: Record<string, unknown>): Promise<void>;
 }
 
@@ -84,6 +87,24 @@ async function makeHarness(): Promise<Harness> {
         await handler({ op: 'dispatch', ...payload });
       }
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    },
+    async command(payload) {
+      let result: unknown;
+      for (const handler of [...(listeners.get(COMMAND_EVENT) ?? [])]) {
+        result = await handler(payload);
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      return result;
+    },
+    on(event, handler) {
+      const current = [...(listeners.get(event) ?? []), handler];
+      listeners.set(event, current);
+      return () => {
+        listeners.set(
+          event,
+          current.filter((item) => item !== handler),
+        );
+      };
     },
     async emit(event, payload) {
       for (const handler of [...(listeners.get(event) ?? [])]) {
@@ -250,5 +271,177 @@ describe('任务中心续聊发话', () => {
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toMatchObject({ taskId, worktreePath: WORKTREE_PATH });
     expect(String(prompts[0]?.['text'])).toContain('退回');
+  });
+});
+
+const WORKTREE_SESSION_ID = 'sess-wt-1';
+const FOUND_CHECKPOINT = {
+  op: 'findCheckpointBefore',
+  rows: [],
+  errors: [],
+  checkpointBefore: { id: 'cp-1', label: '第 1 轮开始前', createdAt: 900 },
+};
+const CHECKPOINT_PREVIEW = {
+  op: 'previewUndoCheckpoint',
+  rows: [],
+  errors: [],
+  undoPreview: {
+    checkpointId: 'cp-1',
+    taskId: WORKTREE_TASK_ID,
+    memberId: 'fake-member',
+    label: '第 1 轮开始前',
+    files: ['src/a.ts'],
+    paths: ['D:/副本/center-task-1/src/a.ts'],
+    requiresApproval: true,
+    blocked: false,
+    reason: '',
+    expectedCurrentTree: 'tree-now',
+    createdAt: 900,
+  },
+};
+const CHECKPOINT_UNDONE = {
+  op: 'undoCheckpoint',
+  rows: [],
+  errors: [],
+  notice: '已回到恢复点：第 1 轮开始前，共撤回 1 个文件',
+};
+
+/** 在副本里干活的会话：先发一帧 session/env，派活才知道这个会话的工作目录。 */
+async function worktreeSessionHarness(): Promise<Harness> {
+  const harness = await makeHarness();
+  await harness.emit(SESSION_ENV_EVENT, {
+    sessionId: WORKTREE_SESSION_ID,
+    memberId: 'fake-member',
+    cwd: WORKTREE_PATH,
+    model: 'm-main',
+    permissionMode: 'edit',
+    at: 1_000,
+  });
+  return harness;
+}
+
+/** 工作副本那侧按命令名回帧：记下收到的命令，照剧本把状态发回去。 */
+function answerWorktrees(
+  harness: Harness,
+  replies: Record<string, Record<string, unknown>>,
+): string[] {
+  const ops: string[] = [];
+  harness.on(WORKTREES_COMMAND_EVENT, (payload) => {
+    const op = String(payload['op']);
+    ops.push(op);
+    const state = replies[op];
+    if (state === undefined) return;
+    void harness.emit(WORKTREES_STATE_EVENT, { state });
+  });
+  return ops;
+}
+
+function restorePayload(): Record<string, unknown> {
+  return {
+    op: 'restoreWorktree',
+    sessionId: WORKTREE_SESSION_ID,
+    memberId: 'fake-member',
+    at: 5_000,
+  };
+}
+
+describe('派活退回文件：按工作副本恢复点退文件', () => {
+  it('会话不在工作副本里：照实回没有恢复点，一条 worktree 命令都不发', async () => {
+    const harness = await makeHarness();
+
+    const result = (await harness.command({
+      op: 'restoreWorktree',
+      sessionId: 'sess-plain',
+      memberId: 'fake-member',
+      at: 5_000,
+    })) as Record<string, unknown>;
+
+    expect(result['ok']).toBe(false);
+    expect(String(result['reason'])).toContain('不在工作副本里');
+    expect(String(result['reason']).startsWith('没能退回文件：')).toBe(true);
+    expect(harness.events.filter((item) => item.event === WORKTREES_COMMAND_EVENT)).toHaveLength(0);
+  });
+
+  it('找到恢复点：依次发找、预览、撤回三条命令，回标签和打点时间', async () => {
+    const harness = await worktreeSessionHarness();
+    const ops = answerWorktrees(harness, {
+      findCheckpointBefore: FOUND_CHECKPOINT,
+      previewUndoCheckpoint: CHECKPOINT_PREVIEW,
+      undoCheckpoint: CHECKPOINT_UNDONE,
+    });
+
+    const result = (await harness.command(restorePayload())) as Record<string, unknown>;
+
+    expect(result).toEqual({ ok: true, label: '第 1 轮开始前', createdAt: 900 });
+    expect(ops).toEqual(['findCheckpointBefore', 'previewUndoCheckpoint', 'undoCheckpoint']);
+    expect(opsOf(harness.events, WORKTREES_COMMAND_EVENT, 'findCheckpointBefore')[0]).toMatchObject(
+      { cwd: WORKTREE_PATH, worktreeId: 'wt-1', at: 5_000 },
+    );
+    expect(opsOf(harness.events, WORKTREES_COMMAND_EVENT, 'undoCheckpoint')[0]).toMatchObject({
+      id: 'cp-1',
+      expectedCurrentTree: 'tree-now',
+    });
+  });
+
+  it('任一步回错：ok 为 false，reason 以「没能退回文件：」开头', async () => {
+    const cases: {
+      readonly replies: Record<string, Record<string, unknown>>;
+      readonly contains: string;
+      readonly ops: readonly string[];
+    }[] = [
+      {
+        // 这句之前没打过点：停在找恢复点这一步。
+        replies: {
+          findCheckpointBefore: {
+            op: 'findCheckpointBefore',
+            rows: [],
+            errors: [],
+            checkpointBefore: { reason: '这句之前没有打过恢复点' },
+          },
+        },
+        contains: '没有打过恢复点',
+        ops: ['findCheckpointBefore'],
+      },
+      {
+        // 预览被拒：不再往撤回走。
+        replies: {
+          findCheckpointBefore: FOUND_CHECKPOINT,
+          previewUndoCheckpoint: {
+            op: 'previewUndoCheckpoint',
+            rows: [],
+            errors: ['恢复点超过 24 小时已经失效'],
+          },
+        },
+        contains: '超过 24 小时',
+        ops: ['findCheckpointBefore', 'previewUndoCheckpoint'],
+      },
+      {
+        // 审批没同意：撤回没做，回原因。
+        replies: {
+          findCheckpointBefore: FOUND_CHECKPOINT,
+          previewUndoCheckpoint: CHECKPOINT_PREVIEW,
+          undoCheckpoint: {
+            op: 'undoCheckpoint',
+            rows: [],
+            errors: [],
+            notice: '没能撤回：审批没通过，文件保持原样',
+          },
+        },
+        contains: '审批没通过',
+        ops: ['findCheckpointBefore', 'previewUndoCheckpoint', 'undoCheckpoint'],
+      },
+    ];
+
+    for (const item of cases) {
+      const harness = await worktreeSessionHarness();
+      const ops = answerWorktrees(harness, item.replies);
+
+      const result = (await harness.command(restorePayload())) as Record<string, unknown>;
+
+      expect(result['ok']).toBe(false);
+      expect(String(result['reason']).startsWith('没能退回文件：')).toBe(true);
+      expect(String(result['reason'])).toContain(item.contains);
+      expect(ops).toEqual([...item.ops]);
+    }
   });
 });

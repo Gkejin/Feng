@@ -12,6 +12,7 @@ import {
   MEMORY_SKILLS_DIR_NAME,
   PLUGIN_TARGET_FIELD,
   RELEASE_MANIFEST_NAME,
+  SESSION_ENV_EVENT,
   USER_MCP_DIR_ENV,
   fengModelEnv,
   parseDispatchQuota,
@@ -103,6 +104,11 @@ const WORKTREES_COMMAND_EVENT = 'worktrees/command';
 const WORKTREES_STATE_EVENT = 'worktrees/state';
 /** 发话前打点后等多久回帧：没等到就收掉监听，不算失败也不挡活。 */
 const CHECKPOINT_WATCH_TIMEOUT_MS = 30_000;
+/** 退回文件时等工作副本回帧：找恢复点、预览都算快的；撤回要等人批审批卡，等得久些。 */
+const RESTORE_FIND_TIMEOUT_MS = 30_000;
+const RESTORE_UNDO_TIMEOUT_MS = 600_000;
+/** 会话工作目录表只留最近这么多条：只看在场的对话，攒着不清理会一直涨。 */
+const SESSION_CWD_LIMIT = 500;
 const APPROVAL_COMMAND_EVENT = 'approvals/command';
 const GROUPS_COMMAND_EVENT = 'groups/command';
 const GROUPS_STATE_EVENT = 'groups/state';
@@ -1749,6 +1755,137 @@ export default async function apply(ctx, resources) {
     cancel = resources?.timer?.setTimeout?.(settle, CHECKPOINT_WATCH_TIMEOUT_MS);
   }
 
+  /**
+   * 会话的工作目录：acp-driver 发 session/env 时记一份。
+   * 「回到这句之前」退文件要按它找工作副本，这里只留最近这几百个会话。
+   */
+  const sessionCwds = new Map();
+  function rememberSessionCwd(payload) {
+    const record = isRecord(payload) ? payload : {};
+    const sessionId = str(record['sessionId']);
+    if (sessionId === '') return;
+    const cwd = str(record['cwd']);
+    if (cwd === '') {
+      sessionCwds.delete(sessionId);
+      return;
+    }
+    sessionCwds.set(sessionId, cwd);
+    while (sessionCwds.size > SESSION_CWD_LIMIT) {
+      const oldest = sessionCwds.keys().next();
+      if (oldest.done === true || typeof oldest.value !== 'string') break;
+      sessionCwds.delete(oldest.value);
+    }
+  }
+
+  /** 这个会话在哪干活：没收到过 session/env 就当不知道，退回文件时按不在工作副本里回。 */
+  function cwdOfSession(sessionId) {
+    if (sessionId === '') return '';
+    return sessionCwds.get(sessionId) ?? '';
+  }
+
+  /** 等工作副本回一帧指定动作的状态；到点没回就当没等到（null），监听随手收掉。 */
+  function waitWorktreesView(op, timeoutMs) {
+    return new Promise((resolveWait) => {
+      let finished = false;
+      let stop = null;
+      let timer = null;
+      const settle = (view) => {
+        if (finished) return;
+        finished = true;
+        if (typeof stop === 'function') stop();
+        stop = null;
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        resolveWait(view);
+      };
+      stop = ctx.on(WORKTREES_STATE_EVENT, (payload) => {
+        const view = isRecord(payload?.['state']) ? payload['state'] : null;
+        if (view === null || str(view['op']) !== op) return;
+        settle(view);
+      });
+      timer = setTimeout(() => settle(null), timeoutMs);
+    });
+  }
+
+  /** 发一条工作副本命令再等它的回帧：先挂监听后发，免得回帧早到漏掉。 */
+  function emitWorktreeAndWait(op, payload, timeoutMs) {
+    const waiting = waitWorktreesView(op, timeoutMs);
+    emitWorktree(op, payload);
+    return waiting;
+  }
+
+  /** 回帧里带回来的错：拼成一句，供退回文件写进「没能退回文件：原因」。 */
+  function worktreeErrorsOf(view) {
+    const errors = Array.isArray(view?.['errors']) ? view['errors'] : [];
+    return errors.filter((item) => typeof item === 'string' && item !== '').join('；');
+  }
+
+  /**
+   * 「回到这句之前」退文件：按会话的工作目录找工作副本，找 at 之前最近的恢复点，
+   * 再照现有规矩预览、过审批卡撤回到那棵树；哪一步不成把原因照实写出来，文件不动。
+   */
+  async function rewindWorktree(sessionId, memberId, at) {
+    const refuse = (reason) => ({ ok: false, reason: `没能退回文件：${reason}` });
+    const cwd = cwdOfSession(str(sessionId));
+    const row = cwd === '' ? null : worktreeRowForCwd(cwd);
+    if (row === null) {
+      return refuse('这个对话不在工作副本里，没有可退的恢复点');
+    }
+    const atValue = Number(at);
+    const found = await emitWorktreeAndWait(
+      'findCheckpointBefore',
+      {
+        cwd,
+        worktreeId: str(row['id']),
+        memberId: str(memberId),
+        at: Number.isFinite(atValue) && atValue > 0 ? atValue : Date.now(),
+      },
+      RESTORE_FIND_TIMEOUT_MS,
+    );
+    if (found === null) return refuse('工作副本那边没回话，没找到这句之前的恢复点');
+    const foundProblem = worktreeErrorsOf(found);
+    if (foundProblem !== '') return refuse(foundProblem);
+    const anchor = isRecord(found['checkpointBefore']) ? found['checkpointBefore'] : null;
+    const checkpointId = anchor === null ? '' : str(anchor['id']);
+    if (checkpointId === '') {
+      const reason = anchor === null ? '' : str(anchor['reason']);
+      return refuse(reason === '' ? '这句之前没有可退的恢复点' : reason);
+    }
+    const label = str(anchor['label']);
+    const createdAt = typeof anchor['createdAt'] === 'number' ? anchor['createdAt'] : 0;
+    const previewView = await emitWorktreeAndWait(
+      'previewUndoCheckpoint',
+      { id: checkpointId, memberId: str(memberId) },
+      RESTORE_FIND_TIMEOUT_MS,
+    );
+    if (previewView === null) return refuse('预览没回话，文件没动');
+    const previewProblem = worktreeErrorsOf(previewView);
+    if (previewProblem !== '') return refuse(previewProblem);
+    const preview = isRecord(previewView['undoPreview']) ? previewView['undoPreview'] : null;
+    if (preview === null) return refuse('这个恢复点预览不出来，文件没动');
+    if (preview['blocked'] === true) {
+      const blockedReason = str(preview['reason']);
+      return refuse(blockedReason === '' ? '这个恢复点里有撤不回的改动' : blockedReason);
+    }
+    const expectedCurrentTree = str(preview['expectedCurrentTree']);
+    if (expectedCurrentTree === '') return refuse('预览没给出此刻的版本，文件没动');
+    const undone = await emitWorktreeAndWait(
+      'undoCheckpoint',
+      { id: checkpointId, expectedCurrentTree },
+      RESTORE_UNDO_TIMEOUT_MS,
+    );
+    if (undone === null) return refuse('撤回没回话，文件没动');
+    const undoProblem = worktreeErrorsOf(undone);
+    if (undoProblem !== '') return refuse(undoProblem);
+    const notice = str(undone['notice']);
+    if (notice.startsWith('没能撤回')) {
+      return refuse(notice.slice('没能撤回：'.length) || '审批没通过，文件保持原样');
+    }
+    return { ok: true, label, createdAt };
+  }
+
   /** 发话前给在工作副本里干活的成员打一个检查点；打不上不挡活，回帧说没打上再补一条通知。 */
   function checkpointBeforePrompt(config) {
     const taskId = str(config?.taskId);
@@ -2941,6 +3078,9 @@ export default async function apply(ctx, resources) {
       // 两个名字都认：stopTask 是本插件的主叫法，stopSession 照 docs/诊断 里给任务中心的写法。
       await stopTaskCommand(record);
       return;
+    } else if (op === 'restoreWorktree') {
+      // 「回到这句之前」退文件：这个会话在工作副本里就走恢复点，不在就照实回没有恢复点。
+      return await rewindWorktree(record['sessionId'], record['memberId'], record['at']);
     } else if (op === 'operation') {
       runOperation(record);
       return;
@@ -3053,6 +3193,10 @@ export default async function apply(ctx, resources) {
     });
     const stopSessionDeleted = ctx.on(GROUPS_SESSION_DELETED_EVENT, (payload) => {
       forgetDeletedSession(payload);
+    });
+    // 退回文件要按会话的工作目录找工作副本：acp-driver 一发 session/env 就记一份。
+    const stopSessionEnv = ctx.on(SESSION_ENV_EVENT, (payload) => {
+      rememberSessionCwd(payload);
     });
     const stopReadOnlyExited = ctx.on(APPROVAL_READ_ONLY_EXITED_EVENT, (payload) => {
       const record = isRecord(payload) ? payload : {};
@@ -3401,6 +3545,7 @@ export default async function apply(ctx, resources) {
       stopAcpStartFailed?.();
       stopCommand?.();
       stopSessionDeleted?.();
+      stopSessionEnv?.();
       stopReadOnlyExited?.();
       stopApprovals?.();
       stopReadOnly?.();
@@ -3422,6 +3567,7 @@ export default async function apply(ctx, resources) {
       probeTimers.clear();
       probeDeadlines.clear();
       memberAliveSessions.clear();
+      sessionCwds.clear();
       timer?.dispose();
       stopService?.();
     };

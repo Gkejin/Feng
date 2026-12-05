@@ -106,6 +106,11 @@ export interface WorktreeMergeInfo {
   readonly message?: string;
 }
 
+/** findCheckpointBefore 的回帧：找到的那条恢复点，或没找到的原因。 */
+export type WorktreeCheckpointAnchor =
+  | { readonly id: string; readonly label: string; readonly createdAt: number }
+  | { readonly reason: string };
+
 export interface WorktreesStateView {
   readonly rows: readonly WorktreeRecord[];
   readonly op: string;
@@ -119,6 +124,8 @@ export interface WorktreesStateView {
   readonly undoPreview?: WorktreeUndoPreview;
   /** 一次操作的结果说明，跟 merge 分开，免得把普通提示伪装成合并预演。 */
   readonly notice?: string;
+  /** 找 at 之前最近的恢复点：找到给出编号、标签和打点时间，找不到说为什么没有。 */
+  readonly checkpointBefore?: WorktreeCheckpointAnchor;
 }
 
 export interface WorktreesStateEvent {
@@ -271,6 +278,20 @@ function isWorktreeUndoPreview(value: unknown): value is WorktreeUndoPreview {
   );
 }
 
+function isWorktreeCheckpointAnchor(value: unknown): value is WorktreeCheckpointAnchor {
+  if (!isRecord(value)) {
+    return false;
+  }
+  if (typeof value['reason'] === 'string') {
+    return isNonEmptyString(value['reason']);
+  }
+  return (
+    isNonEmptyString(value['id']) &&
+    isNonEmptyString(value['label']) &&
+    typeof value['createdAt'] === 'number'
+  );
+}
+
 function isWorktreeRecord(value: unknown): value is WorktreeRecord {
   if (!isRecord(value)) {
     return false;
@@ -301,7 +322,17 @@ export function parseWorktreesStateEvent(value: unknown): WorktreesStateEvent | 
   if (!isNonEmptyString(pluginId) || !isRecord(state)) {
     return null;
   }
-  const { rows, op, errors, merge, undoHistory, checkpoints, undoPreview, notice } = state;
+  const {
+    rows,
+    op,
+    errors,
+    merge,
+    undoHistory,
+    checkpoints,
+    undoPreview,
+    notice,
+    checkpointBefore,
+  } = state;
   if (
     !Array.isArray(rows) ||
     !rows.every(isWorktreeRecord) ||
@@ -313,7 +344,8 @@ export function parseWorktreesStateEvent(value: unknown): WorktreesStateEvent | 
     (checkpoints !== undefined &&
       (!Array.isArray(checkpoints) || !checkpoints.every(isWorktreeCheckpointItem))) ||
     (undoPreview !== undefined && !isWorktreeUndoPreview(undoPreview)) ||
-    (notice !== undefined && typeof notice !== 'string')
+    (notice !== undefined && typeof notice !== 'string') ||
+    (checkpointBefore !== undefined && !isWorktreeCheckpointAnchor(checkpointBefore))
   ) {
     return null;
   }
@@ -329,6 +361,7 @@ export function parseWorktreesStateEvent(value: unknown): WorktreesStateEvent | 
       ...(checkpoints === undefined ? {} : { checkpoints: [...checkpoints] }),
       ...(undoPreview === undefined ? {} : { undoPreview }),
       ...(notice === undefined ? {} : { notice }),
+      ...(checkpointBefore === undefined ? {} : { checkpointBefore }),
     },
   };
 }
