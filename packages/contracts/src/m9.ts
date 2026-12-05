@@ -194,6 +194,7 @@ export const DISPATCH_NOTICE_KINDS = [
   'marvis_problem',
   'dispatch_exit_redispatch',
   'dispatch_exit_stuck',
+  'center_renew_skipped',
 ] as const;
 
 export type DispatchNoticeKind = (typeof DISPATCH_NOTICE_KINDS)[number];
