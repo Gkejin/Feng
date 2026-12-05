@@ -1556,12 +1556,13 @@ export default async function apply(ctx, resources) {
     emitState();
   }
 
-  function emitState() {
+  function emitState(extra = null) {
     ctx.emit(DISPATCH_STATE_EVENT, {
       type: DISPATCH_STATE_EVENT,
       pluginId: PLUGIN_ID,
       state: {
         ...viewState(state),
+        ...(extra === null ? {} : extra),
         stall: centerDispatcher?.stall() ?? null,
         skipped: (centerDispatcher?.skipped() ?? state.skipped)
           .slice(0, SKIPPED_STATE_LIMIT)
@@ -1823,36 +1824,32 @@ export default async function apply(ctx, resources) {
   }
 
   /**
-   * 「回到这句之前」共用的第一段：按会话工作目录找工作副本，找 at 之前最近的可用恢复点。
+   * 「回到这句之前」共用的第一段：只按 messageId 到所有工作副本里找发这句之前钉住的恢复点。
    * 只查，不发预览和撤回；查到给 id、标签和打点时间，查不到给一句大白话原因。
+   * 会话工作目录只在内存，重启后就没了，所以不能拿它当必经之路：先在所有副本里按消息找；
+   * 找不到时会话工作目录知道又不在副本里，回「没用工作副本」，否则照 worktrees 给的原因。
    */
-  async function findRestorePoint(sessionId, memberId, at) {
-    const cwd = cwdOfSession(str(sessionId));
-    const row = cwd === '' ? null : worktreeRowForCwd(cwd);
-    if (row === null) {
-      return { ok: false, reason: '这个对话不在工作副本里，没有可退的恢复点' };
-    }
-    const atValue = Number(at);
+  async function findRestorePoint(sessionId, messageId) {
     const found = await emitWorktreeAndWait(
-      'findCheckpointBefore',
-      {
-        cwd,
-        worktreeId: str(row['id']),
-        memberId: str(memberId),
-        at: Number.isFinite(atValue) && atValue > 0 ? atValue : Date.now(),
-      },
+      'findCheckpointForMessage',
+      { messageId: str(messageId) },
       RESTORE_FIND_TIMEOUT_MS,
     );
     if (found === null) {
-      return { ok: false, reason: '工作副本那边没回话，没找到这句之前的恢复点' };
+      return { ok: false, reason: '工作副本那边没回话，没找到这句的恢复点' };
     }
     const foundProblem = worktreeErrorsOf(found);
     if (foundProblem !== '') return { ok: false, reason: foundProblem };
-    const anchor = isRecord(found['checkpointBefore']) ? found['checkpointBefore'] : null;
+    const anchor = isRecord(found['checkpointForMessage']) ? found['checkpointForMessage'] : null;
     const checkpointId = anchor === null ? '' : str(anchor['id']);
     if (checkpointId === '') {
+      const cwd = cwdOfSession(str(sessionId));
+      const row = cwd === '' ? null : worktreeRowForCwd(cwd);
+      if (cwd !== '' && row === null) {
+        return { ok: false, reason: '这个对话没用工作副本，不留恢复点' };
+      }
       const reason = anchor === null ? '' : str(anchor['reason']);
-      return { ok: false, reason: reason === '' ? '这句之前没有打过恢复点' : reason };
+      return { ok: false, reason: reason === '' ? '这句之前没有恢复点' : reason };
     }
     return {
       ok: true,
@@ -1866,9 +1863,9 @@ export default async function apply(ctx, resources) {
    * 「回到这句之前」退文件：先共用那段找恢复点，再照现有规矩预览、
    * 过审批卡撤回到那棵树；哪一步不成把原因照实写出来，文件不动。
    */
-  async function rewindWorktree(sessionId, memberId, at) {
+  async function rewindWorktree(sessionId, memberId, messageId) {
     const refuse = (reason) => ({ ok: false, reason: `没能退回文件：${reason}` });
-    const found = await findRestorePoint(sessionId, memberId, at);
+    const found = await findRestorePoint(sessionId, messageId);
     if (found.ok !== true) return refuse(found.reason);
     const checkpointId = str(found['checkpointId']);
     const label = str(found['label']);
@@ -1902,6 +1899,53 @@ export default async function apply(ctx, resources) {
       return refuse(notice.slice('没能撤回：'.length) || '审批没通过，文件保持原样');
     }
     return { ok: true, label, createdAt };
+  }
+
+  /** checkpoint 回帧里挑刚打上的那条：同一副本里标签相同、最新的恢复点；挑不出来取这个副本最新的。 */
+  function checkpointIdFromView(view, worktreeId, label) {
+    const items = Array.isArray(view?.['checkpoints']) ? view['checkpoints'] : [];
+    const createdAtOf = (item) => (typeof item['createdAt'] === 'number' ? item['createdAt'] : 0);
+    let sameLabel = null;
+    let newest = null;
+    for (const item of items) {
+      if (!isRecord(item) || str(item['worktreeId']) !== worktreeId) continue;
+      if (newest === null || createdAtOf(item) > createdAtOf(newest)) newest = item;
+      if (label === '' || str(item['label']) !== label) continue;
+      if (sameLabel === null || createdAtOf(item) > createdAtOf(sameLabel)) sameLabel = item;
+    }
+    const picked = sameLabel ?? newest;
+    return picked === null ? '' : str(picked['id']);
+  }
+
+  /**
+   * 发话前给这句话钉恢复点：会话的工作目录在工作副本里才打，不在（含会话还没起、
+   * 没收到 session/env）马上回一句原因，一条 worktrees 命令都不发。在就先回一帧 pending，
+   * 再发 worktrees checkpoint（带 messageId、label）等回帧，等满 30 秒没回就说没打上。
+   */
+  async function checkpointForMessage(sessionId, memberId, messageId, label) {
+    const cwd = cwdOfSession(str(sessionId));
+    const row = cwd === '' ? null : worktreeRowForCwd(cwd);
+    if (row === null) return { ok: false, reason: '这个对话没用工作副本，不留恢复点' };
+    const worktreeId = str(row['id']);
+    const message = str(messageId);
+    const labelText = str(label);
+    emitState({ checkpointForMessage: { pending: true } });
+    const view = await emitWorktreeAndWait(
+      'checkpoint',
+      {
+        id: worktreeId,
+        messageId: message,
+        memberId: str(memberId),
+        label: labelText,
+      },
+      RESTORE_FIND_TIMEOUT_MS,
+    );
+    if (view === null) return { ok: false, reason: '工作副本那边没回话，恢复点没打上' };
+    const problem = worktreeErrorsOf(view);
+    if (problem !== '') return { ok: false, reason: problem };
+    const checkpointId = checkpointIdFromView(view, worktreeId, labelText);
+    if (checkpointId === '') return { ok: false, reason: '恢复点没打上' };
+    return { ok: true, checkpointId };
   }
 
   /** 发话前给在工作副本里干活的成员打一个检查点；打不上不挡活，回帧说没打上再补一条通知。 */
@@ -3097,13 +3141,21 @@ export default async function apply(ctx, resources) {
       await stopTaskCommand(record);
       return;
     } else if (op === 'findRestorePoint') {
-      // 「回到这句之前」开菜单时只查有没有能退的恢复点：不预览、不撤回、文件不动。
-      const found = await findRestorePoint(record['sessionId'], record['memberId'], record['at']);
+      // 「回到这句之前」开菜单时只查这句有没有恢复点：不预览、不撤回、文件不动。
+      const found = await findRestorePoint(record['sessionId'], record['messageId']);
       if (found.ok !== true) return { ok: false, reason: found.reason };
       return { ok: true, label: found['label'], createdAt: found['createdAt'] };
     } else if (op === 'restoreWorktree') {
-      // 「回到这句之前」退文件：这个会话在工作副本里就走恢复点，不在就照实回没有恢复点。
-      return await rewindWorktree(record['sessionId'], record['memberId'], record['at']);
+      // 「回到这句之前」退文件：按这句钉住的恢复点退，不在副本里就照实回没有恢复点。
+      return await rewindWorktree(record['sessionId'], record['memberId'], record['messageId']);
+    } else if (op === 'checkpointForMessage') {
+      // 发话前给这句钉恢复点：先回一帧 pending，再等 worktrees 打点的回帧。
+      return await checkpointForMessage(
+        record['sessionId'],
+        record['memberId'],
+        record['messageId'],
+        record['label'],
+      );
     } else if (op === 'operation') {
       runOperation(record);
       return;
