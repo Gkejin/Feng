@@ -968,6 +968,9 @@ export function viewState(state, sessionId = state.activeGroupId) {
     preview: previewView(state),
     memberPauses: [...memberPauseMap(state).values()].map((pause) => ({ ...pause })),
     allPaused: state.allPaused === true,
+    availableMembers: Array.isArray(state.availableMembers)
+      ? state.availableMembers.map((member) => ({ ...member }))
+      : [],
     memberNotice: state.memberNotice === null ? null : { ...state.memberNotice },
     defaultAvatarIcons: { ...DEFAULT_AVATAR_ICONS },
   };

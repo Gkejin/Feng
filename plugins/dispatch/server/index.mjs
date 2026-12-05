@@ -2922,7 +2922,21 @@ export default async function apply(ctx, resources) {
     const members = Array.isArray(record['members'])
       ? record['members']
       : (groupRosters.get(groupId) ?? []);
-    const parsed = resolveMentions(text, members);
+    // 群名单优先，注册表补在后面；同一编号只认第一次出现的那份。
+    const memberRegistry = registry();
+    const registered = normalizeGroupMembers(
+      memberRegistry !== null && typeof memberRegistry.list === 'function'
+        ? memberRegistry.list()
+        : [],
+    );
+    const seen = new Set();
+    const candidates = [];
+    for (const member of [...normalizeGroupMembers(members), ...registered]) {
+      if (seen.has(member.id)) continue;
+      seen.add(member.id);
+      candidates.push(member);
+    }
+    const parsed = resolveMentions(text, candidates);
     ctx.emit(GROUPS_COMMAND_EVENT, {
       op: 'message',
       sessionId: str(record['sessionId'], 'idle'),
@@ -3429,7 +3443,17 @@ export default async function apply(ctx, resources) {
           : Array.isArray(group['members'])
             ? group['members']
             : [];
-        groupRosters.set(str(group['id']), normalizeGroupMembers(roster));
+        const seen = new Set();
+        const merged = [];
+        for (const member of [
+          ...normalizeGroupMembers(roster),
+          ...normalizeGroupMembers(view['availableMembers']),
+        ]) {
+          if (seen.has(member.id)) continue;
+          seen.add(member.id);
+          merged.push(member);
+        }
+        groupRosters.set(str(group['id']), merged);
       }
     });
     const stopHealth = ctx.on(HEALTH_REPORT_EVENT, applyHealthReport);

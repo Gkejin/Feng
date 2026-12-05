@@ -156,6 +156,34 @@ describe('O2 发给谁', () => {
     ).toEqual(['codex']);
   });
 
+  it('点名在册却不在群里的成员：认出来、拉进群，再把话交给它', () => {
+    const state = seeded();
+    state.availableMembers = [
+      { id: 'marvis', label: 'Marvis' },
+      { id: 'feng', label: '风' },
+    ];
+    const sent = sendMessage(state, { sessionId: 'c1', text: '@Marvis 在吗' });
+    expect(sent?.memberIds).toEqual(['marvis']);
+    expect(sent?.text).toBe('在吗');
+    expect(state.groups[0]?.members).toContain('marvis');
+    expect(state.groups[0]?.roster).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: 'marvis', label: 'Marvis' })]),
+    );
+  });
+
+  it('不在册的名字不算点名，正文原样留着，群成员不变', () => {
+    const state = seeded();
+    state.availableMembers = [{ id: 'marvis', label: 'Marvis' }];
+    const parsed = recipientsFor(state, {
+      sessionId: 'c1',
+      groupId: 'g',
+      text: '@路人 在吗',
+    });
+    expect(parsed.text).toBe('@路人 在吗');
+    expect(parsed.memberIds).not.toContain('路人');
+    expect(state.groups[0]?.members).toEqual(['claude', 'codex']);
+  });
+
   it('没有会话就按第一句新开；群里没有成员时什么都不建', () => {
     const state = seeded();
     const sent = sendMessage(state, { groupId: 'g', text: '帮我整理一下下周的安排' });

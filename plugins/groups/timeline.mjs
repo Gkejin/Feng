@@ -301,6 +301,37 @@ export function finishMemberTurn(state, input) {
   return { sessionId, items: changed };
 }
 
+/** 名册去重：同一编号只留先出现的那份，群里的名单压过在册名单。 */
+function mergedMembers(...lists) {
+  const seen = new Set();
+  const result = [];
+  for (const list of lists) {
+    for (const member of list) {
+      if (seen.has(member.id)) continue;
+      seen.add(member.id);
+      result.push(member);
+    }
+  }
+  return result;
+}
+
+/** 点名认出的在册成员拉进群：编号表和群名单都补上，已存在的成员不动。 */
+function joinGroup(group, members) {
+  if (group === null) return;
+  const known = new Set([
+    ...(Array.isArray(group.members) ? group.members : []),
+    ...(Array.isArray(group.roster) ? group.roster.map((member) => member.id) : []),
+  ]);
+  for (const member of members) {
+    if (known.has(member.id)) continue;
+    known.add(member.id);
+    if (!Array.isArray(group.members)) group.members = [];
+    if (!Array.isArray(group.roster)) group.roster = [];
+    group.members.push(member.id);
+    group.roster.push(member);
+  }
+}
+
 /** 收件人：先看点名；没点名用调用方给的；再没有就接着找这个会话里上一个回话的成员，最后是群里第一个成员。 */
 export function recipientsFor(state, input) {
   const record = isRecord(input) ? input : {};
@@ -313,8 +344,16 @@ export function recipientsFor(state, input) {
   const roster = normalizeGroupMembers(
     Array.isArray(group?.roster) && group.roster.length > 0 ? group.roster : (group?.members ?? []),
   );
-  const parsed = resolveMentions(text, roster);
+  const registered = normalizeGroupMembers(
+    Array.isArray(state.availableMembers) ? state.availableMembers : [],
+  );
+  const parsed = resolveMentions(text, mergedMembers(roster, registered));
   if (parsed.memberIds.length > 0) {
+    const byId = new Map(registered.map((member) => [member.id, member]));
+    const joining = parsed.memberIds
+      .map((id) => byId.get(id))
+      .filter((member) => member !== undefined);
+    joinGroup(group, joining);
     return parsed;
   }
   const explicit = Array.isArray(record['memberIds'])
