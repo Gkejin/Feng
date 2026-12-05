@@ -17,6 +17,7 @@ import {
   FENG_MODEL_LAUNCH_SERVICE,
   parseFengModelLaunchRole,
   DISABLED_PLUGINS_SETTING_KEY,
+  BACKUP_SCHEDULE_SETTING_KEY,
   USER_PLUGINS_APPROVED_SETTING_KEY,
   USER_PLUGINS_DIR_NAME,
   normalizeDisabledPluginIds,
@@ -97,7 +98,7 @@ import { startTaskMcpPipe, type BaseTaskMcpPipe } from './task-mcp-pipe';
 import { pluginClientEntries } from './plugins-routes';
 import { watchParentPortForShutdown, type ParentPortLike } from './parent-port-shutdown';
 import { log } from './log';
-import { startBackupSchedule } from './backup-schedule';
+import { normalizeBackupSchedule, startBackupSchedule } from './backup-schedule';
 import { createSettingsChangeNotifier } from './settings-change';
 import { createDisabledPluginSync } from './plugin-disabled-sync';
 import { createUserPluginManager, type UserPluginManager } from './user-plugins';
@@ -159,25 +160,22 @@ async function main(): Promise<void> {
   markStartupStage('读设置');
   const programRoot = resolveProgramRoot(process.argv, dirs.root);
   // 数据盘读写出错（移动硬盘拔了、盘满、只读）就停写并告诉壳，接着写只会把库写坏。
+  // 备份目录和设置库放在同一个数据文件夹：坏库自动恢复就从这里倒着找最近一份能用的备份。
+  const backupDir = join(dirs.settings, '备份');
   const store = openStore(join(dirs.settings, 'settings.db'), undefined, {
+    backupDir,
     onDiskFault: (fault) => {
       reportStoreFault(fault, (message) => {
         log.error('base:store', message);
       });
     },
-  });
-  // 设置库一天一备、留 3 份：启动先备一次（maybeBackup 看最新那份到没到 24 小时，到了才真备），
-  // 之后每 6 小时再查一次；盘满、只读这类失败只记一行日志，不挡启动、不弹窗。
-  const stopBackupSchedule = startBackupSchedule<NodeJS.Timeout>(
-    store.db,
-    join(dirs.settings, '备份'),
-    {
-      now: () => Date.now(),
-      setInterval: (handler, ms) => setInterval(handler, ms),
-      clearInterval: (handle) => clearInterval(handle),
-      log: (message) => log.error('base:backup', message),
+    // 坏库被备份顶回来时记一行：界面另有横幅告诉用户，日志里留一份给查问题的。
+    onRestored: (result) => {
+      log.warn('base:backup', `设置库没通过体检，已从备份恢复：${result.restoredFrom}`);
     },
-  );
+  });
+  // 这次开库是否从备份恢复过：随握手报给壳，界面据此出「已从备份恢复」横幅。
+  const storeRecovery = store.restoreResult ?? null;
   const { findSecrets, redact } = await import('../../../packages/redact/index.mjs');
   const audit = createAuditWriter(store);
   const settingsChangeHolder: {
@@ -191,6 +189,15 @@ async function main(): Promise<void> {
   });
   const settings = createSettingsChangeNotifier(pathAwareSettings, (view) => {
     settingsChangeHolder.current?.(view, null);
+  });
+  // 设置库按档备份、留 3 份：启动先查一次（maybeBackup 看最新那份到没到档位间隔，到了才真备），
+  // 之后按档位定期再查；设置里改了档位就重设节奏。盘满、只读这类失败只记一行日志，不挡启动、不弹窗。
+  const backupTrigger = startBackupSchedule<NodeJS.Timeout>(store.db, backupDir, {
+    now: () => Date.now(),
+    setInterval: (handler, ms) => setInterval(handler, ms),
+    clearInterval: (handle) => clearInterval(handle),
+    log: (message) => log.error('base:backup', message),
+    getSchedule: () => normalizeBackupSchedule(settings.get(BACKUP_SCHEDULE_SETTING_KEY)),
   });
   const butlerSecretVault = createButlerSecretVault();
   const fengModelLaunch = createFengModelLaunchStore();
@@ -377,6 +384,8 @@ async function main(): Promise<void> {
     },
   });
   settingsChangeHolder.current = (view, requestId) => {
+    // 档位可能刚改过：按新档位重设查勤节奏，备份间隔由 maybeBackup 每次现读。
+    backupTrigger.reschedule();
     syncChain = syncChain
       .then(() => syncDisabledPlugins(view, requestId))
       .then(() => userPluginsHolder.current?.reconcile())
@@ -589,6 +598,7 @@ async function main(): Promise<void> {
     skippedPlugins: selection.skippedPlugins,
     startModeReason: summarizeStartModeReason(selection),
     lastGoodAt: selection.lastGoodAt,
+    storeRecovery,
   });
   // 握手已经发出去，这一趟启动成功；阶段文件不再需要，失败详情也不该留到下一趟。
   clearStartupStage(startupStageFile);
@@ -647,7 +657,8 @@ async function main(): Promise<void> {
     },
     async () => {
       cancelLastGoodWrite();
-      stopBackupSchedule();
+      // 先停备份再关库：关库之后再动备份目录会撞上被占着的连接。
+      backupTrigger.stop();
       await taskMcpPipe.close();
       await reloader?.close();
       await userPlugins.close();
