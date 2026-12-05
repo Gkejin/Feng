@@ -58,11 +58,9 @@ export function ChangesSection() {
   };
   /** 一行的读屏名和悬停提示：去撤回中心看哪个文件，带上增删几行。 */
   const nameOf = (item: WorktreeUndoItem): string => {
-    const count =
-      item.added === undefined && item.removed === undefined
-        ? ''
-        : `（加 ${item.added ?? 0} 行，删 ${item.removed ?? 0} 行）`;
-    return `在撤回中心看 ${item.label} 的改动${count}`;
+    const head = `在撤回中心看 ${item.label} 的改动`;
+    if (item.added === undefined && item.removed === undefined) return head;
+    return head + `（加 ${item.added ?? 0} 行，删 ${item.removed ?? 0} 行）`;
   };
   return (
     <section className="side-group" aria-label="改动文件" data-kind="side-changes">
