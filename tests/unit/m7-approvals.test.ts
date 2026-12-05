@@ -74,7 +74,7 @@ describe('M7 审批服务', () => {
     expect(state.decisions.at(-1)).toMatchObject({ approvalId: 'ap-2', allowed: false });
   });
 
-  it('只读且可撤销、范围清楚的动作先做后告知，不占队列', () => {
+  it('只读且可撤回、范围清楚的动作先做后告知，不占队列', () => {
     expect(isAutoApprovable({ readOnly: true, reversible: true, clearScope: true })).toBe(true);
     expect(isAutoApprovable({ readOnly: true, reversible: false, clearScope: true })).toBe(false);
     const state = createApprovalState();

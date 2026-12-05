@@ -279,12 +279,12 @@ describe('卡在哪', () => {
     expect(stuckReason(makeTask({ status: 'lost' }), '阿蜂')).toBe('阿蜂长时间没回音');
   });
 
-  it('待重排的说是谁没做成、等主助手重新安排', () => {
+  it('待重排的说是谁没能做完、等主助手重新安排', () => {
     expect(stuckReason(makeTask({ status: 'replan' }), 'Claude')).toBe(
-      'Claude 没做成，等主助手重新安排',
+      'Claude 没能做完，等主助手重新安排',
     );
     expect(stuckReason(makeTask({ status: 'replan' }), '阿蜂')).toBe(
-      '阿蜂没做成，等主助手重新安排',
+      '阿蜂没能做完，等主助手重新安排',
     );
   });
 
