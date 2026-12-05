@@ -112,7 +112,10 @@ test('S29b 状态栏全部暂停：进程树消失、排队任务保留，可恢
     expect(processState(grand)).toBe('ALIVE');
 
     await page.getByRole('button', { name: '全部暂停', exact: true }).click();
-    await expect(page.getByRole('button', { name: '全部继续', exact: true })).toBeVisible();
+    // 宽屏右栏常驻，任务中心头部的开关也叫「全部继续」，这里认底栏那一个
+    await expect(
+      page.locator('.statusbar-actions').getByRole('button', { name: '全部继续', exact: true }),
+    ).toBeVisible();
     await expect.poll(() => processState(grand), { timeout: 10000 }).toBe('GONE');
     await expect
       .poll(async () => (await readDebug(electronApp))?.dispatchStates.at(-1)?.paused)
@@ -158,7 +161,7 @@ test('S29b 状态栏全部暂停：进程树消失、排队任务保留，可恢
       appTitle: '暂停期群聊',
     });
     await expect(
-      page.getByText('全部暂停中，发出去的话等恢复后才有人接', { exact: true }),
+      page.getByText('全部暂停中，发出去的话等继续后才有人接', { exact: true }),
     ).toBeVisible();
     const eventsBeforeChat = (await readDebug(electronApp))?.acpEvents.length ?? 0;
     await command(page, 'groupsCommand', {

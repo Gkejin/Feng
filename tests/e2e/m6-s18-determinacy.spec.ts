@@ -31,6 +31,8 @@ test('S18 执行条三档确定性标记', async () => {
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await groups(page, { op: 'createGroup', id: 'g-s18', name: 'S18', members: [FAKE] });
+    // createGroup 不切当前群，不切就落进「主对话」，执行条上是风那一条
+    await groups(page, { op: 'switchGroup', groupId: 'g-s18' });
     await say(page, 'm6-kinds compact');
     const work = page.locator('[data-kind="work"]').first();
     await expect(work.locator('.work-toggle')).toBeVisible({ timeout: 15000 });
@@ -126,7 +128,7 @@ test('S18 没成那一步：改这一步再跑的浮层和表单', async () => {
       await expect(popover).toBeVisible();
     };
     await open();
-    for (const label of ['换个位置', '换个参数', '只动这几个文件']) {
+    for (const label of ['换个位置', '换个命令', '只动这几个文件']) {
       await expect(popover.getByRole('button', { name: label })).toBeVisible();
     }
     await reviewShots({
@@ -137,25 +139,25 @@ test('S18 没成那一步：改这一步再跑的浮层和表单', async () => {
       arrange: open,
     });
 
-    await popover.getByRole('button', { name: '换个参数' }).click();
-    await expect(popover.getByRole('textbox', { name: '新的参数' })).toHaveValue(
+    await popover.getByRole('button', { name: '换个命令' }).click();
+    await expect(popover.getByRole('textbox', { name: '新的命令' })).toHaveValue(
       'npm test -- src/report.test.ts',
     );
     await expect(popover.getByRole('button', { name: '按这个再跑' })).toBeVisible();
     await expect(popover.getByRole('button', { name: '不改了' })).toBeVisible();
-    // 换档时浮层会关，再打开回到三个选项：这一张要重新点「换个参数」
+    // 换档时浮层会关，再打开回到三个选项：这一张要重新点「换个命令」
     const openParams = async (): Promise<void> => {
       await open();
-      const field = popover.getByRole('textbox', { name: '新的参数' });
+      const field = popover.getByRole('textbox', { name: '新的命令' });
       if (!(await field.isVisible()))
-        await popover.getByRole('button', { name: '换个参数' }).click();
+        await popover.getByRole('button', { name: '换个命令' }).click();
       await expect(field).toBeVisible();
     };
     await reviewShots({
       electronApp,
       page,
       screen: 'S18',
-      subject: 'S18-改这一步-换个参数',
+      subject: 'S18-改这一步-换个命令',
       arrange: openParams,
     });
 

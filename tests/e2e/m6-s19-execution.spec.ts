@@ -30,6 +30,8 @@ test('S19a2 执行条文案与详略开关', async () => {
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await groups(page, { op: 'createGroup', id: 'g-s19a2', name: 'S19a2', members: [FAKE] });
+    // createGroup 不切当前群，不切就落进「主对话」，看的不是假成员那条执行条
+    await groups(page, { op: 'switchGroup', groupId: 'g-s19a2' });
     await say(page, 'm6-kinds compact');
     const work = page.locator('[data-kind="work"]').first();
     await expect(work.locator('.work-toggle')).toBeVisible({ timeout: 15000 });
@@ -54,6 +56,7 @@ test('S19a2 执行条文案与详略开关', async () => {
     );
     await expect(work.locator('.work-detail')).toBeVisible();
     await expect(work.locator('.plan-state').first()).toHaveText('没做');
+    // m6-kinds 剧本只发七类更新、没有 execute 步：做完那句仍是「没动文件，不用撤回」
     await expect(work.locator('.work-summary')).toContainText('不用撤回');
 
     await switcher.getByRole('button', { name: '收起', exact: true }).click();

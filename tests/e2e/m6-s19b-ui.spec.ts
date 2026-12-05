@@ -60,6 +60,8 @@ test('S19b 还原入口、附件、排队在界面上可用', async () => {
       name: 'S19b',
       members: [FAKE],
     });
+    // createGroup 不切当前群，切过去标题才是 S19b
+    await command(page, 'groupsCommand', 'switchGroup', { groupId: 'g-s19b' });
     await expect(page.getByRole('heading', { name: 'S19b' })).toBeVisible();
     const logFile = join(dataDir ?? '', 'm6-fake-agent.log');
     await command(page, 'acpCommand', 'start', { sessionId: 's19b-session', logFile });
@@ -111,7 +113,7 @@ test('S19b 还原入口、附件、排队在界面上可用', async () => {
         // 标题和三项名字左边对齐到同一条线；最长一行右边也留 12，不贴边
         const menu = page.locator('.restore-popover');
         await expect(menu).toBeVisible();
-        await expect(menu).toContainText(/这句之后的 \d+ 条收起，文件不动/);
+        await expect(menu).toContainText(/从这句起的 \d+ 条收起/);
         const edges = await menu.evaluate((node) => {
           const box = node.getBoundingClientRect();
           const range = (element: Element) => {
@@ -164,7 +166,7 @@ test('S19b 还原入口、附件、排队在界面上可用', async () => {
         )
         .toBe(true);
     }
-    await expect(user.locator('[data-kind="restore"]')).toContainText('你把文件还原到了');
+    await expect(user.locator('[data-kind="restore"]')).toContainText('你把文件和对话都还原到了');
     await reviewShots({
       electronApp,
       page,
