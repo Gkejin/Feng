@@ -102,6 +102,8 @@ async function seed(page: Page, pidFileA: string, pidFileB: string): Promise<voi
     members: ['fake', 'fake-member'],
   });
   await groups(page, 'createSession', { id: 's-pause', groupId: 'g-pause', appTitle: '暂停验证' });
+  // 成员列表只渲染当前激活的群：启动已建好「主对话」，新建的群不会自动切过去，先切到 g-pause。
+  await groups(page, 'switchGroup', { groupId: 'g-pause' });
   // 甲卡在待批操作上，保证暂停按钮点下去时它确实还在这一轮；spawn 同时留下孙进程供验收。
   await acp(page, 'start', {
     memberId: 'fake',
