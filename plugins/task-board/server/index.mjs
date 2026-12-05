@@ -358,7 +358,7 @@ export default async function apply(ctx, resources) {
 
   /**
    * 任务中心的动作：结果连同请求编号放进状态里，发命令的一方按编号认。
-   * 存档写不进去、动作自己算错都不往插件里抛：回一张 ok:false 回执，状态照发一次，界面不留鬼影。
+   * 存档写不进去、动作自己算错都不往插件里抛：回一张 ok:false 回执，状态由外层照发一次，界面不留鬼影。
    */
   function centerCommand(record) {
     const action = str(record['action']);
@@ -371,7 +371,6 @@ export default async function apply(ctx, resources) {
         ok: false,
         error: `任务中心这次没办成（${error instanceof Error ? error.message : String(error)}）`,
       };
-      emitState();
     }
   }
 
@@ -383,7 +382,7 @@ export default async function apply(ctx, resources) {
    */
   function closeOldQueueMirror(result) {
     const task = isRecord(result) ? result['task'] : null;
-    if (task === null) return;
+    if (!isRecord(task)) return;
     const status = str(task['status']);
     if (status !== 'accepted' && status !== 'cancelled') return;
     const old = state.tasks.find((item) => item.id === task.id);
