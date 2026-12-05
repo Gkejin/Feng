@@ -8,7 +8,6 @@ import {
   Icon,
   pathForFile,
   Popover,
-  sealText,
   useHost,
   usePortableState,
   useService,
@@ -21,9 +20,10 @@ import {
   type MemberLook,
 } from '@host';
 import { composerValue, DRAFT_SAVE_DELAY_MS } from './composer-draft';
-import { MENTION_ALL, mentionToken } from './mention-token';
+import { MentionMenu, useMentionPicker } from './MentionList';
 import { QueueBar } from './QueueBar';
 import { useSlashPicker } from './SlashPicker';
+import { useMentionList } from './useMentionList';
 import { useWorkspace, useWorkspaceService } from './workspace';
 
 const EMPTY_COMPOSER_STORE = createStore<ChatComposerData>(() => EMPTY_CHAT_COMPOSER);
@@ -61,7 +61,9 @@ export function Composer({
   // 你动过之前，正文和附件跟着这个对话存着的草稿走；一动就换成你手上的这份。
   const [localValue, setLocalValue] = useState<string | null>(null);
   const [localChips, setLocalChips] = useState<readonly Attachment[] | null>(null);
-  const [mentionOpen, setMentionOpen] = useState(false);
+  // 光标位置和在不在框里：打「@」弹点名名单要按光标前的字判断。
+  const [caret, setCaret] = useState(0);
+  const [focused, setFocused] = useState(false);
   const [dropping, setDropping] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const sendError = useWorkspace((store) => store.sendError);
@@ -130,10 +132,31 @@ export function Composer({
     setLocalValue(next);
     remember(next, chips);
   };
+  /** 字换好后把光标放回框里 caretAt 处。 */
+  const placeCaret = (caretAt: number): void => {
+    setCaret(caretAt);
+    window.requestAnimationFrame(() => {
+      field.current?.focus();
+      field.current?.setSelectionRange(caretAt, caretAt);
+    });
+  };
   // 框里只打了「/…」时弹出提示词模板；挑中的正文换掉「/…」。
   const slash = useSlashPicker(value, archived, (body) => {
     setText(body);
     field.current?.focus();
+  });
+  // 光标前打了「@…」时弹出点名名单；和 @ 按钮列的是同一份，挑中的换掉「@…」。
+  const choices = useMentionList(group);
+  const mentions = useMentionPicker({
+    value,
+    caret,
+    enabled: focused && !archived,
+    choices,
+    lookOf,
+    put: (next, caretAt) => {
+      setText(next);
+      placeCaret(caretAt);
+    },
   });
   const setAttachments = useCallback(
     (next: readonly Attachment[]): void => {
@@ -147,6 +170,7 @@ export function Composer({
   useEffect(() => {
     setLocalValue(null);
     setLocalChips(null);
+    setCaret(0);
     return flushSave;
   }, [draftKey, flushSave]);
 
@@ -246,7 +270,7 @@ export function Composer({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void {
-    if (slash.onKeyDown(event)) {
+    if (slash.onKeyDown(event) || mentions.onKeyDown(event)) {
       return;
     }
     if (event.key === 'Enter' && event.shiftKey) {
@@ -259,18 +283,14 @@ export function Composer({
     void send(event.ctrlKey);
   }
 
+  /** @ 按钮点中一个：插在光标处，前后补空格。 */
   function mention(token: string): void {
-    const element = field.current;
-    const at = element?.selectionStart ?? value.length;
+    const at = field.current?.selectionStart ?? value.length;
     const before = value.slice(0, at);
     const spacer = before === '' || /\s$/.test(before) ? '' : ' ';
     const inserted = spacer + '@' + token + ' ';
     setText(before + inserted + value.slice(at));
-    setMentionOpen(false);
-    window.requestAnimationFrame(() => {
-      element?.focus();
-      element?.setSelectionRange(at + inserted.length, at + inserted.length);
-    });
+    placeCaret(at + inserted.length);
   }
 
   const hintId = 'composer-hint';
@@ -294,7 +314,13 @@ export function Composer({
   return (
     <div ref={root} className="composer">
       <QueueBar sessionId={sessionId} />
-      <Popover.Root open={slash.open} onOpenChange={slash.onOpenChange}>
+      <Popover.Root
+        open={slash.open || mentions.open}
+        onOpenChange={(next) => {
+          slash.onOpenChange(next);
+          mentions.onOpenChange(next);
+        }}
+      >
         <Popover.Anchor asChild>
           <div className={dropping ? 'composer-box is-drop' : 'composer-box'}>
             {dropping && <p className="composer-drop">松手就放进这条消息</p>}
@@ -335,7 +361,7 @@ export function Composer({
               disabled={archived}
               aria-label="消息输入框"
               aria-describedby={hint === '' ? undefined : hintId}
-              aria-activedescendant={slash.activeId}
+              aria-activedescendant={slash.activeId ?? mentions.activeId}
               placeholder={
                 storageBlocked ? '移动硬盘断开了，暂时发不出去' : '@ 一个成员，或直接说要做什么'
               }
@@ -343,10 +369,14 @@ export function Composer({
               value={value}
               onChange={(event) => {
                 setText(event.target.value);
+                setCaret(event.target.selectionStart);
                 if (sendError !== '') {
                   ws.clearSendError();
                 }
               }}
+              onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
               onKeyDown={onKeyDown}
             />
             {/* 真正选文件的框藏起来、不进 Tab 和读屏：人只碰下面那个「添加附件」按钮，免得同一件事两个入口两个名字 */}
@@ -374,55 +404,12 @@ export function Composer({
             >
               <Icon name="paperclip" small />
             </button>
-            <Popover.Root open={mentionOpen} onOpenChange={setMentionOpen}>
-              <Popover.Trigger asChild>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label="点名一个成员"
-                  disabled={group === null || group.members.length === 0}
-                >
-                  <Icon name="at" />
-                </button>
-              </Popover.Trigger>
-              <Popover.Portal>
-                <Popover.Content className="popover" side="top" align="end" sideOffset={8}>
-                  <ul className="mention-list" aria-label="点名谁">
-                    {group?.members.map((member) => (
-                      <li key={member.id}>
-                        <button
-                          type="button"
-                          className={
-                            'mention-item' + (member.onDuty === false ? ' is-off-duty' : '')
-                          }
-                          disabled={member.onDuty === false}
-                          onClick={() => mention(mentionToken(member.label, member.id))}
-                        >
-                          <span className="seal" style={{ background: lookOf(member.id).color }}>
-                            {sealText(member.label)}
-                          </span>
-                          {member.label}
-                          {member.onDuty === false ? (
-                            <span className="mention-duty">不在岗</span>
-                          ) : null}
-                        </button>
-                      </li>
-                    ))}
-                    <li>
-                      <button
-                        type="button"
-                        className="mention-item"
-                        onClick={() => mention(MENTION_ALL)}
-                      >
-                        <span className="seal is-all">全</span>
-                        所有成员
-                        <span className="mention-id">@{MENTION_ALL}</span>
-                      </button>
-                    </li>
-                  </ul>
-                </Popover.Content>
-              </Popover.Portal>
-            </Popover.Root>
+            <MentionMenu
+              choices={choices}
+              lookOf={lookOf}
+              disabled={archived || choices.length === 0}
+              onPick={mention}
+            />
             {running.length > 0 && (
               <button
                 type="button"
@@ -447,6 +434,7 @@ export function Composer({
           </div>
         </Popover.Anchor>
         {slash.content}
+        {mentions.content}
       </Popover.Root>
       {archived ? (
         <p id={hintId} className="composer-hint">

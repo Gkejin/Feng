@@ -763,6 +763,25 @@ button.attachment-chip:hover {
   color: var(--c-fg-subtle);
 }
 
+/* 打「@」弹出的点名名单：和 @ 按钮同样的行，从输入区上方弹出，挑中的那行底色加深。 */
+.mention-picker {
+  width: min(280px, var(--radix-popover-content-available-width, 280px));
+}
+
+.mention-options {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mention-options .mention-item:not(.is-off-duty) {
+  cursor: pointer;
+}
+
+.mention-item.is-active {
+  background: var(--c-surface-hover);
+}
+
 /* 打「/」挑提示词模板：从输入区上方弹出，一条两行（名字、正文第一行），挑中的那条底色加深。 */
 .slash-picker {
   /* 窗口拉窄时跟着 Radix 算出的可用宽度收，插件样式里不用 vw。 */
@@ -795,7 +814,8 @@ button.attachment-chip:hover {
 }
 
 .slash-preview,
-.slash-empty {
+.slash-empty,
+.mention-empty {
   overflow: hidden;
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
@@ -804,12 +824,14 @@ button.attachment-chip:hover {
   text-overflow: ellipsis;
 }
 
-.slash-empty {
+.slash-empty,
+.mention-empty {
   margin: 0;
   padding: var(--space-1) var(--space-2);
 }
 
-.slash-foot {
+.slash-foot,
+.mention-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
