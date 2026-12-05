@@ -21,6 +21,7 @@ import {
   avatarView,
   beginMemberPause,
   endMemberPause,
+  isMemberPaused,
   closeSideQuestion,
   createDefaultGroup,
   createGroup,
@@ -83,6 +84,10 @@ const RENDER_RUN_STATE_EVENT = 'render-run/state';
 const MEMBER_REGISTRY_COMMAND_EVENT = 'member-registry/command';
 const MEMBER_REGISTRY_STATE_EVENT = 'member-registry/state';
 const PLUGIN_ID = 'groups';
+/** 「在回话」几分钟没有任何事件就算成员没接上：超时兜底照这个时长清掉，别让对话一直卡在排队。 */
+const RUNNING_STALE_MS = 3 * 60 * 1000;
+/** 多久查一次超时：比清掉的时长密，清得及时，也不用每个事件都算一遍。 */
+const RUNNING_SWEEP_MS = 30 * 1000;
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -107,6 +112,31 @@ export default async function apply(ctx, resources) {
   persistence.restore(state);
   const sessions = new Map();
   const runBars = new Map();
+  /** 每个会话「在回话」最后一次有动静的时刻：超时兜底只看这里。 */
+  const runningSeenAt = new Map();
+
+  /** 还能接话的成员：在回话、且没被暂停。全群暂停时一个也没有。 */
+  function acceptingMembers(sessionId) {
+    if (state.allPaused === true) {
+      return [];
+    }
+    return runningMembers(state, sessionId).filter((memberId) => !isMemberPaused(state, memberId));
+  }
+
+  /** 清掉这个会话的「在回话」和计时：成员没接上、停了都走这里，别再让它挡着排队。 */
+  function clearRunning(sessionId) {
+    if (state.running instanceof Map) {
+      state.running.delete(sessionId);
+    }
+    runningSeenAt.delete(sessionId);
+  }
+
+  /** 有动静就重新计时：几分钟没有任何事件才算没接上。 */
+  function touchRunning(sessionId) {
+    if (sessionId !== '' && runningMembers(state, sessionId).length > 0) {
+      runningSeenAt.set(sessionId, Date.now());
+    }
+  }
 
   /** 事件带来的会话号先找已有会话（含界面建的），找不到才建一个临时会话。 */
   function sessionFor(payload) {
@@ -165,10 +195,15 @@ export default async function apply(ctx, resources) {
     return {
       ...viewState(state, sessionId),
       running: runningMembers(state, sessionId),
-      queue: queueView(state, sessionId),
+      // 会话里一句话都还没有时不显示排队：前面没有消息，排队列出来只会让人以为卡住了。
+      queue: hasMessages(sessionId) ? queueView(state, sessionId) : [],
       drafts: draftsView(sessionId),
       availableMembers: availableMembers(),
     };
+  }
+
+  function hasMessages(sessionId) {
+    return state.messages.some((item) => item.sessionId === sessionId);
   }
 
   /** 群状态都从这里发：先把变了的群、会话和新消息写进库，再推给界面。 */
@@ -362,6 +397,7 @@ export default async function apply(ctx, resources) {
     sessions.set(sent.session.id, sent.session);
     promptMembers(sent.session.id, sent.memberIds, sent.text, sent.message.id);
     emitTimeline(sent.session.id, [sent.message]);
+    touchRunning(sent.session.id);
     return sent.session.id;
   }
 
@@ -451,6 +487,57 @@ export default async function apply(ctx, resources) {
   purgeExpired();
   const trashTimer = globalThis.setInterval(purgeExpired, 60 * 60 * 1000);
   ctx.effect(() => () => globalThis.clearInterval(trashTimer));
+
+  /** 超时那一刻落一句风自己的话：说清谁没接上，还在这轮里长的回复跟着定稿。 */
+  function staleRunningItems(sessionId, memberIds, now) {
+    const labels = memberIds.map((memberId) => memberLabelOf(state, memberId)).join('、');
+    const session = state.sessions.find((item) => item.id === sessionId);
+    const note = appendMessage(state, {
+      sessionId,
+      groupId: str(session?.groupId),
+      text: `${labels}这一轮没接上，可以再发一次，或点名别的成员。`,
+      memberId: 'app',
+      role: 'app',
+      at: now,
+    });
+    note.updatedAt = now;
+    const stopped = state.messages.filter(
+      (item) => item.sessionId === sessionId && item.streaming === true,
+    );
+    for (const item of stopped) {
+      item.streaming = false;
+    }
+    return [note, ...stopped];
+  }
+
+  /**
+   * 超时兜底：几分钟（RUNNING_STALE_MS）没有任何事件的会话，成员多半没起来。
+   * 把「在回话」清掉并在对话里记一句，别让这个会话一直卡在排队。
+   */
+  function sweepRunning(now = Date.now()) {
+    const sessionIds = state.running instanceof Map ? [...state.running.keys()] : [];
+    for (const sessionId of sessionIds) {
+      const memberIds = runningMembers(state, sessionId);
+      if (memberIds.length === 0) {
+        clearRunning(sessionId);
+        continue;
+      }
+      const seenAt = runningSeenAt.get(sessionId);
+      if (seenAt === undefined) {
+        runningSeenAt.set(sessionId, now);
+        continue;
+      }
+      if (now - seenAt < RUNNING_STALE_MS) {
+        continue;
+      }
+      clearRunning(sessionId);
+      emitTimeline(sessionId, staleRunningItems(sessionId, memberIds, now));
+      emitState(sessionId);
+    }
+  }
+
+  const runningTimer = globalThis.setInterval(sweepRunning, RUNNING_SWEEP_MS);
+  ctx.effect(() => () => globalThis.clearInterval(runningTimer));
 
   ctx.effect(() => {
     const stopCommand = ctx.on(GROUPS_COMMAND_EVENT, async (payload) => {
@@ -663,8 +750,9 @@ export default async function apply(ctx, resources) {
         clearDraft(state, str(record['draftKey']));
       } else if (op === 'enqueue') {
         sessionId = str(record['sessionId'], sessionId);
-        // 排的那一刻成员刚好都回完了：直接发，别让这句话排在没人来取的队里
-        if (runningMembers(state, sessionId).length > 0) {
+        // 还有能接话的成员就排着，等它们回完再发；一个能接话的都没有就直接发，
+        // 别让这句话排在没人来取的队里（成员起不来时也不至于卡在排队）。
+        if (acceptingMembers(sessionId).length > 0) {
           enqueue(state, { ...record, sessionId });
         } else {
           const sent = deliver(record, sessionId);
@@ -773,6 +861,7 @@ export default async function apply(ctx, resources) {
       // 群聊发起的回复带群会话号，落回发话的那个会话；老路子（派活等）按 ACP 会话号归。
       const conversationId = str(record['conversationId']);
       const session = sessionFor(conversationId === '' ? record : { sessionId: conversationId });
+      touchRunning(session.id);
       const item = applyMemberUpdate(state, { ...record, conversationId: session.id });
       if (item === null) {
         return;
@@ -871,10 +960,19 @@ export default async function apply(ctx, resources) {
       const session = sessionFor(conversationId === '' ? record : { sessionId: conversationId });
       const reason = str(record['reason']);
       if (reason === 'completed' || reason === 'aborted') {
+        const memberId = str(record['memberId']);
+        const wasRunning = runningMembers(state, session.id).includes(memberId);
         const finished = finishMemberTurn(state, { ...record, conversationId: session.id });
         emitTimeline(session.id, finished.items);
-        // 这个会话里的成员都回完了，接着发排着的下一句；停下了不自动发，排着的话等你决定
-        if (reason === 'completed' && runningMembers(state, session.id).length === 0) {
+        // 成员号不在「在回话」里：多半是它没接上就停了（起不来、进程没了）。按会话把在回话清干净，
+        // 否则这个会话会一直以为有人在回话，新发的话全排进队里，对话就卡在排队。
+        if (reason === 'aborted' && !wasRunning) {
+          clearRunning(session.id);
+        }
+        // 没有能接话的成员了，排着的下一句照常发；你点了停止（aborted 且它本来就在回话）就不自动发，
+        // 排着的话留给你决定。
+        const stoppedByYou = reason === 'aborted' && wasRunning;
+        if (!stoppedByYou && acceptingMembers(session.id).length === 0) {
           const next = takeQueued(state, session.id);
           if (next !== null && deliver(next.record, session.id) === '') {
             putBack(state, session.id, next);

@@ -291,12 +291,22 @@ export function finishMemberTurn(state, input) {
   for (const item of changed) {
     item.streaming = false;
   }
-  const counts = runningMap(state).get(sessionId);
+  const map = runningMap(state);
+  if (str(record['memberId']) === '') {
+    // 取不到成员号：认不出是哪一位回完的，这个会话的在回话整份清掉，别让它一直挡着排队。
+    map.delete(sessionId);
+    return { sessionId, items: changed };
+  }
+  const counts = map.get(sessionId);
   const left = (counts?.get(memberId) ?? 0) - 1;
   if (left > 0) {
     counts?.set(memberId, left);
   } else {
     counts?.delete(memberId);
+  }
+  if (counts !== undefined && counts.size === 0) {
+    // 一笔都不剩就整份拿掉：空的会话别再挂在「在回话」里。
+    map.delete(sessionId);
   }
   return { sessionId, items: changed };
 }
