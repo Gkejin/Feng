@@ -126,6 +126,8 @@ export interface WorktreesStateView {
   readonly notice?: string;
   /** 找 at 之前最近的恢复点：找到给出编号、标签和打点时间，找不到说为什么没有。 */
   readonly checkpointBefore?: WorktreeCheckpointAnchor;
+  /** 按发话钉住的恢复点：messageId 相同、还能用的那条；找不到说为什么没有。 */
+  readonly checkpointForMessage?: WorktreeCheckpointAnchor;
 }
 
 export interface WorktreesStateEvent {
@@ -332,6 +334,7 @@ export function parseWorktreesStateEvent(value: unknown): WorktreesStateEvent | 
     undoPreview,
     notice,
     checkpointBefore,
+    checkpointForMessage,
   } = state;
   if (
     !Array.isArray(rows) ||
@@ -345,7 +348,8 @@ export function parseWorktreesStateEvent(value: unknown): WorktreesStateEvent | 
       (!Array.isArray(checkpoints) || !checkpoints.every(isWorktreeCheckpointItem))) ||
     (undoPreview !== undefined && !isWorktreeUndoPreview(undoPreview)) ||
     (notice !== undefined && typeof notice !== 'string') ||
-    (checkpointBefore !== undefined && !isWorktreeCheckpointAnchor(checkpointBefore))
+    (checkpointBefore !== undefined && !isWorktreeCheckpointAnchor(checkpointBefore)) ||
+    (checkpointForMessage !== undefined && !isWorktreeCheckpointAnchor(checkpointForMessage))
   ) {
     return null;
   }
@@ -362,6 +366,7 @@ export function parseWorktreesStateEvent(value: unknown): WorktreesStateEvent | 
       ...(undoPreview === undefined ? {} : { undoPreview }),
       ...(notice === undefined ? {} : { notice }),
       ...(checkpointBefore === undefined ? {} : { checkpointBefore }),
+      ...(checkpointForMessage === undefined ? {} : { checkpointForMessage }),
     },
   };
 }

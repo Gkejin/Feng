@@ -280,6 +280,7 @@ export default async function apply(ctx, resources) {
     notice = '',
     undoPreview = null,
     checkpointBefore = null,
+    checkpointForMessage = null,
   ) => {
     const undoEntries = store.listUndo();
     ctx.emit(WORKTREES_STATE_EVENT, {
@@ -295,6 +296,7 @@ export default async function apply(ctx, resources) {
         checkpoints: undoEntries.map(toCheckpointItem).filter((item) => item !== null),
         ...(undoPreview === null ? {} : { undoPreview }),
         ...(checkpointBefore === null ? {} : { checkpointBefore }),
+        ...(checkpointForMessage === null ? {} : { checkpointForMessage }),
         ...(notice === '' ? {} : { notice }),
       },
     });
@@ -358,6 +360,7 @@ export default async function apply(ctx, resources) {
     const tool = str(payload['tool'], 'controlled-tool');
     const label = str(payload['label'], `${tool} 调用前恢复点`);
     const memberId = str(payload['memberId'], row.memberId);
+    const messageId = str(payload['messageId']);
     const createdAt = nextUndoTimestamp();
     const id = newUndoId();
     store.insertUndo({
@@ -371,7 +374,12 @@ export default async function apply(ctx, resources) {
       risk: 'danger',
       state: 'available',
       reason: '',
-      beforeText: JSON.stringify({ tree, tool, label }),
+      beforeText: JSON.stringify({
+        tree,
+        tool,
+        label,
+        ...(messageId === '' ? {} : { messageId }),
+      }),
       afterText: tree,
       beforeHash: null,
       afterHash: sha256(tree),
@@ -475,6 +483,84 @@ export default async function apply(ctx, resources) {
       return '恢复点超过 24 小时已经失效';
     }
     return '这句之前的恢复点已经不能用了';
+  };
+
+  /** 恢复点记录里钉住的那句话；早先打的点没记，回空串，按 messageId 就找不到它。 */
+  const checkpointMessageId = (entry) => {
+    if (entry.relativePath !== CHECKPOINT_RECORD_MARKER || typeof entry.beforeText !== 'string') {
+      return '';
+    }
+    try {
+      const meta = JSON.parse(entry.beforeText);
+      return isRecord(meta) ? str(meta['messageId']) : '';
+    } catch {
+      return '';
+    }
+  };
+
+  /**
+   * 「发这句话之前」钉住的恢复点：同一个副本里 messageId 相同、而且还能用的那条。
+   * 同一句打过好几个点时取最新的一个。
+   */
+  const findCheckpointRecordByMessage = (row, messageId) => {
+    if (messageId === '') return null;
+    let found = null;
+    for (const entry of store.listUndo(row.id)) {
+      if (!isCheckpointRecord(entry)) continue;
+      if (checkpointMessageId(entry) !== messageId) continue;
+      if (found !== null && entry.createdAt <= found.createdAt) continue;
+      const checkpoint = toCheckpointItem(entry);
+      if (checkpointProblem(entry, row, checkpoint) !== '') continue;
+      found = checkpoint;
+    }
+    return found;
+  };
+
+  /** 按 messageId 找不到时回一句原因：没打过、副本没了、用过了还是过期了。 */
+  const checkpointReasonForMessage = (row, messageId) => {
+    const candidates =
+      messageId === ''
+        ? []
+        : store
+            .listUndo(row.id)
+            .filter(
+              (entry) => isCheckpointRecord(entry) && checkpointMessageId(entry) === messageId,
+            );
+    if (candidates.length === 0) {
+      return '这句之前没有恢复点';
+    }
+    if (row.status !== 'active') {
+      return '这个工作副本已经并回或放弃';
+    }
+    const newest = candidates.reduce((best, entry) =>
+      entry.createdAt > best.createdAt ? entry : best,
+    );
+    if (newest.state === 'undone') {
+      return '这个恢复点已经用过，不能再用';
+    }
+    if (Date.now() >= newest.deadline) {
+      return '恢复点超过 24 小时已经失效';
+    }
+    return '这个恢复点已经不能用了';
+  };
+
+  /** 按 worktreeId 或副本目录找这个副本；两样都没给或都对不上就回 null。 */
+  const resolveRowFromPayload = (payload) => {
+    const worktreeId = str(payload['worktreeId']);
+    if (worktreeId !== '') {
+      return store.getById(worktreeId);
+    }
+    const cwd = str(payload['cwd']);
+    if (cwd === '') {
+      return null;
+    }
+    const normalizedCwd = normalizePath(cwd, process.cwd(), true);
+    return (
+      store
+        .list()
+        .find((item) => normalizePath(item.worktreePath, process.cwd(), true) === normalizedCwd) ??
+      null
+    );
   };
 
   const checkpointProblem = (entry, row, checkpoint, now = Date.now()) => {
@@ -1531,20 +1617,7 @@ export default async function apply(ctx, resources) {
               return;
             }
             case 'findCheckpointBefore': {
-              const worktreeId = str(payload['worktreeId']);
-              const cwd = str(payload['cwd']);
-              const normalizedCwd = cwd === '' ? '' : normalizePath(cwd, process.cwd(), true);
-              const row =
-                worktreeId !== ''
-                  ? store.getById(worktreeId)
-                  : normalizedCwd === ''
-                    ? null
-                    : (store
-                        .list()
-                        .find(
-                          (item) =>
-                            normalizePath(item.worktreePath, process.cwd(), true) === normalizedCwd,
-                        ) ?? null);
+              const row = resolveRowFromPayload(payload);
               if (row === null) {
                 emitState('findCheckpointBefore', [], null, null, '', null, {
                   reason: '找不到这个工作副本',
@@ -1561,6 +1634,29 @@ export default async function apply(ctx, resources) {
                 return;
               }
               emitState('findCheckpointBefore', [], null, null, '', null, {
+                id: checkpoint.id,
+                label: checkpoint.label,
+                createdAt: checkpoint.createdAt,
+              });
+              return;
+            }
+            case 'findCheckpointForMessage': {
+              const row = resolveRowFromPayload(payload);
+              if (row === null) {
+                emitState('findCheckpointForMessage', [], null, null, '', null, null, {
+                  reason: '找不到这个工作副本',
+                });
+                return;
+              }
+              const messageId = str(payload['messageId']);
+              const checkpoint = findCheckpointRecordByMessage(row, messageId);
+              if (checkpoint === null) {
+                emitState('findCheckpointForMessage', [], null, null, '', null, null, {
+                  reason: checkpointReasonForMessage(row, messageId),
+                });
+                return;
+              }
+              emitState('findCheckpointForMessage', [], null, null, '', null, null, {
                 id: checkpoint.id,
                 label: checkpoint.label,
                 createdAt: checkpoint.createdAt,

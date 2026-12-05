@@ -128,6 +128,11 @@ function makeStore() {
   return { store, worktrees: createWorktreeStore(store) };
 }
 
+/** 恢复点记录里的元数据：messageId 这类信息钉在 beforeText 的 JSON 里。 */
+function checkpointMeta(entry: { beforeText: string | null }): Record<string, unknown> {
+  return JSON.parse(entry.beforeText ?? '') as Record<string, unknown>;
+}
+
 interface StateProbe {
   readonly op: string;
   readonly errors: readonly string[];
@@ -136,6 +141,12 @@ interface StateProbe {
   readonly checkpoints?: readonly WorktreeCheckpointItem[];
   readonly undoPreview?: WorktreeUndoPreview;
   readonly checkpointBefore?: {
+    readonly id?: string;
+    readonly label?: string;
+    readonly createdAt?: number;
+    readonly reason?: string;
+  };
+  readonly checkpointForMessage?: {
     readonly id?: string;
     readonly label?: string;
     readonly createdAt?: number;
@@ -986,6 +997,147 @@ describe('工作副本撤销快照', () => {
     );
   }, 30_000);
 
+  it('带 messageId 打的点按 messageId 找得到，两句话各取各的', async () => {
+    const { scratch, repoPath } = makeRepo();
+    const { worktrees } = makeStore();
+    const harness = await makeHarness(join(scratch, 'data'), worktrees);
+    await harness.command({
+      op: 'create',
+      taskId: 'wtu-msg-two',
+      memberId: '陈默',
+      repoPath,
+      allowedPaths: ['src/**'],
+    });
+    const row = worktrees.getByTask('wtu-msg-two')!;
+    await harness.command({
+      op: 'checkpoint',
+      taskId: 'wtu-msg-two',
+      tool: 'bash',
+      label: '第一句前',
+      messageId: 'msg-first',
+    });
+    await harness.command({
+      op: 'checkpoint',
+      taskId: 'wtu-msg-two',
+      tool: 'bash',
+      label: '第二句前',
+      messageId: 'msg-second',
+    });
+    const byLabel = (label: string) =>
+      worktrees.listUndo().find((entry) => undo.toCheckpointItem(entry)?.['label'] === label)!;
+    const first = byLabel('第一句前');
+    const second = byLabel('第二句前');
+    expect(checkpointMeta(first)['messageId']).toBe('msg-first');
+    expect(checkpointMeta(second)['messageId']).toBe('msg-second');
+
+    await harness.command({
+      op: 'findCheckpointForMessage',
+      worktreeId: row.id,
+      messageId: 'msg-first',
+    });
+    expect(harness.states('findCheckpointForMessage').at(-1)?.checkpointForMessage).toEqual({
+      id: first.id,
+      label: '第一句前',
+      createdAt: first.createdAt,
+    });
+
+    // 给副本目录也能找同一个副本。
+    await harness.command({
+      op: 'findCheckpointForMessage',
+      cwd: row.worktreePath,
+      messageId: 'msg-second',
+    });
+    expect(harness.states('findCheckpointForMessage').at(-1)?.checkpointForMessage).toMatchObject({
+      id: second.id,
+      label: '第二句前',
+    });
+  }, 30_000);
+
+  it('钉在这句话上的恢复点用过、过期各回一句原因', async () => {
+    const { scratch, repoPath } = makeRepo();
+    const { store, worktrees } = makeStore();
+    const harness = await makeHarness(join(scratch, 'data'), worktrees);
+    await harness.command({
+      op: 'create',
+      taskId: 'wtu-msg-stale',
+      memberId: '陈默',
+      repoPath,
+      allowedPaths: ['src/**'],
+    });
+    const row = worktrees.getByTask('wtu-msg-stale')!;
+    for (const [label, messageId] of [
+      ['用过的点', 'msg-used'],
+      ['过期的点', 'msg-expired'],
+    ] as const) {
+      await harness.command({
+        op: 'checkpoint',
+        taskId: 'wtu-msg-stale',
+        tool: 'bash',
+        label,
+        messageId,
+      });
+    }
+    const byLabel = (label: string) =>
+      worktrees.listUndo().find((entry) => undo.toCheckpointItem(entry)?.['label'] === label)!;
+    const used = byLabel('用过的点');
+    const expired = byLabel('过期的点');
+    worktrees.updateUndo(used.id, { state: 'undone', reason: '已经撤回过', undoneAt: Date.now() });
+    store.db
+      .prepare('UPDATE worktree_undo_entries SET deadline = ? WHERE id = ?')
+      .run(expired.createdAt, expired.id);
+
+    await harness.command({
+      op: 'findCheckpointForMessage',
+      worktreeId: row.id,
+      messageId: 'msg-used',
+    });
+    expect(harness.states('findCheckpointForMessage').at(-1)?.checkpointForMessage?.reason).toBe(
+      '这个恢复点已经用过，不能再用',
+    );
+
+    await harness.command({
+      op: 'findCheckpointForMessage',
+      worktreeId: row.id,
+      messageId: 'msg-expired',
+    });
+    expect(harness.states('findCheckpointForMessage').at(-1)?.checkpointForMessage?.reason).toBe(
+      '恢复点超过 24 小时已经失效',
+    );
+  }, 30_000);
+
+  it('没带 messageId 的旧恢复点按 messageId 找不到', async () => {
+    const { scratch, repoPath } = makeRepo();
+    const { worktrees } = makeStore();
+    const harness = await makeHarness(join(scratch, 'data'), worktrees);
+    await harness.command({
+      op: 'create',
+      taskId: 'wtu-msg-none',
+      memberId: '陈默',
+      repoPath,
+      allowedPaths: ['src/**'],
+    });
+    const row = worktrees.getByTask('wtu-msg-none')!;
+    await harness.command({
+      op: 'checkpoint',
+      taskId: 'wtu-msg-none',
+      tool: 'bash',
+      label: '没钉句子的点',
+    });
+    const legacy = worktrees
+      .listUndo()
+      .find((entry) => undo.toCheckpointItem(entry)?.['label'] === '没钉句子的点')!;
+    expect(checkpointMeta(legacy)['messageId']).toBeUndefined();
+
+    await harness.command({
+      op: 'findCheckpointForMessage',
+      worktreeId: row.id,
+      messageId: 'msg-unknown',
+    });
+    const state = harness.states('findCheckpointForMessage').at(-1)?.checkpointForMessage;
+    expect(state?.id).toBeUndefined();
+    expect(state?.reason).toBe('这句之前没有恢复点');
+  }, 30_000);
+
   it('状态事件带撤销清单，契约守卫认新条目', () => {
     const { store } = makeStore();
     const columns = store.db
@@ -1030,6 +1182,27 @@ describe('工作副本撤销快照', () => {
     const parsed = parseWorktreesStateEvent(event);
     expect(parsed?.state.undoHistory?.[0]?.label).toBe('新建 src/a.ts');
     expect(parsed?.state.notice).toBe('已撤回');
+    expect(
+      parseWorktreesStateEvent({
+        ...event,
+        state: {
+          ...event.state,
+          checkpointForMessage: { id: 'cp-1', label: '第一句前', createdAt: 3 },
+        },
+      })?.state.checkpointForMessage,
+    ).toEqual({ id: 'cp-1', label: '第一句前', createdAt: 3 });
+    expect(
+      parseWorktreesStateEvent({
+        ...event,
+        state: { ...event.state, checkpointForMessage: { reason: '这句之前没有恢复点' } },
+      })?.state.checkpointForMessage,
+    ).toEqual({ reason: '这句之前没有恢复点' });
+    expect(
+      parseWorktreesStateEvent({
+        ...event,
+        state: { ...event.state, checkpointForMessage: { id: '', label: '', createdAt: 3 } },
+      }),
+    ).toBeNull();
     expect(
       parseWorktreesStateEvent({ ...event, state: { ...event.state, undoHistory: [{}] } }),
     ).toBeNull();
