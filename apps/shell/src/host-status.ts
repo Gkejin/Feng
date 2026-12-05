@@ -28,5 +28,7 @@ export function buildHostStatus(
     lastGoodAt: extras.lastGoodAt ?? '',
     startModeSwitch: extras.startModeSwitch ?? null,
     startupFailure: extras.startupFailure ?? null,
+    // 备份恢复的事实跟着基座握手来：老基座不带这项时按 null，界面不出横幅。
+    storeRecovery: state.handshake?.storeRecovery ?? null,
   };
 }

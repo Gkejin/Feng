@@ -21,6 +21,7 @@ describe('buildHostStatus', () => {
       lastGoodAt: '',
       startModeSwitch: null,
       startupFailure: null,
+      storeRecovery: null,
     });
     expect(Object.keys(status)).toEqual([
       'pid',
@@ -33,6 +34,7 @@ describe('buildHostStatus', () => {
       'lastGoodAt',
       'startModeSwitch',
       'startupFailure',
+      'storeRecovery',
     ]);
     expect(JSON.stringify(status)).not.toContain('secret-token');
   });
@@ -49,7 +51,33 @@ describe('buildHostStatus', () => {
       lastGoodAt: '',
       startModeSwitch: null,
       startupFailure: null,
+      storeRecovery: null,
     });
+  });
+
+  it('从备份恢复过就透传路径与时刻，老基座不带时为 null', () => {
+    const storeRecovery = {
+      restoredFrom: 'D:/数据/设置/备份/settings-2026-12-04T10-00-00-123Z.db',
+      at: 17,
+    };
+    const state: DaemonState = {
+      pid: 123,
+      handshake: {
+        version: '0.1.0',
+        port: 52134,
+        token: 'secret-token',
+        storeRecovery,
+      },
+      status: 'running',
+    };
+    expect(buildHostStatus(state, true).storeRecovery).toEqual(storeRecovery);
+
+    const oldBase: DaemonState = {
+      pid: 123,
+      handshake: { version: '0.1.0', port: 52134, token: 'secret-token' },
+      status: 'running',
+    };
+    expect(buildHostStatus(oldBase, true).storeRecovery).toBeNull();
   });
 
   it('跳过清单连中文名一起交给界面', () => {

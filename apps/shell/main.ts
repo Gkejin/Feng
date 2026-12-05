@@ -1272,6 +1272,11 @@ function onHandshake(handshake: Handshake): void {
   }
   startModeReason = handshake.startModeReason ?? '';
   lastGoodAt = handshake.lastGoodAt ?? '';
+  // 坏库被备份顶回来时留一行日志；界面横幅由 host:get-status 里的 storeRecovery 决定。
+  const storeRecovery = handshake.storeRecovery ?? null;
+  if (storeRecovery !== null) {
+    console.warn(`设置库已从备份恢复：${storeRecovery.restoredFrom}`);
+  }
   pushStartModeState();
   if (storageReconnecting) {
     // 盘插回来、基座重拉后握上手：停写解除，界面收横幅、出「重新连上了」。
