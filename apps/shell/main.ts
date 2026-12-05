@@ -1490,7 +1490,16 @@ ipcMain.handle(HOST_RENDER_RUN_COMMAND_CHANNEL, async (event, payload: unknown) 
     throw new Error('这项运行操作的参数不对，无法执行');
   }
   const op = payload['op'];
-  const allowedOps = ['state', 'editResend', 'restore', 'rerun', 'recordStep', 'determinacy'];
+  const allowedOps = [
+    'state',
+    'editResend',
+    'restore',
+    'restoreOptions',
+    'rerun',
+    'rerunAll',
+    'recordStep',
+    'determinacy',
+  ];
   if (typeof op !== 'string' || !allowedOps.includes(op)) {
     throw new Error('这项运行操作不在允许范围内，已被拦截');
   }
