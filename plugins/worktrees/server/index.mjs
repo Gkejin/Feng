@@ -279,6 +279,7 @@ export default async function apply(ctx, resources) {
     pathResolution = null,
     notice = '',
     undoPreview = null,
+    checkpointBefore = null,
   ) => {
     const undoEntries = store.listUndo();
     ctx.emit(WORKTREES_STATE_EVENT, {
@@ -293,6 +294,7 @@ export default async function apply(ctx, resources) {
         undoHistory: undoEntries.filter((entry) => !isCheckpointRecord(entry)).map(toUndoItem),
         checkpoints: undoEntries.map(toCheckpointItem).filter((item) => item !== null),
         ...(undoPreview === null ? {} : { undoPreview }),
+        ...(checkpointBefore === null ? {} : { checkpointBefore }),
         ...(notice === '' ? {} : { notice }),
       },
     });
@@ -433,6 +435,46 @@ export default async function apply(ctx, resources) {
       });
     }
     emitState('approval');
+  };
+
+  /**
+   * 「这句之前」要回到的恢复点：这个副本的登记里 createdAt 不晚于 at 的最新一条。
+   * 过期、已撤回过、副本已并回或放弃都不算能用，直接跳过，继续往前找。
+   */
+  const findCheckpointRecord = (row, at) => {
+    let found = null;
+    for (const entry of store.listUndo(row.id)) {
+      if (!isCheckpointRecord(entry)) continue;
+      if (entry.createdAt > at) continue;
+      if (found !== null && entry.createdAt <= found.createdAt) continue;
+      const checkpoint = toCheckpointItem(entry);
+      if (checkpointProblem(entry, row, checkpoint) !== '') continue;
+      found = checkpoint;
+    }
+    return found;
+  };
+
+  /** 找不到可用恢复点时回一句大白话，说清是没打过、撤回过、副本没了还是过期。 */
+  const checkpointReasonBefore = (row, at) => {
+    const candidates = store
+      .listUndo(row.id)
+      .filter((entry) => isCheckpointRecord(entry) && entry.createdAt <= at);
+    if (candidates.length === 0) {
+      return '这句之前没有打过恢复点';
+    }
+    const newest = candidates.reduce((best, entry) =>
+      entry.createdAt > best.createdAt ? entry : best,
+    );
+    if (row.status !== 'active') {
+      return '这个工作副本已经并回或放弃，之前的恢复点不能再用';
+    }
+    if (newest.state === 'undone') {
+      return '这句之前的恢复点已经撤回过，不能再用';
+    }
+    if (Date.now() >= newest.deadline) {
+      return '恢复点超过 24 小时已经失效';
+    }
+    return '这句之前的恢复点已经不能用了';
   };
 
   const checkpointProblem = (entry, row, checkpoint, now = Date.now()) => {
@@ -1486,6 +1528,43 @@ export default async function apply(ctx, resources) {
               }
               recordNonUndoableRecord(row, payload);
               emitState('recordNonUndoable');
+              return;
+            }
+            case 'findCheckpointBefore': {
+              const worktreeId = str(payload['worktreeId']);
+              const cwd = str(payload['cwd']);
+              const normalizedCwd = cwd === '' ? '' : normalizePath(cwd, process.cwd(), true);
+              const row =
+                worktreeId !== ''
+                  ? store.getById(worktreeId)
+                  : normalizedCwd === ''
+                    ? null
+                    : (store
+                        .list()
+                        .find(
+                          (item) =>
+                            normalizePath(item.worktreePath, process.cwd(), true) === normalizedCwd,
+                        ) ?? null);
+              if (row === null) {
+                emitState('findCheckpointBefore', [], null, null, '', null, {
+                  reason: '找不到这个工作副本',
+                });
+                return;
+              }
+              const atValue = Number(payload['at']);
+              const at = Number.isFinite(atValue) ? atValue : Date.now();
+              const checkpoint = findCheckpointRecord(row, at);
+              if (checkpoint === null) {
+                emitState('findCheckpointBefore', [], null, null, '', null, {
+                  reason: checkpointReasonBefore(row, at),
+                });
+                return;
+              }
+              emitState('findCheckpointBefore', [], null, null, '', null, {
+                id: checkpoint.id,
+                label: checkpoint.label,
+                createdAt: checkpoint.createdAt,
+              });
               return;
             }
             case 'previewUndoCheckpoint': {

@@ -135,6 +135,12 @@ interface StateProbe {
   readonly undoHistory?: readonly WorktreeUndoItem[];
   readonly checkpoints?: readonly WorktreeCheckpointItem[];
   readonly undoPreview?: WorktreeUndoPreview;
+  readonly checkpointBefore?: {
+    readonly id?: string;
+    readonly label?: string;
+    readonly createdAt?: number;
+    readonly reason?: string;
+  };
 }
 
 interface Harness {
@@ -844,6 +850,140 @@ describe('工作副本撤销快照', () => {
     expect(harness.listeners()).toBe(0);
     expect(worktrees.listUndo()).toHaveLength(before);
     expect(harness.states('approval')).toEqual([]);
+  }, 30_000);
+
+  it('按时间找恢复点时取这个时间点之前最新的一条', async () => {
+    const { scratch, repoPath } = makeRepo();
+    const { worktrees } = makeStore();
+    const harness = await makeHarness(join(scratch, 'data'), worktrees);
+    await harness.command({
+      op: 'create',
+      taskId: 'wtu-before-latest',
+      memberId: '陈默',
+      repoPath,
+      allowedPaths: ['src/**'],
+    });
+    const row = worktrees.getByTask('wtu-before-latest')!;
+    await harness.command({
+      op: 'checkpoint',
+      taskId: 'wtu-before-latest',
+      tool: 'bash',
+      label: '第一步前',
+    });
+    await harness.command({
+      op: 'checkpoint',
+      taskId: 'wtu-before-latest',
+      tool: 'bash',
+      label: '第二步前',
+    });
+    const checkpoints = worktrees
+      .listUndo()
+      .filter((entry) => undo.isCheckpointRecord(entry))
+      .sort((left, right) => left.createdAt - right.createdAt);
+    const first = checkpoints.at(-2)!;
+    const second = checkpoints.at(-1)!;
+
+    await harness.command({
+      op: 'findCheckpointBefore',
+      worktreeId: row.id,
+      at: second.createdAt,
+    });
+    expect(harness.states('findCheckpointBefore').at(-1)?.checkpointBefore).toEqual({
+      id: second.id,
+      label: '第二步前',
+      createdAt: second.createdAt,
+    });
+
+    await harness.command({ op: 'findCheckpointBefore', worktreeId: row.id, at: first.createdAt });
+    const earlier = harness.states('findCheckpointBefore').at(-1)?.checkpointBefore;
+    expect(earlier?.id).toBe(first.id);
+    expect(earlier?.label).toBe('第一步前');
+
+    // 给副本目录也能找同一个副本。
+    await harness.command({
+      op: 'findCheckpointBefore',
+      cwd: row.worktreePath,
+      at: second.createdAt,
+    });
+    expect(harness.states('findCheckpointBefore').at(-1)?.checkpointBefore?.id).toBe(second.id);
+  }, 30_000);
+
+  it('时间点早于所有恢复点时回一句原因', async () => {
+    const { scratch, repoPath } = makeRepo();
+    const { worktrees } = makeStore();
+    const harness = await makeHarness(join(scratch, 'data'), worktrees);
+    await harness.command({
+      op: 'create',
+      taskId: 'wtu-before-none',
+      memberId: '陈默',
+      repoPath,
+      allowedPaths: ['src/**'],
+    });
+    const row = worktrees.getByTask('wtu-before-none')!;
+    const earliest = worktrees
+      .listUndo()
+      .filter((entry) => undo.isCheckpointRecord(entry))
+      .sort((left, right) => left.createdAt - right.createdAt)[0]!;
+
+    await harness.command({
+      op: 'findCheckpointBefore',
+      worktreeId: row.id,
+      at: earliest.createdAt - 1,
+    });
+    const state = harness.states('findCheckpointBefore').at(-1)?.checkpointBefore;
+    expect(state?.id).toBeUndefined();
+    expect(state?.reason).toBe('这句之前没有打过恢复点');
+  }, 30_000);
+
+  it('找恢复点时跳过过期和撤过的条目', async () => {
+    const { scratch, repoPath } = makeRepo();
+    const { store, worktrees } = makeStore();
+    const harness = await makeHarness(join(scratch, 'data'), worktrees);
+    await harness.command({
+      op: 'create',
+      taskId: 'wtu-before-skip',
+      memberId: '陈默',
+      repoPath,
+      allowedPaths: ['src/**'],
+    });
+    const row = worktrees.getByTask('wtu-before-skip')!;
+    for (const label of ['还能用的恢复点', '过期了的恢复点', '撤过的恢复点']) {
+      await harness.command({ op: 'checkpoint', taskId: 'wtu-before-skip', tool: 'bash', label });
+    }
+    const byLabel = (label: string) =>
+      worktrees.listUndo().find((entry) => undo.toCheckpointItem(entry)?.['label'] === label)!;
+    const usable = byLabel('还能用的恢复点');
+    const expired = byLabel('过期了的恢复点');
+    const revoked = byLabel('撤过的恢复点');
+    store.db
+      .prepare('UPDATE worktree_undo_entries SET deadline = ? WHERE id = ?')
+      .run(expired.createdAt, expired.id);
+    worktrees.updateUndo(revoked.id, {
+      state: 'undone',
+      reason: '已经撤回过',
+      undoneAt: Date.now(),
+    });
+
+    await harness.command({ op: 'findCheckpointBefore', worktreeId: row.id, at: Date.now() });
+    expect(harness.states('findCheckpointBefore').at(-1)?.checkpointBefore).toMatchObject({
+      id: usable.id,
+      label: '还能用的恢复点',
+    });
+
+    // 全过期以后只能给原因，不拿过期或撤过的顶上。
+    const now = Date.now();
+    store.db
+      .prepare('UPDATE worktree_undo_entries SET deadline = ? WHERE worktree_id = ?')
+      .run(now - 1000, row.id);
+    await harness.command({ op: 'findCheckpointBefore', worktreeId: row.id, at: now });
+    expect(harness.states('findCheckpointBefore').at(-1)?.checkpointBefore?.reason).toBe(
+      '这句之前的恢复点已经撤回过，不能再用',
+    );
+    worktrees.updateUndo(revoked.id, { state: 'available', reason: '', undoneAt: null });
+    await harness.command({ op: 'findCheckpointBefore', worktreeId: row.id, at: now });
+    expect(harness.states('findCheckpointBefore').at(-1)?.checkpointBefore?.reason).toBe(
+      '恢复点超过 24 小时已经失效',
+    );
   }, 30_000);
 
   it('状态事件带撤销清单，契约守卫认新条目', () => {
