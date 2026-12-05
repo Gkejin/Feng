@@ -6,6 +6,9 @@ export const SETTINGS_VERSION = 'v1';
 /** 正式插件停用清单：值是插件编号数组，空数组表示不停用任何插件。 */
 export const DISABLED_PLUGINS_SETTING_KEY = 'plugins.disabled';
 
+/** 设置库自动备份的档位：每小时、每天、每周。基座按它决定备份间隔和查勤节奏。 */
+export const BACKUP_SCHEDULE_SETTING_KEY = 'backup.schedule';
+
 /** 随手问全局快捷键的设置键与默认值；外壳启动时按它注册，设置里改了就重新注册。 */
 export const QUICK_ASK_SETTING_KEY = 'hotkey.quickAsk';
 export const DEFAULT_QUICK_ASK_ACCELERATOR = 'CommandOrControl+Shift+Space';
@@ -464,6 +467,15 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     aliases: ['安全模式', '危险动作拦截', '保护', '危险确认'],
     description: '危险动作是否先拦截',
     cannotOverride: true,
+  },
+  {
+    key: BACKUP_SCHEDULE_SETTING_KEY,
+    group: '备份',
+    kind: 'enum',
+    defaultValue: 'weekly',
+    allowed: ['hourly', 'daily', 'weekly'],
+    aliases: ['备份频率', '多久备份一次', '自动备份', '备份间隔'],
+    description: '设置库多久自动备份一次',
   },
   {
     key: DISABLED_PLUGINS_SETTING_KEY,
