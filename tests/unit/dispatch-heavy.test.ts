@@ -219,4 +219,41 @@ describe('派活重活互斥（端到端行为）', () => {
     expect(env.started).toHaveLength(2);
     expect(String(env.started[1]!.config['sessionId'])).toContain(heavyId);
   });
+
+  it('点名主助手这类主脑自领件：自动派不认领、不起会话', async () => {
+    const env = setup();
+    const id = publish(env, '主助手自己来做', ['改 src/a.ts'], ['src/a.ts'], {
+      pinnedMember: '主助手',
+    });
+    await env.dispatcher.tick();
+    expect(env.started).toHaveLength(0);
+    expect(env.skipped.some((s) => s.taskId === id && s.reason.includes('主脑自领'))).toBe(true);
+  });
+
+  it('点名 feng 的件留给派满风：自动派不认领、不起会话', async () => {
+    const env = setup();
+    const id = publish(env, '派满风自己来做', ['改 src/a.ts'], ['src/a.ts'], {
+      pinnedMember: 'feng',
+    });
+    await env.dispatcher.tick();
+    expect(env.started).toHaveLength(0);
+    expect(env.skipped.some((s) => s.taskId === id && s.reason.includes('派满风'))).toBe(true);
+  });
+
+  it('重活依赖没过时不挡别的件：轻活照派、不记「等独占件」', async () => {
+    const T0 = 1_000_000_000;
+    let now = T0;
+    const env = setup(() => now);
+    const prereqId = publish(env, '前置件', ['改 src/dep.ts'], ['src/dep.ts']);
+    now = T0 - 31 * 60_000;
+    publish(env, '跑整套端到端', ['npx playwright test tests/e2e'], ['src/c.ts'], {
+      dependsOn: [prereqId],
+    });
+    now = T0;
+    const lightId = publish(env, '普通轻活', ['改 src/b.ts'], ['src/b.ts']);
+    await env.dispatcher.tick();
+    const sessionIds = env.started.map((item) => String(item.config['sessionId']));
+    expect(sessionIds.some((id) => id.includes(lightId))).toBe(true);
+    expect(env.skipped.some((s) => s.reason.includes('等独占件'))).toBe(false);
+  });
 });

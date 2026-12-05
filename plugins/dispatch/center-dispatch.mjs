@@ -184,6 +184,43 @@ const SKIP_REASONS = Object.freeze({
   memory_low: '内存不够',
   magpie_down: 'Magpie 连不上',
 });
+
+/** 主脑自己领的叫法：自动派不替它们认领、不起会话，免得起出假成员。 */
+const MAIN_BRAIN_PINS = new Set([
+  '主助手',
+  '主脑',
+  'claude 主会话',
+  'claude主会话',
+  'main-brain',
+  'main_brain',
+  'main brain',
+  'scheduler',
+]);
+
+function isMainBrainPin(memberId) {
+  return MAIN_BRAIN_PINS.has(
+    String(memberId ?? '')
+      .trim()
+      .toLowerCase(),
+  );
+}
+
+/** 点名风的件留给派满风，自动派不碰。 */
+function isFengPin(memberId) {
+  const id = String(memberId ?? '')
+    .trim()
+    .toLowerCase();
+  return id === 'feng' || id === '风';
+}
+
+/** 点名里自动派该跳过的：返回写明原因的跳过理由，空串表示照常派。 */
+function pinnedSkipReason(task) {
+  const pinned = String(task?.pinnedMember ?? '').trim();
+  if (isMainBrainPin(pinned)) return '点名主助手这类主脑自领件，自动派不接';
+  if (isFengPin(pinned)) return '点名风的件留给派满风，自动派不接';
+  return '';
+}
+
 /** 同任务同原因这么久只记一次日志，免得每轮都刷同一句。 */
 const SKIP_LOG_WINDOW_MS = 10 * 60_000;
 /** 跳过表最多留这么多条，新的在前。 */
@@ -324,6 +361,11 @@ export function createCenterDispatcher(deps) {
     for (let round = 0; round < MAX_PLAN_ROUNDS; round += 1) {
       const plan = deps.plan(card, { memberId: task.pinnedMember, duty: { ...duty }, task });
       if (!plan?.memberId || duty[plan.memberId] === false) break;
+      if (isMainBrainPin(plan.memberId)) {
+        // 主脑自领的叫法不是可派成员：不认领、不起会话，换下一轮挑人。
+        duty[plan.memberId] = false;
+        continue;
+      }
       if (crashesOf(task, plan.memberId) > (plan.fallbacks?.length ?? 0)) {
         duty[plan.memberId] = false;
         continue;
@@ -968,13 +1010,17 @@ export function createCenterDispatcher(deps) {
           const running = view.tasks.find((item) => item.id === entry.taskId);
           return running === undefined ? null : exclusiveModeOf(running);
         });
-        // 防饿死：最早那件独占件排队超过 30 分钟还没起，就从这一拍起不再派新轻活，
-        // 一律记「等独占件」，等在跑的交回先把它起起来。
+        // 防饿死：最早那件「自动派能派」的独占件排队超过 30 分钟还没起，就从这一拍起不再派新轻活，
+        // 一律记「等独占件」，等在跑的交回先把它起起来。依赖没过、写范围被占、端到端锁在跑、
+        // 以及上一步跳过的（主脑自领、点名风）都不算在等，别挡别的件。
         const now = deps.now();
         let starving = null;
         let starvingMs = 0;
         for (const task of view.tasks) {
           if (task.status !== 'open' || task.needsSplit === true) continue;
+          if (task.blocked !== '') continue;
+          if (pinnedSkipReason(task) !== '') continue;
+          if (runningModes.includes('独占')) continue;
           if (heavyModeOf(task) !== '独占') continue;
           const waited = waitMsSinceQueued(task, now);
           if (waited >= HEAVY_STARVE_MS && (starving === null || waited > starvingMs)) {
@@ -988,6 +1034,12 @@ export function createCenterDispatcher(deps) {
           if (task.blocked !== '') {
             // 写范围被别的件占着：中心不让领，记下来，别人问「这件怎么没动」有据可查。
             if (/文件被|写范围/u.test(String(task.blocked))) noteSkip(task.id, 'scope_clash');
+            continue;
+          }
+          // 点名主脑自领或点名风的件：自动派不替它们认领、不起会话，写明原因后看下一件。
+          const pinnedReason = pinnedSkipReason(task);
+          if (pinnedReason !== '') {
+            noteSkip(task.id, pinnedReason);
             continue;
           }
           // 防饿死：独占件等超时了，新轻活一件也不插队，跳过原因写明在等谁、等了多久。
