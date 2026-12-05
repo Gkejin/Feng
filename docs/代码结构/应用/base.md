@@ -24,13 +24,17 @@
 
 ### `src/backup-schedule.ts`
 
-设置库整份备份的定时触发：启动先备一次（maybeBackup 自己看最新那份到没到 24 小时，到了才真备），之后每 6 小时再查一次。失败只记一行日志，不挡启动、不弹窗。
+设置库整份备份的定时触发：启动先查一次（maybeBackup 自己看最新那份到没到档位间隔，到了才真备），之后按档位定期再查。到没到点由 maybeBackup 按同一档位把关，查勤一点是让失败的那次有机会补上。失败只记一行日志，不挡启动、不弹窗。
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `BACKUP_CHECK_INTERVAL_MS` | 常量 | 隔多久查一次：一天一备由 maybeBackup 把关，查勤一点是让失败的那次有机会补上。 |
+| `BACKUP_CHECK_INTERVALS` | 常量 | 三档各自的查勤间隔：比备份间隔短，失败的那次才有机会补上。 |
+| `BACKUP_CHECK_INTERVAL_MS` | 常量 | 默认档位（每周）的查勤间隔：留给沿用旧常量的调用方。 |
 | `BackupScheduleOptions` | 接口 |  |
-| `startBackupSchedule(db, dir, options)` | 函数 | 启动先备一次，再每 6 小时查一次；返回停止函数，退出时调用清掉定时器。 |
+| `BackupScheduleHandle` | 接口 | 定时备份的把手：退出时 stop()，设置里改了档位就 reschedule() 按新档位重设节奏。 |
+| `normalizeBackupSchedule(value)` | 函数 | 档位不认识时按每周走：设置里写坏了也不该把备份停掉。 |
+| `checkIntervalOf(schedule)` | 函数 | 某档位的查勤间隔；档位写坏了按每周，绝不返回 undefined 把定时器停掉。 |
+| `startBackupSchedule(db, dir, options)` | 函数 | 启动先查一次，再按档位定期查；返回 stop/reschedule 两个把手。 |
 
 ### `src/butler-secret-routes.ts`
 

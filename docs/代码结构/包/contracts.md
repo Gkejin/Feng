@@ -316,6 +316,7 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `parseStartMode(value)` | 函数 | 不传或不认识的取值一律按正常档，避免一个写错的变量把应用锁在安全模式里。 |
 | `SkippedPlugin` | 接口 | 一次降档里被跳过装载的插件：编号给逻辑对账，中文名给界面显示。 |
 | `Handshake` | 接口 |  |
+| `StoreRecovery` | 接口 | 开库时从备份恢复的结果：哪份备份顶了上来、什么时候恢复的。 |
 | `HostStatus` | 接口 |  |
 | `HANDSHAKE_MESSAGE_TYPE` | 常量 |  |
 | `HandshakeMessage` | 接口 |  |
@@ -800,6 +801,7 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | --- | --- | --- |
 | `SETTINGS_VERSION` | 常量 |  |
 | `DISABLED_PLUGINS_SETTING_KEY` | 常量 | 正式插件停用清单：值是插件编号数组，空数组表示不停用任何插件。 |
+| `BACKUP_SCHEDULE_SETTING_KEY` | 常量 | 设置库自动备份的档位：每小时、每天、每周。基座按它决定备份间隔和查勤节奏。 |
 | `QUICK_ASK_SETTING_KEY` | 常量 | 随手问全局快捷键的设置键与默认值；外壳启动时按它注册，设置里改了就重新注册。 |
 | `DEFAULT_QUICK_ASK_ACCELERATOR` | 常量 |  |
 | `PROTECTED_PLUGIN_IDS` | 常量 | 安全模式必须保留的基础插件。即使设置里误写进停用清单，装载时也要忽略。 ui-frame 现在界面上叫「基础界面」。 |
