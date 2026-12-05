@@ -114,6 +114,8 @@ const MEMORY_PER_SESSION_BYTES = 0.6 * 1024 ** 3;
 const MEMORY_LOG_WINDOW_MS = 10 * 60 * 1000;
 /** 键是记过的那句原因，值是上一次记的时间。 */
 const memoryLogTimes = new Map();
+/** 预检未通过的那些话：同一句 10 分钟只写一行，没成员能接时每一拍都预检一次，不挡就刷屏。 */
+const preflightLogTimes = new Map();
 
 /** 按可用内存还能起几个会话：留 1.5GB 给系统、每个会话按 0.6GB 算，不小于 0。 */
 export function memorySlots(freeBytes) {
@@ -529,9 +531,15 @@ export function wireCenterDispatcher(deps) {
             };
       const plan = checked.plan;
       if (checked.ok === false) {
-        deps.log?.(
-          `任务中心预检未通过：${(checked.blockers ?? checked.problems ?? []).join('；') || '没有成员能接'}`,
-        );
+        const text = `任务中心预检未通过：${(checked.blockers ?? checked.problems ?? []).join('；') || '没有成员能接'}`;
+        const at = Date.now();
+        for (const [old, time] of preflightLogTimes) {
+          if (at - time >= MEMORY_LOG_WINDOW_MS) preflightLogTimes.delete(old);
+        }
+        if (!preflightLogTimes.has(text)) {
+          preflightLogTimes.set(text, at);
+          deps.log?.(text);
+        }
         return null;
       }
       return isRecord(plan) && typeof plan.memberId === 'string' && plan.memberId !== ''

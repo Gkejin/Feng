@@ -180,6 +180,16 @@ const MERGE_RETRY_LIMIT = 3;
 const MERGE_RETRY_BACKOFF_MS = [5_000, 30_000, 120_000];
 /** 作废件的工作副本删不掉：进重试队列，派活每一拍再试一次；连续失败这么多次就停试、报原因等人清。 */
 const CLEANUP_RETRY_LIMIT = 5;
+/**
+ * 派不成的件退避冷却：连着没派成 10 秒 → 30 秒 → 60 秒 → 300 秒，再往后都按 5 分钟。
+ * 盯的是自激：起不来或预检没过的件每一拍都再领一次、再失败一次，状态事件又把派活叫起来，
+ * 200ms 一轮地 claim→fail→requeue，内存从几百兆涨到几个 G，把基座的事件循环一起堵死（实机踩过）。
+ */
+const START_BACKOFF_MS = [10_000, 30_000, 60_000, 300_000];
+/** 同一件同一个原因这么久只写一行日志：失败连着来时刷屏比失败本身更糟。 */
+const START_FAIL_LOG_WINDOW_MS = 10 * 60_000;
+/** 一轮派活最多走几圈：兜住任何自激（正常派完一圈就没有下一圈）。 */
+const MAX_TICK_ROUNDS = 5;
 /** 跳过原因：代码 → 大白话，日志和状态表里都按这套叫，免得排查时各说各的。 */
 const SKIP_REASONS = Object.freeze({
   slot_full: '名额满',
@@ -188,6 +198,7 @@ const SKIP_REASONS = Object.freeze({
   no_member: '没成员能接',
   memory_low: '内存不够',
   magpie_down: 'Magpie 连不上',
+  start_failed: '派不下去，冷却后重试',
 });
 
 /** 主脑自己领的叫法：自动派不替它们认领、不起会话，免得起出假成员。 */
@@ -334,6 +345,10 @@ export function createCenterDispatcher(deps) {
   let round = null;
   let ticking = false;
   let again = false;
+  /** 派不成的件：任务号 → { count, until, version, pinned, failures, reason, precheck }，冷却窗口内不再派。 */
+  const startCooldowns = new Map();
+  /** `任务|原因` → 上次写日志的时间：同一个原因连着来时只写第一行。 */
+  const startFailLogged = new Map();
 
   function service() {
     const center = deps.center();
@@ -394,6 +409,71 @@ export function createCenterDispatcher(deps) {
   function slotSkipReason() {
     const left = typeof deps.memorySlots === 'function' ? Number(deps.memorySlots()) : NaN;
     return Number.isFinite(left) && left <= 0 ? 'memory_low' : 'slot_full';
+  }
+
+  /** 同一件同一个原因这么久只写一行日志：失败连着来时刷屏会把日志和事件循环一起占住。 */
+  function logStartFailure(key, text) {
+    const at = deps.now();
+    for (const [old, time] of startFailLogged) {
+      if (at - time >= START_FAIL_LOG_WINDOW_MS) startFailLogged.delete(old);
+    }
+    if (startFailLogged.has(key)) return;
+    startFailLogged.set(key, at);
+    deps.log?.(text);
+  }
+
+  /**
+   * 这件没派成（起不来、预检没过）：记一笔冷却，冷却窗口内不再去领、不再起会话。
+   * 连着没派成按 10 秒 → 30 秒 → 60 秒 → 300 秒加长，最多 5 分钟：放回队里的件要是下一拍又被领走、
+   * 又失败，状态事件会自己把自己叫起来，200ms 一轮把内存和事件循环一起拖垮。
+   * 返回这一回要等多久。
+   */
+  function noteStartFailure(task, reason, precheck = false) {
+    const previous = startCooldowns.get(task.id);
+    const count = (previous?.count ?? 0) + 1;
+    const wait = START_BACKOFF_MS[Math.min(count - 1, START_BACKOFF_MS.length - 1)];
+    startCooldowns.set(task.id, {
+      count,
+      until: deps.now() + wait,
+      version: Number(task.version ?? 0),
+      pinned: String(task.pinnedMember ?? ''),
+      failures: Array.isArray(task.failures) ? task.failures.length : 0,
+      reason,
+      precheck,
+    });
+    logStartFailure(
+      `${task.id}|${reason}`,
+      `任务中心：${task.id} ${skipReasonText(reason)}（第 ${count} 次，${Math.round(wait / 1000)} 秒后再试）`,
+    );
+    return wait;
+  }
+
+  /**
+   * 这件还在冷却里没有：冷却窗口内不派。任务改过就当场解冻——换了版本、点名换了人、主脑把失败清掉了，
+   * 都说明有人重新安排过，不该还按上一回的失败干等。预检没过的再预检一次：有人能接了（成员上线、
+   * 名额空出来）就照常派，不干等冷却过去。
+   */
+  function coolingDown(center, task) {
+    const entry = startCooldowns.get(task.id);
+    if (entry === undefined) return false;
+    const failures = Array.isArray(task.failures) ? task.failures.length : 0;
+    if (
+      Number(task.version ?? 0) > entry.version ||
+      String(task.pinnedMember ?? '') !== entry.pinned ||
+      failures < entry.failures
+    ) {
+      startCooldowns.delete(task.id);
+      return false;
+    }
+    if (deps.now() >= entry.until) return false;
+    if (entry.precheck === true && typeof center?.card === 'function') {
+      const { plan } = pickMember(center.card(task.id), task);
+      if (plan !== null) {
+        startCooldowns.delete(task.id);
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -488,11 +568,11 @@ export function createCenterDispatcher(deps) {
     if (plan === null) {
       // 点名的成员选不出来（不在成员表里）和谁都接不了分开记：排查时一眼看出是等人还是没人。
       const pinned = task.pinnedMember ?? '';
-      noteSkip(
-        task.id,
-        pinned !== '' && !excluded.includes(pinned) ? 'pinned_missing' : 'no_member',
-      );
+      const reason = pinned !== '' && !excluded.includes(pinned) ? 'pinned_missing' : 'no_member';
+      noteSkip(task.id, reason);
       noteNoMember(center, task, excluded);
+      // 预检没过先冷着：别每一拍都重新预检一遍、也不要 claim 了再放回来刷状态事件。
+      noteStartFailure(task, reason, true);
       return false;
     }
     if (plan.mode === 'proposal' && Array.isArray(plan.drafters) && plan.drafters.length >= 2) {
@@ -521,34 +601,37 @@ export function createCenterDispatcher(deps) {
         // 重派（会话没了放回队里、退回重做）：先删掉上一任的工作副本，再建新的。
         const removed = await deps.removeWorktree?.(claimed.task);
         if (removed?.ok !== true) {
+          noteStartFailure(task, 'start_failed');
           center.sessionFailed(DISPATCHER, {
             taskId: task.id,
             kind: 'cannot_start',
             message: `重派前没删掉旧工作副本：${removed?.error ?? '删不掉'}`,
           });
-          return true;
+          return false;
         }
         dirtyWorktrees.delete(task.id);
       }
       const workspace = await deps.prepareWorkspace(claimed.task, plan.memberId);
       if (workspace.error) {
+        noteStartFailure(task, 'start_failed');
         center.sessionFailed(DISPATCHER, {
           taskId: task.id,
           kind: 'cannot_start',
           message: `工作目录没备好：${workspace.error}`,
         });
-        return true;
+        return false;
       }
       if (workspace.worktreePath) {
         if (workspace.baseCommit === '' || workspace.baseCommit == null) {
           // 没记下起点提交不敢开工：收改动算不清哪些是这件改的，
           // 更怕后面并回时把上一任的改动也带进去。
+          noteStartFailure(task, 'start_failed');
           center.sessionFailed(DISPATCHER, {
             taskId: task.id,
             kind: 'cannot_start',
             message: '工作副本没记下起点提交，不敢开工',
           });
-          return true;
+          return false;
         }
         center.attachWorktree(DISPATCHER, {
           taskId: task.id,
@@ -613,7 +696,8 @@ export function createCenterDispatcher(deps) {
           kind: 'cannot_start',
           message: `起会话超时：${task.id} 成员 ${plan.memberId}`,
         });
-        deps.log?.(`起会话超时：${task.id} 成员 ${plan.memberId}`);
+        noteStartFailure(task, 'start_failed');
+        logStartFailure(`${task.id}|起会话超时`, `起会话超时：${task.id} 成员 ${plan.memberId}`);
         // 迟到的起会话结果：只有还领着、代际号和会话都对得上才算数；
         // 超时已经把这件放回队里（claim 清空），所以对不上的一律关掉、不动任务状态。
         void Promise.resolve(startResult).then(
@@ -630,7 +714,7 @@ export function createCenterDispatcher(deps) {
           },
           () => undefined,
         );
-        return true;
+        return false;
       }
       if (timeoutHandle !== null && typeof deps.clearTimeout === 'function')
         deps.clearTimeout(timeoutHandle);
@@ -640,12 +724,13 @@ export function createCenterDispatcher(deps) {
     } catch (error) {
       // 起会话半路出错：放掉会话、记成起不来，这件不再卡在「在做」里占着文件。
       if (sessions.delete(sessionId)) deps.close({ memberId: plan.memberId, sessionId });
+      noteStartFailure(task, 'start_failed');
       center.sessionFailed(DISPATCHER, {
         taskId: task.id,
         kind: 'cannot_start',
         message: `起会话出错：${messageOf(error)}`,
       });
-      return true;
+      return false;
     } finally {
       starting.delete(task.id);
     }
@@ -679,32 +764,35 @@ export function createCenterDispatcher(deps) {
         // 重派（方案稿散伙、退回重做）：先删掉上一任的工作副本，再建新的。
         const removed = await deps.removeWorktree?.(claimed.task);
         if (removed?.ok !== true) {
+          noteStartFailure(task, 'start_failed');
           center.sessionFailed(DISPATCHER, {
             taskId: task.id,
             kind: 'cannot_start',
             message: `重派前没删掉旧工作副本：${removed?.error ?? '删不掉'}`,
           });
-          return true;
+          return false;
         }
         dirtyWorktrees.delete(task.id);
       }
       const workspace = await deps.prepareWorkspace(claimed.task, integrator);
       if (workspace.error) {
+        noteStartFailure(task, 'start_failed');
         center.sessionFailed(DISPATCHER, {
           taskId: task.id,
           kind: 'cannot_start',
           message: `工作目录没备好：${workspace.error}`,
         });
-        return true;
+        return false;
       }
       if (workspace.worktreePath) {
         if (workspace.baseCommit === '' || workspace.baseCommit == null) {
+          noteStartFailure(task, 'start_failed');
           center.sessionFailed(DISPATCHER, {
             taskId: task.id,
             kind: 'cannot_start',
             message: '工作副本没记下起点提交，不敢开工',
           });
-          return true;
+          return false;
         }
         center.attachWorktree(DISPATCHER, {
           taskId: task.id,
@@ -769,12 +857,13 @@ export function createCenterDispatcher(deps) {
       return true;
     } catch (error) {
       dropProposal(task.id);
+      noteStartFailure(task, 'start_failed');
       center.sessionFailed(DISPATCHER, {
         taskId: task.id,
         kind: 'cannot_start',
         message: `起出稿会话出错：${messageOf(error)}`,
       });
-      return true;
+      return false;
     } finally {
       starting.delete(task.id);
     }
@@ -1030,10 +1119,17 @@ export function createCenterDispatcher(deps) {
       // 作废件的工作副本删不掉：每一拍再试一次，删掉的出队；删副本不等派活，暂停时也试。
       const retryCenter = service();
       if (retryCenter !== null) await retryCancelledCleanup(retryCenter);
+      let rounds = 0;
       do {
         again = false;
+        rounds += 1;
         const center = service();
         if (center === null) return;
+        // 冷却表的清理：任务没了（做完、作废、并回）就不必再记着它。
+        const liveIds = new Set(center.view().tasks.map((task) => task.id));
+        for (const taskId of [...startCooldowns.keys()]) {
+          if (!liveIds.has(taskId)) startCooldowns.delete(taskId);
+        }
         renewPaused(center);
         reclaimLost(center, center.view());
         if (deps.paused()) return;
@@ -1081,6 +1177,11 @@ export function createCenterDispatcher(deps) {
         for (const task of view.tasks) {
           if (task.status !== 'open') continue;
           if (task.needsSplit === true) continue;
+          // 冷却窗口内不碰：不领、不起会话，只把原因记一笔（同一件同一原因 10 分钟才写一行日志）。
+          if (coolingDown(center, task)) {
+            noteSkip(task.id, startCooldowns.get(task.id)?.reason ?? 'start_failed');
+            continue;
+          }
           if (task.blocked !== '') {
             // 写范围被别的件占着：中心不让领，记下来，别人问「这件怎么没动」有据可查。
             if (/文件被|写范围/u.test(String(task.blocked))) noteSkip(task.id, 'scope_clash');
@@ -1105,6 +1206,8 @@ export function createCenterDispatcher(deps) {
             continue;
           }
           if (await startOne(center, task)) {
+            // 真起来了：这件上一回的失败不再算，往后再失败从头退避。
+            startCooldowns.delete(task.id);
             again = true;
             round.dispatched += 1;
             // 刚起的这件也算在跑：后面还有重活就不再起，两件重活不会在同一轮一起上。
@@ -1116,7 +1219,7 @@ export function createCenterDispatcher(deps) {
         flushSkips();
         endRound();
         followReturns(center, center.view());
-      } while (again);
+      } while (again && rounds < MAX_TICK_ROUNDS);
     } finally {
       ticking = false;
     }
