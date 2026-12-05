@@ -174,7 +174,7 @@ test('M11 假成员写入打码落盘，撤销回到上一版', async () => {
   }
 });
 
-test('记忆管理页：改了才能提交、回到上一版、冲突不覆盖；检查里体检、复查和建议记为记忆', async () => {
+test('记忆管理页：改了才能提交、回到上一版、冲突不覆盖；检查里体检、复查和建议记为便签', async () => {
   const fixture = makeFengHome();
   const { electronApp, page, dataDir, root } = await launchMemoryApp(fixture.home);
   try {
@@ -233,7 +233,7 @@ test('记忆管理页：改了才能提交、回到上一版、冲突不覆盖�
       actor: 'e2e-seed',
     });
     await page.keyboard.press('Control+k');
-    await page.getByRole('combobox', { name: '搜命令' }).fill('记忆管理');
+    await page.getByRole('combobox', { name: '搜你想做的事' }).fill('记忆管理');
     await page.getByRole('option', { name: '打开记忆管理' }).click();
     const memoryPage = page.getByTestId('memory-page');
     await expect(memoryPage).toBeVisible();
@@ -274,9 +274,10 @@ test('记忆管理页：改了才能提交、回到上一版、冲突不覆盖�
     await expect(submit).toHaveAttribute('aria-disabled', 'false');
     await submit.click();
     await expect(memoryPage.getByTestId('memory-notice')).toHaveText('已保存');
-    await expect(memoryPage.getByTestId('memory-changes')).toContainText('v2');
+    await expect(memoryPage.getByTestId('memory-changes')).toContainText('第 2 版');
     await memoryPage.getByTestId('memory-undo').click();
-    await expect(memoryPage.getByTestId('memory-notice')).toHaveText('已撤销，内容回到上一版');
+    await memoryPage.getByTestId('memory-undo-confirm').click();
+    await expect(memoryPage.getByTestId('memory-notice')).toHaveText('已回到上一版');
     await expect(content).toHaveValue(original);
 
     // 打开以后别人改过：手上的字不覆盖上去，自己点「换成最新版」才换。
@@ -313,11 +314,11 @@ test('记忆管理页：改了才能提交、回到上一版、冲突不覆盖�
     await shot('记忆管理-检查');
     // 出处按对话时间排，同一秒写下的三份先后不定，只核三份都列出来了。
     await expect(report).toContainText('出自 ');
-    for (const name of ['s0', 's1', 's2']) {
-      await expect(report).toContainText(`${name}（`);
-    }
+    // 出处写对话标题，没标题的写时刻；只核三份出处都列出来了。
+    const sources = await report.locator('.memory-suggestion-sources').innerText();
+    expect(sources.replace('出自 ', '').split('、')).toHaveLength(3);
     await expect(report).not.toContainText('同对话刷屏的结论不能保存');
-    await report.getByRole('button', { name: '记为记忆' }).click();
+    await report.getByRole('button', { name: '记为便签' }).click();
     await expect(content).toHaveValue('先查缓存再查数据库');
     await expect(memoryPage.getByTestId('memory-label')).not.toHaveValue('');
     await submit.click();

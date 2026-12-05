@@ -158,12 +158,12 @@ function makeRepo(dirs: string[]): string {
 
 async function openUndoCenter(page: Page) {
   await page.keyboard.press('Control+k');
-  await page.getByRole('combobox', { name: '搜命令' }).fill('撤回中心');
+  await page.getByRole('combobox', { name: '搜你想做的事' }).fill('撤回中心');
   await page.getByRole('option', { name: '打开撤回中心' }).click();
   await expect(page.getByTestId('undo-center')).toBeVisible();
 }
 
-test('工作副本撤销进统一面板：1440 宽选中、审批、撤销，已合并条目不可回滚', async () => {
+test('工作副本撤回进统一面板：1440 宽就地确认、审批、撤回，已并回原项目的条目不能撤回', async () => {
   const dirs: string[] = [];
   let launched: Awaited<ReturnType<typeof launchApp>> | undefined;
   try {
@@ -206,11 +206,12 @@ test('工作副本撤销进统一面板：1440 宽选中、审批、撤销，已
     await openUndoCenter(page);
     const panel = page.getByTestId('undo-center');
     const item = panel.getByTestId('worktree-undo-item').filter({ hasText: 'src/created.ts' });
-    await expect(item).toContainText('影响：撤销会删除本次新建的文件');
-    await expect(item).toContainText('可撤销 · 需审批确认');
-    await item.getByRole('button', { name: '选中' }).click();
+    await expect(item).toContainText('影响：撤回会删除本次新建的文件，回到没有这个文件的状态');
+    await expect(item).toContainText('可撤回 · 需审批');
+    // 撤回前先就地确认：点「撤回…」露出后果和「确认撤回」，不再有单独的「选中」。
+    await item.getByRole('button', { name: /^撤回「/u }).click();
     await item.getByTestId('worktree-undo-run').click();
-    await expect(panel).toContainText('撤销请求已送出');
+    await expect(panel).toContainText('撤回已发出');
 
     await expect
       .poll(async () => {
@@ -229,7 +230,7 @@ test('工作副本撤销进统一面板：1440 宽选中、审批、撤销，已
     await approval(page, 'approve', {
       sessionId: 'worktrees',
       approvalId: card!.approvalId,
-      reason: 'e2e 批准撤销',
+      reason: 'e2e 批准撤回',
     });
     await expect.poll(() => existsSync(created)).toBe(false);
     await expect
@@ -279,7 +280,7 @@ test('工作副本撤销进统一面板：1440 宽选中、审批、撤销，已
       .getByTestId('undo-center')
       .getByTestId('worktree-undo-item')
       .filter({ hasText: 'src/merged.ts' });
-    await expect(mergedItem).toContainText('已并入主线 · 不从这里回滚');
+    await expect(mergedItem).toContainText('已并回原项目 · 不能在这里撤回');
     await expect(mergedItem.getByTestId('worktree-undo-run')).toHaveCount(0);
   } finally {
     await launched?.electronApp.close();
@@ -363,7 +364,7 @@ test('撤回中心检查点：不同成员不同工具可回退、筛选、冲�
     await page.getByTestId('undo-filter-from').fill('');
     await page.keyboard.press('Escape');
 
-    // 冲突拒绝：预览后又有人改文件，撤销必须拒绝且不覆盖新内容。
+    // 冲突拒绝：预览后又有人改文件，撤回必须拒绝且不覆盖新内容。
     const gitCheckpoint = (await readDebug(electronApp))?.worktreeStates
       ?.at(-1)
       ?.checkpoints?.find((item) => item.tool === 'git');
@@ -394,7 +395,7 @@ test('撤回中心检查点：不同成员不同工具可回退、筛选、冲�
             ?.errors.join('\n') ?? ''
         );
       })
-      .toContain('文件已被改过');
+      .toContain('文件后来又被改过');
     await expect.poll(() => fsRead(appFile)).toBe('预览后别人又改\n');
 
     // 回到 bash 检查点：git 与 bash 两步一起撤，审批通过后文件恢复。
@@ -461,7 +462,7 @@ test('撤回中心检查点：不同成员不同工具可回退、筛选、冲�
       )
       .toBe('undone');
 
-    // 推送登记成不可撤回；面板标出且不给撤销按钮，更早检查点的回退被挡下。
+    // 推送登记成不可撤回；面板标出且不给撤回按钮，更早恢复点的回退被挡下。
     await memberWorktrees(electronApp, 'recordNonUndoable', {
       taskId: 'e2e-wtu-cp',
       memberId: '梁书',
