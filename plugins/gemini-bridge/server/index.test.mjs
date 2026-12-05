@@ -447,6 +447,24 @@ describe('Gemini 应用内插件与连接器共用固定端口和口令', () => 
     }
   });
 
+  it('给了插件目录时连接器入口按插件目录拼，三处都是同一个路径', async () => {
+    const disk = createMemoryFs();
+    const port = await pickPort();
+    const service = await applyPlugin(disk, port);
+    // 打包版服务端在 build/bundle 下，按 import.meta.url 推会落到包里没有的位置，只能按插件目录拼。
+    const expected = join(pluginDir, 'connector', 'index.mjs');
+    expect(service.connectorEntry).toBe(expected);
+    expect(service.connectorLaunch.args[0]).toBe(expected);
+
+    service.ctx.emit('gemini-bridge/command', { op: 'status', requestId: 'plugin-dir' });
+    await waitUntil(
+      () => reportedStates(service).some((state) => state.requestId === 'plugin-dir'),
+      'status 命令回执',
+    );
+    const state = reportedStates(service).find((item) => item.requestId === 'plugin-dir');
+    expect(state.connectorPath).toBe(expected);
+  });
+
   it('端口被独立连接器占着时问它的 status，扩展连上后报已连接、host 是 connector', async () => {
     const disk = createMemoryFs();
     const port = await pickPort();
