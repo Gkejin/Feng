@@ -25,7 +25,7 @@ import { MentionMenu, useMentionPicker } from './MentionList';
 import { MENTION_ALL, mentionToken } from './mention-token';
 import { QueueBar } from './QueueBar';
 import { useSlashPicker } from './SlashPicker';
-import { useMentionList } from './useMentionList';
+import { addresseeOf, useMentionList } from './useMentionList';
 import { useWorkspace, useWorkspaceService } from './workspace';
 
 const EMPTY_COMPOSER_STORE = createStore<ChatComposerData>(() => EMPTY_CHAT_COMPOSER);
@@ -322,8 +322,8 @@ export function Composer({
     choices.some((choice) => value.includes('@' + mentionToken(choice.label, choice.id)));
   const addressee =
     hint === '' && !archived && !mentions.open && value.trim() !== '' && !mentioned
-      ? `没点名，发给 ${choices.find((choice) => choice.id === defaultTarget)?.label ?? defaultTarget}`
-      : '';
+      ? addresseeOf(choices, defaultTarget)
+      : null;
   return (
     <div ref={root} className="composer">
       <QueueBar sessionId={sessionId} />
@@ -373,7 +373,7 @@ export function Composer({
               className="composer-field"
               disabled={archived}
               aria-label="消息输入框"
-              aria-describedby={hint === '' && addressee === '' ? undefined : hintId}
+              aria-describedby={hint === '' && addressee === null ? undefined : hintId}
               aria-activedescendant={slash.activeId ?? mentions.activeId}
               placeholder={
                 storageBlocked ? '移动硬盘断开了，暂时发不出去' : '@ 一个成员，或直接说要做什么'
@@ -438,7 +438,7 @@ export function Composer({
               type="button"
               className="btn btn-primary"
               aria-disabled={!canSend}
-              aria-describedby={hint === '' && addressee === '' ? undefined : hintId}
+              aria-describedby={hint === '' && addressee === null ? undefined : hintId}
               onClick={() => void send(false)}
             >
               <Icon name="send" small />
@@ -460,9 +460,9 @@ export function Composer({
             恢复
           </button>
         </p>
-      ) : addressee !== '' ? (
-        <p id={hintId} className="composer-hint">
-          {addressee}{' '}
+      ) : addressee !== null ? (
+        <p id={hintId} className={addressee.warn ? 'composer-hint is-notice' : 'composer-hint'}>
+          {addressee.text}{' '}
           <button
             type="button"
             className="link-btn"
