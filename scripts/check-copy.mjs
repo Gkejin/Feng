@@ -143,6 +143,7 @@ export const RETIRED_NAMES = Object.freeze({
   可回退: '可撤回',
   从这句分出去: '从这句分出新对话',
   再出一次: '再做一次',
+  出新版: '做新版',
 });
 
 const ALIAS_LIST = /(aliases|keywords)\s*:\s*\[/;
