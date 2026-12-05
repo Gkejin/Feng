@@ -40,6 +40,7 @@ import {
   recordUsage,
   renameSession,
   restoreSession,
+  rewindSession,
   searchHistory,
   searchSessions,
   setGroupRoles,
@@ -510,6 +511,32 @@ export default async function apply(ctx, resources) {
           type: GROUPS_STATE_EVENT,
           pluginId: PLUGIN_ID,
           state: { ...view(sessionId), fork },
+        });
+        return;
+      } else if (op === 'rewindSession') {
+        const rewindTarget = str(record['sessionId'], sessionId);
+        const result = rewindSession(state, {
+          sessionId: rewindTarget,
+          messageId: str(record['messageId']),
+        });
+        if (result.ok === true && result.items.length > 0) {
+          // 时间线增量带上 rewound 标记给界面折叠，同时把改过的消息写回库里。
+          emitTimeline(rewindTarget, result.items);
+        }
+        emitGroupsState({
+          type: GROUPS_STATE_EVENT,
+          pluginId: PLUGIN_ID,
+          state: {
+            ...view(rewindTarget),
+            rewind:
+              result.ok === true
+                ? {
+                    ok: true,
+                    rewoundCount: result.rewoundCount,
+                    rewindPending: result.rewindPending,
+                  }
+                : { ok: false, error: result.error },
+          },
         });
         return;
       } else if (op === 'historyByMember') {

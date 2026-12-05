@@ -31,6 +31,12 @@ export interface SessionRecord {
   updatedAt: number;
   sourceSessionId?: string | null;
   forkMessageId?: string | null;
+  /** 帮手小组：最后一次收起时间；没收起过没有。 */
+  rewoundAt?: number;
+  /** 帮手小组：最后一次收起新标了多少条。 */
+  rewoundCount?: number;
+  /** 帮手小组：收起后需要补上下文的成员编号列表。 */
+  rewindPending?: string[];
 }
 
 export interface SideQuestionRecord {
@@ -53,6 +59,8 @@ export interface MessageRecord {
   content?: string;
   /** 成员第几轮说的；你说的话没有。 */
   round?: number;
+  /** 帮手小组：回到这句之前，从这里起的消息标成已收起；内容还在，界面折叠着能展开。 */
+  rewound?: boolean;
   /** 工具调用、审批进度这类细节。 */
   detail?: Record<string, unknown>;
 }
@@ -187,6 +195,12 @@ export function forkSessionFromSummary(
   state: GroupState,
   input: { id?: string; sessionId: string; summary: string; title?: string } | unknown,
 ): SessionRecord | null;
+export function rewindSession(
+  state: GroupState,
+  input: { sessionId: string; messageId: string } | unknown,
+):
+  | { ok: true; rewoundCount: number; rewindPending: string[]; items: MessageRecord[] }
+  | { ok: false; error: string };
 /** 成员的显示名：注册表报的名字优先，其次群名单，最后退回编号。 */
 export function memberLabelOf(state: GroupState, memberId: string): string;
 export function listSessionsByMember(state: GroupState, memberId: string): SessionRecord[];

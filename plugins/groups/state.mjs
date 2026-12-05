@@ -500,6 +500,47 @@ export function forkSessionFromSummary(state, input) {
   return fork;
 }
 
+/**
+ * 帮手小组：把某条消息（含）之后的时间线标成已收起（rewound）。内容不删，只折叠，
+ * 界面随时能展开；会话记下收起时间、这次新收起的条数和要补上下文的成员编号列表。
+ * 再收起一次时只把还没标过的标上，messageId 找不到回错。
+ */
+export function rewindSession(state, input) {
+  const record = isRecord(input) ? input : {};
+  const sessionId = str(record['sessionId']);
+  const session = state.sessions.find((item) => item.id === sessionId);
+  if (session === undefined) {
+    return { ok: false, error: 'session-not-found' };
+  }
+  const messageId = str(record['messageId']);
+  const ordered = sortedMessages(state).filter((message) => message.sessionId === sessionId);
+  const at = ordered.findIndex((item) => item.id === messageId);
+  if (at < 0) {
+    return { ok: false, error: 'message-not-found' };
+  }
+  const marked = [];
+  for (let i = at; i < ordered.length; i += 1) {
+    const message = ordered[i];
+    if (message.rewound !== true) {
+      message.rewound = true;
+      marked.push(message);
+    }
+  }
+  // 要补上下文的成员：这个会话里所有被收起消息的发话者（用户和系统消息不算）。
+  const pending = new Set();
+  for (const message of ordered) {
+    if (message.rewound !== true) continue;
+    const memberId = message.memberId;
+    if (memberId !== 'user' && memberId !== 'system' && memberId !== '') {
+      pending.add(memberId);
+    }
+  }
+  session.rewoundAt = Date.now();
+  session.rewoundCount = marked.length;
+  session.rewindPending = [...pending];
+  return { ok: true, rewoundCount: marked.length, rewindPending: [...pending], items: marked };
+}
+
 /** M16：按成员列出其说过话的会话，最近更新的排前面。 */
 export function listSessionsByMember(state, memberId) {
   const id = str(memberId);
