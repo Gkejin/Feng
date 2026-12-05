@@ -81,7 +81,7 @@ export interface AcpMcpServerView {
 export interface AcpStateView {
   readonly sessionId: string;
   readonly round: number;
-  readonly code: string;
+  readonly code?: string;
   readonly conversation: readonly { readonly role: string; readonly text: string }[];
   /** 只暴露工具服务的名字与启动形状；环境变量的值不进事件、不进日志。 */
   readonly mcpServers?: readonly AcpMcpServerView[];
@@ -207,7 +207,6 @@ function isState(value: unknown): value is AcpStateView {
   return (
     isNonEmptyString(value['sessionId']) &&
     isNonNegativeInteger(value['round']) &&
-    isNonEmptyString(value['code']) &&
     Array.isArray(value['conversation']) &&
     value['conversation'].every(
       (item: unknown) =>

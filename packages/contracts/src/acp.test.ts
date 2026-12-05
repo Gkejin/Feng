@@ -65,6 +65,33 @@ describe('ACP 事件契约', () => {
     ).toBeNull();
   });
 
+  it('acp/state 的 code 可选：不带 code 照常解析，带 code 照旧', () => {
+    const withoutCode = {
+      sessionId: 'sess-1',
+      round: 1,
+      conversation: [{ role: 'user', text: '你好' }],
+    };
+    expect(
+      parseAcpEvent({
+        type: 'acp/state',
+        pluginId: 'acp-driver',
+        memberId: 'fake',
+        sessionId: 'sess-1',
+        status: 'running',
+        state: withoutCode,
+      }),
+    ).toMatchObject({ type: 'acp/state', status: 'running', state: withoutCode });
+    expect(
+      parseAcpEvent({
+        type: 'acp/state',
+        pluginId: 'acp-driver',
+        memberId: 'fake',
+        sessionId: 'sess-1',
+        state,
+      }),
+    ).toMatchObject({ type: 'acp/state', state });
+  });
+
   it('用量与压缩事件各按字段守卫', () => {
     expect(
       parseAcpEvent({
