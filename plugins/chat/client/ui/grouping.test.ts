@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { type TimelineItem } from '@host';
-import { buildEntries, turnsOf } from './grouping';
+import {
+  buildEntries,
+  findRow,
+  foldRows,
+  isRewound,
+  laterCounts,
+  turnsOf,
+  type Entry,
+  type Row,
+} from './grouping';
 
 function item(partial: Partial<TimelineItem> & { id: string }): TimelineItem {
   return {
@@ -134,5 +143,170 @@ describe('时间线分组', () => {
     ]);
     expect(entries.map((entry) => entry.kind)).toEqual(['user', 'turn', 'turn']);
     expect(entries.map((entry) => turnsOf(entry).length)).toEqual([0, 1, 1]);
+  });
+});
+
+describe('回到这句之前：收起的连成一段', () => {
+  const said = (id: string, at: number, rewound = false): TimelineItem =>
+    item({ id, memberId: 'user', role: 'user', at, rewound });
+
+  /** 一句话收起了，它后面那轮也收起，再后面一轮还在。 */
+  const foldable = (): readonly Entry[] =>
+    buildEntries([
+      said('u1', 1),
+      said('u2', 2, true),
+      item({
+        id: 'a1',
+        memberId: 'claude',
+        round: 2,
+        at: 3,
+        seq: 3,
+        text: '这轮收起了',
+        rewound: true,
+      }),
+      item({ id: 'a2', memberId: 'claude', round: 3, at: 4, seq: 4, text: '这轮还在' }),
+    ]);
+
+  const foldOf = (rows: readonly Row[], index: number): Extract<Row, { kind: 'fold' }> => {
+    const row = rows[index];
+    if (row?.kind !== 'fold') {
+      throw new Error(`第 ${index} 行应是折起的一段`);
+    }
+    return row;
+  };
+
+  it('收起的这句话和它后面那轮连成一段，折成一行；没展开时不铺里面的行', () => {
+    const entries = foldable();
+    expect(entries.map((entry) => entry.kind)).toEqual(['user', 'user', 'turn', 'turn']);
+    const rows = foldRows(entries, new Set<string>());
+    expect(rows.map((row) => row.kind)).toEqual(['entry', 'fold', 'entry']);
+    const fold = foldOf(rows, 1);
+    expect(fold.key).toBe('fold:u2');
+    // 收起从哪句话起：这段第一行的编号
+    expect(fold.messageId).toBe('u2');
+    expect(fold.at).toBe(2);
+    expect(fold.open).toBe(false);
+    expect(fold.entries.map((entry) => entry.key)).toEqual(['u2', 'turn:claude:2']);
+    expect(rows.filter((row) => row.kind === 'entry')).toHaveLength(2);
+  });
+
+  it('展开以后那几行跟在折行后面，照收起的样子画', () => {
+    const rows = foldRows(foldable(), new Set(['fold:u2']));
+    expect(rows.map((row) => row.kind)).toEqual(['entry', 'fold', 'entry', 'entry', 'entry']);
+    expect(foldOf(rows, 1).open).toBe(true);
+    const inside = rows.slice(2, 4);
+    expect(inside.map((row) => (row.kind === 'entry' ? row.key : ''))).toEqual([
+      'u2',
+      'turn:claude:2',
+    ]);
+    expect(inside.map((row) => (row.kind === 'entry' ? row.rewound : false))).toEqual([true, true]);
+    const outside = rows[4];
+    expect(outside?.kind === 'entry' ? [outside.key, outside.rewound] : null).toEqual([
+      'turn:claude:3',
+      false,
+    ]);
+  });
+
+  it('一问多答只有部分成员那轮收起时不算收起', () => {
+    const entries = buildEntries([
+      said('u1', 1),
+      item({
+        id: 'c1',
+        memberId: 'claude',
+        round: 2,
+        at: 2,
+        seq: 2,
+        askId: 'ask-1',
+        text: '甲',
+        rewound: true,
+      }),
+      item({
+        id: 'g1',
+        memberId: 'gemini',
+        round: 1,
+        at: 3,
+        seq: 3,
+        askId: 'ask-1',
+        text: '乙',
+      }),
+    ]);
+    expect(entries.map((entry) => entry.kind)).toEqual(['user', 'ask']);
+    const ask = entries[1];
+    if (ask === undefined) {
+      throw new Error('第二行应是一问多答');
+    }
+    expect(isRewound(ask)).toBe(false);
+    // 没收全那轮就照常单占一行，不并进折起的段
+    const rows = foldRows(entries, new Set<string>());
+    expect(rows.map((row) => row.kind)).toEqual(['entry', 'entry']);
+    const kept = rows[1];
+    expect(kept?.kind === 'entry' ? [kept.entry.kind, kept.rewound] : null).toEqual(['ask', false]);
+  });
+
+  it('一问多答每一位都收起才算收起', () => {
+    const entries = buildEntries([
+      said('u1', 1, true),
+      item({
+        id: 'c1',
+        memberId: 'claude',
+        round: 2,
+        at: 2,
+        seq: 2,
+        askId: 'ask-1',
+        text: '甲',
+        rewound: true,
+      }),
+      item({
+        id: 'g1',
+        memberId: 'gemini',
+        round: 1,
+        at: 3,
+        seq: 3,
+        askId: 'ask-1',
+        text: '乙',
+        rewound: true,
+      }),
+    ]);
+    const ask = entries[1];
+    expect(ask?.kind === 'ask' ? ask.turns.length : 0).toBe(2);
+    expect(ask !== undefined && isRewound(ask)).toBe(true);
+    const rows = foldRows(entries, new Set<string>());
+    expect(rows.map((row) => row.kind)).toEqual(['fold']);
+    expect(foldOf(rows, 0).entries.map((entry) => entry.key)).toEqual(['u1', 'ask:ask-1']);
+  });
+
+  it('要找的行在一段收着的里面时，回那一段的编号让界面先展开', () => {
+    const rows = foldRows(foldable(), new Set<string>());
+    expect(findRow(rows, (entry) => entry.key === 'turn:claude:2')).toEqual({
+      kind: 'fold',
+      key: 'fold:u2',
+    });
+    expect(findRow(rows, (entry) => entry.key === 'u1')).toEqual({ kind: 'row', index: 0 });
+    expect(findRow(rows, () => false)).toBeNull();
+    // 展开以后就是普通一行，滚到它本身
+    const opened = foldRows(foldable(), new Set(['fold:u2']));
+    expect(findRow(opened, (entry) => entry.key === 'u2')).toEqual({ kind: 'row', index: 2 });
+  });
+
+  it('写「从这句起的 N 条」时不数收起的行', () => {
+    const entries = buildEntries([
+      said('u1', 1),
+      item({
+        id: 'a1',
+        memberId: 'claude',
+        round: 1,
+        at: 2,
+        seq: 2,
+        text: '收起了',
+        rewound: true,
+      }),
+      item({ id: 'a2', memberId: 'claude', round: 2, at: 3, seq: 3, text: '还在' }),
+      item({ id: 'a3', memberId: 'claude', round: 3, at: 4, seq: 4, text: '也还在' }),
+      said('u2', 5),
+    ]);
+    const counts = laterCounts(entries);
+    // u1 后面那轮收起，只数没收起的两轮和 u2
+    expect(counts.get('u1')).toBe(3);
+    expect(counts.get('u2')).toBe(0);
   });
 });
