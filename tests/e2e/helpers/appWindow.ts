@@ -7,6 +7,7 @@ import {
   readFileSync,
   rmSync,
 } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -315,6 +316,26 @@ export async function launchApp(
   // 放在用例 env 之后，避免某条用例漏设或故意覆盖时又连回真成员。
   launchEnv['FENG_E2E_FAKE_MEMBERS'] = '1';
   launchEnv['FENG_MARVIS_FAKE'] = '1';
+  // Gemini 网页版插件生产固定 18765，本机开着的 Claude Code 会话会拉起真连接器占住这个端口，
+  // e2e 不和它抢：用例没显式给 FENG_GEMINI_PORT 时，先 listen(0) 分一个 127.0.0.1 上的空闲端口。
+  if (options.env?.['FENG_GEMINI_PORT'] === undefined) {
+    launchEnv['FENG_GEMINI_PORT'] = String(
+      await new Promise<number>((resolve, reject) => {
+        const probe = createServer();
+        probe.once('error', reject);
+        probe.listen(0, '127.0.0.1', () => {
+          const address = probe.address();
+          if (address === null || typeof address === 'string') {
+            probe.close();
+            reject(new Error('FENG_GEMINI_PORT：拿不到空闲端口'));
+            return;
+          }
+          const port = address.port;
+          probe.close(() => resolve(port));
+        });
+      }),
+    );
+  }
   // e2e 用未编译的探针文件验热重载，显式打开开发构建回退。
   launchEnv['FENG_ALLOW_SOURCE_CLIENT'] = '1';
   // 让 shell 用隐藏窗口启动：不弹屏、不抢焦点，但仍渲染，page.screenshot 可用。
