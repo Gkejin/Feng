@@ -1,7 +1,7 @@
 /**
  * 「Gemini 网页版」的前端状态：只留插件推来的连接状态，界面不轮询。
- * 插件在 gemini-bridge/state 上发 { op:'status', connection, problem, host, connectorLaunch }，
- * 连接或问题变了会主动再发一次。
+ * 插件在 gemini-bridge/state 上发 { op:'status', connection, problem, host, connectorLaunch,
+ * extensionReady, bootstrapReady, connectorVersion, connectorNotice }，连接或问题变了会主动再发一次。
  */
 import {
   createStore,
@@ -29,6 +29,14 @@ export interface ConnectionState {
   /** 复制地址、复制配置、打开文件夹没做成的原因；空串就是没出错。 */
   readonly error: string;
   readonly copied: CopiedKind;
+  /** 扩展文件夹里的扩展文件放好没有；老后端不报时是 null，当没问题。 */
+  readonly extensionReady: boolean | null;
+  /** 扩展文件夹里的配对信息在不在；不在时扩展装上了也连不上风。老后端不报时是 null。 */
+  readonly bootstrapReady: boolean | null;
+  /** 占着端口的是旧版连接器时为 true：它报的版本对不上风现在用的。 */
+  readonly oldConnector: boolean;
+  /** 连接器自报的版本，旧版连接器占着时写进提示；不知道时是空串。 */
+  readonly connectorVersion: string;
 }
 
 const EMPTY: ConnectionState = {
@@ -37,6 +45,10 @@ const EMPTY: ConnectionState = {
   launch: null,
   error: '',
   copied: '',
+  extensionReady: null,
+  bootstrapReady: null,
+  oldConnector: false,
+  connectorVersion: '',
 };
 const EVENT = 'gemini-bridge/state';
 /** Chrome 的扩展程序页：网页打不开 chrome:// 地址，只能让人粘贴进地址栏。 */
@@ -44,6 +56,10 @@ export const EXTENSIONS_PAGE = 'chrome://extensions';
 
 function asText(value: unknown): string {
   return typeof value === 'string' ? value : '';
+}
+
+function asFlag(value: unknown): boolean | null {
+  return typeof value === 'boolean' ? value : null;
 }
 
 const EMPTY_STORE: StoreApi<ConnectionState> = createStore<ConnectionState>(() => EMPTY);
@@ -119,6 +135,11 @@ export function startConnection(host: PluginHost): Disposer {
       link: linkOf(asText(state['connection']), asText(state['problem'])),
       host: asText(state['host']),
       launch: launchOf(state['connectorLaunch']),
+      extensionReady: asFlag(state['extensionReady']),
+      bootstrapReady: asFlag(state['bootstrapReady']),
+      // 后台只在旧版连接器占着端口时写 connectorNotice，有字就是旧连接器。
+      oldConnector: asText(state['connectorNotice']) !== '',
+      connectorVersion: asText(state['connectorVersion']),
     });
   });
   const offConnection = host.connection.on((connected) => {

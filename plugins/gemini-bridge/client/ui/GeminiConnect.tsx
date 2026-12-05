@@ -6,6 +6,7 @@ import {
   openExtensionFolder,
   recheck,
   useConnection,
+  type ConnectionState,
   type GeminiLink,
 } from './connection';
 
@@ -26,13 +27,45 @@ const STATUS_TEXT: Readonly<Record<Exclude<GeminiLink, 'connected'>, string>> = 
     '没能连上 Chrome 扩展：要用的端口被别的程序占着（多半是别的 AI 工具带起的 Gemini 连接）。关掉那个工具再点「重新检查」。',
 };
 
-/** 连上了只说连上；别的 AI 工具带起的连接器连着时补一句，关掉风也不断。出问题时只报问题。 */
-function statusText(link: GeminiLink, host: string): string {
+/**
+ * 扩展文件夹备没备好：文件没放好时现在去选会装不上，少了配对信息时装上了也连不上风。
+ * 只在还没装或连不上时说：这时它就是连不上的原因，顶替那一句；别的问题更具体，先说别的。
+ * 老后端不报（null）时当没问题。
+ */
+function folderText(state: ConnectionState): string {
+  if (state.link !== 'never' && state.link !== 'disconnected') return '';
+  if (state.extensionReady === false) {
+    return '扩展文件夹还没准备好：里面的文件还没放好，现在去 Chrome 里选会装不上。稍等一会儿点「重新检查」，还不行就重开一次风。';
+  }
+  if (state.bootstrapReady === false) {
+    return '没能完成扩展配对：扩展文件夹里少了配对信息，扩展装上了也连不上风。点「重新检查」再看一遍，还不行就重开一次风。';
+  }
+  return '';
+}
+
+/**
+ * 连上了只说连上；别的 AI 工具带起的连接器连着时补一句，关掉风也不断。出问题时只报问题。
+ * 占着端口的是旧版连接器时说清是什么、怎么让出来，不只说「端口被占」；
+ * 风自己的连接器要等旧的退出后重开风才接得上，所以句尾叫人重开风。
+ */
+function statusText(state: ConnectionState): string {
+  const { link, host } = state;
+  const folder = folderText(state);
+  if (folder !== '') return folder;
+  if (link === 'port-busy' && state.oldConnector) {
+    const version = state.connectorVersion === '' ? '版本不明' : `版本 ${state.connectorVersion}`;
+    return `没能连上 Chrome 扩展：有旧版的 Gemini 连接器占着（${version}），多半是别的 AI 工具按旧配置带起来的。关掉那个工具，或把它的配置换成下面「给别的 AI 客户端接上」里的新配置，再重开风。`;
+  }
   if (link !== 'connected') return STATUS_TEXT[link];
   if (host === 'connector') {
     return '已连上 Chrome 里的 Gemini 网页版（正由别的 AI 工具连着），可以直接提问和做深度研究，关掉风也不会断。';
   }
   return '已连上 Chrome 里的 Gemini 网页版，可以直接提问和做深度研究。';
+}
+
+/** 状态点的语气：扩展文件夹没备好按警示，其余照连接状态。 */
+function toneOfState(state: ConnectionState): 'ok' | 'warn' | 'idle' {
+  return folderText(state) === '' ? toneOf(state.link) : 'warn';
 }
 
 /** 状态点的语气：连上是好，出问题是警示，其余中性。 */
@@ -42,9 +75,9 @@ function toneOf(link: GeminiLink): 'ok' | 'warn' | 'idle' {
   return 'warn';
 }
 
-/** 断了、本机连接被占时给「重新检查」；别的状态扩展自己会报上来。 */
-function canRecheck(link: GeminiLink): boolean {
-  return link === 'disconnected' || link === 'port-busy';
+/** 断了、本机连接被占、扩展文件夹没备好时给「重新检查」；别的状态扩展自己会报上来。 */
+function canRecheck(state: ConnectionState): boolean {
+  return state.link === 'disconnected' || state.link === 'port-busy' || folderText(state) !== '';
 }
 
 /** 安装四步：一步一个动作，第 1、3 步各带一个按钮。 */
@@ -208,11 +241,11 @@ export function GeminiConnectPanel() {
         className="gb-status"
         role="status"
         data-testid="gb-status"
-        data-tone={toneOf(state.link)}
+        data-tone={toneOfState(state)}
       >
         <span className="gb-dot" aria-hidden="true" />
-        <span className="gb-status-text">{statusText(state.link, state.host)}</span>
-        {canRecheck(state.link) ? (
+        <span className="gb-status-text">{statusText(state)}</span>
+        {canRecheck(state) ? (
           <button
             type="button"
             className="gb-btn"
