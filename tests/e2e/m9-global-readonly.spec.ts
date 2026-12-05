@@ -247,7 +247,7 @@ test('S29b2 已禁止改文件任务中心写文件出签条，允许改文件�
     await expect.poll(() => pendingCards(electronApp).then((cards) => cards.length)).toBe(1);
     expect((await pendingCards(electronApp))[0]?.readOnlyExited).toBe(true);
     expect(existsSync(taskFile)).toBe(false);
-    await expect(page.getByText('只读已经退出，还等你批', { exact: true })).toBeVisible();
+    await expect(page.getByText(/已允许改文件，之前禁止了/)).toBeVisible();
     const exitNotice = page.locator('.dispatch-pause-notice');
     await expect(exitNotice).toContainText(/禁止了.*分钟/);
     await expect(exitNotice).toContainText('期间来了 1 件事');
@@ -422,11 +422,14 @@ test('S29b2 暂停中打开只读会排队，恢复后生效', async () => {
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.getByRole('button', { name: '全部暂停', exact: true }).click();
-    await expect(page.getByRole('button', { name: '全部继续', exact: true })).toBeVisible();
+    const statusbar = page.locator('.statusbar');
+    await expect(statusbar.getByRole('button', { name: '全部继续', exact: true })).toBeVisible();
     await page.getByRole('button', { name: '禁止改文件', exact: true }).click();
-    await expect(page.getByRole('button', { name: '已排队', exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: '禁止改文件已排队，全部继续后生效', exact: true }),
+    ).toBeVisible();
     await expect(page.getByText('已排队，恢复后生效', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: '全部继续', exact: true }).click();
+    await statusbar.getByRole('button', { name: '全部继续', exact: true }).click();
     await expect(page.getByRole('button', { name: '允许改文件', exact: true })).toBeVisible();
   } finally {
     await electronApp.close();

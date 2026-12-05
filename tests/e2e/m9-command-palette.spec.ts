@@ -29,7 +29,7 @@ test('S29 命令面板：只用键盘走通一条命令', async () => {
 
     await openPalette(page);
     // 打开时焦点就在输入框，不用再点。
-    await expect(page.getByRole('combobox', { name: '搜命令' })).toBeFocused();
+    await expect(page.getByRole('combobox', { name: '搜你想做的事' })).toBeFocused();
 
     // 已有的动作都在，名字与菜单同名，键位写在右边。
     await expect(page.getByRole('option', { name: /^新对话/ })).toContainText('Ctrl+N');
@@ -57,7 +57,7 @@ test('S29 命令面板：结果条数变化时输入框顶边不动', async () =
     await page.setViewportSize({ width: 1280, height: 800 });
 
     await openPalette(page);
-    const input = page.getByRole('combobox', { name: '搜命令' });
+    const input = page.getByRole('combobox', { name: '搜你想做的事' });
     const inputTop = (): Promise<number> =>
       input.evaluate((element) => element.getBoundingClientRect().top);
     // 等入场动效落定再量（连着两次量到同一个值才算停）：机器忙时 200ms 的缩放会拖长，固定等 250ms 不够。
@@ -112,7 +112,8 @@ test('S29 命令面板：上下键选、没有匹配给中文说明、Esc 把焦
     await page.keyboard.press('Control+KeyA');
     await page.keyboard.type('清理缓存');
     await expect(page.getByRole('option')).toHaveCount(0);
-    await expect(page.getByText('没有叫「清理缓存」的命令')).toBeVisible();
+    await expect(page.getByText(/没找到和「清理缓存」有关的操作/)).toBeVisible();
+    await expect(page.getByText(/换一个词试试：新对话、设置、任务中心、通知/)).toBeVisible();
 
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('command-palette')).toBeHidden();

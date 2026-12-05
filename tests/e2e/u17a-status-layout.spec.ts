@@ -43,7 +43,7 @@ test('U17a 状态栏右端操作组：顺序、尺寸、状态字与窄屏收起
     expect(layout.heights).toEqual([22, 22]);
     expect(layout.paddings).toEqual(['8px', '8px']);
     expect(layout.radii).toEqual(['8px', '8px']);
-    expect(layout.titles).toContain('让成员只能读，写操作一件件送你批');
+    expect(layout.titles).toContain('不让成员直接改文件，每次改动都先问你');
     expect(layout.titles).toContain('停下所有在干活的成员，排队的不动');
     expect(layout.titles.join(' ')).not.toContain('Ctrl+K');
 
@@ -80,7 +80,10 @@ test('U17a 状态栏右端操作组：顺序、尺寸、状态字与窄屏收起
     }));
     expect(colors.resume).toBe(colors.exit);
 
-    const pauseFocus = page.getByRole('button', { name: '全部继续', exact: true });
+    // 任务中心也有一条「全部继续」，这里只看状态栏那一个。
+    const pauseFocus = page
+      .locator('.statusbar')
+      .getByRole('button', { name: '全部继续', exact: true });
     await page.getByRole('button', { name: '允许改文件', exact: true }).focus();
     await page.keyboard.press('Tab');
     await expect(pauseFocus).toBeFocused();
