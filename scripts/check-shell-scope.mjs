@@ -56,7 +56,6 @@ export const HOST_FILES = new Map([
   ['startup-stage', '底座：启动阶段记录'],
   ['task-center-journal', '底座：任务中心离线补写'],
   ['task-mcp-pipe', '底座：任务中心管道'],
-  ['gemini-mcp', '底座：任务中心管道转给 Gemini 网页版插件'],
   ['knowledge-mcp-forward', '底座：任务中心管道转给资料库插件'],
   ['knowledge-ipc-forward', '底座：界面资料库通道转给资料库插件'],
   ['model-services-ipc-forward', '底座：界面模型服务通道转给模型服务插件'],
