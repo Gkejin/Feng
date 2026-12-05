@@ -383,6 +383,11 @@ export default async function apply(ctx, resources) {
       })
       .catch(() => 0);
   }
+  /**
+   * 会话起步：把这条会话连同进程创建时刻登记进登记表。
+   * 命令里已经带着进程号（进程早起来了）就当场登记，不排到异步那一步——报卡死的事件可能紧跟着派活来，
+   * 登记和结束不能靠先后碰运气；进程号只能等 pid 文件读出来的时候，读完再登记。
+   */
   function noteSessionStarted(config) {
     if (!isRecord(config)) return;
     const sessionId = str(config['sessionId']);
@@ -396,19 +401,12 @@ export default async function apply(ctx, resources) {
       sessionId,
       startedAt: Date.now(),
     };
-    const directPid = Number(config['pid']);
-    const pidReady =
-      Number.isInteger(directPid) && directPid > 0
-        ? Promise.resolve(directPid)
-        : readPidFromFile(
-            fileFor(config['pidFile'], entry.memberId) ||
-              (typeof config['pidFile'] === 'string' ? config['pidFile'] : ''),
-          );
-    void pidReady.then((pid) => {
+    // 一条登记连创建时刻一起落进内存登记。创建时刻只放内存（序列化不保留）：
+    // 重启后认领的旧登记没这个字段，按老办法单进程结束。
+    const remember = (pid) => {
       upsertSessionRegistry(sessionRegistry, { ...entry, pid });
-      // 记下进程创建时刻：卡死结束前据此认出编号被复用的进程，不误杀新人。
-      // 只放在内存登记里（序列化不保留）：重启后认领的旧登记没这个字段，按老办法单进程结束。
       if (pid > 0) {
+        // 记下进程创建时刻：卡死结束前据此认出编号被复用的进程，不误杀新人。
         const createdAt = processTable
           ? readProcessCreationTime(pid, processTable)
           : readProcessCreationTime(pid);
@@ -416,7 +414,16 @@ export default async function apply(ctx, resources) {
         if (stored !== undefined && createdAt > 0) stored['createdAt'] = createdAt;
       }
       return saveSessionRegistry();
-    });
+    };
+    const directPid = Number(config['pid']);
+    if (Number.isInteger(directPid) && directPid > 0) {
+      void remember(directPid);
+      return;
+    }
+    void readPidFromFile(
+      fileFor(config['pidFile'], entry.memberId) ||
+        (typeof config['pidFile'] === 'string' ? config['pidFile'] : ''),
+    ).then(remember);
   }
   /** 退出原因是不是意外断：没登录、额度用完、起不来、被叫停照原来的失败计数走，不算。 */
   function isUnexpectedExit(reason) {
@@ -2363,6 +2370,12 @@ export default async function apply(ctx, resources) {
         : rulePlan === null
           ? 'fake-member'
           : ruleMemberId;
+    // 命令带着会话进程号：成员进程已经起来了，登记连同创建时刻当场写，报卡死的事件紧跟着来也认得出；
+    // 后面中心那步收不收这件纸面活，都不影响这条会话的进程要能被整棵结束。
+    const knownPid = Number(record['pid']);
+    if (Number.isInteger(knownPid) && knownPid > 0) {
+      noteSessionStarted({ taskId, sessionId, memberId: plannedMemberId, pid: knownPid });
+    }
     const plannedModel = rulePlan === null ? record['model'] : str(rulePlan.model) || undefined;
     const plannedEffort = rulePlan === null ? record['effort'] : str(rulePlan.effort) || undefined;
     const plannedAllowSubSessions =
