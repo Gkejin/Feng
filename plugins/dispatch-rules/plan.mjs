@@ -4,6 +4,8 @@ const VERSION = 1;
 const MAIN_SESSION_FALLBACK = 'butler';
 /** 管家由风这个成员来当：主会话是管家时，落回主会话的活派给风。 */
 const BUTLER_MEMBER_ID = 'feng';
+/** 没点名时默认发给风；配置成不在册的成员编号时也退回这个值。 */
+const CHAT_DEFAULT_TARGET_FALLBACK = 'feng';
 const MAIN_MEMBER_IDS = new Set(['claude', 'codex', 'antigravity']);
 
 const DEFAULT_LIMITS = Object.freeze({
@@ -141,6 +143,21 @@ function normalizeMainSession(raw, members, skipped) {
     `主助手 ${shown || '（空）'} 不是成员编号也不是 butler，已使用默认值 ${MAIN_SESSION_FALLBACK}`,
   );
   return MAIN_SESSION_FALLBACK;
+}
+
+function normalizeChatDefaultTarget(raw, members, skipped) {
+  if (raw === undefined) return CHAT_DEFAULT_TARGET_FALLBACK;
+  const value = nonEmptyString(raw);
+  if (value !== null && members.some((member) => member.memberId === value)) {
+    return value;
+  }
+  const shown = typeof raw === 'string' ? raw : String(raw);
+  recordSkipped(
+    skipped,
+    'chatDefaultTarget',
+    `没点名时默认发给谁 ${shown || '（空）'} 不是成员编号，已使用默认值 ${CHAT_DEFAULT_TARGET_FALLBACK}`,
+  );
+  return CHAT_DEFAULT_TARGET_FALLBACK;
 }
 
 function normalizeAssignmentRule(raw, index, skipped) {
@@ -306,6 +323,7 @@ export function normalizeRules(data) {
       limits: { ...DEFAULT_LIMITS },
       defaultMemberOrder: [],
       mainSession: MAIN_SESSION_FALLBACK,
+      chatDefaultTarget: CHAT_DEFAULT_TARGET_FALLBACK,
       skipped,
     };
   }
@@ -333,6 +351,11 @@ export function normalizeRules(data) {
   );
   const proposalRulesRaw = pick(data, 'proposalRules', '方案出稿规则');
   const mainSession = normalizeMainSession(pick(data, 'mainSession'), members, skipped);
+  const chatDefaultTarget = normalizeChatDefaultTarget(
+    pick(data, 'chatDefaultTarget'),
+    members,
+    skipped,
+  );
   const proposalRules = normalizeArrayBlock(
     proposalRulesRaw,
     '方案出稿规则',
@@ -359,6 +382,7 @@ export function normalizeRules(data) {
     limits,
     defaultMemberOrder,
     mainSession,
+    chatDefaultTarget,
     skipped,
   };
 }

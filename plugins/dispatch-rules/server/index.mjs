@@ -242,6 +242,7 @@ export function defaultDispatchRules() {
     },
     defaultMemberOrder: ['marvis', 'feng'],
     mainSession: 'butler',
+    chatDefaultTarget: 'feng',
   };
 }
 
