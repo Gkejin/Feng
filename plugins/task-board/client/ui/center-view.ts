@@ -84,7 +84,7 @@ function join(...parts: readonly string[]): string {
 }
 
 /**
- * 西文名字挨着汉字时空一格（「指定给 Marvis」「Claude 没做成」），中文名字原样；
+ * 西文名字挨着汉字时空一格（「指定给 Marvis」「Claude 没能做完」），中文名字原样；
  * side 说名字哪一边挨着汉字，挨着标点的那边不空。
  */
 export function padLatin(name: string, side: 'before' | 'after' | 'both'): string {
@@ -152,7 +152,7 @@ export function runningMeta(task: CenterTaskItem, now: number): MetaLine {
 export function stuckReason(task: CenterTaskItem, name: string): string {
   if (task.mergeStatus === 'blocked') return '改动没合进去';
   if (task.status === 'lost') return `${padLatin(name, 'after')}长时间没回音`;
-  if (task.status === 'replan') return `${padLatin(name, 'after')}没做成，等主助手重新安排`;
+  if (task.status === 'replan') return `${padLatin(name, 'after')}没能做完，等主助手重新安排`;
   return task.stuckReason === '' ? '没写原因' : task.stuckReason;
 }
 
