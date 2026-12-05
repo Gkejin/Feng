@@ -335,19 +335,28 @@ export function describeWork(block: WorkBlock, live: boolean): WorkView {
   if (current !== undefined) {
     return { ...base, status: 'stopped', summary: `停下了，做完 ${done}/${total} 步` };
   }
+  return { ...base, status: 'done', summary: doneSummary(steps) };
+}
+
+/**
+ * 做完那句只说查得到的影响：改、删、挪了几个文件，跑了几条命令。
+ * 不说「可撤回」：只有工作副本里的会话有恢复点，执行条这里分不出来，不能替所有会话打包票。
+ * 跑过命令就不说「没动文件」：命令也可能改文件，执行条看不到它改了什么。
+ */
+function doneSummary(steps: readonly StepView[]): string {
   const files = new Set(
     steps
       .filter((step) => ['edit', 'delete', 'move'].includes(step.kind))
       .flatMap((step) => step.paths),
   );
-  return {
-    ...base,
-    status: 'done',
-    summary:
-      files.size > 0
-        ? `做完了，动了 ${files.size} 个文件，可撤回`
-        : `做完了，共 ${steps.length} 步，没动文件，不用撤回`,
-  };
+  const commands = steps.filter((step) => step.kind === 'execute').length;
+  const ran = commands > 0 ? `，跑了 ${commands} 条命令` : '';
+  if (files.size > 0) {
+    return `做完了，动了 ${files.size} 个文件${ran}`;
+  }
+  return commands > 0
+    ? `做完了，共 ${steps.length} 步${ran}`
+    : `做完了，共 ${steps.length} 步，没动文件，不用撤回`;
 }
 
 /** 交给管家的那段话：哪一步、命令和输出最后 20 行；先打码，令牌和密码不进对话。 */
