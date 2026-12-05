@@ -654,7 +654,7 @@ describe('任务中心：交、验收、退回', () => {
     expect(result.events).toHaveLength(0);
   });
 
-  it('需求改了：按旧版本交的当场退回，告诉它改了什么，补做后再交就收', () => {
+  it('需求改了：按旧版本交的当场退回；补派的新会话照新版一次交成', () => {
     const center = createCenter();
     const id = published(center);
     claimFor(center, 'feng');
@@ -671,6 +671,79 @@ describe('任务中心：交、验收、退回', () => {
     expect(
       submit(center, dispatcher, { taskId: id, changedFiles: ['src/login/a.ts'] }, NOW).ok,
     ).toBe(true);
+
+    const fresh = createCenter();
+    const freshId = published(fresh);
+    const oldSession = { taskId: freshId, who: '主助手', sessionId: 's-old' };
+    expect(startBySelf(fresh, scheduler, oldSession, NOW).error).toBe('');
+    edit(
+      fresh,
+      scheduler,
+      { taskId: freshId, changes: { verify: '再加端到端' }, note: '用户要求加端到端' },
+      NOW,
+    );
+    const restarted = startBySelf(fresh, scheduler, { ...oldSession, sessionId: 's-new' }, NOW + 5);
+    expect(restarted.error).toBe('');
+    expect(restarted.events.map((item) => item.kind)).toContain('claimed');
+    expect(fresh.tasks.get(freshId)?.claim).toMatchObject({
+      sessionId: 's-new',
+      claimEpoch: 2,
+      version: 2,
+      claimedAt: NOW + 5,
+      leaseUntil: NOW + 5 + SELF_LEASE_MS,
+    });
+    expect(
+      submit(fresh, dispatcher, { taskId: freshId, changedFiles: ['src/login/a.ts'] }, NOW + 10).ok,
+    ).toBe(true);
+  });
+
+  it('同一会话再 startBySelf 只续租：不刷新 claim.version、不升 claimEpoch', () => {
+    const center = createCenter();
+    const id = published(center);
+    const self = { taskId: id, who: '主助手', sessionId: 's-same' };
+    expect(startBySelf(center, scheduler, self, NOW).error).toBe('');
+    const before = center.tasks.get(id)?.claim;
+    edit(
+      center,
+      scheduler,
+      { taskId: id, changes: { verify: '再加端到端' }, note: '用户要求加端到端' },
+      NOW + 1,
+    );
+    const result = startBySelf(center, scheduler, { ...self, note: '照新版接着做' }, NOW + 5);
+    expect(result.error).toBe('');
+    expect(result.events.map((item) => item.kind)).not.toContain('claimed');
+    expect(center.tasks.get(id)?.claim).toMatchObject({
+      sessionId: 's-same',
+      claimEpoch: before?.claimEpoch,
+      version: before?.version,
+      leaseUntil: NOW + 5 + SELF_LEASE_MS,
+    });
+    expect(center.tasks.get(id)?.version).toBe(2);
+  });
+
+  it('新会话刷新后，旧会话迟到的交回被 claimEpoch 挡住', () => {
+    const center = createCenter();
+    const id = published(center);
+    const self = { taskId: id, who: '主助手', sessionId: 's-old' };
+    startBySelf(center, scheduler, self, NOW);
+    const oldEpoch = center.tasks.get(id)?.claimEpoch;
+    edit(
+      center,
+      scheduler,
+      { taskId: id, changes: { verify: '再加端到端' }, note: '用户要求加端到端' },
+      NOW + 1,
+    );
+    startBySelf(center, scheduler, { ...self, sessionId: 's-new' }, NOW + 5);
+    expect(center.tasks.get(id)?.claimEpoch).toBe((oldEpoch ?? 0) + 1);
+    const stale = submit(
+      center,
+      dispatcher,
+      { taskId: id, changedFiles: [], claimEpoch: oldEpoch },
+      NOW + 10,
+    );
+    expect(stale.ok).toBe(false);
+    expect(stale.error).toContain('代际号');
+    expect(center.tasks.get(id)?.status).toBe('claimed');
   });
 
   it('已经交了再改需求：退回原人原会话照新版本补做', () => {

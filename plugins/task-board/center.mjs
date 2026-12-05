@@ -1008,8 +1008,24 @@ export function startBySelf(center, actor, input, now) {
   const note = str(record.note);
   if (task.status === STATUS.claimed && task.claim?.bySelf === true) {
     if (task.claim.memberId !== who) return fail(`这件是 ${task.claim.memberId} 在做，不是 ${who}`);
-    // 主会话的会话号经这里补上（派活只听得到会话号、拿不到 startBySelf 的返回时用）。
     const sessionId = str(record.sessionId);
+    // 补派另起了会话：按新一轮领取，版本对齐当前卡，旧会话的迟到交回由代际号挡住。
+    if (sessionId !== '' && sessionId !== task.claim.sessionId) {
+      task.claimEpoch = (Number.isFinite(task.claimEpoch) ? task.claimEpoch : 0) + 1;
+      task.claim = {
+        ...task.claim,
+        sessionId,
+        claimEpoch: task.claimEpoch,
+        version: task.version,
+        claimedAt: now,
+        leaseUntil: now + SELF_LEASE_MS,
+      };
+      task.updatedAt = now;
+      if (note !== '') task.progress = { text: note, at: now, by: who };
+      const text = note === '' ? `${who} 用新会话接着做` : `${who} 用新会话接着做：${note}`;
+      return done(task, [event(task.id, actor, 'claimed', text, now)]);
+    }
+    // 主会话的会话号经这里补上（派活只听得到会话号、拿不到 startBySelf 的返回时用）。
     if (sessionId !== '') task.claim.sessionId = sessionId;
     task.claim.leaseUntil = now + SELF_LEASE_MS;
     task.updatedAt = now;
