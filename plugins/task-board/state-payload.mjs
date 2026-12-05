@@ -14,9 +14,11 @@ export function activeTasksOf(view) {
   return Array.isArray(view?.tasks) ? view.tasks.filter((task) => !isFinishedTask(task)) : [];
 }
 
-/** 从整份视图里挑已结束的件，按页切。返回 { page, pageSize, total, tasks }。 */
+/** 从整份视图里挑已结束的件，按结束时刻新的在前排好再按页切。返回 { page, pageSize, total, tasks }。 */
 export function finishedPageOf(view, page = 1, pageSize = FINISHED_PAGE_SIZE) {
-  const tasks = Array.isArray(view?.tasks) ? view.tasks.filter(isFinishedTask) : [];
+  const tasks = (Array.isArray(view?.tasks) ? view.tasks.filter(isFinishedTask) : []).sort(
+    (a, b) => (b.finishedAt || b.updatedAt) - (a.finishedAt || a.updatedAt),
+  );
   const size = Math.max(1, Math.floor(pageSize) || FINISHED_PAGE_SIZE);
   const index = Math.max(0, Math.floor(page) - 1);
   return {
