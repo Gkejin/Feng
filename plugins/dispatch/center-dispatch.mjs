@@ -99,7 +99,7 @@ export function draftPrompt(card) {
  */
 export function integratePrompt(card, drafts) {
   const parts = drafts.flatMap((draft) => [
-    draft.ok ? `### ${draft.label} 的方案` : `### ${draft.label} 没出成方案`,
+    draft.ok ? `### ${draft.label} 的方案` : `### ${draft.label} 没能出方案`,
     '',
     draft.text,
     '',
@@ -724,7 +724,7 @@ export function createCenterDispatcher(deps) {
       text:
         result.ok === true && draftText !== ''
           ? `${labelOf(entry.memberId)} 交了方案（${draftText.length} 字）`
-          : `${labelOf(entry.memberId)} 没出成方案：${draftText || '没写内容'}`,
+          : `${labelOf(entry.memberId)} 没能出方案：${draftText || '没写内容'}`,
     });
     if (proposal.pending.size > 0) return;
     await startIntegration(center, proposal);
@@ -747,7 +747,7 @@ export function createCenterDispatcher(deps) {
       center.sessionFailed(DISPATCHER, {
         taskId: proposal.taskId,
         kind: 'crashed',
-        message: `几家都没出成方案：${results
+        message: `几家都没能出方案：${results
           .map((item) => `${labelOf(item.memberId)}：${item.text}`)
           .join('；')}`,
       });

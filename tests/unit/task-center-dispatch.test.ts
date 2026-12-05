@@ -983,7 +983,7 @@ describe('任务中心派活：方案并行稿', () => {
     expect(env.started[2]?.config['memberId']).toBe('feng');
     const failed = env.center.view().tasks[0]!;
     expect(failed.failures[0]).toMatchObject({ memberId: 'claude', kind: 'crashed' });
-    expect(String(failed.failures[0]?.message)).toContain('几家都没出成方案');
+    expect(String(failed.failures[0]?.message)).toContain('几家都没能出方案');
 
     const again = setup({ proposal });
     again.center.publish(scheduler, {
@@ -1004,7 +1004,7 @@ describe('任务中心派活：方案并行稿', () => {
     });
     await reply(again, b!, '只有这一份方案');
     expect(again.started).toHaveLength(3);
-    expect(again.started[2]?.prompt).toContain('### Claude Code 没出成方案');
+    expect(again.started[2]?.prompt).toContain('### Claude Code 没能出方案');
     expect(again.started[2]?.prompt).toContain('只有这一份方案');
   });
 
@@ -1031,7 +1031,7 @@ describe('任务中心派活：方案并行稿', () => {
       { label: 'Claude Code', ok: false, text: '起不来' },
     ]);
     expect(merged.indexOf('任务卡正文')).toBeLessThan(merged.indexOf('### 风 的方案'));
-    expect(merged).toContain('### Claude Code 没出成方案');
+    expect(merged).toContain('### Claude Code 没能出方案');
     expect(merged).toContain('列成一张表');
   });
 });
