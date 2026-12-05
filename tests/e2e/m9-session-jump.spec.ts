@@ -129,7 +129,7 @@ test('U15 对话不存在时刷新并提示，不静默', async () => {
       .getByRole('region', { name: '进行中' })
       .getByRole('button', { name: /找不到对话的任务/ });
     await row.click();
-    await expect(page.locator('.notice-bar').filter({ hasText: '这个对话不在了' })).toBeVisible();
+    await expect(page.locator('.notice-bar').filter({ hasText: '没能打开这个对话' })).toBeVisible();
   } finally {
     await electronApp.close();
   }

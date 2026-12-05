@@ -87,11 +87,11 @@ test('群聊入口：从一句话分出去、顺便问一句、导出 Markdown�
     await expect(forkLine).toHaveCount(0);
     await expect(topic).toHaveText(original);
 
-    // 顺便问一句：分出一个「旁问：…」对话去问，原来的对话一个字不多。
+    // 顺便问一句：分出一个新对话去问，原来的对话一个字不多。
     await page.getByRole('button', { name: '分出新对话' }).click();
     await page.getByPlaceholder('@ 一个成员，或直接问').fill('顺口问一句');
     await page.getByRole('button', { name: '去问' }).click();
-    await expect(topic).toHaveText('旁问：顺口问一句');
+    await expect(topic).toHaveText('顺口问一句');
     await expect(
       page.locator('[data-entry="user"]').filter({ hasText: '顺口问一句' }),
     ).toBeVisible();
