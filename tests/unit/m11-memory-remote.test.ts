@@ -234,7 +234,7 @@ describe('远程 Git 同步六步', () => {
       { url: 'https://example.com/me/memory.git', directory, content: '内容', now: 1 },
     );
     expect(result.status).toBe('error');
-    expect(result.error).toContain('第 6 步');
+    expect(result.error).toContain('卡在第 6 步');
     expect(result.error).toContain('推送');
     expect(result.hint).toContain('凭据');
     const push = result.steps.find((step) => step.id === 'push');
@@ -249,7 +249,7 @@ describe('远程 Git 同步六步', () => {
       { url: 'https://example.com/me/memory.git', directory, content: '内容', now: 1 },
     );
     expect(result.status).toBe('error');
-    expect(result.error).toContain('第 2 步');
+    expect(result.error).toContain('卡在第 2 步');
     expect(git.calls).toHaveLength(0);
   });
 
@@ -259,7 +259,7 @@ describe('远程 Git 同步六步', () => {
       { url: 'https://example.com/me/memory.git', directory, content: '内容', now: 1 },
     );
     expect(result.status).toBe('error');
-    expect(result.error).toContain('第 2 步');
+    expect(result.error).toContain('卡在第 2 步');
     expect(result.hint).toContain('记忆本身');
   });
 });

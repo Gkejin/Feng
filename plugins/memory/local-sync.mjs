@@ -310,7 +310,7 @@ async function syncClientFiles(ctx, settingsValues, content, clients) {
     prepared = await prepareSkillSource(ctx, settingsValues);
   } catch (error) {
     for (const client of targets) markClientFailure(client, error);
-    const problem = '技能同步没做成：' + errorText(error);
+    const problem = '没能同步技能：' + errorText(error);
     problems.push(problem);
     return {
       clients,
@@ -420,7 +420,7 @@ export async function syncMemory(ctx, memoryStore, settingsValues) {
       status: 'error',
       path: target,
       clients,
-      error: '记忆已保存，但同步没做成：' + errorText(error),
+      error: '记忆已保存，但没能同步到各 AI 应用：' + errorText(error),
       hint: syncHint(error),
       steps: [localStep('file', 'failed', errorText(error), syncHint(error)), ...skippedSteps],
     };

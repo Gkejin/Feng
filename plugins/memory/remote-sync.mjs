@@ -184,7 +184,7 @@ export function remoteProblem(message, hint, at = Date.now()) {
           }
         : { id, label: STEP_LABELS[id], status: 'skipped', message: '' },
     ),
-    error: `第 2 步「本地工作副本」没做成：${message}`,
+    error: `卡在第 2 步「本地工作副本」：${message}`,
     hint,
     at,
   };
@@ -237,7 +237,7 @@ export async function syncMemoryToRemote(deps, options = {}) {
   });
   const failed = (id, summary, hint) =>
     finish('error', {
-      error: `第 ${STEP_ORDER.indexOf(id) + 1} 步「${STEP_LABELS[id]}」没做成：${summary}`,
+      error: `卡在第 ${STEP_ORDER.indexOf(id) + 1} 步「${STEP_LABELS[id]}」：${summary}`,
       hint,
     });
 

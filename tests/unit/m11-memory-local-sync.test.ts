@@ -136,6 +136,7 @@ describe('M11 本机同步启动检测、技能镜像与分步结果', () => {
       ['client-memory', 'ok'],
       ['client-skills', 'failed'],
     ]);
+    expect(sync.steps[2]?.message).toContain('没能同步技能');
     expect(sync.steps[2]?.message).toContain('技能源目录不存在');
     expect(sync.steps[2]?.hint).toContain('重新选择');
     expect(readFileSync(join(h.dir, 'sync', '风-记忆同步.md'), 'utf8')).toContain('记忆仍保存');
