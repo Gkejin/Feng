@@ -2077,7 +2077,11 @@ export function createAcpDriver(ctx, resources, options = {}) {
         emit(MEMBER_ATTENTION_EVENT, {
           type: MEMBER_ATTENTION_EVENT,
           pluginId: PLUGIN_ID,
-          memberId: DEFAULT_MEMBER_ID,
+          // 用命令里的真实成员号，帮手小组才能顺着它清掉该成员的「在回话」；命令里真没有才退回默认成员。
+          memberId:
+            typeof record['memberId'] === 'string' && record['memberId'] !== ''
+              ? record['memberId']
+              : DEFAULT_MEMBER_ID,
           sessionId: typeof record['sessionId'] === 'string' ? record['sessionId'] : 'idle',
           round: 0,
           reason: 'aborted',
