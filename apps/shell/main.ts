@@ -116,7 +116,7 @@ import {
 } from '@feng/contracts';
 import { createModelServicesForward } from './src/model-services-ipc-forward';
 import { getUserPlugins, listUserThemes } from './src/user-extensions';
-import { stableExtensionDir, syncExtension } from './src/gemini-extension';
+import { extensionSourceDir, prepareExtensionDir } from './src/gemini-extension';
 import { getAppInfo } from './src/app-info';
 import {
   installGlobalShortcut,
@@ -2163,19 +2163,13 @@ const controlledFileSources: Record<string, (id: string) => Promise<string>> = {
   // 每次先按「程序」里的新版代码刷新稳定目录，配对文件由连接器写、这里不碰。
   Gemini扩展: (id) => {
     if (id !== 'folder') return Promise.reject(new Error('只有 folder 有 Gemini 扩展'));
-    const appPath = app.getAppPath();
-    const source = join(
-      app.isPackaged ? `${appPath}.unpacked` : appPath,
-      'plugins',
-      'gemini-bridge',
-      'extension',
-    );
+    const source = extensionSourceDir(app.isPackaged, app.getAppPath());
     if (!existsSync(source)) {
       return Promise.reject(new Error('找不到扩展文件夹：到设置的插件里打开「Gemini 网页版」'));
     }
-    const dir = stableExtensionDir(dataDirs.pluginData);
     try {
-      syncExtension(source, dir);
+      const dir = prepareExtensionDir(source, dataDirs.pluginData);
+      return Promise.resolve(dir);
     } catch (error: unknown) {
       return Promise.reject(
         new Error(
@@ -2183,7 +2177,6 @@ const controlledFileSources: Record<string, (id: string) => Promise<string>> = {
         ),
       );
     }
-    return Promise.resolve(dir);
   },
 };
 
@@ -3434,6 +3427,13 @@ async function applyLoginItemDefaultOnce(): Promise<void> {
 
 async function start(): Promise<void> {
   await app.whenReady();
+  // 启动就把 Gemini 扩展备到数据文件夹（换版后按新包刷新），不等第一次提问或点按钮；
+  // 源目录不在或写盘失败都只记日志，不拦启动。
+  try {
+    prepareExtensionDir(extensionSourceDir(app.isPackaged, app.getAppPath()), dataDirs.pluginData);
+  } catch (error: unknown) {
+    console.warn('Gemini 扩展文件夹没准备好：', error);
+  }
   // 发布版第一次运行默认打开开机启动一次，之后照设置走。
   void applyLoginItemDefaultOnce();
   // 应用就绪就注册随手问快捷键，不等窗口：开机只起后台时没有窗口也要能用。
