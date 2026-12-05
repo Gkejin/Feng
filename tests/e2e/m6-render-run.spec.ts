@@ -22,12 +22,6 @@ interface RenderStateProbe {
   readonly sessionId: string;
   readonly bars: readonly RenderBarProbe[];
   readonly grouped: Record<string, number>;
-  readonly restoreMenu: readonly { readonly mode: string; readonly checkpointId: string }[];
-  readonly restores: readonly {
-    readonly id: string;
-    readonly mode: string;
-    readonly round: number;
-  }[];
   readonly steps: readonly {
     readonly id: string;
     readonly runs: number;
@@ -35,20 +29,10 @@ interface RenderStateProbe {
   }[];
   readonly determinacy: string;
   readonly summary: string;
-
-  readonly checkpoints: readonly { readonly id: string; readonly round: number }[];
-  readonly acp: { readonly round: number; readonly code: string } | null;
-}
-
-interface AcpEventProbe {
-  readonly type: string;
-  readonly mode?: string;
-  readonly round?: number;
-  readonly state?: { readonly round: number; readonly code: string };
+  readonly acp: { readonly round: number } | null;
 }
 
 interface DebugState {
-  readonly acpEvents: readonly AcpEventProbe[];
   readonly renderRunStates: readonly RenderStateProbe[];
 }
 
@@ -119,7 +103,7 @@ function readLog(path: string): string {
 
 const SESSION = 'm6-session';
 
-test('M6 render-run 用 M5 假成员跑通七类事件、排队插话、三种还原与按步重跑', async () => {
+test('M6 render-run 用 M5 假成员跑通七类事件、排队插话与按步重跑', async () => {
   test.setTimeout(120000);
   const { electronApp, page, dataDir } = await launchApp();
   try {
@@ -167,50 +151,7 @@ test('M6 render-run 用 M5 假成员跑通七类事件、排队插话、三种�
 
     // 排队等发归群服务（按群对话排），见 m6-s19b-ui 与 tests/unit/s19-queue.test.ts。
 
-    // 三种还原各走通一次，并断言状态回退。
-    await acpCommand(page, 'checkpoints', { sessionId: SESSION });
-    await expect
-      .poll(async () => (await lastRenderState(electronApp, SESSION))?.restoreMenu.length ?? 0, {
-        timeout: 15000,
-      })
-      .toBeGreaterThanOrEqual(3);
-    const beforeRestore = await lastRenderState(electronApp, SESSION);
-    const checkpoint = beforeRestore?.checkpoints[0];
-    expect(checkpoint).toBeDefined();
-    const checkpointId = checkpoint?.id ?? '';
-
-    for (const mode of ['code', 'conversation', 'both']) {
-      await renderRunCommand(page, 'restore', { sessionId: SESSION, id: checkpointId, mode });
-      await expect
-        .poll(
-          async () =>
-            (await lastRenderState(electronApp, SESSION))?.restores.some(
-              (entry) => entry.mode === mode,
-            ) ?? false,
-          { timeout: 15000 },
-        )
-        .toBe(true);
-      await expect
-        .poll(
-          async () =>
-            (await readDebug(electronApp))?.acpEvents.some(
-              (event) => event.type === 'checkpoint/restored' && event.mode === mode,
-            ) ?? false,
-          { timeout: 15000 },
-        )
-        .toBe(true);
-    }
-    const restored = (await lastRenderState(electronApp, SESSION))?.restores ?? [];
-    expect(restored).toHaveLength(3);
-    expect(new Set(restored.map((entry) => entry.mode))).toEqual(
-      new Set(['code', 'conversation', 'both']),
-    );
-    expect(restored.some((entry) => entry.round <= 1)).toBe(true);
-    // 代码和对话回到第一个检查点；轮次是每一轮的编号，不跟着回退
-    await expect
-      .poll(async () => (await lastRenderState(electronApp, SESSION))?.acp, { timeout: 15000 })
-      .toMatchObject({ code: 'code-0', conversationLength: 0 });
-    expect((await lastRenderState(electronApp, SESSION))?.acp?.round).toBeGreaterThan(0);
+    // 还原要真的工作副本和恢复点，端到端里没有工作副本：菜单那三条的界面见 m6-s19b-ui。
 
     // 失败步改参数重跑：只让该步多一次调用（假成员日志里目标标记恰好一次）。
     await renderRunCommand(page, 'recordStep', {

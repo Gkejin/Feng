@@ -11,18 +11,10 @@ type TestWindow = Window & {
   };
 };
 
-interface AcpStateProbe {
-  readonly sessionId: string;
-  readonly round: number;
-  readonly code: string;
-  readonly conversation: readonly { readonly role: string; readonly text: string }[];
-}
-
 interface AcpEventProbe {
   readonly type: string;
   readonly id?: string;
   readonly reason?: string;
-  readonly state?: AcpStateProbe;
 }
 
 interface DebugState {
@@ -64,18 +56,7 @@ function countEvents(events: readonly AcpEventProbe[], type: string, reason?: st
   ).length;
 }
 
-async function lastState(electronApp: ElectronApplication): Promise<AcpStateProbe | undefined> {
-  const events = (await readDebug(electronApp))?.acpEvents ?? [];
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const state = events[index]?.state;
-    if (events[index]?.type === 'acp/state' && state !== undefined) {
-      return state;
-    }
-  }
-  return undefined;
-}
-
-test('ACP 驱动三轮来回、检查点还原、用量压缩与 attention 通知', async () => {
+test('ACP 驱动三轮来回、用量压缩与 attention 通知', async () => {
   // 三轮来回加三种还原，十几步跨进程的等待一步接一步；全量开场几个应用同时冷启动时，单跑 12 秒的步骤能被拖过 60 秒
   // （2026-11-30 全量里超时过一次，单跑照过）。按 Playwright 的做法标成慢用例，超时放宽到三倍。
   test.slow();
@@ -153,65 +134,9 @@ test('ACP 驱动三轮来回、检查点还原、用量压缩与 attention 通�
     });
 
     const events = (await readDebug(electronApp))?.acpEvents ?? [];
-    const checkpoints = events.filter((event) => event.type === 'checkpoint/created');
-    expect(checkpoints).toHaveLength(3);
     expect(countEvents(events, 'usage/updated')).toBe(3);
     expect(countEvents(events, 'context/compacted')).toBeGreaterThanOrEqual(1);
     expect(countEvents(events, 'member/update')).toBeGreaterThanOrEqual(3);
-
-    const firstId = checkpoints[0]?.id;
-    const second = checkpoints[1]?.state;
-    expect(firstId).toBeDefined();
-    expect(second).toBeDefined();
-    if (firstId === undefined || second === undefined) {
-      return;
-    }
-
-    await test.step('检查点还原', async () => {
-      await acpCommand(page, 'checkpoints');
-      await expect
-        .poll(async () =>
-          countEvents((await readDebug(electronApp))?.acpEvents ?? [], 'checkpoint/created'),
-        )
-        .toBeGreaterThanOrEqual(3);
-
-      await acpCommand(page, 'restore', { id: firstId, mode: 'code' });
-      await expect
-        .poll(async () => {
-          const state = await lastState(electronApp);
-          return state?.code === 'code-0' && state.conversation.length === 6;
-        })
-        .toBe(true);
-
-      // 轮次是每一轮的编号，还原不回退：退回去新一轮会跟收起的旧轮撞号
-      const rounds = (await lastState(electronApp))?.round;
-      expect(rounds).toBe(3);
-      await acpCommand(page, 'restore', { id: checkpoints[1]?.id, mode: 'conversation' });
-      await expect
-        .poll(async () => {
-          const state = await lastState(electronApp);
-          return (
-            state !== undefined &&
-            state.round === rounds &&
-            state.conversation.length === second.conversation.length &&
-            state.code === 'code-0'
-          );
-        })
-        .toBe(true);
-
-      await acpCommand(page, 'restore', { id: firstId, mode: 'both' });
-      await expect
-        .poll(async () => {
-          const state = await lastState(electronApp);
-          return (
-            state !== undefined &&
-            state.round === rounds &&
-            state.code === 'code-0' &&
-            state.conversation.length === 0
-          );
-        })
-        .toBe(true);
-    });
   } finally {
     await electronApp.close();
   }

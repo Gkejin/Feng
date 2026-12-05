@@ -24,6 +24,8 @@ test('S19c 发言人栏、停写禁用与还原菜单位置', async () => {
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await groups(page, { op: 'createGroup', id: 'g-s19c', name: 'S19c', members: [FAKE] });
+    // createGroup 不切当前群，切过去标题才是 S19c
+    await groups(page, { op: 'switchGroup', groupId: 'g-s19c' });
     await expect(page.getByRole('heading', { name: 'S19c' })).toBeVisible();
     await groups(page, { op: 'createSession', groupId: 'g-s19c' });
     const sessionId = await electronApp.evaluate(() => {
@@ -71,7 +73,7 @@ test('S19c 发言人栏、停写禁用与还原菜单位置', async () => {
     await say(page, 'm6-kinds compact');
     const user = page.locator('[data-entry="user"]').last();
     await user.hover();
-    const trigger = page.locator('.user-actions button[aria-label="回到这句之前"]').first();
+    const trigger = page.locator('.user-actions button[aria-label^="回到这句之前"]').first();
     await trigger.click();
     const popover = page.locator('.restore-popover');
     await expect(popover).toBeVisible();

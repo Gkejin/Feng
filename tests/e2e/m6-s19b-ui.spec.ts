@@ -1,9 +1,9 @@
 // 覆盖：plugins/render-run
-import { rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { launchApp, reviewShots } from './helpers/appWindow';
+import { launchApp, prepareShot, reviewShots } from './helpers/appWindow';
 
 const FAKE = { id: 'fake-member', label: '假成员（M5）' };
 type TW = Window & {
@@ -45,6 +45,8 @@ async function state(app: ElectronApplication): Promise<State | undefined> {
 
 test('S19b 还原入口、附件、排队在界面上可用', async () => {
   test.setTimeout(180000);
+  // 四张 1440 宽的图挂进报告：用例签名里不接 testInfo，这里现取，省得多一个没用的夹具参数
+  const testInfo = test.info();
   // 假成员见到 s19-hold 就先不回完，等这个文件出现才往下走：排队的几步不用跟回话抢时间
   const release = join(
     tmpdir(),
@@ -71,14 +73,8 @@ test('S19b 还原入口、附件、排队在界面上可用', async () => {
     await expect(composer).toHaveValue('');
     await expect(page.locator('[data-kind="work"]').first().locator('.work-toggle')).toBeVisible();
 
-    // 三种还原：入口在用户消息上，选档后要确认；后端三种模式各走一次。
-    await command(page, 'acpCommand', 'checkpoints', {});
+    // 三种还原：入口在用户消息上；打开菜单先问这句能不能退文件，端到端里没有工作副本，文件两项不能点。
     const user = page.locator('[data-entry="user"]').last();
-    const modes = [
-      { name: '只还原文件', confirm: '还原文件', mode: 'code' },
-      { name: '只还原对话', confirm: /^收起 \d+ 条$/, mode: 'conversation' },
-      { name: '文件和对话都还原', confirm: '都还原', mode: 'both' },
-    ] as const;
     const hoverUser = async (): Promise<void> => {
       await user.scrollIntoViewIfNeeded();
       await user.hover();
@@ -92,7 +88,7 @@ test('S19b 还原入口、附件、排队在界面上可用', async () => {
     });
     // 改了重发：那条话就地变成多行输入，原文填好；「不改了」回到原样
     await user.hover();
-    await user.getByRole('button', { name: '改了重发' }).click();
+    await user.getByRole('button', { name: /^改了重发/ }).click();
     const editBox = user.getByRole('textbox', { name: '改这句' });
     await expect(editBox).toBeVisible();
     await reviewShots({
@@ -106,76 +102,105 @@ test('S19b 还原入口、附件、排队在界面上可用', async () => {
     });
     await user.getByRole('button', { name: '不改了' }).click();
     await expect(editBox).toHaveCount(0);
-    for (const item of modes) {
-      await user.hover();
-      await user.getByRole('button', { name: '回到这句之前' }).click();
-      if (item.mode === 'code') {
-        // 标题和三项名字左边对齐到同一条线；最长一行右边也留 12，不贴边
-        const menu = page.locator('.restore-popover');
-        await expect(menu).toBeVisible();
-        await expect(menu).toContainText(/从这句起的 \d+ 条收起/);
-        const edges = await menu.evaluate((node) => {
-          const box = node.getBoundingClientRect();
-          const range = (element: Element) => {
-            const r = document.createRange();
-            r.selectNodeContents(element);
-            return r.getBoundingClientRect();
-          };
-          const title = node.querySelector('.restore-title');
-          const names = [...node.querySelectorAll('.restore-option span')];
-          const lines = [...node.querySelectorAll('.restore-option span, .restore-option small')];
-          return {
-            titleLeft: title === null ? -1 : range(title).left - box.left,
-            nameLefts: names.map((n) => range(n).left - box.left),
-            rightGap: Math.min(...lines.map((n) => box.right - range(n).right)),
-          };
-        });
-        for (const left of edges.nameLefts)
-          expect(Math.abs(left - edges.titleLeft)).toBeLessThan(1.5);
-        expect(edges.rightGap).toBeGreaterThanOrEqual(11.5);
-        await reviewShots({
-          electronApp,
-          page,
-          screen: 'S19',
-          subject: 'S19-还原菜单',
-          arrange: async () => {
-            await expect(menu).toBeVisible();
-          },
-        });
-      }
-      await page.getByRole('button', { name: new RegExp(item.name) }).click();
-      if (item.mode === 'code') {
-        const confirm = page.getByRole('button', { name: item.confirm, exact: true });
-        await reviewShots({
-          electronApp,
-          page,
-          screen: 'S19',
-          subject: 'S19-还原前确认',
-          arrange: async () => {
-            await expect(confirm).toBeVisible();
-          },
-        });
-      }
-      await page.getByRole('button', { name: item.confirm, exact: true }).click();
-      await expect
-        .poll(
-          async () =>
-            (await state(electronApp))?.restores?.some((entry) => entry.mode === item.mode) ??
-            false,
-          { timeout: 15000 },
-        )
-        .toBe(true);
-    }
-    await expect(user.locator('[data-kind="restore"]')).toContainText('你把文件和对话都还原到了');
-    await reviewShots({
-      electronApp,
-      page,
-      screen: 'S19',
-      subject: 'S19-还原后',
-      arrange: async () => {
-        await user.locator('[data-kind="restore"]').scrollIntoViewIfNeeded();
-      },
+    // 四张图挂进用例报告，另存一份到系统临时目录交回用（报告不限期保留，临时目录随手能取）
+    const snapDir = join(tmpdir(), '风派活');
+    const snap = async (name: string, arrange: () => Promise<void>): Promise<void> => {
+      await prepareShot({ electronApp, page, theme: 'light', width: 1440 });
+      await arrange();
+      const body = await page.screenshot({ animations: 'disabled' });
+      await testInfo.attach(name, { contentType: 'image/png', body });
+      mkdirSync(snapDir, { recursive: true });
+      writeFileSync(join(snapDir, name + '.png'), body);
+    };
+
+    // 上一轮回完才开菜单：有成员在回话时三项都不能点，这里验的是「查恢复点」那一档。
+    await expect(page.locator('.composer').getByRole('button', { name: '停止' })).toHaveCount(0);
+    await user.hover();
+    await user.getByRole('button', { name: /^回到这句之前/ }).click();
+    const menu = page.locator('.restore-popover');
+    await expect(menu).toBeVisible();
+    await expect(menu.locator('.restore-title')).toHaveText('回到这句之前');
+    // 端到端里没有工作副本：查不到恢复点，文件两项不能点，后果行写原因；只还原对话还能用
+    const fileOption = menu.getByRole('button', { name: /^只还原文件/ });
+    const talkOption = menu.getByRole('button', { name: /^只还原对话/ });
+    const bothOption = menu.getByRole('button', { name: /^文件和对话都还原/ });
+    await expect(fileOption).toHaveAttribute('aria-disabled', 'true');
+    await expect(bothOption).toHaveAttribute('aria-disabled', 'true');
+    await expect(fileOption.locator('small')).toHaveText(/，文件退不了$/u, { timeout: 15000 });
+    await expect(bothOption.locator('small')).toHaveText('文件退不了，只能还原对话');
+    await expect(talkOption).toHaveAttribute('aria-disabled', 'false');
+    await expect(talkOption.locator('small')).toHaveText(
+      /^从这句起的 \d+ 条收起，能展开看，成员不再记得；文件不动$/u,
+    );
+    // 标题和三项名字左边对齐到同一条线；最长一行右边也留 12，不贴边
+    const edges = await menu.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      const range = (element: Element) => {
+        const r = document.createRange();
+        r.selectNodeContents(element);
+        return r.getBoundingClientRect();
+      };
+      const title = node.querySelector('.restore-title');
+      const names = [...node.querySelectorAll('.restore-option span')];
+      const lines = [...node.querySelectorAll('.restore-option span, .restore-option small')];
+      return {
+        titleLeft: title === null ? -1 : range(title).left - box.left,
+        nameLefts: names.map((n) => range(n).left - box.left),
+        rightGap: Math.min(...lines.map((n) => box.right - range(n).right)),
+      };
     });
+    for (const left of edges.nameLefts) expect(Math.abs(left - edges.titleLeft)).toBeLessThan(1.5);
+    expect(edges.rightGap).toBeGreaterThanOrEqual(11.5);
+    await snap('还原菜单-打开', async () => {
+      await user.hover();
+      await expect(menu).toBeVisible();
+    });
+
+    // 只还原对话：确认行说清不可撤回，两个按钮；点了才收起
+    await talkOption.click();
+    const confirm = menu.locator('.restore-confirm');
+    await expect(confirm.locator('.restore-warn')).toHaveText('收起不可撤回，内容还能展开看');
+    const confirmTalk = confirm.getByRole('button', { name: /^收起 \d+ 条$/u });
+    await expect(confirm.getByRole('button', { name: '先不还原' })).toBeVisible();
+    await snap('还原菜单-确认', async () => {
+      await user.hover();
+      await expect(confirm).toBeVisible();
+    });
+    await confirmTalk.click();
+    await expect
+      .poll(
+        async () =>
+          (await state(electronApp))?.restores?.some((entry) => entry.mode === 'conversation') ??
+          false,
+        { timeout: 15000 },
+      )
+      .toBe(true);
+    // 收起后时间线折成一行：几点起收了几条，点「展开看」才铺开
+    const fold = page.locator('[data-kind="rewound-fold"]');
+    await fold.scrollIntoViewIfNeeded();
+    await expect(fold.locator('[data-kind="rewound"]')).toHaveText(
+      /^\d{1,2}:\d{2} 起的 \d+ 条已收起展开看$/u,
+    );
+    const expand = fold.getByRole('button', { name: '展开看' });
+    await expect(expand).toHaveAttribute('aria-expanded', 'false');
+    await snap('还原菜单-收着', async () => {
+      await fold.scrollIntoViewIfNeeded();
+    });
+    // 展开后那几条灰着画，写清成员不再记得
+    await expand.click();
+    await expect(fold.locator('[data-kind="rewound"]')).toHaveText(
+      /^以下 \d+ 条，成员不再记得收起$/u,
+    );
+    await expect(fold.getByRole('button', { name: '收起' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    await expect(page.locator('.is-rewound').first()).toBeVisible();
+    await snap('还原菜单-展开', async () => {
+      await fold.scrollIntoViewIfNeeded();
+    });
+    // 拍完回到 1280 宽，后面的附件、排队照原样走
+    await prepareShot({ electronApp, page, theme: 'light', width: 1280 });
 
     // 附件：文件要真在磁盘上，才拿得到它在电脑上的位置（Electron 32 起只能经 webUtils.getPathForFile 取）。
     // 芯片写名字和大小；跟着这句话一起发出去，成员收到的正文末尾有附件位置，你那句话下面挂只读芯片。
