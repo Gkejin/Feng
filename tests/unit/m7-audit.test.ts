@@ -51,7 +51,7 @@ describe('M7 append-only 审计', () => {
     const { store, writer } = harness();
     try {
       expect(Object.keys(writer).sort()).toEqual(['append', 'listAll', 'listByTask']);
-      expect(Object.keys(store).sort()).toEqual(['close', 'db', 'path']);
+      expect(Object.keys(store).sort()).toEqual(['close', 'db', 'path', 'restoreResult']);
     } finally {
       store.close();
     }
