@@ -142,7 +142,7 @@ function GroupSettingsDialog({ open, onClose }: { open: boolean; onClose: () => 
     try {
       await setRoles(group.id, roles);
     } catch (failure: unknown) {
-      setError(`没能改「${role}」这个角色：${messageOf(failure)}。再勾一次试试`);
+      setError(`没能改「${role}」这个角色：${messageOf(failure)}。再点一次试试`);
     }
   }
 

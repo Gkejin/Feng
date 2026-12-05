@@ -123,7 +123,7 @@ async function refresh(): Promise<void> {
   try {
     await hostRef.backend.command({ op: 'list' });
   } catch (error) {
-    patch({ loading: false, error: '对话列表读不到：' + reasonOf(error) });
+    patch({ loading: false, error: '没能读到帮手对话列表：' + reasonOf(error) + '。重启风再试' });
     hostRef.log.error('对话列表读不到', error);
   }
 }
@@ -138,7 +138,7 @@ export function startSessionCleanup(host: PluginHost): Disposer {
     const op = asText(event['op']);
     if (!ok) {
       const prefix = op === 'list' ? '没能读到帮手对话列表：' : '没能清理选中的帮手对话：';
-      const next = op === 'list' ? '。关掉设置再打开试试' : '。再清理一次试试';
+      const next = op === 'list' ? '。重启风再试' : '。再点一次「清理选中的」试试';
       patch({
         cleaning: false,
         loading: false,
@@ -210,7 +210,10 @@ export async function cleanSelected(ids: readonly string[]): Promise<void> {
     await hostRef.backend.command({ op: 'cleanSome', sessionIds: [...ids] });
     await hostRef.backend.command({ op: 'cleanSome', sessionIds: [...ids], confirm: true });
   } catch (error) {
-    patch({ cleaning: false, error: '没能清理选中的帮手对话：清理命令没发给后台。稍后再试' });
+    patch({
+      cleaning: false,
+      error: '没能清理选中的帮手对话：风的后台暂时没连上。稍后再点一次「清理选中的」试试',
+    });
     hostRef.log.error('清理没发出去', error);
   }
 }

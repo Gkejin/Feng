@@ -202,10 +202,14 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
     try {
       const result = await controlledFileCommand(KNOWLEDGE_FILE_SOURCE, id, action);
       setNotice(
-        result.ok ? done : `没能${FILE_ACTION_TEXT[action]}：${result.reason ?? '原因不明'}`,
+        result.ok
+          ? done
+          : `没能${FILE_ACTION_TEXT[action]}：${result.reason ?? '原因不明'}。确认文件还在资料文件夹里，再试一次`,
       );
     } catch {
-      setNotice(`没能${FILE_ACTION_TEXT[action]}：先确认文件还在资料文件夹里，再试一次`);
+      setNotice(
+        `没能${FILE_ACTION_TEXT[action]}：文件打不开或找不到了。确认它还在资料文件夹里，再试一次`,
+      );
     }
   };
 
@@ -219,7 +223,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
       await navigator.clipboard.writeText(text);
       setNotice('任务卡已复制，粘贴发给主助手即可发布');
     } catch {
-      setNotice('没能复制任务卡：剪贴板暂时用不了。手动选中笔记正文复制，再发给主助手');
+      setNotice('没能复制任务卡：剪贴板暂时用不了。点「打开原文」复制正文，再发给主助手');
     }
   };
 

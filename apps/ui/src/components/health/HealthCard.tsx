@@ -180,10 +180,7 @@ export function HealthCard({
   const rows = report === null ? [] : sortRows(report.rows);
   let summary = '还没查';
   if (state.phase === 'failed') {
-    summary =
-      '没能做完体检：' +
-      (state.error === '' ? '原因不明' : state.error) +
-      '。点「重新检测」再试一次';
+    summary = '没能做完体检：' + (state.error === '' ? '原因不明' : state.error);
   } else if (state.phase === 'checking') {
     summary = headMeta(state);
   } else if (report !== null) {

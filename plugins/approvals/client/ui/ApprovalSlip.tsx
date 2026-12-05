@@ -181,8 +181,8 @@ export function ApprovalSlip({
             ? '「同意」'
             : '「不同意」'
         : allowed
-          ? '「批准」'
-          : '「拒绝」';
+          ? `「${primaryWord}」`
+          : '「不允许」';
       setError(`没能把${verb}发出去：${messageOf(failure)}`);
     } finally {
       setBusy(false);
@@ -383,12 +383,12 @@ export function ApprovalSlip({
               (card.reversible ? (
                 <span className="is-ok">
                   <Icon name="undo" small />
-                  可撤销
+                  可撤回
                 </span>
               ) : (
                 <span className="is-danger">
                   <Icon name="alert" small />
-                  不可撤销
+                  不可撤回
                 </span>
               ))}
           </div>

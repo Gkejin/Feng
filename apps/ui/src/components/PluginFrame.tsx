@@ -153,7 +153,7 @@ export function PluginFrame({
   if (blank) {
     return (
       <div className="is-error" role="alert">
-        <span className="state-reason">没能打开这个插件的界面</span>
+        <span className="state-reason">没能打开这个插件的界面：等了太久没显示出来</span>
         <button className="ctl" type="button" onClick={() => setAttempt((value) => value + 1)}>
           重开
         </button>

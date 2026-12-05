@@ -55,7 +55,7 @@ function notifyFailureReason(error: unknown): string {
   if (code === 'PLUGIN_NOT_FOUND') {
     return '没能试发提醒：风的提醒功能暂时用不了，重启风再试';
   }
-  return '没能试发提醒：这台电脑的系统提醒暂时用不了，再点一次「发一条试试」';
+  return '没能试发提醒：系统提醒暂时用不了。看看系统的通知开着没有，再点「发一条试试」';
 }
 
 /** 免打扰跨夜：结束早于开始也算在时段里，和壳侧判定一致。 */

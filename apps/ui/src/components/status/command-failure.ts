@@ -26,7 +26,7 @@ export function specificFailureMessage(code: string): string | undefined {
 
 /** 未登记的码也给人话，不把英文码塞进主句。 */
 export function failureMessage(code: string): string {
-  return specificFailureMessage(code) ?? '没能改插件开关：插件状态没动。再试一次。';
+  return specificFailureMessage(code) ?? '没能改插件开关：原因不明，插件状态没动。再试一次。';
 }
 
 /** 错误对象里的文字统一打码，令牌、密码和本机路径不进界面。 */

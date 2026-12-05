@@ -806,9 +806,9 @@ export function GroupList() {
                         <button
                           type="button"
                           className="icon-btn member-pause"
-                          aria-label={isPaused ? `恢复 ${look.label}` : `暂停 ${look.label} 这一轮`}
+                          aria-label={isPaused ? `继续 ${look.label}` : `暂停 ${look.label} 这一轮`}
                           aria-pressed={isPaused}
-                          title={isPaused ? '恢复' : '暂停这一轮'}
+                          title={isPaused ? '继续' : '暂停这一轮'}
                           onClick={() => toggleMemberPause(member.id, look.label)}
                         >
                           <Icon name={isPaused ? 'play' : 'pause'} small />

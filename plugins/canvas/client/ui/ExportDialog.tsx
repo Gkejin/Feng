@@ -68,7 +68,7 @@ export function ExportDialog({
       const failed = Array.isArray(reply.fields['failed']) ? reply.fields['failed'].length : 0;
       const notes = [
         failed > 0
-          ? `没能导出其中 ${failed} 张：看看文件夹能不能写、磁盘还有没有空间，再导出一次`
+          ? `没能导出其中 ${failed} 张：可能是文件夹不让保存，或者磁盘空间不够。换个文件夹或腾出空间再导出`
           : '',
         clamped > 0 ? `${clamped} 张太大，导出时自动缩小了，原图没动` : '',
       ].filter((item) => item !== '');

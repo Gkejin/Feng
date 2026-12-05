@@ -156,7 +156,7 @@ export function DecisionCard({ decisionId }: { decisionId: string }) {
                   {item.files.length === 0 ? '不改文件' : `改 ${item.files.length} 个文件`} ·{' '}
                   {duration(item.estimateMinutes)} ·{' '}
                   <span className={item.reversible ? 'is-ok' : 'is-danger'}>
-                    {item.reversible ? '可撤销' : '不可撤销'}
+                    {item.reversible ? '可撤回' : '不可撤回'}
                   </span>{' '}
                   · 把握：{CONFIDENCE[item.confidence] ?? '拿不准'}
                 </span>

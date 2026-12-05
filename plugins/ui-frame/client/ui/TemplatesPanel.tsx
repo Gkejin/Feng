@@ -95,7 +95,8 @@ export function TemplatesPanel() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  async function run(action: () => Promise<void>, done: () => void): Promise<void> {
+  /** doing 是这一步要做的事：报错写成「没能<doing>：原因」，这一栏没有重试按钮，所以说一句再点一次。 */
+  async function run(doing: string, action: () => Promise<void>, done: () => void): Promise<void> {
     if (busy) return;
     setBusy(true);
     setError('');
@@ -103,7 +104,7 @@ export function TemplatesPanel() {
       await action();
       done();
     } catch (failure: unknown) {
-      setError(messageOf(failure));
+      setError(`没能${doing}：${messageOf(failure)}。再点一次试试`);
     } finally {
       setBusy(false);
     }
@@ -115,6 +116,7 @@ export function TemplatesPanel() {
     const name = target.name.trim();
     if (target.id === '') {
       void run(
+        '新建这个提示词模板',
         () => service.create(name, target.body),
         () => setEditing(null),
       );
@@ -122,6 +124,7 @@ export function TemplatesPanel() {
     }
     const before = data.all.find((item) => item.id === target.id);
     void run(
+      '改这个提示词模板',
       async () => {
         if (before?.name !== name) await service.rename(target.id, name);
         if (before?.body !== target.body) await service.update(target.id, target.body);
@@ -168,6 +171,7 @@ export function TemplatesPanel() {
               className="btn btn-danger"
               onClick={() =>
                 void run(
+                  '删掉这个提示词模板',
                   () => service.remove(template.id),
                   () => setConfirming(''),
                 )
@@ -250,7 +254,7 @@ export function TemplatesPanel() {
       )}
       {error !== '' && (
         <p className="templates-error" role="alert">
-          没能改提示词模板：{error}
+          {error}
         </p>
       )}
     </section>

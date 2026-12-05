@@ -186,7 +186,7 @@ export function startUiFrame(host: PluginHost): Disposer {
     stopConnection();
     for (const waiter of waiters.values()) {
       clearTimeout(waiter.timer);
-      waiter.reject(new Error('基础界面插件卸下了'));
+      waiter.reject(new Error('基础界面插件关掉了'));
     }
     waiters.clear();
     if (overallStore === overall) overallStore = null;

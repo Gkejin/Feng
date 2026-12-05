@@ -48,7 +48,7 @@ export function UserActions({ userId, at, isLast, laterCount, onEdit, onFork }: 
       setError(
         '没能回到这句之前：' +
           (failure instanceof Error ? failure.message : String(failure)) +
-          '。再点一次试试',
+          `。再点一次「${picked.action}」试试`,
       );
     }
   };
