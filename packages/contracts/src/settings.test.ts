@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BACKUP_SCHEDULE_SETTING_KEY,
   DISABLED_PLUGINS_SETTING_KEY,
   PROTECTED_PLUGIN_IDS,
   SETTING_DEFINITIONS,
@@ -69,6 +70,24 @@ describe('设置项 schema', () => {
     for (const id of PROTECTED_PLUGIN_IDS) {
       expect(validateSettingValue(DISABLED_PLUGINS_SETTING_KEY, [id]).ok).toBe(false);
     }
+  });
+
+  it('备份档位默认每周，只认每小时、每天、每周三档', () => {
+    const definition = definitionOf(BACKUP_SCHEDULE_SETTING_KEY);
+
+    expect(BACKUP_SCHEDULE_SETTING_KEY).toBe('backup.schedule');
+    expect(definition).toMatchObject({
+      key: 'backup.schedule',
+      group: '备份',
+      kind: 'enum',
+      defaultValue: 'weekly',
+      allowed: ['hourly', 'daily', 'weekly'],
+    });
+    expect(validateSettingValue(BACKUP_SCHEDULE_SETTING_KEY, 'hourly').ok).toBe(true);
+    expect(validateSettingValue(BACKUP_SCHEDULE_SETTING_KEY, 'daily').ok).toBe(true);
+    expect(validateSettingValue(BACKUP_SCHEDULE_SETTING_KEY, 'weekly').ok).toBe(true);
+    expect(validateSettingValue(BACKUP_SCHEDULE_SETTING_KEY, 'monthly').ok).toBe(false);
+    expect(validateSettingValue(BACKUP_SCHEDULE_SETTING_KEY, 3).ok).toBe(false);
   });
 
   it('版式四项都在设置结构里', () => {
