@@ -19,6 +19,14 @@ const external = [
   '../../../packages/redact/index.mjs',
 ];
 
+// ESM 单文件里 esbuild 会把 CJS 依赖里的 require('events')、require('node:fs') 转成 __require 垫片；
+// 垫片在 ESM 作用域里找不到真实 require 时，运行时抛 "Dynamic require of X is not supported"，
+// 发布版里 Gemini 网页版、记忆管理等插件就因这个起不来。垫上 createRequire，让垫片回落到真实 require。
+const ESM_REQUIRE_BANNER =
+  '// ESM 单文件垫真实 require：esbuild 把 CJS 依赖的 require 转成 __require 垫片，没真实 require 就报 Dynamic require。\n' +
+  "import { createRequire } from 'node:module';\n" +
+  'const require = createRequire(import.meta.url);\n';
+
 const targets = [
   {
     name: 'base',
@@ -55,6 +63,8 @@ for (const target of targets) {
     format: target.format,
     target: 'node22',
     external,
+    // 只有 ESM 产物需要垫 require；基座打成 CJS，本身就有真实 require。
+    ...(target.format === 'esm' ? { banner: { js: ESM_REQUIRE_BANNER } } : {}),
     logLevel: 'warning',
   });
   results.push({
