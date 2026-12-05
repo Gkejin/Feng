@@ -425,6 +425,14 @@ describe('派活会话登记存进库', () => {
       const harness = await makeHarness(store, center, () => false);
       expect(taskOf(center, 'keep-task')?.status).toBe('claimed');
 
+      // 启动重派是异步的：等原会话重新登记、起会话帧出去，再报第二次退出。
+      for (let i = 0; i < 50; i += 1) {
+        if (registryOf(store).length > 0 && acpStartsOf(harness.events, 'keep-session') > 0) break;
+        await waitFor(1);
+      }
+      expect(registryOf(store)).toHaveLength(1);
+      expect(acpStartsOf(harness.events, 'keep-session')).toBe(1);
+
       // 第一次启动对账算一次意外断；这回会话又崩了，第二次标卡住。
       await harness.emit(ACP_STATE_EVENT, {
         sessionId: 'keep-session',
