@@ -6,14 +6,6 @@ import { oldRunningText } from './CenterSections';
 import { doerName, doerOf, padLatin, runningMeta } from './center-view';
 import { idleReason, laneRoom, laneRoomSpoken, type MemberCapacity } from './capacity';
 
-/** 群里正在回话的一位成员：不是任务中心里的件，也算在做事。 */
-export interface LiveReply {
-  readonly sessionId: string;
-  readonly memberId: string;
-  readonly title: string;
-  readonly groupName: string;
-}
-
 interface Lane {
   readonly name: string;
   readonly color: string;
@@ -27,7 +19,6 @@ interface Lane {
 export function RunningSection({
   tasks,
   oldTasks,
-  live,
   members,
   capacity,
   pausedIds,
@@ -38,7 +29,6 @@ export function RunningSection({
 }: {
   readonly tasks: readonly CenterTaskItem[];
   readonly oldTasks: readonly TaskItem[];
-  readonly live: readonly LiveReply[];
   readonly members: readonly MemberOption[];
   readonly capacity: readonly MemberCapacity[];
   readonly pausedIds: ReadonlySet<string>;
@@ -81,16 +71,6 @@ export function RunningSection({
       />,
     );
   }
-  for (const reply of live) {
-    laneOf(reply.memberId).rows.push(
-      <PlainRow
-        key={`live-${reply.sessionId}-${reply.memberId}`}
-        title={reply.title}
-        meta={reply.groupName === '' ? '在回话' : `在回话 · ${reply.groupName}`}
-        onClick={() => onJump(reply.sessionId)}
-      />,
-    );
-  }
 
   // 组按成员名单的先后排，名单外的（主助手、报了别的名字的）排在后面，顺序不随活多活少跳。
   const rank = (lane: Lane): number => {
@@ -125,7 +105,7 @@ export function RunningSection({
   ]
     .filter((part) => part !== '')
     .join(' · ');
-  const total = tasks.length + oldTasks.length + live.length;
+  const total = tasks.length + oldTasks.length;
 
   return (
     <section className="tc-section" aria-label="进行中">

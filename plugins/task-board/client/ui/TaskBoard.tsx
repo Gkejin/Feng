@@ -29,7 +29,7 @@ import {
   StuckSection,
   WaitingSection,
 } from './CenterSections';
-import { RunningSection, type LiveReply } from './CenterRunning';
+import { RunningSection } from './CenterRunning';
 import { FinishedSection } from './CenterFinished';
 import { CenterSwitches } from './CenterSwitches';
 import { reopenTask, stopTask } from './center-actions';
@@ -235,8 +235,6 @@ export function TaskBoard() {
     const id = task.claimSessionId || task.lastSessionId;
     return id !== '' && sessionIds.has(id) ? id : '';
   };
-  const groupName = (groupId: string): string =>
-    workspace.groups.find((group) => group.id === groupId)?.name ?? '';
   const stopOf = (task: CenterTaskItem): ReturnType<typeof stopStateOf> =>
     stopStateOf(task, stops.get(task.id), now);
   const stoppedIds = new Set(
@@ -285,22 +283,12 @@ export function TaskBoard() {
     (task) =>
       task.status === 'failed' || (task.status === 'queued' && task.sessionIds.length === 0),
   );
-  const claimedSessions = new Set(center.tasks.map((task) => task.claimSessionId));
-  const live: LiveReply[] = workspace.sessions.flatMap((session) =>
-    claimedSessions.has(session.id)
-      ? []
-      : (workspace.running[session.id] ?? []).map((memberId) => ({
-          sessionId: session.id,
-          memberId,
-          title: session.title || groupName(session.groupId) || '对话',
-          groupName: groupName(session.groupId),
-        })),
-  );
 
   const plans = pendingPlans(approvals);
   const cards = pendingCards(approvals);
   const decided = decidedCards(approvals);
-  const runningCount = lists.running.length + oldRunning.length + live.length;
+  // 只算任务中心的件和旧派活记录：和成员聊天不是任务，不进这里。
+  const runningCount = lists.running.length + oldRunning.length;
   const queuedCount = lists.queued.length + oldQueued.length;
   const blocked = blockedText(board.capacity, nameOf);
   const stalled = stallText(stall, now);
@@ -324,7 +312,7 @@ export function TaskBoard() {
     board.loaded &&
     center.tasks.length === 0 &&
     board.tasks.length === 0 &&
-    plans.length + cards.length + openDecisions.length + decided.length + live.length === 0 &&
+    plans.length + cards.length + openDecisions.length + decided.length === 0 &&
     center.finishedTotal <= 0;
 
   function jumpSession(sessionId: string): void {
@@ -524,7 +512,6 @@ export function TaskBoard() {
           <RunningSection
             tasks={lists.running}
             oldTasks={oldRunning}
-            live={live}
             members={workspace.availableMembers}
             capacity={board.capacity}
             pausedIds={new Set(Object.keys(workspace.memberPauses))}
