@@ -102,6 +102,8 @@ export async function startTaskMcpPipe(
   const path = options.path ?? currentBaseTaskMcpPipePath();
   const plugins = options.plugins ?? (() => []);
   const recentStates = new Map<string, unknown>();
+  /** 契约解析不了的状态事件名：同一个名字只记一次警告，免得刷屏。 */
+  const unparsedWarned = new Set<string>();
   const knowledgeTimeoutMs = options.knowledgeTimeoutMs ?? KNOWLEDGE_TIMEOUT_MS;
   /** 等资料库插件回执的那几条命令：发出去时放进来，回执到了或者超时再拿走。 */
   const pendingKnowledge = new Map<
@@ -118,8 +120,17 @@ export async function startTaskMcpPipe(
     .map((name) =>
       options.events.on(name, (payload: unknown) => {
         const event = parsePluginEvent(payload);
-        if (event?.type !== name) return;
-        recentStates.set(name, event);
+        if (event === null) {
+          // 契约解析不了：记一行警告（同名只记一次），把原始状态照存，别让管道客户端一直拿旧快照。
+          if (!unparsedWarned.has(name)) {
+            unparsedWarned.add(name);
+            log.warn('base:task-mcp-pipe', name + ' 契约解析不了，照存原样');
+          }
+          recentStates.set(name, payload);
+        } else {
+          if (event.type !== name) return;
+          recentStates.set(name, event);
+        }
         if (recentStates.size > RECENT_STATE_LIMIT) {
           const oldest = recentStates.keys().next().value;
           if (oldest !== undefined) recentStates.delete(oldest);
