@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { createCenterDispatcher } from '../../plugins/dispatch/center-dispatch.mjs';
 import { createCenterService } from '../../plugins/task-board/center-service.mjs';
 
 const dispatchUrl = new URL('../../plugins/dispatch/server/index.mjs', import.meta.url).href;
@@ -283,5 +284,120 @@ describe('会话没回帧就不续租', () => {
     tickAt(harness, 11 * 60_000);
 
     expect(harness.renews()).toBe(1);
+  });
+});
+// ---- 起会话 120 秒超时：不干等租约、迟到结果不改任务 ----
+describe('起会话超时（120 秒）', () => {
+  const scheduler = { role: 'scheduler', memberId: 'main-brain' } as const;
+
+  function setup(start: () => Promise<void>) {
+    let now = 1_000;
+    const center = createCenterService({ now: () => now });
+    const logs: string[] = [];
+    const closed: string[] = [];
+    let timerCallback: (() => void) | null = null;
+    let timerDelay = 0;
+    const dispatcher = createCenterDispatcher({
+      center: () => center,
+      plan: (request: { memberId?: string }) => ({ memberId: request.memberId ?? 'marvis' }),
+      freeSlots: () => 1,
+      limitOf: () => 1,
+      newSessionId: (memberId: string, taskId: string) => `${taskId}-${memberId}-s1`,
+      prepareWorkspace: () => Promise.resolve({ cwd: 'D:/tmp/work' }),
+      start,
+      close: ({ sessionId }: { sessionId: string }) => closed.push(sessionId),
+      prompt: () => undefined,
+      collectChanges: () => Promise.resolve({ changedFiles: [] }),
+      headOf: () => Promise.resolve('h'),
+      snapshot: () => Promise.resolve({ head: 'h', dirty: {} }),
+      paused: () => false,
+      now: () => now,
+      log: (text: string) => logs.push(text),
+      recordSkipped: () => undefined,
+      setTimeout: (callback: () => void, delay: number) => {
+        timerCallback = callback;
+        timerDelay = delay;
+        return 1;
+      },
+      clearTimeout: () => {
+        timerCallback = null;
+      },
+    });
+    const published = center.publish(scheduler, {
+      title: '起会话挂住的活',
+      goal: '能用',
+      repoPath: 'D:/repo',
+      writeScope: ['a.ts'],
+      steps: ['把 a.ts 改好'],
+      verify: '看结果',
+    });
+    const taskId: string =
+      published.task?.id ??
+      (() => {
+        throw new Error(published.error);
+      })();
+    return {
+      center,
+      dispatcher,
+      taskId,
+      logs,
+      closed,
+      failNow: () => {
+        now += 121_000;
+        timerCallback?.();
+        timerCallback = null;
+      },
+      delay: () => timerDelay,
+      task: () =>
+        (
+          center.view().tasks as unknown as {
+            id: string;
+            status: string;
+            failures: { kind: string; message: string }[];
+          }[]
+        ).find((item) => item.id === taskId),
+    };
+  }
+
+  it('start 一直不返回：走过 120 秒后放回排队中、失败记录多一条、日志写明超时', async () => {
+    let resolveStart: () => void = () => undefined;
+    const start = () =>
+      new Promise<void>((resolve) => {
+        resolveStart = resolve;
+      });
+    const env = setup(start);
+    const before = env.task()!.failures.length;
+    const running = env.dispatcher.tick();
+    await vi.waitFor(() => expect(env.delay()).toBe(120_000));
+    env.failNow();
+    await running;
+    expect(env.task()!.status).toBe('open');
+    expect(env.task()!.failures.length).toBe(before + 1);
+    expect(env.task()!.failures[before]!.kind).toBe('cannot_start');
+    expect(env.task()!.failures[before]!.message).toContain('起会话超时');
+    expect(env.logs.some((line) => line.includes(`起会话超时：${env.taskId} 成员 marvis`))).toBe(
+      true,
+    );
+    resolveStart();
+  });
+
+  it('超时后 start 才返回：任务状态不变、那个会话被关掉', async () => {
+    let resolveStart: () => void = () => undefined;
+    const start = () =>
+      new Promise<void>((resolve) => {
+        resolveStart = resolve;
+      });
+    const env = setup(start);
+    const running = env.dispatcher.tick();
+    await vi.waitFor(() => expect(env.delay()).toBe(120_000));
+    env.failNow();
+    await running;
+    const statusAfterTimeout = env.task()!.status;
+    const failuresAfterTimeout = env.task()!.failures.length;
+    resolveStart();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(env.task()!.status).toBe(statusAfterTimeout);
+    expect(env.task()!.failures.length).toBe(failuresAfterTimeout);
+    expect(env.closed).toContain(`${env.taskId}-marvis-s1`);
   });
 });

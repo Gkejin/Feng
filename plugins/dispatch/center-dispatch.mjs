@@ -145,6 +145,11 @@ function messageOf(error) {
 const DISPATCHER = Object.freeze({ role: 'dispatcher' });
 const RENEW_EVERY_MS = 60_000;
 /**
+ * 起会话最多等这么久：过了还没起来就按起不来放回队里重派，
+ * 不干等任务中心 30 分钟租约。
+ */
+const START_TIMEOUT_MS = 120_000;
+/**
  * 被叫停的会话最多替它续租这么久：叫停超过 30 分钟，会话多半早就不在了，
  * 再续下去这件永远显示在做、谁也不能接，所以不再续，记一笔失联放回队里。
  */
@@ -573,7 +578,9 @@ export function createCenterDispatcher(deps) {
       });
       deps.log?.(`任务中心：${task.id} 派给 ${plan.memberId}${model === '' ? '' : `（${model}）`}`);
       // 起会话可能是异步的：等它落地，出错照下面那套记成起不来，不让名额白占着。
-      await deps.start(
+      // 超过 START_TIMEOUT_MS 还没起来就当场记失败放回队里；迟到的结果按领取代际号丢弃。
+      const claimEpoch = claimed.task.claimEpoch;
+      const startResult = deps.start(
         {
           memberId: plan.memberId,
           sessionId,
@@ -585,6 +592,50 @@ export function createCenterDispatcher(deps) {
         },
         executorPrompt(card),
       );
+      let timeoutHandle = null;
+      const timeoutPromise = new Promise((resolve) => {
+        const arm = () => resolve('timeout');
+        if (typeof deps.setTimeout === 'function')
+          timeoutHandle = deps.setTimeout(arm, START_TIMEOUT_MS);
+        else timeoutHandle = globalThis.setTimeout(arm, START_TIMEOUT_MS);
+      });
+      const outcome = await Promise.race([
+        Promise.resolve(startResult).then(
+          () => 'started',
+          (error) => ({ error }),
+        ),
+        timeoutPromise,
+      ]);
+      if (outcome === 'timeout') {
+        if (sessions.delete(sessionId)) deps.close({ memberId: plan.memberId, sessionId });
+        center.sessionFailed(DISPATCHER, {
+          taskId: task.id,
+          kind: 'cannot_start',
+          message: `起会话超时：${task.id} 成员 ${plan.memberId}`,
+        });
+        deps.log?.(`起会话超时：${task.id} 成员 ${plan.memberId}`);
+        // 迟到的起会话结果：只有还领着、代际号和会话都对得上才算数；
+        // 超时已经把这件放回队里（claim 清空），所以对不上的一律关掉、不动任务状态。
+        void Promise.resolve(startResult).then(
+          () => {
+            const current = center.view().tasks.find((item) => item.id === task.id);
+            if (
+              current?.status === 'claimed' &&
+              current.claim?.claimEpoch === claimEpoch &&
+              current.claim?.sessionId === sessionId
+            ) {
+              return;
+            }
+            deps.close({ memberId: plan.memberId, sessionId });
+          },
+          () => undefined,
+        );
+        return true;
+      }
+      if (timeoutHandle !== null && typeof deps.clearTimeout === 'function')
+        deps.clearTimeout(timeoutHandle);
+      else if (timeoutHandle !== null) globalThis.clearTimeout(timeoutHandle);
+      if (typeof outcome === 'object') throw outcome.error;
       return true;
     } catch (error) {
       // 起会话半路出错：放掉会话、记成起不来，这件不再卡在「在做」里占着文件。
