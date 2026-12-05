@@ -185,6 +185,31 @@ describe('右栏「停下」：按任务编号停掉会话再放回排队', () =
     expect(h.taskOf('stop-hard')?.status).toBe('open');
   });
 
+  it('硬停后也没等到会话关掉：说明写成大白话，不出现回帧、硬停', async () => {
+    const h = await makeHarness({ softTimeoutMs: 20, hardTimeoutMs: 20 });
+    await h.dispatch({ taskId: 'stop-wait', sessionId: 's-wait', memberId: 'feng', ...TASK });
+    await h.emit(ACP_STATE_EVENT, {
+      sessionId: 's-wait',
+      memberId: 'feng',
+      status: 'running',
+    });
+    // 谁都不理会：软停、硬停都等不到会话关掉。
+    h.respondAcpCommand(null);
+
+    const result = await h.service()['stopTask']?.({ taskId: 'stop-wait' });
+
+    expect(result).toMatchObject({ ok: true, stopped: 'hard-wait', requeued: true });
+    expect(h.stopOps()).toEqual(['cancel', 'kill-parent']);
+    // 照实说会话还没停下，任务先放回排队，不用行话。
+    const message = String(h.notices.at(-1)?.['message']);
+    expect(message).toContain('「把右栏收干净」的会话叫停后还没停下来，任务先放回排队');
+    expect(message).toContain('做了一半的改动留在原处');
+    expect(message).not.toContain('回帧');
+    expect(message).not.toContain('硬停');
+    expect(h.notices.at(-1)?.['kind']).toBe('task_stopped');
+    expect(h.taskOf('stop-wait')?.status).toBe('open');
+  });
+
   it('Marvis 的会话走它自己的停法：软停 cancel，硬停 close，不发 kill-parent', async () => {
     const h = await makeHarness({ softTimeoutMs: 20 });
     await h.dispatch({

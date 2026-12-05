@@ -2857,7 +2857,7 @@ export default async function apply(ctx, resources) {
           ? `已停下「${title}」的会话，任务放回排队`
           : stop === 'hard'
             ? `「${title}」的会话没响应软停，已直接结束，任务放回排队`
-            : `「${title}」的会话还没停下（硬停后也没等到关闭回帧），任务先放回排队`;
+            : `「${title}」的会话叫停后还没停下来，任务先放回排队`;
     const message = requeued
       ? `${stopped}，做了一半的改动留在原处`
       : `${stopped}；放回排队没成：${error}`;
