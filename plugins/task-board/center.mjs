@@ -453,7 +453,8 @@ function checkRole(center, actor, allowed) {
   return '';
 }
 
-function touchScheduler(center, actor, now) {
+/** 主脑露面：只有调度角色算。只查不写的动作（列板、翻已结束的页、按编号查）也走这里，界面才不误标「主脑不在」。 */
+export function touchScheduler(center, actor, now) {
   if (str(actor?.role) === 'scheduler') center.schedulerSeenAt = now;
 }
 

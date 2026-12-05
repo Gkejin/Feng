@@ -398,9 +398,12 @@ export default async function apply(ctx, resources) {
     if (action === 'pause' || action === 'resume') {
       result = center.setPaused(actor, action === 'pause');
     } else if (action === 'state') {
+      // 只查不写也算主脑在场：界面「主脑不在」看的是最后一次露面时间。
+      center.touchScheduler(actor);
       result = { ok: true, error: '', events: [], changed: [] };
     } else if (action === 'finishedPage') {
       // 已结束的件不在 emitState 那份载荷里：右栏翻到哪页要哪页，页里的件照旧带完整字段。
+      center.touchScheduler(actor);
       const view = center.view();
       lastResult = {
         requestId: str(record['requestId']),
@@ -416,6 +419,7 @@ export default async function apply(ctx, resources) {
       return;
     } else if (action === 'lookup') {
       // 广播里只有未结束的件：查已结束的件、列整张板的人按编号单独取，回执和 finishedPage 同一条路。
+      center.touchScheduler(actor);
       const view = center.view();
       const all = Array.isArray(view?.tasks) ? view.tasks : [];
       const wanted = Array.isArray(input['taskIds'])

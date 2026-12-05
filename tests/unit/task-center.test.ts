@@ -44,6 +44,7 @@ import {
   type CenterSnapshot,
   type CenterTask,
 } from '../../plugins/task-board/center.mjs';
+import { createCenterService } from '../../plugins/task-board/center-service.mjs';
 
 const scheduler = { role: 'scheduler', memberId: 'main-brain' } as const;
 const dispatcher = { role: 'dispatcher' } as const;
@@ -231,6 +232,22 @@ describe('任务中心：发布和改', () => {
     // 主脑自己发布一件：这才算在场。
     published(center, { writeScope: ['docs/说明.md'] });
     expect(center.schedulerSeenAt).toBe(NOW);
+  });
+
+  it('主脑只查不写也算在场：30 分钟里只列板、翻页、按编号查，界面也不标「主脑不在」', () => {
+    let clock = NOW;
+    const center = createCenterService({ now: () => clock });
+    center.act('publish', scheduler, leaf());
+    // 30 分钟里一件都没写：到点了界面本来该标「主脑不在」。
+    clock = NOW + SCHEDULER_AWAY_MS + 1;
+    expect(center.view().schedulerAway).toBe(true);
+    const events = center.view().events.length;
+    // 三条查询（列板、翻已结束的页、按编号查）都先记一次露面。
+    center.touchScheduler(scheduler);
+    expect(center.view().schedulerAway).toBe(false);
+    // 只查不写：任务和事件一条没变，也不写盘。
+    expect(center.view().tasks).toHaveLength(1);
+    expect(center.view().events.length).toBe(events);
   });
 });
 

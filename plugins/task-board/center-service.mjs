@@ -30,6 +30,7 @@ import {
   submit,
   sweep,
   taskCard,
+  touchScheduler,
   viewCenter,
 } from './center.mjs';
 
@@ -356,6 +357,10 @@ export function createCenterService({
     sweep(requestId) {
       if (storeBroken) return { ok: false, error: storeProblem, events: [], changed: [] };
       return commit(requestId, () => sweep(center, now()));
+    },
+    /** 只查不写的动作（列板、翻已结束的页、按编号查）也算主脑露面：和状态机里记在场一个口径，界面不误标「主脑不在」。 */
+    touchScheduler(actor) {
+      touchScheduler(center, actor, now());
     },
   };
   for (const name of Object.keys(ACTIONS)) {

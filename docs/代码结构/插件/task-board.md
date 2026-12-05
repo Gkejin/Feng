@@ -57,6 +57,7 @@
 | `outOfScope(task, changedFiles)` | 函数 | 改了的文件里，哪些不在写范围内。 |
 | `createCenter(snapshot)` | 函数 | 从存档建任务中心。reservedIds：存档里读不出来的那几件的编号，新任务不许再用，免得盖掉它们。序号取存的序号和已有编号里最大的那个，存的序号丢了也不会撞号。 |
 | `snapshotOf(center)` | 函数 | 存盘用的整份快照：任务、序号、暂停、调度最后一次露面。 |
+| `touchScheduler(center, actor, now)` | 函数 | 主脑露面：只有调度角色算。只查不写的动作（列板、翻已结束的页、按编号查）也走这里，界面才不误标「主脑不在」。 |
 | `publish(center, actor, input, now)` | 函数 |  |
 | `propose(center, actor, input, now)` | 函数 | 成员（和主脑）递方案：登记成任务但挂着 proposal，主脑 approveProposal 点头前领不了。 |
 | `approveProposal(center, actor, input, now)` | 函数 |  |

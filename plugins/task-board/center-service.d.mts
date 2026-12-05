@@ -10,6 +10,7 @@ export interface CenterService {
   setPaused(actor: Actor, paused: boolean): ActionResult;
   note(actor: Actor, input: unknown): ActionResult;
   sweep(): ActionResult;
+  touchScheduler(actor: Actor): void;
   publish(actor: Actor, input: unknown): ActionResult;
   edit(actor: Actor, input: unknown): ActionResult;
   cancel(actor: Actor, input: unknown): ActionResult;
