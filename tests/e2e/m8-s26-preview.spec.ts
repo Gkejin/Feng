@@ -166,12 +166,12 @@ async function openPreviewUrl(page: Page, url: string): Promise<void> {
   }, url);
 }
 
-/** 从命令面板进填地址那一行：快捷键唤起、搜命令、回车出输入框。 */
+/** 从命令面板进填地址那一行：快捷键唤起、搜你想做的事、回车出输入框。 */
 async function openAddressPrompt(page: Page): Promise<Locator> {
   await page.keyboard.press('Control+KeyK');
   const palette = page.getByTestId('command-palette');
   await expect(palette).toBeVisible();
-  const search = palette.getByRole('combobox', { name: '搜命令' });
+  const search = palette.getByRole('combobox', { name: '搜你想做的事' });
   await search.fill('在预览里打开本机地址');
   const option = palette.getByRole('option', { name: /在预览里打开本机地址/ });
   await expect(option).toBeVisible();
@@ -522,7 +522,7 @@ test('S26 隔离：预览拿不到宿主接口和本机文件读写，也跳不�
   }
 });
 
-test('S26 打不开：文件不在只留重试，头部默认程序置灰，1024 不留关上预览', async () => {
+test('S26 打不开：文件不在只留重试，头部默认程序置灰，1024 不留关闭预览', async () => {
   const { electronApp, page } = await launchApp();
   const files = fixtures();
   try {
@@ -530,10 +530,10 @@ test('S26 打不开：文件不在只留重试，头部默认程序置灰，1024
     const pane = page.locator('[data-kind="preview-pane"]');
     const failure = page.locator('[data-kind="preview-failure"]');
     await expect(failure.locator('.preview-failure-title')).toHaveText('打不开这个文件');
+    // 文件不在：正文补一句为什么打不开，路径单独一行写全，不再截断
+    await expect(failure).toContainText('没能打开：找不到这个文件，可能被挪走、改名或删掉了');
     const pathLine = failure.locator('[data-kind="preview-failure-path"]');
-    await expect(pathLine).toHaveAttribute('title', '文件不在了：' + files.missing);
-    await expect(pathLine).toContainText('文件不在了：');
-    await expect(pathLine).toContainText('不存在的项目报告.html');
+    await expect(pathLine).toHaveText('文件不在了：' + files.missing);
     const headerPath = pane.locator('.preview-path');
     await expect(headerPath).toHaveAttribute('title', files.missing);
     await expect(headerPath).toContainText('不存在的项目报告.html');
@@ -543,22 +543,20 @@ test('S26 打不开：文件不在只留重试，头部默认程序置灰，1024
         return `${style.whiteSpace}|${element.getClientRects().length}`;
       }),
     ).toBe('nowrap|1');
-    expect(
-      await pathLine.evaluate((element) => {
-        const range = document.createRange();
-        range.selectNodeContents(element);
-        return range.getClientRects().length;
-      }),
-    ).toBe(1);
+    // 报错不截断：长路径在任意处折行，宽度压到 1024 里也看得全
+    expect(await pathLine.evaluate((element) => getComputedStyle(element).overflowWrap)).toBe(
+      'anywhere',
+    );
     await expect(failure.getByRole('button')).toHaveCount(1);
     await expect(failure.getByRole('button', { name: '重试' })).toBeVisible();
+    // 文件不在时头部那颗按钮改说「找不到这个文件，打不开」，还是置灰的
     const headDefault = pane.locator('.preview-head').getByRole('button', {
-      name: '用默认程序打开',
+      name: '找不到这个文件，打不开',
     });
     await expect(headDefault).toBeVisible();
     await expect(headDefault).toHaveAttribute('aria-disabled', 'true');
     await expect(pane.getByRole('button', { name: '刷新' })).toBeVisible();
-    await expect(pane.getByRole('button', { name: '关上预览' })).toBeVisible();
+    await expect(pane.getByRole('button', { name: '关闭预览' })).toBeVisible();
     await expect(pane.getByRole('button', { name: '打开本机应用' })).toHaveCount(0);
     await headDefault.focus();
     await expect(headDefault).toBeFocused();
@@ -573,7 +571,7 @@ test('S26 打不开：文件不在只留重试，头部默认程序置灰，1024
     await expect(pane.getByRole('button', { name: '刷新' })).toBeVisible();
     await expect(headDefault).toBeVisible();
     await expect(pane.getByRole('button', { name: '回到对话' })).toBeVisible();
-    await expect(pane.getByRole('button', { name: '关上预览' })).toHaveCount(0);
+    await expect(pane.getByRole('button', { name: '关闭预览' })).toHaveCount(0);
   } finally {
     await electronApp.close();
   }
@@ -657,15 +655,12 @@ test('S26 没加载出来：文件在但没读出内容，给重试和默认程�
     await expect(failure.locator('.preview-failure-title')).toHaveText('打不开这个文件');
     const reason = failure.locator('.preview-failure-message');
     await expect(failure).toContainText('没加载出来：');
-    expect(
-      await reason.evaluate((element) => {
-        const range = document.createRange();
-        range.selectNodeContents(element);
-        return range.getClientRects().length;
-      }),
-    ).toBe(1);
+    // 报错不截断：长原因自己折行，不省略
+    expect(await reason.evaluate((element) => getComputedStyle(element).overflowWrap)).toBe(
+      'anywhere',
+    );
     await expect(failure.getByRole('button', { name: '重试' })).toBeVisible();
-    await expect(failure.getByRole('button', { name: '用默认程序打开' })).toBeVisible();
+    await expect(failure.getByRole('button', { name: '改用系统默认程序打开' })).toBeVisible();
   } finally {
     locker.kill();
     await electronApp.close();
@@ -704,13 +699,13 @@ async function releaseSnapshot(page: Page): Promise<void> {
   }
 }
 
-/** 预览开着就点头部的「关上预览」（中档是「回到对话」），等窗格收走。 */
+/** 预览开着就点头部的「关闭预览」（中档是「回到对话」），等窗格收走。 */
 async function closePreviewPane(page: Page): Promise<void> {
   const pane = page.locator('[data-kind="preview-pane"]');
   if ((await pane.count()) === 0) {
     return;
   }
-  await pane.getByRole('button', { name: /^(关上预览|回到对话)$/ }).click();
+  await pane.getByRole('button', { name: /^(关闭预览|回到对话)$/ }).click();
   await expect(pane).toHaveCount(0);
 }
 
@@ -881,9 +876,10 @@ test('S26 截图：文件不在、没加载出来，浅深两色 1280 与 1024',
         await expect(page.locator('[data-kind="preview-failure-path"]')).toContainText(
           '文件不在了：',
         );
+        // 头部的路径截短了；报错区的路径故意写全，不再截断
         await expect(page.locator('.preview-path')).not.toContainText('m8-s26-preview');
-        await expect(page.locator('[data-kind="preview-failure-path"]')).not.toContainText(
-          'm8-s26-preview',
+        await expect(page.locator('[data-kind="preview-failure-path"]')).toContainText(
+          '不存在的项目报告.html',
         );
         await saveShot(page, theme, width, '预览-文件不在');
 
@@ -1400,7 +1396,7 @@ test('S26 本机应用：外网地址在填地址那一行挡下，预览不开'
     // 填写这一步 Esc 只退回命令列表、焦点回搜索框；再按一次才关面板
     await page.keyboard.press('Escape');
     await expect(palette).toBeVisible();
-    await expect(palette.getByRole('combobox', { name: '搜命令' })).toBeFocused();
+    await expect(palette.getByRole('combobox', { name: '搜你想做的事' })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(palette).toHaveCount(0);
   } finally {

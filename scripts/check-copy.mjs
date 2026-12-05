@@ -73,6 +73,9 @@ export function copySpacingIssues(line) {
  * 设置搜索的 aliases、命令面板的 keywords 里故意留旧名当别名，那几行不查；注释不查。
  */
 export const RETIRED_NAMES = Object.freeze({
+  本地体检: '体检',
+  重新检测: '重新检查',
+  关上预览: '关闭预览',
   记忆块: '便签',
   任务板: '任务清单',
   任务清单: '任务中心',

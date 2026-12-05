@@ -117,7 +117,7 @@ async function openHealth(page: Page): Promise<void> {
   await expect(section.locator('[data-kind="health-card"]')).toBeVisible();
 }
 
-test('体检卡在设置页打开，报告到了渲染进程，重新检测不崩', async () => {
+test('体检卡在设置页打开，报告到了渲染进程，重新检查不崩', async () => {
   test.setTimeout(120_000);
   const launched = await launchApp({});
   try {
@@ -125,8 +125,8 @@ test('体检卡在设置页打开，报告到了渲染进程，重新检测不�
     await prepareViewport(launched.electronApp, page);
     await openHealth(page);
     await expect(page.locator('[data-kind="health-card"]')).toBeVisible();
-    await expect(page.locator('[data-kind="health-card"]')).toContainText('本地体检');
-    // 壳连上基座就查过一遍：卡一打开就有结果，界面开得比那次晚也从壳里补上，不停在「还没查」
+    await expect(page.locator('[data-kind="health-card"]')).toContainText('体检');
+    // 壳连上基座就查过一遍：卡一打开就有结果，界面开得比那次晚也从壳里补上，不停在「还没体检」
     const meta = page.locator('[data-kind="health-card"] .health-head-meta');
     await expect(meta).toContainText('查完', { timeout: 60_000 });
     const checks = async (): Promise<number> =>
@@ -233,13 +233,13 @@ test('S36 截图：四种体检状态', async () => {
       arrange: showCard,
     });
 
-    // 整张没跑成走壳那条真路：插件交来读不懂的报告，壳原样转，界面报读不懂；空报告是插件卸下，回到还没查
+    // 整张没跑成走壳那条真路：插件交来读不懂的报告，壳原样转，界面报读不懂；空报告是插件卸下，回到还没体检
     await pinHealthReport(launched.electronApp, { rows: '坏数据' });
     await expect(page.locator('[data-kind="health-trigger"]')).toHaveText(
-      '没能做完体检：体检报告读不懂',
+      '没能做完体检：体检报告读不懂。点这里看详情再重查',
     );
     await expect(page.locator('[data-kind="health-summary"]')).toHaveText(
-      '没能做完体检：体检报告读不懂',
+      '没能做完体检：体检报告读不懂。点「重新检查」再试，或点「问风怎么处理」',
     );
     await reviewShots({
       electronApp: launched.electronApp,

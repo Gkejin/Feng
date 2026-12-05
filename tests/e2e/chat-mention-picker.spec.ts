@@ -59,16 +59,14 @@ async function groups(page: Page, payload: Record<string, unknown>): Promise<voi
 }
 
 /**
- * 名单里每行的名字：印章和「@所有人」这两截是 aria-hidden 或标记，读名字时去掉；
- * 不在岗的「不在岗」字样也去掉，只看成员叫什么。
+ * 名单里每行的名字：印章是 aria-hidden，读名字时去掉；不在岗的「不在岗」字样也去掉，
+ * 只看成员叫什么。最后一行名字就是「所有人」，右边不再挂「@所有人」。
  */
 async function labels(scope: Locator): Promise<readonly string[]> {
   return scope.evaluateAll((nodes) =>
     nodes.map((node) => {
       const clone = node.cloneNode(true) as HTMLElement;
-      for (const gone of clone.querySelectorAll(
-        '[aria-hidden="true"], .mention-duty, .mention-id',
-      )) {
+      for (const gone of clone.querySelectorAll('[aria-hidden="true"], .mention-duty')) {
         gone.remove();
       }
       return (clone.textContent ?? '').trim();
@@ -113,13 +111,15 @@ test('打字 @ 弹点名名单：按字筛、上下键挑、回车放进框里�
     const rows = page.locator('.mention-options .mention-item');
     const offDuty = page.locator('.mention-options .mention-item.is-off-duty');
 
-    // 打 @ 弹名单：在册成员加小组成员，「所有成员」列在最后
+    // 打 @ 弹名单：在册成员加小组成员，「所有人」列在最后
     await composer.fill('@');
     await expect(options).toBeVisible();
     const listed = await labels(rows);
     expect(listed).toContain(REGISTERED);
     expect(listed).toContain(OFF_DUTY.label);
-    expect(listed.at(-1)).toBe('所有成员');
+    expect(listed.at(-1)).toBe('所有人');
+    // 叫法和插进框里的 @所有人 是同一个，右边不再标「@所有人」
+    await expect(rows.locator('.mention-id')).toHaveCount(0);
     await expect(offDuty).toHaveCount(1);
     await expect(offDuty).toContainText(OFF_DUTY.label);
     await expect(offDuty).toHaveAttribute('aria-disabled', 'true');
@@ -158,12 +158,12 @@ test('打字 @ 弹点名名单：按字筛、上下键挑、回车放进框里�
     // @ 按钮列的名单和打字弹的是同一份
     await composer.fill('@');
     await expect(options).toBeVisible();
-    const typedMembers = (await labels(rows)).filter((label) => label !== '所有成员');
+    const typedMembers = (await labels(rows)).filter((label) => label !== '所有人');
     await composer.press('Escape');
     await page.getByRole('button', { name: '点名一个成员' }).click();
     const menuRows = page.locator('.mention-list .mention-item');
     await expect(menuRows.first()).toBeVisible();
-    const menuMembers = (await labels(menuRows)).filter((label) => label !== '所有成员');
+    const menuMembers = (await labels(menuRows)).filter((label) => label !== '所有人');
     // 弹出一屏最多列 SHOWN 个，顺序两边一致；成员不到这么多时整份一样。
     expect(typedMembers.length).toBe(Math.min(SHOWN, menuMembers.length));
     expect(typedMembers).toEqual(menuMembers.slice(0, typedMembers.length));

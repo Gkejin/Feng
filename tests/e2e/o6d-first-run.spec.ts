@@ -60,7 +60,7 @@ test('O6d 首次启动各状态截图', async () => {
   const scratch: string[] = [];
   try {
     const first = await firstOpen();
-    // 先说话、再贴体检卡：等查完再拍，拍到的是人真会看到的那一屏，不是「还没查」。
+    // 先说话、再贴体检卡：等查完再拍，拍到的是人真会看到的那一屏，不是「还没体检」。
     // 查完没要管的会收成一行「可以干活」，有要管的整张卡写「查完」，两种都算查完了。
     await expect(first.page.locator('[data-entry="app"] [data-kind="health"]')).toContainText(
       /查完|可以干活/u,

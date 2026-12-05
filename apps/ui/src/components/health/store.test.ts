@@ -129,7 +129,11 @@ describe('体检视图模型', () => {
 
   it('头行用后端的用时与查完时刻，正在查写 N/M', () => {
     const ready = acceptReport(EMPTY_HEALTH_STATE, report([]));
-    expect(headMeta(ready)).toBe('0 项 · 08:41 查完 · 用时 1.8 秒');
+    expect(headMeta(ready)).toBe('0 项 · 08:41 查完 · 用时 1 秒');
+    // 用时按整秒写，过一分钟写成几分几秒，不出现 1.8 秒这种小数
+    expect(headMeta(acceptReport(EMPTY_HEALTH_STATE, report([], 214_000)))).toBe(
+      '0 项 · 08:41 查完 · 用时 3 分 34 秒',
+    );
     const checking = beginCheck(EMPTY_HEALTH_STATE);
     expect(headMeta(checking)).toBe('正在查…');
     const progress = acceptProgress(checking, {
@@ -142,12 +146,13 @@ describe('体检视图模型', () => {
     expect(failCheck(EMPTY_HEALTH_STATE, '').error).toBe('');
   });
 
-  it('空报告是旧结论作废：回到还没查，不写读不懂', () => {
+  it('空报告是旧结论作废：回到还没体检，不写读不懂', () => {
     const ready = acceptReport(EMPTY_HEALTH_STATE, report([]));
     const cleared = acceptReport(ready, null);
     expect(cleared.phase).toBe('idle');
     expect(cleared.report).toBeNull();
     expect(cleared.error).toBe('');
+    expect(headMeta(cleared)).toBe('还没体检');
   });
 
   it('收到脏报告不炸，字段缺失按安全值收下', () => {
@@ -202,14 +207,14 @@ describe('体检视图模型', () => {
         ]),
       ),
     ).toEqual({ label: '去登录', kind: 'login' });
-    // 别家没登录这里拉不起登录，只给重新检测
+    // 别家没登录这里拉不起登录，只给重新检查
     expect(
       nextAction(
         row('qoder', '有问题', 'suggested', 'Qoder 装了，但还没登录', [
           item({ name: 'login', status: '有问题' }),
         ]),
       ),
-    ).toEqual({ label: '重新检测', kind: 'retry' });
+    ).toEqual({ label: '重新检查', kind: 'retry' });
     expect(
       nextAction(
         row('codex', '有问题', 'suggested', 'Codex：有问题', [

@@ -149,7 +149,7 @@ test('S28b 假成员报用量：按群汇总、按时间切换、成员展开，
       .nth(1)
       .locator('[data-kind="usage-member"]')
       .filter({ hasText: '假成员' });
-    await expect(costOnly).toContainText('没报 token 数');
+    await expect(costOnly).toContainText('没报用量');
     await expect(costOnly).toContainText('花费 1.23（没报币种）');
     await expect(costOnly).not.toContainText('不上报用量');
     await expect(costOnly).not.toContainText('占用 0');
@@ -205,7 +205,7 @@ test('S28b 只报花费的群按花费排序并出进度条', async () => {
     const groupRows = page.locator('[data-kind="usage-group"]');
     await expect(groupRows).toHaveCount(2);
     await expect(groupRows.first()).toContainText('花费多的群');
-    await expect(groupRows.first()).toContainText('没报 token 数');
+    await expect(groupRows.first()).toContainText('没报用量');
     await expect(groupRows.first().locator('.usage-group-bar span')).toHaveAttribute(
       'style',
       /width: 100%/,
@@ -308,7 +308,7 @@ test('S28b 用量截图：按群汇总与仅报花费 · 浅深两色 · 1280 �
         await openUsage(page);
         const second = page.locator('[data-kind="usage-group"]').nth(1);
         await second.locator('.usage-group-head').click();
-        await expect(second).toContainText('没报 token 数');
+        await expect(second).toContainText('没报用量');
         await page.screenshot({
           path: join(shotDir, shotFileName('按群用量-展开成员', theme, width)),
           animations: 'disabled',
