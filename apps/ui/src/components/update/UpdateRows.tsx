@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { isNewerBuild, type PortableReleaseChoice } from '@feng/contracts';
-import { SelfReleaseRow, useSelfRelease } from './SelfReleaseRow';
+import { selfReleaseText, useSelfRelease, useSelfReleaseActions } from './SelfReleaseRow';
 import { buildTime, megabytes, usePortableUpdate } from './use-portable-update';
 import { messageOf } from '@host';
 import './update.css';
@@ -25,6 +25,7 @@ export function UpdateRows({ fallbackVersion, mode, onEditSource }: UpdateRowsPr
   const [choices, setChoices] = useState<readonly PortableReleaseChoice[] | null>(null);
   const [listing, setListing] = useState('');
   const release = useSelfRelease();
+  const actions = useSelfReleaseActions(release);
   // 新版刚出好就查一次更新，更新程序在后台备好，用户只用点「重启完成更新」；同一版只查一次。
   const checkedRelease = useRef<number | null>(null);
   const doneAt = release?.status === 'done' ? release.finishedAt : null;
@@ -50,6 +51,26 @@ export function UpdateRows({ fallbackVersion, mode, onEditSource }: UpdateRowsPr
     state.phase === 'downloading' && state.totalBytes > 0
       ? `${megabytes(state.receivedBytes)} / ${megabytes(state.totalBytes)}`
       : '';
+  // 「更新」这一行先说哪件：更新程序在下载、换版、已备好时说它的；
+  // 风在做新版、没做成，或做好了正在备时，说做新版这一段。
+  const updaterFirst =
+    state.phase === 'downloading' || state.phase === 'applying' || state.phase === 'staged';
+  const selfStage =
+    release === null || updaterFirst
+      ? null
+      : release.status === 'running' || release.status === 'failed'
+        ? release.status
+        : release.status === 'done' &&
+            release.version !== state.currentVersion &&
+            (!state.canUpdate || state.phase === 'checking')
+          ? 'done'
+          : null;
+  const lineText =
+    release !== null && selfStage !== null
+      ? selfReleaseText(release, Date.now(), state.canUpdate)
+      : text;
+  const lineTone =
+    selfStage === 'failed' || (selfStage === null && state.phase === 'error') ? 'error' : undefined;
 
   const loadChoices = (): void => {
     setListing('正在列…');
@@ -74,20 +95,51 @@ export function UpdateRows({ fallbackVersion, mode, onEditSource }: UpdateRowsPr
           {built === '' ? null : <span className="settings-update-muted">{built} 出的</span>}
         </dd>
       </div>
-      <div className="settings-about-row" data-settings-key="about.update">
+      <div
+        className="settings-about-row"
+        data-settings-key="about.update"
+        data-self-release={selfStage ?? undefined}
+      >
         <dt>更新</dt>
         <dd className="settings-update">
           <span className="settings-update-line">
             <span
               className="settings-update-text"
-              data-tone={state.phase === 'error' ? 'error' : undefined}
+              data-tone={lineTone}
               role="status"
               data-testid="settings-update-text"
             >
-              {text}
-              {progress === '' ? null : <span className="settings-update-muted"> {progress}</span>}
+              {lineText}
+              {selfStage !== null || progress === '' ? null : (
+                <span className="settings-update-muted"> {progress}</span>
+              )}
             </span>
-            {!state.canUpdate ? null : state.phase === 'staged' ? (
+            {selfStage === 'failed' && release !== null ? (
+              <>
+                <button
+                  type="button"
+                  className="link-btn"
+                  data-testid="settings-self-release-log"
+                  disabled={release.logFile === ''}
+                  onClick={actions.openLog}
+                >
+                  看日志
+                </button>
+                <button
+                  type="button"
+                  className="link-btn"
+                  data-testid="settings-self-release-retry"
+                  disabled={actions.retrying}
+                  onClick={actions.retry}
+                >
+                  再做一次
+                </button>
+              </>
+            ) : null}
+            {/* 风在做新版、做好了正在备时不给更新的按钮：这时候只有一件事在进行。 */}
+            {!state.canUpdate ||
+            selfStage === 'running' ||
+            selfStage === 'done' ? null : state.phase === 'staged' ? (
               <button
                 type="button"
                 className="btn btn-primary"
@@ -117,12 +169,16 @@ export function UpdateRows({ fallbackVersion, mode, onEditSource }: UpdateRowsPr
               </button>
             )}
           </span>
+          {actions.problem === '' ? null : (
+            <span className="settings-update-text" data-tone="error" role="alert">
+              {actions.problem}
+            </span>
+          )}
           {(newer || state.phase === 'staged') && state.notes !== '' ? (
             <span className="settings-update-notes">{state.notes}</span>
           ) : null}
         </dd>
       </div>
-      {release === null ? null : <SelfReleaseRow view={release} />}
       <div className="settings-about-row">
         <dt>更新来源</dt>
         <dd>
