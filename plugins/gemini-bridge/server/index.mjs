@@ -60,9 +60,10 @@ export function connectorEntryOf(pluginDir) {
 /**
  * 一整套连接器启动配置：别的插件挂 MCP、设置页生成客户端配置都从这里取，不各写一份。
  * command 用当前运行时（打包后的风靠 ELECTRON_RUN_AS_NODE=1 自己当 Node 跑，不指望用户装 node）；
- * env 带上 FENG_DATA_DIR，连接器才和插件认同一份口令（connector/config.mjs 的 dataFolderFromEnv）。
+ * env 带上 FENG_DATA_DIR，连接器才和插件认同一份口令（connector/config.mjs 的 dataFolderFromEnv）；
+ * 端口不是默认的 18765 时再带 PORT，连接器听着和插件同一个端口（connector/config.mjs 的 parseConfig 认 PORT）。
  */
-function connectorLaunchOf(entryPath = CONNECTOR_ENTRY_FALLBACK_PATH) {
+function connectorLaunchOf(entryPath = CONNECTOR_ENTRY_FALLBACK_PATH, port = DEFAULT_PORT) {
   const rawDataDir = process.env.FENG_DATA_DIR;
   const dataDir = typeof rawDataDir === 'string' ? rawDataDir.trim() : '';
   return {
@@ -71,8 +72,20 @@ function connectorLaunchOf(entryPath = CONNECTOR_ENTRY_FALLBACK_PATH) {
     env: {
       ELECTRON_RUN_AS_NODE: '1',
       ...(dataDir === '' ? {} : { FENG_DATA_DIR: dataDir }),
+      ...(port === DEFAULT_PORT ? {} : { PORT: String(port) }),
     },
   };
+}
+
+/**
+ * 环境变量给的端口：去空白后是 1 到 65535 的整数才用，没设或不合法就照旧 18765。
+ * 端到端拉起风时给一个空闲端口，免得和本机真实连接器抢。
+ */
+function portFromEnv(value) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!/^\d+$/.test(text)) return DEFAULT_PORT;
+  const port = Number(text);
+  return port >= 1 && port <= 65535 ? port : DEFAULT_PORT;
 }
 
 /**
@@ -139,9 +152,11 @@ export default function apply(ctx, resources) {
   const bootstrapFiles = bootstrapPaths(extensionDirOf(dataDir, saveDir));
   const tokenFile = tokenPath(saveDir);
   const tokenDir = dirname(tokenFile);
-  // 生产固定 18765；测试可注入空闲端口，避免和本机真实连接器抢端口。
+  // 生产固定 18765；端到端经 FENG_GEMINI_PORT、单测经 resources 注入空闲端口，不和本机真实连接器抢。
   const port =
-    typeof resources['connectorPort'] === 'number' ? resources['connectorPort'] : DEFAULT_PORT;
+    typeof resources['connectorPort'] === 'number'
+      ? resources['connectorPort']
+      : portFromEnv(process.env.FENG_GEMINI_PORT);
   // 引导文件和口令文件都在插件目录之外，按 ctx.fs(scope) 的 allow 放行：
   // 扩展稳定目录（插件数据里那份，或回落时口令旁边那份）和口令目录一并加上。
   const scopedFs = ctx.fs({ allow: [bootstrapFiles.dir, tokenDir] });
@@ -325,7 +340,7 @@ export default function apply(ctx, resources) {
       host,
       connectorPath: connectorEntryPath,
       // 设置页照着这套起连接器、写客户端配置，和 service 上的同一份。
-      connectorLaunch: connectorLaunchOf(connectorEntryPath),
+      connectorLaunch: connectorLaunchOf(connectorEntryPath, port),
     };
   }
 
@@ -679,7 +694,7 @@ export default function apply(ctx, resources) {
     // 连接器入口和整套启动配置：别的插件挂 MCP 用，只读。
     connectorEntry: connectorEntryPath,
     get connectorLaunch() {
-      return connectorLaunchOf(connectorEntryPath);
+      return connectorLaunchOf(connectorEntryPath, port);
     },
   };
 

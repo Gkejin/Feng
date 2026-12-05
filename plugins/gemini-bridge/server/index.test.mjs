@@ -1,9 +1,33 @@
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { isAbsolute, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
-import { tokenPath } from '../connector/config.mjs';
+import { DEFAULT_PORT, tokenPath } from '../connector/config.mjs';
+
+// 只断言算出的端口时用：插件照常建服务，listen 只记下传进来的端口，不真的占 18765。
+const httpHook = vi.hoisted(() => ({ capture: null }));
+vi.mock('node:http', async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    createServer: (...args) => {
+      const capture = httpHook.capture;
+      if (capture === null) return actual.createServer(...args);
+      const fake = {
+        on: () => fake,
+        once: () => fake,
+        listen: (port) => {
+          capture(port);
+          return fake;
+        },
+        address: () => null,
+        close: () => {},
+      };
+      return fake;
+    },
+  };
+});
 
 const serverUrl = new URL('./index.mjs', import.meta.url).href;
 // 插件只经 ctx.fs 碰文件，测试替身用内存表：路径只是字符串，不落真实磁盘，也不留临时目录。
@@ -96,7 +120,8 @@ function makeCtx(disk) {
   };
 }
 
-async function applyPlugin(disk, port) {
+/** 起插件：resources 由用例给，测试要注入哪几项就传哪几项。 */
+async function applyPluginWith(disk, extraResources = {}) {
   const mod = await import(serverUrl);
   const ctx = makeCtx(disk);
   let service;
@@ -104,7 +129,7 @@ async function applyPlugin(disk, port) {
     pluginDir,
     dataDir: pluginDataDir,
     connectorSaveDir: saveDir,
-    connectorPort: port,
+    ...extraResources,
     provide(name, value) {
       if (name === 'service') service = value;
       return { dispose() {} };
@@ -119,6 +144,11 @@ async function applyPlugin(disk, port) {
   service.events = ctx.events;
   service.ctx = ctx;
   return service;
+}
+
+/** 注入空闲端口起插件：多数用例走这条，不和本机真实连接器抢端口。 */
+async function applyPlugin(disk, port) {
+  return await applyPluginWith(disk, { connectorPort: port });
 }
 
 function parseBridge(text) {
@@ -414,7 +444,8 @@ describe('Gemini 应用内插件与连接器共用固定端口和口令', () => 
       expect(launch.args).toHaveLength(1);
       expect(isAbsolute(launch.args[0])).toBe(true);
       expect(launch.args[0].replace(/\\/g, '/')).toMatch(/\/connector\/index\.mjs$/);
-      expect(launch.env).toEqual({ ELECTRON_RUN_AS_NODE: '1' });
+      // 端口不是默认的 18765，启动配置带上同一个端口。
+      expect(launch.env).toEqual({ ELECTRON_RUN_AS_NODE: '1', PORT: String(port) });
       // connectorEntry 还是那个入口，和启动配置里的同一个。
       expect(service.connectorEntry).toBe(launch.args[0]);
 
@@ -441,9 +472,53 @@ describe('Gemini 应用内插件与连接器共用固定端口和口令', () => 
       expect(service.connectorLaunch.env).toEqual({
         ELECTRON_RUN_AS_NODE: '1',
         FENG_DATA_DIR: '/virtual/feng-data',
+        PORT: String(port),
       });
     } finally {
       restoreEnv('FENG_DATA_DIR', previous);
+    }
+  });
+
+  it('没注入 connectorPort 时按 FENG_GEMINI_PORT 监听，启动配置带同一个 PORT', async () => {
+    const previous = process.env.FENG_GEMINI_PORT;
+    const disk = createMemoryFs();
+    const port = await pickPort();
+    try {
+      process.env.FENG_GEMINI_PORT = String(port);
+      const service = await applyPluginWith(disk);
+      // 插件就在这个端口上监听，扩展拿到的引导文件也指向它。
+      await waitUntil(() => service.status().port === port, '在 FENG_GEMINI_PORT 上监听');
+      const bridge = await waitBootstrap(disk);
+      expect(bridge.url).toBe('ws://127.0.0.1:' + port + '/gemini-bridge');
+      // 别的客户端拉起的连接器跟着听同一个端口。
+      expect(service.connectorLaunch.env.PORT).toBe(String(port));
+
+      service.ctx.emit('gemini-bridge/command', { op: 'status', requestId: 'env-port' });
+      await waitUntil(
+        () => reportedStates(service).some((state) => state.requestId === 'env-port'),
+        'status 命令回执',
+      );
+      const state = reportedStates(service).find((item) => item.requestId === 'env-port');
+      expect(state.connectorLaunch.env.PORT).toBe(String(port));
+    } finally {
+      restoreEnv('FENG_GEMINI_PORT', previous);
+    }
+  });
+
+  it('FENG_GEMINI_PORT 不是 1 到 65535 的整数时回到 18765，启动配置不带 PORT', async () => {
+    const previous = process.env.FENG_GEMINI_PORT;
+    const seen = [];
+    // 只断言算出的端口，不真去占 18765。
+    httpHook.capture = (port) => seen.push(port);
+    const disk = createMemoryFs();
+    try {
+      process.env.FENG_GEMINI_PORT = 'abc';
+      const service = await applyPluginWith(disk);
+      expect(seen).toEqual([DEFAULT_PORT]);
+      expect(service.connectorLaunch.env.PORT).toBeUndefined();
+    } finally {
+      httpHook.capture = null;
+      restoreEnv('FENG_GEMINI_PORT', previous);
     }
   });
 
