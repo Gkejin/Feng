@@ -49,8 +49,8 @@
 | `planRequest(card, task, {…})` | 函数 | 交给派活规则的请求：任务卡全文只用来算字数；打标签只看任务自己写的标题、目标、步骤和补充，不看卡片模板里「步骤：」「怎么验：」这些每张卡都有的固定字样；步骤数照任务的步骤算。 |
 | `availableMemberIdsOf(registry, env)` | 函数 | 本机可用成员名单：注册表里登记过、不是只给测试用的假成员（端到端换了假成员时照名单全收）。读不到名单给 null，调用方只按活的类型划候选，不因为读不到就把人全划掉。 |
 | `memorySlots(freeBytes)` | 函数 | 按可用内存还能起几个会话：留 1.5GB 给系统、每个会话按 0.6GB 算，不小于 0。 |
-| `freeSlotsOf(memberId, {…})` | 函数 | 成员还剩几个空位：在休息的一个都不给，否则上限减去在跑的；可用内存不够再按内存闸门收（取二者小者），原因经 log 记一行（同一句 10 分钟内不重复）。可用内存默认取 os.freemem，测试可注入 freemem、log、now。 |
-| `wireCenterDispatcher(deps)` | 函数 | deps：ctx、resources、startAndPrompt(config, prompt)、emitAcp(op, payload)、emitWorktree(op, payload)、promptCheckpoint({ taskId, memberId, worktreePath })、 dispatchRulesService()、runningCountsByMember()、limitOf(memberId)、duty()、resting(memberId)、paused()、log(text)。 duty() 是外壳交来的在岗表（休息中的也标成不在岗），resting(memberId) 说它此刻在不在休息，labelOf(memberId) 给成员的名字。 |
+| `freeSlotsOf(memberId, {…})` | 函数 | 成员还剩几个空位：在休息的一个都不给，否则上限减去在跑的；可用内存不够再按内存闸门收（取二者小者），原因经 log 记一行（同一句 10 分钟内不重复）。可用内存默认取 os.freemem，可从外面注入函数或字节数，测试还可注入 log、now。 |
+| `wireCenterDispatcher(deps)` | 函数 | deps：ctx、resources、startAndPrompt(config, prompt)、emitAcp(op, payload)、emitWorktree(op, payload)、promptCheckpoint({ taskId, memberId, worktreePath })、 dispatchRulesService()、runningCountsByMember()、limitOf(memberId)、duty()、resting(memberId)、paused()、log(text)、 freemem()（可用内存字节数，默认读 os.freemem，测试可注入函数或字节数）。 duty() 是外壳交来的在岗表（休息中的也标成不在岗），resting(memberId) 说它此刻在不在休息，labelOf(memberId) 给成员的名字。 |
 
 ### `client/index.mjs`
 
@@ -198,7 +198,7 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `STATE_FILE` | 常量 | 插件数据目录里存这一份状态的文件。 |
 | `LOG_DIR` | 常量 | 插件数据目录里放每次记录的文件夹。 |
 | `isFengSourceManifest(text)` | 函数 | 是不是 Feng 的源码：package.json 叫 feng，而且有出发布那条命令。 |
-| `failedStepOf(log)` | 函数 | 从记录里找卡在哪一步，用日常话说：哪个阶段（整轮检查里再细到哪一项）没过；端到端没过的再带上最多三条用例名。找不到就说「没跑起来」，让人看记录。 |
+| `failedStepOf(log)` | 函数 | 从记录里找卡在哪一步，用日常话说：哪个阶段（整轮检查里再细到哪一项）没过；端到端没过的再带上最多三条用例名。找不到就说「没跑起来」。 |
 | `logFileName(now)` | 函数 | 记录文件名：出新版-年月日-时分秒.txt，按时间排得开。 |
 | `createSelfRelease(deps)` | 函数 | deps： - run(repoPath, logFile) → Promise<{ code, timedOut }>：起跑腿程序，等它跑完； - isFengSource(repoPath) → Promise<boolean>； - readRelease(repoPath) → Promise<{ version, builtAt }>：源码「发布」里更新清单写的版本和打包时间； - readText(path)、writeState(text)、readState() → 记录和状态文件的读写，读不到给空串； - logFile(now) → 这次记录写在哪； - emitNotice(kind, message, details)、note(taskIds, text)、changed()、now()。 |
 
