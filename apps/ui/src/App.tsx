@@ -71,6 +71,7 @@ function initialHostView(overrides: Partial<HostView> = {}): HostView {
     lastGoodAt: '',
     startModeSwitch: null,
     startupFailure: null,
+    storeRecovery: null,
     ...overrides,
   };
 }

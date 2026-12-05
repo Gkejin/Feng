@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { messageOf } from '@host';
 import { CommandFailureBanner, type CommandFailureView } from '../status/CommandFailureBanner';
-import type { RecoveryView } from './recovery-state';
+import { dismissDbRestore, type RecoveryView } from './recovery-state';
 import './recovery.css';
 
 export function RecoveryBanner({
@@ -18,6 +18,37 @@ export function RecoveryBanner({
   const [open, setOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [actionError, setActionError] = useState('');
+  // 备份恢复只报一件事（用户定的：坏了自动换回，只弹一个确认按钮），不摆详情和别的操作。
+  if (view.kind === 'db-restored') {
+    return (
+      <section
+        className="recovery-banner"
+        data-testid="recovery-banner"
+        data-mode="db-restored"
+        role="status"
+        aria-label="数据库已从备份恢复"
+      >
+        <p className="recovery-banner-reason">
+          <span>
+            <b className="recovery-banner-title" data-testid="recovery-banner-title">
+              {view.title}
+            </b>
+            ，{view.reason}
+          </span>
+        </p>
+        <div className="recovery-banner-actions">
+          <button
+            type="button"
+            className="link-btn"
+            data-testid="recovery-dismiss"
+            onClick={() => dismissDbRestore(view.restoredAt)}
+          >
+            知道了
+          </button>
+        </div>
+      </section>
+    );
+  }
   const failure = view.startupFailure;
   const location =
     failure !== null && failure.file !== '' && failure.line > 0
