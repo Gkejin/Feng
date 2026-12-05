@@ -1905,6 +1905,35 @@ describe('任务中心：依赖与超时（Z4/Z6/Z11）', () => {
     expect(blockedReason(center, center.tasks.get(id)!)).toBe('');
     expect(claimFor(center, 'feng').task?.id).toBe(id);
   });
+
+  // Z12：等本人的件只留在右栏「等你处理」，自动派和列候选都挡；点名领的照样能领。
+  it('等本人的件自动派不领、排队原因写等本人处理；点名领的照领', () => {
+    const center = createCenter();
+    const id = published(center, { taskType: '等本人' });
+    const task = center.tasks.get(id)!;
+    expect(blockedReason(center, task)).toBe('等本人处理');
+    // 派活照 viewCenter 的 blocked 选件：这件挡着，自动派整轮都不碰它。
+    expect(viewCenter(center, NOW).tasks.find((item) => item.id === id)?.blocked).toBe(
+      '等本人处理',
+    );
+    // 没点名：一件也领不到；点名要这件也领不了，报的是同一个原因。
+    expect(claimFor(center, 'feng').empty).toBe(true);
+    expect(
+      claim(center, dispatcher, { memberId: 'feng', sessionId: 'f1', taskId: id }, NOW).error,
+    ).toContain('等本人处理');
+    // 用户或主助手按编号点名领（manual）：照领。
+    const manual = claim(
+      center,
+      dispatcher,
+      { memberId: 'feng', sessionId: 'f2', taskId: id, manual: true },
+      NOW,
+    );
+    expect(manual.error).toBe('');
+    expect(manual.task?.status).toBe('claimed');
+    // 老存档只写了标题前缀的也认。
+    const legacy = published(center, { title: '等本人：定一下配色', writeScope: ['src/theme'] });
+    expect(blockedReason(center, center.tasks.get(legacy)!)).toBe('等本人处理');
+  });
 });
 
 // 缺卡 3 的收尾出口：Z7 合并卡住有上限地重试 + 人工出口、Z9 作废能重开、Z10 显式编号推进序号、M8 上级等下级并完再收。

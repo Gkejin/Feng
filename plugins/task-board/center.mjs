@@ -55,6 +55,9 @@ export const REVIEW_NUDGE_MS = 60 * 60_000;
 const MERGE_RETRY_WAIT_MS = [30_000, 2 * 60_000, 5 * 60_000, 15 * 60_000, 30 * 60_000];
 /** 自动再并的次数上限；用完就停在「已完成、改动没并回去」，等人工出口。 */
 const MAX_MERGE_ATTEMPTS = MERGE_RETRY_WAIT_MS.length;
+/** 要本人出面的件：任务类型写「等本人」，老数据按标题前缀认；判据和右栏 center-view.ts 的 needsUser 同一套。 */
+const NEEDS_USER_TYPE = '等本人';
+const NEEDS_USER_PREFIX = /^等本人[：:]\s*/u;
 
 import { resolve } from 'node:path';
 import { diffText, safeRelativePath } from '@feng/contracts';
@@ -873,10 +876,24 @@ function refsOf(center, ids) {
  * viewIndex 同 blockedDetail：viewCenter 传建好的索引，别处不传就现扫。
  */
 export function blockedReason(center, task, memberId = '', viewIndex = null) {
+  return blockedReasonOf(center, task, memberId, viewIndex, false);
+}
+
+/** 要本人出面的件：只有本人处理，不派给成员。判据和右栏 center-view.ts 的 needsUser 一样。 */
+function needsUser(task) {
+  return task.taskType === NEEDS_USER_TYPE || NEEDS_USER_PREFIX.test(str(task.title));
+}
+
+/**
+ * blockedReason 的本体：manual 是点名领（用户或主助手按编号点名要它做，见 claim 的 manual）。
+ * 等本人的件只留在右栏「等你处理」：自动派件的选件、列候选、成员自己领都挡，点名领的照样能领。
+ */
+function blockedReasonOf(center, task, memberId, viewIndex, manual) {
   if (task.proposal) return '成员提出的，等主助手同意后才能接手';
   if (task.status !== STATUS.open) return STATUS_LABELS[task.status];
   // 停下放回的件停在队里等人点「接着派」：自动派活的选件和领件都跳过它。
   if (task.held) return '已停下，点接着派再派';
+  if (needsUser(task) && !manual) return '等本人处理';
   if (task.container || !leafIn(center, task, viewIndex)) return '有下级，领下级';
   if (task.needsSplit) return '等主助手补步骤';
   if (task.pinnedMember !== '' && memberId !== '' && task.pinnedMember !== memberId) {
@@ -959,13 +976,13 @@ export function claim(center, actor, input, now) {
   const task = candidates.find(
     (item) =>
       !avoid.has(item.id) &&
-      blockedReason(gate, item, memberId) === '' &&
+      blockedReasonOf(gate, item, memberId, null, manual) === '' &&
       !item.failures.some((failure) => failure.memberId === memberId && failure.final === true),
   );
   if (task === undefined) {
     if (wanted !== '' && candidates[0] !== undefined) {
       return fail(
-        `领不了：${blockedReason(gate, candidates[0], memberId) || '这个成员在这件上失败过'}`,
+        `领不了：${blockedReasonOf(gate, candidates[0], memberId, null, manual) || '这个成员在这件上失败过'}`,
       );
     }
     return fail('没有能领的', { empty: true });
