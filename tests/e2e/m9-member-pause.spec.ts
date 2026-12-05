@@ -172,9 +172,9 @@ test('S29c 左栏暂停一个假成员，另一个照常回话；恢复提示带
     expect(after.end).toBeCloseTo(before.end, 1);
     await memberA.getByRole('button', { name: '暂停 假成员（M5） 这一轮' }).click();
     await expect(memberA).toContainText('暂停中');
-    await expect(memberA.getByRole('button', { name: '恢复 假成员（M5）' })).toBeVisible();
+    await expect(memberA.getByRole('button', { name: '继续 假成员（M5）' })).toBeVisible();
     await expect(memberB).not.toContainText('暂停中');
-    await expect(page.getByRole('list', { name: '双成员暂停群的成员' })).toBeVisible();
+    await expect(page.getByRole('list', { name: '「双成员暂停群」的成员' })).toBeVisible();
     const pausedContrast = await page.evaluate(() => {
       const channels = (value: string): number[] => {
         const trimmed = value.trim();
@@ -247,7 +247,7 @@ test('S29c 左栏暂停一个假成员，另一个照常回话；恢复提示带
       )
       .toBe(true);
 
-    await memberA.getByRole('button', { name: '恢复 假成员（M5）' }).click();
+    await memberA.getByRole('button', { name: '继续 假成员（M5）' }).click();
     await expect(page.getByText('收到第 1 轮：甲暂停期间排队的话', { exact: true })).toBeVisible();
     await expect(memberA).toContainText('空闲');
     const notice = page.locator('.app-notice').filter({ hasText: '停了' });

@@ -139,11 +139,13 @@ test('S04：清理帮手对话只列风与 Marvis，单选和批量都进回收�
 
     // 单选：只勾风的第一条，清掉后原位置没了、回收站里有。
     const first = page.getByTestId('s04-session-row').first();
-    await expect(first.getByText(names[0]!.replace('.jsonl', ''))).toBeVisible();
+    await expect(first.getByText('风')).toBeVisible();
     await first.locator('input[type=checkbox]').check();
     await expect(page.getByTestId('s04-clean-selected')).toHaveText('清理选中的 1 条');
     await page.getByTestId('s04-clean-selected').click();
-    await expect(page.getByTestId('s04-cleaned')).toHaveText('清掉 1 条，进了回收站');
+    await expect(page.getByTestId('s04-cleaned')).toHaveText(
+      '清理了 1 条，移到了电脑的回收站，误删了能从那里还原',
+    );
     await expect.poll(() => existsSync(join(fengDir, names[0]!))).toBe(false);
     await expect.poll(() => trashHas(trash, names[0]!)).toBe(true);
     await expect(page.getByTestId('s04-session-row')).toHaveCount(3);
@@ -151,17 +153,20 @@ test('S04：清理帮手对话只列风与 Marvis，单选和批量都进回收�
     await expect(section.getByText(claudeName)).toHaveCount(0);
 
     // 批量：全选剩下三条；8 天前的风对话和 Marvis 对话清掉，3 小时前的那条留着并写原因；Claude 的原文件还在。
-    await expect(page.getByTestId('s04-clean-selected')).toHaveText('清理选中的 0 条');
+    await expect(page.getByTestId('s04-clean-selected')).toHaveText('清理选中的');
     await page.getByTestId('s04-select-all').click();
     await expect(page.getByTestId('s04-clean-selected')).toHaveText('清理选中的 3 条');
     await shots('选中几条');
     await page.getByTestId('s04-clean-selected').click();
-    await expect(page.getByTestId('s04-cleaned')).toHaveText('清掉 2 条，进了回收站');
+    await expect(page.getByTestId('s04-cleaned')).toHaveText(
+      '清理了 2 条，移到了电脑的回收站，误删了能从那里还原',
+    );
     await expect.poll(() => existsSync(join(fengDir, names[1]!))).toBe(false);
     await expect.poll(() => trashHas(trash, names[1]!)).toBe(true);
     const kept = page.getByTestId('s04-kept');
-    await expect(kept).toContainText('留着 1 条没清：');
-    await expect(kept).toContainText(names[2]!.replace('.jsonl', '') + '：不到 7 天');
+    await expect(kept).toContainText('有 1 条按清理规则留下了：');
+    await expect(kept).toContainText(/「风」.+的对话：不到 7 天/);
+    await expect(kept).not.toContainText(names[2]!.replace('.jsonl', ''));
     expect(existsSync(join(fengDir, names[2]!))).toBe(true);
     await expect.poll(() => existsSync(join(home, '.claude', claudeName))).toBe(true);
     await shots('清理后');
@@ -180,7 +185,7 @@ test('S04：清理脚本跑不起来时，组底红字写原因，不只是没�
     await page.keyboard.press('Control+Comma');
     await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
     const error = page.getByTestId('s04-error');
-    await expect(error).toContainText(/^对话列表读不到：自动清理没能完成（原因：/);
+    await expect(error).toContainText(/^没能读到帮手对话列表：自动清理没能完成（原因：/);
     // 只写一行，不把整段堆栈放到设置页上
     expect((await error.innerText()).includes('\n')).toBe(false);
   } finally {

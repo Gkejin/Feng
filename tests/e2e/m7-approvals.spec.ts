@@ -542,8 +542,8 @@ test('M7 审批签条：影响范围、删除二次确认、改一步三选项�
       '说一句理由，会发给成员，可留空',
     );
     await expect(first.locator('.slip-head-note')).toHaveText('删 1 个文件');
-    await expect(first.locator('.slip-head')).not.toContainText('可撤销');
-    await expect(first.locator('.slip-facts')).toContainText('不可撤销');
+    await expect(first.locator('.slip-head')).not.toContainText('可撤回');
+    await expect(first.locator('.slip-facts')).toContainText('不可撤回');
     const showFirst = async (): Promise<void> => {
       await first.scrollIntoViewIfNeeded();
     };
@@ -833,7 +833,7 @@ test('S22b 成员退出后签条留在时间线并进通知', async () => {
     await expect(exited).toContainText('已失效', { timeout: 15000 });
     await expect(exited).toContainText('成员退出了，这一步没做');
     await expect(exited).not.toContainText('不允许的话');
-    await expect(exited).not.toContainText('不可撤销');
+    await expect(exited).not.toContainText('不可撤回');
     await reviewShots({
       electronApp,
       page,

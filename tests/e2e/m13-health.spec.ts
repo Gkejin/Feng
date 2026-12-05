@@ -145,7 +145,7 @@ test('体检卡在设置页打开，报告到了渲染进程，重新检测不�
     // 重查真的跑到壳里，跑完照样写「查完」，不是「体检没跑成」
     await expect.poll(checks, { timeout: 30_000 }).toBeGreaterThan(before);
     await expect(meta).toContainText('查完', { timeout: 60_000 });
-    await expect(page.locator('[data-kind="health-summary"]')).not.toContainText('没跑成');
+    await expect(page.locator('[data-kind="health-summary"]')).not.toContainText('没能做完体检');
     await expect(page.locator('body')).toBeVisible();
 
     // 用假报告验证 health/report 经预加载和渲染进程到达卡片；不断具体行的状态。
@@ -172,7 +172,7 @@ test('S36 截图：四种体检状态', async () => {
     // 先等壳的启动体检跑完：真结果晚到会盖掉下面摆的假报告
     await openHealth(page);
     await expect(page.locator('[data-kind="health-card"] .health-head-meta')).toContainText(
-      /查完|没跑成/u,
+      /查完|没能做完体检/u,
       { timeout: 60_000 },
     );
     const showCard = async (): Promise<void> => {
@@ -236,10 +236,10 @@ test('S36 截图：四种体检状态', async () => {
     // 整张没跑成走壳那条真路：插件交来读不懂的报告，壳原样转，界面报读不懂；空报告是插件卸下，回到还没查
     await pinHealthReport(launched.electronApp, { rows: '坏数据' });
     await expect(page.locator('[data-kind="health-trigger"]')).toHaveText(
-      '体检没跑成：体检报告读不懂',
+      '没能做完体检：体检报告读不懂',
     );
     await expect(page.locator('[data-kind="health-summary"]')).toHaveText(
-      '体检没跑成：体检报告读不懂',
+      '没能做完体检：体检报告读不懂',
     );
     await reviewShots({
       electronApp: launched.electronApp,
