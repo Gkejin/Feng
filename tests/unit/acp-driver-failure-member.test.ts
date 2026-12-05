@@ -33,9 +33,11 @@ function harness() {
   const driver = createAcpDriver(ctx, resources, { cwd: process.cwd() });
   driver.apply();
   const attention = () => emitted.filter((event) => event.type === 'member/attention');
+  const logs = () => emitted.filter((event) => event.type === 'plugin/log');
   return {
     driver,
     attention,
+    logs,
     emit: (event: string, payload: Record<string, unknown>) => ctx.emit(event, payload),
   };
 }
@@ -73,6 +75,23 @@ describe('ACP 命令失败的兜底事件带真实成员号', () => {
     await expect.poll(() => attention().length).toBe(1);
 
     expect(attention()[0]?.payload['memberId']).toBe('fake-member');
+    await driver.dispose();
+  });
+
+  it('命令失败时基座日志写明成员、会话号和原因', async () => {
+    const { driver, logs, emit } = harness();
+    emit('acp/command', failingCommand('member-42'));
+
+    await expect.poll(() => logs().length).toBe(1);
+
+    const event = logs()[0];
+    expect(event?.payload['level']).toBe('warn');
+    const messageValue = event?.payload['message'];
+    const message = typeof messageValue === 'string' ? messageValue : '';
+    expect(message).toContain('起会话失败');
+    expect(message).toContain('member-42');
+    expect(message).toContain('sess-failure');
+    expect(message).toContain('x-unhandled-op');
     await driver.dispose();
   });
 });

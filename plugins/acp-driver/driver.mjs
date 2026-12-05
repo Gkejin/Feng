@@ -1262,6 +1262,11 @@ export function createAcpDriver(ctx, resources, options = {}) {
 
   function queueWhilePaused(payload) {
     const memberId = memberOf(payload);
+    const sessionId =
+      typeof payload?.sessionId === 'string' && payload.sessionId !== ''
+        ? payload.sessionId
+        : 'idle';
+    log('info', `暂停先排队：成员 ${memberId}，会话 ${sessionId}：已入队`);
     const queue = pauseState.pending.get(memberId) ?? [];
     queue.push({ ...payload, memberId });
     pauseState.pending.set(memberId, queue);
@@ -1530,6 +1535,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
     if (requested !== null && deadSessions.has(requested)) {
       // 失效会话是常态（成员每轮重连都会撞上）：调用方照常拿到失败，
       // 但打上标记让命令入口的兜底播报静默跳过，不再每轮弹「ACP 命令失败」。
+      log('info', `会话已失效：成员 ${memberId}，会话 ${requested}：成员进程已退出`);
       const error = new Error(`成员进程已退出，会话 ${requested} 已失效，请重新发起`);
       error.sessionUnavailable = true;
       throw error;
@@ -2074,15 +2080,21 @@ export function createAcpDriver(ctx, resources, options = {}) {
         ) {
           return;
         }
+        const memberId =
+          typeof record['memberId'] === 'string' && record['memberId'] !== ''
+            ? record['memberId']
+            : DEFAULT_MEMBER_ID;
+        const sessionId = typeof record['sessionId'] === 'string' ? record['sessionId'] : 'idle';
+        const reason = (error instanceof Error ? error.message : String(error))
+          .replace(/\s+/g, ' ')
+          .trim();
+        log('warn', `起会话失败：成员 ${memberId}，会话 ${sessionId}：${reason}`);
         emit(MEMBER_ATTENTION_EVENT, {
           type: MEMBER_ATTENTION_EVENT,
           pluginId: PLUGIN_ID,
           // 用命令里的真实成员号，帮手小组才能顺着它清掉该成员的「在回话」；命令里真没有才退回默认成员。
-          memberId:
-            typeof record['memberId'] === 'string' && record['memberId'] !== ''
-              ? record['memberId']
-              : DEFAULT_MEMBER_ID,
-          sessionId: typeof record['sessionId'] === 'string' ? record['sessionId'] : 'idle',
+          memberId,
+          sessionId,
           round: 0,
           reason: 'aborted',
           title: 'ACP 命令失败',

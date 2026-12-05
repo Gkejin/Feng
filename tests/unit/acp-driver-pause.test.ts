@@ -290,6 +290,23 @@ describe('U14c ACP 暂停状态模型', () => {
     await driver.dispose();
   });
 
+  it('暂停时入队会写一行基座日志，带成员和会话号', async () => {
+    const { driver, of } = harness();
+    await driver.handle({ op: 'pause-all' });
+    await driver.handle({ op: 'start', memberId: 'a', sessionId: 's-a' });
+
+    const messageOf = (event: { readonly payload: Record<string, unknown> }) => {
+      const message = event.payload['message'];
+      return typeof message === 'string' ? message : '';
+    };
+    const logs = of('plugin/log').filter((event) => messageOf(event).includes('暂停先排队'));
+    expect(logs).toHaveLength(1);
+    expect(logs[0]?.payload['level']).toBe('info');
+    expect(messageOf(logs[0]!)).toContain('a');
+    expect(messageOf(logs[0]!)).toContain('s-a');
+    await driver.dispose();
+  });
+
   it('空 kill-parent 不回落 active，也不杀任何进程', async () => {
     const { driver, jobs } = harness();
     await driver.handle({ op: 'start', memberId: 'a', sessionId: 's-a' });
