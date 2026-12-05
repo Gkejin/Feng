@@ -3,6 +3,10 @@ import type { CleanupSession } from './session';
 
 const CLI_LABEL: Readonly<Record<string, string>> = { 风: '风', marvis: 'Marvis' };
 
+function cliLabel(row: CleanupSession): string {
+  return CLI_LABEL[row.cli.trim().toLowerCase()] ?? row.cli;
+}
+
 function pad2(value: number): string {
   return String(value).padStart(2, '0');
 }
@@ -23,9 +27,9 @@ function formatWhen(row: CleanupSession): string {
     : pad2(at.getMonth() + 1) + '-' + pad2(at.getDate()) + ' ' + clock;
 }
 
-/** 大小只写 KB / MB；0 字节写「空」。 */
+/** 大小只写 KB / MB；0 字节写「0 KB」，单写「空」挨着时间像没读到。 */
 function formatSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '空';
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
   if (bytes < 1024 * 1024) return Math.max(1, Math.round(bytes / 1024)) + ' KB';
   return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
 }
@@ -60,12 +64,17 @@ export function SessionCleanupPanel() {
             disabled={selected === 0 || state.cleaning}
             onClick={() => void cleanSelected(state.selected)}
           >
-            清理选中的 {selected} 条
+            {state.cleaning
+              ? '正在清理…'
+              : selected === 0
+                ? '清理选中的'
+                : `清理选中的 ${selected} 条`}
           </button>
         </div>
       </div>
       <p className="s04-note">
-        只列风和 Marvis 干活留下的对话，别的对话不列也不碰；清掉的对话进回收站。
+        只列风和 Marvis
+        干活留下的对话，别的对话不列也不碰；清理掉的对话移到电脑的回收站，误删了能从那里还原。
       </p>
       <div className="settings-group-fields">
         {state.sessions.map((row) => (
@@ -79,12 +88,12 @@ export function SessionCleanupPanel() {
                 type="checkbox"
                 checked={state.selected.includes(row.id)}
                 onChange={() => toggleSelected(row.id)}
-                aria-label={'选中对话 ' + row.id}
+                aria-label={`选中「${cliLabel(row)}」${formatWhen(row)} 的对话（${formatSize(row.bytes)}）`}
               />
               <span className="s04-row-body">
                 <span className="s04-row-line">
                   <span className="s04-row-name" data-testid="s04-session-cli">
-                    {CLI_LABEL[row.cli.trim().toLowerCase()] ?? row.cli}
+                    {cliLabel(row)}
                   </span>
                   <span className="s04-row-time" data-testid="s04-session-time">
                     {formatWhen(row)}
@@ -93,7 +102,6 @@ export function SessionCleanupPanel() {
                     {formatSize(row.bytes)}
                   </span>
                 </span>
-                <span className="s04-row-id">{row.id}</span>
               </span>
             </label>
           </div>
@@ -106,18 +114,23 @@ export function SessionCleanupPanel() {
       ) : null}
       {state.lastDeleted.length > 0 ? (
         <p className="s04-done" role="status" data-testid="s04-cleaned">
-          清掉 {state.lastDeleted.length} 条，进了回收站
+          清理了 {state.lastDeleted.length} 条，移到了电脑的回收站，误删了能从那里还原
         </p>
       ) : null}
       {state.lastKept.length > 0 ? (
         <div className="s04-kept" data-testid="s04-kept">
-          <p>留着 {state.lastKept.length} 条没清：</p>
+          <p>有 {state.lastKept.length} 条按清理规则留下了：</p>
           <ul>
-            {state.lastKept.map((row) => (
-              <li key={row.id}>
-                {row.id}：{row.reason}
-              </li>
-            ))}
+            {state.lastKept.map((kept) => {
+              const row = state.sessions.find((item) => item.id === kept.id);
+              const label =
+                row === undefined ? '一条对话' : `「${cliLabel(row)}」${formatWhen(row)} 的对话`;
+              return (
+                <li key={kept.id}>
+                  {label}：{kept.reason}
+                </li>
+              );
+            })}
           </ul>
         </div>
       ) : null}

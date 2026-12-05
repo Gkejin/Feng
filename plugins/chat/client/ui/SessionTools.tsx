@@ -23,7 +23,7 @@ export function AsideButton({ sessionId }: { sessionId: string }) {
         setAsideOpen(false);
       }
     } catch (failure: unknown) {
-      setError(`没问出去：${messageOf(failure)}`);
+      setError(`没能分出新对话去问：${messageOf(failure)}。问题还在框里，再发一次试试`);
     } finally {
       setBusy(false);
     }

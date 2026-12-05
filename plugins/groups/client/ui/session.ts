@@ -282,9 +282,9 @@ export function startGroups(host: PluginHost): Disposer {
       const text = question.trim();
       const data = store.getState();
       if (text === '' || data.activeGroupId === '') return false;
-      // 标题取问题的第一行：左栏一眼看得出这是旁问，问的什么。
+      // 标题就是问题的第一行：左栏一眼看得出问的什么；从哪分出来的由对话头那行说。
       const first = text.split(/\r?\n/u)[0] ?? text;
-      const title = '旁问：' + (first.length > 24 ? first.slice(0, 24) + '…' : first);
+      const title = first.length > 24 ? first.slice(0, 24) + '…' : first;
       const id = newId('s');
       await command({ op: 'forkSession', id, sessionId, title });
       openSession(id);
@@ -342,8 +342,8 @@ export function startGroups(host: PluginHost): Disposer {
     run: () => startNewSession(),
   });
   host.commands.register('groups.restoreCurrent', {
-    label: '回到上次的对话',
-    keywords: ['恢复', '返回'],
+    label: '恢复正在看的已归档对话',
+    keywords: ['恢复', '取消归档', '归档'],
     run: () => {
       const id = shownSessionId(store.getState());
       if (id !== '') {
@@ -391,7 +391,9 @@ export async function jumpToSession(sessionId: string): Promise<boolean> {
   if (session === undefined) {
     live().host.log.error('这个对话不在了', { sessionId });
     void command({ op: 'state' }).catch(() => undefined);
-    ui.getState().showSessionNotice('这个对话不在了');
+    ui.getState().showSessionNotice(
+      '没能打开这个对话：找不到它，可能已经彻底删除。在左边列表里选别的对话',
+    );
     return false;
   }
   if (session.groupId !== data.activeGroupId) {

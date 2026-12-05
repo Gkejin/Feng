@@ -56,7 +56,7 @@ function NewGroupDialog({ open, onClose }: { open: boolean; onClose: () => void 
               <input
                 className="field-input"
                 value={name}
-                placeholder="比如：文档站重构"
+                placeholder="比如：网店上新"
                 onChange={(event) => setName(event.target.value)}
               />
             </label>
@@ -116,7 +116,7 @@ function NewGroupDialog({ open, onClose }: { open: boolean; onClose: () => void 
                 aria-disabled={blocked !== '' || busy}
                 aria-describedby={blocked === '' ? undefined : 'new-group-blocked'}
               >
-                新建小组
+                {busy ? '正在新建…' : '新建小组'}
               </button>
             </div>
           </form>
@@ -168,7 +168,7 @@ function GroupSettingsDialog({ open, onClose }: { open: boolean; onClose: () => 
                     {sealText(member.label)}
                   </span>
                   <span className="person-name">{member.label}</span>
-                  <em>@{member.id}</em>
+                  <em title="在输入框里打 @ 点它，消息里会写成这样">@{member.id}</em>
                 </li>
               ))}
             </ul>

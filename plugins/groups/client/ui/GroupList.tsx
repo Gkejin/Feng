@@ -287,7 +287,9 @@ export function GroupList() {
   }
 
   function doEmptyTrash(count: number): void {
-    if (!window.confirm(`清空最近删除的 ${count} 个对话？连同消息一起删，删了找不回。`)) return;
+    if (!window.confirm(`清空「最近删除」里的 ${count} 个对话？连同消息一起删，删了找不回。`)) {
+      return;
+    }
     void emptyTrash().catch((error: unknown) => {
       setNotice({
         kind: 'error',
@@ -326,13 +328,18 @@ export function GroupList() {
             onOpenChange={(open) => setMenuFor(open ? session.id : null)}
           >
             <Popover.Trigger asChild>
-              <button type="button" className="icon-btn session-menu-btn" aria-label="对话菜单">
+              <button
+                type="button"
+                className="icon-btn session-menu-btn"
+                aria-label={`「${session.title}」的更多操作`}
+                title="更多操作"
+              >
                 <Icon name="list" small />
               </button>
             </Popover.Trigger>
             <Popover.Portal>
               <Popover.Content className="popover" side="right" align="start" sideOffset={4}>
-                <ul className="menu-list" aria-label="最近删除的对话操作">
+                <ul className="menu-list" aria-label={`「${session.title}」的操作`}>
                   <li>
                     <button type="button" onClick={() => doUntrash(session)}>
                       <Icon name="undo" small />
@@ -365,7 +372,7 @@ export function GroupList() {
           {isRenaming ? (
             <input
               className="session-rename"
-              aria-label="对话新名字"
+              aria-label={`给「${title}」起新名字`}
               maxLength={40}
               autoFocus
               value={renaming?.value ?? ''}
@@ -426,13 +433,18 @@ export function GroupList() {
                 />
               )}
               <Popover.Trigger asChild>
-                <button type="button" className="icon-btn session-menu-btn" aria-label="对话菜单">
+                <button
+                  type="button"
+                  className="icon-btn session-menu-btn"
+                  aria-label={`「${title}」的更多操作`}
+                  title="更多操作"
+                >
                   <Icon name="list" small />
                 </button>
               </Popover.Trigger>
               <Popover.Portal>
                 <Popover.Content className="popover" side="right" align="start" sideOffset={4}>
-                  <ul className="menu-list" aria-label="对话操作">
+                  <ul className="menu-list" aria-label={`「${title}」的操作`}>
                     <li>
                       <button type="button" onClick={() => startRename(session)}>
                         <Icon name="pencil" small />
@@ -475,13 +487,18 @@ export function GroupList() {
                 />
               )}
               <Popover.Trigger asChild>
-                <button type="button" className="icon-btn session-menu-btn" aria-label="对话菜单">
+                <button
+                  type="button"
+                  className="icon-btn session-menu-btn"
+                  aria-label={`「${title}」的更多操作`}
+                  title="更多操作"
+                >
                   <Icon name="list" small />
                 </button>
               </Popover.Trigger>
               <Popover.Portal>
                 <Popover.Content className="popover" side="right" align="start" sideOffset={4}>
-                  <ul className="menu-list" aria-label="对话操作">
+                  <ul className="menu-list" aria-label={`「${title}」的操作`}>
                     <li>
                       <button type="button" onClick={() => doRestore(session)}>
                         <Icon name="undo" small />
@@ -530,16 +547,23 @@ export function GroupList() {
       {!searching && (
         <div className="side-sec">
           <span>帮手小组</span>
-          <button type="button" className="side-add" onClick={() => openDialog('new')}>
+          <button
+            type="button"
+            className="side-add"
+            aria-label="新建帮手小组"
+            onClick={() => openDialog('new')}
+          >
             <Icon name="plus" small />
             新建
           </button>
         </div>
       )}
       {data.ready && data.groups.length === 0 && !searching && (
-        <p className="side-empty">还没有帮手小组</p>
+        <p className="side-empty">还没有帮手小组，点上面的「新建」建一个</p>
       )}
-      {nothingFound && <p className="side-empty">没找到含「{needle}」的帮手小组、对话或消息</p>}
+      {nothingFound && (
+        <p className="side-empty">没找到含「{needle}」的帮手小组、对话或消息，换个词试试</p>
+      )}
 
       {searching ? (
         <>
@@ -643,7 +667,7 @@ export function GroupList() {
                   >
                     <span className="group-name">{group.name}</span>
                     {pending > 0 ? (
-                      <span className="group-badge is-hot">{pending} 件待批</span>
+                      <span className="group-badge is-hot">{pending} 件等你批准</span>
                     ) : replying > 0 ? (
                       <span className="group-badge is-live">在回话</span>
                     ) : (
@@ -654,7 +678,7 @@ export function GroupList() {
                     </span>
                   </button>
                   {group.id === active?.id && (
-                    <ul className="session-list" aria-label={`${active.name}的对话`}>
+                    <ul className="session-list" aria-label={`「${active.name}」的对话`}>
                       {data.newSessionPending && (
                         <li>
                           <div className="session-item is-new" aria-current="true">
@@ -672,7 +696,7 @@ export function GroupList() {
                             className="link-btn more-sessions"
                             onClick={() => setExpanded(true)}
                           >
-                            还有 {liveSessions.length - 5} 个对话
+                            展开其余 {liveSessions.length - 5} 个对话
                           </button>
                         </li>
                       )}
@@ -681,6 +705,7 @@ export function GroupList() {
                           <button
                             type="button"
                             className="link-btn more-sessions"
+                            aria-label="收起，只留最近 5 个对话"
                             onClick={() => setExpanded(false)}
                           >
                             收起
@@ -692,13 +717,14 @@ export function GroupList() {
                           <button
                             type="button"
                             className="archived-toggle"
+                            aria-expanded={archivedOpen}
                             onClick={() => setArchivedOpen(!archivedOpen)}
                           >
                             已归档 {archivedSessions.length} 个
                             <Icon name={archivedOpen ? 'chevronDown' : 'chevronRight'} small />
                           </button>
                           {archivedOpen && (
-                            <ul className="session-list is-archived">
+                            <ul className="session-list is-archived" aria-label="已归档的对话">
                               {archivedSessions.map((session) => sessionRow(session, true))}
                             </ul>
                           )}
@@ -709,6 +735,7 @@ export function GroupList() {
                           <button
                             type="button"
                             className="archived-toggle"
+                            aria-expanded={trashOpen}
                             onClick={() => setTrashOpen(!trashOpen)}
                           >
                             最近删除 {trashedSessions.length} 个
@@ -784,7 +811,7 @@ export function GroupList() {
               <div className="side-sec">
                 <span>小组成员</span>
               </div>
-              <ul className="person-list" aria-label={`${active.name}的成员`}>
+              <ul className="person-list" aria-label={`「${active.name}」的成员`}>
                 {active.members.map((member) => {
                   const look = lookOf(member.id);
                   const isPaused = paused[member.id] !== undefined;

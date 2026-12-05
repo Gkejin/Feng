@@ -82,7 +82,7 @@ async function copyText(
     if (copiedTimer !== null) clearTimeout(copiedTimer);
     copiedTimer = setTimeout(() => patch({ copied: '' }), 3000);
   } catch (error) {
-    patch({ error: `没复制上：${messageOf(error)}。${fallback}` });
+    patch({ error: `没能复制：${messageOf(error)}。${fallback}` });
   }
 }
 

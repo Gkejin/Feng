@@ -511,7 +511,7 @@ export function UserRow({
             },
             onFork: () => {
               ws.fork(entry.item.sessionId, entry.item.id).catch((error: unknown) => {
-                showNotice('error', `没分出去：${messageOf(error)}`);
+                showNotice('error', `没能从这句分出新对话：${messageOf(error)}。再点一次试试`);
               });
             },
           }}
