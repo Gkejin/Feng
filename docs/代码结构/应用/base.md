@@ -302,7 +302,7 @@
 | --- | --- | --- |
 | `PluginRouteOptions` | 接口 |  |
 | `resolvePluginClientFile(pluginsDir, pathname, options)` | 函数 |  |
-| `pluginCatalog(manifests)` | 函数 | 列出全部插件（不按界面过滤），并算出它们硬依赖的别的插件：requires 每项写成「插件编号:服务名」，冒号前是某个插件的编号、那个插件的 provides 含冒号后的服务名，才算依赖它；optional 不算。 |
+| `pluginCatalog(manifests)` | 函数 | 列出全部插件（不按界面过滤），并算出它们硬依赖的别的插件：requires 每项写成「插件编号:服务名」，冒号前是某个插件的编号、那个插件的 provides 含冒号后的服务名，才算依赖它；optional 不算。清单写了 summary 就带上一句说明，没写就没有 summary 这个键。 |
 | `pluginClientEntries(manifests)` | 函数 |  |
 
 ### `src/rate-limit.ts`
@@ -385,7 +385,7 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `SAFE_MODE_PLUGIN_IDS` | 常量 | 安全模式只装这四号插件：设置、界面框架、体检、管家。界面壳与内核靠它们才能起得来；其余插件文件都留在磁盘上，只是不装载（VS Code --disable-extensions 的做法）。 |
+| `SAFE_MODE_PLUGIN_IDS` | 常量 | 安全模式只装这四号插件：设置、基础界面、体检、管家。界面壳与内核靠它们才能起得来；其余插件文件都留在磁盘上，只是不装载（VS Code --disable-extensions 的做法）。 |
 | `LAST_GOOD_CONFIG_FILE_NAME` | 常量 | 「上次可用配置」落在数据目录下的这个文件名里。 |
 | `LAST_GOOD_STABLE_MS` | 常量 | 握手成功后还要稳定跑满这么久才记「上次可用」；10 秒，单测注入更短的值。 |
 | `TEST_CRASH_EXIT_CODE` | 常量 | e2e 造崩：基座装完插件就按这个退出码退出，壳据此走降档。 |

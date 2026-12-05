@@ -956,7 +956,7 @@
 | `KnowledgePassagesResult` | 接口 |  |
 | `knowledgePassagesCommand(payload)` | 函数 |  |
 | `knowledgeRecommendCommand(payload)` | 函数 |  |
-| `requestMemoryDraft(text, label)` | 函数 | 往记忆管理送一段草稿：外壳监听这个事件，插件不直接读记忆页。 |
+| `requestMemoryDraft(text, label)` | 函数 | 往记忆管理送一段草稿：记忆插件接住就开记忆页、填进一条新便签，插件不直接读记忆页。返回有没有人接：记忆插件关着时没人接，调用方要自己告诉人怎么办。 |
 | `SessionExportResult` | 类型 |  |
 | `exportSession(sessionId)` | 函数 |  |
 | `worktreesCommand(payload)` | 函数 | 撤回中心要用工作副本、记忆两边的撤回引擎，对话组的恢复也走命令：两个引擎留在各自插件，只经这几条调。 |

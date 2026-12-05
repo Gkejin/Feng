@@ -151,6 +151,7 @@
 | `GEMINI_BRIDGE_PATH` | 常量 |  |
 | `REJECT_CLOSE_CODE` | 常量 |  |
 | `CONNECTED_FILE` | 常量 | 「连上过」标记落在插件私有数据目录；相对路径由 ctx.fs 按 dataDir 解析。 |
-| `extensionDirOf(dataDir, saveDir)` | 函数 | 扩展的稳定目录：跟着插件数据目录走（基座下发的 resources.dataDir 就是 设置/插件数据/gemini-bridge），便携版的数据跟着风走，扩展不落到 C 盘用户目录；没有数据目录时回落到口令旁边，和连接器同一口径。 |
-| `bootstrapPaths(extensionDir)` | 函数 | 引导文件（配对结果）的位置：落在扩展稳定目录的 src 下，不放在插件目录里—— 换版只替换「程序」，放在那儿的配对文件会被一起换掉，扩展就连不回来了。 |
+| `connectorEntryOf(pluginDir)` | 函数 | 设置页「给 AI 客户端接上连接器」那步要显示的入口：连接器程序的绝对路径。 |
+| `extensionDirOf(dataDir, saveDir)` | 函数 | 扩展稳定目录：跟着插件数据目录走；没有数据目录时回落到口令旁边，和连接器同一口径。 |
+| `bootstrapPaths(extensionDir)` | 函数 | 引导文件位置只留纯计算；写盘由连接器负责，风这边不再改写引导文件。 |
 | `default(ctx, resources)` | 函数 |  |

@@ -153,6 +153,7 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `commandTimeoutMs(command)` | 函数 | 按命令算该等多久：两处等回复的地方都用它，别各写一份。 |
+| `formatWaitDuration(ms)` | 函数 | 把等了几毫秒写成给人看的话：不满一分钟按秒写，满一分钟才按分钟写（30 秒别报成 1 分钟）。 |
 | `knowledgeFallback(command, error, direct)` | 函数 | 管道查知识库失败后的兜底：风没开时先直查本地笔记，直查也失败才抛原来的错。没给数据文件夹时也没有直查桥。 |
 | `defaultTaskMcpPipePath()` | 函数 | 连哪条管道：FENG_MCP_PIPE 最优先，其次照基座地址文件里记的实际管道，都没有才按数据文件夹算（兼容老版本）。没设 FENG_DATA_DIR 的外部脚本也能连上正在跑的风。 |
 | `connectPipeBridge(path, onclose, token)` | 函数 |  |
@@ -230,7 +231,9 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `parseSessionRegistry(text)` | 函数 |  |
 | `serializeSessionRegistry(registry)` | 函数 |  |
 | `sessionsToProbe(registry)` | 函数 | 登记里还没收口、又认不出 pid 的会话：这些只能靠成员插件说还活着。 |
-| `reconcileSessionRegistry(options)` | 函数 | 读登记 / 启动时对账：成员插件说会话不在了（sessionAlive 回 false），或任务中心说这件已验收、已作废（taskStatusOf 回终态），登记和 runningSessions 一起收 closed。只收口，不删条目：界面和名额看状态，不看有没有这一行。 |
+| `isFinishedTaskStatus(status)` | 函数 | 任务中心这些状态代表已交回、作废：登记对账和在跑表的孤儿行都照它收口。 |
+| `closeOrphanRunningSessions(options)` | 函数 | 在跑表里的孤儿行：不在登记里（这一行是本程序在跑表自己记的，成员那边没有它的档案）、还没收口、对应任务在任务中心已经收口（taskFinished 回 true，查不到这件也算），一并置 closed，不再一直占着名额。返回被关的会话编号。 taskFinished 由调用方注入：任务中心怎么查、哪些状态算结束由它定，这里不另开接口。 |
+| `reconcileSessionRegistry(options)` | 函数 |  |
 
 ### `state.mjs`
 

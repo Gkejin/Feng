@@ -237,14 +237,6 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `stableExtensionDir(pluginDataDir)` | 函数 | Chrome 加载的 Gemini 扩展放在哪儿：风的数据文件夹里（设置/插件数据/gemini-bridge/扩展），便携版的数据跟着风走，扩展不落到 C 盘用户目录；不在「程序」里。换版只替换「程序」，这里的扩展代码按新版刷新，配对文件（src/bootstrap.js）原样留着，扩展不用重装、也不会指回旧版写的端口。 |
 | `syncExtension(sourceDir, targetDir)` | 函数 | 把「程序」里那份扩展代码同步到稳定目录：只覆盖内容变了的同名文件，不删稳定目录里多出来的东西。返回刷新了几个文件。 |
 
-### `src/gemini-mcp.ts`
-
-任务中心 MCP 的 Gemini 命令由外壳转给 gemini-bridge：ask 排队拿编号，result 按编号取结果。一次命令只认带自己 requestId 的那条回执，别把上一次的旧状态当成这次的答案。
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `handleGeminiMcp(command, send)` | 函数 |  |
-
 ### `src/global-shortcut.ts`
 
 | 导出 | 种类 | 说明 |

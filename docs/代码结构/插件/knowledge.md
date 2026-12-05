@@ -41,7 +41,8 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `Passage` | 接口 | 资料库的问答：本机按问题找出最相关的几段原文，再交给管家按这几段回答。 |
+| `MEMORY_OFF` | 常量 | 「存进记忆」没人接：记忆管理插件关着。 |
+| `Passage` | 接口 |  |
 | `SemanticStatus` | 类型 |  |
 | `semanticNote(status)` | 函数 | 这次按意思找用没用上，一句话告诉用户。 |
 | `passageSource(passage)` | 函数 | 一段的出处写法：笔记标题、小标题、行号，回答里每句都按这个标。 |
@@ -65,7 +66,7 @@
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `useKnowledgeUi(selector)` | 函数 |  |
-| `startKnowledge(host)` | 函数 | 装上：登记「打开资料库」命令；左栏入口和命令面板都读这一条。 |
+| `startKnowledge(host)` | 函数 | 装上：登记「打开资料库」命令；左栏入口（写「资料库」）和命令面板都读这一条。 |
 
 ### `server/commands.mjs`
 
