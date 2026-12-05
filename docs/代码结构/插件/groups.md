@@ -251,6 +251,6 @@ M18 组播点名解析（纯函数）。
 | `markRunning(state, sessionId, memberIds)` | 函数 | 发出去一句记一笔：同一成员手上可能压着好几句（Ctrl+回车不排队，成员按到达顺序一句句回），回完或停下一句减一笔，减到 0 才算回完，排着的话这时才接着发。 |
 | `applyMemberUpdate(state, input, now)` | 函数 | 归并一条 member/update，返回新建或改动的条目；不该进时间线的返回 null。群会话编号取 conversationId，没有时退回 ACP 会话号（不经群聊发起的老路子）。 |
 | `finishMemberTurn(state, input)` | 函数 | 成员这一轮完成或停下：它在这个会话里还在长的条目定稿，并从「在回话」里拿掉。 |
-| `recipientsFor(state, input)` | 函数 | 收件人：先看点名；没点名用调用方给的；再没有就接着找这个会话里上一个回话的成员，最后是群里第一个成员。 |
+| `recipientsFor(state, input)` | 函数 | 收件人：点名 → 调用方给的 → 分工规则的默认成员（在岗）→ 上一个回话的 → 群里第一个成员。 |
 | `sendMessage(state, input, now)` | 函数 | 用户在输入框发一句话：没有会话就按这句话新开一个；记下用户这条，算出发给谁。返回 null 表示没有可发的正文或没有收件人，调用方据此提示，不发命令。 |
 | `approvalItem(state, approvalId)` | 函数 | 审批卡对应的那次工具调用：拒绝时把理由发回给提这件事的成员要用。 |

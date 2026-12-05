@@ -118,7 +118,6 @@
 | `extractCitations(text, options)` | 函数 | M19：只认 `[记忆:块编号]`、可选 `#L行` / `#L起-止`；坏标号原样留在正文里。 |
 | `projectUpdate(state, update, options)` | 函数 | 七类事件到执行条数据的整理。每类产出一条形状稳定的 bar： { kind, title, body, raw, collapsed, determinacy }。 |
 | `groupedBars(state)` | 函数 | 七类整理后每类都能在状态里找到对应 bar（验收用）。 |
-| `buildRestoreMenu(checkpoints)` | 函数 | 检查点还原菜单数据：三种模式，每种带 id 与文案，供前端直接渲染。 |
 | `setDeterminacy(state, level, summary)` | 函数 | 三档确定性标记 + 摘要口径：「拿不准」只说事实，不写界面上没有的确认动作。 |
 | `clearDeterminacy(state)` | 函数 | 等批准、等回答、停下了：这一轮还没有交回结果，标记清掉，不把「在等」说成「拿不准」。 |
 | `editResend(state, stepId, newText)` | 函数 | 编辑重发：记录一条“改后重发”，把原文与改文都留在步骤里。 |

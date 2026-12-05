@@ -23,19 +23,6 @@
 
 ## 文件
 
-### `checkpoint.ts`
-
-A1 检查点：每轮提示前留一份可回退的代码与对话快照。
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `CheckpointMode` | 类型 | A1 检查点：每轮提示前留一份可回退的代码与对话快照。 |
-| `ConversationTurn` | 接口 |  |
-| `CheckpointState` | 接口 |  |
-| `CheckpointRecord` | 接口 |  |
-| `createCheckpoint(state, mode, id)` | 函数 |  |
-| `applyCheckpoint(checkpoint, current, requestedMode)` | 函数 |  |
-
 ### `client/index.mjs`
 
 | 导出 | 种类 | 说明 |
