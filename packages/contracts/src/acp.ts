@@ -5,8 +5,6 @@ export const MEMBER_UPDATE_EVENT = 'member/update';
 export const MEMBER_ATTENTION_EVENT = 'member/attention';
 export const USAGE_UPDATED_EVENT = 'usage/updated';
 export const CONTEXT_COMPACTED_EVENT = 'context/compacted';
-export const CHECKPOINT_CREATED_EVENT = 'checkpoint/created';
-export const CHECKPOINT_RESTORED_EVENT = 'checkpoint/restored';
 export const ACP_STATE_EVENT = 'acp/state';
 export const ACP_TRAFFIC_EVENT = 'acp/traffic';
 
@@ -16,8 +14,6 @@ export type MemberUpdateKind =
 export type MemberAttentionReason = 'completed' | 'waiting_approval' | 'waiting_answer' | 'aborted';
 
 export type AcpSessionStatus = 'running' | 'closed';
-
-export type CheckpointMode = 'code' | 'conversation' | 'both';
 
 /**
  * conversationId 是应用里的群会话编号：群聊里一句话发给某个成员时，驱动按「会话 + 成员」开一条
@@ -81,31 +77,9 @@ export interface AcpMcpServerView {
 export interface AcpStateView {
   readonly sessionId: string;
   readonly round: number;
-  readonly code?: string;
   readonly conversation: readonly { readonly role: string; readonly text: string }[];
   /** 只暴露工具服务的名字与启动形状；环境变量的值不进事件、不进日志。 */
   readonly mcpServers?: readonly AcpMcpServerView[];
-}
-
-export interface CheckpointCreatedEvent {
-  readonly type: typeof CHECKPOINT_CREATED_EVENT;
-  readonly pluginId: string;
-  readonly memberId: string;
-  readonly sessionId: string;
-  readonly id: string;
-  readonly round: number;
-  readonly state: AcpStateView;
-}
-
-export interface CheckpointRestoredEvent {
-  readonly type: typeof CHECKPOINT_RESTORED_EVENT;
-  readonly pluginId: string;
-  readonly memberId: string;
-  readonly sessionId: string;
-  readonly id: string;
-  readonly round: number;
-  readonly mode: CheckpointMode;
-  readonly state: AcpStateView;
 }
 
 export interface AcpStateEvent {
@@ -151,8 +125,6 @@ export type AcpEvent =
   | MemberAttentionEvent
   | UsageUpdatedEvent
   | ContextCompactedEvent
-  | CheckpointCreatedEvent
-  | CheckpointRestoredEvent
   | AcpStateEvent
   | AcpTrafficEvent;
 
@@ -161,8 +133,6 @@ export const ACP_EVENT_NAMES: readonly string[] = [
   MEMBER_ATTENTION_EVENT,
   USAGE_UPDATED_EVENT,
   CONTEXT_COMPACTED_EVENT,
-  CHECKPOINT_CREATED_EVENT,
-  CHECKPOINT_RESTORED_EVENT,
   ACP_STATE_EVENT,
   ACP_TRAFFIC_EVENT,
 ];
@@ -330,29 +300,6 @@ export function parseAcpEvent(value: unknown): AcpEvent | null {
       status: value['status'],
       summary: value['summary'],
     };
-  }
-  const modes: readonly CheckpointMode[] = ['code', 'conversation', 'both'];
-  if (type === CHECKPOINT_CREATED_EVENT || type === CHECKPOINT_RESTORED_EVENT) {
-    if (
-      !isNonEmptyString(value['id']) ||
-      !isNonNegativeInteger(value['round']) ||
-      !isState(value['state'])
-    ) {
-      return null;
-    }
-    const shared = {
-      ...common,
-      id: value['id'],
-      round: value['round'],
-      state: value['state'],
-    };
-    if (type === CHECKPOINT_CREATED_EVENT) {
-      return { type: CHECKPOINT_CREATED_EVENT, ...shared };
-    }
-    if (!modes.includes(value['mode'] as CheckpointMode)) {
-      return null;
-    }
-    return { type: CHECKPOINT_RESTORED_EVENT, ...shared, mode: value['mode'] as CheckpointMode };
   }
   if (type === ACP_STATE_EVENT) {
     if (!isState(value['state'])) {

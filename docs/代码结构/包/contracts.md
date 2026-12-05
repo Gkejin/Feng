@@ -19,22 +19,17 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `MEMBER_ATTENTION_EVENT` | 常量 |  |
 | `USAGE_UPDATED_EVENT` | 常量 |  |
 | `CONTEXT_COMPACTED_EVENT` | 常量 |  |
-| `CHECKPOINT_CREATED_EVENT` | 常量 |  |
-| `CHECKPOINT_RESTORED_EVENT` | 常量 |  |
 | `ACP_STATE_EVENT` | 常量 |  |
 | `ACP_TRAFFIC_EVENT` | 常量 |  |
 | `MemberUpdateKind` | 类型 |  |
 | `MemberAttentionReason` | 类型 |  |
 | `AcpSessionStatus` | 类型 |  |
-| `CheckpointMode` | 类型 |  |
 | `MemberUpdateEvent` | 接口 | conversationId 是应用里的群会话编号：群聊里一句话发给某个成员时，驱动按「会话 + 成员」开一条 ACP 会话，回来的事件都带上它，群服务据此把回复落回发话的那个会话。不经群聊发起的事件不带。 |
 | `MemberAttentionEvent` | 接口 |  |
 | `UsageUpdatedEvent` | 接口 |  |
 | `ContextCompactedEvent` | 接口 |  |
 | `AcpMcpServerView` | 接口 |  |
 | `AcpStateView` | 接口 |  |
-| `CheckpointCreatedEvent` | 接口 |  |
-| `CheckpointRestoredEvent` | 接口 |  |
 | `AcpStateEvent` | 接口 |  |
 | `AcpTrafficDirection` | 类型 |  |
 | `AcpTrafficKind` | 类型 |  |

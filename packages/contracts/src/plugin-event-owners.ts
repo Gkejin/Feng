@@ -71,8 +71,6 @@ export const BASE_PLUGIN_EVENT_OWNERS: Readonly<Record<string, readonly string[]
   'member/attention': ['acp-driver', 'member-marvis'],
   'usage/updated': ['acp-driver'],
   'context/compacted': ['acp-driver'],
-  'checkpoint/created': ['acp-driver'],
-  'checkpoint/restored': ['acp-driver'],
   'acp/state': ['acp-driver', 'member-marvis'],
   'acp/traffic': ['acp-driver'],
 };
