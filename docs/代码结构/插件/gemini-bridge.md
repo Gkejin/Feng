@@ -103,7 +103,11 @@
 | `TOKEN_BYTES` | 常量 |  |
 | `NOT_CONNECTED_ERROR` | 常量 |  |
 | `SOURCE_EXTENSION_DIR` | 常量 | 插件自带的扩展代码：同步到稳定目录的源头，换版后由它刷新。 |
-| `DEFAULT_SAVE_DIR` | 常量 | 没有风时口令和落盘的默认位置：单独跑连接器的人还照老地方用。 |
+| `CONNECTOR_VERSION` | 常量 | 连接器版本：和 connector/client.mjs 对 MCP 报的版本一致；状态帧据此认出旧连接器。 |
+| `DEFAULT_SAVE_DIR` | 常量 | 找不到风的数据文件夹时，口令和落盘才回老地方。 |
+| `PACKAGED_DATA_ROOT_NAME` | 常量 | 打包后数据文件夹名，和 apps/shell/src/data-root.ts 同一套。 |
+| `DEV_DATA_ROOT_NAME` | 常量 | 开发时数据文件夹名，和 apps/shell/src/data-root.ts 同一套。 |
+| `PROGRAM_DIR_NAME` | 常量 | 便携版「程序」文件夹名，和 apps/shell/src/portable-layout.ts 同一套。 |
 | `DATA_SETTINGS_DIR_NAME` | 常量 | 风的数据文件夹下面的「设置」：和 apps/shell/src/data-root.ts 同一布局。 |
 | `DATA_PLUGIN_DIR_NAME` | 常量 | 「设置」下面的「插件数据」，再下面按插件编号分一层。 |
 | `EXTENSION_SUBDIR_NAME` | 常量 | 插件数据里放扩展的那一层：<数据>/设置/插件数据/gemini-bridge/扩展。 |
@@ -112,6 +116,9 @@
 | `dataFolderExtensionDir(dataFolder)` | 函数 | 扩展的稳定目录：在风的数据文件夹里，Chrome 加载这一份，配对文件（src/bootstrap.js）也落在这儿。便携版的数据跟着风走，扩展就不落到 C 盘用户目录；换版只换「程序」，碰不到它。 |
 | `extensionHomeDir(saveDir)` | 函数 | 没有风的数据文件夹时的回落：扩展跟口令放同一处。 |
 | `dataFolderFromEnv(env)` | 函数 | 风的数据文件夹：风拉起连接器时随环境带下来；单独跑连接器时没有。 |
+| `dataFolderSaveDir(dataFolder)` | 函数 | 风的数据文件夹下面、这个插件自己的数据层：口令、配对、回答都落这里。 |
+| `findDataFolder(env, options)` | 函数 | 照风找数据文件夹的同一办法补上没带 FENG_DATA_DIR 的那一路：打包后 exe 在「程序」里，数据在上一级的 数据\；平铺版在 exe 旁边的 数据\；开发时在仓库根目录下的 运行数据\（仓库根由连接器自身位置推）。都找不到才回 undefined。 options 只给单测注入，运行时用当前的 exe 和连接器位置。 |
+| `defaultSaveDir(env, options)` | 函数 | 默认口令/落盘目录：先找风的数据文件夹，找不到才用 Documents\Gemini。 |
 | `parseConfig(argv, env)` | 函数 |  |
 | `tokenPath(saveDir)` | 函数 |  |
 | `loadOrCreateToken(saveDir)` | 函数 |  |
@@ -152,6 +159,6 @@
 | `REJECT_CLOSE_CODE` | 常量 |  |
 | `CONNECTED_FILE` | 常量 | 「连上过」标记落在插件私有数据目录；相对路径由 ctx.fs 按 dataDir 解析。 |
 | `connectorEntryOf(pluginDir)` | 函数 | 设置页「给 AI 客户端接上连接器」那步要显示的入口：连接器程序的绝对路径。 |
-| `extensionDirOf(dataDir, saveDir)` | 函数 | 扩展稳定目录：跟着插件数据目录走；没有数据目录时回落到口令旁边，和连接器同一口径。 |
+| `extensionDirOf(dataFolder, saveDir)` | 函数 | 扩展稳定目录：dataFolder 是风的数据文件夹；找不到时回落到口令旁边，和连接器同一口径。 |
 | `bootstrapPaths(extensionDir)` | 函数 | 引导文件位置只留纯计算；写盘由连接器负责，风这边不再改写引导文件。 |
 | `default(ctx, resources)` | 函数 |  |

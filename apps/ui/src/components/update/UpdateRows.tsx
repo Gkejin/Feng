@@ -45,32 +45,35 @@ export function UpdateRows({ fallbackVersion, mode, onEditSource }: UpdateRowsPr
     );
   const built = buildTime(state.currentBuiltAt);
   const idleText =
-    mode === 'manual' ? '手动更新：要查新版就点「检查更新」' : '还没查过，打开风半分钟后会自己查';
-  const text = state.message !== '' ? state.message : state.canUpdate ? idleText : '';
+    mode === 'manual' ? '不自动查新版，要查就点「检查更新」' : '还没查过，打开风半分钟后会自己查';
+  // 没填更新来源时更新程序不说话：这行照样说清查不了、去哪填，不留空。
+  const noSourceText =
+    state.source === '' ? '还没填更新来源，查不了新版：在「更新来源」那行点「改」填好' : '';
+  const text = state.message !== '' ? state.message : state.canUpdate ? idleText : noSourceText;
   const progress =
     state.phase === 'downloading' && state.totalBytes > 0
       ? `${megabytes(state.receivedBytes)} / ${megabytes(state.totalBytes)}`
       : '';
   // 「更新」这一行先说哪件：更新程序在下载、换版、已备好时说它的；
-  // 风在做新版、没做成，或做好了正在备时，说做新版这一段。
+  // 风在做新版，或做好了正在查时，说做新版这一段。没做成不占这行，写在行下面，检查更新照常能用。
   const updaterFirst =
     state.phase === 'downloading' || state.phase === 'applying' || state.phase === 'staged';
   const selfStage =
     release === null || updaterFirst
       ? null
-      : release.status === 'running' || release.status === 'failed'
-        ? release.status
+      : release.status === 'running'
+        ? 'running'
         : release.status === 'done' &&
             release.version !== state.currentVersion &&
             (!state.canUpdate || state.phase === 'checking')
           ? 'done'
           : null;
+  const failed = release !== null && release.status === 'failed' ? release : null;
   const lineText =
     release !== null && selfStage !== null
       ? selfReleaseText(release, Date.now(), state.canUpdate)
       : text;
-  const lineTone =
-    selfStage === 'failed' || (selfStage === null && state.phase === 'error') ? 'error' : undefined;
+  const lineTone = selfStage === null && state.phase === 'error' ? 'error' : undefined;
 
   const loadChoices = (): void => {
     setListing('正在列…');
@@ -98,7 +101,7 @@ export function UpdateRows({ fallbackVersion, mode, onEditSource }: UpdateRowsPr
       <div
         className="settings-about-row"
         data-settings-key="about.update"
-        data-self-release={selfStage ?? undefined}
+        data-self-release={selfStage ?? (failed === null ? undefined : 'failed')}
       >
         <dt>更新</dt>
         <dd className="settings-update">
@@ -114,32 +117,8 @@ export function UpdateRows({ fallbackVersion, mode, onEditSource }: UpdateRowsPr
                 <span className="settings-update-muted"> {progress}</span>
               )}
             </span>
-            {selfStage === 'failed' && release !== null ? (
-              <>
-                <button
-                  type="button"
-                  className="link-btn"
-                  data-testid="settings-self-release-log"
-                  disabled={release.logFile === ''}
-                  onClick={actions.openLog}
-                >
-                  看日志
-                </button>
-                <button
-                  type="button"
-                  className="link-btn"
-                  data-testid="settings-self-release-retry"
-                  disabled={actions.retrying}
-                  onClick={actions.retry}
-                >
-                  再做一次
-                </button>
-              </>
-            ) : null}
-            {/* 风在做新版、做好了正在备时不给更新的按钮：这时候只有一件事在进行。 */}
-            {!state.canUpdate ||
-            selfStage === 'running' ||
-            selfStage === 'done' ? null : state.phase === 'staged' ? (
+            {/* 风在做新版、做好了正在查时不给更新的按钮：这时候只有一件事在进行。 */}
+            {!state.canUpdate || selfStage !== null ? null : state.phase === 'staged' ? (
               <button
                 type="button"
                 className="btn btn-primary"
@@ -169,6 +148,38 @@ export function UpdateRows({ fallbackVersion, mode, onEditSource }: UpdateRowsPr
               </button>
             )}
           </span>
+          {failed === null ? null : (
+            <span className="settings-update-line">
+              <span
+                className="settings-update-text"
+                data-tone="error"
+                role="status"
+                data-testid="settings-self-release-failed"
+              >
+                {selfReleaseText(failed, Date.now(), state.canUpdate)}
+              </span>
+              {/* 没有日志就不摆「看日志」：那句话也只叫人点「再做一次」。 */}
+              {failed.logFile === '' ? null : (
+                <button
+                  type="button"
+                  className="link-btn"
+                  data-testid="settings-self-release-log"
+                  onClick={actions.openLog}
+                >
+                  看日志
+                </button>
+              )}
+              <button
+                type="button"
+                className="link-btn"
+                data-testid="settings-self-release-retry"
+                disabled={actions.retrying}
+                onClick={actions.retry}
+              >
+                再做一次
+              </button>
+            </span>
+          )}
           {actions.problem === '' ? null : (
             <span className="settings-update-text" data-tone="error" role="alert">
               {actions.problem}

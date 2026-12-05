@@ -1,6 +1,7 @@
 /**
- * 风改了自己的代码后做新版：先跑检查再打包，做好的新版由更新程序备好、点「重启完成更新」换上。
- * 不单占一行：做新版是更新的前一段，写在「关于与更新」的「更新」那行里（UpdateRows）。
+ * 风改了自己的代码后做新版：先跑检查再做安装包，做好的新版由更新程序备好、点「重启完成更新」换上。
+ * 不单占一行：在做、做好了写在「关于与更新」的「更新」那行里（UpdateRows）；
+ * 没做成写在那行下面，不占住那行，检查更新照常能用。
  */
 import { useEffect, useState } from 'react';
 import { isSelfReleaseView, type SelfReleaseView } from '@feng/contracts';
@@ -36,26 +37,32 @@ export function useSelfRelease(): SelfReleaseView | null {
 }
 
 /**
- * 做新版这一段在「更新」那行写的话：在做、做好了、没做成各一句。
- * 做好了以后更新程序接手；没填更新来源时装不上，要说清去哪填。
+ * 做新版这一段写的话：在做、做好了、没做成各一句。
+ * 做好了以后更新程序接手去查；没填更新来源时装不上，说清去哪填，填好后那行会自己去查。
+ * 没做成的原因由后台用日常话写好（如「类型检查没过」），这里只接时间、安抚和下一步。
  */
 export function selfReleaseText(view: SelfReleaseView, now = Date.now(), canUpdate = true): string {
   if (view.status === 'running') {
-    const again = view.queued ? '；做完还会再做一次，把刚才的新改动也带上' : '';
-    return `风改进了自己，正在做成新版：先跑一遍检查再打包，${clock(view.startedAt, now)} 开始，一般十几分钟${again}`;
+    const head = `风改进了自己，正在做新版（${clock(view.startedAt, now)} 开始，一般要十几分钟，这期间照常用）`;
+    return view.queued
+      ? `${head}；刚才又有新改动，这版做完会再做一版把它们带上`
+      : `${head}，做好后这里会提示换上`;
   }
   if (view.status === 'done') {
     return canUpdate
-      ? `风做好了新版 ${view.version}（${clock(view.finishedAt, now)}），正在备好…`
-      : `风做好了新版 ${view.version}，但还没填更新来源，装不上：先到下面「更新来源」填好，再点「检查更新」`;
+      ? `风做好了新版 ${view.version}（${clock(view.finishedAt, now)}），正在查更新…`
+      : `风做好了新版 ${view.version}，但还没填更新来源，装不上：在「更新来源」那行点「改」填好，填好后会自己查到它`;
   }
+  const reason = view.failedStep.replace(/[。\s]+$/u, '');
   // 下一步跟着按钮说：有日志才叫人去看日志
-  const next =
-    view.logFile === '' ? '点「再做一次」重新做' : '点「看日志」看原因，或点「再做一次」';
-  return `风改进了自己，但没能做成新版：卡在「${view.failedStep}」（${clock(view.finishedAt, now)}）。${next}`;
+  const next = view.logFile === '' ? '点「再做一次」重做' : '点「看日志」看原因，或点「再做一次」';
+  return `风改进了自己，但这次没能做成新版（${clock(view.finishedAt, now)}）${reason === '' ? '' : `：${reason}`}。不影响现在使用，${next}`;
 }
 
-/** 没做成时那两个按钮背后的事：看日志、再做一次；没办成的原因交给「更新」那行写出来。 */
+/**
+ * 没做成时那两个按钮背后的事：看日志、再做一次；没办成的原因交给「更新」那行下面写出来。
+ * 原因只照实说，不一律劝「过一会儿再试」；打不开日志时把日志在哪写出来，自己去找也行。
+ */
 export function useSelfReleaseActions(view: SelfReleaseView | null): {
   readonly problem: string;
   readonly retrying: boolean;
@@ -70,7 +77,7 @@ export function useSelfReleaseActions(view: SelfReleaseView | null): {
     void window.fengApp
       .dispatchCommand({ op: 'selfRelease' })
       .catch((error: unknown) => {
-        setProblem(`没能重新开始做新版：${messageOf(error)}。过一会儿再点「再做一次」`);
+        setProblem(`没能重新开始做新版：${messageOf(error)}`);
       })
       .finally(() => setRetrying(false));
   };
@@ -80,7 +87,7 @@ export function useSelfReleaseActions(view: SelfReleaseView | null): {
     window.fengApp
       .previewOpenExternal({ path: view.logFile })
       .catch((error: unknown) =>
-        setProblem(`没能打开日志：${messageOf(error)}。再点一次「看日志」试试`),
+        setProblem(`没能打开日志：${messageOf(error)}。日志在 ${view.logFile}`),
       );
   };
   return { problem, retrying, retry, openLog };
