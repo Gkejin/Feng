@@ -46,6 +46,8 @@ export function idleReason(capacity: MemberCapacity | undefined): string {
 export function laneRoom(capacity: MemberCapacity | undefined, doing: number): string {
   if (capacity === undefined || capacity.limit <= 0) return '';
   if (doing >= capacity.limit) return '已满';
+  // 关掉的成员手上还有没做完的件：组头写「没开」，不写「空 M」让人以为还能派给它。
+  if (capacity.reason === 'offDuty') return '没开';
   const why = idleReason(capacity);
   return why === '' ? `空 ${String(capacity.limit - doing)}` : why;
 }
