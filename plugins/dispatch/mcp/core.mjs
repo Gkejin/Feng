@@ -1,6 +1,8 @@
 /* global process, setTimeout */
 /** M9 MCP 核心：手写 JSON-RPC 2.0 + 最小生命周期 + tools/list/call，不依赖 MCP SDK。 */
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   activeOnlyCenter,
   activeOnlyPayload,
@@ -1128,6 +1130,23 @@ export function createMcpServer(options = {}) {
     }
   }
 
+  /** 写范围里在仓库里找不到的条目：只提醒不挡，新建的文件和目录本来就不存在。 */
+  function writeScopeMissingOf(name, args, result) {
+    const source = name === 'task_edit' && isRecord(args['changes']) ? args['changes'] : args;
+    const scope = Array.isArray(source['writeScope']) ? source['writeScope'] : [];
+    const given = typeof source['repoPath'] === 'string' ? source['repoPath'].trim() : '';
+    const task = isRecord(result['task']) ? result['task'] : null;
+    const repoPath =
+      given !== '' ? given : typeof task?.repoPath === 'string' ? task.repoPath.trim() : '';
+    if (repoPath === '') return [];
+    return scope.filter(
+      (entry) =>
+        typeof entry === 'string' &&
+        entry.trim() !== '' &&
+        !existsSync(join(repoPath, entry.trim())),
+    );
+  }
+
   async function callCenter(name, args) {
     return await enqueueCenter(async () => {
       // 请求编号每次随机：同一进程里重开服务、两个进程同时起都不会撞号，台账才不会把两件事认成一件。
@@ -1146,6 +1165,11 @@ export function createMcpServer(options = {}) {
       });
       absorbReceipts(centerOfReply(reply), centerReceipts);
       const { center, result } = centerResultOf(reply, requestId, centerReceipts);
+      // 写范围里的条目在仓库里找不到只提醒、不挡发布：新建的文件和目录本来就不存在。
+      const scopeMissing =
+        (name === 'task_publish' || name === 'task_edit') && isRecord(result)
+          ? writeScopeMissingOf(name, args, result)
+          : [];
       if (name === 'task_list') {
         const labels = await statusLabelsOf();
         const status = taskStatusKey(labels, args['status']);
@@ -1211,6 +1235,12 @@ export function createMcpServer(options = {}) {
           ? { task: summarize({ ...result.task, statusLabel: '', blocked: '' }) }
           : {}),
         ...(name === 'task_card' && typeof result.card === 'string' ? { card: result.card } : {}),
+        ...(scopeMissing.length === 0
+          ? {}
+          : {
+              writeScopeMissing: scopeMissing,
+              writeScopeHint: `写范围里这几条在仓库里找不到：${scopeMissing.join('、')}；要新建的可以不管，路径写错的用 task_edit 改；副本里跑的端到端件改到写范围外的文件，交回后不会摘回主仓`,
+            }),
       };
       return { value, isError: !result.ok };
     });

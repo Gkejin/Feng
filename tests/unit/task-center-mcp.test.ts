@@ -1239,3 +1239,90 @@ describe('任务中心请求编号：每次随机、回执各存各的', () => {
     expect(b.result?.isError).toBe(false);
   });
 });
+
+/** 写范围里的路径在仓库里找不到时只提醒、不挡发布：新建的文件、目录本来就不存在。 */
+describe('任务中心的写范围提醒', () => {
+  /** 拿一个临时目录当仓库，按给的文件建出目录和文件，测完整个删掉。 */
+  const withRepo = async (files: string[], run: (repo: string) => Promise<void>) => {
+    const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const nodePath = await import('node:path');
+    const repo = mkdtempSync(nodePath.join(tmpdir(), 'feng-mcp-scope-'));
+    try {
+      for (const file of files) {
+        const full = nodePath.join(repo, file);
+        mkdirSync(nodePath.dirname(full), { recursive: true });
+        writeFileSync(full, '// 占位\n');
+      }
+      await run(repo);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  };
+
+  it('写范围里的条目在仓库里都找得到时，回执里没有缺件和提醒', async () => {
+    await withRepo(['src/甲.mjs'], async (repo) => {
+      const fake = bridge(() => ({
+        action: 'publish',
+        ok: true,
+        error: '',
+        task: { id: 't1', title: '甲' },
+      }));
+      const server = await ready({ sendCommand: fake.sendCommand });
+      const reply = await call(server, 'task_publish', {
+        title: '甲',
+        writeScope: ['src/甲.mjs', 'src'],
+        repoPath: repo,
+      });
+      const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+      expect(value).toMatchObject({ ok: true, task: { id: 't1' } });
+      expect(value['writeScopeMissing']).toBeUndefined();
+      expect(value['writeScopeHint']).toBeUndefined();
+      expect(reply.result?.isError).toBe(false);
+    });
+  });
+
+  it('写范围里有一条在仓库里找不到就列出来提醒，发布照样成功', async () => {
+    await withRepo(['src/甲.mjs'], async (repo) => {
+      const fake = bridge(() => ({
+        action: 'publish',
+        ok: true,
+        error: '',
+        task: { id: 't1', title: '甲' },
+      }));
+      const server = await ready({ sendCommand: fake.sendCommand });
+      const reply = await call(server, 'task_publish', {
+        title: '甲',
+        writeScope: ['src/甲.mjs', 'tests/e2e/visual.spec.ts-snapshots'],
+        repoPath: repo,
+      });
+      const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+      expect(value['writeScopeMissing']).toEqual(['tests/e2e/visual.spec.ts-snapshots']);
+      expect(String(value['writeScopeHint'])).toContain('写范围里这几条在仓库里找不到');
+      expect(String(value['writeScopeHint'])).toContain('tests/e2e/visual.spec.ts-snapshots');
+      expect(value).toMatchObject({ ok: true, task: { id: 't1' } });
+      expect(reply.result?.isError).toBe(false);
+    });
+  });
+
+  it('改任务时改写范围同样提醒；changes 没给仓库就用那件任务的仓库', async () => {
+    await withRepo(['src/甲.mjs'], async (repo) => {
+      const fake = bridge(() => ({
+        action: 'edit',
+        ok: true,
+        error: '',
+        task: { id: 't1', title: '甲', repoPath: repo, version: 2 },
+      }));
+      const server = await ready({ sendCommand: fake.sendCommand });
+      const reply = await call(server, 'task_edit', {
+        taskId: 't1',
+        changes: { writeScope: ['src/甲.mjs', 'src/丙'] },
+        note: '写范围改到丙',
+      });
+      const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+      expect(value['writeScopeMissing']).toEqual(['src/丙']);
+      expect(String(value['writeScopeHint'])).toContain('src/丙');
+      expect(reply.result?.isError).toBe(false);
+    });
+  });
+});
