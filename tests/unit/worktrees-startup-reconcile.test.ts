@@ -268,6 +268,93 @@ describe('工作副本启动对账', () => {
     expect(states.find((item) => item.op === 'reconcile')?.errors).toEqual([]);
   });
 
+  it('删掉的目录对应 pa/ 分支已并进主分支时，分支跟目录一起删掉', async () => {
+    const dataDir = makeDataDir(['keep-task', 'orphan-one']);
+    const scratch = mkdtempSync(
+      join(tmpdir(), `pa-${process.env['FENG_TEST_RUN_MARKER'] ?? ''}wt-reconcile-merged-`),
+    );
+    temporaryDirs.push(scratch);
+    const repo = join(scratch, '原项目');
+    const gitDir = join(repo, '.git', 'worktrees', 'orphan-one');
+    mkdirSync(gitDir, { recursive: true });
+    writeFileSync(join(dataDir, '工作副本', 'orphan-one', '.git'), `gitdir: ${gitDir}\n`);
+    const worktrees = makeStore();
+    worktrees.insert(record('keep-task', join(dataDir, '工作副本', 'keep-task')));
+    const calls: { args: string[]; cwd?: string }[] = [];
+    const exec = {
+      run: (_command: string, args: string[], options: { cwd?: string }) => {
+        calls.push({ args: [...args], ...(options.cwd === undefined ? {} : { cwd: options.cwd }) });
+        const line = args.join(' ');
+        // 源仓库里有 pa/orphan-one，主分支是 main，且 pa/orphan-one 已经是 main 的祖先。
+        if (line.includes('for-each-ref')) {
+          return Promise.resolve({ code: 0, stdout: 'main\npa/orphan-one\n', stderr: '' });
+        }
+        if (line.includes('symbolic-ref')) {
+          return Promise.resolve({ code: 0, stdout: 'main\n', stderr: '' });
+        }
+        return Promise.resolve({ code: 0, stdout: '', stderr: '' });
+      },
+    };
+
+    const { states } = await applyPlugin(worktrees, dataDir, exec);
+
+    expect(existsSync(join(dataDir, '工作副本', 'orphan-one'))).toBe(false);
+    const branchDeletes = calls.filter(
+      (call) => call.args.includes('branch') && call.args.includes('-d'),
+    );
+    expect(branchDeletes).toHaveLength(1);
+    expect(branchDeletes[0]?.args).toContain('pa/orphan-one');
+    expect(resolve(branchDeletes[0]?.cwd ?? '')).toBe(resolve(repo));
+    expect(states.find((item) => item.op === 'reconcile')?.errors).toEqual([]);
+  });
+
+  it('删掉的目录对应 pa/ 分支还没并进主分支时，分支留着并在对账结果里记一条', async () => {
+    const dataDir = makeDataDir(['keep-task', 'orphan-one']);
+    const scratch = mkdtempSync(
+      join(tmpdir(), `pa-${process.env['FENG_TEST_RUN_MARKER'] ?? ''}wt-reconcile-unmerged-`),
+    );
+    temporaryDirs.push(scratch);
+    const repo = join(scratch, '原项目');
+    const gitDir = join(repo, '.git', 'worktrees', 'orphan-one');
+    mkdirSync(gitDir, { recursive: true });
+    writeFileSync(join(dataDir, '工作副本', 'orphan-one', '.git'), `gitdir: ${gitDir}\n`);
+    const worktrees = makeStore();
+    worktrees.insert(record('keep-task', join(dataDir, '工作副本', 'keep-task')));
+    const calls: { args: string[] }[] = [];
+    const exec = {
+      run: (_command: string, args: string[]) => {
+        calls.push({ args: [...args] });
+        const line = args.join(' ');
+        if (line.includes('for-each-ref')) {
+          return Promise.resolve({ code: 0, stdout: 'main\npa/orphan-one\n', stderr: '' });
+        }
+        if (line.includes('symbolic-ref')) {
+          return Promise.resolve({ code: 0, stdout: 'main\n', stderr: '' });
+        }
+        // merge-base --is-ancestor 不是祖先时以 1 退出。
+        if (line.includes('merge-base')) {
+          return Promise.resolve({ code: 1, stdout: '', stderr: '' });
+        }
+        return Promise.resolve({ code: 0, stdout: '', stderr: '' });
+      },
+    };
+
+    const { states } = await applyPlugin(worktrees, dataDir, exec);
+
+    expect(existsSync(join(dataDir, '工作副本', 'orphan-one'))).toBe(false);
+    const branchDeletes = calls.filter(
+      (call) => call.args.includes('branch') && call.args.includes('-d'),
+    );
+    expect(branchDeletes).toEqual([]);
+    expect(calls.some((call) => call.args.includes('merge-base'))).toBe(true);
+    const reconcile = states.find((item) => item.op === 'reconcile');
+    expect(
+      reconcile?.errors.some(
+        (line) => line.includes('pa/orphan-one') && line.includes('还没并进主分支'),
+      ),
+    ).toBe(true);
+  });
+
   it('「工作副本」目录本来就不存在时不报错，也不发对账事件', async () => {
     const dataDir = makeDataDir([]);
     const worktrees = makeStore();

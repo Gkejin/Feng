@@ -2,6 +2,7 @@ import { basename, dirname, join } from 'node:path';
 import {
   addWorktree,
   configureGitDeps,
+  currentBranch,
   diffChanges,
   diffWorktreeTrees,
   gitHead,
@@ -14,6 +15,7 @@ import {
   removeWorktree,
   restoreWorktreeCheckpoint,
   runGit,
+  runGitWithStatus,
   snapshotWorktree,
   undoMerge,
   worktreeHasConflicts,
@@ -730,6 +732,8 @@ export default async function apply(ctx, resources) {
    * 两道保险：表读失败、读出来不是列表、或表里一条都没有而磁盘上有目录时一律不删，只记一条提示；
    * 删掉的目录若是 git 链接副本，再去它指着的源仓库跑一次 `git worktree prune`，
    * 免得源仓库的 `.git/worktrees` 里留着指向已删目录的登记。
+   * 目录对应的 `pa/<目录名>` 分支只删已并进源仓库主分支的（`git branch -d`），
+   * 没并进的留着、在对账结果里记一条，免得把还没合进主分支的改动删丢。
    */
   const reconcileWorktreeDirectories = async () => {
     const removed = [];
@@ -770,6 +774,8 @@ export default async function apply(ctx, resources) {
     );
     // 先记下要删的目录指着的源仓库，再去删：删完目录就读不到 .git 了。
     const sourceRepos = new Map();
+    // 目录名 → 它指着的源仓库，删完目录后按它找 `pa/<目录名>` 分支。
+    const reposOfName = new Map();
     for (const name of names) {
       if (keep.has(directoryKey(name, caseInsensitive))) {
         continue;
@@ -778,6 +784,7 @@ export default async function apply(ctx, resources) {
       if (repoPath === null) {
         continue;
       }
+      reposOfName.set(name, repoPath);
       const key = directoryKey(repoPath, caseInsensitive);
       if (!sourceRepos.has(key)) {
         sourceRepos.set(key, repoPath);
@@ -799,6 +806,51 @@ export default async function apply(ctx, resources) {
         await runGit(['worktree', 'prune'], { cwd: repoPath });
       } catch (error) {
         errors.push(`源仓库（${repoPath}）清工作副本登记失败：${messageOf(error)}`);
+      }
+    }
+    // 登记清干净后再处理分支：分支还挂在工作树登记上时 `git branch -d` 会被 git 拒。
+    for (const name of removed) {
+      const repoPath = reposOfName.get(name);
+      // 不是 git 链接副本，不知道分支在哪个仓库，无从核对，只删目录。
+      if (repoPath === undefined) {
+        continue;
+      }
+      const branch = `pa/${name}`;
+      let branches;
+      try {
+        branches = await listBranches(repoPath);
+      } catch (error) {
+        errors.push(`${name} 的分支查不出来：${messageOf(error)}`);
+        continue;
+      }
+      if (!branches.includes(branch)) {
+        continue;
+      }
+      let mainBranch;
+      try {
+        mainBranch = await currentBranch(repoPath);
+      } catch (error) {
+        errors.push(`${name} 对应仓库的主分支查不出来：${messageOf(error)}`);
+        continue;
+      }
+      let checked;
+      try {
+        checked = await runGitWithStatus(['merge-base', '--is-ancestor', branch, mainBranch], {
+          cwd: repoPath,
+        });
+      } catch (error) {
+        errors.push(`${name} 的分支 ${branch} 查合并状态失败：${messageOf(error)}`);
+        continue;
+      }
+      // 不是祖先（exit 1）或查不出结果时一律留着，绝不删还没合进主分支的分支。
+      if (checked.code !== 0) {
+        errors.push(`${name} 的分支 ${branch} 还没并进主分支（${mainBranch}），保留`);
+        continue;
+      }
+      try {
+        await runGit(['branch', '-d', branch], { cwd: repoPath });
+      } catch (error) {
+        errors.push(`${name} 的分支 ${branch} 删不掉：${messageOf(error)}`);
       }
     }
     return { removed, errors, notice };
