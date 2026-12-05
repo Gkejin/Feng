@@ -7,6 +7,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 // 去掉注释后，汉字紧挨阿拉伯数字，或汉字紧挨一个算数字的占位（模板 ${…}、JSX {…}）就报。
 // 占位里带引号的（三元出标点或整句）不算数字。真要紧挨的，在那一行写注释「文案检查：放行」并写原因。
 // 插件清单 plugins/*/package.json 的 fengApp.title、fengApp.summary 会显示在设置页，两条都查。
+// 插件客户端 plugins/*/client/ui/index.ts 里 definePlugin 的 title 用在插件出故障的提示卡，
+// 和设置页插件列表显示的清单名字要一样（用户 2026-12-01：「以后名字要统一」）。
 
 const HAN = '\\u4e00-\\u9fff';
 const NUMERIC =
@@ -183,21 +185,59 @@ function manifestCopyIssues(manifest) {
   return issues;
 }
 
-/** plugins 下每份插件清单的路径。 */
-function pluginManifests(repoRoot) {
+/** plugins 下每个插件目录的名字。 */
+function pluginDirs(repoRoot) {
   let entries;
   try {
     entries = readdirSync(join(repoRoot, 'plugins'), { withFileTypes: true });
   } catch {
     return [];
   }
+  return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+}
+
+/** plugins 下每份插件清单的路径。 */
+function pluginManifests(repoRoot) {
   const found = [];
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const file = join(repoRoot, 'plugins', entry.name, 'package.json');
+  for (const dir of pluginDirs(repoRoot)) {
+    const file = join(repoRoot, 'plugins', dir, 'package.json');
     if (existsSync(file)) found.push(file);
   }
   return found;
+}
+
+/** 客户端入口里 definePlugin({...}) 的 title 字面量；取不到就是不写。 */
+const CLIENT_TITLE = /definePlugin\s*\(\s*\{[\s\S]*?\btitle\s*:\s*(['"`])((?:\\.|(?!\1)[^\\])*?)\1/;
+
+function clientTitle(text) {
+  const at = text.indexOf('definePlugin(');
+  if (at < 0) return undefined;
+  const match = CLIENT_TITLE.exec(text.slice(at));
+  return match?.[2];
+}
+
+/** 客户端标题和清单名字不一样的地方，每处一句。没有 package.json 或取不到 title 的跳过。 */
+export function pluginTitleIssues(repoRoot) {
+  const issues = [];
+  for (const dir of pluginDirs(repoRoot)) {
+    const client = join(repoRoot, 'plugins', dir, 'client', 'ui', 'index.ts');
+    const manifestFile = join(repoRoot, 'plugins', dir, 'package.json');
+    if (!existsSync(client) || !existsSync(manifestFile)) continue;
+    let manifest;
+    try {
+      manifest = JSON.parse(readFileSync(manifestFile, 'utf8'));
+    } catch {
+      continue;
+    }
+    const manifestTitle = manifest?.fengApp?.title;
+    if (typeof manifestTitle !== 'string') continue;
+    const title = clientTitle(readFileSync(client, 'utf8'));
+    if (title === undefined || title === manifestTitle) continue;
+    issues.push(
+      `plugins/${dir}/client/ui/index.ts: 客户端标题「${title}」和清单名字「${manifestTitle}」不一致`,
+    );
+  }
+  return issues;
 }
 
 const SCAN_ROOTS = [
@@ -253,6 +293,7 @@ export function copySpacingProblems(repoRoot) {
     const name = relative(repoRoot, file).split(sep).join('/');
     for (const issue of manifestCopyIssues(manifest)) problems.push(`${name}:${issue}`);
   }
+  problems.push(...pluginTitleIssues(repoRoot));
   return problems;
 }
 
@@ -262,7 +303,7 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.a
   if (problems.length > 0) {
     console.error(problems.join('\n'));
     console.error(
-      `文案检查没过：${problems.length} 处（数字和汉字紧挨着见规格 05 第 375 行；旧叫法见本脚本 RETIRED_NAMES）`,
+      `文案检查没过：${problems.length} 处（数字和汉字紧挨着见规格 05 第 375 行；旧叫法见本脚本 RETIRED_NAMES；插件客户端标题要和清单名字一致）`,
     );
     process.exit(1);
   }

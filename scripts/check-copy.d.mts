@@ -6,3 +6,5 @@ export function copySpacingProblems(repoRoot: string): string[];
 export const RETIRED_NAMES: Readonly<Record<string, string>>;
 /** 一份源码里还在用的旧叫法，每处一句「行号: 说明」；aliases、keywords 数组和注释不查。 */
 export function retiredNameIssues(text: string): string[];
+/** 插件客户端标题和清单名字不一致的地方，每处一句；没有 package.json 或取不到 title 的跳过。 */
+export function pluginTitleIssues(repoRoot: string): string[];
