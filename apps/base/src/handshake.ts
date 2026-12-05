@@ -4,6 +4,7 @@ import {
   type HandshakeMessage,
   type SkippedPlugin,
   type StartMode,
+  type StoreRecovery,
 } from '@feng/contracts';
 import { BASE_VERSION } from './version';
 
@@ -16,6 +17,8 @@ export interface HandshakeExtras {
   readonly startModeReason?: string;
   /** 上次可用配置的写入时间（ISO）；没有这份配置时为空串。 */
   readonly lastGoodAt?: string;
+  /** 这次开库从备份恢复过才带上；没恢复为 null。 */
+  readonly storeRecovery?: StoreRecovery | null;
 }
 
 export function buildHandshakeMessage(
@@ -33,6 +36,8 @@ export function buildHandshakeMessage(
     skippedPlugins: extras?.skippedPlugins ?? [],
     startModeReason: extras?.startModeReason ?? '',
     lastGoodAt: extras?.lastGoodAt ?? '',
+    // 坏库被备份顶回来的事实要随握手报给壳：界面据此出「已从备份恢复」横幅。
+    storeRecovery: extras?.storeRecovery ?? null,
   };
 }
 

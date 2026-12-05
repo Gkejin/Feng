@@ -40,7 +40,22 @@ describe('握手消息', () => {
       skippedPlugins: [],
       startModeReason: '',
       lastGoodAt: '',
+      storeRecovery: null,
     });
+  });
+
+  it('坏库恢复过就把备份路径和时刻报给壳', () => {
+    const storeRecovery = {
+      restoredFrom: 'D:/数据/设置/备份/settings-2026-12-04T10-00-00-123Z.db',
+      at: 7,
+    };
+    const message = buildHandshakeMessage(52134, 'abc123', {
+      startMode: 'normal',
+      skippedPlugins: [],
+      storeRecovery,
+    });
+
+    expect(message.storeRecovery).toEqual(storeRecovery);
   });
 
   it('跳过清单带中文名一起报给壳', () => {
