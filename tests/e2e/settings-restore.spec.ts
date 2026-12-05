@@ -111,7 +111,8 @@ test('S10：行尾、本组、全部三级恢复，快照能还原', async () =>
     await all.click();
     const bar = page.getByTestId('settings-restore-bar');
     await expect(bar).toBeVisible();
-    await expect(bar).toContainText('已恢复全部默认，原来的设置存在');
+    // 正文说另存了一份，本机绝对路径只放悬停提示，不写进正文。
+    await expect(bar).toContainText('已恢复全部默认，原来的设置另存了一份');
     await expect(bar).toContainText('还原');
     await reviewShots({
       electronApp,

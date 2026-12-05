@@ -143,9 +143,14 @@ test('S11：启动读到坏值时两处出横幅，定位后写清读到什么�
     });
     second = again.electronApp;
     await expect(again.page.locator('.app-settings-banner')).toContainText(
-      '有 1 项设置没存上，已退回上次能用的值',
+      '有 1 项设置读出来不对，已退回上次能用的值',
     );
-    await again.page.locator('.app-settings-banner').getByRole('button', { name: '定位' }).click();
+    // 按钮写设置项的名字：好几项时并排一串「定位」分不清哪个对哪项。
+    const locateButton = again.page
+      .locator('.app-settings-banner')
+      .getByRole('button', { name: '免打扰' });
+    await expect(locateButton).toBeVisible();
+    await locateButton.click();
     await expect(again.page.getByRole('dialog', { name: '设置' })).toBeVisible();
     const quiet = again.page.locator('[data-settings-key="notify.quietHours"]');
     await quiet.evaluate((el) => el.scrollIntoView({ block: 'center' }));

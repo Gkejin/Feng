@@ -261,11 +261,11 @@ test('风的固定规矩：看内置、改你加的、和默认比、恢复默�
     await openButton.click();
     await expect(editor).toHaveValue(FENG_MINE);
 
-    // 打开期间文件被别处改过：不盖掉，底栏说没存上，稿子留着；Esc 只关对话框，设置页还在
+    // 打开期间文件被别处改过：不盖掉，底栏说没能保存，稿子留着；Esc 只关对话框，设置页还在
     writeFileSync(feng.ruleFile, '别处刚改的一版\n', 'utf8');
     await editor.fill(`${FENG_MINE}\n这一行存不进去`);
     await dialog.getByRole('button', { name: '存好' }).click();
-    await expect(dialog.getByRole('alert')).toContainText('没存上：');
+    await expect(dialog.getByRole('alert')).toContainText('没能保存：');
     await expect(editor).toHaveValue(`${FENG_MINE}\n这一行存不进去`);
     expect(normalize(readFileSync(feng.ruleFile, 'utf8'))).toBe('别处刚改的一版');
     await page.keyboard.press('Escape');

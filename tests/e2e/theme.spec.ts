@@ -131,9 +131,11 @@ test('边看边改：改动马上用上、颜色只改这一套，取消回到�
     await panel.getByRole('radio', { name: '浅色' }).click();
     await expect.poll(() => accentOf(page)).toBe('#123456');
 
-    // 色值格里粘六位色值就用上；正文和背景太接近时提示对比度。
+    // 色值格里粘六位色值就用上；正文和背景太接近时正文说后果和怎么调，对比度数值只放悬停提示。
     await panel.getByLabel('正文色色值').fill('#eeeeee');
-    await expect(panel.getByRole('status')).toContainText('对比度');
+    const contrastWarning = panel.getByRole('status').filter({ hasText: '正文和背景颜色太接近' });
+    await expect(contrastWarning).toBeVisible();
+    await expect(contrastWarning).toHaveAttribute('title', /^对比度 \d+\.\d:1，至少要 4\.5:1$/u);
 
     // 面板开着也能挪到另一边，不拦别的页面。
     await panel.getByRole('button', { name: '挪到左边' }).click();
@@ -162,8 +164,8 @@ test('边看边改：改动马上用上、颜色只改这一套，取消回到�
       .poll(async () => String((await savedAppearance(page))['theme.overrides']))
       .toContain('comfortable');
 
-    // 设置页的「恢复主题包」清掉全部改动。
-    await page.getByRole('button', { name: '恢复主题包' }).click();
+    // 设置页的「清除自定义调整」清掉全部改动。
+    await page.getByRole('button', { name: '清除自定义调整' }).click();
     await expect.poll(() => accentOf(page)).toBe(accentBefore);
     await expect.poll(async () => (await savedAppearance(page))['theme.overrides']).toBe('');
   } finally {

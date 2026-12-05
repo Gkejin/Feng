@@ -12,7 +12,7 @@ import {
 } from './helpers/appWindow';
 
 const FAKE = { id: 'fake-member', label: '假成员（M5）' };
-/** 截图里出现的成员都登记显示名：没登记的会露内部编号，或写成「已移走的成员」。 */
+/** 截图里出现的成员都登记显示名：没登记的会露内部编号，或写成「未知成员」。 */
 const SHOT_MEMBERS = [FAKE, { id: 'claude-code', label: 'Claude Code' }];
 
 type PAWindow = Window & {
@@ -85,7 +85,7 @@ test('S25 假成员发数：百分比和金额与事件一致，不出现 0%', a
   }
 });
 
-test('S25 真成员：写明没报 token 数，压缩次数随事件增长', async () => {
+test('S25 真成员：写明没报对话容量，压缩次数随事件增长', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await inject(page, 'usage/updated', { memberId: 'claude-code', noUsage: true });
@@ -93,7 +93,7 @@ test('S25 真成员：写明没报 token 数，压缩次数随事件增长', asy
     const card = page.locator(
       '[data-kind="usage-popover"] [data-kind="usage-card"][data-member="claude-code"]',
     );
-    await expect(card).toContainText('没报 token 数');
+    await expect(card).toContainText('没报对话容量');
     await expect(card).not.toContainText('0%');
     await inject(page, 'context/compacted', {
       memberId: 'claude-code',

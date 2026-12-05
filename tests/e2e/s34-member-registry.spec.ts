@@ -213,7 +213,7 @@ async function shotSettingsPage(
 ): Promise<void> {
   await setWindowWidth(app, width);
   await prepareShot({ electronApp: app, page, theme, width });
-  // 视口高度放到 920，让两层成员和末行「加一个执行成员」都在一张图里。
+  // 视口高度放到 920，让两层成员和末行「加一个帮手」都在一张图里。
   await page.setViewportSize({ width, height: 920 });
   await page.evaluate(() => document.fonts.ready);
   await page.locator('.settings-page').evaluate((node) => {
@@ -318,17 +318,17 @@ test('S34：两层顺序固定，在岗开关重启保持，没装成员不可�
     );
     await expect(page.locator('[data-group="成员"]')).toContainText('体检于');
     await expect(page.locator('[data-member="feng"]')).toContainText('正在干 0 件');
-    await expect(page.getByRole('button', { name: '+ 加一个执行成员' })).toBeVisible();
-    await page.getByRole('button', { name: '+ 加一个执行成员' }).click();
-    await expect(page.getByRole('dialog', { name: '选择执行成员' })).toContainText(
+    await expect(page.getByRole('button', { name: '+ 加一个帮手' })).toBeVisible();
+    await page.getByRole('button', { name: '+ 加一个帮手' }).click();
+    await expect(page.getByRole('dialog', { name: '选一个成员加进帮手' })).toContainText(
       '暂时没有装好、还没加进帮手的成员',
     );
-    await page.getByRole('button', { name: '+ 加一个执行成员' }).click();
+    await page.getByRole('button', { name: '+ 加一个帮手' }).click();
 
     const codex = page.getByRole('switch', { name: 'Codex在岗' });
     await page.evaluate(() => window.fengApp.getDispatchConfig()).then((view) => view);
     await codex.click();
-    await expect(page.locator('[data-member="codex"]')).not.toContainText('没存上：');
+    await expect(page.locator('[data-member="codex"]')).not.toContainText('这次改动没存上');
     await expect
       .poll(() => {
         const saved = JSON.parse(readFileSync(file, 'utf8')) as {
@@ -394,10 +394,8 @@ test('S34：写失败时开关回到原值并就地显示原因', async () => {
     const codex = page.getByRole('switch', { name: 'Codex在岗' });
     await codex.click();
     await expect(codex).toHaveAttribute('aria-checked', 'true');
-    await expect(page.locator('[data-member="codex"]')).toContainText('没存上：');
-    await expect(page.locator('[data-member="codex"]')).not.toContainText(
-      '没存上：读不到成员配置：',
-    );
+    await expect(page.locator('[data-member="codex"]')).toContainText('这次改动没存上');
+    await expect(page.locator('[data-member="codex"]')).not.toContainText('没能读到成员设置');
     await expect(page.locator('[data-member="claude"]')).toBeVisible();
     await expect(
       page.locator('[data-member="claude"] .settings-member-description'),
@@ -615,10 +613,8 @@ test('S34 截图：写入失败，浅深两色与两种宽度', async () => {
     await injectHealth(app);
     rmSync(file);
     await page.getByRole('switch', { name: 'Codex在岗' }).click();
-    await expect(page.locator('[data-member="codex"]')).toContainText('没存上：');
-    await expect(page.locator('[data-member="codex"]')).not.toContainText(
-      '没存上：读不到成员配置：',
-    );
+    await expect(page.locator('[data-member="codex"]')).toContainText('这次改动没存上');
+    await expect(page.locator('[data-member="codex"]')).not.toContainText('没能读到成员设置');
     for (const theme of THEMES) {
       for (const width of SHOT_WIDTHS) {
         await shotSettingsPage(launched.electronApp, page, theme, width, '写入失败');
@@ -646,8 +642,8 @@ test('S34d：加一个假成员进辅助蜂群，重启后还在且 Haiku 不在
     await openSettings(page);
     await injectReport(app, candidateHealthReport());
 
-    await page.getByRole('button', { name: '+ 加一个执行成员' }).click();
-    const candidates = page.getByRole('dialog', { name: '选择执行成员' });
+    await page.getByRole('button', { name: '+ 加一个帮手' }).click();
+    const candidates = page.getByRole('dialog', { name: '选一个成员加进帮手' });
     await expect(candidates).toContainText('假成员');
     await expect(candidates).toContainText('现在能干活');
     await expect(candidates).not.toContainText('小海');
@@ -656,11 +652,11 @@ test('S34d：加一个假成员进辅助蜂群，重启后还在且 Haiku 不在
 
     await expect(page.locator('[data-member="fake-member"]')).toBeVisible();
     await expect(page.locator('#dispatch-limit-fake-member')).toHaveValue('1');
-    await page.getByRole('button', { name: '+ 加一个执行成员' }).click();
-    await expect(page.getByRole('dialog', { name: '选择执行成员' })).toContainText(
+    await page.getByRole('button', { name: '+ 加一个帮手' }).click();
+    await expect(page.getByRole('dialog', { name: '选一个成员加进帮手' })).toContainText(
       '暂时没有装好、还没加进帮手的成员',
     );
-    await page.getByRole('button', { name: '+ 加一个执行成员' }).click();
+    await page.getByRole('button', { name: '+ 加一个帮手' }).click();
     await expect
       .poll(() => {
         const saved = JSON.parse(readFileSync(file, 'utf8')) as {
@@ -696,7 +692,7 @@ async function shotPopover(
   await setWindowWidth(app, width);
   await prepareShot({ electronApp: app, page, theme, width });
   await page.locator('.settings-member-add').scrollIntoViewIfNeeded();
-  await expect(page.getByRole('dialog', { name: '选择执行成员' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: '选一个成员加进帮手' })).toBeVisible();
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
@@ -722,8 +718,8 @@ test('S34d 截图：浮层打开，浅深两色与两种宽度', async () => {
     await startupHealthDone(app);
     await openSettings(page);
     await injectReport(app, candidateHealthReport());
-    await page.getByRole('button', { name: '+ 加一个执行成员' }).click();
-    const candidates = page.getByRole('dialog', { name: '选择执行成员' });
+    await page.getByRole('button', { name: '+ 加一个帮手' }).click();
+    const candidates = page.getByRole('dialog', { name: '选一个成员加进帮手' });
     await expect(candidates).toContainText('假成员');
     await expect(candidates).not.toContainText('小海');
     for (const theme of THEMES) {
