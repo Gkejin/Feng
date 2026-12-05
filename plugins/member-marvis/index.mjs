@@ -484,7 +484,6 @@ export function createMarvisService(options = {}) {
       state: {
         sessionId,
         round: Number(session?.round ?? 0),
-        code: session?.code ?? 'code-0',
         conversation: Array.isArray(session?.conversation)
           ? session.conversation.map((turn) => ({ ...turn }))
           : [],
@@ -568,7 +567,6 @@ export function createMarvisService(options = {}) {
       conversationId: '',
       status: 'running',
       round: 0,
-      code: 'code-0',
       conversation: [],
       taskId: str(payload?.taskId, sessionId),
     };
@@ -652,7 +650,6 @@ export function createMarvisService(options = {}) {
       session.round += 1;
       session.sawRunning = false;
       session.idleChecks = 0;
-      session.code = `code-${session.round}`;
       session.conversation.push({ role: 'user', text });
       scheduleAutoConfirm();
       await waitDone(session);

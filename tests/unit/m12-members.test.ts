@@ -310,14 +310,14 @@ describe('M12 成员启动与并发上限', () => {
       memberId: 'marvis',
       sessionId: 'q1',
       status: 'running',
-      state: { sessionId: 'q1', round: 0, code: 'code-0', conversation: [] },
+      state: { sessionId: 'q1', round: 0, conversation: [] },
     });
     harness.fire(ACP_STATE_EVENT, {
       type: ACP_STATE_EVENT,
       memberId: 'marvis',
       sessionId: 'q2',
       status: 'running',
-      state: { sessionId: 'q2', round: 0, code: 'code-0', conversation: [] },
+      state: { sessionId: 'q2', round: 0, conversation: [] },
     });
     await harness.command(DISPATCH_COMMAND_EVENT, {
       op: 'dispatch',
@@ -346,7 +346,7 @@ describe('M12 成员启动与并发上限', () => {
       memberId: 'marvis',
       sessionId: 'q1',
       status: 'closed',
-      state: { sessionId: 'q1', round: 0, code: 'code-0', conversation: [] },
+      state: { sessionId: 'q1', round: 0, conversation: [] },
     });
     // 补派也要等会话真正起手、延后名单里撤掉这件，才谈得上「自动补派」。
     await vi.waitFor(() => {
@@ -388,7 +388,7 @@ describe('M12 成员启动与并发上限', () => {
       memberId: 'feng',
       sessionId: 'f1',
       status: 'running',
-      state: { sessionId: 'f1', round: 0, code: 'code-0', conversation: [] },
+      state: { sessionId: 'f1', round: 0, conversation: [] },
     });
     await harness.command(DISPATCH_COMMAND_EVENT, {
       op: 'dispatch',
