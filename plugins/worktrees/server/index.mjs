@@ -446,7 +446,7 @@ export default async function apply(ctx, resources) {
       return '已过撤回窗口，请从版本历史另找路';
     }
     if (checkpoint === null) {
-      return '恢复点元数据损坏，不能撤回';
+      return '恢复点元数据损坏，没法撤回';
     }
     return '';
   };
@@ -458,7 +458,7 @@ export default async function apply(ctx, resources) {
       throw new Error(problem);
     }
     if (await worktreeHasConflicts(row.worktreePath)) {
-      throw new Error('这个工作副本里有改动重叠还没处理，暂时不能撤回');
+      throw new Error('这个工作副本里有改动重叠还没处理，暂时没法撤回');
     }
     if (!(await gitTreeExists(row.worktreePath, checkpoint.tree))) {
       throw new Error('这个恢复点对应的历史记录已经不在了，无法撤回');
@@ -493,7 +493,7 @@ export default async function apply(ctx, resources) {
     }
     const row = store.getById(entry.worktreeId);
     if (row === null) {
-      emitState('undoCheckpoint', ['工作副本已删除，这个恢复点不能撤回']);
+      emitState('undoCheckpoint', ['工作副本已删除，这个恢复点没法撤回']);
       return;
     }
     const expectedCurrentTree = str(payload['expectedCurrentTree']);
@@ -1134,7 +1134,7 @@ export default async function apply(ctx, resources) {
     }
     const row = store.getById(entry.worktreeId);
     if (row === null) {
-      emitState('undoWrite', ['工作副本已删除，这条记录不能撤回']);
+      emitState('undoWrite', ['工作副本已删除，这条记录没法撤回']);
       return;
     }
     const validate = async () =>

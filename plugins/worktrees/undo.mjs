@@ -161,7 +161,7 @@ export function canUndoWrite({ entry, row, currentText, now = Date.now() }) {
     return { ok: false, reason: '撤回记录的路径不在当前工作副本内' };
   }
   if (currentText === null) {
-    return { ok: false, reason: '文件已经不在了，不能撤回' };
+    return { ok: false, reason: '文件已经不在了，没法撤回' };
   }
   if (sha256(currentText) !== entry.afterHash) {
     return { ok: false, reason: '文件后来又被改过，撤回会盖掉新改动，这次没撤回' };

@@ -310,7 +310,11 @@ describe('工作副本撤销快照', () => {
     expect(undo.canUndoWrite({ entry, row, currentText: '用户改过' }).reason).toContain(
       '文件后来又被改过',
     );
-    expect(undo.canUndoWrite({ entry, row, currentText: null }).reason).toContain('文件已经不在了');
+    const gone = undo.canUndoWrite({ entry, row, currentText: null }).reason;
+    expect(gone).toContain('文件已经不在了');
+    // 「不能撤回」是登记过的旧叫法（文案检查 RETIRED_NAMES），句子里说成「没法撤回」。
+    expect(gone).toContain('没法撤回');
+    expect(gone).not.toContain('不能撤回');
     expect(
       undo.canUndoWrite({
         entry: { ...entry, state: 'merged', reason: '已合并' },
