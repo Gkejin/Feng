@@ -39,9 +39,9 @@ function formatLocalTime(date: Date): string {
   return `${month}-${day} ${hour}:${minute}`;
 }
 
-/** 右栏汇总句：0 条 → '这次没有跳过的插件'；n 条 → '{n} 个，清单在下面'。 */
+/** 右栏汇总句：0 条 → '插件都启动了'；n 条 → '{n} 个，清单在下面'。 */
 export function skippedSummary(count: number): string {
-  return count === 0 ? '这次没有跳过的插件' : `${count} 个，清单在下面`;
+  return count === 0 ? '插件都启动了' : `${count} 个，清单在下面`;
 }
 
 /** 安全模式才出安全三栏；上次可用配置档保留正常三栏，只多一条横幅。 */

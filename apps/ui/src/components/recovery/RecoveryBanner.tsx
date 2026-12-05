@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { messageOf } from '@host';
 import { CommandFailureBanner, type CommandFailureView } from '../status/CommandFailureBanner';
 import type { RecoveryView } from './recovery-state';
 import './recovery.css';
@@ -20,7 +21,7 @@ export function RecoveryBanner({
   const failure = view.startupFailure;
   const location =
     failure !== null && failure.file !== '' && failure.line > 0
-      ? `${failure.file}:${failure.line}`
+      ? `${failure.file}（第 ${String(failure.line)} 行）`
       : '';
 
   const backToNormal = async (): Promise<void> => {
@@ -29,8 +30,8 @@ export function RecoveryBanner({
     onBackToNormal();
     try {
       await window.fengApp.switchStartMode('normal');
-    } catch {
-      setActionError('没能重启，再试一次');
+    } catch (error) {
+      setActionError(`没能重启：${messageOf(error)}。再点一次「回到正常启动」试试`);
     } finally {
       setSwitching(false);
     }
@@ -47,8 +48,8 @@ export function RecoveryBanner({
   const openFailureFile = (): void => {
     if (failure === null || failure.file === '') return;
     setActionError('');
-    void window.fengApp.previewOpen({ path: failure.file }).catch(() => {
-      setActionError('文件没打开，再试一次');
+    void window.fengApp.previewOpen({ path: failure.file }).catch((error: unknown) => {
+      setActionError(`没能打开这个文件：${messageOf(error)}。再点一次「打开这个文件」试试`);
     });
   };
 
@@ -58,7 +59,7 @@ export function RecoveryBanner({
       data-testid="recovery-banner"
       data-mode={view.kind}
       role="status"
-      aria-label={view.kind === 'safe' ? '安全模式提示' : '启动退档提示'}
+      aria-label={view.kind === 'safe' ? '安全模式提示' : '退回上次可用配置的提示'}
     >
       {/* 标题和原因是一句话：放进同一段里接着排，不当两个弹性块，逗号前才不会空出一截 */}
       <p className="recovery-banner-reason">
@@ -84,13 +85,14 @@ export function RecoveryBanner({
           aria-controls="recovery-banner-detail"
           onClick={() => setOpen((current) => !current)}
         >
-          {open ? '收起' : '看是哪里坏了'}
+          {open ? '收起' : '看是哪里出了问题'}
         </button>
         <button
           type="button"
           className="link-btn"
           data-testid="recovery-back-to-normal"
           disabled={switching}
+          title="风会重启一次，按正常设置把插件都启动起来"
           onClick={() => void backToNormal()}
         >
           {switching ? '正在重启…' : '回到正常启动'}
@@ -111,23 +113,25 @@ export function RecoveryBanner({
           {failure !== null && <p>卡在哪一步：{failure.stage}</p>}
           {location !== '' && (
             <p>
-              出错位置：{location}
+              出错文件：{location}
               <button type="button" className="link-btn" onClick={openFailureFile}>
                 打开这个文件
               </button>
             </p>
           )}
-          <p>
-            这次没加载：
-            {view.skipped.length === 0
-              ? '无'
-              : view.skipped.map((name, index) => (
-                  <span key={name}>
-                    {index > 0 ? '、' : ''}
-                    <span className="recovery-skip-name">{name}</span>
-                  </span>
-                ))}
-          </p>
+          {view.skipped.length === 0 ? (
+            <p>插件都启动了</p>
+          ) : (
+            <p>
+              这次没启动的插件：
+              {view.skipped.map((name, index) => (
+                <span key={name}>
+                  {index > 0 ? '、' : ''}
+                  <span className="recovery-skip-name">{name}</span>
+                </span>
+              ))}
+            </p>
+          )}
           {commandFailure !== null && (
             <CommandFailureBanner failure={commandFailure} onRetry={onRetry} />
           )}

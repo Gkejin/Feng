@@ -86,7 +86,7 @@ export function SafeModeCenter({ view }: { readonly view: RecoveryView }) {
       <section className="safe-butler" data-testid="safe-butler-fallback">
         <p className="safe-butler-title">管家</p>
         <p className="safe-butler-fallback">
-          管家这次没启动成功，先点上方提示里的「回到正常启动」，还不行就打开日志文件夹
+          没能启动管家：原因记在日志里。先点上方提示里的「回到正常启动」；还不行，点上面体检里的「技术细节」，再点「打开日志文件夹」
         </p>
       </section>
     </section>
@@ -97,8 +97,8 @@ export function SafeModeCenter({ view }: { readonly view: RecoveryView }) {
 export function SafeModeSkippedList({ view }: { readonly view: RecoveryView }) {
   const skipped = view.skipped;
   return (
-    <section className="safe-skipped" aria-label="这次没加载的插件" data-testid="safe-skipped">
-      <p className="safe-skipped-title">这次没加载的插件</p>
+    <section className="safe-skipped" aria-label="这次没启动的插件" data-testid="safe-skipped">
+      <p className="safe-skipped-title">这次没启动的插件</p>
       <p className="safe-skipped-summary" data-testid="safe-skipped-summary">
         {skippedSummary(skipped.length)}
       </p>
@@ -108,11 +108,11 @@ export function SafeModeSkippedList({ view }: { readonly view: RecoveryView }) {
             {skipped.map((pluginId) => (
               <li key={pluginId} data-testid="safe-skipped-item">
                 <span className="safe-skipped-name">{pluginId}</span>
-                <span className="safe-skipped-state">没加载</span>
+                <span className="safe-skipped-state">没启动</span>
               </li>
             ))}
           </ul>
-          <p className="safe-skipped-note">回到正常启动后它们会重新加载</p>
+          <p className="safe-skipped-note">回到正常启动后它们会跟着启动</p>
         </>
       )}
     </section>
@@ -129,9 +129,22 @@ export function SafeModeStatusChip({
 }) {
   const fullText = view.kind === 'safe' ? '当前：安全模式' : '当前：已退回上次可用配置';
   const compactText = view.kind === 'safe' ? '安全模式' : '上次可用';
+  // 窄窗口只摆短写：悬停给全句，读屏念隐藏的全句、不念短写
   return (
-    <span className="safe-mode-chip" data-testid="safe-mode-chip" data-mode={view.kind}>
-      {compact ? compactText : fullText}
+    <span
+      className="safe-mode-chip"
+      data-testid="safe-mode-chip"
+      data-mode={view.kind}
+      title={compact ? fullText : undefined}
+    >
+      {compact ? (
+        <>
+          <span aria-hidden="true">{compactText}</span>
+          <span className="safe-mode-chip-full">{fullText}</span>
+        </>
+      ) : (
+        fullText
+      )}
     </span>
   );
 }

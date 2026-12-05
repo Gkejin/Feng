@@ -13,7 +13,7 @@ export function UpdateNotice() {
       data-testid="statusbar-update"
       onClick={openUpdateSettings}
     >
-      {state.phase === 'staged' ? `${state.notice} · 去重启` : state.notice}
+      {state.phase === 'staged' ? `${state.notice} · 去「关于与更新」重启` : state.notice}
     </button>
   );
 }

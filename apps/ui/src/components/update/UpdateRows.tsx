@@ -56,10 +56,10 @@ export function UpdateRows({ fallbackVersion, mode, onEditSource }: UpdateRowsPr
     void releases()
       .then((list) => {
         setChoices(list);
-        setListing(list.length === 0 ? '没有别的版本' : '');
+        setListing(list.length === 0 ? '更新来源里没有别的版本' : '');
       })
       .catch((error: unknown) => {
-        setListing(`列不出来：${messageOf(error)}`);
+        setListing(`没能列出别的版本：${messageOf(error)}。点「再列一次」试试`);
       });
   };
 
@@ -71,7 +71,7 @@ export function UpdateRows({ fallbackVersion, mode, onEditSource }: UpdateRowsPr
           <span className="settings-about-version" data-testid="settings-about-version">
             {state.currentVersion || fallbackVersion}
           </span>
-          {built === '' ? null : <span className="settings-update-muted">{built} 打包</span>}
+          {built === '' ? null : <span className="settings-update-muted">{built} 出的</span>}
         </dd>
       </div>
       <div className="settings-about-row" data-settings-key="about.update">
@@ -127,9 +127,9 @@ export function UpdateRows({ fallbackVersion, mode, onEditSource }: UpdateRowsPr
         <dt>更新来源</dt>
         <dd>
           <span className="settings-about-path" title={state.source}>
-            {state.source === '' ? '没填对' : shortPath(state.source)}
+            {state.source === '' ? '没填对：要填 https 网址或本机文件夹' : shortPath(state.source)}
           </span>
-          <button type="button" className="link-btn" onClick={onEditSource}>
+          <button type="button" className="link-btn" aria-label="改更新来源" onClick={onEditSource}>
             改
           </button>
         </dd>
@@ -148,7 +148,7 @@ export function UpdateRows({ fallbackVersion, mode, onEditSource }: UpdateRowsPr
                   disabled={listing === '正在列…'}
                   onClick={loadChoices}
                 >
-                  {choices === null ? '列出来' : '再列一次'}
+                  {choices === null && !listing.startsWith('没能') ? '列出来' : '再列一次'}
                 </button>
               </span>
             ) : null}
@@ -167,6 +167,7 @@ export function UpdateRows({ fallbackVersion, mode, onEditSource }: UpdateRowsPr
                         type="button"
                         className="link-btn"
                         disabled={busy}
+                        aria-label={`装这个（${choice.version}）`}
                         onClick={() => install(choice.id)}
                       >
                         装这个

@@ -197,10 +197,21 @@
 }
 
 .safe-mode-chip {
+  position: relative;
   padding: 0 var(--space-2);
   border-radius: var(--radius-sm);
   background: var(--c-warning-soft);
   color: var(--c-warning-fg);
   font-size: var(--text-caption);
   line-height: var(--leading-caption);
+}
+
+/* 窄窗口短写时给读屏念的全句：不占位、看不见 */
+.safe-mode-chip-full {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
