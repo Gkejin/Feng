@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 // 截图复核一张张挑过好几回（U43f3「停了不到1分钟」「排队的1件没动」），这里在源码里先挡：
 // 去掉注释后，汉字紧挨阿拉伯数字，或汉字紧挨一个算数字的占位（模板 ${…}、JSX {…}）就报。
 // 占位里带引号的（三元出标点或整句）不算数字。真要紧挨的，在那一行写注释「文案检查：放行」并写原因。
+// 读用户配置文件的旧键名不是界面字：那一行行尾写注释「旧配置键照读」，旧叫法就不查。
 // 插件清单 plugins/*/package.json 的 fengApp.title、fengApp.summary 会显示在设置页，两条都查。
 // 插件客户端 plugins/*/client/ui/index.ts 里 definePlugin 的 title 用在插件出故障的提示卡，
 // 和设置页插件列表显示的清单名字要一样（用户 2026-12-01：「以后名字要统一」）。
@@ -14,6 +15,7 @@ const HAN = '\\u4e00-\\u9fff';
 const NUMERIC =
   /(?:count|Count|length|size|total|Total|limit|Limit|minutes|Minutes|seconds|Seconds|hours|Hours|days|Days|percent|Percent|number|Number|index|Index|toFixed|Math\.|\bn\b|\bN\b)/;
 const PASS = '文案检查：放行';
+const OLD_KEY_READ = '旧配置键照读';
 const DIGIT_NEXT_TO_HAN = new RegExp(`[${HAN}][0-9]|[0-9][${HAN}]`, 'g');
 const PLACEHOLDER = new RegExp(`([${HAN}])?\\$?\\{([^{}]*)\\}([${HAN}])?`, 'g');
 
@@ -151,7 +153,7 @@ export function retiredNameIssues(text) {
       return;
     }
     if (trimmed.startsWith('*') || trimmed.startsWith('/*') || trimmed.startsWith('{/*')) return;
-    if (line.includes(PASS)) return;
+    if (line.includes(PASS) || line.includes(OLD_KEY_READ)) return;
     const code = codePart(line);
     for (const [old, current] of Object.entries(RETIRED_NAMES)) {
       if (code.includes(old)) issues.push(`${index + 1}: 「${old}」已改名「${current}」`);

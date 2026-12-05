@@ -217,7 +217,7 @@ function normalizeProposalRule(raw, index, mainMemberIds, mainSession, skipped) 
 }
 
 function normalizeModelRoute(raw, index, skipped) {
-  const label = `模型路由规则[${index + 1}]`;
+  const label = `按任务选模型第 ${index + 1} 条`;
   if (!isRecord(raw)) {
     recordSkipped(skipped, label, `${label} 必须是对象，已跳过`);
     return null;
@@ -340,8 +340,8 @@ export function normalizeRules(data) {
     skipped,
   );
   const modelRoutes = normalizeArrayBlock(
-    pick(data, 'modelRoutes', 'routes', '模型路由规则'),
-    '模型路由规则',
+    pick(data, 'modelRoutes', 'routes', '模型路由规则'), // 旧配置键照读
+    '按任务选模型',
     normalizeModelRoute,
     skipped,
   );
@@ -657,7 +657,7 @@ export function planDispatch(rules, request, running) {
     } else if (matchedRoute !== undefined) {
       model = matchedRoute.model;
       modelSource = 'route';
-      reasons.push(`命中模型路由规则 ${routeId}，模型取 ${model}`);
+      reasons.push(`命中按任务选模型的「${routeId}」，模型取 ${model}`);
     } else if (member !== undefined && member.defaultModel !== null) {
       model = member.defaultModel;
       modelSource = 'member';

@@ -81,6 +81,16 @@ describe('文案检查：一样东西只用一个名字', () => {
     expect(retiredNameIssues(text)).toEqual([]);
   });
 
+  it('读配置的旧键名那行写了「旧配置键照读」，旧叫法就不报', () => {
+    const line = "  pick(data, 'modelRoutes', 'routes', '模型路由规则'),";
+    expect(retiredNameIssues(`${line} // 旧配置键照读`)).toEqual([]);
+  });
+
+  it('没写「旧配置键照读」的旧键名照报', () => {
+    const line = "  pick(data, 'modelRoutes', 'routes', '模型路由规则'),";
+    expect(retiredNameIssues(line)).toEqual(['1: 「模型路由」已改名「按任务选模型」']);
+  });
+
   it('决策卡、审批卡的「不能撤回」也登记成旧叫法', () => {
     expect(retiredNameIssues("const hint = '不能撤回';")).toEqual([
       '1: 「不能撤回」已改名「不可撤销」',
