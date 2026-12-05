@@ -3,7 +3,7 @@
 // --no-hide-partially-staged，lint-staged 不备份、不还原、不 git add，工作区在提交开始后又变也不会
 // 被写回旧版或留下冲突标记。格式不合规时钩子报错拦下，先跑 `npx pnpm format <文件>` 再交。
 // 用仓库同一份 eslint / prettier 配置，参数和 `pnpm lint:eslint`、`pnpm format` 保持一致
-// （prettier 的 --config / --ignore-path 与 format 脚本相同，只是把 --write 换成 --check）。
+// （prettier 的 --config / --ignore-path 与 format 脚本相同，只是只检查、不写盘）。
 // 私人路径检查和密钥检查按同一批暂存文件跑：check-private-paths --files、
 // scan-secrets --files 都只查传进来的文件，规则和全仓扫描一致，几秒内结束。
 export default {
