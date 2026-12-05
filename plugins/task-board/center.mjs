@@ -443,6 +443,35 @@ function makesCycle(center, taskId, dependsOn) {
   return false;
 }
 
+/** 顺着 dependsOn 从 fromId 走，能不能到 targetId：直接依赖或隔几层都算。 */
+function dependsReaches(center, fromId, targetId) {
+  const seen = new Set();
+  const stack = [...(center.tasks.get(fromId)?.dependsOn ?? [])];
+  while (stack.length > 0) {
+    const id = stack.pop();
+    if (id === targetId) return true;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    stack.push(...(center.tasks.get(id)?.dependsOn ?? []));
+  }
+  return false;
+}
+
+/** 新发的件和板上没结束、也没用 dependsOn 排过先后的件，写范围撞在哪几件。 */
+function overlappingUnrelated(center, task) {
+  if (task.container || task.readOnly) return [];
+  const overlaps = [];
+  for (const other of center.tasks.values()) {
+    if (other.id === task.id || FINAL.has(other.status)) continue;
+    if (!scopesOverlap(task, other)) continue;
+    if (dependsReaches(center, task.id, other.id) || dependsReaches(center, other.id, task.id)) {
+      continue;
+    }
+    overlaps.push({ id: other.id, title: other.title, status: other.status });
+  }
+  return overlaps;
+}
+
 /**
  * 缺目标、步骤、怎么验，或改代码却没写范围，就不让发布：需求含糊先问清楚再派
  * （用户 2026-11-28 的派活设置：思考能力很弱的模型照着也能做好）。
@@ -593,6 +622,8 @@ function publishAs(center, actor, input, now, allowed, proposal) {
   const cycle = checkDependsOn(center, task);
   if (cycle !== '') return fail(cycle);
   center.tasks.set(task.id, task);
+  // 同一批文件上已经排着别的活、又没用 dependsOn 排先后：发布照常成功，只把撞的那几件带回去提醒。
+  const overlaps = overlappingUnrelated(center, task);
   // 显式 tN 的编号把序号推到它后面：以后自动编号不会撞上去，撞一次就报错停一次的老毛病没了（Z10）。
   center.seq = Math.max(nextSeq, seqOfId(task.id));
   const events = [
@@ -608,9 +639,9 @@ function publishAs(center, actor, input, now, allowed, proposal) {
     parent.container = true;
     parent.updatedAt = now;
     events.push(event(parent.id, actor, 'split', `拆出下级「${task.title}」`, now));
-    return done(task, events, [task, parent]);
+    return { ...done(task, events, [task, parent]), overlaps };
   }
-  return done(task, events);
+  return { ...done(task, events), overlaps };
 }
 
 export function publish(center, actor, input, now) {

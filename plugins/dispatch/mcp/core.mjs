@@ -1147,6 +1147,21 @@ export function createMcpServer(options = {}) {
     );
   }
 
+  /** 写范围和没结束的旧活撞了：只提醒，发布照样成功。 */
+  async function overlapHintOf(overlaps) {
+    const labels = await statusLabelsOf();
+    return overlaps
+      .map((item) => {
+        const rec = isRecord(item) ? item : {};
+        const id = typeof rec['id'] === 'string' ? rec['id'] : '';
+        const title = typeof rec['title'] === 'string' ? rec['title'] : '';
+        const status = typeof rec['status'] === 'string' ? rec['status'] : '';
+        const label = labels !== null && Object.hasOwn(labels, status) ? labels[status] : status;
+        return `写范围和 ${id}「${title}」（${label}）撞了：是同一件事就作废新发的这件，不是就写 dependsOn 排先后`;
+      })
+      .join('；');
+  }
+
   async function callCenter(name, args) {
     return await enqueueCenter(async () => {
       // 请求编号每次随机：同一进程里重开服务、两个进程同时起都不会撞号，台账才不会把两件事认成一件。
@@ -1170,6 +1185,11 @@ export function createMcpServer(options = {}) {
         (name === 'task_publish' || name === 'task_edit') && isRecord(result)
           ? writeScopeMissingOf(name, args, result)
           : [];
+      const overlaps =
+        name === 'task_publish' && isRecord(result) && Array.isArray(result['overlaps'])
+          ? result['overlaps']
+          : [];
+      const overlapHint = overlaps.length === 0 ? '' : await overlapHintOf(overlaps);
       if (name === 'task_list') {
         const labels = await statusLabelsOf();
         const status = taskStatusKey(labels, args['status']);
@@ -1241,6 +1261,8 @@ export function createMcpServer(options = {}) {
               writeScopeMissing: scopeMissing,
               writeScopeHint: `写范围里这几条在仓库里找不到：${scopeMissing.join('、')}；要新建的可以不管，路径写错的用 task_edit 改；副本里跑的端到端件改到写范围外的文件，交回后不会摘回主仓`,
             }),
+        ...(overlaps.length === 0 ? {} : { overlaps }),
+        ...(overlapHint === '' ? {} : { overlapHint }),
       };
       return { value, isError: !result.ok };
     });
