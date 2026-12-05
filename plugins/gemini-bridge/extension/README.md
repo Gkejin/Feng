@@ -1,10 +1,24 @@
 # 风 · Gemini 助手（Chrome 扩展）
 
-1. 打开 `chrome://extensions`，开启“开发者模式”，点“加载已解压的扩展程序”，选中风给出的**稳定扩展目录**（风的数据文件夹里的 `设置/插件数据/gemini-bridge/扩展`），不是「程序」里那份。
-2. 扩展只在 `https://gemini.google.com` 上工作，不操作页面。
-3. 端口和口令由风写进这个稳定目录的 `src/bootstrap.js` 完成配对；第 1 轮只做连接、配对和保活。
+1. 打开 `chrome://extensions`，开启“开发者模式”，点“加载已解压的扩展程序”，选中风给出的**稳定扩展目录**（风的数据文件夹里的 `设置/插件数据/gemini-bridge/扩展`，`apps/shell/src/gemini-extension.ts` 的 `stableExtensionDir` 和 `connector/config.mjs` 的 `dataFolderExtensionDir` 算出来的都是这一处），不是「程序」里那份。程序里那份只是源头，连接器每次启动按新版同步到稳定目录（`connector/config.mjs` 的 `syncExtension`），只覆盖内容变了的文件。
+2. 扩展在两个站上工作：`https://gemini.google.com`（Gemini 网页版）和 `https://www.google.com/search?udm=50`（谷歌搜索的 AI 模式页，`/aimode` 会 301 到这里），`manifest.json` 里两个内容脚本各认一个站。落到页面上它像人一样操作：等输入框出现，把提示词整段填进去（`execCommand('insertText')`，textarea 走原生 `value` setter，两条路都派发 `input`/`change`），再点发送（在按钮中心坐标派发 pointerdown/mousedown/pointerup/mouseup 之后 `click()`；AI 模式优先点刚变成可用的那个按钮；都找不到就往编辑器派发回车），然后盯到回答写完才把全文和引用链接取回来（Gemini 要文本 3 秒不变且停止按钮消失，AI 模式 1 秒，深度研究 60 秒）。不读别的网页，也不看浏览记录。
+3. 配对文件是这个稳定目录里的 `src/bootstrap.js`，由**连接器**写：`connector/bridge.mjs` 启动时先 `syncExtension` 刷新扩展代码，再调 `connector/config.mjs` 的 `writeBootstrap` 写进 `self.FENG_BRIDGE = { url, token }`。扩展启动时和每 30 秒（`chrome.alarms` 闹钟）重读这份文件，端口或口令变了就自己换掉重连；连上后每 20 秒心跳，断了按 1–5 秒退避重连。风自己的后端（`server/index.mjs`）只读这份文件，不写。
+   只有占住默认端口 18765 的连接器才写这个配对文件，临时换端口起的连接器不写，扩展始终连回正在用的那个连接器。
 4. 这个目录在「程序」之外、在风的数据文件夹里：便携版换台机器、换个用户，数据在哪扩展就在哪；风换版只替换「程序」，扩展不用重装，配对文件也不会被换掉。
-   只有占住默认端口的连接器才改写这个配对文件，临时换端口起的连接器不写，扩展始终连回正在用的那个连接器。
+
+## 已实现
+
+| 功能 | 现状 |
+| --- | --- |
+| 连回本机连接器 | `src/service-worker.js`：从 `src/bootstrap.js` 取 `url` 和 `token`，以 `ws://127.0.0.1:<端口>/gemini-bridge?token=…` 连本机，先发 `hello`（扩展 ID、版本）；20 秒一次 `ping` 保活；断开后按 1.8 倍退避重连、最长等 5 秒；`chrome.alarms` 每 30 秒重读引导文件，口令变了就换掉重连，不用手动重载扩展。没配上对时状态记 `unpaired`；状态只写 `chrome.storage.local`，不记口令。 |
+| 一件题一个后台标签页 | `src/service-worker.js`：收到 `ask` 按 `site` 开 `gemini.google.com/app` 或 `google.com/search?udm=50`，`active: false` 不抢焦点；等标签页 `complete`、内容脚本能回话才投递，60 秒没就绪按 `no-page:not-loaded`/`no-page:content-not-ready` 报回；回答或报错后关掉那一页，标签页被手动关掉报 `no-page:tab-closed`。 |
+| Gemini 网页版代问 | `src/content.js`：填词、点发送、等写完，取回答正文和回答里的外链；未登录、页面出错、限流（额度用完、请稍后再试这类字样）分别报回；深度研究走「+」→「更多工具」→「Deep Research」，点发送后再等「开始研究」确认，最多等 120 秒。页面选择器集中在文件头的 `SELECTORS`，谷歌改版只改这一处。 |
+| 谷歌搜索 AI 模式代问 | `src/ai-mode-content.js`：只在 `google.com/search` 且 `udm=50` 的 AI 模式页生效，等输入框、填词、点发送（优先点填完字后刚变成可用的按钮，其次按 aria-label 找，最后回车），取回答正文和引用链接；限流、登录墙同样单独报回。 |
+| 配对交给连接器 | 扩展不自己写配对文件，只读 `src/bootstrap.js`；写它的是连接器（占住默认端口的那一个），所以扩展始终连回正在用的连接器。 |
+
+## 计划开发
+
+暂无。
 
 ## 扩展 ID
 
