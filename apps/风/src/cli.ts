@@ -1652,11 +1652,18 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     try {
       const sent = await sendTaskCommand(action, 'dispatcher', input);
       if (action === 'submit' && !sent.ok) {
-        // 交回被退回（需求改过、改了写范围以外的文件）：任务中心没接，别当成已收尾挂着不动，
-        // 改标卡住，把退回原因和交回摘要一起交出去让调度看；标卡住也不成才落 finally 放回队里。
-        const reason = `交回被退回：${sent.error === '' ? '任务中心没给原因' : sent.error}；交回摘要：${statusLine}`;
-        const fallback = await sendTaskCommand('stuck', 'dispatcher', { reason });
-        taskSettled = fallback.ok;
+        // 需求改过了：任务中心已把 claim.version 对齐新版、状态仍在做，留给派满风按版本差补派新会话。
+        // 这里不判卡住，会话照常收尾；标成卡住反而会让派满风把补派挡死。
+        if (sent.error.includes('需求改过了')) {
+          log('需求改过了，留给派活按新版本补派');
+          taskSettled = true;
+        } else {
+          // 别的退回（改了写范围以外的文件等）：任务中心没接，别当成已收尾挂着不动，
+          // 改标卡住，把退回原因和交回摘要一起交出去让调度看；标卡住也不成才落 finally 放回队里。
+          const reason = `交回被退回：${sent.error === '' ? '任务中心没给原因' : sent.error}；交回摘要：${statusLine}`;
+          const fallback = await sendTaskCommand('stuck', 'dispatcher', { reason });
+          taskSettled = fallback.ok;
+        }
       } else {
         // 风应用不认这个动作、命令根本没发出去：留给 finally 按「会话中断」放回队里；
         // 任务中心回话收了、或回了不收，都算收尾完毕。
@@ -1683,7 +1690,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     if (taskId !== undefined && taskBridge !== undefined) {
       let start: { ok: boolean; error: string };
       try {
-        start = await sendTaskCommand('startBySelf', 'scheduler', { who: taskWho });
+        start = await sendTaskCommand('startBySelf', 'scheduler', { who: taskWho, sessionId });
       } catch (error) {
         log(
           JSON.stringify({

@@ -2073,7 +2073,7 @@ describe('命令行挂任务中心', () => {
   it('交回被退回时改标卡住，带上退回原因和交回摘要', async () => {
     const bridge = fakeTaskBridge();
     const rawSend = bridge.sendCommand;
-    const returned = '需求改过了（第 3 版）：照新版本补做再交';
+    const returned = '改了写范围以外的文件';
     bridge.sendCommand = (command: unknown) => {
       const sent = command as TaskCommand;
       if (sent.payload.action === 'submit') {
@@ -2098,6 +2098,83 @@ describe('命令行挂任务中心', () => {
     const reason = String(stuck?.payload.input.reason);
     expect(reason).toContain(returned);
     expect(reason).toContain('状态：做完，改好了');
+  });
+
+  it('开工报到的 startBySelf 带上本会话号', async () => {
+    const bridge = fakeTaskBridge();
+    const lines: string[] = [];
+    const code = await runWithTask(
+      { taskId: 't12', who: '小风' },
+      {
+        streamFn: () => streamOf(replyOf('状态：做完，改好了')),
+        taskBridge: bridge,
+        log: (line) => lines.push(line),
+      },
+    );
+
+    expect(code).toBe(0);
+    const sessionEvent = lines.map(parseLog).find((item) => item.type === 'session');
+    if (sessionEvent?.type !== 'session') throw new Error('没有 session 事件');
+    const start = bridge.calls[0];
+    expect(start?.payload.action).toBe('startBySelf');
+    expect(start?.payload.input).toMatchObject({
+      taskId: 't12',
+      who: '小风',
+      sessionId: sessionEvent.id,
+    });
+  });
+
+  it('submit 回「需求改过了」不判卡住，留给派满风按新版补派', async () => {
+    const bridge = fakeTaskBridge();
+    const rawSend = bridge.sendCommand;
+    const returned = '需求改过了（第 3 版）：照新版本补做再交';
+    const lines: string[] = [];
+    bridge.sendCommand = (command: unknown) => {
+      const sent = command as TaskCommand;
+      if (sent.payload.action === 'submit') {
+        bridge.calls.push(sent);
+        return Promise.resolve(taskReply(sent, { ok: false, error: returned }));
+      }
+      return rawSend(command);
+    };
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () => streamOf(replyOf('状态：做完，改好了')),
+        taskBridge: bridge,
+        log: (line) => lines.push(line),
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
+    expect(lines.join('\n')).toContain('需求改过了，留给派活按新版本补派');
+  });
+
+  it('submit 回别的退回原因照旧判卡住', async () => {
+    const bridge = fakeTaskBridge();
+    const rawSend = bridge.sendCommand;
+    const returned = '改了写范围以外的文件';
+    bridge.sendCommand = (command: unknown) => {
+      const sent = command as TaskCommand;
+      if (sent.payload.action === 'submit') {
+        bridge.calls.push(sent);
+        return Promise.resolve(taskReply(sent, { ok: false, error: returned }));
+      }
+      return rawSend(command);
+    };
+    const code = await runWithTask(
+      { taskId: 't12' },
+      { streamFn: () => streamOf(replyOf('状态：做完，改好了')), taskBridge: bridge },
+    );
+
+    expect(code).toBe(0);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual([
+      'startBySelf',
+      'submit',
+      'stuck',
+    ]);
+    expect(String(bridge.calls[2]?.payload.input.reason)).toContain(returned);
   });
 
   it('交回被退回、标卡住也不成时才落 finally 放回队里', async () => {
