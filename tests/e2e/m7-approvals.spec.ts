@@ -543,7 +543,7 @@ test('M7 审批签条：影响范围、删除二次确认、改一步三选项�
     );
     await expect(first.locator('.slip-head-note')).toHaveText('删 1 个文件');
     await expect(first.locator('.slip-head')).not.toContainText('可撤销');
-    await expect(first.locator('.slip-facts')).toContainText('不能撤回');
+    await expect(first.locator('.slip-facts')).toContainText('不可撤销');
     const showFirst = async (): Promise<void> => {
       await first.scrollIntoViewIfNeeded();
     };
@@ -555,7 +555,7 @@ test('M7 审批签条：影响范围、删除二次确认、改一步三选项�
       arrange: showFirst,
     });
     await first.getByRole('button', { name: '允许删除' }).click();
-    await expect(first).toContainText('删了就找不回来：C:\\work\\copy\\build');
+    await expect(first).toContainText('删了就找不回来：…/work/copy/build');
     const stay = first.getByRole('button', { name: '先不删' });
     await expect(stay).toBeFocused();
     await reviewShots({
@@ -570,7 +570,7 @@ test('M7 审批签条：影响范围、删除二次确认、改一步三选项�
 
     const cases = [
       { label: '换个位置', result: 'C:\\work\\copy\\safe.txt' },
-      { label: '换个参数', result: 'rm -rf build --dry-run' },
+      { label: '换个命令', result: 'rm -rf build --dry-run' },
       { label: '只动这几个文件', result: '缩小到指定文件' },
     ];
     for (const [index, item] of cases.entries()) {
@@ -601,15 +601,15 @@ test('M7 审批签条：影响范围、删除二次确认、改一步三选项�
         const input = popover.getByRole('textbox', { name: '新的位置' });
         await expect(input).toHaveValue('C:\\work\\copy\\build');
         await input.fill('C:\\work\\copy\\safe.txt');
-      } else if (item.label === '换个参数') {
-        const input = popover.getByRole('textbox', { name: '新的参数' });
+      } else if (item.label === '换个命令') {
+        const input = popover.getByRole('textbox', { name: '新的命令' });
         await expect(input).toHaveValue('rm -rf build');
         await input.fill('rm -rf build --dry-run');
         await reviewShots({
           electronApp,
           page,
           screen: 'S21',
-          subject: 'S21-改一步-换个参数',
+          subject: 'S21-改一步-换个命令',
           arrange: async () => {
             await slip.scrollIntoViewIfNeeded();
             await expect(input).toBeVisible();
@@ -625,7 +625,7 @@ test('M7 审批签条：影响范围、删除二次确认、改一步三选项�
         .poll(async () => {
           const card = await cardForId(id);
           if (item.label === '换个位置') return card?.paths.join('、');
-          if (item.label === '换个参数') return card?.command;
+          if (item.label === '换个命令') return card?.command;
           return card?.edit?.option;
         })
         .toBe(item.result);
@@ -833,7 +833,7 @@ test('S22b 成员退出后签条留在时间线并进通知', async () => {
     await expect(exited).toContainText('已失效', { timeout: 15000 });
     await expect(exited).toContainText('成员退出了，这一步没做');
     await expect(exited).not.toContainText('不允许的话');
-    await expect(exited).not.toContainText('不能撤回');
+    await expect(exited).not.toContainText('不可撤销');
     await reviewShots({
       electronApp,
       page,
