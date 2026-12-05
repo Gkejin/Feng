@@ -6,6 +6,7 @@ import * as electron from 'electron';
 import type { ForkOptions, UtilityProcess } from 'electron';
 import {
   parseHandshakeMessage,
+  parseRuntimeAddressExtras,
   parseStoreFaultMessage,
   BASE_RUNTIME_ADDRESS_FILE_NAME,
   BASE_RUNTIME_DIR_NAME,
@@ -15,9 +16,11 @@ import {
   STARTUP_STAGE_FILE_NAME,
   type DaemonStatus,
   type Handshake,
+  type SkippedPlugin,
   type StartMode,
   type StartModeSwitch,
   type StoreFaultMessage,
+  type StoreRecovery,
   type StartupFailure,
 } from '@feng/contracts';
 import type { DataDirs } from './data-root';
@@ -98,6 +101,15 @@ export interface RunningBaseAddress {
   readonly version: string;
   /** 基座入口所在的程序目录（正斜杠、小写盘符）；旧地址文件里没有时读成空串。 */
   readonly programRoot: string;
+  /**
+   * 档位、跳过清单和备份恢复结果：壳把基座单独拉起来后是照这份文件接管握手的，
+   * 这些只写进 parentPort 握手的话，接管出来就只剩正常档。旧地址文件里没有时读成 undefined。
+   */
+  readonly startMode?: StartMode | undefined;
+  readonly skippedPlugins?: readonly SkippedPlugin[] | undefined;
+  readonly startModeReason?: string | undefined;
+  readonly lastGoodAt?: string | undefined;
+  readonly storeRecovery?: StoreRecovery | null | undefined;
 }
 
 /**
@@ -137,6 +149,7 @@ export function readRunningBaseAddress(dataRoot: string): RunningBaseAddress | n
     token,
     version,
     programRoot: typeof parsed.programRoot === 'string' ? parsed.programRoot : '',
+    ...parseRuntimeAddressExtras(parsed),
   };
 }
 
@@ -802,6 +815,13 @@ export function startSupervisedBase(
       version: address.version,
       port: address.port,
       token: address.token,
+      ...(address.startMode !== undefined ? { startMode: address.startMode } : {}),
+      ...(address.skippedPlugins !== undefined ? { skippedPlugins: address.skippedPlugins } : {}),
+      ...(address.startModeReason !== undefined
+        ? { startModeReason: address.startModeReason }
+        : {}),
+      ...(address.lastGoodAt !== undefined ? { lastGoodAt: address.lastGoodAt } : {}),
+      ...(address.storeRecovery !== undefined ? { storeRecovery: address.storeRecovery } : {}),
     };
     adopted = {
       pid: address.pid,

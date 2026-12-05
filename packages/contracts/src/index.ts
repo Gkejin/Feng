@@ -479,6 +479,35 @@ function parseStoreRecovery(value: unknown): StoreRecovery | undefined {
   return { restoredFrom, at };
 }
 
+/**
+ * 地址文件里的档位信息：壳重拉基座后照地址文件接管，这些字段不认出来，
+ * 界面就只会看到正常档、空跳过清单，备份恢复横幅也不会出现。
+ * 老地址文件没有这些字段，认不出来的一项当没带，不半信半疑地留一半。
+ */
+export interface RuntimeAddressExtras {
+  readonly startMode?: StartMode;
+  readonly skippedPlugins?: readonly SkippedPlugin[];
+  readonly startModeReason?: string;
+  readonly lastGoodAt?: string;
+  readonly storeRecovery?: StoreRecovery | null;
+}
+
+export function parseRuntimeAddressExtras(record: Record<string, unknown>): RuntimeAddressExtras {
+  const startMode = isStartMode(record['startMode']) ? record['startMode'] : undefined;
+  const skippedPlugins = parseSkippedPlugins(record['skippedPlugins']);
+  const startModeReason =
+    typeof record['startModeReason'] === 'string' ? record['startModeReason'] : undefined;
+  const lastGoodAt = typeof record['lastGoodAt'] === 'string' ? record['lastGoodAt'] : undefined;
+  const storeRecovery = parseStoreRecovery(record['storeRecovery']);
+  return {
+    ...(startMode !== undefined ? { startMode } : {}),
+    ...(skippedPlugins !== undefined ? { skippedPlugins } : {}),
+    ...(startModeReason !== undefined ? { startModeReason } : {}),
+    ...(lastGoodAt !== undefined ? { lastGoodAt } : {}),
+    ...(storeRecovery !== undefined ? { storeRecovery } : {}),
+  };
+}
+
 export interface SlotSource {
   list(): readonly IframePanelDeclaration[];
 }

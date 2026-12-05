@@ -88,7 +88,7 @@
 | --- | --- | --- |
 | `HandshakeExtras` | 接口 |  |
 | `buildHandshakeMessage(port, token, extras)` | 函数 |  |
-| `buildRuntimeAddress(port, token, programRoot, pipe)` | 函数 | 运行时地址：单独跑的基座没有 parentPort，端口和令牌只在这份文件里。 |
+| `buildRuntimeAddress(port, token, programRoot, pipe, extras)` | 函数 | 运行时地址：单独跑的基座没有 parentPort，端口和令牌只在这份文件里。 |
 | `removeRuntimeAddress、writeRuntimeAddress` | 转出 | 从 ./runtime-address |
 | `sendHandshake(port, token, extras)` | 函数 | utilityProcess 里没有 stdout 握手：token 只经 parentPort 消息交给窗口壳。 |
 

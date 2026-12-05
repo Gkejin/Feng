@@ -321,6 +321,8 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `HANDSHAKE_MESSAGE_TYPE` | 常量 |  |
 | `HandshakeMessage` | 接口 |  |
 | `parseHandshakeMessage(value)` | 函数 | 握手只走 utilityProcess 的 postMessage，不从 stdout 字符串解析（token 绝不进日志）。 |
+| `RuntimeAddressExtras` | 接口 | 地址文件里的档位信息：壳重拉基座后照地址文件接管，这些字段不认出来，界面就只会看到正常档、空跳过清单，备份恢复横幅也不会出现。老地址文件没有这些字段，认不出来的一项当没带，不半信半疑地留一半。 |
+| `parseRuntimeAddressExtras(record)` | 函数 |  |
 | `SlotSource` | 接口 |  |
 | `PLUGIN_LOADED_EVENT` | 常量 |  |
 | `PLUGIN_UNLOADED_EVENT` | 常量 |  |

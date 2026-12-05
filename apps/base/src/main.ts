@@ -570,11 +570,19 @@ async function main(): Promise<void> {
   const addressProgramRoot = programRoot
     .replace(/\\/gu, '/')
     .replace(/^([A-Za-z]):/u, (_, drive: string) => `${drive.toLowerCase()}:`);
+  const startModeReason = summarizeStartModeReason(selection);
   const runtimeAddress = buildRuntimeAddress(
     started.port,
     token,
     addressProgramRoot,
     taskMcpPipe.path,
+    {
+      startMode,
+      skippedPlugins: selection.skippedPlugins,
+      startModeReason,
+      lastGoodAt: selection.lastGoodAt,
+      storeRecovery,
+    },
   );
   writeRuntimeAddress(runtimeAddressFile, runtimeAddress);
   if (clientAddressFile !== null) writeRuntimeAddress(clientAddressFile, runtimeAddress);
@@ -596,7 +604,7 @@ async function main(): Promise<void> {
   sendHandshake(started.port, token, {
     startMode,
     skippedPlugins: selection.skippedPlugins,
-    startModeReason: summarizeStartModeReason(selection),
+    startModeReason,
     lastGoodAt: selection.lastGoodAt,
     storeRecovery,
   });

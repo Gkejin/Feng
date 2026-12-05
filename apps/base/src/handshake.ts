@@ -47,6 +47,7 @@ export function buildRuntimeAddress(
   token: string,
   programRoot = '',
   pipe?: string,
+  extras?: HandshakeExtras,
 ): BaseRuntimeAddress {
   return {
     port,
@@ -56,6 +57,13 @@ export function buildRuntimeAddress(
     startedAt: new Date().toISOString(),
     programRoot,
     pipe,
+    // 档位、跳过清单和备份恢复的事实都要落进地址文件：壳重新拉起基座后照这份文件接管，
+    // 不再经过 parentPort 握手，只写端口和令牌会让界面永远看到正常档。
+    startMode: extras?.startMode ?? 'normal',
+    skippedPlugins: extras?.skippedPlugins ?? [],
+    startModeReason: extras?.startModeReason ?? '',
+    lastGoodAt: extras?.lastGoodAt ?? '',
+    storeRecovery: extras?.storeRecovery ?? null,
   };
 }
 

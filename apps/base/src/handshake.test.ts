@@ -93,6 +93,21 @@ describe('运行时地址文件', () => {
     expect(Number.isNaN(Date.parse(address.startedAt))).toBe(false);
   });
 
+  it('档位、跳过清单和备份恢复写进地址文件，接管时才有得读', () => {
+    const address = buildRuntimeAddress(52134, 'abc123', '', undefined, {
+      startMode: 'safe',
+      skippedPlugins: [{ id: 'chat', title: '对话' }],
+      startModeReason: '按安全模式启动',
+      lastGoodAt: '2026-11-20T06:03:00.000Z',
+      storeRecovery: null,
+    });
+    expect(address.startMode).toBe('safe');
+    expect(address.skippedPlugins).toEqual([{ id: 'chat', title: '对话' }]);
+    expect(address.startModeReason).toBe('按安全模式启动');
+    expect(address.lastGoodAt).toBe('2026-11-20T06:03:00.000Z');
+    expect(address.storeRecovery).toBeNull();
+  });
+
   it('目录没有就建，先写临时文件再改名，读到的是一整份 JSON', () => {
     dir = mkdtempSync(join(tmpdir(), 'runtime-address-'));
     const file = join(dir, '运行', '基座地址.json');

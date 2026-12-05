@@ -685,6 +685,50 @@ describe('基座地址文件', () => {
     }
   });
 
+  it('地址文件里的档位、跳过清单和备份恢复随接管带回来', () => {
+    const { root, dirs } = tempDirs();
+    try {
+      writeAddress(
+        dirs.cache,
+        liveAddress({
+          startMode: 'safe',
+          skippedPlugins: [{ id: 'chat', title: '对话' }],
+          startModeReason: '按安全模式启动',
+          lastGoodAt: '2026-11-20T06:03:00.000Z',
+          storeRecovery: { restoredFrom: 'e:/风/数据/设置/备份/settings-1.db', at: 1766000000000 },
+        }),
+      );
+      const forkBase = vi.fn(() => createFakeUtility().child);
+      const handshakes: unknown[] = [];
+      const daemon = startSupervisedBase(
+        '/repo/apps/shell/dist',
+        dirs,
+        (handshake) => handshakes.push(handshake),
+        forkBase,
+        undefined,
+        false,
+        { hooks: { programRoot: 'E:\\风' }, retire: vi.fn(() => Promise.resolve(true)) },
+      );
+
+      // 接管出来的握手要和基座自己发的那份一样全，界面才看得到档位和恢复横幅。
+      expect(handshakes).toEqual([
+        {
+          version: TEST_APP_VERSION,
+          port: 52134,
+          token: 'file-token',
+          startMode: 'safe',
+          skippedPlugins: [{ id: 'chat', title: '对话' }],
+          startModeReason: '按安全模式启动',
+          lastGoodAt: '2026-11-20T06:03:00.000Z',
+          storeRecovery: { restoredFrom: 'e:/风/数据/设置/备份/settings-1.db', at: 1766000000000 },
+        },
+      ]);
+      daemon.stop();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('版本对不上：先请旧基座退出，等它退了再起新的', async () => {
     const { root, dirs } = tempDirs();
     try {
