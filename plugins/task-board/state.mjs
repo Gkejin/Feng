@@ -4,6 +4,8 @@ import { formatUsageCost, localDayKey } from '../../packages/usage/src/index.mjs
 export const TASK_BOARD_HANDOFF_EVENT = 'task-board/handoff';
 
 const CONFIDENCES = new Set(['certain', 'likely', 'unsure']);
+/** 发给管道前能过契约 isLogView 的 kind 白名单，和 packages/contracts/src/m9.ts 对齐。 */
+const LOG_VIEW_KINDS = new Set(['static_loaded', 'dynamic_loaded', 'handoff', 'decision', 'usage']);
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -70,7 +72,14 @@ function findTask(state, taskId) {
 }
 
 function viewTask(task) {
-  return clone(task);
+  const copy = clone(task);
+  // 内存里保留 completed/failed 的语义，发给管道的快照换成契约认的终态。
+  if (copy.status === 'completed') {
+    copy.status = 'done';
+  } else if (copy.status === 'failed') {
+    copy.status = 'cancelled';
+  }
+  return copy;
 }
 
 function viewDecision(decision) {
@@ -82,7 +91,7 @@ export function viewState(state) {
     tasks: state.tasks.map(viewTask),
     decisions: state.decisions.map(viewDecision),
     contextLoads: state.contextLoads.map(clone),
-    logs: state.logs.map(clone),
+    logs: state.logs.filter((log) => LOG_VIEW_KINDS.has(log.kind)).map(clone),
     usageByGroup: state.usageByGroup.map(clone),
     lastRecap: state.lastRecap,
   };

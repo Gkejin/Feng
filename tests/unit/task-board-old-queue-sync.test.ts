@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import { parseTaskBoardEvent } from '../../packages/contracts/src/m9.ts';
 import type { CenterTask } from '../../plugins/task-board/center.mjs';
+
+const stateUrl = new URL('../../plugins/task-board/state.mjs', import.meta.url).href;
+const stateModule = (await import(stateUrl)) as {
+  createTaskBoardState: () => object;
+  queueTask: (state: object, payload: Record<string, unknown>) => void;
+  finishTask: (state: object, payload: Record<string, unknown>) => void;
+  viewState: (state: object) => unknown;
+};
 
 const serverUrl = new URL('../../plugins/task-board/server/index.mjs', import.meta.url).href;
 const { default: applyServer } = (await import(serverUrl)) as {
@@ -143,7 +152,7 @@ describe('中心动作走到终态时，旧派活队列同编号那件跟着收�
     });
 
     expect(lastResultOf(h)).toMatchObject({ action: 'accept', ok: true });
-    expect(oldStatusOf(h, 't-a')).toBe('completed');
+    expect(oldStatusOf(h, 't-a')).toBe('done');
   });
 
   it('中心 cancel 作废后，旧表同编号那件从 queued 变 completed', () => {
@@ -158,7 +167,7 @@ describe('中心动作走到终态时，旧派活队列同编号那件跟着收�
     });
 
     expect(lastResultOf(h)).toMatchObject({ action: 'cancel', ok: true });
-    expect(oldStatusOf(h, 't-c')).toBe('completed');
+    expect(oldStatusOf(h, 't-c')).toBe('done');
   });
 
   it('旧表没有同编号时，中心 accept 照常通过、旧表不变', () => {
@@ -177,5 +186,42 @@ describe('中心动作走到终态时，旧派活队列同编号那件跟着收�
     expect(lastResultOf(h)).toMatchObject({ action: 'accept', ok: true });
     expect(h.states.at(-1)!.state.tasks.find((task) => task.id === 't-x')).toBeUndefined();
     expect(h.states.at(-1)!.state.tasks).toEqual(before);
+  });
+
+  it('收口成完成后，快照能被契约解析，旧表那条是 done', () => {
+    const h = setupServer([record('t-d', 'open')]);
+    queueOld(h, 't-d');
+    h.handler({
+      op: 'center',
+      action: 'accept',
+      actor: scheduler,
+      input: { taskId: 't-d', note: '提交号 abc' },
+    });
+
+    const parsed = parseTaskBoardEvent({
+      type: 'task-board/state',
+      pluginId: 'task-board',
+      state: h.states.at(-1)!.state,
+    });
+    expect(parsed).not.toBeNull();
+    const tasks = (parsed as unknown as { state: { tasks: { id: string; status: string }[] } })
+      .state.tasks;
+    expect(tasks.find((task) => task.id === 't-d')?.status).toBe('done');
+  });
+
+  it('收口成失败后，快照能被契约解析，旧表那条是 cancelled', () => {
+    const state = stateModule.createTaskBoardState();
+    stateModule.queueTask(state, { taskId: 't-f', title: '任务 t-f', memberIds: ['fake-member'] });
+    stateModule.finishTask(state, { taskId: 't-f', ok: false, failureReason: '没做完' });
+
+    const parsed = parseTaskBoardEvent({
+      type: 'task-board/state',
+      pluginId: 'task-board',
+      state: stateModule.viewState(state),
+    });
+    expect(parsed).not.toBeNull();
+    const tasks = (parsed as unknown as { state: { tasks: { id: string; status: string }[] } })
+      .state.tasks;
+    expect(tasks.find((task) => task.id === 't-f')?.status).toBe('cancelled');
   });
 });
