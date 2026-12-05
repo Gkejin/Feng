@@ -61,7 +61,7 @@ import {
 } from '../timeline.mjs';
 import { editQueued, enqueue, moveQueued, putBack, queueView, takeQueued } from '../queue.mjs';
 import { clearDraft, draftKey, draftOf, setDraft } from '../drafts.mjs';
-import { withForkContext } from '../fork-context.mjs';
+import { withForkContext, withRewindContext } from '../fork-context.mjs';
 import { AVATAR_MIME_TYPES, MAX_AVATAR_BYTES, normalizeAvatarKind } from '../avatar.mjs';
 import { createGroupsPersistence, GROUPS_STORE_SERVICE } from '../persist.mjs';
 
@@ -267,15 +267,28 @@ export default async function apply(ctx, resources) {
   /**
    * 一句话经 ACP 驱动交给成员：同一群会话里每个成员各一条成员会话，回复带着群会话号回来。
    * 分出去的会话里，成员头一回收到的话前面带上分出来之前的对话。
+   * 会话「回到这句之前」收起过、这个成员还没补上上下文的：先关掉它那条旧会话重开，
+   * 头一句话前面带上没收起的历史；带过一次就从名单里去掉。
    */
-  function promptMembers(conversationId, memberIds, text) {
+  function promptMembers(conversationId, memberIds, text, messageId = '') {
+    const session =
+      sessions.get(conversationId) ?? state.sessions.find((item) => item.id === conversationId);
+    const labelOf = (id) => memberLabelOf(state, id);
+    const pending = Array.isArray(session?.rewindPending) ? session.rewindPending : [];
+    // 这次要补上下文的成员：名单里、这次也要发给它。
+    const rewinding = new Set(pending.filter((id) => memberIds.includes(id)));
     for (const memberId of memberIds) {
       const sessionId = memberSessionKey(conversationId, memberId);
       const schedulerServers = schedulerMcpServersFor(conversationId, memberId, sessionId);
       const afterRound = lastRound(state, conversationId, memberId);
-      const said = withForkContext(state, conversationId, memberId, text, (id) =>
-        memberLabelOf(state, id),
-      );
+      const needsRewind = rewinding.has(memberId);
+      // 驱动按收到的顺序处理：先关掉旧会话，这句就从新会话开头接上。
+      if (needsRewind) {
+        emitAcp('close', { memberId, sessionId, conversationId });
+      }
+      const said = needsRewind
+        ? withRewindContext(state, conversationId, text, labelOf, str(messageId))
+        : withForkContext(state, conversationId, memberId, text, labelOf);
       // 这位成员在这条群会话里还没回过话，就是新对话：第一条换成记忆插件拼好的那段。
       const firstText = afterRound === 0 ? firstMessageFor(conversationId, memberId, said) : null;
       // 能否动只由 driver 判断；暂停时它会把这条 prompt 按顺序存起来。
@@ -288,6 +301,11 @@ export default async function apply(ctx, resources) {
         ...(firstText === null ? {} : { firstText }),
         ...(schedulerServers.length > 0 ? { mcpServers: schedulerServers } : {}),
       });
+    }
+    if (rewinding.size > 0 && session !== undefined) {
+      session.rewindPending = pending.filter((id) => !rewinding.has(id));
+      // 名单用过就落盘，别让重开应用后再补一遍同样的历史。
+      persistence.sync(state);
     }
   }
 
@@ -342,7 +360,7 @@ export default async function apply(ctx, resources) {
       return '';
     }
     sessions.set(sent.session.id, sent.session);
-    promptMembers(sent.session.id, sent.memberIds, sent.text);
+    promptMembers(sent.session.id, sent.memberIds, sent.text, sent.message.id);
     emitTimeline(sent.session.id, [sent.message]);
     return sent.session.id;
   }
@@ -792,7 +810,12 @@ export default async function apply(ctx, resources) {
       if (sent === null) {
         return;
       }
-      promptMembers(sent.session.id, sent.memberIds, `我没有批准「${title}」。理由：${reason}`);
+      promptMembers(
+        sent.session.id,
+        sent.memberIds,
+        `我没有批准「${title}」。理由：${reason}`,
+        sent.message.id,
+      );
       emitTimeline(sent.session.id, [sent.message]);
     });
 

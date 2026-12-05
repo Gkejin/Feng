@@ -1,6 +1,7 @@
 /**
  * 帮手小组：把某条消息（含）之后的时间线标成已收起（rewound）。内容不删，界面折叠着能展开；
  * 会话记下收起时间、这次新收起的条数和要补上下文的成员；messageId 找不到回错。
+ * 收起之后成员下一次发话：先关掉它那条旧会话，头一句话带上没收起的历史，带过一次就不再带。
  */
 import { describe, expect, it } from 'vitest';
 
@@ -14,6 +15,22 @@ const { createGroupsPersistence } = (await import(persistUrl)) as unknown as {
     sync: (state: unknown) => void;
     saveItems: (state: unknown, items: unknown[]) => void;
   };
+};
+
+// 收起之后补上下文用得上：拼没收起的历史、跳过正要说的这句。
+const { withRewindContext } =
+  (await import('../../plugins/groups/fork-context.mjs')) as unknown as {
+    withRewindContext: (
+      state: unknown,
+      conversationId: string,
+      text: string,
+      labelOf: (id: string) => string,
+      skipMessageId?: string,
+    ) => string;
+  };
+
+const groupsServer = (await import('../../plugins/groups/server/index.mjs')) as unknown as {
+  default: (ctx: unknown, resources: Record<string, unknown>) => Promise<void>;
 };
 
 interface RewindOk {
@@ -151,5 +168,160 @@ describe('回到这句之前：把收起点和它之后的消息标成已收起'
     expect(messages[0]?.rewound).toBeUndefined();
     expect(messages[1]?.rewound).toBe(true);
     expect(messages[2]?.rewound).toBe(true);
+  });
+});
+
+describe('收起之后给成员补上下文', () => {
+  it('拼上没收起的历史，收起的和正要说的这句都不带', () => {
+    const { state, session } = seeded();
+    // m-1 是用户说的，m-2、m-3 是成员回的：两处都从 m-2 收起。
+    rewindSession(state, { sessionId: session.id, messageId: 'm-2' });
+    const labelOf = (id: string) => (id === 'claude' ? 'Claude Code' : id);
+    const said = withRewindContext(state, session.id, '换个方向', labelOf);
+    expect(said).toContain('你：第一句');
+    expect(said).not.toContain('第二句');
+    expect(said).not.toContain('第三句');
+    expect(said.endsWith('换个方向')).toBe(true);
+  });
+});
+
+type Payload = Record<string, unknown>;
+
+/** 群服务的假上下文：不接任何服务，事件就地派给监听者，推出去的事件全记下来备查。 */
+function serverHarness() {
+  const listeners = new Map<string, Set<(payload: Payload) => void>>();
+  const emitted: { type: string; payload: Payload }[] = [];
+  const ctx = {
+    reflect: {
+      get(): never {
+        throw new Error('没有这个服务');
+      },
+    },
+    on(event: string, listener: (payload: Payload) => void): () => boolean {
+      const set = listeners.get(event) ?? new Set();
+      set.add(listener);
+      listeners.set(event, set);
+      return () => set.delete(listener);
+    },
+    emit(event: string, payload: Payload) {
+      emitted.push({ type: event, payload });
+      for (const listener of [...(listeners.get(event) ?? [])]) listener(payload);
+    },
+    effect(callback: () => (() => void) | void) {
+      const dispose = callback();
+      return typeof dispose === 'function' ? dispose : () => undefined;
+    },
+  };
+  /** 发给这个成员的 ACP 命令，按发出的先后。 */
+  const acpOf = (memberId: string) =>
+    emitted
+      .filter((entry) => entry.type === 'acp/command' && entry.payload['memberId'] === memberId)
+      .map((entry) => entry.payload);
+  const opsOf = (memberId: string) => acpOf(memberId).map((payload) => String(payload['op']));
+  const saidOf = (memberId: string) =>
+    acpOf(memberId).filter((payload) => payload['op'] === 'prompt');
+  /** 时间线里这句消息的编号，收起时要用。 */
+  const messageIdOf = (text: string) => {
+    for (let index = emitted.length - 1; index >= 0; index -= 1) {
+      const entry = emitted[index];
+      const items = Array.isArray(entry?.payload['items']) ? entry.payload['items'] : [];
+      for (const item of items as Payload[]) {
+        if (item['text'] === text) return String(item['id']);
+      }
+    }
+    return '';
+  };
+  return { ctx, emitted, acpOf, opsOf, saidOf, messageIdOf };
+}
+
+const labelOfMember = (id: string) => id;
+
+/** 建好群和会话，成员是 claude、codex。 */
+async function startedSession() {
+  const harness = serverHarness();
+  await groupsServer.default(harness.ctx, {});
+  harness.ctx.emit('groups/command', {
+    op: 'createGroup',
+    id: 'g-1',
+    name: '甲群',
+    members: ['claude', 'codex'],
+  });
+  harness.ctx.emit('groups/command', {
+    op: 'createSession',
+    id: 's-1',
+    groupId: 'g-1',
+    appTitle: '帮手小组',
+  });
+  // 每句都交给这两个成员：不点名时只发群名单头一个。
+  const send = (text: string) =>
+    harness.ctx.emit('groups/command', {
+      op: 'send',
+      sessionId: 's-1',
+      memberIds: ['claude', 'codex'],
+      text,
+    });
+  const rewind = (text: string) =>
+    harness.ctx.emit('groups/command', {
+      op: 'rewindSession',
+      sessionId: 's-1',
+      messageId: harness.messageIdOf(text),
+    });
+  /** 成员回一句：时间线里落一条它的消息。 */
+  const reply = (memberId: string, text: string) =>
+    harness.ctx.emit('member/update', {
+      type: 'member/update',
+      pluginId: 'acp-driver',
+      memberId,
+      conversationId: 's-1',
+      kind: 'message',
+      text,
+      round: 1,
+    });
+  return { ...harness, send, rewind, reply };
+}
+
+describe('收起以后成员下一次发话', () => {
+  it('先关掉旧会话，头一句话带上这句之前的、不带收起的', async () => {
+    const h = await startedSession();
+    h.send('把构建脚本改快点');
+    expect(h.opsOf('claude')).toEqual(['prompt']);
+    h.reply('claude', '先看看现在多慢');
+    h.reply('codex', '我来改');
+    h.rewind('先看看现在多慢');
+    h.send('换个方向');
+    // 先关这条成员会话，再发这句话
+    expect(h.opsOf('claude')).toEqual(['prompt', 'close', 'prompt']);
+    expect(h.acpOf('claude')[1]?.['sessionId']).toBe('s-1~claude');
+    const said = String(h.saidOf('claude').at(-1)?.['text']);
+    expect(said).toContain('你：把构建脚本改快点');
+    expect(said).not.toContain('先看看现在多慢');
+    expect(said).not.toContain('我来改');
+    expect(said.endsWith('换个方向')).toBe(true);
+    expect(h.opsOf('codex')).toEqual(['prompt', 'close', 'prompt']);
+  });
+
+  it('带过一次就不再关也不再拼', async () => {
+    const h = await startedSession();
+    h.send('把构建脚本改快点');
+    h.reply('claude', '先看看现在多慢');
+    h.reply('codex', '我来改');
+    h.rewind('先看看现在多慢');
+    h.send('换个方向');
+    h.send('再往下说');
+    expect(h.opsOf('claude')).toEqual(['prompt', 'close', 'prompt', 'prompt']);
+    expect(h.saidOf('claude').at(-1)?.['text']).toBe('再往下说');
+  });
+
+  it('从第一句收起时不拼历史，只关旧会话', async () => {
+    const h = await startedSession();
+    h.send('把构建脚本改快点');
+    h.reply('claude', '先看看现在多慢');
+    h.rewind('把构建脚本改快点');
+    h.send('换个方向');
+    expect(h.opsOf('claude')).toEqual(['prompt', 'close', 'prompt']);
+    expect(h.saidOf('claude').at(-1)?.['text']).toBe('换个方向');
+    expect(
+      withRewindContext({ messages: [], sessions: [] }, 's-1', '换个方向', labelOfMember),
+    ).toBe('换个方向');
   });
 });
