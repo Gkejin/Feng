@@ -169,10 +169,11 @@ describe('任务中心本机 MCP 管道', () => {
     expect(isTaskMcpKnowledgeCommand({ type: 'knowledge', op: 'write', file: 'a.md' })).toBe(false);
   });
 
-  it('超时按命令定：普通命令 30 秒就报超时，交 Gemini 等到 10 分钟才报', async () => {
+  it('超时按命令定：普通命令和 Gemini 都 30 秒就报超时，查知识库等两分钟', async () => {
     expect(commandTimeoutMs({ type: 'plugin:event' })).toBe(30000);
     expect(commandTimeoutMs({ type: 'knowledge', op: 'search', question: '按钮' })).toBe(120000);
-    expect(commandTimeoutMs({ type: 'gemini', op: 'result', id: 'g1' })).toBe(600000);
+    // 派活 MCP 已不带 Gemini 工具（问 Gemini 只走独立连接器），不再有 10 分钟那档，照普通命令等。
+    expect(commandTimeoutMs({ type: 'gemini', op: 'result', id: 'g1' })).toBe(30000);
 
     // 风那头收下了却一直不答，专看入口什么时候放弃。
     const path = testPipePath();
@@ -202,12 +203,10 @@ describe('任务中心本机 MCP 管道', () => {
       await vi.advanceTimersByTimeAsync(30000);
       await normal;
       expect(seen.normal?.message).toBe('任务中心管道超时（等了 1 分钟）');
-      // 同一时刻 Gemini 那条还在等：30 秒不该把它掐掉。
-      expect(seen.geminiDone).toBe(false);
-      // 已经推了 30 秒，再推 9 分 30 秒才到 Gemini 的 10 分钟。
-      await vi.advanceTimersByTimeAsync(9.5 * 60 * 1000);
+      // Gemini 那条也照普通命令处理：30 秒一起放弃，报同一句，不带类型名。
       await gemini;
-      expect(seen.gemini?.message).toBe('任务中心管道超时（gemini，等了 10 分钟）');
+      expect(seen.geminiDone).toBe(true);
+      expect(seen.gemini?.message).toBe('任务中心管道超时（等了 1 分钟）');
     } finally {
       await bridge.close();
       await new Promise<void>((resolve) => server.close(() => resolve()));
