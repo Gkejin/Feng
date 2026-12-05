@@ -82,9 +82,9 @@ async function finishedTasks(
   });
 }
 
-/** 右栏任务中心整块：新界面根节点是个 div，没有 region 角色，按类名认。 */
+/** 右栏任务中心整块：根节点是名为「任务中心」的区域，按名字认。 */
 function board(page: Page) {
-  return page.locator('.tc');
+  return page.getByRole('region', { name: '任务中心' });
 }
 
 test('任务中心：发布后派给成员，说完自动交，调度验收通过；界面看得到每一步', async () => {
@@ -295,7 +295,7 @@ test('任务中心审查截图：分组、在等前面、待验收、已取消�
   }
 });
 
-test('任务中心：方案并行稿——几家各出一份、整合的那家合成一份交上来，详情里并排看几份原稿', async () => {
+test('任务中心：方案并行稿——几家各出一份、整合的那家合成一份交上来，详情里并排看几份初稿', async () => {
   test.setTimeout(240_000);
   const { electronApp, page } = await launchApp();
   try {
@@ -366,7 +366,7 @@ test('任务中心：方案并行稿——几家各出一份、整合的那家�
     };
     await openDetail();
     await expect(region.getByRole('heading', { name: '整合前各成员的初稿' })).toBeVisible();
-    await expect(region.getByRole('region', { name: 'Claude Code的原稿' })).toBeVisible();
+    await expect(region.getByRole('region', { name: 'Claude Code 的初稿' })).toBeVisible();
     await expect(region.locator('.tc-draft')).toHaveCount(2);
     // 中宽时任务中心收在抽屉里，截图前先打开。
     const openBoard = async (): Promise<void> => {
@@ -383,8 +383,8 @@ test('任务中心：方案并行稿——几家各出一份、整合的那家�
     await reviewShots({
       electronApp,
       page,
-      screen: '任务中心原稿',
-      subject: '任务中心-原稿',
+      screen: '任务中心初稿',
+      subject: '任务中心-初稿',
       arrange: async () => {
         await openBoard();
         await region.getByRole('heading', { name: '整合前各成员的初稿' }).scrollIntoViewIfNeeded();
@@ -392,13 +392,13 @@ test('任务中心：方案并行稿——几家各出一份、整合的那家�
     });
     // 并排看：整合后的放第一栏，几家原稿跟在后面。
     await region.getByRole('button', { name: '并排看' }).click();
-    const compare = page.getByRole('dialog', { name: /并排看原稿/u });
+    const compare = page.getByRole('dialog', { name: /并排看初稿/u });
     await expect(compare.locator('.tc-compare-column')).toHaveCount(3);
-    await expect(compare.getByRole('region', { name: 'Codex出的方案' })).toBeVisible();
+    await expect(compare.getByRole('region', { name: 'Codex 的初稿' })).toBeVisible();
     await reviewShots({
       electronApp,
       page,
-      screen: '任务中心原稿',
+      screen: '任务中心初稿',
       subject: '任务中心-并排看',
       arrange: async () => {
         if (!(await compare.isVisible())) {

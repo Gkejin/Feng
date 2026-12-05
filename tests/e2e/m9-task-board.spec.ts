@@ -49,7 +49,7 @@ test('S27 任务中心六组接真实状态', async () => {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     // 窗口 1440 起三栏并排：1280 时页面不到 1280，右栏收成抽屉，右栏里的东西点不到。
     await setWindowWidth(electronApp, 1440);
-    const region = page.locator('.tc');
+    const region = page.getByRole('region', { name: '任务中心' });
     await expect(region).toContainText('还没有任务');
     await page.evaluate(async () => {
       const api = (window as unknown as TestWindow).fengApp;
@@ -156,7 +156,7 @@ test('S27 任务中心六组接真实状态', async () => {
     await expect(waiting.locator('.tc-head-name')).toHaveText('等你处理');
     await expect(waiting.locator('.tc-head .tc-count')).toHaveText('3');
     await expect(waiting).toContainText('清掉旧构建目录');
-    await expect(waiting).toContainText('决策：用哪种改法？');
+    await expect(waiting).toContainText('等你定：用哪种改法？');
     await expect(waiting).toContainText('看下这版');
 
     // 卡住
@@ -193,7 +193,7 @@ test('S27 任务中心六组接真实状态', async () => {
         await expect(app).toHaveAttribute('data-drawer', 'open');
       }
       await injectBoard(page, boardState);
-      await expect(page.locator('.tc')).toContainText('改三处内链');
+      await expect(region).toContainText('改三处内链');
       await page.mouse.move(-1, -1);
     };
     await reviewShots({
