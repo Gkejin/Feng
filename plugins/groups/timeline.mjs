@@ -342,7 +342,7 @@ function joinGroup(group, members) {
   }
 }
 
-/** 收件人：先看点名；没点名用调用方给的；再没有就接着找这个会话里上一个回话的成员，最后是群里第一个成员。 */
+/** 收件人：点名 → 调用方给的 → 分工规则的默认成员（在岗）→ 上一个回话的 → 群里第一个成员。 */
 export function recipientsFor(state, input) {
   const record = isRecord(input) ? input : {};
   const sessionId = str(record['sessionId']);
@@ -372,6 +372,19 @@ export function recipientsFor(state, input) {
   if (explicit.length > 0) {
     return { memberIds: [...new Set(explicit)], text: parsed.text };
   }
+  // 没点名、也没指定成员：把分工规则里的默认成员当成点名，照点名的做法拉进群。
+  const target = str(record['chatDefaultTarget']);
+  if (target !== '') {
+    const byId = new Map(registered.map((member) => [member.id, member]));
+    const joining = resolveMentions(`@${target}`, mergedMembers(roster, registered))
+      .memberIds.map((id) => byId.get(id))
+      .filter((member) => member !== undefined && member.status !== 'offline');
+    // 默认成员不在岗才往下退，不硬拉不认识或已离线的人。
+    if (joining.length > 0) {
+      joinGroup(group, joining);
+      return { memberIds: joining.map((member) => member.id), text: parsed.text };
+    }
+  }
   const last = findLast(
     state,
     (item) =>
@@ -400,6 +413,7 @@ export function sendMessage(state, input, now = Date.now()) {
     groupId,
     text,
     memberIds: record['memberIds'],
+    chatDefaultTarget: record['chatDefaultTarget'],
   });
   if (recipients.memberIds.length === 0 || recipients.text === '') {
     return null;

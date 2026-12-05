@@ -286,6 +286,18 @@ export default async function apply(ctx, resources) {
     }
   }
 
+  /** 「分工规则」里没点名时发给谁；每次定收件人现取，规则一改下一条就按新值。 */
+  function chatDefaultTarget() {
+    const service = runtimeService(DISPATCH_RULES_SERVICE);
+    if (service === null || typeof service['get'] !== 'function') return '';
+    try {
+      const rules = service['get']();
+      return isRecord(rules) ? str(rules['chatDefaultTarget']) : '';
+    } catch {
+      return '';
+    }
+  }
+
   /** 只有主会话成员带调度 MCP；服务不在、抛错或返回空都不带，群对话照旧。 */
   function schedulerMcpServersFor(conversationId, memberId, sessionId) {
     if (memberId === '' || memberId !== mainSessionMemberId()) return [];
@@ -382,7 +394,11 @@ export default async function apply(ctx, resources) {
 
   /** 你说的一句话：记进时间线、交给收件人。发不出去推一条说明、返回 ''；发出去返回所在会话编号。 */
   function deliver(record, fallbackSessionId) {
-    const sent = sendMessage(state, record);
+    // 默认收件人跟着分工规则走：现取一次交给时间线，和点名走同一条派活路。
+    const sent = sendMessage(state, {
+      ...record,
+      chatDefaultTarget: chatDefaultTarget(),
+    });
     if (sent === null) {
       emitGroupsState({
         type: GROUPS_STATE_EVENT,
