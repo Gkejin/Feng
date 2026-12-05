@@ -88,7 +88,8 @@ function seededState() {
 }
 
 describe('M8 群、角色表与消息时间线', () => {
-  it('建两个群来回切，角色表可改且互不串味', () => {
+  // 群设置对话框已拿掉角色勾选；这里只钉住存量数据仍读写的 setRoles 接口，不迁旧群。
+  it('建两个群来回切，设角色接口照旧可用且互不串味（存量数据不迁）', () => {
     const state = seededState();
     expect(state.groups).toHaveLength(2);
     expect(state.activeGroupId).toBe('g-a');

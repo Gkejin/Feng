@@ -49,6 +49,17 @@ test('截图：群聊页头副行 · 群名底下一行 / 状态不截 / 成员�
       groupId: GROUP_ID,
       appTitle: LONG_TOPIC,
     });
+    // 群设置跟上现版：角色勾选整组拿掉，成员行点名提示写名字不写编号。
+    await page.getByRole('button', { name: '小组设置' }).click();
+    const settings = page.getByRole('dialog', { name: '小组设置 · 文档站重构' });
+    await expect(settings).toBeVisible();
+    await expect(settings.getByText('这个帮手小组用到的角色')).toHaveCount(0);
+    await expect(settings.getByRole('checkbox')).toHaveCount(0);
+    await expect(settings.locator('.person-list em').first()).toHaveText(
+      `@${HEADER_MEMBERS[0]?.label ?? ''}`,
+    );
+    await settings.getByRole('button', { name: '关上' }).click();
+    await expect(settings).toBeHidden();
     // 说一句危险的话让成员停在等批准，状态「1 个在回话」稳定停住，四档拍的是同一刻。
     await command(page, {
       op: 'send',
