@@ -316,7 +316,7 @@ export interface TaskMcpPipeSocket {
 export interface TaskMcpPipeHandlers {
   /** 任务清单、派活、群消息这些插件命令。 */
   readonly sendCommand: (command: unknown) => Promise<unknown>;
-  /** 搜索笔记、读原文：只有外壳答得了。 */
+  /** 搜索笔记、读原文：基座转给资料库插件。 */
   readonly knowledge?: ((command: TaskMcpKnowledgeCommand) => Promise<unknown>) | undefined;
   /** 交给 Gemini 网页版：只有外壳答得了。 */
   readonly gemini?: ((command: TaskMcpGeminiCommand) => Promise<unknown>) | undefined;

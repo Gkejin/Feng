@@ -2,6 +2,8 @@ import { createServer, type Server, type Socket } from 'node:net';
 import { hostname, userInfo } from 'node:os';
 import {
   BASE_PLUGIN_EVENT_OWNERS,
+  KNOWLEDGE_COMMAND_EVENT,
+  KNOWLEDGE_STATE_EVENT,
   TASK_MCP_PIPE_ENV,
   isTaskMcpPipeBusyError,
   parsePluginEvent,
@@ -11,6 +13,7 @@ import {
   type AnyPluginCommand,
   type PluginClientEntry,
   type PluginManifest,
+  type TaskMcpKnowledgeCommand,
 } from '@feng/contracts';
 import { executePluginCommand } from './command-handler';
 import { baseDataFolder, resolveDataDirs, runtimeAddressPath } from './data-dir';
@@ -19,6 +22,23 @@ import { readRuntimeAddress } from './single-instance';
 
 /** 攒最近几条状态事件：和外壳那份一样，回包时连同状态一起交给 MCP。 */
 const RECENT_STATE_LIMIT = 20;
+
+/** 资料库插件不在时给用户的话：和界面上说的同一个说法。 */
+const KNOWLEDGE_PLUGIN_ID = 'knowledge';
+const KNOWLEDGE_NOT_ENABLED = '资料库插件没开：在设置的插件里打开它';
+/** 查知识库要翻不少文件：等回执放宽到两分钟，和 plugins/dispatch/mcp/server.mjs 的 KNOWLEDGE_TIMEOUT_MS 一致。 */
+const KNOWLEDGE_TIMEOUT_MS = 2 * 60 * 1000;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** 把等待时长写成给人看的话：满一分钟按分钟写，满一秒按秒写，再短按毫秒。 */
+function waitText(ms: number): string {
+  if (ms >= 60_000 && ms % 60_000 === 0) return `${String(ms / 60_000)} 分钟`;
+  if (ms >= 1000) return `${String(Math.round(ms / 1000))} 秒`;
+  return `${String(ms)} 毫秒`;
+}
 
 export interface BaseTaskMcpPipe {
   readonly path: string;
@@ -42,6 +62,8 @@ export interface BaseTaskMcpPipeOptions {
   readonly platform?: NodeJS.Platform | undefined;
   /** 管道请求的令牌；不给就从数据文件夹的运行时地址文件读（基座入口照地址写令牌）。 */
   readonly token?: string | undefined;
+  /** 等资料库插件回执等多久；不给就两分钟，和 MCP 那边一致（测试用短一点）。 */
+  readonly knowledgeTimeoutMs?: number | undefined;
 }
 
 /**
@@ -80,6 +102,16 @@ export async function startTaskMcpPipe(
   const path = options.path ?? currentBaseTaskMcpPipePath();
   const plugins = options.plugins ?? (() => []);
   const recentStates = new Map<string, unknown>();
+  const knowledgeTimeoutMs = options.knowledgeTimeoutMs ?? KNOWLEDGE_TIMEOUT_MS;
+  /** 等资料库插件回执的那几条命令：发出去时放进来，回执到了或者超时再拿走。 */
+  const pendingKnowledge = new Map<
+    string,
+    {
+      resolve: (value: unknown) => void;
+      reject: (error: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
   // 只收状态类事件：MCP 的 task_list 这些读的就是状态快照。
   const stopStates = Object.keys(BASE_PLUGIN_EVENT_OWNERS)
     .filter((name) => name.endsWith('/state'))
@@ -94,6 +126,26 @@ export async function startTaskMcpPipe(
         }
       }),
     );
+  // 资料库插件把结果放在 knowledge/state 里，按 requestId 认领这一条，别的状态不碰。
+  stopStates.push(
+    options.events.on(KNOWLEDGE_STATE_EVENT, (payload: unknown) => {
+      if (!isRecord(payload) || payload['type'] !== KNOWLEDGE_STATE_EVENT) return;
+      const requestId = payload['requestId'];
+      if (typeof requestId !== 'string' || requestId === '') return;
+      const waiting = pendingKnowledge.get(requestId);
+      if (waiting === undefined) return;
+      pendingKnowledge.delete(requestId);
+      clearTimeout(waiting.timer);
+      if (payload['ok'] === false) {
+        const error = payload['error'];
+        waiting.reject(
+          new Error(typeof error === 'string' && error !== '' ? error : KNOWLEDGE_NOT_ENABLED),
+        );
+        return;
+      }
+      waiting.resolve(payload['result']);
+    }),
+  );
   const stopListening = (): void => {
     for (const stop of stopStates.splice(0)) stop();
   };
@@ -136,11 +188,55 @@ export async function startTaskMcpPipe(
     });
   };
 
+  /**
+   * 查知识库、读原文：基座自己答不了，转给资料库插件，回执按 requestId 认领。
+   * 插件不在清单或没装载时不等超时，直接说插件没开。
+   */
+  const knowledge = (command: TaskMcpKnowledgeCommand): Promise<unknown> =>
+    new Promise((resolve, reject) => {
+      if (!options.manifests().some((manifest) => manifest.id === KNOWLEDGE_PLUGIN_ID)) {
+        reject(new Error(KNOWLEDGE_NOT_ENABLED));
+        return;
+      }
+      sequence += 1;
+      const requestId = `knowledge-${String(sequence)}`;
+      const timer = setTimeout(() => {
+        pendingKnowledge.delete(requestId);
+        reject(new Error(`等资料库插件回话超时（等了 ${waitText(knowledgeTimeoutMs)}）`));
+      }, knowledgeTimeoutMs);
+      pendingKnowledge.set(requestId, { resolve, reject, timer });
+      void executePluginCommand(
+        {
+          type: 'plugin:event',
+          pluginId: KNOWLEDGE_PLUGIN_ID,
+          event: KNOWLEDGE_COMMAND_EVENT,
+          payload: { op: 'mcp', command, requestId },
+          requestId,
+        } as unknown as AnyPluginCommand,
+        {
+          manifests: options.manifests,
+          emit: options.emit,
+          load: () => Promise.resolve(),
+          unload: () => Promise.resolve(),
+          entries: plugins,
+          // 插件不在清单、还没装载：命令根本没送到，当场把话改成「插件没开」，别让人干等到超时。
+          reply: (_entries, id, error) => {
+            if (id !== requestId || error === undefined) return;
+            const waiting = pendingKnowledge.get(requestId);
+            if (waiting === undefined) return;
+            pendingKnowledge.delete(requestId);
+            clearTimeout(waiting.timer);
+            waiting.reject(new Error(KNOWLEDGE_NOT_ENABLED));
+          },
+        },
+      );
+    });
+
   const sockets = new Set<Socket>();
   const server: Server = createServer((socket) => {
     sockets.add(socket);
     socket.setEncoding('utf8');
-    serveTaskMcpConnection(socket, { sendCommand }, expectedToken());
+    serveTaskMcpConnection(socket, { sendCommand, knowledge }, expectedToken());
     socket.on('close', () => sockets.delete(socket));
   });
   try {
@@ -167,6 +263,12 @@ export async function startTaskMcpPipe(
       path,
       async close() {
         stopListening();
+        // 还在等回执的当场拒掉：管道都关了，再等也没有回音。
+        for (const waiting of pendingKnowledge.values()) {
+          clearTimeout(waiting.timer);
+          waiting.reject(new Error('任务中心管道关了，没等到资料库插件的回执'));
+        }
+        pendingKnowledge.clear();
         for (const socket of sockets) socket.destroy();
         sockets.clear();
         await new Promise<void>((resolve) => server.close(() => resolve()));
