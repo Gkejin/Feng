@@ -458,7 +458,20 @@ export function planDispatch(rules, request, running) {
     reasons.push(`调用方点名成员 ${memberId}，按点名优先派活`);
     const member = membersById.get(memberId);
     if (member === undefined) {
-      reasons.push(`规则里没配这个成员 ${memberId}，照点名派`);
+      return {
+        mode: 'single',
+        memberId: null,
+        model: null,
+        effort: null,
+        allowSameVendorSubSessions: false,
+        tags,
+        queued: false,
+        ruleId: null,
+        routeId: null,
+        modelSource: 'none',
+        fallbacks: [],
+        reasons: [...reasons, `点名的成员不在名单里：${memberId}`],
+      };
     } else if (member.enabled === false) {
       return {
         mode: 'single',

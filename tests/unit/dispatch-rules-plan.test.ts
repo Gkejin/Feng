@@ -148,12 +148,20 @@ describe('dispatch-rules/plan 打标签和挑成员', () => {
     expect(plan.queued).toBe(false);
   });
 
-  it('调用方点名规则里没配的成员时照点名派', () => {
+  it('调用方点名不在名单里的成员时不派活', () => {
     const plan = planDispatch(makeRules(), { text: '改注册表', memberId: 'no-such-member' }, {});
 
-    expect(plan.memberId).toBe('no-such-member');
+    expect(plan.memberId).toBeNull();
     expect(plan.queued).toBe(false);
-    expect(plan.reasons.join(' ')).toMatch(/规则里没配这个成员.*照点名派/);
+    expect(plan.reasons.join(' ')).toMatch(/点名的成员不在名单里：no-such-member/);
+  });
+
+  it('调用方点名在名单里的成员时照旧派给它', () => {
+    const plan = planDispatch(makeRules(), { text: '改注册表', memberId: 'marvis' }, {});
+
+    expect(plan.memberId).toBe('marvis');
+    expect(plan.ruleId).toBeNull();
+    expect(plan.queued).toBe(false);
   });
 
   it('调用方点名的成员已停用时也不派活', () => {
