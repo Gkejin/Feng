@@ -70,6 +70,7 @@ export function Composer({
   const root = useRef<HTMLDivElement>(null);
   const sendError = useWorkspace((store) => store.sendError);
   const allPaused = useWorkspace((store) => store.allPaused);
+  const memberPauses = useWorkspace((store) => store.memberPauses);
   const noMembers = group !== null && group.members.length === 0;
   const hasMessages = useWorkspace(
     (store) => sessionId !== '' && (store.timelines[sessionId]?.items.length ?? 0) > 0,
@@ -301,6 +302,20 @@ export function Composer({
   const hintId = 'composer-hint';
   // 停写横幅和占位字已经说了原因，框下不再重复；入口也不跟着停写乱配。
   const notice = !emptyNoMembers && !storageBlocked && blocked !== '';
+  // 确实在回话的成员：全群暂停、被暂停的成员接不了话，和后端「能接话的成员」同一个口径。
+  const liveRunning = allPaused
+    ? 0
+    : running.filter((memberId) => !(memberId in memberPauses)).length;
+  // 框里有字、没 @ 谁、也没别的话要说时，写清这句交给谁，带「改」跳到设置那一行。
+  const mentioned =
+    value.includes('@' + MENTION_ALL) ||
+    choices.some((choice) => value.includes('@' + mentionToken(choice.label, choice.id)));
+  // 点名的成员（@所有人不算点名具体成员）：这些都不在岗就是发出去没人接，别再提示「成员还在回话」。
+  const mentionedChoices = mentioned
+    ? choices.filter((choice) => value.includes('@' + mentionToken(choice.label, choice.id)))
+    : [];
+  const nobodyComes =
+    mentionedChoices.length > 0 && mentionedChoices.every((choice) => !choice.onDuty);
   const hint = allPaused
     ? '全部暂停中，发出去的话等继续后才有人接'
     : notice
@@ -309,17 +324,20 @@ export function Composer({
         ? sendError
         : unreadable.length > 0
           ? '有附件没附上，先移除它再发'
-          : running.length > 0
-            ? '成员还在回话：回车排队，Ctrl+回车下一步就发'
-            : '';
+          : nobodyComes
+            ? `@${mentionedChoices.map((choice) => choice.label).join('、@')} 不在岗，发出去没人接`
+            : liveRunning > 0
+              ? '成员还在回话：回车排队，Ctrl+回车下一步就发'
+              : '';
   const hintAction =
     !allPaused && !storageBlocked && noMembers && !emptyNoMembers
       ? { label: '去加成员', run: () => host.commands.run('groups.openSettings') }
-      : null;
-  // 框里有字、没 @ 谁、也没别的话要说时，写清这句交给谁，带「改」跳到设置那一行。
-  const mentioned =
-    value.includes('@' + MENTION_ALL) ||
-    choices.some((choice) => value.includes('@' + mentionToken(choice.label, choice.id)));
+      : nobodyComes
+        ? {
+            label: '去分工规则',
+            run: () => host.navigation.request('settings', { targetId: 'dispatch.rules' }),
+          }
+        : null;
   const addressee =
     hint === '' && !archived && !mentions.open && value.trim() !== '' && !mentioned
       ? addresseeOf(choices, defaultTarget)
@@ -480,14 +498,14 @@ export function Composer({
             className={
               sendError !== ''
                 ? 'composer-hint is-error'
-                : notice
+                : notice || nobodyComes
                   ? 'composer-hint is-notice'
                   : 'composer-hint'
             }
-            role={sendError !== '' ? 'alert' : allPaused ? 'status' : undefined}
+            role={sendError !== '' ? 'alert' : allPaused || nobodyComes ? 'status' : undefined}
           >
             {hint}
-            {notice && hintAction !== null && (
+            {hintAction !== null && (
               <>
                 {' '}
                 <button type="button" className="link-btn" onClick={hintAction.run}>

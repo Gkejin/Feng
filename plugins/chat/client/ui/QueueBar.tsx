@@ -23,7 +23,13 @@ export function queuedText(text: string): string {
 export function QueueBar({ sessionId }: { sessionId: string }) {
   const ws = useWorkspaceService();
   const queue = useWorkspace((store) => store.queues[sessionId] ?? NO_QUEUE);
-  const waiting = useWorkspace((store) => (store.running[sessionId]?.length ?? 0) > 0);
+  // 还有能接话的成员在回话，排着的话才算「等发」；全群暂停、被暂停的成员接不了话，
+  // 和后端 enqueue 的「能接话的成员」同一个口径（t1013 之后在回话按会话清）。
+  const waiting = useWorkspace((store) => {
+    if (store.allPaused) return false;
+    const live = store.running[sessionId];
+    return live?.some((memberId) => !(memberId in store.memberPauses)) === true;
+  });
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState('');
   const [draft, setDraft] = useState('');
@@ -33,6 +39,7 @@ export function QueueBar({ sessionId }: { sessionId: string }) {
   const editingRef = useRef('');
   // 每句后面三个按钮同名：读屏靠 aria-describedby 指到这句的正文，分清是对哪句
   const baseId = useId();
+  // t1013 之后后端只在会话有消息、真有排着的话时才推 queue：这里也只在真有没发出去的话时出现。
   if (queue.length === 0) {
     return null;
   }
