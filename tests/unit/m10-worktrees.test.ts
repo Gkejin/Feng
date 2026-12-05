@@ -651,13 +651,13 @@ describe('M10 工作副本后一半：合并、撤销与披露', () => {
     expect(await gitHead(repoPath)).not.toBe(merged.preMergeHead);
   });
 
-  it('撤销条文案同时含影响文件数和撤销截止时间', async () => {
+  it('撤回条文案同时含影响文件数和撤回截止时间', async () => {
     const { scratch, repoPath, worktrees } = await singleWorktree('m10-notice');
     const harness = await makePluginHarness(worktrees, join(scratch, 'data'));
     await harness.command({ op: 'merge', id: 'wt-m10-notice', targetBranch: 'main' });
     const message = harness.stateEvents().at(-1)?.merge?.message ?? '';
     expect(message).toMatch(
-      /^已将 1 个文件的改动并回原项目。撤销截止 \d{4}-\d{2}-\d{2} \d{2}:\d{2}，如果在此之前原项目有新的版本记录，就无法撤销。$/,
+      /^已将 1 个文件的改动并回原项目。撤回截止 \d{4}-\d{2}-\d{2} \d{2}:\d{2}，如果在此之前原项目有新的版本记录，就无法撤回。$/,
     );
     const mergedRow = worktrees.getById('wt-m10-notice');
     expect(await gitHead(repoPath)).not.toBe(mergedRow?.preMergeHead);

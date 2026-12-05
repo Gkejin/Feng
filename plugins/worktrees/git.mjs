@@ -446,7 +446,7 @@ export async function undoMerge(options) {
     now < mergedAt ||
     now - mergedAt > UNDO_WINDOW_MS
   ) {
-    throw new Error('已过并回后 24 小时的撤销期，拒绝撤销');
+    throw new Error('已过并回后 24 小时的撤回期限');
   }
   if (typeof preMergeHead !== 'string' || preMergeHead === '') {
     throw new Error('缺少并回前的版本记录，拒绝撤销');
