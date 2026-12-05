@@ -56,6 +56,12 @@ export const SETTING_GROUPS = [
     aliases: ['保护', '危险动作', '拦截'],
     description: '危险动作先确认',
   },
+  {
+    id: 'backup',
+    group: '备份',
+    aliases: ['备份频率', '多久备份一次', '自动备份', '备份间隔'],
+    description: '设置库多久备份',
+  },
   { id: 'general', group: '通用', aliases: ['其它', '常规', '系统'], description: '其它系统行为' },
   {
     id: 'task-center',

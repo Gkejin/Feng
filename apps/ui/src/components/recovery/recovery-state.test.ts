@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { HostStatus } from '@feng/contracts';
 import {
+  dismissDbRestore,
   formatConfigTime,
   formatSwitchTime,
   isSafeModeLayout,
@@ -20,6 +21,7 @@ function host(overrides: Partial<HostStatus> = {}): HostStatus {
     lastGoodAt: '',
     startModeSwitch: null,
     startupFailure: null,
+    storeRecovery: null,
     ...overrides,
   };
 }
@@ -85,6 +87,46 @@ describe('退档视图', () => {
     expect(view?.reason).toContain('原因：插件「x」不在安全模式名单里');
     expect(view?.switchText).toBe('从正常档降到安全模式，连败 3 次');
     expect(view?.startupFailure).toEqual(startupFailure);
+  });
+});
+
+describe('数据库从备份恢复', () => {
+  it('正常档也可能出横幅：说明已换回备份、坏库留档', () => {
+    const at = new Date(2026, 10, 20, 14, 3).getTime();
+    const view = toRecoveryView(
+      host({ storeRecovery: { restoredFrom: 'D:/数据/备份/settings.db', at } }),
+    );
+
+    expect(view?.kind).toBe('db-restored');
+    expect(view?.title).toBe('已从备份恢复');
+    expect(view?.reason).toBe(
+      '原数据损坏，已自动换回 11-20 14:03 那份备份；损坏的库已留档，没有删除',
+    );
+    expect(view?.skipped).toEqual([]);
+    expect(view?.restoredAt).toBe(at);
+  });
+
+  it('恢复时刻非法时不编造时间', () => {
+    const view = toRecoveryView(
+      host({ storeRecovery: { restoredFrom: 'D:/数据/备份/settings.db', at: Number.NaN } }),
+    );
+
+    expect(view?.kind).toBe('db-restored');
+    expect(view?.reason).toBe('原数据损坏，已自动换回最新备份；损坏的库已留档，没有删除');
+  });
+
+  it('点了「知道了」收起横幅，同一次恢复不再弹', () => {
+    const at = 987654321;
+    const status = host({ storeRecovery: { restoredFrom: 'D:/数据/备份/a.db', at } });
+
+    expect(toRecoveryView(status)?.kind).toBe('db-restored');
+    dismissDbRestore(at);
+    expect(toRecoveryView(status)).toBeNull();
+    // 下一次真的又恢复过（时刻不同）照常提示。
+    expect(
+      toRecoveryView(host({ storeRecovery: { restoredFrom: 'D:/数据/备份/b.db', at: at + 1 } }))
+        ?.kind,
+    ).toBe('db-restored');
   });
 });
 

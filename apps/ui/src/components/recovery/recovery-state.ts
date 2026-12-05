@@ -5,10 +5,14 @@ import type {
   StartMode,
   StartupFailure,
   StartModeSwitch,
+  StoreRecovery,
 } from '@feng/contracts';
 
+/** 横幅要说的事：退到了更小的插件组，或者这次开库从备份恢复过。 */
+export type RecoveryKind = StartMode | 'db-restored';
+
 export interface RecoveryView {
-  readonly kind: StartMode;
+  readonly kind: RecoveryKind;
   readonly title: string;
   readonly reason: string;
   readonly lastGoodAtText: string;
@@ -16,6 +20,8 @@ export interface RecoveryView {
   readonly switched: StartModeSwitch | null;
   readonly switchText: string;
   readonly startupFailure: StartupFailure | null;
+  /** 备份恢复发生的时刻（毫秒）；不是备份恢复时为 0。 */
+  readonly restoredAt: number;
 }
 
 const MODE_NAMES: Readonly<Record<StartMode, string>> = {
@@ -55,9 +61,39 @@ export function isSafeModeLayout(view: RecoveryView | null): boolean {
   return view !== null && view.kind === 'safe';
 }
 
-/** 正常档返回 null：所有恢复组件只用这一处判断是否出现。 */
+/**
+ * 点过「知道了」的那次恢复不再出横幅；下次真的又恢复过（时刻不同）还会再出。
+ * 只活在这次窗口里，不落盘：重启后重新握手，该说的还是要说。
+ */
+let dismissedRestoreAt: number | null = null;
+
+/** 数据库从备份恢复的视图：原数据坏了、已经自动换回备份，只剩一件事要用户知道。 */
+function dbRestoreView(recovery: StoreRecovery): RecoveryView {
+  const atText = formatSwitchTime(recovery.at);
+  return {
+    kind: 'db-restored',
+    title: '已从备份恢复',
+    reason:
+      atText === ''
+        ? '原数据损坏，已自动换回最新备份；损坏的库已留档，没有删除'
+        : `原数据损坏，已自动换回 ${atText} 那份备份；损坏的库已留档，没有删除`,
+    lastGoodAtText: '',
+    skipped: [],
+    switched: null,
+    switchText: '',
+    startupFailure: null,
+    restoredAt: recovery.at,
+  };
+}
+
+/** 正常档且没恢复过时返回 null：所有恢复组件只用这一处判断是否出现。 */
 export function toRecoveryView(status: HostStatus | null): RecoveryView | null {
-  if (status === null || status.startMode === 'normal') return null;
+  if (status === null) return null;
+  const recovery = status.storeRecovery;
+  if (recovery !== null && recovery.at !== dismissedRestoreAt) {
+    return dbRestoreView(recovery);
+  }
+  if (status.startMode === 'normal') return null;
   const lastGoodAtText = formatConfigTime(status.lastGoodAt);
   const fallback = status.startMode === 'safe' ? '按安全模式启动' : '按上次可用配置启动';
   const reason = status.startModeReason.trim() === '' ? fallback : status.startModeReason;
@@ -84,16 +120,26 @@ export function toRecoveryView(status: HostStatus | null): RecoveryView | null {
         ? ''
         : `从${MODE_NAMES[switched.from]}降到${MODE_NAMES[switched.to]}，连败 ${switched.failures} 次`,
     startupFailure: status.startupFailure,
+    restoredAt: 0,
   };
 }
 
 // 一台窗口只拉一次状态、只挂一个恢复监听；多个组件订阅同一份快照。
 let recoveryView: RecoveryView | null = null;
+let lastStatus: HostStatus | null = null;
 let started = false;
 const listeners = new Set<() => void>();
 
 function publish(status: HostStatus): void {
+  lastStatus = status;
   recoveryView = toRecoveryView(status);
+  for (const listener of listeners) listener();
+}
+
+/** 「知道了」：把这一次恢复记成已看过，横幅收起；同一次恢复不再弹。 */
+export function dismissDbRestore(at: number): void {
+  dismissedRestoreAt = at;
+  recoveryView = toRecoveryView(lastStatus);
   for (const listener of listeners) listener();
 }
 
