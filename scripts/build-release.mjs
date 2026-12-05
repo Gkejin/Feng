@@ -22,7 +22,7 @@ import {
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { extname, join, relative, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { acquireBuildLock, unpackedDirOf } from './build-output.mjs';
 import { buildLauncher, LAUNCHER_MAX_BYTES } from './build-launcher.mjs';
 
@@ -36,6 +36,39 @@ const version = rootManifest.version;
 const SMOKE_TIMEOUT_MS = 90_000;
 const BUSY_RETRY_TIMES = 3;
 const BUSY_RETRY_DELAY_MS = 5_000;
+/**
+ * 校验更新日志里有没有当前版本号的条目。
+ * 只认行首的「## 0.1.7」「## 0.1.7（本轮待发）」这类标题，正文里提到版本号不算。
+ * 纯函数：不读文件、不抛异常，单测直接传文本。
+ */
+export function checkChangelogHasVersion(changelogText, version) {
+  const escaped = version.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  if (new RegExp(`^##\\s+${escaped}(?=\\s|（|\\(|$)`, 'mu').test(changelogText)) {
+    return { ok: true, message: `CHANGELOG.md 里已有 ${version} 的条目` };
+  }
+  return {
+    ok: false,
+    message:
+      `CHANGELOG.md 里没有「## ${version}」的条目。出正式版前先在 CHANGELOG.md 顶上加一节，` +
+      `标题写「## ${version}（本轮待发）」或「## ${version}（日期）」，` +
+      `再按「做了什么、出了什么问题、解决了什么、怎么解决的」补全四小节。`,
+  };
+}
+
+/** 读更新日志再查版本条目；文件不在也当没写。 */
+export function checkChangelogEntry(changelogPath, version) {
+  let changelogText;
+  try {
+    changelogText = readFileSync(changelogPath, 'utf8');
+  } catch {
+    return {
+      ok: false,
+      message: `仓库根目录没有 CHANGELOG.md。出正式版前先新建，并按版本写一节「## ${version}（本轮待发）」，四小节写齐。`,
+    };
+  }
+  return checkChangelogHasVersion(changelogText, version);
+}
+
 const TEXT_EXTENSIONS = new Set([
   '.json',
   '.js',
@@ -299,101 +332,117 @@ function releaseNotes(previousCommit, dirty) {
   return text.length > 3900 ? `${text.slice(0, 3900)}\n- ……` : text;
 }
 
-const lock = await acquireBuildLock(root);
-let failed = false;
-try {
-  step('清掉旧产物，从头编一遍');
-  cleanBuildOutputs();
-  runScript('build');
+async function main() {
+  const lock = await acquireBuildLock(root);
+  let failed = false;
+  try {
+    // 正式版出包前必须有当前版本的更新日志条目；测试版只在缺的时候提一句，不拦。
+    const changelog = checkChangelogEntry(join(root, 'CHANGELOG.md'), version);
+    if (!changelog.ok) {
+      if (testBuild) console.warn(`\n提示：${changelog.message}`);
+      else throw new Error(changelog.message);
+    }
 
-  // 基座和插件服务端打成单文件要等源码编译完再打，且必须在 electron-builder 出程序之前：
-  // 打好的 build/bundle 会随 build.files 进 asar，打包版基座按 FENG_BUNDLE_ROOT 装这些产物。
-  step('打单文件：基座与插件服务端');
-  runNode('build-servers.mjs');
+    step('清掉旧产物，从头编一遍');
+    cleanBuildOutputs();
+    runScript('build');
 
-  step('预生成 Node 编译缓存');
-  runNode('build-compile-cache.mjs', ['--out', join(root, 'build', 'compile-cache')]);
+    // 基座和插件服务端打成单文件要等源码编译完再打，且必须在 electron-builder 出程序之前：
+    // 打好的 build/bundle 会随 build.files 进 asar，打包版基座按 FENG_BUNDLE_ROOT 装这些产物。
+    step('打单文件：基座与插件服务端');
+    runNode('build-servers.mjs');
 
-  // 先出程序、验包，再跑整轮检查：包本身的毛病（熔丝、缺文件、私人路径、起不来）几分钟就暴露，
-  // 不用等整轮检查跑完才知道。整轮检查没过照样不写进「发布」。
-  step('electron-builder 出程序');
-  await withAgentCoreBuilt(async () => {
-    const builderRequire = createRequire(import.meta.url);
-    const { build } = builderRequire('electron-builder');
-    await withBusyRetry(() =>
-      build({ dir: true, x64: true, config: { directories: { output: join(root, 'dist') } } }),
+    step('预生成 Node 编译缓存');
+    runNode('build-compile-cache.mjs', ['--out', join(root, 'build', 'compile-cache')]);
+
+    // 先出程序、验包，再跑整轮检查：包本身的毛病（熔丝、缺文件、私人路径、起不来）几分钟就暴露，
+    // 不用等整轮检查跑完才知道。整轮检查没过照样不写进「发布」。
+    step('electron-builder 出程序');
+    await withAgentCoreBuilt(async () => {
+      const builderRequire = createRequire(import.meta.url);
+      const { build } = builderRequire('electron-builder');
+      await withBusyRetry(() =>
+        build({ dir: true, x64: true, config: { directories: { output: join(root, 'dist') } } }),
+      );
+    });
+    const mainExe = join(unpacked, `${rootManifest.build.productName}.exe`);
+
+    step('出包后核对：熔丝、插件文件、预加载');
+    runNode('check-fuses.mjs', ['--app', mainExe]);
+    runNode('check-packaged-plugins.mjs');
+    runNode('check-preload-requires.mjs', [join(root, 'apps', 'shell', 'dist', 'preload.js')]);
+
+    step('编启动器、写版本文件');
+    const launcher = buildLauncher({ out: join(unpacked, '启动器', '风.exe'), version }).out;
+    if (statSync(launcher).size >= LAUNCHER_MAX_BYTES) throw new Error('启动器超过 1 MB');
+    const builtAt = new Date().toISOString();
+    const commit = git(['rev-parse', '--short=12', 'HEAD']);
+    const dirty = git(['status', '--porcelain']) !== '';
+    writeFileSync(
+      join(unpacked, '版本.json'),
+      `${JSON.stringify({ product: '风', version, builtAt, commit, dirty, ...(testBuild ? { testBuild: true } : {}) }, null, 2)}\n`,
     );
-  });
-  const mainExe = join(unpacked, `${rootManifest.build.productName}.exe`);
 
-  step('出包后核对：熔丝、插件文件、预加载');
-  runNode('check-fuses.mjs', ['--app', mainExe]);
-  runNode('check-packaged-plugins.mjs');
-  runNode('check-preload-requires.mjs', [join(root, 'apps', 'shell', 'dist', 'preload.js')]);
+    step('打包验收：没有数据文件夹、没有私人路径、出好的程序能起');
+    if (existsSync(join(unpacked, '数据'))) throw new Error('程序文件夹里有「数据」，不能进包');
+    assertNoPrivatePaths();
+    await smokeStart(mainExe);
 
-  step('编启动器、写版本文件');
-  const launcher = buildLauncher({ out: join(unpacked, '启动器', '风.exe'), version }).out;
-  if (statSync(launcher).size >= LAUNCHER_MAX_BYTES) throw new Error('启动器超过 1 MB');
-  const builtAt = new Date().toISOString();
-  const commit = git(['rev-parse', '--short=12', 'HEAD']);
-  const dirty = git(['status', '--porcelain']) !== '';
-  writeFileSync(
-    join(unpacked, '版本.json'),
-    `${JSON.stringify({ product: '风', version, builtAt, commit, dirty, ...(testBuild ? { testBuild: true } : {}) }, null, 2)}\n`,
-  );
+    if (testBuild) {
+      step('测试版检查：类型、规范、改到的单测、5 个冒烟端到端');
+      runNode('affected-checks.mjs', ['--测试版']);
+    } else if (!skipChecks) {
+      step('整轮检查：类型、规范、编译，受影响的单测和端到端');
+      runScript('verify:发布');
+    }
 
-  step('打包验收：没有数据文件夹、没有私人路径、出好的程序能起');
-  if (existsSync(join(unpacked, '数据'))) throw new Error('程序文件夹里有「数据」，不能进包');
-  assertNoPrivatePaths();
-  await smokeStart(mainExe);
-
-  if (testBuild) {
-    step('测试版检查：类型、规范、改到的单测、5 个冒烟端到端');
-    runNode('affected-checks.mjs', ['--测试版']);
-  } else if (!skipChecks) {
-    step('整轮检查：类型、规范、编译，受影响的单测和端到端');
-    runScript('verify:发布');
-  }
-
-  step('写进「发布」');
-  const { writeRelease } = await import('./release-files.mjs');
-  let previousCommit = '';
-  try {
-    previousCommit =
-      JSON.parse(readFileSync(join(publishDir, 'feng-update.json'), 'utf8')).commit ?? '';
-  } catch {
-    previousCommit = '';
-  }
-  mkdirSync(publishDir, { recursive: true });
-  const manifest = await writeRelease({
-    programDir: unpacked,
-    publishDir,
-    info: { version, builtAt, commit, dirty },
-    notes:
-      (testBuild ? '测试版：本机体验用，没对外发布\n' : '') + releaseNotes(previousCommit, dirty),
-  });
-  const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  console.log(
-    `\n出好了：风 ${manifest.version}${testBuild ? ' 测试版' : ''}（${manifest.builtAt}）`,
-  );
-  console.log(`  完整包 ${manifest.full.name} ${mb(manifest.full.size)}`);
-  console.log(
-    manifest.delta === null
-      ? '  没有差量包：「发布」里还没有上一版'
-      : `  差量包 ${manifest.delta.name} ${mb(manifest.delta.size)}（从 ${manifest.delta.from} 来）`,
-  );
-  console.log(`  放在 ${publishDir}`);
-} catch (error) {
-  console.error(`\n没出成：${error instanceof Error ? error.message : String(error)}`);
-  failed = true;
-} finally {
-  // 放锁出错只记一笔，不改出没出成的结论：命名管道随进程退出自己会没，锁不会一直占着。
-  try {
-    await lock.release();
+    step('写进「发布」');
+    const { writeRelease } = await import('./release-files.mjs');
+    let previousCommit = '';
+    try {
+      previousCommit =
+        JSON.parse(readFileSync(join(publishDir, 'feng-update.json'), 'utf8')).commit ?? '';
+    } catch {
+      previousCommit = '';
+    }
+    mkdirSync(publishDir, { recursive: true });
+    const manifest = await writeRelease({
+      programDir: unpacked,
+      publishDir,
+      info: { version, builtAt, commit, dirty },
+      notes:
+        (testBuild ? '测试版：本机体验用，没对外发布\n' : '') + releaseNotes(previousCommit, dirty),
+    });
+    const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+    console.log(
+      `\n出好了：风 ${manifest.version}${testBuild ? ' 测试版' : ''}（${manifest.builtAt}）`,
+    );
+    console.log(`  完整包 ${manifest.full.name} ${mb(manifest.full.size)}`);
+    console.log(
+      manifest.delta === null
+        ? '  没有差量包：「发布」里还没有上一版'
+        : `  差量包 ${manifest.delta.name} ${mb(manifest.delta.size)}（从 ${manifest.delta.from} 来）`,
+    );
+    console.log(`  放在 ${publishDir}`);
   } catch (error) {
-    console.error(`打包锁没放掉：${error instanceof Error ? error.message : String(error)}`);
+    console.error(`\n没出成：${error instanceof Error ? error.message : String(error)}`);
+    failed = true;
+  } finally {
+    // 放锁出错只记一笔，不改出没出成的结论：命名管道随进程退出自己会没，锁不会一直占着。
+    try {
+      await lock.release();
+    } catch (error) {
+      console.error(`打包锁没放掉：${error instanceof Error ? error.message : String(error)}`);
+    }
   }
+  // electron-builder 用的 temp-file 在 beforeExit 上挂了 async-exit-hook，事件循环一空就 process.exit(0)：
+  // 只设 process.exitCode 会被盖成 0，出新版就把没出成当成出好了。没出成自己退出，带上 1。
+  if (failed) process.exit(1);
 }
-// electron-builder 用的 temp-file 在 beforeExit 上挂了 async-exit-hook，事件循环一空就 process.exit(0)：
-// 只设 process.exitCode 会被盖成 0，出新版就把没出成当成出好了。没出成自己退出，带上 1。
-if (failed) process.exit(1);
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  main().catch((error) => {
+    console.error(`\n没出成：${error instanceof Error ? error.message : String(error)}`);
+    process.exit(1);
+  });
+}
