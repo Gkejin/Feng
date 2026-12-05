@@ -25,6 +25,8 @@ const WARNING_NOTICE_KINDS: ReadonlySet<string> = new Set([
   'schedule_error',
   'schedule_storage',
   'self_release_failed',
+  // 派出去的成员一直没动静、不再等它：要人留意它会按失联收回重排。
+  'center_renew_skipped',
 ]);
 const HIDDEN_NOTICE_KINDS: ReadonlySet<string> = new Set(['paused', 'concurrency', 'rest']);
 
