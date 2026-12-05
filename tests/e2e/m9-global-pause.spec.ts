@@ -79,6 +79,34 @@ async function seed(
     op: 'prompt',
     payload: { text: 'spawn 一个孙进程' },
   });
+  // 386172f 起点名不在名单里的成员不再派活；先把 fake-member 合法注册，S29b 照旧用它测暂停。
+  await page.evaluate(async () => {
+    await (window as unknown as TestWindow).fengApp.dispatchRulesCommand({
+      op: 'set',
+      data: {
+        members: [
+          {
+            memberId: 'marvis',
+            enabled: true,
+            tags: [],
+            maxConcurrent: 2,
+            keepSession: true,
+            modelSelectable: true,
+          },
+          {
+            memberId: 'fake-member',
+            enabled: true,
+            tags: [],
+            maxConcurrent: 1,
+            keepSession: true,
+            modelSelectable: true,
+          },
+        ],
+        assignmentRules: [],
+        defaultMemberOrder: ['marvis', 'fake-member'],
+      },
+    });
+  });
   await command(page, 'groupsCommand', {
     op: 'createGroup',
     id: 'g-s29b',
