@@ -1,5 +1,5 @@
 /* global process, URL, setTimeout, clearTimeout */
-/** ACP 驱动核心（M5）：stdio JSON-RPC + 会话生命周期 + 事件投影 + 检查点。只依赖插件宿主下发的 job/stdio 能力。 */
+/** ACP 驱动核心（M5）：stdio JSON-RPC + 会话生命周期 + 事件投影。只依赖插件宿主下发的 job/stdio 能力。 */
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
@@ -13,7 +13,6 @@ import {
   questionFieldsFrom,
   SESSION_ENV_EVENT,
 } from '@feng/contracts';
-import { applyCheckpoint, createCheckpoint } from './checkpoint.ts';
 import { createTrafficRecorder } from './traffic.mjs';
 
 const ACP_COMMAND_EVENT = 'acp/command';
@@ -22,8 +21,6 @@ const MEMBER_UPDATE_EVENT = 'member/update';
 const MEMBER_ATTENTION_EVENT = 'member/attention';
 const USAGE_UPDATED_EVENT = 'usage/updated';
 const CONTEXT_COMPACTED_EVENT = 'context/compacted';
-const CHECKPOINT_CREATED_EVENT = 'checkpoint/created';
-const CHECKPOINT_RESTORED_EVENT = 'checkpoint/restored';
 const ACP_STATE_EVENT = 'acp/state';
 const ACP_PAUSE_EVENT = 'acp/pause';
 const ACP_READ_ONLY_EVENT = 'acp/read-only';
@@ -144,7 +141,6 @@ function view(state) {
   return {
     sessionId: state.sessionId,
     round: state.round,
-    code: state.code,
     conversation: state.conversation.map((turn) => ({ ...turn })),
     ...(Array.isArray(state.mcpServers) ? { mcpServers: mcpServerViews(state.mcpServers) } : {}),
     ...(Array.isArray(state.configOptions)
@@ -375,7 +371,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
     resuming: new Set(),
     pendingReadOnly: null,
   };
-  /** 会话号 → 成员：只带会话号的 prompt/restore 也靠它定成员。 */
+  /** 会话号 → 成员：只带会话号的 prompt 也靠它定成员。 */
   const sessionOwner = new Map();
   /** 正在起的会话：pause 先标叫停，start 在每个 await 后检查。 */
   const starting = new Map();
@@ -1675,9 +1671,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
         conversationId: typeof payload?.conversationId === 'string' ? payload.conversationId : '',
         cwd,
         round: 0,
-        code: 'code-0',
         conversation: [],
-        checkpoints: [],
         attentionSent: new Set(),
         mcpServers: mcpServersForRpc(payload),
         job,
@@ -1841,19 +1835,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
   async function runTurn(session, text, after = 0, firstText = null) {
     const outgoing = firstText ?? text;
     session.round = Math.max(session.round, after);
-    const checkpoint = createCheckpoint(view(session), 'both');
-    session.checkpoints.push(checkpoint);
-    emit(CHECKPOINT_CREATED_EVENT, {
-      type: CHECKPOINT_CREATED_EVENT,
-      pluginId: PLUGIN_ID,
-      memberId: session.memberId,
-      sessionId: session.sessionId,
-      id: checkpoint.id,
-      round: checkpoint.state.round,
-      state: checkpoint.state,
-    });
     session.round += 1;
-    session.code = `code-${session.round}`;
     session.conversation.push({ role: 'user', text });
     session.cancelRequested = false;
     let result;
@@ -1889,36 +1871,6 @@ export function createAcpDriver(ctx, resources, options = {}) {
     emitState(session);
   }
 
-  async function restore(payload) {
-    const session = await ensureSession(payload);
-    if (session === null) return;
-    void queueOnSession(session, () => restoreNow(session, payload), '还原失败');
-  }
-
-  function restoreNow(session, payload) {
-    const id = typeof payload?.id === 'string' ? payload.id : '';
-    const mode = ['code', 'conversation', 'both'].includes(payload?.mode) ? payload.mode : 'both';
-    const checkpoint = session.checkpoints.find((item) => item.id === id);
-    if (checkpoint === undefined) {
-      throw new Error(`找不到恢复点：${id}`);
-    }
-    // 轮次不跟着回退：它是每一轮的编号，退回去新一轮会跟收起的旧轮撞号，回话并进旧块
-    const restored = applyCheckpoint(checkpoint, session, mode);
-    session.code = restored.code;
-    session.conversation = restored.conversation.map((turn) => ({ ...turn }));
-    emit(CHECKPOINT_RESTORED_EVENT, {
-      type: CHECKPOINT_RESTORED_EVENT,
-      pluginId: PLUGIN_ID,
-      memberId: session.memberId,
-      sessionId: session.sessionId,
-      id: checkpoint.id,
-      round: checkpoint.state.round,
-      mode,
-      state: view(session),
-    });
-    emitState(session);
-  }
-
   /** 不带编号关当前会话；带了编号只关那一个，认不出就不动当前会话，只记一条日志。 */
   async function close(payload) {
     const requested = payload?.sessionId;
@@ -1951,7 +1903,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
   async function handleNow(commandPayload) {
     const payload = asRecord(commandPayload);
     const op = String(payload['op'] ?? '');
-    const moving = op === 'start' || op === 'prompt' || op === 'restore' || op === 'checkpoints';
+    const moving = op === 'start' || op === 'prompt';
     if (moving) {
       const memberId = memberOf(payload);
       if (!canMove(memberId, payload)) {
@@ -1978,25 +1930,8 @@ export function createAcpDriver(ctx, resources, options = {}) {
       await prompt(payload);
     } else if (op === 'cancel') {
       await cancel(payload);
-    } else if (op === 'restore') {
-      await restore(payload);
     } else if (op === 'close') {
       await close(payload);
-    } else if (op === 'checkpoints') {
-      const session = await ensureSession(payload);
-      if (session === null) return;
-      for (const checkpoint of session.checkpoints) {
-        emit(CHECKPOINT_CREATED_EVENT, {
-          type: CHECKPOINT_CREATED_EVENT,
-          pluginId: PLUGIN_ID,
-          memberId: session.memberId,
-          sessionId: session.sessionId,
-          id: checkpoint.id,
-          round: checkpoint.state.round,
-          state: checkpoint.state,
-        });
-      }
-      emitState(session);
     } else if (op === 'kill-parent') {
       const requested = typeof payload['sessionId'] === 'string' ? payload['sessionId'] : '';
       if (requested === '') return;
@@ -2021,7 +1956,6 @@ export function createAcpDriver(ctx, resources, options = {}) {
         memberId: DEFAULT_MEMBER_ID,
         sessionId: 'idle',
         round: 0,
-        code: 'code-0',
         conversation: [],
       };
       emitState(session, active !== null ? 'running' : 'idle');

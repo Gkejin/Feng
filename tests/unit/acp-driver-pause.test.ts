@@ -361,45 +361,19 @@ describe('U14c ACP 暂停状态模型', () => {
     expect(of('acp/pause').at(-1)?.payload['paused']).toBe(false);
   });
 
-  it('必测 1：只带会话号的 prompt/restore 在单停时入队，恢复后照发', async () => {
-    const { driver, emitted, prompts, of } = harness();
+  it('必测 1：只带会话号的 prompt 在单停时入队，恢复后照发', async () => {
+    const { driver, prompts } = harness();
     await driver.handle({ op: 'start', memberId: 'a', sessionId: 's-a' });
-    await driver.handle({ op: 'prompt', memberId: 'a', sessionId: 's-a', text: '先建检查点' });
+    await driver.handle({ op: 'prompt', memberId: 'a', sessionId: 's-a', text: '先派一句' });
     await expect.poll(() => prompts.length).toBe(1);
-    const checkpointValue = of('checkpoint/created').find(
-      (event) => event.payload['sessionId'] === 's-a',
-    )?.payload['id'];
-    const checkpointId = typeof checkpointValue === 'string' ? checkpointValue : '';
-    expect(checkpointId).not.toBe('');
 
     await driver.handle({ op: 'pause-member', memberId: 'a' });
     await driver.handle({ op: 'prompt', sessionId: 's-a', text: '只带会话号的插话' });
-    await driver.handle({ op: 'restore', sessionId: 's-a', id: checkpointId, mode: 'both' });
     expect(prompts).toHaveLength(1);
-    expect(of('checkpoint/restored')).toHaveLength(0);
 
     await driver.handle({ op: 'resume-member', memberId: 'a' });
     await expect.poll(() => prompts.length).toBe(2);
-    // restore 已重放：新会话没有旧 checkpoint，驱动明确报“找不到检查点”，而不是静默丢掉。
-    await expect
-      .poll(() =>
-        of('member/attention').some((event) =>
-          String(event.payload['body']).includes('找不到恢复点'),
-        ),
-      )
-      .toBe(true);
-    const promptIndex = emitted.findIndex((event) =>
-      JSON.stringify(event.payload).includes('只带会话号的插话'),
-    );
-    const restoreIndex = emitted.findIndex(
-      (event) =>
-        event.type === 'member/attention' &&
-        (typeof event.payload['body'] === 'string' ? event.payload['body'] : '').includes(
-          '找不到恢复点',
-        ),
-    );
-    expect(promptIndex).toBeGreaterThan(-1);
-    expect(restoreIndex).toBeGreaterThan(promptIndex);
+    expect(prompts).toEqual(['先派一句', '只带会话号的插话']);
   });
 
   it('必测 2：全停恢复不清单停，乙丙照发，甲再单独恢复后按序发', async () => {
