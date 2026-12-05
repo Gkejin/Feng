@@ -31,11 +31,11 @@
 
 ### `rules.mjs`
 
-M7 统一危险动作闸门规则表：白名单 + 删除硬清单 + 文件 denylist + 外发闸门。纯函数，不执行任何命令、不读用户目录；e2e 用 M5 假成员的事件串驱动。
+M7 统一危险动作闸门规则表：白名单 + 删除硬清单（一律改走回收站）+ 文件 denylist + 外发闸门。纯函数，不执行任何命令、不读用户目录；e2e 用 M5 假成员的事件串驱动。
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `GUARD_CATEGORIES` | 常量 | M7 统一危险动作闸门规则表：白名单 + 删除硬清单 + 文件 denylist + 外发闸门。纯函数，不执行任何命令、不读用户目录；e2e 用 M5 假成员的事件串驱动。 |
+| `GUARD_CATEGORIES` | 常量 | M7 统一危险动作闸门规则表：白名单 + 删除硬清单（一律改走回收站）+ 文件 denylist + 外发闸门。纯函数，不执行任何命令、不读用户目录；e2e 用 M5 假成员的事件串驱动。 |
 | `normalizeAction(input)` | 函数 |  |
 | `evaluateAction(input, options)` | 函数 | 闸门总开关：关掉时五类动作全部放行，用来证明确实是闸门在起作用。 |
 | `parseMemberUpdate(payload)` | 函数 | 从 ACP session/update 的 tool_call 事件里提取动作。假成员把 toolCallId/title/command/paths 都放在 update 对象里，驱动归一后是 JSON 文本。 |

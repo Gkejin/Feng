@@ -44,6 +44,7 @@ function emitAudit(ctx, taskId, hit) {
 function cardFor(hit, action) {
   const hardDelete =
     hit.category === 'delete' || hit.category === 'push' || hit.category === 'config';
+  const isDelete = hit.category === 'delete';
   return {
     id: `approval-${hit.id}`,
     taskId: hit.taskId,
@@ -54,11 +55,15 @@ function cardFor(hit, action) {
     paths: hit.paths,
     workCopy: action.workCopy || '工作副本',
     reversible: hit.category === 'push' || hit.category === 'config' ? true : false,
-    why: `这项操作触发了安全提醒（规则：${hit.rule}），需要你确认后才能继续，不能由群成员悄悄执行。`,
+    why: isDelete
+      ? `这项操作触发了安全提醒（规则：${hit.rule}）：成员要删文件，删掉的东西进了回收站还能捞回来，直接删就找不回来，需要你确认后才能继续，不能由群成员悄悄执行。`
+      : `这项操作触发了安全提醒（规则：${hit.rule}），需要你确认后才能继续，不能由群成员悄悄执行。`,
     ifNot: hardDelete
       ? '不换位置直接执行，改动可能收不回来。'
       : '不先拦下，可能超出这次任务允许的范围。',
-    alternative: '请改在工作副本里允许操作的最小范围内再试。',
+    alternative: isDelete
+      ? "删文件一律送回收站，不用 rm、del、Remove-Item、rimraf；送法：PowerShell 先 Add-Type -AssemblyName Microsoft.VisualBasic，再用 [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('<路径>','OnlyErrorDialogs','SendToRecycleBin') 删文件、DeleteDirectory('<路径>','OnlyErrorDialogs','SendToRecycleBin') 删目录。"
+      : '请改在工作副本里允许操作的最小范围内再试。',
   };
 }
 

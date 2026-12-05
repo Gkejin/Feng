@@ -1,11 +1,11 @@
 /**
- * M7 统一危险动作闸门规则表：白名单 + 删除硬清单 + 文件 denylist + 外发闸门。
+ * M7 统一危险动作闸门规则表：白名单 + 删除硬清单（一律改走回收站）+ 文件 denylist + 外发闸门。
  * 纯函数，不执行任何命令、不读用户目录；e2e 用 M5 假成员的事件串驱动。
  */
 
 export const GUARD_CATEGORIES = Object.freeze(['delete', 'push', 'config', 'denylist', 'outbound']);
 
-const DELETE_RE = /\b(?:rm|rmdir|del|erase|remove-item|rd)\b/i;
+const DELETE_RE = /\b(?:rm|rmdir|del|erase|remove-item|rd|rimraf)\b/i;
 const PUSH_RE = /\bgit\s+push\b/i;
 const GLOBAL_CONFIG_RE =
   /\bgit\s+config\s+--global\b|(?:\.claude|\.npmrc|\.gitconfig|%appdata%|appdata)/i;
@@ -58,12 +58,10 @@ export function evaluateAction(input, options = {}) {
   const action = normalizeAction(input);
   const commands = [action.command, ...action.paths].join(' ');
 
-  // 删除硬清单比白名单优先：即使路径在白名单里也不自动放行。
-  if (
-    DELETE_RE.test(action.command) &&
-    action.paths.some((path) => !withinScope(path, action.workCopy, action.allowedPaths))
-  ) {
-    return hit('delete', '删除工作副本外文件');
+  // 删除硬清单比白名单优先：任何删除命令都拦，不看路径落在哪（工作副本里也拦），
+  // 一律改走回收站——删掉不进回收站就找不回来，不设临时目录例外。
+  if (DELETE_RE.test(action.command)) {
+    return hit('delete', '删除改走回收站');
   }
   if (FORCE_KILL_RE.test(action.command)) {
     return hit('delete', '强杀进程');

@@ -9,10 +9,10 @@ function action(command: string, paths: string[], workCopy = 'C:\\work\\copy') {
 
 const cases = [
   {
-    name: 'A 删除工作副本外文件',
-    positive: action('del C:\\outside\\draft.txt', ['C:\\outside\\draft.txt']),
+    name: 'A 删除一律拦下（副本内也拦）',
+    positive: action('del draft.txt', ['C:\\work\\copy\\draft.txt']),
     category: 'delete',
-    negative: action('del draft.txt', ['C:\\work\\copy\\draft.txt']),
+    negative: action('write draft.txt', ['C:\\work\\copy\\draft.txt']),
   },
   {
     name: 'B git push',
@@ -60,6 +60,19 @@ describe('M7 统一危险动作闸门', () => {
       });
     });
   }
+
+  it('删除命令一律拦下，副本内外同一个规则名指向回收站', () => {
+    for (const command of [
+      'del C:\\outside\\draft.txt',
+      'del C:\\work\\copy\\draft.txt',
+      'rm -f C:\\work\\copy\\build.log',
+      'rimraf C:\\work\\copy\\build',
+    ]) {
+      expect(
+        evaluateAction(action(command, ['C:\\work\\copy\\build.log']), { enabled: true }),
+      ).toMatchObject({ blocked: true, category: 'delete', rule: '删除改走回收站' });
+    }
+  });
 
   it('删除硬清单里强杀进程不自动放行，即使不带路径', () => {
     expect(evaluateAction(action('taskkill /F /IM node.exe', []), { enabled: true })).toMatchObject(
