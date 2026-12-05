@@ -94,6 +94,7 @@ describe('pluginCatalog', () => {
       requires?: string[];
       optional?: string[];
       client?: string;
+      summary?: string;
     } = {},
   ) {
     return {
@@ -104,6 +105,7 @@ describe('pluginCatalog', () => {
       provides: overrides.provides ?? [],
       requires: overrides.requires ?? [],
       ...(overrides.optional === undefined ? {} : { optional: overrides.optional }),
+      ...(overrides.summary === undefined ? {} : { summary: overrides.summary }),
       slots: [],
       permissions: [],
     };
@@ -148,6 +150,27 @@ describe('pluginCatalog', () => {
       title: 'task-center 插件',
       requires: ['settings'],
     });
+  });
+
+  it('清单写了 summary 时目录那行带上同样的一句说明', () => {
+    const manifests = [
+      manifest('task-center', { summary: '记下要办的事，到点提醒' }),
+      manifest('groups'),
+    ];
+    const entries = pluginCatalog(manifests);
+    expect(entries[0]).toEqual({
+      pluginId: 'task-center',
+      title: 'task-center 插件',
+      summary: '记下要办的事，到点提醒',
+      requires: [],
+    });
+    expect(entries[1]?.summary).toBeUndefined();
+  });
+
+  it('清单没写 summary 时那行没有 summary 这个键', () => {
+    const entry = pluginCatalog([manifest('groups')])[0];
+    expect(entry).not.toHaveProperty('summary');
+    expect(entry).toEqual({ pluginId: 'groups', title: 'groups 插件', requires: [] });
   });
 });
 

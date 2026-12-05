@@ -5,7 +5,7 @@ import type { PluginManifest, StartMode } from '@feng/contracts';
 import { parseStartMode, START_MODE_ENV_KEY } from '@feng/contracts';
 
 /**
- * 安全模式只装这四号插件：设置、界面框架、体检、管家。
+ * 安全模式只装这四号插件：设置、基础界面、体检、管家。
  * 界面壳与内核靠它们才能起得来；其余插件文件都留在磁盘上，只是不装载（VS Code --disable-extensions 的做法）。
  */
 export const SAFE_MODE_PLUGIN_IDS: readonly string[] = ['settings', 'ui-frame', 'health', 'butler'];
