@@ -12,6 +12,22 @@ const forbidden = new Set<string>(FORBIDDEN_PLUGIN_IMPORTS);
 const KNOWN_VIOLATIONS = new Set<string>([
   // driver.mjs 用 fs 读写/改名/删除插件数据目录里的 Marvis 自动确认进度 JSON，并创建该目录；不只是读一个文件，不能从 index.mjs 传入替代。
   'plugins/member-marvis/driver.mjs:8:node:fs',
+  // 读的是用户自己的登录文件：%USERPROFILE%/.claude/.claude.json、.codex/auth.json、
+  // %APPDATA%/antigravity/app_storage.json、Marvis 的账号目录名，全在插件 scope（私有目录、插件目录、白名单）之外，
+  // ctx.fs 只放行 scope 内路径，读不到这些文件；而且 currentAccount 是同步函数，外壳 apps/shell/main.ts
+  // 也直接 import 这份模块按同步调用，单靠派活插件入口 index.mjs 传入能力替代不了。
+  'plugins/dispatch/quota-account.mjs:15:node:fs',
+  // 读写插件数据目录里的「额度窗口.json」：先写临时文件再改名，读坏了当空；load/save/merge 与
+  // createQuotaWindows 全是同步 API，派活插件入口和外壳 main.ts 都在同步路径上调它，
+  // 而 ctx.fs 的方法全是异步，改成注入要同时改这两处调用方，不在本件范围。
+  'plugins/dispatch/quota-windows.mjs:14:node:fs',
+  // 模块加载时（插件 ctx 还没建）就用 existsSync 判 <插件根>/member-claude/agent/acp-agent.mjs 在不在，
+  // 定下 ACP_AGENT_ENTRY 指打包版还是源码版；member-registry 插件和单测也直接 import 这个常量，
+  // 属于装载前就要用，拿不到 ctx，不能从 index.mjs 传入替代。
+  'plugins/member-claude/launch.mjs:13:node:fs',
+  // 同 member-claude：模块加载时用 existsSync 定 ACP_AGENT_ENTRY（打包版插件根优先，否则源码相对路径），
+  // member-feng/register.mjs 与单测都在装载前直接 import 这个常量，拿不到 ctx。
+  'plugins/member-feng/launch.mjs:7:node:fs',
 ]);
 
 interface SpecifierPattern {
@@ -206,22 +222,33 @@ const SAFE_SAMPLES: readonly string[] = [
   `/* process.binding('fs') */ const ok = 1;`,
 ];
 
-describe('插件服务端导入边界', () => {
-  it('插件根目录 .mjs 与 server 代码没有新增禁用模块导入', () => {
-    const violations: string[] = [];
-    for (const file of collectPluginServerFiles()) {
-      const repoPath = toRepoPath(file);
-      const text = readFileSync(file, 'utf8');
-      for (const found of findForbiddenSpecifiers(text)) {
-        const line = lineAt(text, found.index);
-        const key = `${repoPath}:${line}:${found.specifier}`;
-        if (!KNOWN_VIOLATIONS.has(key)) {
-          violations.push(`${repoPath}:${line} ${found.specifier} (${found.label})`);
-        }
+/** 扫一遍插件服务端，把命中的越界按「路径:行号:模块名」收成集合；登记表与实际代码的对照都用它。 */
+function collectViolationKeys(): { readonly keys: Set<string>; readonly violations: string[] } {
+  const keys = new Set<string>();
+  const violations: string[] = [];
+  for (const file of collectPluginServerFiles()) {
+    const repoPath = toRepoPath(file);
+    const text = readFileSync(file, 'utf8');
+    for (const found of findForbiddenSpecifiers(text)) {
+      const line = lineAt(text, found.index);
+      const key = `${repoPath}:${line}:${found.specifier}`;
+      keys.add(key);
+      if (!KNOWN_VIOLATIONS.has(key)) {
+        violations.push(`${repoPath}:${line} ${found.specifier} (${found.label})`);
       }
     }
+  }
+  return { keys, violations };
+}
 
-    expect(violations).toEqual([]);
+describe('插件服务端导入边界', () => {
+  it('插件根目录 .mjs 与 server 代码没有新增禁用模块导入', () => {
+    expect(collectViolationKeys().violations).toEqual([]);
+  });
+
+  it('登记表里的每一条都还对应真实越界：修好一处要顺手删登记，行号变了要重新登记', () => {
+    const { keys } = collectViolationKeys();
+    expect([...KNOWN_VIOLATIONS].filter((key) => !keys.has(key))).toEqual([]);
   });
 
   describe('扫描规则样本', () => {
