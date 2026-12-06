@@ -177,6 +177,11 @@ export interface ScopedFs {
    * 软链落出 scope 按越界拒绝；上限默认 64 MB，可用 maxBytes 收窄，超了抛错。
    */
   readBytes(path: string, options?: { readonly maxBytes?: number }): Promise<Uint8Array>;
+  /**
+   * 写二进制内容（向量文件、素材一类）。作用域与 readText/readBytes 同一套：
+   * 只读白名单里的路径不能写；软链/junction 落出可写根按越界拒绝；不跟随链接写。
+   */
+  writeBytes(path: string, bytes: Uint8Array): Promise<void>;
   /** 返回文件字节数；只读白名单里的路径也能看。目录、链接或读不到时抛错。 */
   size(path: string): Promise<number>;
   /** 返回文件最后改动的时刻（毫秒）；只读白名单里的路径也能看。目录、链接或读不到时抛错。 */
@@ -329,6 +334,48 @@ export function createPluginCapabilities(
             );
           }
           return bytes;
+        },
+        async writeBytes(path: string, bytes: Uint8Array): Promise<void> {
+          const target = resolveWrite(path);
+          // 与 readBytes 同一条口径：已存在的文件（包括链接）先看真实路径，不让软链/junction 把写带到 scope 外。
+          let real = target;
+          try {
+            real = realpathSync(target);
+          } catch {
+            // 目标还不存在：只核对父目录，剩下交给写盘报原始错误。
+            try {
+              real = join(realpathSync(dirname(target)), basename(target));
+            } catch {
+              // 父目录也不存在时保留原路径，让下面的写盘报错。
+            }
+          }
+          if (
+            !scopedRoots.some((root: string) =>
+              isInside(realpathForScope(root), realpathForScope(real)),
+            )
+          ) {
+            throw new AppError(
+              CAP_ERROR_FS_OUT_OF_SCOPE,
+              `插件 ${pluginId} 的 writeBytes 越界：${path} 指向 scope 外的 ${real}`,
+            );
+          }
+          // 已存在路径只认普通文件，目录、链接都不写。
+          try {
+            const info = await lstat(real);
+            if (!info.isFile()) {
+              throw new AppError(
+                CAP_ERROR_FS_OUT_OF_SCOPE,
+                `插件 ${pluginId} 的 writeBytes 只能写普通文件：${path}`,
+              );
+            }
+          } catch (error: unknown) {
+            if (error instanceof AppError) throw error;
+            // ENOENT：新文件由 writeFile 直接建；其他读不开的错误继续抛给调用方。
+            if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
+              throw error;
+            }
+          }
+          await writeFile(real, bytes);
         },
         async size(path: string): Promise<number> {
           // lstat 不跟随链接：目录与链接都不算普通文件；越界已由 resolveRead 拒掉。

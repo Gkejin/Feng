@@ -6,7 +6,6 @@
  */
 import { Buffer } from 'node:buffer';
 import { join, relative, resolve, isAbsolute, sep } from 'node:path';
-import { TextDecoder, TextEncoder } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import {
   askHost,
@@ -73,11 +72,11 @@ function hostImageAnalyzer(ctx, resources) {
 
 /**
  * 把 ctx.fs() 下发的受限 ScopedFs 适配成第 1 轮纯逻辑需要的 fs/promises 风格接口。
- * ScopedFs 只给 list / readText / size / modifiedAt / mkdir / rename / realpath，
- * 没有 readdir / readFile / stat，所以目录类型用 size 试探，文本用 readText 读回字节。
+ * ScopedFs 只给 list / readText / readBytes / writeText / writeBytes / size / modifiedAt /
+ * mkdir / rename / realpath，没有 readdir / readFile / stat，所以目录类型用 size 试探，
+ * 字节文件直接走 readBytes / writeBytes，不做 UTF-8 往返。
  */
 function adaptFs(scopedFs) {
-  const encoder = new TextEncoder();
   return {
     async readdir(directory) {
       const names = await scopedFs.list(directory);
@@ -102,7 +101,7 @@ function adaptFs(scopedFs) {
       return entries;
     },
     async readFile(path) {
-      return encoder.encode(await scopedFs.readText(path));
+      return scopedFs.readBytes(path);
     },
     realpath: (path) => scopedFs.realpath(path),
     async stat(path) {
@@ -110,7 +109,8 @@ function adaptFs(scopedFs) {
       const mtimeMs = await scopedFs.modifiedAt(path).catch(() => 0);
       return { size, mtimeMs };
     },
-    writeFile: (path, data) => scopedFs.writeText(path, new TextDecoder().decode(data)),
+    writeFile: (path, data) =>
+      typeof data === 'string' ? scopedFs.writeText(path, data) : scopedFs.writeBytes(path, data),
     mkdir: (path) => scopedFs.mkdir(path),
     rename: (from, to) => scopedFs.rename(from, to),
   };
