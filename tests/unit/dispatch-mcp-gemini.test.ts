@@ -1,9 +1,29 @@
 // 覆盖：派活插件（给群聊成员和主会话挂 Gemini 连接器 MCP）
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import type * as NodeOs from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { createCenterService } from '../../plugins/task-board/center-service.mjs';
+
+/**
+ * 派活起成员会话前先过内存闸门：按 os.freemem() 留 1.5GB 给系统、每个会话按 0.6GB 算还剩几个空位，
+ * 算出来是 0 就一件都不派（跳过原因是 slot_full），用例里的活永远等不到 acp/command 的 start。
+ * 这台机器上并行跑着别的活时可用内存常掉到 2.1GB 以下，用例就随机挂在「executor 不挂 gemini」这一例
+ * （2026-12-06 查到：同一份用例三次里挂一次，挂的那次可用内存 1.78GB）。
+ * 这里把可用内存固定成够起好几件的量，用例只看派活自己的行为，不看当时机器剩多少内存。
+ */
+vi.mock('node:os', async (importOriginal) => ({
+  ...(await importOriginal<typeof NodeOs>()),
+  freemem: () => 8 * 1024 ** 3,
+}));
+
+/**
+ * 环境变量隔离：别的用例（member-launch-entry）会改 FENG_PLUGINS_ROOT，它决定成员入口往哪找。
+ * 本文件按「没设」的源码相对路径跑：进来先清掉，跑完还原，不吃别的用例留下的值、也不留给后面的用例。
+ */
+const savedPluginsRoot = process.env['FENG_PLUGINS_ROOT'];
+delete process.env['FENG_PLUGINS_ROOT'];
 
 const dispatchUrl = new URL('../../plugins/dispatch/server/index.mjs', import.meta.url).href;
 const { default: applyDispatch } = (await import(dispatchUrl)) as {
@@ -46,10 +66,15 @@ const CONNECTOR_LAUNCH = {
 
 afterAll(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  if (savedPluginsRoot === undefined) delete process.env['FENG_PLUGINS_ROOT'];
+  else process.env['FENG_PLUGINS_ROOT'] = savedPluginsRoot;
 });
 
-function settle(): Promise<void> {
-  return new Promise<void>((resolve) => setTimeout(resolve, 0));
+/** 让排着的异步活跑几轮：插件起来先异步查连接器入口在不在，查完才能把 gemini 挂上去。 */
+async function settle(): Promise<void> {
+  for (let turn = 0; turn < 5; turn += 1) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  }
 }
 
 async function harness(options: { connectorLaunch?: Record<string, unknown> } = {}) {
@@ -133,7 +158,8 @@ async function harness(options: { connectorLaunch?: Record<string, unknown> } = 
 
 /** 任务中心那一拍是异步的：等到会话起来（或超时）再断言。 */
 async function waitForStart(h: Awaited<ReturnType<typeof harness>>): Promise<void> {
-  const deadline = Date.now() + 3_000;
+  // 忙机上派活一拍要等几个异步活跑完，留足 10 秒；真起不来照样在 3 秒内就报出来。
+  const deadline = Date.now() + 10_000;
   while (Date.now() < deadline && h.starts().length === 0) {
     await new Promise<void>((resolve) => setTimeout(resolve, 20));
   }

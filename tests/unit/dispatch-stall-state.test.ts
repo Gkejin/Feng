@@ -1,8 +1,27 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import type * as NodeOs from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createCenterService } from '../../plugins/task-board/center-service.mjs';
+
+/**
+ * 派活起成员会话前先过内存闸门：按 os.freemem() 留 1.5GB 给系统、每个会话按 0.6GB 算还剩几个空位，
+ * 算出来是 0 就一件都不派（跳过原因是 slot_full），停摆就一直解除不了，
+ * 用例随机挂在「解除后 stall 回到 null」（2026-12-06 查到：三次里挂一次，挂的那次可用内存 1.78GB）。
+ * 这里把可用内存固定成够起好几件的量，用例只看停摆进出，不看当时机器剩多少内存。
+ */
+vi.mock('node:os', async (importOriginal) => ({
+  ...(await importOriginal<typeof NodeOs>()),
+  freemem: () => 8 * 1024 ** 3,
+}));
+
+/**
+ * 环境变量隔离：别的用例（member-launch-entry）会改 FENG_PLUGINS_ROOT，它决定成员入口往哪找。
+ * 本文件按「没设」的源码相对路径跑：进来先清掉，跑完还原，不吃别的用例留下的值、也不留给后面的用例。
+ */
+const savedPluginsRoot = process.env['FENG_PLUGINS_ROOT'];
+delete process.env['FENG_PLUGINS_ROOT'];
 
 const dispatchUrl = new URL('../../plugins/dispatch/server/index.mjs', import.meta.url).href;
 const { default: applyDispatch } = (await import(dispatchUrl)) as {
@@ -91,6 +110,8 @@ async function harness() {
     },
     dispose() {
       rmSync(dataDir, { recursive: true, force: true });
+      if (savedPluginsRoot === undefined) delete process.env['FENG_PLUGINS_ROOT'];
+      else process.env['FENG_PLUGINS_ROOT'] = savedPluginsRoot;
     },
   };
 }
