@@ -259,6 +259,52 @@ export function createTurnState() {
   return { used: null, error: '', initSessionId: '' };
 }
 
+/** 额度重置时刻：claude 给的是秒，换成毫秒；缺了、写坏了给 null。 */
+function quotaResetAt(value) {
+  const seconds =
+    typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : Number.NaN;
+  return Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : null;
+}
+
+/** rateLimitType 的五小时、一周两档各对应哪个额度窗口；认不出给 null。 */
+function quotaWindowOf(kind) {
+  return kind === 'five_hour' ? 'five_hour' : kind === 'seven_day' ? 'weekly' : null;
+}
+
+function quotaEventOf(window, resetAt) {
+  const mapped = quotaWindowOf(window);
+  if (mapped === null || resetAt === null) return null;
+  return { type: 'quota', window: mapped, resetAt, source: 'auto_error' };
+}
+
+/** rate_limit_info 对象里直接带的两个字段。 */
+function quotaFromInfo(info) {
+  if (!isRecord(info)) return null;
+  return quotaEventOf(text(info['rateLimitType']), quotaResetAt(info['resetsAt']));
+}
+
+/** 报错原文里带的 rate_limit_info；两个字段都在才认。 */
+function quotaFromText(raw) {
+  if (!raw.includes('rate_limit_info')) return null;
+  const reset = /["']?resetsAt["']?\s*:\s*(\d+(?:\.\d+)?)/iu.exec(raw);
+  const kind = /["']?rateLimitType["']?\s*:\s*["']?([a-z_]+)/iu.exec(raw);
+  return quotaEventOf(text(kind?.[1]), quotaResetAt(reset?.[1]));
+}
+
+/** 事件本身或错误结果（含字符串、嵌套对象）里的 rate_limit_info；找到了就转成一条额度事件。 */
+function quotaEventFrom(value, depth = 0) {
+  if (depth > 4 || value === null || value === undefined) return null;
+  if (typeof value === 'string') return quotaFromText(value);
+  if (!isRecord(value)) return null;
+  const direct = quotaFromInfo(value['rate_limit_info']);
+  if (direct !== null) return direct;
+  for (const item of Object.values(value)) {
+    const found = quotaEventFrom(item, depth + 1);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
 /**
  * claude 输出的一行 → 要发给驱动的 ACP 更新；result 那行另给 done（这一轮怎么结束）和 usage。
  * 子会话（parent_tool_use_id 不为空）的内部消息不摊开：执行条上那一步就是开子会话的工具调用。
@@ -267,6 +313,8 @@ export function translateEvent(event, turn) {
   const record = isRecord(event) ? event : {};
   const updates = [];
   const type = text(record['type']);
+  const quota = quotaEventFrom(record);
+  if (quota !== null) updates.push(quota);
   if (type === 'system' && record['subtype'] === 'init') {
     turn.initSessionId = text(record['session_id']);
     return { updates };
