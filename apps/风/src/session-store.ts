@@ -1,11 +1,47 @@
 // 风的会话存取：消息一产生就追加落盘；续接时修好被掐断的结尾。
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+// 压缩丢掉的原文另存同会话的归档文件，只追加不重写，可按关键词查。
+import {
+  appendFileSync,
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { createInterface } from 'node:readline';
 import { dirname, join } from 'node:path';
 import type { AgentMessage } from '@feng/agent-core';
+import { getSessionsDir } from './config.ts';
 
 /** 会话文件路径。 */
 export function sessionFile(sessionsDir: string, sessionId: string): string {
   return join(sessionsDir, `${sessionId}.jsonl`);
+}
+
+/** 归档文件路径：跟主记录同目录，<会话号>.archive.jsonl。 */
+export function archiveFile(file: string): string {
+  return file.endsWith('.jsonl')
+    ? `${file.slice(0, -'.jsonl'.length)}.archive.jsonl`
+    : `${file}.archive.jsonl`;
+}
+
+/** 命中片段里关键词前后各留这么多字。 */
+const SNIPPET_RADIUS = 200;
+
+/** compaction.ts 写摘要时的固定开头；只有冒出新摘要的重写才算压缩，别把重试删掉的尾巴也归档。 */
+const COMPACTION_MARKER = '[上下文摘要]';
+
+/** 一条消息里能搜的文字：内容块里所有字符串都算，工具参数和结果也不漏。 */
+function messageText(message: AgentMessage): string {
+  const parts: string[] = [];
+  const visit = (value: unknown): void => {
+    if (typeof value === 'string') parts.push(value);
+    else if (Array.isArray(value)) value.forEach(visit);
+    else if (value !== null && typeof value === 'object') Object.values(value).forEach(visit);
+  };
+  visit((message as { content?: unknown }).content);
+  return parts.join('\n');
 }
 
 function encode(messages: AgentMessage[]): string {
@@ -57,6 +93,40 @@ export function createSessionWriter(file: string, initial: AgentMessage[]) {
           appendFileSync(file, `${JSON.stringify(messages[i])}\n`);
         }
       } else {
+        // 压缩会少掉一批消息并冒出一条新摘要：整份重写前，先把被压掉的原文追加进归档。
+        // 归档只追加，不跟着主记录重写；空回复重试、复读打断这些删尾巴的重写不算压缩，不归档。
+        if (
+          messages.length < persisted.length &&
+          messages.some(
+            (message) =>
+              message.role === 'user' &&
+              messageText(message).includes(COMPACTION_MARKER) &&
+              !persisted.some((old) => JSON.stringify(old) === JSON.stringify(message)),
+          )
+        ) {
+          let prefix = 0;
+          while (
+            prefix < persisted.length &&
+            prefix < messages.length &&
+            JSON.stringify(persisted[prefix]) === JSON.stringify(messages[prefix])
+          ) {
+            prefix += 1;
+          }
+          let suffix = 0;
+          while (
+            suffix < persisted.length - prefix &&
+            suffix < messages.length - prefix &&
+            JSON.stringify(persisted[persisted.length - 1 - suffix]) ===
+              JSON.stringify(messages[messages.length - 1 - suffix])
+          ) {
+            suffix += 1;
+          }
+          const dropped = persisted.slice(prefix, persisted.length - suffix);
+          if (dropped.length > 0) {
+            mkdirSync(dirname(file), { recursive: true });
+            appendFileSync(archiveFile(file), encode(dropped));
+          }
+        }
         // 有删除或改写：整份重写，避免残留已撤销的消息。
         writeFileSync(file, encode(messages));
       }
@@ -130,4 +200,68 @@ export function prepareResumedMessages(messages: AgentMessage[]): AgentMessage[]
   }
 
   return result;
+}
+
+/** 归档里的一条命中。 */
+export interface ArchiveHit {
+  /** 归档文件中的行号，从 1 开始。 */
+  line: number;
+  role: string;
+  timestamp?: number;
+  /** 关键词前后各 200 字的片段。 */
+  snippet: string;
+}
+
+/**
+ * 按关键词查某个会话的归档：逐行读，不把整份归档载入内存。
+ * 命中后只留前后各 200 字；limit 控制最多返回几条。
+ */
+export async function searchArchive(
+  sessionId: string,
+  keyword: string,
+  limit = 20,
+  sessionsDir: string = getSessionsDir(),
+): Promise<ArchiveHit[]> {
+  const file = archiveFile(sessionFile(sessionsDir, sessionId));
+  const needle = keyword.trim();
+  if (!needle || !existsSync(file) || limit <= 0) return [];
+
+  const hits: ArchiveHit[] = [];
+  const reader = createInterface({ input: createReadStream(file, 'utf8'), crlfDelay: Infinity });
+  try {
+    let lineNo = 0;
+    for await (const line of reader) {
+      lineNo += 1;
+      if (!line.includes(needle)) continue;
+      try {
+        const message = JSON.parse(line) as AgentMessage;
+        const text = messageText(message);
+        const at = text.indexOf(needle);
+        if (at < 0) continue;
+        hits.push({
+          line: lineNo,
+          role: message.role,
+          timestamp: message.timestamp,
+          snippet: text.slice(
+            Math.max(0, at - SNIPPET_RADIUS),
+            at + needle.length + SNIPPET_RADIUS,
+          ),
+        });
+        if (hits.length >= limit) break;
+      } catch {
+        // 进程被杀留下的半行：跳过，前面的命中照用。
+      }
+    }
+  } finally {
+    reader.close();
+  }
+  return hits;
+}
+
+/** 删会话记录时把同会话的归档一起删掉，不留孤立的原文。 */
+export function deleteSession(sessionsDir: string, sessionId: string): void {
+  const file = sessionFile(sessionsDir, sessionId);
+  for (const target of [file, archiveFile(file)]) {
+    if (existsSync(target)) unlinkSync(target);
+  }
 }

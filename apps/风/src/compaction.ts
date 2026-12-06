@@ -638,6 +638,8 @@ export function createCompactor(deps: CompactorDeps): Compactor {
     ];
 
     // 压完重新按内容估算一遍，记真实大小；不再沿用保留尾部里那条助手消息带回来的旧用量。
+    // 被压掉的 toSummarize 不在返回值里另存一份：会话写入器整份重写前会把它写进
+    // 同会话的 <会话号>.archive.jsonl（只追加），全文查询走 session-store.searchArchive。
     const tokensAfter = estimate(compacted);
     if (!options.force && tokensAfter >= tokensBefore) {
       // 摘要加保留的尾部比原来还大，这次压缩白花一次请求，不采用。
