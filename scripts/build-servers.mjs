@@ -28,6 +28,31 @@ const ESM_REQUIRE_BANNER =
   'const require = createRequire(import.meta.url);\n';
 
 /**
+ * 风命令行单文件外面留什么：node 内置模块、electron、原生 .node，别的 npm 依赖也留成外链（随包发的是项目自带的包，
+ * 内联 typescript、quickjs 这类 CJS 大件会在 ESM 里碰到 __filename 和顶层重名）。工作区包 @feng/* 是风自己的源码，
+ * 连同 apps/风/src 下的 TS 一起打进来，这样成员跑的是构建版、不再依赖任何源码 TS。
+ */
+const CLI_EXTERNAL = ['node:*', 'electron', '*.node'];
+
+const keepNpmExternal = {
+  name: 'keep-npm-external',
+  setup(build) {
+    build.onResolve({ filter: /^[^./]/ }, (args) => {
+      if (args.kind === 'entry-point' || args.path.startsWith('@feng/')) return null;
+      return { external: true };
+    });
+  },
+};
+
+/**
+ * 风命令行单文件也垫 require；createRequire 换个本地名，内联进来的依赖里也有顶层 createRequire，同名会重复声明。
+ */
+const CLI_REQUIRE_BANNER =
+  '// ESM 单文件垫真实 require：内联的 CJS 依赖用 esbuild 的 __require 垫片，没真实 require 就报 Dynamic require。\n' +
+  'import { createRequire as __fengCreateRequire } from "node:module";\n' +
+  'const require = __fengCreateRequire(import.meta.url);\n';
+
+/**
  * 单文件内联后仍按 new URL(..., import.meta.url) 按自身位置找的运行时资源：esbuild 不当静态依赖打，
  * 运行起来却会去产物里找。源 → 产物位置，和 check-packaged-plugins.mjs 的产物定位保持同一口径。
  */
@@ -52,8 +77,15 @@ const INLINED_RESOURCES = [
     'plugins/gemini-bridge/connector/index.mjs',
     'build/bundle/plugins/gemini-bridge/connector/index.mjs',
   ],
-  // member-feng 单文件内联了 ACP 端，它按自身位置找风的命令行入口。
-  ['apps/风/src/cli.ts', 'build/bundle/apps/风/src/cli.ts'],
+];
+
+/**
+ * 风命令行单文件按自身位置读数：\../package.json 里的版本号，以及没设 FENG_HOME 时兜底的那个家（设置.json）。
+ * 源码在 apps/风/src/ 下时这两份就在上一级；单文件在 build/bundle/apps/风/ 下，所以放到 build/bundle/apps/。
+ */
+const CLI_HOME_FILES = [
+  ['apps/风/package.json', 'build/bundle/apps/package.json'],
+  ['apps/风/设置.json', 'build/bundle/apps/设置.json'],
 ];
 
 const targets = [
@@ -62,6 +94,16 @@ const targets = [
     entry: join(root, 'apps/base/src/main.ts'),
     out: join(root, 'build/bundle/base/main.js'),
     format: 'cjs',
+  },
+  {
+    // 打包版 member-feng 子进程跑这份，不再跑源码 apps/风/src/cli.ts 和它引的其他 TS。
+    name: '风命令行',
+    entry: join(root, 'apps/风/src/cli.ts'),
+    out: join(root, 'build/bundle/apps/风/cli.mjs'),
+    format: 'esm',
+    external: CLI_EXTERNAL,
+    banner: CLI_REQUIRE_BANNER,
+    plugins: [keepNpmExternal],
   },
 ];
 
@@ -84,6 +126,7 @@ for (const id of pluginIds) {
 const results = [];
 for (const target of targets) {
   const started = performance.now();
+  const banner = target.banner ?? (target.format === 'esm' ? ESM_REQUIRE_BANNER : undefined);
   await build({
     entryPoints: [target.entry],
     outfile: target.out,
@@ -91,9 +134,10 @@ for (const target of targets) {
     platform: 'node',
     format: target.format,
     target: 'node22',
-    external,
+    external: target.external ?? external,
     // 只有 ESM 产物需要垫 require；基座打成 CJS，本身就有真实 require。
-    ...(target.format === 'esm' ? { banner: { js: ESM_REQUIRE_BANNER } } : {}),
+    ...(banner === undefined ? {} : { banner: { js: banner } }),
+    ...(target.plugins === undefined ? {} : { plugins: target.plugins }),
     logLevel: 'warning',
   });
   results.push({
@@ -103,7 +147,7 @@ for (const target of targets) {
   });
 }
 
-for (const [from, to] of INLINED_RESOURCES) {
+for (const [from, to] of [...INLINED_RESOURCES, ...CLI_HOME_FILES]) {
   const dest = join(root, to);
   mkdirSync(dirname(dest), { recursive: true });
   copyFileSync(join(root, from), dest);
@@ -115,5 +159,5 @@ for (const r of results) {
   console.log(r.out.padEnd(48), fmtSize(r.bytes).padStart(10), Math.round(r.ms) + ' ms');
 }
 console.log(
-  `共 ${results.length} 个产物（1 基座 + ${pluginIds.length} 插件），总大小 ${fmtSize(results.reduce((sum, r) => sum + r.bytes, 0))}`,
+  `共 ${results.length} 个产物（1 基座 + 1 风命令行 + ${pluginIds.length} 插件），总大小 ${fmtSize(results.reduce((sum, r) => sum + r.bytes, 0))}`,
 );

@@ -1,6 +1,6 @@
 /* global process, setTimeout, clearTimeout, URL */
 /**
- * 风成员的 ACP 端：驱动按 ACP 跟它说话；每一轮起一次风的命令行（apps/风/src/cli.ts），
+ * 风成员的 ACP 端：驱动按 ACP 跟它说话；每一轮起一次风的命令行（打包版跑构建出的 cli.mjs，开发版跑源码 cli.ts），
  * 话从标准输入交进去，风逐行打出的 JSON 事件翻成 ACP 的会话更新（翻法在 feng-events.mjs）。
  *
  * 风的会话按编号存在风自己的家里（FENG_HOME/sessions）：这里用 --session-id 接上，
@@ -12,7 +12,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -26,8 +26,22 @@ import {
 } from '@feng/contracts';
 import { createTurnState, translateFengEvent } from './feng-events.mjs';
 
-/** 风的命令行入口；Node 直接跑 .ts，不编译。 */
-export const FENG_CLI = fileURLToPath(new URL('../../../apps/风/src/cli.ts', import.meta.url));
+/**
+ * 找风的命令行入口：打包版跑构建后的单文件 cli.mjs，它在插件根旁边（build/bundle/plugins 旁边的
+ * build/bundle/apps/风/cli.mjs），按 FENG_PLUGINS_ROOT 拼过去找；没设这个变量、或那份产物不在（开发版）
+ * 时退回按本模块自身位置拼的源码 cli.ts，Node 直接跑 .ts。
+ */
+function resolveFengCli(env = process.env) {
+  const root = typeof env['FENG_PLUGINS_ROOT'] === 'string' ? env['FENG_PLUGINS_ROOT'].trim() : '';
+  if (root !== '') {
+    const built = join(root, '..', 'apps', '风', 'cli.mjs');
+    if (existsSync(built)) return built;
+  }
+  return fileURLToPath(new URL('../../../apps/风/src/cli.ts', import.meta.url));
+}
+
+/** 风的命令行入口：打包版是构建后的 cli.mjs，开发版是源码 cli.ts。 */
+export const FENG_CLI = resolveFengCli();
 
 /** 风命令行收派活交来的服务器清单用的环境变量，和 apps/风/src/mcp-client.ts 的 MCP_SERVERS_ENV 同名。 */
 export const MCP_SERVERS_ENV = 'FENG_MCP_SERVERS';

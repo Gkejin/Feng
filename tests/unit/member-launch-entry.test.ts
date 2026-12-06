@@ -1,5 +1,7 @@
-// 覆盖：member-feng、member-claude 两个成员的成员入口定位（FENG_PLUGINS_ROOT / 源码相对路径）
-import { existsSync } from 'node:fs';
+// 覆盖：member-feng、member-claude 两个成员的成员入口定位（FENG_PLUGINS_ROOT / 源码相对路径），
+// 以及风命令行入口（有构建版 cli.mjs 用构建版、没有退回源码 cli.ts）
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -11,11 +13,26 @@ interface LaunchModule {
 }
 
 const memberFengUrl = new URL('../../plugins/member-feng/launch.mjs', import.meta.url).href;
+const fengAcpAgentUrl = new URL('../../plugins/member-feng/agent/acp-agent.mjs', import.meta.url)
+  .href;
 const memberClaudeUrl = new URL('../../plugins/member-claude/launch.mjs', import.meta.url).href;
 /** 仓库里的插件根，等价于基座启动时写进 FENG_PLUGINS_ROOT 的插件根。 */
 const pluginsRoot = fileURLToPath(new URL('../../plugins/', import.meta.url));
 
 const savedRoot = process.env['FENG_PLUGINS_ROOT'];
+/** 风命令行入口在模块加载时按当时的 FENG_PLUGINS_ROOT 算出来。 */
+interface AcpAgentModule {
+  readonly FENG_CLI: string;
+}
+
+async function loadAcpAgent(): Promise<AcpAgentModule> {
+  vi.resetModules();
+  const loaded: unknown = await import(fengAcpAgentUrl);
+  return loaded as AcpAgentModule;
+}
+
+/** 源码里的风命令行入口：开发态、以及插件根旁没有构建产物时该退回的那份。 */
+const sourceFengCli = fileURLToPath(new URL('../../apps/风/src/cli.ts', import.meta.url));
 
 /** 每次重新求值模块：入口是在本模块加载时按当时的环境变量算出来的。 */
 async function loadLaunch(url: string): Promise<LaunchModule> {
@@ -30,6 +47,53 @@ afterEach(() => {
   } else {
     process.env['FENG_PLUGINS_ROOT'] = savedRoot;
   }
+});
+
+describe('风命令行入口定位（构建版优先，退回源码）', () => {
+  const tempDirs: string[] = [];
+
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** 按打包版布局造一个临时插件根：build/bundle/plugins 旁边才有 build/bundle/apps/风/cli.mjs。 */
+  function tempPluginsRoot(withBuiltCli: boolean): string {
+    const temp = mkdtempSync(join(tmpdir(), 'feng-cli-'));
+    tempDirs.push(temp);
+    const pluginsRoot = join(temp, 'plugins');
+    mkdirSync(pluginsRoot, { recursive: true });
+    if (withBuiltCli) {
+      const builtDir = join(temp, 'apps', '风');
+      mkdirSync(builtDir, { recursive: true });
+      writeFileSync(join(builtDir, 'cli.mjs'), '');
+    }
+    return pluginsRoot;
+  }
+
+  it('插件根旁边有构建版 cli.mjs：用构建版', async () => {
+    const pluginsRoot = tempPluginsRoot(true);
+    process.env['FENG_PLUGINS_ROOT'] = pluginsRoot;
+
+    const agent = await loadAcpAgent();
+    expect(agent.FENG_CLI).toBe(join(pluginsRoot, '..', 'apps', '风', 'cli.mjs'));
+    expect(existsSync(agent.FENG_CLI)).toBe(true);
+  });
+
+  it('插件根旁边没有构建版：退回源码 cli.ts', async () => {
+    process.env['FENG_PLUGINS_ROOT'] = tempPluginsRoot(false);
+
+    const agent = await loadAcpAgent();
+    expect(agent.FENG_CLI).toBe(sourceFengCli);
+    expect(existsSync(agent.FENG_CLI)).toBe(true);
+  });
+
+  it('没设插件根：退回源码 cli.ts', async () => {
+    delete process.env['FENG_PLUGINS_ROOT'];
+
+    const agent = await loadAcpAgent();
+    expect(agent.FENG_CLI).toBe(sourceFengCli);
+    expect(existsSync(agent.FENG_CLI)).toBe(true);
+  });
 });
 
 describe('成员 ACP 端入口定位（FENG_PLUGINS_ROOT）', () => {
