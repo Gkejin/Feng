@@ -264,13 +264,13 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `RecoveryKind` | 类型 | 横幅要说的事：退到了更小的插件组，或者这次开库从备份恢复过。 |
+| `RecoveryKind` | 类型 | 横幅要说的事：退到了更小的插件组、这次开库从备份恢复过，或者后台连着重启都没起来、停下了。 |
 | `RecoveryView` | 接口 |  |
 | `formatSwitchTime(at)` | 函数 | epoch 毫秒 → 'MM-DD HH:mm'（本地时区，两位补零）；非法值不制造假时间。 |
 | `formatConfigTime(iso)` | 函数 | ISO 字符串 → 'MM-DD HH:mm'；非法或空串返回 ''。 |
 | `skippedSummary(count)` | 函数 | 右栏汇总句：0 条 → '插件都启动了'；n 条 → '{n} 个，清单在下面'。 |
 | `isSafeModeLayout(view)` | 函数 | 安全模式才出安全三栏；上次可用配置档保留正常三栏，只多一条横幅。 |
-| `toRecoveryView(status)` | 函数 | 正常档且没恢复过时返回 null：所有恢复组件只用这一处判断是否出现。 |
+| `toRecoveryView(status)` | 函数 | 正常档且没恢复过、后台也没停时返回 null：所有恢复组件只用这一处判断是否出现。 |
 | `dismissDbRestore(at)` | 函数 | 「知道了」：把这一次恢复记成已看过，横幅收起；同一次恢复不再弹。 |
 | `useRecoveryView()` | 函数 | 窗口内所有 recovery 组件共用一份状态；初始未拉到或正常档都返回 null。 |
 

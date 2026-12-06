@@ -84,6 +84,68 @@ export function RecoveryBanner({
     });
   };
 
+  // 后台连着重启都没起来、停下了：说清停在哪一步、什么错，给一个重新启动。
+  // 走「换回正常档」那条：它会把重拉次数清零再拉；「重启后台」在后台已经停下时什么也不做。
+  if (view.kind === 'stopped') {
+    const relaunch = async (): Promise<void> => {
+      setSwitching(true);
+      setActionError('');
+      try {
+        await window.fengApp.switchStartMode('normal');
+      } catch (error) {
+        setActionError(
+          `没能重新启动：${messageOf(error)}。再点一次「重新启动」试试，还不行就关掉风重新打开`,
+        );
+      } finally {
+        setSwitching(false);
+      }
+    };
+    return (
+      <section
+        className="recovery-banner"
+        data-testid="recovery-banner"
+        data-mode="stopped"
+        role="alert"
+        aria-label="风的后台停了"
+      >
+        <p className="recovery-banner-reason">
+          <span>
+            <b className="recovery-banner-title" data-testid="recovery-banner-title">
+              {view.title}
+            </b>
+            ，{view.reason}
+          </span>
+        </p>
+        <div className="recovery-banner-actions">
+          {location === '' ? null : (
+            <button
+              type="button"
+              className="link-btn"
+              title={location}
+              onClick={() => openFailureFile()}
+            >
+              打开出错的文件
+            </button>
+          )}
+          <button
+            type="button"
+            className="link-btn"
+            data-testid="recovery-relaunch"
+            disabled={switching}
+            onClick={() => void relaunch()}
+          >
+            {switching ? '正在重新启动…' : '重新启动'}
+          </button>
+        </div>
+        {actionError !== '' && (
+          <p className="recovery-banner-error" role="alert">
+            {actionError}
+          </p>
+        )}
+      </section>
+    );
+  }
+
   return (
     <section
       className="recovery-banner"

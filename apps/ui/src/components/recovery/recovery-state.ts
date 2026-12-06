@@ -8,8 +8,8 @@ import type {
   StoreRecovery,
 } from '@feng/contracts';
 
-/** 横幅要说的事：退到了更小的插件组，或者这次开库从备份恢复过。 */
-export type RecoveryKind = StartMode | 'db-restored';
+/** 横幅要说的事：退到了更小的插件组、这次开库从备份恢复过，或者后台连着重启都没起来、停下了。 */
+export type RecoveryKind = StartMode | 'db-restored' | 'stopped';
 
 export interface RecoveryView {
   readonly kind: RecoveryKind;
@@ -86,14 +86,37 @@ function dbRestoreView(recovery: StoreRecovery): RecoveryView {
   };
 }
 
-/** 正常档且没恢复过时返回 null：所有恢复组件只用这一处判断是否出现。 */
+/**
+ * 后台停下的视图：正常档下壳连着重拉都没起来、不再拉了。原因用壳停下前读出的失败记录，
+ * 没有记录时不编原因，只说没留下。
+ */
+function stoppedView(failure: StartupFailure | null): RecoveryView {
+  return {
+    kind: 'stopped',
+    title: '风的后台停了',
+    reason:
+      failure === null
+        ? '连着重启了几次都没起来，这次没留下出错原因'
+        : `连着重启了几次都没起来，停在「${failure.stage}」这一步：${failure.message}`,
+    lastGoodAtText: '',
+    skipped: [],
+    switched: null,
+    switchText: '',
+    startupFailure: failure,
+    restoredAt: 0,
+  };
+}
+
+/** 正常档且没恢复过、后台也没停时返回 null：所有恢复组件只用这一处判断是否出现。 */
 export function toRecoveryView(status: HostStatus | null): RecoveryView | null {
   if (status === null) return null;
   const recovery = status.storeRecovery;
   if (recovery !== null && recovery.at !== dismissedRestoreAt) {
     return dbRestoreView(recovery);
   }
-  if (status.startMode === 'normal') return null;
+  if (status.startMode === 'normal') {
+    return status.status === 'stopped' ? stoppedView(status.startupFailure) : null;
+  }
   const lastGoodAtText = formatConfigTime(status.lastGoodAt);
   const fallback = status.startMode === 'safe' ? '按安全模式启动' : '按上次可用配置启动';
   const reason = status.startModeReason.trim() === '' ? fallback : status.startModeReason;
@@ -130,16 +153,22 @@ let lastStatus: HostStatus | null = null;
 let started = false;
 const listeners = new Set<() => void>();
 
+/** 三栏和状态栏只认退档：后台停下的横幅由主界面按实时状态出，这里不算，状态栏也不标「已退回」。 */
+function layoutViewOf(status: HostStatus | null): RecoveryView | null {
+  const view = toRecoveryView(status);
+  return view?.kind === 'stopped' ? null : view;
+}
+
 function publish(status: HostStatus): void {
   lastStatus = status;
-  recoveryView = toRecoveryView(status);
+  recoveryView = layoutViewOf(status);
   for (const listener of listeners) listener();
 }
 
 /** 「知道了」：把这一次恢复记成已看过，横幅收起；同一次恢复不再弹。 */
 export function dismissDbRestore(at: number): void {
   dismissedRestoreAt = at;
-  recoveryView = toRecoveryView(lastStatus);
+  recoveryView = layoutViewOf(lastStatus);
   for (const listener of listeners) listener();
 }
 

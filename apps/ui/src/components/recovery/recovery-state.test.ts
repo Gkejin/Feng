@@ -90,6 +90,33 @@ describe('退档视图', () => {
   });
 });
 
+describe('后台停下', () => {
+  it('正常档但壳已停下：出横幅，写清停在哪一步、什么错', () => {
+    const startupFailure = {
+      stage: '装插件' as const,
+      message: '插件「x」装载失败',
+      file: 'plugins/x/index.mjs',
+      line: 12,
+    };
+    const view = toRecoveryView(host({ status: 'stopped', startupFailure }));
+    expect(view?.kind).toBe('stopped');
+    expect(view?.title).toBe('风的后台停了');
+    expect(view?.reason).toBe('连着重启了几次都没起来，停在「装插件」这一步：插件「x」装载失败');
+    expect(view?.startupFailure).toEqual(startupFailure);
+    expect(isSafeModeLayout(view)).toBe(false);
+  });
+
+  it('停下了却没有失败记录：不编原因', () => {
+    expect(toRecoveryView(host({ status: 'stopped' }))?.reason).toBe(
+      '连着重启了几次都没起来，这次没留下出错原因',
+    );
+  });
+
+  it('正常档在跑或在重启时不出', () => {
+    expect(toRecoveryView(host({ status: 'restarting' }))).toBeNull();
+  });
+});
+
 describe('数据库从备份恢复', () => {
   it('正常档也可能出横幅：说明已换回备份、坏库留档', () => {
     const at = new Date(2026, 10, 20, 14, 3).getTime();
