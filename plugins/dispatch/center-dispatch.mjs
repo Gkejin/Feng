@@ -330,6 +330,8 @@ export function createCenterDispatcher(deps) {
   const cleanupGaveUp = new Map();
   /** 没成员能接时已经记过一笔的任务（编号 → 记的时候失败几次），同样的情况不重复记。 */
   const noMemberNoted = new Map();
+  /** 点名给名单外名字的件：任务号 → 记说明时的版本号；同一版本只记一次，卡片改过再重新判。 */
+  const pinnedMissingNoted = new Map();
   /**
    * 方案并行稿：任务编号 → 整合的那家和它的会话编号、任务卡、备好的工作目录、还在出稿的会话、交上来的稿。
    * 整合会话起来之前这件也算在做，不当成丢了会话。
@@ -582,6 +584,14 @@ export function createCenterDispatcher(deps) {
     });
   }
 
+  /** 点名给了名单外的名字、已记过说明且卡片没改过：不再进起会话的候选；版本变了就重新判。 */
+  function waitingPinnedMissing(task) {
+    return (
+      pinnedMissingNoted.has(task.id) &&
+      pinnedMissingNoted.get(task.id) === Number(task.version ?? 0)
+    );
+  }
+
   function labelOf(memberId) {
     return typeof deps.labelOf === 'function' ? deps.labelOf(memberId) : memberId;
   }
@@ -620,6 +630,19 @@ export function createCenterDispatcher(deps) {
       // 点名的成员选不出来（不在成员表里）和谁都接不了分开记：排查时一眼看出是等人还是没人。
       const pinned = task.pinnedMember ?? '';
       const reason = pinned !== '' && !excluded.includes(pinned) ? 'pinned_missing' : 'no_member';
+      if (reason === 'pinned_missing') {
+        // 点名给了名单外的名字：不是没人要，是等那个成员自己领。只记一次说明，按件号加版本记住；
+        // 往后不再每拍预检、不再冷却重试刷日志，卡片改过（版本变了）再重新判。
+        if (pinnedMissingNoted.get(task.id) !== Number(task.version ?? 0)) {
+          pinnedMissingNoted.set(task.id, Number(task.version ?? 0));
+          center.note(DISPATCHER, {
+            taskId: task.id,
+            kind: 'pinned_missing',
+            text: `点名给了${pinned}，派活名单里没有，等对方自己领`,
+          });
+        }
+        return false;
+      }
       noteSkip(task.id, reason);
       noteNoMember(center, task, excluded);
       // 预检没过先冷着：别每一拍都重新预检一遍、也不要 claim 了再放回来刷状态事件。
@@ -1197,7 +1220,8 @@ export function createCenterDispatcher(deps) {
           (task) =>
             task.status === 'open' &&
             task.needsSplit !== true &&
-            pinnedSkipReason(task) !== FENG_PIN_SKIP,
+            pinnedSkipReason(task) !== FENG_PIN_SKIP &&
+            !waitingPinnedMissing(task),
         );
         if (typeof deps.magpieReachable === 'function' && deps.magpieReachable() === false) {
           // Magpie 连不上：这一轮一件也起不了，照实把没派的件和原因记下来。
@@ -1235,6 +1259,8 @@ export function createCenterDispatcher(deps) {
         for (const task of view.tasks) {
           if (task.status !== 'open') continue;
           if (task.needsSplit === true) continue;
+          // 点名给了名单外的名字，已记过说明、没改过卡：不再进候选，不每拍预检、不刷日志。
+          if (waitingPinnedMissing(task)) continue;
           // 冷却窗口内不碰：不领、不起会话，只把原因记一笔（同一件同一原因 10 分钟才写一行日志）。
           if (coolingDown(center, task)) {
             noteSkip(task.id, startCooldowns.get(task.id)?.reason ?? 'start_failed');
