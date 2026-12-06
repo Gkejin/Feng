@@ -1363,18 +1363,29 @@ export default async function apply(ctx, resources) {
    * 中心那件放回队里——syncCenterMirrors 看不到在跑的会话，不再替它续租。
    * 在跑表里没有这条会话的不理：别把别处的失败算到派活头上。
    */
+  /** 起会话当场就失败的那些说法：没启动、连不上、进程起不来。别的一律当会话中途出毛病，照原来的路收口。 */
+  const START_FAILURE_TEXT = /没启动|起不来|连不上|启动失败|无法启动|找不到命令|ENOENT|spawn/iu;
+
   function handleAcpStartFailed(payload) {
     const attention = isRecord(payload) ? payload : {};
     if (str(attention['reason']) !== 'aborted') return false;
     const sessionId = str(attention['sessionId']);
     if (sessionId === '') return false;
     const running = state.runningSessions.find((item) => item.sessionId === sessionId);
-    if (running === undefined) return false;
-    const memberId = str(running.memberId, str(attention['memberId'], 'fake-member'));
+    const mirror = centerMirror.get(sessionId);
+    // 会话当场就没起来（Marvis 没启动、连不上）：在跑表里还没有这条，但派活自己派出去的那件有镜像，
+    // 照同一套收口，不因为「还没回帧」就放着这件挂在「在做」。
+    const startFailure = START_FAILURE_TEXT.test(
+      `${str(attention['title'])}\n${str(attention['body'])}`,
+    );
+    if (running === undefined && (mirror === undefined || !startFailure)) return false;
+    const memberId = str(
+      running?.memberId,
+      str(mirror?.['memberId'], str(attention['memberId'], 'fake-member')),
+    );
     upsertRunningSession(state, { sessionId, memberId, status: 'closed' });
     // 这条会话再没有回帧了：上一次的判活结论作废，别让它接着算在跑。
     forgetSessionAlive(sessionId);
-    const mirror = centerMirror.get(sessionId);
     const taskId =
       mirror === undefined ? str(registryEntryOf(sessionId)?.['taskId']) : mirror.taskId;
     const reason =
@@ -1383,6 +1394,11 @@ export default async function apply(ctx, resources) {
     recordDispatchFailure(state, { taskId, memberId, reasons: [reason] });
     if (mirror !== undefined) {
       centerMirror.delete(sessionId);
+      // 派活方也告诉一声：这件没起来、已经放回队里，别让它以为派出去了在等。
+      notifyRequester(
+        mirror,
+        `${memberLabel(mirror.memberId)}没做完「${mirror.title}」：${reason.slice(0, 80)}`,
+      );
       const center = centerOf();
       if (center !== null) {
         // 放回队里：会话没起来等于没派成，等下一拍重新派给能做的成员。
@@ -2220,7 +2236,14 @@ export default async function apply(ctx, resources) {
       return false;
     }
     state.deferredDispatches.delete(config.taskId);
-    startAndPrompt(config, prompt);
+    try {
+      await startAndPrompt(config, prompt);
+    } catch (error) {
+      // 起不来（Marvis 没启动、连不上、题目投不进去）：当场记失败、把中心那件放回队里，
+      // 不把任务留在「在做」里干等看门狗。
+      failMemberStart(config, memberId, error);
+      return false;
+    }
     return true;
   }
 
@@ -2405,9 +2428,121 @@ export default async function apply(ctx, resources) {
     };
   }
 
+  /** 等成员回话多久：默认 100 秒（Marvis 拉起窗口最多等一分钟），单测经 resources 调小。 */
+  const startAckTimeoutMs = durationFromResources('startAckTimeoutMs', 100_000);
+
+  /**
+   * 成员自己拉起会话、不发进程的（Marvis 这类，成员定义里写了 startAck）：派活要等它回话，
+   * 收到带对话编号的在跑帧才算题目真的投出去了，核实过才算进行中。
+   */
+  function memberNeedsStartAck(memberId) {
+    const members = registry();
+    if (members === null || typeof members['get'] !== 'function') return false;
+    try {
+      return members.get(memberId)?.['startAck'] === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * 等成员确认这一件真的开始了：收到带对话编号的在跑帧就通过；
+   * 成员报起不来（attention 里 reason 是 aborted）当场带着原因失败，并标上 handled——
+   * 那条 attention 自己已经记过失败、把任务放回队里，调用方不再记第二笔。
+   * 到点没回话按没起来算，不把任务挂在「在做」里干等。
+   */
+  function waitMemberStartAck(sessionId) {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let timer = null;
+      const stops = [];
+      const finish = (error) => {
+        if (settled) return;
+        settled = true;
+        if (timer !== null) clearTimeout(timer);
+        for (const stop of stops) {
+          try {
+            stop();
+          } catch {
+            // 监听已经没了
+          }
+        }
+        if (error === null) resolve();
+        else reject(error);
+      };
+      stops.push(
+        ctx.on(ACP_STATE_EVENT, (payload) => {
+          const record = isRecord(payload) ? payload : {};
+          if (str(record['sessionId']) !== sessionId) return;
+          const state = isRecord(record['state']) ? record['state'] : {};
+          // 收到题目才算：带对话编号的在跑帧。
+          if (str(record['status']) === 'running' && str(state['conversationId']) !== '') {
+            finish(null);
+          }
+        }),
+      );
+      stops.push(
+        ctx.on(MEMBER_ATTENTION_EVENT, (payload) => {
+          const record = isRecord(payload) ? payload : {};
+          if (str(record['sessionId']) !== sessionId) return;
+          if (str(record['reason']) !== 'aborted') return;
+          const text = [str(record['title']), str(record['body'])]
+            .filter((item) => item !== '')
+            .join('：');
+          const error = new Error(text === '' ? '成员没起来' : text);
+          error['memberStartHandled'] = true;
+          finish(error);
+        }),
+      );
+      timer = globalThis.setTimeout(() => {
+        finish(new Error('没回话，会话没起来'));
+      }, startAckTimeoutMs);
+      timer?.unref?.();
+    });
+  }
+
+  /**
+   * 成员没起来：当场记一笔派活失败（dispatch_task 的回执据此回 failed 带原因）、把中心那件放回队里、
+   * 会话标成已关让出名额，不留在「在做」里干等看门狗。attention 那条路已经收过口的不再记第二笔。
+   */
+  function failMemberStart(config, memberId, error) {
+    const sessionId = str(config.sessionId);
+    sessionsGivenMemory.delete(sessionId);
+    emitAcp('close', { sessionId, memberId });
+    if (isRecord(error) && error['memberStartHandled'] === true) return;
+    const detail = error instanceof Error ? error.message : String(error ?? '');
+    const reason = detail === '' ? '没起来，没拿到原因' : detail;
+    upsertRunningSession(state, { sessionId, memberId, status: 'closed' });
+    forgetSessionAlive(sessionId);
+    // 会话登记也一并撤掉：没起来的会话没有进程，留着下次启动会被当成还在跑。
+    if (removeSessionRegistry(sessionRegistry, sessionId)) void saveSessionRegistry();
+    const mirror = centerMirror.get(sessionId);
+    const taskId = mirror === undefined ? str(config.taskId) : mirror.taskId;
+    if (mirror !== undefined) centerMirror.delete(sessionId);
+    recordDispatchFailure(state, { taskId, memberId, reasons: [reason] });
+    const center = centerOf();
+    if (center !== null && mirror !== undefined) {
+      const putBack = center['reassign']?.(SCHEDULER_ACTOR, { taskId, memberId: '' });
+      if (putBack?.ok !== true) {
+        noteCenterStep(
+          center,
+          taskId,
+          mirror.title,
+          'dispatch_reassign_failed',
+          `放回队里没成：${str(putBack?.error, '没回应')}`,
+        );
+      }
+    }
+    emitNotice('center_lost', `${memberLabel(memberId)} 没起来，这件放回队里：${reason}`);
+  }
+
   async function startAndPrompt(config, prompt) {
     if (stoppingForShutdown) return;
     const memberId = str(config.memberId, 'fake-member');
+    // 成员自己拉起会话的（Marvis）：先把等回话的耳朵挂上再发话，免得回帧比监听先到。
+    const startAck = memberNeedsStartAck(memberId)
+      ? waitMemberStartAck(str(config.sessionId))
+      : null;
     const scope = cardRuleScopeOf(config);
     const cardText = await cardWithRules(memberId, prompt, {
       cwd: config.cwd,
@@ -2458,6 +2593,10 @@ export default async function apply(ctx, resources) {
       text: cardText,
       ...(firstText === null ? {} : { firstText }),
     });
+    if (startAck !== null) {
+      // 核实会话真起来了、题目真投进去了；没起来就在这一处抛给调用方，不把它当进行中。
+      await startAck;
+    }
     // 起了会话就挂上静默探测的按需定时器：没有会话时它是空的，不占周期。
     armSessionScan();
   }
@@ -3833,7 +3972,12 @@ export default async function apply(ctx, resources) {
         },
         at: Date.now(),
       });
-      startAndPrompt({ ...config, memberId }, `${recap}\n请接着做：${config.title}`);
+      // 起不来当场记失败、把任务放回队里：这条路上没人接这个错，不许它变成未处理的拒绝。
+      void startAndPrompt({ ...config, memberId }, `${recap}\n请接着做：${config.title}`).catch(
+        (error) => {
+          failMemberStart({ ...config, memberId }, memberId, error);
+        },
+      );
     });
 
     // 成员会话没起来：先按失败收口（标已关、记派活失败、中心那件放回队里），

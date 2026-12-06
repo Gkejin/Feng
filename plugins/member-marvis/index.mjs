@@ -27,6 +27,9 @@ export const MARVIS_DRIVER_OPERATIONS = Object.freeze([
 export const MARVIS_LIMIT_MESSAGE =
   'Marvis已经有 2 个对话在跑，等其中一个结束再派，或者到设置里调高上限。';
 
+/** 这一轮起不来时给派活发的那帧 attention 的标题：写明没启动或连不上，派活据此当场记失败、把任务放回队里。 */
+const MARVIS_START_FAILED_TITLE = 'Marvis 起不来（没启动或连不上）';
+
 const DRIVER_METHODS = MARVIS_DRIVER_OPERATIONS;
 
 /** Marvis 那轮没写带「状态：」行的交回正文时交回这条固定说明，不把思考段当交回。 */
@@ -193,6 +196,8 @@ export function marvisMemberDefinition() {
     label: 'Marvis',
     driver: 'marvis',
     launch: () => null,
+    // 会话由本插件自己拉起、不发进程：派活要等本插件回话确认收到题目，没起来就当场退回。
+    startAck: true,
   };
 }
 
@@ -533,6 +538,8 @@ export function createMarvisService(options = {}) {
       state: {
         sessionId,
         round: Number(session?.round ?? 0),
+        // 对话编号：派活看它在不在，确认题目真的投进 Marvis 了。
+        conversationId: str(session?.conversationId),
         conversation: Array.isArray(session?.conversation)
           ? session.conversation.map((turn) => ({ ...turn }))
           : [],
@@ -551,6 +558,27 @@ export function createMarvisService(options = {}) {
       title,
       body,
       taskComplete: reason === 'completed',
+    });
+  }
+
+  /**
+   * 这一轮起不来（Marvis 没启动、连不上、题目投不进去）：给派活发一帧 aborted 的 attention。
+   * 派活收到就当场记失败、把任务中心那件放回队里，不把任务挂在「在做」里等看门狗。
+   */
+  function emitStartFailure(payload, error) {
+    const sessionId = str(payload?.sessionId);
+    if (sessionId === '') return;
+    const detail = error instanceof Error ? error.message : String(error ?? '');
+    emit(MEMBER_ATTENTION_EVENT, {
+      type: MEMBER_ATTENTION_EVENT,
+      pluginId: 'member-marvis',
+      memberId: MARVIS_MEMBER_ID,
+      sessionId,
+      round: 0,
+      reason: 'aborted',
+      title: MARVIS_START_FAILED_TITLE,
+      body: detail === '' ? '没拿到原因' : detail,
+      taskComplete: false,
     });
   }
 
@@ -608,9 +636,16 @@ export function createMarvisService(options = {}) {
         message,
         at: Date.now(),
       });
+      emitStartFailure(payload, new Error(message));
       throw new Error(message);
     }
-    await ensureConnected();
+    try {
+      await ensureConnected();
+    } catch (error) {
+      // 没启动、连不上：当场告诉派活，别让这件活挂在「在做」里干等。
+      emitStartFailure(payload, error);
+      throw error;
+    }
     const session = {
       id: sessionId,
       conversationId: '',
@@ -697,6 +732,8 @@ export function createMarvisService(options = {}) {
           throw new Error('Marvis 新建对话后没有拿到对话编号');
         }
       }
+      // 题目已经交到 Marvis 手上：发一帧带对话编号的在跑帧，派活据此确认这一件真开始了。
+      emitState(session.id, 'running', session);
       session.round += 1;
       session.sawRunning = false;
       session.idleChecks = 0;
@@ -730,8 +767,9 @@ export function createMarvisService(options = {}) {
       scheduleAutoConfirm();
       return { sessionId: session.id, reply: lastReply, handback, approvalCards };
     } catch (error) {
-      // 这一轮出错（Marvis 没开、连不上、取不到回答）：跟 close 一样收口，
-      // 不把会话留在 running 一直占名额；原因照旧抛回派活。
+      // 这一轮出错（Marvis 没开、连不上、题目投不进去、取不到回答）：先给派活发一帧 aborted，
+      // 派活当场记失败、把任务放回队里；再跟 close 一样收口，不把会话留在 running 一直占名额。
+      emitStartFailure(payload, error);
       await closeOut(session.id);
       throw error;
     }
