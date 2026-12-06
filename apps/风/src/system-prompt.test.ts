@@ -152,4 +152,30 @@ describe('系统提示词清单', () => {
     writeManifest(noFile, { 段落: [{ 名称: '甲' }] });
     expect(() => loadSystemPrompt(noFile)).toThrow('第 1 段要有「名称」和「文件」');
   });
+
+  it('指挥规矩只给调度角色：scheduler 拼，executor 和没带角色都不拼', () => {
+    const home = makeHome();
+    writeFileSync(join(home, '通用.md'), '所有会话：动手就调工具。', 'utf8');
+    writeFileSync(join(home, '指挥.md'), '调度：一张卡一件事。', 'utf8');
+    writeManifest(home, {
+      段落: [
+        { 名称: '通用', 文件: '通用.md' },
+        { 名称: '指挥规矩', 文件: '指挥.md', 说明: '只给调度角色', 仅角色: 'scheduler' },
+      ],
+    });
+
+    const scheduler = loadSystemPrompt(home, { FENG_TASK_ROLE: 'scheduler' });
+    expect(scheduler.text).toContain('调度：一张卡一件事。');
+    expect(scheduler.sections.map((section) => section.名称)).toEqual(['通用', '指挥规矩']);
+    expect(readSystemPromptManifest(home)?.[1]?.仅角色).toBe('scheduler');
+
+    const executor = loadSystemPrompt(home, { FENG_TASK_ROLE: 'executor' });
+    expect(executor.text).not.toContain('调度：一张卡一件事。');
+    expect(executor.sections.map((section) => section.名称)).toEqual(['通用']);
+
+    const noRole = loadSystemPrompt(home, {});
+    expect(noRole.text).not.toContain('调度：一张卡一件事。');
+    expect(noRole.sections.map((section) => section.名称)).toEqual(['通用']);
+    expect(executor.digest).toBe(noRole.digest);
+  });
 });

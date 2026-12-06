@@ -86,6 +86,8 @@ export interface SystemPromptSection {
   文件: string;
   /** 给设置页看的一句话，比如「Marvis 派活也附这一份」；不进提示词。 */
   说明?: string;
+  /** 只给某个角色拼这一段，比如「scheduler」；不写就所有会话都拼。 */
+  仅角色?: string;
 }
 
 export interface LoadedSystemPrompt {
@@ -122,6 +124,7 @@ export function readSystemPromptManifest(home: string): SystemPromptSection[] | 
     const name = isRecord(item) ? item['名称'] : undefined;
     const path = isRecord(item) ? item['文件'] : undefined;
     const note = isRecord(item) ? item['说明'] : undefined;
+    const onlyRole = isRecord(item) ? item['仅角色'] : undefined;
     if (
       typeof name !== 'string' ||
       name.trim() === '' ||
@@ -130,10 +133,14 @@ export function readSystemPromptManifest(home: string): SystemPromptSection[] | 
     ) {
       throw new Error(`系统提示词清单第 ${index + 1} 段要有「名称」和「文件」：${file}`);
     }
+    if (onlyRole !== undefined && (typeof onlyRole !== 'string' || onlyRole.trim() === '')) {
+      throw new Error(`系统提示词清单第 ${index + 1} 段的「仅角色」要写成非空字符串：${file}`);
+    }
     return {
       名称: name.trim(),
       文件: path.trim(),
       ...(typeof note === 'string' ? { 说明: note } : {}),
+      ...(typeof onlyRole === 'string' ? { 仅角色: onlyRole.trim() } : {}),
     };
   });
 }
@@ -147,12 +154,16 @@ export function resolveSectionPath(home: string, path: string): string {
 export const normalizeSectionText = normalizePromptText;
 
 /** 照清单拼整份提示词；缺文件就报错，空段跳过。 */
-export function loadSystemPrompt(home: string): LoadedSystemPrompt {
+export function loadSystemPrompt(
+  home: string,
+  env: NodeJS.ProcessEnv = process.env,
+): LoadedSystemPrompt {
   const manifest = readSystemPromptManifest(home);
   if (manifest === undefined) return EMPTY_SYSTEM_PROMPT;
   const parts: string[] = [];
   const sections: LoadedSystemPrompt['sections'] = [];
   for (const section of manifest) {
+    if (section.仅角色 !== undefined && env.FENG_TASK_ROLE !== section.仅角色) continue;
     const file = resolveSectionPath(home, section.文件);
     if (!existsSync(file)) {
       throw new Error(`系统提示词缺一段：「${section.名称}」的文件不存在：${file}`);
