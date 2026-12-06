@@ -33,6 +33,15 @@ const DEFAULT_MEMBER_ID = 'fake-member';
 /** 只在 driver 内部重放时带上；外部 JSON 载荷无法伪造这个符号。 */
 const REPLAY = Symbol('acp-driver-replay');
 const REQUEST_TIMEOUT_MS = 10000;
+/** 成员进程的 stderr 只留末尾这么多字：起不来时报错要能看出真实原因（比如 Cannot find module）。 */
+const STDERR_TAIL_LIMIT = 400;
+/** 进程刚退时 stderr 最后几行和退出码可能还没落定，最多等这么久再报错。 */
+const STDERR_SETTLE_MS = 200;
+
+/** 等到 deadline（毫秒时间戳）就放手，用来给「等进程退干净」设上限。 */
+function waitUntil(deadline) {
+  return new Promise((resolve) => setTimeout(resolve, Math.max(0, deadline - Date.now())));
+}
 
 /** ACP 工具类别的中文动词，用在审批卡「为什么」那一行。 */
 const TOOL_KIND_VERBS = Object.freeze({
@@ -197,19 +206,76 @@ function acceptContent(schema) {
 }
 
 /**
+ * 盯着成员进程：接住 stderr 末尾一段，记下退出码。
+ * 成员起不来（缺模块、缺参数、命令行不对）时只会往 stderr 写一句就退出，
+ * 不接住这段，报错只剩「stdout 已关闭」，看不出真实原因。
+ */
+function watchMemberProcess(job) {
+  let tail = '';
+  let exitCode = null;
+  const stderr = job?.stderr ?? null;
+  stderr?.setEncoding?.('utf8');
+  stderr?.on?.('data', (chunk) => {
+    tail = (tail + String(chunk)).slice(-STDERR_TAIL_LIMIT);
+  });
+  // 句柄给的是子进程本身时才有 exit 事件；宿主给的句柄只带 pid，取不到就记 null，不编一个数。
+  job?.on?.('exit', (code) => {
+    exitCode = typeof code === 'number' ? code : null;
+  });
+  const stderrSettled = new Promise((resolve) => {
+    if (stderr === null || typeof stderr.once !== 'function') {
+      resolve();
+      return;
+    }
+    stderr.once('close', resolve);
+    stderr.once('end', resolve);
+  });
+  // 句柄是子进程本身时才拿得到退出码；宿主句柄只给 pid，等也等不到，直接记「未知」。
+  const knowsExitCode =
+    typeof job === 'object' && job !== null && ('exitCode' in job || typeof job.on === 'function');
+  const readExitCode = () => (typeof job?.exitCode === 'number' ? job.exitCode : exitCode);
+  return {
+    /** 报错里那截补充说明：退出码加 stderr 末尾；退出码拿不到就写「未知」，不编一个数。 */
+    async reason() {
+      const deadline = Date.now() + STDERR_SETTLE_MS;
+      // stdout 断了不代表 stderr 已经收全，也不代表退出码已经写进句柄：等到位再报。
+      await Promise.race([stderrSettled, waitUntil(deadline)]);
+      let code = readExitCode();
+      while (code === null && knowsExitCode && Date.now() < deadline) {
+        await waitUntil(Date.now() + 10);
+        code = readExitCode();
+      }
+      const text = tail.replace(/\s+/g, ' ').trim();
+      const parts = [`退出码 ${code === null ? '未知' : code}`];
+      if (text !== '') {
+        parts.push(`stderr 末尾：${text}`);
+      }
+      return parts.join('，');
+    },
+  };
+}
+
+/**
  * onClose：成员的 stdout 断了（进程退出）时先调它，再让还在等答复的调用失败。
  * 先后不能反：调用一失败，这一轮就收尾、把挂着的卡当「撤回」结清，进程退出要记成「已失效」。
+ * exitReason：进程退出时报错补的那截（退出码、stderr 末尾），现取现报，等进程真退了才准。
  */
 function createRpc(
   stdin,
   stdout,
   onRequest,
-  recordTraffic = () => undefined,
-  onClose = () => undefined,
+  {
+    memberId = '',
+    recordTraffic = () => undefined,
+    onClose = () => undefined,
+    exitReason = null,
+  } = {},
 ) {
   let nextId = 1;
   let buffer = '';
   let closed = false;
+  // 报错一律写清是哪个成员：一个驱动里同时挂着好几个成员，只说「成员」分不出是谁。
+  const who = memberId === '' ? '成员' : `成员 ${memberId}`;
   const pending = new Map();
 
   function send(message) {
@@ -218,7 +284,7 @@ function createRpc(
       return;
     }
     if (stdin === null) {
-      throw new Error('假成员没有可写 stdin');
+      throw new Error(`${who} 没有可写 stdin`);
     }
     const line = JSON.stringify(message);
     stdin.write(`${line}\n`);
@@ -242,7 +308,7 @@ function createRpc(
         const waiter = pending.get(0);
         if (waiter !== undefined) {
           pending.delete(0);
-          waiter.reject(new Error('假成员输出了非法 JSON-RPC 行'));
+          waiter.reject(new Error(`${who} 输出了非法 JSON-RPC 行`));
         }
         continue;
       }
@@ -284,11 +350,24 @@ function createRpc(
     // 成员不在了：之后的答复（包括下面结清时答的「取消」）都不再往已断的管道里写。
     closed = true;
     onClose();
-    for (const waiter of pending.values()) {
-      clearTimeout(waiter.timer);
-      waiter.reject(new Error('假成员 stdout 已关闭'));
-    }
+    // 先摘掉在等的调用再取退出原因：取原因要等 stderr 落定，这期间新来的调用不算这一批。
+    const waiting = [...pending.values()];
     pending.clear();
+    for (const waiter of waiting) {
+      clearTimeout(waiter.timer);
+    }
+    if (waiting.length === 0) {
+      return;
+    }
+    const rejectAll = (detail) => {
+      const suffix = typeof detail === 'string' && detail !== '' ? `（${detail}）` : '';
+      for (const waiter of waiting) {
+        waiter.reject(new Error(`${who} stdout 已关闭${suffix}`));
+      }
+    };
+    void Promise.resolve()
+      .then(() => (typeof exitReason === 'function' ? exitReason() : ''))
+      .then(rejectAll, () => rejectAll(''));
   });
 
   return {
@@ -1658,6 +1737,8 @@ export function createAcpDriver(ctx, resources, options = {}) {
         }
         throw error;
       }
+      // 立刻接住 stderr：成员可能一句话没说完就退，晚一步这段就丢了。
+      const memberProcess = watchMemberProcess(job);
       if (startEntry.stopRequested) {
         startEntry.job = job;
         return await abortStarting(startEntry);
@@ -1688,14 +1769,18 @@ export function createAcpDriver(ctx, resources, options = {}) {
         job.stdin,
         job.stdout,
         (message) => handleAgentRequest(session, message),
-        (direction, raw) => {
-          try {
-            traffic.record(session.sessionId, direction, raw, { memberId: session.memberId });
-          } catch {
-            // 流量记录失败不能影响 ACP 收发。
-          }
+        {
+          memberId,
+          recordTraffic: (direction, raw) => {
+            try {
+              traffic.record(session.sessionId, direction, raw, { memberId: session.memberId });
+            } catch {
+              // 流量记录失败不能影响 ACP 收发。
+            }
+          },
+          onClose: () => memberExited(session),
+          exitReason: () => memberProcess.reason(),
         },
-        () => memberExited(session),
       );
       const init = await session.rpc.request('initialize', {
         protocolVersion: 1,
