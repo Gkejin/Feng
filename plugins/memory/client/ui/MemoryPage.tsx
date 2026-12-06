@@ -746,6 +746,46 @@ export function MemoryPage({
           : draft.content !== currentBlock.content || draft.label !== currentBlock.label);
   const submitBlocked = !dirty || busy !== '';
 
+  // 外面改了规则文件，切回风的窗口（窗口拿回焦点、页面重新看得见）就重读一遍：
+  // 左栏的规则、技能、MCP 清单照新的列；开着的那份没改动时换成新内容，正在改、没保存的不动。
+  const returnRefresh = useRef<() => void>(() => undefined);
+  const openedNow = useRef<{ path: string; draft: string } | null>(null);
+  useEffect(() => {
+    openedNow.current = document === null ? null : { path: document.path, draft: documentDraft };
+    returnRefresh.current = () => {
+      void refreshRules().catch(() => undefined);
+      if (document === null || dirty) return;
+      const opened = document;
+      const kind = rules.some((rule) => rule.path === opened.path) ? 'readRule' : 'readProjectFile';
+      void run({ op: kind, path: opened.path })
+        .then((state) => {
+          if (!isDocument(state.document) || state.document.version === opened.version) return;
+          // 读回来之前又动了几个字、或换开了别的一份，就不覆盖
+          const now = openedNow.current;
+          if (now?.path !== opened.path || now.draft !== opened.content) return;
+          setDocument(state.document);
+          setDocumentDraft(state.document.content);
+        })
+        .catch(() => undefined);
+    };
+  });
+  useEffect(() => {
+    let last = 0;
+    const onReturn = (): void => {
+      if (window.document.visibilityState !== 'visible') return;
+      // 切回窗口时焦点和可见两个事件常一起来，一秒内只读一次
+      if (Date.now() - last < 1000) return;
+      last = Date.now();
+      returnRefresh.current();
+    };
+    window.addEventListener('focus', onReturn);
+    window.document.addEventListener('visibilitychange', onReturn);
+    return () => {
+      window.removeEventListener('focus', onReturn);
+      window.document.removeEventListener('visibilitychange', onReturn);
+    };
+  }, []);
+
   return (
     <section className="memory-page" data-testid="memory-page" aria-label="记忆管理">
       <header className="memory-page-head">
