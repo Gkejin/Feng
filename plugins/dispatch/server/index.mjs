@@ -69,6 +69,7 @@ import {
 import { FENG_LABEL, FENG_MEMBER_ID, registerFengMember } from '../../member-feng/register.mjs';
 import { normalizeGroupMembers, resolveMentions } from '../../groups/mentions.mjs';
 import { TASK_BOARD_HANDOFF_EVENT, validateDecision } from '../../task-board/state.mjs';
+import { createCenterFollowup } from './center-followup.mjs';
 import { createMirror } from './mirror.mjs';
 import { createNotices } from './notices.mjs';
 import { cardWithRules } from './rules-card.mjs';
@@ -304,6 +305,8 @@ export default async function apply(ctx, resources) {
   // 会话登记、任务中心镜像两块还经 shared.emitNotice 发提示：通知这块拆出去以后照旧挂一份在 shared 上，
   // 等它们改成经 shared.notices 取再撤。
   shared.emitNotice = shared.notices.emitNotice;
+  // 中心提交跟踪、换人重派与启动失败兜底这一块在 server/center-followup.mjs。
+  shared.centerFollowup = createCenterFollowup(shared);
   // 起来先对一次账：读回会话登记，认领还活着的成员会话，没进程的问成员判活。
   await shared.sessions.restore();
   const selfRelease = createSelfRelease({
@@ -497,192 +500,6 @@ export default async function apply(ctx, resources) {
     }
     quotaStore.save();
     syncMemberQuotaWindows();
-  }
-
-  /** 交回正文：成员这一轮报上来的话；没正文就明说，不拿空串糊过去。 */
-  function centerSubmitSummary(record) {
-    const detail = [str(record['title']), str(record['body'])]
-      .filter((item) => item !== '')
-      .join('：')
-      .trim();
-    return detail === '' ? '成员没写交回正文' : detail.slice(0, 2000);
-  }
-
-  /**
-   * 成员那一轮出了结果：任务中心那件跟着变——发布来的那件做完验收带说明，
-   * 照已有编号领来的那件交上去等验收，失败作废带原因。
-   */
-  function followCenterMirror(payload, sessionClosedWithoutResult = false) {
-    const record = isRecord(payload) ? payload : {};
-    const sessionId = str(record['sessionId']);
-    const mirror = shared.centerMirror.get(sessionId);
-    if (mirror === undefined) return;
-    // 走自己通道的成员（Marvis）收尾失败时只发 dispatch/notice，不发 member/attention；
-    // 会话关了还没交回结果就按作废收尾，别让中心那件一直挂在「在做」、旧队列一直 queued。
-    const reason = sessionClosedWithoutResult ? 'aborted' : str(record['reason']);
-    // 等用户批准、等回答：会话还在，不动作。
-    if (reason !== 'completed' && reason !== 'aborted') return;
-    const center = centerOf();
-    if (center === null) return;
-    shared.centerMirror.delete(sessionId);
-    if (reason === 'completed') {
-      const handoff = str(record['body']).split('\n')[0].slice(0, 80);
-      shared.mirror.notifyRequester(
-        mirror,
-        `${memberLabel(mirror.memberId)}做完了「${mirror.title}」：${handoff}`,
-      );
-      // 照中心里已有的编号领下来的这件：交上去等调度验收，不替调度直接打勾（打勾会跳过待验收）。
-      if (mirror.source === 'claim') {
-        const submitted = center['submit']?.(shared.DISPATCHER_ACTOR, {
-          taskId: mirror.taskId,
-          summary: centerSubmitSummary(record),
-          fromDispatch: true,
-        });
-        if (submitted?.ok !== true) {
-          const status = str(centerTaskOf(center, mirror.taskId)?.['status']);
-          // 已经交过的（重复收尾）不再记一笔，其余落事件，别静默。
-          if (status !== 'submitted' && status !== 'accepted') {
-            shared.mirror.noteCenterStep(
-              center,
-              mirror.taskId,
-              mirror.title,
-              'dispatch_submit_failed',
-              `交回没记上：${str(submitted?.error, '没回应')}`,
-            );
-          }
-        }
-        shared.sessions.forgetUnexpectedExits(mirror.taskId);
-        runCenter(tickCenter);
-        return;
-      }
-      const accepted = center['accept']?.(shared.SCHEDULER_ACTOR, {
-        taskId: mirror.taskId,
-        note: `成员做完，按会话结果验收（经 dispatch_task 派出）：${mirror.title}`,
-        fromDispatch: true,
-      });
-      if (accepted?.ok !== true) {
-        // 已经验收过的（重复验收）不再记，只有真没记上才提示。
-        const current = typeof center['view'] === 'function' ? center['view']() : null;
-        const alreadyAccepted =
-          current?.tasks?.find((item) => item['id'] === mirror.taskId)?.status === 'accepted';
-        if (!alreadyAccepted) {
-          shared.mirror.noteCenterStep(
-            center,
-            mirror.taskId,
-            mirror.title,
-            'dispatch_accept_failed',
-            `验收没成：${str(accepted?.error, '没回应')}`,
-          );
-        }
-      }
-      // 这件验收完到头了：意外退出账跟着清掉。
-      shared.sessions.forgetUnexpectedExits(mirror.taskId);
-      // 验收完名额让出来了：立刻按空位再派一轮。
-      runCenter(tickCenter);
-      return;
-    }
-    const detail = [str(record['title']), str(record['body'])]
-      .filter((item) => item !== '')
-      .join('：');
-    const cancelReason = detail === '' ? '会话中断，没交回结果' : detail;
-    shared.mirror.notifyRequester(
-      mirror,
-      `${memberLabel(mirror.memberId)}没做完「${mirror.title}」：${cancelReason.slice(0, 80)}`,
-    );
-    if (mirror.exited !== true) {
-      // 已经报过进程退出的不用再作废：任务中心那件已是失联，再作废会盖掉退出原因。
-      const cancelled = center['cancel']?.(shared.SCHEDULER_ACTOR, {
-        taskId: mirror.taskId,
-        reason: cancelReason,
-        fromDispatch: true,
-      });
-      if (cancelled?.ok !== true) {
-        shared.mirror.noteCenterStep(
-          center,
-          mirror.taskId,
-          mirror.title,
-          'dispatch_cancel_failed',
-          `取消没成：${str(cancelled?.error, '没回应')}`,
-        );
-      }
-      // 真正作废（不是意外退出后原会话重派）：这件到头了，退出账清掉。
-      shared.sessions.forgetUnexpectedExits(mirror.taskId);
-    }
-    // 这件离手了：名额让出来，立刻按空位再派一轮。
-    runCenter(tickCenter);
-  }
-
-  /**
-   * 成员会话没起来（acp-driver 那条「ACP 命令失败」的 attention，reason 是 aborted）：
-   * 派活记着在跑的这条标成已关、记一笔派活失败（dispatch_task 回执据此报 failed 带原因），
-   * 中心那件放回队里——syncCenterMirrors 看不到在跑的会话，不再替它续租。
-   * 在跑表里没有这条会话的不理：别把别处的失败算到派活头上。
-   */
-  /** 起会话当场就失败的那些说法：没启动、连不上、进程起不来、ACP 命令失败、stdout 已关闭、OpenProcess 失败等。别的一律当会话中途出毛病，照原来的路收口。 */
-  const START_FAILURE_TEXT =
-    /没启动|起不来|连不上|启动失败|无法启动|找不到命令|ENOENT|spawn|ACP 命令失败|stdout 已关闭|OpenProcess|EACCES|ETIMEDOUT/iu;
-
-  function handleAcpStartFailed(payload) {
-    const attention = isRecord(payload) ? payload : {};
-    if (str(attention['reason']) !== 'aborted') return false;
-    const sessionId = str(attention['sessionId']);
-    if (sessionId === '') return false;
-    const running = state.runningSessions.find((item) => item.sessionId === sessionId);
-    const mirror = shared.centerMirror.get(sessionId);
-    const startFailure = START_FAILURE_TEXT.test(
-      `${str(attention['title'])}\n${str(attention['body'])}`,
-    );
-    if (running === undefined) {
-      // 会话当场就没起来（ACP 命令失败、stdout 已关闭、OpenProcess 失败等）：在跑表里还没有这条，
-      // 但派活自己派出去的那件有镜像、一轮都没跑过，就不靠文案猜，按起会话失败收口。
-      if (mirror === undefined) return false;
-      if (attention['round'] !== 0 && !startFailure) return false;
-    } else if (!startFailure) {
-      // 在跑表里有的：文案认得出才算起会话失败，别的一律当会话中途出毛病，照原来的路收口。
-      return false;
-    }
-    const memberId = str(
-      running?.memberId,
-      str(mirror?.['memberId'], str(attention['memberId'], 'fake-member')),
-    );
-    upsertRunningSession(state, { sessionId, memberId, status: 'closed' });
-    // 这条会话再没有回帧了：上一次的判活结论作废，别让它接着算在跑。
-    shared.sessions.forgetSessionAlive(sessionId);
-    const taskId =
-      mirror === undefined
-        ? str(shared.sessions.registryEntryOf(sessionId)?.['taskId'])
-        : mirror.taskId;
-    const reason =
-      [str(attention['title']), str(attention['body'])].filter((item) => item !== '').join('：') ||
-      'ACP 命令失败';
-    recordDispatchFailure(state, { taskId, memberId, reasons: [reason] });
-    if (mirror !== undefined) {
-      shared.centerMirror.delete(sessionId);
-      // 派活方也告诉一声：这件没起来、已经放回队里，别让它以为派出去了在等。
-      shared.mirror.notifyRequester(
-        mirror,
-        `${memberLabel(mirror.memberId)}没做完「${mirror.title}」：${reason.slice(0, 80)}`,
-      );
-      const center = centerOf();
-      if (center !== null) {
-        // 放回队里：会话没起来等于没派成，等下一拍重新派给能做的成员。
-        const putBack = center['reassign']?.(shared.SCHEDULER_ACTOR, {
-          taskId: mirror.taskId,
-          memberId: '',
-        });
-        if (putBack?.ok !== true) {
-          shared.mirror.noteCenterStep(
-            center,
-            mirror.taskId,
-            mirror.title,
-            'dispatch_reassign_failed',
-            `放回队里没成：${str(putBack?.error, '没回应')}`,
-          );
-        }
-      }
-    }
-    emitState();
-    return true;
   }
 
   /** 回给基座的在跑会话数：closed / idle 不算还占着成员。 */
@@ -986,6 +803,8 @@ export default async function apply(ctx, resources) {
       .then(() => shared.centerDispatcher.tick())
       .finally(reportStall);
   }
+  // 中心提交跟踪那块要按空位再派一轮：tickCenter 还在本体，经 shared 取。
+  shared.tickCenter = tickCenter;
 
   function durationText(startedAt, now = Date.now()) {
     if (startedAt === null) return '不到 1 分钟';
@@ -2888,6 +2707,8 @@ export default async function apply(ctx, resources) {
         );
       });
   };
+  // 中心提交跟踪那块要按空位再派一轮：runCenter 还留在本体，经 shared 取。
+  shared.runCenter = runCenter;
   /**
    * 静默会话探测的按需定时器：没有周期轮询——只有还有会话在跑（或还有派活镜像）时才挂一个单次定时器，
    * 到点探一次没人判过的会话、对一次账、续一次镜像租，再挂下一次；会话全结束就清掉，空闲时零 setInterval。
@@ -3082,7 +2903,7 @@ export default async function apply(ctx, resources) {
         shared.sessions.settleStopWaiters(session.sessionId);
         void drainDeferred(session.memberId);
         // 会话关闭即没有再做的一轮：还有派活镜像就按失败作废（完成的那件上面已删镜像，这里不重复动）。
-        followCenterMirror(
+        shared.centerFollowup.followCenterMirror(
           { sessionId: session.sessionId, title: '', body: '会话已关闭，没交回结果' },
           true,
         );
@@ -3317,7 +3138,7 @@ export default async function apply(ctx, resources) {
     // 成员会话没起来：先按失败收口（标已关、记派活失败、中心那件放回队里），
     // 下面那条 attention 处理再看时镜像已经删了，不会把同一件事当会话中断再作废一遍。
     const stopAcpStartFailed = ctx.on(MEMBER_ATTENTION_EVENT, (payload) => {
-      handleAcpStartFailed(payload);
+      shared.centerFollowup.handleAcpStartFailed(payload);
     });
 
     const stopMemberUpdate = ctx.on('member/update', (payload) => {
@@ -3337,7 +3158,7 @@ export default async function apply(ctx, resources) {
             .join('：') || str(attention['reason']);
         if (text !== '') shared.sessions.noteSessionError(attentionSessionId, text);
       }
-      followCenterMirror(payload);
+      shared.centerFollowup.followCenterMirror(payload);
       runCenter(() => shared.centerDispatcher.onAttention(payload));
     });
 
