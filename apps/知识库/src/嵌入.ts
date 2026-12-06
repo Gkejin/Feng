@@ -4,10 +4,12 @@ import type { 索引行, 筛选条件 } from './sqlite.ts';
 import {
   按块标识取行,
   查询向量邻居,
+  是否降权,
   清除当前向量规格,
   登记当前向量规格,
   默认向量维度,
   搜索块,
+  搜索文件名标题命中,
 } from './sqlite.ts';
 
 export { 默认向量维度, 清除当前向量规格 };
@@ -142,11 +144,12 @@ export interface 带块标识 {
   块标识: string;
 }
 
-// RRF：score(d) = Σ 1/(k + rank)，k 取论文固定值 60；两路各取 40 条再融合。
+// RRF：score(d) = Σ 1/(k + rank)，k 取论文固定值 60；字面、向量、文件名/标题三路各按名次融合。
 export function 合并RRF<T extends 带块标识>(
   字面: T[],
   向量: T[],
   选项: RRF选项 = {},
+  文件名标题: T[] = [],
 ): (T & { rrf分值: number })[] {
   const k = 选项.k ?? 60;
   const 分值 = new Map<string, number>();
@@ -160,6 +163,7 @@ export function 合并RRF<T extends 带块标识>(
   };
   累计(字面);
   累计(向量);
+  累计(文件名标题);
   return [...分值.entries()]
     .sort((甲, 乙) => 乙[1] - 甲[1] || 甲[0].localeCompare(乙[0]))
     .map(([块标识, 分]) => ({ ...行表.get(块标识)!, rrf分值: 分 }));
@@ -178,13 +182,19 @@ export interface 混合搜索选项 {
 
 export type 混合命中 = 索引行 & { mode: string };
 
-// 字面 FTS5 与向量 KNN 各取候选（默认 40 条）后按 RRF 合并。
-// 模型不可用、查询向量算不出或向量表没建时，退回只按字面找，结果非空并标 mode。
+// 字面 FTS5 取 200 条候选，向量 KNN 取 40 条，再把文件名/标题命中的块作为第三路，一起按 RRF 融合。
+// 模型不可用、查询向量算不出或向量表没建时，退回字面 + 文件名/标题两路融合，标 mode 为只按字面找。
 export async function 搜索混合(db: DatabaseSync, 选项: 混合搜索选项): Promise<混合命中[]> {
-  const 候选数 = 选项.候选数 ?? 40;
+  const 向量候选数 = 选项.候选数 ?? 40;
   const 上限 = 选项.上限 ?? 20;
-  const 字面 = 搜索块(db, 选项.查询词, 候选数, 选项.筛选);
-  const 只字面 = (): 混合命中[] => 字面.slice(0, 上限).map((行) => ({ ...行, mode: 只按字面找 }));
+  const 字面候选数 = 200;
+  const 字面 = 搜索块(db, 选项.查询词, 字面候选数, 选项.筛选);
+  const 文件名标题 = 搜索文件名标题命中(db, 选项.查询词, 字面候选数, 选项.筛选);
+  const 只字面 = (): 混合命中[] =>
+    合并RRF(字面, [], {}, 文件名标题)
+      .sort((甲, 乙) => Number(是否降权(甲)) - Number(是否降权(乙)))
+      .slice(0, 上限)
+      .map((行) => ({ ...行, mode: 只按字面找 }));
   if (选项.嵌入函数 === undefined) return 只字面();
   let 查询向量: number[] | Float32Array | undefined;
   try {
@@ -195,7 +205,7 @@ export async function 搜索混合(db: DatabaseSync, 选项: 混合搜索选项)
   if (查询向量 === undefined || 查询向量.length === 0) return 只字面();
   let 向量行: 索引行[];
   try {
-    const 邻居 = 查询向量邻居(db, 查询向量, 候选数);
+    const 邻居 = 查询向量邻居(db, 查询向量, 向量候选数);
     const 顺序 = new Map(邻居.map((项, 序) => [项.块标识, 序]));
     向量行 = 按块标识取行(
       db,
@@ -206,7 +216,7 @@ export async function 搜索混合(db: DatabaseSync, 选项: 混合搜索选项)
     向量行 = [];
   }
   if (向量行.length === 0) return 只字面();
-  return 合并RRF(字面, 向量行)
+  return 合并RRF(字面, 向量行, {}, 文件名标题)
     .slice(0, 上限)
     .map((行) => ({ ...行, mode: 混合检索 }));
 }

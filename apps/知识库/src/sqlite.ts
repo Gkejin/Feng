@@ -538,6 +538,29 @@ export function 搜索块(db: DatabaseSync, 查询词: string, 上限 = 20, 筛�
   return 查询关键词(db, 查询词, 上限, 筛选);
 }
 
+// 文件名或标题含查询词的块，作为 RRF 的第三路：让机制文档这类只靠文件名命中的块不被正文淹没。
+export function 搜索文件名标题命中(
+  db: DatabaseSync,
+  查询词: string,
+  上限 = 200,
+  筛选: 筛选条件 = {},
+): 索引行[] {
+  const 词表 = 查询词.trim().split(/\s+/u).filter(Boolean);
+  if (词表.length === 0) return [];
+  const 条件 = 词表.map(() => '(标题 LIKE ? OR 相对路径 LIKE ?)').join(' AND ');
+  const 参数: string[] = [];
+  for (const 词 of 词表) {
+    参数.push('%' + 词 + '%', '%' + 词 + '%');
+  }
+  const 语句 = 'SELECT ' + 模糊查询字段 + ' FROM 块 WHERE ' + 条件;
+  const 行数组 = db.prepare(语句).all(...参数);
+  return 筛选命中(
+    行数组.map((行) => ({ ...转行(行), 分值: 0 })),
+    筛选,
+    上限,
+  );
+}
+
 export function 按块标识取行(db: DatabaseSync, 标识表: string[], 筛选: 筛选条件 = {}): 索引行[] {
   const 去重 = [...new Set(标识表)];
   if (去重.length === 0) return [];
