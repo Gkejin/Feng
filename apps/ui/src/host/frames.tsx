@@ -146,7 +146,7 @@ export function framePanels(bridge: HostBridge, getJson = fetchJson): UiPluginDe
     contributes: [
       { slot: 'region.left', component: LeftPanels, order: 100 },
       // 右栏按 order 排：工作环境 10、对话容量 20、生成文件 30、改动文件 40、后台任务 51。
-      // 任务中心搬成整页后，右栏的名字由第一组给（暂名，等起名定稿）。
+      // 任务中心搬成整页后，右栏的名字由第一组给：「对话概览」。
       {
         slot: 'region.right',
         component: EnvSection,
