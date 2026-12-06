@@ -1191,8 +1191,16 @@ export function createAcpDriver(ctx, resources, options = {}) {
         'warn',
         `成员 ${session.memberId} 的进程退出了，挂着的 ${session.permissions.size} 张审批卡标成已失效`,
       );
-      settlePermissions(session, '成员进程已退出，这张卡没人等了', 'expired');
     }
+    // 挂着的待批卡走轮次结束那条路撤回：进程都没了不能再等人批，审批队列不能一直挂着。
+    settlePermissions(session, '成员进程已退出，这张卡没人等了', 'expired');
+    // 进程已经没了，句柄和流量记录一起收掉，别留空占的登记。
+    try {
+      void Promise.resolve(session.job?.dispose()).catch(() => undefined);
+    } catch {
+      // dispose 同步抛错也不能挡住后面的清理。
+    }
+    traffic.clearTraffic(session.sessionId);
     // 进程没了，会话就失效：从 sessions 清掉并记下编号。之后按这个编号发话会明确报错，
     // 既不会把话写进已断的管道，也不会悄悄重开一个进程、把这一会话的上下文丢掉。
     sessions.delete(session.sessionId);
@@ -1416,6 +1424,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
 
   /** 叫停正在起的会话：置状态、杀进程、清 starting、结清签条、发 attention、原命令回队。 */
   async function abortStarting(startEntry, session) {
+    startEntry.aborted = true;
     starting.delete(startEntry.sessionId);
     let killed = false;
     if (session !== undefined) {
@@ -1671,6 +1680,13 @@ export function createAcpDriver(ctx, resources, options = {}) {
       typeof payload?.sessionId === 'string' && payload.sessionId !== '' ? payload.sessionId : null;
     const sessionId = requestedSessionId ?? `${memberId}@未命名`;
     sessionOwner.set(sessionId, memberId);
+    // 同一会话快速连发两次启动：不覆盖正在起的那一个，等它出结果，不另起进程。
+    const inFlight = starting.get(sessionId);
+    if (inFlight !== undefined) {
+      const result = await inFlight.done;
+      if (inFlight.error !== undefined) throw inFlight.error;
+      return result;
+    }
     let finishStarting;
     const done = new Promise((resolve) => {
       finishStarting = resolve;
@@ -1682,9 +1698,14 @@ export function createAcpDriver(ctx, resources, options = {}) {
       command: { ...payload, memberId },
       done,
       finish: finishStarting,
+      result: undefined,
+      error: undefined,
+      aborted: false,
     };
     starting.set(sessionId, startEntry);
 
+    let job;
+    let session;
     try {
       const cwdResolution = await resolveStartCwd(payload, sessionId);
       if (startEntry.stopRequested) {
@@ -1757,7 +1778,6 @@ export function createAcpDriver(ctx, resources, options = {}) {
         }
       }
       const childEnv = mergeLaunchEnv(env, resolvedLaunch);
-      let job;
       try {
         job = await resources.job.spawn(agentCommand, agentArgs, {
           cwd,
@@ -1778,7 +1798,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
         startEntry.job = job;
         return await abortStarting(startEntry);
       }
-      const session = {
+      session = {
         memberId,
         // sessionId 是调用方用来找这条会话的编号；acpSessionId 是成员自己给的，只在 ACP 调用里用。
         // 真成员续不上旧会话时会另给新号，两者分开存，调用方原来的编号照样找得到。
@@ -1905,10 +1925,37 @@ export function createAcpDriver(ctx, resources, options = {}) {
       active = session;
       emitState(session);
       emitSessionEnv(session);
+      startEntry.result = session;
       return session;
+    } catch (error) {
+      startEntry.error = error;
+      if (job !== undefined && !startEntry.aborted) {
+        // 进程起来了但握手没走完（initialize、session/new 失败等）：
+        // 杀掉刚起的进程、收掉句柄和流量记录，不把半死的会话留在账上。
+        if (session !== undefined) {
+          session.closed = true;
+          try {
+            session.rpc?.close();
+          } catch {
+            // 连接可能还没建全。
+          }
+        }
+        try {
+          job.killParent();
+        } catch {
+          // 进程可能已经退了。
+        }
+        try {
+          await job.dispose();
+        } catch {
+          // 收尾失败不能盖掉原始报错。
+        }
+        traffic.clearTraffic(sessionId);
+      }
+      throw error;
     } finally {
       starting.delete(sessionId);
-      startEntry.finish?.();
+      startEntry.finish?.(startEntry.result);
     }
   }
 
@@ -2098,6 +2145,14 @@ export function createAcpDriver(ctx, resources, options = {}) {
   // 壳侧命令只保证事件已投递；三轮提示、启动与杀进程必须按到达顺序落地。
   // 提示只在这里排到「交给会话」为止，轮次本身在会话自己的队列里跑；停止不排队。
   let queue = Promise.resolve();
+  /** 同一会话连发启动：进队之前就占好位，第二份直接等第一份，不排队再起一个进程。 */
+  const startsInFlight = new Map();
+  function startKeyOf(payload) {
+    const memberId = memberOf(payload);
+    const requested =
+      typeof payload?.sessionId === 'string' && payload.sessionId !== '' ? payload.sessionId : null;
+    return requested ?? `${memberId}@未命名`;
+  }
   function handle(commandPayload) {
     const op = asRecord(commandPayload)['op'];
     if (
@@ -2111,6 +2166,18 @@ export function createAcpDriver(ctx, resources, options = {}) {
     ) {
       // 停止不排队：成员可能正在等问题，杀进程必须立刻落地。
       return Promise.resolve().then(() => handleNow(commandPayload));
+    }
+    if (op === 'start') {
+      const key = startKeyOf(commandPayload);
+      const inFlight = startsInFlight.get(key);
+      if (inFlight !== undefined) return inFlight;
+      const next = queue.then(() => handleNow(commandPayload));
+      queue = next.catch(() => undefined);
+      const settled = next.finally(() => {
+        if (startsInFlight.get(key) === settled) startsInFlight.delete(key);
+      });
+      startsInFlight.set(key, settled);
+      return settled;
     }
     const next = queue.then(() => handleNow(commandPayload));
     queue = next.catch(() => undefined);

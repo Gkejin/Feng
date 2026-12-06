@@ -3,11 +3,17 @@ import type { AcpTrafficFrame, AcpTrafficReadOptions, AcpTrafficRecorder } from 
 export interface AcpDriverJobStdout {
   setEncoding?(encoding: string): void;
   on?(event: string, listener: (chunk: unknown) => void): void;
+  once?(event: string, listener: () => void): void;
 }
 
 export interface AcpDriverJob {
   stdin: { write(text: string): unknown } | null;
   stdout: AcpDriverJobStdout | null;
+  /** 成员起不来时报错靠它：宿主句柄不一定给，所以是可选的。 */
+  stderr?: AcpDriverJobStdout | null;
+  /** 句柄就是子进程本身时才有 exit 事件和 exitCode。 */
+  on?(event: string, listener: (code: unknown) => void): void;
+  exitCode?: number | null;
   dispose(): Promise<void> | void;
   killParent(): void;
 }
