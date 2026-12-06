@@ -11,7 +11,7 @@ vi.mock('./http', () => ({
 describe('优雅关闭', () => {
   beforeEach(() => {
     vi.mocked(prepareForBaseShutdown).mockReset();
-    vi.mocked(prepareForBaseShutdown).mockReturnValue(0);
+    vi.mocked(prepareForBaseShutdown).mockReturnValue(Promise.resolve(0));
     vi.mocked(waitForBaseShutdownIdle).mockReset();
     vi.mocked(waitForBaseShutdownIdle).mockResolvedValue(true);
   });
@@ -141,7 +141,7 @@ describe('优雅关闭', () => {
   });
 
   it('不传 waitForIdle 时按超时毫秒和会话数去等会话', async () => {
-    vi.mocked(prepareForBaseShutdown).mockReturnValue(3);
+    vi.mocked(prepareForBaseShutdown).mockReturnValue(Promise.resolve(3));
     vi.mocked(waitForBaseShutdownIdle).mockResolvedValue(true);
     const close = vi.fn((callback: (error?: Error) => void) => callback());
     const server = { close } as unknown as Server;

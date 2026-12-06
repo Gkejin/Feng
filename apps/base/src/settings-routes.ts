@@ -9,6 +9,7 @@ import {
 } from '@feng/contracts';
 import type { SettingsService } from '@feng/store';
 import type { RateLimiter } from './rate-limit';
+import { log } from './log';
 import { APP_ORIGIN, inspectRequestSource, readJsonObject } from './request-guard';
 
 export const SETTINGS_PATH = '/settings';
@@ -127,6 +128,7 @@ async function restoreSettings(
   }
   try {
     let snapshotPath: string;
+    let skipped: ReturnType<SettingsService['restoreFromSnapshot']>['skipped'] = [];
     const requestId = typeof body['requestId'] === 'string' ? body['requestId'] : null;
     const target = Object.fromEntries(Object.entries(body).filter(([key]) => key !== 'requestId'));
     const normalized = Object.keys(target).length === 0 ? { scope: 'all' } : target;
@@ -140,7 +142,8 @@ async function restoreSettings(
         fail(response, 400, 'bad-snapshot-path', '快照路径不在产物目录内');
         return;
       }
-      options.settings.restoreFromSnapshot(readFileSync(from, 'utf8'));
+      const restored = options.settings.restoreFromSnapshot(readFileSync(from, 'utf8'));
+      skipped = restored.skipped;
       snapshotPath = from;
     } else {
       if (normalized.scope === 'key' && !isKnownSetting(normalized.key)) {
@@ -165,8 +168,9 @@ async function restoreSettings(
     }
     const view = options.settings.all();
     options.onChange?.(view, requestId);
-    sendJson(response, 200, { snapshotPath, view });
+    sendJson(response, 200, { snapshotPath, view, skipped });
   } catch (error: unknown) {
-    fail(response, 400, 'restore-failed', error instanceof Error ? error.message : '恢复设置失败');
+    log.error('base:settings', error);
+    fail(response, 400, 'restore-failed', '恢复设置失败');
   }
 }

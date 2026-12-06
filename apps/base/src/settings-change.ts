@@ -33,8 +33,9 @@ export function createSettingsChangeNotifier(
     },
     snapshotBestValid: () => settings.snapshotBestValid(),
     restoreFromSnapshot(payload: string) {
-      settings.restoreFromSnapshot(payload);
+      const result = settings.restoreFromSnapshot(payload);
       notify();
+      return result;
     },
     reset(key: string) {
       const result = settings.reset(key);

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -185,6 +185,57 @@ describe('设置 HTTP 接口', () => {
         body: JSON.stringify({ scope: 'key', key: 'nope' }),
       });
       expect(bad.status).toBe(400);
+    } finally {
+      started.server.close();
+    }
+  });
+
+  it('恢复快照时把跳过的键回给界面', async () => {
+    const started = await start(harness());
+    const base = `http://127.0.0.1:${started.port}`;
+    try {
+      const first = (await (
+        await fetch(`${base}/settings/restore`, { method: 'POST', headers: headers() })
+      ).json()) as { snapshotPath: string };
+      // 往快照里塞一个非法值，恢复时这一项会被跳过。
+      const payload = JSON.parse(readFileSync(first.snapshotPath, 'utf8')) as Record<
+        string,
+        unknown
+      >;
+      payload['theme'] = '不存在的主题';
+      writeFileSync(first.snapshotPath, JSON.stringify(payload), 'utf8');
+
+      const restored = (await (
+        await fetch(`${base}/settings/restore`, {
+          method: 'POST',
+          headers: headers(),
+          body: JSON.stringify({ from: first.snapshotPath }),
+        })
+      ).json()) as { skipped: { key: string }[] };
+      expect(restored.skipped.some((item) => item.key === 'theme')).toBe(true);
+    } finally {
+      started.server.close();
+    }
+  });
+
+  it('恢复不存在的快照时响应不含路径', async () => {
+    const started = await start(harness());
+    const base = `http://127.0.0.1:${started.port}`;
+    try {
+      const first = (await (
+        await fetch(`${base}/settings/restore`, { method: 'POST', headers: headers() })
+      ).json()) as { snapshotPath: string };
+      rmSync(first.snapshotPath, { force: true });
+
+      const response = await fetch(`${base}/settings/restore`, {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({ from: first.snapshotPath }),
+      });
+      expect(response.status).toBe(400);
+      const text = await response.text();
+      expect(text).not.toContain(first.snapshotPath);
+      expect((JSON.parse(text) as { error: { code: string } }).error.code).toBe('restore-failed');
     } finally {
       started.server.close();
     }
