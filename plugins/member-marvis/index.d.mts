@@ -26,6 +26,8 @@ export interface MarvisServiceOptions {
   emit?: (event: string, payload: Record<string, unknown>) => void;
   settings?: unknown;
   sleep?: (ms: number) => unknown | Promise<unknown>;
+  /** 注入时钟：判断没看到在跑的会话是否等够 60 秒；不给就用 Date.now。 */
+  now?: () => number;
   pollMs?: number;
   pollAttempts?: number;
   autoConfirmMs?: number;

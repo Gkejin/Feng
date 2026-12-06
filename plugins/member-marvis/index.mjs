@@ -42,10 +42,10 @@ const MARVIS_NO_STATUS_REPLY =
   '没写状态行：Marvis 本轮没写交回正文，这里回固定说明，不把思考段当交回。';
 
 /** 回固定说明时带上最后一条正文的前多少个字。 */
-const NO_STATUS_PREVIEW_CHARS = 200;
+const NO_STATUS_PREVIEW_CHARS = 2000;
 
 /**
- * 从后往前找第一条带「状态：」行的正文；一条都没有就回固定说明，并带上最后一条正文前 200 字。
+ * 从后往前找第一条带「状态：」行的正文；一条都没有就回固定说明，并带上最后一条正文前 2000 字。
  * Marvis 常把思考段、计划排在交回正文后面，只取最后一段会取到思考段。
  */
 function pickStatusReply(texts) {
@@ -103,16 +103,18 @@ function isRunning(status) {
 
 /** 连续几次看到没在跑才算这一轮跑完：点完确认卡、刚建好对话时会短暂没在跑。 */
 const IDLE_CHECKS_TO_FINISH = 2;
-/** 一次都没看到在跑（回得太快，两次轮询之间就跑完了）时，多等几次再算跑完。 */
+/** 一次都没看到在跑（回得太快，两次轮询之间就跑完了）时，多等几次、且至少等 60 秒再算跑完。 */
 const IDLE_CHECKS_WITHOUT_RUNNING = 4;
+/** 从发出题目起至少等这么久，才允许把「一次都没在跑」的会话判成跑完。 */
+const NO_RUNNING_MIN_WAIT_MS = 60_000;
 
 /**
  * 记一次侧栏状态，返回这一轮跑完没有。旧版 Marvis 跑完标 completed；
  * 1.60 起跑完回到 none（侧栏 dt-params 里 status=none），而 none 也是刚建好、刚点完确认卡的样子，
- * 所以 none 要连续看到几次才算跑完。
+ * 所以 none 要连续看到几次才算跑完。没看到过在跑时还要自发出起等够 60 秒，回得慢的不当跑完。
  * requires_action 是「有卡在等本人确认」，会话还活着：不算跑完，也不累加空闲次数。
  */
-function observeDone(session, status) {
+function observeDone(session, status, now = Date.now) {
   if (/complet|done|finish/i.test(String(status ?? ''))) return true;
   // requires_action（卡在等确认）跟 in_progress/running/generating 一样算没跑完，继续等。
   if (isRunning(status) || /requires_action/i.test(String(status ?? ''))) {
@@ -121,9 +123,12 @@ function observeDone(session, status) {
     return false;
   }
   session.idleChecks = (session.idleChecks ?? 0) + 1;
+  if (session.sawRunning === true) {
+    return session.idleChecks >= IDLE_CHECKS_TO_FINISH;
+  }
+  const sentAt = typeof session.sentAt === 'number' ? session.sentAt : now();
   return (
-    session.idleChecks >=
-    (session.sawRunning === true ? IDLE_CHECKS_TO_FINISH : IDLE_CHECKS_WITHOUT_RUNNING)
+    session.idleChecks >= IDLE_CHECKS_WITHOUT_RUNNING && now() - sentAt >= NO_RUNNING_MIN_WAIT_MS
   );
 }
 
@@ -289,6 +294,7 @@ export function createMarvisService(options = {}) {
   const emit = typeof options.emit === 'function' ? options.emit : () => undefined;
   const settings = options.settings;
   const sleep = typeof options.sleep === 'function' ? options.sleep : defaultSleep;
+  const now = typeof options.now === 'function' ? options.now : () => Date.now();
   const pollMs = typeof options.pollMs === 'number' ? options.pollMs : 10;
   const pollAttempts = typeof options.pollAttempts === 'number' ? options.pollAttempts : 30;
   const autoConfirmMs = typeof options.autoConfirmMs === 'number' ? options.autoConfirmMs : 600;
@@ -604,7 +610,7 @@ export function createMarvisService(options = {}) {
                     (item) => isRecord(item) && str(item['sessionId']) === session.conversationId,
                   )
                 : null;
-              if (row !== null && observeDone(session, row['status'])) {
+              if (row !== null && observeDone(session, row['status'], now)) {
                 session.status = 'closed';
                 sessions.delete(session.id);
                 emitState(session.id, 'closed', session);
@@ -813,7 +819,7 @@ ${MARVIS_REOPEN_HINT}`
       const row = Array.isArray(list)
         ? list.find((item) => isRecord(item) && str(item['sessionId']) === session.conversationId)
         : null;
-      if (row !== null && observeDone(session, row['status'])) {
+      if (row !== null && observeDone(session, row['status'], now)) {
         return true;
       }
       await sleep(pollMs);
@@ -857,7 +863,8 @@ ${MARVIS_REOPEN_HINT}`
           throw new Error('Marvis 新建对话后没有拿到对话编号');
         }
       }
-      // 题目已经交到 Marvis 手上：发一帧带对话编号的在跑帧，派活据此确认这一件真开始了。
+      // 题目已经交到 Marvis 手上：记下发出时刻，发一帧带对话编号的在跑帧，派活据此确认这一件真开始了。
+      session.sentAt = now();
       emitState(session.id, 'running', session);
       session.round += 1;
       session.sawRunning = false;
