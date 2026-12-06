@@ -1363,14 +1363,9 @@ describe('任务中心：报平安和进程退出判存活', () => {
     expect(
       heartbeat(center, executor, { taskId: id, doing: '等浏览器', doingSince: NOW }, NOW).error,
     ).toBe('');
-    // 一直在报平安，只是这件事没进展：90 秒卡死判定不插进来，5 分钟真动静也不管（这一步有自己的超时）。
+    // 心跳报到第 4 分钟就断了（会话死了）：声明期内不插 90 秒卡死判定，也不按 5 分钟真动静判。
     expect(
-      heartbeat(
-        center,
-        executor,
-        { taskId: id, doing: '等浏览器' },
-        NOW + DEFAULT_DOING_TIMEOUT_MS - 2,
-      ).error,
+      heartbeat(center, executor, { taskId: id, doing: '等浏览器' }, NOW + 4 * 60_000).error,
     ).toBe('');
     expect(sweep(center, NOW + DEFAULT_DOING_TIMEOUT_MS - 1).events).toEqual([]);
     expect(center.tasks.get(id)?.status).toBe('claimed');
@@ -1397,14 +1392,9 @@ describe('任务中心：报平安和进程退出判存活', () => {
         switchedAt,
       ).error,
     ).toBe('');
-    // 一直在报平安：心跳不断，只是前一步的超时到了。
+    // 心跳报到这一步的第 4 分钟就断了：时限到了、心跳也断，才判失联。
     expect(
-      heartbeat(
-        center,
-        executor,
-        { taskId: id, doing: '等接口' },
-        switchedAt + DEFAULT_DOING_TIMEOUT_MS - 2,
-      ).error,
+      heartbeat(center, executor, { taskId: id, doing: '等接口' }, switchedAt + 4 * 60_000).error,
     ).toBe('');
     // 前一步的 10 分钟到了，但现在是新的一步：不判失联。
     expect(sweep(center, NOW + DEFAULT_DOING_TIMEOUT_MS + 1).events).toEqual([]);

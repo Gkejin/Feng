@@ -1196,6 +1196,31 @@ function claimedBy(center, actor, input) {
   return { task, record };
 }
 
+/**
+ * 被判失联的件还能不能补交：只认同一个会话、同一个代际号。
+ * 看门狗判失联时把领取记录清掉了，会话号和代际号留在件上（lastSessionId、claimEpoch），
+ * 凭这两项认出「还是那一段做出来的改动」。代际号对不上说明这件已经换人做过，
+ * 旧会话迟到的交回照旧不算数。
+ */
+function lateDeliveryOf(center, actor, input) {
+  const record = isRecord(input) ? input : {};
+  const sessionId = str(actor?.sessionId);
+  if (sessionId === '') return null;
+  const wanted = str(record.taskId);
+  const task =
+    wanted !== ''
+      ? center.tasks.get(wanted)
+      : [...center.tasks.values()].find(
+          (item) => item.status === STATUS.lost && item.lastSessionId === sessionId,
+        );
+  if (task === undefined || task.status !== STATUS.lost) return null;
+  if (str(task.lastSessionId) !== sessionId) return null;
+  const epoch = Number(record.claimEpoch);
+  const current = Number.isFinite(task.claimEpoch) ? task.claimEpoch : 0;
+  if (Number.isFinite(epoch) && epoch !== current) return null;
+  return { task, record };
+}
+
 /** 辅助蜂群再看一遍手上这件的任务卡：上下文压缩过、记不清要改哪里时用。不改任何东西。 */
 export function current(center, actor, input) {
   const denied = checkRole(center, actor, ['executor', 'dispatcher']);
@@ -1407,26 +1432,38 @@ function draftsOf(value) {
 /**
  * 交：按旧版本交的、改了写范围以外文件的都当场退回，原人原会话接着改。
  * 退回时 ok 为 false、returned 为 true，error 里是给辅助蜂群看的退回原因。
+ * 已经被看门狗判失联的件：同一个会话、同一个代际号的补交照样收，转待验收（lateDeliveryOf）。
  */
 export function submit(center, actor, input, now) {
   // 只由派活交：改了哪些文件由程序从工作目录收，不信模型自己报的。
   const denied = checkRole(center, actor, ['dispatcher']);
   if (denied !== '') return fail(denied);
   const found = claimedBy(center, actor, input);
-  if (found.error) return fail(found.error);
-  const { task, record } = found;
+  // 判过失联的件不在做，claimedBy 会拒；同一个会话、同一代际号的补交还认，
+  // 不然成员做完了也交不上，改动只留在会话记录里（12-06 t1149、t1148）。
+  const late = found.error ? lateDeliveryOf(center, actor, input) : null;
+  if (found.error && late === null) return fail(found.error);
+  const task = late === null ? found.task : late.task;
+  const record = late === null ? found.record : late.record;
   // 派活带会话来交，只认领这件那个会话；没带会话的是主助手或命令行自己标的在做，照旧放行。
+  // 失联后的补交只认同一个会话领过它的那个会话，否则认不出改动是谁做的。
   const sessionId = str(actor?.sessionId);
-  if (sessionId !== '' && task.claim?.sessionId !== sessionId) {
+  const claimSessionId = late === null ? str(task.claim?.sessionId) : str(task.lastSessionId);
+  if (late !== null && sessionId === '') return fail('补交要带做这件那个会话');
+  if (sessionId !== '' && claimSessionId !== sessionId) {
     return fail('这件不是这个会话领的');
   }
   closeSegment(task, now);
   const summary = str(record.summary);
   const changedFiles = strings(record.changedFiles);
-  task.claim.leaseUntil = now + LEASE_MS;
-  // 交回是最实在的真动静：看门狗从这里重新算，别拿交回前的那一刻判它失联。
-  markRealActivity(task.claim, now);
-  if (task.claim.version !== task.version) {
+  // 失联后没有领取记录了，续租和真动静都没处写；件马上转待验收，也不用再看门狗盯着。
+  if (late === null) {
+    task.claim.leaseUntil = now + LEASE_MS;
+    // 交回是最实在的真动静：看门狗从这里重新算，别拿交回前的那一刻判它失联。
+    markRealActivity(task.claim, now);
+  }
+  // 失联后领取记录已经清掉，看不出当时交的是第几版：不拦，照当前卡收下等人验。
+  if (late === null && task.claim.version !== task.version) {
     const reason = `需求改过了（第 ${task.version} 版）：${task.versionNote}。照新版本补做再交`;
     task.claim.version = task.version;
     task.updatedAt = now;
@@ -1473,12 +1510,13 @@ export function submit(center, actor, input, now) {
     branch: str(record.branch),
     artifacts: delivery.artifacts,
     diffs: delivery.diffs,
-    memberId: task.claim.memberId,
+    memberId: late === null ? task.claim.memberId : str(task.lastMemberId),
     ...(drafts.length > 0 ? { drafts } : {}),
   };
   task.updatedAt = now;
+  const what = summary === '' ? '交了' : `交了：${summary}`;
   return done(task, [
-    event(task.id, actor, 'submitted', summary === '' ? '交了' : `交了：${summary}`, now),
+    event(task.id, actor, 'submitted', late === null ? what : `失联后补交：${what}`, now),
   ]);
 }
 
@@ -1962,8 +2000,10 @@ export function recordUsage(center, actor, input, now) {
 
 /**
  * 报了平安的会话按心跳判：90 秒没报标疑似卡死（文件先不放）；
- * 心跳断了很久（HUNG_RELEASE_MS）、租约到期没人续、正在做的那一步超过它自己的超时（默认 10 分钟）、
- * 或者 5 分钟没有真动静（只报平安不算）都标无响应、放开文件，报过平安也会死；
+ * 心跳断了很久（HUNG_RELEASE_MS）、租约到期没人续、或者 5 分钟没有真动静（只报平安不算）
+ * 都标无响应、放开文件，报过平安也会死；
+ * 正在做的那一步超过它自己声明的时限（默认 10 分钟）时先看心跳：心跳还在 REAL_ACTIVITY_LOST_MS 内
+ * 就把这一步的窗口和租期往后续（成员还在跑，不判失联）；心跳也断了才算会话死了，当场判失联；
  * 这一段挂了太久（MAX_CLAIM_MS）同样收；
  * 没报过平安的（主脑自己接的、还没升级的会话）照旧按续租判，到点标失联、放开文件。
  */
@@ -2066,8 +2106,19 @@ export function sweep(center, now) {
         );
         continue;
       }
-      // 正在做的那一步超过它自己声明的时限（默认 10 分钟）：会话死了，别等它再报平安。
-      // 这一步自己说了等多久，一到点立刻判失联，不往后拖，也不换成「没报平安」这种说法。
+      // 正在做的那一步超过它自己声明的时限（默认 10 分钟）：先看心跳还在不在。
+      // 还在报平安（REAL_ACTIVITY_LOST_MS 内有过心跳）说明会话活着，只是这一步比声明的久：
+      // 从这一刻把这步的窗口和租期往后续，不判失联。12-06 t1149、t1148 是成员还在跑、
+      // 心跳一直报着却被按声明时限判失联，交回、报卡住、放回全被拒；要看的是会话死没死，不是时钟。
+      if (doing !== null && now > doing.at && now - claim.heartbeatAt <= REAL_ACTIVITY_LOST_MS) {
+        claim.doingSince = now;
+        claim.leaseUntil = now + (claim.bySelf === true ? SELF_LEASE_MS : LEASE_MS);
+        task.updatedAt = now;
+        markChanged(task);
+        continue;
+      }
+      // 心跳也断了：会话死了，别等它再报平安。这一步自己说了等多久，一到点立刻判失联，
+      // 不往后拖，也不换成「没报平安」这种说法。
       if (doing !== null && now > doing.at) {
         lose(
           task,

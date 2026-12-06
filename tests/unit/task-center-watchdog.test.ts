@@ -101,6 +101,10 @@ function claimedAt(center: Center, memberId = 'feng', sessionId = 'feng-s1'): st
   return result.task!.id;
 }
 
+function bySession(sessionId: string): Actor {
+  return { role: 'dispatcher', sessionId };
+}
+
 describe('任务中心：外部超时看门狗该在什么时候唤醒', () => {
   it('空闲时不挂看门狗：没有活、只有排队中的件都回 null', () => {
     const center = createCenter();
@@ -138,9 +142,9 @@ describe('任务中心：外部超时看门狗该在什么时候唤醒', () => {
     expect(nextWatchDeadline(center, NOW + 2 * MINUTE)).toBe(NOW + 20 * MINUTE);
     // 那一步超时了：下一次唤醒就在到点这一刻，到点判失联。
     expect(nextWatchDeadline(center, NOW + 21 * MINUTE)).toBe(NOW + 20 * MINUTE);
-    // 会话一直报着平安（每 30 秒一次）：救不了超过自己超时的那一步。
+    // 心跳报到第 4 分钟就断了：到声明时限时心跳也断，照样当场判失联。
     expect(
-      heartbeat(center, executor, { taskId: id, doing: '跑整套界面' }, NOW + 20 * MINUTE - 2).error,
+      heartbeat(center, executor, { taskId: id, doing: '跑整套界面' }, NOW + 4 * MINUTE).error,
     ).toBe('');
     const result = sweep(center, NOW + 20 * MINUTE + 1);
     expect(result.changed).toEqual([id]);
@@ -323,5 +327,109 @@ describe('任务中心：外部超时看门狗该在什么时候唤醒', () => {
     }
     expect(sweep(center, NOW + 7 * MINUTE).changed).toEqual([]);
     expect(sweep(center, NOW + 7 * MINUTE + 1).changed).toEqual([id]);
+  });
+});
+
+describe('任务中心：到声明时限时按心跳续租，失联后还能补交', () => {
+  it('到了声明的时限心跳还新鲜：续租，不判失联', () => {
+    const center = createCenter();
+    const id = claimedAt(center);
+    // 声明这一步等 10 分钟，之后每 30 秒报一次平安，一直报到第 10 分钟。
+    expect(
+      heartbeat(
+        center,
+        executor,
+        { taskId: id, doing: '跑整套界面', doingSince: NOW, doingTimeoutMs: 10 * MINUTE },
+        NOW,
+      ).error,
+    ).toBe('');
+    for (let at = NOW + 30_000; at <= NOW + 10 * MINUTE; at += 30_000) {
+      expect(heartbeat(center, executor, { taskId: id, doing: '跑整套界面' }, at).error).toBe('');
+    }
+    // 第 10 分钟整到点：心跳还在，成员还在跑，不判失联，窗口从这一刻往后推。
+    const renewed = sweep(center, NOW + 10 * MINUTE + 1);
+    expect(renewed.changed).toEqual([id]);
+    expect(renewed.events).toEqual([]);
+    expect(center.tasks.get(id)?.status).toBe('claimed');
+    expect(center.tasks.get(id)?.claim?.doingSince).toBe(NOW + 10 * MINUTE + 1);
+    // 下一次到期就是续租时刻加上这一步声明的 10 分钟，看门狗按这个点唤醒。
+    expect(nextWatchDeadline(center, NOW + 10 * MINUTE + 1)).toBe(NOW + 20 * MINUTE + 1);
+    // 心跳接着报：续上的窗口里也不判失联。
+    for (let at = NOW + 11 * MINUTE; at <= NOW + 15 * MINUTE; at += 30_000) {
+      expect(heartbeat(center, executor, { taskId: id, doing: '跑整套界面' }, at).error).toBe('');
+    }
+    expect(sweep(center, NOW + 15 * MINUTE).changed).toEqual([]);
+    expect(center.tasks.get(id)?.status).toBe('claimed');
+  });
+
+  it('心跳也断才失联：时限到了、心跳断了 6 分钟，当场判失联', () => {
+    const center = createCenter();
+    const id = claimedAt(center);
+    expect(
+      heartbeat(
+        center,
+        executor,
+        { taskId: id, doing: '跑整套界面', doingSince: NOW, doingTimeoutMs: 10 * MINUTE },
+        NOW,
+      ).error,
+    ).toBe('');
+    // 报到第 9 分钟，然后会话死了：时限到了，心跳也断了。
+    for (let at = NOW + 30_000; at <= NOW + 9 * MINUTE; at += 30_000) {
+      expect(heartbeat(center, executor, { taskId: id, doing: '跑整套界面' }, at).error).toBe('');
+    }
+    const killed = sweep(center, NOW + 15 * MINUTE + 1);
+    expect(killed.changed).toEqual([id]);
+    expect(killed.events[0]?.text).toBe('10 分钟没有进展（正在 跑整套界面），标失联、放开文件');
+    expect(center.tasks.get(id)?.status).toBe('lost');
+    expect(center.tasks.get(id)?.claim).toBe(null);
+  });
+
+  it('失联后同一个会话带同一代际号补交：转待验收，不再只留在会话记录里', () => {
+    const center = createCenter();
+    const id = claimedAt(center);
+    const epoch = center.tasks.get(id)?.claimEpoch;
+    // 看门狗按 30 分钟没动静判失联，领取记录清掉。
+    expect(sweep(center, NOW + 30 * MINUTE + 1).changed).toEqual([id]);
+    expect(center.tasks.get(id)?.status).toBe('lost');
+    const late = NOW + 32 * MINUTE;
+    // 别的会话、代际号对不上、不带会话的补交照旧拒。
+    const otherSession = submit(center, bySession('feng-s2'), { taskId: id }, late);
+    expect(otherSession.ok).toBe(false);
+    const otherEpoch = submit(
+      center,
+      bySession('feng-s1'),
+      { taskId: id, claimEpoch: Number(epoch) + 1 },
+      late,
+    );
+    expect(otherEpoch.ok).toBe(false);
+    expect(submit(center, dispatcher, { taskId: id, claimEpoch: epoch }, late).ok).toBe(false);
+    expect(center.tasks.get(id)?.status).toBe('lost');
+
+    // 同一个会话、同一代际号：收下，转待验收。
+    const result = submit(
+      center,
+      bySession('feng-s1'),
+      {
+        taskId: id,
+        claimEpoch: epoch,
+        summary: '补交：按钮改好了',
+        changedFiles: ['src/login/a.ts'],
+      },
+      late,
+    );
+    expect(result.error).toBe('');
+    expect(result.ok).toBe(true);
+    const task = center.tasks.get(id);
+    expect(task?.status).toBe('submitted');
+    expect(task?.submission).toEqual(
+      expect.objectContaining({
+        at: late,
+        summary: '补交：按钮改好了',
+        changedFiles: ['src/login/a.ts'],
+        memberId: 'feng',
+      }),
+    );
+    expect(result.events.map((item) => item.kind)).toEqual(['submitted']);
+    expect(result.events[0]?.text).toBe('失联后补交：交了：补交：按钮改好了');
   });
 });
