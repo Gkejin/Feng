@@ -567,6 +567,28 @@ export function createAcpDriver(ctx, resources, options = {}) {
     }
   }
 
+  /** 删会话前先取消并结束这个会话下在跑的成员：进程退干净了才轮得到删文件夹，也不会再有迟到的 update。 */
+  async function stopSessionForDeletion(sessionId) {
+    const session = sessions.get(sessionId);
+    if (session === undefined || session.closed) {
+      return;
+    }
+    // 先走既有的取消路径：给成员发 session/cancel，本轮按取消收尾。
+    cancel({ sessionId });
+    // 再结束进程、清掉会话登记；await 完这一步进程才真的退了。
+    await killSession(session, 'closed');
+  }
+
+  /** 会话被彻底删掉时先停成员再删文件夹；不是有效删除事件就不动。 */
+  async function forgetDeletedSession(payload) {
+    const deleted = parseGroupsSessionDeletedEvent(payload);
+    if (deleted === null) {
+      return;
+    }
+    await stopSessionForDeletion(deleted.sessionId);
+    await forgetSessionDir(payload);
+  }
+
   /**
    * 会话彻底删掉（不是进「最近删除」）时把这个会话的文件夹整个删掉。
    * 目录本来就不在当没事；界面或任务显式给了 cwd 的，那份目录不是驱动建的，不替用户删。
@@ -827,6 +849,10 @@ export function createAcpDriver(ctx, resources, options = {}) {
   }
 
   async function handleAgentRequest(session, message) {
+    // 会话已停/已删：进程退得慢时可能还有在途的 session/update，别再往界面投影。
+    if (session.closed) {
+      return {};
+    }
     const method = String(message.method);
     if (method === 'session/update') {
       projectUpdate(session, asRecord(asRecord(message.params)['update']));
@@ -2074,9 +2100,9 @@ export function createAcpDriver(ctx, resources, options = {}) {
 
   function apply(commandEvent = ACP_COMMAND_EVENT, intercept = null) {
     decisionDispose = ctx.on(APPROVAL_DECISION_EVENT, resolveDecision);
-    // 会话彻底删掉后把它的文件夹一起删；删不掉只记日志，不挡删会话。
+    // 会话彻底删掉：先停掉它下面在跑的成员（session/cancel 并结束进程），再删文件夹。
     sessionDeletedDispose = ctx.on(GROUPS_SESSION_DELETED_EVENT, (payload) => {
-      void forgetSessionDir(payload);
+      void forgetDeletedSession(payload);
     });
     commandDispose = ctx.on(commandEvent, (payload) => {
       const record = asRecord(payload);
