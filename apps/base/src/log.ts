@@ -3,7 +3,15 @@
  * 默认写两份：stderr 保留纯文本调试日志（不带口令，口令只走 parentPort），
  * 另一份追加到 数据/缓存/日志/基座-<日期>.log，单文件 20 MB 写满就轮转，最多留 3 份旧文件。
  */
-import { appendFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { redact } from '@feng/redact';
 import { resolveDataDirs } from './data-dir';
@@ -83,6 +91,8 @@ const BASE_LOG_PREFIX = '基座';
 const LOG_FILE_MAX_BYTES = 20 * 1024 * 1024;
 /** 轮转后最多留几份旧文件（.1.log 到 .3.log），当前文件另算。 */
 const LOG_FILE_KEEP = 3;
+/** 旧日期日志保留天数：文件名日期早于今天减去这个天数的，启动时和换日时删掉。 */
+const LOG_RETENTION_DAYS = 14;
 
 export interface LogFileOptions {
   /** 日志目录，不存在就自动建。 */
@@ -124,16 +134,85 @@ function rotate(path: string, keep: number): void {
   renameSync(path, `${path}.1`);
 }
 
+/** 每个日志目标上次清理时看到的日期戳；首次写入和换日时各清一次，同一天不重复扫盘。 */
+const lastCleanupByTarget = new Map<string, string>();
+
+/** 文件名若是本程序按日期写的日志（含 .1~.3 轮转件）就取出日期，否则返回 null。 */
+function matchLogDate(name: string, prefix: string): Date | null {
+  const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = new RegExp(
+    '^' + escaped + '-([0-9]{4})-([0-9]{2})-([0-9]{2})[.]log([.][1-3])?$',
+  ).exec(name);
+  if (!match) {
+    return null;
+  }
+  const [, year, month, day] = match;
+  const date = new Date(Number(year), Number(month) - 1, Number(day));
+  // 非法日期（比如 2026-99-99）不是本程序写出来的，当没看见。
+  if (
+    date.getFullYear() !== Number(year) ||
+    date.getMonth() !== Number(month) - 1 ||
+    date.getDate() !== Number(day)
+  ) {
+    return null;
+  }
+  return date;
+}
+
+/** 删掉文件名日期早于今天减 LOG_RETENTION_DAYS 的旧日志；只碰本程序写的这类文件。 */
+function cleanupOldLogs(dir: string, prefix: string, now: Date): void {
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return; // 目录还没建，没有可清理的。
+  }
+  const cutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate() - LOG_RETENTION_DAYS);
+  for (const name of names) {
+    const date = matchLogDate(name, prefix);
+    if (date !== null && date < cutoff) {
+      try {
+        rmSync(join(dir, name), { force: true });
+      } catch {
+        // 被占用或只读就留着，清理失败不能把写日志带崩。
+      }
+    }
+  }
+}
+
 /** 追加一行到按日期分的日志文件；目录不存在自动建，写满上限就把当前文件轮转掉。 */
 export function writeLogLine(options: LogFileOptions, line: string): void {
-  const stamp = dateStamp((options.now ?? (() => new Date()))());
+  const now = (options.now ?? (() => new Date()))();
+  const stamp = dateStamp(now);
   const maxBytes = options.maxBytes ?? LOG_FILE_MAX_BYTES;
   const keep = options.keep ?? LOG_FILE_KEEP;
   const file = join(options.dir, `${options.prefix}-${stamp}.log`);
-  const text = `${line}\n`;
-  const bytes = Buffer.byteLength(text, 'utf8');
+  // 启动时（首次写）和换日时清一次旧日期日志；同一天同一目录不重复扫盘。
+  const target = `${options.dir}|${options.prefix}`;
+  if (lastCleanupByTarget.get(target) !== stamp) {
+    cleanupOldLogs(options.dir, options.prefix, now);
+    lastCleanupByTarget.set(target, stamp);
+  }
+  // 单行本身超上限就截断，末尾注明原长，免得空文件也被这一行顶破上限。
+  let text = `${line}\n`;
+  let bytes = Buffer.byteLength(text, 'utf8');
+  if (bytes > maxBytes) {
+    const suffix = `（超长，已截断，原长 ${Buffer.byteLength(line, 'utf8')} 字节）\n`;
+    const budget = maxBytes - Buffer.byteLength(suffix, 'utf8');
+    let kept = '';
+    let used = 0;
+    for (const char of line) {
+      const charBytes = Buffer.byteLength(char, 'utf8');
+      if (used + charBytes > budget) {
+        break;
+      }
+      kept += char;
+      used += charBytes;
+    }
+    text = `${kept}${suffix}`;
+    bytes = Buffer.byteLength(text, 'utf8');
+  }
   mkdirSync(options.dir, { recursive: true });
-  // 单行就超上限时照写：轮转留到下一行，免得这一行写不进去。
   const size = sizeOf(file);
   if (size > 0 && size + bytes > maxBytes) {
     rotate(file, keep);

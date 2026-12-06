@@ -1,8 +1,9 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it, vi } from 'vitest';
-import { createLog, redactSecrets } from './log';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createLog, redactSecrets, writeLogLine } from './log';
 
 const SECRET = 'sk-TESTABCDEF123456';
 
@@ -137,5 +138,52 @@ describe('日志输入的兜底分支', () => {
     } finally {
       write.mockRestore();
     }
+  });
+});
+
+describe('基座日志文件的日期清理与超长截断', () => {
+  let root = '';
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'feng-log-clean-'));
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('只删超过 14 天的日期日志和它的轮转件，别的文件不动', () => {
+    const now = (): Date => new Date(2026, 11, 4, 10, 0, 0); // 2026-12-04
+    const old = join(root, '基座-2026-11-14.log'); // 20 天前
+    const oldRotated = join(root, '基座-2026-11-12.log.2'); // 22 天前的轮转件
+    const recent = join(root, '基座-2026-12-01.log'); // 3 天前
+    const recentRotated = join(root, '基座-2026-12-01.log.1');
+    const other = join(root, '随手记.txt');
+    const otherPrefix = join(root, '插件-2026-11-14.log');
+    for (const path of [old, oldRotated, recent, recentRotated, other, otherPrefix]) {
+      writeFileSync(path, '原有内容');
+    }
+
+    writeLogLine({ dir: root, prefix: '基座', now }, '今天的一行');
+
+    expect(existsSync(old)).toBe(false);
+    expect(existsSync(oldRotated)).toBe(false);
+    expect(existsSync(recent)).toBe(true);
+    expect(existsSync(recentRotated)).toBe(true);
+    expect(existsSync(other)).toBe(true);
+    expect(existsSync(otherPrefix)).toBe(true);
+    expect(existsSync(join(root, '基座-2026-12-04.log'))).toBe(true);
+    expect(readFileSync(join(root, '基座-2026-12-04.log'), 'utf8')).toBe('今天的一行\n');
+  });
+
+  it('单行超过上限时截断再写，末尾注明原长', () => {
+    const now = (): Date => new Date(2026, 11, 4, 10, 0, 0);
+
+    writeLogLine({ dir: root, prefix: '基座', maxBytes: 100, now }, 'x'.repeat(300));
+
+    const text = readFileSync(join(root, '基座-2026-12-04.log'), 'utf8');
+    expect(Buffer.byteLength(text, 'utf8')).toBeLessThanOrEqual(100);
+    expect(text).toContain('（超长，已截断，原长 300 字节）');
+    expect(text.startsWith('x')).toBe(true);
   });
 });
