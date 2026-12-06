@@ -19,7 +19,12 @@ import { isFinishedTask, nextWatchDeadline } from '../center.mjs';
 import { buildCenterState, finishedPageOf, FINISHED_PAGE_SIZE } from '../state-payload.mjs';
 import { buildTaskReports, buildDailyDiary } from '../report.mjs';
 import { deliveryManifestOf, handoffPlan } from './handoff.mjs';
-import { DISPATCH_SERVICE, askHost } from '@feng/contracts';
+import {
+  DISPATCH_SERVICE,
+  GROUPS_SESSION_DELETED_EVENT,
+  askHost,
+  parseGroupsSessionDeletedEvent,
+} from '@feng/contracts';
 
 const TASK_BOARD_COMMAND_EVENT = 'task-board/command';
 const TASK_BOARD_STATE_EVENT = 'task-board/state';
@@ -590,9 +595,38 @@ export default async function apply(ctx, resources) {
       emitState();
     });
 
+    /**
+     * 会话被彻底删掉（不是进「最近删除」）：它手上在做的那件照失联处理，
+     * 记一笔失败放回队里，别一直挂在「在做」。派活那边只清自己的登记，任务由这里收。
+     */
+    const stopSessionDeleted = ctx.on(GROUPS_SESSION_DELETED_EVENT, (payload) => {
+      const deleted = parseGroupsSessionDeletedEvent(payload);
+      if (deleted === null) return;
+      const view = center.view();
+      const tasks = Array.isArray(view?.tasks) ? view.tasks : [];
+      for (const task of tasks) {
+        if (task.status !== 'claimed') continue;
+        if (str(task.claim?.sessionId) !== deleted.sessionId) continue;
+        try {
+          center.sessionFailed(
+            { role: 'dispatcher' },
+            {
+              taskId: task.id,
+              kind: 'crashed',
+              message: '会话被删掉，失联放回队里',
+            },
+          );
+        } catch {
+          // 这一件刚好被改掉了：跳过，别拦着其余的。
+        }
+      }
+      emitState();
+    });
+
     return () => {
       stopCommand?.();
       stopUsage?.();
+      stopSessionDeleted?.();
       disarmWatch();
       stopProvide?.dispose?.();
     };
