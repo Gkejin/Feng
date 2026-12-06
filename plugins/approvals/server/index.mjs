@@ -67,7 +67,22 @@ export default async function apply(ctx) {
   }
 
   function emitState(session) {
-    persistence.save(session);
+    try {
+      persistence.save(session);
+    } catch (error) {
+      const notice = notify(session, {
+        category: 'system',
+        message: `审批状态写库失败：${error instanceof Error ? error.message : String(error)}`,
+      });
+      ctx.emit(APPROVAL_NOTICE_EVENT, {
+        type: APPROVAL_NOTICE_EVENT,
+        pluginId: PLUGIN_ID,
+        taskId: notice.taskId,
+        category: notice.category,
+        delayed: notice.delayed,
+        message: notice.message,
+      });
+    }
     ctx.emit(APPROVAL_STATE_EVENT, {
       type: APPROVAL_STATE_EVENT,
       pluginId: PLUGIN_ID,
@@ -228,6 +243,9 @@ export default async function apply(ctx) {
           paths: Array.isArray(record['paths']) ? record['paths'] : [],
           workCopy: str(record['workCopy']),
         });
+        if (result === null) {
+          return;
+        }
         const card = result.card;
         if (card !== null) {
           emitAudit(ctx, {

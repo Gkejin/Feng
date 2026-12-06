@@ -140,10 +140,6 @@ function memberRequestFields(record) {
 }
 
 /** 成员权限请求一张卡对应一次等待：批了就回给成员，不能再改判。 */
-function isMemberRequest(card) {
-  return typeof card.toolCallId === 'string' && card.toolCallId !== '';
-}
-
 /**
  * 同类动作合并：同一任务、同一来源、同一类别且都待批时只保留一张卡。
  * merge: false 的卡不合并：成员每次权限请求都在等一个答复，合并就会让后一个请求永远等不到，
@@ -204,7 +200,7 @@ function findCard(state, approvalId) {
 
 export function approveCard(state, approvalId, reason = '') {
   const card = findCard(state, approvalId);
-  if (card === undefined || (isMemberRequest(card) && card.status !== 'pending')) {
+  if (card === undefined || card.status !== 'pending') {
     return null;
   }
   card.status = 'approved';
@@ -222,7 +218,7 @@ export function approveCard(state, approvalId, reason = '') {
 
 export function rejectCard(state, approvalId, reason = '') {
   const card = findCard(state, approvalId);
-  if (card === undefined || (isMemberRequest(card) && card.status !== 'pending')) {
+  if (card === undefined || card.status !== 'pending') {
     return null;
   }
   card.status = 'rejected';
@@ -298,6 +294,10 @@ export function checkBeforeExecute(state, approvalId, request) {
   const card = findCard(state, approvalId);
   if (card === undefined) {
     return { allowed: false, reason: '找不到审批对象', card: null };
+  }
+  // 只认第一次：没批、已拒、已撤回、已执行的卡都不再放行，也不再记决策。
+  if (card.status !== 'approved' && card.status !== 'auto') {
+    return null;
   }
   const expected = card.commandHash;
   const actual = computeCommandHash(request);
