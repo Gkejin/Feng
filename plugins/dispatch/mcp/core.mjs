@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { BATCH_EXIT, waitForBatch } from './batch-wait.mjs';
 import {
   activeOnlyCenter,
   activeOnlyPayload,
@@ -30,8 +31,8 @@ export const LEGACY_TOOL_NAMES = Object.freeze([
   'query_task',
   'send_group_message',
 ]);
-/** 等交回：派完活调它，不用另起等待命令。 */
-export const WAIT_TOOL_NAMES = Object.freeze(['task_wait']);
+/** 等交回：派完一件调 task_wait，派了一批用 task_wait_batch 一起等；都不用另起等待命令。 */
+export const WAIT_TOOL_NAMES = Object.freeze(['task_wait', 'task_wait_batch']);
 /** 任务中心里调度能做的：发布、改、取消、验收、退回、换人、看全部、暂停领活、接着领活。 */
 export const SCHEDULER_TOOL_NAMES = Object.freeze([
   'task_publish',
@@ -206,6 +207,29 @@ export const TOOLS = [
         },
       },
       required: ['taskId'],
+    },
+  },
+  {
+    name: 'task_wait_batch',
+    title: '一批一起等',
+    description:
+      '一批在做的活一起等：把几件派出去的活一次挂上，不用一件件调 task_wait，也不用另起等待命令。只在三种时候回来：这一批在做的全交回了；有未决决策门要你本人拍板；有件处理不了的失败（失败到最终，或自动派关着没人再派）。派出、排队、进行中、单件交回、卡住还没到最终都只记不退，不叫醒你；超过 maxMinutes（默认 20）到点也会回来报这一批到哪了。回来带的是和 wait.mjs --batch 一样的清单：每件的状态、提交号、交回路径，以及为什么叫醒你。主助手里一次调用超过两分钟会被转成后台任务，结束时自动叫醒你。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '一起等的任务中心编号或派活返回的编号；重复的只等一次',
+        },
+        maxMinutes: {
+          type: 'number',
+          minimum: 1,
+          maximum: 120,
+          description: '最多等几分钟，默认 20',
+        },
+      },
+      required: ['taskIds'],
     },
   },
   {
@@ -1538,6 +1562,74 @@ export function createMcpServer(options = {}) {
     return { value, isError: result.kind === 'missing' || result.kind === 'failed' };
   }
 
+  /**
+   * task_wait_batch：一批在做的活一起等。判定（什么时候该回来）和清单排版都用 batch-wait.mjs 那一份，
+   * 和 wait.mjs --batch 一字不差；这里只把命令行那份 { code, output } 换成工具交回的 JSON。
+   */
+  async function callTaskWaitBatch(args) {
+    const given = Array.isArray(args['taskIds']) ? args['taskIds'] : [];
+    const taskIds = [];
+    for (const item of given) {
+      const taskId = typeof item === 'string' ? item.trim() : '';
+      if (taskId !== '' && !taskIds.includes(taskId)) taskIds.push(taskId);
+    }
+    if (taskIds.length === 0) {
+      return {
+        value: { error: '一批一起等要给 taskIds：至少一个任务中心编号或派活返回的编号' },
+        isError: true,
+      };
+    }
+    const maxMinutes = positiveNumber(args['maxMinutes'], WAIT_MAX_MIN);
+    // 一条推送订阅整批共用，和命令行 --batch 一样；订阅不上（老版本的风、单测）就退回按间隔查。
+    let pushes = null;
+    if (openPushStream !== null) {
+      try {
+        pushes = await openPushStream('');
+      } catch {
+        pushes = null;
+      }
+    }
+    let result;
+    try {
+      result = await waitForBatch({
+        taskIds,
+        timeoutMs: maxMinutes * 60_000,
+        everyMs: WAIT_EVERY_MS,
+        sendCommand,
+        pushes,
+        sleep: waitSleep,
+        now: waitNow,
+      });
+    } finally {
+      if (pushes !== null && typeof pushes.close === 'function') pushes.close();
+    }
+    const verdict = isRecord(result.verdict) ? result.verdict : {};
+    const kind = typeof verdict['kind'] === 'string' ? verdict['kind'] : '';
+    const taskId = typeof verdict['taskId'] === 'string' ? verdict['taskId'] : '';
+    const reason = typeof verdict['reason'] === 'string' ? verdict['reason'] : '';
+    const value = {
+      taskIds,
+      // 全交回了才是 true；要拍板、失败、到上限都是 false，看 verdict 和清单。
+      returned: kind === 'all_returned',
+      code: result.code,
+      verdict: kind,
+      ...(kind === 'decision'
+        ? {
+            taskId,
+            decisionId: typeof verdict['decisionId'] === 'string' ? verdict['decisionId'] : '',
+            question: typeof verdict['question'] === 'string' ? verdict['question'] : '',
+          }
+        : {}),
+      ...(kind === 'failed' || kind === 'no_redispatch'
+        ? { taskId, ...(reason === '' ? {} : { reason }) }
+        : {}),
+      // 清单就是命令行 --batch 打出来的那份：每件的状态、提交号、交回路径。
+      text: typeof result.output === 'string' ? result.output : '',
+    };
+    // 失败到最终、没人再派这两样在命令行是退出码 1：工具这边照旧标成出错，让调用方看得见。
+    return { value, isError: result.code === BATCH_EXIT.failed };
+  }
+
   async function handleMessage(message) {
     if (!isRecord(message) || message['jsonrpc'] !== '2.0') {
       return fail(0, -32600, 'Invalid Request');
@@ -1619,6 +1711,10 @@ export function createMcpServer(options = {}) {
         }
         if (name === 'task_wait') {
           const { value, isError } = await callTaskWait(args);
+          return ok(id, toolResult(value, isError));
+        }
+        if (name === 'task_wait_batch') {
+          const { value, isError } = await callTaskWaitBatch(args);
           return ok(id, toolResult(value, isError));
         }
         if (name === 'dispatch_task') {

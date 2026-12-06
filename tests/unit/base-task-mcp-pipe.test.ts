@@ -26,6 +26,12 @@ import {
 } from './base-standalone-boot';
 
 const serverUrl = new URL('../../plugins/dispatch/mcp/server.mjs', import.meta.url).href;
+const coreUrl = new URL('../../plugins/dispatch/mcp/core.mjs', import.meta.url).href;
+const { createMcpServer } = (await import(coreUrl)) as unknown as {
+  createMcpServer: (options?: Record<string, unknown>) => {
+    handleMessage(message: Record<string, unknown>): Promise<unknown>;
+  };
+};
 const { connectPipeBridge } = (await import(serverUrl)) as unknown as {
   connectPipeBridge: (
     path: string,
@@ -522,4 +528,184 @@ describe('管道推送帧', () => {
       readTaskMcpServerFrame(JSON.stringify({ protocol: TASK_MCP_PROTOCOL, id: '' })),
     ).toBeNull();
   });
+});
+
+describe('一批一起等：task_wait_batch 挂在基座管道上', () => {
+  interface BatchToolResult {
+    isError: boolean;
+    content: { type: string; text: string }[];
+  }
+
+  /** 基座里那条假通道：只答任务中心状态，这批活到哪了由测试给。 */
+  function createBatchChannel(bus: FakeBus, state: Record<string, unknown>) {
+    return {
+      emit: (event: string): void => {
+        if (event !== 'task-board/command') return;
+        bus.emit('task-board/state', { type: 'task-board/state', pluginId: 'task-board', state });
+      },
+    };
+  }
+
+  /** 任务中心整份状态：每件活到哪了、有没有未决决策门都写在这里。 */
+  function boardState(
+    tasks: Record<string, unknown>[],
+    decisions: Record<string, unknown>[] = [],
+  ): Record<string, unknown> {
+    return {
+      tasks: [],
+      decisions,
+      logs: [],
+      usageByGroup: [],
+      center: { paused: false, tasks, lastResult: null },
+    };
+  }
+
+  /** 工具交回的 JSON：text 就是命令行 --batch 打出来的那份清单。 */
+  function valueOf(result: BatchToolResult): Record<string, unknown> {
+    return JSON.parse(result.content[0]?.text ?? '{}') as Record<string, unknown>;
+  }
+
+  /** 起一条真管道当基座，MCP 服务的 sendCommand 走它；单测不去订阅本机管道推送。 */
+  async function withBatchServer(
+    state: Record<string, unknown>,
+    run: (context: {
+      call: (args: Record<string, unknown>) => Promise<BatchToolResult>;
+      listed: () => Promise<string[]>;
+    }) => Promise<void>,
+  ): Promise<void> {
+    const path = testPipePath();
+    const bus = createFakeBus();
+    const channel = createBatchChannel(bus, state);
+    const started = await startTaskMcpPipe({
+      path,
+      platform: 'win32',
+      token: 'test-token',
+      manifests,
+      emit: channel.emit,
+      events: bus,
+    });
+    expect(started.kind).toBe('started');
+    if (started.kind !== 'started') return;
+    const bridge = await connectPipeBridge(path, null, 'test-token');
+    try {
+      const server = createMcpServer({
+        sendCommand: (command: Record<string, unknown>) => bridge.sendCommand(command),
+        pushStream: false,
+      });
+      await server.handleMessage({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-06-18' },
+      });
+      await server.handleMessage({ jsonrpc: '2.0', method: 'notifications/initialized' });
+      const call = async (args: Record<string, unknown>): Promise<BatchToolResult> => {
+        const reply = (await server.handleMessage({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: { name: 'task_wait_batch', arguments: args },
+        })) as { result: BatchToolResult };
+        return reply.result;
+      };
+      const listed = async (): Promise<string[]> => {
+        const reply = (await server.handleMessage({
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'tools/list',
+        })) as { result: { tools: { name: string }[] } };
+        return reply.result.tools.map((tool) => tool.name);
+      };
+      await run({ call, listed });
+    } finally {
+      await bridge.close();
+      await started.pipe.close();
+    }
+  }
+
+  it('这一批都交回了才回来：清单里带每件的状态、提交号和交回路径', async () => {
+    await withBatchServer(
+      boardState([
+        {
+          id: 't1',
+          title: '改管道',
+          status: 'accepted',
+          submission: { commit: 'abc1234' },
+          workspace: { path: 'C:/工作副本/风' },
+        },
+        { id: 't2', title: '补单测', status: 'done', submission: { commit: 'def5678' } },
+      ]),
+      async ({ call, listed }) => {
+        // 单件的 task_wait 照旧在，一批的接在它后面。
+        expect(await listed()).toEqual(expect.arrayContaining(['task_wait', 'task_wait_batch']));
+        // 同一件写两遍只等一次。
+        const result = await call({ taskIds: ['t1', 't2', 't1'] });
+        const value = valueOf(result);
+        expect(result.isError).toBe(false);
+        expect(value).toMatchObject({ returned: true, code: 0, verdict: 'all_returned' });
+        expect(value['taskIds']).toEqual(['t1', 't2']);
+        const text = String(value['text']);
+        expect(text).toContain('这一批 2 件都交回了');
+        expect(text).toContain('t1：已交回');
+        expect(text).toContain('提交号：abc1234');
+        expect(text).toContain('交回路径：C:/工作副本/风');
+      },
+    );
+  }, 30_000);
+
+  it('有未决决策门就当场回来：带上要你拍板的那件和问题', async () => {
+    await withBatchServer(
+      boardState(
+        [
+          { id: 't1', title: '改管道', status: 'claimed' },
+          { id: 't2', title: '补单测', status: 'claimed' },
+        ],
+        [
+          {
+            id: 'd1',
+            taskId: 't1',
+            question: '要不要删库',
+            status: 'open',
+            options: [],
+            selectedOptionId: null,
+            createdAt: Date.now(),
+            submittable: false,
+          },
+        ],
+      ),
+      async ({ call }) => {
+        const result = await call({ taskIds: ['t1', 't2'], maxMinutes: 1 });
+        const value = valueOf(result);
+        expect(result.isError).toBe(false);
+        expect(value).toMatchObject({
+          returned: false,
+          code: 3,
+          verdict: 'decision',
+          taskId: 't1',
+          decisionId: 'd1',
+          question: '要不要删库',
+        });
+        expect(String(value['text'])).toContain('有未决决策门要你拍板：任务 t1（要不要删库）');
+      },
+    );
+  }, 30_000);
+
+  it('处理不了的失败（失败到最终）也回来：说清哪件、为什么', async () => {
+    await withBatchServer(
+      boardState([
+        { id: 't1', title: '改管道', status: 'accepted', submission: { commit: 'abc1234' } },
+        { id: 't2', title: '出包', status: 'failed', failureReason: '测试挂了' },
+      ]),
+      async ({ call }) => {
+        const result = await call({ taskIds: ['t1', 't2'], maxMinutes: 1 });
+        const value = valueOf(result);
+        expect(result.isError).toBe(true);
+        expect(value).toMatchObject({ returned: false, code: 1, verdict: 'failed', taskId: 't2' });
+        const text = String(value['text']);
+        expect(text).toContain('有件失败到最终，不用再等：任务 t2');
+        expect(text).toContain('t2：失败到最终');
+        expect(text).toContain('说明：测试挂了');
+      },
+    );
+  }, 30_000);
 });
