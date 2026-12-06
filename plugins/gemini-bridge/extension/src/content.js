@@ -57,15 +57,22 @@
       'button[aria-label*="Add" i]',
       'button[aria-label*="tools" i]',
     ],
-    // Deep Research 开关：深度研究模式的按钮或菜单项，按 aria-label 命中
+    // Deep Research 开关/菜单项：深度研究模式的按钮、开关或菜单条目，按 aria-label 命中。
+    // 现行页面的入口是「+」→「更多工具」→「Deep Research」，条目常是 role=menuitem 的 mat-menu-item。
     deepResearch: [
       'button[aria-label*="Deep Research" i]',
       'button[aria-label*="深度研究"]',
       '[role="switch"][aria-label*="Deep Research" i]',
       '[role="switch"][aria-label*="深度研究"]',
       '[role="menuitem"][aria-label*="Deep Research" i]',
+      '[role="menuitem"][aria-label*="深度研究"]',
       '[role="menuitemradio"][aria-label*="Deep Research" i]',
+      '[role="menuitemradio"][aria-label*="深度研究"]',
+      '[role="menuitemcheckbox"][aria-label*="Deep Research" i]',
+      '[role="menuitemcheckbox"][aria-label*="深度研究"]',
       '[role="option"][aria-label*="Deep Research" i]',
+      '.mat-mdc-menu-item[aria-label*="Deep Research" i]',
+      '.mat-mdc-menu-item[aria-label*="深度研究"]',
     ],
     // 深度研究确认按钮：点发送后弹出的「开始研究 / Start research」，点一次才真正开跑
     startResearch: [
@@ -276,33 +283,108 @@
     return null;
   }
 
-  // 菜单项可能写成 button、menuitem、option，文字也常包在 span/div 里，都扫一遍。
-  const MENU_ITEM_SEL =
-    'button, [role="menuitem"], [role="menuitemradio"], [role="option"], [role="button"], label, span, div';
+  // 菜单条目可能是 button、menuitem、mat-menu-item 或带 role 的自定义元素，文字常包在 span/div 里，都扫一遍。
+  const MENU_ENTRY_SEL =
+    'button, [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], [role="button"], [role="switch"], [role="radio"], [role="tab"], .mat-mdc-menu-item, .mat-menu-item, [mat-menu-item]';
+  const MENU_ITEM_SEL = MENU_ENTRY_SEL + ', label, span, div';
+  // 打开着的菜单/二级子菜单容器：Angular Material 的二级子菜单挂在单独一层 cdk-overlay-pane 里。
+  const MENU_CONTAINER_SEL =
+    '[role="menu"], .mat-mdc-menu-panel, .mat-menu-panel, .cdk-overlay-pane, [role="listbox"], [role="dialog"]';
 
-  /** 按文字/aria-label 找菜单项：整条文字以给定文案开头就算命中（「更多工具 ›」也算）。 */
-  function findMenuItem(re) {
-    for (const el of document.querySelectorAll(MENU_ITEM_SEL)) {
-      if (!isVisible(el)) continue;
-      const r = el.getBoundingClientRect();
-      if (r.width < 16 || r.width > 400 || r.height < 14 || r.height > 90) continue;
-      const label = norm(el.getAttribute('aria-label') || el.getAttribute('title') || '');
-      const text = norm(el.innerText || el.textContent || '');
-      if (!re.test(label) && !re.test(text)) continue;
-      return (
-        el.closest(
-          'button, [role="menuitem"], [role="menuitemradio"], [role="option"], [role="button"], label',
-        ) || el
-      );
+  function entryLabel(el) {
+    return norm(el.getAttribute('aria-label') || el.getAttribute('title') || '');
+  }
+
+  function entryText(el) {
+    return norm(el.innerText || el.textContent || '');
+  }
+
+  /** 菜单条目的尺寸都在这个范围里；外层整块菜单或整页容器比这大得多，用尺寸把它们挡掉。 */
+  function sizeOk(el, maxW, maxH) {
+    let r = null;
+    try {
+      r = el.getBoundingClientRect();
+    } catch (e) {
+      return true;
     }
-    return null;
+    if (!r) return true;
+    return r.width >= 16 && r.width <= maxW && r.height >= 14 && r.height <= maxH;
+  }
+
+  /** 元素里还套着别的菜单条目：说明它是整块菜单/整行的外层包装，不是条目本身。 */
+  function hasMenuEntryInside(el) {
+    if (!el || !el.querySelectorAll) return false;
+    return el.querySelectorAll(MENU_ENTRY_SEL).length > 0;
+  }
+
+  function depthOf(el) {
+    let n = 0;
+    let cur = el;
+    while (cur && (cur.parentElement || cur.parent) && n < 100) {
+      cur = cur.parentElement || cur.parent;
+      n++;
+    }
+    return n;
+  }
+
+  /** 按文字/aria-label 找菜单条目：整条文字以给定文案开头就算命中（「更多工具 ›」也算）。 */
+  function findMenuItem(re) {
+    const pick = function (sel, maxW, maxH) {
+      for (const el of document.querySelectorAll(sel)) {
+        if (!isVisible(el)) continue;
+        if (!sizeOk(el, maxW, maxH)) continue;
+        if (!re.test(entryLabel(el)) && !re.test(entryText(el))) continue;
+        // 外层包装的文字里也带着条目文案，跳过它，直接点条目本身。
+        if (hasMenuEntryInside(el)) continue;
+        return el.closest(MENU_ENTRY_SEL) || el;
+      }
+      return null;
+    };
+    return pick(MENU_ENTRY_SEL, 420, 140) || pick(MENU_ITEM_SEL, 400, 90);
   }
 
   const MORE_TOOLS_RE = /^(更多工具|more\s*tools)/i;
 
   /**
+   * 把指针进入/焦点事件都派发一遍：「更多工具 >」这类二级菜单由 Angular Material / CDK
+   * 的悬停监听展开，只点一下常常不展开，反而把整层菜单收起。
+   */
+  function dispatchHover(el) {
+    if (!el) return;
+    let rect = { left: 0, top: 0, width: 0, height: 0 };
+    try {
+      rect = el.getBoundingClientRect() || rect;
+    } catch (e) {}
+    const base = {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      view: window,
+      clientX: rect.left + rect.width / 2,
+      clientY: rect.top + rect.height / 2,
+      button: 0,
+      buttons: 0,
+    };
+    for (const type of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove']) {
+      try {
+        const Ctor =
+          type.indexOf('pointer') === 0 && typeof PointerEvent === 'function'
+            ? PointerEvent
+            : MouseEvent;
+        el.dispatchEvent(
+          new Ctor(type, Object.assign({}, base, { pointerType: 'mouse', isPrimary: true })),
+        );
+      } catch (e) {}
+    }
+    try {
+      el.focus();
+    } catch (e) {}
+  }
+
+  /**
    * 打开深度研究入口：现行页面上它在「+」→「更多工具」→「Deep Research」三级菜单里。
-   * 每一步都等菜单出现，最多 5 秒；失败时回 step，交给调用方写进错误原因。
+   * 「更多工具 >」是右侧弹出的二级子菜单：先派发悬停/焦点事件等它展开，不展开再补一次点击。
+   * 每步最多等 5 秒；失败时回 step，交给调用方写进错误原因。
    */
   async function openDeepResearchMenu() {
     const plus = await waitFor(findPlusButton, MENU_STEP_TIMEOUT_MS);
@@ -314,12 +396,54 @@
       return findMenuItem(MORE_TOOLS_RE);
     }, MENU_STEP_TIMEOUT_MS);
     if (!more) return { ok: false, step: 'more-tools' };
-    dispatchRealClick(more);
-    await sleep(100);
 
-    const item = await waitFor(findDeepResearchToggle, MENU_STEP_TIMEOUT_MS);
+    const HOVER_WAIT_MS = 1500;
+    dispatchHover(more);
+    let item = await waitFor(findDeepResearchToggle, HOVER_WAIT_MS);
+    if (!item) {
+      // 悬停没展开：有的实现要按下才展开，补一次真实点击。
+      dispatchRealClick(more);
+      item = await waitFor(findDeepResearchToggle, HOVER_WAIT_MS);
+    }
+    if (!item) {
+      // 点击也可能把菜单收起，回到指针再等一次，用满 5 秒。
+      dispatchHover(more);
+      item = await waitFor(findDeepResearchToggle, MENU_STEP_TIMEOUT_MS - 2 * HOVER_WAIT_MS);
+    }
     if (!item) return { ok: false, step: 'deep-research' };
     return { ok: true, toggle: item };
+  }
+
+  const DEEP_ENTRY_RE = /^(deep\s*research|深度研究)/i;
+
+  /** 条目文案以 Deep Research / 深度研究 开头就算命中：容忍大小写、多空格、前导图标字符和后面的说明文字。 */
+  function isDeepEntryLabel(text) {
+    const t = norm(text).replace(/^[\s·•>*›»→\-–—|:：]+/, '');
+    if (!t || t.length > 80) return false;
+    return DEEP_ENTRY_RE.test(t);
+  }
+
+  /** 在给定范围里找 Deep Research 条目：命中里取最深的一个（条目本身的文字），再往上找可点的菜单项。 */
+  function findDeepEntryIn(scope) {
+    if (!scope || !scope.querySelectorAll) return null;
+    const hits = [];
+    const collect = function (sel) {
+      for (const el of scope.querySelectorAll(sel)) {
+        if (!isVisible(el)) continue;
+        if (!sizeOk(el, 420, 140)) continue;
+        if (!isDeepEntryLabel(entryLabel(el)) && !isDeepEntryLabel(entryText(el))) continue;
+        if (hasMenuEntryInside(el)) continue;
+        hits.push(el);
+      }
+    };
+    collect(MENU_ENTRY_SEL);
+    // 条目可能是个没 role、没 class 的普通 div：最后按文字兜底扫一遍。
+    if (!hits.length) collect('label, span, div');
+    if (!hits.length) return null;
+    hits.sort(function (a, b) {
+      return depthOf(b) - depthOf(a);
+    });
+    return hits[0].closest(MENU_ENTRY_SEL) || hits[0];
   }
 
   function findDeepResearchToggle() {
@@ -327,27 +451,13 @@
       const el = findVisible([sel]);
       if (el) return el;
     }
-    // 文案兜底：Compact 的按钮/开关/菜单项上写着 Deep Research 或深度研究
-    const re = /deep\s*research|深度研究/i;
-    for (const el of document.querySelectorAll(
-      'button, [role="switch"], [role="menuitem"], [role="menuitemradio"], [role="option"], [role="radio"], [role="tab"], label, span, div',
-    )) {
-      if (!isVisible(el)) continue;
-      const r = el.getBoundingClientRect();
-      if (r.width < 16 || r.width > 280 || r.height < 14 || r.height > 90) continue;
-      const label =
-        norm(el.getAttribute('aria-label') || el.getAttribute('title') || '') +
-        ' ' +
-        norm(el.innerText || el.textContent || '');
-      if (re.test(label)) {
-        return (
-          el.closest(
-            'button, [role="switch"], [role="menuitem"], [role="menuitemradio"], [role="option"], [role="radio"], [role="tab"], label',
-          ) || el
-        );
-      }
+    // 二级子菜单在单独一层 cdk-overlay-pane 里：先在打开着的菜单容器内找，再全文档兜底。
+    for (const container of document.querySelectorAll(MENU_CONTAINER_SEL)) {
+      if (!isVisible(container)) continue;
+      const hit = findDeepEntryIn(container);
+      if (hit) return hit;
     }
-    return null;
+    return findDeepEntryIn(document);
   }
 
   const START_RESEARCH_RE = /开始研究|start\s*research/i;

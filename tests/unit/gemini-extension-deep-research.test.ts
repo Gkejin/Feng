@@ -223,11 +223,13 @@ interface Harness {
   posted: Posted[];
   send: El;
   editor: El;
+  root: El;
   addStartButton(label?: string): El;
   addResponse(text: string): El;
 }
 
-function loadContent(): Harness {
+/** withDeepToggle=false 时页面上没有常驻的 Deep Research 开关，走「+」→「更多工具」→「Deep Research」三级菜单。 */
+function loadContent(opts: { withDeepToggle?: boolean } = {}): Harness {
   const posted: Posted[] = [];
   let listener: Listener | undefined;
   const root = new El('div');
@@ -295,13 +297,16 @@ function loadContent(): Harness {
   root.append(new El('rich-textarea')).append(editor);
   const send = new El('button', { cls: 'send-button' });
   root.append(send);
-  root.append(new El('button', { attrs: { 'aria-label': 'Deep Research' } }));
+  if (opts.withDeepToggle !== false) {
+    root.append(new El('button', { attrs: { 'aria-label': 'Deep Research' } }));
+  }
 
   return {
     fire: (job) => listener!(job, undefined, () => undefined),
     posted,
     send,
     editor,
+    root,
     addStartButton(label = '开始研究') {
       const btn = new El('button', { attrs: { 'aria-label': label }, text: label });
       root.append(btn);
@@ -314,6 +319,67 @@ function loadContent(): Harness {
       return resp;
     },
   };
+}
+
+/* ---------- 「+」→「更多工具」→「Deep Research」三级菜单的假页面 ---------- */
+interface MenuFixture {
+  plus: El;
+  more: El | null;
+  wrapper: El | null;
+  deep: El | null;
+}
+
+/**
+ * 摆出真实页面的结构：点「+」弹出 role=menu 的菜单，里面有「更多工具」条目；
+ * 二级子菜单挂在另一层 cdk-overlay-pane 里，里面先有一层带同样文字的整行包装 div[role=button]，
+ * 再是真正的 role=menuitem 条目——实现必须点条目本身，不能点外层包装。
+ */
+function addPlusAndMoreTools(
+  h: Harness,
+  expandOn: 'hover' | 'click' | 'none',
+  label = 'Deep Research',
+): MenuFixture {
+  const fx: MenuFixture = {
+    plus: new El('button', { attrs: { 'aria-label': '+' } }),
+    more: null,
+    wrapper: null,
+    deep: null,
+  };
+  h.root.append(fx.plus);
+  fx.plus.onClick = () => {
+    if (fx.more) return;
+    const panel = h.root.append(new El('div', { cls: 'cdk-overlay-pane' }));
+    const menu = panel.append(new El('div', { attrs: { role: 'menu' } }));
+    const more = menu.append(
+      new El('button', {
+        cls: 'mat-mdc-menu-item',
+        attrs: { role: 'menuitem' },
+        text: '更多工具',
+      }),
+    );
+    fx.more = more;
+    const expand = () => {
+      if (fx.deep) return;
+      const sub = panel.append(new El('div', { cls: 'cdk-overlay-pane' }));
+      const subMenu = sub.append(new El('div', { attrs: { role: 'menu' } }));
+      const wrapper = subMenu.append(new El('div', { attrs: { role: 'button' }, text: label }));
+      fx.wrapper = wrapper;
+      fx.deep = wrapper.append(
+        new El('button', {
+          cls: 'mat-mdc-menu-item',
+          attrs: { role: 'menuitem' },
+          text: label,
+        }),
+      );
+    };
+    if (expandOn === 'hover') {
+      more.addEventListener('pointerenter', expand);
+      more.addEventListener('mouseenter', expand);
+    } else if (expandOn === 'click') {
+      more.onClick = expand;
+    }
+  };
+  return fx;
 }
 
 afterEach(() => vi.useRealTimers());
@@ -386,5 +452,82 @@ describe('Gemini 扩展：深度研究点开始研究确认（功能代码）', 
     stop.isConnected = false;
     await vi.advanceTimersByTimeAsync(61_000);
     expect(h.posted.filter((m) => m.type === 'answer').length).toBe(1);
+  });
+});
+
+describe('Gemini 扩展：深度研究入口在「+」→「更多工具」二级子菜单里（功能代码）', () => {
+  it('悬停「更多工具」展开二级子菜单后点 Deep Research，不点外层包装行', async () => {
+    useTimers();
+    const h = loadContent({ withDeepToggle: false });
+    const fx = addPlusAndMoreTools(h, 'hover');
+    h.send.onClick = () => {
+      h.addStartButton('开始研究');
+    };
+
+    h.fire({ type: 'ask', id: 'menu-1', prompt: '研究一下', deepResearch: true });
+    await vi.advanceTimersByTimeAsync(8000);
+
+    expect(h.posted.some((m) => m.type === 'error')).toBe(false);
+    expect(fx.deep).not.toBeNull();
+    expect(fx.deep!.clicks).toBe(1);
+    expect(fx.wrapper!.clicks).toBe(0);
+    // 悬停就展开，不需要再点一次「更多工具」（点一下反而会把菜单收起）
+    expect(fx.more!.clicks).toBe(0);
+
+    h.addResponse('研究结果');
+    await vi.advanceTimersByTimeAsync(70_000);
+    const answers = h.posted.filter((m) => m.type === 'answer');
+    expect(answers.length).toBe(1);
+    expect(answers[0]!.text).toBe('研究结果');
+  });
+
+  it('只有点击才展开二级子菜单时，补一次点击也能找到并点 Deep Research', async () => {
+    useTimers();
+    const h = loadContent({ withDeepToggle: false });
+    const fx = addPlusAndMoreTools(h, 'click');
+    h.send.onClick = () => {
+      h.addStartButton('开始研究');
+    };
+
+    h.fire({ type: 'ask', id: 'menu-2', prompt: '研究一下', deepResearch: true });
+    await vi.advanceTimersByTimeAsync(8000);
+
+    expect(h.posted.some((m) => m.type === 'error')).toBe(false);
+    expect(fx.more!.clicks).toBe(1);
+    expect(fx.deep!.clicks).toBe(1);
+
+    h.addResponse('研究结果');
+    await vi.advanceTimersByTimeAsync(70_000);
+    expect(h.posted.filter((m) => m.type === 'answer').length).toBe(1);
+  });
+
+  it('中文「深度研究」条目也能找到并点开', async () => {
+    useTimers();
+    const h = loadContent({ withDeepToggle: false });
+    const fx = addPlusAndMoreTools(h, 'hover', '深度研究');
+    h.send.onClick = () => {
+      h.addStartButton('开始研究');
+    };
+
+    h.fire({ type: 'ask', id: 'menu-3', prompt: '研究一下', deepResearch: true });
+    await vi.advanceTimersByTimeAsync(8000);
+
+    expect(h.posted.some((m) => m.type === 'error')).toBe(false);
+    expect(fx.deep!.clicks).toBe(1);
+  });
+
+  it('二级子菜单始终不展开时报 page-changed:deep-research:deep-research', async () => {
+    useTimers();
+    const h = loadContent({ withDeepToggle: false });
+    addPlusAndMoreTools(h, 'none');
+
+    h.fire({ type: 'ask', id: 'menu-4', prompt: '研究一下', deepResearch: true });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.posted.some((m) => m.type === 'error')).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    const errs = h.posted.filter((m) => m.type === 'error');
+    expect(errs.length).toBe(1);
+    expect(errs[0]!.reason).toBe('page-changed:deep-research:deep-research');
   });
 });
