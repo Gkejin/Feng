@@ -1677,3 +1677,168 @@ describe('task_wait 订阅管道推送', () => {
     expect(bridge.queries()).toBeGreaterThanOrEqual(2);
   });
 });
+
+describe('task_events 挂着等要紧动静', () => {
+  /** 假时钟：sleep 推进时间、now 读它；推送 next() 按顺序回一帧，回完回 undefined。 */
+  function clock(start = Date.parse('2025-01-01T00:00:00Z')) {
+    let now = start;
+    return {
+      now: () => now,
+      sleep: (ms: number) => {
+        now += ms;
+        return Promise.resolve();
+      },
+    };
+  }
+
+  function boardOf(tasks: Rpc[]) {
+    return {
+      states: {
+        'task-board/state': { state: { center: { tasks, events: [] } } },
+      },
+    };
+  }
+
+  it('推来一条交回就返回：挂着等到任务交回', async () => {
+    const start = Date.parse('2025-01-01T00:00:00Z');
+    const clk = clock(start);
+    let queries = 0;
+    const frames = [{ push: 'task_changed', payload: { taskId: 't1' } }];
+    let index = 0;
+    const server = await ready({
+      sendCommand: (command: Rpc) => {
+        const payload = (command['payload'] ?? {}) as Rpc;
+        if (payload['op'] !== 'state') return Promise.resolve({ states: {} });
+        queries += 1;
+        const status = queries >= 2 ? 'submitted' : 'claimed';
+        return Promise.resolve(
+          boardOf([
+            { id: 't1', title: '导出资料', status, review: { note: '做完了' }, updatedAt: start },
+          ]),
+        );
+      },
+      now: clk.now,
+      sleep: clk.sleep,
+      pushStream: () => ({
+        next: () => Promise.resolve(frames[index++]),
+        close: () => undefined,
+      }),
+    });
+    const reply = await call(server, 'task_events', { timeoutSeconds: 300 });
+    const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+    expect(value['events']).toHaveLength(1);
+    expect((value['events'] as Rpc[])[0]).toMatchObject({
+      taskId: 't1',
+      title: '导出资料',
+      kind: '交回',
+      text: '做完了',
+    });
+  });
+
+  it('推来 member_failed 就返回：派活通知换人', async () => {
+    const start = Date.parse('2025-01-01T00:00:00Z');
+    const clk = clock(start);
+    const frames = [
+      {
+        push: 'dispatch_notice',
+        payload: {
+          kind: 'member_failed',
+          status: 'error',
+          message: '「导出资料」Marvis 起不来，已放回队里换人重派',
+          taskId: 't2',
+          at: start + 1_000,
+        },
+      },
+    ];
+    let index = 0;
+    const server = await ready({
+      sendCommand: () => Promise.resolve({ states: {} }),
+      now: clk.now,
+      // sleep 永不返回：只有推送帧能结束这趟等，光靠兜底节拍拿不到帧内容。
+      sleep: () => new Promise<void>(() => undefined),
+      pushStream: () => ({
+        next: () => Promise.resolve(frames[index++]),
+        close: () => undefined,
+      }),
+    });
+    const reply = await call(server, 'task_events', { timeoutSeconds: 60 });
+    const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+    expect(value['events']).toHaveLength(1);
+    expect((value['events'] as Rpc[])[0]).toMatchObject({
+      taskId: 't2',
+      kind: '换人',
+      text: '「导出资料」Marvis 起不来，已放回队里换人重派',
+    });
+  });
+
+  it('按 taskIds 过滤：不相关的推送不返回，等到相关的才回来', async () => {
+    const start = Date.parse('2025-01-01T00:00:00Z');
+    const clk = clock(start);
+    let queries = 0;
+    const frames = [
+      { push: 'task_changed', payload: { taskId: 't2' } },
+      { push: 'task_changed', payload: { taskId: 't1' } },
+    ];
+    let index = 0;
+    const server = await ready({
+      sendCommand: (command: Rpc) => {
+        const payload = (command['payload'] ?? {}) as Rpc;
+        if (payload['op'] !== 'state') return Promise.resolve({ states: {} });
+        queries += 1;
+        const t1Status = queries >= 2 ? 'submitted' : 'claimed';
+        return Promise.resolve(
+          boardOf([
+            {
+              id: 't1',
+              title: '目标',
+              status: t1Status,
+              review: { note: '好了' },
+              updatedAt: start,
+            },
+            {
+              id: 't2',
+              title: '别的',
+              status: 'submitted',
+              review: { note: '别的好了' },
+              updatedAt: start,
+            },
+          ]),
+        );
+      },
+      now: clk.now,
+      sleep: clk.sleep,
+      pushStream: () => ({
+        next: () => Promise.resolve(frames[index++]),
+        close: () => undefined,
+      }),
+    });
+    const reply = await call(server, 'task_events', { taskIds: ['t1'], timeoutSeconds: 300 });
+    const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+    expect(value['events']).toHaveLength(1);
+    expect((value['events'] as Rpc[])[0]).toMatchObject({
+      taskId: 't1',
+      kind: '交回',
+      text: '好了',
+    });
+  });
+
+  it('超时返回空：没有推送就等到超时回空清单', async () => {
+    const start = Date.parse('2025-01-01T00:00:00Z');
+    const clk = clock(start);
+    const server = await ready({
+      sendCommand: () =>
+        Promise.resolve(
+          boardOf([{ id: 't1', title: '在做的', status: 'claimed', updatedAt: start }]),
+        ),
+      now: clk.now,
+      sleep: clk.sleep,
+      pushStream: () => ({
+        next: () => new Promise<void>(() => undefined),
+        close: () => undefined,
+      }),
+    });
+    const reply = await call(server, 'task_events', { timeoutSeconds: 30 });
+    const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+    expect(value['events']).toEqual([]);
+  });
+});

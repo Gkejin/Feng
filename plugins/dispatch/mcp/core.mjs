@@ -31,8 +31,8 @@ export const LEGACY_TOOL_NAMES = Object.freeze([
   'query_task',
   'send_group_message',
 ]);
-/** 等交回：派完一件调 task_wait，派了一批用 task_wait_batch 一起等；都不用另起等待命令。 */
-export const WAIT_TOOL_NAMES = Object.freeze(['task_wait', 'task_wait_batch']);
+/** 等交回和要紧动静：派完一件调 task_wait，派了一批用 task_wait_batch 一起等，挂着听交回、卡住、失联、换人、出错调 task_events；都不用另起等待命令。 */
+export const WAIT_TOOL_NAMES = Object.freeze(['task_wait', 'task_wait_batch', 'task_events']);
 /** 任务中心里调度能做的：发布、改、取消、验收、退回、换人、看全部、暂停领活、接着领活。 */
 export const SCHEDULER_TOOL_NAMES = Object.freeze([
   'task_publish',
@@ -81,6 +81,8 @@ const BUTLER_POLL_MS = 200;
 const WAIT_EVERY_MS = 15_000;
 const WAIT_MAX_MIN = 20;
 const WAIT_QUIET_MIN = 15;
+/** task_events 的默认值：最多等 2 分钟，没有动静就回空清单。 */
+const EVENTS_TIMEOUT_SEC = 120;
 /** 这两个状态要连已结束的件一起看：广播里只带未结束的，按状态筛这些得先 lookup 取全量。 */
 const FINISHED_STATUSES = Object.freeze(['accepted', 'cancelled']);
 
@@ -234,6 +236,27 @@ export const TOOLS = [
         },
       },
       required: ['taskIds'],
+    },
+  },
+  {
+    name: 'task_events',
+    title: '等要紧动静',
+    description:
+      '挂着等任务中心推来的要紧动静：有活交回、卡住、失联、换人、出错就立刻回来报事件正文；没有就一直等，等到超时回一份空清单。可给 taskIds 只听这几件，timeoutSeconds 指定最多等几秒。主助手里一次调用超过两分钟会被转成后台任务，结束时自动叫醒你。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '只听这几件：填任务中心编号；不填就听全部',
+        },
+        timeoutSeconds: {
+          type: 'number',
+          minimum: 1,
+          description: '最多等几秒，默认 120',
+        },
+      },
     },
   },
   {
@@ -1634,6 +1657,169 @@ export function createMcpServer(options = {}) {
     return { value, isError: result.code === BATCH_EXIT.failed };
   }
 
+  /** 事件种类：任务状态变化摊成五类，让派活方一眼看出是交回、卡住、失联、换人还是出错。 */
+  const EVENT_KIND_OF_STATUS = Object.freeze({
+    submitted: '交回',
+    accepted: '交回',
+    completed: '交回',
+    done: '交回',
+    stuck: '卡住',
+    replan: '卡住',
+    lost: '失联',
+    cancelled: '出错',
+    failed: '出错',
+  });
+
+  /** 派活通知的种类摊成五类：换人重派、失联、卡住，其余都算出错。 */
+  function eventKindOfNotice(kind) {
+    if (kind === 'member_failed') return '换人';
+    if (kind === 'center_lost') return '失联';
+    if (
+      kind === 'center_stuck' ||
+      kind === 'center_hung' ||
+      kind === 'center_no_progress' ||
+      kind === 'dispatch_exit_stuck'
+    ) {
+      return '卡住';
+    }
+    return '出错';
+  }
+
+  /** 从任务中心的全量里挑出值得报的事件：到终态的，或多了失败（换人/出错）。 */
+  function eventsFromCenter(center, taskIds, seen, now) {
+    const found = [];
+    const tasks = Array.isArray(center?.tasks) ? center.tasks : [];
+    const wanted = taskIds.length === 0 ? null : new Set(taskIds);
+    const titleOf = new Map();
+    for (const task of tasks) {
+      if (isRecord(task) && typeof task.id === 'string' && typeof task.title === 'string') {
+        titleOf.set(task.id, task.title);
+      }
+    }
+    for (const task of tasks) {
+      if (!isRecord(task) || typeof task.id !== 'string') continue;
+      const taskId = task.id;
+      if (wanted !== null && !wanted.has(taskId)) continue;
+      const status = String(task.status ?? '');
+      let eventKind = EVENT_KIND_OF_STATUS[status] ?? '';
+      let text = '';
+      let at = now;
+      if (eventKind !== '') {
+        const note = task.review?.note;
+        text = typeof note === 'string' && note !== '' ? note : statusText(status);
+        at = typeof task.updatedAt === 'number' ? task.updatedAt : now;
+      } else {
+        const failures = Array.isArray(task.failures) ? task.failures : [];
+        const last = failures[failures.length - 1];
+        if (isRecord(last)) {
+          eventKind = last.final === true ? '出错' : '换人';
+          text = typeof last.message === 'string' ? last.message : '成员那边出了错';
+          at = typeof last.at === 'number' ? last.at : now;
+        }
+      }
+      if (eventKind === '') continue;
+      const key = taskId + '|' + eventKind + '|' + at;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      found.push({
+        taskId,
+        title: titleOf.get(taskId) ?? taskId,
+        kind: eventKind,
+        text,
+        at: new Date(at).toISOString(),
+      });
+    }
+    return found;
+  }
+
+  /** 把一帧推送摊成事件：dispatch_notice 自带正文；task_changed 只有编号，正文回头查任务中心补。 */
+  function eventFromFrame(frame, taskIds) {
+    if (!isRecord(frame) || frame.push !== 'dispatch_notice') return null;
+    const payload = isRecord(frame.payload) ? frame.payload : {};
+    const taskId = typeof payload.taskId === 'string' ? payload.taskId : '';
+    if (taskId !== '' && taskIds.length > 0 && !taskIds.includes(taskId)) return null;
+    const kind = typeof payload.kind === 'string' ? payload.kind : '';
+    if (kind === '') return null;
+    return {
+      taskId,
+      title: taskId,
+      kind: eventKindOfNotice(kind),
+      text: typeof payload.message === 'string' ? payload.message : '',
+      at: typeof payload.at === 'number' ? new Date(payload.at).toISOString() : '',
+    };
+  }
+
+  /** task_events：挂着等任务中心推来的要紧动静；有交回/卡住/失联/换人/出错就回来，超时回空清单。 */
+  async function callTaskEvents(args) {
+    const given = Array.isArray(args['taskIds']) ? args['taskIds'] : [];
+    const taskIds = [];
+    for (const item of given) {
+      const taskId = typeof item === 'string' ? item.trim() : '';
+      if (taskId !== '' && !taskIds.includes(taskId)) taskIds.push(taskId);
+    }
+    const timeoutSeconds = positiveNumber(args['timeoutSeconds'], EVENTS_TIMEOUT_SEC);
+    const startedAt = waitNow();
+    const deadline = startedAt + timeoutSeconds * 1000;
+    let pushes = null;
+    if (openPushStream !== null) {
+      try {
+        pushes = await openPushStream('');
+      } catch {
+        pushes = null;
+      }
+    }
+    const events = [];
+    const seen = new Set();
+    try {
+      while (waitNow() < deadline) {
+        const remaining = Math.max(1, deadline - waitNow());
+        let frame = undefined;
+        if (pushes !== null && typeof pushes.next === 'function') {
+          const tick = Promise.resolve().then(() => waitSleep(Math.min(remaining, WAIT_EVERY_MS)));
+          frame = await Promise.race([
+            Promise.resolve()
+              .then(() => pushes.next())
+              .catch(() => undefined),
+            tick,
+          ]);
+        } else {
+          await waitSleep(Math.min(remaining, WAIT_EVERY_MS));
+        }
+        // 这一帧要是派活通知就自带正文，直接摊成事件。
+        const fromFrame = eventFromFrame(frame, taskIds);
+        if (fromFrame !== null) {
+          const key = fromFrame.taskId + '|' + fromFrame.kind + '|' + fromFrame.at;
+          if (!seen.has(key)) {
+            seen.add(key);
+            events.push(fromFrame);
+          }
+        }
+        if (events.length === 0) {
+          // 光有 task_changed 叫醒还不够：回头查一趟任务中心，把到了终态的活补成事件。
+          let reply = null;
+          try {
+            reply = await sendCommand({
+              pluginId: 'task-board',
+              event: 'task-board/command',
+              payload: { op: 'state' },
+            });
+          } catch {
+            reply = null;
+          }
+          const center = reply?.states?.['task-board/state']?.state?.center;
+          events.push(...eventsFromCenter(center, taskIds, seen, waitNow()));
+        }
+        if (events.length > 0) break;
+      }
+    } finally {
+      if (pushes !== null && typeof pushes.close === 'function') pushes.close();
+    }
+    return {
+      value: { events, waitedSeconds: Math.round((waitNow() - startedAt) / 1000) },
+      isError: false,
+    };
+  }
+
   async function handleMessage(message) {
     if (!isRecord(message) || message['jsonrpc'] !== '2.0') {
       return fail(0, -32600, 'Invalid Request');
@@ -1719,6 +1905,10 @@ export function createMcpServer(options = {}) {
         }
         if (name === 'task_wait_batch') {
           const { value, isError } = await callTaskWaitBatch(args);
+          return ok(id, toolResult(value, isError));
+        }
+        if (name === 'task_events') {
+          const { value, isError } = await callTaskEvents(args);
           return ok(id, toolResult(value, isError));
         }
         if (name === 'dispatch_task') {
