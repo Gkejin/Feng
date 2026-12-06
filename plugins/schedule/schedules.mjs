@@ -61,6 +61,9 @@ function buildEntry(raw, id, createdAt) {
   if (raw.sessionId !== undefined && raw.sessionId !== null) {
     requireNonEmptyString(raw.sessionId, 'sessionId');
   }
+  if (raw.resultSessionId !== undefined && raw.resultSessionId !== null) {
+    requireNonEmptyString(raw.resultSessionId, 'resultSessionId');
+  }
   if (raw.worktree !== undefined && raw.worktree !== null) {
     requireNonEmptyString(raw.worktree, 'worktree');
   }
@@ -93,6 +96,10 @@ function buildEntry(raw, id, createdAt) {
     memberId: raw.memberId,
     sessionMode: raw.sessionMode,
     sessionId: raw.sessionId === undefined || raw.sessionId === null ? null : raw.sessionId,
+    resultSessionId:
+      raw.resultSessionId === undefined || raw.resultSessionId === null
+        ? null
+        : raw.resultSessionId,
     worktree: raw.worktree === undefined || raw.worktree === null ? null : raw.worktree,
     catchUp,
     paused,

@@ -9,6 +9,8 @@ export interface ScheduleEntryInput {
   memberId: string;
   sessionMode: SessionMode;
   sessionId?: string | null;
+  /** 结果回送到的目标会话 id；不填或 null 表示不回送。 */
+  resultSessionId?: string | null;
   worktree?: string | null;
   catchUp?: CatchUpPolicy;
   paused?: boolean;
@@ -26,6 +28,8 @@ export interface ScheduleEntry {
   memberId: string;
   sessionMode: SessionMode;
   sessionId: string | null;
+  /** 结果回送到的目标会话 id；老存档缺省时为 null。 */
+  resultSessionId?: string | null;
   worktree: string | null;
   catchUp: CatchUpPolicy;
   paused: boolean;

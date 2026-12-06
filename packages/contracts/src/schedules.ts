@@ -10,6 +10,8 @@ export interface ScheduleRecord {
   readonly memberId: string;
   readonly sessionMode: string;
   readonly sessionId: string | null;
+  /** 结果回送到的目标会话 id；老存档没有该字段，读取时按 null 处理。 */
+  readonly resultSessionId?: string | null;
   readonly worktree: string | null;
   readonly catchUp: 'skip' | 'latest';
   readonly paused: boolean;
