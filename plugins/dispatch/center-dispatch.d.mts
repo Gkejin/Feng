@@ -16,6 +16,19 @@ export function createCenterDispatcher(deps: Record<string, unknown>): {
   sessions: Map<string, Record<string, unknown>>;
   /** 出稿会话：会话编号 → 哪件任务、哪家、攒着的回复。 */
   drafts: Map<string, Record<string, unknown>>;
-  /** 没派成的件和原因（新的在前，最多 50 条）。 */
-  skipped(): { taskId: string; reason: string; at: number }[];
+  /**
+   * 没派成的件和原因（新的在前，最多 50 条）。
+   * 额度挡下的跳过记录由 center-wiring 补上 code、detail、quotaResetAt。
+   */
+  skipped(): {
+    taskId: string;
+    reason: string;
+    at: number;
+    /** 额度挡下时：原名额闸门原因（slot_full、memory_low、no_member、pinned_missing）。 */
+    code?: string;
+    /** 额度挡下时：给人看的额度提示。 */
+    detail?: string;
+    /** 额度挡下时：额度重置时刻（毫秒时间戳）。 */
+    quotaResetAt?: number;
+  }[];
 };
