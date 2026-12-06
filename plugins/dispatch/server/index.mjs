@@ -3381,7 +3381,7 @@ export default async function apply(ctx, resources) {
         repoPath,
         notes: `双方案：${memberIds
           .map((memberId) => memberLabel(memberId))
-          .join('、')} 各出一版，两份交回后由你拍板；旧任务队列编号 ${taskId}`,
+          .join('、')} 各出一版，两份交回后由主助手拍板；旧任务队列编号 ${taskId}`,
         taskType: '双方案',
         fromDispatch: true,
       });
@@ -4263,7 +4263,7 @@ export default async function apply(ctx, resources) {
           taskId: plan['taskId'],
           note: '两套方案都交回了，等用户拍板',
           changes: {
-            notes: `双方案两套都交回，等你拍板：\n${summaries.join('\n')}`,
+            notes: `双方案两套都交回，等主助手拍板：\n${summaries.join('\n')}`,
           },
         });
       }
