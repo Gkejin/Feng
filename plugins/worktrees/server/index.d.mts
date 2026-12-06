@@ -42,3 +42,14 @@ export function markUndoneWithRetry(
   id: string,
   undoneAt?: number,
 ): unknown;
+
+/** 合并副本的过期时刻：写了截止就照写，否则按任务合并时间或登记时间加一天。 */
+export interface WorktreeExpireRow {
+  readonly undoDeadline?: number | null;
+  readonly mergedAt?: number | null;
+  readonly createdAt?: number | null;
+}
+export function expireDeadlineOf(
+  row: WorktreeExpireRow,
+  taskMerge?: { readonly at?: number } | null,
+): number | null;

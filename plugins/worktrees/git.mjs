@@ -73,7 +73,9 @@ function gitError(args, code, stderr, cause) {
  */
 const LOCK_CONTENTION_PATTERN =
   /could not delete reference|packed-refs\.lock|index\.lock|shallow\.lock|Another git process seems to be running|File exists/i;
-const LOCK_RETRY_DELAYS_MS = [60, 150, 320, 640];
+/** 合并等锁：15 秒重试一次，最长 10 分钟；只等锁释放，绝不删锁。 */
+const LOCK_RETRY_INTERVAL_MS = 15_000;
+const LOCK_RETRY_MAX_MS = 10 * 60 * 1000;
 
 /** 走基座的 resources.timer（卸载时随插件释放）；没注入就不等，直接重试。 */
 function delay(ms) {
@@ -98,17 +100,25 @@ export async function runGitWithStatus(args, options = {}) {
   const { exec } = requireGitDeps();
   const fullArgs = [...GIT_PREFIX, ...args];
   const cwd = options.cwd === undefined ? undefined : (await resolvePathForRepo(options.cwd)).path;
-  const retries = options.lockRetries ?? LOCK_RETRY_DELAYS_MS.length;
+  // 单测可用 lockRetryIntervalMs / lockRetryMaxMs 调小，默认 15 秒一次、累计最多 10 分钟。
+  const retryIntervalMs = options.lockRetryIntervalMs ?? LOCK_RETRY_INTERVAL_MS;
+  const retryMaxMs = options.lockRetryMaxMs ?? LOCK_RETRY_MAX_MS;
+  let waitedMs = 0;
   let result;
-  for (let attempt = 0; ; attempt += 1) {
+  for (;;) {
     result = await exec.run('git', fullArgs, {
       ...(cwd === undefined ? {} : { cwd }),
       timeoutMs: options.timeoutMs ?? EXEC_TIMEOUT_MS,
     });
-    if (attempt >= retries || !isLockContention(result)) {
+    if (!isLockContention(result) || waitedMs >= retryMaxMs) {
       break;
     }
-    await delay(LOCK_RETRY_DELAYS_MS[Math.min(attempt, LOCK_RETRY_DELAYS_MS.length - 1)]);
+    const wait = Math.min(retryIntervalMs, retryMaxMs - waitedMs);
+    if (wait <= 0) {
+      break;
+    }
+    await delay(wait);
+    waitedMs += wait;
   }
   const stderr = result.stderr ?? '';
   if (result.timedOut === true) {

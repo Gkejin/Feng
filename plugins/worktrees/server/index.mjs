@@ -137,7 +137,7 @@ function undoDeadlineOf(row) {
  * 过期判定用的截止：登记写了就照写；没写就按任务合并时间；再没有就按登记时间，都加一天。
  * 合并走任务中心那批老登记没写 mergedAt，得靠任务的合并时间才够得着撤销期。
  */
-function expireDeadlineOf(row, taskMerge) {
+export function expireDeadlineOf(row, taskMerge) {
   const registered = undoDeadlineOf(row);
   if (registered !== null) {
     return registered;

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { lineDiffCounts, toUndoItem } from './undo.mjs';
+import { configureGitDeps, mergeWorktree, previewMerge, runGitWithStatus } from './git.mjs';
+import { configurePathDeps } from './paths.mjs';
+import { expireDeadlineOf } from './server/index.mjs';
 
 const base = {
   id: 'undo-1',
@@ -70,5 +73,132 @@ describe('工作副本撤销条目的增删行数', () => {
     expect(lineDiffCounts('a\nb\nc\nd\n', 'a\nc\nd\n')).toEqual({ added: 0, removed: 1 });
     expect(lineDiffCounts('', 'a\nb\n')).toEqual({ added: 2, removed: 0 });
     expect(lineDiffCounts('a\nb\n', 'a\nb\n')).toEqual({ added: 0, removed: 0 });
+  });
+});
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+interface GitResult {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  timedOut?: boolean;
+}
+
+/** 用假的 exec/timer 驱动 git 模块；timer 立即回调，锁重试不用真等 15 秒。 */
+function setupGit(respond: (args: readonly string[]) => GitResult, waits: number[] = []) {
+  const calls: string[][] = [];
+  const removed: { path: string; options?: unknown }[] = [];
+  const exec = {
+    run: (_command: string, args: readonly string[]) => {
+      calls.push([...args]);
+      const result = respond(args);
+      return Promise.resolve({
+        code: result.code,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        timedOut: result.timedOut ?? false,
+      });
+    },
+  };
+  configurePathDeps({ exec });
+  configureGitDeps({
+    exec,
+    fs: {
+      mkdir: () => Promise.resolve(),
+      exists: () => Promise.resolve(true),
+      remove: (path: string, options?: unknown) => {
+        removed.push({ path, options });
+        return Promise.resolve();
+      },
+    },
+    timer: {
+      setTimeout: (cb: () => void, ms: number) => {
+        waits.push(ms);
+        cb();
+        return { dispose: () => undefined };
+      },
+      setInterval: () => ({ dispose: () => undefined }),
+    },
+  });
+  return { calls, removed };
+}
+
+describe('合并前预演与拒绝条件', () => {
+  it('预演有冲突时列出冲突文件，不合回', async () => {
+    const { calls } = setupGit((args) => {
+      if (args.includes('merge-tree')) {
+        return { code: 1, stdout: 'tree-hash\nconflict/a.ts\nconflict/b.ts\n', stderr: '' };
+      }
+      return { code: 0, stdout: '', stderr: '' };
+    });
+    const preview = await previewMerge('/repo', 'main', 'pa/task-1');
+    expect(preview.clean).toBe(false);
+    expect(preview.conflicts).toEqual(['conflict/a.ts', 'conflict/b.ts']);
+    // 预演只读，不触发真合并
+    expect(calls.some((call) => call.includes('merge'))).toBe(false);
+  });
+
+  it('主仓有未提交改动时拒绝合并', async () => {
+    const { calls } = setupGit((args) => {
+      if (args.includes('symbolic-ref')) return { code: 0, stdout: 'main\n', stderr: '' };
+      if (args.includes('status')) return { code: 0, stdout: ' M dirty.ts\n', stderr: '' };
+      return { code: 0, stdout: '', stderr: '' };
+    });
+    await expect(
+      mergeWorktree({ repoPath: '/repo', targetBranch: 'main', branch: 'pa/task-1', taskId: 't1' }),
+    ).rejects.toThrow(/没存进版本记录/);
+    expect(calls.some((call) => call.includes('merge'))).toBe(false);
+  });
+
+  it('主仓当前分支不是派活分支时拒绝合并', async () => {
+    const { calls } = setupGit((args) => {
+      if (args.includes('symbolic-ref')) return { code: 0, stdout: 'dev\n', stderr: '' };
+      return { code: 0, stdout: '', stderr: '' };
+    });
+    await expect(
+      mergeWorktree({ repoPath: '/repo', targetBranch: 'main', branch: 'pa/task-1', taskId: 't1' }),
+    ).rejects.toThrow(/不是原项目要并回的分支/);
+    expect(calls.some((call) => call.includes('merge'))).toBe(false);
+  });
+});
+
+describe('锁冲突重试', () => {
+  it('每 15 秒重试，最长 10 分钟，只等锁不删锁', async () => {
+    const waits: number[] = [];
+    let attempts = 0;
+    const { removed } = setupGit(() => {
+      attempts += 1;
+      return {
+        code: 1,
+        stdout: '',
+        stderr: 'fatal: could not get lock .git/index.lock',
+        timedOut: false,
+      };
+    }, waits);
+    const result = await runGitWithStatus(['merge', '--no-ff', 'pa/task-1']);
+    expect(result.code).toBe(1);
+    // 15 秒 × 40 次 = 10 分钟上限，最后一次也等满后再停
+    expect(waits).toHaveLength(40);
+    expect(waits.every((ms) => ms === 15_000)).toBe(true);
+    expect(attempts).toBe(41);
+    expect(removed).toHaveLength(0);
+  });
+});
+
+describe('合并后 24 小时自动清理', () => {
+  it('按合并时间加一天算到期', () => {
+    const mergedAt = 1_000_000;
+    expect(expireDeadlineOf({ mergedAt, undoDeadline: mergedAt + DAY_MS }, null)).toBe(
+      mergedAt + DAY_MS,
+    );
+  });
+
+  it('没写合并时间时用任务的合并时间', () => {
+    expect(expireDeadlineOf({ mergedAt: null }, { at: 500 })).toBe(500 + DAY_MS);
+  });
+
+  it('都没有时用登记时间', () => {
+    expect(expireDeadlineOf({ mergedAt: null, createdAt: 300 }, null)).toBe(300 + DAY_MS);
   });
 });

@@ -35,11 +35,20 @@ export function configureGitDeps(deps?: {
     exists(path: string): Promise<boolean>;
     remove(path: string, options?: unknown): Promise<void>;
   } | null;
+  readonly timer?: {
+    setTimeout(callback: () => void, ms: number): unknown;
+    setInterval(callback: () => void, ms: number): { dispose(): void };
+  };
 }): void;
 export function formatCommand(args: readonly string[]): string;
 export function runGitWithStatus(
   args: readonly string[],
-  options?: { readonly cwd?: string },
+  options?: {
+    readonly cwd?: string;
+    readonly timeoutMs?: number;
+    readonly lockRetryIntervalMs?: number;
+    readonly lockRetryMaxMs?: number;
+  },
 ): Promise<{ readonly code: number | string; readonly stdout: string; readonly stderr: string }>;
 export function runGit(
   args: readonly string[],
