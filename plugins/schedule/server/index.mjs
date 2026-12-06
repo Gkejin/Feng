@@ -57,6 +57,8 @@ export default async function apply(ctx, resources) {
   let startupCatchUpFallback = null;
   let startupCatchUpStarted = false;
   let lastCatchUpAt = null;
+  /** 补跑中：节拍与 schedule-catch-up 共用这把锁，同一次错过只由一处派。 */
+  let catchUpInProgress = false;
   /** 已经为哪一次派活提醒过「等成员空闲」：同一时刻只提醒一次。 */
   const deferredNotices = new Map();
   /** 派出即登记的「已派未确认」：确认或超时都按计划时刻记账，期间不再重派。 */
@@ -313,27 +315,32 @@ export default async function apply(ctx, resources) {
   }
 
   async function runMissedOnStartup() {
-    if (stopping) return;
-    if (dispatchPaused()) {
-      return;
+    if (stopping || catchUpInProgress) return;
+    catchUpInProgress = true;
+    try {
+      if (dispatchPaused()) {
+        return;
+      }
+      const service = storeService();
+      if (service === null || typeof service.list !== 'function') {
+        return;
+      }
+      const now = new Date();
+      const missed = scheduleTable.missedOnStartup(now);
+      for (const missedRun of missed) {
+        // 计划时刻决定 taskId 和记账时刻，不能用派活当时的 now。
+        await dispatchScheduledEntry(missedRun.entry, new Date(missedRun.missedAt));
+      }
+      await saveSchedules(service);
+      // 补跑挪了锚点，下一次到点变了，重排一次。
+      rescheduleScheduleTick();
+    } finally {
+      catchUpInProgress = false;
     }
-    const service = storeService();
-    if (service === null || typeof service.list !== 'function') {
-      return;
-    }
-    const now = new Date();
-    const missed = scheduleTable.missedOnStartup(now);
-    for (const missedRun of missed) {
-      // 计划时刻决定 taskId 和记账时刻，不能用派活当时的 now。
-      await dispatchScheduledEntry(missedRun.entry, new Date(missedRun.missedAt));
-    }
-    await saveSchedules(service);
-    // 补跑挪了锚点，下一次到点变了，重排一次。
-    rescheduleScheduleTick();
   }
 
   async function runScheduledDispatch() {
-    if (stopping) return;
+    if (stopping || catchUpInProgress) return;
     const service = storeService();
     if (service === null || typeof service.list !== 'function') {
       return;
@@ -342,6 +349,8 @@ export default async function apply(ctx, resources) {
     let changed = settleExpiredBoardAcks().recorded;
     if (!dispatchPaused()) {
       const now = new Date();
+      // skip 档在 due() 里挪了锚点也要落盘，否则下次醒来又会算一次错过。
+      const before = JSON.stringify(scheduleTable.toJSON());
       for (const entry of scheduleTable.due(now)) {
         // 已派出、还在等确认的条目直接跳过，不重复派同一件。
         if (hasPendingAck(entry.id)) {
@@ -349,6 +358,9 @@ export default async function apply(ctx, resources) {
         }
         const plannedAt = Date.parse(str(entry['nextRun']));
         await dispatchScheduledEntry(entry, Number.isFinite(plannedAt) ? new Date(plannedAt) : now);
+        changed = true;
+      }
+      if (JSON.stringify(scheduleTable.toJSON()) !== before) {
         changed = true;
       }
     }

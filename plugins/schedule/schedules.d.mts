@@ -69,6 +69,11 @@ export interface ScheduleTable {
   resume(id: string, at?: Date | string): ScheduleEntryView;
   remove(id: string): boolean;
   list(): ScheduleEntryView[];
+  /**
+   * 到点该派的条目。按条目的 catchUp 算错过：只有一次到点没派成时照常重试；
+   * 睡过/关机错过的（两次以上已过去）不在节拍里派——skip 挪锚点跳过，
+   * latest 留着锚点交给 schedule-catch-up 补最近一次。
+   */
   due(now: Date | string): ScheduleEntryView[];
   missedOnStartup(now: Date | string): MissedRunRecord[];
   markRun(id: string, at: Date | string): ScheduleEntryView;

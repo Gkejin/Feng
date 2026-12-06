@@ -250,7 +250,8 @@ export function createScheduleTable(options = {}) {
     },
 
     due(now) {
-      const limit = normalizeDate(now, 'now').getTime();
+      const current = normalizeDate(now, 'now');
+      const limit = current.getTime();
       /** @type {any[]} */
       const result = [];
       for (const entry of entries.values()) {
@@ -258,9 +259,33 @@ export function createScheduleTable(options = {}) {
           continue;
         }
         const nextRun = nextRunOf(entry);
-        if (nextRun !== null && Date.parse(nextRun) <= limit) {
-          result.push({ ...entry, nextRun });
+        if (nextRun === null || Date.parse(nextRun) > limit) {
+          continue;
         }
+        const anchor = anchorOf(entry);
+        // 错过按条目的补跑方式算：latest 只补最近一次，skip 全丢。
+        const missed = missedRuns(entry.cron, {
+          timezone: entry.timezone,
+          lastRun: anchor,
+          now: current,
+          policy: entry.catchUp,
+        });
+        // 只差一次到点是正常的迟到重试，照常派；两次以上已过去说明睡过或关机，
+        // 补跑留给 schedule-catch-up 一处做，节拍不派，避免同一次错过被两路各派一次。
+        const pending = nextRuns(entry.cron, {
+          timezone: entry.timezone,
+          from: anchor,
+          count: 2,
+        });
+        if (pending.length > 1 && Date.parse(pending[1]) < limit) {
+          if (entry.catchUp === 'skip' && missed.length === 0) {
+            // skip：错过的都不补，锚点挪到当下，下一次从现在之后算。
+            entry.anchorAt = current.toISOString();
+          }
+          // latest：锚点不动，让 catch-up 按 missed[0] 补最近一次。
+          continue;
+        }
+        result.push({ ...entry, nextRun });
       }
       return result;
     },
