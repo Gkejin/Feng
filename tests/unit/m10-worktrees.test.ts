@@ -588,19 +588,36 @@ describe('M10 工作副本后一半：合并、撤销与披露', () => {
     // 真跑两轮 git 合并：单独跑约 1 秒，全量并发时实测 5.06 秒，默认 5 秒不够。
   });
 
-  it('主仓库工作区不干净时拒绝合并并列出未提交文件', async () => {
+  it('主仓库里改着分支也改的文件时拒绝合并并列出该文件', async () => {
     const { scratch, repoPath, worktrees } = await singleWorktree('m10-dirty');
-    writeFileSync(join(repoPath, 'dirty.txt'), '未提交\n');
+    writeFileSync(join(repoPath, 'src', 'app.ts'), "export const ok = 'main-dirty';\n");
     const harness = await makePluginHarness(worktrees, join(scratch, 'data'));
     const headBefore = await gitHead(repoPath);
 
     await harness.command({ op: 'merge', id: 'wt-m10-dirty', targetBranch: 'main' });
     const last = harness.stateEvents().at(-1);
     expect(last?.errors.some((line) => line.includes('还有没存进版本记录的改动'))).toBe(true);
-    expect(last?.errors.some((line) => line.includes('dirty.txt'))).toBe(true);
+    expect(last?.errors.some((line) => line.includes('src/app.ts'))).toBe(true);
     expect(await gitHead(repoPath)).toBe(headBefore);
     expect(worktrees.getById('wt-m10-dirty')?.status).toBe('active');
-  });
+    // 这条真跑 git：建临时仓库、worktree add、一次预演加一次合并，约 18 个真子进程；
+    // 干净状态单跑实测 4 秒上下，机器忙时超过 5 秒默认上限，放宽到 30 秒留足忙时余量。
+  }, 30_000);
+
+  it('主仓库只有无关的未提交文件时照常合并', async () => {
+    const { scratch, repoPath, worktrees } = await singleWorktree('m10-unrelated-dirty');
+    writeFileSync(join(repoPath, 'dirty.txt'), '未提交\n');
+    const harness = await makePluginHarness(worktrees, join(scratch, 'data'));
+    const headBefore = await gitHead(repoPath);
+
+    await harness.command({ op: 'merge', id: 'wt-m10-unrelated-dirty', targetBranch: 'main' });
+    const last = harness.stateEvents().at(-1);
+    expect(last?.errors).toEqual([]);
+    expect(worktrees.getById('wt-m10-unrelated-dirty')?.status).toBe('merged');
+    expect(await gitHead(repoPath)).not.toBe(headBefore);
+    expect(readFileSync(join(repoPath, 'dirty.txt'), 'utf8')).toBe('未提交\n');
+    // 真跑 git 合并：建临时仓库、worktree add、预演加一次快进合并，放宽到 30 秒。
+  }, 30_000);
 
   it('24 小时窗口内撤销成功，HEAD 回到 pre_merge_head', async () => {
     const { scratch, repoPath, worktrees } = await singleWorktree('m10-undo-ok');
