@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { PORTABLE_LAYOUT } from '../../apps/shell/src/portable-layout';
@@ -30,7 +30,8 @@ const SOURCE_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const L = PORTABLE_LAYOUT;
 
 // 假的「风」：照自己文件夹里的 mode.txt 行事。ok 见到 --更新完成 就写「启动成功」；crash 一起来就退出；hang 卡住不写。
-// spawn 带起一个站在自己文件夹里的 cmd 子进程再退，模拟风留下的脚本；子进程号写进「子进程.txt」。
+// spawn 带起一个站在自己文件夹里的 cmd 子进程，等测试写「让风退出.txt」再退，模拟风留下的脚本；子进程号写进「子进程.txt」。
+// 脚本的输出另开管道：起它的那条 execFile 管道不能被它占着，否则测试要等脚本自己退才拿得到启动器的退出码。
 // 每次被起都在「启动记录.txt」记一行「起:参数」，没带参数也有一行；测试看哪一版被起了、带了什么参数。
 const FAKE_APP = `using System; using System.Diagnostics; using System.IO; using System.Reflection; using System.Threading;
 static class FakeFeng {
@@ -44,9 +45,12 @@ static class FakeFeng {
     if (mode == "spawn") {
       ProcessStartInfo info = new ProcessStartInfo("cmd.exe", "/c ping -n 60 127.0.0.1 > nul");
       info.WorkingDirectory = dir; info.UseShellExecute = false; info.CreateNoWindow = true;
+      info.RedirectStandardOutput = true; info.RedirectStandardError = true;
       Process child = Process.Start(info);
       File.WriteAllText(Path.Combine(dir, "子进程.txt"), child.Id.ToString());
-      Thread.Sleep(1200);
+      // 风要活到启动器把「程序」里自己这一棵树记下来（记完才写「开始换版本」），测试放行才退；最多等 20 秒。
+      string go = Path.Combine(dir, "让风退出.txt");
+      for (int i = 0; i < 200 && !File.Exists(go); i++) Thread.Sleep(100);
       return 0;
     }
     if (mode == "markerThenCrash") { File.WriteAllText(Path.Combine(dir, ".启动成功"), "ok"); Thread.Sleep(800); return 3; }
@@ -207,21 +211,40 @@ function startsOf(folder: string): string[] {
     : [];
 }
 
-function killUnder(root: string): void {
+function killUnder(root: string): Promise<void> {
   // 假程序最多活 60 秒；测试收尾时把还活着的按路径结束掉，免得删不掉临时目录。
-  try {
-    execFile(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-Command',
-        `Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith('${root.replace(/'/g, "''")}') } | Stop-Process -Force`,
-      ],
-      { windowsHide: true },
-    );
-  } catch {
-    // 收尾尽力而为
-  }
+  // 按目录名比对：临时目录报出来可能是 8.3 短路径（ADMINI~1），进程报的是长路径，整条比会对不上。
+  const tag = `*\\${basename(root)}\\*`;
+  return new Promise<void>((resolve) => {
+    try {
+      execFile(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-Command',
+          `Get-Process | Where-Object { $_.Path -and $_.Path -like '${tag}' } | Stop-Process -Force`,
+        ],
+        { windowsHide: true },
+        () => resolve(),
+      );
+    } catch {
+      // 收尾尽力而为
+      resolve();
+    }
+  });
+}
+
+// 按进程树结束：风带起来的 cmd 底下还有 ping，只杀 cmd 的话 ping 还站在「程序」里，临时目录照样删不掉。
+function killTree(pid: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    try {
+      execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () =>
+        resolve(),
+      );
+    } catch {
+      resolve();
+    }
+  });
 }
 
 describe.skipIf(csc === null)('便携版启动器', () => {
@@ -234,14 +257,8 @@ describe.skipIf(csc === null)('便携版启动器', () => {
   }, 60_000);
 
   afterEach(async () => {
-    for (const pid of running.splice(0)) {
-      try {
-        process.kill(pid);
-      } catch {
-        // 早退了
-      }
-    }
-    for (const root of roots) killUnder(root);
+    for (const pid of running.splice(0)) await killTree(pid);
+    for (const root of roots) await killUnder(root);
     await new Promise((resolve) => setTimeout(resolve, 600));
     for (const root of roots.splice(0)) {
       rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
@@ -401,10 +418,17 @@ describe.skipIf(csc === null)('便携版启动器', () => {
     await waitFor(() => existsSync(join(current, '子进程.txt')));
     const pid = Number(readFileSync(join(current, '子进程.txt'), 'utf8').trim());
     expect(pid).toBeGreaterThan(0);
+    running.push(pid);
     await waitFor(() => alive(pid));
     stage(root, '2.0.0', 'ok');
     const logFrom = logSize();
-    expect(await runLauncher(root, [L.finishArg], { FENG_LAUNCHER_WAIT_SECONDS: '20' })).toBe(0);
+    const launched = runLauncher(root, [L.finishArg], { FENG_LAUNCHER_WAIT_SECONDS: '20' });
+    // 启动器一进来就先认下「程序」里风这一棵树，认完才写「开始换版本」；风要活到那之后才退，
+    // 否则 cmd 认不出是风带起来的，会被当成外部程序占着「程序」，启动器不杀也不换。
+    // 日志里写的是长路径，临时目录报出来可能是 8.3 短路径，按目录名认这一次的日志行。
+    await waitFor(() => logSince(logFrom).includes(`${basename(root)}] 开始换版本`), 15_000);
+    writeFileSync(join(current, '让风退出.txt'), 'ok');
+    expect(await launched).toBe(0);
     expect(versionIn(join(root, L.programDir))).toBe('2.0.0');
     expect(existsSync(join(root, L.stagedDir))).toBe(false);
     expect(logSince(logFrom)).toContain('的工作目录就在「程序」里，先结束它');
