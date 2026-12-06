@@ -227,6 +227,44 @@ describe('createPluginLoader', () => {
     await kernel.dispose();
   });
 
+  it('宿主 start 抛错时释放宿主，已装列表不留它', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'loader-start-failure-'));
+    const kernel = await createKernel();
+    let disposeCalls = 0;
+    try {
+      await mkdir(join(root, 'bad-start', 'server'), { recursive: true });
+      await writeFile(
+        join(root, 'bad-start', 'package.json'),
+        manifestJson({ id: 'bad-start', title: '启动失败的插件' }),
+      );
+      await writeFile(join(root, 'bad-start', 'server', 'index.mjs'), NOOP_SERVER);
+      const loader = createPluginLoader({
+        ctx: kernel.ctx,
+        pluginsDir: root,
+        pluginDataDir,
+        slots: createKernelServices().slots,
+        hostFactory: (options) => ({
+          pluginId: options.pluginId,
+          start: () => Promise.reject(new Error('启动炸了')),
+          invoke: () => Promise.resolve(null),
+          dispose: () => {
+            disposeCalls += 1;
+            return Promise.resolve();
+          },
+          onCrash: () => () => undefined,
+        }),
+      });
+
+      const loaded = await loader.loadAll(await scanPluginManifests(root));
+      expect(loaded).toHaveLength(0);
+      expect(disposeCalls).toBe(1);
+      expect(loader.loaded).toHaveLength(0);
+    } finally {
+      await kernel.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('中间插件造能力失败只跳过它，别的照常装上', async () => {
     const root = await mkdtemp(join(tmpdir(), 'loader-capability-error-'));
     const kernel = await createKernel();
@@ -689,6 +727,53 @@ describe('卸载错误隔离', () => {
       await expect(loader.unloadAll('测试卸载')).rejects.toBeInstanceOf(AggregateError);
       expect(disposed).toEqual(['good']);
       expect(logs.join('\n')).toContain('bad');
+      expect(loader.loaded.map((entry) => entry.manifest.id)).toEqual(['bad']);
+      expect(loader.loaded[0]?.unloadFailed).toBe(true);
+    } finally {
+      await kernel.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('全部卸载失败时插件留在已装列表，重试卸载才清掉', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'loader-unload-all-retry-'));
+    const kernel = await createKernel();
+    try {
+      for (const id of ['broken', 'healthy']) {
+        await mkdir(join(root, id, 'server'), { recursive: true });
+        await writeFile(join(root, id, 'package.json'), manifestJson({ id, title: id }));
+        await writeFile(join(root, id, 'server', 'index.mjs'), NOOP_SERVER);
+      }
+      let disposeAttempts = 0;
+      const loader = createPluginLoader({
+        ctx: kernel.ctx,
+        pluginsDir: root,
+        pluginDataDir,
+        slots: createKernelServices().slots,
+        hostFactory: (options) => ({
+          pluginId: options.pluginId,
+          start: () => Promise.resolve(),
+          invoke: () => Promise.resolve(null),
+          dispose: () => {
+            if (options.pluginId !== 'broken') {
+              return Promise.resolve();
+            }
+            disposeAttempts += 1;
+            return disposeAttempts === 1
+              ? Promise.reject(new Error('卸载失败'))
+              : Promise.resolve();
+          },
+          onCrash: () => () => undefined,
+        }),
+      });
+
+      await loader.loadAll(await scanPluginManifests(root));
+      expect(loader.loaded).toHaveLength(2);
+      await expect(loader.unloadAll('第一次全部卸载')).rejects.toBeInstanceOf(AggregateError);
+      expect(loader.loaded.map((entry) => entry.manifest.id)).toEqual(['broken']);
+      expect(loader.loaded[0]?.unloadFailed).toBe(true);
+
+      await expect(loader.unload('broken', '重试卸载')).resolves.toBe(true);
       expect(loader.loaded).toHaveLength(0);
     } finally {
       await kernel.dispose();

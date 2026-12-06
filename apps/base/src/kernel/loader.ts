@@ -42,7 +42,7 @@ export interface LoadedPlugin {
    * 它仍进已装清单，界面入口才按清单露给界面。
    */
   readonly host: PluginHost | null;
-  /** 按 id 卸载失败后仍留在已装列表里，标出来便于界面提示和重试。 */
+  /** 卸载失败后仍留在已装列表里，标出来便于界面提示和重试。 */
   unloadFailed?: boolean;
   dispose(): Promise<void>;
 }
@@ -507,6 +507,11 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
       await host.start(manifest);
     } catch (error: unknown) {
       log(`插件「${manifest.title}」启动失败：${String(error)}`);
+      try {
+        await host.dispose();
+      } catch (disposeError: unknown) {
+        log(`插件「${manifest.title}」启动失败后释放宿主失败：${String(disposeError)}`);
+      }
       return null;
     }
     // host.start 里也有 await；它返回后再核一次，刚起的重复实例当场释放。
@@ -628,8 +633,22 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
       }),
     unloadAll: async (reason: string) => {
       const current = [...loadedList];
-      loadedList.length = 0;
-      await disposeEntries(current, reason);
+      for (const entry of current) {
+        entry.unloadFailed = false;
+      }
+      try {
+        await disposeEntries(current, reason);
+      } finally {
+        for (const entry of current) {
+          if (entry.unloadFailed === true) {
+            continue;
+          }
+          const index = loadedList.findIndex((candidate) => candidate === entry);
+          if (index >= 0) {
+            loadedList.splice(index, 1);
+          }
+        }
+      }
     },
     setDisabledPluginIds,
     resourceCounts: async (pluginId: string) => {
