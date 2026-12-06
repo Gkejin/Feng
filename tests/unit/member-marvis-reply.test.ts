@@ -84,15 +84,15 @@ describe('Marvis 交回取带「状态：」行的那条正文', () => {
     );
   });
 
-  it('一条都没有状态行时回固定说明，带上最后一条正文前 200 字，不把思考段当交回', async () => {
-    const thinking = '先看仓库结构。'.repeat(40);
+  it('一条都没有状态行时回固定说明，带上最后一条正文前 2000 字，不把思考段当交回', async () => {
+    const thinking = '先看仓库结构。'.repeat(300);
     const { events, service } = await makeService([{ reply: thinking }]);
     const answer = await promptOnce(service, 'm2');
     const text = handbackText(events);
     expect(typeof text).toBe('string');
     expect(text.startsWith('没写状态行')).toBe(true);
-    expect(text).toContain(thinking.slice(0, 200));
-    expect(text).not.toContain(thinking.slice(0, 201));
+    expect(text).toContain(thinking.slice(0, 2000));
+    expect(text).not.toContain(thinking.slice(0, 2001));
     expect(text).not.toBe(thinking);
     expect(answer.handback).toBe(text);
     expect(answer.reply).toBe(thinking);
