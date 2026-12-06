@@ -2421,6 +2421,81 @@ describe('命令行挂任务中心', () => {
     });
   });
 
+  it('开工登记 30 秒没回，用同一请求号重发回 ok 后照常开工', async () => {
+    const bridge = fakeTaskBridge();
+    const rawSend = bridge.sendCommand;
+    let starts = 0;
+    bridge.sendCommand = (command: unknown) => {
+      const sent = command as TaskCommand;
+      if (sent.payload.action === 'startBySelf') {
+        bridge.calls.push(sent);
+        starts += 1;
+        // 第一次管道没回（30 秒超时），第二次照原请求号回执 ok。
+        if (starts === 1) return Promise.reject(new Error('风没回这条任务中心命令（等了 30 秒）'));
+        return Promise.resolve(taskReply(sent));
+      }
+      return rawSend(command);
+    };
+    const code = await runWithTask(
+      { taskId: 't12' },
+      { streamFn: () => streamOf(replyOf('状态：做完，改好了')), taskBridge: bridge },
+    );
+
+    expect(code).toBe(0);
+    const retryStarts = bridge.calls.filter((call) => call.payload.action === 'startBySelf');
+    expect(retryStarts).toHaveLength(2);
+    expect(retryStarts[0]?.payload.requestId).not.toBe('');
+    expect(retryStarts[1]?.payload.requestId).toBe(retryStarts[0]?.payload.requestId);
+    // 重发回 ok 后照常开工、收尾交回。
+    expect(bridge.calls.map((call) => call.payload.action)).toContain('submit');
+  });
+
+  it('开工登记重发还没回，退出前放回队里、退出码 1', async () => {
+    const bridge = fakeTaskBridge();
+    const rawSend = bridge.sendCommand;
+    bridge.sendCommand = (command: unknown) => {
+      const sent = command as TaskCommand;
+      if (sent.payload.action === 'startBySelf') {
+        bridge.calls.push(sent);
+        return Promise.reject(new Error('风没回这条任务中心命令（等了 30 秒）'));
+      }
+      return rawSend(command);
+    };
+    const lines: string[] = [];
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () => streamOf(replyOf('状态：做完，改好了')),
+        taskBridge: bridge,
+        log: (line) => lines.push(line),
+      },
+    );
+
+    expect(code).toBe(1);
+    const actions = bridge.calls.map((call) => call.payload.action);
+    expect(actions.filter((action) => action === 'startBySelf')).toHaveLength(2);
+    expect(actions).toContain('requeue');
+    expect(actions).not.toContain('submit');
+    expect(
+      bridge.calls.find((call) => call.payload.action === 'requeue')?.payload.input,
+    ).toMatchObject({ taskId: 't12', reason: '开工登记超时' });
+    expect(lines.join('\n')).toContain('开工登记超时');
+  });
+
+  it('开工被别人占着（明确拒绝）不开工也不放回', async () => {
+    const bridge = fakeTaskBridge({ ok: false, error: '这件已被别人领走' });
+    const code = await runWithTask(
+      { taskId: 't12' },
+      { streamFn: () => streamOf(replyOf('状态：做完，改好了')), taskBridge: bridge },
+    );
+
+    expect(code).toBe(1);
+    const actions = bridge.calls.map((call) => call.payload.action);
+    expect(actions).toEqual(['startBySelf']);
+    expect(actions).not.toContain('requeue');
+    expect(actions).not.toContain('submit');
+  });
+
   it('submit 回「需求改过了」不判卡住，留给派满风按新版补派', async () => {
     const bridge = fakeTaskBridge();
     const rawSend = bridge.sendCommand;

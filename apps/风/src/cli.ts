@@ -1062,12 +1062,14 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     action: string,
     actorRole: 'scheduler' | 'dispatcher',
     input: Record<string, unknown>,
+    // 只给开工登记用：管道 30 秒没回时原样重发一次，任务中心认得出是同一件；别处照旧每条新号。
+    fixedRequestId?: string,
   ): Promise<TaskCommandResult> => {
     if (taskBridge === undefined || taskId === undefined) return { ok: true, error: '' };
     // 风应用已经拒过这个动作：不再往管道里发，别的动作照发。
     if (refusedActions.has(action)) return { ok: false, error: TASK_ACTION_DISABLED_ERROR };
     // 每条命令一个编号：同一件事重发时任务中心认得出是同一件，不会记两遍；回执也全靠它认。
-    const requestId = randomUUID();
+    const requestId = fixedRequestId ?? randomUUID();
     const command = {
       pluginId: 'task-board',
       event: 'task-board/command',
@@ -1858,20 +1860,55 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     // 会话起来了再把这一轮挂上去：标成在做；被别人占着等就报原因不开工（退出码非 0）。
     // 放在 try 里，是为了后面任何一步出事都由 finally 把它放回队里。
     if (taskId !== undefined && taskBridge !== undefined) {
+      // 开工登记固定用一个请求号：30 秒没回时用它原样重发一次，任务中心认得出是同一件；
+      // 一直没回就退出前放回队里，别留 4 小时没人做的占用。
+      const startRequestId = randomUUID();
       let start: TaskCommandResult = { ok: false, error: '' };
       for (let attempt = 0; attempt < START_ATTEMPTS; attempt += 1) {
         try {
-          start = await sendTaskCommand('startBySelf', 'scheduler', { who: taskWho, sessionId });
+          start = await sendTaskCommand(
+            'startBySelf',
+            'scheduler',
+            { who: taskWho, sessionId },
+            startRequestId,
+          );
         } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
           log(
             JSON.stringify({
               type: 'task_board',
               action: 'startBySelf',
               ok: false,
-              error: error instanceof Error ? error.message : String(error),
+              error: `${message}；用同一请求号重发开工登记`,
             }),
           );
-          return 1;
+          // 管道 30 秒没回：任务中心可能已记成本会话在做，照原请求号再发一次认同一件。
+          try {
+            start = await sendTaskCommand(
+              'startBySelf',
+              'scheduler',
+              { who: taskWho, sessionId },
+              startRequestId,
+            );
+          } catch (retryError) {
+            // 重发还没回：退出前放回队里，别把这件挂成 4 小时没人做。
+            const retryMessage =
+              retryError instanceof Error ? retryError.message : String(retryError);
+            log(
+              JSON.stringify({
+                type: 'task_board',
+                action: 'startBySelf',
+                ok: false,
+                error: `开工登记超时：${retryMessage}；同一请求号重发仍没回，退出前放回队里`,
+              }),
+            );
+            try {
+              await sendTaskCommand('requeue', 'dispatcher', { reason: '开工登记超时' });
+            } catch {
+              // 桥也不通了：上面已记一行，这里不再盖掉。
+            }
+            return 1;
+          }
         }
         if (start.ok || attempt === START_ATTEMPTS - 1 || !transientTaskError(start.error)) break;
         // 任务库这会儿忙（别处刚改过、写盘没存进）不是真领不到：等半拍再发同一件事，
