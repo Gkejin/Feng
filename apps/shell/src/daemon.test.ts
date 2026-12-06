@@ -683,7 +683,7 @@ describe('基座地址文件', () => {
       });
       daemon.stop();
       // 连上的后台也归 stop 管：托盘「退出风（含后台）」要连它一起停。
-      expect(retire).toHaveBeenCalledWith(process.pid);
+      expect(retire).toHaveBeenCalledWith(process.pid, { port: 52134, token: 'file-token' });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -750,7 +750,7 @@ describe('基座地址文件', () => {
         { hooks: { programRoot: 'E:\\风' }, retire },
       );
 
-      expect(retire).toHaveBeenCalledWith(process.pid);
+      expect(retire).toHaveBeenCalledWith(process.pid, { port: 52134, token: 'file-token' });
       expect(forkBase).not.toHaveBeenCalled();
       await vi.waitFor(() => {
         expect(forkBase).toHaveBeenCalledTimes(1);
@@ -779,7 +779,7 @@ describe('基座地址文件', () => {
         { hooks: { programRoot: 'E:\\风' }, retire },
       );
 
-      expect(retire).toHaveBeenCalledWith(process.pid);
+      expect(retire).toHaveBeenCalledWith(process.pid, { port: 52134, token: 'file-token' });
       await vi.waitFor(() => {
         expect(forkBase).toHaveBeenCalledTimes(1);
       });
@@ -863,6 +863,38 @@ describe('基座地址文件', () => {
     expect(result).toBe(true);
   });
 
+  it('retireRunningBase：关停先发 HTTP，进程按时退出就不发信号', async () => {
+    let alive = true;
+    const signal = vi.fn();
+    const requestShutdown = vi.fn(() => {
+      alive = false;
+      return Promise.resolve(true);
+    });
+    const result = await retireRunningBase(1234, {
+      address: { port: 52134, token: 'file-token' },
+      requestShutdown,
+      signal,
+      alive: () => alive,
+      wait: () => Promise.resolve(),
+      pollMs: 1,
+    });
+    expect(requestShutdown).toHaveBeenCalledWith(52134, 'file-token', 1000);
+    expect(signal).not.toHaveBeenCalled();
+    expect(result).toBe(true);
+  });
+
+  it('retireRunningBase：HTTP 请求失败才发信号兜底', async () => {
+    const signal = vi.fn();
+    const result = await retireRunningBase(1234, {
+      address: { port: 52134, token: 'file-token' },
+      requestShutdown: () => Promise.resolve(false),
+      signal,
+      alive: () => false,
+    });
+    expect(signal).toHaveBeenCalledWith(1234);
+    expect(result).toBe(true);
+  });
+
   it('retireRunningBase：等不到退出也返回，不把窗口卡死', async () => {
     const result = await retireRunningBase(1234, {
       signal: () => undefined,
@@ -901,7 +933,7 @@ describe('基座地址文件', () => {
       daemon.stop();
       expect(forkBase).not.toHaveBeenCalled();
       // 托盘「退出风（含后台）」：外面起的那个基座也一起停，不能留着继续占数据目录。
-      expect(retire).toHaveBeenCalledWith(process.pid);
+      expect(retire).toHaveBeenCalledWith(process.pid, { port: 52134, token: 'file-token' });
       expect(daemon.getState().handshake).toBeNull();
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -993,7 +1025,7 @@ describe('窗口自己起后台（脱离窗口）', () => {
 
       daemon.stop();
       // 托盘「退出风（含后台）」：脱离窗口起的基座也一起停，只请它收手，不发 parentPort 消息。
-      expect(retire).toHaveBeenCalledWith(7401);
+      expect(retire).toHaveBeenCalledWith(7401, { port: 52135, token: 'detached-token' });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -1107,7 +1139,7 @@ describe('窗口自己起后台（脱离窗口）', () => {
 
       daemon.stop();
       // 先请它自己收手。
-      expect(retire).toHaveBeenCalledWith(7403);
+      expect(retire).toHaveBeenCalledWith(7403, { port: 52136, token: 'detached-token' });
       // 等不到它退就强杀，不让基座留在后台占着数据和单实例锁。
       await vi.waitFor(() => {
         expect(signal).toHaveBeenCalledWith(7403, 'SIGKILL');

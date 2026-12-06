@@ -22,6 +22,7 @@ import {
   REQUEST_TIMEOUT_MS,
   assertLoopbackAddress,
   inspectRequestSource,
+  isLoopbackAddress,
 } from './request-guard';
 import {
   handleSettingsRequest,
@@ -159,6 +160,8 @@ export interface BaseServerOptions {
   readonly fengModelLaunch?: FengModelLaunchStore;
   /** 监听地址，默认 127.0.0.1；传非回环地址直接抛 AppError。 */
   readonly listenAddress?: string;
+  /** 收到 POST /shutdown 后异步执行的关停回调；可变槽，填好之前不注册。 */
+  readonly onShutdown?: () => void | Promise<void>;
 }
 
 function reject(response: ServerResponse, status: number, code: string): void {
@@ -202,6 +205,23 @@ export function createBaseServer(
     }
     response.setHeader('content-security-policy', APP_CSP);
 
+    if (request.method === 'POST' && pathname === '/shutdown') {
+      // 只收本机来的关停请求：监听本身绑 127.0.0.1，再核对 socket 对端，挡住代理转发。
+      if (!isLoopbackAddress(request.socket.remoteAddress ?? '')) {
+        reject(response, 403, 'bad-host');
+        return;
+      }
+      if (typeof options.onShutdown !== 'function') {
+        response.writeHead(404);
+        response.end();
+        return;
+      }
+      // 202 先回给壳，关停（可能等会话一分钟）异步走，免得请求超时把连接掐掉。
+      response.writeHead(202);
+      response.end();
+      void options.onShutdown();
+      return;
+    }
     if (request.method === 'POST' && pathname === '/shutdown/prepare') {
       void prepareForBaseShutdown().then((runningSessions) => {
         response.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });

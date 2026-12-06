@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { Agent, request as httpRequest, type Server } from 'node:http';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { APP_CSP, AppError } from '@feng/contracts';
 import {
   SHUTDOWN_PREPARE_EVENT,
@@ -72,6 +72,34 @@ describe('基座 HTTP 接口', () => {
       headers: { [TOKEN_HEADER]: 'wrong' },
     });
     expect(response.status).toBe(401);
+  });
+
+  it('令牌对时 POST /shutdown 先回 202，再调关停回调', async () => {
+    const onShutdown = vi.fn(() => Promise.resolve());
+    const started = await startBaseServer(TOKEN, undefined, undefined, undefined, undefined, {
+      onShutdown,
+    });
+    server = started.server;
+    const response = await fetch(`http://127.0.0.1:${started.port}/shutdown`, {
+      method: 'POST',
+      headers: { [TOKEN_HEADER]: TOKEN },
+    });
+    expect(response.status).toBe(202);
+    await vi.waitFor(() => expect(onShutdown).toHaveBeenCalledTimes(1));
+  });
+
+  it('POST /shutdown 令牌不对回 401，且不调关停回调', async () => {
+    const onShutdown = vi.fn(() => Promise.resolve());
+    const started = await startBaseServer(TOKEN, undefined, undefined, undefined, undefined, {
+      onShutdown,
+    });
+    server = started.server;
+    const response = await fetch(`http://127.0.0.1:${started.port}/shutdown`, {
+      method: 'POST',
+      headers: { [TOKEN_HEADER]: 'wrong' },
+    });
+    expect(response.status).toBe(401);
+    expect(onShutdown).not.toHaveBeenCalled();
   });
 
   it('准备关停要令牌，广播后回在跑的派活会话数', async () => {

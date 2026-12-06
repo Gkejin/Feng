@@ -93,7 +93,7 @@ import {
   shouldCrashForTest,
   summarizeStartModeReason,
 } from './start-mode';
-import { startBaseServer } from './http';
+import { startBaseServer, type BaseServerOptions } from './http';
 import { startTaskMcpPipe, type BaseTaskMcpPipe } from './task-mcp-pipe';
 import { pluginClientEntries } from './plugins-routes';
 import { watchParentPortForShutdown, type ParentPortLike } from './parent-port-shutdown';
@@ -250,8 +250,11 @@ async function main(): Promise<void> {
       avatar: avatarStore,
       butlerSecretVault,
       fengModelLaunch,
+      onShutdown: () => shutdownHolder.current?.(),
     },
   );
+  // 钩子稍后才有 shutdown：先把这个可变槽交给 HTTP 层，收到 POST /shutdown 时它已填好。
+  const shutdownHolder: { current: BaseServerOptions['onShutdown'] } = { current: undefined };
   const kernel: Kernel = await createKernel();
   const kernelServices = createKernelServices();
   kernel.ctx.provide(WORKTREES_STORE_SERVICE, createWorktreeStore(store));
@@ -686,6 +689,7 @@ async function main(): Promise<void> {
       store.close();
     },
   );
+  shutdownHolder.current = shutdown;
   const gracefulStop = (): void => {
     void shutdown().catch((error: unknown) => {
       log.error('base:shutdown', error);

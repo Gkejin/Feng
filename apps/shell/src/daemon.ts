@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as electron from 'electron';
 import type { ForkOptions, UtilityProcess } from 'electron';
+import { request as httpRequest } from 'node:http';
+import { TOKEN_HEADER } from '@feng/contracts';
 import {
   parseHandshakeMessage,
   parseRuntimeAddressExtras,
@@ -200,7 +202,8 @@ export function matchRunningBase(
   return { kind: 'usable', address };
 }
 
-export const RETIRE_RUNNING_BASE_TIMEOUT_MS = 5000;
+// 基座等在跑会话的上限是 60 秒，壳等它体面退出的上限不能比这更短。
+export const RETIRE_RUNNING_BASE_TIMEOUT_MS = 60_000;
 export const RETIRE_RUNNING_BASE_POLL_MS = 100;
 
 /** 脱离窗口起的基座限时写地址文件；窗口拿不到地址就没法连，报错交给守护重拉。 */
@@ -299,15 +302,53 @@ const defaultSpawnBase: SpawnBase = (file, args, options) =>
 export interface RetireRunningBaseOptions {
   readonly timeoutMs?: number;
   readonly pollMs?: number;
-  /** 发关停信号；默认 SIGTERM，基座自己接了它走关停流程。 */
+  /** 地址与令牌：有它们就先发 HTTP 关停；没有则只发信号（兼容旧调用）。 */
+  readonly address?: { readonly port: number; readonly token: string };
+  /** 发关停信号；默认 SIGTERM，HTTP 失败或等超时才用它兜底。 */
   readonly signal?: (pid: number) => void;
   readonly alive?: (pid: number) => boolean;
   readonly wait?: (ms: number) => Promise<void>;
+  /** 测试注入：发一次关停 POST，默认走本机 HTTP。 */
+  readonly requestShutdown?: (port: number, token: string, timeoutMs: number) => Promise<boolean>;
+}
+
+/** 默认 HTTP 关停请求：回 202 算发出去；请求失败或超时返回 false，交给信号兜底。 */
+async function postShutdown(port: number, token: string, timeoutMs: number): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (value: boolean): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      resolve(value);
+    };
+    try {
+      const request = httpRequest(
+        {
+          host: '127.0.0.1',
+          port,
+          path: '/shutdown',
+          method: 'POST',
+          headers: { [TOKEN_HEADER]: token, host: `127.0.0.1:${port}` },
+        },
+        (response) => {
+          response.resume();
+          response.on('end', () => finish(response.statusCode === 202));
+        },
+      );
+      request.setTimeout(timeoutMs, () => request.destroy());
+      request.on('error', () => finish(false));
+      request.end();
+    } catch {
+      finish(false);
+    }
+  });
 }
 
 /**
- * 请已经在跑的旧基座退出，等它真的退了。基座只认 SIGTERM 这一条外部关停通路
- * （parentPort 的关停消息只对壳自己 fork 的基座有用），所以这里发信号再看 pid。
+ * 请已经在跑的旧基座退出，等它真的退了。Windows 上 SIGTERM 等于强杀，所以先走
+ * HTTP /shutdown 请基座自己卸插件、关内核、关库、删锁，再等 pid；失败或超时才发信号兜底。
  * 等不到也照样返回，由新基座照单实例锁自己判断，别把窗口卡死在这里。
  */
 export async function retireRunningBase(
@@ -324,20 +365,37 @@ export async function retireRunningBase(
     ((target: number): void => {
       process.kill(target, 'SIGTERM');
     });
+  const waitedOut = async (limitMs: number): Promise<boolean> => {
+    const deadline = Date.now() + limitMs;
+    while (Date.now() < deadline) {
+      if (!alive(pid)) {
+        return true;
+      }
+      await wait(pollMs);
+    }
+    return !alive(pid);
+  };
+  if (options.address?.port !== undefined && options.address.token !== '') {
+    const requestShutdown = options.requestShutdown ?? postShutdown;
+    // 等候上限用调用方的 timeoutMs（接管时按基座等会话的上限给），请求本身只给一小截，
+    // 别把整段预算耗在连接上。
+    const sent = await requestShutdown(
+      options.address.port,
+      options.address.token,
+      Math.min(timeoutMs, 1000),
+    );
+    if (sent && (await waitedOut(timeoutMs))) {
+      return true;
+    }
+  }
   try {
     signal(pid);
   } catch {
     // 信号发不出去（进程已经退了、或者没权限）：照 pid 判断就行，不必再等。
     return !alive(pid);
   }
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (!alive(pid)) {
-      return true;
-    }
-    await wait(pollMs);
-  }
-  return !alive(pid);
+  // 强关兜底再给一小段确认时间；HTTP 那段已经用掉的预算不必重复等。
+  return waitedOut(Math.min(timeoutMs, 1000));
 }
 
 /** 请退等不到退出时强杀：Windows 上 kill 就是 TerminateProcess，不能留基座占着数据和单实例锁。 */
@@ -615,8 +673,11 @@ export interface SupervisedDaemonOptions {
   readonly onDowngrade?: (event: StartModeSwitch) => void;
   /** 基座没握手就退出时上报阶段文件里的失败；握手成功时上报 null。 */
   readonly onStartupFailure?: (failure: StartupFailure | null) => void;
-  /** 请旧基座退出；只给单测换成假的，平时发 SIGTERM 等它退。 */
-  readonly retire?: (pid: number) => Promise<boolean>;
+  /** 请旧基座退出；只给单测换成假的，平时先 POST /shutdown，失败才发 SIGTERM。 */
+  readonly retire?: (
+    pid: number,
+    address?: { readonly port: number; readonly token: string },
+  ) => Promise<boolean>;
   /** 脱离窗口起的那个进程；只在单测里换成假的。 */
   readonly spawnBase?: SpawnBase;
   /** 等地址文件：只在单测里换成假的。 */
@@ -658,7 +719,10 @@ export function startSupervisedBase(
   } | null = null;
   /** 只有第一趟先找已在跑的后台；之后重新拉起都是壳自己要换基座，不能又连回旧的那个。 */
   let firstLaunch = true;
-  const retire = options.retire ?? ((pid: number): Promise<boolean> => retireRunningBase(pid));
+  const retire =
+    options.retire ??
+    ((pid: number, address?: { readonly port: number; readonly token: string }): Promise<boolean> =>
+      retireRunningBase(pid, { ...(address === undefined ? {} : { address }) }));
 
   const setStatus = (next: DaemonStatus): void => {
     if (status === next) {
@@ -843,9 +907,10 @@ export function startSupervisedBase(
       return;
     }
     const pid = adopted.pid;
+    const address = { port: adopted.handshake.port, token: adopted.handshake.token };
     adopted = null;
     setStatus('restarting');
-    void retire(pid).then(() => {
+    void retire(pid, address).then(() => {
       if (!stopped) {
         startNow();
       }
@@ -876,7 +941,10 @@ export function startSupervisedBase(
     }
     // 版本或程序目录对不上：先请旧基座退出，等它退了再起新的。
     setStatus('restarting');
-    void retire(found.address.pid).then(() => {
+    void retire(found.address.pid, {
+      port: found.address.port,
+      token: found.address.token,
+    }).then(() => {
       if (!stopped) {
         startNow();
       }
@@ -902,6 +970,8 @@ export function startSupervisedBase(
         retryTimer = null;
       }
       const adoptedPid = adopted?.pid ?? null;
+      const adoptedAddress =
+        adopted === null ? null : { port: adopted.handshake.port, token: adopted.handshake.token };
       adopted = null;
       const child = current?.child;
       current = null;
@@ -914,7 +984,8 @@ export function startSupervisedBase(
       // 托盘「退出风（含后台）」要连脱离窗口起的基座一起停：以前这里一律放手，用户以为全退了，
       // 后台其实还占着数据和单实例锁。现在照样先请它收手，等不到退出再强杀。
       // 只关窗口、Alt+F4 这些只退界面的出口不进 stop，基座照旧继续跑。
-      void retire(adoptedPid).then((retired) => {
+      const address = adoptedAddress ?? undefined;
+      void retire(adoptedPid, address).then((retired) => {
         if (!retired) {
           forceKillBase(adoptedPid);
         }
