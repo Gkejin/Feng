@@ -68,9 +68,13 @@ function positiveArg(argv, index, flag, fallback) {
   return { value: fallback, next: index };
 }
 
-/** 命令行参数：<taskId> 加可选的超时、间隔（分钟、秒）。 */
+/**
+ * 命令行参数：<taskId> 加可选的超时、间隔（分钟、秒）；--batch 后面跟一批编号一起等。
+ * 单件和一批的超时、间隔同一套，缺一个都不许。
+ */
 export function parseArgs(argv) {
   let taskId = '';
+  let batch;
   let timeoutMin = DEFAULT_TIMEOUT_MIN;
   let everySec = DEFAULT_EVERY_SEC;
   for (let i = 0; i < argv.length;) {
@@ -83,6 +87,13 @@ export function parseArgs(argv) {
       const parsed = positiveArg(argv, i, '--every-sec', everySec);
       everySec = parsed.value;
       i = parsed.next;
+    } else if (arg === '--batch') {
+      batch = batch ?? [];
+      i += 1;
+    } else if (!arg.startsWith('--') && batch !== undefined) {
+      // --batch 后面不是旗标的都当编号收，重复的只留一次。
+      if (!batch.includes(arg)) batch.push(arg);
+      i += 1;
     } else if (!arg.startsWith('--') && taskId === '') {
       taskId = arg;
       i += 1;
@@ -90,8 +101,11 @@ export function parseArgs(argv) {
       throw new Error(`不认识的参数：${arg}`);
     }
   }
-  if (taskId === '') throw new Error('缺 taskId');
-  return { taskId, timeoutMs: timeoutMin * 60_000, everyMs: everySec * 1000 };
+  if (batch !== undefined && batch.length === 0) throw new Error('--batch 后面要给至少一个 taskId');
+  if (batch !== undefined && taskId !== '') throw new Error('一件活和一批活别一起等');
+  if (batch === undefined && taskId === '') throw new Error('缺 taskId');
+  const shared = { timeoutMs: timeoutMin * 60_000, everyMs: everySec * 1000 };
+  return batch === undefined ? { taskId, ...shared } : { batch, ...shared };
 }
 
 /**
@@ -238,7 +252,7 @@ export function returnedToQueue(task, center, taskId) {
   );
 }
 
-function snapshot(kind, taskId, last, status, waitedMs) {
+function snapshot(kind, taskId, last, status, waitedMs, extra = {}) {
   return {
     kind,
     taskId,
@@ -248,7 +262,35 @@ function snapshot(kind, taskId, last, status, waitedMs) {
     failure: last?.failure ?? null,
     center: last?.center ?? null,
     activity: last?.activity ?? null,
+    ...extra,
   };
+}
+
+/** 任务中心只给了种类、没写原因时，照种类说句人话。 */
+const FAILURE_KIND_LABELS = Object.freeze({
+  cannot_start: '起不来',
+  crashed: '会话崩了',
+  paused: '会话被叫停',
+  not_logged_in: '没登录',
+  quota: '额度用完了',
+});
+
+/** 一条失败怎么读：谁、为什么、还要不要派给他。任务中心的失败和派活回执的失败都照这一份读。 */
+function failureLineOf(failure) {
+  const who =
+    typeof failure?.memberId === 'string' && failure.memberId !== '' ? failure.memberId : '成员';
+  const kind = typeof failure?.kind === 'string' ? failure.kind : '';
+  const message = typeof failure?.message === 'string' ? failure.message : '';
+  const reason =
+    message !== ''
+      ? message
+      : FAILURE_KIND_LABELS[kind] !== undefined
+        ? FAILURE_KIND_LABELS[kind]
+        : kind !== ''
+          ? kind
+          : '没报原因';
+  const tail = failure?.final === true ? '不再派给他' : '已换人重派';
+  return `${who}：${reason}（${tail}）`;
 }
 
 /**
@@ -262,6 +304,7 @@ function snapshot(kind, taskId, last, status, waitedMs) {
  * 排队中（open）的件带着 blocked 原因：从第一次看到这个原因起超过 quietMs 也先回来报「可能卡住」，
  * 文案里带原因；blocked 变了重新计时，不再被挡就清掉；quietMs 为 0 时不查。
  * missingIsError：编号在任务中心和派活那里都认不到时，直接回来报编号不存在。
+ * shouldStop：给了就每拍问一次，说停就当场收手回 stopped——一批一起等的那种场景靠它撤掉还在等的件。
  */
 export async function pollTask({
   taskId,
@@ -270,6 +313,7 @@ export async function pollTask({
   quietMs = 0,
   stopStatuses = WAIT_STOP_STATUSES,
   missingIsError = false,
+  shouldStop = null,
   sendCommand,
   pushes = null,
   sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms)),
@@ -280,7 +324,19 @@ export async function pollTask({
   let last = { task: null, failure: null, center: null, activity: null };
   // 排队件被挡：第一次看到这个 blocked 的时间，换了原因就从头算。
   let blockedSince = { value: '', at: 0 };
+  // 这件活上次看到失败了几条：第一次看到只记基线，之后每多一条就当场回来带原因。
+  let failuresSeen = null;
   for (;;) {
+    // 外面已经不用再等了（一批里别的件先有了结果）：当场收手，别再挂一拍。
+    if (typeof shouldStop === 'function' && shouldStop()) {
+      return snapshot(
+        'stopped',
+        taskId,
+        last,
+        last.task === null ? '' : String(last.task.status ?? ''),
+        now() - startedAt,
+      );
+    }
     let reply = null;
     try {
       reply = await sendCommand({
@@ -309,6 +365,24 @@ export async function pollTask({
           return snapshot('missing', taskId, last, '', now() - startedAt);
         }
       } else {
+        // 成员起不来、会话崩、换人：失败比开始等的时候多了，当场回来，带上新增的原因，
+        // 不用等到这件真交回或租约到期。
+        const failures = Array.isArray(task.failures) ? task.failures : [];
+        if (failuresSeen === null) {
+          failuresSeen = failures.length;
+        } else if (failures.length > failuresSeen) {
+          const added = failures.slice(failuresSeen);
+          return snapshot(
+            'member_failed',
+            taskId,
+            last,
+            String(task.status ?? ''),
+            now() - startedAt,
+            {
+              failures: added,
+            },
+          );
+        }
         const status = String(task.status ?? '');
         if (stopStatuses.includes(status)) {
           return snapshot('settled', taskId, last, status, now() - startedAt);
@@ -407,6 +481,20 @@ export function describeWait(result) {
     result.activity === null
       ? '最近动静：没有记录'
       : `最近动静：${clockText(result.activity.at)} ${result.activity.text}`;
+  // 成员那边出了事（起不来、会话崩、换人），失败条数比开始等的时候多了：把新记的几条摊开说。
+  if (kind === 'member_failed') {
+    const added = Array.isArray(result.failures) ? result.failures : [];
+    return (
+      [
+        `任务 ${taskId} 派活出错，不用再等`,
+        `标题：${title}`,
+        `新记的失败：${added.length} 条`,
+        ...added.map((item) => `- ${failureLineOf(item)}`),
+        `状态：${status}（${label}）`,
+        activityLine,
+      ].join('\n') + '\n'
+    );
+  }
   if (kind === 'settled') {
     const returned = ['accepted', 'completed', 'done', 'submitted'].includes(status);
     if (returned) {
@@ -502,6 +590,10 @@ export async function waitForTask({
   if (result.kind === 'failed') {
     return { code: 1, output: resultText(taskId, null, result.failure, result.center, false) };
   }
+  // 成员那边多记了一条失败：命令行这边也当场收手，退出码和真失败一样，带上新的原因。
+  if (result.kind === 'member_failed') {
+    return { code: 1, output: describeWait(result) };
+  }
   // 可能卡住、超时都用同一份文案：带上状态和挡着的原因，命令行这边也别只说一句「还没交回」。
   if (result.kind === 'quiet' || result.kind === 'timeout') {
     return { code: 2, output: describeWait(result) };
@@ -509,16 +601,28 @@ export async function waitForTask({
   return { code: 2, output: '还没交回\n' };
 }
 
-/** 命令行入口；返回的就是进程退出码：0 交回，1 失败，2 超时或参数错。 */
+/**
+ * 命令行入口；返回的就是进程退出码：0 交回，1 失败，2 超时或参数错。
+ * 加 --batch 一批一起等，退出码见 batch-wait.mjs（0 全交回、1 失败到最终或重派不了、2 到上限、3 要拍板）。
+ */
 export async function run(argv = process.argv.slice(2)) {
   let args;
   try {
     args = parseArgs(argv);
   } catch (error) {
     process.stderr.write(
-      `${error instanceof Error ? error.message : String(error)}\n用法：node plugins/dispatch/mcp/wait.mjs <taskId> [--timeout-min 90] [--every-sec 20]\n`,
+      `${error instanceof Error ? error.message : String(error)}\n用法：node plugins/dispatch/mcp/wait.mjs <taskId> [--timeout-min 90] [--every-sec 20]\n      node plugins/dispatch/mcp/wait.mjs --batch <taskId...> [--timeout-min 90] [--every-sec 20]\n`,
     );
     return 2;
+  }
+  // 一批一起等走单独那份：一条管道、一条推送订阅，判定照样复用 pollTask。
+  if (args.batch !== undefined) {
+    const { runBatch } = await import('./batch-wait.mjs');
+    return await runBatch({
+      taskIds: args.batch,
+      timeoutMs: args.timeoutMs,
+      everyMs: args.everyMs,
+    });
   }
   let bridge = null;
   const sendCommand = async (command) => {
