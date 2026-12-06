@@ -536,13 +536,13 @@ export default async function apply(ctx, resources) {
       ...record,
       chatDefaultTarget: chatDefaultTarget(),
     });
-    if (sent === null) {
+    if (sent === null || (typeof sent.error === 'string' && sent.error !== '')) {
       emitGroupsState({
         type: GROUPS_STATE_EVENT,
         pluginId: PLUGIN_ID,
         state: {
           ...view(str(record['sessionId'], fallbackSessionId)),
-          sendError: '没有可发的内容，或这个群里还没有成员',
+          sendError: sent === null ? '没有可发的内容，或这个群里还没有成员' : sent.error,
         },
       });
       return '';
@@ -1113,7 +1113,7 @@ export default async function apply(ctx, resources) {
         memberIds: [item.memberId],
         replyTo: { approvalId: str(record['approvalId']), title },
       });
-      if (sent === null) {
+      if (sent === null || (typeof sent.error === 'string' && sent.error !== '')) {
         return;
       }
       void promptMembers(

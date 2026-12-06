@@ -358,19 +358,34 @@ export function recipientsFor(state, input) {
     Array.isArray(state.availableMembers) ? state.availableMembers : [],
   );
   const parsed = resolveMentions(text, mergedMembers(roster, registered));
+  const unresolved = parsed.unresolved ?? [];
   if (parsed.memberIds.length > 0) {
     const byId = new Map(registered.map((member) => [member.id, member]));
     const joining = parsed.memberIds
       .map((id) => byId.get(id))
       .filter((member) => member !== undefined);
     joinGroup(group, joining);
-    return parsed;
+    // 只留当前在册成员：群里名册里有、且没下线的才发；注册表里已下线的不再发。
+    const inGroup =
+      group === null
+        ? null
+        : new Set([
+            ...(Array.isArray(group.members) ? group.members : []),
+            ...(Array.isArray(group.roster) ? group.roster.map((member) => member.id) : []),
+          ]);
+    return {
+      memberIds: parsed.memberIds.filter(
+        (id) => (inGroup === null || inGroup.has(id)) && byId.get(id)?.status !== 'offline',
+      ),
+      text: parsed.text,
+      unresolved,
+    };
   }
   const explicit = Array.isArray(record['memberIds'])
     ? record['memberIds'].filter((item) => typeof item === 'string' && item !== '')
     : [];
   if (explicit.length > 0) {
-    return { memberIds: [...new Set(explicit)], text: parsed.text };
+    return { memberIds: [...new Set(explicit)], text: parsed.text, unresolved };
   }
   // 没点名、也没指定成员：把分工规则里的默认成员当成点名，照点名的做法拉进群。
   const target = str(record['chatDefaultTarget']);
@@ -382,7 +397,7 @@ export function recipientsFor(state, input) {
     // 默认成员不在岗才往下退，不硬拉不认识或已离线的人。
     if (joining.length > 0) {
       joinGroup(group, joining);
-      return { memberIds: joining.map((member) => member.id), text: parsed.text };
+      return { memberIds: joining.map((member) => member.id), text: parsed.text, unresolved };
     }
   }
   const last = findLast(
@@ -391,9 +406,9 @@ export function recipientsFor(state, input) {
       item.sessionId === sessionId && REPLY_ROLES.has(item.role) && item.memberId !== 'user',
   );
   if (last !== null) {
-    return { memberIds: [last.memberId], text: parsed.text };
+    return { memberIds: [last.memberId], text: parsed.text, unresolved };
   }
-  return { memberIds: roster.length > 0 ? [roster[0].id] : [], text: parsed.text };
+  return { memberIds: roster.length > 0 ? [roster[0].id] : [], text: parsed.text, unresolved };
 }
 
 /**
@@ -415,6 +430,10 @@ export function sendMessage(state, input, now = Date.now()) {
     memberIds: record['memberIds'],
     chatDefaultTarget: record['chatDefaultTarget'],
   });
+  // 认不出的点名当场退回，不记这条、也不悄悄改派给默认成员。
+  if (recipients.unresolved !== undefined && recipients.unresolved.length > 0) {
+    return { error: '认不出 ' + recipients.unresolved.join('、') };
+  }
   if (recipients.memberIds.length === 0 || recipients.text === '') {
     return null;
   }

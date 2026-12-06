@@ -28,10 +28,13 @@ export function finishMemberTurn(
 export function recipientsFor(
   state: GroupState,
   input?: unknown,
-): { memberIds: string[]; text: string };
+): { memberIds: string[]; text: string; unresolved: string[] };
 export function sendMessage(
   state: GroupState,
   input?: unknown,
   now?: number,
-): { session: SessionRecord; message: TimelineItem; memberIds: string[]; text: string } | null;
+):
+  | { session: SessionRecord; message: TimelineItem; memberIds: string[]; text: string }
+  | { error: string }
+  | null;
 export function approvalItem(state: GroupState, approvalId: unknown): TimelineItem | null;

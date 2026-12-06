@@ -9,6 +9,7 @@ export interface GroupRosterMember {
 export interface MentionResult {
   readonly memberIds: string[];
   readonly text: string;
+  readonly unresolved: string[];
 }
 
 export function normalizeMemberStatus(value: unknown): string;

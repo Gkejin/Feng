@@ -130,7 +130,7 @@ describe('O2 时间线归并', () => {
     const finished = finishMemberTurn(state, { conversationId: 'c1', memberId: 'claude' });
     expect(finished.items.map((item) => item.streaming)).toEqual([false]);
     expect(runningMembers(state, 'c1')).toEqual([]);
-    expect(sent?.text).toBe('在吗');
+    expect((sent as { text: string } | null)?.text).toBe('在吗');
   });
 });
 
@@ -163,8 +163,8 @@ describe('O2 发给谁', () => {
       { id: 'feng', label: '风' },
     ];
     const sent = sendMessage(state, { sessionId: 'c1', text: '@Marvis 在吗' });
-    expect(sent?.memberIds).toEqual(['marvis']);
-    expect(sent?.text).toBe('在吗');
+    expect((sent as { memberIds: string[] } | null)?.memberIds).toEqual(['marvis']);
+    expect((sent as { text: string } | null)?.text).toBe('在吗');
     expect(state.groups[0]?.members).toContain('marvis');
     expect(state.groups[0]?.roster).toEqual(
       expect.arrayContaining([expect.objectContaining({ id: 'marvis', label: 'Marvis' })]),
@@ -181,14 +181,20 @@ describe('O2 发给谁', () => {
     });
     expect(parsed.text).toBe('@路人 在吗');
     expect(parsed.memberIds).not.toContain('路人');
+    expect(parsed.unresolved).toEqual(['@路人']);
     expect(state.groups[0]?.members).toEqual(['claude', 'codex']);
   });
 
   it('没有会话就按第一句新开；群里没有成员时什么都不建', () => {
     const state = seeded();
     const sent = sendMessage(state, { groupId: 'g', text: '帮我整理一下下周的安排' });
-    expect(sent?.session.title).toBe('帮我整理一下下周的安排');
-    expect(sent?.message).toMatchObject({ role: 'user', memberId: 'user' });
+    expect((sent as { session: { title: string } } | null)?.session.title).toBe(
+      '帮我整理一下下周的安排',
+    );
+    expect((sent as { message: unknown } | null)?.message).toMatchObject({
+      role: 'user',
+      memberId: 'user',
+    });
     createGroup(state, { id: 'empty', name: '空群' });
     const before = state.sessions.length;
     expect(sendMessage(state, { groupId: 'empty', text: '有人吗' })).toBeNull();

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 const { createGroup, createGroupState, createSession } =
   await import('../../plugins/groups/state.mjs');
-const { applyMemberUpdate, recipientsFor } = await import('../../plugins/groups/timeline.mjs');
+const { applyMemberUpdate, recipientsFor, sendMessage } =
+  await import('../../plugins/groups/timeline.mjs');
 const groupsServer = (await import('../../plugins/groups/server/index.mjs')) as unknown as {
   default: (ctx: unknown, resources: Record<string, unknown>) => Promise<void>;
 };
@@ -146,6 +147,19 @@ describe('没点名时按派活配置的默认成员派活', () => {
       chatDefaultTarget: 'feng',
     });
     expect(got.memberIds).toEqual(['claude']);
+  });
+
+  it('认不出的点名当场退回，不悄悄发给默认成员', () => {
+    const state = seeded([{ id: 'feng', label: '风' }]);
+    const before = state.messages.length;
+    const sent = sendMessage(state, {
+      sessionId: 'c1',
+      groupId: 'g',
+      text: '@陌生人 看看',
+      chatDefaultTarget: 'feng',
+    });
+    expect(sent).toEqual({ error: '认不出 @陌生人' });
+    expect(state.messages).toHaveLength(before);
   });
 
   it('分工规则改了，下一条就按新值发', async () => {
