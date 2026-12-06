@@ -72,6 +72,18 @@ describe('设置项 schema', () => {
     }
   });
 
+  it('带白名单的数组设置逐项查，不认的值写不进去', () => {
+    expect(definitionOf('memory.syncClients')).toMatchObject({
+      key: 'memory.syncClients',
+      kind: 'stringArray',
+      allowed: ['claude', 'codex', 'feng'],
+    });
+    const rejected = validateSettingValue('memory.syncClients', ['evil']);
+    expect(rejected.ok).toBe(false);
+    expect(rejected.message).toContain('evil');
+    expect(validateSettingValue('memory.syncClients', ['claude', 'feng']).ok).toBe(true);
+  });
+
   it('备份档位默认每周，只认每小时、每天、每周三档', () => {
     const definition = definitionOf(BACKUP_SCHEDULE_SETTING_KEY);
 

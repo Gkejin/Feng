@@ -719,6 +719,18 @@ export function validateSettingValue(key: string, value: unknown): SettingVerdic
     ) {
       return { ok: false, message: `${key} 要填文字编号数组` };
     }
+    // 带白名单的数组设置逐项查：认不出的那一项直接点名，整条值不收。
+    const allowed = definition.allowed;
+    const items: readonly unknown[] = value;
+    if (allowed !== undefined && allowed.length > 0) {
+      const rejected = items.find((item) => typeof item === 'string' && !allowed.includes(item));
+      if (typeof rejected === 'string') {
+        return {
+          ok: false,
+          message: `${key} 不认 ${rejected}，只能填 ${allowed.join('、')}`,
+        };
+      }
+    }
     if (
       definition.key === DISABLED_PLUGINS_SETTING_KEY &&
       value.some((item) => typeof item === 'string' && PROTECTED_PLUGIN_IDS.includes(item))
