@@ -14,14 +14,15 @@ import {
 import { createScheduleTable } from '../schedules.mjs';
 
 const PLUGIN_ID = 'schedule';
-// 定时/补跑派活后，要等任务清单回一帧含该任务的状态才算被接收；没回就不记 lastRun，下次照样补。
+// 定时/补跑派活后先记「已派未确认」，等任务清单回一帧含该任务的状态；
+// 等不到确认就按计划时刻记成已派、发提醒，不再重派同一件。
 const BOARD_ACK_TIMEOUT_MS = 15_000;
 const BOARD_ACK_MAX_PENDING = 64;
 // 节拍按下一次到点算，不再 30 秒轮询：挂起一支递归 setTimeout，
 // 间隔取「离最近一条到点还有多少毫秒」和 60 秒里小的那个；没有条目、全部暂停时 60 秒。
 const SCHEDULE_TICK_MAX_MS = 60_000;
-// 已经到点却没派成的（成员忙、任务清单没回确认）会一直停在 overdue，
-// 按 0 毫秒重排会原地打转，这种情况回落到 30 秒节拍重试。
+// 已经到点却没派成的（成员忙）会一直停在 overdue，
+// 按 0 毫秒重排会原地打转，这种情况回落到 30 秒节拍重试；有未确认的派活则等到超时时刻再醒。
 const SCHEDULE_TICK_RETRY_MS = 30_000;
 // 电脑连着醒来两次只补一次。
 const CATCH_UP_THROTTLE_MS = 30_000;
@@ -58,7 +59,7 @@ export default async function apply(ctx, resources) {
   let lastCatchUpAt = null;
   /** 已经为哪一次派活提醒过「等成员空闲」：同一时刻只提醒一次。 */
   const deferredNotices = new Map();
-  /** 派出去还没被任务清单接收的：超时没回就当没被接收，这次不记 lastRun。 */
+  /** 派出即登记的「已派未确认」：确认或超时都按计划时刻记账，期间不再重派。 */
   const awaitingBoardAck = new Map();
   let scheduleTable;
 
@@ -210,12 +211,42 @@ export default async function apply(ctx, resources) {
     }
   }
 
-  /** 任务清单回帧时结账：含该任务就记 lastRun，超时仍没有就当没被接收、这次不记。 */
-  function settleBoardAcks(tasks) {
+  function hasPendingAck(entryId) {
+    for (const ack of awaitingBoardAck.values()) {
+      if (ack.entryId === entryId) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** 超时没回确认：按计划时刻记成已派、发提醒，不再重派。 */
+  function settleExpiredBoardAcks() {
     if (awaitingBoardAck.size === 0) {
       return { recorded: false };
     }
     const now = Date.now();
+    let recorded = false;
+    for (const [taskId, ack] of [...awaitingBoardAck]) {
+      if (now < ack.deadline) {
+        continue;
+      }
+      awaitingBoardAck.delete(taskId);
+      scheduleTable.markRun(ack.entryId, ack.at);
+      emitNotice(
+        'schedule_error',
+        `调度条目「${ack.entryId}」派活后任务中心没回状态，已按计划时刻记账，不再重派`,
+      );
+      recorded = true;
+    }
+    return { recorded };
+  }
+
+  /** 任务清单回帧时结账：含该任务就按计划时刻记 lastRun；没回的超时后也按计划时刻记账，不重派。 */
+  function settleBoardAcks(tasks) {
+    if (awaitingBoardAck.size === 0) {
+      return { recorded: false };
+    }
     const taskIds = new Set();
     for (const task of tasks) {
       if (isRecord(task)) {
@@ -231,17 +262,9 @@ export default async function apply(ctx, resources) {
         scheduleTable.markRun(ack.entryId, ack.at);
         awaitingBoardAck.delete(taskId);
         recorded = true;
-        continue;
-      }
-      if (now >= ack.deadline) {
-        awaitingBoardAck.delete(taskId);
-        emitNotice(
-          'schedule_error',
-          `调度条目「${ack.entryId}」派活后任务中心没回状态，这次不记运行时间，下次照样补`,
-        );
       }
     }
-    return { recorded };
+    return { recorded: settleExpiredBoardAcks().recorded || recorded };
   }
 
   async function dispatchScheduledEntry(entry, at) {
@@ -301,7 +324,8 @@ export default async function apply(ctx, resources) {
     const now = new Date();
     const missed = scheduleTable.missedOnStartup(now);
     for (const missedRun of missed) {
-      await dispatchScheduledEntry(missedRun.entry, now);
+      // 计划时刻决定 taskId 和记账时刻，不能用派活当时的 now。
+      await dispatchScheduledEntry(missedRun.entry, new Date(missedRun.missedAt));
     }
     await saveSchedules(service);
     // 补跑挪了锚点，下一次到点变了，重排一次。
@@ -310,22 +334,27 @@ export default async function apply(ctx, resources) {
 
   async function runScheduledDispatch() {
     if (stopping) return;
-    if (dispatchPaused()) {
-      return;
-    }
     const service = storeService();
     if (service === null || typeof service.list !== 'function') {
       return;
     }
-    const now = new Date();
-    const due = scheduleTable.due(now);
-    if (due.length === 0) {
-      return;
+    // 没等来确认的也结账：按计划时刻记成已派，后面就不会再算 due。
+    let changed = settleExpiredBoardAcks().recorded;
+    if (!dispatchPaused()) {
+      const now = new Date();
+      for (const entry of scheduleTable.due(now)) {
+        // 已派出、还在等确认的条目直接跳过，不重复派同一件。
+        if (hasPendingAck(entry.id)) {
+          continue;
+        }
+        const plannedAt = Date.parse(str(entry['nextRun']));
+        await dispatchScheduledEntry(entry, Number.isFinite(plannedAt) ? new Date(plannedAt) : now);
+        changed = true;
+      }
     }
-    for (const entry of due) {
-      await dispatchScheduledEntry(entry, now);
+    if (changed) {
+      await saveSchedules(service);
     }
-    await saveSchedules(service);
   }
 
   /** 离最近一条到点还有多少毫秒；下一次到点用 scheduleTable 现有的 nextRun，不另算一套。 */
@@ -337,6 +366,10 @@ export default async function apply(ctx, resources) {
       const at = Date.parse(view.nextRun);
       if (!Number.isFinite(at)) continue;
       earliest = earliest === null ? at : Math.min(earliest, at);
+    }
+    // 有未确认的派活就等到它的超时时刻再醒，不用每 30 秒空转；超时会按计划时刻记账。
+    for (const ack of awaitingBoardAck.values()) {
+      earliest = earliest === null ? ack.deadline : Math.min(earliest, ack.deadline);
     }
     if (earliest === null) return SCHEDULE_TICK_MAX_MS;
     const delta = earliest - now;
