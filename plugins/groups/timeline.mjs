@@ -224,7 +224,9 @@ export function applyMemberUpdate(state, input, now = Date.now()) {
       state,
       (item) => item.sessionId === sessionId && item.memberId === memberId,
     );
-    if (last !== null && last.role === kind && last.round === round && last.streaming === true) {
+    // 同轮的分片按轮次并，不看 streaming：重启后读回的半截消息 streaming 已是 false，
+    // 靠这个标记会并不上，同轮续写就会裂成两条半截消息。
+    if (last !== null && last.role === kind && last.round === round) {
       last.text += text;
       touch(state, last, now);
       return last;

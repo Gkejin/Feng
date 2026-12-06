@@ -3,6 +3,7 @@ import type { GroupState, MessageRecord, SessionRecord } from './state.d.mts';
 /** 时间线条目：在消息记录上多出轮次、是否还在长、改动时间和结构化细节。 */
 export interface TimelineItem extends MessageRecord {
   round?: number;
+  /** 这一轮还在长；同轮分片合并只看轮次，不看这个标记——重启读回的半截消息它一律是 false。 */
   streaming?: boolean;
   updatedAt?: number;
   detail?: Record<string, unknown>;

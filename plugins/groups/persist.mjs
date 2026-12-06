@@ -359,10 +359,18 @@ export function createGroupsPersistence(store) {
     }
   }
 
+  /** 推群状态前要写的三样：结构、还没写过的消息、别的状态。 */
+  function syncAll(state) {
+    syncStructure(state);
+    syncNewMessages(state);
+    syncExtras(state);
+  }
+
   return {
     /**
-     * 装好时调一次：库里的群、会话、消息、别的状态放回内存。还在长的回复一律当已经说完，
-     * 还在等你批的签条一律当已失效（成员那一轮跟着应用一起断了）。
+     * 装好时调一次：库里的群、会话、消息、别的状态放回内存。还在长的回复一律当已经说完
+     * （库里的在长标记也一并改写成已说完），还在等你批的签条一律当已失效（成员那一轮跟着应用一起断了），
+     * 改过的立刻同步写回库里。
      */
     restore(state) {
       const snapshot = store.load();
@@ -395,6 +403,11 @@ export function createGroupsPersistence(store) {
           streaming: false,
         });
         settled.add(record.id);
+        // 库里还挂着在长的半截消息：内存当已说完，不记「写过」，
+        // 让恢复后的第一次同步把它按已说完改写进库。
+        if (record.extra?.streaming === true) {
+          settled.delete(record.id);
+        }
       }
       for (const group of state.groups) {
         written.set(`group:${group.id}`, JSON.stringify(groupRecord(group)));
@@ -413,12 +426,12 @@ export function createGroupsPersistence(store) {
       if (state.activeGroupId === '') {
         state.activeGroupId = latestGroupId(state);
       }
+      // 恢复时改过的状态（过期的签条、半截消息的定稿）立刻落盘，别等下一次推送才写。
+      syncAll(state);
     },
     /** 推群状态前：变了的群和会话、还没写过的消息、别的状态写进去。 */
     sync(state) {
-      syncStructure(state);
-      syncNewMessages(state);
-      syncExtras(state);
+      syncAll(state);
     },
     /** 推时间线前：这次动到的条目（回复变长、工具调用更新、定稿）再写一遍。 */
     saveItems(state, items) {
