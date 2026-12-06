@@ -94,10 +94,11 @@ function setup(
           started.filter((item) => item.config['memberId'] === memberId).length +
           closed.length,
     newSessionId: (memberId: string, taskId: string) => `${taskId}-${memberId}-${started.length}`,
-    prepareWorkspace: (task: { id: string }) =>
+    // 新接法：按任务编号调，编号直接用来拼副本路径。
+    prepareWorkspace: (taskId: string) =>
       Promise.resolve({
-        cwd: `D:/副本/${task.id}`,
-        worktreePath: `D:/副本/${task.id}`,
+        cwd: `D:/副本/${taskId}`,
+        worktreePath: `D:/副本/${taskId}`,
         baseCommit: 'base-1',
       }),
     removeWorktree: (task: { id: string }) => {
