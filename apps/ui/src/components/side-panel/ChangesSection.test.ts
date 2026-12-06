@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WorktreeUndoItem } from '@feng/contracts';
-import { visibleChanges } from './ChangesSection';
+import { visibleChanges, worktreesLoaded } from './ChangesSection';
 
 // 撤回清单里也留着已合并、已撤销、已失效和明确不可撤回的条目；右栏只列这次还能撤的改动。
 function undo(
@@ -54,5 +54,21 @@ describe('右栏更改组：能撤回的改动', () => {
   it('没有能撤回的改动时是空数组', () => {
     expect(visibleChanges([])).toEqual([]);
     expect(visibleChanges([undo('merged', 1, { state: 'merged' })])).toEqual([]);
+  });
+});
+
+// 工作副本插件不跟启动一起加载：它没到位时右栏不去读撤回记录，否则基座回 PLUGIN_NOT_LOADED、
+// 后台每次启动都记一条命令失败。这里只验「什么时候算到位」，发命令由组件照这个结果决定。
+describe('右栏更改组：工作副本插件到位了才读撤回记录', () => {
+  it('清单还没到、清单里没有它、插件关着时都不读', () => {
+    expect(worktreesLoaded(null)).toBe(false);
+    expect(worktreesLoaded(undefined)).toBe(false);
+    expect(worktreesLoaded(new Set())).toBe(false);
+    expect(worktreesLoaded(new Set(['dispatch', 'chat', 'approvals']))).toBe(false);
+  });
+
+  it('工作副本插件加载完了就读一次现状', () => {
+    expect(worktreesLoaded(new Set(['worktrees']))).toBe(true);
+    expect(worktreesLoaded(new Set(['dispatch', 'worktrees']))).toBe(true);
   });
 });

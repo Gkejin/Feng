@@ -1,10 +1,22 @@
 import { useEffect, useState } from 'react';
 import { parseWorktreesStateEvent, type WorktreeUndoItem } from '@feng/contracts';
-import { useRuntime } from '../../host/react';
+import { useRuntime, useRuntimeState } from '../../host/react';
 import './side-panel.css';
 
 /** 右栏只列最近几条，全部的在撤回中心里看。 */
 export const CHANGES_SHOWN = 8;
+
+/** 改动记录存在「工作副本」插件里，它不跟启动一起加载，界面得先看它到没到位。 */
+const WORKTREES_PLUGIN_ID = 'worktrees';
+
+/**
+ * 工作副本插件加载完了才去读撤回记录：没加载时这条命令没人接，
+ * 基座只能回 PLUGIN_NOT_LOADED，后台每次启动都记一条「命令失败」的噪声。
+ * 基座还没报上装着哪些插件时（清单是 null）也当作没加载，先不发。
+ */
+export function worktreesLoaded(loaded: ReadonlySet<string> | null | undefined): boolean {
+  return loaded?.has(WORKTREES_PLUGIN_ID) === true;
+}
 
 /** 还能撤回的改动，新的在前；已合并、已撤销、失效的和标明不可撤回的不算「这次的改动」。 */
 export function visibleChanges(items: readonly WorktreeUndoItem[]): WorktreeUndoItem[] {
@@ -36,16 +48,22 @@ export function ChangesSection() {
   const runtime = useRuntime();
   const [items, setItems] = useState<readonly WorktreeUndoItem[]>([]);
   const [notice, setNotice] = useState('');
+  const ready = useRuntimeState((state) => worktreesLoaded(state.backendPlugins));
 
   useEffect(() => {
     const off = window.fengApp.onPluginEvent((event) => {
       const parsed = parseWorktreesStateEvent(event);
       if (parsed?.state.undoHistory !== undefined) setItems(parsed.state.undoHistory);
     });
-    // 读一次现状；读不到就保持空状态，不在右栏报错，撤回中心里有重试
-    void window.fengApp.worktreesCommand({ op: 'undoHistory' }).catch(() => undefined);
     return off;
   }, []);
+
+  // 插件到位后读一次现状；读不到就保持空状态，不在右栏报错，撤回中心里有重试。
+  // 没到位就等它加载（装上了基座会重报清单，这里跟着再跑一遍），不在启动时盲发命令。
+  useEffect(() => {
+    if (!ready) return;
+    void window.fengApp.worktreesCommand({ op: 'undoHistory' }).catch(() => undefined);
+  }, [ready]);
 
   const changes = visibleChanges(items);
   // 撤回中心是能单独关的插件：关着时命令没人接，右栏只说一句，不报错也不弹窗。
