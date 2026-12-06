@@ -74,6 +74,7 @@ import { createMirror } from './mirror.mjs';
 import { createNotices } from './notices.mjs';
 import { cardWithRules } from './rules-card.mjs';
 import { createSessions } from './sessions.mjs';
+import { createShutdownOrphans } from './shutdown-orphans.mjs';
 import { isRecord, str } from './util.mjs';
 
 export {
@@ -277,6 +278,8 @@ export default async function apply(ctx, resources) {
     /** 通知事件名和插件编号：通知块（server/notices.mjs）发 dispatch/notice 用，不另抄一份。 */
     DISPATCH_NOTICE_EVENT,
     PLUGIN_ID,
+    /** 回在跑会话数的事件名：关机块（server/shutdown-orphans.mjs）发它，不另抄一份。 */
+    SHUTDOWN_RUNNING_EVENT,
   };
   /** 从 resources 取毫秒数：没给、不是有限数或负数就照默认。 */
   function durationFromResources(key, fallback) {
@@ -307,6 +310,8 @@ export default async function apply(ctx, resources) {
   shared.emitNotice = shared.notices.emitNotice;
   // 中心提交跟踪、换人重派与启动失败兜底这一块在 server/center-followup.mjs。
   shared.centerFollowup = createCenterFollowup(shared);
+  // 关机准备与孤儿任务重排这一块在 server/shutdown-orphans.mjs。
+  shared.shutdownOrphans = createShutdownOrphans(shared);
   // 起来先对一次账：读回会话登记，认领还活着的成员会话，没进程的问成员判活。
   await shared.sessions.restore();
   const selfRelease = createSelfRelease({
@@ -502,67 +507,6 @@ export default async function apply(ctx, resources) {
     syncMemberQuotaWindows();
   }
 
-  /** 回给基座的在跑会话数：closed / idle 不算还占着成员。 */
-  function activeShutdownSessionCount() {
-    return state.runningSessions.filter(
-      (session) => session.status !== 'closed' && session.status !== 'idle',
-    ).length;
-  }
-
-  function reportShutdownRunning(requestId) {
-    const payload = {
-      pluginId: 'dispatch',
-      count: activeShutdownSessionCount(),
-      ...(typeof requestId === 'string' && requestId !== '' ? { requestId } : {}),
-    };
-    if (typeof process !== 'undefined' && typeof process.emit === 'function') {
-      process.emit(SHUTDOWN_RUNNING_EVENT, payload);
-    }
-    if (typeof ctx.emit === 'function') ctx.emit(SHUTDOWN_RUNNING_EVENT, payload);
-  }
-
-  function beginShutdownPrepare(payload) {
-    const requestId = isRecord(payload) ? str(payload['requestId']) : '';
-    if (!stoppingForShutdown) {
-      stoppingForShutdown = true;
-      emitState();
-    }
-    reportShutdownRunning(requestId);
-  }
-
-  /**
-   * 风重启后对账：任务中心里在做、却对不上现有会话的任务（派活程序领的），放回队里重派，不算谁失败。
-   * 主助手自己标在做的（claim.bySelf 为 true）没有成员会话，不在此列，留着不动。
-   * 写法照任务中心派活那边（center-dispatch.mjs 的 requeueOrphans）。
-   */
-  function requeueOrphanedCenterTasks() {
-    const center = centerOf();
-    if (center === null || typeof center['view'] !== 'function') return;
-    if (typeof center['requeue'] !== 'function') return;
-    let view;
-    try {
-      view = center['view']();
-    } catch {
-      return;
-    }
-    const tasks = Array.isArray(view?.tasks) ? view.tasks : [];
-    for (const task of tasks) {
-      if (!isRecord(task) || task['status'] !== 'claimed') continue;
-      const claim = isRecord(task['claim']) ? task['claim'] : {};
-      // 主助手自己标在做的没有成员会话，不算孤儿。
-      if (claim['bySelf'] === true) continue;
-      if (shared.sessions.isSessionAlive(str(claim['sessionId']))) continue;
-      try {
-        center['requeue'](shared.DISPATCHER_ACTOR, {
-          taskId: str(task['id']),
-          reason: '风重启，原会话没了，放回队里',
-        });
-      } catch {
-        // 这一件刚好被改掉了：跳过，别拦着其余的。
-      }
-    }
-  }
-
   const settings = ctx['settings:service'];
   // 每次用时再取：注册表插件热重载后拿到的是新登记的那份。
   const registry = () => ctx[MEMBER_REGISTRY_SERVICE] ?? null;
@@ -668,10 +612,6 @@ export default async function apply(ctx, resources) {
   // 定时任务插件到点经这个口子派活；宿主可以换一份实现（测试和离线补写用）。
   const scheduledDispatchTask =
     typeof resources?.dispatchTask === 'function' ? resources.dispatchTask : null;
-  /** 风重启后对账只做一次：拿到任务中心状态后，把对不上会话的在做任务放回队里。 */
-  let orphanRequeueStarted = false;
-  /** 收到准备关停就一直保持收手：不领新活、不起新会话，手上这轮照跑完。 */
-  let stoppingForShutdown = false;
   let lastReadOnlySnapshot = '';
   const queuedTaskTitles = new Map();
   let readOnlyStartedAt = null;
@@ -1311,7 +1251,7 @@ export default async function apply(ctx, resources) {
 
   /** 一个会话关闭后，把这家被挡下的任务按原顺序补派出去。 */
   async function drainDeferred(memberId) {
-    if (stoppingForShutdown) return;
+    if (shared.shutdownOrphans.isStoppingForShutdown()) return;
     for (const [taskId, deferred] of [...state.deferredDispatches]) {
       if (deferred.config.memberId !== memberId) {
         continue;
@@ -1631,7 +1571,7 @@ export default async function apply(ctx, resources) {
   }
 
   async function startAndPrompt(config, prompt) {
-    if (stoppingForShutdown) return;
+    if (shared.shutdownOrphans.isStoppingForShutdown()) return;
     // 发卡前核一遍挂中心的那件：字段不齐不发卡，也不塞一张范围为空的卡给成员。
     const cardFieldProblem = centerCardFieldProblemOf(config);
     if (cardFieldProblem !== '') {
@@ -1896,7 +1836,7 @@ export default async function apply(ctx, resources) {
   }
 
   async function dispatchTask(payload) {
-    if (stoppingForShutdown) return;
+    if (shared.shutdownOrphans.isStoppingForShutdown()) return;
     const record = isRecord(payload) ? payload : {};
     // 标题是占位词或空白就不入队：旧任务队列里那几条「x」「test」是这么来的（docs/诊断/右栏执行中排队任务中心数据乱与不刷新.md）。
     const titleProblem = titleProblemOf(record['title']);
@@ -2131,7 +2071,7 @@ export default async function apply(ctx, resources) {
   }
 
   async function dualDispatch(payload) {
-    if (stoppingForShutdown) return;
+    if (shared.shutdownOrphans.isStoppingForShutdown()) return;
     const record = isRecord(payload) ? payload : {};
     const taskId = str(record['taskId'], `dual-${Date.now()}`);
     const requested = Array.isArray(record['memberIds'])
@@ -2697,7 +2637,7 @@ export default async function apply(ctx, resources) {
     void drainDeferred(memberId);
   }
   const runCenter = (job) => {
-    if (stoppingForShutdown) return;
+    if (shared.shutdownOrphans.isStoppingForShutdown()) return;
     void Promise.resolve()
       .then(job)
       .catch((error) => {
@@ -2727,14 +2667,14 @@ export default async function apply(ctx, resources) {
     sessionScan.handle = null;
   }
   function armSessionScan() {
-    if (stoppingForShutdown || !hasLiveSessions()) {
+    if (shared.shutdownOrphans.isStoppingForShutdown() || !hasLiveSessions()) {
       clearSessionScan();
       return;
     }
     if (sessionScan.handle !== null) return;
     const run = () => {
       sessionScan.handle = null;
-      if (stoppingForShutdown) return;
+      if (shared.shutdownOrphans.isStoppingForShutdown()) return;
       shared.sessions.probeSilentSessions();
       shared.sessions.reconcileSessions();
       shared.mirror.syncCenterMirrors();
@@ -2752,8 +2692,11 @@ export default async function apply(ctx, resources) {
   ctx.effect(() => {
     // 起来先查一次连接器入口：连接器插件排在前面起来时，第一次派活就带得上 Gemini。
     void refreshGeminiEntry();
-    const stopShutdownPrepare = ctx.on(SHUTDOWN_PREPARE_EVENT, beginShutdownPrepare);
-    liveShutdownPrepareHandlers.add(beginShutdownPrepare);
+    const stopShutdownPrepare = ctx.on(
+      SHUTDOWN_PREPARE_EVENT,
+      shared.shutdownOrphans.beginShutdownPrepare,
+    );
+    liveShutdownPrepareHandlers.add(shared.shutdownOrphans.beginShutdownPrepare);
     const stopCommand = ctx.on(DISPATCH_COMMAND_EVENT, (payload) => {
       // 把这一条命令的处理结果交回去（ok / error）：哪件没派成、为什么，调用方和测试要看得出；
       // 出错照旧只发提示，不把拒绝抛给宿主。
@@ -2978,10 +2921,7 @@ export default async function apply(ctx, resources) {
           reportStall();
         });
         // 风重启后第一次拿到任务中心状态：把对不上会话的在做任务放回队里，只做一次。
-        if (!orphanRequeueStarted) {
-          orphanRequeueStarted = true;
-          requeueOrphanedCenterTasks();
-        }
+        shared.shutdownOrphans.requeueOrphanedCenterTasksOnce();
       }
       const tasks = Array.isArray(board['tasks']) ? board['tasks'] : [];
       for (const task of tasks) {
@@ -3166,7 +3106,7 @@ export default async function apply(ctx, resources) {
       stopShutdownPrepare?.();
       // 关掉再打开时 Magpie 可能已经起停过：探活结果不带着走，下次派活重新探。
       resetMagpieProbe();
-      liveShutdownPrepareHandlers.delete(beginShutdownPrepare);
+      liveShutdownPrepareHandlers.delete(shared.shutdownOrphans.beginShutdownPrepare);
       // 发话前打点的回帧监听还在等的，卸载时一并收掉。
       for (const settle of [...checkpointWatches]) settle();
       stopMemberUpdate?.();
