@@ -155,6 +155,15 @@
     post({ type: 'progress', id: id, step: step });
   }
 
+  /**
+   * 节点流水：只报到了哪一步、按哪个信号判的完成、正文多长，
+   * 连接器按天写进 风数据目录/缓存/日志/gemini-<日期>.log；
+   * 出了截断或卡住照它查是哪一步。不报提问和回答正文。
+   */
+  function trace(id, phase, detail) {
+    post({ type: 'trace', id: id, phase: phase, detail: detail || '' });
+  }
+
   function reset(id) {
     if (String(currentId) === String(id)) {
       busy = false;
@@ -164,6 +173,7 @@
   }
 
   function fail(id, reason) {
+    trace(id, '报错', '原因=' + reason);
     post({ type: 'error', id: id, reason: reason });
     reset(id);
   }
@@ -739,6 +749,15 @@
   }
 
   /** 页面给出的「这一轮生成结束」信号：完成标记或写完才出现的反馈/重新生成按钮。 */
+  /** 页面上最后一个可见回答的正文长度：流水只记长度，不记正文。 */
+  function latestAnswerLength() {
+    const list = Array.prototype.filter.call(
+      document.querySelectorAll(SELECTORS.response.join(',')),
+      isVisible,
+    );
+    return list.length ? answerText(list[list.length - 1]).length : 0;
+  }
+
   function answerComplete(container) {
     if (!container) return false;
     if (container.getAttribute('data-complete') === 'true') return true;
@@ -975,6 +994,7 @@
       if (answerStarted()) break;
       await sleep(200);
     }
+    trace(id, '开写', '正文长度=' + latestAnswerLength());
 
     progress(id, '等回答写完');
     let lastText = '';
@@ -982,7 +1002,11 @@
     let lastStopAt = 0;
     // 这一轮有没有见过停止按钮：没见过就不能拿「它早就不在」当写完的证据。
     let sawStop = false;
+    // 停止按钮消失的时刻（0 = 还没见过它消失）：只报第一次，流水里一条就够。
+    let stopGoneAt = 0;
     let completeHits = 0;
+    // 这一轮第一次见到完成标记：只报第一次。
+    let sawCompleteMark = false;
     let container = null;
     while (Date.now() < deadline) {
       if (!onGeminiPage()) {
@@ -1000,8 +1024,12 @@
       const text = container ? answerText(container) : '';
       const stopping = stopVisible();
       if (stopping) {
+        if (!sawStop) trace(id, '见停止按钮');
         sawStop = true;
         lastStopAt = Date.now();
+      } else if (sawStop && stopGoneAt === 0) {
+        stopGoneAt = Date.now();
+        trace(id, '停止按钮消失', '正文长度=' + text.length);
       }
       if (text && text !== lastText) {
         lastText = text;
@@ -1012,7 +1040,12 @@
       const stableFor = Date.now() - stableSince;
       const sinceStop = Date.now() - lastStopAt;
       // 页面信号优先：完成标记连看两轮、文本也静止了才认，别让工具栏抢在最后一节前面。
-      completeHits = fresh && !stopping && answerComplete(container) ? completeHits + 1 : 0;
+      const marked = fresh && !stopping && answerComplete(container);
+      completeHits = marked ? completeHits + 1 : 0;
+      if (marked && !sawCompleteMark) {
+        sawCompleteMark = true;
+        trace(id, '见完成标记', '正文长度=' + text.length);
+      }
       let finished = false;
       if (fresh && lastText && !stopping) {
         if (completeHits >= 2 && stableFor >= COMPLETE_STABLE_MS) {
@@ -1031,6 +1064,15 @@
         // 取回时再读一遍正文：完成标记可能比最后一节文字先到，别交回少一截的旧快照。
         const finalText = container ? answerText(container) : '';
         const outText = finalText.length >= lastText.length ? finalText : lastText;
+        const basis =
+          completeHits >= 2
+            ? '完成标记'
+            : deep
+              ? '深度研究文字稳定'
+              : sawStop
+                ? '停止按钮消失'
+                : '文字稳定兜底';
+        trace(id, '判完成', '依据=' + basis + ' 正文长度=' + outText.length);
         progress(id, '取回答');
         post({
           type: 'answer',

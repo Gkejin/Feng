@@ -1,6 +1,8 @@
 import { Buffer } from 'node:buffer';
 import { timingSafeEqual } from 'node:crypto';
+import { appendFileSync, mkdirSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { join, sep } from 'node:path';
 import process from 'node:process';
 import { URL } from 'node:url';
 import { WebSocketServer } from 'ws';
@@ -12,6 +14,8 @@ import {
   NOT_CONNECTED_ERROR,
   REJECT_CLOSE_CODE,
   SOURCE_EXTENSION_DIR,
+  dataFolderFromEnv,
+  findDataFolder,
   isSite,
   loadPairedExtension,
   saveAnswer,
@@ -72,12 +76,36 @@ function readFrame(data) {
   return null;
 }
 
+function pad(value) {
+  return String(value).padStart(2, '0');
+}
+
+/** 流水行首的时间戳：到毫秒，同一题里几个信号的先后一眼能看出来。 */
+function traceStamp(now) {
+  return (
+    now.getFullYear() +
+    '-' +
+    pad(now.getMonth() + 1) +
+    '-' +
+    pad(now.getDate()) +
+    ' ' +
+    pad(now.getHours()) +
+    ':' +
+    pad(now.getMinutes()) +
+    ':' +
+    pad(now.getSeconds()) +
+    '.' +
+    String(now.getMilliseconds()).padStart(3, '0')
+  );
+}
+
 export async function createBridge(options) {
   const {
     port,
     extensionDir,
     saveDir,
     stateDir: stateDirOption,
+    logDir: logDirOption,
     token,
     maxTabs: maxTabsOption,
     writePairing: writePairingOption,
@@ -98,6 +126,22 @@ export async function createBridge(options) {
         ' 的连接器维护）。\n',
     );
   }
+  // 每题流水落 风数据目录/缓存/日志/gemini-<日期>.log：按天一份、一题一个编号。
+  // 只记到了哪一步、按哪个信号判的完成、正文多长，不记提问和回答正文。
+  // 只有回答真的落在这个数据文件夹里时才写：单测、单独调试把回答指到临时目录，
+  // 往用户的数据文件夹里塞流水只会添乱，那种情况不写（logDir 显式给定时除外）。
+  const dataFolder = dataFolderFromEnv() ?? findDataFolder();
+  const insideDataFolder =
+    dataFolder !== undefined && (saveDir === dataFolder || saveDir.startsWith(dataFolder + sep));
+  const logDir =
+    logDirOption === false
+      ? ''
+      : typeof logDirOption === 'string' && logDirOption !== ''
+        ? logDirOption
+        : insideDataFolder
+          ? join(dataFolder, '缓存', '日志')
+          : '';
+  let logDirReady = false;
   let maxTabs =
     Number.isInteger(maxTabsOption) && maxTabsOption >= 1 ? maxTabsOption : DEFAULT_MAX_TABS;
   const wss = new WebSocketServer({ noServer: true });
@@ -148,6 +192,24 @@ export async function createBridge(options) {
     throw error;
   }
 
+  /** 写一条流水。日志写不了（目录只读、磁盘满）也不能把交题带崩，吞掉就好。 */
+  function trace(job, phase, detail) {
+    if (logDir === '' || job === undefined) return;
+    const now = new Date();
+    const date = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
+    const extra = typeof detail === 'string' && detail !== '' ? ' ' + detail : '';
+    const line = traceStamp(now) + ' #' + job.id + ' ' + phase + extra + '\n';
+    try {
+      if (!logDirReady) {
+        mkdirSync(logDir, { recursive: true });
+        logDirReady = true;
+      }
+      appendFileSync(join(logDir, 'gemini-' + date + '.log'), line, 'utf8');
+    } catch {
+      /* 写不进流水就不写，交题照旧 */
+    }
+  }
+
   // 最多同时放行 maxTabs 件；限流时把 maxTabs 压到 1，正在跑的不打断，后续排队来。
   function pump() {
     if (disposed || !connected || current === null) return;
@@ -168,6 +230,8 @@ export async function createBridge(options) {
         deepResearch: job.deepResearch,
         site: job.site,
       });
+      // 开页：这一题从这儿起在 Chrome 里有了自己的标签页。
+      trace(job, '开页', 'site=' + job.site + ' 深度研究=' + (job.deepResearch ? '是' : '否'));
     }
   }
 
@@ -183,6 +247,11 @@ export async function createBridge(options) {
     if (typeof fields.error === 'string') job.error = fields.error;
     if (typeof fields.file === 'string') job.file = fields.file;
     runningJobs.delete(job.id);
+    if (status === 'done') {
+      trace(job, '交回回答', '正文长度=' + job.answer.length);
+    } else if (status === 'failed') {
+      trace(job, '失败', '原因=' + (job.error !== '' ? job.error : '扩展没给原因'));
+    }
     wakeWaiters(job);
     pump();
   }
@@ -336,6 +405,16 @@ export async function createBridge(options) {
           if (job !== undefined && typeof payload['step'] === 'string') {
             job.step = payload['step'];
           }
+          break;
+        }
+        case 'trace': {
+          // 页面侧的节点流水：开写、见停止按钮、停止按钮消失、见完成标记、判完成、关页。
+          // 用 byId 取（不只看正在跑的）：判完成之后紧跟着的「关页」也得落到同一题上。
+          const job = byId.get(String(payload['id']));
+          if (job === undefined) break;
+          const phase = typeof payload['phase'] === 'string' ? payload['phase'] : '';
+          const detail = typeof payload['detail'] === 'string' ? payload['detail'] : '';
+          trace(job, phase === '' ? '步骤' : phase, detail.slice(0, 300));
           break;
         }
         case 'plan': {

@@ -123,7 +123,14 @@
     finishAsk(id);
   }
 
-  function closeTab(tabId) {
+  /** 页面侧的节点流水转给本机：连接器按天落日志，一题一个编号。 */
+  function postTrace(id, phase, detail) {
+    send({ type: 'trace', id: id, phase: phase, detail: detail || '' });
+  }
+
+  function closeTab(tabId, id) {
+    // 关页是一条流水的最后一站：先记下来，再动手关。
+    if (id !== undefined && id !== null) postTrace(id, '关页', '');
     if (tabId === null || tabId === undefined) return;
     try {
       chrome.tabs.remove(tabId);
@@ -211,7 +218,7 @@
       }
       const cur = asks.get(String(job.id));
       if (!cur) {
-        closeTab(tab.id);
+        closeTab(tab.id, job.id);
         return;
       }
       cur.tabId = tab.id;
@@ -219,11 +226,12 @@
     });
   }
 
-  /** content script 用 runtime.sendMessage 回 progress/plan/answer/error，按编号转给本机。 */
+  /** content script 用 runtime.sendMessage 回 progress/trace/plan/answer/error，按编号转给本机。 */
   chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     if (!msg || typeof msg !== 'object') return;
     if (
       msg.type !== 'progress' &&
+      msg.type !== 'trace' &&
       msg.type !== 'plan' &&
       msg.type !== 'answer' &&
       msg.type !== 'error'
@@ -234,6 +242,10 @@
     if (!ask) return;
     const out = { type: msg.type, id: msg.id };
     if (msg.type === 'progress' && typeof msg.step === 'string') out.step = msg.step;
+    if (msg.type === 'trace') {
+      out.phase = typeof msg.phase === 'string' ? msg.phase : '';
+      out.detail = typeof msg.detail === 'string' ? msg.detail : '';
+    }
     // 深度研究先回拟定方案：标签页留着等调用方审核，别关。
     if (msg.type === 'plan') out.plan = typeof msg.plan === 'string' ? msg.plan : '';
     if (msg.type === 'answer') {
@@ -245,13 +257,15 @@
     // 只有回答写完或出错才收尾关标签页；等审核方案的标签页要一直开着。
     if (msg.type === 'answer' || msg.type === 'error') {
       finishAsk(msg.id);
-      closeTab(ask.tabId);
+      closeTab(ask.tabId, msg.id);
     }
   });
 
   chrome.tabs.onRemoved.addListener(function (tabId) {
     for (const [id, ask] of asks) {
-      if (ask.tabId === tabId) postError(id, 'no-page:tab-closed');
+      if (ask.tabId !== tabId) continue;
+      postTrace(id, '关页', '外部关闭');
+      postError(id, 'no-page:tab-closed');
     }
   });
 
