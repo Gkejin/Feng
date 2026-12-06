@@ -5,6 +5,7 @@
  */
 import { appendFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { redact } from '@feng/redact';
 import { resolveDataDirs } from './data-dir';
 
 export type LogWriter = (line: string) => void;
@@ -15,11 +16,21 @@ export interface Log {
   error(scope: string, message: unknown): void;
 }
 
+/**
+ * 私钥块：@feng/redact 的规则要求块内至少 64 字符，短块、被截断的块由这条整块替换。
+ * 兜底规则都先跑，redact 最后统一收尾，免得它的过滤结果又被这里的规则改写。
+ */
 const PRIVATE_KEY_BLOCK =
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
-const TOKEN_PATTERN = /\b(?:sk-|ghp_|AKIA)[A-Za-z0-9_-]{4,}\b/g;
+/** 短口令：redact 只认 12 字符以上且过熵阈值或含数字字母的值，更短的口令值由这条整段打码。 */
 const PASSWORD_PATTERN = /(password\s*=\s*)([^\s"';,&]+)/gi;
+/** 带 Bearer 的请求头：redact 的规则表里没有这一条。 */
 const BEARER_PATTERN = /(Authorization\s*:\s*Bearer\s+)([A-Za-z0-9._~+/=-]+)/gi;
+/**
+ * Google API 密钥（AIza 加 35 位字母数字）：redact 现有的规则不认这个前缀，
+ * 插件经 plugin:log 打出来的这类密钥在这里兜底；等 redact 补上 google-api-key 规则后删掉这条。
+ */
+const GOOGLE_API_KEY_PATTERN = /\bAIza[0-9A-Za-z_-]{35}\b/g;
 
 function maskValue(value: string): string {
   if (value.length <= 4) {
@@ -43,19 +54,25 @@ function messageText(message: unknown): string {
   }
 }
 
-/** 保留前后各 2 位，其余打码；不留连续 4 位原文，私钥块整块替换。 */
+/**
+ * 脱敏走 @feng/redact 的整套规则（和记忆库同一个包、同一套 gitleaks 规则），
+ * 它按长度和熵值过滤，短口令、截断的私钥块、Bearer 头、Google 密钥这几种它放过的由上面几条兜底。
+ * 兜底先跑、redact 最后收尾：命中的整段换成 «redacted N chars»，兜底命中的保留前后各 2 位、不留连续 4 位原文。
+ */
 export function redactSecrets(text: string): string {
-  return text
-    .replace(PRIVATE_KEY_BLOCK, '[PRIVATE_KEY_REDACTED]')
-    .replace(TOKEN_PATTERN, (token) => maskValue(token))
-    .replace(
-      PASSWORD_PATTERN,
-      (_whole, prefix: string, value: string) => `${prefix}${maskValue(value)}`,
-    )
-    .replace(
-      BEARER_PATTERN,
-      (_whole, prefix: string, value: string) => `${prefix}${maskValue(value)}`,
-    );
+  return redact(
+    text
+      .replace(PRIVATE_KEY_BLOCK, '[PRIVATE_KEY_REDACTED]')
+      .replace(GOOGLE_API_KEY_PATTERN, (key) => maskValue(key))
+      .replace(
+        PASSWORD_PATTERN,
+        (_whole, prefix: string, value: string) => `${prefix}${maskValue(value)}`,
+      )
+      .replace(
+        BEARER_PATTERN,
+        (_whole, prefix: string, value: string) => `${prefix}${maskValue(value)}`,
+      ),
+  );
 }
 
 /** 日志目录名：数据文件夹「缓存」下面的「日志」，和外壳 DataDirs.logs 指同一层，名字只在这里定一次。 */

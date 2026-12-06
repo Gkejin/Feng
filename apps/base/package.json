@@ -8,6 +8,7 @@
   "dependencies": {
     "@deepseek-ai/cordis": "workspace:~",
     "@feng/contracts": "workspace:*",
+    "@feng/redact": "workspace:*",
     "@feng/store": "workspace:*",
     "ws": "catalog:",
     "chokidar": "catalog:"

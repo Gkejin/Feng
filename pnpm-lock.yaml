@@ -329,6 +329,9 @@ importers:
       '@feng/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@feng/redact':
+        specifier: workspace:*
+        version: link:../../packages/redact
       '@feng/store':
         specifier: workspace:*
         version: link:../../packages/store

@@ -33,21 +33,35 @@ describe('统一日志出口与脱敏', () => {
     for (const fragment of substrings(SECRET)) {
       expect(output).not.toContain(fragment);
     }
-    expect(output).toContain('sk');
-    expect(output).toContain('56');
+    // 整段换成 redact 的标记，不留前后缀原文。
+    expect(output).toMatch(/«redacted \d+ chars»/);
+  });
+
+  it('插件经 plugin:log 打出的 Google API 密钥写进日志前被抹掉', () => {
+    const lines: string[] = [];
+    const log = createLog((line) => lines.push(line));
+    const key = `AIzaSy${'abcdefghijklmnopqrstuvwxyz0123456'}`;
+    log.info('plugin:log', `key=${key}`);
+    const output = lines.join('\n');
+    for (const fragment of substrings(key)) {
+      expect(output).not.toContain(fragment);
+    }
+    expect(output).toMatch(/«redacted \d+ chars»|\*{3,}/);
   });
 
   it.each([
-    ['ghp_abcdefghijklmnopqrstuvwxyz', 'ghp_abcdefghijklmnopqrstuvwxyz'],
+    ['ghp_abcdefghijklmnopqrstuvwxyz0123456789', 'ghp_abcdefghijklmnopqrstuvwxyz0123456789'],
     ['AKIAIOSFODNN7EXAMPLE', 'AKIAIOSFODNN7EXAMPLE'],
+    ['sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUV', 'sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUV'],
     ['password=hunter2secret', 'hunter2secret'],
+    ['token=Zx9Qw7Er5Ty3Ui1Op8', 'Zx9Qw7Er5Ty3Ui1Op8'],
     ['Authorization: Bearer eyJhbGciOi.secret.token', 'eyJhbGciOi.secret.token'],
   ])('常见凭据格式都打码：%s', (input, value) => {
     const output = redactSecrets(`开头 ${input} 结尾`);
     for (const fragment of substrings(value)) {
       expect(output).not.toContain(fragment);
     }
-    expect(output).toContain('***');
+    expect(output).toMatch(/«redacted \d+ chars»|\*{3,}/);
   });
 
   it('私钥块整块替换，不保留任何块内文本', () => {
