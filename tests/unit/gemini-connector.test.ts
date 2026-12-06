@@ -21,6 +21,14 @@ const INDEX_FILE = fileURLToPath(
   new URL('../../plugins/gemini-bridge/connector/index.mjs', import.meta.url),
 );
 
+interface IndexModule {
+  readonly resolveConnectorEnv: (env?: Record<string, string | undefined>) => {
+    env: Record<string, string | undefined>;
+    dataFolder: string | undefined;
+  };
+  readonly fallbackNotice: (stateDir: string) => string;
+}
+
 interface ConfigModule {
   readonly DEFAULT_PORT: number;
   readonly DEFAULT_MAX_TABS: number;
@@ -74,6 +82,7 @@ interface BridgeModule {
 
 let cfg: ConfigModule;
 let bridgeMod: BridgeModule;
+let idx: IndexModule;
 const tempDirs: string[] = [];
 const bridges: BridgeLike[] = [];
 
@@ -81,9 +90,11 @@ beforeAll(async () => {
   const loaded = await Promise.all([
     import(CONNECTOR_DIR_URL + 'config.mjs') as Promise<ConfigModule>,
     import(CONNECTOR_DIR_URL + 'bridge.mjs') as Promise<BridgeModule>,
+    import(CONNECTOR_DIR_URL + 'index.mjs') as Promise<IndexModule>,
   ]);
   cfg = loaded[0];
   bridgeMod = loaded[1];
+  idx = loaded[2];
 });
 
 afterEach(async () => {
@@ -107,6 +118,26 @@ async function freePort(): Promise<number> {
   const port = address.port;
   await new Promise<void>((ok) => server.close(() => ok()));
   return port;
+}
+
+/** 摆一份浏览器用户配置：某个用户配置文件夹里记着这条扩展加载路径（Chrome 记在 Secure Preferences）。 */
+function writeBrowserConfig(
+  localAppData: string,
+  extensionPath: string,
+  options: { browser?: string; profile?: string; file?: string } = {},
+): void {
+  const dir = join(
+    localAppData,
+    options.browser ?? join('Google', 'Chrome', 'User Data'),
+    options.profile ?? 'Default',
+  );
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, options.file ?? 'Secure Preferences'),
+    JSON.stringify({
+      extensions: { settings: { abcdefghijklmnop: { path: extensionPath, state: 1 } } },
+    }),
+  );
 }
 
 function sleep(ms: number): Promise<void> {
@@ -385,6 +416,54 @@ describe('Gemini 连接器：参数与配对', () => {
       ),
     ).toBeUndefined();
     expect(cfg.findDataFolder({ FENG_DATA_DIR: flat })).toBe(resolve(flat));
+  });
+
+  it('没带 FENG_DATA_DIR 时照浏览器记的扩展加载路径找到已装风的数据文件夹，配对写那儿', () => {
+    const root = makeTemp();
+    const localAppData = join(root, 'Local');
+    const dataFolder = join(root, '风', '数据');
+    const extensionDir = join(dataFolder, '设置', '插件数据', 'gemini-bridge', '扩展');
+    mkdirSync(extensionDir, { recursive: true });
+    writeBrowserConfig(localAppData, extensionDir);
+
+    const prepared = idx.resolveConnectorEnv({ LOCALAPPDATA: localAppData });
+    expect(prepared.dataFolder).toBe(resolve(dataFolder));
+    const config = cfg.parseConfig([], prepared.env);
+    expect(config.extensionDir).toBe(cfg.dataFolderExtensionDir(resolve(dataFolder)));
+    expect(config.stateDir).toBe(cfg.dataFolderStateDir(resolve(dataFolder)));
+    // 配对文件（src/bootstrap.js）落在这个数据文件夹里，和浏览器加载的那份扩展同一处。
+    const bootstrap = cfg.writeBootstrap(config.extensionDir, config.port, 'token-读到');
+    expect(bootstrap).toBe(join(extensionDir, 'src', 'bootstrap.js'));
+    expect(readFileSync(bootstrap, 'utf8')).toContain('token-读到');
+
+    // 带 FENG_DATA_DIR 就照它，不问浏览器；Profile 2 和正斜杠写的路径一样认。
+    expect(
+      idx.resolveConnectorEnv({ FENG_DATA_DIR: dataFolder, LOCALAPPDATA: localAppData }).dataFolder,
+    ).toBe(resolve(dataFolder));
+    const other = join(root, '另一处', '数据');
+    const slashed = join(other, '设置', '插件数据', 'gemini-bridge', '扩展').replace(/\\/g, '/');
+    mkdirSync(join(other, '设置', '插件数据', 'gemini-bridge', '扩展'), { recursive: true });
+    writeBrowserConfig(join(root, 'Local2'), slashed, { profile: 'Profile 2' });
+    expect(idx.resolveConnectorEnv({ LOCALAPPDATA: join(root, 'Local2') }).dataFolder).toBe(
+      resolve(other),
+    );
+  });
+
+  it('认不出来就退回老地方，并在 stderr 说一句写到哪儿了', () => {
+    const root = makeTemp();
+    const localAppData = join(root, 'Local');
+    // 浏览器里还没有这个扩展：记的是别处的路径，反推不出风的数据文件夹。
+    writeBrowserConfig(localAppData, join(root, '别处', '扩展'));
+    const prepared = idx.resolveConnectorEnv({ LOCALAPPDATA: localAppData });
+    expect(prepared.dataFolder).toBeUndefined();
+    expect(prepared.env).toEqual({ LOCALAPPDATA: localAppData });
+    // 配置坏了、压根没这个文件、没有 LOCALAPPDATA，都当没找到，交回 config.mjs 的老规矩。
+    expect(idx.resolveConnectorEnv({}).dataFolder).toBeUndefined();
+
+    const fallback = cfg.parseConfig(['--save-dir', join(root, 'save')], prepared.env);
+    const notice = idx.fallbackNotice(fallback.stateDir);
+    expect(notice).toContain(fallback.stateDir);
+    expect(notice).toContain('FENG_DATA_DIR');
   });
 
   it('--max-tabs 和同名环境变量都认，最小 1', () => {
