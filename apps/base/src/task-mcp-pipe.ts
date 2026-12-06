@@ -224,8 +224,12 @@ export async function startTaskMcpPipe(
   /**
    * 查知识库、读原文：基座自己答不了，转给资料库插件，回执按 requestId 认领。
    * 插件不在清单或没装载时不等超时，直接说插件没开。
+   * onRequest 把这一条的请求号报给调用方：连接级收尾要拿它找到自己这条查询。
    */
-  const knowledge = (command: TaskMcpKnowledgeCommand): Promise<unknown> =>
+  const knowledge = (
+    command: TaskMcpKnowledgeCommand,
+    onRequest?: (requestId: string) => void,
+  ): Promise<unknown> =>
     new Promise((resolve, reject) => {
       if (!options.manifests().some((manifest) => manifest.id === KNOWLEDGE_PLUGIN_ID)) {
         reject(new Error(KNOWLEDGE_NOT_ENABLED));
@@ -233,6 +237,7 @@ export async function startTaskMcpPipe(
       }
       sequence += 1;
       const requestId = `knowledge-${String(sequence)}`;
+      onRequest?.(requestId);
       const timer = setTimeout(() => {
         pendingKnowledge.delete(requestId);
         reject(new Error(`等资料库插件回话超时（等了 ${waitText(knowledgeTimeoutMs)}）`));
@@ -269,8 +274,29 @@ export async function startTaskMcpPipe(
   const server: Server = createServer((socket) => {
     sockets.add(socket);
     socket.setEncoding('utf8');
-    serveTaskMcpConnection(socket, { sendCommand, knowledge }, expectedToken(), pushHub);
-    socket.on('close', () => sockets.delete(socket));
+    // 这条连接发出的资料库查询请求号：连接一断，这些查询当场拒掉、清定时器、删表项。
+    const connectionKnowledgeIds = new Set<string>();
+    serveTaskMcpConnection(
+      socket,
+      {
+        sendCommand,
+        knowledge: (command) =>
+          knowledge(command, (requestId) => connectionKnowledgeIds.add(requestId)),
+      },
+      expectedToken(),
+      pushHub,
+    );
+    socket.on('close', () => {
+      sockets.delete(socket);
+      for (const requestId of connectionKnowledgeIds) {
+        const waiting = pendingKnowledge.get(requestId);
+        if (waiting === undefined) continue;
+        clearTimeout(waiting.timer);
+        pendingKnowledge.delete(requestId);
+        waiting.reject(new Error('任务中心连接断了，这条资料库查询取消'));
+      }
+      connectionKnowledgeIds.clear();
+    });
   });
   try {
     await new Promise<void>((resolve, reject) => {

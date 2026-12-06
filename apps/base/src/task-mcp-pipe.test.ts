@@ -1,8 +1,9 @@
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { taskMcpPipeName, type PluginManifest } from '@feng/contracts';
+import { TASK_MCP_PROTOCOL, taskMcpPipeName, type PluginManifest } from '@feng/contracts';
 import { log } from './log';
 import { startTaskMcpPipe } from './task-mcp-pipe';
 
@@ -212,6 +213,79 @@ describe('基座管道的资料库命令', () => {
     } finally {
       await bridge.close();
       await started.pipe.close();
+    }
+  });
+
+  it('断开连接后，这条资料库查询当场收掉，不再等超时', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+    });
+    const dir = mkdtempSync(join(tmpdir(), 'feng-pipe-knowledge-disconnect-'));
+    tempDirs.push(dir);
+    const bus = fakeBus();
+    let requestId = '';
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    let closePipe: (() => Promise<void>) | undefined;
+    try {
+      const started = await startTaskMcpPipe({
+        path: taskMcpPipeName('pipe-knowledge-disconnect-' + Date.now() + '-' + Math.random()),
+        token: TOKEN,
+        platform: 'win32',
+        manifests: () => [{ id: 'knowledge' } as unknown as PluginManifest],
+        // 插件收了命令但一直不回执：看断开后这条查询会不会干等到 2 分钟超时。
+        emit: (event, payload) => {
+          if (event !== 'knowledge/command') return;
+          requestId = String(payload['requestId']);
+        },
+        events: bus,
+        knowledgeTimeoutMs: 2 * 60 * 1000,
+      });
+      expect(started.kind).toBe('started');
+      if (started.kind !== 'started') return;
+      closePipe = () => started.pipe.close();
+      const socket = createConnection(started.pipe.path);
+      socket.on('error', () => undefined);
+      await new Promise<void>((resolve, reject) => {
+        socket.once('connect', () => resolve());
+        socket.once('error', (error) => reject(error));
+      });
+      socket.setEncoding('utf8');
+      // 发一条资料库查询，等它确实送到基座（请求号拿到了），断开前它一直挂在等回执。
+      socket.write(
+        `${JSON.stringify({ protocol: TASK_MCP_PROTOCOL, token: TOKEN, id: 'q-disconnect', command: SEARCH })}\n`,
+      );
+      for (let i = 0; i < 50 && requestId === ''; i += 1) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      expect(requestId).toMatch(/^knowledge-/);
+      // 断开连接：当场收掉这条还在等回执的查询。
+      socket.destroy();
+      // 让服务端把这根连接的 close 收完。
+      for (let i = 0; i < 50; i += 1) {
+        await vi.advanceTimersByTimeAsync(0);
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      // 断开后这条查询的等待定时器当场清掉：不该还有 2 分钟的超时挂在表里。
+      expect(vi.getTimerCount()).toBe(0);
+      // 之后插件再回结果：不往已断开的连接写，也不抛未捕获异常。
+      bus.emit('knowledge/state', {
+        type: 'knowledge/state',
+        pluginId: 'knowledge',
+        op: 'mcp',
+        ok: true,
+        result: { notes: [{ file: 'a.md', line: 3 }] },
+        requestId,
+      });
+      await vi.advanceTimersByTimeAsync(2 * 60 * 1000 + 1);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      vi.useRealTimers();
+      if (closePipe) await closePipe().catch(() => undefined);
     }
   });
 });
