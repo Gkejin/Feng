@@ -53,6 +53,9 @@ import { closeOrphanRunningSessions, isFinishedTaskStatus } from '../session-reg
 import { checkToneCard } from '../tone-check.mjs';
 import { wireCenterDispatcher } from '../center-wiring.mjs';
 import { classifyFailure } from '../center-dispatch.mjs';
+import { currentAccount, currentAccountDisplay } from '../quota-account.mjs';
+import { QUOTA_WINDOWS, createQuotaWindows } from '../quota-windows.mjs';
+import { parseQuotaReset } from '@feng/contracts/dist/error-guidance.js';
 import {
   MAGPIE_PROBE_CACHE_MS,
   magpieAddressIn,
@@ -140,6 +143,14 @@ const MEMBER_REGISTRY_SERVICE = 'member-registry:registry';
  * 成员会不会自己读项目规则文件（AGENTS.md）：风、Claude Code、Codex、Antigravity 开会话时自己带；
  * Marvis 不会，派活卡要在开头提醒它先读仓库根的那份。
  */
+/** 当前实例的额度窗口；状态接口经 quotaView 读到它，插件关掉时清空。 */
+let activeQuotaStore = null;
+
+/** 给状态接口看的两档额度：每档带 exhausted，账号行带打码显示名和换号疑点。 */
+export function quotaView(now = Date.now()) {
+  return activeQuotaStore === null ? {} : activeQuotaStore.view(now);
+}
+
 export const MEMBERS_READ_PROJECT_RULES = {
   feng: true,
   claude: true,
@@ -325,6 +336,9 @@ export default async function apply(ctx, resources) {
   // 风改自己：改 Feng 源码的活并回去以后排队出新版（self-release.mjs），状态跟着派活状态发出去。
   const pluginDataDir =
     isRecord(resources) && typeof resources.dataDir === 'string' ? resources.dataDir : '';
+  // 成员额度窗口按账号落在这个插件的数据目录；重启后照原样读回。
+  const quotaStore = createQuotaWindows(pluginDataDir);
+  activeQuotaStore = quotaStore;
   // 会话登记存插件数据目录（和出新版那份状态一样）：风重启后据此认领还活着的成员会话。
   const sessionRegistry = [];
   /** 成员报错（Marvis 那类）先按会话留一句，关会话时写进退出原因。 */
@@ -1332,6 +1346,103 @@ export default async function apply(ctx, resources) {
     return `「${title}」${who}这边出了错：${reason}（${tail}）`;
   }
 
+  /** 从成员事件里挑出额度事件：本身带着 window/resetAt，或套在 quota/update 里都认。 */
+  function quotaEventFields(payload) {
+    const record = isRecord(payload) ? payload : {};
+    const sources = [record, record['quota'], record['update'], record['payload']];
+    for (const candidate of sources) {
+      if (!isRecord(candidate)) continue;
+      const window = str(candidate['window']);
+      const resetAt = candidate['resetAt'];
+      if (!QUOTA_WINDOWS.includes(window)) continue;
+      if (typeof resetAt !== 'number' || !Number.isFinite(resetAt)) continue;
+      return {
+        memberId: str(record['memberId'], str(candidate['memberId'])),
+        window,
+        resetAt,
+        source: str(candidate['source']) || 'auto_error',
+        usedPercent:
+          typeof candidate['usedPercent'] === 'number' && Number.isFinite(candidate['usedPercent'])
+            ? candidate['usedPercent']
+            : undefined,
+      };
+    }
+    return null;
+  }
+
+  /** 把当前账号那档并进 state.memberQuota.members[id].windows，给设置/界面读。 */
+  function syncMemberQuotaWindows() {
+    const quota = state.memberQuota;
+    if (!isRecord(quota) || !isRecord(quota['members'])) return;
+    for (const [memberId, raw] of Object.entries(quota['members'])) {
+      if (!isRecord(raw)) continue;
+      const digest = currentAccount(memberId, process.env);
+      const account = digest ?? 'unknown';
+      const rows = quotaStore.data[memberId];
+      const row = rows !== undefined && isRecord(rows[account]) ? rows[account] : rows?.['unknown'];
+      if (!isRecord(row)) continue;
+      const windows = {};
+      for (const window of QUOTA_WINDOWS) {
+        const entry = row[window];
+        if (!isRecord(entry) || typeof entry['resetAt'] !== 'number') continue;
+        windows[window] = {
+          resetAt: entry['resetAt'],
+          source: str(entry['source']) || 'auto_error',
+          observedAt: typeof entry['observedAt'] === 'number' ? entry['observedAt'] : Date.now(),
+          account,
+        };
+      }
+      if (Object.keys(windows).length === 0) continue;
+      raw['windows'] = windows;
+    }
+  }
+
+  /** 收到成员的额度事件或失败原文：按账号落盘，再并进名额状态。 */
+  function rememberQuotaEvent(fields, extra = {}) {
+    const memberId = str(fields['memberId']);
+    if (memberId === '') return;
+    const now = Date.now();
+    const digest = currentAccount(memberId, process.env);
+    quotaStore.merge({
+      ...fields,
+      memberId,
+      account: digest ?? 'unknown',
+      display: currentAccountDisplay(memberId, process.env),
+      now,
+      ...extra,
+    });
+    quotaStore.save();
+    syncMemberQuotaWindows();
+  }
+
+  /** 一条额度失败：原文能认出重置时刻就记下那一档耗尽时刻，认不出只记耗尽。 */
+  function recordQuotaFailure(failure, title) {
+    const memberId = str(failure?.['memberId']);
+    if (memberId === '') return;
+    const now = Date.now();
+    const raw = [title, str(failure?.['message']), str(failure?.['body'])]
+      .filter((item) => item !== '')
+      .join('\n');
+    const found = parseQuotaReset(raw, now);
+    if (found === null) return;
+    const windows = QUOTA_WINDOWS.includes(found.window) ? [found.window] : QUOTA_WINDOWS;
+    const digest = currentAccount(memberId, process.env);
+    for (const window of windows) {
+      quotaStore.merge({
+        memberId,
+        account: digest ?? 'unknown',
+        display: currentAccountDisplay(memberId, process.env),
+        window,
+        resetAt: found.resetAt,
+        source: 'auto_error',
+        now,
+        exhaustedAt: now,
+      });
+    }
+    quotaStore.save();
+    syncMemberQuotaWindows();
+  }
+
   /**
    * 任务的失败每多一条（起不来、会话崩、换人，含还没到最终态的那些）就推给派活方那个对话：
    * 派活方不用等交回就知道这件出过什么事；查不到派活方的发一条通知，界面和主会话都看得见。
@@ -1351,6 +1462,8 @@ export default async function apply(ctx, resources) {
       const title = str(task['title'], taskId);
       for (const failure of failures.slice(before)) {
         if (!isRecord(failure)) continue;
+        // 额度失败：原文认得出的重置时刻按账号落盘，耗尽时刻就是这一刻。
+        if (str(failure['kind']) === 'quota') recordQuotaFailure(failure, title);
         const text = failureNoticeText(title, failure, task);
         const conversationId = requesterConversationOf(taskId);
         if (conversationId !== '') {
@@ -1821,6 +1934,7 @@ export default async function apply(ctx, resources) {
         ...viewState(state),
         ...(extra === null ? {} : extra),
         stall: centerDispatcher?.stall() ?? null,
+        quotaWindows: quotaView(),
         skipped: (centerDispatcher?.skipped() ?? state.skipped)
           .slice(0, SKIPPED_STATE_LIMIT)
           .map((item) => ({ ...item })),
@@ -3663,6 +3777,8 @@ export default async function apply(ctx, resources) {
     } else if (op === 'memberQuota') {
       // 外壳交来的名额：上限可能调高了、休息可能取消了，排着的活马上按新的再试一遍。
       state.memberQuota = parseDispatchQuota(record['quota']);
+      // 外壳重交的名额没带额度窗口：把落盘的当前账号那档并回去。
+      syncMemberQuotaWindows();
       for (const memberId of new Set(
         [...state.deferredDispatches.values()].map((item) => item.config.memberId),
       )) {
@@ -4158,7 +4274,11 @@ export default async function apply(ctx, resources) {
     });
 
     const stopMemberUpdate = ctx.on('member/update', (payload) => {
+      rememberQuotaEvent(quotaEventFields(payload) ?? {});
       centerDispatcher.onUpdate(payload);
+    });
+    const stopMemberQuota = ctx.on('member/quota', (payload) => {
+      rememberQuotaEvent(quotaEventFields(payload) ?? {});
     });
     const stopMemberAttention = ctx.on('member/attention', (payload) => {
       const attention = isRecord(payload) ? payload : {};
@@ -4182,6 +4302,7 @@ export default async function apply(ctx, resources) {
       // 发话前打点的回帧监听还在等的，卸载时一并收掉。
       for (const settle of [...checkpointWatches]) settle();
       stopMemberUpdate?.();
+      stopMemberQuota?.();
       stopMemberAttention?.();
       stopAcpStartFailed?.();
       stopCommand?.();
@@ -4211,6 +4332,7 @@ export default async function apply(ctx, resources) {
       sessionCwds.clear();
       clearSessionScan();
       stopService?.();
+      activeQuotaStore = null;
     };
   }, 'dispatch:events');
 

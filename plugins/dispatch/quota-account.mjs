@@ -111,6 +111,16 @@ function digestOf(memberId, account) {
     .slice(0, DIGEST_LENGTH);
 }
 
+/** 按编号把原始账号读出来；不认识这一家就给空串，原始值绝不到调用方。 */
+function rawAccount(memberId, env) {
+  const id = text(memberId);
+  if (id === '') return '';
+  const vars = env === null || typeof env !== 'object' ? {} : env;
+  if (id === 'marvis') return marvisAccount(vars);
+  const source = ACCOUNT_FILES[id];
+  return source === undefined ? '' : accountInFile(vars, source);
+}
+
 /**
  * 这个成员此刻登录的账号摘要；不认识这一家、文件不在、字段是空的都给 null。
  * env 传 { USERPROFILE, APPDATA }；不传就用本进程的。
@@ -118,14 +128,17 @@ function digestOf(memberId, account) {
 export function currentAccount(memberId, env = process.env) {
   const id = text(memberId);
   if (id === '') return null;
-  const vars = env === null || typeof env !== 'object' ? {} : env;
-  let account;
-  if (id === 'marvis') {
-    account = marvisAccount(vars);
-  } else {
-    const source = ACCOUNT_FILES[id];
-    if (source === undefined) return null;
-    account = accountInFile(vars, source);
-  }
+  const account = rawAccount(id, env);
   return account === '' ? null : digestOf(id, account);
+}
+
+/**
+ * 给界面看的账号：邮箱留 @ 前两个字符加三个星号，@ 后照留；不是邮箱、读不到都给 null。
+ * 原始账号只在这一个函数里过手，不返回、不写日志。
+ */
+export function currentAccountDisplay(memberId, env = process.env) {
+  const account = rawAccount(memberId, env);
+  const at = account.indexOf('@');
+  if (at <= 0) return null;
+  return `${account.slice(0, Math.min(2, at))}***${account.slice(at)}`;
 }

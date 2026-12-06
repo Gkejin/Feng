@@ -9,11 +9,12 @@ type CurrentAccount = (memberId: string, env: Record<string, string | undefined>
 /** 仓库里的 .mjs 靠同名的 .d.mts 出类型；这份不另加声明文件，就地按 Api 用它。 */
 interface Api {
   currentAccount: CurrentAccount;
+  currentAccountDisplay: CurrentAccount;
 }
 
 // @ts-expect-error 模块是 .mjs、没有声明文件，按 Api 用它
 const api = (await import('../../plugins/dispatch/quota-account.mjs')) as unknown as Api;
-const { currentAccount } = api;
+const { currentAccount, currentAccountDisplay } = api;
 
 /** 一次用例一套假的家目录：各家登录文件都造在这里，用完整个临时根永久删掉。 */
 const root = mkdtempSync(join(tmpdir(), 'feng-quota-account-'));
@@ -159,6 +160,24 @@ describe('按成员本机登录信息算账号摘要', () => {
     expect(currentAccount('gemini', home.env)).toBeNull();
     expect(currentAccount('', home.env)).toBeNull();
     expect(currentAccount('   ', home.env)).toBeNull();
+  });
+
+  it('显示名：邮箱打码，@ 前只留前两个字符，@ 后照旧', () => {
+    const home = freshHome();
+    put(home.profile, join('.codex', 'auth.json'), { email: 'user@example.com' });
+    expect(currentAccountDisplay('codex', home.env)).toBe('us***@example.com');
+  });
+
+  it('显示名：不是邮箱回 null，不把原值露出来', () => {
+    const home = freshHome();
+    put(home.profile, join('.codex', 'auth.json'), { account_id: 'acct_9f1c4a7b0d' });
+    expect(currentAccountDisplay('codex', home.env)).toBeNull();
+  });
+
+  it('显示名：读不到账号回 null', () => {
+    const home = freshHome();
+    expect(currentAccountDisplay('codex', home.env)).toBeNull();
+    expect(currentAccountDisplay('nobody', home.env)).toBeNull();
   });
 
   it('Marvis 装着一个账号才算得出，几个分不出就用不上', () => {
