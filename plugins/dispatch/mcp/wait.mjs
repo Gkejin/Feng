@@ -256,6 +256,8 @@ function snapshot(kind, taskId, last, status, waitedMs) {
  * 命令行和 MCP 的 task_wait 共用这一份；sendCommand 可注入（测试传假的），
  * 风没开、管道断了都只当还没交回，下一拍重连再查，绝不报错退出。
  * stopStatuses：看到这些状态就立刻回来（task_wait 用 WAIT_STOP_STATUSES，命令行只认交回/失败）。
+ * pushes：订阅到的管道推送（{ next() }）；有推送就先醒，everyMs 那一拍只当兜底。
+ * pushes 为 null、订阅不上或这条管道不支持推送时，行为和以前一样：照旧按 everyMs 查。
  * quietMs > 0 时，最近一次动静早于这么长时间就先回来报「可能卡住」；0 表示不查。
  * 排队中（open）的件带着 blocked 原因：从第一次看到这个原因起超过 quietMs 也先回来报「可能卡住」，
  * 文案里带原因；blocked 变了重新计时，不再被挡就清掉；quietMs 为 0 时不查。
@@ -269,6 +271,7 @@ export async function pollTask({
   stopStatuses = WAIT_STOP_STATUSES,
   missingIsError = false,
   sendCommand,
+  pushes = null,
   sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms)),
   now = () => Date.now(),
 }) {
@@ -335,7 +338,33 @@ export async function pollTask({
         last.task === null ? '' : String(last.task.status ?? ''),
         now() - startedAt,
       );
-    await sleep(everyMs);
+    // 等下一拍：订阅了推送就先被推送叫醒，没推送（或推送接不上）就等满 everyMs，兜底照旧。
+    const tick = Promise.resolve().then(() => sleep(everyMs));
+    if (pushes !== null && typeof pushes.next === 'function') {
+      const pushed = Promise.resolve()
+        .then(() => pushes.next())
+        .catch(() => undefined);
+      await Promise.race([tick, pushed]);
+    } else {
+      await tick;
+    }
+  }
+}
+
+/**
+ * 等交回时订阅管道推送：连不上、这条管道不支持推送（老版本的风）都回 null，
+ * pollTask 收到 null 就照旧按间隔查。
+ */
+export async function openPipePushStream({ taskId = '', env = process.env } = {}) {
+  try {
+    const contracts = await import('@feng/contracts');
+    if (typeof contracts.openTaskMcpPushStream !== 'function') return null;
+    if (typeof contracts.resolveTaskMcpPushTarget !== 'function') return null;
+    const target = await contracts.resolveTaskMcpPushTarget(env);
+    if (target === null) return null;
+    return await contracts.openTaskMcpPushStream({ ...target, taskId });
+  } catch {
+    return null;
   }
 }
 

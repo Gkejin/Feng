@@ -1358,3 +1358,101 @@ describe('任务中心的写范围提醒', () => {
     });
   });
 });
+
+describe('task_wait 订阅管道推送', () => {
+  /** 假桥：第一拍这件活在做，之后那一拍就交回。 */
+  function flippingBridge() {
+    let stateQueries = 0;
+    const start = Date.parse('2025-01-01T00:00:00Z');
+    const sendCommand = (command: Rpc) => {
+      const payload = (command['payload'] ?? {}) as Rpc;
+      if (payload['op'] !== 'state') return Promise.resolve({ states: {} });
+      stateQueries += 1;
+      const status = stateQueries >= 2 ? 'submitted' : 'claimed';
+      return Promise.resolve({
+        states: {
+          'task-board/state': {
+            state: {
+              center: {
+                tasks: [
+                  {
+                    id: 't1',
+                    title: '推送的件',
+                    status,
+                    // 进行中的件一定有领取记录；租期放到一小时后，sweep 不把它当坏数据判失联。
+                    claim: {
+                      memberId: 'feng',
+                      sessionId: 's1',
+                      leaseUntil: start + 60 * 60_000,
+                      bySelf: false,
+                    },
+                    review: { note: '做完了' },
+                    updatedAt: start,
+                  },
+                ],
+                events: [],
+                finishedTotal: 0,
+              },
+            },
+          },
+        },
+      });
+    };
+    return { sendCommand, queries: () => stateQueries };
+  }
+
+  it('收到推送就叫醒：不用等 15 秒那一拍，等完把订阅关掉', async () => {
+    const bridge = flippingBridge();
+    const closed: string[] = [];
+    let wake: (() => void) | null = null;
+    const server = await ready({
+      sendCommand: bridge.sendCommand,
+      // 时钟不往前走、sleep 永不返回：只有推送能把这趟等结束，光靠轮询会卡到测试超时。
+      now: () => Date.parse('2025-01-01T00:00:00Z'),
+      sleep: () => new Promise<void>(() => undefined),
+      pushStream: (taskId: string) => {
+        expect(taskId).toBe('t1');
+        return {
+          next: () =>
+            new Promise<void>((resolve) => {
+              wake = resolve;
+              if (bridge.queries() === 1) {
+                setTimeout(() => {
+                  if (wake !== null) wake();
+                }, 10);
+              }
+            }),
+          close: () => {
+            closed.push(taskId);
+            wake = null;
+          },
+        };
+      },
+    });
+    const reply = await call(server, 'task_wait', { taskId: 't1', maxMinutes: 5 });
+    expect(reply.result?.isError).toBe(false);
+    const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+    expect(value).toMatchObject({ taskId: 't1', returned: true, status: 'submitted' });
+    expect(String(value.text)).toContain('做完了');
+    // 等完把订阅关掉：管道那头不留手尾。
+    expect(closed).toEqual(['t1']);
+  });
+
+  it('订阅不上（返回 null）时照旧按间隔查：行为和以前一样', async () => {
+    const bridge = flippingBridge();
+    let now = Date.parse('2025-01-01T00:00:00Z');
+    const server = await ready({
+      sendCommand: bridge.sendCommand,
+      now: () => now,
+      sleep: (ms: number) => {
+        now += ms;
+        return Promise.resolve();
+      },
+      pushStream: () => null,
+    });
+    const reply = await call(server, 'task_wait', { taskId: 't1', maxMinutes: 5 });
+    const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+    expect(value).toMatchObject({ taskId: 't1', returned: true, status: 'submitted' });
+    expect(bridge.queries()).toBeGreaterThanOrEqual(2);
+  });
+});

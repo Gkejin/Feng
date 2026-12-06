@@ -915,7 +915,22 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | `ensureBasePipeAddress(options)` | 函数 | 连任务中心管道前先找基座：地址文件里 pid 活着就直接用它的令牌；没有或已经死了就自己拉一个 --standalone 基座，最多等 15 秒，等不到就返回 null，由调用方退回直写任务库。 |
 | `TaskMcpPipeSocket` | 接口 | 管道这一头用得上的最小接口：net.Socket 设成 utf8 编码后直接传进来。 |
 | `TaskMcpPipeHandlers` | 接口 |  |
-| `serveTaskMcpConnection(socket, handlers, expectedToken)` | 函数 | 一条管道连接的处理：一行一个 JSON，按 id 配回包。外壳和基座各开自己的 net.Server，收下连接后都交给这一份，免得协议写两遍。 |
+| `TASK_MCP_PUSH_TASK_CHANGED` | 常量 | 任务中心推送的名字：有件变了（派出去了、交了、失败了），等的人收到就立刻去查，不用等下一拍。 |
+| `TaskMcpPushFrame` | 接口 | 服务端推给客户端的一帧：没有 id，不参与请求/应答配对。 |
+| `TaskMcpReplyFrame` | 接口 | 客户端收到的一条回包：带 id，形状和以前一样。 |
+| `isTaskMcpPushFrame(value)` | 函数 | 认一帧推送：协议对、没有 id、push 是非空字符串；缺一样都不算推送，照旧当回包或丢掉。 |
+| `readTaskMcpServerFrame(line)` | 函数 | 客户端把管道上的一行拆成推送帧或回包：没有 id 的推送帧先认，带 id 的照旧当回包配请求。坏行、别的协议、空 id 都回 null（和以前一样丢掉），老客户端不认识的帧也不会打乱应答。 |
+| `writeTaskMcpPush(socket, push, payload)` | 函数 | 服务端往一条连接写一帧推送：没有 id，认不出 id 的老客户端照旧丢掉，不影响那条连接上的请求/应答。 |
+| `isTaskMcpReadOnlyCommand(command)` | 函数 | 只读查询（查状态、按编号取、看汇总）：这种命令不回推。等的人自己每拍发的就是这几条，回推会变成「自己叫醒自己」，越等越忙。 |
+| `TaskMcpPushHub` | 接口 | 订阅处：同一条管道上的连接都挂在这；改完任务中心 publish 一帧，等的人立刻去查。 |
+| `createTaskMcpPushHub()` | 函数 | 开一处推送订阅：挂监听、摘监听、publish 一帧都在这一份里。 |
+| `sharedTaskMcpPushHub()` | 函数 |  |
+| `serveTaskMcpConnection(socket, handlers, expectedToken, hub)` | 函数 | 一条管道连接的处理：一行一个 JSON，按 id 配回包。带 subscribe 的帧是订阅推送：回一条回执后，这条连接往后还会收到没有 id 的推送帧。外壳和基座各开自己的 net.Server，收下连接后都交给这一份，免得协议写两遍。 |
+| `TaskMcpPushStream` | 接口 | 订阅推送的一头：连接一直活着就等推送；断了就一直等，不再空转把等的人叫醒。 |
+| `OpenTaskMcpPushStreamOptions` | 接口 | 订阅推送要给的几项：管道、令牌、只等哪件活、回执等多久。 |
+| `TASK_MCP_PUSH_ACK_TIMEOUT_MS` | 常量 | 默认等订阅回执多久：老版本的风不会理订阅，等这么久就退回按间隔查。 |
+| `openTaskMcpPushStream(options)` | 函数 | 订阅任务中心推送：连上管道发一条订阅帧，回执说行就回一条能等的流；连不上、这条管道不支持推送（老版本的风、回执报错、等不到回执）都回 null，调用方照旧按间隔查。 |
+| `resolveTaskMcpPushTarget(env)` | 函数 | 等的人自己算该连哪条管道：FENG_MCP_PIPE 最优先，其次数据文件夹里基座地址文件记的管道；令牌只在基座还活着时用地址文件那份，老外壳那份不验令牌就发空令牌。 |
 
 ### `src/user-extensions.ts`
 

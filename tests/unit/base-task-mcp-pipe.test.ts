@@ -1,8 +1,20 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createConnection, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { taskMcpPipeName, type BaseRuntimeAddress, type PluginManifest } from '@feng/contracts';
+import {
+  createTaskMcpPushHub,
+  isTaskMcpPushFrame,
+  openTaskMcpPushStream,
+  readTaskMcpServerFrame,
+  serveTaskMcpConnection,
+  TASK_MCP_PROTOCOL,
+  TASK_MCP_PUSH_TASK_CHANGED,
+  taskMcpPipeName,
+  type BaseRuntimeAddress,
+  type PluginManifest,
+} from '@feng/contracts';
 import { startTaskMcpPipe } from '../../apps/base/src/task-mcp-pipe';
 import { runtimeAddressPath } from '../../apps/base/src/data-dir';
 import {
@@ -293,5 +305,221 @@ describe('基座自己开的任务中心管道', () => {
         rmSync(dir, { recursive: true, force: true });
       }
     });
+  });
+});
+
+describe('管道推送帧', () => {
+  /** 一条只认推送协议的最小管道：回包由调用方给，服务端就是契约里那一份。 */
+  async function startPushPipe(
+    sendCommand: (command: unknown) => Promise<unknown>,
+    hub?: unknown,
+  ): Promise<{ path: string; close: () => Promise<void> }> {
+    const path = testPipePath();
+    const server = createServer((socket) => {
+      socket.setEncoding('utf8');
+      serveTaskMcpConnection(socket, { sendCommand }, 'test-token', hub as never);
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(path, () => {
+        resolve();
+      });
+    });
+    return {
+      path,
+      close: () =>
+        new Promise<void>((resolve) => {
+          server.close(() => {
+            resolve();
+          });
+        }),
+    };
+  }
+
+  /** 会改状态的一条任务中心命令：验收这件事该推一帧。 */
+  const ACCEPT = {
+    pluginId: 'task-board',
+    event: 'task-board/command',
+    payload: {
+      op: 'center',
+      action: 'accept',
+      actor: { role: 'scheduler' },
+      input: { taskId: 't1' },
+    },
+  };
+
+  /** 等这一趟被叫醒：到点还没醒就当没收到推送（返回 false）。 */
+  async function wokeWithin(pushed: Promise<void>, ms: number): Promise<boolean> {
+    const timeout = new Promise<boolean>((resolve) => {
+      setTimeout(() => {
+        resolve(false);
+      }, ms);
+    });
+    return await Promise.race([pushed.then(() => true), timeout]);
+  }
+
+  it('改了状态的命令往下推一帧：等的人立刻醒，老客户端照旧收到自己那条回包', async () => {
+    const pipe = await startPushPipe(() => Promise.resolve({ ok: true }));
+    const stream = await openTaskMcpPushStream({
+      path: pipe.path,
+      token: 'test-token',
+      taskId: 't1',
+    });
+    expect(stream).not.toBeNull();
+    const bridge = await connectPipeBridge(pipe.path, null, 'test-token');
+    try {
+      // 老客户端：发命令、按 id 收自己的回包，多出来的推送帧不当回包。
+      const reply = await bridge.sendCommand(ACCEPT);
+      expect(reply).toEqual({ ok: true });
+      expect(await wokeWithin(stream!.next(), 3000)).toBe(true);
+      // 同一条连接接着发，回包照旧配得上（推送帧没有 id，不会顶掉应答）。
+      expect(await bridge.sendCommand(ACCEPT)).toEqual({ ok: true });
+    } finally {
+      await bridge.close();
+      stream!.close();
+      await pipe.close();
+    }
+  });
+
+  it('只读查询（查状态、按编号取）不推：等的人自己发的查询不会把自己叫醒', async () => {
+    const pipe = await startPushPipe(() => Promise.resolve({}));
+    const stream = await openTaskMcpPushStream({
+      path: pipe.path,
+      token: 'test-token',
+      taskId: 't1',
+    });
+    const bridge = await connectPipeBridge(pipe.path, null, 'test-token');
+    try {
+      await bridge.sendCommand({
+        pluginId: 'task-board',
+        event: 'task-board/command',
+        payload: { op: 'state', taskId: 't1' },
+      });
+      await bridge.sendCommand({
+        pluginId: 'task-board',
+        event: 'task-board/command',
+        payload: { op: 'center', action: 'state', actor: { role: 'scheduler' } },
+      });
+      expect(await wokeWithin(stream!.next(), 300)).toBe(false);
+    } finally {
+      await bridge.close();
+      stream!.close();
+      await pipe.close();
+    }
+  });
+
+  it('推送认任务编号：等 t1 的人不被别的件的推送叫醒，自己那件变了才醒', async () => {
+    const hub = createTaskMcpPushHub();
+    const pipe = await startPushPipe(() => Promise.resolve({}), hub);
+    const stream = await openTaskMcpPushStream({
+      path: pipe.path,
+      token: 'test-token',
+      taskId: 't1',
+    });
+    try {
+      hub.publish(TASK_MCP_PUSH_TASK_CHANGED, { taskId: 't2' });
+      expect(await wokeWithin(stream!.next(), 300)).toBe(false);
+      hub.publish(TASK_MCP_PUSH_TASK_CHANGED, { taskId: 't1' });
+      expect(await wokeWithin(stream!.next(), 3000)).toBe(true);
+    } finally {
+      stream!.close();
+      await pipe.close();
+    }
+  });
+
+  it('订阅写错了当场报出来；不支持推送的管道退回按间隔查（回 null）', async () => {
+    const pipe = await startPushPipe(() => Promise.resolve({}));
+    const socket = createConnection(pipe.path);
+    socket.setEncoding('utf8');
+    await new Promise<void>((resolve) => {
+      socket.once('connect', () => {
+        resolve();
+      });
+    });
+    try {
+      const lines: string[] = [];
+      let buffer = '';
+      const answered = new Promise<void>((resolve) => {
+        socket.on('data', (chunk: string) => {
+          buffer += chunk;
+          const parts = buffer.split('\n');
+          buffer = parts.pop() ?? '';
+          for (const line of parts) {
+            if (line.trim() === '') continue;
+            lines.push(line);
+            resolve();
+          }
+        });
+      });
+      socket.write(
+        JSON.stringify({
+          protocol: TASK_MCP_PROTOCOL,
+          token: 'test-token',
+          id: 'sub-1',
+          subscribe: { events: ['task_added'] },
+        }) + '\n',
+      );
+      await answered;
+      const frame = readTaskMcpServerFrame(lines[0] ?? '');
+      expect(frame).not.toBeNull();
+      expect(frame).not.toHaveProperty('push');
+      expect((frame as { ok: boolean; reason?: string }).ok).toBe(false);
+      expect((frame as { reason?: string }).reason).toBe('bad-subscribe');
+    } finally {
+      socket.end();
+      await pipe.close();
+    }
+
+    // 一条不回订阅回执的管道（老版本的风）：等一小会儿就退回按间隔查。
+    const silent = createServer((socket) => {
+      socket.on('data', () => undefined);
+    });
+    const silentPath = testPipePath();
+    await new Promise<void>((resolve) => {
+      silent.listen(silentPath, () => {
+        resolve();
+      });
+    });
+    try {
+      expect(
+        await openTaskMcpPushStream({
+          path: silentPath,
+          token: 'test-token',
+          ackTimeoutMs: 200,
+        }),
+      ).toBeNull();
+    } finally {
+      await new Promise<void>((resolve) => {
+        silent.close(() => {
+          resolve();
+        });
+      });
+    }
+  });
+
+  it('客户端按行分帧：无 id 的推送帧认得出，带 id 的回包和以前一样，坏行丢掉', () => {
+    const push = readTaskMcpServerFrame(
+      JSON.stringify({
+        protocol: TASK_MCP_PROTOCOL,
+        push: 'task_changed',
+        payload: { taskId: 't1' },
+      }),
+    );
+    expect(isTaskMcpPushFrame(push)).toBe(true);
+    expect(push).toMatchObject({ push: 'task_changed', payload: { taskId: 't1' } });
+
+    const reply = readTaskMcpServerFrame(
+      JSON.stringify({ protocol: TASK_MCP_PROTOCOL, id: 'pipe-1', ok: true, result: { a: 1 } }),
+    );
+    expect(reply).toMatchObject({ id: 'pipe-1', ok: true, result: { a: 1 } });
+
+    expect(readTaskMcpServerFrame('不是 JSON')).toBeNull();
+    // 带 id 又有 push 的不算推送：照旧当回包，免得分不清。
+    expect(
+      isTaskMcpPushFrame({ protocol: TASK_MCP_PROTOCOL, id: 'pipe-1', push: 'task_changed' }),
+    ).toBe(false);
+    expect(
+      readTaskMcpServerFrame(JSON.stringify({ protocol: TASK_MCP_PROTOCOL, id: '' })),
+    ).toBeNull();
   });
 });

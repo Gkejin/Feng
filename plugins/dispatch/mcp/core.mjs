@@ -10,6 +10,7 @@ import {
   lookedUpTasks,
   lookupCommandOf,
   lookUpTask,
+  openPipePushStream,
   pollTask,
   statusText,
   taskFromReply,
@@ -1112,6 +1113,20 @@ export function createMcpServer(options = {}) {
   let initialized = false;
   /** 这条连接见过的任务中心回执按请求编号存一份：并发里另一条命中的回包带上我这份时也取得到。 */
   const centerReceipts = new Map();
+  // 等交回时订阅管道推送：给了 options.pushStream 就照给的；没给时只在连得到活的风（设了数据文件夹或
+  // 管道名）才去订阅，单测里没这两样就不碰本机的管道。订阅不上、老版本的风不支持推送就退回按间隔查。
+  const openPushStream =
+    typeof options.pushStream === 'function'
+      ? options.pushStream
+      : options.pushStream === false
+        ? null
+        : (taskId) => {
+            const dataRoot = (process.env['FENG_DATA_DIR'] ?? '').trim();
+            const pipeName = (process.env['FENG_MCP_PIPE'] ?? '').trim();
+            // 没连活的风（单测、命令行）就不去订阅，免得碰本机正开着的管道。
+            if (dataRoot === '' && pipeName === '') return null;
+            return openPipePushStream({ taskId });
+          };
   const waitNow = typeof options.now === 'function' ? options.now : Date.now;
   const waitSleep = typeof options.sleep === 'function' ? options.sleep : sleep;
 
@@ -1379,17 +1394,32 @@ export function createMcpServer(options = {}) {
     };
     // 结束态：交回类加上无响应、卡住，再加事件哨兵，看到就当场回来，不用等超时。
     const endStatuses = Object.freeze([...WAIT_STOP_STATUSES, 'lost', 'stuck', eventStatus]);
-    const result = await pollTask({
-      taskId,
-      timeoutMs: maxMinutes * 60_000,
-      quietMs: quietMinutes * 60_000,
-      everyMs: WAIT_EVERY_MS,
-      stopStatuses: endStatuses,
-      missingIsError: true,
-      sendCommand: sendWithSweep,
-      sleep: waitSleep,
-      now: waitNow,
-    });
+    // 订阅管道推送：状态一变就叫醒，15 秒那一拍只当兜底；订阅不上照旧按间隔查。
+    let pushes = null;
+    if (openPushStream !== null) {
+      try {
+        pushes = await openPushStream(taskId);
+      } catch {
+        pushes = null;
+      }
+    }
+    let result;
+    try {
+      result = await pollTask({
+        taskId,
+        timeoutMs: maxMinutes * 60_000,
+        quietMs: quietMinutes * 60_000,
+        everyMs: WAIT_EVERY_MS,
+        stopStatuses: endStatuses,
+        missingIsError: true,
+        sendCommand: sendWithSweep,
+        pushes,
+        sleep: waitSleep,
+        now: waitNow,
+      });
+    } finally {
+      if (pushes !== null && typeof pushes.close === 'function') pushes.close();
+    }
     if (eventHit !== null) {
       result.status = eventHit.status;
       if (isRecord(result.task)) result.task.status = eventHit.status;

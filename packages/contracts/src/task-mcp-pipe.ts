@@ -311,6 +311,8 @@ export interface TaskMcpPipeSocket {
   destroy(): void;
   on(event: 'data', listener: (chunk: string) => void): void;
   on(event: 'error', listener: () => void): void;
+  /** 断开时把订阅摘掉；真的 net.Socket 本来就有这个事件。 */
+  on(event: 'close', listener: () => void): void;
 }
 
 export interface TaskMcpPipeHandlers {
@@ -330,19 +332,188 @@ function writeLine(socket: TaskMcpPipeSocket, message: Record<string, unknown>):
   socket.write(`${JSON.stringify({ protocol: TASK_MCP_PROTOCOL, ...message })}\n`);
 }
 
+/** 任务中心推送的名字：有件变了（派出去了、交了、失败了），等的人收到就立刻去查，不用等下一拍。 */
+export const TASK_MCP_PUSH_TASK_CHANGED = 'task_changed';
+
+/** 服务端推给客户端的一帧：没有 id，不参与请求/应答配对。 */
+export interface TaskMcpPushFrame {
+  readonly protocol: string;
+  readonly push: string;
+  readonly payload?: unknown;
+}
+
+/** 客户端收到的一条回包：带 id，形状和以前一样。 */
+export interface TaskMcpReplyFrame {
+  readonly protocol: string;
+  readonly id: string;
+  readonly ok: boolean;
+  readonly result?: unknown;
+  readonly error?: string;
+  readonly reason?: string;
+}
+
+/** 认一帧推送：协议对、没有 id、push 是非空字符串；缺一样都不算推送，照旧当回包或丢掉。 */
+export function isTaskMcpPushFrame(value: unknown): value is TaskMcpPushFrame {
+  if (!isRecord(value)) return false;
+  if (value['protocol'] !== TASK_MCP_PROTOCOL) return false;
+  if (value['id'] !== undefined) return false;
+  const push = value['push'];
+  return typeof push === 'string' && push !== '';
+}
+
+/**
+ * 客户端把管道上的一行拆成推送帧或回包：没有 id 的推送帧先认，带 id 的照旧当回包配请求。
+ * 坏行、别的协议、空 id 都回 null（和以前一样丢掉），老客户端不认识的帧也不会打乱应答。
+ */
+export function readTaskMcpServerFrame(line: string): TaskMcpPushFrame | TaskMcpReplyFrame | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (isTaskMcpPushFrame(parsed)) return parsed;
+  if (!isRecord(parsed) || parsed['protocol'] !== TASK_MCP_PROTOCOL) return null;
+  const id = parsed['id'];
+  if (typeof id !== 'string' || id === '') return null;
+  return {
+    protocol: TASK_MCP_PROTOCOL,
+    id,
+    ok: parsed['ok'] === true,
+    ...(parsed['result'] === undefined ? {} : { result: parsed['result'] }),
+    ...(typeof parsed['error'] === 'string' ? { error: parsed['error'] } : {}),
+    ...(typeof parsed['reason'] === 'string' ? { reason: parsed['reason'] } : {}),
+  };
+}
+
+/** 服务端往一条连接写一帧推送：没有 id，认不出 id 的老客户端照旧丢掉，不影响那条连接上的请求/应答。 */
+export function writeTaskMcpPush(socket: TaskMcpPipeSocket, push: string, payload?: unknown): void {
+  if (socket.destroyed) return;
+  socket.write(
+    `${JSON.stringify({
+      protocol: TASK_MCP_PROTOCOL,
+      push,
+      ...(payload === undefined ? {} : { payload }),
+    })}\n`,
+  );
+}
+
+/**
+ * 只读查询（查状态、按编号取、看汇总）：这种命令不回推。
+ * 等的人自己每拍发的就是这几条，回推会变成「自己叫醒自己」，越等越忙。
+ */
+export function isTaskMcpReadOnlyCommand(command: unknown): boolean {
+  if (!isRecord(command)) return true;
+  const payload = isRecord(command['payload']) ? command['payload'] : {};
+  const op = payload['op'];
+  if (op === 'state' || op === 'summary') return true;
+  // 任务中心里的 state（看现状）和 lookup（按编号取）也是只读。
+  return op === 'center' && (payload['action'] === 'state' || payload['action'] === 'lookup');
+}
+
+/** 推送里带哪件活：带 taskId 的推送只叫醒等这件活的人，没带的当通用变化。 */
+function pushPayloadOf(command: unknown): Record<string, unknown> {
+  if (!isRecord(command)) return {};
+  const payload = isRecord(command['payload']) ? command['payload'] : {};
+  const input = isRecord(payload['input']) ? payload['input'] : {};
+  const taskId =
+    typeof payload['taskId'] === 'string'
+      ? payload['taskId']
+      : typeof input['taskId'] === 'string'
+        ? input['taskId']
+        : '';
+  return {
+    ...(typeof command['pluginId'] === 'string' ? { pluginId: command['pluginId'] } : {}),
+    ...(typeof payload['op'] === 'string' ? { op: payload['op'] } : {}),
+    ...(taskId === '' ? {} : { taskId }),
+  };
+}
+
+/** 订阅处：同一条管道上的连接都挂在这；改完任务中心 publish 一帧，等的人立刻去查。 */
+export interface TaskMcpPushHub {
+  /** 现在挂着几个订阅：收尾时核对有没有摘干净。 */
+  readonly size: number;
+  /** 挂一个订阅，回的那一趟把它摘掉。 */
+  subscribe(listener: (frame: TaskMcpPushFrame) => void): () => void;
+  publish(push: string, payload?: unknown): void;
+}
+
+/** 开一处推送订阅：挂监听、摘监听、publish 一帧都在这一份里。 */
+export function createTaskMcpPushHub(): TaskMcpPushHub {
+  const listeners = new Set<(frame: TaskMcpPushFrame) => void>();
+  return {
+    get size() {
+      return listeners.size;
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    publish(push, payload) {
+      const frame: TaskMcpPushFrame = {
+        protocol: TASK_MCP_PROTOCOL,
+        push,
+        ...(payload === undefined ? {} : { payload }),
+      };
+      for (const listener of [...listeners]) {
+        try {
+          listener(frame);
+        } catch {
+          // 一条连接写不出来不动别的订阅。
+        }
+      }
+    },
+  };
+}
+
+/** 一个进程一份推送处：基座和外壳各跑一个进程，正好各一份，基座那边不用改就自动有了推送。
+ *  一个进程里开了两条管道（单测、开发版）时推送会串一条，收到推送只是「去查一趟」，多查一次不碍事。 */
+let sharedPushHub: TaskMcpPushHub | null = null;
+export function sharedTaskMcpPushHub(): TaskMcpPushHub {
+  sharedPushHub ??= createTaskMcpPushHub();
+  return sharedPushHub;
+}
+
+/** 订阅帧里的 events：只认任务中心推送，写错了（或空）回 null，让服务端明说订阅写错了。 */
+function readSubscribeEvents(value: unknown): string[] | null {
+  if (!isRecord(value)) return null;
+  const events = value['events'];
+  if (!Array.isArray(events)) return [TASK_MCP_PUSH_TASK_CHANGED];
+  const wanted = events.filter(
+    (item): item is string => typeof item === 'string' && item === TASK_MCP_PUSH_TASK_CHANGED,
+  );
+  return wanted.length === 0 ? null : wanted;
+}
+
 /**
  * 一条管道连接的处理：一行一个 JSON，按 id 配回包。
+ * 带 subscribe 的帧是订阅推送：回一条回执后，这条连接往后还会收到没有 id 的推送帧。
  * 外壳和基座各开自己的 net.Server，收下连接后都交给这一份，免得协议写两遍。
  */
 export function serveTaskMcpConnection(
   socket: TaskMcpPipeSocket,
   handlers: TaskMcpPipeHandlers,
   expectedToken?: string,
+  hub: TaskMcpPushHub = sharedTaskMcpPushHub(),
 ): void {
   const encoder = new TextEncoder();
   let buffer = '';
   let queue: Promise<void> = Promise.resolve();
-  socket.on('error', () => socket.destroy());
+  // 这条连接挂了订阅：断开时摘干净，别在共享推送处留手尾。
+  let unsubscribe: (() => void) | null = null;
+  const dropSubscription = () => {
+    if (unsubscribe === null) return;
+    const off = unsubscribe;
+    unsubscribe = null;
+    off();
+  };
+  socket.on('error', () => {
+    dropSubscription();
+    socket.destroy();
+  });
+  socket.on('close', dropSubscription);
   socket.on('data', (chunk: string) => {
     buffer += chunk;
     if (encoder.encode(buffer).length > TASK_MCP_MESSAGE_MAX_BYTES) {
@@ -393,6 +564,29 @@ export function serveTaskMcpConnection(
           });
           continue;
         }
+        // 订阅推送：不带 command，回一条回执后这条连接就挂在推送处，往后只多收没有 id 的推送帧。
+        if (record['subscribe'] !== undefined) {
+          const events = readSubscribeEvents(record['subscribe']);
+          if (events === null) {
+            writeLine(socket, {
+              id,
+              ok: false,
+              reason: 'bad-subscribe',
+              error: '订阅要写成 { subscribe: { events: ["' + TASK_MCP_PUSH_TASK_CHANGED + '"] } }',
+            });
+            continue;
+          }
+          dropSubscription();
+          unsubscribe = hub.subscribe((frame) => {
+            if (!events.includes(frame.push)) return;
+            writeLine(socket, {
+              push: frame.push,
+              ...(frame.payload === undefined ? {} : { payload: frame.payload }),
+            });
+          });
+          writeLine(socket, { id, ok: true, result: { subscribed: events } });
+          continue;
+        }
         const knowledge = isTaskMcpKnowledgeCommand(command) ? command : null;
         const gemini = isTaskMcpGeminiCommand(command) ? command : null;
         if (knowledge === null && gemini === null) {
@@ -416,6 +610,11 @@ export function serveTaskMcpConnection(
                 ? await handlers.gemini(gemini)
                 : await handlers.sendCommand(command);
           writeLine(socket, { id, ok: true, result });
+          // 会改状态的命令往下推一帧：同一处等着的连接立刻去查，不用等下一拍；
+          // 只读查询不推，免得等的人自己叫醒自己。
+          if (!isTaskMcpReadOnlyCommand(command)) {
+            hub.publish(TASK_MCP_PUSH_TASK_CHANGED, pushPayloadOf(command));
+          }
         } catch (error) {
           writeLine(socket, {
             id,
@@ -426,4 +625,202 @@ export function serveTaskMcpConnection(
       }
     });
   });
+}
+
+/** 订阅推送的一头：连接一直活着就等推送；断了就一直等，不再空转把等的人叫醒。 */
+export interface TaskMcpPushStream {
+  /** 等下一帧推送；这条连接已经断了就一直等下去（等的人另有按间隔查的兜底）。 */
+  next(): Promise<void>;
+  /** 这条连接还活着没有。 */
+  readonly alive: boolean;
+  close(): void;
+}
+
+/** 管道客户端用得上的最小 socket 接口：node:net 的 Socket 直接就能当。 */
+interface PushSocket {
+  setEncoding(encoding: string): void;
+  write(text: string): void;
+  end(): void;
+  destroy(): void;
+  on(event: 'connect', listener: () => void): void;
+  on(event: 'data', listener: (chunk: string) => void): void;
+  on(event: 'error', listener: (error: unknown) => void): void;
+  on(event: 'close', listener: () => void): void;
+}
+
+/** 订阅推送要给的几项：管道、令牌、只等哪件活、回执等多久。 */
+export interface OpenTaskMcpPushStreamOptions {
+  readonly path: string;
+  readonly token?: string;
+  /** 只认这件活的推送；不给就是什么都听。 */
+  readonly taskId?: string;
+  readonly events?: readonly string[];
+  /** 订阅回执照等多久；到点没回就当这条管道不支持推送（老版本的风）。 */
+  readonly ackTimeoutMs?: number;
+  /** 测试用：自己造一条连接，不去碰本机管道。 */
+  readonly createConnection?: (path: string) => PushSocket;
+}
+
+/** 默认等订阅回执多久：老版本的风不会理订阅，等这么久就退回按间隔查。 */
+export const TASK_MCP_PUSH_ACK_TIMEOUT_MS = 2000;
+
+/** 连一条管道：Node 的 net.Socket 直接当 PushSocket 用。 */
+async function connectPushSocket(path: string): Promise<PushSocket> {
+  const net = await import('node:net');
+  const socket = net.createConnection(path);
+  await new Promise<void>((resolveReady, rejectReady) => {
+    socket.once('connect', () => {
+      resolveReady();
+    });
+    socket.once('error', (error) => {
+      rejectReady(error);
+    });
+  });
+  return socket as unknown as PushSocket;
+}
+
+/**
+ * 订阅任务中心推送：连上管道发一条订阅帧，回执说行就回一条能等的流；
+ * 连不上、这条管道不支持推送（老版本的风、回执报错、等不到回执）都回 null，调用方照旧按间隔查。
+ */
+export async function openTaskMcpPushStream(
+  options: OpenTaskMcpPushStreamOptions,
+): Promise<TaskMcpPushStream | null> {
+  const events = options.events ?? [TASK_MCP_PUSH_TASK_CHANGED];
+  const wantedTask = (options.taskId ?? '').trim();
+  const ackTimeoutMs = options.ackTimeoutMs ?? TASK_MCP_PUSH_ACK_TIMEOUT_MS;
+  const subscribeId = 'push-subscribe-1';
+  let socket: PushSocket;
+  try {
+    socket = options.createConnection?.(options.path) ?? (await connectPushSocket(options.path));
+  } catch {
+    return null;
+  }
+
+  let ended = false;
+  let buffer = '';
+  let waiters: (() => void)[] = [];
+  let settleAck: ((ok: boolean) => void) | null = null;
+  const ack = new Promise<boolean>((resolveAck) => {
+    settleAck = resolveAck;
+  });
+  const wakeWaiters = () => {
+    const waiting = waiters;
+    waiters = [];
+    for (const wake of waiting) wake();
+  };
+  const finish = () => {
+    if (ended) return;
+    ended = true;
+    settleAck?.(false);
+    settleAck = null;
+    wakeWaiters();
+  };
+  // 推送里带了别的件的 taskId 就不叫醒：等的人只听自己那件。
+  const matches = (frame: TaskMcpPushFrame): boolean => {
+    if (!events.includes(frame.push)) return false;
+    if (wantedTask === '') return true;
+    const payload = isRecord(frame.payload) ? frame.payload : {};
+    const taskId = payload['taskId'];
+    return typeof taskId !== 'string' || taskId === '' || taskId === wantedTask;
+  };
+
+  socket.setEncoding('utf8');
+  socket.on('error', finish);
+  socket.on('close', finish);
+  socket.on('data', (chunk: string) => {
+    buffer += String(chunk);
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+    for (const line of lines) {
+      if (line.trim() === '') continue;
+      const frame = readTaskMcpServerFrame(line);
+      if (frame === null) continue;
+      if (isTaskMcpPushFrame(frame)) {
+        if (matches(frame)) wakeWaiters();
+        continue;
+      }
+      if (frame.id !== subscribeId || settleAck === null) continue;
+      const settle = settleAck;
+      settleAck = null;
+      settle(frame.ok);
+    }
+  });
+  socket.write(
+    `${JSON.stringify({
+      protocol: TASK_MCP_PROTOCOL,
+      ...(options.token === undefined ? {} : { token: options.token }),
+      id: subscribeId,
+      subscribe: { events },
+    })}\n`,
+  );
+
+  const acked =
+    (await Promise.race([
+      ack,
+      new Promise<boolean>((resolveTimeout) => {
+        const timer = setTimeout(() => {
+          resolveTimeout(false);
+        }, ackTimeoutMs);
+        void ack.then(() => {
+          clearTimeout(timer);
+        });
+      }),
+    ])) === true;
+
+  if (!acked) {
+    ended = true;
+    try {
+      socket.destroy();
+    } catch {
+      // 已经断了。
+    }
+    return null;
+  }
+
+  return {
+    get alive() {
+      return !ended;
+    },
+    next() {
+      if (ended) return new Promise<void>(() => undefined);
+      return new Promise<void>((wake) => {
+        waiters.push(wake);
+      });
+    },
+    close() {
+      finish();
+      try {
+        socket.end();
+      } catch {
+        // 已经断了。
+      }
+    },
+  };
+}
+
+/**
+ * 等的人自己算该连哪条管道：FENG_MCP_PIPE 最优先，其次数据文件夹里基座地址文件记的管道；
+ * 令牌只在基座还活着时用地址文件那份，老外壳那份不验令牌就发空令牌。
+ */
+export async function resolveTaskMcpPushTarget(
+  env: Record<string, string | undefined>,
+): Promise<{ path: string; token: string } | null> {
+  const override = (env['FENG_MCP_PIPE'] ?? '').trim();
+  const dataRoot = (env['FENG_DATA_DIR'] ?? '').trim();
+  try {
+    const os = await import('node:os');
+    const identity = os.hostname() + '\\' + os.userInfo().username;
+    const path = await clientTaskMcpPipePath(
+      override === '' ? undefined : override,
+      identity,
+      dataRoot === '' ? undefined : dataRoot,
+    );
+    if (path === '') return null;
+    const address = dataRoot === '' ? null : await readBasePipeAddress(dataRoot);
+    const token = address !== null && isBaseProcessAlive(address.pid) ? address.token : '';
+    return { path, token };
+  } catch {
+    return null;
+  }
 }
