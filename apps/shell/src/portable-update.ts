@@ -42,6 +42,11 @@ const GITHUB_LATEST_MANIFEST = `https://github.com/${RELEASE_REPOSITORY}/release
 const GITHUB_RELEASES_API = `https://api.github.com/repos/${RELEASE_REPOSITORY}/releases?per_page=20`;
 /** 退回旧版时写进新拼的「程序」：这一份以前的新版不再自动装，用户点「更新到」照样能装。 */
 export const PINNED_FILE = '.不自动更新.json';
+/**
+ * 装失败过的那一版记在「程序」里：跨重启留着，同一份不再自动装。
+ * 和启动器写的「更新结果」分开：那份只是给用户看一次的消息，读完就删。
+ */
+const FAILED_FILE = '.装失败过.json';
 /** 启动器写在「程序」旁边的日志不归这里；这里只认根目录下换启动器时用的两个临时名。 */
 const LAUNCHER_NEXT = '.新';
 const LAUNCHER_OLD = '.旧';
@@ -267,6 +272,7 @@ export function createPortableUpdateService(deps: PortableUpdateDeps): PortableU
   const portableRoot = deps.portableRoot === null ? null : resolve(deps.portableRoot);
   const stagedDir = portableRoot === null ? null : join(portableRoot, L.stagedDir);
   const resultPath = join(programRoot, L.resultFile);
+  const failedPath = join(programRoot, FAILED_FILE);
 
   let buildInfo: BuildInfo | null = null;
   if (deps.packaged) {
@@ -295,7 +301,7 @@ export function createPortableUpdateService(deps: PortableUpdateDeps): PortableU
   };
   let busy = false;
   let disposed = false;
-  let failed: Build | null = null;
+  let failed: Build | null = readBuild(failedPath);
   let latestKnown: LocatedManifest | null = null;
   let choices = new Map<string, ManifestPlace>();
   const timers: ReturnType<typeof setTimeout>[] = [];
@@ -565,7 +571,7 @@ export function createPortableUpdateService(deps: PortableUpdateDeps): PortableU
     }
     // 换成了别的一份：上次没装成的那份不再拦着；下好的包用完就删。
     if (failed !== null && !sameBuild(failed, manifest)) {
-      failed = null;
+      await rememberFailed(null);
       await rm(resultPath, { force: true }).catch(() => undefined);
     }
     if (place.kind === 'web')
@@ -588,6 +594,17 @@ export function createPortableUpdateService(deps: PortableUpdateDeps): PortableU
 
   function pinned(): Build | null {
     return readBuild(join(programRoot, PINNED_FILE));
+  }
+
+  /** 记下这一版装失败过，跨重启不再自动装；传 null 是这份不拦着了，把记录删掉。 */
+  async function rememberFailed(build: Build | null): Promise<void> {
+    failed = build;
+    try {
+      if (build === null) await rm(failedPath, { force: true });
+      else await writeFile(failedPath, `${JSON.stringify(build)}\n`, 'utf8');
+    } catch (error: unknown) {
+      log('记下装失败的那一版没成', error);
+    }
   }
 
   async function run(task: () => Promise<PortableUpdateState>): Promise<PortableUpdateState> {
@@ -651,7 +668,10 @@ export function createPortableUpdateService(deps: PortableUpdateDeps): PortableU
       });
     }
     if (!manual && failed !== null && sameBuild(failed, manifest)) {
-      return update({ phase: 'error', message: state.message });
+      return update({
+        phase: 'error',
+        message: `有新版 ${describeBuild(manifest)}；这一版装过没成，不自动装，要装就点「更新到 ${manifest.version}」`,
+      });
     }
     const pin = pinned();
     if (!manual && pin !== null && !isNewerBuild(manifest, pin)) {
@@ -758,7 +778,7 @@ export function createPortableUpdateService(deps: PortableUpdateDeps): PortableU
             if (!isNewerBuild(located.manifest, current)) {
               return update({ phase: 'idle', message: `已经是最新版 ${describeBuild(current)}` });
             }
-            failed = null;
+            await rememberFailed(null);
             await rm(resultPath, { force: true }).catch(() => undefined);
             return await stage(located, true, null);
           }
@@ -860,15 +880,16 @@ export function createPortableUpdateService(deps: PortableUpdateDeps): PortableU
     async afterStart() {
       if (!canUpdate || portableRoot === null || stagedDir === null) return;
       const result = readLauncherResult(resultPath);
+      // 结果只报一次：读过就删；「这一版装失败过、不再自动装」另记一份，跨重启留着。
+      if (result !== null) await rm(resultPath, { force: true }).catch(() => undefined);
       if (result?.kind === 'rolledBack') {
-        failed = { version: result.to, builtAt: result.toBuiltAt };
+        await rememberFailed({ version: result.to, builtAt: result.toBuiltAt });
         update({
           phase: 'error',
           message: `上次更新到 ${result.to} 没成：${result.reason}。已换回 ${result.from}，这一版不再自动装。`,
           notice: `更新没成，已换回 ${result.from}`,
         });
       } else if (result?.kind === 'notSwapped') {
-        await rm(resultPath, { force: true }).catch(() => undefined);
         update({ phase: 'error', message: `上次没换成：${result.reason}` });
       }
       const staged = stagedBuild();

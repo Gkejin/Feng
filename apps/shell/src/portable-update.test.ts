@@ -266,6 +266,35 @@ describe('便携版一键更新', () => {
     update.dispose();
   });
 
+  it('换回过旧版只报一次：下次启动不再弹，同一份照样不自动装', async () => {
+    const { root, program, staged, publish } = portable();
+    await release(publish, NEW, '1.1.0', T2);
+    writeFileSync(
+      join(program, L.resultFile),
+      JSON.stringify({
+        kind: 'rolledBack',
+        from: '1.0.0',
+        to: '1.1.0',
+        toBuiltAt: T2,
+        reason: '新版一启动就退出了',
+      }),
+    );
+    const first = service(root, publish).update;
+    await first.afterStart();
+    expect(first.state()).toMatchObject({ phase: 'error' });
+    expect(first.state().notice).toContain('更新没成');
+    expect(existsSync(join(program, L.resultFile))).toBe(false);
+    first.dispose();
+
+    // 下次启动：结果读过了，界面上不再说；「这一版装失败过、不再自动装」还记着。
+    const second = service(root, publish).update;
+    await second.afterStart();
+    expect(second.state()).toMatchObject({ phase: 'idle', notice: '', message: '' });
+    expect((await second.check(false)).phase).toBe('error');
+    expect(existsSync(staged)).toBe(false);
+    second.dispose();
+  });
+
   it('重启完成更新：起根目录的启动器，带 --完成更新 和这次的参数', async () => {
     const { root, publish } = portable();
     await release(publish, NEW, '1.1.0', T2);
