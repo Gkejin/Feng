@@ -125,6 +125,7 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `LEGACY_TOOL_NAMES` | 常量 | 主助手原有的三件：派活、查任务、发群消息。 |
 | `WAIT_TOOL_NAMES` | 常量 | 等交回和要紧动静：派完一件调 task_wait，派了一批用 task_wait_batch 一起等，挂着听交回、卡住、失联、换人、出错调 task_events；都不用另起等待命令。 |
 | `SCHEDULER_TOOL_NAMES` | 常量 | 任务中心里调度能做的：发布、改、取消、验收、退回、换人、看全部、暂停领活、接着领活。 |
+| `COMMANDER_TOOL_NAMES` | 常量 | 指挥岗：登记谁在当指挥、交出指挥岗；5 分钟没动静别人可接班。 |
 | `KNOWLEDGE_TOOL_NAMES` | 常量 | 谁都能用的：在用户的知识库里搜笔记、读原文；只读设置里选的知识目录，返回前先打码。 |
 | `EXECUTOR_TOOL_NAMES` | 常量 | 任务中心里辅助蜂群能做的：再看一遍任务卡、报卡住、报一声还在做，加上查知识库；看不到改任务的工具。领和交由派活替它做：说完一轮自动交、改了哪些文件由程序收，不靠模型自己报，弱模型也不会漏交、报错文件。 |
 | `BUTLER_TOOL_NAMES` | 常量 |  |
@@ -253,17 +254,91 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `releaseEnv(env)` | 函数 | 交给出发布的环境：照抄本进程的，去掉风自己的那些。 |
 | `releaseCommand(platform, comspec)` | 函数 | 出发布的命令：Windows 上 npx 是个 .cmd，要经 cmd 起；整条命令加引号原样交给 cmd，中文脚本名不走样。 |
 
+### `server/center-followup.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `createCenterFollowup(shared)` | 函数 | 建中心提交跟踪这块：成员一轮的结果照镜像落到任务中心（交回等验收、验收、作废换人），会话没起来时当场按失败收口并把中心那件放回队里重派。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
+
 ### `server/index.mjs`
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
+| `MEMBERS_READ_PROJECT_RULES、cardWithRules、recycleIndexLockCommand、shouldRecycleIndexLock、withProjectRulesCard` | 转出 | 从 ./rules-card.mjs |
+| `taskMcpRoleOf(payload)` | 函数 | 这台会话在任务中心认什么角色：执行件照派活交来的 mcpRole 认，只拿执行工具；主会话和管家群里的风（照现有的管家群主会话判定）是指挥，拿完整的调度工具。 |
+| `default(ctx, resources)` | 函数 |  |
+
+### `server/members-health.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
 | `quotaView(now)` | 函数 | 给状态接口看的两档额度：每档带 exhausted，账号行带打码显示名和换号疑点。 |
-| `MEMBERS_READ_PROJECT_RULES` | 常量 |  |
+| `createMembersHealth(shared)` | 函数 | 建成员、Magpie、额度、健康这一块：成员叫法、在跑数与名额快照、Magpie 探活、额度窗口记账、体检报出的额度问题。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
+
+### `server/mirror.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `createMirror(shared)` | 函数 | 建任务中心镜像这块：会话编号到中心那件（shared.centerMirror）的对照，建镜像、标成在做、续租与回收，还有镜像对应的派活方会话查找和通知，都在里面。经 dispatch_task 派出的活同时记进任务中心（旧任务队列那件照发）；任务中心只有调度能改任务，所以这几笔用调度身份记：发布、标成在做、做完验收、失败作废。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
+
+### `server/notices.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `createNotices(shared)` | 函数 | 建通知与推送这块：发 dispatch/notice 事件、任务中心报的失联卡住没进展疑似卡死推给派活方对话、成员失败每多一条推一条、空位补位补上了活说一句，都在里面。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
+
+### `server/plan-start.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `createPlanStart(shared)` | 函数 | 建派活计划与启动这一块：调度名额、额度闸门、起会话和派活规则服务都在里面。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
+
+### `server/rules-card.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `MEMBERS_READ_PROJECT_RULES` | 常量 | 成员会不会自己读项目规则文件（AGENTS.md）：风、Claude Code、Codex、Antigravity 开会话时自己带； Marvis 不会，派活卡要在开头提醒它先读仓库根的那份。 |
 | `withProjectRulesCard(prompt, memberId, cwd, exists)` | 函数 | 拼卡片正文：不会自己读项目规则的成员（Marvis），仓库根有 AGENTS.md 时在卡开头加一句提醒。风、Claude Code、Codex、Antigravity 自己会读，不加；卡里已经写过 AGENTS.md 的不重复加。 exists(path) 由调用方注入：插件里走 ctx.fs，测试里换成假的。 |
 | `shouldRecycleIndexLock({…})` | 函数 | .git/index.lock 该不该清：没有任何 git 进程在跑，锁文件修改时间又超过 2 分钟，就是死掉的 git 留下的死锁，清掉再提交；有 git 进程在跑说明有人在正常提交，只能等。 gitProcessCount：本机在跑的 git 进程数；lockMtimeMs：锁文件修改时间；nowMs：现在（都是毫秒）。数不清有没有 git 进程时（传 undefined 或非数字）当作还在跑，不清锁。 |
 | `recycleIndexLockCommand(lockPath)` | 函数 | 清死锁那条命令：把 .git/index.lock 送回收站，不用 rm / del / Remove-Item 直接删。只给成员照着跑，风自己不执行；跑之前先按 shouldRecycleIndexLock 判定确实是死锁。 |
 | `cardWithRules(memberId, card, task)` | 函数 | 拼卡首规矩（口径照派满风 cardOf，对照表见 docs/诊断/内置派活收编派满风缺口.md「卡开头加的规矩」行）：所有成员的卡开头都加统一规矩：交回第一行写「状态：做完」或「状态：没做完：原因」、做完写提交号；有写范围（task.writeScope 非空且 task.readOnly 不是 true）的再加提交规矩——只用 git commit -m "<说明>" -- <文件> 提交、不 git add；碰到 .git/index.lock 被占，先看有没有 git 进程在跑，没有 git 进程且锁文件修改时间超过 2 分钟（死掉的 git 留下的死锁）就把锁送回收站再提交，有 git 进程在跑才照旧每 15 秒重试、最多等 10 分钟、不删锁；不启动、不操作浏览器；删文件一律送回收站（附 Windows 自带 FileSystem + SendToRecycleBin 的写法，不写本机脚本路径），只有测试代码自己建的临时目录由测试收尾时自己删；单测只跑改动碰到的文件，不跑整个 tests/unit，不跑全量端到端。只读件（writeScope 空或 readOnly）不加提交那句；Marvis 另加「先读 AGENTS.md」（现有那句）。 task：{ cwd?, exists?, writeScope?, readOnly? }；cwd/exists 给 Marvis 那句用，缺了就不加。 |
-| `default(ctx, resources)` | 函数 |  |
+
+### `server/run-commands.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `createRunCommands(shared)` | 函数 | 建派活执行与命令这一块：派活、双方案、群消息、停下、命令分发都在里面。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
+
+### `server/sessions.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `createSessions(shared)` | 函数 | 建会话登记这块：登记表、进程判活、对账、失联收口都在里面。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
+
+### `server/shutdown-orphans.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `createShutdownOrphans(shared)` | 函数 | 建关机准备与孤儿任务重排这块：基座关停前广播收手，回在跑会话数给基座；风重启后第一次拿到任务中心状态，把对不上现有会话的在做任务放回队里重派。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
+
+### `server/state-emit.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `createStateEmit(shared)` | 函数 | 建状态发射与节流这块：emitState 把派活状态发成 dispatch/state，停摆只在进出时补发（没变就不发）， tickCenter 跑一轮中心派活、跑完看停摆进没进出没出。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
+
+### `server/util.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `isRecord(value)` | 函数 | M9 派活插件：全文件通用的小工具：对象判定和取字符串。 |
+| `str(value, fallback)` | 函数 |  |
+
+### `server/worktrees.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `createWorktrees(shared)` | 函数 | 建工作副本这块：按编号找工作副本路径、发话前钉恢复点、「回到这句之前」退文件都在里面。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
 
 ### `session-registry.mjs`
 
