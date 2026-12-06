@@ -151,7 +151,7 @@ describe('中心动作走到终态时，旧派活队列同编号那件跟着收�
       input: { taskId: 't-a', note: '提交 6b6c197' },
     });
 
-    expect(lastResultOf(h)).toMatchObject({ action: 'accept', ok: true });
+    expect(lastResultOf(h)).toMatchObject({ action: 'accept', ok: true, error: '' });
     expect(oldStatusOf(h, 't-a')).toBe('done');
   });
 
@@ -183,7 +183,7 @@ describe('中心动作走到终态时，旧派活队列同编号那件跟着收�
       input: { taskId: 't-x', note: '提交 6b6c197' },
     });
 
-    expect(lastResultOf(h)).toMatchObject({ action: 'accept', ok: true });
+    expect(lastResultOf(h)).toMatchObject({ action: 'accept', ok: true, error: '' });
     expect(h.states.at(-1)!.state.tasks.find((task) => task.id === 't-x')).toBeUndefined();
     expect(h.states.at(-1)!.state.tasks).toEqual(before);
   });
@@ -198,6 +198,7 @@ describe('中心动作走到终态时，旧派活队列同编号那件跟着收�
       input: { taskId: 't-d', note: '提交 6b6c197' },
     });
 
+    expect(lastResultOf(h)).toMatchObject({ action: 'accept', ok: true, error: '' });
     const parsed = parseTaskBoardEvent({
       type: 'task-board/state',
       pluginId: 'task-board',
