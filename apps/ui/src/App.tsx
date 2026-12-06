@@ -123,6 +123,12 @@ export function App() {
   const dispatchPause = useDispatchPause();
   const paletteFocusReturn = useRef<HTMLElement | null>(null);
   const [deepLinkId, setDeepLinkId] = useState<string | null>(null);
+  // 打开设置并定位到某一项。同一项再点一次也要重新定位：先清掉、下一帧再写回，设置页的定位才会再跑。
+  const goToSetting = useCallback((key: string): void => {
+    setDeepLinkId(null);
+    window.requestAnimationFrame(() => setDeepLinkId(key));
+    setSettingsOpen(true);
+  }, []);
   const themeRef = useRef<{ mode: unknown; packageId: unknown; overrides?: unknown }>({
     mode: 'system',
     packageId: DEFAULT_THEME_PACKAGE,
@@ -250,8 +256,7 @@ export function App() {
       setDriveNoticeSeen(driveNotice);
       return;
     }
-    setDeepLinkId('notify.mode');
-    setSettingsOpen(true);
+    goToSetting('notify.mode');
   };
 
   // 主题包、明暗和「实时改设计」一起套：颜色覆盖按主题包和明暗分开存，跟随系统切深浅时也要重套。
@@ -563,23 +568,19 @@ export function App() {
       const detail = (event as CustomEvent<{ targetId?: unknown }>).detail;
       const targetId = detail?.targetId;
       if (typeof targetId !== 'string' || targetId === '') return;
-      setDeepLinkId(targetId);
-      setSettingsOpen(true);
+      goToSetting(targetId);
     };
     window.addEventListener('feng-open-setting', openSetting);
     return () => {
       window.removeEventListener('hashchange', syncHash);
       window.removeEventListener('feng-open-setting', openSetting);
     };
-  }, []);
+  }, [goToSetting]);
 
   // 状态栏与设置页共用同一把尺：和出厂值不同才算「已改」，不是「本地存过」。
   const changedCount = modifiedSettingKeys(settings?.values ?? {}).size;
   const startupProblems = settings?.problems ?? [];
-  const locateStartupProblem = (key: string): void => {
-    setDeepLinkId(key);
-    setSettingsOpen(true);
-  };
+  const locateStartupProblem = goToSetting;
   const recoveryView = toRecoveryView(host);
   const securityOff = settings?.values['security.mode'] === 'off';
   const reenableSecurity = (): void => {

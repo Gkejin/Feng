@@ -224,6 +224,7 @@ export function SettingsPage({
   const [query, setQuery] = useState('');
   const [matchCount, setMatchCount] = useState<number | null>(null);
   const [onlyModified, setOnlyModified] = useState(false);
+  const lastTerm = useRef('');
   const [snapshotPath, setSnapshotPath] = useState('');
   const [restoreError, setRestoreError] = useState('');
   const [restoreEpoch, setRestoreEpoch] = useState(0);
@@ -321,10 +322,13 @@ export function SettingsPage({
     [],
   );
 
+  const modified = useMemo(() => modifiedSettingKeys(values), [values]);
+
   // 搜索按名称与别名命中，命中后滚到第一项并闪一下；没命中给三条建议。
   useEffect(() => {
     const term = query.trim().toLowerCase();
     if (term === '') {
+      lastTerm.current = '';
       setMatchCount(null);
       return;
     }
@@ -335,9 +339,15 @@ export function SettingsPage({
     );
     setMatchCount(hits.length);
     if (hits.length === 0) return;
+    // 「只看我改过的」开着、搜到的都被筛掉了：换了搜索词时先关掉筛选，不然说找到了却不滚也不定位。
+    const termChanged = lastTerm.current !== term;
+    lastTerm.current = term;
+    if (termChanged && onlyModified && !hits.some((item) => modified.has(item.key))) {
+      setOnlyModified(false);
+    }
     const frame = window.requestAnimationFrame(() => locate(hits[0]!.key));
     return () => window.cancelAnimationFrame(frame);
-  }, [query, index, locate]);
+  }, [query, index, locate, onlyModified, modified]);
 
   // 深链：#/settings/<id> 打开后直接定位到那一项。成员组异步读配置，多给一帧。
   useEffect(() => {
@@ -351,7 +361,6 @@ export function SettingsPage({
     index.some((item) => item.name === term),
   );
 
-  const modified = useMemo(() => modifiedSettingKeys(values), [values]);
   // 「只看我改过的」是过滤器：只留含已改项的组与项；搜索仍按 S09 的定位高亮，不在这里筛。
   const visibleDeclarations = useMemo(() => {
     if (!onlyModified) return formDeclarations;
