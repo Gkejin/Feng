@@ -294,6 +294,11 @@ export function createMarvisDriver(options = {}) {
   const WebSocketImpl = options.WebSocket ?? globalThis.WebSocket;
   const launcher = options.launcher;
   const hasProcess = options.hasProcess ?? (() => Promise.resolve(false));
+  const isProcessAlive = options.isProcessAlive;
+  // 拉起后端口没开时记下进程号：下次先看它还在不在，在就只等端口、不拉第二个，也绝不强杀。
+  let launchedPid = null;
+  let launchedEver = false;
+  const launchedPortFailMessage = 'Marvis 已打开但调试端口没开，可稍后重试或手动关掉';
   const waitMs = options.waitMs ?? 1000;
   const waitAttempts = options.waitAttempts ?? 60;
   const pollMs = options.pollMs ?? 1000;
@@ -362,6 +367,33 @@ export function createMarvisDriver(options = {}) {
       await sleep(waitMs);
     }
     return false;
+  }
+
+  function pidFromLaunchResult(result) {
+    if (typeof result === 'number' && Number.isInteger(result) && result > 0) return result;
+    if (result !== null && typeof result === 'object') {
+      const pid = result.pid;
+      if (typeof pid === 'number' && Number.isInteger(pid) && pid > 0) return pid;
+    }
+    return null;
+  }
+
+  async function launchedStillOpen() {
+    if (launchedEver === false) return false;
+    if (launchedPid !== null) {
+      if (typeof isProcessAlive === 'function') {
+        return (await isProcessAlive(launchedPid)) === true;
+      }
+      // 信号 0 只查在不在，不发信号、不杀进程。
+      try {
+        process.kill(launchedPid, 0);
+        return true;
+      } catch (error) {
+        return error?.code === 'EPERM';
+      }
+    }
+    // 启动器没给进程号：用进程探测兜底，别重复拉起。
+    return (await hasProcess()) === true;
   }
 
   async function connect() {
@@ -908,10 +940,21 @@ ${verify}
    */
   async function openWindow() {
     if (await cdpUp()) return { action: 'already' };
+    // 上次是风拉起的、进程还在：只等端口，绝不拉第二个，也不强杀。
+    if (launchedEver) {
+      if (await launchedStillOpen()) {
+        if (!(await waitForPort())) throw new Error(launchedPortFailMessage);
+        return { action: 'opened' };
+      }
+      launchedEver = false;
+      launchedPid = null;
+    }
     if (await hasProcess()) return { action: 'user-opened' };
     if (typeof launcher !== 'function') throw new Error('没有可用的 Marvis 启动器');
-    await launcher([MARVIS_SILENT_ARGS[0]]);
-    if (!(await waitForPort())) throw new Error('Marvis 打开了，但风一直连不上它');
+    const launched = await launcher([MARVIS_SILENT_ARGS[0]]);
+    launchedEver = true;
+    launchedPid = pidFromLaunchResult(launched);
+    if (!(await waitForPort())) throw new Error(launchedPortFailMessage);
     return { action: 'opened' };
   }
 
