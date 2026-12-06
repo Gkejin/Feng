@@ -145,12 +145,17 @@ export function createGroupState(now = Date.now()) {
   };
 }
 
+/** 建群：编号由调用方决定，同一个编号只准有一个群，重复的报错返回、不建。 */
 export function createGroup(state, input) {
   const record = isRecord(input) ? input : {};
+  const id = str(record['id'], nextId('group'));
+  if (state.groups.some((item) => item.id === id)) {
+    return { ok: false, error: 'group-id-exists' };
+  }
   const roles = normalizeGroupRoles(record['roles']).filter((item) => ROLE_TABLE.includes(item));
   const roster = normalizeGroupMembers(record['members']);
   const group = {
-    id: str(record['id'], nextId('group')),
+    id,
     name: str(record['name'], '新群'),
     members: roster.map((member) => member.id),
     roster,
@@ -327,7 +332,7 @@ export function expiredTrash(state, now = Date.now(), keepMs = TRASH_KEEP_MS) {
 }
 
 /**
- * 彻底删掉一个会话：消息、收件箱、压缩记录、草稿和排队等发一起删，找不回。
+ * 彻底删掉一个会话：消息、收件箱、压缩记录、草稿、排队等发、侧边提问快照和预览来源一起删，找不回。
  * 成员还在这个会话里回话时不删，返回 null。
  */
 export function deleteSession(state, sessionId) {
@@ -340,6 +345,13 @@ export function deleteSession(state, sessionId) {
   if (state.drafts instanceof Map) state.drafts.delete(sessionId);
   if (state.queues instanceof Map) state.queues.delete(sessionId);
   if (state.running instanceof Map) state.running.delete(sessionId);
+  if (state.sideQuestions instanceof Map) state.sideQuestions.delete(sessionId);
+  // 预览来源可能已经替这个会话打开过：留着会指向不存在的会话，一并丢掉。
+  if (isRecord(state.previews) && Array.isArray(state.previews.sources)) {
+    state.previews.sources = state.previews.sources.filter(
+      (source) => str(isRecord(source) ? source['sessionId'] : undefined) !== sessionId,
+    );
+  }
   return session;
 }
 
@@ -373,6 +385,17 @@ function insertMessageByRank(messages, message) {
   messages.splice(low, 0, message);
 }
 
+/** 一条消息正文最多留这么多字：一次粘贴整份日志也不会把会话和落盘拖死。 */
+export const MESSAGE_TEXT_LIMIT = 200000;
+
+/** 超长正文截到上限，末尾注明原长，好让用户知道后半截没存下来。 */
+function clipMessageText(text) {
+  if (text.length <= MESSAGE_TEXT_LIMIT) {
+    return text;
+  }
+  return `${text.slice(0, MESSAGE_TEXT_LIMIT)}（超长，已截断，原长 ${text.length} 字）`;
+}
+
 /** 消息入库后按游标分页：取「早于 cursor」的最近 30 条，再按时间从小到大给出。 */
 export function appendMessage(state, input) {
   const record = isRecord(input) ? input : {};
@@ -381,7 +404,7 @@ export function appendMessage(state, input) {
     id: str(record['id'], nextId('msg')),
     sessionId: str(record['sessionId'], 'idle'),
     groupId: str(record['groupId'], state.activeGroupId),
-    text: str(record['text']),
+    text: clipMessageText(str(record['text'])),
     memberId: str(record['memberId'], 'fake-member'),
     role: str(record['role'], 'member'),
     at,
@@ -945,6 +968,8 @@ export function openPreview(state, input) {
     type: str(record['type'], 'html'),
     name: str(record['name'], '预览'),
     reference: str(record['reference'], ''),
+    // 哪来的会话就记下：会话删掉时连它的预览来源一起清。
+    sessionId: str(record['sessionId']),
     at: number(record['at'], Date.now()),
   };
   state.previews.sources.push(source);
