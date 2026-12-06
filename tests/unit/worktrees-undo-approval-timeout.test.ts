@@ -268,7 +268,7 @@ describe('撤回等审批不会永远转圈', () => {
     );
     await command;
     expect(worktrees.getUndo(entryId)?.state).toBe('available');
-  }, 15_000);
+  });
 
   it('审批插件卸载时在等的撤回立即结束并提醒，别的插件卸载不结算', async () => {
     const { harness, entryId } = await setup(60_000);
@@ -279,5 +279,5 @@ describe('撤回等审批不会永远转圈', () => {
     harness.emitPluginUnloaded('approvals');
     await command;
     expect(harness.states('undoWrite').at(-1)?.notice).toContain('审批插件已卸载，撤回没执行');
-  }, 15_000);
+  });
 });
