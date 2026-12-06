@@ -2,6 +2,7 @@
 import {
   ACP_DRIVER_PLUGIN_ID,
   askHost,
+  BUTLER_GROUP_ID,
   DISPATCH_RULES_SERVICE,
   DISPATCH_SERVICE,
   MEMORY_COMPOSE_SERVICE,
@@ -69,6 +70,8 @@ import { withForkContext, withRewindContext } from '../fork-context.mjs';
 import { AVATAR_MIME_TYPES, MAX_AVATAR_BYTES, normalizeAvatarKind } from '../avatar.mjs';
 import { createGroupsPersistence, GROUPS_STORE_SERVICE } from '../persist.mjs';
 
+const BUTLER_MAIN_SESSION = 'butler';
+const BUTLER_GROUP_MEMBER_ID = 'feng';
 const GROUPS_COMMAND_EVENT = 'groups/command';
 const GROUPS_STATE_EVENT = 'groups/state';
 const GROUPS_PREVIEW_EVENT = 'groups/preview';
@@ -300,6 +303,16 @@ export default async function apply(ctx, resources) {
     }
   }
 
+  /**
+   * 这个群里顶主会话的成员：规则写 butler 时是管家群里的风（成员编号 feng），
+   * 别的群没有这位管家，就不挂调度 MCP；规则写成员编号时照它认。
+   */
+  function mainSessionMemberIdIn(groupId) {
+    const mainSession = mainSessionMemberId();
+    if (mainSession !== BUTLER_MAIN_SESSION) return mainSession;
+    return groupId === BUTLER_GROUP_ID ? BUTLER_GROUP_MEMBER_ID : '';
+  }
+
   /** 「分工规则」里没点名时发给谁；每次定收件人现取，规则一改下一条就按新值。 */
   function chatDefaultTarget() {
     const service = runtimeService(DISPATCH_RULES_SERVICE);
@@ -312,9 +325,9 @@ export default async function apply(ctx, resources) {
     }
   }
 
-  /** 只有主会话成员带调度 MCP；服务不在、抛错或返回空都不带，群对话照旧。 */
-  function schedulerMcpServersFor(conversationId, memberId, sessionId) {
-    if (memberId === '' || memberId !== mainSessionMemberId()) return [];
+  /** 只有本群的主会话成员带调度 MCP；服务不在、抛错或返回空都不带，群对话照旧。 */
+  function schedulerMcpServersFor(groupId, conversationId, memberId, sessionId) {
+    if (memberId === '' || memberId !== mainSessionMemberIdIn(groupId)) return [];
     const service = taskMcpService();
     if (service === null) return [];
     try {
@@ -414,7 +427,12 @@ export default async function apply(ctx, resources) {
       const rewinding = new Set(pending.filter((id) => memberIds.includes(id)));
       for (const memberId of memberIds) {
         const sessionId = memberSessionKey(conversationId, memberId);
-        const schedulerServers = schedulerMcpServersFor(conversationId, memberId, sessionId);
+        const schedulerServers = schedulerMcpServersFor(
+          str(session?.groupId),
+          conversationId,
+          memberId,
+          sessionId,
+        );
         const afterRound = lastRound(state, conversationId, memberId);
         const needsRewind = rewinding.has(memberId);
         // 驱动按收到的顺序处理：先关掉旧会话，这句就从新会话开头接上。

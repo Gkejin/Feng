@@ -38,24 +38,28 @@ function harness(services: Record<string, unknown>) {
   return { ctx, prompts };
 }
 
-async function send(services: Record<string, unknown>) {
+async function send(
+  services: Record<string, unknown>,
+  groupId = 'g',
+  members: string[] = ['claude', 'codex'],
+) {
   const { ctx, prompts } = harness(services);
   await groupsServer.default(ctx, {});
   ctx.emit('groups/command', {
     op: 'createGroup',
-    id: 'g',
+    id: groupId,
     name: '群',
-    members: ['claude', 'codex'],
+    members,
   });
-  ctx.emit('groups/command', { op: 'createSession', id: 'c', groupId: 'g', appTitle: '会话' });
+  ctx.emit('groups/command', { op: 'createSession', id: 'c', groupId, appTitle: '会话' });
   ctx.emit('groups/command', {
     op: 'send',
     sessionId: 'c',
-    memberIds: ['claude', 'codex'],
+    memberIds: members,
     text: '你好',
   });
   const byMember = (id: string) => prompts().find((e) => e.payload['memberId'] === id)?.payload;
-  return { claude: byMember('claude'), codex: byMember('codex') };
+  return { byMember, claude: byMember('claude'), codex: byMember('codex') };
 }
 
 describe('群插件给主会话成员带调度 MCP', () => {
@@ -95,5 +99,43 @@ describe('群插件给主会话成员带调度 MCP', () => {
       'dispatch:service': { schedulerMcpServers: () => [] },
     });
     expect(empty.claude).not.toHaveProperty('mcpServers');
+  });
+});
+
+describe('分工规则写风的管家时，管家群里风的会话带调度 MCP', () => {
+  it('管家群里风的会话带调度 MCP，同群别的成员不带', async () => {
+    const calls: Payload[] = [];
+    const services = {
+      'dispatch-rules:service': { get: () => ({ mainSession: 'butler' }) },
+      'dispatch:service': {
+        schedulerMcpServers(payload: Payload) {
+          calls.push(payload);
+          return SERVERS;
+        },
+      },
+    };
+    const { byMember } = await send(services, 'group-butler', ['feng', 'claude']);
+    expect(byMember('feng')?.['mcpServers']).toEqual(SERVERS);
+    expect(byMember('claude')).toBeDefined();
+    expect(byMember('claude')).not.toHaveProperty('mcpServers');
+    expect(calls).toEqual([{ memberId: 'feng', sessionId: 'c~feng', conversationId: 'c' }]);
+  });
+
+  it('别的群里风的那条会话不带调度 MCP', async () => {
+    const calls: Payload[] = [];
+    const services = {
+      'dispatch-rules:service': { get: () => ({ mainSession: 'butler' }) },
+      'dispatch:service': {
+        schedulerMcpServers(payload: Payload) {
+          calls.push(payload);
+          return SERVERS;
+        },
+      },
+    };
+    const { byMember } = await send(services, 'g-other', ['feng', 'claude']);
+    expect(byMember('feng')).toBeDefined();
+    expect(byMember('feng')).not.toHaveProperty('mcpServers');
+    expect(byMember('claude')).not.toHaveProperty('mcpServers');
+    expect(calls).toEqual([]);
   });
 });
