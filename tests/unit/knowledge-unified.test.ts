@@ -11,12 +11,35 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { DatabaseSync } from 'node:sqlite';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { 混合搜索选项, 混合命中 } from '../../apps/知识库/src/嵌入.ts';
 import { 建立索引 } from '../../apps/知识库/src/索引.ts';
 // @ts-expect-error 插件入口是生产直接跑的无类型 .mjs
 import applyUntyped from '../../plugins/knowledge/server/index.mjs';
 // @ts-expect-error 纯逻辑模块是生产直接跑的无类型 .mjs
 import { createKnowledgeFileValidator as validatorUntyped } from '../../plugins/knowledge/server/knowledge-search.mjs';
+
+// 记下插件传给 apps/知识库 混合检索的选项和它拿回的命中；真实检索照跑，命中还是从索引里出来。
+const 混合检索 = vi.hoisted(() => ({
+  调用: [] as { 选项: unknown; 命中: string[] }[],
+}));
+vi.mock('../../apps/知识库/src/嵌入.ts', async (importOriginal) => {
+  const 原 = await importOriginal<{
+    搜索混合: (db: DatabaseSync, 选项: 混合搜索选项) => Promise<混合命中[]>;
+  }>();
+  return {
+    ...原,
+    搜索混合: async (db: DatabaseSync, 选项: 混合搜索选项) => {
+      const 命中 = await 原.搜索混合(db, 选项);
+      混合检索.调用.push({
+        选项,
+        命中: 命中.map((行) => String(行['相对路径'])),
+      });
+      return 命中;
+    },
+  };
+});
 
 interface Passage {
   file: string;
@@ -56,10 +79,18 @@ beforeAll(() => {
   const 代码结构 = join(临时目录, 'docs', '代码结构');
   const 机制 = join(临时目录, 'docs', '机制');
   for (const dir of [记忆目录, 代码结构, 机制]) mkdirSync(dir, { recursive: true });
+  const 界面目录 = join(代码结构, '界面');
+  const 部署目录 = join(机制, '部署');
+  for (const dir of [界面目录, 部署目录]) mkdirSync(dir, { recursive: true });
   const 文件表: [string, string][] = [
     [join(记忆目录, '记忆条目.md'), '# 记忆条目\n\n记忆仓库里的唯一标记词 记忆星标甲。\n'],
     [join(代码结构, '结构条目.md'), '# 结构条目\n\n代码结构里的唯一标记词 结构星标乙。\n'],
     [join(机制, '机制条目.md'), '# 机制条目\n\n机制手册里的唯一标记词 机制星标丙。\n'],
+    [
+      join(界面目录, '按钮.md'),
+      '---\ntags: [界面]\n---\n\n# 按钮对齐\n\n界面里的段落筛选标记 界面筛选甲。\n',
+    ],
+    [join(部署目录, '发布.md'), '# 发布流程\n\n部署里的段落筛选标记 部署筛选乙。\n'],
   ];
   for (const [path, text] of 文件表) {
     writeFileSync(path, text);
@@ -121,6 +152,55 @@ describe('知识库统一入口', () => {
       const 读 = await mcp({ type: 'knowledge', op: 'read', file: 命中.file });
       expect(读.text).toContain(标记);
     }
+  });
+
+  it('带目录、标题、标签筛选：筛选条件传给混合检索，命中只剩符合筛选的段落', async () => {
+    混合检索.调用.length = 0;
+    const 全部 = await mcp({ type: 'knowledge', op: 'search', question: '段落筛选', limit: 5 });
+    const 全部文本 = 全部.passages.map((passage) => passage.text).join('\n');
+    expect(全部文本).toContain('界面筛选甲');
+    expect(全部文本).toContain('部署筛选乙');
+    expect([...(混合检索.调用.at(-1)?.命中 ?? [])].sort()).toEqual([
+      '界面/按钮.md',
+      '部署/发布.md',
+    ]);
+
+    const 筛选后 = await mcp({
+      type: 'knowledge',
+      op: 'search',
+      question: '段落筛选',
+      dir: '界面',
+      heading: '按钮',
+      tags: ['界面'],
+      limit: 5,
+    });
+    expect(混合检索.调用.at(-1)).toEqual({
+      选项: {
+        查询词: '段落筛选',
+        嵌入函数: undefined,
+        上限: 5,
+        筛选: { 目录前缀: '界面', 标题关键词: '按钮', 标签名: '界面' },
+      },
+      命中: ['界面/按钮.md'],
+    });
+    expect(筛选后.passages.map((passage) => passage.text).join('\n')).not.toContain('部署筛选乙');
+  });
+
+  it('只给标题关键词：命中只剩标题含关键词的段落', async () => {
+    混合检索.调用.length = 0;
+    const 筛选后 = await mcp({
+      type: 'knowledge',
+      op: 'search',
+      question: '段落筛选',
+      heading: '发布',
+      limit: 5,
+    });
+    expect(混合检索.调用.at(-1)).toMatchObject({
+      选项: { 筛选: { 标题关键词: '发布' } },
+      命中: ['部署/发布.md'],
+    });
+    expect(筛选后.passages).toHaveLength(1);
+    expect(筛选后.passages[0]?.text).toContain('部署筛选乙');
   });
 
   it('范围外的路径读不了', async () => {
