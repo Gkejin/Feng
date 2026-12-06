@@ -44,6 +44,7 @@ function harness() {
     load: () => Promise.resolve(),
     unload: () => Promise.resolve(),
     entries: () => SCHEDULE_ENTRIES,
+    loadedPluginIds: () => new Set(['schedule']),
     reply: (_plugins, requestId) => {
       replies.push({ requestId });
     },

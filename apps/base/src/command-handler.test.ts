@@ -42,6 +42,7 @@ function deps(overrides: Partial<CommandHandlerDeps> = {}) {
     load,
     unload,
     entries: () => PLUGINS,
+    loadedPluginIds: () => new Set(MANIFESTS.map((manifest) => manifest.id)),
     reply: (plugins, requestId, error) => {
       replies.push({ plugins, requestId, ...(error === undefined ? {} : { error }) });
     },

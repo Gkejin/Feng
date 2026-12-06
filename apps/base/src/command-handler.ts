@@ -14,6 +14,8 @@ export interface CommandHandlerDeps {
   readonly load: (manifests: readonly PluginManifest[], pluginId: string) => Promise<unknown>;
   readonly unload: (pluginId: string, reason: string) => Promise<void>;
   readonly entries: () => readonly PluginClientEntry[];
+  /** 当前在跑的插件编号：从 loader.loaded 取，不按有没有界面入口判断。 */
+  readonly loadedPluginIds: () => ReadonlySet<string>;
   readonly reply: (
     plugins: readonly PluginClientEntry[],
     requestId: string,
@@ -69,14 +71,11 @@ function needsLoadedPlugin(command: AnyPluginCommand): boolean {
 }
 
 /**
- * 插件在不在跑，看的是 loader.loaded：基座把 loaded 的清单映射成 entries 传进来，这里查的就是它。
- * 没声明界面的插件不会出现在 entries 里，据此看不出来，按放行处理（装不装由 loader 自己判断）。
+ * 插件在不在跑，直接看 loader.loaded 的编号集合：没声明界面的插件也在里面，
+ * 不在里面就别发命令，免得没人接却回成功。
  */
 function isLoadedPlugin(command: AnyPluginCommand, deps: CommandHandlerDeps): boolean {
-  const manifest = deps.manifests().find((item) => item.id === command.pluginId);
-  const client: string | undefined = manifest?.client;
-  if (client === undefined || client === '') return true;
-  return deps.entries().some((entry) => entry.pluginId === command.pluginId);
+  return deps.loadedPluginIds().has(command.pluginId);
 }
 
 export function toCommandFailure(error: unknown): CommandFailure {

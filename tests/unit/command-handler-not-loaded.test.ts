@@ -22,7 +22,7 @@ function manifest(id: string, client: string): PluginManifest {
   };
 }
 
-/** 清单里都装着；真正在跑的只有 LOADED 里的那几个，和 loader.loaded 对得上。 */
+/** 清单里都装着；真正在跑的只有 LOADED_IDS 里的那几个，和 loader.loaded 对得上。 */
 const MANIFESTS: readonly PluginManifest[] = [
   manifest('canvas', 'client/index.js'),
   manifest('acp-driver', 'client/index.js'),
@@ -31,13 +31,17 @@ const MANIFESTS: readonly PluginManifest[] = [
 const LOADED: readonly PluginClientEntry[] = [
   { pluginId: 'acp-driver', title: 'ACP', url: '/plugins/acp-driver/client/index.js' },
 ];
+const LOADED_IDS: ReadonlySet<string> = new Set(['acp-driver']);
 
 interface Reply {
   requestId: string;
   error?: CommandFailure;
 }
 
-function harness(loaded: readonly PluginClientEntry[] = LOADED) {
+function harness(
+  loadedPluginIds: ReadonlySet<string> = LOADED_IDS,
+  entries: readonly PluginClientEntry[] = LOADED,
+) {
   const emitted: { event: string; payload: Record<string, unknown> }[] = [];
   const replies: Reply[] = [];
   const load = vi.fn(() => Promise.resolve());
@@ -49,7 +53,8 @@ function harness(loaded: readonly PluginClientEntry[] = LOADED) {
     },
     load,
     unload,
-    entries: () => loaded,
+    entries: () => entries,
+    loadedPluginIds: () => loadedPluginIds,
     reply: (_plugins, requestId, error) => {
       replies.push({ requestId, ...(error === undefined ? {} : { error }) });
     },
@@ -124,21 +129,46 @@ describe('基座命令：目标插件没加载就回 PLUGIN_NOT_LOADED', () => {
     expect(h.replies).toEqual([{ requestId: 'req-loaded' }]);
   });
 
-  it('没声明界面的插件不在 entries 里，不误判成没加载', async () => {
-    const h = harness();
+  it('清单没写 client 且插件没在跑：plugin:event 不 emit，回 PLUGIN_NOT_LOADED', async () => {
+    const h = harness(new Set(['acp-driver']), []);
     await executePluginCommand(
       {
         type: 'plugin:event',
         pluginId: 'member-claude',
-        requestId: 'req-no-ui',
+        requestId: 'req-no-ui-not-loaded',
         event: CANVAS_COMMAND_EVENT,
         payload: { op: 'ping' },
       },
       h.value,
     );
 
-    expect(h.replies).toEqual([{ requestId: 'req-no-ui' }]);
-    expect(h.emitted).toHaveLength(1);
+    expect(h.emitted).toHaveLength(0);
+    expect(h.replies).toEqual([
+      {
+        requestId: 'req-no-ui-not-loaded',
+        error: {
+          code: 'PLUGIN_NOT_LOADED',
+          message: '插件「member-claude」还没加载，命令没送到，先启动它再重试。',
+        },
+      },
+    ]);
+  });
+
+  it('清单没写 client 但插件在跑：plugin:event 照常 emit 并成功回包', async () => {
+    const h = harness(new Set(['member-claude']), []);
+    await executePluginCommand(
+      {
+        type: 'plugin:event',
+        pluginId: 'member-claude',
+        requestId: 'req-no-ui-loaded',
+        event: CANVAS_COMMAND_EVENT,
+        payload: { op: 'ping' },
+      },
+      h.value,
+    );
+
+    expect(h.emitted).toEqual([{ event: CANVAS_COMMAND_EVENT, payload: { op: 'ping' } }]);
+    expect(h.replies).toEqual([{ requestId: 'req-no-ui-loaded' }]);
   });
 
   it('清单外的插件仍是 PLUGIN_NOT_FOUND，两种失败分得开', async () => {

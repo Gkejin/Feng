@@ -57,6 +57,8 @@ export type StartBaseTaskMcpPipeResult =
 export interface BaseTaskMcpPipeOptions {
   /** 已装插件的清单：命令只发给清单里的插件，和外壳走同一条规矩。 */
   readonly manifests: () => readonly PluginManifest[];
+  /** 在跑的插件编号；基座按 loader.loaded 接进来，没接的老调用方按清单放行。 */
+  readonly loadedPluginIds?: (() => ReadonlySet<string>) | undefined;
   /** 插件事件总线：命令往这里发，插件回的状态也从这里收。 */
   readonly emit: (event: string, payload: Record<string, unknown>) => void;
   readonly events: { on(event: string, listener: (payload: unknown) => void): () => void };
@@ -105,6 +107,8 @@ export async function startTaskMcpPipe(
   }
   const path = options.path ?? currentBaseTaskMcpPipePath();
   const plugins = options.plugins ?? (() => []);
+  const loadedPluginIds =
+    options.loadedPluginIds ?? (() => new Set(options.manifests().map((manifest) => manifest.id)));
   const recentStates = new Map<string, unknown>();
   /** 契约解析不了的状态事件名：同一个名字只记一次警告，免得刷屏。 */
   const unparsedWarned = new Set<string>();
@@ -203,6 +207,7 @@ export async function startTaskMcpPipe(
         { ...(command as Record<string, unknown>), requestId } as unknown as AnyPluginCommand,
         {
           manifests: options.manifests,
+          loadedPluginIds,
           emit: options.emit,
           // 管道只放行任务中心这几条 plugin:event，装卸插件的命令进不来，这里给空实现。
           load: () => Promise.resolve(),
@@ -253,6 +258,7 @@ export async function startTaskMcpPipe(
         } as unknown as AnyPluginCommand,
         {
           manifests: options.manifests,
+          loadedPluginIds,
           emit: options.emit,
           load: () => Promise.resolve(),
           unload: () => Promise.resolve(),

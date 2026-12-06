@@ -50,6 +50,7 @@ function harness(busyMs: number) {
     load: () => Promise.resolve(),
     unload: () => Promise.resolve(),
     entries: () => ENTRIES,
+    loadedPluginIds: () => new Set(['task-board']),
     reply: (_plugins, requestId, error) => {
       replies.push({ requestId, ...(error === undefined ? {} : { error }) });
     },

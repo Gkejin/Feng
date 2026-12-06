@@ -379,11 +379,14 @@ async function main(): Promise<void> {
     );
     return result;
   };
+  const loadedPluginIds = (): ReadonlySet<string> =>
+    new Set(loader.loaded.map((entry) => entry.manifest.id));
   const webSocketServer = attachWebSocket(started.server, token, {
     snapshot: () => pluginClientEntries(loadedManifests),
     onCommand: (command: AnyPluginCommand) => {
       void executePluginCommand(command, {
         manifests: () => manifests,
+        loadedPluginIds,
         // 把命令目标插件打进内核归因，管家处理 ask 时才能报出自己的插件 id，
         // 金库据此只认管家领明文；别的插件没有这个上下文就取不到。
         emit: (event, payload) =>
@@ -590,6 +593,7 @@ async function main(): Promise<void> {
   // 命令经基座内部的插件通道转给任务中心插件，外壳不再另开一份。
   const pipe = await startTaskMcpPipe({
     manifests: () => manifests,
+    loadedPluginIds,
     emit: (event, payload) => eventBridge.emit(event, payload),
     events: eventBridge,
     plugins: () => pluginClientEntries(loadedManifests),

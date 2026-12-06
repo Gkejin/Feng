@@ -45,6 +45,7 @@ function harness() {
     load: () => Promise.resolve(),
     unload: () => Promise.resolve(),
     entries: () => CANVAS_ENTRIES,
+    loadedPluginIds: () => new Set(['canvas']),
     reply: (_plugins, requestId) => {
       replies.push({ requestId });
     },
