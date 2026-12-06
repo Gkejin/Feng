@@ -109,7 +109,9 @@ async function patchSettings(
   }
   const result = options.settings.setMany(values);
   const view = options.settings.all();
-  options.onChange?.(view, requestId);
+  if (result.applied.length > 0) {
+    options.onChange?.(view, requestId);
+  }
   sendJson(response, 200, { view, applied: result.applied, rejected: result.rejected });
 }
 

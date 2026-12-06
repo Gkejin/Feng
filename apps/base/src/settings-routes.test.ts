@@ -37,6 +37,7 @@ async function start(routes: SettingsRouteOptions) {
   const started = await startBaseServer(TOKEN, undefined, undefined, {
     ...routes,
     onChange: (view, requestId) => {
+      routes.onChange?.(view, requestId);
       if (webSocket !== null) {
         broadcastSettingsChange(webSocket, view, requestId);
       }
@@ -236,6 +237,54 @@ describe('设置 HTTP 接口', () => {
       expect(received.view.values['theme']).toBe('dark');
     } finally {
       socket.close();
+      started.server.close();
+    }
+  });
+
+  it('PATCH 全部被拒时不广播 settings/changed', async () => {
+    let changeCount = 0;
+    const started = await start({
+      ...harness(),
+      onChange: () => {
+        changeCount += 1;
+      },
+    });
+    try {
+      const patched = await fetch(`http://127.0.0.1:${started.port}/settings`, {
+        method: 'PATCH',
+        headers: headers(),
+        body: JSON.stringify({ theme: '暖灰' }),
+      });
+      expect(patched.status).toBe(200);
+      const result = (await patched.json()) as { applied: unknown[]; rejected: unknown[] };
+      expect(result.applied).toHaveLength(0);
+      expect(result.rejected).toHaveLength(1);
+      expect(changeCount).toBe(0);
+    } finally {
+      started.server.close();
+    }
+  });
+
+  it('PATCH 部分改成时只广播一次 settings/changed', async () => {
+    let changeCount = 0;
+    const started = await start({
+      ...harness(),
+      onChange: () => {
+        changeCount += 1;
+      },
+    });
+    try {
+      const patched = await fetch(`http://127.0.0.1:${started.port}/settings`, {
+        method: 'PATCH',
+        headers: headers(),
+        body: JSON.stringify({ theme: 'dark', nope: 1 }),
+      });
+      expect(patched.status).toBe(200);
+      const result = (await patched.json()) as { applied: unknown[]; rejected: unknown[] };
+      expect(result.applied).toHaveLength(1);
+      expect(result.rejected).toHaveLength(1);
+      expect(changeCount).toBe(1);
+    } finally {
       started.server.close();
     }
   });
