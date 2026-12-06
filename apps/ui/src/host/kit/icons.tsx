@@ -14,6 +14,7 @@ import IconCircleCheck from '@tabler/icons-react/icons/IconCircleCheck';
 import IconCircleMinus from '@tabler/icons-react/icons/IconCircleMinus';
 import IconCircleX from '@tabler/icons-react/icons/IconCircleX';
 import IconClock from '@tabler/icons-react/icons/IconClock';
+import IconDots from '@tabler/icons-react/icons/IconDots';
 import IconExternalLink from '@tabler/icons-react/icons/IconExternalLink';
 import IconFile from '@tabler/icons-react/icons/IconFile';
 import IconFileExport from '@tabler/icons-react/icons/IconFileExport';
@@ -75,6 +76,7 @@ const ICONS = {
   alert: IconAlertTriangle,
   bulb: IconBulb,
   list: IconList,
+  dots: IconDots,
   refresh: IconRefresh,
   'external-link': IconExternalLink,
   photo: IconPhoto,

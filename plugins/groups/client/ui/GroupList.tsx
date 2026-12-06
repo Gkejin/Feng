@@ -355,7 +355,7 @@ export function GroupList() {
                 aria-label={`「${session.title}」的更多操作`}
                 title="更多操作"
               >
-                <Icon name="list" small />
+                <Icon name="dots" small />
               </button>
             </Popover.Trigger>
             <Popover.Portal>
@@ -460,7 +460,7 @@ export function GroupList() {
                   aria-label={`「${title}」的更多操作`}
                   title="更多操作"
                 >
-                  <Icon name="list" small />
+                  <Icon name="dots" small />
                 </button>
               </Popover.Trigger>
               <Popover.Portal>
@@ -514,7 +514,7 @@ export function GroupList() {
                   aria-label={`「${title}」的更多操作`}
                   title="更多操作"
                 >
-                  <Icon name="list" small />
+                  <Icon name="dots" small />
                 </button>
               </Popover.Trigger>
               <Popover.Portal>
