@@ -70,6 +70,7 @@ import { FENG_LABEL, FENG_MEMBER_ID, registerFengMember } from '../../member-fen
 import { normalizeGroupMembers, resolveMentions } from '../../groups/mentions.mjs';
 import { TASK_BOARD_HANDOFF_EVENT, validateDecision } from '../../task-board/state.mjs';
 import { createMirror } from './mirror.mjs';
+import { createNotices } from './notices.mjs';
 import { cardWithRules } from './rules-card.mjs';
 import { createSessions } from './sessions.mjs';
 import { isRecord, str } from './util.mjs';
@@ -272,6 +273,9 @@ export default async function apply(ctx, resources) {
     centerMirror: new Map(),
     /** 问活要发的 ACP 命令事件名：事件名常量留在本体，块要发就经 shared 取，不另抄一份字符串。 */
     ACP_COMMAND_EVENT,
+    /** 通知事件名和插件编号：通知块（server/notices.mjs）发 dispatch/notice 用，不另抄一份。 */
+    DISPATCH_NOTICE_EVENT,
+    PLUGIN_ID,
   };
   /** 从 resources 取毫秒数：没给、不是有限数或负数就照默认。 */
   function durationFromResources(key, fallback) {
@@ -282,9 +286,10 @@ export default async function apply(ctx, resources) {
   shared.durationFromResources = durationFromResources;
   shared.fileFor = fileFor;
   shared.emitState = emitState;
-  shared.emitNotice = emitNotice;
   shared.centerOf = centerOf;
   shared.tryDispatch = tryDispatch;
+  // 额度失败记账还在本体（额度窗口那块还没拆）：通知这块推失败时要记一笔，先经 shared 取。
+  shared.recordQuotaFailure = recordQuotaFailure;
   // 任务中心镜像这一块要用的公共动作和常量：中心里查那件、写范围、成员叫法、群命令事件。
   shared.centerTaskOf = centerTaskOf;
   shared.centerWriteScope = centerWriteScope;
@@ -294,6 +299,11 @@ export default async function apply(ctx, resources) {
   shared.sessions = createSessions(shared);
   // 任务中心镜像与同步这一块在 server/mirror.mjs。
   shared.mirror = createMirror(shared);
+  // 通知与推送这一块在 server/notices.mjs。
+  shared.notices = createNotices(shared);
+  // 会话登记、任务中心镜像两块还经 shared.emitNotice 发提示：通知这块拆出去以后照旧挂一份在 shared 上，
+  // 等它们改成经 shared.notices 取再撤。
+  shared.emitNotice = shared.notices.emitNotice;
   // 起来先对一次账：读回会话登记，认领还活着的成员会话，没进程的问成员判活。
   await shared.sessions.restore();
   const selfRelease = createSelfRelease({
@@ -327,7 +337,7 @@ export default async function apply(ctx, resources) {
     writeState: (text) =>
       ctx.fs().writeTextAtomic(join(pluginDataDir, SELF_RELEASE_STATE_FILE), text),
     logFile: (now) => join(pluginDataDir, SELF_RELEASE_LOG_DIR, logFileName(now)),
-    emitNotice: (kind, message, details) => emitNotice(kind, message, details),
+    emitNotice: (kind, message, details) => shared.notices.emitNotice(kind, message, details),
     note: (taskIds, text) => noteTasks(taskIds, text),
     changed: () => emitState(),
     now: () => Date.now(),
@@ -390,131 +400,6 @@ export default async function apply(ctx, resources) {
     } catch {
       return null;
     }
-  }
-
-  /** 任务中心这几种事要立刻跟派活方说：失联、卡住、没进展、疑似卡死。 */
-  const BOARD_EVENT_LABELS = {
-    lost: '失联了',
-    stuck: '卡住了',
-    no_progress: '没进展',
-    hung: '疑似卡死',
-  };
-  /** 同一件事只推一次：任务中心状态帧会反复带着同一条事件。 */
-  const notifiedBoardEvents = new Set();
-  const NOTIFIED_BOARD_EVENT_LIMIT = 200;
-
-  /**
-   * 任务中心报失联、卡住、没进展、疑似卡死：事件一到就推给派活方那个对话，
-   * 镜像没了照派活记录里的 requesterConversationId 推，不再等下一拍轮询；
-   * 查不到派活方的发一条通知，界面和主会话都看得见。
-   */
-  function notifyBoardEvents(centerView) {
-    const events = Array.isArray(centerView?.events) ? centerView.events : [];
-    const tasks = Array.isArray(centerView?.tasks) ? centerView.tasks : [];
-    for (const item of events) {
-      if (!isRecord(item)) continue;
-      const kind = str(item['kind']);
-      const label = BOARD_EVENT_LABELS[kind];
-      if (label === undefined) continue;
-      const taskId = str(item['taskId']);
-      if (taskId === '') continue;
-      const key = `${taskId}|${kind}|${Number(item['at'])}`;
-      if (notifiedBoardEvents.has(key)) continue;
-      notifiedBoardEvents.add(key);
-      if (notifiedBoardEvents.size > NOTIFIED_BOARD_EVENT_LIMIT) {
-        const oldest = notifiedBoardEvents.values().next().value;
-        if (typeof oldest === 'string') notifiedBoardEvents.delete(oldest);
-      }
-      const row = tasks.find((task) => isRecord(task) && str(task['id']) === taskId);
-      const title = str(row?.['title'], taskId);
-      const detail = str(item['text']);
-      const text = detail === '' ? `「${title}」${label}` : `「${title}」${label}：${detail}`;
-      const conversationId = shared.mirror.requesterConversationOf(taskId);
-      if (conversationId !== '') {
-        shared.mirror.notifyRequester({ requesterConversationId: conversationId }, text);
-        continue;
-      }
-      emitNotice(`center_${kind}`, text, [], taskId);
-    }
-  }
-
-  /** 这一轮领下了哪些活（编号 → 谁在做、叫什么）：用来认出空位补位补上了哪一件。 */
-  function claimedSnapshot() {
-    const center = centerOf();
-    const snapshot = new Map();
-    if (center === null || typeof center['view'] !== 'function') return snapshot;
-    let tasks;
-    try {
-      const view = center['view']();
-      tasks = Array.isArray(view?.tasks) ? view.tasks : [];
-    } catch {
-      return snapshot;
-    }
-    for (const task of tasks) {
-      if (!isRecord(task) || str(task['status']) !== 'claimed') continue;
-      snapshot.set(str(task['id']), {
-        title: str(task['title'], str(task['id'])),
-        memberId: str(isRecord(task['claim']) ? task['claim']['memberId'] : ''),
-      });
-    }
-    return snapshot;
-  }
-
-  /** 空位补上了活：立刻跟派活方说一句；查不到派活方的发一条通知。 */
-  function notifySlotFilled(before) {
-    for (const [taskId, row] of claimedSnapshot()) {
-      if (before.has(taskId)) continue;
-      const text = `空位补位：${memberLabel(row.memberId)}接下了「${row.title}」`;
-      const conversationId = shared.mirror.requesterConversationOf(taskId);
-      if (conversationId !== '') {
-        shared.mirror.notifyRequester({ requesterConversationId: conversationId }, text);
-        continue;
-      }
-      emitNotice('slot_filled', text);
-    }
-  }
-
-  /**
-   * 一件活上次看到失败了几条：只用来认出这一拍新记下的那几条。
-   * 每帧重算一张新表，换了容器的件按第一眼见处理，不翻旧账补推。
-   */
-  let seenTaskFailures = new Map();
-
-  /** 任务中心只给了种类、没写原因时，照种类说句人话。 */
-  const FAILURE_KIND_LABELS = Object.freeze({
-    cannot_start: '起不来',
-    crashed: '会话崩了',
-    paused: '会话被叫停',
-    not_logged_in: '没登录',
-    quota: '额度用完了',
-  });
-
-  /**
-   * 一条失败怎么跟派活方说：谁出的事、为什么、现在换给谁了还是不再派给他。
-   * 说不清成员就写「成员」，没写原因就照种类说，两样都没有才说没报原因。
-   */
-  function failureNoticeText(title, failure, task) {
-    const memberId = str(failure?.['memberId']);
-    const kind = str(failure?.['kind']);
-    const message = str(failure?.['message']);
-    const reason =
-      message !== ''
-        ? message
-        : FAILURE_KIND_LABELS[kind] !== undefined
-          ? FAILURE_KIND_LABELS[kind]
-          : kind !== ''
-            ? kind
-            : '没报原因';
-    const claim = isRecord(task?.['claim']) ? task['claim'] : null;
-    const nextBy = str(claim?.['memberId']);
-    const tail =
-      failure?.['final'] === true
-        ? '不再派给他'
-        : nextBy !== '' && nextBy !== memberId
-          ? `已换给${memberLabel(nextBy)}`
-          : '已放回队里换人重派';
-    const who = memberId === '' ? '成员' : memberLabel(memberId);
-    return `「${title}」${who}这边出了错：${reason}（${tail}）`;
   }
 
   /** 从成员事件里挑出额度事件：本身带着 window/resetAt，或套在 quota/update 里都认。 */
@@ -612,40 +497,6 @@ export default async function apply(ctx, resources) {
     }
     quotaStore.save();
     syncMemberQuotaWindows();
-  }
-
-  /**
-   * 任务的失败每多一条（起不来、会话崩、换人，含还没到最终态的那些）就推给派活方那个对话：
-   * 派活方不用等交回就知道这件出过什么事；查不到派活方的发一条通知，界面和主会话都看得见。
-   */
-  function notifyMemberFailures(centerView) {
-    const tasks = Array.isArray(centerView?.tasks) ? centerView.tasks : [];
-    const seenNow = new Map();
-    for (const task of tasks) {
-      if (!isRecord(task)) continue;
-      const taskId = str(task['id']);
-      if (taskId === '') continue;
-      const failures = Array.isArray(task['failures']) ? task['failures'] : [];
-      const before = seenTaskFailures.get(taskId);
-      seenNow.set(taskId, failures.length);
-      // 头一回见到的、条数没涨的、被重新打开清零过的都只更新基线，不补推旧的。
-      if (before === undefined || failures.length <= before) continue;
-      const title = str(task['title'], taskId);
-      for (const failure of failures.slice(before)) {
-        if (!isRecord(failure)) continue;
-        // 额度失败：原文认得出的重置时刻按账号落盘，耗尽时刻就是这一刻。
-        if (str(failure['kind']) === 'quota') recordQuotaFailure(failure, title);
-        const text = failureNoticeText(title, failure, task);
-        const conversationId = shared.mirror.requesterConversationOf(taskId);
-        if (conversationId !== '') {
-          shared.mirror.notifyRequester({ requesterConversationId: conversationId }, text);
-          continue;
-        }
-        const memberId = str(failure['memberId']);
-        emitNotice('member_failed', text, memberId === '' ? [] : [memberId], taskId);
-      }
-    }
-    seenTaskFailures = seenNow;
   }
 
   /** 交回正文：成员这一轮报上来的话；没正文就明说，不拿空串糊过去。 */
@@ -970,7 +821,7 @@ export default async function apply(ctx, resources) {
     }
     if (!magpieWasDown) {
       magpieWasDown = true;
-      emitNotice('duty_blocked', MAGPIE_DOWN_NOTICE);
+      shared.notices.emitNotice('duty_blocked', MAGPIE_DOWN_NOTICE);
     }
     return true;
   }
@@ -1136,19 +987,6 @@ export default async function apply(ctx, resources) {
       .finally(reportStall);
   }
 
-  function emitNotice(kind, message, details = [], taskId = '') {
-    ctx.emit(DISPATCH_NOTICE_EVENT, {
-      type: DISPATCH_NOTICE_EVENT,
-      pluginId: PLUGIN_ID,
-      kind,
-      message,
-      ...(details.length > 0 ? { details } : {}),
-      // 认得出任务编号就带上：基座据此给管道推送填 taskId，只等这件活的人才会被叫醒。
-      ...(taskId === '' ? {} : { taskId }),
-      at: Date.now(),
-    });
-  }
-
   function durationText(startedAt, now = Date.now()) {
     if (startedAt === null) return '不到 1 分钟';
     const durationMs = Math.max(0, now - startedAt);
@@ -1184,7 +1022,7 @@ export default async function apply(ctx, resources) {
     }
     const resolved = registry()?.resolveLaunchWithOverrides(memberId, requests) ?? {};
     if (resolved.unsupported) {
-      emitNotice('model_override', resolved.message);
+      shared.notices.emitNotice('model_override', resolved.message);
       return {};
     }
     const configOverrides = isRecord(resolved['configOverrides'])
@@ -1289,7 +1127,7 @@ export default async function apply(ctx, resources) {
       settle();
       const errors = Array.isArray(state.errors) ? state.errors : [];
       if (errors.length === 0) return;
-      emitNotice(
+      shared.notices.emitNotice(
         'checkpoint_failed',
         `「第 ${round} 轮开始前」恢复点没打上${taskId === '' ? '' : `（任务 ${taskId}）`}：${errors.join('；')}，这一轮照常发话`,
       );
@@ -1585,7 +1423,7 @@ export default async function apply(ctx, resources) {
     const duty = dutyOf(config);
     if (duty[memberId] === false) {
       state.deferredDispatches.delete(config.taskId);
-      emitNotice('duty_blocked', '点名的成员不在岗，这次没有派活');
+      shared.notices.emitNotice('duty_blocked', '点名的成员不在岗，这次没有派活');
       return false;
     }
     // 休息时段里不派新活：先排着，每 30 秒那一拍会再试，休完就派出去。
@@ -1594,7 +1432,7 @@ export default async function apply(ctx, resources) {
       state.deferredDispatches.set(config.taskId, { config, prompt });
       if (config['resting'] !== true) {
         config['resting'] = true;
-        emitNotice('rest', restMessage(memberLabel(memberId), restUntil));
+        shared.notices.emitNotice('rest', restMessage(memberLabel(memberId), restUntil));
         emitTimelineNotice(
           config.sessionId,
           memberId,
@@ -1609,7 +1447,7 @@ export default async function apply(ctx, resources) {
       state.deferredDispatches.set(config.taskId, { config, prompt });
       if (config['quotaBlocked'] !== true) {
         config['quotaBlocked'] = true;
-        emitNotice(
+        shared.notices.emitNotice(
           'quota_blocked',
           `${memberLabel(memberId)} 的额度有问题，这件先排队，恢复后自动派`,
         );
@@ -1622,7 +1460,7 @@ export default async function apply(ctx, resources) {
       state.deferredDispatches.set(config.taskId, { config, prompt });
       if (config['limited'] !== true) {
         config['limited'] = true;
-        emitNotice('concurrency', concurrencyMessage(memberLabel(memberId), limit));
+        shared.notices.emitNotice('concurrency', concurrencyMessage(memberLabel(memberId), limit));
         emitTimelineNotice(
           config.sessionId,
           memberId,
@@ -1963,7 +1801,7 @@ export default async function apply(ctx, resources) {
       }
     }
     const fieldBlocked = isRecord(error) && error['fieldBlocked'] === true;
-    emitNotice(
+    shared.notices.emitNotice(
       fieldBlocked ? 'dispatch_rules_blocked' : 'center_lost',
       fieldBlocked
         ? `这件不发卡：${detail}`
@@ -2191,7 +2029,10 @@ export default async function apply(ctx, resources) {
   function planOf(record, text) {
     const service = dispatchRulesService();
     if (service === null) {
-      emitNotice('dispatch_rules_missing', '派活规则服务不可用，这次照旧按请求里的成员和模型派活');
+      shared.notices.emitNotice(
+        'dispatch_rules_missing',
+        '派活规则服务不可用，这次照旧按请求里的成员和模型派活',
+      );
       return null;
     }
     let result;
@@ -2208,14 +2049,14 @@ export default async function apply(ctx, resources) {
         runningCountsByMember(),
       );
     } catch (error) {
-      emitNotice(
+      shared.notices.emitNotice(
         'dispatch_rules_missing',
         `派活规则服务算方案时出错，这次照旧派活：${error instanceof Error ? error.message : String(error)}`,
       );
       return null;
     }
     if (!isRecord(result)) {
-      emitNotice('dispatch_rules_missing', '派活规则服务没有给出方案，这次照旧派活');
+      shared.notices.emitNotice('dispatch_rules_missing', '派活规则服务没有给出方案，这次照旧派活');
       return null;
     }
     return {
@@ -2241,7 +2082,7 @@ export default async function apply(ctx, resources) {
     // 标题是占位词或空白就不入队：旧任务队列里那几条「x」「test」是这么来的（docs/诊断/右栏执行中排队任务中心数据乱与不刷新.md）。
     const titleProblem = titleProblemOf(record['title']);
     if (titleProblem !== '') {
-      emitNotice('tone_blocked', titleProblem);
+      shared.notices.emitNotice('tone_blocked', titleProblem);
       emitState();
       return;
     }
@@ -2255,7 +2096,7 @@ export default async function apply(ctx, resources) {
         memberId: str(record['memberId']),
         reasons: [cardFieldProblem],
       });
-      emitNotice('dispatch_rules_blocked', cardFieldProblem);
+      shared.notices.emitNotice('dispatch_rules_blocked', cardFieldProblem);
       emitState();
       return { ok: false, error: cardFieldProblem };
     }
@@ -2306,7 +2147,7 @@ export default async function apply(ctx, resources) {
           fromDispatch: true,
         });
       }
-      emitNotice('dispatch_rules_blocked', failureReason);
+      shared.notices.emitNotice('dispatch_rules_blocked', failureReason);
       emitState();
       return;
     }
@@ -2333,7 +2174,7 @@ export default async function apply(ctx, resources) {
       requestedMemberId === '' && rulePlan !== null && rulePlan.allowSubSessions === true;
     const worktreeCwd = worktreeCwdOf(record['worktree']);
     if (!worktreeCwd.ok) {
-      emitNotice('worktree_missing', worktreeCwd.message);
+      shared.notices.emitNotice('worktree_missing', worktreeCwd.message);
       emitState();
       return;
     }
@@ -2347,7 +2188,10 @@ export default async function apply(ctx, resources) {
     });
     state.toneCheck.lastProblem = tone.problems.join('；');
     if (!tone.ok) {
-      emitNotice('tone_blocked', `派活被口吻检查挡下：${state.toneCheck.lastProblem}`);
+      shared.notices.emitNotice(
+        'tone_blocked',
+        `派活被口吻检查挡下：${state.toneCheck.lastProblem}`,
+      );
       emitState();
       return;
     }
@@ -2355,7 +2199,7 @@ export default async function apply(ctx, resources) {
       const checked = validateDecision(decisionInput);
       if (!checked.ok) {
         recordDecisionRejection(state, checked.error);
-        emitNotice('decision_invalid', checked.error);
+        shared.notices.emitNotice('decision_invalid', checked.error);
         emitState();
         return;
       }
@@ -2416,7 +2260,7 @@ export default async function apply(ctx, resources) {
         decisionId,
         ...decisionRecord,
       });
-      emitNotice('decision_invalid', `任务 ${taskId} 的决策门未决，任务保持阻塞`);
+      shared.notices.emitNotice('decision_invalid', `任务 ${taskId} 的决策门未决，任务保持阻塞`);
       emitState();
       return;
     }
@@ -2456,7 +2300,7 @@ export default async function apply(ctx, resources) {
     }
     if (rulePlan !== null && rulePlan.queued) {
       state.deferredDispatches.set(taskId, { config, prompt });
-      emitNotice(
+      shared.notices.emitNotice(
         'dispatch_rules_queued',
         `派活规则判定排队，这次先不派：${reasonTextOf(rulePlan)}`,
       );
@@ -2477,13 +2321,13 @@ export default async function apply(ctx, resources) {
     const memberIds = [...new Set(requested)];
     const duty = dutyOf(record);
     if (memberIds.some((memberId) => duty[memberId] === false)) {
-      emitNotice('duty_blocked', '双方案需要两个在岗成员，这次没有派活');
+      shared.notices.emitNotice('duty_blocked', '双方案需要两个在岗成员，这次没有派活');
       emitState();
       return;
     }
     const repoPath = str(record['repoPath']);
     if (memberIds.length !== 2 || repoPath === '') {
-      emitNotice(
+      shared.notices.emitNotice(
         'decision_invalid',
         '同时对比两套方案需要选两位不同的群成员，并指定一个文件夹位置',
       );
@@ -2600,7 +2444,7 @@ export default async function apply(ctx, resources) {
     const taskId = str(record['taskId']);
     const plan = state.dualPlans.get(taskId);
     if (plan === undefined) {
-      emitNotice('decision_invalid', `找不到双方案任务：${taskId}`);
+      shared.notices.emitNotice('decision_invalid', `找不到双方案任务：${taskId}`);
       emitState();
       return;
     }
@@ -2659,7 +2503,7 @@ export default async function apply(ctx, resources) {
     state.dualPlans.delete(plan['taskId']);
     const selected = plan['memberIds'].includes(optionId) ? optionId : '';
     if (selected === '') {
-      emitNotice('decision_invalid', '两套方案都没选中，工作副本里的内容原样保留');
+      shared.notices.emitNotice('decision_invalid', '两套方案都没选中，工作副本里的内容原样保留');
       return;
     }
     for (const memberId of plan['memberIds']) {
@@ -2670,8 +2514,11 @@ export default async function apply(ctx, resources) {
       });
     }
     const discarded = plan['memberIds'].find((memberId) => memberId !== selected) ?? '';
-    emitNotice('plan_merged', `已并回 ${memberLabel(selected)} 的方案`);
-    emitNotice('plan_discarded', `已放弃 ${memberLabel(discarded)} 的方案，并清理了它的工作副本`);
+    shared.notices.emitNotice('plan_merged', `已并回 ${memberLabel(selected)} 的方案`);
+    shared.notices.emitNotice(
+      'plan_discarded',
+      `已放弃 ${memberLabel(discarded)} 的方案，并清理了它的工作副本`,
+    );
   }
 
   /** 群消息先过点名解析；同一句去掉点名后的正文发给解析出来的每个成员。 */
@@ -2709,7 +2556,7 @@ export default async function apply(ctx, resources) {
     const duty = dutyOf(record);
     const onDutyIds = parsed.memberIds.filter((memberId) => duty[memberId] !== false);
     if (onDutyIds.length < parsed.memberIds.length) {
-      emitNotice('duty_blocked', '点名的成员不在岗，这次没有派活给他');
+      shared.notices.emitNotice('duty_blocked', '点名的成员不在岗，这次没有派活给他');
     }
     for (const [index, memberId] of onDutyIds.entries()) {
       const sessionId =
@@ -2777,7 +2624,7 @@ export default async function apply(ctx, resources) {
   async function stopTaskCommand(record) {
     const taskId = str(record['taskId']);
     if (taskId === '') {
-      emitNotice('task_center', '停下要指明是哪一件：命令里没带任务编号');
+      shared.notices.emitNotice('task_center', '停下要指明是哪一件：命令里没带任务编号');
       return { ok: false, error: '没带任务编号' };
     }
     const center = centerOf();
@@ -2835,7 +2682,7 @@ export default async function apply(ctx, resources) {
     const message = requeued
       ? `${stopped}，做了一半的改动留在原处`
       : `${stopped}；放回排队没成：${error}`;
-    emitNotice(requeued ? 'task_stopped' : 'task_center', message);
+    shared.notices.emitNotice(requeued ? 'task_stopped' : 'task_center', message);
     return {
       ok: requeued,
       taskId,
@@ -2865,7 +2712,7 @@ export default async function apply(ctx, resources) {
       const checked = validateDecision(record);
       if (!checked.ok) {
         recordDecisionRejection(state, checked.error);
-        emitNotice('decision_invalid', checked.error);
+        shared.notices.emitNotice('decision_invalid', checked.error);
       } else {
         emitTaskBoard('decision', record);
       }
@@ -2996,7 +2843,7 @@ export default async function apply(ctx, resources) {
     // 改动并回去了：并回的是 Feng 的源码就排队出新版。
     onMerged: (task, repo) => {
       selfRelease.request(repo, task.id).catch((error) => {
-        emitNotice(
+        shared.notices.emitNotice(
           'self_release_failed',
           `新版没排上：${error instanceof Error ? error.message : String(error)}`,
         );
@@ -3035,7 +2882,7 @@ export default async function apply(ctx, resources) {
     void Promise.resolve()
       .then(job)
       .catch((error) => {
-        emitNotice(
+        shared.notices.emitNotice(
           'task_center',
           `任务中心派活出错：${error instanceof Error ? error.message : String(error)}`,
         );
@@ -3091,7 +2938,10 @@ export default async function apply(ctx, resources) {
       // 出错照旧只发提示，不把拒绝抛给宿主。
       const running = handleCommand(payload);
       void running.catch((error) => {
-        emitNotice('tone_blocked', error instanceof Error ? error.message : String(error));
+        shared.notices.emitNotice(
+          'tone_blocked',
+          error instanceof Error ? error.message : String(error),
+        );
         emitState();
       });
       return running;
@@ -3117,7 +2967,7 @@ export default async function apply(ctx, resources) {
         message += `，还有 ${remaining} 条在等你批`;
       }
       message += '。';
-      emitNotice('read_only', message, readOnlyDetails);
+      shared.notices.emitNotice('read_only', message, readOnlyDetails);
       readOnlyStartedAt = null;
       readOnlyDetails = [];
       seenReadOnlyCards.clear();
@@ -3157,10 +3007,10 @@ export default async function apply(ctx, resources) {
       state.readOnlyPending = pending;
       state.readOnlyStoppedMembers = stoppedMembers;
       if (pending) {
-        emitNotice('read_only', '已排队，恢复后生效');
+        shared.notices.emitNotice('read_only', '已排队，恢复后生效');
       } else if (record['announce'] !== false && enabled && snapshot !== lastReadOnlySnapshot) {
         const stopped = stoppedMembers.join('、');
-        emitNotice(
+        shared.notices.emitNotice(
           'read_only',
           stopped === '' ? '已禁止改文件' : `已禁止改文件；这几个成员没法禁止，已停：${stopped}`,
         );
@@ -3172,7 +3022,10 @@ export default async function apply(ctx, resources) {
         ? record['modeFailures'].filter((member) => typeof member === 'string')
         : [];
       if (!enabled && modeFailures.length > 0) {
-        emitNotice('read_only', `允许改文件后没能恢复原来的模式：${modeFailures.join('、')}`);
+        shared.notices.emitNotice(
+          'read_only',
+          `允许改文件后没能恢复原来的模式：${modeFailures.join('、')}`,
+        );
       }
       emitState();
     });
@@ -3199,7 +3052,7 @@ export default async function apply(ctx, resources) {
           details.push(`排队任务：${queuedTaskTitles.get(taskId) ?? '这件排队的活'}`);
         }
         const ended = endPause(state, Date.now(), { stoppedMembers, details });
-        emitNotice('resumed', ended.message, ended.details);
+        shared.notices.emitNotice('resumed', ended.message, ended.details);
       } else {
         state.paused = nextPaused;
         state.pauseStartedAt =
@@ -3241,9 +3094,9 @@ export default async function apply(ctx, resources) {
       } else {
         // 有会话停下或关了，空出位置：看看任务中心有没有能派的，补上了立刻跟派活方说一声。
         runCenter(async () => {
-          const before = claimedSnapshot();
+          const before = shared.notices.claimedSnapshot();
           await tickCenter();
-          notifySlotFilled(before);
+          shared.notices.notifySlotFilled(before);
         });
       }
       // 还有会话在跑才挂扫描定时器，全结束了当场清掉。
@@ -3292,9 +3145,9 @@ export default async function apply(ctx, resources) {
       if (isRecord(board['center'])) {
         shared.sessions.handleHungEvents(board['center']);
         // 失联、卡住、没进展、疑似卡死：事件一出现就推给派活方，不等下一拍。
-        notifyBoardEvents(board['center']);
+        shared.notices.notifyBoardEvents(board['center']);
         // 成员起不来、会话崩、换人：失败每多一条就推一条，派活方不用干等到交回。
-        notifyMemberFailures(board['center']);
+        shared.notices.notifyMemberFailures(board['center']);
         // 每回收一次任务中心状态都对一次账：成员没关会话、任务已交回的登记在这里收口。
         shared.sessions.probeSilentSessions();
         shared.sessions.reconcileSessions();
@@ -3423,7 +3276,7 @@ export default async function apply(ctx, resources) {
         decisionId: plan['decisionId'],
         options,
       });
-      emitNotice('plan_merged', '双方案并排放好，等用户选一份');
+      shared.notices.emitNotice('plan_merged', '双方案并排放好，等用户选一份');
       emitState();
     });
     const stopHandoff = ctx.on(TASK_BOARD_HANDOFF_EVENT, (payload) => {
