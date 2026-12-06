@@ -130,4 +130,45 @@ describe('审批卡和计划重启后还在', () => {
       'expired',
     ]);
   });
+
+  it('未决卡全部读回、已决卡只留最近 50 张', async () => {
+    const path = tempDb();
+    const first = await startApprovals(path);
+    const session = 'c1~claude';
+    // 3 张未决先入队（更早），重启后一张都不能被张数上限挤掉。
+    for (let i = 0; i < 3; i += 1) {
+      first.command({
+        op: 'enqueue',
+        sessionId: session,
+        card: { ...card, approvalId: `wait-${i}`, toolCallId: `w-${i}` },
+      });
+    }
+    // 250 张已决（merge: false 的卡不合并，各占一张）。
+    for (let i = 0; i < 250; i += 1) {
+      const approvalId = `done-${String(i).padStart(3, '0')}`;
+      first.command({
+        op: 'enqueue',
+        sessionId: session,
+        card: { ...card, approvalId, toolCallId: `t-${i}` },
+      });
+      first.command({ op: 'approve', sessionId: session, approvalId });
+    }
+
+    const second = await startApprovals(path);
+    const restored = second.stateOf(session);
+    const queue = restored?.queue ?? [];
+    const pending = queue.filter((item) => String(item['approvalId']).startsWith('wait-'));
+    const decided = queue.filter((item) => String(item['approvalId']).startsWith('done-'));
+    expect(pending.map((item) => item['approvalId']).sort()).toEqual([
+      'wait-0',
+      'wait-1',
+      'wait-2',
+    ]);
+    expect(decided).toHaveLength(50);
+    expect(queue).toHaveLength(53);
+    // pending 重启后变 expired 是既定做法。
+    for (const item of pending) {
+      expect(item['status']).toBe('expired');
+    }
+  });
 });

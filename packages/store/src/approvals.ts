@@ -2,7 +2,7 @@ import type { Store } from './db.js';
 
 /**
  * 审批卡和计划落盘：基座按 002、016 两个迁移的表存，审批插件经这个服务读写。
- * 重启后读回最近的若干张，更早的留在库里备查，不读进内存。
+ * 重启后未决卡全部读回，已决卡只读最近 50 张；更早的已决卡留在库里备查，不读进内存。
  */
 export const APPROVALS_STORE_SERVICE = 'approvals:store';
 
@@ -27,20 +27,23 @@ export interface ApprovalsSnapshot {
 }
 
 export interface ApprovalsLoadOptions {
-  /** 最多读回几张卡、几份计划；默认 200 张、50 份。 */
+  /** 最多读回几张已决卡、几份计划；默认 50 张已决、50 份。未决卡不受这个上限影响。 */
   readonly cards?: number;
   readonly plans?: number;
 }
 
 export interface ApprovalsStore {
+  /** 读回最近的已决卡（不含未决）和计划；未决卡用 loadPending 全量读回。 */
   readonly load: (options?: ApprovalsLoadOptions) => ApprovalsSnapshot;
+  /** 全部未决卡，张数不限：重启后一张都不落，不会被张数上限挤掉。 */
+  readonly loadPending: () => readonly StoredApprovalCard[];
   /** 按审批编号覆盖；卡上没有审批编号就不写，返回 false。 */
   readonly putCard: (sessionId: string, card: Readonly<Record<string, unknown>>) => boolean;
   /** 按计划编号覆盖；没有编号就不写，返回 false。 */
   readonly putPlan: (sessionId: string, plan: Readonly<Record<string, unknown>>) => boolean;
 }
 
-const DEFAULT_CARD_LIMIT = 200;
+const DEFAULT_CARD_LIMIT = 50;
 const DEFAULT_PLAN_LIMIT = 50;
 
 interface CardRow {
@@ -82,7 +85,10 @@ export function createApprovalsStore(store: Store): ApprovalsStore {
   const db = store.db;
   // 取最近写过的若干张，再按最初写进去的先后排回来（覆盖写不改 rowid），和重启前内存里的顺序一样。
   const selectCards = db.prepare(
-    "SELECT session_id, card FROM (SELECT rowid AS r, session_id, card FROM approvals WHERE card != '{}' ORDER BY updated_at DESC, id DESC LIMIT ?) ORDER BY r",
+    "SELECT session_id, card FROM (SELECT rowid AS r, session_id, card FROM approvals WHERE card != '{}' AND status != 'pending' ORDER BY updated_at DESC, id DESC LIMIT ?) ORDER BY r",
+  );
+  const selectPendingCards = db.prepare(
+    "SELECT session_id, card FROM approvals WHERE card != '{}' AND status = 'pending' ORDER BY rowid",
   );
   const selectPlans = db.prepare(
     'SELECT session_id, plan FROM (SELECT rowid AS r, session_id, plan FROM approval_plans ORDER BY updated_at DESC, id DESC LIMIT ?) ORDER BY r',
@@ -125,6 +131,11 @@ export function createApprovalsStore(store: Store): ApprovalsStore {
         .map((row) => ({ sessionId: row.session_id, plan: parseRecord(row.plan) }))
         .filter((row): row is StoredApprovalPlan => row.plan !== null);
       return { cards, plans };
+    },
+    loadPending() {
+      return (selectPendingCards.all() as unknown as CardRow[])
+        .map((row) => ({ sessionId: row.session_id, card: parseRecord(row.card) }))
+        .filter((row): row is StoredApprovalCard => row.card !== null);
     },
     putCard(sessionId, card) {
       const approvalId = text(card['approvalId']);
