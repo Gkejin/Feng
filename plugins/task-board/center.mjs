@@ -4,6 +4,8 @@
  * 只有调度能改任务，辅助蜂群只能领、续、交、报遇到问题；同一批文件同时只有一件在做。
  */
 
+import { spawnSync } from 'node:child_process';
+
 /** 状态：排队中、进行中、待验收、已完成、卡住、待重排、失联、已取消。 */
 export const STATUS = Object.freeze({
   open: 'open',
@@ -1429,6 +1431,88 @@ function draftsOf(value) {
     .slice(0, DRAFT_COUNT_LIMIT);
 }
 
+/** 核提交号的 git 命令最多等这么久；超时和起不来一样，算核不了。 */
+const GIT_CHECK_TIMEOUT_MS = 20_000;
+
+/**
+ * 交回里出现的提交号：7 位以上十六进制，前后不粘别的字母数字和路径符号，
+ * 免得把 src/a1234567.ts 这种文件名当成提交号。
+ */
+const COMMIT_IN_TEXT = /(?:^|[^0-9a-z._/-])([0-9a-f]{7,40})(?![0-9a-z._/-])/giu;
+
+/** 从几段文字里挑出提交号，重复的只留一个（大小写算同一个）。 */
+function commitsIn(...texts) {
+  const found = new Set();
+  for (const text of texts) {
+    if (typeof text !== 'string' || text === '') continue;
+    for (const hit of text.matchAll(COMMIT_IN_TEXT)) {
+      const hash = hit[1] === undefined ? '' : hit[1];
+      if (hash !== '') found.add(hash.toLowerCase());
+    }
+  }
+  return [...found];
+}
+
+/**
+ * 在目录里跑一条只读 git 命令：带 windowsHide，别在用户桌面上闪黑框。
+ * git 起不来（没装、超时）返回 null，调用方按核不了处理，不当成提交号不存在。
+ */
+function gitIn(dir, args) {
+  const result = spawnSync('git', ['-C', dir, ...args], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: GIT_CHECK_TIMEOUT_MS,
+    maxBuffer: 8 * 1024 * 1024,
+  });
+  if (result.error !== undefined || typeof result.status !== 'number') return null;
+  return { ok: result.status === 0, out: String(result.stdout ?? '').trim() };
+}
+
+/**
+ * 交回核真：提交号得在任务仓库里真实存在，提交改的文件也得在这件的写范围里
+ * （12-06 t1180 交回贴了个不存在的 a3f9c21、目录也不存在，任务中心照收成待验收）。
+ * 返回退回原因，空串表示核过了或者核不了（仓库位置不是能读的工作副本时照旧放行）。
+ */
+function commitCheck(task, hashes, summary) {
+  const dir = str(task.workspace?.path) || str(task.repoPath);
+  if (dir === '') return '';
+  // 顺便问出仓库根到这层目录的前缀：git show 报的是仓库根相对的路径。
+  // 问不出来（没克隆、路径瞎写、git 起不来）就是核不了：照旧放行，不自作主张拦。
+  const probe = gitIn(dir, ['rev-parse', '--show-prefix']);
+  if (probe === null || !probe.ok) return '';
+  if (hashes.length === 0) {
+    // 要改文件的件在能核的仓库里写着做完，却一个提交号都没贴：没编号无从核改动，退回重交。
+    if (!task.readOnly && summary.includes('做完')) {
+      return '交回写了做完，却没写提交号：贴 git log -1 原文重交';
+    }
+    return '';
+  }
+  const prefix = probe.out === '' ? '' : `${probe.out.replace(/\/+$/u, '')}/`;
+  const outside = [];
+  for (const hash of hashes) {
+    const typed = gitIn(dir, ['cat-file', '-t', hash]);
+    if (typed === null) return '';
+    if (!typed.ok || typed.out === '') {
+      return `提交号 ${hash} 在仓库里不存在，贴 git log -1 原文重交`;
+    }
+    // 只读件不改文件，核到存在就够了；要改文件的件还得看改动在不在写范围里。
+    if (task.readOnly) continue;
+    const shown = gitIn(dir, ['show', '--name-only', '--pretty=format:', hash]);
+    if (shown === null) return '';
+    if (!shown.ok) return `提交号 ${hash} 改了哪些文件读不出来，贴 git log -1 原文重交`;
+    const files = shown.out
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line !== '')
+      .map((file) => (prefix !== '' && file.startsWith(prefix) ? file.slice(prefix.length) : file));
+    outside.push(...outOfScope(task, files).map((file) => `${hash} 改了 ${file}`));
+  }
+  if (outside.length > 0) {
+    return `提交号改的文件在写范围以外：${outside.join('、')}。改回去再交，确实要改就报卡住让调度改范围`;
+  }
+  return '';
+}
+
 /**
  * 交：按旧版本交的、改了写范围以外文件的都当场退回，原人原会话接着改。
  * 退回时 ok 为 false、returned 为 true，error 里是给辅助蜂群看的退回原因。
@@ -1455,6 +1539,25 @@ export function submit(center, actor, input, now) {
   }
   closeSegment(task, now);
   const summary = str(record.summary);
+  // 核真：提交号得真存在、改的文件得在写范围里；正文里写的提交号一样核（交回或正文里出现的都算）。
+  const commitProblem = commitCheck(
+    task,
+    commitsIn(
+      str(record.commit),
+      summary,
+      ...Object.values(record).filter((value) => typeof value === 'string'),
+    ),
+    summary,
+  );
+  if (commitProblem !== '') {
+    task.updatedAt = now;
+    return {
+      ...done(task, [event(task.id, actor, 'returned_commit', commitProblem, now)]),
+      ok: false,
+      returned: true,
+      error: commitProblem,
+    };
+  }
   // 只读件不拿整仓的未提交改动判越界：共享工作区里别的进程写的文件也会出现在 git status 里（t1159）。
   // 只认交回明确报上来的本会话写过的文件；既没报会话清单、又没有提交号能证明是这件单独做的，就当没改文件。
   const reportedFiles = strings(record.changedFiles);
