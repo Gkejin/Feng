@@ -26,6 +26,43 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** 插件处理命令是同步 emit：超过这个毫秒数就说明事件循环被这条命令占住了，基座日志记一行警告。 */
+const SLOW_COMMAND_MS = 500;
+
+/** payload 里的 op、action 用来对上是哪条命令；没有就不写，免得日志里出现 op=undefined。 */
+function payloadTag(payload: Record<string, unknown>): string {
+  const parts: string[] = [];
+  for (const key of ['op', 'action'] as const) {
+    const value = payload[key];
+    if (typeof value === 'string' && value !== '') {
+      parts.push(`${key}=${value}`);
+    }
+  }
+  return parts.length === 0 ? '' : `（${parts.join(' ')}）`;
+}
+
+/**
+ * 同步 emit 插件事件：插件处理函数忙多久，基座的事件循环就被占多久。
+ * 超过 SLOW_COMMAND_MS 就在基座日志记一行警告，事后能从日志直接看出是哪条命令卡住了。
+ */
+function emitTimed(
+  deps: CommandHandlerDeps,
+  logger: Log,
+  pluginId: string,
+  event: string,
+  payload: Record<string, unknown>,
+): void {
+  const startedAt = performance.now();
+  deps.emit(event, payload);
+  const elapsed = performance.now() - startedAt;
+  if (elapsed > SLOW_COMMAND_MS) {
+    logger.warn(
+      'base:command',
+      `插件 ${pluginId} 处理事件 ${event}${payloadTag(payload)} 用了 ${Math.round(elapsed)} 毫秒（超过 ${SLOW_COMMAND_MS} 毫秒），事件循环被这条命令占住了。`,
+    );
+  }
+}
+
 /** 要插件真在跑才有回应的命令：插件没加载时没人回状态，界面只能空等到超时。 */
 function needsLoadedPlugin(command: AnyPluginCommand): boolean {
   return command.type === 'plugin:event' || command.type === 'acp:command';
@@ -81,14 +118,14 @@ export async function executePluginCommand(
       );
     }
     if (command.type === 'acp:command') {
-      deps.emit(ACP_COMMAND_EVENT, {
+      emitTimed(deps, logger, command.pluginId, ACP_COMMAND_EVENT, {
         ...command.payload,
         type: ACP_COMMAND_EVENT,
         pluginId: command.pluginId,
         requestId: command.requestId,
       });
     } else if (command.type === 'plugin:event') {
-      deps.emit(command.event, command.payload);
+      emitTimed(deps, logger, command.pluginId, command.event, command.payload);
     } else if (command.type === 'plugin:load') {
       const loaded = await deps.load(deps.manifests(), command.pluginId);
       // loader 在停用清单里或清单找不到时回 null，别当成装好了。
