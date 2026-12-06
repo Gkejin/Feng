@@ -34,7 +34,6 @@ import {
   setQueuedTasks,
   setToneScript,
   upsertRunningSession,
-  viewState,
 } from '../state.mjs';
 import { checkToneCard } from '../tone-check.mjs';
 import { wireCenterDispatcher } from '../center-wiring.mjs';
@@ -67,6 +66,7 @@ import { createNotices } from './notices.mjs';
 import { cardWithRules } from './rules-card.mjs';
 import { createSessions } from './sessions.mjs';
 import { createShutdownOrphans } from './shutdown-orphans.mjs';
+import { createStateEmit } from './state-emit.mjs';
 import { isRecord, str } from './util.mjs';
 
 export {
@@ -258,6 +258,8 @@ export default async function apply(ctx, resources) {
     centerMirror: new Map(),
     /** 问活要发的 ACP 命令事件名：事件名常量留在本体，块要发就经 shared 取，不另抄一份字符串。 */
     ACP_COMMAND_EVENT,
+    /** 派活状态事件名：状态发射块（server/state-emit.mjs）发 dispatch/state 用，不另抄一份。 */
+    DISPATCH_STATE_EVENT,
     /** 通知事件名和插件编号：通知块（server/notices.mjs）发 dispatch/notice 用，不另抄一份。 */
     DISPATCH_NOTICE_EVENT,
     PLUGIN_ID,
@@ -266,15 +268,18 @@ export default async function apply(ctx, resources) {
   };
   // 成员、Magpie、额度、健康这一块在 server/members-health.mjs：成员叫法、Magpie 探活、额度记账和体检名额都在里面。
   shared.membersHealth = createMembersHealth(shared);
+  // 状态发射与节流这一块在 server/state-emit.mjs：派活状态发给界面、停摆进出补发、跑一轮中心派活都在里面。
+  shared.stateEmit = createStateEmit(shared);
   /** 从 resources 取毫秒数：没给、不是有限数或负数就照默认。 */
   function durationFromResources(key, fallback) {
     const given = isRecord(resources) ? resources[key] : undefined;
     return typeof given === 'number' && Number.isFinite(given) && given >= 0 ? given : fallback;
   }
-  // 还没拆成块的公共动作先挂 shared 上，块要用就经 shared 取；等它那块拆出去再挪走。
+  // 还没拆成块的公共动作和常量先挂 shared 上，块要用就经 shared 取；等它那块拆出去再挪走。
   shared.durationFromResources = durationFromResources;
   shared.fileFor = fileFor;
-  shared.emitState = emitState;
+  /** 派活跳过表只留最近这么多条：状态发射块发状态时也按这个数截。 */
+  shared.SKIPPED_STATE_LIMIT = SKIPPED_STATE_LIMIT;
   shared.centerOf = centerOf;
   shared.tryDispatch = tryDispatch;
   // 额度记账在 server/members-health.mjs：通知这块推失败时要记一笔，先经 shared 取。
@@ -337,9 +342,11 @@ export default async function apply(ctx, resources) {
     logFile: (now) => join(pluginDataDir, SELF_RELEASE_LOG_DIR, logFileName(now)),
     emitNotice: (kind, message, details) => shared.notices.emitNotice(kind, message, details),
     note: (taskIds, text) => noteTasks(taskIds, text),
-    changed: () => emitState(),
+    changed: () => shared.stateEmit.emitState(),
     now: () => Date.now(),
   });
+  // 状态发射要读新版的进度：状态发射块经 shared 取这一份（见 server/state-emit.mjs 的 emitState）。
+  shared.selfRelease = selfRelease;
 
   /** 往任务中心那几件任务上记一条：出新版开始了、出好了、没出成。任务中心没起来就不记。 */
   function noteTasks(taskIds, text) {
@@ -473,52 +480,11 @@ export default async function apply(ctx, resources) {
     return { ok: true, cwd: row['worktreePath'] };
   }
 
-  function emitState(extra = null) {
-    ctx.emit(DISPATCH_STATE_EVENT, {
-      type: DISPATCH_STATE_EVENT,
-      pluginId: PLUGIN_ID,
-      state: {
-        ...viewState(state),
-        ...(extra === null ? {} : extra),
-        stall: shared.centerDispatcher?.stall() ?? null,
-        quotaWindows: quotaView(),
-        skipped: (shared.centerDispatcher?.skipped() ?? state.skipped)
-          .slice(0, SKIPPED_STATE_LIMIT)
-          .map((item) => ({ ...item })),
-        selfRelease: selfRelease.view(),
-        // 诊断用：意外退出计数（任务收口后清零），用例据此核对没有只加不删。
-        unexpectedExits: shared.sessions.unexpectedExitSnapshot(),
-      },
-    });
-  }
-
-  /** 上一回报出去的停摆（空串表示没停摆）：停摆是 tick 末尾才定的，进出时各补发一次状态。 */
-  let lastStallKey = '';
-
-  function stallKeyOf(item) {
-    const stall = item ?? null;
-    return stall === null ? '' : `${stall.since}|${stall.reason}`;
-  }
-
-  /**
-   * 跑一轮任务中心派活，再看停摆进没进出没出：state 的停摆只由派活那边在每轮末尾定，
-   * 这一轮没派出件、也没新记的没派原因时没人发状态，所以进出停摆时这里补发一次，停摆没变就不发。
-   */
-  function reportStall() {
-    const key = stallKeyOf(shared.centerDispatcher?.stall?.());
-    if (key === lastStallKey) return;
-    lastStallKey = key;
-    emitState();
-  }
-
-  function tickCenter() {
-    if (shared.centerDispatcher === null) return Promise.resolve();
-    return Promise.resolve()
-      .then(() => shared.centerDispatcher.tick())
-      .finally(reportStall);
-  }
-  // 中心提交跟踪那块要按空位再派一轮：tickCenter 还在本体，经 shared 取。
-  shared.tickCenter = tickCenter;
+  // 会话登记、任务中心镜像、成员健康、关机、中心提交跟踪几块还经 shared.emitState 发状态：
+  // 状态发射拆到 server/state-emit.mjs 以后照旧挂一份在 shared 上，等它们改成经 shared.stateEmit 取再撤。
+  shared.emitState = shared.stateEmit.emitState;
+  // 中心提交跟踪那块要按空位再派一轮：tickCenter 在 server/state-emit.mjs，经 shared 取。
+  shared.tickCenter = shared.stateEmit.tickCenter;
 
   function durationText(startedAt, now = Date.now()) {
     if (startedAt === null) return '不到 1 分钟';
@@ -837,7 +803,8 @@ export default async function apply(ctx, resources) {
    */
   async function checkpointForMessage(sessionId, memberId, messageId, label, requestId) {
     const rid = str(requestId);
-    const emitCheckpoint = (frame) => emitState({ checkpoint: { requestId: rid, ...frame } });
+    const emitCheckpoint = (frame) =>
+      shared.stateEmit.emitState({ checkpoint: { requestId: rid, ...frame } });
     const cwd = cwdOfSession(str(sessionId));
     const row = cwd === '' ? null : worktreeRowForCwd(cwd);
     if (row === null) {
@@ -1315,7 +1282,7 @@ export default async function apply(ctx, resources) {
     // 报 aborted 那条路已经记过失败，但名额要在这里放：先标已关再返回，
     // 别让等回话时收到 abort 的会话一直挂在「在做」里占着成员名额。
     upsertRunningSession(state, { sessionId, memberId, status: 'closed' });
-    emitState();
+    shared.stateEmit.emitState();
     if (isRecord(error) && error['memberStartHandled'] === true) return;
     const detail = error instanceof Error ? error.message : String(error ?? '');
     const reason = detail === '' ? '没起来，没拿到原因' : detail;
@@ -1567,7 +1534,7 @@ export default async function apply(ctx, resources) {
     const titleProblem = titleProblemOf(record['title']);
     if (titleProblem !== '') {
       shared.notices.emitNotice('tone_blocked', titleProblem);
-      emitState();
+      shared.stateEmit.emitState();
       return;
     }
     const taskId = str(record['taskId'], `task-${Date.now()}`);
@@ -1581,7 +1548,7 @@ export default async function apply(ctx, resources) {
         reasons: [cardFieldProblem],
       });
       shared.notices.emitNotice('dispatch_rules_blocked', cardFieldProblem);
-      emitState();
+      shared.stateEmit.emitState();
       return { ok: false, error: cardFieldProblem };
     }
     const text = str(record['text']);
@@ -1632,7 +1599,7 @@ export default async function apply(ctx, resources) {
         });
       }
       shared.notices.emitNotice('dispatch_rules_blocked', failureReason);
-      emitState();
+      shared.stateEmit.emitState();
       return;
     }
     const plannedMemberId =
@@ -1659,7 +1626,7 @@ export default async function apply(ctx, resources) {
     const worktreeCwd = worktreeCwdOf(record['worktree']);
     if (!worktreeCwd.ok) {
       shared.notices.emitNotice('worktree_missing', worktreeCwd.message);
-      emitState();
+      shared.stateEmit.emitState();
       return;
     }
     const decisionInput = record['decision'];
@@ -1676,7 +1643,7 @@ export default async function apply(ctx, resources) {
         'tone_blocked',
         `派活被口吻检查挡下：${state.toneCheck.lastProblem}`,
       );
-      emitState();
+      shared.stateEmit.emitState();
       return;
     }
     if (decisionInput !== undefined) {
@@ -1684,7 +1651,7 @@ export default async function apply(ctx, resources) {
       if (!checked.ok) {
         recordDecisionRejection(state, checked.error);
         shared.notices.emitNotice('decision_invalid', checked.error);
-        emitState();
+        shared.stateEmit.emitState();
         return;
       }
       state.pendingDispatches.set(taskId, {
@@ -1732,7 +1699,7 @@ export default async function apply(ctx, resources) {
         ruleId: rulePlan === null ? '' : rulePlan.ruleId,
         reasons: [centerReason],
       });
-      emitState();
+      shared.stateEmit.emitState();
       return { ok: false, error: centerReason };
     }
     if (centerMirrorOfTask !== null) shared.mirror.markCenterDoing(centerMirrorOfTask);
@@ -1745,7 +1712,7 @@ export default async function apply(ctx, resources) {
         ...decisionRecord,
       });
       shared.notices.emitNotice('decision_invalid', `任务 ${taskId} 的决策门未决，任务保持阻塞`);
-      emitState();
+      shared.stateEmit.emitState();
       return;
     }
     const config = {
@@ -1788,11 +1755,11 @@ export default async function apply(ctx, resources) {
         'dispatch_rules_queued',
         `派活规则判定排队，这次先不派：${reasonTextOf(rulePlan)}`,
       );
-      emitState();
+      shared.stateEmit.emitState();
       return;
     }
     await tryDispatch(config, prompt);
-    emitState();
+    shared.stateEmit.emitState();
   }
 
   async function dualDispatch(payload) {
@@ -1806,7 +1773,7 @@ export default async function apply(ctx, resources) {
     const duty = dutyOf(record);
     if (memberIds.some((memberId) => duty[memberId] === false)) {
       shared.notices.emitNotice('duty_blocked', '双方案需要两个在岗成员，这次没有派活');
-      emitState();
+      shared.stateEmit.emitState();
       return;
     }
     const repoPath = str(record['repoPath']);
@@ -1815,7 +1782,7 @@ export default async function apply(ctx, resources) {
         'decision_invalid',
         '同时对比两套方案需要选两位不同的群成员，并指定一个文件夹位置',
       );
-      emitState();
+      shared.stateEmit.emitState();
       return;
     }
     const title = str(record['title'], '未命名任务');
@@ -1920,7 +1887,7 @@ export default async function apply(ctx, resources) {
         `【双方案】${title}\n${text}\n请按 ${shared.membersHealth.memberLabel(memberId)} 的思路做一版。`,
       );
     }
-    emitState();
+    shared.stateEmit.emitState();
   }
 
   function compareDualPlans(payload) {
@@ -1929,14 +1896,14 @@ export default async function apply(ctx, resources) {
     const plan = state.dualPlans.get(taskId);
     if (plan === undefined) {
       shared.notices.emitNotice('decision_invalid', `找不到双方案任务：${taskId}`);
-      emitState();
+      shared.stateEmit.emitState();
       return;
     }
     plan['targetBranch'] = str(record['targetBranch'], plan['targetBranch']);
     for (const childTaskId of plan['childTaskIds']) {
       emitWorktree('diff', { taskId: childTaskId, targetBranch: plan['targetBranch'] });
     }
-    emitState();
+    shared.stateEmit.emitState();
   }
 
   function runOperation(payload) {
@@ -1968,7 +1935,7 @@ export default async function apply(ctx, resources) {
     } else {
       recordOperation(state, { kind, command, allowed: true, approvalId: '' });
     }
-    emitState();
+    shared.stateEmit.emitState();
   }
 
   function resolveDualPlan(record) {
@@ -2253,7 +2220,7 @@ export default async function apply(ctx, resources) {
       // 「回到这句之前」开菜单时只查这句有没有恢复点：不预览、不撤回、文件不动。
       // 结果按 requestId 发一帧 dispatch/state，别的插件也收得到。
       const found = await findRestorePoint(record['sessionId'], record['messageId']);
-      emitState({
+      shared.stateEmit.emitState({
         restorePoint: {
           requestId: str(record['requestId']),
           ok: found.ok === true,
@@ -2272,7 +2239,7 @@ export default async function apply(ctx, resources) {
         record['memberId'],
         record['messageId'],
       );
-      emitState({
+      shared.stateEmit.emitState({
         restore: {
           requestId: str(record['requestId']),
           ok: restored.ok === true,
@@ -2314,7 +2281,7 @@ export default async function apply(ctx, resources) {
     } else {
       return;
     }
-    emitState();
+    shared.stateEmit.emitState();
   }
 
   // 任务中心：有能领的活、成员有空位就替它领一件起会话，说完交上去等调度验收。
@@ -2347,7 +2314,7 @@ export default async function apply(ctx, resources) {
     recordSkipped: (entry) => {
       state.skipped.unshift({ ...entry });
       if (state.skipped.length > SKIPPED_STATE_LIMIT) state.skipped.length = SKIPPED_STATE_LIMIT;
-      emitState();
+      shared.stateEmit.emitState();
     },
     log: (message) =>
       ctx.emit('plugin/log', { type: 'plugin/log', pluginId: 'dispatch', level: 'info', message }),
@@ -2434,7 +2401,7 @@ export default async function apply(ctx, resources) {
           'tone_blocked',
           error instanceof Error ? error.message : String(error),
         );
-        emitState();
+        shared.stateEmit.emitState();
       });
       return running;
     });
@@ -2519,7 +2486,7 @@ export default async function apply(ctx, resources) {
           `允许改文件后没能恢复原来的模式：${modeFailures.join('、')}`,
         );
       }
-      emitState();
+      shared.stateEmit.emitState();
     });
     const stopPause = ctx.on(ACP_PAUSE_EVENT, (payload) => {
       const record = isRecord(payload) ? payload : {};
@@ -2550,7 +2517,7 @@ export default async function apply(ctx, resources) {
         state.pauseStartedAt =
           typeof record['startedAt'] === 'number' ? record['startedAt'] : state.pauseStartedAt;
       }
-      emitState();
+      shared.stateEmit.emitState();
     });
     const stopAcpState = ctx.on(ACP_STATE_EVENT, (payload) => {
       const record = isRecord(payload) ? payload : {};
@@ -2587,14 +2554,14 @@ export default async function apply(ctx, resources) {
         // 有会话停下或关了，空出位置：看看任务中心有没有能派的，补上了立刻跟派活方说一声。
         runCenter(async () => {
           const before = shared.notices.claimedSnapshot();
-          await tickCenter();
+          await shared.stateEmit.tickCenter();
           shared.notices.notifySlotFilled(before);
         });
       }
       // 还有会话在跑才挂扫描定时器，全结束了当场清掉。
       armSessionScan();
       if (!state.paused) {
-        emitState();
+        shared.stateEmit.emitState();
       }
     });
     const stopGroups = ctx.on(GROUPS_STATE_EVENT, (payload) => {
@@ -2646,7 +2613,7 @@ export default async function apply(ctx, resources) {
         // 任务中心状态帧就是派活这一拍：跑一轮派活，进出停摆各补发一次状态。
         runCenter(async () => {
           await shared.centerDispatcher.onCenterChanged();
-          reportStall();
+          shared.stateEmit.reportStall();
         });
         // 风重启后第一次拿到任务中心状态：把对不上会话的在做任务放回队里，只做一次。
         shared.shutdownOrphans.requeueOrphanedCenterTasksOnce();
@@ -2689,7 +2656,7 @@ export default async function apply(ctx, resources) {
           if (record.taskId === taskId) record.queued = false;
         }
       }
-      emitState();
+      shared.stateEmit.emitState();
       for (const [taskId, config] of [...state.pendingDispatches]) {
         const task = tasks.find((item) => isRecord(item) && item['id'] === taskId);
         if (!isRecord(task) || task['status'] !== 'queued' || config['waitingDecision'] === true) {
@@ -2766,7 +2733,7 @@ export default async function apply(ctx, resources) {
         options,
       });
       shared.notices.emitNotice('plan_merged', '双方案并排放好，等用户选一份');
-      emitState();
+      shared.stateEmit.emitState();
     });
     const stopHandoff = ctx.on(TASK_BOARD_HANDOFF_EVENT, (payload) => {
       const event = isRecord(payload) ? payload : {};
@@ -2912,6 +2879,6 @@ export default async function apply(ctx, resources) {
         })
       : null;
 
-  emitState();
+  shared.stateEmit.emitState();
   return undefined;
 }
