@@ -351,7 +351,7 @@ describe('任务中心：到声明时限时按心跳续租，失联后还能补�
     expect(renewed.changed).toEqual([id]);
     expect(renewed.events).toEqual([]);
     expect(center.tasks.get(id)?.status).toBe('claimed');
-    expect(center.tasks.get(id)?.claim?.doingSince).toBe(NOW + 10 * MINUTE + 1);
+    expect(center.tasks.get(id)?.claim?.['doingSince']).toBe(NOW + 10 * MINUTE + 1);
     // 下一次到期就是续租时刻加上这一步声明的 10 分钟，看门狗按这个点唤醒。
     expect(nextWatchDeadline(center, NOW + 10 * MINUTE + 1)).toBe(NOW + 20 * MINUTE + 1);
     // 心跳接着报：续上的窗口里也不判失联。
@@ -387,7 +387,7 @@ describe('任务中心：到声明时限时按心跳续租，失联后还能补�
   it('失联后同一个会话带同一代际号补交：转待验收，不再只留在会话记录里', () => {
     const center = createCenter();
     const id = claimedAt(center);
-    const epoch = center.tasks.get(id)?.claimEpoch;
+    const epoch = center.tasks.get(id)?.['claimEpoch'];
     // 看门狗按 30 分钟没动静判失联，领取记录清掉。
     expect(sweep(center, NOW + 30 * MINUTE + 1).changed).toEqual([id]);
     expect(center.tasks.get(id)?.status).toBe('lost');
@@ -421,7 +421,7 @@ describe('任务中心：到声明时限时按心跳续租，失联后还能补�
     expect(result.ok).toBe(true);
     const task = center.tasks.get(id);
     expect(task?.status).toBe('submitted');
-    expect(task?.submission).toEqual(
+    expect(task?.['submission']).toEqual(
       expect.objectContaining({
         at: late,
         summary: '补交：按钮改好了',
