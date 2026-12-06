@@ -2977,11 +2977,16 @@ ipcMain.handle(RESTART_BASE_CHANNEL, (event) => {
   if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
     throw new Error('页面来源不被允许');
   }
+  if (quitting) {
+    throw new Error('风正在退出，暂时不能重启');
+  }
   const daemon = supervisedDaemon;
   if (daemon === null) {
     throw new Error('风的后台服务还没启动，暂时不能重启');
   }
-  daemon.restart();
+  if (!daemon.restart()) {
+    throw new Error('风的后台服务已经手动停止，暂时不能重启');
+  }
   return true;
 });
 

@@ -695,6 +695,64 @@ describe('startSupervisedBase', () => {
     vi.useRealTimers();
   });
 
+  it('重拉耗尽停下后 restart 从第一拍重新拉起', async () => {
+    vi.useFakeTimers();
+    const queue = Array.from({ length: MAX_RESTART_ATTEMPTS + 5 }, (_unused, index) =>
+      createFakeUtility(7400 + index),
+    );
+    let spawnIndex = 0;
+    const forkBase = vi.fn(() => queue[spawnIndex++]!.child);
+    const statuses: string[] = [];
+    const daemon = startSupervisedBase(
+      '/repo/apps/shell/dist',
+      DATA_DIRS,
+      undefined,
+      forkBase,
+      (status) => statuses.push(status),
+    );
+
+    for (let i = 0; i <= MAX_RESTART_ATTEMPTS + 3; i += 1) {
+      queue[i]!.child.emit('exit', 1);
+      await vi.advanceTimersByTimeAsync(RETRY_MAX_MS);
+    }
+    expect(daemon.getState().status).toBe('stopped');
+    const before = forkBase.mock.calls.length;
+
+    expect(daemon.restart()).toBe(true);
+    expect(statuses[statuses.length - 1]).toBe('restarting');
+    // attempt 从 0 重新算：第一拍是基础退避，不是耗尽时的 3 秒。
+    await vi.advanceTimersByTimeAsync(RETRY_BASE_MS - 1);
+    expect(forkBase).toHaveBeenCalledTimes(before);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(forkBase).toHaveBeenCalledTimes(before + 1);
+    expect(daemon.getState().pid).toBe(7400 + MAX_RESTART_ATTEMPTS + 4);
+    daemon.stop();
+    vi.useRealTimers();
+  });
+
+  it('手动停之后 restart 返回 false 且不再拉起', () => {
+    vi.useFakeTimers();
+    const fake = createFakeUtility(7500);
+    const forkBase = vi.fn(() => fake.child);
+    const statuses: string[] = [];
+    const daemon = startSupervisedBase(
+      '/repo/apps/shell/dist',
+      DATA_DIRS,
+      undefined,
+      forkBase,
+      (status) => statuses.push(status),
+    );
+
+    daemon.stop();
+    expect(daemon.restart()).toBe(false);
+    expect(forkBase).toHaveBeenCalledTimes(1);
+    expect(fake.posted).toEqual([{ type: 'shutdown' }]);
+    expect(statuses[statuses.length - 1]).toBe('stopped');
+    fake.child.emit('exit', 0);
+    expect(forkBase).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
   it('stop 走同一套软关停', () => {
     const fake = createFakeUtility();
     const forkBase = vi.fn(() => fake.child);

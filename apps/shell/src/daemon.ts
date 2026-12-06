@@ -659,8 +659,8 @@ export function stopChild(child: UtilityProcess, timeoutMs = SHUTDOWN_TIMEOUT_MS
 export interface SupervisedDaemon {
   getState: () => DaemonState;
   stop: () => void;
-  /** 复用崩溃守护的软关停＋退避重拉，不新开第二条重启通路。 */
-  restart: () => void;
+  /** 复用崩溃守护的软关停＋退避重拉，不新开第二条重启通路；返回是否真的发起了重启。 */
+  restart: () => boolean;
   /** 换档重新加载的唯一入口：界面「回到正常启动」与托盘都走这里。 */
   switchMode: (mode: StartMode) => void;
 }
@@ -711,6 +711,8 @@ export function startSupervisedBase(
   let retryTimer: NodeJS.Timeout | null = null;
   let attempt = 0;
   let stopped = false;
+  /** 停下原因：重拉耗尽可以再来，手动停（含退出）不能再拉。 */
+  let stopReason: 'exhausted' | 'manual' | null = null;
   let status: DaemonStatus = 'running';
   /** 壳主动 restart 引发的退出不算降档失败，只按退避把基座拉回来。 */
   let restartPending = false;
@@ -744,6 +746,7 @@ export function startSupervisedBase(
       readStartupFailure(join(dirs.cache, STARTUP_STAGE_FILE_NAME)) ??
       readStartupFailure(join(dirs.cache, STARTUP_FAILURE_FILE_NAME));
     options.onStartupFailure?.(failure);
+    stopReason = 'exhausted';
     setStatus('stopped');
   };
 
@@ -979,6 +982,7 @@ export function startSupervisedBase(
     },
     stop: () => {
       stopped = true;
+      stopReason = 'manual';
       setStatus('stopped');
       if (retryTimer !== null) {
         clearTimeout(retryTimer);
@@ -1008,24 +1012,47 @@ export function startSupervisedBase(
     },
     restart: () => {
       if (stopped) {
-        return;
+        if (stopReason !== 'exhausted') {
+          return false;
+        }
+        // 重拉耗尽停下不是用户要停：清掉旧退避，attempt 归零后从第一拍重新拉起。
+        stopped = false;
+        stopReason = null;
+        if (retryTimer !== null) {
+          clearTimeout(retryTimer);
+          retryTimer = null;
+        }
+        restartPending = false;
+        attempt = 0;
+        scheduleRelaunch();
+        return true;
       }
       if (adopted !== null) {
         replaceAdoptedBase();
-        return;
+        return true;
       }
       const child = current?.child;
       if (child === undefined) {
-        return;
+        // 子进程不在（包含等重拉窗口）：照 switchMode 从第一拍重新拉起，不再空转回成功。
+        if (retryTimer !== null) {
+          clearTimeout(retryTimer);
+          retryTimer = null;
+        }
+        restartPending = false;
+        attempt = 0;
+        scheduleRelaunch();
+        return true;
       }
       setStatus('restarting');
       // 不把 stopped 置真：子进程的 exit 事件走原有退避重拉，也不计降档失败。
       restartPending = true;
       stopChild(child);
+      return true;
     },
     switchMode: (mode: StartMode) => {
       // 与 restart 共用一套软关停与退避重拉，不再开第二条重新加载通路。
       stopped = false;
+      stopReason = null;
       if (retryTimer !== null) {
         clearTimeout(retryTimer);
         retryTimer = null;
