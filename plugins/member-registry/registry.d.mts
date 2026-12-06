@@ -47,7 +47,9 @@ export interface Registry {
   get(id: string): (MemberDefinition & { readonly id: string }) | null;
   has(id: string): boolean;
   list(): RegisteredMember[];
-  resolveLaunch(id: string, overrides?: Record<string, unknown>): MemberLaunch | null;
+  resolveLaunch(id: string): MemberLaunch | null;
+  /** 带单次覆盖时返回完整结果（含 unsupported、message），不再只给 launch。 */
+  resolveLaunch(id: string, overrides: Record<string, unknown>): LaunchOverrideResult;
   resolveLaunchWithOverrides(id: string, overrides?: Record<string, unknown>): LaunchOverrideResult;
 }
 

@@ -171,7 +171,8 @@ export function createRegistry() {
     /** 启动参数解析：优先 definition.launch() 的结果，其次 command/args 字段。 */
     resolveLaunch(id, overrides = {}) {
       if (Object.keys(overrideRequests(overrides)).length > 0) {
-        return resolveLaunchWithOverrides(id, overrides).launch;
+        // 完整结果交回：unsupported、message、ignored 都由调用方决定怎么用，不再只丢一个 launch。
+        return resolveLaunchWithOverrides(id, overrides);
       }
       return baseResolveLaunch(id);
     },

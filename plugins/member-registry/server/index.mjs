@@ -3,6 +3,43 @@ import { configureClaudeFromWhere, sharedRegistry } from '../registry.mjs';
 
 const MEMBER_REGISTRY_COMMAND_EVENT = 'member-registry/command';
 const MEMBER_REGISTRY_STATE_EVENT = 'member-registry/state';
+const MEMBER_REGISTRY_COMMAND_RESULT_EVENT = 'member-registry/command-result';
+
+/** 内置成员由默认登记表或各自插件经服务登记，外部消息不许借 register 盖掉它们的启动命令。 */
+const BUILTIN_MEMBER_IDS = new Set([
+  'claude',
+  'codex',
+  'antigravity',
+  'antigravity-claude',
+  'fake',
+  'fake-member',
+  'feng',
+  'marvis',
+]);
+
+/** 校验经消息登记的自定义成员：编号、command、args 类型不对或想盖内置成员，都退回并写清原因。 */
+export function validateRegistration(memberId, definition) {
+  if (typeof memberId !== 'string' || memberId.trim() === '') {
+    return { ok: false, reason: '成员编号必须是非空字符串' };
+  }
+  if (BUILTIN_MEMBER_IDS.has(memberId)) {
+    return { ok: false, reason: `成员 ${memberId} 是内置成员，不能被覆盖` };
+  }
+  if (definition === null || typeof definition !== 'object' || Array.isArray(definition)) {
+    return { ok: false, reason: '成员定义必须是对象' };
+  }
+  if (definition['command'] !== undefined && typeof definition['command'] !== 'string') {
+    return { ok: false, reason: '启动命令 command 必须是字符串' };
+  }
+  if (
+    definition['args'] !== undefined &&
+    (!Array.isArray(definition['args']) ||
+      definition['args'].some((arg) => typeof arg !== 'string'))
+  ) {
+    return { ok: false, reason: '启动参数 args 必须是字符串数组' };
+  }
+  return { ok: true, reason: '' };
+}
 
 /** 经受控接口跑一次 `where claude`；找不到、超时或出错都给空，不让装载失败。 */
 async function whereClaude(exec) {
@@ -42,14 +79,26 @@ export default async function apply(ctx, resources) {
       emitState();
       return;
     }
-    if (record['op'] !== 'register' || typeof record['memberId'] !== 'string') {
+    if (record['op'] !== 'register') {
       return;
     }
+    const memberId = record['memberId'];
     const definition = record['definition'];
-    if (definition === null || typeof definition !== 'object') {
+    const verdict = validateRegistration(memberId, definition);
+    if (!verdict.ok) {
+      const reason = `[member-registry] 登记 ${String(memberId)} 被拒：${verdict.reason}`;
+      process.stderr.write(reason + '\n');
+      ctx.emit(MEMBER_REGISTRY_COMMAND_RESULT_EVENT, {
+        type: MEMBER_REGISTRY_COMMAND_RESULT_EVENT,
+        pluginId: 'member-registry',
+        op: 'register',
+        memberId: typeof memberId === 'string' ? memberId : '',
+        ok: false,
+        reason: verdict.reason,
+      });
       return;
     }
-    sharedRegistry.register(record['memberId'], definition);
+    sharedRegistry.register(memberId, definition);
   });
   // 名单一变就报：经消息登记的（Marvis）、别的插件直接调服务登记的（派活登记风）都算。
   const stopWatch = sharedRegistry.onChange(emitState);

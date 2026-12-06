@@ -17,6 +17,14 @@ export function visibleMembers(
   env?: Readonly<Record<string, string | undefined>>,
 ): { readonly id: string; readonly label: string }[];
 
+export interface RegistrationVerdict {
+  readonly ok: boolean;
+  readonly reason: string;
+}
+
+/** 校验经消息登记的自定义成员：内置 id、command/args 类型不对都退回并写清原因。 */
+export function validateRegistration(memberId: unknown, definition: unknown): RegistrationVerdict;
+
 export default function apply(
   ctx: MemberRegistryPluginContext,
   resources: MemberRegistryPluginResources,
