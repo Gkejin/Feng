@@ -65,6 +65,15 @@ function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/**
+ * 侧边会话：从原会话另开的那条讨论，会话上标 kind 为 side。
+ * 推卡时传进来的是会话视图，也可以直接给会话种类或编号。
+ */
+function isSideSession(session) {
+  if (typeof session === 'string') return session === 'side';
+  return isRecord(session) && session.kind === 'side';
+}
+
 function metaOf(center) {
   const snapshot = snapshotOf(center);
   return {
@@ -317,7 +326,13 @@ export function createCenterService({
     view,
     /** 重读库、重建内存中心：命令发现任务不在内存里时先调这个。 */
     reload,
-    card(taskId) {
+    /**
+     * 任务卡：界面推卡、派活拼提示、MCP 回执都从这里取。
+     * session 是这张卡要推去的会话（会话视图，或直接给会话种类）：侧边会话（kind 为 side）不推卡，回空串；
+     * 不给会话或不是侧边会话就照旧给卡，原会话的行为一点不变。
+     */
+    card(taskId, session = null) {
+      if (isSideSession(session)) return '';
       const task = center.tasks.get(taskId);
       return task === undefined ? '' : taskCard(task);
     },
