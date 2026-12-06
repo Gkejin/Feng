@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -39,9 +40,10 @@ function fakeLog() {
 function realHarness() {
   const dir = mkdtempSync(join(tmpdir(), 'audit-fail-'));
   dirs.push(dir);
-  const store = openStore(join(dir, 'audit.db'), migrationsDir);
+  const dbPath = join(dir, 'audit.db');
+  const store = openStore(dbPath, migrationsDir);
   const logger = fakeLog();
-  return { store, logger, writer: createAuditWriter(store, logger) };
+  return { dbPath, store, logger, writer: createAuditWriter(store, logger) };
 }
 
 /**
@@ -112,25 +114,56 @@ describe('audit.append 写失败不抛进事件回调', () => {
     expect(message).toContain('dispatch');
   });
 
-  it('哈希链断裂时 append 不抛、返回失败结果，库里不新增记录', () => {
-    const { store, logger, writer } = realHarness();
+  it('链断裂后写重新起头标记并接着记，后续 append 正常，同一处断只记一次错误', () => {
+    const verifyScript = fileURLToPath(
+      new URL('../../../scripts/audit-verify.mjs', import.meta.url),
+    );
+    const { store, dbPath, logger, writer } = realHarness();
     try {
       expect(writer.append(entry('dispatch')).ok).toBe(true);
       store.db.exec('DROP TRIGGER audit_no_update');
       store.db.prepare('UPDATE audit SET row_hash = ? WHERE id = ?').run('f'.repeat(64), 1);
       store.db.exec(UPDATE_TRIGGER);
 
-      let result: ReturnType<typeof writer.append> | undefined;
-      expect(() => {
-        result = writer.append(entry('result'));
-      }).not.toThrow();
-      expect(result?.ok).toBe(false);
-      expect(writer.listAll()).toHaveLength(1);
+      const second = writer.append(entry('result'));
+      expect(second.ok).toBe(true);
+      expect(second.id).toBe(3); // 标记占 id=2，本次审计占 id=3
+      const third = writer.append(entry('result'));
+      expect(third.ok).toBe(true);
+      expect(third.id).toBe(4);
+
+      const rows = store.db
+        .prepare('SELECT id, kind, payload, prev_hash, row_hash FROM audit ORDER BY id ASC')
+        .all() as {
+        id: number;
+        kind: string;
+        payload: string;
+        prev_hash: string;
+        row_hash: string;
+      }[];
+      expect(rows).toHaveLength(4);
+      expect(rows[1]?.kind).toBe('chain_break_marker');
+      expect(rows[1]?.prev_hash).toBe('chain-restart');
+      const markerPayload = JSON.parse(rows[1]?.payload ?? '{}') as Record<string, unknown>;
+      expect(markerPayload['brokenAtId']).toBe(1);
+      expect(rows[2]?.prev_hash).toBe(rows[1]?.row_hash);
+      expect(rows[3]?.prev_hash).toBe(rows[2]?.row_hash);
+
+      expect(logger.error).toHaveBeenCalledTimes(1);
       const message = String(logger.error.mock.calls[0]?.[1]);
       expect(message).toContain('audit-chain-broken');
+      expect(message).toContain('重新起头');
     } finally {
       store.close();
     }
+
+    const result = spawnSync(process.execPath, [verifyScript, '--db', dbPath], {
+      encoding: 'utf8',
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('断点：id=2');
+    expect(result.stderr).toContain('上一断裂记录 id=1');
+    expect(result.stdout).toContain('断点之后的记录校验通过：2 条');
   });
 
   it('一次写失败后，后续 append 仍能成功写入', () => {

@@ -14,6 +14,27 @@ import { DatabaseSync } from 'node:sqlite';
 import { GENESIS_PREV_HASH, auditRowHash } from '../packages/store/audit-chain.cjs';
 import { parseArgs, resolveDefaultDbPath } from './lib/audit-cli.mjs';
 
+/**
+ * 链断标记：写入端 apps/base/src/audit.ts 写标记用的 kind / prev_hash，改这里必须同步改那边。
+ */
+const CHAIN_BREAK_KIND = 'chain_break_marker';
+const CHAIN_RESTART_PREV_HASH = 'chain-restart';
+
+function isRestartMarker(row) {
+  return String(row.kind) === CHAIN_BREAK_KIND && String(row.prev_hash) === CHAIN_RESTART_PREV_HASH;
+}
+
+/** 标记里记下了断在哪一条，取出来报给使用者。 */
+function brokenIdOf(row) {
+  try {
+    const payload = JSON.parse(String(row.payload));
+    const id = payload?.brokenAtId;
+    return typeof id === 'number' ? id : Number(row.id);
+  } catch {
+    return Number(row.id);
+  }
+}
+
 const SELECT_CHAIN =
   'SELECT id, task_id, approval_id, kind, actor, payload, created_at, prev_hash, row_hash FROM audit ORDER BY id ASC';
 
@@ -57,6 +78,10 @@ function main() {
   }
 
   let expectedPrev = GENESIS_PREV_HASH;
+  const hasMarker = rows.some(isRestartMarker);
+  let breakpoints = 0;
+  let afterBreak = 0;
+  let seenMarker = false;
   for (const row of rows) {
     const stored = String(row.row_hash);
     const storedPrev = String(row.prev_hash);
@@ -70,6 +95,26 @@ function main() {
       actor: String(row.actor),
       payload: String(row.payload),
     });
+    if (isRestartMarker(row)) {
+      // 标记本身就是断点：报出来，链条从它重新起头；它自己的 row_hash 仍要照常算对。
+      if (stored !== computed) {
+        failBroken(Number(row.id), stored, computed, storedPrev, expectedPrev);
+      }
+      console.error(
+        `断点：id=${Number(row.id)}，链在这里重新起头（上一断裂记录 id=${brokenIdOf(row)}）`,
+      );
+      console.error(`存的 prev_hash：${storedPrev}`);
+      console.error(`新链起点 row_hash：${stored}`);
+      breakpoints += 1;
+      seenMarker = true;
+      expectedPrev = stored;
+      continue;
+    }
+    if (hasMarker && !seenMarker) {
+      // 第一个标记之前是已作废的旧链：断点由标记指认，这里不再逐条报错。
+      expectedPrev = stored;
+      continue;
+    }
     if (storedPrev !== expectedPrev) {
       failBroken(Number(row.id), stored, computed, storedPrev, expectedPrev);
     }
@@ -77,8 +122,14 @@ function main() {
       failBroken(Number(row.id), stored, computed, storedPrev, expectedPrev);
     }
     expectedPrev = stored;
+    if (seenMarker) afterBreak += 1;
   }
 
+  if (breakpoints > 0) {
+    console.error(`共发现 ${breakpoints} 处断点，审计链校验不通过`);
+    console.log(`断点之后的记录校验通过：${afterBreak} 条`);
+    process.exit(1);
+  }
   console.log(`哈希链校验通过：核了 ${rows.length} 条审计记录`);
   process.exit(0);
 }

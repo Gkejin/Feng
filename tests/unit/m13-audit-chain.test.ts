@@ -240,4 +240,25 @@ describe('M13 审计哈希链', () => {
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('核了 3 条');
   });
+
+  it('链断后写重新起头标记，校验把标记报成断点、之后一段照常校验', () => {
+    const { store, dbPath, writer } = harness();
+    try {
+      appendFive(writer);
+      store.db.exec('DROP TRIGGER audit_no_update');
+      store.db.prepare('UPDATE audit SET row_hash = ? WHERE id = ?').run('f'.repeat(64), 5);
+      store.db.exec(UPDATE_TRIGGER);
+      expect(writer.append(entry('result', '断后第一条')).ok).toBe(true);
+      expect(writer.append(entry('result', '断后第二条')).ok).toBe(true);
+    } finally {
+      store.close();
+    }
+
+    const result = runScript(verifyScript, ['--db', dbPath]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('断点：id=6');
+    expect(result.stderr).toContain('上一断裂记录 id=5');
+    expect(result.stdout).toContain('断点之后的记录校验通过：2 条');
+    expect(result.stderr).not.toContain('断链：');
+  });
 });
