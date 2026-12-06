@@ -21,7 +21,6 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout, clearTimeout } from 'node:timers';
-import { fileURLToPath } from 'node:url';
 import {
   beginPause,
   createDispatchState,
@@ -39,15 +38,7 @@ import {
 } from '../state.mjs';
 import { checkToneCard } from '../tone-check.mjs';
 import { wireCenterDispatcher } from '../center-wiring.mjs';
-import { currentAccount, currentAccountDisplay } from '../quota-account.mjs';
-import { QUOTA_WINDOWS, createQuotaWindows } from '../quota-windows.mjs';
-import { parseQuotaReset } from '../../../packages/contracts/dist/error-guidance.js';
-import {
-  MAGPIE_PROBE_CACHE_MS,
-  magpieAddressIn,
-  probeMagpie,
-  resetMagpieProbe,
-} from '../magpie-probe.mjs';
+import { resetMagpieProbe } from '../magpie-probe.mjs';
 import {
   LOG_DIR as SELF_RELEASE_LOG_DIR,
   RELEASE_TIMEOUT_MS,
@@ -66,10 +57,11 @@ import {
   restBlockedMessage,
   restMessage,
 } from '../concurrency.mjs';
-import { FENG_LABEL, FENG_MEMBER_ID, registerFengMember } from '../../member-feng/register.mjs';
+import { FENG_MEMBER_ID, registerFengMember } from '../../member-feng/register.mjs';
 import { normalizeGroupMembers, resolveMentions } from '../../groups/mentions.mjs';
 import { TASK_BOARD_HANDOFF_EVENT, validateDecision } from '../../task-board/state.mjs';
 import { createCenterFollowup } from './center-followup.mjs';
+import { createMembersHealth, quotaView } from './members-health.mjs';
 import { createMirror } from './mirror.mjs';
 import { createNotices } from './notices.mjs';
 import { cardWithRules } from './rules-card.mjs';
@@ -84,6 +76,9 @@ export {
   shouldRecycleIndexLock,
   withProjectRulesCard,
 } from './rules-card.mjs';
+
+/** 额度窗口跟着额度记账那块走（server/members-health.mjs）：状态接口经它读到，导出面照旧。 */
+export { quotaView };
 
 const DISPATCH_COMMAND_EVENT = 'dispatch/command';
 const DISPATCH_STATE_EVENT = 'dispatch/state';
@@ -136,18 +131,9 @@ if (typeof process !== 'undefined' && typeof process.on === 'function') {
 }
 const WORKTREES_STORE_SERVICE = 'worktrees:store';
 const DISPATCH_RULES_SERVICE = 'dispatch-rules:service';
-/** Magpie 探活失败时记的那一句：只在状态变了时记一次，不每轮刷屏。 */
-const MAGPIE_DOWN_NOTICE = 'Magpie 连不上，风成员先不派';
 /** 成员注册表经服务取，不直接 import 注册表插件的文件；清单 requires 写了它，装载器先装注册表。 */
 const MEMBER_REGISTRY_SERVICE = 'member-registry:registry';
 
-/** 当前实例的额度窗口；状态接口经 quotaView 读到它，插件关掉时清空。 */
-let activeQuotaStore = null;
-
-/** 给状态接口看的两档额度：每档带 exhausted，账号行带打码显示名和换号疑点。 */
-export function quotaView(now = Date.now()) {
-  return activeQuotaStore === null ? {} : activeQuotaStore.view(now);
-}
 /**
  * 这台会话在任务中心认什么角色：执行件照派活交来的 mcpRole 认，只拿执行工具；
  * 主会话和管家群里的风（照现有的管家群主会话判定）是指挥，拿完整的调度工具。
@@ -252,9 +238,6 @@ export default async function apply(ctx, resources) {
   // 风改自己：改 Feng 源码的活并回去以后排队出新版（self-release.mjs），状态跟着派活状态发出去。
   const pluginDataDir =
     isRecord(resources) && typeof resources.dataDir === 'string' ? resources.dataDir : '';
-  // 成员额度窗口按账号落在这个插件的数据目录；重启后照原样读回。
-  const quotaStore = createQuotaWindows(pluginDataDir);
-  activeQuotaStore = quotaStore;
   /**
    * 各块共用的东西：ctx、resources、state，跟着块走的可变数据，和暂时还没拆成块的公共动作。
    * 块之间互相调用一律在调用时经 shared 取（shared.<块>.<函数>()），不在建工厂时取一份存着；
@@ -281,6 +264,8 @@ export default async function apply(ctx, resources) {
     /** 回在跑会话数的事件名：关机块（server/shutdown-orphans.mjs）发它，不另抄一份。 */
     SHUTDOWN_RUNNING_EVENT,
   };
+  // 成员、Magpie、额度、健康这一块在 server/members-health.mjs：成员叫法、Magpie 探活、额度记账和体检名额都在里面。
+  shared.membersHealth = createMembersHealth(shared);
   /** 从 resources 取毫秒数：没给、不是有限数或负数就照默认。 */
   function durationFromResources(key, fallback) {
     const given = isRecord(resources) ? resources[key] : undefined;
@@ -292,12 +277,17 @@ export default async function apply(ctx, resources) {
   shared.emitState = emitState;
   shared.centerOf = centerOf;
   shared.tryDispatch = tryDispatch;
-  // 额度失败记账还在本体（额度窗口那块还没拆）：通知这块推失败时要记一笔，先经 shared 取。
-  shared.recordQuotaFailure = recordQuotaFailure;
+  // 额度记账在 server/members-health.mjs：通知这块推失败时要记一笔，先经 shared 取。
+  shared.recordQuotaFailure = shared.membersHealth.recordQuotaFailure;
+  // 成员、Magpie、额度、健康这块要用的公共动作：模型启动配置、名额上限、休息判定、排队重试，都还在本体，经 shared 取。
+  shared.fengModelLaunch = fengModelLaunch;
+  shared.limitOf = limitOf;
+  shared.restingUntil = restingUntil;
+  shared.drainDeferred = drainDeferred;
   // 任务中心镜像这一块要用的公共动作和常量：中心里查那件、写范围、成员叫法、群命令事件。
   shared.centerTaskOf = centerTaskOf;
   shared.centerWriteScope = centerWriteScope;
-  shared.memberLabel = memberLabel;
+  shared.memberLabel = shared.membersHealth.memberLabel;
   shared.GROUPS_COMMAND_EVENT = GROUPS_COMMAND_EVENT;
   // 会话登记、进程判活、对账、失联这一块在 server/sessions.mjs。
   shared.sessions = createSessions(shared);
@@ -410,189 +400,12 @@ export default async function apply(ctx, resources) {
     }
   }
 
-  /** 从成员事件里挑出额度事件：本身带着 window/resetAt，或套在 quota/update 里都认。 */
-  function quotaEventFields(payload) {
-    const record = isRecord(payload) ? payload : {};
-    const sources = [record, record['quota'], record['update'], record['payload']];
-    for (const candidate of sources) {
-      if (!isRecord(candidate)) continue;
-      const window = str(candidate['window']);
-      const resetAt = candidate['resetAt'];
-      if (!QUOTA_WINDOWS.includes(window)) continue;
-      if (typeof resetAt !== 'number' || !Number.isFinite(resetAt)) continue;
-      return {
-        memberId: str(record['memberId'], str(candidate['memberId'])),
-        window,
-        resetAt,
-        source: str(candidate['source']) || 'auto_error',
-        usedPercent:
-          typeof candidate['usedPercent'] === 'number' && Number.isFinite(candidate['usedPercent'])
-            ? candidate['usedPercent']
-            : undefined,
-      };
-    }
-    return null;
-  }
-
-  /** 把当前账号那档并进 state.memberQuota.members[id].windows，给设置/界面读。 */
-  function syncMemberQuotaWindows() {
-    const quota = state.memberQuota;
-    if (!isRecord(quota) || !isRecord(quota['members'])) return;
-    for (const [memberId, raw] of Object.entries(quota['members'])) {
-      if (!isRecord(raw)) continue;
-      const digest = currentAccount(memberId, process.env);
-      const account = digest ?? 'unknown';
-      const rows = quotaStore.data[memberId];
-      const row = rows !== undefined && isRecord(rows[account]) ? rows[account] : rows?.['unknown'];
-      if (!isRecord(row)) continue;
-      const windows = {};
-      for (const window of QUOTA_WINDOWS) {
-        const entry = row[window];
-        if (!isRecord(entry) || typeof entry['resetAt'] !== 'number') continue;
-        windows[window] = {
-          resetAt: entry['resetAt'],
-          source: str(entry['source']) || 'auto_error',
-          observedAt: typeof entry['observedAt'] === 'number' ? entry['observedAt'] : Date.now(),
-          account,
-        };
-      }
-      if (Object.keys(windows).length === 0) continue;
-      raw['windows'] = windows;
-    }
-  }
-
-  /** 收到成员的额度事件或失败原文：按账号落盘，再并进名额状态。 */
-  function rememberQuotaEvent(fields, extra = {}) {
-    const memberId = str(fields['memberId']);
-    if (memberId === '') return;
-    const now = Date.now();
-    const digest = currentAccount(memberId, process.env);
-    quotaStore.merge({
-      ...fields,
-      memberId,
-      account: digest ?? 'unknown',
-      display: currentAccountDisplay(memberId, process.env),
-      now,
-      ...extra,
-    });
-    quotaStore.save();
-    syncMemberQuotaWindows();
-  }
-
-  /** 一条额度失败：原文能认出重置时刻就记下那一档耗尽时刻，认不出只记耗尽。 */
-  function recordQuotaFailure(failure, title) {
-    const memberId = str(failure?.['memberId']);
-    if (memberId === '') return;
-    const now = Date.now();
-    const raw = [title, str(failure?.['message']), str(failure?.['body'])]
-      .filter((item) => item !== '')
-      .join('\n');
-    const found = parseQuotaReset(raw, now);
-    if (found === null) return;
-    const windows = QUOTA_WINDOWS.includes(found.window) ? [found.window] : QUOTA_WINDOWS;
-    const digest = currentAccount(memberId, process.env);
-    for (const window of windows) {
-      quotaStore.merge({
-        memberId,
-        account: digest ?? 'unknown',
-        display: currentAccountDisplay(memberId, process.env),
-        window,
-        resetAt: found.resetAt,
-        source: 'auto_error',
-        now,
-        exhaustedAt: now,
-      });
-    }
-    quotaStore.save();
-    syncMemberQuotaWindows();
-  }
-
   const settings = ctx['settings:service'];
   // 每次用时再取：注册表插件热重载后拿到的是新登记的那份。
   const registry = () => ctx[MEMBER_REGISTRY_SERVICE] ?? null;
+  // 成员叫法要读注册表：注册表这块还留在本体，经 shared 取。
+  shared.registry = registry;
 
-  /** 风的家：和风自己一样，设了 FENG_HOME 就用它，否则是仓库里的 apps/风/。 */
-  function fengHomeDir() {
-    return process.env['FENG_HOME'] ?? fileURLToPath(new URL('../../../apps/风/', import.meta.url));
-  }
-
-  /**
-   * 风走 Magpie 时设置里「模型.地址」那一段：最多 30 秒读一次盘，派活一秒好几件也只读一次。
-   * 读不到（风没接 Magpie、插件拿不到文件）给空串，调用方据此不探。
-   */
-  let magpieAddressAt = -MAGPIE_PROBE_CACHE_MS;
-  let magpieAddressText = '';
-  function magpieAddress() {
-    const now = Date.now();
-    if (now - magpieAddressAt < MAGPIE_PROBE_CACHE_MS) return magpieAddressText;
-    magpieAddressAt = now;
-    magpieAddressText = '';
-    try {
-      const fs = typeof ctx.fs === 'function' ? ctx.fs({ readonlyAllow: [fengHomeDir()] }) : null;
-      if (fs !== null && typeof fs.readText === 'function') {
-        magpieAddressText = magpieAddressIn(fs.readText(join(fengHomeDir(), '设置.json')));
-      }
-    } catch {
-      magpieAddressText = '';
-    }
-    return magpieAddressText;
-  }
-
-  /** 地址结尾的斜杠不算区别。 */
-  function withoutSlash(value) {
-    return String(value ?? '')
-      .trim()
-      .replace(/\/+$/u, '');
-  }
-
-  /**
-   * 这个成员的模型是不是走本机 Magpie：只有风这个成员默认走（它的设置里「模型.地址」就是 Magpie），
-   * 别的成员各走自己的命令行。风改用自己接入的模型服务时请求不经过 Magpie，不用探。
-   * 返回要探的地址，空串表示不探。
-   */
-  function magpieAddressFor(memberId, config) {
-    if (memberId !== FENG_MEMBER_ID) return '';
-    const address = magpieAddress();
-    if (address === '') return '';
-    const role = config?.groupId === BUTLER_GROUP_ID ? 'butler' : 'feng';
-    const launch = fengModelLaunch(role);
-    if (launch !== null && withoutSlash(launch.baseUrl) !== withoutSlash(address)) return '';
-    return address;
-  }
-
-  /** Magpie 上一次探活是连不上还是连得上：只记状态变了那一次，免得每 30 秒刷一条通知。 */
-  let magpieWasDown = false;
-
-  /**
-   * Magpie 这会儿连不上没有：探一次（结果缓存 30 秒），连不上时状态变了才记一条通知。
-   * 只在真要探的成员上调用，别的成员连拿地址这一步都不走，派活快慢不受影响。
-   */
-  async function magpieDown(address) {
-    const probe =
-      typeof resources?.magpieProbe === 'function' ? resources.magpieProbe : probeMagpie;
-    let up;
-    try {
-      up = (await probe(address)) === true;
-    } catch {
-      up = false;
-    }
-    if (up) {
-      magpieWasDown = false;
-      return false;
-    }
-    if (!magpieWasDown) {
-      magpieWasDown = true;
-      shared.notices.emitNotice('duty_blocked', MAGPIE_DOWN_NOTICE);
-    }
-    return true;
-  }
-  /** 成员显示名：注册表登记的名字优先；风、Marvis 没登记时也叫得出名字。 */
-  function memberLabel(memberId) {
-    const label = registry()?.get?.(memberId)?.label;
-    if (typeof label === 'string' && label !== '') return label;
-    if (memberId === FENG_MEMBER_ID) return FENG_LABEL;
-    return memberId === 'marvis' ? 'Marvis' : String(memberId ?? '');
-  }
   // 风是常驻成员：装好就登记，建群时就勾得到；派活时再按群换成管家或风自己的模型。
   const startupRegistry = registry();
   if (startupRegistry !== null) {
@@ -617,7 +430,6 @@ export default async function apply(ctx, resources) {
   let readOnlyStartedAt = null;
   let readOnlyDetails = [];
   const seenReadOnlyCards = new Set();
-  const quotaBlockedMembers = new Set();
 
   /** 用 worktrees 插件现有 store 服务把 worktree 编号/任务号解析成工作副本路径。 */
   function worktreeCwdOf(worktree) {
@@ -659,44 +471,6 @@ export default async function apply(ctx, resources) {
       return { ok: false, message: `找不到工作副本（编号：${key}），任务未派发` };
     }
     return { ok: true, cwd: row['worktreePath'] };
-  }
-
-  function hasRunningSessionFor(memberId) {
-    return state.runningSessions.some(
-      (session) =>
-        session.memberId === memberId && session.status !== 'closed' && session.status !== 'idle',
-    );
-  }
-
-  function quotaBlocked(memberId) {
-    return quotaBlockedMembers.has(memberId);
-  }
-
-  function applyHealthReport(payload) {
-    const report = isRecord(payload?.['report']) ? payload['report'] : {};
-    const rows = Array.isArray(report['rows']) ? report['rows'] : [];
-    const blocked = new Set();
-    for (const row of rows) {
-      if (!isRecord(row) || typeof row['id'] !== 'string') continue;
-      const checks = Array.isArray(row['checks']) ? row['checks'] : [];
-      if (
-        checks.some(
-          (check) => isRecord(check) && check['name'] === 'quota' && check['status'] === '有问题',
-        )
-      ) {
-        blocked.add(row['id']);
-      }
-    }
-    quotaBlockedMembers.clear();
-    for (const memberId of blocked) quotaBlockedMembers.add(memberId);
-    for (const memberId of new Set(
-      [...blocked, ...state.deferredDispatches.values()].map((item) =>
-        typeof item === 'string' ? item : item.config.memberId,
-      ),
-    )) {
-      if (!quotaBlocked(memberId)) void drainDeferred(memberId);
-    }
-    emitState();
   }
 
   function emitState(extra = null) {
@@ -1191,24 +965,27 @@ export default async function apply(ctx, resources) {
       state.deferredDispatches.set(config.taskId, { config, prompt });
       if (config['resting'] !== true) {
         config['resting'] = true;
-        shared.notices.emitNotice('rest', restMessage(memberLabel(memberId), restUntil));
+        shared.notices.emitNotice(
+          'rest',
+          restMessage(shared.membersHealth.memberLabel(memberId), restUntil),
+        );
         emitTimelineNotice(
           config.sessionId,
           memberId,
-          restBlockedMessage(memberLabel(memberId), restUntil),
+          restBlockedMessage(shared.membersHealth.memberLabel(memberId), restUntil),
           { kind: 'rest', memberId, until: restUntil },
         );
       }
       return false;
     }
     config['resting'] = false;
-    if (quotaBlocked(memberId)) {
+    if (shared.membersHealth.quotaBlocked(memberId)) {
       state.deferredDispatches.set(config.taskId, { config, prompt });
       if (config['quotaBlocked'] !== true) {
         config['quotaBlocked'] = true;
         shared.notices.emitNotice(
           'quota_blocked',
-          `${memberLabel(memberId)} 的额度有问题，这件先排队，恢复后自动派`,
+          `${shared.membersHealth.memberLabel(memberId)} 的额度有问题，这件先排队，恢复后自动派`,
         );
       }
       return false;
@@ -1219,11 +996,14 @@ export default async function apply(ctx, resources) {
       state.deferredDispatches.set(config.taskId, { config, prompt });
       if (config['limited'] !== true) {
         config['limited'] = true;
-        shared.notices.emitNotice('concurrency', concurrencyMessage(memberLabel(memberId), limit));
+        shared.notices.emitNotice(
+          'concurrency',
+          concurrencyMessage(shared.membersHealth.memberLabel(memberId), limit),
+        );
         emitTimelineNotice(
           config.sessionId,
           memberId,
-          concurrencyBlockedMessage(memberLabel(memberId), limit),
+          concurrencyBlockedMessage(shared.membersHealth.memberLabel(memberId), limit),
           { kind: 'concurrency', memberId, limit },
         );
       }
@@ -1232,8 +1012,8 @@ export default async function apply(ctx, resources) {
     config['limited'] = false;
     // 走 Magpie 的成员先探一下 Magpie 开没开：连不上就留着排队，不白白起一条会话再烧成卡住。
     // 先取地址（同步）：不走 Magpie 的成员一个 await 都不多花，派活照旧顺手。
-    const magpieAddress = magpieAddressFor(memberId, config);
-    if (magpieAddress !== '' && (await magpieDown(magpieAddress))) {
+    const magpieAddress = shared.membersHealth.magpieAddressFor(memberId, config);
+    if (magpieAddress !== '' && (await shared.membersHealth.magpieDown(magpieAddress))) {
       state.deferredDispatches.set(config.taskId, { config, prompt });
       return false;
     }
@@ -1564,7 +1344,7 @@ export default async function apply(ctx, resources) {
       fieldBlocked ? 'dispatch_rules_blocked' : 'center_lost',
       fieldBlocked
         ? `这件不发卡：${detail}`
-        : `${memberLabel(memberId)} 没起来，这件放回队里：${reason}`,
+        : `${shared.membersHealth.memberLabel(memberId)} 没起来，这件放回队里：${reason}`,
       [],
       taskId,
     );
@@ -1729,61 +1509,6 @@ export default async function apply(ctx, resources) {
     return isRecord(service) && typeof service['plan'] === 'function' ? service : null;
   }
 
-  /** 在跑数按成员数：已关闭或空闲的会话不算占名额。 */
-  function runningCountsByMember() {
-    const counts = {};
-    for (const session of state.runningSessions) {
-      if (!isRecord(session)) {
-        continue;
-      }
-      const status = str(session['status']);
-      if (status === 'closed' || status === 'idle') {
-        continue;
-      }
-      const memberId = str(session['memberId'], 'fake-member');
-      counts[memberId] = (counts[memberId] ?? 0) + 1;
-    }
-    return counts;
-  }
-
-  /**
-   * 任务中心右栏用的逐成员名额快照（只读）：上限、在跑数、空着原因，现算不落盘、不对外写。
-   * 成员来源：配置里的成员、在岗表、在跑的、额度有问题的。
-   */
-  function memberCapacity() {
-    const running = runningCountsByMember();
-    const members = new Set([
-      ...Object.keys(state.memberQuota?.members ?? {}),
-      ...Object.keys(state.memberQuota?.duty ?? {}),
-      ...Object.keys(running),
-      ...quotaBlockedMembers,
-    ]);
-    return [...members].map((id) => ({
-      id,
-      limit: limitOf(id),
-      running: running[id] ?? 0,
-      reason: memberIdleReason(id),
-    }));
-  }
-
-  /** 空着原因：额度问题优先，再休息、不在岗、内存不够；都没有给空串。 */
-  function memberIdleReason(memberId) {
-    if (quotaBlocked(memberId)) return 'quota';
-    if (restingUntil(memberId) !== null) return 'rest';
-    if (state.memberQuota?.duty?.[memberId] === false) return 'offDuty';
-    if (
-      state.dispatchFailures.some(
-        (failure) =>
-          failure.memberId === memberId &&
-          Array.isArray(failure.reasons) &&
-          failure.reasons.includes('memory_low'),
-      )
-    ) {
-      return 'memory';
-    }
-    return '';
-  }
-
   /** 把请求原样交给派活规则算方案；算不出来返回 null，由调用方回退到旧行为并提示。 */
   function planOf(record, text) {
     const service = dispatchRulesService();
@@ -1805,7 +1530,7 @@ export default async function apply(ctx, resources) {
           effort: str(record['effort']),
           duty: dutyOf(record),
         },
-        runningCountsByMember(),
+        shared.membersHealth.runningCountsByMember(),
       );
     } catch (error) {
       shared.notices.emitNotice(
@@ -2121,7 +1846,7 @@ export default async function apply(ctx, resources) {
         container: true,
         repoPath,
         notes: `双方案：${memberIds
-          .map((memberId) => memberLabel(memberId))
+          .map((memberId) => shared.membersHealth.memberLabel(memberId))
           .join('、')} 各出一版，两份交回后由主助手拍板；旧任务队列编号 ${taskId}`,
         taskType: '双方案',
         fromDispatch: true,
@@ -2146,7 +1871,7 @@ export default async function apply(ctx, resources) {
         memberId,
       });
       if (center !== null && typeof center['publish'] === 'function') {
-        const childTitle = `【双方案】${title} · ${memberLabel(memberId)} 的方案`;
+        const childTitle = `【双方案】${title} · ${shared.membersHealth.memberLabel(memberId)} 的方案`;
         const childPublished = center['publish'](shared.SCHEDULER_ACTOR, {
           id: childTaskId,
           parentId: taskId,
@@ -2156,7 +1881,7 @@ export default async function apply(ctx, resources) {
           readOnly: childReadOnly,
           // 两份方案各在自己那套工作副本里做，写范围分开记，免得中心当成撞文件。
           writeScope: childReadOnly ? [] : [childTaskId],
-          steps: [`按 ${memberLabel(memberId)} 的思路做一版`],
+          steps: [`按 ${shared.membersHealth.memberLabel(memberId)} 的思路做一版`],
           verify: '两份方案并排比较后由主助手拍板',
           notes: `双方案子件：旧任务队列编号 ${childTaskId}`,
           pinnedMember: memberId,
@@ -2192,7 +1917,7 @@ export default async function apply(ctx, resources) {
           basePort: record['basePort'],
           baseToken: record['baseToken'],
         },
-        `【双方案】${title}\n${text}\n请按 ${memberLabel(memberId)} 的思路做一版。`,
+        `【双方案】${title}\n${text}\n请按 ${shared.membersHealth.memberLabel(memberId)} 的思路做一版。`,
       );
     }
     emitState();
@@ -2273,10 +1998,13 @@ export default async function apply(ctx, resources) {
       });
     }
     const discarded = plan['memberIds'].find((memberId) => memberId !== selected) ?? '';
-    shared.notices.emitNotice('plan_merged', `已并回 ${memberLabel(selected)} 的方案`);
+    shared.notices.emitNotice(
+      'plan_merged',
+      `已并回 ${shared.membersHealth.memberLabel(selected)} 的方案`,
+    );
     shared.notices.emitNotice(
       'plan_discarded',
-      `已放弃 ${memberLabel(discarded)} 的方案，并清理了它的工作副本`,
+      `已放弃 ${shared.membersHealth.memberLabel(discarded)} 的方案，并清理了它的工作副本`,
     );
   }
 
@@ -2576,7 +2304,7 @@ export default async function apply(ctx, resources) {
       // 外壳交来的名额：上限可能调高了、休息可能取消了，排着的活马上按新的再试一遍。
       state.memberQuota = parseDispatchQuota(record['quota']);
       // 外壳重交的名额没带额度窗口：把落盘的当前账号那档并回去。
-      syncMemberQuotaWindows();
+      shared.membersHealth.syncMemberQuotaWindows();
       for (const memberId of new Set(
         [...state.deferredDispatches.values()].map((item) => item.config.memberId),
       )) {
@@ -2609,11 +2337,11 @@ export default async function apply(ctx, resources) {
       });
     },
     dispatchRulesService,
-    runningCountsByMember,
+    runningCountsByMember: shared.membersHealth.runningCountsByMember,
     limitOf,
     duty: centerDuty,
     resting: (memberId) => restingUntil(memberId) !== null,
-    labelOf: memberLabel,
+    labelOf: shared.membersHealth.memberLabel,
     paused: () => state.paused,
     // 没派成的件和原因进派活状态；emitState 按 dispatcher.skipped() 报最新的 50 条。
     recordSkipped: (entry) => {
@@ -2832,11 +2560,11 @@ export default async function apply(ctx, resources) {
         memberId: str(record['memberId'], 'fake-member'),
         status: status === 'closed' || status === 'idle' ? status : 'running',
       };
-      const runningBefore = JSON.stringify(runningCountsByMember());
+      const runningBefore = JSON.stringify(shared.membersHealth.runningCountsByMember());
       const stored = upsertRunningSession(state, session);
       // 收到回帧就记一笔：续租前要看这条会话真有动静（见 syncCenterMirrors）。
       if (isRecord(stored)) stored['lastFrameAt'] = Date.now();
-      if (JSON.stringify(runningCountsByMember()) !== runningBefore) {
+      if (JSON.stringify(shared.membersHealth.runningCountsByMember()) !== runningBefore) {
         // 在跑数变了：让任务中心重发一次状态，右栏「在做 N」当场跟上，不靠定时轮询。
         emitTaskBoard('state', {});
       }
@@ -2897,7 +2625,7 @@ export default async function apply(ctx, resources) {
         groupRosters.set(str(group['id']), merged);
       }
     });
-    const stopHealth = ctx.on(HEALTH_REPORT_EVENT, applyHealthReport);
+    const stopHealth = ctx.on(HEALTH_REPORT_EVENT, shared.membersHealth.applyHealthReport);
     const stopBoard = ctx.on(TASK_BOARD_STATE_EVENT, (payload) => {
       const record = isRecord(payload) ? payload : {};
       // 状态帧必须来自任务清单自身：别处的状态快照里也有 tasks，
@@ -3012,7 +2740,7 @@ export default async function apply(ctx, resources) {
       if (center !== null && typeof center['edit'] === 'function') {
         const summaries = plan['memberIds'].map((memberId, index) => {
           const diff = plan['diffs'].get(plan['childTaskIds'][index]);
-          return `${memberLabel(memberId)}：${str(diff?.['stat'], '没有改动摘要')}`;
+          return `${shared.membersHealth.memberLabel(memberId)}：${str(diff?.['stat'], '没有改动摘要')}`;
         });
         center['edit'](shared.SCHEDULER_ACTOR, {
           taskId: plan['taskId'],
@@ -3030,7 +2758,7 @@ export default async function apply(ctx, resources) {
             plan['diffs'].get(id),
           ]),
         ),
-        labelOf: memberLabel,
+        labelOf: shared.membersHealth.memberLabel,
       });
       emitTaskBoard('decision', {
         taskId: plan['taskId'],
@@ -3082,11 +2810,11 @@ export default async function apply(ctx, resources) {
     });
 
     const stopMemberUpdate = ctx.on('member/update', (payload) => {
-      rememberQuotaEvent(quotaEventFields(payload) ?? {});
+      shared.membersHealth.rememberQuotaEvent(shared.membersHealth.quotaEventFields(payload) ?? {});
       shared.centerDispatcher.onUpdate(payload);
     });
     const stopMemberQuota = ctx.on('member/quota', (payload) => {
-      rememberQuotaEvent(quotaEventFields(payload) ?? {});
+      shared.membersHealth.rememberQuotaEvent(shared.membersHealth.quotaEventFields(payload) ?? {});
     });
     const stopMemberAttention = ctx.on('member/attention', (payload) => {
       const attention = isRecord(payload) ? payload : {};
@@ -3131,7 +2859,7 @@ export default async function apply(ctx, resources) {
       sessionCwds.clear();
       clearSessionScan();
       stopService?.();
-      activeQuotaStore = null;
+      shared.membersHealth.dispose();
     };
   }, 'dispatch:events');
 
@@ -3144,7 +2872,7 @@ export default async function apply(ctx, resources) {
           },
           /** 任务中心右栏逐成员名额（只读）：随取随算，插件卸载时随服务一起撤掉。 */
           memberCapacity() {
-            return memberCapacity();
+            return shared.membersHealth.memberCapacity();
           },
           /** 定时任务插件问：派活整体暂停了吗？暂停时到点的活留到恢复后再补。 */
           paused() {
@@ -3171,10 +2899,10 @@ export default async function apply(ctx, resources) {
                 ? record
                 : { ...record, requesterConversationId: resultSessionId };
             const memberId = str(forwarded['memberId'], 'fake-member');
-            if (quotaBlocked(memberId)) {
+            if (shared.membersHealth.quotaBlocked(memberId)) {
               return { ok: false, reason: 'quota' };
             }
-            if (hasRunningSessionFor(memberId)) {
+            if (shared.membersHealth.hasRunningSessionFor(memberId)) {
               return { ok: false, reason: 'busy' };
             }
             const runDispatch = scheduledDispatchTask ?? dispatchTask;

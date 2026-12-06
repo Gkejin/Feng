@@ -1,0 +1,338 @@
+/** M9 派活插件：成员叫法、Magpie 探活、额度窗口记账与体检名额（从 server/index.mjs 的 apply 闭包里拆出来的一块）。 */
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { BUTLER_GROUP_ID } from '@feng/contracts';
+import { FENG_LABEL, FENG_MEMBER_ID } from '../../member-feng/register.mjs';
+import { currentAccount, currentAccountDisplay } from '../quota-account.mjs';
+import { QUOTA_WINDOWS, createQuotaWindows } from '../quota-windows.mjs';
+import { parseQuotaReset } from '../../../packages/contracts/dist/error-guidance.js';
+import { MAGPIE_PROBE_CACHE_MS, magpieAddressIn, probeMagpie } from '../magpie-probe.mjs';
+import { isRecord, str } from './util.mjs';
+
+/** Magpie 探活失败时记的那一句：只在状态变了时记一次，不每轮刷屏。 */
+const MAGPIE_DOWN_NOTICE = 'Magpie 连不上，风成员先不派';
+
+/** 当前实例的额度窗口；状态接口经 quotaView 读到它，插件关掉时清空。 */
+let activeQuotaStore = null;
+
+/** 给状态接口看的两档额度：每档带 exhausted，账号行带打码显示名和换号疑点。 */
+export function quotaView(now = Date.now()) {
+  return activeQuotaStore === null ? {} : activeQuotaStore.view(now);
+}
+
+/**
+ * 建成员、Magpie、额度、健康这一块：成员叫法、在跑数与名额快照、Magpie 探活、额度窗口记账、体检报出的额度问题。
+ * shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），
+ * 见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。
+ */
+export function createMembersHealth(shared) {
+  // 成员额度窗口按账号落在这个插件的数据目录；重启后照原样读回。
+  const quotaStore = createQuotaWindows(shared.pluginDataDir);
+  activeQuotaStore = quotaStore;
+  /** 体检报出额度有问题的成员：这些成员先不派活，等体检说好了再派。 */
+  const quotaBlockedMembers = new Set();
+
+  /** 从成员事件里挑出额度事件：本身带着 window/resetAt，或套在 quota/update 里都认。 */
+  function quotaEventFields(payload) {
+    const record = isRecord(payload) ? payload : {};
+    const sources = [record, record['quota'], record['update'], record['payload']];
+    for (const candidate of sources) {
+      if (!isRecord(candidate)) continue;
+      const window = str(candidate['window']);
+      const resetAt = candidate['resetAt'];
+      if (!QUOTA_WINDOWS.includes(window)) continue;
+      if (typeof resetAt !== 'number' || !Number.isFinite(resetAt)) continue;
+      return {
+        memberId: str(record['memberId'], str(candidate['memberId'])),
+        window,
+        resetAt,
+        source: str(candidate['source']) || 'auto_error',
+        usedPercent:
+          typeof candidate['usedPercent'] === 'number' && Number.isFinite(candidate['usedPercent'])
+            ? candidate['usedPercent']
+            : undefined,
+      };
+    }
+    return null;
+  }
+
+  /** 把当前账号那档并进 state.memberQuota.members[id].windows，给设置/界面读。 */
+  function syncMemberQuotaWindows() {
+    const quota = shared.state.memberQuota;
+    if (!isRecord(quota) || !isRecord(quota['members'])) return;
+    for (const [memberId, raw] of Object.entries(quota['members'])) {
+      if (!isRecord(raw)) continue;
+      const digest = currentAccount(memberId, process.env);
+      const account = digest ?? 'unknown';
+      const rows = quotaStore.data[memberId];
+      const row = rows !== undefined && isRecord(rows[account]) ? rows[account] : rows?.['unknown'];
+      if (!isRecord(row)) continue;
+      const windows = {};
+      for (const window of QUOTA_WINDOWS) {
+        const entry = row[window];
+        if (!isRecord(entry) || typeof entry['resetAt'] !== 'number') continue;
+        windows[window] = {
+          resetAt: entry['resetAt'],
+          source: str(entry['source']) || 'auto_error',
+          observedAt: typeof entry['observedAt'] === 'number' ? entry['observedAt'] : Date.now(),
+          account,
+        };
+      }
+      if (Object.keys(windows).length === 0) continue;
+      raw['windows'] = windows;
+    }
+  }
+
+  /** 收到成员的额度事件或失败原文：按账号落盘，再并进名额状态。 */
+  function rememberQuotaEvent(fields, extra = {}) {
+    const memberId = str(fields['memberId']);
+    if (memberId === '') return;
+    const now = Date.now();
+    const digest = currentAccount(memberId, process.env);
+    quotaStore.merge({
+      ...fields,
+      memberId,
+      account: digest ?? 'unknown',
+      display: currentAccountDisplay(memberId, process.env),
+      now,
+      ...extra,
+    });
+    quotaStore.save();
+    syncMemberQuotaWindows();
+  }
+
+  /** 一条额度失败：原文能认出重置时刻就记下那一档耗尽时刻，认不出只记耗尽。 */
+  function recordQuotaFailure(failure, title) {
+    const memberId = str(failure?.['memberId']);
+    if (memberId === '') return;
+    const now = Date.now();
+    const raw = [title, str(failure?.['message']), str(failure?.['body'])]
+      .filter((item) => item !== '')
+      .join('\n');
+    const found = parseQuotaReset(raw, now);
+    if (found === null) return;
+    const windows = QUOTA_WINDOWS.includes(found.window) ? [found.window] : QUOTA_WINDOWS;
+    const digest = currentAccount(memberId, process.env);
+    for (const window of windows) {
+      quotaStore.merge({
+        memberId,
+        account: digest ?? 'unknown',
+        display: currentAccountDisplay(memberId, process.env),
+        window,
+        resetAt: found.resetAt,
+        source: 'auto_error',
+        now,
+        exhaustedAt: now,
+      });
+    }
+    quotaStore.save();
+    syncMemberQuotaWindows();
+  }
+
+  /** 风的家：和风自己一样，设了 FENG_HOME 就用它，否则是仓库里的 apps/风/。 */
+  function fengHomeDir() {
+    return process.env['FENG_HOME'] ?? fileURLToPath(new URL('../../../apps/风/', import.meta.url));
+  }
+
+  /**
+   * 风走 Magpie 时设置里「模型.地址」那一段：最多 30 秒读一次盘，派活一秒好几件也只读一次。
+   * 读不到（风没接 Magpie、插件拿不到文件）给空串，调用方据此不探。
+   */
+  let magpieAddressAt = -MAGPIE_PROBE_CACHE_MS;
+  let magpieAddressText = '';
+  function magpieAddress() {
+    const now = Date.now();
+    if (now - magpieAddressAt < MAGPIE_PROBE_CACHE_MS) return magpieAddressText;
+    magpieAddressAt = now;
+    magpieAddressText = '';
+    try {
+      const fs =
+        typeof shared.ctx.fs === 'function'
+          ? shared.ctx.fs({ readonlyAllow: [fengHomeDir()] })
+          : null;
+      if (fs !== null && typeof fs.readText === 'function') {
+        magpieAddressText = magpieAddressIn(fs.readText(join(fengHomeDir(), '设置.json')));
+      }
+    } catch {
+      magpieAddressText = '';
+    }
+    return magpieAddressText;
+  }
+
+  /** 地址结尾的斜杠不算区别。 */
+  function withoutSlash(value) {
+    return String(value ?? '')
+      .trim()
+      .replace(/\/+$/u, '');
+  }
+
+  /**
+   * 这个成员的模型是不是走本机 Magpie：只有风这个成员默认走（它的设置里「模型.地址」就是 Magpie），
+   * 别的成员各走自己的命令行。风改用自己接入的模型服务时请求不经过 Magpie，不用探。
+   * 返回要探的地址，空串表示不探。
+   */
+  function magpieAddressFor(memberId, config) {
+    if (memberId !== FENG_MEMBER_ID) return '';
+    const address = magpieAddress();
+    if (address === '') return '';
+    const role = config?.groupId === BUTLER_GROUP_ID ? 'butler' : 'feng';
+    const launch = shared.fengModelLaunch(role);
+    if (launch !== null && withoutSlash(launch.baseUrl) !== withoutSlash(address)) return '';
+    return address;
+  }
+
+  /** Magpie 上一次探活是连不上还是连得上：只记状态变了那一次，免得每 30 秒刷一条通知。 */
+  let magpieWasDown = false;
+
+  /**
+   * Magpie 这会儿连不上没有：探一次（结果缓存 30 秒），连不上时状态变了才记一条通知。
+   * 只在真要探的成员上调用，别的成员连拿地址这一步都不走，派活快慢不受影响。
+   */
+  async function magpieDown(address) {
+    const probe =
+      typeof shared.resources?.magpieProbe === 'function'
+        ? shared.resources.magpieProbe
+        : probeMagpie;
+    let up;
+    try {
+      up = (await probe(address)) === true;
+    } catch {
+      up = false;
+    }
+    if (up) {
+      magpieWasDown = false;
+      return false;
+    }
+    if (!magpieWasDown) {
+      magpieWasDown = true;
+      shared.notices.emitNotice('duty_blocked', MAGPIE_DOWN_NOTICE);
+    }
+    return true;
+  }
+  /** 成员显示名：注册表登记的名字优先；风、Marvis 没登记时也叫得出名字。 */
+  function memberLabel(memberId) {
+    const label = shared.registry()?.get?.(memberId)?.label;
+    if (typeof label === 'string' && label !== '') return label;
+    if (memberId === FENG_MEMBER_ID) return FENG_LABEL;
+    return memberId === 'marvis' ? 'Marvis' : String(memberId ?? '');
+  }
+
+  function hasRunningSessionFor(memberId) {
+    return shared.state.runningSessions.some(
+      (session) =>
+        session.memberId === memberId && session.status !== 'closed' && session.status !== 'idle',
+    );
+  }
+
+  function quotaBlocked(memberId) {
+    return quotaBlockedMembers.has(memberId);
+  }
+
+  function applyHealthReport(payload) {
+    const report = isRecord(payload?.['report']) ? payload['report'] : {};
+    const rows = Array.isArray(report['rows']) ? report['rows'] : [];
+    const blocked = new Set();
+    for (const row of rows) {
+      if (!isRecord(row) || typeof row['id'] !== 'string') continue;
+      const checks = Array.isArray(row['checks']) ? row['checks'] : [];
+      if (
+        checks.some(
+          (check) => isRecord(check) && check['name'] === 'quota' && check['status'] === '有问题',
+        )
+      ) {
+        blocked.add(row['id']);
+      }
+    }
+    quotaBlockedMembers.clear();
+    for (const memberId of blocked) quotaBlockedMembers.add(memberId);
+    for (const memberId of new Set(
+      [...blocked, ...shared.state.deferredDispatches.values()].map((item) =>
+        typeof item === 'string' ? item : item.config.memberId,
+      ),
+    )) {
+      if (!quotaBlocked(memberId)) void shared.drainDeferred(memberId);
+    }
+    shared.emitState();
+  }
+
+  /** 在跑数按成员数：已关闭或空闲的会话不算占名额。 */
+  function runningCountsByMember() {
+    const counts = {};
+    for (const session of shared.state.runningSessions) {
+      if (!isRecord(session)) {
+        continue;
+      }
+      const status = str(session['status']);
+      if (status === 'closed' || status === 'idle') {
+        continue;
+      }
+      const memberId = str(session['memberId'], 'fake-member');
+      counts[memberId] = (counts[memberId] ?? 0) + 1;
+    }
+    return counts;
+  }
+
+  /**
+   * 任务中心右栏用的逐成员名额快照（只读）：上限、在跑数、空着原因，现算不落盘、不对外写。
+   * 成员来源：配置里的成员、在岗表、在跑的、额度有问题的。
+   */
+  function memberCapacity() {
+    const running = runningCountsByMember();
+    const members = new Set([
+      ...Object.keys(shared.state.memberQuota?.members ?? {}),
+      ...Object.keys(shared.state.memberQuota?.duty ?? {}),
+      ...Object.keys(running),
+      ...quotaBlockedMembers,
+    ]);
+    return [...members].map((id) => ({
+      id,
+      limit: shared.limitOf(id),
+      running: running[id] ?? 0,
+      reason: memberIdleReason(id),
+    }));
+  }
+
+  /** 空着原因：额度问题优先，再休息、不在岗、内存不够；都没有给空串。 */
+  function memberIdleReason(memberId) {
+    if (quotaBlocked(memberId)) return 'quota';
+    if (shared.restingUntil(memberId) !== null) return 'rest';
+    if (shared.state.memberQuota?.duty?.[memberId] === false) return 'offDuty';
+    if (
+      shared.state.dispatchFailures.some(
+        (failure) =>
+          failure.memberId === memberId &&
+          Array.isArray(failure.reasons) &&
+          failure.reasons.includes('memory_low'),
+      )
+    ) {
+      return 'memory';
+    }
+    return '';
+  }
+
+  /** 插件卸载：额度窗口不带着走，重开时照数据目录重新读盘。 */
+  function dispose() {
+    activeQuotaStore = null;
+  }
+
+  return {
+    // 额度：成员事件里的额度窗口、失败原文记账、并进名额状态。
+    quotaEventFields,
+    rememberQuotaEvent,
+    recordQuotaFailure,
+    syncMemberQuotaWindows,
+    // Magpie：风走本机 Magpie 时才探活。
+    magpieAddressFor,
+    magpieDown,
+    // 成员：叫法、在跑数、名额快照与空着原因。
+    memberLabel,
+    hasRunningSessionFor,
+    runningCountsByMember,
+    memberCapacity,
+    memberIdleReason,
+    // 健康：体检报出的额度问题成员和体检回帧。
+    quotaBlocked,
+    applyHealthReport,
+    dispose,
+  };
+}
