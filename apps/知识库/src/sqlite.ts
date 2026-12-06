@@ -498,13 +498,26 @@ function 筛选命中(行数组: 索引行[], 筛选: 筛选条件, 上限: numb
   return 排序命中(行数组.filter((行) => 通过筛选(行, 筛选))).slice(0, 上限);
 }
 
+// 用户原话里的 ( ) " * : 等都是 FTS5 的查询运算符，直接塞进 MATCH 会抛 fts5: syntax error；
+// 进 MATCH 前把每个词包成 "…"（词里的双引号写成两个），词之间照旧用空格连（FTS5 默认 AND）。
+function 拼FTS查询(查询词: string): string {
+  return 查询词
+    .trim()
+    .split(/\s+/u)
+    .filter(Boolean)
+    .map((词) => '"' + 词.replace(/"/gu, '""') + '"')
+    .join(' ');
+}
+
 export function 查询关键词(
   db: DatabaseSync,
   查询词: string,
   上限 = 20,
   筛选: 筛选条件 = {},
 ): 索引行[] {
-  const 行数组 = db.prepare(查询块语句).all(查询词);
+  const 查询句 = 拼FTS查询(查询词);
+  if (查询句 === '') return [];
+  const 行数组 = db.prepare(查询块语句).all(查询句);
   return 筛选命中(
     行数组.map((行) => ({ ...转行(行), 分值: Number(行['分值']) })),
     筛选,
