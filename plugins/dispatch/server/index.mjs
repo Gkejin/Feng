@@ -9,24 +9,15 @@ import {
   RELEASE_MANIFEST_NAME,
   SESSION_ENV_EVENT,
   fengModelEnv,
-  parseDispatchQuota,
 } from '@feng/contracts';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  beginPause,
   createDispatchState,
   endPause,
-  recordDecisionRejection,
-  recordDispatchFailure,
-  recordDispatchPlan,
-  recordOperation,
   setReadOnly,
   setQueuedTasks,
-  setToneScript,
   upsertRunningSession,
 } from '../state.mjs';
-import { checkToneCard } from '../tone-check.mjs';
 import { wireCenterDispatcher } from '../center-wiring.mjs';
 import { resetMagpieProbe } from '../magpie-probe.mjs';
 import {
@@ -40,13 +31,13 @@ import {
 } from '../self-release.mjs';
 import { buildDualPlanOptions } from '../concurrency.mjs';
 import { FENG_MEMBER_ID, registerFengMember } from '../../member-feng/register.mjs';
-import { normalizeGroupMembers, resolveMentions } from '../../groups/mentions.mjs';
 import { TASK_BOARD_HANDOFF_EVENT, validateDecision } from '../../task-board/state.mjs';
 import { createCenterFollowup } from './center-followup.mjs';
 import { createMembersHealth, quotaView } from './members-health.mjs';
 import { createMirror } from './mirror.mjs';
 import { createNotices } from './notices.mjs';
 import { createPlanStart } from './plan-start.mjs';
+import { createRunCommands } from './run-commands.mjs';
 import { createSessions } from './sessions.mjs';
 import { createShutdownOrphans } from './shutdown-orphans.mjs';
 import { createStateEmit } from './state-emit.mjs';
@@ -122,91 +113,6 @@ export function taskMcpRoleOf(payload) {
     : '';
 }
 
-/**
- * 标题里的占位词：调用方图省事写 x、test、未命名任务这类，入队后看不出要做什么。
- * 只列确定是占位的写法，正常短标题（「删旧日志」）不受影响。
- */
-const TITLE_PLACEHOLDERS = new Set([
-  'x',
-  'xx',
-  'xxx',
-  'test',
-  'tests',
-  'testing',
-  'tmp',
-  'temp',
-  'demo',
-  'todo',
-  'task',
-  'untitled',
-  'placeholder',
-  'none',
-  'null',
-  '未命名',
-  '未命名任务',
-  '无标题',
-  '没有标题',
-  '占位',
-  '测试',
-  '测试任务',
-  '待定',
-  '随便',
-]);
-/** 退回标题时都带上这句，调用方一眼知道该改哪里。 */
-const TITLE_HINT = '标题写清要做什么';
-
-/**
- * 标题过不过关：过关回空串，没过回一句给人看的提示（都含「标题写清要做什么」）。
- * 只看标题本身不看正文——排队、执行中、任务中心都只显示标题，正文再细也救不回来。
- */
-function titleProblemOf(value) {
-  const title = typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim() : '';
-  if (title === '') return `${TITLE_HINT}：标题空着`;
-  // 只剩标点、符号、数字的标题，等于什么都没写。
-  if (!/\p{L}/u.test(title)) return `${TITLE_HINT}：标题里要写清是哪件事`;
-  // 去掉标点和末尾编号再看：'Test 1'、'test1' 这种都按占位词算。
-  const bare = title
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, '')
-    .replace(/\d+$/u, '');
-  if (/^[a-z]$/u.test(bare) || TITLE_PLACEHOLDERS.has(bare)) {
-    return `${TITLE_HINT}：占位词不能当标题`;
-  }
-  return '';
-}
-
-const READ_FILTER =
-  /^(?:head|tail|wc|uniq|sort|cut|tr|column|more|select-object|select-string|measure-object)\b/i;
-const READ_COMMAND =
-  /^(?:type|cat|ls|dir|findstr|grep|rg|get-content|get-childitem|test-path|get-item|get-location|resolve-path|git (?:status|diff|log|show))\b/i;
-const SHELL_WRITE = /[><;&`\r\n]|\$\(/;
-const GIT_WRITE_OPTION =
-  /(?:^|\s)(?:--output(?:=|\s)|-o(?:=|\s|$)|--output-indicator-[^\s]+|--ext-diff|--textconv)/i;
-const SED_WRITE = /\b[0-9,]*w\s+/i;
-
-function isReadSegment(segment) {
-  const text = segment.trim();
-  if (READ_FILTER.test(text)) return true;
-  if (/^find\s/i.test(text)) {
-    return /^find\s+(?:"[^"]+"|'[^']+'|\S+)(?:\s+-(?:name|type|maxdepth)\s+(?:"[^"]+"|'[^']+'|\S+))*$/i.test(
-      text,
-    );
-  }
-  if (/^sed\s/i.test(text)) {
-    return /^sed\s+-n(?:\s|$)/i.test(text) && !SED_WRITE.test(text);
-  }
-  if (/^git\s+(?:diff|log|show)\b/i.test(text)) {
-    return READ_COMMAND.test(text) && !GIT_WRITE_OPTION.test(text);
-  }
-  return READ_COMMAND.test(text);
-}
-
-function isReadOnlyCommand(command, paths, requestedKind) {
-  if (requestedKind !== 'read' || paths.length > 0 || command === '') return false;
-  if (SHELL_WRITE.test(command)) return false;
-  return command.split('|').every(isReadSegment);
-}
-
 export default async function apply(ctx, resources) {
   /** 派活跳过表只留最近 50 条，新的在前。 */
   const SKIPPED_STATE_LIMIT = 50;
@@ -275,9 +181,12 @@ export default async function apply(ctx, resources) {
   shared.launchOverridesFor = launchOverridesFor;
   shared.withDraftMode = withDraftMode;
   shared.emitAcp = emitAcp;
+  shared.emitTaskBoard = emitTaskBoard;
   // 任务中心镜像这一块要用的公共动作和常量：中心里查那件、写范围、成员叫法、群命令事件。
   shared.centerTaskOf = centerTaskOf;
   shared.centerWriteScope = centerWriteScope;
+  shared.validateDecision = validateDecision;
+  shared.APPROVAL_COMMAND_EVENT = APPROVAL_COMMAND_EVENT;
   shared.memberLabel = shared.membersHealth.memberLabel;
   shared.GROUPS_COMMAND_EVENT = GROUPS_COMMAND_EVENT;
   // 工作副本、检查点、退回文件这一块在 server/worktrees.mjs。
@@ -345,6 +254,8 @@ export default async function apply(ctx, resources) {
   });
   // 状态发射要读新版的进度：状态发射块经 shared 取这一份（见 server/state-emit.mjs 的 emitState）。
   shared.selfRelease = selfRelease;
+  // 派活执行、双派、群消息与命令这一块在 server/run-commands.mjs。
+  shared.runCommands = createRunCommands(shared);
 
   /** 往任务中心那几件任务上记一条：出新版开始了、出好了、没出成。任务中心没起来就不记。 */
   function noteTasks(taskIds, text) {
@@ -422,14 +333,6 @@ export default async function apply(ctx, resources) {
       },
     }));
   }
-  // 口吻检查的临时任务卡与脚本执行都借用基座的受控能力，不在插件里直接用 fs / child_process。
-  const toneDeps =
-    typeof ctx?.fs === 'function' &&
-    resources?.exec !== null &&
-    typeof resources?.exec === 'object' &&
-    typeof resources.exec.run === 'function'
-      ? { fs: ctx.fs({ allow: [tmpdir()] }), exec: resources.exec }
-      : null;
   // 定时任务插件到点经这个口子派活；宿主可以换一份实现（测试和离线补写用）。
   const scheduledDispatchTask =
     typeof resources?.dispatchTask === 'function' ? resources.dispatchTask : null;
@@ -517,818 +420,6 @@ export default async function apply(ctx, resources) {
   }
 
   /** 把请求原样交给派活规则算方案；算不出来返回 null，由调用方回退到旧行为并提示。 */
-  function planOf(record, text) {
-    const service = shared.planStart.dispatchRulesService();
-    if (service === null) {
-      shared.notices.emitNotice(
-        'dispatch_rules_missing',
-        '派活规则服务不可用，这次照旧按请求里的成员和模型派活',
-      );
-      return null;
-    }
-    let result;
-    try {
-      result = service['plan'](
-        {
-          text,
-          tags: Array.isArray(record['tags']) ? record['tags'] : [],
-          memberId: str(record['memberId']),
-          model: str(record['model']),
-          effort: str(record['effort']),
-          duty: shared.planStart.dutyOf(record),
-        },
-        shared.membersHealth.runningCountsByMember(),
-      );
-    } catch (error) {
-      shared.notices.emitNotice(
-        'dispatch_rules_missing',
-        `派活规则服务算方案时出错，这次照旧派活：${error instanceof Error ? error.message : String(error)}`,
-      );
-      return null;
-    }
-    if (!isRecord(result)) {
-      shared.notices.emitNotice('dispatch_rules_missing', '派活规则服务没有给出方案，这次照旧派活');
-      return null;
-    }
-    return {
-      memberId: str(result['memberId']),
-      model: str(result['model']),
-      effort: str(result['effort']),
-      allowSubSessions: result['allowSameVendorSubSessions'] === true,
-      queued: result['queued'] === true,
-      ruleId: str(result['ruleId']),
-      reasons: Array.isArray(result['reasons'])
-        ? result['reasons'].filter((item) => typeof item === 'string' && item !== '')
-        : [],
-    };
-  }
-
-  function reasonTextOf(plan) {
-    return plan.reasons.join('；');
-  }
-
-  async function dispatchTask(payload) {
-    if (shared.shutdownOrphans.isStoppingForShutdown()) return;
-    const record = isRecord(payload) ? payload : {};
-    // 标题是占位词或空白就不入队：旧任务队列里那几条「x」「test」是这么来的（docs/诊断/右栏执行中排队任务中心数据乱与不刷新.md）。
-    const titleProblem = titleProblemOf(record['title']);
-    if (titleProblem !== '') {
-      shared.notices.emitNotice('tone_blocked', titleProblem);
-      shared.stateEmit.emitState();
-      return;
-    }
-    const taskId = str(record['taskId'], `task-${Date.now()}`);
-    const sessionId = str(record['sessionId'], `m9-${taskId}`);
-    // 中心里已经有这件（按编号派）：字段不齐当场回失败，不领下来再让成员照空范围做。
-    const cardFieldProblem = shared.planStart.centerCardFieldProblemOf({ taskId, sessionId });
-    if (cardFieldProblem !== '') {
-      recordDispatchFailure(state, {
-        taskId,
-        memberId: str(record['memberId']),
-        reasons: [cardFieldProblem],
-      });
-      shared.notices.emitNotice('dispatch_rules_blocked', cardFieldProblem);
-      shared.stateEmit.emitState();
-      return { ok: false, error: cardFieldProblem };
-    }
-    const text = str(record['text']);
-    const rulePlan = planOf(record, text);
-    const requestedMemberId = str(record['memberId']);
-    const ruleMemberId = rulePlan === null ? '' : rulePlan.memberId;
-    let failureReason = '';
-    if (rulePlan !== null && ruleMemberId === '') {
-      failureReason = `派活规则没有定下成员：${reasonTextOf(rulePlan)}`;
-    } else if (
-      requestedMemberId !== '' &&
-      rulePlan !== null &&
-      ruleMemberId !== requestedMemberId
-    ) {
-      failureReason = `点名成员 ${requestedMemberId} 不能被派活规则改派给 ${ruleMemberId}`;
-    }
-    if (failureReason !== '') {
-      recordDispatchFailure(state, {
-        taskId,
-        memberId: requestedMemberId,
-        ruleId: rulePlan?.ruleId ?? '',
-        reasons: rulePlan?.reasons ?? [],
-      });
-      emitTaskBoard('queue', {
-        taskId,
-        title: str(record['title'], '未命名任务'),
-        groupId: str(record['groupId'], 'unknown'),
-        memberIds: requestedMemberId === '' ? [] : [requestedMemberId],
-        sessionIds: [sessionId],
-        text,
-        createdAt: Date.now(),
-        status: 'failed',
-        failureReason,
-      });
-      // 没派成也在任务中心记一件再作废：看得见「这件派过、没派出去、为什么」。
-      const failedMirror = shared.mirror.publishToCenter(
-        record,
-        taskId,
-        sessionId,
-        requestedMemberId,
-      );
-      if (failedMirror !== null && failedMirror['ok'] !== false) {
-        shared.centerMirror.delete(sessionId);
-        centerOf()?.['cancel']?.(shared.SCHEDULER_ACTOR, {
-          taskId: failedMirror.taskId,
-          reason: failureReason,
-          fromDispatch: true,
-        });
-      }
-      shared.notices.emitNotice('dispatch_rules_blocked', failureReason);
-      shared.stateEmit.emitState();
-      return;
-    }
-    const plannedMemberId =
-      requestedMemberId !== ''
-        ? requestedMemberId
-        : rulePlan === null
-          ? 'fake-member'
-          : ruleMemberId;
-    // 命令带着会话进程号：成员进程已经起来了，登记连同创建时刻当场写，报卡死的事件紧跟着来也认得出；
-    // 后面中心那步收不收这件纸面活，都不影响这条会话的进程要能被整棵结束。
-    const knownPid = Number(record['pid']);
-    if (Number.isInteger(knownPid) && knownPid > 0) {
-      shared.sessions.noteSessionStarted({
-        taskId,
-        sessionId,
-        memberId: plannedMemberId,
-        pid: knownPid,
-      });
-    }
-    const plannedModel = rulePlan === null ? record['model'] : str(rulePlan.model) || undefined;
-    const plannedEffort = rulePlan === null ? record['effort'] : str(rulePlan.effort) || undefined;
-    const plannedAllowSubSessions =
-      requestedMemberId === '' && rulePlan !== null && rulePlan.allowSubSessions === true;
-    const worktreeCwd = shared.worktrees.worktreeCwdOf(record['worktree']);
-    if (!worktreeCwd.ok) {
-      shared.notices.emitNotice('worktree_missing', worktreeCwd.message);
-      shared.stateEmit.emitState();
-      return;
-    }
-    const decisionInput = record['decision'];
-    const decisionRecord = isRecord(decisionInput) ? decisionInput : null;
-    const decisionId =
-      decisionRecord === null ? '' : str(decisionRecord['decisionId'], `gate-${taskId}`);
-    const tone = await checkToneCard(text, {
-      scriptPath: state.toneCheck.scriptPath,
-      ...(toneDeps === null ? {} : { deps: toneDeps }),
-    });
-    state.toneCheck.lastProblem = tone.problems.join('；');
-    if (!tone.ok) {
-      shared.notices.emitNotice(
-        'tone_blocked',
-        `派活被口吻检查挡下：${state.toneCheck.lastProblem}`,
-      );
-      shared.stateEmit.emitState();
-      return;
-    }
-    if (decisionInput !== undefined) {
-      const checked = validateDecision(decisionInput);
-      if (!checked.ok) {
-        recordDecisionRejection(state, checked.error);
-        shared.notices.emitNotice('decision_invalid', checked.error);
-        shared.stateEmit.emitState();
-        return;
-      }
-      state.pendingDispatches.set(taskId, {
-        taskId,
-        sessionId,
-        memberId: plannedMemberId,
-        logFile: record['logFile'],
-        pidFile: record['pidFile'],
-        pid: record['pid'],
-        model: plannedModel,
-        effort: plannedEffort,
-        allowSubSessions: plannedAllowSubSessions,
-        title: str(record['title'], '未命名任务'),
-        text,
-        cwd: worktreeCwd.cwd,
-        basePort: record['basePort'],
-        baseToken: record['baseToken'],
-        decisionId,
-        waitingDecision: true,
-      });
-    }
-    emitTaskBoard('queue', {
-      taskId,
-      title: str(record['title'], '未命名任务'),
-      groupId: str(record['groupId'], 'unknown'),
-      memberIds: Array.isArray(record['memberIds']) ? record['memberIds'] : [],
-      sessionIds: [sessionId],
-      text,
-      createdAt: Date.now(),
-    });
-    // 旧队列照发，同时也往任务中心记一件，成员做完或失败时它跟着变。
-    const centerMirrorOfTask = shared.mirror.publishToCenter(
-      record,
-      taskId,
-      sessionId,
-      plannedMemberId,
-    );
-    if (centerMirrorOfTask !== null && centerMirrorOfTask['ok'] === false) {
-      // 中心不让接（依赖没通过、文件撞车这类）：当场回失败带原因，不起成员会话。
-      // 记进 dispatchFailures，dispatchOutcome 就会回 failed 带原因，不再是一句 sent。
-      const centerReason = str(centerMirrorOfTask['error'], '任务中心不让接这件');
-      recordDispatchFailure(state, {
-        taskId,
-        memberId: plannedMemberId,
-        ruleId: rulePlan === null ? '' : rulePlan.ruleId,
-        reasons: [centerReason],
-      });
-      shared.stateEmit.emitState();
-      return { ok: false, error: centerReason };
-    }
-    if (centerMirrorOfTask !== null) shared.mirror.markCenterDoing(centerMirrorOfTask);
-    emitTaskBoard('staticContext', { taskId, sessionId });
-    emitTaskBoard('dynamicContext', { taskId, sessionId, text: `派活前取动态层：${taskId}` });
-    if (decisionInput !== undefined) {
-      emitTaskBoard('decision', {
-        taskId,
-        decisionId,
-        ...decisionRecord,
-      });
-      shared.notices.emitNotice('decision_invalid', `任务 ${taskId} 的决策门未决，任务保持阻塞`);
-      shared.stateEmit.emitState();
-      return;
-    }
-    const config = {
-      taskId,
-      sessionId,
-      memberId: plannedMemberId,
-      duty: record['duty'],
-      logFile: record['logFile'],
-      pidFile: record['pidFile'],
-      pid: record['pid'],
-      model: plannedModel,
-      effort: plannedEffort,
-      allowSubSessions: plannedAllowSubSessions,
-      cwd: worktreeCwd.cwd,
-      basePort: record['basePort'],
-      baseToken: record['baseToken'],
-      writeScope: centerWriteScope(record, record['readOnly'] === true),
-      readOnly: record['readOnly'] === true,
-      verify: str(record['verify']),
-    };
-    const prompt = `【任务卡】${str(record['title'], '未命名任务')}\n${text}`;
-    if (rulePlan !== null) {
-      const dispatchRecord = recordDispatchPlan(state, {
-        taskId,
-        memberId: config.memberId,
-        model: str(config.model),
-        effort: str(config.effort),
-        ruleId: rulePlan.ruleId,
-        queued: rulePlan.queued,
-        reasons: rulePlan.reasons,
-      });
-      // 原样留下派活方会话编号，下一轮成员交回时通知它用；这轮不发通知。
-      if (typeof record['requesterConversationId'] === 'string') {
-        dispatchRecord['requesterConversationId'] = record['requesterConversationId'];
-      }
-    }
-    if (rulePlan !== null && rulePlan.queued) {
-      state.deferredDispatches.set(taskId, { config, prompt });
-      shared.notices.emitNotice(
-        'dispatch_rules_queued',
-        `派活规则判定排队，这次先不派：${reasonTextOf(rulePlan)}`,
-      );
-      shared.stateEmit.emitState();
-      return;
-    }
-    await shared.planStart.tryDispatch(config, prompt);
-    shared.stateEmit.emitState();
-  }
-
-  async function dualDispatch(payload) {
-    if (shared.shutdownOrphans.isStoppingForShutdown()) return;
-    const record = isRecord(payload) ? payload : {};
-    const taskId = str(record['taskId'], `dual-${Date.now()}`);
-    const requested = Array.isArray(record['memberIds'])
-      ? record['memberIds'].filter((item) => typeof item === 'string' && item !== '')
-      : [];
-    const memberIds = [...new Set(requested)];
-    const duty = shared.planStart.dutyOf(record);
-    if (memberIds.some((memberId) => duty[memberId] === false)) {
-      shared.notices.emitNotice('duty_blocked', '双方案需要两个在岗成员，这次没有派活');
-      shared.stateEmit.emitState();
-      return;
-    }
-    const repoPath = str(record['repoPath']);
-    if (memberIds.length !== 2 || repoPath === '') {
-      shared.notices.emitNotice(
-        'decision_invalid',
-        '同时对比两套方案需要选两位不同的群成员，并指定一个文件夹位置',
-      );
-      shared.stateEmit.emitState();
-      return;
-    }
-    const title = str(record['title'], '未命名任务');
-    const text = str(record['text']);
-    const targetBranch = str(record['targetBranch'], 'main');
-    const decisionId = str(record['decisionId'], `dual-gate-${taskId}`);
-    const childTaskIds = memberIds.map((memberId) => `${taskId}-${memberId}`);
-    state.dualPlans.set(taskId, {
-      taskId,
-      decisionId,
-      memberIds,
-      childTaskIds,
-      title,
-      text,
-      targetBranch,
-      diffs: new Map(),
-    });
-    // 双方案也进任务中心：父件用 propose 挂上「等拍板」，子件各挂父件、派出即标在做。
-    // 旧任务队列照写，右栏撤表后从中心仍能看见这一整件。
-    const center = centerOf();
-    const goal = text === '' ? title : text;
-    const childReadOnly = record['readOnly'] === true;
-    if (center !== null && typeof center['propose'] === 'function') {
-      center['propose'](shared.SCHEDULER_ACTOR, {
-        id: taskId,
-        title,
-        goal,
-        container: true,
-        repoPath,
-        notes: `双方案：${memberIds
-          .map((memberId) => shared.membersHealth.memberLabel(memberId))
-          .join('、')} 各出一版，两份交回后由主助手拍板；旧任务队列编号 ${taskId}`,
-        taskType: '双方案',
-        fromDispatch: true,
-      });
-    }
-    emitTaskBoard('queue', {
-      taskId,
-      title,
-      groupId: str(record['groupId'], 'unknown'),
-      memberIds,
-      sessionIds: memberIds.map((memberId) => `dual-${taskId}-${memberId}`),
-      text,
-      createdAt: Date.now(),
-    });
-    for (let index = 0; index < memberIds.length; index += 1) {
-      const memberId = memberIds[index];
-      const childTaskId = childTaskIds[index];
-      shared.worktrees.emitWorktree('create', {
-        taskId: childTaskId,
-        repoPath,
-        targetBranch,
-        memberId,
-      });
-      if (center !== null && typeof center['publish'] === 'function') {
-        const childTitle = `【双方案】${title} · ${shared.membersHealth.memberLabel(memberId)} 的方案`;
-        const childPublished = center['publish'](shared.SCHEDULER_ACTOR, {
-          id: childTaskId,
-          parentId: taskId,
-          title: childTitle,
-          goal,
-          repoPath,
-          readOnly: childReadOnly,
-          // 两份方案各在自己那套工作副本里做，写范围分开记，免得中心当成撞文件。
-          writeScope: childReadOnly ? [] : [childTaskId],
-          steps: [`按 ${shared.membersHealth.memberLabel(memberId)} 的思路做一版`],
-          verify: '两份方案并排比较后由主助手拍板',
-          notes: `双方案子件：旧任务队列编号 ${childTaskId}`,
-          pinnedMember: memberId,
-          taskType: '双方案',
-          fromDispatch: true,
-        });
-        if (childPublished?.ok === true) {
-          const mirror = {
-            taskId: childTaskId,
-            memberId,
-            title: childTitle,
-            doing: false,
-            source: 'publish',
-            startedAt: Date.now(),
-            renewedAt: 0,
-            requesterConversationId: str(record['requesterConversationId']),
-          };
-          shared.centerMirror.set(`dual-${taskId}-${memberId}`, mirror);
-          shared.mirror.markCenterDoing(mirror);
-        }
-      }
-      void shared.planStart.tryDispatch(
-        {
-          taskId: childTaskId,
-          sessionId: `dual-${taskId}-${memberId}`,
-          memberId,
-          duty,
-          logFile: record['logFile'],
-          pidFile: record['pidFile'],
-          pid: record['pid'],
-          model: record['model'],
-          effort: record['effort'],
-          basePort: record['basePort'],
-          baseToken: record['baseToken'],
-        },
-        `【双方案】${title}\n${text}\n请按 ${shared.membersHealth.memberLabel(memberId)} 的思路做一版。`,
-      );
-    }
-    shared.stateEmit.emitState();
-  }
-
-  function compareDualPlans(payload) {
-    const record = isRecord(payload) ? payload : {};
-    const taskId = str(record['taskId']);
-    const plan = state.dualPlans.get(taskId);
-    if (plan === undefined) {
-      shared.notices.emitNotice('decision_invalid', `找不到双方案任务：${taskId}`);
-      shared.stateEmit.emitState();
-      return;
-    }
-    plan['targetBranch'] = str(record['targetBranch'], plan['targetBranch']);
-    for (const childTaskId of plan['childTaskIds']) {
-      shared.worktrees.emitWorktree('diff', {
-        taskId: childTaskId,
-        targetBranch: plan['targetBranch'],
-      });
-    }
-    shared.stateEmit.emitState();
-  }
-
-  function runOperation(payload) {
-    const record = isRecord(payload) ? payload : {};
-    const command = str(record['command']);
-    const paths = Array.isArray(record['paths']) ? record['paths'] : [];
-    // 不信调用方自报 kind：命令与管道过滤都只放行穷举出的只读子集，拿不准一律按写处理。
-    const kind = isReadOnlyCommand(command, paths, record['kind']) ? 'read' : 'write';
-    if (kind === 'write' && state.readOnly) {
-      const approvalId = `ap-m9-${state.seq + 1}`;
-      const approvalTaskId = `${str(record['taskId'], 'task-readonly')}-${approvalId}`;
-      ctx.emit(APPROVAL_COMMAND_EVENT, {
-        op: 'enqueue',
-        sessionId: str(record['sessionId'], 'm9-readonly'),
-        taskId: approvalTaskId,
-        approvalId,
-        source: 'dispatch',
-        category: 'write',
-        command,
-        paths: Array.isArray(record['paths']) ? record['paths'] : [],
-        workCopy: str(record['workCopy'], 'C:\\work\\copy'),
-        reversible: false,
-        readOnly: true,
-        why: '禁止改文件时，写操作一件件给你批',
-        ifNot: '不批准，这一步就不会执行',
-        alternative: '先允许改文件，或改成只看不改的操作',
-      });
-      recordOperation(state, { kind, command, allowed: false, approvalId });
-    } else {
-      recordOperation(state, { kind, command, allowed: true, approvalId: '' });
-    }
-    shared.stateEmit.emitState();
-  }
-
-  function resolveDualPlan(record) {
-    const decisionId = str(record['decisionId']);
-    const optionId = str(record['optionId']);
-    let plan = null;
-    for (const candidate of state.dualPlans.values()) {
-      if (candidate['decisionId'] === decisionId) {
-        plan = candidate;
-        break;
-      }
-    }
-    if (plan === null) {
-      return;
-    }
-    state.dualPlans.delete(plan['taskId']);
-    const selected = plan['memberIds'].includes(optionId) ? optionId : '';
-    if (selected === '') {
-      shared.notices.emitNotice('decision_invalid', '两套方案都没选中，工作副本里的内容原样保留');
-      return;
-    }
-    for (const memberId of plan['memberIds']) {
-      const childTaskId = `${plan['taskId']}-${memberId}`;
-      shared.worktrees.emitWorktree(memberId === selected ? 'merge' : 'discard', {
-        taskId: childTaskId,
-        targetBranch: plan['targetBranch'],
-      });
-    }
-    const discarded = plan['memberIds'].find((memberId) => memberId !== selected) ?? '';
-    shared.notices.emitNotice(
-      'plan_merged',
-      `已并回 ${shared.membersHealth.memberLabel(selected)} 的方案`,
-    );
-    shared.notices.emitNotice(
-      'plan_discarded',
-      `已放弃 ${shared.membersHealth.memberLabel(discarded)} 的方案，并清理了它的工作副本`,
-    );
-  }
-
-  /** 群消息先过点名解析；同一句去掉点名后的正文发给解析出来的每个成员。 */
-  async function groupMessage(payload) {
-    const record = isRecord(payload) ? payload : {};
-    const groupId = str(record['groupId']);
-    const text = str(record['text']);
-    const members = Array.isArray(record['members'])
-      ? record['members']
-      : (shared.groupRosters.get(groupId) ?? []);
-    // 群名单优先，注册表补在后面；同一编号只认第一次出现的那份。
-    const memberRegistry = registry();
-    const registered = normalizeGroupMembers(
-      memberRegistry !== null && typeof memberRegistry.list === 'function'
-        ? memberRegistry.list()
-        : [],
-    );
-    const seen = new Set();
-    const candidates = [];
-    for (const member of [...normalizeGroupMembers(members), ...registered]) {
-      if (seen.has(member.id)) continue;
-      seen.add(member.id);
-      candidates.push(member);
-    }
-    const parsed = resolveMentions(text, candidates);
-    ctx.emit(GROUPS_COMMAND_EVENT, {
-      op: 'message',
-      sessionId: str(record['sessionId'], 'idle'),
-      groupId,
-      text: parsed.text,
-      memberId: str(record['memberId'], 'main-brain'),
-      at: Date.now(),
-    });
-    const baseSessionId = str(record['sessionId'], `m18-${groupId || 'group'}`);
-    const duty = shared.planStart.dutyOf(record);
-    const onDutyIds = parsed.memberIds.filter((memberId) => duty[memberId] !== false);
-    if (onDutyIds.length < parsed.memberIds.length) {
-      shared.notices.emitNotice('duty_blocked', '点名的成员不在岗，这次没有派活给他');
-    }
-    for (const [index, memberId] of onDutyIds.entries()) {
-      const sessionId =
-        baseSessionId.includes('{memberId}') || baseSessionId.includes('*')
-          ? baseSessionId.replaceAll('{memberId}', memberId).replaceAll('*', memberId)
-          : `${baseSessionId}-${memberId}`;
-      void shared.planStart.tryDispatch(
-        {
-          taskId: `m18-${groupId || 'group'}-${Date.now()}-${index}-${memberId}`,
-          sessionId,
-          memberId,
-          groupId,
-          conversationId: baseSessionId,
-          duty,
-          logFile: record['logFile'],
-          pidFile: record['pidFile'],
-          model: record['model'],
-          effort: record['effort'],
-          basePort: record['basePort'],
-          baseToken: record['baseToken'],
-        },
-        parsed.text,
-      );
-    }
-  }
-
-  /**
-   * 这件任务在跑的会话：派活自己的镜像最准，其次任务中心领的会话，再看会话登记，最后用调用方给的编号。
-   * 返回 null 表示没有会话跟着这件（主脑自己接的、已经停了的）。
-   */
-  function sessionOfTask(taskId, hintSessionId) {
-    for (const [sessionId, mirror] of shared.centerMirror) {
-      if (mirror.taskId !== taskId) continue;
-      return { sessionId, memberId: mirror.memberId, title: mirror.title };
-    }
-    const center = centerOf();
-    const task = centerTaskOf(center, taskId);
-    const claim = isRecord(task?.['claim']) ? task['claim'] : {};
-    const title = str(task?.['title'], taskId);
-    const claimSessionId = str(claim['sessionId']);
-    if (claimSessionId !== '') {
-      return {
-        sessionId: claimSessionId,
-        memberId: str(claim['memberId'], str(task?.['lastMemberId'])),
-        title,
-      };
-    }
-    for (const entry of shared.sessions.entries()) {
-      if (str(entry['taskId']) !== taskId || str(entry['sessionId']) === '') continue;
-      return { sessionId: str(entry['sessionId']), memberId: str(entry['memberId']), title };
-    }
-    if (hintSessionId !== '') {
-      return { sessionId: hintSessionId, memberId: str(task?.['lastMemberId']), title };
-    }
-    return null;
-  }
-
-  /**
-   * 右栏「停下」：按任务编号停掉它在跑的成员会话，再以派活身份把任务放回排队。
-   * 顺序照 docs/诊断/右栏停下-停会话口子与改法.md 第二节：先清镜像（留着它，会话一关就会被当成失败作废），
-   * 再软停（ACP cancel；Marvis 走它自己的 cancel），等不到关闭就硬停（kill-parent；没有进程可杀的成员走 close），
-   * 最后 requeue 放回排队，任务不被作废。做了一半的改动留在原处，不还原文件。
-   * 找不到会话时只把任务放回排队，并在说明里写清「没有会话可停」。
-   */
-  async function stopTaskCommand(record) {
-    const taskId = str(record['taskId']);
-    if (taskId === '') {
-      shared.notices.emitNotice('task_center', '停下要指明是哪一件：命令里没带任务编号');
-      return { ok: false, error: '没带任务编号' };
-    }
-    const center = centerOf();
-    const found = sessionOfTask(taskId, str(record['sessionId']));
-    let stop = 'none';
-    if (found !== null) {
-      // 先清镜像再发停止：随后那条关闭回帧就不会把这件按失败作废。
-      shared.centerMirror.delete(found.sessionId);
-      // 这一次关闭是本程序叫停的：退出照常记，但不算意外断。
-      shared.sessions.suppressExit(found.sessionId);
-      emitAcp('cancel', { sessionId: found.sessionId, memberId: found.memberId });
-      const { soft: stopSoftTimeoutMs, hard: stopHardTimeoutMs } = shared.sessions.stopTimeouts();
-      if (await shared.sessions.waitSessionStopped(found.sessionId, stopSoftTimeoutMs)) {
-        stop = 'soft';
-      } else if (shared.sessions.asksMemberAlive(found.memberId)) {
-        // 没有进程可杀的成员（Marvis）：硬停用它的 close，不往 acp-driver 发 kill-parent。
-        emitAcp('close', { sessionId: found.sessionId, memberId: found.memberId });
-        stop = (await shared.sessions.waitSessionStopped(found.sessionId, stopHardTimeoutMs))
-          ? 'hard'
-          : 'hard-wait';
-      } else {
-        emitAcp('kill-parent', { sessionId: found.sessionId });
-        stop = (await shared.sessions.waitSessionStopped(found.sessionId, stopHardTimeoutMs))
-          ? 'hard'
-          : 'hard-wait';
-      }
-    }
-    const title = found?.title ?? str(centerTaskOf(center, taskId)?.['title'], taskId);
-    let requeued = false;
-    let error = '';
-    if (center === null || typeof center['requeue'] !== 'function') {
-      error = '任务中心没接上';
-    } else {
-      try {
-        const result = center['requeue'](shared.DISPATCHER_ACTOR, {
-          taskId,
-          reason: '右栏停下，放回队里',
-          // 停下的件停在队里等人点「接着派」：派活下一拍不再领走重做。
-          hold: true,
-        });
-        requeued = result?.ok === true;
-        if (!requeued) error = str(result?.error, '没回应');
-      } catch (thrown) {
-        error = thrown instanceof Error ? thrown.message : String(thrown);
-      }
-    }
-    const stopped =
-      stop === 'none'
-        ? `没找到「${title}」在跑的会话，只把任务放回排队`
-        : stop === 'soft'
-          ? `已停下「${title}」的会话，任务放回排队`
-          : stop === 'hard'
-            ? `「${title}」的会话没响应软停，已直接结束，任务放回排队`
-            : `「${title}」的会话叫停后还没停下来，任务先放回排队`;
-    const message = requeued
-      ? `${stopped}，做了一半的改动留在原处`
-      : `${stopped}；放回排队没成：${error}`;
-    shared.notices.emitNotice(requeued ? 'task_stopped' : 'task_center', message);
-    return {
-      ok: requeued,
-      taskId,
-      sessionId: found?.sessionId ?? '',
-      memberId: found?.memberId ?? '',
-      stopped: stop,
-      requeued,
-      error,
-      message,
-    };
-  }
-
-  async function handleCommand(payload) {
-    const record = isRecord(payload) ? payload : {};
-    const op = str(record['op']);
-
-    if (op === 'state' || op === 'summary') {
-      // 只读快照；带 taskId 时顺手问一次任务清单，供 MCP query_task 走同一条壳侧白名单。
-      if (typeof record['taskId'] === 'string' && record['taskId'] !== '') {
-        emitTaskBoard('state', { taskId: record['taskId'] });
-      }
-    } else if (op === 'configure') {
-      setToneScript(state, record['toneCheckScript']);
-    } else if (op === 'queue') {
-      emitTaskBoard('queue', record);
-    } else if (op === 'decision') {
-      const checked = validateDecision(record);
-      if (!checked.ok) {
-        recordDecisionRejection(state, checked.error);
-        shared.notices.emitNotice('decision_invalid', checked.error);
-      } else {
-        emitTaskBoard('decision', record);
-      }
-    } else if (op === 'resolveDecision') {
-      for (const [taskId, config] of [...state.pendingDispatches]) {
-        if (config['decisionId'] === record['decisionId']) {
-          state.pendingDispatches.set(taskId, { ...config, waitingDecision: false });
-        }
-      }
-      resolveDualPlan(record);
-      emitTaskBoard('resolve', record);
-    } else if (op === 'dispatch') {
-      return await dispatchTask(record);
-    } else if (op === 'dualDispatch') {
-      await dualDispatch(record);
-      return;
-    } else if (op === 'compareDualPlans') {
-      compareDualPlans(record);
-      return;
-    } else if (op === 'handoff') {
-      const taskId = str(record['taskId']);
-      state.pendingHandoffs.set(taskId, {
-        taskId,
-        sessionId: str(record['sessionId'], `m9-handoff-${taskId}`),
-        memberId: str(record['memberId'], 'fake-member'),
-        logFile: record['logFile'],
-        pidFile: record['pidFile'],
-        title: str(record['title'], '接着上一位做'),
-        basePort: record['basePort'],
-        baseToken: record['baseToken'],
-      });
-      emitTaskBoard('handoff', { taskId, memberId: str(record['memberId'], 'fake-member') });
-    } else if (op === 'pause') {
-      beginPause(state);
-      emitAcp('pause-all');
-    } else if (op === 'resume') {
-      // 恢复提示由 driver 的 acp/pause 事件生成，那里带的是真杀掉的轮数。
-      emitAcp('resume-all');
-    } else if (op === 'setReadOnly') {
-      const enabled = record['value'] === true;
-      emitAcp('set-read-only', { value: enabled });
-      if (!enabled) {
-        ctx.emit(APPROVAL_COMMAND_EVENT, { op: 'mark-read-only-exited' });
-      }
-    } else if (op === 'stopTask' || op === 'stopSession') {
-      // 右栏「停下」：停掉这件在跑的会话，再以派活身份放回排队；停完（或超时）才继续往下。
-      // 两个名字都认：stopTask 是本插件的主叫法，stopSession 照 docs/诊断 里给任务中心的写法。
-      await stopTaskCommand(record);
-      return;
-    } else if (op === 'findRestorePoint') {
-      // 「回到这句之前」开菜单时只查这句有没有恢复点：不预览、不撤回、文件不动。
-      // 结果按 requestId 发一帧 dispatch/state，别的插件也收得到。
-      const found = await shared.worktrees.findRestorePoint(
-        record['sessionId'],
-        record['messageId'],
-      );
-      shared.stateEmit.emitState({
-        restorePoint: {
-          requestId: str(record['requestId']),
-          ok: found.ok === true,
-          reason: str(found['reason']),
-          label: str(found['label']),
-          createdAt: typeof found['createdAt'] === 'number' ? found['createdAt'] : 0,
-        },
-      });
-      if (found.ok !== true) return { ok: false, reason: found.reason };
-      return { ok: true, label: found['label'], createdAt: found['createdAt'] };
-    } else if (op === 'restoreWorktree') {
-      // 「回到这句之前」退文件：按这句钉住的恢复点退，不在副本里就照实回没有恢复点。
-      // 执行条等的是 dispatch/state 的 state.restore，按 requestId 对上才算回话。
-      const restored = await shared.worktrees.rewindWorktree(
-        record['sessionId'],
-        record['memberId'],
-        record['messageId'],
-      );
-      shared.stateEmit.emitState({
-        restore: {
-          requestId: str(record['requestId']),
-          ok: restored.ok === true,
-          reason: str(restored['reason']),
-          label: str(restored['label']),
-        },
-      });
-      return restored;
-    } else if (op === 'checkpointForMessage') {
-      // 发话前给这句钉恢复点：pending 和结果两帧都按 requestId 发出去。
-      return await shared.worktrees.checkpointForMessage(
-        record['sessionId'],
-        record['memberId'],
-        record['messageId'],
-        record['label'],
-        record['requestId'],
-      );
-    } else if (op === 'operation') {
-      runOperation(record);
-      return;
-    } else if (op === 'groupMessage') {
-      await groupMessage(record);
-    } else if (op === 'mcpConfig') {
-      shared.planStart.mcpServersFor(record);
-    } else if (op === 'selfRelease') {
-      // 「关于与更新」里点「再出一次」：用上次那份源码再出；正在出就不动。
-      selfRelease.retry();
-    } else if (op === 'memberQuota') {
-      // 外壳交来的名额：上限可能调高了、休息可能取消了，排着的活马上按新的再试一遍。
-      state.memberQuota = parseDispatchQuota(record['quota']);
-      // 外壳重交的名额没带额度窗口：把落盘的当前账号那档并回去。
-      shared.membersHealth.syncMemberQuotaWindows();
-      for (const memberId of new Set(
-        [...state.deferredDispatches.values()].map((item) => item.config.memberId),
-      )) {
-        // 等这一轮重排走完再报状态：外壳拿到的排队名单和刚派出去的活对得上。
-        await shared.planStart.drainDeferred(memberId);
-      }
-    } else {
-      return;
-    }
-    shared.stateEmit.emitState();
-  }
 
   // 任务中心：有能领的活、成员有空位就替它领一件起会话，说完交上去等调度验收。
   // 上次风在出新版时被关掉的，接上来标成没出成，「关于与更新」里能再出一次。
@@ -1441,7 +532,7 @@ export default async function apply(ctx, resources) {
     const stopCommand = ctx.on(DISPATCH_COMMAND_EVENT, (payload) => {
       // 把这一条命令的处理结果交回去（ok / error）：哪件没派成、为什么，调用方和测试要看得出；
       // 出错照旧只发提示，不把拒绝抛给宿主。
-      const running = handleCommand(payload);
+      const running = shared.runCommands.handleCommand(payload);
       void running.catch((error) => {
         shared.notices.emitNotice(
           'tone_blocked',
@@ -1628,8 +719,8 @@ export default async function apply(ctx, resources) {
         const seen = new Set();
         const merged = [];
         for (const member of [
-          ...normalizeGroupMembers(roster),
-          ...normalizeGroupMembers(view['availableMembers']),
+          ...shared.runCommands.normalizeGroupMembers(roster),
+          ...shared.runCommands.normalizeGroupMembers(view['availableMembers']),
         ]) {
           if (seen.has(member.id)) continue;
           seen.add(member.id);
@@ -1898,7 +989,7 @@ export default async function apply(ctx, resources) {
            * 找不到会话时只把任务放回排队，并在回执和通知里写清。
            */
           async stopTask(payload) {
-            return await stopTaskCommand(isRecord(payload) ? payload : {});
+            return await shared.runCommands.stopTaskCommand(isRecord(payload) ? payload : {});
           },
           /**
            * 定时任务插件到点派活用：走派活的正常路子派一件，先按成员忙闲和额度挡一次。
@@ -1920,7 +1011,7 @@ export default async function apply(ctx, resources) {
             if (shared.membersHealth.hasRunningSessionFor(memberId)) {
               return { ok: false, reason: 'busy' };
             }
-            const runDispatch = scheduledDispatchTask ?? dispatchTask;
+            const runDispatch = scheduledDispatchTask ?? shared.runCommands.dispatchTask;
             await runDispatch(forwarded);
             return { ok: true };
           },

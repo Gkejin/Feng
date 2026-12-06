@@ -24,7 +24,7 @@ const SERVER_BASELINE: readonly string[] = [
   'plugins/dispatch/server/index.mjs -> plugins/member-feng/register.mjs',
   // 成员叫法与风成员登记：本体接线要用，拆出去的成员块（server/members-health.mjs）也要用
   'plugins/dispatch/server/members-health.mjs -> plugins/member-feng/register.mjs',
-  'plugins/dispatch/server/index.mjs -> plugins/groups/mentions.mjs',
+  'plugins/dispatch/server/run-commands.mjs -> plugins/groups/mentions.mjs',
   'plugins/dispatch/server/index.mjs -> plugins/task-board/state.mjs',
   'plugins/member-registry/registry.mjs -> plugins/member-claude/launch.mjs',
   'plugins/member-registry/registry.mjs -> plugins/member-codex/launch.mjs',
