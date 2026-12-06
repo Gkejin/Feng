@@ -1245,6 +1245,18 @@ export function createAcpDriver(ctx, resources, options = {}) {
     if (session.closed) {
       return;
     }
+    // 进程在回话中途没了：先当场播报中断，群服务好把「在回话」清掉。
+    // 每个会话只报一次：stdout 的 close 可能重入，后面排着的轮次也不能再报一遍。
+    if (session.replying === true && session.exitAttentionSent !== true) {
+      session.exitAttentionSent = true;
+      attention(
+        session,
+        'aborted',
+        '成员已退出',
+        '成员进程中途退出了，这一轮已中断，请重新发一次。',
+        false,
+      );
+    }
     if (session.permissions.size > 0) {
       log(
         'warn',
@@ -1714,7 +1726,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
       // 失效会话是常态（成员每轮重连都会撞上）：调用方照常拿到失败，
       // 但打上标记让命令入口的兜底播报静默跳过，不再每轮弹「ACP 命令失败」。
       log('info', `会话已失效：成员 ${memberId}，会话 ${requested}：成员进程已退出`);
-      const error = new Error(`成员进程已退出，会话 ${requested} 已失效，请重新发起`);
+      const error = new Error(`成员已退出，会话 ${requested} 已失效，请重新发一次`);
       error.sessionUnavailable = true;
       throw error;
     }
@@ -1892,6 +1904,8 @@ export function createAcpDriver(ctx, resources, options = {}) {
         turns: Promise.resolve(),
         closed: false,
         cancelRequested: false,
+        replying: false,
+        exitAttentionSent: false,
       };
       session.rpc = createRpc(
         job.stdin,
@@ -2041,8 +2055,23 @@ export function createAcpDriver(ctx, resources, options = {}) {
     session.turns = session.turns
       .then(() => (session.closed ? undefined : job()))
       .catch((error) => {
-        // 已关闭或已失效的会话不再发失败通知；别的失败照旧报。
-        if (session.closed || deadSessions.has(session.sessionId)) {
+        if (session.closed) {
+          return;
+        }
+        if (deadSessions.has(session.sessionId)) {
+          // 进程退出那一瞬已经报过就不再重复；没报过才在这里补一次失败播报。
+          if (session.exitAttentionSent === true) {
+            return;
+          }
+          session.exitAttentionSent = true;
+          attention(
+            session,
+            'aborted',
+            '成员已退出',
+            `成员进程已退出，会话 ${session.sessionId} 已失效，请重新发一次。${errorReason(error)}`,
+            false,
+          );
+          emitState(session);
           return;
         }
         attention(session, 'aborted', failTitle, errorReason(error), false);
@@ -2089,6 +2118,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
     session.round += 1;
     session.conversation.push({ role: 'user', text });
     session.cancelRequested = false;
+    session.replying = true;
     // session/prompt 不限时：成员假死时不会回，靠静默计时兜底结轮。
     let idleTimer;
     let fireIdle;
@@ -2130,6 +2160,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
       clearTimeout(idleTimer);
       session.onActivity = undefined;
       session.onIdlePause = undefined;
+      session.replying = false;
       settlePermissions(session, '这一轮已经结束，成员不再等这张卡');
     }
     finishTurn(session, asRecord(result)['stopReason']);
@@ -2311,10 +2342,13 @@ export function createAcpDriver(ctx, resources, options = {}) {
         return;
       }
       void handle(record).catch((error) => {
-        // 会话已关闭/已失效是静默跳过；cwd 已在上面提示过；别的失败照旧播报。
+        // cwd 已提示过才静默。失效会话若命令里写了成员号，得让用户看见「成员已退出」；
+        // 没写成员号的老调用方自己拿着失败处理，不往群里瞎播报。
         if (
           error instanceof Error &&
-          (error.cwdNotified === true || error.sessionUnavailable === true)
+          (error.cwdNotified === true ||
+            (error.sessionUnavailable === true &&
+              !(typeof record['memberId'] === 'string' && record['memberId'] !== '')))
         ) {
           return;
         }
@@ -2341,7 +2375,10 @@ export function createAcpDriver(ctx, resources, options = {}) {
           sessionId,
           round: 0,
           reason: 'aborted',
-          title: 'ACP 命令失败',
+          title:
+            error instanceof Error && error.sessionUnavailable === true
+              ? '成员已退出'
+              : 'ACP 命令失败',
           body: error instanceof Error ? error.message : String(error),
           taskComplete: false,
         });
