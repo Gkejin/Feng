@@ -3,6 +3,8 @@ import { RATE_LIMIT_PER_SECOND } from './request-guard';
 
 export interface RateLimiter {
   allow(key: string): boolean;
+  /** 只读：该键当前是否还在表里，供测试观察过期键有没有被删掉。 */
+  has(key: string): boolean;
 }
 
 export interface ConnectionRateLimiter {
@@ -46,20 +48,29 @@ export function createRateLimiter(
   const limit = options.ratePerSecond ?? 30;
   const now = options.now ?? Date.now;
   const buckets = new Map<string, { count: number; startedAt: number }>();
+  let lastSweepAt = now();
   return {
     allow(key) {
       const at = now();
+      // 至多每个窗口扫一遍，把 startedAt 已过期的键全删掉，免得来过一次的键永久留在 Map 里只增不删。
+      if (at - lastSweepAt >= 1000) {
+        for (const [staleKey, stale] of buckets) {
+          if (at - stale.startedAt >= 1000) {
+            buckets.delete(staleKey);
+          }
+        }
+        lastSweepAt = at;
+      }
       const bucket = buckets.get(key);
       if (bucket === undefined || at - bucket.startedAt >= 1000) {
-        if (bucket !== undefined) {
-          // 窗口过期先删旧键再建新桶，免得来过一次的键永久留在 Map 里只增不删。
-          buckets.delete(key);
-        }
         buckets.set(key, { count: 1, startedAt: at });
         return true;
       }
       bucket.count += 1;
       return bucket.count <= limit;
+    },
+    has(key) {
+      return buckets.has(key);
     },
   };
 }

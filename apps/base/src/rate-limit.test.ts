@@ -1,21 +1,20 @@
 import type { Socket } from 'node:net';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { createConnectionRateLimiter, createRateLimiter } from './rate-limit';
 
 describe('createRateLimiter', () => {
   it('窗口过期后键被删', () => {
     let now = 0;
     const limiter = createRateLimiter({ now: () => now });
-    const deleted = vi.spyOn(Map.prototype, 'delete');
-    try {
-      limiter.allow('client');
-      expect(deleted).not.toHaveBeenCalled();
-      now = 1000; // 窗口过期
-      limiter.allow('client');
-      expect(deleted).toHaveBeenCalledWith('client');
-    } finally {
-      deleted.mockRestore();
-    }
+    limiter.allow('a');
+    limiter.allow('b');
+    expect(limiter.has('a')).toBe(true);
+    expect(limiter.has('b')).toBe(true);
+    now = 1000; // 推进一个窗口，'a'、'b' 都过期
+    limiter.allow('c');
+    expect(limiter.has('a')).toBe(false);
+    expect(limiter.has('b')).toBe(false);
+    expect(limiter.has('c')).toBe(true);
   });
 });
 
