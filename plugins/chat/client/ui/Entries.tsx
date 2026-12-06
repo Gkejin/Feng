@@ -52,10 +52,15 @@ function SenderName({ name }: { readonly name: string }) {
   );
 }
 
+/** 超过 8 行，或者单行也超过 2000 字（整段没换行的巨文），就先收起来。 */
+export function shouldFold(text: string): boolean {
+  return text.length > 2000 || text.split('\n').length > 8;
+}
+
 /** S25：长消息收成 8 行，展开后才全露；纯文本和 Markdown 各给一层，样式只走令牌。 */
 function Foldable({ text, markdown }: { readonly text: string; readonly markdown: boolean }) {
   const [open, setOpen] = useState(false);
-  const long = text.split('\n').length > 8;
+  const long = shouldFold(text);
   return (
     <>
       <div className={'entry-text' + (long && !open ? ' is-folded' : '')} data-kind="message">
