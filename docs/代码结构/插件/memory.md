@@ -37,6 +37,7 @@
 | --- | --- | --- |
 | `FolderGroup` | 接口 | 记忆页左栏把规则、项目资料按所在文件夹分组：插件给的名字是从记忆文件夹算起的相对位置（/ 分隔）。 |
 | `baseName(name)` | 函数 | 最后一段：「记忆/AI应用专属规则/Claude-Code.md」→「Claude-Code.md」。 |
+| `sectionOf(rule)` | 函数 | 一份规则归左栏哪一格：核心记忆（插件标了 isCore）不管挪没挪进「记忆」都归「通用记忆」，别的最外层文件也归它（都返回空串）；其余照第一层文件夹名，比如「记忆」「经验」。 |
 | `groupByFolder(items)` | 函数 | 按所在文件夹分组；组的先后按第一次出现的先后，组里保持原来的顺序。 |
 | `ProjectGroup` | 接口 |  |
 | `groupByProject(items, projectsFolder)` | 函数 | 项目资料按项目分组：「项目/风/方案/总体.md」归「风」，显示「方案/总体.md」。 |

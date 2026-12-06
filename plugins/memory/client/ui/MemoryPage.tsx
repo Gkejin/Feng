@@ -21,7 +21,7 @@ import {
   useStore,
   WORKSPACE,
 } from '@host';
-import { baseName, groupByFolder, groupByProject } from './folder-groups';
+import { baseName, groupByFolder, groupByProject, sectionOf } from './folder-groups';
 import { lineRange, type MemoryPageTarget } from './memory-hash';
 import { MemoryCheckTools, MemorySyncTools } from './MemoryTools';
 import {
@@ -53,6 +53,8 @@ interface RuleItem {
   readonly name: string;
   readonly path: string;
   readonly description: string;
+  /** 核心记忆（通用记忆.md）：挪进「记忆」以后光看位置分不出来，插件标出来。 */
+  readonly isCore?: boolean;
 }
 
 interface DocumentView {
@@ -681,7 +683,7 @@ export function MemoryPage({
   // 技能每份都叫 SKILL.md，标题写技能名；说明里的位置从记忆文件夹算起，不露整条本机路径。
   const openSkill =
     document === null ? undefined : skills.find((item) => item.path === document.path);
-  // 打开的这份属于哪一格：照它在记忆文件夹里的第一层文件夹名说，最外层的算「通用记忆」
+  // 打开的这份属于哪一格：照它在记忆文件夹里的第一层文件夹名说，最外层的和核心记忆算「通用记忆」
   const openRule =
     document === null ? undefined : rules.find((rule) => rule.path === document.path);
   const documentKind =
@@ -689,9 +691,7 @@ export function MemoryPage({
       ? '技能'
       : openRule === undefined
         ? MEMORY_PROJECTS_DIR_NAME
-        : openRule.name.includes('/')
-          ? (openRule.name.split('/')[0] ?? MEMORY_RULES_DIR_NAME)
-          : '通用记忆';
+        : sectionOf(openRule) || '通用记忆';
   // 一格里的文件按子文件夹分组列出；子文件夹标题去掉这一格自己的名字（「记忆/AI应用专属规则」只写后半截）
   const ruleList = (items: typeof rules, prefix: string) =>
     groupByFolder(items).map((group) => (
@@ -885,8 +885,13 @@ export function MemoryPage({
             {rulesPath === '' ? (
               <p className="memory-empty-line">还没接上记忆文件夹，到设置「记忆」里选</p>
             ) : null}
+            {/* 核心记忆挪进「记忆」后仍放这一格、排最前；只写文件名，不挂「记忆」小标题 */}
             {ruleList(
-              rules.filter((rule) => !rule.name.includes('/')),
+              rules
+                .filter((rule) => sectionOf(rule) === '')
+                .map((rule) =>
+                  rule.isCore === true ? { ...rule, name: baseName(rule.name) } : rule,
+                ),
               '',
             )}
           </div>
@@ -897,7 +902,7 @@ export function MemoryPage({
               [MEMORY_EXPERIENCE_DIR_NAME, '「经验」文件夹里还没有文件'],
             ] as const
           ).map(([dir, empty]) => {
-            const items = rules.filter((rule) => rule.name.startsWith(`${dir}/`));
+            const items = rules.filter((rule) => sectionOf(rule) === dir);
             return (
               <div className="memory-side-section" key={dir} data-testid={`memory-dir-${dir}`}>
                 <div className="memory-side-title">{dir}</div>

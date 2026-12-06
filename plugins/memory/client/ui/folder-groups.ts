@@ -13,6 +13,15 @@ export function baseName(name: string): string {
   return name.slice(name.lastIndexOf('/') + 1);
 }
 
+/**
+ * 一份规则归左栏哪一格：核心记忆（插件标了 isCore）不管挪没挪进「记忆」都归「通用记忆」，
+ * 别的最外层文件也归它（都返回空串）；其余照第一层文件夹名，比如「记忆」「经验」。
+ */
+export function sectionOf(rule: { readonly name: string; readonly isCore?: boolean }): string {
+  if (rule.isCore === true || !rule.name.includes('/')) return '';
+  return rule.name.slice(0, rule.name.indexOf('/'));
+}
+
 function folderOf(name: string): string {
   const at = name.lastIndexOf('/');
   return at < 0 ? '' : name.slice(0, at);
