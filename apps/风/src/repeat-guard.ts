@@ -24,6 +24,49 @@ export const REPEAT_NUDGE =
 /** 空回复 / 只有思考的回复的催促文案；最多追加 2 次。 */
 export const EMPTY_FINAL_NUDGE = '请给出最终答复，或者立即调用工具';
 
+/** 没写状态行时追加的用户消息：催它接着做或补交回，最多追加 2 次。 */
+export const STATUS_LINE_NUDGE =
+  '你最后一条没写『状态：…』。还没做完就直接调用工具接着做；做完了就只回交回，第一行写『状态：做完』或『状态：没做完：原因』。';
+
+/**
+ * 从一段回复正文里抽出最后一条状态行，没有就返回空串。
+ * 行首可带空白、全角空格、#、*；status（不分大小写）视同「状态」；「状态」后可跟 * 再接冒号，
+ * 状态写在行中间也认；同一条回话重写了状态按最后一句算。和 settleTask、派满风.cjs 的判断对齐。
+ */
+export function extractStatusLine(reply: string): string {
+  const lines = reply
+    .split(/\r?\n/u)
+    .map((line) => line.replace(/^([\s\u3000#*]*)status/iu, '$1状态'));
+  const statusLinePattern = /^[\s\u3000#*]*状态\**[：:]/u;
+  const inlinePattern = /状态\**[：:]\s*(?:没做完|未完成|做完|已完成|完成)/gu;
+  let at = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (statusLinePattern.test(lines[i] ?? '')) {
+      at = i;
+      break;
+    }
+  }
+  let statusLine = '';
+  for (let i = lines.length - 1; i >= Math.max(at, 0); i--) {
+    const line = lines[i] ?? '';
+    const matches = [...line.matchAll(inlinePattern)];
+    const last = matches[matches.length - 1];
+    if (last !== undefined) {
+      statusLine = line.slice(last.index).trim().replace(/\*+$/u, '').trim();
+      break;
+    }
+  }
+  if (statusLine === '' && at >= 0) {
+    const line = lines[at] ?? '';
+    statusLine = line
+      .slice(line.search(/状态\**[：:]/u))
+      .trim()
+      .replace(/\*+$/u, '')
+      .trim();
+  }
+  return statusLine;
+}
+
 /** 工具循环：保留最近 5 轮 × 最长 5 周期 = 25 个签名。 */
 export const TOOL_HISTORY_LIMIT = 25;
 export const TOOL_CALL_LOOP_THRESHOLD = 5;

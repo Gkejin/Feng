@@ -57,9 +57,11 @@ import {
   createRepeatEscalation,
   describeHit,
   EMPTY_FINAL_NUDGE,
+  extractStatusLine,
   isRepeatInterrupt,
   REPEAT_NUDGE,
   repeatOfMessage,
+  STATUS_LINE_NUDGE,
   ToolLoopTracker,
   withRepeatGuard,
   type RepeatHit,
@@ -722,6 +724,9 @@ function outputTokensOf(message: AgentMessage | undefined): number {
 
 /** 收尾催写中文报告的文案；同一个任务只追加一次。 */
 const REPORT_NUDGE = '没做完不写状态行，直接调工具接着做，做完再交回。';
+
+/** 没写状态行最多催几次，催满就照常收尾记卡住。 */
+const STATUS_LINE_NUDGE_LIMIT = 2;
 
 /** 工具调用写成正文时的追问文案；同一轮最多追问两次。 */
 const TEXT_TOOL_CALL_NUDGE = '工具调用写成了正文，没有执行，请直接调用工具。';
@@ -1596,6 +1601,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   let reportNudged = false;
   // 早停判定：只说下一步打算、没调工具时催它直接动手，最多催两次；连续计数，正常一轮就清零。
   let intentOnlyNudges = 0;
+  // 没写状态行的催促计数：普通文字收尾却没写状态行时先催，最多两次再收尾记卡住。
+  let statusLineNudges = 0;
 
   /** 正文复读被打断后：删掉中断消息，第一次追加用户提醒继续，第二次结束。 */
   const handleRepeatInterrupt = async (): Promise<boolean> => {
@@ -1751,35 +1758,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     const lines = reply
       .split(/\r?\n/u)
       .map((line) => line.replace(/^([\s\u3000#*]*)status/iu, '$1状态'));
-    // 从后往前找最后一处状态行：行首可带 Markdown 标题号 #、加粗 *、空格和全角空格，
-    // 「状态」后可跟 * 再接冒号；状态写在行中间也认（和派满风.cjs 的 STATUS_LINE／宽松匹配对齐）；同一条回话重写了状态按最后一句算。
-    const STATUS_LINE = /^[\s\u3000#*]*状态\**[：:]/u;
-    const STATUS_INLINE = /状态\**[：:]\s*(?:没做完|未完成|做完|已完成|完成)/gu;
-    let at = -1;
-    for (let i = lines.length - 1; i >= 0; i--) {
-      if (STATUS_LINE.test(lines[i] ?? '')) {
-        at = i;
-        break;
-      }
-    }
-    let statusLine = '';
-    for (let i = lines.length - 1; i >= Math.max(at, 0); i--) {
-      const line = lines[i] ?? '';
-      const matches = [...line.matchAll(STATUS_INLINE)];
-      const last = matches[matches.length - 1];
-      if (last !== undefined) {
-        statusLine = line.slice(last.index).trim().replace(/\*+$/u, '').trim();
-        break;
-      }
-    }
-    if (statusLine === '' && at >= 0) {
-      const line = lines[at] ?? '';
-      statusLine = line
-        .slice(line.search(/状态\**[：:]/u))
-        .trim()
-        .replace(/\*+$/u, '')
-        .trim();
-    }
+    // 状态行抽取抽成纯函数，和主循环「没写状态行先催」共用一套写法。
+    const statusLine = extractStatusLine(reply);
     const firstLine = lines.map((line) => line.trim()).find((line) => line !== '') ?? '';
     const finished = /^状态\**[：:]\s*(?:做完|已完成|完成)/u.test(statusLine);
     // 程序自己判出来的中断：照旧放回队里，原因仍写回复第一行；空闲超时满次数整件停下也归这里。
@@ -2070,6 +2050,18 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
             break;
           }
           continue;
+        }
+        // 没写状态行先催：成员只回一段普通文字就停时别马上收尾记卡住，催它接着做或补交回；
+        // 最多两次，催满还这样就照常收尾，由 settleTask 记卡住。
+        if (taskStarted && !hasToolCall(last) && extractStatusLine(assistantText(last)) === '') {
+          if (statusLineNudges < STATUS_LINE_NUDGE_LIMIT) {
+            statusLineNudges += 1;
+            log(JSON.stringify({ type: 'nudge', reason: '没写状态行' }));
+            await promptAgent(STATUS_LINE_NUDGE);
+            continue;
+          }
+          resetConsecutive(counters);
+          break;
         }
         // 早停判定：这轮没调工具、正文只说了下一步打算（「我先」「接下来」「让我」这类开头、没交代结果），
         // 或交回是「状态：没做完、打算接着做」；追加用户消息让它直接动手；最多补两次，补满还这样就照常结束并在结果里标明。
