@@ -163,7 +163,7 @@ export function loadSystemPrompt(
   const parts: string[] = [];
   const sections: LoadedSystemPrompt['sections'] = [];
   for (const section of manifest) {
-    if (section.仅角色 !== undefined && env.FENG_TASK_ROLE !== section.仅角色) continue;
+    if (section.仅角色 !== undefined && env['FENG_TASK_ROLE'] !== section.仅角色) continue;
     const file = resolveSectionPath(home, section.文件);
     if (!existsSync(file)) {
       throw new Error(`系统提示词缺一段：「${section.名称}」的文件不存在：${file}`);
