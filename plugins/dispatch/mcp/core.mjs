@@ -212,7 +212,7 @@ export const TOOLS = [
     name: 'task_publish',
     title: '发布任务',
     description:
-      '在任务中心发布一件任务；给 parentId 就是拆成它的下级。最小那层要写全目标、步骤、怎么验、改哪些文件，缺了不让发布。有下级的上级写 container: true，只当分组。',
+      '在任务中心发布一件任务；给 parentId 就是拆成它的下级。有下级的上级写 container: true，只当分组。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -266,8 +266,7 @@ export const TOOLS = [
   {
     name: 'task_accept',
     title: '验收通过',
-    description:
-      '交上来的验过了就通过；有工作副本的会自动并回原来的分支，有冲突留给用户定。主助手自己做完、没经过成员的待领任务，在 note 写明在哪做的（提交号或文件）也直接通过，别让它一直挂着待领。',
+    description: '交上来的验过了就通过；有工作副本的会自动并回原来的分支，有冲突留给用户定。',
     inputSchema: {
       type: 'object',
       properties: { taskId: { type: 'string' }, note: { type: 'string' } },

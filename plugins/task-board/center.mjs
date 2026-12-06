@@ -661,7 +661,7 @@ function publishAs(center, actor, input, now, allowed, proposal) {
   const rough = str(actor?.role) === 'user' && !container && task.title !== '';
   // 有下级的上级任务只是个分组，不领不做，不要求步骤和怎么验；最小的那层才要写全。
   if (!container && missing.length > 0 && !rough) {
-    return fail(`任务写得不够清楚，不能发布：缺${missing.join('、')}`);
+    return fail(`任务写得不够清楚，不能发布：缺${missing.join('、')}；补齐这些再发布`);
   }
   task.container = container;
   task.needsSplit = rough && missing.length > 0;
@@ -2258,7 +2258,7 @@ export function taskCard(task) {
   lines.push(
     task.readOnly
       ? '只读：不改任何文件'
-      : `只改这些文件或目录：${task.writeScope.join('、')}；别的文件不碰，确实要改就报卡住`,
+      : `只改这些文件或目录：${task.writeScope.join('、')}；越界和缺字段由任务中心拒收，按报错改`,
   );
   lines.push('步骤：', ...task.steps.map((step, index) => `${index + 1}. ${step}`));
   lines.push(`怎么验：${task.verify}`);

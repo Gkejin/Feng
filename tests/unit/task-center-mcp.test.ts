@@ -293,6 +293,46 @@ describe('任务中心的 MCP 工具', () => {
     expect(list.tasks.map((task) => task.id)).toEqual(['t1']);
   });
 
+  it('服务端拒收时报清原因和改法：缺字段、自做打勾没写提交号', async () => {
+    const { accept, createCenter, publish } = await import('../../plugins/task-board/center.mjs');
+    const center = createCenter();
+    // 回执照任务中心状态机算：这里要看的就是服务端自己拒绝的理由和改法，不另写一份文案。
+    const fake = bridge((payload) => {
+      const action = String(payload['action']);
+      const actor = (payload['actor'] ?? {}) as unknown as Parameters<typeof publish>[1];
+      const input = (payload['input'] ?? {}) as Rpc;
+      const now = Date.parse('2025-06-01T00:00:00Z');
+      if (action === 'publish') return { ...publish(center, actor, input, now) };
+      if (action === 'accept') return { ...accept(center, actor, input, now) };
+      return { ok: true, error: '' };
+    });
+    const server = await ready({ sendCommand: fake.sendCommand });
+
+    const missing = await call(server, 'task_publish', { title: '只写了标题' });
+    expect(missing.result?.isError).toBe(true);
+    const missingText = missing.result!.content[0]!.text;
+    expect(missingText).toContain('任务写得不够清楚，不能发布：缺');
+    expect(missingText).toContain('要做成什么');
+    expect(missingText).toContain('补齐这些再发布');
+
+    const made = await call(server, 'task_publish', {
+      title: '改登录页',
+      goal: '登录按钮点了有反应',
+      repoPath: 'D:/仓库',
+      writeScope: ['src/login'],
+      steps: ['改 src/login/Button.tsx 的点击处理', '跑单测'],
+      verify: 'npx vitest run src/login',
+    });
+    expect(made.result?.isError).toBe(false);
+    const created = JSON.parse(made.result!.content[0]!.text) as { task: { id: string } };
+
+    const selfDone = await call(server, 'task_accept', { taskId: created.task.id });
+    expect(selfDone.result?.isError).toBe(true);
+    const selfText = selfDone.result!.content[0]!.text;
+    expect(selfText).toContain('自做打勾要在 note 写提交号或文件位置');
+    expect(selfText).toContain('例：提交 6b6c197');
+  });
+
   it('自己动手时不填 who 就按调用方身份填，给了 owner 就用 owner', async () => {
     const fake = bridge(() => ({
       action: 'startBySelf',
