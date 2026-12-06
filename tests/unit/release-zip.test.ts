@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -100,6 +100,24 @@ describe('更新包 zip', () => {
     const zip = await openZip(out);
     try {
       await expect(zip.extract(zip.entries[0]!, join(dir, 'x'))).rejects.toThrow();
+    } finally {
+      await zip.close();
+    }
+  });
+
+  it('crc32 对不上：报错，写了一半的文件删掉，盘上不留半成品', async () => {
+    const dir = work();
+    const { out } = await sampleZip(dir);
+    const bytes = readFileSync(out);
+    // 只把目录里记的 crc32 改坏：数据本身是好的，解出来大小对得上，单单校验值对不上。
+    const directoryOffset = bytes.readUInt32LE(bytes.length - 22 + 16);
+    bytes.writeUInt32LE(bytes.readUInt32LE(directoryOffset + 16) ^ 0xff, directoryOffset + 16);
+    writeFileSync(out, bytes);
+    const zip = await openZip(out);
+    try {
+      const target = join(dir, '半成品');
+      await expect(zip.extract(zip.entries[0]!, target)).rejects.toBeInstanceOf(ZipFormatError);
+      expect(existsSync(target)).toBe(false);
     } finally {
       await zip.close();
     }

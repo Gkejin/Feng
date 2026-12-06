@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { WriteStream } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { plainFs } from './plain-fs';
 import { Transform, type TransformCallback } from 'node:stream';
@@ -187,6 +188,25 @@ export async function openZip(path: string): Promise<ZipReader> {
   }
 }
 
+/**
+ * 出错后把写了一半的文件删掉，盘上不留半成品；目标本来就有的（不是自己建的）一下都不碰。
+ * 先销毁流、等句柄真正关掉再删，Windows 上句柄没放就删不掉。
+ */
+async function dropPartial(
+  target: string,
+  sink: WriteStream,
+  created: Promise<boolean>,
+): Promise<void> {
+  if (!(await created)) return;
+  if (!sink.destroyed) sink.destroy();
+  if (!sink.closed) await new Promise<void>((resolve) => sink.once('close', () => resolve()));
+  try {
+    await plainFs.promises.unlink(target);
+  } catch {
+    // 已经没了，没什么可删的。
+  }
+}
+
 async function extractEntry(
   handle: FileHandle,
   entry: ZipEntry,
@@ -217,24 +237,39 @@ async function extractEntry(
   });
   // wx：目标已经有东西（哪怕是链接）就报错，不顺着写出去。
   const sink = plainFs.createWriteStream(target, { flags: 'wx' });
-  if (entry.compressedSize === 0) {
-    if (entry.method !== 0 || entry.size !== 0) {
-      sink.destroy();
-      throw new ZipFormatError(`更新包里的文件是空的：${entry.name}`);
-    }
-    tap.end();
-    await pipeline(tap, sink);
-  } else {
-    const source = handle.createReadStream({
-      start: dataStart,
-      end: dataStart + entry.compressedSize - 1,
-      autoClose: false,
+  // 开成功说明 target 是自己刚建出来的，出错才删得；开失败说明目标本来就有东西，删不得。
+  let created = false;
+  const opened = new Promise<boolean>((resolve) => {
+    sink.once('open', () => {
+      created = true;
+      resolve(true);
     });
-    if (entry.method === 8) await pipeline(source, createInflateRaw(), tap, sink);
-    else await pipeline(source, tap, sink);
-  }
-  if (written !== entry.size || crc >>> 0 !== entry.crc32) {
-    throw new ZipFormatError(`更新包里的文件解出来对不上：${entry.name}`);
+    // 开到一半就关了（比如 EEXIST）：没有自己建的文件，动不得。
+    sink.once('close', () => resolve(created));
+  });
+  try {
+    if (entry.compressedSize === 0) {
+      if (entry.method !== 0 || entry.size !== 0) {
+        throw new ZipFormatError(`更新包里的文件是空的：${entry.name}`);
+      }
+      tap.end();
+      await pipeline(tap, sink);
+    } else {
+      const source = handle.createReadStream({
+        start: dataStart,
+        end: dataStart + entry.compressedSize - 1,
+        autoClose: false,
+      });
+      if (entry.method === 8) await pipeline(source, createInflateRaw(), tap, sink);
+      else await pipeline(source, tap, sink);
+    }
+    // 校验在写完之后：这时 target 已经写满了内容，对不上就得把它删掉，不然盘上留下一个装了坏数据的半成品。
+    if (written !== entry.size || crc >>> 0 !== entry.crc32) {
+      throw new ZipFormatError(`更新包里的文件解出来对不上：${entry.name}`);
+    }
+  } catch (error: unknown) {
+    await dropPartial(target, sink, opened);
+    throw error;
   }
   return { sha256: hash.digest('hex'), size: written };
 }
