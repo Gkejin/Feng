@@ -53,3 +53,33 @@ export function expireDeadlineOf(
   row: WorktreeExpireRow,
   taskMerge?: { readonly at?: number } | null,
 ): number | null;
+
+export interface StaleCopyRow {
+  readonly id?: string;
+  readonly taskId: string;
+  readonly branch: string;
+  readonly status?: string;
+  readonly mergedAt?: number | null;
+  readonly [key: string]: unknown;
+}
+export interface StaleCopyTask {
+  readonly id: string;
+  readonly status?: string;
+  readonly merge?: { readonly status?: string } | null;
+  readonly [key: string]: unknown;
+}
+export interface StaleCopyKeep {
+  readonly taskId: string;
+  readonly branch: string;
+}
+/** 启动对账挑出要清的旧副本：任务已通过/作废、分支没有主线之外的提交。 */
+export function planStaleCopyCleanup(
+  rows: readonly StaleCopyRow[],
+  tasks: readonly StaleCopyTask[],
+  extraCommitsOf: (row: StaleCopyRow) => boolean | Promise<boolean>,
+): Promise<{ readonly clean: readonly StaleCopyRow[]; readonly keep: readonly StaleCopyKeep[] }>;
+/** 旧副本对账提醒：清掉的数量 + 留着的任务号和分支名。 */
+export function formatStaleCopyNotice(
+  kept: readonly StaleCopyKeep[],
+  removedCount?: number,
+): string;

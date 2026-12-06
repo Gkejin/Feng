@@ -85,7 +85,28 @@ export function previewMerge(
   targetBranch: string,
   worktreeBranch: string,
 ): Promise<MergePreview>;
-export function workingTreeChanges(repoPath: string): Promise<readonly string[]>;
+export function workingTreeChanges(
+  repoPath: string,
+  paths?: readonly string[] | null,
+): Promise<readonly string[]>;
+/** 这次并回会动到的文件：主线...分支 三点差。 */
+export function filesChangedInBranch(
+  repoPath: string,
+  targetBranch: string,
+  branch: string,
+): Promise<readonly string[]>;
+/** 会挡住并回的未提交改动：只看主线...分支列出的路径在主仓里脏没脏。 */
+export function mergeBlockingChanges(
+  repoPath: string,
+  targetBranch: string,
+  branch: string,
+): Promise<readonly string[]>;
+/** 分支里有没有主线之外的提交；命令失败按“有”算。 */
+export function branchExtraCommits(
+  repoPath: string,
+  mainBranch: string,
+  branch: string,
+): Promise<boolean>;
 export function diffChanges(
   repoPath: string,
   targetBranch: string,

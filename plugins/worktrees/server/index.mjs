@@ -1,6 +1,7 @@
 import { basename, dirname, join } from 'node:path';
 import {
   addWorktree,
+  branchExtraCommits,
   configureGitDeps,
   currentBranch,
   diffChanges,
@@ -146,6 +147,77 @@ export function expireDeadlineOf(row, taskMerge) {
     return taskMerge['at'] + DAY_MS;
   }
   return Number.isFinite(row.createdAt) ? row.createdAt + DAY_MS : null;
+}
+
+/** 任务已通过或已作废的几种写法：英文状态键和界面叫法都认。 */
+const FINISHED_TASK_STATUSES = new Set([
+  'accepted',
+  'cancelled',
+  '已完成',
+  '已取消',
+  '通过',
+  '作废',
+]);
+
+/**
+ * 启动对账挑出要清的旧副本：任务已通过或已作废、还登记着副本、且分支没有主线之外的提交。
+ * 已并回的交给 expireMergedWorktrees 按撤回窗口处理，这里不碰，免得刚合并就被清掉。
+ * extraCommitsOf(row) 返回分支相对主线有没有新提交；抛错按“有”算，保守不清。
+ */
+export async function planStaleCopyCleanup(rows, tasks, extraCommitsOf) {
+  const clean = [];
+  const keep = [];
+  if (!Array.isArray(rows) || !Array.isArray(tasks)) {
+    return { clean, keep };
+  }
+  const taskById = new Map();
+  for (const task of tasks) {
+    if (isRecord(task) && typeof task['id'] === 'string') {
+      taskById.set(task['id'], task);
+    }
+  }
+  for (const row of rows) {
+    if (!isRecord(row)) {
+      continue;
+    }
+    const task = taskById.get(row.taskId);
+    if (task === undefined || !FINISHED_TASK_STATUSES.has(task['status'])) {
+      continue;
+    }
+    const taskMerge = isRecord(task['merge']) ? task['merge'] : null;
+    const merged =
+      row.status === 'merged' ||
+      Number.isFinite(row.mergedAt) ||
+      (taskMerge !== null && taskMerge['status'] === 'merged');
+    if (merged) {
+      continue;
+    }
+    let hasExtra;
+    try {
+      hasExtra = await extraCommitsOf(row);
+    } catch {
+      hasExtra = true;
+    }
+    if (hasExtra) {
+      keep.push({ taskId: row.taskId, branch: row.branch });
+    } else {
+      clean.push(row);
+    }
+  }
+  return { clean, keep };
+}
+
+/** 旧副本对账提醒：清掉的数量 + 留着的任务号和分支名。 */
+export function formatStaleCopyNotice(kept, removedCount = 0) {
+  const parts = [];
+  if (removedCount > 0) {
+    parts.push(`已清掉 ${removedCount} 个已通过或作废且分支没有主线之外提交的旧副本`);
+  }
+  if (kept.length > 0) {
+    const list = kept.map((item) => `${item.taskId}（${item.branch}）`).join('、');
+    parts.push(`以下旧副本分支里还有主线之外的提交，没清，请决定怎么处理：${list}`);
+  }
+  return parts.join('；');
 }
 
 function mergeNotice(fileCount, deadline) {
@@ -1189,6 +1261,77 @@ export default async function apply(ctx, resources) {
     return { removed, errors };
   };
 
+  /**
+   * 启动对账顺带清旧副本：任务已通过或已作废、还登记着副本，但分支里没有主线之外的
+   * 提交（成员在主仓里提交、副本没用过）就清目录和分支；有提交的不清，发提醒列任务号和分支名。
+   * 已并回的副本由 expireMergedWorktrees 按撤回窗口处理，这里跳过。
+   */
+  const reconcileStaleTaskCopies = async () => {
+    const result = { removed: [], kept: [], errors: [], notice: '' };
+    let rows;
+    try {
+      rows = store.list();
+    } catch (error) {
+      result.notice = `旧副本对账跳过：工作副本表读不出来（${messageOf(error)}）`;
+      return result;
+    }
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return result;
+    }
+    let tasks;
+    try {
+      const reflect = ctx['reflect'];
+      const center =
+        isRecord(reflect) && typeof reflect['get'] === 'function'
+          ? reflect['get'](TASK_CENTER_SERVICE)
+          : ctx[TASK_CENTER_SERVICE];
+      const view =
+        isRecord(center) && typeof center['view'] === 'function' ? center['view']() : null;
+      tasks = Array.isArray(view?.tasks) ? view.tasks : [];
+    } catch {
+      tasks = [];
+    }
+    if (tasks.length === 0) {
+      return result;
+    }
+    const extraCommitsOf = async (row) => {
+      const mainBranch = await currentBranch(row.repoPath);
+      return branchExtraCommits(row.repoPath, mainBranch, row.branch);
+    };
+    const plan = await planStaleCopyCleanup(rows, tasks, extraCommitsOf);
+    for (const row of plan.clean) {
+      const directory = taskDirectory(row.taskId);
+      try {
+        const cleanup = await removeWorktree({
+          repoPath: row.repoPath,
+          worktreePath: row.worktreePath,
+          fsPath: join(resources.dataDir, '工作副本', directory),
+          branch: row.branch,
+        });
+        if (cleanup.errors.length > 0) {
+          for (const error of cleanup.errors) {
+            result.errors.push(`${directory} 旧副本清理失败，下次再试：${formatErrors([error])}`);
+          }
+          continue;
+        }
+        store.markUndoByWorktree(row.id, {
+          state: 'stale',
+          reason: '任务已通过或作废，副本分支没有主线之外的提交，启动时自动清理',
+        });
+        store.remove(row.id);
+        result.removed.push(directory);
+        audit(row.taskId, `worktree-stale-${row.id}`, 'worktree_expired', {
+          reason: 'task-finished-without-extra-commits',
+        });
+      } catch (error) {
+        result.errors.push(`${directory} 旧副本清理失败，下次再试：${messageOf(error)}`);
+      }
+    }
+    result.kept = plan.keep;
+    result.notice = formatStaleCopyNotice(plan.keep, result.removed.length);
+    return result;
+  };
+
   const removeRecord = async (payload) => {
     const row = findRecord(payload);
     if (row === null) {
@@ -1825,16 +1968,22 @@ export default async function apply(ctx, resources) {
 
   // 启动时先清过了撤销期的 merged 副本：删成功的登记和目录都没了，剩下的登记照旧由对账保留。
   await expireMergedWorktrees();
-  // 再对账：库里已无登记的副本目录清掉（应用自己产生的临时副本，永久删除）。
+  // 再清任务已通过或作废、分支没有主线之外提交的旧副本；有提交的留着并发提醒。
+  const staleReconcile = await reconcileStaleTaskCopies();
+  // 最后对账：库里已无登记的副本目录清掉（应用自己产生的临时副本，永久删除）。
   const startupReconcile = await reconcileWorktreeDirectories();
-  const startupNotice =
+  const notices = [
+    staleReconcile.notice,
     startupReconcile.notice !== ''
       ? startupReconcile.notice
       : startupReconcile.removed.length > 0
         ? `已清掉 ${startupReconcile.removed.length} 个库里已无登记的工作副本目录`
-        : '';
-  if (startupNotice !== '' || startupReconcile.errors.length > 0) {
-    emitState('reconcile', startupReconcile.errors, null, null, startupNotice);
+        : '',
+  ].filter((text) => text !== '');
+  const startupNotice = notices.join('；');
+  const startupErrors = [...staleReconcile.errors, ...startupReconcile.errors];
+  if (startupNotice !== '' || startupErrors.length > 0) {
+    emitState('reconcile', startupErrors, null, null, startupNotice);
   }
 
   // 每小时查一次过了撤销期的 merged 副本；定时器在插件卸载时一起释放。

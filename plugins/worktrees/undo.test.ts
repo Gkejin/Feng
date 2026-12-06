@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { lineDiffCounts, toUndoItem } from './undo.mjs';
 import { configureGitDeps, mergeWorktree, previewMerge, runGitWithStatus } from './git.mjs';
 import { configurePathDeps } from './paths.mjs';
-import { expireDeadlineOf } from './server/index.mjs';
+import { expireDeadlineOf, formatStaleCopyNotice, planStaleCopyCleanup } from './server/index.mjs';
 
 const base = {
   id: 'undo-1',
@@ -139,16 +139,43 @@ describe('合并前预演与拒绝条件', () => {
     expect(calls.some((call) => call.includes('merge'))).toBe(false);
   });
 
-  it('主仓有未提交改动时拒绝合并', async () => {
+  it('要并回的文件在主仓有未提交改动时拒绝合并', async () => {
     const { calls } = setupGit((args) => {
       if (args.includes('symbolic-ref')) return { code: 0, stdout: 'main\n', stderr: '' };
-      if (args.includes('status')) return { code: 0, stdout: ' M dirty.ts\n', stderr: '' };
+      // 主线...分支 列出这次要动的文件
+      if (args.includes('diff')) return { code: 0, stdout: 'touched.ts\n', stderr: '' };
+      if (args.includes('status')) return { code: 0, stdout: ' M touched.ts\n', stderr: '' };
       return { code: 0, stdout: '', stderr: '' };
     });
     await expect(
       mergeWorktree({ repoPath: '/repo', targetBranch: 'main', branch: 'pa/task-1', taskId: 't1' }),
     ).rejects.toThrow(/没存进版本记录/);
     expect(calls.some((call) => call.includes('merge'))).toBe(false);
+  });
+
+  it('别的文件脏、要动的文件干净时照常合并', async () => {
+    const { calls } = setupGit((args) => {
+      if (args.includes('symbolic-ref')) return { code: 0, stdout: 'main\n', stderr: '' };
+      if (args.includes('diff')) return { code: 0, stdout: 'touched.ts\n', stderr: '' };
+      // status 带了路径过滤（-- touched.ts），只回这些路径的状态：干净
+      if (args.includes('status')) return { code: 0, stdout: '', stderr: '' };
+      if (args.includes('rev-parse')) return { code: 0, stdout: 'head-1\n', stderr: '' };
+      if (args.includes('merge')) return { code: 0, stdout: '', stderr: '' };
+      return { code: 0, stdout: '', stderr: '' };
+    });
+    const result = await mergeWorktree({
+      repoPath: '/repo',
+      targetBranch: 'main',
+      branch: 'pa/task-1',
+      taskId: 't1',
+    });
+    // 真合并命令跑到了
+    expect(calls.some((call) => call.includes('merge'))).toBe(true);
+    expect(result.preMergeHead).toBe('head-1');
+    // status 被路径过滤限制在要动的文件上，不按整仓判脏
+    const statusCall = calls.find((call) => call.includes('status'));
+    expect(statusCall).toContain('--');
+    expect(statusCall).toContain('touched.ts');
   });
 
   it('主仓当前分支不是派活分支时拒绝合并', async () => {
@@ -200,5 +227,44 @@ describe('合并后 24 小时自动清理', () => {
 
   it('都没有时用登记时间', () => {
     expect(expireDeadlineOf({ mergedAt: null, createdAt: 300 }, null)).toBe(300 + DAY_MS);
+  });
+});
+
+describe('启动时清理旧副本', () => {
+  const tasks = [
+    { id: 'center-t425', status: 'accepted' },
+    { id: 'center-t500', status: 'cancelled' },
+    { id: 'center-t600', status: 'claimed' },
+    { id: 'center-t700', status: 'accepted', merge: { status: 'merged' } },
+  ];
+  const rows = [
+    { id: 'w1', taskId: 'center-t425', branch: 'pa/center-t425', status: 'active' },
+    { id: 'w2', taskId: 'center-t500', branch: 'pa/center-t500', status: 'active' },
+    { id: 'w3', taskId: 'center-t600', branch: 'pa/center-t600', status: 'active' },
+    { id: 'w4', taskId: 'center-t700', branch: 'pa/center-t700', status: 'active' },
+  ];
+
+  it('已通过或作废且分支没有新提交的旧副本启动时被清', async () => {
+    const plan = await planStaleCopyCleanup(rows, tasks, () => false);
+    expect(plan.clean.map((row) => row.taskId)).toEqual(['center-t425', 'center-t500']);
+    expect(plan.keep).toEqual([]);
+  });
+
+  it('有新提交的留着并提醒，未完成和已并回的不动', async () => {
+    const plan = await planStaleCopyCleanup(rows, tasks, (row) => row.taskId === 'center-t425');
+    expect(plan.clean.map((row) => row.taskId)).toEqual(['center-t500']);
+    expect(plan.keep).toEqual([{ taskId: 'center-t425', branch: 'pa/center-t425' }]);
+    const notice = formatStaleCopyNotice(plan.keep, plan.clean.length);
+    expect(notice).toContain('center-t425');
+    expect(notice).toContain('pa/center-t425');
+    expect(notice).toContain('已清掉 1 个');
+  });
+
+  it('分支提交查不出来时保守不清，列为留着', async () => {
+    const plan = await planStaleCopyCleanup(rows, tasks, () => {
+      throw new Error('git 查不出来');
+    });
+    expect(plan.clean).toEqual([]);
+    expect(plan.keep.map((item) => item.taskId)).toEqual(['center-t425', 'center-t500']);
   });
 });

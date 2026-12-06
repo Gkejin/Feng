@@ -392,13 +392,54 @@ export async function previewMerge(repoPath, targetBranch, worktreeBranch, optio
   throw gitError(fullArgs, result.code, result.stderr);
 }
 
-/** 主仓库工作区未提交文件； porcelain 的每一行就是一个条目。 */
-export async function workingTreeChanges(repoPath) {
-  const output = await runGit(['status', '--porcelain'], { cwd: repoPath });
+/** 主仓库工作区未提交文件； porcelain 的每一行就是一个条目。给了 paths 就只查这些路径。 */
+export async function workingTreeChanges(repoPath, paths = null) {
+  const args = ['status', '--porcelain'];
+  if (Array.isArray(paths) && paths.length > 0) {
+    args.push('--', ...paths);
+  }
+  const output = await runGit(args, { cwd: repoPath });
   return output
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line !== '');
+}
+
+/** 这次并回会动到的文件：主线...分支 三点差，正好是分支相对主线改过的路径。 */
+export async function filesChangedInBranch(repoPath, targetBranch, branch) {
+  const output = await runGit(['diff', '--name-only', `${targetBranch}...${branch}`], {
+    cwd: repoPath,
+  });
+  return output
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+}
+
+/**
+ * 会挡住这次并回的未提交改动：只看主线...分支列出的那几个文件在主仓里脏没脏。
+ * 主仓别处常年有别的活留下的改动（docs/代码结构/ 等），按整个仓库判就一件都合不进去。
+ */
+export async function mergeBlockingChanges(repoPath, targetBranch, branch) {
+  const files = await filesChangedInBranch(repoPath, targetBranch, branch);
+  if (files.length === 0) {
+    return [];
+  }
+  return workingTreeChanges(repoPath, files);
+}
+
+/**
+ * 分支里有没有主线之外的提交：git rev-list 主线..分支 有输出就算有。
+ * 命令失败按“有”算（保守不清），调用方据此保留旧副本并提醒。
+ */
+export async function branchExtraCommits(repoPath, mainBranch, branch) {
+  const result = await runGitWithStatus(['rev-list', `${mainBranch}..${branch}`], {
+    cwd: repoPath,
+  });
+  if (result.code !== 0) {
+    return true;
+  }
+  return result.stdout.trim() !== '';
 }
 
 /** 改动对比：文件清单和逐文件增删行数，交主脑看，不改工作区。 */
@@ -424,14 +465,14 @@ export async function mergeWorktree(options) {
       `主仓库当前分支是 ${activeBranch}，不是原项目要并回的分支 ${targetBranch}，这次不并回`,
     );
   }
-  const changes = await workingTreeChanges(repoPath);
-  if (changes.length > 0) {
-    const firstTen = changes
+  const blocking = await mergeBlockingChanges(repoPath, targetBranch, branch);
+  if (blocking.length > 0) {
+    const firstTen = blocking
       .slice(0, 10)
       .map((line) => `  ${line}`)
       .join('\n');
     throw new Error(
-      `原项目里还有没存进版本记录的改动，这次不并回；这些文件（前 10 个）：\n${firstTen}`,
+      `原项目里要并回的文件还有没存进版本记录的改动，这次不并回；这些文件（前 10 个）：\n${firstTen}`,
     );
   }
   const preMergeHead = await gitHead(repoPath);
