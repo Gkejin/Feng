@@ -171,26 +171,32 @@
       const cur = asks.get(String(job.id));
       if (!cur || cur.tabId !== tabId) return;
       // 页面还在加载时 sendMessage 会丢，先查标签页状态，complete 了才投递。
-      let tab;
-      try {
-        chrome.tabs.get(tabId, function (found) {
-          tab = found;
-        });
-      } catch (e) {
-        tab = null;
-      }
-      if (chrome.runtime.lastError || !tab || tab.status !== 'complete') {
+      // chrome.tabs.get 是异步回调：状态判断只能写在回调里，在回调外面读 tab
+      // 和 lastError 拿到的永远是空值，会让每次投递都判成没加载完。
+      const notLoaded = function () {
         if (Date.now() < deadline) setTimeout(attempt, 500);
         else postError(job.id, 'no-page:not-loaded');
-        return;
+      };
+      const onTab = function (tab) {
+        // lastError 只在回调内有效，出了回调就被清掉，必须在这里判。
+        if (chrome.runtime.lastError || !tab || tab.status !== 'complete') {
+          notLoaded();
+          return;
+        }
+        tryDeliver(tabId, job, deadline, function (ok) {
+          const now = asks.get(String(job.id));
+          if (!now || now.tabId !== tabId) return;
+          if (ok) return;
+          if (Date.now() < deadline) setTimeout(attempt, 500);
+          else postError(job.id, 'no-page:content-not-ready');
+        });
+      };
+      try {
+        chrome.tabs.get(tabId, onTab);
+      } catch (e) {
+        // 标签页已经不在时 get 会抛，按没就绪处理，等下一轮。
+        notLoaded();
       }
-      tryDeliver(tabId, job, deadline, function (ok) {
-        const now = asks.get(String(job.id));
-        if (!now || now.tabId !== tabId) return;
-        if (ok) return;
-        if (Date.now() < deadline) setTimeout(attempt, 500);
-        else postError(job.id, 'no-page:content-not-ready');
-      });
     })();
   }
 
