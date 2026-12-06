@@ -36,17 +36,22 @@ export function createDisabledPluginSync(options: DisabledPluginSyncOptions) {
     const owns = options.owns ?? (() => true);
     const added = next.filter((id) => !current.includes(id) && owns(id));
     const removed = current.filter((id) => !next.includes(id) && owns(id));
-    current = next;
-    options.loader.setDisabledPluginIds(next);
     const manifests = options.manifests();
     const titleOf = (pluginId: string): string =>
       manifests.find((manifest) => manifest.id === pluginId)?.title ?? pluginId;
+
+    // 装载路径按停用清单跳过插件，要移出清单的那几个得先从这里放出来才装得回去。
+    // 装卸成没成下面逐个核对：没成的退回旧状态，下次同步拿同一份清单还会再试一次。
+    options.loader.setDisabledPluginIds(next);
+    const applied = new Set<string>(next);
 
     for (const pluginId of added) {
       try {
         await options.loader.unload(pluginId, '停用清单变更');
         options.onStateChanged();
       } catch (error: unknown) {
+        // 还在跑：不能当成已停用，留在旧状态。
+        applied.delete(pluginId);
         const failure = toCommandFailure(error);
         options.onFailure({
           pluginId,
@@ -61,6 +66,8 @@ export function createDisabledPluginSync(options: DisabledPluginSyncOptions) {
       try {
         const loaded = await options.loader.load(manifests, pluginId);
         if (loaded === null) {
+          // 没装上：仍算停用，下次同步再试。
+          applied.add(pluginId);
           options.onFailure({
             pluginId,
             action: 'load',
@@ -71,6 +78,8 @@ export function createDisabledPluginSync(options: DisabledPluginSyncOptions) {
         }
         options.onStateChanged();
       } catch (error: unknown) {
+        // 没装上：仍算停用，下次同步再试。
+        applied.add(pluginId);
         const failure = toCommandFailure(error);
         options.onFailure({
           pluginId,
@@ -80,5 +89,8 @@ export function createDisabledPluginSync(options: DisabledPluginSyncOptions) {
         });
       }
     }
+
+    current = [...applied];
+    options.loader.setDisabledPluginIds(current);
   };
 }
