@@ -224,4 +224,104 @@ describe('任务中心：外部超时看门狗该在什么时候唤醒', () => {
     expect(heartbeat(center, executor, { taskId: id }, NOW).error).toBe('');
     expect(nextWatchDeadline(view, NOW)).toBe(NOW + REAL_ACTIVITY_LOST_MS);
   });
+
+  it('只报平安、不带 doing：5 分钟没有真动静照样判失联', () => {
+    const center = createCenter();
+    const id = claimedAt(center);
+    // 每 30 秒报一次平安，一直报到 4 分钟：进程在，但一件真事也没干。
+    for (let at = NOW; at <= NOW + 4 * MINUTE; at += 30_000) {
+      expect(heartbeat(center, executor, { taskId: id }, at).error).toBe('');
+    }
+    expect(nextWatchDeadline(center, NOW + 4 * MINUTE)).toBe(NOW + REAL_ACTIVITY_LOST_MS);
+    expect(sweep(center, NOW + REAL_ACTIVITY_LOST_MS).changed).toEqual([]);
+    const killed = sweep(center, NOW + REAL_ACTIVITY_LOST_MS + 1);
+    expect(killed.changed).toEqual([id]);
+    expect(killed.events[0]?.text).toContain('没有真动静');
+    expect(center.tasks.get(id)?.status).toBe('lost');
+  });
+
+  it('带 15 分钟 doing 的慢命令：第 8 分钟不按 5 分钟误杀，第 16 分钟判失联', () => {
+    const center = createCenter();
+    const id = claimedAt(center);
+    // 命令一开始就声明这一步要等 15 分钟（等 Gemini 深度研究这类）；跑长命令时心跳报不上来，
+    // 最后一条停在 1 分钟——按 5 分钟那条早就该误杀了，声明期内不算失联。
+    expect(
+      heartbeat(
+        center,
+        executor,
+        {
+          taskId: id,
+          doing: 'bash 等 Gemini 深度研究',
+          doingSince: NOW,
+          doingTimeoutMs: 15 * MINUTE,
+        },
+        NOW,
+      ).error,
+    ).toBe('');
+    expect(
+      heartbeat(center, executor, { taskId: id, doing: 'bash 等 Gemini 深度研究' }, NOW + MINUTE)
+        .error,
+    ).toBe('');
+
+    expect(nextWatchDeadline(center, NOW + 8 * MINUTE)).toBe(NOW + 15 * MINUTE);
+    expect(sweep(center, NOW + 8 * MINUTE).changed).toEqual([]);
+    expect(center.tasks.get(id)?.status).toBe('claimed');
+    expect(center.tasks.get(id)?.claim?.['hung']).toBeUndefined();
+
+    // 16 分钟：超过它自己声明的 15 分钟，当场判失联，不再往后等。
+    const late = sweep(center, NOW + 16 * MINUTE);
+    expect(late.changed).toEqual([id]);
+    expect(late.events[0]?.text).toBe(
+      '15 分钟没有进展（正在 bash 等 Gemini 深度研究），标失联、放开文件',
+    );
+    expect(center.tasks.get(id)?.status).toBe('lost');
+  });
+
+  it('声明的时限最多认 30 分钟：报 1 小时也按 30 分钟判', () => {
+    const center = createCenter();
+    const id = claimedAt(center);
+    expect(
+      heartbeat(
+        center,
+        executor,
+        { taskId: id, doing: '跑长命令', doingSince: NOW, doingTimeoutMs: 60 * MINUTE },
+        NOW,
+      ).error,
+    ).toBe('');
+    expect(nextWatchDeadline(center, NOW + 2 * MINUTE)).toBe(NOW + 30 * MINUTE);
+    expect(sweep(center, NOW + 30 * MINUTE).changed).toEqual([]);
+    const killed = sweep(center, NOW + 30 * MINUTE + 1);
+    expect(killed.changed).toEqual([id]);
+    expect(killed.events[0]?.text).toBe('30 分钟没有进展（正在 跑长命令），标失联、放开文件');
+  });
+
+  it('工具跑完报空 doing：长命令的窗口当场收掉，真动静刷到跑完那一刻', () => {
+    const center = createCenter();
+    const id = claimedAt(center);
+    expect(
+      heartbeat(
+        center,
+        executor,
+        { taskId: id, doing: 'bash 跑 20 分钟', doingSince: NOW, doingTimeoutMs: 20 * MINUTE },
+        NOW,
+      ).error,
+    ).toBe('');
+    // 工具跑完：doing 报空 + activity，窗口收掉，真动静从这一刻重新算。
+    expect(
+      heartbeat(center, executor, { taskId: id, doing: '', activity: true }, NOW + 2 * MINUTE)
+        .error,
+    ).toBe('');
+    expect(center.tasks.get(id)?.claim?.['doing']).toBeUndefined();
+    expect(center.tasks.get(id)?.claim?.['doingTimeoutMs']).toBeUndefined();
+    expect(center.tasks.get(id)?.claim?.lastRealAt).toBe(NOW + 2 * MINUTE);
+    expect(nextWatchDeadline(center, NOW + 2 * MINUTE)).toBe(
+      NOW + 2 * MINUTE + REAL_ACTIVITY_LOST_MS,
+    );
+    // 之后只报平安、不再刷真动静：5 分钟一到照样判失联，不再等那 20 分钟。
+    for (let at = NOW + 2 * MINUTE; at <= NOW + 7 * MINUTE; at += 30_000) {
+      expect(heartbeat(center, executor, { taskId: id, doing: '' }, at).error).toBe('');
+    }
+    expect(sweep(center, NOW + 7 * MINUTE).changed).toEqual([]);
+    expect(sweep(center, NOW + 7 * MINUTE + 1).changed).toEqual([id]);
+  });
 });

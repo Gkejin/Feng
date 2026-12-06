@@ -326,10 +326,11 @@ const WAITING_DOING = '等模型回话';
 const REASONING_DOING = '模型在想';
 /** 收到正文或工具调用增量：模型正在写回复。 */
 const WRITING_DOING = '在写回复';
-/** 没在跑工具、也没有新流事件时 doing 写这个。 */
-const THINKING_DOING = '在想下一步';
-
-/** 工具参数里的超时换成毫秒：timeout 按秒算，timeoutMs 按毫秒算；run_code 用整段程序时限。 */
+/**
+ * 工具参数里的超时换成毫秒：timeout 按秒算，timeoutMs 按毫秒算。
+ * run_code 用整段程序时限；程序里写了更长的子调用时限（等 Gemini 深度研究这类长命令）就按更长的报，
+ * 不然整段程序按默认 10 分钟报上去，命令还在正常跑就被看门狗判失联。
+ */
 function doingTimeoutMsOf(toolName: string, args: unknown): number | undefined {
   if (isRecord(args)) {
     const seconds = args['timeout'];
@@ -339,7 +340,22 @@ function doingTimeoutMsOf(toolName: string, args: unknown): number | undefined {
     const millis = args['timeoutMs'];
     if (typeof millis === 'number' && Number.isFinite(millis) && millis > 0) return millis;
   }
-  return toolName === RUN_CODE_TOOL_NAME ? DEFAULT_TOTAL_TIMEOUT_MS : undefined;
+  if (toolName !== RUN_CODE_TOOL_NAME) return undefined;
+  return Math.max(DEFAULT_TOTAL_TIMEOUT_MS, longestSubcallTimeoutMsOf(args));
+}
+
+/** 程序正文里声明的最长时限：`timeout: 1800`（秒）和 `timeoutMs: 900000`（毫秒）都认，取最大的那个。 */
+function longestSubcallTimeoutMsOf(args: unknown): number {
+  const code = isRecord(args) ? args['code'] : undefined;
+  if (typeof code !== 'string' || code === '') return 0;
+  let longest = 0;
+  for (const match of code.matchAll(/\btimeout(Ms)?\s*:\s*(\d+(?:\.\d+)?)/g)) {
+    const value = Number(match[2]);
+    if (!Number.isFinite(value) || value <= 0) continue;
+    const millis = match[1] === undefined ? value * 1000 : value;
+    if (millis > longest) longest = millis;
+  }
+  return longest;
 }
 
 /** doing：工具名加参数前 60 字；参数压成一行 JSON，非对象就直接用原文。 */
@@ -1048,8 +1064,11 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     }
     doingState.timeoutMs = timeoutMs;
   };
-  /** 报一次平安：sendTaskCommand 自己记回执；桥抛错在这里记一行，绝不影响干活、退出。 */
-  const sendHeartbeat = async (): Promise<void> => {
+  /**
+   * 报一次平安：sendTaskCommand 自己记回执；桥抛错在这里记一行，绝不影响干活、退出。
+   * activity 为真时顺带刷真动静：工具跑完这种真干过活的时刻，光报平安不算进展。
+   */
+  const sendHeartbeat = async (activity = false): Promise<void> => {
     if (taskBridge === undefined || taskId === undefined) return;
     try {
       const sent = await sendTaskCommand('heartbeat', 'dispatcher', {
@@ -1057,6 +1076,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
         doing: doingState.text,
         doingSince: doingState.since,
         ...(doingState.timeoutMs !== undefined ? { doingTimeoutMs: doingState.timeoutMs } : {}),
+        ...(activity ? { activity: true } : {}),
       });
       // 心跳被风应用拒了：只停心跳计时器，交回、卡住、放回别的动作照发。
       if (isTaskActionRefused(sent)) stopHeartbeat();
@@ -1425,7 +1445,10 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
         doingTimeoutMsOf(event.toolName, event.args),
       );
     } else if (event.type === 'tool_execution_end') {
-      updateDoing(THINKING_DOING);
+      // 工具跑完了：长命令的窗口当场收掉（报空 doing），并立刻刷一次真动静——
+      // 等外部命令不算进展，跑完才算，别让上一条命令声明的十几分钟继续挂着。
+      updateDoing('');
+      void sendHeartbeat(true);
     }
     const message =
       event.type === 'message_end' ? (event as { message?: AgentMessage }).message : undefined;

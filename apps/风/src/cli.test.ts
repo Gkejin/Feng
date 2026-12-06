@@ -1438,6 +1438,11 @@ function fakeTaskBridge(reply: { ok: boolean; error: string } = { ok: true, erro
   };
 }
 
+/** 桥收到的任务动作，去掉工具跑完立刻发的那条平安：那不是任务动作。 */
+function taskActionsOf(bridge: { calls: TaskCommand[] }): string[] {
+  return bridge.calls.map((call) => call.payload.action).filter((action) => action !== 'heartbeat');
+}
+
 /** 假的 process：记下注册的关停监听，测试里 emit 一下就当系统发了信号。 */
 function fakeSignalSource(): {
   source: SignalSource;
@@ -1907,8 +1912,9 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
-    const submit = bridge.calls[1];
+    // 工具跑完会立刻报一条平安（刷真动静），任务动作只算开工和交回这两条。
+    expect(taskActionsOf(bridge)).toEqual(['startBySelf', 'submit']);
+    const submit = bridge.calls.find((call) => call.payload.action === 'submit');
     expect(submit?.payload.input).toMatchObject({
       taskId: 't12',
       // 提交号和分支照样带上：本会话写的文件和落在哪个提交上由验收去对。
@@ -1990,8 +1996,9 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
-    expect(bridge.calls[1]?.payload.input).toMatchObject({
+    expect(taskActionsOf(bridge)).toEqual(['startBySelf', 'submit']);
+    const submit = bridge.calls.find((call) => call.payload.action === 'submit');
+    expect(submit?.payload.input).toMatchObject({
       taskId: 't12',
       commit: 'abc1234',
       branch: 'feat/交回带提交号',
@@ -2035,8 +2042,8 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
-    const submit = bridge.calls[1];
+    expect(taskActionsOf(bridge)).toEqual(['startBySelf', 'submit']);
+    const submit = bridge.calls.find((call) => call.payload.action === 'submit');
     expect(submit?.payload.input).toMatchObject({ taskId: 't12', changedFiles: ['src/a.ts'] });
     expect(submit?.payload.input).not.toHaveProperty('commit');
     expect(submit?.payload.input).not.toHaveProperty('branch');
@@ -2256,8 +2263,10 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(1);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
-    expect(bridge.calls[1]?.payload.input).toMatchObject({ taskId: 't12' });
+    expect(taskActionsOf(bridge)).toEqual(['startBySelf', 'requeue']);
+    expect(
+      bridge.calls.find((call) => call.payload.action === 'requeue')?.payload.input,
+    ).toMatchObject({ taskId: 't12' });
   });
 
   it('跑到一半被掐放回队里，原因「会话中断」', async () => {
@@ -2938,14 +2947,78 @@ describe('命令行挂任务中心', () => {
 
     releaseRun({ ok: true });
     await waitFor(() => turns >= 2);
-    ticker.tick();
+    // 工具一跑完立刻报一条：doing 报空（长命令的窗口当场收掉），并刷一次真动静。
     await waitFor(
       () => bridge.calls.filter((call) => call.payload.action === 'heartbeat').length >= 2,
     );
-    const after = bridge.calls.filter((call) => call.payload.action === 'heartbeat')[1];
+    const afterTool = bridge.calls.filter((call) => call.payload.action === 'heartbeat')[1];
+    expect(afterTool?.payload.input.doing).toBe('');
+    expect(afterTool?.payload.input).toMatchObject({ activity: true });
+    expect(afterTool?.payload.input).not.toHaveProperty('doingTimeoutMs');
+    ticker.tick();
+    await waitFor(
+      () => bridge.calls.filter((call) => call.payload.action === 'heartbeat').length >= 3,
+    );
+    const after = bridge.calls.filter((call) => call.payload.action === 'heartbeat')[2];
     expect(after?.payload.input.doing).toBe('等模型回话');
     expect(after?.payload.input).not.toHaveProperty('doingTimeoutMs');
+    expect(after?.payload.input).not.toHaveProperty('activity');
     releaseSecond?.(replyOf('状态：做完'));
+    await running;
+  });
+
+  it('run_code 里写了更长的子调用时限时按它报，不按默认 10 分钟', async () => {
+    const bridge = fakeTaskBridge();
+    const ticker = manualTicker();
+    let releaseRun: (result: PtcRunResult) => void = () => undefined;
+    const runGate = new Promise<PtcRunResult>((resolve) => {
+      releaseRun = resolve;
+    });
+    const ptcRuntime: PtcRuntime = { run: () => runGate };
+    let turns = 0;
+    const streamFn: StreamFn = () => {
+      turns += 1;
+      if (turns === 1) {
+        return streamOf(
+          message({
+            stopReason: 'toolUse',
+            content: [
+              {
+                type: 'toolCall',
+                id: 'tc-1',
+                name: RUN_CODE_TOOL_NAME,
+                arguments: {
+                  code: 'await bash({ command: "gemini -p 深度研究", timeout: 1700 })',
+                  description: '等深度研究',
+                },
+              },
+            ] as AssistantMessage['content'],
+          }),
+        );
+      }
+      return streamOf(replyOf('状态：做完'));
+    };
+    const lines: string[] = [];
+    const running = runCli(
+      { task: '等研究', taskId: 't12', mode: 'ptc' },
+      {
+        settings,
+        streamFn,
+        sessionsDir: tempSessionsDir(),
+        log: (line) => lines.push(line),
+        taskBridge: bridge,
+        ptcRuntime,
+        setIntervalFn: ticker.setIntervalFn,
+        clearIntervalFn: ticker.clearIntervalFn,
+      },
+    );
+    await waitFor(() => lines.some((line) => line.includes('"type":"tool_execution_start"')));
+    ticker.tick();
+    await waitFor(() => bridge.calls.some((call) => call.payload.action === 'heartbeat'));
+    const during = bridge.calls.find((call) => call.payload.action === 'heartbeat');
+    // 程序里声明的 1700 秒比整段程序的默认 10 分钟长：按长的报，命令还在正常跑就别被判失联。
+    expect(during?.payload.input.doingTimeoutMs).toBe(1700 * 1000);
+    releaseRun({ ok: true });
     await running;
   });
 

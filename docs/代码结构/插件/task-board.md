@@ -73,7 +73,7 @@
 | `requeue(center, actor, input, now)` | 函数 | 派活把进行中的放回队里，不算谁失败：会话不在了（应用重启过、会话被关）、接着做没接上。退回次数照留，下一个领到的人从任务卡里看得到上次没过的原因。 |
 | `release(center, actor, input, now)` | 函数 | 接着派：清掉「停下」留在件上的停住记号，重新照常排队等派。只给界面用户：停下是用户在右栏点的，放行也由用户点；调度和派活不从这里放行。 |
 | `renew(center, actor, input, now)` | 函数 |  |
-| `heartbeat(center, actor, input, now)` | 函数 | 报平安：会话里的计时器每 30 秒叫一次，顺手续租；doing / doingSince / doingTimeoutMs 把「活着但没进展」和「卡死」分开，pid 给派活核进程还在不在。之前标的疑似卡死在这里清掉，下一段还能再标。只刷心跳和租期，不刷真动静（lastRealAt）：一直报平安也救不了没有真进展的件。 |
+| `heartbeat(center, actor, input, now)` | 函数 | 报平安：会话里的计时器每 30 秒叫一次，顺手续租；doing / doingSince / doingTimeoutMs 把「活着但没进展」和「卡死」分开，pid 给派活核进程还在不在。之前标的疑似卡死在这里清掉，下一段还能再标。只刷心跳和租期，不刷真动静（lastRealAt）：一直报平安也救不了没有真进展的件；只有会话明说 activity（工具跑完这种真干过活的时刻）才刷，doing 报空就把长命令的窗口当场收掉。 |
 | `attachWorktree(center, actor, input, now)` | 函数 | 补上工作副本的位置：领的时候还没建好，建好后由派活程序填。验收后领取记录清掉，位置还留在 workspace 里，合并时靠它找到副本；接着上一件做的没有自己的副本，baseCommit 记这一件从哪个提交开始，收改动只算这之后的。 |
 | `submit(center, actor, input, now)` | 函数 | 交：按旧版本交的、改了写范围以外文件的都当场退回，原人原会话接着改。退回时 ok 为 false、returned 为 true，error 里是给辅助蜂群看的退回原因。 |
 | `stuck(center, actor, input, now)` | 函数 |  |

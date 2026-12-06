@@ -66,6 +66,8 @@ export const REAL_ACTIVITY_LOST_MS = 5 * 60_000;
 export const MAX_CLAIM_MS = 12 * 60 * 60_000;
 /** 报平安时没给这一步自带的超时就按 10 分钟算；长命令跑自己的超时。 */
 export const DEFAULT_DOING_TIMEOUT_MS = 10 * 60_000;
+/** 一步最多认多长的声明时限：再长的值不认，免得一个坏值让失联判定永远不触发。 */
+const MAX_DOING_TIMEOUT_MS = 30 * 60_000;
 /** 会话进程退出时，会话记录最后几行最多留这么多字。 */
 export const EXIT_TAIL_LIMIT = 600;
 /** 验收不过几次就不再退回原人，等调度换人或拆细（用户 2026-11-28 定的特殊情况表：两次）。 */
@@ -1284,21 +1286,23 @@ function markRealActivity(claim, now) {
 
 /**
  * 正在做的那一步什么时候算超时：没写正在做什么就没有这个到期时刻。
- * 这一步在自己声明的超时里不算没动静（长命令有自己的超时），超了就当会话死了。
+ * 这一步在自己声明的时限里不算没动静（长命令有自己的时限），超了就当会话死了；
+ * 声明多长最多认 MAX_DOING_TIMEOUT_MS，再长的值不认。
  */
 function doingDeadlineOf(claim) {
   const doing = str(claim?.doing);
   if (doing === '') return null;
   const since = Number.isFinite(claim?.doingSince) ? claim.doingSince : realActivityAt(claim);
   if (!Number.isFinite(since)) return null;
-  const timeout = doingTimeoutOf(claim);
+  const timeout = Math.min(doingTimeoutOf(claim), MAX_DOING_TIMEOUT_MS);
   return { doing, since, timeout, at: since + timeout };
 }
 
 /**
  * 报平安：会话里的计时器每 30 秒叫一次，顺手续租；doing / doingSince / doingTimeoutMs 把「活着但没进展」
  * 和「卡死」分开，pid 给派活核进程还在不在。之前标的疑似卡死在这里清掉，下一段还能再标。
- * 只刷心跳和租期，不刷真动静（lastRealAt）：一直报平安也救不了没有真进展的件。
+ * 只刷心跳和租期，不刷真动静（lastRealAt）：一直报平安也救不了没有真进展的件；
+ * 只有会话明说 activity（工具跑完这种真干过活的时刻）才刷，doing 报空就把长命令的窗口当场收掉。
  */
 export function heartbeat(center, actor, input, now) {
   const denied = checkRole(center, actor, ['executor', 'dispatcher', 'scheduler']);
@@ -1316,9 +1320,8 @@ export function heartbeat(center, actor, input, now) {
   claim.leaseUntil = now + (claim.bySelf === true ? SELF_LEASE_MS : LEASE_MS);
   const pid = record.pid;
   if (typeof pid === 'number' || typeof pid === 'string') claim.pid = pid;
-  if (Number.isFinite(record.doingTimeoutMs) && record.doingTimeoutMs > 0) {
-    claim.doingTimeoutMs = record.doingTimeoutMs;
-  }
+  // 真干过活的时刻由会话自己报（工具跑完）：报平安只说明进程还在，不算进展。
+  if (record.activity === true) markRealActivity(claim, now);
   const doing = str(record.doing);
   if (doing !== '') {
     const since = Number.isFinite(record.doingSince)
@@ -1328,6 +1331,18 @@ export function heartbeat(center, actor, input, now) {
         : now;
     claim.doing = doing;
     claim.doingSince = since;
+    // 时限只跟着声明它的那一步走：换了一步又没带时限就回到默认，别让上一条命令的窗口挂到下一步上；
+    // 同一步继续报平安时不动它，别把开着的窗口缩短了。
+    if (Number.isFinite(record.doingTimeoutMs) && record.doingTimeoutMs > 0) {
+      claim.doingTimeoutMs = record.doingTimeoutMs;
+    } else if (doing !== claim.doing) {
+      delete claim.doingTimeoutMs;
+    }
+  } else if (record.doing !== undefined) {
+    // 报空就是那一步做完了（工具跑完）：长命令的窗口当场收掉，回到按真动静判。
+    delete claim.doing;
+    delete claim.doingSince;
+    delete claim.doingTimeoutMs;
   }
   if (claim.hung === true || claim.hungNotified === true) {
     claim.hung = false;
@@ -2017,26 +2032,25 @@ export function sweep(center, now) {
       continue;
     }
     if (Number.isFinite(claim.heartbeatAt)) {
-      // 报过平安也会死：心跳断了 HUNG_RELEASE_MS，或这一段挂了 MAX_CLAIM_MS 还没交，照样回收。
-      // 主会话自己接的活按自己的租期（4 小时）判：它一轮常做一两个小时，别按成员的 5 分钟误杀。
+      // 正在等外部命令的那一步：声明了 doing 和 doingSince、还没到自己声明的时限（最多认 30 分钟），
+      // 就以那一步的时限为准，不按 5 分钟没真动静、也不按 5 分钟没报平安判失联——
+      // 长命令跑着时心跳报不上来是常事（等 Gemini 深度研究这类），声明期内它还在正常等，不算失联。
+      const doing = doingDeadlineOf(claim);
+      const waiting = doing !== null && now <= doing.at;
       const alive = claim.bySelf === true ? SELF_LEASE_MS : HUNG_RELEASE_MS;
       const beatGap = now - claim.heartbeatAt;
       const heldFor = Number.isFinite(claim.claimedAt) ? now - claim.claimedAt : 0;
-      if (beatGap > alive || (claim.bySelf !== true && heldFor > MAX_CLAIM_MS)) {
-        const reason =
-          beatGap > alive
-            ? `${claim.memberId} 报过平安，后来 ${Math.round(beatGap / 60_000)} 分钟没再报`
-            : `${claim.memberId} 这一段做了 ${Math.round(heldFor / 3_600_000)} 小时还没交`;
-        lose(task, claim, `${reason}，标失联、放开文件`);
+      // 这一段挂了这么久（12 小时）还没交照样收：再长的声明也不越过它。
+      if (claim.bySelf !== true && heldFor > MAX_CLAIM_MS) {
+        lose(
+          task,
+          claim,
+          `${claim.memberId} 这一段做了 ${Math.round(heldFor / 3_600_000)} 小时还没交，标失联、放开文件`,
+        );
         continue;
       }
-      // 租约到期也没人续（报进展、报平安都会续）：按失联收，别让续租一停就永远挂在做里。
-      if (Number.isFinite(claim.leaseUntil) && claim.leaseUntil <= now) {
-        lose(task, claim, `${claim.memberId} 租约到期没人续，标失联、放开文件`);
-        continue;
-      }
-      // 正在做的那一步超过它自己声明的超时（默认 10 分钟）：会话死了，别等它再报平安。
-      const doing = doingDeadlineOf(claim);
+      // 正在做的那一步超过它自己声明的时限（默认 10 分钟）：会话死了，别等它再报平安。
+      // 这一步自己说了等多久，一到点立刻判失联，不往后拖，也不换成「没报平安」这种说法。
       if (doing !== null && now > doing.at) {
         lose(
           task,
@@ -2045,10 +2059,26 @@ export function sweep(center, now) {
         );
         continue;
       }
+      // 报过平安也会死：心跳断了 HUNG_RELEASE_MS 照样回收，正在等外部命令的声明期内先不算。
+      // 主会话自己接的活按自己的租期（4 小时）判：它一轮常做一两个小时，别按成员的 5 分钟误杀。
+      if (!waiting && beatGap > alive) {
+        lose(
+          task,
+          claim,
+          `${claim.memberId} 报过平安，后来 ${Math.round(beatGap / 60_000)} 分钟没再报，标失联、放开文件`,
+        );
+        continue;
+      }
+      // 租约到期也没人续（报进展、报平安都会续）：按失联收，别让续租一停就永远挂在做里。
+      // 正在等外部命令的声明期内先不算，到期时刻以那一步自己声明的时限为准。
+      if (!waiting && Number.isFinite(claim.leaseUntil) && claim.leaseUntil <= now) {
+        lose(task, claim, `${claim.memberId} 租约到期没人续，标失联、放开文件`);
+        continue;
+      }
       // 报平安只说明进程还在，不等于在干活：5 分钟没有真动静（领活、报进展、交回）照样判失联。
-      // 正在做的那一步在自己声明的超时里不算没动静，长命令有自己的超时，不按 5 分钟误杀。
+      // 正在等外部命令的声明期内不算没动静，长命令有自己的时限，不按 5 分钟误杀。
       const quiet = now - realActivityAt(claim);
-      if (claim.bySelf !== true && doing === null && quiet > REAL_ACTIVITY_LOST_MS) {
+      if (!waiting && claim.bySelf !== true && quiet > REAL_ACTIVITY_LOST_MS) {
         lose(
           task,
           claim,
@@ -2056,7 +2086,7 @@ export function sweep(center, now) {
         );
         continue;
       }
-      if (now - claim.heartbeatAt > HUNG_AFTER_MS) {
+      if (!waiting && now - claim.heartbeatAt > HUNG_AFTER_MS) {
         if (claim.hung !== true) {
           claim.hung = true;
           markChanged(task);
@@ -2103,12 +2133,14 @@ export function nextWatchDeadline(center, now) {
         continue;
       }
       const doing = doingDeadlineOf(claim);
-      // 正在做的那一步在自己超时里时，5 分钟真动静这条先不算：和 sweep 一个口径，别空转。
+      // 正在等外部命令的那一步：到期时刻就是它自己声明的时限，5 分钟真动静和租约这两条先不算，
+      // 和 sweep 一个口径，别空转；到那一刻唤醒就一定判失联。
+      const waiting = doing !== null && now <= doing.at;
       if (claim.bySelf !== true && doing === null) {
         keep(realActivityAt(claim) + REAL_ACTIVITY_LOST_MS);
       }
       if (doing !== null) keep(doing.at);
-      keep(claim.leaseUntil);
+      if (!waiting) keep(claim.leaseUntil);
       continue;
     }
     if (task.status === STATUS.submitted) {

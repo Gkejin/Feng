@@ -1213,6 +1213,32 @@ describe('任务中心：报平安和进程退出判存活', () => {
     );
   });
 
+  it('工具跑完报空 doing：长命令的窗口当场收掉，activity 把真动静刷到这一刻', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng', 'feng-s1');
+    expect(
+      heartbeat(
+        center,
+        executor,
+        { taskId: id, doing: 'bash 等深度研究', doingSince: NOW, doingTimeoutMs: 20 * 60_000 },
+        NOW,
+      ).error,
+    ).toBe('');
+    expect(
+      heartbeat(center, executor, { taskId: id, doing: '', activity: true }, NOW + 60_000).error,
+    ).toBe('');
+    const claim = center.tasks.get(id)?.claim as
+      | { doing?: string; doingSince?: number; doingTimeoutMs?: number; lastRealAt?: number }
+      | undefined;
+    // 那一步做完了：doing、起点、时限一起清掉，不再挂着 20 分钟的窗口。
+    expect(claim?.doing).toBeUndefined();
+    expect(claim?.doingSince).toBeUndefined();
+    expect(claim?.doingTimeoutMs).toBeUndefined();
+    // 跑完算真动静：看门狗的 5 分钟从这一刻重新算。
+    expect(claim?.lastRealAt).toBe(NOW + 60_000);
+  });
+
   it('进程退出还在做就标失联放开文件，记下原因和最后几行；已交的不动', () => {
     const center = createCenter();
     const first = published(center, { writeScope: ['src'] });
