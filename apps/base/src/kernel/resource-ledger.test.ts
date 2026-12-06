@@ -37,7 +37,35 @@ describe('createResourceLedger', () => {
     await expect(ledger.releaseAll()).rejects.toBeInstanceOf(AggregateError);
     expect(released).toEqual(['b', 'a']);
     expect(logs.join('\n')).toContain('listener');
-    expect(ledger.counts().total).toBe(0);
+    expect(ledger.counts()).toMatchObject({ listener: 1, total: 1 });
+  });
+
+  it('释放抛错的那项留在账上，失败原因写清没释放', async () => {
+    const ledger = createResourceLedger('p', () => undefined);
+    ledger.add('file', () => {
+      throw new Error('释放失败');
+    });
+
+    const error = await ledger.releaseAll().catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(AggregateError);
+    expect((error as AggregateError).errors[0]).toMatchObject({
+      message: '释放失败；仍记在账上，没释放',
+    });
+    expect(ledger.counts()).toMatchObject({ file: 1, total: 1 });
+  });
+
+  it('单项释放超时后仍记在账上，下一轮照实计数', async () => {
+    const ledger = createResourceLedger('p', () => undefined);
+    ledger.add('timer', () => new Promise<void>(() => undefined));
+
+    const error = await ledger
+      .releaseAll({ perItemMs: 100, deadlineAt: Date.now() + 1000 })
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(AggregateError);
+    expect((error as AggregateError).errors[0]).toMatchObject({
+      message: '插件 p 的 timer 资源回收超时（100ms 内没返回）；仍记在账上，没释放',
+    });
+    expect(ledger.counts()).toMatchObject({ timer: 1, total: 1 });
   });
 
   it('计数按种类统计，释放后归零', () => {

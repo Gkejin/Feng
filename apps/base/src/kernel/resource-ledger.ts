@@ -234,12 +234,14 @@ export function createResourceLedger(
             ms,
             `插件 ${pluginId} 的 ${entry.kind} 资源回收`,
           );
+          forget(entry);
         } catch (error: unknown) {
           const wrapped = error instanceof Error ? error : new Error(String(error));
-          errors.push(wrapped);
-          log(`插件 ${pluginId} 的 ${entry.kind} 资源没释放干净：${wrapped.message}`);
+          errors.push(new Error(`${wrapped.message}；仍记在账上，没释放`));
+          log(
+            `插件 ${pluginId} 的 ${entry.kind} 资源没释放干净：${wrapped.message}，仍记在账上，没释放`,
+          );
         }
-        forget(entry);
       }
       if (errors.length > 0) {
         throw new AggregateError(errors, `插件 ${pluginId} 有 ${errors.length} 项资源没释放干净`);
