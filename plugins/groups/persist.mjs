@@ -261,7 +261,7 @@ export function createGroupsPersistence(store) {
   const written = new Map();
   /** 别的状态按类别各记一份「编号 → 上次写进去的」，没变就不再写，没了就删。 */
   const extrasWritten = new Map(Object.keys(EXTRA_KINDS).map((kind) => [kind, new Map()]));
-  /** 写过的消息；没写成的（临时会话不在库里）记下不再试，它所属的会话不会再变。 */
+  /** 写成了的消息；没写成的（所属会话还没进库）不记，下次同步再试。 */
   const settled = new Set();
 
   function syncStructure(state) {
@@ -279,9 +279,10 @@ export function createGroupsPersistence(store) {
       const key = `session:${session.id}`;
       const json = JSON.stringify(record);
       if (written.get(key) !== json) {
-        // 没进群的临时会话写不进去（库里没有它的群），照样记下，免得每次都再试。
-        store.putSession(record);
-        written.set(key, json);
+        // 没进群的临时会话写不进去（库里没有它的群）：写不成就不记，等群写进库后的下次同步再试。
+        if (store.putSession(record)) {
+          written.set(key, json);
+        }
       }
     }
   }
@@ -309,8 +310,10 @@ export function createGroupsPersistence(store) {
   }
 
   function saveMessage(message) {
-    store.putMessage(messageRecord(message));
-    settled.add(message.id);
+    // 所属会话还没进库时写不进去：写不成就不记，下次同步再试。
+    if (store.putMessage(messageRecord(message))) {
+      settled.add(message.id);
+    }
   }
 
   function syncNewMessages(state) {
