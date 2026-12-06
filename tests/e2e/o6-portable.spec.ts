@@ -21,7 +21,7 @@ interface MessageProbe {
 interface GroupStateProbe {
   readonly groups?: readonly GroupProbe[];
   readonly sessions?: readonly { readonly id: string; readonly groupId: string }[];
-  readonly messages?: readonly MessageProbe[];
+  readonly page?: { readonly messages: readonly MessageProbe[] };
 }
 
 interface DebugProbe {
@@ -89,7 +89,7 @@ test('O6 首次启动：测试数据目录下开关后自动建好「主对话�
     expect(session?.id).toBeTruthy();
 
     const message = states
-      .flatMap((state) => state.messages ?? [])
+      .flatMap((state) => state.page?.messages ?? [])
       .find((item) => item.id.startsWith('app-health-'));
     expect(message?.text).toContain('这台电脑上第一次打开');
     expect(message?.sessionId).toBe(session?.id);

@@ -24,9 +24,8 @@ interface GroupsStateProbe {
   readonly groups: readonly {
     readonly id: string;
     readonly roster?: readonly GroupRosterProbe[];
-    readonly messages?: readonly { readonly text: string }[];
   }[];
-  readonly messages?: readonly { readonly text: string }[];
+  readonly page?: { readonly messages: readonly { readonly text: string }[] };
 }
 
 interface DebugState {
@@ -150,8 +149,9 @@ test('M18 后端：@idle 组播只叫到空闲的假成员', async () => {
     const debug = await readDebug(electronApp);
     expect(debug?.acpEvents.length ?? 0).toBeGreaterThan(0);
     const messageTexts =
-      debug?.groupStates.flatMap((state) => state.messages?.map((message) => message.text) ?? []) ??
-      [];
+      debug?.groupStates.flatMap(
+        (state) => state.page?.messages.map((message) => message.text) ?? [],
+      ) ?? [];
     expect(messageTexts).toContain('请检查 M18 点名');
     expect(messageTexts.some((text) => text.includes('@idle'))).toBe(false);
   } finally {

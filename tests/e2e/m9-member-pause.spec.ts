@@ -20,7 +20,7 @@ interface DebugState {
     readonly status?: string;
   }[];
   readonly groupStates: readonly {
-    readonly messages: readonly { readonly text: string }[];
+    readonly page?: { readonly messages: readonly { readonly text: string }[] };
   }[];
   readonly approvalStates: readonly {
     readonly sessionId: string;
@@ -243,8 +243,9 @@ test('S29c 左栏暂停一个假成员，另一个照常回话；恢复提示带
     });
     await expect
       .poll(async () =>
-        (await readDebug(electronApp))?.groupStates.some((state) =>
-          state.messages.some((message) => message.text === '甲暂停期间排队的话'),
+        (await readDebug(electronApp))?.groupStates.some(
+          (state) =>
+            state.page?.messages.some((message) => message.text === '甲暂停期间排队的话') === true,
         ),
       )
       .toBe(true);
