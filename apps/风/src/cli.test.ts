@@ -37,6 +37,14 @@ type LogEvent =
       原回复: string;
     }
   | { type: 'intent_only_stop'; reason: string; nudges: number; 原回复: string }
+  | {
+      type: 'text_tool_call_nudge';
+      reason: string;
+      attempt: number;
+      limit: number;
+      原回复: string;
+    }
+  | { type: 'text_tool_call_stop'; reason: string; nudges: number; 原回复: string }
   | { type: 'empty_reply_limit'; reason: string; consecutive: number; total: number }
   | {
       type: 'repeat_interrupt';
@@ -71,6 +79,16 @@ const isIntentOnlyNudgeEvent = (
 const isIntentOnlyStopEvent = (
   event: LogEvent,
 ): event is Extract<LogEvent, { type: 'intent_only_stop' }> => event.type === 'intent_only_stop';
+
+const isTextToolCallNudgeEvent = (
+  event: LogEvent,
+): event is Extract<LogEvent, { type: 'text_tool_call_nudge' }> =>
+  event.type === 'text_tool_call_nudge';
+
+const isTextToolCallStopEvent = (
+  event: LogEvent,
+): event is Extract<LogEvent, { type: 'text_tool_call_stop' }> =>
+  event.type === 'text_tool_call_stop';
 
 const isEmptyReplyLimitEvent = (
   event: LogEvent,
@@ -1108,6 +1126,93 @@ describe('早停判定：只说下一步打算不真动手', () => {
     const events = lines.map(parseLog);
     expect(events.filter(isIntentOnlyNudgeEvent)).toHaveLength(0);
     expect(events.filter(isReportNudgeEvent)).toHaveLength(0);
+  });
+});
+
+describe('工具调用写成正文', () => {
+  const NUDGE_TEXT = '工具调用写成了正文，没有执行，请直接调用工具。';
+  const callInText = '明白了，这里要读一下文件：[call name=read] {"path":"a.ts"}，读完再改。';
+  const properReport = '已完成修改：读到 a.ts 的内容是「工具执行了」，退出码全都是 0。';
+  const sessionText = (dir: string): string =>
+    readdirSync(dir)
+      .map((name) => readFileSync(join(dir, name), 'utf8'))
+      .join('\n');
+
+  it('正文里写着 [call name=…] 时当场追问，第二次真调工具就执行', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'feng-test-'));
+    cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
+    writeFileSync(join(cwd, 'a.ts'), '工具执行了\n');
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      if (calls === 1) {
+        return streamOf(message({ content: [{ type: 'text', text: callInText }] }));
+      }
+      if (calls === 2) {
+        return streamOf(
+          message({
+            stopReason: 'toolUse',
+            content: [
+              { type: 'toolCall', id: 'tc-read', name: 'read', arguments: { path: 'a.ts' } },
+            ] as AssistantMessage['content'],
+          }),
+        );
+      }
+      return streamOf(message({ content: [{ type: 'text', text: properReport }] }));
+    };
+    const lines: string[] = [];
+    const sessionsDir = tempSessionsDir();
+    const code = await runCli(
+      { task: '改文件', cwd },
+      {
+        settings: { ...settings, 工具: { read: true } },
+        streamFn,
+        sessionsDir,
+        log: (line) => lines.push(line),
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(calls).toBe(3);
+    const events = lines.map(parseLog);
+    const nudges = events.filter(isTextToolCallNudgeEvent);
+    expect(nudges).toHaveLength(1);
+    expect(nudges[0].attempt).toBe(1);
+    expect(nudges[0].limit).toBe(2);
+    expect(nudges[0].原回复).toBe(callInText.slice(0, 80));
+    expect(events.filter(isTextToolCallStopEvent)).toHaveLength(0);
+    // 追问话进了会话，工具也真的执行了，读回来的文件内容留在工具结果里。
+    const session = sessionText(sessionsDir);
+    expect(session).toContain(NUDGE_TEXT);
+    expect(session).toContain('"toolName":"read"');
+    expect(session).toContain('工具执行了');
+  });
+
+  it('连续三次都是正文：追问两次后第三次照常收尾', async () => {
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      return streamOf(message({ content: [{ type: 'text', text: callInText }] }));
+    };
+    const lines: string[] = [];
+    const sessionsDir = tempSessionsDir();
+    const code = await runCli(
+      { task: '改文件' },
+      { settings, streamFn, sessionsDir, log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(0);
+    expect(calls).toBe(3); // 首次 + 两次追问
+    const events = lines.map(parseLog);
+    expect(events.filter(isTextToolCallNudgeEvent).map((event) => event.attempt)).toEqual([1, 2]);
+    const stops = events.filter(isTextToolCallStopEvent);
+    expect(stops).toHaveLength(1);
+    expect(stops[0].nudges).toBe(2);
+    expect(stops[0].reason).toContain('照常收尾');
+    const session = sessionText(sessionsDir);
+    expect(session.split(NUDGE_TEXT).length - 1).toBe(2);
+    // 三次正文都留在会话里（正文里的 JSON 引号在会话文件里转义过，按工具调用写法计数）。
+    expect(session.split('[call name=read]').length - 1).toBe(3);
   });
 });
 

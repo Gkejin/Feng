@@ -701,6 +701,15 @@ function outputTokensOf(message: AgentMessage | undefined): number {
 
 /** 收尾催写中文报告的文案；同一个任务只追加一次。 */
 const REPORT_NUDGE = '没做完不写状态行，直接调工具接着做，做完再交回。';
+
+/** 工具调用写成正文时的追问文案；同一轮最多追问两次。 */
+const TEXT_TOOL_CALL_NUDGE = '工具调用写成了正文，没有执行，请直接调用工具。';
+
+/** 追问次数上限：追问满两次还写成正文就照常收尾，别一直空转。 */
+const TEXT_TOOL_CALL_NUDGE_LIMIT = 2;
+
+/** 正文里的工具调用写法：[call name=…] 与 <invoke …>（有的模型照着历史学成了纯文字）。 */
+const TEXT_TOOL_CALL_PATTERN = /\[call\s+name\s*=|<invoke\b/i;
 // 超长报错压完早期轮次后用它续话：压缩结果以用户消息结尾（assistant 结尾没法 continue），
 // 同时这条消息也把「已压成摘要」的事实告诉模型，让它接着干而不是从头重来。
 const OVERFLOW_CONTINUE =
@@ -739,6 +748,11 @@ function cleanAssistantMessage(message: AgentMessage): AgentMessage {
       return { ...record, text: cleanReportText(record['text']) };
     }),
   } as AgentMessage;
+}
+
+/** 这轮没真调工具、正文里却写着工具调用：模型把调用写成了正文，上游不会执行它。 */
+function hasTextToolCall(body: string): boolean {
+  return body.length > 0 && TEXT_TOOL_CALL_PATTERN.test(body);
 }
 
 /** 这条助手消息里有没有工具调用；收尾催促只管没调工具的那一轮。 */
@@ -1295,6 +1309,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   let stoppedByCompaction = false;
   /** 空闲超时催促的次数用满、整件停下：也是程序自己判出来的中断，同样放回队里重派。 */
   let stoppedByIdleTimeout = false;
+  /** 模型把工具调用写成正文、被追问的次数；同一轮最多追问两次。 */
+  let textToolCallNudges = 0;
 
   // MCP 工具和风自己的工具一样进工具表；连不上的服务器只记一行，任务照常跑。连接从这里起，到收尾的 finally 关掉。
   const mcp = await loadMcpTools(mcpServers, {
@@ -1396,6 +1412,39 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
           content: [{ type: 'text', text: spend.text }],
           timestamp: Date.now(),
         });
+      }
+      // 模型把工具调用写成正文（[call name=…]、<invoke …>）：这轮没有真正的工具调用就当场追问，
+      // 让它直接调用工具接着干；同一轮最多追问两次，还写成正文就照常收尾。
+      if (!hasToolCall(turn.message)) {
+        const body = assistantText(turn.message);
+        if (hasTextToolCall(body)) {
+          if (textToolCallNudges < TEXT_TOOL_CALL_NUDGE_LIMIT) {
+            textToolCallNudges += 1;
+            log(
+              JSON.stringify({
+                type: 'text_tool_call_nudge',
+                reason: '工具调用写成了正文，没有执行',
+                attempt: textToolCallNudges,
+                limit: TEXT_TOOL_CALL_NUDGE_LIMIT,
+                原回复: body.slice(0, 80),
+              }),
+            );
+            agent.steer({
+              role: 'user',
+              content: [{ type: 'text', text: TEXT_TOOL_CALL_NUDGE }],
+              timestamp: Date.now(),
+            });
+            return undefined;
+          }
+          log(
+            JSON.stringify({
+              type: 'text_tool_call_stop',
+              reason: '追问两次仍把工具调用写成正文，照常收尾',
+              nudges: textToolCallNudges,
+              原回复: body.slice(0, 80),
+            }),
+          );
+        }
       }
       const hit = toolLoopTracker.recordFromMessage(turn.message);
       if (!hit) return undefined;
