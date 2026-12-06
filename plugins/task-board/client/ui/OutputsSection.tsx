@@ -38,7 +38,7 @@ export function outputRows(tasks: readonly CenterTaskItem[]): OutputRow[] {
 /**
  * 右栏第三组「生成文件」：成员交付时写明的新生成文件，点一下用系统默认程序打开。
  * 主会话自己生成的文件现在没有结构化记录，先不列。
- * 规格见记忆仓库 项目/风/调研/界面参考/右侧面板.md「定下的做法」。
+ * 规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。
  */
 export function OutputsSection() {
   const host = useHost();

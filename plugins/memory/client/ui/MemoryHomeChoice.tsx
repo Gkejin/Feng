@@ -12,7 +12,7 @@ function shortName(dir: string): string {
 /**
  * 第一次打开不再拦着先选记忆：「我的」是空的、规则路径也没设过时，后台直接新建一份空白的，
  * 再在中栏顶上出一张可关的小卡，说清记在哪、以前用过别的记忆文件夹也能换。关掉记在本机，不再出现。
- * 依据：项目/风/调研/界面参考/首次打开.md「定下的做法」第 4 条。
+ * 依据：项目/风/调研/界面参考/首次打开/首次打开.md「定下的做法」第 4 条。
  */
 export function MemoryHomeChoiceDialog({ connected }: { readonly connected: boolean }) {
   const [dir, setDir] = useState('');

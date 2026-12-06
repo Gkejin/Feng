@@ -36,7 +36,7 @@ function EnvRow({ label, value, title }: { label: string; value: string; title?:
 /**
  * 右栏第一组「环境」：每个在回话的成员一块，写它在哪个文件夹干活、用的哪个模型、权限是什么档。
  * 数据来自群后端转进 groups/state 的 env（acp-driver 的 session/env）。
- * 规格见记忆仓库 项目/风/调研/界面参考/右侧面板.md「定下的做法」。
+ * 规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。
  */
 export function EnvSection() {
   const env = useMemberEnv();

@@ -26,7 +26,7 @@ export function nextSchedule(schedules: readonly ScheduleView[]): NextSchedule |
 /**
  * 右栏第五组「后台任务」的末行：定时任务下一次什么时候跑、跑什么；点开定时任务中心。
  * 没有在用的定时任务就不占位置：这一行只回答「接下来会自动发生什么」。
- * 规格见记忆仓库 项目/风/调研/界面参考/右侧面板.md「定下的做法」。
+ * 规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。
  */
 export function SchedulesLine() {
   const runtime = useRuntime();

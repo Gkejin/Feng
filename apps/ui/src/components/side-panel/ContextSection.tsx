@@ -4,7 +4,7 @@ import './side-panel.css';
 
 /**
  * 右栏第二组「对话容量」：每个成员一张用量卡，和状态栏「用量」浮层是同一个组件、同一份数据。
- * 规格见记忆仓库 项目/风/调研/界面参考/右侧面板.md「定下的做法」。
+ * 规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。
  */
 export function ContextSection() {
   const usage = useUsageByMember();

@@ -1,6 +1,6 @@
 /**
  * 「Gemini 网页版」状态那一行写什么、什么语气、给不给「重新检查」：只看连接状态，不碰界面，单测直接测。
- * 文字照定稿：记忆仓库 项目/风/调研/界面参考/设置页/Gemini设置接连接器.md。
+ * 文字照定稿：记忆仓库 项目/风/调研/界面参考/Gemini设置接连接器/Gemini设置接连接器.md。
  */
 import type { ConnectionState, GeminiLink } from './connection';
 
