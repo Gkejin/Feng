@@ -1,5 +1,5 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createServer, type Server, type ServerResponse } from 'node:http';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer, request as httpRequest, type Server, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -13,6 +13,10 @@ let server: Server | undefined;
 beforeAll(async () => {
   fixtureRoot = await mkdtemp(join(tmpdir(), 'assistant-static-'));
   await writeFile(join(fixtureRoot, 'index.html'), '<h1>中文占位</h1>');
+  // 文件名里带两个点的资源是正常文件，必须能取到
+  await writeFile(join(fixtureRoot, 'a..b.png'), 'png-占位');
+  await mkdir(join(fixtureRoot, 'v1..2'), { recursive: true });
+  await writeFile(join(fixtureRoot, 'v1..2', 'x.js'), 'export const v = 1;');
 });
 
 afterAll(async () => {
@@ -58,6 +62,20 @@ describe('resolveStaticPath', () => {
   });
 
   it.each([
+    ['/a..b.png', resolvePath(ROOT, 'a..b.png')],
+    ['/v1..2/x.js', resolvePath(ROOT, 'v1..2', 'x.js')],
+    ['/a..b.png?v=1..2', resolvePath(ROOT, 'a..b.png')],
+  ])('文件名里带两个点的资源照常取到：%s', (requestUrl, expected) => {
+    expect(resolveStaticPath(ROOT, requestUrl)).toBe(expected);
+  });
+
+  it.each([
+    '//x',
+    '/../x',
+    '/%2e%2e/x',
+    '/a/../b',
+    '/a/./b',
+    '/%2E%2E/x',
     '/../secret',
     '/%2e%2e/secret',
     '/..%2fsecret',
@@ -71,6 +89,23 @@ describe('resolveStaticPath', () => {
   });
 });
 
+/**
+ * 按原始路径发请求：fetch 会先把 URL 归一化，`/../secret` 到不了服务端，400 就测不出来。
+ */
+function rawGet(port: number, rawPath: string): Promise<number> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const request = httpRequest(
+      { host: '127.0.0.1', port, path: rawPath, method: 'GET' },
+      (response) => {
+        response.resume();
+        resolvePromise(response.statusCode ?? 0);
+      },
+    );
+    request.once('error', rejectPromise);
+    request.end();
+  });
+}
+
 describe('serveStatic', () => {
   it('能取到 index.html', async () => {
     const port = await startFixtureServer();
@@ -78,6 +113,24 @@ describe('serveStatic', () => {
     expect(response.status).toBe(200);
     expect(await response.text()).toContain('中文占位');
   });
+
+  it('文件名里带两个点的资源能取到', async () => {
+    const port = await startFixtureServer();
+    const image = await fetch(`http://127.0.0.1:${port}/a..b.png`);
+    expect(image.status).toBe(200);
+    expect(await image.text()).toBe('png-占位');
+    const script = await fetch(`http://127.0.0.1:${port}/v1..2/x.js`);
+    expect(script.status).toBe(200);
+    expect(await script.text()).toBe('export const v = 1;');
+  });
+
+  it.each(['/../secret', '/%2e%2e/secret', '/..%2fsecret', '/%5csecret', '/..%00'])(
+    '真正的点段和编码穿越仍然回 400：%s',
+    async (rawPath) => {
+      const port = await startFixtureServer();
+      expect(await rawGet(port, rawPath)).toBe(400);
+    },
+  );
 
   it('缺失文件返回 404', async () => {
     const port = await startFixtureServer();

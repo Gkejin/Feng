@@ -17,18 +17,35 @@ const MIME_TYPES: Record<string, string> = {
   '.ico': 'image/x-icon',
 };
 
-export function resolveStaticPath(root: string, requestUrl: string): string | null {
-  if (
-    requestUrl.includes('..') ||
-    /%2e/i.test(requestUrl) ||
-    requestUrl.includes('\\') ||
-    /%5c/i.test(requestUrl) ||
-    requestUrl.includes('\0') ||
-    /%00/i.test(requestUrl)
-  ) {
-    return null;
-  }
+/**
+ * 取原始 URL 里还没被归一化的路径（去掉协议主机、查询和哈希）。
+ * URL 解析会把 `/../x`、`/%2e%2e/x` 这类点段直接抹掉，判点必须在解析前按原文做。
+ */
+function rawRequestPath(requestUrl: string): string {
+  const withoutHash = requestUrl.split('#')[0] ?? '';
+  const withoutQuery = withoutHash.split('?')[0] ?? '';
+  const authority = /^(?:[a-zA-Z][a-zA-Z0-9+.-]*:)?\/\/[^/]*/.exec(withoutQuery);
+  const pathname = authority === null ? withoutQuery : withoutQuery.slice(authority[0].length);
+  return pathname === '' ? '/' : pathname;
+}
 
+/**
+ * 逐段解码后判危险段：`.`、`..`、反斜杠和 NUL 一律拦，点只按整段算。
+ * 文件名里的两个点（`a..b.png`、`v1..2/x.js`）不是点段，照常放行。
+ */
+function hasUnsafeSegment(rawPath: string): boolean {
+  return rawPath.split('/').some((segment) => {
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      return false;
+    }
+    return decoded === '.' || decoded === '..' || decoded.includes('\\') || decoded.includes('\0');
+  });
+}
+
+export function resolveStaticPath(root: string, requestUrl: string): string | null {
   let url: URL;
   try {
     url = new URL(requestUrl, BASE_ORIGIN);
@@ -36,6 +53,9 @@ export function resolveStaticPath(root: string, requestUrl: string): string | nu
     return null;
   }
   if (url.origin !== BASE_ORIGIN) {
+    return null;
+  }
+  if (hasUnsafeSegment(rawRequestPath(requestUrl))) {
     return null;
   }
 
