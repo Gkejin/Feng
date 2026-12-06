@@ -353,6 +353,26 @@ export function restoreSession(state, sessionId) {
   return session;
 }
 
+/**
+ * 按 messageRank 把一条消息插进已经排好序的消息表：二分找落点，一次 splice 搬过去。
+ * appendMessage 每个分片都走这里，原来每条都整表重排，6000 条的长会话追加要拖到秒级；
+ * 二分插入与全量排序等价：rank 相同就落在同 rank 的最后（先 push 再稳定排序也是这个结果）。
+ */
+function insertMessageByRank(messages, message) {
+  const rank = messageRank(message);
+  let low = 0;
+  let high = messages.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (messageRank(messages[mid]).localeCompare(rank) <= 0) {
+      low = mid + 1;
+    } else {
+      high = mid;
+    }
+  }
+  messages.splice(low, 0, message);
+}
+
 /** 消息入库后按游标分页：取「早于 cursor」的最近 30 条，再按时间从小到大给出。 */
 export function appendMessage(state, input) {
   const record = isRecord(input) ? input : {};
@@ -368,8 +388,10 @@ export function appendMessage(state, input) {
     seq: number(record['seq'], ++seq),
   };
   if (isRecord(record['detail'])) message.detail = record['detail'];
-  state.messages.push(message);
-  state.messages.sort((left, right) => messageRank(left).localeCompare(messageRank(right)));
+  // 同一条（同 id 更新）先取出旧的再插，表里不留两份；rank 决定它落在哪儿。
+  const staleIndex = state.messages.findIndex((item) => item.id === message.id);
+  if (staleIndex !== -1) state.messages.splice(staleIndex, 1);
+  insertMessageByRank(state.messages, message);
   const session = state.sessions.find((item) => item.id === message.sessionId);
   if (session !== undefined) {
     // 还挂着占位的「新对话」（应用先说过话、读取时补过占位名）也算没起名：用户第一句一到就换成这句
