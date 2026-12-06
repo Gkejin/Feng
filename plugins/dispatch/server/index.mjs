@@ -1363,8 +1363,9 @@ export default async function apply(ctx, resources) {
    * 中心那件放回队里——syncCenterMirrors 看不到在跑的会话，不再替它续租。
    * 在跑表里没有这条会话的不理：别把别处的失败算到派活头上。
    */
-  /** 起会话当场就失败的那些说法：没启动、连不上、进程起不来。别的一律当会话中途出毛病，照原来的路收口。 */
-  const START_FAILURE_TEXT = /没启动|起不来|连不上|启动失败|无法启动|找不到命令|ENOENT|spawn/iu;
+  /** 起会话当场就失败的那些说法：没启动、连不上、进程起不来、ACP 命令失败、stdout 已关闭、OpenProcess 失败等。别的一律当会话中途出毛病，照原来的路收口。 */
+  const START_FAILURE_TEXT =
+    /没启动|起不来|连不上|启动失败|无法启动|找不到命令|ENOENT|spawn|ACP 命令失败|stdout 已关闭|OpenProcess|EACCES|ETIMEDOUT/iu;
 
   function handleAcpStartFailed(payload) {
     const attention = isRecord(payload) ? payload : {};
@@ -1373,12 +1374,18 @@ export default async function apply(ctx, resources) {
     if (sessionId === '') return false;
     const running = state.runningSessions.find((item) => item.sessionId === sessionId);
     const mirror = centerMirror.get(sessionId);
-    // 会话当场就没起来（Marvis 没启动、连不上）：在跑表里还没有这条，但派活自己派出去的那件有镜像，
-    // 照同一套收口，不因为「还没回帧」就放着这件挂在「在做」。
     const startFailure = START_FAILURE_TEXT.test(
       `${str(attention['title'])}\n${str(attention['body'])}`,
     );
-    if (running === undefined && (mirror === undefined || !startFailure)) return false;
+    if (running === undefined) {
+      // 会话当场就没起来（ACP 命令失败、stdout 已关闭、OpenProcess 失败等）：在跑表里还没有这条，
+      // 但派活自己派出去的那件有镜像、一轮都没跑过，就不靠文案猜，按起会话失败收口。
+      if (mirror === undefined) return false;
+      if (attention['round'] !== 0 && !startFailure) return false;
+    } else if (!startFailure) {
+      // 在跑表里有的：文案认得出才算起会话失败，别的一律当会话中途出毛病，照原来的路收口。
+      return false;
+    }
     const memberId = str(
       running?.memberId,
       str(mirror?.['memberId'], str(attention['memberId'], 'fake-member')),

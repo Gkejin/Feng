@@ -256,6 +256,54 @@ describe('成员会话起不来（ACP 命令失败）', () => {
   });
 });
 
+describe('会话没起来就放回队里，不按中途中断作废', () => {
+  it('ACP 命令失败、一帧没回：放进队里等重派，不cancel', async () => {
+    const harness = await makeHarness();
+    // 会话派出后一帧都没回：起会话失败时 running 表里没有这条。
+    const sessionId = await dispatchWithoutFrame(harness, 'acp-command-failed');
+    expect(harness.task('acp-command-failed')?.status).toBe('claimed');
+
+    await harness.emit(ATTENTION_EVENT, startFailed(sessionId, '未知原因，会话没建起来'));
+
+    expect(runningStatus(harness, sessionId)).toBe('closed');
+    const failure = harness.failures().find((item) => item.taskId === 'acp-command-failed');
+    expect(failure?.reason).toContain('ACP 命令失败');
+    expect(harness.task('acp-command-failed')?.status).toBe('open');
+    expect(harness.task('acp-command-failed')?.claim).toBeNull();
+  });
+
+  it('stdout 已关闭、一帧没回：放进队里等重派，不cancel', async () => {
+    const harness = await makeHarness();
+    const sessionId = await dispatchWithoutFrame(harness, 'stdout-closed');
+    expect(harness.task('stdout-closed')?.status).toBe('claimed');
+
+    await harness.emit(ATTENTION_EVENT, startFailed(sessionId, '假成员 stdout 已关闭'));
+
+    expect(runningStatus(harness, sessionId)).toBe('closed');
+    const failure = harness.failures().find((item) => item.taskId === 'stdout-closed');
+    expect(failure?.reason).toContain('stdout 已关闭');
+    expect(harness.task('stdout-closed')?.status).toBe('open');
+    expect(harness.task('stdout-closed')?.claim).toBeNull();
+  });
+
+  it('真正中途被停：照原来的路作废，不放回队里', async () => {
+    const harness = await makeHarness();
+    const sessionId = await dispatchOne(harness, 'mid-stop');
+    // 别让中心把作废后空出的名额又派一轮，这一例只看那件的收口。
+    await harness.emit(ACP_PAUSE_EVENT, { paused: true });
+    expect(harness.task('mid-stop')?.status).toBe('claimed');
+
+    await harness.emit(ATTENTION_EVENT, {
+      ...startFailed(sessionId),
+      title: '成员已停下',
+      body: '这一轮已请求停止。',
+    });
+
+    expect(harness.task('mid-stop')?.status).toBe('cancelled');
+    expect(harness.failures()).toHaveLength(0);
+  });
+});
+
 describe('会话没回帧就不续租', () => {
   it('派出不到 10 分钟、一帧都没回：照常续租', async () => {
     const harness = await makeHarness();
