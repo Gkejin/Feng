@@ -103,14 +103,27 @@ function createDeps(ctx, resources) {
   };
 }
 
-/** 逐条查密钥状态，只取状态与掩码，不取明文。 */
+/**
+ * 逐条查密钥状态，只取状态与掩码，不取明文。
+ * 某一条查不出来（本体没回、回包坏了）只把这条标成 unknown 并记进 problems，
+ * 其余照常返回，不让整页清单跟着抛错。
+ */
 async function buildView(deps) {
   const { values } = await deps.getSettings();
-  const { services, problems } = parseModelServices(values[MODEL_SERVICES_SETTING_KEY]);
+  const { services, problems: listedProblems } = parseModelServices(
+    values[MODEL_SERVICES_SETTING_KEY],
+  );
+  const problems = [...listedProblems];
   const keys = {};
   for (const service of services) {
-    const status = await deps.secretStatus(service.id);
-    keys[service.id] = { state: status.state, maskedTail: status.maskedTail };
+    try {
+      const status = await deps.secretStatus(service.id);
+      keys[service.id] = { state: status.state, maskedTail: status.maskedTail };
+    } catch (error) {
+      const reason = error instanceof Error && error.message !== '' ? error.message : '原因不明';
+      keys[service.id] = { state: 'unknown', maskedTail: '' };
+      problems.push(`${service.name}（${service.id}）的密钥状态没查出来：${reason}`);
+    }
   }
   return {
     services,
