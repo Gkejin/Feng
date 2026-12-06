@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AppError } from '@feng/contracts';
-import { openStore as openStoreFromPackage } from './index';
+import { backupDatabase, openStore as openStoreFromPackage } from './index';
 import { latestMigrationVersion, openStore } from './db';
 
 const migrationsDir = fileURLToPath(new URL('../migrations', import.meta.url));
@@ -278,6 +279,92 @@ describe('openStore', () => {
     const store = openStore(dbPath(dir), migrationsDir);
     store.close();
     expect(() => store.db.prepare('SELECT 1').get()).toThrow();
+  });
+
+  it('主库文件丢了：开库前从备份恢复，设置值还在', () => {
+    const dir = tempDir();
+    const backupDir = join(dir, '备份');
+    const first = openStore(dbPath(dir), migrationsDir, { backupDir });
+    first.db
+      .prepare(
+        'INSERT INTO settings(key, value, default_value_at_version, updated_at) VALUES(?,?,?,?)',
+      )
+      .run('theme', 'dark', 'v1', 1);
+    first.close();
+
+    const backedUp = openStore(dbPath(dir), migrationsDir, { backupDir });
+    const backup = backupDatabase(backedUp.db, backupDir);
+    expect(backup.ok).toBe(true);
+    backedUp.close();
+
+    // 主库连同 WAL/SHM 一起没了：SQLite 会把这当成全新库建出来。
+    rmSync(dbPath(dir), { force: true });
+    rmSync(dbPath(dir) + '-wal', { force: true });
+    rmSync(dbPath(dir) + '-shm', { force: true });
+    expect(existsSync(dbPath(dir))).toBe(false);
+
+    const reopened = openStore(dbPath(dir), migrationsDir, { backupDir });
+    try {
+      expect(reopened.db.prepare('SELECT value FROM settings WHERE key = ?').get('theme')).toEqual({
+        value: 'dark',
+      });
+      expect(reopened.restoreResult).not.toBeNull();
+      expect(reopened.restoreResult?.restoredFrom).toBe(backup.ok ? backup.path : '');
+    } finally {
+      reopened.close();
+    }
+  });
+
+  it('主库文件被截成 0 字节：开库前从备份恢复，设置值还在', () => {
+    const dir = tempDir();
+    const backupDir = join(dir, '备份');
+    const first = openStore(dbPath(dir), migrationsDir, { backupDir });
+    first.db
+      .prepare(
+        'INSERT INTO settings(key, value, default_value_at_version, updated_at) VALUES(?,?,?,?)',
+      )
+      .run('theme', 'dark', 'v1', 1);
+    first.close();
+
+    const backedUp = openStore(dbPath(dir), migrationsDir, { backupDir });
+    const backup = backupDatabase(backedUp.db, backupDir);
+    expect(backup.ok).toBe(true);
+    backedUp.close();
+
+    writeFileSync(dbPath(dir), '');
+    rmSync(dbPath(dir) + '-wal', { force: true });
+    rmSync(dbPath(dir) + '-shm', { force: true });
+    expect(statSync(dbPath(dir)).size).toBe(0);
+
+    const reopened = openStore(dbPath(dir), migrationsDir, { backupDir });
+    try {
+      expect(reopened.db.prepare('SELECT value FROM settings WHERE key = ?').get('theme')).toEqual({
+        value: 'dark',
+      });
+      expect(reopened.restoreResult).not.toBeNull();
+      expect(reopened.restoreResult?.restoredFrom).toBe(backup.ok ? backup.path : '');
+    } finally {
+      reopened.close();
+    }
+  });
+
+  it('第一次启动没有备份：照旧建新库，restoreResult 为 null', () => {
+    const dir = tempDir();
+    const backupDir = join(dir, '备份');
+    expect(existsSync(dbPath(dir))).toBe(false);
+    expect(existsSync(backupDir)).toBe(false);
+
+    const store = openStore(dbPath(dir), migrationsDir, { backupDir });
+    try {
+      expect(store.restoreResult).toBeNull();
+      expect(store.db.prepare('PRAGMA user_version').get()).toEqual({
+        user_version: latestMigrationVersion(migrationsDir),
+      });
+      expect(store.db.prepare('SELECT COUNT(*) AS n FROM settings').get()).toEqual({ n: 0 });
+      expect(existsSync(dbPath(dir))).toBe(true);
+    } finally {
+      store.close();
+    }
   });
 });
 

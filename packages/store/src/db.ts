@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { AppError } from '@feng/contracts';
@@ -228,6 +228,24 @@ function assertQuickCheck(db: DatabaseSync, path: string): void {
   }
 }
 
+/**
+ * 主库文件丢了或空了：SQLite 会把这两种情况当新库建出来，跑完迁移「成功」，
+ * 但设置全退回出厂默认。开库前先认出来，有好备份就顶回去。返回原因，正常库返回 null。
+ */
+function missingOrEmptyReason(path: string): string | null {
+  let size: number;
+  try {
+    size = statSync(path).size;
+  } catch (error: unknown) {
+    // 文件不存在正是要恢复的情形；别的 stat 错（没权限等）交给开库流程去报。
+    if (error instanceof Error && (error as { code?: unknown }).code === 'ENOENT') {
+      return '主库文件不存在';
+    }
+    return null;
+  }
+  return size === 0 ? '主库文件是空的（0 字节）' : null;
+}
+
 interface OpenAttempt {
   readonly db?: DatabaseSync;
   readonly error?: unknown;
@@ -258,13 +276,32 @@ export function openStore(
   migrationsDir: string = defaultMigrationsDir(),
   options: OpenStoreOptions = {},
 ): Store {
-  let attempt = openAndMigrate(path, migrationsDir);
+  const backupDir = options.backupDir ?? join(dirname(path), '备份');
   let restoreResult: RestoreResult | null = null;
+
+  // 主库丢了或空了时 SQLite 会当新库建出来：开库前先拿好备份顶回去，别静默退回出厂默认。
+  // 第一次启动（没有备份）照旧建新库。
+  const reason = missingOrEmptyReason(path);
+  if (reason !== null) {
+    const good = pickLatestGood(backupDir);
+    if (good !== null) {
+      try {
+        restoreResult = restoreFromBackup(path, good);
+        console.warn(`[store] ${reason}，开库前已从备份恢复：${restoreResult.restoredFrom}`);
+        options.onRestored?.(restoreResult);
+      } catch {
+        // 恢复没成：照旧往下开，由开库流程决定是报错还是建新库。
+        restoreResult = null;
+      }
+    }
+  }
+
+  let attempt = openAndMigrate(path, migrationsDir);
 
   // 开库失败（含体检不过）时找最新一份好备份顶回去，再开一次。
   // 锁竞争不算坏库，别在别的进程正写着的时候换库。
-  if (attempt.db === undefined && !isLockError(attempt.error)) {
-    const backupDir = options.backupDir ?? join(dirname(path), '备份');
+  // 开库前已经恢复过就不重复恢复，免得把刚顶回来的库又留档一遍。
+  if (attempt.db === undefined && restoreResult === null && !isLockError(attempt.error)) {
     const good = pickLatestGood(backupDir);
     if (good !== null) {
       try {
