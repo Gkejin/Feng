@@ -2655,6 +2655,99 @@ describe('命令行挂任务中心', () => {
     ).toBe(true);
   });
 
+  /**
+   * 心跳按给定原因被拒：起一轮挂着任务中心的会话，先走过来一条心跳，再 tick 一次看心跳停没停。
+   * 交回、卡住、放回这些别的动作照常回成功。
+   */
+  const runWithRefusedHeartbeat = async (
+    error: string,
+  ): Promise<{
+    calls: TaskCommand[];
+    lines: string[];
+    gated: ReturnType<typeof gatedStream>;
+    running: Promise<number>;
+  }> => {
+    const ticker = manualTicker();
+    const calls: TaskCommand[] = [];
+    const bridge = {
+      sendCommand: (command: unknown) => {
+        const sent = command as TaskCommand;
+        calls.push(sent);
+        return Promise.resolve(
+          sent.payload.action === 'heartbeat'
+            ? taskReply(sent, { ok: false, error })
+            : taskReply(sent),
+        );
+      },
+    };
+    const lines: string[] = [];
+    const gated = gatedStream();
+    const running = runCli(
+      { task: '改一行', taskId: 't12' },
+      {
+        settings,
+        streamFn: gated.streamFn,
+        sessionsDir: tempSessionsDir(),
+        log: (line) => lines.push(line),
+        taskBridge: bridge,
+        gitRun: fakeGit(),
+        setIntervalFn: ticker.setIntervalFn,
+        clearIntervalFn: ticker.clearIntervalFn,
+      },
+    );
+    await waitFor(() => calls.some((call) => call.payload.action === 'startBySelf'));
+    ticker.tick();
+    await waitFor(() =>
+      lines.some((line) => line.includes('"action":"heartbeat"') && line.includes('"ok":false')),
+    );
+    // 等拒完这一条（停心跳或停会话）再 tick：计时器停了就不该再发。
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    ticker.tick();
+    return { calls, lines, gated, running };
+  };
+
+  it('心跳被拒「这件现在是「已完成」，不在做」：会话当场停下，不发交回也不放回', async () => {
+    const { calls, lines, gated, running } =
+      await runWithRefusedHeartbeat('这件现在是「已完成」，不在做');
+    gated.release(replyOf('状态：做完，改好了'));
+    expect(await running).toBe(0);
+    // 心跳之后只该有收尾那一条日志：没有 submit、stuck、requeue。
+    expect(calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'heartbeat']);
+    expect(
+      lines.some(
+        (line) =>
+          line.includes('"type":"stopped"') &&
+          line.includes('这件已不归本会话：这件现在是「已完成」，不在做'),
+      ),
+    ).toBe(true);
+  });
+
+  it('心跳被拒「找不到任务」：同样当场停下，不发交回也不放回', async () => {
+    const { calls, lines, gated, running } = await runWithRefusedHeartbeat('找不到任务 t12');
+    gated.release(replyOf('状态：做完，改好了'));
+    expect(await running).toBe(0);
+    expect(calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'heartbeat']);
+    expect(
+      lines.some(
+        (line) =>
+          line.includes('"type":"stopped"') && line.includes('这件已不归本会话：找不到任务 t12'),
+      ),
+    ).toBe(true);
+  });
+
+  it('心跳被拒别的原因：只停心跳，会话照跑、照常交回', async () => {
+    const { calls, lines, gated, running } =
+      await runWithRefusedHeartbeat('这件是别的会话在做，不是你这个会话');
+    gated.release(replyOf('状态：做完，改好了'));
+    expect(await running).toBe(0);
+    expect(calls.map((call) => call.payload.action)).toEqual([
+      'startBySelf',
+      'heartbeat',
+      'submit',
+    ]);
+    expect(lines.some((line) => line.includes('"type":"stopped"'))).toBe(false);
+  });
+
   it('交回被拒时改标卡住，卡住发得出去就不再放回', async () => {
     const pipe = fakeTaskPipe({
       linked: true,

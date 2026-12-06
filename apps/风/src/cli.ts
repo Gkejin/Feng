@@ -394,6 +394,19 @@ function isTaskActionRefused(reply: { ok: boolean; error: string }): boolean {
   return !reply.ok && reply.error === TASK_ACTION_DISABLED_ERROR;
 }
 
+/** 这件已不归本会话时记的那一行用它开头。 */
+const TASK_NOT_OURS_PREFIX = '这件已不归本会话：';
+/**
+ * 心跳被拒的原因是不是「这件已经归别人或已经结束」：任务中心 claimedBy 的两种回话——
+ * 「这件现在是「已完成／已取消／排队中……」，不在做」和「找不到任务 xxx」（手上没有在做的任务同属这一种）。
+ * 命中就停模型请求、收尾不再交回；别的拒绝（风应用不认这个动作、这件是别的会话在做、代际号对不上）只停心跳。
+ */
+function isTaskNoLongerOurs(error: string): boolean {
+  return (
+    error.startsWith('找不到任务') || error === '你手上没有在做的任务' || error.includes('，不在做')
+  );
+}
+
 /** 收到关停信号后等任务中心回话的上限：发完就退，桥卡住也最多等这么久。 */
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 3_000;
 
@@ -999,6 +1012,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   let taskStarted = false;
   /** 收尾已经交回或放回；异常时留 false，交给 finally 按「会话中断」放回。 */
   let taskSettled = false;
+  /** 心跳被拒、这件已经不归本会话时的原因；非空就不再发模型请求，收尾不交回、不卡住、不放回。 */
+  let taskNoLongerOurs = '';
   /** 交回（submit）已经发出去还没回：这时收到关停不再放回，免得把交上去的又放回队里。 */
   let taskSettling = false;
   /**
@@ -1071,6 +1086,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   };
   /**
    * 报一次平安：sendTaskCommand 自己记回执；桥抛错在这里记一行，绝不影响干活、退出。
+   * 回执被拒就停心跳；原因说这件已不归本会话（已交回、作废、不在做、找不到）时连模型请求一起停，
+   * 收尾只记一行、不再交回等，免得接着干、接着反复交回同一件。
    * activity 为真时顺带刷真动静：工具跑完这种真干过活的时刻，光报平安不算进展。
    */
   const sendHeartbeat = async (activity = false): Promise<void> => {
@@ -1083,8 +1100,13 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
         ...(doingState.timeoutMs !== undefined ? { doingTimeoutMs: doingState.timeoutMs } : {}),
         ...(activity ? { activity: true } : {}),
       });
-      // 心跳被风应用拒了：只停心跳计时器，交回、卡住、放回别的动作照发。
-      if (isTaskActionRefused(sent)) stopHeartbeat();
+      // 心跳被拒了：再报也白报，先停心跳计时器。
+      if (!sent.ok) stopHeartbeat();
+      // 这件已经不归本会话（已交回、作废、不在做、找不到）：停掉模型请求，收尾只记一行，不再交回、卡住、放回。
+      if (isTaskNoLongerOurs(sent.error)) {
+        taskNoLongerOurs = sent.error;
+        agent.abort();
+      }
     } catch (error) {
       log(
         JSON.stringify({
@@ -1124,7 +1146,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     if (shuttingDown) return;
     shuttingDown = true;
     stopHeartbeat();
-    if (taskStarted && !taskSettled && !taskSettling) {
+    if (taskStarted && !taskSettled && !taskSettling && taskNoLongerOurs === '') {
       let timer: ReturnType<typeof setTimeout> | undefined;
       let timedOut = false;
       try {
@@ -1489,6 +1511,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   };
 
   const promptAgent = async (text?: string): Promise<void> => {
+    // 这件已经不归本会话：催促、重试、压缩后续跑都不再发模型请求。
+    if (taskNoLongerOurs !== '') return;
     if (typeof text === 'string') await agent.prompt(text);
     else await agent.continue();
   };
@@ -1639,6 +1663,14 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
    */
   const settleTask = async (): Promise<void> => {
     if (!taskStarted || taskSettled) return;
+    // 这件已经不归本会话（别的会话先交了、又作废了、被放回队里了）：交回、卡住、放回都不发，只记一行。
+    if (taskNoLongerOurs !== '') {
+      taskSettled = true;
+      log(
+        JSON.stringify({ type: 'stopped', reason: `${TASK_NOT_OURS_PREFIX}${taskNoLongerOurs}` }),
+      );
+      return;
+    }
     const reply = lastAssistantText(agent.state.messages);
     // 行首（可带空白、全角空格、#、*）的 status（不分大小写）先换成「状态」，
     // 让 Status、**Status**: 这些写法和「状态：」一样被下面的状态行识别。
@@ -1794,6 +1826,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     }
     await promptAgent(args.task);
     for (;;) {
+      // 心跳回执说这件已经不归本会话：不再发模型请求，交给收尾记一行退出。
+      if (taskNoLongerOurs !== '') break;
       if (stoppedByRepeat || stoppedByBudget) {
         failed = true;
         break;
@@ -2003,8 +2037,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     );
   } finally {
     stopHeartbeat();
-    // 起过活却没走到收尾（异常、被掐）：放回队里，别让这件一直挂在做上。
-    if (taskStarted && !taskSettled) {
+    // 起过活却没走到收尾（异常、被掐）：放回队里，别让这件一直挂在做上。已不归本会话的不放回。
+    if (taskStarted && !taskSettled && taskNoLongerOurs === '') {
       try {
         const sent = await sendTaskCommand('requeue', 'dispatcher', { reason: '会话中断' });
         // 交回、卡住、放回全被风应用拒了：这件的结果只留在会话记录里。
