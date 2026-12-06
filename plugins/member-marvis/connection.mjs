@@ -17,7 +17,7 @@ export const MARVIS_SILENT_ARGS = Object.freeze([
   'Marvis.exe',
   '--silent',
 ]);
-export const USER_MARVIS_MESSAGE = 'Marvis 已经开着但没带调试端口，先关掉它，再让我来启动';
+export const USER_MARVIS_MESSAGE = 'Marvis 开着但没带调试端口，请退出 Marvis 后再用风打开';
 
 function compareVersion(a, b) {
   const left = a.split('.').map(Number);
@@ -68,7 +68,8 @@ export async function findMarvisExe(explicitPath = null, installDir = null, fs =
  * 第一次派活时怎么对待 Marvis：
  * 1. 调试端口通就直接用；
  * 2. 端口不通且没有进程时，交给注入的启动器静默拉起；
- * 3. 端口不通但已有用户开的 Marvis，绝不碰它，按原文报错。
+ * 3. 端口不通但已有用户开的 Marvis（Marvis.exe / MarvisSvr.exe 都算），绝不碰它，
+ *    也不重复拉起、不干等端口，直接报「开着但没带调试端口，先退出再用风打开」。
  *
  * 真机运行要先经用户同意；这个模块自己不做任何真机动作。
  */

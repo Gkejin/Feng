@@ -27,26 +27,100 @@ function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** 只查进程名，不杀进程；用户自己开的 Marvis 一律不碰。 */
-async function hasMarvisProcess(exec) {
-  if (typeof exec !== 'function') {
-    return false;
-  }
-  const args =
-    process.platform === 'win32'
-      ? ['/FI', 'IMAGENAME eq Marvis.exe', '/FO', 'CSV', '/NH']
-      : ['-eo', 'comm='];
-  try {
-    const result = await exec(process.platform === 'win32' ? 'tasklist' : 'ps', args);
-    if (result.code !== 0) {
-      return false;
+// 本机 Marvis 真正跑的是 MarvisSvr.exe，老版本才叫 Marvis.exe：两个名字都得认。
+const MARVIS_PROCESS_NAMES = Object.freeze(['Marvis.exe', 'MarvisSvr.exe']);
+// 一次 Win32_Process 查询就把进程名和命令行一起拿到，才看得出带没带调试端口。
+// 制表符写成 [char]9：模板串里写反引号会把自己截断。
+const MARVIS_PROCESS_QUERY =
+  "@(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'Marvis.exe' -or $_.Name -eq 'MarvisSvr.exe' }) | " +
+  'ForEach-Object { $_.Name + [char]9 + $_.ProcessId + [char]9 + $_.CommandLine }';
+const MARVIS_DEBUG_PORT_FLAG = /--remote-debugging-port(?:=|\s|$)/i;
+
+/** powershell 的 TSV 只收 Marvis 的两行：名字 \t 编号 \t 命令行。 */
+function parseMarvisProcessLines(stdout) {
+  const found = [];
+  for (const line of String(stdout ?? '').split(/\r?\n/)) {
+    const text = line.trim();
+    if (text === '') {
+      continue;
     }
-    return process.platform === 'win32'
-      ? /Marvis\.exe/i.test(result.stdout)
-      : /marvis/i.test(result.stdout);
-  } catch {
-    return false;
+    const [name = '', , ...rest] = text.split('\t');
+    const hit = MARVIS_PROCESS_NAMES.find(
+      (item) => item.toLowerCase() === name.trim().toLowerCase(),
+    );
+    if (hit === undefined) {
+      continue;
+    }
+    found.push({ name: hit, commandLine: rest.join('\t') });
   }
+  return found;
+}
+
+/** powershell 查不动时退回只看名字：读不到命令行，按「没带端口」处理，绝不干等。 */
+async function listMarvisNames(exec) {
+  try {
+    const result = await exec('tasklist', ['/FO', 'CSV', '/NH']);
+    if (result.code !== 0) {
+      return [];
+    }
+    return [...String(result.stdout ?? '').matchAll(/"(Marvis(?:Svr)?\.exe)"/gi)].map((match) => ({
+      name: match[1],
+      commandLine: null,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 看 Marvis 在不在跑、带没带调试端口：'none' 没进程、'with-port' 带着端口、
+ * 'without-port' 在跑但没带端口。只查不碰：不杀进程、不关窗口，用户自己开的 Marvis 一律不动。
+ */
+export async function detectMarvisProcess(exec, platform = process.platform) {
+  if (typeof exec !== 'function') {
+    return 'none';
+  }
+  if (platform !== 'win32') {
+    try {
+      const result = await exec('ps', ['-eo', 'comm=']);
+      if (result.code !== 0) {
+        return 'none';
+      }
+      // 别家系统只看得到进程名，读不到命令行：在跑就算没带端口。
+      return /marvis/i.test(result.stdout) ? 'without-port' : 'none';
+    } catch {
+      return 'none';
+    }
+  }
+  let processes;
+  try {
+    const result = await exec('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      MARVIS_PROCESS_QUERY,
+    ]);
+    processes =
+      result.code === 0 ? parseMarvisProcessLines(result.stdout) : await listMarvisNames(exec);
+  } catch {
+    processes = await listMarvisNames(exec);
+  }
+  if (processes.length === 0) {
+    return 'none';
+  }
+  // 每一条 Marvis 进程的命令行都带着调试端口才算带端口；有一条没有就按没带处理。
+  const allWithPort = processes.every(
+    (item) => typeof item.commandLine === 'string' && MARVIS_DEBUG_PORT_FLAG.test(item.commandLine),
+  );
+  return allWithPort ? 'with-port' : 'without-port';
+}
+
+/**
+ * 注入给真驱动的探测：在跑但没带调试端口才返回 true，连接层照这个当场报「先退出再用风打开」，
+ * 不再重复拉起、干等端口。带着端口的不拦它，交给端口探测。
+ */
+export async function hasMarvisProcess(exec, platform = process.platform) {
+  return (await detectMarvisProcess(exec, platform)) === 'without-port';
 }
 
 /**
@@ -87,6 +161,8 @@ export function createLauncher(ctx, resources, fs) {
     // 命令经基座 exec.run 登记，插件不在本模块直接拿 child_process。
     // 工作目录给 Marvis 自己所在的目录：不给的话 Marvis 会继承风的「程序」文件夹，
     // 风全退了它还占着，启动器换版改名就报「另一个进程正在使用此文件」。
+    // 起子进程带 windowsHide：基座 exec.run 的 startExec 固定 windowsHide: true，
+    // cmd.exe / powershell 和它们拉起的 Marvis 都不会闪出控制台窗口。
     let result;
     try {
       result = await resources.exec.run(
@@ -121,6 +197,7 @@ export default async function apply(ctx, resources) {
     ? createFakeMarvisDriver()
     : createMarvisDriver({
         launcher: createLauncher(ctx, resources, fs),
+        // 进程探测同时认 Marvis.exe / MarvisSvr.exe 并读命令行：开着但没带调试端口就不拉起。
         hasProcess: () => hasMarvisProcess(exec),
       });
   const emit = (event, payload) => ctx.emit(event, payload);
