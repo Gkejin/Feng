@@ -226,6 +226,102 @@ export function activeGroup(state) {
   return state.groups.find((group) => group.id === state.activeGroupId) ?? null;
 }
 
+/** 管家群的群编号：和 packages/contracts 的 BUTLER_GROUP_ID 同值，这个群不许删。 */
+export const BUTLER_GROUP_ID = 'group-butler';
+/** 群名最长多少字：和改会话名同一个上限，直接发命令也拦得住。 */
+export const GROUP_NAME_LIMIT = 40;
+
+/** 群里还在回话的会话编号：删群、移出正在回话的成员之前先看这里。 */
+export function runningSessionsInGroup(state, groupId) {
+  return state.sessions
+    .filter((session) => session.groupId === groupId && isRunningIn(state, session.id))
+    .map((session) => session.id);
+}
+
+/** 这个成员在群里还有没有在回话的会话：有就不移，等它说完再移。 */
+function memberRunningInGroup(state, groupId, memberId) {
+  const running = state.running instanceof Map ? state.running : new Map();
+  return state.sessions.some((session) => {
+    if (session.groupId !== groupId) return false;
+    const counts = running.get(session.id);
+    return counts instanceof Map && counts.has(memberId);
+  });
+}
+
+/**
+ * 删群：管家群不让删；群里有在跑的会话也不删（回错误码，由服务端说给人听）。
+ * 这里只摘掉群本身，群里的会话编号一并交回，由服务端走既有的删会话路径
+ * （连消息、落盘、给别的插件的「会话已删」广播一起清）。删的是当前群时，当前群指针挪到剩下的第一个群。
+ */
+export function deleteGroup(state, groupId) {
+  const id = str(groupId);
+  const index = state.groups.findIndex((item) => item.id === id);
+  if (index === -1) {
+    return { ok: false, error: 'group-not-found' };
+  }
+  if (id === BUTLER_GROUP_ID) {
+    return { ok: false, error: 'butler-group' };
+  }
+  if (runningSessionsInGroup(state, id).length > 0) {
+    return { ok: false, error: 'group-busy' };
+  }
+  const sessionIds = state.sessions
+    .filter((session) => session.groupId === id)
+    .map((session) => session.id);
+  const [group] = state.groups.splice(index, 1);
+  if (state.activeGroupId === id) {
+    state.activeGroupId = state.groups[0]?.id ?? '';
+  }
+  return { ok: true, group, sessionIds };
+}
+
+/** 改群名：两头空白去掉，最多 GROUP_NAME_LIMIT 字；空名字报错、名字不动。 */
+export function updateGroup(state, groupId, name) {
+  const group = state.groups.find((item) => item.id === str(groupId));
+  if (group === undefined) {
+    return { ok: false, error: 'group-not-found' };
+  }
+  const next = str(name).trim().slice(0, GROUP_NAME_LIMIT);
+  if (next === '') {
+    return { ok: false, error: 'empty-name' };
+  }
+  group.name = next;
+  group.updatedAt = Date.now();
+  return { ok: true, group };
+}
+
+/**
+ * 移出成员：群名单和编号表一起去掉，编号记进 removedMembers——点名点到他也不会被悄悄拉回群，
+ * 之后发给这个群的话不再发给他。这位成员正在群里的会话回话时不移（回错误码），等它说完再移。
+ */
+export function removeMember(state, groupId, memberId) {
+  const group = state.groups.find((item) => item.id === str(groupId));
+  if (group === undefined) {
+    return { ok: false, error: 'group-not-found' };
+  }
+  const id = str(memberId);
+  const inMembers = Array.isArray(group.members) && group.members.includes(id);
+  const inRoster = Array.isArray(group.roster) && group.roster.some((member) => member.id === id);
+  if (id === '' || (!inMembers && !inRoster)) {
+    return { ok: false, error: 'member-not-in-group' };
+  }
+  if (memberRunningInGroup(state, group.id, id)) {
+    return { ok: false, error: 'member-running' };
+  }
+  if (Array.isArray(group.members)) {
+    group.members = group.members.filter((item) => item !== id);
+  }
+  if (Array.isArray(group.roster)) {
+    group.roster = group.roster.filter((member) => member.id !== id);
+  }
+  const removed = Array.isArray(group.removedMembers) ? group.removedMembers : [];
+  if (!removed.includes(id)) {
+    group.removedMembers = [...removed, id];
+  }
+  group.updatedAt = Date.now();
+  return { ok: true, group };
+}
+
 export function setGroupRoles(state, groupId, roles) {
   const group = state.groups.find((item) => item.id === groupId);
   if (group === undefined) {

@@ -15,6 +15,8 @@ export interface GroupRecord {
   roles: string[];
   createdAt: number;
   updatedAt?: number;
+  /** 被移出这个群的成员编号：点名点到他也不会被自动拉回群，发给这个群的话不再发给他。 */
+  removedMembers?: string[];
 }
 
 export interface SessionRecord {
@@ -165,6 +167,29 @@ export function setGroupRoles(
   groupId: string,
   roles: unknown,
 ): GroupRecord | null;
+/** 管家群的群编号（和 packages/contracts 的 BUTLER_GROUP_ID 同值），这个群不许删。 */
+export const BUTLER_GROUP_ID: string;
+/** 群名最长多少字。 */
+export const GROUP_NAME_LIMIT: number;
+/** 群里还在回话的会话编号。 */
+export function runningSessionsInGroup(state: GroupState, groupId: string): string[];
+/** 删群：只摘掉群本身，把群里的会话编号交回给调用方走删会话路径；管家群、有会话在跑时回错误码。 */
+export function deleteGroup(
+  state: GroupState,
+  groupId: string,
+): { ok: true; group: GroupRecord; sessionIds: string[] } | { ok: false; error: string };
+/** 改群名：两头空白去掉、最多 GROUP_NAME_LIMIT 字；空名字回错误码、名字不动。 */
+export function updateGroup(
+  state: GroupState,
+  groupId: string,
+  name: unknown,
+): { ok: true; group: GroupRecord } | { ok: false; error: string };
+/** 移出成员：群名单和编号表一起去掉并记进 removedMembers；这位成员在群里还有会话在跑时回错误码。 */
+export function removeMember(
+  state: GroupState,
+  groupId: string,
+  memberId: unknown,
+): { ok: true; group: GroupRecord } | { ok: false; error: string };
 export function createSession(state: GroupState, input?: unknown): SessionRecord;
 export function renameSession(
   state: GroupState,

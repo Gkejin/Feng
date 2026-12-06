@@ -28,6 +28,7 @@ import {
   createGroup,
   createGroupState,
   createSession,
+  deleteGroup,
   dropRelays,
   ensureSessionTitles,
   forkSession,
@@ -43,6 +44,7 @@ import {
   relayEntries,
   relayToSource,
   recordUsage,
+  removeMember,
   renameSession,
   restoreSession,
   rewindSession,
@@ -51,6 +53,7 @@ import {
   setGroupRoles,
   sideQuestion,
   switchGroup,
+  updateGroup,
   uploadAvatar,
   upsertInbox,
   viewState,
@@ -653,6 +656,24 @@ export default async function apply(ctx, resources) {
     state.memberNotice = { id: state.noticeSeq, text: '这个会话里还有成员在回话，等它说完再删' };
   }
 
+  /** 群管理命令没办成时说给人听的话：错误码在 state.mjs，文案在这里。 */
+  function groupErrorText(code) {
+    if (code === 'group-busy' || code === 'member-running') return '群里还有在跑的会话';
+    if (code === 'butler-group') return '管家群不能删';
+    if (code === 'empty-name') return '群名不能为空';
+    if (code === 'member-not-in-group') return '这个成员不在群里';
+    return '群不存在或已删除';
+  }
+
+  /** 删群后界面该停在哪个会话：这个群最近有动静的那一个，一个不剩就是空串。 */
+  function newestSessionId(groupId) {
+    const rows = state.sessions.filter(
+      (item) => item.groupId === groupId && typeof item.deletedAt !== 'number',
+    );
+    rows.sort((left, right) => right.updatedAt - left.updatedAt);
+    return rows[0]?.id ?? '';
+  }
+
   /** 「最近删除」放满 7 天的到点彻底删：装好时清一次，之后每小时一次。 */
   function purgeExpired() {
     const ids = expiredTrash(state);
@@ -730,6 +751,48 @@ export default async function apply(ctx, resources) {
         switchGroup(state, str(record['groupId']));
       } else if (op === 'setRoles') {
         setGroupRoles(state, str(record['groupId']), record['roles']);
+      } else if (op === 'deleteGroup') {
+        // 删群连群里的会话一起删：会话照既有删会话路径清（消息、落盘、「会话已删」广播都走 purge）。
+        const groupId = str(record['groupId'], state.activeGroupId);
+        const result = deleteGroup(state, groupId);
+        if (result.ok !== true) {
+          emitGroupsState({
+            type: GROUPS_STATE_EVENT,
+            pluginId: PLUGIN_ID,
+            state: { ...view(sessionId), groupError: groupErrorText(result.error) },
+          });
+          return;
+        }
+        for (const purgedId of result.sessionIds) purge(purgedId);
+        sessionId = newestSessionId(state.activeGroupId);
+      } else if (op === 'updateGroup') {
+        const result = updateGroup(
+          state,
+          str(record['groupId'], state.activeGroupId),
+          record['name'],
+        );
+        if (result.ok !== true) {
+          emitGroupsState({
+            type: GROUPS_STATE_EVENT,
+            pluginId: PLUGIN_ID,
+            state: { ...view(sessionId), groupError: groupErrorText(result.error) },
+          });
+          return;
+        }
+      } else if (op === 'removeMember') {
+        const result = removeMember(
+          state,
+          str(record['groupId'], state.activeGroupId),
+          str(record['memberId']),
+        );
+        if (result.ok !== true) {
+          emitGroupsState({
+            type: GROUPS_STATE_EVENT,
+            pluginId: PLUGIN_ID,
+            state: { ...view(sessionId), groupError: groupErrorText(result.error) },
+          });
+          return;
+        }
       } else if (op === 'createSession') {
         sessionId = createSession(state, record).id;
       } else if (op === 'renameSession') {

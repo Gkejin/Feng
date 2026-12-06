@@ -327,12 +327,18 @@ function mergedMembers(...lists) {
   return result;
 }
 
-/** 点名认出的在册成员拉进群：编号表和群名单都补上，已存在的成员不动。 */
+/** 被移出这个群的成员：点名点到他也不自动拉回群，发给这个群的话不再发给他。 */
+function removedMembersOf(group) {
+  return new Set(group !== null && Array.isArray(group.removedMembers) ? group.removedMembers : []);
+}
+
+/** 点名认出的在册成员拉进群：编号表和群名单都补上，已存在的和被移出的不动。 */
 function joinGroup(group, members) {
   if (group === null) return;
   const known = new Set([
     ...(Array.isArray(group.members) ? group.members : []),
     ...(Array.isArray(group.roster) ? group.roster.map((member) => member.id) : []),
+    ...removedMembersOf(group),
   ]);
   for (const member of members) {
     if (known.has(member.id)) continue;
@@ -361,6 +367,8 @@ export function recipientsFor(state, input) {
   );
   const parsed = resolveMentions(text, mergedMembers(roster, registered));
   const unresolved = parsed.unresolved ?? [];
+  // 移出过的人：点名、默认成员、调用方给的名单里都不再算收件人。
+  const removed = removedMembersOf(group);
   if (parsed.memberIds.length > 0) {
     const byId = new Map(registered.map((member) => [member.id, member]));
     const joining = parsed.memberIds
@@ -387,7 +395,11 @@ export function recipientsFor(state, input) {
     ? record['memberIds'].filter((item) => typeof item === 'string' && item !== '')
     : [];
   if (explicit.length > 0) {
-    return { memberIds: [...new Set(explicit)], text: parsed.text, unresolved };
+    return {
+      memberIds: [...new Set(explicit.filter((id) => !removed.has(id)))],
+      text: parsed.text,
+      unresolved,
+    };
   }
   // 没点名、也没指定成员：把分工规则里的默认成员当成点名，照点名的做法拉进群。
   const target = str(record['chatDefaultTarget']);
@@ -395,7 +407,9 @@ export function recipientsFor(state, input) {
     const byId = new Map(registered.map((member) => [member.id, member]));
     const joining = resolveMentions(`@${target}`, mergedMembers(roster, registered))
       .memberIds.map((id) => byId.get(id))
-      .filter((member) => member !== undefined && member.status !== 'offline');
+      .filter(
+        (member) => member !== undefined && member.status !== 'offline' && !removed.has(member.id),
+      );
     // 默认成员不在岗才往下退，不硬拉不认识或已离线的人。
     if (joining.length > 0) {
       joinGroup(group, joining);
@@ -407,7 +421,8 @@ export function recipientsFor(state, input) {
     (item) =>
       item.sessionId === sessionId && REPLY_ROLES.has(item.role) && item.memberId !== 'user',
   );
-  if (last !== null) {
+  // 上一位回过话的要是已经被移出群了，不再发给他，往下退到群里第一位。
+  if (last !== null && !removed.has(last.memberId)) {
     return { memberIds: [last.memberId], text: parsed.text, unresolved };
   }
   return { memberIds: roster.length > 0 ? [roster[0].id] : [], text: parsed.text, unresolved };
