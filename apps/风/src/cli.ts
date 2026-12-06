@@ -79,6 +79,7 @@ import {
   createQuickJsRuntime,
   DEFAULT_TOTAL_TIMEOUT_MS,
   DIRECT_NATIVE_CALL_MESSAGE,
+  MAX_TIMEOUT_MS,
   resolveWorkMode,
   RUN_CODE_TOOL_NAME,
   type PtcRuntime,
@@ -328,8 +329,9 @@ const REASONING_DOING = '模型在想';
 const WRITING_DOING = '在写回复';
 /**
  * 工具参数里的超时换成毫秒：timeout 按秒算，timeoutMs 按毫秒算。
- * run_code 用整段程序时限；程序里写了更长的子调用时限（等 Gemini 深度研究这类长命令）就按更长的报，
- * 不然整段程序按默认 10 分钟报上去，命令还在正常跑就被看门狗判失联。
+ * run_code 报的是整段程序的预算：程序里每个子调用都写了自己的时限，连着跑好几个（重试循环、读改测接着来）
+ * 就把它们加起来，最少按默认 10 分钟、最多按任务中心认的 30 分钟报。只按最长的那个子调用报，
+ * 一段跑二十多分钟的重试循环还在正常跑就被看门狗判失联（12-04 t1149）。
  */
 function doingTimeoutMsOf(toolName: string, args: unknown): number | undefined {
   if (isRecord(args)) {
@@ -341,21 +343,24 @@ function doingTimeoutMsOf(toolName: string, args: unknown): number | undefined {
     if (typeof millis === 'number' && Number.isFinite(millis) && millis > 0) return millis;
   }
   if (toolName !== RUN_CODE_TOOL_NAME) return undefined;
-  return Math.max(DEFAULT_TOTAL_TIMEOUT_MS, longestSubcallTimeoutMsOf(args));
+  return Math.min(Math.max(DEFAULT_TOTAL_TIMEOUT_MS, sumSubcallTimeoutMsOf(args)), MAX_TIMEOUT_MS);
 }
 
-/** 程序正文里声明的最长时限：`timeout: 1800`（秒）和 `timeoutMs: 900000`（毫秒）都认，取最大的那个。 */
-function longestSubcallTimeoutMsOf(args: unknown): number {
+/**
+ * 整段程序里各子调用声明的时限之和：`timeout: 1800`（秒）和 `timeoutMs: 900000`（毫秒）都认。
+ * 循环里同一个子调用写一次、跑好几遍的，正文里只算一遍，剩下的由 30 分钟封顶兜住；
+ * 跑着时每个子调用跑完都续报一次 doing，任务中心看心跳还在就不按开头那一次的窗口判失联。
+ */
+function sumSubcallTimeoutMsOf(args: unknown): number {
   const code = isRecord(args) ? args['code'] : undefined;
   if (typeof code !== 'string' || code === '') return 0;
-  let longest = 0;
+  let total = 0;
   for (const match of code.matchAll(/\btimeout(Ms)?\s*:\s*(\d+(?:\.\d+)?)/g)) {
     const value = Number(match[2]);
     if (!Number.isFinite(value) || value <= 0) continue;
-    const millis = match[1] === undefined ? value * 1000 : value;
-    if (millis > longest) longest = millis;
+    total += match[1] === undefined ? value * 1000 : value;
   }
-  return longest;
+  return total;
 }
 
 /** doing：工具名加参数前 60 字；参数压成一行 JSON，非对象就直接用原文。 */
@@ -1289,7 +1294,11 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       tools: nativeByName,
       toolDefinitions: definitions,
       cwd,
-      onSubcall: (event) => log(JSON.stringify(event)),
+      // 每个子调用跑完续报一次：整段程序跑着时一直有动静，别拿开头那一次的窗口判失联。
+      onSubcall: (event) => {
+        log(JSON.stringify(event));
+        void sendHeartbeat(true);
+      },
     });
     tools = [...tools, wrapToolDefinition(runCodeDefinition)];
   }

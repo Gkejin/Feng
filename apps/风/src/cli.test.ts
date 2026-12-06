@@ -3022,6 +3022,121 @@ describe('命令行挂任务中心', () => {
     await running;
   });
 
+  it('run_code 里连着好几个子调用时按各子调用时限之和报整段预算', async () => {
+    const bridge = fakeTaskBridge();
+    const ticker = manualTicker();
+    let releaseRun: (result: PtcRunResult) => void = () => undefined;
+    const runGate = new Promise<PtcRunResult>((resolve) => {
+      releaseRun = resolve;
+    });
+    const ptcRuntime: PtcRuntime = { run: () => runGate };
+    let turns = 0;
+    const streamFn: StreamFn = () => {
+      turns += 1;
+      if (turns === 1) {
+        return streamOf(
+          message({
+            stopReason: 'toolUse',
+            content: [
+              {
+                type: 'toolCall',
+                id: 'tc-1',
+                name: RUN_CODE_TOOL_NAME,
+                arguments: {
+                  code:
+                    'await bash({ command: "npm test", timeout: 700 });\n' +
+                    'await bash({ command: "npm run build", timeoutMs: 300000 });',
+                  description: '跑测试和构建',
+                },
+              },
+            ] as AssistantMessage['content'],
+          }),
+        );
+      }
+      return streamOf(replyOf('状态：做完'));
+    };
+    const lines: string[] = [];
+    const running = runCli(
+      { task: '跑测试和构建', taskId: 't12', mode: 'ptc' },
+      {
+        settings,
+        streamFn,
+        sessionsDir: tempSessionsDir(),
+        log: (line) => lines.push(line),
+        taskBridge: bridge,
+        ptcRuntime,
+        setIntervalFn: ticker.setIntervalFn,
+        clearIntervalFn: ticker.clearIntervalFn,
+      },
+    );
+    await waitFor(() => lines.some((line) => line.includes('"type":"tool_execution_start"')));
+    ticker.tick();
+    await waitFor(() => bridge.calls.some((call) => call.payload.action === 'heartbeat'));
+    const during = bridge.calls.find((call) => call.payload.action === 'heartbeat');
+    // 整段程序要连着跑两个子调用：700 秒加 5 分钟，各算各的，加起来报，不按最长的那个报。
+    expect(during?.payload.input.doingTimeoutMs).toBe(700 * 1000 + 300_000);
+    releaseRun({ ok: true });
+    await running;
+  });
+
+  it('run_code 整段预算最多到 30 分钟，和任务中心认的上限一致', async () => {
+    const bridge = fakeTaskBridge();
+    const ticker = manualTicker();
+    let releaseRun: (result: PtcRunResult) => void = () => undefined;
+    const runGate = new Promise<PtcRunResult>((resolve) => {
+      releaseRun = resolve;
+    });
+    const ptcRuntime: PtcRuntime = { run: () => runGate };
+    let turns = 0;
+    const streamFn: StreamFn = () => {
+      turns += 1;
+      if (turns === 1) {
+        return streamOf(
+          message({
+            stopReason: 'toolUse',
+            content: [
+              {
+                type: 'toolCall',
+                id: 'tc-1',
+                name: RUN_CODE_TOOL_NAME,
+                arguments: {
+                  code:
+                    'await bash({ command: "a", timeout: 1500 });\n' +
+                    'await bash({ command: "b", timeout: 1500 });\n' +
+                    'await bash({ command: "c", timeout: 1500 });',
+                  description: '三条长命令',
+                },
+              },
+            ] as AssistantMessage['content'],
+          }),
+        );
+      }
+      return streamOf(replyOf('状态：做完'));
+    };
+    const lines: string[] = [];
+    const running = runCli(
+      { task: '三条长命令', taskId: 't12', mode: 'ptc' },
+      {
+        settings,
+        streamFn,
+        sessionsDir: tempSessionsDir(),
+        log: (line) => lines.push(line),
+        taskBridge: bridge,
+        ptcRuntime,
+        setIntervalFn: ticker.setIntervalFn,
+        clearIntervalFn: ticker.clearIntervalFn,
+      },
+    );
+    await waitFor(() => lines.some((line) => line.includes('"type":"tool_execution_start"')));
+    ticker.tick();
+    await waitFor(() => bridge.calls.some((call) => call.payload.action === 'heartbeat'));
+    const during = bridge.calls.find((call) => call.payload.action === 'heartbeat');
+    // 三条 1500 秒加起来远超上限：封在 30 分钟，再长任务中心也不认。
+    expect(during?.payload.input.doingTimeoutMs).toBe(30 * 60 * 1000);
+    releaseRun({ ok: true });
+    await running;
+  });
+
   it('流事件让 doing 依次变化、doingSince 只在状态变时更新、first_event 记首个内容事件耗时', async () => {
     const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
     const bridge = fakeTaskBridge();
