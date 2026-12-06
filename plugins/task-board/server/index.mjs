@@ -1,5 +1,6 @@
 /** M9 任务清单插件：把派活产生的任务、决策门、上下文日志和按群用量化成事件；任务中心也在这里。 */
 import { isAbsolute, resolve } from 'node:path';
+import { bindVerifyExec } from './auto-verify.mjs';
 import {
   acceptTask,
   buildRecap,
@@ -153,6 +154,8 @@ function actorOf(record) {
 }
 
 export default async function apply(ctx, resources) {
+  /** 自动验收的起进程能力由基座下发，插件服务端不自己引 child_process。 */
+  bindVerifyExec(resources?.exec ?? null);
   const state = createTaskBoardState();
   let lastDiarySignature = '';
   let lastDiaryError = '';

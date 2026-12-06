@@ -1,8 +1,18 @@
 /** M9 任务清单插件：在工作副本里重跑卡上的验收命令，只认白名单里的只读检查，一次一件，10 分钟到点停。 */
-/** 服务端插件不许静态引 child_process：按需动态取，起进程一律带 windowsHide。 */
-const { spawn } = await import('node:child_process');
+/**
+ * 起进程能力由插件入口从基座 resources.exec 注入，本模块不直接引 child_process。
+ * 绑定前只服务纯函数和单测；真要跑命令时没绑就按没验过算。
+ */
+let execForVerify = null;
+function isExecLike(exec) {
+  return typeof exec === 'object' && exec !== null && typeof exec.run === 'function';
+}
+/** 入口在 apply 时调：把基座的受控执行器绑进来，中心服务按请求取用。 */
+export function bindVerifyExec(exec) {
+  execForVerify = isExecLike(exec) ? exec : null;
+}
 
-/** 一条验收命令最多跑这么久：到点杀进程树，按没验过算。 */
+/** 一条验收命令最多跑这么久：到点结束进程，按没验过算。 */
 export const VERIFY_TIMEOUT_MS = 10 * 60 * 1000;
 
 /** 只读检查的白名单：按命令加前几个参数认，后面接的文件和参数由卡上写。 */
@@ -23,10 +33,10 @@ const OUTPUT_LIMIT = 8_000;
 /** 命令里还认的字符：路径、参数、数字字母；到别处就断。 */
 const TOKEN_CHAR = /[\w./:=+@,-]/u;
 /** 这几个是 shell 组合符号：见了整条都不认，免得把后面半截当成命令跑。 */
-const DANGER_CHAR = /[&|<>$`^%!]/u;
-/** 经 shell 起时参数里不许带的字符：会改命令行含义或触发展开。 */
-const SHELL_UNSAFE = /["'$%!^&|<>;\r\n`]/u;
-/** Windows 上 npx、pnpm 是 .cmd 外壳，不经 shell 起不来；node 这类 .exe 直接起。 */
+const DANGER_CHAR = /[&|<>$\x60^%!]/u;
+/** 拼进 cmd.exe 命令行时参数里不许带的字符：会改命令行含义或触发展开。 */
+const SHELL_UNSAFE = /["'$%!^&|<>;\r\n\x60]/u;
+/** Windows 上 npx、pnpm 是 .cmd 外壳，经 cmd.exe 起；node 这类 .exe 直接起。 */
 const SHELL_COMMANDS = new Set(['npx', 'pnpm', 'npm', 'yarn']);
 
 /** 一次只跑一件：后来的挂在前一件后面，同一时刻只跑一个验收进程。 */
@@ -112,7 +122,7 @@ export function commandsIn(verify, allowed = VERIFY_ALLOWED) {
     seen.add(key);
     found.push({ position, tokens });
   };
-  for (const span of verify.matchAll(/`([^`\n]*)`/gu)) add(span.index, span[1]);
+  for (const span of verify.matchAll(/\x60([^\x60\n]*)\x60/gu)) add(span.index, span[1]);
   let offset = 0;
   for (const piece of verify.split(/[\n；;]+/u)) {
     if (piece === '') continue;
@@ -133,87 +143,57 @@ function durationText(timeoutMs) {
     : String(timeoutMs) + ' 毫秒';
 }
 
-/** 超时的进程树整棵杀掉：Windows 用 taskkill /t，别的系统杀进程组。 */
-function killTree(child) {
-  const pid = typeof child.pid === 'number' ? child.pid : 0;
-  if (pid <= 0) return;
-  if (process.platform === 'win32') {
-    spawn('taskkill', ['/pid', String(pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore' });
-    return;
-  }
-  try {
-    process.kill(-pid, 'SIGKILL');
-  } catch {
-    try {
-      child.kill('SIGKILL');
-    } catch {
-      // 已经退了，不用再杀
-    }
-  }
+/** 拼进 cmd.exe 命令行时给带空白的参数加引号。 */
+function quoteCommandPart(value) {
+  const text = String(value);
+  return /\s/u.test(text) && !text.startsWith('"') ? '"' + text + '"' : text;
 }
 
-/** 跑一条命令：Windows 上不弹黑框，到点连进程树一起收掉。 */
-function runOne(command, cwd, timeoutMs) {
+/**
+ * 跑一条命令：起进程走入口注入的基座执行器（固定 windowsHide，不弹黑框），到点结束进程按没验过算。
+ * Windows 上 npx/pnpm 是 .cmd，和基座其他插件一样经 cmd.exe 起；参数先查 shell 符号，不让改命令行含义。
+ */
+function runOne(command, cwd, timeoutMs, exec) {
   const file = command[0];
   const args = command.slice(1);
   if (typeof file !== 'string' || file === '') {
     return Promise.resolve({ ok: false, output: '命令为空，不跑。' });
   }
-  const useShell = process.platform === 'win32' && SHELL_COMMANDS.has(file.toLowerCase());
-  if (useShell && args.some((arg) => SHELL_UNSAFE.test(arg))) {
-    return Promise.resolve({ ok: false, output: '命令里有 shell 符号，不跑。' });
-  }
-  return new Promise((resolve) => {
-    let child;
-    try {
-      child = spawn(file, args, {
-        cwd,
-        windowsHide: true,
-        shell: useShell,
-        detached: process.platform !== 'win32',
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-    } catch (error) {
-      resolve({ ok: false, output: '起不来：' + messageOf(error) });
-      return;
+  let runFile = file;
+  let runArgs = args;
+  if (process.platform === 'win32' && SHELL_COMMANDS.has(file.toLowerCase())) {
+    if (args.some((arg) => SHELL_UNSAFE.test(arg))) {
+      return Promise.resolve({ ok: false, output: '命令里有 shell 符号，不跑。' });
     }
-    let output = '';
-    let timedOut = false;
-    const collect = (chunk) => {
-      output = (output + String(chunk)).slice(-OUTPUT_LIMIT);
-    };
-    child.stdout?.on('data', collect);
-    child.stderr?.on('data', collect);
-    const timer = globalThis.setTimeout(() => {
-      timedOut = true;
-      killTree(child);
-    }, timeoutMs);
-    child.once('error', (error) => {
-      globalThis.clearTimeout(timer);
-      resolve({ ok: false, output: '起不来：' + messageOf(error) });
-    });
-    child.once('close', (code) => {
-      globalThis.clearTimeout(timer);
-      if (timedOut) {
-        const tail = output.trim();
-        resolve({
+    const inner = command.map(quoteCommandPart).join(' ');
+    runFile = 'cmd.exe';
+    runArgs = ['/d', '/s', '/c', '"' + inner + '"'];
+  }
+  return Promise.resolve()
+    .then(() => exec.run(runFile, runArgs, { cwd, timeoutMs }))
+    .then((result) => {
+      const output = [result?.stdout, result?.stderr]
+        .filter((piece) => typeof piece === 'string' && piece !== '')
+        .join('\n')
+        .trim();
+      if (result?.timedOut === true) {
+        return {
           ok: false,
           output:
-            durationText(timeoutMs) + '到点停，进程树已杀掉。' + (tail === '' ? '' : '\n' + tail),
-        });
-        return;
+            durationText(timeoutMs) + '到点停，进程已结束。' + (output === '' ? '' : '\n' + output),
+        };
       }
-      resolve({ ok: code === 0, output: output.trim() });
-    });
-  });
+      return { ok: result?.code === 0, output: output.slice(-OUTPUT_LIMIT) };
+    })
+    .catch((error) => ({ ok: false, output: '起不来：' + messageOf(error) }));
 }
 
 /** 按卡上的顺序一条条跑：一条不过就停，后面的不跑。 */
-async function runInOrder(commands, cwd, timeoutMs) {
+async function runInOrder(commands, cwd, timeoutMs, exec) {
   const lines = [];
   for (const command of commands) {
     const text = command.join(' ');
-    const result = await runOne(command, cwd, timeoutMs);
+    const result = await runOne(command, cwd, timeoutMs, exec);
     if (!result.ok) {
       lines.push('不通过：' + text);
       if (result.output !== '') lines.push(result.output);
@@ -231,7 +211,7 @@ async function runInOrder(commands, cwd, timeoutMs) {
 /**
  * 在工作副本里重跑卡上的验收命令：只认白名单里的只读检查，一次一件，10 分钟到点停。
  * 没有工作副本、或从验收里抽不到能跑的命令，都返回不跑（pass 为 false，output 写原因），绝不在主仓跑。
- * options 只给测试和以后调时限用：timeoutMs 换时限，allowed 换白名单。
+ * options 只给测试和以后调时限用：timeoutMs 换时限，allowed 换白名单，exec 覆盖注入的执行器。
  */
 export function runVerify(task, options = {}) {
   const dir = typeof task?.workspace?.path === 'string' ? task.workspace.path.trim() : '';
@@ -259,9 +239,16 @@ export function runVerify(task, options = {}) {
     options.timeoutMs > 0
       ? options.timeoutMs
       : VERIFY_TIMEOUT_MS;
+  const exec = options.exec ?? execForVerify;
+  if (!isExecLike(exec)) {
+    return Promise.resolve({
+      pass: false,
+      output: '没有受控命令执行能力：起进程由基座执行器提供，验收没跑。',
+    });
+  }
   const job = queue.then(
-    () => runInOrder(commands, dir, timeoutMs),
-    () => runInOrder(commands, dir, timeoutMs),
+    () => runInOrder(commands, dir, timeoutMs, exec),
+    () => runInOrder(commands, dir, timeoutMs, exec),
   );
   queue = job.then(
     () => undefined,

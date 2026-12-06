@@ -1,3 +1,4 @@
+import { spawn as nodeSpawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +9,23 @@ interface VerifyResult {
   output: string;
 }
 
+interface ExecResult {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+}
+
+interface ExecCapability {
+  run: (
+    command: string,
+    args: readonly string[],
+    options?: { readonly cwd?: string; readonly timeoutMs?: number },
+  ) => Promise<ExecResult>;
+}
+
 interface AutoVerifyModule {
+  bindVerifyExec: (exec: ExecCapability | null) => void;
   commandsIn: (text: unknown, allowed?: readonly (readonly string[])[]) => string[][];
   runVerify: (
     task: Record<string, unknown>,
@@ -17,7 +34,63 @@ interface AutoVerifyModule {
 }
 
 const moduleUrl = new URL('../../plugins/task-board/server/auto-verify.mjs', import.meta.url).href;
-const { commandsIn, runVerify } = (await import(moduleUrl)) as unknown as AutoVerifyModule;
+const { bindVerifyExec, commandsIn, runVerify } = (await import(
+  moduleUrl
+)) as unknown as AutoVerifyModule;
+
+/** 单测自己造一个受控执行器：真实走子进程，但实现和基座的 exec.run 对齐（cwd、超时、windowsHide）。 */
+function testExec(): ExecCapability {
+  return {
+    run(command, args, options = {}) {
+      return new Promise<ExecResult>((resolve) => {
+        let child;
+        try {
+          child = nodeSpawn(command, [...args], {
+            cwd: options.cwd,
+            windowsHide: true,
+            stdio: ['ignore', 'pipe', 'pipe'],
+          });
+        } catch (error) {
+          resolve({ code: -1, stdout: '', stderr: String(error), timedOut: false });
+          return;
+        }
+        let stdout = '';
+        let stderr = '';
+        let timedOut = false;
+        let settled = false;
+        const timer = setTimeout(
+          () => {
+            timedOut = true;
+            child.kill();
+          },
+          typeof options.timeoutMs === 'number' ? options.timeoutMs : 10 * 60 * 1000,
+        );
+        const finish = (code: number | null) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve({ code, stdout, stderr, timedOut });
+        };
+        child.stdout?.on('data', (chunk) => {
+          stdout += String(chunk);
+        });
+        child.stderr?.on('data', (chunk) => {
+          stderr += String(chunk);
+        });
+        child.on('error', (error) => {
+          stderr += String(error);
+          finish(-1);
+        });
+        child.on('close', (code) => {
+          finish(typeof code === 'number' ? code : -1);
+        });
+      });
+    },
+  };
+}
+
+// 服务端插件不自己引 child_process：执行器由入口注入，单测也照这条路把假执行器绑进来。
+bindVerifyExec(testExec());
 
 // 测试自己建的临时目录：每个用例一个工作副本，跑完自己删。
 const root = mkdtempSync(join(tmpdir(), 'feng-auto-verify-'));
@@ -92,7 +165,7 @@ describe('任务中心：在工作副本里重跑验收命令', () => {
     expect(result.output).toContain('不通过：node --check bad.js');
   });
 
-  it('到点停：超时返回失败，把卡住的进程树收掉', async () => {
+  it('到点停：超时返回失败，把卡住的进程收掉', async () => {
     const dir = worktree();
     const verify = '`node -e "setTimeout(() => {}, 60000)"`';
     const result = await runVerify(task(verify, dir), {
