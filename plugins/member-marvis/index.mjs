@@ -146,6 +146,67 @@ function needsHumanChoice(card) {
   return cardOptionCount(card) > 1;
 }
 
+/** 四类要本人点头的红线：确认卡原文命中任一类就不自动点，转成审批卡等本人批准。 */
+const MARVIS_RED_LINE_RULES = Object.freeze([
+  {
+    category: '删除文件或数据',
+    pattern: /\b(?:rm|del|rmdir|rd|remove-item|format)\b|删除|清空/i,
+  },
+  {
+    category: '安装或卸载软件',
+    pattern: /\b(?:install|uninstall|winget|choco|msiexec)\b|安装|卸载/i,
+  },
+  {
+    category: '付款或下单',
+    pattern: /\b(?:checkout|pay)\b|付款|支付|购买|下单/i,
+  },
+  {
+    category: '发邮件或发消息',
+    pattern: /\bsend\s+email\b|发送邮件|发消息|群发/i,
+  },
+]);
+
+/** 原文里写着已确认、已取消之类的卡早就点过了，不再当新的等确认卡处理。 */
+const ANSWERED_CARD_PATTERN = /已确认|已取消|已完成|已处理|已关闭|已执行/;
+
+/** 碰红线的通知标题：跟「要挑方案」分开，本人一眼看出这张卡是碰了红线。 */
+const MARVIS_RED_LINE_TITLE = 'Marvis 有张卡碰红线，等你批准';
+
+/** 确认卡原文：raw、text、question 三样拼起来认，任一样有也算。 */
+function redLineTextOf(card) {
+  if (!isRecord(card)) return '';
+  return [card['raw'], card['text'], card['question']]
+    .filter((item) => typeof item === 'string' && item !== '')
+    .join('\n');
+}
+
+/** 卡原文属于四类红线之一时回类别名，否则回 null。英文词按整词边界认，delivery、payload 这类不算。 */
+function redLineOf(card) {
+  const text = redLineTextOf(card);
+  if (text === '') return null;
+  for (const rule of MARVIS_RED_LINE_RULES) {
+    if (rule.pattern.test(text)) return rule.category;
+  }
+  return null;
+}
+
+/** 这张卡要不要转审批卡：历史卡、测试卡和已经点过的卡照旧不算。 */
+function redLineCandidate(card) {
+  if (!isRecord(card) || card['historical'] === true || card['test'] === true) return false;
+  if (ANSWERED_CARD_PATTERN.test(redLineTextOf(card))) return false;
+  return redLineOf(card) !== null;
+}
+
+/** 碰红线的审批通知正文：第一行写类别，再贴卡片原文，最后说清批不批各自怎么走。 */
+function redLineBody(card, category) {
+  const text = redLineTextOf(card);
+  return [
+    `碰红线：${category}`,
+    text === '' ? '（卡片没有原文）' : text,
+    '批准后才点，拒绝就不点。',
+  ].join('\n');
+}
+
 /** 要本人选的通知正文：卡上的问题加全部选项原文，再说去哪挑。 */
 function humanChoiceBody(card, options) {
   const record = isRecord(card) ? card : {};
@@ -174,6 +235,9 @@ export function buildApprovalCard({ sessionId, taskId, card }) {
   const optionText = options.length
     ? `\n选项：${options.map((option, index) => `${index + 1}. ${option}`).join('；')}`
     : '';
+  // 碰红线的卡在审批卡上也写明类别，本人在待批准里一眼看出为什么没自动点。
+  const redLine = redLineOf(record);
+  const redLineLabel = redLine === null ? '' : `碰红线：${redLine}\n`;
   return {
     id: `marvis-card-${sessionId}-${cardId}`,
     taskId: str(taskId, sessionId),
@@ -182,11 +246,14 @@ export function buildApprovalCard({ sessionId, taskId, card }) {
     type: MARVIS_CONFIRM_APPROVAL_TYPE,
     category: 'marvis',
     status: 'pending',
-    command: `Marvis 确认卡片：${raw}${optionText}`,
+    command: `${redLineLabel}Marvis 确认卡片：${raw}${optionText}`,
     paths: [],
     workCopy: sessionId,
     reversible: true,
-    why: `Marvis 有一张等确认的卡片：${raw}`,
+    why:
+      redLine === null
+        ? `Marvis 有一张等确认的卡片：${raw}`
+        : `Marvis 有一张碰红线（${redLine}）的卡片：${raw}`,
     ifNot: '不点这张卡，Marvis 会一直等在界面上',
     alternative: '到 Marvis 界面自己点确认或取消',
     sessionSkipAvailable: false,
@@ -263,10 +330,21 @@ export function createMarvisService(options = {}) {
     if (card['disabled'] === true && card['needSelect'] !== true && card['needPick'] !== true) {
       return false;
     }
-    if (/已确认|已取消|已完成|已处理|已关闭|已执行/.test(str(card['raw'], str(card['text'])))) {
+    // 碰红线的卡（删东西、装卸软件、花钱、替人发消息）不自动点，转审批卡等本人批准。
+    if (redLineCandidate(card)) {
+      return false;
+    }
+    if (ANSWERED_CARD_PATTERN.test(str(card['raw'], str(card['text'])))) {
       return false;
     }
     return str(card['cardId'], str(card['fingerprint'])) !== '';
+  }
+
+  /** 轮询到的卡分两拨：要本人挑方案的、碰红线的都不自动点，只转审批卡；剩下的才照旧自动确认。 */
+  function splitHumanCards(cards) {
+    const list = Array.isArray(cards) ? cards : [];
+    const human = list.filter((card) => needsHumanChoice(card) || redLineCandidate(card));
+    return { human, pending: list.filter(eligibleAutoCard) };
   }
 
   function cardKey(sessionId, card) {
@@ -456,9 +534,8 @@ export function createMarvisService(options = {}) {
             continue;
           }
           connectFailures = 0;
-          // 要本人选的卡先挑出来：一张都不点，只通知一次；剩下的才照旧自动确认。
-          const human = Array.isArray(cards) ? cards.filter(needsHumanChoice) : [];
-          const pending = Array.isArray(cards) ? cards.filter(eligibleAutoCard) : [];
+          // 要本人选的卡、碰红线的卡先挑出来：一张都不点，只通知一次；剩下的才照旧自动确认。
+          const { human, pending } = splitHumanCards(cards);
           const seen = new Set();
           let unresolved = false;
           if (human.length > 0) {
@@ -637,6 +714,12 @@ ${MARVIS_REOPEN_HINT}`
     // 审批队列里也留一张：卡片原文和方案清单都在审批卡上，谁都不会替你选。
     const built = await enqueueCards(session, fresh);
     for (const card of fresh) {
+      // 碰红线的卡：正文第一行写明类别，再贴卡片原文，批不批由本人定。
+      const redLine = redLineOf(card);
+      if (redLine !== null) {
+        emitAttention(session, 'waiting_answer', MARVIS_RED_LINE_TITLE, redLineBody(card, redLine));
+        continue;
+      }
       const options = Array.isArray(card['options']) ? card['options'] : [];
       emitAttention(
         session,
@@ -924,10 +1007,14 @@ ${MARVIS_REOPEN_HINT}`
       return { handled: false };
     }
     const choice = record['allowed'] === true ? 'confirm' : 'cancel';
+    // 碰红线的卡批准后才点；拒绝就不点，卡片留在 Marvis 上等本人自己处理。
+    const refusedRedLine = choice === 'cancel' && redLineOf(pending.card) !== null;
     decidingApprovals.add(approvalId);
     let needsHuman = null;
     try {
-      await driver.clickCard(pending.conversationId, pending.cardId, choice);
+      if (!refusedRedLine) {
+        await driver.clickCard(pending.conversationId, pending.cardId, choice);
+      }
       const owner = sessions.get(pending.sessionId);
       if (owner !== undefined) owner.idleChecks = 0;
     } catch (error) {
@@ -1005,8 +1092,7 @@ ${MARVIS_REOPEN_HINT}`
 
   async function confirmCardsIn(conversationId) {
     const cards = await driver.listPendingCards(conversationId, { keepActive: true });
-    const human = Array.isArray(cards) ? cards.filter(needsHumanChoice) : [];
-    const pending = Array.isArray(cards) ? cards.filter(eligibleAutoCard) : [];
+    const { human, pending } = splitHumanCards(cards);
     if (human.length > 0) {
       // 这是你自己开的对话，不在 sessions 里：用对话编号当会话编号通知你。
       await notifyHumanChoice({ id: conversationId, round: 0, taskId: '', conversationId }, human);
