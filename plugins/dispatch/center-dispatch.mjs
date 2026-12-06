@@ -662,7 +662,7 @@ export function createCenterDispatcher(deps) {
         }
         dirtyWorktrees.delete(task.id);
       }
-      const workspace = await deps.prepareWorkspace(claimed.task, plan.memberId);
+      const workspace = await deps.prepareWorkspace(task.id, plan.memberId);
       if (workspace.error) {
         noteStartFailure(task, 'start_failed');
         center.sessionFailed(DISPATCHER, {
@@ -825,7 +825,7 @@ export function createCenterDispatcher(deps) {
         }
         dirtyWorktrees.delete(task.id);
       }
-      const workspace = await deps.prepareWorkspace(claimed.task, integrator);
+      const workspace = await deps.prepareWorkspace(task.id, integrator);
       if (workspace.error) {
         noteStartFailure(task, 'start_failed');
         center.sessionFailed(DISPATCHER, {

@@ -295,22 +295,58 @@ export function wireCenterDispatcher(deps) {
     }
   }
 
-  /** 改代码的活一人一份工作副本，几件同时改也撞不上；只读的、没写仓库的就在仓库里或默认目录跑。 */
-  async function prepareWorkspace(task, memberId) {
+  /**
+   * 管道操作：给改码件建 pa/center-<编号> 分支副本（数据目录 工作副本/）并登记工作目录。
+   * 只传任务编号：派活程序起的和命令行自领的件都能调；幂等，建过就返回原路径。
+   * 只读、没仓库、没写范围的件不建；建不了（不是 git 仓库、写盘失败）返回原因，不抛。
+   */
+  async function prepareWorkspace(taskId, memberId = '') {
+    // 旧调用传的是任务对象，兼容取它的编号。
+    if (isRecord(taskId)) {
+      const id = taskId.id;
+      taskId = typeof id === 'string' ? id : '';
+    }
+    const center = reflected(TASK_CENTER_SERVICE);
+    const view = isRecord(center) && typeof center.view === 'function' ? center.view() : null;
+    const task = (Array.isArray(view?.tasks) ? view.tasks : []).find((item) => item?.id === taskId);
+    if (task === undefined) return { ok: false, error: `找不到任务 ${taskId}` };
+
+    // 只读、没仓库、没写范围：原地跑，不建副本。
     if (task.readOnly || task.repoPath === '' || task.writeScope.length === 0) {
-      if (task.repoPath === '') return { cwd: undefined };
+      if (task.repoPath === '') return { ok: true, built: false, cwd: undefined };
       // 记不下开工时的样子就不开工：不然它改了文件也查不出来。写了仓库的就得是 git 仓库。
       try {
-        return { cwd: task.repoPath, baseline: await snapshot(task.repoPath) };
+        return {
+          ok: true,
+          built: false,
+          cwd: task.repoPath,
+          baseline: await snapshot(task.repoPath),
+        };
       } catch (error) {
-        return { error: `开工前没记下仓库的样子：${messageOf(error)}` };
+        return { ok: false, error: `开工前没记下仓库的样子：${messageOf(error)}` };
       }
     }
+
+    // 幂等：已经登记过工作副本就返回原来的位置，不重复建。
+    const existing = typeof task.workspace?.path === 'string' ? task.workspace.path : '';
+    if (existing !== '') {
+      return {
+        ok: true,
+        built: true,
+        existing: true,
+        path: existing,
+        cwd: existing,
+        worktreePath: existing,
+        baseCommit: String(task.workspace?.baseCommit ?? ''),
+        targetBranch: String(task.workspace?.targetBranch ?? ''),
+      };
+    }
+
     let targetBranch;
     try {
       targetBranch = await branchOf(task.repoPath);
     } catch (error) {
-      return { error: `读不到仓库在哪个分支上：${messageOf(error)}` };
+      return { ok: false, error: `读不到仓库在哪个分支上：${messageOf(error)}` };
     }
     deps.emitWorktree('create', {
       taskId: `${WORKTREE_PREFIX}${task.id}`,
@@ -321,14 +357,39 @@ export function wireCenterDispatcher(deps) {
     for (let waited = 0; waited <= WORKTREE_WAIT_MS; waited += POLL_MS) {
       const row = worktreeRow(task);
       if (isRecord(row) && typeof row.worktreePath === 'string' && row.worktreePath !== '') {
+        const path = row.worktreePath;
         // 起点提交：副本建时源仓库的 HEAD（插件的 baseRef）；记不上就当场读副本 HEAD。
         // 收改动只算这之后的，派活 startOne/startProposal 必须拿到非空才敢开工。
-        const baseCommit = String(row.baseRef ?? '') || (await headOf(row.worktreePath));
-        return { cwd: row.worktreePath, worktreePath: row.worktreePath, targetBranch, baseCommit };
+        let baseCommit;
+        try {
+          baseCommit = String(row.baseRef ?? '') || (await headOf(path));
+        } catch (error) {
+          return { ok: false, error: `工作副本建好但起点提交读不到：${messageOf(error)}` };
+        }
+        // 登记 workspace.path 和 claim.worktreePath：派活程序起的和命令行自领的件都走这一步。
+        const registered = center?.attachWorktree?.(DISPATCHER_ACTOR, {
+          taskId: task.id,
+          worktreePath: path,
+          baseCommit,
+          targetBranch,
+        });
+        if (registered?.ok !== true) {
+          return { ok: false, error: `工作副本建好但登记不上：${registered?.error ?? '没回应'}` };
+        }
+        return {
+          ok: true,
+          built: true,
+          existing: false,
+          path,
+          cwd: path,
+          worktreePath: path,
+          baseCommit,
+          targetBranch,
+        };
       }
       await wait(POLL_MS);
     }
-    return { error: `${WORKTREE_WAIT_MS / 1000} 秒内没建好工作副本` };
+    return { ok: false, error: `${WORKTREE_WAIT_MS / 1000} 秒内没建好工作副本` };
   }
 
   /**
@@ -687,5 +748,7 @@ export function wireCenterDispatcher(deps) {
     }
     return onAttention(payload);
   };
+  // 管道操作暴露出去：命令行自领的件也能按编号备工作副本，不必经过自动派活。
+  dispatcher.prepareWorkspace = (taskId, memberId) => prepareWorkspace(taskId, memberId);
   return dispatcher;
 }

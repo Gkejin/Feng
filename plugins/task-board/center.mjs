@@ -1535,6 +1535,39 @@ export function attachWorktree(center, actor, input, now) {
   return done(found.task, []);
 }
 
+/**
+ * 管道操作：登记改码件的工作副本位置，幂等。副本本身由派活在插件层建好后带进来。
+ * 只读件、没仓库、没写范围的件不建副本，也不改任务；派活程序起的（dispatcher）和命令行自领的（scheduler）件都能调。
+ * 已经登记过就返回原路径，不重复建、不覆盖上一任留下的位置。
+ */
+export function prepareWorkspace(center, actor, input, now) {
+  const denied = checkRole(center, actor, ['dispatcher', 'scheduler']);
+  if (denied !== '') return fail(denied);
+  const record = isRecord(input) ? input : {};
+  const task = center.tasks.get(str(record.taskId));
+  if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
+  // 只读、没仓库、没写范围：不建副本，也不登记。
+  if (task.readOnly || task.repoPath === '' || task.writeScope.length === 0) {
+    return { ...done(task, []), built: false, reason: '只读件或没写范围，不建工作副本' };
+  }
+  // 幂等：登记过就直接回原路径。
+  const path = str(task.workspace?.path);
+  if (path !== '') {
+    return { ...done(task, []), built: true, path, existing: true };
+  }
+  const next = str(record.worktreePath);
+  if (next === '') return { ...done(task, []), built: false, needBuild: true };
+  if (task.claim != null) task.claim.worktreePath = next;
+  // targetBranch：派活时仓库在的分支，并回去只并到这个分支，中途有人切了分支就不并。
+  task.workspace = {
+    path: next,
+    baseCommit: str(record.baseCommit),
+    targetBranch: str(record.targetBranch),
+  };
+  task.updatedAt = now;
+  return { ...done(task, []), built: true, path: next, existing: false };
+}
+
 /** 方案并行稿的原稿最多留几份、每份多长：整合的方案在 summary 里，这几份留着让人并排看各自好在哪。 */
 const DRAFT_COUNT_LIMIT = 8;
 const DRAFT_TEXT_LIMIT = 12_000;
