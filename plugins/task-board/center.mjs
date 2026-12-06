@@ -87,6 +87,8 @@ export const SCHEDULER_AWAY_MS = 30 * 60_000;
 export const TITLE_MAX = 120;
 /** 待验收太久没人验，发一次催验事件；不自动放开写范围，改动还在里面。 */
 export const REVIEW_NUDGE_MS = 60 * 60_000;
+/** 机器能核的件自动通过时每五件抽一件留给主会话：核得了的也不能全信机器，留一份人工看。 */
+export const AUTO_ACCEPT_SAMPLE = 5;
 /** 改动没并回去时自动再并的间隔：一次比一次等得久，免得一直撞同一个冲突把派活占死。 */
 const MERGE_RETRY_WAIT_MS = [30_000, 2 * 60_000, 5 * 60_000, 15 * 60_000, 30 * 60_000];
 /** 自动再并的次数上限；用完就停在「已完成、改动没并回去」，等人工出口。 */
@@ -380,6 +382,11 @@ export function createCenter(snapshot = {}) {
     pausedBy: typeof snapshot.pausedBy === 'string' ? snapshot.pausedBy : '',
     pausedAt: Number.isFinite(snapshot.pausedAt) ? snapshot.pausedAt : 0,
     schedulerSeenAt: Number.isFinite(snapshot.schedulerSeenAt) ? snapshot.schedulerSeenAt : 0,
+    // 机器自动通过的抽样计数：每五件抽一件留给主会话，重启后接着算（存进 meta 那一行）。
+    autoAcceptCount:
+      Number.isFinite(snapshot.autoAcceptCount) && snapshot.autoAcceptCount > 0
+        ? Math.trunc(snapshot.autoAcceptCount)
+        : 0,
     // 载入发现的问题；center-service 并进 storeProblem 给界面看，任务本身原样留着。
     problems,
   };
@@ -394,6 +401,7 @@ export function snapshotOf(center) {
     pausedBy: center.pausedBy,
     pausedAt: center.pausedAt,
     schedulerSeenAt: center.schedulerSeenAt,
+    autoAcceptCount: Number.isFinite(center.autoAcceptCount) ? center.autoAcceptCount : 0,
   };
 }
 
@@ -1751,6 +1759,8 @@ export function submit(center, actor, input, now) {
   task.doneBySelf = false;
   const drafts = draftsOf(record.drafts);
   task.submission = {
+    // 核真结果一并存下：sweep 挑自动通过时照这份复判，不再重跑 git 核真。
+    check,
     at: now,
     version: task.version,
     summary,
@@ -1894,7 +1904,13 @@ export function accept(center, actor, input, now) {
   task.status = STATUS.accepted;
   closeSegment(task, now);
   task.finishedAt = now;
-  task.review = { at: now, verdict: 'accepted', note: str(record.note), output: '' };
+  task.review = {
+    at: now,
+    verdict: 'accepted',
+    note: str(record.note),
+    // 验收命令的实际输出（机器自动通过时带上），人工验收时为空。
+    output: str(record.output),
+  };
   markRealActivity(task.claim, now);
   task.claim = null;
   // 在工作副本里改了代码的，通过后由派活并回原来的分支；并完之前排在后面的不开工。
@@ -2260,6 +2276,8 @@ export function recordUsage(center, actor, input, now) {
 export function sweep(center, now) {
   const changed = [];
   const events = [];
+  /** 这一轮挑中的自动验收件：一轮最多挑一件，验收命令由服务层串行重跑。 */
+  let autoAcceptId = '';
   const markChanged = (task) => {
     if (!changed.some((item) => item.id === task.id)) changed.push(task);
   };
@@ -2315,6 +2333,61 @@ export function sweep(center, now) {
             now,
           ),
         );
+      }
+      // 机器自动通过：核真确实核过的件，机器能验就自己验；每五件抽一件、核不了、验收没跑过的
+      // 留给主会话。一轮最多挑一件，验收命令由服务层串行重跑，跑过才以调度身份通过。
+      if (task.submission != null) {
+        if (Number.isFinite(task.autoAcceptTriedAt) || Number.isFinite(task.autoAcceptAt)) {
+          // 试过了（抽样留人、验不过）或正在验：留给主会话，不反复试。
+        } else if (autoAcceptId !== '') {
+          // 这轮已经挑了一件，剩下的等下一轮，别一次把验收命令全排满。
+        } else {
+          const eligible = machineEligible(task, task.submission, task.submission.check);
+          if (!eligible.ok) {
+            // 核不了（没核真过、碰了不该碰的、提交里有删除）：留给主会话。
+            task.autoAcceptTriedAt = now;
+            markChanged(task);
+            events.push(
+              event(
+                task.id,
+                { role: 'system' },
+                'auto_accept_skipped',
+                `留给主会话：${eligible.reason}`,
+                now,
+              ),
+            );
+          } else {
+            const count =
+              (Number.isFinite(center.autoAcceptCount) ? center.autoAcceptCount : 0) + 1;
+            center.autoAcceptCount = count;
+            if (count % AUTO_ACCEPT_SAMPLE === 0) {
+              // 每五件抽一件：这件交给主会话人工看，机器不自动通过。
+              task.autoAcceptTriedAt = now;
+              markChanged(task);
+              events.push(
+                event(
+                  task.id,
+                  { role: 'system' },
+                  'auto_accept_sampled',
+                  '每五件抽一件，这件留给主会话验收',
+                  now,
+                ),
+              );
+            } else {
+              task.autoAcceptAt = now;
+              autoAcceptId = task.id;
+              events.push(
+                event(
+                  task.id,
+                  { role: 'system' },
+                  'auto_accept_started',
+                  '核真过了，开始重跑验收命令',
+                  now,
+                ),
+              );
+            }
+          }
+        }
       }
       continue;
     }
@@ -2495,6 +2568,16 @@ export function nextWatchDeadline(center, now) {
     }
     if (task.status === STATUS.submitted) {
       const submittedAt = Number.isFinite(task.submission?.at) ? task.submission.at : NaN;
+      // 机器能核的件交回后马上醒一次，先把自动通过跑起来，不用等催验的一小时。
+      if (
+        task.submission != null &&
+        !Number.isFinite(task.autoAcceptTriedAt) &&
+        !Number.isFinite(task.autoAcceptAt) &&
+        machineEligible(task, task.submission, task.submission.check).ok
+      ) {
+        keep(now);
+        continue;
+      }
       if (!Number.isFinite(task.reviewNudgedAt)) keep(submittedAt + REVIEW_NUDGE_MS);
       continue;
     }

@@ -25,6 +25,7 @@ import {
   sessionFailed,
   setPaused,
   snapshotOf,
+  STATUS,
   startBySelf,
   stuck,
   submit,
@@ -83,6 +84,8 @@ function metaOf(center) {
     pausedBy: snapshot.pausedBy,
     pausedAt: snapshot.pausedAt,
     schedulerSeenAt: snapshot.schedulerSeenAt,
+    // 自动通过的抽样计数：每五件抽一件留给主会话，重启后接着算。
+    autoAcceptCount: Number.isFinite(snapshot.autoAcceptCount) ? snapshot.autoAcceptCount : 0,
   };
 }
 
@@ -307,6 +310,103 @@ export function createCenterService({
     return { ok: false, error: '别处刚改过这件，请重试', events: [], changed: [] };
   }
 
+  /** 验收命令模块按需加载：没活要自动验时不碰起进程那一套。 */
+  let verifyRunner = null;
+  function loadVerifyRunner() {
+    if (verifyRunner === null) {
+      verifyRunner = import('./server/auto-verify.mjs').then((module) => module.runVerify);
+    }
+    return verifyRunner;
+  }
+
+  /** 一次只跑一件验收命令：上一件还没验完就等它，串行不抢资源。 */
+  let autoAcceptRunning = false;
+
+  /** 事件里只留验收输出最前一小段：整段进 review.output，事件别把存档撑大。 */
+  function briefOf(output) {
+    const first =
+      String(output ?? '')
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line !== '')[0] ?? '';
+    return first.length > 160 ? `${first.slice(0, 160)}…` : first;
+  }
+
+  /**
+   * 机器自动通过：sweep 挑中的那件，在它的工作副本里重跑验收命令，跑过就以调度身份通过，
+   * 备注写「机器核过自动通过」和验收输出；没跑或没过就留给主会话，不再自动试。
+   * 串行，一次只验一件；出任何错都按「没验过」留给主会话，不把异常抛给调用方。
+   */
+  async function autoAcceptOnce() {
+    if (autoAcceptRunning) return;
+    const picked = [...center.tasks.values()].find(
+      (task) => task.status === STATUS.submitted && Number.isFinite(task.autoAcceptAt),
+    );
+    if (picked === undefined) return;
+    autoAcceptRunning = true;
+    try {
+      await acceptOrLeaveToScheduler(picked);
+    } finally {
+      // 验收和写盘都做完才放开：下一轮 sweep 别在中间插进来重跑同一件。
+      autoAcceptRunning = false;
+    }
+  }
+
+  /** 跑一件的验收命令，按结果自动通过或留给主会话。 */
+  async function acceptOrLeaveToScheduler(picked) {
+    let verdict = { pass: false, output: '' };
+    try {
+      const runVerify = await loadVerifyRunner();
+      verdict = await runVerify(picked);
+    } catch (error) {
+      verdict = {
+        pass: false,
+        output: `验收命令没跑起来：${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+    if (verdict.pass === true) {
+      commit(undefined, () =>
+        accept(
+          center,
+          { role: 'scheduler' },
+          {
+            taskId: picked.id,
+            // 程序自动通过不代表主脑在场，别刷「主脑露面」。
+            fromDispatch: true,
+            note: '机器核过自动通过',
+            output: verdict.output,
+          },
+          now(),
+        ),
+      );
+      return;
+    }
+    // 验收命令没跑（没有工作副本、抽不到命令）或没过：留给主会话，标上试过、不再反复。
+    commit(undefined, () => {
+      const task = center.tasks.get(picked.id);
+      if (task === undefined || task.status !== STATUS.submitted) {
+        return { ok: true, error: '', events: [], changed: [] };
+      }
+      task.autoAcceptAt = null;
+      task.autoAcceptTriedAt = now();
+      task.updatedAt = now();
+      return {
+        ok: true,
+        error: '',
+        events: [
+          {
+            taskId: task.id,
+            actor: '程序',
+            kind: 'auto_accept_failed',
+            text: `机器验收没跑过，留给主会话：${briefOf(verdict.output)}`,
+            at: now(),
+          },
+        ],
+        changed: [task.id],
+      };
+    });
+  }
+
   function view() {
     return { ...viewCenter(center, now()), events: recent, storeProblem };
   }
@@ -370,8 +470,14 @@ export function createCenterService({
       }));
     },
     sweep(requestId) {
-      if (storeBroken) return { ok: false, error: storeProblem, events: [], changed: [] };
-      return commit(requestId, () => sweep(center, now()));
+      if (storeBroken) {
+        return { ok: false, error: storeProblem, events: [], changed: [], autoAccept: null };
+      }
+      const result = commit(requestId, () => sweep(center, now()));
+      // 自动验收串行跟在后面：sweep 照旧同步返回（看门狗、开库都这么用），
+      // 验收命令跑完再改状态；要等的调用方 await 这个 promise。
+      const autoAccept = autoAcceptOnce();
+      return { ...result, autoAccept };
     },
     /** 只查不写的动作（列板、翻已结束的页、按编号查）也算主脑露面：和状态机里记在场一个口径，界面不误标「主脑不在」。 */
     touchScheduler(actor) {
