@@ -269,6 +269,7 @@ function createRpc(
     recordTraffic = () => undefined,
     onClose = () => undefined,
     exitReason = null,
+    onMalformedLine = () => undefined,
   } = {},
 ) {
   let nextId = 1;
@@ -291,62 +292,70 @@ function createRpc(
     recordTraffic('发出', line);
   }
 
+  /** 解析一行 stdout：非法行只提醒不拒请求；带 method 的是请求，带 id 的是答复。 */
+  function handleLine(line) {
+    if (line.trim() === '') {
+      return;
+    }
+    recordTraffic('收到', line);
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      onMalformedLine(line);
+      return;
+    }
+    if (typeof message?.method === 'string') {
+      void Promise.resolve(onRequest(message))
+        .then((result) => {
+          if (typeof message.id === 'number') {
+            send({ jsonrpc: '2.0', id: message.id, result: result ?? {} });
+          }
+        })
+        .catch((error) => {
+          if (typeof message.id === 'number') {
+            send({
+              jsonrpc: '2.0',
+              id: message.id,
+              error: {
+                code: -32603,
+                message: error instanceof Error ? error.message : String(error),
+              },
+            });
+          }
+        });
+      return;
+    }
+    const waiter = pending.get(message?.id);
+    if (waiter === undefined) {
+      return;
+    }
+    pending.delete(message.id);
+    clearTimeout(waiter.timer);
+    if (message.error !== undefined) {
+      waiter.reject(new Error(String(message.error?.message ?? 'ACP 调用失败')));
+    } else {
+      waiter.resolve(message.result ?? {});
+    }
+  }
+
   stdout?.setEncoding?.('utf8');
   stdout?.on?.('data', (chunk) => {
     buffer += String(chunk);
     const lines = buffer.split('\n');
     buffer = lines.pop() ?? '';
     for (const line of lines) {
-      if (line.trim() === '') {
-        continue;
-      }
-      recordTraffic('收到', line);
-      let message;
-      try {
-        message = JSON.parse(line);
-      } catch {
-        const waiter = pending.get(0);
-        if (waiter !== undefined) {
-          pending.delete(0);
-          waiter.reject(new Error(`${who} 输出了非法 JSON-RPC 行`));
-        }
-        continue;
-      }
-      if (typeof message?.method === 'string') {
-        void Promise.resolve(onRequest(message))
-          .then((result) => {
-            if (typeof message.id === 'number') {
-              send({ jsonrpc: '2.0', id: message.id, result: result ?? {} });
-            }
-          })
-          .catch((error) => {
-            if (typeof message.id === 'number') {
-              send({
-                jsonrpc: '2.0',
-                id: message.id,
-                error: {
-                  code: -32603,
-                  message: error instanceof Error ? error.message : String(error),
-                },
-              });
-            }
-          });
-        continue;
-      }
-      const waiter = pending.get(message?.id);
-      if (waiter === undefined) {
-        continue;
-      }
-      pending.delete(message.id);
-      clearTimeout(waiter.timer);
-      if (message.error !== undefined) {
-        waiter.reject(new Error(String(message.error?.message ?? 'ACP 调用失败')));
-      } else {
-        waiter.resolve(message.result ?? {});
-      }
+      handleLine(line);
     }
   });
   stdout?.on?.('close', () => {
+    // 成员可能没写换行就退了：缓冲里留的最后一行照样当一行解析，别把答复丢了。
+    // 要在摘掉 pending 之前做，否则这行就算合法也没人认领。
+    if (buffer !== '') {
+      const last = buffer;
+      buffer = '';
+      handleLine(last);
+    }
     // 成员不在了：之后的答复（包括下面结清时答的「取消」）都不再往已断的管道里写。
     closed = true;
     onClose();
@@ -1806,6 +1815,16 @@ export function createAcpDriver(ctx, resources, options = {}) {
           },
           onClose: () => memberExited(session),
           exitReason: () => memberProcess.reason(),
+          onMalformedLine: (raw) => {
+            const line = typeof raw === 'string' ? raw : String(raw);
+            attention(
+              session,
+              'aborted',
+              '成员输出了无法解析的行',
+              '成员吐了一行不是 JSON 的内容：' + line.slice(0, 200),
+              false,
+            );
+          },
         },
       );
       const init = await session.rpc.request('initialize', {
