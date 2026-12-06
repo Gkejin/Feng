@@ -42,7 +42,7 @@ describe('withExternalPaths', () => {
   });
 
   it('换了盘符：同一份库在新盘符下解析到新位置', () => {
-    const first = openSettings('F:\\风', []);
+    const first = openSettings('F:\\风', ['F:\\资料\\规则.md']);
     first.wrapped.set('memory.rulesPath', 'F:\\资料\\规则.md');
     const raw = first.inner.get('memory.rulesPath');
     const moved = openSettings('E:\\风', ['E:\\资料\\规则.md']);
@@ -56,9 +56,45 @@ describe('withExternalPaths', () => {
     });
   });
 
+  it('目录不存在时当场拒掉，说目录不存在', () => {
+    const { inner, wrapped } = openSettings('F:\\风', []);
+    const result = wrapped.set('memory.rulesPath', 'F:\\资料\\规则.md');
+    expect(result).toMatchObject({ applied: false, code: 'invalid-setting' });
+    expect(result.message).toContain('目录不存在');
+    expect(inner.get('memory.rulesPath')).toBe('');
+    const many = wrapped.setMany({ 'memory.rulesPath': 'F:\\资料\\规则.md' });
+    expect(many.applied).toEqual([]);
+    expect(many.rejected[0]).toMatchObject({ code: 'invalid-setting' });
+    expect(String(many.rejected[0]?.message)).toContain('目录不存在');
+    expect(inner.get('memory.rulesPath')).toBe('');
+  });
+
+  it('目录在的时候照常保存', () => {
+    const { inner, wrapped } = openSettings('F:\\风', ['F:\\资料']);
+    expect(wrapped.set('memory.rulesPath', 'F:\\资料').applied).toBe(true);
+    expect(String(inner.get('memory.rulesPath')).startsWith(EXTERNAL_PATH_PREFIX)).toBe(true);
+  });
+
+  it('快照恢复给的跳过参数：目录不存在也写得进', () => {
+    const { inner, wrapped } = openSettings('F:\\风', []);
+    const result = wrapped.set('memory.rulesPath', 'F:\\资料\\规则.md', 'local', {
+      skipExistsCheck: true,
+    });
+    expect(result.applied).toBe(true);
+    expect(String(inner.get('memory.rulesPath')).startsWith(EXTERNAL_PATH_PREFIX)).toBe(true);
+    expect(wrapped.all().externalPaths?.['memory.rulesPath']).toMatchObject({ status: 'missing' });
+    const many = wrapped.setMany(
+      { 'memory.rulesPath': 'F:\\别处\\规则.md' },
+      { skipExistsCheck: true },
+    );
+    expect(many.applied).toContain('memory.rulesPath');
+  });
+
   it('找不到时不报错，视图里带 missing 和上次的完整路径', () => {
-    const { wrapped } = openSettings('F:\\风', []);
-    wrapped.set('memory.rulesPath', 'F:\\资料\\规则.md');
+    const dirs: string[] = ['F:\\资料\\规则.md'];
+    const { wrapped } = openSettings('F:\\风', dirs);
+    expect(wrapped.set('memory.rulesPath', 'F:\\资料\\规则.md').applied).toBe(true);
+    dirs.length = 0;
     expect(wrapped.all().externalPaths?.['memory.rulesPath']).toMatchObject({
       status: 'missing',
       lastPath: 'F:\\资料\\规则.md',
