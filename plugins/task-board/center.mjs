@@ -33,6 +33,7 @@ import {
   sharedScopeHit,
   within,
 } from './center/scope.mjs';
+import { dependsReaches, makesCycle } from './center/graph.mjs';
 
 export {
   STATUS,
@@ -527,34 +528,6 @@ export function commanderBeat(center, actor, input, now) {
     beat: true,
     commander: commanderBrief(center),
   };
-}
-
-/** 依赖成不成环：从新依赖出发顺着依赖往下走，走回自己就是环。 */
-function makesCycle(center, taskId, dependsOn) {
-  const seen = new Set();
-  const stack = [...dependsOn];
-  while (stack.length > 0) {
-    const id = stack.pop();
-    if (id === taskId) return true;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    stack.push(...(center.tasks.get(id)?.dependsOn ?? []));
-  }
-  return false;
-}
-
-/** 顺着 dependsOn 从 fromId 走，能不能到 targetId：直接依赖或隔几层都算。 */
-function dependsReaches(center, fromId, targetId) {
-  const seen = new Set();
-  const stack = [...(center.tasks.get(fromId)?.dependsOn ?? [])];
-  while (stack.length > 0) {
-    const id = stack.pop();
-    if (id === targetId) return true;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    stack.push(...(center.tasks.get(id)?.dependsOn ?? []));
-  }
-  return false;
 }
 
 /** 新发的件和板上没结束、也没用 dependsOn 排过先后的件，写范围撞在哪几件。 */
