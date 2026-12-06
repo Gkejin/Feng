@@ -33,6 +33,10 @@ const KNOWLEDGE_GRAPH_TTL_MS = 30_000;
 /** 缓存清理定时器的间隔，和扫描图 TTL 对齐。 */
 const KNOWLEDGE_CACHE_SWEEP_MS = 30_000;
 const SEARCH_DEFAULT = 5;
+/** 搜索日志单文件上限：超过就轮转成 调用.1.jsonl，只留一份旧的。 */
+const KNOWLEDGE_LOG_MAX_BYTES = 5 * 1024 * 1024;
+/** 日志写失败时发一条提醒，经事件送给界面；不拖累搜索结果。 */
+const KNOWLEDGE_LOG_ERROR_EVENT = 'knowledge/log-error';
 /** apps/知识库 的仓库根和 sqlite 索引库：在线搜索与离线直查共用同一份索引。 */
 const KNOWLEDGE_BASE_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const KNOWLEDGE_INDEX_FILE = fileURLToPath(
@@ -445,17 +449,41 @@ export default function apply(ctx, resources) {
    * 记一次知识搜索：时间、谁调的、问题、筛选、limit、命中段数、模式、命中的文件。
    * 在线和离线写同一份格式，落在插件数据目录 知识日志/调用.jsonl；写日志出错不动搜索结果。
    */
+  /** 日志写不进去不能拖累搜索，但要发一条提醒，别让没记上悄悄过去。 */
+  function warnKnowledgeLog(error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    const message = `资料库搜索日志没写成，这次搜索没记进日志：${reason}`;
+    if (typeof ctx?.emit === 'function') {
+      ctx.emit(KNOWLEDGE_LOG_ERROR_EVENT, {
+        type: KNOWLEDGE_LOG_ERROR_EVENT,
+        pluginId: 'knowledge',
+        message,
+      });
+    }
+  }
+
   async function appendKnowledgeLog(line) {
     if (typeof resources?.dataDir !== 'string' || resources.dataDir === '') return;
     const logDir = join(resources.dataDir, '知识日志');
     const logFile = join(logDir, '调用.jsonl');
+    const rotatedFile = join(logDir, '调用.1.jsonl');
     try {
       const scoped = openFs();
       await scoped.mkdir(logDir);
-      const previous = await scoped.readText(logFile).catch(() => '');
-      await scoped.writeText(logFile, previous + line);
-    } catch {
-      // 日志是旁路：写不进去不拖累搜索。
+      // 写前看大小：超限先把当前日志轮转掉，再追加这一行，新文件从这行开始。
+      let size = 0;
+      try {
+        size = await scoped.size(logFile);
+      } catch {
+        // 文件还不存在（或读不到大小）按 0 算，直接追加。
+      }
+      if (size > KNOWLEDGE_LOG_MAX_BYTES) {
+        await scoped.remove(rotatedFile, { force: true }); // 旧的先删，只留一份。
+        await scoped.rename(logFile, rotatedFile);
+      }
+      await scoped.appendText(logFile, line);
+    } catch (error) {
+      warnKnowledgeLog(error);
     }
   }
 

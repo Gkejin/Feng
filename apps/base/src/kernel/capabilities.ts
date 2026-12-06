@@ -13,6 +13,7 @@ import { realpathSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import {
   access,
+  appendFile,
   copyFile as copyFileFs,
   lstat,
   mkdir as mkdirFs,
@@ -187,6 +188,8 @@ export interface ScopedFs {
   /** 返回文件最后改动的时刻（毫秒）；只读白名单里的路径也能看。目录、链接或读不到时抛错。 */
   modifiedAt(path: string): Promise<number>;
   writeText(path: string, text: string): Promise<void>;
+  /** 在文件末尾追加文本；作用域与 writeText 同一套，不读原文件、不整份写回。 */
+  appendText(path: string, text: string): Promise<void>;
   /** 独占创建随机临时文件，核对不是链接后原子替换；插件不能预置临时名。 */
   writeTextAtomic(path: string, text: string): Promise<void>;
   /** 从作用域内只读源复制文件到可写目标；两端分别校验，不跟随越界链接。 */
@@ -401,6 +404,9 @@ export function createPluginCapabilities(
         },
         async writeText(path: string, text: string): Promise<void> {
           await writeFile(resolveWrite(path), text, 'utf8');
+        },
+        async appendText(path: string, text: string): Promise<void> {
+          await appendFile(resolveWrite(path), text, 'utf8');
         },
         async writeTextAtomic(path: string, text: string): Promise<void> {
           const target = resolveWrite(path);
