@@ -68,6 +68,19 @@ const ENV_FIRST_RE =
 /** 往前找环境变量时最多看这么远，再往前的就不算同一句了。 */
 const BUNDLE_LOOKBACK = 240;
 
+/**
+ * 打包版不带、运行时也不会按产物位置去读的资源：单文件内联后留下的 new URL 相对引用会在产物里落空，
+ * 属预期，放行。fake-agent 只在开发跑和端到端测试里当假成员用，不进发布包。
+ */
+const BUNDLE_RESOURCE_ALLOWLIST = ['tools/fake-agent/index.mjs'];
+
+function isAllowlistedBundleResource(reference) {
+  const specifier = posixNormalize(reference.specifier);
+  return BUNDLE_RESOURCE_ALLOWLIST.some(
+    (tail) => specifier === tail || specifier.endsWith('/' + tail),
+  );
+}
+
 function withRuntimeResources(entries) {
   return [...entries, ...RUNTIME_RESOURCES];
 }
@@ -191,6 +204,7 @@ export function findMissingBundleResources(bundleSources, packagedFiles) {
     const from = posixNormalize(bundleFile);
     for (const reference of bundleUrlReferences(source)) {
       if (reference.afterEnvVar) continue;
+      if (isAllowlistedBundleResource(reference)) continue;
       const target = posixNormalize(posixJoin(posixDirname(from), reference.specifier));
       if (!packaged.has(target)) {
         missing.add(from + ' → ' + reference.specifier + '（产物里没有 ' + target + '）');

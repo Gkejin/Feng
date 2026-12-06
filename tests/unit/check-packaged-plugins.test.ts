@@ -165,6 +165,22 @@ describe('出包插件完整性检查', () => {
     ).toEqual([]);
   });
 
+  // fake-agent 只在开发和端到端测试里当假成员用：打包版不带它，按 import.meta.url 定位落空也放行。
+  it('fake-agent 白名单放行，产物里没有也不报落空', () => {
+    const bundleSources = {
+      'build/bundle/plugins/acp-driver/server/index.mjs':
+        "var FAKE = fileURLToPath(new URL('../../tools/fake-agent/index.mjs', import.meta.url));",
+      'build/bundle/plugins/member-registry/server/index.mjs':
+        "var FAKE = fileURLToPath(new URL('../../tools/fake-agent/index.mjs', import.meta.url));",
+    };
+    expect(
+      findMissingBundleResources(bundleSources, [
+        'build/bundle/plugins/acp-driver/server/index.mjs',
+        'build/bundle/plugins/member-registry/server/index.mjs',
+      ]),
+    ).toEqual([]);
+  });
+
   it('产物里的转义写法还原成真路径再比对', () => {
     const bundleSources = {
       'build/bundle/plugins/member-feng/server/index.mjs':

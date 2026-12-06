@@ -1,8 +1,8 @@
 // 打成单文件：基座和各插件服务端打进仓库根下的 build/bundle/，产物只给发布用。
 // 开发时不读这些产物——开发直接跑源码；第 2 步再把它们接进发布流程。
 import { build } from 'esbuild';
-import { existsSync, readdirSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -26,6 +26,35 @@ const ESM_REQUIRE_BANNER =
   '// ESM 单文件垫真实 require：esbuild 把 CJS 依赖的 require 转成 __require 垫片，没真实 require 就报 Dynamic require。\n' +
   "import { createRequire } from 'node:module';\n" +
   'const require = createRequire(import.meta.url);\n';
+
+/**
+ * 单文件内联后仍按 new URL(..., import.meta.url) 按自身位置找的运行时资源：esbuild 不当静态依赖打，
+ * 运行起来却会去产物里找。源 → 产物位置，和 check-packaged-plugins.mjs 的产物定位保持同一口径。
+ */
+const INLINED_RESOURCES = [
+  // dispatch 单文件内联了 member-feng 的启动配置，按自身位置找它的 ACP 端。
+  [
+    'plugins/member-feng/agent/acp-agent.mjs',
+    'build/bundle/plugins/dispatch/server/agent/acp-agent.mjs',
+  ],
+  // dispatch 单文件内联了 self-release.mjs，按自身位置找出版跑腿程序。
+  [
+    'plugins/dispatch/self-release/runner.mjs',
+    'build/bundle/plugins/dispatch/server/self-release/runner.mjs',
+  ],
+  // member-registry 单文件内联了 member-claude 的启动配置，按自身位置找它的 ACP 端。
+  [
+    'plugins/member-claude/agent/acp-agent.mjs',
+    'build/bundle/plugins/member-registry/server/agent/acp-agent.mjs',
+  ],
+  // gemini-bridge 单文件按自身位置找连接器入口的回落路径。
+  [
+    'plugins/gemini-bridge/connector/index.mjs',
+    'build/bundle/plugins/gemini-bridge/connector/index.mjs',
+  ],
+  // member-feng 单文件内联了 ACP 端，它按自身位置找风的命令行入口。
+  ['apps/风/src/cli.ts', 'build/bundle/apps/风/src/cli.ts'],
+];
 
 const targets = [
   {
@@ -72,6 +101,12 @@ for (const target of targets) {
     bytes: statSync(target.out).size,
     ms: performance.now() - started,
   });
+}
+
+for (const [from, to] of INLINED_RESOURCES) {
+  const dest = join(root, to);
+  mkdirSync(dirname(dest), { recursive: true });
+  copyFileSync(join(root, from), dest);
 }
 
 const KiB = 1024;
