@@ -1,6 +1,6 @@
 // 覆盖：plugins/dispatch plugins/task-board
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { launchApp } from './helpers/appWindow';
+import { launchApp, openTaskCenter } from './helpers/appWindow';
 
 const GROUP_ID = 's27c-decision-group';
 const SESSION_ID = 's27c-decision-session';
@@ -125,15 +125,18 @@ test('S27b 决策卡默认不预选，真点击与真命令完成决策', async 
     await expect(card).toContainText('推荐');
     await expect(card.locator('input[type="radio"]')).toHaveCount(2);
     await expect(card.locator('input[type="radio"]').first()).not.toBeChecked();
-    await expect(page.getByRole('region', { name: '等你处理' }).getByText(/提出$/)).toBeVisible();
+    // 任务中心是整页、盖在对话上：开页看等你处理，看完回到对话再点卡片。
+    const center = await openTaskCenter(page);
+    await expect(center.getByRole('region', { name: '等你处理' }).getByText(/提出$/)).toBeVisible();
     await expect(page.getByText('还没有任务')).toHaveCount(0);
+    await expect(page.getByRole('region', { name: '已结束' })).toHaveCount(0);
+    await page.getByTestId('plugin-page-back').click();
     const rowPadding = await page.locator('.flow .decision-row').evaluate((row) => {
       const style = getComputedStyle(row);
       return { top: parseFloat(style.paddingTop), bottom: parseFloat(style.paddingBottom) };
     });
     expect(rowPadding.top).toBeGreaterThan(0);
     expect(rowPadding.bottom).toBe(rowPadding.top);
-    await expect(page.getByRole('region', { name: '已结束' })).toHaveCount(0);
     const fallback = await card.locator('.decision-fallback').boundingBox();
     const box = await card.boundingBox();
     expect(fallback !== null && box !== null).toBe(true);
@@ -161,6 +164,7 @@ test('S27b 决策卡默认不预选，真点击与真命令完成决策', async 
     if (messageBox !== null && doneBox !== null) {
       expect(Math.abs(doneBox.x - messageBox.x)).toBeLessThan(2);
     }
+    await openTaskCenter(page);
     await expect(page.getByRole('region', { name: '等你处理' })).not.toContainText(
       '等你定：用哪种改法？',
     );
@@ -216,7 +220,7 @@ test('S27c 一个对话两件任务两张决策：未定逐张出，已定只留
   }
 });
 
-test('S27c 挂不上对话的决策走右栏对话框', async () => {
+test('S27c 挂不上对话的决策在任务中心里开对话框', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
@@ -224,6 +228,7 @@ test('S27c 挂不上对话的决策走右栏对话框', async () => {
     await seedSession(page);
     await queueDecision(page, 't-dialog', 'd-dialog', 4000, []);
     await expect(page.locator('.flow [data-kind="decision-card"]')).toHaveCount(0);
+    await openTaskCenter(page);
     await expect(page.getByRole('region', { name: '等你处理' })).toBeVisible();
 
     const item = page.getByRole('region', { name: '等你处理' }).getByText('等你定：用哪种改法？');
@@ -251,7 +256,7 @@ test('S27c 整板全空只出居中空态和去群里说', async () => {
     // 第一次打开就有「主对话」：输入框在，空态给「去群里说」
     await expect(page.getByRole('heading', { name: '主对话', level: 2 })).toBeVisible();
     await expect(page.getByRole('textbox', { name: '消息输入框' })).toBeVisible();
-    await expect(page.locator('h2.tc-title')).toContainText('任务中心');
+    await openTaskCenter(page);
     await expect(page.locator('.tc-blank')).toContainText('还没有任务');
     await expect(
       page.locator('.tc-blank').getByRole('button', { name: '写下要做的事' }),
@@ -291,6 +296,8 @@ test('S27c 没有 open 决策的 blocked 任务仍不算整板空', async () => 
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1440, height: 800 });
     await seedSession(page);
+    // 先开页再灌状态：页一打开会向后端要一次真状态，晚灌的才不被盖掉。
+    await openTaskCenter(page);
     await page.evaluate((sessionId) => {
       window.dispatchEvent(
         new CustomEvent('task-board-test-state', {

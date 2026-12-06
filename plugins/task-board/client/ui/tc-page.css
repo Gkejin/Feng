@@ -1,0 +1,167 @@
+/*
+ * 任务中心整页的排法：外框（页头 44）由宿主给，这里管页体。
+ * 内容列最宽 1200 居中；工具条、两个开关、提示行在上，等你处理整宽置顶，下面左右两列，窄了合成一列。
+ * 行、组头、详情的样子照 task-board.css 和 center-detail.css，不在这里另改。
+ * 规格见记忆仓库 项目/风/调研/界面参考/任务中心页.md「规格草稿」。
+ */
+/* 页体是块级滚动区：.tc 默认的竖向弹性排法会把居中的内容列缩成内容宽。 */
+.tc-page {
+  display: block;
+  height: 100%;
+  margin-top: 0;
+  overflow-y: auto;
+  container-type: inline-size;
+}
+
+.tc-page-inner {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-8) var(--space-12);
+}
+
+/* 工具条：左边一句概况，右边「新任务」。 */
+.tc-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.tc-summary {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  color: var(--c-fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.tc-page .tc-new {
+  flex: none;
+  min-height: 32px;
+}
+
+/* 两个开关横排两格，各自一块；窄了竖排。 */
+.tc-page .tc-switches {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--space-3);
+  margin: var(--space-3) 0 0;
+}
+
+.tc-page .tc-switch {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+}
+
+.tc-page .tc-note {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.tc-page .tc-compose {
+  max-width: 640px;
+}
+
+/* 等你处理：有件时整块成卡，左边一道强调色，别的组一律不用这个颜色。 */
+.tc-pin {
+  margin-top: var(--space-6);
+}
+
+/* 卡里的组头贴着卡的内边距起，不再叠一档组间距；最后一行不画底线，免得和卡边框挤成两道。 */
+.tc-page .tc-pin > .tc-section {
+  margin-top: 0;
+}
+
+.tc-pin.is-hot .tc-item:last-child > .tc-row {
+  border-bottom: 0;
+}
+
+.tc-pin.is-hot {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--c-border);
+  border-left: 3px solid var(--c-accent);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+}
+
+/* 左列看正在干的，右列看等验和做完的。 */
+.tc-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  align-items: start;
+  column-gap: var(--space-8);
+  margin-top: var(--space-2);
+}
+
+.tc-col > .tc-section:first-child {
+  margin-top: var(--space-4);
+}
+
+.tc-page .tc-section {
+  margin-top: var(--space-6);
+}
+
+/* 进行中：一个成员一张卡，按宽度排成几列。 */
+.tc-page .tc-lanes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.tc-page .tc-lane {
+  margin-top: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+}
+
+.tc-page .tc-lane .tc-item:last-child > .tc-row {
+  border-bottom: 0;
+}
+
+/* 整页空：靠左一块，标题大一档。 */
+.tc-page .tc-blank {
+  margin: var(--space-12) 0 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.tc-blank-title {
+  font-size: var(--text-xl);
+  line-height: var(--leading-xl);
+  font-weight: var(--font-weight-semibold);
+  color: var(--c-fg);
+}
+
+.tc-page .tc-loading {
+  margin: var(--space-6) 0 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+@container (width < 960px) {
+  .tc-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tc-col.is-side > .tc-section:first-child {
+    margin-top: var(--space-6);
+  }
+}
+
+@container (width < 720px) {
+  .tc-page-inner {
+    padding-right: var(--space-4);
+    padding-left: var(--space-4);
+  }
+
+  .tc-page .tc-switches {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-2);
+  }
+}

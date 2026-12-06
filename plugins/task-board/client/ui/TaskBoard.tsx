@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   APPROVALS,
   Dialog,
@@ -8,7 +8,6 @@ import {
   onDispatchState,
   pendingCards,
   pendingPlans,
-  useFocusTarget,
   useHost,
   useMemberLook,
   useService,
@@ -43,14 +42,15 @@ import {
   stallText,
   stopStateOf,
   STOPPED_TEXT,
-  UNDO_MS,
+  summaryText,
   type DispatchStall,
   type SectionKey,
   type StopMark,
 } from './center-view';
 import { useTaskBoard, type CenterTaskItem, type DecisionItem, type TaskItem } from './session';
+import { UndoToast, type Undo } from './UndoToast';
 
-/** 抽屉条、竖条上的件数：等你处理那组有多少件。 */
+/** 左栏底「任务中心」入口上的件数：等你处理那组有多少件。 */
 export function useWaitingBadge(): Badge {
   const board = useTaskBoard();
   const approvals = useStore(useService(APPROVALS)?.store ?? EMPTY_APPROVALS_STORE);
@@ -63,13 +63,16 @@ export function useWaitingBadge(): Badge {
   return { count: waiting, label: `等你处理，${String(waiting)} 件` };
 }
 
-/** 「做了多久」「多久前」每分钟走一次，不靠重发数据刷新。 */
-function useMinuteNow(): number {
+/** 「做了多久」「多久前」每分钟走一次；来了新数据当场对一次表，刚打开页时不拿开页那一刻去算。 */
+function useMinuteNow(data: unknown): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
+  useEffect(() => {
+    setNow(Date.now());
+  }, [data]);
   return now;
 }
 
@@ -78,74 +81,11 @@ const LOAD_WAIT_MS = 15_000;
 /** 「已发」那句停多久。 */
 const SENT_NOTE_MS = 10_000;
 
-interface Undo {
-  readonly taskId: string;
-  readonly title: string;
-}
-
-/** 取消后的撤销条：停在栏底 10 秒，鼠标停着不走，进度条显示还剩多久；过了期去已结束里「重新打开」。 */
-function UndoToast({
-  undo,
-  onUndo,
-  onDone,
-}: {
-  readonly undo: Undo;
-  readonly onUndo: () => void;
-  readonly onDone: () => void;
-}) {
-  const left = useRef(UNDO_MS);
-  const startedAt = useRef(0);
-  const timer = useRef<number | undefined>(undefined);
-  // 上层每次重画都会给新的 onDone：放进 ref，计时只跟着「是哪一件」走，状态推送不会把倒计时清零。
-  const done = useRef(onDone);
-  const [paused, setPaused] = useState(false);
-  useEffect(() => {
-    done.current = onDone;
-  });
-  useEffect(() => {
-    left.current = UNDO_MS;
-    startedAt.current = Date.now();
-    timer.current = window.setTimeout(() => done.current(), UNDO_MS);
-    return () => window.clearTimeout(timer.current);
-  }, [undo.taskId]);
-  function hold(): void {
-    if (paused) return;
-    window.clearTimeout(timer.current);
-    left.current = Math.max(0, left.current - (Date.now() - startedAt.current));
-    setPaused(true);
-  }
-  function release(): void {
-    if (!paused) return;
-    startedAt.current = Date.now();
-    timer.current = window.setTimeout(() => done.current(), left.current);
-    setPaused(false);
-  }
-  return (
-    <div
-      className="tc-undo"
-      role="status"
-      onMouseEnter={hold}
-      onMouseLeave={release}
-      onFocus={hold}
-      onBlur={release}
-    >
-      <span className="tc-undo-text">已取消《{undo.title}》</span>
-      <button type="button" className="tc-action" onClick={onUndo}>
-        撤销
-      </button>
-      <span
-        key={undo.taskId}
-        className={paused ? 'tc-undo-fuse is-paused' : 'tc-undo-fuse'}
-        style={{ animationDuration: `${String(UNDO_MS)}ms` }}
-        aria-hidden="true"
-      />
-    </div>
-  );
-}
-
 /**
- * 右栏任务中心：等你处理、卡住、进行中（按成员分组）、排队中、待验收、已结束，自上而下。
+ * 任务中心整页：工具条（概况、新任务、两个开关）下面，等你处理整宽置顶；
+ * 再往下左列卡住、进行中（按成员成卡）、排队中，右列待验收、已结束、报告，窄了合成一列。
  * 展开着的那件换了组时原地标一句、收起后再挪，按钮不会在鼠标底下换成别的件。
+ * 规格见记忆仓库 项目/风/调研/界面参考/任务中心页.md「规格草稿」。
  */
 export function TaskBoard() {
   const host = useHost();
@@ -155,10 +95,8 @@ export function TaskBoard() {
   const workspaceService = useService(WORKSPACE);
   const workspace = useStore(workspaceService?.store ?? EMPTY_WORKSPACE_STORE);
   const lookOf = useMemberLook(workspaceService);
-  const now = useMinuteNow();
-  const boardRef = useRef<HTMLElement | null>(null);
-  const titleId = useId();
-  const [focusTarget, focusDone] = useFocusTarget('task-board:');
+  const now = useMinuteNow(center.tasks);
+  const boardRef = useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = useState<{ id: string; section: SectionKey; index: number } | null>(null);
   const [dialogDecision, setDialogDecision] = useState('');
   const [composing, setComposing] = useState(false);
@@ -171,13 +109,6 @@ export function TaskBoard() {
   const [slow, setSlow] = useState(false);
   const [retry, setRetry] = useState(0);
   const [stall, setStall] = useState<DispatchStall | null>(null);
-
-  // 命令面板的「任务中心」把焦点落到整块上：宽档右栏本来就在，这一步就是它的可见反应。
-  useEffect(() => {
-    if (focusTarget !== 'top') return;
-    boardRef.current?.focus();
-    focusDone();
-  }, [focusTarget, focusDone]);
 
   // 打开时、切回窗口时主动要一次最新状态。
   useEffect(() => {
@@ -308,6 +239,13 @@ export function TaskBoard() {
                 : blocked !== ''
                   ? `没开动：${blocked}`
                   : '没开动：还没派给成员';
+  const waitingCount = plans.length + cards.length + openDecisions.length + lists.user.length;
+  const summary = summaryText({
+    waiting: waitingCount,
+    running: runningCount,
+    queued: queuedCount,
+    review: lists.review.length,
+  });
   const isEmpty =
     board.loaded &&
     center.tasks.length === 0 &&
@@ -412,136 +350,148 @@ export function TaskBoard() {
   };
 
   return (
-    // 带名字的 section 就是「任务中心」区域：读屏和用例都按名字找到它，不靠类名；标题里还有按钮，名字只取那几个字。
-    <section className="tc" ref={boardRef} tabIndex={-1} aria-labelledby={titleId}>
-      <h2 className="side-head tc-title">
-        <span id={titleId}>任务中心</span>
-        <button
-          type="button"
-          className="tc-new"
-          aria-expanded={composing}
-          onClick={() => setComposing(!composing)}
-        >
-          新任务
-        </button>
-      </h2>
-      <CenterSwitches
-        autoPaused={center.paused}
-        pausedBy={center.pausedBy}
-        pausedAt={center.pausedAt}
-        allPaused={workspace.allPaused}
-        ready={board.loaded}
-        now={now}
-        onFail={setNote}
-      />
-      {center.schedulerAway && (
-        <p className="tc-note">主助手不在：在做的照做，交回的等它回来验收</p>
-      )}
-      {center.storeProblem !== '' && <p className="tc-note is-warn">{center.storeProblem}</p>}
-      {note !== '' && (
-        <p className="tc-note is-warn" role="alert">
-          {note}
-        </p>
-      )}
-      {sent !== '' && (
-        <p className="tc-note is-ok" role="status">
-          {sent}
-        </p>
-      )}
-      {composing && (
-        <NewTaskComposer
-          draft={draft}
-          onDraft={setDraft}
-          onClose={() => setComposing(false)}
-          onCreated={onCreated}
+    // 整页外框（宿主的 PluginPage）已经是名为「任务中心」的区域，这里不再套一层同名区域。
+    <div className="tc tc-page" ref={boardRef}>
+      <div className="tc-page-inner">
+        <div className="tc-bar">
+          <p className="tc-summary" role="status">
+            {board.loaded ? summary : ''}
+          </p>
+          <button
+            type="button"
+            className="btn btn-primary tc-new"
+            aria-expanded={composing}
+            onClick={() => setComposing(!composing)}
+          >
+            新任务
+          </button>
+        </div>
+        <CenterSwitches
+          autoPaused={center.paused}
+          pausedBy={center.pausedBy}
+          pausedAt={center.pausedAt}
+          allPaused={workspace.allPaused}
+          ready={board.loaded}
+          now={now}
+          onFail={setNote}
         />
-      )}
+        {center.schedulerAway && (
+          <p className="tc-note">主助手不在：在做的照做，交回的等它回来验收</p>
+        )}
+        {center.storeProblem !== '' && <p className="tc-note is-warn">{center.storeProblem}</p>}
+        {note !== '' && (
+          <p className="tc-note is-warn" role="alert">
+            {note}
+          </p>
+        )}
+        {sent !== '' && (
+          <p className="tc-note is-ok" role="status">
+            {sent}
+          </p>
+        )}
+        {composing && (
+          <NewTaskComposer
+            draft={draft}
+            onDraft={setDraft}
+            onClose={() => setComposing(false)}
+            onCreated={onCreated}
+          />
+        )}
 
-      {!board.loaded ? (
-        slow ? (
-          <div className="tc-loading">
-            <p>没能读到任务中心：等了 {String(LOAD_WAIT_MS / 1000)} 秒还没回话</p>
-            <button
-              type="button"
-              className="tc-action"
-              onClick={() => {
-                setSlow(false);
-                setRetry(retry + 1);
-                host.backend.command({ op: 'state' }).catch((error: unknown) => {
-                  host.log.error('任务中心重新读取没发出去', error);
-                });
-              }}
-            >
-              重新读取
-            </button>
+        {!board.loaded ? (
+          slow ? (
+            <div className="tc-loading">
+              <p>没能读到任务中心：等了 {String(LOAD_WAIT_MS / 1000)} 秒还没回话</p>
+              <button
+                type="button"
+                className="tc-action"
+                onClick={() => {
+                  setSlow(false);
+                  setRetry(retry + 1);
+                  host.backend.command({ op: 'state' }).catch((error: unknown) => {
+                    host.log.error('任务中心重新读取没发出去', error);
+                  });
+                }}
+              >
+                重新读取
+              </button>
+            </div>
+          ) : (
+            <p className="tc-loading">正在读取任务中心…</p>
+          )
+        ) : isEmpty ? (
+          <div className="tc-blank">
+            <p className="tc-blank-title">还没有任务</p>
+            <p>要几步配合才做得完的事，主助手会拆成任务列在这里</p>
+            {!composing && (
+              <button type="button" className="btn" onClick={() => setComposing(true)}>
+                写下要做的事
+              </button>
+            )}
           </div>
         ) : (
-          <p className="tc-loading">正在读取任务中心…</p>
-        )
-      ) : isEmpty ? (
-        <div className="tc-blank">
-          <p>还没有任务</p>
-          <p>要几步配合才做得完的事，主助手会拆成任务列在这里</p>
-          {!composing && (
-            <button type="button" className="btn" onClick={() => setComposing(true)}>
-              写下要做的事
-            </button>
-          )}
-        </div>
-      ) : (
-        <>
-          <WaitingSection
-            plans={plans}
-            cards={cards}
-            decisions={openDecisions}
-            userTasks={lists.user}
-            kit={kit}
-            nameOf={nameOf}
-            decisionMember={decisionMember}
-            onPlan={jumpPlan}
-            onCard={jumpCard}
-            onDecision={jumpDecision}
-          />
-          <StuckSection
-            tasks={lists.stuck}
-            oldTasks={oldFailed}
-            kit={kit}
-            nameOf={nameOf}
-            onJump={jumpSession}
-          />
-          <RunningSection
-            tasks={lists.running}
-            oldTasks={oldRunning}
-            members={workspace.availableMembers}
-            capacity={board.capacity}
-            pausedIds={new Set(Object.keys(workspace.memberPauses))}
-            lookOf={lookOf}
-            kit={kit}
-            why={why}
-            onJump={jumpSession}
-          />
-          <QueueSection
-            tasks={lists.queued}
-            oldTasks={oldQueued}
-            kit={kit}
-            context={{ paused: center.paused, nameOf, stopped: stoppedIds }}
-            onJump={jumpSession}
-          />
-          <ReviewSection tasks={lists.review} kit={kit} nameOf={nameOf} />
-          <FinishedSection
-            center={center}
-            decided={decided}
-            kit={kit}
-            nameOf={nameOf}
-            onOpenCard={jumpCard}
-          />
-          <ReportPanel reports={center.reports} />
-        </>
-      )}
+          <>
+            <div className={waitingCount > 0 ? 'tc-pin is-hot' : 'tc-pin'}>
+              <WaitingSection
+                plans={plans}
+                cards={cards}
+                decisions={openDecisions}
+                userTasks={lists.user}
+                kit={kit}
+                nameOf={nameOf}
+                decisionMember={decisionMember}
+                onPlan={jumpPlan}
+                onCard={jumpCard}
+                onDecision={jumpDecision}
+              />
+            </div>
+            <div className="tc-cols">
+              <div className="tc-col">
+                <StuckSection
+                  tasks={lists.stuck}
+                  oldTasks={oldFailed}
+                  kit={kit}
+                  nameOf={nameOf}
+                  onJump={jumpSession}
+                />
+                <RunningSection
+                  tasks={lists.running}
+                  oldTasks={oldRunning}
+                  members={workspace.availableMembers}
+                  capacity={board.capacity}
+                  pausedIds={new Set(Object.keys(workspace.memberPauses))}
+                  lookOf={lookOf}
+                  kit={kit}
+                  why={why}
+                  onJump={jumpSession}
+                />
+                <QueueSection
+                  tasks={lists.queued}
+                  oldTasks={oldQueued}
+                  kit={kit}
+                  context={{ paused: center.paused, nameOf, stopped: stoppedIds }}
+                  onJump={jumpSession}
+                />
+              </div>
+              <div className="tc-col is-side">
+                <ReviewSection tasks={lists.review} kit={kit} nameOf={nameOf} />
+                <FinishedSection
+                  center={center}
+                  decided={decided}
+                  kit={kit}
+                  nameOf={nameOf}
+                  onOpenCard={jumpCard}
+                />
+                <ReportPanel reports={center.reports} />
+              </div>
+            </div>
+          </>
+        )}
 
-      {undo !== null && (
-        <UndoToast undo={undo} onUndo={() => undoCancel(undo)} onDone={() => setUndo(null)} />
-      )}
+        {undo !== null && (
+          <UndoToast undo={undo} onUndo={() => undoCancel(undo)} onDone={() => setUndo(null)} />
+        )}
+      </div>
 
       <Dialog.Root
         open={dialogDecision !== ''}
@@ -557,6 +507,6 @@ export function TaskBoard() {
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
-    </section>
+    </div>
   );
 }

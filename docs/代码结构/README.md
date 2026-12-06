@@ -78,7 +78,7 @@
 | [schedule](插件/schedule.md) | 定时任务：你定好「几点、做什么、派给谁」，到点风就自动把这件事派给那位成员干；电脑关着或睡着了错过的，开机或醒来按你选的规矩补上。 | 无 | `dispatch:service`、`dispatch:schedules-store` |
 | [session-cleanup](插件/session-cleanup.md) | 设置页里的「清理帮手对话」：每天自动把派活用过、已经不用的帮手对话清掉，也能自己挑几条马上清；只碰风和 Marvis 干活留下的对话，别的对话不列也不碰，清掉的进回收站。 | 无 | 无 |
 | [settings](插件/settings.md) | settings 只把设置项的分组、schema 和深链声明给宿主。 | `declarations` | 无 |
-| [task-board](插件/task-board.md) | 右栏任务中心：所有任务在一处看，要你处理的、卡住的、谁在做、排队的、做完的都实时。 | `center` | `task-center:store`、`settings:service` |
+| [task-board](插件/task-board.md) | 任务中心整页（左栏底「任务中心」或命令面板「打开任务中心」进）：所有任务在一处看，要你处理的、卡住的、谁在做、排队的、做完的都实时。 | `center` | `task-center:store`、`settings:service` |
 | [ui-frame](插件/ui-frame.md) | ui-frame 把 iframe 面板声明给宿主、提供插件侧消息桥 SDK，并承载提示词模板库和总体状态两件事：后端存模板、算状态，进程内界面（`client/ui/`）把状态画进底部状态栏、把模板交给设置页和输入框。 | `slots` | 无 |
 | [undo-center](插件/undo-center.md) | 把工作副本的改动、恢复点、记忆撤回和归档对话放在一个对话框里看和撤；两个撤回引擎留在各自的插件，这里只经命令调它们。 | 无 | 无 |
 | [worktrees](插件/worktrees.md) | 给改代码的活单独开一份工作副本，让成员在里面动手，主项目不被半成品弄脏；做完能看改动、并回去，也能在窗口内撤回、过期自动清理。 | 无 | `worktrees:store` |

@@ -469,6 +469,61 @@ describe('跳转、焦点和布局', () => {
     expect(test.runtime.store.getState()).toMatchObject({ tab: 'right', drawerOpen: true });
   });
 
+  it('插件开自己的整页；要一栏露出来时整页先收起；别人的页、没有的页开不了', () => {
+    let pager: PluginHost | null = null;
+    let other: PluginHost | null = null;
+    const test = harness(
+      [
+        definePlugin({
+          id: 'task-board',
+          title: '任务中心',
+          activate: (host) => {
+            pager = host;
+            return undefined;
+          },
+          contributes: [
+            {
+              slot: 'app.page',
+              component: Empty,
+              page: { id: 'main', label: '任务中心', icon: 'list' },
+            },
+          ],
+        }),
+        definePlugin({
+          id: 'canvas',
+          title: '画布',
+          activate: (host) => {
+            other = host;
+            return undefined;
+          },
+          contributes: [],
+        }),
+      ],
+      [],
+    );
+    test.runtime.start();
+    const host = pager as PluginHost | null;
+    const stranger = other as PluginHost | null;
+    expect(stranger?.layout.openPage('main')).toBe(false);
+    expect(host?.layout.openPage('nope')).toBe(false);
+    expect(test.runtime.store.getState().page).toBe('');
+
+    expect(host?.layout.openPage('main')).toBe(true);
+    const key = test.runtime.store.getState().page;
+    expect(key.startsWith('task-board:')).toBe(true);
+
+    // 壳自己切栏（Esc、窄档入口）不碰整页；插件要跳去对话看才收起。
+    test.runtime.show('center');
+    expect(test.runtime.store.getState().page).toBe(key);
+    host?.layout.show('center');
+    expect(test.runtime.store.getState()).toMatchObject({ page: '', tab: 'center' });
+
+    test.runtime.openPage(key);
+    expect(test.runtime.store.getState().page).toBe(key);
+    test.runtime.openPage('');
+    expect(test.runtime.store.getState().page).toBe('');
+  });
+
   it('后端命令只走自己后端的口子', async () => {
     let groupsHost: PluginHost | null = null;
     const test = harness(

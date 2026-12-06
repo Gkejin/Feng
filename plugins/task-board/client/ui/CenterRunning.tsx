@@ -112,34 +112,37 @@ export function RunningSection({
       <SectionHead title="进行中" count={total} />
       {why !== '' && <p className="tc-why">{why}</p>}
       {total === 0 && why === '' && <p className="tc-empty">没有成员在做事</p>}
-      {ordered.map((lane) => {
-        const room = laneRoom(capOfLane(lane), lane.rows.length);
-        const spoken = laneRoomSpoken(capOfLane(lane), lane.rows.length);
-        return (
-          <div
-            key={lane.name}
-            className="tc-lane"
-            role="group"
-            aria-label={`${padLatin(lane.name, 'after')}在做 ${String(lane.rows.length)} 件${spoken === '' ? '' : `，${spoken}`}`}
-          >
-            <h4 className="tc-lane-head">
-              <span
-                className={lane.color === '' ? 'seal is-all' : 'seal'}
-                style={lane.color === '' ? undefined : { background: lane.color }}
-                aria-hidden="true"
-              >
-                {sealText(lane.name)}
-              </span>
-              <span className="tc-lane-name">{lane.name}</span>
-              <span className="tc-count">
-                在做 {lane.rows.length}
-                {room === '' ? '' : ` · ${room}`}
-              </span>
-            </h4>
-            <ul className="tc-list">{lane.rows}</ul>
-          </div>
-        );
-      })}
+      {/* 一个成员一张卡：整页里按宽度排成几列，几个成员并行一眼看全。 */}
+      <div className="tc-lanes">
+        {ordered.map((lane) => {
+          const room = laneRoom(capOfLane(lane), lane.rows.length);
+          const spoken = laneRoomSpoken(capOfLane(lane), lane.rows.length);
+          return (
+            <div
+              key={lane.name}
+              className="tc-lane"
+              role="group"
+              aria-label={`${padLatin(lane.name, 'after')}在做 ${String(lane.rows.length)} 件${spoken === '' ? '' : `，${spoken}`}`}
+            >
+              <h4 className="tc-lane-head">
+                <span
+                  className={lane.color === '' ? 'seal is-all' : 'seal'}
+                  style={lane.color === '' ? undefined : { background: lane.color }}
+                  aria-hidden="true"
+                >
+                  {sealText(lane.name)}
+                </span>
+                <span className="tc-lane-name">{lane.name}</span>
+                <span className="tc-count">
+                  在做 {lane.rows.length}
+                  {room === '' ? '' : ` · ${room}`}
+                </span>
+              </h4>
+              <ul className="tc-list">{lane.rows}</ul>
+            </div>
+          );
+        })}
+      </div>
       {idleText !== '' && <p className="tc-idle">{idleText}</p>}
     </section>
   );

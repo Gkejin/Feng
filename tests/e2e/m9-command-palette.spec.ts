@@ -34,7 +34,7 @@ test('S29 命令面板：只用键盘走通一条命令', async () => {
     // 已有的动作都在，名字与菜单同名，键位写在右边。
     await expect(page.getByRole('option', { name: /^新对话/ })).toContainText('Ctrl+N');
     await expect(page.getByRole('option', { name: /打开设置/ })).toContainText('Ctrl+,');
-    await expect(page.getByRole('option', { name: /任务中心/ })).toBeVisible();
+    await expect(page.getByRole('option', { name: /打开任务中心/ })).toBeVisible();
     await expect(page.getByRole('option', { name: /通知/ })).toBeVisible();
 
     await page.keyboard.type('打开设置');
@@ -204,11 +204,13 @@ test('S29 命令面板：鼠标点也能执行，通知从面板打开', async (
     await page.keyboard.press('Escape');
     await expect(page.locator('[data-kind="inbox-popover"]')).toBeHidden();
 
-    // 任务中心：宽档右栏本来就在，焦点落到整块板上。
+    // 任务中心是一张整页：命令面板「打开任务中心」打开它，页头「回到对话」收起。
     await openPalette(page);
-    await page.getByRole('option', { name: /任务中心/ }).click();
+    await page.getByRole('option', { name: /打开任务中心/ }).click();
     await expect(page.getByTestId('command-palette')).toBeHidden();
-    await expect(page.locator('.tc')).toBeFocused();
+    await expect(page.getByRole('region', { name: '任务中心' })).toBeVisible();
+    await page.getByTestId('plugin-page-back').click();
+    await expect(page.getByRole('region', { name: '任务中心' })).toHaveCount(0);
   } finally {
     await electronApp.close();
   }

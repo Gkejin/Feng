@@ -16,6 +16,7 @@ import {
   expect,
   test,
   type ElectronApplication,
+  type Locator,
   type Page,
 } from '@playwright/test';
 import { acquireMachineE2ELock, releaseMachineE2ELock } from './e2eLock.mjs';
@@ -619,4 +620,20 @@ export async function reviewShots(options: {
     width: 1280,
   });
   await arrange();
+}
+
+/**
+ * 任务中心是一张整页：没开就从左栏底的入口打开，返回整页区域。
+ * 窄档左栏收在标题栏入口里，先展开再点；整页开着时换窗口宽度不会关。
+ */
+export async function openTaskCenter(page: Page): Promise<Locator> {
+  const region = page.getByRole('region', { name: '任务中心' });
+  if (await region.isVisible()) return region;
+  const entry = page.getByTestId('open-page-task-board-main');
+  if (!(await entry.isVisible())) {
+    await page.getByRole('button', { name: '展开对话列表' }).click();
+  }
+  await entry.click();
+  await expect(region).toBeVisible();
+  return region;
 }

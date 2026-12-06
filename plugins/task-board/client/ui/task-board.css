@@ -1,46 +1,12 @@
 /*
- * 右栏任务中心：等你处理、卡住、进行中（按成员分组）、排队中、待验收、已结束，自上而下。
+ * 任务中心的组、行、按钮：等你处理、卡住、进行中（按成员分组）、排队中、待验收、已结束。
  * 一个状态只用一个记号：组名换色，行不换色；件数和时长用等宽数字。
- * 决策卡、点开后的详情、新任务表单的样式分在 decision-card.css、center-detail.css、tc-compose.css。
- */
-/*
- * 任务中心排在右栏第五组：和本体各组（.side-group）一样隔开一档，不撑满整栏高度。
- * 间距放在 .tc 上而不放组头：组头带着本体的 .side-head（margin: 0），两边同一档权重，谁后加载谁说了算。
+ * 整页怎么排在 tc-page.css；决策卡、点开后的详情、新任务表单的样式分在 decision-card.css、center-detail.css、tc-compose.css。
  */
 .tc {
   display: flex;
   flex-direction: column;
-  margin-top: var(--space-4);
   font-family: var(--font-sans);
-}
-
-.tc:first-child {
-  margin-top: 0;
-}
-
-/* 组头和右栏本体各组的 .side-head 同一种样子。 */
-.tc-title {
-  align-items: center;
-  font-family: var(--font-sans);
-}
-
-/* 「新任务」是这一栏唯一的主动作：强调色描边，和灰色小按钮分得开。 */
-.tc-new {
-  min-height: 24px;
-  padding: 0 var(--space-2);
-  border: 1px solid var(--c-accent);
-  border-radius: var(--radius-sm);
-  background: var(--c-surface);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
-  font-weight: var(--font-weight-normal);
-  color: var(--c-fg);
-  white-space: nowrap;
-}
-
-.tc-new:hover,
-.tc-new[aria-expanded='true'] {
-  background: var(--c-accent-soft);
 }
 
 /* 小动作按钮：打开、关掉、取消、重新排队、撤销这一档。 */

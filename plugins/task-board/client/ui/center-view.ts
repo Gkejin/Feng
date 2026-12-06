@@ -240,3 +240,22 @@ export function stopStateOf(
   }
   return now - mark.at < STOP_WAIT_MS ? 'stopping' : '';
 }
+
+/** 页头那句概况要的几个数。 */
+export interface SummaryCounts {
+  readonly waiting: number;
+  readonly running: number;
+  readonly queued: number;
+  readonly review: number;
+}
+
+/** 页头概况：「等你处理 N · 在做 N · 排队 N · 待验收 N」，为零的那截不写；全为零写「没有在办的事」。 */
+export function summaryText(counts: SummaryCounts): string {
+  const parts = [
+    counts.waiting > 0 ? `等你处理 ${String(counts.waiting)}` : '',
+    counts.running > 0 ? `在做 ${String(counts.running)}` : '',
+    counts.queued > 0 ? `排队 ${String(counts.queued)}` : '',
+    counts.review > 0 ? `待验收 ${String(counts.review)}` : '',
+  ].filter((part) => part !== '');
+  return parts.length === 0 ? '没有在办的事' : parts.join(' · ');
+}

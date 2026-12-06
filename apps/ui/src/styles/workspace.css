@@ -256,6 +256,23 @@
   color: var(--c-fg);
 }
 
+/* 整页入口行尾的件数（任务中心等你处理几件）：和抽屉条、窄档入口同一种圆点。 */
+.side-foot-count {
+  min-width: 18px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  margin-left: auto;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--c-accent);
+  color: var(--c-fg-on-solid);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
 .side-sec {
   display: flex;
   align-items: center;

@@ -97,6 +97,8 @@ export interface RuntimeState {
   readonly tab: RegionId;
   /** 中宽时右栏抽屉开没开。 */
   readonly drawerOpen: boolean;
+  /** 开着哪一张插件整页（app.page 贡献的 key）；空串是都没开。 */
+  readonly page: string;
   /** 宿主命令表：命令面板和键位说明都照这一份列。 */
   readonly commands: Readonly<Record<string, CommandView>>;
   readonly theme: 'light' | 'dark';
@@ -116,6 +118,8 @@ export interface HostRuntime {
   readonly setDrawer: (open: boolean) => void;
   /** 让某一栏露出来：窄屏切到那一页，中宽只有右栏要开抽屉。 */
   readonly show: (region: RegionId) => void;
+  /** 开一张插件整页，传空串关掉。 */
+  readonly openPage: (pageKey: string) => void;
   readonly setTheme: (
     theme: 'light' | 'dark',
     packageId?: ThemePackage,
@@ -243,6 +247,7 @@ export function createHostRuntime(options: RuntimeOptions): HostRuntime {
     focus: '',
     tab: 'center',
     drawerOpen: false,
+    page: '',
     commands: {},
     theme: 'light',
     themePackage: 'eye-care',
@@ -429,7 +434,30 @@ export function createHostRuntime(options: RuntimeOptions): HostRuntime {
           }
         },
       },
-      layout: { show: (region) => show(region) },
+      layout: {
+        // 插件要哪一栏露出来，多半是要跳去对话看：先收起盖在三栏上的整页，跳过去才看得见。
+        show: (region) => {
+          if (alive()) {
+            store.setState({ page: '' });
+          }
+          show(region);
+        },
+        openPage: (pageId) => {
+          const entry = store
+            .getState()
+            .slots['app.page'].find(
+              (item) =>
+                item.kind === 'active' &&
+                item.pluginId === pluginId &&
+                item.contribution.page?.id === pageId,
+            );
+          if (entry === undefined || !alive()) {
+            return false;
+          }
+          store.setState({ page: entry.key });
+          return true;
+        },
+      },
       log: { error: (message, error) => logError(pluginId, message, error) },
     };
   }
@@ -693,6 +721,7 @@ export function createHostRuntime(options: RuntimeOptions): HostRuntime {
     setTab: (region) => store.setState({ tab: region }),
     setDrawer: (open) => store.setState({ drawerOpen: open }),
     show,
+    openPage: (pageKey) => store.setState({ page: pageKey }),
     setTheme: (theme, packageId = 'eye-care', overrides = '') =>
       store.setState({ theme, themePackage: packageId, themeOverrides: overrides }),
     runCommand,

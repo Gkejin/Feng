@@ -3,14 +3,17 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { launchApp, prepareShot } from './helpers/appWindow';
 
-/** U13b：1024 宽下任务中心有 1 件活，入口条显「任务中心」+件数徽标；验徽标 18×16、图标 24×24，留浅深两色截图。 */
-test('U13b 1024 入口条带件数：文案、徽标与图标尺寸、浅深截图', async () => {
+/**
+ * U13b：1024 宽下有 1 件等你处理：任务中心是整页，件数徽标在左栏底「任务中心」入口上（18×16）；
+ * 右栏入口条写右栏自己的名字、不带任务件数，图标 24×24；留浅深两色截图。
+ */
+test('U13b 1024 任务中心入口带件数、右栏入口条不带：文案、徽标与图标尺寸、浅深截图', async () => {
   const { electronApp, page, stderrLines } = await launchApp();
   const out = test.info().outputPath();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
 
-    // 造一条待批 = 任务中心 1 件活，使入口条显出「任务中心」和件数徽标。
+    // 造一条待批 = 等你处理 1 件，左栏底「任务中心」入口显出件数徽标。
     await page.evaluate(async () => {
       const api = (
         window as unknown as {
@@ -41,13 +44,15 @@ test('U13b 1024 入口条带件数：文案、徽标与图标尺寸、浅深截�
 
     await prepareShot({ electronApp, page, theme: 'light', width: 1024 });
     await expect(page.locator('.app')).toHaveAttribute('data-layout', 'medium');
-    await expect(page.locator('.rail-text')).toHaveText('任务中心');
-    await expect(page.locator('.rail-count')).toHaveText('1');
+    await expect(page.locator('.rail-text')).toHaveText('对话信息');
+    await expect(page.locator('.rail-count')).toHaveCount(0);
+    const entryCount = page.getByTestId('open-page-task-board-main').locator('.side-foot-count');
+    await expect(entryCount).toHaveText('1');
 
-    // 渲染几何断言（与上回一致）：入口条 28 宽贴右缘、纸面与入口条间距 12、徽标 18×16、图标 24×24。
+    // 渲染几何断言：入口条 28 宽贴右缘、纸面与入口条间距 12、左栏入口徽标 18×16、图标 24×24。
     const rail = (await page.locator('.rail').boundingBox())!;
     const center = (await page.locator('.col-center').boundingBox())!;
-    const badge = (await page.locator('.rail-count').boundingBox())!;
+    const badge = (await entryCount.boundingBox())!;
     const icon = (await page.locator('.rail-icon').boundingBox())!;
     const svg = (await page.locator('.rail-icon .i').boundingBox())!;
     const noScroll = await page.evaluate(

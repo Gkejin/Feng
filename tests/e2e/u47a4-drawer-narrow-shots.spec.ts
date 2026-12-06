@@ -2,7 +2,14 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { launchApp, prepareShot, setWindowWidth, shotFileName, THEMES } from './helpers/appWindow';
+import {
+  launchApp,
+  openTaskCenter,
+  prepareShot,
+  setWindowWidth,
+  shotFileName,
+  THEMES,
+} from './helpers/appWindow';
 
 /**
  * U47a4：中档抽屉打开、真实窄档（1024 宽 + 文字放大 150%）两组截图，用有群、有消息、有任务的数据拍。
@@ -115,7 +122,7 @@ async function launch(): Promise<{ electronApp: ElectronApplication; page: Page 
   return launched;
 }
 
-test('U47a4 中档抽屉打开：1263 与 1024，浅深两色，三件任务、长标题最多两行省略', async () => {
+test('U47a4 中档：1263 与 1024，浅深两色，右栏抽屉贴边；任务中心整页三件任务、长标题最多两行省略', async () => {
   test.setTimeout(240_000);
   const { electronApp, page } = await launch();
   try {
@@ -125,8 +132,6 @@ test('U47a4 中档抽屉打开：1263 与 1024，浅深两色，三件任务、�
         await setWindowWidth(electronApp, 1320);
         await prepareShot({ electronApp, page, theme, width });
         await expect(page.locator('.app')).toHaveAttribute('data-layout', 'medium');
-        await seedBoard(page);
-        // 竖条上的数只数等你处理的；这三件都不用你管，所以不等那个数，开抽屉后等长标题出来
         const rail = page.locator('.rail');
         await expect(rail).toBeVisible();
         if ((await page.locator('.app').getAttribute('data-drawer')) !== 'open') {
@@ -150,8 +155,15 @@ test('U47a4 中档抽屉打开：1263 与 1024，浅深两色，三件任务、�
           .evaluate((node) => node.getBoundingClientRect().top);
         expect(Math.round(overlayTop)).toBe(40);
 
-        // 长标题最多两行，再长截断，不横向溢出、不出半截字
-        const long = drawer.getByText(LONG_TITLE, { exact: true });
+        await save(page, '主界面-中档抽屉', theme, width);
+
+        // 任务中心是整页：收起抽屉、开页、灌三件；长标题最多两行，再长截断，不横向溢出、不出半截字
+        await page.keyboard.press('Escape');
+        await expect(page.locator('.app')).not.toHaveAttribute('data-drawer', 'open');
+        const board = await openTaskCenter(page);
+        await seedBoard(page);
+        await page.mouse.move(-1, -1);
+        const long = board.getByText(LONG_TITLE, { exact: true });
         await expect(long).toBeVisible();
         const line = await long.evaluate((node) => {
           const style = getComputedStyle(node);
@@ -174,7 +186,8 @@ test('U47a4 中档抽屉打开：1263 与 1024，浅深两色，三件任务、�
         expect(line.whole).toBe(true);
         expect(line.spilled).toBe(false);
 
-        await save(page, '主界面-中档抽屉', theme, width);
+        await save(page, '任务中心-中档', theme, width);
+        await page.getByTestId('plugin-page-back').click();
       }
     }
   } finally {
@@ -195,7 +208,7 @@ test('U47a4 真实窄档：1024 宽、文字放大 150%，收起、开左栏、�
       const shots = [
         { state: '收起', open: null },
         { state: '开左栏', open: '展开对话列表' },
-        { state: '开右栏', open: '展开任务中心' },
+        { state: '开右栏', open: '展开对话信息' },
       ] as const;
       for (const shot of shots) {
         await page.keyboard.press('Escape');

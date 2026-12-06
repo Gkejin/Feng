@@ -56,7 +56,7 @@ export interface Contribution<S extends SlotName> {
   readonly region?: RegionMeta;
   /** 只对 app.page 有用：这页叫什么、用哪个图标；不写的贡献不出入口。 */
   readonly page?: PageMeta;
-  /** 只对三栏插槽有用：这一栏的件数，是个钩子，在插件里取数。 */
+  /** 三栏插槽：这一栏的件数；app.page：左栏底入口上的件数。是个钩子，在插件里取数。 */
   readonly useBadge?: () => Badge | null;
 }
 
@@ -132,7 +132,10 @@ export interface PluginHost {
     readonly done: (target: string) => void;
   };
   readonly layout: {
+    /** 让某一栏露出来；开着整页时先收起整页。 */
     readonly show: (region: RegionId) => void;
+    /** 开自己插件的一张整页（page.id）；这页没装上返回 false。 */
+    readonly openPage: (pageId: string) => boolean;
   };
   /** 记一条带插件编号的错误；技术细节只进日志，不上界面。 */
   readonly log: {

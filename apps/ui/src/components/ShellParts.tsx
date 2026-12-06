@@ -3,6 +3,7 @@ import { ACTIVITY_JUMP } from '../host/contracts/activity';
 import { Icon, type IconName } from '../host/kit/icons';
 import type { RegionId } from '../host/contracts/slots';
 import {
+  PageBadge,
   RegionBadge,
   Slot,
   useRegion,
@@ -86,6 +87,7 @@ export function TitleBar({
   readonly narrow: boolean;
 }) {
   const jump = useService(ACTIVITY_JUMP);
+  const rightName = useRegion('right').meta.name;
   const ref = useRef<HTMLElement>(null);
   useEffect(() => watchTitleBarColors(ref.current), []);
   return (
@@ -102,7 +104,7 @@ export function TitleBar({
         <Slot name="app.status" />
         {jump !== undefined && <ActivityInbox onJump={jump} />}
       </p>
-      {narrow && <NarrowEntry region="right" label="任务中心" icon="list" />}
+      {narrow && <NarrowEntry region="right" label={rightName} icon="list" />}
     </header>
   );
 }
@@ -117,7 +119,27 @@ export interface SideShortcut {
   readonly label: string;
   readonly icon: IconName;
   readonly testId: string;
+  /** 插件整页的入口：按这页报的件数在行尾标一颗圆点。 */
+  readonly pageKey?: string;
   readonly onOpen: () => void;
+}
+
+/** 左栏底入口行尾的件数：为零不出；数字不念，读屏念插件给的那句。 */
+function SideFootCount({ pageKey }: { readonly pageKey: string }) {
+  return (
+    <PageBadge pageKey={pageKey}>
+      {(badge) =>
+        badge === null || badge.count === 0 ? null : (
+          <>
+            <span className="side-foot-count" aria-hidden="true">
+              {badge.count}
+            </span>
+            <span className="sr-only">，{badge.label}</span>
+          </>
+        )
+      }
+    </PageBadge>
+  );
 }
 
 export function Regions({ shortcuts = [] }: { readonly shortcuts?: readonly SideShortcut[] }) {
@@ -131,8 +153,8 @@ export function Regions({ shortcuts = [] }: { readonly shortcuts?: readonly Side
   const [viewWidth, setViewWidth] = useState(() => document.documentElement.clientWidth);
   // 中档的右栏是抽屉，展开时也压到预览：跟浮层记同一本账。
   useOverlayLayer(drawerOpen);
-  // 安全模式下没有插件给右栏起名，右栏只放这次没加载的插件清单：入口条写清是什么，不写泛称「副栏」
-  const safeRight = view !== null && view.kind === 'safe' && right.name === '副栏';
+  // 安全模式下右栏主要放这次没加载的插件清单：入口条写清是什么，不写右栏平时的名字。
+  const safeRight = view !== null && view.kind === 'safe';
   const rightName = safeRight ? '这次没加载的插件' : right.name;
   const railText = safeRight ? '没加载的插件' : (right.rail ?? right.name);
 
@@ -166,7 +188,7 @@ export function Regions({ shortcuts = [] }: { readonly shortcuts?: readonly Side
           {view !== null && view.kind === 'safe' && <SafeModeLeftNav view={view} />}
         </div>
         {shortcuts.length === 0 ? null : (
-          <nav className="side-foot" aria-label="记忆、知识和定时">
+          <nav className="side-foot" aria-label="独立页入口">
             {shortcuts.map((item) => (
               <button
                 key={item.id}
@@ -177,6 +199,7 @@ export function Regions({ shortcuts = [] }: { readonly shortcuts?: readonly Side
               >
                 <Icon name={item.icon} />
                 <span>{item.label}</span>
+                {item.pageKey === undefined ? null : <SideFootCount pageKey={item.pageKey} />}
               </button>
             ))}
           </nav>

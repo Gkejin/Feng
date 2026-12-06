@@ -1,6 +1,6 @@
 // 覆盖：plugins/dispatch plugins/task-board
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { launchApp, reviewShots, setWindowWidth } from './helpers/appWindow';
+import { launchApp, openTaskCenter, reviewShots, setWindowWidth } from './helpers/appWindow';
 
 type TestWindow = Window & {
   fengApp: Window['fengApp'] & {
@@ -50,8 +50,18 @@ test('S27 任务中心六组接真实状态', async () => {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     // 窗口 1440 起三栏并排：1280 时页面不到 1280，右栏收成抽屉，右栏里的东西点不到。
     await setWindowWidth(electronApp, 1440);
-    const region = page.getByRole('region', { name: '任务中心' });
+    const region = await openTaskCenter(page);
     await expect(region).toContainText('还没有任务');
+    await reviewShots({
+      electronApp,
+      page,
+      screen: 'S27',
+      subject: 'S27-空',
+      arrange: async () => {
+        await openTaskCenter(page);
+        await page.mouse.move(-1, -1);
+      },
+    });
     await page.evaluate(async () => {
       const api = (window as unknown as TestWindow).fengApp;
       // 两个群都带成员：不然时间线里那几句的发言人写成「已移走的成员」
@@ -183,16 +193,9 @@ test('S27 任务中心六组接真实状态', async () => {
     await expect(queued.locator('.tc-row-meta').first()).toContainText('等空位');
     await expect(queued).not.toContainText('选改法');
 
-    // 拍审查截图前把状态再灌一次：抽屉里任务中心是重新挂上的，组和展开状态都会丢
+    // 拍审查截图前把状态再灌一次：整页被关过再开是重新挂上的，组和展开状态都会丢
     const showBoard = async (): Promise<void> => {
-      const app = page.locator('.app');
-      if (
-        (await app.getAttribute('data-layout')) !== 'wide' &&
-        (await app.getAttribute('data-drawer')) !== 'open'
-      ) {
-        await page.locator('.rail').click();
-        await expect(app).toHaveAttribute('data-drawer', 'open');
-      }
+      await openTaskCenter(page);
       await injectBoard(page, boardState);
       await expect(region).toContainText('改三处内链');
       await page.mouse.move(-1, -1);
@@ -204,6 +207,27 @@ test('S27 任务中心六组接真实状态', async () => {
       subject: 'S27-六组',
       arrange: showBoard,
     });
+    // 出错：存档读不出来、主助手不在，提示行用警告色写原因
+    await reviewShots({
+      electronApp,
+      page,
+      screen: 'S27',
+      subject: 'S27-出错',
+      arrange: async () => {
+        await openTaskCenter(page);
+        await injectBoard(page, {
+          ...boardState,
+          center: {
+            ...boardState.center,
+            schedulerAway: true,
+            storeProblem: '任务存档读不出来，先不接改动：第 3 行坏了',
+          },
+        });
+        await expect(region).toContainText('任务存档读不出来');
+        await page.mouse.move(-1, -1);
+      },
+    });
+    await injectBoard(page, boardState);
 
     // 待验收、已结束默认收着，点组头才露出来
     const review = group('待验收');
@@ -276,6 +300,8 @@ test('S27b 和成员聊着天时，任务中心进行中不把这条回话算成
     // 旧版正是拿这条工作区状态往进行中里拼一行「在回话」，这里先确认它真在。
     await expect(page.locator('[data-member-id="fake-member"]')).toContainText('等你批准');
     await expect(page.locator('.sheet-meta .meta-status')).toHaveText('1 个在回话');
+    // 先开页再灌状态：页一打开会向后端要一次真状态，晚灌的才不被盖掉。
+    await openTaskCenter(page);
 
     const now = Date.now();
     await injectBoard(page, {
@@ -291,7 +317,7 @@ test('S27b 和成员聊着天时，任务中心进行中不把这条回话算成
       decisions: [],
     });
 
-    const region = page.getByRole('region', { name: '任务中心' });
+    const region = await openTaskCenter(page);
     const running = region.locator('section.tc-section[aria-label="进行中"]');
     await expect(running).toContainText('改三处内链');
     // 进行中只算任务中心的件：一件就是一件，聊天那条不算，也不出现「在回话」行。

@@ -1,6 +1,12 @@
 // 覆盖：plugins/dispatch plugins/dispatch-rules plugins/task-board
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { capturing, launchApp, reviewShots, setWindowWidth } from './helpers/appWindow';
+import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
+import {
+  capturing,
+  launchApp,
+  openTaskCenter,
+  reviewShots,
+  setWindowWidth,
+} from './helpers/appWindow';
 
 /**
  * 任务中心走一遍：调度发布 → 派活替假成员领走、起对话 → 成员说完自动交 → 调度验收通过；
@@ -82,9 +88,9 @@ async function finishedTasks(
   });
 }
 
-/** 右栏任务中心整块：根节点是名为「任务中心」的区域，按名字认。 */
-function board(page: Page) {
-  return page.getByRole('region', { name: '任务中心' });
+/** 任务中心整页：没开就从左栏底打开；根节点是名为「任务中心」的区域，按名字认。 */
+async function board(page: Page): Promise<Locator> {
+  return await openTaskCenter(page);
 }
 
 test('任务中心：发布后派给成员，说完自动交，调度验收通过；界面看得到每一步', async () => {
@@ -102,7 +108,7 @@ test('任务中心：发布后派给成员，说完自动交，调度验收通�
 
     // 页面宽 1280 起三栏并排；窗口 1280 时页面不到 1280，右栏收进抽屉，所以拉到 1440。
     await setWindowWidth(electronApp, 1440);
-    const region = board(page);
+    const region = await board(page);
     // 待验收默认收着，点组头展开才看得见那件
     const review = region.locator('section[aria-label="待验收"]');
     await expect(review.locator('.tc-head-name')).toHaveText('待验收');
@@ -132,7 +138,7 @@ test('任务中心：界面关掉自动派给成员后发布的不派，打开�
     await schedule(electronApp, 'publish', readOnlyTask('先等着'));
     await expect.poll(() => statusOf(electronApp, '先等着'), { timeout: 60_000 }).toBe('submitted');
     await setWindowWidth(electronApp, 1440);
-    const region = board(page);
+    const region = await board(page);
     // 栏顶那句写着开关状态，按钮按状态写「关掉」「打开」，点了就改，不再弹确认
     await region.getByRole('button', { name: '关掉', exact: true }).click();
     await expect.poll(async () => (await center(electronApp)).paused).toBe(true);
@@ -178,7 +184,7 @@ test('任务中心：点「新任务」写一句发出，栏里露出刚发的�
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await setWindowWidth(electronApp, 1440);
-    const region = board(page);
+    const region = await board(page);
     await region.getByRole('button', { name: '新任务' }).click();
     const compose = page.getByRole('form', { name: '新任务' });
     await expect(compose).toBeVisible();
@@ -269,15 +275,7 @@ test('任务中心审查截图：分组、在等前面、待验收、已取消�
     await schedule(electronApp, 'accept', { taskId: 'yi', note: '读过了' });
     await setWindowWidth(electronApp, 1440);
     const show = async (): Promise<void> => {
-      const app = page.locator('.app');
-      if (
-        (await app.getAttribute('data-layout')) !== 'wide' &&
-        (await app.getAttribute('data-drawer')) !== 'open'
-      ) {
-        await page.locator('.rail').click();
-        await expect(app).toHaveAttribute('data-drawer', 'open');
-      }
-      const region = board(page);
+      const region = await board(page);
       const fold = region.locator('section[aria-label="待验收"] button.tc-fold');
       if ((await fold.getAttribute('aria-expanded')) !== 'true') await fold.click();
       const row = region.getByRole('button', { name: /看一眼更新日志/u });
@@ -288,7 +286,7 @@ test('任务中心审查截图：分组、在等前面、待验收、已取消�
       await expect(region.locator('.tc-detail')).toBeVisible();
       await page.mouse.move(-1, -1);
     };
-    await board(page).getByRole('button', { name: '关掉', exact: true }).click();
+    await (await board(page)).getByRole('button', { name: '关掉', exact: true }).click();
     await reviewShots({ electronApp, page, screen: 'S27', subject: 'S27-任务中心', arrange: show });
   } finally {
     await electronApp.close();
@@ -350,7 +348,7 @@ test('任务中心：方案并行稿——几家各出一份、整合的那家�
     expect(task?.submission?.drafts?.every((draft) => draft.ok)).toBe(true);
 
     await setWindowWidth(electronApp, 1440);
-    const region = board(page);
+    const region = await board(page);
     // 交回的件在待验收里，那组默认收着；点开一件后原稿收在「详细要求和改动」里
     const fold = region.locator('section[aria-label="待验收"] button.tc-fold');
     const row = region
@@ -368,16 +366,9 @@ test('任务中心：方案并行稿——几家各出一份、整合的那家�
     await expect(region.getByRole('heading', { name: '整合前各成员的初稿' })).toBeVisible();
     await expect(region.getByRole('region', { name: 'Claude Code 的初稿' })).toBeVisible();
     await expect(region.locator('.tc-draft')).toHaveCount(2);
-    // 中宽时任务中心收在抽屉里，截图前先打开。
+    // 换了窗口宽度整页还开着；被关了就重新打开。
     const openBoard = async (): Promise<void> => {
-      const app = page.locator('.app');
-      if (
-        (await app.getAttribute('data-layout')) !== 'wide' &&
-        (await app.getAttribute('data-drawer')) !== 'open'
-      ) {
-        await page.locator('.rail').click();
-        await expect(app).toHaveAttribute('data-drawer', 'open');
-      }
+      await board(page);
       await openDetail();
     };
     await reviewShots({

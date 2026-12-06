@@ -352,6 +352,39 @@ export function RegionBadge({
   );
 }
 
+/** 一张插件整页的件数：左栏底入口上显示；那页没报件数或报的时候出错，就当没有。 */
+export function PageBadge({
+  pageKey,
+  children,
+}: {
+  readonly pageKey: string;
+  readonly children: (badge: Badge | null) => ReactNode;
+}) {
+  const runtime = useRuntime();
+  const source = useRuntimeState((state) =>
+    state.slots['app.page'].find((item) => item.key === pageKey),
+  );
+  const useBadge = source?.contribution.useBadge;
+  if (source === undefined || source.kind !== 'active' || useBadge === undefined) {
+    return <>{children(null)}</>;
+  }
+  return (
+    <PluginBoundary
+      key={source.key}
+      pluginId={source.pluginId}
+      title={source.title}
+      where="整页入口的件数"
+      variant="silent"
+      fallback={children(null)}
+      log={runtime.logError}
+    >
+      <PluginContext.Provider value={source.host}>
+        <BadgeCall useBadge={useBadge} render={children} />
+      </PluginContext.Provider>
+    </PluginBoundary>
+  );
+}
+
 /** 整个界面的最后一道：宿主自己画崩了才到这里，给一个重新加载。 */
 export class RootBoundary extends Component<
   { readonly children: ReactNode },

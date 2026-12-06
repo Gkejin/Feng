@@ -106,8 +106,10 @@ export function App() {
   useUserTheme(settings?.values[THEME_CUSTOM_SETTING_KEY]);
   const previousStartMode = useRef<HostStatus['startMode'] | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  // 插件整页工作区（画布这类）开着哪一页：存贡献的 key，空串是都没开。
-  const [pageKey, setPageKey] = useState('');
+  // 插件整页工作区（画布、任务中心这类）开着哪一页：存贡献的 key，空串是都没开。
+  // 记在宿主运行时里：插件自己能开自己的页，跳去对话时宿主替它收起。
+  const pageKey = useRuntimeState((state) => state.page);
+  const setPageKey = runtime.openPage;
   const pages = usePages();
   // 命令面板和左栏共用宿主命令表；写了 sideShortcut 的命令在左栏底也有入口。
   const commandTable = useRuntimeState((state) => state.commands);
@@ -355,6 +357,7 @@ export function App() {
         label: page.meta.label,
         icon: page.meta.icon,
         testId: `open-page-${page.pluginId}-${page.meta.id}`,
+        pageKey: page.key,
         onOpen: () => {
           // 开插件页先收起设置页：页头「← 回到对话」点了就回到对话，不落回设置页。
           setSettingsOpen(false);

@@ -17,6 +17,7 @@ import {
   stallText,
   stopStateOf,
   stuckReason,
+  summaryText,
 } from './center-view';
 
 const MINUTE = 60_000;
@@ -456,5 +457,17 @@ describe('派活停摆那句', () => {
     expect(stallText({ since: now - 12 * MINUTE, reason: '没成员能接' }, now)).toBe(
       '没成员能接 · 停了 12 分钟',
     );
+  });
+});
+
+describe('页头概况', () => {
+  it('为零的那截不写，按等你处理、在做、排队、待验收的顺序', () => {
+    expect(summaryText({ waiting: 2, running: 3, queued: 0, review: 1 })).toBe(
+      '等你处理 2 · 在做 3 · 待验收 1',
+    );
+  });
+
+  it('全为零写没有在办的事', () => {
+    expect(summaryText({ waiting: 0, running: 0, queued: 0, review: 0 })).toBe('没有在办的事');
   });
 });

@@ -580,16 +580,7 @@ export function startTaskBoard(host: PluginHost): () => void {
     const detail = (event as CustomEvent<unknown>).detail;
     store.setState(() => parseTaskBoardState(detail));
   };
-  host.commands.register('task-board.show', {
-    label: '任务中心',
-    // 旧叫法留作别名，搜「任务清单」也找得到。
-    keywords: ['等你处理', '审批', '右栏', '任务清单'],
-    // 窄屏切到那一页，中宽开抽屉；宽档右栏本来就在，就只把焦点落到任务中心上。
-    run: () => {
-      host.layout.show('right');
-      host.focus.request('task-board:top');
-    },
-  });
+  // 命令面板的「打开任务中心」由整页贡献自动生成，这里不再另登记命令。
   window.addEventListener('task-board-test-state', onTest);
   host.connection.on((connected) => {
     if (connected) {
