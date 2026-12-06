@@ -26,11 +26,18 @@ const { default: apply } = (await import(serverUrl)) as {
   default: (ctx: unknown, resources: unknown) => unknown;
 };
 
+// 真动静那个常量还没写进 center.d.mts：按仓库里已有的写法收窄一次类型，运行时用的就是真值。
+const { REAL_ACTIVITY_LOST_MS } =
+  (await import('../../plugins/task-board/center.mjs')) as unknown as {
+    REAL_ACTIVITY_LOST_MS: number;
+  };
+
 const scheduler = { role: 'scheduler', memberId: 'main-brain' } as const;
 
-interface ReloadInterval {
+interface FakeTimer {
   ms: number;
   fire: () => void;
+  fired: boolean;
   disposed: boolean;
   dispose: () => void;
 }
@@ -40,8 +47,11 @@ interface Harness {
   states: StatePayload[];
   loadCount: () => number;
   writeTaskToStore: (task: Record<string, unknown>) => void;
-  tick: () => void;
-  reloadInterval: ReloadInterval | undefined;
+  /** 现在挂着的看门狗；没挂就是 undefined。日记那个 5 秒的定时器不算。 */
+  watchdog: () => FakeTimer | undefined;
+  fireWatch: () => void;
+  intervals: FakeTimer[];
+  timeouts: FakeTimer[];
   stop: () => void;
 }
 
@@ -51,7 +61,8 @@ function setup(): Harness {
   let handler: Handler = () => undefined;
   const tasks: Record<string, unknown>[] = [];
   let loads = 0;
-  const intervals: ReloadInterval[] = [];
+  const intervals: FakeTimer[] = [];
+  const timeouts: FakeTimer[] = [];
   let stopEffect: (() => void) | undefined;
   const store = {
     load() {
@@ -78,27 +89,36 @@ function setup(): Harness {
     'settings:service': { all: () => ({ values: {} }) },
     'task-center:store': store,
   };
+  /** 记下一个假定时器：调用方手动到点，dispose 以后就不再算挂着。 */
+  function fakeTimer(callback: () => void, ms: number, list: FakeTimer[]): FakeTimer {
+    const timer: FakeTimer = {
+      ms,
+      fire: () => {
+        timer.fired = true;
+        callback();
+      },
+      fired: false,
+      disposed: false,
+      dispose: () => {
+        timer.disposed = true;
+      },
+    };
+    list.push(timer);
+    return timer;
+  }
   const resources = {
     timer: {
       setInterval(callback: () => void, ms: number) {
-        const interval: ReloadInterval = {
-          ms,
-          fire: callback,
-          disposed: false,
-          dispose: () => {
-            interval.disposed = true;
-          },
-        };
-        intervals.push(interval);
-        return interval;
+        return fakeTimer(callback, ms, intervals);
       },
-      setTimeout() {
-        return { dispose: () => undefined };
+      setTimeout(callback: () => void, ms: number) {
+        return fakeTimer(callback, ms, timeouts);
       },
     },
   };
   void apply(ctx, resources);
-  const reloadInterval = intervals.find((interval) => interval.ms === 10_000);
+  const watchdog = () =>
+    timeouts.filter((timer) => timer.ms !== 5_000 && !timer.disposed && !timer.fired).at(-1);
   return {
     handler: (payload) => handler(payload),
     states,
@@ -106,10 +126,10 @@ function setup(): Harness {
     writeTaskToStore: (task) => {
       tasks.push(task);
     },
-    tick: () => {
-      if (reloadInterval !== undefined && !reloadInterval.disposed) reloadInterval.fire();
-    },
-    reloadInterval,
+    watchdog,
+    fireWatch: () => watchdog()?.fire(),
+    intervals,
+    timeouts,
     stop: () => stopEffect?.(),
   };
 }
@@ -158,14 +178,14 @@ describe('风命令行开工：内存里找不到任务时先重读库', () => {
   });
 });
 
-describe('任务中心外部直写后定时重读', () => {
-  function publishedTask(): Record<string, unknown> {
+describe('任务中心：事件驱动看门狗，空闲零轮询', () => {
+  function publishedTask(title = '直写进库的活'): Record<string, unknown> {
     const seed = createCenter();
     const published = publish(
       seed,
       scheduler,
       {
-        title: '直写进库的活',
+        title,
         goal: '把乙修好',
         steps: ['第一步'],
         verify: '跑测试全过',
@@ -177,47 +197,83 @@ describe('任务中心外部直写后定时重读', () => {
     return published.task as unknown as Record<string, unknown>;
   }
 
-  it('库有新任务时，10 秒定时重读把状态发出去', () => {
+  /** 造一件领了活、心跳刚报过、真动静停在 5 分钟前的件：看门狗一到点就该判它失联。 */
+  function claimedTask(): Record<string, unknown> {
+    const task = publishedTask('领了没人干的活');
+    const now = Date.now();
+    return {
+      ...task,
+      status: 'claimed',
+      claim: {
+        memberId: 'feng',
+        sessionId: 's1',
+        claimEpoch: 1,
+        version: task['version'],
+        claimedAt: now - 6 * 60_000,
+        leaseUntil: now + 30 * 60_000,
+        heartbeatAt: now,
+        lastRealAt: now - REAL_ACTIVITY_LOST_MS - 1_000,
+      },
+    };
+  }
+
+  it('空闲时一个周期定时器都不挂：没有 10 秒重读、没有 60 秒扫描', () => {
     const h = setup();
-    expect(h.reloadInterval?.ms).toBe(10_000);
-    const before = h.states.length;
-    const task = publishedTask();
-    h.writeTaskToStore(task);
-    expect(h.states.at(-1)?.state.center.tasks.some((item) => item['id'] === task['id'])).toBe(
-      false,
-    );
-
-    h.tick();
-
-    expect(h.states.length).toBe(before + 1);
-    expect(h.states.at(-1)?.state.center.tasks.some((item) => item['id'] === task['id'])).toBe(
-      true,
-    );
+    // 只剩日记那个按小时的定时器，中心这一截空闲时不挂任何轮询。
+    expect(h.intervals.map((timer) => timer.ms)).toEqual([60 * 60 * 1000]);
+    expect(h.watchdog()).toBeUndefined();
+    expect(h.timeouts.filter((timer) => timer.ms !== 5_000)).toEqual([]);
   });
 
-  it('库没变化时定时重读不发状态', () => {
+  it('有 claim 时只挂一个看门狗；到点重读库、判失联、发状态，队列空了当场清掉', () => {
     const h = setup();
+    h.writeTaskToStore(claimedTask());
+    // 领活以后重新发一次状态（派活发命令就是这么来的）：看门狗按最近的真动静挂上。
+    h.handler({ op: 'state', requestId: 'r-state' });
+    const watch = h.watchdog();
+    expect(watch).toBeDefined();
+    expect(h.timeouts.filter((timer) => timer.ms !== 5_000)).toHaveLength(1);
+    // 真动静已经过了 5 分钟：一挂上就该判，延迟是 0。
+    expect(watch?.ms).toBe(0);
+
     const before = h.states.length;
-    const loadsBefore = h.loadCount();
+    h.fireWatch();
 
-    h.tick();
-    h.tick();
-
-    expect(h.loadCount()).toBe(loadsBefore + 2);
-    expect(h.states.length).toBe(before);
+    const after = h.states.at(-1)!.state;
+    expect(h.states.length).toBeGreaterThan(before);
+    expect(after.center.tasks.find((task) => task['status'] === 'lost')).toBeDefined();
+    // 判完队列里没活了：定时器当场清掉，不留下一个空转的。
+    expect(h.watchdog()).toBeUndefined();
   });
 
-  it('插件关掉后定时重读的定时器释放', () => {
+  it('看门狗到点先重读库：外部直写进来的新任务跟着发出去', () => {
     const h = setup();
-    const interval = h.reloadInterval;
-    expect(interval).toBeDefined();
+    h.writeTaskToStore(claimedTask());
+    h.handler({ op: 'state', requestId: 'r-state' });
+    const fresh = publishedTask('别人直写进来的活');
+    h.writeTaskToStore(fresh);
+    const seen = () =>
+      h.states.at(-1)?.state.center.tasks.some((item) => item['title'] === '别人直写进来的活');
+    expect(seen()).toBe(false);
+
+    h.fireWatch();
+
+    expect(seen()).toBe(true);
+  });
+
+  it('插件关掉后看门狗释放，不再到点扫库', () => {
+    const h = setup();
+    h.writeTaskToStore(claimedTask());
+    h.handler({ op: 'state', requestId: 'r-state' });
+    const watch = h.watchdog();
+    expect(watch).toBeDefined();
 
     h.stop();
 
-    expect(interval?.disposed).toBe(true);
+    expect(watch?.disposed).toBe(true);
     const statesBefore = h.states.length;
     const loadsBefore = h.loadCount();
-    h.tick();
+    h.fireWatch();
     expect(h.states.length).toBe(statesBefore);
     expect(h.loadCount()).toBe(loadsBefore);
   });

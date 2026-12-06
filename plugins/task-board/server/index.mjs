@@ -15,7 +15,7 @@ import {
   viewState,
 } from '../state.mjs';
 import { createCenterService } from '../center-service.mjs';
-import { isFinishedTask } from '../center.mjs';
+import { isFinishedTask, nextWatchDeadline } from '../center.mjs';
 import { buildCenterState, finishedPageOf, FINISHED_PAGE_SIZE } from '../state-payload.mjs';
 import { buildTaskReports, buildDailyDiary } from '../report.mjs';
 import { deliveryManifestOf, handoffPlan } from './handoff.mjs';
@@ -28,10 +28,8 @@ const USAGE_UPDATED_EVENT = 'usage/updated';
 const PLUGIN_ID = 'task-board';
 const TASK_CENTER_STORE_SERVICE = 'task-center:store';
 const KNOWLEDGE_SERVICE = 'knowledge:service';
-/** 多久查一次到点没续租的：查到就标失联、放开文件。 */
-const SWEEP_EVERY_MS = 60_000;
-/** 基座没有窗口获焦/右栏可见事件，插件存活期间每 10 秒重读一次库，接住外部直写；库没变（重读先比便宜指纹）就不发状态。 */
-const CENTER_RELOAD_EVERY_MS = 10_000;
+/** 看门狗连着两次到点之间至少隔这么久：判过一轮没改成、库也没变时别空转。 */
+const WATCH_FLOOR_MS = 1_000;
 /** 已结束件一页最多给多少：要得再大也不一次把载荷撑回原来的样子。 */
 const MAX_FINISHED_PAGE_SIZE = 200;
 /** 回执按请求编号留最近几条：回执只在这一阵并发里认领用，不必长留（和直写桥同一个上限）。 */
@@ -238,6 +236,37 @@ export default async function apply(ctx, resources) {
       ? resources.provide('center', center)
       : null;
 
+  /**
+   * 看门狗：队列里有活才挂一个 setTimeout，到点重读库、扫一遍到点的、发状态，再按下一个到期时刻重挂；
+   * 没活就一个定时器都不留。60 秒扫描和 10 秒重读两个常驻 setInterval 都砍了，空闲时零轮询。
+   */
+  let watchTimer = null;
+  let lastWatchFireAt = 0;
+
+  function disarmWatch() {
+    watchTimer?.dispose?.();
+    watchTimer = null;
+  }
+
+  /** 按「最近该判的时刻」重挂一个定时器；没有要等的活就把定时器清掉。 */
+  function armWatch(view) {
+    disarmWatch();
+    const now = Date.now();
+    const deadline = nextWatchDeadline(view ?? center.view(), now);
+    if (deadline === null) return;
+    const late = deadline - now;
+    const delay = late > 0 ? late : now - lastWatchFireAt < WATCH_FLOOR_MS ? WATCH_FLOOR_MS : 0;
+    watchTimer =
+      resources?.timer?.setTimeout?.(() => {
+        watchTimer = null;
+        lastWatchFireAt = Date.now();
+        // 外部直写（派活、命令行）不经过这里：到点先重读库，再接住它们写进来的领取和改动。
+        center.reload();
+        center.sweep();
+        emitState();
+      }, delay) ?? null;
+  }
+
   /** 中心这一截只发未结束的件和最近 20 条事件：已结束的件改按页取，整份载荷从 800KB 降到几十 KB。 */
   function emitState() {
     const view = center.view();
@@ -256,6 +285,8 @@ export default async function apply(ctx, resources) {
         handoff: lastHandoff,
       },
     });
+    // 每次发状态都按最新的活重挂看门狗：领了活才挂、活都结了当场清掉。
+    armWatch(view);
   }
 
   function emitLog(log) {
@@ -494,7 +525,7 @@ export default async function apply(ctx, resources) {
         void deliveryFileCommand(record);
         return;
       } else if (op === 'state') {
-        // 只读快照：先重读一次库，直写桥刚写进去的领取不用等下一轮 10 秒重读才看得见。
+        // 只读快照：先重读一次库，直写桥刚写进去的领取当场就看得见（不再靠定时轮询）。
         center.reload();
       } else if (op === 'center') {
         centerCommand(record);
@@ -532,11 +563,6 @@ export default async function apply(ctx, resources) {
       emitState();
     });
 
-    const stopReload =
-      resources?.timer?.setInterval?.(() => {
-        if (center.reload()) emitState();
-      }, CENTER_RELOAD_EVERY_MS) ?? null;
-
     const stopUsage = ctx.on(USAGE_UPDATED_EVENT, (payload) => {
       const record = isRecord(payload) ? payload : {};
       center.recordUsage({ role: 'dispatcher' }, record);
@@ -565,16 +591,12 @@ export default async function apply(ctx, resources) {
     return () => {
       stopCommand?.();
       stopUsage?.();
-      stopReload?.dispose?.();
+      disarmWatch();
       stopProvide?.dispose?.();
     };
   }, 'task-board:events');
 
-  // 到点没续租的标失联；定时器由基座记账，插件卸载时一起收。
-  resources?.timer?.setInterval?.(() => {
-    center.sweep();
-  }, SWEEP_EVERY_MS);
-
+  // 到点的失联、催验、再并都由看门狗按最近的到期时刻唤醒；定时器由基座记账，插件卸载时一起收。
   emitState();
   return undefined;
 }

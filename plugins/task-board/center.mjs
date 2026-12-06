@@ -60,6 +60,8 @@ export const SELF_LEASE_MS = 4 * 60 * 60_000;
 export const HUNG_AFTER_MS = 90_000;
 /** 报过平安的会话也可能是死了：连着 5 分钟一声没报就标无响应、放开文件，别让任务永远挂在进行中。 */
 export const HUNG_RELEASE_MS = 5 * 60_000;
+/** 报平安只说明进程还在，不等于在干活：领活、报进展、交回这些真动静 5 分钟没有，照样判失联、放开文件。 */
+export const REAL_ACTIVITY_LOST_MS = 5 * 60_000;
 /** 一件活从领走到现在挂了这么久（12 小时）还没交，准是会话死了没人收拾：照样标无响应、放开文件。 */
 export const MAX_CLAIM_MS = 12 * 60 * 60_000;
 /** 报平安时没给这一步自带的超时就按 10 分钟算；长命令跑自己的超时。 */
@@ -998,6 +1000,7 @@ export function claim(center, actor, input, now) {
     again.claim?.sessionId === sessionId
   ) {
     again.claim.leaseUntil = now + LEASE_MS;
+    markRealActivity(again.claim, now);
     again.updatedAt = now;
     return done(again, []);
   }
@@ -1039,6 +1042,7 @@ export function claim(center, actor, input, now) {
     version: task.version,
     claimedAt: now,
     leaseUntil: now + LEASE_MS,
+    lastRealAt: now,
     model: str(record.model),
     worktreePath: str(record.worktreePath),
   };
@@ -1076,6 +1080,7 @@ export function startBySelf(center, actor, input, now) {
         version: task.version,
         claimedAt: now,
         leaseUntil: now + SELF_LEASE_MS,
+        lastRealAt: now,
       };
       task.updatedAt = now;
       if (note !== '') task.progress = { text: note, at: now, by: who };
@@ -1085,6 +1090,7 @@ export function startBySelf(center, actor, input, now) {
     // 主会话的会话号经这里补上（派活只听得到会话号、拿不到 startBySelf 的返回时用）。
     if (sessionId !== '') task.claim.sessionId = sessionId;
     task.claim.leaseUntil = now + SELF_LEASE_MS;
+    markRealActivity(task.claim, now);
     task.updatedAt = now;
     if (note !== '') task.progress = { text: note, at: now, by: who };
     const progress = note === '' ? [] : [event(task.id, actor, 'progress', `${who}：${note}`, now)];
@@ -1116,6 +1122,7 @@ export function startBySelf(center, actor, input, now) {
     version: task.version,
     claimedAt: now,
     leaseUntil: now + SELF_LEASE_MS,
+    lastRealAt: now,
     model: '',
     worktreePath: '',
   };
@@ -1204,6 +1211,8 @@ export function requeue(center, actor, input, now) {
   task.status = STATUS.open;
   task.lastMemberId = task.claim.memberId;
   task.lastSessionId = task.claim.sessionId;
+  // 放回也算一次真动静：写在这一刻，领取记录随后清掉，不留给下一段领的人。
+  markRealActivity(task.claim, now);
   task.claim = null;
   // 右栏「停下」放回的带 hold：记 held 停在队里，派活不领，等人点「接着派」；别的放回照常排队。
   task.held = record.hold === true;
@@ -1224,6 +1233,7 @@ export function release(center, actor, input, now) {
   if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
   if (task.held !== true) return fail('这件没有停下，不用接着派');
   task.held = false;
+  markRealActivity(task.claim, now);
   task.updatedAt = now;
   return done(task, [event(task.id, actor, 'released', '接着派：清掉停住，照常排队', now)]);
 }
@@ -1234,6 +1244,8 @@ export function renew(center, actor, input, now) {
   const found = claimedBy(center, actor, input);
   if (found.error) return fail(found.error);
   found.task.claim.leaseUntil = now + LEASE_MS;
+  // 报进展是真动静：看门狗的 5 分钟从这里重新算。
+  markRealActivity(found.task.claim, now);
   const note = str(found.record.note);
   const who = found.task.claim.memberId;
   const changed = note !== '' && found.task.progress?.text !== note;
@@ -1245,13 +1257,48 @@ export function renew(center, actor, input, now) {
   return done(found.task, events);
 }
 
-function doingKey(doing, since, timeout) {
-  return `${doing}|${since}|${timeout}`;
+/** 这一步自己声明的超时：没给就按 10 分钟。 */
+function doingTimeoutOf(claim) {
+  return Number.isFinite(claim?.doingTimeoutMs) && claim.doingTimeoutMs > 0
+    ? claim.doingTimeoutMs
+    : DEFAULT_DOING_TIMEOUT_MS;
+}
+
+/**
+ * 这一刻算不算有真动静：领活、报进展、交回这些动作刷新 lastRealAt，报平安不刷新。
+ * 老存档没有 lastRealAt 的按领取时刻算，别把老件当成刚动过。
+ */
+function realActivityAt(claim) {
+  if (Number.isFinite(claim?.lastRealAt)) return claim.lastRealAt;
+  if (Number.isFinite(claim?.claimedAt)) return claim.claimedAt;
+  return NaN;
+}
+
+/**
+ * 记一次真动静。验收、放回、接着派这几个动作写完就把领取记录清掉了，写不上也留不下：
+ * 那件已经不在做，下次领的人从自己领的那一刻重新算。
+ */
+function markRealActivity(claim, now) {
+  if (claim != null) claim.lastRealAt = now;
+}
+
+/**
+ * 正在做的那一步什么时候算超时：没写正在做什么就没有这个到期时刻。
+ * 这一步在自己声明的超时里不算没动静（长命令有自己的超时），超了就当会话死了。
+ */
+function doingDeadlineOf(claim) {
+  const doing = str(claim?.doing);
+  if (doing === '') return null;
+  const since = Number.isFinite(claim?.doingSince) ? claim.doingSince : realActivityAt(claim);
+  if (!Number.isFinite(since)) return null;
+  const timeout = doingTimeoutOf(claim);
+  return { doing, since, timeout, at: since + timeout };
 }
 
 /**
  * 报平安：会话里的计时器每 30 秒叫一次，顺手续租；doing / doingSince / doingTimeoutMs 把「活着但没进展」
  * 和「卡死」分开，pid 给派活核进程还在不在。之前标的疑似卡死在这里清掉，下一段还能再标。
+ * 只刷心跳和租期，不刷真动静（lastRealAt）：一直报平安也救不了没有真进展的件。
  */
 export function heartbeat(center, actor, input, now) {
   const denied = checkRole(center, actor, ['executor', 'dispatcher', 'scheduler']);
@@ -1279,12 +1326,6 @@ export function heartbeat(center, actor, input, now) {
       : doing === claim.doing && Number.isFinite(claim.doingSince)
         ? claim.doingSince
         : now;
-    const timeout =
-      Number.isFinite(claim.doingTimeoutMs) && claim.doingTimeoutMs > 0
-        ? claim.doingTimeoutMs
-        : DEFAULT_DOING_TIMEOUT_MS;
-    // 换了正在做的事（或换了起点/超时），这一步的没进展提醒重新算。
-    if (claim.noProgressKey !== doingKey(doing, since, timeout)) claim.noProgressKey = '';
     claim.doing = doing;
     claim.doingSince = since;
   }
@@ -1353,6 +1394,8 @@ export function submit(center, actor, input, now) {
   const summary = str(record.summary);
   const changedFiles = strings(record.changedFiles);
   task.claim.leaseUntil = now + LEASE_MS;
+  // 交回是最实在的真动静：看门狗从这里重新算，别拿交回前的那一刻判它失联。
+  markRealActivity(task.claim, now);
   if (task.claim.version !== task.version) {
     const reason = `需求改过了（第 ${task.version} 版）：${task.versionNote}。照新版本补做再交`;
     task.claim.version = task.version;
@@ -1532,6 +1575,7 @@ export function accept(center, actor, input, now) {
   closeSegment(task, now);
   task.finishedAt = now;
   task.review = { at: now, verdict: 'accepted', note: str(record.note), output: '' };
+  markRealActivity(task.claim, now);
   task.claim = null;
   // 在工作副本里改了代码的，通过后由派活并回原来的分支；并完之前排在后面的不开工。
   task.merge =
@@ -1885,8 +1929,10 @@ export function recordUsage(center, actor, input, now) {
 }
 
 /**
- * 报了平安的会话按心跳判：90 秒没报标疑似卡死（文件先不放），报着平安但很久没进展只提醒一次；
- * 心跳断了很久（HUNG_RELEASE_MS）或这一段挂了太久（MAX_CLAIM_MS）同样标无响应、放开文件，报过平安也会死；
+ * 报了平安的会话按心跳判：90 秒没报标疑似卡死（文件先不放）；
+ * 心跳断了很久（HUNG_RELEASE_MS）、租约到期没人续、正在做的那一步超过它自己的超时（默认 10 分钟）、
+ * 或者 5 分钟没有真动静（只报平安不算）都标无响应、放开文件，报过平安也会死；
+ * 这一段挂了太久（MAX_CLAIM_MS）同样收；
  * 没报过平安的（主脑自己接的、还没升级的会话）照旧按续租判，到点标失联、放开文件。
  */
 export function sweep(center, now) {
@@ -1984,6 +2030,32 @@ export function sweep(center, now) {
         lose(task, claim, `${reason}，标失联、放开文件`);
         continue;
       }
+      // 租约到期也没人续（报进展、报平安都会续）：按失联收，别让续租一停就永远挂在做里。
+      if (Number.isFinite(claim.leaseUntil) && claim.leaseUntil <= now) {
+        lose(task, claim, `${claim.memberId} 租约到期没人续，标失联、放开文件`);
+        continue;
+      }
+      // 正在做的那一步超过它自己声明的超时（默认 10 分钟）：会话死了，别等它再报平安。
+      const doing = doingDeadlineOf(claim);
+      if (doing !== null && now > doing.at) {
+        lose(
+          task,
+          claim,
+          `${Math.round(doing.timeout / 60_000)} 分钟没有进展（正在 ${doing.doing}），标失联、放开文件`,
+        );
+        continue;
+      }
+      // 报平安只说明进程还在，不等于在干活：5 分钟没有真动静（领活、报进展、交回）照样判失联。
+      // 正在做的那一步在自己声明的超时里不算没动静，长命令有自己的超时，不按 5 分钟误杀。
+      const quiet = now - realActivityAt(claim);
+      if (claim.bySelf !== true && doing === null && quiet > REAL_ACTIVITY_LOST_MS) {
+        lose(
+          task,
+          claim,
+          `${Math.round(quiet / 60_000)} 分钟没有真动静（只报平安不算），标失联、放开文件`,
+        );
+        continue;
+      }
       if (now - claim.heartbeatAt > HUNG_AFTER_MS) {
         if (claim.hung !== true) {
           claim.hung = true;
@@ -1995,31 +2067,6 @@ export function sweep(center, now) {
           events.push(event(task.id, { role: 'system' }, 'hung', '90 秒没报平安，疑似卡死', now));
         }
       }
-      const doing = str(claim.doing);
-      if (doing !== '') {
-        const since = Number.isFinite(claim.doingSince) ? claim.doingSince : claim.heartbeatAt;
-        const timeout =
-          Number.isFinite(claim.doingTimeoutMs) && claim.doingTimeoutMs > 0
-            ? claim.doingTimeoutMs
-            : DEFAULT_DOING_TIMEOUT_MS;
-        if (now - since > timeout) {
-          const key = doingKey(doing, since, timeout);
-          if (claim.noProgressKey !== key) {
-            claim.noProgressKey = key;
-            markChanged(task);
-            const minutes = Math.round(timeout / 60_000);
-            events.push(
-              event(
-                task.id,
-                { role: 'system' },
-                'no_progress',
-                `${minutes} 分钟没有进展：正在 ${doing}`,
-                now,
-              ),
-            );
-          }
-        }
-      }
       continue;
     }
     if (claim.leaseUntil > now) continue;
@@ -2027,6 +2074,55 @@ export function sweep(center, now) {
     lose(task, claim, `${claim.memberId} ${lease / 60_000} 分钟没动静，标失联、放开文件`);
   }
   return { ok: true, error: '', events, changed: changed.map((task) => task.id) };
+}
+
+/**
+ * 下一次该唤醒看门狗的时刻：没有要等的活返回 null，有就取最早的那个到期时刻。
+ * 和 sweep 判的是同一套点，到点唤醒就一定有事可做，空闲时一个定时器都不留：
+ * 真动静 5 分钟没续、正在做的那一步超时、租约到期、待验收该催、改动该再并。
+ * 传状态机（tasks 是 Map）或 viewCenter 的整份（tasks 是数组）都认，服务端不必拿到内部 Map。
+ */
+export function nextWatchDeadline(center, now) {
+  let earliest = null;
+  const keep = (at) => {
+    if (!Number.isFinite(at)) return;
+    if (earliest === null || at < earliest) earliest = at;
+  };
+  const tasks =
+    center?.tasks instanceof Map
+      ? [...center.tasks.values()]
+      : Array.isArray(center?.tasks)
+        ? center.tasks
+        : [];
+  for (const task of tasks) {
+    if (task.status === STATUS.claimed) {
+      const claim = task.claim;
+      // 进行中却没有领取记录（老存档/坏数据）：下次唤醒当场回收。
+      if (claim == null) {
+        keep(now);
+        continue;
+      }
+      const doing = doingDeadlineOf(claim);
+      // 正在做的那一步在自己超时里时，5 分钟真动静这条先不算：和 sweep 一个口径，别空转。
+      if (claim.bySelf !== true && doing === null) {
+        keep(realActivityAt(claim) + REAL_ACTIVITY_LOST_MS);
+      }
+      if (doing !== null) keep(doing.at);
+      keep(claim.leaseUntil);
+      continue;
+    }
+    if (task.status === STATUS.submitted) {
+      const submittedAt = Number.isFinite(task.submission?.at) ? task.submission.at : NaN;
+      if (!Number.isFinite(task.reviewNudgedAt)) keep(submittedAt + REVIEW_NUDGE_MS);
+      continue;
+    }
+    if (task.status === STATUS.accepted && task.merge?.status === 'blocked') {
+      if (mergeAttemptsOf(task) < MAX_MERGE_ATTEMPTS) {
+        keep(Number.isFinite(task.merge.nextRetryAt) ? task.merge.nextRetryAt : now);
+      }
+    }
+  }
+  return earliest;
 }
 
 export function setPaused(center, actor, paused, now) {

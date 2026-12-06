@@ -46,6 +46,13 @@ import {
 } from '../../plugins/task-board/center.mjs';
 import { createCenterService } from '../../plugins/task-board/center-service.mjs';
 
+// 看门狗那两个导出还没写进 center.d.mts：按仓库里已有的写法收窄一次类型，运行时用的就是真函数。
+const { nextWatchDeadline, REAL_ACTIVITY_LOST_MS } =
+  (await import('../../plugins/task-board/center.mjs')) as unknown as {
+    nextWatchDeadline: (center: Center, now: number) => number | null;
+    REAL_ACTIVITY_LOST_MS: number;
+  };
+
 const scheduler = { role: 'scheduler', memberId: 'main-brain' } as const;
 const dispatcher = { role: 'dispatcher' } as const;
 const user = { role: 'user' } as const;
@@ -1200,6 +1207,10 @@ describe('任务中心：报平安和进程退出判存活', () => {
     expect(heartbeat(center, dispatcher, { taskId: id }, NOW + 20).error).toBe('');
     expect(center.tasks.get(id)?.claim?.heartbeatAt).toBe(NOW + 20);
     expect(center.tasks.get(id)?.claim?.leaseUntil).toBe(NOW + 20 + LEASE_MS);
+    // 报平安只刷心跳和租期：真动静还停在领活那一刻（lastRealAt 还没写进 center.d.mts，先收窄类型）。
+    expect((center.tasks.get(id)?.claim as { lastRealAt?: number } | undefined)?.lastRealAt).toBe(
+      NOW,
+    );
   });
 
   it('进程退出还在做就标失联放开文件，记下原因和最后几行；已交的不动', () => {
@@ -1264,14 +1275,33 @@ describe('任务中心：报平安和进程退出判存活', () => {
     expect(center.tasks.get(id)?.claim).not.toBeNull();
   });
 
-  it('报着平安但很久没进展只提醒一次，换了正在做的事再算', () => {
+  it('心跳刷屏不刷真动静：报着平安但 5 分钟没有真动静照样判失联、放开文件', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng', 'feng-s1');
+    // 每 30 秒报一次平安，一直报到 5 分钟：进程在，但一件真事也没干。
+    for (let at = NOW; at <= NOW + REAL_ACTIVITY_LOST_MS; at += 30_000) {
+      expect(heartbeat(center, executor, { taskId: id }, at).error).toBe('');
+    }
+    expect((center.tasks.get(id)?.claim as { lastRealAt?: number } | undefined)?.lastRealAt).toBe(
+      NOW,
+    );
+    expect(sweep(center, NOW + REAL_ACTIVITY_LOST_MS).changed).toEqual([]);
+    const result = sweep(center, NOW + REAL_ACTIVITY_LOST_MS + 1);
+    expect(result.changed).toEqual([id]);
+    expect(result.events.map((item) => item.kind)).toEqual(['lost']);
+    expect(result.events[0]?.text).toContain('没有真动静');
+    expect(center.tasks.get(id)).toMatchObject({ status: 'lost', claim: null });
+  });
+
+  it('正在做的那一步超过它自己的超时：判失联、放开文件，不只是一条提醒', () => {
     const center = createCenter();
     const id = published(center);
     claimFor(center, 'feng', 'feng-s1');
     expect(
       heartbeat(center, executor, { taskId: id, doing: '等浏览器', doingSince: NOW }, NOW).error,
     ).toBe('');
-    // 一直在报平安，只是这件事没进展：别让 90 秒卡死判定插进来。
+    // 一直在报平安，只是这件事没进展：90 秒卡死判定不插进来，5 分钟真动静也不管（这一步有自己的超时）。
     expect(
       heartbeat(
         center,
@@ -1281,29 +1311,63 @@ describe('任务中心：报平安和进程退出判存活', () => {
       ).error,
     ).toBe('');
     expect(sweep(center, NOW + DEFAULT_DOING_TIMEOUT_MS - 1).events).toEqual([]);
-    expect(
-      heartbeat(center, executor, { taskId: id, doing: '等浏览器' }, NOW + DEFAULT_DOING_TIMEOUT_MS)
-        .error,
-    ).toBe('');
-    const first = sweep(center, NOW + DEFAULT_DOING_TIMEOUT_MS + 1);
-    expect(first.events.map((item) => item.kind)).toEqual(['no_progress']);
-    expect(first.events[0]?.text).toBe('10 分钟没有进展：正在 等浏览器');
     expect(center.tasks.get(id)?.status).toBe('claimed');
-    expect(center.tasks.get(id)?.claim).not.toBeNull();
-    expect(sweep(center, NOW + DEFAULT_DOING_TIMEOUT_MS + 2).events).toEqual([]);
+    const late = sweep(center, NOW + DEFAULT_DOING_TIMEOUT_MS + 1);
+    expect(late.changed).toEqual([id]);
+    expect(late.events.map((item) => item.kind)).toEqual(['lost']);
+    expect(late.events[0]?.text).toBe('10 分钟没有进展（正在 等浏览器），标失联、放开文件');
+    expect(center.tasks.get(id)).toMatchObject({ status: 'lost', claim: null });
+  });
 
-    const since = NOW + DEFAULT_DOING_TIMEOUT_MS + 2;
+  it('换了正在做的事重新算那一步的超时：前一步的 10 分钟不追着这一步算', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimFor(center, 'feng', 'feng-s1');
+    expect(
+      heartbeat(center, executor, { taskId: id, doing: '等浏览器', doingSince: NOW }, NOW).error,
+    ).toBe('');
+    const switchedAt = NOW + 5 * 60_000;
     expect(
       heartbeat(
         center,
         executor,
-        { taskId: id, doing: '等接口', doingSince: since },
-        NOW + 2 * DEFAULT_DOING_TIMEOUT_MS - 1,
+        { taskId: id, doing: '等接口', doingSince: switchedAt },
+        switchedAt,
       ).error,
     ).toBe('');
-    const second = sweep(center, NOW + 2 * DEFAULT_DOING_TIMEOUT_MS + 3);
-    expect(second.events.map((item) => item.kind)).toEqual(['no_progress']);
-    expect(second.events[0]?.text).toBe('10 分钟没有进展：正在 等接口');
+    // 一直在报平安：心跳不断，只是前一步的超时到了。
+    expect(
+      heartbeat(
+        center,
+        executor,
+        { taskId: id, doing: '等接口' },
+        switchedAt + DEFAULT_DOING_TIMEOUT_MS - 2,
+      ).error,
+    ).toBe('');
+    // 前一步的 10 分钟到了，但现在是新的一步：不判失联。
+    expect(sweep(center, NOW + DEFAULT_DOING_TIMEOUT_MS + 1).events).toEqual([]);
+    expect(center.tasks.get(id)?.status).toBe('claimed');
+    const late = sweep(center, switchedAt + DEFAULT_DOING_TIMEOUT_MS + 1);
+    expect(late.events.map((item) => item.kind)).toEqual(['lost']);
+    expect(late.events[0]?.text).toBe('10 分钟没有进展（正在 等接口），标失联、放开文件');
+  });
+
+  it('看门狗按最近的真动静到点：报平安不往后推，任务结了就不再等它', () => {
+    const center = createCenter();
+    const id = published(center);
+    expect(nextWatchDeadline(center, NOW)).toBe(null);
+    claimFor(center, 'feng', 'feng-s1');
+    expect(nextWatchDeadline(center, NOW)).toBe(NOW + REAL_ACTIVITY_LOST_MS);
+    expect(heartbeat(center, executor, { taskId: id }, NOW + 60_000).error).toBe('');
+    expect(nextWatchDeadline(center, NOW + 60_000)).toBe(NOW + REAL_ACTIVITY_LOST_MS);
+    expect(renew(center, executor, { taskId: id, note: '改到登录按钮了' }, NOW + 90_000).ok).toBe(
+      true,
+    );
+    expect(nextWatchDeadline(center, NOW + 90_000)).toBe(NOW + 90_000 + REAL_ACTIVITY_LOST_MS);
+    // 判失联以后队列空了：没有要等的时刻。
+    sweep(center, NOW + 90_000 + REAL_ACTIVITY_LOST_MS + 1);
+    expect(center.tasks.get(id)?.status).toBe('lost');
+    expect(nextWatchDeadline(center, NOW + 90_000 + REAL_ACTIVITY_LOST_MS + 2)).toBe(null);
   });
 
   it('没报过平安的照旧 30 分钟没续租标失联', () => {
