@@ -1,11 +1,30 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import type * as Fs from 'node:fs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runtimeAddressPath } from './data-dir';
 import { acquireSingleInstance, instanceLockPath } from './single-instance';
+
+// 局部 mock 文件系统：默认走真实实现，只有造错的用例才改实现，用完在 afterEach 里还原。
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof Fs>();
+  return {
+    ...actual,
+    renameSync: vi.fn(actual.renameSync),
+    mkdirSync: vi.fn(actual.mkdirSync),
+  };
+});
 
 const tempDirs: string[] = [];
 
@@ -57,6 +76,8 @@ async function exitedPid(): Promise<number> {
 }
 
 afterEach(() => {
+  vi.mocked(renameSync).mockRestore();
+  vi.mocked(mkdirSync).mockRestore();
   for (const dir of tempDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -222,4 +243,59 @@ describe('按数据文件夹的单实例锁', () => {
       }
     }
   }, 30_000);
+
+  it('rename 一直 EPERM 时限次退避后返回失败，不再无限重试', () => {
+    const dataRoot = makeDataRoot();
+    // 造一把「pid 是我但启动时间对不上」的锁，让流程判为 pid 复用、走接管。
+    writeJsonFile(instanceLockPath(dataRoot), {
+      pid: process.pid,
+      startedAt: new Date().toISOString(),
+    });
+    vi.mocked(renameSync).mockImplementation(() => {
+      const error = new Error('rename denied') as NodeJS.ErrnoException;
+      error.code = 'EPERM';
+      throw error;
+    });
+    const result = acquireSingleInstance(dataRoot, {
+      // 进程「真实启动时间」远晚于锁里的时刻 → pid 被复用 → 死锁。
+      getProcessStartedAt: () => new Date(Date.now() + 60_000).toISOString(),
+      sleep: () => undefined, // 不等退避，测试快。
+    });
+    expect(result.kind).toBe('failed');
+    expect(result.kind === 'failed' ? result.reason : '').toContain('接管死锁失败');
+    // 最多尝试 5 次就放弃，不是无限重试。
+    expect(vi.mocked(renameSync).mock.calls.length).toBe(5);
+  });
+
+  it('pid 活着但启动时间不符（pid 被复用）时当死锁接管', () => {
+    const dataRoot = makeDataRoot();
+    // 当前 pid 活着，但锁里的 startedAt 是很久以前，注入的「真实启动时间」是现在 → 复用。
+    writeJsonFile(instanceLockPath(dataRoot), {
+      pid: process.pid,
+      startedAt: '2020-01-01T00:00:00.000Z',
+    });
+    const result = acquireSingleInstance(dataRoot, {
+      getProcessStartedAt: () => new Date().toISOString(),
+    });
+    expect(result.kind).toBe('acquired');
+    expect(lockPid(dataRoot)).toBe(process.pid);
+    if (result.kind === 'acquired') {
+      result.release();
+    }
+  });
+
+  it('数据目录不可写（mkdirSync EACCES）时返回失败结果，不抛异常', () => {
+    const dataRoot = makeDataRoot();
+    vi.mocked(mkdirSync).mockImplementation(() => {
+      const error = new Error('permission denied') as NodeJS.ErrnoException;
+      error.code = 'EACCES';
+      throw error;
+    });
+    let result: ReturnType<typeof acquireSingleInstance> | undefined;
+    expect(() => {
+      result = acquireSingleInstance(dataRoot);
+    }).not.toThrow();
+    expect(result?.kind).toBe('failed');
+    expect(result?.kind === 'failed' ? result.reason : '').toBe('数据目录不可写');
+  });
 });
