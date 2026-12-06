@@ -161,6 +161,26 @@ describe('在回话超时兜底：几分钟没动静就清掉并说一句', () =
       vi.useRealTimers();
     }
   });
+
+  it('超时兜底清掉在回话后：排着的下一句接着发出去，队列清空', async () => {
+    vi.useFakeTimers();
+    try {
+      const { ctx, prompts, state } = await started();
+      ctx.emit('groups/command', { op: 'enqueue', sessionId: 'c', text: '排队第二句' });
+      expect(state()['running']).toEqual(['claude']);
+      expect(state()['queue']).toMatchObject([{ text: '排队第二句' }]);
+
+      // 时间推过 3 分钟，触发超时兜底
+      vi.advanceTimersByTime(4 * 60 * 1000);
+
+      // 兜底清掉在回话后，排着那句接着发出去了；发完又记成在回话，所以队列空、两句都有 prompt
+      expect(prompts().map((event) => event.payload['text'])).toEqual(['第一句', '排队第二句']);
+      expect(state()['queue']).toEqual([]);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('会话里还没有消息时不显示排队', () => {

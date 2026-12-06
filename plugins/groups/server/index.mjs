@@ -728,7 +728,13 @@ export default async function apply(ctx, resources) {
       }
       clearRunning(sessionId);
       emitTimeline(sessionId, staleRunningItems(sessionId, memberIds, now));
-      flushRelays(sessionId);
+      // 兜底清掉在回话后没人接话了：排着的下一句照常发，发不出去放回队列（和 stopAttention 里同款）。
+      if (flushRelays(sessionId) === 0) {
+        const next = takeQueued(state, sessionId);
+        if (next !== null && deliver(next.record, sessionId) === '') {
+          putBack(state, sessionId, next);
+        }
+      }
       emitState(sessionId);
     }
   }
