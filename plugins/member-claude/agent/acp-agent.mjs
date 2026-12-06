@@ -269,11 +269,20 @@ export async function runClaudeAcpAgent(io = {}) {
     // 接着原来的对话起，却没起来：多半是那段对话在这台电脑上已经没了。开个新的接着做，并说一声。
     if (!child.sawInit && child.resumed && !turn.retried && child.spawnError === undefined) {
       session.created = false;
+      const oldClaudeId = session.claudeId;
       session.claudeId = randomUUID();
       turn.retried = true;
       update(session, {
         sessionUpdate: 'agent_message_chunk',
         content: { type: 'text', text: '接不上原来的 Claude 对话，开了一段新的接着做。\n' },
+      });
+      // 旧会话找不到就是上下文重置，明说并带上会话号与原因，调用方据此决定要不要重派。
+      notify('member/attention', {
+        sessionId: session.id,
+        reason: 'context_reset',
+        title: '旧会话找不到，上下文已重置',
+        body: `原来的 Claude 会话（${oldClaudeId}）在这台电脑上找不到，已开新会话接着做；旧上下文没有带过来，请决定是否重派。`,
+        taskComplete: false,
       });
       const next = startChild(session);
       turn.child = next;
