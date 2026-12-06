@@ -2988,7 +2988,7 @@ describe('命令行挂任务中心', () => {
                 id: 'tc-1',
                 name: RUN_CODE_TOOL_NAME,
                 arguments: {
-                  code: 'await bash({ command: "gemini -p 深度研究", timeout: 1700 })',
+                  code: 'await bash({ command: "node 深度研究.mjs", timeout: 1700 })',
                   description: '等深度研究',
                 },
               },

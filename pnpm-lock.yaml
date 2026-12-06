@@ -641,12 +641,6 @@ importers:
         specifier: workspace:*
         version: link:../../packages/contracts
 
-  plugins/member-gemini:
-    dependencies:
-      '@feng/contracts':
-        specifier: workspace:*
-        version: link:../../packages/contracts
-
   plugins/member-marvis: {}
 
   plugins/member-registry: {}
