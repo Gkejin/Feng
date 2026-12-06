@@ -135,6 +135,10 @@ export interface WorktreesStateView {
    * 「这个工作副本已经并回或放弃」，只有这四种。
    */
   readonly checkpointForMessage?: WorktreeCheckpointAnchor;
+  /** 撤回记录总数：undoHistory 只带最新一页，总数给界面读「还有 N 条」。 */
+  readonly undoTotal?: number;
+  /** 这一页撤回记录的起点（从 0 计），界面据此往前翻页。 */
+  readonly undoOffset?: number;
 }
 
 export interface WorktreesStateEvent {
@@ -170,6 +174,10 @@ function isStringArray(value: unknown): value is readonly string[] {
 
 function isNullableString(value: unknown): value is string | null {
   return value === null || typeof value === 'string';
+}
+
+function isNonNegativeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
 function isNullableNumber(value: unknown): value is number | null {
@@ -342,6 +350,8 @@ export function parseWorktreesStateEvent(value: unknown): WorktreesStateEvent | 
     notice,
     checkpointBefore,
     checkpointForMessage,
+    undoTotal,
+    undoOffset,
   } = state;
   if (
     !Array.isArray(rows) ||
@@ -374,6 +384,8 @@ export function parseWorktreesStateEvent(value: unknown): WorktreesStateEvent | 
       ...(notice === undefined ? {} : { notice }),
       ...(checkpointBefore === undefined ? {} : { checkpointBefore }),
       ...(checkpointForMessage === undefined ? {} : { checkpointForMessage }),
+      ...(isNonNegativeInteger(undoTotal) ? { undoTotal } : {}),
+      ...(isNonNegativeInteger(undoOffset) ? { undoOffset } : {}),
     },
   };
 }

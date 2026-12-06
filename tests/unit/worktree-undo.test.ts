@@ -1274,4 +1274,60 @@ describe('工作副本撤销快照', () => {
       parseWorktreesStateEvent({ ...event, state: { ...event.state, undoHistory: [{}] } }),
     ).toBeNull();
   });
+
+  it('状态事件带撤回总数和页起点，契约守卫把两个数都留住', () => {
+    const event = {
+      type: WORKTREES_STATE_EVENT,
+      pluginId: 'worktrees',
+      state: {
+        rows: [],
+        op: 'undoWrite',
+        errors: [],
+        undoHistory: [
+          {
+            id: 'wtu-1',
+            worktreeId: 'wt-1',
+            taskId: 'task',
+            memberId: '陈默',
+            path: '/copy/src/a.ts',
+            relativePath: 'src/a.ts',
+            label: '新建 src/a.ts',
+            kind: 'create',
+            risk: 'danger',
+            state: 'available',
+            reason: '',
+            impact: '撤回会删除本次新建的文件',
+            beforePreview: '',
+            afterPreview: 'v1',
+            createdAt: 1,
+            deadline: 2,
+            undoneAt: null,
+          },
+        ],
+        undoTotal: 250,
+        undoOffset: 200,
+      },
+    };
+    const parsed = parseWorktreesStateEvent(event);
+    expect(parsed?.state.undoHistory?.[0]?.label).toBe('新建 src/a.ts');
+    expect(parsed?.state.undoTotal).toBe(250);
+    expect(parsed?.state.undoOffset).toBe(200);
+
+    const legacy = parseWorktreesStateEvent({
+      ...event,
+      state: { ...event.state, undoTotal: undefined, undoOffset: undefined },
+    });
+    expect(legacy?.state.undoHistory?.[0]?.label).toBe('新建 src/a.ts');
+    expect('undoTotal' in (legacy?.state ?? {})).toBe(false);
+    expect('undoOffset' in (legacy?.state ?? {})).toBe(false);
+
+    // 数不对时不带这两个键，也不把整条状态判成 null
+    const bad = parseWorktreesStateEvent({
+      ...event,
+      state: { ...event.state, undoTotal: -1, undoOffset: 1.5 },
+    });
+    expect(bad?.state.undoHistory?.[0]?.label).toBe('新建 src/a.ts');
+    expect('undoTotal' in (bad?.state ?? {})).toBe(false);
+    expect('undoOffset' in (bad?.state ?? {})).toBe(false);
+  });
 });
