@@ -11,6 +11,8 @@ import { freemem } from 'node:os';
 const TASK_CENTER_SERVICE = 'task-board:center';
 const WORKTREES_STORE_SERVICE = 'worktrees:store';
 const MEMBER_REGISTRY_SERVICE = 'member-registry:registry';
+/** ACP 会话状态回帧：只经这个事件报「在跑 / 已关」，不碰 ACP 插件的内部数据。 */
+const ACP_STATE_EVENT = 'acp/state';
 /** 工作副本的任务号前面加这一段，和普通派活建的工作副本分开。 */
 const WORKTREE_PREFIX = 'center-';
 const WORKTREE_WAIT_MS = 30_000;
@@ -166,6 +168,8 @@ export function freeSlotsOf(
 export function wireCenterDispatcher(deps) {
   const { ctx, resources } = deps;
   const timer = resources?.timer;
+  /** ACP 按会话号报过在跑的会话：名额按会话号比对，已经算进运行计数的不再按「没见到在跑」扣一遍。 */
+  const reportedRunning = new Set();
 
   function reflected(name) {
     const reflect = ctx['reflect'];
@@ -580,6 +584,8 @@ export function wireCenterDispatcher(deps) {
         : null;
     },
     freeSlots: (memberId) => freeSlotsOf(memberId, deps),
+    // ACP 已报在跑的会话号：freeSlots 照它比对，同一个会话不扣两遍。
+    runningSessionIds: () => reportedRunning,
     limitOf: (memberId) => Number(deps.limitOf(memberId)),
     newSessionId: (memberId, taskId) => `center-${taskId}-${memberId}-${Date.now().toString(36)}`,
     labelOf: (memberId) => (typeof deps.labelOf === 'function' ? deps.labelOf(memberId) : memberId),
@@ -591,7 +597,16 @@ export function wireCenterDispatcher(deps) {
       noteSessionActivity(taskId, sessionId);
       deps.emitAcp('prompt', { sessionId, memberId, text });
     },
-    close: ({ memberId, sessionId }) => deps.emitAcp('close', { sessionId, memberId }),
+    // ACP 不回 closed 帧：发完关会话命令再照 failMemberStart 的做法把这条标成已关，
+    // 运行计数和名额当场让出来，不留在「在跑」里占着。
+    close: ({ memberId, sessionId }) => {
+      deps.emitAcp('close', { sessionId, memberId });
+      if (typeof sessionId !== 'string' || sessionId === '') return;
+      reportedRunning.delete(sessionId);
+      if (typeof ctx.emit === 'function') {
+        ctx.emit(ACP_STATE_EVENT, { sessionId, memberId, status: 'closed' });
+      }
+    },
     collectChanges,
     merge,
     snapshot,
@@ -603,6 +618,12 @@ export function wireCenterDispatcher(deps) {
     recordSkipped: (entry) => deps.recordSkipped?.(entry),
     log: deps.log,
   });
+  // ACP 报在跑时先把会话号记下：回帧可能比派活这边建好的会话早到，按会话号比对才不扣重。
+  const onAlive = dispatcher.onAlive;
+  dispatcher.onAlive = (sessionId) => {
+    if (typeof sessionId === 'string' && sessionId !== '') reportedRunning.add(sessionId);
+    return onAlive(sessionId);
+  };
   // 会话的思考、输出等回帧由派活收到：只认这几种事件，心跳和续租不刷新判活计时。
   const onUpdate = dispatcher.onUpdate;
   dispatcher.onUpdate = (payload) => {

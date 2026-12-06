@@ -366,12 +366,17 @@ export function createCenterDispatcher(deps) {
   /**
    * 这个成员还能再开几个会话。运行计数要等会话起来才报上来，刚起的先自己数上；
    * 等验收的会话也占名额，主脑不在时会话不会越积越多。
+   * ACP 已经按会话号报了在跑的那几条，运行计数里已经算过它一次，这里不再按「没见到在跑」扣第二遍。
    */
   function freeSlots(memberId) {
-    const own = [...sessions.values(), ...drafts.values()].filter(
-      (entry) => entry.memberId === memberId,
-    );
-    const unseen = own.filter((entry) => !entry.seenRunning).length;
+    const own = [
+      ...[...sessions].map(([sessionId, entry]) => ({ sessionId, entry })),
+      ...[...drafts].map(([sessionId, entry]) => ({ sessionId, entry })),
+    ].filter((item) => item.entry.memberId === memberId);
+    const reported = typeof deps.runningSessionIds === 'function' ? deps.runningSessionIds() : null;
+    const unseen = own.filter(
+      (item) => !item.entry.seenRunning && reported?.has?.(item.sessionId) !== true,
+    ).length;
     const byLimit =
       typeof deps.limitOf === 'function' ? Number(deps.limitOf(memberId)) - own.length : Infinity;
     const free = Math.min(Number(deps.freeSlots(memberId)) - unseen, byLimit);
