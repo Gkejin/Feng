@@ -11,6 +11,17 @@ import {
   type Center,
 } from '../../plugins/task-board/center.mjs';
 
+import * as centerModule from '../../plugins/task-board/center.mjs';
+
+/** 纯判定函数还没写进 center.d.mts，这里按实现签名取用，不改动声明文件。 */
+type MachineEligible = (
+  task: unknown,
+  submission: unknown,
+  check: unknown,
+) => { ok: boolean; reason: string };
+const machineEligible = (centerModule as unknown as { machineEligible: MachineEligible })
+  .machineEligible;
+
 const scheduler = { role: 'scheduler', memberId: 'main-brain' } as const;
 const dispatcher = { role: 'dispatcher' } as const;
 const NOW = 1_000_000;
@@ -180,6 +191,78 @@ describe('任务中心：交回核真（提交号得真存在、改动得在写�
       NOW,
     );
     expect(result.error).toBe('');
+    expect(result.ok).toBe(true);
+  });
+});
+
+describe('任务中心：机器自动通过判定（纯判定，先不接入）', () => {
+  function task(extra: Record<string, unknown> = {}) {
+    return {
+      repoPath: root,
+      writeScope: ['src/login'],
+      memoryRepoPath: '记忆仓库',
+      ...extra,
+    };
+  }
+  function check(extra: Record<string, unknown> = {}) {
+    return {
+      verified: true,
+      reason: '',
+      files: [{ path: 'src/login/a.ts', status: 'M' }],
+      ...extra,
+    };
+  }
+  const submission = { changedFiles: ['src/login/a.ts'] };
+
+  it('核不了（verified 为假）不算，哪怕没报别的错', () => {
+    const result = machineEligible(task(), submission, check({ verified: false, files: [] }));
+    expect(result.ok).toBe(false);
+    expect(result.reason).toContain('核不了');
+  });
+
+  it('写范围或提交改动文件碰 apps/ui/ 都不算', () => {
+    const byScope = machineEligible(task({ writeScope: ['apps/ui'] }), submission, check());
+    expect(byScope.ok).toBe(false);
+    const byFile = machineEligible(
+      task(),
+      { changedFiles: ['apps/ui/TaskBoard.tsx'] },
+      check({ files: [{ path: 'apps/ui/TaskBoard.tsx', status: 'M' }] }),
+    );
+    expect(byFile.ok).toBe(false);
+  });
+
+  it('写范围或提交改动文件碰注入的记忆仓库路径都不算', () => {
+    const byScope = machineEligible(task({ writeScope: ['记忆仓库'] }), submission, check());
+    expect(byScope.ok).toBe(false);
+    const byFile = machineEligible(
+      task(),
+      { changedFiles: ['记忆仓库/通用记忆.md'] },
+      check({ files: [{ path: '记忆仓库/通用记忆.md', status: 'M' }] }),
+    );
+    expect(byFile.ok).toBe(false);
+  });
+
+  it('提交里有删除的文件不算', () => {
+    const result = machineEligible(
+      task(),
+      submission,
+      check({ files: [{ path: 'src/login/a.ts', status: 'D' }] }),
+    );
+    expect(result.ok).toBe(false);
+    expect(result.reason).toContain('删除');
+  });
+
+  it('核真过了、写范围和改动都不碰禁区、没有删除：可以自动通过', () => {
+    const result = machineEligible(task(), submission, check());
+    expect(result).toEqual({ ok: true, reason: '' });
+  });
+
+  it('记忆仓库路径从参数注入、不写死：换一条路径后原路径不再算禁区', () => {
+    const result = machineEligible(
+      task({ memoryRepoPath: '另一个记忆仓库' }),
+      { changedFiles: ['记忆仓库/通用记忆.md'] },
+      check({ files: [{ path: '记忆仓库/通用记忆.md', status: 'M' }] }),
+    );
     expect(result.ok).toBe(true);
   });
 });

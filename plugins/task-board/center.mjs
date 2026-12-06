@@ -1523,46 +1523,105 @@ function gitIn(dir, args) {
 /**
  * 交回核真：提交号得在任务仓库里真实存在，提交改的文件也得在这件的写范围里
  * （12-06 t1180 交回贴了个不存在的 a3f9c21、目录也不存在，任务中心照收成待验收）。
- * 返回退回原因，空串表示核过了或者核不了（仓库位置不是能读的工作副本时照旧放行）。
+ * 返回 { reason, verified, files }：reason 是退回原因，verified 表示确实核过，files 是提交改动文件及 A/M/D 状态。
+ * 核不了时 reason 空、verified 假，照旧放行（仓库位置不是能读的工作副本时）。
  */
 function commitCheck(task, hashes, summary) {
+  const result = { reason: '', verified: false, files: [] };
   const dir = str(task.workspace?.path) || str(task.repoPath);
-  if (dir === '') return '';
+  if (dir === '') return result;
   // 顺便问出仓库根到这层目录的前缀：git show 报的是仓库根相对的路径。
   // 问不出来（没克隆、路径瞎写、git 起不来）就是核不了：照旧放行，不自作主张拦。
   const probe = gitIn(dir, ['rev-parse', '--show-prefix']);
-  if (probe === null || !probe.ok) return '';
+  if (probe === null || !probe.ok) return result;
+  result.verified = true;
   if (hashes.length === 0) {
     // 要改文件的件在能核的仓库里写着做完，却一个提交号都没贴：没编号无从核改动，退回重交。
     if (!task.readOnly && summary.includes('做完')) {
-      return '交回写了做完，却没写提交号：贴 git log -1 原文重交';
+      result.reason = '交回写了做完，却没写提交号：贴 git log -1 原文重交';
     }
-    return '';
+    return result;
   }
   const prefix = probe.out === '' ? '' : `${probe.out.replace(/\/+$/u, '')}/`;
   const outside = [];
   for (const hash of hashes) {
     const typed = gitIn(dir, ['cat-file', '-t', hash]);
-    if (typed === null) return '';
+    if (typed === null) {
+      result.verified = false;
+      return result;
+    }
     if (!typed.ok || typed.out === '') {
-      return `提交号 ${hash} 在仓库里不存在，贴 git log -1 原文重交`;
+      result.reason = `提交号 ${hash} 在仓库里不存在，贴 git log -1 原文重交`;
+      return result;
     }
     // 只读件不改文件，核到存在就够了；要改文件的件还得看改动在不在写范围里。
     if (task.readOnly) continue;
-    const shown = gitIn(dir, ['show', '--name-only', '--pretty=format:', hash]);
-    if (shown === null) return '';
-    if (!shown.ok) return `提交号 ${hash} 改了哪些文件读不出来，贴 git log -1 原文重交`;
+    const shown = gitIn(dir, ['show', '--name-status', '--pretty=format:', hash]);
+    if (shown === null) {
+      result.verified = false;
+      return result;
+    }
+    if (!shown.ok) {
+      result.reason = `提交号 ${hash} 改了哪些文件读不出来，贴 git log -1 原文重交`;
+      return result;
+    }
     const files = shown.out
       .split('\n')
       .map((line) => line.trim())
       .filter((line) => line !== '')
-      .map((file) => (prefix !== '' && file.startsWith(prefix) ? file.slice(prefix.length) : file));
-    outside.push(...outOfScope(task, files).map((file) => `${hash} 改了 ${file}`));
+      .map((line) => {
+        const [status, ...rest] = line.split('\t');
+        const raw = rest[rest.length - 1] ?? '';
+        const path = prefix !== '' && raw.startsWith(prefix) ? raw.slice(prefix.length) : raw;
+        return { status: str(status).trim(), path };
+      })
+      .filter((file) => file.path !== '');
+    result.files.push(...files);
+    outside.push(
+      ...outOfScope(
+        task,
+        files.map((file) => file.path),
+      ).map((file) => `${hash} 改了 ${file}`),
+    );
   }
   if (outside.length > 0) {
-    return `提交号改的文件在写范围以外：${outside.join('、')}。改回去再交，确实要改就报卡住让调度改范围`;
+    result.reason = `提交号改的文件在写范围以外：${outside.join('、')}。改回去再交，确实要改就报卡住让调度改范围`;
   }
-  return '';
+  return result;
+}
+
+/**
+ * 交回能不能机器自动通过（纯判定，先不接入）：核真确实核过且通过、
+ * 写范围和提交改动文件都不碰 apps/ui/ 和记忆仓库、提交里没有删除的文件，才返回 ok。
+ * 记忆仓库路径从 task.memoryRepoPath 注入，不写死在这。
+ */
+export function machineEligible(task, submission, check) {
+  const no = (reason) => ({ ok: false, reason });
+  if (!isRecord(check) || check.verified !== true) return no('核不了，不自动通过');
+  if (str(check.reason) !== '') return no('核真没过，不自动通过');
+
+  const memoryRepo = normalizeScopePath(str(task?.memoryRepoPath));
+  const forbidden = ['apps/ui', ...(memoryRepo === '' ? [] : [memoryRepo])];
+  const touches = (path) => {
+    const normalized = normalizeScopePath(path);
+    return forbidden.some(
+      (item) => item !== '' && (within(normalized, item) || within(item, normalized)),
+    );
+  };
+  for (const scope of (task?.writeScope ?? []).map(normalizeScopePath)) {
+    if (touches(scope)) return no(`写范围碰了不该碰的地方：${scope}`);
+  }
+  const files = Array.isArray(check.files) ? check.files : [];
+  for (const file of [
+    ...files.map((item) => str(item?.path)),
+    ...strings(submission?.changedFiles),
+  ]) {
+    if (touches(file)) return no(`改动文件碰了不该碰的地方：${file}`);
+  }
+  if (files.some((item) => str(item?.status).toUpperCase() === 'D')) {
+    return no('提交里有删除的文件，不自动通过');
+  }
+  return { ok: true, reason: '' };
 }
 
 /**
@@ -1592,7 +1651,7 @@ export function submit(center, actor, input, now) {
   closeSegment(task, now);
   const summary = str(record.summary);
   // 核真：提交号得真存在、改的文件得在写范围里；正文里写的提交号一样核（交回或正文里出现的都算）。
-  const commitProblem = commitCheck(
+  const check = commitCheck(
     task,
     commitsIn(
       str(record.commit),
@@ -1601,13 +1660,13 @@ export function submit(center, actor, input, now) {
     ),
     summary,
   );
-  if (commitProblem !== '') {
+  if (check.reason !== '') {
     task.updatedAt = now;
     return {
-      ...done(task, [event(task.id, actor, 'returned_commit', commitProblem, now)]),
+      ...done(task, [event(task.id, actor, 'returned_commit', check.reason, now)]),
       ok: false,
       returned: true,
-      error: commitProblem,
+      error: check.reason,
     };
   }
   // 只读件不拿整仓的未提交改动判越界：共享工作区里别的进程写的文件也会出现在 git status 里（t1159）。
