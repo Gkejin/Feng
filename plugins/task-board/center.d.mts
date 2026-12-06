@@ -151,6 +151,13 @@ export interface CenterEvent {
   at: number;
 }
 
+/** 指挥岗在岗记录：谁、从何时起、最后一次动静。 */
+export interface CommanderRecord {
+  who: string;
+  since: number;
+  lastBeatAt: number;
+}
+
 export interface Center {
   seq: number;
   reservedIds: Set<string>;
@@ -159,6 +166,7 @@ export interface Center {
   pausedBy: string;
   pausedAt: number;
   schedulerSeenAt: number;
+  commander: CommanderRecord | null;
 }
 
 export interface CenterSnapshot {
@@ -169,6 +177,7 @@ export interface CenterSnapshot {
   pausedBy?: string;
   pausedAt?: number;
   schedulerSeenAt?: number;
+  commander?: CommanderRecord | null;
 }
 
 export interface ActionResult {
@@ -214,6 +223,8 @@ export interface CenterView {
   pausedAt: number;
   schedulerAway: boolean;
   counts: Record<TaskStatus, number>;
+  /** 在岗记录；idle 是视图里算好的「超过 5 分钟没动静」。 */
+  commander: (CommanderRecord & { idle: boolean }) | null;
 }
 
 export const STATUS: Readonly<Record<TaskStatus, TaskStatus>>;
@@ -228,6 +239,7 @@ export const EXIT_TAIL_LIMIT: number;
 export const MAX_REJECTS: number;
 export const MAX_SESSION_FAILURES: number;
 export const SCHEDULER_AWAY_MS: number;
+export const COMMANDER_IDLE_MS: number;
 export const TITLE_MAX: number;
 export const REVIEW_NUDGE_MS: number;
 
@@ -292,3 +304,21 @@ export function mergeDone(center: Center, actor: Actor, input: unknown, now: num
 export function followUpOf(center: Center, taskId: string, memberId: string): CenterTask | null;
 export function viewCenter(center: Center, now: number): CenterView;
 export function taskCard(task: CenterTask): string;
+export function commanderTake(
+  center: Center,
+  actor: Actor,
+  input: unknown,
+  now: number,
+): ActionResult & { commander?: CommanderRecord | null };
+export function commanderRelease(
+  center: Center,
+  actor: Actor,
+  input: unknown,
+  now: number,
+): ActionResult & { note?: string };
+export function commanderBeat(
+  center: Center,
+  actor: Actor,
+  input: unknown,
+  now: number,
+): ActionResult & { beat?: boolean; commander?: CommanderRecord | null };

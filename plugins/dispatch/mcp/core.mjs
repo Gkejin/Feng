@@ -47,6 +47,8 @@ export const SCHEDULER_TOOL_NAMES = Object.freeze([
   'task_resume',
   'task_approve',
 ]);
+/** 指挥岗：登记谁在当指挥、交出指挥岗；5 分钟没动静别人可接班。 */
+export const COMMANDER_TOOL_NAMES = Object.freeze(['commander_take', 'commander_release']);
 /** 谁都能用的：在用户的知识库里搜笔记、读原文；只读设置里选的知识目录，返回前先打码。 */
 export const KNOWLEDGE_TOOL_NAMES = Object.freeze(['knowledge_search', 'knowledge_read']);
 /**
@@ -95,6 +97,7 @@ export const TOOL_NAMES = Object.freeze([
   ...LEGACY_TOOL_NAMES,
   ...WAIT_TOOL_NAMES,
   ...SCHEDULER_TOOL_NAMES,
+  ...COMMANDER_TOOL_NAMES,
   ...KNOWLEDGE_TOOL_NAMES,
 ]);
 
@@ -474,6 +477,31 @@ export const TOOLS = [
     },
   },
   {
+    name: 'commander_take',
+    title: '登记当指挥',
+    description:
+      '登记由谁当指挥：空岗、或原指挥 5 分钟没动静才接得住；确要接管传 force:true。当上指挥后，调任何调度工具都会自动刷新在岗时间。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        who: { type: 'string', description: '谁在当指挥，填你的名字或标识' },
+        force: { type: 'boolean', description: '原指挥还在岗时强行接管，传 true' },
+      },
+      required: ['who'],
+    },
+  },
+  {
+    name: 'commander_release',
+    title: '交出指挥岗',
+    description: '交出指挥岗，让别人能接；可传 who 只认这个人交出，不传就放掉当前在岗的。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        who: { type: 'string', description: '交出的人；填了就只认这个人交，不填就放掉当前在岗的' },
+      },
+    },
+  },
+  {
     name: 'knowledge_search',
     title: '搜索笔记',
     description:
@@ -670,10 +698,34 @@ const CENTER_ACTIONS = {
   task_resume: 'resume',
   task_propose: 'propose',
   task_approve: 'approveProposal',
+  commander_take: 'commanderTake',
+  commander_release: 'commanderRelease',
 };
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** 从任务中心状态快照里读在岗记录，回给调度工具一句人话；没有就是空岗。 */
+function onDutyOf(center) {
+  const rec =
+    isRecord(center?.commander) &&
+    typeof center.commander['who'] === 'string' &&
+    center.commander['who'] !== ''
+      ? center.commander
+      : null;
+  return {
+    commander:
+      rec === null
+        ? null
+        : {
+            who: rec['who'],
+            since: Number(rec['since']) || 0,
+            lastBeatAt: Number(rec['lastBeatAt']) || 0,
+            ...(typeof rec['idle'] === 'boolean' ? { idle: rec['idle'] } : {}),
+          },
+    note: rec === null ? '现在没人在当指挥' : `现在由 ${rec['who']} 当指挥`,
+  };
 }
 
 function fail(id, code, message) {
@@ -814,6 +866,8 @@ export function checkToolArgs(name, args) {
       : [];
   for (const [field, value] of Object.entries(args)) {
     if (value === undefined) continue;
+    // __commanderBeatWho 是调度工具顺带刷在岗动静的内部标记，不是给人填的参数：不校验、也不挡。
+    if (field === '__commanderBeatWho') continue;
     const fieldSchema = properties[field];
     if (!isRecord(fieldSchema)) {
       problems.push(
@@ -1246,6 +1300,13 @@ export function createMcpServer(options = {}) {
 
   async function callCenter(name, args) {
     return await enqueueCenter(async () => {
+      // 在岗者调任何调度工具都顺带刷新动静：随这次动作一起带进任务中心，和动作同一事务写盘。
+      // 接岗、交岗本身不算干活，不给它们刷；辅助蜂群那几个只读/报平安工具也不替主脑刷。
+      const beatOn =
+        SCHEDULER_TOOL_NAMES.includes(name) &&
+        name !== 'commander_take' &&
+        name !== 'commander_release';
+      const callInput = beatOn ? { ...args, __commanderBeatWho: owner } : args;
       // 请求编号每次随机：同一进程里重开服务、两个进程同时起都不会撞号，台账才不会把两件事认成一件。
       const requestId = `mcp-center-${randomUUID()}`;
       const action = CENTER_ACTIONS[name];
@@ -1256,12 +1317,13 @@ export function createMcpServer(options = {}) {
           op: 'center',
           action,
           actor: name === 'task_propose' ? memberActor : actor,
-          input: args,
+          input: callInput,
           requestId,
         },
       });
       absorbReceipts(centerOfReply(reply), centerReceipts);
       const { center, result } = centerResultOf(reply, requestId, centerReceipts);
+      const duty = onDutyOf(center);
       // 写范围里的条目在仓库里找不到只提醒、不挡发布：新建的文件和目录本来就不存在。
       const scopeMissing =
         (name === 'task_publish' || name === 'task_edit') && isRecord(result)
@@ -1307,6 +1369,8 @@ export function createMcpServer(options = {}) {
         return {
           value: {
             paused: center?.paused === true,
+            commander: duty.commander,
+            commanderNote: duty.note,
             tasks: page.map((task) => (detail === 'full' ? summarize(task) : summarizeBrief(task))),
             total: matched.length,
             ...(nextCursor === '' ? { hasMore: false } : { nextCursor, hasMore: true }),
@@ -1330,6 +1394,8 @@ export function createMcpServer(options = {}) {
       }
       const value = {
         ok: result.ok,
+        commander: duty.commander,
+        commanderNote: duty.note,
         ...(result.error === '' ? {} : { error: result.error }),
         ...(result.returned === true ? { returned: true } : {}),
         ...(result.queued === true

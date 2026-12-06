@@ -7,6 +7,9 @@ import {
   attachWorktree,
   cancel,
   claim,
+  commanderBeat,
+  commanderRelease,
+  commanderTake,
   createCenter,
   current,
   edit,
@@ -38,6 +41,9 @@ import {
 /** 界面上看最近多少条事件；存档里全都留着。 */
 export const RECENT_EVENT_LIMIT = 200;
 
+/** 这些动作只改在岗记录这份 meta，没有任务改动也要写盘，重启后还在。 */
+const META_ONLY_ACTIONS = new Set(['commanderBeat']);
+
 const ACTIONS = {
   publish,
   propose,
@@ -60,6 +66,9 @@ const ACTIONS = {
   recordUsage,
   mergeDone,
   current,
+  commanderTake,
+  commanderRelease,
+  commanderBeat,
 };
 
 function isRecord(value) {
@@ -86,6 +95,8 @@ function metaOf(center) {
     schedulerSeenAt: snapshot.schedulerSeenAt,
     // 自动通过的抽样计数：每五件抽一件留给主会话，重启后接着算。
     autoAcceptCount: Number.isFinite(snapshot.autoAcceptCount) ? snapshot.autoAcceptCount : 0,
+    // 在岗指挥：谁、从何时起、最后一次动静，都随 meta 一起存、一起读。
+    commander: snapshot.commander,
   };
 }
 
@@ -244,7 +255,7 @@ export function createCenterService({
    * meta 也按 rev 写，这样别处改的暂停、露面时间不会被这边的旧内存冲掉。
    * requestId 和任务、事件同一个事务记进台账；重复的请求不再跑动作，回上次结果。
    */
-  function commit(requestId, run) {
+  function commit(requestId, run, forceSave = false) {
     const key = typeof requestId === 'string' && requestId !== '' ? requestId : '';
     if (key !== '') {
       const cached = appliedResults.get(key);
@@ -266,7 +277,7 @@ export function createCenterService({
         if (snapshot !== null) restoreCenter(snapshot);
         return saveFailure(error);
       }
-      if (result.changed.length > 0 || result.events.length > 0) {
+      if (result.changed.length > 0 || result.events.length > 0 || forceSave) {
         const changed = result.changed
           .map((id) => center.tasks.get(id))
           .filter((task) => task !== undefined);
@@ -419,7 +430,26 @@ export function createCenterService({
     if (storeBroken && name !== 'current') {
       return { ok: false, error: storeProblem, events: [], changed: [] };
     }
-    return commit(requestId, () => action(center, actor, input, now()));
+    // 在岗者调调度工具顺带刷新动静：MCP 在 input 里带 __commanderBeatWho（调用方身份）。
+    // 把刷新和这次动作并进同一次 commit，meta 和任务同一事务写盘，不额外发命令、不惊动界面两回。
+    const beatWho =
+      isRecord(input) && typeof input['__commanderBeatWho'] === 'string'
+        ? input['__commanderBeatWho']
+        : '';
+    let cleanInput = input;
+    if (beatWho !== '') {
+      cleanInput = { ...input };
+      delete cleanInput['__commanderBeatWho'];
+    }
+    const forceSave = beatWho !== '' || META_ONLY_ACTIONS.has(name);
+    return commit(
+      requestId,
+      () => {
+        if (beatWho !== '') commanderBeat(center, actor, { who: beatWho }, now());
+        return action(center, actor, cleanInput, now());
+      },
+      forceSave,
+    );
   }
 
   const service = {

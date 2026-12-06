@@ -11,6 +11,9 @@ export interface CenterService {
   note(actor: Actor, input: unknown): ActionResult;
   sweep(): ActionResult;
   touchScheduler(actor: Actor): void;
+  commanderTake(actor: Actor, input: unknown): ActionResult;
+  commanderRelease(actor: Actor, input: unknown): ActionResult;
+  commanderBeat(actor: Actor, input: unknown): ActionResult;
   publish(actor: Actor, input: unknown): ActionResult;
   edit(actor: Actor, input: unknown): ActionResult;
   cancel(actor: Actor, input: unknown): ActionResult;

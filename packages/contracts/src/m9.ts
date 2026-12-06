@@ -71,6 +71,15 @@ export interface TaskBoardLogView {
   readonly at: number;
 }
 
+/** 指挥岗在岗记录：谁当指挥、从何时起、最后一次动静；超过 5 分钟没动静别人可接班。 */
+export interface CommanderView {
+  readonly who: string;
+  readonly since: number;
+  readonly lastBeatAt: number;
+  /** 视图里算好的：是不是已经超过 5 分钟没动静。 */
+  readonly idle?: boolean;
+}
+
 export interface TaskBoardStateView {
   readonly tasks: readonly TaskView[];
   readonly decisions: readonly DecisionGateView[];
@@ -78,6 +87,8 @@ export interface TaskBoardStateView {
   readonly logs: readonly TaskBoardLogView[];
   readonly usageByGroup: readonly UsageByGroupView[];
   readonly lastRecap: string | null;
+  /** 现在谁在当指挥；空岗是 null。老版本状态不带这一项。 */
+  readonly commander?: CommanderView | null;
 }
 
 export interface DispatchOperationView {

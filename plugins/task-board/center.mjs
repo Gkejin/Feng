@@ -83,6 +83,8 @@ export const MAX_REJECTS = 2;
 export const MAX_SESSION_FAILURES = 3;
 /** 调度（群里的主脑）多久没动静就在界面上标「主脑不在」：进行中的照做，待验收的排着等它回来验。 */
 export const SCHEDULER_AWAY_MS = 30 * 60_000;
+/** 在岗指挥多久没动静，别人就能接班：调度工具调用顺带刷新这个时间；5 分钟。 */
+export const COMMANDER_IDLE_MS = 5 * 60_000;
 /** 标题是任务列表里一行的字，太长折成几行看不清；和界面 new-task.ts 同一个上限。 */
 export const TITLE_MAX = 120;
 /** 待验收太久没人验，发一次催验事件；不自动放开写范围，改动还在里面。 */
@@ -285,6 +287,17 @@ function normalizeProposal(value) {
   return { by: str(value.by), at: Number.isFinite(value.at) ? value.at : 0 };
 }
 
+/** 存档里的在岗记录：老存档没有、或字段不对就当空岗；since 丢了按 lastBeatAt 顶上。 */
+function normalizeCommander(value) {
+  if (!isRecord(value) || typeof value.who !== 'string' || value.who.trim() === '') return null;
+  const since = Number.isFinite(value.since) ? value.since : 0;
+  return {
+    who: value.who,
+    since,
+    lastBeatAt: Number.isFinite(value.lastBeatAt) ? value.lastBeatAt : since,
+  };
+}
+
 /** 老存档缺字段兜底：可选/新增的字段补默认值，缺了不崩、还照常能看能派。 */
 function normalizeTask(task) {
   const loaded = { ...clone(task) };
@@ -403,6 +416,8 @@ export function createCenter(snapshot = {}) {
         : 0,
     // 载入发现的问题；center-service 并进 storeProblem 给界面看，任务本身原样留着。
     problems,
+    // 在岗指挥的记录随存档走：重启、重读库后还认得是谁在当指挥。
+    commander: normalizeCommander(snapshot.commander),
   };
 }
 
@@ -416,6 +431,7 @@ export function snapshotOf(center) {
     pausedAt: center.pausedAt,
     schedulerSeenAt: center.schedulerSeenAt,
     autoAcceptCount: Number.isFinite(center.autoAcceptCount) ? center.autoAcceptCount : 0,
+    commander: center.commander === null ? null : { ...center.commander },
   };
 }
 
@@ -502,6 +518,95 @@ function checkRole(center, actor, allowed) {
 /** 主脑露面：只有调度角色算。只查不写的动作（列板、翻已结束的页、按编号查）也走这里，界面才不误标「主脑不在」。 */
 export function touchScheduler(center, actor, now) {
   if (str(actor?.role) === 'scheduler') center.schedulerSeenAt = now;
+}
+
+/** 在岗记录的对外形状：空岗回 null，否则拷一份，免得调用方改到内部对象。 */
+function commanderBrief(center) {
+  return center.commander === null ? null : { ...center.commander };
+}
+
+/** 能不能接班：空岗、或原指挥超过 COMMANDER_IDLE_MS 没动静才行。 */
+function commanderIdle(center, now) {
+  return center.commander === null || now - center.commander.lastBeatAt >= COMMANDER_IDLE_MS;
+}
+
+/**
+ * 登记当指挥：空岗、或原指挥 5 分钟没动静才接得住；force:true 可强行接管。
+ * who 是在岗者的名字，空的按调用方身份顶上；接岗时 since 和最后一次动静都从现在算。
+ */
+export function commanderTake(center, actor, input, now) {
+  const record = isRecord(input) ? input : {};
+  const rawWho = str(record['who']);
+  const who = rawWho === '' ? str(actor?.memberId) || str(actor?.role) || '指挥' : rawWho;
+  const current = center.commander;
+  const force = record['force'] === true;
+  if (current !== null && !commanderIdle(center, now) && !force) {
+    const left = Math.max(0, COMMANDER_IDLE_MS - (now - current.lastBeatAt));
+    return {
+      ok: false,
+      error: `现在由 ${current.who} 当指挥，${Math.ceil(left / 1000)} 秒没动静后才能接班；确要接管传 force:true`,
+      events: [],
+      changed: [],
+    };
+  }
+  center.commander = { who, since: now, lastBeatAt: now };
+  const text =
+    force && current !== null ? `${who} 强行接班（原指挥 ${current.who}）` : `${who} 登记当指挥`;
+  return {
+    ok: true,
+    error: '',
+    events: [event('', actor, 'commander_take', text, now)],
+    changed: [],
+    commander: commanderBrief(center),
+  };
+}
+
+/** 交出指挥岗：没人在岗是空操作；给了 who 就只认这个人交，免得别人替你放。 */
+export function commanderRelease(center, actor, input, now) {
+  const record = isRecord(input) ? input : {};
+  const who = str(record['who']);
+  const current = center.commander;
+  if (current === null) {
+    return { ok: true, error: '', events: [], changed: [], note: '现在没人在岗' };
+  }
+  if (who !== '' && who !== current.who) {
+    return {
+      ok: false,
+      error: `现在在岗的是 ${current.who}，不是 ${who}，放不了岗`,
+      events: [],
+      changed: [],
+    };
+  }
+  center.commander = null;
+  return {
+    ok: true,
+    error: '',
+    events: [event('', actor, 'commander_release', `${current.who} 交出指挥岗`, now)],
+    changed: [],
+    note: `${current.who} 已交出指挥岗`,
+  };
+}
+
+/**
+ * 在岗者调调度工具时顺带刷新动静：who 对得上当前在岗的人才刷；
+ * 没给 who 就刷当前在岗的。不当指挥的人调工具不替别人续命，5 分钟后照样能被接班。
+ */
+export function commanderBeat(center, actor, input, now) {
+  const record = isRecord(input) ? input : {};
+  const who = str(record['who']);
+  const current = center.commander;
+  if (current === null || (who !== '' && who !== current.who)) {
+    return { ok: true, error: '', events: [], changed: [], beat: false };
+  }
+  current.lastBeatAt = now;
+  return {
+    ok: true,
+    error: '',
+    events: [],
+    changed: [],
+    beat: true,
+    commander: commanderBrief(center),
+  };
 }
 
 /** 依赖成不成环：从新依赖出发顺着依赖往下走，走回自己就是环。 */
@@ -2764,6 +2869,11 @@ export function viewCenter(center, now) {
     pausedAt: center.pausedAt,
     schedulerAway: now - center.schedulerSeenAt > SCHEDULER_AWAY_MS,
     counts: viewIndex.counts,
+    // 在岗记录：给界面和 MCP 看现在谁当指挥、多久没动静。
+    commander:
+      center.commander === null
+        ? null
+        : { ...center.commander, idle: now - center.commander.lastBeatAt >= COMMANDER_IDLE_MS },
   };
 }
 

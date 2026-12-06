@@ -1,6 +1,7 @@
 export declare const SUPPORTED_PROTOCOL_VERSION: string;
 export declare const LEGACY_TOOL_NAMES: readonly string[];
 export declare const SCHEDULER_TOOL_NAMES: readonly string[];
+export declare const COMMANDER_TOOL_NAMES: readonly string[];
 export declare const EXECUTOR_TOOL_NAMES: readonly string[];
 export declare const KNOWLEDGE_TOOL_NAMES: readonly string[];
 /** 管家群里的风才有的六个管家工具。 */
@@ -23,6 +24,8 @@ export declare function createMcpServer(options?: {
   memberId?: unknown;
   /** 执行层的会话编号：按它找手上那件。 */
   sessionId?: unknown;
+  /** 主助手的在岗身份：在岗者调调度工具时用它刷新动静。 */
+  owner?: unknown;
   /** 搜索笔记、读原文：发给外壳的知识库命令；不给就报连不上。 */
   knowledge?: (command: Record<string, unknown>) => Promise<unknown>;
   /** 管家群里的风：多给六个管家工具。 */
