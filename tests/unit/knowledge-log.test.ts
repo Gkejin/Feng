@@ -75,12 +75,17 @@ interface AppliedPlugin extends KnowledgeService {
 }
 
 /** 用假 ctx / resources 起在线插件：fs 走基座能力，设置给知识目录。 */
-function applyPlugin(knowledgeDir: string, dataDir: string): AppliedPlugin {
+function applyPlugin(
+  knowledgeDir: string,
+  dataDir: string,
+  ctxOverrides: Record<string, unknown> = {},
+): AppliedPlugin {
   const caps = createPluginCapabilities('knowledge', { pluginDir: dataDir, dataDir });
   const provided = new Map<string, unknown>();
   const ctx = {
     fs: (scope?: { readonlyAllow?: string[] }) => caps.fs(scope ?? {}),
     on: () => () => undefined,
+    emit: () => undefined,
     'settings:service': {
       all: () => Promise.resolve({ values: { 'knowledge.directory': knowledgeDir } }),
     },
@@ -98,6 +103,7 @@ function applyPlugin(knowledgeDir: string, dataDir: string): AppliedPlugin {
           knowledgeModel: '',
         }),
     },
+    ...ctxOverrides,
   };
   const resources = {
     dataDir,
@@ -220,6 +226,96 @@ describe('在线插件写搜索日志', () => {
     const raw = readFileSync(join(dataDir, '知识日志', '调用.jsonl'), 'utf8');
     expect(raw).not.toContain(SECRET);
     expect(logLines(dataDir)[0]!.question).toContain('按钮');
+  });
+
+  it('每次搜索只往末尾追加一行，不整份读回日志', async () => {
+    const knowledgeDir = tempDataDir('feng-knowledge-log-dir-');
+    const dataDir = tempDataDir('feng-knowledge-log-data-');
+    writeFileSync(join(knowledgeDir, '界面.md'), '# 界面\n\n按钮怎么对齐\n', 'utf8');
+    const logDir = join(dataDir, '知识日志');
+    mkdirSync(logDir, { recursive: true });
+    const oldLine = JSON.stringify({
+      time: '2026-01-01T00:00:00.000Z',
+      caller: '在线',
+      question: '旧的',
+      filters: {},
+      limit: 5,
+      hits: 0,
+      mode: '',
+      files: [],
+    });
+    const logFile = join(logDir, '调用.jsonl');
+    writeFileSync(logFile, `${oldLine}\n`, 'utf8');
+
+    const caps = createPluginCapabilities('knowledge', { pluginDir: dataDir, dataDir });
+    let logReads = 0;
+    const fs = (scope?: { readonlyAllow?: string[] }) => {
+      const scoped = caps.fs(scope ?? {});
+      return {
+        ...scoped,
+        readText: async (p: string) => {
+          if (p === logFile) logReads += 1;
+          return scoped.readText(p);
+        },
+        readBytes: async (p: string) => {
+          if (p === logFile) logReads += 1;
+          return scoped.readBytes(p);
+        },
+      };
+    };
+    const { mcp, dispose } = applyPlugin(knowledgeDir, dataDir, { fs });
+    await mcp({ type: 'knowledge', op: 'search', question: '按钮对齐' });
+    dispose();
+
+    const lines = logLines(dataDir);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]!.question).toBe('旧的');
+    expect(lines[1]!.question).toBe('按钮对齐');
+    expect(logReads).toBe(0);
+  });
+
+  it('日志超过 5MB 先轮转成 调用.1.jsonl，只留一份旧的', async () => {
+    const knowledgeDir = tempDataDir('feng-knowledge-log-dir-');
+    const dataDir = tempDataDir('feng-knowledge-log-data-');
+    writeFileSync(join(knowledgeDir, '界面.md'), '# 界面\n\n按钮怎么对齐\n', 'utf8');
+    const logDir = join(dataDir, '知识日志');
+    mkdirSync(logDir, { recursive: true });
+    const big = 'x'.repeat(5 * 1024 * 1024 + 1);
+    writeFileSync(join(logDir, '调用.jsonl'), `${big}\n`, 'utf8');
+    writeFileSync(join(logDir, '调用.1.jsonl'), '更旧的\n', 'utf8');
+
+    const { mcp, dispose } = applyPlugin(knowledgeDir, dataDir);
+    await mcp({ type: 'knowledge', op: 'search', question: '按钮对齐' });
+    dispose();
+
+    expect(readFileSync(join(logDir, '调用.1.jsonl'), 'utf8')).toBe(`${big}\n`);
+    const current = readFileSync(join(logDir, '调用.jsonl'), 'utf8').trim();
+    const lines = current.split('\n').map((line) => JSON.parse(line) as { question: string });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.question).toBe('按钮对齐');
+  });
+
+  it('日志写失败发一条提醒，不拖累搜索结果', async () => {
+    const knowledgeDir = tempDataDir('feng-knowledge-log-dir-');
+    const dataDir = tempDataDir('feng-knowledge-log-data-');
+    writeFileSync(join(knowledgeDir, '界面.md'), '# 界面\n\n按钮怎么对齐\n', 'utf8');
+    // 把日志路径建成目录，逼写日志失败。
+    mkdirSync(join(dataDir, '知识日志', '调用.jsonl'), { recursive: true });
+
+    const notices: { type: string; payload: unknown }[] = [];
+    const emit = (type: string, payload: unknown) => {
+      notices.push({ type, payload });
+    };
+    const { mcp, dispose } = applyPlugin(knowledgeDir, dataDir, { emit });
+    const result = (await mcp({
+      type: 'knowledge',
+      op: 'search',
+      question: '按钮对齐',
+    })) as { passages?: unknown[] } | undefined;
+    dispose();
+
+    expect(result?.passages?.length).toBeGreaterThan(0);
+    expect(notices.some((n) => n.type === 'knowledge/log-error')).toBe(true);
   });
 });
 
