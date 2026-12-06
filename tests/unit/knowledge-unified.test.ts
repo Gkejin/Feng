@@ -91,6 +91,8 @@ beforeAll(() => {
       '---\ntags: [界面]\n---\n\n# 按钮对齐\n\n界面里的段落筛选标记 界面筛选甲。\n',
     ],
     [join(部署目录, '发布.md'), '# 发布流程\n\n部署里的段落筛选标记 部署筛选乙。\n'],
+    [join(界面目录, '界面同词.md'), '# 界面同词\n\n两个目录都有的词 目录筛共用词。\n'],
+    [join(部署目录, '部署同词.md'), '# 部署同词\n\n两个目录都有的词 目录筛共用词。\n'],
   ];
   for (const [path, text] of 文件表) {
     writeFileSync(path, text);
@@ -184,6 +186,19 @@ describe('知识库统一入口', () => {
       命中: ['界面/按钮.md'],
     });
     expect(筛选后.passages.map((passage) => passage.text).join('\n')).not.toContain('部署筛选乙');
+  });
+
+  it('带目录筛选：索引里该目录下的命中照常返回，别的目录的不出现', async () => {
+    const 筛选后 = await mcp({
+      type: 'knowledge',
+      op: 'search',
+      question: '目录筛共用词',
+      dir: '界面',
+      limit: 5,
+    });
+    const 文本 = 筛选后.passages.map((passage) => passage.text).join('\n');
+    expect(文本).toContain('界面同词');
+    expect(文本).not.toContain('部署同词');
   });
 
   it('只给标题关键词：命中只剩标题含关键词的段落', async () => {

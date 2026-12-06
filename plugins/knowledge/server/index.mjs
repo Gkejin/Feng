@@ -5,7 +5,7 @@
  * 卸载时释放扫描缓存、索引定时器与在途请求。
  */
 import { Buffer } from 'node:buffer';
-import { join, relative, resolve, isAbsolute, sep } from 'node:path';
+import { join, dirname, relative, resolve, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   askHost,
@@ -394,6 +394,15 @@ export default function apply(ctx, resources) {
     const rel = relative(root, path);
     return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
   }
+  /**
+   * 一段命中所在的目录，和扫文件那侧算 dir 的算法一样：相对所在范围根目录，
+   * '.' 记空、去掉开头 './'、路径分隔符统一成 /。带目录筛选时要靠它认位置。
+   */
+  function dirOfPath(root, path) {
+    const id = relative(root, path).split(sep).join('/');
+    const parent = dirname(id);
+    return parent === '.' ? '' : parent.replace(/^\.\//u, '');
+  }
 
   function titlePathOf(row) {
     try {
@@ -442,12 +451,17 @@ export default function apply(ctx, resources) {
         上限: limit,
         ...sqlFiltersOf(filters),
       });
-      const { roots } = await knowledgeScope();
+      const { directory, roots } = await knowledgeScope();
+      const 范围根 = [
+        ...new Set([directory, ...roots].filter((root) => typeof root === 'string' && root !== '')),
+      ];
       const 候选 = [];
       for (const hit of hits) {
         const path = String(hit['文件路径'] ?? '');
-        if (path === '' || !roots.some((root) => within(root, path))) continue;
-        候选.push({ hit, path });
+        // 和扫文件那侧一样先按资料文件夹再按各范围根目录找，先命中的那个就是算 dir 的基准。
+        const root = 范围根.find((item) => within(item, path));
+        if (root === undefined) continue;
+        候选.push({ hit, path, root });
       }
       // 索引可能还没刷到最新（间隔内不重建），文件可能已被删：按路径批量查一遍，没了的丢掉。
       const scoped = openFs({ readonlyAllow: [...new Set(候选.map((item) => item.path))] });
@@ -469,7 +483,7 @@ export default function apply(ctx, resources) {
           path: item.path,
           title: String(hit['标题'] ?? ''),
           heading: String(hit['标题'] ?? ''),
-          dir: '',
+          dir: dirOfPath(item.root, item.path),
           titlePath: titlePathOf(hit),
           tags: Array.isArray(hit['标签列表']) ? hit['标签列表'] : [],
           startLine: Number(hit['起始行'] ?? 0),
