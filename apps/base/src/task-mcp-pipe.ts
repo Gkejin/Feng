@@ -2,13 +2,17 @@ import { createServer, type Server, type Socket } from 'node:net';
 import { hostname, userInfo } from 'node:os';
 import {
   BASE_PLUGIN_EVENT_OWNERS,
+  DISPATCH_NOTICE_EVENT,
   KNOWLEDGE_COMMAND_EVENT,
   KNOWLEDGE_STATE_EVENT,
   TASK_MCP_PIPE_ENV,
+  TASK_MCP_PUSH_DISPATCH_NOTICE,
   isTaskMcpPipeBusyError,
+  parseDispatchEvent,
   parsePluginEvent,
   resolveTaskMcpPipePath,
   serveTaskMcpConnection,
+  sharedTaskMcpPushHub,
   taskMcpPipeBusyNote,
   type AnyPluginCommand,
   type PluginClientEntry,
@@ -137,6 +141,24 @@ export async function startTaskMcpPipe(
         }
       }),
     );
+  // 派活通知：插件每发一条 dispatch/notice，照 t1286 的载荷转一帧 dispatch_notice 给管道订阅者。
+  // 和外壳那条界面通道并行，互不顶替：界面照旧收事件，等任务中心的人收推送后去查一趟。
+  const pushHub = sharedTaskMcpPushHub();
+  stopStates.push(
+    options.events.on(DISPATCH_NOTICE_EVENT, (payload: unknown) => {
+      const event = parseDispatchEvent(payload);
+      if (event?.type !== DISPATCH_NOTICE_EVENT) return;
+      const taskId =
+        isRecord(payload) && typeof payload['taskId'] === 'string' ? payload['taskId'] : '';
+      pushHub.publish(TASK_MCP_PUSH_DISPATCH_NOTICE, {
+        kind: event.kind,
+        status: 'info',
+        message: event.message,
+        taskId,
+        at: event.at,
+      });
+    }),
+  );
   // 资料库插件把结果放在 knowledge/state 里，按 requestId 认领这一条，别的状态不碰。
   stopStates.push(
     options.events.on(KNOWLEDGE_STATE_EVENT, (payload: unknown) => {
@@ -247,7 +269,7 @@ export async function startTaskMcpPipe(
   const server: Server = createServer((socket) => {
     sockets.add(socket);
     socket.setEncoding('utf8');
-    serveTaskMcpConnection(socket, { sendCommand, knowledge }, expectedToken());
+    serveTaskMcpConnection(socket, { sendCommand, knowledge }, expectedToken(), pushHub);
     socket.on('close', () => sockets.delete(socket));
   });
   try {

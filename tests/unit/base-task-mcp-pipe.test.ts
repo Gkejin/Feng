@@ -10,6 +10,7 @@ import {
   parseTaskMcpDispatchNoticePayload,
   readTaskMcpServerFrame,
   serveTaskMcpConnection,
+  sharedTaskMcpPushHub,
   TASK_MCP_PROTOCOL,
   TASK_MCP_PUSH_DISPATCH_NOTICE,
   TASK_MCP_PUSH_TASK_CHANGED,
@@ -433,6 +434,59 @@ describe('管道推送帧', () => {
       stream!.close();
       await pipe.close();
     }
+  });
+
+  it('派活通知经基座转推：member_failed 到管道订阅端，载荷按 t1286', async () => {
+    const path = testPipePath();
+    const bus = createFakeBus();
+    const started = await startTaskMcpPipe({
+      path,
+      platform: 'win32',
+      token: 'test-token',
+      manifests,
+      emit: () => undefined,
+      events: bus,
+    });
+    expect(started.kind).toBe('started');
+    if (started.kind !== 'started') return;
+
+    const frames: { push: string; payload?: unknown }[] = [];
+    const off = sharedTaskMcpPushHub().subscribe((frame) => {
+      frames.push({ push: frame.push, payload: frame.payload });
+    });
+    const stream = await openTaskMcpPushStream({
+      path,
+      token: 'test-token',
+      events: [TASK_MCP_PUSH_DISPATCH_NOTICE],
+      taskId: 't1',
+    });
+    expect(stream).not.toBeNull();
+    try {
+      // 派活插件发的一条 member_failed 通知：带任务编号，基座照此转推。
+      bus.emit('dispatch/notice', {
+        type: 'dispatch/notice',
+        pluginId: 'dispatch',
+        kind: 'member_failed',
+        message: '「补单测」Marvis这边出了错：起不来',
+        taskId: 't1',
+        at: 1700000000000,
+      });
+      expect(await wokeWithin(stream!.next(), 3000)).toBe(true);
+      const pushed = frames.find((frame) => frame.push === TASK_MCP_PUSH_DISPATCH_NOTICE);
+      expect(pushed).toBeDefined();
+      expect(parseTaskMcpDispatchNoticePayload(pushed!.payload)).toEqual({
+        kind: 'member_failed',
+        status: 'info',
+        message: '「补单测」Marvis这边出了错：起不来',
+        taskId: 't1',
+        at: 1700000000000,
+      });
+    } finally {
+      off();
+      stream!.close();
+      await started.pipe.close();
+    }
+    expect(bus.count()).toBe(0);
   });
 
   it('订阅白名单放行 dispatch_notice：只等这类通知的人也会被叫醒', async () => {

@@ -1,7 +1,15 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DISPATCH_NOTICE_KINDS, parseDispatchEvent } from '../../packages/contracts/src/index';
+import {
+  DISPATCH_NOTICE_KINDS,
+  TASK_MCP_PUSH_DISPATCH_NOTICE,
+  parseDispatchEvent,
+  parseTaskMcpDispatchNoticePayload,
+  sharedTaskMcpPushHub,
+  taskMcpPipeName,
+} from '../../packages/contracts/src/index';
+import { startTaskMcpPipe } from '../../apps/base/src/task-mcp-pipe';
 import { createCenterService } from '../../plugins/task-board/center-service.mjs';
 
 const DISPATCH_DIR = join(__dirname, '..', '..', 'plugins', 'dispatch');
@@ -140,6 +148,7 @@ async function makeHarness() {
   };
   await applyDispatch(ctx, resources);
   return {
+    ctx,
     emitted,
     /** 往派活方对话发出去的消息。 */
     messages() {
@@ -290,5 +299,63 @@ describe('成员失败每多一条就推给派活方', () => {
     expect(notice?.payload['message']).toBe(
       '「把文件导出来」Marvis这边出了错：起不来：找不到命令（已放回队里换人重派）',
     );
+  });
+});
+
+describe('派活通知同时进任务中心管道', () => {
+  it('发通知时管道推送也发了：member_failed 经基座转成 dispatch_notice 帧', async () => {
+    const h = await makeHarness();
+    const frames: { push: string; payload?: unknown }[] = [];
+    const off = sharedTaskMcpPushHub().subscribe((frame) => {
+      frames.push({ push: frame.push, payload: frame.payload });
+    });
+    const pipe = await startTaskMcpPipe({
+      path: taskMcpPipeName(`notice-kinds-${Date.now()}-${Math.random()}`),
+      platform: 'win32',
+      token: 'test-token',
+      manifests: () => [],
+      emit: () => undefined,
+      events: h.ctx as never,
+    });
+    expect(pipe.kind).toBe('started');
+    if (pipe.kind !== 'started') {
+      off();
+      return;
+    }
+    try {
+      // 没有派活方会话：这条失败走 emitNotice 的 member_failed，不进派活方对话。
+      await h.dispatch({
+        taskId: 't-pipe-notice',
+        sessionId: 'm-pipe-notice',
+        memberId: 'marvis',
+        title: failTask.title,
+        text: failTask.text,
+      });
+      h.emitted.length = 0;
+      await h.board({
+        id: 't-pipe-notice',
+        title: failTask.title,
+        status: 'claimed',
+        failures: [],
+      });
+      await h.board({
+        id: 't-pipe-notice',
+        title: failTask.title,
+        status: 'claimed',
+        failures: [failureOf('起不来：找不到命令')],
+      });
+
+      const notice = h.notices().find((item) => item.payload['kind'] === 'member_failed');
+      expect(notice?.payload['taskId']).toBe('t-pipe-notice');
+      const pushed = frames.find((frame) => frame.push === TASK_MCP_PUSH_DISPATCH_NOTICE);
+      expect(pushed).toBeDefined();
+      expect(parseTaskMcpDispatchNoticePayload(pushed!.payload)).toMatchObject({
+        kind: 'member_failed',
+        taskId: 't-pipe-notice',
+      });
+    } finally {
+      off();
+      await pipe.pipe.close();
+    }
   });
 });

@@ -504,6 +504,8 @@ export default async function apply(ctx, resources) {
       emitNotice(
         'dispatch_exit_stuck',
         `「${str(nextTask['title'], taskId)}」两次意外退出，标成卡住等人看`,
+        [],
+        taskId,
       );
       return true;
     }
@@ -528,6 +530,8 @@ export default async function apply(ctx, resources) {
     emitNotice(
       'dispatch_exit_redispatch',
       `「${str(nextTask['title'], taskId)}」意外退出，接着原会话重派一次`,
+      [],
+      taskId,
     );
     return true;
   }
@@ -1263,7 +1267,7 @@ export default async function apply(ctx, resources) {
         notifyRequester({ requesterConversationId: conversationId }, text);
         continue;
       }
-      emitNotice(`center_${kind}`, text);
+      emitNotice(`center_${kind}`, text, [], taskId);
     }
   }
 
@@ -1471,7 +1475,7 @@ export default async function apply(ctx, resources) {
           continue;
         }
         const memberId = str(failure['memberId']);
-        emitNotice('member_failed', text, memberId === '' ? [] : [memberId]);
+        emitNotice('member_failed', text, memberId === '' ? [] : [memberId], taskId);
       }
     }
     seenTaskFailures = seenNow;
@@ -1969,13 +1973,15 @@ export default async function apply(ctx, resources) {
       .finally(reportStall);
   }
 
-  function emitNotice(kind, message, details = []) {
+  function emitNotice(kind, message, details = [], taskId = '') {
     ctx.emit(DISPATCH_NOTICE_EVENT, {
       type: DISPATCH_NOTICE_EVENT,
       pluginId: PLUGIN_ID,
       kind,
       message,
       ...(details.length > 0 ? { details } : {}),
+      // 认得出任务编号就带上：基座据此给管道推送填 taskId，只等这件活的人才会被叫醒。
+      ...(taskId === '' ? {} : { taskId }),
       at: Date.now(),
     });
   }
@@ -2794,6 +2800,8 @@ export default async function apply(ctx, resources) {
       fieldBlocked
         ? `这件不发卡：${detail}`
         : `${memberLabel(memberId)} 没起来，这件放回队里：${reason}`,
+      [],
+      taskId,
     );
   }
 
