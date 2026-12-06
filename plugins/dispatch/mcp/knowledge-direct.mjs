@@ -180,9 +180,13 @@ async function hybridPassages(options, directory, question, limit) {
   } catch {
     return null;
   }
-  const roots = config['索引范围']
-    .map((item) => item['根目录'])
-    .filter((item) => typeof item === 'string' && item !== '');
+  // 用户选的资料文件夹也算一个范围，和在线那半（index.mjs 的 knowledgeScope）同一套：
+  // 只认默认配置的根目录，索引里属于资料文件夹的块就全被丢掉，向量命中白算。
+  const roots = [directory];
+  for (const item of config['索引范围']) {
+    const root = item['根目录'];
+    if (typeof root === 'string' && root !== '' && !roots.includes(root)) roots.push(root);
+  }
   const model = typeof config['嵌入模型'] === 'string' ? config['嵌入模型'].trim() : '';
   if (model === '') return null;
   const vecPath = await modules.embedding.取向量扩展路径();
@@ -235,8 +239,12 @@ export function createKnowledgeDirectBridge({
   const dbFile = join(dataDir, '设置', 'settings.db');
   const vectorOptions = { indexFile, loadEmbedding };
 
-  /** 读原文的允许范围：跟建索引那份配置走，空范围时按程序根算默认范围。 */
-  async function knowledgeRoots() {
+  /**
+   * 读原文的允许范围：资料文件夹加上建索引那份配置里的各根目录，和在线那半同一套。
+   * 配置读不到时只认资料文件夹，别把用户选的那份排除在外。
+   */
+  async function knowledgeRoots(directory) {
+    const roots = typeof directory === 'string' && directory !== '' ? [directory] : [];
     try {
       const [range, defaults] = await Promise.all([
         import('../../../apps/知识库/src/范围.ts'),
@@ -247,12 +255,14 @@ export function createKnowledgeDirectBridge({
         config['索引范围'].length === 0
           ? defaults.创建默认范围配置(KNOWLEDGE_BASE_ROOT)['索引范围']
           : config['索引范围'];
-      return items
-        .map((item) => item['根目录'])
-        .filter((item) => typeof item === 'string' && item !== '');
+      for (const item of items) {
+        const root = item['根目录'];
+        if (typeof root === 'string' && root !== '' && !roots.includes(root)) roots.push(root);
+      }
     } catch {
-      return [];
+      // 打包后没有 apps/知识库 源码：只按资料文件夹认。
     }
+    return roots;
   }
 
   /** 和插件里 getSettings 同一把钥匙：settings 表的 knowledge.directory，值是 JSON 字符串。 */
@@ -322,15 +332,18 @@ export function createKnowledgeDirectBridge({
         return { passages: found.passages, semantic: LITERAL_ONLY };
       },
       // 和在线插件同一个校验器：必须是扫到的节点、不是符号链接、realpath 落在配置范围内。
-      validate: async (directory, node) =>
-        createKnowledgeFileValidator(
+      // 校验器按同步形状取范围（在线那半也是先算好再交进去），这里先等范围算完。
+      validate: async (directory, node) => {
+        const roots = await knowledgeRoots(directory);
+        return createKnowledgeFileValidator(
           {
             directory: () => directory,
-            roots: () => knowledgeRoots(),
+            roots: () => roots,
             indexed: () => new Set([node]),
           },
           { realpath: (path) => realpath(path), lstat: (path) => lstat(path) },
-        )(node),
+        )(node);
+      },
       // handleKnowledgeMcp 按字符串切行；扫描那边才要字节。
       readFile: (path) => readBytes(path, 'utf8'),
       platform: process.platform,

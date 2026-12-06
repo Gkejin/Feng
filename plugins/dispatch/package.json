@@ -26,6 +26,7 @@
   },
   "dependencies": {
     "@feng/contracts": "workspace:*",
+    "@feng/redact": "workspace:*",
     "@feng/store": "workspace:*",
     "ws": "8.23.0"
   }
