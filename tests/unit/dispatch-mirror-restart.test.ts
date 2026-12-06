@@ -196,11 +196,12 @@ describe('派活程序风重启后对账', () => {
     });
 
     // 主助手先在任务中心把这件验收通过了，派活镜像还在。
+    // 自做打勾的 note 要带提交号或文件位置（6e820dd 起的要求）。
     const accepted = harness.center.accept(
       { role: 'scheduler' },
       {
         taskId: 'dup-1',
-        note: '主助手验收',
+        note: '主助手验收 提交 6b6c197',
       },
     );
     expect(accepted.ok).toBe(true);
