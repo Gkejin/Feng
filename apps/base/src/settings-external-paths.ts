@@ -63,7 +63,11 @@ export function withExternalPaths(
     if (!keys.has(key) || resolved?.status !== 'missing') {
       return null;
     }
-    return { applied: false, code: 'invalid-setting', message: `目录不存在：${resolved.path}` };
+    return {
+      applied: false,
+      code: 'invalid-setting',
+      message: `找不到这个路径（不存在或没有访问权限）：${resolved.path}`,
+    };
   }
 
   function decorate(view: SettingsView): SettingsView {

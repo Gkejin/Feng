@@ -56,17 +56,27 @@ describe('withExternalPaths', () => {
     });
   });
 
-  it('目录不存在时当场拒掉，说目录不存在', () => {
+  it('路径找不到时当场拒掉，说找不到这个路径（不存在或没有访问权限）', () => {
     const { inner, wrapped } = openSettings('F:\\风', []);
     const result = wrapped.set('memory.rulesPath', 'F:\\资料\\规则.md');
     expect(result).toMatchObject({ applied: false, code: 'invalid-setting' });
-    expect(result.message).toContain('目录不存在');
+    expect(result.message).toContain('找不到这个路径（不存在或没有访问权限）');
     expect(inner.get('memory.rulesPath')).toBe('');
     const many = wrapped.setMany({ 'memory.rulesPath': 'F:\\资料\\规则.md' });
     expect(many.applied).toEqual([]);
     expect(many.rejected[0]).toMatchObject({ code: 'invalid-setting' });
-    expect(String(many.rejected[0]?.message)).toContain('目录不存在');
+    expect(String(many.rejected[0]?.message)).toContain('找不到这个路径（不存在或没有访问权限）');
     expect(inner.get('memory.rulesPath')).toBe('');
+  });
+
+  it('exists 返回 false 时提示没有访问权限，不再说成目录', () => {
+    const { wrapped } = openSettings('F:\\风', []);
+    const result = wrapped.set('memory.rulesPath', 'F:\\资料\\规则.md');
+    expect(result.applied).toBe(false);
+    const message = String(result.message);
+    expect(message).toContain('没有访问权限');
+    expect(message).toContain('F:\\资料\\规则.md');
+    expect(message).not.toContain('目录不存在');
   });
 
   it('目录在的时候照常保存', () => {
