@@ -1,12 +1,14 @@
 import type { Server } from 'node:http';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { prepareForBaseShutdown, waitForBaseShutdownIdle } from './http';
+import { log } from './log';
 import { createShutdownHandler, SHUTDOWN_SETTLE_TIMEOUT_MS } from './shutdown';
 
 vi.mock('./http', () => ({
   prepareForBaseShutdown: vi.fn(() => 0),
   waitForBaseShutdownIdle: vi.fn((): Promise<boolean> => Promise.resolve(true)),
 }));
+const errorSpy = vi.spyOn(log, 'error').mockImplementation(() => undefined);
 
 describe('优雅关闭', () => {
   beforeEach(() => {
@@ -14,6 +16,7 @@ describe('优雅关闭', () => {
     vi.mocked(prepareForBaseShutdown).mockReturnValue(Promise.resolve(0));
     vi.mocked(waitForBaseShutdownIdle).mockReset();
     vi.mocked(waitForBaseShutdownIdle).mockResolvedValue(true);
+    errorSpy.mockClear();
   });
 
   it('先关服务再退出', async () => {
@@ -112,6 +115,24 @@ describe('优雅关闭', () => {
 
     expect(calls).toEqual(['wait', 'dispose', 'close', 'exit']);
     expect(waitForIdle).toHaveBeenCalledWith(1, 10);
+    expect(exit).toHaveBeenCalledWith(0);
+  });
+
+  it('等会话没等到归零时写一条错误日志说明还有会话没收完', async () => {
+    const waitForIdle = vi.fn(() => Promise.resolve(false));
+    const server = {
+      close: vi.fn((callback: (error?: Error) => void) => callback()),
+    } as unknown as Server;
+    const exit = vi.fn();
+
+    await createShutdownHandler(server, exit, undefined, {
+      prepare: () => 2,
+      waitForIdle,
+      timeoutMs: 10,
+    })();
+
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(String(errorSpy.mock.calls[0]?.[1])).toMatch(/还有 2 个会话没收完/);
     expect(exit).toHaveBeenCalledWith(0);
   });
 

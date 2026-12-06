@@ -43,7 +43,11 @@ export function createShutdownHandler(
     try {
       const remaining = await prepare();
       if (remaining > 0) {
-        await waitForIdle(remaining, timeoutMs);
+        const idle = await waitForIdle(remaining, timeoutMs);
+        if (idle === false) {
+          // 等到上限还没归零也往下关库，但要留下这一笔，免得在跑的轮次静默丢落盘。
+          log.error('base:shutdown', `还有 ${remaining} 个会话没收完，没等到归零就往下关库`);
+        }
       }
     } catch (error: unknown) {
       // 准备或等会话这一步出错也往下走：往后关服和退出不能被它挡住。

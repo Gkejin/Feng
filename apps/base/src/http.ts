@@ -46,7 +46,11 @@ export type { SettingsRouteOptions } from './settings-routes';
  */
 export const SHUTDOWN_PREPARE_EVENT = 'shutdown/prepare';
 export const SHUTDOWN_RUNNING_EVENT = 'shutdown/running';
-export const SHUTDOWN_PREPARE_REPLY_MS = 150;
+/**
+ * 等插件回准备关停帧的上限，落在关停总时限（shutdown.ts 的 SHUTDOWN_SETTLE_TIMEOUT_MS）之内。
+ * 收齐在听的插件回帧就提前算，只有插件迟迟不回才等到这个上限；没有插件在听时一帧都不等。
+ */
+export const SHUTDOWN_PREPARE_REPLY_MS = 2000;
 
 export interface ShutdownRunningPayload {
   readonly requestId?: string;
@@ -61,33 +65,45 @@ function isShutdownRunningPayload(value: unknown): value is ShutdownRunningPaylo
   );
 }
 
-/** 广播准备关停，收齐回帧后给在跑的派活会话数；没有回帧按 0 算。 */
+/**
+ * 广播准备关停，等在听的插件都回了帧（或到上限）再给在跑的派活会话数。
+ * 没人听准备关停事件就立刻返回 0，不拖慢关停；有 N 家听就等 N 帧，收齐提前算，
+ * 回得慢或干脆不回则到 SHUTDOWN_PREPARE_REPLY_MS 为止，按此前收到的帧算。
+ */
 export function prepareForBaseShutdown(
   replyMs: number = SHUTDOWN_PREPARE_REPLY_MS,
 ): Promise<number> {
+  const listeners = process.listenerCount(SHUTDOWN_PREPARE_EVENT);
+  if (listeners === 0) {
+    return Promise.resolve(0);
+  }
   const requestId =
     String(process.pid) + '-' + String(Date.now()) + '-' + Math.random().toString(16).slice(2);
   const counts: number[] = [];
-  const onRunning = (payload: unknown): void => {
-    if (
-      isShutdownRunningPayload(payload) &&
-      (payload.requestId === undefined || payload.requestId === requestId)
-    ) {
-      counts.push(payload.count);
-    }
-  };
-  process.on(SHUTDOWN_RUNNING_EVENT, onRunning);
-  (process.emit as (event: string, payload: unknown) => boolean)(SHUTDOWN_PREPARE_EVENT, {
-    requestId,
-  });
   return new Promise<number>((resolve) => {
-    setTimeout(
-      () => {
-        process.removeListener(SHUTDOWN_RUNNING_EVENT, onRunning);
-        resolve(counts.reduce((sum, count) => sum + count, 0));
-      },
-      Math.max(0, replyMs),
-    );
+    let done = false;
+    const finish = (): void => {
+      if (done) return;
+      done = true;
+      process.removeListener(SHUTDOWN_RUNNING_EVENT, onRunning);
+      clearTimeout(timer);
+      resolve(counts.reduce((sum, count) => sum + count, 0));
+    };
+    const onRunning = (payload: unknown): void => {
+      if (
+        isShutdownRunningPayload(payload) &&
+        (payload.requestId === undefined || payload.requestId === requestId)
+      ) {
+        counts.push(payload.count);
+        if (counts.length >= listeners) finish();
+      }
+    };
+    // 先挂监听和定时器再广播：插件可能同步回帧，那时 onRunning 会立刻调到 finish。
+    process.on(SHUTDOWN_RUNNING_EVENT, onRunning);
+    const timer = setTimeout(finish, Math.max(0, replyMs));
+    (process.emit as (event: string, payload: unknown) => boolean)(SHUTDOWN_PREPARE_EVENT, {
+      requestId,
+    });
   });
 }
 

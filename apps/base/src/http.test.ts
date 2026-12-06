@@ -10,6 +10,7 @@ import {
   FENG_MODEL_LAUNCH_PATH,
 } from '@feng/contracts';
 import {
+  prepareForBaseShutdown,
   SHUTDOWN_PREPARE_EVENT,
   SHUTDOWN_RUNNING_EVENT,
   startBaseServer,
@@ -153,6 +154,33 @@ describe('基座 HTTP 接口', () => {
     } finally {
       process.removeListener(SHUTDOWN_PREPARE_EVENT, onPrepare);
     }
+  });
+
+  it('插件延迟 200ms 回帧时 prepareForBaseShutdown 等到帧再算数', async () => {
+    const onPrepare = (payload: { requestId: string }): void => {
+      // 模拟插件回得慢：在 200ms 后才回这一帧，超过原 150ms 的短上限，旧逻辑会把它当 0 丢掉。
+      setTimeout(() => {
+        (process.emit as (event: string, payload: unknown) => boolean)(SHUTDOWN_RUNNING_EVENT, {
+          requestId: payload.requestId,
+          count: 2,
+        });
+      }, 200);
+    };
+    process.on(SHUTDOWN_PREPARE_EVENT, onPrepare);
+    try {
+      const count = await prepareForBaseShutdown();
+      expect(count).toBe(2);
+    } finally {
+      process.removeListener(SHUTDOWN_PREPARE_EVENT, onPrepare);
+    }
+  });
+
+  it('没人听准备关停事件时立即返回 0，不等回帧上限', async () => {
+    const start = Date.now();
+    // 传一个很大的上限：没人听时不该等它，撤掉修复就会一直等到这个上限才返回。
+    const count = await prepareForBaseShutdown(10_000);
+    expect(count).toBe(0);
+    expect(Date.now() - start).toBeLessThan(300);
   });
 
   it('准备关停没令牌返回 401', async () => {
