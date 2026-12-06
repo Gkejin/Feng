@@ -513,6 +513,52 @@ describe('按 id 装卸', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it('两次并发 reload 只装出一份，卸载后定时器停干净', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'loader-concurrent-reload-'));
+    const kernel = await createKernel();
+    try {
+      const id = 'hot-reload-racer';
+      await mkdir(join(root, id, 'server'), { recursive: true });
+      await writeFile(join(root, id, 'package.json'), manifestJson({ id, title: '并发重载探针' }));
+      await writeFile(
+        join(root, id, 'server', 'index.mjs'),
+        `export default function apply(ctx, resources) {
+  globalThis.dupApplies = (globalThis.dupApplies ?? 0) + 1;
+  resources.timer.setInterval(() => {
+    globalThis.dupTicks = (globalThis.dupTicks ?? 0) + 1;
+  }, 20);
+}
+`,
+      );
+      const loader = createPluginLoader({
+        ctx: kernel.ctx,
+        pluginsDir: root,
+        pluginDataDir,
+        slots: createKernelServices().slots,
+      });
+      const manifests = await scanPluginManifests(root);
+
+      const [first, second] = await Promise.all([
+        loader.reload(manifests, id),
+        loader.reload(manifests, id),
+      ]);
+      expect(first).toBe(second);
+      expect(loader.loaded.filter((entry) => entry.manifest.id === id)).toHaveLength(1);
+      expect(globalThis.dupApplies).toBe(1);
+      expect(await loader.resourceCounts(id)).toMatchObject({ timer: 1, total: 1 });
+
+      await loader.unload(id, '并发重载后卸载');
+      const frozen = globalThis.dupTicks ?? 0;
+      await new Promise<void>((resolve) => setTimeout(resolve, 120));
+      expect(globalThis.dupTicks ?? 0).toBe(frozen);
+    } finally {
+      globalThis.dupApplies = 0;
+      globalThis.dupTicks = 0;
+      await kernel.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('模块缓存失效', () => {

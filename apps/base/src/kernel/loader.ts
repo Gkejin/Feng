@@ -377,6 +377,26 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
     }
   }
   const loadedList: LoadedPlugin[] = [];
+  // 同一个插件的装卸/重载按编号排队：热重载回调和命令面板会同时进来，谁都不能越过前一步。
+  const pluginQueues = new Map<string, Promise<unknown>>();
+  const reloadsInFlight = new Map<string, Promise<LoadedPlugin | null>>();
+
+  function enqueue<T>(pluginId: string, task: () => Promise<T>): Promise<T> {
+    const previous = pluginQueues.get(pluginId) ?? Promise.resolve();
+    const current = previous.then(task, task);
+    // 链尾吞掉失败，只供下一次排队等待；错误本身沿 current 回给调用方。
+    const tail = current.then(
+      () => undefined,
+      () => undefined,
+    );
+    pluginQueues.set(pluginId, tail);
+    void tail.then(() => {
+      if (pluginQueues.get(pluginId) === tail) {
+        pluginQueues.delete(pluginId);
+      }
+    });
+    return current;
+  }
 
   async function loadOne(manifest: PluginManifest): Promise<LoadedPlugin | null> {
     // 装载路径上建目录、展开只读路径、造能力和造宿主都可能抛；单个插件失败只跳过它。
@@ -438,6 +458,12 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
       log(`插件「${manifest.title}」入口加载失败：${String(error)}`);
       return null;
     }
+    // await 期间别的路径可能已经把这个插件装上：这里再查一次，绝不叠第二份。
+    const runningAfterImport = loadedList.find((entry) => entry.manifest.id === manifest.id);
+    if (runningAfterImport !== undefined) {
+      log(`插件「${manifest.title}」已经在跑，本次不重复装载。`);
+      return runningAfterImport;
+    }
     const record = exported as Record<string, unknown>;
     const apply = record['default'] ?? record['apply'];
     if (typeof apply !== 'function') {
@@ -483,6 +509,17 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
     } catch (error: unknown) {
       log(`插件「${manifest.title}」启动失败：${String(error)}`);
       return null;
+    }
+    // host.start 里也有 await；它返回后再核一次，刚起的重复实例当场释放。
+    const runningAfterStart = loadedList.find((entry) => entry.manifest.id === manifest.id);
+    if (runningAfterStart !== undefined) {
+      try {
+        await host.dispose();
+      } catch (error: unknown) {
+        log(`插件「${manifest.title}」重复实例释放失败：${String(error)}`);
+      }
+      log(`插件「${manifest.title}」已经在跑，本次不重复装载。`);
+      return runningAfterStart;
     }
 
     const loadedPlugin: LoadedPlugin = {
@@ -567,24 +604,46 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
         log(`清单里找不到插件：${pluginId}，本次不启动。`);
         return null;
       }
-      return loadOne(manifest);
+      return enqueue(pluginId, () => loadOne(manifest));
     },
     reload: async (manifests: readonly PluginManifest[], pluginId: string) => {
+      // 连存两次插件文件时热重载回调会背靠背进来；同一插件正在重载就复用那一次，不叠第二份。
+      const pending = reloadsInFlight.get(pluginId);
+      if (pending !== undefined) {
+        return pending;
+      }
       const manifest = manifests.find((candidate) => candidate.id === pluginId);
       if (manifest === undefined) {
         log(`清单里找不到插件：${pluginId}，本次不重载。`);
         return null;
       }
-      await unloadById(pluginId, '热重载');
-      return loadOne(manifest);
+      const running = enqueue(pluginId, async () => {
+        await unloadById(pluginId, '热重载');
+        return loadOne(manifest);
+      });
+      reloadsInFlight.set(pluginId, running);
+      void running.then(
+        () => {
+          if (reloadsInFlight.get(pluginId) === running) {
+            reloadsInFlight.delete(pluginId);
+          }
+        },
+        () => {
+          if (reloadsInFlight.get(pluginId) === running) {
+            reloadsInFlight.delete(pluginId);
+          }
+        },
+      );
+      return running;
     },
-    unload: async (pluginId: string, reason: string) => {
-      const unloaded = await unloadById(pluginId, reason);
-      if (!unloaded) {
-        log(`插件 ${pluginId} 本来就没在跑。`);
-      }
-      return unloaded;
-    },
+    unload: async (pluginId: string, reason: string) =>
+      enqueue(pluginId, async () => {
+        const unloaded = await unloadById(pluginId, reason);
+        if (!unloaded) {
+          log(`插件 ${pluginId} 本来就没在跑。`);
+        }
+        return unloaded;
+      }),
     unloadAll: async (reason: string) => {
       const current = [...loadedList];
       loadedList.length = 0;
