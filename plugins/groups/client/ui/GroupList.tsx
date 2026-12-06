@@ -215,11 +215,16 @@ export function GroupList() {
     if (state.value.trim() === session.title) {
       return;
     }
-    void renameSession(session.id, state.value.trim()).catch((error: unknown) => {
+    rename(session, state.value.trim());
+  }
+
+  /** 改名失败给提示条，重试再失败接着提示，不悄悄吞掉。 */
+  function rename(session: SessionView, name: string): void {
+    void renameSession(session.id, name).catch((error: unknown) => {
       setNotice({
         kind: 'error',
         text: `没能给「${session.title}」改名：${messageOf(error)}`,
-        retry: () => void renameSession(session.id, state.value.trim()).catch(() => undefined),
+        retry: () => rename(session, name),
       });
     });
   }
@@ -234,7 +239,7 @@ export function GroupList() {
         setNotice({
           kind: 'error',
           text: `没能归档「${session.title}」：${messageOf(error)}`,
-          retry: () => void archiveSessionAndSwitch(session.id).catch(() => undefined),
+          retry: () => doArchive(session),
         });
       });
   }
@@ -260,8 +265,14 @@ export function GroupList() {
   }
 
   function undoDelete(sessionId: string): void {
-    void untrashSession(sessionId);
     setNotice(null);
+    void untrashSession(sessionId).catch((error: unknown) => {
+      setNotice({
+        kind: 'error',
+        text: `没能撤销删除：${messageOf(error)}`,
+        retry: () => undoDelete(sessionId),
+      });
+    });
   }
 
   function doUntrash(session: SessionView): void {
@@ -307,14 +318,22 @@ export function GroupList() {
       setNotice({
         kind: 'error',
         text: `没能恢复已归档的「${session.title}」：${messageOf(error)}`,
-        retry: () => void restoreSession(session.id).catch(() => undefined),
+        retry: () => doRestore(session),
       });
     });
   }
 
   function undoArchive(sessionId: string): void {
-    void restoreSession(sessionId).then(() => openSession(sessionId));
     setNotice(null);
+    void restoreSession(sessionId)
+      .then(() => openSession(sessionId))
+      .catch((error: unknown) => {
+        setNotice({
+          kind: 'error',
+          text: `没能撤销归档：${messageOf(error)}`,
+          retry: () => undoArchive(sessionId),
+        });
+      });
   }
 
   /** 「最近删除」里的一行：只能看标题、恢复或彻底删，点开不进对话。 */
