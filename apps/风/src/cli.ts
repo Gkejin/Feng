@@ -204,6 +204,11 @@ export interface CliDeps {
   shutdownTimeoutMs?: number;
   /** 跑一条 git 命令读工作目录改了什么；测试注入假的，不给就照工作目录真跑。 */
   gitRun?: (args: string[]) => Promise<string | undefined>;
+  /** 自领改码件时备独立工作副本：返回副本路径；拿不到就照旧在原目录做。不给就经任务中心备。 */
+  prepareWorkspace?: (
+    taskId: string,
+    task: Record<string, unknown>,
+  ) => Promise<{ path?: string; cwd?: string; error?: string } | undefined>;
 }
 
 /** 跑一条 git 命令（工作目录由调用方带上）并读回输出；跑不了（没装 git、不是仓库）回 undefined，绝不拦任务。 */
@@ -275,14 +280,30 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** 一条任务中心命令的回执：ok/error 之外，领活带任务卡，备副本带副本路径。 */
+interface TaskCommandResult {
+  ok: boolean;
+  error: string;
+  task?: Record<string, unknown>;
+  path?: string;
+}
+
 /** 这一份回执是不是这次发的：请求编号对上才算，代号空的不算。 */
-function receiptOf(value: unknown, requestId: string): { ok: boolean; error: string } | null {
+function receiptOf(value: unknown, requestId: string): TaskCommandResult | null {
   if (!isRecord(value) || requestId === '' || value['requestId'] !== requestId) return null;
-  if (value['ok'] === true) return { ok: true, error: '' };
+  const task = isRecord(value['task']) ? value['task'] : undefined;
+  const path =
+    typeof value['path'] === 'string' && value['path'] !== '' ? value['path'] : undefined;
+  const extra = {
+    ...(task === undefined ? {} : { task }),
+    ...(path === undefined ? {} : { path }),
+  };
+  if (value['ok'] === true) return { ok: true, error: '', ...extra };
   const error = value['error'];
   return {
     ok: false,
     error: typeof error === 'string' && error !== '' ? error : '任务中心没接这个动作',
+    ...extra,
   };
 }
 
@@ -292,7 +313,7 @@ function receiptOf(value: unknown, requestId: string): { ok: boolean; error: str
  * 随时会把 lastResult 换成自己那条：只认请求编号对得上的那一份（先翻 results 分槽，再看 lastResult），
  * 认不到宁可当没回，也绝不把别人的成功或失败当成自己的。
  */
-function centerResultOf(reply: unknown, requestId: string): { ok: boolean; error: string } {
+function centerResultOf(reply: unknown, requestId: string): TaskCommandResult {
   const states = isRecord(reply) ? reply['states'] : undefined;
   const board = isRecord(states) ? states['task-board/state'] : undefined;
   const state = isRecord(board) ? board['state'] : undefined;
@@ -875,7 +896,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     throw new Error('缺少任务文字');
   }
 
-  const cwd = args.cwd ?? process.cwd();
+  let cwd = args.cwd ?? process.cwd();
   let settings = deps.settings;
   if (!settings) {
     throw new Error('缺少设置');
@@ -978,9 +999,11 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   // 成员编号用 feng：任务中心和右栏按它认人，写成显示名「风」会被当成「已移走的成员」。
   const taskWho = args.who ?? 'feng';
   /** 按 git 读这次改了什么、最后交在哪个提交上；测试注入假的。 */
-  const gitRun: GitRunner = deps.gitRun ?? makeGitRunner(cwd);
+  let gitRun: GitRunner = deps.gitRun ?? makeGitRunner(cwd);
   /** 开工时的提交号：交回时按它和现在的差别算这次改了哪些文件。 */
   let taskBaseCommit: string | undefined;
+  /** 没拿到工作副本时记一句，交回里写明照旧在原目录做。 */
+  let workspaceFallback = '';
   /**
    * 本会话写文件、改文件这两个工具写过的路径（相对工作目录、正斜杠）。
    * 共享主仓里的 git 改动混着别的成员没提交的活和别人的提交，交回只报这一份。
@@ -1039,7 +1062,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     action: string,
     actorRole: 'scheduler' | 'dispatcher',
     input: Record<string, unknown>,
-  ): Promise<{ ok: boolean; error: string }> => {
+  ): Promise<TaskCommandResult> => {
     if (taskBridge === undefined || taskId === undefined) return { ok: true, error: '' };
     // 风应用已经拒过这个动作：不再往管道里发，别的动作照发。
     if (refusedActions.has(action)) return { ok: false, error: TASK_ACTION_DISABLED_ERROR };
@@ -1781,6 +1804,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
           baseCommit: taskBaseCommit,
           sessionFiles: sessionWrittenFiles,
         })),
+        ...(workspaceFallback === '' ? {} : { workspaceNote: workspaceFallback }),
       };
     } else {
       action = 'stuck';
@@ -1834,7 +1858,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     // 会话起来了再把这一轮挂上去：标成在做；被别人占着等就报原因不开工（退出码非 0）。
     // 放在 try 里，是为了后面任何一步出事都由 finally 把它放回队里。
     if (taskId !== undefined && taskBridge !== undefined) {
-      let start: { ok: boolean; error: string } = { ok: false, error: '' };
+      let start: TaskCommandResult = { ok: false, error: '' };
       for (let attempt = 0; attempt < START_ATTEMPTS; attempt += 1) {
         try {
           start = await sendTaskCommand('startBySelf', 'scheduler', { who: taskWho, sessionId });
@@ -1864,6 +1888,57 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       } else {
         taskStarted = true;
         startHeartbeat();
+        // 自领改码件：先备一份独立分支副本，在副本里干活和提交。
+        // 只读件、没写范围、没仓库的件不建副本；拿不到副本就照旧在原目录做，交回里写明。
+        const claimed = start.task;
+        const codeTask =
+          isRecord(claimed) &&
+          claimed['readOnly'] !== true &&
+          typeof claimed['repoPath'] === 'string' &&
+          claimed['repoPath'] !== '' &&
+          Array.isArray(claimed['writeScope']) &&
+          claimed['writeScope'].length > 0;
+        if (codeTask && isRecord(claimed)) {
+          let preparedPath: string | undefined;
+          try {
+            if (deps.prepareWorkspace !== undefined) {
+              const prepared = await deps.prepareWorkspace(taskId, claimed);
+              preparedPath =
+                typeof prepared?.path === 'string' && prepared.path !== ''
+                  ? prepared.path
+                  : typeof prepared?.cwd === 'string' && prepared.cwd !== ''
+                    ? prepared.cwd
+                    : undefined;
+            } else {
+              const prepared = await sendTaskCommand('prepareWorkspace', 'scheduler', {});
+              preparedPath = prepared.path;
+            }
+          } catch (error) {
+            log(
+              JSON.stringify({
+                type: 'task_board',
+                action: 'prepareWorkspace',
+                ok: false,
+                error: error instanceof Error ? error.message : String(error),
+              }),
+            );
+          }
+          if (preparedPath !== undefined) {
+            cwd = preparedPath;
+            gitRun = deps.gitRun ?? makeGitRunner(cwd);
+            log(JSON.stringify({ type: 'task_board', action: 'prepareWorkspace', ok: true, cwd }));
+          } else {
+            workspaceFallback = '没拿到工作副本，照旧在原目录做';
+            log(
+              JSON.stringify({
+                type: 'task_board',
+                action: 'prepareWorkspace',
+                ok: false,
+                error: workspaceFallback,
+              }),
+            );
+          }
+        }
         // 记下开工时的提交号：交回时按它算这次改了哪些文件，不信模型自己报的。
         try {
           const base = (await gitRun(['rev-parse', 'HEAD']))?.trim();

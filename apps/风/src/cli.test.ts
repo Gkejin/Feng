@@ -1501,6 +1501,7 @@ interface TaskCommand {
 function taskReply(
   sent: TaskCommand,
   reply: { ok: boolean; error: string } = { ok: true, error: '' },
+  extra: Record<string, unknown> = {},
 ): unknown {
   return {
     states: {
@@ -1512,6 +1513,7 @@ function taskReply(
               action: sent.payload.action,
               ok: reply.ok,
               error: reply.error,
+              ...extra,
             },
           },
         },
@@ -1713,6 +1715,10 @@ describe('命令行挂任务中心', () => {
       shutdownTimeoutMs?: number;
       timeoutMs?: number;
       gitRun?: (args: string[]) => Promise<string | undefined>;
+      prepareWorkspace?: (
+        taskId: string,
+        task: Record<string, unknown>,
+      ) => Promise<{ path?: string; cwd?: string; error?: string } | undefined>;
     },
   ): Promise<number> =>
     runCli(
@@ -1739,6 +1745,9 @@ describe('命令行挂任务中心', () => {
         ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
         // 交回前那条 git 采集在单测里走假命令，别去读真仓库。
         gitRun: options.gitRun ?? fakeGit(),
+        ...(options.prepareWorkspace === undefined
+          ? {}
+          : { prepareWorkspace: options.prepareWorkspace }),
       },
     );
 
@@ -2283,6 +2292,109 @@ describe('命令行挂任务中心', () => {
     const reason = String(stuck?.payload.input.reason);
     expect(reason).toContain(returned);
     expect(reason).toContain('状态：做完，改好了');
+  });
+
+  /** 改码件：领活回执带写范围，备副本回执带副本路径。 */
+  const codeTask = { readOnly: false, repoPath: 'D:/仓库', writeScope: ['src/a.ts'] };
+  const workspaceBridge = (task: Record<string, unknown>, copy: string | undefined) => {
+    const bridge = fakeTaskBridge();
+    const rawSend = bridge.sendCommand;
+    bridge.sendCommand = (command: unknown) => {
+      const sent = command as TaskCommand;
+      if (sent.payload.action === 'startBySelf') {
+        bridge.calls.push(sent);
+        return Promise.resolve(taskReply(sent, { ok: true, error: '' }, { task }));
+      }
+      if (sent.payload.action === 'prepareWorkspace') {
+        bridge.calls.push(sent);
+        return Promise.resolve(
+          taskReply(sent, { ok: true, error: '' }, copy === undefined ? {} : { path: copy }),
+        );
+      }
+      return rawSend(command);
+    };
+    return bridge;
+  };
+
+  it('改码件在副本路径跑，备副本带任务编号', async () => {
+    const copy = 'D:/副本/pa/center-t12';
+    const bridge = workspaceBridge(codeTask, copy);
+    const lines: string[] = [];
+    const gitCalls: string[][] = [];
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () => streamOf(replyOf('状态：做完，改好了')),
+        taskBridge: bridge,
+        log: (line) => lines.push(line),
+        gitRun: (args) => {
+          gitCalls.push(args);
+          return Promise.resolve(args.includes('--abbrev-ref') ? 'pa/center-t12\n' : 'abc1234\n');
+        },
+      },
+    );
+
+    expect(code).toBe(0);
+    const actions = bridge.calls.map((call) => call.payload.action);
+    expect(actions).toContain('prepareWorkspace');
+    const prepare = bridge.calls.find((call) => call.payload.action === 'prepareWorkspace');
+    expect(prepare?.payload.actor).toEqual({ role: 'scheduler', memberId: 'feng' });
+    expect(prepare?.payload.input).toMatchObject({ taskId: 't12' });
+    expect(lines.map(parseLog)).toContainEqual(
+      expect.objectContaining({
+        type: 'task_board',
+        action: 'prepareWorkspace',
+        ok: true,
+        cwd: copy,
+      }),
+    );
+    expect(gitCalls.every((args) => (args[1] === '-C' ? args[2] === copy : true))).toBe(true);
+  });
+
+  it('只读件不建副本，照旧在原目录做', async () => {
+    const bridge = workspaceBridge(
+      { readOnly: true, repoPath: 'D:/仓库', writeScope: [] },
+      undefined,
+    );
+    const lines: string[] = [];
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () => streamOf(replyOf('状态：做完，改好了')),
+        taskBridge: bridge,
+        log: (line) => lines.push(line),
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(bridge.calls.map((call) => call.payload.action)).not.toContain('prepareWorkspace');
+    expect(lines.join('\n')).not.toContain('"action":"prepareWorkspace"');
+  });
+
+  it('交回带副本里的提交号和分支名', async () => {
+    const copy = 'D:/副本/pa/center-t12';
+    const bridge = workspaceBridge(codeTask, copy);
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () => streamOf(replyOf('状态：做完，改好了')),
+        taskBridge: bridge,
+        gitRun: (args) =>
+          Promise.resolve(
+            args.includes('--git-dir')
+              ? '.git/worktrees/center-t12\n'
+              : args.includes('--git-common-dir')
+                ? 'D:/仓库/.git\n'
+                : args.includes('--abbrev-ref')
+                  ? 'pa/center-t12\n'
+                  : 'abc1234\n',
+          ),
+      },
+    );
+
+    expect(code).toBe(0);
+    const submit = bridge.calls.find((call) => call.payload.action === 'submit');
+    expect(submit?.payload.input).toMatchObject({ branch: 'pa/center-t12', commit: 'abc1234' });
   });
 
   it('开工报到的 startBySelf 带上本会话号', async () => {
