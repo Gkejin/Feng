@@ -111,7 +111,10 @@ describe('更新包 zip', () => {
     const bytes = readFileSync(out);
     // 只把目录里记的 crc32 改坏：数据本身是好的，解出来大小对得上，单单校验值对不上。
     const directoryOffset = bytes.readUInt32LE(bytes.length - 22 + 16);
-    bytes.writeUInt32LE(bytes.readUInt32LE(directoryOffset + 16) ^ 0xff, directoryOffset + 16);
+    bytes.writeUInt32LE(
+      (bytes.readUInt32LE(directoryOffset + 16) ^ 0xff) >>> 0,
+      directoryOffset + 16,
+    );
     writeFileSync(out, bytes);
     const zip = await openZip(out);
     try {
