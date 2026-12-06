@@ -49,7 +49,8 @@ interface StateView {
   readonly activeGroupId: string;
   readonly groups: readonly GroupView[];
   readonly sessions: readonly { id: string; groupId: string; title: string }[];
-  readonly messages: readonly MessageView[];
+  /** 状态里只带最新一页消息，整份时间线要发 listMessages 命令去要。 */
+  readonly page: { readonly messages: readonly MessageView[] };
 }
 
 /** 起一个群服务：假上下文带着真的 groups:store，事件同步分发。 */
@@ -103,6 +104,15 @@ async function startGroups(path: string | null) {
     latest(): StateView {
       const state = sent.filter((entry) => entry.event === 'groups/state').at(-1)?.payload['state'];
       return state as StateView;
+    },
+    /** listMessages 命令回包里的整份时间线：状态里只有最新一页。 */
+    messages(): MessageView[] {
+      const reply = sent
+        .filter(
+          (entry) => entry.event === 'groups/state' && entry.payload['messages'] !== undefined,
+        )
+        .at(-1)?.payload['messages'];
+      return (reply ?? []) as MessageView[];
     },
   };
 }
@@ -179,7 +189,7 @@ describe('O3 群和消息落盘', () => {
     ]);
     // 群状态里的消息按会话取，界面打开会话时要这一页。
     second.command({ op: 'listMessages', sessionId: 's-doc' });
-    const messages = second.latest().messages;
+    const messages = second.messages();
     expect(messages.map((item) => [item.role, item.text])).toEqual([
       ['user', '清一下构建目录'],
       ['message', '我先看看构建目录'],
@@ -194,7 +204,7 @@ describe('O3 群和消息落盘', () => {
     await settle();
     const third = await startGroups(path);
     third.command({ op: 'listMessages', sessionId: 's-doc' });
-    expect(third.latest().messages.map((item) => item.text)).toContain('再跑一遍测试');
+    expect(third.messages().map((item) => item.text)).toContain('再跑一遍测试');
   });
 
   it('没进群的临时会话（派活等老路子）不落盘，重启后不出现', async () => {
@@ -212,7 +222,7 @@ describe('O3 群和消息落盘', () => {
     await settle();
     expect(first.timeline().map((item) => item.sessionId)).toEqual(['dispatch-1']);
     const second = await startGroups(path);
-    expect(second.latest()).toMatchObject({ groups: [], sessions: [], messages: [] });
+    expect(second.latest()).toMatchObject({ groups: [], sessions: [], page: { messages: [] } });
   });
 
   it('排队等发的话、输入框草稿、分叉来源、通知和用量重启后还在；排着的话不自己发', async () => {
@@ -351,7 +361,7 @@ describe('O3 群和消息落盘', () => {
     const second = await startGroups(path);
     second.command({ op: 'listMessages', sessionId: 's-a' });
     const after = second.latest() as StateView & { inbox: { reason: string; message: string }[] };
-    const step = after.messages.find((item) => item.role === 'tool_call');
+    const step = second.messages().find((item) => item.role === 'tool_call');
     expect(step?.detail).toMatchObject({ approval: 'expired', approvalExpiredBy: 'restart' });
     expect(after.inbox).toEqual([
       expect.objectContaining({ reason: 'missed_approval', message: '你没回复：删除 old.log' }),
@@ -359,9 +369,9 @@ describe('O3 群和消息落盘', () => {
     // 改过的那一步写回库里：再重启一次照样是已失效。
     const third = await startGroups(path);
     third.command({ op: 'listMessages', sessionId: 's-a' });
-    expect(third.latest().messages.find((item) => item.role === 'tool_call')?.detail).toMatchObject(
-      { approval: 'expired' },
-    );
+    expect(third.messages().find((item) => item.role === 'tool_call')?.detail).toMatchObject({
+      approval: 'expired',
+    });
   });
 
   it('没有 groups:store 服务时照旧只在内存里', async () => {

@@ -13,7 +13,8 @@ type Payload = Record<string, unknown>;
 interface StateView {
   sessionId?: string;
   activeGroupId?: string;
-  messages?: { id: string; text: string }[];
+  /** 状态里只带最新一页消息（page.messages），整份时间线只在 listMessages 命令的回包里给。 */
+  page?: { messages?: { id: string; text: string }[] };
 }
 
 /** 假上下文：记下发出去的事件、把命令同步派给群服务；群服务直接取 ctx['groups:store']。 */
@@ -143,7 +144,7 @@ describe('会话状态命令认请求里的会话号', () => {
     const latest = state();
     expect(latest.sessionId).toBe('s-b');
     expect(latest.activeGroupId).toBe('g-a');
-    expect(latest.messages?.map((item) => item.text)).toEqual(['乙会话的话']);
+    expect(latest.page?.messages?.map((item) => item.text)).toEqual(['乙会话的话']);
   });
 
   it('带当前群的会话号：回的也是自己的消息，不串到别的会话', async () => {
@@ -152,7 +153,7 @@ describe('会话状态命令认请求里的会话号', () => {
 
     const latest = state();
     expect(latest.sessionId).toBe('s-a');
-    expect(latest.messages?.map((item) => item.text)).toEqual(['甲会话的话']);
+    expect(latest.page?.messages?.map((item) => item.text)).toEqual(['甲会话的话']);
   });
 
   it('不带会话号：照旧用当前群', async () => {
@@ -163,7 +164,7 @@ describe('会话状态命令认请求里的会话号', () => {
     expect(latest.sessionId).toBe('g-a');
     expect(latest.activeGroupId).toBe('g-a');
     // 当前群号不是会话号，消息里没有它的一份：和以前一样是空的。
-    expect(latest.messages).toEqual([]);
+    expect(latest.page?.messages).toEqual([]);
   });
 
   it('会话号是空串：也照旧用当前群', async () => {
