@@ -69,6 +69,7 @@ import {
 import { FENG_LABEL, FENG_MEMBER_ID, registerFengMember } from '../../member-feng/register.mjs';
 import { normalizeGroupMembers, resolveMentions } from '../../groups/mentions.mjs';
 import { TASK_BOARD_HANDOFF_EVENT, validateDecision } from '../../task-board/state.mjs';
+import { createMirror } from './mirror.mjs';
 import { cardWithRules } from './rules-card.mjs';
 import { createSessions } from './sessions.mjs';
 import { isRecord, str } from './util.mjs';
@@ -272,8 +273,6 @@ export default async function apply(ctx, resources) {
     /** 问活要发的 ACP 命令事件名：事件名常量留在本体，块要发就经 shared 取，不另抄一份字符串。 */
     ACP_COMMAND_EVENT,
   };
-  /** 已经记过「派出后一帧都没有」的会话：同一会话只记一次日志。 */
-  const noFrameRenewNotes = new Set();
   /** 从 resources 取毫秒数：没给、不是有限数或负数就照默认。 */
   function durationFromResources(key, fallback) {
     const given = isRecord(resources) ? resources[key] : undefined;
@@ -286,8 +285,15 @@ export default async function apply(ctx, resources) {
   shared.emitNotice = emitNotice;
   shared.centerOf = centerOf;
   shared.tryDispatch = tryDispatch;
+  // 任务中心镜像这一块要用的公共动作和常量：中心里查那件、写范围、成员叫法、群命令事件。
+  shared.centerTaskOf = centerTaskOf;
+  shared.centerWriteScope = centerWriteScope;
+  shared.memberLabel = memberLabel;
+  shared.GROUPS_COMMAND_EVENT = GROUPS_COMMAND_EVENT;
   // 会话登记、进程判活、对账、失联这一块在 server/sessions.mjs。
   shared.sessions = createSessions(shared);
+  // 任务中心镜像与同步这一块在 server/mirror.mjs。
+  shared.mirror = createMirror(shared);
   // 起来先对一次账：读回会话登记，认领还活着的成员会话，没进程的问成员判活。
   await shared.sessions.restore();
   const selfRelease = createSelfRelease({
@@ -349,20 +355,6 @@ export default async function apply(ctx, resources) {
     }
   }
 
-  /**
-   * 经 dispatch_task 派出的活同时记进任务中心（旧任务队列那件照发）。
-   * 任务中心只有调度能改任务，所以这几笔用调度身份记：发布、标成在做、做完验收、失败作废。
-   * sessionId 到任务中心那件的对照留着，成员那一轮出了结果照着改它。
-   */
-  /** 续租最多一分钟一次：和任务中心派活那边一样，不每拍都写盘。 */
-  const MIRROR_RENEW_EVERY_MS = 60_000;
-
-  /**
-   * 派出后这么久一帧回帧都没有（也没有进展、心跳）：不再替它续租，
-   * 租期到了让任务中心照常回收成失联、放回队里，不再假装在跑。
-   */
-  const NO_FRAME_RENEW_LIMIT_MS = 10 * 60_000;
-
   /** 任务中心服务：热重载后取到的是新登记的那份，没起来就是 null。 */
   function centerOf() {
     try {
@@ -398,244 +390,6 @@ export default async function apply(ctx, resources) {
     } catch {
       return null;
     }
-  }
-
-  /** 某一步没挂上任务中心：落一条事件进事件表（事后查得到），再发一句提示，不静默吞掉。 */
-  function noteCenterStep(center, taskId, title, kind, text) {
-    if (center !== null && typeof center['note'] === 'function') {
-      try {
-        center['note'](shared.DISPATCHER_ACTOR, { taskId, kind, text });
-      } catch {
-        // 连事件也记不上：下面的提示照发，不因为记不上就不报。
-      }
-    }
-    emitNotice('task_center', `任务中心没记上「${title}」：${text}`);
-  }
-
-  /**
-   * 中心里已经有这个编号（用户先在任务中心建好这件，再让派活按编号派）：替成员领下来接着做。
-   * 领不到就退回标成「自己在做」，免得中心那件一直停在待领、被任务中心派活再派一遍。
-   * 会话登记进调度器会话表，让那条路认得出这条会话、替它续租，不把它当成丢了会话的孤儿。
-   * 按编号点名派的是手动派（manual）：自动派关着也照领，暂停只挡自动派。
-   * 中心不让接（依赖没通过、文件撞车这类）回 { ok:false, error }，由 dispatchTask 当场回失败、不起会话。
-   */
-  function attachToCenter(center, record, taskId, sessionId, memberId, title) {
-    const claimed = center['claim']?.(shared.DISPATCHER_ACTOR, {
-      taskId,
-      memberId,
-      sessionId,
-      manual: true,
-    });
-    const started =
-      claimed?.ok === true
-        ? claimed
-        : center['startBySelf']?.(shared.SCHEDULER_ACTOR, {
-            taskId,
-            who: memberId,
-            sessionId,
-            note: `经 dispatch_task 派出，${memberLabel(memberId)} 在做`,
-          });
-    if (started?.ok !== true) {
-      const reason = `任务中心不让接：领不下来（${str(claimed?.error, '没回应')}），标成在做也没成（${str(started?.error, '没回应')}）`;
-      noteCenterStep(center, taskId, title, 'dispatch_attach_failed', reason);
-      return { ok: false, error: reason };
-    }
-    const task = isRecord(started['task']) ? started['task'] : {};
-    const mirror = {
-      taskId,
-      memberId,
-      title: str(task['title'], title),
-      doing: true,
-      source: 'claim',
-      startedAt: Date.now(),
-      renewedAt: Date.now(),
-      requesterConversationId: str(record['requesterConversationId']),
-    };
-    shared.centerMirror.set(sessionId, mirror);
-    // 真领下来的才登记会话：退回「自己在做」的那件没有成员会话，交回由派活这一侧写回中心。
-    if (claimed?.ok === true)
-      shared.sessions.rememberCenterSession(task, sessionId, taskId, memberId, true);
-    return mirror;
-  }
-
-  /**
-   * 发旧队列的同时往任务中心挂一件：中心里已经有同编号的（用户先建的）就领下来，查不到才发布。
-   * 返回的镜像记着这件是发布来的还是领来的，成员那一轮出结果时按来源收尾；
-   * 中心不让接那件时回 { ok:false, error }，调用方据此当场回失败，不起成员会话。
-   */
-  function publishToCenter(record, taskId, sessionId, memberId) {
-    const center = centerOf();
-    if (center === null || typeof center['publish'] !== 'function') return null;
-    const title = str(record['title'], '未命名任务');
-    const text = str(record['text']);
-    // 编号已经有了：发布会被「任务编号已经有了」挡下，中心那件就永远停在待领，还会被再派一遍。
-    if (centerTaskOf(center, taskId) !== null) {
-      return attachToCenter(center, record, taskId, sessionId, memberId, title);
-    }
-    const readOnly = record['readOnly'] === true;
-    if (
-      !readOnly &&
-      Array.isArray(record['writeScope']) &&
-      centerWriteScope(record, false).length === 0
-    ) {
-      return {
-        ok: false,
-        error: '任务写得不够清楚，不能派：缺改哪些文件（只读的活写 readOnly）',
-      };
-    }
-    // 明确写了空的怎么验也当场拒绝；只有没带这个字段的直派件才用占位的验法。
-    if ('verify' in record && str(record['verify']) === '') {
-      return { ok: false, error: '任务写得不够清楚，不能派：缺怎么验' };
-    }
-    const published = center['publish'](shared.SCHEDULER_ACTOR, {
-      id: taskId,
-      title,
-      goal: text === '' ? title : text,
-      readOnly,
-      writeScope: centerWriteScope(record, readOnly),
-      steps: [`按派活说明做（说明在旧任务队列那件 ${taskId} 里）`],
-      // 占位的怎么验只给经 dispatch_task 直派、没绑任务中心的件用；中心里已有的件照中心写的验。
-      verify: str(record['verify']) || '成员做完由派活按会话结果记验收',
-      pinnedMember: memberId,
-      taskType: '派活',
-      notes: `经 dispatch_task 派出；同一件也记在旧任务队列里（${taskId}）`,
-      // 这几笔是派活程序替成员记的，不算主脑（主会话）在场。
-      fromDispatch: true,
-    });
-    if (published?.ok !== true) {
-      const reason = str(published?.error, '没回应');
-      noteCenterStep(center, taskId, title, 'dispatch_attach_failed', `发布没成：${reason}`);
-      // 中心没收这件（缺改哪些文件、缺怎么验这类）就当场回失败，不照样起会话。
-      return { ok: false, error: `任务中心不让接：${reason}` };
-    }
-    const mirror = {
-      taskId,
-      memberId,
-      title,
-      doing: false,
-      source: 'publish',
-      startedAt: Date.now(),
-      renewedAt: 0,
-      requesterConversationId: str(record['requesterConversationId']),
-    };
-    shared.centerMirror.set(sessionId, mirror);
-    return mirror;
-  }
-
-  /** 派出去就标成在做：任务中心别再把这件当待领的活派一遍（同一件活起两个会话白花钱）。 */
-  function markCenterDoing(mirror) {
-    // 照中心里已有的编号领下来的那件已经在做，不再标一遍（再标会被「这件是在做」挡下）。
-    if (mirror.doing === true) return;
-    const center = centerOf();
-    if (center === null || typeof center['startBySelf'] !== 'function') return;
-    const started = center['startBySelf'](shared.SCHEDULER_ACTOR, {
-      taskId: mirror.taskId,
-      who: mirror.memberId,
-      note: `经 dispatch_task 派出，${memberLabel(mirror.memberId)} 在做`,
-    });
-    mirror.doing = started?.ok === true;
-  }
-
-  /** 这条会话记下的起始时刻：会话登记里记的派出时间，没有就用镜像建出来时记的。 */
-  function sessionStartedAt(sessionId, mirror) {
-    const fromEntry = Number(shared.sessions.registryEntryOf(sessionId)?.['startedAt']);
-    if (Number.isFinite(fromEntry) && fromEntry > 0) return fromEntry;
-    const fromMirror = Number(mirror?.['startedAt']);
-    return Number.isFinite(fromMirror) && fromMirror > 0 ? fromMirror : 0;
-  }
-
-  /** 这条会话真有动静吗：收到过 acp/state 回帧，或者派出还不满 NO_FRAME_RENEW_LIMIT_MS。 */
-  function sessionHasTraffic(sessionId, mirror, now) {
-    const running = state.runningSessions.find((item) => item.sessionId === sessionId);
-    const lastFrameAt = Number(running?.['lastFrameAt']);
-    if (Number.isFinite(lastFrameAt) && lastFrameAt > 0) return true;
-    const startedAt = sessionStartedAt(sessionId, mirror);
-    // 起始时刻不知道（重启后认领的旧登记）：照老办法续，别把真在跑的判成失联。
-    if (startedAt <= 0) return true;
-    return now - startedAt < NO_FRAME_RENEW_LIMIT_MS;
-  }
-
-  /**
-   * 没标成在做的接着标，在做着的续上租，别让任务中心把还在跑的那件当成失联。
-   * 续租前先看这条会话真有动静：派出后收到过 acp/state 回帧才续；
-   * 一帧都没有又过了 NO_FRAME_RENEW_LIMIT_MS 就不续，租期到了由任务中心照常回收成失联、放回队里。
-   */
-  function syncCenterMirrors() {
-    const center = centerOf();
-    if (center === null) return;
-    const now = Date.now();
-    for (const [sessionId, mirror] of shared.centerMirror) {
-      if (!mirror.doing) {
-        markCenterDoing(mirror);
-        continue;
-      }
-      // 会话已经关了：不再续租，让任务中心照常把它当无响应，别一直挂着「在做」。
-      if (state.runningSessions.find((item) => item.sessionId === sessionId)?.status === 'closed') {
-        continue;
-      }
-      if (!sessionHasTraffic(sessionId, mirror, now)) {
-        // 同一会话只记一次：这一拍之后每 30 秒还会走到这里。
-        if (!noFrameRenewNotes.has(sessionId)) {
-          noFrameRenewNotes.add(sessionId);
-          emitNotice(
-            'center_renew_skipped',
-            `「${mirror.title}」派出去 ${NO_FRAME_RENEW_LIMIT_MS / 60_000} 分钟一点动静都没有，先不等了，任务中心会按失联收回重排`,
-            [mirror.memberId],
-          );
-        }
-        continue;
-      }
-      if (now - mirror.renewedAt < MIRROR_RENEW_EVERY_MS) continue;
-      center['renew']?.(shared.DISPATCHER_ACTOR, {
-        taskId: mirror.taskId,
-        memberId: mirror.memberId,
-      });
-      mirror.renewedAt = now;
-    }
-    // 镜像已经收了的会话不再留着记号。
-    for (const sessionId of noFrameRenewNotes) {
-      if (!shared.centerMirror.has(sessionId)) noFrameRenewNotes.delete(sessionId);
-    }
-  }
-
-  /** ACP 回帧来了顺手对一次镜像：续租按节流走，别每一帧都去问任务中心。 */
-  const MIRROR_SYNC_EVERY_MS = 5_000;
-  let lastMirrorSyncAt = 0;
-  function syncCenterMirrorsOnFrame() {
-    const now = Date.now();
-    const pending = [...shared.centerMirror.values()].some((mirror) => mirror.doing !== true);
-    if (!pending && now - lastMirrorSyncAt < MIRROR_SYNC_EVERY_MS) return;
-    lastMirrorSyncAt = now;
-    syncCenterMirrors();
-  }
-
-  /** 成员交回结果时，往派活方的对话发一句；memberId 用 app，以风的名义说，不冒充成员。 */
-  function notifyRequester(mirror, text) {
-    const conversationId = mirror['requesterConversationId'];
-    if (typeof conversationId !== 'string' || conversationId === '') return;
-    ctx.emit(GROUPS_COMMAND_EVENT, {
-      op: 'message',
-      sessionId: conversationId,
-      memberId: 'app',
-      text,
-      at: Date.now(),
-    });
-  }
-
-  /**
-   * 这件活的派活方会话：镜像还在就看镜像，镜像已经收了照派活记录里的 requesterConversationId 找；
-   * 两处都没有（任务中心自己发的活、主脑没经 dispatch_task）回空串。
-   */
-  function requesterConversationOf(taskId, sessionId = '') {
-    if (sessionId !== '') {
-      const mirror = shared.centerMirror.get(sessionId);
-      if (mirror !== undefined) return str(mirror['requesterConversationId']);
-    }
-    for (const mirror of shared.centerMirror.values()) {
-      if (mirror.taskId === taskId) return str(mirror['requesterConversationId']);
-    }
-    const record = state.dispatchRecords.find((item) => str(item?.['taskId']) === taskId);
-    return str(record?.['requesterConversationId']);
   }
 
   /** 任务中心这几种事要立刻跟派活方说：失联、卡住、没进展、疑似卡死。 */
@@ -675,9 +429,9 @@ export default async function apply(ctx, resources) {
       const title = str(row?.['title'], taskId);
       const detail = str(item['text']);
       const text = detail === '' ? `「${title}」${label}` : `「${title}」${label}：${detail}`;
-      const conversationId = requesterConversationOf(taskId);
+      const conversationId = shared.mirror.requesterConversationOf(taskId);
       if (conversationId !== '') {
-        notifyRequester({ requesterConversationId: conversationId }, text);
+        shared.mirror.notifyRequester({ requesterConversationId: conversationId }, text);
         continue;
       }
       emitNotice(`center_${kind}`, text, [], taskId);
@@ -711,9 +465,9 @@ export default async function apply(ctx, resources) {
     for (const [taskId, row] of claimedSnapshot()) {
       if (before.has(taskId)) continue;
       const text = `空位补位：${memberLabel(row.memberId)}接下了「${row.title}」`;
-      const conversationId = requesterConversationOf(taskId);
+      const conversationId = shared.mirror.requesterConversationOf(taskId);
       if (conversationId !== '') {
-        notifyRequester({ requesterConversationId: conversationId }, text);
+        shared.mirror.notifyRequester({ requesterConversationId: conversationId }, text);
         continue;
       }
       emitNotice('slot_filled', text);
@@ -882,9 +636,9 @@ export default async function apply(ctx, resources) {
         // 额度失败：原文认得出的重置时刻按账号落盘，耗尽时刻就是这一刻。
         if (str(failure['kind']) === 'quota') recordQuotaFailure(failure, title);
         const text = failureNoticeText(title, failure, task);
-        const conversationId = requesterConversationOf(taskId);
+        const conversationId = shared.mirror.requesterConversationOf(taskId);
         if (conversationId !== '') {
-          notifyRequester({ requesterConversationId: conversationId }, text);
+          shared.mirror.notifyRequester({ requesterConversationId: conversationId }, text);
           continue;
         }
         const memberId = str(failure['memberId']);
@@ -922,7 +676,7 @@ export default async function apply(ctx, resources) {
     shared.centerMirror.delete(sessionId);
     if (reason === 'completed') {
       const handoff = str(record['body']).split('\n')[0].slice(0, 80);
-      notifyRequester(
+      shared.mirror.notifyRequester(
         mirror,
         `${memberLabel(mirror.memberId)}做完了「${mirror.title}」：${handoff}`,
       );
@@ -937,7 +691,7 @@ export default async function apply(ctx, resources) {
           const status = str(centerTaskOf(center, mirror.taskId)?.['status']);
           // 已经交过的（重复收尾）不再记一笔，其余落事件，别静默。
           if (status !== 'submitted' && status !== 'accepted') {
-            noteCenterStep(
+            shared.mirror.noteCenterStep(
               center,
               mirror.taskId,
               mirror.title,
@@ -961,7 +715,7 @@ export default async function apply(ctx, resources) {
         const alreadyAccepted =
           current?.tasks?.find((item) => item['id'] === mirror.taskId)?.status === 'accepted';
         if (!alreadyAccepted) {
-          noteCenterStep(
+          shared.mirror.noteCenterStep(
             center,
             mirror.taskId,
             mirror.title,
@@ -980,7 +734,7 @@ export default async function apply(ctx, resources) {
       .filter((item) => item !== '')
       .join('：');
     const cancelReason = detail === '' ? '会话中断，没交回结果' : detail;
-    notifyRequester(
+    shared.mirror.notifyRequester(
       mirror,
       `${memberLabel(mirror.memberId)}没做完「${mirror.title}」：${cancelReason.slice(0, 80)}`,
     );
@@ -992,7 +746,7 @@ export default async function apply(ctx, resources) {
         fromDispatch: true,
       });
       if (cancelled?.ok !== true) {
-        noteCenterStep(
+        shared.mirror.noteCenterStep(
           center,
           mirror.taskId,
           mirror.title,
@@ -1054,7 +808,7 @@ export default async function apply(ctx, resources) {
     if (mirror !== undefined) {
       shared.centerMirror.delete(sessionId);
       // 派活方也告诉一声：这件没起来、已经放回队里，别让它以为派出去了在等。
-      notifyRequester(
+      shared.mirror.notifyRequester(
         mirror,
         `${memberLabel(mirror.memberId)}没做完「${mirror.title}」：${reason.slice(0, 80)}`,
       );
@@ -1066,7 +820,7 @@ export default async function apply(ctx, resources) {
           memberId: '',
         });
         if (putBack?.ok !== true) {
-          noteCenterStep(
+          shared.mirror.noteCenterStep(
             center,
             mirror.taskId,
             mirror.title,
@@ -2199,7 +1953,7 @@ export default async function apply(ctx, resources) {
     if (center !== null && mirror !== undefined) {
       const putBack = center['reassign']?.(shared.SCHEDULER_ACTOR, { taskId, memberId: '' });
       if (putBack?.ok !== true) {
-        noteCenterStep(
+        shared.mirror.noteCenterStep(
           center,
           taskId,
           mirror.title,
@@ -2538,7 +2292,12 @@ export default async function apply(ctx, resources) {
         failureReason,
       });
       // 没派成也在任务中心记一件再作废：看得见「这件派过、没派出去、为什么」。
-      const failedMirror = publishToCenter(record, taskId, sessionId, requestedMemberId);
+      const failedMirror = shared.mirror.publishToCenter(
+        record,
+        taskId,
+        sessionId,
+        requestedMemberId,
+      );
       if (failedMirror !== null && failedMirror['ok'] !== false) {
         shared.centerMirror.delete(sessionId);
         centerOf()?.['cancel']?.(shared.SCHEDULER_ACTOR, {
@@ -2629,7 +2388,12 @@ export default async function apply(ctx, resources) {
       createdAt: Date.now(),
     });
     // 旧队列照发，同时也往任务中心记一件，成员做完或失败时它跟着变。
-    const centerMirrorOfTask = publishToCenter(record, taskId, sessionId, plannedMemberId);
+    const centerMirrorOfTask = shared.mirror.publishToCenter(
+      record,
+      taskId,
+      sessionId,
+      plannedMemberId,
+    );
     if (centerMirrorOfTask !== null && centerMirrorOfTask['ok'] === false) {
       // 中心不让接（依赖没通过、文件撞车这类）：当场回失败带原因，不起成员会话。
       // 记进 dispatchFailures，dispatchOutcome 就会回 failed 带原因，不再是一句 sent。
@@ -2643,7 +2407,7 @@ export default async function apply(ctx, resources) {
       emitState();
       return { ok: false, error: centerReason };
     }
-    if (centerMirrorOfTask !== null) markCenterDoing(centerMirrorOfTask);
+    if (centerMirrorOfTask !== null) shared.mirror.markCenterDoing(centerMirrorOfTask);
     emitTaskBoard('staticContext', { taskId, sessionId });
     emitTaskBoard('dynamicContext', { taskId, sessionId, text: `派活前取动态层：${taskId}` });
     if (decisionInput !== undefined) {
@@ -2808,7 +2572,7 @@ export default async function apply(ctx, resources) {
             requesterConversationId: str(record['requesterConversationId']),
           };
           shared.centerMirror.set(`dual-${taskId}-${memberId}`, mirror);
-          markCenterDoing(mirror);
+          shared.mirror.markCenterDoing(mirror);
         }
       }
       void tryDispatch(
@@ -3305,7 +3069,7 @@ export default async function apply(ctx, resources) {
       if (stoppingForShutdown) return;
       shared.sessions.probeSilentSessions();
       shared.sessions.reconcileSessions();
-      syncCenterMirrors();
+      shared.mirror.syncCenterMirrors();
       armSessionScan();
     };
     const timer = resources?.timer;
@@ -3471,7 +3235,7 @@ export default async function apply(ctx, resources) {
         );
       }
       // ACP 回帧就是派活这一拍：按节流续一次镜像租，不再等 30 秒那班车。
-      syncCenterMirrorsOnFrame();
+      shared.mirror.syncCenterMirrorsOnFrame();
       if (session.status === 'running') {
         shared.centerDispatcher.onAlive(session.sessionId);
       } else {

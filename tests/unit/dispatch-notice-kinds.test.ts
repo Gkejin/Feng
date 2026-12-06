@@ -78,7 +78,10 @@ describe('派活通知种类对账', () => {
   });
 
   it('center_renew_skipped 的提示对用户说大白话，不带内部词', () => {
-    const server = readFileSync(join(DISPATCH_DIR, 'server', 'index.mjs'), 'utf8');
+    // 续租这块已拆进 server/mirror.mjs：两处一起读，提示搬去哪都查得到。
+    const server = ['index.mjs', 'mirror.mjs']
+      .map((name) => readFileSync(join(DISPATCH_DIR, 'server', name), 'utf8'))
+      .join('\n');
     const at = server.indexOf("'center_renew_skipped'");
     expect(at).toBeGreaterThan(-1);
     const tail = server.slice(at, at + 300);
