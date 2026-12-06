@@ -7,6 +7,7 @@ import {
   type TaskMcpGeminiCommand,
   type TaskMcpKnowledgeCommand,
 } from './mcp-bridge.js';
+import { DISPATCH_NOTICE_KINDS, type DispatchNoticeKind } from './m9.js';
 
 /** 一条管道消息最多多少字节；超了当场断开，不在内存里攒。 */
 export const TASK_MCP_MESSAGE_MAX_BYTES = 1024 * 1024;
@@ -335,6 +336,9 @@ function writeLine(socket: TaskMcpPipeSocket, message: Record<string, unknown>):
 /** 任务中心推送的名字：有件变了（派出去了、交了、失败了），等的人收到就立刻去查，不用等下一拍。 */
 export const TASK_MCP_PUSH_TASK_CHANGED = 'task_changed';
 
+/** 派活通知推送的名字：派活插件提醒了，等任务中心的人收到就去查一趟。 */
+export const TASK_MCP_PUSH_DISPATCH_NOTICE = 'dispatch_notice';
+
 /** 服务端推给客户端的一帧：没有 id，不参与请求/应答配对。 */
 export interface TaskMcpPushFrame {
   readonly protocol: string;
@@ -476,15 +480,44 @@ export function sharedTaskMcpPushHub(): TaskMcpPushHub {
   return sharedPushHub;
 }
 
-/** 订阅帧里的 events：只认任务中心推送，写错了（或空）回 null，让服务端明说订阅写错了。 */
+/** 订阅帧里的 events：只认任务中心和派活通知两种推送，写错了（或空）回 null，让服务端明说订阅写错了。 */
 function readSubscribeEvents(value: unknown): string[] | null {
   if (!isRecord(value)) return null;
   const events = value['events'];
   if (!Array.isArray(events)) return [TASK_MCP_PUSH_TASK_CHANGED];
+  const allowed: readonly string[] = [TASK_MCP_PUSH_TASK_CHANGED, TASK_MCP_PUSH_DISPATCH_NOTICE];
   const wanted = events.filter(
-    (item): item is string => typeof item === 'string' && item === TASK_MCP_PUSH_TASK_CHANGED,
+    (item): item is string => typeof item === 'string' && allowed.includes(item),
   );
   return wanted.length === 0 ? null : wanted;
+}
+
+/** 派活通知推送的载荷：派活插件那条提醒，加上这件活的编号。 */
+export interface TaskMcpDispatchNoticePayload {
+  readonly kind: DispatchNoticeKind;
+  readonly status: string;
+  readonly message: string;
+  readonly taskId: string;
+  readonly at: number;
+}
+
+/** 解析派活通知载荷：缺字段、表外种类都回 null，坏载荷不叫醒等的人。 */
+export function parseTaskMcpDispatchNoticePayload(
+  value: unknown,
+): TaskMcpDispatchNoticePayload | null {
+  if (!isRecord(value)) return null;
+  const kind = value['kind'];
+  const status = value['status'];
+  const message = value['message'];
+  const taskId = value['taskId'];
+  const at = value['at'];
+  const kinds: readonly string[] = DISPATCH_NOTICE_KINDS;
+  if (typeof kind !== 'string' || !kinds.includes(kind)) return null;
+  if (typeof status !== 'string' || status === '') return null;
+  if (typeof message !== 'string' || message === '') return null;
+  if (typeof taskId !== 'string' || taskId === '') return null;
+  if (typeof at !== 'number' || !Number.isFinite(at)) return null;
+  return { kind: kind as DispatchNoticeKind, status, message, taskId, at };
 }
 
 /**
@@ -572,7 +605,12 @@ export function serveTaskMcpConnection(
               id,
               ok: false,
               reason: 'bad-subscribe',
-              error: '订阅要写成 { subscribe: { events: ["' + TASK_MCP_PUSH_TASK_CHANGED + '"] } }',
+              error:
+                '订阅要写成 { subscribe: { events: ["' +
+                TASK_MCP_PUSH_TASK_CHANGED +
+                '", "' +
+                TASK_MCP_PUSH_DISPATCH_NOTICE +
+                '"] } }',
             });
             continue;
           }

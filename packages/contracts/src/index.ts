@@ -1313,4 +1313,9 @@ export * from './local-address.js';
 export * from './task-delivery.js';
 export * from './user-extensions.js';
 export * from './user-mcp.js';
+export {
+  TASK_MCP_PUSH_DISPATCH_NOTICE,
+  parseTaskMcpDispatchNoticePayload,
+  type TaskMcpDispatchNoticePayload,
+} from './task-mcp-pipe.js';
 export * from './task-mcp-pipe.js';

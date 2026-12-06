@@ -7,9 +7,11 @@ import {
   createTaskMcpPushHub,
   isTaskMcpPushFrame,
   openTaskMcpPushStream,
+  parseTaskMcpDispatchNoticePayload,
   readTaskMcpServerFrame,
   serveTaskMcpConnection,
   TASK_MCP_PROTOCOL,
+  TASK_MCP_PUSH_DISPATCH_NOTICE,
   TASK_MCP_PUSH_TASK_CHANGED,
   taskMcpPipeName,
   type BaseRuntimeAddress,
@@ -431,6 +433,64 @@ describe('管道推送帧', () => {
       stream!.close();
       await pipe.close();
     }
+  });
+
+  it('订阅白名单放行 dispatch_notice：只等这类通知的人也会被叫醒', async () => {
+    const hub = createTaskMcpPushHub();
+    const pipe = await startPushPipe(() => Promise.resolve({}), hub);
+    const stream = await openTaskMcpPushStream({
+      path: pipe.path,
+      token: 'test-token',
+      events: [TASK_MCP_PUSH_DISPATCH_NOTICE],
+    });
+    expect(stream).not.toBeNull();
+    try {
+      hub.publish(TASK_MCP_PUSH_DISPATCH_NOTICE, {
+        kind: 'task_center',
+        status: 'info',
+        message: '派活通知',
+        taskId: 't1',
+        at: 1700000000000,
+      });
+      expect(await wokeWithin(stream!.next(), 3000)).toBe(true);
+    } finally {
+      stream!.close();
+      await pipe.close();
+    }
+  });
+
+  it('派活通知载荷正例：五项齐全就照原样解析', () => {
+    const payload = {
+      kind: 'task_center',
+      status: 'info',
+      message: '派活通知',
+      taskId: 't1',
+      at: 1700000000000,
+    };
+    expect(parseTaskMcpDispatchNoticePayload(payload)).toEqual(payload);
+  });
+
+  it('派活通知载荷反例：缺 taskId 回 null', () => {
+    expect(
+      parseTaskMcpDispatchNoticePayload({
+        kind: 'task_center',
+        status: 'info',
+        message: '派活通知',
+        at: 1700000000000,
+      }),
+    ).toBeNull();
+  });
+
+  it('派活通知载荷反例：表外 kind 回 null', () => {
+    expect(
+      parseTaskMcpDispatchNoticePayload({
+        kind: 'not_in_table',
+        status: 'info',
+        message: '派活通知',
+        taskId: 't1',
+        at: 1700000000000,
+      }),
+    ).toBeNull();
   });
 
   it('订阅写错了当场报出来；不支持推送的管道退回按间隔查（回 null）', async () => {
