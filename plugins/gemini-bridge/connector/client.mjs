@@ -207,6 +207,18 @@ export function createGateway(options) {
     return toResult(reply);
   }
 
+  /**
+   * 深度研究审方案：action 是 start（点「开始研究」等最终报告）或 revise（带 feedback 改方案）。
+   * 占端口的就走本机 bridge，被占就发 op: 'plan' 让对端代办。
+   */
+  async function planAction(id, action, feedback) {
+    if (disposed) return { status: 'failed', error: CLOSED_ERROR };
+    const bridge = await takeLocal();
+    if (bridge !== null) return bridge.planAction(id, action, feedback);
+    const note = typeof feedback === 'string' ? feedback : '';
+    return toResult(await request('plan', { id: String(id), action, feedback: note }));
+  }
+
   async function status() {
     if (disposed) return { connected: false, problem: CLOSED_ERROR, version: '' };
     const bridge = await takeLocal();
@@ -233,6 +245,7 @@ export function createGateway(options) {
     ask,
     result,
     wait,
+    planAction,
     status,
     isConnected,
     close,
@@ -277,6 +290,15 @@ export async function startGatewayStdio(gateway) {
       const id = args['id'];
       if (typeof id !== 'string' || id === '') return textResult('id 不能为空', true);
       return textResult(await gateway.wait(id, args['maxMinutes']));
+    }
+    if (name === 'gemini_plan_action') {
+      const id = args['id'];
+      if (typeof id !== 'string' || id === '') return textResult('id 不能为空', true);
+      const action = args['action'];
+      if (action !== 'start' && action !== 'revise') {
+        return textResult('action 只能是 start 或 revise', true);
+      }
+      return textResult(await gateway.planAction(id, action, args['feedback']));
     }
     return textResult('不认识的工具：' + String(name), true);
   });

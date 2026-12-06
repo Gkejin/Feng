@@ -889,7 +889,7 @@ describe('Gemini 连接器：MCP 入口', () => {
     }
   });
 
-  it('用 SDK 的 stdio 服务给出三个工具和结果', async () => {
+  it('用 SDK 的 stdio 服务给出四个工具和结果', async () => {
     const port = await freePort();
     const root = makeTemp();
     const transport = new StdioClientTransport({
@@ -912,6 +912,7 @@ describe('Gemini 连接器：MCP 入口', () => {
         'gemini_ask',
         'gemini_result',
         'gemini_wait',
+        'gemini_plan_action',
       ]);
       const asked = await client.callTool({
         name: 'gemini_ask',
@@ -925,6 +926,100 @@ describe('Gemini 连接器：MCP 入口', () => {
       expect(JSON.parse(firstText(got))).toEqual({ status: 'failed', error: '没有这个编号' });
     } finally {
       await client.close();
+    }
+  });
+
+  it('经 MCP 的 gemini_plan_action 把 revise 和 start 交给占端口的连接器', async () => {
+    const port = await freePort();
+    const root = makeTemp();
+    const extensionDir = join(root, 'ext');
+    const saveDir = join(root, 'save');
+    cfg.loadOrCreateToken(saveDir);
+    const tokenFile = cfg.tokenPath(saveDir);
+
+    // 假服务占住端口：记下每次代问的 op 和参数，按 action 回执，顺便演示失败怎么回。
+    const calls: { op?: unknown; args?: Record<string, unknown> }[] = [];
+    const relay = new WebSocketServer({ host: '127.0.0.1', port });
+    relay.on('connection', (ws, req) => {
+      const url = new URL(req.url ?? '', 'http://127.0.0.1');
+      if (url.searchParams.get('token') !== readFileSync(tokenFile, 'utf8').trim()) {
+        ws.close(cfg.REJECT_CLOSE_CODE);
+        return;
+      }
+      ws.on('error', () => undefined);
+      ws.on('message', (data) => {
+        const frame = JSON.parse((data as Buffer).toString('utf8')) as {
+          id?: unknown;
+          op?: unknown;
+          args?: Record<string, unknown>;
+        };
+        const args = frame.args ?? {};
+        calls.push({ op: frame.op, args });
+        if (args['id'] === '9') {
+          ws.send(JSON.stringify({ id: frame.id, ok: false, error: '这件不在等方案审核' }));
+          return;
+        }
+        const step = args['action'] === 'start' ? '点开始研究' : '按意见改方案';
+        ws.send(JSON.stringify({ id: frame.id, ok: true, data: { status: 'running', step } }));
+      });
+    });
+    await new Promise<void>((ok) => {
+      if (relay.address() !== null) ok();
+      else relay.once('listening', () => ok());
+    });
+
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [
+        INDEX_FILE,
+        '--port',
+        String(port),
+        '--extension-dir',
+        extensionDir,
+        '--save-dir',
+        saveDir,
+      ],
+    });
+    const client = new Client({ name: 'test', version: '1.0.0' });
+    try {
+      await client.connect(transport);
+      const revised = await client.callTool({
+        name: 'gemini_plan_action',
+        arguments: { id: '1', action: 'revise', feedback: '多查几篇，加对比' },
+      });
+      expect(JSON.parse(firstText(revised))).toEqual({ status: 'running', step: '按意见改方案' });
+      const started = await client.callTool({
+        name: 'gemini_plan_action',
+        arguments: { id: '2', action: 'start' },
+      });
+      expect(JSON.parse(firstText(started))).toEqual({ status: 'running', step: '点开始研究' });
+      // 对端说这件不在等审核，原样当 failed 交回。
+      const refused = await client.callTool({
+        name: 'gemini_plan_action',
+        arguments: { id: '9', action: 'start' },
+      });
+      expect(JSON.parse(firstText(refused))).toEqual({
+        status: 'failed',
+        error: '这件不在等方案审核',
+      });
+      // 两次审核都是发 op: 'plan' 请对端代办，start 不带意见时补空串。
+      expect(calls).toEqual([
+        { op: 'plan', args: { id: '1', action: 'revise', feedback: '多查几篇，加对比' } },
+        { op: 'plan', args: { id: '2', action: 'start', feedback: '' } },
+        { op: 'plan', args: { id: '9', action: 'start', feedback: '' } },
+      ]);
+      // 参数不对在本地就挡下来，不发给对端。
+      const bad = await client.callTool({
+        name: 'gemini_plan_action',
+        arguments: { id: '3', action: 'go' },
+      });
+      expect(bad.isError).toBe(true);
+      expect(firstText(bad)).toBe('action 只能是 start 或 revise');
+      expect(calls).toHaveLength(3);
+    } finally {
+      await client.close();
+      for (const ws of relay.clients) ws.terminate();
+      await new Promise<void>((ok) => relay.close(() => ok()));
     }
   });
 });
