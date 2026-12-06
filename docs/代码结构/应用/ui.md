@@ -270,8 +270,11 @@
 | `formatConfigTime(iso)` | 函数 | ISO 字符串 → 'MM-DD HH:mm'；非法或空串返回 ''。 |
 | `skippedSummary(count)` | 函数 | 右栏汇总句：0 条 → '插件都启动了'；n 条 → '{n} 个，清单在下面'。 |
 | `isSafeModeLayout(view)` | 函数 | 安全模式才出安全三栏；上次可用配置档保留正常三栏，只多一条横幅。 |
-| `toRecoveryView(status)` | 函数 | 正常档且没恢复过、后台也没停时返回 null：所有恢复组件只用这一处判断是否出现。 |
+| `toDbRestoreView(status)` | 函数 | 这次开库从备份恢复过、还没点「知道了」时给备份恢复那条；和退档各算各的，两件同时发生两条都出。 |
+| `toRecoveryViews(status)` | 函数 | 主界面要出的恢复横幅，从上到下：备份恢复、退档或后台停下；都没有时是空数组。 |
+| `toRecoveryView(status)` | 函数 | 退档（上次可用配置、安全模式）或后台停下的那条；正常档在跑时返回 null。不管备份恢复：那条由 toDbRestoreView 另算，免得把安全模式和它的「回到正常启动」一起吞掉。 |
 | `dismissDbRestore(at)` | 函数 | 「知道了」：把这一次恢复记成已看过，横幅收起；同一次恢复不再弹。 |
+| `useRecoveryViews(status)` | 函数 | 主界面的恢复横幅：按传进来的宿主状态算，另外订住「知道了」——点了就重算，备份恢复那条当场收起。退档的视图在「知道了」前后不变，只订 useRecoveryView 不会让主界面重画。 |
 | `useRecoveryView()` | 函数 | 窗口内所有 recovery 组件共用一份状态；初始未拉到或正常档都返回 null。 |
 
 ### `src/components/recovery/RecoveryBanner.tsx`

@@ -29,7 +29,7 @@ import { DispatchPauseNotice, useDispatchPause } from './components/status/Dispa
 import { RecoveryBanner } from './components/recovery/RecoveryBanner';
 import { NoticeBar } from './components/status/NoticeBar';
 import { useQuickAskShortcut } from './components/quick-ask/useQuickAskShortcut';
-import { toRecoveryView } from './components/recovery/recovery-state';
+import { useRecoveryViews } from './components/recovery/recovery-state';
 import {
   applyThemeOverrides,
   resolveAppearance,
@@ -581,7 +581,7 @@ export function App() {
   const changedCount = modifiedSettingKeys(settings?.values ?? {}).size;
   const startupProblems = settings?.problems ?? [];
   const locateStartupProblem = goToSetting;
-  const recoveryView = toRecoveryView(host);
+  const recoveryViews = useRecoveryViews(host);
   const securityOff = settings?.values['security.mode'] === 'off';
   const reenableSecurity = (): void => {
     void window.fengApp.patchSettings({ 'security.mode': 'on' });
@@ -595,16 +595,17 @@ export function App() {
       data-tab={tab}
     >
       <TitleBar notice={topNotice} onNotice={onTopNotice} narrow={layout === 'narrow'} />
-      {recoveryView !== null && (
+      {/* 备份恢复和退档各一条：同一次启动两件都发生时两条都出，安全模式的「回到正常启动」不被吞掉 */}
+      {recoveryViews.map((view) => (
         <RecoveryBanner
-          key={recoveryView.kind}
-          view={recoveryView}
+          key={view.kind}
+          view={view}
           commandFailure={commandFailure}
           onRetry={retryCommand}
           onBackToNormal={() => setCommandFailure(null)}
         />
-      )}
-      {recoveryView === null && commandFailure !== null && (
+      ))}
+      {recoveryViews.length === 0 && commandFailure !== null && (
         <CommandFailureBanner
           failure={commandFailure}
           onRetry={retryCommand}

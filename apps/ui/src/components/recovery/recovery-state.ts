@@ -107,13 +107,25 @@ function stoppedView(failure: StartupFailure | null): RecoveryView {
   };
 }
 
-/** 正常档且没恢复过、后台也没停时返回 null：所有恢复组件只用这一处判断是否出现。 */
+/** 这次开库从备份恢复过、还没点「知道了」时给备份恢复那条；和退档各算各的，两件同时发生两条都出。 */
+export function toDbRestoreView(status: HostStatus | null): RecoveryView | null {
+  const recovery = status?.storeRecovery ?? null;
+  return recovery !== null && recovery.at !== dismissedRestoreAt ? dbRestoreView(recovery) : null;
+}
+
+/** 主界面要出的恢复横幅，从上到下：备份恢复、退档或后台停下；都没有时是空数组。 */
+export function toRecoveryViews(status: HostStatus | null): readonly RecoveryView[] {
+  return [toDbRestoreView(status), toRecoveryView(status)].filter(
+    (view): view is RecoveryView => view !== null,
+  );
+}
+
+/**
+ * 退档（上次可用配置、安全模式）或后台停下的那条；正常档在跑时返回 null。
+ * 不管备份恢复：那条由 toDbRestoreView 另算，免得把安全模式和它的「回到正常启动」一起吞掉。
+ */
 export function toRecoveryView(status: HostStatus | null): RecoveryView | null {
   if (status === null) return null;
-  const recovery = status.storeRecovery;
-  if (recovery !== null && recovery.at !== dismissedRestoreAt) {
-    return dbRestoreView(recovery);
-  }
   if (status.startMode === 'normal') {
     return status.status === 'stopped' ? stoppedView(status.startupFailure) : null;
   }
@@ -189,6 +201,19 @@ function subscribe(listener: () => void): () => void {
   startRecoveryStore();
   listeners.add(listener);
   return () => listeners.delete(listener);
+}
+
+/**
+ * 主界面的恢复横幅：按传进来的宿主状态算，另外订住「知道了」——点了就重算，备份恢复那条当场收起。
+ * 退档的视图在「知道了」前后不变，只订 useRecoveryView 不会让主界面重画。
+ */
+export function useRecoveryViews(status: HostStatus | null): readonly RecoveryView[] {
+  useSyncExternalStore(
+    subscribe,
+    () => dismissedRestoreAt,
+    () => null,
+  );
+  return toRecoveryViews(status);
 }
 
 /** 窗口内所有 recovery 组件共用一份状态；初始未拉到或正常档都返回 null。 */

@@ -6,7 +6,9 @@ import {
   formatSwitchTime,
   isSafeModeLayout,
   skippedSummary,
+  toDbRestoreView,
   toRecoveryView,
+  toRecoveryViews,
 } from './recovery-state';
 
 function host(overrides: Partial<HostStatus> = {}): HostStatus {
@@ -120,7 +122,7 @@ describe('后台停下', () => {
 describe('数据库从备份恢复', () => {
   it('正常档也可能出横幅：说明已换回备份、坏库留档', () => {
     const at = new Date(2026, 10, 20, 14, 3).getTime();
-    const view = toRecoveryView(
+    const view = toDbRestoreView(
       host({ storeRecovery: { restoredFrom: 'D:/数据/备份/settings.db', at } }),
     );
 
@@ -134,7 +136,7 @@ describe('数据库从备份恢复', () => {
   });
 
   it('恢复时刻非法时不编造时间', () => {
-    const view = toRecoveryView(
+    const view = toDbRestoreView(
       host({ storeRecovery: { restoredFrom: 'D:/数据/备份/settings.db', at: Number.NaN } }),
     );
 
@@ -146,14 +148,25 @@ describe('数据库从备份恢复', () => {
     const at = 987654321;
     const status = host({ storeRecovery: { restoredFrom: 'D:/数据/备份/a.db', at } });
 
-    expect(toRecoveryView(status)?.kind).toBe('db-restored');
+    expect(toDbRestoreView(status)?.kind).toBe('db-restored');
     dismissDbRestore(at);
-    expect(toRecoveryView(status)).toBeNull();
+    expect(toDbRestoreView(status)).toBeNull();
     // 下一次真的又恢复过（时刻不同）照常提示。
     expect(
-      toRecoveryView(host({ storeRecovery: { restoredFrom: 'D:/数据/备份/b.db', at: at + 1 } }))
+      toDbRestoreView(host({ storeRecovery: { restoredFrom: 'D:/数据/备份/b.db', at: at + 1 } }))
         ?.kind,
     ).toBe('db-restored');
+  });
+
+  it('同一次启动既从备份恢复又降到安全模式：两条都出，安全模式那条不被吞', () => {
+    const status = host({
+      startMode: 'safe',
+      storeRecovery: { restoredFrom: 'D:/数据/备份/c.db', at: 13579 },
+    });
+    expect(toRecoveryViews(status).map((view) => view.kind)).toEqual(['db-restored', 'safe']);
+    expect(isSafeModeLayout(toRecoveryView(status))).toBe(true);
+    dismissDbRestore(13579);
+    expect(toRecoveryViews(status).map((view) => view.kind)).toEqual(['safe']);
   });
 });
 
