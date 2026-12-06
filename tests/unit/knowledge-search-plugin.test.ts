@@ -873,7 +873,9 @@ describe('createKnowledgeFileValidator', () => {
     await expect(validator('相对/红.png')).rejects.toThrow('绝对路径');
     await expect(validator(key('知识/别的.png'))).rejects.toThrow('不在知识索引里');
     await expect(validator(key('知识/链接.png'))).rejects.toThrow('符号链接');
-    await expect(validator(key('知识/外面.png'))).rejects.toThrow('不在资料文件夹里');
+    await expect(validator(key('知识/外面.png'))).rejects.toThrow(
+      '文件不在知识库配置的范围里，不允许操作',
+    );
     await expect(validator(key('知识/红.png'))).resolves.toBe(key('知识/红.png'));
   });
 
