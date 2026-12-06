@@ -27,9 +27,7 @@ function emittedKinds(): string[] {
  * 插件已经在用、契约那张表还没登记的种类：登记在这，写明该加在哪一行。
  * 界面上的提示要等契约加上才收得到（表外的种类在壳里被丢掉），所以这份名单只留空着等补的。
  */
-const PENDING_KINDS: Record<string, string> = {
-  member_failed: 'packages/contracts/src/m9.ts 的 DISPATCH_NOTICE_KINDS',
-};
+const PENDING_KINDS: Record<string, string> = {};
 
 describe('派活通知种类对账', () => {
   it('插件发出的每一种通知，契约都认，不会在壳里被丢掉', () => {

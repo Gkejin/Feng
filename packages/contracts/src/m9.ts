@@ -200,6 +200,7 @@ export const DISPATCH_NOTICE_KINDS = [
   'center_no_progress',
   'center_hung',
   'slot_filled',
+  'member_failed',
 ] as const;
 
 export type DispatchNoticeKind = (typeof DISPATCH_NOTICE_KINDS)[number];
