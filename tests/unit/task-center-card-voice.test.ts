@@ -26,8 +26,8 @@ describe('任务卡口吻校验：发布与改卡', () => {
   it('发布时标题、目标、步骤、补充、验收出现人称就退回，写明字段和字', () => {
     const center = createCenter();
     const cases = [
-      ['title', '标题', '用户用的登录页'],
-      ['goal', '目标', '让用户能登录'],
+      ['title', '标题', '你的登录页'],
+      ['goal', '目标', '让你能登录'],
       ['steps', '步骤', ['你改 Button.tsx', '跑单测']],
       ['notes', '补充', '我测过了'],
       ['verify', '验收', '他验收一下'],
@@ -65,6 +65,47 @@ describe('任务卡口吻校验：发布与改卡', () => {
     const center = createCenter();
     expect(publish(center, scheduler, leaf({ goal: '不影响其他成员的改动' }), NOW).ok).toBe(true);
     expect(publish(center, scheduler, leaf({ goal: '不动他人的文件' }), NOW).ok).toBe(true);
+  });
+
+  it('「用户点开浮层」这类把用户当产品里的人来写的句子放行', () => {
+    const center = createCenter();
+    expect(publish(center, scheduler, leaf({ goal: '用户点开浮层后看到额度' }), NOW).ok).toBe(true);
+  });
+
+  it('「自我迭代」放行', () => {
+    const center = createCenter();
+    expect(publish(center, scheduler, leaf({ goal: '自我迭代前先把用例补齐' }), NOW).ok).toBe(true);
+  });
+
+  it('「原话出处.md」这类文件名放行', () => {
+    const center = createCenter();
+    expect(publish(center, scheduler, leaf({ goal: '原话出处.md 第 3 行改成新的' }), NOW).ok).toBe(
+      true,
+    );
+  });
+
+  it('引述用户的来历句式拦下：「用户 2026-12-06 说要改」', () => {
+    const center = createCenter();
+    const result = publish(center, scheduler, leaf({ goal: '用户 2026-12-06 说要改' }), NOW);
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('目标');
+    expect(result.error).toContain('用户');
+  });
+
+  it('人称代词拦下：「你去改」', () => {
+    const center = createCenter();
+    const result = publish(center, scheduler, leaf({ goal: '你去改' }), NOW);
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('目标');
+    expect(result.error).toContain('你');
+  });
+
+  it('人称代词拦下：「他交代的」', () => {
+    const center = createCenter();
+    const result = publish(center, scheduler, leaf({ goal: '他交代的' }), NOW);
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('目标');
+    expect(result.error).toContain('他');
   });
 
   it('改卡时改的字段出现人称或来历就退回，版本不动', () => {

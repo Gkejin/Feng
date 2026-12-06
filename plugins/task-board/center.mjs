@@ -548,7 +548,10 @@ function missingFields(task) {
   return missing;
 }
 
-/** 卡里不许写人称和来历：发布、改卡都查标题、目标、步骤、补充、验收。反引号包的代码、路径里的字不算；「其他」「他人」这类词里的「他」也不算。 */
+/**
+ * 卡里不许写人称和来历：发布、改卡都查标题、目标、步骤、补充、验收。
+ * 只拦两类：第一二人称（你、您、我、咱）和第三人称（他、她）；引述用户原话的来历句式（用户说、用户要、用户定、用户原话、原话：、用户 2026- 这类）。产品里把用户当使用者的写法（「用户点开浮层」）放行。反引号包的代码、路径里的字不算；「自我」「其他」「其它」「他人」「吉他」「原话出处」里的字也不算。
+ */
 const VOICE_FIELDS = [
   ['title', '标题'],
   ['goal', '目标'],
@@ -563,10 +566,31 @@ function withoutCodeAndPaths(text) {
     .replace(/[^\s，。；：、（）「」]*[/\\][^\s，。；：、（）「」]*/gu, '')
     .replace(/\b[\w-]+\.[A-Za-z0-9]{1,8}\b/gu, '');
 }
-/** 这段文字里命中的人称/来历的字；「其他」「他人」里的「他」不算。 */
+/** 人称：第一二人称代词和第三人称的字。 */
+const PERSON_WORDS = ['您', '你', '咱', '我', '他', '她'];
+/** 来历：把用户当外人引述的句式，和带日期的「用户 2026-」。单写「用户」是产品里的人，不算。 */
+const SOURCE_PATTERNS = [
+  [/用户\s*原话/u, '用户原话'],
+  [/用户\s*说/u, '用户说'],
+  [/用户\s*要/u, '用户要'],
+  [/用户\s*定/u, '用户定'],
+  [/原话\s*[：:「]/u, '原话：'],
+  [/[（(]\s*用户\s*20/u, '（用户 20'],
+  [/用户\s*20\d{2}/u, '用户 20xx'],
+];
+/** 这段文字里命中的人称/来历的词；先剥掉词里带这些字、整词不算的那些，再查。 */
 function voiceWords(text) {
-  const clean = withoutCodeAndPaths(text).replaceAll('其他', '').replaceAll('他人', '');
-  return ['用户', '你', '我', '他', '原话'].filter((word) => clean.includes(word));
+  const clean = withoutCodeAndPaths(text)
+    .replaceAll('自我', '')
+    .replaceAll('其他', '')
+    .replaceAll('其它', '')
+    .replaceAll('他人', '')
+    .replaceAll('吉他', '')
+    .replaceAll('原话出处', '');
+  const hits = new Set();
+  for (const word of PERSON_WORDS) if (clean.includes(word)) hits.add(word);
+  for (const [pattern, label] of SOURCE_PATTERNS) if (pattern.test(clean)) hits.add(label);
+  return [...hits];
 }
 /**
  * 口吻校验：返回报错串，干净就返回空串。onlyFields 给了就只查这些字段（改卡只查这次改的），

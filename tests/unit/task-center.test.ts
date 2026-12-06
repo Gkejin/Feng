@@ -814,7 +814,7 @@ describe('任务中心：交、验收、退回', () => {
     const result = edit(
       center,
       scheduler,
-      { taskId: id, changes: { goal: '还要记住登录状态' }, note: '加记住我' },
+      { taskId: id, changes: { goal: '还要记住登录状态' }, note: '补上记住登录状态' },
       NOW,
     );
     expect(result.events.map((item) => item.kind)).toContain('returned_stale');
@@ -1779,13 +1779,13 @@ describe('任务中心：交回版本与主会话自做', () => {
     // 另一个进程把需求改了、写进存档：这件成了第 2 版，交回还停在第 1 版做的。
     const drifted = createCenter({
       tasks: snapshotOf(center).tasks.map((task) =>
-        task.id === id ? { ...task, version: 2, versionNote: '加记住我' } : task,
+        task.id === id ? { ...task, version: 2, versionNote: '补上记住登录状态' } : task,
       ),
     });
     const stale = accept(drifted, scheduler, { taskId: id }, NOW);
     expect(stale.ok).toBe(false);
     expect(stale.error).toContain('第 1 版');
-    expect(stale.error).toContain('第 2 版（加记住我）');
+    expect(stale.error).toContain('第 2 版（补上记住登录状态）');
     expect(drifted.tasks.get(id)?.status).toBe('submitted');
 
     // 退回照新版补做，按第 3 版重新交过，验收才收。
@@ -1793,7 +1793,7 @@ describe('任务中心：交回版本与主会话自做', () => {
       edit(
         drifted,
         scheduler,
-        { taskId: id, changes: { goal: '还要记住登录状态' }, note: '加记住我' },
+        { taskId: id, changes: { goal: '还要记住登录状态' }, note: '补上记住登录状态' },
         NOW,
       ).ok,
     ).toBe(true);
