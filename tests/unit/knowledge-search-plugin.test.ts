@@ -30,6 +30,7 @@ interface KnowledgeGraph {
     tags?: string[];
   }[];
   links: unknown[];
+  skipped?: { count: number; reasons: string[] };
 }
 interface Passage {
   heading: string;
@@ -254,6 +255,8 @@ describe('scanKnowledgeGraph', () => {
           : dependencies.readFile!(path),
     });
     expect(graph.nodes.map((node) => node.id)).toEqual(['ok.md', 'sub/inside.md']);
+    // 超过 1 MB 的 large.md 没进搜索，按「过大」计入跳过；符号链接、越界、坏文件不算跳过。
+    expect(graph.skipped).toEqual({ count: 1, reasons: ['过大'] });
   });
 
   it('最多扫描 1000 份 Markdown', async () => {
@@ -261,6 +264,7 @@ describe('scanKnowledgeGraph', () => {
     for (let index = 0; index < 1001; index += 1) files[`${index}.md`] = '笔记';
     const graph = await scanKnowledgeGraph(ROOT, fakeTree(files).dependencies);
     expect(graph.nodes).toHaveLength(1000);
+    expect(graph.skipped).toEqual({ count: 1, reasons: ['超过上限'] });
   });
 
   it('目录无效时返回空图', async () => {
@@ -268,7 +272,7 @@ describe('scanKnowledgeGraph', () => {
       scanKnowledgeGraph(ROOT, {
         realpath: () => Promise.reject(new Error('no')),
       }),
-    ).resolves.toEqual({ nodes: [], links: [] });
+    ).resolves.toEqual({ nodes: [], links: [], skipped: { count: 0, reasons: [] } });
   });
 });
 
@@ -541,6 +545,18 @@ describe('searchPassages', () => {
     const { dependencies } = fakeTree({ '无关.md': '饮食旅游' });
     const graph = await scanKnowledgeGraph(ROOT, dependencies);
     expect(searchPassages('接口 设计', { graph })).toEqual([]);
+  });
+
+  it('单字查询能命中含它的段落', async () => {
+    const { dependencies } = fakeTree({
+      '单字.md': '# 缘起\n\n风\n\n## 其他\n风险管理',
+      '无关.md': '饮食旅游',
+    });
+    const graph = await scanKnowledgeGraph(ROOT, dependencies);
+    const results = searchPassages('风', { graph });
+    // 独立的「风」靠单字兜底命中，「风险管理」里的「风」靠子串匹配命中。
+    expect(results.map((item) => item.text).sort()).toEqual(['## 其他\n风险管理', '风'].sort());
+    expect(results.every((item) => item.path === key('单字.md'))).toBe(true);
   });
 
   it('默认返回五段，limit 只接受 1 到 20 的整数', async () => {

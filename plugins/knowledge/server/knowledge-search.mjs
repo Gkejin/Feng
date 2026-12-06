@@ -134,11 +134,12 @@ export async function scanKnowledgeGraph(directory, dependencies = {}) {
   try {
     root = resolve(await realpath(resolve(directory)));
   } catch {
-    return { nodes: [], links: [] };
+    return { nodes: [], links: [], skipped: { count: 0, reasons: [] } };
   }
   const pending = [root];
   const files = [];
-  while (pending.length > 0 && files.length < MAX_KNOWLEDGE_FILES) {
+  let overLimit = 0;
+  while (pending.length > 0) {
     const current = pending.pop();
     let entries;
     try {
@@ -156,18 +157,26 @@ export async function scanKnowledgeGraph(directory, dependencies = {}) {
         if (actual) directories.push(actual);
       } else if (entry.isFile() && extname(entry.name).toLowerCase() === '.md') {
         const actual = await canonicalFile(candidate, root, io);
-        if (actual) files.push({ actual });
-        if (files.length >= MAX_KNOWLEDGE_FILES) break;
+        if (!actual) continue;
+        if (files.length < MAX_KNOWLEDGE_FILES) files.push({ actual });
+        else overLimit += 1;
       }
     }
     pending.push(...directories.reverse());
   }
   const nodes = [];
+  let tooLarge = 0;
   for (const file of files) {
     try {
-      if ((await stat(file.actual)).size > MAX_KNOWLEDGE_BYTES) continue;
+      if ((await stat(file.actual)).size > MAX_KNOWLEDGE_BYTES) {
+        tooLarge += 1;
+        continue;
+      }
       const bytes = await readFile(file.actual);
-      if (bytes.byteLength > MAX_KNOWLEDGE_BYTES) continue;
+      if (bytes.byteLength > MAX_KNOWLEDGE_BYTES) {
+        tooLarge += 1;
+        continue;
+      }
       const text = decoder().decode(bytes);
       const id = portable(relative(root, file.actual));
       const parent = portable(dirname(id));
@@ -219,7 +228,10 @@ export async function scanKnowledgeGraph(directory, dependencies = {}) {
       }
     }
   }
-  return { nodes, links };
+  const skipped = { count: tooLarge + overLimit, reasons: [] };
+  if (tooLarge > 0) skipped.reasons.push('过大');
+  if (overLimit > 0) skipped.reasons.push('超过上限');
+  return { nodes, links, skipped };
 }
 /** 中英文常用虚词只在这一处维护；中文按连续双字切分，因此单字虚词不会进入词项。 */
 const COMMON_STOP_WORDS = new Set([
@@ -345,6 +357,8 @@ function knowledgeTerms(text) {
   }
   for (const match of prose.matchAll(/\p{Script=Han}+/gu)) {
     const run = match[0];
+    // 单字兜底：只有一个汉字的片段（如「风」）也要成为词项，否则单字查询永远匹配不到。
+    if (run.length === 1 && !COMMON_STOP_WORDS.has(run)) terms.add(run);
     for (let index = 0; index + 1 < run.length; index += 1) {
       const term = run.slice(index, index + 2);
       if (!COMMON_STOP_WORDS.has(term)) terms.add(term);
@@ -612,7 +626,14 @@ export function searchPassages(question, options) {
   const weight = (term) => Math.log(1 + total / (documents.get(term) ?? 1));
   const results = [];
   for (const item of passages) {
-    const matched = [...questionTerms].filter((term) => item.terms.has(term));
+    const matched = [...questionTerms].filter(
+      (term) =>
+        item.terms.has(term) ||
+        // 单字查询补子串匹配：「风」也能命中「风险」「风格」这类多字词项。
+        (Array.from(term).length === 1 &&
+          /\p{Script=Han}/u.test(term) &&
+          [...item.terms].some((candidate) => candidate.includes(term))),
+    );
     if (matched.length === 0) continue;
     matched.sort(
       (left, right) => weight(right) - weight(left) || (left < right ? -1 : left > right ? 1 : 0),

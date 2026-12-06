@@ -45,14 +45,19 @@ export async function handleKnowledgeMcp(command, deps) {
     });
     const found = await deps.search(directory, command.question, limit, filters);
     let passages = found.passages ?? [];
+    const graph = await deps.graph(directory);
     if (Object.keys(filters).length > 0) {
       // 在线那半先合并再截断；筛选要回到整张图按词重找，别把被截掉的命中漏掉。
-      const graph = await deps.graph(directory);
       const keyword = searchPassages(command.question, { graph, limit: 20, ...filters });
       passages = mergeKnowledgePassages([passages, keyword], filters).slice(0, limit);
     }
+    let mode = modeOf(found.semantic);
+    const skipped = graph.skipped;
+    if (skipped && skipped.count > 0) {
+      mode += `；有 ${skipped.count} 篇没进搜索：${skipped.reasons.join('、')}`;
+    }
     return {
-      mode: modeOf(found.semantic),
+      mode,
       passages: passages.map((passage) => {
         const titlePath =
           Array.isArray(passage.titlePath) && passage.titlePath.length > 0
