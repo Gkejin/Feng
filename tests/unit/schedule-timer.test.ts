@@ -328,7 +328,7 @@ describe('schedule 插件定时任务', () => {
     });
     expect(harness.store.rows.get('latest-1')?.lastRun).toBe('2026-11-19T00:00:00.000Z');
     await settleOnBoard(harness);
-    expect(harness.store.rows.get('latest-1')?.lastRun).toBe('2026-11-19T00:05:00.000Z');
+    expect(harness.store.rows.get('latest-1')?.lastRun).toBe('2026-11-19T00:04:00.000Z');
   });
 
   it('醒来补跑按 missedOnStartup 规则只补 latest 的最近一次，skip 不补', async () => {
@@ -350,7 +350,7 @@ describe('schedule 插件定时任务', () => {
 
     expect(harness.dispatch.count).toBe(1);
     expect(harness.dispatch.payloads[0]).toMatchObject({
-      taskId: `sched-wake-latest-${new Date('2026-11-19T00:05:00.000Z').getTime()}`,
+      taskId: `sched-wake-latest-${new Date('2026-11-19T00:04:00.000Z').getTime()}`,
       title: '定时：检查队列',
     });
     expect(harness.store.rows.get('wake-latest')?.anchorAt).toBe('2026-11-19T00:05:00.000Z');
@@ -511,7 +511,7 @@ describe('schedule 插件定时任务的任务中心确认', () => {
     await settleOnBoard(harness, [
       { id: String(harness.dispatch.payloads[0]?.['taskId']), status: 'queued' },
     ]);
-    expect(harness.store.rows.get('late-1')?.lastRun).toBe('2026-11-19T00:05:00.000Z');
+    expect(harness.store.rows.get('late-1')?.lastRun).toBe('2026-11-19T00:04:00.000Z');
 
     await settleOnBoard(harness, []);
     expect(harness.dispatch.count).toBe(1);
@@ -541,7 +541,7 @@ describe('schedule 插件定时任务的任务中心确认', () => {
     expect(attempts.length).toBe(2);
   });
 
-  it('任务中心一直没回状态：超时后不记 lastRun，下一分钟照样补', async () => {
+  it('任务中心一直没回状态：超时后按计划时刻记账，同一次不再补派', async () => {
     vi.setSystemTime(new Date('2026-11-19T00:00:00.000Z'));
     const harness = await makeHarness({
       seed: [baseRecord('lost-1', { cron: '*/1 * * * *', timezone: 'UTC', catchUp: 'skip' })],
@@ -554,11 +554,20 @@ describe('schedule 插件定时任务的任务中心确认', () => {
 
     vi.setSystemTime(new Date('2026-11-19T00:01:20.000Z'));
     await settleOnBoard(harness, []);
-    expect(harness.store.rows.get('lost-1')?.lastRun).toBe(null);
+    expect(harness.store.rows.get('lost-1')?.lastRun).toBe('2026-11-19T00:01:00.000Z');
 
+    // 00:01 那一次已按计划时刻记账，下一拍不再把它补派一遍；00:02 派出的是新的一次。
     vi.setSystemTime(new Date('2026-11-19T00:02:00.000Z'));
     await harness.tick();
-    expect(harness.dispatch.count).toBe(2);
+    expect(harness.dispatch.payloads).toHaveLength(2);
+    expect(
+      harness.dispatch.payloads.filter(
+        (payload) => payload['taskId'] === `sched-lost-1-${Date.parse('2026-11-19T00:01:00.000Z')}`,
+      ),
+    ).toHaveLength(1);
+    expect(harness.dispatch.payloads[1]?.['taskId']).toBe(
+      `sched-lost-1-${Date.parse('2026-11-19T00:02:00.000Z')}`,
+    );
   });
 });
 

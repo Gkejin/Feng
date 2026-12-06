@@ -209,4 +209,31 @@ describe('定时任务派活后等任务中心确认', () => {
     );
     harness.unload();
   });
+
+  it('补跑确认后下一拍不重派同一次', async () => {
+    vi.setSystemTime(new Date('2026-11-19T00:10:30.000Z'));
+    const harness = await makeHarness([
+      baseRecord('ack-4', {
+        catchUp: 'latest',
+        lastRun: '2026-11-19T00:00:00.000Z',
+      }),
+    ]);
+    expect(harness.payloads).toHaveLength(0);
+
+    // 任务清单第一帧触发启动补跑：墙上时钟 00:10:30，补的是 00:10:00 那一次。
+    await harness.board([]);
+    expect(harness.payloads).toHaveLength(1);
+    const plannedTaskId = String(harness.payloads[0]?.['taskId']);
+    expect(plannedTaskId).toBe(`sched-ack-4-${Date.parse('2026-11-19T00:10:00.000Z')}`);
+
+    // 确认补跑派出的这一件：按计划时刻记账。
+    await harness.board([{ id: plannedTaskId, status: 'queued' }]);
+    expect(harness.rows.get('ack-4')?.lastRun).toBe('2026-11-19T00:10:00.000Z');
+
+    // 下一拍（补跑时排到的 00:10:45）不把 00:10:00 那一次再派一遍。
+    vi.setSystemTime(new Date('2026-11-19T00:10:45.000Z'));
+    await harness.tick();
+    expect(harness.payloads).toHaveLength(1);
+    harness.unload();
+  });
 });
