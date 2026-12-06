@@ -76,7 +76,7 @@ export function readProcessStartedAt(pid: number): string | null {
           '-Command',
           `try { ([DateTimeOffset](Get-Process -Id ${pid}).StartTime.ToUniversalTime()).ToUnixTimeMilliseconds() } catch { }`,
         ],
-        { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] },
+        { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true },
       ).trim();
       const ms = Number(out);
       return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
