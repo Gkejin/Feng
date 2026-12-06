@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   RUNTIME_RESOURCES,
+  findMissingBundleResources,
   findMissingPluginFiles,
   importSpecifiers,
   resolveRelativeImport,
@@ -133,6 +134,64 @@ describe('出包插件完整性检查', () => {
       expect(RUNTIME_RESOURCES.filter((file) => !tracked.includes(file))).toEqual([]);
     },
   );
+
+  // 2026-12-05：member-feng 的 agent 脚本被内联进 dispatch 单文件，按源码追依赖全过，打包后那条路径却落空。
+  it('产物单文件里按 import.meta.url 算出的路径落空就报错', () => {
+    const bundleSources = {
+      'build/bundle/plugins/dispatch/server/index.mjs':
+        "var ACP_AGENT_ENTRY = fileURLToPath(new URL('./agent/acp-agent.mjs', import.meta.url));",
+    };
+    expect(
+      findMissingBundleResources(bundleSources, [
+        'build/bundle/plugins/dispatch/server/index.mjs',
+        'plugins/member-feng/agent/acp-agent.mjs',
+      ]),
+    ).toEqual([
+      'build/bundle/plugins/dispatch/server/index.mjs → ./agent/acp-agent.mjs' +
+        '（产物里没有 build/bundle/plugins/dispatch/server/agent/acp-agent.mjs）',
+    ]);
+  });
+
+  it('产物单文件里算出的路径在产物里存在就放行', () => {
+    const bundleSources = {
+      'build/bundle/plugins/gemini-bridge/server/index.mjs':
+        "const RUNNER = fileURLToPath(new URL('./assets/runner.mjs', import.meta.url));",
+    };
+    expect(
+      findMissingBundleResources(bundleSources, [
+        'build/bundle/plugins/gemini-bridge/server/index.mjs',
+        'build/bundle/plugins/gemini-bridge/server/assets/runner.mjs',
+      ]),
+    ).toEqual([]);
+  });
+
+  it('产物里的转义写法还原成真路径再比对', () => {
+    const bundleSources = {
+      'build/bundle/plugins/member-feng/server/index.mjs':
+        'const FENG_CLI = fileURLToPath(new URL("../../../apps/\\u98CE/src/cli.ts", import.meta.url));',
+    };
+    expect(
+      findMissingBundleResources(bundleSources, [
+        'build/bundle/plugins/member-feng/server/index.mjs',
+      ]),
+    ).toEqual([
+      'build/bundle/plugins/member-feng/server/index.mjs → ../../../apps/风/src/cli.ts' +
+        '（产物里没有 build/bundle/apps/风/src/cli.ts）',
+    ]);
+  });
+
+  it('先看 FENG_PLUGINS_ROOT 再回落的写法放行', () => {
+    const bundleSources = {
+      'build/bundle/plugins/member-feng/server/index.mjs':
+        'const FENG_CLI = process.env.FENG_PLUGINS_ROOT' +
+        " ?? fileURLToPath(new URL('../../../apps/风/src/cli.ts', import.meta.url));",
+    };
+    expect(
+      findMissingBundleResources(bundleSources, [
+        'build/bundle/plugins/member-feng/server/index.mjs',
+      ]),
+    ).toEqual([]);
+  });
 
   it('风自带的技能每份都登记成随包资源；打包只带它，不带开发时链到自己记忆仓库的技能', () => {
     expect(builtinSkillFiles.filter((file) => !RUNTIME_RESOURCES.includes(file))).toEqual([]);

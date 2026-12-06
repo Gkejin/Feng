@@ -12,3 +12,10 @@ export declare function findMissingPluginFiles(
   sources: Readonly<Record<string, string>>,
   packagedFiles: readonly string[],
 ): string[];
+export declare function bundleUrlReferences(
+  source: string,
+): Array<{ specifier: string; afterEnvVar: boolean }>;
+export declare function findMissingBundleResources(
+  bundleSources: Readonly<Record<string, string>>,
+  packagedFiles: readonly string[],
+): string[];
