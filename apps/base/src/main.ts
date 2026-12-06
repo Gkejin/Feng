@@ -112,8 +112,15 @@ import {
   closeWebSocketServer,
 } from './ws';
 import { clearStartupStage, writeStartupStage } from './startup-stage';
+import {
+  STARTUP_FAILURE_FILE_NAME,
+  clearStartupFailure,
+  writeStartupFailure,
+} from './startup-failure';
 
 let startupStageFile = '';
+/** 握手之后出错的失败记录：阶段文件那时已删，就写在同目录的这份文件里，壳停下时读它。 */
+let startupFailureFile = '';
 let startupStage: StartupStage = '读设置';
 let startupSettled = false;
 
@@ -141,6 +148,9 @@ async function main(): Promise<void> {
   const bundleRoot = resolveBundleRoot(process.env);
   // 设置与插件数据目录都由窗口壳算好后随启动参数传下来，基座不自己算用户目录。
   const dirs = resolveDataDirs(process.argv);
+  // 这两条路径在拿锁之前就定下：拿锁、开库这些最早期出错时也留得下失败记录。
+  startupStageFile = join(dirs.root, STARTUP_STAGE_FILE_NAME);
+  startupFailureFile = join(dirs.root, STARTUP_FAILURE_FILE_NAME);
   // 同一个数据文件夹只许起一个基座：两个进程同时开库会互相抢、把库写坏。
   // 先拿锁，拿不到就把已有实例的地址打出来、以 0 退出，这一趟不开库。
   const instance = acquireSingleInstance(dirs.root);
@@ -156,7 +166,6 @@ async function main(): Promise<void> {
   }
   // 不管怎么退（关停、崩了、测试造崩）都放锁，免得下一个进程被这趟的死锁挡住。
   process.once('exit', instance.release);
-  startupStageFile = join(dirs.root, STARTUP_STAGE_FILE_NAME);
   markStartupStage('读设置');
   const programRoot = resolveProgramRoot(process.argv, dirs.root);
   // 数据盘读写出错（移动硬盘拔了、盘满、只读）就停写并告诉壳，接着写只会把库写坏。
@@ -617,6 +626,8 @@ async function main(): Promise<void> {
   });
   // 握手已经发出去，这一趟启动成功；阶段文件不再需要，失败详情也不该留到下一趟。
   clearStartupStage(startupStageFile);
+  // 上一趟握手后出错留下的记录同样清掉：这一趟真出错会另写一份，不留旧原因骗壳。
+  clearStartupFailure(startupFailureFile);
   startupSettled = true;
   // 慢插件（ACP 驱动等）握手后再装：单个失败由 loader 记日志并跳过，别的照装，不拖垮基座。
   scheduleDeferredPlugins(loader, startupGroups.deferred, {
@@ -710,8 +721,14 @@ async function main(): Promise<void> {
 }
 
 void main().catch((error: unknown) => {
-  if (!startupSettled && startupStageFile !== '') {
-    writeStartupStage(startupStageFile, startupStage, error);
+  if (startupStageFile !== '') {
+    if (startupSettled) {
+      // 握手之后出错（如 userPlugins.start() 抛错）：阶段文件那时已经删了，另写一份失败记录，
+      // 壳重拉耗尽停下时读它，把原因带进发给界面的状态。
+      writeStartupFailure(startupFailureFile, startupStage, error);
+    } else {
+      writeStartupStage(startupStageFile, startupStage, error);
+    }
   }
   log.error('base:main', error);
   process.exit(1);

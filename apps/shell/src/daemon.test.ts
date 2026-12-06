@@ -28,6 +28,7 @@ import {
   RETRY_BASE_MS,
   RETRY_MAX_MS,
   SOURCE_CLIENT_ENV_KEY,
+  STARTUP_FAILURE_FILE_NAME,
   type SpawnBase,
   startBase,
   startSupervisedBase,
@@ -568,6 +569,104 @@ describe('startSupervisedBase', () => {
     expect(statuses[statuses.length - 1]).toBe('stopped');
     expect(daemon.getState().status).toBe('stopped');
     vi.useRealTimers();
+  });
+
+  it('重拉耗尽停下时把握手后的失败记录带进上报的状态', async () => {
+    vi.useFakeTimers();
+    // 数据文件夹临时建在系统临时目录，跑完当场删。
+    const root = mkdtempSync(join(tmpdir(), 'feng-shell-stopped-failure-'));
+    const cache = join(root, '缓存');
+    mkdirSync(cache, { recursive: true });
+    // 握手之后出错：阶段文件已被基座删掉，只剩这份失败记录。
+    const record = {
+      stage: '装插件',
+      message: 'userPlugins.start() 抛错',
+      file: 'apps/base/src/main.ts',
+      line: 664,
+    };
+    writeFileSync(join(cache, STARTUP_FAILURE_FILE_NAME), `${JSON.stringify(record)}\n`, 'utf8');
+    try {
+      const queue = Array.from({ length: MAX_RESTART_ATTEMPTS + 4 }, (_unused, index) =>
+        createFakeUtility(7200 + index),
+      );
+      let spawnIndex = 0;
+      const forkBase = vi.fn(() => queue[spawnIndex++]!.child);
+      const dirs: DataDirs = { ...DATA_DIRS, folder: root, cache };
+      const failures: unknown[] = [];
+      const statuses: string[] = [];
+      startSupervisedBase(
+        '/repo/apps/shell/dist',
+        dirs,
+        undefined,
+        forkBase,
+        (status) => statuses.push(status),
+        false,
+        { onStartupFailure: (failure) => failures.push(failure) },
+      );
+
+      for (let i = 0; i <= MAX_RESTART_ATTEMPTS + 3; i += 1) {
+        queue[i]!.child.emit('exit', 1);
+        await vi.advanceTimersByTimeAsync(RETRY_MAX_MS);
+      }
+
+      expect(statuses[statuses.length - 1]).toBe('stopped');
+      // 停下的这一刻交给界面的是失败记录里的原因，不是「不知道怎么了」。
+      expect(failures[failures.length - 1]).toEqual(record);
+    } finally {
+      rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+      vi.useRealTimers();
+    }
+  });
+
+  it('这一趟的阶段文件也在时报的是这一趟的阶段详情，不被旧的失败记录顶掉', async () => {
+    vi.useFakeTimers();
+    const root = mkdtempSync(join(tmpdir(), 'feng-shell-stopped-stage-'));
+    const cache = join(root, '缓存');
+    mkdirSync(cache, { recursive: true });
+    // 上一趟握手后留下的旧记录；这一趟错在握手前，阶段文件已经写了这一趟的详情。
+    writeFileSync(
+      join(cache, STARTUP_FAILURE_FILE_NAME),
+      `${JSON.stringify({ stage: '装插件', message: '上一趟的错', file: '', line: 0 })}\n`,
+      'utf8',
+    );
+    writeFileSync(
+      join(cache, '启动阶段.json'),
+      `${JSON.stringify({ stage: '启动基座', message: '端口被占', file: '', line: 0 })}\n`,
+      'utf8',
+    );
+    try {
+      const queue = Array.from({ length: MAX_RESTART_ATTEMPTS + 4 }, (_unused, index) =>
+        createFakeUtility(7300 + index),
+      );
+      let spawnIndex = 0;
+      const forkBase = vi.fn(() => queue[spawnIndex++]!.child);
+      const dirs: DataDirs = { ...DATA_DIRS, folder: root, cache };
+      const failures: unknown[] = [];
+      const statuses: string[] = [];
+      startSupervisedBase(
+        '/repo/apps/shell/dist',
+        dirs,
+        undefined,
+        forkBase,
+        (status) => statuses.push(status),
+        false,
+        { onStartupFailure: (failure) => failures.push(failure) },
+      );
+
+      for (let i = 0; i <= MAX_RESTART_ATTEMPTS + 3; i += 1) {
+        queue[i]!.child.emit('exit', 1);
+        await vi.advanceTimersByTimeAsync(RETRY_MAX_MS);
+      }
+
+      expect(statuses[statuses.length - 1]).toBe('stopped');
+      expect(failures[failures.length - 1]).toMatchObject({
+        stage: '启动基座',
+        message: '端口被占',
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+      vi.useRealTimers();
+    }
   });
 
   it('restart 走同一套软关停与守护重拉', async () => {

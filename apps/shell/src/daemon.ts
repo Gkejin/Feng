@@ -29,6 +29,9 @@ import type { DataDirs } from './data-root';
 import { createStartModeTracker, type StartModeTracker } from './recovery';
 import { readStartupFailure } from './startup-stage';
 
+/** 基座握手之后出错的失败记录：与 apps/base/src/startup-failure.ts 的同一个名字同值。 */
+export const STARTUP_FAILURE_FILE_NAME = '启动失败.json';
+
 export interface DaemonState {
   pid: number | null;
   handshake: Handshake | null;
@@ -732,6 +735,18 @@ export function startSupervisedBase(
     onStatus?.(next);
   };
 
+  /**
+   * 重拉耗尽、进 stopped 前把握手失败的详情一并交出去：先看这一趟的阶段文件，
+   * 握手之后出错的那种阶段文件已删，改读基座另写的失败记录。界面据此说明停在哪一步、什么错。
+   */
+  const stopWithFailure = (): void => {
+    const failure =
+      readStartupFailure(join(dirs.cache, STARTUP_STAGE_FILE_NAME)) ??
+      readStartupFailure(join(dirs.cache, STARTUP_FAILURE_FILE_NAME));
+    options.onStartupFailure?.(failure);
+    setStatus('stopped');
+  };
+
   const handleHandshake = (handshake: Handshake): void => {
     attempt = 0;
     // 握手成功就把这次运行的档位定下来：不自动升档，下次打开应用重新从 normal 起。
@@ -754,7 +769,7 @@ export function startSupervisedBase(
     options.onStartupFailure?.(startupFailure);
     const failure = tracker.recordFailureBeforeHandshake(startupFailure);
     if (failure.stopped) {
-      setStatus('stopped');
+      stopWithFailure();
       return;
     }
     if (failure.downgraded) {
@@ -784,7 +799,7 @@ export function startSupervisedBase(
       return;
     }
     if (attempt >= MAX_RESTART_ATTEMPTS) {
-      setStatus('stopped');
+      stopWithFailure();
       return;
     }
     scheduleRelaunch();
@@ -852,7 +867,7 @@ export function startSupervisedBase(
           }
           adopted = null;
           if (attempt >= MAX_RESTART_ATTEMPTS) {
-            setStatus('stopped');
+            stopWithFailure();
             return;
           }
           scheduleRelaunch();
