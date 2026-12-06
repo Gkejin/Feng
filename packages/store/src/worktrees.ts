@@ -56,6 +56,12 @@ export interface WorktreeStore {
     worktreeId: string,
     update: WorktreeUndoStateUpdate,
   ) => readonly WorktreeUndoRecord[];
+  /** 恢复点撤回后按副本和创建时间批量标已撤回，一条语句完成，避免逐条更新中途漏标。 */
+  readonly markUndoneByWorktreeSince: (
+    worktreeId: string,
+    since: number,
+    update: WorktreeUndoStateUpdate,
+  ) => number;
 }
 
 interface WorktreeRow {
@@ -221,6 +227,10 @@ export function createWorktreeStore(store: Store): WorktreeStore {
     `UPDATE worktree_undo_entries SET state = ?, reason = ?, undone_at = ?
      WHERE worktree_id = ? AND state = 'available'`,
   );
+  const markUndoneSinceRows = db.prepare(
+    `UPDATE worktree_undo_entries SET state = ?, reason = ?, undone_at = ?
+     WHERE worktree_id = ? AND created_at > ? AND state = 'available'`,
+  );
 
   const first = (statement: ReturnType<DatabaseSync['prepare']>, ...params: string[]) => {
     const row = statement.get(...params);
@@ -324,6 +334,16 @@ export function createWorktreeStore(store: Store): WorktreeStore {
         worktreeId,
       );
       return listUndoRows(selectUndoByWorktree, worktreeId);
+    },
+    markUndoneByWorktreeSince: (worktreeId, since, update) => {
+      const result = markUndoneSinceRows.run(
+        update.state,
+        update.reason,
+        update.undoneAt === undefined ? null : update.undoneAt,
+        worktreeId,
+        since,
+      );
+      return Number(result.changes);
     },
   };
 }

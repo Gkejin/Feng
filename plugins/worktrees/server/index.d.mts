@@ -28,3 +28,17 @@ export default function apply(
   ctx: Record<string, unknown>,
   resources: WorktreesPluginResources,
 ): Promise<void>;
+
+/** 撤回落盘后写状态：写失败重试两次，仍失败返回 null，由调用方提醒文件已回退但记录没改过来。 */
+export interface WorktreeUndoRetryStore {
+  updateUndo(
+    id: string,
+    update: { readonly state: 'undone'; readonly reason: string; readonly undoneAt: number },
+  ): unknown;
+}
+
+export function markUndoneWithRetry(
+  store: WorktreeUndoRetryStore,
+  id: string,
+  undoneAt?: number,
+): unknown;

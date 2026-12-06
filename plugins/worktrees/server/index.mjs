@@ -152,6 +152,24 @@ function mergeNotice(fileCount, deadline) {
   return `已将 ${fileCount} 个文件的改动并回原项目。撤回截止 ${formatTime(deadline)}，如果在此之前原项目有新的版本记录，就无法撤回。`;
 }
 
+/**
+ * 落盘后写撤回状态：写失败先重试两次，两次重试仍失败就返回 null，让调用方提醒文件已回退但记录没改过来。
+ * 不引入新的状态值：成功仍是 undone，失败只是没写成。
+ */
+export function markUndoneWithRetry(store, id, undoneAt = Date.now()) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const updated = store.updateUndo(id, { state: 'undone', reason: '已撤回', undoneAt });
+      if (updated !== null && updated !== undefined) {
+        return updated;
+      }
+    } catch {
+      // 写状态失败，继续下一次重试；文件已经落盘，不能把失败当成功。
+    }
+  }
+  return null;
+}
+
 export default async function apply(ctx, resources) {
   const store = ctx['worktrees:store'];
   if (
@@ -162,7 +180,8 @@ export default async function apply(ctx, resources) {
     typeof store.listUndo !== 'function' ||
     typeof store.getUndo !== 'function' ||
     typeof store.updateUndo !== 'function' ||
-    typeof store.markUndoByWorktree !== 'function'
+    typeof store.markUndoByWorktree !== 'function' ||
+    typeof store.markUndoneByWorktreeSince !== 'function'
   ) {
     throw new Error('工作副本功能缺少撤回记录服务，暂时不可用，请重启风试试');
   }
@@ -769,14 +788,16 @@ export default async function apply(ctx, resources) {
       return;
     }
     const undoneAt = Date.now();
-    for (const later of store.listUndo(row.id)) {
-      if (later.createdAt > entry.createdAt && later.state === 'available') {
-        store.updateUndo(later.id, {
-          state: 'undone',
-          reason: `已回到恢复点：${checkpoint.label}`,
-          undoneAt,
-        });
-      }
+    let markedOk = true;
+    try {
+      // 一条语句批量标记，避免逐条 updateUndo 中途失败留下半截状态。
+      store.markUndoneByWorktreeSince(row.id, entry.createdAt, {
+        state: 'undone',
+        reason: `已回到恢复点：${checkpoint.label}`,
+        undoneAt,
+      });
+    } catch {
+      markedOk = false;
     }
     audit(entry.taskId, approvalId, 'path', {
       action: 'worktree_checkpoint_undo',
@@ -784,6 +805,10 @@ export default async function apply(ctx, resources) {
       tree: checkpoint.tree,
       files: preview.files,
     });
+    if (!markedOk) {
+      emitState('undoCheckpoint', [], null, null, '部分文件可能已回退，请重试');
+      return;
+    }
     emitState(
       'undoCheckpoint',
       [],
@@ -1401,7 +1426,17 @@ export default async function apply(ctx, resources) {
     } else {
       await fs.writeTextAtomic(entry.path, entry.beforeText);
     }
-    store.updateUndo(entry.id, { state: 'undone', reason: '已撤回', undoneAt: Date.now() });
+    const marked = markUndoneWithRetry(store, entry.id);
+    if (marked === null) {
+      emitState(
+        'undoWrite',
+        [],
+        null,
+        null,
+        `文件已回退，但这条撤回记录没改过来：${entry.relativePath}，请重试`,
+      );
+      return;
+    }
     audit(entry.taskId, `wt-undo-${entry.id}`, 'path', {
       action: 'worktree_undo',
       entryId: entry.id,
