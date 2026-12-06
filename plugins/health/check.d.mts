@@ -50,6 +50,16 @@ export interface DataDirProbeResult {
   readonly path?: string;
 }
 
+export interface AppProbeResult {
+  readonly ok: boolean;
+  /** 给用户可见句子的后果话术。 */
+  readonly summary?: string;
+  /** 探针的原始说明，summary 没给时用它。 */
+  readonly detail?: string;
+  /** 探针本身不可用，不代表应用本体坏了。 */
+  readonly unavailable?: boolean;
+}
+
 export interface HealthDependency {
   readonly members: readonly HealthMemberInput[];
   readonly executor: CommandExecutor;
@@ -59,6 +69,8 @@ export interface HealthDependency {
   readonly now?: () => number;
   /** 数据目录读写探针；不注入时那一行明确报「没法查」。 */
   readonly probeDataDir?: () => DataDirProbeResult | Promise<DataDirProbeResult>;
+  /** 应用本体界面连通探针；不注入时那一行写「这次没查」。 */
+  readonly probeApp?: () => AppProbeResult | Promise<AppProbeResult>;
 
   /** 每查完一行回调一次：done 为已查行数，total 为本次总行数。 */
   readonly onRow?: (row: HealthRow, done: number, total: number) => void;

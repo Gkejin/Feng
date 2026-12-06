@@ -40,7 +40,7 @@ interface DepsOptions {
   readonly handle: (argv: readonly string[]) => ExecResult;
   readonly members?: readonly HealthMemberInput[];
   /** 界面连通探针；不传时按体检没拿到检查口子算。 */
-  readonly probeApp?: () => unknown;
+  readonly probeApp?: NonNullable<HealthDependency['probeApp']>;
 }
 
 function makeDependencies(options: DepsOptions): HealthDependency {
@@ -54,12 +54,9 @@ function makeDependencies(options: DepsOptions): HealthDependency {
     findMarvis: () => marvisMissing,
     now: () => 0,
     probeDataDir: () => ({ ok: true, detail: '测试数据目录' }),
+    ...(options.probeApp === undefined ? {} : { probeApp: options.probeApp }),
   };
-  // 探针是这一轮新加的可选口子，声明文件由另一件活补；这里放到依赖上给 check.mjs 用。
-  return Object.assign(
-    dependencies,
-    options.probeApp === undefined ? {} : { probeApp: options.probeApp },
-  );
+  return dependencies;
 }
 
 function rowOf(report: HealthReport, id: string): HealthRow {
@@ -79,7 +76,10 @@ function itemOf(row: HealthRow, name: HealthItemName): HealthItem {
 }
 
 /** codex：版本正常，登录查询按 given 返回。 */
-function codexDependencies(login: ExecResult, probeApp?: () => unknown): HealthDependency {
+function codexDependencies(
+  login: ExecResult,
+  probeApp?: NonNullable<HealthDependency['probeApp']>,
+): HealthDependency {
   return makeDependencies({
     commands: ['codex'],
     members: [{ id: 'codex', label: 'Codex' }],

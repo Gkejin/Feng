@@ -210,8 +210,8 @@ describe('M13 体检插件', () => {
     expect(itemOf(row, 'version').detail).toContain('0.3.1');
     expect(itemOf(row, 'login').status).toBe(STATUS_UNKNOWN);
     expect(itemOf(row, 'quota').status).toBe(STATUS_UNKNOWN);
-    // 登录查不了，这一行就是查不了；额度一律查不了，不算进行的状态
-    expect(row.status).toBe(STATUS_UNKNOWN);
+    // 登录查不了不拉低这一行；额度一律查不了，不参与状态
+    expect(row.status).toBe(STATUS_OK);
   });
 
   it('PATH 里没有：记「有问题」，句子只说后果，修法和安装页链接留在 fix', async () => {
@@ -519,7 +519,7 @@ describe('S36 后端补齐', () => {
       }),
     );
     expect(rowOf(report, 'app').level).toBe(LEVEL_REQUIRED);
-    expect(rowOf(report, 'app').line).toBe('应用本体已经起来了，界面和数据都连得上');
+    expect(rowOf(report, 'app').line).toBe('应用本体这次没查：没拿到界面连通的检查口子');
     expect(rowOf(report, 'data-dir').level).toBe(LEVEL_REQUIRED);
     expect(rowOf(report, 'marvis').level).toBe(LEVEL_SUGGESTED);
     expect(rowOf(report, 'claude').level).toBe(LEVEL_SUGGESTED);
@@ -779,7 +779,7 @@ describe('Marvis 本体没有版本命令', () => {
     const version = itemOf(row, 'version');
     expect(version.status).toBe(STATUS_OK);
     expect(version.version).toBe('1.60.3500.48');
-    expect(row.status).toBe(STATUS_UNKNOWN);
+    expect(row.status).toBe(STATUS_OK);
     // 没有命令行版本参数，就不该去跑 marvis 命令
     expect(harness.calls.some((call) => call.argv[0] === 'marvis')).toBe(false);
 
