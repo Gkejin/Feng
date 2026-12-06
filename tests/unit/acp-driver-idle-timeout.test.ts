@@ -85,6 +85,8 @@ function harness(idleTimeoutMs: number) {
     sent,
     of: (type: string) => emitted.filter((event) => event.type === type),
     emit: (event: string, payload: Record<string, unknown>) => ctx.emit(event, payload),
+    /** 成员请求批准：登记一张权限卡后什么都不输出。 */
+    requestPermission: (toolCallId: string) => hRequestPermission(stdout!, toolCallId),
     writeFromMember: (frame: Record<string, unknown>) => {
       stdout?.write(JSON.stringify(frame) + '\n');
     },
@@ -103,6 +105,37 @@ function command(op: string): Record<string, unknown> {
     ...(op === 'start' ? { cwd: process.cwd() } : {}),
     ...(op === 'prompt' ? { text: '你好' } : {}),
   };
+}
+
+let permissionSeq = 0;
+
+/** 审批事件里的卡片字段：测试只读 approvalId，其余不关心。 */
+function asCard(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+}
+
+/** 只把字符串当编号：对象走 String 会变成 [object Object]，测试会误判。 */
+function asText(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+/** 假成员发一条 session/request_permission，请求编号用来核驱动有没有把批准结果写回。 */
+function hRequestPermission(out: PassThrough, toolCallId: string) {
+  const requestId = 900 + permissionSeq++;
+  // 驱动把成员上送的 toolCallId 原样塞进审批卡编号，测试据此确认卡确实挂上了。
+  const cardId = 'acp-s-idle-' + toolCallId + '-1';
+  out.write(
+    JSON.stringify({
+      jsonrpc: '2.0',
+      id: requestId,
+      method: 'session/request_permission',
+      params: {
+        toolCall: { toolCallId, kind: 'edit', title: '修改文件' },
+        options: [{ optionId: 'allow-once', kind: 'allow_once', name: '批准一次' }],
+      },
+    }) + '\n',
+  );
+  return { requestId, cardId };
 }
 
 /** 推进假时钟并冲掉异步链，让 driver 的 await / then 走完。 */
@@ -174,6 +207,71 @@ describe('ACP 成员静默超时', () => {
     expect(h.of('member/attention').some((event) => event.payload['reason'] === 'completed')).toBe(
       true,
     );
+    await h.driver.dispose();
+  });
+
+  it('等人批准时停表：过了两倍时长这一轮不失败、没发取消、卡还在；批完再静默走过时长才失败', async () => {
+    const h = harness(1000);
+    h.emit('acp/command', command('start'));
+    await advance(0);
+    h.emit('acp/command', command('prompt'));
+    await advance(0);
+    expect(h.promptRequestId()).toBeDefined();
+
+    const { requestId, cardId } = h.requestPermission('wait-approval');
+    await advance(0);
+    const cards = h
+      .of('approvals/command')
+      .filter((event) => event.payload['op'] === 'enqueue')
+      .map((event) => asText(asCard(event.payload['card'])['approvalId']));
+    expect(cards).toContain(cardId);
+    // 人还没点批准时，驱动不能提前答成员：这是「确实挂在审批队列里」的可见结果。
+    expect(h.sent.some((item) => item.id === requestId)).toBe(false);
+
+    // 等批准期间没有任何输出，走过两倍时长：卡没结清，计时停着，这一轮不能失败。
+    await advance(2000);
+    expect(
+      h
+        .of('member/attention')
+        .filter(
+          (event) =>
+            event.payload['reason'] === 'aborted' &&
+            String(event.payload['title']).includes('30 分钟没有输出'),
+        ),
+    ).toHaveLength(0);
+    expect(h.sent.some((item) => item.method === 'session/cancel')).toBe(false);
+
+    // 人批了：卡从待批队列结清，驱动把批准结果答复给成员，成员接着回话，这一轮从头重新计时。
+    const repliesBefore = h.sent.filter((item) => item.id === requestId).length;
+    h.emit('approvals/decision', {
+      type: 'approvals/decision',
+      pluginId: 'approvals',
+      approvalId: cardId,
+      memberId: 'm',
+      sessionId: 's-idle',
+      allowed: true,
+    });
+    await advance(0);
+    const repliesAfter = h.sent.filter((item) => item.id === requestId).length;
+    expect(repliesAfter).toBe(repliesBefore + 1);
+    expect(
+      h
+        .of('approvals/command')
+        .filter((event) => event.payload['op'] === 'withdraw')
+        .map((event) => asText(event.payload['approvalId'])),
+    ).not.toContain(cardId);
+
+    // 批完又静默 1000ms：计时从批准那一刻重新数满，这一轮按没输出失败收尾。
+    await advance(1000);
+    const fails = h
+      .of('member/attention')
+      .filter(
+        (event) =>
+          event.payload['reason'] === 'aborted' &&
+          String(event.payload['title']).includes('30 分钟没有输出'),
+      );
+    expect(fails.length).toBeGreaterThan(0);
+    expect(h.sent.filter((item) => item.method === 'session/cancel').length).toBe(1);
     await h.driver.dispose();
   });
 });

@@ -1003,6 +1003,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
     });
     attention(session, 'waiting_approval', '成员等你批准', card.why, false);
     return new Promise((resolve) => {
+      session.onIdlePause?.(true);
       session.permissions.set(approvalId, {
         resolve,
         toolCallId,
@@ -1071,6 +1072,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
     });
     attention(session, 'waiting_answer', '成员等你回答', card.why, false);
     return new Promise((resolve) => {
+      session.onIdlePause?.(true);
       session.permissions.set(approvalId, {
         resolve,
         toolCallId,
@@ -1143,6 +1145,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
         continue;
       }
       session.permissions.delete(approvalId);
+      if (session.permissions.size === 0) session.onIdlePause?.(false);
       if (pauseState.all || pauseState.members.has(session.memberId)) {
         pending.resolve(pending.cancelled);
         emit(APPROVAL_COMMAND_EVENT, {
@@ -1181,6 +1184,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
   function settlePermissions(session, reason, outcome = 'withdrawn') {
     for (const [approvalId, pending] of [...session.permissions]) {
       session.permissions.delete(approvalId);
+      if (session.permissions.size === 0) session.onIdlePause?.(false);
       pending.resolve(pending.cancelled);
       emit(APPROVAL_COMMAND_EVENT, {
         type: APPROVAL_COMMAND_EVENT,
@@ -2035,13 +2039,24 @@ export function createAcpDriver(ctx, resources, options = {}) {
     const idleGuard = new Promise((resolve) => {
       fireIdle = resolve;
     });
+    // 等人批准时成员本来就不会有输出：挂卡期间停表，全部结清后从头再数 30 分钟。
+    let idlePaused = false;
     const resetIdle = () => {
       clearTimeout(idleTimer);
+      if (idlePaused || session.permissions.size > 0 || session.closed) {
+        idleTimer = undefined;
+        return;
+      }
       idleTimer = setTimeout(() => {
         // 先发取消让成员停下，再把这一轮按「没输出」失败收尾。
         session.rpc.notify('session/cancel', { sessionId: session.acpSessionId });
         fireIdle({ stopReason: 'idle_timeout' });
       }, idleTimeoutMs);
+    };
+    /** 登记审批卡：立刻停表；最后一张卡结清：重新计满 30 分钟。 */
+    session.onIdlePause = (paused) => {
+      idlePaused = paused;
+      resetIdle();
     };
     session.onActivity = resetIdle;
     let result;
@@ -2058,6 +2073,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
     } finally {
       clearTimeout(idleTimer);
       session.onActivity = undefined;
+      session.onIdlePause = undefined;
       settlePermissions(session, '这一轮已经结束，成员不再等这张卡');
     }
     finishTurn(session, asRecord(result)['stopReason']);
