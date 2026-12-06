@@ -168,6 +168,19 @@ describe('坏值回退与快照', () => {
     expect(settings.get('notify.sound')).toBe(false);
   });
 
+  it('快照恢复把写不进去的键和原因回报给调用方', () => {
+    const { settings } = makeService();
+    const result = settings.restoreFromSnapshot(
+      JSON.stringify({ theme: '暖灰', 'reading.fontSize': 150 }),
+    );
+    expect(result.applied).toContain('reading.fontSize');
+    expect(settings.get('reading.fontSize')).toBe(150);
+    expect(settings.get('theme')).toBe('system');
+    expect(result.skipped).toHaveLength(1);
+    expect(result.skipped[0]).toMatchObject({ key: 'theme', code: 'invalid-setting' });
+    expect(result.skipped[0]?.message).toBeTruthy();
+  });
+
   it('坏值回退前先把原坏值存进快照，证据不丢', () => {
     const { store, settings } = makeService();
     settings.set('theme', 'dark');

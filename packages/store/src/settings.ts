@@ -20,6 +20,17 @@ export interface SetManyResult {
   readonly rejected: readonly SettingResult[];
 }
 
+export interface SkippedSetting {
+  readonly key: string;
+  readonly code?: string;
+  readonly message?: string;
+}
+
+export interface RestoreResult {
+  readonly applied: readonly string[];
+  readonly skipped: readonly SkippedSetting[];
+}
+
 export interface StartupReport {
   readonly message: string;
   readonly items: readonly SettingProblem[];
@@ -33,7 +44,7 @@ export interface SettingsService {
   setMany(values: Readonly<Record<string, unknown>>): SetManyResult;
   clearSession(): void;
   snapshotBestValid(): string;
-  restoreFromSnapshot(payload: string): void;
+  restoreFromSnapshot(payload: string): RestoreResult;
   reset(key: string): SettingResult;
   resetGroup(group: string): readonly string[];
   resetAll(): void;
@@ -269,12 +280,23 @@ export function createSettingsService(
         throw new Error('快照内容不是设置对象');
       }
       const record = parsed as Record<string, unknown>;
+      const applied: string[] = [];
+      const skipped: SkippedSetting[] = [];
       store.db.exec('BEGIN IMMEDIATE');
       try {
         for (const definition of SETTING_DEFINITIONS) {
           const value = record[definition.key];
           if (value !== undefined) {
-            set(definition.key, value);
+            const result = set(definition.key, value);
+            if (result.applied) {
+              applied.push(definition.key);
+            } else {
+              skipped.push({
+                key: definition.key,
+                ...(result.code !== undefined ? { code: result.code } : {}),
+                ...(result.message !== undefined ? { message: result.message } : {}),
+              });
+            }
           }
         }
         store.db.exec('COMMIT');
@@ -282,6 +304,7 @@ export function createSettingsService(
         store.db.exec('ROLLBACK');
         throw error;
       }
+      return { applied, skipped };
     },
     reset(key) {
       session.delete(key);
