@@ -149,6 +149,8 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
+| `resolveConnectorEnv(env)` | 函数 | 起连接器用的环境：风拉起连接器时带着 FENG_DATA_DIR，照它；没带就问浏览器实际加载的扩展在哪，认出已装风的数据文件夹就补成 FENG_DATA_DIR 用；都认不出来原样交回去，让 config.mjs 照老规矩回落（开发时的 运行数据、否则 Documents\\Gemini）。 |
+| `fallbackNotice(stateDir)` | 函数 | 没认出已装风的数据文件夹时说一句：这次配对写到了哪儿、怎么改。 |
 | `main()` | 函数 |  |
 
 ### `connector/mcp.mjs`
