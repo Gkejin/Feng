@@ -1,8 +1,21 @@
 import type { Server } from 'node:http';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { prepareForBaseShutdown, waitForBaseShutdownIdle } from './http';
 import { createShutdownHandler, SHUTDOWN_SETTLE_TIMEOUT_MS } from './shutdown';
 
+vi.mock('./http', () => ({
+  prepareForBaseShutdown: vi.fn(() => 0),
+  waitForBaseShutdownIdle: vi.fn((): Promise<boolean> => Promise.resolve(true)),
+}));
+
 describe('优雅关闭', () => {
+  beforeEach(() => {
+    vi.mocked(prepareForBaseShutdown).mockReset();
+    vi.mocked(prepareForBaseShutdown).mockReturnValue(0);
+    vi.mocked(waitForBaseShutdownIdle).mockReset();
+    vi.mocked(waitForBaseShutdownIdle).mockResolvedValue(true);
+  });
+
   it('先关服务再退出', async () => {
     const calls: string[] = [];
     const close = vi.fn((callback: (error?: Error) => void) => {
@@ -124,6 +137,59 @@ describe('优雅关闭', () => {
 
     expect(calls).toEqual(['prepare', 'close', 'exit']);
     expect(waitForIdle).not.toHaveBeenCalled();
+    expect(exit).toHaveBeenCalledWith(0);
+  });
+
+  it('不传 waitForIdle 时按超时毫秒和会话数去等会话', async () => {
+    vi.mocked(prepareForBaseShutdown).mockReturnValue(3);
+    vi.mocked(waitForBaseShutdownIdle).mockResolvedValue(true);
+    const close = vi.fn((callback: (error?: Error) => void) => callback());
+    const server = { close } as unknown as Server;
+    const exit = vi.fn();
+
+    await createShutdownHandler(server, exit)();
+
+    expect(waitForBaseShutdownIdle).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(waitForBaseShutdownIdle).mock.calls[0]).toEqual([
+      SHUTDOWN_SETTLE_TIMEOUT_MS,
+      3,
+    ]);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledWith(0);
+  });
+
+  it('beforeClose 抛错时照样关服务并退出', async () => {
+    const calls: string[] = [];
+    const beforeClose = vi.fn(() => {
+      calls.push('dispose');
+      throw new Error('收尾失败');
+    });
+    const close = vi.fn((callback: (error?: Error) => void) => {
+      calls.push('close');
+      callback();
+    });
+    const server = { close } as unknown as Server;
+    const exit = vi.fn(() => calls.push('exit'));
+
+    await createShutdownHandler(server, exit, beforeClose)();
+
+    expect(calls).toEqual(['dispose', 'close', 'exit']);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledWith(0);
+  });
+
+  it('server.close 回调带错误时仍然退出一次', async () => {
+    const close = vi.fn((callback: (error?: Error) => void) => {
+      callback(new Error('端口没关干净'));
+    });
+    const server = { close } as unknown as Server;
+    const exit = vi.fn();
+
+    await createShutdownHandler(server, exit)();
+
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledTimes(1);
     expect(exit).toHaveBeenCalledWith(0);
   });
 });

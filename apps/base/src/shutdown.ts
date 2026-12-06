@@ -1,5 +1,6 @@
 import type { Server } from 'node:http';
 import { prepareForBaseShutdown, waitForBaseShutdownIdle } from './http';
+import { log } from './log';
 
 /** 关停前先让派活插件收手，再给在跑的轮次最多一分钟落盘。 */
 export const SHUTDOWN_SETTLE_TIMEOUT_MS = 60_000;
@@ -13,6 +14,14 @@ export interface ShutdownOptions {
   readonly timeoutMs?: number;
 }
 
+/**
+ * 默认的等会话：对外是 (会话数, 超时毫秒)，http 里的 waitForBaseShutdownIdle 却是 (超时毫秒, 会话数)。
+ * 直接把后者传下去会把会话数当成毫秒、超时当成会话数，一秒都不等就返回，所以在这里把顺序换过来。
+ */
+function waitForSettle(remaining: number, timeoutMs: number): Promise<boolean> {
+  return waitForBaseShutdownIdle(timeoutMs, remaining);
+}
+
 export function createShutdownHandler(
   server: Server,
   exit: (code: number) => void,
@@ -20,17 +29,45 @@ export function createShutdownHandler(
   options: ShutdownOptions = {},
 ): () => Promise<void> {
   const prepare = options.prepare ?? prepareForBaseShutdown;
-  const waitForIdle = options.waitForIdle ?? waitForBaseShutdownIdle;
+  const waitForIdle = options.waitForIdle ?? waitForSettle;
   const timeoutMs = options.timeoutMs ?? SHUTDOWN_SETTLE_TIMEOUT_MS;
   return async () => {
-    const remaining = await prepare();
-    if (remaining > 0) {
-      await waitForIdle(remaining, timeoutMs);
+    let exited = false;
+    const exitOnce = (code: number): void => {
+      if (exited) {
+        return;
+      }
+      exited = true;
+      exit(code);
+    };
+    try {
+      const remaining = await prepare();
+      if (remaining > 0) {
+        await waitForIdle(remaining, timeoutMs);
+      }
+    } catch (error: unknown) {
+      // 准备或等会话这一步出错也往下走：往后关服和退出不能被它挡住。
+      log.error('base:shutdown', error);
     }
-    await beforeClose();
-    await new Promise<void>((resolve, reject) => {
-      server.close((error) => (error ? reject(error) : resolve()));
+    try {
+      await beforeClose();
+    } catch (error: unknown) {
+      // 收尾里某一步失败只丢它自己，服务照关、进程照退。
+      log.error('base:shutdown', error);
+    }
+    await new Promise<void>((resolve) => {
+      try {
+        server.close((error) => {
+          if (error) {
+            log.error('base:shutdown', error);
+          }
+          resolve();
+        });
+      } catch (error: unknown) {
+        log.error('base:shutdown', error);
+        resolve();
+      }
     });
-    exit(0);
+    exitOnce(0);
   };
 }
