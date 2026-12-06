@@ -388,15 +388,18 @@ async function checkLogin(target, dependencies, installed) {
   }
   const argvText = target.loginArgv.join(' ');
   const result = await runCommand(dependencies.executor, target.loginArgv, VERSION_TIMEOUT_MS);
+  // 未登录时登录查询命令常常直接以非 0 退出（真机例子：codex login status 未登录打
+  // 「Not logged in」并以非 0 退出），先看退出码就会把「没登录」说成「查不了」。
+  // 所以先认已知的未登录文案，再按退出码分类。
+  const text = `${result.stdout}\n${result.stderr}`;
+  if (/not logged in|not signed in|not authenticated|no account/i.test(text)) {
+    return makeItem('login', STATUS_PROBLEM, '还没登录', { fix: target.loginFix });
+  }
   const failure = failureOf(result);
   if (failure !== null) {
     return makeItem('login', STATUS_UNKNOWN, `${argvText} 没跑通（${failure}）`, {
       timedOut: result.timedOut === true,
     });
-  }
-  const text = `${result.stdout}\n${result.stderr}`;
-  if (/not logged in|not signed in|no account/i.test(text)) {
-    return makeItem('login', STATUS_PROBLEM, '还没登录', { fix: target.loginFix });
   }
   if (/logged in|signed in/i.test(text)) {
     const line = firstLine(result.stdout);
@@ -554,12 +557,50 @@ function checkButlerModel() {
   return { ...row, line: '管家用的模型现在还查不了，不影响派活' };
 }
 
-/** 体检能跑起来，说明应用本体和后台已经连上：规格把这一行列为必需的第一行。 */
-function checkApp() {
-  const check = makeItem('installed', STATUS_OK, '体检由应用后台跑完，界面和数据都连得上');
+/**
+ * 应用本体那一行：界面连没连上要实测，不能恒报正常。
+ * 探针由调用方注入（向界面发一次快照请求，或者看当前 WebSocket 连接状态）；
+ * 连不上记「有问题」并写原因，探针本身不给出结论记「查不了」，没注入探针也如实写「这次没查」。
+ */
+async function checkApp(dependencies) {
+  const probe = typeof dependencies?.probeApp === 'function' ? dependencies.probeApp : null;
+  if (probe === null) {
+    const check = makeItem(
+      'installed',
+      STATUS_UNKNOWN,
+      '体检没拿到界面连通的检查口子（快照请求或连接状态），界面和数据连没连上没查到',
+    );
+    return {
+      ...buildRow('app', '应用本体', [check]),
+      line: '应用本体这次没查：没拿到界面连通的检查口子',
+    };
+  }
+  let result;
+  try {
+    result = await probe();
+  } catch (error) {
+    result = {
+      ok: false,
+      detail: error instanceof Error ? error.message : String(error),
+    };
+  }
+  const ok = result?.ok === true;
+  const unavailable = result?.unavailable === true;
+  const summary = String(result?.summary ?? result?.detail ?? '界面和数据连不上');
+  const check = ok
+    ? makeItem('installed', STATUS_OK, '快照请求通了，界面和数据都连得上')
+    : unavailable
+      ? makeItem('installed', STATUS_UNKNOWN, summary)
+      : makeItem('installed', STATUS_PROBLEM, summary, {
+          fix: '重开风；还连不上就看体检的原始输出',
+        });
   return {
     ...buildRow('app', '应用本体', [check]),
-    line: '应用本体已经起来了，界面和数据都连得上',
+    line: ok
+      ? '应用本体已经起来了，界面和数据都连得上'
+      : unavailable
+        ? `应用本体这次没查：${summary}`
+        : `应用本体连不上：${summary}`,
   };
 }
 
@@ -608,7 +649,14 @@ async function checkMember(member, target, dependencies) {
   const version = await checkVersion(target, dependencies, installed);
   const login = await checkLogin(target, dependencies, installed);
   const quota = makeItem('quota', STATUS_UNKNOWN, target.quotaDetail);
-  const counted = target.builtin === true ? [installed] : [installed, version, login];
+  // 登录查不了（Qoder、CodeBuddy 这类官方没有命令行查法，或者查询命令没跑通）不参与定成员行的状态：
+  // 装了、版本正常就是能干活，不该因为查不到登录态把这一行拖成「查不了」。
+  const counted =
+    target.builtin === true
+      ? [installed]
+      : login.status === STATUS_UNKNOWN
+        ? [installed, version]
+        : [installed, version, login];
   const row = buildRow(member.id, member.label, [installed, version, login, quota], counted);
   if (member.id !== 'antigravity') {
     return { ...row, line: memberLine(member.id, target, member.label, installed, version, login) };
@@ -653,7 +701,7 @@ export async function runHealthCheck(dependencies) {
     rows.push(row);
     onRow(row, rows.length, total);
   };
-  addRow(checkApp());
+  addRow(await checkApp(dependencies));
   addRow(await checkDataDir(dependencies));
   for (const plan of plans) {
     addRow(await checkMember(plan, HEALTH_TARGETS[plan.id], dependencies));
