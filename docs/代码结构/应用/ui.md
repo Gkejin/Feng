@@ -23,47 +23,11 @@
 | `BridgeHost` | 接口 |  |
 | `createPluginBridge(options)` | 函数 | 宿主侧桥：只收来自本插件 iframe 的消息，方法白名单、体量、超时与并发都在这里挡。 |
 
-### `src/components/attachment-state.ts`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `useAttachmentState()` | 函数 |  |
-
-### `src/components/attachment.aui.tsx`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `UserMessageAttachments()` | 函数 |  |
-| `ComposerAttachments()` | 函数 |  |
-| `ComposerAddAttachment()` | 函数 |  |
-
-### `src/components/collapsible-root.tsx`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `CollapsibleRoot` | 常量 |  |
-| `CollapsibleTrigger({…})` | 函数 |  |
-| `CollapsibleContent({…})` | 函数 |  |
-
 ### `src/components/DialogCloseX.tsx`
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `DialogCloseX()` | 函数 | 弹窗右上角的 ×：几张独立弹窗（资料库、定时任务、撤回中心）统一这样关，Esc 也能关（挑刺 2026-12-01 第 18 条）。名字就叫「关闭」，读屏和测试按名字都找得到。 |
-
-### `src/components/file.tsx`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `FileDataKind` | 类型 |  |
-| `FileRootProps` | 类型 |  |
-| `FilePlayerProps` | 接口 |  |
-
-### `src/components/follow-up-suggestions.aui.tsx`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `ThreadFollowupSuggestions()` | 函数 |  |
 
 ### `src/components/health/HealthCard.tsx`
 
@@ -107,23 +71,6 @@
 | `askButlerText(state)` | 函数 | 「问风怎么处理」填进输入框的话：没跑成说原因，有要处理的逐行列出来，不直接发。 |
 | `useHealthCard()` | 函数 | 顶栏浮层和管家对话里的体检卡共用：同一份状态、同一个重查和「问风怎么处理」。 |
 
-### `src/components/href.ts`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `safeHref(url)` | 函数 | `url` when a browser following it runs no script: an `http:`, `https:`, or `mailto:` URL, or one relative to the page. Anything else, including a string that is not a URL at all, is `undefined`. |
-| `hostOf(url)` | 函数 | The host `url` points at, without a leading `www.`, or `undefined`. |
-| `canPreload(url, origins)` | 函数 | Whether `url` may be fetched without a user action: a URL relative to the page, a `data:` image, audio or video, a `blob:` URL, or an `http:` or `https:` URL whose origin is listed in `origins`. |
-| `safeBackgroundImage(value, origins)` | 函数 | `value` when every `url(...)` in this CSS `background-image` value passes `canPreload`, otherwise `undefined`. Escapes, `image-set()`, `var()`, `env()`, `attr()` and `src()` are refused, since they can name a URL without a plain `url(...)`. |
-
-### `src/components/image.tsx`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `ImageRootProps` | 类型 |  |
-| `ImageSourceProps` | 类型 |  |
-| `ImageActionsProps` | 类型 |  |
-
 ### `src/components/inbox/ActivityInbox.tsx`
 
 | 导出 | 种类 | 说明 |
@@ -144,21 +91,6 @@
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `*` | 转出 | 从 ../../host/kit/activity-store |
-
-### `src/components/markdown-text.tsx`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `MarkdownText` | 常量 |  |
-
-### `src/components/media-player.tsx`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `AudioPlayerProps` | 接口 |  |
-| `VideoPlayerProps` | 接口 |  |
-| `AudioPlayer({…})` | 函数 |  |
-| `VideoPlayer({…})` | 函数 |  |
 
 ### `src/components/plugin-page/PluginPage.tsx`
 
@@ -246,19 +178,6 @@
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `init()` | 函数 | 由 UI 入口调用；模块导入时只加载代码，不摸浏览器宿主。 |
-
-### `src/components/reasoning.aui.tsx`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `ReasoningRootProps` | 转出 | 从 ./reasoning |
-
-### `src/components/reasoning.tsx`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `ANIMATION_DURATION` | 常量 |  |
-| `ReasoningRootProps` | 类型 |  |
 
 ### `src/components/recovery/recovery-state.ts`
 
@@ -619,31 +538,6 @@
 | `UsageCard({…})` | 函数 |  |
 | `UsageStatus()` | 函数 | 顶栏状态段里的「用量」按钮：浮层给当前对话全部成员的占用，成员没报的写明。 |
 
-### `src/components/surfaces.tsx`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `paper` | 常量 |  |
-| `floating` | 常量 |  |
-| `field` | 常量 |  |
-| `fieldInteractive` | 常量 |  |
-| `pressable` | 常量 |  |
-| `ghostButton` | 常量 |  |
-| `inkButton` | 常量 |  |
-| `iconSwap` | 常量 |  |
-| `iconSwapIn` | 常量 |  |
-| `iconSwapOut` | 常量 |  |
-| `labelSwap` | 常量 |  |
-| `labelSwapIn` | 常量 |  |
-| `labelSwapOut` | 常量 |  |
-| `collapsePanel` | 常量 |  |
-| `live` | 常量 |  |
-| `mono` | 常量 |  |
-| `ShimmerLabel({…})` | 函数 |  |
-| `codeScroll` | 常量 | Scroll region for content that keeps its own whitespace. `whitespace-pre` in a bounded box clips a long line with no way to reach it, so the rows scroll instead. |
-| `codeSurface` | 常量 |  |
-| `SwapLabel({…})` | 函数 |  |
-
 ### `src/components/title-bar-colors.ts`
 
 顶栏右侧的三个窗口按钮由 Windows 画；主题一换，把顶栏的底色和字色报给主进程，按钮跟着换。
@@ -652,39 +546,6 @@
 | --- | --- | --- |
 | `reportTitleBarColors(titlebar)` | 函数 |  |
 | `watchTitleBarColors(titlebar)` | 函数 | 根元素的属性（主题、深浅色）或 <head> 里的样式表一变就重报；返回停止监听的函数。 |
-
-### `src/components/tool-fallback.aui.tsx`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `ToolFallbackRootProps` | 类型 |  |
-
-### `src/components/tool-group.aui.tsx`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `ToolGroupRootProps` | 类型 |  |
-
-### `src/components/tooltip-icon-button.tsx`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `TooltipIconButtonProps` | 类型 |  |
-| `TooltipIconButton` | 常量 |  |
-
-### `src/components/ui/avatar.tsx`
-
-### `src/components/ui/button.tsx`
-
-### `src/components/ui/dialog.tsx`
-
-### `src/components/ui/input.tsx`
-
-### `src/components/ui/skeleton.tsx`
-
-### `src/components/ui/textarea.tsx`
-
-### `src/components/ui/tooltip.tsx`
 
 ### `src/components/update/SelfReleaseRow.tsx`
 
@@ -715,25 +576,6 @@
 | `buildTime(iso)` | 函数 | 打包时间给人看：11-29 19:40；读不出来给空串。 |
 | `megabytes(bytes)` | 函数 |  |
 | `openUpdateSettings()` | 函数 | 打开设置页，定位到「关于与更新」里的「更新」那一行。 |
-
-### `src/components/useIsomorphicLayoutEffect.ts`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `useIsomorphicLayoutEffect` | 常量 |  |
-
-### `src/hooks/use-attachment-src.ts`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `useAttachmentSrc()` | 函数 |  |
-
-### `src/hooks/use-copy-to-clipboard.ts`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `UseCopyToClipboardOptions` | 类型 |  |
-| `useCopyToClipboard({…})` | 函数 |  |
 
 ### `src/host/contracts/activity.ts`
 

@@ -21,21 +21,7 @@ export default tseslint.config(
       // 「Magpie 智能体」插件按本机路径现写的文件，不进仓库（.gitignore 也忽略了）。
       'apps/风/Magpie插件/**',
       'pnpm-lock.yaml',
-      // shadcn / assistant-ui registry 生成的组件，原样保留供后续替换（thread、tool-fallback 已删语音分支），不套本项目 lint 规则。
-      'apps/ui/src/components/ui/*.tsx',
-      'apps/ui/src/components/*.aui.tsx',
-      'apps/ui/src/components/attachment-state.ts',
-      'apps/ui/src/components/collapsible-root.tsx',
-      'apps/ui/src/components/file.tsx',
-      'apps/ui/src/components/href.ts',
-      'apps/ui/src/components/image.tsx',
-      'apps/ui/src/components/markdown-text.tsx',
-      'apps/ui/src/components/media-player.tsx',
-      'apps/ui/src/components/reasoning.tsx',
-      'apps/ui/src/components/surfaces.tsx',
-      'apps/ui/src/components/tooltip-icon-button.tsx',
-      'apps/ui/src/components/useIsomorphicLayoutEffect.ts',
-      'apps/ui/src/hooks/*.ts',
+      // shadcn 生成的工具函数，原样保留，不套本项目 lint 规则。
       'apps/ui/src/lib/utils.ts',
     ],
   },
