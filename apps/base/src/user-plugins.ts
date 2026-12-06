@@ -25,6 +25,50 @@ export interface UserPluginEntry {
   readonly problem: string | null;
 }
 
+/** parsePluginManifest 只回 null；这里补一句人能看懂的原因，先说缺了哪个字段。 */
+function manifestIssue(raw: unknown): string {
+  if (raw === undefined) return '缺字段 fengApp';
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return '字段 fengApp 写得不对';
+  }
+  const record = raw as Record<string, unknown>;
+  const nonBlank = (value: unknown): boolean => typeof value === 'string' && value.trim() !== '';
+  const stringArray = (value: unknown): boolean =>
+    Array.isArray(value) && value.every((item) => typeof item === 'string');
+  const checks: readonly (readonly [string, boolean])[] = [
+    ['id', nonBlank(record['id'])],
+    ['title', nonBlank(record['title'])],
+    [
+      'server',
+      record['server'] === undefined || record['server'] === '' || nonBlank(record['server']),
+    ],
+    [
+      'client',
+      record['client'] === undefined || record['client'] === '' || nonBlank(record['client']),
+    ],
+    ['summary', record['summary'] === undefined || typeof record['summary'] === 'string'],
+    ['provides', stringArray(record['provides'])],
+    ['requires', stringArray(record['requires'])],
+    ['optional', record['optional'] === undefined || stringArray(record['optional'])],
+    ['slots', stringArray(record['slots'])],
+    ['permissions', stringArray(record['permissions'])],
+    [
+      'dispatchCommands',
+      record['dispatchCommands'] === undefined || stringArray(record['dispatchCommands']),
+    ],
+    [
+      'readonlyPaths',
+      record['readonlyPaths'] === undefined || stringArray(record['readonlyPaths']),
+    ],
+    ['panels', record['panels'] === undefined || Array.isArray(record['panels'])],
+  ];
+  const bad = checks.find(([, ok]) => !ok);
+  if (bad === undefined) return '字段 panels 写得不对';
+  const [name] = bad;
+  const value = record[name];
+  return value === undefined || value === '' ? `缺字段 ${name}` : `字段 ${name} 写得不对`;
+}
+
 export async function scanUserPlugins(
   root: string,
   builtinIds: ReadonlySet<string>,
@@ -43,16 +87,34 @@ export async function scanUserPlugins(
     const dir = join(root, folder);
     let manifest: PluginManifest | null = null;
     let problem: string | null = null;
+    let text = '';
     try {
-      const parsed = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8')) as unknown;
-      const raw =
-        typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-          ? (parsed as Record<string, unknown>)['fengApp']
-          : undefined;
-      manifest = parsePluginManifest(raw);
-      if (manifest === null) problem = 'package.json 里的 fengApp 清单写得不对';
-    } catch {
-      problem = '没有 package.json，或者读不了';
+      text = await readFile(join(dir, 'package.json'), 'utf8');
+    } catch (error) {
+      const missing =
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        (error as { code?: unknown }).code === 'ENOENT';
+      problem = missing
+        ? '没有 package.json'
+        : `读不了 package.json：${error instanceof Error ? error.message : String(error)}`;
+    }
+    if (problem === null) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text) as unknown;
+      } catch (error) {
+        problem = `package.json 不是合法 JSON：${error instanceof Error ? error.message : String(error)}`;
+      }
+      if (problem === null) {
+        const raw =
+          typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+            ? (parsed as Record<string, unknown>)['fengApp']
+            : undefined;
+        manifest = parsePluginManifest(raw);
+        if (manifest === null) problem = manifestIssue(raw);
+      }
     }
     if (manifest !== null && manifest.id !== folder) {
       problem = `文件夹名要和清单里的编号一样：清单写的是「${manifest.id}」`;
@@ -66,6 +128,19 @@ export async function scanUserPlugins(
       manifest: problem === null ? manifest : null,
       problem,
     });
+  }
+  const seenTitles = new Set<string>();
+  for (const [index, entry] of entries.entries()) {
+    if (entry.manifest === null) continue;
+    if (seenTitles.has(entry.title)) {
+      entries[index] = {
+        ...entry,
+        manifest: null,
+        problem: `标题「${entry.title}」和另一个插件重了，换一个`,
+      };
+    } else {
+      seenTitles.add(entry.title);
+    }
   }
   return entries;
 }
@@ -286,7 +361,15 @@ export function createUserPluginManager(deps: UserPluginManagerDeps): UserPlugin
       return;
     }
     void queue(async () => {
-      await deps.loader.reload(manifests(), change.pluginId);
+      const reloaded = await deps.loader.reload(manifests(), change.pluginId);
+      if (reloaded === null || reloaded === undefined) {
+        failures.set(change.pluginId, '重载失败：改了文件后重新加载没起来，看基座日志');
+        loadedIds.delete(change.pluginId);
+        deps.log(`插件 ${change.pluginId} 重载失败，不再广播已加载`);
+      } else {
+        failures.delete(change.pluginId);
+        loadedIds.add(change.pluginId);
+      }
       deps.onStateChanged();
     });
   }

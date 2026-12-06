@@ -60,7 +60,7 @@ describe('扫数据文件夹里的插件', () => {
     expect(byFolder.get('今日待办')?.problem).toBeNull();
     expect(byFolder.get('起错名')?.problem).toContain('文件夹名要和清单里的编号一样');
     expect(byFolder.get('memory')?.problem).toContain('和内置插件撞了');
-    expect(byFolder.get('清单坏了')?.problem).toContain('清单写得不对');
+    expect(byFolder.get('清单坏了')?.problem).toContain('缺字段 title');
     expect(byFolder.get('空文件夹')?.problem).toContain('没有 package.json');
     for (const folder of ['起错名', 'memory', '清单坏了', '空文件夹']) {
       expect(byFolder.get(folder)?.manifest).toBeNull();
@@ -69,6 +69,39 @@ describe('扫数据文件夹里的插件', () => {
 
   it('文件夹不在就当没有插件', async () => {
     expect(await scanUserPlugins(join(tempRoot(), '没有这个'), new Set())).toEqual([]);
+  });
+
+  it('坏 JSON、没有 package.json、缺字段各说清原因', async () => {
+    const root = tempRoot();
+    mkdirSync(join(root, '坏JSON'));
+    writeFileSync(join(root, '坏JSON', 'package.json'), '{ 这不是 JSON', 'utf8');
+    mkdirSync(join(root, '没清单'));
+    mkdirSync(join(root, '缺字段'));
+    writeFileSync(
+      join(root, '缺字段', 'package.json'),
+      JSON.stringify({ fengApp: { id: '缺字段' } }),
+      'utf8',
+    );
+    const entries = await scanUserPlugins(root, new Set());
+    const byFolder = new Map(entries.map((entry) => [entry.folder, entry]));
+    const badJson = byFolder.get('坏JSON')?.problem ?? '';
+    expect(badJson).toContain('package.json 不是合法 JSON：');
+    expect(badJson.length).toBeGreaterThan('package.json 不是合法 JSON：'.length);
+    expect(byFolder.get('没清单')?.problem).toBe('没有 package.json');
+    expect(byFolder.get('缺字段')?.problem).toBe('缺字段 title');
+  });
+
+  it('两个插件标题重了，后一个不装并说清原因', async () => {
+    const root = tempRoot();
+    plugin(root, 'a', manifest('a', '同名'));
+    plugin(root, 'b', manifest('b', '同名'));
+    const entries = await scanUserPlugins(root, new Set());
+    const byFolder = new Map(entries.map((entry) => [entry.folder, entry]));
+    expect(byFolder.get('a')?.manifest).not.toBeNull();
+    expect(byFolder.get('a')?.problem).toBeNull();
+    expect(byFolder.get('b')?.problem).toContain('标题「同名」和另一个插件重了');
+    expect(byFolder.get('b')?.manifest).toBeNull();
+    expect(wantedUserPluginIds(entries, ['a', 'b'], [])).toEqual(['a']);
   });
 });
 
@@ -121,7 +154,10 @@ interface FakeLoader {
   reload(manifests: readonly PluginManifest[], id: string): Promise<unknown>;
 }
 
-function fakeLoader(broken: ReadonlySet<string> = new Set()): FakeLoader {
+function fakeLoader(
+  broken: ReadonlySet<string> = new Set(),
+  reloadBroken: ReadonlySet<string> = new Set(),
+): FakeLoader {
   const loader: FakeLoader = {
     loaded: [],
     calls: [],
@@ -137,9 +173,13 @@ function fakeLoader(broken: ReadonlySet<string> = new Set()): FakeLoader {
       loader.loaded = loader.loaded.filter((item) => item.manifest.id !== id);
       return Promise.resolve(true);
     },
-    reload(_manifests, id) {
+    reload(manifests, id) {
       loader.calls.push(`重载 ${id}`);
-      return Promise.resolve(null);
+      if (reloadBroken.has(id)) return Promise.resolve(null);
+      const found = manifests.find((item) => item.id === id);
+      loader.loaded = loader.loaded.filter((item) => item.manifest.id !== id);
+      if (found !== undefined) loader.loaded.push({ manifest: found });
+      return Promise.resolve(found === undefined ? null : { manifest: found });
     },
   };
   return loader;
@@ -229,6 +269,43 @@ describe('装卸管理', () => {
         .poll(() => loader.calls.includes('卸 甲'), { timeout: 5_000, interval: 50 })
         .toBe(true);
       expect(manager.isUserPlugin('甲')).toBe(false);
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it('文件改动触发重载失败时，广播失败和原因，不广播已加载', async () => {
+    const root = tempRoot();
+    plugin(root, '甲', manifest('甲'));
+    const loader = fakeLoader(new Set(), new Set(['甲']));
+    const states: { id: string; state: string; reason: string | undefined }[] = [];
+    const manager = createUserPluginManager({
+      root,
+      builtinIds: new Set(),
+      loader,
+      settings: () => ({ approved: ['甲'], disabled: [] }),
+      enabled: true,
+      onStateChanged: () => {
+        const view = manager.views().find((item) => item.id === '甲');
+        if (view !== undefined)
+          states.push({ id: view.id, state: view.state, reason: view.reason });
+      },
+      onClientChanged: () => undefined,
+      log: () => undefined,
+      settleMs: 20,
+    });
+    try {
+      await manager.start();
+      expect(states.at(-1)?.state).toBe('loaded');
+      writeFileSync(join(root, '甲', 'server', 'extra.mjs'), 'export const x = 1;\n', 'utf8');
+      await expect
+        .poll(() => loader.calls.includes('重载 甲'), { timeout: 5_000, interval: 50 })
+        .toBe(true);
+      await expect
+        .poll(() => states.at(-1)?.state, { timeout: 5_000, interval: 50 })
+        .toBe('failed');
+      expect(states.at(-1)?.reason).toContain('重载失败');
+      expect(manager.views().find((view) => view.id === '甲')?.state).toBe('failed');
     } finally {
       await manager.close();
     }
