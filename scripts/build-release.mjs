@@ -229,6 +229,28 @@ async function withAgentCoreBuilt(action) {
   }
 }
 
+/**
+ * electron 只在开发和本机运行时往自己的 dist 里写 debug.log；出包时这份目录是整份复制进产品目录的，
+ * build.files 的排除规则管不到这种随依赖带进来的文件。打包完成后把产品目录下所有 debug.log 删掉，别让它们进包。
+ * 单独导出：对一个临时目录跑一遍就能验证删得干净。返回删掉的文件路径，方便调用方记一笔。
+ */
+export function removeDebugLogs(dir) {
+  const removed = [];
+  const walk = (current) => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const full = join(current, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.isFile() && entry.name.toLowerCase() === 'debug.log') {
+        rmSync(full, { force: true });
+        removed.push(full);
+      }
+    }
+  };
+  walk(dir);
+  return removed;
+}
+
 /** 包里不能带本机的私人路径：仓库位置、用户目录。查 asar 外的文本文件和 asar 里的文本文件。 */
 function assertNoPrivatePaths() {
   const needles = [root, homedir()]
@@ -365,6 +387,9 @@ async function main() {
         build({ dir: true, x64: true, config: { directories: { output: join(root, 'dist') } } }),
       );
     });
+    step('打包后清理：删掉 electron 带进来的 debug.log');
+    const removedDebugLogs = removeDebugLogs(unpacked);
+    if (removedDebugLogs.length > 0) console.log(`  删掉 ${removedDebugLogs.length} 个 debug.log`);
     const mainExe = join(unpacked, `${rootManifest.build.productName}.exe`);
 
     step('出包后核对：熔丝、插件文件、预加载');
