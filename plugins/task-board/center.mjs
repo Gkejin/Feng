@@ -87,6 +87,19 @@ const MAX_MERGE_ATTEMPTS = MERGE_RETRY_WAIT_MS.length;
 /** 要本人出面的件：任务类型写「等本人」，老数据按标题前缀认；判据和右栏 center-view.ts 的 needsUser 同一套。 */
 const NEEDS_USER_TYPE = '等本人';
 const NEEDS_USER_PREFIX = /^等本人[：:]\s*/u;
+const NEEDS_USER_TITLE = '等本人：';
+/** 标成等本人的件标题带上前缀；老数据用半角冒号或已经带了的都不重复加。 */
+function withNeedsUserTitle(task) {
+  if (task.taskType !== NEEDS_USER_TYPE) return;
+  const title = str(task.title);
+  task.title = NEEDS_USER_PREFIX.test(title) ? title : NEEDS_USER_TITLE + title;
+}
+/** 自做打勾的 note 要写提交号（7 位以上十六进制）或文件位置（带扩展名或 /）。 */
+function hasCommitOrPath(note) {
+  return (
+    /[0-9a-fA-F]{7,}/u.test(note) || /(?:\/[\w./-]+|\b[\w.-]+\.[A-Za-z0-9]{1,8}\b)/u.test(note)
+  );
+}
 
 import { resolve } from 'node:path';
 import { diffText, safeRelativePath } from '@feng/contracts';
@@ -632,6 +645,7 @@ function publishAs(center, actor, input, now, allowed, proposal) {
   }
   const badField = applyFields(task, record);
   if (badField !== '') return fail(badField);
+  withNeedsUserTitle(task);
   // 标题超长单独报错，别塞进 missingFields 拼成「缺标题太长」；界面和状态机用同一个上限。
   if ([...task.title].length > TITLE_MAX) {
     return fail(`标题最多 ${TITLE_MAX} 个字，多的写进补充说明`);
@@ -722,6 +736,7 @@ export function edit(center, actor, input, now) {
   const next = clone(task);
   const badField = applyFields(next, changes);
   if (badField !== '') return fail(badField);
+  withNeedsUserTitle(next);
   // 只在真改了标题时查长度：老存档里的超长标题不动它就不锁死。
   if ('title' in changes && [...next.title].length > TITLE_MAX) {
     return fail(`标题最多 ${TITLE_MAX} 个字，多的写进补充说明`);
@@ -1559,11 +1574,13 @@ export function accept(center, actor, input, now) {
   // 不然任务中心一直挂着「排队中」，用户看到的和实际做到哪对不上（用户 2026-12-02 要求根治）。
   const selfHeld =
     task.status === STATUS.open || (task.status === STATUS.claimed && task.claim?.bySelf === true);
-  const doneBySelf = selfHeld && str(record.note) !== '';
+  const selfNote = str(record.note);
+  const doneBySelf =
+    selfHeld && (task.container || record.fromDispatch === true || hasCommitOrPath(selfNote));
   if (task.status !== STATUS.submitted && !doneBySelf)
     return fail(
       selfHeld
-        ? '主助手自己做完的，验收时在 note 写明在哪做的（提交号或文件），就能直接通过'
+        ? '自做打勾要在 note 写提交号或文件位置，例：提交 6b6c197 / plugins/x.mjs'
         : `这件是「${STATUS_LABELS[task.status]}」，还没交，不能验收`,
     );
   // 主会话自己打勾也得等依赖满足，不能绕过依赖。

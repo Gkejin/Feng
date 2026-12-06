@@ -169,7 +169,7 @@ function acceptCommand(requestId: string, taskId: string) {
       action: 'accept',
       requestId,
       actor: scheduler,
-      input: { taskId, note: '在测试里打勾' },
+      input: { taskId, note: '提交 abc1234 里打勾' },
     },
   };
 }

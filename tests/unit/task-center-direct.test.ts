@@ -191,7 +191,7 @@ describe('风没开时的任务中心直写', () => {
         action: 'accept',
         requestId: 'r-accept-1',
         actor: scheduler,
-        input: { taskId, note: '在提交 abc 做完的' },
+        input: { taskId, note: '提交 abc1234 做完的' },
       },
     });
     expect(accept.states['task-board/state'].state.center['lastResult']).toMatchObject({

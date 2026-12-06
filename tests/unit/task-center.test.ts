@@ -481,7 +481,9 @@ describe('任务中心：交、验收、退回', () => {
   it('主会话自己做完的待领任务：写明在哪做的就能直接打勾，没写不让过；在做的不能抢着打勾', () => {
     const center = createCenter();
     const mine = published(center);
-    expect(accept(center, scheduler, { taskId: mine }, NOW).error).toContain('写明在哪做的');
+    expect(accept(center, scheduler, { taskId: mine }, NOW).error).toContain(
+      '自做打勾要在 note 写提交号或文件位置',
+    );
     const ok = accept(center, scheduler, { taskId: mine, note: '主会话做完，提交 abc1234' }, NOW);
     expect(ok.error).toBe('');
     expect(viewCenter(center, NOW).tasks.find((task) => task.id === mine)?.status).toBe('accepted');
@@ -545,6 +547,38 @@ describe('任务中心：交、验收、退回', () => {
     expect(center.tasks.get(parent)?.status).toBe('accepted');
   });
 
+  it('自做打勾：note 没提交号没文件位置退回，写清改法；带提交号放行', () => {
+    const center = createCenter();
+    const id = published(center);
+    const bad = accept(center, scheduler, { taskId: id, note: '已经做完了' }, NOW);
+    expect(bad.error).toBe(
+      '自做打勾要在 note 写提交号或文件位置，例：提交 6b6c197 / plugins/x.mjs',
+    );
+    expect(center.tasks.get(id)?.status).toBe('open');
+    expect(accept(center, scheduler, { taskId: id, note: '提交 abc1234' }, NOW).error).toBe('');
+    expect(center.tasks.get(id)?.status).toBe('accepted');
+  });
+
+  it('标成等本人的件：发布和改都自动加前缀，已有前缀不重复', () => {
+    const center = createCenter();
+    const publishedResult = publish(center, scheduler, leaf({ taskType: '等本人' }), NOW);
+    expect(publishedResult.error).toBe('');
+    expect(publishedResult.task?.title).toBe('等本人：改登录页');
+    const id = publishedResult.task!.id;
+    const changed = edit(
+      center,
+      scheduler,
+      { taskId: id, changes: { title: '等本人：改登录页，再补个前缀' }, note: '改标题' },
+      NOW,
+    );
+    expect(changed.error).toBe('');
+    expect(changed.task?.title).toBe('等本人：改登录页，再补个前缀');
+    const already = published(center, { taskType: '等本人', title: '等本人：已有前缀' });
+    expect(center.tasks.get(already)?.title).toBe('等本人：已有前缀');
+    const halfWidth = published(center, { taskType: '等本人', title: '等本人:半角冒号' });
+    expect(center.tasks.get(halfWidth)?.title).toBe('等本人:半角冒号');
+    expect(center.tasks.get(halfWidth)?.taskType).toBe('等本人');
+  });
   it('分组下级都结了：带 note 验收照旧通过', () => {
     const center = createCenter();
     const parent = publish(
@@ -595,7 +629,9 @@ describe('任务中心：交、验收、退回', () => {
     const later = NOW + SELF_LEASE_MS - 10;
     startBySelf(center, scheduler, { ...claude, note: '改完一半' }, later);
     expect(sweep(center, NOW + SELF_LEASE_MS + 1).changed).toEqual([]);
-    expect(accept(center, scheduler, { taskId: mine }, NOW).error).toContain('写明在哪做的');
+    expect(accept(center, scheduler, { taskId: mine }, NOW).error).toContain(
+      '自做打勾要在 note 写提交号或文件位置',
+    );
     expect(accept(center, scheduler, { taskId: mine, note: '提交 abc1234' }, NOW).error).toBe('');
 
     expect(startBySelf(center, scheduler, agy, NOW).error).toBe('');
