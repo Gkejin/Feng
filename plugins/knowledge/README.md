@@ -9,6 +9,7 @@
 | 资料文件夹 | 在资料库里选一个文件夹（设置项 `knowledge.directory`），换文件夹走系统选择窗口、不手敲路径，选好当场扫一遍。出处：`client/ui/KnowledgeCenter.tsx`（pickDirectory）、`server/index.mjs`、`packages/contracts/src/settings.ts` |
 | 建库与扫描图 | 只读扫描文件夹里的 .md（最多 1000 份、单份 1 MB 上限），抽出标题、frontmatter 标签、[[链接]] 和图片链接，建成笔记、连接、段落的图；同一份目录 30 秒内只扫一次，笔记改了最多半分钟后资料库和各家 AI 就查得到新内容。出处：`server/knowledge-search.mjs`（scanKnowledgeGraph）、`server/index.mjs`（getKnowledgeGraph 与缓存清理定时器） |
 | 笔记浏览与查找 | 全部资料页按标题或正文搜，点开看摘要、在资料文件夹里的位置（整条路径悬停看）、链接了几处、被链接几处；打开原文、在文件夹中显示走外壳的受控文件命令，只放行资料文件夹里登记过、确实在目录里且不是符号链接的文件；「存进记忆」把正文填进记忆管理的一条新便签、确认后才保存，记忆管理插件关着时就地说怎么打开；「复制为任务」把正文连出处复制成任务卡。出处：`client/ui/KnowledgeCenter.tsx`、`server/knowledge-search.mjs`（createKnowledgeFileValidator） |
+| 索引随搜索更新 | 每次搜之前按修改时间加大小增量建一次字面索引，资料文件夹里新加、改过、删掉的笔记 60 秒内就反映到索引搜索结果里，不用再手动跑命令行建索引；60 秒内不重复建、在途的那次所有搜索共用；只建字面索引、不加载嵌入模型；建库失败照旧读老库，插件卸载后不再建。出处：`server/index.mjs`（refreshKnowledgeIndex、buildKnowledgeIndex）、`apps/知识库/src/索引.ts`（建立索引） |
 | 按词搜索 | 按问题里的词项检索原文段落，越少见的词分量越重，一个词项都没命中的段落不返回；标了作废或归档的笔记排后面。出处：`server/knowledge-search.mjs`（searchPassages、noteTags、sortKnowledgePassages） |
 | 按意思搜索（向量） | 在模型服务里选一个 OpenAI 兼容的嵌入模型，给每段算向量，存进插件数据目录的「知识索引」，并按服务地址和模型分开存文件，换服务或换模型不会拿错向量；段落改了或删了，旧向量就地丢掉、只补算缺的，写盘先写临时文件再改名，写到一半断电不会留下半份索引。出处：`server/knowledge-embeddings.mjs`（createKnowledgeIndexer、embedTexts）、`server/index.mjs`（semanticPassages） |
 | 按词、按意思两路合并 | 按词找和按意思找各取 20 段，按倒数排名合成一份再截到要的条数，两边都排得靠前的放最前面；按意思找没接上、出错或索引还在算时，界面和答复里都会用一句话说清这次是怎么找的。出处：`server/knowledge-embeddings.mjs`（mergeByRank）、`client/ui/KnowledgeAsk.tsx`（semanticNote）、`server/knowledge-mcp.mjs`（modeOf） |

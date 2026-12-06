@@ -32,6 +32,8 @@ import { KNOWLEDGE_COMMAND_EVENT, handleKnowledgeCommand } from './commands.mjs'
 const KNOWLEDGE_GRAPH_TTL_MS = 30_000;
 /** 缓存清理定时器的间隔，和扫描图 TTL 对齐。 */
 const KNOWLEDGE_CACHE_SWEEP_MS = 30_000;
+/** 搜索前按需建字面索引的最短间隔：笔记新加、改过、删掉，最多一分钟就反映到索引搜索结果里。 */
+const KNOWLEDGE_INDEX_REFRESH_MS = 60_000;
 const SEARCH_DEFAULT = 5;
 /** 搜索日志单文件上限：超过就轮转成 调用.1.jsonl，只留一份旧的。 */
 const KNOWLEDGE_LOG_MAX_BYTES = 5 * 1024 * 1024;
@@ -281,6 +283,95 @@ export default function apply(ctx, resources) {
       ? resources.knowledgeIndexFile
       : knowledgeIndexFileOf(resources);
 
+  /** 建字面索引的最短间隔；单测可经 resources.indexRefreshIntervalMs 注入。 */
+  const indexRefreshIntervalMs =
+    typeof resources?.indexRefreshIntervalMs === 'number' &&
+    Number.isFinite(resources.indexRefreshIntervalMs) &&
+    resources.indexRefreshIntervalMs >= 0
+      ? resources.indexRefreshIntervalMs
+      : KNOWLEDGE_INDEX_REFRESH_MS;
+  /**
+   * 上次建库的时刻：从插件启动起算，启动后头 60 秒不抢着重建（命令行刚建过的库直接读），
+   * 到间隔才补建，索引滞后最多仍是 60 秒。建失败也记，免得每次搜索都去撞一遍坏库。
+   */
+  let indexRefreshedAt = Date.now();
+  /** 在途的那次建库：这段时间里的搜索共用它，不重复建。 */
+  let indexRefreshInFlight = null;
+
+  /**
+   * 库里已经写着的范围配置优先：和命令行建的那份对得上，增量比对才认得「没改动的文件」，
+   * 不会因为配置差一个字段就整库重切。库还没有或读不了才退回默认范围。
+   */
+  async function storedRangeConfig(默认) {
+    let opened;
+    try {
+      const sqlite = await import('../../../apps/知识库/src/sqlite.ts');
+      opened = sqlite.打开索引数据库(knowledgeIndexFile);
+      const 标记 = sqlite.读取索引状态(opened.db, '范围配置');
+      const 配置 = typeof 标记 === 'string' && 标记 !== '' ? JSON.parse(标记) : null;
+      if (isRecord(配置) && Array.isArray(配置['索引范围'])) return 配置;
+    } catch {
+      // 库还没建或读不了：按默认范围来。
+    } finally {
+      if (opened !== undefined) opened.db.close();
+    }
+    return 默认;
+  }
+
+  /**
+   * 建一次字面索引：范围照可搜范围（资料文件夹加默认各根目录），配置能沿用库里那份就沿用。
+   * 只跑「建立索引（字面）」，不跑建立向量索引、不加载嵌入模型。
+   */
+  async function buildKnowledgeIndex() {
+    const [{ 创建默认范围配置 }, { 建立索引 }] = await Promise.all([
+      import('../../../apps/知识库/src/范围默认值.ts'),
+      import('../../../apps/知识库/src/索引.ts'),
+    ]);
+    const 默认 = 创建默认范围配置(KNOWLEDGE_BASE_ROOT);
+    const 配置 = await storedRangeConfig(默认);
+    const 索引范围 = 配置.索引范围.map((项) => ({ ...项 }));
+    const { roots } = await knowledgeScope();
+    for (const 根目录 of roots) {
+      const 绝对 = resolve(根目录);
+      if (索引范围.some((项) => within(resolve(String(项.根目录 ?? '')), 绝对))) continue;
+      索引范围.push({ 名称: '资料文件夹', 根目录: 绝对, 遍历: '递归' });
+    }
+    建立索引({
+      数据库路径: knowledgeIndexFile,
+      配置: {
+        索引范围,
+        排除目录名: 配置.排除目录名 ?? 默认.排除目录名,
+        文件扩展名: 配置.文件扩展名 ?? 默认.文件扩展名,
+        单块最多字数: 配置.单块最多字数 ?? 默认.单块最多字数,
+        嵌入模型: 配置.嵌入模型 ?? 默认.嵌入模型,
+      },
+    });
+  }
+
+  /**
+   * 搜索前按需刷新索引库：按修改时间加大小增量，没改动时很快就回来；
+   * 间隔内不重复建，在途的那次大家共用。建不成（含打包后没有 apps/知识库 源码）
+   * 由调用方接住，照旧读老库，不影响搜索。
+   */
+  async function refreshKnowledgeIndex() {
+    if (disposed) return;
+    if (indexRefreshInFlight !== null) return indexRefreshInFlight;
+    if (Date.now() - indexRefreshedAt < indexRefreshIntervalMs) return;
+    indexRefreshedAt = Date.now();
+    const 本次 = Promise.resolve()
+      .then(() =>
+        typeof resources?.buildKnowledgeIndex === 'function'
+          ? resources.buildKnowledgeIndex({ 数据库路径: knowledgeIndexFile })
+          : buildKnowledgeIndex(),
+      )
+      .catch(() => undefined)
+      .finally(() => {
+        indexRefreshInFlight = null;
+      });
+    indexRefreshInFlight = 本次;
+    return 本次;
+  }
+
   /** 可搜范围：资料文件夹加上知识库默认配置里的各根目录；单测可注入隔离仓库路径。 */
   async function knowledgeScope() {
     if (typeof resources?.knowledgeScope === 'function') return resources.knowledgeScope();
@@ -330,6 +421,8 @@ export default function apply(ctx, resources) {
 
   /** 查 apps/知识库 的 sqlite 索引：字面加文件名标题融合；索引不在或读不了就交回 null。 */
   async function indexedPassages(question, limit, filters) {
+    // 先按需建一次增量索引：新加、改过、删掉的笔记这次搜索就看得到；建不成继续读老库。
+    await refreshKnowledgeIndex();
     try {
       // 插件不直接碰 fs：用 ctx.fs 的 size 试探索引库在不在。
       await openFs({ readonlyAllow: [knowledgeIndexFile] }).size(knowledgeIndexFile);
@@ -356,7 +449,7 @@ export default function apply(ctx, resources) {
         if (path === '' || !roots.some((root) => within(root, path))) continue;
         候选.push({ hit, path });
       }
-      // 索引只在跑命令行时更新，文件可能已被删：按路径批量查一遍，没了的丢掉。
+      // 索引可能还没刷到最新（间隔内不重建），文件可能已被删：按路径批量查一遍，没了的丢掉。
       const scoped = openFs({ readonlyAllow: [...new Set(候选.map((item) => item.path))] });
       const 还在 = await Promise.all(
         候选.map(async (item) => {
@@ -633,6 +726,9 @@ export default function apply(ctx, resources) {
     globalThis.clearInterval(cacheTimer);
     graphCache = null;
     passageKeysCache = new WeakMap();
+    // 卸载后不再建库：清掉节流时间和在途记录，之后进到搜索也直接返回。
+    indexRefreshedAt = 0;
+    indexRefreshInFlight = null;
     for (const token of inFlight) {
       // 在途请求只标记不再写缓存，不强行中断，免得半途丢下未完成的向量请求。
       void token;
