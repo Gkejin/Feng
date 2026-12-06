@@ -55,7 +55,7 @@ import { wireCenterDispatcher } from '../center-wiring.mjs';
 import { classifyFailure } from '../center-dispatch.mjs';
 import { currentAccount, currentAccountDisplay } from '../quota-account.mjs';
 import { QUOTA_WINDOWS, createQuotaWindows } from '../quota-windows.mjs';
-import { parseQuotaReset } from '@feng/contracts/dist/error-guidance.js';
+import { parseQuotaReset } from '../../../packages/contracts/dist/error-guidance.js';
 import {
   MAGPIE_PROBE_CACHE_MS,
   magpieAddressIn,
@@ -4364,7 +4364,14 @@ export default async function apply(ctx, resources) {
            */
           async dispatchScheduled(payload) {
             const record = isRecord(payload) ? payload : {};
-            const memberId = str(record['memberId'], 'fake-member');
+            // 定时条目带的目标会话透传给派活：按派活方会话记进镜像和派活记录，
+            // 成员交回时现有 notifyRequester 就发回那个会话，任务中心照常留痕。
+            const resultSessionId = str(record['resultSessionId']);
+            const forwarded =
+              resultSessionId === '' || str(record['requesterConversationId']) !== ''
+                ? record
+                : { ...record, requesterConversationId: resultSessionId };
+            const memberId = str(forwarded['memberId'], 'fake-member');
             if (quotaBlocked(memberId)) {
               return { ok: false, reason: 'quota' };
             }
@@ -4372,7 +4379,7 @@ export default async function apply(ctx, resources) {
               return { ok: false, reason: 'busy' };
             }
             const runDispatch = scheduledDispatchTask ?? dispatchTask;
-            await runDispatch(record);
+            await runDispatch(forwarded);
             return { ok: true };
           },
         })

@@ -187,6 +187,8 @@ export default async function apply(ctx, resources) {
       memberId,
       title,
       text,
+      // 目标会话（条目里的 resultSessionId）原样带下去：派活插件据此在成员交回时把正文发回这个会话。
+      ...(str(entry.resultSessionId) === '' ? {} : { resultSessionId: str(entry.resultSessionId) }),
       ...(entry.worktree === undefined || entry.worktree === null || entry.worktree === ''
         ? {}
         : { worktree: entry.worktree }),

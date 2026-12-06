@@ -69,7 +69,10 @@ function makeStore(seed: readonly ScheduleRecord[] = []): FakeStore {
   };
 }
 
-async function makeHarness(store?: SchedulesStore): Promise<Harness> {
+async function makeHarness(
+  store?: SchedulesStore,
+  dispatched: Record<string, unknown>[] = [],
+): Promise<Harness> {
   const listeners = new Map<string, Listener[]>();
   const events: HarnessEvent[] = [];
   const ctx: Record<string, unknown> = {
@@ -93,10 +96,13 @@ async function makeHarness(store?: SchedulesStore): Promise<Harness> {
       run();
       return () => undefined;
     },
-    // 派活插件给的服务：这份用例只验证调度指令，派活一律当成功。
+    // 派活插件给的服务：这份用例只验证调度指令，派活一律当成功，顺手记下派活载荷。
     [DISPATCH_SERVICE]: {
       paused: () => false,
-      dispatchScheduled: () => Promise.resolve({ ok: true }),
+      dispatchScheduled: (payload: Record<string, unknown>) => {
+        dispatched.push(payload);
+        return Promise.resolve({ ok: true });
+      },
     },
   };
   if (store !== undefined) {
@@ -253,5 +259,27 @@ describe('schedule/server 调度指令', () => {
       .filter(isRecord);
     expect(notices.some((item) => item['kind'] === 'schedule_storage')).toBe(true);
     expect(schedulesOf(harness)).toEqual([]);
+  });
+
+  it('定时派活把条目的目标会话 resultSessionId 带进派活载荷，没带的照旧不带', async () => {
+    const fake = makeStore();
+    const dispatched: Record<string, unknown>[] = [];
+    const harness = await makeHarness(fake.service, dispatched);
+    await harness.command('schedule-add', {
+      ...addPayload('with-target'),
+      resultSessionId: 'conv-target-42',
+    });
+    await harness.command('schedule-add', addPayload('no-target'));
+
+    // 两条都是每分钟一次：把时钟推过下一次到点，再走一拍派活。
+    vi.setSystemTime(new Date(Date.parse(CREATED_AT) + 2 * 60_000));
+    await harness.tick();
+
+    expect(dispatched).toHaveLength(2);
+    const targeted = dispatched.find((item) => stringOf(item['taskId']).includes('with-target'));
+    const plain = dispatched.find((item) => stringOf(item['taskId']).includes('no-target'));
+    expect(targeted?.['resultSessionId']).toBe('conv-target-42');
+    expect(plain).toBeDefined();
+    expect(plain).not.toHaveProperty('resultSessionId');
   });
 });
