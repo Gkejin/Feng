@@ -30,6 +30,11 @@ export const MARVIS_LIMIT_MESSAGE =
 /** 这一轮起不来时给派活发的那帧 attention 的标题：写明没启动或连不上，派活据此当场记失败、把任务放回队里。 */
 const MARVIS_START_FAILED_TITLE = 'Marvis 起不来（没启动或连不上）';
 
+/** 进程在、但调试端口没通：多半是用户已经开着没带调试端口的 Marvis，得先退干净再由风带端口打开。 */
+const MARVIS_PORT_NOT_READY = /调试端口 9222 一直没有通|Marvis 打开了，但风一直连不上它/;
+const MARVIS_REOPEN_HINT =
+  'Marvis 多半已经开着但没带调试端口：先彻底退出 Marvis（右下角图标右键退出），再点「用风打开 Marvis」';
+
 const DRIVER_METHODS = MARVIS_DRIVER_OPERATIONS;
 
 /** Marvis 那轮没写带「状态：」行的交回正文时交回这条固定说明，不把思考段当交回。 */
@@ -569,6 +574,12 @@ export function createMarvisService(options = {}) {
     const sessionId = str(payload?.sessionId);
     if (sessionId === '') return;
     const detail = error instanceof Error ? error.message : String(error ?? '');
+    // 端口没通时原样报错只会让人干等；补一句怎么退干净再重开。
+    const needReopen = MARVIS_PORT_NOT_READY.test(detail);
+    const body = needReopen
+      ? `${detail}
+${MARVIS_REOPEN_HINT}`
+      : detail;
     emit(MEMBER_ATTENTION_EVENT, {
       type: MEMBER_ATTENTION_EVENT,
       pluginId: 'member-marvis',
@@ -577,9 +588,18 @@ export function createMarvisService(options = {}) {
       round: 0,
       reason: 'aborted',
       title: MARVIS_START_FAILED_TITLE,
-      body: detail === '' ? '没拿到原因' : detail,
+      body: body === '' ? '没拿到原因' : body,
       taskComplete: false,
     });
+    if (needReopen) {
+      emit(DISPATCH_NOTICE_EVENT, {
+        type: DISPATCH_NOTICE_EVENT,
+        pluginId: 'member-marvis',
+        kind: 'marvis_problem',
+        message: MARVIS_REOPEN_HINT,
+        at: Date.now(),
+      });
+    }
   }
 
   /** 要本人选的卡按「会话加卡片编号」去重，同一张卡轮询多少轮都只叫一次。 */

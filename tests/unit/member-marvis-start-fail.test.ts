@@ -156,10 +156,10 @@ function marvisNotStarted(sessionId: string, body = '没有可用的 Marvis 启�
 }
 
 /** 连不上的假驱动：七个操作都在，connect 当场失败。 */
-function unreachableDriver() {
+function unreachableDriver(message = '没有可用的 Marvis 启动器，不能静默拉起') {
   const fail = () => Promise.reject(new Error('不该走到这里'));
   return {
-    connect: () => Promise.reject(new Error('没有可用的 Marvis 启动器，不能静默拉起')),
+    connect: () => Promise.reject(new Error(message)),
     createConversation: fail,
     listConversations: () => Promise.resolve([]),
     getReply: fail,
@@ -200,6 +200,42 @@ describe('Marvis 没启动：派活当场失败退回，不挂在「在做」干
       expect(attention?.payload.reason).toBe('aborted');
       expect(String(attention?.payload.title)).toContain('没启动');
       expect(String(attention?.payload.body)).toContain('不能静默拉起');
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it('拉起后调试端口一直不通：报失败时叫人先彻底退出 Marvis 再用风打开', async () => {
+    const core = await corePromise;
+    const events: { event: string; payload: any }[] = [];
+    const service = (core.createMarvisService as any)({
+      driver: unreachableDriver('Marvis 已拉起，但调试端口 9222 一直没有通'),
+      settings: { values: { 'concurrency.marvis': 1 } },
+      emit(event: string, payload: any) {
+        events.push({ event, payload });
+      },
+      pollMs: 0,
+      pollAttempts: 1,
+    });
+    try {
+      await expect(
+        service.handleAcpCommand({
+          op: 'start',
+          memberId: 'marvis',
+          sessionId: 'm9-t1173',
+          taskId: 't1173',
+        }),
+      ).rejects.toThrow('调试端口 9222 一直没有通');
+      expect(service.sessions.has('m9-t1173')).toBe(false);
+      const attention = events.find((item) => item.event === ATTENTION_EVENT);
+      expect(attention?.payload.reason).toBe('aborted');
+      expect(String(attention?.payload.body)).toContain('调试端口 9222 一直没有通');
+      expect(String(attention?.payload.body)).toContain('先彻底退出 Marvis');
+      expect(String(attention?.payload.body)).toContain('用风打开 Marvis');
+      const notice = events.find(
+        (item) => item.event === 'dispatch/notice' && item.payload.kind === 'marvis_problem',
+      );
+      expect(String(notice?.payload.message)).toContain('先彻底退出 Marvis');
     } finally {
       await service.dispose();
     }
