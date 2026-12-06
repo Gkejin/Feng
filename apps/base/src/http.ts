@@ -16,7 +16,11 @@ import {
   type FengModelLaunchStore,
 } from './feng-model-launch';
 import { pluginCatalog, pluginClientEntries, resolvePluginClientFile } from './plugins-routes';
-import { createConnectionRateLimiter, type ConnectionRateLimiter } from './rate-limit';
+import {
+  createConnectionRateLimiter,
+  createRateLimiter,
+  type ConnectionRateLimiter,
+} from './rate-limit';
 import {
   LOOPBACK_HOST,
   REQUEST_TIMEOUT_MS,
@@ -180,6 +184,7 @@ export function createBaseServer(
 ): Server {
   const limiter = options.rateLimiter ?? createConnectionRateLimiter();
   const avatarLimiter = createConnectionRateLimiter();
+  const butlerSecretLimiter = createRateLimiter();
   const timeoutMs = options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
   const server = createServer((request, response) => {
     // 来源逐请求校验：挡浏览器跨站与本机其他来源，先于口令判断，省得被拿来做口令探测。
@@ -201,8 +206,7 @@ export function createBaseServer(
     }
     // 口令比较走常量时间，长短与内容都不从耗时上漏。
     if (!tokensMatch(request.headers[TOKEN_HEADER], token)) {
-      response.writeHead(401);
-      response.end();
+      reject(response, 401, 'unauthorized');
       return;
     }
     response.setHeader('content-security-policy', APP_CSP);
@@ -225,6 +229,11 @@ export function createBaseServer(
       return;
     }
     if (request.method === 'POST' && pathname === '/shutdown/prepare') {
+      // 和 /shutdown 一样只认回环对端，挡住代理转发。
+      if (!isLoopbackAddress(request.socket.remoteAddress ?? '')) {
+        reject(response, 403, 'bad-host');
+        return;
+      }
       void prepareForBaseShutdown().then((runningSessions) => {
         response.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
         response.end(JSON.stringify({ runningSessions }));
@@ -235,6 +244,7 @@ export function createBaseServer(
       handleButlerSecretRequest(request, response, pathname, {
         vault: options.butlerSecretVault,
         token,
+        rateLimiter: butlerSecretLimiter,
       });
       return;
     }

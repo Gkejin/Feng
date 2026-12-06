@@ -3,13 +3,15 @@ import { Agent, request as httpRequest, type Server } from 'node:http';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { APP_CSP, AppError } from '@feng/contracts';
+import { APP_CSP, AppError, BUTLER_SECRET_PUSH_PATH } from '@feng/contracts';
 import {
   SHUTDOWN_PREPARE_EVENT,
   SHUTDOWN_RUNNING_EVENT,
   startBaseServer,
   TOKEN_HEADER,
 } from './http';
+import { createButlerSecretVault } from './butler-secret-vault';
+import { createConnectionRateLimiter } from './rate-limit';
 import { REQUEST_TIMEOUT_MS } from './request-guard';
 import { BASE_VERSION } from './version';
 
@@ -63,6 +65,15 @@ describe('基座 HTTP 接口', () => {
     server = started.server;
     const response = await fetch(`http://127.0.0.1:${started.port}/version`);
     expect(response.status).toBe(401);
+  });
+
+  it('401 回 JSON 体和 content-type，和 403、429 一致', async () => {
+    const started = await startBaseServer(TOKEN);
+    server = started.server;
+    const response = await fetch(`http://127.0.0.1:${started.port}/version`);
+    expect(response.status).toBe(401);
+    expect(response.headers.get('content-type')).toContain('application/json');
+    expect(await response.json()).toEqual({ error: { code: 'unauthorized' } });
   });
 
   it('口令错误返回 401', async () => {
@@ -147,6 +158,20 @@ describe('基座 HTTP 接口', () => {
     expect(response.status).toBe(401);
   });
 
+  it('非回环对端调 POST /shutdown/prepare 被拒', async () => {
+    const started = await startBaseServer(TOKEN);
+    server = started.server;
+    server.on('connection', (socket) => {
+      Object.defineProperty(socket, 'remoteAddress', { value: '192.168.1.10' });
+    });
+    const response = await fetch(`http://127.0.0.1:${started.port}/shutdown/prepare`, {
+      method: 'POST',
+      headers: { [TOKEN_HEADER]: TOKEN },
+    });
+    expect(response.status).toBe(403);
+    expect(((await response.json()) as { error: { code: string } }).error.code).toBe('bad-host');
+  });
+
   it('口令正确返回版本号', async () => {
     const started = await startBaseServer(TOKEN);
     server = started.server;
@@ -170,6 +195,32 @@ describe('基座 HTTP 接口', () => {
       headers: { [TOKEN_HEADER]: TOKEN },
     });
     expect(response.status).toBe(404);
+  });
+
+  it('管家密钥推送同一来源第 31 次回 429', async () => {
+    const started = await startBaseServer(TOKEN, undefined, undefined, undefined, undefined, {
+      butlerSecretVault: createButlerSecretVault(),
+      // 顶层限流放宽，确保 429 来自管家密钥路由自己的限流。
+      rateLimiter: createConnectionRateLimiter({ ratePerSecond: 1000 }),
+    });
+    server = started.server;
+    const statuses: number[] = [];
+    let lastBody: unknown;
+    for (let index = 0; index < 31; index += 1) {
+      const response = await fetch(`http://127.0.0.1:${started.port}${BUTLER_SECRET_PUSH_PATH}`, {
+        method: 'POST',
+        headers: { [TOKEN_HEADER]: TOKEN },
+      });
+      statuses.push(response.status);
+      if (index === 30) {
+        lastBody = await response.json();
+      }
+    }
+    expect(statuses.slice(0, 30).every((status) => status === 400)).toBe(true);
+    expect(statuses[30]).toBe(429);
+    expect(lastBody).toMatchObject({
+      error: { code: 'rate-limited', message: '请求太频繁，稍后再试' },
+    });
   });
 });
 
