@@ -11,9 +11,15 @@ import { 打开索引数据库, 读取索引状态, 统计块数, 统计文件�
 import type { 范围配置, 查询命中 } from './类型.ts';
 
 const 默认配置路径 = resolve(fileURLToPath(new URL('./范围.默认.json', import.meta.url)));
-// 索引是能重建的派生品，跟程序生成的别的东西一起放进开发时数据文件夹的「缓存」，不留在源码目录里。
-const 默认数据库路径 = resolve(
-  fileURLToPath(new URL('../../../运行数据/缓存/知识库/knowledge.sqlite', import.meta.url)),
+// 索引是能重建的派生品：和插件一样按 FENG_DATA_DIR 指的数据文件夹算，没给时退回开发时仓库的「运行数据」。
+const 数据文件夹 = process.env['FENG_DATA_DIR']?.trim();
+const 默认数据库路径 = join(
+  数据文件夹 === undefined || 数据文件夹 === ''
+    ? resolve(fileURLToPath(new URL('../../../运行数据/', import.meta.url)))
+    : resolve(数据文件夹),
+  '缓存',
+  '知识库',
+  'knowledge.sqlite',
 );
 // 程序根目录：仓库（打包后是安装目录）的根，默认范围里的 数据/我的、术语表、docs/ 都相对它算。
 const 程序根目录 = resolve(fileURLToPath(new URL('../../../', import.meta.url)));

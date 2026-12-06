@@ -37,11 +37,23 @@ const SEARCH_DEFAULT = 5;
 const KNOWLEDGE_LOG_MAX_BYTES = 5 * 1024 * 1024;
 /** 日志写失败时发一条提醒，经事件送给界面；不拖累搜索结果。 */
 const KNOWLEDGE_LOG_ERROR_EVENT = 'knowledge/log-error';
-/** apps/知识库 的仓库根和 sqlite 索引库：在线搜索与离线直查共用同一份索引。 */
+/** apps/知识库 的仓库根：只用于开发时找随包的默认范围配置。 */
 const KNOWLEDGE_BASE_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
-const KNOWLEDGE_INDEX_FILE = fileURLToPath(
-  new URL('../../../运行数据/缓存/知识库/knowledge.sqlite', import.meta.url),
-);
+/**
+ * 索引库放在数据文件夹的「缓存/知识库」，和命令行按 FENG_DATA_DIR 算同一处。
+ * 打包后没设 FENG_DATA_DIR 时按插件数据目录往上三层（设置/插件数据/knowledge）倒推数据文件夹；
+ * 都没给才退回开发时仓库里的「运行数据」，不再把索引写进安装目录。
+ */
+function knowledgeIndexFileOf(resources) {
+  const fromEnv =
+    typeof process.env['FENG_DATA_DIR'] === 'string' ? process.env['FENG_DATA_DIR'].trim() : '';
+  if (fromEnv !== '') return join(resolve(fromEnv), '缓存', '知识库', 'knowledge.sqlite');
+  const pluginDataDir = typeof resources?.dataDir === 'string' ? resources.dataDir.trim() : '';
+  if (pluginDataDir !== '') {
+    return join(resolve(pluginDataDir, '..', '..', '..'), '缓存', '知识库', 'knowledge.sqlite');
+  }
+  return join(KNOWLEDGE_BASE_ROOT, '运行数据', '缓存', '知识库', 'knowledge.sqlite');
+}
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -267,7 +279,7 @@ export default function apply(ctx, resources) {
   const knowledgeIndexFile =
     typeof resources?.knowledgeIndexFile === 'string' && resources.knowledgeIndexFile !== ''
       ? resources.knowledgeIndexFile
-      : KNOWLEDGE_INDEX_FILE;
+      : knowledgeIndexFileOf(resources);
 
   /** 可搜范围：资料文件夹加上知识库默认配置里的各根目录；单测可注入隔离仓库路径。 */
   async function knowledgeScope() {
@@ -338,12 +350,30 @@ export default function apply(ctx, resources) {
         ...sqlFiltersOf(filters),
       });
       const { roots } = await knowledgeScope();
-      const passages = [];
+      const 候选 = [];
       for (const hit of hits) {
         const path = String(hit['文件路径'] ?? '');
         if (path === '' || !roots.some((root) => within(root, path))) continue;
+        候选.push({ hit, path });
+      }
+      // 索引只在跑命令行时更新，文件可能已被删：按路径批量查一遍，没了的丢掉。
+      const scoped = openFs({ readonlyAllow: [...new Set(候选.map((item) => item.path))] });
+      const 还在 = await Promise.all(
+        候选.map(async (item) => {
+          try {
+            await scoped.size(item.path);
+            return true;
+          } catch {
+            return false;
+          }
+        }),
+      );
+      const passages = [];
+      候选.forEach((item, index) => {
+        if (!还在[index]) return;
+        const hit = item.hit;
         passages.push({
-          path,
+          path: item.path,
           title: String(hit['标题'] ?? ''),
           heading: String(hit['标题'] ?? ''),
           dir: '',
@@ -355,7 +385,7 @@ export default function apply(ctx, resources) {
           deprecated: sqlite.是否降权(hit),
           score: Number(hit['分值'] ?? 0),
         });
-      }
+      });
       return passages.slice(0, limit);
     } catch {
       return null;
