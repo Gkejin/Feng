@@ -158,4 +158,89 @@ describe('Marvis 自动确认按需开启', () => {
       await service.dispose();
     }
   });
+
+  it('Marvis 上线：没派活也开自动确认和查看定时器，下线后立刻停', async () => {
+    vi.useFakeTimers();
+    const { driver, service, badges } = await harness();
+    driver.conversations.set('own', {
+      sessionId: 'own',
+      status: 'requires_action',
+      prompt: '',
+      reply: '',
+      cards: [
+        {
+          cardId: 'online1',
+          fingerprint: 'confirm|0|online1',
+          type: 'confirm',
+          text: '确认吗？',
+          raw: '确认吗？',
+          options: [],
+        },
+      ],
+    });
+    driver.peek = () =>
+      Promise.resolve({
+        activeId: 'other',
+        focused: false,
+        rows: [{ sessionId: 'own', status: 'requires_action' }],
+      });
+    const peek = vi.spyOn(driver, 'peek');
+    try {
+      await service.setMarvisOnline(true);
+      expect(service.autoConfirmActive()).toBe(true);
+      expect(service.autoConfirmHolderCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(WATCH_MS);
+      // 先看侧栏，点完再复查一眼确认本人还看着原会话，共两次。
+      expect(peek).toHaveBeenCalledTimes(2);
+      expect(driver.clicks.map((item: { cardId: string }) => item.cardId)).toEqual(['online1']);
+      expect(badges.at(-1)).toBe(true);
+
+      await service.setMarvisOnline(false);
+      expect(service.autoConfirmActive()).toBe(false);
+      expect(service.autoConfirmHolderCount()).toBe(0);
+      expect(badges.at(-1)).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+      const after = peek.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(WATCH_MS * 5);
+      expect(peek.mock.calls.length).toBe(after);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it('设置关：Marvis 上线也不加在线持有者', async () => {
+    vi.useFakeTimers();
+    const { driver, service } = await harness({ 'autoConfirm.marvis': false });
+    const peek = vi.spyOn(driver, 'peek');
+    try {
+      await service.setMarvisOnline(true);
+      expect(service.autoConfirmActive()).toBe(false);
+      expect(service.autoConfirmHolderCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(WATCH_MS * 5);
+      expect(peek).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it('上线又有派活：先来的在线持有者不被结束的活重复扣掉', async () => {
+    vi.useFakeTimers();
+    const { driver, service } = await harness();
+    try {
+      await service.setMarvisOnline(true);
+      await startTask(driver, service, 'mine');
+      expect(service.autoConfirmHolderCount()).toBe(2);
+      await service.handleAcpCommand({ op: 'close', memberId: 'marvis', sessionId: 'mine' });
+      expect(service.autoConfirmActive()).toBe(true);
+      expect(service.autoConfirmHolderCount()).toBe(1);
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+      await service.setMarvisOnline(false);
+      expect(service.autoConfirmActive()).toBe(false);
+      expect(service.autoConfirmHolderCount()).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      await service.dispose();
+    }
+  });
 });

@@ -713,6 +713,34 @@ describe('member-marvis 自动确认你自己开的 Marvis 对话', () => {
       await service.dispose();
     }
   });
+
+  it('Marvis 上线：没有派活也排查看定时器，点自己开的卡', async () => {
+    vi.useFakeTimers();
+    const { driver, service } = await harness({}, { watchMs: 1000 });
+    driver.conversations.set('own', {
+      sessionId: 'own',
+      status: 'requires_action',
+      prompt: '',
+      reply: '',
+      cards: [card('online1')],
+    });
+    driver.peek = () =>
+      Promise.resolve({
+        activeId: 'other',
+        focused: false,
+        rows: [{ sessionId: 'own', status: 'requires_action' }],
+      });
+    try {
+      await service.setMarvisOnline(true);
+      expect(service.autoConfirmActive()).toBe(true);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(driver.clicks.map((item: any) => item.cardId)).toEqual(['online1']);
+      await service.setMarvisOnline(false);
+      expect(service.autoConfirmActive()).toBe(false);
+    } finally {
+      await service.dispose();
+    }
+  });
 });
 
 describe('member-marvis 轮询不切会话、点卡才还原', () => {

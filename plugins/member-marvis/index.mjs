@@ -228,6 +228,8 @@ export function createMarvisService(options = {}) {
   const maxAutoRetries = typeof options.maxAutoRetries === 'number' ? options.maxAutoRetries : 3;
   const maxConnectRetries =
     typeof options.maxConnectRetries === 'number' ? options.maxConnectRetries : 3;
+  const ONLINE_HOLDER = 'marvis-online';
+  const onlineProbe = typeof options.onlineProbe === 'function' ? options.onlineProbe : null;
   const sessions = new Map();
   const approvals = new Map();
   const decidingApprovals = new Set();
@@ -241,8 +243,8 @@ export function createMarvisService(options = {}) {
   let autoRunning = null;
   let connectFailures = 0;
   let autoHalted = false;
-  // 自动确认按需开启：键是会话编号、值是引用次数。有派给 Marvis 的活在跑才开，
-  // 最后一件活结束/取消/失败时立刻停掉定时器和小标，空闲时不常驻轮询。
+  // 自动确认按需开启：键是会话编号、值是引用次数。派给 Marvis 的活，或调试端口能连上的 Marvis（marvis-online），
+  // 都各占一个持有者；最后一个持有者放开时立刻停掉定时器和小标。
   const autoConfirmHolders = new Map();
 
   function autoConfirmEnabled() {
@@ -285,15 +287,12 @@ export function createMarvisService(options = {}) {
   }
 
   function scheduleAutoConfirm() {
-    if (
-      disposed ||
-      paused ||
-      autoHalted ||
-      autoTimer !== null ||
-      // 一件在跑的活都没有就不排下一轮：自动确认不常驻。
-      autoConfirmHolders.size === 0 ||
-      !hasAutoSessions()
-    ) {
+    if (disposed || paused || autoHalted || autoTimer !== null || autoConfirmHolders.size === 0) {
+      return;
+    }
+    if (!hasAutoSessions()) {
+      // Marvis 在线但手上没派活：只留查看定时器，自己开的对话照常点。
+      scheduleWatch();
       return;
     }
     autoTimer = globalThis.setTimeout(
@@ -326,6 +325,29 @@ export function createMarvisService(options = {}) {
     autoConfirmHolders.delete(sessionId);
     if (autoConfirmHolders.size > 0) return;
     await stopAutoConfirmNow();
+  }
+
+  /** Marvis 在线也是一个持有者：上线开自动确认，离线释放；设置关了就不占。 */
+  async function setMarvisOnline(online) {
+    if (disposed) return;
+    if (online !== true || !autoConfirmEnabled()) {
+      await releaseAutoConfirm(ONLINE_HOLDER);
+      return;
+    }
+    if ((autoConfirmHolders.get(ONLINE_HOLDER) ?? 0) > 0) return;
+    acquireAutoConfirm(ONLINE_HOLDER);
+  }
+
+  /** 探测函数交给宿主：探测失败按离线处理，不让定时器留在空转。 */
+  async function refreshMarvisOnline() {
+    if (typeof onlineProbe !== 'function') return;
+    let online;
+    try {
+      online = (await onlineProbe()) === true;
+    } catch {
+      online = false;
+    }
+    await setMarvisOnline(online);
   }
 
   /** 空闲了：清掉两个定时器，等手上这一轮收尾，再收掉 Marvis 上的小标和本轮记录。 */
@@ -1170,7 +1192,10 @@ ${MARVIS_REOPEN_HINT}`
     watchOnce,
     openMarvis,
     autoConfirmEnabled,
+    setMarvisOnline,
+    refreshMarvisOnline,
     autoConfirmActive: () => autoConfirmHolders.size > 0,
+    autoConfirmHolderCount: () => autoConfirmHolders.size,
     activeCount,
     dispose,
     limit: () => limitOf(settings),

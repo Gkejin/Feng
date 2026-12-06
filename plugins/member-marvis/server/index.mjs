@@ -1,6 +1,6 @@
 /** M12 Marvis 插件宿主入口：真机运行要先经用户同意；本文件 import 时不连端口、不查进程、不启动 Marvis。 */
 import { dirname, join } from 'node:path';
-import { findMarvisExe } from '../connection.mjs';
+import { MARVIS_CDP_URL, findMarvisExe } from '../connection.mjs';
 import { createMarvisDriver } from '../driver.mjs';
 import { createFakeMarvisDriver } from '../fake-driver.mjs';
 import {
@@ -22,6 +22,17 @@ const MARVIS_INSTALL_ROOT = join(
 const INSTALL_SCAN_REASON =
   `扫描 Marvis 安装目录 ${MARVIS_INSTALL_ROOT} 是为了找出版本号最大且含 Marvis.exe 的安装；` +
   '该目录已由清单 fengApp.readonlyPaths 声明为只读路径，插件只通过 ctx.fs(scope) 读取。';
+const ONLINE_CHECK_MS = 1500;
+
+/** 调试端口探测：只发一个只读的 /json/version 请求，不拉起、不关闭 Marvis。 */
+async function marvisPortUp() {
+  try {
+    const response = await globalThis.fetch(`${MARVIS_CDP_URL}/json/version`);
+    return response.ok === true;
+  } catch {
+    return false;
+  }
+}
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -212,6 +223,26 @@ export default async function apply(ctx, resources) {
     watchMs: 1500,
   });
 
+  // Marvis 启动当事件：调试端口一通就开自动确认和查看定时器，端口一断就停。
+  // 假驱动不碰本机端口；真驱动每 1.5 秒只读探测一次，重叠的探测直接跳过。
+  let onlineTimer = null;
+  if (!fake) {
+    let checking = false;
+    const checkOnline = () => {
+      if (checking) return;
+      checking = true;
+      void marvisPortUp()
+        .then((up) => service.setMarvisOnline(up))
+        .catch(() => service.setMarvisOnline(false))
+        .finally(() => {
+          checking = false;
+        });
+    };
+    checkOnline();
+    onlineTimer = globalThis.setInterval(checkOnline, ONLINE_CHECK_MS);
+    onlineTimer.unref?.();
+  }
+
   const stops = [];
   stops.push(
     ctx.on(ACP_COMMAND_EVENT, (payload) => {
@@ -288,6 +319,7 @@ export default async function apply(ctx, resources) {
   );
 
   return () => {
+    if (onlineTimer !== null) globalThis.clearInterval(onlineTimer);
     for (const stop of stops) {
       try {
         stop();
