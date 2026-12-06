@@ -64,6 +64,11 @@ export const HUNG_AFTER_MS = 90_000;
 export const HUNG_RELEASE_MS = 5 * 60_000;
 /** 报平安只说明进程还在，不等于在干活：领活、报进展、交回这些真动静 5 分钟没有，照样判失联、放开文件。 */
 export const REAL_ACTIVITY_LOST_MS = 5 * 60_000;
+/** 成员会话 3 分钟没有模型请求、思考或输出事件就判卡住；生成视频这类自带长耗时的模型放到 5 分钟。 */
+export const SESSION_IDLE_STUCK_MS = 3 * 60_000;
+export const VIDEO_SESSION_IDLE_STUCK_MS = 5 * 60_000;
+/** 模型或点名成员带这些字样的是生成类长耗时成员。 */
+const VIDEO_MODEL_HINT = /video|视频/iu;
 /** 一件活从领走到现在挂了这么久（12 小时）还没交，准是会话死了没人收拾：照样标无响应、放开文件。 */
 export const MAX_CLAIM_MS = 12 * 60 * 60_000;
 /** 报平安时没给这一步自带的超时就按 10 分钟算；长命令跑自己的超时。 */
@@ -1364,6 +1369,12 @@ export function heartbeat(center, actor, input, now) {
   if (typeof pid === 'number' || typeof pid === 'string') claim.pid = pid;
   // 真干过活的时刻由会话自己报（工具跑完）：报平安只说明进程还在，不算进展。
   if (record.activity === true) markRealActivity(claim, now);
+  // 模型请求、思考、输出事件是判「有没有动静」的唯一依据：派活收到就报上来，记在这一刻。
+  if (record.sessionActivity === true || record.sessionTracked === true) {
+    claim.sessionTracked = true;
+    markRealActivity(claim, now);
+    claim.sessionActivityAt = now;
+  }
   const doing = str(record.doing);
   if (doing !== '') {
     const since = Number.isFinite(record.doingSince)
@@ -2227,6 +2238,29 @@ export function sweep(center, now) {
       );
       continue;
     }
+    // 成员会话按动静判活：模型请求、思考、输出 3 分钟没出现就判卡住、当场通知派活方；
+    // 生成类长耗时的放宽到 5 分钟。心跳和续租都不算动静。
+    if (claim.bySelf !== true && claim.sessionTracked === true) {
+      const lastSignal = Number.isFinite(claim.sessionActivityAt)
+        ? claim.sessionActivityAt
+        : realActivityAt(claim);
+      const limit = VIDEO_MODEL_HINT.test(`${str(claim.model)} ${str(task.pinnedMember)}`)
+        ? VIDEO_SESSION_IDLE_STUCK_MS
+        : SESSION_IDLE_STUCK_MS;
+      if (Number.isFinite(lastSignal) && now - lastSignal > limit) {
+        closeSegment(task, now);
+        task.status = STATUS.stuck;
+        task.stuckReason = `${Math.round((now - lastSignal) / 60_000)} 分钟没有模型请求、思考或输出，判卡住`;
+        task.lastMemberId = claim.memberId ?? '';
+        task.lastSessionId = claim.sessionId ?? '';
+        task.claim = null;
+        task.updatedAt = now;
+        markChanged(task);
+        // 派活收到 no_progress 事件当场发 dispatch/notice，换会话重派或放回队里。
+        events.push(event(task.id, { role: 'system' }, 'no_progress', task.stuckReason, now));
+        continue;
+      }
+    }
     if (Number.isFinite(claim.heartbeatAt)) {
       // 正在等外部命令的那一步：声明了 doing 和 doingSince、还没到自己声明的时限（最多认 30 分钟），
       // 就以那一步的时限为准，不按 5 分钟没真动静、也不按 5 分钟没报平安判失联——
@@ -2345,6 +2379,15 @@ export function nextWatchDeadline(center, now) {
       const waiting = doing !== null && now <= doing.at;
       if (claim.bySelf !== true && doing === null) {
         keep(realActivityAt(claim) + REAL_ACTIVITY_LOST_MS);
+        if (claim?.bySelf !== true && claim?.sessionTracked === true) {
+          const signalAt = Number.isFinite(claim?.sessionActivityAt)
+            ? claim.sessionActivityAt
+            : realActivityAt(claim);
+          const limit = VIDEO_MODEL_HINT.test(`${str(claim?.model)} ${str(task.pinnedMember)}`)
+            ? VIDEO_SESSION_IDLE_STUCK_MS
+            : SESSION_IDLE_STUCK_MS;
+          if (Number.isFinite(signalAt)) keep(signalAt + limit);
+        }
       }
       if (doing !== null) keep(doing.at);
       if (!waiting) keep(claim.leaseUntil);

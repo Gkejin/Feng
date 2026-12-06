@@ -16,6 +16,9 @@ const WORKTREE_PREFIX = 'center-';
 const WORKTREE_WAIT_MS = 30_000;
 const MERGE_WAIT_MS = 120_000;
 const POLL_MS = 500;
+/** 派活代成员报会话动静：模型请求、思考、输出事件才算。 */
+const DISPATCHER_ACTOR = { role: 'dispatcher' };
+const SESSION_ACTIVITY_KINDS = new Set(['message', 'thought', 'tool_call', 'plan']);
 /** 中文路径不转义；改名不合成一条，挪走的和挪来的两头都算改了。 */
 const GIT_PREFIX = ['-c', 'core.quotepath=false'];
 
@@ -179,6 +182,19 @@ export function wireCenterDispatcher(deps) {
     } catch {
       return undefined;
     }
+  }
+
+  /** 成员会话有模型请求、思考或输出：报给任务中心，3 分钟判卡住的计时从这里重新开始。 */
+  function noteSessionActivity(taskId, sessionId) {
+    if (typeof taskId !== 'string' || taskId === '') return;
+    const center = reflected(TASK_CENTER_SERVICE);
+    if (!isRecord(center) || typeof center.heartbeat !== 'function') return;
+    center.heartbeat(DISPATCHER_ACTOR, {
+      taskId,
+      ...(typeof sessionId === 'string' && sessionId !== '' ? { sessionId } : {}),
+      sessionActivity: true,
+      sessionTracked: true,
+    });
   }
 
   function wait(ms) {
@@ -493,7 +509,7 @@ export function wireCenterDispatcher(deps) {
     }
   }
 
-  return createCenterDispatcher({
+  const dispatcher = createCenterDispatcher({
     center: () => {
       const service = reflected(TASK_CENTER_SERVICE);
       return isRecord(service) && typeof service.view === 'function' ? service : null;
@@ -555,6 +571,7 @@ export function wireCenterDispatcher(deps) {
     // 退回续聊、接着做下一件都算发起一轮：先给工作副本打检查点（打不上不挡活），再把话发出去。
     prompt: ({ memberId, sessionId, taskId, worktreePath, text }) => {
       deps.promptCheckpoint?.({ taskId, memberId, worktreePath });
+      noteSessionActivity(taskId, sessionId);
       deps.emitAcp('prompt', { sessionId, memberId, text });
     },
     close: ({ memberId, sessionId }) => deps.emitAcp('close', { sessionId, memberId }),
@@ -569,4 +586,15 @@ export function wireCenterDispatcher(deps) {
     recordSkipped: (entry) => deps.recordSkipped?.(entry),
     log: deps.log,
   });
+  // 会话的思考、输出等回帧由派活收到：只认这几种事件，心跳和续租不刷新判活计时。
+  const onUpdate = dispatcher.onUpdate;
+  dispatcher.onUpdate = (payload) => {
+    const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId : '';
+    const entry = sessionId === '' ? undefined : dispatcher.sessions.get(sessionId);
+    if (isRecord(entry) && SESSION_ACTIVITY_KINDS.has(payload?.kind)) {
+      noteSessionActivity(entry.taskId, sessionId);
+    }
+    return onUpdate(payload);
+  };
+  return dispatcher;
 }
