@@ -243,6 +243,52 @@ describe('装卸管理', () => {
     expect(degraded.calls).toEqual([]);
   });
 
+  it('一件卸失败不打断其余，失败原因写进状态并照样广播', async () => {
+    const root = tempRoot();
+    plugin(root, '甲', manifest('甲'));
+    plugin(root, '乙', manifest('乙'));
+    const settings = { approved: ['甲', '乙'], disabled: [] as string[] };
+    const loader = fakeLoader();
+    loader.unload = (id) => {
+      loader.calls.push('卸 ' + id);
+      if (id === '甲') return Promise.reject(new Error('卸不下来'));
+      loader.loaded = loader.loaded.filter((item) => item.manifest.id !== id);
+      return Promise.resolve(true);
+    };
+    let changes = 0;
+    const manager = createUserPluginManager({
+      root,
+      builtinIds: new Set(),
+      loader,
+      settings: () => settings,
+      enabled: true,
+      onStateChanged: () => {
+        changes += 1;
+      },
+      onClientChanged: () => undefined,
+      log: () => undefined,
+      settleMs: 20,
+    });
+    try {
+      await manager.start();
+      expect(loader.calls).toEqual(['装 甲', '装 乙']);
+      const changesBefore = changes;
+      settings.disabled = ['甲', '乙'];
+      await manager.reconcile();
+      expect(loader.calls).toEqual(['装 甲', '装 乙', '卸 甲', '卸 乙']);
+      expect(loader.loaded.map((item) => item.manifest.id)).toEqual(['甲']);
+      expect(changes).toBeGreaterThan(changesBefore);
+
+      settings.approved = ['甲'];
+      settings.disabled = [];
+      const failed = manager.views().find((view) => view.id === '甲');
+      expect(failed).toMatchObject({ state: 'failed' });
+      expect(failed?.reason).toContain('卸不下来');
+    } finally {
+      await manager.close();
+    }
+  });
+
   it('点了装上却没起来，写进状态说清；后来删掉文件夹就卸掉', async () => {
     const root = tempRoot();
     plugin(root, '甲', manifest('甲'));

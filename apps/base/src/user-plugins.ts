@@ -316,25 +316,35 @@ export function createUserPluginManager(deps: UserPluginManagerDeps): UserPlugin
     if (!deps.enabled || closed) return;
     const { approved, disabled } = deps.settings();
     const wanted = new Set(wantedUserPluginIds(entries, approved, disabled));
-    for (const id of [...loadedIds]) {
-      if (wanted.has(id)) continue;
-      await deps.loader.unload(id, '数据文件夹里的插件停用或删了');
-      loadedIds.delete(id);
-    }
-    // 一次装上多个时按依赖先后装：提供方先起来，消费者才不会因缺 requires 服务装不上。
-    const ordered = orderByDependencies(manifests().filter((manifest) => wanted.has(manifest.id)));
-    for (const manifest of ordered) {
-      const id = manifest.id;
-      if (loadedIds.has(id)) continue;
-      const loaded = await deps.loader.load(manifests(), id);
-      if (loaded === null || loaded === undefined) {
-        failures.set(id, '没起来：入口加载失败、缺服务或启动出错，看基座日志');
-      } else {
-        failures.delete(id);
-        loadedIds.add(id);
+    try {
+      for (const id of [...loadedIds]) {
+        if (wanted.has(id)) continue;
+        try {
+          await deps.loader.unload(id, '数据文件夹里的插件停用或删了');
+        } catch (error: unknown) {
+          failures.set(id, '卸载失败：' + (error instanceof Error ? error.message : String(error)));
+        } finally {
+          loadedIds.delete(id);
+        }
       }
+      // 一次装上多个时按依赖先后装：提供方先起来，消费者才不会因缺 requires 服务装不上。
+      const ordered = orderByDependencies(
+        manifests().filter((manifest) => wanted.has(manifest.id)),
+      );
+      for (const manifest of ordered) {
+        const id = manifest.id;
+        if (loadedIds.has(id)) continue;
+        const loaded = await deps.loader.load(manifests(), id);
+        if (loaded === null || loaded === undefined) {
+          failures.set(id, '没起来：入口加载失败、缺服务或启动出错，看基座日志');
+        } else {
+          failures.delete(id);
+          loadedIds.add(id);
+        }
+      }
+    } finally {
+      deps.onStateChanged();
     }
-    deps.onStateChanged();
   }
 
   async function rescanNow(): Promise<void> {
