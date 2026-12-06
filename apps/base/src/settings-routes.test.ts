@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket, type WebSocketServer } from 'ws';
 import { TOKEN_HEADER, type SettingsView } from '@feng/contracts';
 import { startBaseServer, type SettingsRouteOptions } from './http';
+import { MAX_BODY_BYTES } from './request-guard';
 import { openStore } from '../../../packages/store/src/db';
 import { createSettingsService } from '../../../packages/store/src/settings';
 import { attachWebSocket, broadcastSettingsChange } from './ws';
@@ -108,6 +109,42 @@ describe('设置 HTTP 接口', () => {
         body: JSON.stringify({ theme: 'dark'.repeat(40000) }),
       });
       expect(response.status).toBe(413);
+    } finally {
+      started.server.close();
+    }
+  });
+
+  it('请求体多 1 字节回 413，畸形 JSON 回 400', async () => {
+    const started = await start(harness());
+    const base = `http://127.0.0.1:${started.port}`;
+    const oversized = 'x'.repeat(MAX_BODY_BYTES + 1);
+    try {
+      const patched = await fetch(`${base}/settings`, {
+        method: 'PATCH',
+        headers: headers(),
+        body: oversized,
+      });
+      expect(patched.status).toBe(413);
+      expect(((await patched.json()) as { error: { code: string } }).error.code).toBe(
+        'body-too-large',
+      );
+
+      const restored = await fetch(`${base}/settings/restore`, {
+        method: 'POST',
+        headers: headers(),
+        body: oversized,
+      });
+      expect(restored.status).toBe(413);
+
+      const malformed = await fetch(`${base}/settings`, {
+        method: 'PATCH',
+        headers: headers(),
+        body: '{"theme":',
+      });
+      expect(malformed.status).toBe(400);
+      expect(((await malformed.json()) as { error: { code: string } }).error.code).toBe(
+        'bad-request',
+      );
     } finally {
       started.server.close();
     }

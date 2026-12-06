@@ -10,7 +10,7 @@ import {
 import type { SettingsService } from '@feng/store';
 import type { RateLimiter } from './rate-limit';
 import { log } from './log';
-import { APP_ORIGIN, inspectRequestSource, readJsonObject } from './request-guard';
+import { APP_ORIGIN, BODY_TOO_LARGE, inspectRequestSource, readJsonObject } from './request-guard';
 
 export const SETTINGS_PATH = '/settings';
 export const SETTINGS_RESTORE_PATH = '/settings/restore';
@@ -104,8 +104,12 @@ async function patchSettings(
   options: SettingsRouteOptions,
 ): Promise<void> {
   const body = await readJsonObject(request);
+  if (body === BODY_TOO_LARGE) {
+    fail(response, 413, 'body-too-large', '请求体太大');
+    return;
+  }
   if (body === null) {
-    fail(response, 413, 'body-too-large-or-invalid', '请求体过大或不是 JSON 对象');
+    fail(response, 400, 'bad-request', '请求体不是 JSON 对象');
     return;
   }
   const requestId = typeof body['requestId'] === 'string' ? body['requestId'] : null;
@@ -130,8 +134,12 @@ async function restoreSettings(
   options: SettingsRouteOptions,
 ): Promise<void> {
   const body = await readJsonObject(request);
+  if (body === BODY_TOO_LARGE) {
+    fail(response, 413, 'body-too-large', '请求体太大');
+    return;
+  }
   if (body === null) {
-    fail(response, 413, 'body-too-large-or-invalid', '请求体过大或不是 JSON 对象');
+    fail(response, 400, 'bad-request', '请求体不是 JSON 对象');
     return;
   }
   try {

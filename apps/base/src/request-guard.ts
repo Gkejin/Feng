@@ -9,6 +9,8 @@ export const APP_ORIGIN = 'app://local';
 export const RATE_LIMIT_PER_SECOND = 30;
 /** 请求体上限，超了回 413。 */
 export const MAX_BODY_BYTES = 64 * 1024;
+/** readJsonObject 遇到请求体超过上限时返回的取值；null 只表示格式不对。 */
+export const BODY_TOO_LARGE = 'body-too-large';
 /** 单条 WS 消息上限，超了按协议断开。 */
 export const MAX_WS_PAYLOAD_BYTES = 64 * 1024;
 /** 单个请求最多等这么久，超时就不再等它。 */
@@ -60,17 +62,17 @@ export function inspectRequestSource(request: IncomingMessage): SourceFailure | 
   return null;
 }
 
-/** 读一个 JSON 对象请求体；超过上限、不是 JSON 或不是对象都给 null，空体当空对象。 */
+/** 读一个 JSON 对象请求体；超过上限给 BODY_TOO_LARGE，不是 JSON 或不是对象给 null，空体当空对象。 */
 export async function readJsonObject(
   request: IncomingMessage,
-): Promise<Record<string, unknown> | null> {
+): Promise<Record<string, unknown> | null | typeof BODY_TOO_LARGE> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
     size += buffer.length;
     if (size > MAX_BODY_BYTES) {
-      return null;
+      return BODY_TOO_LARGE;
     }
     chunks.push(buffer);
   }

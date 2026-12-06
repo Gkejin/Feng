@@ -6,7 +6,7 @@ import {
   type FengModelLaunch,
   type FengModelLaunchRole,
 } from '@feng/contracts';
-import { readJsonObject } from './request-guard';
+import { BODY_TOO_LARGE, readJsonObject } from './request-guard';
 
 /**
  * 风这个成员改用用户自己接入的模型时，启动它要的那份配置（含明文密钥）。
@@ -78,6 +78,10 @@ async function receive(
   role: FengModelLaunchRole,
 ): Promise<void> {
   const body = await readJsonObject(request);
+  if (body === BODY_TOO_LARGE) {
+    send(response, 413, { error: { code: 'body-too-large', message: '请求体太大' } });
+    return;
+  }
   const launch = body === null ? null : parseFengModelLaunch(body);
   if (launch === null) {
     send(response, 400, { error: { code: 'bad-request', message: '模型启动配置格式不对' } });

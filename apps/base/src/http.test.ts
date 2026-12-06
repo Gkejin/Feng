@@ -3,7 +3,12 @@ import { Agent, request as httpRequest, type Server } from 'node:http';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { APP_CSP, AppError, BUTLER_SECRET_PUSH_PATH } from '@feng/contracts';
+import {
+  APP_CSP,
+  AppError,
+  BUTLER_SECRET_PUSH_PATH,
+  FENG_MODEL_LAUNCH_PATH,
+} from '@feng/contracts';
 import {
   SHUTDOWN_PREPARE_EVENT,
   SHUTDOWN_RUNNING_EVENT,
@@ -11,8 +16,9 @@ import {
   TOKEN_HEADER,
 } from './http';
 import { createButlerSecretVault } from './butler-secret-vault';
+import { createFengModelLaunchStore } from './feng-model-launch';
 import { createConnectionRateLimiter } from './rate-limit';
-import { REQUEST_TIMEOUT_MS } from './request-guard';
+import { MAX_BODY_BYTES, REQUEST_TIMEOUT_MS } from './request-guard';
 import { BASE_VERSION } from './version';
 
 const TOKEN = 'a'.repeat(64);
@@ -195,6 +201,34 @@ describe('基座 HTTP 接口', () => {
       headers: { [TOKEN_HEADER]: TOKEN },
     });
     expect(response.status).toBe(404);
+  });
+
+  it('模型启动配置请求体超过上限回 413，畸形 JSON 回 400', async () => {
+    const store = createFengModelLaunchStore();
+    const started = await startBaseServer(TOKEN, undefined, undefined, undefined, undefined, {
+      fengModelLaunch: store,
+    });
+    server = started.server;
+    const url = `http://127.0.0.1:${started.port}${FENG_MODEL_LAUNCH_PATH}`;
+    const oversized = 'x'.repeat(MAX_BODY_BYTES + 1);
+    const tooLarge = await fetch(url, {
+      method: 'PUT',
+      headers: { [TOKEN_HEADER]: TOKEN, 'content-type': 'application/json' },
+      body: oversized,
+    });
+    expect(tooLarge.status).toBe(413);
+    expect(((await tooLarge.json()) as { error: { code: string } }).error.code).toBe(
+      'body-too-large',
+    );
+    expect(store.get()).toBeNull();
+
+    const malformed = await fetch(url, {
+      method: 'PUT',
+      headers: { [TOKEN_HEADER]: TOKEN, 'content-type': 'application/json' },
+      body: '{"api":',
+    });
+    expect(malformed.status).toBe(400);
+    expect(store.get()).toBeNull();
   });
 
   it('管家密钥推送同一来源第 31 次回 429', async () => {
