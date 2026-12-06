@@ -34,7 +34,11 @@ function startMemoryPage(host: PluginHost): Disposer {
     openMemoryDraft(detail.label, detail.text);
   };
   window.addEventListener('feng-memory-draft', onDraft);
+  // 宿主要开设置页或插件整页了：记忆页层级最高，不让位新页就落在它底下。
+  const onPageOpening = (): void => closeMemory(false);
+  window.addEventListener('feng-page-opening', onPageOpening);
   return () => {
+    window.removeEventListener('feng-page-opening', onPageOpening);
     stopCommand();
     window.removeEventListener('hashchange', onHash);
     window.removeEventListener('feng-memory-draft', onDraft);

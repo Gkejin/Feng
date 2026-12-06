@@ -180,6 +180,12 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [host?.startMode]);
 
+  // 设置页或插件整页一开，先请记忆页让位：它层级最高，不收起新开的页就落在它底下，看着点了没反应。
+  // 从设置页里开记忆页时设置还开着、这里不再触发，记忆页照样盖在设置上，关了回到设置。
+  useEffect(() => {
+    if (settingsOpen || pageKey !== '') window.dispatchEvent(new Event('feng-page-opening'));
+  }, [settingsOpen, pageKey]);
+
   useEffect(() => {
     let active = true;
     void window.fengApp.getPortableState().then(

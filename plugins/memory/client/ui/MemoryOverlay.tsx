@@ -60,8 +60,8 @@ export function openMemoryFromHash(hash: string): boolean {
   return true;
 }
 
-/** 关页：地址退回打开前的样子，焦点还给打开它的那个按钮。 */
-export function closeMemory(): void {
+/** 关页：地址退回打开前的样子，焦点还给打开它的那个按钮；别的页要开时让位，焦点留给新页。 */
+export function closeMemory(restoreFocus = true): void {
   if (!page.getState().open) return;
   page.setState({ open: false, target: null, draft: null });
   window.history.replaceState(
@@ -70,7 +70,7 @@ export function closeMemory(): void {
     `${window.location.pathname}${window.location.search}${returnTo.hash}`,
   );
   const focus = returnTo.focus;
-  if (focus !== null) window.setTimeout(() => focus.focus(), 0);
+  if (restoreFocus && focus !== null) window.setTimeout(() => focus.focus(), 0);
 }
 
 /** 记忆页本体：桥照宿主给的接口搭，页里的命令、事件和设置读写都走它。 */
