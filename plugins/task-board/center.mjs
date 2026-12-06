@@ -1455,7 +1455,43 @@ export function submit(center, actor, input, now) {
   }
   closeSegment(task, now);
   const summary = str(record.summary);
-  const changedFiles = strings(record.changedFiles);
+  // 只读件不拿整仓的未提交改动判越界：共享工作区里别的进程写的文件也会出现在 git status 里（t1159）。
+  // 只认交回明确报上来的本会话写过的文件；既没报会话清单、又没有提交号能证明是这件单独做的，就当没改文件。
+  const reportedFiles = strings(record.changedFiles);
+  const hasSessionList = Array.isArray(record.sessionFiles);
+  // 两份清单可能一边写反斜杠、一边写正斜杠：按同一套规则归一后再比。
+  const sessionFiles = new Set(
+    (hasSessionList ? strings(record.sessionFiles) : []).map(normalizeScopePath),
+  );
+  const changedFiles = [
+    ...new Set(
+      !task.readOnly
+        ? reportedFiles
+        : hasSessionList
+          ? reportedFiles.filter((file) => sessionFiles.has(normalizeScopePath(file)))
+          : str(record.commit) !== ''
+            ? reportedFiles
+            : [],
+    ),
+  ];
+  // 差异和产物也跟着收窄，避免别人改的文件的差异把只读件卡住。
+  const deliveryRecord = task.readOnly
+    ? {
+        ...record,
+        artifacts: (Array.isArray(record.artifacts) ? record.artifacts : []).filter(
+          (item) =>
+            isRecord(item) &&
+            changedFiles.some(
+              (file) => normalizeScopePath(file) === normalizeScopePath(str(item.path)),
+            ),
+        ),
+        diffs: Object.fromEntries(
+          Object.entries(isRecord(record.diffs) ? record.diffs : {}).filter(([path]) =>
+            changedFiles.some((file) => normalizeScopePath(file) === normalizeScopePath(path)),
+          ),
+        ),
+      }
+    : record;
   // 失联后没有领取记录了，续租和真动静都没处写；件马上转待验收，也不用再看门狗盯着。
   if (late === null) {
     task.claim.leaseUntil = now + LEASE_MS;
@@ -1474,7 +1510,7 @@ export function submit(center, actor, input, now) {
       error: reason,
     };
   }
-  const delivery = deliveryOf(task, record, changedFiles);
+  const delivery = deliveryOf(task, deliveryRecord, changedFiles);
   const outside = delivery.error
     ? []
     : task.readOnly

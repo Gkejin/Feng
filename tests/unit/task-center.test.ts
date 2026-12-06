@@ -839,8 +839,75 @@ describe('任务中心：交、验收、退回', () => {
     const readOnly = published(center, { writeScope: [], readOnly: true });
     claimFor(center, 'marvis');
     expect(
-      submit(center, dispatcher, { taskId: readOnly, changedFiles: ['x.md'] }, NOW).error,
+      submit(
+        center,
+        dispatcher,
+        { taskId: readOnly, changedFiles: ['x.md'], sessionFiles: ['x.md'] },
+        NOW,
+      ).error,
     ).toContain('只读');
+  });
+
+  it('只读件没带提交号和会话清单：整仓未提交的改动不算它改的，照收', () => {
+    const center = createCenter();
+    const id = published(center, { writeScope: [], readOnly: true });
+    claimFor(center, 'antigravity');
+    const others = ['风/数据/我的/notes.md', 'plugins/groups/server/index.mjs'];
+    const result = submit(
+      center,
+      dispatcher,
+      {
+        taskId: id,
+        changedFiles: others,
+        diffs: { [others[0]!]: '别的进程写的' },
+        artifacts: [{ path: others[0], absolutePath: 'D:/仓库/风/数据/我的/notes.md' }],
+      },
+      NOW,
+    );
+    expect(result.ok).toBe(true);
+    expect(result.error).toBe('');
+    expect(center.tasks.get(id)?.status).toBe('submitted');
+    expect(center.tasks.get(id)?.submission?.changedFiles).toEqual([]);
+    expect(center.tasks.get(id)?.submission?.diffs).toEqual({});
+    expect(center.tasks.get(id)?.submission?.artifacts).toEqual([]);
+  });
+
+  it('只读件带会话清单：只拿本会话写过的文件判越界，不牵连别人的', () => {
+    const center = createCenter();
+    const id = published(center, { writeScope: [], readOnly: true });
+    claimFor(center, 'antigravity');
+    const result = submit(
+      center,
+      dispatcher,
+      {
+        taskId: id,
+        changedFiles: ['x.md', '风/数据/我的/notes.md'],
+        sessionFiles: ['x.md'],
+      },
+      NOW,
+    );
+    expect(result.returned).toBe(true);
+    expect(result.error).toContain('只读');
+    expect(result.error).toContain('x.md');
+    expect(result.error).not.toContain('notes.md');
+  });
+
+  it('只读件会话清单和改动清单斜杠写法不同也认：同一个文件照样判越界', () => {
+    const center = createCenter();
+    const id = published(center, { writeScope: [], readOnly: true });
+    claimFor(center, 'antigravity');
+    const result = submit(
+      center,
+      dispatcher,
+      {
+        taskId: id,
+        changedFiles: ['src/login/打印.md'],
+        sessionFiles: ['src\\login\\打印.md'],
+      },
+      NOW,
+    );
+    expect(result.returned).toBe(true);
+    expect(result.error).toContain('src/login/打印.md');
   });
 
   it('交了自动留下程序核过的产物、位置和差异；产物越界或位置不符当场退回', () => {
