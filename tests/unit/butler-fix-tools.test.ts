@@ -22,11 +22,25 @@ function harness(initial: Record<string, unknown> = { theme: 'light' }) {
       return { applied: true };
     },
   };
+  const listeners = new Map<string, ((payload: unknown) => void)[]>();
   const ctx = {
     'settings:service': settings,
     emit: (event: string, payload: Payload) => emitted.push({ event, payload }),
+    on: (event: string, listener: (payload: unknown) => void) => {
+      const list = listeners.get(event) ?? [];
+      list.push(listener);
+      listeners.set(event, list);
+      return () =>
+        listeners.set(
+          event,
+          (listeners.get(event) ?? []).filter((item) => item !== listener),
+        );
+    },
   };
   const runtime = createButlerRuntime(ctx, {});
+  const fire = (event: string, payload: Payload) => {
+    for (const listener of [...(listeners.get(event) ?? [])]) listener(payload);
+  };
   const results = () => {
     const last = emitted.filter((item) => item.event === 'butler/state').at(-1);
     return ((last?.payload['state'] as Payload | undefined)?.['toolResults'] ?? []) as Payload[];
@@ -42,7 +56,16 @@ function harness(initial: Record<string, unknown> = { theme: 'light' }) {
     });
     return results().find((item) => item['requestId'] === requestId);
   };
-  return { runtime, values, emitted, call };
+  return { runtime, values, emitted, call, fire };
+}
+
+/** 群里报告某段会话属于哪个群；没报告就等于查不到。 */
+function announceSessions(h: ReturnType<typeof harness>, sessions: Payload[]) {
+  h.fire('groups/state', {
+    type: 'groups/state',
+    pluginId: 'groups',
+    state: { sessions },
+  });
 }
 
 describe('管家群里的风调管家的工具', () => {
@@ -54,7 +77,9 @@ describe('管家群里的风调管家的工具', () => {
   });
 
   it('改设置：确认卡进审批队列挂在管家群那段会话里；批了才写入，并在管家群说一声', async () => {
-    const { call, values, emitted, runtime } = harness();
+    const h = harness();
+    announceSessions(h, [{ id: 'c-butler', groupId: 'group-butler' }]);
+    const { call, values, emitted, runtime } = h;
     const result = await call('BUTLER-005', { key: 'theme', value: 'dark' }, 'r2');
     expect(result).toMatchObject({ ok: true });
     expect(String(result?.['text'])).toContain('等用户批');
@@ -80,7 +105,9 @@ describe('管家群里的风调管家的工具', () => {
   });
 
   it('不批就作废，设置不动；别人的审批决定不理', async () => {
-    const { call, values, emitted, runtime } = harness();
+    const h = harness();
+    announceSessions(h, [{ id: 'c-butler', groupId: 'group-butler' }]);
+    const { call, values, emitted, runtime } = h;
     await call('BUTLER-005', { key: 'theme', value: 'dark' }, 'r4');
     const card = emitted.find((item) => item.event === 'approvals/command')?.payload[
       'card'
