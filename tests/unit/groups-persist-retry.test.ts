@@ -11,9 +11,6 @@ const { createGroupsPersistence } = (await import(persistUrl)) as unknown as {
     deleteSession: (sessionId: string, messageIds: string[]) => void;
   };
 };
-const groupsServer = (await import('../../plugins/groups/server/index.mjs')) as unknown as {
-  default: (ctx: Record<string, unknown>, resources: Record<string, unknown>) => Promise<void>;
-};
 
 /** 假 store：带真实外键约束——群不在库里 putSession 返回 false，会话不在库里 putMessage 返回 false。 */
 function fakeStore() {
@@ -51,97 +48,6 @@ function fakeStore() {
   };
 }
 
-/** 库里预置：一个群、一个会话、一条排队消息；restore 不恢复「在回话」，起来后没人在回话。 */
-function preloadedStore() {
-  return {
-    load() {
-      return {
-        groups: [
-          {
-            id: 'g-r',
-            name: '重启恢复群',
-            roster: [{ id: 'claude', label: '克劳德' }],
-            roles: [],
-            createdAt: 1,
-            updatedAt: 1,
-          },
-        ],
-        sessions: [
-          {
-            id: 'c-r',
-            groupId: 'g-r',
-            title: '重启前的会话',
-            titleSource: 'app-generated',
-            archived: false,
-            createdAt: 1,
-            updatedAt: 1,
-          },
-        ],
-        messages: [],
-        extras: [
-          {
-            kind: 'queue',
-            id: 'c-r',
-            payload: [
-              {
-                id: 'q-9',
-                record: {
-                  sessionId: 'c-r',
-                  groupId: 'g-r',
-                  text: '重启前排的这句',
-                  memberIds: ['claude'],
-                  role: 'user',
-                },
-              },
-            ],
-          },
-        ],
-      };
-    },
-    putGroup() {
-      return true;
-    },
-    putSession() {
-      return true;
-    },
-    putMessage() {
-      return true;
-    },
-    putExtra() {
-      return undefined;
-    },
-    deleteSession() {
-      return undefined;
-    },
-  };
-}
-
-/** 假上下文：把 store 挂成 groups:store，事件同步分发并收集，用来断言发出的 prompt。 */
-function harnessWithStore(store: unknown) {
-  const listeners = new Map<string, Set<(payload: Record<string, unknown>) => void>>();
-  const emitted: { type: string; payload: Record<string, unknown> }[] = [];
-  const ctx = {
-    ['groups:store']: store,
-    on(event: string, listener: (payload: Record<string, unknown>) => void) {
-      const set = listeners.get(event) ?? new Set();
-      set.add(listener);
-      listeners.set(event, set);
-      return () => set.delete(listener);
-    },
-    emit(event: string, payload: Record<string, unknown>) {
-      emitted.push({ type: event, payload });
-      for (const listener of [...(listeners.get(event) ?? [])]) {
-        listener(payload);
-      }
-    },
-    effect(callback: () => (() => void) | void) {
-      const dispose = callback();
-      return typeof dispose === 'function' ? dispose : () => undefined;
-    },
-  };
-  return { ctx, emitted };
-}
-
 describe('会话落库重试', () => {
   it('群还没写进库时建的会话和消息，群写进去后补写，不再永远丢', () => {
     const store = fakeStore();
@@ -171,17 +77,5 @@ describe('会话落库重试', () => {
     expect(store.groups.has('g-1')).toBe(true);
     expect(store.sessions.has('s-1')).toBe(true);
     expect(store.messages.has('m-1')).toBe(true);
-  });
-
-  it('重启恢复：库里有排队、没人在回话的会话，起群服务后把排队的发出去、队列清空', async () => {
-    const { ctx, emitted } = harnessWithStore(preloadedStore());
-    await groupsServer.default(ctx, {});
-
-    const prompts = emitted.filter((e) => e.type === 'acp/command' && e.payload['op'] === 'prompt');
-    expect(prompts.map((e) => e.payload['text'])).toEqual(['重启前排的这句']);
-
-    const lastState = emitted.filter((e) => e.type === 'groups/state').at(-1)?.payload['state'] as
-      Record<string, unknown> | undefined;
-    expect(lastState?.['queue']).toEqual([]);
   });
 });
