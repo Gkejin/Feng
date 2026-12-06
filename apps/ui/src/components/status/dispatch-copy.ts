@@ -14,6 +14,7 @@ export function dispatchFailureLabel(op: DispatchFailureOperation, value?: boole
  */
 const WARNING_NOTICE_KINDS: ReadonlySet<string> = new Set([
   'quota_blocked',
+  'member_failed',
   'worktree_missing',
   'checkpoint_failed',
   'dispatch_rules_blocked',

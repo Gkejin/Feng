@@ -15,6 +15,7 @@ describe('派活通知上不上提示条', () => {
   it('要留意的用提醒色，已在别处显示的不重复上条', () => {
     expect(dispatchNoticeTone('quota_blocked')).toBe('warning');
     expect(dispatchNoticeTone('checkpoint_failed')).toBe('warning');
+    expect(dispatchNoticeTone('member_failed')).toBe('warning');
     expect(dispatchNoticeTone('resumed')).toBe('neutral');
     expect(dispatchNoticeTone('paused')).toBeNull();
     expect(dispatchNoticeTone('concurrency')).toBeNull();
