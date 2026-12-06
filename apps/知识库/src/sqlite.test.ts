@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Worker } from 'node:worker_threads';
 import { afterEach, describe, expect, it } from 'vitest';
 import { 取向量扩展路径 } from './嵌入.ts';
 import {
@@ -274,6 +275,69 @@ describe('SQLite FTS5 trigram', () => {
       }
     } finally {
       rmSync(目录, { recursive: true, force: true });
+    }
+  });
+
+  it('别的连接持写锁建索引时开库等锁，不直接报忙，并读到它写下的行', async () => {
+    const 目录 = mkdtempSync(join(tmpdir(), 'pa-sqlite-锁-'));
+    const 数据库路径 = join(目录, 'index.sqlite');
+    // 同一线程里同步开库会把释放锁的回调也堵住，所以持锁方放 Worker：它建好文件表、
+    // BEGIN IMMEDIATE 写一行，通知主线程已拿锁，等 300 毫秒再 COMMIT。
+    const 通知 = new Int32Array(new SharedArrayBuffer(8));
+    const worker = new Worker(
+      `
+      const { DatabaseSync } = require('node:sqlite');
+      const { workerData } = require('node:worker_threads');
+      const db = new DatabaseSync(workerData.数据库路径);
+      db.exec('PRAGMA journal_mode = WAL');
+      db.exec(
+        'CREATE TABLE IF NOT EXISTS 文件 (路径 TEXT PRIMARY KEY, 相对路径 TEXT NOT NULL,' +
+          ' 范围 TEXT NOT NULL, 修改时间毫秒 REAL NOT NULL, 修改时间 TEXT NOT NULL, 大小 INTEGER NOT NULL)',
+      );
+      db.exec('BEGIN IMMEDIATE');
+      db.prepare(
+        'INSERT INTO 文件(路径, 相对路径, 范围, 修改时间毫秒, 修改时间, 大小) VALUES (?, ?, ?, ?, ?, ?)',
+      ).run('数据/持锁方.md', '数据/持锁方.md', '测试', 1000, '2026-11-23T00:00:00.000Z', 100);
+      Atomics.store(workerData.通知, 0, 1);
+      Atomics.notify(workerData.通知, 0);
+      Atomics.wait(workerData.通知, 1, 0, 300);
+      db.exec('COMMIT');
+      db.close();
+      `,
+      { eval: true, workerData: { 数据库路径, 通知 } },
+    );
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const 轮询 = setInterval(() => {
+          if (Atomics.load(通知, 0) === 1) {
+            clearInterval(轮询);
+            resolve();
+          }
+        }, 5);
+        worker.once('error', (错误: unknown) => {
+          clearInterval(轮询);
+          reject(错误 instanceof Error ? 错误 : new Error(String(错误)));
+        });
+      });
+      // 持锁期间开库：等锁到手才建块表，不该抛 SQLITE_BUSY。
+      const { db } = 打开索引数据库(数据库路径);
+      try {
+        expect(
+          db
+            .prepare('SELECT 路径 FROM 文件')
+            .all()
+            .map((行) => String(行['路径'])),
+        ).toEqual(['数据/持锁方.md']);
+      } finally {
+        db.close();
+      }
+    } finally {
+      await worker.terminate();
+      try {
+        rmSync(目录, { recursive: true, force: true });
+      } catch {
+        // 开库失败时句柄还开着，Windows 上删不掉；别让清理盖住真正的报错，留系统清理临时目录。
+      }
     }
   });
 

@@ -189,11 +189,16 @@ function 确保新列(db: DatabaseSync): void {
   db.exec('DELETE FROM 文件');
 }
 
+// 别的连接正在建索引时（索引那边 BEGIN IMMEDIATE 一直持写锁），开库要等锁而不是立刻抛 SQLITE_BUSY：
+// 等满 3 秒还拿不到才算忙，插件搜索不会一碰锁就退回扫文件夹。
+const 等锁毫秒 = 3000;
+
 export function 打开索引数据库(
   数据库路径: string,
   vec扩展路径?: string,
 ): { db: DatabaseSync; 建表结果: 建表结果 } {
   const db = new DatabaseSync(数据库路径, { allowExtension: true });
+  db.exec('PRAGMA busy_timeout = ' + 等锁毫秒);
   db.exec('PRAGMA journal_mode = WAL');
   const 扩展已加载 = 安装扩展(db, vec扩展路径);
   db.exec(建表语句);
