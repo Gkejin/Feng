@@ -7,6 +7,18 @@
  * PleasePrompto/google-ai-mode-mcp、MatrixAges/ai-mode-copy、timoncool/google-ai-mode-mcp、
  * jiajiamomomo/Google-ai-mode-toc。只参考选择器思路，没有复制代码。
  */
+/* 取回答的判定（纯函数）：够长且没在停时，标了完成静满 SETTLE_MS 就收；
+ * 没标完成要静满 3 倍 SETTLE_MS 才收。抽成纯函数单测，别只靠端到端带。 */
+const SETTLE_MS = 1000;
+const MIN_ANSWER_LENGTH = 10;
+function answerReady({ textLength, stopping, stableMs, complete }) {
+  return (
+    textLength >= MIN_ANSWER_LENGTH &&
+    !stopping &&
+    stableMs >= (complete ? SETTLE_MS : SETTLE_MS * 3)
+  );
+}
+
 (function () {
   'use strict';
 
@@ -67,10 +79,8 @@
 
   const NORMAL_TIMEOUT_MS = 5 * 60 * 1000;
   const ACCEPT_TIMEOUT_MS = 15000;
-  const SETTLE_MS = 1000;
   const CITATION_WAIT_MS = 300;
   const MAX_CITATIONS = 30;
-  const MIN_ANSWER_LENGTH = 10;
   // 页面上出现这些字样就算额度用完/被限流，交给连接器把并发退回 1 件。
   const RATE_LIMIT_RE =
     /(额度(已)?用完|配额(已)?用完|用量(已)?用完|超出(了)?额度|额度不足|达到(了)?上限|请稍后再试|请稍后重试|稍后再试|请求(过于)?频繁|操作(过于)?频繁|太频繁|rate\s*limit|quota\s*exceeded|too\s*many\s*requests|resource_exhausted|try\s*again\s*later)/i;
@@ -519,10 +529,12 @@
       }
       const complete = container ? isComplete(container) : false;
       if (
-        lastText.length >= MIN_ANSWER_LENGTH &&
-        !stopping &&
-        Date.now() - stableSince >= SETTLE_MS &&
-        (complete || Date.now() - stableSince >= SETTLE_MS)
+        answerReady({
+          textLength: lastText.length,
+          stopping: stopping,
+          stableMs: Date.now() - stableSince,
+          complete: complete,
+        })
       ) {
         progress(id, '取回答');
         const links = container ? await collectLinks(container) : [];
