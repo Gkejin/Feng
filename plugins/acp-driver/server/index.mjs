@@ -34,6 +34,15 @@ export default async function apply(ctx, resources, options = {}) {
     // 没显式给工作目录的会话落在「数据/会话/<会话编号>」里，删会话时整目录删。
     dataDir: resources?.['dataDir'],
     resolveLaunch: (memberId, overrides) => {
+      // 登记里标了 testOnly 的假成员只在端到端和单测里起：正式用起会话直接回失败，
+      // 不把假成员脚本的回复当成这个成员说的话。
+      if (
+        !e2eFakeMembers &&
+        process.env['VITEST'] !== 'true' &&
+        registry()?.get(memberId)?.testOnly === true
+      ) {
+        throw new Error(`测试用的假成员只在测试里能起，这次没有起会话：成员 ${memberId}`);
+      }
       if (e2eFakeMembers && memberId !== 'fake-member') {
         if (!fakeReported.has(memberId)) {
           process.stderr.write(`[e2e] 成员 ${memberId} 的真驱动拒绝启动，已换假驱动\n`);
