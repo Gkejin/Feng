@@ -540,6 +540,43 @@ function missingFields(task) {
   return missing;
 }
 
+/** 卡里不许写人称和来历：发布、改卡都查标题、目标、步骤、补充、验收。反引号包的代码、路径里的字不算；「其他」「他人」这类词里的「他」也不算。 */
+const VOICE_FIELDS = [
+  ['title', '标题'],
+  ['goal', '目标'],
+  ['steps', '步骤'],
+  ['notes', '补充'],
+  ['verify', '验收'],
+];
+/** 去掉反引号里的代码和路径，剩下的才查人称和来历。 */
+function withoutCodeAndPaths(text) {
+  return String(text)
+    .replace(/`+[\s\S]*?`+/gu, '')
+    .replace(/[^\s，。；：、（）「」]*[/\\][^\s，。；：、（）「」]*/gu, '')
+    .replace(/\b[\w-]+\.[A-Za-z0-9]{1,8}\b/gu, '');
+}
+/** 这段文字里命中的人称/来历的字；「其他」「他人」里的「他」不算。 */
+function voiceWords(text) {
+  const clean = withoutCodeAndPaths(text).replaceAll('其他', '').replaceAll('他人', '');
+  return ['用户', '你', '我', '他', '原话'].filter((word) => clean.includes(word));
+}
+/**
+ * 口吻校验：返回报错串，干净就返回空串。onlyFields 给了就只查这些字段（改卡只查这次改的），
+ * 不给就五个都查（发布）。报错写明哪个字段、命中哪几个字，调用方照着改。
+ */
+function checkCardVoice(task, onlyFields) {
+  const problems = [];
+  for (const [field, label] of VOICE_FIELDS) {
+    if (onlyFields && !onlyFields.includes(field)) continue;
+    const value = task[field];
+    const parts = Array.isArray(value) ? value : [value];
+    const hits = new Set();
+    for (const part of parts) for (const word of voiceWords(part)) hits.add(word);
+    if (hits.size > 0) problems.push(`${label}里写了「${[...hits].join('」「')}」`);
+  }
+  return problems.length === 0 ? '' : `任务卡不许有人称和来历：${problems.join('；')}`;
+}
+
 function applyFields(task, input) {
   // 重活标记只收 true/false：写成别的当场报，别静默当成没表态。
   if ('heavy' in input && input.heavy !== undefined && typeof input.heavy !== 'boolean') {
@@ -662,6 +699,8 @@ function publishAs(center, actor, input, now, allowed, proposal) {
     const broad = sharedScopeHit(task.writeScope, task.repoPath);
     if (broad !== null) return fail(`写范围要写到具体文件，不能写整个共享目录「${broad}」`);
   }
+  const voiceBad = checkCardVoice(task);
+  if (voiceBad !== '') return fail(voiceBad);
   const missing = missingFields(task);
   // 界面（用户身份）发来的只要求写标题：目标、步骤、怎么验、写范围写得粗的先进待主助手拆，
   // 标 needsSplit、状态照常待领，但派活程序不自动派它，等主助手补全。
@@ -758,6 +797,8 @@ export function edit(center, actor, input, now) {
     const broad = sharedScopeHit(next.writeScope, next.repoPath);
     if (broad !== null) return fail(`写范围要写到具体文件，不能写整个共享目录「${broad}」`);
   }
+  const voiceBad = checkCardVoice(next, Object.keys(changes));
+  if (voiceBad !== '') return fail(voiceBad);
   const missing = next.container ? [] : missingFields(next);
   if (missing.length > 0) return fail(`改完还缺${missing.join('、')}，不能这样改`);
   const cycle = checkDependsOn(center, next);
