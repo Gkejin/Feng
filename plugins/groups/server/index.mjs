@@ -67,7 +67,15 @@ import {
   runningMembers,
   sendMessage,
 } from '../timeline.mjs';
-import { editQueued, enqueue, moveQueued, putBack, queueView, takeQueued } from '../queue.mjs';
+import {
+  editQueued,
+  enqueue,
+  moveQueued,
+  putBack,
+  queueEntries,
+  queueView,
+  takeQueued,
+} from '../queue.mjs';
 import { clearDraft, draftKey, draftOf, setDraft } from '../drafts.mjs';
 import { withForkContext, withRewindContext } from '../fork-context.mjs';
 import { AVATAR_MIME_TYPES, MAX_AVATAR_BYTES, normalizeAvatarKind } from '../avatar.mjs';
@@ -1354,6 +1362,16 @@ export default async function apply(ctx, resources) {
       stopMembers?.();
     };
   }, 'groups:events');
+
+  // 重启恢复：库里有排队、却没人在回话的会话，群服务起来后照常把排着的发出去。
+  // 发不出去（成员都没了、群不在了等）放回队里，留着让你改或删。
+  for (const [sessionId, items] of queueEntries(state)) {
+    if (items.length === 0 || runningMembers(state, sessionId).length > 0) continue;
+    const next = takeQueued(state, sessionId);
+    if (next !== null && deliver(next.record, sessionId) === '') {
+      putBack(state, sessionId, next);
+    }
+  }
 
   emitState();
   return undefined;
