@@ -183,7 +183,6 @@ export function createBaseServer(
   options: BaseServerOptions = {},
 ): Server {
   const limiter = options.rateLimiter ?? createConnectionRateLimiter();
-  const avatarLimiter = createConnectionRateLimiter();
   const butlerSecretLimiter = createRateLimiter();
   const timeoutMs = options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
   const server = createServer((request, response) => {
@@ -199,8 +198,7 @@ export function createBaseServer(
     }
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
     const pathname = url.pathname;
-    const routeLimiter = pathname === '/avatar' ? avatarLimiter : limiter;
-    if (!routeLimiter.allow(request.socket)) {
+    if (!limiter.allow(request.socket)) {
       reject(response, 429, 'rate-limited');
       return;
     }

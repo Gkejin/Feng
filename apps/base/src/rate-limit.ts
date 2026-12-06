@@ -51,6 +51,10 @@ export function createRateLimiter(
       const at = now();
       const bucket = buckets.get(key);
       if (bucket === undefined || at - bucket.startedAt >= 1000) {
+        if (bucket !== undefined) {
+          // 窗口过期先删旧键再建新桶，免得来过一次的键永久留在 Map 里只增不删。
+          buckets.delete(key);
+        }
         buckets.set(key, { count: 1, startedAt: at });
         return true;
       }
