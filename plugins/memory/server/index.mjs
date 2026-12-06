@@ -6,7 +6,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { createHash } from 'node:crypto';
 import {
-  CORE_MEMORY_FILE_NAME,
+  CORE_MEMORY_PATHS,
   MEMORY_COMMAND_EVENT,
   MEMORY_MAGPIE_OFF_CODE,
   MEMORY_MCP_DIR_NAME,
@@ -623,7 +623,22 @@ async function ruleEntry(context, name) {
 }
 
 /**
- * 规则：记忆文件夹最外层的 .md（配置指向的那份、通用记忆.md 排最前），再接「记忆」子文件夹里各层的 .md。
+ * 核心记忆：先找「记忆/通用记忆.md」，再找最外层的「通用记忆.md」；链到外面、读不到的当没有。
+ * 核心记忆挪进「记忆」之后，记忆页排序和标记认的还是这一份。
+ */
+async function findCoreMemoryPath(context) {
+  for (const relative of CORE_MEMORY_PATHS) {
+    try {
+      return await controlledFile(context, resolve(context.root, ...relative.split('/')));
+    } catch {
+      // 这个位置没有，看下一个。
+    }
+  }
+  return null;
+}
+
+/**
+ * 规则：记忆文件夹最外层的 .md（配置指向的那份、核心记忆排最前），再接「记忆」子文件夹里各层的 .md。
  * 最外层的读不了就整份报错（和以前一样）；「记忆」里哪份读不了只跳过那一份。
  */
 async function listRuleFiles(ctx, configuredPath) {
@@ -643,7 +658,7 @@ async function listRuleFiles(ctx, configuredPath) {
       }
     }
   }
-  const core = resolve(context.root, CORE_MEMORY_FILE_NAME);
+  const core = await findCoreMemoryPath(context);
   const rank = (rule) =>
     rule.path === context.configured ? 0 : rule.path === core ? 1 : rule.name.includes('/') ? 3 : 2;
   // 「记忆」里的照列出来的先后（同一层先文件、再子文件夹），只给最外层的按名字排。
@@ -652,7 +667,12 @@ async function listRuleFiles(ctx, configuredPath) {
       rank(left) - rank(right) ||
       (rank(left) === 2 ? left.name.localeCompare(right.name, 'zh-CN') : 0),
   );
-  return { rules, rulesPath: context.configured, projectRoot: context.root };
+  // 核心记忆带 isCore，界面靠它认；挪进「记忆」以后它在子文件夹里，光看位置分不出来。
+  return {
+    rules: rules.map((rule) => ({ ...rule, isCore: core !== null && rule.path === core })),
+    rulesPath: context.configured,
+    projectRoot: context.root,
+  };
 }
 
 /** SKILL.md 开头那段里写的 description；没写就取正文第一句。 */

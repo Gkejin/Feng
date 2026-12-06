@@ -17,6 +17,14 @@ export const MEMORY_SKILLS_DIR_NAME = '技能';
 export const MEMORY_SKILL_FILE_NAME = 'SKILL.md';
 /** 放细则的那一格：记忆页「规则」除了最外层的几份，还列这里各层的 .md。 */
 export const MEMORY_RULES_DIR_NAME = '记忆';
+/**
+ * 核心记忆在记忆文件夹里的两个位置，新的在前：先找「记忆/通用记忆.md」，再找最外层的「通用记忆.md」。
+ * 核心记忆已经挪进「记忆」的照新位置读；没挪过的老用户的还留在最外层，两个都认。
+ */
+export const CORE_MEMORY_PATHS = [
+  `${MEMORY_RULES_DIR_NAME}/${CORE_MEMORY_FILE_NAME}`,
+  CORE_MEMORY_FILE_NAME,
+] as const;
 /** 放项目资料的那一格：有它时记忆页「项目资料」列它下面各层的文件。 */
 export const MEMORY_PROJECTS_DIR_NAME = '项目';
 /** 放踩坑和跨项目结论的那一格：记忆页单列「经验」，和用户文件夹里的叫法一样。 */

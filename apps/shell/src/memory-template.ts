@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import {
   CORE_MEMORY_FILE_NAME,
+  CORE_MEMORY_PATHS,
   MEMORY_MCP_DIR_NAME,
   MEMORY_PROJECTS_DIR_NAME,
   MEMORY_RULES_DIR_NAME,
@@ -19,19 +20,18 @@ const README = `# 我的
 
 这是你自己的 Ai-Memory：你电脑上的各家 AI（Claude Code、Codex 这些）共用的长期记忆，全是普通的 Markdown 文件，用记事本也能改。
 
-- [通用记忆.md](通用记忆.md)：每次开工前都要读的那份。写你是谁、怎么跟你说话、哪些事绝对不能做。
-- [记忆](记忆/说明.md)：只在某类事情上才用到的细则。
-- [经验](经验/说明.md)：踩过的坑、试出来的做法，下次照着做。
-- [技能](技能/说明.md)：固定的做事流程。
-- [项目](项目/说明.md)：每个项目一个文件夹，放方案和查过的资料。
-- [MCP](MCP/说明.md)：你自己接入的 MCP 服务器，一个一份 \`.json\`。
+- [记忆/通用记忆.md](记忆/通用记忆.md)：每次开工前都要读的那份核心记忆，是这一格的入口。写你是谁、怎么跟你说话、哪些事绝对不能做；只在某类事情上才用到的细则也放这一格，一个文件一类。
+- [经验](经验/索引.md)：踩过的坑、试出来的做法，下次照着做。
+- [技能](技能/索引.md)：固定的做事流程。
+- [项目](项目/索引.md)：每个项目一个文件夹，放方案和查过的资料。
+- [MCP](MCP/索引.md)：你自己接入的 MCP 服务器，一个一份 \`.json\`。
 
 在风的「记忆管理」里能勾选哪些 AI 同步这份记忆。想在别的电脑上也用，自己建一个私有的 Git 仓库，在风的设置里填上地址。
 `;
 
 const CORE = `# 通用记忆
 
-各家 AI 每次开工前读这一份。只写换个对话也一直成立的事；细则放进 \`记忆/\`，坑和做法放进 \`经验/\`，项目资料放进 \`项目/\`。
+这一份是核心记忆，放在 \`记忆/\` 里，是这一格的入口；各家 AI 每次开工前读的都是它。只写换个对话也一直成立的事；别的细则也放进 \`记忆/\`，一个文件一类，比如写代码的规矩、做设计的规矩，这份里写清什么时候来读哪份。坑和做法放进 \`经验/\`，项目资料放进 \`项目/\`。
 
 ## 关于我
 
@@ -83,8 +83,6 @@ const MCP_NOTE = `# MCP
 `;
 
 const FOLDER_NOTES: Readonly<Record<string, string>> = {
-  [MEMORY_RULES_DIR_NAME]:
-    '# 记忆\n\n只在某类事情上才用到的细则，比如写代码的规矩、做设计的规矩。一类一个文件，`通用记忆.md` 里写清什么时候来读哪份。\n',
   经验: '# 经验\n\n踩过的坑和试出来的做法：碰到什么情况、照着做哪几步、最后一次确认有效是哪天。\n',
   [MEMORY_SKILLS_DIR_NAME]:
     '# 技能\n\n固定的做事流程，一个流程一个文件夹，里面放说明和要用到的脚本。\n',
@@ -105,10 +103,10 @@ credentials*.json
 /** 模板里的全部文件：相对「我的」的路径 → 内容。 */
 export const MEMORY_TEMPLATE_FILES: Readonly<Record<string, string>> = {
   'README.md': README,
-  [CORE_MEMORY_FILE_NAME]: CORE,
+  [`${MEMORY_RULES_DIR_NAME}/${CORE_MEMORY_FILE_NAME}`]: CORE,
   '.gitignore': GITIGNORE,
   ...Object.fromEntries(
-    Object.entries(FOLDER_NOTES).map(([folder, text]) => [`${folder}/说明.md`, text]),
+    Object.entries(FOLDER_NOTES).map(([folder, text]) => [`${folder}/索引.md`, text]),
   ),
 };
 
@@ -183,20 +181,24 @@ export function memoryHomeNeedsChoice(probe: MemoryHomeProbe, rulesPath: unknown
   return probe === 'empty' && isEmptySetting(rulesPath);
 }
 
-/** 选来当记忆的文件夹最外层至少要有一份 .md（比如 通用记忆.md）；没有多半是选错了。null 是能用。 */
+/**
+ * 选来当记忆的文件夹里至少要有一份 .md（核心记忆在「记忆/通用记忆.md」或最外层的 通用记忆.md）；
+ * 一份都没有多半是选错了。null 是能用。
+ */
 export function memoryFolderProblem(entries: readonly string[] | null): string | null {
   if (entries === null) return '这个文件夹打不开，换一个试试';
+  if (hasCoreMemoryFile(entries)) return null;
   if (!entries.some((name) => name.toLowerCase().endsWith('.md'))) {
-    return '这个文件夹最外层没有 .md 文件，像是选错了：记忆文件夹里至少要有一份，比如 通用记忆.md';
+    return '这个文件夹里没有 .md 文件，像是选错了：记忆文件夹里至少要有一份，比如 记忆/通用记忆.md';
   }
   return null;
 }
 
 /**
  * 记忆文件夹接进设置：记忆规则和知识目录指过去，记忆页、知识问答、派活读的都是这一份。
- * 只填还空着的项，用户自己设过的不动。本来就有内容、最外层又有 通用记忆.md 的（比如从 GitHub 下风、
- * 带着自己记忆的新用户）再打开「新对话带上规则」，派活时成员读到的就是这里的规则；空白模板只有骨架，
- * 没有 通用记忆.md 的文件夹也说不准是不是规则，都不替用户打开，记忆页里随时能勾。
+ * 只填还空着的项，用户自己设过的不动。本来就有内容、又有核心记忆（记忆/通用记忆.md 或最外层的
+ * 通用记忆.md，比如从 GitHub 下风、带着自己记忆的新用户）的再打开「新对话带上规则」，派活时成员读到的
+ * 就是这里的规则；空白模板只有骨架，没有核心记忆的文件夹也说不准是不是规则，都不替用户打开，记忆页里随时能勾。
  */
 export function memoryHomeSettings(
   values: Readonly<Record<string, unknown>>,
@@ -230,8 +232,14 @@ export function memoryHomeSwitchSettings(
   return patch;
 }
 
-/** 文件夹最外层有没有 通用记忆.md（按名字比，不分大小写）。 */
+/**
+ * 记忆文件夹里有没有核心记忆（按名字比，不分大小写）：先认新位置「记忆/通用记忆.md」，再认最外层的
+ * 通用记忆.md。entries 是记忆文件夹最外层的名字，只到这一层看不到「记忆」里面，所以看见「记忆」这一格
+ * 就当有——新模板一定把核心记忆放在里面，挪过位置的老用户的也在里面。
+ */
 export function hasCoreMemoryFile(entries: readonly string[] | null): boolean {
-  const wanted = CORE_MEMORY_FILE_NAME.toLowerCase();
-  return entries?.some((name) => name.toLowerCase() === wanted) ?? false;
+  if (entries === null) return false;
+  const names = entries.map((name) => name.replace(/\\/gu, '/').toLowerCase());
+  if (CORE_MEMORY_PATHS.some((path) => names.includes(path.toLowerCase()))) return true;
+  return names.includes(MEMORY_RULES_DIR_NAME.toLowerCase());
 }

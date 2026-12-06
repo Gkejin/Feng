@@ -76,8 +76,20 @@ describe('空白记忆模板', () => {
       history: 'no-git',
     });
     expect(readdirSync(dir).sort()).toEqual(
-      ['.gitignore', 'MCP', 'README.md', '技能', '经验', '记忆', '通用记忆.md', '项目'].sort(),
+      ['.gitignore', 'MCP', 'README.md', '技能', '经验', '记忆', '项目'].sort(),
     );
+    // 核心记忆建在「记忆」里，最外层不再放一份。
+    expect(readFileSync(join(dir, '记忆', '通用记忆.md'), 'utf8')).toBe(
+      MEMORY_TEMPLATE_FILES['记忆/通用记忆.md'],
+    );
+    expect(MEMORY_TEMPLATE_FILES['通用记忆.md']).toBeUndefined();
+    // 每个文件夹第一层只放一个入口文件：记忆/ 是 通用记忆.md，其余四格是 索引.md，不再生成 说明.md。
+    for (const folder of ['经验', '技能', '项目', 'MCP']) {
+      expect(readFileSync(join(dir, folder, '索引.md'), 'utf8')).toBe(
+        MEMORY_TEMPLATE_FILES[`${folder}/索引.md`],
+      );
+    }
+    expect(Object.keys(MEMORY_TEMPLATE_FILES).some((key) => key.endsWith('说明.md'))).toBe(false);
   });
 
   it('带着自己数据的新用户：规则路径、知识目录指到「我的」，并打开加载规则', () => {
@@ -130,6 +142,11 @@ describe('第一次打开怎么接上记忆', () => {
     expect(await probeMemoryHome(join(root, '我的'), readdirOrNull)).toBe('empty');
     writeFileSync(join(root, '我的', '通用记忆.md'), '# 通用记忆');
     expect(await probeMemoryHome(join(root, '我的'), readdirOrNull)).toBe('existing');
+    // 核心记忆挪进「记忆」的也一样算 existing：最外层有「记忆」这一格。
+    const nested = join(root, '挪过的');
+    mkdirSync(join(nested, '记忆'), { recursive: true });
+    writeFileSync(join(nested, '记忆', '通用记忆.md'), '# 通用记忆');
+    expect(await probeMemoryHome(nested, readdirOrNull)).toBe('existing');
   });
 
   it('「我的」空着、规则路径也没设过才问；选过一样就不再问', () => {
@@ -139,9 +156,14 @@ describe('第一次打开怎么接上记忆', () => {
     expect(memoryHomeNeedsChoice('existing', '')).toBe(false);
   });
 
-  it('接上的文件夹最外层没有 通用记忆.md：只指路径，不替用户打开「新对话带上规则」', () => {
+  it('接上的文件夹里没有核心记忆：只指路径，不替用户打开「新对话带上规则」', () => {
     expect(hasCoreMemoryFile(['通用记忆.md', '记忆'])).toBe(true);
+    // 核心记忆在「记忆」下面（新模板就是这样）也认；只列到最外层时看「记忆」这一格。
+    expect(hasCoreMemoryFile(['记忆', 'README.md'])).toBe(true);
+    expect(hasCoreMemoryFile(['记忆/通用记忆.md'])).toBe(true);
+    expect(hasCoreMemoryFile(['记忆\\通用记忆.md'])).toBe(true);
     expect(hasCoreMemoryFile(['照片.md'])).toBe(false);
+    expect(hasCoreMemoryFile(['照片', 'a.txt'])).toBe(false);
     expect(hasCoreMemoryFile(null)).toBe(false);
     expect(memoryHomeSettings({}, 'E:/笔记', 'existing', false)).toEqual({
       'memory.rulesPath': 'E:/笔记',
@@ -184,9 +206,12 @@ describe('第一次打开怎么接上记忆', () => {
     expect(memoryHomeSwitchSettings({ 'memory.rulesPath': mine }, null, 'E:/我的记忆')).toEqual({});
   });
 
-  it('选来的文件夹最外层要有 .md，打不开或没有都说清原因', () => {
+  it('选来的文件夹里要有 .md，打不开或没有都说清原因', () => {
     expect(memoryFolderProblem(['通用记忆.md', '记忆'])).toBeNull();
     expect(memoryFolderProblem(['README.MD'])).toBeNull();
+    // 核心记忆只在「记忆」下面也认（新模板生成的、挪过位置的都长这样）。
+    expect(memoryFolderProblem(['记忆', '技能', '经验', '.gitignore'])).toBeNull();
+    expect(memoryFolderProblem(['记忆/通用记忆.md', '技能'])).toBeNull();
     expect(memoryFolderProblem(['照片', 'a.txt'])).toContain('没有 .md');
     expect(memoryFolderProblem([])).toContain('没有 .md');
     expect(memoryFolderProblem(null)).toContain('打不开');
