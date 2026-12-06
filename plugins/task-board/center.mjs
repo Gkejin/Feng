@@ -25,18 +25,11 @@ import {
   REVIEW_NUDGE_MS,
   AUTO_ACCEPT_SAMPLE,
 } from './center/constants.mjs';
-import { normalizeScopePath, outOfScope, scopesOverlap, within } from './center/scope.mjs';
+import { normalizeScopePath, outOfScope, within } from './center/scope.mjs';
 import { childrenOf, clone, indexForView, isLeaf, isRecord, str, strings } from './center/core.mjs';
-import { FINAL, HOLDING, touchScheduler } from './center/publish.mjs';
+import { FINAL, touchScheduler } from './center/publish.mjs';
 
-import {
-  blockedDetail,
-  blockedReason,
-  blockedReasonOf,
-  settled,
-  sortedOpen,
-  unmetDependencies,
-} from './center/blocking.mjs';
+import { blockedDetail, blockedReason, settled, unmetDependencies } from './center/blocking.mjs';
 
 export {
   STATUS,
@@ -72,6 +65,16 @@ export {
   touchScheduler,
 } from './center/publish.mjs';
 export { blockedDetail, blockedReason, followUpOf } from './center/blocking.mjs';
+export {
+  claim,
+  startBySelf,
+  current,
+  requeue,
+  release,
+  renew,
+  heartbeat,
+  attachWorktree,
+} from './center/claim.mjs';
 
 /** 模型或点名成员带这些字样的是生成类长耗时成员。 */
 const VIDEO_MODEL_HINT = /video|视频/iu;
@@ -284,169 +287,10 @@ function mergeAttemptsOf(task) {
 }
 
 /**
- * 领一件：派活程序替成员领。同一个会话手上有活就不能再领。
- * 入参带 manual:true 的是点名派（用户或主助手按编号点名要它做），暂停只挡自动派，不挡这一种。
- */
-export function claim(center, actor, input, now) {
-  const denied = checkRole(center, actor, ['dispatcher']);
-  if (denied !== '') return fail(denied);
-  const record = isRecord(input) ? input : {};
-  const memberId = str(record.memberId) || str(actor?.memberId);
-  const sessionId = str(record.sessionId);
-  if (memberId === '') return fail('领任务要说是谁');
-  const manual = record.manual === true;
-  if (center.paused && !manual) return fail('自动派给成员关着，先不领');
-  // 手动派的按「没暂停」查原因：依赖没做完、写范围撞车这些照旧挡，只是不再盖成「待恢复安排」。
-  const gate = manual && center.paused ? { ...center, paused: false } : center;
-  // 同一件已经被这个人这个会话领下了（回执丢了重发、管道重放、命令重试）：照成功回并续上租约。
-  // 回「手上还有别的活」会让调用方以为没领上，再把活放回队里，那件就永远挂在排队中、谁也看不到是谁领的。
-  const again = str(record.taskId) === '' ? undefined : center.tasks.get(str(record.taskId));
-  if (
-    again !== undefined &&
-    again.status === STATUS.claimed &&
-    sessionId !== '' &&
-    again.claim?.memberId === memberId &&
-    again.claim?.sessionId === sessionId
-  ) {
-    again.claim.leaseUntil = now + LEASE_MS;
-    markRealActivity(again.claim, now);
-    again.updatedAt = now;
-    return done(again, []);
-  }
-  const holding = [...center.tasks.values()].find(
-    (task) =>
-      task.status === STATUS.claimed &&
-      task.claim?.memberId === memberId &&
-      sessionId !== '' &&
-      task.claim?.sessionId === sessionId,
-  );
-  if (holding !== undefined) return fail(`手上还有「${holding.title}」，先交了再领下一件`);
-  const avoid = new Set(strings(record.avoidTaskIds));
-  const wanted = str(record.taskId);
-  const candidates =
-    wanted === '' ? sortedOpen(center) : [center.tasks.get(wanted)].filter(Boolean);
-  const task = candidates.find(
-    (item) =>
-      !avoid.has(item.id) &&
-      blockedReasonOf(gate, item, memberId, null, manual) === '' &&
-      !item.failures.some((failure) => failure.memberId === memberId && failure.final === true),
-  );
-  if (task === undefined) {
-    if (wanted !== '' && candidates[0] !== undefined) {
-      return fail(
-        `领不了：${blockedReasonOf(gate, candidates[0], memberId, null, manual) || '这个成员在这件上失败过'}`,
-      );
-    }
-    return fail('没有能领的', { empty: true });
-  }
-  task.status = STATUS.claimed;
-  if (task.startedAt === null) task.startedAt = now;
-  task.segmentStartedAt = now;
-  // 每领一次代际号加一：旧会话迟到的交回、放回、报失败带着旧号，一律不算数。
-  task.claimEpoch = (Number.isFinite(task.claimEpoch) ? task.claimEpoch : 0) + 1;
-  task.claim = {
-    memberId,
-    sessionId,
-    claimEpoch: task.claimEpoch,
-    version: task.version,
-    claimedAt: now,
-    leaseUntil: now + LEASE_MS,
-    lastRealAt: now,
-    model: str(record.model),
-    worktreePath: str(record.worktreePath),
-  };
-  task.lastMemberId = memberId;
-  task.lastSessionId = sessionId;
-  task.updatedAt = now;
-  return done(task, [event(task.id, actor, 'claimed', `${memberId} 领走`, now)]);
-}
-
-/**
- * 主会话（Claude、Antigravity 这类直接和用户对话的）自己接下一件：标成「进行中」并写明是谁，
- * 别的成员就领不到它，也领不到写范围撞上的活；再调一次就是报一声进展、续上。
- * 用户 2026-12-02：「以后所有AI做任务都要跟着任务中心来，并且要有及时跟进每个任务的状态，免得不同AI执行的时候产生冲突或造成误导。」
- * 暂停只挡成员自动领，不挡主会话自己做。做完用 accept 带 note 打勾，做不下去用 reassign 放回队里。
- */
-export function startBySelf(center, actor, input, now) {
-  const denied = checkRole(center, actor, ['scheduler']);
-  if (denied !== '') return fail(denied);
-  touchScheduler(center, actor, now);
-  const record = isRecord(input) ? input : {};
-  const task = center.tasks.get(str(record.taskId));
-  if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
-  const who = str(record.who) || str(actor?.memberId) || '主助手';
-  const note = str(record.note);
-  if (task.status === STATUS.claimed && task.claim?.bySelf === true) {
-    if (task.claim.memberId !== who) return fail(`这件是 ${task.claim.memberId} 在做，不是 ${who}`);
-    const sessionId = str(record.sessionId);
-    // 补派另起了会话：按新一轮领取，版本对齐当前卡，旧会话的迟到交回由代际号挡住。
-    if (sessionId !== '' && sessionId !== task.claim.sessionId) {
-      task.claimEpoch = (Number.isFinite(task.claimEpoch) ? task.claimEpoch : 0) + 1;
-      task.claim = {
-        ...task.claim,
-        sessionId,
-        claimEpoch: task.claimEpoch,
-        version: task.version,
-        claimedAt: now,
-        leaseUntil: now + SELF_LEASE_MS,
-        lastRealAt: now,
-      };
-      task.updatedAt = now;
-      if (note !== '') task.progress = { text: note, at: now, by: who };
-      const text = note === '' ? `${who} 用新会话接着做` : `${who} 用新会话接着做：${note}`;
-      return done(task, [event(task.id, actor, 'claimed', text, now)]);
-    }
-    // 主会话的会话号经这里补上（派活只听得到会话号、拿不到 startBySelf 的返回时用）。
-    if (sessionId !== '') task.claim.sessionId = sessionId;
-    task.claim.leaseUntil = now + SELF_LEASE_MS;
-    markRealActivity(task.claim, now);
-    task.updatedAt = now;
-    if (note !== '') task.progress = { text: note, at: now, by: who };
-    const progress = note === '' ? [] : [event(task.id, actor, 'progress', `${who}：${note}`, now)];
-    return done(task, progress);
-  }
-  if (![STATUS.open, STATUS.lost, STATUS.stuck, STATUS.replan].includes(task.status)) {
-    const holder = task.claim === null ? '' : `（${task.claim.memberId}）`;
-    return fail(`这件是「${STATUS_LABELS[task.status]}」${holder}，不能接`);
-  }
-  if (task.container || !isLeaf(center, task)) return fail('这件有下级，接下级那件');
-  const unmet = unmetDependencies(center, task);
-  if (unmet.length > 0) return fail(`等前面的 ${unmet.join('、')} 做完并把改动并回去才能接`);
-  const clash = [...center.tasks.values()].find(
-    (other) => other.id !== task.id && HOLDING.has(other.status) && scopesOverlap(task, other),
-  );
-  if (clash !== undefined) {
-    const holder = clash.claim?.memberId ?? '等验收';
-    return fail(`文件被「${clash.title}」（${holder}）占着，先等它或改写范围`);
-  }
-  task.status = STATUS.claimed;
-  if (task.startedAt === null) task.startedAt = now;
-  task.segmentStartedAt = now;
-  task.claimEpoch = (Number.isFinite(task.claimEpoch) ? task.claimEpoch : 0) + 1;
-  task.claim = {
-    memberId: who,
-    sessionId: str(record.sessionId),
-    bySelf: true,
-    claimEpoch: task.claimEpoch,
-    version: task.version,
-    claimedAt: now,
-    leaseUntil: now + SELF_LEASE_MS,
-    lastRealAt: now,
-    model: '',
-    worktreePath: '',
-  };
-  task.lastMemberId = who;
-  task.updatedAt = now;
-  if (note !== '') task.progress = { text: note, at: now, by: who };
-  const text = note === '' ? `${who} 自己接了` : `${who} 自己接了：${note}`;
-  return done(task, [event(task.id, actor, 'claimed', text, now)]);
-}
-
-/**
  * 找到正在做的那件。辅助蜂群不写编号时按它的会话找：一个会话手上只有一件。
  * 辅助蜂群只能动自己这个会话领的那件。
  */
-function claimedBy(center, actor, input) {
+export function claimedBy(center, actor, input) {
   const record = isRecord(input) ? input : {};
   const executor = str(actor?.role) === 'executor';
   const sessionId = str(actor?.sessionId);
@@ -513,15 +357,6 @@ function lateDeliveryOf(center, actor, input) {
   return { task, record };
 }
 
-/** 辅助蜂群再看一遍手上这件的任务卡：上下文压缩过、记不清要改哪里时用。不改任何东西。 */
-export function current(center, actor, input) {
-  const denied = checkRole(center, actor, ['executor', 'dispatcher']);
-  if (denied !== '') return fail(denied);
-  const found = claimedBy(center, actor, input);
-  if (found.error) return fail(found.error);
-  return { ok: true, error: '', task: clone(found.task), events: [], changed: [] };
-}
-
 export function closeSegment(task, now) {
   if (typeof task.segmentStartedAt === 'number') {
     task.activeMs = (task.activeMs ?? 0) + Math.max(0, now - task.segmentStartedAt);
@@ -537,69 +372,6 @@ function lostClaimOf(claim) {
     sessionId: str(claim.sessionId),
     bySelf: claim.bySelf === true,
   };
-}
-
-/**
- * 派活把进行中的放回队里，不算谁失败：会话不在了（应用重启过、会话被关）、接着做没接上。
- * 退回次数照留，下一个领到的人从任务卡里看得到上次没过的原因。
- */
-export function requeue(center, actor, input, now) {
-  // 界面「接着派」和派活的放回是同一件事：清掉停住、照常排队；用户身份只认停住的件（见 release）。
-  if (str(actor?.role) === 'user') return release(center, actor, input, now);
-  const denied = checkRole(center, actor, ['dispatcher']);
-  if (denied !== '') return fail(denied);
-  const found = claimedBy(center, actor, input);
-  if (found.error) return fail(found.error);
-  const { task, record } = found;
-  closeSegment(task, now);
-  task.status = STATUS.open;
-  task.lastMemberId = task.claim.memberId;
-  task.lastSessionId = task.claim.sessionId;
-  // 放回也算一次真动静：写在这一刻，领取记录随后清掉，不留给下一段领的人。
-  markRealActivity(task.claim, now);
-  task.claim = null;
-  // 右栏「停下」放回的带 hold：记 held 停在队里，派活不领，等人点「接着派」；别的放回照常排队。
-  task.held = record.hold === true;
-  task.updatedAt = now;
-  const reason = str(record.reason) || '放回队里重派';
-  return done(task, [event(task.id, actor, 'requeued', reason, now)]);
-}
-
-/**
- * 接着派：清掉「停下」留在件上的停住记号，重新照常排队等派。
- * 只给界面用户：停下是用户在右栏点的，放行也由用户点；调度和派活不从这里放行。
- */
-export function release(center, actor, input, now) {
-  const denied = checkRole(center, actor, ['user']);
-  if (denied !== '') return fail(denied);
-  const record = isRecord(input) ? input : {};
-  const task = center.tasks.get(str(record.taskId));
-  if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
-  if (task.held !== true) return fail('这件没有停下，不用接着派');
-  task.held = false;
-  markRealActivity(task.claim, now);
-  task.updatedAt = now;
-  return done(task, [event(task.id, actor, 'released', '接着派：清掉停住，照常排队', now)]);
-}
-
-export function renew(center, actor, input, now) {
-  const denied = checkRole(center, actor, ['executor', 'dispatcher']);
-  if (denied !== '') return fail(denied);
-  const found = claimedBy(center, actor, input);
-  if (found.error) return fail(found.error);
-  // 派活替主会话续租时按自做件的 4 小时算：按成员租期续会把它缩到 30 分钟，半小时后就被标失联。
-  found.task.claim.leaseUntil = now + (found.task.claim.bySelf === true ? SELF_LEASE_MS : LEASE_MS);
-  // 报进展是真动静：看门狗的 5 分钟从这里重新算。
-  markRealActivity(found.task.claim, now);
-  const note = str(found.record.note);
-  const who = found.task.claim.memberId;
-  const changed = note !== '' && found.task.progress?.text !== note;
-  if (changed) {
-    found.task.progress = { text: note, at: now, by: who };
-    found.task.updatedAt = now;
-  }
-  const events = changed ? [event(found.task.id, actor, 'progress', `${who}：${note}`, now)] : [];
-  return done(found.task, events);
 }
 
 /** 这一步自己声明的超时：没给就按 10 分钟。 */
@@ -623,7 +395,7 @@ function realActivityAt(claim) {
  * 记一次真动静。验收、放回、接着派这几个动作写完就把领取记录清掉了，写不上也留不下：
  * 那件已经不在做，下次领的人从自己领的那一刻重新算。
  */
-function markRealActivity(claim, now) {
+export function markRealActivity(claim, now) {
   if (claim != null) claim.lastRealAt = now;
 }
 
@@ -639,86 +411,6 @@ function doingDeadlineOf(claim) {
   if (!Number.isFinite(since)) return null;
   const timeout = Math.min(doingTimeoutOf(claim), MAX_DOING_TIMEOUT_MS);
   return { doing, since, timeout, at: since + timeout };
-}
-
-/**
- * 报平安：会话里的计时器每 30 秒叫一次，顺手续租；doing / doingSince / doingTimeoutMs 把「活着但没进展」
- * 和「卡死」分开，pid 给派活核进程还在不在。之前标的疑似卡死在这里清掉，下一段还能再标。
- * 只刷心跳和租期，不刷真动静（lastRealAt）：一直报平安也救不了没有真进展的件；
- * 只有会话明说 activity（工具跑完这种真干过活的时刻）才刷，doing 报空就把长命令的窗口当场收掉。
- */
-export function heartbeat(center, actor, input, now) {
-  const denied = checkRole(center, actor, ['executor', 'dispatcher', 'scheduler']);
-  if (denied !== '') return fail(denied);
-  const found = claimedBy(center, actor, input);
-  if (found.error) return fail(found.error);
-  const { task, record } = found;
-  const claim = task.claim;
-  // 主脑替主会话自己接的活报平安；成员领的活只有派活能替它续。
-  if (str(actor?.role) === 'scheduler' && claim.bySelf !== true) {
-    return fail('成员领的活由派活报平安，主助手只给自己接的活报');
-  }
-  claim.heartbeatAt = now;
-  // 主会话自己接的活按自己的租期续：不能按成员的 30 分钟缩，不然它一轮没做完就被判无响应。
-  claim.leaseUntil = now + (claim.bySelf === true ? SELF_LEASE_MS : LEASE_MS);
-  const pid = record.pid;
-  if (typeof pid === 'number' || typeof pid === 'string') claim.pid = pid;
-  // 真干过活的时刻由会话自己报（工具跑完）：报平安只说明进程还在，不算进展。
-  if (record.activity === true) markRealActivity(claim, now);
-  // 模型请求、思考、输出事件是判「有没有动静」的唯一依据：派活收到就报上来，记在这一刻。
-  if (record.sessionActivity === true || record.sessionTracked === true) {
-    claim.sessionTracked = true;
-    markRealActivity(claim, now);
-    claim.sessionActivityAt = now;
-  }
-  const doing = str(record.doing);
-  if (doing !== '') {
-    const since = Number.isFinite(record.doingSince)
-      ? record.doingSince
-      : doing === claim.doing && Number.isFinite(claim.doingSince)
-        ? claim.doingSince
-        : now;
-    claim.doing = doing;
-    claim.doingSince = since;
-    // 时限只跟着声明它的那一步走：换了一步又没带时限就回到默认，别让上一条命令的窗口挂到下一步上；
-    // 同一步继续报平安时不动它，别把开着的窗口缩短了。
-    if (Number.isFinite(record.doingTimeoutMs) && record.doingTimeoutMs > 0) {
-      claim.doingTimeoutMs = record.doingTimeoutMs;
-    } else if (doing !== claim.doing) {
-      delete claim.doingTimeoutMs;
-    }
-  } else if (record.doing !== undefined) {
-    // 报空就是那一步做完了（工具跑完）：长命令的窗口当场收掉，回到按真动静判。
-    delete claim.doing;
-    delete claim.doingSince;
-    delete claim.doingTimeoutMs;
-  }
-  if (claim.hung === true || claim.hungNotified === true) {
-    claim.hung = false;
-    claim.hungNotified = false;
-  }
-  return done(task, []);
-}
-
-/**
- * 补上工作副本的位置：领的时候还没建好，建好后由派活程序填。验收后领取记录清掉，位置还留在 workspace 里，
- * 合并时靠它找到副本；接着上一件做的没有自己的副本，baseCommit 记这一件从哪个提交开始，收改动只算这之后的。
- */
-export function attachWorktree(center, actor, input, now) {
-  const denied = checkRole(center, actor, ['dispatcher']);
-  if (denied !== '') return fail(denied);
-  const found = claimedBy(center, actor, input);
-  if (found.error) return fail(found.error);
-  const path = str(found.record.worktreePath);
-  found.task.claim.worktreePath = path;
-  // targetBranch：派活时仓库在的分支，并回去只并到这个分支，中途有人切了分支就不并。
-  found.task.workspace = {
-    path,
-    baseCommit: str(found.record.baseCommit),
-    targetBranch: str(found.record.targetBranch),
-  };
-  found.task.updatedAt = now;
-  return done(found.task, []);
 }
 
 /**
