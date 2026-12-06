@@ -21,12 +21,19 @@ function makeSettings(): SettingsService {
   return createSettingsService(store);
 }
 
+type NotifierService = SettingsService & {
+  setMany(
+    values: Readonly<Record<string, unknown>>,
+    requestId?: string | null,
+  ): ReturnType<SettingsService['setMany']>;
+};
+
 function wrapped(settings: SettingsService): {
-  service: SettingsService;
+  service: NotifierService;
   listener: ReturnType<typeof vi.fn<SettingsChangeListener>>;
 } {
   const listener = vi.fn<SettingsChangeListener>();
-  const service = createSettingsChangeNotifier(settings, listener);
+  const service = createSettingsChangeNotifier(settings, listener) as NotifierService;
   return { service, listener };
 }
 
@@ -75,6 +82,13 @@ describe('设置变更通知器', () => {
     const result = service.setMany({ theme: '暖灰', 'reading.fontSize': 201 });
     expect(result.applied).toEqual([]);
     expect(listener).not.toHaveBeenCalled();
+  });
+
+  it('notify 带 requestId 时 listener 收到同一个', () => {
+    const { service, listener } = wrapped(makeSettings());
+    service.setMany({ theme: 'dark' }, 'req-1');
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(listener.mock.calls[0]?.[1]).toBe('req-1');
   });
 
   it('clearSession 总会通知', () => {

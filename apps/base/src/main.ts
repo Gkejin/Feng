@@ -193,7 +193,7 @@ async function main(): Promise<void> {
   const { findSecrets, redact } = await import('../../../packages/redact/index.mjs');
   const audit = createAuditWriter(store);
   const settingsChangeHolder: {
-    current: ((view: SettingsView, requestId: string | null) => void) | undefined;
+    current: ((view: SettingsView, requestId?: string | null) => void) | undefined;
   } = { current: undefined };
   let syncChain: Promise<void> = Promise.resolve();
   // 外部路径存成两段、按这台电脑解析：换了盘符，设置里的路径照样能用。
@@ -201,8 +201,8 @@ async function main(): Promise<void> {
     programRoot,
     exists: existsSync,
   });
-  const settings = createSettingsChangeNotifier(pathAwareSettings, (view) => {
-    settingsChangeHolder.current?.(view, null);
+  const settings = createSettingsChangeNotifier(pathAwareSettings, (view, requestId) => {
+    settingsChangeHolder.current?.(view, requestId);
   });
   // 设置库按档备份、留 3 份：启动先查一次（maybeBackup 看最新那份到没到档位间隔，到了才真备），
   // 之后按档位定期再查；设置里改了档位就重设节奏。盘满、只读这类失败只记一行日志，不挡启动、不弹窗。

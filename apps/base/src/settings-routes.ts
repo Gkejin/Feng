@@ -17,6 +17,13 @@ export const SETTINGS_RESTORE_PATH = '/settings/restore';
 let snapshotSequence = 0;
 export { APP_ORIGIN };
 
+type SettingsWithRequestId = SettingsService & {
+  setMany(
+    values: Readonly<Record<string, unknown>>,
+    requestId?: string | null,
+  ): ReturnType<SettingsService['setMany']>;
+};
+
 export interface SettingsRouteOptions {
   readonly settings: SettingsService;
   readonly snapshotDir: string;
@@ -108,7 +115,7 @@ async function patchSettings(
       values[key] = value;
     }
   }
-  const result = options.settings.setMany(values);
+  const result = (options.settings as SettingsWithRequestId).setMany(values, requestId);
   const view = options.settings.all();
   if (result.applied.length > 0) {
     options.onChange?.(view, requestId);

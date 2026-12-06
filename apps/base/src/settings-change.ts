@@ -1,14 +1,14 @@
 import type { SettingsService } from '@feng/store';
 import type { SettingsView } from '@feng/contracts';
 
-export type SettingsChangeListener = (view: SettingsView) => void;
+export type SettingsChangeListener = (view: SettingsView, requestId?: string | null) => void;
 
 /** 包一层设置服务，让所有改设置的人口都回到同一份 SettingsView 通知。 */
 export function createSettingsChangeNotifier(
   settings: SettingsService,
   listener: SettingsChangeListener,
 ): SettingsService {
-  const notify = (): void => listener(settings.all());
+  const notify = (requestId?: string | null): void => listener(settings.all(), requestId);
   return {
     store: settings.store,
     all: () => settings.all(),
@@ -20,10 +20,10 @@ export function createSettingsChangeNotifier(
       }
       return result;
     },
-    setMany(values: Readonly<Record<string, unknown>>) {
+    setMany(values: Readonly<Record<string, unknown>>, requestId?: string | null) {
       const result = settings.setMany(values);
       if (result.applied.length > 0) {
-        notify();
+        notify(requestId);
       }
       return result;
     },
