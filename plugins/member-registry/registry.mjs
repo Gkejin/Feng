@@ -212,14 +212,14 @@ export function defaultRegistry() {
   // 谷歌模型和 Claude 模型是 Antigravity 里两个额度池，各登记成一个成员、各占一个并发名额。
   // 谷歌那池用 agy 自己设置里的默认模型；Claude 那池开会话时切到 Sonnet 5.5 中档。
   registry.register('antigravity', {
-    label: 'Antigravity',
+    label: 'Antigravity（谷歌）',
     command: 'agy',
     args: ['acp'],
     overrideVia: 'acp',
     overrideKeys: ['model', 'thought_level'],
   });
   registry.register('antigravity-claude', {
-    label: 'Antigravity · Claude',
+    label: 'Antigravity（Claude）',
     command: 'agy',
     args: ['acp'],
     overrideVia: 'acp',

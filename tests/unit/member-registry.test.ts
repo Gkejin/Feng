@@ -89,6 +89,8 @@ describe('成员注册表最小版', () => {
   });
   it('Antigravity 分谷歌和 Claude 两个池：Claude 那池默认切 Sonnet 中档，点名的模型盖过默认', () => {
     const registry = defaultRegistry();
+    expect(registry.get('antigravity')?.label).toBe('Antigravity（谷歌）');
+    expect(registry.get('antigravity-claude')?.label).toBe('Antigravity（Claude）');
     expect(registry.resolveLaunchWithOverrides('antigravity', {}).configOverrides).toBeUndefined();
     expect(registry.resolveLaunchWithOverrides('antigravity-claude', {})).toMatchObject({
       launch: { command: 'agy', args: ['acp'] },
