@@ -16,6 +16,7 @@ import {
   parseModelServices,
   resolveModelChoice,
 } from '@feng/contracts';
+import { redact } from '@feng/redact';
 import {
   scanKnowledgeGraph,
   recommendRelatedNotes,
@@ -440,9 +441,38 @@ export default function apply(ctx, resources) {
     });
   }
 
+  /**
+   * 记一次知识搜索：时间、谁调的、问题、筛选、limit、命中段数、模式、命中的文件。
+   * 在线和离线写同一份格式，落在插件数据目录 知识日志/调用.jsonl；写日志出错不动搜索结果。
+   */
+  async function appendKnowledgeLog(line) {
+    if (typeof resources?.dataDir !== 'string' || resources.dataDir === '') return;
+    const logDir = join(resources.dataDir, '知识日志');
+    const logFile = join(logDir, '调用.jsonl');
+    try {
+      const scoped = openFs();
+      await scoped.mkdir(logDir);
+      const previous = await scoped.readText(logFile).catch(() => '');
+      await scoped.writeText(logFile, previous + line);
+    } catch {
+      // 日志是旁路：写不进去不拖累搜索。
+    }
+  }
+
+  /** 从命令里取筛选条件，只记有值的；日志照原样记，不在这里校验。 */
+  function knowledgeLogFilters(command) {
+    const filters = {};
+    if (typeof command.dir === 'string' && command.dir !== '') filters.dir = command.dir;
+    if (typeof command.heading === 'string' && command.heading !== '')
+      filters.heading = command.heading;
+    if (Array.isArray(command.tags))
+      filters.tags = command.tags.filter((tag) => typeof tag === 'string');
+    return filters;
+  }
+
   /** 各家 AI 经任务那条线查知识库：搜索笔记、读原文，只读设置里的知识目录。 */
   function mcp(command) {
-    return handleKnowledgeMcp(command, {
+    const handled = handleKnowledgeMcp(command, {
       directory: async () => {
         const { values } = await getSettings();
         const value = values['knowledge.directory'];
@@ -472,6 +502,26 @@ export default function apply(ctx, resources) {
         return openFs({ readonlyAllow: roots }).readText(path);
       },
       platform: process.platform,
+    });
+    // 只有搜索记日志；读原文是顺带的读文件，不算一次知识搜索。
+    if (command.op !== 'search') return handled;
+    return handled.then(async (result) => {
+      const passages = Array.isArray(result?.passages) ? result.passages : [];
+      await appendKnowledgeLog(
+        `${JSON.stringify({
+          time: new Date().toISOString(),
+          caller: '在线',
+          question: redact(String(command.question ?? '')),
+          filters: knowledgeLogFilters(command),
+          limit: command.limit ?? SEARCH_DEFAULT,
+          hits: passages.length,
+          mode: String(result?.mode ?? ''),
+          files: passages
+            .map((passage) => String(passage.file ?? ''))
+            .filter((file) => file !== ''),
+        })}\n`,
+      );
+      return result;
     });
   }
 

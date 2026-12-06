@@ -7,11 +7,20 @@
  * 不报错也不返回空；直查这边从不下载模型，下载留给知识库自己建索引时做。
  */
 import { existsSync, readdirSync } from 'node:fs';
-import { readdir, readFile as readBytes, lstat, realpath, stat } from 'node:fs/promises';
+import {
+  appendFile,
+  lstat,
+  mkdir,
+  readdir,
+  readFile as readBytes,
+  realpath,
+  stat,
+} from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openStore } from '@feng/store';
+import { redact } from '@feng/redact';
 import {
   createKnowledgeFileValidator,
   filterKnowledgePassages,
@@ -328,6 +337,21 @@ export function createKnowledgeDirectBridge({
     });
   }
 
+  /**
+   * 记一次知识搜索：和在线那份同一份格式，落在插件数据目录 知识日志/调用.jsonl。
+   * 写日志是旁路：写不进去不拖累搜索。
+   */
+  async function appendKnowledgeLog(line) {
+    const logDir = join(dataDir, '知识日志');
+    const logFile = join(logDir, '调用.jsonl');
+    try {
+      await mkdir(logDir, { recursive: true });
+      await appendFile(logFile, line, 'utf8');
+    } catch {
+      // 日志写不进去不拖累搜索。
+    }
+  }
+
   async function search(query, limit, filters) {
     let mode = LITERAL_MODE;
     const result = await run(
@@ -345,6 +369,19 @@ export function createKnowledgeDirectBridge({
         mode = found.mode;
         return found;
       },
+    );
+    const passages = Array.isArray(result?.passages) ? result.passages : [];
+    await appendKnowledgeLog(
+      `${JSON.stringify({
+        time: new Date().toISOString(),
+        caller: '离线',
+        question: redact(query),
+        filters: filters ?? {},
+        limit: limit ?? SEARCH_DEFAULT,
+        hits: passages.length,
+        mode,
+        files: passages.map((passage) => String(passage.file ?? '')).filter((file) => file !== ''),
+      })}\n`,
     );
     return { ...result, mode };
   }
