@@ -1,7 +1,8 @@
 /*
  * 风 · Gemini 助手 —— MV3 service worker
  * 连本机 WebSocket、配对、保活；每件题开一个后台 gemini.google.com 标签页单独跑。
- * 同一个标签页只跑一件，回答/报错带编号转给本机后关掉那个标签页。
+ * 同一个标签页只跑一件，回答/报错带编号转给本机后关掉那个标签页；
+ * 深度研究先回拟定方案（plan），这时标签页留着等调用方审核，收到 plan-action 再交给它办。
  * 没配上对时每 30 秒重读一次引导文件，读到新口令就重连，不用手动重载扩展。
  */
 (function () {
@@ -218,21 +219,31 @@
     });
   }
 
-  /** content script 用 runtime.sendMessage 回 progress/answer/error，按编号转给本机。 */
+  /** content script 用 runtime.sendMessage 回 progress/plan/answer/error，按编号转给本机。 */
   chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     if (!msg || typeof msg !== 'object') return;
-    if (msg.type !== 'progress' && msg.type !== 'answer' && msg.type !== 'error') return;
+    if (
+      msg.type !== 'progress' &&
+      msg.type !== 'plan' &&
+      msg.type !== 'answer' &&
+      msg.type !== 'error'
+    ) {
+      return;
+    }
     const ask = asks.get(String(msg.id));
     if (!ask) return;
     const out = { type: msg.type, id: msg.id };
     if (msg.type === 'progress' && typeof msg.step === 'string') out.step = msg.step;
+    // 深度研究先回拟定方案：标签页留着等调用方审核，别关。
+    if (msg.type === 'plan') out.plan = typeof msg.plan === 'string' ? msg.plan : '';
     if (msg.type === 'answer') {
       out.text = typeof msg.text === 'string' ? msg.text : '';
       out.links = Array.isArray(msg.links) ? msg.links : [];
     }
     if (msg.type === 'error') out.reason = typeof msg.reason === 'string' ? msg.reason : 'error';
     send(out);
-    if (msg.type !== 'progress') {
+    // 只有回答写完或出错才收尾关标签页；等审核方案的标签页要一直开着。
+    if (msg.type === 'answer' || msg.type === 'error') {
       finishAsk(msg.id);
       closeTab(ask.tabId);
     }
@@ -258,6 +269,30 @@
       return;
     }
     if (msg.type === 'pong') return;
+
+    if (msg.type === 'plan-action') {
+      // 调用方审核完方案：把动作交给还开着的那个标签页，标签页没了就明确报错。
+      const id = String(msg.id);
+      const ask = asks.get(id);
+      if (!ask || ask.tabId === null || ask.tabId === undefined) {
+        postError(id, 'no-page:tab-closed');
+        return;
+      }
+      const payload = {
+        type: 'plan-action',
+        id: id,
+        action: msg.action === 'start' ? 'start' : 'revise',
+        feedback: typeof msg.feedback === 'string' ? msg.feedback : '',
+      };
+      try {
+        chrome.tabs.sendMessage(ask.tabId, payload, function () {
+          if (chrome.runtime.lastError) postError(id, 'no-page:plan-action-failed');
+        });
+      } catch (e) {
+        postError(id, 'no-page:plan-action-failed');
+      }
+      return;
+    }
 
     if (msg.type === 'ask') {
       const job = {

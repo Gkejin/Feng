@@ -53,6 +53,8 @@ interface ConfigModule {
 interface BridgeLike {
   readonly ask: (prompt: string, deepResearch?: boolean, site?: string) => Record<string, unknown>;
   readonly result: (id: string) => Record<string, unknown>;
+  readonly wait: (id: string, maxWaitMs?: number) => Promise<Record<string, unknown>>;
+  readonly planAction: (id: string, action: string, feedback?: string) => Record<string, unknown>;
   readonly isConnected: () => boolean;
   readonly status: (withConnectorVersion?: boolean) => Record<string, unknown>;
   readonly maxTabs: () => number;
@@ -699,6 +701,113 @@ describe('Gemini 连接器：排队与回答', () => {
     const limited = await waitStatus(ctx.bridge, '3', 'failed');
     expect(limited['error']).toBe('Gemini 提示限流，已改成一次只跑一件');
     expect(ctx.bridge.maxTabs()).toBe(1);
+    ws.terminate();
+  });
+});
+
+describe('Gemini 连接器：深度研究两段交互', () => {
+  it('扩展回拟定方案就停在 awaiting_plan，wait 当场返回方案且不落盘', async () => {
+    const ctx = await makeBridge(undefined, 1);
+    const info = readBootstrap(ctx.extensionDir);
+    const ws = await connect(info.url + '?token=' + info.token);
+    await hello(ws);
+
+    const asked = ctx.bridge.ask('写一份报告', true);
+    const id = String(asked['id']);
+    await waitFrame(ws, (f) => f['type'] === 'ask' && f['id'] === id);
+
+    const waiting = ctx.bridge.wait(id, 60 * 1000);
+    ws.send(JSON.stringify({ type: 'plan', id, plan: '拟定方案：先查 A，再写 B' }));
+
+    const got = await waiting;
+    expect(got['status']).toBe('awaiting_plan');
+    expect(got['plan']).toBe('拟定方案：先查 A，再写 B');
+
+    const now = ctx.bridge.result(id);
+    expect(now['status']).toBe('awaiting_plan');
+    expect(now['plan']).toBe('拟定方案：先查 A，再写 B');
+    expect(now['answer']).toBeUndefined();
+    expect(now['error']).toBeUndefined();
+
+    // 等审核期间标签页留着，这件还在跑：不再放第二件进来（并发 1）。
+    const second = ctx.bridge.ask('第二题', false);
+    await sleep(100);
+    const box = inboxes.get(ws);
+    if (box === undefined) throw new Error('连接没有收件箱');
+    expect(box.frames.some((f) => f['type'] === 'ask' && f['id'] === second['id'])).toBe(false);
+    ws.terminate();
+  });
+
+  it('修改方案把意见交给扩展，新方案再回传仍是 awaiting_plan', async () => {
+    const ctx = await makeBridge(undefined, 1);
+    const info = readBootstrap(ctx.extensionDir);
+    const ws = await connect(info.url + '?token=' + info.token);
+    await hello(ws);
+
+    const asked = ctx.bridge.ask('写一份报告', true);
+    const id = String(asked['id']);
+    await waitFrame(ws, (f) => f['type'] === 'ask' && f['id'] === id);
+    ws.send(JSON.stringify({ type: 'plan', id, plan: '第一版方案' }));
+    await waitStatus(ctx.bridge, id, 'awaiting_plan');
+
+    // 不在等审核的编号不能乱点开始研究。
+    expect(ctx.bridge.planAction(id, 'go', '')).toEqual({
+      status: 'failed',
+      error: 'action 只能是 start 或 revise',
+    });
+
+    const acted = ctx.bridge.planAction(id, 'revise', '多查几篇，加对比');
+    expect(acted['status']).toBe('running');
+    const frame = await waitFrame(ws, (f) => f['type'] === 'plan-action' && f['id'] === id);
+    expect(frame).toEqual({
+      type: 'plan-action',
+      id,
+      action: 'revise',
+      feedback: '多查几篇，加对比',
+    });
+
+    ws.send(JSON.stringify({ type: 'plan', id, plan: '第二版方案：查十篇并做对比' }));
+    const next = await waitStatus(ctx.bridge, id, 'awaiting_plan');
+    expect(next['plan']).toBe('第二版方案：查十篇并做对比');
+    ws.terminate();
+  });
+
+  it('点开始研究后等最终报告，写完落盘到我的/Gemini', async () => {
+    const ctx = await makeBridge(undefined, 1);
+    const info = readBootstrap(ctx.extensionDir);
+    const ws = await connect(info.url + '?token=' + info.token);
+    await hello(ws);
+
+    const asked = ctx.bridge.ask('写一份报告', true);
+    const id = String(asked['id']);
+    await waitFrame(ws, (f) => f['type'] === 'ask' && f['id'] === id);
+    ws.send(JSON.stringify({ type: 'plan', id, plan: '拟定方案' }));
+    await waitStatus(ctx.bridge, id, 'awaiting_plan');
+
+    const acted = ctx.bridge.planAction(id, 'start');
+    expect(acted['status']).toBe('running');
+    const frame = await waitFrame(ws, (f) => f['type'] === 'plan-action' && f['id'] === id);
+    expect(frame).toMatchObject({ action: 'start', feedback: '' });
+
+    ws.send(
+      JSON.stringify({
+        type: 'answer',
+        id,
+        text: '最终研究报告正文',
+        links: ['https://example.com/report'],
+      }),
+    );
+    const done = await waitStatus(ctx.bridge, id, 'done');
+    expect(done['answer']).toBe('最终研究报告正文');
+    const file = done['file'];
+    expect(typeof file).toBe('string');
+    expect(existsSync(String(file))).toBe(true);
+    expect(readFileSync(String(file), 'utf8')).toContain('最终研究报告正文');
+    // 已经开跑了就不再等审核。
+    expect(ctx.bridge.planAction(id, 'start')).toEqual({
+      status: 'failed',
+      error: '这件不在等方案审核',
+    });
     ws.terminate();
   });
 });

@@ -32,6 +32,8 @@ const CLIENT_PATH = '/gemini-client';
 // 一次 wait 最多盯 9 分钟：低于客户端每次工具调用的墙钟上限，到点先回去让调用方再调一次。
 const WAIT_MAX_MS = 9 * 60 * 1000;
 const WAIT_DEFAULT_MS = 5 * 60 * 1000;
+// 深度研究回传拟定方案后等调用方审核：等的是人，不按交题超时算。
+const PLAN_REVIEW_TIMEOUT_MS = 2 * 60 * 60 * 1000;
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -213,6 +215,7 @@ export async function createBridge(options) {
       step: '',
       answer: '',
       links: [],
+      plan: '',
       error: '',
       file: '',
       timer: undefined,
@@ -231,6 +234,11 @@ export async function createBridge(options) {
     if ((job.status === 'queued' || job.status === 'running') && job.step !== '') {
       out.step = job.step;
     }
+    // 深度研究先回拟定方案：调用方拿到 plan 决定「开始研究」还是提修改意见。
+    if (job.status === 'awaiting_plan') {
+      out.plan = job.plan;
+      if (job.step !== '') out.step = job.step;
+    }
     if (job.status === 'done') {
       out.answer = job.answer;
       out.links = job.links;
@@ -246,7 +254,10 @@ export async function createBridge(options) {
     const key = String(id);
     const job = byId.get(key);
     if (job === undefined) return Promise.resolve({ status: 'failed', error: '没有这个编号' });
-    if (job.status === 'done' || job.status === 'failed') return Promise.resolve(result(key));
+    // 等审核方案时也当场返回，别让调用方干等超时。
+    if (job.status === 'done' || job.status === 'failed' || job.status === 'awaiting_plan') {
+      return Promise.resolve(result(key));
+    }
     const limit =
       Number.isFinite(maxWaitMs) && maxWaitMs > 0
         ? Math.min(maxWaitMs, WAIT_MAX_MS)
@@ -264,6 +275,33 @@ export async function createBridge(options) {
       }, limit);
       job.waiters.add(wake);
     });
+  }
+
+  /**
+   * 审核完方案交给扩展去办：action 是 start（点「开始研究」等最终报告落盘）或
+   * revise（点「修改方案」并把 feedback 发回同一会话，等新方案再回传）。
+   */
+  function planAction(id, action, feedback) {
+    const job = byId.get(String(id));
+    if (job === undefined) return { status: 'failed', error: '没有这个编号' };
+    if (job.status !== 'awaiting_plan') return { status: 'failed', error: '这件不在等方案审核' };
+    const act = String(action ?? '');
+    if (act !== 'start' && act !== 'revise') {
+      return { status: 'failed', error: 'action 只能是 start 或 revise' };
+    }
+    if (!connected || current === null) return { status: 'failed', error: NOT_CONNECTED_ERROR };
+    const note = typeof feedback === 'string' ? feedback : '';
+    job.status = 'running';
+    job.step = act === 'start' ? '点开始研究' : '按意见改方案';
+    if (job.timer !== undefined) {
+      globalThis.clearTimeout(job.timer);
+      job.timer = undefined;
+    }
+    job.timer = globalThis.setTimeout(() => {
+      if (job.status === 'running') finish(job, 'failed', { error: 'timeout' });
+    }, DEEP_TIMEOUT_MS);
+    send(current, { type: 'plan-action', id: job.id, action: act, feedback: note });
+    return { status: 'running', step: job.step };
   }
 
   function isConnected() {
@@ -298,6 +336,23 @@ export async function createBridge(options) {
           if (job !== undefined && typeof payload['step'] === 'string') {
             job.step = payload['step'];
           }
+          break;
+        }
+        case 'plan': {
+          // 深度研究先给方案：这件停在等审核，标签页留着，超时换成等人的窗口。
+          const job = runningJobs.get(String(payload['id']));
+          if (job === undefined) break;
+          job.plan = typeof payload['plan'] === 'string' ? payload['plan'] : '';
+          job.status = 'awaiting_plan';
+          job.step = '等审核方案';
+          if (job.timer !== undefined) {
+            globalThis.clearTimeout(job.timer);
+            job.timer = undefined;
+          }
+          job.timer = globalThis.setTimeout(() => {
+            if (job.status === 'awaiting_plan') finish(job, 'failed', { error: 'timeout' });
+          }, PLAN_REVIEW_TIMEOUT_MS);
+          wakeWaiters(job);
           break;
         }
         case 'answer': {
@@ -384,10 +439,15 @@ export async function createBridge(options) {
           ? wait(first['id'], first['maxWaitMs'])
           : wait(first, params[1]);
         out = await waiting;
+      } else if (payload['op'] === 'plan') {
+        const first = params[0];
+        out = isRecord(first)
+          ? planAction(first['id'], first['action'], first['feedback'])
+          : planAction(first, params[1], params[2]);
       } else if (payload['op'] === 'status') {
         out = status(payload['withConnectorVersion'] === true);
       } else {
-        send(ws, { id, ok: false, error: 'op 只能是 ask、result、wait 或 status' });
+        send(ws, { id, ok: false, error: 'op 只能是 ask、result、wait、plan 或 status' });
         return;
       }
       if (out['status'] === 'failed' && typeof out['error'] === 'string') {
@@ -479,7 +539,7 @@ export async function createBridge(options) {
         globalThis.clearTimeout(job.timer);
         job.timer = undefined;
       }
-      if (job.status === 'queued' || job.status === 'running') {
+      if (job.status === 'queued' || job.status === 'running' || job.status === 'awaiting_plan') {
         job.status = 'failed';
         job.error = CLOSE_ERROR;
         wakeWaiters(job);
@@ -513,6 +573,7 @@ export async function createBridge(options) {
     ask,
     result,
     wait,
+    planAction,
     status,
     isConnected,
     close,

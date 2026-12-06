@@ -1,6 +1,8 @@
 /*
  * 风 · Gemini 助手 —— 页面内容脚本
  * 收到 service worker 的 ask：等输入框、填全文、点发送，等回答写完回 answer。
+ * 深度研究是两段交互：先把 Gemini 拟定的方案回给调用方审核（plan），
+ * 收到 plan-action 的 start 才点「开始研究」等最终报告，revise 则把意见发回同一会话等新方案。
  * 所有页面选择器集中在下面的 SELECTORS，Gemini 改版只改这一处。
  */
 (function () {
@@ -81,6 +83,13 @@
       '[role="button"][aria-label*="Start research" i]',
       '[role="button"][aria-label*="开始研究"]',
     ],
+    // 方案卡片上的「修改方案 / Edit plan」：点了能把意见发回同一会话，让 Gemini 改方案
+    editPlan: [
+      'button[aria-label*="Edit plan" i]',
+      'button[aria-label*="修改方案"]',
+      '[role="button"][aria-label*="Edit plan" i]',
+      '[role="button"][aria-label*="修改方案"]',
+    ],
     // 回答里的外链：回复容器内指向外部站点的超链接
     links: ['a[href^="http"]'],
   };
@@ -93,6 +102,10 @@
   // 深度研究：点发送后等「开始研究」确认最多 120 秒；写完判定要连续 60 秒没变化且没有停止按钮。
   const START_RESEARCH_WAIT_MS = 120 * 1000;
   const DEEP_SETTLE_MS = 60 * 1000;
+  // 两段交互：改方案后等 Gemini 出新方案最多 10 分钟，到点报超时。
+  const PLAN_REVISE_WAIT_MS = 10 * 60 * 1000;
+  // 回答已经开写、方案卡片还没渲染出来时，再多给卡片 5 秒，别直接跳过审核。
+  const PLAN_CARD_GRACE_MS = 5 * 1000;
   // 深度研究在「+」→「更多工具」子菜单里，每展开一步最多等 5 秒。
   const MENU_STEP_TIMEOUT_MS = 5 * 1000;
   // 页面上出现这些字样就算额度用完/被限流，交给连接器把并发退回 1 件。
@@ -124,6 +137,7 @@
     if (String(currentId) === String(id)) {
       busy = false;
       currentId = null;
+      pendingPlanAction = null;
     }
   }
 
@@ -461,19 +475,20 @@
   }
 
   const START_RESEARCH_RE = /开始研究|start\s*research/i;
+  const EDIT_PLAN_RE = /修改方案|edit\s*plan/i;
 
-  /** 找「开始研究 / Start research」确认按钮：深度研究点发送后才出现。 */
-  function findStartResearch() {
-    for (const sel of SELECTORS.startResearch) {
+  /** 按选择器、再按文案找方案卡片上的按钮；卡片容器文字里也带按钮文案，所以跳过套着按钮的外层。 */
+  function findLabeledButton(selectors, re) {
+    for (const sel of selectors) {
       const el = findVisible([sel]);
       if (el) return el;
     }
-    // 文案兜底：按钮/角色元素上写着「开始研究」或 Start research
-    const re = START_RESEARCH_RE;
     for (const el of document.querySelectorAll(
       'button, [role="button"], [role="menuitem"], [role="menuitemradio"], label, span, div',
     )) {
       if (!isVisible(el)) continue;
+      if (el.querySelectorAll && el.querySelectorAll('button, [role="button"]').length > 0)
+        continue;
       const r = el.getBoundingClientRect();
       if (r.width < 16 || r.width > 320 || r.height < 14 || r.height > 120) continue;
       const label =
@@ -485,6 +500,68 @@
       }
     }
     return null;
+  }
+
+  /** 找「开始研究 / Start research」确认按钮：深度研究点发送后才出现。 */
+  function findStartResearch() {
+    return findLabeledButton(SELECTORS.startResearch, START_RESEARCH_RE);
+  }
+
+  /** 找「修改方案 / Edit plan」按钮：方案卡片上跟「开始研究」并排。 */
+  function findEditPlan() {
+    return findLabeledButton(SELECTORS.editPlan, EDIT_PLAN_RE);
+  }
+
+  /** 两个元素的最近公共祖先：方案卡片就是同时套着两个按钮的那一块。 */
+  function commonAncestor(a, b) {
+    const chain = new Set();
+    for (let node = b; node; node = node.parentElement || node.parent || null) chain.add(node);
+    for (let node = a; node; node = node.parentElement || node.parent || null) {
+      if (chain.has(node)) return node;
+    }
+    return null;
+  }
+
+  /** 取元素的文字：真实页面 innerText 已含子节点，单测的假 DOM 里容器自己没字，要往子节点收。 */
+  function textOf(el) {
+    if (!el) return '';
+    const own = String(el.innerText || el.textContent || '');
+    if (own.trim() !== '') return own;
+    let out = '';
+    for (const kid of el.children || []) out += textOf(kid) + '\n';
+    return out;
+  }
+
+  /** 方案正文：去掉两个按钮的字样，别把按钮文案当成方案内容。 */
+  function stripPlanLabels(text) {
+    return String(text || '')
+      .replace(/开始研究|start\s*research/gi, ' ')
+      .replace(/修改方案|edit\s*plan/gi, ' ')
+      .replace(/\r/g, '')
+      .replace(/[ \t\u00a0]+/g, ' ')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
+  /** 方案卡片：同一块里既有「修改方案」又有「开始研究」，就是 Gemini 给的拟定方案。 */
+  function findPlanCard() {
+    const start = findStartResearch();
+    if (!start) return null;
+    const edit = findEditPlan();
+    if (!edit) return null;
+    return { start: start, edit: edit, card: commonAncestor(start, edit) };
+  }
+
+  /** 方案正文；卡片上取不到就退回最后一条回答的正文。 */
+  function planTextOf(card) {
+    const own = stripPlanLabels(textOf(card && card.card));
+    if (own !== '') return own;
+    const list = Array.prototype.filter.call(
+      document.querySelectorAll(SELECTORS.response.join(',')),
+      isVisible,
+    );
+    const last = list.length ? list[list.length - 1] : null;
+    return last ? stripPlanLabels(answerText(last)) : '';
   }
 
   const DEEP_CHIP_RE = /^(deep\s*research|深度研究)$/i;
@@ -596,6 +673,26 @@
     return !!findVisible(SELECTORS.stopButton);
   }
 
+  /** 点发送按钮；找不到可用按钮就往编辑器派发 Enter（Gemini 也认）。 */
+  function sendPrompt(editor) {
+    const sendBtn = findVisible(SELECTORS.sendButton);
+    if (sendBtn && !sendBtn.disabled && sendBtn.getAttribute('aria-disabled') !== 'true') {
+      dispatchRealClick(sendBtn);
+      return;
+    }
+    editor.focus();
+    editor.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        code: 'Enter',
+        keyCode: 13,
+        which: 13,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  }
+
   function answerText(container) {
     // 一个回答可能分成多个正文块（多节长文），全部取齐再拼，别只取第一个把后面几节漏掉。
     let bodies = null;
@@ -629,6 +726,85 @@
       out.push({ text: norm(a.innerText || a.textContent || ''), url: url });
     }
     return out;
+  }
+
+  // 调用方审核方案时送来的动作：{ action: 'start' | 'revise', feedback }。
+  let pendingPlanAction = null;
+
+  /** 等调用方审核方案：拿到 plan-action 就返回，页面走了或到点返回 null。 */
+  async function waitPlanAction(deadline) {
+    while (Date.now() < deadline) {
+      if (!onGeminiPage()) return null;
+      if (pendingPlanAction) {
+        const action = pendingPlanAction;
+        pendingPlanAction = null;
+        return action;
+      }
+      await sleep(200);
+    }
+    return null;
+  }
+
+  /** 改方案后等新方案：文字变了（或卡片消失又出现）就算新方案，到点返回 null。 */
+  async function waitNewPlan(prev, deadline) {
+    const until = Math.min(deadline, Date.now() + PLAN_REVISE_WAIT_MS);
+    let goneAt = 0;
+    while (Date.now() < until) {
+      if (!onGeminiPage()) return null;
+      const card = findPlanCard();
+      if (card) {
+        const text = planTextOf(card);
+        if (text !== '' && (text !== prev || goneAt !== 0)) return text;
+        goneAt = 0;
+      } else if (goneAt === 0) {
+        goneAt = Date.now();
+      }
+      await sleep(300);
+    }
+    return null;
+  }
+
+  /** 等方案这一段的失败原因：限流、页面真走了还是到点。 */
+  function planFailReason() {
+    if (findRateLimit()) return 'rate-limited';
+    return onGeminiPage() ? 'timeout' : 'page-changed';
+  }
+
+  /**
+   * 方案审核：把 Gemini 拟定的方案回传，等调用方点「开始研究」或「修改方案」。
+   * 改方案时把意见填进同一个会话再发，等新方案回传；可以来回改多次。
+   */
+  async function reviewPlan(id, card, deadline) {
+    let current = card;
+    let plan = planTextOf(current);
+    for (;;) {
+      progress(id, '等调用方审核方案');
+      post({ type: 'plan', id: id, plan: plan });
+      const action = await waitPlanAction(deadline);
+      if (!action) return { ok: false, reason: planFailReason() };
+      if (action.action === 'start') {
+        progress(id, '点开始研究');
+        const startBtn = findStartResearch() || current.start;
+        if (startBtn) dispatchRealClick(startBtn);
+        return { ok: true };
+      }
+      progress(id, '按意见改方案');
+      const editBtn = findEditPlan() || current.edit;
+      if (editBtn) dispatchRealClick(editBtn);
+      await sleep(400);
+      if (action.feedback !== '') {
+        const editor = findEditor();
+        if (editor) {
+          fillEditor(editor, action.feedback);
+          await sleep(100);
+          sendPrompt(editor);
+        }
+      }
+      const next = await waitNewPlan(plan, deadline);
+      if (next === null) return { ok: false, reason: planFailReason() };
+      plan = next;
+      current = findPlanCard() || current;
+    }
   }
 
   async function handleAsk(job) {
@@ -688,23 +864,7 @@
     await sleep(100);
 
     progress(id, '点发送');
-    const sendBtn = findVisible(SELECTORS.sendButton);
-    if (sendBtn && !sendBtn.disabled && sendBtn.getAttribute('aria-disabled') !== 'true') {
-      dispatchRealClick(sendBtn);
-    } else {
-      // 没找到按钮时按 mature 做法兜底：往编辑器派发 Enter。
-      editor.focus();
-      editor.dispatchEvent(
-        new KeyboardEvent('keydown', {
-          key: 'Enter',
-          code: 'Enter',
-          keyCode: 13,
-          which: 13,
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
-    }
+    sendPrompt(editor);
 
     const respSel = SELECTORS.response.join(',');
     const userSel = SELECTORS.userQuery.join(',');
@@ -718,12 +878,16 @@
       );
     };
 
-    // 深度研究：点发送后会弹出「开始研究 / Start research」确认，点一次才真正开跑。
-    // 最多等 120 秒；期间回答已开始、页面跳走或限流就不再等它，照常往下走。
+    // 深度研究是两段交互：Gemini 先给拟定方案，回传给调用方审核，
+    // 收到 plan-action 的 start 才点「开始研究」等最终报告；revise 就把意见发回同一会话等新方案。
+    // 老页面只有「开始研究」没有「修改方案」，照旧一步确认，不卡住。
     if (deep) {
-      progress(id, '点开始研究');
-      const startDeadline = Math.min(deadline, Date.now() + START_RESEARCH_WAIT_MS);
-      while (Date.now() < startDeadline) {
+      progress(id, '等 Gemini 拟定方案');
+      const planDeadline = Math.min(deadline, Date.now() + START_RESEARCH_WAIT_MS);
+      let card = null;
+      let legacyStart = null;
+      let answerAt = 0;
+      while (Date.now() < planDeadline) {
         if (!onGeminiPage()) {
           fail(id, 'page-changed');
           return;
@@ -732,13 +896,26 @@
           fail(id, 'rate-limited');
           return;
         }
-        const startBtn = findStartResearch();
-        if (startBtn) {
-          dispatchRealClick(startBtn);
-          break;
+        card = findPlanCard();
+        if (card) break;
+        legacyStart = findStartResearch();
+        if (legacyStart) break;
+        if (answerStarted()) {
+          // 方案卡片常挂在回答容器里：回答已经开写时再给卡片几秒渲染时间，别直接跳过审核。
+          if (answerAt === 0) answerAt = Date.now();
+          if (Date.now() - answerAt >= PLAN_CARD_GRACE_MS) break;
         }
-        if (answerStarted()) break;
         await sleep(200);
+      }
+      if (card) {
+        const outcome = await reviewPlan(id, card, deadline);
+        if (!outcome.ok) {
+          fail(id, outcome.reason);
+          return;
+        }
+      } else if (legacyStart) {
+        progress(id, '点开始研究');
+        dispatchRealClick(legacyStart);
       }
     }
 
@@ -802,19 +979,35 @@
     fail(id, 'timeout');
   }
 
-  // 页面跳走/关闭时告诉 service worker，别让这一件挂着。
+  // 页面卸载时告诉 service worker，别让这一件挂着；但还在 Gemini 上就只是站内跳址或后台冻结
+  // （深度研究出方案卡片时页面会重建文档，pagehide 也跟着来），不能当 page-changed，
+  // 真关掉标签页由 service worker 的 tabs.onRemoved 判。
   function pageGone() {
-    if (busy && currentId !== null) {
-      post({ type: 'error', id: currentId, reason: 'page-changed' });
-      busy = false;
-      currentId = null;
-    }
+    if (!busy || currentId === null) return;
+    if (onGeminiPage()) return;
+    post({ type: 'error', id: currentId, reason: 'page-changed' });
+    busy = false;
+    currentId = null;
   }
   window.addEventListener('beforeunload', pageGone);
   window.addEventListener('pagehide', pageGone);
 
   chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
-    if (!msg || msg.type !== 'ask') return;
+    if (!msg) return;
+    if (msg.type === 'plan-action') {
+      // 调用方审核完方案：记下来交给 handleAsk 里的等待循环，别当成新题报 busy。
+      if (!busy || String(currentId) !== String(msg.id)) {
+        if (typeof sendResponse === 'function') sendResponse({ ok: false });
+        return;
+      }
+      pendingPlanAction = {
+        action: msg.action === 'start' ? 'start' : 'revise',
+        feedback: typeof msg.feedback === 'string' ? msg.feedback : '',
+      };
+      if (typeof sendResponse === 'function') sendResponse({ ok: true });
+      return;
+    }
+    if (msg.type !== 'ask') return;
     // 后台等回执超时会把同一件重投一次：同一个编号不算新题，回执后直接忽略，别报 busy。
     if (busy && String(currentId) === String(msg.id)) {
       if (typeof sendResponse === 'function') sendResponse({ ok: true, duplicate: true });
@@ -827,6 +1020,7 @@
     }
     busy = true;
     currentId = msg.id;
+    pendingPlanAction = null;
     if (typeof sendResponse === 'function') sendResponse({ ok: true });
     handleAsk(msg).catch(function () {
       fail(msg.id, 'page-changed');

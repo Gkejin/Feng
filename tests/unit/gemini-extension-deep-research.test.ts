@@ -218,6 +218,14 @@ class El {
   }
 }
 
+interface PlanCard {
+  card: El;
+  plan: El;
+  start: El;
+  edit: El;
+  remove: () => void;
+}
+
 interface Harness {
   fire(job: unknown): void;
   posted: Posted[];
@@ -226,6 +234,7 @@ interface Harness {
   root: El;
   addStartButton(label?: string): El;
   addResponse(text: string): El;
+  addPlanCard(planText: string): PlanCard;
 }
 
 /** withDeepToggle=false 时页面上没有常驻的 Deep Research 开关，走「+」→「更多工具」→「Deep Research」三级菜单。 */
@@ -233,13 +242,19 @@ function loadContent(opts: { withDeepToggle?: boolean } = {}): Harness {
   const posted: Posted[] = [];
   let listener: Listener | undefined;
   const root = new El('div');
+  // 输入框先建出来：假 document.execCommand 要把 insertText 的文本真写进去，
+  // 这样「修改方案」时填的意见能被断言到。
+  const editor = new El('div', { cls: 'ql-editor', attrs: { contenteditable: 'true' } });
   const doc: Record<string, unknown> = {
     visibilityState: 'visible',
     body: root,
     querySelector: (sel: string) => root.querySelector(sel),
     querySelectorAll: (sel: string) => root.querySelectorAll(sel),
     createRange: () => ({ selectNodeContents: () => undefined }),
-    execCommand: () => true,
+    execCommand: (cmd: string, _ui?: unknown, value?: unknown) => {
+      if (cmd === 'insertText' && typeof value === 'string') editor.textContent = value;
+      return true;
+    },
   };
   const win: Record<string, unknown> = {
     addEventListener: () => undefined,
@@ -293,7 +308,6 @@ function loadContent(opts: { withDeepToggle?: boolean } = {}): Harness {
   runInNewContext(CODE, context);
   if (!listener) throw new Error('content.js 没注册 onMessage');
 
-  const editor = new El('div', { cls: 'ql-editor', attrs: { contenteditable: 'true' } });
   root.append(new El('rich-textarea')).append(editor);
   const send = new El('button', { cls: 'send-button' });
   root.append(send);
@@ -317,6 +331,32 @@ function loadContent(opts: { withDeepToggle?: boolean } = {}): Harness {
       resp.append(new El('div', { cls: 'markdown', text }));
       root.append(resp);
       return resp;
+    },
+    addPlanCard(planText) {
+      // 真实页面上的方案卡片：一块容器里放着方案正文和「修改方案」「开始研究」两个按钮。
+      const card = new El('div', { cls: 'plan-card' });
+      const plan = card.append(new El('div', { cls: 'markdown', text: planText }));
+      const edit = card.append(
+        new El('button', { attrs: { 'aria-label': '修改方案' }, text: '修改方案' }),
+      );
+      const start = card.append(
+        new El('button', { attrs: { 'aria-label': '开始研究' }, text: '开始研究' }),
+      );
+      root.append(card);
+      return {
+        card,
+        plan,
+        start,
+        edit,
+        // 真实 DOM 里移除容器，里面的按钮也跟着不在文档里；假 DOM 要逐个标掉。
+        remove: () => {
+          const mark = (el: El): void => {
+            el.isConnected = false;
+            for (const kid of el.children) mark(kid);
+          };
+          mark(card);
+        },
+      };
     },
   };
 }
@@ -529,5 +569,89 @@ describe('Gemini 扩展：深度研究入口在「+」→「更多工具」二�
     const errs = h.posted.filter((m) => m.type === 'error');
     expect(errs.length).toBe(1);
     expect(errs[0]!.reason).toBe('page-changed:deep-research:deep-research');
+  });
+});
+
+describe('Gemini 扩展：深度研究两段交互（功能代码）', () => {
+  it('方案卡片出现就把拟定方案回传，不当成回答、不报错', async () => {
+    useTimers();
+    const h = loadContent();
+    h.send.onClick = () => {
+      h.addPlanCard('第一版方案：先查三篇资料再写结论');
+    };
+
+    h.fire({ type: 'ask', id: 'plan-1', prompt: '研究一下', deepResearch: true });
+    await vi.advanceTimersByTimeAsync(2000);
+
+    const plans = h.posted.filter((m) => m.type === 'plan');
+    expect(plans.length).toBe(1);
+    expect(plans[0]!['plan']).toBe('第一版方案：先查三篇资料再写结论');
+    // 方案不是最终报告：不能回 answer（回了 service worker 就关标签页了），也不能报错。
+    expect(h.posted.filter((m) => m.type === 'answer')).toEqual([]);
+    expect(h.posted.some((m) => m.type === 'error')).toBe(false);
+  });
+
+  it('点「修改方案」把意见发回同一会话，拿到新方案再回传一次', async () => {
+    useTimers();
+    const h = loadContent();
+    let card: PlanCard | null = null;
+    h.send.onClick = () => {
+      if (card === null) {
+        card = h.addPlanCard('第一版方案：只查三篇');
+      } else {
+        card.remove();
+        card = h.addPlanCard('第二版方案：查十篇并做对比');
+      }
+    };
+
+    h.fire({ type: 'ask', id: 'plan-2', prompt: '研究一下', deepResearch: true });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.posted.filter((m) => m.type === 'plan').length).toBe(1);
+
+    h.fire({ type: 'plan-action', id: 'plan-2', action: 'revise', feedback: '多查几篇，加对比' });
+    await vi.advanceTimersByTimeAsync(5000);
+
+    const plans = h.posted.filter((m) => m.type === 'plan');
+    expect(plans.length).toBe(2);
+    expect(plans[1]!['plan']).toBe('第二版方案：查十篇并做对比');
+    // 意见填回同一个输入框并再点一次发送（第一次是交题）。
+    expect(h.editor.textContent).toBe('多查几篇，加对比');
+    expect(h.send.clicks).toBe(2);
+    expect(h.posted.filter((m) => m.type === 'answer')).toEqual([]);
+    expect(h.posted.some((m) => m.type === 'error')).toBe(false);
+  });
+
+  it('点「开始研究」后才等最终报告，连续 60 秒不变才回传全文', async () => {
+    useTimers();
+    const h = loadContent();
+    let card: PlanCard | null = null;
+    h.send.onClick = () => {
+      card = h.addPlanCard('第一版方案：先查资料');
+    };
+
+    h.fire({ type: 'ask', id: 'plan-3', prompt: '研究一下', deepResearch: true });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.posted.filter((m) => m.type === 'plan').length).toBe(1);
+    // 没点「开始研究」之前不点它：审核权在调用方手上。
+    const held = card as unknown as PlanCard;
+    expect(held.start.clicks).toBe(0);
+    expect(h.posted.filter((m) => m.type === 'answer')).toEqual([]);
+
+    held.start.onClick = () => {
+      h.addResponse('最终研究报告正文');
+    };
+    h.fire({ type: 'plan-action', id: 'plan-3', action: 'start' });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(held.start.clicks).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(55_000);
+    expect(h.posted.filter((m) => m.type === 'answer')).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    const answers = h.posted.filter((m) => m.type === 'answer');
+    expect(answers.length).toBe(1);
+    expect(answers[0]!.text).toBe('最终研究报告正文');
+    expect(held.start.clicks).toBe(1);
+    expect(h.posted.some((m) => m.type === 'error')).toBe(false);
   });
 });
