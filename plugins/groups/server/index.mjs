@@ -989,7 +989,23 @@ export default async function apply(ctx, resources) {
         endMemberPause(state, memberId);
         emitAcp('resume-member', { memberId });
       } else if (op === 'message') {
-        sessionId = appendMessage(state, record).sessionId;
+        // 系统消息只往还在的会话里写：会话已删或压根没建过时回一条失败原因，
+        // 不交给 appendMessage 凭空造孤儿消息，也不静默丢掉。
+        const targetId = str(record['sessionId']);
+        const target = state.sessions.find((item) => item.id === targetId);
+        if (target === undefined) {
+          emitGroupsState({
+            type: GROUPS_STATE_EVENT,
+            pluginId: PLUGIN_ID,
+            state: {
+              ...view(targetId),
+              sendError: '消息未写入：会话不存在或已删除',
+            },
+          });
+          return;
+        }
+        sessionId = target.id;
+        appendMessage(state, { ...record, sessionId: target.id, groupId: target.groupId });
       } else if (op === 'handoff') {
         // S28：换成员接手时先落一条接手提示，它是新成员那一轮的第一块。
         // 会话还没开就照这条消息开一条，标题写接手哪件活，别让提示落进没人看的会话。
