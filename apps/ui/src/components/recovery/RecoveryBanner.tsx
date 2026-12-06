@@ -85,13 +85,13 @@ export function RecoveryBanner({
   };
 
   // 后台连着重启都没起来、停下了：说清停在哪一步、什么错，给一个重新启动。
-  // 走「换回正常档」那条：它会把重拉次数清零再拉；「重启后台」在后台已经停下时什么也不做。
+  // 走「重启后台」：停下以后它重新拉起后台，拉不起来会抛错带原因，原因原样写在横幅里。
   if (view.kind === 'stopped') {
     const relaunch = async (): Promise<void> => {
       setSwitching(true);
       setActionError('');
       try {
-        await window.fengApp.switchStartMode('normal');
+        await window.fengApp.restartBase();
       } catch (error) {
         setActionError(
           `没能重新启动：${messageOf(error)}。再点一次「重新启动」试试，还不行就关掉风重新打开`,
