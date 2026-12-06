@@ -1,11 +1,24 @@
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { 建立索引 } from './索引.ts';
 import { 创建默认范围配置, 默认排除目录名 } from './范围默认值.ts';
 import { 打开索引数据库, 统计块数 } from './sqlite.ts';
-import type { 范围配置 } from './类型.ts';
+import type { 范围配置, 文件记录, 文本块 } from './类型.ts';
+
+vi.mock('./切块.ts', async () => {
+  const 实际 = await vi.importActual<{
+    切分文件: (文件: 文件记录, 上限: number) => 文本块[];
+  }>('./切块.ts');
+  return {
+    ...实际,
+    切分文件: (文件: 文件记录, 上限: number) => {
+      if (文件.路径.includes('坏文件')) throw new Error('模拟读不了');
+      return 实际.切分文件(文件, 上限);
+    },
+  };
+});
 
 let 临时目录: string | undefined;
 
@@ -70,6 +83,39 @@ describe('增量索引', () => {
       expect(统计块数(复核.db)).toBe(1);
     } finally {
       复核.db.close();
+    }
+  });
+
+  it('中间一篇读不了时跳过它，其余照常进索引', () => {
+    const { 数据库路径, 配置, 根目录 } = 建测试目录();
+    const 甲 = join(根目录, '数据', '我的', '甲.md');
+    const 乙 = join(根目录, '数据', '我的', '坏文件.md');
+    const 丙 = join(根目录, '数据', '我的', '丙.md');
+    写文件(甲, '# 甲\n内容甲\n', 1000);
+    写文件(乙, '# 乙\n内容乙\n', 1000);
+    写文件(丙, '# 丙\n内容丙\n', 1000);
+    const 规范 = (路径: string) => 路径.split(String.fromCharCode(92)).join('/');
+    const 警告 = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const 结果 = 建立索引({ 数据库路径, 配置 });
+      expect(结果.新增文件数).toBe(2);
+      expect(结果.跳过清单).toEqual([规范(乙)]);
+      const 读取 = 打开索引数据库(数据库路径);
+      try {
+        const 路径表 = 读取.db
+          .prepare('SELECT 文件路径 FROM 块')
+          .all()
+          .map((项) => String(项['文件路径']));
+        expect(路径表).toContain(规范(甲));
+        expect(路径表).toContain(规范(丙));
+        expect(路径表).not.toContain(规范(乙));
+        expect(统计块数(读取.db)).toBe(2);
+      } finally {
+        读取.db.close();
+      }
+      expect(警告).toHaveBeenCalledWith('跳过读不了的文件：' + 规范(乙));
+    } finally {
+      警告.mockRestore();
     }
   });
 });

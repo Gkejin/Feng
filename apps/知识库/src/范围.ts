@@ -32,7 +32,13 @@ function 收集递归文件(根目录: string, 配置: 范围配置, 目标: str
 }
 
 function 收集一层子目录文件(根目录: string, 配置: 范围配置, 目标: string[]): void {
-  const 项目目录 = readdirSync(根目录, { withFileTypes: true });
+  let 项目目录;
+  try {
+    项目目录 = readdirSync(根目录, { withFileTypes: true });
+  } catch {
+    console.warn('这个范围目录读不到：' + 根目录);
+    return;
+  }
   for (const 项目 of 项目目录) {
     if (!项目.isDirectory() || 排除此目录(项目.name, 配置)) continue;
     const 知识库目录 = join(根目录, 项目.name, '项目知识库');
@@ -82,7 +88,7 @@ export function 读取范围配置(配置路径: string): 范围配置 {
   return 数据 as unknown as 范围配置;
 }
 
-export function 枚举待索引文件(配置: 范围配置): 文件记录[] {
+export function 枚举待索引文件(配置: 范围配置, 跳过清单?: string[]): 文件记录[] {
   const 结果: 文件记录[] = [];
   const 已收录 = new Set<string>();
   for (const 范围 of 配置.索引范围) {
@@ -97,7 +103,14 @@ export function 枚举待索引文件(配置: 范围配置): 文件记录[] {
       const 规范路径值 = 规范路径(resolve(文件路径));
       if (已收录.has(规范路径值)) continue;
       已收录.add(规范路径值);
-      const 状态 = statSync(文件路径);
+      let 状态;
+      try {
+        状态 = statSync(文件路径);
+      } catch {
+        if (跳过清单 !== undefined) 跳过清单.push(文件路径);
+        console.warn('跳过读不到的文件：' + 文件路径);
+        continue;
+      }
       结果.push({
         路径: 规范路径值,
         相对路径: 规范路径(relative(根目录, 文件路径)),

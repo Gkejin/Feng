@@ -1,10 +1,10 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { 创建默认范围配置, 默认排除目录名 } from './范围默认值.ts';
 import { 枚举待索引文件, 路径属于范围, 读取范围配置 } from './范围.ts';
-import type { 范围配置 } from './类型.ts';
+import type { 范围配置, 文件记录 } from './类型.ts';
 
 let 临时目录: string | undefined;
 const 原用户目录 = process.env.FENG_USER_DATA_DIR;
@@ -155,6 +155,29 @@ describe('索引范围配置', () => {
     expect(路径属于范围(join(根目录, '数据/我的/交接/任务.md'), 配置)).toBe(false);
     expect(路径属于范围(join(根目录, '项目甲/项目知识库/知识卡.md'), 配置)).toBe(true);
     expect(路径属于范围(join(根目录, '项目甲/项目知识库/交接/回执.md'), 配置)).toBe(false);
+  });
+
+  it('一层子目录范围的根目录读不到时不抛错并报出来', () => {
+    delete process.env.FENG_USER_DATA_DIR;
+    const 根目录 = 临时根目录();
+    const 不存在 = join(根目录, '没有这个根目录');
+    const 配置: 范围配置 = {
+      索引范围: [{ 名称: '项目知识库', 根目录: 不存在, 遍历: '一层子目录' }],
+      排除目录名: 默认排除目录名,
+      文件扩展名: ['.md'],
+      单块最多字数: 800,
+    };
+    const 警告 = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      let 文件表: 文件记录[] = [];
+      expect(() => {
+        文件表 = 枚举待索引文件(配置);
+      }).not.toThrow();
+      expect(文件表).toEqual([]);
+      expect(警告).toHaveBeenCalledWith(expect.stringContaining('这个范围目录读不到'));
+    } finally {
+      警告.mockRestore();
+    }
   });
 
   it('读取磁盘上的范围配置并拒绝不合法格式', () => {

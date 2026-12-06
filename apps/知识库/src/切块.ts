@@ -106,7 +106,12 @@ function 收集区(
 }
 
 export function 切分文件(文件: 文件记录, 单块最多字数: number): 文本块[] {
-  const 原文 = readFileSync(文件.路径, 'utf8');
+  let 原文: string;
+  try {
+    原文 = readFileSync(文件.路径, 'utf8');
+  } catch (错误) {
+    throw new Error('读不了文件：' + 文件.路径, { cause: 错误 });
+  }
   const 行数组 = 原文.replace(/^\uFEFF/, '').split(/\r?\n/u);
   const 块: 文本块[] = [];
   const 标题路径: string[] = [];
