@@ -59,6 +59,11 @@ export interface AcpDriverLaunch {
 export interface AcpDriverLaunchResolution {
   readonly launch: AcpDriverLaunch | null;
   readonly configOverrides?: Readonly<Record<string, string>>;
+  /** 单次覆盖（模型、思考档）没生效：launch 是成员默认配置，message 写明原因。 */
+  readonly unsupported?: boolean;
+  /** 成员不认的单次覆盖项，比如只认模型的成员收到 effort。 */
+  readonly ignored?: readonly string[];
+  readonly message?: string;
 }
 
 export interface AcpDriverMemberDefinition {

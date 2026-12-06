@@ -480,6 +480,8 @@ export function createAcpDriver(ctx, resources, options = {}) {
   const pausedSessions = new Map();
   /** 进程自己退出过的会话编号：再按这个编号发话要明确报错，不静默重连丢掉上下文。 */
   const deadSessions = new Set();
+  /** 已提醒过「模型覆盖没生效」的「成员 + 会话」：同一条会话不重复播报。 */
+  const overrideUnsupportedNotified = new Set();
   let active = null;
   let commandDispose = null;
   let decisionDispose = null;
@@ -545,6 +547,46 @@ export function createAcpDriver(ctx, resources, options = {}) {
       taskComplete: false,
     });
     return error;
+  }
+
+  /** 单测环境（vitest）才允许回落到假成员脚本：正式用不能拿测试用的假成员顶替没接启动命令的成员。 */
+  function inUnitTestEnvironment() {
+    return process.env['VITEST'] === 'true';
+  }
+
+  /** 只登记了元数据、没有启动命令的成员（codex 这类）：直接报错，不再拿假成员顶上。 */
+  function noLaunchError(memberId) {
+    return new Error(
+      `这个成员还没有接入启动命令：成员 ${memberId} 在登记里没有启动命令，起不了会话`,
+    );
+  }
+
+  /** 单次覆盖没生效：成员照默认配置起会话，但要让用户知道这一轮不是他选的那个模型。 */
+  function notifyOverrideUnsupported(memberId, sessionId, resolution) {
+    const key = `${memberId}\u0000${sessionId}`;
+    if (overrideUnsupportedNotified.has(key)) {
+      return;
+    }
+    overrideUnsupportedNotified.add(key);
+    const message =
+      typeof resolution['message'] === 'string' && resolution['message'] !== ''
+        ? resolution['message']
+        : '这个成员不支持单设模型';
+    const ignored = Array.isArray(resolution['ignored'])
+      ? resolution['ignored'].filter((item) => typeof item === 'string')
+      : [];
+    const detail = ignored.length > 0 ? `${message}（${ignored.join('、')}）` : message;
+    emit(MEMBER_ATTENTION_EVENT, {
+      type: MEMBER_ATTENTION_EVENT,
+      pluginId: PLUGIN_ID,
+      memberId,
+      sessionId,
+      round: 0,
+      reason: 'aborted',
+      title: '模型覆盖没生效',
+      body: `${detail}，这一轮按成员自己的默认配置起会话。`,
+      taskComplete: false,
+    });
   }
 
   function scopedFsFor(cwd) {
@@ -1750,7 +1792,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
       if (logFile !== null) {
         env['FAKE_AGENT_LOG_FILE'] = logFile;
       }
-      // 启动参数从成员注册表取；注册表没登记时才回退到 M5 默认假成员。
+      // 启动参数从成员注册表取；成员没接启动命令就回失败，只有单测才回落到假成员脚本。
       // 单次覆盖只来自本次 acp/start 载荷，不写回注册表默认值。
       const launchOverrides = {};
       if (typeof payload?.model === 'string' && payload.model !== '') {
@@ -1773,17 +1815,31 @@ export function createAcpDriver(ctx, resources, options = {}) {
         ...payloadOverrides,
         ...configOverridesFrom(resolvedRecord['configOverrides']),
       };
-      const agentCommand =
-        typeof resolvedLaunch.command === 'string'
+      // 启动命令先看成员登记，再看驱动自己的默认（单测里显式给的那份）；都没有才算没接启动命令。
+      const launchCommand =
+        typeof resolvedLaunch.command === 'string' && resolvedLaunch.command !== ''
           ? resolvedLaunch.command
-          : typeof options.agentCommand === 'string'
+          : typeof options.agentCommand === 'string' && options.agentCommand !== ''
             ? options.agentCommand
-            : process.execPath;
-      const agentArgs = Array.isArray(resolvedLaunch.args)
+            : null;
+      const launchArgs = Array.isArray(resolvedLaunch.args)
         ? resolvedLaunch.args
         : Array.isArray(options.agentArgs)
           ? options.agentArgs
-          : defaultAgentArgs();
+          : null;
+      if (launchCommand === null && launchArgs === null) {
+        // 只登记了元数据、没有启动命令的成员起不了会话。假成员脚本只在单测里顶一下，
+        // 正式用直接回失败，不把假成员的回复当成这个成员说的话。
+        if (!inUnitTestEnvironment()) {
+          throw noLaunchError(memberId);
+        }
+      }
+      // 单次覆盖（模型、思考档）没生效时照默认配置起，但要提醒用户这一轮不是他选的那个模型。
+      if (resolvedRecord['unsupported'] === true) {
+        notifyOverrideUnsupported(memberId, sessionId, resolvedRecord);
+      }
+      const agentCommand = launchCommand ?? process.execPath;
+      const agentArgs = launchArgs ?? defaultAgentArgs();
       if (options.e2eFakeMembers === true) {
         const fakeArgs = defaultAgentArgs();
         const isFakeLaunch =
@@ -2303,6 +2359,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
     for (const session of [...sessions.values()]) {
       await close({ sessionId: session.sessionId });
     }
+    overrideUnsupportedNotified.clear();
     traffic.clearTraffic();
   }
 
