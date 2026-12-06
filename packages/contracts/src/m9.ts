@@ -71,7 +71,11 @@ export interface TaskBoardLogView {
   readonly at: number;
 }
 
-/** 指挥岗在岗记录：谁当指挥、从何时起、最后一次动静；超过 5 分钟没动静别人可接班。 */
+/**
+ * 指挥岗在岗记录：谁当指挥、从何时起、最后一次动静；超过 5 分钟没动静别人可接班。
+ * who 记的是本机身份（MCP 的 owner）：调度工具顺带刷新动静按同一个身份认，
+ * 接岗时填别的名字会让两边对不上、被当成没动静顶掉，所以接岗一律按本机身份记。
+ */
 export interface CommanderView {
   readonly who: string;
   readonly since: number;

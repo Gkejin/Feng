@@ -41,6 +41,70 @@ function memoryStore() {
   };
 }
 
+type Mcp = ReturnType<typeof createMcpServer>;
+
+/**
+ * 把 MCP 的 sendCommand 接到真的任务中心服务上，查看类动作照真服务端写：
+ * task_list 走的是只记主脑露面、不落盘刷在岗动静的那条分支。
+ */
+function centerBridge(service: ReturnType<typeof createCenterService>) {
+  return (command: Record<string, unknown>) => {
+    const payload = (command['payload'] ?? {}) as Record<string, unknown>;
+    const requestId = typeof payload['requestId'] === 'string' ? payload['requestId'] : '';
+    const action = typeof payload['action'] === 'string' ? payload['action'] : '';
+    const actor = (payload['actor'] ?? {}) as never;
+    const input = payload['input'];
+    let result: Record<string, unknown>;
+    if (action === 'state') {
+      service.touchScheduler(actor);
+      result = { ok: true, error: '', events: [], changed: [] };
+    } else {
+      result = service.act(action, actor, input) as unknown as Record<string, unknown>;
+    }
+    return Promise.resolve({
+      states: {
+        'task-board/state': {
+          state: {
+            center: {
+              tasks: [],
+              paused: false,
+              commander: service.view().commander,
+              lastResult: { requestId, ...result },
+            },
+          },
+        },
+      },
+    });
+  };
+}
+
+/** 起一条 MCP 连接：owner 是这台 MCP 的本机身份。 */
+async function connectMcp(
+  sendCommand: (command: Record<string, unknown>) => Promise<unknown>,
+  owner: string,
+): Promise<Mcp> {
+  const server = createMcpServer({ sendCommand, owner });
+  await server.handleMessage({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: { protocolVersion: '2025-06-18' },
+  });
+  await server.handleMessage({ jsonrpc: '2.0', method: 'notifications/initialized' });
+  return server;
+}
+
+/** 调一次工具，取回它回的那份值。 */
+async function callTool(server: Mcp, name: string, args: Record<string, unknown> = {}) {
+  const reply = (await server.handleMessage({
+    jsonrpc: '2.0',
+    id: 2,
+    method: 'tools/call',
+    params: { name, arguments: args },
+  })) as { result: { content: { text: string }[] } };
+  return JSON.parse(reply.result.content[0]!.text) as Record<string, unknown>;
+}
+
 describe('任务中心：指挥岗在岗登记与接班', () => {
   it('空岗 take 成功，记下谁、从何时起、最后一次动静', () => {
     const center = createCenter();
@@ -188,5 +252,55 @@ describe('任务中心：指挥岗在岗登记与接班', () => {
     const takePayload = sent[0]!['payload'] as Record<string, unknown>;
     expect(takePayload).toMatchObject({ action: 'commanderTake' });
     expect(takePayload['input']).not.toHaveProperty('__commanderBeatWho');
+  });
+
+  it('经 MCP 不填 who 接岗按本机身份记：4 分钟后调 task_list 刷上动静，再过 2 分钟别的身份顶不掉', async () => {
+    let clock = T0;
+    const service = createCenterService({ store: memoryStore(), now: () => clock });
+    const main = await connectMcp(centerBridge(service), 'Claude 主会话');
+
+    // 不填 who：在岗记录按本机身份记，不是模型随手写的名字。
+    const taken = await callTool(main, 'commander_take');
+    expect(taken['ok']).toBe(true);
+    expect(service.view().commander).toMatchObject({
+      who: 'Claude 主会话',
+      since: T0,
+      lastBeatAt: T0,
+    });
+
+    // 4 分钟后照常列板：只读的调度工具也把动静刷上。
+    clock = T0 + 4 * 60_000;
+    const listed = await callTool(main, 'task_list');
+    expect(listed['commanderNote']).toContain('Claude 主会话');
+    expect(service.view().commander?.lastBeatAt).toBe(T0 + 4 * 60_000);
+
+    // 再过 2 分钟：离接岗 6 分钟，离最后一次动静才 2 分钟，别的身份接不住。
+    clock = T0 + 6 * 60_000;
+    const other = await connectMcp(centerBridge(service), 'feng（风主助手）');
+    const denied = await callTool(other, 'commander_take');
+    expect(denied['ok']).toBe(false);
+    expect(String(denied['error'])).toContain('Claude 主会话');
+    expect(service.view().commander?.who).toBe('Claude 主会话');
+  });
+
+  it('接岗填了别的名字照样按本机身份记并在回执说明；交岗不填 who 也按本机身份放', async () => {
+    let clock = T0;
+    const service = createCenterService({ store: memoryStore(), now: () => clock });
+    const main = await connectMcp(centerBridge(service), 'Claude Code');
+
+    const taken = await callTool(main, 'commander_take', { who: 'Claude 主会话' });
+    expect(taken['ok']).toBe(true);
+    expect(String(taken['note'])).toContain('按本机身份 Claude Code 登记');
+    expect(service.view().commander?.who).toBe('Claude Code');
+
+    // 之后干活刷的是本机身份，刷得上。
+    clock = T0 + 60_000;
+    await callTool(main, 'task_list');
+    expect(service.view().commander?.lastBeatAt).toBe(T0 + 60_000);
+
+    // 交岗不填 who：按本机身份放掉。
+    const released = await callTool(main, 'commander_release');
+    expect(released['ok']).toBe(true);
+    expect(service.view().commander).toBeNull();
   });
 });

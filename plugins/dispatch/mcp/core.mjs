@@ -480,14 +480,16 @@ export const TOOLS = [
     name: 'commander_take',
     title: '登记当指挥',
     description:
-      '登记由谁当指挥：空岗、或原指挥 5 分钟没动静才接得住；确要接管传 force:true。当上指挥后，调任何调度工具都会自动刷新在岗时间。',
+      '登记当指挥：空岗、或原指挥 5 分钟没动静才接得住；确要接管传 force:true。在岗记录一律按本机身份记（不填 who 就是本机身份），当上指挥后，调任何调度工具都会自动刷新在岗时间。',
     inputSchema: {
       type: 'object',
       properties: {
-        who: { type: 'string', description: '谁在当指挥，填你的名字或标识' },
+        who: {
+          type: 'string',
+          description: '可以不填；填了也只当备注，在岗记录照样按本机身份记，回执里会说一句',
+        },
         force: { type: 'boolean', description: '原指挥还在岗时强行接管，传 true' },
       },
-      required: ['who'],
     },
   },
   {
@@ -1298,7 +1300,7 @@ export function createMcpServer(options = {}) {
       .join('；');
   }
 
-  async function callCenter(name, args) {
+  async function callCenter(name, args, whoNote = '') {
     return await enqueueCenter(async () => {
       // 在岗者调任何调度工具都顺带刷新动静：随这次动作一起带进任务中心，和动作同一事务写盘。
       // 接岗、交岗本身不算干活，不给它们刷；辅助蜂群那几个只读/报平安工具也不替主脑刷。
@@ -1324,6 +1326,25 @@ export function createMcpServer(options = {}) {
       absorbReceipts(centerOfReply(reply), centerReceipts);
       const { center, result } = centerResultOf(reply, requestId, centerReceipts);
       const duty = onDutyOf(center);
+      // task_list 走的是任务中心不落盘的查看分支，input 里那份身份刷不上动静：
+      // 读回在岗记录、是本机在岗就单独发一次刷新，免得正在干活的指挥 5 分钟后被当成没动静顶掉。
+      if (name === 'task_list' && duty.commander !== null && duty.commander.who === owner) {
+        try {
+          await sendCommand({
+            pluginId: 'task-board',
+            event: 'task-board/command',
+            payload: {
+              op: 'center',
+              action: 'commanderBeat',
+              actor,
+              input: { who: owner },
+              requestId: `mcp-beat-${randomUUID()}`,
+            },
+          });
+        } catch {
+          // 刷不上动静不该让列板失败：下一次调度调用还会再刷。
+        }
+      }
       // 写范围里的条目在仓库里找不到只提醒、不挡发布：新建的文件和目录本来就不存在。
       const scopeMissing =
         (name === 'task_publish' || name === 'task_edit') && isRecord(result)
@@ -1396,6 +1417,7 @@ export function createMcpServer(options = {}) {
         ok: result.ok,
         commander: duty.commander,
         commanderNote: duty.note,
+        ...(whoNote === '' ? {} : { note: whoNote }),
         ...(result.error === '' ? {} : { error: result.error }),
         ...(result.returned === true ? { returned: true } : {}),
         ...(result.queued === true
@@ -1961,8 +1983,21 @@ export function createMcpServer(options = {}) {
         }
         if (name in CENTER_ACTIONS) {
           const who = typeof args['who'] === 'string' ? args['who'].trim() : '';
-          const callArgs = name === 'task_start' && who === '' ? { ...args, who: owner } : args;
-          const { value, isError } = await callCenter(name, callArgs);
+          // 接岗、交岗都按本机身份认：调度工具顺带刷新动静带的是 owner，接岗时填别的名字会让
+          // 在岗记录和刷新对不上，之后怎么干活都刷不上，5 分钟后被人当成没动静顶掉。
+          const whoNote =
+            name === 'commander_take' && who !== '' && who !== owner
+              ? `按本机身份 ${owner} 登记：填的「${who}」不作数，顺带刷新动静只认本机身份`
+              : '';
+          const callArgs =
+            name === 'commander_take' && who !== owner
+              ? { ...args, who: owner }
+              : name === 'commander_release' && who === ''
+                ? { ...args, who: owner }
+                : name === 'task_start' && who === ''
+                  ? { ...args, who: owner }
+                  : args;
+          const { value, isError } = await callCenter(name, callArgs, whoNote);
           return ok(id, toolResult(value, isError));
         }
         if (name === 'task_wait') {
