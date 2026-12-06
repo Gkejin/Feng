@@ -693,6 +693,59 @@ export function closeSideQuestion(state, sessionId) {
   return state.sideQuestions.delete(str(sessionId)) ? 1 : 0;
 }
 
+/** 侧边会话捎话队列：按原会话号攒着，原会话这一轮跑完再送进去。和侧边快照一样是临时状态，不落盘。 */
+function relayQueues(state) {
+  if (!(state.relayQueues instanceof Map)) {
+    state.relayQueues = new Map();
+  }
+  return state.relayQueues;
+}
+
+/**
+ * 侧边会话往 sourceSessionId 指向的原会话捎一句话：原会话在跑时先排队，跑完这一轮再收进去。
+ * 只认 kind: 'side' 的会话，方向只有侧边 → 原会话；正文注明是哪条侧边会话捎来的。
+ */
+export function relayToSource(state, input) {
+  const record = isRecord(input) ? input : {};
+  const sideSessionId = str(record['sessionId']);
+  const side = state.sessions.find((item) => item.id === sideSessionId);
+  if (side === undefined || side.kind !== 'side' || str(side.sourceSessionId) === '') {
+    return { ok: false, error: 'not-side-session' };
+  }
+  const body = str(record['text']).trim();
+  if (body === '') {
+    return { ok: false, error: 'empty-text' };
+  }
+  const sourceSessionId = str(side.sourceSessionId);
+  if (!state.sessions.some((item) => item.id === sourceSessionId)) {
+    return { ok: false, error: 'source-not-found' };
+  }
+  const label = str(side.title, '') || str(side.appTitle, '') || sideSessionId;
+  const item = {
+    id: str(record['id'], nextId('relay')),
+    sideSessionId,
+    sourceSessionId,
+    text: `来自侧边会话「${label}」（${sideSessionId}）：${body}`,
+    memberIds: Array.isArray(record['memberIds'])
+      ? record['memberIds'].filter((value) => typeof value === 'string' && value !== '')
+      : [],
+    at: number(record['at'], Date.now()),
+  };
+  const queues = relayQueues(state);
+  queues.set(sourceSessionId, [...(queues.get(sourceSessionId) ?? []), item]);
+  return { ok: true, relay: { ...item } };
+}
+
+/** 原会话攒着的捎话，先捎的在前；只查看不拿走，发出去了再由 dropRelays 清掉。 */
+export function relayEntries(state, sourceSessionId) {
+  return [...(relayQueues(state).get(str(sourceSessionId)) ?? [])];
+}
+
+/** 捎话已经送进原会话，把攒着的那份清掉。 */
+export function dropRelays(state, sourceSessionId) {
+  relayQueues(state).delete(str(sourceSessionId));
+}
+
 export function pageMessages(state, options = {}) {
   const record = isRecord(options) ? options : {};
   const sessionId = str(record['sessionId']);

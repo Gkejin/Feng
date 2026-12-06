@@ -1919,6 +1919,7 @@ ipcMain.handle(HOST_GROUPS_COMMAND_CHANNEL, async (event, payload: unknown) => {
     'historyByMember',
     'searchHistory',
     'sideQuestion',
+    'relayToSource',
     'closeSideQuestion',
   ];
   if (typeof op !== 'string' || !allowedOps.includes(op)) {

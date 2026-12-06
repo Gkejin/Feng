@@ -27,6 +27,7 @@ import {
   createGroup,
   createGroupState,
   createSession,
+  dropRelays,
   ensureSessionTitles,
   forkSession,
   forkSessionFromSummary,
@@ -38,6 +39,8 @@ import {
   pageMessages,
   recordCompaction,
   recordSessionEnv,
+  relayEntries,
+  relayToSource,
   recordUsage,
   renameSession,
   restoreSession,
@@ -516,6 +519,25 @@ export default async function apply(ctx, resources) {
     return sent.session.id;
   }
 
+  /**
+   * 侧边会话捎来的话：原会话这一轮结束后，作为下一轮开头的一句送进去。
+   * 多条捎话合成一条；promptMembers 会照 lastRound/afterRound 接着下一轮数。
+   */
+  function flushRelays(sessionId) {
+    const items = relayEntries(state, sessionId);
+    if (items.length === 0) return 0;
+    const memberIds = [
+      ...new Set(items.flatMap((item) => (Array.isArray(item.memberIds) ? item.memberIds : []))),
+    ];
+    const sent = deliver(
+      { sessionId, text: items.map((item) => item.text).join('\n'), memberIds },
+      sessionId,
+    );
+    if (sent === '') return 0;
+    dropRelays(state, sessionId);
+    return items.length;
+  }
+
   function emitPreview(result) {
     ctx.emit(GROUPS_PREVIEW_EVENT, {
       type: GROUPS_PREVIEW_EVENT,
@@ -647,6 +669,7 @@ export default async function apply(ctx, resources) {
       }
       clearRunning(sessionId);
       emitTimeline(sessionId, staleRunningItems(sessionId, memberIds, now));
+      flushRelays(sessionId);
       emitState(sessionId);
     }
   }
@@ -787,6 +810,26 @@ export default async function apply(ctx, resources) {
           type: GROUPS_STATE_EVENT,
           pluginId: PLUGIN_ID,
           state: { ...view(side.sessionId), sideQuestion: side },
+        });
+        return;
+      } else if (op === 'relayToSource') {
+        const sideId = str(record['sessionId'], sessionId);
+        const result = relayToSource(state, {
+          sessionId: sideId,
+          text: str(record['text']),
+          memberIds: record['memberIds'],
+        });
+        if (result.ok === true) {
+          const sourceId = result.relay.sourceSessionId;
+          // 原会话空着就直接收；还在跑就攒在队列里，等这一轮结束（见 member/attention）。
+          if (acceptingMembers(sourceId).length === 0) {
+            flushRelays(sourceId);
+          }
+        }
+        emitGroupsState({
+          type: GROUPS_STATE_EVENT,
+          pluginId: PLUGIN_ID,
+          state: { ...view(sideId), relay: result },
         });
         return;
       } else if (op === 'closeSideQuestion') {
@@ -1091,9 +1134,13 @@ export default async function apply(ctx, resources) {
         // 排着的话留给你决定。
         const stoppedByYou = reason === 'aborted' && wasRunning;
         if (!stoppedByYou && acceptingMembers(session.id).length === 0) {
-          const next = takeQueued(state, session.id);
-          if (next !== null && deliver(next.record, session.id) === '') {
-            putBack(state, session.id, next);
+          // 侧边捎话排在队首：这一轮完了先送进去，作为下一轮开头的一句（轮次接着 lastRound 数）。
+          // 它起了新一轮，用户排队的话留到再下一轮。
+          if (flushRelays(session.id) === 0) {
+            const next = takeQueued(state, session.id);
+            if (next !== null && deliver(next.record, session.id) === '') {
+              putBack(state, session.id, next);
+            }
           }
         }
       }
