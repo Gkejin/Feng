@@ -1,7 +1,7 @@
 /**
  * 群和消息落盘：基座提供的 groups:store 服务（存储包里 004、008、012、015 几个迁移的表）。
  * 装好时整份读回来；之后每次往外推群状态、推时间线之前，把变了的群和会话、这次动到的消息、
- * 别的状态（排队等发、草稿、收件箱、用量、压缩记录、预览、会话种类）写进去。
+ * 别的状态（排队等发、草稿、收件箱、用量、压缩记录、预览、会话种类、收起状态）写进去。
  * 没有这个服务（单测里的假上下文）就只在内存里，跟落盘之前一样。
  */
 import { draftEntries, normalizeDraft, setDraft } from './drafts.mjs';
@@ -47,6 +47,26 @@ const EXTRA_KINDS = Object.freeze({
     state.sessions
       .filter((session) => typeof session.kind === 'string' && session.kind !== '')
       .map((session) => [session.id, { kind: session.kind }]),
+  /**
+   * 收起状态（收起时刻、这次收起几条、要补上下文的成员）：会话表同样没有这几列，
+   * 按会话编号各存一份；没收起过的会话不存，收起过的一次收起一份。
+   */
+  sessionRewind: (state) =>
+    state.sessions
+      .filter(
+        (session) =>
+          typeof session.rewoundAt === 'number' ||
+          typeof session.rewoundCount === 'number' ||
+          Array.isArray(session.rewindPending),
+      )
+      .map((session) => [
+        session.id,
+        {
+          rewoundAt: typeof session.rewoundAt === 'number' ? session.rewoundAt : null,
+          rewoundCount: typeof session.rewoundCount === 'number' ? session.rewoundCount : null,
+          rewindPending: Array.isArray(session.rewindPending) ? [...session.rewindPending] : null,
+        },
+      ]),
   preview: (state) => (state.previews.sources.length > 0 ? [['state', state.previews]] : []),
   /** 自动建过「主对话」没有：建过一次就记下，群被删光之后也不再自动建。 */
   flag: (state) =>
@@ -196,6 +216,21 @@ function restoreExtras(state, extras) {
       const session = state.sessions.find((item) => item.id === extra.id);
       if (session !== undefined && isRecord(payload) && typeof payload['kind'] === 'string') {
         session.kind = payload['kind'];
+      }
+    } else if (extra.kind === 'sessionRewind') {
+      // 收起状态也不在会话表里：会话还在才补回内存，没收起过的项读回就不带。
+      const session = state.sessions.find((item) => item.id === extra.id);
+      if (session !== undefined && isRecord(payload)) {
+        if (typeof payload['rewoundAt'] === 'number') session.rewoundAt = payload['rewoundAt'];
+        if (typeof payload['rewoundCount'] === 'number') {
+          session.rewoundCount = payload['rewoundCount'];
+        }
+        if (
+          Array.isArray(payload['rewindPending']) &&
+          payload['rewindPending'].every((id) => typeof id === 'string')
+        ) {
+          session.rewindPending = [...payload['rewindPending']];
+        }
       }
     } else if (extra.kind === 'flag') {
       if (extra.id === DEFAULT_GROUP_FLAG && isRecord(payload)) {
