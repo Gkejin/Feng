@@ -36,13 +36,28 @@ function 建测试库(): { 配置路径: string; 数据库路径: string; 文件
   return { 配置路径, 数据库路径: join(根目录, 'data', 'index.sqlite'), 文件路径 };
 }
 
-function 运行(参数: string[]): string {
+function 运行(参数: string[], 环境: NodeJS.ProcessEnv = process.env): string {
   return execFileSync(process.execPath, ['--experimental-strip-types', cliPath, ...参数], {
     encoding: 'utf8',
+    env: 环境,
   });
 }
 
 describe('命令行', () => {
+  it('随包默认配置的范围为空时按程序根目录算默认范围', () => {
+    const 环境: NodeJS.ProcessEnv = { ...process.env };
+    delete 环境.FENG_USER_DATA_DIR;
+    const 来源 = 运行(['来源'], 环境);
+    const 行表 = 来源
+      .split(/\r?\n/u)
+      .filter((行) => 行.trim() !== '')
+      .map((行) => 行.split('\t'));
+    expect(行表.map((列) => 列[0])).toEqual(['记忆仓库', '术语表', '风的代码说明', '风的机制手册']);
+    const 机制行 = 行表[3] ?? [];
+    expect(Number(机制行[1])).toBeGreaterThan(0);
+    expect(String(机制行[3])).toContain('/docs/机制');
+  });
+
   it('建索引、中英文搜、读行号范围、来源和状态都能跑', () => {
     const { 配置路径, 数据库路径, 文件路径 } = 建测试库();
     const 公共 = ['--config', 配置路径, '--db', 数据库路径];

@@ -4,7 +4,7 @@ import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { 建立索引, 建立向量索引 } from './索引.ts';
 import { 枚举待索引文件, 路径属于范围, 读取范围配置 } from './范围.ts';
-import { 加用户资料范围 } from './范围默认值.ts';
+import { 创建默认范围配置, 加用户资料范围 } from './范围默认值.ts';
 import { 加载嵌入函数, 取向量扩展路径, 只按字面找, 搜索混合 } from './嵌入.ts';
 import type { 嵌入函数 } from './嵌入.ts';
 import { 打开索引数据库, 读取索引状态, 统计块数, 统计文件数, 统计向量段数 } from './sqlite.ts';
@@ -15,6 +15,8 @@ const 默认配置路径 = resolve(fileURLToPath(new URL('./范围.默认.json',
 const 默认数据库路径 = resolve(
   fileURLToPath(new URL('../../../运行数据/缓存/知识库/knowledge.sqlite', import.meta.url)),
 );
+// 程序根目录：仓库（打包后是安装目录）的根，默认范围里的 数据/我的、术语表、docs/ 都相对它算。
+const 程序根目录 = resolve(fileURLToPath(new URL('../../../', import.meta.url)));
 
 interface 参数表 {
   命令: string;
@@ -195,8 +197,12 @@ async function 加载配置里的嵌入(配置: 范围配置, 数据库路径: s
 
 export async function 主程序(参数: string[]): Promise<void> {
   const 选项 = 读取参数(参数);
-  const 配置 = 读取范围配置(选项.配置路径);
-  if (选项.配置路径 === 默认配置路径) 加用户资料范围(配置.索引范围);
+  let 配置 = 读取范围配置(选项.配置路径);
+  if (选项.配置路径 === 默认配置路径) {
+    // 随包的范围配置里 索引范围 是空数组：这时按程序根目录算默认范围，装好就能用，不用另填配置。
+    if (配置.索引范围.length === 0) 配置 = 创建默认范围配置(程序根目录);
+    else 加用户资料范围(配置.索引范围);
+  }
 
   if (选项.命令 === '搜') {
     if (选项.查询词 === undefined || 选项.查询词.trim() === '') throw new Error('搜缺少查询词');

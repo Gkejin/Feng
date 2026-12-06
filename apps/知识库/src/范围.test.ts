@@ -41,14 +41,51 @@ describe('索引范围配置', () => {
     mkdirSync(代码说明目录, { recursive: true });
     writeFileSync(join(代码说明目录, '总览.md'), '# 总览\n正文\n');
     const 配置 = 创建默认范围配置(根目录);
+    const 规范根目录 = 根目录.split(String.fromCharCode(92)).join('/');
     expect(配置.索引范围.map((项) => [项.名称, 项.遍历])).toEqual([
       ['记忆仓库', '递归'],
       ['术语表', '递归'],
       ['风的代码说明', '递归'],
     ]);
-    expect(配置.索引范围[2]?.根目录).toBe(根目录 + '/docs/代码结构');
+    expect(配置.索引范围[2]?.根目录).toBe(规范根目录 + '/docs/代码结构');
     const 文件表 = 枚举待索引文件(配置).map((项) => 项.相对路径);
     expect(文件表).toEqual(['总览.md']);
+  });
+
+  it('仓库里有机制手册时默认配置加上机制手册', () => {
+    delete process.env.FENG_USER_DATA_DIR;
+    const 根目录 = 临时根目录();
+    const 机制目录 = join(根目录, 'docs', '机制', '知识库');
+    mkdirSync(机制目录, { recursive: true });
+    writeFileSync(join(机制目录, '检索.md'), '# 检索\n正文\n');
+    const 配置 = 创建默认范围配置(根目录);
+    expect(配置.索引范围.map((项) => [项.名称, 项.遍历])).toEqual([
+      ['记忆仓库', '递归'],
+      ['术语表', '递归'],
+      ['风的机制手册', '递归'],
+    ]);
+    expect(配置.索引范围.at(-1)?.根目录).toBe(
+      根目录.split(String.fromCharCode(92)).join('/') + '/docs/机制',
+    );
+    expect(枚举待索引文件(配置).map((项) => 项.范围 + ':' + 项.相对路径)).toEqual([
+      '风的机制手册:知识库/检索.md',
+    ]);
+  });
+
+  it('代码结构文档和机制手册都在时按顺序都收进默认范围', () => {
+    delete process.env.FENG_USER_DATA_DIR;
+    const 根目录 = 临时根目录();
+    mkdirSync(join(根目录, 'docs', '代码结构'), { recursive: true });
+    mkdirSync(join(根目录, 'docs', '机制'), { recursive: true });
+    writeFileSync(join(根目录, 'docs', '代码结构', '总览.md'), '# 总览\n');
+    writeFileSync(join(根目录, 'docs', '机制', 'README.md'), '# 机制手册\n');
+    const 配置 = 创建默认范围配置(根目录);
+    expect(配置.索引范围.map((项) => 项.名称)).toEqual([
+      '记忆仓库',
+      '术语表',
+      '风的代码说明',
+      '风的机制手册',
+    ]);
   });
 
   it('设了用户资料位置时默认配置加上用户资料', () => {
