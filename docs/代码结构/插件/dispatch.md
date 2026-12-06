@@ -102,6 +102,19 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `probeMagpie(address, options)` | 函数 | 连得上没有。同一地址 30 秒内只用一次连接的结果；地址写坏了算连不上，没配地址算不用探。 options.connect 换成假的连接、options.now 换成假时钟，单测用。 |
 | `resetMagpieProbe()` | 函数 | 清掉记下的结果：插件关掉再打开时用，下次派活重新探一次。 |
 
+### `mcp/batch-wait.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `BATCH_STOP_STATUSES` | 常量 | 一拍的判定和单件那份一样：看到这些状态先回 pollTask，再由这一份决定要不要真退出。 |
+| `BATCH_EXIT` | 常量 | 退出码：0 全交回，1 失败到最终或重派不了，2 到上限或等待中断，3 要本人拍板。 |
+| `createBatchWatch(taskIds)` | 函数 | 这一批每件的记录：编号、最近一次看到的状态、提交号、改动落在哪个目录。 |
+| `watchBatchReply(watch, reply)` | 函数 | 同一条回执里再读一遍：这一批每件到哪了、自动派关没关、有没有未决决策门。 |
+| `batchAttentionOf(watch)` | 函数 | 这一拍要不要把人叫醒：未决决策门（要本人拍板），或自动派关着又有件等着重排、失联（没人可派、自动重派不了）。别的都不叫醒：派出、排队、进行中、待验收、卡住还没到最终，统统只记不退。 |
+| `describeBatch(watch, verdict, waitedMs)` | 函数 | 这一批的清单：每件的状态、提交号、交回路径，加上为什么叫醒。 |
+| `waitForBatch({…})` | 函数 | 一批一起等。sendCommand / pushes 由调用方给：一条管道、一条推送订阅共用给每件的 pollTask。回来的就是命令行要的 { code, output }：全交回 0，要拍板 3，失败到最终或重派不了 1，到上限 2。 |
+| `runBatch({…})` | 函数 | 命令行这一批：一条管道、一条推送订阅，进程被杀或管道断了先说明白再退。 |
+
 ### `mcp/core.mjs`
 
 | 导出 | 种类 | 说明 |
@@ -110,7 +123,7 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `DISPATCH_OFFLINE_ERROR` | 常量 | 派活只有风后台在跑才行：连不上时直接报这句，不静默写进任务库或待写文件。 |
 | `DISPATCH_BACKEND_DOWN` | 常量 | 派活专用通道连不上后台时回这个哨兵，core 见到就报上面的错，不读回执。 |
 | `LEGACY_TOOL_NAMES` | 常量 | 主助手原有的三件：派活、查任务、发群消息。 |
-| `WAIT_TOOL_NAMES` | 常量 | 等交回：派完活调它，不用另起等待命令。 |
+| `WAIT_TOOL_NAMES` | 常量 | 等交回：派完一件调 task_wait，派了一批用 task_wait_batch 一起等；都不用另起等待命令。 |
 | `SCHEDULER_TOOL_NAMES` | 常量 | 任务中心里调度能做的：发布、改、取消、验收、退回、换人、看全部、暂停领活、接着领活。 |
 | `KNOWLEDGE_TOOL_NAMES` | 常量 | 谁都能用的：在用户的知识库里搜笔记、读原文；只读设置里选的知识目录，返回前先打码。 |
 | `EXECUTOR_TOOL_NAMES` | 常量 | 任务中心里辅助蜂群能做的：再看一遍任务卡、报卡住、报一声还在做，加上查知识库；看不到改任务的工具。领和交由派活替它做：说完一轮自动交、改了哪些文件由程序收，不靠模型自己报，弱模型也不会漏交、报错文件。 |
@@ -164,7 +177,7 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | --- | --- | --- |
 | `WAIT_STOP_STATUSES` | 常量 | task_wait 等交回时看到这些状态就回来：待验收、已通过、卡住（含没做成等重新安排的）、失联、已取消。 |
 | `statusText(status)` | 函数 |  |
-| `parseArgs(argv)` | 函数 | 命令行参数：<taskId> 加可选的超时、间隔（分钟、秒）。 |
+| `parseArgs(argv)` | 函数 | 命令行参数：<taskId> 加可选的超时、间隔（分钟、秒）；--batch 后面跟一批编号一起等。单件和一批的超时、间隔同一套，缺一个都不许。 |
 | `taskFromReply(reply, taskId)` | 函数 | 派出去的活记在任务中心（dispatch/state 只记派活回执，没有交回正文）。 query_task 走的是任务中心的旧队列 tasks，这里直接读同一份 state 的 center.tasks。 |
 | `lookupCommandOf(taskIds)` | 函数 | 取已结束的件用的一条命令：广播里只有未结束的件，回执按 requestId 认。 |
 | `lookedUpTasks(reply, requestId)` | 函数 | lookup 的回执里按请求编号认这次的结果；没认到回 null，不拿别人的回执当自己的。 |
@@ -173,11 +186,11 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `lookUpTask(sendCommand, taskId)` | 函数 | 单独取一件的全量字段：查不到、连不上、回执丢了都回 null，绝不抛。 |
 | `lastActivityOf(task, center, taskId)` | 函数 | 最近一次动静：进展（progress.at）、这件任务的最后一条事件、任务更新时间，取时间最晚那次。事件和进展都是查到什么报什么，不自己记轮次，所以离线/管道断了也不丢。 |
 | `returnedToQueue(task, center, taskId)` | 函数 | 放回队里：做过的任务又回到排队中（open），才算交回来；刚发布还没人领的不算。 |
-| `pollTask({…})` | 函数 | 按间隔查一件活，查到有结果就回来：交回/失败/久无动静/超时/编号编不出来。命令行和 MCP 的 task_wait 共用这一份；sendCommand 可注入（测试传假的），风没开、管道断了都只当还没交回，下一拍重连再查，绝不报错退出。 stopStatuses：看到这些状态就立刻回来（task_wait 用 WAIT_STOP_STATUSES，命令行只认交回/失败）。 pushes：订阅到的管道推送（{ next() }）；有推送就先醒，everyMs 那一拍只当兜底。 pushes 为 null、订阅不上或这条管道不支持推送时，行为和以前一样：照旧按 everyMs 查。 quietMs > 0 时，最近一次动静早于这么长时间就先回来报「可能卡住」；0 表示不查。排队中（open）的件带着 blocked 原因：从第一次看到这个原因起超过 quietMs 也先回来报「可能卡住」，文案里带原因；blocked 变了重新计时，不再被挡就清掉；quietMs 为 0 时不查。 missingIsError：编号在任务中心和派活那里都认不到时，直接回来报编号不存在。 |
+| `pollTask({…})` | 函数 | 按间隔查一件活，查到有结果就回来：交回/失败/久无动静/超时/编号编不出来。命令行和 MCP 的 task_wait 共用这一份；sendCommand 可注入（测试传假的），风没开、管道断了都只当还没交回，下一拍重连再查，绝不报错退出。 stopStatuses：看到这些状态就立刻回来（task_wait 用 WAIT_STOP_STATUSES，命令行只认交回/失败）。 pushes：订阅到的管道推送（{ next() }）；有推送就先醒，everyMs 那一拍只当兜底。 pushes 为 null、订阅不上或这条管道不支持推送时，行为和以前一样：照旧按 everyMs 查。 quietMs > 0 时，最近一次动静早于这么长时间就先回来报「可能卡住」；0 表示不查。排队中（open）的件带着 blocked 原因：从第一次看到这个原因起超过 quietMs 也先回来报「可能卡住」，文案里带原因；blocked 变了重新计时，不再被挡就清掉；quietMs 为 0 时不查。 missingIsError：编号在任务中心和派活那里都认不到时，直接回来报编号不存在。 shouldStop：给了就每拍问一次，说停就当场收手回 stopped——一批一起等的那种场景靠它撤掉还在等的件。 |
 | `openPipePushStream({…})` | 函数 | 等交回时订阅管道推送：连不上、这条管道不支持推送（老版本的风）都回 null， pollTask 收到 null 就照旧按间隔查。 |
 | `describeWait(result)` | 函数 | pollTask 的结果排版成给模型看的一段话：交回正文、超时、久无动静、编号不存在都在这。 |
 | `waitForTask({…})` | 函数 | 按间隔查一件派活的最终结果（命令行入口的判完成逻辑；task_wait 走 pollTask 更细的那份）。 sendCommand 可注入，便于用假管道或假回执测；风没开、管道断了都只当还没交回，接着按间隔重试，绝不报错退出。 quietMs 默认 10 分钟：排队件被挡这么久就先回来报「可能卡住」和挡着的原因；调用方传了的照用。 |
-| `run(argv)` | 函数 | 命令行入口；返回的就是进程退出码：0 交回，1 失败，2 超时或参数错。 |
+| `run(argv)` | 函数 | 命令行入口；返回的就是进程退出码：0 交回，1 失败，2 超时或参数错。加 --batch 一批一起等，退出码见 batch-wait.mjs（0 全交回、1 失败到最终或重派不了、2 到上限、3 要拍板）。 |
 
 ### `member-fit.mjs`
 
@@ -189,6 +202,31 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `CODE_TASK_TYPES` | 常量 | 算代码活的类型：写代码、写脚本、跑测试。 |
 | `isCodeTask(task)` | 函数 | 代码、脚本、测试类的活：类型对得上，或者要往仓库里写文件（只读的活不算）。 |
 | `memberFitDuty(task, options)` | 函数 | 候选里要划掉谁：返回 { 成员编号: false }，交给派活规则当在岗表用（点名的成员一律照旧）。 available 给 null 表示本机名单读不到，这时只按活的类型划，不因为读不到就把人全划掉。 |
+
+### `quota-account.mjs`
+
+额度按账号记：从成员自己的本机登录信息里挑出「此刻登录的是谁」，算成一串 12 位摘要交给派活，记进 members[id].windows.*.account；换了账号以后新的额度重置时刻不会串到旧账号上。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `currentAccount(memberId, env)` | 函数 | 这个成员此刻登录的账号摘要；不认识这一家、文件不在、字段是空的都给 null。 env 传 { USERPROFILE, APPDATA }；不传就用本进程的。 |
+| `currentAccountDisplay(memberId, env)` | 函数 | 给界面看的账号：邮箱留 @ 前两个字符加三个星号，@ 后照留；不是邮箱、读不到都给 null。原始账号只在这一个函数里过手，不返回、不写日志。 |
+
+### `quota-windows.mjs`
+
+成员额度窗口按账号落盘：一份 额度窗口.json 放在派活插件数据目录，成员编号 → 账号摘要（读不到账号就 unknown）→ 两档窗口和这个账号的显示名、换号疑点。写文件先落临时文件再改名，重启后照原样读回；原账号值不在这里出现，只有打码显示名。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `QUOTA_WINDOWS_FILE` | 常量 | 落盘文件名。 |
+| `QUOTA_WINDOWS` | 常量 | 两档窗口的键。 |
+| `loadQuotaWindows(dataDir)` | 函数 | 读整份额度窗口；没有文件、读坏了都当空的。 |
+| `saveQuotaWindows(dataDir, data)` | 函数 | 写整份额度窗口：先写同目录的临时文件再改名，半截文件不会被下次启动读到。返回写没写成；写不进去只影响重启后记不记得，不影响这次派活。 |
+| `mergeQuotaWindow(data, event)` | 函数 | 把一条观察并进整份数据，返回新对象（不改传进来的那份）。 event: { memberId, account, display, window, resetAt, source, usedPercent, remainingPercent, exhaustedAt, now } account 没给或读不到就落 unknown；usedPercent 转成 remainingPercent = 100 - usedPercent。同一档每看到一次都刷新 observedAt；人工填的来源不被更早的自动重置时刻盖掉。 |
+| `markQuotaExhausted(data, event)` | 函数 | 与另一次观察合并时，把 exhaustedAt 记到那一档；没有窗口名就两档都记。 |
+| `findWindow(data, memberId, account, window)` | 函数 | 找某成员某账号某档的窗口；找不到给 null。 |
+| `quotaView(data, now)` | 函数 | 给状态接口看的视图：成员 → 账号 → display / suspectSwitched / 两档（含 exhausted）。 exhausted = 记了耗尽时刻，而且现在还没到重置时刻；到点自动清。 |
+| `createQuotaWindows(dataDir)` | 函数 | 把一份数据交给派活插件：load/save/merge 都在同一个实例上，关闭前 save 一次。 |
 
 ### `self-release.mjs`
 
@@ -214,9 +252,12 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `MEMBERS_READ_PROJECT_RULES` | 常量 | 成员会不会自己读项目规则文件（AGENTS.md）：风、Claude Code、Codex、Antigravity 开会话时自己带； Marvis 不会，派活卡要在开头提醒它先读仓库根的那份。 |
+| `quotaView(now)` | 函数 | 给状态接口看的两档额度：每档带 exhausted，账号行带打码显示名和换号疑点。 |
+| `MEMBERS_READ_PROJECT_RULES` | 常量 |  |
 | `withProjectRulesCard(prompt, memberId, cwd, exists)` | 函数 | 拼卡片正文：不会自己读项目规则的成员（Marvis），仓库根有 AGENTS.md 时在卡开头加一句提醒。风、Claude Code、Codex、Antigravity 自己会读，不加；卡里已经写过 AGENTS.md 的不重复加。 exists(path) 由调用方注入：插件里走 ctx.fs，测试里换成假的。 |
-| `cardWithRules(memberId, card, task)` | 函数 | 拼卡首规矩（口径照派满风 cardOf，对照表见 docs/诊断/内置派活收编派满风缺口.md「卡开头加的规矩」行）：所有成员的卡开头都加统一规矩：交回第一行写「状态：做完」或「状态：没做完：原因」、做完写提交号；有写范围（task.writeScope 非空且 task.readOnly 不是 true）的再加提交规矩——只用 git commit -m "<说明>" -- <文件> 提交、不 git add，碰到 .git/index.lock 被占每 15 秒重试、最多等 10 分钟、不删锁；不启动、不操作浏览器；删文件一律送回收站（附 Windows 自带 FileSystem + SendToRecycleBin 的写法，不写本机脚本路径），只有测试代码自己建的临时目录由测试收尾时自己删；单测只跑改动碰到的文件，不跑整个 tests/unit，不跑全量端到端。只读件（writeScope 空或 readOnly）不加提交那句；Marvis 另加「先读 AGENTS.md」（现有那句）。 task：{ cwd?, exists?, writeScope?, readOnly? }；cwd/exists 给 Marvis 那句用，缺了就不加。 |
+| `shouldRecycleIndexLock({…})` | 函数 | .git/index.lock 该不该清：没有任何 git 进程在跑，锁文件修改时间又超过 2 分钟，就是死掉的 git 留下的死锁，清掉再提交；有 git 进程在跑说明有人在正常提交，只能等。 gitProcessCount：本机在跑的 git 进程数；lockMtimeMs：锁文件修改时间；nowMs：现在（都是毫秒）。数不清有没有 git 进程时（传 undefined 或非数字）当作还在跑，不清锁。 |
+| `recycleIndexLockCommand(lockPath)` | 函数 | 清死锁那条命令：把 .git/index.lock 送回收站，不用 rm / del / Remove-Item 直接删。只给成员照着跑，风自己不执行；跑之前先按 shouldRecycleIndexLock 判定确实是死锁。 |
+| `cardWithRules(memberId, card, task)` | 函数 | 拼卡首规矩（口径照派满风 cardOf，对照表见 docs/诊断/内置派活收编派满风缺口.md「卡开头加的规矩」行）：所有成员的卡开头都加统一规矩：交回第一行写「状态：做完」或「状态：没做完：原因」、做完写提交号；有写范围（task.writeScope 非空且 task.readOnly 不是 true）的再加提交规矩——只用 git commit -m "<说明>" -- <文件> 提交、不 git add；碰到 .git/index.lock 被占，先看有没有 git 进程在跑，没有 git 进程且锁文件修改时间超过 2 分钟（死掉的 git 留下的死锁）就把锁送回收站再提交，有 git 进程在跑才照旧每 15 秒重试、最多等 10 分钟、不删锁；不启动、不操作浏览器；删文件一律送回收站（附 Windows 自带 FileSystem + SendToRecycleBin 的写法，不写本机脚本路径），只有测试代码自己建的临时目录由测试收尾时自己删；单测只跑改动碰到的文件，不跑整个 tests/unit，不跑全量端到端。只读件（writeScope 空或 readOnly）不加提交那句；Marvis 另加「先读 AGENTS.md」（现有那句）。 task：{ cwd?, exists?, writeScope?, readOnly? }；cwd/exists 给 Marvis 那句用，缺了就不加。 |
 | `default(ctx, resources)` | 函数 |  |
 
 ### `session-registry.mjs`

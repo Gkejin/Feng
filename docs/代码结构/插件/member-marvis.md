@@ -39,7 +39,7 @@ Marvis 启动策略：不访问端口、不查进程、不拉起程序。
 | `MARVIS_SILENT_ARGS` | 常量 |  |
 | `USER_MARVIS_MESSAGE` | 常量 |  |
 | `findMarvisExe(explicitPath, installDir, fs)` | 函数 | 指定了路径就用指定路径；否则在安装目录里取版本号最大且含 Marvis.exe 的版本。 fs 为注入的 ctx.fs(scope)，只用 list / exists；本函数始终异步，不做内建模块兜底。 |
-| `resolveMarvisConnection(options)` | 函数 | 第一次派活时怎么对待 Marvis： 1. 调试端口通就直接用； 2. 端口不通且没有进程时，交给注入的启动器静默拉起； 3. 端口不通但已有用户开的 Marvis，绝不碰它，按原文报错。 |
+| `resolveMarvisConnection(options)` | 函数 | 第一次派活时怎么对待 Marvis： 1. 调试端口通就直接用； 2. 端口不通且没有进程时，交给注入的启动器静默拉起； 3. 端口不通但已有用户开的 Marvis（Marvis.exe / MarvisSvr.exe 都算），绝不碰它，也不重复拉起、不干等端口，直接报「开着但没带调试端口，先退出再用风打开」。 |
 
 ### `driver.mjs`
 
@@ -83,5 +83,7 @@ M12 Marvis 插件核心：只经七操作驱动接口工作，不访问端口、
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
+| `detectMarvisProcess(exec, platform)` | 函数 | 看 Marvis 在不在跑、带没带调试端口：'none' 没进程、'with-port' 带着端口、 'without-port' 在跑但没带端口。只查不碰：不杀进程、不关窗口，用户自己开的 Marvis 一律不动。 |
+| `hasMarvisProcess(exec, platform)` | 函数 | 注入给真驱动的探测：在跑但没带调试端口才返回 true，连接层照这个当场报「先退出再用风打开」，不再重复拉起、干等端口。带着端口的不拦它，交给端口探测。 |
 | `createLauncher(ctx, resources, fs)` | 函数 | 注入给真驱动的启动器：静默拉起，不等待用户交互，也不在结束时关闭 Marvis。导出只为单测能直接验拉起参数（工作目录）。 |
 | `default(ctx, resources)` | 函数 |  |

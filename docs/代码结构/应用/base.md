@@ -282,7 +282,7 @@
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `RulesFileSystem` | 接口 | 读规则要用到的两样文件操作；测试换成假的。 |
-| `readRulesText(path, fs)` | 函数 | 「加载记忆规则」带进新对话的规则文本。设置里的规则路径可以是一份文件，也可以是「我的」这样的记忆文件夹：文件就读它；文件夹读最外层的通用记忆.md（各家 AI 每次开工前读的那份）。读不到给空串，不让对话起不来。 |
+| `readRulesText(path, fs)` | 函数 | 「加载记忆规则」带进新对话的规则文本。设置里的规则路径可以是一份文件，也可以是「我的」这样的记忆文件夹：文件就读它；文件夹先读「记忆/通用记忆.md」，没有再读最外层的通用记忆.md （各家 AI 每次开工前读的那份核心记忆，位置挪进「记忆」的、还没挪的两个都认）。读不到给空串，不让对话起不来。 |
 
 ### `src/parent-port-shutdown.ts`
 
@@ -411,6 +411,15 @@
 | `summarizeStartModeReason(selection)` | 函数 | 把一次装载选择压成「原因一句话」：取第一条跳过原因，去掉句尾句号；没有原因时按档位兜底。 |
 | `shouldCrashForTest(mode, env)` | 函数 | e2e 造崩开关。只在 FENG_E2E_HIDDEN=1 那次运行里认：正式运行时用户环境里万一残留同名变量，不能让真实应用装完插件就退出，所以必须有隐藏窗口标记双保险。 |
 | `lastGoodConfigPath(dataDir)` | 函数 | 配置文件路径按数据目录算，壳与基座用的是同一个数据根。 |
+
+### `src/startup-failure.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `STARTUP_FAILURE_FILE_NAME` | 常量 | 握手之后出错的失败记录：放在启动阶段文件同目录（阶段文件那时已经删了，只能另写一份）。壳 apps/shell/src/daemon.ts 按同一个名字读它，两处同值，改一边就得改另一边。 |
+| `buildStartupFailure(stage, error)` | 函数 | 失败详情：哪一步、什么错、出错的文件和行，形状照启动阶段文件里那份（StartupFailure）。 |
+| `writeStartupFailure(filePath, stage, error)` | 函数 | 失败记录小、写入要原子：先写临时文件再改名，壳不会读到半份 JSON；写不成也不能把退出挡掉。 |
+| `clearStartupFailure(filePath)` | 函数 | 删掉旧的失败记录：这一趟已经握手、或下一趟已经起来，就不该留旧原因骗壳。删不掉不挡启动。 |
 
 ### `src/startup-stage.ts`
 

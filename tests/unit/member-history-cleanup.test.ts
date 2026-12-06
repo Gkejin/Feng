@@ -19,9 +19,6 @@ const claudeServer = (await import(
 const codexServer = (await import(
   new URL('../../plugins/member-codex/server/index.mjs', import.meta.url).href
 )) as unknown as ServerModule;
-const geminiServer = (await import(
-  new URL('../../plugins/member-gemini/server/index.mjs', import.meta.url).href
-)) as unknown as ServerModule;
 const antigravityServer = (await import(
   new URL('../../plugins/member-antigravity/server/index.mjs', import.meta.url).href
 )) as unknown as ServerModule;
@@ -31,12 +28,6 @@ const claudeHistory = (await import(
 )) as unknown as {
   claudeProjectDirName(cwd: string): string;
 };
-const geminiHistory = (await import(
-  new URL('../../plugins/member-gemini/history.mjs', import.meta.url).href
-)) as unknown as {
-  geminiProjectHash(cwd: string): string;
-};
-
 const roots: string[] = [];
 
 afterAll(() => {
@@ -190,47 +181,6 @@ describe('Codex 成员的对话记录清理', () => {
 
     expect(existsSync(matching)).toBe(false);
     expect(existsSync(other)).toBe(true);
-  });
-});
-
-describe('Gemini 成员的对话记录清理', () => {
-  it('删按会话文件夹哈希算出来的项目目录，用户自己项目的目录留着', async () => {
-    const { root, home, dataDir } = makeHome();
-    const sessionId = 'sess-gemini-1';
-    const sessionDir = geminiServer.sessionDirOf(dataDir, sessionId);
-    const mine = join(root, '我的项目');
-    const sessionHash = geminiHistory.geminiProjectHash(sessionDir);
-    const mineHash = geminiHistory.geminiProjectHash(mine);
-    const sessionChats = join(home, '.gemini', 'tmp', sessionHash, 'chats');
-    const sessionHistory = join(home, '.gemini', 'history', sessionHash);
-    const mineChats = join(home, '.gemini', 'tmp', mineHash, 'chats');
-    writeFile(join(sessionChats, 'session-1.json'), '{"sessionId":"1"}\n');
-    writeFile(join(sessionHistory, '.project_root'), sessionDir);
-    writeFile(join(mineChats, 'session-2.json'), '{"sessionId":"2"}\n');
-
-    const { ctx, emit } = harness();
-    await geminiServer.default(ctx, { dataDir, homeDir: home });
-    await emit(deletedEvent(sessionId, ['gemini']));
-
-    expect(existsSync(join(home, '.gemini', 'tmp', sessionHash))).toBe(false);
-    expect(existsSync(sessionHistory)).toBe(false);
-    expect(existsSync(join(mineChats, 'session-2.json'))).toBe(true);
-  });
-
-  it('history 里的 .project_root 写着别的工作目录时不删，并记一条日志', async () => {
-    const { root, home, dataDir } = makeHome();
-    const sessionId = 'sess-gemini-2';
-    const sessionDir = geminiServer.sessionDirOf(dataDir, sessionId);
-    const hash = geminiHistory.geminiProjectHash(sessionDir);
-    const historyDir = join(home, '.gemini', 'history', hash);
-    writeFile(join(historyDir, '.project_root'), join(root, '别处'));
-
-    const { ctx, logs, emit } = harness();
-    await geminiServer.default(ctx, { dataDir, homeDir: home });
-    await emit(deletedEvent(sessionId, ['gemini']));
-
-    expect(existsSync(historyDir)).toBe(true);
-    expect(logs.some((line) => line.includes('对不上工作目录'))).toBe(true);
   });
 });
 

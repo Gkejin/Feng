@@ -27,7 +27,7 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
-| `FENG_CLI` | 常量 | 风的命令行入口；Node 直接跑 .ts，不编译。 |
+| `FENG_CLI` | 常量 | 风的命令行入口：打包版是构建后的 cli.mjs，开发版是源码 cli.ts。 |
 | `MCP_SERVERS_ENV` | 常量 | 风命令行收派活交来的服务器清单用的环境变量，和 apps/风/src/mcp-client.ts 的 MCP_SERVERS_ENV 同名。 |
 | `READ_ONLY_TOOLS` | 常量 | 只读时给风的工具：读文件、看目录；不给改文件、跑命令的。 |
 | `MODES` | 常量 | 驱动切只读时找 id 是 ask 的那一档；风没有逐步审批，这一档就是只看不改。 |

@@ -144,11 +144,13 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 
 ### `src/dispatch-quota.ts`
 
-成员名额：派活配置.json 里每个成员的并发上限、休息时段和在不在岗。外壳读好交给派活插件，派活照它挡活：上限满了排队，休息时段里不派新活，不在岗的不派；已经跑着的会话一概不动。外壳和派活插件都用这里的算法，设置页上「下次休息」和派活真正停手的时刻对得上。
+成员名额：派活配置.json 里每个成员的并发上限、休息时段和在不在岗。外壳读好交给派活插件，派活照它挡活：上限满了排队，休息时段里不派新活，不在岗的不派；已经跑着的会话一概不动。外壳和派活插件都用这里的算法，设置页上「下次休息」和派活真正停手的时刻对得上。成员两档额度（5 小时、一周）各自的重置时刻也记在这里，供解析和界面读。
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `MemberRestRule` | 接口 | 一条休息规则：从「首次」那一刻起，每隔 everyMinutes 分钟休 restMinutes 分钟。 |
+| `QuotaWindowSource` | 类型 | 这回重置时刻从哪来：报错里带回来的、主动查回来的、还是人填的。 |
+| `QuotaWindow` | 接口 | 一档滚动额度现在的重置时刻。 |
 | `MemberQuota` | 接口 |  |
 | `DispatchQuota` | 接口 |  |
 | `RestStatus` | 接口 |  |
@@ -156,7 +158,8 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `isValidRestRule(rule)` | 函数 | 休息规则写得对不对：首次能认、两个分钟数是正整数、休息短于间隔。 |
 | `restStatusAt(rule, now)` | 函数 | 这一刻在不在休息。还没到首次：没在休息，下一次就是首次；过了首次：落在哪一轮的前 restMinutes 分钟里就在休息。规则没写对给 null，当它没设休息。算法与旧派活名额脚本的 restStatus 一致。 |
 | `dispatchQuotaStamp(members, duty)` | 函数 | 指纹：成员按编号排好、在岗按编号排好再拼成一串；内容一样指纹就一样，键的先后不影响。 |
-| `parseDispatchQuota(value)` | 函数 | 收到的名额先过一遍：不是对象给 null，派活就当没收到、照默认上限派。单个成员写坏的那一项按没写处理（上限 null、不休息），不连累别的成员；指纹按过完的内容重算。 |
+| `isValidQuotaWindow(window)` | 函数 | 一档额度记得对不对：两个时刻都是能用的毫秒数、来源认得、账号写了就不能是空串。 |
+| `parseDispatchQuota(value)` | 函数 | 收到的名额先过一遍：不是对象给 null，派活就当没收到、照默认上限派。单个成员写坏的那一项按没写处理（上限 null、不休息、两档额度都不知道），不连累别的成员；指纹按过完的内容重算。 |
 
 ### `src/dispatch-rules.ts`
 
@@ -186,6 +189,8 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `ErrorActionKind` | 类型 | 下一步按钮的种类。界面按种类接动作，接不上的种类不出按钮： retry 重试；settings 打开设置；switchModel 打开派活规则换个模型； butler 把脱敏后的错误摘要填进管家对话；dismiss 关掉提示。不设「查文档」：项目里还没有对应的说明页，不编网址。 |
 | `ErrorGuidance` | 接口 |  |
 | `explainError(input)` | 函数 |  |
+| `QuotaResetInfo` | 接口 | 额度重置解析结果：window 是能认出的配额周期，认不出时留 undefined；resetAt 是 epoch 毫秒。 |
+| `parseQuotaReset(text, at)` | 函数 | 从报错原文认出额度重置时刻。 at 是收到报错的时刻（epoch 毫秒）；相对时长从它起算，带时区的钟点取最近的未来时刻。认 Claude 的人话与结构字段、Antigravity 的「Resets in XhYmZs」、 Codex 的 resets_at + window_minutes；Gemini CLI 已停运营，不认它的写法。认不出返回 null。 |
 
 ### `src/feng-prompt.ts`
 
@@ -424,6 +429,7 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `*` | 转出 | 从 ./task-delivery.js |
 | `*` | 转出 | 从 ./user-extensions.js |
 | `*` | 转出 | 从 ./user-mcp.js |
+| `TASK_MCP_PUSH_DISPATCH_NOTICE、parseTaskMcpDispatchNoticePayload、TaskMcpDispatchNoticePayload` | 转出 | 从 ./task-mcp-pipe.js |
 | `*` | 转出 | 从 ./task-mcp-pipe.js |
 
 ### `src/local-address.ts`
@@ -538,6 +544,7 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | `MEMORY_SKILLS_DIR_NAME` | 常量 | 记忆文件夹里放技能的那一格：一个技能一个文件夹，里面一份 SKILL.md。 |
 | `MEMORY_SKILL_FILE_NAME` | 常量 |  |
 | `MEMORY_RULES_DIR_NAME` | 常量 | 放细则的那一格：记忆页「规则」除了最外层的几份，还列这里各层的 .md。 |
+| `CORE_MEMORY_PATHS` | 常量 | 核心记忆在记忆文件夹里的两个位置，新的在前：先找「记忆/通用记忆.md」，再找最外层的「通用记忆.md」。核心记忆已经挪进「记忆」的照新位置读；没挪过的老用户的还留在最外层，两个都认。 |
 | `MEMORY_PROJECTS_DIR_NAME` | 常量 | 放项目资料的那一格：有它时记忆页「项目资料」列它下面各层的文件。 |
 | `MEMORY_EXPERIENCE_DIR_NAME` | 常量 | 放踩坑和跨项目结论的那一格：记忆页单列「经验」，和用户文件夹里的叫法一样。 |
 | `MEMORY_MCP_DIR_NAME` | 常量 | 放用户自己接入的 MCP 服务器的那一格：一个服务器一份 .json，写法和风设置里「外部工具」的条目一样。 |
@@ -916,6 +923,7 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | `TaskMcpPipeSocket` | 接口 | 管道这一头用得上的最小接口：net.Socket 设成 utf8 编码后直接传进来。 |
 | `TaskMcpPipeHandlers` | 接口 |  |
 | `TASK_MCP_PUSH_TASK_CHANGED` | 常量 | 任务中心推送的名字：有件变了（派出去了、交了、失败了），等的人收到就立刻去查，不用等下一拍。 |
+| `TASK_MCP_PUSH_DISPATCH_NOTICE` | 常量 | 派活通知推送的名字：派活插件提醒了，等任务中心的人收到就去查一趟。 |
 | `TaskMcpPushFrame` | 接口 | 服务端推给客户端的一帧：没有 id，不参与请求/应答配对。 |
 | `TaskMcpReplyFrame` | 接口 | 客户端收到的一条回包：带 id，形状和以前一样。 |
 | `isTaskMcpPushFrame(value)` | 函数 | 认一帧推送：协议对、没有 id、push 是非空字符串；缺一样都不算推送，照旧当回包或丢掉。 |
@@ -925,6 +933,8 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | `TaskMcpPushHub` | 接口 | 订阅处：同一条管道上的连接都挂在这；改完任务中心 publish 一帧，等的人立刻去查。 |
 | `createTaskMcpPushHub()` | 函数 | 开一处推送订阅：挂监听、摘监听、publish 一帧都在这一份里。 |
 | `sharedTaskMcpPushHub()` | 函数 |  |
+| `TaskMcpDispatchNoticePayload` | 接口 | 派活通知推送的载荷：派活插件那条提醒，加上这件活的编号。 |
+| `parseTaskMcpDispatchNoticePayload(value)` | 函数 | 解析派活通知载荷：缺字段、表外种类都回 null，坏载荷不叫醒等的人。 |
 | `serveTaskMcpConnection(socket, handlers, expectedToken, hub)` | 函数 | 一条管道连接的处理：一行一个 JSON，按 id 配回包。带 subscribe 的帧是订阅推送：回一条回执后，这条连接往后还会收到没有 id 的推送帧。外壳和基座各开自己的 net.Server，收下连接后都交给这一份，免得协议写两遍。 |
 | `TaskMcpPushStream` | 接口 | 订阅推送的一头：连接一直活着就等推送；断了就一直等，不再空转把等的人叫醒。 |
 | `OpenTaskMcpPushStreamOptions` | 接口 | 订阅推送要给的几项：管道、令牌、只等哪件活、回执等多久。 |

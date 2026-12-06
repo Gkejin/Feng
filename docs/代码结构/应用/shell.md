@@ -102,6 +102,7 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
+| `STARTUP_FAILURE_FILE_NAME` | 常量 | 基座握手之后出错的失败记录：与 apps/base/src/startup-failure.ts 的同一个名字同值。 |
 | `DaemonState` | 接口 |  |
 | `ForkBase` | 类型 |  |
 | `SOURCE_CLIENT_ENV_KEY` | 常量 | 基座读这个环境变量决定要不要从插件源码目录回落；只由窗口壳按打包与否显式给。 |
@@ -129,7 +130,7 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `buildStandaloneBaseSpawnPlan(shellDir, dirs, options)` | 函数 | 窗口自己起后台改成脱离窗口的独立进程：process.execPath + ELECTRON_RUN_AS_NODE 跑基座入口。入口路径照旧沿用 buildBaseForkArgs 的算法，打包前后都对。 |
 | `SpawnBase` | 类型 |  |
 | `RetireRunningBaseOptions` | 接口 |  |
-| `retireRunningBase(pid, options)` | 函数 | 请已经在跑的旧基座退出，等它真的退了。基座只认 SIGTERM 这一条外部关停通路（parentPort 的关停消息只对壳自己 fork 的基座有用），所以这里发信号再看 pid。等不到也照样返回，由新基座照单实例锁自己判断，别把窗口卡死在这里。 |
+| `retireRunningBase(pid, options)` | 函数 | 请已经在跑的旧基座退出，等它真的退了。Windows 上 SIGTERM 等于强杀，所以先走 HTTP /shutdown 请基座自己卸插件、关内核、关库、删锁，再等 pid；失败或超时才发信号兜底。等不到也照样返回，由新基座照单实例锁自己判断，别把窗口卡死在这里。 |
 | `BaseForkOptions` | 接口 |  |
 | `buildBaseForkArgs(shellDir, dirs, options)` | 函数 |  |
 | `createBaseStderrLog(logsDir, now)` | 函数 | 基座标准错误另存一份：数据/缓存/日志/基座-stderr-<日期>.log，单文件 20 MB 轮转 3 份。目录由外壳启动时探过并建好（main.ts 的 probeDataDirs），这里只写不建；写不进去就只丢这一份，不抛错。 |
@@ -368,10 +369,10 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `MemoryHomeProbe` | 类型 | 「我的」现在的样子：existing 里面有用户自己的东西，empty 不存在或是空的。 |
 | `probeMemoryHome(dir, readdir)` | 函数 |  |
 | `memoryHomeNeedsChoice(probe, rulesPath)` | 函数 | 第一次打开要不要问用户怎么接上记忆：「我的」是空的，规则路径也还没设过。用户选过（接了别处的文件夹，或建了空白的）以后这两样总有一样不空，就不再问。 |
-| `memoryFolderProblem(entries)` | 函数 | 选来当记忆的文件夹最外层至少要有一份 .md（比如 通用记忆.md）；没有多半是选错了。null 是能用。 |
-| `memoryHomeSettings(values, dir, kind, hasCoreMemory)` | 函数 | 记忆文件夹接进设置：记忆规则和知识目录指过去，记忆页、知识问答、派活读的都是这一份。只填还空着的项，用户自己设过的不动。本来就有内容、最外层又有 通用记忆.md 的（比如从 GitHub 下风、带着自己记忆的新用户）再打开「新对话带上规则」，派活时成员读到的就是这里的规则；空白模板只有骨架，没有 通用记忆.md 的文件夹也说不准是不是规则，都不替用户打开，记忆页里随时能勾。 |
+| `memoryFolderProblem(entries)` | 函数 | 选来当记忆的文件夹里至少要有一份 .md（核心记忆在「记忆/通用记忆.md」或最外层的 通用记忆.md）；一份都没有多半是选错了。null 是能用。 |
+| `memoryHomeSettings(values, dir, kind, hasCoreMemory)` | 函数 | 记忆文件夹接进设置：记忆规则和知识目录指过去，记忆页、知识问答、派活读的都是这一份。只填还空着的项，用户自己设过的不动。本来就有内容、又有核心记忆（记忆/通用记忆.md 或最外层的通用记忆.md，比如从 GitHub 下风、带着自己记忆的新用户）的再打开「新对话带上规则」，派活时成员读到的就是这里的规则；空白模板只有骨架，没有核心记忆的文件夹也说不准是不是规则，都不替用户打开，记忆页里随时能勾。 |
 | `memoryHomeSwitchSettings(values, autoCreated, dir)` | 函数 | 「换用已有文件夹」：这两项正指着自动建的那份（autoCreated，自动建时记下的目录）时改成新选的目录。只认值完全等于那份目录的项：用户手动改过的不覆盖。 |
-| `hasCoreMemoryFile(entries)` | 函数 | 文件夹最外层有没有 通用记忆.md（按名字比，不分大小写）。 |
+| `hasCoreMemoryFile(entries)` | 函数 | 记忆文件夹里有没有核心记忆（按名字比，不分大小写）：先认新位置「记忆/通用记忆.md」，再认最外层的通用记忆.md。entries 是记忆文件夹最外层的名字，只到这一层看不到「记忆」里面，所以看见「记忆」这一格就当有——新模板一定把核心记忆放在里面，挪过位置的老用户的也在里面。 |
 
 ### `src/model-secret.ts`
 

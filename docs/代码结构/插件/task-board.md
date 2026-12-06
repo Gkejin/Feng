@@ -45,6 +45,8 @@
 | `HUNG_AFTER_MS` | 常量 | 会话每 30 秒报一声平安；连着 3 次没报（90 秒）标疑似卡死，文件先不放开，等派活收进程。 |
 | `HUNG_RELEASE_MS` | 常量 | 报过平安的会话也可能是死了：连着 5 分钟一声没报就标无响应、放开文件，别让任务永远挂在进行中。 |
 | `REAL_ACTIVITY_LOST_MS` | 常量 | 报平安只说明进程还在，不等于在干活：领活、报进展、交回这些真动静 5 分钟没有，照样判失联、放开文件。 |
+| `SESSION_IDLE_STUCK_MS` | 常量 | 成员会话 3 分钟没有模型请求、思考或输出事件就判卡住；生成视频这类自带长耗时的模型放到 5 分钟。 |
+| `VIDEO_SESSION_IDLE_STUCK_MS` | 常量 |  |
 | `MAX_CLAIM_MS` | 常量 | 一件活从领走到现在挂了这么久（12 小时）还没交，准是会话死了没人收拾：照样标无响应、放开文件。 |
 | `DEFAULT_DOING_TIMEOUT_MS` | 常量 | 报平安时没给这一步自带的超时就按 10 分钟算；长命令跑自己的超时。 |
 | `EXIT_TAIL_LIMIT` | 常量 | 会话进程退出时，会话记录最后几行最多留这么多字。 |
@@ -53,6 +55,7 @@
 | `SCHEDULER_AWAY_MS` | 常量 | 调度（群里的主脑）多久没动静就在界面上标「主脑不在」：进行中的照做，待验收的排着等它回来验。 |
 | `TITLE_MAX` | 常量 | 标题是任务列表里一行的字，太长折成几行看不清；和界面 new-task.ts 同一个上限。 |
 | `REVIEW_NUDGE_MS` | 常量 | 待验收太久没人验，发一次催验事件；不自动放开写范围，改动还在里面。 |
+| `AUTO_ACCEPT_SAMPLE` | 常量 | 机器能核的件自动通过时每五件抽一件留给主会话：核得了的也不能全信机器，留一份人工看。 |
 | `normalizeScopePath(path)` | 函数 | 路径统一成正斜杠、去掉开头的 ./ 和结尾的 /、Windows 上不分大小写；空串表示整个仓库。 |
 | `scopesOverlap(a, b)` | 函数 | 两份写范围有没有交集：同一个仓库里，一方是另一方本身或上级目录就算撞。 |
 | `outOfScope(task, changedFiles)` | 函数 | 改了的文件里，哪些不在写范围内。 |
@@ -75,6 +78,7 @@
 | `renew(center, actor, input, now)` | 函数 |  |
 | `heartbeat(center, actor, input, now)` | 函数 | 报平安：会话里的计时器每 30 秒叫一次，顺手续租；doing / doingSince / doingTimeoutMs 把「活着但没进展」和「卡死」分开，pid 给派活核进程还在不在。之前标的疑似卡死在这里清掉，下一段还能再标。只刷心跳和租期，不刷真动静（lastRealAt）：一直报平安也救不了没有真进展的件；只有会话明说 activity（工具跑完这种真干过活的时刻）才刷，doing 报空就把长命令的窗口当场收掉。 |
 | `attachWorktree(center, actor, input, now)` | 函数 | 补上工作副本的位置：领的时候还没建好，建好后由派活程序填。验收后领取记录清掉，位置还留在 workspace 里，合并时靠它找到副本；接着上一件做的没有自己的副本，baseCommit 记这一件从哪个提交开始，收改动只算这之后的。 |
+| `machineEligible(task, submission, check)` | 函数 | 交回能不能机器自动通过（纯判定，先不接入）：核真确实核过且通过、写范围和提交改动文件都不碰 apps/ui/ 和记忆仓库、提交里没有删除的文件，才返回 ok。记忆仓库路径从 task.memoryRepoPath 注入，不写死在这。 |
 | `submit(center, actor, input, now)` | 函数 | 交：按旧版本交的、改了写范围以外文件的都当场退回，原人原会话接着改。退回时 ok 为 false、returned 为 true，error 里是给辅助蜂群看的退回原因。已经被看门狗判失联的件：同一个会话、同一个代际号的补交照样收，转待验收（lateDeliveryOf）。 |
 | `stuck(center, actor, input, now)` | 函数 |  |
 | `accept(center, actor, input, now)` | 函数 |  |
@@ -153,10 +157,10 @@
 | `movedLabel(task, to, stopped)` | 函数 | 展开着的那件换了组时，原地标一句它现在怎样了，收起后再挪过去；stopped 是在这里点了「停下」的。 |
 | `StopMark` | 接口 | 点「停下」时记下的：停的是哪个会话、那次领取几点开工（认出还是不是那一次）、几点点的。 |
 | `stopStateOf(task, mark, now)` | 函数 | 点过「停下」的件现在算什么：排队的只认后端记的停住（held），点「接着做」清掉后就不算停下，本机记号还在也一样；还是那一次领取、没等太久是「正在停」；换了人领、做完、取消、等太久都回空串，调用方把记号丢掉，免得以后别的原因回到排队时又标成停下。 |
-
-### `client/ui/CenterDelivery.tsx`
 | `SummaryCounts` | 接口 | 页头那句概况要的几个数。 |
 | `summaryText(counts)` | 函数 | 页头概况：「等你处理 N · 在做 N · 排队 N · 待验收 N」，为零的那截不写；全为零写「没有在办的事」。 |
+
+### `client/ui/CenterDelivery.tsx`
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
@@ -313,6 +317,15 @@
 | --- | --- | --- |
 | `buildDailyDiary(center, date)` | 函数 |  |
 | `buildTaskReports(center, now)` | 函数 |  |
+
+### `server/auto-verify.mjs`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `VERIFY_TIMEOUT_MS` | 常量 | 一条验收命令最多跑这么久：到点杀进程树，按没验过算。 |
+| `VERIFY_ALLOWED` | 常量 | 只读检查的白名单：按命令加前几个参数认，后面接的文件和参数由卡上写。 |
+| `commandsIn(verify, allowed)` | 函数 | 从验收文本里抽能重跑的命令：反引号里的整段、以及行首（去掉列表符号和小标题后）就以白名单前缀开头的，按文中出现顺序排。抽不到返回空，调用方按不跑处理。 |
+| `runVerify(task, options)` | 函数 | 在工作副本里重跑卡上的验收命令：只认白名单里的只读检查，一次一件，10 分钟到点停。没有工作副本、或从验收里抽不到能跑的命令，都返回不跑（pass 为 false，output 写原因），绝不在主仓跑。 options 只给测试和以后调时限用：timeoutMs 换时限，allowed 换白名单。 |
 
 ### `server/handoff.mjs`
 
