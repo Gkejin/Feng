@@ -278,6 +278,32 @@ export function isSafeUpdatePath(path: string): boolean {
   return !FORBIDDEN_UPDATE_ROOTS.has(root);
 }
 
+/** 预发布号按 . 拆段逐段比：纯数字段按数值，数字段小于文本段，前面都相同时段多的大。 */
+function comparePrerelease(left: string, right: string): number {
+  const aParts = left.split('.');
+  const bParts = right.split('.');
+  const count = Math.max(aParts.length, bParts.length);
+  for (let index = 0; index < count; index += 1) {
+    const aPart = aParts[index];
+    const bPart = bParts[index];
+    if (aPart === undefined && bPart === undefined) continue;
+    if (aPart === undefined) return -1;
+    if (bPart === undefined) return 1;
+    const aNumeric = /^\d+$/u.test(aPart);
+    const bNumeric = /^\d+$/u.test(bPart);
+    if (aNumeric && bNumeric) {
+      const difference = Number(aPart) - Number(bPart);
+      if (difference !== 0) return difference > 0 ? 1 : -1;
+      continue;
+    }
+    if (aNumeric) return -1;
+    if (bNumeric) return 1;
+    if (aPart < bPart) return -1;
+    if (aPart > bPart) return 1;
+  }
+  return 0;
+}
+
 export function comparePortableVersions(left: string, right: string): number {
   const parse = (value: string) => {
     const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/.exec(value);
@@ -297,7 +323,7 @@ export function comparePortableVersions(left: string, right: string): number {
   if (a.pre === b.pre) return 0;
   if (a.pre === '') return 1;
   if (b.pre === '') return -1;
-  return a.pre < b.pre ? -1 : 1;
+  return comparePrerelease(a.pre, b.pre);
 }
 
 /**

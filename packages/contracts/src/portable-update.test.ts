@@ -38,6 +38,13 @@ describe('便携更新契约', () => {
     expect(comparePortableVersions('1.0.0', '1.0.0')).toBe(0);
   });
 
+  it('预发布号按段比：纯数字段按数值、数字段小于文本段、段多的大', () => {
+    expect(comparePortableVersions('1.0.0-beta.10', '1.0.0-beta.2')).toBe(1);
+    expect(comparePortableVersions('1.0.0-rc.10', '1.0.0-rc.2')).toBe(1);
+    expect(comparePortableVersions('1.0.0-alpha', '1.0.0-alpha.1')).toBe(-1);
+    expect(comparePortableVersions('1.0.0-beta.2', '1.0.0-beta.11')).toBe(-1);
+  });
+
   it('同版本号再比打包时间：开发者本机每打一次包都认得出新的', () => {
     const now = { version: '1.0.0', builtAt: '2026-11-29T10:00:00.000Z' };
     expect(isNewerBuild({ version: '1.0.1', builtAt: '2020-01-01T00:00:00Z' }, now)).toBe(true);
