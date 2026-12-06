@@ -292,7 +292,9 @@ export type SpawnBase = (
   options: SpawnOptions,
 ) => ChildProcess;
 
-const defaultSpawnBase: SpawnBase = (file, args, options) => spawn(file, [...args], options);
+// 壳拉基座一律带 windowsHide：否则每次开风都会在桌面上闪一个终端黑窗。
+const defaultSpawnBase: SpawnBase = (file, args, options) =>
+  spawn(file, [...args], { ...options, windowsHide: true });
 
 export interface RetireRunningBaseOptions {
   readonly timeoutMs?: number;

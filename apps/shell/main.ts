@@ -2938,7 +2938,8 @@ function ensureStartupHealthCheck(): void {
 const loginDeps: LoginLaunchDeps = {
   platform: process.platform,
   comspec: process.env['ComSpec'] ?? 'cmd.exe',
-  spawn: (file, args, options) => spawn(file, [...args], options),
+  // windowsHide：登录用的外层 cmd 只是拿来 start /wait，它自己不许带出黑窗。
+  spawn: (file, args, options) => spawn(file, [...args], { ...options, windowsHide: true }),
 };
 
 /** 要一份群状态：先挂好等待再发命令，免得群插件回得太快漏掉。 */

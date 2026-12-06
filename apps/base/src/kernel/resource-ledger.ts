@@ -283,7 +283,8 @@ export function createPluginResources(
     },
     child: {
       spawn(command: string, args: readonly string[]): Disposable & { pid: number | null } {
-        const child = spawn(command, [...args]);
+        // windowsHide：插件起的控制台程序不许在用户桌面上弹窗。
+        const child = spawn(command, [...args], { windowsHide: true });
         child.on('error', (error: Error) => {
           baseLog.error('base:resources', `插件 ${ledger.pluginId} 的子进程出错：${error.message}`);
         });

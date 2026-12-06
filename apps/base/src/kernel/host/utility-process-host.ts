@@ -51,7 +51,8 @@ export interface UtilityProcessHostOptions {
 
 async function taskkillProcessTree(pid: number): Promise<void> {
   await new Promise<void>((resolve) => {
-    execFile('taskkill', ['/PID', String(pid), '/T', '/F'], () => resolve());
+    // windowsHide：强杀插件宿主时不能在用户桌面上闪一下 taskkill 的黑窗。
+    execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => resolve());
   });
 }
 
@@ -183,7 +184,7 @@ export function createUtilityProcessHost(options: UtilityProcessHostOptions): Ut
           (options.readonlyAllow ?? []).join(','),
         ],
         // 隔5：stdout / stderr 不再直接继承，改走 pipe + 消息通道，由基座统一打前缀与脱敏。
-        { stdio: ['ignore', 'pipe', 'pipe', 'ipc'], env },
+        { stdio: ['ignore', 'pipe', 'pipe', 'ipc'], env, windowsHide: true },
       );
       child = spawned;
       forwardProcessOutput(spawned.stdout, 'stdout');
