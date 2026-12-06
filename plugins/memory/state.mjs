@@ -56,6 +56,8 @@ function section(label, content) {
 export function composeFirstMessage(input) {
   const parts = [];
   if (loadRules(input.settings)) {
+    const problem = str(input.rulesProblem);
+    if (problem !== '') parts.push('规则没读到：' + problem);
     parts.push(section(SECTION_LABELS.rules, str(input.rulesText)));
   }
   for (const [index, block] of (input.groupBlocks ?? []).entries()) {

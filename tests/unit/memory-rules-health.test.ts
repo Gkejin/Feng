@@ -3,7 +3,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { MemoryHealthReport } from '../../packages/contracts/src/memory';
+import {
+  MEMORY_RULES_READER_SERVICE,
+  type MemoryHealthReport,
+} from '../../packages/contracts/src/memory';
 import { MEMORY_STORE_SERVICE } from '../../packages/store/src/index';
 import { createPluginCapabilities } from '../../apps/base/src/kernel/capabilities';
 
@@ -15,13 +18,26 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+interface HarnessOptions {
+  readonly loadRules?: boolean;
+  readonly reader?: (path: string) => unknown;
+}
+
+interface ComposeService {
+  firstMessage(input: Record<string, unknown>): string | null;
+}
+
 interface Harness {
   readonly root: string;
   readonly rulesPath: string;
   health(): Promise<MemoryHealthReport>;
+  firstMessage(input: Record<string, unknown>): string | null;
 }
 
-async function harness(files: Readonly<Record<string, string>>): Promise<Harness> {
+async function harness(
+  files: Readonly<Record<string, string>>,
+  options: HarnessOptions = {},
+): Promise<Harness> {
   const root = mkdtempSync(join(tmpdir(), 'memory-rules-health-'));
   dirs.push(root);
   for (const [name, content] of Object.entries(files)) {
@@ -30,24 +46,37 @@ async function harness(files: Readonly<Record<string, string>>): Promise<Harness
     writeFileSync(path, content, 'utf8');
   }
   const rulesPath = join(root, '规则.md');
-  const values: Record<string, unknown> = { 'memory.rulesPath': rulesPath };
+  const values: Record<string, unknown> = {
+    'memory.rulesPath': rulesPath,
+    'memory.loadRules': options.loadRules === true,
+  };
   const states: Record<string, unknown>[] = [];
   let listener: ((payload: Record<string, unknown>) => void) | undefined;
-  await applyMemoryPlugin({
-    [MEMORY_STORE_SERVICE]: { list: () => [], changes: () => [], write: () => ({ ok: true }) },
-    fs: createPluginCapabilities('memory', {
-      pluginDir: fileURLToPath(new URL('../../plugins/memory/', import.meta.url)),
-      dataDir: root,
-    }).fs,
-    'settings:service': { all: () => ({ values }) },
-    on: (_type: string, handler: (payload: Record<string, unknown>) => void) => {
-      listener = handler;
-      return () => undefined;
+  let compose: ComposeService | undefined;
+  await applyMemoryPlugin(
+    {
+      ...(options.reader ? { [MEMORY_RULES_READER_SERVICE]: options.reader } : {}),
+      [MEMORY_STORE_SERVICE]: { list: () => [], changes: () => [], write: () => ({ ok: true }) },
+      fs: createPluginCapabilities('memory', {
+        pluginDir: fileURLToPath(new URL('../../plugins/memory/', import.meta.url)),
+        dataDir: root,
+      }).fs,
+      'settings:service': { all: () => ({ values }) },
+      on: (_type: string, handler: (payload: Record<string, unknown>) => void) => {
+        listener = handler;
+        return () => undefined;
+      },
+      effect: (register: () => () => void) => register(),
+      emit: (_type: string, payload: Record<string, unknown>) =>
+        states.push(payload['state'] as Record<string, unknown>),
     },
-    effect: (register: () => () => void) => register(),
-    emit: (_type: string, payload: Record<string, unknown>) =>
-      states.push(payload['state'] as Record<string, unknown>),
-  });
+    {
+      provide(name: string, value: unknown) {
+        if (name === 'compose') compose = value as ComposeService;
+        return {};
+      },
+    },
+  );
   return {
     root,
     rulesPath,
@@ -56,6 +85,7 @@ async function harness(files: Readonly<Record<string, string>>): Promise<Harness
       await expect.poll(() => states.at(-1)?.['op']).toBe('health');
       return states.at(-1)?.['health'] as MemoryHealthReport;
     },
+    firstMessage: (input) => compose?.firstMessage(input) ?? null,
   };
 }
 
@@ -267,5 +297,60 @@ describe('规则冲突候选', () => {
     const places = issues[0]?.locations ?? [];
     expect(places).toHaveLength(2);
     expect(places.some((p) => p.file.startsWith('便签：'))).toBe(true);
+  });
+});
+
+describe('规则体检覆盖记忆页同一份清单', () => {
+  const sentence = '跨文件夹重复的那句规则要能被体检发现，写成足够长的一句。';
+  const nl = String.fromCharCode(10);
+
+  it('记忆/ 下的规则也参与体检，重复句报出两处位置', async () => {
+    const h = await harness({
+      '规则.md': '# 规则' + nl + sentence + nl,
+      '记忆/细则.md': sentence + nl,
+    });
+    const issues = ruleIssues(await h.health(), 'memory-rule-duplicate-sentence');
+    expect(issues).toHaveLength(1);
+    expect(issues[0]?.locations).toEqual([
+      { file: h.rulesPath, line: 2 },
+      { file: join(h.root, '记忆', '细则.md'), line: 1 },
+    ]);
+  });
+
+  it('经验/ 下的规则也参与体检', async () => {
+    const h = await harness({
+      '规则.md': '# 规则' + nl + sentence + nl,
+      '经验/踩坑.md': sentence + nl,
+    });
+    const issues = ruleIssues(await h.health(), 'memory-rule-duplicate-sentence');
+    expect(issues).toHaveLength(1);
+    expect(issues[0]?.locations?.some((loc) => loc.file.endsWith(join('经验', '踩坑.md')))).toBe(
+      true,
+    );
+  });
+
+  it('含 NUL 的规则单独出一条编码问题，不再静默跳过', async () => {
+    const h = await harness({
+      '规则.md': '# 规则' + nl + '正常的一句。' + nl,
+      '记忆/坏编码.md': '前面' + String.fromCharCode(0) + '后面' + nl,
+    });
+    const report = await h.health();
+    const bad = report.issues.filter((issue) => issue.code === 'memory-rule-not-utf8');
+    expect(bad).toHaveLength(1);
+    expect(bad[0]?.message).toBe('文件不是 UTF-8 文本（可能是 UTF-16）');
+    expect(bad[0]?.location).toEqual({ file: join(h.root, '记忆', '坏编码.md'), line: 1 });
+  });
+
+  it('勾了带上规则但读不到时，首条消息里写明原因', async () => {
+    const h = await harness(
+      { '规则.md': '# 规则' + nl },
+      {
+        loadRules: true,
+        reader: () => ({ text: '', problem: '读不到规则文件：系统找不到指定的路径' }),
+      },
+    );
+    const message = h.firstMessage({ groupId: 'g1', memberId: 'm1', taskText: '开始干活' });
+    expect(message).not.toBeNull();
+    expect(message).toContain('规则没读到：读不到规则文件：系统找不到指定的路径');
   });
 });

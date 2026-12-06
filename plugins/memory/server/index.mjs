@@ -189,15 +189,24 @@ async function reviewSessionFiles(ctx, settingsValues, resources) {
   return { ...report, suggestions: filterIgnoredSuggestions(report.suggestions, ignored) };
 }
 
-/** 只读规则配置文件和同层 Markdown；单份坏文件不妨碍其余正文参与体检。 */
+/** 规则清单：最外层 .md，加上「记忆」「经验」两格里各层的 .md；体检和记忆页共用这一份。 */
+async function listRuleNames(context) {
+  const names = [];
+  for (const name of (await context.fs.list(context.root)).filter(isMarkdown)) names.push(name);
+  for (const dir of [MEMORY_RULES_DIR_NAME, MEMORY_EXPERIENCE_DIR_NAME]) {
+    if (!(await hasFolder(context, dir))) continue;
+    names.push(...(await listFilesUnder(context, dir, isMarkdown, MAX_PROJECT_FILES)));
+  }
+  return names;
+}
+
+/** 只读规则清单里的文件；单份坏文件不妨碍其余正文参与体检，坏编码单独出一条问题。 */
 async function readRuleHealthDocuments(ctx, configuredPath) {
   const context = await projectContext(ctx, configuredPath);
-  const names = await context.fs.list(context.root);
-  const paths = names
-    .filter((name) => name.toLocaleLowerCase().endsWith('.md'))
-    .map((name) => resolve(context.root, name));
+  const rootEntries = await context.fs.list(context.root);
+  const paths = (await listRuleNames(context)).map((name) => resolve(context.root, name));
   if (
-    names.some((name) => resolve(context.root, name) === context.configured) &&
+    rootEntries.some((name) => resolve(context.root, name) === context.configured) &&
     !paths.some((path) => path.toLocaleLowerCase() === context.configured.toLocaleLowerCase())
   ) {
     paths.push(context.configured);
@@ -209,16 +218,18 @@ async function readRuleHealthDocuments(ctx, configuredPath) {
   });
   const documents = [];
   const unreadable = [];
+  const nonText = [];
   for (const path of paths) {
     try {
       const safe = await controlledFile(context, path);
       const content = await context.fs.readText(safe);
-      if (!content.includes('\0')) documents.push({ path: safe, content });
+      if (content.includes('\0')) nonText.push(safe);
+      else documents.push({ path: safe, content });
     } catch (error) {
       unreadable.push({ path, error });
     }
   }
-  return { documents, unreadable, rootEntries: names };
+  return { documents, unreadable, nonText, rootEntries };
 }
 
 async function healthMemory(ctx, memoryStore, settingsValues, now) {
@@ -283,10 +294,18 @@ async function healthMemory(ctx, memoryStore, settingsValues, now) {
     } else {
       try {
         await listProjectFiles(ctx, rulesPath);
-        const { documents, unreadable, rootEntries } = await readRuleHealthDocuments(
+        const { documents, unreadable, nonText, rootEntries } = await readRuleHealthDocuments(
           ctx,
           rulesPath,
         );
+        for (const path of nonText) {
+          issues.push({
+            code: 'memory-rule-not-utf8',
+            severity: 'error',
+            message: '文件不是 UTF-8 文本（可能是 UTF-16）',
+            location: { file: path, line: 1 },
+          });
+        }
         for (const failure of unreadable) {
           issues.push({
             code: 'memory-rules-path-unreadable',
@@ -643,19 +662,17 @@ async function findCoreMemoryPath(context) {
  */
 async function listRuleFiles(ctx, configuredPath) {
   const context = await projectContext(ctx, configuredPath);
+  const names = await listRuleNames(context);
   const rules = [];
-  for (const name of (await context.fs.list(context.root)).filter(isMarkdown)) {
+  // 最外层读不了照旧整份报错；「记忆」「经验」里哪份读不了只跳过那一份。
+  for (const name of names.filter((name) => !name.includes('/'))) {
     rules.push(await ruleEntry(context, name));
   }
-  // 「记忆」「经验」两格都列：记忆页按所在那一格分开显示，叫法和用户文件夹一样
-  for (const dir of [MEMORY_RULES_DIR_NAME, MEMORY_EXPERIENCE_DIR_NAME]) {
-    if (!(await hasFolder(context, dir))) continue;
-    for (const name of await listFilesUnder(context, dir, isMarkdown, MAX_PROJECT_FILES)) {
-      try {
-        rules.push(await ruleEntry(context, name));
-      } catch {
-        // 这一份读不了，不拖累别的。
-      }
+  for (const name of names.filter((name) => name.includes('/'))) {
+    try {
+      rules.push(await ruleEntry(context, name));
+    } catch {
+      // 这一份读不了，不拖累别的。
     }
   }
   const core = await findCoreMemoryPath(context);
@@ -919,20 +936,33 @@ export default async function apply(ctx, resources) {
         block.content !== '',
     );
     // 规则文本路径来自设置；测试注入假文件，仓库代码不写死任何记忆仓库路径。
+    // 读法带 problem：读不到、要转码、超长截断都要在首条里说清楚；老读法只给正文。
     const reader = ctx[MEMORY_RULES_READER_SERVICE];
-    const rulesText =
-      loadRules(current) && typeof reader === 'function'
-        ? str(reader(str(current['memory.rulesPath'])))
-        : '';
+    let rulesText = '';
+    let rulesProblem = '';
+    if (loadRules(current) && typeof reader === 'function') {
+      const result = reader(str(current['memory.rulesPath']));
+      if (isRecord(result)) {
+        rulesText = str(result['text']);
+        rulesProblem = str(result['problem']);
+      } else {
+        rulesText = str(result);
+      }
+    }
     return {
       composition: composeFirstMessage({
         settings: current,
         rulesText,
+        rulesProblem,
         groupBlocks,
         memberBlocks,
         taskText,
       }),
-      carried: rulesText.trim() !== '' || groupBlocks.length > 0 || memberBlocks.length > 0,
+      carried:
+        rulesText.trim() !== '' ||
+        rulesProblem !== '' ||
+        groupBlocks.length > 0 ||
+        memberBlocks.length > 0,
     };
   }
 

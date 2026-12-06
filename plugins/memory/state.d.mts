@@ -11,6 +11,8 @@ export interface MemoryBlockInput {
 export interface CompositionInput {
   readonly settings: Record<string, unknown>;
   readonly rulesText?: string;
+  /** 规则读取时的问题（读不到／转码／截断）；非空时首条消息里写明原因。 */
+  readonly rulesProblem?: string;
   readonly groupBlocks: readonly MemoryBlockInput[];
   readonly memberBlocks: readonly MemoryBlockInput[];
   readonly taskText: string;

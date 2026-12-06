@@ -1,6 +1,10 @@
 /** M11 记忆插件服务端 apply 的最小声明，只供单测动态 import 使用。 */
 export interface MemoryPluginContext {
   readonly [service: string]: unknown;
+  /**
+   * 'memory:rules'（MEMORY_RULES_READER_SERVICE）读规则：旧实现给正文字符串，
+   * 新实现给 { text, problem }；插件两种都认，problem 非空时首条里写明原因。
+   */
   emit(type: string, payload: Record<string, unknown>): void;
   on(type: string, listener: (payload: Record<string, unknown>) => void): () => void;
   effect(register: () => () => void, label: string): () => void;
