@@ -208,7 +208,7 @@ test('U47a4 真实窄档：1024 宽、文字放大 150%，收起、开左栏、�
       const shots = [
         { state: '收起', open: null },
         { state: '开左栏', open: '展开对话列表' },
-        { state: '开右栏', open: '展开对话信息' },
+        { state: '开右栏', open: '展开对话概览' },
       ] as const;
       for (const shot of shots) {
         await page.keyboard.press('Escape');

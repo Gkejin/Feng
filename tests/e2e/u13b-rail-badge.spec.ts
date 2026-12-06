@@ -44,7 +44,7 @@ test('U13b 1024 任务中心入口带件数、右栏入口条不带：文案、�
 
     await prepareShot({ electronApp, page, theme: 'light', width: 1024 });
     await expect(page.locator('.app')).toHaveAttribute('data-layout', 'medium');
-    await expect(page.locator('.rail-text')).toHaveText('对话信息');
+    await expect(page.locator('.rail-text')).toHaveText('对话概览');
     await expect(page.locator('.rail-count')).toHaveCount(0);
     const entryCount = page.getByTestId('open-page-task-board-main').locator('.side-foot-count');
     await expect(entryCount).toHaveText('1');

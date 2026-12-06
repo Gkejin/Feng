@@ -151,7 +151,7 @@ export function framePanels(bridge: HostBridge, getJson = fetchJson): UiPluginDe
         slot: 'region.right',
         component: EnvSection,
         order: 10,
-        region: { name: '对话信息', tab: '对话信息', rail: '对话信息' },
+        region: { name: '对话概览', tab: '对话概览', rail: '对话概览' },
       },
       { slot: 'region.right', component: ContextSection, order: 20 },
       { slot: 'region.right', component: ChangesSection, order: 40 },
