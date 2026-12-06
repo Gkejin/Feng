@@ -60,6 +60,28 @@ function errorSummary(error: unknown): string {
 }
 
 /** 目录里的备份文件名，按名字排好（旧 → 新）；目录还没有就当作没有备份。 */
+/**
+ * 拿到连接背后的库文件路径：优先用调用方给的 .name，没有就问 SQLite 自己（PRAGMA database_list）。
+ * 只用来另开连接做 VACUUM INTO，不在这条连接上读写；拿不到（内存库、替身）就返回 null 让调用方回退。
+ */
+function sourcePathOf(db: DatabaseSync): string | null {
+  const named = (db as { name?: unknown }).name;
+  if (typeof named === 'string' && named.length > 0) {
+    return named;
+  }
+  try {
+    const rows = db.prepare('PRAGMA database_list').all() as readonly {
+      name?: unknown;
+      file?: unknown;
+    }[];
+    const main = rows.find((row) => row.name === 'main');
+    const file = main?.file;
+    return typeof file === 'string' && file.length > 0 ? file : null;
+  } catch {
+    return null;
+  }
+}
+
 function backupNames(dir: string): string[] {
   let names: string[];
   try {
@@ -153,7 +175,19 @@ export function backupDatabase(
     const target = join(dir, backupFileName(Date.now()));
     temp = target + TEMP_SUFFIX;
     rmSync(temp, { force: true });
-    db.prepare('VACUUM INTO ?').run(temp);
+    // VACUUM INTO 的目标盘错（盘满、只读、路径不可写）不能落到调用方那条连接上：
+    // 那条连接带着停写守卫，一碰盘错就 trip()、之后整库拒写。另开一条裸连接导出，用完就关。
+    const sourcePath = sourcePathOf(db);
+    if (sourcePath === null) {
+      db.prepare('VACUUM INTO ?').run(temp);
+    } else {
+      const source = new DatabaseSync(sourcePath);
+      try {
+        source.prepare('VACUUM INTO ?').run(temp);
+      } finally {
+        source.close();
+      }
+    }
     const broken = quickCheckFailure(temp);
     if (broken !== null) {
       rmSync(temp, { force: true });

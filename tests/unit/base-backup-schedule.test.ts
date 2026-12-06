@@ -2,8 +2,15 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, describe, expect, it } from 'vitest';
-import { BACKUP_INTERVALS, type BackupSchedule } from '@feng/store';
+import { fileURLToPath } from 'node:url';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  BACKUP_INTERVALS,
+  createSettingsService,
+  createWriteGuard,
+  openStore,
+  type BackupSchedule,
+} from '@feng/store';
 import {
   BACKUP_CHECK_INTERVALS,
   BACKUP_CHECK_INTERVAL_MS,
@@ -190,6 +197,63 @@ describe('startBackupSchedule', () => {
     expect(logs).toHaveLength(1);
     expect(logs[0]).toContain('设置库备份失败');
     trigger.stop();
+  });
+
+  it('备份碰盘错只记一行日志，不把带守卫的设置库写停', () => {
+    const dir = tempDir();
+    const dbPath = join(dir, 'settings.db');
+    const migrationsDir = fileURLToPath(
+      new URL('../../packages/store/migrations', import.meta.url),
+    );
+    // 先用 openStore 把表迁移好，随后换成自己拿着的守卫，才能断言 guard.fault()。
+    const prepared = openStore(dbPath, migrationsDir);
+    prepared.close();
+
+    const guard = createWriteGuard();
+    const raw = new DatabaseSync(dbPath);
+    const db = guard.wrap(raw);
+    const store = { db, path: dbPath, close: () => raw.close() };
+    const settings = createSettingsService(store);
+    const clock = fakeClock();
+    const logs: string[] = [];
+
+    // 模拟备份目标盘满：VACUUM INTO 抛 SQLite 盘错。它发生在备份另开的裸连接上，
+    // 不该传到主连接的守卫；撤掉另开连接的修复后，它会落在守卫上把库写停。
+    const realPrepare = Object.getOwnPropertyDescriptor(DatabaseSync.prototype, 'prepare')!
+      .value as (sql: string, ...rest: unknown[]) => ReturnType<DatabaseSync['prepare']>;
+    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+      ...rest: unknown[]
+    ) {
+      if (typeof sql === 'string' && sql.startsWith('VACUUM INTO')) {
+        return {
+          run: () => {
+            const error = new Error('disk full') as Error & { errcode: number };
+            error.errcode = 13; // SQLITE_FULL，write-guard 认得的盘错。
+            throw error;
+          },
+        } as unknown as ReturnType<DatabaseSync['prepare']>;
+      }
+      return (realPrepare as (...args: unknown[]) => ReturnType<DatabaseSync['prepare']>).apply(
+        this,
+        [sql, ...rest],
+      );
+    });
+
+    let trigger: { stop(): void } | undefined;
+    try {
+      trigger = scheduleOf(db, join(dir, '备份'), clock, logs, () => 'weekly');
+      expect(logs).toHaveLength(1);
+      expect(logs[0]).toContain('设置库备份失败');
+      expect(guard.fault()).toBeNull();
+      expect(settings.set('theme', 'dark')).toEqual({ applied: true });
+      expect(guard.fault()).toBeNull();
+    } finally {
+      spy.mockRestore();
+      trigger?.stop();
+      settings.store.close();
+    }
   });
 
   it('停止后清掉定时器，不再触发', () => {
