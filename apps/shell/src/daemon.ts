@@ -798,6 +798,10 @@ export function startSupervisedBase(
         if (stopped) {
           return;
         }
+        // 基座起来后迟迟不写地址：它已经拿着单实例锁，不先结束它，重拉的新基座只会 busy 退出。
+        if (!child.killed && child.exitCode === null && child.signalCode === null) {
+          child.kill();
+        }
         recordFailureAndRetry();
       },
     );

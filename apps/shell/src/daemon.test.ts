@@ -25,6 +25,7 @@ import {
   RUN_AS_NODE_ENV_KEY,
   readRunningBaseAddress,
   retireRunningBase,
+  RETRY_BASE_MS,
   RETRY_MAX_MS,
   SOURCE_CLIENT_ENV_KEY,
   type SpawnBase,
@@ -71,6 +72,9 @@ interface FakeDetachedChild {
 function createFakeDetachedChild(pid = 7300): FakeDetachedChild {
   const emitter = Object.assign(new EventEmitter(), {
     pid,
+    killed: false,
+    exitCode: null,
+    signalCode: null,
     unref: vi.fn(() => emitter),
     kill: vi.fn(() => true),
   });
@@ -1018,6 +1022,50 @@ describe('窗口自己起后台（脱离窗口）', () => {
       // 超时按退避重拉：500ms 后就有第二次，之后继续退避。
       await vi.advanceTimersByTimeAsync(RETRY_MAX_MS);
       expect(spawnBase.mock.calls.length).toBeGreaterThanOrEqual(2);
+      daemon.stop();
+    } finally {
+      vi.useRealTimers();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('等地址超时先结束挂起基座，再按失败重拉，不让单实例锁留给下一个', async () => {
+    vi.useFakeTimers();
+    const { root, dirs } = tempDirs();
+    try {
+      const fake = createFakeDetachedChild(7405);
+      const events: string[] = [];
+      fake.kill.mockImplementation(() => {
+        events.push('kill');
+        return true;
+      });
+      const spawnBase = vi.fn(() => {
+        events.push('spawn');
+        if (spawnBase.mock.calls.length === 2) {
+          // 第二次拉起发生时，上一趟挂起的基座已经先被杀掉了。
+          expect(fake.kill).toHaveBeenCalledTimes(1);
+        }
+        return fake.child;
+      });
+      const waitForAddress = vi.fn(() => Promise.reject(new Error('地址超时')));
+      const daemon = startSupervisedBase(
+        '/repo/apps/shell/dist',
+        dirs,
+        undefined,
+        undefined,
+        undefined,
+        false,
+        { spawnBase, waitForAddress },
+      );
+
+      await vi.advanceTimersByTimeAsync(0);
+      expect(events).toEqual(['spawn', 'kill']);
+      expect(fake.kill).toHaveBeenCalledTimes(1);
+      expect(waitForAddress).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(RETRY_BASE_MS);
+      expect(spawnBase).toHaveBeenCalledTimes(2);
+      expect(events.slice(0, 3)).toEqual(['spawn', 'kill', 'spawn']);
       daemon.stop();
     } finally {
       vi.useRealTimers();
