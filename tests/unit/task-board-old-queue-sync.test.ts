@@ -148,7 +148,7 @@ describe('中心动作走到终态时，旧派活队列同编号那件跟着收�
       op: 'center',
       action: 'accept',
       actor: scheduler,
-      input: { taskId: 't-a', note: '提交号 abc' },
+      input: { taskId: 't-a', note: '提交 6b6c197' },
     });
 
     expect(lastResultOf(h)).toMatchObject({ action: 'accept', ok: true });
@@ -180,7 +180,7 @@ describe('中心动作走到终态时，旧派活队列同编号那件跟着收�
       op: 'center',
       action: 'accept',
       actor: scheduler,
-      input: { taskId: 't-x', note: '提交号 abc' },
+      input: { taskId: 't-x', note: '提交 6b6c197' },
     });
 
     expect(lastResultOf(h)).toMatchObject({ action: 'accept', ok: true });
@@ -195,7 +195,7 @@ describe('中心动作走到终态时，旧派活队列同编号那件跟着收�
       op: 'center',
       action: 'accept',
       actor: scheduler,
-      input: { taskId: 't-d', note: '提交号 abc' },
+      input: { taskId: 't-d', note: '提交 6b6c197' },
     });
 
     const parsed = parseTaskBoardEvent({

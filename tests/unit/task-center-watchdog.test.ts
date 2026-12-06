@@ -181,7 +181,10 @@ describe('任务中心：外部超时看门狗该在什么时候唤醒', () => {
     expect(nextWatchDeadline(center, NOW)).toBe(NOW + REVIEW_NUDGE_MS);
     // 到点催一次验；催过以后不再算这个到期时刻。
     const nudged = sweep(center, NOW + REVIEW_NUDGE_MS + 1);
-    expect(nudged.events.map((item) => item.kind)).toEqual(['awaiting_review_too_long']);
+    expect(nudged.events.map((item) => item.kind)).toEqual([
+      'awaiting_review_too_long',
+      'auto_accept_skipped',
+    ]);
     expect(center.tasks.get(id)?.status).toBe('submitted');
     expect(nextWatchDeadline(center, NOW + REVIEW_NUDGE_MS + 1)).toBe(null);
 
