@@ -13,8 +13,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type * as Fs from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AppError } from '@feng/contracts';
 import { runtimeAddressPath } from './data-dir';
-import { acquireSingleInstance, instanceLockPath } from './single-instance';
+import { acquireSingleInstance, instanceLockPath, requireInstanceLock } from './single-instance';
 
 // 局部 mock 文件系统：默认走真实实现，只有造错的用例才改实现，用完在 afterEach 里还原。
 vi.mock('node:fs', async (importOriginal) => {
@@ -297,5 +298,34 @@ describe('按数据文件夹的单实例锁', () => {
     }).not.toThrow();
     expect(result?.kind).toBe('failed');
     expect(result?.kind === 'failed' ? result.reason : '').toBe('数据目录不可写');
+  });
+
+  it('拿锁失败时 requireInstanceLock 抛带原因的 AppError，不当成拿到锁', () => {
+    const dataRoot = makeDataRoot();
+    vi.mocked(mkdirSync).mockImplementation(() => {
+      const error = new Error('permission denied') as NodeJS.ErrnoException;
+      error.code = 'EACCES';
+      throw error;
+    });
+    const result = acquireSingleInstance(dataRoot);
+    expect(result.kind).toBe('failed');
+    // failed 不能被当成拿到锁：函数必须抛错，消息里带上失败原因。
+    expect(() => requireInstanceLock(result)).toThrow(AppError);
+    if (result.kind === 'failed') {
+      expect(() => requireInstanceLock(result)).toThrow(result.reason);
+    }
+  });
+
+  it('新拿到锁时清掉上一趟硬崩留下的旧地址文件', () => {
+    const dataRoot = makeDataRoot();
+    // 只有地址文件、没有锁：这一趟直接拿锁，地址文件是上一趟硬崩留下的死地址。
+    writeAddress(dataRoot, 424242, 1);
+    expect(existsSync(runtimeAddressPath(dataRoot))).toBe(true);
+    const result = acquireSingleInstance(dataRoot);
+    expect(result.kind).toBe('acquired');
+    expect(existsSync(runtimeAddressPath(dataRoot))).toBe(false);
+    if (result.kind === 'acquired') {
+      result.release();
+    }
   });
 });

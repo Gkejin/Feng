@@ -10,8 +10,9 @@ import {
   writeSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { BaseRuntimeAddress } from '@feng/contracts';
+import { AppError, type BaseRuntimeAddress } from '@feng/contracts';
 import { RUNTIME_DIR_NAME, runtimeAddressPath } from './data-dir';
+import { log } from './log';
 
 /**
  * 同一个数据文件夹只起一个基座：两个进程同时开库会互相抢、把库写坏。
@@ -235,11 +236,12 @@ function tryTakeLock(file: string, pid: number): TakeLockResult {
   return { kind: 'taken' };
 }
 
-function removeFile(file: string): void {
+function removeFile(file: string, onError?: (error: unknown) => void): void {
   try {
     rmSync(file, { force: true });
-  } catch {
+  } catch (error) {
     // 删不掉（盘只读、已经被别人清掉）不能挡住启动，下一趟会再判一次。
+    onError?.(error);
   }
 }
 
@@ -326,6 +328,11 @@ export function acquireSingleInstance(
       return failure(describeLockFailure(take.code));
     }
     if (take.kind === 'taken') {
+      // 新拿到锁：锁是空的，地址文件只可能是上一趟硬崩留下的死地址，
+      // 留着会让壳和换版按旧 pid、旧端口连到已经退掉的进程。删不掉只记日志，不挡启动。
+      removeFile(addressFile, (error) =>
+        log.warn('base:single-instance', `拿到锁时清不掉上一趟的旧地址文件：${String(error)}`),
+      );
       return {
         kind: 'acquired',
         release: () => releaseLock(lockFile, pid, getStartedAt),
@@ -353,4 +360,18 @@ export function acquireSingleInstance(
     }
     // gone: 锁已被别人清掉，回到循环重判：要么拿到，要么 busy。
   }
+}
+
+/**
+ * 拿锁的结果交给基座前先过一道：failed（数据目录不可写、盘满、接管死锁多次没成）要变成
+ * 明确的错误，不能被当成拿到锁继续开库起服务——同一个数据文件夹真有活实例时会双写设置库。
+ * acquired 和 busy 原样返回，由调用方按各自的路径处理。
+ */
+export function requireInstanceLock(
+  result: SingleInstanceResult,
+): Exclude<SingleInstanceResult, { readonly kind: 'failed' }> {
+  if (result.kind === 'failed') {
+    throw new AppError('instance-lock-failed', `拿单实例锁失败：${result.reason}`);
+  }
+  return result;
 }

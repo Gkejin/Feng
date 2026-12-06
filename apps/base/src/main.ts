@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  AppError,
   AUDIT_ENTRY_EVENT,
   MEMBER_UPDATE_EVENT,
   MEMORY_RULES_READER_SERVICE,
@@ -79,7 +80,7 @@ import {
   resolveProgramRoot,
   runtimeAddressPath,
 } from './data-dir';
-import { acquireSingleInstance } from './single-instance';
+import { acquireSingleInstance, requireInstanceLock } from './single-instance';
 import { withExternalPaths } from './settings-external-paths';
 import { reportStoreFault } from './store-fault';
 import { createRateLimiter } from './rate-limit';
@@ -157,8 +158,9 @@ async function main(): Promise<void> {
   startupStageFile = join(dirs.root, STARTUP_STAGE_FILE_NAME);
   startupFailureFile = join(dirs.root, STARTUP_FAILURE_FILE_NAME);
   // 同一个数据文件夹只许起一个基座：两个进程同时开库会互相抢、把库写坏。
-  // 先拿锁，拿不到就把已有实例的地址打出来、以 0 退出，这一趟不开库。
-  const instance = acquireSingleInstance(dirs.root);
+  // 先拿锁，拿不到就把已有实例的地址打出来、以 0 退出，这一趟不开库；
+  // 拿锁失败（数据目录不可写、盘满、接管死锁没成）直接抛错走下面的失败记录，别被当成拿到锁开库。
+  const instance = requireInstanceLock(acquireSingleInstance(dirs.root));
   if (instance.kind === 'busy') {
     const existing = instance.address;
     log.warn(
@@ -594,8 +596,8 @@ async function main(): Promise<void> {
   });
   if (pipe.kind === 'busy') {
     // 不同数据文件夹的另一个基座正占着同名管道（同数据文件夹的情况前面单实例锁已经拦了）：
-    // 这一趟不抢，日志里已经写了「已有后台在用这个管道」，以 0 退出，别让两个都以为自己在服务。
-    process.exit(0);
+    // 这一趟不抢，抛错走下面的失败记录、以 1 退出并写阶段失败文件，别让两个都以为自己在服务。
+    throw new AppError('task-mcp-pipe-busy', 'MCP 管道已被另一个数据文件夹的基座占用');
   }
   const taskMcpPipe: BaseTaskMcpPipe = pipe.pipe;
   // 端口和令牌先落进按数据文件夹隔离的运行时文件：单独跑（后台服务）时没有窗口壳收握手，
