@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { PluginEvent, PluginManifest } from '@feng/contracts';
 import {
   createPluginLoader,
@@ -14,6 +14,9 @@ import {
 import { createInProcessPluginHost } from './plugin-host';
 import { createKernel } from './index';
 import { createKernelServices } from './services';
+import * as pluginCapabilities from './capabilities';
+
+const realCreatePluginCapabilities = pluginCapabilities.createPluginCapabilities;
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
@@ -223,6 +226,69 @@ describe('createPluginLoader', () => {
     await kernel.dispose();
   });
 
+  it('中间插件造能力失败只跳过它，别的照常装上', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'loader-capability-error-'));
+    const kernel = await createKernel();
+    const capabilitySpy = vi
+      .spyOn(pluginCapabilities, 'createPluginCapabilities')
+      .mockImplementation((pluginId, options) => {
+        if (pluginId === 'bad-cap') {
+          throw new Error('造能力失败');
+        }
+        return realCreatePluginCapabilities(pluginId, options);
+      });
+    try {
+      for (const [id, title] of [
+        ['first-panel', '前一个插件'],
+        ['bad-cap', '造能力失败的插件'],
+        ['last-panel', '后一个插件'],
+      ] as const) {
+        await mkdir(join(root, id, 'server'), { recursive: true });
+        await writeFile(join(root, id, 'package.json'), manifestJson({ id, title }));
+        await writeFile(join(root, id, 'server', 'index.mjs'), NOOP_SERVER);
+      }
+      const logs: string[] = [];
+      const loader = createPluginLoader({
+        ctx: kernel.ctx,
+        pluginsDir: root,
+        pluginDataDir,
+        slots: createKernelServices().slots,
+        log: (message: string) => logs.push(message),
+        hostFactory: (options) => ({
+          pluginId: options.pluginId,
+          start: () => Promise.resolve(),
+          invoke: () => Promise.resolve(null),
+          dispose: () => Promise.resolve(),
+          onCrash: () => () => undefined,
+        }),
+      });
+      const scanned = await scanPluginManifests(root);
+      const first = scanned.find((manifest) => manifest.id === 'first-panel');
+      const broken = scanned.find((manifest) => manifest.id === 'bad-cap');
+      const last = scanned.find((manifest) => manifest.id === 'last-panel');
+      expect(first).toBeDefined();
+      expect(broken).toBeDefined();
+      expect(last).toBeDefined();
+      if (first === undefined || broken === undefined || last === undefined) return;
+
+      const loaded = await loader.loadAll([first, broken, last]);
+      expect(loaded.map((entry) => entry.manifest.id)).toEqual(['first-panel', 'last-panel']);
+      expect(loader.loaded.map((entry) => entry.manifest.id)).toEqual([
+        'first-panel',
+        'last-panel',
+      ]);
+      expect(logs.join('\n')).toContain('bad-cap');
+      expect(logs.join('\n')).toContain('造能力失败');
+
+      await loader.unloadAll('测试装载隔离');
+      expect(loader.loaded).toHaveLength(0);
+    } finally {
+      capabilitySpy.mockRestore();
+      await kernel.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('只有界面的插件能装上、不起后端', async () => {
     const root = await mkdtemp(join(tmpdir(), 'assistant-client-only-'));
     const kernel = await createKernel();
@@ -334,6 +400,53 @@ describe('按 id 装卸', () => {
     await expect(loader.load(manifests, 'not-installed')).resolves.toBeNull();
     expect(logs.join('\n')).toContain('not-installed');
     await kernel.dispose();
+  });
+
+  it('按 id 卸载失败时插件仍在已装列表，重试才能卸掉', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'loader-unload-retry-'));
+    const kernel = await createKernel();
+    try {
+      const id = 'retry-panel';
+      await mkdir(join(root, id, 'server'), { recursive: true });
+      await writeFile(
+        join(root, id, 'package.json'),
+        manifestJson({ id, title: '可重试卸载的插件' }),
+      );
+      await writeFile(join(root, id, 'server', 'index.mjs'), NOOP_SERVER);
+      let attempts = 0;
+      const loader = createPluginLoader({
+        ctx: kernel.ctx,
+        pluginsDir: root,
+        pluginDataDir,
+        slots: createKernelServices().slots,
+        hostFactory: (options) => ({
+          pluginId: options.pluginId,
+          start: () => Promise.resolve(),
+          invoke: () => Promise.resolve(null),
+          dispose: () => {
+            attempts += 1;
+            if (attempts === 1) {
+              return Promise.reject(new Error('卸载失败'));
+            }
+            return Promise.resolve();
+          },
+          onCrash: () => () => undefined,
+        }),
+      });
+
+      await loader.loadAll(await scanPluginManifests(root));
+      expect(loader.loaded).toHaveLength(1);
+
+      await expect(loader.unload(id, '第一次卸载')).rejects.toBeInstanceOf(AggregateError);
+      expect(loader.loaded.map((entry) => entry.manifest.id)).toEqual([id]);
+      expect(loader.loaded[0]?.unloadFailed).toBe(true);
+
+      await expect(loader.unload(id, '重试卸载')).resolves.toBe(true);
+      expect(loader.loaded).toHaveLength(0);
+    } finally {
+      await kernel.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it('已经在跑的插件不重复装载，不会叠出两份定时器', async () => {

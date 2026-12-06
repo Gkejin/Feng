@@ -42,6 +42,8 @@ export interface LoadedPlugin {
    * 它仍进已装清单，界面入口才按清单露给界面。
    */
   readonly host: PluginHost | null;
+  /** 按 id 卸载失败后仍留在已装列表里，标出来便于界面提示和重试。 */
+  unloadFailed?: boolean;
   dispose(): Promise<void>;
 }
 
@@ -377,6 +379,17 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
   const loadedList: LoadedPlugin[] = [];
 
   async function loadOne(manifest: PluginManifest): Promise<LoadedPlugin | null> {
+    // 装载路径上建目录、展开只读路径、造能力和造宿主都可能抛；单个插件失败只跳过它。
+    try {
+      return await loadOneUnchecked(manifest);
+    } catch (error: unknown) {
+      const reason = error instanceof Error ? error.message : String(error);
+      log(`插件 ${manifest.id}（${manifest.title}）装载失败：${reason}`);
+      return null;
+    }
+  }
+
+  async function loadOneUnchecked(manifest: PluginManifest): Promise<LoadedPlugin | null> {
     if (disabledPluginIds.has(manifest.id)) {
       log(`插件「${manifest.title}」在停用清单里，本次跳过。`);
       return null;
@@ -393,6 +406,7 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
       const clientOnly: LoadedPlugin = {
         manifest,
         host: null,
+        unloadFailed: false,
         dispose: () => Promise.resolve(),
       };
       loadedList.push(clientOnly);
@@ -474,6 +488,7 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
     const loadedPlugin: LoadedPlugin = {
       manifest,
       host,
+      unloadFailed: false,
       dispose: () => host.dispose(),
     };
     loadedList.push(loadedPlugin);
@@ -495,6 +510,7 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
       } catch (error: unknown) {
         const wrapped = error instanceof Error ? error : new Error(String(error));
         errors.push(wrapped);
+        entry.unloadFailed = true;
         log(`插件 ${entry.manifest.id} 卸载失败：${wrapped.message}`);
       }
     }
@@ -508,11 +524,15 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
     if (index < 0) {
       return false;
     }
-    const [entry] = loadedList.splice(index, 1);
+    const entry = loadedList[index];
     if (entry === undefined) {
       return false;
     }
     await disposeEntries([entry], reason);
+    const current = loadedList.findIndex((candidate) => candidate === entry);
+    if (current >= 0) {
+      loadedList.splice(current, 1);
+    }
     return true;
   }
 
