@@ -418,9 +418,10 @@ export default async function apply(ctx, resources) {
         if (needsRewind) {
           emitAcp('close', { memberId, sessionId, conversationId });
         }
+        // 正要说的这句已经记进会话了，前情里要跳过它（不然同一句会带两遍）。
         const said = needsRewind
           ? withRewindContext(state, conversationId, text, labelOf, str(messageId))
-          : withForkContext(state, conversationId, memberId, text, labelOf);
+          : withForkContext(state, conversationId, memberId, text, labelOf, str(messageId));
         // 这位成员在这条群会话里还没回过话，就是新对话：第一条换成记忆插件拼好的那段。
         const firstText = afterRound === 0 ? firstMessageFor(conversationId, memberId, said) : null;
         // 能否动只由 driver 判断；暂停时它会把这条 prompt 按顺序存起来。
@@ -706,6 +707,8 @@ export default async function apply(ctx, resources) {
           sessionId: str(record['sessionId']),
           fromMessageId: str(record['fromMessageId']),
           title: str(record['title']),
+          // mode: 'side' 是侧边会话：带原会话最近一条摘要加摘要之后的全部对话。
+          mode: str(record['mode']),
         });
         if (fork !== null) {
           sessionId = fork.id;
@@ -722,6 +725,7 @@ export default async function apply(ctx, resources) {
           sessionId: str(record['sessionId']),
           summary: str(record['summary']),
           title: str(record['title']),
+          mode: str(record['mode']),
         });
         if (fork !== null) {
           sessionId = fork.id;

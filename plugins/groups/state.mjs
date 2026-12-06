@@ -12,6 +12,7 @@ import {
   validateAvatarUpload,
 } from './avatar.mjs';
 import { normalizeGroupMembers } from './mentions.mjs';
+import { sideForkSource } from './fork-context.mjs';
 
 export { createAvatarState, getAvatar, setAvatar, validateAvatarUpload };
 
@@ -428,35 +429,10 @@ function forkedDetail(detail) {
   return rest;
 }
 
-/**
- * M16：从指定消息（含）之前复制出新会话，消息另编号，两边之后互不影响。
- * 轮次和细节跟着复制，时间线照旧按轮分块；成员那边是新会话，头一句话由 fork-context.mjs 带上前情。
- */
-export function forkSession(state, input) {
-  const record = isRecord(input) ? input : {};
-  const source = state.sessions.find((item) => item.id === str(record['sessionId']));
-  if (source === undefined) {
-    return null;
-  }
-  const fromMessageId = str(record['fromMessageId']);
-  const ordered = listMessages(state, { sessionId: source.id });
-  const at =
-    fromMessageId === ''
-      ? ordered.length - 1
-      : ordered.findIndex((item) => item.id === fromMessageId);
-  if (at < 0 || at >= ordered.length) {
-    return null;
-  }
-  const copied = ordered.slice(0, at + 1);
-  const title = str(record['title']);
-  const fork = createSession(state, {
-    id: str(record['id']),
-    appTitle: title === '' ? `${source.title}（分叉）` : title,
-    groupId: source.groupId,
-  });
-  fork.sourceSessionId = source.id;
-  fork.forkMessageId = copied.at(-1)?.id ?? null;
-  for (const message of copied) {
+/** 把原会话的几句复制进分出去的会话：另编号，轮次照旧。 */
+function copyForkMessages(state, fork, source, messages) {
+  const copies = [];
+  for (const message of messages) {
     const copy = appendMessage(state, {
       sessionId: fork.id,
       groupId: source.groupId,
@@ -467,19 +443,113 @@ export function forkSession(state, input) {
       detail: forkedDetail(message.detail),
     });
     if (typeof message.round === 'number') copy.round = message.round;
+    copies.push(copy);
   }
-  fork.updatedAt = copied.reduce((latest, message) => Math.max(latest, message.at), fork.updatedAt);
+  return copies;
+}
+
+/** 侧边分叉：摘要单独一条系统消息，排在复制过来的对话前面，时刻落在原会话压缩那一刻。 */
+function appendForkSummary(state, fork, source, carry) {
+  const first = carry.messages[0];
+  const at =
+    typeof carry.at === 'number' ? carry.at : first === undefined ? fork.createdAt : first.at - 1;
+  return appendMessage(state, {
+    sessionId: fork.id,
+    groupId: source.groupId,
+    text: carry.summary,
+    memberId: 'system',
+    role: 'system',
+    at,
+  });
+}
+
+/** 侧边分叉：前情是摘要加摘要之后的全部对话，照 fork-context.mjs 算好的顺序复制过来。 */
+function forkSideCopies(state, source, fork, carry) {
+  if (carry.summary !== '') {
+    appendForkSummary(state, fork, source, carry);
+  }
+  return copyForkMessages(state, fork, source, carry.messages);
+}
+
+/** 复制完：记下分叉点那句在原会话里的编号，更新时间跟着复制过来的那几句走。 */
+function finishFork(fork, copies, forkMessageId) {
+  fork.forkMessageId = forkMessageId;
+  fork.updatedAt = copies.reduce((latest, message) => Math.max(latest, message.at), fork.updatedAt);
   return fork;
 }
 
-/** M16：从调用方给的摘要新开会话，只放一条系统消息，不调模型。 */
+/**
+ * M16：从指定消息（含）之前复制出新会话，消息另编号，两边之后互不影响。
+ * 轮次和细节跟着复制，时间线照旧按轮分块；成员那边是新会话，头一句话由 fork-context.mjs 带上前情。
+ * mode: 'side' 是侧边会话：只带原会话最近一条压缩摘要和它之后到分叉点的全部对话，记 kind: 'side'。
+ */
+export function forkSession(state, input) {
+  const record = isRecord(input) ? input : {};
+  const source = state.sessions.find((item) => item.id === str(record['sessionId']));
+  if (source === undefined) {
+    return null;
+  }
+  const side = str(record['mode']) === 'side';
+  const fromMessageId = str(record['fromMessageId']);
+  const ordered = listMessages(state, { sessionId: source.id });
+  const at =
+    fromMessageId === ''
+      ? ordered.length - 1
+      : ordered.findIndex((item) => item.id === fromMessageId);
+  if (at < 0 || at >= ordered.length) {
+    return null;
+  }
+  // 侧边会话的前情先算好：分叉点在这条会话里找不到就不建会话。
+  const carry = side
+    ? sideForkSource(state, source, { toMessageId: fromMessageId, summary: str(record['summary']) })
+    : null;
+  if (side && carry === null) {
+    return null;
+  }
+  const title = str(record['title']);
+  const fork = createSession(state, {
+    id: str(record['id']),
+    appTitle: title === '' ? `${source.title}（${side ? '侧边' : '分叉'}）` : title,
+    groupId: source.groupId,
+  });
+  fork.sourceSessionId = source.id;
+  if (side && carry !== null) {
+    fork.kind = 'side';
+    return finishFork(fork, forkSideCopies(state, source, fork, carry), ordered[at]?.id ?? null);
+  }
+  return finishFork(
+    fork,
+    copyForkMessages(state, fork, source, ordered.slice(0, at + 1)),
+    ordered[at]?.id ?? null,
+  );
+}
+
+/**
+ * M16：从调用方给的摘要新开会话，只放一条系统消息，不调模型。
+ * mode: 'side' 是侧边会话：给的摘要当最近一条摘要，后面接原会话摘要之后的全部对话。
+ */
 export function forkSessionFromSummary(state, input) {
   const record = isRecord(input) ? input : {};
   const source = state.sessions.find((item) => item.id === str(record['sessionId']));
   if (source === undefined) {
     return null;
   }
+  const side = str(record['mode']) === 'side';
   const title = str(record['title']);
+  if (side) {
+    const carry = sideForkSource(state, source, { summary: str(record['summary']) });
+    if (carry === null) {
+      return null;
+    }
+    const fork = createSession(state, {
+      id: str(record['id']),
+      appTitle: title === '' ? `${source.title}（侧边）` : title,
+      groupId: source.groupId,
+    });
+    fork.sourceSessionId = source.id;
+    fork.kind = 'side';
+    return finishFork(fork, forkSideCopies(state, source, fork, carry), null);
+  }
   const fork = createSession(state, {
     id: str(record['id']),
     appTitle: title === '' ? `${source.title}（摘要）` : title,
