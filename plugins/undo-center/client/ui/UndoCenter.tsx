@@ -66,6 +66,31 @@ function toolText(tool: string | undefined): string {
   return '其他操作';
 }
 
+/** 列表底部那行：后端总数比已显示的多时写「还有 N 条更早的记录」，全显示完就是空串、不出这行。 */
+export function moreUndoText(total: number, shown: number): string {
+  const rest = total - shown;
+  return rest > 0 ? `还有 ${rest} 条更早的记录` : '';
+}
+
+/**
+ * 后端每次只推一页撤回记录（undoOffset 起的那一页），这里拼回界面已显示的整串：
+ * 第 0 页换掉最前面那段，已经翻出来的更早记录留着接在后面；更早的一页接在 offset 处；同一条只留一份。
+ */
+export function mergeUndoPage<T extends { readonly id: string }>(
+  shown: readonly T[],
+  page: readonly T[],
+  offset: number,
+): readonly T[] {
+  const ids = new Set(page.map((item) => item.id));
+  if (offset <= 0) {
+    const last = page.length === 0 ? -1 : shown.findIndex((item) => item.id === page.at(-1)?.id);
+    const rest = last >= 0 ? shown.slice(last + 1) : shown.slice(page.length);
+    return [...page, ...rest.filter((item) => !ids.has(item.id))];
+  }
+  const head = shown.slice(0, offset).filter((item) => !ids.has(item.id));
+  return [...head, ...page];
+}
+
 export function UndoCenter() {
   const workspace = useService(WORKSPACE);
   const data = useStore(workspace?.store ?? EMPTY_WORKSPACE_STORE);
@@ -75,6 +100,9 @@ export function UndoCenter() {
   const [memory, setMemory] = useState<readonly MemoryUndoItem[]>([]);
   const [worktreeRows, setWorktreeRows] = useState<readonly WorktreeRecord[]>([]);
   const [worktreeUndo, setWorktreeUndo] = useState<readonly WorktreeUndoItem[]>([]);
+  // 撤回记录总数：后端一页只推 200 条，比已显示的多就在列表底部写「还有 N 条」。
+  const [undoTotal, setUndoTotal] = useState(0);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [worktreeCheckpoints, setWorktreeCheckpoints] = useState<readonly WorktreeCheckpointItem[]>(
     [],
   );
@@ -133,8 +161,14 @@ export function UndoCenter() {
       const parsedWorktrees = parseWorktreesStateEvent(event);
       if (parsedWorktrees !== null) {
         setWorktreeRows(parsedWorktrees.state.rows);
-        if (parsedWorktrees.state.undoHistory !== undefined) {
-          setWorktreeUndo(parsedWorktrees.state.undoHistory);
+        const page = parsedWorktrees.state.undoHistory;
+        if (page !== undefined) {
+          const offset = parsedWorktrees.state.undoOffset ?? 0;
+          setWorktreeUndo((shown) => mergeUndoPage(shown, page, offset));
+          if (offset > 0) setLoadingOlder(false);
+        }
+        if (parsedWorktrees.state.undoTotal !== undefined) {
+          setUndoTotal(parsedWorktrees.state.undoTotal);
         }
         if (parsedWorktrees.state.checkpoints !== undefined) {
           setWorktreeCheckpoints(parsedWorktrees.state.checkpoints);
@@ -191,6 +225,17 @@ export function UndoCenter() {
       setError(`没能撤回「${item.label}」：${messageOf(failure)}。再点一次「确认撤回」试试`);
     } finally {
       setBusy('');
+    }
+  };
+
+  const loadOlder = async (): Promise<void> => {
+    setError('');
+    setLoadingOlder(true);
+    try {
+      await worktreesCommand({ op: 'undoHistoryPage', offset: worktreeUndo.length });
+    } catch (failure: unknown) {
+      setLoadingOlder(false);
+      setError(`没能读到更早的撤回记录：${messageOf(failure)}。再点一次试试`);
     }
   };
 
@@ -429,6 +474,20 @@ export function UndoCenter() {
           );
         })}
       </ul>
+      {moreUndoText(undoTotal, worktreeUndo.length) === '' ? null : (
+        <p className="undo-empty undo-more">
+          {moreUndoText(undoTotal, worktreeUndo.length)}
+          <button
+            className="link-btn"
+            type="button"
+            data-testid="worktree-undo-more"
+            disabled={loadingOlder}
+            onClick={() => void loadOlder()}
+          >
+            {loadingOlder ? '正在读…' : '再看更早的'}
+          </button>
+        </p>
+      )}
       <h3>恢复点</h3>
       <p className="undo-empty">选一个点预览；确认后，这个点之后的改动会一起撤回。</p>
       {filteredCheckpoints.length === 0 ? (
