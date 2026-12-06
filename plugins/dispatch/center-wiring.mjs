@@ -6,6 +6,7 @@
 import { createCenterDispatcher } from './center-dispatch.mjs';
 import { collectDelivery, statusSummaryOf } from './delivery.mjs';
 import { memberFitDuty } from './member-fit.mjs';
+import { clockText } from './concurrency.mjs';
 import { freemem } from 'node:os';
 
 const TASK_CENTER_SERVICE = 'task-board:center';
@@ -13,6 +14,8 @@ const WORKTREES_STORE_SERVICE = 'worktrees:store';
 const MEMBER_REGISTRY_SERVICE = 'member-registry:registry';
 /** ACP 会话状态回帧：只经这个事件报「在跑 / 已关」，不碰 ACP 插件的内部数据。 */
 const ACP_STATE_EVENT = 'acp/state';
+/** 体检报告事件：额度检查报异常的成员，任务中心派活也按没名额处理。 */
+const HEALTH_REPORT_EVENT = 'health/report';
 /** 工作副本的任务号前面加这一段，和普通派活建的工作副本分开。 */
 const WORKTREE_PREFIX = 'center-';
 const WORKTREE_WAIT_MS = 30_000;
@@ -30,6 +33,51 @@ function isRecord(value) {
 
 function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** 体检报告里的额度异常行：成员行 checks 里带 name=quota、status=有问题 才算。 */
+function quotaProblemOf(check) {
+  return isRecord(check) && check['name'] === 'quota' && check['status'] === '有问题';
+}
+
+/** 重置时刻可能是毫秒数，也可能写在说明文字里；取不到就当没有。 */
+function resetAtOf(...values) {
+  for (const value of values) {
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
+    if (typeof value !== 'string') continue;
+    const match = value.match(/20\d{2}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)/u);
+    if (match === null) continue;
+    const at = Date.parse(match[0]);
+    if (Number.isFinite(at)) return at;
+  }
+  return undefined;
+}
+
+/** 体检报告里的额度异常成员：整表替换，额度恢复正常就不再挡。 */
+function quotaIssuesOf(report) {
+  const issues = new Map();
+  const rows = isRecord(report) && Array.isArray(report['rows']) ? report['rows'] : [];
+  for (const row of rows) {
+    if (!isRecord(row) || typeof row['id'] !== 'string' || row['id'] === '') continue;
+    const checks = Array.isArray(row['checks']) ? row['checks'] : [];
+    const check = checks.find(quotaProblemOf);
+    if (check === undefined) continue;
+    const resetAt = resetAtOf(check['resetAt'], row['resetAt'], check['detail'], row['line']);
+    issues.set(row['id'], {
+      reason: '额度用完',
+      ...(resetAt === undefined ? {} : { resetAt }),
+    });
+  }
+  return issues;
+}
+
+/** 排队原因里带上重置时刻：查得到就写几点，查不到只说额度用完。 */
+function quotaIssueText(issue) {
+  if (!isRecord(issue)) return '额度用完';
+  const resetAt = Number(issue['resetAt']);
+  return Number.isFinite(resetAt) && resetAt > 0
+    ? '额度用完，' + clockText(resetAt, Date.now()) + '重置'
+    : '额度用完';
 }
 
 /** git 报的瞬时错（仓库锁、文件被占用）值得过一会儿重试；普通失败（冲突等）当场就不算并成。 */
@@ -136,9 +184,10 @@ export function memorySlots(freeBytes) {
  */
 export function freeSlotsOf(
   memberId,
-  { resting, limitOf, runningCountsByMember, freemem: readFree, log, now },
+  { resting, limitOf, runningCountsByMember, freemem: readFree, log, now, quotaBlocked },
 ) {
   if (resting?.(memberId) === true) return 0;
+  if (quotaBlocked?.(memberId) === true) return 0;
   const quotaSlots = Number(limitOf(memberId)) - (runningCountsByMember()[memberId] ?? 0);
   const freeBytes = typeof readFree === 'function' ? readFree() : (readFree ?? freemem());
   const byMemory = memorySlots(freeBytes);
@@ -170,6 +219,52 @@ export function wireCenterDispatcher(deps) {
   const timer = resources?.timer;
   /** ACP 按会话号报过在跑的会话：名额按会话号比对，已经算进运行计数的不再按「没见到在跑」扣一遍。 */
   const reportedRunning = new Set();
+  /** 体检报的额度异常：算容量时记 0，排队原因也要能说清；重报一次体检就整表替换。 */
+  const quotaIssues = new Map();
+  /** 上一轮挑人时被额度挡住的详情：排队原因据此改写，派成了就清掉。 */
+  const quotaBlockedTasks = new Map();
+  const stopQuotaReport =
+    typeof ctx?.on === 'function'
+      ? ctx.on(HEALTH_REPORT_EVENT, (payload) => {
+          const next = quotaIssuesOf(isRecord(payload) ? payload['report'] : undefined);
+          quotaIssues.clear();
+          quotaBlockedTasks.clear();
+          for (const [memberId, issue] of next) quotaIssues.set(memberId, issue);
+        })
+      : null;
+
+  function candidateIds(members, duty) {
+    return members
+      .map((member) => (isRecord(member) ? member['memberId'] : undefined))
+      .filter((id) => typeof id === 'string' && id !== '' && duty[id] !== false);
+  }
+
+  function rememberQuotaBlock(taskId, issue) {
+    if (taskId === '' || issue === undefined) return;
+    const resetAt = Number(issue['resetAt']);
+    quotaBlockedTasks.set(taskId, {
+      text: quotaIssueText(issue),
+      ...(Number.isFinite(resetAt) && resetAt > 0 ? { resetAt } : {}),
+    });
+  }
+
+  /** 名额闸门挡下的活，如果这一轮是额度挡的，就把排队原因写成「额度用完」。 */
+  function quotaSkipOf(entry) {
+    if (!isRecord(entry) || typeof entry['taskId'] !== 'string') return entry;
+    if (typeof entry['reason'] !== 'string') return entry;
+    if (!['slot_full', 'memory_low', 'no_member', 'pinned_missing'].includes(entry['reason'])) {
+      return entry;
+    }
+    const info = quotaBlockedTasks.get(entry['taskId']);
+    if (info === undefined) return entry;
+    return {
+      ...entry,
+      reason: '额度用完',
+      code: entry['reason'],
+      detail: info['text'],
+      ...(info['resetAt'] === undefined ? {} : { quotaResetAt: info['resetAt'] }),
+    };
+  }
 
   function reflected(name) {
     const reflect = ctx['reflect'];
@@ -600,7 +695,7 @@ export function wireCenterDispatcher(deps) {
       const rules = deps.dispatchRulesService();
       const members = rules?.get?.()?.members ?? [];
       // 不在岗、在休息、这件失败过的都不挑；代码、脚本、测试类的活再只留风，本机没登记的不进候选。
-      const duty = {
+      const baseDuty = {
         ...planDuty(deps.duty?.(), failed),
         ...memberFitDuty(task, {
           memberId,
@@ -608,12 +703,31 @@ export function wireCenterDispatcher(deps) {
           available: availableMemberIdsOf(reflected(MEMBER_REGISTRY_SERVICE)),
         }),
       };
+      // 不点名的活跳过额度用完的成员；点名的留着走名额闸门，好把排队原因写清楚。
+      const duty = { ...baseDuty };
+      const quotaReasons = {};
+      for (const [blockedId, issue] of quotaIssues) {
+        quotaReasons[blockedId] = quotaIssueText(issue);
+        if (blockedId !== memberId) duty[blockedId] = false;
+      }
+      if (Object.keys(quotaReasons).length > 0) {
+        // 原因挂在 duty 上给内部追原因，不让规则把「额度」当成一个成员。
+        Object.defineProperty(duty, 'quotaReasons', { value: quotaReasons, enumerable: false });
+      }
+      const candidates = candidateIds(members, baseDuty);
+      const allQuotaBlocked =
+        quotaIssues.size > 0 &&
+        candidates.length > 0 &&
+        candidates.every((id) => quotaIssues.has(id));
       if (rules === null) return memberId ? { memberId, fallbacks: [] } : null;
       const capacities = Object.fromEntries(
         members
           .map((member) => member.memberId)
           .filter((memberId) => typeof memberId === 'string' && memberId !== '')
-          .map((memberId) => [memberId, Number(deps.limitOf(memberId))]),
+          .map((memberId) => [
+            memberId,
+            quotaIssues.has(memberId) ? 0 : Number(deps.limitOf(memberId)),
+          ]),
       );
       const checked =
         typeof rules.preflight === 'function'
@@ -628,6 +742,18 @@ export function wireCenterDispatcher(deps) {
               ),
             };
       const plan = checked.plan;
+      const taskId = typeof task?.id === 'string' ? task.id : '';
+      const chosen =
+        isRecord(plan) && typeof plan.memberId === 'string' && plan.memberId !== '' ? plan : null;
+      if (chosen !== null && quotaIssues.has(chosen.memberId)) {
+        rememberQuotaBlock(taskId, quotaIssues.get(chosen.memberId));
+      } else if (typeof memberId === 'string' && memberId !== '' && quotaIssues.has(memberId)) {
+        rememberQuotaBlock(taskId, quotaIssues.get(memberId));
+      } else if (chosen === null && allQuotaBlocked) {
+        rememberQuotaBlock(taskId, [...quotaIssues.values()][0]);
+      } else if (taskId !== '') {
+        quotaBlockedTasks.delete(taskId);
+      }
       if (checked.ok === false) {
         const text = `任务中心预检未通过：${(checked.blockers ?? checked.problems ?? []).join('；') || '没有成员能接'}`;
         const at = Date.now();
@@ -640,11 +766,10 @@ export function wireCenterDispatcher(deps) {
         }
         return null;
       }
-      return isRecord(plan) && typeof plan.memberId === 'string' && plan.memberId !== ''
-        ? plan
-        : null;
+      return chosen;
     },
-    freeSlots: (memberId) => freeSlotsOf(memberId, deps),
+    freeSlots: (memberId) =>
+      freeSlotsOf(memberId, { ...deps, quotaBlocked: (id) => quotaIssues.has(id) }),
     // ACP 已报在跑的会话号：freeSlots 照它比对，同一个会话不扣两遍。
     runningSessionIds: () => reportedRunning,
     limitOf: (memberId) => Number(deps.limitOf(memberId)),
@@ -676,7 +801,7 @@ export function wireCenterDispatcher(deps) {
     headOf,
     paused: deps.paused,
     now: () => Date.now(),
-    recordSkipped: (entry) => deps.recordSkipped?.(entry),
+    recordSkipped: (entry) => deps.recordSkipped?.(quotaSkipOf(entry)),
     log: deps.log,
   });
   // ACP 报在跑时先把会话号记下：回帧可能比派活这边建好的会话早到，按会话号比对才不扣重。
@@ -750,5 +875,10 @@ export function wireCenterDispatcher(deps) {
   };
   // 管道操作暴露出去：命令行自领的件也能按编号备工作副本，不必经过自动派活。
   dispatcher.prepareWorkspace = (taskId, memberId) => prepareWorkspace(taskId, memberId);
+  // 界面看的跳过原因和状态里记的同一份：都把额度挡下的名额/没成员改写成「额度用完」。
+  const rawSkipped = dispatcher.skipped;
+  dispatcher.skipped = () => rawSkipped().map(quotaSkipOf);
+  /** 体检监听随派活接线一起收掉，热卸载时不留事件占用。 */
+  dispatcher.stopQuotaReport = typeof stopQuotaReport === 'function' ? stopQuotaReport : undefined;
   return dispatcher;
 }

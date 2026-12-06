@@ -34,6 +34,7 @@ export function freeSlotsOf(
     readonly freemem?: () => number;
     readonly log?: (message: string) => void;
     readonly now?: () => number;
+    readonly quotaBlocked?: (memberId: string) => boolean;
   },
 ): number;
 export function wireCenterDispatcher(
