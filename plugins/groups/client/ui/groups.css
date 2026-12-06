@@ -459,3 +459,82 @@
   cursor: default;
   color: var(--c-fg-muted);
 }
+
+/* 小组设置（参考包「群设置」）：名称一行输入框加「保存名称」；成员行尾「移出」；最下面危险操作一块。 */
+.dialog form.group-settings-name {
+  gap: var(--space-2);
+}
+
+.group-settings-name-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.group-settings-name-row .field-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.group-settings-member .link-btn {
+  margin-left: auto;
+}
+
+.group-settings-member > .field-error {
+  padding: 0 var(--space-3) var(--space-1);
+}
+
+.group-danger {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--c-line);
+}
+
+.group-danger-title {
+  margin: 0;
+  color: var(--c-danger-fg);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-sm);
+}
+
+.group-danger-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.group-danger-row > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.group-danger-name {
+  margin: 0;
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+}
+
+.group-danger-text {
+  margin: 0;
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+}
+
+.group-danger-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+/* 「删除小组」：中性底、细危险色描边，不用实心红；实心红留给确认行的「确定删除」。 */
+.btn.group-danger-button:not([aria-disabled='true']) {
+  border-color: var(--c-danger-fg);
+  color: var(--c-danger-fg);
+}
+
+.btn.group-danger-button:not([aria-disabled='true']):hover {
+  border-color: var(--c-danger);
+}

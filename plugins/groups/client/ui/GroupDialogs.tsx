@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Dialog, messageOf, sealText } from '@host';
+import { GroupSettingsDialog } from './GroupSettingsDialog';
 import { createGroup, useLookOf, useUi, useWorkspace } from './session';
 
 function NewGroupDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -117,52 +118,6 @@ function NewGroupDialog({ open, onClose }: { open: boolean; onClose: () => void 
               </button>
             </div>
           </form>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
-}
-
-function GroupSettingsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const group = useWorkspace(
-    (store) => store.groups.find((item) => item.id === store.activeGroupId) ?? null,
-  );
-  const lookOf = useLookOf();
-
-  return (
-    <Dialog.Root
-      open={open && group !== null}
-      onOpenChange={(next) => (next ? undefined : onClose())}
-    >
-      <Dialog.Portal>
-        <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content className="dialog" aria-describedby={undefined}>
-          <Dialog.Title className="dialog-title">小组设置 · {group?.name}</Dialog.Title>
-          <div className="field">
-            <span className="field-label">成员</span>
-            <ul className="person-list">
-              {group?.members.map((member) => (
-                <li key={member.id} className="person">
-                  <span
-                    className="seal"
-                    style={{ background: lookOf(member.id).color }}
-                    aria-hidden="true"
-                  >
-                    {sealText(member.label)}
-                  </span>
-                  <span className="person-name">{member.label}</span>
-                  <em title="在输入框里打 @ 点它，消息里会写成这样">@{member.label}</em>
-                </li>
-              ))}
-            </ul>
-          </div>
-          <div className="dialog-actions">
-            <Dialog.Close asChild>
-              <button type="button" className="btn">
-                关上
-              </button>
-            </Dialog.Close>
-          </div>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

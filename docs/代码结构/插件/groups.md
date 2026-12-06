@@ -55,6 +55,12 @@
 | --- | --- | --- |
 | `GroupList()` | 函数 | 左栏：搜索、群、当前群下的对话、成员。当前群靠墨色竖线，当前对话靠底色加字重。 |
 
+### `client/ui/GroupSettingsDialog.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `GroupSettingsDialog({…})` | 函数 | 小组设置：打开时对着当前小组，改名、移出成员、删小组（管家小组不给删）都在这里。 |
+
 ### `client/ui/index.ts`
 
 | 导出 | 种类 | 说明 |
@@ -84,6 +90,7 @@
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `GroupDialog` | 类型 |  |
+| `GroupError` | 接口 | 群管理命令被后端拒了：原因原样留着；编号每来一次加一，同一句话连着被拒也认得出是新的一次。 |
 | `UiState` | 接口 |  |
 | `newId(prefix)` | 函数 |  |
 | `useWorkspace()` | 函数 |  |
@@ -95,6 +102,9 @@
 | `usePendingCards()` | 函数 | 审批插件装着时的待批卡（新来的在上）；没装就是空的。 |
 | `switchGroup(groupId)` | 函数 | 换到别的群：中栏回到那个群里你最后打开的对话（还在、没归档才算），没有就是它最近的那条；上一个群里点开的、新建到一半的对话不带过去。 |
 | `createGroup(name, members)` | 函数 |  |
+| `manageGroup(payload)` | 函数 | 改小组名、移出成员、删小组：后端不回结果，办成看紧跟着推来的状态，被拒看 ui 里的 groupError。 |
+| `lastGroupError()` | 函数 | 最近一次被后端拒的群管理命令原因，没有就是 null。 |
+| `leaveDeletedGroup()` | 函数 | 删掉当前小组后调：中栏停着的对话已经跟着小组没了，放下它，回到后端挪好的当前小组最近的那条。 |
 | `setRoles(groupId, roles)` | 函数 |  |
 | `startGroups(host)` | 函数 | 装上：建仓库、登记工作区服务和两个对话框命令、接群事件，再向后端要一次全量状态。 |
 | `openSession(sessionId)` | 函数 | 打开某个对话（含已归档的）：中栏跟过去，并向后端要这一条的消息页。 |

@@ -34,7 +34,14 @@ import { applyEvent } from './reducer';
 
 export type GroupDialog = 'new' | 'settings' | null;
 
+/** 群管理命令被后端拒了：原因原样留着；编号每来一次加一，同一句话连着被拒也认得出是新的一次。 */
+export interface GroupError {
+  readonly seq: number;
+  readonly text: string;
+}
+
 export interface UiState {
+  readonly groupError: GroupError | null;
   readonly dialog: GroupDialog;
   readonly openDialog: (dialog: GroupDialog) => void;
   readonly sessionNotice: string;
@@ -121,6 +128,28 @@ export async function createGroup(name: string, members: readonly MemberOption[]
   await switchGroup(id);
 }
 
+/**
+ * 改小组名、移出成员、删小组：后端不回结果，办成看紧跟着推来的状态，被拒看 ui 里的 groupError。
+ */
+export async function manageGroup(
+  payload:
+    | { readonly op: 'updateGroup'; readonly groupId: string; readonly name: string }
+    | { readonly op: 'removeMember'; readonly groupId: string; readonly memberId: string }
+    | { readonly op: 'deleteGroup'; readonly groupId: string },
+): Promise<void> {
+  await live().command({ ...payload });
+}
+
+/** 最近一次被后端拒的群管理命令原因，没有就是 null。 */
+export function lastGroupError(): GroupError | null {
+  return live().ui.getState().groupError;
+}
+
+/** 删掉当前小组后调：中栏停着的对话已经跟着小组没了，放下它，回到后端挪好的当前小组最近的那条。 */
+export function leaveDeletedGroup(): void {
+  live().store.setState({ activeSessionId: '', newSessionPending: false });
+}
+
 export async function setRoles(groupId: string, roles: readonly string[]): Promise<void> {
   await live().command({ op: 'setRoles', groupId, roles: [...roles] });
 }
@@ -129,6 +158,7 @@ export async function setRoles(groupId: string, roles: readonly string[]): Promi
 export function startGroups(host: PluginHost): Disposer {
   const store = createStore<WorkspaceData>(() => EMPTY_WORKSPACE);
   const ui = createStore<UiState>((set) => ({
+    groupError: null,
     dialog: null,
     openDialog: (dialog) => set({ dialog }),
     sessionNotice: '',
@@ -314,6 +344,12 @@ export function startGroups(host: PluginHost): Disposer {
   host.services.provide(WORKSPACE, service);
   host.events.on('groups/state', (event) => {
     store.setState((data) => applyEvent(data, event));
+    const failure = (event['state'] as Record<string, unknown> | undefined)?.['groupError'];
+    if (typeof failure === 'string' && failure !== '') {
+      ui.setState(({ groupError }) => ({
+        groupError: { seq: (groupError?.seq ?? 0) + 1, text: failure },
+      }));
+    }
     ensureCurrentLoaded();
   });
   host.events.on('groups/timeline', (event) => {

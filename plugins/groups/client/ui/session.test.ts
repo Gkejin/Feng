@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { shownSessionId, WORKSPACE, type PluginHost, type WorkspaceService } from '@host';
-import { openSession, startGroups, switchGroup } from './session';
+import {
+  lastGroupError,
+  leaveDeletedGroup,
+  manageGroup,
+  openSession,
+  startGroups,
+  switchGroup,
+} from './session';
 
 type Listener = (event: Record<string, unknown>) => void;
 
@@ -117,5 +124,50 @@ describe('群插件界面：切群时中栏看哪个对话', () => {
     push('groups/state', state('g-a', sessions));
     await toA;
     expect(sent).toContainEqual({ op: 'pageMessages', sessionId: 's-a' });
+  });
+});
+
+describe('群插件界面：小组设置的三条命令', () => {
+  it('改名、移出、删小组照原样发给后端', async () => {
+    const { host, sent } = fakeHost();
+    stop = startGroups(host);
+    await manageGroup({ op: 'updateGroup', groupId: 'g-a', name: '新名字' });
+    await manageGroup({ op: 'removeMember', groupId: 'g-a', memberId: 'm-1' });
+    await manageGroup({ op: 'deleteGroup', groupId: 'g-a' });
+    expect(sent.filter((payload) => payload['op'] !== 'state')).toEqual([
+      { op: 'updateGroup', groupId: 'g-a', name: '新名字' },
+      { op: 'removeMember', groupId: 'g-a', memberId: 'm-1' },
+      { op: 'deleteGroup', groupId: 'g-a' },
+    ]);
+  });
+
+  it('后端拒了：原因原样记下，同一句话再拒一次编号也往上走；正常状态不清掉它', () => {
+    const { host, push } = fakeHost();
+    stop = startGroups(host);
+    expect(lastGroupError()).toBeNull();
+    const busy = { ...state('g-a', []).state, groupError: '群里还有在跑的会话' };
+    push('groups/state', { type: 'groups/state', state: busy });
+    expect(lastGroupError()).toEqual({ seq: 1, text: '群里还有在跑的会话' });
+    push('groups/state', { type: 'groups/state', state: busy });
+    expect(lastGroupError()).toEqual({ seq: 2, text: '群里还有在跑的会话' });
+    push('groups/state', state('g-a', []));
+    expect(lastGroupError()).toEqual({ seq: 2, text: '群里还有在跑的会话' });
+  });
+
+  it('删掉当前小组后中栏放下原来那条，回到后端挪好的当前小组最近的对话', () => {
+    const { host, push, workspace } = fakeHost();
+    stop = startGroups(host);
+    const sessions = [
+      { id: 's-a', groupId: 'g-a', title: '甲的对话', updatedAt: 10 },
+      { id: 's-b', groupId: 'g-b', title: '乙的对话', updatedAt: 20 },
+    ];
+    push('groups/state', state('g-b', sessions));
+    openSession('s-b');
+    push('groups/state', {
+      type: 'groups/state',
+      state: { groups: [GROUPS[0]], activeGroupId: 'g-a', sessions: [sessions[0]] },
+    });
+    leaveDeletedGroup();
+    expect(shownSessionId(workspace().store.getState())).toBe('s-a');
   });
 });
