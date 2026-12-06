@@ -123,6 +123,8 @@ export default async function apply(ctx, resources) {
   const persistence = createGroupsPersistence(ctx[GROUPS_STORE_SERVICE]);
   persistence.restore(state);
   const sessions = new Map();
+  // 彻底删掉的会话留个记号：迟到的成员事件不能再把它建回来、把消息写回去。
+  const purgedSessions = new Set();
   const runBars = new Map();
   /** 每个会话「在回话」最后一次有动静的时刻：超时兜底只看这里。 */
   const runningSeenAt = new Map();
@@ -159,7 +161,19 @@ export default async function apply(ctx, resources) {
   function sessionFor(payload) {
     const record = isRecord(payload) ? payload : {};
     const id = str(record['sessionId'], 'idle');
-    let session = sessions.get(id) ?? state.sessions.find((item) => item.id === id);
+    // 已彻底删掉的会话：迟到事件直接丢掉，不重建会话也不写消息。
+    if (purgedSessions.has(id)) {
+      return null;
+    }
+    let session = sessions.get(id);
+    // 缓存命中也得确认会话还在 state 里，免得拿着删掉的对象把消息写回去。
+    if (session !== undefined && !state.sessions.some((item) => item.id === id)) {
+      sessions.delete(id);
+      session = undefined;
+    }
+    if (session === undefined) {
+      session = state.sessions.find((item) => item.id === id);
+    }
     if (session === undefined) {
       // S24：占位会话不带标题，等第一句正文落库时由 appendMessage 生成自动标题。
       // 原来写死「临时会话」会被当成真标题（titleSource=app-generated），之后永远不改名。
@@ -617,6 +631,9 @@ export default async function apply(ctx, resources) {
       ),
     ].filter((memberId) => memberId !== 'user');
     if (deleteSession(state, sessionId) === null) return false;
+    sessions.delete(sessionId);
+    runBars.delete(sessionId);
+    purgedSessions.add(sessionId);
     persistence.deleteSession(sessionId, messageIds);
     // 插件之间不碰对方数据：只报「这个会话没了、里面有谁」，各插件自己清自己的文件和登记。
     ctx.emit(GROUPS_SESSION_DELETED_EVENT, {
@@ -1041,6 +1058,7 @@ export default async function apply(ctx, resources) {
       // 群聊发起的回复带群会话号，落回发话的那个会话；老路子（派活等）按 ACP 会话号归。
       const conversationId = str(record['conversationId']);
       const session = sessionFor(conversationId === '' ? record : { sessionId: conversationId });
+      if (session === null) return;
       touchRunning(session.id);
       const item = applyMemberUpdate(state, { ...record, conversationId: session.id });
       if (item === null) {
@@ -1138,6 +1156,7 @@ export default async function apply(ctx, resources) {
       const record = isRecord(payload) ? payload : {};
       const conversationId = str(record['conversationId']);
       const session = sessionFor(conversationId === '' ? record : { sessionId: conversationId });
+      if (session === null) return;
       const reason = str(record['reason']);
       if (reason === 'completed' || reason === 'aborted') {
         const memberId = str(record['memberId']);
