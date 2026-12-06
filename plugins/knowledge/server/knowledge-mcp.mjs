@@ -81,7 +81,10 @@ export async function handleKnowledgeMcp(command, deps) {
   }
   const lines = (await deps.readFile(await deps.validate(directory, node.path))).split(/\r?\n/u);
   const total = lines.length;
-  const start = Math.min(command.startLine ?? 1, total);
+  const requested = Number(command.startLine ?? 1);
+  const start = Number.isFinite(requested)
+    ? Math.min(Math.max(Math.trunc(requested), 1), total)
+    : 1;
   let end = Math.min(command.endLine ?? total, total, start + READ_MAX_LINES - 1);
   if (end < start) end = start;
   let text = lines.slice(start - 1, end).join('\n');

@@ -168,6 +168,18 @@ describe('各家 AI 读原文', () => {
     expect(tail).not.toHaveProperty('nextStartLine');
   });
 
+  it('行号 0 或负数都从第 1 行读', async () => {
+    const fake = deps();
+    for (const startLine of [0, -5]) {
+      const result = await handleKnowledgeMcp(
+        { type: 'knowledge', op: 'read', file: '记忆/界面.md', startLine },
+        fake.value,
+      );
+      expect(result).toMatchObject({ startLine: 1, endLine: READ_MAX_LINES });
+      expect(String(result['text']).split('\n')[0]).toBe('第 1 行');
+    }
+  });
+
   it('不在知识目录笔记里的（含跳出目录的路径）一律不读', async () => {
     const fake = deps();
     for (const file of ['记忆/没有这篇.md', '../外面/密码.md', 'C:/Windows/win.ini']) {

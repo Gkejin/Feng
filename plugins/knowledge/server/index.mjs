@@ -105,7 +105,9 @@ function adaptFs(scopedFs) {
       return entries;
     },
     async readFile(path) {
-      return scopedFs.readBytes(path);
+      // 老作用域只给 readText：补上字节回退，免得扫描图读不到笔记。
+      if (typeof scopedFs.readBytes === 'function') return scopedFs.readBytes(path);
+      return Buffer.from(await scopedFs.readText(path), 'utf8');
     },
     realpath: (path) => scopedFs.realpath(path),
     async stat(path) {
@@ -301,8 +303,21 @@ export default function apply(ctx, resources) {
     return text === '' ? [String(row['标题'] ?? '')] : text.split(' > ');
   }
 
+  /** 把 MCP 的筛选字段换成 sqlite 索引的筛选条件；标签数组库里只存一个，取第一个。 */
+  function sqlFiltersOf(filters) {
+    const fields =
+      filters !== null && typeof filters === 'object' && !Array.isArray(filters) ? filters : {};
+    const sql = {};
+    if (typeof fields.dir === 'string' && fields.dir !== '') sql.目录前缀 = fields.dir;
+    if (typeof fields.heading === 'string' && fields.heading !== '')
+      sql.标题关键词 = fields.heading;
+    if (Array.isArray(fields.tags) && typeof fields.tags[0] === 'string' && fields.tags[0] !== '')
+      sql.标签名 = fields.tags[0];
+    return Object.keys(sql).length === 0 ? {} : { 筛选: sql };
+  }
+
   /** 查 apps/知识库 的 sqlite 索引：字面加文件名标题融合；索引不在或读不了就交回 null。 */
-  async function indexedPassages(question, limit) {
+  async function indexedPassages(question, limit, filters) {
     try {
       // 插件不直接碰 fs：用 ctx.fs 的 size 试探索引库在不在。
       await openFs({ readonlyAllow: [knowledgeIndexFile] }).size(knowledgeIndexFile);
@@ -320,6 +335,7 @@ export default function apply(ctx, resources) {
         查询词: question,
         嵌入函数: undefined,
         上限: limit,
+        ...sqlFiltersOf(filters),
       });
       const { roots } = await knowledgeScope();
       const passages = [];
@@ -369,8 +385,8 @@ export default function apply(ctx, resources) {
   }
 
   /** 一次搜索先查 apps/知识库 的索引（三个范围都在里面），查不到再退回扫资料文件夹。 */
-  async function findPassages(directory, question, values, limit) {
-    const indexed = await indexedPassages(question, limit);
+  async function findPassages(directory, question, values, limit, filters) {
+    const indexed = await indexedPassages(question, limit, filters);
     if (indexed !== null && indexed.length > 0) {
       return { passages: indexed, semantic: { state: 'ready' } };
     }
@@ -507,8 +523,8 @@ export default function apply(ctx, resources) {
         return typeof value === 'string' && isAbsolute(value) ? value : null;
       },
       graph: mcpGraph,
-      search: async (directory, question, limit) =>
-        findPassages(directory, question, (await getSettings()).values, limit),
+      search: async (directory, question, limit, filters) =>
+        findPassages(directory, question, (await getSettings()).values, limit, filters),
       validate: async (directory, node) => {
         const { roots } = await knowledgeScope();
         const scoped = adaptFs(openFs({ readonlyAllow: roots }));

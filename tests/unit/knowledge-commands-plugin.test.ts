@@ -147,6 +147,24 @@ describe('资料库插件命令事件', () => {
     expect(h.calls[0]?.args).toEqual([KB, '按钮对齐', 5]);
   });
 
+  it('passages 数量越界时夹到 1 到 20', async () => {
+    for (const [limit, expected] of [
+      [0, 1],
+      [-3, 1],
+      [50, 20],
+    ]) {
+      const h = makeHarness();
+      const state = await handleKnowledgeCommand(
+        h.ctx,
+        h.service,
+        { op: 'passages', directory: KB, question: '按钮', limit },
+        depsFor(h),
+      );
+      expect(state['ok']).toBe(true);
+      expect(h.calls[0]?.args).toEqual([KB, '按钮', expected]);
+    }
+  });
+
   it('mcp 把子命令整条转给服务', async () => {
     const h = makeHarness();
     const command = { op: 'search', question: '按钮' };

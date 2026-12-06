@@ -119,7 +119,8 @@ export async function handleKnowledgeCommand(ctx, service, payload, dependencies
         throw new Error(MSG.passagesLimit);
       }
       await checkDirectory(directory);
-      result = await service.passages(directory, question, limit ?? 5);
+      const wanted = Number.isFinite(limit) ? Math.trunc(limit) : 5;
+      result = await service.passages(directory, question, Math.min(Math.max(wanted, 1), 20));
     } else {
       // mcp：整条子命令转给服务，由它按搜索、读原文分发。
       const command = isRecord(record['command']) ? record['command'] : {};
