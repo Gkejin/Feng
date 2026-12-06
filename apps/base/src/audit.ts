@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { Store } from '@feng/store';
 import { AppError, type AuditEntryEvent, type AuditKind } from '@feng/contracts';
 import { GENESIS_PREV_HASH, auditRowHash } from '../../../packages/store/audit-chain.cjs';
+import { log, type Log } from './log';
 
 export interface AuditEntry {
   readonly id: number;
@@ -29,8 +30,25 @@ interface AuditHashRow extends AuditRow {
   row_hash: string;
 }
 
+/** append 失败时的结果：写库/链断裂/库损坏都不抛异常，返回这个对象；id 恒为 -1 表示没落库。 */
+export interface AuditAppendFailure {
+  readonly ok: false;
+  readonly reason: string;
+  readonly eventType: string;
+  readonly kind: AuditKind;
+  readonly id: number;
+  readonly taskId: string;
+  readonly approvalId: string;
+  readonly actor: string;
+  readonly payload: Record<string, unknown>;
+  readonly createdAt: number;
+}
+
+/** append 的结果：成功是带 ok:true 的条目，失败是带原因的 AuditAppendFailure。 */
+export type AuditAppendResult = (AuditEntry & { readonly ok: true }) | AuditAppendFailure;
+
 export interface AuditWriter {
-  append(entry: AuditEntryEvent): AuditEntry;
+  append(entry: AuditEntryEvent): AuditAppendResult;
   listByTask(taskId: string): readonly AuditEntry[];
   listAll(): readonly AuditEntry[];
 }
@@ -81,7 +99,7 @@ function rowHashOf(row: AuditHashRow): string {
  * id 要参与哈希，而 id 是 INSERT 时才生成的，所以这里先按下一条该用的 id 显式占号再写。
  * 假设只有一个进程写审计（唯一写入口，见模块注释）；多进程同时写会撞 id 由主键拦下。
  */
-export function createAuditWriter(store: Store): AuditWriter {
+export function createAuditWriter(store: Store, logger: Log = log): AuditWriter {
   const db: DatabaseSync = store.db;
   const insert = db.prepare(
     'INSERT INTO audit (id, task_id, approval_id, kind, actor, payload, created_at, prev_hash, row_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -145,38 +163,60 @@ export function createAuditWriter(store: Store): AuditWriter {
     append(entry) {
       const createdAt = typeof entry.at === 'number' ? Math.trunc(entry.at) : Date.now();
       const payload = JSON.stringify(entry.payload ?? {});
-      const prevHash = chainTailHash();
-      const id = reserveId();
-      const rowHash = auditRowHash({
-        prevHash,
-        id,
-        createdAt,
-        taskId: entry.taskId,
-        approvalId: entry.approvalId,
-        kind: entry.kind,
-        actor: entry.actor,
-        payload,
-      });
-      insert.run(
-        id,
-        entry.taskId,
-        entry.approvalId,
-        entry.kind,
-        entry.actor,
-        payload,
-        createdAt,
-        prevHash,
-        rowHash,
-      );
-      const row = db
-        .prepare(
-          'SELECT id, task_id, approval_id, kind, actor, payload, created_at FROM audit WHERE id = ?',
-        )
-        .get(id) as AuditRow | undefined;
-      if (row === undefined) {
-        throw new Error('审计写入后读不到记录');
+      try {
+        const prevHash = chainTailHash();
+        const id = reserveId();
+        const rowHash = auditRowHash({
+          prevHash,
+          id,
+          createdAt,
+          taskId: entry.taskId,
+          approvalId: entry.approvalId,
+          kind: entry.kind,
+          actor: entry.actor,
+          payload,
+        });
+        insert.run(
+          id,
+          entry.taskId,
+          entry.approvalId,
+          entry.kind,
+          entry.actor,
+          payload,
+          createdAt,
+          prevHash,
+          rowHash,
+        );
+        const row = db
+          .prepare(
+            'SELECT id, task_id, approval_id, kind, actor, payload, created_at FROM audit WHERE id = ?',
+          )
+          .get(id) as AuditRow | undefined;
+        if (row === undefined) {
+          throw new Error('审计写入后读不到记录');
+        }
+        return { ...toEntry(row), ok: true as const };
+      } catch (error: unknown) {
+        // 写失败不往事件总线的回调栈里抛：单独记下这条事件、返回失败结果，后续 append 照常各写各的。
+        const reason = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+        const code = error instanceof AppError ? error.code : 'audit-write-failed';
+        logger.error(
+          'base:audit',
+          `审计写入失败（${code}）[${entry.type}/${entry.kind}] ${entry.taskId}/${entry.approvalId}：${reason}`,
+        );
+        return {
+          ok: false as const,
+          reason,
+          eventType: entry.type,
+          kind: entry.kind,
+          id: -1,
+          taskId: entry.taskId,
+          approvalId: entry.approvalId,
+          actor: entry.actor,
+          payload: entry.payload ?? {},
+          createdAt,
+        };
       }
-      return toEntry(row);
     },
     listByTask(taskId) {
       return (byTask.all(taskId) as unknown as AuditRow[]).map(toEntry);
