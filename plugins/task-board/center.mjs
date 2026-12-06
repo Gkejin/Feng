@@ -302,6 +302,14 @@ function normalizeTask(task) {
   ]) {
     if (typeof loaded[field] !== 'string') loaded[field] = '';
   }
+  // 标失联时留下的原领取记录：老存档没有就当没留，验收时只按提交号认。
+  loaded.lastClaim = isRecord(loaded.lastClaim)
+    ? {
+        memberId: str(loaded.lastClaim.memberId),
+        sessionId: str(loaded.lastClaim.sessionId),
+        bySelf: loaded.lastClaim.bySelf === true,
+      }
+    : null;
   loaded.writeScope = strings(loaded.writeScope);
   loaded.steps = strings(loaded.steps);
   loaded.dependsOn = strings(loaded.dependsOn);
@@ -702,6 +710,7 @@ function publishAs(center, actor, input, now, allowed, proposal) {
     merge: null,
     lastMemberId: '',
     lastSessionId: '',
+    lastClaim: null,
     submission: null,
     review: null,
     reviewNudgedAt: null,
@@ -1329,6 +1338,16 @@ function closeSegment(task, now) {
   }
 }
 
+/** 标失联时留下原领取人和是否自做：claim 清掉后验收还认得出是谁做的。 */
+function lostClaimOf(claim) {
+  if (claim == null) return null;
+  return {
+    memberId: str(claim.memberId),
+    sessionId: str(claim.sessionId),
+    bySelf: claim.bySelf === true,
+  };
+}
+
 /**
  * 派活把进行中的放回队里，不算谁失败：会话不在了（应用重启过、会话被关）、接着做没接上。
  * 退回次数照留，下一个领到的人从任务卡里看得到上次没过的原因。
@@ -1377,7 +1396,8 @@ export function renew(center, actor, input, now) {
   if (denied !== '') return fail(denied);
   const found = claimedBy(center, actor, input);
   if (found.error) return fail(found.error);
-  found.task.claim.leaseUntil = now + LEASE_MS;
+  // 派活替主会话续租时按自做件的 4 小时算：按成员租期续会把它缩到 30 分钟，半小时后就被标失联。
+  found.task.claim.leaseUntil = now + (found.task.claim.bySelf === true ? SELF_LEASE_MS : LEASE_MS);
   // 报进展是真动静：看门狗的 5 分钟从这里重新算。
   markRealActivity(found.task.claim, now);
   const note = str(found.record.note);
@@ -1909,16 +1929,27 @@ export function accept(center, actor, input, now) {
   const selfHeld =
     task.status === STATUS.open || (task.status === STATUS.claimed && task.claim?.bySelf === true);
   const selfNote = str(record.note);
+  // 失联件（自做件、或成员做完没正常交回的）不用先 task_start 抢回来：
+  // note 里带 7 位以上提交号就直接验收，事件里写明是失联后按提交号收的。
+  const lostCommit = task.status === STATUS.lost && commitsIn(selfNote).length > 0;
   const doneBySelf =
-    selfHeld && (task.container || record.fromDispatch === true || hasCommitOrPath(selfNote));
-  if (task.status !== STATUS.submitted && !doneBySelf)
+    (selfHeld && (task.container || record.fromDispatch === true || hasCommitOrPath(selfNote))) ||
+    (lostCommit && task.lastClaim?.bySelf === true);
+  const acceptText = lostCommit
+    ? `验收通过：失联后按提交号验收：${selfNote}`
+    : selfNote === ''
+      ? '验收通过'
+      : `验收通过：${selfNote}`;
+  if (task.status !== STATUS.submitted && !doneBySelf && !lostCommit)
     return fail(
       selfHeld
         ? '自做打勾要在 note 写提交号或文件位置，例：提交 6b6c197 / plugins/x.mjs'
-        : `这件是「${STATUS_LABELS[task.status]}」，还没交，不能验收`,
+        : task.status === STATUS.lost
+          ? '这件是「失联」，还没交，不能验收：note 要带 7 位以上十六进制提交号'
+          : `这件是「${STATUS_LABELS[task.status]}」，还没交，不能验收`,
     );
   // 主会话自己打勾也得等依赖满足，不能绕过依赖。
-  if (selfHeld) {
+  if (selfHeld || lostCommit) {
     const unmet = unmetDependencies(center, task);
     if (unmet.length > 0) return fail(`等前面的 ${unmet.join('、')} 做完并把改动并回去才能验收`);
   }
@@ -1949,6 +1980,7 @@ export function accept(center, actor, input, now) {
   };
   markRealActivity(task.claim, now);
   task.claim = null;
+  task.lastClaim = null;
   // 在工作副本里改了代码的，通过后由派活并回原来的分支；并完之前排在后面的不开工。
   task.merge =
     !task.readOnly && str(task.workspace?.path) !== ''
@@ -1958,16 +1990,7 @@ export function accept(center, actor, input, now) {
   const parents = settleParents(center, task, actor, now);
   return done(
     task,
-    [
-      event(
-        task.id,
-        actor,
-        'accepted',
-        str(record.note) === '' ? '验收通过' : `验收通过：${str(record.note)}`,
-        now,
-      ),
-      ...parents.events,
-    ],
+    [event(task.id, actor, 'accepted', acceptText, now), ...parents.events],
     [task, ...parents.changed],
   );
 }
@@ -2248,6 +2271,7 @@ export function processExited(center, actor, input, now) {
   task.status = STATUS.lost;
   task.lastMemberId = task.claim?.memberId ?? '';
   task.lastSessionId = task.claim?.sessionId ?? '';
+  task.lastClaim = lostClaimOf(task.claim);
   task.claim = null;
   task.updatedAt = now;
   const reason = str(record.reason) || '会话进程退出';
@@ -2323,6 +2347,7 @@ export function sweep(center, now) {
     task.status = STATUS.lost;
     task.lastMemberId = claim.memberId ?? '';
     task.lastSessionId = claim.sessionId ?? '';
+    task.lastClaim = lostClaimOf(claim);
     task.claim = null;
     task.updatedAt = now;
     markChanged(task);
@@ -2433,6 +2458,7 @@ export function sweep(center, now) {
     if (claim == null) {
       closeSegment(task, now);
       task.status = STATUS.lost;
+      task.lastClaim = null;
       task.claim = null;
       task.updatedAt = now;
       markChanged(task);

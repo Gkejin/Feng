@@ -85,6 +85,8 @@ export interface CenterTask {
   /** 这件已经领到第几代；旧存档没有这个字段按 0 读。 */
   claimEpoch?: number;
   claim: TaskClaim | null;
+  /** 标失联时留下的原领取信息：claim 清掉后验收还能认出是谁做的、是不是自做件。 */
+  lastClaim?: Pick<TaskClaim, 'memberId' | 'sessionId' | 'bySelf'> | null;
   progress?: { text: string; at: number; by: string } | null;
   workspace?: { path: string; baseCommit: string; targetBranch?: string } | null;
   merge?: {
