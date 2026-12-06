@@ -20,7 +20,8 @@ interface Notice {
 
 interface Harness {
   renews(): number;
-  tick(): void;
+  intervals(): number;
+  scan(): void;
   dispatch(payload: Record<string, unknown>): Promise<void>;
   emit(event: string, payload: Record<string, unknown>): Promise<void>;
   notices(): Notice[];
@@ -29,7 +30,8 @@ interface Harness {
 async function makeHarness(): Promise<Harness> {
   const listeners = new Map<string, Listener[]>();
   const noticeLog: Notice[] = [];
-  let tick: (() => void) | null = null;
+  let scan: (() => void) | null = null;
+  let intervals = 0;
   const center = createCenterService({ now: () => 1_000 });
   const renew = vi.spyOn(center, 'renew');
   const ctx: Record<string, unknown> = {
@@ -64,9 +66,15 @@ async function makeHarness(): Promise<Harness> {
   const resources = {
     dataDir: '/data/dispatch',
     pluginDir: '/plugins/dispatch',
+    // 探活窗口放到一小时：这组用例只看续租，不让问活那条定时器抢走这一拍。
+    sessionProbeTimeoutMs: 60 * 60_000,
     timer: {
-      setInterval(callback: () => void) {
-        tick = callback;
+      setInterval() {
+        intervals += 1;
+        return { dispose: () => undefined };
+      },
+      setTimeout(callback: () => void) {
+        scan = callback;
         return { dispose: () => undefined };
       },
     },
@@ -74,8 +82,9 @@ async function makeHarness(): Promise<Harness> {
   await applyDispatch(ctx, resources);
   return {
     renews: () => renew.mock.calls.length,
-    tick() {
-      tick?.();
+    intervals: () => intervals,
+    scan() {
+      scan?.();
     },
     async dispatch(payload) {
       for (const handler of [...(listeners.get(COMMAND_EVENT) ?? [])]) {
@@ -93,18 +102,31 @@ async function makeHarness(): Promise<Harness> {
   };
 }
 
-/** 把时钟往后拨 offsetMs 再跑一拍，跑完拨回来。 */
-function tickAt(harness: Harness, offsetMs: number): void {
+/** 把时钟往后拨 offsetMs 再跑一拍扫描，跑完拨回来。 */
+function scanAt(harness: Harness, offsetMs: number): void {
   const base = Date.now();
   const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(base + offsetMs);
   try {
-    harness.tick();
+    harness.scan();
   } finally {
     nowSpy.mockRestore();
   }
 }
 
-describe('会话没回帧，不再续租的提示说大白话', () => {
+describe('派活不挂周期定时器，静默会话探测按需挂', () => {
+  it('装载完一个周期定时器都不挂：空闲时零 setInterval', async () => {
+    const harness = await makeHarness();
+    expect(harness.intervals()).toBe(0);
+    await harness.dispatch({
+      taskId: 'no-interval',
+      sessionId: 'm9-no-interval',
+      memberId: 'marvis',
+      title: '把说明书改好',
+      text: '把说明书改好',
+    });
+    expect(harness.intervals()).toBe(0);
+  });
+
   it('派出满 10 分钟一帧都没回：提示说清按失联收回重排，不带「回帧」「续租」', async () => {
     const harness = await makeHarness();
     await harness.dispatch({
@@ -117,7 +139,7 @@ describe('会话没回帧，不再续租的提示说大白话', () => {
     // 暂停派活：这一拍只管续租，不让任务中心自己把件重新派出去。
     await harness.emit(ACP_PAUSE_EVENT, { paused: true });
 
-    tickAt(harness, 11 * 60_000);
+    scanAt(harness, 11 * 60_000);
 
     expect(harness.renews()).toBe(0);
     const notice = harness.notices().find((item) => item.kind === 'center_renew_skipped');
@@ -137,16 +159,19 @@ describe('会话没回帧，不再续租的提示说大白话', () => {
       title: '任务 framed',
       text: '把 framed 改好',
     });
+    // 回帧本身就是派活这一拍：ACP 状态一到就顺手对一次镜像，不等定时器。
     await harness.emit(ACP_STATE_EVENT, {
       sessionId: 'm9-framed',
       memberId: 'marvis',
       status: 'running',
     });
+    // 回帧当场就续了一次：续租由事件推着走，不等定时器。
+    expect(harness.renews()).toBe(1);
     await harness.emit(ACP_PAUSE_EVENT, { paused: true });
 
-    tickAt(harness, 11 * 60_000);
+    scanAt(harness, 11 * 60_000);
 
-    expect(harness.renews()).toBe(1);
+    expect(harness.renews()).toBe(2);
     expect(harness.notices().filter((item) => item.kind === 'center_renew_skipped')).toHaveLength(
       0,
     );

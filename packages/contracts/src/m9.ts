@@ -195,6 +195,11 @@ export const DISPATCH_NOTICE_KINDS = [
   'dispatch_exit_redispatch',
   'dispatch_exit_stuck',
   'center_renew_skipped',
+  'center_lost',
+  'center_stuck',
+  'center_no_progress',
+  'center_hung',
+  'slot_filled',
 ] as const;
 
 export type DispatchNoticeKind = (typeof DISPATCH_NOTICE_KINDS)[number];

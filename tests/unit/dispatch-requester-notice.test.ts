@@ -8,6 +8,8 @@ const { default: applyDispatch } = (await import(dispatchUrl)) as {
 
 const COMMAND_EVENT = 'dispatch/command';
 const ATTENTION_EVENT = 'member/attention';
+const BOARD_STATE_EVENT = 'task-board/state';
+const NOTICE_EVENT = 'dispatch/notice';
 const GROUPS_COMMAND_EVENT = 'groups/command';
 type Listener = (payload: Record<string, unknown>) => void | Promise<void>;
 type Rpc = Record<string, unknown>;
@@ -35,6 +37,19 @@ async function makeHarness() {
       return () => undefined;
     },
     'settings:service': { all: () => ({ values: {} }) },
+    // 挑人用：任务中心自己发的活也照这条规则派给 marvis。
+    'dispatch-rules:service': {
+      get: () => ({ members: [] }),
+      plan: () => ({
+        memberId: 'marvis',
+        model: '',
+        effort: '',
+        allowSameVendorSubSessions: false,
+        queued: false,
+        ruleId: 'test-rule',
+        reasons: [],
+      }),
+    },
     'task-board:center': center,
   };
   const resources = {
@@ -44,6 +59,7 @@ async function makeHarness() {
   };
   await applyDispatch(ctx, resources);
   return {
+    center,
     emitted,
     messages() {
       return emitted.filter(
@@ -60,7 +76,30 @@ async function makeHarness() {
       for (const handler of [...(listeners.get(event) ?? [])]) await handler(payload);
       await new Promise((resolve) => setTimeout(resolve, 0));
     },
+    notices() {
+      return emitted.filter((item) => item.event === NOTICE_EVENT);
+    },
   };
+}
+
+/** 任务中心报一条事件：失联、卡住、没进展、卡死都走这条帧。 */
+async function emitBoardEvent(
+  h: { center: ReturnType<typeof createCenterService>; emit: (e: string, p: Rpc) => Promise<void> },
+  kind: string,
+  taskId: string,
+  text: string,
+): Promise<void> {
+  const view = h.center.view();
+  await h.emit(BOARD_STATE_EVENT, {
+    pluginId: 'task-board',
+    state: {
+      center: {
+        ...view,
+        events: [...view.events, { taskId, actor: '系统', kind, text, at: 2_000 }],
+      },
+      tasks: [],
+    },
+  });
 }
 
 const task = {
@@ -85,6 +124,81 @@ function completed(sessionId: string) {
     taskComplete: true,
   };
 }
+
+describe('任务中心报失联、卡住、没进展、卡死时往派活方对话发通知', () => {
+  it('任务中心报失联：往派活方那个对话推一条', async () => {
+    const h = await makeHarness();
+    await h.dispatch(task);
+    h.emitted.length = 0;
+
+    await emitBoardEvent(h, 'lost', task.taskId, 'Marvis 5 分钟没动静，标失联、放开文件');
+
+    const messages = h.messages();
+    expect(messages).toHaveLength(1);
+    expect(messages[0]!.payload).toMatchObject({
+      op: 'message',
+      sessionId: 'conv-dispatcher-9',
+      memberId: 'app',
+      text: '「把文件导出来」失联了：Marvis 5 分钟没动静，标失联、放开文件',
+    });
+  });
+
+  it('镜像已经收了：照派活记录里的 requesterConversationId 推', async () => {
+    const h = await makeHarness();
+    await h.dispatch(task);
+    await h.emit(ATTENTION_EVENT, {
+      ...completed(task.sessionId),
+      reason: 'aborted',
+      title: '会话断了',
+      body: '进程没了',
+    });
+    h.emitted.length = 0;
+
+    await emitBoardEvent(h, 'no_progress', task.taskId, '20 分钟没有进展：正在跑单测');
+
+    const messages = h.messages();
+    expect(messages).toHaveLength(1);
+    expect(messages[0]!.payload).toMatchObject({
+      sessionId: 'conv-dispatcher-9',
+      text: '「把文件导出来」没进展：20 分钟没有进展：正在跑单测',
+    });
+  });
+
+  it('派活方两处都查不到：发一条通知，不静默', async () => {
+    const h = await makeHarness();
+    // 主脑派活时没带派活方会话：两处都查不到。
+    const noRequester: Rpc = {
+      taskId: 't-no-requester',
+      sessionId: 'm-no-requester',
+      memberId: task.memberId,
+      title: task.title,
+      text: task.text,
+    };
+    await h.dispatch(noRequester);
+    await h.emit(ATTENTION_EVENT, {
+      ...completed('m-no-requester'),
+      reason: 'aborted',
+      title: '会话断了',
+      body: '进程没了',
+    });
+    h.emitted.length = 0;
+
+    await emitBoardEvent(h, 'lost', 't-no-requester', '5 分钟没动静，标失联');
+
+    const notice = h.notices().find((item) => item.payload['kind'] === 'center_lost');
+    expect(notice?.payload['message']).toBe('「把文件导出来」失联了：5 分钟没动静，标失联');
+  });
+
+  it('同一条事件反复回帧只推一次', async () => {
+    const h = await makeHarness();
+    await h.dispatch({ ...task, taskId: 't-hung-once', sessionId: 'm-hung-once' });
+    h.emitted.length = 0;
+    await emitBoardEvent(h, 'hung', 't-hung-once', '90 秒没报平安，疑似卡死');
+    await emitBoardEvent(h, 'hung', 't-hung-once', '90 秒没报平安，疑似卡死');
+
+    expect(h.messages()).toHaveLength(1);
+  });
+});
 
 describe('成员交回后往派活方对话发通知', () => {
   it('带 requesterConversationId 派活，收到完成事件后往那个对话发一条消息，文字对', async () => {

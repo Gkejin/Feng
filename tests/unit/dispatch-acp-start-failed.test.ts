@@ -41,7 +41,8 @@ interface CenterTask {
 interface Harness {
   readonly center: ReturnType<typeof createCenterService>;
   renews(): number;
-  tick(): void;
+  intervals(): number;
+  scan(): void;
   dispatch(payload: Record<string, unknown>): Promise<void>;
   emit(event: string, payload: Record<string, unknown>): Promise<void>;
   running(sessionId: string): RunningSession | undefined;
@@ -52,9 +53,10 @@ interface Harness {
 async function makeHarness(): Promise<Harness> {
   const listeners = new Map<string, Listener[]>();
   const states: DispatchState[] = [];
-  let tick: (() => void) | null = null;
+  let scan: (() => void) | null = null;
+  let intervals = 0;
   const center = createCenterService({ now: () => 1_000 });
-  // 派活每 30 秒一拍会调 syncCenterMirrors：把那一拍留下来，用例自己叫。
+  // 续租由 ACP 回帧和静默会话扫描推着走：把扫描那一下留下来，用例自己叫。
   const renew = vi.spyOn(center, 'renew');
   const latest = (): DispatchState =>
     states[states.length - 1] ?? { runningSessions: [], dispatchFailures: [] };
@@ -91,9 +93,15 @@ async function makeHarness(): Promise<Harness> {
   const resources = {
     dataDir: '/data/dispatch',
     pluginDir: '/plugins/dispatch',
+    // 探活窗口放到一小时：这组用例只看续租，不让问活那条定时器抢走这一拍。
+    sessionProbeTimeoutMs: 60 * 60_000,
     timer: {
-      setInterval(callback: () => void) {
-        tick = callback;
+      setInterval() {
+        intervals += 1;
+        return { dispose: () => undefined };
+      },
+      setTimeout(callback: () => void) {
+        scan = callback;
         return { dispose: () => undefined };
       },
     },
@@ -102,8 +110,9 @@ async function makeHarness(): Promise<Harness> {
   return {
     center,
     renews: () => renew.mock.calls.length,
-    tick() {
-      tick?.();
+    intervals: () => intervals,
+    scan() {
+      scan?.();
     },
     async dispatch(payload) {
       for (const handler of [...(listeners.get(COMMAND_EVENT) ?? [])]) {
@@ -164,12 +173,12 @@ async function dispatchWithoutFrame(harness: Harness, taskId: string): Promise<s
   return sessionId;
 }
 
-/** 把时钟往后拨 offsetMs 再跑一拍，跑完拨回来。 */
-function tickAt(harness: Harness, offsetMs: number): void {
+/** 把时钟往后拨 offsetMs 再跑一次静默会话扫描，跑完拨回来。 */
+function scanAt(harness: Harness, offsetMs: number): void {
   const base = Date.now();
   const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(base + offsetMs);
   try {
-    harness.tick();
+    harness.scan();
   } finally {
     nowSpy.mockRestore();
   }
@@ -227,27 +236,22 @@ describe('成员会话起不来（ACP 命令失败）', () => {
     expect(harness.task('keep-going')?.status).toBe('claimed');
   });
 
-  it('收到后再过一拍，syncCenterMirrors 不再给中心那件续租', async () => {
+  it('收到后再扫一次，syncCenterMirrors 不再给中心那件续租', async () => {
     const harness = await makeHarness();
     const sessionId = await dispatchOne(harness, 'no-renew');
     // 暂停派活：这一拍只管续租，不让任务中心自己把放回队里那件重新派出去。
     await harness.emit(ACP_PAUSE_EVENT, { paused: true });
 
-    // 起不来之前这一拍本来会续一次。
-    harness.tick();
+    // 回帧当场就续了一次（续租由事件推着走）；把时间推过续租间隔，扫描再续一次。
     expect(harness.renews()).toBe(1);
+    scanAt(harness, 5 * 60_000);
+    expect(harness.renews()).toBe(2);
 
     await harness.emit(ATTENTION_EVENT, startFailed(sessionId));
-    // 把时间推过续租间隔（60 秒）：还续的话这一拍一定续。
-    const realNow = Date.now();
-    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(realNow + 5 * 60_000);
-    try {
-      harness.tick();
-    } finally {
-      nowSpy.mockRestore();
-    }
+    // 起不来之后再推 5 分钟：还续的话这一扫一定续。
+    scanAt(harness, 10 * 60_000);
 
-    expect(harness.renews()).toBe(1);
+    expect(harness.renews()).toBe(2);
     expect(harness.task('no-renew')?.status).toBe('open');
   });
 });
@@ -259,7 +263,7 @@ describe('会话没回帧就不续租', () => {
     // 暂停派活：这一拍只管续租，不让任务中心自己把件重新派出去。
     await harness.emit(ACP_PAUSE_EVENT, { paused: true });
 
-    tickAt(harness, 5 * 60_000);
+    scanAt(harness, 5 * 60_000);
 
     expect(harness.renews()).toBe(1);
     expect(harness.task('no-frame-early')?.status).toBe('claimed');
@@ -270,20 +274,20 @@ describe('会话没回帧就不续租', () => {
     await dispatchWithoutFrame(harness, 'no-frame-late');
     await harness.emit(ACP_PAUSE_EVENT, { paused: true });
 
-    tickAt(harness, 11 * 60_000);
+    scanAt(harness, 11 * 60_000);
 
     expect(harness.renews()).toBe(0);
   });
 
   it('收到过回帧的，过了 10 分钟照常续租', async () => {
     const harness = await makeHarness();
-    // dispatchOne 会补一条 acp/state 回帧。
+    // dispatchOne 会补一条 acp/state 回帧：回帧当场续一次，过了 10 分钟那一扫再续一次。
     await dispatchOne(harness, 'framed-late');
     await harness.emit(ACP_PAUSE_EVENT, { paused: true });
 
-    tickAt(harness, 11 * 60_000);
+    scanAt(harness, 11 * 60_000);
 
-    expect(harness.renews()).toBe(1);
+    expect(harness.renews()).toBe(2);
   });
 });
 // ---- 起会话 120 秒超时：不干等租约、迟到结果不改任务 ----

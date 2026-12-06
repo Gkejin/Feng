@@ -23,6 +23,8 @@
 | 项目规则提醒 | 不会自己读 AGENTS.md 的成员（Marvis），派活卡开头提醒先读仓库根那份；风、Claude Code、Codex、Antigravity 自己会读，不重复加（`server/index.mjs`） |
 | 出新版 | 改 Feng 源码的活并回去后，排队出一次新版，跑腿程序用风自己带的 Node 起，记录里卡在哪一步用日常话说（`self-release.mjs`、`self-release/runner.mjs`） |
 | 口吻检查 | 任务卡口吻检查脚本，有问题逐行列出（`tone-check.mjs`） |
+| 事件驱动派活 | 不挂 30 秒主轮询：任务中心状态帧、会话起停、命令回执、交回收尾各推一拍（`tickCenter`），镜像续租在 ACP 回帧上按节流走，被挡下的待派件在队列变化和空位事件上重试；静默会话探测只还有会话在跑时按需挂一个单次定时器，会话全结束就清掉，空闲时零 `setInterval`（`server/index.mjs`） |
+| 当场推派活方 | 成员交回、任务中心报失联／卡住／没进展／疑似卡死、空位补位补上了活，都当场推给派活方那个对话（镜像收了就照派活记录里的 `requesterConversationId`），查不到派活方的发一条通知，不再等下一拍轮询（`server/index.mjs`） |
 | 暂停与只读开关 | 两个全局开关和暂停事件；暂停时停下在干活的成员、排队的件不动（`state.mjs`） |
 
 ## 结构

@@ -1127,6 +1127,17 @@ export default async function apply(ctx, resources) {
     }
   }
 
+  /** ACP 回帧来了顺手对一次镜像：续租按节流走，别每一帧都去问任务中心。 */
+  const MIRROR_SYNC_EVERY_MS = 5_000;
+  let lastMirrorSyncAt = 0;
+  function syncCenterMirrorsOnFrame() {
+    const now = Date.now();
+    const pending = [...centerMirror.values()].some((mirror) => mirror.doing !== true);
+    if (!pending && now - lastMirrorSyncAt < MIRROR_SYNC_EVERY_MS) return;
+    lastMirrorSyncAt = now;
+    syncCenterMirrors();
+  }
+
   /** 成员交回结果时，往派活方的对话发一句；memberId 用 app，以风的名义说，不冒充成员。 */
   function notifyRequester(mirror, text) {
     const conversationId = mirror['requesterConversationId'];
@@ -1138,6 +1149,104 @@ export default async function apply(ctx, resources) {
       text,
       at: Date.now(),
     });
+  }
+
+  /**
+   * 这件活的派活方会话：镜像还在就看镜像，镜像已经收了照派活记录里的 requesterConversationId 找；
+   * 两处都没有（任务中心自己发的活、主脑没经 dispatch_task）回空串。
+   */
+  function requesterConversationOf(taskId, sessionId = '') {
+    if (sessionId !== '') {
+      const mirror = centerMirror.get(sessionId);
+      if (mirror !== undefined) return str(mirror['requesterConversationId']);
+    }
+    for (const mirror of centerMirror.values()) {
+      if (mirror.taskId === taskId) return str(mirror['requesterConversationId']);
+    }
+    const record = state.dispatchRecords.find((item) => str(item?.['taskId']) === taskId);
+    return str(record?.['requesterConversationId']);
+  }
+
+  /** 任务中心这几种事要立刻跟派活方说：失联、卡住、没进展、疑似卡死。 */
+  const BOARD_EVENT_LABELS = {
+    lost: '失联了',
+    stuck: '卡住了',
+    no_progress: '没进展',
+    hung: '疑似卡死',
+  };
+  /** 同一件事只推一次：任务中心状态帧会反复带着同一条事件。 */
+  const notifiedBoardEvents = new Set();
+  const NOTIFIED_BOARD_EVENT_LIMIT = 200;
+
+  /**
+   * 任务中心报失联、卡住、没进展、疑似卡死：事件一到就推给派活方那个对话，
+   * 镜像没了照派活记录里的 requesterConversationId 推，不再等下一拍轮询；
+   * 查不到派活方的发一条通知，界面和主会话都看得见。
+   */
+  function notifyBoardEvents(centerView) {
+    const events = Array.isArray(centerView?.events) ? centerView.events : [];
+    const tasks = Array.isArray(centerView?.tasks) ? centerView.tasks : [];
+    for (const item of events) {
+      if (!isRecord(item)) continue;
+      const kind = str(item['kind']);
+      const label = BOARD_EVENT_LABELS[kind];
+      if (label === undefined) continue;
+      const taskId = str(item['taskId']);
+      if (taskId === '') continue;
+      const key = `${taskId}|${kind}|${Number(item['at'])}`;
+      if (notifiedBoardEvents.has(key)) continue;
+      notifiedBoardEvents.add(key);
+      if (notifiedBoardEvents.size > NOTIFIED_BOARD_EVENT_LIMIT) {
+        const oldest = notifiedBoardEvents.values().next().value;
+        if (typeof oldest === 'string') notifiedBoardEvents.delete(oldest);
+      }
+      const row = tasks.find((task) => isRecord(task) && str(task['id']) === taskId);
+      const title = str(row?.['title'], taskId);
+      const detail = str(item['text']);
+      const text = detail === '' ? `「${title}」${label}` : `「${title}」${label}：${detail}`;
+      const conversationId = requesterConversationOf(taskId);
+      if (conversationId !== '') {
+        notifyRequester({ requesterConversationId: conversationId }, text);
+        continue;
+      }
+      emitNotice(`center_${kind}`, text);
+    }
+  }
+
+  /** 这一轮领下了哪些活（编号 → 谁在做、叫什么）：用来认出空位补位补上了哪一件。 */
+  function claimedSnapshot() {
+    const center = centerOf();
+    const snapshot = new Map();
+    if (center === null || typeof center['view'] !== 'function') return snapshot;
+    let tasks;
+    try {
+      const view = center['view']();
+      tasks = Array.isArray(view?.tasks) ? view.tasks : [];
+    } catch {
+      return snapshot;
+    }
+    for (const task of tasks) {
+      if (!isRecord(task) || str(task['status']) !== 'claimed') continue;
+      snapshot.set(str(task['id']), {
+        title: str(task['title'], str(task['id'])),
+        memberId: str(isRecord(task['claim']) ? task['claim']['memberId'] : ''),
+      });
+    }
+    return snapshot;
+  }
+
+  /** 空位补上了活：立刻跟派活方说一句；查不到派活方的发一条通知。 */
+  function notifySlotFilled(before) {
+    for (const [taskId, row] of claimedSnapshot()) {
+      if (before.has(taskId)) continue;
+      const text = `空位补位：${memberLabel(row.memberId)}接下了「${row.title}」`;
+      const conversationId = requesterConversationOf(taskId);
+      if (conversationId !== '') {
+        notifyRequester({ requesterConversationId: conversationId }, text);
+        continue;
+      }
+      emitNotice('slot_filled', text);
+    }
   }
 
   /** 交回正文：成员这一轮报上来的话；没正文就明说，不拿空串糊过去。 */
@@ -1192,6 +1301,7 @@ export default async function apply(ctx, resources) {
             );
           }
         }
+        runCenter(tickCenter);
         return;
       }
       const accepted = center['accept']?.(SCHEDULER_ACTOR, {
@@ -1214,6 +1324,8 @@ export default async function apply(ctx, resources) {
           );
         }
       }
+      // 验收完名额让出来了：立刻按空位再派一轮。
+      runCenter(tickCenter);
       return;
     }
     const detail = [str(record['title']), str(record['body'])]
@@ -1241,6 +1353,8 @@ export default async function apply(ctx, resources) {
         );
       }
     }
+    // 这件离手了：名额让出来，立刻按空位再派一轮。
+    runCenter(tickCenter);
   }
 
   /**
@@ -1589,16 +1703,18 @@ export default async function apply(ctx, resources) {
    * 跑一轮任务中心派活，再看停摆进没进出没出：state 的停摆只由派活那边在每轮末尾定，
    * 这一轮没派出件、也没新记的没派原因时没人发状态，所以进出停摆时这里补发一次，停摆没变就不发。
    */
+  function reportStall() {
+    const key = stallKeyOf(centerDispatcher?.stall?.());
+    if (key === lastStallKey) return;
+    lastStallKey = key;
+    emitState();
+  }
+
   function tickCenter() {
     if (centerDispatcher === null) return Promise.resolve();
     return Promise.resolve()
       .then(() => centerDispatcher.tick())
-      .finally(() => {
-        const key = stallKeyOf(centerDispatcher?.stall?.());
-        if (key === lastStallKey) return;
-        lastStallKey = key;
-        emitState();
-      });
+      .finally(reportStall);
   }
 
   function emitNotice(kind, message, details = []) {
@@ -2115,6 +2231,10 @@ export default async function apply(ctx, resources) {
       if (deferred.config.memberId !== memberId) {
         continue;
       }
+      // 不在岗的成员照旧排着：tryDispatch 遇 duty 为 false 会把这件从待派队列删掉，等它回岗再说。
+      if (dutyOf(deferred.config)[memberId] === false) {
+        continue;
+      }
       if (!(await tryDispatch(deferred.config, deferred.prompt))) {
         // 这一件被挡住只是它自己的事，后面那几件照排。
         continue;
@@ -2338,6 +2458,8 @@ export default async function apply(ctx, resources) {
       text: cardText,
       ...(firstText === null ? {} : { firstText }),
     });
+    // 起了会话就挂上静默探测的按需定时器：没有会话时它是空的，不占周期。
+    armSessionScan();
   }
 
   /** 这次运行里已经带过规则和记忆的成员会话（应用重启后，头一件活会再带一次）。 */
@@ -3301,20 +3423,46 @@ export default async function apply(ctx, resources) {
         );
       });
   };
-  // 另外两件照旧每 30 秒：按成员清欠着的派活、任务中心领活。定时派活不搭这班车，见 armScheduleTick。
-  const timer = resources.timer?.setInterval(() => {
-    if (stoppingForShutdown) return;
-    void refreshGeminiEntry();
-    for (const memberId of new Set(
-      [...state.deferredDispatches.values()].map((item) => item.config.memberId),
-    )) {
-      void drainDeferred(memberId);
+  /**
+   * 静默会话探测的按需定时器：没有周期轮询——只有还有会话在跑（或还有派活镜像）时才挂一个单次定时器，
+   * 到点探一次没人判过的会话、对一次账、续一次镜像租，再挂下一次；会话全结束就清掉，空闲时零 setInterval。
+   * 派活本身不等这个定时器：任务中心状态、会话起停、命令回执、交回收尾各推各的（见下面的接线）。
+   */
+  const SESSION_SCAN_EVERY_MS = 30_000;
+  const sessionScan = { handle: null };
+  function hasLiveSessions() {
+    if (centerMirror.size > 0) return true;
+    if (state.runningSessions.some((item) => item.status !== 'closed')) return true;
+    return sessionRegistry.some((entry) => entryAliveNow(entry));
+  }
+  function clearSessionScan() {
+    if (sessionScan.handle === null) return;
+    sessionScan.handle?.dispose?.();
+    sessionScan.handle = null;
+  }
+  function armSessionScan() {
+    if (stoppingForShutdown || !hasLiveSessions()) {
+      clearSessionScan();
+      return;
     }
-    syncCenterMirrors();
-    probeSilentSessions();
-    reconcileSessions();
-    runCenter(tickCenter);
-  }, 30_000);
+    if (sessionScan.handle !== null) return;
+    const run = () => {
+      sessionScan.handle = null;
+      if (stoppingForShutdown) return;
+      probeSilentSessions();
+      reconcileSessions();
+      syncCenterMirrors();
+      armSessionScan();
+    };
+    const timer = resources?.timer;
+    if (typeof timer?.setTimeout === 'function') {
+      sessionScan.handle = timer.setTimeout(run, SESSION_SCAN_EVERY_MS) ?? null;
+      return;
+    }
+    const id = globalThis.setTimeout(run, SESSION_SCAN_EVERY_MS);
+    id?.unref?.();
+    sessionScan.handle = { dispose: () => globalThis.clearTimeout(id) };
+  }
   ctx.effect(() => {
     // 起来先查一次连接器入口：连接器插件排在前面起来时，第一次派活就带得上 Gemini。
     void refreshGeminiEntry();
@@ -3468,12 +3616,20 @@ export default async function apply(ctx, resources) {
           true,
         );
       }
+      // ACP 回帧就是派活这一拍：按节流续一次镜像租，不再等 30 秒那班车。
+      syncCenterMirrorsOnFrame();
       if (session.status === 'running') {
         centerDispatcher.onAlive(session.sessionId);
       } else {
-        // 有会话停下或关了，空出位置：看看任务中心有没有能派的。
-        runCenter(tickCenter);
+        // 有会话停下或关了，空出位置：看看任务中心有没有能派的，补上了立刻跟派活方说一声。
+        runCenter(async () => {
+          const before = claimedSnapshot();
+          await tickCenter();
+          notifySlotFilled(before);
+        });
       }
+      // 还有会话在跑才挂扫描定时器，全结束了当场清掉。
+      armSessionScan();
       if (!state.paused) {
         emitState();
       }
@@ -3517,10 +3673,16 @@ export default async function apply(ctx, resources) {
       const board = isRecord(record['state']) ? record['state'] : {};
       if (isRecord(board['center'])) {
         handleHungEvents(board['center']);
+        // 失联、卡住、没进展、疑似卡死：事件一出现就推给派活方，不等下一拍。
+        notifyBoardEvents(board['center']);
         // 每回收一次任务中心状态都对一次账：成员没关会话、任务已交回的登记在这里收口。
         probeSilentSessions();
         reconcileSessions();
-        runCenter(() => centerDispatcher.onCenterChanged());
+        // 任务中心状态帧就是派活这一拍：跑一轮派活，进出停摆各补发一次状态。
+        runCenter(async () => {
+          await centerDispatcher.onCenterChanged();
+          reportStall();
+        });
         // 风重启后第一次拿到任务中心状态：把对不上会话的在做任务放回队里，只做一次。
         if (!orphanRequeueStarted) {
           orphanRequeueStarted = true;
@@ -3533,7 +3695,22 @@ export default async function apply(ctx, resources) {
           queuedTaskTitles.set(str(task['id']), str(task['title'], str(task['id'])));
         }
       }
+      const queuedBefore = new Set(state.queuedTasks);
       setQueuedTasks(state, tasks);
+      // 队列里来了新活：被挡下的派活（名额满、Magpie 连不上）马上再试一次，不等定时器。
+      if (
+        state.deferredDispatches.size > 0 &&
+        tasks.some(
+          (task) =>
+            isRecord(task) && str(task['status']) === 'open' && !queuedBefore.has(str(task['id'])),
+        )
+      ) {
+        for (const memberId of new Set(
+          [...state.deferredDispatches.values()].map((item) => item.config.memberId),
+        )) {
+          void drainDeferred(memberId);
+        }
+      }
       // 任务中心里已经通过、作废或放回队里的活：不再留着等派，排队记录也撤掉。
       const boardTasks = new Map(
         tasks
@@ -3717,7 +3894,7 @@ export default async function apply(ctx, resources) {
       probeDeadlines.clear();
       memberAliveSessions.clear();
       sessionCwds.clear();
-      timer?.dispose();
+      clearSessionScan();
       stopService?.();
     };
   }, 'dispatch:events');

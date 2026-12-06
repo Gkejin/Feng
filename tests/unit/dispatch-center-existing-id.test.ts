@@ -156,11 +156,11 @@ describe('派活按任务中心里已有的编号派', () => {
   it('已有编号却领不下来：落一条事件进事件表，不静默', async () => {
     const h = await makeHarness();
     h.prepublish('ex-2', '用户先建好的这件');
-    // 同一个会话手上已经有这件：claim 会被挡下，退回 startBySelf 也接不了。
+    // 这件已经被另一个会话领下：claim 领不到，退回 startBySelf 也接不了。
     h.center.act(
       'claim',
       { role: 'dispatcher' },
-      { taskId: 'ex-2', memberId: 'marvis', sessionId: 'm9-ex-2' },
+      { taskId: 'ex-2', memberId: 'marvis', sessionId: 'm9-ex-2-other' },
     );
     expect(h.task('ex-2').status).toBe('claimed');
 

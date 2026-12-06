@@ -127,9 +127,9 @@ describe('派活待派队列遇任务中心终态', () => {
     expect(dispatchRecord(afterBoard, 'cancelled')?.['queued']).toBe(false);
     expect(dispatchRecord(afterBoard, 'fresh')?.['queued']).toBe(true);
 
-    // 外壳更新名额触发重排：blocked 被挡下，fresh 照样能出队。
+    // 外壳更新名额触发重排：blocked 那家不在岗，照旧排着等它回岗；fresh 照样能出队。
     await h.fire('dispatch/command', { op: 'memberQuota', quota: {} });
-    expect(deferredIds(h.latestState())).toEqual([]);
+    expect(deferredIds(h.latestState())).toEqual(['blocked']);
     expect(
       h.events.some(
         (item) =>

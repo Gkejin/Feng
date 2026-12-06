@@ -173,7 +173,8 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `lookUpTask(sendCommand, taskId)` | 函数 | 单独取一件的全量字段：查不到、连不上、回执丢了都回 null，绝不抛。 |
 | `lastActivityOf(task, center, taskId)` | 函数 | 最近一次动静：进展（progress.at）、这件任务的最后一条事件、任务更新时间，取时间最晚那次。事件和进展都是查到什么报什么，不自己记轮次，所以离线/管道断了也不丢。 |
 | `returnedToQueue(task, center, taskId)` | 函数 | 放回队里：做过的任务又回到排队中（open），才算交回来；刚发布还没人领的不算。 |
-| `pollTask({…})` | 函数 | 按间隔查一件活，查到有结果就回来：交回/失败/久无动静/超时/编号编不出来。命令行和 MCP 的 task_wait 共用这一份；sendCommand 可注入（测试传假的），风没开、管道断了都只当还没交回，下一拍重连再查，绝不报错退出。 stopStatuses：看到这些状态就立刻回来（task_wait 用 WAIT_STOP_STATUSES，命令行只认交回/失败）。 quietMs > 0 时，最近一次动静早于这么长时间就先回来报「可能卡住」；0 表示不查。排队中（open）的件带着 blocked 原因：从第一次看到这个原因起超过 quietMs 也先回来报「可能卡住」，文案里带原因；blocked 变了重新计时，不再被挡就清掉；quietMs 为 0 时不查。 missingIsError：编号在任务中心和派活那里都认不到时，直接回来报编号不存在。 |
+| `pollTask({…})` | 函数 | 按间隔查一件活，查到有结果就回来：交回/失败/久无动静/超时/编号编不出来。命令行和 MCP 的 task_wait 共用这一份；sendCommand 可注入（测试传假的），风没开、管道断了都只当还没交回，下一拍重连再查，绝不报错退出。 stopStatuses：看到这些状态就立刻回来（task_wait 用 WAIT_STOP_STATUSES，命令行只认交回/失败）。 pushes：订阅到的管道推送（{ next() }）；有推送就先醒，everyMs 那一拍只当兜底。 pushes 为 null、订阅不上或这条管道不支持推送时，行为和以前一样：照旧按 everyMs 查。 quietMs > 0 时，最近一次动静早于这么长时间就先回来报「可能卡住」；0 表示不查。排队中（open）的件带着 blocked 原因：从第一次看到这个原因起超过 quietMs 也先回来报「可能卡住」，文案里带原因；blocked 变了重新计时，不再被挡就清掉；quietMs 为 0 时不查。 missingIsError：编号在任务中心和派活那里都认不到时，直接回来报编号不存在。 |
+| `openPipePushStream({…})` | 函数 | 等交回时订阅管道推送：连不上、这条管道不支持推送（老版本的风）都回 null， pollTask 收到 null 就照旧按间隔查。 |
 | `describeWait(result)` | 函数 | pollTask 的结果排版成给模型看的一段话：交回正文、超时、久无动静、编号不存在都在这。 |
 | `waitForTask({…})` | 函数 | 按间隔查一件派活的最终结果（命令行入口的判完成逻辑；task_wait 走 pollTask 更细的那份）。 sendCommand 可注入，便于用假管道或假回执测；风没开、管道断了都只当还没交回，接着按间隔重试，绝不报错退出。 quietMs 默认 10 分钟：排队件被挡这么久就先回来报「可能卡住」和挡着的原因；调用方传了的照用。 |
 | `run(argv)` | 函数 | 命令行入口；返回的就是进程退出码：0 交回，1 失败，2 超时或参数错。 |
