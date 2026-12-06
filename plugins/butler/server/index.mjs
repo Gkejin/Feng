@@ -1,6 +1,7 @@
 /**
  * M13 管家服务端：用 agent-core 跑智能体循环，接固定 6 个工具；写操作只进待确认状态。
  */
+import { randomUUID } from 'node:crypto';
 // 智能体内核连着各家模型的 SDK，几千个文件：等第一次真问管家时再装，不拖慢风打开（2026-12-01 量过插件装载里它最慢）。
 let agentCore = null;
 function loadAgentCore() {
@@ -26,7 +27,7 @@ export const BUTLER_STATE_EVENT = 'butler/state';
 const APPROVAL_COMMAND_EVENT = 'approvals/command';
 const APPROVAL_DECISION_EVENT = 'approvals/decision';
 const GROUPS_COMMAND_EVENT = 'groups/command';
-const BUTLER_GROUP_ID = 'group-butler';
+const GROUPS_STATE_EVENT = 'groups/state';
 /** 要你确认才生效的两个工具：改设置、开关插件。 */
 const WRITE_TOOL_IDS = new Set(['BUTLER-005', 'BUTLER-006']);
 /** 风经 MCP 调工具的结果留最近几条，按请求编号认领。 */
@@ -200,6 +201,23 @@ export function createButlerRuntime(ctx, resources = {}) {
   const toolResults = new Map();
   /** 挂在审批队列里的确认卡：审批编号 → 那次是在哪个会话里提的。 */
   const pendingApprovals = new Map();
+  /** 当前这张确认卡的审批编号；界面直接确认/取消时据此清挂账。 */
+  let activeApprovalId = null;
+  /** 会话号 → 所属群：从 groups/state 抄一份，群消息按会话实际所属群写，不写死管家群。 */
+  const sessionGroups = new Map();
+  let stopGroupsState;
+  if (typeof ctx.on === 'function') {
+    stopGroupsState = ctx.on(GROUPS_STATE_EVENT, (payload) => {
+      const view = isRecord(payload) && isRecord(payload['state']) ? payload['state'] : null;
+      const sessions = view !== null && Array.isArray(view['sessions']) ? view['sessions'] : [];
+      for (const session of sessions) {
+        if (!isRecord(session)) continue;
+        const id = firstText(session['id']);
+        const groupId = firstText(session['groupId']);
+        if (id !== '' && groupId !== '') sessionGroups.set(id, groupId);
+      }
+    });
+  }
   let activeSecret = false;
   let stopTraffic;
   const trafficRecords = [];
@@ -362,6 +380,14 @@ export function createButlerRuntime(ctx, resources = {}) {
     emitState();
   }
 
+  /** 确认卡落地（批了或取消）后清掉它在审批队列里的挂账，界面直接点确认/取消也不留残留。 */
+  function clearApprovalLedger() {
+    if (activeApprovalId !== null) {
+      pendingApprovals.delete(activeApprovalId);
+      activeApprovalId = null;
+    }
+  }
+
   async function confirm() {
     const card = state.pendingConfirmation;
     if (card === null) {
@@ -409,6 +435,7 @@ export function createButlerRuntime(ctx, resources = {}) {
       state.lastResult = `已确认：${firstText(card['summary'])}；已写入停用清单，立即生效。`;
       state.lastError = '';
       clearPendingConfirmation(state);
+      clearApprovalLedger();
       emitState();
       return;
     } else {
@@ -418,6 +445,7 @@ export function createButlerRuntime(ctx, resources = {}) {
     }
 
     clearPendingConfirmation(state);
+    clearApprovalLedger();
     state.lastResult = `已确认：${firstText(card['summary'])}`;
     state.lastError = '';
     emitState();
@@ -425,6 +453,7 @@ export function createButlerRuntime(ctx, resources = {}) {
 
   function cancel() {
     const card = clearPendingConfirmation(state);
+    clearApprovalLedger();
     state.lastResult = card === null ? '没有待确认的卡。' : `已取消：${firstText(card['summary'])}`;
     state.lastError = '';
     emitState();
@@ -438,18 +467,25 @@ export function createButlerRuntime(ctx, resources = {}) {
     }
   }
 
-  /** 在管家群那段会话里说一句：你批了、没批，结果都让你看得到。 */
+  /** 在会话实际所属的群里说一句：你批了、没批，结果都让你看得到；查不到所属群就不写、回失败。 */
   function sayInButlerGroup(conversationId, text) {
-    if (conversationId === '' || typeof ctx.emit !== 'function') return;
+    if (conversationId === '' || typeof ctx.emit !== 'function') return false;
+    const groupId = sessionGroups.get(conversationId);
+    if (groupId === undefined) {
+      state.lastError = `没法在群里回话：会话 ${conversationId} 不在任何群里。`;
+      emitState();
+      return false;
+    }
     ctx.emit(GROUPS_COMMAND_EVENT, {
       op: 'message',
       sessionId: conversationId,
-      groupId: BUTLER_GROUP_ID,
+      groupId,
       memberId: 'app',
       role: 'app',
       text,
       at: Date.now(),
     });
+    return true;
   }
 
   /**
@@ -499,9 +535,11 @@ export function createButlerRuntime(ctx, resources = {}) {
     const ok = isRecord(result?.details) ? result.details['ok'] !== false : true;
     const card = state.pendingConfirmation;
     if (ok && WRITE_TOOL_IDS.has(toolId) && card !== null) {
-      const approvalId = `butler-${card['id']}`;
+      // 确认卡编号要全局唯一：热重载后 state.seq 从 1 重来，按卡片 id 编会跟旧卡撞号。
+      const approvalId = `butler-${randomUUID()}`;
       const sessionId = firstText(payload['sessionId'], 'butler');
       const conversationId = firstText(payload['conversationId']);
+      activeApprovalId = approvalId;
       pendingApprovals.set(approvalId, { conversationId });
       ctx.emit?.(APPROVAL_COMMAND_EVENT, {
         type: APPROVAL_COMMAND_EVENT,
@@ -601,6 +639,9 @@ export function createButlerRuntime(ctx, resources = {}) {
     runtimeDisposed = true;
     if (typeof stopTraffic === 'function') {
       stopTraffic();
+    }
+    if (typeof stopGroupsState === 'function') {
+      stopGroupsState();
     }
   }
 
