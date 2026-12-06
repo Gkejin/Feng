@@ -133,6 +133,7 @@ const EDITABLE_FIELDS = [
   'taskType',
   'moreRounds',
   'heavy',
+  'held',
 ];
 const SESSION_POLICIES = new Set(['auto', 'new', 'continue']);
 
@@ -622,7 +623,12 @@ function applyFields(task, input) {
       // 字段在但类型不对就直接说类型，别先转成空数组再让 missingFields 报缺什么。
       if (!Array.isArray(value)) return `${field} 要写成字符串数组，收到的是${receivedType(value)}`;
       task[field] = strings(value);
-    } else if (field === 'readOnly' || field === 'moreRounds' || field === 'heavy') {
+    } else if (
+      field === 'readOnly' ||
+      field === 'moreRounds' ||
+      field === 'heavy' ||
+      field === 'held'
+    ) {
       if (typeof value !== 'boolean')
         return `${field} 要写成 true 或 false，收到的是${receivedType(value)}`;
       task[field] = value;
@@ -684,6 +690,7 @@ function publishAs(center, actor, input, now, allowed, proposal) {
     taskType: '未分类',
     moreRounds: false,
     heavy: null,
+    held: false,
     status: STATUS.open,
     version: 1,
     versionNote: '',
@@ -812,6 +819,8 @@ export function edit(center, actor, input, now) {
   }
   const changes = record.changes;
   const next = clone(task);
+  const wasHeld = task.held === true;
+  const holdChanged = 'held' in changes && changes.held !== undefined;
   const badField = applyFields(next, changes);
   if (badField !== '') return fail(badField);
   withNeedsUserTitle(next);
@@ -848,10 +857,13 @@ export function edit(center, actor, input, now) {
     updatedAt: now,
     // 主助手补全了步骤、怎么验、写范围：不再待拆，派活程序可以自动派了。
     needsSplit: false,
-    // 改过的件不再是「停下等人接着派」：停住记号跟着清掉，照常排队。
-    held: false,
+    // 改过的件不再默认「停下等人接着派」：没明说要继续停就清掉，照常排队。
+    held: holdChanged ? next.held : false,
   });
   const events = [event(task.id, actor, 'edited', `改成第 ${task.version} 版：${note}`, now)];
+  if (holdChanged && wasHeld && task.held === false) {
+    events.push(event(task.id, actor, 'released', '接着派：清掉停住，照常排队', now));
+  }
   if (
     task.status === STATUS.stuck ||
     task.status === STATUS.replan ||

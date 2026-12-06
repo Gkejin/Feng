@@ -133,6 +133,10 @@ const TASK_FIELDS = {
     description:
       '这件会拉起整套界面跑测试或出包时写 true，派活一次只跑一件；只是谈到这类测试的写 false',
   },
+  held: {
+    type: 'boolean',
+    description: '先记着不派：用户说现在不做时写 true；开工时 task_edit 改回 false',
+  },
 };
 
 export const TOOLS = [
