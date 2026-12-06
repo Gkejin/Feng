@@ -184,7 +184,7 @@ export const TOOLS = [
     name: 'task_wait',
     title: '等交回',
     description:
-      '派完活调它等交回，不用另起等待命令：每 15 秒查一次任务状态，变成待验收、已通过、卡住、失联或放回队里（派活编号有了结果也一样）就立刻回来，告诉你状态和交回正文。会话进程退出、疑似卡死、没进展也当场回来，带上事件原文、正在做什么和做了多久；同一条没进展只报一次。超过 maxMinutes（默认 20）回来报当前状态和最近一次动静；最近一次动静（事件、进展、任务更新）早于 quietMinutes（默认 15）分钟就先回来报「可能卡住」。主助手里一次调用超过两分钟会被转成后台任务，结束时自动叫醒你，所以放心让它等。',
+      '派完活调它等交回，不用另起等待命令：每 15 秒查一次任务状态，变成待验收、已通过、卡住、失联或放回队里（派活编号有了结果也一样）就立刻回来，告诉你状态和交回正文。成员起不来、会话崩、换人（失败每多一条）也当场回来，带上新的失败原因、哪个成员和换没换人。会话进程退出、疑似卡死、没进展也当场回来，带上事件原文、正在做什么和做了多久；同一条没进展只报一次。超过 maxMinutes（默认 20）回来报当前状态和最近一次动静；最近一次动静（事件、进展、任务更新）早于 quietMinutes（默认 15）分钟就先回来报「可能卡住」。主助手里一次调用超过两分钟会被转成后台任务，结束时自动叫醒你，所以放心让它等。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1479,6 +1479,18 @@ export function createMcpServer(options = {}) {
       status,
       statusLabel,
       ...(trouble ? { reason } : {}),
+      // 成员那边多记了一条失败（起不来、会话崩、换人）：把新记的几条原样交回去，别让模型只看一句「还在做」。
+      ...(result.kind === 'member_failed'
+        ? {
+            memberFailed: true,
+            failures: (Array.isArray(result.failures) ? result.failures : []).map((item) => ({
+              memberId: typeof item?.memberId === 'string' ? item.memberId : '',
+              kind: typeof item?.kind === 'string' ? item.kind : '',
+              message: typeof item?.message === 'string' ? item.message : '',
+              final: item?.final === true,
+            })),
+          }
+        : {}),
       ...(eventHit === null
         ? {}
         : {

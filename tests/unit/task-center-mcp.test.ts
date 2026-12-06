@@ -905,6 +905,97 @@ describe('task_wait 等交回', () => {
     return call(server, 'task_wait', args);
   }
 
+  it('成员那边多了一条失败（还没到最终态）：当场回来，带上新的原因', async () => {
+    const taskId = 't-wait-member-failed';
+    const start = Date.parse('2025-01-01T00:00:00Z');
+    const clk = clock(start);
+    let queries = 0;
+    const failure = {
+      at: start + 1,
+      memberId: 'marvis',
+      model: '',
+      kind: 'cannot_start',
+      message: 'Marvis 已拉起，但调试端口 9222 一直没有通',
+      final: false,
+    };
+    const reply = await waitCall(
+      () => {
+        queries += 1;
+        return Promise.resolve(
+          boardState({
+            id: taskId,
+            title: '导出资料',
+            status: 'claimed',
+            // 租期放到一小时后：sweep 不把这件当坏数据判失联。
+            claim: {
+              memberId: 'marvis',
+              sessionId: 's-wait-failed',
+              leaseUntil: start + 60 * 60_000,
+              bySelf: false,
+            },
+            failures: queries >= 2 ? [failure] : [],
+            updatedAt: clk.now(),
+          }),
+        );
+      },
+      clk,
+      { taskId, maxMinutes: 30 },
+    );
+    expect(queries).toBe(2);
+    const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+    expect(value).toMatchObject({
+      taskId,
+      returned: false,
+      memberFailed: true,
+      status: 'claimed',
+      failures: [{ memberId: 'marvis', kind: 'cannot_start', final: false }],
+    });
+    expect(String(value.text)).toContain('派活出错');
+    expect(String(value.text)).toContain('Marvis 已拉起，但调试端口 9222 一直没有通');
+    expect(String(value.text)).toContain('已换人重派');
+  });
+
+  it('开始等的时候已有的失败不算新失败：照旧等交回', async () => {
+    const taskId = 't-wait-old-failure';
+    const start = Date.parse('2025-01-01T00:00:00Z');
+    const clk = clock(start);
+    let queries = 0;
+    const old = {
+      at: start - 1_000,
+      memberId: 'marvis',
+      model: '',
+      kind: 'crashed',
+      message: '上回会话崩了',
+      final: false,
+    };
+    const reply = await waitCall(
+      () => {
+        queries += 1;
+        return Promise.resolve(
+          boardState({
+            id: taskId,
+            title: '导出资料',
+            status: queries >= 2 ? 'submitted' : 'claimed',
+            claim: {
+              memberId: 'feng',
+              sessionId: 's-old-failure',
+              leaseUntil: start + 60 * 60_000,
+              bySelf: false,
+            },
+            failures: [old],
+            review: { note: '做完了' },
+            updatedAt: clk.now(),
+          }),
+        );
+      },
+      clk,
+      { taskId, maxMinutes: 30 },
+    );
+    const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+    expect(value).toMatchObject({ taskId, returned: true, status: 'submitted' });
+    expect(value['memberFailed']).toBeUndefined();
+  });
+
   it('主助手看得到 task_wait，说明里写了不用另起等待命令', async () => {
     const server = await ready({ sendCommand: () => Promise.resolve({}) });
     const result = (await server.handleMessage({
