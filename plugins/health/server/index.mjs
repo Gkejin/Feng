@@ -138,6 +138,47 @@ async function prewarmInstallDirectories(fs, env) {
   return { cache, fileCache };
 }
 
+/**
+ * 应用本体连通探针：向基座要一份设置快照（settings:service.snapshotBestValid）。
+ * 这是插件上下文里现成的基座口子，和管家取 health:report 一样先直接取属性、取不到再走 reflect，
+ * 不新增基座接口。快照要得回来就说明应用本体和它的数据都通；要不到口子记「查不了」；
+ * 请求抛错不在这里吞，交给 checkApp 记「有问题」并带上原因和修法。
+ */
+function createAppProbe(ctx) {
+  return async () => {
+    let settings;
+    try {
+      settings = ctx?.['settings:service'];
+    } catch {
+      // 没 inject 时直接取属性会抛，继续走 reflect。
+      settings = undefined;
+    }
+    if (settings === undefined || settings === null) {
+      try {
+        settings =
+          typeof ctx?.reflect?.get === 'function'
+            ? ctx.reflect.get('settings:service', false)
+            : undefined;
+      } catch {
+        settings = undefined;
+      }
+    }
+    if (
+      settings === undefined ||
+      settings === null ||
+      typeof settings.snapshotBestValid !== 'function'
+    ) {
+      return {
+        ok: false,
+        unavailable: true,
+        detail: '基座没给设置快照口子，应用本体连没连上没查到',
+      };
+    }
+    settings.snapshotBestValid();
+    return { ok: true, detail: '基座快照请求通了' };
+  };
+}
+
 export default function apply(ctx, resources) {
   let members = [];
   const stopRoster = ctx.on(MEMBER_REGISTRY_STATE_EVENT, (payload) => {
@@ -183,6 +224,7 @@ export default function apply(ctx, resources) {
           readEnvironment,
         }),
         members: [...members],
+        probeApp: overrides.probeApp ?? createAppProbe(ctx),
         probeDataDir: overrides.probeDataDir ?? createDataDirProbe(ctx, resources),
         onRow: emitProgress,
       };
