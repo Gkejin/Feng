@@ -54,7 +54,12 @@ import {
   WORKTREES_STORE_SERVICE,
 } from '@feng/store';
 import { createKernel, type Kernel } from './kernel';
-import { createRuntimeErrorGuard, installProcessErrorHandlers } from './kernel/error-attribution';
+import {
+  createRuntimeErrorGuard,
+  currentPluginId,
+  installProcessErrorHandlers,
+  runWithPlugin,
+} from './kernel/error-attribution';
 import { resolveBundleRoot, startHotReloader } from './kernel/bundle-start';
 import { executePluginCommand } from './command-handler';
 import { STARTUP_STAGE_FILE_NAME, type StartupStage } from '@feng/contracts';
@@ -278,7 +283,9 @@ async function main(): Promise<void> {
     get: (role?: unknown) => fengModelLaunch.get(parseFengModelLaunchRole(role) ?? 'feng'),
   });
   kernel.ctx.provide(BUTLER_SECRET_SERVICE, {
-    take: (nonce: string) => butlerSecretVault.take(nonce),
+    // ctx.provide 给所有插件挂的是同一个对象，拿不到「谁在取」；
+    // 用内核的插件归因补上调用方插件 id，非管家一律取不到明文。
+    take: (nonce: string) => butlerSecretVault.take(nonce, currentPluginId() ?? ''),
   });
   // 规则路径可以是文件，也可以是「我的」这样的记忆文件夹（读最外层的通用记忆.md）。
   kernel.ctx.provide(MEMORY_RULES_READER_SERVICE, (path: string): string => readRulesText(path));
@@ -361,7 +368,10 @@ async function main(): Promise<void> {
     onCommand: (command: AnyPluginCommand) => {
       void executePluginCommand(command, {
         manifests: () => manifests,
-        emit: (event, payload) => eventBridge.emit(event, payload),
+        // 把命令目标插件打进内核归因，管家处理 ask 时才能报出自己的插件 id，
+        // 金库据此只认管家领明文；别的插件没有这个上下文就取不到。
+        emit: (event, payload) =>
+          runWithPlugin(command.pluginId, () => eventBridge.emit(event, payload)),
         load: async (all, pluginId) => {
           await loader.load(all, pluginId);
         },

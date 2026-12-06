@@ -6,13 +6,17 @@ import { handleButlerSecretRequest } from './butler-secret-routes';
 
 const TEST_PLAINTEXT = 'unit-test-plain-1234';
 const TOKEN = 'base-token';
+const NONCE_ONE = 'nonce-0000000000000001';
+const NONCE_TWO = 'nonce-0000000000000002';
+const NONCE_THREE = 'nonce-0000000000000003';
+const BUTLER = 'butler';
 
 function pushRequest(overrides: Partial<ButlerSecretPushRequest> = {}): ButlerSecretPushRequest {
   return {
     secretRef: 7,
     plaintext: TEST_PLAINTEXT,
     providerType: 'openai-compatible',
-    nonce: 'nonce-1',
+    nonce: NONCE_ONE,
     expiresAt: 1000,
     ...overrides,
   };
@@ -76,26 +80,74 @@ async function route(body: unknown, now: () => number, token = TOKEN) {
 }
 
 describe('GJ6b 基座一次性明文金库', () => {
-  it('发布后能领一次，领完即焚', () => {
+  it('发布后管家能领一次，领完即焚', () => {
     const vault = createButlerSecretVault({ now: () => 100 });
-    expect(vault.publish(pushRequest({ expiresAt: 1000 }))).toEqual({ ok: true, secretRef: 7 });
+    expect(vault.publish(pushRequest({ expiresAt: 1000 }), BUTLER)).toEqual({
+      ok: true,
+      secretRef: 7,
+    });
     expect(vault.pendingCount()).toBe(1);
-    expect(vault.take('nonce-1')).toEqual({
+    expect(vault.take(NONCE_ONE, BUTLER)).toEqual({
       ok: true,
       plaintext: TEST_PLAINTEXT,
       providerType: 'openai-compatible',
     });
-    expect(vault.take('nonce-1')).toEqual({ ok: false, reason: 'nonce-invalid' });
+    expect(vault.take(NONCE_ONE, BUTLER)).toEqual({ ok: false, reason: 'nonce-invalid' });
     expect(vault.pendingCount()).toBe(0);
     expect(JSON.stringify(vault)).not.toContain(TEST_PLAINTEXT);
+  });
+
+  it('别的插件拿到 nonce 也取不到明文，也不消费条目', () => {
+    const vault = createButlerSecretVault({ now: () => 100 });
+    expect(vault.publish(pushRequest({ expiresAt: 1000 }), BUTLER)).toMatchObject({ ok: true });
+    expect(vault.take(NONCE_ONE, 'evil-plugin')).toEqual({ ok: false, reason: 'nonce-invalid' });
+    expect(vault.pendingCount()).toBe(1);
+    expect(vault.take(NONCE_ONE, BUTLER)).toMatchObject({ ok: true });
+  });
+
+  it('过期项到点自动清掉，不等 publish/pendingCount 顺带扫', () => {
+    vi.useFakeTimers();
+    try {
+      // now 固定在 100：若不靠定时器，条目此刻仍未过期，take 会成功。
+      const vault = createButlerSecretVault({ now: () => 100 });
+      vault.publish(pushRequest({ expiresAt: 500 }), BUTLER);
+      expect(vault.pendingCount()).toBe(1);
+      vi.advanceTimersByTime(400);
+      expect(vault.take(NONCE_ONE, BUTLER)).toEqual({ ok: false, reason: 'nonce-invalid' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('同一 nonce 再发布被拒，nonce 格式受限', () => {
+    const vault = createButlerSecretVault({ now: () => 100 });
+    expect(vault.publish(pushRequest({ expiresAt: 1000 }), BUTLER)).toEqual({
+      ok: true,
+      secretRef: 7,
+    });
+    expect(vault.publish(pushRequest({ expiresAt: 1000 }), BUTLER)).toEqual({
+      ok: false,
+      reason: 'duplicate-nonce',
+    });
+    expect(vault.pendingCount()).toBe(1);
+    expect(vault.publish(pushRequest({ nonce: 'short', expiresAt: 1000 }), BUTLER)).toEqual({
+      ok: false,
+      reason: 'invalid-request',
+    });
+    expect(vault.publish(pushRequest({ nonce: 'x'.repeat(129), expiresAt: 1000 }), BUTLER)).toEqual(
+      {
+        ok: false,
+        reason: 'invalid-request',
+      },
+    );
   });
 
   it('过期随机数被拒，不返回明文', () => {
     let now = 100;
     const vault = createButlerSecretVault({ now: () => now });
-    vault.publish(pushRequest({ expiresAt: 500 }));
+    vault.publish(pushRequest({ expiresAt: 500 }), BUTLER);
     now = 501;
-    expect(vault.take('nonce-1')).toEqual({ ok: false, reason: 'nonce-expired' });
+    expect(vault.take(NONCE_ONE, BUTLER)).toEqual({ ok: false, reason: 'nonce-expired' });
     expect(vault.pendingCount()).toBe(0);
   });
 
@@ -103,13 +155,17 @@ describe('GJ6b 基座一次性明文金库', () => {
     const ok = await route(pushRequest({ expiresAt: 1000 }), () => 100);
     expect(ok.status()).toBe(200);
     expect(ok.text()).not.toContain(TEST_PLAINTEXT);
-    expect(ok.vault.take('nonce-1')).toMatchObject({ ok: true });
+    expect(ok.vault.take(NONCE_ONE, BUTLER)).toMatchObject({ ok: true });
 
-    const denied = await route(pushRequest({ nonce: 'n2', expiresAt: 1000 }), () => 100, 'bad');
+    const denied = await route(
+      pushRequest({ nonce: NONCE_TWO, expiresAt: 1000 }),
+      () => 100,
+      'bad',
+    );
     expect(denied.status()).toBe(401);
     expect(denied.text()).not.toContain(TEST_PLAINTEXT);
 
-    const expired = await route(pushRequest({ nonce: 'n3', expiresAt: 90 }), () => 100);
+    const expired = await route(pushRequest({ nonce: NONCE_THREE, expiresAt: 90 }), () => 100);
     expect(expired.status()).toBe(400);
     expect(expired.text()).not.toContain(TEST_PLAINTEXT);
   });

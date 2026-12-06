@@ -5,8 +5,8 @@ import {
   parseButlerSecretPushRequest,
   TOKEN_HEADER,
 } from '@feng/contracts';
+import { inspectRequestSource, MAX_BODY_BYTES } from './request-guard';
 import type { RateLimiter } from './rate-limit';
-import { inspectRequestSource, readJsonObject } from './request-guard';
 import type { ButlerSecretVault } from './butler-secret-vault';
 
 export interface ButlerSecretRouteOptions {
@@ -23,6 +23,42 @@ function sendJson(response: ServerResponse, status: number, payload: unknown): v
 
 function fail(response: ServerResponse, status: number, code: string, message: string): void {
   sendJson(response, status, { error: { code, message } });
+}
+
+type SecretBodyRead =
+  | { readonly kind: 'ok'; readonly body: Record<string, unknown> }
+  | { readonly kind: 'too-large' }
+  | { readonly kind: 'invalid' };
+
+/** 读 JSON 对象请求体：过大回 413，不是 JSON 对象回 400，与设置路由同一套上限。 */
+async function readSecretBody(request: IncomingMessage): Promise<SecretBodyRead> {
+  const declared = request.headers['content-length'];
+  if (typeof declared === 'string' && Number(declared) > MAX_BODY_BYTES) {
+    return { kind: 'too-large' };
+  }
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+    size += buffer.length;
+    if (size > MAX_BODY_BYTES) {
+      return { kind: 'too-large' };
+    }
+    chunks.push(buffer);
+  }
+  if (chunks.length === 0) {
+    return { kind: 'ok', body: {} };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
+  } catch {
+    return { kind: 'invalid' };
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return { kind: 'invalid' };
+  }
+  return { kind: 'ok', body: parsed as Record<string, unknown> };
 }
 
 /** 外壳推明文到基座的路由；来源、令牌、限流与设置接口完全同一套。 */
@@ -70,8 +106,16 @@ async function receive(
   response: ServerResponse,
   options: ButlerSecretRouteOptions,
 ): Promise<void> {
-  const body = await readJsonObject(request);
-  const parsed = body === null ? null : parseButlerSecretPushRequest(body);
+  const read = await readSecretBody(request);
+  if (read.kind === 'too-large') {
+    fail(response, 413, 'body-too-large', '请求体超过 64KB');
+    return;
+  }
+  if (read.kind === 'invalid') {
+    fail(response, 400, 'bad-request', '一次性密钥请求格式不对');
+    return;
+  }
+  const parsed = parseButlerSecretPushRequest(read.body);
   if (parsed === null) {
     fail(response, 400, 'bad-request', '一次性密钥请求格式不对');
     return;
