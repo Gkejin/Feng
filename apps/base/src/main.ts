@@ -278,6 +278,10 @@ async function main(): Promise<void> {
   } = { current: null };
   // 停用清单启动时读一次装出初始状态；运行中由设置变更同步器继续装卸。
   const disabledPluginIds = normalizeDisabledPluginIds(settings.get(DISABLED_PLUGINS_SETTING_KEY));
+  // 成员（风、Claude）的子进程按插件根找自己的 ACP 端脚本：打包版里插件的 launch.mjs 被打进
+  // build/bundle/plugins/<插件id>/server/index.mjs，按自身位置拼出的 agent/acp-agent.mjs 不存在、
+  // 子进程会秒退，所以把插件根写进环境变量，成员启动时先按 <插件根>/<插件id>/agent/ 找。
+  process.env['FENG_PLUGINS_ROOT'] = pluginsDir;
   const loader: PluginLoader = createPluginLoader({
     ctx: kernel.ctx,
     pluginsDir,

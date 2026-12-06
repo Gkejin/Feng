@@ -10,15 +10,35 @@
  */
 /* global process, URL */
 
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const MEMBER_ID = 'claude';
+
+/** 本插件在插件根下的目录名，和 plugins/member-claude 清单里的 id 一致。 */
+const PLUGIN_ID = 'member-claude';
+/** ACP 端脚本在插件根下的相对位置：它是成员进程，不在插件宿主里跑，所以放在 agent/ 里，和插件代码分开。 */
+const AGENT_ENTRY_REL = join('agent', 'acp-agent.mjs');
+
+/**
+ * 找风的 ACP 端入口：基座启动时把插件根写进 FENG_PLUGINS_ROOT，先按
+ * <插件根>/<插件id>/agent/acp-agent.mjs 找；没设这个变量、或这份文件不在，
+ * 再退回按本模块自身位置拼的源码相对路径（开发版、热重载和单测走这条）。
+ */
+function resolveAcpAgentEntry(env = process.env) {
+  const root = typeof env['FENG_PLUGINS_ROOT'] === 'string' ? env['FENG_PLUGINS_ROOT'].trim() : '';
+  if (root !== '' && existsSync(join(root, PLUGIN_ID, AGENT_ENTRY_REL))) {
+    return join(root, PLUGIN_ID, AGENT_ENTRY_REL);
+  }
+  return fileURLToPath(new URL('./agent/acp-agent.mjs', import.meta.url));
+}
 
 /**
  * 风自己的 ACP 端：驱动按 ACP 跟它说话，它用 claude 的无界面模式收发。
  * 它是成员进程，不在插件宿主里跑，所以放在 agent/ 里，和插件代码分开。
  */
-export const ACP_AGENT_ENTRY = fileURLToPath(new URL('./agent/acp-agent.mjs', import.meta.url));
+export const ACP_AGENT_ENTRY = resolveAcpAgentEntry();
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
