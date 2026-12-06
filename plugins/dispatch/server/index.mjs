@@ -16,43 +16,29 @@ import {
   USER_MCP_DIR_ENV,
   fengModelEnv,
   parseDispatchQuota,
-  parseGroupsSessionDeletedEvent,
   restStatusAt,
 } from '@feng/contracts';
-import { killProcessTree, readProcessCreationTime } from '../../../packages/job-object/index.mjs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout, clearTimeout } from 'node:timers';
 import { fileURLToPath } from 'node:url';
 import {
-  SESSION_PROBE_TIMEOUT_MS,
-  SESSION_REGISTRY_FILE,
   beginPause,
   createDispatchState,
   endPause,
-  parseSessionRegistry,
-  reclaimLiveSessions,
-  reconcileSessionRegistry,
   recordDecisionRejection,
   recordDispatchFailure,
   recordDispatchPlan,
   recordOperation,
-  removeSessionRegistry,
-  serializeSessionRegistry,
-  sessionExitInfo,
   setMcpServers,
   setReadOnly,
   setQueuedTasks,
   setToneScript,
-  sessionsToProbe,
   upsertRunningSession,
-  upsertSessionRegistry,
   viewState,
 } from '../state.mjs';
-import { closeOrphanRunningSessions, isFinishedTaskStatus } from '../session-registry.mjs';
 import { checkToneCard } from '../tone-check.mjs';
 import { wireCenterDispatcher } from '../center-wiring.mjs';
-import { classifyFailure } from '../center-dispatch.mjs';
 import { currentAccount, currentAccountDisplay } from '../quota-account.mjs';
 import { QUOTA_WINDOWS, createQuotaWindows } from '../quota-windows.mjs';
 import { parseQuotaReset } from '../../../packages/contracts/dist/error-guidance.js';
@@ -84,6 +70,7 @@ import { FENG_LABEL, FENG_MEMBER_ID, registerFengMember } from '../../member-fen
 import { normalizeGroupMembers, resolveMentions } from '../../groups/mentions.mjs';
 import { TASK_BOARD_HANDOFF_EVENT, validateDecision } from '../../task-board/state.mjs';
 import { cardWithRules } from './rules-card.mjs';
+import { createSessions } from './sessions.mjs';
 import { isRecord, str } from './util.mjs';
 
 export {
@@ -264,569 +251,45 @@ export default async function apply(ctx, resources) {
   // 成员额度窗口按账号落在这个插件的数据目录；重启后照原样读回。
   const quotaStore = createQuotaWindows(pluginDataDir);
   activeQuotaStore = quotaStore;
-  // 会话登记存插件数据目录（和出新版那份状态一样）：风重启后据此认领还活着的成员会话。
-  const sessionRegistry = [];
-  /** 成员报错（Marvis 那类）先按会话留一句，关会话时写进退出原因。 */
-  const sessionErrors = new Map();
-  const SCHEDULER_ACTOR = Object.freeze({ role: 'scheduler' });
-  const DISPATCHER_ACTOR = Object.freeze({ role: 'dispatcher' });
-  const centerMirror = new Map();
+  /**
+   * 各块共用的东西：ctx、resources、state，跟着块走的可变数据，和暂时还没拆成块的公共动作。
+   * 块之间互相调用一律在调用时经 shared 取（shared.<块>.<函数>()），不在建工厂时取一份存着；
+   * 拆法见 plugins/dispatch/README.md「服务端怎么拆块」。
+   */
+  const shared = {
+    ctx,
+    resources,
+    state,
+    /** 插件数据目录：会话登记落在这里。 */
+    pluginDataDir,
+    /** 调度、派活两个身份：所有块共用这一份只读对象。 */
+    SCHEDULER_ACTOR: Object.freeze({ role: 'scheduler' }),
+    DISPATCHER_ACTOR: Object.freeze({ role: 'dispatcher' }),
+    /** 中心调度器在下面才接好；启动时对账重派先排进待派队列，接好后再起会话。 */
+    centerDispatcher: null,
+    /** 会话编号 → 任务中心镜像行：镜像块拆出去以前先挂在 shared 上，块和本体共用这一份 Map。 */
+    centerMirror: new Map(),
+    /** 问活要发的 ACP 命令事件名：事件名常量留在本体，块要发就经 shared 取，不另抄一份字符串。 */
+    ACP_COMMAND_EVENT,
+  };
   /** 已经记过「派出后一帧都没有」的会话：同一会话只记一次日志。 */
   const noFrameRenewNotes = new Set();
-  /** 同一件任务意外退出过几次、每次什么原因：第一次接着原会话重派，第二次标卡住等人看。 */
-  const unexpectedExits = new Map();
-  /** 任务收口或会话彻底关闭：把这件任务的意外退出账清掉，不再只加不删。 */
-  function forgetUnexpectedExits(taskId) {
-    const id = str(taskId);
-    if (id !== '') unexpectedExits.delete(id);
-  }
-  /** 已经处理过的 hung 事件（任务号|发生时间）：任务中心每次回状态都会重放最近的事件。 */
-  const handledHung = new Set();
-  /** 因卡死被本程序结束的会话：随后那个关闭事件不再当成又一次意外退出。 */
-  const suppressedExits = new Set();
-  /** 中心调度器在下面才接好；启动时对账重派先排进待派队列，接好后再起会话。 */
-  let centerDispatcher = null;
-  /** 启动时重派的会话：调度器接好后补记它的会话表，免得被当成没会话的又放回队里。 */
-  const startupRedispatchSessions = new Map();
-  const registryPath = join(pluginDataDir, SESSION_REGISTRY_FILE);
-  const registryFs = typeof ctx.fs === 'function' ? ctx.fs() : null;
-  let registryWrites = Promise.resolve();
-  function saveSessionRegistry() {
-    if (
-      registryFs === null ||
-      (typeof registryFs.writeTextAtomic !== 'function' &&
-        typeof registryFs.writeText !== 'function')
-    ) {
-      return Promise.resolve();
-    }
-    const text = serializeSessionRegistry(sessionRegistry);
-    registryWrites = registryWrites.then(async () => {
-      try {
-        if (typeof registryFs.writeTextAtomic === 'function') {
-          await registryFs.writeTextAtomic(registryPath, text);
-        } else {
-          await registryFs.writeText(registryPath, text);
-        }
-      } catch {
-        // 登记写不进去不影响派活，只是重启后认不回来。
-      }
-    });
-    return registryWrites;
-  }
-  /**
-   * 会话判活：有 pid 的看进程；认不出 pid 的（Marvis 那类）问成员插件，等不到回话就按失联收口。
-   * 问活只问自己会回答的成员：其余成员的会话由 acp-driver 起进程、回 acp/state 帧，对不上就不用问。
-   */
-  const PROBE_ALIVE_MEMBERS = new Set(['marvis']);
-  /** 本程序确认过还活着的会话：回帧说在跑、成员答「还在」都记这里。 */
-  const memberAliveSessions = new Set();
-  /** 问过成员、还没回话的会话：到点就按失联收口。 */
-  const probeDeadlines = new Map();
-  /** 问活的定时器：插件关掉时一起收掉。 */
-  const probeTimers = new Set();
-  /** 进程表可注入：单测塞假表，不真读进程、不真杀；生产走 job-object 的真 Windows 进程表。 */
-  const processTable =
-    isRecord(resources) && isRecord(resources['processTable'])
-      ? resources['processTable']
-      : undefined;
-  /** 问成员等多久：默认 20 秒；单测经 resources 调小。 */
-  const probeTimeoutMs = durationFromResources('sessionProbeTimeoutMs', SESSION_PROBE_TIMEOUT_MS);
-  /** 右栏「停下」的软停等多久：这段时间没关会话就硬停。单测经 resources 调小。 */
-  const stopSoftTimeoutMs = durationFromResources('stopSoftTimeoutMs', 5_000);
-  /** 硬停再等多久：等不到关闭回帧就照实说明，不一直挂着。 */
-  const stopHardTimeoutMs = durationFromResources('stopHardTimeoutMs', 5_000);
-  /** 等会话停下的登记：会话编号 → 各个等它关闭的人，关闭帧一到一起结。 */
-  const stopWaiters = new Map();
-  /** 等停下的定时器：插件关掉时一起收掉。 */
-  const stopWaiterTimers = new Set();
   /** 从 resources 取毫秒数：没给、不是有限数或负数就照默认。 */
   function durationFromResources(key, fallback) {
     const given = isRecord(resources) ? resources[key] : undefined;
     return typeof given === 'number' && Number.isFinite(given) && given >= 0 ? given : fallback;
   }
-  /** pid 从派活命令里带；没带就从 pid 文件读（数字或 { pid/ grand }）。读不到记 0，改问成员插件判活。 */
-  function readPidFromFile(pidFile) {
-    if (pidFile === '' || registryFs === null || typeof registryFs.readText !== 'function') {
-      return Promise.resolve(0);
-    }
-    return Promise.resolve(registryFs.readText(pidFile))
-      .then((text) => {
-        let parsed;
-        try {
-          parsed = JSON.parse(String(text));
-        } catch {
-          parsed = Number(String(text).trim());
-        }
-        const pid = Number(
-          isRecord(parsed) ? (parsed['pid'] ?? parsed['grand'] ?? parsed['child']) : parsed,
-        );
-        return Number.isInteger(pid) && pid > 0 ? pid : 0;
-      })
-      .catch(() => 0);
-  }
-  /**
-   * 会话起步：把这条会话连同进程创建时刻登记进登记表。
-   * 命令里已经带着进程号（进程早起来了）就当场登记，不排到异步那一步——报卡死的事件可能紧跟着派活来，
-   * 登记和结束不能靠先后碰运气；进程号只能等 pid 文件读出来的时候，读完再登记。
-   */
-  function noteSessionStarted(config) {
-    if (!isRecord(config)) return;
-    const sessionId = str(config['sessionId']);
-    if (sessionId === '') return;
-    // 同一个会话编号重派：上一次的问活结论不算数，按这次的回帧重新判。
-    memberAliveSessions.delete(sessionId);
-    probeDeadlines.delete(sessionId);
-    const entry = {
-      taskId: str(config['taskId']),
-      memberId: str(config['memberId'], 'fake-member'),
-      sessionId,
-      startedAt: Date.now(),
-    };
-    // 一条登记连创建时刻一起落进内存登记。创建时刻只放内存（序列化不保留）：
-    // 重启后认领的旧登记没这个字段，按老办法单进程结束。
-    const remember = (pid) => {
-      upsertSessionRegistry(sessionRegistry, { ...entry, pid });
-      if (pid > 0) {
-        // 记下进程创建时刻：卡死结束前据此认出编号被复用的进程，不误杀新人。
-        const createdAt = processTable
-          ? readProcessCreationTime(pid, processTable)
-          : readProcessCreationTime(pid);
-        const stored = sessionRegistry.find((row) => row.sessionId === sessionId);
-        if (stored !== undefined && createdAt > 0) stored['createdAt'] = createdAt;
-      }
-      return saveSessionRegistry();
-    };
-    const directPid = Number(config['pid']);
-    if (Number.isInteger(directPid) && directPid > 0) {
-      void remember(directPid);
-      return;
-    }
-    void readPidFromFile(
-      fileFor(config['pidFile'], entry.memberId) ||
-        (typeof config['pidFile'] === 'string' ? config['pidFile'] : ''),
-    ).then(remember);
-  }
-  /** 退出原因是不是意外断：没登录、额度用完、起不来、被叫停照原来的失败计数走，不算。 */
-  function isUnexpectedExit(reason) {
-    // 没写原因的普通关闭不当成意外断：那种多半是会话正常收尾，照原来的登记清理走。
-    if (reason === '' || reason === '会话进程退出') return false;
-    return classifyFailure('', reason) === 'crashed';
-  }
-
-  /**
-   * 意外断了又接着原会话：任务中心那件已经失联，先放回待领，再用同一个会话编号领回来。
-   * 顺手记进调度器的会话表，免得下一拍被当成没会话跟着的又放回队里。
-   */
-  function redispatchInSameSession(center, task, sessionId, reason, reasons, markStuck) {
-    const taskId = str(task['id']);
-    const memberId = str(task['lastMemberId']) || str(task['claim']?.['memberId']);
-    if (taskId === '' || memberId === '' || sessionId === '') return false;
-    const reopened = center['reassign']?.(SCHEDULER_ACTOR, { taskId, memberId: '' });
-    if (reopened?.ok !== true) return false;
-    const claimed = center['claim']?.(DISPATCHER_ACTOR, { taskId, memberId, sessionId });
-    if (claimed?.ok !== true) return false;
-    const nextTask = isRecord(claimed['task']) ? claimed['task'] : {};
-    if (markStuck) {
-      center['stuck']?.(DISPATCHER_ACTOR, {
-        taskId,
-        reason: `两次意外退出：第 1 次：${reasons[0] ?? ''}；第 2 次：${reasons[1] ?? ''}`,
-      });
-      emitNotice(
-        'dispatch_exit_stuck',
-        `「${str(nextTask['title'], taskId)}」两次意外退出，标成卡住等人看`,
-        [],
-        taskId,
-      );
-      // 标了卡住这件就到头了：退出账跟着清掉，别在内存里一直攒着。
-      forgetUnexpectedExits(taskId);
-      return true;
-    }
-    const card = typeof center['card'] === 'function' ? center['card'](taskId) : '';
-    const config = {
-      taskId,
-      sessionId,
-      memberId,
-      title: str(nextTask['title'], taskId),
-      text: card,
-    };
-    const prompt = `【任务中心】会话意外中断（${reason}），接着原会话重做这一件：\n${card}`;
-    if (centerDispatcher === null) {
-      // 派活程序刚起、成员还没就绪：排进待派队列，接好后再起，不当场失败。
-      startupRedispatchSessions.set(taskId, { nextTask, sessionId, memberId });
-      state.deferredDispatches.set(taskId, { config, prompt });
-    } else {
-      rememberCenterSession(nextTask, sessionId, taskId, memberId);
-      // 走普通派活那条路：成员还没就绪（不在岗、休息、额度、并发满了）就排进待派队列，等空出来再起。
-      void tryDispatch(config, prompt);
-    }
-    emitNotice(
-      'dispatch_exit_redispatch',
-      `「${str(nextTask['title'], taskId)}」意外退出，接着原会话重派一次`,
-      [],
-      taskId,
-    );
-    return true;
-  }
-
-  /**
-   * 把会话记进调度器会话表，免得下一拍被当成没会话跟着的又放回队里。
-   * external：这条会话是派活按中心里已有的编号领下来起的，交回由派活这一侧写回中心，那边只续租、放登记。
-   */
-  function rememberCenterSession(nextTask, sessionId, taskId, memberId, external = false) {
-    if (centerDispatcher === null) return;
-    centerDispatcher.sessions.set(sessionId, {
-      ...(external ? { external: true } : {}),
-      taskId,
-      memberId,
-      model: str(nextTask['claim']?.['model']),
-      worktreePath: str(nextTask['claim']?.['worktreePath']),
-      targetBranch: str(nextTask['workspace']?.['targetBranch']),
-      baseline: null,
-      reply: '',
-      round: null,
-      version: Number(nextTask['version']) || 0,
-      reviewAt: Number(nextTask['review']?.['at']) || 0,
-      renewedAt: Date.now(),
-      pausedAt: 0,
-      waitingAt: 0,
-      busy: true,
-      seenRunning: false,
-      settling: false,
-    });
-  }
-
-  /** 进程退出报完中心后：意外断的第一次原会话重派、第二次标卡住；其余照原来的失败计数走。 */
-  function handleUnexpectedExit(center, taskId, reason, sessionId, allowRedispatch) {
-    if (!allowRedispatch || !isUnexpectedExit(reason)) return;
-    let task;
-    try {
-      const current = typeof center['view'] === 'function' ? center['view']() : null;
-      task = (Array.isArray(current?.tasks) ? current.tasks : []).find(
-        (item) => isRecord(item) && item['id'] === taskId,
-      );
-    } catch {
-      return;
-    }
-    if (task === undefined) return;
-    const reasons = unexpectedExits.get(taskId) ?? [];
-    reasons.push(reason);
-    unexpectedExits.set(taskId, reasons);
-    redispatchInSameSession(
-      center,
-      task,
-      str(sessionId) || str(task['lastSessionId']),
-      reason,
-      reasons,
-      reasons.length >= 2,
-    );
-  }
-
-  /** 会话进程没交回就退了：当场报任务中心，还在做的标失联、放开文件；已交的中心不动作。 */
-  function reportProcessExited(taskId, reason, tail, sessionId = '', allowRedispatch = true) {
-    if (taskId === '') return false;
-    const center = centerOf();
-    if (center === null || typeof center['processExited'] !== 'function') return false;
-    let current;
-    try {
-      current = typeof center['view'] === 'function' ? center['view']() : null;
-    } catch {
-      return false;
-    }
-    const tasks = Array.isArray(current?.tasks) ? current.tasks : [];
-    if (
-      !tasks.some((item) => isRecord(item) && item['id'] === taskId && item['status'] === 'claimed')
-    ) {
-      return false;
-    }
-    try {
-      const result = center['processExited'](DISPATCHER_ACTOR, { taskId, reason, tail });
-      if (result?.ok !== true) return false;
-      if (sessionId !== '') {
-        const mirror = centerMirror.get(sessionId);
-        if (mirror !== undefined) mirror.exited = true;
-      }
-      handleUnexpectedExit(center, taskId, reason, sessionId, allowRedispatch);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  /**
-   * 任务中心记了 hung（90 秒没报平安）：只结束登记里这个会话的进程，再按进程退出那条路走。
-   * 事件会随任务状态反复回帧，按任务号加发生时间记下处理过的，不重复结束。
-   */
-  function handleHungEvents(centerView) {
-    const events = Array.isArray(centerView?.events) ? centerView.events : [];
-    const tasks = Array.isArray(centerView?.tasks) ? centerView.tasks : [];
-    for (const item of events) {
-      if (!isRecord(item) || item['kind'] !== 'hung') continue;
-      const taskId = str(item['taskId']);
-      const key = `${taskId}|${Number(item['at'])}`;
-      if (handledHung.has(key)) continue;
-      handledHung.add(key);
-      const task = tasks.find((row) => isRecord(row) && row['id'] === taskId);
-      if (task?.['status'] !== 'claimed') continue;
-      const sessionId = str(task['claim']?.['sessionId']);
-      const entry = sessionRegistry.find((row) => row.sessionId === sessionId);
-      // 没在本程序登记里的（主脑自己接的、别处起的）不碰别人的进程。
-      if (sessionId === '' || entry === undefined || entry.pid <= 0 || entry.pid === process.pid)
-        continue;
-      suppressedExits.add(sessionId);
-      const createdAt = Number(entry['createdAt']);
-      if (Number.isFinite(createdAt) && createdAt > 0) {
-        // 记下了创建时刻：核过一致才整棵结束，编号被复用就不杀。
-        const options = processTable ? { createdAt, processTable } : { createdAt };
-        killProcessTree(entry.pid, options);
-      } else {
-        // 没记创建时刻的（重启后从盘上认领的旧登记）：按老办法只结束单个 pid。
-        try {
-          process.kill(entry.pid, 'SIGTERM');
-        } catch {
-          // 进程已经没了也照旧报退出，任务中心那件不会一直挂在做。
-        }
-      }
-      reportProcessExited(taskId, '会话卡死，派活程序结束了会话进程', str(item['text']), sessionId);
-    }
-  }
-
-  function noteSessionEnded(sessionId, payload) {
-    const suppressed = suppressedExits.delete(sessionId);
-    const entry = sessionRegistry.find((item) => item.sessionId === sessionId);
-    if (!suppressed && entry !== undefined && str(entry['taskId']) !== '') {
-      const info = sessionExitInfo(payload, str(sessionErrors.get(sessionId)));
-      reportProcessExited(str(entry['taskId']), info.reason, info.tail, sessionId);
-    }
-    sessionErrors.delete(sessionId);
-    forgetSessionAlive(sessionId);
-    // 登记一律清掉：卡死那条也是本程序结束的，留着它下次启动还会被认成在跑。
-    if (removeSessionRegistry(sessionRegistry, sessionId)) void saveSessionRegistry();
-  }
-
-  function registryEntryOf(sessionId) {
-    return sessionRegistry.find((item) => item.sessionId === sessionId);
-  }
-
-  /** 这条登记现在还活着吗：pid 认得出就看进程；认不出就看成员回帧、问活的结果。 */
-  function entryAliveNow(entry) {
-    if (!isRecord(entry)) return false;
-    if (entry.status === 'closed' || entry.status === 'idle') return false;
-    if (entry.pid > 0) {
-      try {
-        return pidIsAlive(entry.pid) === true;
-      } catch {
-        return false;
-      }
-    }
-    if (memberAliveSessions.has(entry.sessionId)) return true;
-    const deadline = probeDeadlines.get(entry.sessionId);
-    if (deadline !== undefined) return Date.now() < deadline;
-    // 刚起的会话还没回帧：留一个问活的窗口，别当场判失联。
-    return entry.startedAt > 0 && Date.now() - entry.startedAt <= probeTimeoutMs;
-  }
-
-  /** 会话回帧说还在跑：记下来，问活的等待当场结掉。 */
-  function noteSessionAlive(sessionId) {
-    const id = str(sessionId);
-    if (id === '') return;
-    memberAliveSessions.add(id);
-    probeDeadlines.delete(id);
-  }
-
-  /** 会话关了或重开了：上一次的判活结论作废。 */
-  function forgetSessionAlive(sessionId) {
-    const id = str(sessionId);
-    if (id === '') return;
-    memberAliveSessions.delete(id);
-    probeDeadlines.delete(id);
-  }
-
-  /**
-   * 等会话真停下：关闭帧一到就结；到点还没关就算没停，由调用方硬停。
-   * 单测和停机都不会留定时器在外面：句柄记在 stopWaiterTimers，卸载时一并收掉。
-   */
-  function waitSessionStopped(sessionId, timeoutMs) {
-    if (sessionId === '' || !isSessionAlive(sessionId)) return Promise.resolve(true);
-    return new Promise((resolve) => {
-      let timer = null;
-      const settle = (stopped) => {
-        const waiters = stopWaiters.get(sessionId);
-        waiters?.delete(settle);
-        if (waiters !== undefined && waiters.size === 0) stopWaiters.delete(sessionId);
-        if (timer !== null) {
-          clearTimeout(timer);
-          stopWaiterTimers.delete(timer);
-        }
-        resolve(stopped);
-      };
-      timer = setTimeout(() => settle(!isSessionAlive(sessionId)), Math.max(0, timeoutMs));
-      timer?.unref?.();
-      stopWaiterTimers.add(timer);
-      const waiters = stopWaiters.get(sessionId) ?? new Set();
-      waiters.add(settle);
-      stopWaiters.set(sessionId, waiters);
-    });
-  }
-
-  /** 这个会话关了：等它停下的人当场结掉。 */
-  function settleStopWaiters(sessionId) {
-    const waiters = stopWaiters.get(sessionId);
-    if (waiters === undefined) return;
-    for (const settle of [...waiters]) settle(true);
-  }
-
-  /** 问成员插件这些没有 pid 的会话还在吗：活着的会回 acp/state 帧，到点没回话就算失联。 */
-  function probeMemberSessions(entries) {
-    const now = Date.now();
-    const byMember = new Map();
-    for (const entry of entries) {
-      probeDeadlines.set(entry.sessionId, now + probeTimeoutMs);
-      if (!PROBE_ALIVE_MEMBERS.has(entry.memberId)) continue;
-      const list = byMember.get(entry.memberId) ?? [];
-      list.push(entry.sessionId);
-      byMember.set(entry.memberId, list);
-    }
-    for (const [memberId, sessionIds] of byMember) {
-      ctx.emit(ACP_COMMAND_EVENT, { op: 'probe-alive', memberId, sessionIds });
-    }
-    const timer = resources?.timer?.setTimeout?.(() => {
-      probeTimers.delete(timer);
-      reconcileSessions();
-    }, probeTimeoutMs);
-    if (timer !== undefined && timer !== null) probeTimers.add(timer);
-  }
-
-  /** 扫一遍没人判过的登记：没有 pid、本程序又没有它的回帧的会话，问成员插件。 */
-  function probeSilentSessions() {
-    const now = Date.now();
-    const candidates = sessionsToProbe(sessionRegistry).filter(
-      (entry) =>
-        !memberAliveSessions.has(entry.sessionId) &&
-        !probeDeadlines.has(entry.sessionId) &&
-        !(entry.startedAt > 0 && now - entry.startedAt <= probeTimeoutMs),
-    );
-    if (candidates.length > 0) probeMemberSessions(candidates);
-  }
-
-  /**
-   * 会话登记对账：成员说会话不在了、或任务中心说这件已交回，登记和在跑表一起收 closed，
-   * 不再算在跑；收掉的是失联（不是已交回）的，把任务放回队里重派，不一挂着就一直算在跑。
-   * 在跑表里不在登记、任务又已经收口（或查不到这件）的孤儿行一并收掉，别一直占着名额。
-   */
-  function reconcileSessions() {
-    const center = centerOf();
-    let tasks = [];
-    if (center !== null && typeof center['view'] === 'function') {
-      try {
-        const view = center['view']();
-        tasks = Array.isArray(view?.tasks) ? view.tasks : [];
-      } catch {
-        tasks = [];
-      }
-    }
-    const statusOf = (taskId) => {
-      const row = tasks.find((item) => isRecord(item) && item['id'] === taskId);
-      return isRecord(row) ? str(row['status']) : '';
-    };
-    // 任务中心查不到这件也算收口：登记和会话都不可信的孤儿行，留着只会一直算在跑。
-    const taskFinishedOrGone = (taskId) => {
-      const row = tasks.find((item) => isRecord(item) && item['id'] === taskId);
-      return isRecord(row) ? isFinishedTaskStatus(str(row['status'])) : true;
-    };
-    const closedSessions = [
-      ...reconcileSessionRegistry({
-        registry: sessionRegistry,
-        state,
-        sessionAlive: (sessionId) => entryAliveNow(registryEntryOf(sessionId)),
-        taskStatusOf: statusOf,
-      }),
-      ...closeOrphanRunningSessions({
-        runningSessions: state.runningSessions,
-        registry: sessionRegistry,
-        taskFinished: taskFinishedOrGone,
-      }),
-    ];
-    if (closedSessions.length === 0) return [];
-    // 会话彻底收口：对应的意外退出账一并清掉。
-    for (const sessionId of closedSessions) {
-      const taskId =
-        str(registryEntryOf(sessionId)?.['taskId']) ||
-        str(
-          tasks.find(
-            (item) =>
-              isRecord(item) &&
-              isRecord(item['claim']) &&
-              str(item['claim']['sessionId']) === sessionId,
-          )?.['id'],
-        );
-      forgetUnexpectedExits(taskId);
-    }
-    for (const sessionId of closedSessions) forgetSessionAlive(sessionId);
-    void saveSessionRegistry();
-    for (const sessionId of closedSessions) {
-      const row = tasks.find(
-        (item) =>
-          isRecord(item) &&
-          isRecord(item['claim']) &&
-          str(item['claim']['sessionId']) === sessionId,
-      );
-      if (!isRecord(row) || str(row['status']) !== 'claimed') continue;
-      try {
-        center['requeue']?.(DISPATCHER_ACTOR, {
-          taskId: str(row['id']),
-          reason: '成员会话失联，放回队里重派',
-        });
-      } catch {
-        // 这一件刚好被改掉了：跳过，别拦着其余的。
-      }
-    }
-    emitState();
-    return closedSessions;
-  }
-  /**
-   * 会话被彻底删掉（不是进「最近删除」）：登记里这条跟着去掉并落盘，别等重启再认领一个已经不存在的会话。
-   * 别的插件各清各的，这里只管派活自己的登记和留着的报错。
-   */
-  function forgetDeletedSession(payload) {
-    const deleted = parseGroupsSessionDeletedEvent(payload);
-    if (deleted === null) return;
-    sessionErrors.delete(deleted.sessionId);
-    if (removeSessionRegistry(sessionRegistry, deleted.sessionId)) void saveSessionRegistry();
-  }
-  const pidIsAlive =
-    isRecord(resources) && typeof resources['pidIsAlive'] === 'function'
-      ? resources['pidIsAlive']
-      : (pid) => {
-          if (!Number.isInteger(pid) || pid <= 0) return false;
-          try {
-            process.kill(pid, 0);
-            return true;
-          } catch (error) {
-            return error?.code === 'EPERM';
-          }
-        };
-  if (registryFs !== null && typeof registryFs.readText === 'function') {
-    try {
-      const text = await registryFs.readText(registryPath);
-      sessionRegistry.push(...parseSessionRegistry(text));
-    } catch {
-      // 没有登记文件就按老办法对账。
-    }
-  }
-  const reclaimed = reclaimLiveSessions(state, sessionRegistry, pidIsAlive);
-  // 没有 pid 的登记不判死：先问成员插件还在不在，等不到回话由问活定时器收口。
-  if (reclaimed.pending.length > 0) probeMemberSessions(reclaimed.pending);
-  if (reclaimed.dead.length > 0) {
-    for (const entry of reclaimed.dead) {
-      reportProcessExited(
-        str(entry['taskId']),
-        '派活程序重启时发现会话进程已经没了',
-        '',
-        str(entry['sessionId']),
-      );
-    }
-    await saveSessionRegistry();
-  }
+  // 还没拆成块的公共动作先挂 shared 上，块要用就经 shared 取；等它那块拆出去再挪走。
+  shared.durationFromResources = durationFromResources;
+  shared.fileFor = fileFor;
+  shared.emitState = emitState;
+  shared.emitNotice = emitNotice;
+  shared.centerOf = centerOf;
+  shared.tryDispatch = tryDispatch;
+  // 会话登记、进程判活、对账、失联这一块在 server/sessions.mjs。
+  shared.sessions = createSessions(shared);
+  // 起来先对一次账：读回会话登记，认领还活着的成员会话，没进程的问成员判活。
+  await shared.sessions.restore();
   const selfRelease = createSelfRelease({
     run: (repo, logFile) => {
       if (typeof resources?.exec?.run !== 'function') {
@@ -941,7 +404,7 @@ export default async function apply(ctx, resources) {
   function noteCenterStep(center, taskId, title, kind, text) {
     if (center !== null && typeof center['note'] === 'function') {
       try {
-        center['note'](DISPATCHER_ACTOR, { taskId, kind, text });
+        center['note'](shared.DISPATCHER_ACTOR, { taskId, kind, text });
       } catch {
         // 连事件也记不上：下面的提示照发，不因为记不上就不报。
       }
@@ -957,7 +420,7 @@ export default async function apply(ctx, resources) {
    * 中心不让接（依赖没通过、文件撞车这类）回 { ok:false, error }，由 dispatchTask 当场回失败、不起会话。
    */
   function attachToCenter(center, record, taskId, sessionId, memberId, title) {
-    const claimed = center['claim']?.(DISPATCHER_ACTOR, {
+    const claimed = center['claim']?.(shared.DISPATCHER_ACTOR, {
       taskId,
       memberId,
       sessionId,
@@ -966,7 +429,7 @@ export default async function apply(ctx, resources) {
     const started =
       claimed?.ok === true
         ? claimed
-        : center['startBySelf']?.(SCHEDULER_ACTOR, {
+        : center['startBySelf']?.(shared.SCHEDULER_ACTOR, {
             taskId,
             who: memberId,
             sessionId,
@@ -988,9 +451,10 @@ export default async function apply(ctx, resources) {
       renewedAt: Date.now(),
       requesterConversationId: str(record['requesterConversationId']),
     };
-    centerMirror.set(sessionId, mirror);
+    shared.centerMirror.set(sessionId, mirror);
     // 真领下来的才登记会话：退回「自己在做」的那件没有成员会话，交回由派活这一侧写回中心。
-    if (claimed?.ok === true) rememberCenterSession(task, sessionId, taskId, memberId, true);
+    if (claimed?.ok === true)
+      shared.sessions.rememberCenterSession(task, sessionId, taskId, memberId, true);
     return mirror;
   }
 
@@ -1023,7 +487,7 @@ export default async function apply(ctx, resources) {
     if ('verify' in record && str(record['verify']) === '') {
       return { ok: false, error: '任务写得不够清楚，不能派：缺怎么验' };
     }
-    const published = center['publish'](SCHEDULER_ACTOR, {
+    const published = center['publish'](shared.SCHEDULER_ACTOR, {
       id: taskId,
       title,
       goal: text === '' ? title : text,
@@ -1054,7 +518,7 @@ export default async function apply(ctx, resources) {
       renewedAt: 0,
       requesterConversationId: str(record['requesterConversationId']),
     };
-    centerMirror.set(sessionId, mirror);
+    shared.centerMirror.set(sessionId, mirror);
     return mirror;
   }
 
@@ -1064,7 +528,7 @@ export default async function apply(ctx, resources) {
     if (mirror.doing === true) return;
     const center = centerOf();
     if (center === null || typeof center['startBySelf'] !== 'function') return;
-    const started = center['startBySelf'](SCHEDULER_ACTOR, {
+    const started = center['startBySelf'](shared.SCHEDULER_ACTOR, {
       taskId: mirror.taskId,
       who: mirror.memberId,
       note: `经 dispatch_task 派出，${memberLabel(mirror.memberId)} 在做`,
@@ -1074,7 +538,7 @@ export default async function apply(ctx, resources) {
 
   /** 这条会话记下的起始时刻：会话登记里记的派出时间，没有就用镜像建出来时记的。 */
   function sessionStartedAt(sessionId, mirror) {
-    const fromEntry = Number(registryEntryOf(sessionId)?.['startedAt']);
+    const fromEntry = Number(shared.sessions.registryEntryOf(sessionId)?.['startedAt']);
     if (Number.isFinite(fromEntry) && fromEntry > 0) return fromEntry;
     const fromMirror = Number(mirror?.['startedAt']);
     return Number.isFinite(fromMirror) && fromMirror > 0 ? fromMirror : 0;
@@ -1100,7 +564,7 @@ export default async function apply(ctx, resources) {
     const center = centerOf();
     if (center === null) return;
     const now = Date.now();
-    for (const [sessionId, mirror] of centerMirror) {
+    for (const [sessionId, mirror] of shared.centerMirror) {
       if (!mirror.doing) {
         markCenterDoing(mirror);
         continue;
@@ -1122,12 +586,15 @@ export default async function apply(ctx, resources) {
         continue;
       }
       if (now - mirror.renewedAt < MIRROR_RENEW_EVERY_MS) continue;
-      center['renew']?.(DISPATCHER_ACTOR, { taskId: mirror.taskId, memberId: mirror.memberId });
+      center['renew']?.(shared.DISPATCHER_ACTOR, {
+        taskId: mirror.taskId,
+        memberId: mirror.memberId,
+      });
       mirror.renewedAt = now;
     }
     // 镜像已经收了的会话不再留着记号。
     for (const sessionId of noFrameRenewNotes) {
-      if (!centerMirror.has(sessionId)) noFrameRenewNotes.delete(sessionId);
+      if (!shared.centerMirror.has(sessionId)) noFrameRenewNotes.delete(sessionId);
     }
   }
 
@@ -1136,7 +603,7 @@ export default async function apply(ctx, resources) {
   let lastMirrorSyncAt = 0;
   function syncCenterMirrorsOnFrame() {
     const now = Date.now();
-    const pending = [...centerMirror.values()].some((mirror) => mirror.doing !== true);
+    const pending = [...shared.centerMirror.values()].some((mirror) => mirror.doing !== true);
     if (!pending && now - lastMirrorSyncAt < MIRROR_SYNC_EVERY_MS) return;
     lastMirrorSyncAt = now;
     syncCenterMirrors();
@@ -1161,10 +628,10 @@ export default async function apply(ctx, resources) {
    */
   function requesterConversationOf(taskId, sessionId = '') {
     if (sessionId !== '') {
-      const mirror = centerMirror.get(sessionId);
+      const mirror = shared.centerMirror.get(sessionId);
       if (mirror !== undefined) return str(mirror['requesterConversationId']);
     }
-    for (const mirror of centerMirror.values()) {
+    for (const mirror of shared.centerMirror.values()) {
       if (mirror.taskId === taskId) return str(mirror['requesterConversationId']);
     }
     const record = state.dispatchRecords.find((item) => str(item?.['taskId']) === taskId);
@@ -1443,7 +910,7 @@ export default async function apply(ctx, resources) {
   function followCenterMirror(payload, sessionClosedWithoutResult = false) {
     const record = isRecord(payload) ? payload : {};
     const sessionId = str(record['sessionId']);
-    const mirror = centerMirror.get(sessionId);
+    const mirror = shared.centerMirror.get(sessionId);
     if (mirror === undefined) return;
     // 走自己通道的成员（Marvis）收尾失败时只发 dispatch/notice，不发 member/attention；
     // 会话关了还没交回结果就按作废收尾，别让中心那件一直挂在「在做」、旧队列一直 queued。
@@ -1452,7 +919,7 @@ export default async function apply(ctx, resources) {
     if (reason !== 'completed' && reason !== 'aborted') return;
     const center = centerOf();
     if (center === null) return;
-    centerMirror.delete(sessionId);
+    shared.centerMirror.delete(sessionId);
     if (reason === 'completed') {
       const handoff = str(record['body']).split('\n')[0].slice(0, 80);
       notifyRequester(
@@ -1461,7 +928,7 @@ export default async function apply(ctx, resources) {
       );
       // 照中心里已有的编号领下来的这件：交上去等调度验收，不替调度直接打勾（打勾会跳过待验收）。
       if (mirror.source === 'claim') {
-        const submitted = center['submit']?.(DISPATCHER_ACTOR, {
+        const submitted = center['submit']?.(shared.DISPATCHER_ACTOR, {
           taskId: mirror.taskId,
           summary: centerSubmitSummary(record),
           fromDispatch: true,
@@ -1479,11 +946,11 @@ export default async function apply(ctx, resources) {
             );
           }
         }
-        forgetUnexpectedExits(mirror.taskId);
+        shared.sessions.forgetUnexpectedExits(mirror.taskId);
         runCenter(tickCenter);
         return;
       }
-      const accepted = center['accept']?.(SCHEDULER_ACTOR, {
+      const accepted = center['accept']?.(shared.SCHEDULER_ACTOR, {
         taskId: mirror.taskId,
         note: `成员做完，按会话结果验收（经 dispatch_task 派出）：${mirror.title}`,
         fromDispatch: true,
@@ -1504,7 +971,7 @@ export default async function apply(ctx, resources) {
         }
       }
       // 这件验收完到头了：意外退出账跟着清掉。
-      forgetUnexpectedExits(mirror.taskId);
+      shared.sessions.forgetUnexpectedExits(mirror.taskId);
       // 验收完名额让出来了：立刻按空位再派一轮。
       runCenter(tickCenter);
       return;
@@ -1519,7 +986,7 @@ export default async function apply(ctx, resources) {
     );
     if (mirror.exited !== true) {
       // 已经报过进程退出的不用再作废：任务中心那件已是失联，再作废会盖掉退出原因。
-      const cancelled = center['cancel']?.(SCHEDULER_ACTOR, {
+      const cancelled = center['cancel']?.(shared.SCHEDULER_ACTOR, {
         taskId: mirror.taskId,
         reason: cancelReason,
         fromDispatch: true,
@@ -1534,7 +1001,7 @@ export default async function apply(ctx, resources) {
         );
       }
       // 真正作废（不是意外退出后原会话重派）：这件到头了，退出账清掉。
-      forgetUnexpectedExits(mirror.taskId);
+      shared.sessions.forgetUnexpectedExits(mirror.taskId);
     }
     // 这件离手了：名额让出来，立刻按空位再派一轮。
     runCenter(tickCenter);
@@ -1556,7 +1023,7 @@ export default async function apply(ctx, resources) {
     const sessionId = str(attention['sessionId']);
     if (sessionId === '') return false;
     const running = state.runningSessions.find((item) => item.sessionId === sessionId);
-    const mirror = centerMirror.get(sessionId);
+    const mirror = shared.centerMirror.get(sessionId);
     const startFailure = START_FAILURE_TEXT.test(
       `${str(attention['title'])}\n${str(attention['body'])}`,
     );
@@ -1575,15 +1042,17 @@ export default async function apply(ctx, resources) {
     );
     upsertRunningSession(state, { sessionId, memberId, status: 'closed' });
     // 这条会话再没有回帧了：上一次的判活结论作废，别让它接着算在跑。
-    forgetSessionAlive(sessionId);
+    shared.sessions.forgetSessionAlive(sessionId);
     const taskId =
-      mirror === undefined ? str(registryEntryOf(sessionId)?.['taskId']) : mirror.taskId;
+      mirror === undefined
+        ? str(shared.sessions.registryEntryOf(sessionId)?.['taskId'])
+        : mirror.taskId;
     const reason =
       [str(attention['title']), str(attention['body'])].filter((item) => item !== '').join('：') ||
       'ACP 命令失败';
     recordDispatchFailure(state, { taskId, memberId, reasons: [reason] });
     if (mirror !== undefined) {
-      centerMirror.delete(sessionId);
+      shared.centerMirror.delete(sessionId);
       // 派活方也告诉一声：这件没起来、已经放回队里，别让它以为派出去了在等。
       notifyRequester(
         mirror,
@@ -1592,7 +1061,7 @@ export default async function apply(ctx, resources) {
       const center = centerOf();
       if (center !== null) {
         // 放回队里：会话没起来等于没派成，等下一拍重新派给能做的成员。
-        const putBack = center['reassign']?.(SCHEDULER_ACTOR, {
+        const putBack = center['reassign']?.(shared.SCHEDULER_ACTOR, {
           taskId: mirror.taskId,
           memberId: '',
         });
@@ -1609,19 +1078,6 @@ export default async function apply(ctx, resources) {
     }
     emitState();
     return true;
-  }
-
-  /** 会话还在不在：风重启后会话表是空的，闭掉的也不算。 */
-  function isSessionAlive(sessionId) {
-    if (sessionId === '') return false;
-    if (
-      state.runningSessions.some((item) => item.sessionId === sessionId && item.status !== 'closed')
-    ) {
-      return true;
-    }
-    // 没有 pid 的会话还没回帧：登记里认得出活着就不当孤儿重排。
-    const entry = registryEntryOf(sessionId);
-    return entry !== undefined && entryAliveNow(entry);
   }
 
   /** 回给基座的在跑会话数：closed / idle 不算还占着成员。 */
@@ -1673,9 +1129,9 @@ export default async function apply(ctx, resources) {
       const claim = isRecord(task['claim']) ? task['claim'] : {};
       // 主助手自己标在做的没有成员会话，不算孤儿。
       if (claim['bySelf'] === true) continue;
-      if (isSessionAlive(str(claim['sessionId']))) continue;
+      if (shared.sessions.isSessionAlive(str(claim['sessionId']))) continue;
       try {
-        center['requeue'](DISPATCHER_ACTOR, {
+        center['requeue'](shared.DISPATCHER_ACTOR, {
           taskId: str(task['id']),
           reason: '风重启，原会话没了，放回队里',
         });
@@ -1888,14 +1344,14 @@ export default async function apply(ctx, resources) {
       state: {
         ...viewState(state),
         ...(extra === null ? {} : extra),
-        stall: centerDispatcher?.stall() ?? null,
+        stall: shared.centerDispatcher?.stall() ?? null,
         quotaWindows: quotaView(),
-        skipped: (centerDispatcher?.skipped() ?? state.skipped)
+        skipped: (shared.centerDispatcher?.skipped() ?? state.skipped)
           .slice(0, SKIPPED_STATE_LIMIT)
           .map((item) => ({ ...item })),
         selfRelease: selfRelease.view(),
         // 诊断用：意外退出计数（任务收口后清零），用例据此核对没有只加不删。
-        unexpectedExits: Object.fromEntries(unexpectedExits),
+        unexpectedExits: shared.sessions.unexpectedExitSnapshot(),
       },
     });
   }
@@ -1913,16 +1369,16 @@ export default async function apply(ctx, resources) {
    * 这一轮没派出件、也没新记的没派原因时没人发状态，所以进出停摆时这里补发一次，停摆没变就不发。
    */
   function reportStall() {
-    const key = stallKeyOf(centerDispatcher?.stall?.());
+    const key = stallKeyOf(shared.centerDispatcher?.stall?.());
     if (key === lastStallKey) return;
     lastStallKey = key;
     emitState();
   }
 
   function tickCenter() {
-    if (centerDispatcher === null) return Promise.resolve();
+    if (shared.centerDispatcher === null) return Promise.resolve();
     return Promise.resolve()
-      .then(() => centerDispatcher.tick())
+      .then(() => shared.centerDispatcher.tick())
       .finally(reportStall);
   }
 
@@ -2732,16 +2188,16 @@ export default async function apply(ctx, resources) {
     if (isRecord(error) && error['memberStartHandled'] === true) return;
     const detail = error instanceof Error ? error.message : String(error ?? '');
     const reason = detail === '' ? '没起来，没拿到原因' : detail;
-    forgetSessionAlive(sessionId);
+    shared.sessions.forgetSessionAlive(sessionId);
     // 会话登记也一并撤掉：没起来的会话没有进程，留着下次启动会被当成还在跑。
-    if (removeSessionRegistry(sessionRegistry, sessionId)) void saveSessionRegistry();
-    const mirror = centerMirror.get(sessionId);
+    shared.sessions.forgetSession(sessionId);
+    const mirror = shared.centerMirror.get(sessionId);
     const taskId = mirror === undefined ? str(config.taskId) : mirror.taskId;
-    if (mirror !== undefined) centerMirror.delete(sessionId);
+    if (mirror !== undefined) shared.centerMirror.delete(sessionId);
     recordDispatchFailure(state, { taskId, memberId, reasons: [reason] });
     const center = centerOf();
     if (center !== null && mirror !== undefined) {
-      const putBack = center['reassign']?.(SCHEDULER_ACTOR, { taskId, memberId: '' });
+      const putBack = center['reassign']?.(shared.SCHEDULER_ACTOR, { taskId, memberId: '' });
       if (putBack?.ok !== true) {
         noteCenterStep(
           center,
@@ -2815,7 +2271,7 @@ export default async function apply(ctx, resources) {
       ...(typeof config.cwd === 'string' && config.cwd !== '' ? { cwd: config.cwd } : {}),
       ...withDraftMode(launchOverridesFor(config, memberId), config, memberId),
     });
-    noteSessionStarted(config);
+    shared.sessions.noteSessionStarted(config);
     // 同一条成员会话只在头一件活带规则和记忆：后面接着在这条会话里做的，成员早读过，不再塞一遍。
     const firstText = sessionsGivenMemory.has(config.sessionId)
       ? null
@@ -3084,8 +2540,8 @@ export default async function apply(ctx, resources) {
       // 没派成也在任务中心记一件再作废：看得见「这件派过、没派出去、为什么」。
       const failedMirror = publishToCenter(record, taskId, sessionId, requestedMemberId);
       if (failedMirror !== null && failedMirror['ok'] !== false) {
-        centerMirror.delete(sessionId);
-        centerOf()?.['cancel']?.(SCHEDULER_ACTOR, {
+        shared.centerMirror.delete(sessionId);
+        centerOf()?.['cancel']?.(shared.SCHEDULER_ACTOR, {
           taskId: failedMirror.taskId,
           reason: failureReason,
           fromDispatch: true,
@@ -3105,7 +2561,12 @@ export default async function apply(ctx, resources) {
     // 后面中心那步收不收这件纸面活，都不影响这条会话的进程要能被整棵结束。
     const knownPid = Number(record['pid']);
     if (Number.isInteger(knownPid) && knownPid > 0) {
-      noteSessionStarted({ taskId, sessionId, memberId: plannedMemberId, pid: knownPid });
+      shared.sessions.noteSessionStarted({
+        taskId,
+        sessionId,
+        memberId: plannedMemberId,
+        pid: knownPid,
+      });
     }
     const plannedModel = rulePlan === null ? record['model'] : str(rulePlan.model) || undefined;
     const plannedEffort = rulePlan === null ? record['effort'] : str(rulePlan.effort) || undefined;
@@ -3286,7 +2747,7 @@ export default async function apply(ctx, resources) {
     const goal = text === '' ? title : text;
     const childReadOnly = record['readOnly'] === true;
     if (center !== null && typeof center['propose'] === 'function') {
-      center['propose'](SCHEDULER_ACTOR, {
+      center['propose'](shared.SCHEDULER_ACTOR, {
         id: taskId,
         title,
         goal,
@@ -3319,7 +2780,7 @@ export default async function apply(ctx, resources) {
       });
       if (center !== null && typeof center['publish'] === 'function') {
         const childTitle = `【双方案】${title} · ${memberLabel(memberId)} 的方案`;
-        const childPublished = center['publish'](SCHEDULER_ACTOR, {
+        const childPublished = center['publish'](shared.SCHEDULER_ACTOR, {
           id: childTaskId,
           parentId: taskId,
           title: childTitle,
@@ -3346,7 +2807,7 @@ export default async function apply(ctx, resources) {
             renewedAt: 0,
             requesterConversationId: str(record['requesterConversationId']),
           };
-          centerMirror.set(`dual-${taskId}-${memberId}`, mirror);
+          shared.centerMirror.set(`dual-${taskId}-${memberId}`, mirror);
           markCenterDoing(mirror);
         }
       }
@@ -3516,7 +2977,7 @@ export default async function apply(ctx, resources) {
    * 返回 null 表示没有会话跟着这件（主脑自己接的、已经停了的）。
    */
   function sessionOfTask(taskId, hintSessionId) {
-    for (const [sessionId, mirror] of centerMirror) {
+    for (const [sessionId, mirror] of shared.centerMirror) {
       if (mirror.taskId !== taskId) continue;
       return { sessionId, memberId: mirror.memberId, title: mirror.title };
     }
@@ -3532,7 +2993,7 @@ export default async function apply(ctx, resources) {
         title,
       };
     }
-    for (const entry of sessionRegistry) {
+    for (const entry of shared.sessions.entries()) {
       if (str(entry['taskId']) !== taskId || str(entry['sessionId']) === '') continue;
       return { sessionId: str(entry['sessionId']), memberId: str(entry['memberId']), title };
     }
@@ -3560,21 +3021,22 @@ export default async function apply(ctx, resources) {
     let stop = 'none';
     if (found !== null) {
       // 先清镜像再发停止：随后那条关闭回帧就不会把这件按失败作废。
-      centerMirror.delete(found.sessionId);
+      shared.centerMirror.delete(found.sessionId);
       // 这一次关闭是本程序叫停的：退出照常记，但不算意外断。
-      suppressedExits.add(found.sessionId);
+      shared.sessions.suppressExit(found.sessionId);
       emitAcp('cancel', { sessionId: found.sessionId, memberId: found.memberId });
-      if (await waitSessionStopped(found.sessionId, stopSoftTimeoutMs)) {
+      const { soft: stopSoftTimeoutMs, hard: stopHardTimeoutMs } = shared.sessions.stopTimeouts();
+      if (await shared.sessions.waitSessionStopped(found.sessionId, stopSoftTimeoutMs)) {
         stop = 'soft';
-      } else if (PROBE_ALIVE_MEMBERS.has(found.memberId)) {
+      } else if (shared.sessions.asksMemberAlive(found.memberId)) {
         // 没有进程可杀的成员（Marvis）：硬停用它的 close，不往 acp-driver 发 kill-parent。
         emitAcp('close', { sessionId: found.sessionId, memberId: found.memberId });
-        stop = (await waitSessionStopped(found.sessionId, stopHardTimeoutMs))
+        stop = (await shared.sessions.waitSessionStopped(found.sessionId, stopHardTimeoutMs))
           ? 'hard'
           : 'hard-wait';
       } else {
         emitAcp('kill-parent', { sessionId: found.sessionId });
-        stop = (await waitSessionStopped(found.sessionId, stopHardTimeoutMs))
+        stop = (await shared.sessions.waitSessionStopped(found.sessionId, stopHardTimeoutMs))
           ? 'hard'
           : 'hard-wait';
       }
@@ -3586,7 +3048,7 @@ export default async function apply(ctx, resources) {
       error = '任务中心没接上';
     } else {
       try {
-        const result = center['requeue'](DISPATCHER_ACTOR, {
+        const result = center['requeue'](shared.DISPATCHER_ACTOR, {
           taskId,
           reason: '右栏停下，放回队里',
           // 停下的件停在队里等人点「接着派」：派活下一拍不再领走重做。
@@ -3760,7 +3222,7 @@ export default async function apply(ctx, resources) {
   // 任务中心：有能领的活、成员有空位就替它领一件起会话，说完交上去等调度验收。
   // 上次风在出新版时被关掉的，接上来标成没出成，「关于与更新」里能再出一次。
   if (pluginDataDir !== '' && typeof ctx?.fs === 'function') void selfRelease.restore();
-  centerDispatcher = wireCenterDispatcher({
+  shared.centerDispatcher = wireCenterDispatcher({
     ctx,
     resources,
     startAndPrompt,
@@ -3793,10 +3255,12 @@ export default async function apply(ctx, resources) {
       ctx.emit('plugin/log', { type: 'plugin/log', pluginId: 'dispatch', level: 'info', message }),
   });
   // 启动时排队的重派：调度器接好了，补记会话表，再按待派队列起会话。
-  for (const [queuedTaskId, { nextTask, sessionId, memberId }] of startupRedispatchSessions) {
-    rememberCenterSession(nextTask, sessionId, queuedTaskId, memberId);
+  for (const [
+    queuedTaskId,
+    { nextTask, sessionId, memberId },
+  ] of shared.sessions.takeStartupRedispatch()) {
+    shared.sessions.rememberCenterSession(nextTask, sessionId, queuedTaskId, memberId);
   }
-  startupRedispatchSessions.clear();
   for (const memberId of new Set(
     [...state.deferredDispatches.values()].map((item) => item.config.memberId),
   )) {
@@ -3821,9 +3285,9 @@ export default async function apply(ctx, resources) {
   const SESSION_SCAN_EVERY_MS = 30_000;
   const sessionScan = { handle: null };
   function hasLiveSessions() {
-    if (centerMirror.size > 0) return true;
+    if (shared.centerMirror.size > 0) return true;
     if (state.runningSessions.some((item) => item.status !== 'closed')) return true;
-    return sessionRegistry.some((entry) => entryAliveNow(entry));
+    return shared.sessions.anyAlive();
   }
   function clearSessionScan() {
     if (sessionScan.handle === null) return;
@@ -3839,8 +3303,8 @@ export default async function apply(ctx, resources) {
     const run = () => {
       sessionScan.handle = null;
       if (stoppingForShutdown) return;
-      probeSilentSessions();
-      reconcileSessions();
+      shared.sessions.probeSilentSessions();
+      shared.sessions.reconcileSessions();
       syncCenterMirrors();
       armSessionScan();
     };
@@ -3869,7 +3333,7 @@ export default async function apply(ctx, resources) {
       return running;
     });
     const stopSessionDeleted = ctx.on(GROUPS_SESSION_DELETED_EVENT, (payload) => {
-      forgetDeletedSession(payload);
+      shared.sessions.forgetDeletedSession(payload);
     });
     // 退回文件要按会话的工作目录找工作副本：acp-driver 一发 session/env 就记一份。
     const stopSessionEnv = ctx.on(SESSION_ENV_EVENT, (payload) => {
@@ -3995,10 +3459,10 @@ export default async function apply(ctx, resources) {
         // 在跑数变了：让任务中心重发一次状态，右栏「在做 N」当场跟上，不靠定时轮询。
         emitTaskBoard('state', {});
       }
-      if (session.status === 'running') noteSessionAlive(session.sessionId);
+      if (session.status === 'running') shared.sessions.noteSessionAlive(session.sessionId);
       if (session.status === 'closed') {
-        noteSessionEnded(session.sessionId, payload);
-        settleStopWaiters(session.sessionId);
+        shared.sessions.noteSessionEnded(session.sessionId, payload);
+        shared.sessions.settleStopWaiters(session.sessionId);
         void drainDeferred(session.memberId);
         // 会话关闭即没有再做的一轮：还有派活镜像就按失败作废（完成的那件上面已删镜像，这里不重复动）。
         followCenterMirror(
@@ -4009,7 +3473,7 @@ export default async function apply(ctx, resources) {
       // ACP 回帧就是派活这一拍：按节流续一次镜像租，不再等 30 秒那班车。
       syncCenterMirrorsOnFrame();
       if (session.status === 'running') {
-        centerDispatcher.onAlive(session.sessionId);
+        shared.centerDispatcher.onAlive(session.sessionId);
       } else {
         // 有会话停下或关了，空出位置：看看任务中心有没有能派的，补上了立刻跟派活方说一声。
         runCenter(async () => {
@@ -4062,17 +3526,17 @@ export default async function apply(ctx, resources) {
       }
       const board = isRecord(record['state']) ? record['state'] : {};
       if (isRecord(board['center'])) {
-        handleHungEvents(board['center']);
+        shared.sessions.handleHungEvents(board['center']);
         // 失联、卡住、没进展、疑似卡死：事件一出现就推给派活方，不等下一拍。
         notifyBoardEvents(board['center']);
         // 成员起不来、会话崩、换人：失败每多一条就推一条，派活方不用干等到交回。
         notifyMemberFailures(board['center']);
         // 每回收一次任务中心状态都对一次账：成员没关会话、任务已交回的登记在这里收口。
-        probeSilentSessions();
-        reconcileSessions();
+        shared.sessions.probeSilentSessions();
+        shared.sessions.reconcileSessions();
         // 任务中心状态帧就是派活这一拍：跑一轮派活，进出停摆各补发一次状态。
         runCenter(async () => {
-          await centerDispatcher.onCenterChanged();
+          await shared.centerDispatcher.onCenterChanged();
           reportStall();
         });
         // 风重启后第一次拿到任务中心状态：把对不上会话的在做任务放回队里，只做一次。
@@ -4172,7 +3636,7 @@ export default async function apply(ctx, resources) {
           const diff = plan['diffs'].get(plan['childTaskIds'][index]);
           return `${memberLabel(memberId)}：${str(diff?.['stat'], '没有改动摘要')}`;
         });
-        center['edit'](SCHEDULER_ACTOR, {
+        center['edit'](shared.SCHEDULER_ACTOR, {
           taskId: plan['taskId'],
           note: '两套方案都交回了，等用户拍板',
           changes: {
@@ -4241,7 +3705,7 @@ export default async function apply(ctx, resources) {
 
     const stopMemberUpdate = ctx.on('member/update', (payload) => {
       rememberQuotaEvent(quotaEventFields(payload) ?? {});
-      centerDispatcher.onUpdate(payload);
+      shared.centerDispatcher.onUpdate(payload);
     });
     const stopMemberQuota = ctx.on('member/quota', (payload) => {
       rememberQuotaEvent(quotaEventFields(payload) ?? {});
@@ -4254,10 +3718,10 @@ export default async function apply(ctx, resources) {
           [str(attention['title']), str(attention['body'])]
             .filter((item) => item !== '')
             .join('：') || str(attention['reason']);
-        if (text !== '') sessionErrors.set(attentionSessionId, text);
+        if (text !== '') shared.sessions.noteSessionError(attentionSessionId, text);
       }
       followCenterMirror(payload);
-      runCenter(() => centerDispatcher.onAttention(payload));
+      runCenter(() => shared.centerDispatcher.onAttention(payload));
     });
 
     return () => {
@@ -4284,17 +3748,8 @@ export default async function apply(ctx, resources) {
       stopBoard?.();
       stopWorktrees?.();
       stopHandoff?.();
-      // 等停下的定时器和等它的人一并收掉：插件关了不再占着会话，也不留悬着的 Promise。
-      for (const handle of [...stopWaiterTimers]) clearTimeout(handle);
-      stopWaiterTimers.clear();
-      for (const waiters of [...stopWaiters.values()])
-        for (const settle of [...waiters]) settle(false);
-      stopWaiters.clear();
-      // 问活的定时器一并收掉：插件关了就不该再回帧判活。
-      for (const handle of probeTimers) handle?.dispose?.();
-      probeTimers.clear();
-      probeDeadlines.clear();
-      memberAliveSessions.clear();
+      // 等停下的定时器和等它的人、问活的定时器一并收掉：插件关了不再占着会话，也不留悬着的 Promise。
+      shared.sessions.dispose();
       sessionCwds.clear();
       clearSessionScan();
       stopService?.();

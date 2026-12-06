@@ -38,7 +38,30 @@
 - `mcp/`：MCP 工具（`core.mjs`）、等交回（`wait.mjs`）、离线待写与补写（`offline.mjs`、`replay-journal-direct.mjs`、`direct.mjs`）、知识库直查（`knowledge-direct.mjs`）、管道连接（`server.mjs`）。
 - `self-release.mjs`、`self-release/runner.mjs`：出新版的跑腿和记录。
 - `server/index.mjs`：插件后端接线，MCP 工具后端、停下与卡死收尾、暂停/只读开关、项目规则提醒。
+- `server/sessions.mjs`：会话登记、进程判活、对账与失联收口，按下面「服务端怎么拆块」的写法挂在 `shared.sessions` 上。
 - `client/index.mjs`：界面入口，这一阶段还没做界面。
+
+## 服务端怎么拆块
+
+`server/index.mjs` 是插件入口，只管接线和还给基座要的东西；一块功能拆进 `server/<块>.mjs`，导出 `create<块>(shared)` 工厂，`apply` 开头建一次、挂在 `shared.<块>` 上。
+
+`shared` 是各块共用的那一份东西，在 `apply` 开头建好：
+
+- `ctx`、`resources`：插件上下文和基座给的资源，原样放进来。
+- `state`：派活状态（`state.mjs` 的 `createDispatchState()`），在跑的会话、待派队列都在里面。
+- `pluginDataDir`：插件数据目录，会话登记这类要落盘的东西写在它下面。
+- `SCHEDULER_ACTOR` / `DISPATCHER_ACTOR`：调度、派活两个身份，只读对象，所有块共用一份。
+- `centerDispatcher`、`centerMirror`：中心调度器和「会话编号 → 任务中心镜像行」的表。跟着块走的可变数据先挂在这里，块和本体共用同一份，不各自复制。
+- 还没拆成块的公共动作和常量（`durationFromResources`、`fileFor`、`emitState`、`emitNotice`、`centerOf`、`tryDispatch`、`ACP_COMMAND_EVENT`）：先挂在 `shared` 上，块要用就经 `shared` 取，不另抄一份；等它们各自的块拆出去，再挪进 `shared.<块>`。
+- `shared.<块>`：各块工厂返回的函数表，例如 `shared.sessions` 就是 `server/sessions.mjs` 的 `createSessions(shared)`。
+
+三条规矩：
+
+- 块之间、块和还留在 `index.mjs` 里的代码之间，一律在**调用时**经 `shared.<块>.<函数>()` 取，不在建工厂时取一份存着——块按顺序建，先建的块不能抓着后建的块不放。
+- 闭包里可变的局部变量搬进工厂内部，或者放到 `shared` 上；同一个东西只有一份，不复制成两份。
+- 新块照这个写法接：`server/<块>.mjs` 导出 `create<块>(shared)`，返回要对外用的函数表；`index.mjs` 里写 `shared.<块> = create<块>(shared)`，再把原来那些调用点改成 `shared.<块>.<函数>()`。已经拆出去的只有 `server/sessions.mjs`。
+
+`shared.sessions` 这张表：`restore`（起来读回登记、认领还活着的会话）、`noteSessionStarted` / `noteSessionEnded` / `noteSessionAlive` / `forgetSessionAlive` / `noteSessionError`（会话起停与判活）、`forgetSession` / `forgetDeletedSession` / `forgetUnexpectedExits` / `unexpectedExitSnapshot`（收口清理）、`rememberCenterSession` / `takeStartupRedispatch`（调度器的会话表）、`reportProcessExited` / `handleHungEvents` / `isSessionAlive` / `anyAlive` / `entryAliveNow` / `registryEntryOf` / `entries` / `asksMemberAlive` / `suppressExit`（进程与登记）、`waitSessionStopped` / `settleStopWaiters` / `stopTimeouts`（等会话停下）、`probeSilentSessions` / `reconcileSessions`（问活与对账）、`dispose`（卸载清理）。
 
 ## 计划开发
 
