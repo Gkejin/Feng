@@ -153,7 +153,7 @@ function completed(taskId: string): Record<string, unknown> {
 describe('派活按任务中心里已有的编号派', () => {
   it('已有编号：领下来标成在做，交回后变待验收，不再重复发布', async () => {
     const h = await makeHarness();
-    h.prepublish('ex-1', '用户先建好的这件');
+    h.prepublish('ex-1', '事先建好的这件');
 
     await h.dispatch(dispatchPayload('ex-1'));
 
@@ -173,7 +173,7 @@ describe('派活按任务中心里已有的编号派', () => {
 
   it('已有编号却领不下来：落一条事件进事件表，不静默', async () => {
     const h = await makeHarness();
-    h.prepublish('ex-2', '用户先建好的这件');
+    h.prepublish('ex-2', '事先建好的这件');
     // 这件已经被另一个会话领下：claim 领不到，退回 startBySelf 也接不了。
     h.center.act(
       'claim',
@@ -191,7 +191,7 @@ describe('派活按任务中心里已有的编号派', () => {
 
   it('自动派关着也照领：点名派的那件变成进行中并记下成员会话', async () => {
     const h = await makeHarness();
-    h.prepublish('off-1', '用户先建好的这件');
+    h.prepublish('off-1', '事先建好的这件');
     h.center.setPaused(SCHEDULER, true);
     expect(h.center.view().paused).toBe(true);
 
