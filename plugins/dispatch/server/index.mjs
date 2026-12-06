@@ -245,6 +245,18 @@ function str(value, fallback = '') {
 }
 
 /**
+ * 这台会话在任务中心认什么角色：执行件照派活交来的 mcpRole 认，只拿执行工具；
+ * 主会话和管家群里的风（照现有的管家群主会话判定）是指挥，拿完整的调度工具。
+ */
+export function taskMcpRoleOf(payload) {
+  const role = str(payload?.['mcpRole']);
+  if (role === 'executor' || role === 'scheduler') return role;
+  return payload?.['groupId'] === BUTLER_GROUP_ID && str(payload?.['memberId']) === FENG_MEMBER_ID
+    ? 'scheduler'
+    : '';
+}
+
+/**
  * 标题里的占位词：调用方图省事写 x、test、未命名任务这类，入队后看不出要做什么。
  * 只列确定是占位的写法，正常短标题（「删旧日志」）不受影响。
  */
@@ -350,6 +362,11 @@ export default async function apply(ctx, resources) {
   const noFrameRenewNotes = new Set();
   /** 同一件任务意外退出过几次、每次什么原因：第一次接着原会话重派，第二次标卡住等人看。 */
   const unexpectedExits = new Map();
+  /** 任务收口或会话彻底关闭：把这件任务的意外退出账清掉，不再只加不删。 */
+  function forgetUnexpectedExits(taskId) {
+    const id = str(taskId);
+    if (id !== '') unexpectedExits.delete(id);
+  }
   /** 已经处理过的 hung 事件（任务号|发生时间）：任务中心每次回状态都会重放最近的事件。 */
   const handledHung = new Set();
   /** 因卡死被本程序结束的会话：随后那个关闭事件不再当成又一次意外退出。 */
@@ -507,6 +524,8 @@ export default async function apply(ctx, resources) {
         [],
         taskId,
       );
+      // 标了卡住这件就到头了：退出账跟着清掉，别在内存里一直攒着。
+      forgetUnexpectedExits(taskId);
       return true;
     }
     const card = typeof center['card'] === 'function' ? center['card'](taskId) : '';
@@ -815,6 +834,20 @@ export default async function apply(ctx, resources) {
       }),
     ];
     if (closedSessions.length === 0) return [];
+    // 会话彻底收口：对应的意外退出账一并清掉。
+    for (const sessionId of closedSessions) {
+      const taskId =
+        str(registryEntryOf(sessionId)?.['taskId']) ||
+        str(
+          tasks.find(
+            (item) =>
+              isRecord(item) &&
+              isRecord(item['claim']) &&
+              str(item['claim']['sessionId']) === sessionId,
+          )?.['id'],
+        );
+      forgetUnexpectedExits(taskId);
+    }
     for (const sessionId of closedSessions) forgetSessionAlive(sessionId);
     void saveSessionRegistry();
     for (const sessionId of closedSessions) {
@@ -1533,6 +1566,7 @@ export default async function apply(ctx, resources) {
             );
           }
         }
+        forgetUnexpectedExits(mirror.taskId);
         runCenter(tickCenter);
         return;
       }
@@ -1556,6 +1590,8 @@ export default async function apply(ctx, resources) {
           );
         }
       }
+      // 这件验收完到头了：意外退出账跟着清掉。
+      forgetUnexpectedExits(mirror.taskId);
       // 验收完名额让出来了：立刻按空位再派一轮。
       runCenter(tickCenter);
       return;
@@ -1584,6 +1620,8 @@ export default async function apply(ctx, resources) {
           `取消没成：${str(cancelled?.error, '没回应')}`,
         );
       }
+      // 真正作废（不是意外退出后原会话重派）：这件到头了，退出账清掉。
+      forgetUnexpectedExits(mirror.taskId);
     }
     // 这件离手了：名额让出来，立刻按空位再派一轮。
     runCenter(tickCenter);
@@ -1943,6 +1981,8 @@ export default async function apply(ctx, resources) {
           .slice(0, SKIPPED_STATE_LIMIT)
           .map((item) => ({ ...item })),
         selfRelease: selfRelease.view(),
+        // 诊断用：意外退出计数（任务收口后清零），用例据此核对没有只加不删。
+        unexpectedExits: Object.fromEntries(unexpectedExits),
       },
     });
   }
@@ -2582,9 +2622,9 @@ export default async function apply(ctx, resources) {
   function mcpServersFor(payload) {
     const port = str(payload?.['basePort'], process.env['FENG_BASE_PORT'] ?? '');
     const token = str(payload?.['baseToken'], process.env['FENG_BASE_TOKEN'] ?? '');
-    const role = str(payload?.['mcpRole']);
+    const role = taskMcpRoleOf(payload);
     const executor = role === 'executor';
-    // 主会话（群里被设为主会话的成员）：拿完整的调度工具，身份交给任务中心认。
+    // 主会话（群里被设为主会话的成员）和管家群里的风（指挥）：拿完整的调度工具，身份交给任务中心认。
     const scheduler = role === 'scheduler';
     // 管家群里的风是管家：多给它读日志、跑体检、改设置（要你确认）这些修复工具，卡挂在这个会话里。
     const butler =
@@ -2597,12 +2637,14 @@ export default async function apply(ctx, resources) {
         env: {
           FENG_BASE_PORT: port,
           FENG_BASE_TOKEN: token,
-          // 任务中心派出去的会话只当辅助蜂群：工具只剩看任务卡、报卡住、报一声还在做。
+          // 任务中心派出去的会话只当辅助蜂群：工具只剩看任务卡、报卡住、报一声还在做；
+          // 指挥拿全表，风命令行按 FENG_TASK_ROLE 拼指挥规矩，对话编号交给任务中心认。
           ...(executor || scheduler
             ? {
                 FENG_TASK_ROLE: role,
                 FENG_MEMBER_ID: str(payload?.['memberId']),
                 FENG_SESSION_ID: str(payload?.['sessionId']),
+                ...(scheduler ? { FENG_CONVERSATION_ID: str(payload?.['conversationId']) } : {}),
               }
             : {}),
           ...(butler
@@ -2770,10 +2812,13 @@ export default async function apply(ctx, resources) {
     const sessionId = str(config.sessionId);
     sessionsGivenMemory.delete(sessionId);
     emitAcp('close', { sessionId, memberId });
+    // 报 aborted 那条路已经记过失败，但名额要在这里放：先标已关再返回，
+    // 别让等回话时收到 abort 的会话一直挂在「在做」里占着成员名额。
+    upsertRunningSession(state, { sessionId, memberId, status: 'closed' });
+    emitState();
     if (isRecord(error) && error['memberStartHandled'] === true) return;
     const detail = error instanceof Error ? error.message : String(error ?? '');
     const reason = detail === '' ? '没起来，没拿到原因' : detail;
-    upsertRunningSession(state, { sessionId, memberId, status: 'closed' });
     forgetSessionAlive(sessionId);
     // 会话登记也一并撤掉：没起来的会话没有进程，留着下次启动会被当成还在跑。
     if (removeSessionRegistry(sessionRegistry, sessionId)) void saveSessionRegistry();

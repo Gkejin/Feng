@@ -110,6 +110,25 @@ export function fengSessionIdOf(id) {
     : `h-${createHash('sha256').update(id, 'utf8').digest('hex').slice(0, 40)}`;
 }
 
+/**
+ * 派活交来的角色：任务中心那台 MCP 的环境变量里写着角色、成员和对话编号，
+ * 挑出来原样交给风命令行——风按 FENG_TASK_ROLE 拼系统提示词（指挥规矩只给调度角色）。
+ */
+export function taskRoleEnvOf(mcpServers) {
+  const next = {};
+  for (const server of Array.isArray(mcpServers) ? mcpServers : []) {
+    const env = isRecord(server) && isRecord(server['env']) ? server['env'] : null;
+    if (env === null) continue;
+    if (text(env['FENG_TASK_ROLE']) === '') continue;
+    for (const key of ['FENG_TASK_ROLE', 'FENG_MEMBER_ID', 'FENG_CONVERSATION_ID']) {
+      const value = text(env[key]);
+      if (value !== '') next[key] = value;
+    }
+    break;
+  }
+  return next;
+}
+
 /** 这一轮交给风的话：文字块照拼；带进来的文件内容（embeddedContext）连同出处附在后面。 */
 export function promptText(blocks) {
   const parts = [];
@@ -208,8 +227,13 @@ export async function runFengAcpAgent(io = {}) {
   function childEnv(session) {
     const next = { ...env };
     delete next[MCP_SERVERS_ENV];
+    // 角色只认派活交来的：先清掉外面带进来的，再按任务中心那台 MCP 的环境变量给。
+    for (const key of ['FENG_TASK_ROLE', 'FENG_MEMBER_ID', 'FENG_CONVERSATION_ID']) {
+      delete next[key];
+    }
     const servers = withUserMcpServers(session.mcpServers, readUserMcpDir(env[USER_MCP_DIR_ENV]));
     if (servers.length > 0) next[MCP_SERVERS_ENV] = JSON.stringify(servers);
+    Object.assign(next, taskRoleEnvOf(session.mcpServers));
     return next;
   }
 
