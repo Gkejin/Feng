@@ -255,7 +255,9 @@ export function createDirectBridge({ dataDir }) {
           ...(result.returned === true ? { returned: true } : {}),
           ...(result.empty === true ? { empty: true } : {}),
           ...(result.task === undefined ? {} : { task: result.task }),
-          ...(result.task === undefined ? {} : { card: service.card(result.task.id) }),
+          ...(result.task === undefined
+            ? {}
+            : { card: service.card(result.task.id, payload['session']) }),
         };
         if (requestId !== '') {
           receiptSlots.set(requestId, lastResult);

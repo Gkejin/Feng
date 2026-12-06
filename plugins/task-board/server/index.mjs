@@ -508,7 +508,9 @@ export default async function apply(ctx, resources) {
       ...(result.returned === true ? { returned: true } : {}),
       ...(result.empty === true ? { empty: true } : {}),
       ...(result.task === undefined ? {} : { task: result.task }),
-      ...(result.task === undefined ? {} : { card: center.card(result.task.id) }),
+      ...(result.task === undefined
+        ? {}
+        : { card: center.card(result.task.id, record['session']) }),
     };
     rememberReceipt(lastResult);
   }

@@ -4,7 +4,7 @@ export const RECENT_EVENT_LIMIT: number;
 
 export interface CenterService {
   view(): CenterView & { events: CenterEvent[]; storeProblem: string };
-  card(taskId: string): string;
+  card(taskId: string, session?: { kind?: string } | string): string;
   act(name: string, actor: Actor, input: unknown): ActionResult;
   followUp(taskId: string, memberId: string): string;
   setPaused(actor: Actor, paused: boolean): ActionResult;
