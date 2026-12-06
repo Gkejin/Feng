@@ -510,9 +510,26 @@ export function wireCenterDispatcher(deps) {
   }
 
   const dispatcher = createCenterDispatcher({
+    // 派活交回只按任务编号写，失联后的补交只认同一个会话（4801a32）：
+    // 在这一层按任务号找回会话，带上会话号再交给任务中心。
     center: () => {
       const service = reflected(TASK_CENTER_SERVICE);
-      return isRecord(service) && typeof service.view === 'function' ? service : null;
+      if (!isRecord(service) || typeof service.view !== 'function') return null;
+      if (typeof service.submit !== 'function') return service;
+      return {
+        ...service,
+        submit(actor, input, requestId) {
+          if (actor?.role === 'dispatcher' && isRecord(input)) {
+            const taskId = typeof input.taskId === 'string' ? input.taskId : '';
+            for (const [sessionId, entry] of dispatcher.sessions) {
+              if (entry?.taskId === taskId) {
+                return service.submit({ ...actor, sessionId }, input, requestId);
+              }
+            }
+          }
+          return service.submit(actor, input, requestId);
+        },
+      };
     },
     plan(card, { memberId, duty: failed, task }) {
       const rules = deps.dispatchRulesService();
@@ -595,6 +612,59 @@ export function wireCenterDispatcher(deps) {
       noteSessionActivity(entry.taskId, sessionId);
     }
     return onUpdate(payload);
+  };
+  // 看门狗先判过失联的件，center-dispatch 只收「进行中」的，交回正文会困在会话记录里。
+  // 这里按同一个会话、同一个代际号补交，让「状态：做完」落成 submission、转待验收。
+  const onAttention = dispatcher.onAttention;
+  dispatcher.onAttention = async (payload) => {
+    const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId : '';
+    if (payload?.reason === 'completed' && sessionId !== '') {
+      const entry = dispatcher.sessions.get(sessionId);
+      if (isRecord(entry) && typeof entry.taskId === 'string') {
+        const center = reflected(TASK_CENTER_SERVICE);
+        if (
+          isRecord(center) &&
+          typeof center.view === 'function' &&
+          typeof center.submit === 'function'
+        ) {
+          const view = center.view();
+          const task = (Array.isArray(view?.tasks) ? view.tasks : []).find(
+            (item) => item?.id === entry.taskId,
+          );
+          if (isRecord(task) && task.status === 'lost' && task.lastSessionId === sessionId) {
+            const text = typeof entry.reply === 'string' ? entry.reply : '';
+            const summary = statusSummaryOf(text);
+            let delivery = { changedFiles: [], summary };
+            try {
+              // 工作副本还在的话照常收改动；收不到也按正文补交，不能让交回困在会话里。
+              const staged = {
+                ...task,
+                claim: {
+                  ...(isRecord(task.claim) ? task.claim : {}),
+                  worktreePath: typeof entry.worktreePath === 'string' ? entry.worktreePath : '',
+                },
+              };
+              const collected = await collectChanges(staged, entry.baseline, text);
+              if (isRecord(collected) && collected.error === undefined) delivery = collected;
+            } catch {
+              // 同上：补交优先。
+            }
+            center.submit(
+              { role: 'dispatcher', sessionId },
+              {
+                taskId: entry.taskId,
+                summary: typeof delivery.summary === 'string' ? delivery.summary : summary,
+                changedFiles: Array.isArray(delivery.changedFiles) ? delivery.changedFiles : [],
+                artifacts: delivery.artifacts,
+                diffs: delivery.diffs,
+                ...(Number.isFinite(task.claimEpoch) ? { claimEpoch: task.claimEpoch } : {}),
+              },
+            );
+          }
+        }
+      }
+    }
+    return onAttention(payload);
   };
   return dispatcher;
 }
