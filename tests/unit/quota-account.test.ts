@@ -55,7 +55,6 @@ describe('按成员本机登录信息算账号摘要', () => {
     const home = freshHome();
     put(home.profile, join('.claude', '.claude.json'), { userID: 'claude-user-3f9c21' });
     put(home.profile, join('.codex', 'auth.json'), { account_id: 'acct_9f1c4a7b0d' });
-    put(home.profile, join('.gemini', 'google_accounts.json'), { active: 'gemini-active-7a2' });
     put(home.appdata, join('antigravity', 'app_storage.json'), {
       agy: { onboarding: { lastLoginUsername: 'agy-user-42' } },
     });
@@ -66,7 +65,6 @@ describe('按成员本机登录信息算账号摘要', () => {
     const digests = {
       claude: currentAccount('claude', home.env),
       codex: currentAccount('codex', home.env),
-      gemini: currentAccount('gemini', home.env),
       antigravity: currentAccount('antigravity', home.env),
       marvis: currentAccount('marvis', home.env),
     };
@@ -74,7 +72,6 @@ describe('按成员本机登录信息算账号摘要', () => {
     expect(digests).toEqual({
       claude: expectedDigest('claude', 'claude-user-3f9c21'),
       codex: expectedDigest('codex', 'acct_9f1c4a7b0d'),
-      gemini: expectedDigest('gemini', 'gemini-active-7a2'),
       antigravity: expectedDigest('antigravity', 'agy-user-42'),
       marvis: expectedDigest('marvis', 'wxid_ab12cd34ef'),
     });
@@ -138,15 +135,11 @@ describe('按成员本机登录信息算账号摘要', () => {
 
     expect(currentAccount('claude', home.env)).toBeNull();
     expect(currentAccount('codex', home.env)).toBeNull();
-    expect(currentAccount('gemini', home.env)).toBeNull();
     expect(currentAccount('antigravity', home.env)).toBeNull();
     expect(currentAccount('marvis', home.env)).toBeNull();
 
     put(home.profile, join('.claude', '.claude.json'), { userID: '   ' });
     expect(currentAccount('claude', home.env)).toBeNull();
-
-    put(home.profile, join('.gemini', 'google_accounts.json'), { active: 42 });
-    expect(currentAccount('gemini', home.env)).toBeNull();
 
     const broken = join(home.profile, '.codex', 'auth.json');
     mkdirSync(dirname(broken), { recursive: true });
@@ -163,6 +156,7 @@ describe('按成员本机登录信息算账号摘要', () => {
     put(home.profile, join('.claude', '.claude.json'), { userID: 'claude-user-3f9c21' });
 
     expect(currentAccount('feng', home.env)).toBeNull();
+    expect(currentAccount('gemini', home.env)).toBeNull();
     expect(currentAccount('', home.env)).toBeNull();
     expect(currentAccount('   ', home.env)).toBeNull();
   });

@@ -3,8 +3,8 @@
  * 记进 members[id].windows.*.account；换了账号以后新的额度重置时刻不会串到旧账号上。
  *
  * 各家只挑账号字段：claude 取 .claude.json 的 userID；codex 取 auth.json 的 account_id，没有才取 email；
- * gemini 取 google_accounts.json 的 active；antigravity 取 app_storage.json 的 agy.onboarding.lastLoginUsername；
- * marvis 取 User 目录下的账号目录名。带令牌和密钥的文件（.credentials.json、oauth_creds.json、
+ * antigravity 取 app_storage.json 的 agy.onboarding.lastLoginUsername；marvis 取 User 目录下的账号目录名。
+ * 带令牌和密钥的文件（.credentials.json、oauth_creds.json、
  * credential-user-scope、mobile_address.json 之类）一概不开。挑出来的原值不返回、不写日志，
  * 只回「成员编号 + 账号」一起算出的摘要。
  *
@@ -31,11 +31,6 @@ const ACCOUNT_FILES = {
     path: ['.codex', 'auth.json'],
     // 有 account_id 就认它，没有才退到 email；auth.json 里别的一概不取。
     fields: [['account_id'], ['email']],
-  },
-  gemini: {
-    base: 'USERPROFILE',
-    path: ['.gemini', 'google_accounts.json'],
-    fields: [['active']],
   },
   antigravity: {
     base: 'APPDATA',
