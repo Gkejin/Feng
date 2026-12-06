@@ -2,6 +2,7 @@
 import {
   ACP_STATE_EVENT,
   BUTLER_GROUP_ID,
+  DISPATCH_RULES_SERVICE,
   EXTRA_SKILL_DIRS_ENV,
   FENG_MODEL_LAUNCH_SERVICE,
   MEMBER_ATTENTION_EVENT,
@@ -616,18 +617,19 @@ export function createPlanStart(shared) {
    * 没有或不能用时返回 null，调用方照旧按请求里的成员和模型派活。
    */
   function dispatchRulesService() {
+    const { ctx } = shared;
     let service = undefined;
-    const reflect = shared.ctx['reflect'];
+    const reflect = ctx['reflect'];
     if (isRecord(reflect) && typeof reflect['get'] === 'function') {
       try {
-        service = reflect['get'](shared.DISPATCH_RULES_SERVICE);
+        service = reflect['get'](DISPATCH_RULES_SERVICE);
       } catch {
         service = undefined;
       }
     }
     if (service === undefined) {
       try {
-        service = shared.ctx[shared.DISPATCH_RULES_SERVICE];
+        service = ctx[DISPATCH_RULES_SERVICE];
       } catch {
         service = undefined;
       }
