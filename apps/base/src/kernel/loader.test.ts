@@ -33,6 +33,7 @@ declare global {
   var sampleCounters: SampleCounters | undefined;
   var dupApplies: number | undefined;
   var dupTicks: number | undefined;
+  var reloadTicks: Record<number, number> | undefined;
   var bundleProbe: string | undefined;
 }
 
@@ -514,7 +515,7 @@ describe('按 id 装卸', () => {
     }
   });
 
-  it('两次并发 reload 只装出一份，卸载后定时器停干净', async () => {
+  it('两次并发 reload 依次跑完，留下第二次装的那份且卸载后定时器停干净', async () => {
     const root = await mkdtemp(join(tmpdir(), 'loader-concurrent-reload-'));
     const kernel = await createKernel();
     try {
@@ -524,9 +525,11 @@ describe('按 id 装卸', () => {
       await writeFile(
         join(root, id, 'server', 'index.mjs'),
         `export default function apply(ctx, resources) {
-  globalThis.dupApplies = (globalThis.dupApplies ?? 0) + 1;
+  const n = (globalThis.dupApplies = (globalThis.dupApplies ?? 0) + 1);
+  globalThis.reloadTicks ??= {};
+  globalThis.reloadTicks[n] = 0;
   resources.timer.setInterval(() => {
-    globalThis.dupTicks = (globalThis.dupTicks ?? 0) + 1;
+    globalThis.reloadTicks[n] += 1;
   }, 20);
 }
 `,
@@ -543,18 +546,28 @@ describe('按 id 装卸', () => {
         loader.reload(manifests, id),
         loader.reload(manifests, id),
       ]);
-      expect(first).toBe(second);
-      expect(loader.loaded.filter((entry) => entry.manifest.id === id)).toHaveLength(1);
-      expect(globalThis.dupApplies).toBe(1);
+      // 两次重载各跑一遍，不复用正在跑的那次：第一份已卸掉，loaded 里只剩第二次装的那份。
+      expect(first).not.toBe(second);
+      expect(globalThis.dupApplies).toBe(2);
+      const entries = loader.loaded.filter((entry) => entry.manifest.id === id);
+      expect(entries).toHaveLength(1);
+      expect(entries[0]).toBe(second);
       expect(await loader.resourceCounts(id)).toMatchObject({ timer: 1, total: 1 });
 
+      // 用按 apply 次序记的定时器计数区分：等一会儿只有第二份在跳，第一份已随卸载停掉。
+      const firstFrozen = globalThis.reloadTicks?.[1] ?? 0;
+      await new Promise<void>((resolve) => setTimeout(resolve, 80));
+      expect(globalThis.reloadTicks?.[1] ?? 0).toBe(firstFrozen);
+      expect(globalThis.reloadTicks?.[2] ?? 0).toBeGreaterThan(0);
+
       await loader.unload(id, '并发重载后卸载');
-      const frozen = globalThis.dupTicks ?? 0;
+      const secondFrozen = globalThis.reloadTicks?.[2] ?? 0;
       await new Promise<void>((resolve) => setTimeout(resolve, 120));
-      expect(globalThis.dupTicks ?? 0).toBe(frozen);
+      expect(globalThis.reloadTicks?.[1] ?? 0).toBe(firstFrozen);
+      expect(globalThis.reloadTicks?.[2] ?? 0).toBe(secondFrozen);
     } finally {
       globalThis.dupApplies = 0;
-      globalThis.dupTicks = 0;
+      globalThis.reloadTicks = undefined;
       await kernel.dispose();
       await rm(root, { recursive: true, force: true });
     }

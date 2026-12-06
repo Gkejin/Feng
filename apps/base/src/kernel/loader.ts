@@ -379,7 +379,6 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
   const loadedList: LoadedPlugin[] = [];
   // 同一个插件的装卸/重载按编号排队：热重载回调和命令面板会同时进来，谁都不能越过前一步。
   const pluginQueues = new Map<string, Promise<unknown>>();
-  const reloadsInFlight = new Map<string, Promise<LoadedPlugin | null>>();
 
   function enqueue<T>(pluginId: string, task: () => Promise<T>): Promise<T> {
     const previous = pluginQueues.get(pluginId) ?? Promise.resolve();
@@ -607,34 +606,17 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
       return enqueue(pluginId, () => loadOne(manifest));
     },
     reload: async (manifests: readonly PluginManifest[], pluginId: string) => {
-      // 连存两次插件文件时热重载回调会背靠背进来；同一插件正在重载就复用那一次，不叠第二份。
-      const pending = reloadsInFlight.get(pluginId);
-      if (pending !== undefined) {
-        return pending;
-      }
       const manifest = manifests.find((candidate) => candidate.id === pluginId);
       if (manifest === undefined) {
         log(`清单里找不到插件：${pluginId}，本次不重载。`);
         return null;
       }
-      const running = enqueue(pluginId, async () => {
+      // 连存两次插件文件时热重载回调会背靠背进来；一律排到同一条队尾依次跑，绝不复用正在跑的那次——
+      // 第一次可能已经读完旧文件，复用它会让第二次保存的改动丢掉。
+      return enqueue(pluginId, async () => {
         await unloadById(pluginId, '热重载');
         return loadOne(manifest);
       });
-      reloadsInFlight.set(pluginId, running);
-      void running.then(
-        () => {
-          if (reloadsInFlight.get(pluginId) === running) {
-            reloadsInFlight.delete(pluginId);
-          }
-        },
-        () => {
-          if (reloadsInFlight.get(pluginId) === running) {
-            reloadsInFlight.delete(pluginId);
-          }
-        },
-      );
-      return running;
     },
     unload: async (pluginId: string, reason: string) =>
       enqueue(pluginId, async () => {
