@@ -74,6 +74,19 @@ describe('基座 HTTP 接口', () => {
     expect(response.status).toBe(401);
   });
 
+  it('口令长度不同、长度相同内容不同都返回 401', async () => {
+    const started = await startBaseServer(TOKEN);
+    server = started.server;
+    const shorter = await fetch(`http://127.0.0.1:${started.port}/version`, {
+      headers: { [TOKEN_HEADER]: TOKEN.slice(0, TOKEN.length - 1) },
+    });
+    expect(shorter.status).toBe(401);
+    const otherContent = await fetch(`http://127.0.0.1:${started.port}/version`, {
+      headers: { [TOKEN_HEADER]: `${TOKEN.slice(0, -1)}b` },
+    });
+    expect(otherContent.status).toBe(401);
+  });
+
   it('令牌对时 POST /shutdown 先回 202，再调关停回调', async () => {
     const onShutdown = vi.fn(() => Promise.resolve());
     const started = await startBaseServer(TOKEN, undefined, undefined, undefined, undefined, {

@@ -61,6 +61,42 @@ describe('基座 WebSocket 接口', () => {
     expect(outcome).toBe('status:401');
   });
 
+  it('口令正确但 Host 不是本机端口时拒绝升级', async () => {
+    const started = await startBaseServer(TOKEN);
+    server = started.server;
+    webSocketServer = attachWebSocket(started.server, TOKEN);
+    const client = new WebSocket(`ws://127.0.0.1:${started.port}/events`, {
+      headers: { [TOKEN_HEADER]: TOKEN, host: `evil.example:${started.port}` },
+    });
+    clients.push(client);
+    const outcome = await new Promise<string>((resolve) => {
+      client.once('open', () => resolve('open'));
+      client.once('unexpected-response', (_request, response) => {
+        resolve(`status:${response.statusCode}`);
+      });
+      client.once('error', () => resolve('error'));
+    });
+    expect(outcome).toBe('status:403');
+  });
+
+  it('口令正确但 Origin 不是本应用时拒绝升级', async () => {
+    const started = await startBaseServer(TOKEN);
+    server = started.server;
+    webSocketServer = attachWebSocket(started.server, TOKEN);
+    const client = new WebSocket(`ws://127.0.0.1:${started.port}/events`, {
+      headers: { [TOKEN_HEADER]: TOKEN, origin: 'https://evil.example' },
+    });
+    clients.push(client);
+    const outcome = await new Promise<string>((resolve) => {
+      client.once('open', () => resolve('open'));
+      client.once('unexpected-response', (_request, response) => {
+        resolve(`status:${response.statusCode}`);
+      });
+      client.once('error', () => resolve('error'));
+    });
+    expect(outcome).toBe('status:403');
+  });
+
   it('其他路径不升级为 WebSocket', async () => {
     const started = await startBaseServer(TOKEN);
     server = started.server;

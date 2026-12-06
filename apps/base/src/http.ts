@@ -30,6 +30,7 @@ import {
   type SettingsRouteOptions,
 } from './settings-routes';
 import { serveFile, serveStatic } from './static';
+import { tokensMatch } from './token';
 import { BASE_VERSION } from './version';
 
 export { TOKEN_HEADER };
@@ -198,7 +199,8 @@ export function createBaseServer(
       reject(response, 429, 'rate-limited');
       return;
     }
-    if (request.headers[TOKEN_HEADER] !== token) {
+    // 口令比较走常量时间，长短与内容都不从耗时上漏。
+    if (!tokensMatch(request.headers[TOKEN_HEADER], token)) {
       response.writeHead(401);
       response.end();
       return;

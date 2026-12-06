@@ -11,7 +11,8 @@ import {
   type SettingsView,
 } from '@feng/contracts';
 import { WebSocketServer } from 'ws';
-import { MAX_WS_PAYLOAD_BYTES } from './request-guard';
+import { MAX_WS_PAYLOAD_BYTES, inspectRequestSource } from './request-guard';
+import { tokensMatch } from './token';
 
 export const BASE_EVENTS_PATH = '/events';
 
@@ -30,7 +31,23 @@ export function attachWebSocket(
     path: BASE_EVENTS_PATH,
     // 单条消息上限 64KB：超了 ws 按协议断开（1009），不在这里自己攒内存。
     maxPayload: MAX_WS_PAYLOAD_BYTES,
-    verifyClient: (info: { req: IncomingMessage }) => info.req.headers[TOKEN_HEADER] === token,
+    // 升级前先按 HTTP 那条同样的规矩查来源：Host、Origin 不对就拒，省得被跨站页面连上来。
+    // 再比口令，口令比较走常量时间；8.23 的 ws 见回调收两个参数就走异步校验这条路。
+    verifyClient: (
+      info: { req: IncomingMessage },
+      done: (verified: boolean, code?: number, message?: string) => void,
+    ) => {
+      const source = inspectRequestSource(info.req);
+      if (source !== null) {
+        done(false, 403, source);
+        return;
+      }
+      if (!tokensMatch(info.req.headers[TOKEN_HEADER], token)) {
+        done(false, 401, 'unauthorized');
+        return;
+      }
+      done(true);
+    },
   });
   webSocketServer.on('connection', (socket) => {
     // 超限断开、客户端半途掉线都会走 socket 的 error，接住它，别让事件没人听变成进程级未捕获异常。

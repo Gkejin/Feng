@@ -460,6 +460,7 @@
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `createToken()` | 函数 |  |
+| `tokensMatch(received, expected)` | 函数 | 令牌比较走常量时间：长度不同直接 false，长度相同再用 timingSafeEqual 比 Buffer，免得逐字节比到第一个不同的字节就返回，从耗时上漏出长度和前缀。 |
 
 ### `src/user-plugins.ts`
 
