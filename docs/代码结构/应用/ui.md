@@ -500,7 +500,7 @@
 | --- | --- | --- |
 | `TitleBar({…})` | 函数 | 顶栏：应用名和一句全局状态（各插件各说一段）。系统标题栏已去掉，这一条就是拖动窗口的地方；最小化、最大化、关闭由 Windows 画在右侧，颜色跟着主题换。 |
 | `SideShortcut` | 接口 | 左栏底的一个入口：独立的几张页（记忆管理、资料库、定时任务、设置）从这里进。 |
-| `Regions({…})` | 函数 |  |
+| `Regions({…})` | 函数 | 三栏：每栏一个插槽；中宽时右栏收成抽屉，抽屉条挂在中栏右缘。开了预览时宽档把右栏换成预览窗格（宽 = 窗口宽 × 40%，夹在 420–720），中栏窄到 480 以下就改成盖住中栏。 |
 | `StatusBar({…})` | 函数 |  |
 
 ### `src/components/side-panel/ChangesSection.tsx`
@@ -641,28 +641,6 @@
 | `codeSurface` | 常量 |  |
 | `SwapLabel({…})` | 函数 |  |
 
-### `src/components/thread-list.aui.tsx`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `ThreadList()` | 函数 |  |
-| `ThreadListSearch` | 常量 |  |
-| `ThreadListRoot({…})` | 函数 |  |
-| `ThreadListItems({…})` | 函数 |  |
-| `ThreadListGroup` | 类型 |  |
-| `useThreadListGroups(searchQuery)` | 函数 | Filters the thread list by title and buckets the matches by last activity (Today, Yesterday, Earlier). `groups` is null when no thread carries a date or while the local day start is unknown during server render and hydration, in which case `filteredIndices` keeps the runtime order. |
-| `ThreadListNew` | 常量 |  |
-| `ThreadListItem()` | 函数 |  |
-
-### `src/components/thread.aui.tsx`
-
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `ThreadGroupPart` | 类型 |  |
-| `ThreadComponents` | 类型 | Optional component overrides for the thread. `AssistantMessage` and `Welcome` replace whole sections; the message slots override tool calls, part groups, and the pending indicator. Tool UIs registered by name (toolkit `render`, `useAssistantDataUI`) take precedence over `ToolFallback`. When `TaskGroup` is set, tool calls that carry a nested conversation and have no registered UI render through it instead of the tool group; without it they render like any other tool call. `ComposerExtra` renders in the composer's action row beside the attach button. |
-| `ThreadProps` | 类型 |  |
-| `Thread({…})` | 函数 |  |
-
 ### `src/components/title-bar-colors.ts`
 
 顶栏右侧的三个窗口按钮由 Windows 画；主题一换，把顶栏的底色和字色报给主进程，按钮跟着换。
@@ -710,7 +688,7 @@
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `useSelfRelease()` | 函数 | 派活状态里最近一次做新版：风改了自己的源码、改动并回去以后，派活排队做的那一版。 |
-| `selfReleaseText(view, now, canUpdate)` | 函数 | 做新版这一段写的话：在做、做好了、没做成各一句。做好了以后更新程序接手去查；没填更新来源时装不上，说清去哪填，填好后那行会自己去查。没做成的原因由后台用日常话写好（如「类型检查没过」），这里只接时间、安抚和下一步。 |
+| `selfReleaseText(view, now, canUpdate)` | 函数 | 做新版这一段写的话：在做、做好了、没做成各一句。做好了以后更新程序接手去查；这一份风没法一键更新（开发时跑的、旧摆法）时说清换不上。没做成的原因由后台用日常话写好（如「类型检查没过」），这里只接时间、安抚和下一步。 |
 | `useSelfReleaseActions(view)` | 函数 | 没做成时那两个按钮背后的事：看日志、再做一次；没办成的原因交给「更新」那行下面写出来。原因只照实说，不一律劝「过一会儿再试」；打不开日志时把日志在哪写出来，自己去找也行。 |
 
 ### `src/components/update/UpdateNotice.tsx`

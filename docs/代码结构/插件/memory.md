@@ -72,7 +72,7 @@
 | `openMemory(target)` | 函数 | 打开记忆页；已经开着就只换开到哪一处，不重记打开前的位置。 |
 | `openMemoryDraft(label, content)` | 函数 | 打开记忆页并把递来的那段填进一条新便签；页面填好就清掉，不会重复填。 |
 | `openMemoryFromHash(hash)` | 函数 | 深链进来的：#/memory/… 交给记忆页，别的地址不动；地址照原样留着，不改写成去掉行号的样子。 |
-| `closeMemory()` | 函数 | 关页：地址退回打开前的样子，焦点还给打开它的那个按钮。 |
+| `closeMemory(restoreFocus)` | 函数 | 关页：地址退回打开前的样子，焦点还给打开它的那个按钮；别的页要开时让位，焦点留给新页。 |
 | `MemoryOverlay()` | 函数 | 记忆页本体：桥照宿主给的接口搭，页里的命令、事件和设置读写都走它。 |
 
 ### `client/ui/MemoryPage.tsx`
