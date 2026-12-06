@@ -34,6 +34,8 @@ const SWEEP_EVERY_MS = 60_000;
 const CENTER_RELOAD_EVERY_MS = 10_000;
 /** 已结束件一页最多给多少：要得再大也不一次把载荷撑回原来的样子。 */
 const MAX_FINISHED_PAGE_SIZE = 200;
+/** 回执按请求编号留最近几条：回执只在这一阵并发里认领用，不必长留（和直写桥同一个上限）。 */
+const RECEIPT_SLOTS_LIMIT = 32;
 /** 界面能做的只有暂停领活、接着领活；改任务只有调度能做（用户 2026-11-28 定的）。 */
 const USER_ACTOR = Object.freeze({ role: 'user' });
 
@@ -161,6 +163,24 @@ export default async function apply(ctx, resources) {
   let lastResult = null;
   /** 最近一次资料包命令（导出/交付文件）的结果：请求编号随 task-board/state 回界面。 */
   let lastHandoff = null;
+  /**
+   * 每条命令的回执按请求编号各留一份。管道和外壳回给调用方的都是「此刻最新的那一份状态」，
+   * 界面的只读查询、另一个成员的动作随时会把 lastResult 换成自己那条：并发时只有按编号
+   * 分槽，调用方（命令行、MCP）才认得到自己这次的结果，不会把别人的成功当成自己领上了。
+   */
+  const receipts = new Map();
+
+  /** 把这条命令的回执按编号留下，超过上限先丢最早的。 */
+  function rememberReceipt(result) {
+    const requestId = str(result?.requestId);
+    if (requestId === '') return;
+    receipts.set(requestId, result);
+    while (receipts.size > RECEIPT_SLOTS_LIMIT) {
+      const oldest = receipts.keys().next();
+      if (oldest.done === true) break;
+      receipts.delete(oldest.value);
+    }
+  }
   const center = createCenterService({
     store: storeOf(ctx),
     onChange: () => {
@@ -230,6 +250,7 @@ export default async function apply(ctx, resources) {
         center: {
           ...buildCenterState(view, { finishedTotal: finishedTasksOf(view).length }),
           lastResult,
+          ...(receipts.size === 0 ? {} : { results: Object.fromEntries(receipts) }),
         },
         reports: buildTaskReports(view),
         handoff: lastHandoff,
@@ -394,6 +415,9 @@ export default async function apply(ctx, resources) {
   function runCenterCommand(record, action) {
     const actor = actorOf(record);
     const input = isRecord(record['input']) ? record['input'] : {};
+    // 直写桥可能在后台往库里写了新任务、改了这件，别的进程也可能刚把它领走：动手前先重读一次库
+    // （库没变只是一次指纹比对），免得拿旧内存判「能不能领」、把别人的领取当成没有。
+    center.reload();
     let result;
     if (action === 'pause' || action === 'resume') {
       result = center.setPaused(actor, action === 'pause');
@@ -416,6 +440,7 @@ export default async function apply(ctx, resources) {
           pageSizeOf(input['pageSize']),
         ),
       };
+      rememberReceipt(lastResult);
       return;
     } else if (action === 'lookup') {
       // 广播里只有未结束的件：查已结束的件、列整张板的人按编号单独取，回执和 finishedPage 同一条路。
@@ -434,16 +459,12 @@ export default async function apply(ctx, resources) {
         // 给了编号只回这几件的全量字段；没给就回全部任务（含已结束的）。
         tasks: wanted === null ? all : all.filter((task) => wanted.includes(task.id)),
       };
+      rememberReceipt(lastResult);
       return;
     } else if (action === 'release') {
       // 界面「接着派」：清掉停下留的停住记号；状态机的 release 只放用户角色，经放回排队那条路进来。
       result = center.act('requeue', actor, { ...input, hold: false });
     } else {
-      // 直写桥可能在后台往库里写了新任务，内存里还没有：找不到就先重读一次库再动作。
-      const taskId = str(input.taskId);
-      if (taskId !== '' && !center.view().tasks.some((task) => task.id === taskId)) {
-        center.reload();
-      }
       result = center.act(action, actor, input);
       // 中心那件到终态，旧表同编号那件跟着收口，收完再照常 emitState。
       closeOldQueueMirror(result);
@@ -458,6 +479,7 @@ export default async function apply(ctx, resources) {
       ...(result.task === undefined ? {} : { task: result.task }),
       ...(result.task === undefined ? {} : { card: center.card(result.task.id) }),
     };
+    rememberReceipt(lastResult);
   }
 
   ctx.effect(() => {
@@ -472,7 +494,8 @@ export default async function apply(ctx, resources) {
         void deliveryFileCommand(record);
         return;
       } else if (op === 'state') {
-        // 只读快照。
+        // 只读快照：先重读一次库，直写桥刚写进去的领取不用等下一轮 10 秒重读才看得见。
+        center.reload();
       } else if (op === 'center') {
         centerCommand(record);
       } else if (op === 'queue') {

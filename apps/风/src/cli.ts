@@ -274,24 +274,52 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** 任务中心回执里这一件的结果：和在线 task-board 的 centerCommand 同一形状，认不出就当没回。 */
-function centerResultOf(reply: unknown): { ok: boolean; error: string } {
-  const states = isRecord(reply) ? reply['states'] : undefined;
-  const board = isRecord(states) ? states['task-board/state'] : undefined;
-  const state = isRecord(board) ? board['state'] : undefined;
-  const center = isRecord(state) ? state['center'] : undefined;
-  const result = isRecord(center) ? center['lastResult'] : undefined;
-  if (!isRecord(result)) return { ok: false, error: '任务中心没回这件的结果' };
-  if (result['ok'] === true) return { ok: true, error: '' };
-  const error = result['error'];
+/** 这一份回执是不是这次发的：请求编号对上才算，代号空的不算。 */
+function receiptOf(value: unknown, requestId: string): { ok: boolean; error: string } | null {
+  if (!isRecord(value) || requestId === '' || value['requestId'] !== requestId) return null;
+  if (value['ok'] === true) return { ok: true, error: '' };
+  const error = value['error'];
   return {
     ok: false,
     error: typeof error === 'string' && error !== '' ? error : '任务中心没接这个动作',
   };
 }
 
+/**
+ * 任务中心回执里这一件的结果：和在线 task-board 的 centerCommand 同一形状，认不出就当没回。
+ * 管道和外壳回的都是「此刻最新的那一份状态」，别的命令（界面的只读查询、另一个成员的动作）
+ * 随时会把 lastResult 换成自己那条：只认请求编号对得上的那一份（先翻 results 分槽，再看 lastResult），
+ * 认不到宁可当没回，也绝不把别人的成功或失败当成自己的。
+ */
+function centerResultOf(reply: unknown, requestId: string): { ok: boolean; error: string } {
+  const states = isRecord(reply) ? reply['states'] : undefined;
+  const board = isRecord(states) ? states['task-board/state'] : undefined;
+  const state = isRecord(board) ? board['state'] : undefined;
+  const center = isRecord(state) ? state['center'] : undefined;
+  const slots = isRecord(center) && isRecord(center['results']) ? center['results'] : undefined;
+  const candidates = [
+    slots === undefined ? undefined : slots[requestId],
+    isRecord(center) ? center['lastResult'] : undefined,
+  ];
+  for (const candidate of candidates) {
+    const found = receiptOf(candidate, requestId);
+    if (found !== null) return found;
+  }
+  return { ok: false, error: '任务中心没回这件的结果' };
+}
+
 /** 报平安间隔：照方案每 30 秒一次，跟模型轮次、工具执行都无关。 */
 const HEARTBEAT_INTERVAL_MS = 30_000;
+/** 开工那条命令任务库忙着没办成时重发几次、每次隔多久：写盘撞一下不该让这一轮白开。 */
+const START_ATTEMPTS = 3;
+const START_RETRY_MS = 400;
+/** 这些失败是「任务库这会儿忙」，不是「这件领不到」：等半拍重发同一件事。 */
+const TRANSIENT_TASK_ERRORS = ['别处刚改过这件', '任务没存进任务库'] as const;
+
+/** 这条失败要不要过一会儿重发同一件事。 */
+function transientTaskError(error: string): boolean {
+  return TRANSIENT_TASK_ERRORS.some((fragment) => error.includes(fragment));
+}
 /** 请求发出后、第一个流事件前：上游还没回话。 */
 const WAITING_DOING = '等模型回话';
 /** 收到思考增量：模型正在想。 */
@@ -965,6 +993,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     if (taskBridge === undefined || taskId === undefined) return { ok: true, error: '' };
     // 风应用已经拒过这个动作：不再往管道里发，别的动作照发。
     if (refusedActions.has(action)) return { ok: false, error: TASK_ACTION_DISABLED_ERROR };
+    // 每条命令一个编号：同一件事重发时任务中心认得出是同一件，不会记两遍；回执也全靠它认。
+    const requestId = randomUUID();
     const command = {
       pluginId: 'task-board',
       event: 'task-board/command',
@@ -973,8 +1003,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
         action,
         actor: { role: actorRole, memberId: taskWho },
         input: { taskId, ...input },
-        // 每条命令一个编号：同一件事重发时任务中心认得出是同一件，不会记两遍。
-        requestId: randomUUID(),
+        requestId,
       },
     };
     let reply: unknown;
@@ -997,7 +1026,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       }
       throw error;
     }
-    const result = centerResultOf(reply);
+    const result = centerResultOf(reply, requestId);
     log(JSON.stringify({ type: 'task_board', action, ok: result.ok, error: result.error }));
     return result;
   };
@@ -1688,19 +1717,28 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     // 会话起来了再把这一轮挂上去：标成在做；被别人占着等就报原因不开工（退出码非 0）。
     // 放在 try 里，是为了后面任何一步出事都由 finally 把它放回队里。
     if (taskId !== undefined && taskBridge !== undefined) {
-      let start: { ok: boolean; error: string };
-      try {
-        start = await sendTaskCommand('startBySelf', 'scheduler', { who: taskWho, sessionId });
-      } catch (error) {
-        log(
-          JSON.stringify({
-            type: 'task_board',
-            action: 'startBySelf',
-            ok: false,
-            error: error instanceof Error ? error.message : String(error),
-          }),
-        );
-        return 1;
+      let start: { ok: boolean; error: string } = { ok: false, error: '' };
+      for (let attempt = 0; attempt < START_ATTEMPTS; attempt += 1) {
+        try {
+          start = await sendTaskCommand('startBySelf', 'scheduler', { who: taskWho, sessionId });
+        } catch (error) {
+          log(
+            JSON.stringify({
+              type: 'task_board',
+              action: 'startBySelf',
+              ok: false,
+              error: error instanceof Error ? error.message : String(error),
+            }),
+          );
+          return 1;
+        }
+        if (start.ok || attempt === START_ATTEMPTS - 1 || !transientTaskError(start.error)) break;
+        // 任务库这会儿忙（别处刚改过、写盘没存进）不是真领不到：等半拍再发同一件事，
+        // 别让这一轮白开、那件一直挂在排队中没人做。
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, START_RETRY_MS * (attempt + 1));
+          timer.unref?.();
+        });
       }
       if (!start.ok) {
         // 任务中心回话不收（被别人占着这类）：照旧报原因不开工。

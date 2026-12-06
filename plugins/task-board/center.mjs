@@ -987,6 +987,20 @@ export function claim(center, actor, input, now) {
   if (center.paused && !manual) return fail('自动派给成员关着，先不领');
   // 手动派的按「没暂停」查原因：依赖没做完、写范围撞车这些照旧挡，只是不再盖成「待恢复安排」。
   const gate = manual && center.paused ? { ...center, paused: false } : center;
+  // 同一件已经被这个人这个会话领下了（回执丢了重发、管道重放、命令重试）：照成功回并续上租约。
+  // 回「手上还有别的活」会让调用方以为没领上，再把活放回队里，那件就永远挂在排队中、谁也看不到是谁领的。
+  const again = str(record.taskId) === '' ? undefined : center.tasks.get(str(record.taskId));
+  if (
+    again !== undefined &&
+    again.status === STATUS.claimed &&
+    sessionId !== '' &&
+    again.claim?.memberId === memberId &&
+    again.claim?.sessionId === sessionId
+  ) {
+    again.claim.leaseUntil = now + LEASE_MS;
+    again.updatedAt = now;
+    return done(again, []);
+  }
   const holding = [...center.tasks.values()].find(
     (task) =>
       task.status === STATUS.claimed &&

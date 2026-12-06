@@ -561,6 +561,32 @@ export function createCenterDispatcher(deps) {
     return typeof deps.labelOf === 'function' ? deps.labelOf(memberId) : memberId;
   }
 
+  /** 任务库这会儿忙（别处刚改过这件、写盘没存进）不是真领不到：等半拍再发一次同一件事。 */
+  const TRANSIENT_CLAIM_ERROR = /别处刚改过这件|任务没存进任务库/u;
+  const CLAIM_ATTEMPTS = 3;
+  const CLAIM_RETRY_MS = 400;
+  /**
+   * 领一件：任务库被别处写了一下就立刻回快照重试，别当成「派不出去」记冷却。
+   * 记成派不出去会让这件一直排在队里、界面又看不到是谁领的（回执也是被这一下撞掉的）。
+   */
+  async function claimWithRetry(center, input) {
+    let claimed = center.claim(DISPATCHER, input);
+    for (
+      let attempt = 1;
+      attempt < CLAIM_ATTEMPTS &&
+      !claimed.ok &&
+      TRANSIENT_CLAIM_ERROR.test(String(claimed.error ?? ''));
+      attempt += 1
+    ) {
+      await new Promise((resolve) => {
+        const timer = globalThis.setTimeout(resolve, CLAIM_RETRY_MS * attempt);
+        timer.unref?.();
+      });
+      claimed = center.claim(DISPATCHER, input);
+    }
+    return claimed;
+  }
+
   async function startOne(center, task) {
     const card = center.card(task.id);
     const heavy = heavyModeOf(task);
@@ -584,7 +610,7 @@ export function createCenterDispatcher(deps) {
     }
     const model = modelFor(task, plan);
     const sessionId = deps.newSessionId(plan.memberId, task.id);
-    const claimed = center.claim(DISPATCHER, {
+    const claimed = await claimWithRetry(center, {
       memberId: plan.memberId,
       sessionId,
       taskId: task.id,
