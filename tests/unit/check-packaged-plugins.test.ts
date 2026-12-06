@@ -219,3 +219,34 @@ describe('出包插件完整性检查', () => {
     ]);
   });
 });
+
+describe('出包开发期日志检查', () => {
+  it('归档里或产品目录里出现 debug.log 就报错', () => {
+    expect(
+      findMissingPluginFiles(entries, sources, [
+        ...Object.keys(sources),
+        'debug.log',
+        'programs/debug.log',
+      ]),
+    ).toEqual(['产物里不该带开发期日志：debug.log', '产物里不该带开发期日志：programs/debug.log']);
+  });
+
+  it('名字里带 debug.log 但不是这份日志的不报', () => {
+    expect(
+      findMissingPluginFiles(entries, sources, [
+        ...Object.keys(sources),
+        'debug.log.bak',
+        'plugins/x/debug.log.txt',
+        'plugins/x/notes.log',
+      ]),
+    ).toEqual([]);
+  });
+
+  // 2026-12-06：debug.log 是开发期文件，Electron 把自己的 dist 整份复制进产品目录，build.files 的排除管不到，靠打包清单和检查双保险。
+  it('package.json 打包文件表里排除了 debug.log', () => {
+    const manifest = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
+      build: { files: string[] };
+    };
+    expect(manifest.build.files).toContain('!**/debug.log');
+  });
+});

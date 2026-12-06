@@ -117,6 +117,7 @@
       "vendor/**/*",
       "node_modules/**/*",
       "!**/*.map",
+      "!**/debug.log",
       "!node_modules/**/*.ts",
       "!node_modules/**/*.md",
       "!node_modules/**/{test,tests,__tests__}/**"

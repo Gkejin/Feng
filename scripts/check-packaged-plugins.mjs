@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import {
+  basename as posixBasename,
   dirname as posixDirname,
   join as posixJoin,
   normalize as posixNormalize,
@@ -85,6 +86,37 @@ function withRuntimeResources(entries) {
   return [...entries, ...RUNTIME_RESOURCES];
 }
 
+/**
+ * 打包不该带的开发期日志：Electron 只在开发和本机运行时往自己的 dist 里写 debug.log，
+ * 出包时这份目录是整份复制进产品目录的，build.files 的排除管不到它，靠这里按基名拦。
+ */
+const PACKAGE_EXCLUDED_LOGS = ['debug.log'];
+
+/** 从一组产物路径（归档里的和产品目录里的都算）里挑出不该带的开发期日志。 */
+function findPackagedDevLogs(packagedFiles) {
+  return packagedFiles
+    .map(normalizePackagedPath)
+    .filter((file) => PACKAGE_EXCLUDED_LOGS.includes(posixBasename(file)))
+    .sort();
+}
+
+/** 递归收产品目录里的文件路径（相对产品目录），archive 只装得下归档里的，管不到目录里的。 */
+function productFilesUnder(productDir) {
+  if (!existsSync(productDir)) return [];
+  const files = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const absolute = join(dir, entry.name);
+      if (entry.isDirectory()) walk(absolute);
+      else if (entry.isFile()) {
+        files.push(relative(productDir, absolute).replaceAll('\\', '/'));
+      }
+    }
+  };
+  walk(productDir);
+  return files;
+}
+
 /** listPackage 在 Windows 上返回反斜杠开头的归档路径，统一成仓库相对路径方便和源码比对。 */
 export function normalizePackagedPath(path) {
   return posixNormalize(path.replaceAll('\\', '/').replace(/^\/+/, ''));
@@ -149,6 +181,9 @@ export function findMissingPluginFiles(entries, sources, packagedFiles) {
   const packaged = new Set(packagedFiles.map(normalizePackagedPath));
   for (const file of required) {
     if (!sourceMissing.has(file) && !packaged.has(file)) missing.add(file);
+  }
+  for (const file of findPackagedDevLogs(packagedFiles)) {
+    missing.add('产物里不该带开发期日志：' + file);
   }
   return [...missing].sort();
 }
@@ -288,8 +323,10 @@ function main() {
   const { listPackage, extractFile } = builderRequire('@electron/asar');
   const archiveFiles = listPackage(archive);
   const packagedFiles = archiveFiles.map(normalizePackagedPath);
+  const packaged = [...packagedFiles, ...productFilesUnder(outputDir)];
+  const devLogs = findPackagedDevLogs(packaged);
   const entries = pluginEntries();
-  const missing = findMissingPluginFiles(entries, readSources(entries), packagedFiles);
+  const missing = findMissingPluginFiles(entries, readSources(entries), packaged);
   const missingBundle = findMissingBundleResources(
     readBundleSources(archive, archiveFiles, extractFile),
     packagedFiles,
@@ -306,7 +343,11 @@ function main() {
     );
     for (const file of missingBundle) console.error('  - ' + file);
   }
-  if (missing.length > 0 || missingBundle.length > 0) {
+  if (devLogs.length > 0) {
+    console.error('出包开发期日志检查没过，产物里有 debug.log：');
+    for (const file of devLogs) console.error('  - ' + file);
+  }
+  if (missing.length > 0 || missingBundle.length > 0 || devLogs.length > 0) {
     process.exitCode = 1;
     return;
   }
@@ -314,6 +355,7 @@ function main() {
   console.log(
     '出包插件资源定位检查通过：产物里的插件单文件按 import.meta.url 定位的路径都在产物里',
   );
+  console.log('出包开发期日志检查通过：归档和产品目录里都没有 debug.log');
 }
 
 const invokedFile =
