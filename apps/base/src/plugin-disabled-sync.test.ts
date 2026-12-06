@@ -24,6 +24,7 @@ export default function apply(ctx, resources) {
 }
 `;
 const NOOP_SERVER = `export default function apply() {}`;
+const PROVIDE_SERVER = `export default function apply(ctx, resources) { resources.provide('registry', {}); }`;
 
 function manifestJson(overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({
@@ -275,5 +276,66 @@ describe('停用清单同步失败时下次再试', () => {
 
     await sync(viewWith([]));
     expect(state.loadCalls).toHaveLength(2);
+  });
+});
+
+describe('一次放开多个插件按依赖顺序装', () => {
+  it('消费者排在提供方前面时两个都装得上', async () => {
+    const kernel = await createKernel();
+    const dir = await mkdtemp(join(tmpdir(), 'assistant-disabled-sync-order-'));
+    const dataDir = await mkdtemp(join(tmpdir(), 'assistant-disabled-sync-order-data-'));
+    for (const def of [
+      { id: 'svc-provider', provides: ['registry'], requires: [] as string[] },
+      { id: 'svc-consumer', provides: [] as string[], requires: ['svc-provider:registry'] },
+    ]) {
+      await mkdir(join(dir, def.id, 'server'), { recursive: true });
+      await writeFile(
+        join(dir, def.id, 'package.json'),
+        manifestJson({
+          id: def.id,
+          title: def.id,
+          provides: def.provides,
+          requires: def.requires,
+          slots: [],
+          permissions: [],
+        }),
+      );
+      await writeFile(
+        join(dir, def.id, 'server', 'index.mjs'),
+        def.provides.length > 0 ? PROVIDE_SERVER : NOOP_SERVER,
+      );
+    }
+    const loader = createPluginLoader({
+      ctx: kernel.ctx,
+      pluginsDir: dir,
+      pluginDataDir: dataDir,
+      slots: createKernelServices().slots,
+      // 清单顺序里先列消费者。
+      disabledPluginIds: ['svc-consumer', 'svc-provider'],
+    });
+    const manifests = await scanPluginManifests(dir);
+    try {
+      await loader.loadAll(manifests);
+      expect(loader.loaded).toHaveLength(0);
+      const failures: DisabledPluginFailure[] = [];
+      const sync = createDisabledPluginSync({
+        manifests: () => manifests,
+        loader,
+        initialDisabledPluginIds: ['svc-consumer', 'svc-provider'],
+        onFailure: (failure) => failures.push(failure),
+        onStateChanged: () => undefined,
+      });
+      await sync(viewWith([]));
+      expect(loader.loaded.map((entry) => entry.manifest.id).sort()).toEqual([
+        'svc-consumer',
+        'svc-provider',
+      ]);
+      expect(failures).toHaveLength(0);
+    } finally {
+      await loader.unloadAll('测试清理');
+      await kernel.dispose();
+      await rm(dir, { recursive: true, force: true });
+      await rm(dataDir, { recursive: true, force: true });
+    }
   });
 });

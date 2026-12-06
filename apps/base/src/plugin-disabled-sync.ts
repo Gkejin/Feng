@@ -5,7 +5,7 @@ import {
   type SettingsView,
 } from '@feng/contracts';
 import { toCommandFailure } from './command-handler';
-import type { PluginLoader } from './kernel/loader';
+import { orderByDependencies, type PluginLoader } from './kernel/loader';
 
 export type DisabledPluginAction = 'load' | 'unload';
 
@@ -62,7 +62,11 @@ export function createDisabledPluginSync(options: DisabledPluginSyncOptions) {
       }
     }
 
-    for (const pluginId of removed) {
+    // 一次放开多个时按依赖先后装：提供方先起来，消费者才不会因缺 requires 服务装不上。
+    const loadOrder = orderByDependencies(
+      manifests.filter((manifest) => removed.includes(manifest.id)),
+    ).map((manifest) => manifest.id);
+    for (const pluginId of [...loadOrder, ...removed.filter((id) => !loadOrder.includes(id))]) {
       try {
         const loaded = await options.loader.load(manifests, pluginId);
         if (loaded === null) {

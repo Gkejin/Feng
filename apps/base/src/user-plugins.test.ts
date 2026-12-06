@@ -311,3 +311,70 @@ describe('装卸管理', () => {
     }
   });
 });
+
+describe('一次放开多个插件按依赖顺序装', () => {
+  it('消费者排在提供方前面时两个都装得上', async () => {
+    const root = tempRoot();
+    plugin(root, 'a-consumer', {
+      ...manifest('a-consumer'),
+      requires: ['b-provider:registry'],
+    });
+    plugin(root, 'b-provider', {
+      ...manifest('b-provider'),
+      provides: ['registry'],
+    });
+    const loader: FakeLoader = {
+      loaded: [],
+      calls: [],
+      load(manifests, id) {
+        const found = manifests.find((item) => item.id === id);
+        if (found === undefined) return Promise.resolve(null);
+        // 模拟真实装载器：硬依赖的服务还没装上就装不上。
+        const provided = new Set<string>();
+        for (const entry of loader.loaded) {
+          for (const name of entry.manifest.provides) {
+            provided.add(entry.manifest.id + ':' + name);
+          }
+        }
+        if (found.requires.some((service) => !provided.has(service))) {
+          return Promise.resolve(null);
+        }
+        loader.loaded.push({ manifest: found });
+        return Promise.resolve({ manifest: found });
+      },
+      unload(id) {
+        loader.loaded = loader.loaded.filter((item) => item.manifest.id !== id);
+        return Promise.resolve(true);
+      },
+      reload(manifests, id) {
+        const found = manifests.find((item) => item.id === id);
+        loader.loaded = loader.loaded.filter((item) => item.manifest.id !== id);
+        if (found !== undefined) loader.loaded.push({ manifest: found });
+        return Promise.resolve(found === undefined ? null : { manifest: found });
+      },
+    };
+    const manager = createUserPluginManager({
+      root,
+      builtinIds: new Set(),
+      loader,
+      settings: () => ({ approved: ['a-consumer', 'b-provider'], disabled: [] }),
+      enabled: true,
+      onStateChanged: () => undefined,
+      onClientChanged: () => undefined,
+      log: () => undefined,
+      settleMs: 20,
+    });
+    try {
+      await manager.start();
+      // wanted 按文件夹顺序：a-consumer 排在 b-provider 前面；修复后两个都在已装清单里。
+      expect(loader.loaded.map((entry) => entry.manifest.id).sort()).toEqual([
+        'a-consumer',
+        'b-provider',
+      ]);
+      expect(manager.views().find((view) => view.id === 'a-consumer')?.state).toBe('loaded');
+      expect(manager.views().find((view) => view.id === 'b-provider')?.state).toBe('loaded');
+    } finally {
+      await manager.close();
+    }
+  });
+});

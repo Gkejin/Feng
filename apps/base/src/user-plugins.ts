@@ -9,6 +9,7 @@ import {
   type UserPluginState,
   type UserPluginView,
 } from '@feng/contracts';
+import { orderByDependencies } from './kernel/loader';
 
 /**
  * 数据文件夹里的插件（风改自己）：用户或风放进「数据\设置\插件\<编号>\」的，写法和内置插件一样。
@@ -320,7 +321,10 @@ export function createUserPluginManager(deps: UserPluginManagerDeps): UserPlugin
       await deps.loader.unload(id, '数据文件夹里的插件停用或删了');
       loadedIds.delete(id);
     }
-    for (const id of wanted) {
+    // 一次装上多个时按依赖先后装：提供方先起来，消费者才不会因缺 requires 服务装不上。
+    const ordered = orderByDependencies(manifests().filter((manifest) => wanted.has(manifest.id)));
+    for (const manifest of ordered) {
+      const id = manifest.id;
       if (loadedIds.has(id)) continue;
       const loaded = await deps.loader.load(manifests(), id);
       if (loaded === null || loaded === undefined) {
