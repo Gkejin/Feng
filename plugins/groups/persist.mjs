@@ -1,7 +1,7 @@
 /**
  * 群和消息落盘：基座提供的 groups:store 服务（存储包里 004、008、012、015 几个迁移的表）。
  * 装好时整份读回来；之后每次往外推群状态、推时间线之前，把变了的群和会话、这次动到的消息、
- * 别的状态（排队等发、草稿、收件箱、用量、压缩记录、预览）写进去。
+ * 别的状态（排队等发、草稿、收件箱、用量、压缩记录、预览、会话种类）写进去。
  * 没有这个服务（单测里的假上下文）就只在内存里，跟落盘之前一样。
  */
 import { draftEntries, normalizeDraft, setDraft } from './drafts.mjs';
@@ -42,6 +42,11 @@ const EXTRA_KINDS = Object.freeze({
   inbox: (state) => state.inbox.filter((entry) => !entry.read).map((entry) => [entry.id, entry]),
   usage: (state) => state.usage.map((row) => [`${row.day}|${row.memberId}`, row]),
   compaction: (state) => state.context.map((row) => [row.id, row]),
+  /** 会话种类（侧边会话标 side）：会话表没有这一列，按会话编号各存一份。 */
+  sessionKind: (state) =>
+    state.sessions
+      .filter((session) => typeof session.kind === 'string' && session.kind !== '')
+      .map((session) => [session.id, { kind: session.kind }]),
   preview: (state) => (state.previews.sources.length > 0 ? [['state', state.previews]] : []),
   /** 自动建过「主对话」没有：建过一次就记下，群被删光之后也不再自动建。 */
   flag: (state) =>
@@ -86,6 +91,8 @@ function sessionRecord(session) {
     updatedAt: session.updatedAt,
     sourceSessionId: session.sourceSessionId ?? null,
     forkMessageId: session.forkMessageId ?? null,
+    /** 侧边会话标 'side'：会话表没有这一列，读回时由 group_extras 的 sessionKind 补上。 */
+    kind: session.kind ?? null,
     archivedAt: session.archivedAt ?? null,
     deletedAt: session.deletedAt ?? null,
     rewoundAt: session.rewoundAt ?? null,
@@ -107,6 +114,7 @@ function sessionFromRecord(record) {
   };
   if (typeof record.sourceSessionId === 'string') session.sourceSessionId = record.sourceSessionId;
   if (typeof record.forkMessageId === 'string') session.forkMessageId = record.forkMessageId;
+  if (typeof record.kind === 'string' && record.kind !== '') session.kind = record.kind;
   if (typeof record.archivedAt === 'number') session.archivedAt = record.archivedAt;
   if (typeof record.deletedAt === 'number') session.deletedAt = record.deletedAt;
   if (typeof record.rewoundAt === 'number') session.rewoundAt = record.rewoundAt;
@@ -183,6 +191,12 @@ function restoreExtras(state, extras) {
       if (isRecord(payload)) state.usage.push({ ...payload });
     } else if (extra.kind === 'compaction') {
       if (isRecord(payload)) compactions.push({ ...payload });
+    } else if (extra.kind === 'sessionKind') {
+      // 侧边会话的 kind 不在会话表里：按会话编号存一份，会话还在就补回内存。
+      const session = state.sessions.find((item) => item.id === extra.id);
+      if (session !== undefined && isRecord(payload) && typeof payload['kind'] === 'string') {
+        session.kind = payload['kind'];
+      }
     } else if (extra.kind === 'flag') {
       if (extra.id === DEFAULT_GROUP_FLAG && isRecord(payload)) {
         state.defaultGroupCreated = payload['created'] === true;

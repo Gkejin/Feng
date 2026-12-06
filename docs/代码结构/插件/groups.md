@@ -136,8 +136,9 @@
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `FORK_CONTEXT_MAX_CHARS` | 常量 | 前情最多带这么多字：再长成员读着费劲，也挤占它的上下文。 |
-| `forkTranscript(state, session, labelOf)` | 函数 | 分出来之前的对话，拼成一段给成员看的文字；不是分出去的会话、没有可带的话返回空串。 |
-| `withForkContext(state, conversationId, memberId, text, labelOf)` | 函数 | 发给这个成员的那句话：会话是分出来的、成员在这里还没回过话，就在前面带上分出来之前的对话；否则原样。 |
+| `forkTranscript(state, session, labelOf, skipMessageId)` | 函数 | 分出来之前的对话，拼成一段给成员看的文字；不是分出去的会话、没有可带的话返回空串。 skipMessageId 是正要说的这句：它已经记进会话了，不能再当前情带一遍。 |
+| `sideForkSource(state, session, options)` | 函数 | 侧边分叉要带走的前情：原会话最近一条压缩摘要（没有就从头）起、到分叉点（含）的全部对话，顺序和原会话发请求时一致，侧边会话的请求前缀因此和原会话逐字相同。 summary 由调用方放成一条「摘要」系统消息，messages 原样复制进侧边会话；收起的条目不进来（和 rewindTranscript 一个道理：那几句原会话自己也不再往下带）。 options.toMessageId 是分叉点那句；找不到给 null。 |
+| `withForkContext(state, conversationId, memberId, text, labelOf, skipMessageId)` | 函数 | 发给这个成员的那句话：会话是分出来的、成员在这里还没回过话，就在前面带上分出来之前的对话；否则原样。 skipMessageId 是正要说的这句，前情里不带它。 |
 | `rewindTranscript(state, session, labelOf, skipMessageId)` | 函数 | 收起（回到这句之前）之后还会带上的历史：这个会话里没被收起的话，按「谁：说了什么」拼成一段。收起的条目和正要说的这句都不进来；一句都没留下（比如从第一句收起）返回空串。 |
 | `withRewindContext(state, conversationId, text, labelOf, skipMessageId)` | 函数 | 收起之后头一回发给这个成员的话：前面带上没收起的历史，收起的条目不带；没有可带的历史就原样发（成员的旧会话照旧要关掉，那句由调用方发）。 |
 
@@ -214,13 +215,16 @@ M18 组播点名解析（纯函数）。
 | `appendMessage(state, input)` | 函数 | 消息入库后按游标分页：取「早于 cursor」的最近 30 条，再按时间从小到大给出。 |
 | `appendHandoff(state, input)` | 函数 | S28：换成员接手时先落一条接手提示。它是新成员那一轮的第一块，提要原文与上一位是谁都带在 detail 里，界面照它画，不再另写一份摘要。 |
 | `listMessages(state, options)` | 函数 |  |
-| `forkSession(state, input)` | 函数 | M16：从指定消息（含）之前复制出新会话，消息另编号，两边之后互不影响。轮次和细节跟着复制，时间线照旧按轮分块；成员那边是新会话，头一句话由 fork-context.mjs 带上前情。 |
-| `forkSessionFromSummary(state, input)` | 函数 | M16：从调用方给的摘要新开会话，只放一条系统消息，不调模型。 |
+| `forkSession(state, input)` | 函数 | M16：从指定消息（含）之前复制出新会话，消息另编号，两边之后互不影响。轮次和细节跟着复制，时间线照旧按轮分块；成员那边是新会话，头一句话由 fork-context.mjs 带上前情。 mode: 'side' 是侧边会话：只带原会话最近一条压缩摘要和它之后到分叉点的全部对话，记 kind: 'side'。 |
+| `forkSessionFromSummary(state, input)` | 函数 | M16：从调用方给的摘要新开会话，只放一条系统消息，不调模型。 mode: 'side' 是侧边会话：给的摘要当最近一条摘要，后面接原会话摘要之后的全部对话。 |
 | `rewindSession(state, input)` | 函数 | 帮手小组：把某条消息（含）之后的时间线标成已收起（rewound）。内容不删，只折叠，界面随时能展开；会话记下收起时间、这次新收起的条数和要补上下文的成员编号列表。再收起一次时只把还没标过的标上，messageId 找不到回错。 |
 | `listSessionsByMember(state, memberId)` | 函数 | M16：按成员列出其说过话的会话，最近更新的排前面。 |
 | `searchHistory(state, keyword)` | 函数 | M16：按消息正文关键字搜索，命中处前后各留一小段原文。 |
 | `sideQuestion(state, input)` | 函数 | M16：侧边提问只快照主会话到此刻的消息，不写回、不落盘。 |
 | `closeSideQuestion(state, sessionId)` | 函数 | M16：清掉侧边提问在内存里的快照；不给会话号就全清，返回清掉的个数。 |
+| `relayToSource(state, input)` | 函数 | 侧边会话往 sourceSessionId 指向的原会话捎一句话：原会话在跑时先排队，跑完这一轮再收进去。只认 kind: 'side' 的会话，方向只有侧边 → 原会话；正文注明是哪条侧边会话捎来的。 |
+| `relayEntries(state, sourceSessionId)` | 函数 | 原会话攒着的捎话，先捎的在前；只查看不拿走，发出去了再由 dropRelays 清掉。 |
+| `dropRelays(state, sourceSessionId)` | 函数 | 捎话已经送进原会话，把攒着的那份清掉。 |
 | `pageMessages(state, options)` | 函数 |  |
 | `upsertInbox(state, input)` | 函数 |  |
 | `markInboxRead(state, ids)` | 函数 |  |

@@ -31,6 +31,8 @@ export interface SessionRecord {
   updatedAt: number;
   sourceSessionId?: string | null;
   forkMessageId?: string | null;
+  /** 侧边会话标 'side'（只带原会话摘要和摘要之后的对话）；普通分叉和加这个字段之前的老会话没有。 */
+  kind?: string;
   /** 帮手小组：最后一次收起时间；没收起过没有。 */
   rewoundAt?: number;
   /** 帮手小组：最后一次收起新标了多少条。 */
@@ -191,11 +193,31 @@ export function appendMessage(state: GroupState, input?: unknown): MessageRecord
 export function listMessages(state: GroupState, options?: unknown): MessageRecord[];
 export function forkSession(
   state: GroupState,
-  input: { id?: string; sessionId: string; fromMessageId?: string; title?: string } | unknown,
+  input:
+    | {
+        id?: string;
+        sessionId: string;
+        fromMessageId?: string;
+        title?: string;
+        /** 'side' 是侧边会话：只带原会话最近一条压缩摘要和摘要之后到分叉点的对话，记 kind: 'side'。 */
+        mode?: 'side';
+        /** 侧边会话自带一份摘要当最近一条摘要。 */
+        summary?: string;
+      }
+    | unknown,
 ): SessionRecord | null;
 export function forkSessionFromSummary(
   state: GroupState,
-  input: { id?: string; sessionId: string; summary: string; title?: string } | unknown,
+  input:
+    | {
+        id?: string;
+        sessionId: string;
+        summary: string;
+        title?: string;
+        /** 'side' 是侧边会话：给的摘要当最近一条摘要，后面接原会话摘要之后的全部对话。 */
+        mode?: 'side';
+      }
+    | unknown,
 ): SessionRecord | null;
 export function rewindSession(
   state: GroupState,
