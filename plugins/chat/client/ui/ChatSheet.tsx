@@ -61,6 +61,8 @@ export function ChatSheet() {
     const onKey = (event: KeyboardEvent): void => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') {
         event.preventDefault();
+        // 整页（任务中心、记忆、设置）盖着对话时不开：新对话开在底下，人看不见。
+        if (document.querySelector('.plugin-page, .memory-page, .settings-page') !== null) return;
         host.commands.run('groups.newSession');
       }
     };
