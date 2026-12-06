@@ -27,6 +27,7 @@ const KNOWLEDGE_DIRECTORY_KEY = 'knowledge.directory';
 const SEARCH_DEFAULT = 5;
 /** 知识库应用（apps/知识库）的源码目录：混合检索入口和默认范围配置都在那儿，直查照它现有的读法。 */
 const KNOWLEDGE_BASE_SRC = new URL('../../../apps/知识库/src/', import.meta.url);
+const KNOWLEDGE_BASE_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const KNOWLEDGE_BASE_CONFIG = fileURLToPath(new URL('范围.默认.json', KNOWLEDGE_BASE_SRC));
 /** 和 apps/知识库/src/cli.ts 同一个索引库位置：仓库的「运行数据/缓存/知识库/knowledge.sqlite」。 */
 const KNOWLEDGE_INDEX_FILE = fileURLToPath(
@@ -124,12 +125,17 @@ function titlePathOf(row) {
 }
 
 /**
- * 索引库的块换成扫描那边同一套段落形状；资料文件夹外的块一律不要（直查只认用户在风里选的那份），
- * 路径不在资料文件夹里（别的盘、别的目录）时交回 null。
+ * 索引库的块换成扫描那边同一套段落形状；只认知识库配置范围里的块，
+ * 路径落在任一范围外（别的盘、别的目录）时交回 null。
  */
-function passageOf(directory, row, sqlite) {
-  const inside = relative(directory, String(row['文件路径']));
-  if (inside === '' || inside.startsWith('..') || isAbsolute(inside)) return null;
+function passageOf(roots, row, sqlite) {
+  const filePath = String(row['文件路径']);
+  const root = roots.find((item) => {
+    const rel = relative(item, filePath);
+    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  });
+  if (root === undefined) return null;
+  const inside = relative(root, filePath);
   const titlePath = titlePathOf(row);
   const dir = dirname(inside).split(sep).join('/');
   return {
@@ -158,9 +164,16 @@ async function hybridPassages(options, directory, question, limit) {
   let config;
   try {
     config = modules.range.读取范围配置(KNOWLEDGE_BASE_CONFIG);
+    if (config['索引范围'].length === 0) {
+      const defaults = await import('../../../apps/知识库/src/范围默认值.ts');
+      config = defaults.创建默认范围配置(KNOWLEDGE_BASE_ROOT);
+    }
   } catch {
     return null;
   }
+  const roots = config['索引范围']
+    .map((item) => item['根目录'])
+    .filter((item) => typeof item === 'string' && item !== '');
   const model = typeof config['嵌入模型'] === 'string' ? config['嵌入模型'].trim() : '';
   if (model === '') return null;
   const vecPath = await modules.embedding.取向量扩展路径();
@@ -186,7 +199,7 @@ async function hybridPassages(options, directory, question, limit) {
     const passages = [];
     for (const hit of hits) {
       if (hit.mode !== MIXED_MODE) continue;
-      const passage = passageOf(directory, hit, modules.sqlite);
+      const passage = passageOf(roots, hit, modules.sqlite);
       if (passage !== null) passages.push(passage);
     }
     return passages;
@@ -212,6 +225,26 @@ export function createKnowledgeDirectBridge({
 }) {
   const dbFile = join(dataDir, '设置', 'settings.db');
   const vectorOptions = { indexFile, loadEmbedding };
+
+  /** 读原文的允许范围：跟建索引那份配置走，空范围时按程序根算默认范围。 */
+  async function knowledgeRoots() {
+    try {
+      const [range, defaults] = await Promise.all([
+        import('../../../apps/知识库/src/范围.ts'),
+        import('../../../apps/知识库/src/范围默认值.ts'),
+      ]);
+      const config = range.读取范围配置(KNOWLEDGE_BASE_CONFIG);
+      const items =
+        config['索引范围'].length === 0
+          ? defaults.创建默认范围配置(KNOWLEDGE_BASE_ROOT)['索引范围']
+          : config['索引范围'];
+      return items
+        .map((item) => item['根目录'])
+        .filter((item) => typeof item === 'string' && item !== '');
+    } catch {
+      return [];
+    }
+  }
 
   /** 和插件里 getSettings 同一把钥匙：settings 表的 knowledge.directory，值是 JSON 字符串。 */
   async function knowledgeDirectory() {
@@ -279,10 +312,14 @@ export function createKnowledgeDirectBridge({
         // 在线那套说法按「用户选的模型能不能用」写，直查自己算 mode，回包最后统一改掉。
         return { passages: found.passages, semantic: LITERAL_ONLY };
       },
-      // 和在线插件同一个校验器：必须是扫描到的节点、不是符号链接、realpath 不出资料文件夹。
-      validate: (directory, node) =>
+      // 和在线插件同一个校验器：必须是扫到的节点、不是符号链接、realpath 落在配置范围内。
+      validate: async (directory, node) =>
         createKnowledgeFileValidator(
-          { directory: () => directory, indexed: () => new Set([node]) },
+          {
+            directory: () => directory,
+            roots: () => knowledgeRoots(),
+            indexed: () => new Set([node]),
+          },
           { realpath: (path) => realpath(path), lstat: (path) => lstat(path) },
         )(node),
       // handleKnowledgeMcp 按字符串切行；扫描那边才要字节。

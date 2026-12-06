@@ -450,7 +450,7 @@ export const TOOLS = [
     name: 'knowledge_search',
     title: '搜索笔记',
     description:
-      '在用户的知识库（规则、经验、项目资料这些笔记）里按问题找相关段落，按字面和按意思一起找，返回出处和行号。可用 dir 只看某个目录及子目录、heading 只看标题路径包含这段文字的段落、tags 只看笔记 frontmatter tags 里同时带这些标签的段落；每条结果附 dir、titlePath、tags，作废和归档的排后面。动手前查有没有现成的规矩、做法和踩过的坑时用；只读，不改任何东西。',
+      '在用户的知识库里按问题找相关段落，范围包括记忆仓库、术语表、docs/代码结构、docs/机制和用户资料，按字面和按意思一起找，返回出处和行号；记忆仓库和这些文档一次搜就能一起找到。可用 dir 只看某个目录及子目录、heading 只看标题路径包含这段文字的段落、tags 只看笔记 frontmatter tags 里同时带这些标签的段落；每条结果附 dir、titlePath、tags，作废和归档的排后面。动手前查有没有现成的规矩、做法和踩过的坑时用；只读，不改任何东西。',
     inputSchema: {
       type: 'object',
       properties: {

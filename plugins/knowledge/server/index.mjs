@@ -5,8 +5,9 @@
  * 卸载时释放扫描缓存、索引定时器与在途请求。
  */
 import { Buffer } from 'node:buffer';
-import { join, resolve, isAbsolute } from 'node:path';
+import { join, relative, resolve, isAbsolute, sep } from 'node:path';
 import { TextDecoder, TextEncoder } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import {
   askHost,
   BUTLER_SECRET_SERVICE,
@@ -32,6 +33,11 @@ const KNOWLEDGE_GRAPH_TTL_MS = 30_000;
 /** 缓存清理定时器的间隔，和扫描图 TTL 对齐。 */
 const KNOWLEDGE_CACHE_SWEEP_MS = 30_000;
 const SEARCH_DEFAULT = 5;
+/** apps/知识库 的仓库根和 sqlite 索引库：在线搜索与离线直查共用同一份索引。 */
+const KNOWLEDGE_BASE_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
+const KNOWLEDGE_INDEX_FILE = fileURLToPath(
+  new URL('../../../运行数据/缓存/知识库/knowledge.sqlite', import.meta.url),
+);
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -250,8 +256,119 @@ export default function apply(ctx, resources) {
     return { passages, status };
   }
 
-  /** 按词找和按意思找各取 20 条，合成一份排名再截到要的条数；按意思找没接或出错就只剩按词找。 */
+  /** 索引库可由单测换掉，默认跟 apps/知识库 的命令行同一份。 */
+  const knowledgeIndexFile =
+    typeof resources?.knowledgeIndexFile === 'string' && resources.knowledgeIndexFile !== ''
+      ? resources.knowledgeIndexFile
+      : KNOWLEDGE_INDEX_FILE;
+
+  /** 可搜范围：资料文件夹加上知识库默认配置里的各根目录；单测可注入隔离仓库路径。 */
+  async function knowledgeScope() {
+    if (typeof resources?.knowledgeScope === 'function') return resources.knowledgeScope();
+    const { values } = await getSettings();
+    const directory = textOf(values, 'knowledge.directory');
+    const roots = directory === '' ? [] : [directory];
+    try {
+      const mod = await import('../../../apps/知识库/src/范围默认值.ts');
+      for (const item of mod.创建默认范围配置(KNOWLEDGE_BASE_ROOT)['索引范围']) {
+        const root = item['根目录'];
+        if (typeof root === 'string' && root !== '' && !roots.includes(root)) roots.push(root);
+      }
+    } catch {
+      // 打包后没有 apps/知识库 源码，退回只按资料文件夹搜。
+    }
+    return { directory, roots };
+  }
+
+  function within(root, path) {
+    const rel = relative(root, path);
+    return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+  }
+
+  function titlePathOf(row) {
+    try {
+      const value = JSON.parse(String(row['标题路径'] ?? ''));
+      if (Array.isArray(value) && value.length > 0) return value.map((item) => String(item));
+    } catch {
+      // 老库没写 JSON 列，退回文本列。
+    }
+    const text = String(row['标题路径文本'] ?? '');
+    return text === '' ? [String(row['标题'] ?? '')] : text.split(' > ');
+  }
+
+  /** 查 apps/知识库 的 sqlite 索引：字面加文件名标题融合；索引不在或读不了就交回 null。 */
+  async function indexedPassages(question, limit) {
+    try {
+      // 插件不直接碰 fs：用 ctx.fs 的 size 试探索引库在不在。
+      await openFs({ readonlyAllow: [knowledgeIndexFile] }).size(knowledgeIndexFile);
+    } catch {
+      return null;
+    }
+    let opened;
+    try {
+      const [sqlite, embedded] = await Promise.all([
+        import('../../../apps/知识库/src/sqlite.ts'),
+        import('../../../apps/知识库/src/嵌入.ts'),
+      ]);
+      opened = sqlite.打开索引数据库(knowledgeIndexFile);
+      const hits = await embedded.搜索混合(opened.db, {
+        查询词: question,
+        嵌入函数: undefined,
+        上限: limit,
+      });
+      const { roots } = await knowledgeScope();
+      const passages = [];
+      for (const hit of hits) {
+        const path = String(hit['文件路径'] ?? '');
+        if (path === '' || !roots.some((root) => within(root, path))) continue;
+        passages.push({
+          path,
+          title: String(hit['标题'] ?? ''),
+          heading: String(hit['标题'] ?? ''),
+          dir: '',
+          titlePath: titlePathOf(hit),
+          tags: Array.isArray(hit['标签列表']) ? hit['标签列表'] : [],
+          startLine: Number(hit['起始行'] ?? 0),
+          endLine: Number(hit['结束行'] ?? 0),
+          text: String(hit['内容'] ?? ''),
+          deprecated: sqlite.是否降权(hit),
+          score: Number(hit['分值'] ?? 0),
+        });
+      }
+      return passages.slice(0, limit);
+    } catch {
+      return null;
+    } finally {
+      if (opened !== undefined) opened.db.close();
+    }
+  }
+
+  /** 读原文要在所有配置范围里找节点：把各范围的扫描图并起来，同一路径只留一份。 */
+  async function mcpGraph(directory) {
+    const { roots } = await knowledgeScope();
+    const scanRoots = [
+      ...new Set([directory, ...roots].filter((root) => typeof root === 'string' && root !== '')),
+    ];
+    const scoped = adaptFs(openFs({ readonlyAllow: scanRoots }));
+    const graphs = await Promise.all(scanRoots.map((root) => scanKnowledgeGraph(root, scoped)));
+    const nodes = [];
+    const seen = new Set();
+    graphs.forEach((graph, index) => {
+      for (const node of graph.nodes) {
+        if (seen.has(node.path)) continue;
+        seen.add(node.path);
+        nodes.push({ ...node, id: `${index}:${node.id}` });
+      }
+    });
+    return { nodes, links: [] };
+  }
+
+  /** 一次搜索先查 apps/知识库 的索引（三个范围都在里面），查不到再退回扫资料文件夹。 */
   async function findPassages(directory, question, values, limit) {
+    const indexed = await indexedPassages(question, limit);
+    if (indexed !== null && indexed.length > 0) {
+      return { passages: indexed, semantic: { state: 'ready' } };
+    }
     const graph = await getKnowledgeGraph(directory);
     const keyword = searchPassages(question, { graph, limit: 20 });
     const semantic = await semanticPassages(question, graph, values);
@@ -331,17 +448,28 @@ export default function apply(ctx, resources) {
         const value = values['knowledge.directory'];
         return typeof value === 'string' && isAbsolute(value) ? value : null;
       },
-      graph: getKnowledgeGraph,
+      graph: mcpGraph,
       search: async (directory, question, limit) =>
         findPassages(directory, question, (await getSettings()).values, limit),
-      validate: (directory, node) =>
-        createKnowledgeFileValidator({
-          directory: () => directory,
-          indexed: () => new Set([node]),
-        })(node),
+      validate: async (directory, node) => {
+        const { roots } = await knowledgeScope();
+        const scoped = adaptFs(openFs({ readonlyAllow: roots }));
+        return createKnowledgeFileValidator(
+          {
+            directory: () => directory,
+            roots: () => roots,
+            indexed: () => new Set([node]),
+          },
+          {
+            realpath: scoped.realpath,
+            // ScopedFs 不暴露链接信息；扫描阶段已跳过符号链接，read 落到的都是普通文件。
+            lstat: async () => ({ isSymbolicLink: () => false }),
+          },
+        )(node);
+      },
       readFile: async (path) => {
-        const { values } = await getSettings();
-        return openFs({ readonlyAllow: [textOf(values, 'knowledge.directory')] }).readText(path);
+        const { roots } = await knowledgeScope();
+        return openFs({ readonlyAllow: roots }).readText(path);
       },
       platform: process.platform,
     });

@@ -984,8 +984,8 @@ export function createFileImageIndexStore(filePath, dependencies = {}) {
   };
 }
 /**
- * 「知识库」来源的受控文件校验：只放行图片索引里登记过、确实在知识目录里、
- * 且不是符号链接的文件；其余一律拒绝并说明原因。
+ * 「知识库」来源的受控文件校验：只放行搜到过、不在符号链接上、且真实路径落在
+ * 知识库配置范围（资料文件夹或各配置根目录）里的文件；其余一律拒绝并说明原因。
  */
 export function createKnowledgeFileValidator(source, dependencies = {}) {
   const realpath = dependencies.realpath ?? missingFs('realpath');
@@ -1002,19 +1002,32 @@ export function createKnowledgeFileValidator(source, dependencies = {}) {
       throw new Error('文件已不存在或读不了');
     }
     if (link.isSymbolicLink()) throw new Error('文件是符号链接，不允许操作');
-    let root;
-    try {
-      root = await realpath(directory);
-    } catch {
-      throw new Error('资料文件夹读不了，先确认设置里的目录还在');
+    const configured =
+      typeof source.roots === 'function'
+        ? source
+            .roots()
+            .map((root) => String(root).trim())
+            .filter((root) => root !== '')
+        : [];
+    const candidates = configured.length > 0 ? configured : [directory];
+    const roots = [];
+    for (const candidate of candidates) {
+      try {
+        roots.push(await realpath(candidate));
+      } catch {
+        // 某个范围目录不在了不影响其它范围，剩下至少一个能认就行。
+      }
     }
+    if (roots.length === 0) throw new Error('知识库范围读不了，先确认设置里的目录还在');
     let actual;
     try {
       actual = await realpath(id);
     } catch {
       throw new Error('文件已不存在或读不了');
     }
-    if (!inside(root, actual)) throw new Error('文件不在资料文件夹里，不允许操作');
+    if (!roots.some((root) => inside(root, actual))) {
+      throw new Error('文件不在知识库配置的范围里，不允许操作');
+    }
     return actual;
   };
 }
