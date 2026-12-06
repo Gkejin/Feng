@@ -5,6 +5,7 @@ interface QuotaEvent {
   readonly window: 'five_hour' | 'weekly';
   readonly resetAt: number;
   readonly source: 'auto_status';
+  readonly usedPercent?: number;
 }
 
 // launch.d.mts 的 QuotaView 还没跟上新增的额度事件字段，测试里按实际返回形状收窄。
@@ -63,5 +64,34 @@ describe('member-codex rate_limits 额度事件', () => {
   it('认得出的窗口缺 resets_at 也不出事件', () => {
     const quota = parseQuota([{ rate_limits: { primary: { window_minutes: 300 } } }]);
     expect(quota.quotaEvents).toEqual([]);
+  });
+
+  it('rate_limits 带 used_percent 时事件带 usedPercent', () => {
+    const quota = parseQuota([
+      {
+        rate_limits: {
+          primary: { resets_at: 1764938400, window_minutes: 300, used_percent: 42.5 },
+        },
+      },
+    ]);
+    expect(quota.quotaEvents).toEqual([
+      {
+        type: 'quota',
+        window: 'five_hour',
+        resetAt: 1764938400 * 1000,
+        source: 'auto_status',
+        usedPercent: 42.5,
+      },
+    ]);
+  });
+
+  it('rate_limits 不带 used_percent 时事件没有 usedPercent 字段', () => {
+    const quota = parseQuota([
+      { rate_limits: { secondary: { resets_at: 1765024800, window_minutes: 10080 } } },
+    ]);
+    expect(quota.quotaEvents).toEqual([
+      { type: 'quota', window: 'weekly', resetAt: 1765024800 * 1000, source: 'auto_status' },
+    ]);
+    expect(quota.quotaEvents[0]).not.toHaveProperty('usedPercent');
   });
 });

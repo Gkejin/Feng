@@ -123,12 +123,17 @@ export function parseQuota(events = []) {
       if (window === null || typeof seconds !== 'number' || !Number.isFinite(seconds)) {
         continue;
       }
-      quotaEvents.push({
+      const quotaEvent = {
         type: 'quota',
         window,
         resetAt: seconds * 1000,
         source: 'auto_status',
-      });
+      };
+      const usedPercent = bucket.used_percent;
+      if (typeof usedPercent === 'number' && Number.isFinite(usedPercent)) {
+        quotaEvent.usedPercent = usedPercent;
+      }
+      quotaEvents.push(quotaEvent);
     }
   }
   return {
