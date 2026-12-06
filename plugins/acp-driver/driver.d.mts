@@ -83,6 +83,8 @@ export interface CreateAcpDriverOptions {
   readonly traffic?: AcpTrafficRecorder;
   readonly trafficLimit?: number;
   readonly onTrafficFrame?: (frame: AcpTrafficFrame) => void;
+  /** 一轮里成员静默多久算失败：默认 30 分钟，传小值便于用假时钟验证。 */
+  readonly idleTimeoutMs?: number;
 }
 
 export interface AcpDriver {

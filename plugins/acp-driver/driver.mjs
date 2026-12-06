@@ -33,6 +33,8 @@ const DEFAULT_MEMBER_ID = 'fake-member';
 /** 只在 driver 内部重放时带上；外部 JSON 载荷无法伪造这个符号。 */
 const REPLAY = Symbol('acp-driver-replay');
 const REQUEST_TIMEOUT_MS = 10000;
+/** 等成员输出时，静默这么久就按这一轮失败收尾并发 session/cancel。 */
+const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 /** 成员进程的 stderr 只留末尾这么多字：起不来时报错要能看出真实原因（比如 Cannot find module）。 */
 const STDERR_TAIL_LIMIT = 400;
 /** 进程刚退时 stderr 最后几行和退出码可能还没落定，最多等这么久再报错。 */
@@ -68,6 +70,7 @@ const STOP_NOTICES = Object.freeze({
   max_tokens: ['成员没说完', '回复长度到了上限，这一轮停在半截。'],
   max_turn_requests: ['成员没做完', '这一轮的调用次数到了上限。'],
   refusal: ['成员拒绝了这一轮', '成员没有执行这一轮的要求。'],
+  idle_timeout: ['成员 30 分钟没有输出', '成员 30 分钟没有任何输出，这一轮按失败结束。'],
 });
 
 export function defaultAgentArgs() {
@@ -270,6 +273,7 @@ function createRpc(
     onClose = () => undefined,
     exitReason = null,
     onMalformedLine = () => undefined,
+    onActivity = () => undefined,
   } = {},
 ) {
   let nextId = 1;
@@ -298,6 +302,8 @@ function createRpc(
       return;
     }
     recordTraffic('收到', line);
+    // 成员吐出这一行就说明它还活着：让这一轮的静默计时从头再数。
+    onActivity();
     let message;
     try {
       message = JSON.parse(line);
@@ -440,6 +446,13 @@ export function createAcpDriver(ctx, resources, options = {}) {
     typeof options.dataDir === 'string' && options.dataDir.trim() !== ''
       ? options.dataDir.trim()
       : null;
+  /** 一轮里成员静默多久算失败：默认 30 分钟，单测注入小值以便用假时钟验证。 */
+  const idleTimeoutMs =
+    typeof options.idleTimeoutMs === 'number' &&
+    Number.isFinite(options.idleTimeoutMs) &&
+    options.idleTimeoutMs > 0
+      ? options.idleTimeoutMs
+      : IDLE_TIMEOUT_MS;
   /** 会话号 → 起会话时用的目录；界面或任务显式给了 cwd 的记成 explicit，删会话时不替用户删。 */
   const sessionDirs = new Map();
   // 所有起进程/发话路径的唯一暂停权威。UI 插件只保留这份状态的投影。
@@ -1834,6 +1847,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
             }
           },
           onClose: () => memberExited(session),
+          onActivity: () => session.onActivity?.(),
           exitReason: () => memberProcess.reason(),
           onMalformedLine: (raw) => {
             const line = typeof raw === 'string' ? raw : String(raw);
@@ -2015,14 +2029,35 @@ export function createAcpDriver(ctx, resources, options = {}) {
     session.round += 1;
     session.conversation.push({ role: 'user', text });
     session.cancelRequested = false;
+    // session/prompt 不限时：成员假死时不会回，靠静默计时兜底结轮。
+    let idleTimer;
+    let fireIdle;
+    const idleGuard = new Promise((resolve) => {
+      fireIdle = resolve;
+    });
+    const resetIdle = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        // 先发取消让成员停下，再把这一轮按「没输出」失败收尾。
+        session.rpc.notify('session/cancel', { sessionId: session.acpSessionId });
+        fireIdle({ stopReason: 'idle_timeout' });
+      }, idleTimeoutMs);
+    };
+    session.onActivity = resetIdle;
     let result;
     try {
-      result = await session.rpc.request(
-        'session/prompt',
-        { sessionId: session.acpSessionId, prompt: [{ type: 'text', text: outgoing }] },
-        null,
-      );
+      resetIdle();
+      result = await Promise.race([
+        session.rpc.request(
+          'session/prompt',
+          { sessionId: session.acpSessionId, prompt: [{ type: 'text', text: outgoing }] },
+          null,
+        ),
+        idleGuard,
+      ]);
     } finally {
+      clearTimeout(idleTimer);
+      session.onActivity = undefined;
       settlePermissions(session, '这一轮已经结束，成员不再等这张卡');
     }
     finishTurn(session, asRecord(result)['stopReason']);
