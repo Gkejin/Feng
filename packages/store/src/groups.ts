@@ -73,6 +73,8 @@ export interface GroupsStore {
   readonly putExtra: (kind: string, id: string, payload: unknown) => void;
   /** 彻底删掉一个会话和它的消息，找不回来。 */
   readonly deleteSession: (sessionId: string) => void;
+  /** 彻底删掉一个群；群里还有会话时不删、返回 false。群里的会话由删会话路径先删。 */
+  readonly deleteGroup: (groupId: string) => boolean;
 }
 
 interface GroupRow {
@@ -225,6 +227,24 @@ export function createGroupsStore(store: Store): GroupsStore {
       throw error;
     }
   }
+  const hasGroupSessions = db.prepare('SELECT 1 AS found FROM sessions WHERE group_id = ? LIMIT 1');
+  const deleteGroupRow = db.prepare('DELETE FROM groups WHERE id = ?');
+  /** 删群：群里还有会话就不删、回 false；会话由删会话路径先删干净，这里只摘群本身。 */
+  function deleteGroupRows(groupId: string): boolean {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (hasGroupSessions.get(groupId) !== undefined) {
+        db.exec('ROLLBACK');
+        return false;
+      }
+      const result = deleteGroupRow.run(groupId);
+      db.exec('COMMIT');
+      return result.changes > 0;
+    } catch (error: unknown) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
 
   return {
     load() {
@@ -326,6 +346,9 @@ export function createGroupsStore(store: Store): GroupsStore {
     },
     deleteSession(sessionId) {
       deleteSessionRows(sessionId);
+    },
+    deleteGroup(groupId) {
+      return deleteGroupRows(groupId);
     },
   };
 }

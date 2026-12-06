@@ -71,6 +71,13 @@ const EXTRA_KINDS = Object.freeze({
   /** 自动建过「主对话」没有：建过一次就记下，群被删光之后也不再自动建。 */
   flag: (state) =>
     state.defaultGroupCreated === true ? [[DEFAULT_GROUP_FLAG, { created: true }]] : [],
+  /**
+   * 被移出群的人：groups 表没有这一列，按群编号各存一份；重启后点名他也不拉回群。
+   */
+  removedMembers: (state) =>
+    state.groups
+      .filter((group) => Array.isArray(group.removedMembers) && group.removedMembers.length > 0)
+      .map((group) => [group.id, { members: [...group.removedMembers] }]),
 });
 
 function isRecord(value) {
@@ -95,6 +102,8 @@ function groupRecord(group) {
     name: group.name,
     roles: [...group.roles],
     roster: roster.map((member) => ({ ...member })),
+    /** 被移出的人：groups 表没有这一列，另存 group_extras；这里带上好让写入痕迹跟着变。 */
+    removedMembers: Array.isArray(group.removedMembers) ? [...group.removedMembers] : [],
     createdAt: group.createdAt,
     updatedAt: group.updatedAt ?? group.createdAt,
   };
@@ -300,6 +309,7 @@ export function createGroupsPersistence(store) {
   const settled = new Set();
 
   function syncStructure(state) {
+    const liveGroupIds = new Set(state.groups.map((group) => group.id));
     for (const group of state.groups) {
       const record = groupRecord(group);
       const key = `group:${group.id}`;
@@ -307,6 +317,16 @@ export function createGroupsPersistence(store) {
       if (written.get(key) !== json) {
         store.putGroup(record);
         written.set(key, json);
+      }
+    }
+    // 内存里已经没有、上次写过的群：从库里删掉，别让删掉的群重启后又回来。
+    // 群里的会话由删会话路径先删，库里还剩会话时 store.deleteGroup 会拒绝，下次同步再试。
+    if (typeof store.deleteGroup === 'function') {
+      for (const key of [...written.keys()]) {
+        if (!key.startsWith('group:')) continue;
+        const id = key.slice('group:'.length);
+        if (liveGroupIds.has(id)) continue;
+        if (store.deleteGroup(id)) written.delete(key);
       }
     }
     for (const session of state.sessions) {
@@ -374,9 +394,21 @@ export function createGroupsPersistence(store) {
      */
     restore(state) {
       const snapshot = store.load();
+      // 被移出的人存在 group_extras 里（groups 表没有这一列）：先按群编号收好。
+      const removedByGroup = new Map();
+      for (const extra of snapshot.extras ?? []) {
+        if (
+          extra.kind === 'removedMembers' &&
+          isRecord(extra.payload) &&
+          Array.isArray(extra.payload['members']) &&
+          extra.payload['members'].every((id) => typeof id === 'string')
+        ) {
+          removedByGroup.set(extra.id, [...extra.payload['members']]);
+        }
+      }
       for (const record of snapshot.groups) {
         const roster = record.roster.map((member) => ({ ...member }));
-        state.groups.push({
+        const group = {
           id: record.id,
           name: record.name,
           members: roster.map((member) => String(member['id'] ?? '')).filter((id) => id !== ''),
@@ -384,7 +416,10 @@ export function createGroupsPersistence(store) {
           roles: normalizeGroupRoles(record.roles),
           createdAt: record.createdAt,
           updatedAt: record.updatedAt,
-        });
+        };
+        const removed = removedByGroup.get(record.id);
+        if (removed !== undefined) group.removedMembers = removed;
+        state.groups.push(group);
       }
       for (const record of snapshot.sessions) {
         state.sessions.push(sessionFromRecord(record));

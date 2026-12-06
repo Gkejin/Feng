@@ -96,4 +96,45 @@ describe('createGroupsStore', () => {
       store.close();
     }
   });
+
+  it('删群：群里还有会话时不删、回 false；会话删光后删掉群，库里不再有它', () => {
+    const store = openStore(join(tempDir(), 'settings.db'), migrationsDir);
+    try {
+      const groups = createGroupsStore(store);
+      const makeGroup = (id: string) => ({
+        id,
+        name: id,
+        roles: [],
+        roster: [],
+        createdAt: 1,
+        updatedAt: 1,
+      });
+      expect(groups.putGroup(makeGroup('g1'))).toBe(true);
+      expect(groups.putGroup(makeGroup('g2'))).toBe(true);
+      expect(
+        groups.putSession({
+          id: 's1',
+          groupId: 'g1',
+          title: '会话一',
+          titleSource: 'user',
+          archived: false,
+          createdAt: 1,
+          updatedAt: 1,
+        }),
+      ).toBe(true);
+
+      // 群里还有会话：不删，回 false，两个群都还在。
+      expect(groups.deleteGroup('g1')).toBe(false);
+      expect(groups.load().groups.map((item) => item.id)).toEqual(['g1', 'g2']);
+
+      // 会话删光后再删群：删掉了，库里只剩 g2，再删一次回 false。
+      groups.deleteSession('s1');
+      expect(groups.deleteGroup('g1')).toBe(true);
+      expect(groups.deleteGroup('g1')).toBe(false);
+      expect(groups.load().groups.map((item) => item.id)).toEqual(['g2']);
+      expect(groups.load().sessions.map((item) => item.id)).toEqual([]);
+    } finally {
+      store.close();
+    }
+  });
 });
