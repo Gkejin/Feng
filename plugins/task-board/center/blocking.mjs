@@ -1,0 +1,140 @@
+/** 排队卡在哪、依赖做完没有、验收后接哪件：这些判定和解锁的判据都在这，从 center.mjs 拆出来的。 */
+
+import { STATUS, STATUS_LABELS } from './constants.mjs';
+import { normalizeScopePath, scopesOverlap } from './scope.mjs';
+import { childrenOf, leafIn, str } from './core.mjs';
+import { HOLDING } from './publish.mjs';
+import { NEEDS_USER_PREFIX, NEEDS_USER_TYPE } from '../center.mjs';
+
+/** 改动算并完了：并回去了，或者明说了不再自动并（交给人手工处理）。 */
+function mergeSettled(task) {
+  const status = task.merge == null ? 'merged' : task.merge.status;
+  return status === 'merged' || status === 'abandoned';
+}
+
+/**
+ * 这件算不算彻底做完：通过了，改动也并回去了（没有工作副本的不用并）；上级要下级都做完。
+ * 排在它后面的要等到这一步，免得从还没并进改动的旧代码上接着做。
+ */
+export function settled(center, task) {
+  if (task === undefined || task.status !== STATUS.accepted) return false;
+  if (!mergeSettled(task)) return false;
+  return childrenOf(center, task.id).every(
+    (child) => child.status === STATUS.cancelled || settled(center, child),
+  );
+}
+
+/**
+ * 只查依赖有没有做完：给 startBySelf 和 accept(selfHeld) 用。
+ * 不套 blockedReason——暂停、进行中、有下级、写范围被占都挡不住主会话自己做的活，
+ * 但前面的依赖确实没做完（或作废了）就是没做完，自接也得等。
+ */
+export function unmetDependencies(center, task) {
+  return task.dependsOn.filter((id) => !settled(center, center.tasks.get(id)));
+}
+
+/**
+ * 排队为什么还没开始，按种类给：kind 和 blockedReason 的拦截顺序一致，
+ * refs 是卡住它的那几件（依赖没做完的、作废的依赖、占着文件的那件）。
+ * 不看 paused：暂停是整个任务中心的状态，不是某一件自己的原因，右栏另说。
+ * viewIndex 是 viewCenter 一次建好的上级索引；别处单件调用不传，照旧现扫全表。
+ */
+export function blockedDetail(center, task, memberId = '', viewIndex = null) {
+  if (task.proposal) return { kind: 'proposal', refs: [] };
+  if (task.status !== STATUS.open) return { kind: '', refs: [] };
+  if (task.container || !leafIn(center, task, viewIndex)) {
+    return { kind: 'container', refs: [] };
+  }
+  if (task.pinnedMember !== '' && memberId !== '' && task.pinnedMember !== memberId) {
+    return { kind: 'pinned', refs: [] };
+  }
+  const voided = task.dependsOn.filter((id) => center.tasks.get(id)?.status === STATUS.cancelled);
+  if (voided.length > 0) return { kind: 'voidedDependency', refs: refsOf(center, voided) };
+  const waiting = task.dependsOn.filter((id) => !settled(center, center.tasks.get(id)));
+  if (waiting.length > 0) return { kind: 'dependency', refs: refsOf(center, waiting) };
+  const clash = [...center.tasks.values()].find(
+    (other) => other.id !== task.id && HOLDING.has(other.status) && scopesOverlap(task, other),
+  );
+  if (clash !== undefined) return { kind: 'scope', refs: [{ id: clash.id, title: clash.title }] };
+  return { kind: '', refs: [] };
+}
+
+/** 任务编号换成 { id, title }：缺了的那件标题给空串，右栏退回用编号。 */
+function refsOf(center, ids) {
+  return ids.map((id) => ({ id, title: center.tasks.get(id)?.title ?? '' }));
+}
+
+/**
+ * 依赖都做完了、写范围没被占、没暂停、点名点的是它，才轮得到它领。
+ * viewIndex 同 blockedDetail：viewCenter 传建好的索引，别处不传就现扫。
+ */
+export function blockedReason(center, task, memberId = '', viewIndex = null) {
+  return blockedReasonOf(center, task, memberId, viewIndex, false);
+}
+
+/** 要本人出面的件：只有本人处理，不派给成员。判据和右栏 center-view.ts 的 needsUser 一样。 */
+function needsUser(task) {
+  return task.taskType === NEEDS_USER_TYPE || NEEDS_USER_PREFIX.test(str(task.title));
+}
+
+/**
+ * blockedReason 的本体：manual 是点名领（用户或主助手按编号点名要它做，见 claim 的 manual）。
+ * 等本人的件只留在右栏「等你处理」：自动派件的选件、列候选、成员自己领都挡，点名领的照样能领。
+ */
+export function blockedReasonOf(center, task, memberId, viewIndex, manual) {
+  if (task.proposal) return '成员提出的，等主助手同意后才能接手';
+  if (task.status !== STATUS.open) return STATUS_LABELS[task.status];
+  // 停下放回的件停在队里等人点「接着派」：自动派活的选件和领件都跳过它。
+  if (task.held) return '已停下，点接着派再派';
+  if (needsUser(task) && !manual) return '等本人处理';
+  if (task.container || !leafIn(center, task, viewIndex)) return '有下级，领下级';
+  if (task.needsSplit) return '等主助手补步骤';
+  if (task.pinnedMember !== '' && memberId !== '' && task.pinnedMember !== memberId) {
+    return `点名给 ${task.pinnedMember}`;
+  }
+  const voided = task.dependsOn.filter((id) => center.tasks.get(id)?.status === STATUS.cancelled);
+  if (voided.length > 0) {
+    return `前面的 ${voided.join('、')} 取消了，等主助手改掉这条依赖或一起取消`;
+  }
+  const waiting = task.dependsOn.filter((id) => !settled(center, center.tasks.get(id)));
+  if (waiting.length > 0) return `等前面的 ${waiting.join('、')} 通过并把改动并回去`;
+  const clash = [...center.tasks.values()].find(
+    (other) => other.id !== task.id && HOLDING.has(other.status) && scopesOverlap(task, other),
+  );
+  if (clash !== undefined) return `文件被「${clash.title}」占着`;
+  // 依赖、写范围、点名都查过没有原因，暂停开着才说「待恢复安排」。
+  return center.paused ? '待恢复安排' : '';
+}
+
+export function sortedOpen(center) {
+  return [...center.tasks.values()]
+    .filter((task) => task.status === STATUS.open)
+    .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
+}
+
+/**
+ * 刚验收完的这件之后，哪件接着在同一个会话里做：排在它后面（依赖它）、轮得到这个成员、调度没要新会话。
+ * 「接着」（continue）一律接；「看情况」（auto）要同一个仓库、都只读或写同一批文件，上下文缓存才用得上。
+ */
+export function followUpOf(center, taskId, memberId) {
+  const finished = center.tasks.get(taskId);
+  if (finished === undefined || finished.status !== STATUS.accepted) return null;
+  const sameRepo = (task) =>
+    normalizeScopePath(task.repoPath) === normalizeScopePath(finished.repoPath);
+  // 换了仓库就不接：会话的工作目录还在上一个仓库里。
+  const reusable = (task) =>
+    sameRepo(task) &&
+    (task.sessionPolicy === 'continue' ||
+      (task.readOnly && finished.readOnly) ||
+      scopesOverlap(task, finished));
+  return (
+    sortedOpen(center).find(
+      (task) =>
+        task.dependsOn.includes(taskId) &&
+        task.sessionPolicy !== 'new' &&
+        blockedReason(center, task, memberId) === '' &&
+        !task.failures.some((failure) => failure.memberId === memberId && failure.final) &&
+        reusable(task),
+    ) ?? null
+  );
+}
