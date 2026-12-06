@@ -29,6 +29,30 @@ export default function apply(
   resources: WorktreesPluginResources,
 ): Promise<void>;
 
+/**
+ * 撤回中心一页的条数：状态只带最新这一页（undoHistory/checkpoints）和总数 undoTotal，
+ * 更早的记录用命令 undoHistoryPage 带 offset 往前取，状态里回的 undoOffset 就是这一页的起点。
+ */
+export const UNDO_PAGE_SIZE: number;
+
+/** 撤回记录分页：limit 不给就整表读，offset 跳过最新的若干条去取更早的。 */
+export interface WorktreeUndoPageQuery {
+  readonly limit?: number;
+  readonly offset?: number;
+}
+
+/** 插件从 store 服务读撤回记录的两个口：分页读一页、单独求总数。 */
+export interface WorktreesUndoReadStore {
+  listUndo(worktreeId?: string, page?: WorktreeUndoPageQuery): readonly unknown[];
+  countUndo(worktreeId?: string): number;
+}
+
+/** 翻更早撤回记录的命令：offset 是要跳过的条数，不认负数。 */
+export interface WorktreesUndoPageCommand {
+  readonly op: 'undoHistoryPage';
+  readonly offset?: number;
+}
+
 /** 撤回落盘后写状态：写失败重试两次，仍失败返回 null，由调用方提醒文件已回退但记录没改过来。 */
 export interface WorktreeUndoRetryStore {
   updateUndo(

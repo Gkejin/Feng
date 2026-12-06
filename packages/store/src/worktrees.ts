@@ -29,6 +29,12 @@ export interface WorktreeUndoStateUpdate {
   readonly undoneAt?: number | null;
 }
 
+/** 撤回记录分页：limit 不给就整表读，offset 跳过最新的若干条去取更早的。 */
+export interface WorktreeUndoPage {
+  readonly limit?: number;
+  readonly offset?: number;
+}
+
 export interface WorktreeMergeUpdate {
   readonly status?: WorktreeStatus;
   readonly mergedCommit?: string | null;
@@ -48,7 +54,13 @@ export interface WorktreeStore {
   readonly remove: (id: string) => boolean;
   /** 写入撤销快照：插件从写命令里记，不扫目录、不猜用户文件。 */
   readonly insertUndo: (entry: WorktreeUndoRecord) => void;
-  readonly listUndo: (worktreeId?: string) => readonly WorktreeUndoRecord[];
+  /** 撤回记录按时间倒序；不给 page 就整表读，给了就按 limit/offset 取一页。 */
+  readonly listUndo: (
+    worktreeId?: string,
+    page?: WorktreeUndoPage,
+  ) => readonly WorktreeUndoRecord[];
+  /** 撤回记录总数：界面据此写「还有 N 条」，分页时不必把整表读出来。 */
+  readonly countUndo: (worktreeId?: string) => number;
   readonly getUndo: (id: string) => WorktreeUndoRecord | null;
   readonly updateUndo: (id: string, update: WorktreeUndoStateUpdate) => WorktreeUndoRecord | null;
   /** 合并/删副本时把仍可撤销的条目标成失效，不让他们换了状态还能假装能撤。 */
@@ -208,11 +220,18 @@ export function createWorktreeStore(store: Store): WorktreeStore {
   const updateNote = db.prepare(`UPDATE worktrees SET note = substr(?, 1, 200) WHERE id = ?`);
   const deleteRow = db.prepare('DELETE FROM worktrees WHERE id = ?');
   const selectUndoById = db.prepare(`SELECT ${undoFields} FROM worktree_undo_entries WHERE id = ?`);
+  // 分页交给 SQL：limit 给 -1 就是整表读，不在这里写死上限，否则更早的记录永远取不到。
   const selectUndoAll = db.prepare(
-    `SELECT ${undoFields} FROM worktree_undo_entries ORDER BY created_at DESC, id DESC LIMIT 200`,
+    `SELECT ${undoFields} FROM worktree_undo_entries
+     ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
   );
   const selectUndoByWorktree = db.prepare(
-    `SELECT ${undoFields} FROM worktree_undo_entries WHERE worktree_id = ? ORDER BY created_at DESC, id DESC`,
+    `SELECT ${undoFields} FROM worktree_undo_entries WHERE worktree_id = ?
+     ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+  );
+  const countUndoAll = db.prepare('SELECT COUNT(*) AS total FROM worktree_undo_entries');
+  const countUndoByWorktree = db.prepare(
+    'SELECT COUNT(*) AS total FROM worktree_undo_entries WHERE worktree_id = ?',
   );
   const insertUndoRow = db.prepare(
     `INSERT INTO worktree_undo_entries (
@@ -242,8 +261,29 @@ export function createWorktreeStore(store: Store): WorktreeStore {
       ? null
       : toUndoRecord(row as unknown as WorktreeUndoRow);
   };
-  const listUndoRows = (statement: ReturnType<DatabaseSync['prepare']>, ...params: string[]) =>
-    (statement.all(...params) as unknown as WorktreeUndoRow[]).map(toUndoRecord);
+  const listUndoRows = (
+    statement: ReturnType<DatabaseSync['prepare']>,
+    ...params: (string | number)[]
+  ) => (statement.all(...params) as unknown as WorktreeUndoRow[]).map(toUndoRecord);
+  /** 分页参数转成 SQL：没给 limit 用 -1（SQLite 里等于不限制），offset 缺省从最新的开始。 */
+  const pageWindow = (page?: WorktreeUndoPage): { limit: number; offset: number } => {
+    const rawLimit = page?.limit;
+    const rawOffset = page?.offset;
+    const limit =
+      rawLimit === undefined || !Number.isFinite(rawLimit) || rawLimit < 0
+        ? -1
+        : Math.floor(rawLimit);
+    const offset =
+      rawOffset === undefined || !Number.isFinite(rawOffset) || rawOffset < 0
+        ? 0
+        : Math.floor(rawOffset);
+    return { limit, offset };
+  };
+  const countOf = (statement: ReturnType<DatabaseSync['prepare']>, ...params: string[]) => {
+    const row = statement.get(...params);
+    const total = row === undefined || row === null ? 0 : Number((row as { total: unknown }).total);
+    return Number.isFinite(total) ? total : 0;
+  };
 
   return {
     list: () => (selectAll.all() as unknown as WorktreeRow[]).map(toRecord),
@@ -312,10 +352,14 @@ export function createWorktreeStore(store: Store): WorktreeStore {
         entry.undoneAt,
       );
     },
-    listUndo: (worktreeId) =>
-      worktreeId === undefined
-        ? listUndoRows(selectUndoAll)
-        : listUndoRows(selectUndoByWorktree, worktreeId),
+    listUndo: (worktreeId, page) => {
+      const { limit, offset } = pageWindow(page);
+      return worktreeId === undefined
+        ? listUndoRows(selectUndoAll, limit, offset)
+        : listUndoRows(selectUndoByWorktree, worktreeId, limit, offset);
+    },
+    countUndo: (worktreeId) =>
+      worktreeId === undefined ? countOf(countUndoAll) : countOf(countUndoByWorktree, worktreeId),
     getUndo: (id) => firstUndo(selectUndoById, id),
     updateUndo: (id, update) => {
       const result = updateUndoState.run(
@@ -333,7 +377,7 @@ export function createWorktreeStore(store: Store): WorktreeStore {
         update.undoneAt === undefined ? null : update.undoneAt,
         worktreeId,
       );
-      return listUndoRows(selectUndoByWorktree, worktreeId);
+      return listUndoRows(selectUndoByWorktree, worktreeId, -1, 0);
     },
     markUndoneByWorktreeSince: (worktreeId, since, update) => {
       const result = markUndoneSinceRows.run(

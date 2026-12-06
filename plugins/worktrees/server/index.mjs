@@ -65,6 +65,11 @@ const UNDO_APPROVAL_TIMEOUT_REASON = '撤回等审批超时，没执行';
 const UNDO_APPROVAL_UNLOAD_REASON = '审批插件已卸载，撤回没执行';
 const APPROVALS_PLUGIN_ID = 'approvals';
 const PLUGIN_UNLOADED_EVENT = 'plugin/unloaded';
+/**
+ * 撤回中心一页的条数：状态只带最新这一页和总数，更早的记录按 offset 分页取，
+ * 免得记录越攒越多时状态一次推几十万条，也免得旧记录被写死的上限挡住看不到。
+ */
+export const UNDO_PAGE_SIZE = 200;
 /** 任务中心服务名：和派活读的是同一个，借基座 reflect 取，不新增清单依赖。 */
 const TASK_CENTER_SERVICE = 'task-board:center';
 
@@ -250,6 +255,7 @@ export default async function apply(ctx, resources) {
     typeof store.updateMerge !== 'function' ||
     typeof store.insertUndo !== 'function' ||
     typeof store.listUndo !== 'function' ||
+    typeof store.countUndo !== 'function' ||
     typeof store.getUndo !== 'function' ||
     typeof store.updateUndo !== 'function' ||
     typeof store.markUndoByWorktree !== 'function' ||
@@ -397,8 +403,12 @@ export default async function apply(ctx, resources) {
     undoPreview = null,
     checkpointBefore = null,
     checkpointForMessage = null,
+    undoPage = null,
   ) => {
-    const undoEntries = store.listUndo();
+    const undoOffset = undoPage === null ? 0 : undoPage.offset;
+    const undoEntries = store.listUndo(undefined, { limit: UNDO_PAGE_SIZE, offset: undoOffset });
+    // 总数单独查：这一页只有 UNDO_PAGE_SIZE 条，界面据此写「还有 N 条」。
+    const undoTotal = store.countUndo();
     ctx.emit(WORKTREES_STATE_EVENT, {
       type: WORKTREES_STATE_EVENT,
       pluginId: PLUGIN_ID,
@@ -410,6 +420,8 @@ export default async function apply(ctx, resources) {
         ...(pathResolution === null ? {} : { pathResolution }),
         undoHistory: undoEntries.filter((entry) => !isCheckpointRecord(entry)).map(toUndoItem),
         checkpoints: undoEntries.map(toCheckpointItem).filter((item) => item !== null),
+        undoTotal,
+        undoOffset,
         ...(undoPreview === null ? {} : { undoPreview }),
         ...(checkpointBefore === null ? {} : { checkpointBefore }),
         ...(checkpointForMessage === null ? {} : { checkpointForMessage }),
@@ -1811,6 +1823,14 @@ export default async function apply(ctx, resources) {
             case 'undoHistory':
               emitState('state');
               return;
+            case 'undoHistoryPage': {
+              // 撤回中心翻到更早的记录：状态只带一页，界面按 offset 接着往前取。
+              const offsetValue = Number(payload['offset']);
+              const offset =
+                Number.isFinite(offsetValue) && offsetValue > 0 ? Math.floor(offsetValue) : 0;
+              emitState('undoHistoryPage', [], null, null, '', null, null, null, { offset });
+              return;
+            }
             case 'create':
               await createRecord(payload);
               return;
