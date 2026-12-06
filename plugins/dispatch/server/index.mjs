@@ -924,13 +924,16 @@ export default async function apply(ctx, resources) {
     }
   }
 
-  /** 派活命令里写了改哪些文件就照写；没写就按整个仓库记，不猜。 */
+  /**
+   * 派活命令里写了改哪些文件就照写；只读件保持空。
+   * 明确写了个空范围的非只读件不再记成 ['*']（任务中心的 within 把 * 当整仓，等于没核），
+   * 交调用方按「缺改哪些文件（只读的活写 readOnly）」拒绝。
+   * 老调用压根没带这个字段的还按整仓办，免得老派法全被挡下。
+   */
   function centerWriteScope(record, readOnly) {
     if (readOnly) return [];
-    const scope = Array.isArray(record['writeScope'])
-      ? record['writeScope'].filter((item) => typeof item === 'string' && item !== '')
-      : [];
-    return scope.length > 0 ? scope : ['*'];
+    if (!Array.isArray(record['writeScope'])) return ['*'];
+    return record['writeScope'].filter((item) => typeof item === 'string' && item !== '');
   }
 
   /** 任务中心里同编号的那件；没有就是 null。 */
@@ -1016,6 +1019,20 @@ export default async function apply(ctx, resources) {
       return attachToCenter(center, record, taskId, sessionId, memberId, title);
     }
     const readOnly = record['readOnly'] === true;
+    if (
+      !readOnly &&
+      Array.isArray(record['writeScope']) &&
+      centerWriteScope(record, false).length === 0
+    ) {
+      return {
+        ok: false,
+        error: '任务写得不够清楚，不能派：缺改哪些文件（只读的活写 readOnly）',
+      };
+    }
+    // 明确写了空的怎么验也当场拒绝；只有没带这个字段的直派件才用占位的验法。
+    if ('verify' in record && str(record['verify']) === '') {
+      return { ok: false, error: '任务写得不够清楚，不能派：缺怎么验' };
+    }
     const published = center['publish'](SCHEDULER_ACTOR, {
       id: taskId,
       title,
@@ -1023,7 +1040,8 @@ export default async function apply(ctx, resources) {
       readOnly,
       writeScope: centerWriteScope(record, readOnly),
       steps: [`按派活说明做（说明在旧任务队列那件 ${taskId} 里）`],
-      verify: '成员做完由派活按会话结果记验收',
+      // 占位的怎么验只给经 dispatch_task 直派、没绑任务中心的件用；中心里已有的件照中心写的验。
+      verify: str(record['verify']) || '成员做完由派活按会话结果记验收',
       pinnedMember: memberId,
       taskType: '派活',
       notes: `经 dispatch_task 派出；同一件也记在旧任务队列里（${taskId}）`,
@@ -1031,14 +1049,10 @@ export default async function apply(ctx, resources) {
       fromDispatch: true,
     });
     if (published?.ok !== true) {
-      noteCenterStep(
-        center,
-        taskId,
-        title,
-        'dispatch_attach_failed',
-        `发布没成：${str(published?.error, '没回应')}`,
-      );
-      return null;
+      const reason = str(published?.error, '没回应');
+      noteCenterStep(center, taskId, title, 'dispatch_attach_failed', `发布没成：${reason}`);
+      // 中心没收这件（缺改哪些文件、缺怎么验这类）就当场回失败，不照样起会话。
+      return { ok: false, error: `任务中心不让接：${reason}` };
     }
     const mirror = {
       taskId,
@@ -2405,27 +2419,29 @@ export default async function apply(ctx, resources) {
     }
   }
 
+  /** 这张卡照的任务中心那件：按编号找，没编号就按会话号找；没挂中心返回 null。 */
+  function centerCardTaskOf(config) {
+    const center = centerOf();
+    if (center === null) return null;
+    const found = centerTaskOf(center, str(config['taskId']));
+    if (isRecord(found)) return found;
+    if (typeof center['view'] !== 'function') return null;
+    try {
+      const sessionId = str(config['sessionId']);
+      return (
+        (center['view']()?.tasks ?? []).find(
+          (item) =>
+            isRecord(item) && isRecord(item['claim']) && item['claim']?.['sessionId'] === sessionId,
+        ) ?? null
+      );
+    } catch {
+      return null;
+    }
+  }
+
   /** startAndPrompt 拼卡首规矩用的范围：中心里找得到这件就按中心的只读/写范围，找不到按 config 带上算，再没有就当有写范围。 */
   function cardRuleScopeOf(config) {
-    const center = centerOf();
-    let found = null;
-    if (center !== null) {
-      found = centerTaskOf(center, str(config.taskId));
-      if (!isRecord(found) && typeof center['view'] === 'function') {
-        try {
-          const sessionId = str(config.sessionId);
-          found =
-            (center['view']()?.tasks ?? []).find(
-              (item) =>
-                isRecord(item) &&
-                isRecord(item['claim']) &&
-                item['claim']?.['sessionId'] === sessionId,
-            ) ?? null;
-        } catch {
-          found = null;
-        }
-      }
-    }
+    const found = centerCardTaskOf(config);
     const centerWriteScope =
       isRecord(found) && Array.isArray(found['writeScope']) ? found['writeScope'] : null;
     return {
@@ -2433,6 +2449,23 @@ export default async function apply(ctx, resources) {
       writeScope:
         centerWriteScope ?? (Array.isArray(config.writeScope) ? config.writeScope : ['*']),
     };
+  }
+
+  /**
+   * 发卡前核字段：只核挂在任务中心上的那件（卡首规矩照它写，中心字段才作数）；
+   * 没挂中心的是经 dispatch_task 直派，写范围和怎么验在发布那一步已经核过，占位怎么验只给它用。
+   * 中心那件非只读却没写范围、或没写怎么验，就不发卡，别让成员照着空范围整仓做。
+   */
+  function centerCardFieldProblemOf(config) {
+    const found = centerCardTaskOf(config);
+    if (!isRecord(found)) return '';
+    const missing = [];
+    if (found['readOnly'] !== true) {
+      const scope = Array.isArray(found['writeScope']) ? found['writeScope'] : [];
+      if (scope.length === 0) missing.push('改哪些文件（只读的活写 readOnly）');
+    }
+    if (str(found['verify']) === '') missing.push('怎么验');
+    return missing.length === 0 ? '' : `任务写得不够清楚，不能发卡：缺${missing.join('、')}`;
   }
 
   /** 等成员回话多久：默认 100 秒（Marvis 拉起窗口最多等一分钟），单测经 resources 调小。 */
@@ -2540,11 +2573,24 @@ export default async function apply(ctx, resources) {
         );
       }
     }
-    emitNotice('center_lost', `${memberLabel(memberId)} 没起来，这件放回队里：${reason}`);
+    const fieldBlocked = isRecord(error) && error['fieldBlocked'] === true;
+    emitNotice(
+      fieldBlocked ? 'dispatch_rules_blocked' : 'center_lost',
+      fieldBlocked
+        ? `这件不发卡：${detail}`
+        : `${memberLabel(memberId)} 没起来，这件放回队里：${reason}`,
+    );
   }
 
   async function startAndPrompt(config, prompt) {
     if (stoppingForShutdown) return;
+    // 发卡前核一遍挂中心的那件：字段不齐不发卡，也不塞一张范围为空的卡给成员。
+    const cardFieldProblem = centerCardFieldProblemOf(config);
+    if (cardFieldProblem !== '') {
+      const blocked = new Error(cardFieldProblem);
+      blocked['fieldBlocked'] = true;
+      throw blocked;
+    }
     const memberId = str(config.memberId, 'fake-member');
     // 成员自己拉起会话的（Marvis）：先把等回话的耳朵挂上再发话，免得回帧比监听先到。
     const startAck = memberNeedsStartAck(memberId)
@@ -2810,6 +2856,18 @@ export default async function apply(ctx, resources) {
     }
     const taskId = str(record['taskId'], `task-${Date.now()}`);
     const sessionId = str(record['sessionId'], `m9-${taskId}`);
+    // 中心里已经有这件（按编号派）：字段不齐当场回失败，不领下来再让成员照空范围做。
+    const cardFieldProblem = centerCardFieldProblemOf({ taskId, sessionId });
+    if (cardFieldProblem !== '') {
+      recordDispatchFailure(state, {
+        taskId,
+        memberId: str(record['memberId']),
+        reasons: [cardFieldProblem],
+      });
+      emitNotice('dispatch_rules_blocked', cardFieldProblem);
+      emitState();
+      return { ok: false, error: cardFieldProblem };
+    }
     const text = str(record['text']);
     const rulePlan = planOf(record, text);
     const requestedMemberId = str(record['memberId']);
@@ -2970,6 +3028,9 @@ export default async function apply(ctx, resources) {
       cwd: worktreeCwd.cwd,
       basePort: record['basePort'],
       baseToken: record['baseToken'],
+      writeScope: centerWriteScope(record, record['readOnly'] === true),
+      readOnly: record['readOnly'] === true,
+      verify: str(record['verify']),
     };
     const prompt = `【任务卡】${str(record['title'], '未命名任务')}\n${text}`;
     if (rulePlan !== null) {

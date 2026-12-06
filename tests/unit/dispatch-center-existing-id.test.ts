@@ -81,6 +81,24 @@ async function makeHarness() {
       expect(result.ok).toBe(true);
       expect(result.task?.status).toBe('open');
     },
+    /** 用户先建的粗件：界面发来的缺字段件照常待领，等主助手补全。 */
+    prepublishRough(taskId: string, extra: Record<string, unknown> = {}) {
+      const result = center.act(
+        'publish',
+        { role: 'user' },
+        {
+          id: taskId,
+          title: `没写完的 ${taskId}`,
+          goal: `做 ${taskId}`,
+          steps: [`改 ${taskId}`],
+          verify: '',
+          writeScope: ['plugins/dispatch'],
+          ...extra,
+        },
+      );
+      expect(result.ok).toBe(true);
+      expect(result.task?.status).toBe('open');
+    },
     async dispatch(payload: Record<string, unknown>) {
       let result: DispatchResult | undefined;
       for (const handler of [...(listeners.get(COMMAND_EVENT) ?? [])])
@@ -215,7 +233,7 @@ describe('派活按任务中心里已有的编号派', () => {
   it('新编号：照旧发布并标成在做，交回后直接验收', async () => {
     const h = await makeHarness();
 
-    await h.dispatch(dispatchPayload('new-1'));
+    await h.dispatch(dispatchPayload('new-1', { writeScope: ['plugins/dispatch'] }));
 
     expect(h.task('new-1').status).toBe('claimed');
     expect(h.kinds('new-1')).toEqual(['published', 'claimed']);
@@ -224,5 +242,37 @@ describe('派活按任务中心里已有的编号派', () => {
 
     expect(h.task('new-1').status).toBe('accepted');
     expect(h.task('new-1').review?.note).toContain('dispatch_task');
+  });
+
+  it('空范围非只读件：拒绝并报缺改哪些文件，不按整仓记', async () => {
+    const h = await makeHarness();
+
+    const result = await h.dispatch(dispatchPayload('empty-scope-1', { writeScope: [] }));
+
+    expect(result?.ok).toBe(false);
+    expect(String(result?.error)).toContain('缺改哪些文件（只读的活写 readOnly）');
+    expect(h.starts).not.toContain('m9-empty-scope-1');
+    expect(h.center.view().tasks.some((task) => task.id === 'empty-scope-1')).toBe(false);
+  });
+
+  it('只读件：写范围留空照发，不报缺字段', async () => {
+    const h = await makeHarness();
+
+    const result = await h.dispatch(dispatchPayload('read-only-1', { readOnly: true }));
+
+    expect(result?.ok).not.toBe(false);
+    expect(h.starts).toContain('m9-read-only-1');
+    expect(h.task('read-only-1')).toMatchObject({ readOnly: true, writeScope: [] });
+  });
+
+  it('已有编号但没写怎么验：发卡前拒绝并报缺怎么验', async () => {
+    const h = await makeHarness();
+    h.prepublishRough('no-verify-1');
+
+    const result = await h.dispatch(dispatchPayload('no-verify-1'));
+
+    expect(result?.ok).toBe(false);
+    expect(String(result?.error)).toContain('缺怎么验');
+    expect(h.starts).not.toContain('m9-no-verify-1');
   });
 });
