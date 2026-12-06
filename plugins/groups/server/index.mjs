@@ -702,7 +702,8 @@ export default async function apply(ctx, resources) {
       let sessionId = state.activeGroupId;
 
       if (op === 'state') {
-        // 只读快照。
+        // 只读快照：认请求里的会话号，不带时用当前群。
+        sessionId = str(record['sessionId'], state.activeGroupId);
       } else if (op === 'createGroup') {
         createGroup(state, record);
       } else if (op === 'switchGroup') {
