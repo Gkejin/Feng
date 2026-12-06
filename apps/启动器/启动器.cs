@@ -34,6 +34,8 @@ internal static class Launcher
     private const string DataDirArgPrefix = "--数据目录=";
     private const string PreparePath = "/shutdown/prepare";
     private const string TokenHeader = "x-assistant-token";
+    // 见到「启动成功」之后再守这么久才认健康：新版可能写完标记马上就崩，那一刻进程还在。
+    private const int HealthySettleMs = 1000;
 
     private static string root;
     private static string logPath;
@@ -240,20 +242,31 @@ internal static class Launcher
         return true;
     }
 
+    // 新版健康 = 进程还活着、而且写下了「启动成功」，两样都在才算。只有标记、进程已经没了的不算：
+    // 那是写完标记就崩了，认成验过的话，下次启动会把「程序.旧」删掉，这份坏新版就再也换不回来。
+    // 先判进程：一已经退出的，标记在也一律当没起来。
     private static string WaitHealthy(Process started, string marker, int seconds)
     {
         DateTime deadline = DateTime.UtcNow.AddSeconds(seconds);
         while (DateTime.UtcNow < deadline)
         {
-            if (File.Exists(marker)) return null;
-            if (started.HasExited)
+            if (started.HasExited) return ExitedReason(started);
+            if (File.Exists(marker))
             {
-                if (File.Exists(marker)) return null;
-                return "新版一启动就退出了（退出码 " + started.ExitCode + "）";
+                // 标记刚到、进程还在，也可能下一秒就退：再守一小会儿，确认它还活着才认健康。
+                Thread.Sleep(HealthySettleMs);
+                if (started.HasExited) return "新版写完「启动成功」就退出了（退出码 " + started.ExitCode + "）";
+                return null;
             }
             Thread.Sleep(300);
         }
+        if (started.HasExited) return ExitedReason(started);
         return File.Exists(marker) ? null : "新版 " + seconds + " 秒内没起来";
+    }
+
+    private static string ExitedReason(Process started)
+    {
+        return "新版一启动就退出了（退出码 " + started.ExitCode + "）";
     }
 
     private static int RollBack(List<string> pass, string from, string to, string toBuiltAt, string reason, Process started, bool hadProgram)

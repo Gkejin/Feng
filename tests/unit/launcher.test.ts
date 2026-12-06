@@ -49,6 +49,7 @@ static class FakeFeng {
       Thread.Sleep(1200);
       return 0;
     }
+    if (mode == "markerThenCrash") { File.WriteAllText(Path.Combine(dir, ".启动成功"), "ok"); Thread.Sleep(800); return 3; }
     if (Array.IndexOf(args, "--更新完成") >= 0) { Thread.Sleep(200); File.WriteAllText(Path.Combine(dir, ".启动成功"), "ok"); }
     Thread.Sleep(1500);
     return 0;
@@ -70,7 +71,7 @@ function makeRoot(): string {
 
 const BUILT_AT = '2026-11-29T10:00:00.000Z';
 
-type FakeMode = 'ok' | 'crash' | 'hang' | 'spawn';
+type FakeMode = 'ok' | 'crash' | 'hang' | 'spawn' | 'markerThenCrash';
 
 function program(root: string, dir: string, version: string, mode: FakeMode) {
   const folder = join(root, dir);
@@ -309,6 +310,25 @@ describe.skipIf(csc === null)('便携版启动器', () => {
     expect(result.reason).toContain('一启动就退出');
     expect(existsSync(join(root, L.brokenDir))).toBe(false);
     expect(existsSync(join(root, L.previousDir))).toBe(false);
+    await waitFor(() => startsOf(current).length === 1);
+  });
+
+  it('新版写下「启动成功」马上就崩：标记在也算失败，换回旧版', async () => {
+    const root = makeRoot();
+    program(root, L.programDir, '1.0.0', 'ok');
+    stage(root, '2.0.0', 'markerThenCrash');
+    expect(await runLauncher(root, [L.finishArg])).toBe(1);
+    const current = join(root, L.programDir);
+    // 进程退了就不再健康：换回旧版，坏新版删掉，「启动成功」不能留下来骗下一次启动。
+    expect(versionIn(current)).toBe('1.0.0');
+    const result = resultIn(current);
+    expect(result.kind).toBe('rolledBack');
+    expect(result.from).toBe('1.0.0');
+    expect(result.to).toBe('2.0.0');
+    expect(result.reason).toContain('退出码 3');
+    expect(existsSync(join(current, L.healthyMarker))).toBe(false);
+    expect(existsSync(join(root, L.previousDir))).toBe(false);
+    expect(existsSync(join(root, L.brokenDir))).toBe(false);
     await waitFor(() => startsOf(current).length === 1);
   });
 
