@@ -107,12 +107,37 @@ export function parseQuota(events = []) {
       }
     }
   }
+  // rate_limits 两档滚动额度：秒时间戳换成毫秒，窗口分钟数认 300/10080 两档。
+  const quotaEvents = [];
+  for (const event of list) {
+    if (!isRecord(event) || !isRecord(event.rate_limits)) {
+      continue;
+    }
+    for (const bucket of [event.rate_limits.primary, event.rate_limits.secondary]) {
+      if (!isRecord(bucket)) {
+        continue;
+      }
+      const minutes = bucket.window_minutes;
+      const window = minutes === 300 ? 'five_hour' : minutes === 10080 ? 'weekly' : null;
+      const seconds = bucket.resets_at;
+      if (window === null || typeof seconds !== 'number' || !Number.isFinite(seconds)) {
+        continue;
+      }
+      quotaEvents.push({
+        type: 'quota',
+        window,
+        resetAt: seconds * 1000,
+        source: 'auto_status',
+      });
+    }
+  }
   return {
     found,
     inputTokens: input,
     cachedInputTokens: cached,
     outputTokens: output,
     totalTokens: input + cached + output,
+    quotaEvents,
   };
 }
 
