@@ -80,6 +80,35 @@ describe('时间线条目合并', () => {
     );
     expect(merged[0]?.text).toBe('长了');
   });
+
+  it('同一毫秒里流式中的短版本后到，不盖掉长版本', () => {
+    const merged = mergeItems(
+      [item({ id: 'b', text: '我先看一下目录结构', updatedAt: 7, streaming: true })],
+      [item({ id: 'b', text: '我先看', updatedAt: 7, streaming: true })],
+    );
+    expect(merged[0]?.text).toBe('我先看一下目录结构');
+  });
+
+  it('同一毫秒里写完的那份照样换上，流式的旧份也不把写完的换回去', () => {
+    const done = mergeItems(
+      [item({ id: 'b', text: '我先看一下目录结构', updatedAt: 7, streaming: true })],
+      [item({ id: 'b', text: '我先看一下', updatedAt: 7, streaming: false })],
+    );
+    expect(done[0]?.streaming).toBe(false);
+    expect(done[0]?.text).toBe('我先看一下');
+    const back = mergeItems(done, [
+      item({ id: 'b', text: '我先看一下目录', updatedAt: 7, streaming: true }),
+    ]);
+    expect(back[0]?.streaming).toBe(false);
+  });
+
+  it('同一毫秒里流式中更长的那份照常换上', () => {
+    const merged = mergeItems(
+      [item({ id: 'b', text: '我先看', updatedAt: 7, streaming: true })],
+      [item({ id: 'b', text: '我先看一下', updatedAt: 7, streaming: true })],
+    );
+    expect(merged[0]?.text).toBe('我先看一下');
+  });
 });
 
 describe('群状态', () => {

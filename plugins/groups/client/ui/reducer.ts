@@ -25,6 +25,15 @@ export function compareItems(left: TimelineItem, right: TimelineItem): number {
   return left.at - right.at || left.seq - right.seq || left.id.localeCompare(right.id);
 }
 
+/**
+ * 同一毫秒的两份同编号条目，后到的这份要不要盖掉手上的：后到的还在流式里时，
+ * 手上那份已经写完、或者正文更长，就留手上的（全量快照和增量同一毫秒到，短版本后到会让文字往回缩）。
+ */
+function keepsCurrent(previous: TimelineItem, incoming: TimelineItem): boolean {
+  if (incoming.updatedAt !== previous.updatedAt || !incoming.streaming) return false;
+  return !previous.streaming || previous.text.length > incoming.text.length;
+}
+
 /** 新到的条目并进已有的：同编号取更新的那份，整体按发生先后排。 */
 export function mergeItems(
   current: readonly TimelineItem[],
@@ -36,7 +45,10 @@ export function mergeItems(
   const byId = new Map(current.map((item) => [item.id, item]));
   for (const item of incoming) {
     const previous = byId.get(item.id);
-    if (previous === undefined || item.updatedAt >= previous.updatedAt) {
+    if (
+      previous === undefined ||
+      (item.updatedAt >= previous.updatedAt && !keepsCurrent(previous, item))
+    ) {
       byId.set(item.id, item);
     }
   }
