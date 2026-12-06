@@ -63,6 +63,11 @@ export const RULES = [
     regex: /(?<![A-Za-z0-9_-])gh[pousr]_[A-Za-z0-9]{36,}/dg,
   },
   {
+    id: 'google-api-key',
+    keywords: ['aiza'],
+    regex: /(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9])/dg,
+  },
+  {
     // 只把值打码，键名留着：命中区间取第 1 组（值）。
     id: 'generic-assignment',
     keywords: ['apikey', 'api_key', 'api-key', 'api key', 'token', 'secret', 'password', 'passwd'],

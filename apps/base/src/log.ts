@@ -34,11 +34,6 @@ const PRIVATE_KEY_BLOCK =
 const PASSWORD_PATTERN = /(password\s*=\s*)([^\s"';,&]+)/gi;
 /** 带 Bearer 的请求头：redact 的规则表里没有这一条。 */
 const BEARER_PATTERN = /(Authorization\s*:\s*Bearer\s+)([A-Za-z0-9._~+/=-]+)/gi;
-/**
- * Google API 密钥（AIza 加 35 位字母数字）：redact 现有的规则不认这个前缀，
- * 插件经 plugin:log 打出来的这类密钥在这里兜底；等 redact 补上 google-api-key 规则后删掉这条。
- */
-const GOOGLE_API_KEY_PATTERN = /\bAIza[0-9A-Za-z_-]{35}\b/g;
 
 function maskValue(value: string): string {
   if (value.length <= 4) {
@@ -64,14 +59,13 @@ function messageText(message: unknown): string {
 
 /**
  * 脱敏走 @feng/redact 的整套规则（和记忆库同一个包、同一套 gitleaks 规则），
- * 它按长度和熵值过滤，短口令、截断的私钥块、Bearer 头、Google 密钥这几种它放过的由上面几条兜底。
+ * 它按长度和熵值过滤，短口令、截断的私钥块、Bearer 头这几种它放过的由上面几条兜底。
  * 兜底先跑、redact 最后收尾：命中的整段换成 «redacted N chars»，兜底命中的保留前后各 2 位、不留连续 4 位原文。
  */
 export function redactSecrets(text: string): string {
   return redact(
     text
       .replace(PRIVATE_KEY_BLOCK, '[PRIVATE_KEY_REDACTED]')
-      .replace(GOOGLE_API_KEY_PATTERN, (key) => maskValue(key))
       .replace(
         PASSWORD_PATTERN,
         (_whole, prefix: string, value: string) => `${prefix}${maskValue(value)}`,
