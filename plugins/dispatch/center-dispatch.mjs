@@ -1225,7 +1225,7 @@ export function createCenterDispatcher(deps) {
           if (task.blocked !== '') continue;
           if (pinnedSkipReason(task) !== '') continue;
           if (runningModes.includes('独占')) continue;
-          if (heavyModeOf(task) !== '独占') continue;
+          if (exclusiveModeOf(task) !== '独占') continue;
           const waited = waitMsSinceQueued(task, now);
           if (waited >= HEAVY_STARVE_MS && (starving === null || waited > starvingMs)) {
             starving = task;
@@ -1253,7 +1253,7 @@ export function createCenterDispatcher(deps) {
             continue;
           }
           // 防饿死：独占件等超时了，新轻活一件也不插队，跳过原因写明在等谁、等了多久。
-          if (starving !== null && heavyModeOf(task) === null) {
+          if (starving !== null && task.id !== starving.id && heavyModeOf(task) === null) {
             const minutes = Math.floor(starvingMs / 60_000);
             noteSkip(task.id, `等独占件：${starving.id} 已等 ${minutes} 分钟`);
             continue;
