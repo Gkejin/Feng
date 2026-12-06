@@ -11,7 +11,7 @@ import { log, redactSecrets, type Log } from './log';
 export interface CommandHandlerDeps {
   readonly manifests: () => readonly PluginManifest[];
   readonly emit: (event: string, payload: Record<string, unknown>) => void;
-  readonly load: (manifests: readonly PluginManifest[], pluginId: string) => Promise<void>;
+  readonly load: (manifests: readonly PluginManifest[], pluginId: string) => Promise<unknown>;
   readonly unload: (pluginId: string, reason: string) => Promise<void>;
   readonly entries: () => readonly PluginClientEntry[];
   readonly reply: (
@@ -90,7 +90,14 @@ export async function executePluginCommand(
     } else if (command.type === 'plugin:event') {
       deps.emit(command.event, command.payload);
     } else if (command.type === 'plugin:load') {
-      await deps.load(deps.manifests(), command.pluginId);
+      const loaded = await deps.load(deps.manifests(), command.pluginId);
+      // loader 在停用清单里或清单找不到时回 null，别当成装好了。
+      if (loaded === null) {
+        throw new AppError(
+          'PLUGIN_LOAD_FAILED',
+          `插件「${command.pluginId}」没装成功：可能在停用清单里，先启用它再试。`,
+        );
+      }
     } else {
       await deps.unload(command.pluginId, '壳侧命令');
     }

@@ -95,6 +95,54 @@ describe('基座插件命令处理', () => {
     expect(harness.replies).toEqual([{ plugins: PLUGINS, requestId: 'req-ok' }]);
   });
 
+  it('装载返回 null（停用清单）按失败回包并写原因', async () => {
+    const harness = deps({ load: vi.fn(() => Promise.resolve(null)) });
+    await executePluginCommand(
+      { type: 'plugin:load', pluginId: 'sample-panel', requestId: 'req-disabled' },
+      harness.value,
+    );
+    expect(harness.replies).toHaveLength(1);
+    expect(harness.replies[0]?.requestId).toBe('req-disabled');
+    expect(harness.replies[0]?.error?.code).toBe('PLUGIN_LOAD_FAILED');
+    expect(harness.replies[0]?.error?.message).toContain('sample-panel');
+    expect(harness.lines.join('\n')).toContain('PLUGIN_LOAD_FAILED');
+  });
+
+  it('两条 plugin:load 并发只装一份', async () => {
+    // 模拟 main.ts 的 syncChain：串行排队 + loader 的重复装载保护。
+    let tail: Promise<unknown> = Promise.resolve();
+    let copies = 0;
+    let running = false;
+    const load = vi.fn((): Promise<unknown> => {
+      const task = tail.then(async () => {
+        if (running) {
+          return { pluginId: 'sample-panel' }; // loader 返回已在跑的那份，不再造第二份
+        }
+        running = true;
+        await new Promise<void>((resolve) => setTimeout(resolve, 5));
+        copies += 1;
+        return { pluginId: 'sample-panel' };
+      });
+      tail = task;
+      return task;
+    });
+    const harness = deps({ load });
+    await Promise.all([
+      executePluginCommand(
+        { type: 'plugin:load', pluginId: 'sample-panel', requestId: 'r1' },
+        harness.value,
+      ),
+      executePluginCommand(
+        { type: 'plugin:load', pluginId: 'sample-panel', requestId: 'r2' },
+        harness.value,
+      ),
+    ]);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(copies).toBe(1);
+    expect(harness.replies).toHaveLength(2);
+    expect(harness.replies.every((reply) => reply.error === undefined)).toBe(true);
+  });
+
   it('AppError 的码和文案都保留到失败回包', () => {
     expect(toCommandFailure(new AppError('UNLOAD_BLOCKED', '还有成员在用'))).toEqual({
       code: 'UNLOAD_BLOCKED',

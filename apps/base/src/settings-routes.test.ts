@@ -37,10 +37,10 @@ async function start(routes: SettingsRouteOptions) {
   const started = await startBaseServer(TOKEN, undefined, undefined, {
     ...routes,
     onChange: (view, requestId) => {
-      routes.onChange?.(view, requestId);
       if (webSocket !== null) {
         broadcastSettingsChange(webSocket, view, requestId);
       }
+      return routes.onChange?.(view, requestId);
     },
   });
   webSocket = attachWebSocket(started.server, TOKEN);
@@ -335,6 +335,43 @@ describe('设置 HTTP 接口', () => {
       expect(result.applied).toHaveLength(1);
       expect(result.rejected).toHaveLength(1);
       expect(changeCount).toBe(1);
+    } finally {
+      started.server.close();
+    }
+  });
+
+  it('PATCH 返回时这一轮装卸已经做完', async () => {
+    let release = (): void => undefined;
+    let entered = (): void => undefined;
+    const onChangeEntered = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let finished = false;
+    const started = await start({
+      ...harness(),
+      onChange: () => {
+        entered();
+        // 模拟装卸：PATCH 必须等它做完才能回。
+        return gate.then(() => {
+          finished = true;
+        });
+      },
+    });
+    const base = `http://127.0.0.1:${started.port}`;
+    try {
+      const pending = fetch(`${base}/settings`, {
+        method: 'PATCH',
+        headers: headers(),
+        body: JSON.stringify({ theme: 'dark' }),
+      });
+      await onChangeEntered;
+      expect(finished).toBe(false);
+      release();
+      await pending;
+      expect(finished).toBe(true);
     } finally {
       started.server.close();
     }

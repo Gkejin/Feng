@@ -247,7 +247,11 @@ async function main(): Promise<void> {
       settings,
       snapshotDir: join(dirs.settings, 'snapshots'),
       rateLimiter: createRateLimiter(),
-      onChange: (view, requestId) => broadcastSettingsChange(webSocketServer, view, requestId),
+      onChange: (view, requestId) => {
+        broadcastSettingsChange(webSocketServer, view, requestId);
+        // setMany 已把这轮装卸排进 syncChain，交出去让 PATCH 路由等它做完再回。
+        return syncChain;
+      },
     },
     {
       // 数据文件夹里装着的插件在清单里写了面板，接在内置面板后面。
@@ -363,6 +367,16 @@ async function main(): Promise<void> {
     settingsDeclarationsHolder.current = settingsService;
   }
 
+  // 装卸和设置同步共用一条链：并发命令排队执行，loader 的重复装载保护才拦得住第二份。
+  const enqueue = <T>(task: () => Promise<T>): Promise<T> => {
+    const result = syncChain.then(task);
+    // 链尾吞掉失败保持队列活着；失败仍沿 result 回给调用方处理。
+    syncChain = result.then(
+      () => undefined,
+      (error: unknown) => log.error('base:plugin-toggle', error),
+    );
+    return result;
+  };
   const webSocketServer = attachWebSocket(started.server, token, {
     snapshot: () => pluginClientEntries(loadedManifests),
     onCommand: (command: AnyPluginCommand) => {
@@ -372,12 +386,11 @@ async function main(): Promise<void> {
         // 金库据此只认管家领明文；别的插件没有这个上下文就取不到。
         emit: (event, payload) =>
           runWithPlugin(command.pluginId, () => eventBridge.emit(event, payload)),
-        load: async (all, pluginId) => {
-          await loader.load(all, pluginId);
-        },
-        unload: async (pluginId, reason) => {
-          await loader.unload(pluginId, reason);
-        },
+        load: (all, pluginId) => enqueue(() => loader.load(all, pluginId)),
+        unload: (pluginId, reason) =>
+          enqueue(async () => {
+            await loader.unload(pluginId, reason);
+          }),
         entries: () => {
           loadedManifests = loader.loaded.map((entry) => entry.manifest);
           return pluginClientEntries(loadedManifests);

@@ -28,7 +28,7 @@ export interface SettingsRouteOptions {
   readonly settings: SettingsService;
   readonly snapshotDir: string;
   readonly rateLimiter?: RateLimiter;
-  onChange?(view: SettingsView, requestId: string | null): void;
+  onChange?(view: SettingsView, requestId: string | null): Promise<void> | void;
 }
 
 export function isSettingsPath(pathname: string): boolean {
@@ -118,7 +118,8 @@ async function patchSettings(
   const result = (options.settings as SettingsWithRequestId).setMany(values, requestId);
   const view = options.settings.all();
   if (result.applied.length > 0) {
-    options.onChange?.(view, requestId);
+    // 装卸排在链上：等这一轮做完再回包，界面拿到的状态才是装卸后的。
+    await options.onChange?.(view, requestId);
   }
   sendJson(response, 200, { view, applied: result.applied, rejected: result.rejected });
 }
@@ -174,7 +175,7 @@ async function restoreSettings(
       }
     }
     const view = options.settings.all();
-    options.onChange?.(view, requestId);
+    void options.onChange?.(view, requestId);
     sendJson(response, 200, { snapshotPath, view, skipped });
   } catch (error: unknown) {
     log.error('base:settings', error);
