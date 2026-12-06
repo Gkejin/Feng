@@ -198,13 +198,24 @@ export function 打开索引数据库(
   vec扩展路径?: string,
 ): { db: DatabaseSync; 建表结果: 建表结果 } {
   const db = new DatabaseSync(数据库路径, { allowExtension: true });
-  db.exec('PRAGMA busy_timeout = ' + 等锁毫秒);
-  db.exec('PRAGMA journal_mode = WAL');
-  const 扩展已加载 = 安装扩展(db, vec扩展路径);
-  db.exec(建表语句);
-  确保新列(db);
-  const 向量表已重建 = 扩展已加载 ? 同步向量表(db) : false;
-  return { db, 建表结果: { 扩展已加载, 向量表已重建 } };
+  try {
+    db.exec('PRAGMA busy_timeout = ' + 等锁毫秒);
+    db.exec('PRAGMA journal_mode = WAL');
+    const 扩展已加载 = 安装扩展(db, vec扩展路径);
+    db.exec(建表语句);
+    确保新列(db);
+    const 向量表已重建 = 扩展已加载 ? 同步向量表(db) : false;
+    return { db, 建表结果: { 扩展已加载, 向量表已重建 } };
+  } catch (错误) {
+    // 建表中途报忙（别的连接持写锁超过等锁时长）时把连接关掉：别把文件句柄和 WAL 读锁漏在进程里，
+    // Windows 上漏着会让索引文件删不掉、下一次开库也拿不到干净状态。
+    try {
+      db.close();
+    } catch {
+      // 关不掉就交给进程收尾，别盖住真正的报错。
+    }
+    throw 错误;
+  }
 }
 
 function 表存在(db: DatabaseSync, 名称: string): boolean {

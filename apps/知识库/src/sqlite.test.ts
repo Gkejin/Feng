@@ -282,7 +282,9 @@ describe('SQLite FTS5 trigram', () => {
     const 目录 = mkdtempSync(join(tmpdir(), 'pa-sqlite-锁-'));
     const 数据库路径 = join(目录, 'index.sqlite');
     // 同一线程里同步开库会把释放锁的回调也堵住，所以持锁方放 Worker：它建好文件表、
-    // BEGIN IMMEDIATE 写一行，通知主线程已拿锁，等 300 毫秒再 COMMIT。
+    // BEGIN IMMEDIATE 写一行，通知主线程已拿锁，等主线程放行再 COMMIT。
+    // 放锁时机听主线程的信号，不靠「等 300 毫秒」这种墙钟时间：全量单测并发时持锁线程会被拖慢，
+    // 它晚提交几百毫秒，开库这边 3 秒等锁就用满，偶发 database is locked。
     const 通知 = new Int32Array(new SharedArrayBuffer(8));
     const worker = new Worker(
       `
@@ -300,7 +302,7 @@ describe('SQLite FTS5 trigram', () => {
       ).run('数据/持锁方.md', '数据/持锁方.md', '测试', 1000, '2026-11-23T00:00:00.000Z', 100);
       Atomics.store(workerData.通知, 0, 1);
       Atomics.notify(workerData.通知, 0);
-      Atomics.wait(workerData.通知, 1, 0, 300);
+      Atomics.wait(workerData.通知, 1, 0, 60000);
       db.exec('COMMIT');
       db.close();
       `,
@@ -319,7 +321,28 @@ describe('SQLite FTS5 trigram', () => {
           reject(错误 instanceof Error ? 错误 : new Error(String(错误)));
         });
       });
-      // 持锁期间开库：等锁到手才建块表，不该抛 SQLITE_BUSY。
+      // 第一步：锁一直被持着，开库要等满等锁时长（sqlite.ts 里 3 秒）才报忙，不能一碰锁就抛。
+      const 开始 = Date.now();
+      let 报错: unknown;
+      try {
+        打开索引数据库(数据库路径);
+      } catch (错误) {
+        报错 = 错误;
+      }
+      const 等锁毫秒 = Date.now() - 开始;
+      expect(报错 instanceof Error ? 报错.message : String(报错)).toContain('database is locked');
+      // 3 秒等锁留 500 毫秒余量；并发下只会等得更久，不会更短。
+      expect(等锁毫秒).toBeGreaterThanOrEqual(2500);
+
+      // 第二步：放行提交、锁放开后再开库，要成功并读到持锁方写下的行。
+      Atomics.store(通知, 1, 1);
+      Atomics.notify(通知, 1);
+      await new Promise<void>((resolve, reject) => {
+        worker.once('exit', () => resolve());
+        worker.once('error', (错误: unknown) => {
+          reject(错误 instanceof Error ? 错误 : new Error(String(错误)));
+        });
+      });
       const { db } = 打开索引数据库(数据库路径);
       try {
         expect(
@@ -336,10 +359,10 @@ describe('SQLite FTS5 trigram', () => {
       try {
         rmSync(目录, { recursive: true, force: true });
       } catch {
-        // 开库失败时句柄还开着，Windows 上删不掉；别让清理盖住真正的报错，留系统清理临时目录。
+        // 持锁方的连接还没关干净时 Windows 上删不掉；别让清理盖住真正的报错，留系统清理临时目录。
       }
     }
-  });
+  }, 30_000);
 
   it.skipIf(扩展路径 === undefined)('模型名或维度变化时开库重建 vec0 表，维度不变时不重建', () => {
     const 目录 = mkdtempSync(join(tmpdir(), 'pa-sqlite-vec-'));
