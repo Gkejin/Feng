@@ -2,17 +2,21 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { readRulesText, type RulesFileSystem } from './memory-rules';
+import { readRulesText, readRulesTextDetailed, type RulesFileSystem } from './memory-rules';
 
-function fakeFileSystem(files: Readonly<Record<string, string>>, folders: readonly string[]) {
+function fakeFileSystem(
+  files: Readonly<Record<string, string | Uint8Array>>,
+  folders: readonly string[],
+) {
   const read: string[] = [];
+  const encoder = new TextEncoder();
   const fs: RulesFileSystem = {
     isDirectory: (path) => folders.map((folder) => resolve(folder)).includes(path),
-    readText: (path) => {
+    readBytes: (path) => {
       read.push(path);
-      const text = files[path];
-      if (text === undefined) throw new Error('读不到 ' + path);
-      return text;
+      const value = files[path];
+      if (value === undefined) throw new Error('读不到 ' + path);
+      return typeof value === 'string' ? encoder.encode(value) : value;
     },
   };
   return { fs, read };
@@ -73,6 +77,70 @@ describe('加载记忆规则读哪份', () => {
       expect(readRulesText(root)).toBe('# 真盘上挪进记忆的');
     } finally {
       // 测试自己建的临时目录，用完当场删。
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('规则文件读取：体积、编码、读不到的原因', () => {
+  const file = resolve('D:/别处/规则.md');
+
+  it('超过 256KB 截断并注明', () => {
+    const big = 'a'.repeat(256 * 1024 + 100);
+    const { fs } = fakeFileSystem({ [file]: big }, []);
+    const result = readRulesTextDetailed(file, fs);
+    expect(result.text.length).toBeLessThan(big.length);
+    expect(result.text).toContain('已截断');
+    expect(result.problem).toContain('256KB');
+    // 旧函数照样拿到正文（含截断注明）。
+    expect(readRulesText(file, fs)).toBe(result.text);
+  });
+
+  it('去掉 UTF-8 BOM', () => {
+    const bytes = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode('# 规则')]);
+    const { fs } = fakeFileSystem({ [file]: bytes }, []);
+    expect(readRulesTextDetailed(file, fs).text).toBe('# 规则');
+  });
+
+  it('UTF-16（带 BOM）文件读对', () => {
+    const content = '# 规则\n第一行';
+    const bytes = new Uint8Array([0xff, 0xfe, ...Buffer.from(content, 'utf16le')]);
+    const { fs } = fakeFileSystem({ [file]: bytes }, []);
+    const result = readRulesTextDetailed(file, fs);
+    expect(result.problem).toBeUndefined();
+    expect(result.text).toBe(content);
+  });
+
+  it('GBK（GB18030）内容能转出来', () => {
+    // 中文 在 GBK 里的字节是 D6 D0 CE C4。
+    const bytes = new Uint8Array([0xd6, 0xd0, 0xce, 0xc4]);
+    const { fs } = fakeFileSystem({ [file]: bytes }, []);
+    const result = readRulesTextDetailed(file, fs);
+    expect(result.problem).toBeUndefined();
+    expect(result.text).toBe('中文');
+  });
+
+  it('实在认不出的字节提示另存为 UTF-8', () => {
+    const { fs } = fakeFileSystem({ [file]: new Uint8Array([0xff]) }, []);
+    const result = readRulesTextDetailed(file, fs);
+    expect(result.problem).toContain('请另存为 UTF-8');
+  });
+
+  it('读不到时 problem 有原因，不静默给空串', () => {
+    const { fs } = fakeFileSystem({}, []);
+    const result = readRulesTextDetailed(file, fs);
+    expect(result.text).toBe('');
+    expect(result.problem).toBeTruthy();
+    expect(result.problem).toContain('读不到');
+  });
+
+  it('真盘上读不到的文件也带原因', () => {
+    const root = mkdtempSync(join(tmpdir(), 'feng-rules-missing-'));
+    try {
+      const result = readRulesTextDetailed(join(root, '没有这份.md'));
+      expect(result.text).toBe('');
+      expect(result.problem).toBeTruthy();
+    } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
