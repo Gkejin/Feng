@@ -183,16 +183,20 @@ export function normalizeScopePath(path) {
  */
 const SHARED_SCOPE_DIRS = new Set(['tests', 'tests/unit', 'docs', 'docs/代码结构']);
 
+/** 把一条写范围归成仓库相对路径：绝对路径落在 repoPath 下就削掉前缀，其余照 normalizeScopePath。 */
+function toRepoRelativeScope(entry, root) {
+  const path = normalizeScopePath(entry);
+  if (root !== '' && (path === root || path.startsWith(`${root}/`))) {
+    return path === root ? '' : path.slice(root.length + 1);
+  }
+  return path;
+}
+
 /** 把写范围条目归成仓库相对路径并查是不是整段共享目录，是就返回那条原文。 */
 function sharedScopeHit(writeScope, repoPath) {
   const root = normalizeScopePath(repoPath ?? '');
   for (const entry of writeScope ?? []) {
-    let path = normalizeScopePath(entry);
-    // 绝对路径按 repoPath 转成相对路径再判。
-    if (root !== '' && (path === root || path.startsWith(`${root}/`))) {
-      path = path === root ? '' : path.slice(root.length + 1);
-    }
-    if (SHARED_SCOPE_DIRS.has(path)) return entry;
+    if (SHARED_SCOPE_DIRS.has(toRepoRelativeScope(entry, root))) return entry;
   }
   return null;
 }
@@ -203,9 +207,10 @@ function within(path, scope) {
 
 /** 两份写范围有没有交集：同一个仓库里，一方是另一方本身或上级目录就算撞。 */
 export function scopesOverlap(a, b) {
-  if (normalizeScopePath(a.repoPath ?? '') !== normalizeScopePath(b.repoPath ?? '')) return false;
-  const left = (a.writeScope ?? []).map(normalizeScopePath);
-  const right = (b.writeScope ?? []).map(normalizeScopePath);
+  const root = normalizeScopePath(a.repoPath ?? '');
+  if (root !== normalizeScopePath(b.repoPath ?? '')) return false;
+  const left = (a.writeScope ?? []).map((entry) => toRepoRelativeScope(entry, root));
+  const right = (b.writeScope ?? []).map((entry) => toRepoRelativeScope(entry, root));
   return left.some((x) => right.some((y) => within(x, y) || within(y, x)));
 }
 
