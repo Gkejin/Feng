@@ -58,11 +58,23 @@ const APPROVAL_SESSION = 'worktrees';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const EXPIRE_CHECK_MS = 60 * 60 * 1000;
 const PLUGIN_ID = 'worktrees';
+/** 等撤回审批的超时：10 分钟没结果按不批结掉，别让界面一直转圈；单测用 resources 调小。 */
+const UNDO_APPROVAL_TIMEOUT_MS = 10 * 60 * 1000;
+const UNDO_APPROVAL_TIMEOUT_REASON = '撤回等审批超时，没执行';
+const UNDO_APPROVAL_UNLOAD_REASON = '审批插件已卸载，撤回没执行';
+const APPROVALS_PLUGIN_ID = 'approvals';
+const PLUGIN_UNLOADED_EVENT = 'plugin/unloaded';
 /** 任务中心服务名：和派活读的是同一个，借基座 reflect 取，不新增清单依赖。 */
 const TASK_CENTER_SERVICE = 'task-board:center';
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** 时长从 resources 读毫秒数，没给或不是有限非负就照默认；单测据此把超时调小。 */
+function durationFromResources(resources, key, fallback) {
+  const given = isRecord(resources) ? resources[key] : undefined;
+  return typeof given === 'number' && Number.isFinite(given) && given >= 0 ? given : fallback;
 }
 
 function str(value, fallback = '') {
@@ -190,6 +202,11 @@ export default async function apply(ctx, resources) {
   const pendingDisclosures = new Map();
   const pendingUndoApprovals = new Map();
   const pendingActionApprovals = new Map();
+  const undoApprovalTimeoutMs = durationFromResources(
+    resources,
+    'undoApprovalTimeoutMs',
+    UNDO_APPROVAL_TIMEOUT_MS,
+  );
 
   ctx.effect(() => {
     const stopState = ctx.on(APPROVAL_STATE_EVENT, (payload) => {
@@ -243,16 +260,24 @@ export default async function apply(ctx, resources) {
         }
       }
     });
+    // 审批插件卸载或热加载时，在等的撤回立即按不批结掉并提醒，别让界面一直转圈。
+    const stopPluginUnloaded = ctx.on(PLUGIN_UNLOADED_EVENT, (event) => {
+      const payload = isRecord(event) ? event : {};
+      if (str(payload['pluginId']) === APPROVALS_PLUGIN_ID) {
+        settleUndoApprovalsOnApprovalUnload();
+      }
+    });
     // 卸载时把等审批的 promise 和待处理卡都收掉：不留悬挂等待，也不留监听。
     return () => {
       stop();
       stopState();
+      stopPluginUnloaded();
       for (const resolve of pendingDisclosures.values()) {
         resolve({ allowed: false, reason: '插件已卸载' });
       }
       pendingDisclosures.clear();
-      for (const resolve of pendingUndoApprovals.values()) {
-        resolve({ allowed: false, reason: '插件已卸载' });
+      for (const settle of pendingUndoApprovals.values()) {
+        settle({ allowed: false, reason: '插件已卸载' });
       }
       pendingUndoApprovals.clear();
       pendingActionApprovals.clear();
@@ -300,6 +325,50 @@ export default async function apply(ctx, resources) {
         ...(notice === '' ? {} : { notice }),
       },
     });
+  };
+
+  /**
+   * 等撤回审批：超时按不批结掉并提醒；审批、超时、卸载谁先到算谁，resolve 幂等。
+   * 超时和卸载各发一条提醒，普通拒绝的提醒留给调用方的「审批没通过」分支。
+   */
+  const waitUndoApproval = (approvalId, noticeOp) =>
+    new Promise((resolveDecision) => {
+      let settled = false;
+      let timer = null;
+      const settle = (decision, notice) => {
+        if (settled) return;
+        settled = true;
+        if (timer !== null) timer.dispose();
+        pendingUndoApprovals.delete(approvalId);
+        resolveDecision(decision);
+        if (notice !== undefined && notice !== '') {
+          emitState(noticeOp, [], null, null, notice);
+        }
+      };
+      pendingUndoApprovals.set(approvalId, settle);
+      const setTimeoutFn = resources?.timer?.setTimeout;
+      if (undoApprovalTimeoutMs > 0 && typeof setTimeoutFn === 'function') {
+        timer = setTimeoutFn.call(
+          resources.timer,
+          () => {
+            settle(
+              { allowed: false, reason: UNDO_APPROVAL_TIMEOUT_REASON, timedOut: true },
+              UNDO_APPROVAL_TIMEOUT_REASON,
+            );
+          },
+          undoApprovalTimeoutMs,
+        );
+      }
+    });
+
+  /** 审批插件卸载或热加载：把在等的撤回全部按不批结掉并提醒。 */
+  const settleUndoApprovalsOnApprovalUnload = () => {
+    for (const settle of [...pendingUndoApprovals.values()]) {
+      settle(
+        { allowed: false, reason: UNDO_APPROVAL_UNLOAD_REASON, unloaded: true },
+        UNDO_APPROVAL_UNLOAD_REASON,
+      );
+    }
   };
 
   const emitPath = (event) => {
@@ -671,16 +740,17 @@ export default async function apply(ctx, resources) {
       approvalId,
       card: buildCheckpointApprovalCard(checkpoint, row, approvalId, preview.paths),
     });
-    const decision = await new Promise((resolveDecision) => {
-      pendingUndoApprovals.set(approvalId, resolveDecision);
-    });
+    const decision = await waitUndoApproval(approvalId, 'undoCheckpoint');
     if (!decision.allowed) {
       audit(entry.taskId, approvalId, 'path', {
         action: 'worktree_checkpoint_undo_denied',
         entryId: entry.id,
         reason: decision.reason,
       });
-      emitState('undoCheckpoint', [], null, null, '没能撤回：审批没通过，文件保持原样');
+      // 超时和卸载已由 settle 发过提醒，这里只补普通拒绝的提醒。
+      if (decision.timedOut !== true && decision.unloaded !== true) {
+        emitState('undoCheckpoint', [], null, null, '没能撤回：审批没通过，文件保持原样');
+      }
       return;
     }
     try {
@@ -1304,9 +1374,7 @@ export default async function apply(ctx, resources) {
         approvalId,
         card: buildUndoApprovalCard(entry, row, approvalId),
       });
-      const decision = await new Promise((resolveDecision) => {
-        pendingUndoApprovals.set(approvalId, resolveDecision);
-      });
+      const decision = await waitUndoApproval(approvalId, 'undoWrite');
       if (!decision.allowed) {
         audit(entry.taskId, approvalId, 'path', {
           action: 'worktree_undo_denied',
@@ -1314,7 +1382,10 @@ export default async function apply(ctx, resources) {
           path: entry.path,
           reason: decision.reason,
         });
-        emitState('undoWrite', [], null, null, '没能撤回：审批没通过，文件保持原样');
+        // 超时和卸载已由 settle 发过提醒，这里只补普通拒绝的提醒。
+        if (decision.timedOut !== true && decision.unloaded !== true) {
+          emitState('undoWrite', [], null, null, '没能撤回：审批没通过，文件保持原样');
+        }
         return;
       }
       // 批准到执行之间用户可能又改了文件，执行前再核一次，不能拿旧哈希覆盖新内容。
