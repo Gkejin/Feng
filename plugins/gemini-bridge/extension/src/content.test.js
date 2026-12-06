@@ -194,7 +194,7 @@ class El {
  * 把 content.js 装进假环境里跑一遍，返回页面骨架和投递出来的消息。
  * Date.now() 每次前进 30 秒、setTimeout 一律 0 毫秒：等菜单/等回答的循环几轮就走到头，测试不会挂住。
  */
-function loadContent() {
+function loadContent(opts = {}) {
   const posted = [];
   let listener;
   const root = new El('div', { w: 1280, h: 800 });
@@ -217,9 +217,11 @@ function loadContent() {
     }
   }
   let fakeNow = Date.parse('2025-12-04T00:00:00Z');
+  // 默认每次 now() 前进 30 秒，让老用例几轮就走完；新用例传 autoStepMs:0 自己 advance。
+  const autoStep = opts.autoStepMs ?? 30_000;
   class FakeDate extends Date {
     static now() {
-      fakeNow += 30_000;
+      fakeNow += autoStep;
       return fakeNow;
     }
   }
@@ -276,6 +278,9 @@ function loadContent() {
     send,
     posted,
     fire: (job) => listener(job, undefined, () => undefined),
+    advance: (ms) => {
+      fakeNow += ms;
+    },
     addResponse(text) {
       const resp = root.append(new El('model-response', { w: 600, h: 200 }));
       resp.append(new El('div', { cls: 'markdown', text, w: 600, h: 200 }));
@@ -383,6 +388,134 @@ describe('Gemini 助手 content.js', () => {
     expect(clicks).toEqual([]);
     expect(h.posted.filter((m) => m.type === 'error')).toEqual([]);
     expect(h.posted.filter((m) => m.type === 'answer').length).toBe(1);
+  });
+
+  it('分段流式输出：中间停顿超过旧 3 秒窗口、停止按钮还在时不判完成', async () => {
+    // 时钟不自动前进，由测试精准摆出「首句后停 10 秒（远超旧 3 秒窗口）」这种中间停顿。
+    const h = loadContent({ autoStepMs: 0 });
+    let body = null;
+    let resp = null;
+    let stop = null;
+    h.send.onClick = () => {
+      h.root.append(new El('user-query', { text: '剖析 6 个产品', w: 600, h: 40 }));
+      resp = h.addResponse('第一节：产品剖析 1');
+      body = resp.querySelector('.markdown');
+      // 生成中：停止按钮可见，说明还在写。
+      stop = h.root.append(new El('button', { attrs: { 'aria-label': 'Stop generating' } }));
+    };
+
+    h.fire({ type: 'ask', id: 'stream-1', prompt: '剖析 6 个产品', deepResearch: false });
+    await until(() => body !== null);
+    h.advance(10_000); // 停顿 10 秒，远超旧的 3 秒稳定窗口
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(h.posted.filter((m) => m.type === 'answer')).toEqual([]);
+
+    // 第二段流式追加，停止按钮仍在。
+    body.textContent = body.textContent + '\n第二节：产品剖析 2';
+    h.advance(10_000);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(h.posted.filter((m) => m.type === 'answer')).toEqual([]);
+
+    // 完成标记出现、停止按钮还在：仍算在生成，不许判完成。
+    resp.append(new El('button', { attrs: { 'aria-label': 'Regenerate response' } }));
+    h.advance(5_000);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(h.posted.filter((m) => m.type === 'answer')).toEqual([]);
+
+    // 停止按钮消失后由完成标记收尾：两节全文都要取回。
+    stop.isConnected = false;
+    await until(() => h.posted.some((m) => m.type === 'answer'));
+    const answers = h.posted.filter((m) => m.type === 'answer');
+    expect(answers.length).toBe(1);
+    expect(answers[0].text).toMatch(/第一节：产品剖析 1/);
+    expect(answers[0].text).toMatch(/第二节：产品剖析 2/);
+  });
+
+  it('一次都没见到停止按钮：文字静止 10 秒不判完成，满 30 秒兜底才取回', async () => {
+    const h = loadContent({ autoStepMs: 0 });
+    h.send.onClick = () => undefined;
+
+    h.fire({ type: 'ask', id: 'fallback-1', prompt: '写个长回答', deepResearch: false });
+    // 提问气泡和回答容器在发题之后才冒出来；这一例页面上始终没有停止按钮。
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    h.root.append(new El('user-query', { text: '写个长回答', w: 600, h: 40 }));
+    h.addResponse('第一节：这一段写完 Gemini 会停一会儿再写下一节。');
+
+    await until(() => h.posted.some((m) => m.type === 'progress' && /等回答写完/.test(m.step)));
+    h.advance(10_000);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(h.posted.filter((m) => m.type === 'answer')).toEqual([]);
+
+    h.advance(21_000); // 累计静止 31 秒，超过 30 秒兜底窗口
+    await until(() => h.posted.some((m) => m.type === 'answer'));
+    const answers = h.posted.filter((m) => m.type === 'answer');
+    expect(answers.length).toBe(1);
+    expect(answers[0].text).toMatch(/第一节/);
+  });
+
+  it('见过停止按钮：它消失、文字静止 3 秒就取回，不用干等 30 秒兜底', async () => {
+    const h = loadContent({ autoStepMs: 0 });
+    let stop = null;
+    h.send.onClick = () => {
+      h.root.append(new El('user-query', { text: '写个短回答', w: 600, h: 40 }));
+      h.addResponse('短回答正文');
+      stop = h.root.append(new El('button', { attrs: { 'aria-label': 'Stop generating' } }));
+    };
+
+    h.fire({ type: 'ask', id: 'stop-1', prompt: '写个短回答', deepResearch: false });
+    await until(() => h.posted.some((m) => m.type === 'progress' && /等回答写完/.test(m.step)));
+    h.advance(10_000); // 停止按钮还在：不判完成
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(h.posted.filter((m) => m.type === 'answer')).toEqual([]);
+
+    stop.isConnected = false;
+    h.advance(5_000);
+    await until(() => h.posted.some((m) => m.type === 'answer'));
+    const answers = h.posted.filter((m) => m.type === 'answer');
+    expect(answers.length).toBe(1);
+    expect(answers[0].text).toBe('短回答正文');
+  });
+
+  it('上一轮回答的完成标记不算这一轮写完：新回答出来前不交回旧答案', async () => {
+    const h = loadContent({ autoStepMs: 0 });
+    let round = 0;
+    let stop = null;
+    h.send.onClick = () => {
+      round += 1;
+      h.root.append(new El('user-query', { text: '第 ' + round + ' 个问题', w: 600, h: 40 }));
+      stop = h.root.append(new El('button', { attrs: { 'aria-label': 'Stop generating' } }));
+      if (round === 1) {
+        const first = h.addResponse('第一轮回答');
+        first.append(new El('button', { attrs: { 'aria-label': 'Regenerate response' } }));
+      }
+      // 第二轮：页面先只有停止按钮，新的回答容器还没出来，上一轮那个还带着完成标记。
+    };
+
+    h.fire({ type: 'ask', id: 'stale-1', prompt: '第一个问题', deepResearch: false });
+    await until(() => h.posted.some((m) => m.type === 'progress' && /等回答写完/.test(m.step)));
+    stop.isConnected = false;
+    h.advance(5_000);
+    await until(() => h.posted.some((m) => m.type === 'answer'));
+    expect(h.posted.filter((m) => m.type === 'answer').length).toBe(1);
+
+    h.fire({ type: 'ask', id: 'stale-2', prompt: '第二个问题', deepResearch: false });
+    h.advance(10_000);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(h.posted.filter((m) => m.type === 'answer').length).toBe(1);
+
+    // 新回答容器出现、停止按钮还在：还在写，不交回。
+    const second = h.addResponse('第二轮回答，比第一轮长一些');
+    h.advance(10_000);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(h.posted.filter((m) => m.type === 'answer').length).toBe(1);
+
+    stop.isConnected = false;
+    h.advance(5_000);
+    await until(() => h.posted.filter((m) => m.type === 'answer').length === 2);
+    const answers = h.posted.filter((m) => m.type === 'answer');
+    expect(answers.length).toBe(2);
+    expect(answers[1].text).toBe(second.querySelector('.markdown').textContent);
+    expect(answers[1].text).toBe('第二轮回答，比第一轮长一些');
   });
 
   it('普通提问：一个回复里多个正文块（多节长文）都取回，不只取第一句', async () => {

@@ -46,6 +46,21 @@
     response: ['model-response', '.response-container', 'message-content'],
     // 回答正文：回复容器内部的 Markdown 段落；取不到就用容器自身的 innerText
     answerBody: ['.markdown', 'message-content', '.response-container'],
+    // 生成结束标记：Gemini 写完这一轮才出现的反馈/重新生成按钮（含 data-complete 属性）。
+    // 这是「页面说生成完了」的正面信号，优先于文字稳定。只认带文字标签的按钮，
+    // 不按图标外形猜：按 svg 形状认会把生成中的按钮也算进来，回答刚开写就判完成（2026-12-06 踩过）。
+    completion: [
+      'button[aria-label*="Regenerate" i]',
+      'button[aria-label*="重新生成"]',
+      'button[aria-label*="Good response" i]',
+      'button[aria-label*="Bad response" i]',
+      'button[aria-label*="Thumbs up" i]',
+      'button[aria-label*="Thumbs down" i]',
+      'button[aria-label*="feedback" i]',
+      'button[aria-label*="反馈"]',
+      '[data-test-id*="regenerate" i]',
+      '[data-test-id*="feedback" i]',
+    ],
     // 用户提问：提交后页面出现的提问气泡，用来确认发送被接受
     userQuery: ['user-query', '.user-query-container', '[data-test-id="user-query"]'],
     // 登录入口：未登录时页面只有 Sign in / 登录，没有输入框
@@ -96,9 +111,16 @@
 
   const NORMAL_TIMEOUT_MS = 5 * 60 * 1000;
   const DEEP_TIMEOUT_MS = 60 * 60 * 1000;
-  // 普通题：流式输出首句出来后，模型常停顿 1 秒以上才续写下一节（思考/联网检索），
-  // 稳定窗口要长过这段停顿，否则首句一出就判完成、只取回第一句。
-  const SETTLE_MS = 3000;
+  // 写完以页面信号为准，文字稳定只作兜底：
+  // 1) 这一轮出现完成标记（反馈/重新生成按钮）就是生成结束；要连看两轮、文本也静止才认，
+  //    免得工具栏渲染的一瞬间抢在最后一节前面。
+  const COMPLETE_STABLE_MS = 400;
+  // 2) 看不到完成标记就看停止按钮：生成中它一直可见，它消失且文本静止 3 秒才算写完。
+  //    分段流式输出（写完一节、思考几秒再写下一节）期间它一直在，中间停顿骗不过去。
+  const STOP_GONE_MS = 3000;
+  // 3) 一次都没见到停止按钮（选择器对不上）时只剩文字稳定这一条，窗口必须远长于分段输出间的停顿：
+  //    3 秒太短，首句之后停 3 秒以上就被当成写完，长回答只取回前 3.5KB（2026-12-06 连续三例）。
+  const FALLBACK_SETTLE_MS = 30 * 1000;
   // 深度研究：点发送后等「开始研究」确认最多 120 秒；写完判定要连续 60 秒没变化且没有停止按钮。
   const START_RESEARCH_WAIT_MS = 120 * 1000;
   const DEEP_SETTLE_MS = 60 * 1000;
@@ -716,6 +738,22 @@
       .trim();
   }
 
+  /** 页面给出的「这一轮生成结束」信号：完成标记或写完才出现的反馈/重新生成按钮。 */
+  function answerComplete(container) {
+    if (!container) return false;
+    if (container.getAttribute('data-complete') === 'true') return true;
+    const turn = container.closest(SELECTORS.response.join(',')) || container;
+    if (turn !== container && turn.getAttribute('data-complete') === 'true') return true;
+    const stopSel = SELECTORS.stopButton.join(',');
+    for (const el of turn.querySelectorAll(SELECTORS.completion.join(','))) {
+      // 生成中的停止按钮本身就是个按钮，别把它当成写完。
+      if (el.closest && el.closest(stopSel)) continue;
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+      if (isVisible(el)) return true;
+    }
+    return false;
+  }
+
   function answerLinks(container) {
     const out = [];
     const seen = new Set();
@@ -863,11 +901,19 @@
     fillEditor(editor, prompt);
     await sleep(100);
 
+    const respSel = SELECTORS.response.join(',');
+    const userSel = SELECTORS.userQuery.join(',');
+    // 上一轮的回答还挂在页面上、早就带着完成标记：先记下它和它的正文，
+    // 别把上一轮的完成标记（或它那段不再变化的旧文字）当成这一轮写完了。
+    const prevResponse = (function () {
+      const list = Array.prototype.filter.call(document.querySelectorAll(respSel), isVisible);
+      return list.length ? list[list.length - 1] : null;
+    })();
+    const prevText = prevResponse ? answerText(prevResponse) : '';
+
     progress(id, '点发送');
     sendPrompt(editor);
 
-    const respSel = SELECTORS.response.join(',');
-    const userSel = SELECTORS.userQuery.join(',');
     const respBefore = document.querySelectorAll(respSel).length;
     const userBefore = document.querySelectorAll(userSel).length;
     const answerStarted = function () {
@@ -931,10 +977,12 @@
     }
 
     progress(id, '等回答写完');
-    const settleMs = deep ? DEEP_SETTLE_MS : SETTLE_MS;
     let lastText = '';
     let stableSince = Date.now();
     let lastStopAt = 0;
+    // 这一轮有没有见过停止按钮：没见过就不能拿「它早就不在」当写完的证据。
+    let sawStop = false;
+    let completeHits = 0;
     let container = null;
     while (Date.now() < deadline) {
       if (!onGeminiPage()) {
@@ -951,24 +999,43 @@
       container = list.length ? list[list.length - 1] : null;
       const text = container ? answerText(container) : '';
       const stopping = stopVisible();
-      if (stopping) lastStopAt = Date.now();
+      if (stopping) {
+        sawStop = true;
+        lastStopAt = Date.now();
+      }
       if (text && text !== lastText) {
         lastText = text;
         stableSince = Date.now();
       }
-      // 文本要稳定满一个窗口，且停止按钮也得消失满一个窗口，才算写完：
-      // 只靠「文本 1 秒没变」会在首句和下一节之间的停顿里误判。
-      if (
-        !stopping &&
-        lastText &&
-        Date.now() - stableSince >= settleMs &&
-        Date.now() - lastStopAt >= settleMs
-      ) {
+      // 只认这一轮的回答：容器还是上一轮那个、文字也没变，说明新回答还没出来。
+      const fresh = container !== prevResponse || (text !== '' && text !== prevText);
+      const stableFor = Date.now() - stableSince;
+      const sinceStop = Date.now() - lastStopAt;
+      // 页面信号优先：完成标记连看两轮、文本也静止了才认，别让工具栏抢在最后一节前面。
+      completeHits = fresh && !stopping && answerComplete(container) ? completeHits + 1 : 0;
+      let finished = false;
+      if (fresh && lastText && !stopping) {
+        if (completeHits >= 2 && stableFor >= COMPLETE_STABLE_MS) {
+          finished = true;
+        } else if (deep) {
+          finished = stableFor >= DEEP_SETTLE_MS && sinceStop >= DEEP_SETTLE_MS;
+        } else if (sawStop) {
+          // 见过停止按钮：它消失、文本静止 3 秒就够——分段输出停顿期间它一直可见，不会误判。
+          finished = stableFor >= STOP_GONE_MS && sinceStop >= STOP_GONE_MS;
+        } else {
+          // 一次都没见到停止按钮，只剩文字稳定兜底，窗口放到 30 秒。
+          finished = stableFor >= FALLBACK_SETTLE_MS && sinceStop >= FALLBACK_SETTLE_MS;
+        }
+      }
+      if (finished) {
+        // 取回时再读一遍正文：完成标记可能比最后一节文字先到，别交回少一截的旧快照。
+        const finalText = container ? answerText(container) : '';
+        const outText = finalText.length >= lastText.length ? finalText : lastText;
         progress(id, '取回答');
         post({
           type: 'answer',
           id: id,
-          text: lastText,
+          text: outText,
           links: container ? answerLinks(container) : [],
         });
         reset(id);
