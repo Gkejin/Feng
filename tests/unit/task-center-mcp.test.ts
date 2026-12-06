@@ -499,6 +499,96 @@ describe('已结束的件用 lookup 补取', () => {
     expect(fake.sent.length).toBe(before + 1);
   });
 
+  it('已结束的件按结束时刻新的在前：新作废的件就在第一页，不用翻到末页', async () => {
+    const doing: Rpc[] = [
+      { id: 't1', title: '甲', status: 'open', claim: null, writeScope: [], attempt: 0 },
+    ];
+    // 板上的先后按发布顺序：新作废的这件排最后，结束时刻却最新；t8 没记结束时刻，看更新时间。
+    const ended: Rpc[] = [
+      {
+        id: 't7',
+        title: '丙',
+        status: 'cancelled',
+        finishedAt: 1_700_000_000_000,
+        updatedAt: 1_700_000_000_000,
+        claim: null,
+        writeScope: [],
+        attempt: 0,
+      },
+      {
+        id: 't8',
+        title: '丁',
+        status: 'accepted',
+        finishedAt: null,
+        updatedAt: 1_700_000_100_000,
+        claim: null,
+        writeScope: [],
+        attempt: 0,
+      },
+      {
+        id: 't9',
+        title: '戊',
+        status: 'cancelled',
+        finishedAt: 1_700_000_900_000,
+        updatedAt: 1_700_000_900_000,
+        claim: null,
+        writeScope: [],
+        attempt: 0,
+      },
+    ];
+    const fake = pagedBridge(doing, ended);
+    const server = await ready({ sendCommand: fake.sendCommand });
+    const read = async (args: Rpc = {}) =>
+      JSON.parse((await call(server, 'task_list', args)).result!.content[0]!.text) as {
+        tasks: { id: string }[];
+        total: number;
+        nextCursor?: string;
+      };
+    const first = await read({ status: 'cancelled', limit: 1 });
+    expect(first.tasks.map((task) => task.id)).toEqual(['t9']);
+    expect(first.total).toBe(2);
+    expect(first.nextCursor).toBe('1');
+    expect(
+      (await read({ status: 'cancelled', limit: 1, cursor: first.nextCursor })).tasks.map(
+        (task) => task.id,
+      ),
+    ).toEqual(['t7']);
+    // 整张板：未结束的件在前，已结束的件按结束时刻新的在前。
+    expect((await read()).tasks.map((task) => task.id)).toEqual(['t1', 't9', 't8', 't7']);
+  });
+
+  it('取不到全量时按已结束状态查报错，不把只有未结束件的快照当成 0 条', async () => {
+    const activeTasks: Rpc[] = [
+      { id: 't1', title: '甲', status: 'open', claim: null, writeScope: [], attempt: 0 },
+    ];
+    // 补取全量丢了回执：手上只有广播里的未结束件，已结束的件一条也拿不到。
+    const lostBridge = {
+      sendCommand: (command: Rpc) => {
+        const payload = (command['payload'] ?? {}) as Rpc;
+        if (payload['action'] !== 'lookup')
+          return pagedBridge(activeTasks, []).sendCommand(command);
+        return Promise.resolve({
+          plugins: [],
+          states: {
+            'task-board/state': {
+              state: { center: { tasks: activeTasks, finishedTotal: 3, lastResult: null } },
+            },
+          },
+        });
+      },
+    };
+    const server = await ready({ sendCommand: lostBridge.sendCommand });
+    const reply = await call(server, 'task_list', { status: 'cancelled' });
+    expect(reply.result?.isError).toBe(true);
+    expect(JSON.parse(reply.result!.content[0]!.text)).toMatchObject({
+      error: '没取到已结束的件，稍后重查',
+    });
+    // 只看未结束的件本来就在广播里，照样列得出来。
+    const open = await call(server, 'task_list', { status: 'open' });
+    expect(open.result?.isError).toBe(false);
+    expect(JSON.parse(open.result!.content[0]!.text)).toMatchObject({ tasks: [{ id: 't1' }] });
+  });
+
   it('方案里的叫法也筛得到：待领、在做、已交、通过、要重排、作废', async () => {
     const doing: Rpc[] = [
       { id: 't1', title: '甲', status: 'open', claim: null, writeScope: [], attempt: 0 },

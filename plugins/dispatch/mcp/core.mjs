@@ -938,6 +938,25 @@ function summarizeBrief(task) {
   };
 }
 
+/**
+ * 切页前先排好：未结束的件按板上的先后在前，已结束的件按结束时刻新的在前（没记结束时刻的看更新时间），
+ * 和任务中心已结束分页同口径。不排的话新作废的件落到末页，翻第一页看不见最近结束的。
+ */
+function listingOrderOf(tasks) {
+  const endedAt = (task) => Number(task.finishedAt ?? task.updatedAt) || 0;
+  return tasks
+    .map((task, index) => ({ task, index, finished: FINISHED_STATUSES.includes(task.status) }))
+    .sort((a, b) => {
+      if (a.finished !== b.finished) return a.finished ? 1 : -1;
+      if (a.finished) {
+        const byTime = endedAt(b.task) - endedAt(a.task);
+        if (byTime !== 0) return byTime;
+      }
+      return a.index - b.index;
+    })
+    .map((entry) => entry.task);
+}
+
 /** 插件状态快照里取一个插件的 state；回复里装的是所有插件的状态，原样给模型只是一张插件名单。 */
 function pluginState(reply, key) {
   const states = isRecord(reply?.states) ? reply.states : {};
@@ -1219,7 +1238,12 @@ export function createMcpServer(options = {}) {
         // 广播里只有未结束的件：不带状态看整张板、或专看已结束的状态，单独取一次全量。
         // 风没开时直写和离线回的本就是全量，不用再取。
         const wantsAll = status === '' || FINISHED_STATUSES.includes(status);
-        const looked = wantsAll && activeOnlyCenter(center) ? await lookedUpAll() : null;
+        const needsLookup = wantsAll && activeOnlyCenter(center);
+        const looked = needsLookup ? await lookedUpAll() : null;
+        // 已结束的件只在全量里：取不到就报错，不能把只有未结束件的快照当成 0 条。
+        if (needsLookup && looked === null && FINISHED_STATUSES.includes(status)) {
+          return { value: { error: '没取到已结束的件，稍后重查' }, isError: true };
+        }
         const tasks = looked ?? (Array.isArray(center?.tasks) ? center.tasks : []);
         const matched = tasks.filter(
           (task) =>
@@ -1228,7 +1252,7 @@ export function createMcpServer(options = {}) {
             (memberId === '' || task.claim?.memberId === memberId) &&
             (updatedAfter === 0 || Number(task.updatedAt) > updatedAfter),
         );
-        const page = matched.slice(start, start + limit);
+        const page = listingOrderOf(matched).slice(start, start + limit);
         const nextCursor = start + page.length < matched.length ? String(start + page.length) : '';
         return {
           value: {
