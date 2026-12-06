@@ -10,13 +10,15 @@
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const UNIT_DIR = 'tests/unit';
 /** 文件名里算单测的写法，和 config/vitest.config.ts 的 include 一致。 */
 const UNIT_FILE = /\.test\.[cm]?[jt]sx?$/u;
+/** 交给 vitest related 的代码文件后缀。 */
+const CODE_FILE = /\.(?:ts|tsx|mjs|cjs)$/iu;
 /** 单测不靠 import 读到的东西：改了就全跑。 */
 const FULL_UNIT = [/^config\//u, /^package\.json$/u, /^pnpm-lock\.yaml$/u];
 /** 改 lint-staged 配置只动到提交前单测自己：只跑它的单测，别把全仓单测拉起来。 */
@@ -87,34 +89,45 @@ function stagedFiles() {
     .filter(Boolean);
 }
 
+/** 把文件名统一成仓库内、正斜杠的相对路径。 */
+function repoRelative(file) {
+  const absolute = resolve(ROOT, file);
+  const rel = relative(ROOT, absolute).replaceAll('\\', '/');
+  return rel.startsWith('../') ? file.replaceAll('\\', '/') : rel;
+}
+
+/** 本次暂存的代码文件：优先用 lint-staged 传进来的参数，没传再读暂存区。 */
+function changedCodeFiles() {
+  const passed = process.argv.slice(2).filter((arg) => !arg.startsWith('-'));
+  const files = passed.length > 0 ? passed : stagedFiles();
+  return [...new Set(files.map(repoRelative).filter((file) => CODE_FILE.test(file)))];
+}
+
 function main() {
-  const { full, targets } = planUnitRun(stagedFiles());
-  if (!full && targets.length === 0) {
-    console.log('提交前单测：暂存的文件没碰到单测，跳过。');
+  const files = changedCodeFiles();
+  if (files.length === 0) {
+    console.log('提交前单测：暂存的文件没有代码文件，跳过。');
     return;
   }
-  console.log(
-    full
-      ? '提交前单测：改了配置或清单，全跑。'
-      : `提交前单测：只跑碰到的 ${targets.length} 处：${targets.join('、')}`,
-  );
+  console.log(`提交前单测：vitest related 只跑和 ${files.length} 个代码文件相关的单测。`);
   const result = spawnSync(
     'pnpm',
     [
       'exec',
       'vitest',
-      'run',
+      'related',
       '--config',
       'config/vitest.config.ts',
       '--coverage=false',
       '--passWithNoTests',
-      ...(full ? [] : targets),
+      ...files,
+      '--run',
     ],
     { cwd: ROOT, stdio: 'inherit', shell: process.platform === 'win32' },
   );
   if (result.status !== 0) {
     console.error(
-      '提交前单测没过，提交已拦下（按上面的报错改；单跑一处：npx pnpm exec vitest run --config config/vitest.config.ts <路径>）',
+      '提交前单测没过，提交已拦下（按上面的报错改；单跑一处：npx pnpm exec vitest related --config config/vitest.config.ts <文件> --run）',
     );
     process.exit(result.status ?? 1);
   }

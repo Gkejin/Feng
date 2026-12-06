@@ -8,12 +8,13 @@
 // 私人路径检查和密钥检查按同一批暂存文件跑：check-private-paths --files、
 // scan-secrets --files 都只查传进来的文件，规则和全仓扫描一致，几秒内结束。
 export default {
-  '*.{ts,tsx,mjs,js}': [
+  '*.{ts,tsx,mjs,cjs,js}': [
     // eslint 忽略掉的文件（config/eslint.config.js 的 ignores）不算错，不报警告
     'eslint -c config/eslint.config.js --no-warn-ignored',
     'prettier --config config/.prettierrc --ignore-path config/.prettierignore --check',
-    // 单测自己按暂存区挑范围：函数式任务不接 lint-staged 追加的文件名。
-    () => 'node scripts/pre-commit-tests.mjs',
+    // 把本次暂存的代码文件交给单测脚本，交给 vitest related 只跑相关的那几份。
+    (files) =>
+      `node scripts/pre-commit-tests.mjs ${files.map((file) => JSON.stringify(file)).join(' ')}`.trim(),
   ],
   '*.{ts,tsx,mjs,js,md,json,css,html,yml,yaml}': [
     'node scripts/check-private-paths.mjs --files',
