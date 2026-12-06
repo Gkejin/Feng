@@ -91,7 +91,6 @@ export const HOST_UI_DIRS = new Map([
   ['settings', '设置外壳：设置导航和各设置分组'],
   ['side-panel', '外壳：对话右栏'],
   ['status', '状态栏、命令面板和提示条'],
-  ['ui', '框架：按钮、对话框、输入框这些通用小部件'],
   ['update', '底座：更新提示和更新行'],
 ]);
 

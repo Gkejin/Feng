@@ -58,7 +58,7 @@ describe('本体范围检查', () => {
 
 describe('本体界面范围检查', () => {
   it('界面里新加一个没登记的目录就报错，并说清门槛在哪、该放哪', () => {
-    expect(uiScopeProblems(['status', 'ui'])).toEqual([]);
+    expect(uiScopeProblems(['status', 'preview'])).toEqual([]);
     const problems = uiScopeProblems(['translate-panel']);
     expect(problems).toHaveLength(1);
     expect(problems[0]).toContain('apps/ui/src/components/translate-panel/');
