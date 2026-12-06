@@ -1820,6 +1820,79 @@ describe('命令行挂任务中心', () => {
     });
   });
 
+  it('Status：做完认作交回', async () => {
+    const bridge = fakeTaskBridge();
+    const code = await runWithTask(
+      { taskId: 't12', who: '小风' },
+      {
+        streamFn: () => streamOf(replyOf(['Status：做完', '报告：改好了，测试过了'].join('\n'))),
+        taskBridge: bridge,
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
+    expect(bridge.calls[1]?.payload.input).toMatchObject({
+      taskId: 't12',
+      summary: '状态：做完',
+    });
+  });
+
+  it('**Status**: 做完认作交回', async () => {
+    const bridge = fakeTaskBridge();
+    const code = await runWithTask(
+      { taskId: 't12', who: '小风' },
+      {
+        streamFn: () =>
+          streamOf(replyOf(['**Status**: 做完', '报告：改好了，测试过了'].join('\n'))),
+        taskBridge: bridge,
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
+    expect(bridge.calls[1]?.payload.input).toMatchObject({
+      taskId: 't12',
+      summary: '状态**: 做完',
+    });
+  });
+
+  it('**状态**：做完认作交回', async () => {
+    const bridge = fakeTaskBridge();
+    const code = await runWithTask(
+      { taskId: 't12', who: '小风' },
+      {
+        streamFn: () => streamOf(replyOf(['**状态**：做完', '报告：改好了，测试过了'].join('\n'))),
+        taskBridge: bridge,
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
+    expect(bridge.calls[1]?.payload.input).toMatchObject({
+      taskId: 't12',
+      summary: '状态**：做完',
+    });
+  });
+
+  it('status: 没做完：缺数据认作卡住并带原因', async () => {
+    const bridge = fakeTaskBridge();
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () => streamOf(replyOf(['status: 没做完：缺数据', '详情见会话记录'].join('\n'))),
+        taskBridge: bridge,
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'stuck']);
+    expect(bridge.calls[1]?.payload.input).toMatchObject({
+      taskId: 't12',
+      reason: '缺数据',
+    });
+  });
+
   it('独立工作副本按 git 采集改了哪些文件和提交号', async () => {
     const bridge = fakeTaskBridge();
     let heads = 0;

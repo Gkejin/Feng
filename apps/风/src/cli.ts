@@ -1640,11 +1640,15 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   const settleTask = async (): Promise<void> => {
     if (!taskStarted || taskSettled) return;
     const reply = lastAssistantText(agent.state.messages);
-    const lines = reply.split(/\r?\n/u);
+    // 行首（可带空白、全角空格、#、*）的 status（不分大小写）先换成「状态」，
+    // 让 Status、**Status**: 这些写法和「状态：」一样被下面的状态行识别。
+    const lines = reply
+      .split(/\r?\n/u)
+      .map((line) => line.replace(/^([\s\u3000#*]*)status/iu, '$1状态'));
     // 从后往前找最后一处状态行：行首可带 Markdown 标题号 #、加粗 *、空格和全角空格，
-    // 状态写在行中间也认（和派满风.cjs 的 STATUS_LINE／宽松匹配对齐）；同一条回话重写了状态按最后一句算。
-    const STATUS_LINE = /^[\s\u3000#*]*状态[：:]/u;
-    const STATUS_INLINE = /状态[：:]\s*(?:没做完|未完成|做完|已完成|完成)/gu;
+    // 「状态」后可跟 * 再接冒号；状态写在行中间也认（和派满风.cjs 的 STATUS_LINE／宽松匹配对齐）；同一条回话重写了状态按最后一句算。
+    const STATUS_LINE = /^[\s\u3000#*]*状态\**[：:]/u;
+    const STATUS_INLINE = /状态\**[：:]\s*(?:没做完|未完成|做完|已完成|完成)/gu;
     let at = -1;
     for (let i = lines.length - 1; i >= 0; i--) {
       if (STATUS_LINE.test(lines[i] ?? '')) {
@@ -1665,13 +1669,13 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     if (statusLine === '' && at >= 0) {
       const line = lines[at] ?? '';
       statusLine = line
-        .slice(line.search(/状态[：:]/u))
+        .slice(line.search(/状态\**[：:]/u))
         .trim()
         .replace(/\*+$/u, '')
         .trim();
     }
     const firstLine = lines.map((line) => line.trim()).find((line) => line !== '') ?? '';
-    const finished = /^状态[：:]\s*(?:做完|已完成|完成)/u.test(statusLine);
+    const finished = /^状态\**[：:]\s*(?:做完|已完成|完成)/u.test(statusLine);
     // 程序自己判出来的中断：照旧放回队里，原因仍写回复第一行；空闲超时满次数整件停下也归这里。
     const interrupted = stoppedByBudget || stoppedByCompaction || stoppedByIdleTimeout;
     let action: 'submit' | 'requeue' | 'stuck';
@@ -1699,7 +1703,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       };
     } else {
       action = 'stuck';
-      const withReason = /^状态[：:]\s*(?:没做完|未完成)[：:]\s*(.+)$/u.exec(statusLine);
+      const withReason = /^状态\**[：:]\s*(?:没做完|未完成)[：:]\s*(.+)$/u.exec(statusLine);
       input = {
         reason: withReason
           ? (withReason[1] ?? '').trim()
