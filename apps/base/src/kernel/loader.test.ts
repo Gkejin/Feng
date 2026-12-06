@@ -106,6 +106,30 @@ describe('scanPluginManifests', () => {
     expect(manifests).toEqual([]);
   });
 
+  it('测试夹具和非插件目录直接跳过，不当坏插件记警告', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'assistant-skip-dirs-'));
+    try {
+      for (const name of ['__tests__', 'chat', 'plugin-host']) {
+        await mkdir(join(root, name), { recursive: true });
+      }
+      // plugin-host 有 package.json 但没 fengApp：真扫了就会像启动日志那样记一条警告。
+      await writeFile(
+        join(root, 'plugin-host', 'package.json'),
+        JSON.stringify({ name: '@feng/plugin-host', type: 'module' }),
+      );
+      await mkdir(join(root, 'sample-panel'), { recursive: true });
+      await writeFile(join(root, 'sample-panel', 'package.json'), manifestJson());
+      const skipped: string[] = [];
+      const manifests = await scanPluginManifests(root, (directory) => {
+        skipped.push(directory);
+      });
+      expect(manifests.map((manifest) => manifest.id)).toEqual(['sample-panel']);
+      expect(skipped).toEqual([]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('清单不合法只记日志，不抛错', async () => {
     const brokenDir = join(pluginsDir, 'broken-plugin');
     await mkdir(brokenDir, { recursive: true });

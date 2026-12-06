@@ -137,6 +137,19 @@ describe('按数据文件夹的单实例锁', () => {
     }
   });
 
+  it('只有死锁没有地址文件时也接管，锁换成当前进程', async () => {
+    const dataRoot = makeDataRoot();
+    const dead = await exitedPid();
+    writeLock(dataRoot, dead);
+    expect(existsSync(runtimeAddressPath(dataRoot))).toBe(false);
+    const result = acquireSingleInstance(dataRoot);
+    expect(result.kind).toBe('acquired');
+    expect(lockPid(dataRoot)).toBe(process.pid);
+    if (result.kind === 'acquired') {
+      result.release();
+    }
+  });
+
   it('放锁只删自己的那把，锁已经被别的进程接管时不动它', () => {
     const dataRoot = makeDataRoot();
     const first = acquireSingleInstance(dataRoot);

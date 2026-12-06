@@ -318,6 +318,19 @@ async function readManifest(
   return manifest;
 }
 
+/**
+ * 插件根目录下不是插件的文件夹：扫清单时直接跳过，免得每次启动都把这些目录当坏插件记警告。
+ * 只放确实不按插件清单组织的目录；理由写在这里，以后发现新的非插件目录要先确认再往里加。
+ */
+const NON_PLUGIN_DIRS: ReadonlySet<string> = new Set([
+  // 端到端用例的夹具目录，里面是被测插件的临时副本，没有自己的清单。
+  '__tests__',
+  // 聊天界面源码由 ui-frame 一并构建，目录里只有前端代码，没有 package.json。
+  'chat',
+  // 宿主进程由基座直接 fork，package.json 只给 Node 认模块类型，没有 fengApp 清单。
+  'plugin-host',
+]);
+
 export async function scanPluginManifests(
   pluginsDir: string,
   onInvalid: (pluginId: string, reason: string) => void = () => undefined,
@@ -330,7 +343,7 @@ export async function scanPluginManifests(
   }
   const manifests: PluginManifest[] = [];
   for (const entry of entries) {
-    if (!entry.isDirectory()) {
+    if (!entry.isDirectory() || NON_PLUGIN_DIRS.has(entry.name)) {
       continue;
     }
     const manifest = await readManifest(join(pluginsDir, entry.name), entry.name, onInvalid);
