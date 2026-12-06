@@ -43,6 +43,122 @@ export interface MemberEnv {
   readonly at: number;
 }
 
+/** 一档额度的界面视图；剩余比例拿不到记 null，耗尽按当前时刻算。 */
+interface QuotaWindowRow {
+  readonly resetAt: number;
+  readonly source: 'auto_error' | 'auto_status' | 'manual';
+  readonly observedAt: number;
+  readonly remainingPercent: number | null;
+  readonly exhausted: boolean;
+}
+
+/** 按账号摊平的一行额度；current 说这是不是成员此刻在用的账号。 */
+interface QuotaRow {
+  readonly memberId: string;
+  readonly account: string;
+  readonly display: string | null;
+  readonly current: boolean;
+  readonly suspectSwitched: boolean;
+  readonly five_hour?: QuotaWindowRow;
+  readonly weekly?: QuotaWindowRow;
+}
+
+/** 外壳从额度窗口文件和当前账号算出来的原始数据；手填时带一条 manual。 */
+interface QuotaRaw {
+  readonly view?: Readonly<Record<string, unknown>>;
+  readonly current?: Readonly<Record<string, string | null>>;
+  readonly manual?: {
+    readonly memberId: string;
+    readonly account: string;
+    readonly window: 'five_hour' | 'weekly';
+    readonly resetAt: number;
+    readonly now?: number;
+  };
+}
+
+function numberOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+/** 一档额度照原样带出：拿不到的剩余比例是 null，不再是自动算出来的百分比。 */
+function quotaWindowRow(value: unknown): QuotaWindowRow | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  const resetAt = numberOrNull(raw['resetAt']);
+  const source = raw['source'];
+  if (
+    resetAt === null ||
+    (source !== 'auto_error' && source !== 'auto_status' && source !== 'manual')
+  )
+    return undefined;
+  return {
+    resetAt,
+    source,
+    observedAt: numberOrNull(raw['observedAt']) ?? 0,
+    remainingPercent: numberOrNull(raw['remainingPercent']),
+    exhausted: raw['exhausted'] === true,
+  };
+}
+
+/** 额度窗口按成员、账号摊平成行；当前账号排在前面并标出来，别的字段一律照原样带出。 */
+function quotaRowsFromRaw(raw: unknown): readonly QuotaRow[] {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return [];
+  const source = raw as QuotaRaw;
+  if (source.view === undefined) return [];
+  const rows: QuotaRow[] = [];
+  for (const [memberId, accounts] of Object.entries(source.view)) {
+    if (typeof accounts !== 'object' || accounts === null || Array.isArray(accounts)) continue;
+    const memberRows: QuotaRow[] = [];
+    for (const [account, value] of Object.entries(accounts)) {
+      if (typeof value !== 'object' || value === null || Array.isArray(value)) continue;
+      const entry = value as Record<string, unknown>;
+      const display = typeof entry['display'] === 'string' ? entry['display'] : null;
+      const fiveHour = quotaWindowRow(entry['five_hour']);
+      const weekly = quotaWindowRow(entry['weekly']);
+      memberRows.push({
+        memberId,
+        account,
+        display,
+        current: (source.current?.[memberId] ?? null) === account,
+        suspectSwitched: entry['suspectSwitched'] === true,
+        ...(fiveHour === undefined ? {} : { five_hour: fiveHour }),
+        ...(weekly === undefined ? {} : { weekly }),
+      });
+    }
+    memberRows.sort((a, b) => Number(b.current) - Number(a.current));
+    rows.push(...memberRows);
+  }
+  const manual = source.manual;
+  if (manual === undefined) return rows;
+  const now = manual.now ?? Date.now();
+  const index = rows.findIndex(
+    (row) => row.memberId === manual.memberId && row.account === manual.account,
+  );
+  const base: QuotaRow =
+    index < 0
+      ? {
+          memberId: manual.memberId,
+          account: manual.account,
+          display: null,
+          current: (source.current?.[manual.memberId] ?? null) === manual.account,
+          suspectSwitched: false,
+        }
+      : rows[index]!;
+  const previous = base[manual.window];
+  const filled: QuotaWindowRow = {
+    resetAt: manual.resetAt,
+    source: 'manual',
+    observedAt: now,
+    remainingPercent: previous?.remainingPercent ?? null,
+    exhausted: manual.resetAt > now && (previous?.exhausted ?? false),
+  };
+  const next = { ...base, [manual.window]: filled };
+  const result = [...rows];
+  if (index < 0) result.push(next);
+  else result[index] = next;
+  return result;
+}
+
 export interface ActivityState {
   readonly items: readonly ActivityItem[];
   readonly usage: Readonly<Record<string, UsageRow>>;
@@ -50,6 +166,8 @@ export interface ActivityState {
   readonly lastCompactAt: Readonly<Record<string, number>>;
   readonly noUsage: ReadonlySet<string>;
   readonly env: Readonly<Record<string, MemberEnv>>;
+  /** 按账号的额度行：外壳把额度窗口和当前账号并进群状态，界面直接读这一份。 */
+  readonly quotaRows: readonly QuotaRow[];
   readonly undo: readonly string[];
   readonly names: Readonly<Record<string, string>>;
   readonly groupNames: Readonly<Record<string, string>>;
@@ -61,6 +179,7 @@ const EMPTY: ActivityState = {
   items: [],
   usage: {},
   env: {},
+  quotaRows: [],
   compacts: {},
   lastCompactAt: {},
   noUsage: new Set<string>(),
@@ -174,7 +293,19 @@ export function applyActivityEvent(type: string, event: Record<string, unknown>)
         at: count(record['at'], 0),
       };
     }
-    store.setState({ items, usage, env, noUsage, names, groupNames, compacts, lastCompactAt });
+    const quotaRows =
+      state['quota'] === undefined ? store.getState().quotaRows : quotaRowsFromRaw(state['quota']);
+    store.setState({
+      items,
+      usage,
+      env,
+      noUsage,
+      names,
+      groupNames,
+      compacts,
+      lastCompactAt,
+      quotaRows,
+    });
     return;
   }
   if (type === 'usage/updated') {

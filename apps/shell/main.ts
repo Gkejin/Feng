@@ -325,6 +325,7 @@ const HOST_WORKTREES_COMMAND_CHANNEL = 'host:worktrees-command';
 const HOST_DISPATCH_COMMAND_CHANNEL = 'host:dispatch-command';
 const HOST_DISPATCH_STATE_CHANNEL = 'host:dispatch-state';
 const HOST_DISPATCH_NOTICE_CHANNEL = 'host:dispatch-notice';
+const QUOTA_SET_MANUAL_CHANNEL = 'quota:set-manual';
 const HOST_DISPATCH_RULES_COMMAND_CHANNEL = 'host:dispatch-rules-command';
 const HOST_MEMBER_FENG_COMMAND_CHANNEL = 'host:member-feng-command';
 const HOST_MEMBER_MARVIS_COMMAND_CHANNEL = 'host:member-marvis-command';
@@ -535,6 +536,48 @@ function refreshDebugState(): void {
   (debugState as { wakeLock: WakeLockStatus }).wakeLock = wakeLock.status();
 }
 
+type QuotaWindowSource = 'auto_error' | 'auto_status' | 'manual';
+
+interface QuotaWindowField {
+  readonly resetAt: number;
+  readonly source: QuotaWindowSource;
+  readonly observedAt: number;
+  readonly remainingPercent: number | null;
+  readonly exhausted: boolean;
+}
+
+interface QuotaRowField {
+  readonly memberId: string;
+  readonly account: string;
+  readonly display: string | null;
+  readonly current: boolean;
+  readonly suspectSwitched: boolean;
+  readonly five_hour?: QuotaWindowField;
+  readonly weekly?: QuotaWindowField;
+}
+
+interface QuotaManualField {
+  readonly memberId: string;
+  readonly account: string;
+  readonly window: 'five_hour' | 'weekly';
+  readonly resetAt: number;
+  readonly now?: number;
+}
+
+interface QuotaWindowsApi {
+  readonly loadQuotaWindows: (dir: string) => Record<string, unknown>;
+  readonly saveQuotaWindows: (dir: string, data: unknown) => boolean;
+  readonly mergeQuotaWindow: (
+    data: unknown,
+    event: Record<string, unknown>,
+  ) => Record<string, unknown>;
+  readonly quotaView: (data: unknown, now: number) => Record<string, unknown>;
+}
+
+interface QuotaAccountApi {
+  readonly currentAccount: (memberId: string, env: NodeJS.ProcessEnv) => string | null;
+}
+
 /** 派活配置在哪：设了 FENG_DISPATCH_CONFIG（测试、开发）就照它，否则是数据目录「设置」里那份。 */
 function defaultDispatchConfigFile(): string {
   return join(dataDirs.settings, '派活配置.json');
@@ -563,6 +606,112 @@ function currentDispatchQuota(): DispatchQuota | null {
   return quota;
 }
 
+/** 插件数据目录下的额度窗口；外壳和派活插件读写同一份文件。 */
+function quotaDataDir(): string {
+  return join(dataDirs.pluginData, 'dispatch');
+}
+
+/** 插件里的 .mjs 不让 tsc 解析，按运行时路径导入，和任务管道那条路一样。 */
+function quotaModuleUrl(file: string): string {
+  return pathToFileURL(join(__dirname, '..', '..', '..', 'plugins', 'dispatch', file)).href;
+}
+
+function quotaWindowField(value: unknown): QuotaWindowField | undefined {
+  if (!isRecord(value)) return undefined;
+  const resetAt = value['resetAt'];
+  const source = value['source'];
+  if (
+    typeof resetAt !== 'number' ||
+    !Number.isFinite(resetAt) ||
+    (source !== 'auto_error' && source !== 'auto_status' && source !== 'manual')
+  ) {
+    return undefined;
+  }
+  const observedAt = value['observedAt'];
+  const remainingPercent = value['remainingPercent'];
+  return {
+    resetAt,
+    source,
+    observedAt: typeof observedAt === 'number' && Number.isFinite(observedAt) ? observedAt : 0,
+    remainingPercent:
+      typeof remainingPercent === 'number' && Number.isFinite(remainingPercent)
+        ? remainingPercent
+        : null,
+    exhausted: value['exhausted'] === true,
+  };
+}
+
+/** 额度窗口按成员、账号摊平成行；当前账号排本成员第一，别的一律照原样带出。 */
+function quotaRowsFromView(
+  view: Record<string, unknown>,
+  current: Readonly<Record<string, string | null>>,
+): QuotaRowField[] {
+  const rows: QuotaRowField[] = [];
+  for (const [memberId, accounts] of Object.entries(view)) {
+    if (!isRecord(accounts)) continue;
+    const memberRows: QuotaRowField[] = [];
+    for (const [account, value] of Object.entries(accounts)) {
+      if (!isRecord(value)) continue;
+      const display = typeof value['display'] === 'string' ? value['display'] : null;
+      const fiveHour = quotaWindowField(value['five_hour']);
+      const weekly = quotaWindowField(value['weekly']);
+      memberRows.push({
+        memberId,
+        account,
+        display,
+        current: (current[memberId] ?? null) === account,
+        suspectSwitched: value['suspectSwitched'] === true,
+        ...(fiveHour === undefined ? {} : { five_hour: fiveHour }),
+        ...(weekly === undefined ? {} : { weekly }),
+      });
+    }
+    memberRows.sort((a, b) => Number(b.current) - Number(a.current));
+    rows.push(...memberRows);
+  }
+  return rows;
+}
+
+/** 读额度窗口文件和当下账号，算出界面和派活状态都要带的那一份行。 */
+let latestQuotaState: {
+  view: Record<string, unknown>;
+  current: Readonly<Record<string, string | null>>;
+} = { view: {}, current: {} };
+let latestQuotaRows: readonly QuotaRowField[] = [];
+
+async function refreshQuotaState(now = Date.now()): Promise<void> {
+  const [quotaWindows, quotaAccount] = await Promise.all([
+    import(quotaModuleUrl('quota-windows.mjs')) as Promise<QuotaWindowsApi>,
+    import(quotaModuleUrl('quota-account.mjs')) as Promise<QuotaAccountApi>,
+  ]);
+  const view = quotaWindows.quotaView(quotaWindows.loadQuotaWindows(quotaDataDir()), now);
+  const current: Record<string, string | null> = {};
+  for (const memberId of Object.keys(view)) {
+    current[memberId] = quotaAccount.currentAccount(memberId, process.env);
+  }
+  latestQuotaState = { view, current };
+  latestQuotaRows = quotaRowsFromView(view, current);
+}
+
+/** 手填一档后把新行推给界面：群状态给活动栏的 store，派活状态给设置页。 */
+function pushQuotaRowsToWindow(manual?: QuotaManualField): void {
+  if (latestGroupsState !== null) {
+    const prior = (latestGroupsState as unknown as Record<string, unknown>)['state'];
+    const state: Record<string, unknown> = {
+      ...(isRecord(prior) ? prior : {}),
+      quota: {
+        ...latestQuotaState,
+        ...(manual === undefined ? {} : { manual }),
+      },
+    };
+    sendToWindow(HOST_PLUGIN_EVENT_CHANNEL, { ...latestGroupsState, state });
+  }
+  if (latestDispatchState !== null) {
+    const state = { ...latestDispatchState, quotaRows: latestQuotaRows };
+    latestDispatchState = state;
+    sendToWindow(HOST_DISPATCH_STATE_CHANNEL, state);
+  }
+}
+
 /**
  * 把成员名额（上限、休息、在岗）交给派活插件。同一份指纹 10 秒内只交一次：
  * 万一派活那头一直对不上，也不会你来我往地刷。
@@ -584,6 +733,10 @@ function pushDispatchQuota(): void {
   }
   quotaPushInFlight = true;
   lastQuotaPush = { stamp, at: Date.now() };
+  void refreshQuotaState().then(
+    () => pushQuotaRowsToWindow(),
+    (error: unknown) => console.warn('按账号的额度行没算出来：', error),
+  );
   void sendM7PluginCommand('dispatch', DISPATCH_COMMAND_EVENT, { op: 'memberQuota', quota })
     .catch((error: unknown) => {
       console.warn('成员名额没交给派活：', error);
@@ -815,6 +968,7 @@ let latestHealthReport: MemberHealthReportView | null = null;
 /** 插件发来的原样报告：界面要级别、用时、超时这些字段自己解析，壳那份只留派活用的几项。 */
 let latestHealthRaw: unknown = null;
 let latestDispatchState: DispatchStateView | null = null;
+let latestGroupsState: PluginEvent | null = null;
 // 定时任务的条目由定时任务插件发，界面照旧从派活状态里读：这里存一份，并进派活状态再发给界面。
 let latestSchedules: readonly ScheduleView[] = [];
 let daemonStatus: DaemonStatus = 'running';
@@ -1124,6 +1278,7 @@ function onShellEvent(event: PluginEvent): void {
     recordDebug('renderRunStates', event.state);
   }
   if (event.type === GROUPS_STATE_EVENT) {
+    latestGroupsState = event;
     recordDebug('groupStates', event.state);
     groupsStateWaiter.notify(readGroupsSnapshot(event.state));
   }
@@ -1159,7 +1314,7 @@ function onShellEvent(event: PluginEvent): void {
   }
   if (event.type === DISPATCH_STATE_EVENT) {
     // 定时任务的条目现在由定时任务插件管，界面这一轮还没搬：并进来再发，界面看到的和以前一样。
-    const state = { ...event.state, schedules: latestSchedules };
+    const state = { ...event.state, schedules: latestSchedules, quotaRows: latestQuotaRows };
     latestDispatchState = state;
     syncDispatchQuota(state);
     recordDebug('dispatchStates', state);
@@ -2394,6 +2549,46 @@ ipcMain.handle(HOST_DISPATCH_COMMAND_CHANNEL, async (event, payload: unknown) =>
   }
 });
 
+/** 界面手填某成员某账号某档的重置时刻：落到额度窗口文件，来源写 manual。 */
+ipcMain.handle(QUOTA_SET_MANUAL_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload)) {
+    throw new Error('手填额度格式不对');
+  }
+  const memberId = payload['memberId'];
+  const account = payload['account'];
+  const window = payload['window'];
+  const resetAt = payload['resetAt'];
+  if (
+    typeof memberId !== 'string' ||
+    memberId === '' ||
+    typeof account !== 'string' ||
+    account === '' ||
+    (window !== 'five_hour' && window !== 'weekly') ||
+    typeof resetAt !== 'number' ||
+    !Number.isFinite(resetAt) ||
+    resetAt <= 0
+  ) {
+    throw new Error('手填额度参数不对');
+  }
+  const now = Date.now();
+  const quotaWindows = (await import(quotaModuleUrl('quota-windows.mjs'))) as QuotaWindowsApi;
+  const next = quotaWindows.mergeQuotaWindow(quotaWindows.loadQuotaWindows(quotaDataDir()), {
+    memberId,
+    account,
+    window,
+    resetAt,
+    source: 'manual',
+    now,
+  });
+  quotaWindows.saveQuotaWindows(quotaDataDir(), next);
+  await refreshQuotaState(now);
+  pushQuotaRowsToWindow({ memberId, account, window, resetAt, now });
+  return { ok: true };
+});
+
 ipcMain.handle(AVATAR_GET_CHANNEL, async (event, payload: unknown) => {
   if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
     throw new Error('页面来源不被允许');
@@ -2894,7 +3089,7 @@ function withDutyInGroupState(event: PluginEvent): PluginEvent {
     const id = typeof value['id'] === 'string' ? value['id'] : '';
     return { ...value, onDuty: id === '' ? true : (duty[id] ?? true) };
   };
-  const state: Record<string, unknown> = { ...source };
+  const state: Record<string, unknown> = { ...source, quota: latestQuotaState };
   if (Array.isArray(source['groups'])) {
     state['groups'] = (source['groups'] as readonly unknown[]).map((group) => {
       if (!isRecord(group)) return group;

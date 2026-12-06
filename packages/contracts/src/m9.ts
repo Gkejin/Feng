@@ -114,6 +114,26 @@ export interface SelfReleaseView {
   readonly taskIds: readonly string[];
 }
 
+/** 一档额度在界面上的样子：剩余比例拿不到是 null，到重置时刻前记成耗尽。 */
+interface QuotaWindowRowView {
+  readonly resetAt: number;
+  readonly source: 'auto_error' | 'auto_status' | 'manual';
+  readonly observedAt: number;
+  readonly remainingPercent: number | null;
+  readonly exhausted: boolean;
+}
+
+/** 一个成员的一个账号：同一成员当前在用的账号排第一。 */
+interface QuotaAccountRowView {
+  readonly memberId: string;
+  readonly account: string;
+  readonly display: string | null;
+  readonly current: boolean;
+  readonly suspectSwitched: boolean;
+  readonly five_hour?: QuotaWindowRowView;
+  readonly weekly?: QuotaWindowRowView;
+}
+
 export interface DispatchStateView {
   readonly paused: boolean;
   readonly readOnly: boolean;
@@ -147,6 +167,8 @@ export interface DispatchStateView {
   readonly schedules?: readonly ScheduleView[];
   /** 收到的成员名额的指纹（dispatch-quota.ts）；还没收到是 null，外壳对不上就再交一次。 */
   readonly quotaStamp?: string | null;
+  /** 按账号摊平的额度行：同一成员当前在用的账号排第一；老版本插件不带这一项。 */
+  readonly quotaRows?: readonly QuotaAccountRowView[];
   /** 最近一次出新版；没出过是 null，老版本插件不带这一项。 */
   readonly selfRelease?: SelfReleaseView | null;
   /** 派活停摆：连着三轮有件没派出时是几点起、卡在哪；派得动了是 null，老版本插件不带这一项。 */

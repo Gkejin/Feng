@@ -220,6 +220,14 @@ const isPluginHmrEvent = (value: unknown): value is HmrEventView => {
 
 contextBridge.exposeInMainWorld('fengApp', {
   getAppInfo: () => ({ title: '风' }),
+  /** 手填某成员某账号某档的重置时刻：外壳写额度窗口文件，来源记 manual。 */
+  setManualQuota: (payload: {
+    memberId: string;
+    account: string;
+    window: 'five_hour' | 'weekly';
+    resetAt: number;
+  }): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke('quota:set-manual', payload) as Promise<{ ok: boolean }>,
   /** 主题换了，把顶栏的底色和字色报给主进程，三个窗口按钮跟着换色。 */
   setTitleBarColors: (colors: { color: string; symbolColor: string }): void => {
     ipcRenderer.send('window:title-bar-colors', colors);
