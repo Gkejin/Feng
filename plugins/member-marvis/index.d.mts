@@ -15,6 +15,8 @@ export interface MarvisService {
   /** 用风打开 Marvis，结果同时发成一条通知。 */
   openMarvis(): Promise<{ kind: 'marvis_opened' | 'marvis_problem'; message: string }>;
   autoConfirmEnabled(): boolean;
+  /** 自动确认现在开着没有：有派给 Marvis 的活在跑才为 true，最后一件结束即 false。 */
+  autoConfirmActive(): boolean;
   dispose(): Promise<void>;
   limit(): number;
   label(memberId: string): string;
@@ -29,7 +31,7 @@ export interface MarvisServiceOptions {
   autoConfirmMs?: number;
   maxAutoRetries?: number;
   maxConnectRetries?: number;
-  /** 多久看一次你自己开的 Marvis 对话；0 或不给就不看。 */
+  /** 多久看一次你自己开的 Marvis 对话；只在有派给 Marvis 的活在跑时才看，0 或不给就不看。 */
   watchMs?: number;
 }
 export declare function createMarvisService(options: MarvisServiceOptions): MarvisService;

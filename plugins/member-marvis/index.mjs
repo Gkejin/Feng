@@ -231,6 +231,9 @@ export function createMarvisService(options = {}) {
   let autoRunning = null;
   let connectFailures = 0;
   let autoHalted = false;
+  // 自动确认按需开启：键是会话编号、值是引用次数。有派给 Marvis 的活在跑才开，
+  // 最后一件活结束/取消/失败时立刻停掉定时器和小标，空闲时不常驻轮询。
+  const autoConfirmHolders = new Map();
 
   function autoConfirmEnabled() {
     const values = settingValues(settings);
@@ -272,7 +275,15 @@ export function createMarvisService(options = {}) {
   }
 
   function scheduleAutoConfirm() {
-    if (disposed || paused || autoHalted || autoTimer !== null || !hasAutoSessions()) {
+    if (
+      disposed ||
+      paused ||
+      autoHalted ||
+      autoTimer !== null ||
+      // 一件在跑的活都没有就不排下一轮：自动确认不常驻。
+      autoConfirmHolders.size === 0 ||
+      !hasAutoSessions()
+    ) {
       return;
     }
     autoTimer = globalThis.setTimeout(
@@ -283,6 +294,42 @@ export function createMarvisService(options = {}) {
       Math.max(0, autoConfirmMs),
     );
     autoTimer.unref?.();
+  }
+
+  /** 一件活开始：第一件活把自动确认和定时查看一起开起来。 */
+  function acquireAutoConfirm(sessionId) {
+    const held = autoConfirmHolders.get(sessionId) ?? 0;
+    autoConfirmHolders.set(sessionId, held + 1);
+    if (held > 0) return;
+    scheduleAutoConfirm();
+    scheduleWatch();
+  }
+
+  /** 一件活结束：最后一件结束时立刻停掉，不等下一轮。 */
+  async function releaseAutoConfirm(sessionId) {
+    const held = autoConfirmHolders.get(sessionId) ?? 0;
+    if (held === 0) return;
+    if (held > 1) {
+      autoConfirmHolders.set(sessionId, held - 1);
+      return;
+    }
+    autoConfirmHolders.delete(sessionId);
+    if (autoConfirmHolders.size > 0) return;
+    await stopAutoConfirmNow();
+  }
+
+  /** 空闲了：清掉两个定时器，等手上这一轮收尾，再收掉 Marvis 上的小标和本轮记录。 */
+  async function stopAutoConfirmNow() {
+    clearAutoTimer();
+    clearWatchTimer();
+    if (watchRunning !== null) {
+      await watchRunning.catch(() => undefined);
+    }
+    if (canWatch && badgeOn === true) {
+      await setBadge(false).catch(() => undefined);
+    }
+    autoRetries.clear();
+    humanNotified.clear();
   }
 
   function autoApprovalBeingDecided(session, card) {
@@ -323,7 +370,8 @@ export function createMarvisService(options = {}) {
     }
     autoRunning = Promise.resolve().then(async () => {
       try {
-        if (disposed || paused || autoHalted || !autoConfirmEnabled()) {
+        // 一件在跑的活都没有就什么都不做：空闲时连连接都不碰。
+        if (disposed || paused || autoHalted || !autoConfirmEnabled() || !hasAutoSessions()) {
           return;
         }
         try {
@@ -451,6 +499,7 @@ export function createMarvisService(options = {}) {
                 session.status = 'closed';
                 sessions.delete(session.id);
                 emitState(session.id, 'closed', session);
+                await releaseAutoConfirm(session.id);
               }
             } catch {
               connected = false;
@@ -572,7 +621,8 @@ export function createMarvisService(options = {}) {
     };
     sessions.set(sessionId, session);
     emitState(sessionId, 'running', session);
-    scheduleAutoConfirm();
+    // 有活了才把自动确认开起来；最后一件活结束会自己停。
+    acquireAutoConfirm(sessionId);
     return session;
   }
 
@@ -696,7 +746,7 @@ export function createMarvisService(options = {}) {
       for (const key of [...autoRetries.keys()]) {
         if (key.startsWith(session.id + '|')) autoRetries.delete(key);
       }
-      if (!hasAutoSessions()) clearAutoTimer();
+      await releaseAutoConfirm(session.id);
       emitAttention(session, 'aborted', 'Marvis 已停止', '本轮已请求停止。');
       emitState(session.id, 'closed', session);
     }
@@ -717,7 +767,7 @@ export function createMarvisService(options = {}) {
     for (const key of [...autoRetries.keys()]) {
       if (key.startsWith(sessionId + '|')) autoRetries.delete(key);
     }
-    if (!hasAutoSessions()) clearAutoTimer();
+    await releaseAutoConfirm(sessionId);
     for (const [approvalId, pending] of [...approvals]) {
       if (pending.sessionId === sessionId) {
         approvals.delete(approvalId);
@@ -754,13 +804,16 @@ export function createMarvisService(options = {}) {
     if (op === 'pause-member' || op === 'pause-all') {
       paused = true;
       clearAutoTimer();
+      clearWatchTimer();
       return { op, ok: true };
     }
     if (op === 'resume-member' || op === 'resume-all') {
       paused = false;
       autoHalted = false;
       connectFailures = 0;
+      // 恢复时只在还有活在跑才重新开起来。
       scheduleAutoConfirm();
+      scheduleWatch();
       return { op, ok: true };
     }
     if (op === 'ping') {
@@ -844,7 +897,7 @@ export function createMarvisService(options = {}) {
       for (const key of [...autoRetries.keys()]) {
         if (key.startsWith(pending.sessionId + '|')) autoRetries.delete(key);
       }
-      if (!hasAutoSessions()) clearAutoTimer();
+      await releaseAutoConfirm(pending.sessionId);
       emitState(pending.sessionId, 'closed', session);
     }
     return { handled: true, choice, approvalId };
@@ -959,8 +1012,17 @@ export function createMarvisService(options = {}) {
     }
   }
 
+  function clearWatchTimer() {
+    if (watchTimer !== null) {
+      globalThis.clearTimeout(watchTimer);
+      watchTimer = null;
+    }
+  }
+
   function scheduleWatch() {
-    if (disposed || !canWatch || watchMs <= 0 || watchTimer !== null) return;
+    if (disposed || paused || !canWatch || watchMs <= 0 || watchTimer !== null) return;
+    // 只在有派给 Marvis 的活在跑时才看：空闲不常驻轮询，也不留定时器。
+    if (autoConfirmHolders.size === 0) return;
     watchTimer = globalThis.setTimeout(() => {
       watchTimer = null;
       watchRunning = watchOnce()
@@ -972,7 +1034,6 @@ export function createMarvisService(options = {}) {
     }, watchMs);
     watchTimer.unref?.();
   }
-  scheduleWatch();
 
   // 启动时先收尾上次被打断的确认事务：重查卡片现状、清掉残留的小标，再让正常的自动确认循环接手。
   // 没有 recoverProgress 的驱动（如假驱动）跳过；恢复本身失败不影响插件启动。
@@ -997,7 +1058,11 @@ export function createMarvisService(options = {}) {
       const action = str(result?.action);
       message = OPEN_MESSAGES[action] ?? 'Marvis 打开了';
       if (action === 'user-opened') kind = 'marvis_problem';
-      else await watchOnce().catch(() => undefined);
+      else {
+        await watchOnce().catch(() => undefined);
+        // 没有活在跑就不常驻：看一眼就收工，Marvis 上的小标也别留着。
+        if (autoConfirmHolders.size === 0) await setBadge(false).catch(() => undefined);
+      }
     } catch (error) {
       kind = 'marvis_problem';
       message = `没打开 Marvis：${error instanceof Error ? error.message : String(error)}`;
@@ -1014,10 +1079,7 @@ export function createMarvisService(options = {}) {
 
   async function dispose() {
     disposed = true;
-    if (watchTimer !== null) {
-      globalThis.clearTimeout(watchTimer);
-      watchTimer = null;
-    }
+    clearWatchTimer();
     if (watchRunning !== null) {
       await watchRunning.catch(() => undefined);
     }
@@ -1036,6 +1098,7 @@ export function createMarvisService(options = {}) {
     decidingApprovals.clear();
     autoRetries.clear();
     humanNotified.clear();
+    autoConfirmHolders.clear();
     await driver.dispose();
   }
 
@@ -1049,6 +1112,7 @@ export function createMarvisService(options = {}) {
     watchOnce,
     openMarvis,
     autoConfirmEnabled,
+    autoConfirmActive: () => autoConfirmHolders.size > 0,
     activeCount,
     dispose,
     limit: () => limitOf(settings),
