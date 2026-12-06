@@ -101,6 +101,7 @@ export function App() {
   const [settingsError, setSettingsError] = useState('');
   const [commandFailure, setCommandFailure] = useState<CommandFailureView | null>(null);
   const [justRecovered, setJustRecovered] = useState(false);
+  const [driveNoticeSeen, setDriveNoticeSeen] = useState('');
   const userPluginNotice = useNewUserPluginNotice();
   const shortcutNotice = useQuickAskShortcut();
   useUserTheme(settings?.values[THEME_CUSTOM_SETTING_KEY]);
@@ -227,12 +228,25 @@ export function App() {
     void action();
   };
   // 停写的事只在横幅里说一次；顶栏中间照规格只报全局提示，不重复报断盘。
-  const topNotice =
+  // 换了位置只是告知，点一下收起；开始菜单入口过期要补，点了去设置里「什么时候提醒」那项补。
+  const driveNotice =
     portable?.driveChange !== null && portable?.driveChange !== undefined
-      ? `上次在 ${portable.driveChange.from}，这次在 ${portable.driveChange.to}`
-      : portable?.startMenu === 'stale'
-        ? '通知要放一个入口'
-        : '';
+      ? `上次在 ${portable.driveChange.from}，这次在 ${portable.driveChange.to} · 知道了`
+      : '';
+  const showDrive = driveNotice !== '' && driveNotice !== driveNoticeSeen;
+  const topNotice = showDrive
+    ? driveNotice
+    : portable?.startMenu === 'stale'
+      ? '开始菜单入口过期了，系统通知可能弹不出来 · 去设置补上'
+      : '';
+  const onTopNotice = (): void => {
+    if (showDrive) {
+      setDriveNoticeSeen(driveNotice);
+      return;
+    }
+    setDeepLinkId('notify.mode');
+    setSettingsOpen(true);
+  };
 
   // 主题包、明暗和「实时改设计」一起套：颜色覆盖按主题包和明暗分开存，跟随系统切深浅时也要重套。
   const applyAppearance = useCallback((): void => {
@@ -573,7 +587,7 @@ export function App() {
       data-drawer={drawerOpen ? 'open' : 'closed'}
       data-tab={tab}
     >
-      <TitleBar notice={topNotice} onNotice={() => undefined} narrow={layout === 'narrow'} />
+      <TitleBar notice={topNotice} onNotice={onTopNotice} narrow={layout === 'narrow'} />
       {recoveryView !== null && (
         <RecoveryBanner
           key={recoveryView.kind}
