@@ -220,7 +220,10 @@ export default async function apply(ctx, resources) {
     return result;
   }
 
-  /** 发给界面的群状态：群、会话、消息页，加上还在回话的成员、排着的话、草稿和能拉进群的成员。 */
+  /**
+   * 发给界面的群状态：群、会话、最新一页消息，加上还在回话的成员、排着的话、草稿和能拉进群的成员。
+   * 状态事件每次都整份推，这里不背整份消息：要整份的只有 listMessages 命令，回包里单独给。
+   */
   function view(sessionId) {
     ensureSessionTitles(state);
     return {
@@ -237,7 +240,7 @@ export default async function apply(ctx, resources) {
     return state.messages.some((item) => item.sessionId === sessionId);
   }
 
-  /** 群状态都从这里发：先把变了的群、会话和新消息写进库，再推给界面。 */
+  /** 群状态都从这里发：先把变了的群、会话和新消息写进库，再推给界面（载荷里只有最新一页消息）。 */
   function emitGroupsState(payload) {
     persistence.sync(state);
     ctx.emit(GROUPS_STATE_EVENT, payload);

@@ -1103,7 +1103,8 @@ export function viewState(state, sessionId = state.activeGroupId) {
     })),
     activeGroupId: state.activeGroupId,
     sessions: state.sessions.map((session) => ({ ...session })),
-    messages: listMessages(state, { sessionId }),
+    // 状态每次变化都会整份推给界面，这里只给最新一页：8000 条消息的会话带整份有 1.4MB。
+    // 整份消息只在 listMessages 命令的回包里返回。
     page: pageMessages(state, { sessionId }),
     inbox: viewInbox(state),
     usage: usageView(state),
