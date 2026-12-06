@@ -1,8 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import type * as ChildProcess from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildRuntimeAddress } from './handshake';
 import { log } from './log';
@@ -75,5 +75,46 @@ describe('运行时地址文件权限', () => {
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(address);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0]?.[1])).toContain('模拟 icacls 失败');
+  });
+});
+
+describe('运行时地址文件写入', () => {
+  it('正常写出可解析的完整 JSON', () => {
+    dir = mkdtempSync(join(tmpdir(), 'runtime-address-ok-'));
+    const file = join(dir, '运行', '基座地址.json');
+    const address = buildRuntimeAddress(52137, 'jkl012');
+    writeRuntimeAddress(file, address);
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(address);
+  });
+});
+
+describe('运行时地址文件写不出去', () => {
+  it('数据目录建不出来时抛带路径和原因的明确错误', () => {
+    dir = mkdtempSync(join(tmpdir(), 'runtime-address-unwritable-'));
+    const blocker = join(dir, '占位的普通文件');
+    writeFileSync(blocker, '不是目录');
+    const file = join(blocker, '运行', '基座地址.json');
+    const address = buildRuntimeAddress(52136, 'ghi789');
+
+    // 同一路径真实失败一次，拿到系统给的原因，核对报错里确实带了原因。
+    let reason = '';
+    try {
+      mkdirSync(dirname(file), { recursive: true });
+    } catch (error: unknown) {
+      reason = error instanceof Error ? error.message : String(error);
+    }
+    expect(reason).not.toBe('');
+
+    let caught: unknown;
+    try {
+      writeRuntimeAddress(file, address);
+    } catch (error: unknown) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    const message = (caught as Error).message;
+    expect(message).toContain('数据目录不可写');
+    expect(message).toContain(file);
+    expect(message).toContain(reason);
   });
 });

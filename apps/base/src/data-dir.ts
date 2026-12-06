@@ -35,13 +35,27 @@ export interface BaseDataDirs {
   readonly pluginData: string;
 }
 
+/**
+ * 读一个带值的开关：两段式 `--flag 值` 与等号式 `--flag=值` 都认。
+ * 值去掉首尾空格；空值或以 `-` 开头的（其实是下一个开关）当没给，交给调用方按缺参处理。
+ */
 function readFlag(argv: readonly string[], flag: string): string | undefined {
-  const index = argv.indexOf(flag);
-  const value = index < 0 ? undefined : argv[index + 1];
-  if (value === undefined || value.trim() === '') {
-    return undefined;
+  const equalPrefix = `${flag}=`;
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index] ?? '';
+    let raw: string | undefined;
+    if (arg === flag) {
+      raw = argv[index + 1];
+    } else if (arg.startsWith(equalPrefix)) {
+      raw = arg.slice(equalPrefix.length);
+    }
+    if (raw === undefined) {
+      continue;
+    }
+    const value = raw.trim();
+    return value === '' || value.startsWith('-') ? undefined : value;
   }
-  return value;
+  return undefined;
 }
 
 export function resolveDataDirs(argv: readonly string[]): BaseDataDirs {

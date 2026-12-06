@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { dirname } from 'node:path';
-import type { BaseRuntimeAddress } from '@feng/contracts';
+import { AppError, type BaseRuntimeAddress } from '@feng/contracts';
 import { log } from './log';
 
 /** 权限命令超时：卡住不能拖住基座启动。 */
@@ -61,13 +61,28 @@ function restrictAddressFile(file: string): void {
 /**
  * 先写同目录临时文件再改名：读的一方要么读到完整一份，要么读不到，不会读到写了一半的 JSON。
  * 文件里有令牌，改名前先把临时文件权限收紧，改名后权限跟着过去。
+ * 目录只读、盘满等写不出去的情况抛带路径和原因的明确错误，由基座的启动失败路径接住。
  */
 export function writeRuntimeAddress(file: string, address: BaseRuntimeAddress): void {
-  mkdirSync(dirname(file), { recursive: true });
-  const temp = `${file}.${String(process.pid)}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(address, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-  restrictAddressFile(temp);
-  renameSync(temp, file);
+  let temp = '';
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    temp = `${file}.${String(process.pid)}.tmp`;
+    writeFileSync(temp, `${JSON.stringify(address, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+    restrictAddressFile(temp);
+    renameSync(temp, file);
+  } catch (error: unknown) {
+    // 临时文件里带令牌，写失败也别留半份在盘上；清不掉就算了，不让清理盖掉主错误。
+    if (temp !== '') {
+      try {
+        rmSync(temp, { force: true });
+      } catch {
+        // 清理失败不改变下面的明确报错。
+      }
+    }
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new AppError('data-dir-unwritable', `数据目录不可写：${file}：${reason}`, error);
+  }
 }
 
 /** 退出时删掉地址文件；删不掉（盘只读、已经被删）也不能挡住关停。 */
