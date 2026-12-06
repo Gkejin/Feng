@@ -814,7 +814,7 @@ describe('任务中心：交、验收、退回', () => {
     const result = edit(
       center,
       scheduler,
-      { taskId: id, changes: { goal: '还要记住我' }, note: '加记住我' },
+      { taskId: id, changes: { goal: '还要记住登录状态' }, note: '加记住我' },
       NOW,
     );
     expect(result.events.map((item) => item.kind)).toContain('returned_stale');
@@ -1793,7 +1793,7 @@ describe('任务中心：交回版本与主会话自做', () => {
       edit(
         drifted,
         scheduler,
-        { taskId: id, changes: { goal: '还要记住我' }, note: '加记住我' },
+        { taskId: id, changes: { goal: '还要记住登录状态' }, note: '加记住我' },
         NOW,
       ).ok,
     ).toBe(true);
