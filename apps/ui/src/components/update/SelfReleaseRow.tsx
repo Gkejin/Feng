@@ -38,7 +38,7 @@ export function useSelfRelease(): SelfReleaseView | null {
 
 /**
  * 做新版这一段写的话：在做、做好了、没做成各一句。
- * 做好了以后更新程序接手去查；没填更新来源时装不上，说清去哪填，填好后那行会自己去查。
+ * 做好了以后更新程序接手去查；这一份风没法一键更新（开发时跑的、旧摆法）时说清换不上。
  * 没做成的原因由后台用日常话写好（如「类型检查没过」），这里只接时间、安抚和下一步。
  */
 export function selfReleaseText(view: SelfReleaseView, now = Date.now(), canUpdate = true): string {
@@ -51,7 +51,7 @@ export function selfReleaseText(view: SelfReleaseView, now = Date.now(), canUpda
   if (view.status === 'done') {
     return canUpdate
       ? `风做好了新版 ${view.version}（${clock(view.finishedAt, now)}），正在查更新…`
-      : `风做好了新版 ${view.version}，但还没填更新来源，装不上：在「更新来源」那行点「改」填好，填好后会自己查到它`;
+      : `风做好了新版 ${view.version}，但这一份风没法一键更新，换不上`;
   }
   const reason = view.failedStep.replace(/[。\s]+$/u, '');
   // 下一步跟着按钮说：有日志才叫人去看日志

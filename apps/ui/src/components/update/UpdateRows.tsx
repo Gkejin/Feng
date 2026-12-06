@@ -46,10 +46,15 @@ export function UpdateRows({ fallbackVersion, mode, onEditSource }: UpdateRowsPr
   const built = buildTime(state.currentBuiltAt);
   const idleText =
     mode === 'manual' ? '不自动查新版，要查就点「检查更新」' : '还没查过，打开风半分钟后会自己查';
-  // 没填更新来源时更新程序不说话：这行照样说清查不了、去哪填，不留空。
+  // 来源为空串只在填得不对时出现（不填默认是 GitHub）：这行说清查不了、去哪改，不说成「还没查过」。
   const noSourceText =
-    state.source === '' ? '还没填更新来源，查不了新版：在「更新来源」那行点「改」填好' : '';
-  const text = state.message !== '' ? state.message : state.canUpdate ? idleText : noSourceText;
+    state.source === '' ? '更新来源填得不对，查不了新版：在「更新来源」那行点「改」改好' : '';
+  const text =
+    state.message !== ''
+      ? state.message
+      : noSourceText !== '' || !state.canUpdate
+        ? noSourceText
+        : idleText;
   const progress =
     state.phase === 'downloading' && state.totalBytes > 0
       ? `${megabytes(state.receivedBytes)} / ${megabytes(state.totalBytes)}`
