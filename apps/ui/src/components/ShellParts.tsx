@@ -109,17 +109,13 @@ export function TitleBar({
   );
 }
 
-/**
- * 三栏：每栏一个插槽；中宽时右栏收成抽屉，抽屉条挂在中栏右缘。
- * 开了预览时宽档把右栏换成预览窗格（宽 = 内容宽 × 40%，夹在 420–720），中栏窄到 480 以下就改成盖住中栏。
- */
 /** 左栏底的一个入口：独立的几张页（记忆管理、资料库、定时任务、设置）从这里进。 */
 export interface SideShortcut {
   readonly id: string;
   readonly label: string;
   readonly icon: IconName;
   readonly testId: string;
-  /** 插件整页的入口：按这页报的件数在行尾标一颗圆点。 */
+  /** 插件整页的入口：这页报了件数就在行尾标出几件。 */
   readonly pageKey?: string;
   readonly onOpen: () => void;
 }
@@ -142,6 +138,10 @@ function SideFootCount({ pageKey }: { readonly pageKey: string }) {
   );
 }
 
+/**
+ * 三栏：每栏一个插槽；中宽时右栏收成抽屉，抽屉条挂在中栏右缘。
+ * 开了预览时宽档把右栏换成预览窗格（宽 = 窗口宽 × 40%，夹在 420–720），中栏窄到 480 以下就改成盖住中栏。
+ */
 export function Regions({ shortcuts = [] }: { readonly shortcuts?: readonly SideShortcut[] }) {
   const runtime = useRuntime();
   const left = useRegion('left').meta;

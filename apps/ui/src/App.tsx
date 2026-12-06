@@ -374,7 +374,7 @@ export function App() {
       },
     );
     return shortcuts;
-  }, [commandTable, pages, runtime]);
+  }, [commandTable, pages, runtime, setPageKey]);
 
   // 边看边改：从设置页打开就先收起设置页，让出整个窗口；已经开着就接着这一次，不重记打开前的样子。
   const openDesignPanel = useCallback((fromSettings: boolean): void => {
@@ -451,7 +451,7 @@ export function App() {
         run: () => openDesignPanel(false),
       },
     ];
-  }, [commandTable, runtime, dispatchPause, openDesignPanel, pages]);
+  }, [commandTable, runtime, dispatchPause, openDesignPanel, pages, setPageKey]);
 
   // Esc / 点外面关面板时把焦点还回打开前的地方；执行了命令就让命令自己落焦点。
   const closePalette = (restoreFocus: boolean): void => {

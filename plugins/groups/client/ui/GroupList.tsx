@@ -149,7 +149,9 @@ export function GroupList() {
   const groups = [...data.groups].sort(
     (left, right) => lastActive(data, right) - lastActive(data, left),
   );
-  const groupResults = groups.filter((group) => needle === '' || group.name.includes(needle));
+  const groupResults = groups.filter(
+    (group) => needle === '' || group.name.toLowerCase().includes(needle.toLowerCase()),
+  );
   const active = data.groups.find((group) => group.id === data.activeGroupId) ?? null;
   const busy = active === null ? [] : runningInGroup(data, active.id);
   const paused = data.memberPauses;

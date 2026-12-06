@@ -2,7 +2,8 @@
 .plugin-page {
   position: fixed;
   inset: var(--titlebar-height) 0 var(--statusbar-height);
-  z-index: 100;
+  /* 压在设置页（50）下面：整页开着时从命令面板或 Ctrl+, 开设置，设置要盖在上面看得见 */
+  z-index: 45;
   display: flex;
   flex-direction: column;
   background: var(--c-canvas);

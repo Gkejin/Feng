@@ -365,7 +365,7 @@ export function PageBadge({
     state.slots['app.page'].find((item) => item.key === pageKey),
   );
   const useBadge = source?.contribution.useBadge;
-  if (source === undefined || source.kind !== 'active' || useBadge === undefined) {
+  if (source?.kind !== 'active' || useBadge === undefined) {
     return <>{children(null)}</>;
   }
   return (
