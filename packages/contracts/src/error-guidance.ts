@@ -249,3 +249,153 @@ export function explainError(input: unknown): ErrorGuidance {
   }
   return UNKNOWN;
 }
+
+/** 额度重置解析结果：window 是能认出的配额周期，认不出时留 undefined；resetAt 是 epoch 毫秒。 */
+export interface QuotaResetInfo {
+  readonly window: 'five_hour' | 'weekly' | undefined;
+  readonly resetAt: number;
+}
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+
+/** 取形如 "resetsAt": 1764938400 / resets_at: 1764938400 的数字字段（秒）。 */
+function numericField(text: string, key: string): number | null {
+  const match = new RegExp(`["']?${key}["']?\\s*:\\s*(\\d+)`, 'i').exec(text);
+  return match ? Number(match[1]) : null;
+}
+
+/** 取形如 "rateLimitType": "five_hour" 的字符串字段。 */
+function wordField(text: string, key: string): string | null {
+  const match = new RegExp(`["']?${key}["']?\\s*:\\s*["']?([a-z_]+)`, 'i').exec(text);
+  return match ? (match[1] ?? '').toLowerCase() : null;
+}
+
+/**
+ * 把某个时区的「几点几分」换成相对 at 最近的未来时刻（epoch 毫秒）。
+ * 用 Intl 取目标时区相对 UTC 的偏移，迭代两次消化夏令时；认不出时区返回 null。
+ */
+function nextZonedClock(at: number, hour: number, minute: number, timeZone: string): number | null {
+  let formatter: Intl.DateTimeFormat;
+  try {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  } catch {
+    return null;
+  }
+
+  const readParts = (instant: number): Record<string, number> => {
+    const values: Record<string, number> = {};
+    for (const part of formatter.formatToParts(new Date(instant))) {
+      if (part.type !== 'literal') values[part.type] = Number(part.value);
+    }
+    return values;
+  };
+  const offsetMs = (instant: number): number => {
+    const parts = readParts(instant);
+    const wallAsUtc = Date.UTC(
+      parts['year'] ?? 1970,
+      (parts['month'] ?? 1) - 1,
+      parts['day'] ?? 1,
+      parts['hour'] ?? 0,
+      parts['minute'] ?? 0,
+      parts['second'] ?? 0,
+    );
+    return wallAsUtc - Math.floor(instant / 1000) * 1000;
+  };
+
+  const local = readParts(at);
+  const baseDay = Date.UTC(local['year'] ?? 1970, (local['month'] ?? 1) - 1, local['day'] ?? 1);
+  for (let dayOffset = 0; dayOffset < 3; dayOffset += 1) {
+    const targetLocal = baseDay + dayOffset * DAY_MS + hour * HOUR_MS + minute * MINUTE_MS;
+    let candidate = targetLocal;
+    for (let pass = 0; pass < 3; pass += 1) {
+      const next = targetLocal - offsetMs(candidate);
+      if (next === candidate) break;
+      candidate = next;
+    }
+    if (candidate > at) return candidate;
+  }
+  return null;
+}
+
+/**
+ * 从报错原文认出额度重置时刻。
+ * at 是收到报错的时刻（epoch 毫秒）；相对时长从它起算，带时区的钟点取最近的未来时刻。
+ * 认 Claude 的人话与结构字段、Antigravity 的「Resets in XhYmZs」、
+ * Codex 的 resets_at + window_minutes；Gemini CLI 已停运营，不认它的写法。
+ * 认不出返回 null。
+ */
+export function parseQuotaReset(text: unknown, at: number): QuotaResetInfo | null {
+  const raw =
+    typeof text === 'string'
+      ? text
+      : text === null || text === undefined
+        ? ''
+        : (() => {
+            try {
+              return JSON.stringify(text) ?? '';
+            } catch {
+              return '';
+            }
+          })();
+  if (!raw) return null;
+
+  // 结构化字段最准，优先用；字段里的秒时间戳直接换算成毫秒。
+  const claudeReset = numericField(raw, 'resetsAt');
+  if (claudeReset !== null) {
+    const type = wordField(raw, 'rateLimitType');
+    const window = type === 'five_hour' ? 'five_hour' : type === 'seven_day' ? 'weekly' : undefined;
+    return { window, resetAt: claudeReset * 1000 };
+  }
+  const codexReset = numericField(raw, 'resets_at');
+  if (codexReset !== null) {
+    const minutes = numericField(raw, 'window_minutes');
+    const window = minutes === 300 ? 'five_hour' : minutes === 10080 ? 'weekly' : undefined;
+    return { window, resetAt: codexReset * 1000 };
+  }
+
+  // 「resets 9pm (Asia/Manila)」这类带时区的钟点：按该时区取最近的未来时刻。
+  const clock =
+    /(?:^|[^\w])resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*\(([^()]+)\)/i.exec(raw);
+  if (clock) {
+    let hour = Number(clock[1]);
+    const minute = clock[2] ? Number(clock[2]) : 0;
+    const meridiem = (clock[3] ?? '').toLowerCase();
+    if (meridiem === 'pm' && hour < 12) hour += 12;
+    if (meridiem === 'am' && hour === 12) hour = 0;
+    if (hour > 23 || minute > 59) return null;
+    const zone = (clock[4] ?? '').trim();
+    const resetAt = nextZonedClock(at, hour, minute, zone);
+    if (resetAt === null) return null;
+    const window = /\b(?:5[-\s]?hour|five[-\s]?hour)\b/i.test(raw)
+      ? 'five_hour'
+      : /\b(?:7[-\s]?day|seven[-\s]?day|weekly)\b/i.test(raw)
+        ? 'weekly'
+        : undefined;
+    return { window, resetAt };
+  }
+
+  // Antigravity：「Resets in 3h28m48s.」
+  const relative = /\bresets?\s+in\s+(\d+)\s*h(?:\s*(\d+)\s*m)?(?:\s*(\d+)\s*s)?/i.exec(raw);
+  if (relative) {
+    const hours = Number(relative[1]);
+    const minutes = relative[2] ? Number(relative[2]) : 0;
+    const seconds = relative[3] ? Number(relative[3]) : 0;
+    return {
+      window: undefined,
+      resetAt: at + hours * HOUR_MS + minutes * MINUTE_MS + seconds * 1000,
+    };
+  }
+
+  return null;
+}
