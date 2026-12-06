@@ -116,7 +116,7 @@ async function harness() {
   };
 }
 
-function publish(env: Awaited<ReturnType<typeof harness>>) {
+function publish(env: Awaited<ReturnType<typeof harness>>, extra: Record<string, unknown> = {}) {
   const result = env.center.publish(scheduler, {
     title: '改甲',
     goal: '甲能用',
@@ -124,9 +124,17 @@ function publish(env: Awaited<ReturnType<typeof harness>>) {
     readOnly: true,
     steps: ['改 src/a.ts'],
     verify: '跑单测',
+    ...extra,
   });
   expect(result.error).toBe('');
   return result.task!.id;
+}
+
+/** 发出去的插件日志行（派活经 plugin/log 报「没派」「停摆」这些）。 */
+function logsOf(env: Awaited<ReturnType<typeof harness>>): string[] {
+  return env.events
+    .filter((item) => item.event === 'plugin/log')
+    .map((item) => (typeof item.payload['message'] === 'string' ? item.payload['message'] : ''));
 }
 
 const ruleService: Rules = {
@@ -161,6 +169,47 @@ describe('派活状态带停摆', () => {
       const after = env.states();
       expect(after[after.length - 1]!['stall']).toBeNull();
       expect(after.filter((state) => state['stall'] === null).length).toBeGreaterThan(0);
+    } finally {
+      env.dispose();
+    }
+  });
+
+  it('只有点名风的件：不判停摆，只记一句交给派满风，不重复刷', async () => {
+    const env = await harness();
+    try {
+      // 点名风的件：自动派不接，交给派满风，不算「有件却没派出」。
+      const id = publish(env, { pinnedMember: 'feng' });
+      for (let turn = 0; turn < 5; turn += 1) await env.tick();
+
+      expect(env.states().every((state) => state['stall'] === null)).toBe(true);
+      expect(logsOf(env).filter((line) => line.includes('停摆'))).toHaveLength(0);
+
+      // 跳过表里有一条，说明为什么没派；日志只记一句，后面几拍不再刷。
+      const states = env.states();
+      expect(states.length).toBeGreaterThan(0);
+      const skipped = (states[states.length - 1]!['skipped'] ?? []) as unknown[];
+      const mine = skipped.filter((entry) => record(entry)['taskId'] === id);
+      expect(mine).toHaveLength(1);
+      expect(record(mine[0])['reason']).toBe('交给派满风');
+      const handed = logsOf(env).filter((line) => line.includes('交给派满风'));
+      expect(handed).toHaveLength(1);
+      expect(handed[0]).toContain(id);
+    } finally {
+      env.dispose();
+    }
+  });
+
+  it('点名风的件和真没人能接的件同时在排：照旧停摆，原因不是交给派满风', async () => {
+    const env = await harness();
+    try {
+      publish(env, { pinnedMember: 'feng' });
+      publish(env, { title: '改乙', goal: '乙能用' });
+      await env.tick();
+      await env.tick();
+      await env.tick();
+      const stalled = env.states().filter((state) => state['stall'] !== null);
+      expect(stalled.length).toBeGreaterThan(0);
+      expect(record(stalled[0]!['stall'])['reason']).toBe('没成员能接');
     } finally {
       env.dispose();
     }

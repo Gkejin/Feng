@@ -220,7 +220,7 @@ function isMainBrainPin(memberId) {
   );
 }
 
-/** 点名风的件留给派满风，自动派不碰。 */
+/** 点名风的件交给派满风，自动派不碰。 */
 function isFengPin(memberId) {
   const id = String(memberId ?? '')
     .trim()
@@ -228,11 +228,17 @@ function isFengPin(memberId) {
   return id === 'feng' || id === '风';
 }
 
+/**
+ * 点名风的件记的那一句。这类件有人管（交给派满风），不是没人能接：
+ * 停摆判定不算它，日志也只记一句，不按 10 分钟窗口反复刷（t1153、t1161、t1162 那样）。
+ */
+const FENG_PIN_SKIP = '交给派满风';
+
 /** 点名里自动派该跳过的：返回写明原因的跳过理由，空串表示照常派。 */
 function pinnedSkipReason(task) {
   const pinned = String(task?.pinnedMember ?? '').trim();
   if (isMainBrainPin(pinned)) return '点名主助手这类自己领的件，自动派不接';
-  if (isFengPin(pinned)) return '点名风的件留给派满风，自动派不接';
+  if (isFengPin(pinned)) return FENG_PIN_SKIP;
   return '';
 }
 
@@ -335,6 +341,8 @@ export function createCenterDispatcher(deps) {
   const skipped = [];
   /** `任务|原因` → 上次记的时间，用来做 10 分钟去重。 */
   const skipLoggedAt = new Map();
+  /** 已经记过「交给派满风」的件：同一件只记一句，不按窗口反复刷。 */
+  const fengPinLogged = new Set();
   /** 这一轮攒下的跳过原因，tick 每轮末尾统一入表、记日志。 */
   let pendingSkips = [];
   /** 停摆窗口：最多留最近 3 个「有件却没派成」的轮；派出一件或排队空了就清空。 */
@@ -400,6 +408,8 @@ export function createCenterDispatcher(deps) {
     if (pendingSkips.some((item) => item.taskId === taskId && item.reason === reason)) return;
     pendingSkips.push({ taskId, reason });
     // 停摆判定按这轮记下的原因数：同任务同原因这轮只算一次。
+    // 点名风交给派满风的件不算：这类有人管，混进去会把停摆讲成「没人能接」。
+    if (reason === FENG_PIN_SKIP) return;
     if (round !== null) {
       round.counts.set(reason, (round.counts.get(reason) ?? 0) + 1);
     }
@@ -488,12 +498,22 @@ export function createCenterDispatcher(deps) {
     }
     for (const item of pendingSkips) {
       const key = `${item.taskId}|${item.reason}`;
-      if (skipLoggedAt.has(key)) continue;
-      skipLoggedAt.set(key, at);
+      if (item.reason === FENG_PIN_SKIP) {
+        // 交给派满风：同一件只记一句，不跟着 10 分钟窗口反复刷日志。
+        if (fengPinLogged.has(item.taskId)) continue;
+        fengPinLogged.add(item.taskId);
+      } else {
+        if (skipLoggedAt.has(key)) continue;
+        skipLoggedAt.set(key, at);
+      }
       const entry = { taskId: item.taskId, reason: item.reason, at };
       skipped.unshift(entry);
       if (skipped.length > SKIP_KEEP) skipped.length = SKIP_KEEP;
-      deps.log?.(`任务中心：${item.taskId} 没派，${skipReasonText(item.reason)}`);
+      deps.log?.(
+        item.reason === FENG_PIN_SKIP
+          ? `任务中心：${item.taskId} 交给派满风`
+          : `任务中心：${item.taskId} 没派，${skipReasonText(item.reason)}`,
+      );
       deps.recordSkipped?.(entry);
     }
     pendingSkips = [];
@@ -1156,6 +1176,9 @@ export function createCenterDispatcher(deps) {
         for (const taskId of [...startCooldowns.keys()]) {
           if (!liveIds.has(taskId)) startCooldowns.delete(taskId);
         }
+        for (const taskId of [...fengPinLogged]) {
+          if (!liveIds.has(taskId)) fengPinLogged.delete(taskId);
+        }
         renewPaused(center);
         reclaimLost(center, center.view());
         if (deps.paused()) return;
@@ -1164,8 +1187,12 @@ export function createCenterDispatcher(deps) {
         if (view.paused) return;
         // 这一轮从这开始算：有能派的件（排队里待派的，不含要拆分的）；暂停（自动派关着、全部暂停）在前面直接退了，不进窗口。
         round = { hasWork: false, dispatched: 0, counts: new Map() };
+        // 点名风交给派满风的件不算「有件却没派出」：这类有人管，不能把它算成停摆原因。
         round.hasWork = view.tasks.some(
-          (task) => task.status === 'open' && task.needsSplit !== true,
+          (task) =>
+            task.status === 'open' &&
+            task.needsSplit !== true &&
+            pinnedSkipReason(task) !== FENG_PIN_SKIP,
         );
         if (typeof deps.magpieReachable === 'function' && deps.magpieReachable() === false) {
           // Magpie 连不上：这一轮一件也起不了，照实把没派的件和原因记下来。
@@ -1214,6 +1241,7 @@ export function createCenterDispatcher(deps) {
             continue;
           }
           // 点名主脑自领或点名风的件：自动派不替它们认领、不起会话，写明原因后看下一件。
+          // 点名风的件只记一句「交给派满风」：不进停摆判定，日志也不反复刷（见 FENG_PIN_SKIP）。
           const pinnedReason = pinnedSkipReason(task);
           if (pinnedReason !== '') {
             noteSkip(task.id, pinnedReason);
