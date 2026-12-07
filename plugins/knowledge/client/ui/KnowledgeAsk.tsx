@@ -1,6 +1,8 @@
 import { useId, useState, type FormEvent } from 'react';
 import { CHAT_COMPOSER, knowledgePassagesCommand, requestMemoryDraft, useService } from '@host';
+import { ASK_LIMIT, canFindMore, nextLimit, resultHead } from './ask-paging';
 import { knowledgeFailure } from './knowledge-failure';
+import { clearLastAsk, lastAsk, rememberAsk, useLastAsk } from './session';
 
 /** 资料库的问答：本机按问题找出最相关的几段原文，再交给管家按这几段回答。 */
 
@@ -80,19 +82,22 @@ export function KnowledgeAsk({
   readonly onNavigate?: () => void;
 }) {
   const composer = useService(CHAT_COMPOSER);
-  const [question, setQuestion] = useState('');
-  const [asked, setAsked] = useState('');
-  const [passages, setPassages] = useState<readonly Passage[] | null>(null);
-  const [semantic, setSemantic] = useState<SemanticStatus | null>(null);
+  // 上一次问的存在插件会话里：跳去管家、记忆再回来，问句和结果原样摆回。
+  const last = useLastAsk();
+  const [question, setQuestion] = useState(() => lastAsk()?.question ?? '');
+  // 是不是重开时摆回来的那一次：是就在头上写「上次问的」，这次页里再问一次就不写了。
+  const [restored, setRestored] = useState(() => lastAsk() !== null);
+  const asked = last?.question ?? '';
+  const passages = last?.passages ?? null;
+  const semantic = last?.semantic ?? null;
+  const limit = last?.limit ?? ASK_LIMIT;
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   // 每段的两个按钮同名，读屏说明指向那段的出处。
   const passageId = useId();
   const noFolder = directory === '';
 
-  async function search(event: FormEvent): Promise<void> {
-    event.preventDefault();
-    const text = question.trim();
+  async function find(text: string, nextCap: number): Promise<void> {
     if (text === '' || directory === '') return;
     setBusy(true);
     setMessage('');
@@ -100,13 +105,18 @@ export function KnowledgeAsk({
       const found = await knowledgePassagesCommand({
         directory,
         question: text,
-        limit: 5,
+        limit: nextCap,
       });
-      setPassages(found.passages);
-      setSemantic(found.semantic);
-      setAsked(text);
+      rememberAsk({
+        question: text,
+        passages: found.passages,
+        semantic: found.semantic,
+        limit: nextCap,
+      });
+      setRestored(false);
     } catch (error: unknown) {
-      setPassages(null);
+      clearLastAsk();
+      setRestored(false);
       setMessage(
         knowledgeFailure(
           '没能找原文',
@@ -118,6 +128,18 @@ export function KnowledgeAsk({
       setBusy(false);
     }
   }
+
+  async function search(event: FormEvent): Promise<void> {
+    event.preventDefault();
+    await find(question.trim(), ASK_LIMIT);
+  }
+
+  const clearAsk = (): void => {
+    clearLastAsk();
+    setQuestion('');
+    setRestored(false);
+    setMessage('');
+  };
 
   const askButler = (): void => {
     if (passages === null || passages.length === 0) return;
@@ -168,6 +190,14 @@ export function KnowledgeAsk({
       <p className="knowledge-hint">
         先找出最相关的几段原文，再交给管家按这几段回答；原文一个字都不改。
       </p>
+      {restored && last !== null ? (
+        <p className="knowledge-hint" data-testid="knowledge-last-ask">
+          上次问的：{last.question}{' '}
+          <button className="link-btn" type="button" onClick={clearAsk}>
+            清空
+          </button>
+        </p>
+      ) : null}
       {passages === null ? null : (
         <p className="knowledge-hint" data-testid="knowledge-semantic-note">
           {semanticNote(semantic)}
@@ -177,6 +207,9 @@ export function KnowledgeAsk({
         <p className="knowledge-hint">没找到相关的段落，换个说法再问。</p>
       ) : (
         <>
+          <p className="knowledge-hint" data-testid="knowledge-result-head">
+            {resultHead(passages.length, limit)}
+          </p>
           <ol className="knowledge-passages" aria-label="找到的原文">
             {passages.map((passage, index) => {
               const sourceId = `${passageId}-${index}`;
@@ -213,6 +246,17 @@ export function KnowledgeAsk({
               );
             })}
           </ol>
+          {canFindMore(passages.length, limit) ? (
+            <button
+              className="link-btn"
+              type="button"
+              data-testid="knowledge-find-more"
+              disabled={busy}
+              onClick={() => void find(asked, nextLimit(limit))}
+            >
+              {busy ? '正在找…' : '再多找 5 段'}
+            </button>
+          ) : null}
           <div className="knowledge-actions">
             <button className="ctl" type="button" onClick={askButler}>
               交给管家回答
