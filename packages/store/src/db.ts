@@ -209,6 +209,61 @@ function isLockError(error: unknown): boolean {
   return false;
 }
 
+/**
+ * 只有明确表示库损坏/非法文件的错才准拿备份顶回去：迁移目录、PRAGMA、参数这类错
+ * 说明调用或环境有问题，换一份旧库只会把好库改名、把旧数据盖上来。
+ * 顺着 cause 链找一层，migrationFailure 等包装错里的 SQLite 根因才不会被漏掉。
+ */
+function isCorruptionError(error: unknown): boolean {
+  const seen = new Set<unknown>();
+  let current = error;
+  for (let depth = 0; depth < 8 && current !== undefined && current !== null; depth += 1) {
+    if (seen.has(current)) {
+      break;
+    }
+    seen.add(current);
+    if (current instanceof Error) {
+      const code = (current as { code?: unknown }).code;
+      const message = current.message;
+      if (
+        (typeof code === 'string' &&
+          /SQLITE_CORRUPT(?:_VTAB)?|SQLITE_NOTADB|store-integrity-failed/i.test(code)) ||
+        /database disk image is malformed|file is not a database|malformed|not a database|store-integrity-failed|数据库没通过 quick_check/i.test(
+          message,
+        )
+      ) {
+        return true;
+      }
+      const cause = (current as { cause?: unknown }).cause;
+      if (cause instanceof Error) {
+        current = cause;
+        continue;
+      }
+      if (
+        typeof cause === 'string' &&
+        /SQLITE_CORRUPT|SQLITE_NOTADB|malformed|not a database/i.test(cause)
+      ) {
+        return true;
+      }
+      break;
+    }
+    if (typeof current === 'string') {
+      return /SQLITE_CORRUPT|SQLITE_NOTADB|malformed|not a database|store-integrity-failed/i.test(
+        current,
+      );
+    }
+    const code = (current as { code?: unknown }).code;
+    if (
+      typeof code === 'string' &&
+      /SQLITE_CORRUPT(?:_VTAB)?|SQLITE_NOTADB|store-integrity-failed/i.test(code)
+    ) {
+      return true;
+    }
+    break;
+  }
+  return false;
+}
+
 /** 开库前先体检：坏库上切 WAL、跑迁移只会让损坏扩散。 */
 function assertQuickCheck(db: DatabaseSync, path: string): void {
   let row: Record<string, unknown> | undefined;
@@ -298,10 +353,16 @@ export function openStore(
 
   let attempt = openAndMigrate(path, migrationsDir);
 
-  // 开库失败（含体检不过）时找最新一份好备份顶回去，再开一次。
+  // 只有体检不过、SQLITE_CORRUPT 这类明确是坏库的错才找好备份顶回去，再开一次。
+  // 迁移目录、PRAGMA、参数错误都原样抛，不能把好库改名留档、拿旧备份盖上来。
   // 锁竞争不算坏库，别在别的进程正写着的时候换库。
   // 开库前已经恢复过就不重复恢复，免得把刚顶回来的库又留档一遍。
-  if (attempt.db === undefined && restoreResult === null && !isLockError(attempt.error)) {
+  if (
+    attempt.db === undefined &&
+    restoreResult === null &&
+    isCorruptionError(attempt.error) &&
+    !isLockError(attempt.error)
+  ) {
     const good = pickLatestGood(backupDir);
     if (good !== null) {
       try {

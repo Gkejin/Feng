@@ -348,6 +348,90 @@ describe('openStore', () => {
     }
   });
 
+  it('迁移目录不对时不碰好库：原样抛错、不改名、不拿旧备份覆盖', () => {
+    const dir = tempDir();
+    const backupDir = join(dir, '备份');
+    const first = openStore(dbPath(dir), migrationsDir, { backupDir });
+    first.db
+      .prepare(
+        'INSERT INTO settings(key, value, default_value_at_version, updated_at) VALUES(?,?,?,?)',
+      )
+      .run('theme', 'dark', 'v1', 1);
+    first.close();
+
+    const backedUp = openStore(dbPath(dir), migrationsDir, { backupDir });
+    const backup = backupDatabase(backedUp.db, backupDir);
+    expect(backup.ok).toBe(true);
+    backedUp.close();
+
+    // 备份后再改主库：一旦被旧备份覆盖，就能从值上看出来。
+    const kept = openStore(dbPath(dir), migrationsDir, { backupDir });
+    kept.db.prepare('UPDATE settings SET value = ? WHERE key = ?').run('light', 'theme');
+    kept.close();
+
+    const missing = join(dir, '迁移目录不存在');
+    expect(existsSync(missing)).toBe(false);
+    let thrown: unknown;
+    try {
+      openStore(dbPath(dir), missing, { backupDir });
+    } catch (error: unknown) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(AppError);
+    expect((thrown as AppError).code).toBe('store-migrations-missing');
+    expect((thrown as AppError).message).toContain(missing);
+    expect(
+      readdirSync(dir).filter((name) => name.includes('.损坏-')),
+      '非损坏错误不能把好库改名留档',
+    ).toEqual([]);
+
+    const after = openStore(dbPath(dir), migrationsDir, { backupDir });
+    try {
+      expect(after.restoreResult).toBeNull();
+      expect(after.db.prepare('SELECT value FROM settings WHERE key = ?').get('theme')).toEqual({
+        value: 'light',
+      });
+    } finally {
+      after.close();
+    }
+  });
+
+  it('真的损坏的文件仍从备份恢复，设置值还在', () => {
+    const dir = tempDir();
+    const backupDir = join(dir, '备份');
+    const first = openStore(dbPath(dir), migrationsDir, { backupDir });
+    first.db
+      .prepare(
+        'INSERT INTO settings(key, value, default_value_at_version, updated_at) VALUES(?,?,?,?)',
+      )
+      .run('theme', 'dark', 'v1', 1);
+    first.close();
+
+    const backedUp = openStore(dbPath(dir), migrationsDir, { backupDir });
+    const backup = backupDatabase(backedUp.db, backupDir);
+    expect(backup.ok).toBe(true);
+    backedUp.close();
+
+    writeFileSync(dbPath(dir), '这不是 SQLite 数据库文件\n');
+    rmSync(dbPath(dir) + '-wal', { force: true });
+    rmSync(dbPath(dir) + '-shm', { force: true });
+
+    const reopened = openStore(dbPath(dir), migrationsDir, { backupDir });
+    try {
+      expect(reopened.db.prepare('SELECT value FROM settings WHERE key = ?').get('theme')).toEqual({
+        value: 'dark',
+      });
+      expect(reopened.restoreResult).not.toBeNull();
+      expect(reopened.restoreResult?.restoredFrom).toBe(backup.ok ? backup.path : '');
+      expect(
+        readdirSync(dir).filter((name) => name.includes('.损坏-')),
+        '真坏库要留档',
+      ).not.toEqual([]);
+    } finally {
+      reopened.close();
+    }
+  });
+
   it('第一次启动没有备份：照旧建新库，restoreResult 为 null', () => {
     const dir = tempDir();
     const backupDir = join(dir, '备份');
