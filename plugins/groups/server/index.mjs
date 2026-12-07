@@ -1268,6 +1268,10 @@ export default async function apply(ctx, resources) {
             text: note.text,
             model: note.model,
           });
+          // 额度用完或被限流不带 settingTarget（不叫人去模型服务），带 quota 让界面指向「用量」。
+          if (note.quota === true) {
+            line.detail = { ...line.detail, quota: true };
+          }
           emitTimeline(session.id, [line]);
         }
         // 成员号不在「在回话」里：多半是它没接上就停了（起不来、进程没了）。按会话把在回话清干净，

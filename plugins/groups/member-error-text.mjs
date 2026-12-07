@@ -1,8 +1,8 @@
 /**
  * 成员回话出错的话术：把驱动发来的原始报错换成日常话，说清原因和下一步。
  *
- * 只把三类跟模型有关的错认成「模型的问题」（连不上、密钥不对、额度用完），它们的下一步都指向
- * 设置里的模型服务；成员程序退出另说；认不出的照原话第一行写出来，不替用户猜。
+ * 连不上、密钥不对指设置里的模型服务；额度用完或被限流等重置，去底栏「用量」看几点重置，不叫人去模型服务。
+ * 成员程序退出另说；认不出的照原话第一行写出来，不替用户猜。
  * 纯函数：不碰状态、不发事件。
  */
 
@@ -33,7 +33,7 @@ const AUTH_PATTERN =
   /\b401\b|\b403\b|unauthorized|forbidden|invalid[ _-]?api[ _-]?key|api[ _-]?key.{0,20}(invalid|expired)|密钥(不对|过期|失效)|(token|令牌).{0,20}(无效|过期)/iu;
 /** 额度用完或限流。 */
 const QUOTA_PATTERN = /\b429\b|额度|quota|insufficient|余额|balance|rate[ _-]?limit/iu;
-/** 模型类的错，下一步统一去设置里的模型服务。 */
+/** 能由模型服务解决的错，下一步统一这么说。 */
 const MODEL_NEXT = '看看设置里的模型服务，连上后再发一次。';
 
 export function memberErrorText(input) {
@@ -45,16 +45,24 @@ export function memberErrorText(input) {
   const prefix = `${label}没回话：`;
   // 进程退出不是模型的问题：再发一次会重新拉起成员。
   if (title.includes('成员已退出') || /进程.{0,10}退出|已退出/u.test(body)) {
-    return { text: `${prefix}成员程序退出了，再发一次会重新拉起。`, model: false };
+    return { text: `${prefix}成员程序退出了，再发一次会重新拉起。`, model: false, quota: false };
   }
   if (CONNECT_PATTERN.test(body)) {
-    return { text: `${prefix}模型没连上，${MODEL_NEXT}`, model: true };
+    return { text: `${prefix}模型没连上，${MODEL_NEXT}`, model: true, quota: false };
   }
   if (AUTH_PATTERN.test(body)) {
-    return { text: `${prefix}模型密钥不对或过期，${MODEL_NEXT}`, model: true };
+    return { text: `${prefix}模型密钥不对或过期，${MODEL_NEXT}`, model: true, quota: false };
   }
   if (QUOTA_PATTERN.test(body)) {
-    return { text: `${prefix}额度用完了，${MODEL_NEXT}`, model: true };
+    return {
+      text: `${prefix}额度用完或被限流了，等重置后再发一次；几点重置在底栏「用量」里看，急的话把这句发给别的成员。`,
+      model: false,
+      quota: true,
+    };
   }
-  return { text: `${prefix}出错了：${first === '' ? '没有更多说明' : first}`, model: false };
+  return {
+    text: `${prefix}出错了：${first === '' ? '没有更多说明' : first}`,
+    model: false,
+    quota: false,
+  };
 }

@@ -8,11 +8,15 @@ import { describe, expect, it } from 'vitest';
 const groupsServer = (await import('../../plugins/groups/server/index.mjs')) as unknown as {
   default: (ctx: unknown, resources: Record<string, unknown>) => Promise<void>;
 };
-// member-error-text.mjs 没有配套声明，照 groups-rewind.test.ts 的惯例用 URL 动态导入。
+// 照 groups-rewind.test.ts 的惯例用 URL 动态导入插件里的 mjs。
 const memberErrorTextUrl = new URL('../../plugins/groups/member-error-text.mjs', import.meta.url)
   .href;
 const memberErrorTextModule = (await import(memberErrorTextUrl)) as unknown as {
-  memberErrorText: (input: Record<string, unknown>) => { text: string; model: boolean };
+  memberErrorText: (input: Record<string, unknown>) => {
+    text: string;
+    model: boolean;
+    quota: boolean;
+  };
 };
 
 type Payload = Record<string, unknown>;
@@ -94,7 +98,7 @@ function errorLines(items: Item[]) {
 }
 
 describe('出错话术：原始报错换成日常话', () => {
-  it('连不上、密钥不对、额度用完都指向设置里的模型服务', () => {
+  it('连不上、密钥不对指向设置里的模型服务', () => {
     const rows: { body: string; reason: string }[] = [
       { body: 'Error: connect ECONNREFUSED 127.0.0.1:1234', reason: '模型没连上' },
       { body: 'TypeError: fetch failed\n    at async request', reason: '模型没连上' },
@@ -102,8 +106,6 @@ describe('出错话术：原始报错换成日常话', () => {
       { body: 'getaddrinfo ENOTFOUND api.example.com', reason: '模型没连上' },
       { body: 'HTTP 401 Unauthorized', reason: '模型密钥不对或过期' },
       { body: '403 Forbidden', reason: '模型密钥不对或过期' },
-      { body: 'HTTP 429 Too Many Requests', reason: '额度用完了' },
-      { body: '额度用完了，请充值', reason: '额度用完了' },
     ];
     for (const row of rows) {
       const result = memberErrorTextModule.memberErrorText({
@@ -112,9 +114,33 @@ describe('出错话术：原始报错换成日常话', () => {
         body: row.body,
       });
       expect(result.model).toBe(true);
+      expect(result.quota).toBe(false);
       expect(result.text.startsWith('风没回话：')).toBe(true);
       expect(result.text).toContain(row.reason);
       expect(result.text).toContain('看看设置里的模型服务，连上后再发一次');
+    }
+  });
+
+  it('额度用完或被限流：等重置再发、去底栏「用量」看，不叫人去模型服务', () => {
+    const bodies = [
+      'HTTP 429 Too Many Requests',
+      'rate limit exceeded',
+      '余额不足',
+      '额度用完了，请充值',
+      'quota exceeded',
+    ];
+    for (const body of bodies) {
+      const result = memberErrorTextModule.memberErrorText({
+        memberLabel: '风',
+        title: '成员出错了',
+        body,
+      });
+      expect(result.model).toBe(false);
+      expect(result.quota).toBe(true);
+      expect(result.text).toBe(
+        '风没回话：额度用完或被限流了，等重置后再发一次；几点重置在底栏「用量」里看，急的话把这句发给别的成员。',
+      );
+      expect(result.text).not.toContain('模型服务');
     }
   });
 
@@ -127,6 +153,7 @@ describe('出错话术：原始报错换成日常话', () => {
     expect(result).toEqual({
       text: '风没回话：成员程序退出了，再发一次会重新拉起。',
       model: false,
+      quota: false,
     });
   });
 
@@ -136,12 +163,16 @@ describe('出错话术：原始报错换成日常话', () => {
       title: '成员出错了',
       body: '不知道出了什么事\n    at async runTurn (driver.mjs:1:1)',
     });
-    expect(result).toEqual({ text: '风没回话：出错了：不知道出了什么事', model: false });
+    expect(result).toEqual({
+      text: '风没回话：出错了：不知道出了什么事',
+      model: false,
+      quota: false,
+    });
   });
 });
 
 describe('出错时时间线多一行，用户点停止不加', () => {
-  it('模型类出错：时间线留一行带 settingTarget，收件箱照旧', async () => {
+  it('连不上：时间线留一行带 settingTarget，收件箱照旧', async () => {
     const { ctx, state, items } = await started();
 
     attention(ctx, '成员出错了', 'TypeError: fetch failed');
@@ -174,6 +205,18 @@ describe('出错时时间线多一行，用户点停止不加', () => {
     expect(lines).toHaveLength(1);
     expect(lines[0]?.['text']).toContain('成员程序退出了，再发一次会重新拉起');
     expect(lines[0]?.['detail']).toEqual({ memberId: 'feng' });
+  });
+
+  it('额度用完：时间线留一行不带 settingTarget，带 quota 标记', async () => {
+    const { ctx, items } = await started();
+
+    attention(ctx, '成员出错了', 'HTTP 429 Too Many Requests');
+
+    const lines = errorLines(items('c'));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.['text']).toContain('额度用完或被限流了，等重置后再发一次');
+    expect(String(lines[0]?.['text'])).not.toContain('模型服务');
+    expect(lines[0]?.['detail']).toEqual({ memberId: 'feng', quota: true });
   });
 
   it('认不出的错也留一行：照原话第一行', async () => {
