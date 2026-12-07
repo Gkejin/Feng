@@ -122,6 +122,12 @@
 | `RemoteSyncPanelProps` | 接口 |  |
 | `RemoteSyncPanel({…})` | 函数 | 远程 Git 同步：地址与自动推开关存设置；失败时按六步列出哪一步卡住、怎么修。 |
 
+### `client/ui/search-keys.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `searchesOnKey(key, composing)` | 函数 | 全文搜索框按回车就搜；输入法选字时的回车是选字，不算，免得拿半截拼音去搜。 |
+
 ### `client/ui/session.ts`
 
 | 导出 | 种类 | 说明 |

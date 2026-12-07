@@ -24,6 +24,7 @@ import {
 import { baseName, groupByFolder, groupByProject, sectionOf } from './folder-groups';
 import { lineRange, type MemoryPageTarget } from './memory-hash';
 import { MemoryCheckTools, MemorySyncTools } from './MemoryTools';
+import { searchesOnKey } from './search-keys';
 import {
   refreshClients,
   refreshHealth,
@@ -1170,7 +1171,7 @@ export function MemoryPage({
                 value={fullQuery}
                 onChange={(event) => setFullQuery(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter') void search();
+                  if (searchesOnKey(event.key, event.nativeEvent.isComposing)) void search();
                 }}
               />
             </label>
