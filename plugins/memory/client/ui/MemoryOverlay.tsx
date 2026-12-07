@@ -52,10 +52,17 @@ export function openMemoryDraft(label: string, content: string): void {
   page.setState({ draft: { label, content } });
 }
 
-/** 深链进来的：#/memory/… 交给记忆页，别的地址不动；地址照原样留着，不改写成去掉行号的样子。 */
-export function openMemoryFromHash(hash: string): boolean {
+/**
+ * 深链进来的：#/memory/… 交给记忆页，别的地址不动；地址照原样留着，不改写成去掉行号的样子。
+ * 原来关着的（比如设置里点「去记忆管理」），记下改地址前在哪、焦点在谁身上，关页时退回去。
+ */
+export function openMemoryFromHash(hash: string, previousHash = ''): boolean {
   const target = parseMemoryHash(hash);
   if (target === undefined) return false;
+  if (!page.getState().open) {
+    returnTo.hash = parseMemoryHash(previousHash) === undefined ? previousHash : '';
+    returnTo.focus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
   page.setState({ open: true, target });
   return true;
 }

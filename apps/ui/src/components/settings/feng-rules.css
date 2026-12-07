@@ -1,4 +1,4 @@
-/* 风的固定规矩（规格 07）：设置行右边的「改过」，和对话框里的三块。 */
+/* 风的系统提示词（记忆页参考包第 5 节）：在记忆页右边打开的那一块；「改过」那句跟着编辑块走。 */
 .settings-feng-rules-changed {
   display: inline-flex;
   align-items: center;
@@ -8,10 +8,20 @@
   line-height: var(--leading-caption);
 }
 
-/* 宽 720，窗口窄时左右各留 24；高 = 窗口高 - 96，最高 760 */
-.dialog.feng-rules-dialog {
-  width: min(720px, calc(100vw - 48px));
-  height: min(760px, calc(100vh - 96px));
+/* 占满记忆页右边剩下的高度，左右留白跟记忆页的编辑框一样；再长整块滚动，编辑框不压扁 */
+.feng-prompt-pane {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--sheet-inline, var(--space-6));
+  overflow-y: auto;
+}
+
+/* 只读的一段和整份预览：不限高，跟着整块滚 */
+.feng-rules-preview.is-full {
+  max-height: none;
 }
 
 .feng-rules-block {

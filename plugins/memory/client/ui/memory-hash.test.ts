@@ -16,6 +16,17 @@ describe('记忆页深链', () => {
     });
   });
 
+  it('风的系统提示词的一段也能深链进来：设置里「去记忆管理」就用这个地址', () => {
+    expect(parseMemoryHash(`#/memory/feng/${encodeURIComponent('派活固定规矩')}`)).toEqual({
+      kind: 'feng',
+      value: '派活固定规矩',
+    });
+    expect(parseMemoryHash(memoryHash('feng', '风的工作方式'))).toEqual({
+      kind: 'feng',
+      value: '风的工作方式',
+    });
+  });
+
   it('只打开记忆页、别的页面、解不开的地址分开认', () => {
     expect(parseMemoryHash('#/memory')).toBeNull();
     expect(parseMemoryHash('#/settings')).toBeUndefined();

@@ -19,8 +19,8 @@ function startMemoryPage(host: PluginHost): Disposer {
     keywords: ['记忆', '规则', '小组记忆', '群记忆', '成员记忆', '项目资料', '撤销'],
     run: () => openMemory(),
   });
-  const onHash = (): void => {
-    openMemoryFromHash(window.location.hash);
+  const onHash = (event?: HashChangeEvent): void => {
+    openMemoryFromHash(window.location.hash, event === undefined ? '' : new URL(event.oldURL).hash);
   };
   // 装上时地址里可能已经带着深链（体检的「定位」就这么开），先认一次。
   onHash();

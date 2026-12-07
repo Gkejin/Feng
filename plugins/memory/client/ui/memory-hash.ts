@@ -1,7 +1,8 @@
 /** 记忆页的深链：#/memory/<种类>/<编码过的值>，可带 /L<行号>；值编码过，里面不会有裸斜杠。 */
 
 export interface MemoryPageTarget {
-  readonly kind: 'block' | 'rule' | 'project';
+  /** feng：风的系统提示词的一段（值是段名），或「整份」预览。 */
+  readonly kind: 'block' | 'rule' | 'project' | 'feng';
   readonly value: string;
   /** 体检「定位」带来的行号：打开文档后选中这一行。 */
   readonly line?: number;
@@ -12,7 +13,7 @@ export function memoryHash(kind: MemoryPageTarget['kind'], value: string, line?:
 }
 
 export function parseMemoryHash(hash: string): MemoryPageTarget | null | undefined {
-  const matched = /^#\/memory(?:\/(block|rule|project)\/([^/]+)(?:\/L(\d+))?)?$/.exec(hash);
+  const matched = /^#\/memory(?:\/(block|rule|project|feng)\/([^/]+)(?:\/L(\d+))?)?$/.exec(hash);
   if (matched === null) return undefined;
   if (matched[1] === undefined || matched[2] === undefined) return null;
   const line = matched[3] === undefined ? undefined : Number(matched[3]);

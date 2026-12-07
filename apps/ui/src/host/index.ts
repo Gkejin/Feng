@@ -98,6 +98,8 @@ export {
 export { HealthCard } from '../components/health/HealthCard';
 export { HealthSettingsSection, HealthStatus } from '../components/health/HealthStatus';
 export { useHealthCard } from '../components/health/useHealth';
+/** 记忆页右边打开风系统提示词的一段：读写走风成员插件，记忆插件只管放在哪。 */
+export { FengPromptPane } from '../components/settings/FengRules';
 export {
   acceptProgress,
   acceptReport,

@@ -6,8 +6,11 @@ import {
   fengRulesFrom,
   lineChange,
   lineDiff,
+  FENG_RULES_MEMORY_HASH,
   mergedRules,
   MINE_SECTION,
+  PREVIEW_SECTION,
+  sectionView,
 } from './feng-rules';
 
 const section = (
@@ -85,5 +88,37 @@ describe('风的固定规矩：设置页那一块', () => {
     const iso = new Date(2026, 10, 24, 14, 20).toISOString();
     expect(changedStamp(iso)).toBe('11-24 14:20');
     expect(changedStamp('不是时间')).toBe('');
+  });
+
+  it('去记忆管理：打开记忆页并选中「派活固定规矩」的地址', () => {
+    expect(FENG_RULES_MEMORY_HASH).toBe(`#/memory/feng/${encodeURIComponent(MINE_SECTION)}`);
+  });
+
+  it('记忆页右边打开一段：派活固定规矩能改，别的段只读带说明，预览是整份，认不得的说读不到', () => {
+    const state = fengRulesFrom(
+      [
+        section('风的工作方式', '先想清楚'),
+        section(MINE_SECTION, '中文报告'),
+        section('指挥规矩', '只派活', { note: '只给调度角色，执行件不拼' }),
+      ],
+      { text: '', chars: 0, digest: '', skillIndex: '可用技能：甲' },
+    );
+    if (state.kind !== 'ready') throw new Error('应当读到');
+    expect(sectionView(state, MINE_SECTION)).toEqual({ kind: 'mine' });
+    expect(sectionView(state, '指挥规矩')).toEqual({
+      kind: 'builtIn',
+      text: '只派活',
+      note: '只给调度角色，执行件不拼',
+    });
+    expect(sectionView(state, '风的工作方式')).toEqual({
+      kind: 'builtIn',
+      text: '先想清楚',
+      note: '',
+    });
+    expect(sectionView(state, PREVIEW_SECTION)).toEqual({
+      kind: 'preview',
+      text: ['先想清楚', '中文报告', '只派活', '可用技能：甲'].join('\n\n'),
+    });
+    expect(sectionView(state, '没有这段')).toEqual({ kind: 'unknown' });
   });
 });

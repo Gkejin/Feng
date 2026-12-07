@@ -13,6 +13,15 @@ import {
  */
 export const MINE_SECTION = '派活固定规矩';
 
+/**
+ * 风的系统提示词在记忆页里看和改（记忆页参考包第 5 节）：设置「成员 > 风」只留一行「去记忆管理」，
+ * 点了经记忆页的深链 #/memory/feng/<段名> 打开记忆页并选中「派活固定规矩」。
+ */
+export const FENG_RULES_MEMORY_HASH = `#/memory/feng/${encodeURIComponent(MINE_SECTION)}`;
+
+/** 记忆页左栏「预览整份」那一项的值：不是哪一段，是风新开对话时的整份。和记忆插件里同名常量对得上。 */
+export const PREVIEW_SECTION = '整份';
+
 export type FengRulesState =
   | { readonly kind: 'loading' }
   | { readonly kind: 'failed'; readonly reason: string }
@@ -140,4 +149,27 @@ export function changedStamp(iso: string): string {
   }
   const two = (value: number) => String(value).padStart(2, '0');
   return `${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`;
+}
+
+export type SectionView =
+  | { readonly kind: 'mine' }
+  | { readonly kind: 'builtIn'; readonly text: string; readonly note: string }
+  | { readonly kind: 'preview'; readonly text: string }
+  | { readonly kind: 'unknown' };
+
+/** 记忆页右边打开哪一段：你加的那段给编辑；别的段只读，带清单里的说明；预览是现在存着的整份。 */
+export function sectionView(
+  ready: Extract<FengRulesState, { kind: 'ready' }>,
+  name: string,
+): SectionView {
+  if (name === PREVIEW_SECTION) {
+    return {
+      kind: 'preview',
+      text: mergedRules(ready.order, ready.mine.name, ready.mine.text, ready.skillIndex),
+    };
+  }
+  if (name === ready.mine.name) return { kind: 'mine' };
+  const found = ready.order.find((section) => section.name === name);
+  if (found === undefined) return { kind: 'unknown' };
+  return { kind: 'builtIn', text: normalizeRules(found.text), note: found.note ?? '' };
 }

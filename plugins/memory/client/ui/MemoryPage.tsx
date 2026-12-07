@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   MEMORY_EXPERIENCE_DIR_NAME,
   MEMORY_PROJECTS_DIR_NAME,
@@ -13,6 +13,7 @@ import {
 } from '@feng/contracts';
 import {
   EMPTY_WORKSPACE_STORE,
+  FengPromptPane,
   Icon,
   memberDisplayName,
   messageOf,
@@ -21,6 +22,16 @@ import {
   useStore,
   WORKSPACE,
 } from '@host';
+import {
+  FENG_PROMPT_GROUP,
+  FENG_PROMPT_ITEMS,
+  FENG_PROMPT_PREVIEW,
+  fengPromptTitle,
+  fengSectionNote,
+  isEditableFengSection,
+  MEMORY_SIDE_GROUPS,
+  type MemorySideGroup,
+} from './feng-prompt-items';
 import { baseName, groupByFolder, groupByProject, sectionOf } from './folder-groups';
 import { lineRange, type MemoryPageTarget } from './memory-hash';
 import { MemoryCheckTools, MemorySyncTools } from './MemoryTools';
@@ -283,6 +294,8 @@ export function MemoryPage({
   const [projectRoot, setProjectRoot] = useState('');
   const [loadRules, setLoadRules] = useState(false);
   const [selectedId, setSelectedId] = useState('');
+  // 右边开着风系统提示词的哪一段（或「整份」预览）；null 是没开。
+  const [fengSection, setFengSection] = useState<string | null>(null);
   const [draft, setDraft] = useState<BlockDraft | null>(null);
   const [changes, setChanges] = useState<readonly MemoryChange[]>([]);
   const [capacity, setCapacity] = useState<MemoryCapacity | null>(null);
@@ -439,6 +452,7 @@ export function MemoryPage({
   const selectBlock = useCallback(
     (block: MemoryBlock): void => {
       setConfirmUndo(false);
+      setFengSection(null);
       setSelectedId(block.id);
       setDraft({ label: block.label, content: block.content, expectedVersion: block.version });
       setBlockConflict(null);
@@ -457,6 +471,7 @@ export function MemoryPage({
   /** 新建一条便签：从「+ 新建」进来是空的，从检查里的建议、别处递来的草稿进来带着那段话。先放跨群共用，起好名字再提交。 */
   const startNewBlock = useCallback((label: string, content: string): void => {
     setConfirmUndo(false);
+    setFengSection(null);
     setSelectedId('');
     setDraft({ label, content, expectedVersion: 0 });
     setBlockConflict(null);
@@ -484,6 +499,7 @@ export function MemoryPage({
         return;
       }
       setConfirmUndo(false);
+      setFengSection(null);
       setDocument(state.document);
       setDocumentDraft(state.document.content);
       setConflictDocument(null);
@@ -499,6 +515,26 @@ export function MemoryPage({
     [navigate, run],
   );
 
+  /** 右边打开风系统提示词的一段：读写和编辑都在宿主给的 FengPromptPane 里，这里只清掉别的、记下开的是哪段。 */
+  const openFeng = useCallback(
+    (name: string): void => {
+      setConfirmUndo(false);
+      setFengSection(name);
+      setDocument(null);
+      setDocumentDraft('');
+      setConflictDocument(null);
+      setSelectedId('');
+      setDraft(null);
+      setBlockConflict(null);
+      setChanges([]);
+      setCapacity(null);
+      setError('');
+      setNotice('');
+      navigate({ kind: 'feng', value: name });
+    },
+    [navigate],
+  );
+
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
   const pendingLine = useRef<number | null>(null);
   useEffect(() => {
@@ -511,10 +547,14 @@ export function MemoryPage({
       if (block !== undefined) selectBlock(block);
       return;
     }
+    if (target.kind === 'feng') {
+      openFeng(target.value);
+      return;
+    }
     void openDocument(target.kind, target.value).catch((cause) =>
       setError(`没能打开这份文件：${messageOf(cause)}`),
     );
-  }, [target, blocks, selectBlock, openDocument]);
+  }, [target, blocks, selectBlock, openDocument, openFeng]);
 
   useEffect(() => {
     const line = pendingLine.current;
@@ -721,14 +761,19 @@ export function MemoryPage({
     ));
 
   const editorTitle =
-    openSkill?.name ?? document?.name ?? (isNewBlock ? '新建便签' : (draft?.label ?? ''));
-  const editorMeta = document
-    ? `${documentKind} · ${relativeTo(projectRoot, document.path)}`
-    : currentBlock !== undefined && draft !== null
-      ? `${scopeText(currentBlock, groupName, memberName)} · 改过 ${Math.max(0, draft.expectedVersion - 1)} 次 · 上次写 ${clock(currentBlock.updatedAt)}`
-      : isNewBlock
-        ? '各小组共用 · 起好名字再保存'
-        : ''; // 标题已经写着「还没有打开内容」，下面这行不再重复一遍
+    fengSection !== null
+      ? fengPromptTitle(fengSection)
+      : (openSkill?.name ?? document?.name ?? (isNewBlock ? '新建便签' : (draft?.label ?? '')));
+  const editorMeta =
+    fengSection !== null
+      ? `${FENG_PROMPT_GROUP} · ${fengSectionNote(fengSection)}`
+      : document
+        ? `${documentKind} · ${relativeTo(projectRoot, document.path)}`
+        : currentBlock !== undefined && draft !== null
+          ? `${scopeText(currentBlock, groupName, memberName)} · 改过 ${Math.max(0, draft.expectedVersion - 1)} 次 · 上次写 ${clock(currentBlock.updatedAt)}`
+          : isNewBlock
+            ? '各小组共用 · 起好名字再保存'
+            : ''; // 标题已经写着「还没有打开内容」，下面这行不再重复一遍
   const currentContent = document === null ? (draft?.content ?? '') : documentDraft;
   const setCurrentContent = (value: string): void => {
     if (document === null) {
@@ -787,6 +832,210 @@ export function MemoryPage({
     };
   }, []);
 
+  // 左栏各组：内容在这里写，从上到下的顺序照 MEMORY_SIDE_GROUPS 排。
+  // 分类和用户记忆文件夹里的格子同名（用户 2026-12-01：「以用户目录那边为准」）
+  const sideGroups: Record<MemorySideGroup, ReactNode> = {
+    便签: (
+      <div className="memory-side-section">
+        <div className="memory-side-title">
+          <span>便签</span>
+          <button
+            className="link-btn"
+            type="button"
+            aria-label="新建便签"
+            data-testid="memory-new"
+            onClick={() => startNewBlock('', '')}
+          >
+            <span aria-hidden="true">+</span> 新建
+          </button>
+        </div>
+        {loading ? <div className="memory-skeleton" /> : null}
+        {!loading && visibleBlocks.length === 0 ? (
+          <p className="memory-empty-line">
+            {blocks.length === 0 ? '还没有便签' : `没有便签含「${query.trim()}」`}
+          </p>
+        ) : null}
+        {visibleBlocks.map((block) => (
+          <button
+            className={`memory-item${selectedId === block.id ? ' is-active' : ''}`}
+            type="button"
+            key={block.id}
+            data-testid="memory-page-block"
+            data-block-id={block.id}
+            onClick={() => selectBlock(block)}
+          >
+            <span className="memory-item-name">{block.label}</span>
+            <span className="memory-item-meta">
+              {scopeText(block, groupName, memberName)} · {clock(block.updatedAt)}
+            </span>
+          </button>
+        ))}
+      </div>
+    ),
+    通用记忆: (
+      <div className="memory-side-section">
+        <div className="memory-side-title">通用记忆</div>
+        <label className="memory-isolate">
+          <input
+            type="checkbox"
+            checked={loadRules}
+            onChange={toggleLoadRules}
+            data-testid="memory-load-rules"
+          />
+          新对话带上通用记忆
+        </label>
+        {rulesPath === '' ? (
+          <p className="memory-empty-line">还没接上记忆文件夹，到设置「记忆」里选</p>
+        ) : null}
+        {/* 核心记忆挪进「记忆」后仍放这一格、排最前；只写文件名，不挂「记忆」小标题 */}
+        {ruleList(
+          rules
+            .filter((rule) => sectionOf(rule) === '')
+            .map((rule) => (rule.isCore === true ? { ...rule, name: baseName(rule.name) } : rule)),
+          '',
+        )}
+      </div>
+    ),
+    [FENG_PROMPT_GROUP]: (
+      <div className="memory-side-section" data-testid="memory-feng-prompt">
+        <div className="memory-side-title">{FENG_PROMPT_GROUP}</div>
+        {FENG_PROMPT_ITEMS.map((item) => (
+          <div className="memory-rule-item" key={item.name} data-testid="memory-feng-item">
+            <button
+              className="memory-rule-open"
+              type="button"
+              aria-current={fengSection === item.name ? 'true' : undefined}
+              data-editable={isEditableFengSection(item.name) ? 'true' : 'false'}
+              onClick={() => openFeng(item.name)}
+            >
+              <span>{item.name}</span>
+              <small>{item.note}</small>
+            </button>
+          </div>
+        ))}
+        <button
+          className="link-btn"
+          type="button"
+          aria-current={fengSection === FENG_PROMPT_PREVIEW ? 'true' : undefined}
+          data-testid="memory-feng-preview"
+          onClick={() => openFeng(FENG_PROMPT_PREVIEW)}
+        >
+          预览整份
+        </button>
+      </div>
+    ),
+    [MEMORY_RULES_DIR_NAME]: (() => {
+      const items = rules.filter((rule) => sectionOf(rule) === MEMORY_RULES_DIR_NAME);
+      return (
+        <div className="memory-side-section" data-testid={`memory-dir-${MEMORY_RULES_DIR_NAME}`}>
+          <div className="memory-side-title">{MEMORY_RULES_DIR_NAME}</div>
+          {rulesPath !== '' && items.length === 0 ? (
+            <p className="memory-empty-line">「记忆」文件夹里还没有文件</p>
+          ) : null}
+          {ruleList(items, `${MEMORY_RULES_DIR_NAME}/`)}
+        </div>
+      );
+    })(),
+    [MEMORY_EXPERIENCE_DIR_NAME]: (() => {
+      const items = rules.filter((rule) => sectionOf(rule) === MEMORY_EXPERIENCE_DIR_NAME);
+      return (
+        <div
+          className="memory-side-section"
+          data-testid={`memory-dir-${MEMORY_EXPERIENCE_DIR_NAME}`}
+        >
+          <div className="memory-side-title">{MEMORY_EXPERIENCE_DIR_NAME}</div>
+          {rulesPath !== '' && items.length === 0 ? (
+            <p className="memory-empty-line">「经验」文件夹里还没有文件</p>
+          ) : null}
+          {ruleList(items, `${MEMORY_EXPERIENCE_DIR_NAME}/`)}
+        </div>
+      );
+    })(),
+    技能: (
+      <div className="memory-side-section">
+        <div className="memory-side-title">技能</div>
+        {rulesPath !== '' && skills.length === 0 ? (
+          <p className="memory-empty-line">「技能」文件夹里还没有技能</p>
+        ) : null}
+        {skills.map((skill) => (
+          <div className="memory-rule-item" key={skill.path} data-testid="memory-skill-item">
+            <button
+              className="memory-rule-open"
+              type="button"
+              title={skill.description}
+              onClick={() =>
+                void openDocument('project', skill.path).catch((cause) =>
+                  setError(`没能打开这份文件：${messageOf(cause)}`),
+                )
+              }
+            >
+              <span>{skill.name}</span>
+              <small>{skill.description}</small>
+            </button>
+          </div>
+        ))}
+      </div>
+    ),
+    '外部工具（MCP）': (
+      <div className="memory-side-section" data-testid="memory-mcp">
+        <div className="memory-side-title">外部工具（MCP）</div>
+        {rulesPath !== '' && mcp.length === 0 ? (
+          <p className="memory-empty-line">「MCP」文件夹里还没有外部工具</p>
+        ) : null}
+        {mcp.map((entry) => (
+          <div
+            className="memory-rule-item memory-mcp-item"
+            key={entry.file}
+            title={mcpDetail(entry)}
+            data-testid="memory-mcp-item"
+            data-state={mcpState(entry)}
+          >
+            <span>{entry.name ?? entry.file}</span>
+            <small>{mcpNote(entry)}</small>
+          </div>
+        ))}
+      </div>
+    ),
+    [MEMORY_PROJECTS_DIR_NAME]: (
+      <div className="memory-side-section">
+        <div className="memory-side-title">{MEMORY_PROJECTS_DIR_NAME}</div>
+        {groupByProject(files, MEMORY_PROJECTS_DIR_NAME).map((group) => {
+          const buttons = group.items.map(({ item, label }) => (
+            <button
+              className="memory-project-item"
+              type="button"
+              key={item.path}
+              title={item.name}
+              data-testid="memory-page-file"
+              onClick={() =>
+                void openDocument('project', item.path).catch((cause) =>
+                  setError(`没能打开这份文件：${messageOf(cause)}`),
+                )
+              }
+            >
+              {label}
+            </button>
+          ));
+          // 每个项目一组、默认收起：几百份资料也只占几行，点开哪个项目看哪个。
+          return group.project === '' ? (
+            <Fragment key="">{buttons}</Fragment>
+          ) : (
+            <details className="memory-project-group" key={group.project}>
+              <summary>
+                <span>{group.project}</span>
+                <small>{group.items.length} 份</small>
+              </summary>
+              {buttons}
+            </details>
+          );
+        })}
+        {filesTruncated ? (
+          <p className="memory-empty-line">资料太多，只列了一部分；别的用右边的全文搜索找</p>
+        ) : null}
+      </div>
+    ),
+  };
+
   return (
     <section className="memory-page" data-testid="memory-page" aria-label="记忆管理">
       <header className="memory-page-head">
@@ -816,19 +1065,22 @@ export function MemoryPage({
           >
             检查与建议
           </button>
-          <button
-            className={submitBlocked ? 'btn' : 'btn btn-primary'}
-            type="button"
-            aria-disabled={submitBlocked}
-            title={dirty ? undefined : '没有要保存的改动'}
-            onClick={() => {
-              if (submitBlocked) return;
-              void (document === null ? saveBlock() : saveDocument());
-            }}
-            data-testid="memory-submit"
-          >
-            保存
-          </button>
+          {/* 风系统提示词的一段有自己的「存好」，页头这个保存只管便签和文件，开着那段时不出 */}
+          {fengSection !== null ? null : (
+            <button
+              className={submitBlocked ? 'btn' : 'btn btn-primary'}
+              type="button"
+              aria-disabled={submitBlocked}
+              title={dirty ? undefined : '没有要保存的改动'}
+              onClick={() => {
+                if (submitBlocked) return;
+                void (document === null ? saveBlock() : saveDocument());
+              }}
+              data-testid="memory-submit"
+            >
+              保存
+            </button>
+          )}
         </div>
       </header>
       {conflictDocument !== null ? (
@@ -877,160 +1129,9 @@ export function MemoryPage({
               data-testid="memory-page-search"
             />
           </label>
-          <div className="memory-side-section">
-            <div className="memory-side-title">
-              <span>便签</span>
-              <button
-                className="link-btn"
-                type="button"
-                aria-label="新建便签"
-                data-testid="memory-new"
-                onClick={() => startNewBlock('', '')}
-              >
-                <span aria-hidden="true">+</span> 新建
-              </button>
-            </div>
-            {loading ? <div className="memory-skeleton" /> : null}
-            {!loading && visibleBlocks.length === 0 ? (
-              <p className="memory-empty-line">
-                {blocks.length === 0 ? '还没有便签' : `没有便签含「${query.trim()}」`}
-              </p>
-            ) : null}
-            {visibleBlocks.map((block) => (
-              <button
-                className={`memory-item${selectedId === block.id ? ' is-active' : ''}`}
-                type="button"
-                key={block.id}
-                data-testid="memory-page-block"
-                data-block-id={block.id}
-                onClick={() => selectBlock(block)}
-              >
-                <span className="memory-item-name">{block.label}</span>
-                <span className="memory-item-meta">
-                  {scopeText(block, groupName, memberName)} · {clock(block.updatedAt)}
-                </span>
-              </button>
-            ))}
-          </div>
-          <div className="memory-side-section">
-            <div className="memory-side-title">通用记忆</div>
-            <label className="memory-isolate">
-              <input
-                type="checkbox"
-                checked={loadRules}
-                onChange={toggleLoadRules}
-                data-testid="memory-load-rules"
-              />
-              新对话带上通用记忆
-            </label>
-            {rulesPath === '' ? (
-              <p className="memory-empty-line">还没接上记忆文件夹，到设置「记忆」里选</p>
-            ) : null}
-            {/* 核心记忆挪进「记忆」后仍放这一格、排最前；只写文件名，不挂「记忆」小标题 */}
-            {ruleList(
-              rules
-                .filter((rule) => sectionOf(rule) === '')
-                .map((rule) =>
-                  rule.isCore === true ? { ...rule, name: baseName(rule.name) } : rule,
-                ),
-              '',
-            )}
-          </div>
-          {/* 分类和用户记忆文件夹里的格子同名（用户 2026-12-01：「以用户目录那边为准」） */}
-          {(
-            [
-              [MEMORY_RULES_DIR_NAME, '「记忆」文件夹里还没有文件'],
-              [MEMORY_EXPERIENCE_DIR_NAME, '「经验」文件夹里还没有文件'],
-            ] as const
-          ).map(([dir, empty]) => {
-            const items = rules.filter((rule) => sectionOf(rule) === dir);
-            return (
-              <div className="memory-side-section" key={dir} data-testid={`memory-dir-${dir}`}>
-                <div className="memory-side-title">{dir}</div>
-                {rulesPath !== '' && items.length === 0 ? (
-                  <p className="memory-empty-line">{empty}</p>
-                ) : null}
-                {ruleList(items, `${dir}/`)}
-              </div>
-            );
-          })}
-          <div className="memory-side-section">
-            <div className="memory-side-title">技能</div>
-            {rulesPath !== '' && skills.length === 0 ? (
-              <p className="memory-empty-line">「技能」文件夹里还没有技能</p>
-            ) : null}
-            {skills.map((skill) => (
-              <div className="memory-rule-item" key={skill.path} data-testid="memory-skill-item">
-                <button
-                  className="memory-rule-open"
-                  type="button"
-                  title={skill.description}
-                  onClick={() =>
-                    void openDocument('project', skill.path).catch((cause) =>
-                      setError(`没能打开这份文件：${messageOf(cause)}`),
-                    )
-                  }
-                >
-                  <span>{skill.name}</span>
-                  <small>{skill.description}</small>
-                </button>
-              </div>
-            ))}
-          </div>
-          <div className="memory-side-section" data-testid="memory-mcp">
-            <div className="memory-side-title">外部工具（MCP）</div>
-            {rulesPath !== '' && mcp.length === 0 ? (
-              <p className="memory-empty-line">「MCP」文件夹里还没有外部工具</p>
-            ) : null}
-            {mcp.map((entry) => (
-              <div
-                className="memory-rule-item memory-mcp-item"
-                key={entry.file}
-                title={mcpDetail(entry)}
-                data-testid="memory-mcp-item"
-                data-state={mcpState(entry)}
-              >
-                <span>{entry.name ?? entry.file}</span>
-                <small>{mcpNote(entry)}</small>
-              </div>
-            ))}
-          </div>
-          <div className="memory-side-section">
-            <div className="memory-side-title">{MEMORY_PROJECTS_DIR_NAME}</div>
-            {groupByProject(files, MEMORY_PROJECTS_DIR_NAME).map((group) => {
-              const buttons = group.items.map(({ item, label }) => (
-                <button
-                  className="memory-project-item"
-                  type="button"
-                  key={item.path}
-                  title={item.name}
-                  data-testid="memory-page-file"
-                  onClick={() =>
-                    void openDocument('project', item.path).catch((cause) =>
-                      setError(`没能打开这份文件：${messageOf(cause)}`),
-                    )
-                  }
-                >
-                  {label}
-                </button>
-              ));
-              // 每个项目一组、默认收起：几百份资料也只占几行，点开哪个项目看哪个。
-              return group.project === '' ? (
-                <Fragment key="">{buttons}</Fragment>
-              ) : (
-                <details className="memory-project-group" key={group.project}>
-                  <summary>
-                    <span>{group.project}</span>
-                    <small>{group.items.length} 份</small>
-                  </summary>
-                  {buttons}
-                </details>
-              );
-            })}
-            {filesTruncated ? (
-              <p className="memory-empty-line">资料太多，只列了一部分；别的用右边的全文搜索找</p>
-            ) : null}
-          </div>
+          {MEMORY_SIDE_GROUPS.map((name) => (
+            <Fragment key={name}>{sideGroups[name]}</Fragment>
+          ))}
         </aside>
 
         <main className="memory-sheet" aria-label="当前内容">
@@ -1084,7 +1185,9 @@ export function MemoryPage({
             />
           ) : null}
           {panel === 'sync' ? <MemorySyncTools bridge={bridge} state={tools} /> : null}
-          {draft === null && document === null ? (
+          {fengSection !== null ? (
+            <FengPromptPane key={fengSection} section={fengSection} />
+          ) : draft === null && document === null ? (
             <div className="memory-sheet-empty">从左边选一条便签或一份文件，也可以新建便签。</div>
           ) : (
             <>
