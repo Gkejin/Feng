@@ -3,7 +3,8 @@ export interface MemoryPluginContext {
   readonly [service: string]: unknown;
   /**
    * 'memory:rules'（MEMORY_RULES_READER_SERVICE）读规则：旧实现给正文字符串，
-   * 新实现给 { text, problem }；插件两种都认，problem 非空时首条里写明原因。
+   * 新实现给 { text, problem, path }（path 是实际读到的文件绝对路径，读不到就不带）；
+   * 插件两种都认，problem 非空时首条里写明原因，老字符串没有 path 时清单里留空串。
    */
   emit(type: string, payload: Record<string, unknown>): void;
   on(type: string, listener: (payload: Record<string, unknown>) => void): () => void;

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
+import { readRulesTextDetailed } from '../../apps/base/src/memory-rules';
 import {
   MEMORY_RULES_READER_SERVICE,
   type MemoryHealthReport,
@@ -454,5 +455,18 @@ describe('规则体检覆盖记忆页同一份清单', () => {
     const message = h.firstMessage({ groupId: 'g1', memberId: 'm1', taskText: '开始干活' });
     expect(message).not.toBeNull();
     expect(message).toContain('规则没读到：读不到规则文件：系统找不到指定的路径');
+  });
+
+  it('readRulesTextDetailed 读文件夹时 path 是实际读到的那份', () => {
+    const root = mkdtempSync(join(tmpdir(), 'memory-rules-detail-'));
+    dirs.push(root);
+    const core = join(root, '记忆', '通用记忆.md');
+    mkdirSync(dirname(core), { recursive: true });
+    writeFileSync(core, '# 规则' + nl + '新位置的正文。' + nl, 'utf8');
+    writeFileSync(join(root, '通用记忆.md'), '老位置的正文。' + nl, 'utf8');
+    const result = readRulesTextDetailed(root);
+    expect(result.path).toBe(core);
+    expect(result.text).toContain('新位置的正文。');
+    expect(result.problem).toBeUndefined();
   });
 });

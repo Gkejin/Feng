@@ -20,6 +20,8 @@ const realFileSystem: RulesFileSystem = {
 export interface RulesTextResult {
   text: string;
   problem?: string;
+  /** 实际读到的那份文件的绝对路径；没读到就不带。 */
+  path?: string;
 }
 
 function reasonOf(err: unknown): string {
@@ -61,8 +63,9 @@ function readOne(path: string, fs: RulesFileSystem): RulesTextResult {
     text = text.slice(0, MAX_RULES_BYTES) + '\n\n[规则超过 256KB，已截断，请精简。]';
     problem = problem ? problem + '；规则超过 256KB，已截断' : '规则超过 256KB，已截断';
   }
-  if (problem === undefined) return { text };
-  return { text, problem };
+  const result: RulesTextResult = { text, path: resolve(path) };
+  if (problem !== undefined) result.problem = problem;
+  return result;
 }
 
 /**

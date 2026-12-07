@@ -971,13 +971,17 @@ export default async function apply(ctx, resources) {
     // 规则文本路径来自设置；测试注入假文件，仓库代码不写死任何记忆仓库路径。
     // 读法带 problem：读不到、要转码、超长截断都要在首条里说清楚；老读法只给正文。
     const reader = ctx[MEMORY_RULES_READER_SERVICE];
+    const rulesLoaded = loadRules(current);
     let rulesText = '';
     let rulesProblem = '';
-    if (loadRules(current) && typeof reader === 'function') {
+    let rulesPath = '';
+    if (rulesLoaded && typeof reader === 'function') {
       const result = reader(str(current['memory.rulesPath']));
       if (isRecord(result)) {
         rulesText = str(result['text']);
         rulesProblem = str(result['problem']);
+        // 老读法只给正文字符串，没有实际读到的文件，路径留空串。
+        rulesPath = str(result['path']);
       } else {
         rulesText = str(result);
       }
@@ -996,6 +1000,20 @@ export default async function apply(ctx, resources) {
         rulesProblem !== '' ||
         groupBlocks.length > 0 ||
         memberBlocks.length > 0,
+      // 给「下次新对话会带上」总览和只读预览用；只报这次拼首条实际取了什么，不另拼一遍。
+      parts: {
+        rules: {
+          loaded: rulesLoaded,
+          path: rulesPath,
+          lines:
+            rulesText === ''
+              ? 0
+              : rulesText.replace(/(\r\n|\n|\r)$/, '').split(/\r\n|\n|\r/).length,
+          problem: rulesProblem,
+        },
+        groupNotes: groupBlocks.map((block) => ({ id: str(block.id), label: str(block.label) })),
+        memberNotes: memberBlocks.map((block) => ({ id: str(block.id), label: str(block.label) })),
+      },
     };
   }
 
@@ -1538,10 +1556,12 @@ export default async function apply(ctx, resources) {
     }
 
     if (op === 'compose') {
+      const composed = composeFor({ groupId, memberId, taskText: str(record['taskText']) });
       return {
         op,
-        composition: composeFor({ groupId, memberId, taskText: str(record['taskText']) })
-          .composition,
+        composition: composed.composition,
+        composeParts: composed.parts,
+        carried: composed.carried,
         blocks: memoryStore.list(),
         // 记忆状态的契约要求带 changes：漏了这一项，回包在基座那一层就被当成格式不对丢掉。
         changes: [],

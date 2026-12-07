@@ -36,7 +36,7 @@ import { createAuditWriter } from './audit';
 import { createAvatarStore } from './avatar-store';
 import { createButlerSecretVault } from './butler-secret-vault';
 import { createFengModelLaunchStore } from './feng-model-launch';
-import { readRulesText } from './memory-rules';
+import { readRulesTextDetailed, type RulesTextResult } from './memory-rules';
 import {
   APPROVALS_STORE_SERVICE,
   createApprovalsStore,
@@ -297,7 +297,9 @@ async function main(): Promise<void> {
     take: (nonce: string) => butlerSecretVault.take(nonce, currentPluginId() ?? ''),
   });
   // 规则路径可以是文件，也可以是「我的」这样的记忆文件夹（读最外层的通用记忆.md）。
-  kernel.ctx.provide(MEMORY_RULES_READER_SERVICE, (path: string): string => readRulesText(path));
+  kernel.ctx.provide(MEMORY_RULES_READER_SERVICE, (path: string): RulesTextResult =>
+    readRulesTextDetailed(path),
+  );
   // 默认仍是 M2 的同进程兜底；M4-隔3 的跨进程路径由环境变量显式开启，
   // spike 数字达标且独立 verify:isolation 验过三类探针后才切，不带病切换。
   const useProcessHost = process.env['FENG_PLUGIN_HOST'] === 'process';

@@ -367,6 +367,31 @@ export interface MemoryCommandPayload extends Partial<MemoryWriteInput> {
   readonly documentVersion?: string;
 }
 
+/** compose 回包里的一张便签：编号给引用用，名字给总览显示。 */
+export interface MemoryComposeNote {
+  readonly id: string;
+  readonly label: string;
+}
+
+/**
+ * compose 的拆好清单：只说这次拼首条实际用了什么，给「下次新对话会带上」总览和只读预览用。
+ * 界面照这份显示，不再照 plugins/memory/state.mjs composeFirstMessage 另拼一遍。
+ */
+export interface MemoryComposeParts {
+  readonly rules: {
+    /** 「新对话带上通用记忆」开关开没开；关着时其余字段是空值。 */
+    readonly loaded: boolean;
+    /** 实际读到的那份文件的绝对路径；开关关着、读不到或老读法只给正文时为空串。 */
+    readonly path: string;
+    /** 这次带进首条的正文行数。 */
+    readonly lines: number;
+    /** 读不到、要转码或截断的原因；没有就空串。 */
+    readonly problem: string;
+  };
+  readonly groupNotes: readonly MemoryComposeNote[];
+  readonly memberNotes: readonly MemoryComposeNote[];
+}
+
 export interface MemoryStateEvent {
   readonly type: typeof MEMORY_STATE_EVENT;
   readonly pluginId: string;
@@ -379,6 +404,9 @@ export interface MemoryStateEvent {
     readonly changes: readonly MemoryChange[];
     readonly capacity?: MemoryCapacity;
     readonly composition?: string;
+    readonly composeParts?: MemoryComposeParts;
+    /** 这次首条有没有带上规则、便签或原因；什么都没带时派活照发原话。 */
+    readonly carried?: boolean;
     readonly code?: string;
     readonly error?: string;
     readonly current?: MemoryBlock | null;
@@ -683,6 +711,26 @@ function isSessionReview(value: unknown): value is MemorySessionReview {
   );
 }
 
+function isMemoryComposeNote(value: unknown): value is MemoryComposeNote {
+  return isRecord(value) && typeof value['id'] === 'string' && typeof value['label'] === 'string';
+}
+
+function isMemoryComposeParts(value: unknown): value is MemoryComposeParts {
+  if (!isRecord(value) || !isRecord(value['rules'])) return false;
+  const rules = value['rules'];
+  if (
+    typeof rules['loaded'] !== 'boolean' ||
+    typeof rules['path'] !== 'string' ||
+    typeof rules['lines'] !== 'number' ||
+    typeof rules['problem'] !== 'string'
+  ) {
+    return false;
+  }
+  return ['groupNotes', 'memberNotes'].every(
+    (key) => Array.isArray(value[key]) && value[key].every(isMemoryComposeNote),
+  );
+}
+
 export function parseMemoryStateEvent(value: unknown): MemoryStateEvent | null {
   if (
     !isRecord(value) ||
@@ -814,6 +862,11 @@ export function parseMemoryStateEvent(value: unknown): MemoryStateEvent | null {
       ...(isBlock(state['block']) ? { block: state['block'] } : {}),
       ...(isCapacity(state['capacity']) ? { capacity: state['capacity'] } : {}),
       ...(typeof state['composition'] === 'string' ? { composition: state['composition'] } : {}),
+      // 清单形状不对只丢这两项，别把整包当格式不对丢掉，免得便签和规则都不刷新。
+      ...(isMemoryComposeParts(state['composeParts'])
+        ? { composeParts: state['composeParts'] }
+        : {}),
+      ...(typeof state['carried'] === 'boolean' ? { carried: state['carried'] } : {}),
       ...(typeof state['code'] === 'string' ? { code: state['code'] } : {}),
       ...(typeof state['error'] === 'string' ? { error: state['error'] } : {}),
       ...(state['current'] === null
