@@ -304,10 +304,16 @@ export function fuzzyFindText(content: string, oldText: string): FuzzyMatchResul
   };
 }
 
-function countOccurrences(content: string, oldText: string): number {
-  const fuzzyContent = normalizeForFuzzyMatch(content);
-  const fuzzyOldText = normalizeForFuzzyMatch(oldText);
-  return fuzzyContent.split(fuzzyOldText).length - 1;
+/** Count every occurrence, including overlapping ones (search resumes at index + 1). */
+function countOccurrences(content: string, text: string): number {
+  if (text.length === 0) return 0;
+  let count = 0;
+  let index = content.indexOf(text);
+  while (index !== -1) {
+    count++;
+    index = content.indexOf(text, index + 1);
+  }
+  return count;
 }
 
 function getNotFoundError(path: string, editIndex: number, totalEdits: number): Error {
@@ -395,7 +401,11 @@ export function applyEditsToNormalizedContent(
       throw getNotFoundError(path, i, normalizedEdits.length);
     }
 
-    const occurrences = countOccurrences(replacementBaseContent, edit.oldText);
+    // Count with the text each path actually matched: exact text in the base
+    // content, or the normalized text in the fuzzy-normalized content.
+    const occurrences = matchResult.usedFuzzyMatch
+      ? countOccurrences(matchResult.contentForReplacement, normalizeForFuzzyMatch(edit.oldText))
+      : countOccurrences(replacementBaseContent, edit.oldText);
     if (occurrences > 1) {
       throw getDuplicateError(path, i, normalizedEdits.length, occurrences);
     }
