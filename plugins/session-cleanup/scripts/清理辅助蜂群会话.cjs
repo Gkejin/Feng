@@ -92,6 +92,8 @@ function cfgFromEnv() {
       ),
     ledgerRoot: process.env.PAI_CLEAN_LEDGER_ROOT || process.cwd(),
     registry: process.env.PAI_CLEAN_REGISTRY || path.join(os.tmpdir(), '派子代理会话目录.json'),
+    // 清理自己的运行锁只放系统临时目录；单测和自测用注入的假目录，绝不占用用户目录。
+    lockFile: process.env.PAI_CLEAN_LOCK || path.join(os.tmpdir(), '清理辅助蜂群会话.lock'),
     trash: process.env.PAI_CLEAN_TRASH || '',
     // 临时目录：默认系统临时目录；自测时注入假的。
     tempDir: process.env.PAI_CLEAN_TEMP || '',
@@ -300,7 +302,22 @@ function readRegistry(file) {
 }
 
 function writeRegistry(cfg, registry) {
-  fs.writeFileSync(cfg.registry, JSON.stringify(registry, null, 1) + '\n');
+  // 先写同目录临时文件再改名：中途出问题也不会留下半截 JSON 给下一轮读到。
+  const tmp = path.join(
+    path.dirname(cfg.registry),
+    '.' + path.basename(cfg.registry) + '.' + process.pid + '.' + Date.now() + '.tmp',
+  );
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(registry, null, 1) + '\n');
+    fs.renameSync(tmp, cfg.registry);
+  } catch (e) {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+      /* 临时文件本来就不在 */
+    }
+    throw e;
+  }
 }
 
 // 回执目录指着的对话：运行信息.json 优先，没写就倒着翻日志里的「已发出」那一步。
@@ -881,20 +898,93 @@ function emitPlan(items, out, json) {
   }
 }
 
+function emptyApplyResult() {
+  return { deleted: [], absent: [], failed: [] };
+}
+
+function applyItem(path, outcome, reason = '') {
+  return { path: String(path), outcome, reason: String(reason || '') };
+}
+
+function outcomeOf(value, fallback = 'failed') {
+  const s = String(value ?? '').toLowerCase();
+  if (s === 'deleted' || s.includes('已删') || s.includes('删除成功')) return 'deleted';
+  if (s === 'absent' || s === 'missing' || s.includes('本来就不在') || s.includes('已不在'))
+    return 'absent';
+  if (s === 'failed' || s === 'error' || s.includes('失败')) return 'failed';
+  return fallback;
+}
+
+function mergeApplyResult(target, items) {
+  for (const it of items || []) {
+    if (!it || !it.path) continue;
+    target[it.outcome].push(applyItem(it.path, it.outcome, it.reason));
+  }
+  return target;
+}
+
+// 一批的回执可能来自 PowerShell，也可能来自单测注入的假回收站；没回执的路径按整批成败兜底。
+function batchResults(raw, batch) {
+  let list = [];
+  if (Array.isArray(raw)) list = raw;
+  else if (raw && typeof raw === 'object' && Array.isArray(raw.结果)) list = raw.结果;
+  else if (raw && typeof raw === 'object' && Array.isArray(raw.results)) list = raw.results;
+  else if (raw && typeof raw === 'object' && Array.isArray(raw.deleted)) {
+    list = [
+      ...raw.deleted.map((p) => applyItem(p, 'deleted')),
+      ...(raw.absent || []).map((p) => applyItem(p, 'absent')),
+      ...(raw.failed || []).map((p) => (typeof p === 'string' ? applyItem(p, 'failed') : p)),
+    ];
+  } else if (raw && typeof raw === 'object') {
+    return batch.map((p) =>
+      applyItem(p, outcomeOf(raw.outcome ?? raw.结果, 'deleted'), raw.reason ?? raw.原因 ?? ''),
+    );
+  }
+  const byPath = new Map();
+  for (const item of list) {
+    const o = item && typeof item === 'object' ? item : {};
+    const p = String(o.path ?? o.路径 ?? '');
+    if (!p) continue;
+    byPath.set(p, applyItem(p, outcomeOf(o.outcome ?? o.结果, 'failed'), o.reason ?? o.原因 ?? ''));
+  }
+  return batch.map(
+    (p) =>
+      byPath.get(p) ||
+      applyItem(
+        p,
+        raw === undefined ? 'deleted' : 'failed',
+        raw === undefined ? '' : '分批没有回执',
+      ),
+  );
+}
+
 function recycleBatch(paths, progress) {
   if (progress) process.stderr.write(`送回收站 ${paths.length} 项...\n`);
   const quoted = paths.map((p) => `  '${p.replace(/'/g, "''")}'`).join(',\n');
   const script = [
+    '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+    '$ErrorActionPreference = "Continue"',
     'Add-Type -AssemblyName Microsoft.VisualBasic',
     '$paths = @(',
     quoted,
     ')',
     'foreach ($p in $paths) {',
+    '  $outcome = "failed"',
+    '  $reason = ""',
     '  if (Test-Path -LiteralPath $p -PathType Leaf) {',
-    '    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs, [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin)',
+    '    try {',
+    '      [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs, [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin)',
+    '      if (Test-Path -LiteralPath $p) { $outcome = "failed"; $reason = "删完还在" } else { $outcome = "deleted" }',
+    '    } catch { $outcome = "failed"; $reason = $_.Exception.Message }',
     '  } elseif (Test-Path -LiteralPath $p -PathType Container) {',
-    '    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs, [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin)',
+    '    try {',
+    '      [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs, [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin)',
+    '      if (Test-Path -LiteralPath $p) { $outcome = "failed"; $reason = "删完还在" } else { $outcome = "deleted" }',
+    '    } catch { $outcome = "failed"; $reason = $_.Exception.Message }',
+    '  } else {',
+    '    $outcome = "absent"',
     '  }',
+    '  [pscustomobject]@{ path = $p; outcome = $outcome; reason = $reason } | ConvertTo-Json -Compress',
     '}',
   ].join('\n');
   const encoded = Buffer.from(script, 'utf16le').toString('base64');
@@ -903,10 +993,35 @@ function recycleBatch(paths, progress) {
     ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
     { encoding: 'utf8', timeout: 120000, windowsHide: true },
   );
-  if (r.error || r.status !== 0)
-    throw new Error(
-      `删进回收站失败：${(r.stderr || r.error || r.stdout || '').toString().slice(0, 500)}`,
+  const failedBatch =
+    r.error || r.status !== 0
+      ? `删进回收站失败：${(r.stderr || r.error || r.stdout || '').toString().slice(0, 500)}`
+      : '';
+  const reported = [];
+  const seen = new Set();
+  for (const line of String(r.stdout || '').split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    let row;
+    try {
+      row = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!row || !row.path) continue;
+    seen.add(String(row.path));
+    reported.push(
+      applyItem(
+        row.path,
+        outcomeOf(row.outcome, failedBatch ? 'failed' : 'deleted'),
+        row.reason || failedBatch,
+      ),
     );
+  }
+  for (const p of paths) {
+    if (!seen.has(String(p)))
+      reported.push(applyItem(p, failedBatch ? 'failed' : 'deleted', failedBatch));
+  }
+  return reported;
 }
 
 // 分批：一批最多 200 项，路径总字数不过 maxChars。-EncodedCommand 是脚本转 UTF-16 再 base64，
@@ -929,10 +1044,20 @@ function splitBatches(paths, maxChars = 10000, maxCount = 200) {
   return out;
 }
 
-// 量大时分批送，不弹确认；进度写 stderr。
-function recycle(paths) {
-  const debug = !!process.env.PAI_CLEAN_PROGRESS;
-  for (const batch of splitBatches(paths)) recycleBatch(batch, debug);
+// 量大时分批送，不弹确认；一批失败只影响这一批，别的批照样记成败。
+function recycle(paths, progress, deps = {}) {
+  const result = emptyApplyResult();
+  const batchFn = typeof deps.recycleBatch === 'function' ? deps.recycleBatch : recycleBatch;
+  for (const batch of splitBatches(paths)) {
+    let raw;
+    try {
+      raw = batchFn(batch, progress);
+    } catch (e) {
+      raw = batch.map((p) => applyItem(p, 'failed', e instanceof Error ? e.message : String(e)));
+    }
+    mergeApplyResult(result, batchResults(raw, batch));
+  }
+  return result;
 }
 
 // === 临时目录清理：按前缀认我们留下的东西，豁免规则集中在这里 ===
@@ -1104,20 +1229,114 @@ function tempSummary(items) {
   };
 }
 
-function apply(paths, cfg) {
-  if (!paths.length) return;
-  if (cfg.trash) {
-    fs.mkdirSync(cfg.trash, { recursive: true });
-    for (const p of paths) {
-      const name = `${path.basename(p)}-${Date.now()}-${Math.floor(Math.random() * 100000)}`;
-      fs.renameSync(p, path.join(cfg.trash, name));
-    }
-    return;
+function apply(paths, cfg, deps = {}) {
+  const result = emptyApplyResult();
+  if (!paths.length) return result;
+  if (typeof deps.recycle === 'function') {
+    return mergeApplyResult(result, batchResults(deps.recycle(paths, cfg), paths));
   }
-  recycle(paths);
+  if (typeof deps.recycleBatch === 'function' || !cfg.trash) {
+    // recycle 已经是按批合并好的 {deleted, absent, failed}，直接当结果用。
+    return recycle(paths, !!process.env.PAI_CLEAN_PROGRESS, deps);
+  }
+  fs.mkdirSync(cfg.trash, { recursive: true });
+  for (const p of paths) {
+    if (!fs.existsSync(p)) {
+      result.absent.push(applyItem(p, 'absent'));
+      continue;
+    }
+    const name = `${path.basename(p)}-${Date.now()}-${Math.floor(Math.random() * 100000)}`;
+    try {
+      fs.renameSync(p, path.join(cfg.trash, name));
+      result.deleted.push(applyItem(p, 'deleted'));
+    } catch (e) {
+      result.failed.push(applyItem(p, 'failed', e instanceof Error ? e.message : String(e)));
+    }
+  }
+  return result;
 }
 
+function lockFilePath(cfg) {
+  return cfg.lockFile || path.join(os.tmpdir(), '清理辅助蜂群会话.lock');
+}
+
+function readLockPid(file) {
+  try {
+    const o = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const pid = Number(o.pid || o.进程号 || 0);
+    return Number.isInteger(pid) && pid > 0 ? pid : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function acquireRunLock(cfg) {
+  const file = lockFilePath(cfg);
+  let lastError;
+  for (let i = 0; i < 2; i++) {
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const fd = fs.openSync(file, 'wx');
+      try {
+        fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, at: Date.now() }) + '\n');
+      } finally {
+        fs.closeSync(fd);
+      }
+      return { file, acquired: true };
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      const owner = readLockPid(file);
+      if (owner && lockOwnerAlive(file)) return { file, acquired: false, pid: owner };
+      try {
+        fs.unlinkSync(file);
+      } catch {
+        /* 残留锁刚被别人清掉 */
+      }
+      lastError = e;
+    }
+  }
+  throw lastError || new Error('清理锁一直被占用');
+}
+
+function releaseRunLock(lock) {
+  if (!lock || !lock.acquired) return;
+  if (readLockPid(lock.file) !== process.pid) return;
+  try {
+    fs.unlinkSync(lock.file);
+  } catch {
+    /* 已经不在就算了 */
+  }
+}
+
+function busyRunResult(out, o, lock) {
+  const message = `正在清理（进程 ${lock.pid}）`;
+  const emit = typeof out === 'function' ? out : () => {};
+  if (o && o.json) emit(JSON.stringify({ 状态: '失败', 原因: message, 锁文件: lock.file }));
+  else emit(`失败\t${message}`);
+  return { ok: false, busy: true, message, deletedIds: [], failedPaths: [] };
+}
+
+// 同一时刻只跑一份：锁放系统临时目录，进程还活着就直接回失败，残留锁清掉接着跑。
 function run(cfg, o, out, deps = {}) {
+  const lock = acquireRunLock(cfg);
+  if (!lock.acquired) return busyRunResult(out, o, lock);
+  try {
+    return runUnlocked(cfg, o, out, deps);
+  } finally {
+    releaseRunLock(lock);
+  }
+}
+
+// 逐项回执按路径归好：deleted/absent 都算文件不在了，failed 留在登记表里。
+function applyOutcomeMap(result) {
+  const map = new Map();
+  for (const it of result.deleted) map.set(it.path, { outcome: 'deleted', reason: it.reason });
+  for (const it of result.absent) map.set(it.path, { outcome: 'absent', reason: it.reason });
+  for (const it of result.failed) map.set(it.path, { outcome: 'failed', reason: it.reason });
+  return map;
+}
+
+function runUnlocked(cfg, o, out, deps = {}) {
   const sessions = collect(cfg, deps);
   const now = Date.now();
   const handbacks = recentHandbackIds(cfg, o.交回后分钟, now);
@@ -1129,15 +1348,33 @@ function run(cfg, o, out, deps = {}) {
   if (o.list) {
     emitList(sessions, out, o.json);
     emitTemp(temp, out, o.json);
-    return { sessions, items: [], temp, tempStat, research: scanned.research, deletedIds: [] };
+    return {
+      sessions,
+      items: [],
+      temp,
+      tempStat,
+      research: scanned.research,
+      deletedIds: [],
+      failedPaths: [],
+      partial: false,
+    };
   }
   const items = plan(sessions, o, handbacks, allHandbacks, now);
   emitPlan(items, out, o.json);
   emitTemp(temp, out, o.json);
   if (o.dryRun)
-    return { sessions, items, temp, tempStat, research: scanned.research, deletedIds: [] };
+    return {
+      sessions,
+      items,
+      temp,
+      tempStat,
+      research: scanned.research,
+      deletedIds: [],
+      failedPaths: [],
+      partial: false,
+    };
+  const deletable = [];
   const paths = [];
-  const ids = [];
   const marvisIds = [];
   const hiddenIds = [];
   for (const it of items) {
@@ -1145,35 +1382,107 @@ function run(cfg, o, out, deps = {}) {
     if (String(it.cli).toLowerCase() === 'marvis')
       (it.status === '侧栏下面' ? hiddenIds : marvisIds).push(it.id);
     else {
+      deletable.push(it);
       paths.push(...it.paths);
-      ids.push(it.id);
     }
   }
   // 侧栏上看得见的先删，删完更早的那页才会露出来
   marvisIds.push(...hiddenIds);
-  apply(paths, cfg);
-  // 顺带清 %TEMP% 里按前缀认出来的东西：一律送回收站，分批循环送，不弹确认。
-  apply(
-    temp.filter((t) => t.action === 'delete').map((t) => t.path),
-    cfg,
-  );
+  const failLine = (p, reason) => {
+    if (o.json) out(JSON.stringify({ 状态: '失败', 路径: String(p), 原因: String(reason || '') }));
+    else out('失败\t' + p + '\t' + (reason || ''));
+  };
+  let sessionResult;
+  try {
+    sessionResult = apply(paths, cfg, deps);
+  } catch (e) {
+    // 整批自己抛错（比如回收站建不出来）：已经不在的算删掉，其余按失败留着，
+    // 别把已删的编号漏在登记表里。
+    sessionResult = emptyApplyResult();
+    const reason = e instanceof Error ? e.message : String(e);
+    for (const it of deletable) {
+      for (const p of it.paths) {
+        if (fs.existsSync(p)) sessionResult.failed.push(applyItem(p, 'failed', reason));
+        else sessionResult.deleted.push(applyItem(p, 'deleted'));
+      }
+    }
+  }
+  const outcomeByPath = applyOutcomeMap(sessionResult);
+  const deletedIds = [];
+  const failedPaths = [];
+  let doneCount = 0;
+  for (const it of deletable) {
+    let done = true;
+    for (const p of it.paths) {
+      const hit = outcomeByPath.get(p);
+      // 没回执的路径按失败算，不能因为分批漏了一条回执就把它从登记表划掉。
+      if (!hit || hit.outcome === 'failed') {
+        done = false;
+        failedPaths.push(p);
+        failLine(p, hit ? hit.reason : '分批没有回执');
+      }
+    }
+    if (done) {
+      deletedIds.push(it.id);
+      doneCount += 1;
+    }
+  }
+  // 顺带清 %TEMP% 里按前缀认出来的东西：一律送回收站，分批循环送，不弹确认；失败路径也列出来。
+  let tempResult = emptyApplyResult();
+  try {
+    tempResult = apply(
+      temp.filter((t) => t.action === 'delete').map((t) => t.path),
+      cfg,
+      deps,
+    );
+  } catch {
+    // 临时目录这一批自己失败就当没删，不影响会话登记表的更新。
+  }
+  for (const it of tempResult.failed) {
+    failedPaths.push(it.path);
+    failLine(it.path, it.reason);
+  }
   // Marvis 对话走它界面里的删除，不留副本（用户 2026-11-23：「不要弄副本，直接进回收站。用完即删」）
   for (const id of marvisIds) {
     try {
       deleteMarvisConv(cfg, id, deps);
-      ids.push(id);
+      deletedIds.push(id);
     } catch (e) {
       out(`留\tMarvis\t${id}\t删除失败\t${e.message}`);
     }
   }
   // 文件已经没了的登记也一并划掉，免得登记表越积越长；Marvis 读不到界面时不算已不在。
   const gone = sessions.filter((s) => s.status === '已不在').map((s) => s.id);
-  if (ids.length || gone.length) {
+  if (deletedIds.length || gone.length) {
     const registry = readRegistry(cfg.registry);
-    for (const id of [...ids, ...gone]) delete registry[id];
+    for (const id of [...deletedIds, ...gone]) delete registry[id];
     writeRegistry(cfg, registry);
   }
-  return { sessions, items, temp, tempStat, research: scanned.research, deletedIds: ids };
+  const partial = failedPaths.length > 0;
+  if (partial) {
+    if (o.json)
+      out(
+        JSON.stringify({ 状态: '部分完成', 已删会话: doneCount, 失败路径数: failedPaths.length }),
+      );
+    else
+      out(
+        '只做完一部分：删掉 ' +
+          doneCount +
+          ' 个会话，' +
+          failedPaths.length +
+          ' 条路径没删成；登记表只划掉删掉的，其余留着',
+      );
+  }
+  return {
+    sessions,
+    items,
+    temp,
+    tempStat,
+    research: scanned.research,
+    deletedIds,
+    failedPaths,
+    partial,
+  };
 }
 
 let selftestPrefixRank = [];
@@ -1214,6 +1523,8 @@ function selftest() {
       ledgerRoot: path.join(root, '项目'),
       registry: path.join(root, '登记表.json'),
       trash: path.join(root, '回收站'),
+      // 自测：运行锁也放假的目录，绝不占真实的系统临时目录
+      lockFile: path.join(root, '清理锁.lock'),
       // 自测：临时目录也造假，绝不扫真实的 %TEMP%
       tempDir: path.join(root, '临时目录'),
       handoffRoots: [path.join(root, '项目/projX/交接')],

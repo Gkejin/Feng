@@ -28,6 +28,7 @@ interface CleanupCfg {
   ledgerRoot: string;
   registry: string;
   trash: string;
+  lockFile: string;
   tempDir: string;
   queueFile: string;
   receiptRoot: string;
@@ -44,6 +45,15 @@ interface PlanOptions {
   交回后分钟: number;
 }
 
+interface RunResult {
+  ok?: boolean;
+  busy?: boolean;
+  message?: string;
+  deletedIds: string[];
+  failedPaths?: string[];
+  partial?: boolean;
+}
+
 interface CleanupModule {
   collect(cfg: CleanupCfg, deps?: Record<string, unknown>): CleanupSession[];
   plan(
@@ -53,6 +63,12 @@ interface CleanupModule {
     allHandbacks?: Map<string, unknown>,
     now?: number,
   ): CleanupPlanItem[];
+  run(
+    cfg: CleanupCfg,
+    options: Record<string, unknown>,
+    out: (line: string) => void,
+    deps?: Record<string, unknown>,
+  ): RunResult;
 }
 
 const cleanup = requireCjs(
@@ -79,6 +95,7 @@ function fixture(): { cfg: CleanupCfg; register: (id: string, cli: string) => vo
     ledgerRoot: join(root, '项目'),
     registry: join(root, '登记表.json'),
     trash: join(root, '回收站'),
+    lockFile: join(root, '清理锁.lock'),
     tempDir: join(root, '临时目录'),
     queueFile: join(root, '待派.json'),
     receiptRoot: join(root, '回执'),
@@ -261,5 +278,82 @@ describe('清理辅助蜂群会话：Marvis 对话按最后时间守 7 天', () 
     old(work, 8);
     const aged = runPlan();
     expect(aged.items.find((i) => i.id === id)?.action).toBe('delete');
+  });
+});
+
+describe('清理辅助蜂群会话：部分失败与同时只跑一份', () => {
+  function batchFixture() {
+    const { cfg, register } = fixture();
+    const history = join(cfg.home, '.codebuddy', 'file-history');
+    writeFileSync(join(history, 'aaa-first.json'), '{}\n');
+    old(join(history, 'aaa-first.json'));
+    const second: string[] = [];
+    for (let i = 0; i < 250; i += 1) {
+      const p = join(history, 'bbb-second-' + i + '.json');
+      writeFileSync(p, '{}\n');
+      old(p);
+      second.push(p);
+    }
+    register('aaa-first', 'codebuddy');
+    register('bbb-second', 'codebuddy');
+    return { cfg, second };
+  }
+
+  const runOptions = () => ({
+    ids: [] as string[],
+    list: false,
+    clean: true,
+    dryRun: false,
+    json: false,
+    force: false,
+    交回后分钟: 0,
+  });
+
+  it('第 2 批失败：第 1 批从登记表移除、没删的留着，输出列出失败路径并说明只做完一部分', () => {
+    const { cfg, second } = batchFixture();
+    const outLines: string[] = [];
+    let batch = 0;
+    const deps = {
+      recycleBatch: (paths: string[]) => {
+        batch += 1;
+        return paths.map((p) => ({
+          path: p,
+          outcome: batch === 1 ? 'deleted' : 'failed',
+          reason: batch === 1 ? '' : '假回收站拒绝删除',
+        }));
+      },
+    };
+    const res = cleanup.run(cfg, runOptions(), (line) => outLines.push(line), deps);
+
+    expect(batch).toBeGreaterThan(1);
+    expect(res.deletedIds).toContain('aaa-first');
+    expect(res.deletedIds).not.toContain('bbb-second');
+    expect(res.partial).toBe(true);
+    expect((res.failedPaths ?? []).every((p) => String(p).includes('bbb-second-'))).toBe(true);
+    expect((res.failedPaths ?? []).length).toBeGreaterThan(0);
+    const registry = JSON.parse(fs.readFileSync(cfg.registry, 'utf8')) as Record<string, unknown>;
+    expect(registry['aaa-first']).toBeUndefined();
+    expect(registry['bbb-second']).toBeDefined();
+    const output = outLines.join('\n');
+    expect(output).toContain(second[249]);
+    expect(output).toContain('只做完一部分');
+  });
+
+  it('两次 run() 同时发：占着锁的那份在跑，另一份直接回「正在清理」', () => {
+    const { cfg } = batchFixture();
+    const holder: { inner: RunResult | null } = { inner: null };
+    const deps = {
+      recycle: () => {
+        holder.inner ??= cleanup.run(cfg, runOptions(), () => undefined, {});
+        return [];
+      },
+    };
+    const outer = cleanup.run(cfg, runOptions(), () => undefined, deps);
+
+    expect(holder.inner).not.toBeNull();
+    expect(holder.inner?.busy).toBe(true);
+    expect(String(holder.inner?.message ?? '')).toContain('正在清理');
+    expect(outer.busy).toBeFalsy();
+    expect(existsSync(cfg.lockFile)).toBe(false);
   });
 });

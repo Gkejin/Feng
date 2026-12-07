@@ -251,8 +251,18 @@ export default function apply(ctx, resources, dependencies = {}) {
     ...dependencies,
     executor: dependencies.executor ?? createProcessExecutor(resources?.exec),
   };
+  // 自动清理和手动确认走同一条串行队列：同一时刻只跑一份，后到的排在前一份后面。
+  let queue = Promise.resolve();
+  const enqueue = (task) => {
+    const next = queue.then(task, task);
+    queue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  };
   const stopCommand = ctx.on(SESSION_CLEANUP_COMMAND_EVENT, (payload) =>
-    handleSessionCleanupCommand(ctx, resources, payload, boundDependencies),
+    enqueue(() => handleSessionCleanupCommand(ctx, resources, payload, boundDependencies)),
   );
   ctx.effect(
     () => () => {
@@ -265,19 +275,18 @@ export default function apply(ctx, resources, dependencies = {}) {
   // 定时器记在这里，卸载时由下面那个 effect 清掉；清掉以后再推进时间也不会再跑。
   let firstTimer = null;
   let dailyTimer = null;
-  let autoRunning = false;
 
   async function runAutoCleanup() {
-    // 上一轮还没跑完就跳过这一拍，不让两份清理叠在一起动脚本。
-    if (autoRunning) return;
-    autoRunning = true;
     try {
-      // 跑完（成功或脚本自己报错）都由这条命令发 session-cleanup/state，这里只兜住意外的抛出。
-      await handleSessionCleanupCommand(
-        ctx,
-        resources,
-        { op: 'cleanAll', confirm: true },
-        boundDependencies,
+      // 和手动命令共用同一条串行队列；跑完（成功或脚本自己报错）都由这条命令发
+      // session-cleanup/state，这里只兜住意外的抛出。
+      await enqueue(() =>
+        handleSessionCleanupCommand(
+          ctx,
+          resources,
+          { op: 'cleanAll', confirm: true },
+          boundDependencies,
+        ),
       );
     } catch (error) {
       // 自动清理失败只留一条状态事件当日志，不往装载流程里抛。
@@ -290,8 +299,6 @@ export default function apply(ctx, resources, dependencies = {}) {
       } catch {
         // 卸载后宿主已经收回事件通道，没什么可记的了，也不再往外抛。
       }
-    } finally {
-      autoRunning = false;
     }
   }
 

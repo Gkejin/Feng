@@ -5,11 +5,13 @@ const sessionCleanupModulePath = String('../../plugins/session-cleanup/server/in
 const {
   AUTO_CLEANUP_FIRST_DELAY_MS,
   AUTO_CLEANUP_INTERVAL_MS,
+  SESSION_CLEANUP_COMMAND_EVENT,
   SESSION_CLEANUP_STATE_EVENT,
   default: applySessionCleanup,
 } = (await import(sessionCleanupModulePath)) as unknown as {
   AUTO_CLEANUP_FIRST_DELAY_MS: number;
   AUTO_CLEANUP_INTERVAL_MS: number;
+  SESSION_CLEANUP_COMMAND_EVENT: string;
   SESSION_CLEANUP_STATE_EVENT: string;
   default: (
     ctx: TimerContext,
@@ -46,6 +48,7 @@ interface TimerContext {
 interface Harness {
   calls: ExecutorCall[];
   states: Record<string, unknown>[];
+  dispatch(payload: Record<string, unknown>): Promise<Record<string, unknown> | undefined>;
   unload(): void;
 }
 
@@ -65,10 +68,11 @@ function planLine(id: string): string {
   });
 }
 
-function makeHarness(options: { fsThrows?: boolean } = {}): Harness {
+function makeHarness(options: { fsThrows?: boolean; executor?: TimerExecutor } = {}): Harness {
   const states: Record<string, unknown>[] = [];
   const calls: ExecutorCall[] = [];
   const disposers: Dispose[] = [];
+  const listeners = new Map<string, Set<Listener>>();
   const ctx: TimerContext = {
     fs() {
       // fsThrows 模拟宿主能力出岔子：读设置这一路直接抛，验证自动清理只记一条事件、不往外抛。
@@ -80,8 +84,13 @@ function makeHarness(options: { fsThrows?: boolean } = {}): Harness {
         readText: () => Promise.resolve(JSON.stringify({ script: SCRIPT })),
       };
     },
-    on() {
-      return () => undefined;
+    on(event, listener) {
+      const set = listeners.get(event) ?? new Set<Listener>();
+      set.add(listener);
+      listeners.set(event, set);
+      return () => {
+        set.delete(listener);
+      };
     },
     emit(event, payload) {
       if (event === SESSION_CLEANUP_STATE_EVENT) {
@@ -96,8 +105,9 @@ function makeHarness(options: { fsThrows?: boolean } = {}): Harness {
       return () => undefined;
     },
   };
-  const executor: TimerExecutor = (program, args, options) => {
-    calls.push({ program, args: [...args], timeoutMs: options.timeoutMs });
+  const executor: TimerExecutor = (program, args, execOptions) => {
+    calls.push({ program, args: [...args], timeoutMs: execOptions.timeoutMs });
+    if (options.executor) return options.executor(program, args, execOptions);
     return Promise.resolve({
       stdout: planLine('s-1'),
       stderr: '',
@@ -110,6 +120,13 @@ function makeHarness(options: { fsThrows?: boolean } = {}): Harness {
   return {
     calls,
     states,
+    async dispatch(payload) {
+      const pending = [...(listeners.get(SESSION_CLEANUP_COMMAND_EVENT) ?? [])].map((listener) =>
+        listener(payload),
+      );
+      await Promise.all(pending);
+      return states.at(-1);
+    },
     // 卸载：插件宿主逆序收回 effect，这里按同样的顺序把定时器清掉。
     unload() {
       for (const dispose of [...disposers].reverse()) {
@@ -218,5 +235,48 @@ describe('辅助蜂群会话清理插件：每天自动清一次', () => {
       ok: false,
       message: '每天自动清理没能跑完（原因：fs 用不了）',
     });
+  });
+
+  it('并发发两次 cleanAll：自动和手动共走一条队列，执行器串行跑不重叠', async () => {
+    let active = 0;
+    let maxActive = 0;
+    const gates: (() => void)[] = [];
+    const harness = makeHarness({
+      executor: () => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        return new Promise<{
+          stdout: string;
+          stderr: string;
+          exitCode: number;
+          timedOut: boolean;
+        }>((resolve) => {
+          gates.push(() => {
+            active -= 1;
+            resolve({ stdout: planLine('s-1'), stderr: '', exitCode: 0, timedOut: false });
+          });
+        });
+      },
+    });
+
+    const flush = async () => {
+      for (let i = 0; i < 30; i += 1) await Promise.resolve();
+    };
+    const first = harness.dispatch({ op: 'cleanAll', confirm: true });
+    const second = harness.dispatch({ op: 'cleanAll', confirm: true });
+    await flush();
+    expect(harness.calls).toHaveLength(1);
+    expect(gates).toHaveLength(1);
+    expect(maxActive).toBe(1);
+
+    gates.shift()?.();
+    await flush();
+    expect(harness.calls).toHaveLength(2);
+    expect(gates).toHaveLength(1);
+
+    gates.shift()?.();
+    await Promise.all([first, second]);
+    expect(maxActive).toBe(1);
+    expect(harness.states.filter((state) => state['op'] === 'cleanAll')).toHaveLength(2);
   });
 });
