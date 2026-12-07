@@ -246,6 +246,7 @@
 | `requeueTask(host, taskId)` | 函数 | 卡住的放回排队，不换人。 |
 | `reopenTask(host, taskId)` | 函数 | 取消的重新打开，回到排队中。 |
 | `releaseTask(host, taskId)` | 函数 | 点过停下、停在队里的接着做：清掉停住，照常排队等派。 |
+| `setAutoDispatch(host, on)` | 函数 | 「自动派给成员」开关：on 为 true 打开（resume），false 关掉（pause）。带 requestId 等回执：后端拒了（不是没连上）也要把原因带回来，不能当成办成了。 |
 | `stopTask(host, taskId, sessionId)` | 函数 | 在跑的停下：派活停掉这件的会话、放回排队，做了一半的改动留在原处。派活命令不带回执：这里只管发没发出去，停没停成看任务中心状态，派活另发一条通知说清。 |
 | `FinishedPage` | 类型 |  |
 | `fetchFinishedPage(host, page)` | 函数 | 已结束的第几页（从 1 数），新的在前。 |

@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { dayLabel, messageOf, useHost } from '@host';
+import { setAutoDispatch } from './center-actions';
 
 /**
  * 头部两个开关并排，各写一句管什么：「自动派给成员」只停新派；「全部暂停」停新派、在跑的也停。
@@ -58,7 +59,11 @@ export function CenterSwitches({
           onClick={() =>
             run(
               'auto',
-              () => host.backend.command({ op: 'center', action: autoPaused ? 'resume' : 'pause' }),
+              async () => {
+                // 后端拒了也要说：回执里 ok 为假时当失败处理，原因照写。
+                const result = await setAutoDispatch(host, autoPaused);
+                if (!result.ok) throw new Error(result.reason);
+              },
               autoPaused ? '没能打开自动派给成员' : '没能关掉自动派给成员',
             )
           }

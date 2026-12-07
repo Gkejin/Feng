@@ -4,7 +4,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { PluginHost } from '@host';
-import { releaseTask, stopTask } from './center-actions';
+import { releaseTask, setAutoDispatch, stopTask } from './center-actions';
 
 function fakeHost() {
   const command = vi.fn<(op: string, payload: Record<string, unknown>) => Promise<unknown>>();
@@ -76,5 +76,27 @@ describe('停下的件接着做', () => {
       ok: true,
       reply: { requestId, ok: true, done: true },
     });
+  });
+});
+
+describe('「自动派给成员」开关', () => {
+  it('关掉发 center 的 pause 带 requestId；后端拒了把原因带回来，不当成办成了', async () => {
+    const { host, command, receive } = fakeCenterHost();
+    const pending = setAutoDispatch(host, false);
+    const payload = command.mock.calls[0]?.[0];
+    expect(payload).toMatchObject({ op: 'center', action: 'pause' });
+    const requestId = payload?.['requestId'];
+    expect(typeof requestId).toBe('string');
+    (receive() as (event: unknown) => void)({
+      type: 'task-board/state',
+      state: { center: { lastResult: { requestId, ok: false, error: '只有指挥能关' } } },
+    });
+    await expect(pending).resolves.toEqual({ ok: false, reason: '只有指挥能关' });
+  });
+
+  it('打开发的是 resume', () => {
+    const { host, command } = fakeCenterHost();
+    void setAutoDispatch(host, true);
+    expect(command.mock.calls[0]?.[0]).toMatchObject({ op: 'center', action: 'resume' });
   });
 });

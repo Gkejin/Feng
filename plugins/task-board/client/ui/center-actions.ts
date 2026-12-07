@@ -11,7 +11,8 @@ export type CenterActionResult =
   | { readonly ok: true; readonly reply: Readonly<Record<string, unknown>> }
   | { readonly ok: false; readonly reason: string };
 
-type CenterAction = 'cancel' | 'reassign' | 'reopen' | 'release' | 'finishedPage';
+type CenterAction =
+  'cancel' | 'reassign' | 'reopen' | 'release' | 'finishedPage' | 'pause' | 'resume';
 
 const STATE_EVENT = 'task-board/state';
 const WAIT_MS = 15_000;
@@ -80,6 +81,14 @@ export function requeueTask(host: PluginHost, taskId: string): Promise<CenterAct
 /** 取消的重新打开，回到排队中。 */
 export function reopenTask(host: PluginHost, taskId: string): Promise<CenterActionResult> {
   return sendCenterAction(host, 'reopen', { taskId });
+}
+
+/**
+ * 「自动派给成员」开关：on 为 true 打开（resume），false 关掉（pause）。
+ * 带 requestId 等回执：后端拒了（不是没连上）也要把原因带回来，不能当成办成了。
+ */
+export function setAutoDispatch(host: PluginHost, on: boolean): Promise<CenterActionResult> {
+  return sendCenterAction(host, on ? 'resume' : 'pause', {});
 }
 
 /** 点过停下、停在队里的接着做：清掉停住，照常排队等派。 */
