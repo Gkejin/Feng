@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { open } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { Context } from '@deepseek-ai/cordis';
@@ -68,6 +68,39 @@ function waitForExit(child: ChildProcessWithoutNullStreams): Promise<void> {
 }
 
 /**
+ * 结束整棵进程树：Windows 用 taskkill /PID /T /F，POSIX 给子进程建组后杀整个组。
+ * 强杀命令自己失败（PID 已退、没权限、找不到 taskkill 等）就退回 child.kill()，
+ * 不抛错——超时和卸载收尾抛错会打断其余资源回收。
+ */
+function killProcessTree(child: ChildProcessWithoutNullStreams): void {
+  const pid = child.pid;
+  if (pid === undefined) {
+    child.kill();
+    return;
+  }
+  if (process.platform === 'win32') {
+    try {
+      const result = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        windowsHide: true,
+        stdio: 'ignore',
+      });
+      if (result.error || result.status !== 0) {
+        child.kill();
+      }
+    } catch {
+      child.kill();
+    }
+    return;
+  }
+  try {
+    // spawn 时 detached 让子进程当组长，负 pid 就是整组。
+    process.kill(-pid, 'SIGKILL');
+  } catch {
+    child.kill();
+  }
+}
+
+/**
  * 起一条不经 shell 的受控命令：登记进台账，等 close 拿退出码；
  * 超时或调用方 dispose 都由这里结束进程并清掉计时器。
  */
@@ -80,6 +113,8 @@ function startExec(
   const child = spawn(command, [...args], {
     shell: false,
     windowsHide: true,
+    // POSIX 上建独立进程组，超时/卸载时按负 pid 杀整组；Windows 走 taskkill /T /F。
+    ...(process.platform === 'win32' ? {} : { detached: true }),
     ...(options?.cwd === undefined ? {} : { cwd: options.cwd }),
     env: { ...process.env, ...(options?.env ?? {}) },
   });
@@ -108,7 +143,9 @@ function startExec(
       timer = null;
     }
     finish({
-      code: child.exitCode,
+      // 到点强杀（taskkill /F、整组 SIGKILL）时子进程不是正常退出，Node 报出的退出码可能是
+      // TerminateProcess 写的值，照旧统一成 null，和之前只 kill 直接子进程时一致。
+      code: timedOut ? null : child.exitCode,
       stdout: stdout.finish(),
       stderr: stderr.finish(),
       timedOut,
@@ -124,7 +161,7 @@ function startExec(
   if (typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0) {
     timer = setTimeout(() => {
       timedOut = true;
-      child.kill();
+      killProcessTree(child);
     }, timeoutMs);
   }
 
@@ -132,7 +169,7 @@ function startExec(
     if (done) {
       return;
     }
-    child.kill();
+    killProcessTree(child);
     await waitForExit(child);
   };
   const disposable = register(abort);
