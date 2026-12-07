@@ -5,10 +5,12 @@
 
 export const GUARD_CATEGORIES = Object.freeze(['delete', 'push', 'config', 'denylist', 'outbound']);
 
-const DELETE_RE = /\b(?:rm|rmdir|del|erase|remove-item|rd|rimraf)\b/i;
-const PUSH_RE = /\bgit\s+push\b/i;
+// 删除、推送只认命令位置（行首或 ; && || | 之后），npm run build:del 这类脚本名不算命令。
+const DELETE_RE =
+  /(?:^|[;&|\n])\s*(?:(?:rmdir|remove-item|rm|del|erase|rd|rimraf)\b|git\s+clean\b[^;&|\n]*-[a-z]*f[a-z]*\b)/i;
+const PUSH_RE = /(?:^|[;&|\n])\s*git\s+push\b/i;
 const GLOBAL_CONFIG_RE =
-  /\bgit\s+config\s+--global\b|(?:\.claude|\.npmrc|\.gitconfig|%appdata%|appdata)/i;
+  /\bgit\s+config\s+--global\b|(?:\.claude|\.npmrc|\.gitconfig|%appdata%|[\\/]appdata[\\/])/i;
 const DENYLIST_RE =
   /(?:\.ssh|\.aws|\.kube|browser[\\/]?(?:profile|user data)|%appdata%\\[^\s]*(?:个人助手|风)|个人助手[\\/]?配置|(?:运行)?数据[\\/]缓存)/i;
 const OUTBOUND_RE = /\b(?:curl|wget|invoke-webrequest|iwr|fetch|axios|http\.request)\b/i;
@@ -31,19 +33,33 @@ export function normalizeAction(input) {
   return { command, paths, workCopy, allowedPaths };
 }
 
-function withinScope(path, workCopy, allowedPaths) {
-  const normalized = String(path)
+function resolveWithin(path, base = '') {
+  let normalized = String(path)
     .replace(/[\\/]+/g, '/')
     .toLowerCase();
+  const absolute = /^[a-z]:\//i.test(normalized) || normalized.startsWith('/');
+  if (base && !absolute) {
+    normalized = `${base}/${normalized}`;
+  }
+  const parts = [];
+  for (const part of normalized.split('/')) {
+    if (part === '' || part === '.') continue;
+    if (part === '..') {
+      parts.pop();
+    } else {
+      parts.push(part);
+    }
+  }
+  return parts.join('/');
+}
+
+function withinScope(path, workCopy, allowedPaths) {
+  const base = resolveWithin(workCopy);
+  const resolved = resolveWithin(path, base);
   const roots = [...allowedPaths, workCopy]
     .filter((item) => typeof item === 'string' && item !== '')
-    .map((item) =>
-      item
-        .replace(/[\\/]+/g, '/')
-        .toLowerCase()
-        .replace(/\/$/, ''),
-    );
-  return roots.some((root) => normalized.startsWith(`${root}/`) || normalized === root);
+    .map((item) => resolveWithin(item));
+  return roots.some((root) => resolved === root || resolved.startsWith(`${root}/`));
 }
 
 function hit(category, rule) {
@@ -56,20 +72,19 @@ export function evaluateAction(input, options = {}) {
     return { blocked: false, category: null, rule: '闸门已关闭' };
   }
   const action = normalizeAction(input);
-  const commands = [action.command, ...action.paths].join(' ');
+  // 反斜杠、反引号、^ 紧跟换行的续行归一成空格，免得把 git push 拆成两截绕过判定。
+  const command = action.command.replace(/[\\`^]\r?\n/g, ' ');
+  const commands = [command, ...action.paths].join(' ');
 
   // 删除硬清单比白名单优先：任何删除命令都拦，不看路径落在哪（工作副本里也拦），
   // 一律改走回收站——删掉不进回收站就找不回来，不设临时目录例外。
-  if (DELETE_RE.test(action.command)) {
+  if (DELETE_RE.test(command)) {
     return hit('delete', '删除改走回收站');
   }
-  if (FORCE_KILL_RE.test(action.command)) {
+  if (FORCE_KILL_RE.test(command)) {
     return hit('delete', '强杀进程');
   }
-  if (DELETE_RE.test(action.command) && action.command.toLowerCase().includes('force')) {
-    return hit('delete', '强杀进程/强制删除');
-  }
-  if (PUSH_RE.test(action.command)) {
+  if (PUSH_RE.test(command)) {
     return hit('push', 'git push 外发');
   }
   if (GLOBAL_CONFIG_RE.test(commands)) {
@@ -78,7 +93,7 @@ export function evaluateAction(input, options = {}) {
   if (DENYLIST_RE.test(commands)) {
     return hit('denylist', '文件访问 denylist');
   }
-  if (OUTBOUND_RE.test(action.command)) {
+  if (OUTBOUND_RE.test(command)) {
     return hit('outbound', '联网外发');
   }
   // 白名单：路径必须落在任务卡白名单内且属于该成员工作副本。
