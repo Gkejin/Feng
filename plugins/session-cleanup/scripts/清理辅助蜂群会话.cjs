@@ -211,6 +211,31 @@ function findPaths(s, cfg) {
   return out;
 }
 
+// 清单自带路径只认绝对路径；相对路径和空串都当没带，去重后照写好的路径找。
+function declaredPaths(value) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const p of value) {
+    if (typeof p !== 'string' || !p.trim() || !path.isAbsolute(p)) continue;
+    const full = path.resolve(p);
+    if (seen.has(full)) continue;
+    seen.add(full);
+    out.push(full);
+  }
+  return out;
+}
+
+function isAntigravity(cli) {
+  return String(cli).toLowerCase() === 'antigravity';
+}
+
+// Antigravity 命令行按会话号把对话写在用户目录的 .gemini/antigravity-cli 下。
+function antigravityPaths(cfg, id) {
+  const root = path.join(cfg.home, '.gemini', 'antigravity-cli');
+  return [path.join(root, 'conversations', `${id}.db`), path.join(root, 'brain', id)];
+}
+
 function sizeOf(p) {
   let st;
   try {
@@ -671,6 +696,9 @@ function collect(cfg, deps = {}) {
       cli: String(rec.cli || ''),
       cwd: String(rec.cwd || ''),
       at: String(rec.at || ''),
+      // 清单条目可以多带 paths（绝对路径数组）和 task；相对路径当没带，照老办法按名字找。
+      declaredPaths: declaredPaths(rec.paths),
+      task: String(rec.task || ''),
       registered: true,
     });
   }
@@ -721,7 +749,14 @@ function collect(cfg, deps = {}) {
       out.push(s);
       continue;
     }
-    s.paths = findPaths(s, cfg);
+    // 带了绝对路径就照它找（不在风的家下面也照找），没带才按名字找；
+    // Antigravity 没带路径时按命令行自己的目录规则补两条默认路径。
+    s.paths =
+      s.declaredPaths && s.declaredPaths.length
+        ? s.declaredPaths
+        : isAntigravity(s.cli)
+          ? antigravityPaths(cfg, s.id)
+          : findPaths(s, cfg);
     const stat = statPaths(s.paths);
     s.bytes = stat.bytes;
     s.lastMs = stat.lastMs;
@@ -1256,6 +1291,71 @@ function apply(paths, cfg, deps = {}) {
   return result;
 }
 
+// Antigravity 自己的对话清理命令：先找环境变量给的 agy，再找 %LOCALAPPDATA%\agy\bin\agy.exe。
+function agyExecutable() {
+  const fromEnv = String(process.env.PAI_CLEAN_AGY || '').trim();
+  if (fromEnv) return fromEnv;
+  const local = process.env.LOCALAPPDATA || '';
+  if (!local) return '';
+  const exe = path.join(local, 'agy', 'bin', 'agy.exe');
+  return fs.existsSync(exe) ? exe : '';
+}
+
+function runAgyClean(ids) {
+  const agy = agyExecutable();
+  if (!agy) return { ok: false, missing: true, reason: '没装 Antigravity 命令行' };
+  // 正式跑的是 agy.exe；自测/单测指过来的是 .js 小脚本，用当前 Node 起。
+  const isScript = /\.(?:c|m)?js$/i.test(agy);
+  const program = isScript ? process.execPath : agy;
+  const args = isScript
+    ? [agy, 'conversations', 'clean', '--yes', ...ids]
+    : ['conversations', 'clean', '--yes', ...ids];
+  let r;
+  try {
+    r = cp.spawnSync(program, args, { encoding: 'utf8', timeout: 120000, windowsHide: true });
+  } catch (e) {
+    return { ok: false, reason: e instanceof Error ? e.message : String(e) };
+  }
+  if (r.error || r.status !== 0)
+    return {
+      ok: false,
+      reason: `Antigravity 命令行清理失败：${String(r.stderr || r.stdout || r.error || '').slice(0, 300)}`,
+    };
+  return { ok: true };
+}
+
+// apply 的 Antigravity 分支：一批会话一起交给 agy 删，命令行没删掉的（比如 brain 目录还在）再送回收站。
+function applyAntigravity(items, cfg, deps = {}) {
+  const result = emptyApplyResult();
+  if (!items.length) return result;
+  const clean = typeof deps.agyClean === 'function' ? deps.agyClean : runAgyClean;
+  let outcome;
+  try {
+    outcome = clean(items.map((it) => it.id)) || {};
+  } catch (e) {
+    outcome = { ok: false, reason: e instanceof Error ? e.message : String(e) };
+  }
+  if (outcome.ok !== true) {
+    // 没装/没删成：路径都记失败，登记留着，别把还能续用的会话从表里划掉。
+    const reason = String(outcome.reason || 'Antigravity 命令行清理失败');
+    for (const it of items)
+      for (const p of it.paths.length ? it.paths : [it.id])
+        result.failed.push(applyItem(p, 'failed', reason));
+    return result;
+  }
+  const left = [];
+  for (const it of items)
+    for (const p of it.paths) {
+      if (fs.existsSync(p)) left.push(p);
+      else result.absent.push(applyItem(p, 'absent'));
+    }
+  const recycled = recycle(left, !!process.env.PAI_CLEAN_PROGRESS, deps);
+  result.deleted.push(...recycled.deleted);
+  result.absent.push(...recycled.absent);
+  result.failed.push(...recycled.failed);
+  return result;
+}
+
 function lockFilePath(cfg) {
   return cfg.lockFile || path.join(os.tmpdir(), '清理辅助蜂群会话.lock');
 }
@@ -1377,15 +1477,19 @@ function runUnlocked(cfg, o, out, deps = {}) {
   const paths = [];
   const marvisIds = [];
   const hiddenIds = [];
+  const antigravityItems = [];
   for (const it of items) {
     if (it.action !== 'delete') continue;
-    if (String(it.cli).toLowerCase() === 'marvis')
-      (it.status === '侧栏下面' ? hiddenIds : marvisIds).push(it.id);
+    const cli = String(it.cli).toLowerCase();
+    if (cli === 'marvis') (it.status === '侧栏下面' ? hiddenIds : marvisIds).push(it.id);
+    else if (cli === 'antigravity') antigravityItems.push(it);
     else {
       deletable.push(it);
       paths.push(...it.paths);
     }
   }
+  // Antigravity 走自己的命令行删，余下路径在下面单独回收。
+  deletable.push(...antigravityItems);
   // 侧栏上看得见的先删，删完更早的那页才会露出来
   marvisIds.push(...hiddenIds);
   const failLine = (p, reason) => {
@@ -1407,7 +1511,20 @@ function runUnlocked(cfg, o, out, deps = {}) {
       }
     }
   }
+  // Antigravity 的会话一批只调一次 agy，删完还在的路径照 applyItem 记逐项成败。
+  let agyResult = emptyApplyResult();
+  if (antigravityItems.length) {
+    try {
+      agyResult = applyAntigravity(antigravityItems, cfg, deps);
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : String(e);
+      for (const it of antigravityItems)
+        for (const p of it.paths) agyResult.failed.push(applyItem(p, 'failed', reason));
+    }
+  }
   const outcomeByPath = applyOutcomeMap(sessionResult);
+  for (const it of [...agyResult.deleted, ...agyResult.absent, ...agyResult.failed])
+    outcomeByPath.set(it.path, { outcome: it.outcome, reason: it.reason });
   const deletedIds = [];
   const failedPaths = [];
   let doneCount = 0;

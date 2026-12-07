@@ -1,7 +1,7 @@
 import fs, { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const requireCjs = createRequire(import.meta.url);
@@ -13,6 +13,7 @@ interface CleanupSession {
   bytes: number;
   lastMs: number;
   status: string;
+  task?: string;
 }
 
 interface CleanupPlanItem {
@@ -168,6 +169,50 @@ describe('清理辅助蜂群会话：只收登过记的派活会话', () => {
     expect(deletes).toContain('dispatch-receipt');
     expect(deletes).not.toContain('chat-unregistered');
     expect(existsSync(chat)).toBe(true);
+  });
+
+  it('清单条目带绝对路径和 task：带进条目，不再按名字找', () => {
+    const { cfg } = fixture();
+    const outside = join(cfg.home, '..', '外面', '会话乙');
+    mkdirSync(outside, { recursive: true });
+    fs.writeFileSync(
+      cfg.registry,
+      JSON.stringify({
+        declared: {
+          cli: 'codebuddy',
+          cwd: '',
+          at: '2026-01-01 00:00',
+          paths: [outside],
+          task: '返工继续用',
+        },
+      }),
+    );
+
+    const sessions = cleanup.collect(cfg, { readMarvis: () => ({ ok: true, convs: [] }) });
+    const found = sessions.find((s) => s.id === 'declared');
+    expect(found?.paths).toEqual([resolve(outside)]);
+    expect(found?.task).toBe('返工继续用');
+  });
+
+  it('清单里的相对路径当没带：照旧按名字找', () => {
+    const { cfg } = fixture();
+    const named = join(cfg.home, '.codebuddy', 'tasks', 'sess-rel-1.json');
+    writeFileSync(named, '{}\n');
+    old(named);
+    fs.writeFileSync(
+      cfg.registry,
+      JSON.stringify({
+        'sess-rel': {
+          cli: 'codebuddy',
+          cwd: '',
+          at: '2026-01-01 00:00',
+          paths: ['相对/目录'],
+        },
+      }),
+    );
+
+    const sessions = cleanup.collect(cfg, { readMarvis: () => ({ ok: true, convs: [] }) });
+    expect(sessions.find((s) => s.id === 'sess-rel')?.paths).toEqual([named]);
   });
 
   it('目录按里面最新文件算时间：目录旧、里面文件刚写就算在跑，留着', () => {
