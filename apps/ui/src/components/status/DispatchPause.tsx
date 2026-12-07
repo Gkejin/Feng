@@ -8,6 +8,7 @@ import { messageOf } from '@host';
 import {
   dispatchFailureLabel,
   dispatchNoticeTone,
+  shownFailure,
   type DispatchFailureOperation,
 } from './dispatch-copy';
 import { NoticeBar } from './NoticeBar';
@@ -255,6 +256,9 @@ export function DispatchPauseNotice({
   readonly stoppedMembers: readonly string[];
   readonly onClose: () => void;
 }) {
+  // 失败提示的「关上」只在这里记：关上的是哪一条，再失败一次是新的一条，照常出。
+  const [closedFailure, setClosedFailure] = useState<DispatchNotice | null>(null);
+  const shown = shownFailure(failure, closedFailure);
   return (
     <>
       {stoppedMembers.length > 0 ? (
@@ -274,13 +278,14 @@ export function DispatchPauseNotice({
           onClose={onClose}
         />
       ) : null}
-      {failure !== null ? (
+      {shown !== null ? (
         <NoticeBar
           className="dispatch-pause-error"
-          text={failure.text}
+          text={shown.text}
           tone="danger"
           role="alert"
-          {...(failure.retry === undefined ? {} : { retry: failure.retry })}
+          {...(shown.retry === undefined ? {} : { retry: shown.retry })}
+          onClose={() => setClosedFailure(shown)}
         />
       ) : null}
     </>

@@ -514,6 +514,7 @@
 | --- | --- | --- |
 | `DispatchFailureOperation` | 类型 |  |
 | `dispatchFailureLabel(op, value)` | 函数 | 开关没生效：一律「没能 + 按钮上的字」，原因由调用方接在后面。 |
+| `shownFailure(failure, closed)` | 函数 | 开关失败的红提示点了「关上」：关上的就是那一条，不再显示；再失败一次是新的一条，照常出。只比是不是同一条，不比字。 |
 | `dispatchNoticeTone(kind)` | 函数 |  |
 
 ### `src/components/status/DispatchPause.tsx`

@@ -8,6 +8,14 @@ export function dispatchFailureLabel(op: DispatchFailureOperation, value?: boole
 }
 
 /**
+ * 开关失败的红提示点了「关上」：关上的就是那一条，不再显示；
+ * 再失败一次是新的一条，照常出。只比是不是同一条，不比字。
+ */
+export function shownFailure<T>(failure: T | null, closed: T | null): T | null {
+  return failure !== null && failure !== closed ? failure : null;
+}
+
+/**
  * 派活后端发来的通知哪些上提示条、用什么语气。
  * 要你留意的（额度、找不到工作副本、规则拦下、定时出错这类）用提醒色；
  * 只是告诉你一声的用普通色；暂停状态栏已经显示，并发满了、在休息的提示已经进了对话时间线，这几种不重复上条。

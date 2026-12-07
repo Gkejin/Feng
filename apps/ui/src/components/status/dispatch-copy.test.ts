@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DISPATCH_NOTICE_KINDS } from '@feng/contracts';
-import { dispatchFailureLabel, dispatchNoticeTone } from './dispatch-copy';
+import { dispatchFailureLabel, dispatchNoticeTone, shownFailure } from './dispatch-copy';
 
 describe('暂停只读失败文案', () => {
   it('按操作出规格句式，不把原因写死在组件里', () => {
@@ -25,5 +25,16 @@ describe('派活通知上不上提示条', () => {
     for (const kind of DISPATCH_NOTICE_KINDS) {
       expect(['warning', 'neutral', null]).toContain(dispatchNoticeTone(kind));
     }
+  });
+});
+
+describe('暂停派活失败提示能关上', () => {
+  it('关上的那一条不再显示，下一次失败照常出', () => {
+    const first = { text: '没能全部暂停：超时' };
+    const second = { text: '没能全部暂停：超时' };
+    expect(shownFailure(first, null)).toBe(first);
+    expect(shownFailure(first, first)).toBeNull();
+    expect(shownFailure(second, first)).toBe(second);
+    expect(shownFailure(null, first)).toBeNull();
   });
 });
