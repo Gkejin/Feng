@@ -10,7 +10,7 @@ import {
   PLUGIN_LOG_EVENT,
   parseGroupsSessionDeletedEvent,
 } from '@feng/contracts';
-import { removeAntigravitySessionRecords } from '../history.mjs';
+import { ANTIGRAVITY_CLI_DIR, deleteAntigravitySessions } from '../history.mjs';
 
 export const PLUGIN_ID = 'member-antigravity';
 /** 本插件认的成员编号：谷歌那池和 Claude 那池都是同一个命令行。 */
@@ -22,7 +22,7 @@ const SAFE_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
 export function sessionDirOf(dataDir, sessionId) {
   const safe = SAFE_SESSION_ID.test(sessionId)
     ? sessionId
-    : `h-${createHash('sha256').update(sessionId, 'utf8').digest('hex').slice(0, 40)}`;
+    : 'h-' + createHash('sha256').update(sessionId, 'utf8').digest('hex').slice(0, 40);
   return join(dataDir, '会话', safe);
 }
 
@@ -41,6 +41,31 @@ export default async function apply(ctx, resources) {
   const log = (level, message) => {
     ctx.emit(PLUGIN_LOG_EVENT, { type: PLUGIN_LOG_EVENT, pluginId: PLUGIN_ID, level, message });
   };
+  const cliDir = join(home, '.gemini', ANTIGRAVITY_CLI_DIR);
+  // 起进程和读写文件都走宿主能力，插件不自己引 child_process/fs。
+  const runAgy =
+    isRecord(resources) && isRecord(resources.exec) && typeof resources.exec.run === 'function'
+      ? (program, args, options) => resources.exec.run(program, args, options)
+      : undefined;
+  const openFs = () => (typeof ctx.fs === 'function' ? ctx.fs({ allow: [cliDir] }) : undefined);
+
+  /** 删会话事件和对外服务共用这一份：items 每条带对话号或会话文件夹。 */
+  async function deleteSessions(items) {
+    if (!Array.isArray(items) || items.length === 0) return [];
+    return deleteAntigravitySessions({
+      items,
+      home,
+      fs: openFs(),
+      runAgy,
+      log,
+    });
+  }
+
+  const service = { deleteSessions };
+  const stopProvide =
+    isRecord(resources) && typeof resources.provide === 'function'
+      ? resources.provide('service', service)
+      : null;
 
   async function forgetSession(payload) {
     const deleted = parseGroupsSessionDeletedEvent(payload);
@@ -50,15 +75,11 @@ export default async function apply(ctx, resources) {
     }
     if (dataDir === '') return;
     try {
-      await removeAntigravitySessionRecords({
-        home,
-        sessionDir: sessionDirOf(dataDir, deleted.sessionId),
-        log,
-      });
+      await deleteSessions([{ sessionDir: sessionDirOf(dataDir, deleted.sessionId) }]);
     } catch (error) {
       log(
         'warn',
-        `Antigravity 记录清理没做成：${error instanceof Error ? error.message : String(error)}`,
+        'Antigravity 记录清理没做成：' + (error instanceof Error ? error.message : String(error)),
       );
     }
   }
@@ -69,6 +90,9 @@ export default async function apply(ctx, resources) {
           void forgetSession(payload);
         })
       : null;
-  // 插件关掉时退订：不退订的话关掉的插件还会去删文件。
-  return () => stop?.();
+  // 插件关掉时退订、撤服务：关掉的插件不再删文件，也别留着能调的旧服务。
+  return () => {
+    stop?.();
+    stopProvide?.dispose?.();
+  };
 }
