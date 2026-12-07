@@ -35,6 +35,13 @@
 | --- | --- | --- |
 | `default` | 默认导出 | 资料库：笔记、问答和图片搜索都在一个对话框里，命令面板和左栏共用一个打开入口。 |
 
+### `client/ui/knowledge-failure.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `knowledgeFailure(what, error, hint)` | 函数 | what 是「没能刷新资料」这类开头；hint 是原因说不清时接在后面的下一步。 |
+| `stillShowing(requestedId, openId)` | 函数 | 相关笔记回来时，点开的还是要它的那一篇才显示；连点了别的，晚回的这份丢掉。 |
+
 ### `client/ui/KnowledgeAsk.tsx`
 
 资料库的问答：本机按问题找出最相关的几段原文，再交给管家按这几段回答。

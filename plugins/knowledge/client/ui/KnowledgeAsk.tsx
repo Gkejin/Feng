@@ -1,5 +1,6 @@
 import { useId, useState, type FormEvent } from 'react';
 import { CHAT_COMPOSER, knowledgePassagesCommand, requestMemoryDraft, useService } from '@host';
+import { knowledgeFailure } from './knowledge-failure';
 
 /** 资料库的问答：本机按问题找出最相关的几段原文，再交给管家按这几段回答。 */
 
@@ -104,10 +105,14 @@ export function KnowledgeAsk({
       setPassages(found.passages);
       setSemantic(found.semantic);
       setAsked(text);
-    } catch {
+    } catch (error: unknown) {
       setPassages(null);
       setMessage(
-        '没能找原文：资料可能还没扫过。先到「全部资料」点「刷新资料」，再回来点「找原文」',
+        knowledgeFailure(
+          '没能找原文',
+          error,
+          '资料可能还没扫过：先到「全部资料」点「刷新资料」，再回来点「找原文」',
+        ),
       );
     } finally {
       setBusy(false);

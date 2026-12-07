@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   controlledFileCommand,
   getSettings,
@@ -10,7 +10,11 @@ import {
   requestMemoryDraft,
 } from '@host';
 import { KnowledgeAsk, MEMORY_OFF } from './KnowledgeAsk';
+import { knowledgeFailure, stillShowing } from './knowledge-failure';
 import './knowledge-center.css';
+
+/** 资料文件夹相关的报错说不清原因时，接在后面的下一步。 */
+const FOLDER_HINT = '点上面的「换一个文件夹」看看选对没有';
 
 interface NoteNode {
   readonly id: string;
@@ -142,6 +146,11 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
   const cardId = useId();
   /** 正在看的那篇；null 是在看全部笔记的列表。 */
   const [openId, setOpenId] = useState<string | null>(null);
+  // 此刻点开的是哪篇：相关笔记回来时拿它比，连点了别的就丢掉晚回的。
+  const openRef = useRef<string | null>(null);
+  useEffect(() => {
+    openRef.current = openId;
+  });
   /** 从哪几篇一路点过来的，「返回」按这个往回走。 */
   const [trail, setTrail] = useState<readonly string[]>([]);
   const [related, setRelated] = useState<readonly RelatedNote[] | null>(null);
@@ -176,8 +185,8 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
         setNotesScanned(true);
         // 篇数和连接数上面那行已经写着，这里只说做完了。
         setNotice('资料刷新好了');
-      } catch {
-        setNotice('没能刷新资料：资料文件夹读不了。点上面的「换一个文件夹」看看选对没有');
+      } catch (error: unknown) {
+        setNotice(knowledgeFailure('没能刷新资料', error, FOLDER_HINT));
       } finally {
         setLoading(false);
       }
@@ -219,8 +228,8 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
       setImagesFiltered(query.trim() !== '' || color !== '' || style !== '');
       // 一张没找到时列表那里已经说了怎么办，底下不再报「找到 0 个」。
       setNotice(result.length === 0 ? '' : `找到 ${result.length} 个图片和设计稿`);
-    } catch {
-      setNotice('没能搜索图片：资料文件夹读不了。点上面的「换一个文件夹」看看选对没有');
+    } catch (error: unknown) {
+      setNotice(knowledgeFailure('没能搜索图片', error, FOLDER_HINT));
     } finally {
       setLoading(false);
     }
@@ -234,9 +243,13 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
           ? done
           : `没能${FILE_ACTION_TEXT[action]}：${result.reason ?? '原因不明'}。确认文件还在资料文件夹里，再试一次`,
       );
-    } catch {
+    } catch (error: unknown) {
       setNotice(
-        `没能${FILE_ACTION_TEXT[action]}：文件打不开或找不到了。确认它还在资料文件夹里，再试一次`,
+        knowledgeFailure(
+          `没能${FILE_ACTION_TEXT[action]}`,
+          error,
+          '确认它还在资料文件夹里，再试一次',
+        ),
       );
     }
   };
@@ -268,15 +281,22 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
     setRelated(null);
     setRelatedError('');
     try {
-      setRelated(
-        await knowledgeRecommendCommand({
-          directory,
-          path: node.path,
-          limit: RELATED_LIMIT,
-        }),
+      const found = await knowledgeRecommendCommand({
+        directory,
+        path: node.path,
+        limit: RELATED_LIMIT,
+      });
+      // 等的时候又点开了别的：晚回的这份不串到那一篇下面。
+      if (stillShowing(id, openRef.current)) setRelated(found);
+    } catch (error: unknown) {
+      if (!stillShowing(id, openRef.current)) return;
+      setRelatedError(
+        knowledgeFailure(
+          '没能找出相关笔记',
+          error,
+          '资料可能还没扫过：先点「刷新资料」，再点开这篇试试',
+        ),
       );
-    } catch {
-      setRelatedError('没能找出相关笔记：资料可能还没扫过。先点「刷新资料」，再点开这篇试试');
     }
   };
 
