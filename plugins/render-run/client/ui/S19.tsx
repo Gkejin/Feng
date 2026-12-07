@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { clock, Icon, Popover, useRequiredService, RENDER_RUN_SEND, type SlotProps } from '@host';
 import { useS19, type RestoreOption, type S19Data } from './session';
+import { restoreGate } from './restore-gate';
 
 type UserProps = SlotProps['timeline.user-actions'];
 type NoticeProps = SlotProps['timeline.rewound-notice'];
@@ -155,6 +156,8 @@ export function UserActions({
   const [error, setError] = useState('');
   const [askedAt, setAskedAt] = useState(0);
   const [askError, setAskError] = useState('');
+  const [restoring, setRestoring] = useState(false);
+  const gate = useRef(restoreGate());
   const which = `（${clock(at)}）`;
   const target = { sessionId, memberId, messageId: userId, at };
   const file = fileStateOf(state.restoreOptions[userId], askedAt, memberId, askError);
@@ -179,9 +182,13 @@ export function UserActions({
     });
   };
   const run = async (choice: Choice): Promise<void> => {
+    // 上一次还原还没回话时再点不发：发两遍就退两次。
+    const sent = gate.current(() => send.restore(target, choice.mode));
+    if (sent === null) return;
     setError('');
+    setRestoring(true);
     try {
-      await send.restore(target, choice.mode);
+      await sent;
       setOpen(false);
       setPicked(null);
     } catch (failure) {
@@ -190,6 +197,8 @@ export function UserActions({
           (failure instanceof Error ? failure.message : String(failure)) +
           `。再点一次「${choice.action}」试试`,
       );
+    } finally {
+      setRestoring(false);
     }
   };
   return (
@@ -243,7 +252,12 @@ export function UserActions({
                     {usable && picked === choice.mode && (
                       <div className="restore-confirm">
                         <small className="restore-warn">{choice.warn}</small>
-                        <button type="button" className="btn" onClick={() => void run(choice)}>
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={restoring}
+                          onClick={() => void run(choice)}
+                        >
                           {choice.action}
                         </button>
                         <button
