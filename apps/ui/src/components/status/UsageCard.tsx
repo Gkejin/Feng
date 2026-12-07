@@ -23,7 +23,7 @@ import {
   useStore,
   WORKSPACE,
 } from '@host';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { QuotaSection, useMinuteNow } from './QuotaSection';
 import { memberSeal } from './member-seal';
 import { exhaustedCount, usageTriggerLabel } from './quota-view';
@@ -361,9 +361,40 @@ function UsageBoard({
   );
 }
 
+/**
+ * 别处要打开「用量」浮层（设置里点「订阅额度」）：记一个待开的请求，
+ * 由正显示在状态栏上的那个「用量」按钮接走一次；窄屏收在「更多」里时，「更多」先展开再接。
+ */
+const usageOpen = createStore<{ readonly requestedAt: number }>(() => ({ requestedAt: 0 }));
+/** 请求只管几秒：当时没有看得见的「用量」按钮接，过后也不再突然弹出来。 */
+const USAGE_OPEN_TTL_MS = 3000;
+
+export function requestOpenUsage(now: number = Date.now()): void {
+  usageOpen.setState({ requestedAt: now });
+}
+
+/** 接走待开的请求：有、且没过期就回 true 并清掉，只接一次。 */
+export function takeUsageOpen(now: number = Date.now()): boolean {
+  const at = usageOpen.getState().requestedAt;
+  if (at === 0) return false;
+  usageOpen.setState({ requestedAt: 0 });
+  return now - at <= USAGE_OPEN_TTL_MS;
+}
+
+export function useUsageOpenPending(): boolean {
+  return useStore(usageOpen, (state) => state.requestedAt !== 0);
+}
+
 /** 顶栏状态段里的「用量」按钮：浮层给当前对话全部成员的占用，成员没报的写明。 */
 export function UsageStatus() {
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const pending = useUsageOpenPending();
+  useEffect(() => {
+    // 宽屏时状态栏上一份、「更多」里一份：只让看得见的那个按钮接，藏着的那份不开。
+    if (!pending || (trigger.current?.getClientRects().length ?? 0) === 0) return;
+    if (takeUsageOpen()) setOpen(true);
+  }, [pending]);
   const usage = useUsageByMember();
   const noUsage = useNoUsageMembers();
   const all = [...new Set([...Object.keys(usage), ...noUsage])];
@@ -372,6 +403,7 @@ export function UsageStatus() {
     <UsagePopover
       open={open}
       setOpen={setOpen}
+      trigger={trigger}
       fallback={all.map((memberId) => (
         <UsageCard key={memberId} memberId={memberId} />
       ))}
@@ -382,10 +414,12 @@ export function UsageStatus() {
 function UsagePopover({
   open,
   setOpen,
+  trigger,
   fallback,
 }: {
   open: boolean;
   setOpen: (open: boolean) => void;
+  trigger: RefObject<HTMLButtonElement | null>;
   fallback: readonly ReactNode[];
 }) {
   const groups = useGroupNames();
@@ -397,6 +431,7 @@ function UsagePopover({
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
         <button
+          ref={trigger}
           type="button"
           className="link-btn usage-trigger"
           aria-label={usageTriggerLabel(exhausted)}

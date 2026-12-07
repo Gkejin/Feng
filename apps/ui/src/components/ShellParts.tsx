@@ -14,7 +14,7 @@ import {
 import { ActivityInbox } from './inbox/ActivityInbox';
 import { watchTitleBarColors } from './title-bar-colors';
 import './inbox/activity.css';
-import { UsageStatus } from './status/UsageCard';
+import { UsageStatus, useUsageOpenPending } from './status/UsageCard';
 import { moreClosesOnKey } from './status/more-keys';
 import { UpdateNotice } from './update/UpdateNotice';
 import { PreviewPane } from './preview/PreviewPane';
@@ -255,6 +255,11 @@ function StatusMore({
 }) {
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
+  // 设置里点「订阅额度」要开用量浮层：「用量」收在「更多」里（「更多」看得见）时先展开，里面那个按钮再接走请求。
+  const usagePending = useUsageOpenPending();
+  useEffect(() => {
+    if (usagePending && (toggle.current?.getClientRects().length ?? 0) > 0) setOpen(true);
+  }, [usagePending]);
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent): void => {

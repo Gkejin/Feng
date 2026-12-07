@@ -14,6 +14,7 @@ import { DispatchMembers } from './DispatchMembers';
 import { ModelServices } from './ModelServices';
 import { DispatchRules } from './DispatchRules';
 import { ThemeSettings } from './ThemeSettings';
+import { requestOpenUsage } from '../status/UsageCard';
 import { UpdateRows } from '../update/UpdateRows';
 import { LoginItemRow } from './LoginItemRow';
 import { SettingsNav } from './SettingsNav';
@@ -70,7 +71,14 @@ function isQuietNow(value: unknown): boolean {
 }
 
 /** 成员组由派活配置.json 支撑，不在通用声明的 schema 里，搜索单列。 */
-const DISPATCH_INDEX = [
+export const DISPATCH_INDEX = [
+  // 订阅额度不在设置里改，在底栏「用量」里看：排最前，搜「额度」第一项落到这里，点了打开用量浮层。
+  {
+    key: 'usage.quota',
+    groupName: '模型服务',
+    name: '订阅额度',
+    aliases: ['额度', '5 小时额度', '周额度', '还剩多少', '额度用完'],
+  },
   {
     key: 'dispatch.feng.limit',
     groupName: '成员',
@@ -137,7 +145,6 @@ const DISPATCH_INDEX = [
       'API 密钥',
       'Anthropic',
       'OpenAI',
-      '额度',
     ],
   },
   {
@@ -178,6 +185,15 @@ interface IndexItem {
   readonly groupName: string;
   readonly name: string;
   readonly aliases: readonly string[];
+}
+
+/** 搜索按名称、别名和组名命中（不分大小写），照索引里的先后排；空词不命中。 */
+export function searchHits(index: readonly IndexItem[], query: string): readonly IndexItem[] {
+  const term = query.trim().toLowerCase();
+  if (term === '') return [];
+  return index.filter((item) =>
+    [item.name, ...item.aliases, item.groupName].some((text) => text.toLowerCase().includes(term)),
+  );
 }
 
 export interface SettingsPageProps {
@@ -332,11 +348,7 @@ export function SettingsPage({
       setMatchCount(null);
       return;
     }
-    const hits = index.filter((item) =>
-      [item.name, ...item.aliases, item.groupName].some((text) =>
-        text.toLowerCase().includes(term),
-      ),
-    );
+    const hits = searchHits(index, term);
     setMatchCount(hits.length);
     if (hits.length === 0) return;
     // 「只看我改过的」开着、搜到的都被筛掉了：换了搜索词时先关掉筛选，不然说找到了却不滚也不定位。
@@ -813,6 +825,20 @@ export function SettingsPage({
               )}
               <DispatchRules />
               <ModelServices />
+              <button
+                type="button"
+                className="settings-memory-entry"
+                data-settings-key="usage.quota"
+                data-testid="settings-usage-entry"
+                onClick={() => {
+                  onClose();
+                  // 设置收起、焦点回去之后再开浮层，免得浮层一开就被焦点移走收掉。
+                  window.setTimeout(() => requestOpenUsage(), 0);
+                }}
+              >
+                <span>订阅额度</span>
+                <span>在底栏「用量」里看</span>
+              </button>
               {renderSettingsForm(leadingDeclarations)}
               {appearanceDeclaration === undefined ? null : (
                 <ThemeSettings

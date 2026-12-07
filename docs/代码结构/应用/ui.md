@@ -370,6 +370,8 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
+| `DISPATCH_INDEX` | 常量 | 成员组由派活配置.json 支撑，不在通用声明的 schema 里，搜索单列。 |
+| `searchHits(index, query)` | 函数 | 搜索按名称、别名和组名命中（不分大小写），照索引里的先后排；空词不命中。 |
 | `SettingsPageProps` | 接口 |  |
 | `SettingsPage({…})` | 函数 | S09 设置页骨架：全屏单列、顶部搜索、别名定位、深链直达。渲染器沿用 S08。 |
 
@@ -619,6 +621,9 @@
 | --- | --- | --- |
 | `contextLine(row, noUsage)` | 函数 |  |
 | `UsageCard({…})` | 函数 |  |
+| `requestOpenUsage(now)` | 函数 |  |
+| `takeUsageOpen(now)` | 函数 | 接走待开的请求：有、且没过期就回 true 并清掉，只接一次。 |
+| `useUsageOpenPending()` | 函数 |  |
 | `UsageStatus()` | 函数 | 顶栏状态段里的「用量」按钮：浮层给当前对话全部成员的占用，成员没报的写明。 |
 
 ### `src/components/title-bar-colors.ts`
