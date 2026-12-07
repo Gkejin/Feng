@@ -236,6 +236,21 @@ export default async function apply(ctx) {
             kind: 'command',
             payload: { command: card.command, paths: card.paths, edited: true },
           });
+        } else {
+          const notice = notify(session, {
+            taskId: str(record['taskId'], 'task-unknown'),
+            category: 'approval',
+            message: '这张卡已经处理过，不能再改',
+          });
+          ctx.emit(APPROVAL_NOTICE_EVENT, {
+            type: APPROVAL_NOTICE_EVENT,
+            pluginId: PLUGIN_ID,
+            taskId: notice.taskId,
+            category: notice.category,
+            delayed: notice.delayed,
+            message: notice.message,
+          });
+          return;
         }
       } else if (op === 'execute') {
         const result = checkBeforeExecute(session, str(record['approvalId']), {

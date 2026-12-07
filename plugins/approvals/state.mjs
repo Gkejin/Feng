@@ -262,12 +262,14 @@ export function expireCard(state, approvalId, reason = '') {
   return closePending(state, approvalId, 'expired', reason);
 }
 
-/** 第三个动作：固定选项改路径/改参数/缩小文件，不给空输入框。 */
+/** 第三个动作：固定选项改路径/改参数/缩小文件，不给空输入框。待批、已批准未执行、自动放行的卡能改，改完回到待批重新批准；已执行、已拒绝、已失效、已撤回的卡不能再改。 */
 export const EDIT_OPTIONS = Object.freeze(['改路径', '改参数', '缩小到指定文件']);
+
+const EDITABLE_STATUSES = new Set(['pending', 'approved', 'auto']);
 
 export function editCard(state, approvalId, patch) {
   const card = findCard(state, approvalId);
-  if (card === undefined) {
+  if (card === undefined || !EDITABLE_STATUSES.has(card.status)) {
     return null;
   }
   const option = str(patch?.['option']);
