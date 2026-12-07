@@ -197,19 +197,25 @@ export default async function apply(ctx) {
           });
         }
       } else if (op === 'approve' || op === 'reject') {
-        // 用户在界面点的批准/拒绝记「用户」；以后管家代批传「管家」。
+        // 用户在界面点的批准/拒绝记「用户」（卡上写「你」）；以后管家代批传「管家」。
         const approver = str(record['approver'], '用户');
+        const decidedBy = str(record['decidedBy']) || approver;
         const card =
           op === 'approve'
-            ? approveCard(session, str(record['approvalId']), str(record['reason']))
-            : rejectCard(session, str(record['approvalId']), str(record['reason']));
+            ? approveCard(session, str(record['approvalId']), str(record['reason']), decidedBy)
+            : rejectCard(session, str(record['approvalId']), str(record['reason']), decidedBy);
         if (card !== null) {
           emitAudit(ctx, {
             taskId: card.taskId,
             approvalId: card.approvalId,
             kind: 'approval',
             actor: approver,
-            payload: { status: card.status, reason: card.reason ?? '', approver },
+            payload: {
+              status: card.status,
+              reason: card.reason ?? '',
+              approver,
+              decidedBy: card.decidedBy ?? '',
+            },
           });
           const decision = session.decisions.at(-1);
           ctx.emit(APPROVAL_DECISION_EVENT, {

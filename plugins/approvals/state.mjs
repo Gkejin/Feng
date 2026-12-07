@@ -185,9 +185,21 @@ export function isAutoApprovable(input) {
   );
 }
 
+/** 卡上写谁定的：用户点的记「你」，管家代批记「管家」，只读自动放行记「自动放行」；撤回、失效不写。 */
+export const DECIDED_BY_USER = '你';
+export const DECIDED_BY_BUTLER = '管家';
+export const DECIDED_BY_AUTO = '自动放行';
+
+/** 界面传上来的批准人原样记下（「你」「管家」这类）；没传就按用户点的算。 */
+function decidedByOf(approver) {
+  const value = str(approver);
+  return value === '' ? DECIDED_BY_USER : value;
+}
+
 export function autoApprove(state, input) {
   const card = buildCard({ ...input, source: str(input?.['source'], 'member') });
   card.status = 'auto';
+  card.decidedBy = DECIDED_BY_AUTO;
   card.updatedAt = Date.now();
   state.queue.push(card);
   state.decisions.push({ approvalId: card.approvalId, allowed: true, reason: '只读自动放行' });
@@ -198,12 +210,13 @@ function findCard(state, approvalId) {
   return state.queue.find((card) => card.approvalId === approvalId || card.id === approvalId);
 }
 
-export function approveCard(state, approvalId, reason = '') {
+export function approveCard(state, approvalId, reason = '', approver = '') {
   const card = findCard(state, approvalId);
   if (card === undefined || card.status !== 'pending') {
     return null;
   }
   card.status = 'approved';
+  card.decidedBy = decidedByOf(approver);
   card.updatedAt = Date.now();
   if (reason !== '') {
     card.reason = reason;
@@ -216,12 +229,13 @@ export function approveCard(state, approvalId, reason = '') {
   return card;
 }
 
-export function rejectCard(state, approvalId, reason = '') {
+export function rejectCard(state, approvalId, reason = '', approver = '') {
   const card = findCard(state, approvalId);
   if (card === undefined || card.status !== 'pending') {
     return null;
   }
   card.status = 'rejected';
+  card.decidedBy = decidedByOf(approver);
   card.updatedAt = Date.now();
   card.reason = reason;
   state.decisions.push({
@@ -243,6 +257,8 @@ function closePending(state, approvalId, status, reason) {
   card.status = status;
   card.updatedAt = Date.now();
   card.reason = reason;
+  // 撤回、失效不是谁批的：原来带的批准人一并去掉。
+  delete card.decidedBy;
   return card;
 }
 

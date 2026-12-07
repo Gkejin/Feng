@@ -29,6 +29,8 @@ export interface ApprovalCardState {
   createdAt: number;
   updatedAt: number;
   reason?: string;
+  /** 谁定的这张卡：用户点的「你」、管家代批的「管家」、只读自动放行的「自动放行」；撤回、失效的卡不写。 */
+  decidedBy?: string;
   merged?: number;
   mismatch?: { expected: string; actual: string };
   edit?: { option: string };
@@ -85,15 +87,20 @@ export function enqueueCard(
 ): { card: ApprovalCardState; merged: boolean };
 export function isAutoApprovable(input: unknown): boolean;
 export function autoApprove(state: ApprovalState, input: unknown): ApprovalCardState;
+export const DECIDED_BY_USER: string;
+export const DECIDED_BY_BUTLER: string;
+export const DECIDED_BY_AUTO: string;
 export function approveCard(
   state: ApprovalState,
   approvalId: string,
   reason?: string,
+  approver?: string,
 ): ApprovalCardState | null;
 export function rejectCard(
   state: ApprovalState,
   approvalId: string,
   reason?: string,
+  approver?: string,
 ): ApprovalCardState | null;
 export function withdrawCard(
   state: ApprovalState,

@@ -35,6 +35,8 @@ export interface ApprovalCard {
   /** 风重启时还没定，读回来就标成已失效的卡。 */
   readonly restarted?: boolean;
   readonly reason: string;
+  /** 谁定的这张卡：用户点的「你」、管家代批的「管家」、只读自动放行的「自动放行」；撤回、失效的没有。 */
+  readonly decidedBy?: string;
   /** 同类动作并到这张卡上的件数（含第一件）。 */
   readonly merged?: number;
   /** 成员问你问题时要填的几栏；没有就是只问同不同意。 */
