@@ -156,7 +156,7 @@ export function sweep(center, now) {
                 task.id,
                 { role: 'system' },
                 'auto_accept_skipped',
-                `留给主会话：${eligible.reason}`,
+                `留给主助手：${eligible.reason}`,
                 now,
               ),
             );
@@ -173,7 +173,7 @@ export function sweep(center, now) {
                   task.id,
                   { role: 'system' },
                   'auto_accept_sampled',
-                  '每五件抽一件，这件留给主会话验收',
+                  '每五件抽一件，这件留给主助手验收',
                   now,
                 ),
               );

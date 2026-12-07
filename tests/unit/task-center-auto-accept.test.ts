@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn as nodeSpawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,6 +13,73 @@ const scheduler = { role: 'scheduler', memberId: 'main-brain' } as const;
 const dispatcher = { role: 'dispatcher' } as const;
 const NOW = 1_000_000;
 const migrationsDir = fileURLToPath(new URL('../../packages/store/migrations', import.meta.url));
+
+interface ExecResult {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+}
+interface ExecCapability {
+  run: (
+    command: string,
+    args: readonly string[],
+    options?: { readonly cwd?: string; readonly timeoutMs?: number },
+  ) => Promise<ExecResult>;
+}
+
+// 起进程由基座执行器注入（server/auto-verify.mjs）：单测照同一条路绑一个真起子进程的执行器，
+// 不绑的话自动验收永远按「没有受控命令执行能力」算，走不到通过那一步。
+const { bindVerifyExec } = (await import(
+  new URL('../../plugins/task-board/server/auto-verify.mjs', import.meta.url).href
+)) as unknown as { bindVerifyExec: (exec: ExecCapability | null) => void };
+bindVerifyExec({
+  run(command, args, options = {}) {
+    return new Promise<ExecResult>((resolve) => {
+      let child;
+      try {
+        child = nodeSpawn(command, [...args], {
+          cwd: options.cwd,
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+      } catch (error) {
+        resolve({ code: -1, stdout: '', stderr: String(error), timedOut: false });
+        return;
+      }
+      let stdout = '';
+      let stderr = '';
+      let timedOut = false;
+      let settled = false;
+      const timer = setTimeout(
+        () => {
+          timedOut = true;
+          child.kill();
+        },
+        typeof options.timeoutMs === 'number' ? options.timeoutMs : 10 * 60 * 1000,
+      );
+      const finish = (code: number | null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({ code, stdout, stderr, timedOut });
+      };
+      child.stdout?.on('data', (chunk) => {
+        stdout += String(chunk);
+      });
+      child.stderr?.on('data', (chunk) => {
+        stderr += String(chunk);
+      });
+      child.on('error', (error) => {
+        stderr += String(error);
+        finish(-1);
+      });
+      child.on('close', (code) => {
+        finish(typeof code === 'number' ? code : -1);
+      });
+    });
+  },
+});
 
 interface TaskLike {
   id: string;
@@ -158,7 +225,7 @@ describe('任务中心：机器核过的交回自动通过', () => {
     expect(accepted?.text).toContain('机器核过自动通过');
   });
 
-  it('第五件留给主会话：前四件自动过，第五件不动，记一条抽样事件', async () => {
+  it('第五件留给主助手：前四件自动过，第五件不动，记一条抽样事件', async () => {
     const service = createCenterService({ now: () => NOW }) as unknown as ServiceLike;
     const ids: string[] = [];
     for (let index = 0; index < 5; index += 1) {
@@ -178,14 +245,14 @@ describe('任务中心：机器核过的交回自动通过', () => {
       'accepted',
     ]);
     expect(statusOf(service, ids[4]!)).toBe('submitted');
-    expect(
-      service
-        .view()
-        .events.some((item) => item.kind === 'auto_accept_sampled' && item.taskId === ids[4]),
-    ).toBe(true);
+    const sampled = service
+      .view()
+      .events.find((item) => item.kind === 'auto_accept_sampled' && item.taskId === ids[4]);
+    expect(sampled).toBeDefined();
+    expect(sampled?.text).toContain('留给主助手验收');
   });
 
-  it('验收命令没过：不自动通过，留给主会话，再扫也不重跑', async () => {
+  it('验收命令没过：不自动通过，留给主助手，再扫也不重跑', async () => {
     const service = createCenterService({ now: () => NOW }) as unknown as ServiceLike;
     const id = submitOne(service, {
       verify: '`node --check bad.js`',
@@ -202,14 +269,15 @@ describe('任务中心：机器核过的交回自动通过', () => {
         .view()
         .events.filter((item) => item.kind === 'auto_accept_failed' && item.taskId === id);
     expect(failures()).toHaveLength(1);
+    expect(failures()[0]?.text).toContain('留给主助手');
 
-    // 试过一次就留给主会话：再扫不会把同一件反复重跑。
+    // 试过一次就留给主助手：再扫不会把同一件反复重跑。
     await sweepAndWait(service);
     expect(statusOf(service, id)).toBe('submitted');
     expect(failures()).toHaveLength(1);
   });
 
-  it('重启后计数接着算：先自动过四件，换一个服务实例接着扫，第五件仍留给主会话', async () => {
+  it('重启后计数接着算：先自动过四件，换一个服务实例接着扫，第五件仍留给主助手', async () => {
     const dir = mkdtempSync(join(root, 'db-'));
     const opened = openStore(join(dir, 'center.db'), migrationsDir);
     try {
@@ -250,10 +318,14 @@ describe('任务中心：机器核过的交回自动通过', () => {
     }
   });
 
-  it('核不了的件不动它：没有工作副本、验收里抽不到命令，留给主会话', async () => {
+  it('核不了的件不动它：没有工作副本、验收里抽不到命令，留给主助手', async () => {
     const service = createCenterService({ now: () => NOW }) as unknown as ServiceLike;
     const id = submitOne(service, { verify: '看任务状态', files: {} });
     await sweepAndWait(service);
     expect(statusOf(service, id)).toBe('submitted');
+    const left = service
+      .view()
+      .events.find((item) => item.kind === 'auto_accept_failed' && item.taskId === id);
+    expect(left?.text).toContain('留给主助手');
   });
 });

@@ -409,7 +409,7 @@ export function createCenterService({
             taskId: task.id,
             actor: '程序',
             kind: 'auto_accept_failed',
-            text: `机器验收没跑过，留给主会话：${briefOf(verdict.output)}`,
+            text: `机器验收没跑过，留给主助手：${briefOf(verdict.output)}`,
             at: now(),
           },
         ],
