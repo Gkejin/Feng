@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,6 +41,18 @@ function 运行(参数: string[], 环境: NodeJS.ProcessEnv = process.env): stri
     encoding: 'utf8',
     env: 环境,
   });
+}
+
+// execFileSync 在非零退出码时抛出，把子进程的 stderr 原样取出来看报错文案。
+function 运行看报错(参数: string[]): string {
+  try {
+    运行(参数);
+  } catch (错误) {
+    const 详情 = 错误 as { stderr?: string | Buffer; message?: string };
+    const 报错 = typeof 详情.stderr === 'string' ? 详情.stderr : String(详情.stderr ?? '');
+    return 报错.trim() === '' ? String(详情.message ?? '') : 报错;
+  }
+  throw new Error('本该失败却跑成功了：' + 参数.join(' '));
 }
 
 describe('命令行', () => {
@@ -154,5 +166,43 @@ describe('命令行', () => {
 
     const 组合 = 搜(['--目录', '项目', '--标题', '细则', '--标签', '财务']);
     expect(new Set(组合.map((行) => String(行['相对路径'])))).toEqual(new Set(['项目/额度.md']));
+  });
+
+  it('读按真实路径判范围：经范围里指向范围外的目录链接读到范围外就拒，范围内普通文件照读', () => {
+    临时目录 = mkdtempSync(join(tmpdir(), `pa-${process.env.FENG_TEST_RUN_MARKER ?? ''}`));
+    const 根目录 = 临时目录;
+    const 范围目录 = join(根目录, 'Ai-Memory');
+    const 范围外目录 = join(根目录, '范围外');
+    mkdirSync(范围目录);
+    mkdirSync(范围外目录);
+    const 范围内文件 = join(范围目录, '额度.md');
+    writeFileSync(范围内文件, '# 额度上限\n\n范围里的正文\n');
+    writeFileSync(join(范围外目录, '机密.md'), '# 机密\n\n范围外的正文\n');
+    // Windows 用 junction 建目录链接，不需要管理员权限；其它平台是普通符号链接。
+    const 链接目录 = join(范围目录, '外链');
+    symlinkSync(范围外目录, 链接目录, 'junction');
+    const 配置路径 = join(根目录, '范围.json');
+    writeFileSync(
+      配置路径,
+      JSON.stringify({
+        索引范围: [
+          {
+            名称: '记忆仓库',
+            根目录: 范围目录.split(String.fromCharCode(92)).join('/'),
+            遍历: '递归',
+          },
+        ],
+        排除目录名: ['交接', '.git', '参考源码', 'node_modules'],
+        文件扩展名: ['.md'],
+        单块最多字数: 800,
+      }),
+    );
+    const 公共 = ['--config', 配置路径, '--db', join(根目录, 'data', 'index.sqlite')];
+
+    expect(运行(['读', '--路径', 范围内文件, ...公共])).toContain('范围里的正文');
+
+    const 报错 = 运行看报错(['读', '--路径', join(链接目录, '机密.md'), ...公共]);
+    expect(报错).toContain('路径不在配置范围内');
+    expect(报错).not.toContain('范围外的正文');
   });
 });

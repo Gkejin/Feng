@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
@@ -153,6 +153,15 @@ export function 读取参数(参数: string[]): 参数表 {
   return 结果;
 }
 
+// 链接（符号链接、目录 junction）会把范围里的路径指到外面：判范围前先把链接解开。
+function 真实路径(路径: string): string {
+  try {
+    return realpathSync(路径);
+  } catch {
+    return resolve(路径);
+  }
+}
+
 function 摘要(内容: string): string {
   const 首行 = 内容.split(/\r?\n/u).find((行) => 行.trim() !== '') ?? '';
   const 清理 = 首行
@@ -263,7 +272,15 @@ export async function 主程序(参数: string[]): Promise<void> {
     if (选项.路径 === undefined) throw new Error('读缺少 --路径');
     const 文件路径 = resolve(选项.路径);
     if (!existsSync(文件路径)) throw new Error('文件不存在：' + 文件路径);
-    if (!路径属于范围(文件路径, 配置)) throw new Error('路径不在配置范围内：' + 文件路径);
+    // 按真实路径判范围：范围里的链接指到范围外，解开后就不在范围里了。
+    const 真实文件路径 = 真实路径(文件路径);
+    const 真实配置: 范围配置 = {
+      ...配置,
+      索引范围: 配置.索引范围.map((范围) => ({ ...范围, 根目录: 真实路径(范围.根目录) })),
+    };
+    if (!路径属于范围(真实文件路径, 真实配置)) {
+      throw new Error('路径不在配置范围内：' + 文件路径);
+    }
     const 行数组 = readFileSync(文件路径, 'utf8').split(/\r?\n/u);
     const 结束行 =
       选项.结束行 === Number.MAX_SAFE_INTEGER
