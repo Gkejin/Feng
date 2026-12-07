@@ -20,6 +20,7 @@ import {
   estimateContextTokens,
   estimateTextTokens,
   findCutPoint,
+  inheritFileOps,
   isLengthEmptyReply,
   MAX_COMPACTIONS_PER_WINDOW,
   measureContextSize,
@@ -53,6 +54,33 @@ const SUMMARY_TEXT = [
   '无',
   '## 关键约束',
   '不改设置.json 里的模型、地址和密钥。',
+].join('\n');
+
+const CHANGED_IN_PRIOR = 'D:\\repo\\feng\\apps\\风\\src\\cli.ts';
+const READ_IN_PRIOR = 'D:\\repo\\feng\\docs\\compaction.md';
+
+/** 上一份摘要：正文的「已改或新建」段，加上 summaryMessageText 追加的两段清单。 */
+const PRIOR_SUMMARY = [
+  '[上下文摘要] 较早的对话已压缩，摘要如下；最近几轮原始消息仍在后面。',
+  '',
+  '## 目标',
+  '修上下文压缩的文件继承。',
+  '## 已改或新建的文件',
+  `- ${CHANGED_IN_PRIOR}（修改）`,
+  '## 做过的决定',
+  '按段落分开继承。',
+  '## 未完成的事',
+  '跑测试。',
+  '## 最近一次报错',
+  '无',
+  '## 关键约束',
+  '不改设置。',
+  '',
+  '摘要附带的文件清单（改过或新建）：',
+  `- ${CHANGED_IN_PRIOR}`,
+  '',
+  '读过的文件：',
+  `- ${READ_IN_PRIOR}`,
 ].join('\n');
 
 function assistantMessage(
@@ -190,6 +218,46 @@ describe('估算与切点', () => {
       false,
     );
     expect(isLengthEmptyReply(assistantMessage([], 'stop'))).toBe(false);
+  });
+});
+
+describe('继承上一份摘要的文件清单', () => {
+  it('改过或新建的进 changed，只读过的进 read', () => {
+    const inherited = inheritFileOps(PRIOR_SUMMARY);
+    expect(inherited.changed).toEqual([CHANGED_IN_PRIOR]);
+    expect(inherited.read).toEqual([READ_IN_PRIOR]);
+  });
+
+  it('二次压缩后读过的文件仍在读过，不在改过', async () => {
+    const compactor = createCompactor({
+      model: { contextWindow: 200000 } as unknown as Parameters<typeof createCompactor>[0]['model'],
+      streamFn: (_model, context) => {
+        if (isSummaryRequest(context)) {
+          return streamOf(assistantMessage([{ type: 'text', text: '## 目标\n接着干。' }]));
+        }
+        return streamOf(assistantMessage([{ type: 'text', text: '不该走到这里' }]));
+      },
+      settings: { contextWindow: 200000, reserveTokens: 36096, keepRecentTokens: 20000 },
+    });
+    const history: AgentMessage[] = [
+      { role: 'user', content: [{ type: 'text', text: PRIOR_SUMMARY }], timestamp: 0 },
+      ...largeHistory(6, 9000),
+    ];
+    const outcome = await compactor.compact(history, { force: true });
+    if (outcome === null) throw new Error('压缩没有发生');
+
+    expect(outcome.files.changed).toContain(CHANGED_IN_PRIOR);
+    expect(outcome.files.changed).not.toContain(READ_IN_PRIOR);
+    expect(outcome.files.read).toContain(READ_IN_PRIOR);
+
+    const parts = outcome.messages[0]?.content as { type: string; text?: string }[] | undefined;
+    const text = parts?.find((part) => part.type === 'text')?.text ?? '';
+    const changedSection =
+      text.split('摘要附带的文件清单（改过或新建）：')[1]?.split('读过的文件：')[0] ?? '';
+    const readSection = text.split('读过的文件：')[1] ?? '';
+    expect(changedSection).toContain(CHANGED_IN_PRIOR);
+    expect(changedSection).not.toContain(READ_IN_PRIOR);
+    expect(readSection).toContain(READ_IN_PRIOR);
   });
 });
 

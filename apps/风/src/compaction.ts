@@ -344,21 +344,43 @@ export function collectFileOps(messages: AgentMessage[]): FileOps {
 /**
  * 上一份摘要里已经列过的文件要接着往下传：压缩是一层层叠加的，
  * 不继承的话第二次压缩就把第一次的文件清单丢了，压到后面 files 只剩本次新增的几个甚至为空。
+ * 摘要里「已改或新建」与「读过」两段分开列，继承时也按标题分开收：
+ * 只读过的文件不能混进 changed，不然层层压缩后摘要会把它标成改过，误导下一轮的模型。
  */
-export function inheritFileOps(summaryText: string): string[] {
-  const paths: string[] = [];
+export function inheritFileOps(summaryText: string): FileOps {
+  const changed: string[] = [];
+  const read: string[] = [];
+  let section: 'changed' | 'read' | null = null;
   for (const line of summaryText.split('\n')) {
     const trimmed = line.trim();
-    if (!trimmed.startsWith('- ')) continue;
+    if (!trimmed.startsWith('- ')) {
+      // 标题行认段落：摘要正文的「## 已改或新建的文件」和附加清单的
+      // 「摘要附带的文件清单（改过或新建）：」「读过的文件：」都认；
+      // 无关标题清空段落，正文说明句沿用上一段。
+      const isHeading = trimmed.startsWith('#') || /[：:]$/.test(trimmed);
+      if (isHeading) {
+        section =
+          trimmed.includes('改过或新建') ||
+          trimmed.includes('已改或新建') ||
+          trimmed.includes('改过的文件')
+            ? 'changed'
+            : trimmed.includes('读过')
+              ? 'read'
+              : null;
+      }
+      continue;
+    }
+    if (section === null) continue;
     // 摘要里的条目可能带「（新建）」「（修改）」之类的后缀，去掉再当路径用。
     const value = trimmed
       .slice(2)
       .replace(/（[^）]*）\s*$/, '')
       .trim();
     if (value.length === 0 || !/[/\\]/.test(value)) continue;
-    if (!paths.includes(value)) paths.push(value);
+    const target = section === 'changed' ? changed : read;
+    if (!target.includes(value)) target.push(value);
   }
-  return paths;
+  return { changed, read };
 }
 
 function truncate(text: string, max: number): string {
@@ -591,13 +613,18 @@ export function createCompactor(deps: CompactorDeps): Compactor {
     const toKeep = convertible.slice(cut);
     // 文件清单从整段会话的工具调用里抽：只压 1 条消息时也不会是空的。
     const files = collectFileOps(messages);
-    // 再叠加上一份摘要里列过的文件，免得一层层压缩把早期改过的文件丢掉。
+    // 再叠加上一份摘要里列过的文件，免得一层层压缩把早期改过的文件丢掉；
+    // 按标题分开收：只读过的不能混进 changed，否则下次摘要会把它标成改过。
     const priorText = convertible
       .filter((message) => message.role === 'user')
       .map((message) => textOf(message))
       .join('\n');
-    for (const path of inheritFileOps(priorText)) {
+    const inherited = inheritFileOps(priorText);
+    for (const path of inherited.changed) {
       if (!files.changed.includes(path)) files.changed.push(path);
+    }
+    for (const path of inherited.read) {
+      if (!files.read.includes(path) && !files.changed.includes(path)) files.read.push(path);
     }
 
     const prompt: AgentMessage = {
