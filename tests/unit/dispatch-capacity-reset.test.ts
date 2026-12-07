@@ -141,11 +141,11 @@ describe('派活名额快照带额度重置时刻', () => {
     expect(h.item('feng')).toEqual({ id: 'feng', limit: 8, running: 0, reason: 'quota' });
   });
 
-  it('重置时刻已经过了时不带 resetAt', async () => {
+  it('重置时刻已经过了：额度挡自动解除，reason 为空、不带 resetAt', async () => {
     const h = await startHarness();
     h.quota({ five_hour: h.window(PAST), weekly: h.window(PAST) });
     h.health(h.quotaProblem({ resetAt: PAST }));
-    expect(h.item('feng')).toEqual({ id: 'feng', limit: 8, running: 0, reason: 'quota' });
+    expect(h.item('feng')).toEqual({ id: 'feng', limit: 8, running: 0, reason: '' });
   });
 
   it('休息和不在岗的成员即使有额度窗口也不带 resetAt', async () => {
