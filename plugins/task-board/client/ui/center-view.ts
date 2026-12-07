@@ -201,6 +201,18 @@ export function queueReason(task: CenterTaskItem, context: QueueContext): string
   return context.paused ? '自动派给成员关着' : '等空位';
 }
 
+/**
+ * 「再看 20 件」取回的一页接到已显示的后面：取之前刚有一件做完，整串往后挪一格，
+ * 新一页第一件就是上一页最后一件，同一件只留一份（不然列表 key 重复）。
+ */
+export function appendFinishedPage(
+  shown: readonly CenterTaskItem[],
+  page: readonly CenterTaskItem[],
+): CenterTaskItem[] {
+  const ids = new Set(shown.map((task) => task.id));
+  return [...shown, ...page.filter((task) => !ids.has(task.id))];
+}
+
 /** 已结束的件按结束时刻新的在前。 */
 export function finishedOrder(a: CenterTaskItem, b: CenterTaskItem): number {
   return (b.finishedAt || b.updatedAt) - (a.finishedAt || a.updatedAt);

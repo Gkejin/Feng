@@ -3,7 +3,13 @@ import { dayLabel, useHost, type ApprovalCard } from '@host';
 import type { CenterData, CenterTaskItem } from './session';
 import { PlainRow, TaskRow, type RowKit } from './CenterRows';
 import { fetchFinishedPage } from './center-actions';
-import { doerOf, FINISHED_PAGE, finishedOrder, isFinishedTask } from './center-view';
+import {
+  appendFinishedPage,
+  doerOf,
+  FINISHED_PAGE,
+  finishedOrder,
+  isFinishedTask,
+} from './center-view';
 
 const DECIDED: Readonly<Record<string, string>> = {
   approved: '已批准',
@@ -86,7 +92,7 @@ export function FinishedSection({
     setLoadingMore(false);
     setPages((current) =>
       result.ok
-        ? { tasks: [...(current?.tasks ?? []), ...result.tasks], page: next, problem: '' }
+        ? { tasks: appendFinishedPage(current?.tasks ?? [], result.tasks), page: next, problem: '' }
         : { tasks: current?.tasks ?? [], page: current?.page ?? 0, problem: result.reason },
     );
   }

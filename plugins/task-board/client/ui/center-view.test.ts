@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CenterTaskItem } from './session';
 import {
+  appendFinishedPage,
   STOP_WAIT_MS,
   STOPPED_TEXT,
   doerName,
@@ -469,5 +470,13 @@ describe('页头概况', () => {
 
   it('全为零写没有在办的事', () => {
     expect(summaryText({ waiting: 0, running: 0, queued: 0, review: 0 })).toBe('没有在办的事');
+  });
+});
+
+describe('已结束翻页接上一页', () => {
+  it('翻页前刚有一件做完，新的一页第一件和上一页最后一件重了：只留一份', () => {
+    const page1 = [makeTask({ id: 'a' }), makeTask({ id: 'b' })];
+    const page2 = [makeTask({ id: 'b' }), makeTask({ id: 'c' })];
+    expect(appendFinishedPage(page1, page2).map((item) => item.id)).toEqual(['a', 'b', 'c']);
   });
 });
