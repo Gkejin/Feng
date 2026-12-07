@@ -134,6 +134,13 @@
 | `base64Of(file)` | 函数 |  |
 | `isEditable(target)` | 函数 | 焦点在输入框、文字块里时粘贴的文字归它，画布不抢；剪贴板里是图片时画布照接（文字框放不了图）。 |
 
+### `client/ui/switch-lock.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `IMPORT_SWITCH_NOTE` | 常量 | 画布正在导入图片（点「图片」选文件，或粘贴、拖入）时不让换画布：图片已经进了这张画布的素材文件夹，中途换走，节点就落不到画布上了。导完或没成都放开；留在当前这张不算换。 |
+| `switchBlocked(target, current, importing)` | 函数 |  |
+
 ### `client/ui/TextNode.tsx`
 
 | 导出 | 种类 | 说明 |

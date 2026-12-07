@@ -52,6 +52,7 @@ import {
 } from './paste';
 import { TEXT_NODE_SIZE, TextNode, type TextFlowNode } from './TextNode';
 import { cancelsOnKey } from './name-keys';
+import { IMPORT_SWITCH_NOTE, switchBlocked } from './switch-lock';
 
 const NODE_TYPES = { text: TextNode, image: ImageNode };
 const SAVE_DELAY_MS = 800;
@@ -163,6 +164,8 @@ export function CanvasPage() {
   const [listError, setListError] = useState('');
   const [current, setCurrent] = useState('');
   const [creating, setCreating] = useState(false);
+  // 画板正在导入图片：换画布的入口灰掉，导完或没成再放开。
+  const [importing, setImporting] = useState(false);
 
   const refresh = useCallback(async (): Promise<CanvasSummary[]> => {
     const reply = await ask(host, 'canvas.list');
@@ -186,10 +189,11 @@ export function CanvasPage() {
   const created = useCallback(
     (name: string) => {
       setCreating(false);
-      setCurrent(name);
+      // 起名时那边开始导入了：新画布照样建好、进清单，导完再点过去。
+      if (!switchBlocked(name, current, importing)) setCurrent(name);
       void refresh();
     },
-    [refresh],
+    [refresh, current, importing],
   );
 
   const empty = canvases !== null && canvases.length === 0;
@@ -200,11 +204,22 @@ export function CanvasPage() {
         {creating ? (
           <NewCanvasForm host={host} onDone={created} onCancel={() => setCreating(false)} />
         ) : (
-          <button type="button" className="btn cv-new" onClick={() => setCreating(true)}>
+          <button
+            type="button"
+            className="btn cv-new"
+            disabled={importing}
+            title={importing ? IMPORT_SWITCH_NOTE : undefined}
+            onClick={() => setCreating(true)}
+          >
             <Icon name="plus" />
             新建画布
           </button>
         )}
+        {importing ? (
+          <p className="cv-hint" role="status">
+            {IMPORT_SWITCH_NOTE}
+          </p>
+        ) : null}
         {listError === '' ? null : (
           <p className="cv-error" role="alert">
             {listError}
@@ -217,6 +232,10 @@ export function CanvasPage() {
                 type="button"
                 className="cv-list-item"
                 aria-current={item.name === current ? 'page' : undefined}
+                disabled={switchBlocked(item.name, current, importing)}
+                title={
+                  switchBlocked(item.name, current, importing) ? IMPORT_SWITCH_NOTE : undefined
+                }
                 onClick={() => setCurrent(item.name)}
               >
                 {item.name}
@@ -228,7 +247,12 @@ export function CanvasPage() {
       <div className="cv-stage">
         {current !== '' ? (
           <ReactFlowProvider key={current}>
-            <Board host={host} name={current} onSaved={() => void refresh()} />
+            <Board
+              host={host}
+              name={current}
+              onSaved={() => void refresh()}
+              onImportingChange={setImporting}
+            />
           </ReactFlowProvider>
         ) : empty && !creating ? (
           <div className="cv-empty">
@@ -307,10 +331,13 @@ function Board({
   host,
   name,
   onSaved,
+  onImportingChange,
 }: {
   readonly host: PluginHost;
   readonly name: string;
   readonly onSaved: () => void;
+  /** 导入图片开始、结束时告诉画布页，好让它把换画布的入口灰掉。 */
+  readonly onImportingChange: (importing: boolean) => void;
 }) {
   const flow = useReactFlow<FlowNode>();
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>([]);
@@ -405,6 +432,9 @@ function Board({
   }, [flow]);
 
   const [importing, setImporting] = useState(false);
+  useEffect(() => {
+    onImportingChange(importing);
+  }, [importing, onImportingChange]);
   // 工具条下面那一行提示：放图、导出的结果；warn 是有几张没成。
   const [note, setNote] = useState<ExportOutcome | null>(null);
   const setImportNote = useCallback(
