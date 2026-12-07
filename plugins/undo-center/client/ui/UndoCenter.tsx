@@ -24,6 +24,7 @@ import {
   worktreesCommand,
   type StoreApi,
 } from '@host';
+import { msUntilNextDeadline } from './undo-clock';
 import { checkpointStateLabel, undoStateLabel } from './undo-copy';
 import './undo-center.css';
 
@@ -120,6 +121,8 @@ export function UndoCenter() {
   // 还没读回来时不说「没有」；读的时候刷新按钮先灰掉，免得连点重复读。
   const [refreshing, setRefreshing] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  // 开着时到了最近一个撤回期限就重画一次：过了期的按钮当场收掉，不等人点了才被拒。
+  const [, setTick] = useState(0);
 
   const memberName = (memberId: string): string =>
     memberDisplayName(look(memberId).label, memberId);
@@ -290,6 +293,16 @@ export function UndoCenter() {
       setBusy('');
     }
   };
+
+  useEffect(() => {
+    const deadlines = [...worktreeUndo, ...worktreeCheckpoints]
+      .filter((item) => item.state === 'available')
+      .map((item) => item.deadline);
+    const wait = msUntilNextDeadline(deadlines, Date.now());
+    if (wait === null) return undefined;
+    const timer = window.setTimeout(() => setTick((tick) => tick + 1), wait);
+    return () => window.clearTimeout(timer);
+  });
 
   const archived = data.sessions.filter((session) => session.archived);
   const now = Date.now();
