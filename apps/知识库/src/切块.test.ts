@@ -71,4 +71,61 @@ describe('按标题切块', () => {
     for (const 项 of 块) expect([...项.内容].length).toBeLessThanOrEqual(800);
     expect(new Set(块.map((项) => 项.块标识)).size).toBe(块.length);
   });
+
+  it('只有一行超长正文时按上限切成几块，拼起来还是原行', () => {
+    const 长行 = '超'.repeat(1200);
+    const { 文件 } = 建文件(长行 + '\n');
+    const 块 = 切分文件(文件, 800);
+    expect(块.length).toBe(2);
+    expect(块.map((项) => 项.内容).join('')).toBe(长行);
+    expect(块.every((项) => [...项.内容].length <= 800)).toBe(true);
+    expect(块.every((项) => 项.起始行 === 1 && 项.结束行 === 1)).toBe(true);
+    expect(new Set(块.map((项) => 项.块标识)).size).toBe(块.length);
+  });
+
+  it('标题下的一行超长正文也切成块进索引', () => {
+    const 长行 = '记'.repeat(1200);
+    const { 文件 } = 建文件('# 标题\n' + 长行 + '\n');
+    const 块 = 切分文件(文件, 800);
+    expect(块.map((项) => 项.内容)).toEqual(['# 标题', '记'.repeat(800), '记'.repeat(400)]);
+    expect(
+      块
+        .slice(1)
+        .map((项) => 项.内容)
+        .join(''),
+    ).toBe(长行);
+    expect(块.slice(1).every((项) => 项.起始行 === 2 && 项.结束行 === 2)).toBe(true);
+  });
+
+  it('代码围栏里的井号不当标题', () => {
+    const 内容 = [
+      '# 真标题',
+      '',
+      '```bash',
+      '# 代码注释',
+      'echo 甲',
+      '```',
+      '',
+      '~~~',
+      '# 也算代码注释',
+      '~~~',
+      '',
+      '正文甲。',
+    ].join('\n');
+    const { 文件 } = 建文件(内容);
+    const 块 = 切分文件(文件, 800);
+    expect(块.map((项) => 项.标题)).toEqual(['真标题']);
+    expect(块[0]?.起始行).toBe(1);
+    expect(块[0]?.内容).toContain('# 代码注释');
+    expect(块[0]?.内容).toContain('# 也算代码注释');
+  });
+
+  it('文件开头有空行时块的起始行等于正文所在行', () => {
+    const { 文件 } = 建文件('\n\n正文星标甲\n');
+    const 块 = 切分文件(文件, 800);
+    expect(块.length).toBe(1);
+    expect(块[0]?.内容).toBe('正文星标甲');
+    expect(块[0]?.起始行).toBe(3);
+    expect(块[0]?.结束行).toBe(3);
+  });
 });
