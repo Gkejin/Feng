@@ -65,7 +65,7 @@
   color: var(--c-danger-fg);
 }
 
-/* 选了却按保护规则留下的：一条一行写原因，次一级字色。 */
+/* 留下的按原因归拢成一行，次一级字色。 */
 .s04-kept {
   margin: var(--space-1) 0 0;
   color: var(--c-fg-muted);
@@ -125,4 +125,29 @@
   font-variant-numeric: tabular-nums;
   line-height: var(--leading-caption);
   white-space: nowrap;
+}
+
+/* 汇总：一家一行，左边程序名，右边条数和大小。 */
+.s04-summary-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+/* 「全部清掉」靠左，没有可清的时旁边一句灰字。 */
+.s04-clean-all-bar {
+  justify-content: flex-start;
+}
+
+/* 按条挑：默认收起，点开才是原来那张一条一行的表。 */
+.s04-pick {
+  margin-top: var(--space-4);
+}
+
+.s04-pick > summary {
+  color: var(--c-fg);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  cursor: pointer;
 }

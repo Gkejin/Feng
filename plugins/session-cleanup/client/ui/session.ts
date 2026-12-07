@@ -1,5 +1,5 @@
 /**
- * 辅助蜂群对话清理的前端状态：只留后端推来的对话列表，风和 Marvis 之外的不进界面。
+ * 辅助蜂群对话清理的前端状态：只留后端推来的对话列表，风、Antigravity、Marvis 之外的不进界面。
  */
 import {
   createStore,
@@ -10,6 +10,7 @@ import {
   type StoreApi,
   messageOf,
 } from '@host';
+import { isExecutionCli } from './summary';
 
 export interface CleanupSession {
   readonly id: string;
@@ -22,9 +23,16 @@ export interface CleanupSession {
   readonly reason: string;
 }
 
+/** 清掉的一条：只记哪家，结果那行按程序说能不能还原。 */
+export interface CleanupDeleted {
+  readonly id: string;
+  readonly cli: string;
+}
+
 /** 选了却没清的一条：清理脚本按保护规则留下，原因只取第一句。 */
 export interface CleanupKept {
   readonly id: string;
+  readonly cli: string;
   readonly reason: string;
 }
 
@@ -35,7 +43,7 @@ export interface CleanupState {
   readonly error: string;
   readonly sessions: readonly CleanupSession[];
   readonly selected: readonly string[];
-  readonly lastDeleted: readonly string[];
+  readonly lastDeleted: readonly CleanupDeleted[];
   readonly lastKept: readonly CleanupKept[];
 }
 
@@ -58,11 +66,6 @@ function asText(value: unknown, fallback = ''): string {
 
 function reasonOf(error: unknown): string {
   return messageOf(error);
-}
-
-function isExecutionCli(cli: string): boolean {
-  const value = cli.trim().toLowerCase();
-  return value === '风' || value === 'marvis';
 }
 
 function readSessions(value: unknown): readonly CleanupSession[] {
@@ -98,9 +101,22 @@ function readKept(value: unknown): readonly CleanupKept[] {
     if (typeof item !== 'object' || item === null) return [];
     const record = item as Dict;
     const id = asText(record['id']);
-    if (id === '' || asText(record['action']) === 'delete') return [];
+    const cli = asText(record['cli']);
+    if (id === '' || !isExecutionCli(cli) || asText(record['action']) === 'delete') return [];
     const reason = asText(record['reason']).split('，')[0] ?? '';
-    return [{ id, reason: reason === '' ? '没说原因' : reason }];
+    return [{ id, cli, reason: reason === '' ? '没说原因' : reason }];
+  });
+}
+
+/** 真删那一遍回来的「清掉了」：只留三家的，临时目录里顺带清的东西不算帮手对话。 */
+function readDeleted(value: unknown): readonly CleanupDeleted[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item: unknown) => {
+    if (typeof item !== 'object' || item === null) return [];
+    const record = item as Dict;
+    const id = asText(record['id']);
+    const cli = asText(record['cli']);
+    return id === '' || !isExecutionCli(cli) ? [] : [{ id, cli }];
   });
 }
 
@@ -137,8 +153,18 @@ export function startSessionCleanup(host: PluginHost): Disposer {
     const ok = event['ok'] === true;
     const op = asText(event['op']);
     if (!ok) {
-      const prefix = op === 'list' ? '没能读到帮手对话列表：' : '没能清理选中的帮手对话：';
-      const next = op === 'list' ? '。重启风再试' : '。再点一次「清理选中的」试试';
+      const prefix =
+        op === 'list'
+          ? '没能读到帮手对话列表：'
+          : op === 'cleanAll'
+            ? '没能清理帮手对话：'
+            : '没能清理选中的帮手对话：';
+      const next =
+        op === 'list'
+          ? '。重启风再试'
+          : op === 'cleanAll'
+            ? '。再点一次「全部清掉」试试'
+            : '。再点一次「清理选中的」试试';
       patch({
         cleaning: false,
         loading: false,
@@ -157,12 +183,9 @@ export function startSessionCleanup(host: PluginHost): Disposer {
     }
     // 先演示一遍不动界面，真删那一遍回来再出结果
     if (event['confirmed'] !== true) return;
-    const deleted = Array.isArray(event['deleted'])
-      ? event['deleted'].map((row) => asText((row as Dict)?.['id']))
-      : [];
     patch({
       cleaning: false,
-      lastDeleted: deleted.filter((id) => id !== ''),
+      lastDeleted: readDeleted(event['deleted']),
       lastKept: readKept(event['sessions']),
       error: '',
     });
@@ -183,7 +206,7 @@ export function startSessionCleanup(host: PluginHost): Disposer {
   };
 }
 
-/** 只挑风和 Marvis 的编号，一次命令只发这些；Claude 的对话永远不进参数。 */
+/** 只挑风、Antigravity、Marvis 的编号，一次命令只发这些；Claude 的对话永远不进参数。 */
 export function toggleSelected(id: string): void {
   if (storeRef === null) return;
   storeRef.setState((state) => ({
@@ -215,5 +238,21 @@ export async function cleanSelected(ids: readonly string[]): Promise<void> {
       error: '没能清理选中的帮手对话：风的后台暂时没连上。稍后再点一次「清理选中的」试试',
     });
     hostRef.log.error('清理没发出去', error);
+  }
+}
+
+/** 「全部清掉」：后端 cleanAll 先演示一遍、再带 confirm 真删，点一次按钮就走完两步，不弹确认框。 */
+export async function cleanAll(): Promise<void> {
+  if (hostRef === null) return;
+  patch({ cleaning: true, error: '', lastDeleted: [], lastKept: [] });
+  try {
+    await hostRef.backend.command({ op: 'cleanAll' });
+    await hostRef.backend.command({ op: 'cleanAll', confirm: true });
+  } catch (error) {
+    patch({
+      cleaning: false,
+      error: '没能清理帮手对话：风的后台暂时没连上。稍后再点一次「全部清掉」试试',
+    });
+    hostRef.log.error('全部清掉没发出去', error);
   }
 }
