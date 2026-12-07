@@ -1941,12 +1941,20 @@ describe('命令行挂任务中心', () => {
     // 一次在请求开始（turn_start），一次在看门狗重发同一请求时。
     expect(activity).toHaveLength(2);
     expect(activity[0]?.payload.input.doing).toBe('等模型回话');
-    // 重发那一下记一行日志
+    // 重发那一下记一行日志，且不算出错
     expect(
       lines.some(
         (line) => line.includes('"reason":"first-event-timeout"') && line.includes('"attempt":1'),
       ),
     ).toBe(true);
+    expect(
+      lines.some(
+        (line) =>
+          line.includes('"reason":"first-event-timeout"') &&
+          line.includes('"attempt":1') &&
+          line.includes('"type":"error"'),
+      ),
+    ).toBe(false);
   });
 
   it('带 --task-id 开工标在做，做完交回', async () => {

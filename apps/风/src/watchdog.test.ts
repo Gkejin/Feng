@@ -314,7 +314,7 @@ describe('空闲看门狗分档与续写保活', () => {
     expect(calls).toBe(2);
     expect(onIdle).not.toHaveBeenCalled();
     const logged = logs.map((line) => JSON.parse(line) as Record<string, unknown>);
-    expect(logged).toEqual([{ type: 'error', reason: 'first-event-timeout', attempt: 1 }]);
+    expect(logged).toEqual([{ type: 'retry', reason: 'first-event-timeout', attempt: 1 }]);
     await vi.advanceTimersByTimeAsync(0);
     const result = await collect(stream);
     expect(result.stopReason).toBe('stop');
@@ -353,7 +353,7 @@ describe('空闲看门狗分档与续写保活', () => {
     expect(calls).toBe(2);
     expect(onIdle).not.toHaveBeenCalled();
     const logged = logs.map((line) => JSON.parse(line) as Record<string, unknown>);
-    expect(logged).toEqual([{ type: 'error', reason: 'first-event-timeout', attempt: 1 }]);
+    expect(logged).toEqual([{ type: 'retry', reason: 'first-event-timeout', attempt: 1 }]);
     await vi.advanceTimersByTimeAsync(0);
     const result = await collect(stream);
     expect(result.stopReason).toBe('stop');
