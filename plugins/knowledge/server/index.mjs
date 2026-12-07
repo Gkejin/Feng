@@ -168,6 +168,14 @@ export default function apply(ctx, resources) {
 
   const modelService = resolveModelService();
 
+  /** 这次设置里选的按意思找模型：没选、选的不能用都当只按字面找。 */
+  function semanticChoice(values) {
+    if (knowledgeIndexer === null || modelService === null) return null;
+    const { services } = parseModelServices(values[MODEL_SERVICES_SETTING_KEY]);
+    const chosen = resolveModelChoice(services, values[KNOWLEDGE_EMBEDDING_SETTING_KEY]);
+    return chosen?.service.type === 'openai-compatible' ? chosen : null;
+  }
+
   async function getSettings() {
     const service = resolveSettingsService();
     if (!isRecord(service) || typeof service.all !== 'function') {
@@ -233,12 +241,8 @@ export default function apply(ctx, resources) {
 
   /** 用户在模型服务里选的嵌入模型：只认 OpenAI 兼容服务；没选、选的不能用都当只按词找。 */
   async function semanticPassages(question, graph, values) {
-    if (knowledgeIndexer === null || modelService === null) {
-      return { passages: [], status: { state: 'off' } };
-    }
-    const { services } = parseModelServices(values[MODEL_SERVICES_SETTING_KEY]);
-    const chosen = resolveModelChoice(services, values[KNOWLEDGE_EMBEDDING_SETTING_KEY]);
-    if (chosen?.service.type !== 'openai-compatible') {
+    const chosen = semanticChoice(values);
+    if (chosen === null) {
       return { passages: [], status: { state: 'off' } };
     }
     const revealed = await revealSecret(chosen.service.secretRef);
@@ -524,14 +528,22 @@ export default function apply(ctx, resources) {
   /** 一次搜索先查 apps/知识库 的索引（三个范围都在里面），查不到再退回扫资料文件夹。 */
   async function findPassages(directory, question, values, limit, filters) {
     const indexed = await indexedPassages(question, limit, filters);
-    if (indexed !== null && indexed.length > 0) {
-      return { passages: indexed, semantic: { state: 'ready' } };
+    const semanticOn = semanticChoice(values) !== null;
+    if (!semanticOn) {
+      if (indexed !== null && indexed.length > 0) {
+        return { passages: indexed, semantic: { state: 'off' } };
+      }
+      const graph = await getKnowledgeGraph(directory);
+      const keyword = searchPassages(question, { graph, limit: 20 });
+      return { passages: keyword.slice(0, limit), semantic: { state: 'off' } };
     }
+    // 选了按意思找的模型：字面命中和语义命中两路都算，状态照搬语义那一路。
     const graph = await getKnowledgeGraph(directory);
     const keyword = searchPassages(question, { graph, limit: 20 });
+    const literal = indexed !== null && indexed.length > 0 ? indexed : keyword;
     const semantic = await semanticPassages(question, graph, values);
     const passages = mergeByRank(
-      [keyword, semantic.passages],
+      [literal, semantic.passages],
       (passage) => `${passage.path}:${passage.startLine}`,
     ).slice(0, limit);
     return { passages, semantic: semantic.status };
