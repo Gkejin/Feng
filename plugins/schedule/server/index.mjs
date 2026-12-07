@@ -126,11 +126,15 @@ export default async function apply(ctx, resources) {
     });
   }
 
-  function emitState(requestId) {
+  function emitState(requestId, failure) {
     ctx.emit(SCHEDULE_STATE_EVENT, {
       type: SCHEDULE_STATE_EVENT,
       pluginId: PLUGIN_ID,
-      state: { schedules: scheduleTable.list() },
+      state: {
+        schedules: scheduleTable.list(),
+        // 命令没成时把 ok:false 和原因随这次回执带回去；办成了不带这两项，回执照旧。
+        ...(failure === null || failure === undefined ? {} : { ok: false, error: failure.error }),
+      },
       // 命令回执：原样回显外壳给的 requestId，主动播报的状态不带这个字段。
       ...(typeof requestId === 'string' && requestId !== '' ? { requestId } : {}),
     });
@@ -142,32 +146,36 @@ export default async function apply(ctx, resources) {
 
   /**
    * 先写存档成功再改内存：在调度表副本上算出要写的记录，写成功才由调用方改真实表。
-   * 写失败时内存不动，这里发提醒；返回 null 表示这一笔没写成。
+   * 写失败时内存不动，这里发提醒；返回 { ok: false, error } 把原因交给命令回执。
    */
   async function writeMutatedSchedule(service, mutate) {
     const write = writerOf(service);
     if (write === null) {
-      emitNotice('schedule_storage', '调度存档服务不能写入，调度指令未执行');
-      return null;
+      const error = '调度存档服务不能写入，调度指令未执行';
+      emitNotice('schedule_storage', error);
+      return { ok: false, error };
     }
     let record;
     try {
       record = mutate(createScheduleTable({ initial: scheduleTable.toJSON() }));
     } catch (error) {
-      emitNotice('schedule_error', `任务安排没能完成：${errorMessage(error)}`);
-      return null;
+      const message = `任务安排没能完成：${errorMessage(error)}`;
+      emitNotice('schedule_error', message);
+      return { ok: false, error: message };
     }
     if (record === undefined || record === null) {
-      emitNotice('schedule_error', '任务安排没能完成：找不到调度条目');
-      return null;
+      const error = '任务安排没能完成：找不到调度条目';
+      emitNotice('schedule_error', error);
+      return { ok: false, error };
     }
     try {
       await write({ ...record });
     } catch (error) {
-      emitNotice('schedule_storage', `调度存档写入失败，调度指令未执行：${errorMessage(error)}`);
-      return null;
+      const message = `调度存档写入失败，调度指令未执行：${errorMessage(error)}`;
+      emitNotice('schedule_storage', message);
+      return { ok: false, error: message };
     }
-    return record;
+    return { ok: true, record };
   }
 
   async function saveSchedules(service) {
@@ -503,6 +511,11 @@ export default async function apply(ctx, resources) {
   async function handleScheduleCommand(record) {
     const op = str(record['op']);
     const requestId = str(record['requestId']);
+    /** 这次命令没成的原因；办成了留 null，回执不带失败字段。 */
+    let failure = null;
+    const fail = (error) => {
+      failure = { error };
+    };
     try {
       if (op === 'schedule-catch-up') {
         if (!dispatchPaused()) {
@@ -517,44 +530,56 @@ export default async function apply(ctx, resources) {
       }
       const service = storeService();
       if (service === null || typeof service.list !== 'function') {
-        emitNotice('schedule_storage', '调度存档服务不可用，调度指令未执行');
-        emitState(requestId);
+        const message = '调度存档服务不可用，调度指令未执行';
+        emitNotice('schedule_storage', message);
+        fail(message);
+        emitState(requestId, failure);
         return;
       }
       const needsWrite = op !== 'schedule-list' && op !== 'schedule-remove';
       if (needsWrite && writerOf(service) === null) {
-        emitNotice('schedule_storage', '调度存档服务不能写入，调度指令未执行');
-        emitState(requestId);
+        const message = '调度存档服务不能写入，调度指令未执行';
+        emitNotice('schedule_storage', message);
+        fail(message);
+        emitState(requestId, failure);
         return;
       }
       if (op === 'schedule-remove' && typeof service.remove !== 'function') {
-        emitNotice('schedule_storage', '调度存档服务不能删除，调度指令未执行');
-        emitState(requestId);
+        const message = '调度存档服务不能删除，调度指令未执行';
+        emitNotice('schedule_storage', message);
+        fail(message);
+        emitState(requestId, failure);
         return;
       }
       if (op === 'schedule-add') {
         const at = record['at'] === undefined ? new Date() : new Date(String(record['at']));
-        const written = await writeMutatedSchedule(service, (table) =>
+        const result = await writeMutatedSchedule(service, (table) =>
           table.add(scheduleInput(record), at),
         );
-        if (written !== null) {
-          scheduleTable.add({ ...scheduleInput(record), id: written.id }, at);
+        if (result.ok) {
+          scheduleTable.add({ ...scheduleInput(record), id: result.record.id }, at);
           rescheduleScheduleTick();
+        } else {
+          fail(result.error);
         }
       } else if (op === 'schedule-pause') {
         const id = str(record['id']);
-        const written = await writeMutatedSchedule(service, (table) => table.pause(id));
-        if (written !== null) {
+        const result = await writeMutatedSchedule(service, (table) => table.pause(id));
+        if (result.ok) {
           scheduleTable.pause(id);
           rescheduleScheduleTick();
+        } else {
+          fail(result.error);
         }
       } else if (op === 'schedule-resume') {
         const at = record['at'] === undefined ? new Date() : new Date(String(record['at']));
         const id = str(record['id']);
-        const written = await writeMutatedSchedule(service, (table) => table.resume(id, at));
-        if (written !== null) {
+        const result = await writeMutatedSchedule(service, (table) => table.resume(id, at));
+        if (result.ok) {
           scheduleTable.resume(id, at);
           rescheduleScheduleTick();
+        } else {
+          fail(result.error);
         }
       } else if (op === 'schedule-remove') {
         const id = str(record['id']);
@@ -562,16 +587,22 @@ export default async function apply(ctx, resources) {
         try {
           removed = await service.remove(id);
         } catch (error) {
-          emitNotice(
-            'schedule_storage',
-            `调度存档删除失败，调度指令未执行：${errorMessage(error)}`,
-          );
+          const message = `调度存档删除失败，调度指令未执行：${errorMessage(error)}`;
+          emitNotice('schedule_storage', message);
+          fail(message);
         }
-        if (removed !== false) {
+        if (failure === null && removed === false) {
+          const message = `任务安排没能完成：找不到调度条目（${id}）`;
+          emitNotice('schedule_error', message);
+          fail(message);
+        }
+        if (failure === null) {
           try {
             scheduleTable.remove(id);
           } catch (error) {
-            emitNotice('schedule_error', `任务安排没能完成：${errorMessage(error)}`);
+            const message = `任务安排没能完成：${errorMessage(error)}`;
+            emitNotice('schedule_error', message);
+            fail(message);
           }
           // 条目已删：等确认的登记和等空闲的提醒一起清掉，确认帧回来不会再记账或卡住别的条目。
           for (const [taskId, ack] of [...awaitingBoardAck]) {
@@ -592,9 +623,11 @@ export default async function apply(ctx, resources) {
         emitTaskBoard('state', {});
       }
     } catch (error) {
-      emitNotice('schedule_error', `任务安排没能完成（操作：${op}，原因：${errorMessage(error)}）`);
+      const message = `任务安排没能完成（操作：${op}，原因：${errorMessage(error)}）`;
+      emitNotice('schedule_error', message);
+      fail(message);
     }
-    emitState(requestId);
+    emitState(requestId, failure);
   }
 
   const startupService = storeService();

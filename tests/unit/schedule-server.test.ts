@@ -151,6 +151,17 @@ function stateOf(harness: Harness): Record<string, unknown> {
   throw new Error('没有收到状态事件');
 }
 
+/** 按 requestId 找这次命令的回执状态：主动播报的状态没有 requestId，不会认错。 */
+function replyStateOf(harness: Harness, requestId: string): Record<string, unknown> | null {
+  for (let index = harness.events.length - 1; index >= 0; index -= 1) {
+    const event = harness.events[index];
+    if (event?.event !== STATE_EVENT || event.payload['requestId'] !== requestId) continue;
+    const state = event.payload['state'];
+    return isRecord(state) ? state : {};
+  }
+  return null;
+}
+
 function schedulesOf(harness: Harness): ScheduleView[] {
   const schedules = stateOf(harness)['schedules'];
   if (!Array.isArray(schedules)) {
@@ -259,6 +270,38 @@ describe('schedule/server 调度指令', () => {
       .filter(isRecord);
     expect(notices.some((item) => item['kind'] === 'schedule_storage')).toBe(true);
     expect(schedulesOf(harness)).toEqual([]);
+  });
+
+  it('存档写失败时回执带没成和原因，写成时回执照旧', async () => {
+    const fake = makeStore();
+    const failing: SchedulesStore = {
+      list: fake.service.list,
+      put: () => {
+        throw new Error('存档写失败');
+      },
+      upsert: () => {
+        throw new Error('存档写失败');
+      },
+      remove: fake.service.remove,
+    };
+    const failedHarness = await makeHarness(failing);
+    await failedHarness.command('schedule-add', {
+      ...addPayload('bad-write'),
+      requestId: 'req-bad',
+    });
+    const failedState = replyStateOf(failedHarness, 'req-bad');
+    expect(failedState?.['ok']).toBe(false);
+    expect(stringOf(failedState?.['error'])).toContain('存档写失败');
+    expect([...fake.rows.keys()]).toEqual([]);
+    expect(schedulesOf(failedHarness)).toEqual([]);
+
+    const okHarness = await makeHarness(fake.service);
+    await okHarness.command('schedule-add', { ...addPayload('ok-write'), requestId: 'req-ok' });
+    const okState = replyStateOf(okHarness, 'req-ok');
+    expect(okState).not.toBeNull();
+    expect(okState).not.toHaveProperty('ok');
+    expect(okState).not.toHaveProperty('error');
+    expect([...fake.rows.keys()]).toEqual(['ok-write']);
   });
 
   it('定时派活把条目的目标会话 resultSessionId 带进派活载荷，没带的照旧不带', async () => {
