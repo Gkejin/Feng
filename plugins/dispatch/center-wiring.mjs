@@ -10,6 +10,8 @@ import { clockText } from './concurrency.mjs';
 import { currentAccount as currentAccountOf } from './quota-account.mjs';
 import { quotaExhaustedOf } from './quota-windows.mjs';
 import { freemem } from 'node:os';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 const TASK_CENTER_SERVICE = 'task-board:center';
 const WORKTREES_STORE_SERVICE = 'worktrees:store';
@@ -367,6 +369,44 @@ export function wireCenterDispatcher(deps) {
   }
 
   /** 相对某个提交改过、提交了的文件（改名两头都算）。 */
+  /** 同一个目录在 Windows 上可能大小写、斜杠写法不同，比之前先规范一下（照工作副本插件的比法）。 */
+  function samePath(left, right) {
+    if (left === '' || right === '') return false;
+    const a = resolve(left);
+    const b = resolve(right);
+    return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+  }
+
+  /** 按路径在工作副本登记里找那一行；比法照工作副本插件的 worktreeRowForCwd，找不到给 null。 */
+  function worktreeRowForPath(path) {
+    if (path === '') return null;
+    const store = ctx[WORKTREES_STORE_SERVICE];
+    if (store === null || typeof store !== 'object') return null;
+    try {
+      if (typeof store.list === 'function') {
+        const rows = store.list();
+        if (Array.isArray(rows)) {
+          return (
+            rows.find(
+              (item) => isRecord(item) && samePath(String(item['worktreePath'] ?? ''), path),
+            ) ?? null
+          );
+        }
+      }
+      if (typeof store.getById === 'function') {
+        const row = store.getById(path);
+        if (isRecord(row)) return row;
+      }
+      if (typeof store.getByTask === 'function') {
+        const row = store.getByTask(path);
+        if (isRecord(row)) return row;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
   async function committedSince(base, path) {
     if (base === '') return [];
     return nulSplit(
@@ -430,7 +470,7 @@ export function wireCenterDispatcher(deps) {
 
   /**
    * 管道操作：给改码件建 pa/center-<编号> 分支副本（数据目录 工作副本/）并登记工作目录。
-   * 只传任务编号：派活程序起的和命令行自领的件都能调；幂等，建过就返回原路径。
+   * 只传任务编号：派活程序起的和命令行自领的件都能调；登记和目录都在就复用原路径，副本没了就重建。
    * 只读、没仓库、没写范围的件不建；建不了（不是 git 仓库、写盘失败）返回原因，不抛。
    */
   async function prepareWorkspace(taskId, memberId = '') {
@@ -460,9 +500,12 @@ export function wireCenterDispatcher(deps) {
       }
     }
 
-    // 幂等：已经登记过工作副本就返回原来的位置，不重复建。
+    // 登记里还挂着这一行、目录也还在才复用；换人重派、退回重做、副本过期清理后
+    // 任务上可能只剩一个已删目录的空壳路径：照常新建副本并覆盖它，
+    // 不然新会话的 cwd 指向已删目录、起不来或在空目录里干活。
     const existing = typeof task.workspace?.path === 'string' ? task.workspace.path : '';
-    if (existing !== '') {
+    const storedRow = existing === '' ? null : worktreeRowForPath(existing);
+    if (existing !== '' && storedRow !== null && existsSync(existing)) {
       return {
         ok: true,
         built: true,
