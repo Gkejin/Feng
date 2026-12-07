@@ -1,6 +1,6 @@
 /**
  * 成员这一轮出错（member/attention：aborted + 「成员出错了」或「成员已退出」）：
- * 收件箱照旧，时间线里再留一行说清原因和下一步；用户点停止（「成员已停下」）不留这行。
+ * 收件箱和时间线用同一句中文说清原因和下一步，收件箱归「进展」不再当「新回复」；用户点停止（「成员已停下」）不留这行。
  * 话术是纯函数，这里逐类对一遍。
  */
 import { describe, expect, it } from 'vitest';
@@ -172,7 +172,7 @@ describe('出错话术：原始报错换成日常话', () => {
 });
 
 describe('出错时时间线多一行，用户点停止不加', () => {
-  it('连不上：时间线留一行带 settingTarget，收件箱照旧', async () => {
+  it('连不上：时间线留一行带 settingTarget，收件箱用同一句中文归到进展', async () => {
     const { ctx, state, items } = await started();
 
     attention(ctx, '成员出错了', 'TypeError: fetch failed');
@@ -185,12 +185,14 @@ describe('出错时时间线多一行，用户点停止不加', () => {
       memberId: 'feng',
       settingTarget: 'models.services',
     });
+    // 收件箱不再写英文原始报错，和时间线是同一句中文，归到「进展」不再落「新回复」。
     expect(state()['inbox']).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           memberId: 'feng',
           reason: 'aborted',
-          message: 'TypeError: fetch failed',
+          kind: 'stopped',
+          message: lines[0]?.['text'],
         }),
       ]),
     );

@@ -1248,15 +1248,18 @@ export default async function apply(ctx, resources) {
       const session = sessionFor(conversationId === '' ? record : { sessionId: conversationId });
       if (session === null) return;
       const reason = str(record['reason']);
+      const title = str(record['title']);
+      // 成员回话出错（不是用户点停止）：收件箱和时间线用同一句中文，不再把原始报错当新回复。
+      const memberError =
+        reason === 'aborted' && (title === '成员出错了' || title === '成员已退出');
+      let errorNote = null;
       if (reason === 'completed' || reason === 'aborted') {
         const memberId = str(record['memberId']);
         const wasRunning = runningMembers(state, session.id).includes(memberId);
         const finished = finishMemberTurn(state, { ...record, conversationId: session.id });
         emitTimeline(session.id, finished.items);
-        // 出错（不是用户点停止）时时间线里也留一行：收件箱照旧，人在对话里就能看见原因和下一步。
-        const title = str(record['title']);
-        if (reason === 'aborted' && (title === '成员出错了' || title === '成员已退出')) {
-          const note = memberErrorText({
+        if (memberError) {
+          errorNote = memberErrorText({
             memberLabel: memberLabelOf(state, memberId),
             title,
             body: str(record['body']),
@@ -1265,11 +1268,11 @@ export default async function apply(ctx, resources) {
             sessionId: session.id,
             groupId: session.groupId,
             memberId,
-            text: note.text,
-            model: note.model,
+            text: errorNote.text,
+            model: errorNote.model,
           });
           // 额度用完或被限流不带 settingTarget（不叫人去模型服务），带 quota 让界面指向「用量」。
-          if (note.quota === true) {
+          if (errorNote.quota === true) {
             line.detail = { ...line.detail, quota: true };
           }
           emitTimeline(session.id, [line]);
@@ -1295,13 +1298,18 @@ export default async function apply(ctx, resources) {
       }
       const kind =
         reason === 'waiting_approval' || reason === 'waiting_answer' ? 'waiting_reply' : 'running';
-      upsertInbox(state, {
+      const inbox = upsertInbox(state, {
         sessionId: session.id,
         memberId: str(record['memberId'], 'fake-member'),
         kind,
         reason,
-        message: str(record['body']),
+        message: errorNote === null ? str(record['body']) : errorNote.text,
       });
+      if (errorNote !== null) {
+        // upsertInbox 白名单只收 unread/running/waiting_reply/read；出错条就地归到界面认的
+        // stopped（kindOf 落进「进展」），不再当「新回复」，字和时间线是同一句中文。
+        inbox.kind = 'stopped';
+      }
       emitState(session.id);
     });
 
