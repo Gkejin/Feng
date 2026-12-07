@@ -2122,6 +2122,8 @@ ipcMain.handle(HOST_WORKTREES_COMMAND_CHANNEL, async (event, payload: unknown) =
     'merge',
     'undo',
     'undoHistory',
+    // 撤回中心按页取更早的写入记录。
+    'undoHistoryPage',
     'undoWrite',
     // 撤回中心：先看撤到这个撤回点会改哪些文件，再撤。
     'previewUndoCheckpoint',
