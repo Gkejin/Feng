@@ -10,7 +10,6 @@ import { clockText } from './concurrency.mjs';
 import { currentAccount as currentAccountOf } from './quota-account.mjs';
 import { quotaExhaustedOf } from './quota-windows.mjs';
 import { freemem } from 'node:os';
-import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const TASK_CENTER_SERVICE = 'task-board:center';
@@ -457,6 +456,18 @@ export function wireCenterDispatcher(deps) {
   }
 
   /**
+   * 目录在不在：走 ctx.fs 判，插件服务端不直接读 node:fs。
+   * ctx.fs 拿不到或判不了（抛错）时按「目录不在」处理：宁可重建一份，不让新会话进不存在的目录。
+   */
+  async function dirExists(path) {
+    try {
+      return (await ctx.fs({ readonlyAllow: [path] }).exists(path)) === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * 管道操作：给改码件建 pa/center-<编号> 分支副本（数据目录 工作副本/）并登记工作目录。
    * 只传任务编号：派活程序起的和命令行自领的件都能调；登记和目录都在就复用原路径，副本没了就重建。
    * 只读、没仓库、没写范围的件不建；建不了（不是 git 仓库、写盘失败）返回原因，不抛。
@@ -493,7 +504,7 @@ export function wireCenterDispatcher(deps) {
     // 不然新会话的 cwd 指向已删目录、起不来或在空目录里干活。
     const existing = typeof task.workspace?.path === 'string' ? task.workspace.path : '';
     const storedRow = existing === '' ? null : worktreeRowForPath(existing);
-    if (existing !== '' && storedRow !== null && existsSync(existing)) {
+    if (existing !== '' && storedRow !== null && (await dirExists(existing))) {
       return {
         ok: true,
         built: true,

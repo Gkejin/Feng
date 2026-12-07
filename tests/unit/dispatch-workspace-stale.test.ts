@@ -1,4 +1,5 @@
 /* global setTimeout */
+import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -64,7 +65,7 @@ function taskWith(path: string): PreparedTask {
  * 假任务中心和假 worktrees 商店：create 时照工作副本插件的样子按任务号换上登记行，
  * git 只回分支和起点提交，timer 只等一下，别真等半分钟。
  */
-function harness(task: PreparedTask, rows: Row[], createdPath: string) {
+function harness(task: PreparedTask, rows: Row[], createdPath: string, withFs = true) {
   const emits: { op: string; payload: Record<string, unknown> }[] = [];
   const center = {
     view: () => ({ tasks: [task] }),
@@ -84,6 +85,10 @@ function harness(task: PreparedTask, rows: Row[], createdPath: string) {
         getByTask: (key: string) => rows.find((row) => row.taskId === key) ?? null,
         list: () => rows,
       },
+      // 假的 ctx.fs：目录在不在按真磁盘判（测试里可以用 node:fs，插件源码不许）。
+      ...(withFs
+        ? { fs: () => ({ exists: (path: string) => Promise.resolve(existsSync(path)) }) }
+        : {}),
       on: () => () => undefined,
       reflect: { get: (name: string) => (name === 'task-board:center' ? center : undefined) },
     },
@@ -175,6 +180,29 @@ describe('prepareWorkspace 碰上过期工作副本', () => {
     expect(result.worktreePath).not.toBe(stale);
     expect(task.workspace?.path).toBe(created);
     expect(task.workspace?.baseCommit).toBe('base-1');
+    expect(task.claim.worktreePath).toBe(created);
+  });
+
+  it('判不了目录在不在（没给 ctx.fs）：按不在处理，照常新建副本', async () => {
+    const base = await tempBase();
+    const stale = join(base, 'gone');
+    const created = join(base, 'center-t1');
+    const task = taskWith(stale);
+    // 登记行还在，但拿不到判目录的口子：不能因为判不了就把新会话送进可能不存在的目录。
+    const env = harness(
+      task,
+      [{ taskId: 'center-t1', repoPath: 'D:/仓库', worktreePath: stale, baseRef: 'base-old' }],
+      created,
+      false,
+    );
+    const result = await env.dispatcher.prepareWorkspace('t1');
+
+    expect(result.ok).toBe(true);
+    expect(result.existing).toBe(false);
+    expect(env.emits.map((item) => item.op)).toEqual(['create']);
+    expect(result.worktreePath).toBe(created);
+    expect(result.worktreePath).not.toBe(stale);
+    expect(task.workspace?.path).toBe(created);
     expect(task.claim.worktreePath).toBe(created);
   });
 

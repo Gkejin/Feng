@@ -1,5 +1,5 @@
 /* global setTimeout */
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -56,6 +56,8 @@ function harness(center: unknown = null) {
         getByTask: (key: string) => rows.find((row) => row.taskId === key) ?? null,
         list: () => rows,
       },
+      // 假的 ctx.fs：目录在不在按真磁盘判（测试里可以用 node:fs，插件源码不许）。
+      fs: () => ({ exists: (path: string) => Promise.resolve(existsSync(path)) }),
       on: () => () => undefined,
       reflect: { get: (name: string) => (name === 'task-board:center' ? service : undefined) },
     },
