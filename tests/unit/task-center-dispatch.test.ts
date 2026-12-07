@@ -65,6 +65,8 @@ function setup(
   let changes: string[] = ['src/a.ts'];
   let mergeError = '';
   const dispatcher = createCenterDispatcher({
+    // 一拍起多件的既有断言与错开无关，这里关掉错开。
+    staggerMs: 0,
     center: () => center,
     plan(
       _card: string,

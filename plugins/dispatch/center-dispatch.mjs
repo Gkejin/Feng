@@ -217,6 +217,14 @@ const SKIP_REASONS = Object.freeze({
   start_failed: '派不下去，冷却后重试',
 });
 
+/**
+ * 两次起会话之间要隔开的时间：同时起几个会话会一起开任务库，错开起（和派满风的 STAGGER_MS 一致）。
+ * deps.staggerMs 传进来就照它，没传默认 20 秒；传 0 或小值就是单测里「不挡」的用法。
+ */
+const START_STAGGER_MS = 20_000;
+/** 错开起会话时记的跳过原因：只是还没到点，不是派不出去，不算停摆原因。 */
+const START_STAGGER_SKIP = '错开起会话';
+
 /** 主脑自己领的叫法：自动派不替它们认领、不起会话，免得起出假成员。 */
 const MAIN_BRAIN_PINS = new Set([
   '主助手',
@@ -456,7 +464,7 @@ export function createCenterDispatcher(deps) {
   const stallWindow = [];
   /** 当前停摆：{ since, reason }，reason 是停摆这几轮跳过原因里最多的那条（大白话）；派出一件就清掉。 */
   let stall = null;
-  /** 当前轮统计：{ hasWork, dispatched, counts }；noteSkip 往 counts 记，每轮开头重置。 */
+  /** 当前轮统计：{ hasWork, dispatched, counts, staggered }；noteSkip 往 counts 记，每轮开头重置。 */
   let round = null;
   /**
    * 队列见底提醒的去重：同样的「空位数 + 卡因」这么久只发一次，派出一件或情况变了就允许再发。
@@ -466,6 +474,10 @@ export function createCenterDispatcher(deps) {
   const queueLowNotified = { text: '', at: 0 };
   let ticking = false;
   let again = false;
+  /** 上一次成功起会话的时刻（deps.now() 值）：没到错开间隔，这一拍先不起后面的件。 */
+  let lastStartAt = 0;
+  /** 错开间隔到点那一拍的单次定时器：一次只挂一个，关停时清掉。 */
+  let staggerTimer = null;
   /** 派不成的件：任务号 → { count, until, version, pinned, failures, reason, precheck }，冷却窗口内不再派。 */
   const startCooldowns = new Map();
   /** `任务|原因` → 上次写日志的时间：同一个原因连着来时只写第一行。 */
@@ -542,7 +554,8 @@ export function createCenterDispatcher(deps) {
     pendingSkips.push({ taskId, reason, collideTask, collidePath });
     // 停摆判定按这轮记下的原因数：同任务同原因这轮只算一次。
     // 点名风交给派满风的件不算：这类有人管，混进去会把停摆讲成「没人能接」。
-    if (reason === FENG_PIN_SKIP) return;
+    // 错开起会话也不算：只是还没到点，不是派不出去，别算进停摆计数。
+    if (reason === FENG_PIN_SKIP || reason === START_STAGGER_SKIP) return;
     if (round !== null) {
       round.counts.set(reason, (round.counts.get(reason) ?? 0) + 1);
     }
@@ -713,6 +726,8 @@ export function createCenterDispatcher(deps) {
     if (round === null) return;
     const current = round;
     round = null;
+    // 这一拍只是还没到错开起会话的间隔、一件也没起：不算停摆轮、也不报队列见底（到点自己会再跑一拍）。
+    if (current.staggered === true && current.dispatched === 0) return;
     noteQueueLow(current);
     if (current.dispatched > 0) {
       // 派出一件就清掉：窗口和停摆都解除。
@@ -1363,6 +1378,34 @@ export function createCenterDispatcher(deps) {
   }
 
   /** 有能领的、成员有空位就派；派的过程中状态变了就再来一轮。 */
+  /** 离错开间隔到点还差多久：没起过会话、间隔是 0 都返回 0，照常起、不挡。 */
+  function staggerLeftMs() {
+    const gap = Number(deps.staggerMs);
+    const ms = Number.isFinite(gap) && gap >= 0 ? gap : START_STAGGER_MS;
+    if (ms <= 0 || lastStartAt === 0) return 0;
+    const left = lastStartAt + ms - deps.now();
+    return left > 0 ? left : 0;
+  }
+
+  /** 错开间隔到点再跑一拍接着起：挂一个单次定时器，不阻塞事件循环；已经有定时器就不再挂。 */
+  function armStagger() {
+    if (staggerTimer !== null) return;
+    const left = staggerLeftMs();
+    if (left <= 0) return;
+    staggerTimer = globalThis.setTimeout(() => {
+      staggerTimer = null;
+      void tick();
+    }, left);
+    staggerTimer.unref?.();
+  }
+
+  /** 关停：清掉错开起会话挂的那个定时器，热卸载时不留占用。 */
+  function stop() {
+    if (staggerTimer === null) return;
+    globalThis.clearTimeout(staggerTimer);
+    staggerTimer = null;
+  }
+
   async function tick() {
     if (ticking) {
       again = true;
@@ -1403,7 +1446,7 @@ export function createCenterDispatcher(deps) {
         const view = center.view();
         if (view.paused) return;
         // 这一轮从这开始算：有能派的件（排队里待派的，不含要拆分的）；暂停（自动派关着、全部暂停）在前面直接退了，不进窗口。
-        round = { hasWork: false, dispatched: 0, counts: new Map() };
+        round = { hasWork: false, dispatched: 0, counts: new Map(), staggered: false };
         // 点名风交给派满风的件不算「有件却没派出」：这类有人管，不能把它算成停摆原因。
         round.hasWork = view.tasks.some(
           (task) =>
@@ -1510,7 +1553,18 @@ export function createCenterDispatcher(deps) {
             if (decision.stop) break;
             continue;
           }
+          // 错开起会话：刚起过一件、还没到错开间隔，这一拍后面的件先不起，记一句跳过原因就停住，
+          // 到点由 armStagger 挂的那个定时器再跑一拍接着起（跳过原因不算停摆）。
+          const left = staggerLeftMs();
+          if (left > 0) {
+            noteSkip(task.id, START_STAGGER_SKIP);
+            round.staggered = true;
+            armStagger();
+            break;
+          }
           if (await startOne(center, task)) {
+            // 记下这次起会话的时刻：这一拍后面还能不能起，按它算。
+            lastStartAt = deps.now();
             // 真起来了：这件上一回的失败不再算，往后再失败从头退避。
             startCooldowns.delete(task.id);
             again = true;
@@ -1995,6 +2049,8 @@ export function createCenterDispatcher(deps) {
     onAlive,
     onAttention,
     onCenterChanged,
+    /** 关停：清掉错开起会话挂的定时器，不留占用。 */
+    stop,
     sessions,
     drafts,
     /** 没派成的件和原因（新的在前，最多 50 条）：界面排查「为什么没派」时看这张表。 */

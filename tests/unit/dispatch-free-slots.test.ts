@@ -13,6 +13,8 @@ describe('派活名额：每个在跑会话只扣一次', () => {
     let runningCount = 0;
     const started: string[] = [];
     const dispatcher = createCenterDispatcher({
+      // 两拍各起一件的既有断言与错开无关，这里关掉错开。
+      staggerMs: 0,
       center: () => center,
       plan: () => ({ memberId: 'm', fallbacks: [] }),
       // 上限 2、运行计数里已算进 1 条（runningCount）：还剩 1 个空位。

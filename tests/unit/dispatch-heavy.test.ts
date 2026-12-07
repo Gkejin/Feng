@@ -101,6 +101,8 @@ describe('派活重活互斥（端到端行为）', () => {
     const started: { config: Record<string, unknown> }[] = [];
     const skipped: { taskId: string; reason: string; at: number }[] = [];
     const dispatcher = createCenterDispatcher({
+      // 一拍起多件的既有断言与错开无关，这里关掉错开。
+      staggerMs: 0,
       center: () => center,
       plan: (request: { memberId?: string }) => ({ memberId: request.memberId ?? 'feng' }),
       freeSlots: () => 3,

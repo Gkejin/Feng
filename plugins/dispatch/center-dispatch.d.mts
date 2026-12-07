@@ -29,9 +29,16 @@ export function integratePrompt(
  * 中心派活调度器。deps 里除原有能力外，队列见底用这两个：
  * - queueFreeSlots(): number：这一轮还剩多少个空位（各成员 freeSlotsOf 求和，接线处算）。
  * - notifyQueueLow(text): void：有空位却一件也派不出时叫醒派活方补卡，文案照派满风 lowWaterLine。
+ *
+ * 错开起会话：deps.staggerMs 是两次起会话之间至少隔的毫秒数，没传默认 20 秒（和派满风的
+ * STAGGER_MS 一致）。刚起过一件、还没到间隔时，这一拍后面的件记「错开起会话」跳过、不进停摆计数，
+ * 由一个单次定时器到点再跑一拍接着起，不阻塞事件循环。
  */
 export function createCenterDispatcher(deps: Record<string, unknown>): {
+  /** 跑一拍派活。 */
   tick(): Promise<void>;
+  /** 关停：清掉错开起会话挂的定时器，热卸载时不留占用。 */
+  stop(): void;
   onUpdate(payload: Record<string, unknown>): void;
   onAlive(sessionId: string): void;
   onAttention(payload: Record<string, unknown>): Promise<void>;
@@ -43,6 +50,8 @@ export function createCenterDispatcher(deps: Record<string, unknown>): {
    * 没派成的件和原因（新的在前，最多 50 条）。
    * 额度挡下的跳过记录由 center-wiring 补上 code、detail、quotaResetAt。
    */
+  /** 停摆：连着三轮有件没派出；派出一件就清掉。 */
+  stall(): { since: number; reason: string } | null;
   skipped(): {
     taskId: string;
     reason: string;

@@ -146,6 +146,8 @@ describe('自动派跳过写范围撞车的件', () => {
     const recorded: SkipRow[] = [];
     const started: string[] = [];
     const dispatcher = createCenterDispatcher({
+      // 一拍起多件的既有断言与错开无关，这里关掉错开。
+      staggerMs: 0,
       center: () => center,
       plan: (request: { memberId?: string }) => ({
         memberId: request.memberId ?? 'feng',
