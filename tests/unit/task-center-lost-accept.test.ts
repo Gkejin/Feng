@@ -1,4 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { createCenterService } from '../../plugins/task-board/center-service.mjs';
 import {
   accept,
   claim,
@@ -119,5 +124,135 @@ describe('任务中心：自做件续租和失联件验收', () => {
     expect(memberBad.ok).toBe(false);
     expect(memberBad.error).toContain('提交号');
     expect(center.tasks.get(memberTask)?.status).toBe('lost');
+  });
+});
+
+interface ExecResult {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+}
+
+/** 服务层验失联件时经基座执行器真起 git，照 task-center-commit-verify.test.ts 的写法绑一个执行器。 */
+const exec: {
+  run(
+    command: string,
+    args: readonly string[],
+    options?: { readonly timeoutMs?: number },
+  ): Promise<ExecResult>;
+} = {
+  run(command, args, options = {}) {
+    return new Promise<ExecResult>((resolve) => {
+      const child = spawn(command, [...args], {
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      let stderr = '';
+      let timedOut = false;
+      let settled = false;
+      const timer = setTimeout(
+        () => {
+          timedOut = true;
+          child.kill();
+        },
+        typeof options.timeoutMs === 'number' ? options.timeoutMs : 10 * 60 * 1000,
+      );
+      const finish = (code: number | null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({ code, stdout, stderr, timedOut });
+      };
+      child.stdout?.on('data', (chunk) => {
+        stdout += String(chunk);
+      });
+      child.stderr?.on('data', (chunk) => {
+        stderr += String(chunk);
+      });
+      child.on('error', (error) => {
+        stderr += String(error);
+        finish(-1);
+      });
+      child.on('close', (code) => {
+        finish(typeof code === 'number' ? code : -1);
+      });
+    });
+  },
+};
+
+function git(cwd: string, ...args: string[]): string {
+  // 提交钩子里跑这份测试时别让父进程的 GIT_INDEX_FILE 指到钩子的临时索引。
+  const env = { ...process.env };
+  delete env['GIT_INDEX_FILE'];
+  delete env['GIT_DIR'];
+  delete env['GIT_WORK_TREE'];
+  return execFileSync('git', args, {
+    cwd,
+    env,
+    encoding: 'utf8',
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+}
+
+const tempRepo = mkdtempSync(join(tmpdir(), 'feng-lost-accept-'));
+afterAll(() => {
+  rmSync(tempRepo, { recursive: true, force: true });
+});
+git(tempRepo, 'init', '-q');
+git(tempRepo, 'config', 'user.email', 'test@feng.local');
+git(tempRepo, 'config', 'user.name', '测试');
+mkdirSync(join(tempRepo, 'src', 'login'), { recursive: true });
+writeFileSync(join(tempRepo, 'src', 'login', 'a.ts'), 'export const a = 1;\n');
+git(tempRepo, 'add', 'src/login/a.ts');
+git(tempRepo, 'commit', '-q', '-m', '真实提交');
+const realHash = git(tempRepo, 'rev-parse', '--short=7', 'HEAD');
+
+interface AcceptResult {
+  ok: boolean;
+  error: string;
+  task?: { id: string };
+}
+interface TaskView {
+  id: string;
+  status: string;
+}
+interface ServiceLike {
+  publish(actor: unknown, input: unknown): AcceptResult;
+  startBySelf(actor: unknown, input: unknown): AcceptResult;
+  sweep(): AcceptResult;
+  accept(actor: unknown, input: unknown): AcceptResult | Promise<AcceptResult>;
+  view(): { tasks: TaskView[] };
+}
+
+/** 建一件自做后失联的件，note 里的提交号要经服务层核过才准验收。 */
+function lostService() {
+  let now = NOW;
+  const service = createCenterService({ exec, now: () => now }) as unknown as ServiceLike;
+  const id = service.publish(scheduler, leaf({ repoPath: tempRepo })).task!.id;
+  expect(service.startBySelf(scheduler, { taskId: id, who: '主助手' }).ok).toBe(true);
+  now += SELF_LEASE_MS + 1;
+  service.sweep();
+  expect(service.view().tasks.find((task) => task.id === id)?.status).toBe('lost');
+  return { service, id };
+}
+
+describe('任务中心服务：失联件验收前核 note 里的提交号', () => {
+  it('提交号在临时仓库里不存在：回失败带原因，状态仍是失联', async () => {
+    const { service, id } = lostService();
+    const result = await service.accept(scheduler, { taskId: id, note: '提交 a3f9c21' });
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('a3f9c21');
+    expect(result.error).toContain('不存在');
+    expect(service.view().tasks.find((task) => task.id === id)?.status).toBe('lost');
+  });
+
+  it('真提交号照常验收通过', async () => {
+    const { service, id } = lostService();
+    const result = await service.accept(scheduler, { taskId: id, note: `提交 ${realHash}` });
+    expect(result.ok).toBe(true);
+    expect(service.view().tasks.find((task) => task.id === id)?.status).toBe('accepted');
   });
 });

@@ -39,6 +39,7 @@ import {
   commitChecked,
 } from './center.mjs';
 import { checkCommits, runGitWith } from './server/commit-check.mjs';
+import { commitsIn } from './center/submit.mjs';
 
 /** 界面上看最近多少条事件；存档里全都留着。 */
 export const RECENT_EVENT_LIMIT = 200;
@@ -476,7 +477,7 @@ export function createCenterService({
     return { ...viewCenter(center, now()), events: recent, storeProblem };
   }
 
-  function act(name, actor, input, requestId) {
+  function act(name, actor, input, requestId, checked = false) {
     const action = ACTIONS[name];
     if (action === undefined) {
       return { ok: false, error: `任务中心没有「${name}」这个动作`, events: [], changed: [] };
@@ -494,6 +495,30 @@ export function createCenterService({
     if (beatWho !== '') {
       cleanInput = { ...input };
       delete cleanInput['__commanderBeatWho'];
+    }
+    // 失联件按 note 里的提交号验收：先核提交号真不真、改动在不在写范围里。
+    // 核不过就当场回失败、不进状态机；核不了（仓库读不到、git 起不来）照旧放行。
+    // 验成员交回走 submitted 那条路，由 submit 的交回核真管，这里不重复核。
+    if (name === 'accept' && checked !== true) {
+      const record = isRecord(cleanInput) ? cleanInput : {};
+      const target = center.tasks.get(str(record.taskId));
+      const note = str(record.note);
+      const hashes = commitsIn(note);
+      if (target?.status === STATUS.lost && hashes.length > 0) {
+        return (async () => {
+          let check;
+          try {
+            check = await checkCommits(target, hashes, note, runGit);
+          } catch {
+            // 执行器出意外按核不了处理，照旧放行，不误拒。
+            check = { reason: '', verified: false, files: [] };
+          }
+          if (check.reason !== '') {
+            return { ok: false, error: check.reason, events: [], changed: [] };
+          }
+          return act('accept', actor, cleanInput, requestId, true);
+        })();
+      }
     }
     const forceSave = beatWho !== '' || META_ONLY_ACTIONS.has(name);
     const result = commit(

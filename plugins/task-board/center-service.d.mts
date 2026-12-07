@@ -36,6 +36,7 @@ export interface CenterService {
   submit(actor: Actor, input: unknown): ActionResult;
   commitChecked(actor: Actor, input: unknown): ActionResult;
   stuck(actor: Actor, input: unknown): ActionResult;
+  /** 失联件按 note 里的提交号验收时先异步核真，返回 Promise，调用方要 await 后再看 ok。 */
   accept(actor: Actor, input: unknown): ActionResult;
   reject(actor: Actor, input: unknown): ActionResult;
   reassign(actor: Actor, input: unknown): ActionResult;
