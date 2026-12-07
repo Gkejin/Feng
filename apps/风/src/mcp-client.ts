@@ -119,12 +119,27 @@ function secretFieldIn(value: unknown): string | undefined {
   return undefined;
 }
 
-/** 网址的查询参数里有没有密钥名；Magpie 那份用它来决定跳过，不打印参数值。 */
+/** 网址的查询参数里有没有密钥名；Magpie 那份用它来决定跳过，不打印参数值。地址写坏时不算密钥。 */
 function secretQueryKey(url: string): string | undefined {
-  for (const key of new URL(url).searchParams.keys()) {
-    if (SECRET_KEY.test(key)) return key;
+  try {
+    for (const key of new URL(url).searchParams.keys()) {
+      if (SECRET_KEY.test(key)) return key;
+    }
+  } catch {
+    return undefined;
   }
   return undefined;
+}
+
+/** 网址要能解析成 http(s) URL；写坏的地址只在调用处记一行跳过。 */
+function isHttpUrl(url: string): boolean {
+  if (!/^https?:\/\//.test(url)) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
 }
 
 /** 读并校验 MCP服务器.json；读坏了照旧抛错，由调用方记一行、这次不接。 */
@@ -143,7 +158,7 @@ function parseMcpConfigFile(filePath: string): McpHttpServerConfig[] {
     const enabled = entry['enabled'];
     if (typeof name !== 'string' || name.length === 0)
       throw new Error(`MCP 配置第 ${index + 1} 项的 name 不对`);
-    if (typeof url !== 'string' || !/^https?:\/\//.test(url))
+    if (typeof url !== 'string' || !isHttpUrl(url))
       throw new Error(`MCP 配置第 ${index + 1} 项的 url 不对`);
     const key = secretQueryKey(url);
     if (key !== undefined)
@@ -209,7 +224,7 @@ export function loadMagpieMcpServers(
       continue;
     }
     if (typeof raw['url'] === 'string' && (type === undefined || type === 'http')) {
-      if (!/^https?:\/\//.test(raw['url'])) {
+      if (!isHttpUrl(raw['url'])) {
         log(`Magpie的MCP.json 里的「${name}」的 url 不对，跳过`);
         continue;
       }
@@ -432,9 +447,11 @@ export async function connectMcpServerSafely(
           return await client.callTool(name, args, signal);
         } catch (error) {
           // 被掐断和真失败分开说：任务被停时模型不该把它当成服务器出错去重试。
-          const reason = signal?.aborted
+          const aborted = signal?.aborted === true;
+          const reason = aborted
             ? `MCP ${server.name} 调用 ${name} 被中断（任务停了）`
             : `MCP ${server.name} 调用 ${name} 失败：${errorText(error)}`;
+          if (!aborted) usable = false;
           log(reason);
           // 原因写进结果：模型看得到哪台服务器、哪个工具、为什么失败，不会对着空结果重试。
           return { content: [{ type: 'text', text: reason }], isError: true };

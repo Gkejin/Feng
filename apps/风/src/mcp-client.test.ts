@@ -171,15 +171,32 @@ async function startBrokenMcpServer(kind: BrokenKind): Promise<{
         res.end();
         return;
       }
-      if (message.method === 'tools/call') {
+      if (message.method === 'tools/list') {
         res.setHeader('content-type', 'application/json');
         res.end(
           JSON.stringify({
             jsonrpc: '2.0',
             id: message.id,
-            result: { content: [{ type: 'text', text: 'still-alive' }], isError: false },
+            result: {
+              tools: [
+                {
+                  name: 'echo',
+                  description: '回显文本',
+                  inputSchema: {
+                    type: 'object',
+                    properties: { text: { type: 'string' } },
+                    required: ['text'],
+                  },
+                },
+              ],
+            },
           }),
         );
+        return;
+      }
+      if (message.method === 'tools/call') {
+        // 列工具已经成功，调用中途断开，用来验失败后不再报「已连上」。
+        req.socket.destroy();
         return;
       }
       req.socket.destroy();
@@ -248,6 +265,14 @@ describe('MCP 配置', () => {
       rmSync(dirPath, { recursive: true, force: true });
     });
     expect(() => loadMcpConfig(filePath)).toThrow();
+
+    const badUrlPath = join(dirPath, 'bad-url.json');
+    writeFileSync(
+      badUrlPath,
+      JSON.stringify({ servers: [{ name: 'x', url: 'http://', enabled: false }] }),
+      'utf8',
+    );
+    expect(() => loadMcpConfig(badUrlPath)).toThrow('url 不对');
   });
 
   it('密钥藏在下一层字段或网址参数里也报错', () => {
@@ -355,6 +380,30 @@ describe('Magpie 写的 MCP 文件', () => {
     expect(logs).toHaveLength(1);
     expect(logs[0]).toContain('sse');
     expect(logs[0]).toContain('stream');
+  });
+
+  it('一台 url 写坏了只跳过那台，日志一行，其余照接', () => {
+    const { primaryPath, magpiePath, logs } = writePair(
+      { servers: [] },
+      JSON.stringify({
+        mcpServers: {
+          bad: { type: 'http', url: 'http://' },
+          good: { type: 'http', url: 'http://127.0.0.1:3425/mcp' },
+        },
+      }),
+    );
+    const config = loadMcpConfig(primaryPath, magpiePath, (line) => logs.push(line));
+    expect(config.servers).toEqual([
+      {
+        name: 'good',
+        url: 'http://127.0.0.1:3425/mcp',
+        enabled: true,
+        说明: 'Magpie 资源库',
+      },
+    ]);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toContain('bad');
+    expect(logs[0]).toContain('url 不对');
   });
 
   it('文件不在或读坏了都不影响原配置，坏文件只记一行', () => {
@@ -548,6 +597,7 @@ describe('MCP 容错', () => {
     const outcome = await runFengTask(client);
 
     expect(outcome).toContain('完成');
+    expect(client.connected).toBe(false);
     expect(logs).toHaveLength(1);
     expect(logs[0]).toContain('drop-server');
     expect(logs.every((line) => !line.includes('\n'))).toBe(true);
