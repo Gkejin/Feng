@@ -326,10 +326,15 @@ async function healthMemory(ctx, memoryStore, settingsValues, now) {
           )),
         );
       } catch (error) {
+        const denied = error?.code === 'memory-rules-path-denied';
         issues.push({
-          code: 'memory-rules-path-unreadable',
+          code: denied ? 'memory-rules-path-denied' : 'memory-rules-path-unreadable',
           severity: 'error',
-          message: `项目资料读不到：${error instanceof Error ? error.message : String(error)}`,
+          message: denied
+            ? error instanceof Error
+              ? error.message
+              : String(error)
+            : `项目资料读不到：${error instanceof Error ? error.message : String(error)}`,
           ...(isAbsolute(rulesPath) ? { location: { file: resolve(rulesPath), line: 1 } } : {}),
         });
       }
@@ -396,6 +401,27 @@ async function healthMemory(ctx, memoryStore, settingsValues, now) {
   };
 }
 
+/**
+ * 配置的项目资料位置到底在不在：基座的 exists 把读不到也报成 false，不能当成不存在。
+ * 再试一次 list：EACCES / EPERM 说明位置在、但风没权限读；其余仍按不存在报。
+ */
+async function requireProjectPathReadable(fs, configured) {
+  if (await fs.exists(configured)) return;
+  try {
+    await fs.list(configured);
+  } catch (error) {
+    if (error?.code === 'EACCES' || error?.code === 'EPERM') {
+      throw Object.assign(
+        new Error(
+          `没有权限读这个位置：${configured}。请在文件夹属性里给风读取权限，或换一个风能读的位置`,
+        ),
+        { code: 'memory-rules-path-denied' },
+      );
+    }
+  }
+  throw Object.assign(new Error('找不到这个项目资料位置'), { code: 'memory-rules-path-missing' });
+}
+
 /** 只列设置指向的目录（或文件所在目录）第一层普通文件，不读正文、不跟随符号链接。 */
 async function listProjectFiles(ctx, configuredPath) {
   if (configuredPath === '') {
@@ -408,9 +434,7 @@ async function listProjectFiles(ctx, configuredPath) {
   }
   const configured = resolve(configuredPath);
   const exact = ctx.fs({ readonlyAllow: [configured] });
-  if (!(await exact.exists(configured))) {
-    throw Object.assign(new Error('找不到这个项目资料位置'), { code: 'memory-rules-path-missing' });
-  }
+  await requireProjectPathReadable(exact, configured);
   const realConfigured = await exact.realpath(configured);
   if (realConfigured.toLocaleLowerCase() !== configured.toLocaleLowerCase()) {
     throw Object.assign(new Error('项目资料不能选快捷方式，请选实际的文件或文件夹'), {
@@ -499,9 +523,7 @@ async function projectContext(ctx, configuredPath) {
   }
   const configured = resolve(configuredPath);
   const exact = ctx.fs({ readonlyAllow: [configured] });
-  if (!(await exact.exists(configured))) {
-    throw Object.assign(new Error('找不到这个项目资料位置'), { code: 'memory-rules-path-missing' });
-  }
+  await requireProjectPathReadable(exact, configured);
   const realConfigured = await exact.realpath(configured);
   if (realConfigured.toLocaleLowerCase() !== configured.toLocaleLowerCase()) {
     throw Object.assign(new Error('项目资料不能选快捷方式，请选实际的文件或文件夹'), {
