@@ -64,6 +64,7 @@ interface CleanupModule {
     allHandbacks?: Map<string, unknown>,
     now?: number,
   ): CleanupPlanItem[];
+  forget(cfg: CleanupCfg, ids: string[]): number;
   run(
     cfg: CleanupCfg,
     options: Record<string, unknown>,
@@ -410,78 +411,38 @@ describe('清理辅助蜂群会话：Marvis 对话不再按最后时间留', () 
   });
 });
 
-describe('清理辅助蜂群会话：部分失败与同时只跑一份', () => {
-  function batchFixture() {
+describe('清理辅助蜂群会话：脚本只出计划、维护清单', () => {
+  const planOptions = () => ({ ids: [] as string[], list: false, json: true, force: true });
+
+  it('--plan 只输出能删与留下，不改文件、不动清单', () => {
     const { cfg, register } = fixture();
-    const history = join(cfg.home, '.codebuddy', 'file-history');
-    writeFileSync(join(history, 'aaa-first.json'), '{}\n');
-    old(join(history, 'aaa-first.json'));
-    const second: string[] = [];
-    for (let i = 0; i < 250; i += 1) {
-      const p = join(history, 'bbb-second-' + i + '.json');
-      writeFileSync(p, '{}\n');
-      old(p);
-      second.push(p);
-    }
-    register('aaa-first', 'codebuddy');
-    register('bbb-second', 'codebuddy');
-    return { cfg, second };
-  }
-
-  const runOptions = () => ({
-    ids: [] as string[],
-    list: false,
-    clean: true,
-    dryRun: false,
-    json: false,
-    force: false,
+    const file = join(cfg.home, '.codebuddy', 'tasks', 'sess-1.json');
+    writeFileSync(file, '{}\n');
+    old(file);
+    register('sess-1', 'codebuddy');
+    const lines: string[] = [];
+    cleanup.run(cfg, planOptions(), (line) => lines.push(line), noMarvisDeps());
+    const rows = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(rows.find((r) => r['会话编号'] === 'sess-1')?.['动作']).toBe('delete');
+    expect(existsSync(file)).toBe(true);
+    expect(registryOf(cfg)['sess-1']).toBeDefined();
   });
 
-  it('第 2 批失败：第 1 批从登记表移除、没删的留着，输出列出失败路径并说明只做完一部分', () => {
-    const { cfg, second } = batchFixture();
-    const outLines: string[] = [];
-    let batch = 0;
-    const deps = {
-      recycleBatch: (paths: string[]) => {
-        batch += 1;
-        return paths.map((p) => ({
-          path: p,
-          outcome: batch === 1 ? 'deleted' : 'failed',
-          reason: batch === 1 ? '' : '假回收站拒绝删除',
-        }));
-      },
-    };
-    const res = cleanup.run(cfg, runOptions(), (line) => outLines.push(line), deps);
-
-    expect(batch).toBeGreaterThan(1);
-    expect(res.deletedIds).toContain('aaa-first');
-    expect(res.deletedIds).not.toContain('bbb-second');
-    expect(res.partial).toBe(true);
-    expect((res.failedPaths ?? []).every((p) => String(p).includes('bbb-second-'))).toBe(true);
-    expect((res.failedPaths ?? []).length).toBeGreaterThan(0);
-    const registry = JSON.parse(fs.readFileSync(cfg.registry, 'utf8')) as Record<string, unknown>;
-    expect(registry['aaa-first']).toBeUndefined();
-    expect(registry['bbb-second']).toBeDefined();
-    const output = outLines.join('\n');
-    expect(output).toContain(second[249]);
-    expect(output).toContain('只做完一部分');
-  });
-
-  it('两次 run() 同时发：占着锁的那份在跑，另一份直接回「正在清理」', () => {
-    const { cfg } = batchFixture();
-    const holder: { inner: RunResult | null } = { inner: null };
-    const deps = {
-      recycle: () => {
-        holder.inner ??= cleanup.run(cfg, runOptions(), () => undefined, {});
-        return [];
-      },
-    };
-    const outer = cleanup.run(cfg, runOptions(), () => undefined, deps);
-
-    expect(holder.inner).not.toBeNull();
-    expect(holder.inner?.busy).toBe(true);
-    expect(String(holder.inner?.message ?? '')).toContain('正在清理');
-    expect(outer.busy).toBeFalsy();
-    expect(existsSync(cfg.lockFile)).toBe(false);
+  it('--forget 只划掉指定号，别的登记还在', () => {
+    const { cfg, register } = fixture();
+    register('sess-1', 'codebuddy');
+    register('sess-2', '风');
+    expect(cleanup.forget(cfg, ['sess-1', '没登记的号'])).toBe(1);
+    const registry = registryOf(cfg);
+    expect(registry['sess-1']).toBeUndefined();
+    expect(registry['sess-2']).toBeDefined();
   });
 });
+
+function noMarvisDeps(): Record<string, unknown> {
+  return { readMarvis: () => ({ ok: true, convs: [] }) };
+}
+
+function registryOf(cfg: CleanupCfg): Record<string, unknown> {
+  return JSON.parse(fs.readFileSync(cfg.registry, 'utf8')) as Record<string, unknown>;
+}

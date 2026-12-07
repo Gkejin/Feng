@@ -1,6 +1,5 @@
 /**
- * 辅助蜂群会话清理插件后端：命令进、事件出，脚本与执行器都由外部给定。
- * 不在这里硬编码清理脚本位置；单元测试注入假执行器，永远不真删文件。
+ * 辅助蜂群会话清理插件后端：脚本只出计划、维护清单；真删在同一条串行队列里按成员调 deleteSessions。
  */
 import { CLEANUP_PROCESS_TIMEOUT_MS, createProcessExecutor } from '../exec.mjs';
 import { execPath } from 'node:process';
@@ -15,53 +14,79 @@ export const SESSION_CLEANUP_STATE_EVENT = 'session-cleanup/state';
 export const DISPATCH_SESSION_RECORD_EVENT = 'dispatch/session-record';
 export const SCRIPT_NOT_SET_MESSAGE = '还没设置清理脚本的位置';
 export const CLEANUP_TIMEOUT_MS = CLEANUP_PROCESS_TIMEOUT_MS;
-// 每天自动清一次：装好后先等 10 分钟（躲开启动时的会话恢复），之后每 24 小时一次。
 export const AUTO_CLEANUP_FIRST_DELAY_MS = 10 * 60 * 1000;
 export const AUTO_CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 const OPS = new Set(['list', 'cleanAll', 'cleanSome']);
 const SETTINGS_FILE = '设置.json';
+const MEMBER_SERVICE = {
+  feng: 'member-feng:service',
+  antigravity: 'member-antigravity:service',
+  marvis: 'member-marvis:service',
+};
+const MEMBER_LABEL = { feng: '风', antigravity: 'Antigravity', marvis: 'Marvis' };
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
-
 function asString(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
-
 function asPaths(value) {
-  if (Array.isArray(value)) {
-    return value.map((item) => String(item));
-  }
+  if (Array.isArray(value)) return value.map((item) => String(item));
   return typeof value === 'string' && value !== '' ? [value] : [];
 }
-
 function firstString(...values) {
   for (const value of values) {
     const text = asString(value);
-    if (text !== '') {
-      return text;
-    }
+    if (text !== '') return text;
   }
   return '';
 }
+function memberKey(cli) {
+  const text = asString(cli);
+  if (text === '风') return 'feng';
+  const key = text.toLowerCase();
+  return key === 'feng' || key === 'antigravity' || key === 'marvis' ? key : '';
+}
+function optionalService(ctx, name) {
+  try {
+    const direct = ctx?.[name];
+    if (direct !== undefined && direct !== null) return direct;
+  } catch {
+    /* 没 inject 时直接取会抛 */
+  }
+  try {
+    const value =
+      typeof ctx?.reflect?.get === 'function' ? ctx.reflect.get(name, false) : undefined;
+    return value === undefined || value === null ? null : value;
+  } catch {
+    return null;
+  }
+}
+function deleteItemFor(key, row) {
+  if (key === 'feng') return { sessionId: row.id };
+  if (key === 'antigravity') return { id: row.id };
+  return { conversationId: row.id };
+}
+function failureReason(result) {
+  if (isRecord(result)) {
+    const text = asString(result['error'] ?? result['原因'] ?? result['reason']);
+    if (text !== '') return text;
+  }
+  return '成员没说为什么删不了';
+}
 
-/** 清理脚本 --json 是一行一个 JSON；坏行跳过，不让一条坏记录挡住整张列表。 */
 export function parseJsonLines(stdout) {
   const lines = typeof stdout === 'string' ? stdout.split(/\r?\n/) : [];
   const rows = [];
   for (const line of lines) {
-    if (line.trim() === '') {
-      continue;
-    }
+    if (line.trim() === '') continue;
     try {
       const parsed = JSON.parse(line);
-      if (isRecord(parsed)) {
-        rows.push(parsed);
-      }
+      if (isRecord(parsed)) rows.push(parsed);
     } catch {
-      // 坏行只是日志噪声，当作没这一条。
+      /* 坏行跳过 */
     }
   }
   return rows;
@@ -84,27 +109,18 @@ export function normalizeRow(row) {
   };
 }
 
-export function buildCleanupArgs(op, sessionIds = [], confirmed = false) {
-  const dryRun = confirmed === true ? [] : ['--dry-run'];
-  if (op === 'list') {
-    return ['--list', '--json'];
-  }
-  if (op === 'cleanAll') {
-    return ['--clean', '--json', ...dryRun];
-  }
-  if (op === 'cleanSome') {
-    return [...sessionIds.map((id) => String(id)), '--json', ...dryRun];
-  }
+export function buildCleanupArgs(op, sessionIds = []) {
+  if (op === 'list') return ['--list', '--json'];
+  if (op === 'cleanAll') return ['--plan', '--json'];
+  if (op === 'cleanSome') return [...sessionIds.map((id) => String(id)), '--json', '--plan'];
   return [];
 }
 
 async function readSettingsText(ctx, resources) {
   const dataDir = String(resources?.dataDir ?? '').replace(/[\\/]+$/, '');
-  const path = `${dataDir}/${SETTINGS_FILE}`;
+  const path = dataDir + '/' + SETTINGS_FILE;
   const scoped = typeof ctx?.fs === 'function' ? ctx.fs() : null;
-  if (scoped === null || typeof scoped.readText !== 'function') {
-    return null;
-  }
+  if (scoped === null || typeof scoped.readText !== 'function') return null;
   try {
     return await scoped.readText(path);
   } catch {
@@ -113,21 +129,16 @@ async function readSettingsText(ctx, resources) {
 }
 
 export async function readScriptPath(ctx, resources) {
-  // 环境变量或插件数据目录里的显式配置优先，找不到自带脚本再走它们。
   const fromEnv = asString(process.env.PAI_CLEAN_SCRIPT ?? '');
-  if (fromEnv !== '') {
-    return fromEnv;
-  }
+  if (fromEnv !== '') return fromEnv;
   const text = await readSettingsText(ctx, resources);
   if (text !== null) {
     try {
       const parsed = JSON.parse(text);
       const configured = isRecord(parsed) ? asString(parsed['script']) : '';
-      if (configured !== '') {
-        return configured;
-      }
+      if (configured !== '') return configured;
     } catch {
-      // 设置文件坏了就退回自带脚本，不让配置问题挡住列表。
+      /* 设置坏了退回自带脚本 */
     }
   }
   const bundled = join(String(resources?.pluginDir ?? ''), 'scripts', '清理辅助蜂群会话.cjs');
@@ -154,7 +165,62 @@ function emitState(ctx, op, fields) {
   return state;
 }
 
-/** 一次命令只跑脚本一次；确认标记只决定这次带不带 --dry-run。 */
+/** 按成员分组调 deleteSessions；删成的交给脚本 --forget 划掉，没删成的原样回原因。 */
+async function deleteByMembers(ctx, rows, executor, program, scriptPath) {
+  const groups = new Map();
+  const others = [];
+  for (const row of rows) {
+    const key = memberKey(row.cli);
+    if (key === '') {
+      others.push(row);
+      continue;
+    }
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  const deleted = [];
+  const kept = [];
+  const forgetIds = [];
+  for (const [key, group] of groups) {
+    const service = optionalService(ctx, MEMBER_SERVICE[key]);
+    if (service === null || typeof service.deleteSessions !== 'function') {
+      for (const row of group)
+        kept.push({ ...row, action: 'skip', reason: MEMBER_LABEL[key] + '插件关着，删不了' });
+      continue;
+    }
+    let results;
+    try {
+      results = await service.deleteSessions(group.map((row) => deleteItemFor(key, row)));
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      for (const row of group) kept.push({ ...row, action: 'skip', reason });
+      continue;
+    }
+    const list = Array.isArray(results) ? results : [];
+    group.forEach((row, index) => {
+      if (isRecord(list[index]) && list[index].ok === true) {
+        deleted.push(row);
+        forgetIds.push(row.id);
+      } else {
+        kept.push({ ...row, action: 'skip', reason: failureReason(list[index]) });
+      }
+    });
+  }
+  for (const row of others)
+    kept.push({ ...row, action: 'skip', reason: '没有能删这条会话的成员，删不了' });
+  if (forgetIds.length > 0) {
+    try {
+      await executor(program, [scriptPath, '--forget', ...forgetIds], {
+        timeoutMs: CLEANUP_TIMEOUT_MS,
+      });
+    } catch {
+      /* 划清单失败不改这次结果 */
+    }
+  }
+  return { deleted, kept };
+}
+
+/** 演示只要计划；确认那遍拿计划按成员真删，仍在同一条串行队列里。 */
 export async function handleSessionCleanupCommand(ctx, resources, payload, dependencies = {}) {
   const record = isRecord(payload) ? payload : {};
   const op = asString(record['op']);
@@ -164,32 +230,19 @@ export async function handleSessionCleanupCommand(ctx, resources, payload, depen
     : Array.isArray(record['ids'])
       ? record['ids']
       : [];
-
-  if (!OPS.has(op)) {
-    return emitState(ctx, op, { ok: false, message: `不认识的 op：${op || '未命名操作'}` });
-  }
-  if (op === 'cleanSome' && sessionIds.length === 0) {
-    return emitState(ctx, op, {
-      ok: false,
-      confirmed,
-      message: '还没给会话编号',
-    });
-  }
+  if (!OPS.has(op))
+    return emitState(ctx, op, { ok: false, message: '不认识的 op：' + (op || '未命名操作') });
+  if (op === 'cleanSome' && sessionIds.length === 0)
+    return emitState(ctx, op, { ok: false, confirmed, message: '还没给会话编号' });
 
   const scriptPath = await readScriptPath(ctx, resources);
-  if (scriptPath === '') {
-    return emitState(ctx, op, {
-      ok: false,
-      confirmed,
-      message: SCRIPT_NOT_SET_MESSAGE,
-    });
-  }
+  if (scriptPath === '')
+    return emitState(ctx, op, { ok: false, confirmed, message: SCRIPT_NOT_SET_MESSAGE });
 
-  const args = buildCleanupArgs(op, sessionIds, confirmed);
+  const args = buildCleanupArgs(op, sessionIds);
   const executor = dependencies.executor ?? createProcessExecutor(resources?.exec);
   const program = dependencies.program ?? execPath;
   const argv = [scriptPath, ...args];
-
   let result;
   try {
     result = await executor(program, argv, { timeoutMs: CLEANUP_TIMEOUT_MS });
@@ -199,55 +252,72 @@ export async function handleSessionCleanupCommand(ctx, resources, payload, depen
       confirmed,
       script: scriptPath,
       argv,
-      message: `自动清理没能完成（原因：${String(error)}）`,
+      message: '自动清理没能完成（原因：' + String(error) + '）',
     });
   }
-
   if (result?.timedOut === true || Number(result?.exitCode ?? 0) !== 0) {
-    // 界面上只写一行：报错取第一行，整段堆栈不往设置页上放
     const reason =
       result?.timedOut === true
-        ? `${CLEANUP_TIMEOUT_MS / 1000} 秒没跑完`
-        : asString(result?.stderr).split(/\r?\n/)[0] || `退出码 ${result?.exitCode}`;
+        ? CLEANUP_TIMEOUT_MS / 1000 + ' 秒没跑完'
+        : asString(result?.stderr).split(/\r?\n/)[0] || '退出码 ' + result?.exitCode;
     return emitState(ctx, op, {
       ok: false,
       confirmed,
       script: scriptPath,
       argv,
-      message: `自动清理没能完成（原因：${reason}）`,
+      message: '自动清理没能完成（原因：' + reason + '）',
     });
   }
 
-  const rows = parseJsonLines(result?.stdout);
-  const view = rows.map(normalizeRow);
-  if (op === 'list') {
+  const view = parseJsonLines(result?.stdout).map(normalizeRow);
+  if (op === 'list')
     return emitState(ctx, op, {
       ok: true,
       confirmed: false,
       script: scriptPath,
       argv,
       sessions: view,
-      message: `列了 ${view.length} 条会话`,
+      message: '列了 ' + view.length + ' 条会话',
     });
-  }
 
   const willDelete = view.filter((row) => row.action === 'delete');
+  if (!confirmed)
+    return emitState(ctx, op, {
+      ok: true,
+      confirmed: false,
+      script: scriptPath,
+      argv,
+      sessions: view,
+      plan: willDelete,
+      willDelete,
+      deleted: [],
+      message: '只演示不删：会清 ' + willDelete.length + ' 个会话；确认后重发同一个命令',
+    });
+
+  const { deleted, kept } = await deleteByMembers(ctx, willDelete, executor, program, scriptPath);
+  const reasons = new Map(kept.map((row) => [row.id, row.reason]));
+  const deletedIds = new Set(deleted.map((row) => row.id));
+  const sessions = view.map((row) =>
+    deletedIds.has(row.id)
+      ? { ...row, action: 'delete' }
+      : reasons.has(row.id)
+        ? { ...row, action: 'skip', reason: reasons.get(row.id) }
+        : row,
+  );
+  for (const row of kept) if (!view.some((item) => item.id === row.id)) sessions.push(row);
   return emitState(ctx, op, {
     ok: true,
-    confirmed,
+    confirmed: true,
     script: scriptPath,
     argv,
-    sessions: view,
-    plan: confirmed ? [] : willDelete,
+    sessions,
+    plan: [],
     willDelete,
-    deleted: confirmed ? willDelete : [],
-    message: confirmed
-      ? `已清理 ${willDelete.length} 个会话`
-      : `只演示不删：会清 ${willDelete.length} 个会话；确认后重发同一个命令`,
+    deleted,
+    message: '已清理 ' + deleted.length + ' 个会话',
   });
 }
 
-/** 把派活开会话那条事件转成脚本 --register 的一条 JSON；缺会话号就不写清单。 */
 export async function registerDispatchSession(ctx, resources, payload, dependencies = {}) {
   const record = isRecord(payload) ? payload : {};
   const sessionId = asString(record.sessionId);
@@ -274,7 +344,6 @@ export default function apply(ctx, resources, dependencies = {}) {
     ...dependencies,
     executor: dependencies.executor ?? createProcessExecutor(resources?.exec),
   };
-  // 自动清理和手动确认走同一条串行队列：同一时刻只跑一份，后到的排在前一份后面。
   let queue = Promise.resolve();
   const enqueue = (task) => {
     const next = queue.then(task, task);
@@ -287,7 +356,6 @@ export default function apply(ctx, resources, dependencies = {}) {
   const stopCommand = ctx.on(SESSION_CLEANUP_COMMAND_EVENT, (payload) =>
     enqueue(() => handleSessionCleanupCommand(ctx, resources, payload, boundDependencies)),
   );
-  // 派活开的帮手会话记进清理清单；和手动/自动清理共用同一条串行队列。
   const stopSessionRecord = ctx.on(DISPATCH_SESSION_RECORD_EVENT, (payload) =>
     enqueue(() => registerDispatchSession(ctx, resources, payload, boundDependencies)),
   );
@@ -298,16 +366,10 @@ export default function apply(ctx, resources, dependencies = {}) {
     },
     'session-cleanup:command',
   );
-
-  // 每天自动清一次：跑的就是界面上点「确认清理」的 cleanAll，删不删全由脚本里的规则说了算。
-  // 定时器记在这里，卸载时由下面那个 effect 清掉；清掉以后再推进时间也不会再跑。
   let firstTimer = null;
   let dailyTimer = null;
-
   async function runAutoCleanup() {
     try {
-      // 和手动命令共用同一条串行队列；跑完（成功或脚本自己报错）都由这条命令发
-      // session-cleanup/state，这里只兜住意外的抛出。
       await enqueue(() =>
         handleSessionCleanupCommand(
           ctx,
@@ -317,26 +379,25 @@ export default function apply(ctx, resources, dependencies = {}) {
         ),
       );
     } catch (error) {
-      // 自动清理失败只留一条状态事件当日志，不往装载流程里抛。
       try {
         emitState(ctx, 'cleanAll', {
           ok: false,
           confirmed: true,
-          message: `每天自动清理没能跑完（原因：${error instanceof Error ? error.message : String(error)}）`,
+          message:
+            '每天自动清理没能跑完（原因：' +
+            (error instanceof Error ? error.message : String(error)) +
+            '）',
         });
       } catch {
-        // 卸载后宿主已经收回事件通道，没什么可记的了，也不再往外抛。
+        /* 卸载后事件通道已收回 */
       }
     }
   }
-
   firstTimer = globalThis.setTimeout(() => {
     firstTimer = null;
     void runAutoCleanup();
-    // 第一次跑过之后再按 24 小时一拍，避免和启动那一次错开成两个节拍。
     dailyTimer = globalThis.setInterval(() => void runAutoCleanup(), AUTO_CLEANUP_INTERVAL_MS);
   }, AUTO_CLEANUP_FIRST_DELAY_MS);
-
   ctx.effect(
     () => () => {
       if (firstTimer !== null) globalThis.clearTimeout(firstTimer);
@@ -346,6 +407,5 @@ export default function apply(ctx, resources, dependencies = {}) {
     },
     'session-cleanup:auto-cleanup',
   );
-
   return undefined;
 }

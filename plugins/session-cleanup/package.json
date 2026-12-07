@@ -12,7 +12,11 @@
     "server": "server/index.mjs",
     "client": "client/index.mjs",
     "provides": [],
-    "requires": [],
+    "requires": [
+      "member-feng:service",
+      "member-antigravity:service",
+      "member-marvis:service"
+    ],
     "slots": [],
     "permissions": []
   }
