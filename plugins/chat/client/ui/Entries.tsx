@@ -27,6 +27,7 @@ import {
 } from '@host';
 import type { AppEntry, AskEntry, Block, TurnEntry, UserEntry } from './grouping';
 import { contextHint } from './context-hint';
+import { noticeAction } from './notice';
 import { showNotice } from './session-tools';
 import { useWorkspace, useWorkspaceService } from './workspace';
 
@@ -122,26 +123,20 @@ function compactionText(summary: string): string {
 function Notice({ item }: { item: TimelineItem }) {
   const host = useHost();
   const body = item.role === 'compaction' ? compactionText(item.text.trim()) : item.text;
-  const detail = asDict(item.detail);
-  const memberId = text(detail['memberId']);
-  // 挡活提示有两种：并发满了去改上限，在休息去改休息时段；都直达设置里那个成员的那一项。
-  const resting = text(detail['kind']) === 'rest';
+  // 挡活提示直达那个成员的上限或休息时段；成员出错带了设置位置的直达那一节。
+  const action = noticeAction(item);
   return (
     <div className="entry-notice" data-kind={item.role}>
       <span>{body}</span>
-      {item.role === 'concurrency' && memberId !== '' ? (
+      {action === null ? null : (
         <button
           type="button"
           className="link-btn"
-          onClick={() =>
-            host.navigation.request('settings', {
-              targetId: `dispatch.${memberId}.${resting ? 'rest' : 'limit'}`,
-            })
-          }
+          onClick={() => host.navigation.request('settings', { targetId: action.targetId })}
         >
-          {resting ? '去改休息时间' : '去改同时最多干几件'}
+          {action.label}
         </button>
-      ) : null}
+      )}
     </div>
   );
 }

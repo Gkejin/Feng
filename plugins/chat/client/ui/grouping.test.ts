@@ -51,6 +51,26 @@ describe('时间线分组', () => {
     expect(turn.usage?.id).toBe('a4');
   });
 
+  it('成员出错的行按提示行显示，不当成员说的话', () => {
+    const entries = buildEntries([
+      item({ id: 'a1', memberId: 'codex', at: 1, text: '我先看看' }),
+      item({
+        id: 'a2',
+        memberId: 'codex',
+        role: 'member_error',
+        at: 2,
+        seq: 2,
+        text: 'Codex 出错了：模型服务的密钥不对',
+        detail: { memberId: 'codex', settingTarget: 'models.services' },
+      }),
+    ]);
+    const turn = entries[0];
+    expect(turn?.kind === 'turn' ? turn.blocks.map((block) => block.kind) : null).toEqual([
+      'text',
+      'notice',
+    ]);
+  });
+
   it('不知道轮次的老消息不跨过你说的话往回并', () => {
     const entries = buildEntries([
       item({ id: 'u1', memberId: 'user', role: 'user', round: 0, at: 1 }),

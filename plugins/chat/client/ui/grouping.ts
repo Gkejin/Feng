@@ -9,6 +9,7 @@
  * - 「回到这句之前」收起的连成一段折成一行，展开后那几行灰着画。
  */
 import { isUserItem, type TimelineItem, type WorkBlock } from '@host';
+import { isNoticeRole } from './notice';
 
 export type Block =
   | { readonly kind: 'text'; readonly item: TimelineItem }
@@ -156,11 +157,7 @@ export function buildEntries(items: readonly TimelineItem[]): readonly Entry[] {
       turn.usage = item;
     } else if (item.role === 'thought') {
       turn.blocks.push({ kind: 'thought', item });
-    } else if (
-      item.role === 'config' ||
-      item.role === 'compaction' ||
-      item.role === 'concurrency'
-    ) {
+    } else if (isNoticeRole(item.role)) {
       turn.blocks.push({ kind: 'notice', item });
     } else {
       turn.blocks.push({ kind: 'text', item });
