@@ -1,6 +1,14 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 
 const GROUPS_SESSION_DELETED_EVENT = 'groups/session-deleted';
@@ -47,11 +55,38 @@ function makeHome(): { root: string; home: string; dataDir: string } {
   return { root, home, dataDir };
 }
 
-/** 假插件上下文：只收 on/emit，日志收进数组，事件处理是异步的，等一会儿再看结果。 */
+/** 假回收站：trash 把目标挪进临时目录下的假回收站，不真删文件。 */
+function fakeRecycleBin() {
+  const trashRoot = mkdtempSync(join(tmpdir(), 'feng-fake-recycle-'));
+  roots.push(trashRoot);
+  const trashed: string[] = [];
+  const fs = () => ({
+    readText(path: string) {
+      return Promise.resolve(readFileSync(path, 'utf8'));
+    },
+    exists(path: string) {
+      return Promise.resolve(existsSync(path));
+    },
+    trash(path: string) {
+      trashed.push(path);
+      let dest = join(trashRoot, basename(path));
+      for (let i = 1; existsSync(dest); i += 1) {
+        dest = join(trashRoot, `${basename(path)}-${i}`);
+      }
+      renameSync(path, dest);
+      return Promise.resolve();
+    },
+  });
+  return { trashRoot, trashed, fs };
+}
+
+/** 假插件上下文：收 on/emit 和受限文件能力，日志收进数组，事件异步处理，等一会儿再看结果。 */
 function harness() {
   const listeners = new Map<string, Set<(payload: Record<string, unknown>) => void>>();
   const logs: string[] = [];
+  const recycle = fakeRecycleBin();
   const ctx = {
+    fs: recycle.fs,
     emit(event: string, payload: Record<string, unknown>): void {
       if (event !== 'plugin/log') return;
       const message = payload['message'];
@@ -73,7 +108,7 @@ function harness() {
     }
     await new Promise((resolve) => setTimeout(resolve, 60));
   }
-  return { ctx, logs, emit };
+  return { ctx, logs, emit, trashRoot: recycle.trashRoot, trashed: recycle.trashed };
 }
 
 function deletedEvent(sessionId: string, memberIds: readonly string[]) {
@@ -209,12 +244,16 @@ describe('Antigravity 成员的对话记录清理', () => {
       writeFile(join(cliDir, 'brain', id, 'transcript.jsonl'), '{}' + '\n');
     }
 
-    const { ctx, emit } = harness();
+    const { ctx, emit, trashRoot, trashed } = harness();
     await antigravityServer.default(ctx, { dataDir, homeDir: home });
     await emit(deletedEvent(sessionId, ['antigravity']));
 
     expect(existsSync(join(cliDir, 'conversations', `${sessionConversation}.db`))).toBe(false);
     expect(existsSync(join(cliDir, 'brain', sessionConversation))).toBe(false);
+    expect(trashed).toContain(join(cliDir, 'conversations', `${sessionConversation}.db`));
+    expect(trashed).toContain(join(cliDir, 'brain', sessionConversation));
+    expect(existsSync(join(trashRoot, `${sessionConversation}.db`))).toBe(true);
+    expect(existsSync(join(trashRoot, sessionConversation))).toBe(true);
     expect(existsSync(join(cliDir, 'conversations', `${mineConversation}.db`))).toBe(true);
     expect(existsSync(join(cliDir, 'brain', mineConversation))).toBe(true);
     // 用户自己的输入历史不动。
@@ -234,10 +273,12 @@ describe('Antigravity 成员的对话记录清理', () => {
     );
     writeFile(join(cliDir, 'conversations', `${conversation}.db`), 'db');
 
-    const { ctx, emit } = harness();
+    const { ctx, emit, trashRoot, trashed } = harness();
     await antigravityServer.default(ctx, { dataDir, homeDir: home });
     await emit(deletedEvent(sessionId, ['antigravity-claude']));
 
     expect(existsSync(join(cliDir, 'conversations', `${conversation}.db`))).toBe(false);
+    expect(trashed).toContain(join(cliDir, 'conversations', `${conversation}.db`));
+    expect(existsSync(join(trashRoot, `${conversation}.db`))).toBe(true);
   });
 });

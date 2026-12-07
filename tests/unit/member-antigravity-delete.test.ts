@@ -81,6 +81,7 @@ function setup() {
 
   const calls: AgyCall[] = [];
   const trashed: string[] = [];
+  const removed: string[] = [];
   const fs: ScopedFs = {
     readText(path: string) {
       return Promise.resolve(readFileSync(path, 'utf8'));
@@ -89,6 +90,7 @@ function setup() {
       return Promise.resolve(existsSync(path));
     },
     remove(path: string) {
+      removed.push(path);
       rmSync(path, { recursive: true, force: true });
       return Promise.resolve();
     },
@@ -114,6 +116,7 @@ function setup() {
     agy,
     calls,
     trashed,
+    removed,
     fs,
     runAgy,
     env: { PAI_CLEAN_AGY: agy, LOCALAPPDATA: agyDir } as Record<string, string>,
@@ -156,7 +159,7 @@ describe('Antigravity 会话删除服务', () => {
     expect(h.trashed).toEqual([join(h.brain, TARGET)]);
   });
 
-  it('没有 agy 时退回直删，并在逐条结果里写明', async () => {
+  it('没有 agy 时退回送回收站，不永久删', async () => {
     const h = setup();
     rmSync(h.agy, { force: true });
     const env = { PAI_CLEAN_AGY: '', LOCALAPPDATA: join(h.root, 'no-agy') };
@@ -172,10 +175,35 @@ describe('Antigravity 会话删除服务', () => {
     expect(results).toHaveLength(1);
     expect(results[0]?.id).toBe(TARGET);
     expect(results[0]?.ok).toBe(true);
-    expect(results[0]?.error).toContain('退回直删');
-    expect(existsSync(join(h.conversations, TARGET + '.db'))).toBe(false);
-    expect(existsSync(join(h.brain, TARGET))).toBe(false);
-    expect(h.trashed).toEqual([]);
+    expect(results[0]?.error).toContain('退回送回收站');
+    expect(h.removed).toEqual([]);
+    expect(h.trashed).toEqual([join(h.conversations, TARGET + '.db'), join(h.brain, TARGET)]);
+  });
+
+  it('送回收站失败时记进 error、文件留着，不永久删', async () => {
+    const h = setup();
+    const failingFs: ScopedFs = {
+      readText: (path) => h.fs.readText(path),
+      exists: (path) => h.fs.exists(path),
+      remove: (path, options) => h.fs.remove(path, options),
+      trash: () => Promise.reject(new Error('回收站被占')),
+    };
+    const results = await deleteModule.deleteAntigravitySessions({
+      items: [{ id: TARGET }],
+      home: h.home,
+      fs: failingFs,
+      env: h.env,
+      runAgy: h.runAgy,
+    });
+
+    expect(results).toHaveLength(1);
+    expect(results[0]?.id).toBe(TARGET);
+    expect(results[0]?.ok).toBe(false);
+    expect(results[0]?.error).toContain('送回收站失败');
+    expect(results[0]?.error).toContain('回收站被占');
+    expect(h.removed).toEqual([]);
+    expect(existsSync(join(h.brain, TARGET))).toBe(true);
+    expect(existsSync(join(h.brain, TARGET, '思考.md'))).toBe(true);
   });
 
   it('别的文件夹的对话不碰', async () => {

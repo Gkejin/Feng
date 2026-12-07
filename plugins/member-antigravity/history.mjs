@@ -11,7 +11,7 @@
  * 对话编号要过格式校验、算出来的路径要落在 .gemini/antigravity-cli 下，否则不删并记一条日志。
  * history.jsonl 本身是用户的历史输入记录，只读不写。
  */
-import { access, readFile, rm } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 
 export const ANTIGRAVITY_CLI_DIR = 'antigravity-cli';
@@ -67,57 +67,6 @@ export function antigravityConversationIds(text, sessionDir) {
   return [...ids];
 }
 
-/**
- * 删掉 workspace 正好是 sessionDir 的 Antigravity 对话记录，返回删了哪些、跳过哪个。
- * 只碰 <home>/.gemini/antigravity-cli 下的 conversations/<编号>.db 和 brain/<编号>。
- */
-export async function removeAntigravitySessionRecords(options = {}) {
-  const home = typeof options.home === 'string' ? options.home.trim() : '';
-  const sessionDir = typeof options.sessionDir === 'string' ? options.sessionDir.trim() : '';
-  const log = typeof options.log === 'function' ? options.log : () => {};
-  const result = { removed: [], skipped: [] };
-  if (home === '' || sessionDir === '') return result;
-
-  const cliDir = join(home, '.gemini', ANTIGRAVITY_CLI_DIR);
-  if (!isInsideDir(join(home, '.gemini'), cliDir)) {
-    log('warn', 'Antigravity 记录目录算出来不在 .gemini 下，没删：' + cliDir);
-    result.skipped.push(cliDir);
-    return result;
-  }
-
-  let history;
-  try {
-    history = await readFile(join(cliDir, 'history.jsonl'), 'utf8');
-  } catch {
-    // 没跑过命令行、没有这份历史：这个会话没留记录。
-    return result;
-  }
-
-  for (const id of antigravityConversationIds(history, sessionDir)) {
-    const targets = [
-      join(cliDir, 'conversations', id + '.db'),
-      join(cliDir, 'conversations', id + '.db-wal'),
-      join(cliDir, 'conversations', id + '.db-shm'),
-      join(cliDir, 'brain', id),
-    ];
-    for (const target of targets) {
-      // 兜底：编号过不了校验、路径跑出 antigravity-cli 目录的，一律不删。
-      if (!isInsideDir(cliDir, target)) {
-        log('warn', 'Antigravity 记录路径算出来不在 antigravity-cli 下，没删：' + target);
-        result.skipped.push(target);
-        continue;
-      }
-      try {
-        await rm(target, { recursive: true, force: true });
-        result.removed.push(target);
-      } catch (error) {
-        log('warn', 'Antigravity 记录没删掉：' + target + '（' + messageOf(error) + '）');
-      }
-    }
-  }
-  return result;
-}
-
 /** 宿主给的受限文件能力；单测传假的，不碰真家目录和回收站。 */
 function fileOpsOf(fs) {
   const cap = isRecord(fs) ? fs : null;
@@ -134,12 +83,6 @@ function fileOpsOf(fs) {
       } catch {
         return false;
       }
-    },
-    async remove(path) {
-      if (cap !== null && typeof cap.remove === 'function') {
-        return cap.remove(path, { recursive: true, force: true });
-      }
-      await rm(path, { recursive: true, force: true });
     },
     async trash(path) {
       if (cap !== null && typeof cap.trash === 'function') return cap.trash(path);
@@ -205,23 +148,24 @@ function targetsOf(cliDir, id) {
   ];
 }
 
-/** 没 agy 可用时的退路：照旧直接删对话库和思考目录。 */
-async function removeDirectly(cliDir, ids, fs, reason, log) {
+/** 没 agy 可用时的退路：把对话库和思考目录送回收站。 */
+async function trashDirectly(cliDir, ids, fs, reason, log) {
   const results = new Map();
   for (const id of ids) {
-    const errors = ['已退回直删：' + reason];
+    const errors = ['已退回送回收站：' + reason];
     for (const target of targetsOf(cliDir, id)) {
       if (!isInsideDir(cliDir, target)) {
-        const message = '记录路径算出来不在 antigravity-cli 下，没删：' + target;
+        const message = '记录路径算出来不在 antigravity-cli 下，没送：' + target;
         log('warn', 'Antigravity ' + message);
         errors.push(message);
         continue;
       }
+      if (!(await fs.exists(target))) continue;
       try {
-        await fs.remove(target);
+        await fs.trash(target);
       } catch (error) {
         const message = target + '（' + messageOf(error) + '）';
-        log('warn', 'Antigravity 记录没删掉：' + message);
+        log('warn', 'Antigravity 记录送回收站没成：' + message);
         errors.push(message);
       }
     }
@@ -237,7 +181,7 @@ async function removeDirectly(cliDir, ids, fs, reason, log) {
 /**
  * 对外服务：items 每条带 id（对话号）或 sessionDir（会话文件夹，从 history.jsonl 反查对话号）。
  * 先一批跑 agy conversations clean --yes，再把还在的 brain/<对话号> 送回收站；
- * agy 没装或跑失败就退回直接删，并把这个情况写进逐条结果的 error。
+ * agy 没装或跑失败就退回送回收站，并把这个情况写进逐条结果的 error。
  * 返回的是每条对话号的结果 { id, ok, error }，假 agy、假回收站经选项注入，不碰真机。
  */
 export async function deleteAntigravitySessions(options = {}) {
@@ -282,13 +226,13 @@ export async function deleteAntigravitySessions(options = {}) {
 
   const agy = await agyExecutable(env);
   if (agy === '') {
-    const fallback = await removeDirectly(cliDir, ids, fs, '没找到 Antigravity 命令行', log);
+    const fallback = await trashDirectly(cliDir, ids, fs, '没找到 Antigravity 命令行', log);
     return [...results, ...fallback.values()];
   }
 
   const clean = await runAgyClean(ids, { agy, env, runAgy: options.runAgy });
   if (!clean.ok) {
-    const fallback = await removeDirectly(cliDir, ids, fs, clean.reason, log);
+    const fallback = await trashDirectly(cliDir, ids, fs, clean.reason, log);
     return [...results, ...fallback.values()];
   }
 
@@ -305,11 +249,7 @@ export async function deleteAntigravitySessions(options = {}) {
       } catch (error) {
         const message = '思考目录送回收站失败：' + messageOf(error);
         log('warn', 'Antigravity ' + message);
-        try {
-          await fs.remove(brainDir);
-        } catch (removeError) {
-          errors.push(message + '；直接删也没成：' + messageOf(removeError));
-        }
+        errors.push(message);
       }
     }
     results.push({ id, ok: errors.length === 0, error: errors.join('；') });
