@@ -31,6 +31,10 @@ export function createCenterDispatcher(deps: Record<string, unknown>): {
     taskId: string;
     reason: string;
     at: number;
+    /** 撞车跳过时：占着写范围的那件（任务编号，和派满风 logSkipped 的 collideTask 一套叫法）。 */
+    collideTask?: string;
+    /** 撞车跳过时：和它撞上的那个文件（派满风 logSkipped 的 collidePath）。 */
+    collidePath?: string;
     /** 额度挡下时：原名额闸门原因（slot_full、memory_low、no_member、pinned_missing）。 */
     code?: string;
     /** 额度挡下时：给人看的额度提示。 */

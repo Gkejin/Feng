@@ -269,6 +269,48 @@ function skipReasonText(reason) {
 }
 
 /**
+ * 撞车跳过时带上占着的那件和撞的文件，说法照派满风的 logSkipped、hitOf（撞 tMMM 的 某路径）：
+ * 占着的那件从任务中心给这件的 blockedRefs 里取（blocked 那句只写标题），文件按两份写范围重核一遍。
+ */
+function scopeClashOf(view, task) {
+  const tasks = Array.isArray(view?.tasks) ? view.tasks : [];
+  // 这件的行也从同一个视图里取：调用处手上的 task 可能是上一圈的旧视图，里面的 blockedRefs 还空着。
+  const own = tasks.find((item) => item.id === task?.id) ?? task;
+  const refs = Array.isArray(own?.blockedRefs) ? own.blockedRefs : [];
+  const holderId = String(refs[0]?.id ?? '');
+  if (holderId === '') return null;
+  const holder = tasks.find((item) => item.id === holderId);
+  return { taskId: holderId, path: clashPathOf(own?.writeScope, holder?.writeScope) };
+}
+
+/** 两份写范围里撞上的那条路径：整条相同或一头是另一头的上级都算，取占着那件写的那条原文。 */
+function clashPathOf(own, other) {
+  const norm = (entry) =>
+    String(entry)
+      .replaceAll('\\', '/')
+      .replace(/^\.\/+/, '')
+      .replace(/\/+$/, '')
+      .toLowerCase();
+  const mine = (Array.isArray(own) ? own : []).map(norm);
+  const held = Array.isArray(other) ? other.map((entry) => String(entry)) : [];
+  for (const entry of held) {
+    const path = norm(entry);
+    for (const one of mine) {
+      if (path === one || path.startsWith(`${one}/`) || one.startsWith(`${path}/`)) return entry;
+    }
+  }
+  return held[0] ?? '';
+}
+
+/** 跳过原因后面那截「（撞 tMMM 的 某路径）」：没带细节就空着。 */
+function clashTextOf(entry) {
+  const holder = String(entry?.collideTask ?? '');
+  if (holder === '') return '';
+  const path = String(entry?.collidePath ?? '');
+  return path === '' ? `（撞 ${holder}）` : `（撞 ${holder} 的 ${path}）`;
+}
+
+/**
  * 提交钩子用的文件：写范围碰到这些路径的件按独占派。
  * 它们是提交钩子（lint-staged、eslint、prettier、私密路径检查、密钥扫描）读着的文件，
  * 改到一半会把在跑几件的提交一起拦了（2026-12-05 踩过：一件改 config/lint-staged.config.mjs 到一半，
@@ -432,11 +474,24 @@ export function createCenterDispatcher(deps) {
     return { plan: null, excluded: Object.keys(duty) };
   }
 
-  /** 这一轮记一件没派成：同任务同原因本轮只算一次，等 tick 末尾再入表和记日志。 */
-  function noteSkip(taskId, reason) {
+  /**
+   * 这一轮记一件没派成：同任务同原因本轮只算一次，等 tick 末尾再入表和记日志。
+   * collide 是撞车时才有的细节（占着的那件、撞的文件），只写进说明，停摆计数照旧按原因代码算。
+   */
+  function noteSkip(taskId, reason, collide = null) {
     if (typeof taskId !== 'string' || taskId === '' || reason === '') return;
-    if (pendingSkips.some((item) => item.taskId === taskId && item.reason === reason)) return;
-    pendingSkips.push({ taskId, reason });
+    const collideTask = String(collide?.taskId ?? '');
+    const collidePath = collideTask === '' ? '' : String(collide?.path ?? '');
+    const seen = pendingSkips.find((item) => item.taskId === taskId && item.reason === reason);
+    if (seen !== undefined) {
+      // 同一轮里后来又看清撞的是谁、撞哪个文件：补上，日志和状态表里才写得清。
+      if (collideTask !== '' && seen.collideTask === '') {
+        seen.collideTask = collideTask;
+        seen.collidePath = collidePath;
+      }
+      return;
+    }
+    pendingSkips.push({ taskId, reason, collideTask, collidePath });
     // 停摆判定按这轮记下的原因数：同任务同原因这轮只算一次。
     // 点名风交给派满风的件不算：这类有人管，混进去会把停摆讲成「没人能接」。
     if (reason === FENG_PIN_SKIP) return;
@@ -517,8 +572,8 @@ export function createCenterDispatcher(deps) {
   }
 
   /**
-   * 这一轮攒的跳过原因入表：同任务同原因 10 分钟内只记一次日志、表里也只留一条；
-   * 超过窗口的再记一次（还卡着就说明新的一轮确实还是同一个原因）。
+   * 这一轮攒的跳过原因入表：同一件同一原因表里只留一行，每轮都刷新时刻和撞车细节（换人占着也跟得上）；
+   * 日志同一件同一原因 10 分钟只写一行（写法照 logStartFailure），过了窗口还卡着才再记一行。
    */
   function flushSkips() {
     if (pendingSkips.length === 0) return;
@@ -528,23 +583,37 @@ export function createCenterDispatcher(deps) {
     }
     for (const item of pendingSkips) {
       const key = `${item.taskId}|${item.reason}`;
+      const entry = {
+        taskId: item.taskId,
+        reason: item.reason,
+        at,
+        ...(item.collideTask === ''
+          ? {}
+          : { collideTask: item.collideTask, collidePath: item.collidePath }),
+      };
+      // 状态表照常每轮更新：同一件同一原因只留一行，不堆成一串。
+      const old = skipped.findIndex(
+        (row) => row.taskId === item.taskId && row.reason === item.reason,
+      );
+      if (old >= 0) skipped.splice(old, 1);
+      skipped.unshift(entry);
+      if (skipped.length > SKIP_KEEP) skipped.length = SKIP_KEEP;
       if (item.reason === FENG_PIN_SKIP) {
         // 交给派满风：同一件只记一句，不跟着 10 分钟窗口反复刷日志。
         if (fengPinLogged.has(item.taskId)) continue;
         fengPinLogged.add(item.taskId);
       } else {
+        // 挡住的只是这一行日志，表已经照这一轮更新过了。
         if (skipLoggedAt.has(key)) continue;
         skipLoggedAt.set(key, at);
       }
-      const entry = { taskId: item.taskId, reason: item.reason, at };
-      skipped.unshift(entry);
-      if (skipped.length > SKIP_KEEP) skipped.length = SKIP_KEEP;
       deps.log?.(
         item.reason === FENG_PIN_SKIP
           ? `任务中心：${item.taskId} 交给派满风`
-          : `任务中心：${item.taskId} 没派，${skipReasonText(item.reason)}`,
+          : `任务中心：${item.taskId} 没派，${skipReasonText(item.reason)}${clashTextOf(entry)}`,
       );
-      deps.recordSkipped?.(entry);
+      // 报给派活状态的那份照旧只有三样：撞车细节派活状态按 skipped() 这张表发，另行记。
+      deps.recordSkipped?.({ taskId: item.taskId, reason: item.reason, at });
     }
     pendingSkips = [];
   }
@@ -688,8 +757,10 @@ export function createCenterDispatcher(deps) {
       model,
     });
     if (!claimed.ok) {
-      // 领不到多半是写范围被占：照实记原因；其它（手上还有活）不算没派原因。
-      if (/占着|写范围/u.test(String(claimed.error ?? ''))) noteSkip(task.id, 'scope_clash');
+      // 领不到多半是写范围被占：照实记原因，带上占着的那件和撞的文件；其它（手上还有活）不算没派原因。
+      if (/占着|写范围/u.test(String(claimed.error ?? ''))) {
+        noteSkip(task.id, 'scope_clash', scopeClashOf(center.view(), task));
+      }
       return false;
     }
     starting.add(task.id);
@@ -1297,8 +1368,11 @@ export function createCenterDispatcher(deps) {
             continue;
           }
           if (task.blocked !== '') {
-            // 写范围被别的件占着：中心不让领，记下来，别人问「这件怎么没动」有据可查。
-            if (/文件被|写范围/u.test(String(task.blocked))) noteSkip(task.id, 'scope_clash');
+            // 写范围被别的件占着：中心不让领，记下来，别人问「这件怎么没动」有据可查；
+            // 跳过原因带上占着的那件和撞的文件，不用再翻任务中心。
+            if (/文件被|写范围/u.test(String(task.blocked))) {
+              noteSkip(task.id, 'scope_clash', scopeClashOf(view, task));
+            }
             continue;
           }
           // 点名主脑自领或点名风的件：自动派不替它们认领、不起会话，写明原因后看下一件。
