@@ -57,23 +57,51 @@ function sentenceLength(text) {
   return Array.from(text.replace(/[\p{P}\p{S}]/gu, '')).length;
 }
 
+// 代码块和表格不是规则正文：围栏块、4 个以上空格或制表符开头的缩进块、以 | 开头的表格行都不算规则句，
+// 免得块里的示例数字和表格数据被当成规则报冲突和重复。列表项下缩进的续行仍是正文：
+// 只有前一行是空行、代码块或同为缩进块时，这一行才算缩进代码块。
+const INDENTED_CODE = /^(?: {4,}|\t)/u;
+const TABLE_ROW = /^\s*\|/u;
+const FENCE_START = /^\s{0,3}(`{3,}|~{3,})/u;
+
+function markdownBlocks(lines) {
+  const fence = new Array(lines.length).fill(false);
+  const table = new Array(lines.length).fill(false);
+  const indented = new Array(lines.length).fill(false);
+  let marker = '';
+  for (let index = 0; index < lines.length; index += 1) {
+    const fenceMatch = FENCE_START.exec(lines[index]);
+    if (fenceMatch !== null) {
+      fence[index] = true;
+      const current = fenceMatch[1][0];
+      if (marker === '') marker = current;
+      else if (marker === current) marker = '';
+      continue;
+    }
+    if (marker !== '') {
+      fence[index] = true;
+      continue;
+    }
+    table[index] = TABLE_ROW.test(lines[index]);
+  }
+  for (let index = 0; index < lines.length; index += 1) {
+    if (fence[index] || table[index] || !INDENTED_CODE.test(lines[index])) continue;
+    const before = index > 0 ? lines[index - 1] : '';
+    indented[index] =
+      before.trim() === '' || fence[index - 1] || table[index - 1] || indented[index - 1];
+  }
+  return { fence, table, indented };
+}
+
 function sentences(document) {
   const found = [];
   const lines = document.content.split(/\r\n|\n|\r/);
   const visible = [];
-  let fence = '';
+  const blocks = markdownBlocks(lines);
   let comment = false;
   for (let index = 0; index < lines.length; index += 1) {
-    const source = lines[index];
-    const fenceMatch = /^\s{0,3}(\x60{3,}|~{3,})/u.exec(source);
-    if (fenceMatch !== null) {
-      const marker = fenceMatch[1][0];
-      if (fence === '') fence = marker;
-      else if (fence === marker) fence = '';
-      continue;
-    }
-    if (fence !== '') continue;
-    let line = source;
+    if (blocks.fence[index] || blocks.table[index] || blocks.indented[index]) continue;
+    let line = lines[index];
     if (comment) {
       const end = line.indexOf('-->');
       if (end < 0) continue;
@@ -122,7 +150,7 @@ function sentences(document) {
     paragraph = [];
   };
   for (const entry of visible) {
-    const blockStart = /^(?:#{1,6}\s|>|[-+*]\s|\d+[.)]\s|\|)/u.test(entry.source);
+    const blockStart = /^(?:#{1,6}\s|>|[-+*]\s|\d+[.)]\s)/u.test(entry.source);
     if (entry.text === '') flush();
     else if (blockStart) {
       flush();
@@ -161,17 +189,10 @@ function conflictSentences(documents) {
   const found = [];
   for (const document of documents) {
     const lines = document.content.split(/\r\n|\n|\r/);
-    let fence = '';
+    const blocks = markdownBlocks(lines);
     for (let index = 0; index < lines.length; index += 1) {
+      if (blocks.fence[index] || blocks.table[index] || blocks.indented[index]) continue;
       const source = lines[index];
-      const fenceMatch = /^\s{0,3}(\x60{3,}|~{3,})/u.exec(source);
-      if (fenceMatch !== null) {
-        const marker = fenceMatch[1][0];
-        if (fence === '') fence = marker;
-        else if (fence === marker) fence = '';
-        continue;
-      }
-      if (fence !== '') continue;
       if (isTableSeparator(source)) continue;
       const cleaned = stripConflictNoise(source);
       if (cleaned === '') continue;

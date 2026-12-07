@@ -300,6 +300,108 @@ describe('规则冲突候选', () => {
   });
 });
 
+describe('缩进代码块和表格不算规则句', () => {
+  const documents = (files: Readonly<Record<string, string>>) =>
+    Object.entries(files).map(([name, content]) => ({ path: join(tmpdir(), name), content }));
+
+  const issuesOf = async (files: Readonly<Record<string, string>>, code: string) => {
+    const issues = await checkRuleDocuments(documents(files), () => false);
+    return issues.filter((issue) => issue.code === code);
+  };
+
+  it('4 空格和制表符缩进块里数字不同不报冲突，正文里的冲突照报', async () => {
+    const issues = await issuesOf(
+      {
+        '规则.md': [
+          '# 规则',
+          '代码示例一：',
+          '',
+          '    风并发上限 6 个，默认值。',
+          '',
+          '代码示例二：',
+          '',
+          '\t风并发上限 9 个，制表符缩进的代码块。',
+          '',
+          '正文规则：风并发上限 7 个，生效值。',
+        ].join('\n'),
+        '甲.md': '风并发上限 5 个，注意调整。\n',
+      },
+      'memory-rule-conflict',
+    );
+    expect(issues).toHaveLength(1);
+    expect(issues[0]?.message).toContain('数字不一致：7个');
+    expect(issues[0]?.message).toContain('5个');
+    expect(issues[0]?.message).not.toContain('6个');
+    expect(issues[0]?.message).not.toContain('9个');
+    expect(issues[0]?.locations).toEqual([
+      { file: join(tmpdir(), '规则.md'), line: 10 },
+      { file: join(tmpdir(), '甲.md'), line: 1 },
+    ]);
+  });
+
+  it('缩进块里两句相同不报重复，正文里的真重复照报', async () => {
+    const duplicated = '先读完整份文件再动手修改，免得漏掉别的改动。';
+    const clean = await issuesOf(
+      {
+        '规则.md': ['# 规则', '示例：', '', '    ' + duplicated, '    ' + duplicated].join('\n'),
+      },
+      'memory-rule-duplicate-sentence',
+    );
+    expect(clean).toEqual([]);
+
+    const reported = await issuesOf(
+      {
+        '规则.md': ['# 规则', duplicated, ''].join('\n'),
+        '甲.md': duplicated + '\n',
+      },
+      'memory-rule-duplicate-sentence',
+    );
+    expect(reported).toHaveLength(1);
+    expect(reported[0]?.message).toContain('这句在 2 处都写了');
+    expect(reported[0]?.locations?.map((place) => place.line)).toEqual([2, 1]);
+  });
+
+  it('表格数据行不报重复和冲突', async () => {
+    const row = '| 交接 | 每次交接都写清改了哪些文件和验证结果。 |';
+    const duplicates = await issuesOf(
+      { '规则.md': ['# 规则', '| 场景 | 说明 |', '| --- | --- |', row, row].join('\n') },
+      'memory-rule-duplicate-sentence',
+    );
+    expect(duplicates).toEqual([]);
+
+    const conflicts = await issuesOf(
+      {
+        '规则.md': [
+          '# 规则',
+          '| 场景 | 并发上限 |',
+          '| --- | --- |',
+          '| 甲 | 风并发上限 6 个 |',
+          '| 乙 | 风并发上限 5 个 |',
+        ].join('\n'),
+      },
+      'memory-rule-conflict',
+    );
+    expect(conflicts).toEqual([]);
+  });
+
+  it('列表项下缩进的续行是正文，里面的真重复照报', async () => {
+    const sentence = '每次收尾都要把验证结果写进交回里，不留疑问。';
+    const issues = await issuesOf(
+      {
+        '规则.md': ['# 规则', '- 交接时：', '    ' + sentence].join('\n'),
+        '甲.md': sentence + '\n',
+      },
+      'memory-rule-duplicate-sentence',
+    );
+    expect(issues).toHaveLength(1);
+    expect(issues[0]?.message).toContain('这句在 2 处都写了');
+    expect(issues[0]?.locations).toEqual([
+      { file: join(tmpdir(), '规则.md'), line: 3 },
+      { file: join(tmpdir(), '甲.md'), line: 1 },
+    ]);
+  });
+});
+
 describe('规则体检覆盖记忆页同一份清单', () => {
   const sentence = '跨文件夹重复的那句规则要能被体检发现，写成足够长的一句。';
   const nl = String.fromCharCode(10);
