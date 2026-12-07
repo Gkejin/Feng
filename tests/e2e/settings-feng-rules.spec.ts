@@ -1,4 +1,4 @@
-// 覆盖：plugins/dispatch plugins/health apps/ui/src/components/status apps/风
+// 覆盖：plugins/dispatch plugins/health plugins/memory apps/ui/src/components/status apps/ui/src/components/settings apps/风
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
@@ -22,9 +22,10 @@ import {
 } from './helpers/fengHome';
 
 /**
- * 规格 07「风的固定规矩」：成员组风那一块最后一项，能看内置、能改你加的、能和默认比、能恢复默认，存好后能回到上一版；
- * 「最后发给风的样子」带上技能索引，和风新开对话实际发的一样。另测同一块里的「外部工具」开关。
- * 读写只落在临时风根目录，真风根目录和记忆仓库那份前后不变（验收 7）。
+ * 风的系统提示词（记忆页参考包第 5 节）：设置「成员 > 风」那一行只留「去记忆管理」，点了开记忆页、选中「派活固定规矩」，
+ * 关掉记忆页回到设置、焦点回到按钮。记忆页右边：内置的段只读；你加的那段能改、能和默认比、能恢复默认，存好后能回到上一版；
+ * 「最后发给风的样子」和「预览整份」带上技能索引，和风新开对话实际发的一样。另测设置同一块里的「外部工具」开关。
+ * 读写只落在临时风根目录，真风根目录和记忆仓库那份前后不变（规格 07 验收 7）。
  */
 const REAL_FENG_HOME = fileURLToPath(new URL('../../apps/风/', import.meta.url));
 const ADDED = '交回前跑一遍相关单测。';
@@ -147,7 +148,23 @@ async function saveShot(page: Page, theme: Theme, width: number, subject: string
   await page.screenshot({ path: join(dir, shotFileName(subject, theme, width)) });
 }
 
-test('风的固定规矩：看内置、改你加的、和默认比、恢复默认、存好后能回到上一版，读写只落在临时副本', async () => {
+/** 设置那一行点「去记忆管理」：开到记忆页，右边是「派活固定规矩」。 */
+async function goToMemory(page: Page, row: Locator): Promise<{ memory: Locator; pane: Locator }> {
+  await row.getByTestId('feng-rules-to-memory').click();
+  const memory = page.getByTestId('memory-page');
+  await expect(memory).toBeVisible();
+  const pane = memory.getByTestId('feng-prompt-pane');
+  return { memory, pane };
+}
+
+/** 记忆页左栏「风的系统提示词」里的一段。 */
+function fengItem(memory: Locator, name: string): Locator {
+  return memory
+    .getByTestId('memory-feng-item')
+    .getByRole('button', { name: new RegExp(`^${name}`) });
+}
+
+test('风的系统提示词：设置一行去记忆管理；记忆页里看内置、改你加的、和默认比、恢复默认、存好后能回到上一版，读写只落在临时副本', async () => {
   test.setTimeout(180_000);
   const realBefore = realPromptFingerprint();
   const feng = makeFengHome();
@@ -159,7 +176,7 @@ test('风的固定规矩：看内置、改你加的、和默认比、恢复默�
     await settleHealth(electronApp);
     const row = await openFengRow(page);
 
-    // 入口：在风那块执行设置里，Marvis 那块没有
+    // 入口：在风那块执行设置里，Marvis 那块没有；只有一句和「去记忆管理」
     await expect(
       page.locator(
         '[data-member="feng"] .settings-member-execution [data-settings-key="dispatch.feng.rules"]',
@@ -168,109 +185,116 @@ test('风的固定规矩：看内置、改你加的、和默认比、恢复默�
     await expect(
       page.locator('[data-member="marvis"] [data-settings-key="dispatch.feng.rules"]'),
     ).toHaveCount(0);
-    await expect(row.locator('.settings-field-label')).toHaveText('固定规矩');
-    await expect(row.locator('.settings-field-description')).toHaveText('风每次干活前先读这些');
-    await expect(row.locator('.settings-feng-rules-changed')).toHaveCount(0);
-    const openButton = row.getByRole('button', { name: '看和改' });
-    await expect(openButton).toBeEnabled();
-
-    // 对话框：宽 720（窄时左右留 24），高 = 窗口高 - 96、最高 760
-    await openButton.click();
-    const dialog = page.getByTestId('feng-rules-dialog');
-    await expect(dialog.getByRole('heading', { name: '风的固定规矩' })).toBeVisible();
-    // 一打开光标就在「你加的」框里
-    const editor = dialog.getByRole('textbox', { name: '你加的规矩' });
-    await expect(editor).toBeFocused();
-    const size = await dialog.evaluate((node) => {
-      const box = node.getBoundingClientRect();
-      return {
-        width: box.width,
-        height: box.height,
-        wantWidth: Math.min(720, window.innerWidth - 48),
-        wantHeight: Math.min(760, window.innerHeight - 96),
-      };
-    });
-    expect(Math.abs(size.width - size.wantWidth)).toBeLessThanOrEqual(1);
-    expect(Math.abs(size.height - size.wantHeight)).toBeLessThanOrEqual(1);
-
-    // ① 内置：收着只露前 3 行（14/22），展开看全，再收起；改不了
-    const builtInBlock = dialog.getByRole('region', { name: '内置规矩（改不了）' });
-    const builtIn = builtInBlock.locator('.feng-rules-builtin');
-    expect(normalize((await builtIn.textContent()) ?? '')).toBe(FENG_BUILT_IN);
-    expect(await builtIn.evaluate((node) => node.clientHeight)).toBe(66);
-    await builtInBlock.getByRole('button', { name: '展开' }).click();
-    await expect(builtInBlock.getByRole('button', { name: '收起' })).toHaveAttribute(
-      'aria-expanded',
-      'true',
+    await expect(row.locator('.settings-field-label')).toHaveText(
+      '风的系统提示词在记忆管理里看和改',
     );
-    expect(await builtIn.evaluate((node) => node.clientHeight)).toBeGreaterThan(66);
-    await builtInBlock.getByRole('button', { name: '收起' }).click();
-    expect(await builtIn.evaluate((node) => node.clientHeight)).toBe(66);
-    await expect(builtInBlock.getByRole('textbox')).toHaveCount(0);
+    const toMemory = row.getByTestId('feng-rules-to-memory');
+    await expect(toMemory).toHaveText('去记忆管理');
+    await expect(toMemory).toBeEnabled();
 
-    // ② 你加的：说明照清单显示；没改时底栏说什么时候生效，和默认一样时不给「和默认比」「恢复默认」
+    // 点了开到记忆页，左栏「风的系统提示词」三段里选中「派活固定规矩」
+    const { memory, pane } = await goToMemory(page, row);
+    expect(new URL(page.url()).hash).toBe(`#/memory/feng/${encodeURIComponent('派活固定规矩')}`);
+    const group = memory.getByTestId('memory-feng-prompt');
+    await expect(group.locator('.memory-side-title')).toHaveText('风的系统提示词');
+    await expect(memory.getByTestId('memory-feng-item')).toHaveCount(3);
+    await expect(fengItem(memory, '派活固定规矩')).toHaveAttribute('aria-current', 'true');
+    await expect(memory.locator('.memory-sheet-title h2')).toHaveText('派活固定规矩');
+    await expect(pane).toHaveAttribute('data-section', '派活固定规矩');
+    // 这段有自己的「存好」，页头的保存不出
+    await expect(memory.getByTestId('memory-submit')).toHaveCount(0);
+
+    // 一打开光标就在「你加的」框里；说明照清单显示；没改时底栏说什么时候生效，和默认一样时不给「和默认比」「恢复默认」
+    const editor = pane.getByRole('textbox', { name: '你加的规矩' });
+    await expect(editor).toBeFocused();
     await expect(editor).toHaveValue(FENG_MINE);
-    await expect(dialog.getByText(FENG_MINE_NOTE)).toBeVisible();
-    const status = dialog.locator('.feng-rules-status');
+    await expect(pane.getByText(FENG_MINE_NOTE)).toBeVisible();
+    const status = pane.locator('.feng-rules-status');
     await expect(status).toHaveText('从下一条消息起生效');
-    await expect(dialog.getByRole('button', { name: '恢复默认' })).toHaveCount(0);
+    await expect(pane.getByRole('button', { name: '恢复默认' })).toHaveCount(0);
+    await expect(pane.locator('.settings-feng-rules-changed')).toHaveCount(0);
+    const save = pane.getByTestId('feng-rules-save');
+    await expect(save).toBeDisabled();
 
     // 改一行：出「和默认比」，比出来少一行、多一行；「恢复默认」把框里换回默认，还没存
     await editor.fill(FENG_MINE.replace(MINE_LINE_OLD, MINE_LINE_NEW));
-    await dialog.getByRole('button', { name: '和默认比' }).click();
-    const diff = dialog.getByRole('list', { name: '和默认比' });
+    await pane.getByRole('button', { name: '和默认比' }).click();
+    const diff = pane.getByRole('list', { name: '和默认比' });
     await expect(diff.locator('.is-removed .feng-rules-diff-text')).toHaveText([MINE_LINE_OLD]);
     await expect(diff.locator('.is-added .feng-rules-diff-text')).toHaveText([MINE_LINE_NEW]);
     await expect(status).toHaveText('比原来多 1 行、少 1 行');
-    await dialog.getByRole('button', { name: '恢复默认' }).click();
+    await pane.getByRole('button', { name: '恢复默认' }).click();
     await expect(editor).toHaveValue(FENG_MINE);
-    await expect(dialog.getByRole('button', { name: '恢复默认' })).toHaveCount(0);
+    await expect(pane.getByRole('button', { name: '恢复默认' })).toHaveCount(0);
     await expect(status).toHaveText('从下一条消息起生效');
 
     await editor.fill(`${FENG_MINE}\n${ADDED}`);
     await expect(status).toHaveText('比原来多 1 行');
 
-    // ③ 最后发给风的样子：默认收起，展开是内置加正在改的稿子，技能索引接在最后，和风新开对话发的一样
-    const previewBlock = dialog.getByRole('region', { name: '最后发给风的样子' });
+    // 最后发给风的样子：默认收起，展开是内置加正在改的稿子，技能索引接在最后，和风新开对话发的一样
+    const previewBlock = pane.getByRole('region', { name: '最后发给风的样子' });
     await expect(previewBlock.locator('pre')).toHaveCount(0);
     await previewBlock.getByRole('button', { name: '展开' }).click();
     expect(await previewBlock.locator('pre').textContent()).toBe(
       `${FENG_BUILT_IN}\n\n${FENG_MINE}\n${ADDED}\n\n${skillIndex}`,
     );
 
-    // 存好：对话框关上、焦点回到「看和改」，文件是新的，行右边出「改过」和「回到上一版」
-    await dialog.getByRole('button', { name: '存好' }).click();
-    await expect(dialog).toHaveCount(0);
-    await expect(openButton).toBeFocused();
-    expect(normalize(readFileSync(feng.ruleFile, 'utf8'))).toBe(`${FENG_MINE}\n${ADDED}`);
-    await expect(row.locator('.settings-feng-rules-changed')).toContainText(
+    // 存好：文件是新的，编辑块标题行出「改过」和「回到上一版」，没再改时「存好」灰掉
+    await save.click();
+    await expect
+      .poll(() => normalize(readFileSync(feng.ruleFile, 'utf8')))
+      .toBe(`${FENG_MINE}\n${ADDED}`);
+    await expect(pane.locator('.settings-feng-rules-changed')).toContainText(
       /^\d{2}-\d{2} \d{2}:\d{2} 改过/,
     );
+    await expect(save).toBeDisabled();
 
-    // 回到上一版：文件回到原样，再打开框里也是原样
-    await row.getByRole('button', { name: '回到上一版' }).click();
+    // 回到上一版：文件回到原样，框里没改过的稿子跟着换回原样
+    await pane.getByRole('button', { name: '回到上一版' }).click();
     await expect.poll(() => normalize(readFileSync(feng.ruleFile, 'utf8'))).toBe(FENG_MINE);
-    await openButton.click();
     await expect(editor).toHaveValue(FENG_MINE);
 
-    // 先不改：稿子不存，下次打开从存着的那版起
+    // 先不改：稿子换回存着的那版，不存
     await editor.fill(`${FENG_MINE}\n不该存进去的一行`);
-    await dialog.getByRole('button', { name: '先不改' }).click();
-    await expect(dialog).toHaveCount(0);
-    expect(normalize(readFileSync(feng.ruleFile, 'utf8'))).toBe(FENG_MINE);
-    await openButton.click();
+    await pane.getByRole('button', { name: '先不改' }).click();
     await expect(editor).toHaveValue(FENG_MINE);
+    expect(normalize(readFileSync(feng.ruleFile, 'utf8'))).toBe(FENG_MINE);
+    await expect(pane.getByRole('button', { name: '先不改' })).toBeDisabled();
 
-    // 打开期间文件被别处改过：不盖掉，底栏说没能保存，稿子留着；Esc 只关对话框，设置页还在
+    // 内置那段：只读，全文照文件；没有编辑框
+    await fengItem(memory, '风的工作方式').click();
+    await expect(pane).toHaveAttribute('data-section', '风的工作方式');
+    await expect(memory.locator('.memory-sheet-title h2')).toHaveText('风的工作方式');
+    await expect(pane.getByRole('heading', { name: '内置规矩（改不了）' })).toBeVisible();
+    expect(normalize((await pane.locator('.feng-rules-preview').textContent()) ?? '')).toBe(
+      FENG_BUILT_IN,
+    );
+    await expect(pane.getByRole('textbox')).toHaveCount(0);
+
+    // 预览整份：存着的各段加技能索引，在右边打开
+    await memory.getByTestId('memory-feng-preview').click();
+    await expect(memory.locator('.memory-sheet-title h2')).toHaveText(
+      '风新开对话时的整份系统提示词',
+    );
+    expect(await pane.getByTestId('feng-prompt-preview').textContent()).toBe(
+      `${FENG_BUILT_IN}\n\n${FENG_MINE}\n\n${skillIndex}`,
+    );
+
+    // 打开期间文件被别处改过：不盖掉，底栏说没能保存，稿子留着
+    await fengItem(memory, '派活固定规矩').click();
+    await expect(editor).toHaveValue(FENG_MINE);
     writeFileSync(feng.ruleFile, '别处刚改的一版\n', 'utf8');
     await editor.fill(`${FENG_MINE}\n这一行存不进去`);
-    await dialog.getByRole('button', { name: '存好' }).click();
-    await expect(dialog.getByRole('alert')).toContainText('没能保存：');
+    await save.click();
+    await expect(pane.getByRole('alert')).toContainText('没能保存：');
     await expect(editor).toHaveValue(`${FENG_MINE}\n这一行存不进去`);
     expect(normalize(readFileSync(feng.ruleFile, 'utf8'))).toBe('别处刚改的一版');
-    await page.keyboard.press('Escape');
-    await expect(dialog).toHaveCount(0);
+
+    // 关掉记忆页：回到设置，焦点回到「去记忆管理」
+    await memory.getByTestId('memory-back').click();
+    await expect(memory).toHaveCount(0);
     await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
+    await expect(toMemory).toBeFocused();
 
     // 外部工具：每台一行，写它做什么；点开关写回风根目录的 MCP服务器.json
     const tools = page.locator('[data-member="feng"] [data-settings-key="dispatch.feng.mcp"]');
@@ -295,7 +319,7 @@ test('风的固定规矩：看内置、改你加的、和默认比、恢复默�
   }
 });
 
-test('风的固定规矩：读不到时「看和改」不可用，说明写原因', async () => {
+test('风的系统提示词：读不到时设置一行照样能去记忆管理，记忆页右边写原因', async () => {
   const feng = makeFengHome({ manifest: false });
   const { electronApp, page } = await launchApp({
     env: { FENG_HOME: feng.home, FENG_DISPATCH_CONFIG: dispatchConfig(feng.root) },
@@ -303,14 +327,16 @@ test('风的固定规矩：读不到时「看和改」不可用，说明写原�
   try {
     await settleHealth(electronApp);
     const row = await openFengRow(page);
-    await expect(row.locator('.settings-field-description')).toHaveText(/^风的规矩现在读不到：.+/);
-    await expect(row.getByRole('button', { name: '看和改' })).toBeDisabled();
+    await expect(row.getByTestId('feng-rules-to-memory')).toBeEnabled();
+    const { pane } = await goToMemory(page, row);
+    await expect(pane.getByRole('alert')).toHaveText(/^风的规矩现在读不到：.+/);
+    await expect(pane.getByRole('textbox')).toHaveCount(0);
   } finally {
     await electronApp.close();
   }
 });
 
-test('风的固定规矩截图：对话框、改过、读不到，浅深两色 1280 与 1024', async () => {
+test('风的系统提示词截图：设置一行、记忆页改了展开、改过、预览整份、读不到，浅深两色 1280 与 1024', async () => {
   test.setTimeout(300_000);
   const feng = makeFengHome();
   const first = await launchApp({
@@ -320,41 +346,45 @@ test('风的固定规矩截图：对话框、改过、读不到，浅深两色 1
     const { electronApp, page } = first;
     await settleHealth(electronApp);
     const row = await openFengRow(page);
-    const dialog = page.getByTestId('feng-rules-dialog');
     for (const theme of THEMES) {
       for (const width of SHOT_WIDTHS) {
         await prepareShot({ electronApp, page, theme, width });
-        await row.getByRole('button', { name: '看和改' }).click();
-        await expect(dialog).toBeVisible();
-        await saveShot(page, theme, width, '设置-风的固定规矩-对话框');
-        await dialog.getByRole('textbox', { name: '你加的规矩' }).fill(`${FENG_MINE}\n${ADDED}`);
-        await dialog.getByRole('button', { name: '和默认比' }).click();
-        await dialog
-          .getByRole('region', { name: '内置规矩（改不了）' })
-          .getByRole('button', { name: '展开' })
-          .click();
-        await dialog
+        await row.scrollIntoViewIfNeeded();
+        await saveShot(page, theme, width, '设置-风的系统提示词-去记忆管理');
+      }
+    }
+    const { memory, pane } = await goToMemory(page, row);
+    const editor = pane.getByRole('textbox', { name: '你加的规矩' });
+    for (const theme of THEMES) {
+      for (const width of SHOT_WIDTHS) {
+        await prepareShot({ electronApp, page, theme, width });
+        await fengItem(memory, '派活固定规矩').click();
+        await expect(editor).toBeVisible();
+        await saveShot(page, theme, width, '记忆页-风的系统提示词-派活固定规矩');
+        await editor.fill(`${FENG_MINE}\n${ADDED}`);
+        await pane.getByRole('button', { name: '和默认比' }).click();
+        await pane
           .getByRole('region', { name: '最后发给风的样子' })
           .getByRole('button', { name: '展开' })
           .click();
         await page.mouse.move(-1, -1);
-        await saveShot(page, theme, width, '设置-风的固定规矩-改了展开');
-        await dialog.getByRole('button', { name: '先不改' }).click();
-        await expect(dialog).toHaveCount(0);
+        await saveShot(page, theme, width, '记忆页-风的系统提示词-改了展开');
+        await pane.getByRole('button', { name: '先不改' }).click();
+        await expect(editor).toHaveValue(FENG_MINE);
+        await memory.getByTestId('memory-feng-preview').click();
+        await expect(pane.getByTestId('feng-prompt-preview')).toBeVisible();
+        await saveShot(page, theme, width, '记忆页-风的系统提示词-预览整份');
       }
     }
-    // 存一次，拍行右边的「改过」
-    await row.getByRole('button', { name: '看和改' }).click();
-    await dialog.getByRole('textbox', { name: '你加的规矩' }).fill(`${FENG_MINE}\n${ADDED}`);
-    await dialog.getByRole('button', { name: '存好' }).click();
-    await expect(dialog).toHaveCount(0);
-    await expect(row.locator('.settings-feng-rules-changed')).toBeVisible();
+    // 存一次，拍编辑块标题行的「改过」
+    await fengItem(memory, '派活固定规矩').click();
+    await editor.fill(`${FENG_MINE}\n${ADDED}`);
+    await pane.getByTestId('feng-rules-save').click();
+    await expect(pane.locator('.settings-feng-rules-changed')).toBeVisible();
     for (const theme of THEMES) {
       for (const width of SHOT_WIDTHS) {
         await prepareShot({ electronApp, page, theme, width });
-        await page.locator('[data-member="feng"]').scrollIntoViewIfNeeded();
-        await row.scrollIntoViewIfNeeded();
-        await saveShot(page, theme, width, '设置-风的固定规矩-改过');
+        await saveShot(page, theme, width, '记忆页-风的系统提示词-改过');
       }
     }
   } finally {
@@ -372,12 +402,12 @@ test('风的固定规矩截图：对话框、改过、读不到，浅深两色 1
     const { electronApp, page } = second;
     await settleHealth(electronApp);
     const row = await openFengRow(page);
-    await expect(row.getByRole('button', { name: '看和改' })).toBeDisabled();
+    const { pane } = await goToMemory(page, row);
+    await expect(pane.getByRole('alert')).toBeVisible();
     for (const theme of THEMES) {
       for (const width of SHOT_WIDTHS) {
         await prepareShot({ electronApp, page, theme, width });
-        await row.scrollIntoViewIfNeeded();
-        await saveShot(page, theme, width, '设置-风的固定规矩-读不到');
+        await saveShot(page, theme, width, '记忆页-风的系统提示词-读不到');
       }
     }
   } finally {
