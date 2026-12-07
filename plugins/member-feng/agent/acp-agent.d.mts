@@ -12,6 +12,34 @@ export function taskRoleEnvOf(mcpServers: unknown): Record<string, string>;
 export function promptText(blocks: unknown): string;
 export function configOptions(session: { readonly mode: string }): Record<string, unknown>[];
 
+/** 非 Windows 给成员进程开新进程组；Windows 的选项原样返回。 */
+export function agentSpawnOptions(
+  platform: string,
+  options?: Record<string, unknown>,
+): Record<string, unknown>;
+
+/** 平台、pid 和注入的 kill/spawnSync 决定怎么结束成员进程，便于不真起进程地单测。 */
+export function terminateProcessTree(
+  platform: string,
+  pid: number | undefined,
+  options?: {
+    readonly signal?: string;
+    readonly kill?: (pid: number, signal: string) => void;
+    readonly spawnSync?: (
+      command: string,
+      args: readonly string[],
+      options: Record<string, unknown>,
+    ) => unknown;
+  },
+): {
+  readonly command: 'none' | 'taskkill' | 'signal';
+  readonly pid?: number;
+  readonly target?: number;
+  readonly signal?: string;
+  readonly fallback?: string;
+  readonly error?: unknown;
+};
+
 export function runFengAcpAgent(io?: {
   readonly stdin?: NodeJS.ReadableStream;
   readonly stdout?: NodeJS.WritableStream;

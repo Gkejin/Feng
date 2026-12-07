@@ -10,7 +10,7 @@
  * 一个会话一个 claude 进程，进程活着时连着几轮都用它（缓存还热）；换模型、换思考强度、进出只出方案模式时，
  * 下一轮前重开，用 --resume 接上同一段对话。停下这一轮就结束 claude 进程，下一轮再接上。
  */
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync as spawnSyncChild } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -37,6 +37,7 @@ import {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const STDERR_TAIL = 4000;
 const STOP_WAIT_MS = 5000;
+const killTimers = new WeakMap();
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -46,9 +47,52 @@ function text(value) {
   return typeof value === 'string' ? value : '';
 }
 
+/**
+ * 非 Windows 让成员单独成进程组，取消时才能把它起的命令、MCP 一起结束；Windows 照旧，不加选项。
+ */
+export function agentSpawnOptions(platform, options = {}) {
+  return platform === 'win32' ? options : { ...options, detached: true };
+}
+
+/**
+ * 怎么结束成员进程：Windows 照旧 taskkill /T /F；其他平台按进程组发信号。
+ * 平台、pid、kill 和 spawnSync 都从外面给，单测不用真起进程就能验出发出去的是什么。
+ */
+export function terminateProcessTree(platform, pid, options = {}) {
+  if (pid === undefined) return { command: 'none' };
+  const {
+    signal = 'SIGTERM',
+    kill = (target, sig) => process.kill(target, sig),
+    spawnSync = spawnSyncChild,
+  } = options;
+  if (platform === 'win32') {
+    const result = spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], {
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    if (result?.error !== undefined) {
+      kill(pid, signal);
+      return { command: 'taskkill', pid, fallback: signal, error: result.error };
+    }
+    return { command: 'taskkill', pid };
+  }
+  const target = -pid;
+  try {
+    kill(target, signal);
+    return { command: 'signal', target, signal };
+  } catch (error) {
+    return { command: 'signal', target, signal, error };
+  }
+}
+
 /** 找到的 claude：.exe 直接起，.cmd 经命令行起（cross-spawn 管转义），.js 用当前 Node 跑。 */
 function spawnClaude(executable, args, cwd, env) {
-  const options = { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true };
+  const options = agentSpawnOptions(process.platform, {
+    cwd,
+    env,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
   if (/\.(?:c|m)?js$/iu.test(executable)) {
     return spawn(process.execPath, [executable, ...args], options);
   }
@@ -56,16 +100,23 @@ function spawnClaude(executable, args, cwd, env) {
 }
 
 /** claude 起的命令、MCP 服务都挂在它下面：停的时候连子进程一起停。 */
-function killTree(proc) {
-  if (proc.exitCode !== null || proc.pid === undefined) return;
-  if (process.platform === 'win32') {
-    spawn('taskkill', ['/pid', String(proc.pid), '/T', '/F'], {
-      stdio: 'ignore',
-      windowsHide: true,
-    }).on('error', () => proc.kill());
-    return;
-  }
-  proc.kill('SIGTERM');
+function killTree(proc, signal = 'SIGTERM') {
+  if (proc.exitCode !== null || proc.signalCode !== null || proc.pid === undefined) return;
+  terminateProcessTree(process.platform, proc.pid, { signal });
+  if (process.platform === 'win32' || signal !== 'SIGTERM') return;
+  const previous = killTimers.get(proc);
+  if (previous !== undefined) clearTimeout(previous);
+  const timer = setTimeout(() => {
+    killTimers.delete(proc);
+    killTree(proc, 'SIGKILL');
+  }, STOP_WAIT_MS);
+  timer.unref?.();
+  killTimers.set(proc, timer);
+  proc.once('close', () => {
+    const pending = killTimers.get(proc);
+    if (pending !== undefined) clearTimeout(pending);
+    killTimers.delete(proc);
+  });
 }
 
 /**

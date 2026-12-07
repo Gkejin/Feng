@@ -10,7 +10,7 @@
  * 打开着、写对了的接在派活给的后面，名字和派活给的重了就不接。
  * 停下这一轮就连子进程一起结束风，风每条消息都已落盘，下一轮接着做。
  */
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync as spawnSyncChild } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -59,6 +59,7 @@ export const MODES = Object.freeze([
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
 const STDERR_TAIL = 4000;
 const STOP_WAIT_MS = 5000;
+const killTimers = new WeakMap();
 /** Node 自己的提醒（实验特性、弃用）不算风的报错原因。 */
 const NODE_NOTICE = /ExperimentalWarning|DeprecationWarning|--trace-warnings|--trace-deprecation/u;
 
@@ -68,6 +69,44 @@ function isRecord(value) {
 
 function text(value) {
   return typeof value === 'string' ? value : '';
+}
+
+/**
+ * 非 Windows 让风单独成进程组，取消时才能把它起的命令、MCP 一起结束；Windows 照旧，不加选项。
+ */
+export function agentSpawnOptions(platform, options = {}) {
+  return platform === 'win32' ? options : { ...options, detached: true };
+}
+
+/**
+ * 怎么结束风进程：Windows 照旧 taskkill /T /F；其他平台按进程组发信号。
+ * 平台、pid、kill 和 spawnSync 都从外面给，单测不用真起进程就能验出发出去的是什么。
+ */
+export function terminateProcessTree(platform, pid, options = {}) {
+  if (pid === undefined) return { command: 'none' };
+  const {
+    signal = 'SIGTERM',
+    kill = (target, sig) => process.kill(target, sig),
+    spawnSync = spawnSyncChild,
+  } = options;
+  if (platform === 'win32') {
+    const result = spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], {
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    if (result?.error !== undefined) {
+      kill(pid, signal);
+      return { command: 'taskkill', pid, fallback: signal, error: result.error };
+    }
+    return { command: 'taskkill', pid };
+  }
+  const target = -pid;
+  try {
+    kill(target, signal);
+    return { command: 'signal', target, signal };
+  } catch (error) {
+    return { command: 'signal', target, signal, error };
+  }
 }
 
 /**
@@ -157,16 +196,23 @@ export function configOptions(session) {
 }
 
 /** 风起的命令、MCP 服务都挂在它下面：停的时候连子进程一起停。 */
-function killTree(proc) {
-  if (proc.exitCode !== null || proc.pid === undefined) return;
-  if (process.platform === 'win32') {
-    spawn('taskkill', ['/pid', String(proc.pid), '/T', '/F'], {
-      stdio: 'ignore',
-      windowsHide: true,
-    }).on('error', () => proc.kill());
-    return;
-  }
-  proc.kill('SIGTERM');
+function killTree(proc, signal = 'SIGTERM') {
+  if (proc.exitCode !== null || proc.signalCode !== null || proc.pid === undefined) return;
+  terminateProcessTree(process.platform, proc.pid, { signal });
+  if (process.platform === 'win32' || signal !== 'SIGTERM') return;
+  const previous = killTimers.get(proc);
+  if (previous !== undefined) clearTimeout(previous);
+  const timer = setTimeout(() => {
+    killTimers.delete(proc);
+    killTree(proc, 'SIGKILL');
+  }, STOP_WAIT_MS);
+  timer.unref?.();
+  killTimers.set(proc, timer);
+  proc.once('close', () => {
+    const pending = killTimers.get(proc);
+    if (pending !== undefined) clearTimeout(pending);
+    killTimers.delete(proc);
+  });
 }
 
 /** 风没说为什么就退了：取报错输出最后几行，Node 自己的提醒不算。 */
@@ -259,12 +305,13 @@ export async function runFengAcpAgent(io = {}) {
       '-',
     ];
     return new Promise((resolveTurn, rejectTurn) => {
-      const proc = spawn(process.execPath, args, {
+      const options = agentSpawnOptions(process.platform, {
         cwd: session.cwd,
         env: childEnv(session),
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
       });
+      const proc = spawn(process.execPath, args, options);
       const turn = {
         proc,
         state: createTurnState(),
