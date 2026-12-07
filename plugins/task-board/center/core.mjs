@@ -107,6 +107,7 @@ export function normalizeTask(task) {
     'cancelReason',
     'lastMemberId',
     'lastSessionId',
+    'sourceConversationId',
   ]) {
     if (typeof loaded[field] !== 'string') loaded[field] = '';
   }

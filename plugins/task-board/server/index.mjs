@@ -48,6 +48,18 @@ export function usageSessionId(record) {
   return str(record['sessionId']) || str(record['conversationId']);
 }
 
+/**
+ * 发布这件活时把派活方对话号交给中心：命令外层带了就用它，没带就沿用 input 里的。
+ * 中心据此记 sourceConversationId，再随状态载荷发给界面。
+ */
+export function publishInputOf(record) {
+  const input = isRecord(record?.['input']) ? { ...record['input'] } : {};
+  if (str(input['requesterConversationId']) !== '') return input;
+  const fromCommand = str(record?.['requesterConversationId']);
+  if (fromCommand !== '') input['requesterConversationId'] = fromCommand;
+  return input;
+}
+
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -454,7 +466,8 @@ export default async function apply(ctx, resources) {
   /** centerCommand 的本体：按名字分派到状态机，结果写进 lastResult。 */
   function runCenterCommand(record, action) {
     const actor = actorOf(record);
-    const input = isRecord(record['input']) ? record['input'] : {};
+    const rawInput = isRecord(record['input']) ? record['input'] : {};
+    const input = action === 'publish' ? publishInputOf(record) : rawInput;
     // 直写桥可能在后台往库里写了新任务、改了这件，别的进程也可能刚把它领走：动手前先重读一次库
     // （库没变只是一次指纹比对），免得拿旧内存判「能不能领」、把别人的领取当成没有。
     center.reload();

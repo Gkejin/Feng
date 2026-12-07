@@ -104,6 +104,8 @@ export interface CenterTask {
   } | null;
   lastMemberId: string;
   lastSessionId: string;
+  /** 交代这件活的那段群对话编号；不是在对话里登记的是空串（老存档读出来也补成空串）。 */
+  sourceConversationId?: string;
   /** 主会话自己做完、没经成员领和交就验收的：报表单独统计，不拉低成员平均耗时。 */
   doneBySelf?: boolean;
   submission: {

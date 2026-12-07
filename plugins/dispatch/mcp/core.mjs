@@ -902,6 +902,18 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** 派活方那段群对话的编号：调用方带了就用它，没带就用起 MCP 服务时的；都没有给空串。 */
+function requesterConversationOf(args, conversationId) {
+  const fromCaller =
+    typeof args['requesterConversationId'] === 'string' && args['requesterConversationId'] !== ''
+      ? args['requesterConversationId']
+      : typeof args['conversationId'] === 'string' && args['conversationId'] !== ''
+        ? args['conversationId']
+        : '';
+  if (fromCaller !== '') return fromCaller;
+  return typeof conversationId === 'string' ? conversationId : '';
+}
+
 function commandFor(name, args, conversationId) {
   if (name === 'dispatch_task') {
     const payload = { op: 'dispatch', ...args };
@@ -909,14 +921,8 @@ function commandFor(name, args, conversationId) {
       payload['memberIds'] = [args['memberId']];
     }
     // 调用方没自己带派活方会话时，用起 MCP 服务时的 conversationId 补上；没有就不带。
-    const fromCaller =
-      typeof args['requesterConversationId'] === 'string' && args['requesterConversationId'] !== ''
-        ? args['requesterConversationId']
-        : typeof args['conversationId'] === 'string' && args['conversationId'] !== ''
-          ? args['conversationId']
-          : '';
-    const requester = fromCaller !== '' ? fromCaller : conversationId;
-    if (typeof requester === 'string' && requester !== '') {
+    const requester = requesterConversationOf(args, conversationId);
+    if (requester !== '') {
       payload['requesterConversationId'] = requester;
     }
     return {
@@ -1312,6 +1318,10 @@ export function createMcpServer(options = {}) {
       // 请求编号每次随机：同一进程里重开服务、两个进程同时起都不会撞号，台账才不会把两件事认成一件。
       const requestId = `mcp-center-${randomUUID()}`;
       const action = CENTER_ACTIONS[name];
+      // 群聊里由风登记的任务也一样带派活方那段对话号：中心存进 sourceConversationId 再发给界面。
+      // 不是对话里登记的（命令行直连 MCP）没这个号，就不带。
+      const requester =
+        name === 'task_publish' ? requesterConversationOf(args, conversationId) : '';
       const reply = await sendCommand({
         pluginId: 'task-board',
         event: 'task-board/command',
@@ -1320,6 +1330,7 @@ export function createMcpServer(options = {}) {
           action,
           actor: name === 'task_propose' ? memberActor : actor,
           input: callInput,
+          ...(requester === '' ? {} : { requesterConversationId: requester }),
           requestId,
         },
       });

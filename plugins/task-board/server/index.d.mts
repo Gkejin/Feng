@@ -14,6 +14,10 @@ export function usageSessionId(record: {
   readonly sessionId?: unknown;
   readonly conversationId?: unknown;
 }): string;
+export function publishInputOf(record: {
+  readonly input?: unknown;
+  readonly requesterConversationId?: unknown;
+}): Record<string, unknown>;
 export default function apply(
   ctx: unknown,
   resources?: { exec?: ExecCapability | null } & Record<string, unknown>,

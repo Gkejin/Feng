@@ -220,6 +220,10 @@ function publishAs(center, actor, input, now, allowed, proposal) {
   if (parent !== null && HOLDING.has(parent.status)) {
     return fail('上级任务正有人在做，先取消它或等交回，再往下拆');
   }
+  // 交代这件活的那段群对话：派活方没带就随上级；不是对话里登记的空串。
+  const sourceConversationId =
+    str(record.requesterConversationId) ||
+    (parent === null ? '' : str(parent.sourceConversationId));
   // 校验全过了才推序号，发布失败的别把号吃掉；显式给的编号照用，mcp-… 这种非 tN 的也收。
   const nextSeq = center.seq + 1;
   const task = {
@@ -253,6 +257,7 @@ function publishAs(center, actor, input, now, allowed, proposal) {
     merge: null,
     lastMemberId: '',
     lastSessionId: '',
+    sourceConversationId,
     lastClaim: null,
     submission: null,
     review: null,
