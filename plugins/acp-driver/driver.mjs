@@ -1055,6 +1055,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
       session.permissions.set(approvalId, {
         resolve,
         toolCallId,
+        title: card.title,
         question: false,
         reply: (allowed) => {
           const optionId = optionFor(options, allowed);
@@ -1124,6 +1125,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
       session.permissions.set(approvalId, {
         resolve,
         toolCallId,
+        title: question,
         question: true,
         reply: (allowed, answers) => {
           if (!allowed) return { action: 'decline' };
@@ -1175,6 +1177,35 @@ export function createAcpDriver(ctx, resources, options = {}) {
     return null;
   }
 
+  /**
+   * 拒绝时把理由（改过再拒还带改后的命令和路径）作为下一条消息交给提申请的成员。
+   * ACP 的权限答复本身带不了字，只回 decline 成员就只知道被拒；批准和自动放行不发。
+   */
+  function deliverRejectNote(session, record, pending) {
+    const reason = firstText(record['reason']);
+    const command = firstText(record['command']);
+    const paths = Array.isArray(record['paths'])
+      ? record['paths'].filter((path) => typeof path === 'string' && path !== '')
+      : [];
+    if (reason === '' && command === '' && paths.length === 0) {
+      return;
+    }
+    const title = firstText(record['title'], pending['title']) || '这一申请';
+    const note = [`你申请的「${title}」没批。`];
+    if (reason !== '') {
+      note.push(`用户说：${reason}。`);
+    }
+    if (command !== '' || paths.length > 0) {
+      const fix = [
+        command === '' ? null : `命令 ${command}`,
+        paths.length === 0 ? null : `只动 ${paths.join('、')}`,
+      ].filter((part) => part !== null);
+      note.push(`照这个重新申请：${fix.join('；')}`);
+    }
+    // 排在这一轮后面：成员答完 decline 收尾，再把这句话作为下一轮的用户消息送进去。
+    queueOnSession(session, () => runTurn(session, note.join(''), session.round));
+  }
+
   /** 审批插件发来决定：找到在等的那次请求，按成员给的选项答复，让成员接着跑。 */
   function resolveDecision(payload) {
     const record = asRecord(payload);
@@ -1220,6 +1251,9 @@ export function createAcpDriver(ctx, resources, options = {}) {
       pending.resolve(pending.reply(allowed, record['answers']));
       const approval = !allowed ? 'rejected' : record['auto'] === true ? 'auto' : 'approved';
       settleStep(session, pending, approvalId, approval);
+      if (!allowed) {
+        deliverRejectNote(session, record, pending);
+      }
       emitState(session);
       return;
     }

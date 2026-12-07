@@ -224,7 +224,13 @@ export function rejectCard(state, approvalId, reason = '') {
   card.status = 'rejected';
   card.updatedAt = Date.now();
   card.reason = reason;
-  state.decisions.push({ approvalId: card.approvalId, allowed: false, reason });
+  state.decisions.push({
+    approvalId: card.approvalId,
+    allowed: false,
+    reason,
+    // 改过再拒：决策里也留一份改后的命令和路径，给驱动回话、给审计追溯。
+    ...(card['edit'] === undefined ? {} : { command: card.command, paths: [...card.paths] }),
+  });
   return card;
 }
 

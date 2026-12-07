@@ -220,6 +220,12 @@ export default async function apply(ctx) {
             sessionId: session.sessionId,
             allowed: card.status === 'approved',
             ...(card.reason === undefined ? {} : { reason: card.reason }),
+            // 标题让成员知道是哪一次申请；改过再拒时把改后的命令和路径也交出去，
+            // 驱动按它们写「照这个重新申请」的话。批准时多带这两项也不影响成员。
+            ...(card['title'] === undefined ? {} : { title: card['title'] }),
+            ...(card['edit'] === undefined
+              ? {}
+              : { command: card.command, paths: [...card.paths] }),
             // 回答成员的问题时填的、选的：原样交给驱动，驱动按表单核过再交给成员。
             ...(op === 'approve' && isRecord(record['answers'])
               ? { answers: record['answers'] }

@@ -64,7 +64,13 @@ export interface ApprovalState {
     message: string;
     at: number;
   }[];
-  decisions: { approvalId: string; allowed: boolean; reason?: string }[];
+  decisions: {
+    approvalId: string;
+    allowed: boolean;
+    reason?: string;
+    command?: string;
+    paths?: string[];
+  }[];
   typing: boolean;
   readingDiff: boolean;
   lastView: { sessionId: string; cards: ApprovalCardState[] };
