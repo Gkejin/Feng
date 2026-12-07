@@ -138,6 +138,7 @@ export async function scanKnowledgeGraph(directory, dependencies = {}) {
     return { nodes: [], links: [], skipped: { count: 0, reasons: [] } };
   }
   const pending = [root];
+  const visited = new Set([root]);
   const files = [];
   let overLimit = 0;
   while (pending.length > 0) {
@@ -155,7 +156,12 @@ export async function scanKnowledgeGraph(directory, dependencies = {}) {
       const candidate = resolve(current, entry.name);
       if (entry.isDirectory()) {
         const actual = await canonicalFile(candidate, root, io);
-        if (actual) directories.push(actual);
+        // 目录链接（Windows junction）会被当成普通目录跟进来；真实路径已经排过队的就不再入队，
+        // 免得指回上级时来回扫同一个真实目录，图里也出现重复笔记。
+        if (actual && !visited.has(actual)) {
+          visited.add(actual);
+          directories.push(actual);
+        }
       } else if (entry.isFile() && extname(entry.name).toLowerCase() === '.md') {
         const actual = await canonicalFile(candidate, root, io);
         if (!actual) continue;
