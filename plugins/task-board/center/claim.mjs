@@ -1,7 +1,7 @@
 /** 认领、租约、心跳、放回和失联：谁领走这件、租多久、报平安、放回队里、失联后还能不能补交。 */
 
 import { STATUS, STATUS_LABELS, LEASE_MS, SELF_LEASE_MS } from './constants.mjs';
-import { clone, isLeaf, isRecord, str, strings } from './core.mjs';
+import { clone, contentFingerprint, isLeaf, isRecord, str, strings } from './core.mjs';
 import { scopesOverlap } from './scope.mjs';
 import { HOLDING, touchScheduler } from './publish.mjs';
 import { blockedReasonOf, sortedOpen, unmetDependencies } from './blocking.mjs';
@@ -81,6 +81,8 @@ export function claim(center, actor, input, now) {
     sessionId,
     claimEpoch: task.claimEpoch,
     version: task.version,
+    // 领取时的内容指纹：交回时版本变了但内容和这一刻一样，照当前版本收下，不白退。
+    fingerprint: contentFingerprint(task),
     claimedAt: now,
     leaseUntil: now + LEASE_MS,
     lastRealAt: now,
@@ -119,6 +121,7 @@ export function startBySelf(center, actor, input, now) {
         sessionId,
         claimEpoch: task.claimEpoch,
         version: task.version,
+        fingerprint: contentFingerprint(task),
         claimedAt: now,
         leaseUntil: now + SELF_LEASE_MS,
         lastRealAt: now,
@@ -161,6 +164,7 @@ export function startBySelf(center, actor, input, now) {
     bySelf: true,
     claimEpoch: task.claimEpoch,
     version: task.version,
+    fingerprint: contentFingerprint(task),
     claimedAt: now,
     leaseUntil: now + SELF_LEASE_MS,
     lastRealAt: now,

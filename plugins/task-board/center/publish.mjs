@@ -6,7 +6,16 @@
 import { STATUS, STATUS_LABELS, LEASE_MS, TITLE_MAX } from './constants.mjs';
 import { sharedScopeHit, scopesOverlap } from './scope.mjs';
 import { dependsReaches, makesCycle } from './graph.mjs';
-import { SESSION_POLICIES, childrenOf, clone, isRecord, seqOfId, str, strings } from './core.mjs';
+import {
+  SESSION_POLICIES,
+  childrenOf,
+  clone,
+  contentFingerprint,
+  isRecord,
+  seqOfId,
+  str,
+  strings,
+} from './core.mjs';
 import {
   NEEDS_USER_PREFIX,
   NEEDS_USER_TYPE,
@@ -361,6 +370,11 @@ export function edit(center, actor, input, now) {
     return fail('没写要改什么：改的字段放进 changes');
   }
   const changes = record.changes;
+  // 已经开工（进行中、待验收）的件只加依赖就拒：依赖是开工前排先后的条件，做完再补也没用，
+  // 加了还要升版本把人退回重做，白退一次。
+  if (HOLDING.has(task.status) && Object.keys(changes).length === 1 && 'dependsOn' in changes) {
+    return fail('这件已经开工，依赖是开工前的条件，加了也没用');
+  }
   const next = clone(task);
   const wasHeld = task.held === true;
   const holdChanged = 'held' in changes && changes.held !== undefined;
@@ -419,7 +433,13 @@ export function edit(center, actor, input, now) {
   } else if (task.status === STATUS.submitted) {
     // 交上来的是旧版本：退回原人原会话，照新版本补做。
     task.status = STATUS.claimed;
-    task.claim = { ...task.claim, version: task.version, leaseUntil: now + LEASE_MS };
+    // 退回照新版补做：内容指纹跟着换成新版，成员交回新版时不会再按旧指纹判一次。
+    task.claim = {
+      ...task.claim,
+      version: task.version,
+      fingerprint: contentFingerprint(task),
+      leaseUntil: now + LEASE_MS,
+    };
     events.push(
       event(
         task.id,

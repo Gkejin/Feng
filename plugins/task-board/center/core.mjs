@@ -1,5 +1,7 @@
 /** 任务中心的构造与快照：从存档建中心、存盘用的整份快照，连带老存档兜底和视图基础辅助函数。 */
 
+import { createHash } from 'node:crypto';
+
 import { STATUS, LEASE_MS } from './constants.mjs';
 import { makesCycle } from './graph.mjs';
 
@@ -23,6 +25,35 @@ export function strings(value) {
 
 export function clone(value) {
   return JSON.parse(JSON.stringify(value));
+}
+
+/** 稳定的字符串化：对象的键按字典序排，数组保持原来的次序；同一份内容不管属性写入先后都得同一串。 */
+function stableStringify(value) {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  if (isRecord(value)) {
+    const parts = Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`);
+    return `{${parts.join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/**
+ * 领取时记下的内容指纹：标题、目标、步骤、怎么验、写范围、只读、仓库，键顺序固定、数组原样。
+ * 交回时任务版本变了（改过又改回去）但指纹和领取时一样，就照当前版本收下，不让成员白做一次。
+ */
+export function contentFingerprint(task) {
+  const content = {
+    title: str(task?.title),
+    goal: str(task?.goal),
+    steps: Array.isArray(task?.steps) ? task.steps.map((item) => str(item)) : [],
+    verify: str(task?.verify),
+    writeScope: Array.isArray(task?.writeScope) ? task.writeScope.map((item) => str(item)) : [],
+    readOnly: task?.readOnly === true,
+    repoPath: str(task?.repoPath),
+  };
+  return createHash('sha256').update(stableStringify(content)).digest('hex');
 }
 
 /** 编号里的序号（t12 → 12）；不是这种写法的算 0。 */
@@ -120,6 +151,10 @@ export function normalizeTask(task) {
   // 老的领取记录没有代际号：当成第 task.claimEpoch 代（默认 0），带代际号的迟交回照样拦得住。
   if (loaded.claim == null) loaded.claim = null;
   else if (!Number.isFinite(loaded.claim.claimEpoch)) loaded.claim.claimEpoch = loaded.claimEpoch;
+  // 老存档的领取记录没有内容指纹：补成空串，交回时认不出「改了又改回去」的，照旧按版本退回。
+  if (isRecord(loaded.claim) && typeof loaded.claim.fingerprint !== 'string') {
+    loaded.claim.fingerprint = '';
+  }
   // 老存档的领取记录缺租约到期时刻（或存成 NaN）：补上，不然看门狗不挂定时器、sweep 又判
   // NaN > now 为假，这件一直占着写范围没人回收。有领取时刻按领取时刻加租期，没有按当下算。
   if (isRecord(loaded.claim) && !Number.isFinite(loaded.claim.leaseUntil)) {

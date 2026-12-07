@@ -15,6 +15,8 @@ export interface TaskClaim {
   /** 这一代的号：每领一次加一，旧会话带旧号来交回、放回、报失败一律被拒。 */
   claimEpoch?: number;
   version: number;
+  /** 领取时任务内容（标题、目标、步骤、怎么验、写范围、只读、仓库）的指纹：交回时版本变了但指纹一样，照当前版本收。 */
+  fingerprint?: string;
   claimedAt: number;
   leaseUntil: number;
   /** 主会话自己领的活：交回、续租不受会话归属限制。 */

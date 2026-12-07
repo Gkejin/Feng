@@ -6,7 +6,7 @@ import { diffText, safeRelativePath } from '@feng/contracts';
 
 import { STATUS, LEASE_MS } from './constants.mjs';
 import { normalizeScopePath, outOfScope, within } from './scope.mjs';
-import { isRecord, str, strings } from './core.mjs';
+import { contentFingerprint, isRecord, str, strings } from './core.mjs';
 import {
   checkRole,
   claimedBy,
@@ -246,15 +246,22 @@ export function submit(center, actor, input, now) {
   }
   // 失联后领取记录已经清掉，看不出当时交的是第几版：不拦，照当前卡收下等人验。
   if (late === null && task.claim.version !== task.version) {
-    const reason = `需求改过了（第 ${task.version} 版）：${task.versionNote}。照新版本补做再交`;
-    task.claim.version = task.version;
-    task.updatedAt = now;
-    return {
-      ...done(task, [event(task.id, actor, 'returned_stale', reason, now)]),
-      ok: false,
-      returned: true,
-      error: reason,
-    };
+    // 先比内容指纹：改了又改回去、内容和领取时一样，版本对齐后照常收下，不让成员白做一次。
+    // 老存档的领取记录没有指纹（空串）认不出，照旧按新版本退回。
+    const claimedFingerprint = str(task.claim.fingerprint);
+    if (claimedFingerprint !== '' && claimedFingerprint === contentFingerprint(task)) {
+      task.claim.version = task.version;
+    } else {
+      const reason = `需求改过了（第 ${task.version} 版）：${task.versionNote}。照新版本补做再交`;
+      task.claim.version = task.version;
+      task.updatedAt = now;
+      return {
+        ...done(task, [event(task.id, actor, 'returned_stale', reason, now)]),
+        ok: false,
+        returned: true,
+        error: reason,
+      };
+    }
   }
   const delivery = deliveryOf(task, deliveryRecord, changedFiles);
   const outside = delivery.error
