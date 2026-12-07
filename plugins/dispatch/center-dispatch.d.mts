@@ -29,6 +29,8 @@ export function integratePrompt(
  * 中心派活调度器。deps 里除原有能力外，队列见底用这两个：
  * - queueFreeSlots(): number：这一轮还剩多少个空位（各成员 freeSlotsOf 求和，接线处算）。
  * - notifyQueueLow(text): void：有空位却一件也派不出时叫醒派活方补卡，文案照派满风 lowWaterLine。
+ * - takeFengPins(): boolean：设置里让内置派活接管点名风的件；每拍现读，没接线或读不到按关，
+ *   开着时点名风的件照普通件算名额、写范围和重活，关着时记「交给派满风」跳过。
  *
  * 错开起会话：deps.staggerMs 是两次起会话之间至少隔的毫秒数，没传默认 20 秒（和派满风的
  * STAGGER_MS 一致）。刚起过一件、还没到间隔时，这一拍后面的件记「错开起会话」跳过、不进停摆计数，

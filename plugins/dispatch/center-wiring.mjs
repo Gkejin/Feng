@@ -35,6 +35,26 @@ function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/**
+ * 设置里「内置派活接管点名风的件」：每拍现读，没接设置服务、读不到值都按关（照旧交给派满风）。
+ * 读法和并发上限一样走设置服务的 values，不在这里缓存，改了设置下一拍就生效。
+ */
+function takesFengPinsFromSettings(ctx) {
+  try {
+    const settings = ctx?.['settings:service'];
+    let values = {};
+    if (isRecord(settings) && isRecord(settings.values)) {
+      values = settings.values;
+    } else if (typeof settings?.all === 'function') {
+      const view = settings.all();
+      if (isRecord(view?.values)) values = view.values;
+    }
+    return values['dispatch.builtinTakesFengPins'] === true;
+  } catch {
+    return false;
+  }
+}
+
 function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
 }
@@ -758,6 +778,8 @@ export function wireCenterDispatcher(deps) {
     PLUGIN_ID: 'dispatch',
   });
   const dispatcher = createCenterDispatcher({
+    // 点名风的件归内置派活还是交给派满风：设置每拍现读，读不到按关。
+    takeFengPins: () => takesFengPinsFromSettings(ctx),
     // 队列见底：这一轮有空位却一件也派不出时叫醒派活方补卡；空位数按各成员 freeSlotsOf 求和。
     queueFreeSlots: () => {
       const rules = deps.dispatchRulesService?.();

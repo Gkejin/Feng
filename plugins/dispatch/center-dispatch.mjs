@@ -244,7 +244,7 @@ function isMainBrainPin(memberId) {
   );
 }
 
-/** 点名风的件交给派满风，自动派不碰。 */
+/** 点名风的件默认交给派满风，自动派不碰；设置里让内置派活接管时照普通件派。 */
 function isFengPin(memberId) {
   const id = String(memberId ?? '')
     .trim()
@@ -253,16 +253,21 @@ function isFengPin(memberId) {
 }
 
 /**
- * 点名风的件记的那一句。这类件有人管（交给派满风），不是没人能接：
+ * 开关关着时，点名风的件记的那一句。这类件有人管（交给派满风），不是没人能接：
  * 停摆判定不算它，日志也只记一句，不按 10 分钟窗口反复刷（t1153、t1161、t1162 那样）。
+ * 开关开着时不再走这里，按普通件算名额、写范围和重活。
  */
 const FENG_PIN_SKIP = '交给派满风';
 
-/** 点名里自动派该跳过的：返回写明原因的跳过理由，空串表示照常派。 */
-function pinnedSkipReason(task) {
+/**
+ * 点名里自动派该跳过的：返回写明原因的跳过理由，空串表示照常派。
+ * takesFengPins 为真（设置里让内置派活接管点名风的件）时，点名风的件不再记「交给派满风」，
+ * 照普通件往下走名额、写范围和重活规矩；主助手自领的叫法照旧跳过。
+ */
+function pinnedSkipReason(task, takesFengPins = false) {
   const pinned = String(task?.pinnedMember ?? '').trim();
   if (isMainBrainPin(pinned)) return '点名主助手这类自己领的件，自动派不接';
-  if (isFengPin(pinned)) return FENG_PIN_SKIP;
+  if (isFengPin(pinned)) return takesFengPins ? '' : FENG_PIN_SKIP;
   return '';
 }
 
@@ -425,6 +430,21 @@ export function drainDecision(drain, exclId, wantDrain, now) {
 }
 
 export function createCenterDispatcher(deps) {
+  /** 内置派活接不接管点名风的件：设置每拍现读，没接线、读失败都按关（仍交给派满风）。 */
+  function takesFengPins() {
+    if (typeof deps.takeFengPins !== 'function') return false;
+    try {
+      return deps.takeFengPins() === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** 轮扫描用的点名跳过判法：开关开着时点名风不跳过，和普通件走同一条路。 */
+  function pinSkipReason(task) {
+    return pinnedSkipReason(task, takesFengPins());
+  }
+
   /** 会话编号 → 这个会话在做的任务、谁、这一轮的回复、已经提醒过的版本和退回。 */
   const sessions = new Map();
   /** 防饿死停派轻活的进度：为哪件停、从什么时候停、歇到什么时候（drainDecision 改）。 */
@@ -1452,7 +1472,7 @@ export function createCenterDispatcher(deps) {
           (task) =>
             task.status === 'open' &&
             task.needsSplit !== true &&
-            pinnedSkipReason(task) !== FENG_PIN_SKIP &&
+            pinSkipReason(task) !== FENG_PIN_SKIP &&
             !waitingPinnedMissing(task),
         );
         if (typeof deps.magpieReachable === 'function' && deps.magpieReachable() === false) {
@@ -1481,7 +1501,7 @@ export function createCenterDispatcher(deps) {
         for (const task of view.tasks) {
           if (task.status !== 'open' || task.needsSplit === true) continue;
           if (task.blocked !== '') continue;
-          if (pinnedSkipReason(task) !== '') continue;
+          if (pinSkipReason(task) !== '') continue;
           if (runningModes.includes('独占')) continue;
           if (exclusiveModeOf(task) !== '独占') continue;
           const waited = waitMsSinceQueued(task, now);
@@ -1522,9 +1542,10 @@ export function createCenterDispatcher(deps) {
             }
             continue;
           }
-          // 点名主脑自领或点名风的件：自动派不替它们认领、不起会话，写明原因后看下一件。
-          // 点名风的件只记一句「交给派满风」：不进停摆判定，日志也不反复刷（见 FENG_PIN_SKIP）。
-          const pinnedReason = pinnedSkipReason(task);
+          // 点名主脑自领的件、开关关着时点名风的件：自动派不替它们认领、不起会话，写明原因后看下一件。
+          // 开关关着时点名风的件只记一句「交给派满风」：不进停摆判定，日志也不反复刷（见 FENG_PIN_SKIP）；
+          // 开关开着时这里不跳过，往下照普通件算名额、写范围和重活。
+          const pinnedReason = pinSkipReason(task);
           if (pinnedReason !== '') {
             noteSkip(task.id, pinnedReason);
             continue;
