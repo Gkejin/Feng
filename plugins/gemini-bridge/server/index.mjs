@@ -399,7 +399,7 @@ export default function apply(ctx, resources) {
         requestId,
         op,
         ok: false,
-        error: '不认识的命令：' + (op === '' ? '没给 op' : op),
+        error: '不认识的命令，风暂时不支持这个操作；换个操作再试',
       });
     }
   }

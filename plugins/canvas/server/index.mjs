@@ -43,6 +43,18 @@ function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** 出错回执的文案：外壳给的中文人话原样保留；英文异常、错误码、空串换成日常中文提示。 */
+const CANVAS_ERROR_TEXT =
+  '没能完成画布操作，可能是文件夹位置变了或没有权限；到设置里重新选画布文件夹再试';
+const ENGLISH_ERROR_MARK = /(Error:|ENOENT|EACCES|EPERM|EEXIST|EISDIR|ENOTDIR|ERR_[A-Z0-9_]+)/i;
+function canvasErrorText(error) {
+  const message = error instanceof Error ? error.message : String(error);
+  if (message !== '' && /[\u4e00-\u9fff]/.test(message) && !ENGLISH_ERROR_MARK.test(message)) {
+    return message;
+  }
+  return CANVAS_ERROR_TEXT;
+}
+
 /** 请外壳代办：单测经 resources.askHost 注入假代办，真实运行用契约里的 askHost 走 host/request。 */
 function hostAskerOf(ctx, resources) {
   return isRecord(resources) && typeof resources['askHost'] === 'function'
@@ -144,7 +156,7 @@ export default function apply(ctx, resources) {
           }
           return { ok: true, files: reply['files'], skipped: reply['skipped'] };
         } catch (error) {
-          return { ok: false, error: error instanceof Error ? error.message : String(error) };
+          return { ok: false, error: canvasErrorText(error) };
         }
       }
       case 'canvas.export': {
@@ -180,7 +192,7 @@ export default function apply(ctx, resources) {
             failed: reply['failed'],
           };
         } catch (error) {
-          return { ok: false, error: error instanceof Error ? error.message : String(error) };
+          return { ok: false, error: canvasErrorText(error) };
         }
       }
       case 'canvas.asset': {
@@ -204,11 +216,15 @@ export default function apply(ctx, resources) {
           const base64 = Buffer.from(bytes).toString('base64');
           return { ok: true, dataUrl: `data:${mime};base64,${base64}` };
         } catch (error) {
-          return { ok: false, error: error instanceof Error ? error.message : String(error) };
+          return { ok: false, error: canvasErrorText(error) };
         }
       }
       default:
-        return { ok: false, error: 'unknown-op' };
+        return {
+          ok: false,
+          error: '这个操作风暂时认不出来；关掉画布再打开，或点重试',
+          message: '这个操作风暂时认不出来；关掉画布再打开，或点重试',
+        };
     }
   }
 
@@ -228,7 +244,7 @@ export default function apply(ctx, resources) {
           requestId,
           op,
           ok: false,
-          error: error instanceof Error ? error.message : String(error),
+          error: canvasErrorText(error),
         });
       });
   };

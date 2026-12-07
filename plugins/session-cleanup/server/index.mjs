@@ -283,13 +283,13 @@ export async function handleSessionCleanupCommand(ctx, resources, payload, depen
   let result;
   try {
     result = await executor(program, argv, { timeoutMs: CLEANUP_TIMEOUT_MS });
-  } catch (error) {
+  } catch {
     return emitState(ctx, op, {
       ok: false,
       confirmed,
       script: scriptPath,
       argv,
-      message: '自动清理没能完成（原因：' + String(error) + '）',
+      message: '自动清理没跑完；稍后再点一次清理',
     });
   }
   if (result?.timedOut === true || Number(result?.exitCode ?? 0) !== 0) {
