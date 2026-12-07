@@ -165,6 +165,16 @@ export function createShellQuitter(deps: ShellQuitDeps): (trigger: ShellQuitTrig
   };
 }
 
+/**
+ * 启动档变了就按新档重建菜单：降到安全档、上次可用档时多出「回到正常启动」，
+ * 经守护换回正常档后这一项要消失，免得再点一次又把刚换好的基座重启一遍。
+ */
+export function setTrayMode(tray: Tray, handlers: TrayHandlers, mode: StartMode): void {
+  tray.setContextMenu(
+    Menu.buildFromTemplate(buildTrayMenuTemplate({ ...handlers, currentMode: mode })),
+  );
+}
+
 export function createTray(handlers: TrayHandlers): Tray {
   const icon = nativeImage.createFromPath(TRAY_ICON_PATH);
   if (icon.isEmpty()) {

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import type { Tray } from 'electron';
 import { describe, expect, it, vi } from 'vitest';
 import {
   buildTrayMenuTemplate,
@@ -6,6 +7,7 @@ import {
   handleWindowClose,
   notifyTrayHideOnce,
   quitScopeOf,
+  setTrayMode,
   SHELL_QUIT_WATCHDOG_MS,
   TRAY_HIDE_NOTICE_MESSAGE,
   TRAY_HIDE_NOTICE_SETTING_KEY,
@@ -14,7 +16,8 @@ import {
 
 vi.mock('electron', () => ({
   app: { exit: vi.fn() },
-  Menu: {},
+  // 把模板原样交回：单测看的是菜单里出现了哪几项，不需要真的 Menu 对象。
+  Menu: { buildFromTemplate: (template: unknown) => template },
   nativeImage: {},
   Tray: class {},
 }));
@@ -46,6 +49,41 @@ describe('托盘菜单', () => {
   it.each(['last-good', 'safe'] as const)('处在 %s 档时多一项回到正常启动', (mode) => {
     const handlers = { ...makeHandlers(), currentMode: mode };
     const menu = buildTrayMenuTemplate(handlers) as TestMenuItem[];
+    expect(menu.map((item) => item.label ?? item.type)).toEqual([
+      '打开风',
+      '回到正常启动',
+      'separator',
+      '关闭窗口',
+      '退出风（含后台）',
+    ]);
+    menu[1]!.click?.();
+    expect(handlers.onStartWith).toHaveBeenCalledWith('normal');
+  });
+
+  it('启动档变了按新档重建菜单：安全档有回到正常启动，换回正常档后这项没了', () => {
+    const handlers: TrayHandlers = { ...makeHandlers(), currentMode: 'safe' };
+    const setContextMenu = vi.fn();
+    const tray = { setContextMenu } as unknown as Tray;
+    const labelsOf = (menu: TestMenuItem[]): (string | undefined)[] =>
+      menu.map((item) => item.label ?? item.type);
+    // 建托盘那一刻是安全档，菜单里带着「回到正常启动」。
+    expect(labelsOf(buildTrayMenuTemplate(handlers) as TestMenuItem[])).toContain('回到正常启动');
+
+    setTrayMode(tray, handlers, 'normal');
+    expect(setContextMenu).toHaveBeenCalledTimes(1);
+    const menu = setContextMenu.mock.calls[0]![0] as TestMenuItem[];
+    expect(labelsOf(menu)).toEqual(['打开风', 'separator', '关闭窗口', '退出风（含后台）']);
+    // 重建后回调还是原来那几个，点「打开风」照样开窗口。
+    menu[0]!.click?.();
+    expect(handlers.onShow).toHaveBeenCalledTimes(1);
+  });
+
+  it('降到上次可用档或安全档时重建出回到正常启动，点它按正常档换档', () => {
+    const setContextMenu = vi.fn();
+    const tray = { setContextMenu } as unknown as Tray;
+    const handlers: TrayHandlers = { ...makeHandlers(), currentMode: 'normal' };
+    setTrayMode(tray, handlers, 'last-good');
+    const menu = setContextMenu.mock.calls[0]![0] as TestMenuItem[];
     expect(menu.map((item) => item.label ?? item.type)).toEqual([
       '打开风',
       '回到正常启动',
@@ -182,6 +220,16 @@ function quitAppBody(): string {
   expect(index).toBeGreaterThanOrEqual(0);
   return mainSource.slice(index, mainSource.indexOf('\n}', index));
 }
+
+describe('握手换档跟着重建托盘菜单（钉住 main.ts 的接线）', () => {
+  it('档位变了才按新档重建，托盘还没建就跳过', () => {
+    const call = mainSource.indexOf('setTrayMode(tray, trayMenuHandlers');
+    expect(call).toBeGreaterThanOrEqual(0);
+    const around = mainSource.slice(call - 300, call + 60);
+    expect(around).toContain('previousStartMode');
+    expect(around).toContain('tray !== null && trayMenuHandlers !== null');
+  });
+});
 
 describe('退出时通知静音', () => {
   it('退出含后台时先静音再关停', () => {

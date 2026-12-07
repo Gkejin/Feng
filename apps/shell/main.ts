@@ -279,8 +279,10 @@ import {
   handleWindowClose,
   notifyTrayHideOnce,
   quitScopeOf,
+  setTrayMode,
   type ShellQuitTrigger,
   TRAY_HIDE_NOTICE_SETTING_KEY,
+  type TrayHandlers,
 } from './src/tray';
 import {
   cleanupDispatchTempFiles,
@@ -963,6 +965,8 @@ let mainWindow: BrowserWindow | null = null;
 /** S26 预览窗格：整台应用只有一个控制器、一个原生视图，关掉预览只是藏起来。 */
 let previewController: PreviewController | null = null;
 let tray: Tray | null = null;
+/** 建托盘时那份回调留着：握手换了启动档要拿它按新档重建菜单。 */
+let trayMenuHandlers: TrayHandlers | null = null;
 let connectionState = false;
 let currentHandshake: Handshake | null = null;
 let latestHealthReport: MemberHealthReportView | null = null;
@@ -1417,7 +1421,14 @@ function onHandshake(handshake: Handshake): void {
     firstHandshakeLogged = true;
     console.warn(`基座握上手，进程起来 ${process.uptime().toFixed(1)} 秒`);
   }
+  // 握手前的档位：降档、换回正常档都靠它认出档位变了。
+  const previousStartMode = currentHandshake?.startMode ?? initialStartMode;
   currentHandshake = handshake;
+  // 守护换档后基座重拉、再握手，档位跟着变：托盘菜单按新档重建，换回正常档就撤掉「回到正常启动」。
+  const startMode = handshake.startMode ?? initialStartMode;
+  if (startMode !== previousStartMode && tray !== null && trayMenuHandlers !== null) {
+    setTrayMode(tray, trayMenuHandlers, startMode);
+  }
   // 基座每次（重新）起来内存都是空的，重连成功后再叫插件把用户选的模型推一份过去。
   if (!updateStarted) {
     // 带着 --更新完成 起来的新版：连上基座就写「启动成功」，启动器收工；再收拾上次更新留下的、开始定时查新版。
@@ -1559,6 +1570,7 @@ function shutdownShellUi(): void {
   quitting = true;
   tray?.destroy();
   tray = null;
+  trayMenuHandlers = null;
   baseEvents?.close();
   baseEvents = null;
   wakeLock.dispose();
@@ -3787,7 +3799,7 @@ async function start(): Promise<void> {
       await shell.openExternal(url);
     },
   });
-  tray = createTray({
+  trayMenuHandlers = {
     onShow: () => {
       if (mainWindow !== null) {
         mainWindow.show();
@@ -3808,7 +3820,8 @@ async function start(): Promise<void> {
       relaunchToStartMode(mode);
     },
     currentMode: currentHandshake?.startMode ?? initialStartMode,
-  });
+  };
+  tray = createTray(trayMenuHandlers);
   if (dataBlock !== null) {
     console.error(`数据目录写不进去，只出挡板：${dataBlock.path}：${dataBlock.reason}`);
     await createWindow();
