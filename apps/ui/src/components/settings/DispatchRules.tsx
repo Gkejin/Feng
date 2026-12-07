@@ -3,7 +3,12 @@ import { parseDispatchRulesStateEvent } from '@feng/contracts';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { draftAfterRulesChange } from './dispatch-draft';
 import { REGISTRY_MEMBERS } from './member-registry';
-import { CUSTOM_MODEL, modelValueState, selectValueOf, useModelChoices } from './useModelChoices';
+import {
+  isServiceModel,
+  MEMBER_MODEL_NOTE,
+  SERVICE_MODEL_WARNING,
+  useModelChoices,
+} from './useModelChoices';
 import './dispatch-rules.css';
 
 interface TaskTag {
@@ -371,62 +376,33 @@ function ChatDefaultTargetRow({ state }: { readonly state: ReturnType<typeof use
 }
 
 /**
- * 分工规则里选模型的下拉：选项跟模型服务同一份（「服务名 · 模型」），第一项是空值，
- * 最后一项「自己填…」展开输入框，填命令行成员自己认的模型名（opus、sonnet 这类）。
- * 原值是模型服务里已经停掉的模型时写停用提示、下拉落回空值；存的照旧是原来那串字。
+ * 分工规则里填模型的一格：填成员自己认的模型名，照原样交给成员。
+ * 原值是模型服务里的模型（「服务编号/模型名」）时，那格下写成员不认、该怎么改。
  */
-function ModelSelect({
+function MemberModelInput({
   value,
-  emptyLabel,
+  placeholder,
   label,
-  models,
+  services,
   onChange,
 }: {
   readonly value: string;
-  readonly emptyLabel: string;
-  /** 不在 label 里时给下拉的读屏名字。 */
+  readonly placeholder: string;
+  /** 不在 label 里时给输入框的读屏名字。 */
   readonly label?: string;
-  readonly models: ReturnType<typeof useModelChoices>;
+  readonly services: ReturnType<typeof useModelChoices>['services'];
   readonly onChange: (value: string) => void;
 }) {
-  const state = modelValueState(value, models.choices, models.services);
-  // 选了「自己填…」但还没填字时，原值是空的：靠这一份记着把输入框留着。
-  const [typing, setTyping] = useState(false);
-  const custom = state === 'custom' || typing;
   return (
     <>
-      <select
+      <input
         aria-label={label}
-        value={custom ? CUSTOM_MODEL : selectValueOf(value, state)}
-        onChange={(event) => {
-          const next = event.target.value;
-          if (next === CUSTOM_MODEL) {
-            setTyping(true);
-            if (state !== 'custom') onChange('');
-            return;
-          }
-          setTyping(false);
-          onChange(next);
-        }}
-      >
-        <option value="">{emptyLabel}</option>
-        {models.choices.map((choice) => (
-          <option key={choice.value} value={choice.value}>
-            {choice.label}
-          </option>
-        ))}
-        <option value={CUSTOM_MODEL}>自己填…</option>
-      </select>
-      {custom ? (
-        <input
-          aria-label="自己填的模型名"
-          value={value}
-          placeholder="成员自己认的模型名，比如 opus"
-          onChange={(event) => onChange(event.target.value.trim())}
-        />
-      ) : null}
-      {state === 'stale' ? (
-        <span className="settings-field-description">选的模型已经停用或删掉了，现在用默认</span>
+        value={value}
+        placeholder={placeholder}
+        onChange={(event) => onChange(event.target.value.trim())}
+      />
+      {isServiceModel(value, services) ? (
+        <span className="settings-field-description">{SERVICE_MODEL_WARNING}</span>
       ) : null}
     </>
   );
@@ -437,7 +413,7 @@ export const ENABLED_CROSS_NOTE = '成员卡上的「在岗」也管派活';
 
 export function DispatchRules() {
   const enabledNoteId = useId();
-  const models = useModelChoices();
+  const { services: modelServices } = useModelChoices();
   const state = useDispatchRules();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<Rules>(EMPTY_RULES);
@@ -561,6 +537,7 @@ export function DispatchRules() {
               </details>
               <details open>
                 <summary>成员擅长什么</summary>
+                <p className="settings-field-description">{MEMBER_MODEL_NOTE}</p>
                 {TIERS.map(([tier, title, note]) => (
                   <div className="dispatch-tier" key={tier}>
                     <h3 className="dispatch-tier-title">{title}</h3>
@@ -610,10 +587,10 @@ export function DispatchRules() {
                           <div className="dispatch-rule-grid">
                             <label>
                               默认模型
-                              <ModelSelect
+                              <MemberModelInput
                                 value={member.defaultModel}
-                                emptyLabel="交给成员默认"
-                                models={models}
+                                placeholder="交给成员默认"
+                                services={modelServices}
                                 onChange={(next) =>
                                   setDraft((current) => ({
                                     ...current,
@@ -976,6 +953,7 @@ export function DispatchRules() {
               </details>
               <details>
                 <summary>按任务选模型</summary>
+                <p className="settings-field-description">{MEMBER_MODEL_NOTE}</p>
                 {draft.modelRoutes.map((route, index) => (
                   <div className="dispatch-rule-card" key={route.id || index}>
                     <label>
@@ -1018,10 +996,10 @@ export function DispatchRules() {
                     <div className="dispatch-rule-grid">
                       <label>
                         模型
-                        <ModelSelect
+                        <MemberModelInput
                           value={route.model}
-                          emptyLabel="不指定"
-                          models={models}
+                          placeholder="不指定"
+                          services={modelServices}
                           onChange={(next) =>
                             setDraft((current) => ({
                               ...current,
@@ -1052,11 +1030,11 @@ export function DispatchRules() {
                       {route.fallbacks.map((fallback, slot) => (
                         // 备用模型按先后试，同一个名字可能填两遍：按位置区分
                         <div key={slot}>
-                          <ModelSelect
+                          <MemberModelInput
                             value={fallback}
-                            emptyLabel="不指定"
+                            placeholder="不指定"
                             label={`第 ${String(slot + 1)} 个备用模型`}
-                            models={models}
+                            services={modelServices}
                             onChange={(next) =>
                               setDraft((current) => ({
                                 ...current,

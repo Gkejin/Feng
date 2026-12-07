@@ -418,11 +418,10 @@
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `ModelChoice` | 接口 |  |
-| `CUSTOM_MODEL` | 常量 | 下拉里「自己填…」那一项的值；真存下去的是输入框里填的名字。 |
 | `modelChoicesOf(services)` | 函数 |  |
-| `ModelValueState` | 类型 | 原值落在哪一种：空着；在清单里；是模型服务里的模型、但那个服务关了或模型去掉了（停用）；别的都当成员自己认的模型名（自己填），照原样显示、不报停用。 |
-| `modelValueState(value, choices, services)` | 函数 |  |
-| `selectValueOf(value, state)` | 函数 | 下拉该选中哪一项：停用的落回空值那项（跟模型服务里的下拉一样，现在用默认）。 |
+| `MEMBER_MODEL_NOTE` | 常量 | 分工规则里填模型的说明：那里的模型照原样交给成员命令行，只有成员自己认的名字管用。 |
+| `SERVICE_MODEL_WARNING` | 常量 | 分工规则里填了模型服务的模型时，那格下写的话。 |
+| `isServiceModel(value, services)` | 函数 | 这串字是不是模型服务里的模型：「服务编号/模型名」，服务编号在模型服务清单里找得到（开没开都算）。 opus 这类成员自己认的名字、空串、服务编号找不到的都不算。 |
 | `useModelChoices()` | 函数 | 取一次模型服务清单；读不到时清单为空，原因放 problem。 |
 
 ### `src/components/settings/UserPlugins.tsx`
