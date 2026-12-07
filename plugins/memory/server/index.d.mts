@@ -1,4 +1,4 @@
-/** M11 记忆插件服务端 apply 的最小声明，只供单测动态 import 使用；命令含 deleteNote，撤回记录带可选 deleted。 */
+/** M11 记忆插件服务端 apply 的最小声明，只供单测动态 import 使用；新命令含 fileHistory / fileVersion / restoreFileVersion，撤回记录另有 kind: 'file' 的文件条目。 */
 export interface MemoryPluginContext {
   readonly [service: string]: unknown;
   /**
@@ -6,6 +6,10 @@ export interface MemoryPluginContext {
    * 新实现给 { text, problem, path }（path 是实际读到的文件绝对路径，读不到就不带）；
    * 插件两种都认，problem 非空时首条里写明原因，老字符串没有 path 时清单里留空串。
    */
+  readonly fs?: (scope?: {
+    readonly allow?: readonly string[];
+    readonly readonlyAllow?: readonly string[];
+  }) => unknown;
   emit(type: string, payload: Record<string, unknown>): void;
   on(type: string, listener: (payload: Record<string, unknown>) => void): () => void;
   effect(register: () => () => void, label: string): () => void;

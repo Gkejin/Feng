@@ -324,6 +324,24 @@ export interface MemoryUndoItem {
   readonly afterText: string;
   /** 撤回中心里这条是「删掉了便签」：撤销它把整条便签找回来。 */
   readonly deleted?: boolean;
+  /** 文件条目才有：记忆页保存前留下的旧版，找回由用户自己点，不走工作副本审批。 */
+  readonly kind?: 'note' | 'file';
+  /** 文件条目：文件的绝对路径。 */
+  readonly path?: string;
+  /** 文件条目：那一版旧内容的编号。 */
+  readonly versionId?: string;
+  /** 文件条目：那版旧内容的开头片段。 */
+  readonly excerpt?: string;
+}
+
+/** 记忆页保存的文件留下的一版旧内容；fileHistory 按新到旧列。 */
+export interface MemoryFileVersion {
+  readonly versionId: string;
+  readonly path: string;
+  readonly createdAt: number;
+  readonly lines: number;
+  readonly chars: number;
+  readonly excerpt: string;
 }
 
 /** 记忆插件认的命令：类型、解析和壳的白名单都从这一份来，加命令只改这里。 */
@@ -343,6 +361,9 @@ export const MEMORY_COMMAND_OPS = [
   'writeRule',
   'readProjectFile',
   'writeProjectFile',
+  'fileHistory',
+  'fileVersion',
+  'restoreFileVersion',
   'searchProjectFiles',
   'health',
   'reviewSessions',
@@ -365,6 +386,7 @@ export interface MemoryCommandPayload extends Partial<MemoryWriteInput> {
   readonly path?: string;
   readonly query?: string;
   readonly documentVersion?: string;
+  readonly versionId?: string;
 }
 
 /** compose 回包里的一张便签：编号给引用用，名字给总览显示。 */
@@ -432,6 +454,11 @@ export interface MemoryStateEvent {
     readonly magpie?: readonly MemoryMagpieCandidate[];
     readonly undoHistory?: readonly MemoryUndoItem[];
     readonly ignoredConclusions?: readonly string[];
+    /** fileHistory 列出的旧版；fileVersion / restoreFileVersion 回包里带整版正文。 */
+    readonly fileVersions?: readonly MemoryFileVersion[];
+    readonly versionText?: string;
+    /** 旧版存档失败时照常保存，但回包里带一句原因。 */
+    readonly historyError?: string;
   };
 }
 
@@ -440,7 +467,22 @@ const FILE_COMMAND_OPS = new Set<MemoryCommandPayload['op']>([
   'writeRule',
   'readProjectFile',
   'writeProjectFile',
+  'fileHistory',
+  'fileVersion',
+  'restoreFileVersion',
 ]);
+
+function isFileVersion(value: unknown): value is MemoryFileVersion {
+  return (
+    isRecord(value) &&
+    typeof value['versionId'] === 'string' &&
+    typeof value['path'] === 'string' &&
+    typeof value['createdAt'] === 'number' &&
+    typeof value['lines'] === 'number' &&
+    typeof value['chars'] === 'number' &&
+    typeof value['excerpt'] === 'string'
+  );
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -665,16 +707,40 @@ function isRepeatedConclusion(value: unknown): value is RepeatedConclusion {
 }
 
 function isUndoItem(value: unknown): value is MemoryUndoItem {
+  if (!isRecord(value)) return false;
+  const kind = value['kind'];
+  if (kind !== undefined && kind !== 'note' && kind !== 'file') return false;
+  const createdAt = typeof value['createdAt'] === 'number';
+  // 便签字段留给服务端一起带；文件条目按规格只带认路所需的路径、编号、时间和开头片段，缺便签字段不拒。
+  const optionalFieldsOk =
+    (value['blockId'] === undefined || typeof value['blockId'] === 'string') &&
+    (value['label'] === undefined || typeof value['label'] === 'string') &&
+    (value['version'] === undefined || typeof value['version'] === 'number') &&
+    (value['actor'] === undefined || typeof value['actor'] === 'string') &&
+    (value['beforeText'] === undefined || typeof value['beforeText'] === 'string') &&
+    (value['afterText'] === undefined || typeof value['afterText'] === 'string') &&
+    (value['deleted'] === undefined || typeof value['deleted'] === 'boolean') &&
+    (value['path'] === undefined || typeof value['path'] === 'string') &&
+    (value['versionId'] === undefined || typeof value['versionId'] === 'string') &&
+    (value['excerpt'] === undefined || typeof value['excerpt'] === 'string');
+  if (kind === 'file') {
+    return (
+      createdAt &&
+      optionalFieldsOk &&
+      typeof value['path'] === 'string' &&
+      typeof value['versionId'] === 'string' &&
+      typeof value['excerpt'] === 'string'
+    );
+  }
   return (
-    isRecord(value) &&
+    createdAt &&
+    optionalFieldsOk &&
     typeof value['blockId'] === 'string' &&
     typeof value['label'] === 'string' &&
     typeof value['version'] === 'number' &&
     typeof value['actor'] === 'string' &&
-    typeof value['createdAt'] === 'number' &&
     typeof value['beforeText'] === 'string' &&
-    typeof value['afterText'] === 'string' &&
-    (value['deleted'] === undefined || typeof value['deleted'] === 'boolean')
+    typeof value['afterText'] === 'string'
   );
 }
 
@@ -845,6 +911,12 @@ export function parseMemoryStateEvent(value: unknown): MemoryStateEvent | null {
     return null;
   }
   if (
+    state['fileVersions'] !== undefined &&
+    (!Array.isArray(state['fileVersions']) || !state['fileVersions'].every(isFileVersion))
+  ) {
+    return null;
+  }
+  if (
     state['ignoredConclusions'] !== undefined &&
     (!Array.isArray(state['ignoredConclusions']) ||
       !state['ignoredConclusions'].every((id) => typeof id === 'string'))
@@ -900,6 +972,9 @@ export function parseMemoryStateEvent(value: unknown): MemoryStateEvent | null {
       ...(isSessionReview(state['review']) ? { review: state['review'] } : {}),
       ...(Array.isArray(state['magpie']) ? { magpie: state['magpie'] } : {}),
       ...(Array.isArray(state['undoHistory']) ? { undoHistory: state['undoHistory'] } : {}),
+      ...(Array.isArray(state['fileVersions']) ? { fileVersions: state['fileVersions'] } : {}),
+      ...(typeof state['versionText'] === 'string' ? { versionText: state['versionText'] } : {}),
+      ...(typeof state['historyError'] === 'string' ? { historyError: state['historyError'] } : {}),
       ...(Array.isArray(state['ignoredConclusions'])
         ? { ignoredConclusions: state['ignoredConclusions'] }
         : {}),
@@ -929,6 +1004,7 @@ export function parseMemoryCommandPayload(value: unknown): MemoryCommandPayload 
     'path',
     'query',
     'documentVersion',
+    'versionId',
   ] as const;
   for (const key of optionalStrings) {
     if (value[key] !== undefined && typeof value[key] !== 'string') {
@@ -974,6 +1050,7 @@ export function parseMemoryCommandPayload(value: unknown): MemoryCommandPayload 
     ...(typeof value['documentVersion'] === 'string'
       ? { documentVersion: value['documentVersion'] }
       : {}),
+    ...(typeof value['versionId'] === 'string' ? { versionId: value['versionId'] } : {}),
     ...(Array.isArray(value['suggestionIds']) ? { suggestionIds: value['suggestionIds'] } : {}),
   };
 }

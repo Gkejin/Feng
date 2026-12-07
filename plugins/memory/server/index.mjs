@@ -2,7 +2,7 @@
  * M11 记忆插件服务端：write / undo / deleteNote / capacity / list / read / compose。
  * 数据和打码由 packages/store 与 packages/redact 提供；本文件只做事件接线与错误回包。
  */
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { createHash } from 'node:crypto';
 import {
@@ -60,6 +60,9 @@ const MAX_TREE_DEPTH = 8;
 const MAX_SEARCH_RESULTS = 200;
 const MAX_SEARCH_FILE_BYTES = 2 * 1024 * 1024;
 const STALE_AFTER_MS = 180 * 24 * 60 * 60 * 1000;
+// 记忆页保存的文件，写之前把盘上旧版存进插件私有目录：一个文件一条历史，最多留最近 20 版。
+const FILE_HISTORY_DIR_NAME = 'file-history';
+const FILE_HISTORY_LIMIT = 20;
 
 async function readMagpieCandidates(ctx, settingsValues) {
   const configured = str(settingsValues['memory.magpieIndexPath']);
@@ -794,12 +797,120 @@ async function listMcpFiles(ctx, configuredPath) {
   return { mcp: checkUserMcpEntries(entries), projectRoot: context.root };
 }
 
+/** 某一文件在插件私有目录里的历史文件夹，路径先哈希，不把用户目录名写进私有目录。 */
+function historyDirectoryFor(base, targetPath) {
+  return resolve(
+    base,
+    FILE_HISTORY_DIR_NAME,
+    createHash('sha256').update(targetPath, 'utf8').digest('hex').slice(0, 16),
+  );
+}
+
+/** 历史索引：记住原文绝对路径和每版的编号、时间、行数、字数、开头片段。 */
+async function historyIndex(fs, directory) {
+  const indexFile = resolve(directory, 'index.json');
+  if (!(await fs.exists(indexFile))) return { path: '', versions: [] };
+  const parsed = JSON.parse(await fs.readText(indexFile));
+  return {
+    path: isRecord(parsed) && typeof parsed['path'] === 'string' ? parsed['path'] : '',
+    versions:
+      isRecord(parsed) && Array.isArray(parsed['versions'])
+        ? parsed['versions'].filter(
+            (version) =>
+              isRecord(version) &&
+              typeof version['versionId'] === 'string' &&
+              typeof version['file'] === 'string',
+          )
+        : [],
+  };
+}
+
+async function saveHistoryVersion(fs, base, targetPath, oldContent, newContent) {
+  // 空文件、以及和要写的内容一样时没有「旧版」可留。
+  if (oldContent === '' || oldContent === newContent) return;
+  const directory = historyDirectoryFor(base, targetPath);
+  await fs.mkdir(directory, { recursive: true });
+  const index = await historyIndex(fs, directory);
+  const lastNumber = index.versions.reduce((max, version) => {
+    const value = Number(version['number']);
+    return Number.isFinite(value) && value > max ? value : max;
+  }, 0);
+  const number = lastNumber + 1;
+  const versionId = `v${number}`;
+  const file = `${versionId}.txt`;
+  await fs.writeTextAtomic(resolve(directory, file), oldContent);
+  const entry = {
+    versionId,
+    number,
+    file,
+    path: targetPath,
+    createdAt: Date.now(),
+    lines: oldContent.replace(/(\r\n|\n|\r)$/, '').split(/\r\n|\n|\r/).length,
+    chars: oldContent.length,
+    excerpt: oldContent.slice(0, 120),
+  };
+  const versions = [entry, ...index.versions];
+  await fs.writeTextAtomic(
+    resolve(directory, 'index.json'),
+    JSON.stringify({ path: targetPath, versions: versions.slice(0, FILE_HISTORY_LIMIT) }),
+  );
+  for (const dropped of versions.slice(FILE_HISTORY_LIMIT)) {
+    try {
+      await fs.remove(resolve(directory, dropped['file']), { force: true });
+    } catch {
+      // 删不掉的多余旧版不影响这次保存，下次再删。
+    }
+  }
+}
+
+async function readHistoryVersion(fs, directory, versionId) {
+  const index = await historyIndex(fs, directory);
+  const entry = index.versions.find((version) => version['versionId'] === versionId);
+  if (entry === undefined) {
+    throw Object.assign(new Error('找不到这一版旧版'), { code: 'memory-file-version-missing' });
+  }
+  return { entry, text: await fs.readText(resolve(directory, entry['file'])) };
+}
+
+/** 撤回中心要用：每份有旧版的文件只取最近一版，和便签记录一起按时间排。 */
+async function latestHistoryEntries(fs, base) {
+  const root = resolve(base, FILE_HISTORY_DIR_NAME);
+  if (!(await fs.exists(root))) return [];
+  const items = [];
+  for (const name of await fs.list(root)) {
+    try {
+      const directory = resolve(root, name);
+      const index = await historyIndex(fs, directory);
+      const latest = index.versions[0];
+      if (latest === undefined) continue;
+      items.push({
+        kind: 'file',
+        blockId: `file:${latest['versionId']}`,
+        label: basename(index.path === '' ? latest['path'] : index.path),
+        version: Number(latest['versionId'].slice(1)) || 0,
+        actor: 'memory',
+        createdAt: latest['createdAt'],
+        beforeText: latest['excerpt'],
+        afterText: '',
+        deleted: false,
+        path: index.path === '' ? latest['path'] : index.path,
+        versionId: latest['versionId'],
+        excerpt: latest['excerpt'],
+      });
+    } catch {
+      // 某一份索引坏了不影响别的。
+    }
+  }
+  return items;
+}
+
 async function writeControlledDocument(
   ctx,
   configuredPath,
   requestedPath,
   content,
   expectedVersion,
+  history,
 ) {
   const context = await projectContext(ctx, configuredPath);
   const path = await controlledFile(context, requestedPath);
@@ -824,6 +935,14 @@ async function writeControlledDocument(
       document: current,
     };
   }
+  let historyError;
+  if (history !== null) {
+    try {
+      await saveHistoryVersion(history.fs, history.directory, path, currentContent, content);
+    } catch (error) {
+      historyError = `旧版存档失败：${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
   await context.fs.writeTextAtomic(path, content);
   return {
     document: {
@@ -832,6 +951,7 @@ async function writeControlledDocument(
       content,
       version: documentVersion(content),
     },
+    ...(historyError === undefined ? {} : { historyError }),
   };
 }
 
@@ -1218,9 +1338,15 @@ export default async function apply(ctx, resources) {
       op === 'writeRule' ||
       op === 'readProjectFile' ||
       op === 'writeProjectFile' ||
-      op === 'searchProjectFiles'
+      op === 'searchProjectFiles' ||
+      op === 'fileHistory' ||
+      op === 'fileVersion' ||
+      op === 'restoreFileVersion'
     ) {
       const configuredPath = str(latestValues()['memory.rulesPath']);
+      const privateDir = privateDirectory();
+      const history =
+        privateDir === '' ? null : { directory: privateDir, fs: ctx.fs({ allow: [privateDir] }) };
       const withBase = (extra) => ({
         op,
         blocks: memoryStore.list(),
@@ -1265,18 +1391,77 @@ export default async function apply(ctx, resources) {
           if (op === 'searchProjectFiles') {
             return withBase(await searchProjectFiles(ctx, configuredPath, str(record['query'])));
           }
+          if (op === 'fileHistory' || op === 'fileVersion' || op === 'restoreFileVersion') {
+            // 和读文件走同一套可信根与符号链接检查，记忆文件夹外的位置一律拒掉。
+            await controlledFile(await projectContext(ctx, configuredPath), path);
+            const directory = privateDirectory();
+            if (directory === '') {
+              return failFile(
+                Object.assign(new Error('扩展没找到自己的保存文件夹，请重启风试试'), {
+                  code: 'memory-private-dir-missing',
+                }),
+              );
+            }
+            const versionFs = ctx.fs({ allow: [directory] });
+            const versionDir = historyDirectoryFor(directory, path);
+            if (op === 'fileHistory') {
+              const index = await historyIndex(versionFs, versionDir);
+              return withBase({
+                fileVersions: index.versions.map((version) => ({
+                  versionId: version['versionId'],
+                  path: index.path,
+                  createdAt: version['createdAt'],
+                  lines: version['lines'],
+                  chars: version['chars'],
+                  excerpt: version['excerpt'],
+                })),
+              });
+            }
+            const version = await readHistoryVersion(
+              versionFs,
+              versionDir,
+              str(record['versionId']),
+            );
+            if (op === 'fileVersion') {
+              return withBase({ versionText: version.text });
+            }
+            const written = await writeControlledDocument(
+              ctx,
+              configuredPath,
+              path,
+              version.text,
+              str(record['documentVersion']),
+              history,
+            );
+            if (written.code !== undefined) {
+              return withBase({
+                code: written.code,
+                error: written.error,
+                ...(written.document === undefined ? {} : { document: written.document }),
+                ...(written.historyError === undefined
+                  ? {}
+                  : { historyError: written.historyError }),
+              });
+            }
+            return withBase({
+              document: written.document,
+              ...(written.historyError === undefined ? {} : { historyError: written.historyError }),
+            });
+          }
           const written = await writeControlledDocument(
             ctx,
             configuredPath,
             path,
             str(record['content']),
             str(record['documentVersion']),
+            history,
           );
           if (written.code !== undefined) {
             return withBase({
               code: written.code,
               error: written.error,
               ...(written.document === undefined ? {} : { document: written.document }),
+              ...(written.historyError === undefined ? {} : { historyError: written.historyError }),
             });
           }
           // 保存通用记忆或各家专属规则后立即同步一次；兼容正斜杠和反斜杠路径。
@@ -1285,7 +1470,10 @@ export default async function apply(ctx, resources) {
             normalized.endsWith('/通用记忆.md') ||
             normalized === '通用记忆.md' ||
             normalized.includes('/AI应用专属规则/');
-          const response = withBase({ document: written.document });
+          const response = withBase({
+            document: written.document,
+            ...(written.historyError === undefined ? {} : { historyError: written.historyError }),
+          });
           return isSyncSource ? withSync(response, memoryStore, latestValues()) : response;
         } catch (error) {
           return failFile(error);
@@ -1438,28 +1626,38 @@ export default async function apply(ctx, resources) {
     }
 
     if (op === 'undoHistory') {
-      const deleted = memoryStore.listDeleted();
-      const deletedIds = new Set(deleted.map((block) => block.id));
-      const undoHistory = [...memoryStore.list(), ...deleted]
-        .map((block) => {
-          const change = memoryStore.changes(block.id).at(-1);
-          return change === undefined
-            ? null
-            : {
-                blockId: block.id,
-                label: block.label,
-                version: block.version,
-                actor: change.actor,
-                createdAt: change.createdAt,
-                beforeText: change.beforeText,
-                afterText: change.afterText,
-                ...(deletedIds.has(block.id) ? { deleted: true } : {}),
-              };
-        })
-        .filter((item) => item !== null)
-        .sort((left, right) => right.createdAt - left.createdAt)
-        .slice(0, 50);
-      return { op, undoHistory, blocks: memoryStore.list(), changes: [] };
+      return (async () => {
+        const deleted = memoryStore.listDeleted();
+        const deletedIds = new Set(deleted.map((block) => block.id));
+        const noteItems = [...memoryStore.list(), ...deleted]
+          .map((block) => {
+            const change = memoryStore.changes(block.id).at(-1);
+            return change === undefined
+              ? null
+              : {
+                  blockId: block.id,
+                  label: block.label,
+                  version: block.version,
+                  actor: change.actor,
+                  createdAt: change.createdAt,
+                  beforeText: change.beforeText,
+                  afterText: change.afterText,
+                  ...(deletedIds.has(block.id) ? { deleted: true } : {}),
+                };
+          })
+          .filter((item) => item !== null);
+        const privateDir = privateDirectory();
+        const fileItems =
+          privateDir === ''
+            ? []
+            : await latestHistoryEntries(ctx.fs({ allow: [privateDir] }), privateDir).catch(
+                () => [],
+              );
+        const undoHistory = [...noteItems, ...fileItems]
+          .sort((left, right) => right.createdAt - left.createdAt)
+          .slice(0, 50);
+        return { op, undoHistory, blocks: memoryStore.list(), changes: [] };
+      })();
     }
 
     if (op === 'magpieCandidates') {
