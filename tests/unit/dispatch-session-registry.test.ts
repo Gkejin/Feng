@@ -7,6 +7,16 @@ const { default: applyDispatch } = (await import(dispatchUrl)) as {
   default: (ctx: unknown, resources: unknown) => Promise<unknown>;
 };
 
+const membersHealthUrl = new URL(
+  '../../plugins/dispatch/server/members-health.mjs',
+  import.meta.url,
+).href;
+const { createMembersHealth } = (await import(membersHealthUrl)) as {
+  createMembersHealth: (shared: Record<string, unknown>) => {
+    runningCountsByMember: () => Record<string, number>;
+  };
+};
+
 const COMMAND_EVENT = 'dispatch/command';
 const ACP_STATE_EVENT = 'acp/state';
 const ACP_PAUSE_EVENT = 'acp/pause';
@@ -698,6 +708,32 @@ describe('派活会话登记存进库', () => {
       await harness.emit(GROUPS_SESSION_DELETED_EVENT, sessionDeletedEvent('keep-session'));
 
       expect(registryOf(store)).toEqual([]);
+      harness.close();
+    });
+
+    it('会话已删就把在跑表那行收 closed，名额当场还回去', async () => {
+      const store = new Map<string, string>();
+      const center = createCenterService({ now: () => 1_000 });
+      seedRegistry(store, 43_211);
+      const harness = await makeHarness(store, center, (pid) => pid === 43_211);
+      expect(harness.runningSessions()).toEqual([
+        expect.objectContaining({ sessionId: 'keep-session', memberId: 'member-a' }),
+      ]);
+
+      await harness.emit(GROUPS_SESSION_DELETED_EVENT, sessionDeletedEvent('keep-session'));
+
+      expect(harness.runningSessions()).toEqual([
+        expect.objectContaining({
+          sessionId: 'keep-session',
+          memberId: 'member-a',
+          status: 'closed',
+        }),
+      ]);
+      const health = createMembersHealth({
+        pluginDataDir: DATA_DIR,
+        state: { runningSessions: harness.runningSessions() },
+      });
+      expect(health.runningCountsByMember()).toEqual({});
       harness.close();
     });
 

@@ -15,6 +15,7 @@ import {
   serializeSessionRegistry,
   sessionExitInfo,
   sessionsToProbe,
+  upsertRunningSession,
   upsertSessionRegistry,
 } from '../state.mjs';
 import { isRecord, str } from './util.mjs';
@@ -342,6 +343,16 @@ export function createSessions(shared) {
     }
   }
 
+  /**
+   * 会话起停共用的清账：报错、判活、登记和落盘只写这一份，别按来源抄第二遍。
+   * 登记一律清掉：卡死那条也是本程序结束的，留着它下次启动还会被认成在跑。
+   */
+  function clearSessionBookkeeping(sessionId) {
+    sessionErrors.delete(sessionId);
+    forgetSessionAlive(sessionId);
+    if (removeSessionRegistry(sessionRegistry, sessionId)) void saveSessionRegistry();
+  }
+
   function noteSessionEnded(sessionId, payload) {
     const suppressed = suppressedExits.delete(sessionId);
     const entry = sessionRegistry.find((item) => item.sessionId === sessionId);
@@ -349,10 +360,7 @@ export function createSessions(shared) {
       const info = sessionExitInfo(payload, str(sessionErrors.get(sessionId)));
       reportProcessExited(str(entry['taskId']), info.reason, info.tail, sessionId);
     }
-    sessionErrors.delete(sessionId);
-    forgetSessionAlive(sessionId);
-    // 登记一律清掉：卡死那条也是本程序结束的，留着它下次启动还会被认成在跑。
-    if (removeSessionRegistry(sessionRegistry, sessionId)) void saveSessionRegistry();
+    clearSessionBookkeeping(sessionId);
   }
 
   function registryEntryOf(sessionId) {
@@ -536,14 +544,26 @@ export function createSessions(shared) {
     return closedSessions;
   }
   /**
-   * 会话被彻底删掉（不是进「最近删除」）：登记里这条跟着去掉并落盘，别等重启再认领一个已经不存在的会话。
-   * 别的插件各清各的，这里只管派活自己的登记和留着的报错。
+   * 会话被彻底删掉（不是进「最近删除」）：登记和在跑表那行一起收口，名额当场还回去，
+   * 不等那件任务自己收口。别的插件各清各的，这里只管派活自己的账。
    */
   function forgetDeletedSession(payload) {
     const deleted = parseGroupsSessionDeletedEvent(payload);
     if (deleted === null) return;
-    sessionErrors.delete(deleted.sessionId);
-    if (removeSessionRegistry(sessionRegistry, deleted.sessionId)) void saveSessionRegistry();
+    const sessionId = deleted.sessionId;
+    // 收口前先取成员编号：非 Marvis 的登记随后就删了，找不着了。
+    const memberId = str(
+      registryEntryOf(sessionId)?.['memberId'],
+      str(
+        shared.state.runningSessions.find((item) => item.sessionId === sessionId)?.memberId,
+        'fake-member',
+      ),
+    );
+    clearSessionBookkeeping(sessionId);
+    upsertRunningSession(shared.state, { sessionId, memberId, status: 'closed' });
+    settleStopWaiters(sessionId);
+    shared.emitState();
+    void shared.drainDeferred?.(memberId);
   }
   const pidIsAlive =
     isRecord(shared.resources) && typeof shared.resources['pidIsAlive'] === 'function'
