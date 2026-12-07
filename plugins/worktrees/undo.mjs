@@ -146,6 +146,8 @@ export function undoImpact(entry) {
 /**
  * 撤销前的门槛：记录可用、副本还在且未合并、没过窗口、文件还在、当前内容还是风刚写的那一版。
  * 任何一条不满足都报错，不用 git 猜、也不碰用户未跟踪的文件。
+ * 例外：文件已经回到写入前那一版（新建文件的写入前状态就是「文件不在」），说明上次写回成功
+ * 而记录没标上，回 needsRelabel 让调用方只补标记录，不再报「文件后来又被改过」。
  */
 export function canUndoWrite({ entry, row, currentText, now = Date.now() }) {
   if (entry.state !== 'available') {
@@ -159,6 +161,15 @@ export function canUndoWrite({ entry, row, currentText, now = Date.now() }) {
   }
   if (!isInside(row.worktreePath, entry.path)) {
     return { ok: false, reason: '撤回记录的路径不在当前工作副本内' };
+  }
+  const alreadyUndone =
+    entry.kind === 'create'
+      ? currentText === null
+      : currentText !== null &&
+        typeof entry.beforeHash === 'string' &&
+        sha256(currentText) === entry.beforeHash;
+  if (alreadyUndone) {
+    return { ok: false, reason: '这条早就撤回了，记录还没标上', needsRelabel: true };
   }
   if (currentText === null) {
     return { ok: false, reason: '文件已经不在了，没法撤回' };

@@ -48,6 +48,9 @@ export interface CanUndoEntryLike {
   readonly reason: string;
   readonly deadline: number;
   readonly path: string;
+  /** 新建文件的收回对应「文件不在」，要用 kind 和 beforeHash 认出已经撤回过。 */
+  readonly kind?: string;
+  readonly beforeHash?: string | null;
   readonly afterHash: string;
   readonly worktreeId?: string;
 }
@@ -57,7 +60,7 @@ export function canUndoWrite(options: {
   readonly row: { readonly worktreePath: string; readonly status: string };
   readonly currentText: string | null;
   readonly now?: number;
-}): { readonly ok: boolean; readonly reason: string };
+}): { readonly ok: boolean; readonly reason: string; readonly needsRelabel?: boolean };
 export function buildUndoApprovalCard(
   entry: WorktreeUndoEntryLike,
   row: { readonly worktreePath: string },

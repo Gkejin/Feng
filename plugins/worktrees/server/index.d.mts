@@ -60,7 +60,10 @@ export interface WorktreesUndoPageCommand {
   readonly offset?: number;
 }
 
-/** 撤回落盘后写状态：写失败重试两次，仍失败返回 null，由调用方提醒文件已回退但记录没改过来。 */
+/**
+ * 撤回落盘后写状态：写失败重试两次，仍失败返回 null，由调用方提醒文件已回退但记录没改过来。
+ * 文件早已回退、记录仍可撤时也用它补标，不重复动文件。
+ */
 export interface WorktreeUndoRetryStore {
   updateUndo(
     id: string,

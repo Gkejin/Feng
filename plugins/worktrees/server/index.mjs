@@ -1547,6 +1547,24 @@ export default async function apply(ctx, resources) {
         now: Date.now(),
       });
     let checked = await validate();
+    if (checked.needsRelabel === true) {
+      // 上次已经把文件写回去了，只是记录没标上：这次不动文件，只补标记录。
+      const marked = markUndoneWithRetry(store, entry.id);
+      if (marked === null) {
+        emitState('undoWrite', ['文件早就回退好了，但撤回记录还是没补标上，请重试']);
+        return;
+      }
+      audit(entry.taskId, `wt-undo-${entry.id}`, 'path', {
+        action: 'worktree_undo_relabel',
+        entryId: entry.id,
+        path: entry.path,
+        kind: entry.kind,
+        beforeHash: entry.beforeHash,
+        afterHash: entry.afterHash,
+      });
+      emitState('undoWrite', [], null, null, '这条早就撤回了，记录补标好了');
+      return;
+    }
     if (!checked.ok) {
       emitState('undoWrite', [checked.reason]);
       return;
