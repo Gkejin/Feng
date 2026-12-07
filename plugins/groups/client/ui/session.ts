@@ -69,6 +69,41 @@ function live(): Session {
   return current;
 }
 
+/** 分出新对话等后端回状态最多等多久；过了还没有这个对话就算没分成。 */
+const FORK_WAIT_MS = 2000;
+
+/** 后端没分出新对话时的说法：调用方接在「没能…：」「没问出去：」后面。 */
+export const FORK_FAILED = '分出新对话没成';
+
+/** 等后端回来的状态里出现这个对话；已经有就马上回 true，等到期限还没有回 false。 */
+export function waitForSession(
+  store: StoreApi<WorkspaceData>,
+  sessionId: string,
+  timeoutMs: number,
+): Promise<boolean> {
+  const landed = (data: WorkspaceData): boolean =>
+    data.sessions.some((session) => session.id === sessionId);
+  if (landed(store.getState())) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      stopWatch();
+      resolve(false);
+    }, timeoutMs);
+    const stopWatch = store.subscribe((data) => {
+      if (!landed(data)) return;
+      clearTimeout(timer);
+      stopWatch();
+      resolve(true);
+    });
+  });
+}
+
+/** 命令面板里「恢复正在看的已归档对话」出不出：正看着一个对话，而且它确实已归档。 */
+export function restoreAvailable(data: WorkspaceData): boolean {
+  const id = shownSessionId(data);
+  return id !== '' && data.sessions.some((session) => session.id === id && session.archived);
+}
+
 export function newId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -305,6 +340,8 @@ export function startGroups(host: PluginHost): Disposer {
     fork: async (sessionId, fromMessageId) => {
       const id = newId('s');
       await command({ op: 'forkSession', id, sessionId, fromMessageId });
+      // 后端分不成时回的状态里没有这个新对话：不跳过去，原因交给调用方说。
+      if (!(await waitForSession(store, id, FORK_WAIT_MS))) throw new Error(FORK_FAILED);
       openSession(id);
       return id;
     },
@@ -317,8 +354,15 @@ export function startGroups(host: PluginHost): Disposer {
       const title = first.length > 24 ? first.slice(0, 24) + '…' : first;
       const id = newId('s');
       await command({ op: 'forkSession', id, sessionId, title });
+      if (!(await waitForSession(store, id, FORK_WAIT_MS))) throw new Error(FORK_FAILED);
+      // 先发问题再跳过去：没发出去就把刚分出的空对话彻底删掉，人留在原对话，问题留在旁问框里再试。
+      try {
+        await command({ op: 'send', groupId: data.activeGroupId, sessionId: id, text });
+      } catch (failure: unknown) {
+        await command({ op: 'purgeSession', sessionId: id }).catch(() => undefined);
+        throw failure;
+      }
       openSession(id);
-      await command({ op: 'send', groupId: data.activeGroupId, sessionId: id, text });
       return true;
     },
     loadOlder: async (sessionId) => {
@@ -379,7 +423,8 @@ export function startGroups(host: PluginHost): Disposer {
     keywords: ['新对话', '开一个对话'],
     run: () => startNewSession(),
   });
-  host.commands.register('groups.restoreCurrent', {
+  // 「恢复正在看的已归档对话」只在正看着的对话确实已归档时登记，命令面板里才有这一项；恢复了就收回。
+  const restoreCommand = {
     label: '恢复正在看的已归档对话',
     keywords: ['恢复', '取消归档', '归档'],
     run: () => {
@@ -388,7 +433,19 @@ export function startGroups(host: PluginHost): Disposer {
         void restoreSession(id);
       }
     },
-  });
+  };
+  let releaseRestore: Disposer | null = null;
+  const syncRestore = (data: WorkspaceData): void => {
+    const wanted = restoreAvailable(data);
+    if (wanted && releaseRestore === null) {
+      releaseRestore = host.commands.register('groups.restoreCurrent', restoreCommand);
+    } else if (!wanted && releaseRestore !== null) {
+      releaseRestore();
+      releaseRestore = null;
+    }
+  };
+  syncRestore(store.getState());
+  const stopRestoreSync = store.subscribe(syncRestore);
   host.commands.register('groups.openInbox', {
     label: '通知',
     keywords: ['等你回复', '未读', '活动'],
@@ -399,6 +456,7 @@ export function startGroups(host: PluginHost): Disposer {
   });
   refresh();
   return () => {
+    stopRestoreSync();
     current = null;
   };
 }

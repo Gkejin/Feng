@@ -23,7 +23,8 @@ export function AsideButton({ sessionId }: { sessionId: string }) {
         setAsideOpen(false);
       }
     } catch (failure: unknown) {
-      setError(`没能分出新对话去问：${messageOf(failure)}。问题还在框里，再发一次试试`);
+      // 没问出去时群插件已经把刚分出的空对话删掉、人留在这里：再点「去问」从这个对话重新分。
+      setError(`没问出去：${messageOf(failure)}。问题还在框里，再点「去问」试试`);
     } finally {
       setBusy(false);
     }
