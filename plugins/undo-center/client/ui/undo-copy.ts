@@ -1,5 +1,14 @@
 import type { WorktreeCheckpointItem, WorktreeUndoItem } from '@feng/contracts';
 
+/** 撤回发出后、还没批准或回结果时，那一行写的状态。 */
+export const UNDO_AWAITING = '等待批准';
+
+/** 单条撤回发出后提示条的说法。 */
+export const UNDO_SENT_NOTICE = '撤回已发出，批准后才会改回文件';
+
+/** 回到恢复点发出后提示条的说法。 */
+export const CHECKPOINT_SENT_NOTICE = '已发出，批准后才会回到这个恢复点';
+
 /** 记录还标着可撤、工作副本却已收起（并回、丢弃、找不到）时的说法：没有「撤回…」按钮，不能再写「可撤回」。 */
 export const WORKTREE_GONE = '工作副本已不在用 · 不能在这里撤回';
 

@@ -45,6 +45,9 @@
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
+| `UNDO_AWAITING` | 常量 | 撤回发出后、还没批准或回结果时，那一行写的状态。 |
+| `UNDO_SENT_NOTICE` | 常量 | 单条撤回发出后提示条的说法。 |
+| `CHECKPOINT_SENT_NOTICE` | 常量 | 回到恢复点发出后提示条的说法。 |
 | `WORKTREE_GONE` | 常量 | 记录还标着可撤、工作副本却已收起（并回、丢弃、找不到）时的说法：没有「撤回…」按钮，不能再写「可撤回」。 |
 | `undoStateLabel(item, expired, worktreeActive)` | 函数 | 撤回中心每一条写入记录的状态说明。普通写入一离开「可撤」状态 undoable 就是 false：先按状态说清是并回了、撤过了还是失效了，都不是才笼统写「不可撤回」。2026-11-30 查到先看 undoable 时，合并、撤过的条目全写成了「不可撤回」。动作一律叫「撤回」，跟插件名字定稿「撤回中心」一致；写入记录现在都是危险档，撤回要先过审批。 |
 | `checkpointStateLabel(item, expired, worktreeActive)` | 函数 | 检查点的状态说明：回到这个点会连同它之后的步骤一起撤回。 |
@@ -62,6 +65,20 @@
 | `matchesFilters(item, filters)` | 函数 | 一条改动在这组筛选下看不看得见：跟撤回中心列表的筛法一致。 |
 | `UndoFocusPlan` | 类型 |  |
 | `undoFocusPlan(id, items, filters, loaded)` | 函数 |  |
+
+### `client/ui/undo-pending.ts`
+
+撤回发出后到有结果（改回了、没成、不批、超时）之前，那一条算「等待批准」，按钮灰掉，免得再发第二张审批卡。以审批队列为准：工作副本插件发的卡编号是「wt-undo-<记录编号>-…」「wt-checkpoint-<恢复点编号>-…」，队列里有这条还没定的卡就是在等。刚点了确认、卡还没进队列的那一小段由界面自己记着，这一类撤回回了结果就放开；撤回中心关了再开，界面记的清空，只看队列。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `UndoKind` | 类型 | 撤回发出后到有结果（改回了、没成、不批、超时）之前，那一条算「等待批准」，按钮灰掉，免得再发第二张审批卡。以审批队列为准：工作副本插件发的卡编号是「wt-undo-<记录编号>-…」「wt-checkpoint-<恢复点编号>-…」，队列里有这条还没定的卡就是在等。刚点了确认、卡还没进队列的那一小段由界面自己记着，这一类撤回回了结果就放开；撤回中心关了再开，界面记的清空，只看队列。 |
+| `pendingUndoApproval(cards, kind, id)` | 函数 | 这条撤回在审批队列里还没定的那张卡的编号；没有就是空串。 |
+| `isAwaitingApproval(sent, cards, kind, id)` | 函数 |  |
+| `withSent(sent, kind, id)` | 函数 |  |
+| `withoutSent(sent, kind, id)` | 函数 |  |
+| `releaseKind(sent, kind)` | 函数 | 这一类撤回回了结果：界面记的这一类全放开，还在等的由审批队列接着管。 |
+| `finishedKind(op)` | 函数 | 工作副本状态里哪一步的结果算撤回有结果。 |
 
 ### `client/ui/UndoCenter.tsx`
 

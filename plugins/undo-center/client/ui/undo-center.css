@@ -103,6 +103,13 @@
   font-size: var(--text-caption);
 }
 
+/* 撤回发出后在等批准：跟可撤回的红字区分开，用警示色、加粗一档。 */
+.undo-awaiting {
+  color: var(--c-warning-fg);
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+
 .undo-filters {
   display: flex;
   flex-wrap: wrap;

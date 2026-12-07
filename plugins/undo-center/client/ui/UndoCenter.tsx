@@ -9,13 +9,16 @@ import {
   type WorktreeUndoPreview,
 } from '@feng/contracts';
 import {
+  APPROVALS,
   createStore,
+  EMPTY_APPROVALS_STORE,
   EMPTY_WORKSPACE_STORE,
   groupsCommand,
   memberDisplayName,
   memoryCommand,
   messageOf,
   onPluginEvent,
+  pendingCards,
   serviceRef,
   useFocusTarget,
   useMemberLook,
@@ -26,8 +29,22 @@ import {
   type StoreApi,
 } from '@host';
 import { msUntilNextDeadline } from './undo-clock';
-import { checkpointStateLabel, undoStateLabel } from './undo-copy';
+import {
+  CHECKPOINT_SENT_NOTICE,
+  UNDO_AWAITING,
+  UNDO_SENT_NOTICE,
+  checkpointStateLabel,
+  undoStateLabel,
+} from './undo-copy';
 import { matchesFilters, NOT_IN_RECENT, undoFocusPlan } from './undo-focus';
+import {
+  finishedKind,
+  isAwaitingApproval,
+  releaseKind,
+  withoutSent,
+  withSent,
+  type UndoKind,
+} from './undo-pending';
 import './undo-center.css';
 
 /** 任务中心那份账里没结束的件带标题：撤回中心只借它把任务编号换成标题，查不到就不露编号。 */
@@ -102,6 +119,12 @@ export function UndoCenter() {
   const look = useMemberLook(workspace);
   const taskBoard = useService(TASK_BOARD);
   const centerTasks = useStore(taskBoard?.store ?? EMPTY_TASK_BOARD, (board) => board.center.tasks);
+  // 撤回发出后到有结果之前算「等待批准」：以审批队列里还没定的卡为准，卡进队列前的那一小段界面自己记着。
+  const approvals = useService(APPROVALS);
+  const approvalCards = pendingCards(useStore(approvals?.store ?? EMPTY_APPROVALS_STORE));
+  const [sentUndo, setSentUndo] = useState<ReadonlySet<string>>(() => new Set());
+  const awaiting = (kind: UndoKind, id: string): boolean =>
+    isAwaitingApproval(sentUndo, approvalCards, kind, id);
   const [memory, setMemory] = useState<readonly MemoryUndoItem[]>([]);
   const [worktreeRows, setWorktreeRows] = useState<readonly WorktreeRecord[]>([]);
   const [worktreeUndo, setWorktreeUndo] = useState<readonly WorktreeUndoItem[]>([]);
@@ -190,6 +213,13 @@ export function UndoCenter() {
         if (parsedWorktrees.state.notice !== undefined && parsedWorktrees.state.notice !== '') {
           setNotice(parsedWorktrees.state.notice);
         }
+        const finished = finishedKind(parsedWorktrees.state.op);
+        if (
+          finished !== null &&
+          (parsedWorktrees.state.errors.length > 0 || (parsedWorktrees.state.notice ?? '') !== '')
+        ) {
+          setSentUndo((sent) => releaseKind(sent, finished));
+        }
       }
     });
     void refresh();
@@ -223,12 +253,14 @@ export function UndoCenter() {
     setBusy(item.id);
     setError('');
     setNotice('');
+    setSentUndo((sent) => withSent(sent, 'write', item.id));
     try {
       await worktreesCommand({ op: 'undoWrite', id: item.id });
       setConfirming('');
-      setNotice('撤回已发出，到「审批」里批准后才会改回文件');
+      setNotice(UNDO_SENT_NOTICE);
       await refresh();
     } catch (failure: unknown) {
+      setSentUndo((sent) => withoutSent(sent, 'write', item.id));
       setError(`没能撤回「${item.label}」：${messageOf(failure)}。再点一次「确认撤回」试试`);
     } finally {
       setBusy('');
@@ -264,20 +296,20 @@ export function UndoCenter() {
     setBusy(preview.checkpointId);
     setError('');
     setNotice('');
+    if (preview.requiresApproval) {
+      setSentUndo((sent) => withSent(sent, 'checkpoint', preview.checkpointId));
+    }
     try {
       await worktreesCommand({
         op: 'undoCheckpoint',
         id: preview.checkpointId,
         expectedCurrentTree: preview.expectedCurrentTree,
       });
-      setNotice(
-        preview.requiresApproval
-          ? '已发出，到「审批」里批准后才会回到这个恢复点'
-          : '已发出，马上回到这个恢复点',
-      );
+      setNotice(preview.requiresApproval ? CHECKPOINT_SENT_NOTICE : '已发出，马上回到这个恢复点');
       setUndoPreview(null);
       await refresh();
     } catch (failure: unknown) {
+      setSentUndo((sent) => withoutSent(sent, 'checkpoint', preview.checkpointId));
       setError(`没能回到这个恢复点：${messageOf(failure)}。重新预览一次再试`);
     } finally {
       setBusy('');
@@ -467,6 +499,7 @@ export function UndoCenter() {
         {filteredUndo.map((item) => {
           const expired = item.state === 'available' && now >= item.deadline;
           const canUndo = undoable(item);
+          const waiting = canUndo && awaiting('write', item.id);
           return (
             <li
               key={item.id}
@@ -476,6 +509,7 @@ export function UndoCenter() {
               className={flashId === item.id ? 'is-flash' : undefined}
               data-state={item.state}
               data-can-undo={canUndo ? 'yes' : 'no'}
+              data-awaiting={waiting ? 'yes' : undefined}
             >
               <div className="undo-item-body">
                 <strong>{item.label}</strong>
@@ -497,14 +531,20 @@ export function UndoCenter() {
                     <p className="undo-preview">改之后：{item.afterPreview}</p>
                   </>
                 )}
-                <span className={canUndo ? 'undo-risk' : 'undo-muted'}>
-                  {undoStateLabel(item, expired, worktreeActive(item.worktreeId))}
-                  {canUndo ? `，${time(item.deadline)} 前有效` : ''}
-                </span>
+                {waiting ? (
+                  <span className="undo-awaiting" data-testid="worktree-undo-awaiting">
+                    {UNDO_AWAITING}
+                  </span>
+                ) : (
+                  <span className={canUndo ? 'undo-risk' : 'undo-muted'}>
+                    {undoStateLabel(item, expired, worktreeActive(item.worktreeId))}
+                    {canUndo ? `，${time(item.deadline)} 前有效` : ''}
+                  </span>
+                )}
               </div>
               {canUndo ? (
                 <div className="undo-actions">
-                  {confirming === item.id ? (
+                  {confirming === item.id && !waiting ? (
                     <>
                       <span className="undo-muted">
                         文件会改回改之前的样子，要先在「审批」里批准
@@ -528,7 +568,7 @@ export function UndoCenter() {
                       className="ctl"
                       type="button"
                       aria-label={`撤回「${item.label}」`}
-                      disabled={busy !== ''}
+                      disabled={busy !== '' || waiting}
                       onClick={() => setConfirming(item.id)}
                     >
                       撤回…
@@ -563,12 +603,14 @@ export function UndoCenter() {
         {filteredCheckpoints.map((item) => {
           const expired = item.state === 'available' && now >= item.deadline;
           const canUndo = checkpointUndoable(item);
+          const waiting = canUndo && awaiting('checkpoint', item.id);
           return (
             <li
               key={item.id}
               data-testid="worktree-checkpoint-item"
               data-state={item.state}
               data-can-undo={canUndo ? 'yes' : 'no'}
+              data-awaiting={waiting ? 'yes' : undefined}
             >
               <div className="undo-item-body">
                 <strong>{item.label}</strong>
@@ -576,9 +618,15 @@ export function UndoCenter() {
                   {memberName(item.memberId)} · {toolText(item.tool)}
                   {taskText(item.taskId)} · {time(item.createdAt)}
                 </span>
-                <span className={canUndo ? 'undo-risk' : 'undo-muted'}>
-                  {checkpointStateLabel(item, expired, worktreeActive(item.worktreeId))}
-                </span>
+                {waiting ? (
+                  <span className="undo-awaiting" data-testid="worktree-checkpoint-awaiting">
+                    {UNDO_AWAITING}
+                  </span>
+                ) : (
+                  <span className={canUndo ? 'undo-risk' : 'undo-muted'}>
+                    {checkpointStateLabel(item, expired, worktreeActive(item.worktreeId))}
+                  </span>
+                )}
               </div>
               <div className="undo-actions">
                 <button
@@ -586,7 +634,7 @@ export function UndoCenter() {
                   type="button"
                   data-testid="worktree-checkpoint-preview"
                   aria-label={`预览回到「${item.label}」这个恢复点`}
-                  disabled={!canUndo || busy !== ''}
+                  disabled={!canUndo || busy !== '' || waiting}
                   onClick={() => void previewCheckpoint(item)}
                 >
                   {busy === `preview:${item.id}` ? '正在读预览…' : '预览回到这里'}
@@ -627,7 +675,11 @@ export function UndoCenter() {
                 className="ctl"
                 type="button"
                 data-testid="worktree-checkpoint-run"
-                disabled={busy !== '' || undoPreview.blocked}
+                disabled={
+                  busy !== '' ||
+                  undoPreview.blocked ||
+                  awaiting('checkpoint', undoPreview.checkpointId)
+                }
                 onClick={() => void undoCheckpoint(undoPreview)}
               >
                 {busy === undoPreview.checkpointId
