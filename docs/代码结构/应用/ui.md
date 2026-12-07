@@ -537,6 +537,13 @@
 | `NO_BUTLER_HINT` | 常量 | 没有管家对话时的那句话。 |
 | `ErrorNextSteps({…})` | 函数 |  |
 
+### `src/components/status/member-seal.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `MemberSeal` | 接口 |  |
+| `memberSeal(look, memberId, name)` | 函数 | name 是界面上显示的名字（已经按 memberDisplayName 补过的那份）。 |
+
 ### `src/components/status/NoPluginPanel.tsx`
 
 | 导出 | 种类 | 说明 |

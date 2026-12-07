@@ -25,6 +25,7 @@ import {
 } from '@host';
 import { useMemo, useState, type ReactNode } from 'react';
 import { QuotaSection, useMinuteNow } from './QuotaSection';
+import { memberSeal } from './member-seal';
 import { exhaustedCount, usageTriggerLabel } from './quota-view';
 
 interface UsageByGroupItem {
@@ -260,6 +261,7 @@ function UsageBoard({
   const [range, setRange] = useState<Range>('7d');
   const [expanded, setExpanded] = useState('');
   const nameOf = useMemberName();
+  const look = useMemberLook(useService(WORKSPACE));
   const now = useMemo(() => new Date(), []);
   const grouped = useMemo(
     () =>
@@ -320,28 +322,31 @@ function UsageBoard({
               <p className="usage-group-cost">{costText(group.costs, group.estimated)}</p>
               {expanded === group.groupId && (
                 <div className="usage-members">
-                  {group.members.map((member) => (
-                    <div className="usage-member" key={member.memberId} data-kind="usage-member">
-                      <span
-                        className="inbox-seal usage-member-seal"
-                        data-kind="usage-member-seal"
-                        style={{ background: 'var(--c-member-1)' }}
-                        aria-hidden="true"
-                      >
-                        {nameOf(member.memberId).slice(0, 1)}
-                      </span>
-                      <span className="usage-member-name" title={nameOf(member.memberId)}>
-                        {nameOf(member.memberId)}
-                      </span>
-                      <span className="usage-member-value">
-                        {member.tokenReported
-                          ? formatCount(member.used) + estimatedMark(member.estimated)
-                          : '没报用量'}
-                        {' · '}
-                        {costText(member.costs, member.estimated)}
-                      </span>
-                    </div>
-                  ))}
+                  {group.members.map((member) => {
+                    const seal = memberSeal(look, member.memberId, nameOf(member.memberId));
+                    return (
+                      <div className="usage-member" key={member.memberId} data-kind="usage-member">
+                        <span
+                          className="inbox-seal usage-member-seal"
+                          data-kind="usage-member-seal"
+                          style={{ background: seal.background }}
+                          aria-hidden="true"
+                        >
+                          {seal.text}
+                        </span>
+                        <span className="usage-member-name" title={nameOf(member.memberId)}>
+                          {nameOf(member.memberId)}
+                        </span>
+                        <span className="usage-member-value">
+                          {member.tokenReported
+                            ? formatCount(member.used) + estimatedMark(member.estimated)
+                            : '没报用量'}
+                          {' · '}
+                          {costText(member.costs, member.estimated)}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>

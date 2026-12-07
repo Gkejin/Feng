@@ -11,8 +11,9 @@ import {
   useActivityUndo,
   type ActivityItem,
 } from '../../host/kit/activity-store';
-import { memberDisplayName, Popover } from '@host';
+import { memberDisplayName, Popover, useMemberLook, useService, WORKSPACE } from '@host';
 import { useEffect, useMemo, useState } from 'react';
+import { memberSeal } from '../status/member-seal';
 import { firstTab, jumpsOnKey } from './inbox-view';
 
 const TABS = [
@@ -50,6 +51,7 @@ function subtitle(item: ActivityItem): string {
 export function ActivityInbox({ onJump }: { readonly onJump: (item: ActivityItem) => void }) {
   const items = useActivityItems();
   const undo = useActivityUndo();
+  const look = useMemberLook(useService(WORKSPACE));
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<'waiting_reply' | 'new_reply' | 'progress'>('waiting_reply');
   const [now, setNow] = useState(() => Date.now());
@@ -174,52 +176,59 @@ export function ActivityInbox({ onJump }: { readonly onJump: (item: ActivityItem
             {current.length === 0 ? (
               <p className="inbox-empty">{EMPTY[tab]}</p>
             ) : (
-              current.map((item) => (
-                <div
-                  key={item.id}
-                  className="inbox-item"
-                  data-kind="inbox-item"
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => jump(item)}
-                  onKeyDown={(event) => {
-                    // 焦点在里面的「看过了」上时这两个键是按那个按钮，不跳。
-                    if (jumpsOnKey(event.key, event.target === event.currentTarget)) {
-                      event.preventDefault();
-                      jump(item);
-                    }
-                  }}
-                >
-                  <div className="inbox-item-top">
-                    <span className="inbox-seal" style={{ background: 'var(--c-member-1)' }}>
-                      {memberDisplayName(item.memberName, item.memberId).slice(0, 1)}
-                    </span>
-                    <b>
-                      {memberDisplayName(item.memberName, item.memberId)} ·{' '}
-                      {item.groupName || '小组'}
-                    </b>
-                    <time>{ago(item.at, now)}</time>
-                  </div>
-                  <p className="inbox-item-sub">{subtitle(item)}</p>
-                  <button
-                    type="button"
-                    className="link-btn inbox-seen"
-                    aria-label={
-                      '看过了（' +
-                      memberDisplayName(item.memberName, item.memberId) +
-                      ' · ' +
-                      (item.groupName || '小组') +
-                      '）'
-                    }
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      markRead([item.id]);
+              current.map((item) => {
+                const seal = memberSeal(
+                  look,
+                  item.memberId,
+                  memberDisplayName(item.memberName, item.memberId),
+                );
+                return (
+                  <div
+                    key={item.id}
+                    className="inbox-item"
+                    data-kind="inbox-item"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => jump(item)}
+                    onKeyDown={(event) => {
+                      // 焦点在里面的「看过了」上时这两个键是按那个按钮，不跳。
+                      if (jumpsOnKey(event.key, event.target === event.currentTarget)) {
+                        event.preventDefault();
+                        jump(item);
+                      }
                     }}
                   >
-                    看过了
-                  </button>
-                </div>
-              ))
+                    <div className="inbox-item-top">
+                      <span className="inbox-seal" style={{ background: seal.background }}>
+                        {seal.text}
+                      </span>
+                      <b>
+                        {memberDisplayName(item.memberName, item.memberId)} ·{' '}
+                        {item.groupName || '小组'}
+                      </b>
+                      <time>{ago(item.at, now)}</time>
+                    </div>
+                    <p className="inbox-item-sub">{subtitle(item)}</p>
+                    <button
+                      type="button"
+                      className="link-btn inbox-seen"
+                      aria-label={
+                        '看过了（' +
+                        memberDisplayName(item.memberName, item.memberId) +
+                        ' · ' +
+                        (item.groupName || '小组') +
+                        '）'
+                      }
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        markRead([item.id]);
+                      }}
+                    >
+                      看过了
+                    </button>
+                  </div>
+                );
+              })
             )}
           </div>
           <div className="inbox-foot">
