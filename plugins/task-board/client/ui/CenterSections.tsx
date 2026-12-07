@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { dayLabel, type ApprovalCard, type PlanCardData } from '@host';
+import { dayLabel, Slot, type ApprovalCard, type PlanCardData } from '@host';
+import { cardTarget } from './approval-target';
 import type { CenterData, CenterTaskItem, DecisionItem, TaskItem } from './session';
 import { PlainRow, Preview, SectionHead, TaskRow, type RowKit } from './CenterRows';
 import {
@@ -23,6 +24,7 @@ export function WaitingSection({
   onPlan,
   onCard,
   onDecision,
+  openCard = '',
 }: {
   readonly plans: readonly PlanCardData[];
   readonly cards: readonly ApprovalCard[];
@@ -34,6 +36,8 @@ export function WaitingSection({
   readonly onPlan: (plan: PlanCardData) => void;
   readonly onCard: (card: ApprovalCard) => void;
   readonly onDecision: (decision: DecisionItem) => void;
+  /** 就地展开着签条的那张卡（没有对话号的卡点了在行下展开）；没有是空串。 */
+  readonly openCard?: string;
 }) {
   const total = plans.length + cards.length + decisions.length + userTasks.length;
   const when = (at: number): string => dayLabel(at, kit.now);
@@ -53,21 +57,50 @@ export function WaitingSection({
               onClick={() => onPlan(plan)}
             />
           ))}
-          {cards.map((card) => (
-            <PlainRow
-              key={card.approvalId}
-              title={card.title}
-              meta={`${nameOf(card.memberId)} ${when(card.createdAt)} 提出${
-                card.category === 'delete'
-                  ? ' · 会删改文件'
-                  : card.category === 'question'
-                    ? ' · 问你'
-                    : ''
-              }`}
-              go
-              onClick={() => onCard(card)}
-            />
-          ))}
+          {cards.map((card) => {
+            const meta = `${nameOf(card.memberId)} ${when(card.createdAt)} 提出${
+              card.category === 'delete'
+                ? ' · 会删改文件'
+                : card.category === 'question'
+                  ? ' · 问你'
+                  : ''
+            }`;
+            if (cardTarget(card) === 'jump') {
+              return (
+                <PlainRow
+                  key={card.approvalId}
+                  title={card.title}
+                  meta={meta}
+                  go
+                  onClick={() => onCard(card)}
+                />
+              );
+            }
+            // 没有对话号的卡（守卫、撤回发来的）：时间线里没有这一步，就在这一行下面展开签条，批、拒、改一步都在这里。
+            const open = openCard === card.approvalId;
+            return (
+              <li key={card.approvalId} className="tc-item" data-approval-row={card.approvalId}>
+                <button
+                  type="button"
+                  className="tc-row has-go"
+                  aria-expanded={open}
+                  onClick={() => onCard(card)}
+                >
+                  <span className="tc-row-title" title={card.title}>
+                    {card.title}
+                  </span>
+                  {meta !== '' && <span className="tc-row-meta">{meta}</span>}
+                  <span className="tc-go">{open ? '收起' : '去处理'}</span>
+                </button>
+                {open ? (
+                  <Slot
+                    name="timeline.approval"
+                    props={{ approvalId: card.approvalId, title: card.title }}
+                  />
+                ) : null}
+              </li>
+            );
+          })}
           {decisions.map((decision) => (
             <PlainRow
               key={decision.id}

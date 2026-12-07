@@ -34,6 +34,7 @@ import { FinishedSection } from './CenterFinished';
 import { CenterSwitches } from './CenterSwitches';
 import { reopenTask, stopTask } from './center-actions';
 import { blockedText } from './capacity';
+import { cardTarget, toggleOpen } from './approval-target';
 import {
   doerName,
   isFinishedTask,
@@ -218,6 +219,8 @@ export function TaskBoard() {
 
   const plans = pendingPlans(approvals);
   const cards = pendingCards(approvals);
+  // 没有对话号的审批卡就地展开签条：记的是哪一张，批完那张从待批里消失，展开也就没了。
+  const [openCard, setOpenCard] = useState('');
   const decided = decidedCards(approvals);
   // 只算任务中心的件和旧派活记录：和成员聊天不是任务，不进这里。
   const runningCount = lists.running.length + oldRunning.length;
@@ -259,6 +262,10 @@ export function TaskBoard() {
     host.layout.show('center');
   }
   function jumpCard(card: ApprovalCard): void {
+    if (cardTarget(card) === 'expand') {
+      setOpenCard((current) => toggleOpen(current, card.approvalId));
+      return;
+    }
     host.navigation.request('session', { sessionId: card.conversationId });
     host.focus.request(`approval:${card.approvalId}`);
     host.layout.show('center');
@@ -459,6 +466,7 @@ export function TaskBoard() {
                 onPlan={jumpPlan}
                 onCard={jumpCard}
                 onDecision={jumpDecision}
+                openCard={openCard}
               />
             </div>
             <div className="tc-cols">
