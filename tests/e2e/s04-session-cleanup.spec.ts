@@ -144,7 +144,7 @@ test('S04：清理帮手对话只列风与 Marvis，单选和批量都进回收�
     await expect(page.getByTestId('s04-clean-selected')).toHaveText('清理选中的 1 条');
     await page.getByTestId('s04-clean-selected').click();
     await expect(page.getByTestId('s04-cleaned')).toHaveText(
-      '清理了 1 条，移到了电脑的回收站，误删了能从那里还原',
+      '清理了 1 条：文件移到了电脑的回收站，能从那里还原；Marvis 对话由 Marvis 自己删，不能还原',
     );
     await expect.poll(() => existsSync(join(fengDir, names[0]!))).toBe(false);
     await expect.poll(() => trashHas(trash, names[0]!)).toBe(true);
@@ -159,7 +159,7 @@ test('S04：清理帮手对话只列风与 Marvis，单选和批量都进回收�
     await shots('选中几条');
     await page.getByTestId('s04-clean-selected').click();
     await expect(page.getByTestId('s04-cleaned')).toHaveText(
-      '清理了 2 条，移到了电脑的回收站，误删了能从那里还原',
+      '清理了 2 条：文件移到了电脑的回收站，能从那里还原；Marvis 对话由 Marvis 自己删，不能还原',
     );
     await expect.poll(() => existsSync(join(fengDir, names[1]!))).toBe(false);
     await expect.poll(() => trashHas(trash, names[1]!)).toBe(true);

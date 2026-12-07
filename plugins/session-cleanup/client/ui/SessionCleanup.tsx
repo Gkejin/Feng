@@ -115,7 +115,8 @@ export function SessionCleanupPanel() {
       ) : null}
       {state.lastDeleted.length > 0 ? (
         <p className="s04-done" role="status" data-testid="s04-cleaned">
-          清理了 {state.lastDeleted.length} 条，移到了电脑的回收站，误删了能从那里还原
+          清理了 {state.lastDeleted.length} 条：文件移到了电脑的回收站，能从那里还原；Marvis 对话由
+          Marvis 自己删，不能还原
         </p>
       ) : null}
       {state.lastKept.length > 0 ? (
