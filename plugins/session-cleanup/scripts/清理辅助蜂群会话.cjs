@@ -2,7 +2,8 @@
 /* global process, __dirname, Buffer, console */
 'use strict';
 // 清理辅助蜂群会话：把派活用过、已经不用的辅助蜂群会话删掉。
-// 只认登记表里的会话和风的会话目录里的会话，用户自己开的会话一律不碰。
+// 只认登记过的派活会话；风的家 sessions 下没登记的群聊会话不碰，用户自己开的会话一律不碰。
+// h- 开头的是编号不安全时哈希过的群聊会话（plugins/member-feng/agent/acp-agent.mjs:110），一律不收。
 // Marvis 对话走它自己的界面删除；侧栏在跑、交接回执还指着、界面读不到都不删。
 // 台账只认固定位置：<台账根目录>\<项目名>\交接\<批次名>\台账.md，不递归别处。
 // --交回后分钟：交回不到 N 分钟的会话先留着，给主会话验收和排返工续用；风的编号取简报.txt 里的 session_id，Marvis 取运行信息.json 里的对话编号，交回时间取简报.txt 的修改时间。
@@ -81,7 +82,7 @@ const TEMP_CLEAN_CONFIG = {
 function cfgFromEnv() {
   return {
     home: process.env.PAI_CLEAN_HOME || os.homedir(),
-    // 风的会话是 sessions 目录下的「会话编号.jsonl」，整个目录都是派活用的
+    // 风的会话是 sessions 目录下的「会话编号.jsonl」；只有登记过、或回执/台账/待派队列里对得上的才收
     fengDir:
       process.env.PAI_CLEAN_FENG ||
       path.join(
@@ -226,19 +227,66 @@ function sizeOf(p) {
   return total;
 }
 
+// 一个路径的时间：文件取自己的修改时间；目录取里面所有文件（含子目录里的）最新的修改时间，
+// 空目录退回目录自己的时间。读不到的路径记进 unreadable，交给上层决定留着。
+function pathStat(p) {
+  const out = { bytes: 0, lastMs: 0, ok: true };
+  let st;
+  try {
+    st = fs.statSync(p);
+  } catch {
+    out.ok = false;
+    return out;
+  }
+  if (!st.isDirectory()) {
+    out.bytes = st.size;
+    out.lastMs = st.mtimeMs;
+    return out;
+  }
+  let newest = 0;
+  const walk = (dir) => {
+    let names;
+    try {
+      names = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      out.ok = false;
+      return;
+    }
+    for (const e of names) {
+      const full = path.join(dir, e.name);
+      let inner;
+      try {
+        inner = fs.statSync(full);
+      } catch {
+        out.ok = false;
+        continue;
+      }
+      if (inner.isDirectory()) walk(full);
+      else {
+        out.bytes += inner.size;
+        if (inner.mtimeMs > newest) newest = inner.mtimeMs;
+      }
+    }
+  };
+  walk(p);
+  out.lastMs = newest || st.mtimeMs;
+  return out;
+}
+
 function statPaths(paths) {
   let bytes = 0;
   let lastMs = 0;
+  const unreadable = [];
   for (const p of paths) {
-    try {
-      const st = fs.statSync(p);
-      bytes += sizeOf(p);
-      if (st.mtimeMs > lastMs) lastMs = st.mtimeMs;
-    } catch {
-      /* 路径刚被别人删掉，跳过 */
+    const s = pathStat(p);
+    if (!s.ok) {
+      unreadable.push(p);
+      continue;
     }
+    bytes += s.bytes;
+    if (s.lastMs > lastMs) lastMs = s.lastMs;
   }
-  return { bytes, lastMs };
+  return { bytes, lastMs, unreadable };
 }
 
 function readRegistry(file) {
@@ -560,8 +608,13 @@ function ledgerSections(root) {
 
 function collect(cfg, deps = {}) {
   const registry = readRegistry(cfg.registry);
+  const sections = ledgerSections(cfg.ledgerRoot);
+  const queued = queuedRefs(cfg);
+  const handbacks = allHandbackInfo(cfg);
   const all = new Map();
   for (const [id, v] of Object.entries(registry)) {
+    // h- 是群聊会话的哈希编号，不当派活会话收
+    if (id.startsWith('h-')) continue;
     const rec = v && typeof v === 'object' ? v : {};
     all.set(id, {
       id,
@@ -579,15 +632,19 @@ function collect(cfg, deps = {}) {
   }
   for (const n of fengFiles) {
     const id = n.slice(0, -'.jsonl'.length);
-    if (!all.has(id)) all.set(id, { id, cli: '风', cwd: '', at: '', registered: false });
+    if (id.startsWith('h-') || all.has(id)) continue;
+    // 没登记的风会话只有在回执、台账或待派队列里对得上编号，才证明是派活起的
+    const info = handbacks.get(id);
+    const dispatched =
+      (info && info.来源 === '风') || sections.some((text) => text.includes(id)) || queued.has(id);
+    if (!dispatched) continue;
+    all.set(id, { id, cli: '风', cwd: '', at: '', registered: false });
   }
-  const sections = ledgerSections(cfg.ledgerRoot);
   // 登记表里没有 Marvis 对话时，连侧栏都不去读；避免为了清风会话去碰用户正在用的 Marvis。
   const hasMarvis = [...all.values()].some((s) => String(s.cli).toLowerCase() === 'marvis');
   const marvis = hasMarvis ? readMarvisState(cfg, deps) : { ok: true, convs: [] };
   const marvisById = new Map(marvis.convs.map((u) => [String(u.key || u.id || ''), u]));
   const referenced = hasMarvis ? referencedConvIds(cfg) : new Set();
-  const queued = queuedRefs(cfg);
   const now = Date.now();
   const out = [];
   for (const s of all.values()) {
@@ -613,11 +670,13 @@ function collect(cfg, deps = {}) {
     const stat = statPaths(s.paths);
     s.bytes = stat.bytes;
     s.lastMs = stat.lastMs;
+    s.unreadable = stat.unreadable;
     // Claude 的会话由用户自己删（用户 2026-11-23：「claude的会话我自己删」），只列不删
     if (String(s.cli).toLowerCase() === 'claude') s.status = '用户自己删';
     else if (stat.lastMs && now - stat.lastMs < FRESH_MS) s.status = '在跑';
     else if (queued.has(s.id) || sections.some((text) => text.includes(s.id))) s.status = '在用';
     else if (!s.paths.length) s.status = '已不在';
+    else if (!stat.lastMs) s.status = '时间读不到';
     else s.status = '可清理';
     out.push(s);
   }
@@ -650,9 +709,11 @@ function plan(sessions, o, handbacks = new Map(), allHandbacks = new Map(), now 
       ? '等回答已超 24 小时，照删'
       : '';
   };
-  // 7 天门槛：s.lastMs 是会话文件最后改动时刻，不到 7 天一律留着（不受 --force 影响）。
-  const tooNew = (s) =>
-    s.lastMs && now - s.lastMs < SESSION_DELETE_AGE_MS ? '不到 7 天，留着续用' : '';
+  // 7 天门槛：s.lastMs 是会话路径里最新文件的改动时刻；读不到时间一律留着，免得误删正在用的。
+  const tooNew = (s) => {
+    if (!s.lastMs && s.paths && s.paths.length) return '时间读不到，留着';
+    return s.lastMs && now - s.lastMs < SESSION_DELETE_AGE_MS ? '不到 7 天，留着续用' : '';
+  };
   const byId = new Map(sessions.map((s) => [s.id, s]));
   const picked = [];
   if (o.ids.length) {
@@ -703,8 +764,10 @@ function plan(sessions, o, handbacks = new Map(), allHandbacks = new Map(), now 
     }
   } else {
     for (const s of sessions) {
-      const cleanable = s.status === '可清理' || s.status === '侧栏下面';
-      if (!cleanable) picked.push({ ...s, action: 'skip', reason: `状态是${s.status}` });
+      const noTime = !s.lastMs && s.paths && s.paths.length;
+      const cleanable = s.status === '可清理' || s.status === '侧栏下面' || !!noTime;
+      if (noTime) picked.push({ ...s, action: 'skip', reason: '时间读不到，留着' });
+      else if (!cleanable) picked.push({ ...s, action: 'skip', reason: `状态是${s.status}` });
       else if (s.queued)
         picked.push({ ...s, action: 'skip', reason: '待派队列里还要接着用，不删' });
       else if (holdReason(s)) picked.push({ ...s, action: 'skip', reason: holdReason(s) });
@@ -1146,6 +1209,7 @@ function selftest() {
       '回执/回执-风旧',
       '回执/回执-续风',
       '回执/回执-风周',
+      '回执/回执-三天',
     ])
       mk(rel);
     const runPath = file('home/.codebuddy/projects/projA/sess-run.jsonl');
@@ -1163,10 +1227,14 @@ function selftest() {
     const windWeekPath = file('风/sessions/sess-wind-week.jsonl');
     const queuedDirPath = file('风/sessions/sess-queued-dir.jsonl');
     const threeDayPath = file('风/sessions/sess-three-days.jsonl');
+    const chatOnlyPath = file('风/sessions/chat-user.jsonl');
+    const hashedPath = file('风/sessions/h-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jsonl');
     old(windNewPath);
     old(windOldPath);
     old(windWeekPath);
     old(queuedDirPath);
+    old(chatOnlyPath);
+    old(hashedPath);
     ageMs(threeDayPath, 3 * 86400000);
     file('MarvisUser/u1/workspace/marvis-clean/产物.txt');
     file('MarvisUser/u1/workspace/marvis-hidden/产物.txt');
@@ -1306,6 +1374,12 @@ function selftest() {
       '状态：做完\nsession_id：sess-wind-week\n',
     );
     ageMs(path.join(root, '回执/回执-风周/简报.txt'), 8 * 86400000);
+    // 没登记的会话只有在回执/台账/待派队列里对得上编号才收；三天那条靠这份回执进清理集合
+    fs.writeFileSync(
+      path.join(root, '回执/回执-三天/简报.txt'),
+      '状态：做完\nsession_id：sess-three-days\n',
+    );
+    ageMs(path.join(root, '回执/回执-三天/简报.txt'), 8 * 86400000);
 
     // === 临时目录造假：造各前缀的旧项、四类豁免项、调研项，统计各前缀留下多少 ===
     const fakeTmp = cfg.tempDir;
@@ -1556,6 +1630,10 @@ function selftest() {
         status['sess-queued'] === '在用',
     );
     ok(
+      '没登记的风群聊和 h- 哈希编号都不进清理集合',
+      !('chat-user' in status) && !('h-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' in status),
+    );
+    ok(
       'Marvis 状态判得对，用户自己开的对话不进表',
       status['marvis-run'] === '在跑' &&
         status['marvis-used'] === '在用' &&
@@ -1651,7 +1729,9 @@ function selftest() {
         fs.existsSync(usedPath) &&
         fs.existsSync(queuedPath) &&
         fs.existsSync(queuedDirPath) &&
-        fs.existsSync(threeDayPath),
+        fs.existsSync(threeDayPath) &&
+        fs.existsSync(chatOnlyPath) &&
+        fs.existsSync(hashedPath),
     );
     ok(
       'Marvis 只删登记且可清理的，等回答没超时的不删、超时的照删',
@@ -1747,7 +1827,7 @@ function selftest() {
     return 1;
   }
   console.log(
-    '自测通过：34 项（状态、台账、Marvis 假界面、dry-run、删除与登记，临时目录的前缀/豁免/分批/回收站，交回后分钟的简报编号、对话编号、简报未写时按运行信息兜底和旧交回照删，等回答不删/超时照删、风会话 6 小时、队列续用加 --force 也不删、待派 --resume 回执目录按简报编号保护、7 天门槛）',
+    '自测通过：35 项（状态、台账、Marvis 假界面、dry-run、删除与登记，临时目录的前缀/豁免/分批/回收站，交回后分钟的简报编号、对话编号、简报未写时按运行信息兜底和旧交回照删，等回答不删/超时照删、风会话 6 小时、队列续用加 --force 也不删、待派 --resume 回执目录按简报编号保护、7 天门槛、没登记的群聊不收）',
   );
   console.log('自测按前缀造项排名（留得最多在前）：' + selftestPrefixRank.join('，'));
   return 0;

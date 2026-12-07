@@ -48,6 +48,8 @@ test('S04：清理帮手对话只列风与 Marvis，单选和批量都进回收�
     's04-feng-b-' + stamp + '.jsonl',
     's04-feng-c-' + stamp + '.jsonl',
   ];
+  // 群里跟风聊天留下的会话没登记，不进清理集合；也改到 8 天前，验它不会被清掉
+  const chatName = 's04-feng-chat-' + stamp + '.jsonl';
   // 清理脚本只删 7 天以前的对话：前两条改到 8 天前，第三条留在 3 小时前，验「选了却留着」写原因
   for (const [index, name] of names.entries()) {
     const file = join(fengDir, name);
@@ -56,6 +58,10 @@ test('S04：清理帮手对话只列风与 Marvis，单选和批量都进回收�
     const old = new Date(Date.now() - hours * 60 * 60 * 1000);
     utimesSync(file, old, old);
   }
+  const chatFile = join(fengDir, chatName);
+  writeFileSync(chatFile, JSON.stringify({ at: '2026-01-01 00:00' }) + '\n');
+  const chatOld = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+  utimesSync(chatFile, chatOld, chatOld);
   const claudeName = 's04-claude-' + stamp;
   const marvisName = 's04-marvis-' + stamp;
   writeFileSync(join(home, '.claude', claudeName), '{}\n');
@@ -63,6 +69,9 @@ test('S04：清理帮手对话只列风与 Marvis，单选和批量都进回收�
   writeFileSync(
     registry,
     JSON.stringify({
+      [names[0]!.replace('.jsonl', '')]: { cli: '风', cwd: fengDir, at: '2026-01-01 00:00' },
+      [names[1]!.replace('.jsonl', '')]: { cli: '风', cwd: fengDir, at: '2026-01-01 00:00' },
+      [names[2]!.replace('.jsonl', '')]: { cli: '风', cwd: fengDir, at: '2026-01-01 00:00' },
       [claudeName]: { cli: 'claude', cwd: join(home, '.claude'), at: '2026-01-01 00:00' },
       [marvisName]: { cli: 'marvis', cwd: marvisUser, at: '2026-01-01 00:00' },
     }),
@@ -108,8 +117,9 @@ test('S04：清理帮手对话只列风与 Marvis，单选和批量都进回收�
     await expect(section).toBeVisible();
     await expect(page.getByTestId('s04-session-row')).toHaveCount(4);
     await expect(page.getByTestId('s04-count')).toHaveText('共 4 条');
-    // Claude 的对话根本不进列表，也就不会被选中、被清理。
+    // Claude 的对话和没登记的风群聊会话根本不进列表，也就不会被选中、被清理。
     await expect(section.getByText(claudeName)).toHaveCount(0);
+    await expect(section.getByText(chatName.replace('.jsonl', ''))).toHaveCount(0);
     await expect(section.getByTestId('s04-session-cli').filter({ hasText: 'Marvis' })).toHaveCount(
       1,
     );
@@ -168,6 +178,9 @@ test('S04：清理帮手对话只列风与 Marvis，单选和批量都进回收�
     await expect(kept).toContainText(/「风」.+的对话：不到 7 天/);
     await expect(kept).not.toContainText(names[2]!.replace('.jsonl', ''));
     expect(existsSync(join(fengDir, names[2]!))).toBe(true);
+    // 没登记的风群聊会话既没进列表，也没被自动清理碰到
+    expect(existsSync(chatFile)).toBe(true);
+    expect(trashHas(trash, chatName)).toBe(false);
     await expect.poll(() => existsSync(join(home, '.claude', claudeName))).toBe(true);
     await shots('清理后');
   } finally {
