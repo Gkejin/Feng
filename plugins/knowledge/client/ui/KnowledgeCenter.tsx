@@ -532,6 +532,8 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
           directory={directory}
           onFileAction={runFileAction}
           {...(onNavigate === undefined ? {} : { onNavigate })}
+          onRescan={() => setTab('notes')}
+          onChangeFolder={() => void pickDirectory()}
         />
       ) : (
         <>

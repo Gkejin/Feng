@@ -1,5 +1,14 @@
 import { useId, useState, type FormEvent } from 'react';
 import { CHAT_COMPOSER, knowledgePassagesCommand, requestMemoryDraft, useService } from '@host';
+import {
+  activeExclusions,
+  EMPTY_STEPS,
+  exitsAllowed,
+  KEEP_ONE,
+  keptPassages,
+  passageKey,
+  toggleExcluded,
+} from './ask-exclude';
 import { ASK_LIMIT, canFindMore, nextLimit, resultHead } from './ask-paging';
 import { knowledgeFailure } from './knowledge-failure';
 import { clearLastAsk, lastAsk, rememberAsk, useLastAsk } from './session';
@@ -75,11 +84,17 @@ export function KnowledgeAsk({
   directory,
   onFileAction,
   onNavigate,
+  onRescan,
+  onChangeFolder,
 }: {
   readonly directory: string;
   readonly onFileAction: (path: string, action: FileAction, done: string) => Promise<void>;
   /** 跳到管家对话后关掉资料库，免得对话框挡住输入框。 */
   readonly onNavigate?: () => void;
+  /** 找不到时「去「全部资料」」：切到全部资料页去点刷新。 */
+  readonly onRescan?: () => void;
+  /** 找不到时「换一个文件夹」：走全部资料页现有的换文件夹那一步。 */
+  readonly onChangeFolder?: () => void;
 }) {
   const composer = useService(CHAT_COMPOSER);
   // 上一次问的存在插件会话里：跳去管家、记忆再回来，问句和结果原样摆回。
@@ -91,6 +106,16 @@ export function KnowledgeAsk({
   const passages = last?.passages ?? null;
   const semantic = last?.semantic ?? null;
   const limit = last?.limit ?? ASK_LIMIT;
+  // 「不用这段」只算这一次结果：记的是哪一次，结果换了（重新问、清空）就不算数。
+  const [marked, setMarked] = useState<{
+    readonly ask: typeof last;
+    readonly keys: ReadonlySet<string>;
+  }>({ ask: null, keys: new Set() });
+  const excluded = activeExclusions(marked, last);
+  const kept = passages === null ? [] : keptPassages(passages, excluded);
+  const canExit = passages !== null && exitsAllowed(passages, excluded);
+  const toggle = (key: string): void =>
+    setMarked({ ask: last, keys: toggleExcluded(excluded, key) });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   // 每段的两个按钮同名，读屏说明指向那段的出处。
@@ -142,8 +167,8 @@ export function KnowledgeAsk({
   };
 
   const askButler = (): void => {
-    if (passages === null || passages.length === 0) return;
-    if (composer?.askButler(butlerPrompt(asked, passages)) === true) {
+    if (kept.length === 0) return;
+    if (composer?.askButler(butlerPrompt(asked, kept)) === true) {
       onNavigate?.();
       return;
     }
@@ -152,10 +177,8 @@ export function KnowledgeAsk({
 
   // 记忆管理接住了就关掉资料库，让出记忆页：这几段已经填进一条新便签，确认后点「保存」。
   const remember = (): void => {
-    if (passages === null || passages.length === 0) return;
-    if (
-      requestMemoryDraft(passageBlocks(passages).join('\n\n').slice(0, 4000), asked.slice(0, 24))
-    ) {
+    if (kept.length === 0) return;
+    if (requestMemoryDraft(passageBlocks(kept).join('\n\n').slice(0, 4000), asked.slice(0, 24))) {
       onNavigate?.();
       return;
     }
@@ -163,9 +186,9 @@ export function KnowledgeAsk({
   };
 
   const copyTask = async (): Promise<void> => {
-    if (passages === null || passages.length === 0) return;
+    if (kept.length === 0) return;
     try {
-      await navigator.clipboard.writeText(`# ${asked}\n\n${butlerPrompt(asked, passages)}`);
+      await navigator.clipboard.writeText(`# ${asked}\n\n${butlerPrompt(asked, kept)}`);
       setMessage('任务卡已复制，粘贴发给主助手即可发布');
     } catch {
       setMessage('没能复制任务卡：剪贴板暂时用不了。手动选中原文复制，再发给主助手');
@@ -204,7 +227,34 @@ export function KnowledgeAsk({
         </p>
       )}
       {passages === null ? null : passages.length === 0 ? (
-        <p className="knowledge-hint">没找到相关的段落，换个说法再问。</p>
+        <div className="knowledge-hint" data-testid="knowledge-empty-steps">
+          <p>没找到相关的段落。可以试试：</p>
+          <ul>
+            <li>{EMPTY_STEPS.rephrase}</li>
+            <li>
+              {EMPTY_STEPS.rescan}
+              {onRescan === undefined ? null : (
+                <>
+                  {' '}
+                  <button className="link-btn" type="button" onClick={onRescan}>
+                    去「全部资料」
+                  </button>
+                </>
+              )}
+            </li>
+            <li>
+              {EMPTY_STEPS.refolder}
+              {onChangeFolder === undefined ? null : (
+                <>
+                  {' '}
+                  <button className="link-btn" type="button" onClick={onChangeFolder}>
+                    换一个文件夹
+                  </button>
+                </>
+              )}
+            </li>
+          </ul>
+        </div>
       ) : (
         <>
           <p className="knowledge-hint" data-testid="knowledge-result-head">
@@ -213,8 +263,30 @@ export function KnowledgeAsk({
           <ol className="knowledge-passages" aria-label="找到的原文">
             {passages.map((passage, index) => {
               const sourceId = `${passageId}-${index}`;
+              const key = passageKey(passage);
+              if (excluded.has(key)) {
+                // 不用的这段收成一行灰字：不交给管家、不存进记忆，点「撤销」放回来。
+                return (
+                  <li key={key} data-excluded="true">
+                    <span className="knowledge-passage-meta" id={sourceId}>
+                      {passageSource(passage)}
+                    </span>
+                    <span className="knowledge-passage-meta">
+                      不用这段 ·{' '}
+                      <button
+                        className="link-btn"
+                        type="button"
+                        aria-describedby={sourceId}
+                        onClick={() => toggle(key)}
+                      >
+                        撤销
+                      </button>
+                    </span>
+                  </li>
+                );
+              }
               return (
-                <li key={`${passage.path}:${passage.startLine}`}>
+                <li key={key}>
                   <strong id={sourceId}>{passageSource(passage)}</strong>
                   <span className="knowledge-passage-meta">
                     {passage.matched.length > 0
@@ -241,6 +313,14 @@ export function KnowledgeAsk({
                     >
                       在文件夹中显示
                     </button>
+                    <button
+                      className="ctl"
+                      type="button"
+                      aria-describedby={sourceId}
+                      onClick={() => toggle(key)}
+                    >
+                      不用这段
+                    </button>
                   </div>
                 </li>
               );
@@ -258,15 +338,21 @@ export function KnowledgeAsk({
             </button>
           ) : null}
           <div className="knowledge-actions">
-            <button className="ctl" type="button" onClick={askButler}>
+            <button className="ctl" type="button" disabled={!canExit} onClick={askButler}>
               交给管家回答
             </button>
-            <button className="ctl" type="button" onClick={remember}>
+            <button className="ctl" type="button" disabled={!canExit} onClick={remember}>
               存进记忆
             </button>
-            <button className="ctl" type="button" onClick={() => void copyTask()}>
+            <button
+              className="ctl"
+              type="button"
+              disabled={!canExit}
+              onClick={() => void copyTask()}
+            >
               复制为任务
             </button>
+            {canExit ? null : <span className="knowledge-passage-meta">{KEEP_ONE}</span>}
           </div>
         </>
       )}
