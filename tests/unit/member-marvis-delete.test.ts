@@ -1,5 +1,13 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return */
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -8,10 +16,37 @@ const corePromise = import('../../plugins/member-marvis/index.mjs');
 const driverPromise = import('../../plugins/member-marvis/fake-driver.mjs');
 const sessionsPromise = import('../../plugins/member-marvis/sessions.mjs');
 
+/** 宿主文件能力的替身：用系统临时目录里的真文件实现 ScopedFs 的五个方法，注入给 store 和 service。 */
+function makeScopedFs() {
+  return {
+    exists(path: string) {
+      return Promise.resolve(existsSync(path));
+    },
+    readText(path: string) {
+      return Promise.resolve(readFileSync(path, 'utf8'));
+    },
+    writeText(path: string, text: string) {
+      writeFileSync(path, text, 'utf8');
+      return Promise.resolve();
+    },
+    mkdir(path: string, options?: { recursive?: boolean }) {
+      mkdirSync(path, { recursive: options?.recursive ?? true });
+      return Promise.resolve();
+    },
+    rename(from: string, to: string) {
+      renameSync(from, to);
+      return Promise.resolve();
+    },
+  };
+}
+
+const openFs = () => makeScopedFs();
+
 function makeCtx() {
   const handlers = new Map<string, ((payload: any) => unknown)[]>();
   return {
     handlers,
+    fs: () => makeScopedFs(),
     on(type: string, fn: (payload: any) => unknown) {
       const list = handlers.get(type) ?? [];
       list.push(fn);
@@ -71,11 +106,14 @@ describe('member-marvis 对话号落盘与删除', () => {
     const { createMarvisSessionStore } = await sessionsPromise;
     const dataDir = mkdtempSync(join(tmpdir(), 'feng-marvis-delete-'));
     try {
-      const store = createMarvisSessionStore(dataDir);
-      store.add('g1', 'conv_1');
-      store.add('g1', 'conv_2');
+      const store = createMarvisSessionStore(dataDir, openFs);
+      await store.add('g1', 'conv_1');
+      await store.add('g1', 'conv_2');
       expect(readFileSync(join(dataDir, 'sessions.json'), 'utf8')).toContain('conv_2');
-      expect(createMarvisSessionStore(dataDir).idsFor('g1')).toEqual(['conv_1', 'conv_2']);
+      expect(await createMarvisSessionStore(dataDir, openFs).idsFor('g1')).toEqual([
+        'conv_1',
+        'conv_2',
+      ]);
     } finally {
       rmSync(dataDir, { recursive: true, force: true });
     }
@@ -90,9 +128,9 @@ describe('member-marvis 对话号落盘与删除', () => {
     try {
       ({ service, ctx } = await makeService(dataDir, driver));
       await promptOnce(service, 'g2');
-      const convId = createMarvisSessionStore(dataDir).idsFor('g2')[0] ?? '';
+      const convId = (await createMarvisSessionStore(dataDir, openFs).idsFor('g2'))[0] ?? '';
       expect(convId).toBe('conv_fake_1');
-      expect(createMarvisSessionStore(dataDir).idsFor('g2')).toEqual([convId]);
+      expect(await createMarvisSessionStore(dataDir, openFs).idsFor('g2')).toEqual([convId]);
 
       await ctx.fire('groups/session-deleted', {
         type: 'groups/session-deleted',
@@ -101,7 +139,7 @@ describe('member-marvis 对话号落盘与删除', () => {
         memberIds: ['marvis'],
       });
       expect(driver.deleted).toContain(convId);
-      expect(createMarvisSessionStore(dataDir).idsFor('g2')).toEqual([]);
+      expect(await createMarvisSessionStore(dataDir, openFs).idsFor('g2')).toEqual([]);
     } finally {
       await service?.dispose();
       rmSync(dataDir, { recursive: true, force: true });
@@ -118,12 +156,12 @@ describe('member-marvis 对话号落盘与删除', () => {
       const created = await driver.createConversation('还在跑');
       const convId = created.sessionId!;
       driver.conversations.get(convId)!.status = 'in_progress';
-      createMarvisSessionStore(dataDir).add('g3', convId);
+      await createMarvisSessionStore(dataDir, openFs).add('g3', convId);
 
       const results = await service.deleteSessions([{ sessionId: 'g3' }]);
       expect(results).toEqual([{ id: 'g3', ok: false, error: expect.stringContaining('正在跑') }]);
       expect(driver.deleted).not.toContain(convId);
-      expect(createMarvisSessionStore(dataDir).idsFor('g3')).toEqual([convId]);
+      expect(await createMarvisSessionStore(dataDir, openFs).idsFor('g3')).toEqual([convId]);
     } finally {
       await service?.dispose();
       rmSync(dataDir, { recursive: true, force: true });
@@ -139,12 +177,12 @@ describe('member-marvis 对话号落盘与删除', () => {
       ({ service } = await makeService(dataDir, driver));
       const created = await driver.createConversation('按号删');
       const convId = created.sessionId!;
-      createMarvisSessionStore(dataDir).add('g4', convId);
+      await createMarvisSessionStore(dataDir, openFs).add('g4', convId);
 
       const results = await service.deleteSessions([{ conversationId: convId }]);
       expect(results).toEqual([{ id: convId, ok: true, error: '' }]);
       expect(driver.deleted).toContain(convId);
-      expect(createMarvisSessionStore(dataDir).idsFor('g4')).toEqual([]);
+      expect(await createMarvisSessionStore(dataDir, openFs).idsFor('g4')).toEqual([]);
     } finally {
       await service?.dispose();
       rmSync(dataDir, { recursive: true, force: true });

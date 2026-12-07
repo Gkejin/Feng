@@ -1,8 +1,8 @@
 /**
  * M12 Marvis 会话号落盘：群会话编号 → 这个会话前后用过的 Marvis 对话编号。
  * 文件放在插件自己的数据目录，重启后还在；删对话走 Marvis 自己的接口，成功后才划掉记录。
+ * 文件读写走宿主给插件的文件能力（ctx.fs），不直接引 node:fs。
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 const SESSION_FILE = 'sessions.json';
@@ -37,17 +37,28 @@ function normalize(value) {
   return { version: VERSION, sessions };
 }
 
-export function createMarvisSessionStore(dataDir) {
+export function createMarvisSessionStore(dataDir, openFs) {
   const file = fileOf(dataDir);
+  const fs = file === '' || typeof openFs !== 'function' ? null : openFs([dataDir]);
   let cache = null;
 
-  function load() {
+  function needFs() {
+    if (fs === null) {
+      throw new Error(
+        'Marvis 会话号存储缺少文件能力：createMarvisSessionStore 需要传入打开文件能力的函数',
+      );
+    }
+    return fs;
+  }
+
+  async function load() {
     if (file === '') return { version: VERSION, sessions: {} };
     if (cache !== null) return cache;
+    const io = needFs();
     let parsed = null;
-    if (existsSync(file)) {
+    if (await io.exists(file)) {
       try {
-        parsed = JSON.parse(readFileSync(file, 'utf8'));
+        parsed = JSON.parse(await io.readText(file));
       } catch {
         parsed = null;
       }
@@ -56,30 +67,31 @@ export function createMarvisSessionStore(dataDir) {
     return cache;
   }
 
-  function save(record) {
+  async function save(record) {
     cache = normalize(record);
     if (file === '') return cache;
-    mkdirSync(dirname(file), { recursive: true });
+    const io = needFs();
+    await io.mkdir(dirname(file), { recursive: true });
     const tmp = file + '.tmp';
-    writeFileSync(tmp, JSON.stringify(cache, null, 2), 'utf8');
-    renameSync(tmp, file);
+    await io.writeText(tmp, JSON.stringify(cache, null, 2));
+    await io.rename(tmp, file);
     return cache;
   }
 
-  function all() {
-    const record = load();
+  async function all() {
+    const record = await load();
     return Object.fromEntries(Object.entries(record.sessions).map(([key, ids]) => [key, [...ids]]));
   }
 
-  function idsFor(sessionId) {
-    return [...(load().sessions[text(sessionId)] ?? [])];
+  async function idsFor(sessionId) {
+    return [...((await load()).sessions[text(sessionId)] ?? [])];
   }
 
-  function add(sessionId, conversationId) {
+  async function add(sessionId, conversationId) {
     const key = text(sessionId);
     const id = text(conversationId);
     if (key === '' || id === '') return all();
-    const record = load();
+    const record = await load();
     const ids = record.sessions[key] ?? [];
     if (!ids.includes(id)) ids.push(id);
     record.sessions[key] = ids;
@@ -87,10 +99,10 @@ export function createMarvisSessionStore(dataDir) {
   }
 
   /** 删除成功后划掉：只去掉这一个对话号；一个会话可能前后留过几个。 */
-  function forgetConversation(conversationId) {
+  async function forgetConversation(conversationId) {
     const id = text(conversationId);
     if (id === '') return all();
-    const record = load();
+    const record = await load();
     for (const [key, ids] of Object.entries(record.sessions)) {
       const left = ids.filter((item) => item !== id);
       if (left.length === 0) delete record.sessions[key];
@@ -100,10 +112,10 @@ export function createMarvisSessionStore(dataDir) {
   }
 
   /** 群会话彻底删掉时清掉整个会话的登记。 */
-  function forgetSession(sessionId) {
+  async function forgetSession(sessionId) {
     const key = text(sessionId);
-    if (key === '' || !(key in load().sessions)) return all();
-    const record = load();
+    if (key === '' || !(key in (await load()).sessions)) return all();
+    const record = await load();
     delete record.sessions[key];
     return save(record);
   }
@@ -111,8 +123,8 @@ export function createMarvisSessionStore(dataDir) {
   return { file, load, save, all, idsFor, add, forgetConversation, forgetSession };
 }
 
-export function rememberConversation(dataDir, sessionId, conversationId) {
-  return createMarvisSessionStore(dataDir).add(sessionId, conversationId);
+export async function rememberConversation(dataDir, openFs, sessionId, conversationId) {
+  return createMarvisSessionStore(dataDir, openFs).add(sessionId, conversationId);
 }
 
 function itemIds(item) {
@@ -148,7 +160,7 @@ function itemResultId(item, resolved) {
  */
 export async function deleteMarvisSessions(items, options = {}) {
   const driver = options.driver;
-  const store = options.store ?? createMarvisSessionStore(options.dataDir ?? '');
+  const store = options.store ?? createMarvisSessionStore(options.dataDir ?? '', options.openFs);
   const list = Array.isArray(items) ? items : [items];
   const results = [];
   const deleted = new Set();
@@ -157,7 +169,9 @@ export async function deleteMarvisSessions(items, options = {}) {
     const resolved = itemIds(item);
     const id = itemResultId(item, resolved);
     const ids =
-      resolved.conversationId !== '' ? [resolved.conversationId] : store.idsFor(resolved.sessionId);
+      resolved.conversationId !== ''
+        ? [resolved.conversationId]
+        : await store.idsFor(resolved.sessionId);
     if (ids.length === 0) {
       results.push({ id, ok: true, error: '' });
       continue;
@@ -172,13 +186,13 @@ export async function deleteMarvisSessions(items, options = {}) {
       }
       try {
         await driver.deleteConversation(conversationId);
-        store.forgetConversation(conversationId);
+        await store.forgetConversation(conversationId);
       } catch (error) {
         errors.push(error instanceof Error ? error.message : String(error));
       }
     }
-    if (resolved.sessionId !== '' && store.idsFor(resolved.sessionId).length === 0) {
-      store.forgetSession(resolved.sessionId);
+    if (resolved.sessionId !== '' && (await store.idsFor(resolved.sessionId)).length === 0) {
+      await store.forgetSession(resolved.sessionId);
     }
     results.push({ id, ok: errors.length === 0, error: errors.join('；') });
   }

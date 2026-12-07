@@ -336,16 +336,17 @@ export function createMarvisService(options = {}) {
       : typeof resources.dataDir === 'string' && resources.dataDir !== ''
         ? resources.dataDir
         : defaultMarvisDataDir();
-  const sessionStore = options.sessionStore ?? createMarvisSessionStore(dataDir);
+  const sessionStore =
+    options.sessionStore ?? createMarvisSessionStore(dataDir, (allow) => ctx.fs({ allow }));
 
   async function forgetGroupSession(sessionId) {
-    const ids = sessionStore.idsFor(sessionId);
+    const ids = await sessionStore.idsFor(sessionId);
     if (ids.length === 0) return [];
     const results = await deleteMarvisSessions(
       ids.map((conversationId) => ({ conversationId })),
       { driver, store: sessionStore },
     );
-    if (results.every((item) => item.ok)) sessionStore.forgetSession(sessionId);
+    if (results.every((item) => item.ok)) await sessionStore.forgetSession(sessionId);
     return results;
   }
 
@@ -930,7 +931,7 @@ ${MARVIS_REOPEN_HINT}`
         const created = await driver.createConversation(text);
         session.conversationId = str(created?.sessionId);
         if (session.conversationId !== '') {
-          sessionStore.add(session.id, session.conversationId);
+          await sessionStore.add(session.id, session.conversationId);
         }
         if (session.conversationId === '') {
           throw new Error('Marvis 新建对话后没有拿到对话编号');

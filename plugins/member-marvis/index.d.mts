@@ -1,4 +1,5 @@
 import type { MarvisDriver } from './fake-driver.mjs';
+import type { MarvisScopedFs } from './sessions.mjs';
 export declare const MARVIS_MEMBER_ID: 'marvis';
 export declare const MARVIS_CONFIRM_APPROVAL_TYPE: 'marvis_confirm';
 export declare const MARVIS_AUTO_CONFIRM_SETTING: 'autoConfirm.marvis';
@@ -14,7 +15,10 @@ export interface MarvisService {
   forgetGroupSession(
     sessionId: string,
   ): Promise<ReadonlyArray<{ id: string; ok: boolean; error: string }>>;
-  readonly sessionStore: { idsFor(sessionId: string): string[]; all(): Record<string, string[]> };
+  readonly sessionStore: {
+    idsFor(sessionId: string): Promise<string[]>;
+    all(): Promise<Record<string, string[]>>;
+  };
   readonly dataDir: string;
   handleAcpCommand(payload: Record<string, unknown>): Promise<Record<string, unknown>>;
   handleApprovalDecision(payload: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -47,8 +51,11 @@ export interface MarvisServiceOptions {
   watchMs?: number;
   /** 插件数据目录：对话号落这里，重启后还在；不给就按 FENG_DATA_DIR 找。 */
   dataDir?: string;
-  /** 宿主上下文：给 on 就订阅 groups/session-deleted，插件关掉时退订。 */
-  ctx?: { on?(event: string, handler: (payload: unknown) => unknown): unknown };
+  /** 宿主上下文：给 on 就订阅 groups/session-deleted，插件关掉时退订；给 fs 就用它读写插件数据目录。 */
+  ctx?: {
+    on?(event: string, handler: (payload: unknown) => unknown): unknown;
+    fs?(scope?: { allow?: readonly string[]; readonlyAllow?: readonly string[] }): MarvisScopedFs;
+  };
   /** 插件资源：给 provide 就登记 member-marvis:service。 */
   resources?: { provide?(name: string, value: unknown): unknown; dataDir?: string };
   /** 直接给登记函数；优先于 resources.provide。 */
