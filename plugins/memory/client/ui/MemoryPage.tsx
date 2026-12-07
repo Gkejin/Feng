@@ -24,7 +24,7 @@ import {
 import { baseName, groupByFolder, groupByProject, sectionOf } from './folder-groups';
 import { lineRange, type MemoryPageTarget } from './memory-hash';
 import { MemoryCheckTools, MemorySyncTools } from './MemoryTools';
-import { searchesOnKey } from './search-keys';
+import { searchAllowed, searchesOnKey } from './search-keys';
 import {
   refreshClients,
   refreshHealth,
@@ -653,7 +653,7 @@ export function MemoryPage({
   };
 
   const search = async (): Promise<void> => {
-    if (fullQuery.trim() === '') return;
+    if (!searchAllowed(fullQuery, busy)) return;
     setBusy('正在搜索…');
     try {
       const state = await run({ op: 'searchProjectFiles', query: fullQuery });
@@ -1179,6 +1179,7 @@ export function MemoryPage({
               className="btn"
               type="button"
               onClick={() => void search()}
+              disabled={busy !== ''}
               data-testid="memory-full-search"
             >
               搜索

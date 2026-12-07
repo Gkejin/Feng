@@ -127,6 +127,7 @@
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `searchesOnKey(key, composing)` | 函数 | 全文搜索框按回车就搜；输入法选字时的回车是选字，不算，免得拿半截拼音去搜。 |
+| `searchAllowed(query, busy)` | 函数 | 全文搜索能不能发：写了字、页上没别的事在忙（含正在搜）才发，免得连点发两次。 |
 
 ### `client/ui/session.ts`
 
