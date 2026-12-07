@@ -114,6 +114,24 @@ describe('M11 共享与隔离', () => {
     expect(memory.read('member', keyA, 'u-1', 'profile')?.content).toBe('A 群记忆');
     expect(memory.read('member', keyB, 'u-1', 'profile')?.content).toBe('B 群记忆');
   });
+
+  it('存储键和插件的 memoryStorageGroupId 对齐：成员共享给空串、隔离给群号、群记忆给群号', () => {
+    const { memory } = makeStore();
+    const cases = [
+      { scope: 'member', shareAcrossGroups: true, expected: '' },
+      { scope: 'member', shareAcrossGroups: false, expected: 'group-a' },
+      { scope: 'group', shareAcrossGroups: true, expected: 'group-a' },
+      { scope: 'group', shareAcrossGroups: false, expected: 'group-a' },
+    ] as const;
+    for (const { scope, shareAcrossGroups: share, expected } of cases) {
+      const fromStore = memory.storageGroupId(scope, 'group-a', share);
+      const fromPlugin = memoryStorageGroupId(scope, 'group-a', {
+        'memory.shareAcrossGroups': share,
+      });
+      expect(fromStore).toBe(expected);
+      expect(fromStore).toBe(fromPlugin);
+    }
+  });
 });
 
 describe('M11 勾选加载与首句拼装', () => {

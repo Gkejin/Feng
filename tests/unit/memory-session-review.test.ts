@@ -87,6 +87,18 @@ describe('会话复查', () => {
     expect(JSON.stringify(report)).not.toContain('hunter2');
   });
 
+  it('一条工具结果既标出错、文字又命中错误码，只算 1 次失败', () => {
+    const text = line({
+      role: 'toolResult',
+      isError: true,
+      content: [{ type: 'text', text: 'EACCES C:/x' }],
+    });
+    const report = reviewSessions([{ id: 's1', text }], 1000);
+    const message = report.issues.find((issue) => issue.code === 'session-tool-errors')?.message;
+    expect(message).toContain('1 次');
+    expect(message).not.toContain('2 次');
+  });
+
   it('损坏行只记数量，不阻断整份会话', () => {
     const report = reviewSessions(
       [{ id: 's1', text: '坏行\n' + line({ role: 'user', content: '任务' }) }],

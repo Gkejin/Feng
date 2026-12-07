@@ -103,11 +103,11 @@ export function reviewSessions(sessions, now = Date.now(), options = {}) {
         }
       }
       if (row['role'] === 'toolResult') {
-        if (row['isError'] === true) toolErrors += 1;
-        const result = textOf(row['content']);
-        if (
+        if (row['isError'] === true) {
+          toolErrors += 1;
+        } else if (
           /\b(?:EACCES|EPERM|ENOSPC|ENOENT|ETIMEDOUT|ECONNRESET)\b|权限不足|磁盘空间不足|命令不存在/.test(
-            result,
+            textOf(row['content']),
           )
         ) {
           toolErrors += 1;

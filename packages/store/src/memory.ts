@@ -154,7 +154,7 @@ export function createMemoryStore(
   }
 
   function storageGroupId(scope: MemoryScope, groupId: string, shareAcrossGroups: boolean): string {
-    return scope === 'group' || shareAcrossGroups ? groupId : '';
+    return scope === 'group' ? groupId : shareAcrossGroups ? '' : groupId;
   }
 
   function recordChange(
