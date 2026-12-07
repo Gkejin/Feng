@@ -10,6 +10,15 @@ function 排除此目录(名称: string, 配置: 范围配置): boolean {
   return 配置.排除目录名.includes(名称);
 }
 
+// 和扫描图的 MAX_KNOWLEDGE_BYTES（plugins/knowledge/server/knowledge-search.mjs）同口径：单份 1 MB，不跨包引用。
+const 索引文件大小上限 = 1024 * 1024;
+
+function 扩展名合用(名称: string, 配置: 范围配置): boolean {
+  const 点号 = 名称.lastIndexOf('.');
+  const 扩展名 = 点号 > 0 ? 名称.slice(点号).toLowerCase() : '';
+  return 配置.文件扩展名.some((项) => 项.toLowerCase() === 扩展名);
+}
+
 function 收集递归文件(根目录: string, 配置: 范围配置, 目标: string[]): void {
   let 条目;
   try {
@@ -23,9 +32,7 @@ function 收集递归文件(根目录: string, 配置: 范围配置, 目标: str
       if (!排除此目录(条目项.name, 配置)) 收集递归文件(完整路径, 配置, 目标);
       continue;
     }
-    const 点号 = 条目项.name.lastIndexOf('.');
-    const 扩展名 = 点号 > 0 ? 条目项.name.slice(点号) : '';
-    if (条目项.isFile() && 配置.文件扩展名.includes(扩展名)) {
+    if (条目项.isFile() && 扩展名合用(条目项.name, 配置)) {
       目标.push(完整路径);
     }
   }
@@ -109,6 +116,10 @@ export function 枚举待索引文件(配置: 范围配置, 跳过清单?: strin
       } catch {
         if (跳过清单 !== undefined) 跳过清单.push(文件路径);
         console.warn('跳过读不到的文件：' + 文件路径);
+        continue;
+      }
+      if (状态.size > 索引文件大小上限) {
+        if (跳过清单 !== undefined) 跳过清单.push(文件路径);
         continue;
       }
       结果.push({

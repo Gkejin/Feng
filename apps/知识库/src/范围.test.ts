@@ -157,6 +157,42 @@ describe('索引范围配置', () => {
     expect(路径属于范围(join(根目录, '项目甲/项目知识库/交接/回执.md'), 配置)).toBe(false);
   });
 
+  it('扩展名不分大小写，README.MD 也进枚举', () => {
+    delete process.env.FENG_USER_DATA_DIR;
+    const 根目录 = 临时根目录();
+    const 配置: 范围配置 = {
+      索引范围: [{ 名称: '记忆仓库', 根目录, 遍历: '递归' }],
+      排除目录名: 默认排除目录名,
+      文件扩展名: ['.md'],
+      单块最多字数: 800,
+    };
+    writeFileSync(join(根目录, 'README.MD'), '# 说明\n');
+    writeFileSync(join(根目录, '普通.md'), '# 普通\n');
+    const 文件表 = 枚举待索引文件(配置)
+      .map((项) => 项.相对路径)
+      .sort();
+    expect(文件表).toEqual(['README.MD', '普通.md']);
+  });
+
+  it('超过 1 MB 的文件不进枚举，小文件照收', () => {
+    delete process.env.FENG_USER_DATA_DIR;
+    const 根目录 = 临时根目录();
+    const 配置: 范围配置 = {
+      索引范围: [{ 名称: '记忆仓库', 根目录, 遍历: '递归' }],
+      排除目录名: 默认排除目录名,
+      文件扩展名: ['.md'],
+      单块最多字数: 800,
+    };
+    const 大文件 = join(根目录, '巨大.md');
+    const 小文件 = join(根目录, '小文件.md');
+    writeFileSync(大文件, Buffer.alloc(1024 * 1024 + 1, 0x61));
+    writeFileSync(小文件, '# 小文件\n');
+    const 跳过清单: string[] = [];
+    const 文件表 = 枚举待索引文件(配置, 跳过清单).map((项) => 项.相对路径);
+    expect(文件表).toEqual(['小文件.md']);
+    expect(跳过清单).toEqual([大文件]);
+  });
+
   it('一层子目录范围的根目录读不到时不抛错并报出来', () => {
     delete process.env.FENG_USER_DATA_DIR;
     const 根目录 = 临时根目录();
