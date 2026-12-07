@@ -147,8 +147,18 @@ export function startBySelf(center, actor, input, now) {
   if (task.container || !isLeaf(center, task)) return fail('这件有下级，接下级那件');
   const unmet = unmetDependencies(center, task);
   if (unmet.length > 0) return fail(`等前面的 ${unmet.join('、')} 做完并把改动并回去才能接`);
+  // 自己交了还没验收的件不拦自己开工：撞的是同一个做的人（交回记录的成员或最后的领取人）
+  // 的待验收件，就照常开工，不让主助手撞上自己没验的件干等（t1616 被自己没验的 t1615 拦下）。
+  // 进行中的件照旧算撞，别人的待验收件也照旧拦。
   const clash = [...center.tasks.values()].find(
-    (other) => other.id !== task.id && HOLDING.has(other.status) && scopesOverlap(task, other),
+    (other) =>
+      other.id !== task.id &&
+      HOLDING.has(other.status) &&
+      scopesOverlap(task, other) &&
+      !(
+        other.status === STATUS.submitted &&
+        (str(other.submission?.memberId) === who || str(other.lastMemberId) === who)
+      ),
   );
   if (clash !== undefined) {
     const holder = clash.claim?.memberId ?? '等验收';
