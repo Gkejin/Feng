@@ -20,7 +20,7 @@ import {
   type GroupView,
   type MemberLook,
 } from '@host';
-import { composerValue, DRAFT_SAVE_DELAY_MS } from './composer-draft';
+import { composerValue, DRAFT_SAVE_DELAY_MS, failedSendPlacement } from './composer-draft';
 import { MentionMenu, useMentionPicker } from './MentionList';
 import { MENTION_ALL, mentionToken } from './mention-token';
 import { QueueBar } from './QueueBar';
@@ -128,8 +128,11 @@ export function Composer({
   );
   // 拖放的监听、塞进来的话要用此刻的正文和附件：经这个引用取，不必跟着每个字重挂。
   const latest = useRef({ value, chips });
+  // 此刻是哪个对话的输入框：发出去等回话时切走了，没发成的话不能落进新对话的框。
+  const currentKey = useRef(draftKey);
   useEffect(() => {
     latest.current = { value, chips };
+    currentKey.current = draftKey;
   });
   const setText = (next: string): void => {
     setLocalValue(next);
@@ -262,6 +265,7 @@ export function Composer({
     }
     const typed = value;
     const files = chips;
+    const sentKey = draftKey;
     const body = withAttachments(typed, files);
     // 发出去之前把没交的草稿作废：不然它晚一步交上去，刚发出去的话又回到框里。
     cancelSave();
@@ -269,9 +273,13 @@ export function Composer({
     setLocalChips([]);
     const sent = running.length > 0 && !now ? await ws.enqueue(body) : await ws.send(body);
     if (!sent) {
-      setLocalValue(typed);
-      setLocalChips(files);
-      remember(typed, files);
+      if (failedSendPlacement(sentKey, currentKey.current) === 'box') {
+        setLocalValue(typed);
+        setLocalChips(files);
+        remember(typed, files);
+      } else if (sentKey !== '' && !archived) {
+        ws.saveDraft(sentKey, { text: typed, attachments: files });
+      }
     }
   }
 
