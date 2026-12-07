@@ -136,6 +136,13 @@ export interface WorktreeUndoResult {
   readonly reason: string;
 }
 
+/** 撤回记录的前后全文：列表只截前 120 字，命令 undoDetail 取整段用于就地对比。beforeText 为 null 表示改之前没有这个文件。 */
+export interface WorktreeUndoDetail {
+  readonly id: string;
+  readonly beforeText: string | null;
+  readonly afterText: string;
+}
+
 export interface WorktreesStateView {
   readonly rows: readonly WorktreeRecord[];
   readonly op: string;
@@ -151,6 +158,8 @@ export interface WorktreesStateView {
   readonly notice?: string;
   /** 一次撤回结果，跟 notice 分开：notice 照旧发，undoResult 给界面结构化去重和定位。 */
   readonly undoResult?: WorktreeUndoResult;
+  /** 命令 undoDetail 带回的撤回记录前后全文，点开对比时才有，用完即走不存库。 */
+  readonly undoDetail?: WorktreeUndoDetail;
   /** 找 at 之前最近的恢复点：找到给出编号、标签和打点时间，找不到说为什么没有。 */
   readonly checkpointBefore?: WorktreeCheckpointAnchor;
   /**
@@ -261,6 +270,17 @@ function isWorktreeUndoResult(value: unknown): value is WorktreeUndoResult {
     isNonEmptyString(value['entryId']) &&
     typeof value['relativePath'] === 'string' &&
     typeof value['reason'] === 'string'
+  );
+}
+
+function isWorktreeUndoDetail(value: unknown): value is WorktreeUndoDetail {
+  if (!isRecord(value)) {
+    return false;
+  }
+  return (
+    isNonEmptyString(value['id']) &&
+    isNullableString(value['beforeText']) &&
+    typeof value['afterText'] === 'string'
   );
 }
 
@@ -392,6 +412,7 @@ export function parseWorktreesStateEvent(value: unknown): WorktreesStateEvent | 
     undoTotal,
     undoOffset,
     undoResult,
+    undoDetail,
   } = state;
   if (
     !Array.isArray(rows) ||
@@ -407,7 +428,8 @@ export function parseWorktreesStateEvent(value: unknown): WorktreesStateEvent | 
     (notice !== undefined && typeof notice !== 'string') ||
     (checkpointBefore !== undefined && !isWorktreeCheckpointAnchor(checkpointBefore)) ||
     (checkpointForMessage !== undefined && !isWorktreeCheckpointAnchor(checkpointForMessage)) ||
-    (undoResult !== undefined && !isWorktreeUndoResult(undoResult))
+    (undoResult !== undefined && !isWorktreeUndoResult(undoResult)) ||
+    (undoDetail !== undefined && !isWorktreeUndoDetail(undoDetail))
   ) {
     return null;
   }
@@ -426,6 +448,7 @@ export function parseWorktreesStateEvent(value: unknown): WorktreesStateEvent | 
       ...(checkpointBefore === undefined ? {} : { checkpointBefore }),
       ...(checkpointForMessage === undefined ? {} : { checkpointForMessage }),
       ...(undoResult === undefined ? {} : { undoResult }),
+      ...(undoDetail === undefined ? {} : { undoDetail }),
       ...(isNonNegativeInteger(undoTotal) ? { undoTotal } : {}),
       ...(isNonNegativeInteger(undoOffset) ? { undoOffset } : {}),
     },

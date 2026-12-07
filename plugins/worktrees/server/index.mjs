@@ -407,6 +407,7 @@ export default async function apply(ctx, resources) {
     checkpointForMessage = null,
     undoPage = null,
     undoResult = null,
+    undoDetail = null,
   ) => {
     const undoOffset = undoPage === null ? 0 : undoPage.offset;
     // 恢复点借同一张 undo 表存，但不算写入记录：排除后再分页，
@@ -461,6 +462,7 @@ export default async function apply(ctx, resources) {
         ...(checkpointForMessage === null ? {} : { checkpointForMessage }),
         ...(notice === '' ? {} : { notice }),
         ...(undoResultOut === null ? {} : { undoResult: undoResultOut }),
+        ...(undoDetail === null ? {} : { undoDetail }),
       },
     });
   };
@@ -2187,6 +2189,43 @@ export default async function apply(ctx, resources) {
               } catch (error) {
                 emitState('previewUndoCheckpoint', [messageOf(error)]);
               }
+              return;
+            }
+            case 'undoDetail': {
+              // 看撤回记录的前后全文：直接从记录里取存好的 beforeText/afterText，
+              // 列表只截前 120 字，这里不另读文件，也不用受控句柄。
+              const id = str(payload['id']);
+              const entry = id === '' ? null : store.getUndo(id);
+              if (entry === null) {
+                emitState('undoDetail', ['找不到这条改动记录']);
+                return;
+              }
+              if (isNonUndoableRecord(entry) || isCheckpointRecord(entry)) {
+                emitState('undoDetail', ['这条没有可看的改动前后全文']);
+                return;
+              }
+              if (entry.state !== 'available') {
+                emitState('undoDetail', ['这条已经撤回过了']);
+                return;
+              }
+              if (Date.now() >= entry.deadline) {
+                emitState('undoDetail', ['过了 24 小时，这处改动不能再撤，也不再给看全文']);
+                return;
+              }
+              audit(entry.taskId, `wt-undo-detail-${entry.id}`, 'path', {
+                action: 'worktree_undo_detail',
+                entryId: entry.id,
+                path: entry.path,
+                kind: entry.kind,
+              });
+              emitState('undoDetail', [], null, null, '', null, null, null, null, null, {
+                id: entry.id,
+                beforeText:
+                  entry.beforeText === null || entry.beforeText === undefined
+                    ? null
+                    : entry.beforeText,
+                afterText: typeof entry.afterText === 'string' ? entry.afterText : '',
+              });
               return;
             }
             case 'undoCheckpoint':

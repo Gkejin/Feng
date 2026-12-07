@@ -60,6 +60,12 @@ export interface WorktreesUndoPageCommand {
   readonly offset?: number;
 }
 
+/** 看撤回记录的前后全文：id 是撤回记录编号，全文直接从记录取，不读文件。 */
+export interface WorktreesUndoDetailCommand {
+  readonly op: 'undoDetail';
+  readonly id: string;
+}
+
 /**
  * 撤回落盘后写状态：写失败重试两次，仍失败返回 null，由调用方提醒文件已回退但记录没改过来。
  * 文件早已回退、记录仍可撤时也用它补标，不重复动文件。
