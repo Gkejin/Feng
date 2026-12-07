@@ -38,11 +38,18 @@ export interface WorktreeUndoPage {
    * 撤回中心按界面已显示的条数当偏移翻页，排除后偏移才和已显示条数对得上。
    */
   readonly excludeRelativePath?: string;
+  /**
+   * 只取 relative_path 等于这个值的条目（跟 excludeRelativePath 配对）：恢复点借同一张表存，
+   * 按哨兵单独分页才不会被越来越多的写入记录挤掉。跟 excludeRelativePath 互斥。
+   */
+  readonly relativePath?: string;
 }
 
 /** 撤回记录计数的口径：和分页一样能排除恢复点这类借同一张表存的条目。 */
 export interface WorktreeUndoCount {
   readonly excludeRelativePath?: string;
+  /** 只数 relative_path 等于这个值的条目（恢复点按哨兵单独计数）。 */
+  readonly relativePath?: string;
 }
 
 export interface WorktreeMergeUpdate {
@@ -71,6 +78,8 @@ export interface WorktreeStore {
   ) => readonly WorktreeUndoRecord[];
   /** 撤回记录总数：界面据此写「还有 N 条」，分页时不必把整表读出来。 */
   readonly countUndo: (worktreeId?: string, options?: WorktreeUndoCount) => number;
+  /** 恢复点里每件任务最早一条的编号：按 taskId 分组取 createdAt 最小，没有 taskId 的不算。 */
+  readonly listCheckpointFirstIds: (relativePath: string) => readonly string[];
   readonly getUndo: (id: string) => WorktreeUndoRecord | null;
   readonly updateUndo: (id: string, update: WorktreeUndoStateUpdate) => WorktreeUndoRecord | null;
   /** 合并/删副本时把仍可撤销的条目标成失效，不让他们换了状态还能假装能撤。 */
@@ -262,6 +271,32 @@ export function createWorktreeStore(store: Store): WorktreeStore {
   const countUndoByWorktreeWithoutPath = db.prepare(
     'SELECT COUNT(*) AS total FROM worktree_undo_entries WHERE worktree_id = ? AND relative_path <> ?',
   );
+  // 恢复点借同一张表存：按哨兵只取恢复点自己分页和计数，写入记录再多也挤不掉。
+  const selectUndoAllWithPath = db.prepare(
+    `SELECT ${undoFields} FROM worktree_undo_entries WHERE relative_path = ?
+     ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+  );
+  const selectUndoByWorktreeWithPath = db.prepare(
+    `SELECT ${undoFields} FROM worktree_undo_entries WHERE worktree_id = ? AND relative_path = ?
+     ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+  );
+  const countUndoAllWithPath = db.prepare(
+    'SELECT COUNT(*) AS total FROM worktree_undo_entries WHERE relative_path = ?',
+  );
+  const countUndoByWorktreeWithPath = db.prepare(
+    'SELECT COUNT(*) AS total FROM worktree_undo_entries WHERE worktree_id = ? AND relative_path = ?',
+  );
+  // 每件任务最早那条恢复点的编号：createdAt 最小、同一刻取 id 最小；没有 taskId 的不算。
+  // 在 SQL 里算，只把每件任务一条的编号带回来，不把全部恢复点读进内存。
+  const selectCheckpointFirstIds = db.prepare(
+    `SELECT e1.id AS id FROM worktree_undo_entries e1
+     WHERE e1.relative_path = ? AND e1.task_id IS NOT NULL AND e1.task_id <> ''
+       AND NOT EXISTS (
+         SELECT 1 FROM worktree_undo_entries e2
+         WHERE e2.relative_path = ? AND e2.task_id = e1.task_id
+           AND (e2.created_at < e1.created_at OR (e2.created_at = e1.created_at AND e2.id < e1.id))
+       )`,
+  );
   const insertUndoRow = db.prepare(
     undoHasConversationId
       ? `INSERT INTO worktree_undo_entries (
@@ -394,6 +429,12 @@ export function createWorktreeStore(store: Store): WorktreeStore {
     },
     listUndo: (worktreeId, page) => {
       const { limit, offset } = pageWindow(page);
+      const relativePath = page?.relativePath;
+      if (relativePath !== undefined) {
+        return worktreeId === undefined
+          ? listUndoRows(selectUndoAllWithPath, relativePath, limit, offset)
+          : listUndoRows(selectUndoByWorktreeWithPath, worktreeId, relativePath, limit, offset);
+      }
       const excludeRelativePath = page?.excludeRelativePath;
       if (excludeRelativePath === undefined) {
         return worktreeId === undefined
@@ -411,6 +452,12 @@ export function createWorktreeStore(store: Store): WorktreeStore {
           );
     },
     countUndo: (worktreeId, options) => {
+      const relativePath = options?.relativePath;
+      if (relativePath !== undefined) {
+        return worktreeId === undefined
+          ? countOf(countUndoAllWithPath, relativePath)
+          : countOf(countUndoByWorktreeWithPath, worktreeId, relativePath);
+      }
       const excludeRelativePath = options?.excludeRelativePath;
       if (excludeRelativePath === undefined) {
         return worktreeId === undefined
@@ -421,6 +468,10 @@ export function createWorktreeStore(store: Store): WorktreeStore {
         ? countOf(countUndoAllWithoutPath, excludeRelativePath)
         : countOf(countUndoByWorktreeWithoutPath, worktreeId, excludeRelativePath);
     },
+    listCheckpointFirstIds: (relativePath) =>
+      (selectCheckpointFirstIds.all(relativePath, relativePath) as { id: string }[]).map(
+        (row) => row.id,
+      ),
     getUndo: (id) => firstUndo(selectUndoById, id),
     updateUndo: (id, update) => {
       const result = updateUndoState.run(

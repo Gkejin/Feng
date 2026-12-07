@@ -408,6 +408,7 @@ export default async function apply(ctx, resources) {
     undoPage = null,
     undoResult = null,
     undoDetail = null,
+    checkpointPage = null,
   ) => {
     const undoOffset = undoPage === null ? 0 : undoPage.offset;
     // 恢复点借同一张 undo 表存，但不算写入记录：排除后再分页，
@@ -419,8 +420,22 @@ export default async function apply(ctx, resources) {
     });
     // 总数单独查：这一页只有 UNDO_PAGE_SIZE 条，界面据此写「还有 N 条」。
     const undoTotal = store.countUndo(undefined, { excludeRelativePath: CHECKPOINT_RECORD_MARKER });
-    // 恢复点照旧单独取最新一页，回到恢复点那条路不受翻页影响。
-    const checkpointEntries = store.listUndo(undefined, { limit: UNDO_PAGE_SIZE, offset: 0 });
+    // 恢复点借同一张 undo 表存：按哨兵只取恢复点自己分页，写入记录再多也挤不掉。
+    // 回到恢复点、预览恢复点那条路仍按 id 直接找记录，不受这里翻页影响。
+    const checkpointOffset = checkpointPage === null ? 0 : checkpointPage.offset;
+    const checkpointEntries = store.listUndo(undefined, {
+      limit: UNDO_PAGE_SIZE,
+      offset: checkpointOffset,
+      relativePath: CHECKPOINT_RECORD_MARKER,
+    });
+    // 总数按哨兵单独数；「是不是这件任务最早一条」在全部恢复点里算（SQL 聚合，不整表读进来）。
+    const checkpointTotal = store.countUndo(undefined, { relativePath: CHECKPOINT_RECORD_MARKER });
+    // 简化的 store 未必有这个口：拿不到就把每条都当「不是最早」，不挡状态发布。
+    const firstOfTaskIds = new Set(
+      typeof store.listCheckpointFirstIds === 'function'
+        ? store.listCheckpointFirstIds(CHECKPOINT_RECORD_MARKER)
+        : [],
+    );
     // 等撤回批准期间，给在等的记录/恢复点条目标上当前审批卡编号；有结果就删，这条就不再带。
     const attachPendingApproval = (item) => {
       if (item === null || item === undefined) {
@@ -452,11 +467,16 @@ export default async function apply(ctx, resources) {
         ...(pathResolution === null ? {} : { pathResolution }),
         undoHistory: undoEntries.map(toUndoItem).map(attachPendingApproval),
         checkpoints: checkpointEntries
-          .map(toCheckpointItem)
+          .map((entry) => {
+            const item = toCheckpointItem(entry);
+            return item === null ? null : { ...item, firstOfTask: firstOfTaskIds.has(item.id) };
+          })
           .map(attachPendingApproval)
           .filter((item) => item !== null),
         undoTotal,
         undoOffset,
+        checkpointTotal,
+        checkpointOffset,
         ...(undoPreview === null ? {} : { undoPreview }),
         ...(checkpointBefore === null ? {} : { checkpointBefore }),
         ...(checkpointForMessage === null ? {} : { checkpointForMessage }),
@@ -2051,6 +2071,27 @@ export default async function apply(ctx, resources) {
               const offset =
                 Number.isFinite(offsetValue) && offsetValue > 0 ? Math.floor(offsetValue) : 0;
               emitState('undoHistoryPage', [], null, null, '', null, null, null, { offset });
+              return;
+            }
+            case 'checkpointHistoryPage': {
+              // 恢复点单独按页取：写入记录再多也挤不掉，照 undoHistoryPage 的写法带 offset。
+              const offsetValue = Number(payload['offset']);
+              const offset =
+                Number.isFinite(offsetValue) && offsetValue > 0 ? Math.floor(offsetValue) : 0;
+              emitState(
+                'checkpointHistoryPage',
+                [],
+                null,
+                null,
+                '',
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                { offset },
+              );
               return;
             }
             case 'create':

@@ -65,6 +65,8 @@ export interface WorktreeCheckpointItem {
   readonly undoneAt: number | null;
   /** 等回到恢复点批准期间的审批卡编号；没在等时不写，界面「去批准」据此定位。 */
   readonly pendingApprovalId?: string;
+  /** 这件任务在全部恢复点里最早的一条；没有 taskId 的不标。 */
+  readonly firstOfTask?: boolean;
 }
 
 /** 撤销检查点前的预览：文件清单、审批闸门和预览后版本校验值。 */
@@ -172,6 +174,10 @@ export interface WorktreesStateView {
   readonly undoTotal?: number;
   /** 这一页撤回记录的起点（从 0 计），界面据此往前翻页。 */
   readonly undoOffset?: number;
+  /** 恢复点总数：checkpoints 只带最新一页，界面据此写「还有 N 个」。 */
+  readonly checkpointTotal?: number;
+  /** 这一页恢复点的起点（从 0 计）。 */
+  readonly checkpointOffset?: number;
 }
 
 export interface WorktreesStateEvent {
@@ -331,7 +337,8 @@ function isWorktreeCheckpointItem(value: unknown): value is WorktreeCheckpointIt
     typeof value['createdAt'] === 'number' &&
     typeof value['deadline'] === 'number' &&
     isNullableNumber(value['undoneAt']) &&
-    (value['pendingApprovalId'] === undefined || isNonEmptyString(value['pendingApprovalId']))
+    (value['pendingApprovalId'] === undefined || isNonEmptyString(value['pendingApprovalId'])) &&
+    (value['firstOfTask'] === undefined || typeof value['firstOfTask'] === 'boolean')
   );
 }
 
@@ -411,6 +418,8 @@ export function parseWorktreesStateEvent(value: unknown): WorktreesStateEvent | 
     checkpointForMessage,
     undoTotal,
     undoOffset,
+    checkpointTotal,
+    checkpointOffset,
     undoResult,
     undoDetail,
   } = state;
@@ -451,6 +460,8 @@ export function parseWorktreesStateEvent(value: unknown): WorktreesStateEvent | 
       ...(undoDetail === undefined ? {} : { undoDetail }),
       ...(isNonNegativeInteger(undoTotal) ? { undoTotal } : {}),
       ...(isNonNegativeInteger(undoOffset) ? { undoOffset } : {}),
+      ...(isNonNegativeInteger(checkpointTotal) ? { checkpointTotal } : {}),
+      ...(isNonNegativeInteger(checkpointOffset) ? { checkpointOffset } : {}),
     },
   };
 }

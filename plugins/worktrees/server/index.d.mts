@@ -41,22 +41,34 @@ export interface WorktreeUndoPageQuery {
   readonly offset?: number;
   /** 跳过 relative_path 等于这个标记的条目（撤回中心用它排除恢复点）。 */
   readonly excludeRelativePath?: string;
+  /** 只取 relative_path 等于这个值的条目（恢复点按哨兵单独分页），跟 excludeRelativePath 互斥。 */
+  readonly relativePath?: string;
 }
 
 /** 撤回记录计数的口径：和分页一样能排除恢复点。 */
 export interface WorktreeUndoCountQuery {
   readonly excludeRelativePath?: string;
+  /** 只数 relative_path 等于这个值的条目（恢复点按哨兵单独计数）。 */
+  readonly relativePath?: string;
 }
 
 /** 插件从 store 服务读撤回记录的两个口：分页读一页、单独求总数。 */
 export interface WorktreesUndoReadStore {
   listUndo(worktreeId?: string, page?: WorktreeUndoPageQuery): readonly unknown[];
   countUndo(worktreeId?: string, options?: WorktreeUndoCountQuery): number;
+  /** 恢复点里每件任务最早一条的编号，没有 taskId 的不算。 */
+  listCheckpointFirstIds(relativePath: string): readonly string[];
 }
 
 /** 翻更早撤回记录的命令：offset 是要跳过的条数，不认负数。 */
 export interface WorktreesUndoPageCommand {
   readonly op: 'undoHistoryPage';
+  readonly offset?: number;
+}
+
+/** 翻更早恢复点的命令：offset 是要跳过的条数，不认负数。 */
+export interface WorktreesCheckpointPageCommand {
+  readonly op: 'checkpointHistoryPage';
   readonly offset?: number;
 }
 
