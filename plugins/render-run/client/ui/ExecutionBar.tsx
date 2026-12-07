@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { explainError } from '@feng/contracts';
 import {
   CHAT_COMPOSER,
@@ -35,6 +35,7 @@ import {
   useDeterminacy,
   useDetail,
 } from './session';
+import { rerunSender } from './rerun-sender';
 
 const MAX_LINES = 2000;
 const VIRTUAL_FROM = 200;
@@ -130,6 +131,9 @@ function FailedActions({
   const [files, setFiles] = useState<readonly string[]>(step.paths);
   const [error, setError] = useState('');
   const [lastPatch, setLastPatch] = useState<Record<string, unknown> | null>(null);
+  // 两种重跑共用一道闸：上一次没回话时再点不发，这段时间按钮灰掉。
+  const sender = useMemo(() => rerunSender((payload) => host.backend.command(payload)), [host]);
+  const [rerunning, setRerunning] = useState(false);
 
   const patchOf = (): Record<string, unknown> => {
     if (choice === 'path') {
@@ -143,22 +147,32 @@ function FailedActions({
   const reason = (failure: unknown): string =>
     failure instanceof Error ? failure.message : String(failure);
   const rerun = async (patch: Record<string, unknown>): Promise<void> => {
+    const sent = sender.rerun(sessionId, step.id, patch);
+    if (sent === null) return;
     setError('');
     setLastPatch(patch);
+    setRerunning(true);
     try {
-      await host.backend.command({ op: 'rerun', sessionId, stepId: step.id, patch });
+      await sent;
       setOpen(false);
     } catch (failure) {
       setError('没能按改过的这一步重跑：' + reason(failure));
+    } finally {
+      setRerunning(false);
     }
   };
   const rerunAll = async (): Promise<void> => {
+    const sent = sender.rerunAll(sessionId);
+    if (sent === null) return;
     setError('');
     setLastPatch(null);
+    setRerunning(true);
     try {
-      await host.backend.command({ op: 'rerunAll', sessionId });
+      await sent;
     } catch (failure) {
       setError('没能整轮重跑：' + reason(failure));
+    } finally {
+      setRerunning(false);
     }
   };
   // 三个说法跟审批卡「改一步」那三项同名（plugins/approvals/client/ui/fields.ts）。
@@ -258,6 +272,7 @@ function FailedActions({
                     type="button"
                     className="btn btn-primary"
                     aria-disabled={nothingToPick}
+                    disabled={rerunning}
                     onClick={() => {
                       if (!nothingToPick) void rerun(patchOf());
                     }}
@@ -280,7 +295,12 @@ function FailedActions({
             {error !== '' && lastPatch !== null && (
               <p className="rerun-error" role="alert">
                 {error}{' '}
-                <button type="button" className="link-btn" onClick={() => void rerun(lastPatch)}>
+                <button
+                  type="button"
+                  className="link-btn"
+                  disabled={rerunning}
+                  onClick={() => void rerun(lastPatch)}
+                >
                   重试
                 </button>
               </p>
@@ -293,6 +313,7 @@ function FailedActions({
         type="button"
         className="link-btn"
         aria-describedby={titleId}
+        disabled={rerunning}
         onClick={() => void rerunAll()}
       >
         整轮重跑
@@ -312,7 +333,12 @@ function FailedActions({
       {error !== '' && lastPatch === null && (
         <p className="rerun-error" role="alert">
           {error}{' '}
-          <button type="button" className="link-btn" onClick={() => void rerunAll()}>
+          <button
+            type="button"
+            className="link-btn"
+            disabled={rerunning}
+            onClick={() => void rerunAll()}
+          >
             重试
           </button>
         </p>

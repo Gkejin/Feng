@@ -42,6 +42,13 @@
 | --- | --- | --- |
 | `default` | 默认导出 | 执行条：成员一轮里的工具调用和计划折成一行，展开看每一步和证据。跟着基座的 render-run 插件开关。 |
 
+### `client/ui/rerun-sender.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `RerunSender` | 接口 |  |
+| `rerunSender(command)` | 函数 |  |
+
 ### `client/ui/restore-gate.ts`
 
 | 导出 | 种类 | 说明 |
