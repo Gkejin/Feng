@@ -100,8 +100,8 @@ export const DISPATCH_INDEX = [
   {
     key: 'dispatch.feng.rules',
     groupName: '成员',
-    name: '固定规矩',
-    aliases: ['风的规矩', '风的固定规矩', '系统提示词', '风的提示词'],
+    name: '风的系统提示词',
+    aliases: ['风的规矩', '风的固定规矩', '系统提示词', '风的提示词', '固定规矩'],
   },
   {
     key: 'dispatch.feng.magpie',
