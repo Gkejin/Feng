@@ -26,6 +26,8 @@ interface BlockRow {
   readonly limit_bytes: number;
   readonly limit_lines: number;
   readonly updated_at: number;
+  /** 有值表示软删，日常读取不返回这些块；撤回中心靠它找回。 */
+  readonly deleted_at: number | null;
 }
 
 interface ChangeRow {
@@ -49,6 +51,10 @@ export interface MemoryStore {
   storageGroupId(scope: MemoryScope, groupId: string, shareAcrossGroups: boolean): string;
   write(input: MemoryWriteInput): MemoryWriteResult;
   undo(blockId: string, actor: string, expectedVersion: number): MemoryUndoResult;
+  /** 软删一条便签：正文留空、打删除标记，删除前的内容留在改动日志里供撤销找回。 */
+  remove(blockId: string, actor: string, expectedVersion: number): MemoryUndoResult;
+  /** 只列已删的便签，供撤回中心的「记忆」段用；list/get/read 默认不含它们。 */
+  listDeleted(): readonly MemoryBlock[];
   capacity(blockId: string): MemoryCapacity | null;
   changes(blockId: string): readonly MemoryChange[];
 }
@@ -120,10 +126,19 @@ export function createMemoryStore(
 ): MemoryStore {
   const db = store.db;
   const now = dependencies.now ?? Date.now;
-  const selectAll = db.prepare('SELECT * FROM memory_blocks ORDER BY updated_at ASC, id ASC');
+  const selectAll = db.prepare(
+    'SELECT * FROM memory_blocks WHERE deleted_at IS NULL ORDER BY updated_at ASC, id ASC',
+  );
+  // 撤销与删除内部要能取到已删块，所以对外的 get/read/list 另用带 deleted_at 过滤的语句。
   const selectById = db.prepare('SELECT * FROM memory_blocks WHERE id = ?');
+  const selectVisibleById = db.prepare(
+    'SELECT * FROM memory_blocks WHERE id = ? AND deleted_at IS NULL',
+  );
   const selectByKey = db.prepare(
-    'SELECT * FROM memory_blocks WHERE scope = ? AND group_id = ? AND member_id = ? AND label = ? ORDER BY id ASC LIMIT 1',
+    'SELECT * FROM memory_blocks WHERE deleted_at IS NULL AND scope = ? AND group_id = ? AND member_id = ? AND label = ? ORDER BY id ASC LIMIT 1',
+  );
+  const selectDeleted = db.prepare(
+    'SELECT * FROM memory_blocks WHERE deleted_at IS NOT NULL ORDER BY updated_at ASC, id ASC',
   );
   const selectChanges = db.prepare(
     'SELECT * FROM memory_changes WHERE block_id = ? ORDER BY version ASC, created_at ASC',
@@ -141,8 +156,12 @@ export function createMemoryStore(
       id, block_id, version, before_text, after_text, actor, created_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
   );
+  // 撤销删除时把 deleted_at 清空，正文取改动日志里删除前那一版。
   const rollbackBlock = db.prepare(
-    'UPDATE memory_blocks SET content = ?, version = ?, updated_at = ? WHERE id = ? AND version = ?',
+    'UPDATE memory_blocks SET content = ?, deleted_at = NULL, version = ?, updated_at = ? WHERE id = ? AND version = ?',
+  );
+  const removeBlock = db.prepare(
+    "UPDATE memory_blocks SET content = '', deleted_at = ?, version = ?, updated_at = ? WHERE id = ? AND version = ? AND deleted_at IS NULL",
   );
 
   function first(
@@ -367,8 +386,75 @@ export function createMemoryStore(
     }
   }
 
+  function remove(blockId: string, actor: string, expectedVersion: number): MemoryUndoResult {
+    const row = selectById.get(blockId) as BlockRow | undefined;
+    if (row?.deleted_at !== null) {
+      return { ok: false, code: 'memory-block-missing', error: `找不到便签 ${blockId}` };
+    }
+    const current = toBlock(row);
+    if (!Number.isInteger(expectedVersion)) {
+      return { ok: false, code: 'memory-version-required', error: '删除必须带当前版本号' };
+    }
+    if (current.version !== expectedVersion) {
+      return {
+        ok: false,
+        code: 'memory-version-conflict',
+        error: `记忆块版本对不上：传来 ${expectedVersion}，库里是 ${current.version}`,
+        current,
+      };
+    }
+    const savedActor = actor === '' ? 'unknown' : actor;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const deletedAt = now();
+      const updated = removeBlock.run(
+        deletedAt,
+        current.version + 1,
+        now(),
+        blockId,
+        expectedVersion,
+      );
+      if (Number(updated.changes) !== 1) {
+        throw Object.assign(new Error('便签已被其他人改过，请先加载最新版'), {
+          code: 'memory-version-conflict',
+          current: first(selectById, blockId),
+        });
+      }
+      const deleted = first(selectById, blockId)!;
+      const change: MemoryChange = {
+        id: nextId(db, 'memory_changes', 'mc-'),
+        blockId,
+        version: deleted.version,
+        beforeText: current.content,
+        afterText: '',
+        actor: savedActor,
+        createdAt: now(),
+      };
+      insertChange.run(
+        change.id,
+        change.blockId,
+        change.version,
+        change.beforeText,
+        change.afterText,
+        change.actor,
+        change.createdAt,
+      );
+      db.exec('COMMIT');
+      return { ok: true, block: deleted, change };
+    } catch (error: unknown) {
+      db.exec('ROLLBACK');
+      const err = error as Error & { code?: string; current?: MemoryBlock | null };
+      return {
+        ok: false,
+        code: err.code ?? 'memory-delete-failed',
+        error: err.message,
+        ...(err.code === 'memory-version-conflict' ? { current: err.current ?? null } : {}),
+      };
+    }
+  }
+
   function capacity(blockId: string): MemoryCapacity | null {
-    const block = first(selectById, blockId);
+    const block = first(selectVisibleById, blockId);
     if (block === null) {
       return null;
     }
@@ -386,11 +472,13 @@ export function createMemoryStore(
 
   return {
     list: () => (selectAll.all() as unknown as BlockRow[]).map(toBlock),
-    get: (id) => first(selectById, id),
+    listDeleted: () => (selectDeleted.all() as unknown as BlockRow[]).map(toBlock),
+    get: (id) => first(selectVisibleById, id),
     read: (scope, groupId, memberId, label) => first(selectByKey, scope, groupId, memberId, label),
     storageGroupId,
     write,
     undo,
+    remove,
     capacity,
     changes: (blockId) => (selectChanges.all(blockId) as unknown as ChangeRow[]).map(toChange),
   };

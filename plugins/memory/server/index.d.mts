@@ -1,4 +1,4 @@
-/** M11 记忆插件服务端 apply 的最小声明，只供单测动态 import 使用。 */
+/** M11 记忆插件服务端 apply 的最小声明，只供单测动态 import 使用；命令含 deleteNote，撤回记录带可选 deleted。 */
 export interface MemoryPluginContext {
   readonly [service: string]: unknown;
   /**

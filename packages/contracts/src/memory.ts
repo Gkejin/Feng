@@ -322,12 +322,15 @@ export interface MemoryUndoItem {
   readonly createdAt: number;
   readonly beforeText: string;
   readonly afterText: string;
+  /** 撤回中心里这条是「删掉了便签」：撤销它把整条便签找回来。 */
+  readonly deleted?: boolean;
 }
 
 /** 记忆插件认的命令：类型、解析和壳的白名单都从这一份来，加命令只改这里。 */
 export const MEMORY_COMMAND_OPS = [
   'write',
   'undo',
+  'deleteNote',
   'capacity',
   'list',
   'read',
@@ -642,7 +645,8 @@ function isUndoItem(value: unknown): value is MemoryUndoItem {
     typeof value['actor'] === 'string' &&
     typeof value['createdAt'] === 'number' &&
     typeof value['beforeText'] === 'string' &&
-    typeof value['afterText'] === 'string'
+    typeof value['afterText'] === 'string' &&
+    (value['deleted'] === undefined || typeof value['deleted'] === 'boolean')
   );
 }
 

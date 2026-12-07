@@ -1,5 +1,5 @@
 /**
- * M11 记忆插件服务端：write / undo / capacity / list / read / compose。
+ * M11 记忆插件服务端：write / undo / deleteNote / capacity / list / read / compose。
  * 数据和打码由 packages/store 与 packages/redact 提供；本文件只做事件接线与错误回包。
  */
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
@@ -1344,6 +1344,43 @@ export default async function apply(ctx, resources) {
       return withSync(response, memoryStore, latestValues());
     }
 
+    if (op === 'deleteNote') {
+      const blockId = str(record['blockId']);
+      const current = memoryStore.get(blockId);
+      if (typeof record['expectedVersion'] !== 'number') {
+        return failure(op, 'memory-version-required', '删除便签必须带当前版本号', { current });
+      }
+      if (current !== null && current.version !== record['expectedVersion']) {
+        return failure(op, 'memory-version-conflict', '便签已被其他人改过，请先加载最新版', {
+          current,
+        });
+      }
+      const result = memoryStore.remove(
+        blockId,
+        str(record['actor'], 'unknown'),
+        record['expectedVersion'],
+      );
+      if (!result.ok) {
+        return failure(
+          op,
+          result.code ?? 'memory-delete-failed',
+          result.code === 'memory-block-missing'
+            ? '找不到这条便签，可能已经删了'
+            : (result.error ?? '删除便签失败'),
+          { ...(result.current === undefined ? {} : { current: result.current }) },
+        );
+      }
+      const response = {
+        op,
+        block: result.block,
+        change: result.change,
+        capacity: memoryStore.capacity(blockId),
+        changes: memoryStore.changes(blockId),
+        blocks: memoryStore.list(),
+      };
+      return withSync(response, memoryStore, latestValues());
+    }
+
     if (op === 'remoteSync') {
       // 手动上传：不管自动推送开关，只要填了地址就跑一次；没填地址只回「只做本机同步」。
       const latest = latestValues();
@@ -1373,8 +1410,9 @@ export default async function apply(ctx, resources) {
     }
 
     if (op === 'undoHistory') {
-      const undoHistory = memoryStore
-        .list()
+      const deleted = memoryStore.listDeleted();
+      const deletedIds = new Set(deleted.map((block) => block.id));
+      const undoHistory = [...memoryStore.list(), ...deleted]
         .map((block) => {
           const change = memoryStore.changes(block.id).at(-1);
           return change === undefined
@@ -1387,6 +1425,7 @@ export default async function apply(ctx, resources) {
                 createdAt: change.createdAt,
                 beforeText: change.beforeText,
                 afterText: change.afterText,
+                ...(deletedIds.has(block.id) ? { deleted: true } : {}),
               };
         })
         .filter((item) => item !== null)
