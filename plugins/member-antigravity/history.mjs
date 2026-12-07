@@ -149,13 +149,19 @@ function fileOpsOf(fs) {
 }
 
 /** agy 命令行在哪：先看环境变量，再看 %LOCALAPPDATA%/agy/bin/agy.exe。 */
-async function agyExecutable(env, fs) {
+async function agyExecutable(env) {
   const fromEnv = typeof env?.PAI_CLEAN_AGY === 'string' ? env.PAI_CLEAN_AGY.trim() : '';
   if (fromEnv !== '') return fromEnv;
   const local = typeof env?.LOCALAPPDATA === 'string' ? env.LOCALAPPDATA.trim() : '';
   if (local === '') return '';
   const exe = join(local, 'agy', 'bin', 'agy.exe');
-  return (await fs.exists(exe)) ? exe : '';
+  // agy 装在插件 scope 外，探测它不能用受限 fs；只读一个可执行文件在不在。
+  try {
+    await access(exe);
+    return exe;
+  } catch {
+    return '';
+  }
 }
 
 /** 一批对话号交给 Antigravity 自带的 clean 命令；脚本指过来的是 .js 时用当前 Node 起。 */
@@ -274,7 +280,7 @@ export async function deleteAntigravitySessions(options = {}) {
   }
   if (ids.length === 0) return results;
 
-  const agy = await agyExecutable(env, fs);
+  const agy = await agyExecutable(env);
   if (agy === '') {
     const fallback = await removeDirectly(cliDir, ids, fs, '没找到 Antigravity 命令行', log);
     return [...results, ...fallback.values()];
