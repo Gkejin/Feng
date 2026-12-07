@@ -15,7 +15,7 @@ const DECIDED: Readonly<Record<string, string>> = {
   approved: '已批准',
   rejected: '已拒绝',
   auto: '自动放行',
-  withdrawn: '已撤回',
+  withdrawn: '已取消',
   expired: '已失效',
 };
 /** 没登记的审批状态不把英文状态码露给人看。 */

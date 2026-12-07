@@ -59,7 +59,7 @@ export function WaitingSection({
               title={card.title}
               meta={`${nameOf(card.memberId)} ${when(card.createdAt)} 提出${
                 card.category === 'delete'
-                  ? ' · 请求删除'
+                  ? ' · 会删改文件'
                   : card.category === 'question'
                     ? ' · 问你'
                     : ''

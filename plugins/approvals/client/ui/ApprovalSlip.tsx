@@ -17,9 +17,9 @@ import { questionAnswers } from '@feng/contracts';
 const COMMAND_LINES = 3;
 const PATHS_SHOWN = 3;
 
-/** 已经没人等的签条顶上那句：撤回、成员退出、风重启三种说法。 */
+/** 已经没人等的签条顶上那句：成员不等了（已取消）、成员退出、风重启三种说法。 */
 function settledHead(status: string, restarted: boolean): string {
-  if (status === 'withdrawn') return '已撤回 · 成员不等了，这一步没做';
+  if (status === 'withdrawn') return '已取消 · 成员不等了，这一步没做';
   return restarted ? '已失效 · 风重启过，这一步没做' : '已失效 · 成员退出了，这一步没做';
 }
 
@@ -42,7 +42,7 @@ export function ApprovalSlip({
 }: {
   card: ApprovalCard | null;
   title: string;
-  /** 卡不在手上时照时间线记的状态画：已失效、已撤回的不再说「还在路上」。 */
+  /** 卡不在手上时照时间线记的状态画：已失效、已取消的不再说「还在路上」。 */
   status?: string;
   expiredBy?: string;
 }) {
