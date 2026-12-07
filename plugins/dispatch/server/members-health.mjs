@@ -12,6 +12,30 @@ import { isRecord, str } from './util.mjs';
 /** Magpie 探活失败时记的那一句：只在状态变了时记一次，不每轮刷屏。 */
 const MAGPIE_DOWN_NOTICE = 'Magpie 连不上，风成员先不派';
 
+/** 重置时刻可能是毫秒数，也可能写在说明文字里；取不到就当没有。 */
+function resetAtOf(...values) {
+  for (const value of values) {
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
+    if (typeof value !== 'string') continue;
+    const match = value.match(/20\d{2}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)/u);
+    if (match === null) continue;
+    const at = Date.parse(match[0]);
+    if (Number.isFinite(at)) return at;
+  }
+  return undefined;
+}
+
+/** 两个重置时刻取更早的还没到的那个；已经过了或认不出就不算。 */
+function earlierPendingResetAt(a, b, now) {
+  const left = Number(a);
+  const right = Number(b);
+  const leftOk = Number.isFinite(left) && left > now;
+  const rightOk = Number.isFinite(right) && right > now;
+  if (!leftOk) return rightOk ? right : undefined;
+  if (!rightOk) return left;
+  return Math.min(left, right);
+}
+
 /** 当前实例的额度窗口；状态接口经 quotaView 读到它，插件关掉时清空。 */
 let activeQuotaStore = null;
 
@@ -31,6 +55,8 @@ export function createMembersHealth(shared) {
   activeQuotaStore = quotaStore;
   /** 体检报出额度有问题的成员：这些成员先不派活，等体检说好了再派。 */
   const quotaBlockedMembers = new Set();
+  /** 同一份体检行里记下的重置时刻：名额快照告诉任务中心什么时候能再派。 */
+  const quotaReportResetAt = new Map();
 
   /** 从成员事件里挑出额度事件：本身带着 window/resetAt，或套在 quota/update 里都认。 */
   function quotaEventFields(payload) {
@@ -232,19 +258,32 @@ export function createMembersHealth(shared) {
     const report = isRecord(payload?.['report']) ? payload['report'] : {};
     const rows = Array.isArray(report['rows']) ? report['rows'] : [];
     const blocked = new Set();
+    const resetAtByMember = new Map();
     for (const row of rows) {
       if (!isRecord(row) || typeof row['id'] !== 'string') continue;
       const checks = Array.isArray(row['checks']) ? row['checks'] : [];
-      if (
-        checks.some(
-          (check) => isRecord(check) && check['name'] === 'quota' && check['status'] === '有问题',
-        )
-      ) {
-        blocked.add(row['id']);
+      const quotaCheck = checks.find(
+        (check) => isRecord(check) && check['name'] === 'quota' && check['status'] === '有问题',
+      );
+      if (quotaCheck === undefined) continue;
+      blocked.add(row['id']);
+      const resetAt = resetAtOf(
+        quotaCheck['resetAt'],
+        row['resetAt'],
+        quotaCheck['detail'],
+        row['line'],
+      );
+      if (resetAt !== undefined) {
+        resetAtByMember.set(
+          row['id'],
+          earlierPendingResetAt(resetAtByMember.get(row['id']), resetAt, 0),
+        );
       }
     }
     quotaBlockedMembers.clear();
+    quotaReportResetAt.clear();
     for (const memberId of blocked) quotaBlockedMembers.add(memberId);
+    for (const [memberId, resetAt] of resetAtByMember) quotaReportResetAt.set(memberId, resetAt);
     for (const memberId of new Set(
       [...blocked, ...shared.state.deferredDispatches.values()].map((item) =>
         typeof item === 'string' ? item : item.config.memberId,
@@ -272,24 +311,42 @@ export function createMembersHealth(shared) {
     return counts;
   }
 
+  /** 额度用完的成员最早还没到的重置时刻：额度窗口和体检额度行里取，都没有就是 undefined。 */
+  function quotaResetAtOf(memberId, now) {
+    let earliest = quotaReportResetAt.get(memberId);
+    const windows = shared.state.memberQuota?.members?.[memberId]?.windows;
+    if (isRecord(windows)) {
+      for (const window of Object.values(windows)) {
+        if (isRecord(window)) earliest = earlierPendingResetAt(earliest, window['resetAt'], now);
+      }
+    }
+    return earlierPendingResetAt(earliest, undefined, now);
+  }
+
   /**
-   * 任务中心右栏用的逐成员名额快照（只读）：上限、在跑数、空着原因，现算不落盘、不对外写。
-   * 成员来源：配置里的成员、在岗表、在跑的、额度有问题的。
+   * 任务中心右栏用的逐成员名额快照（只读）：上限、在跑数、空着原因，额度用完时带最早的重置时刻，
+   * 现算不落盘、不对外写。成员来源：配置里的成员、在岗表、在跑的、额度有问题的。
    */
   function memberCapacity() {
     const running = runningCountsByMember();
+    const now = Date.now();
     const members = new Set([
       ...Object.keys(shared.state.memberQuota?.members ?? {}),
       ...Object.keys(shared.state.memberQuota?.duty ?? {}),
       ...Object.keys(running),
       ...quotaBlockedMembers,
     ]);
-    return [...members].map((id) => ({
-      id,
-      limit: shared.limitOf(id),
-      running: running[id] ?? 0,
-      reason: memberIdleReason(id),
-    }));
+    return [...members].map((id) => {
+      const reason = memberIdleReason(id);
+      const resetAt = reason === 'quota' ? quotaResetAtOf(id, now) : undefined;
+      return {
+        id,
+        limit: shared.limitOf(id),
+        running: running[id] ?? 0,
+        reason,
+        ...(resetAt === undefined ? {} : { resetAt }),
+      };
+    });
   }
 
   /** 空着原因：额度问题优先，再休息、不在岗、内存不够；都没有给空串。 */
