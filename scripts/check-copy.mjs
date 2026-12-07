@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { dirname, join, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // 文案里的数字两边留半角空格：界面设计规范 05 第 375 行「已改 4 项」「共 14 件」。
@@ -313,9 +313,36 @@ export function copySpacingProblems(repoRoot) {
   return problems;
 }
 
+/** 只查传进来的这些文件（绝对路径或相对仓库根），返回「文件:行: 说明」；lint-staged 传暂存文件时用。 */
+export function copySpacingProblemsInFiles(repoRoot, files) {
+  const problems = [];
+  for (const file of files) {
+    const absolute = isAbsolute(file) ? file : join(repoRoot, file);
+    let text;
+    try {
+      text = readFileSync(absolute, 'utf8');
+    } catch {
+      continue;
+    }
+    const name = isAbsolute(file) ? file : relative(repoRoot, absolute).split(sep).join('/');
+    for (const issue of retiredNameIssues(text)) problems.push(`${name}:${issue}`);
+    text.split(/\r?\n/).forEach((line, index) => {
+      for (const issue of copySpacingIssues(line)) {
+        problems.push(`${name}:${index + 1}: ${issue}`);
+      }
+    });
+  }
+  return problems;
+}
+
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const repoRoot = process.argv[2] ?? join(dirname(fileURLToPath(import.meta.url)), '..');
-  const problems = copySpacingProblems(repoRoot);
+  const defaultRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const args = process.argv.slice(2);
+  // 带 --files 只查这些文件（lint-staged 传暂存文件），不带时照旧全仓查，可选第一个参数指仓库根。
+  const problems =
+    args[0] === '--files'
+      ? copySpacingProblemsInFiles(defaultRoot, args.slice(1))
+      : copySpacingProblems(args[0] ?? defaultRoot);
   if (problems.length > 0) {
     console.error(problems.join('\n'));
     console.error(

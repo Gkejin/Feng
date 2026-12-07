@@ -8,3 +8,5 @@ export const RETIRED_NAMES: Readonly<Record<string, string>>;
 export function retiredNameIssues(text: string): string[];
 /** 插件客户端标题和清单名字不一致的地方，每处一句；没有 package.json 或取不到 title 的跳过。 */
 export function pluginTitleIssues(repoRoot: string): string[];
+/** 只查传进来的这些文件（绝对路径或相对仓库根），返回「文件:行: 说明」。 */
+export function copySpacingProblemsInFiles(repoRoot: string, files: readonly string[]): string[];

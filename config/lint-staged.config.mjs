@@ -1,6 +1,7 @@
-// 提交前只检查暂存的文件：不跑类型检查；只查格式、私人路径和密钥，几秒内结束。
-// 不跑单测：单测由各张卡的验收命令在提交前跑。原因：钩子跑单测要占好几分钟，全程握着
-// 提交锁（.git/index.lock），别的成员等锁超过 10 分钟会被判定没做完。
+// 提交前只检查暂存的文件：格式、私人路径、密钥、文案，以及改到插件/外壳时跑对应的静态单测，
+// 几秒到二十秒内结束。静态单测只跑固定的几份（导入边界、插件依赖、插件边界、外壳放行），两类
+// 文件同时命中合成一条 vitest，不另起进程；全部单测仍由各张卡的验收命令在提交前跑（钩子跑全量
+// 单测要占好几分钟、全程握着 .git/index.lock，别的成员等锁会超时）。
 // 钩子只检查、不写回工作区（原因见 docs/诊断/按路径提交时钩子写回旧版.md）：带 --no-stash 和
 // --no-hide-partially-staged，lint-staged 不备份、不还原、不 git add，工作区在提交开始后又变也不会
 // 被写回旧版或留下冲突标记。格式不合规时钩子报错拦下，先跑 `npx pnpm format <文件>` 再交。
@@ -8,6 +9,50 @@
 // （prettier 的 --config / --ignore-path 与 format 脚本相同，只是只检查、不写盘）。
 // 私人路径检查和密钥检查按同一批暂存文件跑：check-private-paths --files、
 // scan-secrets --files 都只查传进来的文件，规则和全仓扫描一致，几秒内结束。
+
+const VITEST = 'npx vitest run --config config/vitest.config.ts';
+const PLUGIN_BOUNDARY_TESTS = [
+  'tests/unit/plugin-server-import-boundary.test.ts',
+  'tests/unit/o3-plugin-deps.test.ts',
+  'tests/unit/plugin-boundaries.test.ts',
+];
+const SHELL_ALLOWED_OPS = 'tests/unit/shell-allowed-ops.test.ts';
+
+/**
+ * 一批暂存的源码文件 → 只查这些文件的文案检查，加上按需的一条合并 vitest 命令。
+ * 插件 .mjs 跑导入边界/插件依赖/插件边界三份；插件 client 的 .ts/.tsx 或外壳 main.ts 跑外壳
+ * 放行；两类同时命中合成一条 vitest。lint-staged 每个 glob 各起一次任务，所以这三处命中共用
+ * 一个 glob 和这个函数，保证只跑一次。
+ */
+export function copyAndStaticTests(files) {
+  const list = Array.isArray(files) ? files : [files];
+  const commands = [];
+  const copyFiles = list.filter((file) => /\.(mjs|ts|tsx)$/.test(file));
+  if (copyFiles.length > 0) {
+    commands.push(`node scripts/check-copy.mjs --files ${copyFiles.join(' ')}`);
+  }
+  const targets = [];
+  if (list.some((file) => /^plugins\/.*\.mjs$/.test(file))) {
+    targets.push(...PLUGIN_BOUNDARY_TESTS);
+  }
+  if (
+    list.some(
+      (file) =>
+        /^plugins\/[^/]+\/client\/.*\.(ts|tsx)$/.test(file) || file === 'apps/shell/main.ts',
+    )
+  ) {
+    targets.push(SHELL_ALLOWED_OPS);
+  }
+  if (targets.length > 0) {
+    commands.push(`${VITEST} ${targets.join(' ')}`);
+  }
+  return commands;
+}
+
+// 文案检查按全仓扫描的源码范围取暂存文件：只查这些文件；顺带按文件类型跑静态单测。
+const SOURCE_GLOB =
+  '{apps/ui/src,apps/shell,apps/base/src,packages/contracts/src,plugins}/**/*.{mjs,ts,tsx}';
+
 export default {
   '*.{ts,tsx,mjs,cjs,js}': [
     // eslint 忽略掉的文件（config/eslint.config.js 的 ignores）不算错，不报警告
@@ -18,4 +63,5 @@ export default {
     'node scripts/check-private-paths.mjs --files',
     'node scripts/scan-secrets.mjs --files',
   ],
+  [SOURCE_GLOB]: copyAndStaticTests,
 };
