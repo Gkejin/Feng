@@ -18,6 +18,9 @@ import {
   WAIT_STOP_STATUSES,
 } from './wait.mjs';
 
+/** 等交回时订的推送：状态变化和派活通知都要；通知正文从连接帧里自己抄。 */
+const WAIT_PUSH_EVENTS = Object.freeze(['task_changed', 'dispatch_notice']);
+
 export const SUPPORTED_PROTOCOL_VERSION = '2025-06-18';
 
 /** 派活只有风后台在跑才行：连不上时直接报这句，不静默写进任务库或待写文件。 */
@@ -1255,12 +1258,12 @@ export function createMcpServer(options = {}) {
       ? options.pushStream
       : options.pushStream === false
         ? null
-        : (taskId) => {
+        : (taskId, notices) => {
             const dataRoot = (process.env['FENG_DATA_DIR'] ?? '').trim();
             const pipeName = (process.env['FENG_MCP_PIPE'] ?? '').trim();
             // 没连活的风（单测、命令行）就不去订阅，免得碰本机正开着的管道。
             if (dataRoot === '' && pipeName === '') return null;
-            return openPipePushStream({ taskId });
+            return openWaitPushStream(taskId, notices);
           };
   const waitNow = typeof options.now === 'function' ? options.now : Date.now;
   const waitSleep = typeof options.sleep === 'function' ? options.sleep : sleep;
@@ -1487,6 +1490,99 @@ export function createMcpServer(options = {}) {
     return { value: { error: '管家没回话：管家插件可能没开，或者体检还没跑完' }, isError: true };
   }
 
+  /** 等的期间收到的派活通知：一帧一条，重复帧只记一次；没有编号的队列提醒也收。 */
+  function createWaitNotices() {
+    const list = [];
+    const seen = new Set();
+    return {
+      add(frame) {
+        if (!isRecord(frame) || frame.push !== 'dispatch_notice') return;
+        const payload = isRecord(frame.payload) ? frame.payload : {};
+        const kind = typeof payload.kind === 'string' ? payload.kind : '';
+        const message = typeof payload.message === 'string' ? payload.message : '';
+        if (kind === '' || message === '') return;
+        const at = typeof payload.at === 'number' && Number.isFinite(payload.at) ? payload.at : 0;
+        const taskId = typeof payload.taskId === 'string' ? payload.taskId : '';
+        const key = [kind, message, at, taskId].join('\0');
+        if (seen.has(key)) return;
+        seen.add(key);
+        list.push({
+          kind,
+          message,
+          at: at === 0 ? '' : new Date(at).toISOString(),
+          taskId,
+        });
+      },
+      value() {
+        return list.map((notice) => ({ ...notice }));
+      },
+    };
+  }
+
+  /** 给任意推送流套一层：next() 带回的帧抄进通知列表；真管道只叫醒，帧从连接上抄。 */
+  function watchWaitNotices(pushes, notices) {
+    if (pushes === null || typeof pushes.next !== 'function') return pushes;
+    return {
+      next: async () => {
+        const frame = await pushes.next();
+        notices.add(frame);
+        return frame;
+      },
+      close() {
+        if (typeof pushes.close === 'function') pushes.close();
+      },
+    };
+  }
+
+  /** 订阅等待推送：订状态和派活通知两类，从连接帧里自个儿解析通知（next() 不带载荷）。 */
+  async function openWaitPushStream(taskId, notices) {
+    let contracts = null;
+    try {
+      contracts = await import('@feng/contracts');
+    } catch {
+      contracts = null;
+    }
+    const events = [
+      contracts?.TASK_MCP_PUSH_TASK_CHANGED ?? WAIT_PUSH_EVENTS[0],
+      contracts?.TASK_MCP_PUSH_DISPATCH_NOTICE ?? WAIT_PUSH_EVENTS[1],
+    ];
+    let createConnection;
+    if (contracts !== null) {
+      try {
+        const net = await import('node:net');
+        const noticeEvent = events[1];
+        createConnection = (pipePath) => {
+          const socket = net.createConnection(pipePath);
+          let buffer = '';
+          socket.on('data', (chunk) => {
+            buffer += String(chunk);
+            const lines = buffer.split('\n');
+            buffer = lines.pop() ?? '';
+            for (const line of lines) {
+              let frame;
+              try {
+                frame = contracts.readTaskMcpServerFrame(line);
+              } catch {
+                continue;
+              }
+              if (frame === null || frame === undefined || !contracts.isTaskMcpPushFrame(frame))
+                continue;
+              if (frame.push === noticeEvent) notices.add(frame);
+            }
+          });
+          return socket;
+        };
+      } catch {
+        createConnection = undefined;
+      }
+    }
+    return openPipePushStream({
+      taskId,
+      events,
+      ...(createConnection === undefined ? {} : { createConnection }),
+    });
+  }
+
   /** 已经因某条事件回来过的记下来：同一条没进展再等不算新动静。按服务实例存，换连接重新算。 */
   const answeredWaitEvents = new Map();
 
@@ -1572,14 +1668,16 @@ export function createMcpServer(options = {}) {
     // 结束态：交回类加上无响应、卡住，再加事件哨兵，看到就当场回来，不用等超时。
     const endStatuses = Object.freeze([...WAIT_STOP_STATUSES, 'lost', 'stuck', eventStatus]);
     // 订阅管道推送：状态一变就叫醒，15 秒那一拍只当兜底；订阅不上照旧按间隔查。
+    const notices = createWaitNotices();
     let pushes = null;
     if (openPushStream !== null) {
       try {
-        pushes = await openPushStream(taskId);
+        pushes = await openPushStream(taskId, notices);
       } catch {
         pushes = null;
       }
     }
+    pushes = watchWaitNotices(pushes, notices);
     let result;
     try {
       result = await pollTask({
@@ -1658,6 +1756,7 @@ export function createMcpServer(options = {}) {
       ...(typeof lastProgressAt === 'number'
         ? { lastProgressAt: new Date(lastProgressAt).toISOString() }
         : {}),
+      notices: notices.value(),
       waitedMinutes: Math.round((result.waitedMs ?? 0) / 60_000),
       ...(result.activity !== null
         ? {
@@ -1711,14 +1810,16 @@ export function createMcpServer(options = {}) {
     }
     const maxMinutes = positiveNumber(args['maxMinutes'], WAIT_MAX_MIN);
     // 一条推送订阅整批共用，和命令行 --batch 一样；订阅不上（老版本的风、单测）就退回按间隔查。
+    const notices = createWaitNotices();
     let pushes = null;
     if (openPushStream !== null) {
       try {
-        pushes = await openPushStream('');
+        pushes = await openPushStream('', notices);
       } catch {
         pushes = null;
       }
     }
+    pushes = watchWaitNotices(pushes, notices);
     let result;
     try {
       result = await waitForBatch({
@@ -1743,6 +1844,7 @@ export function createMcpServer(options = {}) {
       returned: kind === 'all_returned',
       code: result.code,
       verdict: kind,
+      notices: notices.value(),
       ...(kind === 'decision'
         ? {
             taskId,

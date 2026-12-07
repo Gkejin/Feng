@@ -8,6 +8,22 @@ export declare const KNOWLEDGE_TOOL_NAMES: readonly string[];
 export declare const BUTLER_TOOL_NAMES: readonly string[];
 export declare const TOOL_NAMES: readonly string[];
 
+/** 等交回的期间从管道收到的派活通知；没有编号的队列提醒 taskId 是空串。 */
+export interface TaskWaitNotice {
+  readonly kind: string;
+  readonly message: string;
+  /** ISO 时间；推送没带时间时是空串。 */
+  readonly at: string;
+  readonly taskId: string;
+}
+
+/** 等交回用的推送订阅：next() 只叫醒，回执里可能带一帧通知。 */
+export interface TaskMcpPushSubscription {
+  next(): Promise<unknown>;
+  close?(): void;
+  readonly alive?: boolean;
+}
+
 export interface McpServer {
   handleMessage(message: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 }
@@ -32,4 +48,12 @@ export declare function createMcpServer(options?: {
   butler?: boolean;
   /** 管家确认卡挂在哪段群会话里。 */
   conversationId?: unknown;
+  /** 等交回时用的推送订阅：测试可注入，false 关掉；后两个参数是订阅事件和通知收集器。 */
+  pushStream?:
+    | false
+    | ((
+        taskId: string,
+        events?: readonly string[],
+        notices?: { add(frame: unknown): void },
+      ) => TaskMcpPushSubscription | null | Promise<TaskMcpPushSubscription | null>);
 }): McpServer;

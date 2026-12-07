@@ -439,14 +439,24 @@ export async function pollTask({
  * 等交回时订阅管道推送：连不上、这条管道不支持推送（老版本的风）都回 null，
  * pollTask 收到 null 就照旧按间隔查。
  */
-export async function openPipePushStream({ taskId = '', env = process.env } = {}) {
+export async function openPipePushStream({
+  taskId = '',
+  env = process.env,
+  events,
+  createConnection,
+} = {}) {
   try {
     const contracts = await import('@feng/contracts');
     if (typeof contracts.openTaskMcpPushStream !== 'function') return null;
     if (typeof contracts.resolveTaskMcpPushTarget !== 'function') return null;
     const target = await contracts.resolveTaskMcpPushTarget(env);
     if (target === null) return null;
-    return await contracts.openTaskMcpPushStream({ ...target, taskId });
+    return await contracts.openTaskMcpPushStream({
+      ...target,
+      taskId,
+      ...(events === undefined ? {} : { events }),
+      ...(createConnection === undefined ? {} : { createConnection }),
+    });
   } catch {
     return null;
   }
