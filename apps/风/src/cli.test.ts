@@ -1694,6 +1694,25 @@ function fakeTaskBridge(reply: { ok: boolean; error: string } = { ok: true, erro
   };
 }
 
+/** 请求一发出就报的那条动静（等模型回话、带 activity）：每次模型请求都发，不是这件事走到哪的动作。 */
+function isTurnBeat(call: TaskCommand): boolean {
+  return (
+    call.payload.action === 'heartbeat' &&
+    call.payload.input['activity'] === true &&
+    call.payload.input['doing'] === '等模型回话'
+  );
+}
+
+/** 发出的命令按先后列，去掉每次请求开始那条动静。 */
+function taskCalls(calls: readonly TaskCommand[]): TaskCommand[] {
+  return calls.filter((call) => !isTurnBeat(call));
+}
+
+/** 发出的动作按先后列，去掉每次请求开始那条动静。 */
+function actionsOf(calls: readonly TaskCommand[]): string[] {
+  return calls.filter((call) => !isTurnBeat(call)).map((call) => call.payload.action);
+}
+
 /** 桥收到的任务动作，去掉工具跑完立刻发的那条平安：那不是任务动作。 */
 function taskActionsOf(bridge: { calls: TaskCommand[] }): string[] {
   return bridge.calls.map((call) => call.payload.action).filter((action) => action !== 'heartbeat');
@@ -1900,6 +1919,36 @@ describe('命令行挂任务中心', () => {
       },
     );
 
+  it('等模型回话也算动静：请求一发出就报一次带 activity 的心跳，首个事件超时重发时再报一次', async () => {
+    const bridge = fakeTaskBridge();
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      // 第一炮一个流事件都不给，等看门狗掐掉重发；重发那次正常回话。
+      if (calls === 1) return createAssistantMessageEventStream();
+      return streamOf(replyOf('状态：做完'));
+    };
+    const lines: string[] = [];
+    const code = await runWithTask(
+      { taskId: 't12' },
+      { streamFn, taskBridge: bridge, timeoutMs: 10, log: (line) => lines.push(line) },
+    );
+    expect(code).toBe(0);
+    expect(calls).toBe(2);
+    const activity = bridge.calls.filter(
+      (call) => call.payload.action === 'heartbeat' && call.payload.input.activity === true,
+    );
+    // 一次在请求开始（turn_start），一次在看门狗重发同一请求时。
+    expect(activity).toHaveLength(2);
+    expect(activity[0]?.payload.input.doing).toBe('等模型回话');
+    // 重发那一下记一行日志
+    expect(
+      lines.some(
+        (line) => line.includes('"reason":"first-event-timeout"') && line.includes('"attempt":1'),
+      ),
+    ).toBe(true);
+  });
+
   it('带 --task-id 开工标在做，做完交回', async () => {
     const bridge = fakeTaskBridge();
     const code = await runWithTask(
@@ -1911,14 +1960,14 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'submit']);
     for (const call of bridge.calls) {
       expect(call.pluginId).toBe('task-board');
       expect(call.event).toBe('task-board/command');
       expect(call.payload.op).toBe('center');
       expect(call.payload.requestId).not.toBe('');
     }
-    const [start, submit] = bridge.calls;
+    const [start, submit] = taskCalls(bridge.calls);
     expect(start?.payload.actor).toEqual({ role: 'scheduler', memberId: '小风' });
     expect(start?.payload.input).toMatchObject({ taskId: 't12', who: '小风' });
     expect(submit?.payload.actor).toEqual({ role: 'dispatcher', memberId: '小风' });
@@ -1937,9 +1986,12 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'stuck']);
-    expect(bridge.calls[1]?.payload.actor).toEqual({ role: 'dispatcher', memberId: 'feng' });
-    expect(bridge.calls[1]?.payload.input).toMatchObject({
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'stuck']);
+    expect(taskCalls(bridge.calls)[1]?.payload.actor).toEqual({
+      role: 'dispatcher',
+      memberId: 'feng',
+    });
+    expect(taskCalls(bridge.calls)[1]?.payload.input).toMatchObject({
       taskId: 't12',
       reason: '没有权限改配置',
     });
@@ -1956,8 +2008,8 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
-    expect(bridge.calls[1]?.payload.input).toMatchObject({
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'submit']);
+    expect(taskCalls(bridge.calls)[1]?.payload.input).toMatchObject({
       taskId: 't12',
       summary: '状态：已完成',
     });
@@ -1974,8 +2026,8 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
-    expect(bridge.calls[1]?.payload.input).toMatchObject({
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'submit']);
+    expect(taskCalls(bridge.calls)[1]?.payload.input).toMatchObject({
       taskId: 't12',
       summary: '状态：完成',
     });
@@ -1993,8 +2045,8 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'stuck']);
-    expect(bridge.calls[1]?.payload.input).toMatchObject({
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'stuck']);
+    expect(taskCalls(bridge.calls)[1]?.payload.input).toMatchObject({
       taskId: 't12',
       reason: '没有权限改配置',
     });
@@ -2011,8 +2063,8 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'stuck']);
-    expect(bridge.calls[1]?.payload.input).toMatchObject({
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'stuck']);
+    expect(taskCalls(bridge.calls)[1]?.payload.input).toMatchObject({
       taskId: 't12',
       reason: '状态：知道',
     });
@@ -2029,8 +2081,8 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'stuck']);
-    expect(bridge.calls[1]?.payload.input).toMatchObject({
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'stuck']);
+    expect(taskCalls(bridge.calls)[1]?.payload.input).toMatchObject({
       taskId: 't12',
       reason: `交回没写状态行，请主助手看会话记录：${reply.slice(0, 200)}`,
     });
@@ -2057,8 +2109,8 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
-    expect(bridge.calls[1]?.payload.input).toMatchObject({
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'submit']);
+    expect(taskCalls(bridge.calls)[1]?.payload.input).toMatchObject({
       taskId: 't12',
       summary: '状态：做完',
     });
@@ -2076,8 +2128,8 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
-    expect(bridge.calls[1]?.payload.input).toMatchObject({
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'submit']);
+    expect(taskCalls(bridge.calls)[1]?.payload.input).toMatchObject({
       taskId: 't12',
       summary: '状态：做完',
     });
@@ -2094,8 +2146,8 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
-    expect(bridge.calls[1]?.payload.input).toMatchObject({
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'submit']);
+    expect(taskCalls(bridge.calls)[1]?.payload.input).toMatchObject({
       taskId: 't12',
       summary: '状态：做完',
     });
@@ -2113,8 +2165,8 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
-    expect(bridge.calls[1]?.payload.input).toMatchObject({
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'submit']);
+    expect(taskCalls(bridge.calls)[1]?.payload.input).toMatchObject({
       taskId: 't12',
       summary: '状态**: 做完',
     });
@@ -2131,8 +2183,8 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
-    expect(bridge.calls[1]?.payload.input).toMatchObject({
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'submit']);
+    expect(taskCalls(bridge.calls)[1]?.payload.input).toMatchObject({
       taskId: 't12',
       summary: '状态**：做完',
     });
@@ -2149,8 +2201,8 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'stuck']);
-    expect(bridge.calls[1]?.payload.input).toMatchObject({
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'stuck']);
+    expect(taskCalls(bridge.calls)[1]?.payload.input).toMatchObject({
       taskId: 't12',
       reason: '缺数据',
     });
@@ -2185,8 +2237,8 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
-    expect(bridge.calls[1]?.payload.input).toMatchObject({
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'submit']);
+    expect(taskCalls(bridge.calls)[1]?.payload.input).toMatchObject({
       taskId: 't12',
       commit: 'head222',
       branch: 'wt/feng',
@@ -2282,8 +2334,8 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
-    const submit = bridge.calls[1];
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'submit']);
+    const submit = taskCalls(bridge.calls)[1];
     expect(submit?.payload.input).toMatchObject({ taskId: 't12', changedFiles: [] });
     expect(submit?.payload.input).not.toHaveProperty('commit');
     expect(submit?.payload.input).not.toHaveProperty('branch');
@@ -2406,8 +2458,8 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
-    const submit = bridge.calls[1];
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'submit']);
+    const submit = taskCalls(bridge.calls)[1];
     expect(submit?.payload.input).toMatchObject({ taskId: 't12', changedFiles: [] });
     expect(submit?.payload.input).not.toHaveProperty('commit');
     expect(submit?.payload.input).not.toHaveProperty('branch');
@@ -2431,12 +2483,8 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual([
-      'startBySelf',
-      'submit',
-      'stuck',
-    ]);
-    const stuck = bridge.calls[2];
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'submit', 'stuck']);
+    const stuck = taskCalls(bridge.calls)[2];
     expect(stuck?.payload.actor).toEqual({ role: 'dispatcher', memberId: 'feng' });
     const reason = String(stuck?.payload.input.reason);
     expect(reason).toContain(returned);
@@ -2484,7 +2532,7 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    const actions = bridge.calls.map((call) => call.payload.action);
+    const actions = actionsOf(bridge.calls);
     expect(actions).toContain('prepareWorkspace');
     const prepare = bridge.calls.find((call) => call.payload.action === 'prepareWorkspace');
     expect(prepare?.payload.actor).toEqual({ role: 'scheduler', memberId: 'feng' });
@@ -2516,7 +2564,7 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(bridge.calls.map((call) => call.payload.action)).not.toContain('prepareWorkspace');
+    expect(actionsOf(bridge.calls)).not.toContain('prepareWorkspace');
     expect(lines.join('\n')).not.toContain('"action":"prepareWorkspace"');
   });
 
@@ -2561,7 +2609,7 @@ describe('命令行挂任务中心', () => {
     expect(code).toBe(0);
     const sessionEvent = lines.map(parseLog).find((item) => item.type === 'session');
     if (sessionEvent?.type !== 'session') throw new Error('没有 session 事件');
-    const start = bridge.calls[0];
+    const start = taskCalls(bridge.calls)[0];
     expect(start?.payload.action).toBe('startBySelf');
     expect(start?.payload.input).toMatchObject({
       taskId: 't12',
@@ -2596,7 +2644,7 @@ describe('命令行挂任务中心', () => {
     expect(retryStarts[0]?.payload.requestId).not.toBe('');
     expect(retryStarts[1]?.payload.requestId).toBe(retryStarts[0]?.payload.requestId);
     // 重发回 ok 后照常开工、收尾交回。
-    expect(bridge.calls.map((call) => call.payload.action)).toContain('submit');
+    expect(actionsOf(bridge.calls)).toContain('submit');
   });
 
   it('开工登记重发还没回，退出前放回队里、退出码 1', async () => {
@@ -2621,7 +2669,7 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(1);
-    const actions = bridge.calls.map((call) => call.payload.action);
+    const actions = actionsOf(bridge.calls);
     expect(actions.filter((action) => action === 'startBySelf')).toHaveLength(2);
     expect(actions).toContain('requeue');
     expect(actions).not.toContain('submit');
@@ -2639,7 +2687,7 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(1);
-    const actions = bridge.calls.map((call) => call.payload.action);
+    const actions = actionsOf(bridge.calls);
     expect(actions).toEqual(['startBySelf']);
     expect(actions).not.toContain('requeue');
     expect(actions).not.toContain('submit');
@@ -2668,7 +2716,7 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'submit']);
     expect(lines.join('\n')).toContain('需求改过了，留给派活按新版本补派');
   });
 
@@ -2690,12 +2738,8 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual([
-      'startBySelf',
-      'submit',
-      'stuck',
-    ]);
-    expect(String(bridge.calls[2]?.payload.input.reason)).toContain(returned);
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'submit', 'stuck']);
+    expect(String(taskCalls(bridge.calls)[2]?.payload.input.reason)).toContain(returned);
   });
 
   it('交回被退回、标卡住也不成时才落 finally 放回队里', async () => {
@@ -2715,13 +2759,11 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual([
-      'startBySelf',
-      'submit',
-      'stuck',
-      'requeue',
-    ]);
-    expect(bridge.calls[3]?.payload.input).toMatchObject({ taskId: 't12', reason: '会话中断' });
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'submit', 'stuck', 'requeue']);
+    expect(taskCalls(bridge.calls)[3]?.payload.input).toMatchObject({
+      taskId: 't12',
+      reason: '会话中断',
+    });
   });
 
   it('空闲超时满次数整件停下也放回队里，原因写空闲超时中断', async () => {
@@ -2739,8 +2781,8 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(1);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
-    expect(bridge.calls[1]?.payload.input).toMatchObject({
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'requeue']);
+    expect(taskCalls(bridge.calls)[1]?.payload.input).toMatchObject({
       taskId: 't12',
       reason: '空闲超时中断',
     });
@@ -2799,8 +2841,11 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(1);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
-    expect(bridge.calls[1]?.payload.input).toMatchObject({ taskId: 't12', reason: '会话中断' });
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'requeue']);
+    expect(taskCalls(bridge.calls)[1]?.payload.input).toMatchObject({
+      taskId: 't12',
+      reason: '会话中断',
+    });
   });
 
   it('不带 --task-id 不发任何命令', async () => {
@@ -2822,7 +2867,7 @@ describe('命令行挂任务中心', () => {
 
     expect(code).toBe(1);
     expect(streamFn).not.toHaveBeenCalled();
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf']);
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf']);
     expect(lines.join('\n')).toContain('不能接');
   });
 
@@ -2864,10 +2909,10 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(pipe.sent.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
-    expect(pipe.sent[0]?.pluginId).toBe('task-board');
-    expect(pipe.sent[0]?.event).toBe('task-board/command');
-    expect(pipe.sent[0]?.payload.input).toMatchObject({ taskId: 't12', who: '小风' });
+    expect(actionsOf(pipe.sent)).toEqual(['startBySelf', 'submit']);
+    expect(taskCalls(pipe.sent)[0]?.pluginId).toBe('task-board');
+    expect(taskCalls(pipe.sent)[0]?.event).toBe('task-board/command');
+    expect(taskCalls(pipe.sent)[0]?.payload.input).toMatchObject({ taskId: 't12', who: '小风' });
     // 风开着就不碰任务库，也不留一根没关的管道。
     expect(directOpened).toBe(false);
     expect(direct.calls).toEqual([]);
@@ -2895,8 +2940,8 @@ describe('命令行挂任务中心', () => {
     expect(code).toBe(0);
     expect(pipe.sent).toEqual([]);
     expect(dirs).toEqual(['D:/假数据']);
-    expect(direct.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'stuck']);
-    expect(direct.calls[1]?.payload.input).toMatchObject({ reason: '卡在缺权限' });
+    expect(actionsOf(direct.calls)).toEqual(['startBySelf', 'stuck']);
+    expect(taskCalls(direct.calls)[1]?.payload.input).toMatchObject({ reason: '卡在缺权限' });
   });
 
   it('连任务中心管道时带上基座地址文件里的令牌', async () => {
@@ -2944,7 +2989,7 @@ describe('命令行挂任务中心', () => {
     expect(code).toBe(0);
     // ensureBase 空手回来也不影响：令牌从地址文件里读出来，第一下就带上连上了。
     expect(pipe.tokens).toEqual(['secret-from-file']);
-    expect(pipe.sent.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
+    expect(actionsOf(pipe.sent)).toEqual(['startBySelf', 'submit']);
     // 管道走通就不碰任务库，也不留没关的管道。
     expect(directOpened).toBe(false);
     expect(direct.calls).toEqual([]);
@@ -2967,7 +3012,7 @@ describe('命令行挂任务中心', () => {
 
     expect(code).toBe(0);
     expect(pipe.tokens).toEqual(['']);
-    expect(pipe.sent.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
+    expect(actionsOf(pipe.sent)).toEqual(['startBySelf', 'submit']);
   });
 
   it('带令牌和不带令牌都连不上才退回直写任务库', async () => {
@@ -2996,8 +3041,8 @@ describe('命令行挂任务中心', () => {
     // 先带地址文件里的令牌试，再不带令牌试一次，两次都不通才直写。
     expect(pipe.tokens).toEqual(['bad-token', '']);
     expect(pipe.sent).toEqual([]);
-    expect(direct.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'stuck']);
-    expect(direct.calls[1]?.payload.input).toMatchObject({ reason: '卡在缺权限' });
+    expect(actionsOf(direct.calls)).toEqual(['startBySelf', 'stuck']);
+    expect(taskCalls(direct.calls)[1]?.payload.input).toMatchObject({ reason: '卡在缺权限' });
   });
 
   it('拉基座超时连不上管道就退回直写任务库', async () => {
@@ -3016,8 +3061,8 @@ describe('命令行挂任务中心', () => {
 
     expect(code).toBe(0);
     expect(pipe.sent).toEqual([]);
-    expect(direct.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'stuck']);
-    expect(direct.calls[1]?.payload.input).toMatchObject({ reason: '拉基座超时' });
+    expect(actionsOf(direct.calls)).toEqual(['startBySelf', 'stuck']);
+    expect(taskCalls(direct.calls)[1]?.payload.input).toMatchObject({ reason: '拉基座超时' });
   });
 
   it('风应用不认开工这个动作时只停这一个，桥留着，会话照常干活不退', async () => {
@@ -3043,7 +3088,7 @@ describe('命令行挂任务中心', () => {
     // 开工这条被拒只记一行，不把桥丢掉；这一轮没挂上任务中心，后面也不再往风里发。
     expect(lines.join('\n')).toContain('"action":"startBySelf"');
     expect(lines.join('\n')).toContain('风应用不认这个动作');
-    expect(pipe.sent.map((call) => call.payload.action)).toEqual(['startBySelf']);
+    expect(actionsOf(pipe.sent)).toEqual(['startBySelf']);
     expect(pipe.closedCount()).toBe(1);
   });
 
@@ -3097,7 +3142,7 @@ describe('命令行挂任务中心', () => {
   });
 
   /**
-   * 心跳按给定原因被拒：起一轮挂着任务中心的会话，先走过来一条心跳，再 tick 一次看心跳停没停。
+   * 心跳按给定原因被拒：起一轮挂着任务中心的会话，先走过来一条心跳（请求一发出那条动静就是它），再 tick 一次看心跳停没停。
    * 交回、卡住、放回这些别的动作照常回成功。
    */
   const runWithRefusedHeartbeat = async (
@@ -3208,12 +3253,8 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(pipe.sent.map((call) => call.payload.action)).toEqual([
-      'startBySelf',
-      'submit',
-      'stuck',
-    ]);
-    expect(String(pipe.sent[2]?.payload.input['reason'])).toContain('交回被退回');
+    expect(actionsOf(pipe.sent)).toEqual(['startBySelf', 'submit', 'stuck']);
+    expect(String(taskCalls(pipe.sent)[2]?.payload.input['reason'])).toContain('交回被退回');
     expect(lines.join('\n')).toContain('"error":"风应用不认这个动作"');
   });
 
@@ -3237,12 +3278,7 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(pipe.sent.map((call) => call.payload.action)).toEqual([
-      'startBySelf',
-      'submit',
-      'stuck',
-      'requeue',
-    ]);
+    expect(actionsOf(pipe.sent)).toEqual(['startBySelf', 'submit', 'stuck', 'requeue']);
     expect(lines.join('\n')).toContain('任务中心不收交回，交回只在会话记录里');
   });
 
@@ -3290,14 +3326,17 @@ describe('命令行挂任务中心', () => {
       },
     );
     // 等这一轮真的标成在做，再发信号。
-    await waitFor(() => bridge.calls.length === 1);
+    await waitFor(() => taskCalls(bridge.calls).length === 1);
     signals.emit('SIGTERM');
     await waitFor(() => exitCodes.length === 1);
 
     expect(exitCodes).toEqual([143]);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
-    expect(bridge.calls[1]?.payload.actor).toEqual({ role: 'dispatcher', memberId: '小风' });
-    expect(bridge.calls[1]?.payload.input).toMatchObject({
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'requeue']);
+    expect(taskCalls(bridge.calls)[1]?.payload.actor).toEqual({
+      role: 'dispatcher',
+      memberId: '小风',
+    });
+    expect(taskCalls(bridge.calls)[1]?.payload.input).toMatchObject({
       taskId: 't12',
       reason: '命令行被关掉，放回队里',
     });
@@ -3305,7 +3344,7 @@ describe('命令行挂任务中心', () => {
     // 放走这一轮：收尾和 finally 都不再补一条，监听也摘掉了。
     gated.release(replyOf('状态：没做完'));
     await running;
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'requeue']);
     expect(signals.listenerCount('SIGTERM')).toBe(0);
   });
 
@@ -3323,21 +3362,24 @@ describe('命令行挂任务中心', () => {
         exit: (code) => exitCodes.push(code),
       },
     );
-    await waitFor(() => bridge.calls.length === 1);
+    await waitFor(() => taskCalls(bridge.calls).length === 1);
     signals.emit('SIGHUP');
     await waitFor(() => exitCodes.length === 1);
 
     expect(exitCodes).toEqual([129]);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
-    expect(bridge.calls[1]?.payload.actor).toEqual({ role: 'dispatcher', memberId: '小风' });
-    expect(bridge.calls[1]?.payload.input).toMatchObject({
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'requeue']);
+    expect(taskCalls(bridge.calls)[1]?.payload.actor).toEqual({
+      role: 'dispatcher',
+      memberId: '小风',
+    });
+    expect(taskCalls(bridge.calls)[1]?.payload.input).toMatchObject({
       taskId: 't12',
       reason: '终端窗口被关',
     });
 
     gated.release(replyOf('状态：没做完'));
     await running;
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'requeue']);
     expect(signals.listenerCount('SIGHUP')).toBe(0);
   });
 
@@ -3355,21 +3397,24 @@ describe('命令行挂任务中心', () => {
         exit: (code) => exitCodes.push(code),
       },
     );
-    await waitFor(() => bridge.calls.length === 1);
+    await waitFor(() => taskCalls(bridge.calls).length === 1);
     signals.emit('SIGBREAK');
     await waitFor(() => exitCodes.length === 1);
 
     expect(exitCodes).toEqual([149]);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
-    expect(bridge.calls[1]?.payload.actor).toEqual({ role: 'dispatcher', memberId: '小风' });
-    expect(bridge.calls[1]?.payload.input).toMatchObject({
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'requeue']);
+    expect(taskCalls(bridge.calls)[1]?.payload.actor).toEqual({
+      role: 'dispatcher',
+      memberId: '小风',
+    });
+    expect(taskCalls(bridge.calls)[1]?.payload.input).toMatchObject({
       taskId: 't12',
       reason: '被 Ctrl+Break 中断',
     });
 
     gated.release(replyOf('状态：没做完'));
     await running;
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'requeue']);
     expect(signals.listenerCount('SIGBREAK')).toBe(0);
   });
 
@@ -3392,7 +3437,7 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(0);
-    expect(bridge.calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'submit']);
     expect(exitCodes).toEqual([143]);
   });
 
@@ -3421,19 +3466,19 @@ describe('命令行挂任务中心', () => {
         shutdownTimeoutMs: 20,
       },
     );
-    await waitFor(() => calls.length === 1);
+    await waitFor(() => taskCalls(calls).length === 1);
     const sentAt = Date.now();
     signals.emit('SIGINT');
     await waitFor(() => exitCodes.length === 1);
 
     expect(Date.now() - sentAt).toBeGreaterThanOrEqual(15);
     expect(exitCodes).toEqual([130]);
-    expect(calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
+    expect(actionsOf(calls)).toEqual(['startBySelf', 'requeue']);
 
     // 卡住的那条不再补发。
     gated.release(replyOf('状态：没做完'));
     await running;
-    expect(calls.map((call) => call.payload.action)).toEqual(['startBySelf', 'requeue']);
+    expect(actionsOf(calls)).toEqual(['startBySelf', 'requeue']);
   });
 
   /** 手动心跳计时器：tick 一下就是过了 30 秒。 */
@@ -3476,7 +3521,7 @@ describe('命令行挂任务中心', () => {
     expect(bridge.calls.length).toBeGreaterThan(0);
     vi.advanceTimersByTime(30_000);
     await vi.advanceTimersByTimeAsync(0);
-    const beats = bridge.calls.filter((call) => call.payload.action === 'heartbeat');
+    const beats = taskCalls(bridge.calls).filter((call) => call.payload.action === 'heartbeat');
     expect(beats).toHaveLength(1);
     expect(beats[0]?.payload.input).toMatchObject({
       pid: process.pid,
@@ -3486,7 +3531,9 @@ describe('命令行挂任务中心', () => {
     expect(beats[0]?.payload.input).not.toHaveProperty('doingTimeoutMs');
     vi.advanceTimersByTime(30_000);
     await vi.advanceTimersByTimeAsync(0);
-    expect(bridge.calls.filter((call) => call.payload.action === 'heartbeat')).toHaveLength(2);
+    expect(
+      taskCalls(bridge.calls).filter((call) => call.payload.action === 'heartbeat'),
+    ).toHaveLength(2);
     gated.release(replyOf('状态：做完'));
     vi.useRealTimers();
     await running;
@@ -3546,8 +3593,10 @@ describe('命令行挂任务中心', () => {
     await waitFor(() => lines.some((line) => line.includes('"type":"tool_execution_start"')));
     expect(ticker.intervalMs()).toBe(30_000);
     ticker.tick();
-    await waitFor(() => bridge.calls.some((call) => call.payload.action === 'heartbeat'));
-    const during = bridge.calls.find((call) => call.payload.action === 'heartbeat');
+    await waitFor(() =>
+      taskCalls(bridge.calls).some((call) => call.payload.action === 'heartbeat'),
+    );
+    const during = taskCalls(bridge.calls).find((call) => call.payload.action === 'heartbeat');
     expect(String(during?.payload.input.doing)).toContain(RUN_CODE_TOOL_NAME);
     expect(during?.payload.input.doingTimeoutMs).toBe(DEFAULT_TOTAL_TIMEOUT_MS);
     expect(during?.payload.input.doingSince).toBeGreaterThan(0);
@@ -3556,17 +3605,21 @@ describe('命令行挂任务中心', () => {
     await waitFor(() => turns >= 2);
     // 工具一跑完立刻报一条：doing 报空（长命令的窗口当场收掉），并刷一次真动静。
     await waitFor(
-      () => bridge.calls.filter((call) => call.payload.action === 'heartbeat').length >= 2,
+      () =>
+        taskCalls(bridge.calls).filter((call) => call.payload.action === 'heartbeat').length >= 2,
     );
-    const afterTool = bridge.calls.filter((call) => call.payload.action === 'heartbeat')[1];
+    const afterTool = taskCalls(bridge.calls).filter(
+      (call) => call.payload.action === 'heartbeat',
+    )[1];
     expect(afterTool?.payload.input.doing).toBe('');
     expect(afterTool?.payload.input).toMatchObject({ activity: true });
     expect(afterTool?.payload.input).not.toHaveProperty('doingTimeoutMs');
     ticker.tick();
     await waitFor(
-      () => bridge.calls.filter((call) => call.payload.action === 'heartbeat').length >= 3,
+      () =>
+        taskCalls(bridge.calls).filter((call) => call.payload.action === 'heartbeat').length >= 3,
     );
-    const after = bridge.calls.filter((call) => call.payload.action === 'heartbeat')[2];
+    const after = taskCalls(bridge.calls).filter((call) => call.payload.action === 'heartbeat')[2];
     expect(after?.payload.input.doing).toBe('等模型回话');
     expect(after?.payload.input).not.toHaveProperty('doingTimeoutMs');
     expect(after?.payload.input).not.toHaveProperty('activity');
@@ -3621,8 +3674,10 @@ describe('命令行挂任务中心', () => {
     );
     await waitFor(() => lines.some((line) => line.includes('"type":"tool_execution_start"')));
     ticker.tick();
-    await waitFor(() => bridge.calls.some((call) => call.payload.action === 'heartbeat'));
-    const during = bridge.calls.find((call) => call.payload.action === 'heartbeat');
+    await waitFor(() =>
+      taskCalls(bridge.calls).some((call) => call.payload.action === 'heartbeat'),
+    );
+    const during = taskCalls(bridge.calls).find((call) => call.payload.action === 'heartbeat');
     // 程序里声明的 1700 秒比整段程序的默认 10 分钟长：按长的报，命令还在正常跑就别被判失联。
     expect(during?.payload.input.doingTimeoutMs).toBe(1700 * 1000);
     releaseRun({ ok: true });
@@ -3678,8 +3733,10 @@ describe('命令行挂任务中心', () => {
     );
     await waitFor(() => lines.some((line) => line.includes('"type":"tool_execution_start"')));
     ticker.tick();
-    await waitFor(() => bridge.calls.some((call) => call.payload.action === 'heartbeat'));
-    const during = bridge.calls.find((call) => call.payload.action === 'heartbeat');
+    await waitFor(() =>
+      taskCalls(bridge.calls).some((call) => call.payload.action === 'heartbeat'),
+    );
+    const during = taskCalls(bridge.calls).find((call) => call.payload.action === 'heartbeat');
     // 整段程序要连着跑两个子调用：700 秒加 5 分钟，各算各的，加起来报，不按最长的那个报。
     expect(during?.payload.input.doingTimeoutMs).toBe(700 * 1000 + 300_000);
     releaseRun({ ok: true });
@@ -3736,8 +3793,10 @@ describe('命令行挂任务中心', () => {
     );
     await waitFor(() => lines.some((line) => line.includes('"type":"tool_execution_start"')));
     ticker.tick();
-    await waitFor(() => bridge.calls.some((call) => call.payload.action === 'heartbeat'));
-    const during = bridge.calls.find((call) => call.payload.action === 'heartbeat');
+    await waitFor(() =>
+      taskCalls(bridge.calls).some((call) => call.payload.action === 'heartbeat'),
+    );
+    const during = taskCalls(bridge.calls).find((call) => call.payload.action === 'heartbeat');
     // 三条 1500 秒加起来远超上限：封在 30 分钟，再长任务中心也不认。
     expect(during?.payload.input.doingTimeoutMs).toBe(30 * 60 * 1000);
     releaseRun({ ok: true });
@@ -3779,7 +3838,9 @@ describe('命令行挂任务中心', () => {
       },
     );
     const lastBeat = (): Record<string, unknown> | undefined =>
-      bridge.calls.filter((call) => call.payload.action === 'heartbeat').at(-1)?.payload.input;
+      taskCalls(bridge.calls)
+        .filter((call) => call.payload.action === 'heartbeat')
+        .at(-1)?.payload.input;
     const beat = async (): Promise<void> => {
       ticker.tick();
       await sleep(0);
@@ -3886,12 +3947,18 @@ describe('命令行挂任务中心', () => {
     );
     await waitFor(() => bridge.calls.some((call) => call.payload.action === 'startBySelf'));
     ticker.tick();
-    await waitFor(() => bridge.calls.some((call) => call.payload.action === 'heartbeat'));
-    expect(bridge.calls.filter((call) => call.payload.action === 'heartbeat')).toHaveLength(1);
+    await waitFor(() =>
+      taskCalls(bridge.calls).some((call) => call.payload.action === 'heartbeat'),
+    );
+    expect(
+      taskCalls(bridge.calls).filter((call) => call.payload.action === 'heartbeat'),
+    ).toHaveLength(1);
     gated.release(replyOf('状态：做完'));
     await running;
     ticker.tick();
-    expect(bridge.calls.filter((call) => call.payload.action === 'heartbeat')).toHaveLength(1);
+    expect(
+      taskCalls(bridge.calls).filter((call) => call.payload.action === 'heartbeat'),
+    ).toHaveLength(1);
     expect(ticker.clears()).toBeGreaterThanOrEqual(1);
   });
 
@@ -3946,7 +4013,7 @@ describe('命令行挂任务中心', () => {
       );
 
       expect(code).toBe(0);
-      expect(server.received.map((call) => call.payload.action)).toEqual(['startBySelf', 'submit']);
+      expect(actionsOf(server.received)).toEqual(['startBySelf', 'submit']);
     } finally {
       if (previous === undefined) delete process.env.FENG_MCP_PIPE;
       else process.env.FENG_MCP_PIPE = previous;

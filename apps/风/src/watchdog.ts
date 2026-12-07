@@ -224,6 +224,8 @@ export interface WatchdogOptions {
   onIdle: () => void;
   /** 首个事件超时重发时写日志（不传就不写）。 */
   onLog?: (line: string) => void;
+  /** 首个事件超时、重发同一请求时调用，带第几次重发：调用方在这里报一次动静，上游慢不算失联。 */
+  onRetry?: (attempt: number) => void;
   setTimeoutFn?: typeof globalThis.setTimeout;
   clearTimeoutFn?: typeof globalThis.clearTimeout;
 }
@@ -298,6 +300,7 @@ export function withIdleWatchdog(inner: StreamFn, options: WatchdogOptions): Str
                 attempt: firstEventRetries,
               }),
             );
+            options.onRetry?.(firstEventRetries);
             attemptAbort?.abort();
             sawFirstEvent = false;
             void startAttempt();

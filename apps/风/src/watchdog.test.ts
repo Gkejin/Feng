@@ -266,6 +266,29 @@ describe('空闲看门狗分档与续写保活', () => {
     expect(onIdle).toHaveBeenCalledTimes(1);
   });
 
+  it('首个事件超时重发时回调 onRetry，带第几次重发；没超时不调', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const onIdle = vi.fn();
+    const onRetry = vi.fn();
+    let calls = 0;
+    const inner: StreamFn = () => {
+      calls += 1;
+      if (calls === 1) return createAssistantMessageEventStream();
+      return streamOf(assistantMessage('重发成功', 'stop'));
+    };
+    const stream = await withIdleWatchdog(inner, { onIdle, onRetry })(model(), emptyContext(), {});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onRetry).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(FIRST_EVENT_TIMEOUT_MS);
+    expect(calls).toBe(2);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(onRetry).toHaveBeenCalledWith(1);
+    await vi.advanceTimersByTimeAsync(0);
+    await collect(stream);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
   it('首个事件超时后中止这次请求、立刻重发同一请求，重发那次成功', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(0);

@@ -1283,6 +1283,11 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       log(JSON.stringify({ type: 'timeout' }));
       agent.abort();
     },
+    onLog: log,
+    // 首个事件超时重发同一请求：上游慢、还在等，也算动静，任务中心不判失联。
+    onRetry: () => {
+      void sendHeartbeat(true);
+    },
   });
 
   let lastRepeatHit: RepeatHit | undefined;
@@ -1547,6 +1552,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       requestStartMs = Date.now();
       firstEventLogged = false;
       updateDoing(WAITING_DOING);
+      // 请求发出算一次真动静：上游慢时一次请求要等几分钟，光靠平安心跳会被判失联。
+      void sendHeartbeat(true);
     }
     if (event.type === 'message_update') {
       const streamEventType = event.assistantMessageEvent.type;
