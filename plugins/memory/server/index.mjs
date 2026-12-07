@@ -940,7 +940,7 @@ export default async function apply(ctx, resources) {
   }
 
   /**
-   * 新对话的第一条：勾了「新对话带上规则」就带规则文本，再带这个群的群记忆、这位成员的私有记忆，最后是任务正文。
+   * 新对话的第一条：勾了「新对话带上规则」就带规则文本，再带各小组共用便签、这个群的群记忆、这位成员的私有记忆，最后是任务正文。
    * 设置每次现读：第一次打开时「我的」是插件起来之后才接进设置的，读激活那一刻的就一直是空的。
    */
   function composeFor({ groupId, memberId, taskText }) {
@@ -948,9 +948,19 @@ export default async function apply(ctx, resources) {
     const groupKey = memoryStorageGroupId('group', groupId, current);
     const memberKey = memoryStorageGroupId('member', groupId, current);
     const blocks = memoryStore.list();
-    const groupBlocks = blocks.filter(
-      (block) => block.scope === 'group' && block.groupId === groupKey && block.content !== '',
-    );
+    // 各小组共用便签（groupId 为空）先带，再带本小组的；groupId 本身为空时两组是同一批，只收一次。
+    const groupBlocks = [
+      ...blocks.filter(
+        (block) => block.scope === 'group' && block.groupId === '' && block.content !== '',
+      ),
+      ...blocks.filter(
+        (block) =>
+          block.scope === 'group' &&
+          block.groupId !== '' &&
+          block.groupId === groupKey &&
+          block.content !== '',
+      ),
+    ];
     const memberBlocks = blocks.filter(
       (block) =>
         block.scope === 'member' &&
