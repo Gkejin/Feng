@@ -85,6 +85,12 @@
 | `applyEvent(data, event)` | 函数 | 收一条基座事件，返回新状态；不认识的事件原样返回。 |
 | `pendingInGroup(data, pending, groupId)` | 函数 | 一个群里还在等批准的卡数：群列表标「N 件待批」用；审批插件没装时是 0。 |
 
+### `client/ui/rename-keys.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `renameKeyAction(key, composing)` | 函数 | 左栏对话改名框的按键：回车定下名字（输入法选字时的回车是选字，不算），Esc 放弃，别的键不管。 |
+
 ### `client/ui/session.ts`
 
 | 导出 | 种类 | 说明 |

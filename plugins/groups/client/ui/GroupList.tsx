@@ -16,6 +16,7 @@ import {
   type WorkspaceData,
 } from '@host';
 import { pendingInGroup } from './reducer';
+import { renameKeyAction } from './rename-keys';
 
 import {
   archiveSessionAndSwitch,
@@ -401,10 +402,11 @@ export function GroupList() {
               onChange={(event) => setRenaming({ id: session.id, value: event.target.value })}
               onBlur={() => commitRename(session)}
               onKeyDown={(event) => {
-                if (event.key === 'Enter') {
+                const action = renameKeyAction(event.key, event.nativeEvent.isComposing);
+                if (action === 'commit') {
                   event.preventDefault();
                   commitRename(session);
-                } else if (event.key === 'Escape') {
+                } else if (action === 'cancel') {
                   event.preventDefault();
                   setRenaming(null);
                 }
