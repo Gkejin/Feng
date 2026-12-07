@@ -2,11 +2,14 @@
 export const OUT_DIR: string;
 /** 去掉注释记号，按空行分段，取第一段并成一行。 */
 export function commentSummary(raw: string): string;
-/** 一个源码文件的开头说明和导出（名字、种类、一句说明）。 */
+/** 一个源码文件的开头说明和导出（名字、种类、源码起始行号、一句说明）。 */
 export function describeSource(
   file: string,
   text: string,
-): { summary: string; exports: { name: string; kind: string; doc: string }[] };
+): {
+  summary: string;
+  exports: { name: string; kind: string; line: number; doc: string }[];
+};
 /** 一份文件里 ctx.emit / ctx.on 的事件名（常量换成字面值）、行号、上面紧挨着的注释第一句。 */
 export function eventRefs(
   file: string,

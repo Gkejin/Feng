@@ -172,9 +172,10 @@ function params(node) {
     .join(', ');
 }
 
-/** 一个文件导出了什么：名字、种类、一句说明；函数带上参数名。 */
+/** 一个文件导出了什么：名字、种类、源码行号、一句说明；函数带上参数名。 */
 export function exportsOf(source) {
   const items = [];
+  const lineOf = (node) => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
   for (const statement of source.statements) {
     if (ts.isExportDeclaration(statement)) {
       const from = statement.moduleSpecifier?.getText(source).replace(/^['"]|['"]$/gu, '') ?? '';
@@ -183,27 +184,47 @@ export function exportsOf(source) {
           ? statement.exportClause.elements.map((element) => element.name.text)
           : ['*'];
       if (from !== '') {
-        items.push({ name: names.join('、'), kind: 'reexport', doc: `从 ${from}` });
+        items.push({
+          name: names.join('、'),
+          kind: 'reexport',
+          line: lineOf(statement),
+          doc: `从 ${from}`,
+        });
       }
       continue;
     }
     if (ts.isExportAssignment(statement)) {
-      items.push({ name: 'default', kind: 'default', doc: jsDocSummary(statement) });
+      items.push({
+        name: 'default',
+        kind: 'default',
+        line: lineOf(statement),
+        doc: jsDocSummary(statement),
+      });
       continue;
     }
     if (!isExported(statement)) continue;
     const doc = jsDocSummary(statement);
     if (ts.isFunctionDeclaration(statement)) {
       const name = isDefault(statement) ? 'default' : (statement.name?.text ?? 'default');
-      items.push({ name: `${name}(${params(statement)})`, kind: 'function', doc });
+      items.push({
+        name: `${name}(${params(statement)})`,
+        kind: 'function',
+        line: lineOf(statement),
+        doc,
+      });
     } else if (ts.isClassDeclaration(statement)) {
-      items.push({ name: statement.name?.text ?? 'default', kind: 'class', doc });
+      items.push({
+        name: statement.name?.text ?? 'default',
+        kind: 'class',
+        line: lineOf(statement),
+        doc,
+      });
     } else if (ts.isInterfaceDeclaration(statement)) {
-      items.push({ name: statement.name.text, kind: 'interface', doc });
+      items.push({ name: statement.name.text, kind: 'interface', line: lineOf(statement), doc });
     } else if (ts.isTypeAliasDeclaration(statement)) {
-      items.push({ name: statement.name.text, kind: 'type', doc });
+      items.push({ name: statement.name.text, kind: 'type', line: lineOf(statement), doc });
     } else if (ts.isEnumDeclaration(statement)) {
-      items.push({ name: statement.name.text, kind: 'enum', doc });
+      items.push({ name: statement.name.text, kind: 'enum', line: lineOf(statement), doc });
     } else if (ts.isVariableStatement(statement)) {
       for (const declaration of statement.declarationList.declarations) {
         if (!ts.isIdentifier(declaration.name)) continue;
@@ -213,6 +234,7 @@ export function exportsOf(source) {
         items.push({
           name: callable ? `${declaration.name.text}(${params(init)})` : declaration.name.text,
           kind: callable ? 'function' : 'const',
+          line: lineOf(declaration),
           doc,
         });
       }
@@ -575,9 +597,11 @@ function unitPage(unit) {
     lines.push(`### \`${file.path}\``, '');
     if (file.summary !== '') lines.push(file.summary, '');
     if (file.exports.length > 0) {
-      lines.push('| 导出 | 种类 | 说明 |', '| --- | --- | --- |');
+      lines.push('| 导出 | 种类 | 行号 | 说明 |', '| --- | --- | --- | --- |');
       for (const item of file.exports) {
-        lines.push(`| \`${cell(item.name)}\` | ${KIND_LABELS[item.kind]} | ${cell(item.doc)} |`);
+        lines.push(
+          `| \`${cell(item.name)}\` | ${KIND_LABELS[item.kind]} | ${item.line} | ${cell(item.doc)} |`,
+        );
       }
       lines.push('');
     }
