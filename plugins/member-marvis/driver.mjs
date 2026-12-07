@@ -545,6 +545,50 @@ export function createMarvisDriver(options = {}) {
     });
   }
 
+  /**
+   * 删一个 Marvis 对话：先按侧栏状态拦下正在跑的那条，再调 Marvis 页面里它自己的
+   * connection.action({ action: 'conversations.delete', conversation_id })，不伪造请求、不改本地数据。
+   */
+  async function deleteConversation(sessionId) {
+    const id = String(sessionId ?? '');
+    if (id === '') throw new Error('没有 Marvis 对话编号，不删');
+    const current = await ensurePage();
+    const rows =
+      await current.evaluate(`(() => [...document.querySelectorAll('[dt-eid="sidebar_conversation_item"]')].map((e) => ({
+      sessionId: keyOf(e),
+      status: normalizeStatus(parseStatus(e.getAttribute('dt-params'))),
+    })).filter((item) => item.sessionId))()`);
+    const row = Array.isArray(rows) ? rows.find((item) => item.sessionId === id) : null;
+    if (row !== null && row !== undefined && row.status === 'running') {
+      throw new Error('这条 Marvis 对话正在跑，先停掉再删');
+    }
+    const result = await current.evaluate(`(async () => {
+      const wanted = ${JSON.stringify(id)};
+      let connection = null;
+      const items = [...document.querySelectorAll('[dt-eid="sidebar_conversation_item"]')];
+      for (const el of (items.length > 0 ? items : [document.body])) {
+        const fk = Object.keys(el).find((k) => k.startsWith('__reactFiber'));
+        for (let f = fk ? el[fk] : null, i = 0; f && i < 40; i++, f = f.return) {
+          const value = f.memoizedProps && f.memoizedProps.value;
+          const manager = value && value.connectionManager;
+          if (manager && manager.connection && typeof manager.connection.action === 'function') {
+            connection = manager.connection;
+            break;
+          }
+        }
+        if (connection) break;
+      }
+      if (!connection) return { ok: false, error: '没找到 Marvis 自己的删除对话接口' };
+      const res = await connection.action({ action: 'conversations.delete', conversation_id: wanted });
+      if (!res || res.ok !== true) {
+        return { ok: false, error: String(res?.error?.message ?? 'Marvis 删除对话失败') };
+      }
+      return { ok: true };
+    })()`);
+    if (result?.ok !== true) throw new Error(String(result?.error ?? 'Marvis 删除对话失败'));
+    return { ok: true, conversationId: id };
+  }
+
   async function listConversations() {
     const current = await ensurePage();
     return current.evaluate(`(() => [...document.querySelectorAll('[dt-eid="sidebar_conversation_item"]')].map((e) => ({
@@ -980,6 +1024,7 @@ ${verify}
     ]),
     connect,
     createConversation,
+    deleteConversation,
     listConversations,
     getReply,
     listReplyBodies,

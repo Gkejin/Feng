@@ -12,6 +12,7 @@ export function createFakeMarvisDriver(options = {}) {
   const reads = [];
   const shown = [];
   const restores = [];
+  const deleted = [];
   let seq = 0;
   let activeId = typeof options.activeId === 'string' ? options.activeId : '';
   const focused = options.focused !== false;
@@ -103,6 +104,7 @@ export function createFakeMarvisDriver(options = {}) {
     reads,
     shown,
     restores,
+    deleted,
     conversations,
     get activeId() {
       return activeId;
@@ -124,6 +126,16 @@ export function createFakeMarvisDriver(options = {}) {
         cards: cardFor(text),
       });
       return { sessionId };
+    },
+    async deleteConversation(sessionId) {
+      const id = String(sessionId ?? '');
+      const item = conversations.get(id);
+      if (item !== undefined && (item.status === 'running' || item.status === 'in_progress')) {
+        throw new Error('这条 Marvis 对话正在跑，先停掉再删');
+      }
+      conversations.delete(id);
+      deleted.push(id);
+      return { ok: true, conversationId: id };
     },
     async listConversations() {
       return [...conversations.values()].map((item) => ({

@@ -6,6 +6,16 @@ export declare const MARVIS_DRIVER_OPERATIONS: readonly string[];
 export interface MarvisService {
   readonly sessions: Map<string, Record<string, unknown>>;
   readonly approvals: Map<string, Record<string, unknown>>;
+  /** 按群会话号或 Marvis 对话号删对话；逐条回 { id, ok, error }。 */
+  deleteSessions(
+    items: ReadonlyArray<unknown>,
+  ): Promise<ReadonlyArray<{ id: string; ok: boolean; error: string }>>;
+  /** 群会话被彻底删掉时清掉它记下的对话号。 */
+  forgetGroupSession(
+    sessionId: string,
+  ): Promise<ReadonlyArray<{ id: string; ok: boolean; error: string }>>;
+  readonly sessionStore: { idsFor(sessionId: string): string[]; all(): Record<string, string[]> };
+  readonly dataDir: string;
   handleAcpCommand(payload: Record<string, unknown>): Promise<Record<string, unknown>>;
   handleApprovalDecision(payload: Record<string, unknown>): Promise<Record<string, unknown>>;
   ensureConnected(): Promise<Record<string, unknown>>;
@@ -35,6 +45,14 @@ export interface MarvisServiceOptions {
   maxConnectRetries?: number;
   /** 多久看一次你自己开的 Marvis 对话；只在有派给 Marvis 的活在跑时才看，0 或不给就不看。 */
   watchMs?: number;
+  /** 插件数据目录：对话号落这里，重启后还在；不给就按 FENG_DATA_DIR 找。 */
+  dataDir?: string;
+  /** 宿主上下文：给 on 就订阅 groups/session-deleted，插件关掉时退订。 */
+  ctx?: { on?(event: string, handler: (payload: unknown) => unknown): unknown };
+  /** 插件资源：给 provide 就登记 member-marvis:service。 */
+  resources?: { provide?(name: string, value: unknown): unknown; dataDir?: string };
+  /** 直接给登记函数；优先于 resources.provide。 */
+  provide?(name: string, value: unknown): unknown;
 }
 export declare function createMarvisService(options: MarvisServiceOptions): MarvisService;
 export declare function marvisMemberDefinition(): Record<string, unknown>;

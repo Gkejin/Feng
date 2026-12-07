@@ -1,4 +1,7 @@
+/* global process */
 /** M12 Marvis 插件核心：只经七操作驱动接口工作，不访问端口、不查进程、不直接碰 Marvis 界面。 */
+import { join } from 'node:path';
+import { createMarvisSessionStore, deleteMarvisSessions } from './sessions.mjs';
 
 export const MARVIS_MEMBER_ID = 'marvis';
 export const MARVIS_CONFIRM_APPROVAL_TYPE = 'marvis_confirm';
@@ -13,6 +16,7 @@ export const APPROVAL_DECISION_EVENT = 'approvals/decision';
 export const AUDIT_ENTRY_EVENT = 'audit/entry';
 export const DISPATCH_NOTICE_EVENT = 'dispatch/notice';
 export const PLUGIN_LOADED_EVENT = 'plugin/loaded';
+export const GROUPS_SESSION_DELETED_EVENT = 'groups/session-deleted';
 
 export const MARVIS_DRIVER_OPERATIONS = Object.freeze([
   'connect',
@@ -286,6 +290,26 @@ export function registerMarvisMember(registry) {
   return registry;
 }
 
+function defaultMarvisDataDir() {
+  const root =
+    typeof process === 'object' && process !== null && typeof process.env === 'object'
+      ? process.env['FENG_DATA_DIR']
+      : '';
+  return typeof root === 'string' && root.trim() !== ''
+    ? join(root.trim(), 'plugins', 'member-marvis')
+    : '';
+}
+
+function parseGroupsSessionDeletedEvent(value) {
+  if (!isRecord(value) || value['type'] !== GROUPS_SESSION_DELETED_EVENT) return null;
+  const sessionId = str(value['sessionId']);
+  const memberIds = Array.isArray(value['memberIds'])
+    ? value['memberIds'].filter((id) => typeof id === 'string')
+    : [];
+  if (sessionId === '') return null;
+  return { sessionId, memberIds };
+}
+
 export function createMarvisService(options = {}) {
   const driver = options.driver;
   if (driver === undefined || DRIVER_METHODS.some((name) => typeof driver?.[name] !== 'function')) {
@@ -303,6 +327,52 @@ export function createMarvisService(options = {}) {
     typeof options.maxConnectRetries === 'number' ? options.maxConnectRetries : 3;
   const ONLINE_HOLDER = 'marvis-online';
   const onlineProbe = typeof options.onlineProbe === 'function' ? options.onlineProbe : null;
+  const ctx = isRecord(options.ctx) ? options.ctx : {};
+  const resources = isRecord(options.resources) ? options.resources : {};
+  const stops = [];
+  const dataDir =
+    typeof options.dataDir === 'string' && options.dataDir !== ''
+      ? options.dataDir
+      : typeof resources.dataDir === 'string' && resources.dataDir !== ''
+        ? resources.dataDir
+        : defaultMarvisDataDir();
+  const sessionStore = options.sessionStore ?? createMarvisSessionStore(dataDir);
+
+  async function forgetGroupSession(sessionId) {
+    const ids = sessionStore.idsFor(sessionId);
+    if (ids.length === 0) return [];
+    const results = await deleteMarvisSessions(
+      ids.map((conversationId) => ({ conversationId })),
+      { driver, store: sessionStore },
+    );
+    if (results.every((item) => item.ok)) sessionStore.forgetSession(sessionId);
+    return results;
+  }
+
+  if (typeof ctx.on === 'function') {
+    stops.push(
+      ctx.on(GROUPS_SESSION_DELETED_EVENT, (payload) => {
+        const deleted = parseGroupsSessionDeletedEvent(payload);
+        if (deleted === null) return undefined;
+        if (deleted.memberIds.length > 0 && !deleted.memberIds.includes(MARVIS_MEMBER_ID)) {
+          return undefined;
+        }
+        return forgetGroupSession(deleted.sessionId);
+      }),
+    );
+  }
+
+  const sessionService = {
+    deleteSessions: (items) => deleteMarvisSessions(items, { driver, store: sessionStore }),
+  };
+  const stopProvide =
+    typeof options.provide === 'function'
+      ? options.provide('service', sessionService)
+      : typeof resources.provide === 'function'
+        ? resources.provide('service', sessionService)
+        : null;
+  if (typeof stopProvide === 'function') stops.push(stopProvide);
+
   const sessions = new Map();
   const approvals = new Map();
   const decidingApprovals = new Set();
@@ -859,6 +929,9 @@ ${MARVIS_REOPEN_HINT}`
       if (session.conversationId === '') {
         const created = await driver.createConversation(text);
         session.conversationId = str(created?.sessionId);
+        if (session.conversationId !== '') {
+          sessionStore.add(session.id, session.conversationId);
+        }
         if (session.conversationId === '') {
           throw new Error('Marvis 新建对话后没有拿到对话编号');
         }
@@ -1272,6 +1345,13 @@ ${MARVIS_REOPEN_HINT}`
     autoRetries.clear();
     humanNotified.clear();
     autoConfirmHolders.clear();
+    for (const stop of stops.splice(0)) {
+      try {
+        stop();
+      } catch {
+        // 插件卸载时监听可能已经没了。
+      }
+    }
     await driver.dispose();
   }
 
@@ -1290,6 +1370,10 @@ ${MARVIS_REOPEN_HINT}`
     autoConfirmActive: () => autoConfirmHolders.size > 0,
     autoConfirmHolderCount: () => autoConfirmHolders.size,
     activeCount,
+    deleteSessions: (items) => deleteMarvisSessions(items, { driver, store: sessionStore }),
+    forgetGroupSession,
+    sessionStore,
+    dataDir,
     dispose,
     limit: () => limitOf(settings),
     label: labelOf,

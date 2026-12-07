@@ -25,6 +25,8 @@ export interface MarvisDriver {
   openWindow?(): Promise<{ action: 'already' | 'user-opened' | 'opened' }>;
   /** 切回某个对话。 */
   showConversation?(sessionId: string): Promise<unknown>;
+  /** 删一个 Marvis 对话；驱动不支持时调用方逐条报错，不静默丢记录。 */
+  deleteConversation?(sessionId: string): Promise<unknown>;
 }
 export interface FakeMarvisDriver extends MarvisDriver {
   readonly clicks: Array<{ sessionId: string; cardId: string; choice: 'confirm' | 'cancel' }>;
@@ -35,6 +37,11 @@ export interface FakeMarvisDriver extends MarvisDriver {
   readonly shown: string[];
   /** 点完卡后还原回本人原来那个会话。 */
   readonly restores: string[];
+  /** 假 Marvis 里的对话表，测试可改状态模拟正在跑。 */
+  readonly conversations: Map<string, { status?: string }>;
+  /** 真正删掉的 Marvis 对话号，按顺序；测试据此看删到没删到。 */
+  readonly deleted: string[];
+  deleteConversation(sessionId: string): Promise<{ ok: boolean; conversationId: string }>;
   /** 本人正看着的会话；测试可写它来模拟本人中途切走。 */
   activeId: string;
   peek(): Promise<{
