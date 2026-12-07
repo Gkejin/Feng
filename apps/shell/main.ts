@@ -3793,7 +3793,15 @@ async function start(): Promise<void> {
     },
     onCloseWindow: () => quitShell('close-window'),
     onQuit: () => quitApp('tray-quit'),
-    onStartWith: relaunchToStartMode,
+    onStartWith: (mode) => {
+      // 和界面入口走同一条换档通路：由守护软关停旧基座，再按新档重拉。
+      // 守护还没起来时才退回原来的重启，让新外壳按启动参数接管。
+      if (supervisedDaemon !== null) {
+        supervisedDaemon.switchMode(mode);
+        return;
+      }
+      relaunchToStartMode(mode);
+    },
     currentMode: currentHandshake?.startMode ?? initialStartMode,
   });
   if (dataBlock !== null) {
