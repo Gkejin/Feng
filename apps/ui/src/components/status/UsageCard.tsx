@@ -10,6 +10,7 @@ import {
   useGroupNames,
   useNoUsage,
   useNoUsageMembers,
+  useQuotaRows,
   useUsageByMember,
   useUsageRow,
 } from '../../host/kit/activity-store';
@@ -23,6 +24,8 @@ import {
   WORKSPACE,
 } from '@host';
 import { useMemo, useState, type ReactNode } from 'react';
+import { QuotaSection, useMinuteNow } from './QuotaSection';
+import { exhaustedCount, usageTriggerLabel } from './quota-view';
 
 interface UsageByGroupItem {
   readonly groupId: string;
@@ -383,16 +386,21 @@ function UsagePopover({
   const groups = useGroupNames();
   const service = useService(TASK_BOARD_USAGE);
   const data = useStore(service?.store ?? EMPTY_USAGE_STORE);
+  // 有号额度用完：按钮字后面一颗危险色圆点，读屏念出几个号用完；快用完只在浮层里提醒。
+  const exhausted = exhaustedCount(useQuotaRows(), useMinuteNow());
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
         <button
           type="button"
           className="link-btn usage-trigger"
-          aria-label="用量"
+          aria-label={usageTriggerLabel(exhausted)}
           data-kind="usage-trigger"
         >
           用量
+          {exhausted > 0 && (
+            <span className="usage-trigger-dot" data-kind="usage-trigger-dot" aria-hidden="true" />
+          )}
         </button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -403,7 +411,8 @@ function UsagePopover({
           align="end"
           data-kind="usage-popover"
         >
-          <p className="popover-head">用量</p>
+          <QuotaSection />
+          <p className="popover-head usage-section-head">对话占用</p>
           <UsageBoard groups={groups} rows={data.usageByGroup} fallback={fallback} />
           <Popover.Arrow className="popover-arrow" />
         </Popover.Content>

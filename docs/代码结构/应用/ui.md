@@ -530,6 +530,36 @@
 | `NoticeBarProps` | 接口 | 窗口内共用提示条：状态、失败、重试和关闭都只在这一处定义。 |
 | `NoticeBar({…})` | 函数 |  |
 
+### `src/components/status/quota-view.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `QuotaRow` | 类型 | 按账号的一行额度，形状跟活动仓库里那份一样。 |
+| `QuotaWindow` | 类型 | 一档（5 小时或每周）的额度。 |
+| `QUOTA_WINDOWS` | 常量 | 两档的先后：5 小时在上、每周在下。 |
+| `LOW_PERCENT` | 常量 | 剩余不超过这个百分比算快用完。 |
+| `FOLD_ACCOUNTS` | 常量 | 一个成员超过这么多个号时，不在用的收成一行。 |
+| `QuotaLevel` | 类型 | 颜色只表一件事：正常、快用完、用完、未知四样，这一档没数据是 none。 |
+| `quotaLevel(slot, now)` | 函数 | 一档算哪种：剩 0 或标了用完且没到重置是用完；没给剩余是未知；剩余不超过 20% 是快用完。 |
+| `remainingPercent(slot)` | 函数 | 剩余整数百分比：有余量却不到 1% 也写 1，免得「剩 0%」却不算用完。 |
+| `remainingText(slot, now)` | 函数 | 剩余列的字：「剩 40%」「用完」「未知」。 |
+| `resetText(resetAt, now)` | 函数 | 重置：1 小时内写「47 分后重置」，24 小时内写「2 小时 13 分后重置」，再远写「12 月 11 日 17:31 重置」。 |
+| `sourceText(row, now)` | 函数 | 来源小字：取两档里最近看到的那一档，「报错带回 · 3 分钟前看到」。 |
+| `accountText(row)` | 函数 | 账号怎么称呼：打码邮箱优先，认不出写账号前 12 位。 |
+| `rowExhausted(row, now)` | 函数 | 这个号有没有哪一档用完了。 |
+| `QuotaMember` | 接口 | 一张卡：一个成员和他的几个号。 |
+| `quotaMembers(rows, now)` | 函数 | 按成员归拢：成员按第一次出现的先后，号里在用的排第一，其余照原顺序。 |
+| `visibleAccounts(accounts, expanded)` | 函数 | 超过 4 个号时只露在用的，其余收成「还有 N 个号」；没收就是 0。 |
+| `exhaustedCount(rows, now)` | 函数 | 额度用完的号有几个：「用量」按钮的圆点和读屏都看它。 |
+| `usageTriggerLabel(exhausted)` | 函数 | 「用量」按钮给读屏念的名字。 |
+
+### `src/components/status/QuotaSection.tsx`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `useMinuteNow()` | 函数 | 倒计时一分钟走一次：挂着的时候每分钟换一次「现在」。 |
+| `QuotaSection()` | 函数 | 「订阅额度」一节：一条都没有时说还没拿到，有就一个成员一张卡。 |
+
 ### `src/components/status/UsageCard.tsx`
 
 | 导出 | 种类 | 说明 |
@@ -815,6 +845,7 @@
 | `useUsageByMember()` | 函数 |  |
 | `useMemberEnv()` | 函数 |  |
 | `useNoUsageMembers()` | 函数 |  |
+| `useQuotaRows()` | 函数 | 按账号的额度行：状态栏「用量」浮层的「订阅额度」一节读它。 |
 | `useGroupNames()` | 函数 |  |
 | `activityState()` | 函数 |  |
 | `markRead(ids)` | 函数 | 只写本地 read 快照，同时记住这一批 id 给撤销条。 |

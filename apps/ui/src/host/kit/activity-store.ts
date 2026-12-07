@@ -396,6 +396,11 @@ export function useNoUsageMembers(): ActivityState['noUsage'] {
   return useStore(store, (state) => state.noUsage);
 }
 
+/** 按账号的额度行：状态栏「用量」浮层的「订阅额度」一节读它。 */
+export function useQuotaRows(): ActivityState['quotaRows'] {
+  return useStore(store, (state) => state.quotaRows);
+}
+
 export function useGroupNames(): ActivityState['groupNames'] {
   return useStore(store, (state) => state.groupNames);
 }
