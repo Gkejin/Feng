@@ -3,10 +3,12 @@
  * e2e 用 task-board-test-state 造状态，和线上走同一个解析函数。
  */
 import {
+  APPROVALS,
   asDict,
   count,
   createStore,
   list,
+  pendingCards,
   serviceRef,
   text,
   useStore,
@@ -15,6 +17,7 @@ import {
 } from '@host';
 import { pluginEventOwner } from '@feng/contracts';
 import { parseCapacity, type MemberCapacity } from './capacity';
+import { runOpenApproval } from './open-approval';
 
 export interface TaskItem {
   readonly id: string;
@@ -562,6 +565,11 @@ const store = createStore<TaskBoardData>(() => EMPTY);
 /** 顶栏用量浮层经服务读同一份任务中心账，不 import 插件内部文件。 */
 export const TASK_BOARD_USAGE = serviceRef<{ readonly store: typeof store }>('task-board.usage');
 
+/** 对外口子：叫任务中心定位某张审批卡；回 false 是任务中心整页开不了。 */
+export const TASK_BOARD_OPEN_APPROVAL = serviceRef<{
+  readonly open: (approvalId: string) => boolean;
+}>('task-board.open-approval');
+
 export function useTaskBoard(): TaskBoardData {
   return useStore(store);
 }
@@ -590,9 +598,30 @@ export function startTaskBoard(host: PluginHost): () => void {
       refresh();
     }
   });
+  // 对外的口子：别的插件按名字叫任务中心定位某张审批卡（名字和形状见 open-approval.ts 开头）。
+  const stopOpenApproval = host.services.provide(TASK_BOARD_OPEN_APPROVAL, {
+    open: (approvalId: string) => {
+      const approvals = host.services.get(APPROVALS)?.store.getState();
+      return runOpenApproval(
+        {
+          openPage: () => host.layout.openPage('main'),
+          focus: (target) => host.focus.request(target),
+          jump: (card) => {
+            host.navigation.request('session', { sessionId: card.conversationId });
+            host.focus.request(`approval:${card.approvalId}`);
+            host.layout.show('center');
+          },
+        },
+        approvals === undefined ? [] : pendingCards(approvals),
+        approvalId,
+      );
+    },
+  });
+  // 用量那份放在最后提供：会话单测的假宿主只记最后一次提供的服务。
   const stopUsage = host.services.provide(TASK_BOARD_USAGE, { store });
   refresh();
   return () => {
+    stopOpenApproval();
     stopUsage();
     window.removeEventListener('task-board-test-state', onTest);
   };

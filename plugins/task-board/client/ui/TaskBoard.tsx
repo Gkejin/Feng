@@ -35,6 +35,7 @@ import { CenterSwitches } from './CenterSwitches';
 import { reopenTask, stopTask } from './center-actions';
 import { blockedText } from './capacity';
 import { cardTarget, toggleOpen } from './approval-target';
+import { APPROVAL_GONE, CENTER_APPROVAL_FOCUS, openApprovalPlan } from './open-approval';
 import {
   doerName,
   isFinishedTask,
@@ -289,6 +290,32 @@ export function TaskBoard() {
     return nameOf(task === undefined ? '' : task.memberId || (task.memberIds[0] ?? ''));
   }
 
+  // 别的插件经「task-board.open-approval」叫过来的审批卡：没有对话号的在「等你处理」里就地展开并滚到它，
+  // 有对话号的照旧跳过去，待批里找不到的在「等你处理」上方写一句。
+  const [focusCard, focusCardDone] = useFocusTarget(CENTER_APPROVAL_FOCUS);
+  const [cardGone, setCardGone] = useState(false);
+  useEffect(() => {
+    if (focusCard === '') return;
+    focusCardDone();
+    const plan = openApprovalPlan(cards, focusCard);
+    setCardGone(plan.kind === 'gone');
+    if (plan.kind === 'jump') {
+      host.navigation.request('session', { sessionId: plan.card.conversationId });
+      host.focus.request(`approval:${plan.card.approvalId}`);
+      host.layout.show('center');
+      return;
+    }
+    if (plan.kind === 'gone') return;
+    setOpenCard(focusCard);
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        boardRef.current
+          ?.querySelector(`[data-approval-row="${CSS.escape(focusCard)}"]`)
+          ?.scrollIntoView({ block: 'nearest' });
+      });
+    });
+  }, [focusCard, focusCardDone, cards, host]);
+
   // 群聊状态条点过来的「task:编号」：展开那一件并滚到它（整页已由状态条打开）。
   const [focusTask, focusDone] = useFocusTarget('task:');
   useEffect(() => {
@@ -455,6 +482,11 @@ export function TaskBoard() {
         ) : (
           <>
             <div className={waitingCount > 0 ? 'tc-pin is-hot' : 'tc-pin'}>
+              {cardGone ? (
+                <p className="tc-empty" role="status" data-testid="approval-gone">
+                  {APPROVAL_GONE}
+                </p>
+              ) : null}
               <WaitingSection
                 plans={plans}
                 cards={cards}
