@@ -82,6 +82,7 @@ export const SETTING_GROUPS = [
 // 数据文件夹插件的开关列在「插件」里，自己的主题在「外观」里选。
 const HIDDEN_KEYS = new Set([
   'concurrency.marvis',
+  'recovery.dismissedRestoreAt',
   'theme.overrides',
   'plugins.userApproved',
   'theme.custom',

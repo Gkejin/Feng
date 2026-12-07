@@ -486,6 +486,15 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     description: '设置库多久自动备份一次',
   },
   {
+    key: 'recovery.dismissedRestoreAt',
+    group: '备份',
+    kind: 'number',
+    defaultValue: 0,
+    min: 0,
+    aliases: ['恢复知道了', '恢复横幅', '忽略恢复提醒'],
+    description: '备份恢复横幅点过『知道了』的那次恢复时刻',
+  },
+  {
     key: DISABLED_PLUGINS_SETTING_KEY,
     group: '通用',
     kind: 'stringArray',
