@@ -7,6 +7,7 @@ const {
   claim,
   createCenter,
   heartbeat,
+  LEASE_MS,
   mergeDone,
   nextWatchDeadline,
   publish,
@@ -23,6 +24,7 @@ const {
   claim: (center: Center, actor: Actor, input: object, now: number) => Result;
   createCenter: (snapshot?: unknown) => Center;
   heartbeat: (center: Center, actor: Actor, input: object, now: number) => Result;
+  LEASE_MS: number;
   mergeDone: (center: Center, actor: Actor, input: object, now: number) => Result;
   nextWatchDeadline: (center: Center | { tasks: Task[] }, now: number) => number | null;
   publish: (center: Center, actor: Actor, input: object, now: number) => Result;
@@ -221,6 +223,48 @@ describe('任务中心：外部超时看门狗该在什么时候唤醒', () => {
     expect(nextWatchDeadline(broken, NOW)).toBe(NOW);
     expect(sweep(broken, NOW).changed).toEqual(['t2']);
     expect(nextWatchDeadline(broken, NOW)).toBe(null);
+  });
+
+  it('老存档领取记录缺 leaseUntil（或存成 NaN）补上租约：看门狗照醒、到期按失联回收', () => {
+    const center = createCenter({
+      tasks: [
+        {
+          id: 't3',
+          status: 'claimed',
+          title: '缺租约到期时刻的老件',
+          claim: {
+            memberId: 'main-brain',
+            sessionId: 'main-s1',
+            bySelf: true,
+            claimedAt: NOW,
+          },
+        },
+        {
+          id: 't4',
+          status: 'claimed',
+          title: '租约到期时刻存成 NaN 的老件',
+          claim: {
+            memberId: 'main-brain',
+            sessionId: 'main-s2',
+            bySelf: true,
+            claimedAt: NOW,
+            leaseUntil: Number.NaN,
+          },
+        },
+      ],
+    });
+    // 加载时就补上有限数租约到期时刻，看门狗不再回 null。
+    expect(center.tasks.get('t3')?.claim?.leaseUntil).toBe(NOW + LEASE_MS);
+    expect(center.tasks.get('t4')?.claim?.leaseUntil).toBe(NOW + LEASE_MS);
+    const deadline = nextWatchDeadline(center, NOW)!;
+    expect(deadline).toBe(NOW + LEASE_MS);
+    // 到那一刻醒来就判失联、放开写范围，不再永久占着。
+    expect(sweep(center, deadline).changed).toEqual(['t3', 't4']);
+    expect(center.tasks.get('t3')?.status).toBe('lost');
+    expect(center.tasks.get('t4')?.status).toBe('lost');
+    expect(center.tasks.get('t3')?.claim).toBe(null);
+    expect(center.tasks.get('t4')?.claim).toBe(null);
+    expect(nextWatchDeadline(center, deadline)).toBe(null);
   });
 
   it('viewCenter 的整份（tasks 是数组）也能算到期：服务端不必拿到内部 Map', () => {

@@ -1,6 +1,6 @@
 /** 任务中心的构造与快照：从存档建中心、存盘用的整份快照，连带老存档兜底和视图基础辅助函数。 */
 
-import { STATUS } from './constants.mjs';
+import { STATUS, LEASE_MS } from './constants.mjs';
 import { makesCycle } from './graph.mjs';
 
 export const SESSION_POLICIES = new Set(['auto', 'new', 'continue']);
@@ -120,6 +120,13 @@ export function normalizeTask(task) {
   // 老的领取记录没有代际号：当成第 task.claimEpoch 代（默认 0），带代际号的迟交回照样拦得住。
   if (loaded.claim == null) loaded.claim = null;
   else if (!Number.isFinite(loaded.claim.claimEpoch)) loaded.claim.claimEpoch = loaded.claimEpoch;
+  // 老存档的领取记录缺租约到期时刻（或存成 NaN）：补上，不然看门狗不挂定时器、sweep 又判
+  // NaN > now 为假，这件一直占着写范围没人回收。有领取时刻按领取时刻加租期，没有按当下算。
+  if (isRecord(loaded.claim) && !Number.isFinite(loaded.claim.leaseUntil)) {
+    loaded.claim.leaseUntil = Number.isFinite(loaded.claim.claimedAt)
+      ? loaded.claim.claimedAt + LEASE_MS
+      : Date.now() + LEASE_MS;
+  }
   loaded.progress = normalizeProgress(loaded.progress);
   const proposal = normalizeProposal(loaded.proposal);
   if (proposal === null) delete loaded.proposal;
