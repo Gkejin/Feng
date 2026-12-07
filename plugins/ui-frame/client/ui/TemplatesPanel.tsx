@@ -7,6 +7,7 @@ import {
   useStore,
   type PromptTemplate,
 } from '@host';
+import { cancelsEditor } from './editor-keys';
 
 /** 正在改的那条；编号是空串表示新加的。 */
 interface Editing {
@@ -63,7 +64,8 @@ function Editor({
           placeholder="挑这条时放进输入框的话"
           onChange={(event) => onChange({ ...value, body: event.target.value })}
           onKeyDown={(event) => {
-            if (event.key === 'Escape') {
+            // 输入法拼字时的 Esc 是取消拼字，不收起编辑框。
+            if (cancelsEditor(event.key, event.nativeEvent.isComposing)) {
               event.preventDefault();
               onCancel();
             }

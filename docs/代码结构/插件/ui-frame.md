@@ -33,6 +33,12 @@ ui-frame 把 iframe 面板声明给宿主、提供插件侧消息桥 SDK，并�
 | `releaseFocus(parent, nonce)` | 函数 |  |
 | `reportReady(parent, nonce, params)` | 函数 |  |
 
+### `client/ui/editor-keys.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `cancelsEditor(key, composing)` | 函数 | 提示词模板编辑框的正文里按 Esc：没在拼字时收起编辑框；输入法正在拼字时 Esc 是取消拼字，留给输入法，不把编辑框连同写好的正文一起收掉。 |
+
 ### `client/ui/index.ts`
 
 | 导出 | 种类 | 说明 |
