@@ -627,6 +627,8 @@ export const RETRY_BASE_MS = 500;
 export const RETRY_MAX_MS = 3000;
 export const MAX_RESTART_ATTEMPTS = 5;
 export const SHUTDOWN_TIMEOUT_MS = 3000;
+/** 「含后台」退出时等基座真退的总预算；到点强杀，不让外壳挂在退出链上。 */
+export const STOP_WAIT_TIMEOUT_MS = 15_000;
 /** 接管外部基座后按这个间隔探活：它没有子进程 exit 可挂，只能自己看 pid 还在不在。 */
 export const ADOPTED_BASE_PROBE_MS = 1000;
 
@@ -661,6 +663,8 @@ export function stopChild(child: UtilityProcess, timeoutMs = SHUTDOWN_TIMEOUT_MS
 export interface SupervisedDaemon {
   getState: () => DaemonState;
   stop: () => void;
+  /** 托盘「退出风（含后台）」用：停完再等基座真退，强杀兜底后才 resolve。 */
+  stopAndWait: () => Promise<void>;
   /** 复用崩溃守护的软关停＋退避重拉，不新开第二条重启通路；返回是否真的发起了重启。 */
   restart: () => boolean;
   /** 换档重新加载的唯一入口：界面「回到正常启动」与托盘都走这里。 */
@@ -738,6 +742,10 @@ export function startSupervisedBase(
   let restartPending = false;
   /** 连上的后台：外面起的、或自己 detached 起的；窗口退了都不停它。 */
   let adopted: AdoptedBase | null = null;
+  /** 刚 spawn、还在等地址文件的那个子进程：没写地址就没法接管，退出时也要连它一起结束。 */
+  let pendingChild: ChildProcess | null = null;
+  /** 最近一次 stop 发起的等候，stopAndWait 拿它等基座真退。 */
+  let stopWaits: Promise<void>[] = [];
   /** 只有第一趟先找已在跑的后台；之后重新拉起都是壳自己要换基座，不能又连回旧的那个。 */
   let firstLaunch = true;
   const retire =
@@ -889,6 +897,8 @@ export function startSupervisedBase(
     try {
       child = (options.spawnBase ?? defaultSpawnBase)(plan.file, plan.args, plan.options);
       child.unref();
+      // 它已经拿着单实例锁：等地址的这段时间里用户点退出，也必须把这个子进程结束掉。
+      pendingChild = child;
     } catch {
       recordFailureAndRetry();
       return;
@@ -914,6 +924,7 @@ export function startSupervisedBase(
         if (stopped) {
           return;
         }
+        pendingChild = null;
         adoptRunningBase(address, child);
         child.once('exit', () => {
           if (stopped || adopted?.child !== child) {
@@ -935,6 +946,9 @@ export function startSupervisedBase(
         // 基座起来后迟迟不写地址：它已经拿着单实例锁，不先结束它，重拉的新基座只会 busy 退出。
         if (!child.killed && child.exitCode === null && child.signalCode === null) {
           child.kill();
+        }
+        if (pendingChild === child) {
+          pendingChild = null;
         }
         recordFailureAndRetry();
       },
@@ -1029,6 +1043,93 @@ export function startSupervisedBase(
 
   launch();
 
+  /** 没写地址就退出：拿不到令牌请它收手，直接结束子进程并等它真退。 */
+  function endPendingChild(child: ChildProcess): Promise<void> {
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = (): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        if (child.pid !== undefined) forceKillBase(child.pid);
+        finish();
+      }, STOP_WAIT_TIMEOUT_MS);
+      child.once('exit', finish);
+      if (child.exitCode !== null || child.signalCode !== null) {
+        finish();
+        return;
+      }
+      try {
+        child.kill();
+      } catch {
+        if (child.pid !== undefined) forceKillBase(child.pid);
+        finish();
+      }
+    });
+  }
+
+  /** 请托管的基座收手；15 秒还没真退就强杀，Promise 到这步才算停干净。 */
+  function endAdoptedBase(
+    pid: number,
+    address?: { readonly port: number; readonly token: string },
+  ): Promise<void> {
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = (): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        forceKillBase(pid);
+        finish();
+      }, STOP_WAIT_TIMEOUT_MS);
+      void retire(pid, address).then((retired) => {
+        if (!retired) {
+          forceKillBase(pid);
+        }
+        finish();
+      });
+    });
+  }
+
+  /** 停监管并请基座收手；发起的等候记下来给 stopAndWait 用。 */
+  function stopDaemon(): void {
+    stopped = true;
+    stopReason = 'manual';
+    setStatus('stopped');
+    clearAdoptedProbe();
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    stopWaits = [];
+    const adoptedPid = adopted?.pid ?? null;
+    const adoptedAddress =
+      adopted === null ? null : { port: adopted.handshake.port, token: adopted.handshake.token };
+    adopted = null;
+    const child = current?.child;
+    current = null;
+    const pending = pendingChild;
+    pendingChild = null;
+    if (child !== undefined) {
+      stopChild(child);
+    }
+    if (pending !== null) {
+      stopWaits.push(endPendingChild(pending));
+    }
+    if (adoptedPid !== null) {
+      // 托盘「退出风（含后台）」要连脱离窗口起的基座一起停：以前这里一律放手，用户以为全退了，
+      // 后台其实还占着数据和单实例锁。现在照样先请它收手，等不到退出再强杀。
+      // 只关窗口、Alt+F4 这些只退界面的出口不进 stop，基座照旧继续跑。
+      stopWaits.push(endAdoptedBase(adoptedPid, adoptedAddress ?? undefined));
+    }
+  }
+
   return {
     getState: () => {
       const base = current?.getState();
@@ -1038,36 +1139,12 @@ export function startSupervisedBase(
         status,
       };
     },
-    stop: () => {
-      stopped = true;
-      stopReason = 'manual';
-      setStatus('stopped');
-      clearAdoptedProbe();
-      if (retryTimer !== null) {
-        clearTimeout(retryTimer);
-        retryTimer = null;
-      }
-      const adoptedPid = adopted?.pid ?? null;
-      const adoptedAddress =
-        adopted === null ? null : { port: adopted.handshake.port, token: adopted.handshake.token };
-      adopted = null;
-      const child = current?.child;
-      current = null;
-      if (child !== undefined) {
-        stopChild(child);
-      }
-      if (adoptedPid === null) {
-        return;
-      }
-      // 托盘「退出风（含后台）」要连脱离窗口起的基座一起停：以前这里一律放手，用户以为全退了，
-      // 后台其实还占着数据和单实例锁。现在照样先请它收手，等不到退出再强杀。
-      // 只关窗口、Alt+F4 这些只退界面的出口不进 stop，基座照旧继续跑。
-      const address = adoptedAddress ?? undefined;
-      void retire(adoptedPid, address).then((retired) => {
-        if (!retired) {
-          forceKillBase(adoptedPid);
-        }
-      });
+    stop: stopDaemon,
+    stopAndWait: () => {
+      stopDaemon();
+      const waits = stopWaits;
+      stopWaits = [];
+      return Promise.all(waits).then(() => undefined);
     },
     restart: () => {
       if (stopped) {

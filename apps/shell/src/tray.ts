@@ -108,7 +108,7 @@ export interface ShellQuitDeps {
   /** 让基座收手：带口令的 POST /shutdown/prepare，喊它停派新活、等在跑的轮次落盘。 */
   prepareBaseShutdown: () => Promise<unknown>;
   /** 停监管、收掉基座；只有「含后台」时调。 */
-  stopBase?: () => void;
+  stopBase?: () => Promise<unknown> | void;
   /** 现有优雅关停：清托盘、断管道、收锁，最后 app.quit()。 */
   shutdownShell: () => void;
   /** 基座没答应收手时记一笔，不拦关停。 */
@@ -148,12 +148,18 @@ export function createShellQuitter(deps: ShellQuitDeps): (trigger: ShellQuitTrig
       .catch((error: unknown) => {
         (deps.warn ?? console.warn)('基座没来得及收手，照样关停', error);
       })
-      .finally(() => {
+      .then(async () => {
         // 兜底已经退过一次就不再收手、关停，免得两边交织。
+        if (finished) return;
+        try {
+          // 等基座真退（或强杀兜底）再关界面：外壳一退，正在进行的收手和被占的数据、单实例锁都留成孤儿。
+          await deps.stopBase?.();
+        } catch (error) {
+          (deps.warn ?? console.warn)('基座没停干净，照样关停', error);
+        }
         if (finished) return;
         finished = true;
         clearTimeout(watchdog);
-        deps.stopBase?.();
         deps.shutdownShell();
       });
   };

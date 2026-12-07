@@ -1360,6 +1360,46 @@ describe('窗口自己起后台（脱离窗口）', () => {
     }
   });
 
+  it('等地址时退出：刚拉起的基座子进程被结束，stopAndWait 等它真退才 resolve', async () => {
+    const { root, dirs } = tempDirs();
+    try {
+      const fake = createFakeDetachedChild(7410);
+      const retire = vi.fn(() => Promise.resolve(true));
+      const spawnBase = vi.fn(() => fake.child);
+      const daemon = startSupervisedBase(
+        '/repo/apps/shell/dist',
+        dirs,
+        undefined,
+        undefined,
+        undefined,
+        false,
+        {
+          spawnBase,
+          retire,
+          // 一直没写地址：子进程还没被接管，只能靠 pid 结束它。
+          waitForAddress: () => new Promise<never>(() => undefined),
+        },
+      );
+      await vi.waitFor(() => expect(spawnBase).toHaveBeenCalledTimes(1));
+
+      let resolved = false;
+      const stopping = daemon.stopAndWait().then(() => {
+        resolved = true;
+      });
+      expect(fake.kill).toHaveBeenCalledTimes(1);
+      expect(retire).not.toHaveBeenCalled();
+      await Promise.resolve();
+      // 子进程还在：托盘不能在这时候关界面。
+      expect(resolved).toBe(false);
+
+      fake.emitExit();
+      await stopping;
+      expect(resolved).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('托盘退出（含后台）：连上的基座被请退，等不到退出再强杀', async () => {
     const { root, dirs } = tempDirs();
     const signal = vi.spyOn(process, 'kill').mockImplementation(() => true);

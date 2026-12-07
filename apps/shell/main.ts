@@ -1588,8 +1588,10 @@ async function prepareBaseShutdown(): Promise<void> {
 const quitShell = createShellQuitter({
   prepareBaseShutdown,
   stopBase: () => {
-    supervisedDaemon?.stop();
+    const daemon = supervisedDaemon;
     supervisedDaemon = null;
+    // 等基座真退再关界面：早退会把请它收手的等候掐断，留下占数据和单实例锁的后台。
+    return daemon?.stopAndWait() ?? Promise.resolve();
   },
   shutdownShell: shutdownShellUi,
 });

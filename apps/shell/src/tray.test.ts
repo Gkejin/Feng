@@ -107,6 +107,35 @@ describe('托盘两项各退到哪一层', () => {
     expect(calls).toEqual(['prepare', '基座停', '关界面']);
   });
 
+  it('stopBase 的 Promise resolve 后才关界面', async () => {
+    const calls: string[] = [];
+    let finishStop: () => void = () => undefined;
+    const stopBase = vi.fn(() => {
+      calls.push('基座停');
+      return new Promise<void>((resolve) => {
+        finishStop = resolve;
+      });
+    });
+    const shutdownShell = vi.fn(() => {
+      calls.push('关界面');
+    });
+    const quit = createShellQuitter({
+      prepareBaseShutdown: () => Promise.resolve(undefined),
+      stopBase,
+      shutdownShell,
+      watchdogMs: 1000,
+    });
+    quit('tray-quit');
+    await vi.waitFor(() => expect(stopBase).toHaveBeenCalledTimes(1));
+    // 基座还没真退：界面必须留着，不能让退出链掐断正在进行的收手。
+    expect(shutdownShell).not.toHaveBeenCalled();
+    expect(calls).toEqual(['基座停']);
+
+    finishStop();
+    await vi.waitFor(() => expect(shutdownShell).toHaveBeenCalledTimes(1));
+    expect(calls).toEqual(['基座停', '关界面']);
+  });
+
   it('before-quit 默认不停基座', () => {
     const { quit, calls, prepareBaseShutdown, stopBase } = makeQuitter();
     expect(quitScopeOf('before-quit')).toBe('ui-only');
