@@ -228,6 +228,11 @@ export function summaryLine(report: HealthReportView): string {
   return problems.length + ' 项要处理，其中 ' + optional.length + ' 项不处理也能用：' + consequence;
 }
 
+/** 正在查时不能再点「重新检查」：再点会清掉已查到的进度、再发一遍体检。 */
+export function canRecheck(state: HealthUiState): boolean {
+  return state.phase !== 'checking';
+}
+
 export function headMeta(state: HealthUiState): string {
   if (state.phase === 'checking') {
     return state.progress === null

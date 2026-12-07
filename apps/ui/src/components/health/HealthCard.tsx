@@ -4,6 +4,7 @@ import { clock, elapsed } from '../../host/kit/format';
 import { Icon } from '../../host/kit/icons';
 
 import {
+  canRecheck,
   failedText,
   headMeta,
   levelOf,
@@ -201,6 +202,7 @@ export function HealthCard({
           type="button"
           className="link-btn health-recheck"
           data-kind="health-recheck"
+          disabled={!canRecheck(state)}
           onClick={onRecheck}
         >
           重新检查

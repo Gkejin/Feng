@@ -3,7 +3,7 @@ import { HEALTH, type HealthUiState } from '../../host/contracts/health';
 import { createStore, useStore } from '../../host/kit/store';
 import { useService } from '../../host/react';
 
-import { EMPTY_HEALTH_STATE, sortRows } from './store';
+import { canRecheck, EMPTY_HEALTH_STATE, sortRows } from './store';
 
 const EMPTY_HEALTH_STORE = createStore<HealthUiState>(() => EMPTY_HEALTH_STATE);
 
@@ -49,7 +49,7 @@ export function useHealthCard(): {
   return {
     state,
     recheck: () => {
-      void run();
+      if (canRecheck(state)) void run();
     },
     askButler: () => {
       composer?.askButler(askButlerText(state));

@@ -58,6 +58,7 @@
 | `sortRows(rows)` | 函数 |  |
 | `onlyNotInstalled(row)` | 函数 | 这一行有问题只是因为没装：可选的成员没装不算要处理，到设置里当「可添加」看（挑刺 2026-12-01 第 8 条）。 |
 | `summaryLine(report)` | 函数 |  |
+| `canRecheck(state)` | 函数 | 正在查时不能再点「重新检查」：再点会清掉已查到的进度、再发一遍体检。 |
 | `headMeta(state)` | 函数 |  |
 | `failedText(error)` | 函数 | 体检没做完那句：有原因写原因，没有写「没拿到原因」；原因自带的句号去掉，后面好接下一步。 |
 | `nextAction(row)` | 函数 | 只给点了真能做成的事：能从这里拉起登录的只有 Claude Code 和 Codex，别家没登录只给重新检查。 |

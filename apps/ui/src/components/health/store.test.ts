@@ -11,6 +11,7 @@ import {
   acceptProgress,
   acceptReport,
   beginCheck,
+  canRecheck,
   createHealthStore,
   EMPTY_HEALTH_STATE,
   failCheck,
@@ -229,5 +230,13 @@ describe('体检视图模型', () => {
         ]),
       ),
     ).toEqual({ label: '换个数据目录', kind: 'path' });
+  });
+});
+
+describe('重新检查防连点', () => {
+  it('正在查时不能再点重新检查，免得清掉进度再发一遍体检；查完、没查过、没查成都能点', () => {
+    expect(canRecheck(beginCheck(EMPTY_HEALTH_STATE))).toBe(false);
+    expect(canRecheck(EMPTY_HEALTH_STATE)).toBe(true);
+    expect(canRecheck(failCheck(EMPTY_HEALTH_STATE, '体检插件没有回话'))).toBe(true);
   });
 });
