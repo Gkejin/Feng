@@ -7,14 +7,20 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   clock,
+  createStore,
   EMPTY_WORKSPACE_STORE,
+  serviceRef,
   shownSessionId,
   useHost,
   useMemberLook,
   useService,
   useStore,
   WORKSPACE,
+  type Disposer,
+  type PluginHost,
+  type StoreApi,
 } from '@host';
+import { newlyDelivered, snapshotOf, type StatusSnapshot } from './progress-changes';
 import {
   changedCountText,
   displayTitle,
@@ -284,6 +290,39 @@ function useMinute(): number {
   return now;
 }
 
+/**
+ * 状态条里有件刚变成「已交回」时记一笔：对话插件的时间线读这份，没停在底部就出「有新内容」胶囊。
+ * seq 每有一回交回加一，sessionId 是哪段对话；只经宿主的服务口子给出去，不碰时间线内部。
+ */
+export interface ProgressNews {
+  readonly seq: number;
+  readonly sessionId: string;
+}
+
+export const PROGRESS_NEWS = serviceRef<{ readonly store: StoreApi<ProgressNews> }>(
+  'task-board.progress-news',
+);
+
+const news = createStore<ProgressNews>(() => ({ seq: 0, sessionId: '' }));
+
+// 状态条挂着时才提供这份服务；同时挂着几条（分屏）只提供一次，最后一条卸下时收回。
+let newsHolders = 0;
+let releaseNews: Disposer | null = null;
+
+function useProvideNews(host: PluginHost): void {
+  useEffect(() => {
+    newsHolders += 1;
+    releaseNews ??= host.services.provide(PROGRESS_NEWS, { store: news });
+    return () => {
+      newsHolders -= 1;
+      if (newsHolders === 0 && releaseNews !== null) {
+        releaseNews();
+        releaseNews = null;
+      }
+    };
+  }, [host]);
+}
+
 /** 挂在时间线末尾（跟「等你定」卡同槽，排在它前面）：先看进度，再看等你定。 */
 export function TaskProgressSlot() {
   const host = useHost();
@@ -292,6 +331,18 @@ export function TaskProgressSlot() {
   const workspace = useStore(workspaceService?.store ?? EMPTY_WORKSPACE_STORE);
   const lookOf = useMemberLook(workspaceService);
   const activeSession = shownSessionId(workspace);
+  useProvideNews(host);
+  // 跟上一次看到的这段对话的件比，有件刚变成已交回就记一笔；读完一次才开始比。
+  const lastSeen = useRef<StatusSnapshot | null>(null);
+  useEffect(() => {
+    if (!board.loaded) return;
+    const tasks = sessionTasks(board.center.tasks, activeSession);
+    const fresh = newlyDelivered(lastSeen.current, activeSession, tasks);
+    lastSeen.current = snapshotOf(activeSession, tasks);
+    if (fresh.length > 0) {
+      news.setState((state) => ({ seq: state.seq + 1, sessionId: activeSession }));
+    }
+  }, [board.loaded, board.center.tasks, activeSession]);
   const now = useMinute();
   const [all, setAll] = useState(false);
   // 先前出过的件：通过后从载荷里消失也留到切走对话；换了对话就清掉。

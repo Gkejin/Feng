@@ -1,16 +1,21 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   asDict,
+  createStore,
   EMPTY_TIMELINE,
   Icon,
   messageOf,
   RevealContext,
+  serviceRef,
   Slot,
   text,
   useFocusTarget,
   useHost,
+  useService,
+  useStore,
   useVirtualizer,
   type MemberLook,
+  type StoreApi,
 } from '@host';
 import { AppRow, AskRow, FoldRow, TurnRow, UserRow } from './Entries';
 import { FirstChat, MAIN_CHAT_GROUP_NAME } from './FirstChat';
@@ -18,6 +23,19 @@ import { buildEntries, findRow, foldRows, laterCounts, turnsOf, type Entry } fro
 import { useWorkspace, useWorkspaceService } from './workspace';
 
 const NO_MEMBERS: readonly string[] = [];
+
+/**
+ * 任务中心的状态条（挂在本时间线末尾的插槽里）有件刚交回时记的一笔；任务中心没装就是空的。
+ * 只按宿主服务的名字和形状取，不引任务中心插件的代码。
+ */
+interface ProgressNews {
+  readonly seq: number;
+  readonly sessionId: string;
+}
+const PROGRESS_NEWS = serviceRef<{ readonly store: StoreApi<ProgressNews> }>(
+  'task-board.progress-news',
+);
+const NO_PROGRESS_NEWS = createStore<ProgressNews>(() => ({ seq: 0, sessionId: '' }));
 /** 离底部这么近就算「贴着底」：新回复进来、正在回的那条变长时跟着到底；往上翻过就不打扰。 */
 const PIN_DISTANCE = 80;
 /** 离顶部这么近就去要更早的一页。 */
@@ -207,6 +225,16 @@ export function Timeline({
     if (entries.length > countRef.current && !pinned.current) setHasNew(true);
     countRef.current = entries.length;
   }, [entries.length]);
+
+  // 末尾任务状态条里有件刚交回、人又翻上去了：同样只出胶囊。只认同一份服务里这段对话的笔数往上加。
+  const progressNews = useService(PROGRESS_NEWS)?.store ?? NO_PROGRESS_NEWS;
+  const newsSeq = useStore(progressNews, (news) => (news.sessionId === sessionId ? news.seq : -1));
+  const newsRef = useRef({ store: progressNews, seq: newsSeq });
+  useEffect(() => {
+    const last = newsRef.current;
+    if (last.store === progressNews && newsSeq > last.seq && !pinned.current) setHasNew(true);
+    newsRef.current = { store: progressNews, seq: newsSeq };
+  }, [progressNews, newsSeq]);
 
   // S25 一键跳转：目标不在已加载页就连续往前翻，翻到头仍没有就给「这条消息已不在了」。
   const [missing, setMissing] = useState(false);
