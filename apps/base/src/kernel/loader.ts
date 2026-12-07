@@ -619,7 +619,14 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
       // 连存两次插件文件时热重载回调会背靠背进来；一律排到同一条队尾依次跑，绝不复用正在跑的那次——
       // 第一次可能已经读完旧文件，复用它会让第二次保存的改动丢掉。
       return enqueue(pluginId, async () => {
-        await unloadById(pluginId, '热重载');
+        try {
+          await unloadById(pluginId, '热重载');
+        } catch (error) {
+          // 旧实例没卸干净绝不装第二份：不然判重会把没卸掉的旧条目原样返回，热重载静默失效还跑旧代码。
+          // 旧条目已由 disposeEntries 标了 unloadFailed 并留在列表里，下次 reload 会先重试卸载。
+          log(`插件 ${pluginId} 热重载时卸载旧实例失败，本次不装新实例：${String(error)}`);
+          return null;
+        }
         return loadOne(manifest);
       });
     },

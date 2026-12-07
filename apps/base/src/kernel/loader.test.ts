@@ -610,6 +610,70 @@ describe('按 id 装卸', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it('reload 卸载旧实例失败时不装第二份，重试成功才换成新实例', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'loader-reload-unload-fail-'));
+    const kernel = await createKernel();
+    let disposeAttempts = 0;
+    const logs: string[] = [];
+    try {
+      const id = 'reload-retry-panel';
+      await mkdir(join(root, id, 'server'), { recursive: true });
+      await writeFile(
+        join(root, id, 'package.json'),
+        manifestJson({ id, title: '重载卸载重试的插件' }),
+      );
+      await writeFile(
+        join(root, id, 'server', 'index.mjs'),
+        `export default function apply() {
+  globalThis.dupApplies = (globalThis.dupApplies ?? 0) + 1;
+}
+`,
+      );
+      const loader = createPluginLoader({
+        ctx: kernel.ctx,
+        pluginsDir: root,
+        pluginDataDir,
+        slots: createKernelServices().slots,
+        log: (message: string) => logs.push(message),
+        hostFactory: (options) => {
+          const host = createInProcessPluginHost(options);
+          return {
+            ...host,
+            dispose: () => {
+              disposeAttempts += 1;
+              return disposeAttempts === 1 ? Promise.reject(new Error('卸载失败')) : host.dispose();
+            },
+          };
+        },
+      });
+      const manifests = await scanPluginManifests(root);
+      const first = await loader.load(manifests, id);
+      expect(first).not.toBeNull();
+      expect(globalThis.dupApplies).toBe(1);
+
+      // 第一次重载：旧实例卸不掉就返回 null，旧条目留列表且标了卸载失败，apply 没再跑。
+      await expect(loader.reload(manifests, id)).resolves.toBeNull();
+      expect(loader.loaded).toHaveLength(1);
+      expect(loader.loaded[0]).toBe(first);
+      expect(loader.loaded[0]?.unloadFailed).toBe(true);
+      expect(globalThis.dupApplies).toBe(1);
+      expect(logs.join('\n')).toContain(id);
+
+      // 第二次重载：重试卸载成功，装上新实例，列表里仍只有一条。
+      const second = await loader.reload(manifests, id);
+      expect(second).not.toBeNull();
+      expect(second).not.toBe(first);
+      expect(loader.loaded).toHaveLength(1);
+      expect(loader.loaded[0]).toBe(second);
+      expect(loader.loaded[0]?.unloadFailed).toBe(false);
+      expect(globalThis.dupApplies).toBe(2);
+    } finally {
+      globalThis.dupApplies = 0;
+      await kernel.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('模块缓存失效', () => {
