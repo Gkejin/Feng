@@ -1306,6 +1306,7 @@ export default async function apply(ctx, resources) {
       recordUsage(state, {
         day: str(record['day'], new Date().toISOString().slice(0, 10)),
         memberId: str(record['memberId'], 'fake-member'),
+        sessionId: str(record['sessionId']),
         used: record['used'],
         size: record['size'],
         cost: record['cost'],

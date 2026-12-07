@@ -107,8 +107,10 @@ export interface GroupState {
   messages: MessageRecord[];
   inbox: Record<string, unknown>[];
   usage: Record<string, unknown>[];
-  /** 会话环境：成员编号 → 最新一份环境，右栏「环境」组的数据源。 */
+  /** 会话环境：成员编号 → 最新一份环境，状态栏的数据源。 */
   env: Record<string, SessionEnvRecord>;
+  /** 会话环境按成员编号 → 会话号各存一份，右栏「对话概览」按当前会话取。 */
+  envBySession?: Record<string, Record<string, SessionEnvRecord>>;
   context: Record<string, unknown>[];
   previews: { instanceId: string; sources: Record<string, unknown>[]; opens: number };
   avatars: import('./avatar.d.mts').AvatarState;

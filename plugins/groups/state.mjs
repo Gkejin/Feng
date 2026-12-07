@@ -129,6 +129,8 @@ export function createGroupState(now = Date.now()) {
     inbox: [],
     usage: [],
     env: {},
+    /** 会话环境按成员再按会话号存一份：右栏「对话概览」按当前会话取；env 留每个成员最新一份给状态栏。 */
+    envBySession: {},
     context: [],
     previews: { instanceId: '', sources: [], opens: 0 },
     avatars: createAvatarState(),
@@ -983,9 +985,11 @@ export function recordUsage(state, input) {
     typeof size === 'number' &&
     Number.isFinite(size) &&
     size > 0;
+  const sessionId = str(record['sessionId']);
   const entry = {
     day,
     memberId,
+    sessionId,
     used: tokenReported ? used : null,
     size: tokenReported ? size : null,
     cost: typeof record['cost'] === 'number' ? record['cost'] : null,
@@ -994,7 +998,9 @@ export function recordUsage(state, input) {
     tokenReported,
     at: number(record['at'], Date.now()),
   };
-  const existing = state.usage.find((row) => row.day === day && row.memberId === memberId);
+  const existing = state.usage.find(
+    (row) => row.day === day && row.memberId === memberId && str(row['sessionId']) === sessionId,
+  );
   if (existing !== undefined) {
     Object.assign(existing, entry);
     return existing;
@@ -1003,7 +1009,7 @@ export function recordUsage(state, input) {
   return entry;
 }
 
-/** 会话环境：acp-driver 发来的 session/env，按成员记最新一份，右栏「环境」组从这个字段读。 */
+/** 会话环境：acp-driver 发来的 session/env，按成员+会话号各存一份；env 另留每个成员最新一份给状态栏。 */
 export function recordSessionEnv(state, input) {
   const record = isRecord(input) ? input : {};
   const memberId = str(record['memberId']);
@@ -1016,7 +1022,13 @@ export function recordSessionEnv(state, input) {
     at: number(record['at'], Date.now()),
   };
   if (!isRecord(state.env)) state.env = {};
+  if (!isRecord(state.envBySession)) state.envBySession = {};
   state.env[memberId] = entry;
+  if (entry.sessionId !== '') {
+    const sessions = isRecord(state.envBySession[memberId]) ? state.envBySession[memberId] : {};
+    sessions[entry.sessionId] = entry;
+    state.envBySession[memberId] = sessions;
+  }
   return entry;
 }
 
@@ -1036,8 +1048,9 @@ export function recordCompaction(state, input) {
 
 export function usageView(state) {
   const byMember = {};
+  const bySession = {};
   for (const row of state.usage) {
-    byMember[row.memberId] = {
+    const usage = {
       used: row.used,
       size: row.size,
       cost: row.cost,
@@ -1045,9 +1058,16 @@ export function usageView(state) {
       estimated: row.estimated === true,
       tokenReported: row.tokenReported !== false,
     };
+    byMember[row.memberId] = usage;
+    const sessionId = str(row['sessionId']);
+    if (sessionId !== '') {
+      if (!isRecord(bySession[row.memberId])) bySession[row.memberId] = {};
+      bySession[row.memberId][sessionId] = { ...usage, day: row.day };
+    }
   }
   return {
     byMember,
+    bySession,
     byDay: state.usage.map((row) => ({ ...row })),
     context: state.context.map((row) => ({ ...row })),
   };
@@ -1231,6 +1251,20 @@ export function viewState(state, sessionId = state.activeGroupId) {
     usage: usageView(state),
     env: Object.fromEntries(
       Object.entries(isRecord(state.env) ? state.env : {}).map(([id, value]) => [id, { ...value }]),
+    ),
+    /** 右栏「对话概览」按当前会话号取：成员编号 → 会话号 → 那一段的环境。 */
+    envBySession: Object.fromEntries(
+      Object.entries(isRecord(state.envBySession) ? state.envBySession : {}).map(
+        ([memberId, sessions]) => [
+          memberId,
+          Object.fromEntries(
+            Object.entries(isRecord(sessions) ? sessions : {}).map(([sessionId, value]) => [
+              sessionId,
+              { ...value },
+            ]),
+          ),
+        ],
+      ),
     ),
     preview: previewView(state),
     memberPauses: [...memberPauseMap(state).values()].map((pause) => ({ ...pause })),
