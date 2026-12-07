@@ -39,6 +39,8 @@ const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const STDERR_TAIL_LIMIT = 400;
 /** 进程刚退时 stderr 最后几行和退出码可能还没落定，最多等这么久再报错。 */
 const STDERR_SETTLE_MS = 200;
+/** 成员偶尔往 stdout 打横幅、提示这类非 JSON 行：同一行在这么久内只记一条日志。 */
+const MALFORMED_LINE_LOG_WINDOW_MS = 30 * 1000;
 
 /** 等到 deadline（毫秒时间戳）就放手，用来给「等进程退干净」设上限。 */
 function waitUntil(deadline) {
@@ -1898,6 +1900,8 @@ export function createAcpDriver(ctx, resources, options = {}) {
         round: 0,
         conversation: [],
         attentionSent: new Set(),
+        /** 这一会话里已经记过日志的坏行与时间：短时间重复的横幅不再刷屏。 */
+        malformedLines: new Map(),
         mcpServers: mcpServersForRpc(payload),
         job,
         rpc: null,
@@ -1929,12 +1933,21 @@ export function createAcpDriver(ctx, resources, options = {}) {
           exitReason: () => memberProcess.reason(),
           onMalformedLine: (raw) => {
             const line = typeof raw === 'string' ? raw : String(raw);
-            attention(
-              session,
-              'aborted',
-              '成员输出了无法解析的行',
-              '成员吐了一行不是 JSON 的内容：' + line.slice(0, 200),
-              false,
+            const now = Date.now();
+            const loggedAt = session.malformedLines.get(line);
+            if (loggedAt !== undefined && now - loggedAt < MALFORMED_LINE_LOG_WINDOW_MS) {
+              return;
+            }
+            // 只留窗口内的行：长会话里成员每轮都打横幅，也不能把见过的每一行一直攒着。
+            for (const [seen, at] of session.malformedLines) {
+              if (now - at >= MALFORMED_LINE_LOG_WINDOW_MS) {
+                session.malformedLines.delete(seen);
+              }
+            }
+            session.malformedLines.set(line, now);
+            log(
+              'warn',
+              `成员 ${memberId} 的会话 ${session.sessionId} 往标准输出打了一行不是 JSON 的内容，已忽略：${line.slice(0, 200)}`,
             );
           },
         },

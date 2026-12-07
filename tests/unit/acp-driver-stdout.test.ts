@@ -15,7 +15,7 @@ class FakeStdout extends EventEmitter {
   }
 }
 
-function harness() {
+function harness(jobExtra: Partial<AcpDriverJob> = {}) {
   const listeners = new Map<string, Set<(payload: Record<string, unknown>) => void>>();
   const emitted: Emitted[] = [];
   const ctx = {
@@ -43,6 +43,7 @@ function harness() {
     stdout,
     dispose: () => Promise.resolve(),
     killParent: () => undefined,
+    ...jobExtra,
   };
   const resources = {
     job: {
@@ -56,6 +57,7 @@ function harness() {
     writes,
     stdout,
     attention: () => emitted.filter((event) => event.type === 'member/attention'),
+    logs: () => emitted.filter((event) => event.type === 'plugin/log'),
     emit: (event: string, payload: Record<string, unknown>) => ctx.emit(event, payload),
   };
 }
@@ -100,8 +102,8 @@ function sessionRequestSeen(writes: readonly string[]): boolean {
 }
 
 describe('成员 stdout 的解析', () => {
-  it('非 JSON 行发提醒，正在等的请求不受影响', async () => {
-    const { driver, writes, stdout, attention, emit } = harness();
+  it('非 JSON 行只记一条日志，正在等的请求不受影响', async () => {
+    const { driver, writes, stdout, attention, logs, emit } = harness();
     emit('acp/command', startCommand('member-stdout'));
 
     await expect
@@ -109,13 +111,21 @@ describe('成员 stdout 的解析', () => {
       .toBe(true);
     const id = requestId(writes, 'initialize')!;
 
-    const badLine = '成员吐的一行普通文字，不是 JSON';
+    const hiddenTail = '这一截不该进日志';
+    const badLine = '成员吐的一行普通文字，不是 JSON' + '横幅内容'.repeat(80) + hiddenTail;
+    stdout.emit('data', badLine + '\n');
+    // 同一段会话里同一行横幅短时间又出现：只记一次，不刷屏。
     stdout.emit('data', badLine + '\n');
 
-    await expect.poll(() => attention().length, { timeout: 5000 }).toBe(1);
-    const event = attention()[0];
-    expect(event?.payload['memberId']).toBe('member-stdout');
-    expect(String(event?.payload['body'])).toContain(badLine.slice(0, 200));
+    await expect.poll(() => logs().length, { timeout: 5000 }).toBe(1);
+    const entry = logs()[0];
+    expect(entry?.payload['level']).toBe('warn');
+    const message = String(entry?.payload['message']);
+    expect(message).toContain('member-stdout');
+    expect(message).toContain(badLine.slice(0, 200));
+    expect(message).not.toContain(hiddenTail);
+    // 坏行不打断这一轮：不发 aborted 提醒。
+    expect(attention()).toHaveLength(0);
 
     // 那行噪声没把在等的 initialize 判死：合法答复照样把会话往前推。
     stdout.emit(
@@ -123,6 +133,36 @@ describe('成员 stdout 的解析', () => {
       JSON.stringify({ jsonrpc: '2.0', id, result: { protocolVersion: 1 } }) + '\n',
     );
     await expect.poll(() => sessionRequestSeen(writes), { timeout: 5000 }).toBe(true);
+    expect(attention()).toHaveLength(0);
+
+    await driver.dispose();
+  });
+
+  it('坏行之后成员真的退出，仍按退出码和 stderr 报', async () => {
+    const stderr = new FakeStdout();
+    const { driver, writes, stdout, attention, logs, emit } = harness({ stderr, exitCode: 7 });
+    emit('acp/command', startCommand('member-bad-exit'));
+
+    await expect
+      .poll(() => requestId(writes, 'initialize') !== undefined, { timeout: 5000 })
+      .toBe(true);
+
+    stdout.emit('data', '启动横幅：正在加载\n');
+    await expect.poll(() => logs().length, { timeout: 5000 }).toBe(1);
+    expect(attention()).toHaveLength(0);
+
+    stderr.emit('data', '成员崩溃了：端口被占\n');
+    stderr.emit('end');
+    stdout.emit('close');
+
+    await expect.poll(() => attention().length, { timeout: 5000 }).toBe(1);
+    const failure = attention()[0];
+    expect(failure?.payload['memberId']).toBe('member-bad-exit');
+    expect(failure?.payload['reason']).toBe('aborted');
+    const body = String(failure?.payload['body']);
+    expect(body).toContain('stdout 已关闭');
+    expect(body).toContain('退出码 7');
+    expect(body).toContain('端口被占');
 
     await driver.dispose();
   });
