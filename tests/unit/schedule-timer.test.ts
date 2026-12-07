@@ -402,6 +402,70 @@ describe('schedule 插件定时任务', () => {
     expect(harness.store.rows.get('global-paused')?.anchorAt).toBeNull();
   });
 
+  it('派活整体暂停期间错过的 latest，恢复后补最近一次且只补一次', async () => {
+    const harness = await makeHarness({
+      now: new Date('2026-11-19T00:05:00.000Z'),
+      seed: [
+        baseRecord('resume-latest', {
+          catchUp: 'latest',
+          lastRun: '2026-11-19T00:00:00.000Z',
+        }),
+      ],
+    });
+
+    harness.setPaused(true);
+    await settleOnBoard(harness, []);
+    await harness.command('schedule-catch-up');
+    expect(harness.dispatch.count).toBe(0);
+    expect(harness.store.rows.get('resume-latest')?.anchorAt).toBeNull();
+
+    harness.setPaused(false);
+    // 暂停转恢复由节拍认出来：第一拍补跑，第二拍不再补。
+    await harness.tick();
+    await flushMicrotasks();
+    await harness.tick();
+    await flushMicrotasks();
+
+    expect(harness.dispatch.count).toBe(1);
+    expect(harness.dispatch.payloads[0]?.['taskId']).toBe(
+      `sched-resume-latest-${Date.parse('2026-11-19T00:04:00.000Z')}`,
+    );
+    expect(harness.store.rows.get('resume-latest')?.anchorAt).toBe('2026-11-19T00:05:00.000Z');
+  });
+
+  it('补跑遇成员忙被拒：错过不丢、锚点不前移，成员空了重派同一 taskId 一次', async () => {
+    const harness = await makeHarness({
+      now: new Date('2026-11-19T00:05:00.000Z'),
+      seed: [
+        baseRecord('busy-catchup', {
+          catchUp: 'latest',
+          lastRun: '2026-11-19T00:00:00.000Z',
+        }),
+      ],
+    });
+
+    harness.setDispatchResult('busy');
+    await harness.command('schedule-catch-up');
+    expect(harness.dispatch.payloads).toHaveLength(0);
+    expect(harness.store.rows.get('busy-catchup')?.lastRun).toBe('2026-11-19T00:00:00.000Z');
+    expect(harness.store.rows.get('busy-catchup')?.anchorAt).toBeNull();
+
+    harness.setDispatchResult(null);
+    await harness.tick();
+    await flushMicrotasks();
+
+    expect(harness.dispatch.payloads).toHaveLength(1);
+    expect(harness.dispatch.payloads[0]?.['taskId']).toBe(
+      `sched-busy-catchup-${Date.parse('2026-11-19T00:04:00.000Z')}`,
+    );
+    expect(harness.store.rows.get('busy-catchup')?.anchorAt).toBe('2026-11-19T00:05:00.000Z');
+
+    // 重派成功后再来一拍，不重复派同一次。
+    await harness.tick();
+    await flushMicrotasks();
+    expect(harness.dispatch.payloads).toHaveLength(1);
+  });
+
   it('上一次没结束时等待空闲，不记成已跑', async () => {
     vi.setSystemTime(new Date('2026-11-19T00:00:00.000Z'));
     const harness = await makeHarness({

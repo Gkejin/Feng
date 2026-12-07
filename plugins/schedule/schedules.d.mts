@@ -50,7 +50,7 @@ export interface ScheduleEntryView extends ScheduleEntry {
 }
 
 export interface MissedRunRecord {
-  /** 已经把下一次计算用的锚点挪到启动时刻之后的条目快照。 */
+  /** 条目快照；missedCatchUps 返回时锚点还没挪，missedOnStartup 返回时已挪到启动时刻之后。 */
   entry: ScheduleEntryView;
   /** 补跑对应的错过时刻，ISO 8601 字符串。 */
   missedAt: string;
@@ -85,7 +85,17 @@ export interface ScheduleTable {
    * 也算睡过错过：锚点挪到 now、不进返回值；试派过的（成员忙、没回确认）照旧留在返回值里重试。
    */
   due(now: Date | string, attemptedAt?: ReadonlyMap<string, number>): ScheduleEntryView[];
+  /**
+   * 算未暂停条目里 latest 该补的最近一次错过；只算不改锚点。
+   * 派活被拒时调用方留原锚点，等成员空了重派同一个 taskId。
+   */
+  missedCatchUps(now: Date | string): MissedRunRecord[];
+  /** 算错过、把未暂停条目的锚点挪到 now，返回补跑记录（快照按挪过锚点之后算）。 */
   missedOnStartup(now: Date | string): MissedRunRecord[];
+  /** 把一条的补跑锚点挪到 at：只在这条派成之后调。 */
+  advanceAnchor(id: string, at: Date | string): ScheduleEntryView;
+  /** 把未暂停条目的锚点统一挪到 now；keepIds 里的不动（被拒的错过留着等重派）。 */
+  advanceAnchors(now: Date | string, keepIds?: Iterable<string> | null): ScheduleEntryView[];
   markRun(id: string, at: Date | string): ScheduleEntryView;
   toJSON(): ScheduleEntry[];
   readonly skipped: readonly SkippedScheduleEntry[];

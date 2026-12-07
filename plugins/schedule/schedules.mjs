@@ -196,6 +196,42 @@ export function createScheduleTable(options = {}) {
     return candidate;
   }
 
+  /** 算未暂停条目里 latest 该补的最近一次错过；只算，不动锚点。 */
+  function missedCatchUps(current) {
+    /** @type {{ entry: any, missedAt: string }[]} */
+    const result = [];
+    for (const entry of entries.values()) {
+      if (entry.paused || entry.catchUp !== 'latest') {
+        continue;
+      }
+      const missed = missedRuns(entry.cron, {
+        timezone: entry.timezone,
+        lastRun: anchorOf(entry),
+        now: current,
+        policy: entry.catchUp,
+      });
+      if (missed.length > 0) {
+        result.push({ entry: viewOf(entry), missedAt: missed[0] });
+      }
+    }
+    return result;
+  }
+
+  /** 把未暂停条目的锚点挪到 current；keepIds 里的不动（被拒的那次留着等重派）。 */
+  function advanceAnchorsTo(current, keepIds) {
+    const keep = keepIds === undefined || keepIds === null ? new Set() : new Set(keepIds);
+    /** @type {any[]} */
+    const result = [];
+    for (const entry of entries.values()) {
+      if (entry.paused || keep.has(entry.id)) {
+        continue;
+      }
+      entry.anchorAt = current.toISOString();
+      result.push(viewOf(entry));
+    }
+    return result;
+  }
+
   if (options.initial !== undefined) {
     if (!Array.isArray(options.initial)) {
       throw new TypeError('initial 必须是数组');
@@ -309,27 +345,32 @@ export function createScheduleTable(options = {}) {
       return result;
     },
 
+    /** 算未暂停条目里 latest 该补的最近一次错过；只算不改锚点。 */
+    missedCatchUps(now) {
+      return missedCatchUps(normalizeDate(now, 'now'));
+    },
+
+    /** 把一条的补跑锚点挪到 at：只在这条派成之后调，被拒的留着原锚点重派同一个 taskId。 */
+    advanceAnchor(id, at) {
+      const entry = requireEntry(id);
+      entry.anchorAt = normalizeDate(at, 'at').toISOString();
+      return viewOf(entry);
+    },
+
+    /** 把未暂停条目的锚点统一挪到 now；keepIds 里的不动（被拒的错过留着等重派）。 */
+    advanceAnchors(now, keepIds) {
+      return advanceAnchorsTo(normalizeDate(now, 'now'), keepIds);
+    },
+
     missedOnStartup(now) {
       const current = normalizeDate(now, 'now');
-      /** @type {{ entry: any, missedAt: string }[]} */
-      const result = [];
-      for (const entry of entries.values()) {
-        if (entry.paused) {
-          continue;
-        }
-        const missed = missedRuns(entry.cron, {
-          timezone: entry.timezone,
-          lastRun: anchorOf(entry),
-          now: current,
-          policy: entry.catchUp,
-        });
-        // lastRun 只记真跑过的时刻；开机跳过只挪下一次计算用的锚点。
-        entry.anchorAt = current.toISOString();
-        if (entry.catchUp === 'latest' && missed.length > 0) {
-          result.push({ entry: viewOf(entry), missedAt: missed[0] });
-        }
-      }
-      return result;
+      const missed = missedCatchUps(current);
+      // lastRun 只记真跑过的时刻；开机跳过只挪下一次计算用的锚点。
+      advanceAnchorsTo(current, null);
+      return missed.map((item) => {
+        const entry = entries.get(item.entry.id) ?? item.entry;
+        return { entry: viewOf(entry), missedAt: item.missedAt };
+      });
     },
 
     markRun(id, at) {

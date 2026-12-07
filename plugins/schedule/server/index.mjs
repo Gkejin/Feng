@@ -57,6 +57,10 @@ export default async function apply(ctx, resources) {
   let lastCatchUpAt = null;
   /** 补跑中：节拍与 schedule-catch-up 共用这把锁，同一次错过只由一处派。 */
   let catchUpInProgress = false;
+  /** 派活整体上一次的暂停状态：由暂停转恢复的那一拍补暂停期间错过的。 */
+  let lastDispatchPaused = null;
+  /** 补跑被拒的错过：条目 id → 错过时刻；节拍在成员空了时重派同一个 taskId，派成了挪锚点。只在内存里。 */
+  const pendingMissed = new Map();
   /** 已经为哪一次派活提醒过「等成员空闲」：同一时刻只提醒一次。 */
   const deferredNotices = new Map();
   /** 派出即登记的「已派未确认」：确认或超时都按计划时刻记账，期间不再重派。 */
@@ -299,17 +303,21 @@ export default async function apply(ctx, resources) {
     return { recorded: settleExpiredBoardAcks().recorded || recorded };
   }
 
+  /**
+   * 派一条活。返回 'delivered'（已交给派活）、'rejected'（成员忙或额度不足）、
+   * 'skipped'（另一路已派出、还在等确认）、'failed'（派活不可用或出错）。
+   */
   async function dispatchScheduledEntry(entry, at) {
     const service = dispatchService();
     if (service === null) {
       emitNotice('schedule_error', `调度条目「${entry.id}」没派成：派活插件没在跑，装好再派`);
-      return;
+      return 'failed';
     }
     const payload = buildScheduledDispatchPayload(entry, at);
     // 同一个 taskId 还在等确认：另一路（节拍或补跑）已经派过这一次，别再派一遍；
     // 确认后按计划时刻记 lastRun，另一路自然也算不出这一次。
     if (awaitingBoardAck.has(payload['taskId'])) {
-      return;
+      return 'skipped';
     }
     // 先登记再接派活：任务清单可能在派活调用内同步回帧，晚登记会漏掉这次确认。
     rememberBoardAck(payload['taskId'], entry.id, at);
@@ -319,7 +327,7 @@ export default async function apply(ctx, resources) {
     } catch (error) {
       awaitingBoardAck.delete(payload['taskId']);
       emitNotice('schedule_error', `调度派活「${entry.id}」失败：${errorMessage(error)}`);
-      return;
+      return 'failed';
     }
     if (isRecord(result) && result['ok'] === false) {
       awaitingBoardAck.delete(payload['taskId']);
@@ -333,9 +341,10 @@ export default async function apply(ctx, resources) {
             : `调度条目「${entry.id}」的上一次还没结束，等成员空闲再派`,
         );
       }
-      return;
+      return 'rejected';
     }
     deferredNotices.delete(entry.id);
+    return 'delivered';
   }
 
   /** 首次拿到任务清单状态再补跑；只跑一次，装载期不再直接跑。 */
@@ -354,6 +363,8 @@ export default async function apply(ctx, resources) {
     catchUpInProgress = true;
     try {
       if (dispatchPaused()) {
+        // 暂停期间的补跑请求也记下状态：恢复后由节拍补上这一次。
+        lastDispatchPaused = true;
         return;
       }
       const service = storeService();
@@ -361,11 +372,21 @@ export default async function apply(ctx, resources) {
         return;
       }
       const now = new Date();
-      const missed = scheduleTable.missedOnStartup(now);
+      // 先只算错过：锚点等派活成了再挪，被拒的那次留原锚点、留待补表重派同一个 taskId。
+      const missed = scheduleTable.missedCatchUps(now);
+      /** @type {Set<string>} */
+      const deferred = new Set();
       for (const missedRun of missed) {
         // 计划时刻决定 taskId 和记账时刻，不能用派活当时的 now。
-        await dispatchScheduledEntry(missedRun.entry, new Date(missedRun.missedAt));
+        const outcome = await dispatchScheduledEntry(missedRun.entry, new Date(missedRun.missedAt));
+        if (outcome === 'rejected' || outcome === 'failed') {
+          deferred.add(missedRun.entry.id);
+          pendingMissed.set(missedRun.entry.id, missedRun.missedAt);
+        } else {
+          pendingMissed.delete(missedRun.entry.id);
+        }
       }
+      scheduleTable.advanceAnchors(now, deferred);
       await saveSchedules(service);
       // 补跑挪了锚点，下一次到点变了，重排一次。
       rescheduleScheduleTick();
@@ -375,6 +396,10 @@ export default async function apply(ctx, resources) {
   }
 
   async function runScheduledDispatch() {
+    // 派活整体由暂停转恢复：暂停期间节拍不派，这一拍先按补跑规矩补上错过的。
+    const paused = dispatchPaused();
+    const resumed = lastDispatchPaused === true && !paused;
+    lastDispatchPaused = paused;
     if (stopping || catchUpInProgress) return;
     const service = storeService();
     if (service === null || typeof service.list !== 'function') {
@@ -382,8 +407,31 @@ export default async function apply(ctx, resources) {
     }
     // 没等来确认的也结账：按计划时刻记成已派，后面就不会再算 due。
     let changed = settleExpiredBoardAcks().recorded;
+    if (resumed) {
+      // runMissedOnStartup 自己有 catchUpInProgress 锁和派活暂停检查，自己存档、重排。
+      await runMissedOnStartup();
+    }
     if (!dispatchPaused()) {
       const now = new Date();
+      // 补跑被拒的错过还留着：成员空了就重派同一个 taskId，派成了才挪锚点。
+      for (const [entryId, missedAt] of [...pendingMissed]) {
+        const entry = scheduleTable.list().find((item) => item.id === entryId);
+        if (entry === undefined) {
+          pendingMissed.delete(entryId);
+          continue;
+        }
+        const outcome = await dispatchScheduledEntry(entry, new Date(missedAt));
+        if (outcome === 'rejected' || outcome === 'failed') {
+          continue;
+        }
+        pendingMissed.delete(entryId);
+        try {
+          scheduleTable.advanceAnchor(entryId, now);
+          changed = true;
+        } catch {
+          // 条目在派活期间被删：待补表已经清掉，不再记账。
+        }
+      }
       // skip 档在 due() 里挪了锚点也要落盘，否则下次醒来又会算一次错过。
       const before = JSON.stringify(scheduleTable.toJSON());
       for (const entry of scheduleTable.due(now, tickAttemptedAt)) {
@@ -533,6 +581,7 @@ export default async function apply(ctx, resources) {
           }
           deferredNotices.delete(id);
           tickAttemptedAt.delete(id);
+          pendingMissed.delete(id);
           rescheduleScheduleTick();
         }
       } else if (op !== 'schedule-list') {
@@ -565,6 +614,8 @@ export default async function apply(ctx, resources) {
     }
   }
   scheduleTable = createScheduleTable({ initial: storedSchedules });
+  // 装载时就记住派活暂停状态：暂停中错过的、恢复后第一拍要补。
+  lastDispatchPaused = dispatchPaused();
   for (const skipped of scheduleTable.skipped) {
     emitNotice('schedule_skipped', `调度存档条目「${skipped.id}」已跳过：${skipped.reason}`);
   }
@@ -596,6 +647,7 @@ export default async function apply(ctx, resources) {
       startupCatchUpFallback?.dispose();
       stopCommand?.();
       stopBoard?.();
+      pendingMissed.clear();
     };
   }, 'schedule:events');
 
