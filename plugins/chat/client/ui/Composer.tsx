@@ -7,6 +7,7 @@ import {
   fileSizeText,
   Icon,
   onChatDefaultTarget,
+  onRuleEnabled,
   pathForFile,
   Popover,
   useHost,
@@ -152,7 +153,10 @@ export function Composer({
     field.current?.focus();
   });
   // 光标前打了「@…」时弹出点名名单；和 @ 按钮列的是同一份，挑中的换掉「@…」。
-  const choices = useMentionList(group);
+  // 分工规则里各成员允不允许接活：没点名时那句说清默认接收人会不会接。
+  const [ruleEnabled, setRuleEnabled] = useState<Readonly<Record<string, boolean>>>({});
+  useEffect(() => onRuleEnabled(setRuleEnabled), []);
+  const choices = useMentionList(group, ruleEnabled);
   // 没 @ 谁时这句交给谁：设置「分工规则」里的「没点名时发给」，默认风。
   const [defaultTarget, setDefaultTarget] = useState('feng');
   useEffect(() => onChatDefaultTarget(setDefaultTarget), []);

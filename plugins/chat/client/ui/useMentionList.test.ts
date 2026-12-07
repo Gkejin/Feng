@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MemberOption } from '@host';
-import { filterMentionChoices, mergeMentionChoices } from './useMentionList';
+import { addresseeOf, filterMentionChoices, mergeMentionChoices } from './useMentionList';
 
 const CLAUDE: MemberOption = { id: 'claude', label: 'Claude Code' };
 const CODEX: MemberOption = { id: 'codex', label: 'Codex' };
@@ -66,5 +66,26 @@ describe('按 @ 后面打的字筛名单（ba8ec62）', () => {
 
   it('一条都对不上就一条不留', () => {
     expect(filterMentionChoices(choices, 'nobody')).toEqual([]);
+  });
+});
+
+describe('没点名时那句也看分工规则的「允许接活」', () => {
+  it('在岗但分工规则里没让它接活：说清发出去没人接，带警示', () => {
+    const choices = mergeMentionChoices([{ ...CODEX, onDuty: true }], [], { codex: false });
+    const line = addresseeOf(choices, 'codex');
+    expect(line.warn).toBe(true);
+    expect(line.text).toContain('没让它接活');
+    expect(line.text).toBe('没点名，发给 Codex，但分工规则里没让它接活，发出去没人接');
+  });
+
+  it('在岗又允许接活：照原来说发给谁', () => {
+    const choices = mergeMentionChoices([{ ...CODEX, onDuty: true }], [], { codex: true });
+    expect(addresseeOf(choices, 'codex')).toEqual({ text: '没点名，发给 Codex', warn: false });
+  });
+
+  it('分工规则名单里没有这个成员：当没写，不算关着', () => {
+    const choices = mergeMentionChoices([{ ...CODEX, onDuty: true }], [], { claude: false });
+    expect(choices[0]?.enabled).toBe(true);
+    expect(addresseeOf(choices, 'codex')).toEqual({ text: '没点名，发给 Codex', warn: false });
   });
 });

@@ -10,7 +10,7 @@ import {
   type MemoryHomeChoiceResult,
   type MemoryHomeState,
 } from '@feng/contracts';
-import { asDict, text } from './kit/read';
+import { asDict, list, text } from './kit/read';
 export { definePlugin, serviceRef, type Badge, type Disposer, type PluginHost } from './define';
 export type { SlotProps } from './contracts/slots';
 export { isUserItem, type TimelineItem, type WorkBlock } from './contracts/timeline';
@@ -389,24 +389,50 @@ export function onPluginEvent(listener: (event: Record<string, unknown>) => void
 /** 分工规则没写或读不到时交给风（成员编号 feng），和派活规则插件 plan.mjs 的默认一致。 */
 const CHAT_DEFAULT_FALLBACK = 'feng';
 let chatDefaultTarget = CHAT_DEFAULT_FALLBACK;
+/** 分工规则各成员的「允许接活」：成员编号 → 开没开；规则名单里没有的成员不在这里。 */
+let ruleEnabled: Readonly<Record<string, boolean>> = {};
 let chatDefaultAsked = false;
 let chatDefaultOff: (() => void) | null = null;
 const chatDefaultListeners = new Set<(memberId: string) => void>();
+const ruleEnabledListeners = new Set<(enabled: Readonly<Record<string, boolean>>) => void>();
+
+/** 分工规则成员名单里的「允许接活」：照设置页分工规则的读法，取 rules.members 的 memberId 和 enabled。 */
+function ruleEnabledOf(rules: unknown): Record<string, boolean> {
+  const enabled: Record<string, boolean> = {};
+  for (const item of list(asDict(rules)['members'])) {
+    const member = asDict(item);
+    const id = text(member['memberId']);
+    if (id !== '') enabled[id] = member['enabled'] === true;
+  }
+  return enabled;
+}
+
+function sameEnabled(
+  left: Readonly<Record<string, boolean>>,
+  right: Readonly<Record<string, boolean>>,
+): boolean {
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) => left[key] === right[key]);
+}
 
 /**
- * 帮手小组里说话没 @ 谁时交给谁（成员编号）：读分工规则里的 chatDefaultTarget，规则一改就再报一次。
  * 整个窗口只问一次后台、只挂一个监听：设置页「分工规则」也听这份状态，多问一次会把它正改着的稿冲掉。
+ * 没点名时发给谁、各成员允不允许接活，都从这一份分工规则里取。
  */
-export function onChatDefaultTarget(listener: (memberId: string) => void): () => void {
-  chatDefaultListeners.add(listener);
-  listener(chatDefaultTarget);
+function watchDispatchRules(): void {
   chatDefaultOff ??= onPluginEvent((raw) => {
     const rules = parseDispatchRulesStateEvent(raw)?.state.rules;
     if (rules === undefined) return;
     const next = text(asDict(rules)['chatDefaultTarget']) || CHAT_DEFAULT_FALLBACK;
-    if (next === chatDefaultTarget) return;
-    chatDefaultTarget = next;
-    for (const notify of chatDefaultListeners) notify(next);
+    if (next !== chatDefaultTarget) {
+      chatDefaultTarget = next;
+      for (const notify of chatDefaultListeners) notify(next);
+    }
+    const enabled = ruleEnabledOf(rules);
+    if (!sameEnabled(enabled, ruleEnabled)) {
+      ruleEnabled = enabled;
+      for (const notify of ruleEnabledListeners) notify(enabled);
+    }
   });
   if (!chatDefaultAsked) {
     chatDefaultAsked = true;
@@ -418,7 +444,29 @@ export function onChatDefaultTarget(listener: (memberId: string) => void): () =>
       chatDefaultAsked = false;
     });
   }
+}
+
+/** 帮手小组里说话没 @ 谁时交给谁（成员编号）：读分工规则里的 chatDefaultTarget，规则一改就再报一次。 */
+export function onChatDefaultTarget(listener: (memberId: string) => void): () => void {
+  chatDefaultListeners.add(listener);
+  listener(chatDefaultTarget);
+  watchDispatchRules();
   return () => {
     chatDefaultListeners.delete(listener);
+  };
+}
+
+/**
+ * 分工规则里各成员的「允许接活」（成员编号 → 开没开），规则一改就再报一次。
+ * 输入框「没点名，发给 X」靠它说清 X 会不会接：派活只交给允许接活的成员。
+ */
+export function onRuleEnabled(
+  listener: (enabled: Readonly<Record<string, boolean>>) => void,
+): () => void {
+  ruleEnabledListeners.add(listener);
+  listener(ruleEnabled);
+  watchDispatchRules();
+  return () => {
+    ruleEnabledListeners.delete(listener);
   };
 }
