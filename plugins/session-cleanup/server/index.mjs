@@ -12,6 +12,7 @@ export { createProcessExecutor };
 export const PLUGIN_ID = 'session-cleanup';
 export const SESSION_CLEANUP_COMMAND_EVENT = 'session-cleanup/command';
 export const SESSION_CLEANUP_STATE_EVENT = 'session-cleanup/state';
+export const DISPATCH_SESSION_RECORD_EVENT = 'dispatch/session-record';
 export const SCRIPT_NOT_SET_MESSAGE = '还没设置清理脚本的位置';
 export const CLEANUP_TIMEOUT_MS = CLEANUP_PROCESS_TIMEOUT_MS;
 // 每天自动清一次：装好后先等 10 分钟（躲开启动时的会话恢复），之后每 24 小时一次。
@@ -246,6 +247,28 @@ export async function handleSessionCleanupCommand(ctx, resources, payload, depen
   });
 }
 
+/** 把派活开会话那条事件转成脚本 --register 的一条 JSON；缺会话号就不写清单。 */
+export async function registerDispatchSession(ctx, resources, payload, dependencies = {}) {
+  const record = isRecord(payload) ? payload : {};
+  const sessionId = asString(record.sessionId);
+  if (sessionId === '') return undefined;
+  const scriptPath = await readScriptPath(ctx, resources);
+  if (scriptPath === '') return undefined;
+  const item = {
+    sessionId,
+    cli: asString(record.memberId),
+    cwd: typeof record.cwd === 'string' ? record.cwd : '',
+    at: typeof record.at === 'number' && Number.isFinite(record.at) ? record.at : 0,
+    task: asString(record.taskId),
+    groupSessionId: typeof record.groupSessionId === 'string' ? record.groupSessionId : '',
+  };
+  const executor = dependencies.executor ?? createProcessExecutor(resources?.exec);
+  const program = dependencies.program ?? execPath;
+  const argv = [scriptPath, '--register', JSON.stringify(item)];
+  await executor(program, argv, { timeoutMs: CLEANUP_TIMEOUT_MS });
+  return argv;
+}
+
 export default function apply(ctx, resources, dependencies = {}) {
   const boundDependencies = {
     ...dependencies,
@@ -264,9 +287,14 @@ export default function apply(ctx, resources, dependencies = {}) {
   const stopCommand = ctx.on(SESSION_CLEANUP_COMMAND_EVENT, (payload) =>
     enqueue(() => handleSessionCleanupCommand(ctx, resources, payload, boundDependencies)),
   );
+  // 派活开的帮手会话记进清理清单；和手动/自动清理共用同一条串行队列。
+  const stopSessionRecord = ctx.on(DISPATCH_SESSION_RECORD_EVENT, (payload) =>
+    enqueue(() => registerDispatchSession(ctx, resources, payload, boundDependencies)),
+  );
   ctx.effect(
     () => () => {
       if (typeof stopCommand === 'function') stopCommand();
+      if (typeof stopSessionRecord === 'function') stopSessionRecord();
     },
     'session-cleanup:command',
   );

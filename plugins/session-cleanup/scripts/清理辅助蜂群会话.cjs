@@ -13,12 +13,14 @@
 //   node 清理辅助蜂群会话.cjs --list
 //   node 清理辅助蜂群会话.cjs --clean [--dry-run] [--json]
 //   node 清理辅助蜂群会话.cjs <会话编号> [更多会话编号] [--force] [--dry-run] [--json]
+//   node 清理辅助蜂群会话.cjs --register '{"sessionId":"号","cli":"feng","cwd":"","at":0,"task":"","groupSessionId":""}'
 //   node 清理辅助蜂群会话.cjs --selftest
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const cp = require('child_process');
+const { createHash } = require('crypto');
 
 const FRESH_MS = 15 * 60 * 1000;
 // 回执还写着「等回答」的会话不删（没被回答也没被停掉，删了就无法 --answer 接手）；超过 24 小时照删并在计划里写明。
@@ -118,6 +120,7 @@ function cfgFromEnv() {
 function parseArgs(argv) {
   const o = {
     ids: [],
+    register: '',
     list: false,
     clean: false,
     listResearch: false,
@@ -128,7 +131,8 @@ function parseArgs(argv) {
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--list') o.list = true;
+    if (a === '--register') o.register = String(argv[++i] ?? '');
+    else if (a === '--list') o.list = true;
     else if (a === '--clean') o.clean = true;
     else if (a === '--list-research') o.listResearch = true;
     else if (a === '--dry-run') o.dryRun = true;
@@ -138,13 +142,15 @@ function parseArgs(argv) {
     else if (a.startsWith('--')) throw new Error(`不认识的选项：${a}`);
     else o.ids.push(a);
   }
-  if (!o.list && !o.clean && !o.listResearch && !o.ids.length && !o.selftest) o.list = true;
+  if (!o.register && !o.list && !o.clean && !o.listResearch && !o.ids.length && !o.selftest)
+    o.list = true;
   return o;
 }
 
 function usage() {
   return [
-    '用法：node 清理辅助蜂群会话.cjs [--list | --clean | <会话编号>...] [--force] [--dry-run] [--json]',
+    '用法：node 清理辅助蜂群会话.cjs [--list | --clean | <会话编号>... | --register <一条 JSON>] [--force] [--dry-run] [--json]',
+    '  --register   把一条派活会话记进清理清单（JSON 带 sessionId、cli、cwd、at、task、groupSessionId）',
     '  --list       列出所有会话及临时目录命中项及状态',
     '  --clean      删掉所有不在用的会话，顺带清 %TEMP% 里按前缀认出来的东西',
     '  --list-research  列出临时目录里调研抓取的网页副本和截图（不动，只列）',
@@ -307,6 +313,15 @@ function statPaths(paths) {
   return { bytes, lastMs, unreadable };
 }
 
+// 和 plugins/member-feng/agent/acp-agent.mjs 的 fengSessionIdOf / server/index.mjs 的 fengSessionFile 同一口径。
+const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
+
+function fengSessionIdOf(id) {
+  return SAFE_ID.test(id)
+    ? id
+    : 'h-' + createHash('sha256').update(id, 'utf8').digest('hex').slice(0, 40);
+}
+
 function readRegistry(file) {
   try {
     const o = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -333,6 +348,43 @@ function writeRegistry(cfg, registry) {
     }
     throw e;
   }
+}
+
+// 把派活开会话事件记进清单：键是会话号，值只收约定字段；风补上会话文件路径，别的成员不写 paths。
+// 同号再来只补空缺字段，已经记下的值不覆盖。
+function register(cfg, payload) {
+  const record = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+  const id = String(record.sessionId ?? record['会话号'] ?? '').trim();
+  if (id === '') throw new Error('--register 缺会话号');
+  const cli = String(record.cli ?? '').trim();
+  const fields = {
+    cli,
+    cwd: String(record.cwd ?? ''),
+    at: Number(record.at) || 0,
+    task: String(record.task ?? ''),
+    groupSessionId: String(record.groupSessionId ?? ''),
+  };
+  if (cli.toLowerCase() === 'feng' || cli === '风') {
+    fields.paths = [path.join(cfg.fengDir, fengSessionIdOf(id) + '.jsonl')];
+  }
+  const registry = readRegistry(cfg.registry);
+  const old =
+    registry[id] && typeof registry[id] === 'object' && !Array.isArray(registry[id])
+      ? registry[id]
+      : {};
+  const next = { ...old };
+  for (const [key, value] of Object.entries(fields)) {
+    const current = next[key];
+    const empty =
+      current === undefined ||
+      current === null ||
+      current === '' ||
+      (Array.isArray(current) && current.length === 0);
+    if (empty) next[key] = value;
+  }
+  registry[id] = next;
+  writeRegistry(cfg, registry);
+  return next;
 }
 
 // 回执目录指着的对话：运行信息.json 优先，没写就倒着翻日志里的「已发出」那一步。
@@ -2298,6 +2350,7 @@ function selftest() {
 
 module.exports = {
   run,
+  register,
   collect,
   plan,
   selftest,
@@ -2344,6 +2397,10 @@ if (require.main === module)
     if (o.selftest) process.exit(selftest());
     try {
       const cfg = cfgFromEnv();
+      if (o.register !== '') {
+        register(cfg, JSON.parse(o.register));
+        return;
+      }
       if (o.listResearch) {
         const scanned = scanTemp(cfg);
         for (const r of scanned.research)
