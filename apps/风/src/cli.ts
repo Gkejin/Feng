@@ -788,7 +788,7 @@ function hasTextToolCall(body: string): boolean {
   return body.length > 0 && TEXT_TOOL_CALL_PATTERN.test(body);
 }
 
-/** 这条助手消息里有没有工具调用；收尾催促只管没调工具的那一轮。 */
+/** 这条助手消息里有没有真调工具：请求预算的催促只在调工具的轮次插，报告类催促只管没调工具的轮次。 */
 function hasToolCall(message: AgentMessage): boolean {
   const content = (message as { content?: unknown }).content;
   if (!Array.isArray(content)) return false;
@@ -1434,7 +1434,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     identity: { attribution: null, userAgent: { custom: userAgent } },
     // 工具调用签名循环：第一次命中追加用户消息继续，第二次命中结束任务。
     finishTurn: (turn) => {
-      // 每轮就是一次请求：到「收尾提醒」「停下」各插一条用户消息；停下后还在调工具就强行结束。
+      // 每轮就是一次请求：到「收尾提醒」「停下」各记一行，只在还在调工具的那轮插用户消息。
+      // 这一轮已经是最终回复就不催：插了只会多起一轮，还把完整交回顶成「见上一条」。
       const spend = requestBudget.record();
       if (spend.kind === 'end') {
         stoppedByBudget = true;
@@ -1447,6 +1448,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
         );
         return { action: 'end' };
       }
+      const calledTool = hasToolCall(turn.message);
       if (spend.kind !== 'none') {
         log(
           JSON.stringify({
@@ -1455,15 +1457,18 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
             请求次数: requestBudget.used,
           }),
         );
-        agent.steer({
-          role: 'user',
-          content: [{ type: 'text', text: spend.text }],
-          timestamp: Date.now(),
-        });
+        // 计数每档只命中一次，再只认调工具的轮次：同一条提醒一次运行里只插一次，最终回复后不再插。
+        if (calledTool) {
+          agent.steer({
+            role: 'user',
+            content: [{ type: 'text', text: spend.text }],
+            timestamp: Date.now(),
+          });
+        }
       }
       // 模型把工具调用写成正文（[call name=…]、<invoke …>）：这轮没有真正的工具调用就当场追问，
       // 让它直接调用工具接着干；同一轮最多追问两次，还写成正文就照常收尾。
-      if (!hasToolCall(turn.message)) {
+      if (!calledTool) {
         const body = assistantText(turn.message);
         if (hasTextToolCall(body)) {
           if (textToolCallNudges < TEXT_TOOL_CALL_NUDGE_LIMIT) {

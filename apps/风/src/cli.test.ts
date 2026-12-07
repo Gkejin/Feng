@@ -1452,6 +1452,71 @@ describe('请求上限', () => {
     expect(levels).toEqual(['收尾提醒', '停下']);
   });
 
+  it('收尾提醒那轮已经是最终回复：只记日志，不再插提醒、不多起一轮', async () => {
+    const contexts: string[] = [];
+    const finalReport = '状态：做完。已查明原因，改了两处，跑了单测。';
+    const streamFn: StreamFn = (_model, context) => {
+      contexts.push(JSON.stringify(context.messages ?? []));
+      return contexts.length === 2
+        ? streamOf(message({ content: [{ type: 'text', text: finalReport }] }))
+        : streamOf(toolCall(contexts.length));
+    };
+    const lines: string[] = [];
+    const sessionsDir = tempSessionsDir();
+    const code = await runCli(
+      { task: '改文件' },
+      { settings: small, streamFn, sessionsDir, log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(0);
+    expect(contexts).toHaveLength(2);
+    const levels = lines
+      .map(parseLog)
+      .flatMap((event) => (event.type === 'request_budget' ? [event.level] : []));
+    expect(levels).toEqual(['收尾提醒']);
+    // 会话里没插那条提醒，最后一条助手消息就是那条完整交回。
+    const saved = readFileSync(join(sessionsDir, readdirSync(sessionsDir)[0]), 'utf8');
+    expect(saved).not.toContain('已用 2 次请求');
+    const last = saved
+      .split('\n')
+      .filter((line) => line.trim() !== '')
+      .map((line) => JSON.parse(line) as { role: string; content: unknown })
+      .at(-1);
+    expect(last?.role).toBe('assistant');
+    expect(JSON.stringify(last?.content)).toContain('已查明原因，改了两处');
+  });
+
+  it('收尾提醒那轮还在调工具：照旧插一次提醒，只插一次', async () => {
+    const contexts: string[] = [];
+    const streamFn: StreamFn = (_model, context) => {
+      contexts.push(JSON.stringify(context.messages ?? []));
+      return contexts.length === 3
+        ? streamOf(
+            message({
+              content: [{ type: 'text', text: '状态：做完。已查明原因，改了两处，跑了单测。' }],
+            }),
+          )
+        : streamOf(toolCall(contexts.length));
+    };
+    const lines: string[] = [];
+    const sessionsDir = tempSessionsDir();
+    const code = await runCli(
+      { task: '改文件' },
+      { settings: small, streamFn, sessionsDir, log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(0);
+    expect(contexts).toHaveLength(3);
+    expect(contexts[2]).toContain('已用 2 次请求，上限是 4 次');
+    expect(contexts[2].split('已用 2 次请求')).toHaveLength(2);
+    const saved = readFileSync(join(sessionsDir, readdirSync(sessionsDir)[0]), 'utf8');
+    expect(saved.split('已用 2 次请求')).toHaveLength(2);
+    const levels = lines
+      .map(parseLog)
+      .flatMap((event) => (event.type === 'request_budget' ? [event.level] : []));
+    expect(levels).toEqual(['收尾提醒']);
+  });
+
   it('要求停手后还接着调工具，再过 3 次就强行结束、不报完成', async () => {
     let calls = 0;
     const streamFn: StreamFn = () => {
