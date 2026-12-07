@@ -7,6 +7,7 @@ import {
 } from '@feng/contracts';
 import {
   dispatchSaveFailureMessage,
+  dutyOn,
   healthRowOf,
   installedState,
   memberDescription,
@@ -280,7 +281,7 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
                         ...member,
                         role: memberRoleText(member.id, member.role, mainSession),
                       }}
-                      onDuty={config?.duty?.[member.id] ?? false}
+                      onDuty={config !== null && dutyOn(config.duty, member.id)}
                       installed={installed}
                       disabled={readFailure !== '' || config === null || saving}
                       dutyAvailable={installed !== false}
@@ -324,7 +325,7 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
                       </div>
                     ) : null}
                     <p className="settings-member-description">
-                      {memberDescription(member, row)}
+                      {memberDescription(member, row, config?.health ?? null)}
                       {installed === false ? (
                         <>
                           {' '}

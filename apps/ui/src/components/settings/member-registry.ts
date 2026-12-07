@@ -79,9 +79,19 @@ export function installedState(row: MemberHealthRowView | null): boolean | null 
   return installed.status === '正常';
 }
 
-export function memberDescription(member: RegistryMember, row: MemberHealthRowView | null): string {
+/**
+ * 成员卡下面那句说明。report 是整份体检结果：体检已经做完、却没有这位成员那一行时，
+ * 不再一直写「正在查」。
+ */
+export function memberDescription(
+  member: RegistryMember,
+  row: MemberHealthRowView | null,
+  report: MemberHealthReportView | null = null,
+): string {
   if (row === null) {
-    return '正在查能不能干活…';
+    return report === null
+      ? '正在查能不能干活…'
+      : '这次体检没查到它，看不出能不能干活；重新打开风会再体检一次';
   }
   if (installedState(row) === false) return '这台电脑上还没装，装完就能一起干活';
   const login = row.checks.find((check) => check.name === 'login');
@@ -137,6 +147,11 @@ export function dispatchSaveFailureMessage(reason: unknown): string {
     return '成员配置文件正被别的程序占着，这次改动没存上，设置已恢复原样；稍等一会儿再改一次。';
   }
   return '成员配置没写进去，这次改动没存上，设置已恢复原样；稍后再改一次。';
+}
+
+/** 「在岗」开关显示开还是关：没写就算在岗，和外壳、派活的读法一致；写了 false 才是关。 */
+export function dutyOn(duty: Readonly<Record<string, boolean>> | null, memberId: string): boolean {
+  return duty?.[memberId] !== false;
 }
 
 export function needsLogin(row: MemberHealthRowView | null): boolean {

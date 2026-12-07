@@ -295,9 +295,10 @@
 | `REGISTRY_MEMBERS` | 常量 | 顺序是规格定下的，不随体检结果或配置顺序改变。 |
 | `healthRowOf(report, member)` | 函数 |  |
 | `installedState(row)` | 函数 |  |
-| `memberDescription(member, row)` | 函数 |  |
+| `memberDescription(member, row, report)` | 函数 | 成员卡下面那句说明。report 是整份体检结果：体检已经做完、却没有这位成员那一行时，不再一直写「正在查」。 |
 | `showLoginButton(member, row)` | 函数 | 「去登录」按钮显不显示：Codex 只在确实没登录时给； Claude Code 查不了登录状态时也给，装了才给。 |
 | `dispatchSaveFailureMessage(reason)` | 函数 | 写入失败只给用户后果话；原始错误由调用方 console.error 留日志。在岗开关、同时最多干几件、定时休息都走这里，所以说「设置」不说「开关」。 |
+| `dutyOn(duty, memberId)` | 函数 | 「在岗」开关显示开还是关：没写就算在岗，和外壳、派活的读法一致；写了 false 才是关。 |
 | `needsLogin(row)` | 函数 |  |
 
 ### `src/components/settings/ModelServices.tsx`

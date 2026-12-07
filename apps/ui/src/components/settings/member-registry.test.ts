@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { MemberHealthReportView } from '@feng/contracts';
 import {
   dispatchSaveFailureMessage,
+  dutyOn,
   healthRowOf,
   installedState,
   memberDescription,
@@ -184,5 +185,21 @@ describe('成员注册表视图', () => {
         healthRowOf(report('antigravity', '正常', '有问题'), antigravity),
       ),
     ).toBe(false);
+  });
+
+  it('在岗没写就算在岗，和后台、派活一致；写了关才显示关', () => {
+    expect(dutyOn({ claude: true }, 'helper-1')).toBe(true);
+    expect(dutyOn(null, 'helper-1')).toBe(true);
+    expect(dutyOn({ 'helper-1': false }, 'helper-1')).toBe(false);
+    expect(dutyOn({ 'helper-1': true }, 'helper-1')).toBe(true);
+  });
+
+  it('体检做完了却没有这位成员：不再一直说「正在查」', () => {
+    const feng = REGISTRY_MEMBERS.find((member) => member.id === 'feng')!;
+    const done = report('claude', '正常');
+    expect(memberDescription(feng, healthRowOf(done, feng), done)).toBe(
+      '这次体检没查到它，看不出能不能干活；重新打开风会再体检一次',
+    );
+    expect(memberDescription(feng, null, null)).toBe('正在查能不能干活…');
   });
 });
