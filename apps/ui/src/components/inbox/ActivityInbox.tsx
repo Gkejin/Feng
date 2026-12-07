@@ -3,6 +3,7 @@
  * 入口在 app.status，件数只在浮层里写；有等你回复时圆点用强调色。
  */
 import {
+  activityState,
   markRead,
   undoRead,
   useActivityItems,
@@ -12,7 +13,7 @@ import {
 } from '../../host/kit/activity-store';
 import { memberDisplayName, Popover } from '@host';
 import { useEffect, useMemo, useState } from 'react';
-import { jumpsOnKey } from './inbox-view';
+import { firstTab, jumpsOnKey } from './inbox-view';
 
 const TABS = [
   { kind: 'waiting_reply' as const, label: '等你回复' },
@@ -62,6 +63,8 @@ export function ActivityInbox({ onJump }: { readonly onJump: (item: ActivityItem
   const openRequest = useActivityOpenRequest();
   useEffect(() => {
     if (openRequest > 0) {
+      // 和点按钮打开一样落在第一个有条目的页签；取当下的条目，条目再变不重切页签。
+      setTab(firstTab(activityState().items));
       setOpen(true);
     }
   }, [openRequest]);
@@ -80,11 +83,8 @@ export function ActivityInbox({ onJump }: { readonly onJump: (item: ActivityItem
   function onOpenChange(next: boolean): void {
     setOpen(next);
     if (next) {
-      // 规格：打开时落在第一个有条目的页签，别停在上次看的空栏。
-      const first = TABS.find((entry) =>
-        items.some((item) => !item.read && item.kind === entry.kind),
-      );
-      setTab(first?.kind ?? 'waiting_reply');
+      // 规格：打开时落在第一个有条目的页签，别停在上次看的空栏；命令面板打开也一样。
+      setTab(firstTab(items));
     }
   }
 
