@@ -334,8 +334,10 @@ export function startGroups(host: PluginHost): Disposer {
       patchTimeline(sessionId, { loadingOlder: true });
       try {
         await command({ op: 'pageMessages', sessionId, cursor: timeline.nextCursor });
-      } catch {
+      } catch (failure: unknown) {
+        // 放开翻页状态，错误照样抛给时间线：它写「没能加载更早的消息：原因」。
         patchTimeline(sessionId, { loadingOlder: false });
+        throw failure;
       }
     },
   };

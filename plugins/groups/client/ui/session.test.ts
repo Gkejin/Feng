@@ -171,3 +171,29 @@ describe('群插件界面：小组设置的三条命令', () => {
     expect(shownSessionId(workspace().store.getState())).toBe('s-a');
   });
 });
+
+describe('群插件界面：往前翻页没要到', () => {
+  it('命令没发出去：翻页状态放开，错误交给时间线去说，不悄悄吞掉', async () => {
+    const { host, push, workspace } = fakeHost();
+    (host.backend as { command: (payload: Record<string, unknown>) => Promise<unknown> }).command =
+      (payload) =>
+        payload['op'] === 'pageMessages'
+          ? Promise.reject(new Error('后端没连上'))
+          : Promise.resolve(undefined);
+    stop = startGroups(host);
+    // 最近一页说还有更早的、游标 c1：照后端的样子推一份带最新页的状态。
+    const sessions = [{ id: 's-a', groupId: 'g-a', title: '甲', updatedAt: 1 }];
+    push('groups/state', {
+      type: 'groups/state',
+      state: {
+        ...state('g-a', sessions).state,
+        sessionId: 's-a',
+        page: { messages: [], hasMore: true, nextCursor: 'c1' },
+      },
+    });
+    const store = workspace().store;
+    expect(store.getState().timelines['s-a']?.hasMore).toBe(true);
+    await expect(workspace().loadOlder('s-a')).rejects.toThrow('后端没连上');
+    expect(store.getState().timelines['s-a']?.loadingOlder).toBe(false);
+  });
+});

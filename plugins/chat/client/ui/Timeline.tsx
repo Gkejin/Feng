@@ -187,13 +187,19 @@ export function Timeline({
   }, [entries, virtualizer]);
 
   // 最近这一页填不满一屏时没法往上翻，也就触发不了往前补：直接再要一页，直到填满或没有更早的。
+  // 要失败过就停：不然翻页状态一放开又自动再要，没连上时一直重发。
   const totalSize = virtualizer.getTotalSize();
   useEffect(() => {
     const element = scrollRef.current;
-    if (element !== null && timeline.hasMore && element.scrollHeight <= element.clientHeight) {
+    if (
+      element !== null &&
+      olderError === '' &&
+      timeline.hasMore &&
+      element.scrollHeight <= element.clientHeight
+    ) {
       loadOlder();
     }
-  }, [ws, sessionId, timeline.hasMore, timeline.loadingOlder, totalSize, loadOlder]);
+  }, [ws, sessionId, timeline.hasMore, timeline.loadingOlder, totalSize, loadOlder, olderError]);
 
   // 新回复进来但人已经往上翻过：只出胶囊，不抢滚动位置。
   const countRef = useRef(entries.length);
