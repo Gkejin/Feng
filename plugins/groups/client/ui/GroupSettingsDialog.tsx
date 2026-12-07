@@ -4,8 +4,9 @@
  */
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { BUTLER_GROUP_ID } from '@feng/contracts';
-import { Dialog, messageOf, sealText } from '@host';
+import { Dialog, sealText } from '@host';
 import { leaveDeletedGroup, manageGroup, useLookOf, useUi, useWorkspace } from './session';
+import { failureReason } from './send-failure';
 
 /** 小组名最多几个字，和后端 GROUP_NAME_LIMIT 一样。 */
 const NAME_LIMIT = 40;
@@ -97,7 +98,7 @@ export function GroupSettingsDialog({ open, onClose }: { open: boolean; onClose:
     try {
       await send();
     } catch (error: unknown) {
-      setFailure({ kind: next.kind, memberId: next.memberId, text: messageOf(error) });
+      setFailure({ kind: next.kind, memberId: next.memberId, text: failureReason(error).text });
       setPending(null);
     }
   }

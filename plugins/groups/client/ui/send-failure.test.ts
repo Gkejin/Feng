@@ -62,4 +62,12 @@ describe('发话失败说人话', () => {
       text: '插件不存在',
     });
   });
+
+  it('认不出的英文系统报错先换成人话再说', () => {
+    expect(
+      failureReason(
+        remote("AppError: [COMMAND_FAILED] ENOENT: no such file or directory, open 'x'"),
+      ),
+    ).toEqual({ kind: 'said', text: '找不到这个文件或文件夹' });
+  });
 });

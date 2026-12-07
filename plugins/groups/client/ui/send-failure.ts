@@ -2,6 +2,7 @@
  * 群聊里的命令没成时说人话：程序原始错误（英文、错误码、通道名）换成用户看得懂的原因；
  * 服务端给的已是中文日常话的去掉错误码原样说；认不出的保留原文，不替用户猜。
  */
+import { messageOf } from '@host';
 
 /** 原因分几种：等太久、后台没连上、群聊刚被关掉、服务端说了中文原因、认不出。 */
 export type FailureKind = 'timeout' | 'offline' | 'unloaded' | 'said' | 'unknown';
@@ -35,7 +36,8 @@ export function failureReason(error: unknown): FailureReason {
   if (raw.includes('已经卸下')) {
     return { kind: 'unloaded', text: '群聊功能刚被关掉或正在重新载入' };
   }
-  const text = bareText(error);
+  // 没有中文的英文系统报错（找不到文件、没权限这类）先按宿主的对照表换成人话。
+  const text = messageOf(bareText(error)).replace(/[。.]+$/u, '');
   if (/[一-鿿]/u.test(text)) return { kind: 'said', text };
   return { kind: 'unknown', text };
 }

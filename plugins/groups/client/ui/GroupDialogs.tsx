@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Dialog, messageOf, sealText } from '@host';
+import { Dialog, sealText } from '@host';
 import { GroupSettingsDialog } from './GroupSettingsDialog';
 import { createGroup, useLookOf, useUi, useWorkspace } from './session';
+import { failureReason } from './send-failure';
 
 function NewGroupDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const members = useWorkspace((store) => store.availableMembers);
@@ -36,7 +37,7 @@ function NewGroupDialog({ open, onClose }: { open: boolean; onClose: () => void 
       );
       onClose();
     } catch (failure: unknown) {
-      setError(`没能新建帮手小组：${messageOf(failure)}。再点一次「新建小组」试试`);
+      setError(`没能新建帮手小组：${failureReason(failure).text}。再点一次「新建小组」试试`);
     } finally {
       setBusy(false);
     }
