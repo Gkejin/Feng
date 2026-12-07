@@ -260,6 +260,7 @@ export function knowledgePassagesCommand(payload: {
   readonly directory: string;
   readonly question: string;
   readonly limit?: number;
+  readonly statusOnly?: boolean;
 }): Promise<KnowledgePassagesResult> {
   const api = window as unknown as {
     fengApp: {
@@ -267,6 +268,7 @@ export function knowledgePassagesCommand(payload: {
         readonly directory: string;
         readonly question: string;
         readonly limit?: number;
+        readonly statusOnly?: boolean;
       }): Promise<KnowledgePassagesResult>;
     };
   };

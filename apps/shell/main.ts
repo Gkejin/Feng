@@ -2362,10 +2362,15 @@ ipcMain.handle(HOST_KNOWLEDGE_PASSAGES_CHANNEL, async (event, payload: unknown) 
   ) {
     throw new Error('资料文件夹和设置里选的文件夹不一致');
   }
+  const statusOnly = payload['statusOnly'];
+  if (statusOnly !== undefined && typeof statusOnly !== 'boolean') {
+    throw new Error('statusOnly 必须是布尔值');
+  }
   return await knowledgeForward.forward('passages', {
     directory,
     question: payload['question'],
     ...(limit === undefined ? {} : { limit }),
+    ...(statusOnly === undefined ? {} : { statusOnly }),
   });
 });
 

@@ -326,6 +326,19 @@ export default function apply(ctx, resources) {
     return graph;
   }
 
+  /** 当前在途的向量索引任务；只查状态时不触发构建，直接看它。 */
+  let activeIndexing = null;
+  let indexingToken = 0;
+
+  /**
+   * 只回「现在按什么方式找」，不读资料、不调模型：没选或选的服务不兼容是 off，
+   * 索引正在建是 indexing，否则 ready。字段跟真搜的 semantic 一路。
+   */
+  function passagesStatus(values) {
+    if (semanticChoice(values) === null) return { state: 'off' };
+    return activeIndexing !== null ? { ...activeIndexing } : { state: 'ready', total: 0 };
+  }
+
   /** 用户在模型服务里选的嵌入模型：只认 OpenAI 兼容服务；没选、选的不能用都当只按词找。 */
   async function semanticPassages(question, graph, values) {
     const chosen = semanticChoice(values);
@@ -359,6 +372,16 @@ export default function apply(ctx, resources) {
       passageKeysCache.set(graph, keyed);
     }
     const status = await knowledgeIndexer.ensure(keyed.items, target);
+    if (status.state === 'indexing') {
+      activeIndexing = { state: 'indexing', done: status.done, total: status.total };
+      const token = ++indexingToken;
+      void knowledgeIndexer.idle().then(() => {
+        if (token === indexingToken) activeIndexing = null;
+      });
+    } else {
+      indexingToken += 1;
+      activeIndexing = null;
+    }
     const found = await knowledgeIndexer.search(question, target, 20);
     if (!found.ok) return { passages: [], status: { state: 'failed', reason: found.reason } };
     const passages = found.hits.flatMap((hit) => {
@@ -712,6 +735,9 @@ export default function apply(ctx, resources) {
   async function passages(directory, question, limit = SEARCH_DEFAULT, options = {}) {
     return tracked(async () => {
       const { values } = await getSettings();
+      if (options.statusOnly === true) {
+        return { passages: [], semantic: passagesStatus(values) };
+      }
       return findPassages(directory, question, values, limit, undefined, options);
     });
   }

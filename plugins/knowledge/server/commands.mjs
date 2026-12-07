@@ -112,7 +112,11 @@ export async function handleKnowledgeCommand(ctx, service, payload, dependencies
       const directory = record['directory'];
       const question = record['question'];
       const limit = record['limit'];
+      const statusOnly = record['statusOnly'];
       if (typeof directory !== 'string' || !isAbsolute(directory) || typeof question !== 'string') {
+        throw new Error(MSG.passages);
+      }
+      if (statusOnly !== undefined && typeof statusOnly !== 'boolean') {
         throw new Error(MSG.passages);
       }
       if (limit !== undefined && typeof limit !== 'number') {
@@ -120,7 +124,12 @@ export async function handleKnowledgeCommand(ctx, service, payload, dependencies
       }
       await checkDirectory(directory);
       const wanted = Number.isFinite(limit) ? Math.trunc(limit) : 5;
-      result = await service.passages(directory, question, Math.min(Math.max(wanted, 1), 20));
+      result = await service.passages(
+        directory,
+        question,
+        Math.min(Math.max(wanted, 1), 20),
+        ...(statusOnly === true ? [{ statusOnly: true }] : []),
+      );
     } else {
       // mcp：整条子命令转给服务，由它按搜索、读原文分发。
       const command = isRecord(record['command']) ? record['command'] : {};

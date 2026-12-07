@@ -301,6 +301,7 @@ contextBridge.exposeInMainWorld('fengApp', {
     directory: string;
     question: string;
     limit?: number;
+    statusOnly?: boolean;
   }): Promise<unknown> => {
     if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
       throw new Error('知识段落命令格式不合法');
