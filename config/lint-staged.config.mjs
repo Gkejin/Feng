@@ -10,6 +10,9 @@
 // 私人路径检查和密钥检查按同一批暂存文件跑：check-private-paths --files、
 // scan-secrets --files 都只查传进来的文件，规则和全仓扫描一致，几秒内结束。
 
+import { dirname, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 const VITEST = 'npx vitest run --config config/vitest.config.ts';
 const PLUGIN_BOUNDARY_TESTS = [
   'tests/unit/plugin-server-import-boundary.test.ts',
@@ -23,9 +26,18 @@ const SHELL_ALLOWED_OPS = 'tests/unit/shell-allowed-ops.test.ts';
  * 插件 .mjs 跑导入边界/插件依赖/插件边界三份；插件 client 的 .ts/.tsx 或外壳 main.ts 跑外壳
  * 放行；两类同时命中合成一条 vitest。lint-staged 每个 glob 各起一次任务，所以这三处命中共用
  * 一个 glob 和这个函数，保证只跑一次。
+ * lint-staged 不带 --relative 时给函数任务的是绝对路径（Windows 上是反斜杠），先换成相对
+ * 仓库根、正斜杠的写法再判断；传给文案检查的也是这份相对路径。
  */
+const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
+
+/** 绝对路径（含 Windows 反斜杠）→ 相对仓库根、正斜杠。 */
+function repoPath(file) {
+  return relative(repoRoot, file).split(sep).join('/');
+}
+
 export function copyAndStaticTests(files) {
-  const list = Array.isArray(files) ? files : [files];
+  const list = (Array.isArray(files) ? files : [files]).map(repoPath);
   const commands = [];
   const copyFiles = list.filter((file) => /\.(mjs|ts|tsx)$/.test(file));
   if (copyFiles.length > 0) {

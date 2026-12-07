@@ -118,6 +118,9 @@ function channels(): readonly Channel[] {
       scans: [
         { dir: renderRun, kind: 'object', call: /backend\.command\(\{([\s\S]*?)\}\)/g },
         { dir: renderRun, kind: 'op', call: /\bcommand\('([^']+)'/g },
+        // rerun-sender.ts 把发送挪进客户端后写成 command({ op: 'rerunAll', ... })，
+        // 也是界面发的执行条命令，照对象形式把 op 扫出来（只扫 render-run 界面目录）。
+        { dir: renderRun, kind: 'object', call: /\bcommand\(\{([\s\S]*?)\}\)/g },
       ],
     },
     {
