@@ -1,5 +1,6 @@
 import { realpath } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
+import { getPathComparisonKey } from '../utils/paths.ts';
 
 const fileMutationQueues = new Map<string, Promise<void>>();
 let registrationQueue = Promise.resolve();
@@ -16,12 +17,18 @@ function isMissingPathError(error: unknown): boolean {
 async function getMutationQueueKey(filePath: string): Promise<string> {
   const resolvedPath = resolve(filePath);
   try {
-    return await realpath(resolvedPath);
+    return getPathComparisonKey(await realpath(resolvedPath));
   } catch (error) {
-    if (isMissingPathError(error)) {
-      return resolvedPath;
+    if (!isMissingPathError(error)) throw error;
+
+    let resolvedParent: string;
+    try {
+      resolvedParent = await realpath(dirname(resolvedPath));
+    } catch (parentError) {
+      if (!isMissingPathError(parentError)) throw parentError;
+      return getPathComparisonKey(resolvedPath);
     }
-    throw error;
+    return getPathComparisonKey(join(resolvedParent, basename(resolvedPath)));
   }
 }
 
