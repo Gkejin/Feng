@@ -296,6 +296,7 @@
 | `healthRowOf(report, member)` | 函数 |  |
 | `installedState(row)` | 函数 |  |
 | `memberDescription(member, row)` | 函数 |  |
+| `showLoginButton(member, row)` | 函数 | 「去登录」按钮显不显示：Codex 只在确实没登录时给； Claude Code 查不了登录状态时也给，装了才给。 |
 | `dispatchSaveFailureMessage(reason)` | 函数 | 写入失败只给用户后果话；原始错误由调用方 console.error 留日志。在岗开关、同时最多干几件、定时休息都走这里，所以说「设置」不说「开关」。 |
 | `needsLogin(row)` | 函数 |  |
 

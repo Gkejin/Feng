@@ -10,7 +10,7 @@ import {
   healthRowOf,
   installedState,
   memberDescription,
-  needsLogin,
+  showLoginButton,
   REGISTRY_MEMBERS,
   TIER_TITLE,
   type RegistryMember,
@@ -351,7 +351,7 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
                         {row?.fix ?? '装好这个成员后，重新打开风再体检。'}
                       </p>
                     ) : null}
-                    {(member.id === 'claude' || member.id === 'codex') && needsLogin(row) ? (
+                    {showLoginButton(member, row) ? (
                       <button
                         type="button"
                         className="btn settings-member-login-inline"

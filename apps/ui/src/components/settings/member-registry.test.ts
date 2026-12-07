@@ -6,12 +6,14 @@ import {
   installedState,
   memberDescription,
   REGISTRY_MEMBERS,
+  showLoginButton,
 } from './member-registry';
 
 function report(
   id: string,
   installed: '正常' | '有问题',
   login: '正常' | '有问题' | '查不了' = '正常',
+  loginDetail = '',
 ): MemberHealthReportView {
   return {
     checkedAt: 1,
@@ -34,7 +36,7 @@ function report(
           {
             name: 'login',
             status: login,
-            detail: '',
+            detail: loginDetail,
             fix: null,
             executablePath: null,
             version: null,
@@ -115,5 +117,72 @@ describe('成员注册表视图', () => {
     expect(memberDescription(member, row)).toBe(
       '擅长做设计、写界面、出方案和拆解任务；没登录时派不了活',
     );
+  });
+
+  it('登录查不了时不说「现在能干活」，说装好了、登录在哪看', () => {
+    const antigravity = REGISTRY_MEMBERS.find((member) => member.id === 'antigravity')!;
+    const row = healthRowOf(
+      report('antigravity', '正常', '查不了', '没法查：登录在 Antigravity 自己的窗口里看'),
+      antigravity,
+    );
+    expect(memberDescription(antigravity, row)).toBe(
+      antigravity.duty + '；已装好，这里查不到登录状态：登录在 Antigravity 自己的窗口里看',
+    );
+  });
+
+  it('登录查不了、说明只是程序自述时不照搬原话', () => {
+    const claude = REGISTRY_MEMBERS[0]!;
+    const row = healthRowOf(
+      report('claude', '正常', '查不了', '素材里没收录 Claude Code 的官方登录态查询办法，查不了'),
+      claude,
+    );
+    expect(memberDescription(claude, row)).toBe(claude.duty + '；已装好，这里查不到登录状态');
+  });
+
+  it('本来就不用登录的帮手照旧说现在能干活', () => {
+    const feng = REGISTRY_MEMBERS.find((member) => member.id === 'feng')!;
+    const marvis = REGISTRY_MEMBERS.find((member) => member.id === 'marvis')!;
+    expect(
+      memberDescription(
+        feng,
+        healthRowOf(report('feng', '正常', '查不了', '风没有单独的登录态查询办法，查不了'), feng),
+      ),
+    ).toBe(feng.duty + '；现在能干活');
+    expect(
+      memberDescription(
+        marvis,
+        healthRowOf(report('marvis', '正常', '查不了', '按规格只查装没装，登录不查'), marvis),
+      ),
+    ).toBe(marvis.duty + '；现在能干活');
+  });
+
+  it('Claude Code 登录查不了时也给「去登录」，Codex 只在确实没登录时给', () => {
+    const [claude, codex] = REGISTRY_MEMBERS;
+    expect(showLoginButton(claude!, healthRowOf(report('claude', '正常', '查不了'), claude!))).toBe(
+      true,
+    );
+    expect(showLoginButton(claude!, healthRowOf(report('claude', '正常', '有问题'), claude!))).toBe(
+      true,
+    );
+    expect(showLoginButton(claude!, healthRowOf(report('claude', '正常', '正常'), claude!))).toBe(
+      false,
+    );
+    expect(
+      showLoginButton(claude!, healthRowOf(report('claude', '有问题', '查不了'), claude!)),
+    ).toBe(false);
+    expect(showLoginButton(claude!, null)).toBe(false);
+    expect(showLoginButton(codex!, healthRowOf(report('codex', '正常', '查不了'), codex!))).toBe(
+      false,
+    );
+    expect(showLoginButton(codex!, healthRowOf(report('codex', '正常', '有问题'), codex!))).toBe(
+      true,
+    );
+    const antigravity = REGISTRY_MEMBERS[2]!;
+    expect(
+      showLoginButton(
+        antigravity,
+        healthRowOf(report('antigravity', '正常', '有问题'), antigravity),
+      ),
+    ).toBe(false);
   });
 });

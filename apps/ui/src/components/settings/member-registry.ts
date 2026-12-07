@@ -86,7 +86,33 @@ export function memberDescription(member: RegistryMember, row: MemberHealthRowVi
   if (installedState(row) === false) return '这台电脑上还没装，装完就能一起干活';
   const login = row.checks.find((check) => check.name === 'login');
   if (login?.status === '有问题') return member.duty + '；没登录时派不了活';
+  if (login?.status === '查不了' && !NO_LOGIN.test(login.detail)) {
+    const hint = loginHint(login.detail);
+    return member.duty + '；已装好，这里查不到登录状态' + (hint === '' ? '' : '：' + hint);
+  }
   return member.duty + '；现在能干活';
+}
+
+/** 体检登录项写明本来就不用登录（风自己、只查装没装的帮手），照旧算能干活。 */
+const NO_LOGIN = /没有单独的登录|登录不查/;
+
+/** 体检登录项的说明里，告诉人登录在哪看的那句；只是程序自述「查不了」的不照搬。 */
+function loginHint(detail: string): string {
+  const text = detail.trim().replace(/^没法查[：:]\s*/u, '');
+  if (text === '' || text.includes('素材') || /查不了[。.]?$/u.test(text)) return '';
+  return text.replace(/[。.]$/u, '');
+}
+
+/**
+ * 「去登录」按钮显不显示：Codex 只在确实没登录时给；
+ * Claude Code 查不了登录状态时也给，装了才给。
+ */
+export function showLoginButton(member: RegistryMember, row: MemberHealthRowView | null): boolean {
+  if (member.id === 'codex') return needsLogin(row);
+  if (member.id !== 'claude' || row === null || installedState(row) === false) return false;
+  return row.checks.some(
+    (check) => check.name === 'login' && (check.status === '有问题' || check.status === '查不了'),
+  );
 }
 
 /**
