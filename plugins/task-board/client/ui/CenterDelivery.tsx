@@ -1,15 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useReducer, useState } from 'react';
 import { Dialog, messageOf, useHost } from '@host';
 import type { CenterTaskItem } from './session';
+import { COPIED_MS, deliveryActions, EMPTY_DELIVERY } from './delivery-actions';
 import { deliveryFile, exportHandoff, type DeliveryFileAction } from './handoff';
 import { padLatin } from './center-view';
-
-/** 打开、在文件夹里显示没成时各自的说法。 */
-const FAILED: Readonly<Record<DeliveryFileAction, string>> = {
-  open: '没能打开',
-  reveal: '没能在文件夹里显示',
-  copyPath: '没能复制位置',
-};
 
 /** 交回的内容：程序核过的改动、新生成的文件、几份初稿；右栏太窄，初稿要并排比就开宽弹窗。 */
 export function Delivery({
@@ -20,9 +14,15 @@ export function Delivery({
   readonly nameOf: (memberId: string) => string;
 }) {
   const host = useHost();
-  const [copied, setCopied] = useState('');
-  const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
+  const [files, dispatch] = useReducer(deliveryActions, EMPTY_DELIVERY);
   const [comparing, setComparing] = useState(false);
+  // 「已复制位置」停一会儿换回「复制位置」。
+  useEffect(() => {
+    if (files.copied === '') return undefined;
+    const file = files.copied;
+    const timer = window.setTimeout(() => dispatch({ type: 'copiedExpired', file }), COPIED_MS);
+    return () => window.clearTimeout(timer);
+  }, [files.copied]);
   const hasSubmission =
     task.changedFiles.length > 0 || task.artifacts.length > 0 || task.drafts.length > 0;
   if (!hasSubmission) return null;
@@ -36,41 +36,56 @@ export function Delivery({
   async function copy(file: string): Promise<void> {
     try {
       await navigator.clipboard.writeText(locationOf(file));
-      setCopied(file);
+      dispatch({ type: 'copied', file });
     } catch {
-      setCopied('');
+      dispatch({ type: 'copyFailed', file });
     }
   }
   async function act(file: string, action: DeliveryFileAction): Promise<void> {
-    setErrors((current) => ({ ...current, [file]: '' }));
+    // 同一个文件等回执时再点不再发。
+    if (files.busy[file] !== undefined) return;
+    dispatch({ type: 'start', file, action });
+    let problem: string;
     try {
       const result = await deliveryFile(host, task.id, file, action);
-      setErrors((current) => ({
-        ...current,
-        [file]: result.ok ? '' : `${FAILED[action]}：${result.reason ?? '原因不明'}`,
-      }));
+      problem = result.ok ? '' : (result.reason ?? '原因不明');
     } catch {
-      setErrors((current) => ({ ...current, [file]: `${FAILED[action]}：文件可能已被移动或删除` }));
+      problem = '文件可能已被移动或删除';
     }
+    dispatch({ type: 'finish', file, action, problem });
   }
-  const fileActions = (file: string) => (
-    <>
-      <button type="button" className="link-btn" onClick={() => void copy(file)}>
-        {copied === file ? '已复制位置' : '复制位置'}
-      </button>
-      <button type="button" className="link-btn" onClick={() => void act(file, 'open')}>
-        打开
-      </button>
-      <button type="button" className="link-btn" onClick={() => void act(file, 'reveal')}>
-        在文件夹里显示
-      </button>
-      {(errors[file] ?? '') !== '' && (
-        <span className="tc-files" role="status">
-          {errors[file]}
-        </span>
-      )}
-    </>
-  );
+  const fileActions = (file: string) => {
+    const busy = files.busy[file] !== undefined;
+    const error = files.errors[file] ?? '';
+    return (
+      <>
+        <button type="button" className="link-btn" onClick={() => void copy(file)}>
+          {files.copied === file ? '已复制位置' : '复制位置'}
+        </button>
+        <button
+          type="button"
+          className="link-btn"
+          disabled={busy}
+          onClick={() => void act(file, 'open')}
+        >
+          打开
+        </button>
+        <button
+          type="button"
+          className="link-btn"
+          disabled={busy}
+          onClick={() => void act(file, 'reveal')}
+        >
+          在文件夹里显示
+        </button>
+        {error !== '' && (
+          <span className="tc-files" role="status">
+            {error}
+          </span>
+        )}
+      </>
+    );
+  };
 
   return (
     <section className="tc-delivery" aria-label="交回的内容">
