@@ -194,3 +194,72 @@ describe('清理辅助蜂群会话：只收登过记的派活会话', () => {
     }
   });
 });
+
+describe('清理辅助蜂群会话：Marvis 对话按最后时间守 7 天', () => {
+  function marvisPlan(time?: number, withWorkspace = false) {
+    const id = 'marvis-清理测试';
+    const { cfg, register } = fixture();
+    register(id, 'Marvis');
+    if (withWorkspace) {
+      const dir = join(cfg.marvisUserRoot, 'u1', 'workspace', id);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, '产物.txt'), '{}');
+    }
+    const conv: Record<string, unknown> = { key: id, status: 'completed' };
+    if (time !== undefined) conv['time'] = time;
+    const sessions = cleanup.collect(cfg, { readMarvis: () => ({ ok: true, convs: [conv] }) });
+    const items = cleanup.plan(sessions, cleanOptions(), new Map(), new Map(), Date.now());
+    return { sessions, items, id };
+  }
+
+  it('假界面里刚做完的 Marvis 对话：不到 7 天，留着', () => {
+    const { sessions, items, id } = marvisPlan(Date.now());
+    expect(sessions.find((s) => s.id === id)?.lastMs).toBeGreaterThan(0);
+    const picked = items.find((i) => i.id === id);
+    expect(picked?.action).toBe('skip');
+    expect(picked?.reason).toContain('不到 7 天');
+  });
+
+  it('8 天前的 Marvis 对话照旧清', () => {
+    const { sessions, items, id } = marvisPlan(Date.now() - 8 * 24 * 60 * 60 * 1000);
+    expect(sessions.find((s) => s.id === id)?.status).toBe('可清理');
+    expect(items.find((i) => i.id === id)?.action).toBe('delete');
+  });
+
+  it('侧栏和目录都拿不到时间的 Marvis 对话：留着并写原因', () => {
+    const { sessions, items, id } = marvisPlan();
+    const session = sessions.find((s) => s.id === id);
+    expect(session?.lastMs).toBe(0);
+    expect(session?.status).toBe('时间读不到');
+    const picked = items.find((i) => i.id === id);
+    expect(picked?.action).toBe('skip');
+    expect(picked?.reason).toContain('拿不到');
+  });
+
+  it('侧栏没给时间时，用 Marvis 工作目录里文件的时间守 7 天', () => {
+    const id = 'marvis-按目录时间';
+    const { cfg, register } = fixture();
+    register(id, 'Marvis');
+    const dir = join(cfg.marvisUserRoot, 'u1', 'workspace', id);
+    mkdirSync(dir, { recursive: true });
+    const work = join(dir, '产物.txt');
+    writeFileSync(work, '{}\n');
+    const conv = { key: id, status: 'completed' };
+    const runPlan = () => {
+      const sessions = cleanup.collect(cfg, { readMarvis: () => ({ ok: true, convs: [conv] }) });
+      return {
+        sessions,
+        items: cleanup.plan(sessions, cleanOptions(), new Map(), new Map(), Date.now()),
+      };
+    };
+
+    const fresh = runPlan();
+    expect(fresh.sessions.find((s) => s.id === id)?.lastMs).toBeGreaterThan(0);
+    expect(fresh.items.find((i) => i.id === id)?.action).toBe('skip');
+    expect(fresh.items.find((i) => i.id === id)?.reason).toContain('不到 7 天');
+
+    old(work, 8);
+    const aged = runPlan();
+    expect(aged.items.find((i) => i.id === id)?.action).toBe('delete');
+  });
+});
