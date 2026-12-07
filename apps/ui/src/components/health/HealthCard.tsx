@@ -15,6 +15,7 @@ import {
   type HealthTone,
 } from './store';
 import { runHealthAction, type HealthActionKind } from './action-failure';
+import { fixTargetOf } from './health-fix-target';
 import './health.css';
 
 const LEVEL_TEXT: Readonly<Record<HealthLevel, string>> = {
@@ -72,6 +73,11 @@ function callBridge(
   void runHealthAction(kind, bridge === undefined ? undefined : pick(bridge)).then(onFailure);
 }
 
+/** 打开设置并定位到某一节：跟插件经 host.navigation.request('settings', …) 走同一个事件，外壳收起别的层再定位。 */
+function openSetting(targetId: string): void {
+  window.dispatchEvent(new CustomEvent('feng-open-setting', { detail: { targetId } }));
+}
+
 function HealthRowLine({
   row,
   onRecheck,
@@ -81,6 +87,7 @@ function HealthRowLine({
 }) {
   const tone = toneOf(row);
   const action = nextAction(row);
+  const target = fixTargetOf(row);
   const [help, setHelp] = useState(false);
   const [failure, setFailure] = useState('');
   const run = (): void => {
@@ -113,6 +120,17 @@ function HealthRowLine({
           onClick={run}
         >
           {action.label}
+        </button>
+      ) : null}
+      {target !== null ? (
+        <button
+          type="button"
+          className="link-btn health-row-action"
+          data-kind="health-fix-target"
+          aria-label={target.label + '（' + row.label + '）'}
+          onClick={() => openSetting(target.targetId)}
+        >
+          {target.label}
         </button>
       ) : null}
       {help ? (

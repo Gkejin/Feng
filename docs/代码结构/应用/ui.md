@@ -38,6 +38,13 @@
 | `actionFailureText(kind, reason)` | 函数 |  |
 | `runHealthAction(kind, call)` | 函数 | 调外壳的一个动作，回那一行该写的话；入口不在、抛错、回执没成都算没成。 |
 
+### `src/components/health/health-fix-target.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `HealthFixTarget` | 接口 |  |
+| `fixTargetOf(row)` | 函数 | 只认有问题、修法里写着「模型服务」的行；别的行回 null，照旧只有原来的按钮。 |
+
 ### `src/components/health/HealthCard.tsx`
 
 | 导出 | 种类 | 说明 |
