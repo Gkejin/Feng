@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import {
   type DispatchConfigView,
   type DispatchMemberView,
@@ -493,7 +493,10 @@ function ExecutionMemberCandidates({
   );
 }
 
-function MemberHead({
+/** 成员卡「在岗」下面那句：派不派给它还要看分工规则里的「允许接活」，两处都开才有人接。 */
+export const DUTY_CROSS_NOTE = '分工规则里的「允许接活」也管派活，关掉一样没人接';
+
+export function MemberHead({
   member,
   onDuty,
   installed,
@@ -512,47 +515,56 @@ function MemberHead({
   readonly onRemove: (() => void) | undefined;
   readonly onDutyChange: (duty: boolean) => void;
 }) {
+  const noteId = useId();
   return (
-    <div className="settings-member-head">
-      <div className="settings-member-identity">
-        <span className="seal" style={{ background: member.color }} aria-hidden="true">
-          {member.seal}
-        </span>
-        <h4 className="settings-member-name">
-          {member.name}
-          {member.role === '' ? null : (
-            <span className="settings-member-role"> · {member.role}</span>
-          )}
-        </h4>
-      </div>
-      {dutyAvailable ? (
-        <div className="settings-member-duty">
-          {onRemove === undefined ? null : (
+    <>
+      <div className="settings-member-head">
+        <div className="settings-member-identity">
+          <span className="seal" style={{ background: member.color }} aria-hidden="true">
+            {member.seal}
+          </span>
+          <h4 className="settings-member-name">
+            {member.name}
+            {member.role === '' ? null : (
+              <span className="settings-member-role"> · {member.role}</span>
+            )}
+          </h4>
+        </div>
+        {dutyAvailable ? (
+          <div className="settings-member-duty">
+            {onRemove === undefined ? null : (
+              <button
+                type="button"
+                className="link-btn settings-member-remove"
+                aria-label={`把${member.name}移出帮手`}
+                onClick={onRemove}
+              >
+                移出帮手
+              </button>
+            )}
+            <span className="settings-member-duty-label">在岗</span>
             <button
               type="button"
-              className="link-btn settings-member-remove"
-              aria-label={`把${member.name}移出帮手`}
-              onClick={onRemove}
+              role="switch"
+              aria-label={member.name + '在岗'}
+              aria-describedby={noteId}
+              aria-checked={onDuty}
+              aria-invalid={saveFailure === '' ? undefined : true}
+              className={'settings-switch' + (onDuty ? ' is-on' : '')}
+              disabled={disabled || installed === false}
+              onClick={() => onDutyChange(!onDuty)}
             >
-              移出帮手
+              <span className="settings-switch-thumb" />
             </button>
-          )}
-          <span className="settings-member-duty-label">在岗</span>
-          <button
-            type="button"
-            role="switch"
-            aria-label={member.name + '在岗'}
-            aria-checked={onDuty}
-            aria-invalid={saveFailure === '' ? undefined : true}
-            className={'settings-switch' + (onDuty ? ' is-on' : '')}
-            disabled={disabled || installed === false}
-            onClick={() => onDutyChange(!onDuty)}
-          >
-            <span className="settings-switch-thumb" />
-          </button>
-        </div>
+          </div>
+        ) : null}
+      </div>
+      {dutyAvailable ? (
+        <p className="settings-field-description" id={noteId}>
+          {DUTY_CROSS_NOTE}
+        </p>
       ) : null}
-    </div>
+    </>
   );
 }
 

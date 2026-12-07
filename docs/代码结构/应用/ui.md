@@ -250,11 +250,14 @@
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
 | `DispatchMembers({…})` | 函数 | 成员注册表与并发设置都读写派活配置.json，应用不另存一份。 |
+| `DUTY_CROSS_NOTE` | 常量 | 成员卡「在岗」下面那句：派不派给它还要看分工规则里的「允许接活」，两处都开才有人接。 |
+| `MemberHead({…})` | 函数 |  |
 
 ### `src/components/settings/DispatchRules.tsx`
 
 | 导出 | 种类 | 说明 |
 | --- | --- | --- |
+| `ENABLED_CROSS_NOTE` | 常量 | 分工规则「允许接活」下面那句：成员卡上的「在岗」也管派活，两处都开才有人接。 |
 | `DispatchRules()` | 函数 |  |
 
 ### `src/components/settings/feng-rules.ts`

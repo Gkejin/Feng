@@ -1,6 +1,6 @@
 import { Dialog, messageOf } from '@host';
 import { parseDispatchRulesStateEvent } from '@feng/contracts';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { draftAfterRulesChange } from './dispatch-draft';
 import { REGISTRY_MEMBERS } from './member-registry';
 import './dispatch-rules.css';
@@ -367,7 +367,11 @@ function ChatDefaultTargetRow({ state }: { readonly state: ReturnType<typeof use
   );
 }
 
+/** 分工规则「允许接活」下面那句：成员卡上的「在岗」也管派活，两处都开才有人接。 */
+export const ENABLED_CROSS_NOTE = '成员卡上的「在岗」也管派活';
+
 export function DispatchRules() {
+  const enabledNoteId = useId();
   const state = useDispatchRules();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<Rules>(EMPTY_RULES);
@@ -573,23 +577,32 @@ export function DispatchRules() {
                               />
                             </label>
                           </div>
-                          <label className="dispatch-check">
-                            <input
-                              type="checkbox"
-                              checked={member.enabled}
-                              onChange={(event) =>
-                                setDraft((current) => ({
-                                  ...current,
-                                  members: current.members.map((item, at) =>
-                                    at === index
-                                      ? { ...item, enabled: event.target.checked }
-                                      : item,
-                                  ),
-                                }))
-                              }
-                            />
-                            允许接活
-                          </label>
+                          <div>
+                            <label className="dispatch-check">
+                              <input
+                                type="checkbox"
+                                aria-describedby={`${enabledNoteId}-${String(index)}`}
+                                checked={member.enabled}
+                                onChange={(event) =>
+                                  setDraft((current) => ({
+                                    ...current,
+                                    members: current.members.map((item, at) =>
+                                      at === index
+                                        ? { ...item, enabled: event.target.checked }
+                                        : item,
+                                    ),
+                                  }))
+                                }
+                              />
+                              允许接活
+                            </label>
+                            <p
+                              className="settings-field-description"
+                              id={`${enabledNoteId}-${String(index)}`}
+                            >
+                              {ENABLED_CROSS_NOTE}
+                            </p>
+                          </div>
                           <label className="dispatch-check">
                             <input
                               type="checkbox"
