@@ -14,10 +14,14 @@ function isBinary(text) {
 const STATUS_TAIL_LINES = 20;
 /** 没有状态行时取最后一段前这么多字。 */
 const FALLBACK_SUMMARY_CHARS = 500;
+/** 状态摘要超过这么多字就裁中间并注明；留出余量给标记和下游 2000 字上限。 */
+const SUMMARY_MAX_CHARS = 1800;
 /** 状态行前面的列表、引用记号。 */
 const LINE_MARKERS = /^(?:[-*+>•]|\d{1,3}[.)])\s*/u;
 /** 状态行前面的加粗记号。 */
 const BOLD_MARKERS = /^(?:\*\*|__)\s*/u;
+/** 句中状态：做完／没做完（「没做完：原因」连原因一起留），全角半角冒号都认。 */
+const STATUS_INLINE = /状态\s*[:：]\s*(?:没做完|未完成|做完|已完成|完成)/gu;
 
 /** 去掉行首的列表、引用、加粗记号，认状态行时用。 */
 function withoutMarkers(line) {
@@ -29,7 +33,41 @@ function withoutMarkers(line) {
   }
 }
 
-/** 最后一段正文：空行隔开的块里最后那区块链非空的。 */
+/** 每行是否落在三个反引号／~~~ 围起来的代码块里；围栏行本身也算代码块，里面的「状态：」不当状态。 */
+function fenceFlags(lines) {
+  const flags = [];
+  let fence = false;
+  for (const line of lines) {
+    if (/^\s*(?:\u0060{3}|~~~)/u.test(line)) {
+      flags.push(true);
+      fence = !fence;
+      continue;
+    }
+    flags.push(fence);
+  }
+  return flags;
+}
+
+/** 一行里最后一处句中状态的位置，没有给 -1。 */
+function inlineStatusAt(line) {
+  const matches = [...String(line ?? '').matchAll(STATUS_INLINE)];
+  return matches.length === 0 ? -1 : matches[matches.length - 1].index;
+}
+
+/** 超长裁中间并注明省了多少字。 */
+function clipMiddle(summary) {
+  if (summary.length <= SUMMARY_MAX_CHARS) return summary;
+  const half = Math.floor(SUMMARY_MAX_CHARS / 2);
+  return (
+    summary.slice(0, half) +
+    '\n（中间省略 ' +
+    (summary.length - half * 2) +
+    ' 字）\n' +
+    summary.slice(-half)
+  );
+}
+
+/** 最后一段正文：空行隔开的块里最后那块非空的。 */
 function lastParagraph(text) {
   const blocks = String(text ?? '')
     .replace(/\r\n?/gu, '\n')
@@ -40,8 +78,10 @@ function lastParagraph(text) {
 }
 
 /**
- * 成员最后一条回复里的交回摘要：取第一条以「状态：」开头的行（全角半角冒号都认，
- * 前面带列表、引用、加粗记号也认），连同其后最多 20 行；没有状态行就取最后一段正文前 500 字。
+ * 成员最后一条回复里的交回摘要，和派满风一致：从后往前取最后一段带行首「状态：」的文字（全角半角冒号、
+ * 列表／引用／加粗记号都认，代码块里的不算），段内句中又写了状态就从最后那处起截；没有行首状态行时认句中
+ * 「状态：做完」「状态：没做完：原因」，从「状态」两字起截；都认不出才取最后一段正文前 500 字。
+ * 超长裁中间并注明省了多少字。
  * @param {string} [text] 成员最后一条助手回复
  * @returns {string} 交回摘要，没有回复时为空串
  */
@@ -49,15 +89,52 @@ export function statusSummaryOf(text) {
   const lines = String(text ?? '')
     .replace(/\r\n?/gu, '\n')
     .split('\n');
-  for (let index = 0; index < lines.length; index += 1) {
-    const body = withoutMarkers(lines[index]);
-    if (!/^状态\s*[:：]/u.test(body)) continue;
-    const head = body.replace(/\s*(?:\*\*|__)$/u, '').trim();
-    const tail = lines
-      .slice(index + 1, index + 1 + STATUS_TAIL_LINES)
-      .map((line) => line.trimEnd());
-    return [head, ...tail].join('\n').trim();
+  const fenced = fenceFlags(lines);
+
+  let at = -1;
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    if (fenced[index]) continue;
+    if (/^状态\s*[:：]/u.test(withoutMarkers(lines[index]))) {
+      at = index;
+      break;
+    }
   }
+
+  if (at >= 0) {
+    const segment = lines.slice(at, at + 1 + STATUS_TAIL_LINES);
+    const segmentFenced = fenced.slice(at, at + 1 + STATUS_TAIL_LINES);
+    const lead = String(lines[at]).indexOf('状态');
+    let cutLine = 0;
+    let cutCol = -1;
+    for (let index = segment.length - 1; index >= 0; index -= 1) {
+      if (segmentFenced[index]) continue;
+      const col = inlineStatusAt(segment[index]);
+      if (col < 0 || (index === 0 && col <= lead)) continue;
+      cutLine = index;
+      cutCol = col;
+      break;
+    }
+    const body = segment.slice(cutLine);
+    if (cutCol >= 0) body[0] = body[0].slice(cutCol);
+    body[0] = withoutMarkers(body[0])
+      .replace(/\s*(?:\*\*|__)$/u, '')
+      .trim();
+    return clipMiddle(
+      body
+        .map((line, index) => (index === 0 ? line : line.trimEnd()))
+        .join('\n')
+        .trim(),
+    );
+  }
+
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    if (fenced[index]) continue;
+    const col = inlineStatusAt(lines[index]);
+    if (col < 0) continue;
+    const body = [lines[index].slice(col), ...lines.slice(index + 1).map((line) => line.trimEnd())];
+    return clipMiddle(body.join('\n').trim());
+  }
+
   return lastParagraph(text).slice(0, FALLBACK_SUMMARY_CHARS);
 }
 

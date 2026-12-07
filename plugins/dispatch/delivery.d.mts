@@ -14,9 +14,9 @@ export function collectDelivery(deps: {
   readonly changedFiles: string[];
   readonly artifacts: DeliveryArtifact[];
   readonly diffs: Record<string, string>;
-  /** 交回摘要：「状态：」行连同其后最多 20 行；没有状态行取最后一段前 500 字。 */
+  /** 交回摘要：取最后一段行首「状态：」（代码块里不算）到段尾；没行首状态时取句中「状态：做完／没做完：原因」；都没有取最后一段前 500 字。超长裁中间并注明。 */
   readonly summary: string;
 }>;
 
-/** 从成员最后一条回复抽交回摘要；没有回复给空串。 */
+/** 从成员最后一条回复抽交回摘要：取最后一段状态（代码块里不算，句中状态也认），超长裁中间并注明；没有回复给空串。 */
 export function statusSummaryOf(text?: string): string;

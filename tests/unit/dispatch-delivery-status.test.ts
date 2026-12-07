@@ -78,4 +78,52 @@ describe('交回摘要从成员最后一条回复抽', () => {
     const result = await deliver('改好了，单测也过了。');
     expect(result.summary).toBe('改好了，单测也过了。');
   });
+
+  it('两段状态取后一段：先写没做完又写做完，以最后一段为准', () => {
+    expect(
+      statusSummaryOf(
+        ['状态：没做完：等锁', '提交号：old', '', '重写交回。', '状态：做完', '提交号：new'].join(
+          '\n',
+        ),
+      ),
+    ).toBe('状态：做完\n提交号：new');
+  });
+
+  it('行首没有「状态：」时认句中的做完和没做完：原因', () => {
+    expect(
+      statusSummaryOf(
+        [
+          'I checked the repo and ran the tests first.',
+          'Status: 做完.状态：做完',
+          '',
+          '提交号：abc1234',
+        ].join('\n'),
+      ),
+    ).toBe('状态：做完\n\n提交号：abc1234');
+    expect(statusSummaryOf('改到一半。状态：没做完：钩子还没过\n提交号：def')).toBe(
+      '状态：没做完：钩子还没过\n提交号：def',
+    );
+  });
+
+  it('代码块里的「状态：」不算，取代码块外的最后一段', () => {
+    expect(
+      statusSummaryOf(
+        [
+          '看了一圈。',
+          '```text',
+          '状态：没做完：示例代码',
+          '```',
+          '状态：做完',
+          '提交号：abc1234',
+        ].join('\n'),
+      ),
+    ).toBe('状态：做完\n提交号：abc1234');
+  });
+
+  it('摘要超长时裁中间并注明省了多少字', () => {
+    const text = '状态：做完\n' + '字'.repeat(3000);
+    expect(statusSummaryOf(text)).toBe(
+      text.slice(0, 900) + '\n（中间省略 ' + (text.length - 1800) + ' 字）\n' + text.slice(-900),
+    );
+  });
 });
