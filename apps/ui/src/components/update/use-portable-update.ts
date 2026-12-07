@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { messageOf } from '@host';
 import {
   EMPTY_PORTABLE_UPDATE_STATE,
   type PortableReleaseChoice,
   type PortableUpdateState,
 } from '@feng/contracts';
+import { oneAtATime } from './one-at-a-time';
 
 export interface PortableUpdateActions {
   readonly state: PortableUpdateState;
@@ -27,16 +28,18 @@ export function usePortableUpdate(): PortableUpdateActions {
       .catch(() => undefined);
     return stop;
   }, []);
+  const gate = useRef(oneAtATime());
   const call = useCallback((run: () => Promise<PortableUpdateState>) => {
-    void run()
-      .then(setState)
-      .catch((error: unknown) => {
-        setState((previous) => ({
-          ...previous,
-          phase: 'error',
-          message: messageOf(error),
-        }));
-      });
+    // 上一下还没回话时再点不发：免得「重启完成更新」「装这个」连点发两遍。
+    const sent = gate.current(run);
+    if (sent === null) return;
+    void sent.then(setState).catch((error: unknown) => {
+      setState((previous) => ({
+        ...previous,
+        phase: 'error',
+        message: messageOf(error),
+      }));
+    });
   }, []);
   return {
     state,

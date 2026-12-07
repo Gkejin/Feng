@@ -601,6 +601,12 @@
 | `reportTitleBarColors(titlebar)` | 函数 |  |
 | `watchTitleBarColors(titlebar)` | 函数 | 根元素的属性（主题、深浅色）或 <head> 里的样式表一变就重报；返回停止监听的函数。 |
 
+### `src/components/update/one-at-a-time.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `oneAtATime()` | 函数 | 「重启完成更新」「更新到 X」「装这个」「检查更新」这几下都发给主进程，状态推回来之前按钮还亮着；连点会把同一件事（或换版、装旧版两件事）一起发出去。几下共用一道闸：上一次还没回话时再点不发，回 null。 |
+
 ### `src/components/update/SelfReleaseRow.tsx`
 
 | 导出 | 种类 | 说明 |
