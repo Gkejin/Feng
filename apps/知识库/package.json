@@ -9,8 +9,5 @@
     "typecheck": "tsc -p tsconfig.json",
     "index": "node --experimental-strip-types src/cli.ts --config src/范围.默认.json"
   },
-  "dependencies": {
-    "@huggingface/transformers": "4.3.2",
-    "sqlite-vec": "^0.1.9"
-  }
+  "dependencies": {}
 }

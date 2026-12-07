@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { 建立索引 } from './索引.ts';
 import { 创建默认范围配置 } from './范围默认值.ts';
-import { 搜索混合 } from './嵌入.ts';
+import { 加载嵌入函数, 搜索混合, 只按字面找 } from './嵌入.ts';
 import { 打开索引数据库, 是否降权, 搜索块 } from './sqlite.ts';
 import type { 范围配置 } from './类型.ts';
 
@@ -96,6 +96,23 @@ describe('知识库检索排序', () => {
       const 命中 = await 搜索混合(db, { 查询词: '检索', 嵌入函数: undefined });
       expect(命中.length).toBeGreaterThanOrEqual(5);
       expect(命中.slice(0, 5).some((行) => 行.相对路径.endsWith('检索.md'))).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('无嵌入函数时不加载本地模型，字面与标题命中都带行号', async () => {
+    expect(await 加载嵌入函数('Xenova/bge-small-zh-v1.5')).toBeUndefined();
+    const { 数据库路径 } = 建检索测试库();
+    const { db } = 打开索引数据库(数据库路径);
+    try {
+      const 命中 = await 搜索混合(db, { 查询词: '检索', 嵌入函数: undefined });
+      expect(命中.length).toBeGreaterThan(0);
+      expect(命中.every((行) => 行.mode === 只按字面找)).toBe(true);
+      const 机制 = 命中.find((行) => 行.相对路径.endsWith('检索.md'));
+      expect(机制?.起始行).toBe(1);
+      const 调研 = 命中.find((行) => 行.内容.includes('提到了检索机制'));
+      expect(调研?.起始行).toBe(1);
     } finally {
       db.close();
     }

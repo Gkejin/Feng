@@ -14,15 +14,13 @@ import {
 
 export { 默认向量维度, 清除当前向量规格 };
 
-// 加载模型时探到实际维度后登记，开库时就能按它建或重建 vec0 表。
+// 外部注入向量时按实际维度登记；内置本地模型已移除，不再自己探测权重维度。
 export function 登记嵌入模型(模型名: string, 维度: number): void {
   登记当前向量规格(模型名, 维度);
 }
 
-// 官方 BAAI 仓库没有 ONNX，用转好 ONNX 的同权重版本；换模型改范围配置里的「嵌入模型」后重建向量。
-export const 默认嵌入模型名 = 'Xenova/bge-small-zh-v1.5';
-// BGE 中文版短查询要加这条指令前缀，文档段落不加。
-export const 查询前缀 = '为这个句子生成表示以用于检索相关文章：';
+// 内置本地模型已移除：默认模型名为空，外部 API 向量由调用方注入嵌入函数和模型标识。
+export const 默认嵌入模型名 = '';
 export const 默认向量段上限 = 500;
 
 export type 嵌入函数 = (
@@ -34,46 +32,20 @@ export interface 嵌入加载选项 {
   缓存目录?: string;
 }
 
-// 进程内跑模型：模型文件缓存到应用数据目录，首次下载约 90MB，之后读本地缓存。
-// 下载、加载或断网失败时返回 undefined，调用方据此降级为只按字面找，不抛错。
-export async function 加载嵌入函数(
+// 内置本地模型已移除：不再动态加载 transformers、不下载权重、不读本地 ONNX 缓存。
+// 保留接口给外部调用方：需要 API 向量时自己注入嵌入函数，这里恒返回 undefined。
+export function 加载嵌入函数(
   模型名: string,
   选项: 嵌入加载选项 = {},
 ): Promise<嵌入函数 | undefined> {
-  try {
-    const 模块 = await import('@huggingface/transformers');
-    if (选项.缓存目录 !== undefined && 选项.缓存目录 !== '') {
-      模块.env.cacheDir = 选项.缓存目录;
-    }
-    const 提取器 = (await 模块.pipeline('feature-extraction', 模型名, {
-      dtype: 'fp32',
-    })) as unknown as (
-      文本: string,
-      参数: { pooling: string; normalize: boolean },
-    ) => Promise<{ data: Float32Array }>;
-    // 首次嵌入先探一次维度：加载模型本来就要做，多一次短串推理，换模型开库就能按新维度建表。
-    const 探测 = await 提取器('维度', { pooling: 'cls', normalize: true });
-    const 维度 = 探测.data.length;
-    if (!Number.isInteger(维度) || 维度 <= 0) return undefined;
-    登记嵌入模型(模型名, 维度);
-    return async (文本, 调用选项) => {
-      const 输入 = 调用选项?.是查询 === true ? 查询前缀 + 文本 : 文本;
-      const 输出 = await 提取器(输入, { pooling: 'cls', normalize: true });
-      return 输出.data;
-    };
-  } catch {
-    return undefined;
-  }
+  void 模型名;
+  void 选项;
+  return Promise.resolve(undefined);
 }
 
-// sqlite-vec 装好时带 vec0.dll；拿不到路径就说明没装扩展，向量检索整体降级。
-export async function 取向量扩展路径(): Promise<string | undefined> {
-  try {
-    const 模块 = await import('sqlite-vec');
-    return 模块.getLoadablePath();
-  } catch {
-    return undefined;
-  }
+// 向量扩展不再是内置依赖；内置检索走 SQLite FTS5，扩展路径由外部注入方自己提供。
+export function 取向量扩展路径(): Promise<string | undefined> {
+  return Promise.resolve(undefined);
 }
 
 export function 内容哈希(文本: string): string {
@@ -92,7 +64,7 @@ export interface 段指纹 {
   哈希: string;
 }
 
-// 向量侧另切 500 字以内的段：模型 max_seq_length 512，800 字的块尾部会被静默截断。
+// 外部注入向量时另切 500 字以内的段，避免超长块被 API 截断；字面检索不使用这些段。
 // 段标识沿用「块标识#序号」，把向量段和 FTS5 块关联起来。
 export function 切向量段(内容: string, 上限 = 默认向量段上限): string[] {
   const 文本 = 内容.trim();
@@ -126,7 +98,7 @@ export function 切向量段(内容: string, 上限 = 默认向量段上限): st
   return 段;
 }
 
-// 增量：只挑出新块和改过的块。换模型时旧向量作废，全部重算。
+// 增量：只挑出新块和改过的块。换外部向量标识时旧向量作废，全部重算。
 export function 挑出需重算的段<T extends 段指纹>(
   当前: T[],
   已有: Map<string, string>,
@@ -144,7 +116,7 @@ export interface 带块标识 {
   块标识: string;
 }
 
-// RRF：score(d) = Σ 1/(k + rank)，k 取论文固定值 60；字面、向量、文件名/标题三路各按名次融合。
+// RRF：score(d) = Σ 1/(k + rank)，k 取论文固定值 60；字面、外部向量、文件名/标题三路各按名次融合。
 export function 合并RRF<T extends 带块标识>(
   字面: T[],
   向量: T[],
@@ -182,8 +154,8 @@ export interface 混合搜索选项 {
 
 export type 混合命中 = 索引行 & { mode: string };
 
-// 字面 FTS5 取 200 条候选，向量 KNN 取 40 条，再把文件名/标题命中的块作为第三路，一起按 RRF 融合。
-// 模型不可用、查询向量算不出或向量表没建时，退回字面 + 文件名/标题两路融合，标 mode 为只按字面找。
+// 字面 FTS5 取 200 条候选，外部注入向量时 KNN 取 40 条，再把文件名/标题命中的块作为第三路，一起按 RRF 融合。
+// 没有外部嵌入函数、向量算不出或向量表没建时，退回字面 + 文件名/标题两路融合，标 mode 为只按字面找。
 export async function 搜索混合(db: DatabaseSync, 选项: 混合搜索选项): Promise<混合命中[]> {
   const 向量候选数 = 选项.候选数 ?? 40;
   const 上限 = 选项.上限 ?? 20;

@@ -118,4 +118,23 @@ describe('增量索引', () => {
       警告.mockRestore();
     }
   });
+
+  it('默认配置不带本地模型名，纯 SQLite 索引也能写入块与行号', () => {
+    const { 数据库路径, 配置, 根目录 } = 建测试目录();
+    expect(配置.嵌入模型 ?? '').toBe('');
+    const 文件 = join(根目录, '数据', '我的', '甲.md');
+    写文件(文件, '# 甲\n纯字面索引。\n', 1000);
+    const 结果 = 建立索引({ 数据库路径, 配置 });
+    expect(结果.新增文件数).toBe(1);
+    const 读取 = 打开索引数据库(数据库路径);
+    try {
+      const 行 = 读取.db
+        .prepare('SELECT 起始行, 内容 FROM 块')
+        .all()
+        .map((项) => ({ 起始行: Number(项['起始行']), 内容: String(项['内容']) }));
+      expect(行).toEqual([{ 起始行: 1, 内容: '# 甲\n纯字面索引。' }]);
+    } finally {
+      读取.db.close();
+    }
+  });
 });

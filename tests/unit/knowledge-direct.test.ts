@@ -1,20 +1,12 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { readdir, readFile as readBytes, realpath, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openStore } from '../../packages/store/src/index';
-import { 建立索引, 建立向量索引 } from '../../apps/知识库/src/索引';
-import {
-  取向量扩展路径,
-  登记嵌入模型,
-  清除当前向量规格,
-  只按字面找,
-  混合检索,
-  默认向量维度,
-} from '../../apps/知识库/src/嵌入';
-import type { 嵌入函数 } from '../../apps/知识库/src/嵌入';
+import { 建立索引 } from '../../apps/知识库/src/索引';
+import { 只按字面找 } from '../../apps/知识库/src/嵌入';
 import type { 范围配置 } from '../../apps/知识库/src/类型';
 
 const migrationsDir = fileURLToPath(new URL('../../packages/store/migrations', import.meta.url));
@@ -73,10 +65,6 @@ interface KnowledgeDirectBridge {
 interface KnowledgeDirectOptions {
   dataDir: string;
   indexFile?: string;
-  loadEmbedding?: (
-    model: string,
-    cacheDir: string,
-  ) => Promise<嵌入函数 | undefined> | 嵌入函数 | undefined;
 }
 interface KnowledgeDirectModule {
   createKnowledgeDirectBridge: (options: KnowledgeDirectOptions) => KnowledgeDirectBridge;
@@ -337,114 +325,86 @@ describe('风没开时的资料库直查', () => {
   });
 });
 
-const 扩展路径 = await 取向量扩展路径();
-const 有扩展 = 扩展路径 !== undefined;
+/** 直查源码里不该再有本地模型缓存扫描与加载入口。 */
+const 直查源码 = readFileSync(
+  fileURLToPath(new URL('../../plugins/dispatch/mcp/knowledge-direct.mjs', import.meta.url)),
+  'utf8',
+);
 
-/** 假嵌入：不下载模型。「界面」和「页面」落到同一维，只含同义词的块也能被向量那半搜到。 */
-function 假嵌入(): 嵌入函数 {
-  return (文本) => {
-    const 向量 = new Float32Array(默认向量维度);
-    if (文本.includes('界面') || 文本.includes('页面')) 向量[1] = 1;
-    else 向量[0] = 1;
-    return Promise.resolve(向量);
-  };
-}
-
-/** 一份只有同义词「页面」的笔记：按字面搜「界面」搜不到它，只有向量那半能捞到。 */
-function 同义笔记(root: string): string {
-  const directory = join(root, '资料');
-  mkdirSync(join(directory, '记忆'), { recursive: true });
-  writeFileSync(
-    join(directory, '记忆', '界面.md'),
-    '# 界面对齐\n\n中文双字「对齐」要照规矩来。\n',
-    'utf8',
-  );
-  writeFileSync(
-    join(directory, '记忆', '排版.md'),
-    '# 排版\n\n页面上的按钮排得整整齐齐。\n',
-    'utf8',
-  );
-  return directory;
-}
-
-/** 照知识库应用的方式建一份临时索引库：先建块，需要时再用假嵌入算向量。 */
-async function 建索引库(
-  root: string,
-  directory: string,
-  options: { 向量: boolean },
-): Promise<string> {
-  const 数据库路径 = join(root, '索引', 'knowledge.sqlite');
-  const 配置: 范围配置 = {
-    索引范围: [{ 名称: '资料', 根目录: await realpath(directory), 遍历: '递归' }],
-    排除目录名: ['.git', 'node_modules'],
-    文件扩展名: ['.md'],
-    单块最多字数: 800,
-    嵌入模型: '假模型',
-  };
-  建立索引({
-    数据库路径,
-    配置,
-    ...(options.向量 && 扩展路径 !== undefined ? { vec扩展路径: 扩展路径 } : {}),
+describe('直查走 SQLite 字面与标题索引', () => {
+  it('不扫本地模型缓存，也不加载 transformers', () => {
+    expect(直查源码).not.toContain('.onnx');
+    expect(直查源码).not.toContain('loadCachedEmbedding');
+    expect(直查源码).not.toContain('@huggingface/transformers');
+    const 嵌入源码 = readFileSync(
+      fileURLToPath(new URL('../../apps/知识库/src/嵌入.ts', import.meta.url)),
+      'utf8',
+    );
+    expect(嵌入源码).not.toContain('@huggingface/transformers');
   });
-  if (!options.向量) return 数据库路径;
-  // 走到这里说明本机装了向量扩展：上面已经筛过 undefined，这里给 TS 一个明确的收窄。
-  if (扩展路径 === undefined) throw new Error('有扩展 和 扩展路径 对不上');
-  登记嵌入模型('假模型', 默认向量维度);
-  try {
-    const 结果 = await 建立向量索引({
-      数据库路径,
-      vec扩展路径: 扩展路径,
-      嵌入模型: '假模型',
-      嵌入函数: 假嵌入(),
-    });
-    expect(结果.模式).toBe(混合检索);
-  } finally {
-    清除当前向量规格();
+
+  /** 建一份只有 FTS5 块的索引库：不装向量扩展、不算向量、不下载模型。 */
+  async function 建索引库(root: string, directory: string): Promise<string> {
+    const 数据库路径 = join(root, '索引', 'knowledge.sqlite');
+    const 配置: 范围配置 = {
+      索引范围: [{ 名称: '资料', 根目录: await realpath(directory), 遍历: '递归' }],
+      排除目录名: ['.git', 'node_modules'],
+      文件扩展名: ['.md'],
+      单块最多字数: 800,
+      嵌入模型: '',
+    };
+    建立索引({ 数据库路径, 配置 });
+    return 数据库路径;
   }
-  return 数据库路径;
-}
 
-describe('直查接上本机向量检索', () => {
-  it.skipIf(!有扩展)('向量表在时回包写混合检索，只含同义词的块也搜得到', async () => {
+  /** 一份正文含词、一份只有标题含词：两路都要命中，且带真实行号。 */
+  function 索引笔记(root: string): string {
+    const directory = join(root, '资料');
+    mkdirSync(join(directory, '记忆'), { recursive: true });
+    writeFileSync(
+      join(directory, '记忆', '界面.md'),
+      '# 界面对齐\n\n中文双字「对齐」要照规矩来。\n',
+      'utf8',
+    );
+    writeFileSync(
+      join(directory, '记忆', '排版.md'),
+      '# 排版\n\n页面上的按钮排得整整齐齐。\n',
+      'utf8',
+    );
+    writeFileSync(join(directory, '检索.md'), '# 检索机制\n\n正文里没有这个词。\n', 'utf8');
+    return directory;
+  }
+
+  it('有索引库时直接走 FTS5 字面加标题命中，回包只按字面找且行号正确', async () => {
     const root = tempDataDir();
-    const directory = 同义笔记(root);
+    const directory = 索引笔记(root);
     settingsWithDirectory(root, directory);
-    const indexFile = await 建索引库(root, directory, { 向量: true });
-    const bridge = bridgeFor(root, { indexFile, loadEmbedding: () => 假嵌入() });
-    const result = await bridge.search('界面', 5);
-    expect(result.mode).toBe(混合检索);
-    // 「排版」笔记没有「界面」两个字，只有向量那半能把它捞回来。
-    expect(result.passages.map((passage) => passage.file)).toContain('记忆/排版.md');
+    const indexFile = await 建索引库(root, directory);
+    const bridge = bridgeFor(root, { indexFile });
+
+    const 正文 = await bridge.search('对齐', 5);
+    expect(正文.mode).toBe(只按字面找);
+    expect(正文.passages.map((passage) => passage.file)).toContain('记忆/界面.md');
+    const 界面 = 正文.passages.find((passage) => passage.file === '记忆/界面.md');
+    expect(界面?.startLine).toBe(1);
+    expect(界面?.text).toContain('中文双字「对齐」');
+
+    const 标题 = await bridge.search('检索', 5);
+    expect(标题.mode).toBe(只按字面找);
+    expect(标题.passages.map((passage) => passage.file)).toContain('检索.md');
+    const 机制 = 标题.passages.find((passage) => passage.file === '检索.md');
+    expect(机制?.startLine).toBe(1);
+    expect(机制?.title).toBe('检索机制');
+  });
+
+  it('无索引库时退回内存扫描，连模型都不去加载', async () => {
+    const root = tempDataDir();
+    const directory = 索引笔记(root);
+    settingsWithDirectory(root, directory);
+    const bridge = bridgeFor(root);
+    const result = await bridge.search('对齐', 5);
+    expect(result.mode).toBe(只按字面找);
     expect(result.passages.map((passage) => passage.file)).toContain('记忆/界面.md');
-  });
-
-  it('向量表不在时退回只按字面找，连模型都不去加载', async () => {
-    const root = tempDataDir();
-    const directory = 同义笔记(root);
-    settingsWithDirectory(root, directory);
-    const indexFile = await 建索引库(root, directory, { 向量: false });
-    let 加载次数 = 0;
-    const bridge = bridgeFor(root, {
-      indexFile,
-      loadEmbedding: () => {
-        加载次数 += 1;
-        return 假嵌入();
-      },
-    });
-    const result = await bridge.search('界面', 5);
-    expect(result.mode).toBe(只按字面找);
-    expect(加载次数).toBe(0);
-    expect(result.passages.map((passage) => passage.file)).toEqual(['记忆/界面.md']);
-  });
-
-  it.skipIf(!有扩展)('模型没下载（加载交回 undefined）时也只按字面找', async () => {
-    const root = tempDataDir();
-    const directory = 同义笔记(root);
-    settingsWithDirectory(root, directory);
-    const indexFile = await 建索引库(root, directory, { 向量: true });
-    const bridge = bridgeFor(root, { indexFile, loadEmbedding: () => undefined });
-    const result = await bridge.search('界面', 5);
-    expect(result.mode).toBe(只按字面找);
-    expect(result.passages.map((passage) => passage.file)).toEqual(['记忆/界面.md']);
+    for (const passage of result.passages) expect(passage.startLine).toBeGreaterThan(0);
   });
 });

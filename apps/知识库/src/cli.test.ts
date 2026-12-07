@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const cliPath = fileURLToPath(new URL('./cli.ts', import.meta.url));
+const cli源码 = readFileSync(cliPath, 'utf8');
 let 临时目录: string | undefined;
 
 afterEach(() => {
@@ -56,6 +57,13 @@ function 运行看报错(参数: string[]): string {
 }
 
 describe('命令行', () => {
+  it('不加载本地模型也不下载权重', () => {
+    expect(cli源码).not.toContain('@huggingface/transformers');
+    expect(cli源码).not.toContain('取向量扩展路径');
+    expect(cli源码).not.toContain('加载配置里的嵌入');
+    expect(cli源码).not.toContain('模型缓存目录');
+  });
+
   it('随包默认配置的范围为空时按程序根目录算默认范围', () => {
     const 环境: NodeJS.ProcessEnv = { ...process.env };
     delete 环境.FENG_USER_DATA_DIR;
@@ -78,9 +86,16 @@ describe('命令行', () => {
       number
     >;
     expect(建库['新增文件数']).toBe(1);
+    expect('向量' in 建库).toBe(false);
 
-    const 短词 = JSON.parse(运行(['搜', '额度', ...公共, '--json'])) as unknown[];
+    const 短词 = JSON.parse(运行(['搜', '额度', ...公共, '--json'])) as {
+      起始行: number;
+      mode: string;
+      内容: string;
+    }[];
     expect(短词.length).toBeGreaterThan(0);
+    expect(短词.every((行) => 行.mode === '只按字面找')).toBe(true);
+    expect(短词.some((行) => 行.起始行 === 1 && 行.内容.includes('第一行正文'))).toBe(true);
     const 长词 = 运行(['search', '派活上限', ...公共]);
     expect(长词).toContain('额度.md:');
 

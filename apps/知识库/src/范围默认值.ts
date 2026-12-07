@@ -1,7 +1,6 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { 范围配置 } from './类型.ts';
-import { 默认嵌入模型名 } from './嵌入.ts';
 
 export const 默认排除目录名 = ['交接', '.git', '参考源码', 'node_modules'];
 
@@ -52,6 +51,6 @@ export function 创建默认范围配置(程序根目录: string): 范围配置 
     排除目录名: 默认排除目录名,
     文件扩展名: ['.md'],
     单块最多字数: 800,
-    嵌入模型: 默认嵌入模型名,
+    嵌入模型: '',
   };
 }

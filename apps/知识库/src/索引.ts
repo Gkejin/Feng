@@ -2,14 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { 切分文件 } from './切块.ts';
 import { 收集配置标记, 枚举待索引文件 } from './范围.ts';
-import {
-  内容哈希,
-  切向量段,
-  挑出需重算的段,
-  默认嵌入模型名,
-  只按字面找,
-  混合检索,
-} from './嵌入.ts';
+import { 内容哈希, 切向量段, 挑出需重算的段, 只按字面找, 混合检索 } from './嵌入.ts';
 import type { 嵌入函数, 段信息 } from './嵌入.ts';
 import {
   打开索引数据库,
@@ -33,6 +26,7 @@ export type 建索引结果 = 索引结果 & { 跳过清单: string[] };
 export interface 索引选项 {
   数据库路径: string;
   配置: 范围配置;
+  // 兼容旧调用方；内置增量索引不再加载任何向量扩展。
   vec扩展路径?: string;
   全量?: boolean;
 }
@@ -51,7 +45,7 @@ const 写文件语句 = [
 
 export function 建立索引(选项: 索引选项): 建索引结果 {
   mkdirSync(dirname(选项.数据库路径), { recursive: true });
-  const { db } = 打开索引数据库(选项.数据库路径, 选项.vec扩展路径);
+  const { db } = 打开索引数据库(选项.数据库路径);
   if (选项.全量 === true) 清空索引(db);
   const 跳过清单: string[] = [];
   const 结果: 建索引结果 = {
@@ -130,8 +124,9 @@ export function 建立索引(选项: 索引选项): 建索引结果 {
 export interface 向量索引选项 {
   数据库路径: string;
   vec扩展路径?: string;
+  // 外部 API 向量的标识；不写内置模型名。
   嵌入模型?: string;
-  // 不传或模型加载失败时只按字面找，不抛错。
+  // 不传或向量算错时只按字面找，不抛错。
   嵌入函数?: 嵌入函数;
 }
 
@@ -160,10 +155,10 @@ function 收集当前段(db: ReturnType<typeof 打开索引数据库>['db']): �
   return 段表;
 }
 
-// 向量索引单独一步走：先算完再进事务写库，模型算得慢时不长时间占着写锁。
-// 只给新增和改过的段算；换模型名时旧向量整体作废重算。
+// 外部向量索引单独一步走：先算完再进事务写库，算得慢时不长时间占着写锁。
+// 只给新增和改过的段算；换外部向量标识时旧向量整体作废重算。
 export async function 建立向量索引(选项: 向量索引选项): Promise<向量索引结果> {
-  const 模型 = 选项.嵌入模型 ?? 默认嵌入模型名;
+  const 模型 = 选项.嵌入模型 ?? '';
   const 结果 = (模式: string, 段数 = 0, 重算段数 = 0, 换模型 = false): 向量索引结果 => ({
     模式,
     模型,
@@ -187,7 +182,7 @@ export async function 建立向量索引(选项: 向量索引选项): Promise<�
         算好.set(段.段标识, 向量 instanceof Float32Array ? 向量 : Float32Array.from(向量));
       }
     } catch {
-      // 断网、模型出错都不抛给调用方，退回只按字面找。
+      // 外部向量算错也不抛给调用方，退回只按字面找。
       return 结果(只按字面找, 段表.length, 0, 换模型);
     }
     const 保留 = new Set(段表.map((段) => 段.段标识));

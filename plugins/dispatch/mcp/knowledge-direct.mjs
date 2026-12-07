@@ -1,12 +1,11 @@
 /* global process, URL */
 /**
  * 风没开时的资料库直查：连不上风的管道时，只读打开数据文件夹「设置/settings.db」取资料文件夹，
- * 直接扫笔记、按字面找段落、读原文。扫描、检索、路径校验、打码、300 行/6 万字截断全用资料库插件的纯函数。
- * 按意思找接的是本机向量检索：照 apps/知识库 现有的读法打开同一份索引库，走它的混合检索（字面 + 向量 RRF），
- * 回包的 mode 说明这次是「混合检索」还是「只按字面找」。模型没下载、加载失败、向量表不在时退回只按字面找，
- * 不报错也不返回空；直查这边从不下载模型，下载留给知识库自己建索引时做。
+ * 有知识库索引库就直接走 SQLite FTS5 字面加文件名/标题索引，没库再扫笔记、按字面找段落、读原文。
+ * 扫描、检索、路径校验、打码、300 行/6 万字截断全用资料库插件的纯函数。
+ * 内置本地向量模型已移除：直查不扫模型缓存、不加载权重、不下载，回包 mode 恒为「只按字面找」。
  */
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import {
   appendFile,
   lstat,
@@ -42,10 +41,9 @@ const KNOWLEDGE_BASE_CONFIG = fileURLToPath(new URL('范围.默认.json', KNOWLE
 const KNOWLEDGE_INDEX_FILE = fileURLToPath(
   new URL('../../../运行数据/缓存/知识库/knowledge.sqlite', import.meta.url),
 );
-/** 回包里怎么写这次是怎么找的：和知识库应用那两个常量同一个说法。 */
-const MIXED_MODE = '混合检索';
+/** 回包里怎么写这次是怎么找的：内置模型移除后直查只走字面与标题索引。 */
 const LITERAL_MODE = '只按字面找';
-/** 向量那半用不上时交给 knowledge-mcp.mjs 的算法，回包最后再统一成自己算出的 mode。 */
+/** 没有语义那一路，交给 knowledge-mcp.mjs 的算法，回包最后再统一成自己的 mode。 */
 const LITERAL_ONLY = { state: 'off' };
 
 function isRecord(value) {
@@ -79,46 +77,6 @@ async function knowledgeBaseModules() {
   } catch {
     return null;
   }
-}
-
-/** 递归列出目录下的文件（模型缓存就那么几层），读不动的目录当一个文件都没有。 */
-function listFiles(root, depth, found = []) {
-  let entries;
-  try {
-    entries = readdirSync(root, { withFileTypes: true });
-  } catch {
-    return found;
-  }
-  for (const entry of entries) {
-    const path = join(root, entry.name);
-    if (entry.isDirectory()) {
-      if (depth > 0) listFiles(path, depth - 1, found);
-      continue;
-    }
-    if (entry.isFile()) found.push(path);
-  }
-  return found;
-}
-
-/**
- * 模型是不是已经在本地缓存里：transformers.js 的缓存布局是
- * <缓存目录>/<主机>/<模型>/resolve/<版本>/…，别猜层数，按模型名把权重和配置都找出来。
- */
-function modelCached(cacheDir, modelName) {
-  const marker = sep + modelName.split('/').join(sep) + sep;
-  const files = listFiles(cacheDir, 6).filter((file) => file.includes(marker));
-  return (
-    files.some((file) => file.endsWith('.onnx')) &&
-    files.some((file) => file.endsWith('config.json'))
-  );
-}
-
-/** 真加载：只认已经缓存好的模型，直查从不下载；加载失败也照旧交回 undefined。 */
-async function loadCachedEmbedding(modelName, cacheDir) {
-  if (!modelCached(cacheDir, modelName)) return undefined;
-  const modules = await knowledgeBaseModules();
-  if (modules === null) return undefined;
-  return await modules.embedding.加载嵌入函数(modelName, { 缓存目录: cacheDir });
 }
 
 /** 索引库里的标题路径存的是 JSON 数组；老库没这一列时退回「甲 > 乙」那行文本。 */
@@ -162,11 +120,11 @@ function passageOf(roots, row, sqlite) {
 }
 
 /**
- * 本机向量检索那一半：打开知识库应用那份索引库，向量段和模型都在时走它的混合检索（字面 + 向量 RRF 合并）。
- * 索引库不在、扩展没装、向量段是空的、模型没下载或加载失败，一律交回 null，让调用方退回只按字面找。
+ * 索引库里的全文与标题路：打开知识库应用那份 SQLite 库，走 FTS5 字面加文件名/标题命中融合。
+ * 索引库不在、源码读不到、库被占时交回 null，让调用方退回扫资料文件夹；全程不碰模型缓存。
  */
-async function hybridPassages(options, directory, question, limit) {
-  const { indexFile, loadEmbedding } = options;
+async function indexedPassages(options, directory, question, limit) {
+  const { indexFile } = options;
   if (!existsSync(indexFile)) return null;
   const modules = await knowledgeBaseModules();
   if (modules === null) return null;
@@ -180,64 +138,47 @@ async function hybridPassages(options, directory, question, limit) {
   } catch {
     return null;
   }
-  // 用户选的资料文件夹也算一个范围，和在线那半（index.mjs 的 knowledgeScope）同一套：
-  // 只认默认配置的根目录，索引里属于资料文件夹的块就全被丢掉，向量命中白算。
+  // 用户选的资料文件夹也算一个范围，和在线那半（index.mjs 的 knowledgeScope）同一套。
   const roots = [directory];
   for (const item of config['索引范围']) {
     const root = item['根目录'];
     if (typeof root === 'string' && root !== '' && !roots.includes(root)) roots.push(root);
   }
-  const model = typeof config['嵌入模型'] === 'string' ? config['嵌入模型'].trim() : '';
-  if (model === '') return null;
-  const vecPath = await modules.embedding.取向量扩展路径();
-  if (vecPath === undefined) return null;
   let opened;
   try {
-    opened = modules.sqlite.打开索引数据库(indexFile, vecPath);
+    opened = modules.sqlite.打开索引数据库(indexFile);
   } catch {
     return null;
   }
   const db = opened.db;
   try {
-    if (opened.建表结果.扩展已加载 !== true) return null;
-    // 向量表在但一段都没算过：跟没有向量检索一样。
-    if (modules.sqlite.统计向量段数(db) === 0) return null;
-    const embedding = await loadEmbedding(model, join(dirname(indexFile), '模型'));
-    if (embedding === undefined) return null;
     const hits = await modules.embedding.搜索混合(db, {
       查询词: question,
-      嵌入函数: embedding,
+      嵌入函数: undefined,
       上限: limit,
     });
     const passages = [];
     for (const hit of hits) {
-      if (hit.mode !== MIXED_MODE) continue;
       const passage = passageOf(roots, hit, modules.sqlite);
       if (passage !== null) passages.push(passage);
     }
     return passages;
   } catch {
-    // 库被占、向量维度对不上、模型半路出错：都当这次没用上向量检索。
+    // 库被占、老库缺列等：都当这次没用上索引，退回扫文件夹。
     return null;
   } finally {
     db.close();
-    // 加载模型时登记过维度：用完清掉，免得下次开库把它当成「换模型」把向量表重建掉。
-    modules.embedding.清除当前向量规格();
   }
 }
 
 /**
  * 造一个风没开时的资料库桥：sendCommand 的形状和在线管道一样，另有 search/read 两个直接入口。
  * 每次命令只读开一次设置库、读完就关，不留长读事务；库不在、表不在这时当没选资料文件夹，照原说法报错。
- * indexFile/loadEmbedding 是给单测换索引库和假嵌入用的，默认就是知识库应用那份库和真模型。
+ * indexFile 是给单测换索引库用的，默认就是知识库应用那份库；内置模型已移除，没有加载模型入口。
  */
-export function createKnowledgeDirectBridge({
-  dataDir,
-  indexFile = KNOWLEDGE_INDEX_FILE,
-  loadEmbedding = loadCachedEmbedding,
-}) {
+export function createKnowledgeDirectBridge({ dataDir, indexFile = KNOWLEDGE_INDEX_FILE }) {
   const dbFile = join(dataDir, '设置', 'settings.db');
-  const vectorOptions = { indexFile, loadEmbedding };
+  const indexOptions = { indexFile };
 
   /**
    * 读原文的允许范围：资料文件夹加上建索引那份配置里的各根目录，和在线那半同一套。
@@ -298,28 +239,24 @@ export function createKnowledgeDirectBridge({
   }
 
   /**
-   * 按问题词项找段落：先按字面扫一遍，再问一次本机向量检索。
-   * 向量那半有命中就按「混合检索」回，向量命中在前、扫描到的字面结果补在后面；
-   * 向量那半用不上（没索引、没模型、向量表空）就只按字面找，不报错也不返回空。
+   * 按问题词项找段落：有索引库就走 SQLite 字面与标题索引，没库才扫资料文件夹。
+   * 两条路都只按字面找，不报错也不返回空；结果统一过一遍目录、标题、标签筛选。
    */
   async function findPassages(directory, question, limit, filters) {
     const wanted = limit ?? SEARCH_DEFAULT;
+    const indexed = await indexedPassages(indexOptions, directory, question, wanted);
+    if (indexed !== null) {
+      return {
+        passages: filterKnowledgePassages(indexed, filters ?? {}).slice(0, wanted),
+        mode: LITERAL_MODE,
+      };
+    }
     const passages = searchPassages(question, {
       graph: await graph(directory),
       limit: wanted,
       ...(filters ?? {}),
     });
-    const mixed = await hybridPassages(vectorOptions, directory, question, wanted);
-    if (mixed === null || mixed.length === 0) return { passages, mode: LITERAL_MODE };
-    const seen = new Set();
-    const merged = [];
-    for (const passage of [...filterKnowledgePassages(mixed, filters ?? {}), ...passages]) {
-      const key = passage.path + '#' + String(passage.startLine);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      merged.push(passage);
-    }
-    return { passages: merged.slice(0, wanted), mode: MIXED_MODE };
+    return { passages, mode: LITERAL_MODE };
   }
 
   async function run(command, find = findPassages) {
@@ -328,7 +265,7 @@ export function createKnowledgeDirectBridge({
       graph,
       search: async (directory, question, limit, filters) => {
         const found = await find(directory, question, limit, filters);
-        // 在线那套说法按「用户选的模型能不能用」写，直查自己算 mode，回包最后统一改掉。
+        // 在线那套说法按语义开关写，直查自己算 mode，回包最后统一改掉。
         return { passages: found.passages, semantic: LITERAL_ONLY };
       },
       // 和在线插件同一个校验器：必须是扫到的节点、不是符号链接、realpath 落在配置范围内。

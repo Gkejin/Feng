@@ -9,6 +9,7 @@ export interface 范围配置 {
   排除目录名: string[];
   文件扩展名: string[];
   单块最多字数: number;
+  // 仅作外部 API 向量的标识；内置本地模型已移除，留空即走 FTS5 字面与标题检索。
   嵌入模型?: string;
 }
 
