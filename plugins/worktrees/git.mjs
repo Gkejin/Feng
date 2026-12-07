@@ -476,7 +476,28 @@ export async function mergeWorktree(options) {
     );
   }
   const preMergeHead = await gitHead(repoPath);
-  await runGit(['merge', '--no-ff', '-m', `合并 ${taskId}`, branch], { cwd: repoPath });
+  try {
+    await runGit(['merge', '--no-ff', '-m', `合并 ${taskId}`, branch], { cwd: repoPath });
+  } catch (mergeError) {
+    // 半合并会让主仓停在 MERGE_HEAD 和冲突标记里，先看合并真开了没，开了先收场再报原错。
+    const mergeStarted = await runGitWithStatus(['rev-parse', '-q', '--verify', 'MERGE_HEAD'], {
+      cwd: repoPath,
+    })
+      .then((result) => result.code === 0)
+      .catch(() => false);
+    if (mergeStarted) {
+      try {
+        await runGit(['merge', '--abort'], { cwd: repoPath });
+      } catch {
+        // 收场失败不盖住并回失败本身。
+      }
+      throw new Error(
+        `${mergeError instanceof Error ? mergeError.message : String(mergeError)}\n已中止合并`,
+        { cause: mergeError },
+      );
+    }
+    throw mergeError;
+  }
   const mergedCommit = await gitHead(repoPath);
   return { preMergeHead, mergedCommit };
 }
