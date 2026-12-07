@@ -1087,6 +1087,8 @@ export default async function apply(ctx, resources) {
       shared.sessions.dispose();
       clearSessionScan();
       stopService?.();
+      // 体检额度重置的补派定时器卸载前先收，别让它在收尾途中又派活。
+      shared.membersHealth.disposeQuotaReset?.();
       shared.membersHealth.dispose();
     };
   }, 'dispatch:events');

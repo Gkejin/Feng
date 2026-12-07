@@ -12,6 +12,11 @@ import { isRecord, str } from './util.mjs';
 /** Magpie 探活失败时记的那一句：只在状态变了时记一次，不每轮刷屏。 */
 const MAGPIE_DOWN_NOTICE = 'Magpie 连不上，风成员先不派';
 
+/** 体检报的额度重置时刻到点后多等这么久再放行，免得踩在重置边界上。 */
+const QUOTA_RESET_GRACE_MS = 60_000;
+/** 单次定时器最长一跳 24 小时；更远的重置时刻分几跳，免得 setTimeout 溢出。 */
+const QUOTA_RESET_MAX_TICK_MS = 24 * 60 * 60 * 1000;
+
 /** 重置时刻可能是毫秒数，也可能写在说明文字里；取不到就当没有。 */
 function resetAtOf(...values) {
   for (const value of values) {
@@ -57,6 +62,55 @@ export function createMembersHealth(shared) {
   const quotaBlockedMembers = new Set();
   /** 同一份体检行里记下的重置时刻：名额快照告诉任务中心什么时候能再派。 */
   const quotaReportResetAt = new Map();
+
+  /** 体检额度重置的补派定时器：一支就够，挂到最早那个还没到的重置时刻。 */
+  let quotaResetTimer = null;
+
+  /** 撤掉旧的补派定时器：新报告来了或插件卸载时收。 */
+  function clearQuotaResetTimer() {
+    if (quotaResetTimer === null) return;
+    globalThis.clearTimeout(quotaResetTimer);
+    quotaResetTimer = null;
+  }
+
+  /** 已经过了重置时刻（加余量）的成员：从挡人名单和时刻表里拿掉，交回给调用方去补派。 */
+  function releaseExpiredQuota(now) {
+    const released = [];
+    for (const [memberId, resetAt] of quotaReportResetAt) {
+      if (Number.isFinite(resetAt) && now >= resetAt + QUOTA_RESET_GRACE_MS)
+        released.push(memberId);
+    }
+    for (const memberId of released) {
+      quotaReportResetAt.delete(memberId);
+      quotaBlockedMembers.delete(memberId);
+    }
+    return released;
+  }
+
+  /** 按最早的重置时刻挂补派定时器；超过一天的分几跳，免得 setTimeout 溢出。 */
+  function scheduleQuotaResetTimer(now = Date.now()) {
+    clearQuotaResetTimer();
+    let earliest = Infinity;
+    for (const resetAt of quotaReportResetAt.values()) {
+      if (Number.isFinite(resetAt)) earliest = Math.min(earliest, resetAt);
+    }
+    if (!Number.isFinite(earliest)) return;
+    const delay = Math.max(
+      0,
+      Math.min(earliest + QUOTA_RESET_GRACE_MS - now, QUOTA_RESET_MAX_TICK_MS),
+    );
+    const timer = globalThis.setTimeout(() => {
+      quotaResetTimer = null;
+      const released = releaseExpiredQuota(Date.now());
+      for (const memberId of released) void shared.drainDeferred(memberId);
+      // 还有更晚的重置时刻就接着挂下一支；一次都没放行就不用重发状态。
+      scheduleQuotaResetTimer();
+      if (released.length > 0) shared.emitState();
+    }, delay);
+    // 不该把进程或插件卸载吊住。
+    timer.unref?.();
+    quotaResetTimer = timer;
+  }
 
   /** 从成员事件里挑出额度事件：本身带着 window/resetAt，或套在 quota/update 里都认。 */
   function quotaEventFields(payload) {
@@ -251,7 +305,11 @@ export function createMembersHealth(shared) {
   }
 
   function quotaBlocked(memberId) {
-    return quotaBlockedMembers.has(memberId);
+    if (!quotaBlockedMembers.has(memberId)) return false;
+    // 体检带着重置时刻的，过点（加余量）就不再挡；没带时刻的照旧等下一份体检报告。
+    const resetAt = quotaReportResetAt.get(memberId);
+    if (resetAt !== undefined && Date.now() >= resetAt + QUOTA_RESET_GRACE_MS) return false;
+    return true;
   }
 
   function applyHealthReport(payload) {
@@ -280,10 +338,15 @@ export function createMembersHealth(shared) {
         );
       }
     }
+    // 新报告来了先撤旧定时器：挡人名单和重置时刻都按这一份重算。
+    clearQuotaResetTimer();
     quotaBlockedMembers.clear();
     quotaReportResetAt.clear();
     for (const memberId of blocked) quotaBlockedMembers.add(memberId);
     for (const [memberId, resetAt] of resetAtByMember) quotaReportResetAt.set(memberId, resetAt);
+    // 报告里就带着过期时刻的当场放行；剩下的按最早重置时刻挂一支补派定时器。
+    releaseExpiredQuota(Date.now());
+    scheduleQuotaResetTimer();
     for (const memberId of new Set(
       [...blocked, ...shared.state.deferredDispatches.values()].map((item) =>
         typeof item === 'string' ? item : item.config.memberId,
@@ -367,9 +430,15 @@ export function createMembersHealth(shared) {
     return '';
   }
 
-  /** 插件卸载：额度窗口不带着走，重开时照数据目录重新读盘。 */
+  /** 插件卸载：额度窗口不带着走，重开时照数据目录重新读盘；补派定时器也一并收掉。 */
   function dispose() {
+    clearQuotaResetTimer();
     activeQuotaStore = null;
+  }
+
+  /** 只收体检额度重置的补派定时器，给卸载流程单独接一处。 */
+  function disposeQuotaReset() {
+    clearQuotaResetTimer();
   }
 
   return {
@@ -391,5 +460,6 @@ export function createMembersHealth(shared) {
     quotaBlocked,
     applyHealthReport,
     dispose,
+    disposeQuotaReset,
   };
 }
