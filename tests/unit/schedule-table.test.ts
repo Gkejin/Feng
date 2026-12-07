@@ -200,4 +200,31 @@ describe('schedule 插件调度表 createScheduleTable', () => {
     expect(table.skipped[2]?.id).toBe('(无 id)');
     expect(table.skipped[2]?.reason).toMatch(/id 必须是非空字符串/);
   });
+
+  it('setCatchUp 把档位改成 latest，存档和补跑计算都跟着变', () => {
+    const table = createScheduleTable({ now: t0 });
+    const added = table.add(minuteTask({ catchUp: 'skip' }), t0);
+    expect(added.catchUp).toBe('skip');
+    expect(table.missedCatchUps(t3)).toEqual([]);
+
+    const changed = table.setCatchUp(added.id, 'latest');
+
+    expect(changed.id).toBe(added.id);
+    expect(changed.catchUp).toBe('latest');
+    expect(changed.nextRun).toBe(t1.toISOString());
+    expect(table.list()[0]?.catchUp).toBe('latest');
+    expect(table.toJSON()[0]?.catchUp).toBe('latest');
+    const missed = table.missedCatchUps(t3);
+    expect(missed).toHaveLength(1);
+    expect(missed[0]?.entry.id).toBe(added.id);
+  });
+
+  it('setCatchUp 不认的档位当场拒，条目保持原档位', () => {
+    const table = createScheduleTable({ now: t0 });
+    const added = table.add(minuteTask({ catchUp: 'skip' }), t0);
+
+    expect(() => table.setCatchUp(added.id, 'all' as never)).toThrowError(/catchUp 只认/);
+    expect(table.list()[0]?.catchUp).toBe('skip');
+    expect(table.toJSON()[0]?.catchUp).toBe('skip');
+  });
 });

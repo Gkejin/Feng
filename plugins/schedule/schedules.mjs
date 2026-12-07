@@ -284,6 +284,16 @@ export function createScheduleTable(options = {}) {
       return viewOf(entry);
     },
 
+    /** 改一条的错过补跑档位；只认 latest、skip，其他档位当场拒。 */
+    setCatchUp(id, catchUp) {
+      if (!CATCH_UP_POLICIES.has(catchUp)) {
+        throw new TypeError(`catchUp 只认 'skip' 和 'latest'，收到的是 ${String(catchUp)}`);
+      }
+      const entry = requireEntry(id);
+      entry.catchUp = catchUp;
+      return viewOf(entry);
+    },
+
     remove(id) {
       return entries.delete(requireEntry(id).id);
     },

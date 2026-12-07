@@ -72,6 +72,8 @@ export interface ScheduleTable {
   add(entry: ScheduleEntryInput, at?: Date | string): ScheduleEntryView;
   pause(id: string): ScheduleEntryView;
   resume(id: string, at?: Date | string): ScheduleEntryView;
+  /** 改一条的错过补跑档位；只认 skip、latest，其他档位抛错。 */
+  setCatchUp(id: string, catchUp: CatchUpPolicy): ScheduleEntryView;
   remove(id: string): boolean;
   list(): ScheduleEntryView[];
   /**

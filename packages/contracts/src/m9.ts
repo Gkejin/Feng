@@ -104,6 +104,18 @@ export interface DispatchOperationView {
   readonly at: number;
 }
 
+/** 定时任务插件认的派活命令；新加一条要同时登记到插件清单和外壳放行表。 */
+export const SCHEDULE_COMMAND_OPS = [
+  'schedule-list',
+  'schedule-add',
+  'schedule-remove',
+  'schedule-pause',
+  'schedule-resume',
+  'schedule-set-catchup',
+] as const;
+
+export type ScheduleCommandOp = (typeof SCHEDULE_COMMAND_OPS)[number];
+
 /** 定时派活一条：存档字段加上算好的下一次运行时刻（ISO 8601，暂停时为 null）。 */
 export interface ScheduleView extends ScheduleRecord {
   readonly nextRun: string | null;

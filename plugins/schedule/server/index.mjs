@@ -571,6 +571,18 @@ export default async function apply(ctx, resources) {
         } else {
           fail(result.error);
         }
+      } else if (op === 'schedule-set-catchup') {
+        const id = str(record['id']);
+        const catchUp = record['catchUp'];
+        const result = await writeMutatedSchedule(service, (table) =>
+          table.setCatchUp(id, catchUp),
+        );
+        if (result.ok) {
+          scheduleTable.setCatchUp(id, catchUp);
+          rescheduleScheduleTick();
+        } else {
+          fail(result.error);
+        }
       } else if (op === 'schedule-resume') {
         const at = record['at'] === undefined ? new Date() : new Date(String(record['at']));
         const id = str(record['id']);

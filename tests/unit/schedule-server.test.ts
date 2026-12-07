@@ -25,6 +25,7 @@ interface ScheduleView {
   cron: string;
   text: string;
   memberId: string;
+  catchUp: string;
   paused: boolean;
   lastRun: string | null;
   anchorAt: string | null;
@@ -172,6 +173,7 @@ function schedulesOf(harness: Harness): ScheduleView[] {
     cron: stringOf(item['cron']),
     text: stringOf(item['text']),
     memberId: stringOf(item['memberId']),
+    catchUp: stringOf(item['catchUp']),
     paused: item['paused'] === true,
     lastRun: typeof item['lastRun'] === 'string' ? item['lastRun'] : null,
     anchorAt: typeof item['anchorAt'] === 'string' ? item['anchorAt'] : null,
@@ -324,5 +326,42 @@ describe('schedule/server 调度指令', () => {
     expect(targeted?.['resultSessionId']).toBe('conv-target-42');
     expect(plain).toBeDefined();
     expect(plain).not.toHaveProperty('resultSessionId');
+  });
+
+  it('schedule-set-catchup 改完存档和状态里都是新档位', async () => {
+    const fake = makeStore();
+    const harness = await makeHarness(fake.service);
+    await harness.command('schedule-add', addPayload('switch'));
+    expect(fake.rows.get('switch')?.catchUp).toBe('latest');
+
+    await harness.command('schedule-set-catchup', {
+      id: 'switch',
+      catchUp: 'skip',
+      requestId: 'req-set',
+    });
+
+    expect(fake.rows.get('switch')?.catchUp).toBe('skip');
+    expect(schedulesOf(harness).find((item) => item.id === 'switch')?.catchUp).toBe('skip');
+    const reply = replyStateOf(harness, 'req-set');
+    expect(reply).not.toHaveProperty('ok');
+    expect(reply).not.toHaveProperty('error');
+  });
+
+  it('schedule-set-catchup 不认的档位回执带没成，存档和状态都不变', async () => {
+    const fake = makeStore();
+    const harness = await makeHarness(fake.service);
+    await harness.command('schedule-add', addPayload('keep'));
+
+    await harness.command('schedule-set-catchup', {
+      id: 'keep',
+      catchUp: 'every',
+      requestId: 'req-bad',
+    });
+
+    const reply = replyStateOf(harness, 'req-bad');
+    expect(reply?.['ok']).toBe(false);
+    expect(stringOf(reply?.['error'])).toContain('catchUp 只认');
+    expect(fake.rows.get('keep')?.catchUp).toBe('latest');
+    expect(schedulesOf(harness).find((item) => item.id === 'keep')?.catchUp).toBe('latest');
   });
 });
