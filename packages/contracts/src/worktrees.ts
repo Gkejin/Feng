@@ -21,6 +21,8 @@ export interface WorktreeUndoItem {
   /** 作用域内的绝对路径，界面只拿它显示对象，不拿它发文件操作。 */
   readonly path: string;
   readonly relativePath: string;
+  /** 派活那段对话的编号；旧记录没有就空串，右栏据此只列本段对话的改动。 */
+  readonly conversationId?: string;
   /** 「新建 src/a.ts」这类一句话对象，界面直接显示，不在渲染层重算。 */
   readonly label: string;
   readonly kind: WorktreeUndoKind;

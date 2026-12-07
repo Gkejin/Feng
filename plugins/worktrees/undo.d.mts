@@ -5,6 +5,7 @@ export interface WorktreeUndoEntryLike {
   readonly memberId: string;
   readonly path: string;
   readonly relativePath: string;
+  readonly conversationId?: string;
   readonly kind: 'create' | 'overwrite' | 'delete' | 'external';
   readonly risk: 'danger';
   readonly state: 'available' | 'merged' | 'undone' | 'stale';

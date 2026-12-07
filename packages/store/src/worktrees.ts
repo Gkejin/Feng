@@ -148,6 +148,7 @@ interface WorktreeUndoRow {
   readonly member_id: string;
   readonly path: string;
   readonly relative_path: string;
+  readonly conversation_id: string | undefined;
   readonly kind: string;
   readonly risk: string;
   readonly state: string;
@@ -181,6 +182,7 @@ function toUndoRecord(row: WorktreeUndoRow): WorktreeUndoRecord {
     memberId: row.member_id,
     path: row.path,
     relativePath: row.relative_path,
+    conversationId: row.conversation_id ?? '',
     kind: kind as WorktreeUndoItem['kind'],
     risk: risk as WorktreeUndoItem['risk'],
     state: state as WorktreeUndoItem['state'],
@@ -206,6 +208,8 @@ export function createWorktreeStore(store: Store): WorktreeStore {
   const db = store.db;
   const fields = columnList(db, 'worktrees');
   const undoFields = columnList(db, 'worktree_undo_entries');
+  // 020 之前建的库没有 conversation_id：写入语句按实际列拼，旧库照旧能写能读。
+  const undoHasConversationId = undoFields.split(', ').includes('conversation_id');
   const selectByTask = db.prepare(
     `SELECT ${fields} FROM worktrees WHERE task_id = ? ORDER BY created_at DESC LIMIT 1`,
   );
@@ -259,7 +263,12 @@ export function createWorktreeStore(store: Store): WorktreeStore {
     'SELECT COUNT(*) AS total FROM worktree_undo_entries WHERE worktree_id = ? AND relative_path <> ?',
   );
   const insertUndoRow = db.prepare(
-    `INSERT INTO worktree_undo_entries (
+    undoHasConversationId
+      ? `INSERT INTO worktree_undo_entries (
+      id, worktree_id, task_id, member_id, path, relative_path, conversation_id, kind, risk, state, reason,
+      before_text, after_text, before_hash, after_hash, created_at, deadline, undone_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      : `INSERT INTO worktree_undo_entries (
       id, worktree_id, task_id, member_id, path, relative_path, kind, risk, state, reason,
       before_text, after_text, before_hash, after_hash, created_at, deadline, undone_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -357,13 +366,18 @@ export function createWorktreeStore(store: Store): WorktreeStore {
     },
     remove: (id) => Number(deleteRow.run(id).changes) > 0,
     insertUndo: (entry) => {
-      insertUndoRow.run(
+      const values: (string | number | null)[] = [
         entry.id,
         entry.worktreeId,
         entry.taskId,
         entry.memberId,
         entry.path,
         entry.relativePath,
+      ];
+      if (undoHasConversationId) {
+        values.push(entry.conversationId ?? '');
+      }
+      values.push(
         entry.kind,
         entry.risk,
         entry.state,
@@ -376,6 +390,7 @@ export function createWorktreeStore(store: Store): WorktreeStore {
         entry.deadline,
         entry.undoneAt,
       );
+      insertUndoRow.run(...values);
     },
     listUndo: (worktreeId, page) => {
       const { limit, offset } = pageWindow(page);

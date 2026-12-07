@@ -534,6 +534,37 @@ export default async function apply(ctx, resources) {
     return taskId === '' ? null : store.getByTask(taskId);
   };
 
+  /**
+   * 这件任务派活时登记的对话号（t1589 存进任务中心的 sourceConversationId）；
+   * 查不到就空串，不报错。审批用的 APPROVAL_SESSION 是审批会话名，不是对话号，不能拿它充。
+   * 对话号登记后不变，取到一次就记住，免得每次写文件都重算一遍任务中心视图。
+   */
+  const readConversationId = (taskId) => {
+    try {
+      const reflect = ctx['reflect'];
+      const center =
+        isRecord(reflect) && typeof reflect['get'] === 'function'
+          ? reflect['get'](TASK_CENTER_SERVICE)
+          : ctx[TASK_CENTER_SERVICE];
+      const view =
+        isRecord(center) && typeof center['view'] === 'function' ? center['view']() : null;
+      const tasks = Array.isArray(view?.tasks) ? view.tasks : [];
+      const task = tasks.find((item) => isRecord(item) && item['id'] === taskId);
+      return isRecord(task) ? str(task['sourceConversationId']) : '';
+    } catch {
+      return '';
+    }
+  };
+  const conversationByTask = new Map();
+  const conversationIdOf = (taskId) => {
+    if (taskId === '') return '';
+    const cached = conversationByTask.get(taskId);
+    if (cached !== undefined) return cached;
+    const id = readConversationId(taskId);
+    if (id !== '') conversationByTask.set(taskId, id);
+    return id;
+  };
+
   /** 开工和受控工具调用前共用：tree 对象进 git，元数据借现有 undo 表持久化。 */
   const createCheckpointRecord = async (row, payload = {}) => {
     const tree = await snapshotWorktree(row.worktreePath);
@@ -547,6 +578,7 @@ export default async function apply(ctx, resources) {
       id,
       worktreeId: row.id,
       taskId: row.taskId,
+      conversationId: conversationIdOf(row.taskId),
       memberId,
       path: row.worktreePath,
       relativePath: CHECKPOINT_RECORD_MARKER,
@@ -583,6 +615,7 @@ export default async function apply(ctx, resources) {
       id,
       worktreeId: row.id,
       taskId: row.taskId,
+      conversationId: conversationIdOf(row.taskId),
       memberId: str(payload['memberId'], row.memberId),
       path: paths[0] ?? row.worktreePath,
       relativePath: NON_UNDOABLE_RECORD_MARKER,
@@ -1792,6 +1825,7 @@ export default async function apply(ctx, resources) {
         id: newUndoId(),
         worktreeId: row.id,
         taskId: row.taskId,
+        conversationId: conversationIdOf(row.taskId),
         memberId: row.memberId,
         path: target,
         relativePath: check.relativePath,
