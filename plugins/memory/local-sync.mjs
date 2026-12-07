@@ -2,13 +2,20 @@
 import { randomUUID } from 'node:crypto';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
-import { MEMORY_LOCAL_STEP_LABELS, MEMORY_SYNC_CLIENTS } from '@feng/contracts';
+import {
+  CORE_MEMORY_PATHS,
+  MEMORY_LOCAL_STEP_LABELS,
+  MEMORY_RULES_DIR_NAME,
+  MEMORY_SYNC_CLIENTS,
+} from '@feng/contracts';
 import { findSecrets } from '@feng/redact';
 
 const SYNC_FILE = '风-记忆同步.md';
 const SKILL_MANIFEST = '风-技能同步.json';
 const MANAGED_START = '<!-- feng:memory:start -->';
 const MANAGED_END = '<!-- feng:memory:end -->';
+/** 各家专属规则在记忆文件夹里的子目录，文件名取客户端定义里的 ruleFile。 */
+const AI_RULES_DIR = 'AI应用专属规则';
 
 function str(value) {
   return typeof value === 'string' ? value : '';
@@ -70,6 +77,36 @@ export async function detectClients(ctx, settingsValues) {
   return clients;
 }
 
+/** CRLF 归一成 LF，和记忆仓库检查门 clientSync 的口径一致。 */
+function toLf(text) {
+  return typeof text === 'string' ? text.replaceAll('\r\n', '\n') : '';
+}
+
+/** 去掉末尾空白（含换行），和检查门口径一致。 */
+function trimTail(text) {
+  return text.replace(/\s+$/u, '');
+}
+
+/** 托管段正文：core 带一个末尾换行，rule 不带；没规则时 core 去掉末尾换行。 */
+function managedBody(coreText, ruleText) {
+  const core = trimTail(toLf(coreText)) + '\n';
+  const rule = ruleText === null ? '' : trimTail(toLf(ruleText));
+  return rule === '' ? trimTail(core) : core + '\n' + rule;
+}
+
+/** 一段完整的托管段（含标记），正文独占标记之间的一行块。 */
+function managedBlock(body) {
+  return MANAGED_START + '\n' + body + '\n' + MANAGED_END;
+}
+
+/** 去掉文件里已有的托管段；段外内容一个字不动。 */
+function stripManaged(existing) {
+  const start = existing.indexOf(MANAGED_START);
+  const end = existing.indexOf(MANAGED_END);
+  if (start < 0 || end <= start) return existing;
+  return existing.slice(0, start) + existing.slice(end + MANAGED_END.length);
+}
+
 function mergeManagedBlock(existing, block) {
   const start = existing.indexOf(MANAGED_START);
   const end = existing.indexOf(MANAGED_END);
@@ -77,6 +114,49 @@ function mergeManagedBlock(existing, block) {
     return existing.slice(0, start) + block + existing.slice(end + MANAGED_END.length);
   }
   return existing.trimEnd() + (existing.trim() === '' ? '' : '\n\n') + block + '\n';
+}
+
+/**
+ * 读通用记忆和这家专属规则。记忆文件夹以 memory.rulesPath 为准，指向文件时取它所在目录。
+ * 通用记忆按 CORE_MEMORY_PATHS 的顺序找，和 findCoreMemoryPath 一个认法。
+ */
+async function readClientSources(ctx, settingsValues, client) {
+  const configured = str(settingsValues['memory.rulesPath']);
+  const root = configured === '' ? '' : isAbsolute(configured) ? resolve(configured) : '';
+  const fs = ctx.fs({ readonlyAllow: [root] });
+  let baseDir = root;
+  if (root !== '') {
+    try {
+      await fs.list(root);
+    } catch (error) {
+      if (error?.code === 'ENOTDIR') baseDir = dirname(root);
+    }
+  }
+  let coreText = '';
+  if (baseDir !== '') {
+    for (const relative of CORE_MEMORY_PATHS) {
+      const path = resolve(baseDir, ...relative.split('/'));
+      try {
+        coreText = await fs.readText(path);
+        break;
+      } catch {
+        // 这个位置没有，看下一个。
+      }
+    }
+  }
+  const definition = MEMORY_SYNC_CLIENTS.find((item) => item.id === client.id);
+  const ruleFile =
+    definition && typeof definition['ruleFile'] === 'string' ? definition['ruleFile'] : '';
+  let ruleText = null;
+  if (baseDir !== '' && ruleFile !== '') {
+    const path = resolve(baseDir, MEMORY_RULES_DIR_NAME, AI_RULES_DIR, ruleFile);
+    try {
+      ruleText = await fs.readText(path);
+    } catch {
+      ruleText = null;
+    }
+  }
+  return managedBody(coreText, ruleText);
 }
 
 async function copySkillTree(sourceFs, sourceRoot, source, targetFs, target) {
@@ -246,7 +326,7 @@ function markClientFailure(client, error) {
     client.hint === undefined ? hint : client.hint + (client.hint === hint ? '' : '；' + hint);
 }
 
-async function syncClientFiles(ctx, settingsValues, content, clients) {
+async function syncClientFiles(ctx, settingsValues, clients) {
   const targets = clients.filter(
     (client) => client.selected && client.installed && client.id !== 'feng',
   );
@@ -254,19 +334,50 @@ async function syncClientFiles(ctx, settingsValues, content, clients) {
   const memoryProblems = [];
   const memoryHints = [];
   let written = 0;
+  const removedLabels = [];
   for (const client of targets) {
     const definition = MEMORY_SYNC_CLIENTS.find((item) => item.id === client.id);
     const memoryFile = resolve(client.path, definition.memoryFile);
     try {
+      const body = await readClientSources(ctx, settingsValues, client);
+      const block = managedBlock(body);
       const fs = ctx.fs({ allow: [client.path] });
       const existing = (await fs.exists(memoryFile)) ? await fs.readText(memoryFile) : '';
-      const safeContent = content.replaceAll(MANAGED_START, '').replaceAll(MANAGED_END, '');
-      const block = MANAGED_START + '\n' + safeContent + '\n' + MANAGED_END;
-      await fs.writeTextAtomic(memoryFile, mergeManagedBlock(existing, block));
+      // 整份正好等于正文且没有标记：记忆仓库脚本写的旧副本，整份替换，不再追加一份。
+      if (
+        !existing.includes(MANAGED_START) &&
+        !existing.includes(MANAGED_END) &&
+        toLf(existing).trim() === body
+      ) {
+        await fs.writeTextAtomic(memoryFile, block);
+      } else {
+        await fs.writeTextAtomic(memoryFile, mergeManagedBlock(existing, block));
+      }
       written += 1;
     } catch (error) {
       markClientFailure(client, error);
       const problem = client.label + ' 记忆文件没写成：' + errorText(error);
+      problems.push(problem);
+      memoryProblems.push(problem);
+      memoryHints.push(syncHint(error));
+    }
+  }
+  // 取消勾选的已装客户端：删掉风写的托管段，段外一个字不动；只剩空白写空文件，不删文件。
+  for (const client of clients) {
+    if (client.id === 'feng' || client.selected || !client.installed) continue;
+    const definition = MEMORY_SYNC_CLIENTS.find((item) => item.id === client.id);
+    const memoryFile = resolve(client.path, definition.memoryFile);
+    try {
+      const fs = ctx.fs({ allow: [client.path] });
+      if (!(await fs.exists(memoryFile))) continue;
+      const existing = await fs.readText(memoryFile);
+      if (!existing.includes(MANAGED_START) || !existing.includes(MANAGED_END)) continue;
+      const rest = stripManaged(existing);
+      await fs.writeTextAtomic(memoryFile, rest.trim() === '' ? '' : rest);
+      removedLabels.push(client.label);
+    } catch (error) {
+      markClientFailure(client, error);
+      const problem = client.label + ' 托管段没删掉：' + errorText(error);
       problems.push(problem);
       memoryProblems.push(problem);
       memoryHints.push(syncHint(error));
@@ -283,12 +394,20 @@ async function syncClientFiles(ctx, settingsValues, content, clients) {
   }
   const memoryStep = localStep(
     'client-memory',
-    memoryProblems.length > 0 ? 'failed' : written > 0 ? 'ok' : 'skipped',
+    memoryProblems.length > 0
+      ? 'failed'
+      : written > 0 || removedLabels.length > 0
+        ? 'ok'
+        : 'skipped',
     memoryProblems.length > 0
       ? memoryProblems.join('；')
-      : written > 0
-        ? '已写 ' + written + ' 个客户端的记忆文件'
-        : '没有勾选已安装的外部客户端',
+      : [
+          written > 0 ? '已写 ' + written + ' 个客户端的记忆文件' : '',
+          removedLabels.length > 0 ? '已从 ' + removedLabels.join('、') + ' 移除风的托管段' : '',
+          written === 0 && removedLabels.length === 0 ? '没有需要同步或清理的客户端' : '',
+        ]
+          .filter(Boolean)
+          .join('；'),
     memoryProblems.length > 0 ? [...new Set(memoryHints)].join('；') : undefined,
   );
   if (settingsValues['memory.syncSkills'] !== true) {
@@ -380,58 +499,42 @@ export function buildSyncContent(blocks) {
 
 export async function syncMemory(ctx, memoryStore, settingsValues) {
   const directory = str(settingsValues['memory.syncDirectory']);
-  if (settingsValues['memory.syncEnabled'] !== true) return disabledSync(directory);
+  const enabled = settingsValues['memory.syncEnabled'] === true;
   const clients = await detectClients(ctx, settingsValues);
-  const skippedSteps = [
-    localStep('client-memory', 'skipped', '同步文件没写成，没有继续'),
-    localStep('client-skills', 'skipped', '同步文件没写成，没有继续'),
-  ];
-  if (!isAbsolute(directory)) {
+  // 客户端同步与「同步文件」彻底解耦：勾了谁就同步谁，同步文件那步关了或没设目录都不挡这里。
+  const clientResult = await syncClientFiles(ctx, settingsValues, clients);
+  const fileSteps = [];
+  if (!enabled) {
+    fileSteps.push(localStep('file', 'skipped', '没开记忆同步，跳过写同步文件'));
+  } else if (!isAbsolute(directory)) {
     const error = new Error('记忆同步目录必须是本机绝对路径；请在记忆设置中重新选择');
-    return {
-      enabled: true,
-      status: 'error',
-      path: directory,
-      clients,
-      error: errorText(error),
-      hint: syncHint(error),
-      steps: [localStep('file', 'failed', errorText(error), syncHint(error)), ...skippedSteps],
-    };
-  }
-  const root = resolve(directory);
-  const target = resolve(root, SYNC_FILE);
-  const fs = ctx.fs({ allow: [root] });
-  let text;
-  try {
-    await fs.mkdir(root, { recursive: true });
-    const realRoot = await fs.realpath(root);
-    if (realRoot.toLocaleLowerCase() !== root.toLocaleLowerCase()) {
-      throw new Error('记忆同步目录不能是符号链接');
+    fileSteps.push(localStep('file', 'failed', errorText(error), syncHint(error)));
+  } else {
+    const root = resolve(directory);
+    const target = resolve(root, SYNC_FILE);
+    try {
+      const fs = ctx.fs({ allow: [root] });
+      await fs.mkdir(root, { recursive: true });
+      const realRoot = await fs.realpath(root);
+      if (realRoot.toLocaleLowerCase() !== root.toLocaleLowerCase()) {
+        throw new Error('记忆同步目录不能是符号链接');
+      }
+      const blocks = memoryStore.list();
+      if (blocks.some((block) => findSecrets(block.content).length > 0)) {
+        throw new Error('记忆里还有未打码的密钥，已停止同步；请先编辑对应记忆');
+      }
+      await fs.writeTextAtomic(target, buildSyncContent(blocks));
+      fileSteps.push(localStep('file', 'ok', '已写 ' + target));
+    } catch (error) {
+      fileSteps.push(localStep('file', 'failed', errorText(error), syncHint(error)));
     }
-    const blocks = memoryStore.list();
-    if (blocks.some((block) => findSecrets(block.content).length > 0)) {
-      throw new Error('记忆里还有未打码的密钥，已停止同步；请先编辑对应记忆');
-    }
-    text = buildSyncContent(blocks);
-    await fs.writeTextAtomic(target, text);
-  } catch (error) {
-    return {
-      enabled: true,
-      status: 'error',
-      path: target,
-      clients,
-      error: '记忆已保存，但没能同步到各 AI 应用：' + errorText(error),
-      hint: syncHint(error),
-      steps: [localStep('file', 'failed', errorText(error), syncHint(error)), ...skippedSteps],
-    };
   }
-  const clientResult = await syncClientFiles(ctx, settingsValues, text.slice(0, -1), clients);
-  const steps = [localStep('file', 'ok', '已写 ' + target), ...clientResult.steps];
+  const steps = [...fileSteps, ...clientResult.steps];
   const failed = steps.find((step) => step.status === 'failed');
   return {
-    enabled: true,
+    enabled,
     status: failed === undefined ? 'synced' : 'error',
-    path: target,
+    path: isAbsolute(directory) ? resolve(directory, SYNC_FILE) : directory,
     clients: clientResult.clients,
     steps,
     ...(failed === undefined

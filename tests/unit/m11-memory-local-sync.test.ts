@@ -88,6 +88,12 @@ describe('M11 本机同步启动检测、技能镜像与分步结果', () => {
       clients: [
         { id: 'claude', label: 'Claude Code', installed: true, selected: true },
         { id: 'codex', label: 'Codex CLI', installed: false, selected: false },
+        {
+          id: 'antigravity',
+          label: 'Antigravity（桌面端和命令行）',
+          installed: false,
+          selected: false,
+        },
         { id: 'feng', label: '风', installed: true, selected: false },
       ],
     });
@@ -140,9 +146,10 @@ describe('M11 本机同步启动检测、技能镜像与分步结果', () => {
     expect(sync.steps[2]?.message).toContain('技能源目录不存在');
     expect(sync.steps[2]?.hint).toContain('重新选择');
     expect(readFileSync(join(h.dir, 'sync', '风-记忆同步.md'), 'utf8')).toContain('记忆仍保存');
-    expect(readFileSync(join(h.clientHome, '.claude', 'CLAUDE.md'), 'utf8')).toContain(
-      '记忆仍保存',
-    );
+    // 便签不再写进客户端文件，只留在风-记忆同步.md 里。
+    const clientFile = readFileSync(join(h.clientHome, '.claude', 'CLAUDE.md'), 'utf8');
+    expect(clientFile).toContain('<!-- feng:memory:start -->');
+    expect(clientFile).not.toContain('记忆仍保存');
     expect(h.memory.read('group', 'g', '', '偏好')?.content).toBe('记忆仍保存');
     h.store.close();
   });

@@ -186,10 +186,33 @@ export const MEMORY_SYNC_CLIENTS = [
     label: 'Claude Code',
     directory: '.claude',
     memoryFile: 'CLAUDE.md',
+    ruleFile: 'Claude-Code.md',
     builtIn: false,
   },
-  { id: 'codex', label: 'Codex CLI', directory: '.codex', memoryFile: 'AGENTS.md', builtIn: false },
-  { id: 'feng', label: '风', directory: '', memoryFile: '', builtIn: true },
+  {
+    id: 'codex',
+    label: 'Codex CLI',
+    directory: '.codex',
+    memoryFile: 'AGENTS.md',
+    ruleFile: 'Codex.md',
+    builtIn: false,
+  },
+  {
+    id: 'antigravity',
+    label: 'Antigravity（桌面端和命令行）',
+    directory: '.gemini/config',
+    memoryFile: 'GEMINI.md',
+    ruleFile: 'Antigravity.md',
+    builtIn: false,
+  },
+  {
+    id: 'feng',
+    label: '风',
+    directory: '',
+    memoryFile: '',
+    ruleFile: '',
+    builtIn: true,
+  },
 ] as const;
 export type MemoryClientId = (typeof MEMORY_SYNC_CLIENTS)[number]['id'];
 

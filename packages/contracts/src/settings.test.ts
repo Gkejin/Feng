@@ -76,7 +76,7 @@ describe('设置项 schema', () => {
     expect(definitionOf('memory.syncClients')).toMatchObject({
       key: 'memory.syncClients',
       kind: 'stringArray',
-      allowed: ['claude', 'codex', 'feng'],
+      allowed: ['claude', 'codex', 'antigravity', 'feng'],
     });
     const rejected = validateSettingValue('memory.syncClients', ['evil']);
     expect(rejected.ok).toBe(false);

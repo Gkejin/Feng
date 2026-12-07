@@ -932,6 +932,7 @@ export default async function apply(ctx, resources) {
   let remoteQueue = Promise.resolve();
   let disposed = false;
   let knownClients = [];
+  let knownSyncClients = [];
 
   function latestValues() {
     const latest = settings.all();
@@ -1081,11 +1082,16 @@ export default async function apply(ctx, resources) {
   function withSync(response, memoryStore, settingsValues) {
     const localEnabled = settingsValues['memory.syncEnabled'] === true;
     const autoRemote = autoPushEnabled(settingsValues);
-    if (!localEnabled && !autoRemote) {
+    const selected = Array.isArray(settingsValues['memory.syncClients'])
+      ? settingsValues['memory.syncClients']
+      : [];
+    const hasClients = selected.some((id) => id !== 'feng');
+    const doLocal = localEnabled || hasClients;
+    if (!doLocal && !autoRemote) {
       return { ...response, sync: disabledSync(str(settingsValues['memory.syncDirectory'])) };
     }
     return (async () => {
-      const sync = localEnabled
+      const sync = doLocal
         ? await queueSync(memoryStore, settingsValues)
         : disabledSync(str(settingsValues['memory.syncDirectory']));
       if (sync.clients !== undefined) knownClients = sync.clients;
@@ -1245,7 +1251,14 @@ export default async function apply(ctx, resources) {
               ...(written.document === undefined ? {} : { document: written.document }),
             });
           }
-          return withBase({ document: written.document });
+          // 保存通用记忆或各家专属规则后立即同步一次；兼容正斜杠和反斜杠路径。
+          const normalized = path.replaceAll('\\', '/');
+          const isSyncSource =
+            normalized.endsWith('/通用记忆.md') ||
+            normalized === '通用记忆.md' ||
+            normalized.includes('/AI应用专属规则/');
+          const response = withBase({ document: written.document });
+          return isSyncSource ? withSync(response, memoryStore, latestValues()) : response;
         } catch (error) {
           return failFile(error);
         }
@@ -1343,9 +1356,19 @@ export default async function apply(ctx, resources) {
     }
 
     if (op === 'clients') {
-      return detectClients(ctx, latestValues()).then((clients) => {
+      const latest = latestValues();
+      const selected = Array.isArray(latest['memory.syncClients'])
+        ? [...latest['memory.syncClients']]
+        : [];
+      const changed = JSON.stringify(selected) !== JSON.stringify(knownSyncClients);
+      knownSyncClients = selected;
+      return detectClients(ctx, latest).then(async (clients) => {
         knownClients = clients;
-        return { op, clients, blocks: memoryStore.list(), changes: [] };
+        const state = { op, clients, blocks: memoryStore.list(), changes: [] };
+        if (!changed) return state;
+        const sync = await queueSync(memoryStore, latest);
+        if (sync.clients !== undefined) knownClients = sync.clients;
+        return { ...state, clients: knownClients, sync };
       });
     }
 
@@ -1511,6 +1534,9 @@ export default async function apply(ctx, resources) {
     return () => stop?.();
   }, 'memory:events');
 
+  knownSyncClients = Array.isArray(latestValues()['memory.syncClients'])
+    ? [...latestValues()['memory.syncClients']]
+    : [];
   knownClients = await detectClients(ctx, latestValues());
   // 开机时这条到不了壳（基座装完全部插件才接上事件桥），只在热重载后给界面换新；
   // 界面打开记忆页时自己会问 list 和 clients，不靠它。

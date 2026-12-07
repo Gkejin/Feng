@@ -528,7 +528,8 @@ describe('M11 插件命令接线', () => {
     const clientFile = readFileSync(join(clientHome, '.claude', 'CLAUDE.md'), 'utf8');
     expect(clientFile).toContain('用户原有规则');
     expect(clientFile).toContain('<!-- feng:memory:start -->');
-    expect(clientFile).toContain('回复用中文');
+    // 便签只留在风-记忆同步.md，客户端文件不再写便签正文。
+    expect(clientFile).not.toContain('回复用中文');
     expect(readFileSync(join(clientHome, '.claude', 'skills', 'demo', 'SKILL.md'), 'utf8')).toBe(
       '# 技能',
     );

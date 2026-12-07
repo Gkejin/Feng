@@ -291,7 +291,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     group: '记忆同步',
     kind: 'stringArray',
     defaultValue: [],
-    allowed: ['claude', 'codex', 'feng'],
+    allowed: ['claude', 'codex', 'antigravity', 'feng'],
     aliases: ['同步到哪些客户端', '记忆客户端', '同步客户端'],
     description: '默认不修改客户端文件',
   },
