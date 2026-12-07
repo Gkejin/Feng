@@ -53,6 +53,54 @@ describe('派活卡首统一规矩', () => {
     expect(text).toContain('单测只跑改动碰到的文件');
   });
 
+  it('只读件带只读规矩和判错前对规格那两句，不带提交、有意行为、related 三句', async () => {
+    for (const readOnlyTask of [{ writeScope: [] }, { readOnly: true }]) {
+      const text = await cardWithRules('feng', card, readOnlyTask);
+      expect(text).toContain(
+        '只读件：不改仓库里的任何文件、不提交，结论只写在交回里（要用的临时文件放系统临时目录、用完删）；仓库 AGENTS.md 里调研结论写进 docs/ 那条对只读件不适用',
+      );
+      expect(text).toContain(
+        '判成错之前先对规格、docs 里的说明、现有单测和注释：写明是有意这样的不算错',
+      );
+      expect(text).not.toContain(
+        '要改的行为如果规格、docs 里的说明、现有单测或注释写明是有意这样的',
+      );
+      expect(text).not.toContain('npx vitest related');
+    }
+  });
+
+  it('有写范围的件带有意行为先别改和提交前跑受影响单测那两句', async () => {
+    const text = await cardWithRules('feng', card, { writeScope: ['README.md'] });
+    expect(text).toContain(
+      '要改的行为如果规格、docs 里的说明、现有单测或注释写明是有意这样的，先别改，停下交回写清冲突',
+    );
+    expect(text).toContain(
+      'npx vitest related <改过的源文件> --run --config config/vitest.config.ts --maxWorkers=2',
+    );
+    expect(text).toContain('带坏的测试在写范围里就照新行为改；在写范围外的不改、这次也不提交');
+    expect(text).not.toContain('只读件：不改仓库里的任何文件');
+    expect(text).not.toContain('判成错之前先对规格');
+  });
+
+  it('每句新规矩在卡首只出现一次', async () => {
+    const readonlyText = await cardWithRules('feng', card, { writeScope: [] });
+    for (const phrase of [
+      '只读件：不改仓库里的任何文件、不提交',
+      '判成错之前先对规格、docs 里的说明、现有单测和注释',
+      '自己建的临时脚本和临时文件放系统临时目录，交回前删掉，交回里不留「要不要删」',
+    ]) {
+      expect(readonlyText.split(phrase).length - 1).toBe(1);
+    }
+    const writeText = await cardWithRules('feng', card, { writeScope: ['README.md'] });
+    for (const phrase of [
+      '要改的行为如果规格、docs 里的说明、现有单测或注释写明是有意这样的',
+      '改了源码的，提交前再跑一遍受影响的单测：npx vitest related',
+      '自己建的临时脚本和临时文件放系统临时目录，交回前删掉，交回里不留「要不要删」',
+    ]) {
+      expect(writeText.split(phrase).length - 1).toBe(1);
+    }
+  });
+
   it('没带写范围按有写范围处理，提交那条照加', async () => {
     const text = await cardWithRules('feng', card, {});
     expect(text).toContain('git commit -m "<说明>" -- <文件>');

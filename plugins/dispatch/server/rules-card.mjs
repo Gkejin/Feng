@@ -56,6 +56,26 @@ export function recycleIndexLockCommand(lockPath = '.git/index.lock') {
 }
 
 /**
+ * 以下几句口径照派满风 cardOf 的同名常量（对照表见 docs/诊断/内置派活收编派满风缺口.md「卡开头加的规矩」行），
+ * 原句里提到本机脚本路径的已去掉，照搬正文。
+ */
+/** 只读件的规矩：不改文件、不提交、结论写交回；临时文件放系统临时目录用完删。 */
+const READONLY_CARD =
+  '只读件：不改仓库里的任何文件、不提交，结论只写在交回里（要用的临时文件放系统临时目录、用完删）；仓库 AGENTS.md 里调研结论写进 docs/ 那条对只读件不适用。';
+/** 只读件判错前的口径：写明是有意这样的不算错。 */
+const READONLY_INTENT =
+  '判成错之前先对规格、docs 里的说明、现有单测和注释：写明是有意这样的不算错，另列「按规格如此」。';
+/** 改文件的件动手前的口径：要改的行为写明是有意的先别改、停下交回。 */
+const INTENT_CHECK =
+  '要改的行为如果规格、docs 里的说明、现有单测或注释写明是有意这样的，先别改，停下交回写清冲突。';
+/** 改了源码的件提交前跑受影响的单测（vitest related 加按路径载入的测试），带坏范围外的单测不改不提交。 */
+const RELATED_TESTS =
+  '改了源码的，提交前再跑一遍受影响的单测：npx vitest related <改过的源文件> --run --config config/vitest.config.ts --maxWorkers=2；用 new URL 动态载入的插件它认不出，再用 grep -rlF "<改过的源文件路径>" tests/unit 找出按路径载入它的测试一起跑。这次改动带坏的 0 个才提交（失败的用例读了你改的函数、字段或文案）；别人没提交的改动带来的不算。带坏的测试在写范围里就照新行为改；在写范围外的不改、这次也不提交，停下交回写清是哪个文件哪几例、它断言的是什么。';
+/** 所有件都带：临时脚本放系统临时目录交回前删；脚本和测试不放后台跑。 */
+const TEMP_AND_NO_BACKGROUND =
+  '自己建的临时脚本和临时文件放系统临时目录，交回前删掉，交回里不留「要不要删」；脚本和测试不放后台跑（不用 nohup、start、末尾 &），不调大 Node 堆上限；一条命令跑超过 8 分钟或卡里停下条件写的时限，停掉它并交回写卡在哪。';
+
+/**
  * 拼卡首规矩（口径照派满风 cardOf，对照表见 docs/诊断/内置派活收编派满风缺口.md「卡开头加的规矩」行）：
  * 所有成员的卡开头都加统一规矩：交回第一行写「状态：做完」或「状态：没做完：原因」、做完写提交号；
  * 有写范围（task.writeScope 非空且 task.readOnly 不是 true）的再加提交规矩——只用
@@ -65,22 +85,29 @@ export function recycleIndexLockCommand(lockPath = '.git/index.lock') {
  * 不启动、不操作浏览器；删文件一律送回收站（附 Windows 自带 FileSystem + SendToRecycleBin 的写法，
  * 不写本机脚本路径），只有测试代码自己建的临时目录由测试收尾时自己删；单测只跑改动碰到的文件，
  * 不跑整个 tests/unit，不跑全量端到端。
- * 只读件（writeScope 空或 readOnly）不加提交那句；Marvis 另加「先读 AGENTS.md」（现有那句）。
+ * 只读件（writeScope 空或 readOnly）不加提交那句，改带只读件规矩和判错前对规格那两句；
+ * 有写范围的件加「有意行为先别改、停下交回」和「提交前跑受影响单测」那两句；
+ * 所有件都带临时脚本清理和不放后台跑那句。Marvis 另加「先读 AGENTS.md」（现有那句）。
  * task：{ cwd?, exists?, writeScope?, readOnly? }；cwd/exists 给 Marvis 那句用，缺了就不加。
  */
 export async function cardWithRules(memberId, card, task) {
   const readOnly =
     task?.readOnly === true || (Array.isArray(task?.writeScope) && task.writeScope.length === 0);
   const head = ['交回第一行写「状态：做完」或「状态：没做完：原因」，做完写提交号。'];
-  if (!readOnly) {
+  if (readOnly) {
+    head.push(READONLY_CARD, READONLY_INTENT);
+  } else {
     head.push(
       `只用 git commit -m "<说明>" -- <文件> 提交、不 git add；碰到 .git/index.lock 被占，先看有没有 git 进程在跑（tasklist | findstr /i git）：没有 git 进程、锁文件修改时间又超过 ${STALE_INDEX_LOCK_MINUTES} 分钟，就是死掉的 git 留下的死锁，先把锁送回收站再照原样提交（${recycleIndexLockCommand()}）；有 git 进程在跑才照旧每 15 秒重试一次、最多等 10 分钟，不删锁。`,
+      INTENT_CHECK,
+      RELATED_TESTS,
     );
   }
   head.push('不启动、不操作浏览器（Chrome、Edge），浏览器没开就在交回写卡住。');
   head.push(
     "删文件一律送回收站，不用 rm、del、Remove-Item、rimraf；只有测试代码自己建的临时目录由测试收尾时自己删。送法：PowerShell 先 Add-Type -AssemblyName Microsoft.VisualBasic，再用 [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('<路径>','OnlyErrorDialogs','SendToRecycleBin') 删文件、DeleteDirectory('<路径>','OnlyErrorDialogs','SendToRecycleBin') 删目录。",
   );
+  head.push(TEMP_AND_NO_BACKGROUND);
   head.push('单测只跑改动碰到的文件，不跑整个 tests/unit，不跑全量端到端。');
   let text = `${head.join('\n')}\n${card}`;
   if (typeof task?.cwd === 'string' && task.cwd !== '') {
