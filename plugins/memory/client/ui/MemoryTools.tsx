@@ -11,12 +11,22 @@ import {
 } from './session';
 import { RemoteSyncPanel } from './RemoteSync';
 import { memoryHash } from './memory-hash';
+import { SYNC_CLIENTS_EXPLAIN, syncedLine, type SyncedLine } from './memory-sync-text';
 import { baseName, EMPTY_WORKSPACE_STORE, messageOf, useService, useStore, WORKSPACE } from '@host';
 
 function clock(value: number): string {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return '—';
   return `${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+function SyncedText({ line }: { readonly line: SyncedLine }) {
+  if (line.kind === 'clients') return <>{line.text}</>;
+  return (
+    <>
+      已同步到 <span title={line.path}>{baseName(line.path)}</span>
+    </>
+  );
 }
 
 /** Magpie 给的分类多是英文词：认得的换成中文，本来就是中文的照写，认不得的不显示。 */
@@ -283,9 +293,7 @@ export function MemorySyncTools({
       {state.notice !== '' ? <p className="memory-hint">{state.notice}</p> : null}
       <section className="memory-health" data-testid="memory-clients">
         <strong>同步到其他 AI 应用</strong>
-        <p>
-          勾上的 AI 应用，保存记忆后只更新风写进去的那一段，它们原来的内容不动；没勾的一个字都不改。
-        </p>
+        <p>{SYNC_CLIENTS_EXPLAIN}</p>
         {state.clients.map((client) => (
           <label key={client.id} className="memory-client">
             <input
@@ -308,7 +316,7 @@ export function MemorySyncTools({
       ) : null}
       {state.sync?.status === 'synced' ? (
         <p className="memory-hint" data-testid="memory-sync-ok">
-          已同步到 <span title={state.sync.path}>{baseName(state.sync.path)}</span>
+          <SyncedText line={syncedLine(state.sync.path)} />
         </p>
       ) : null}
       {state.sync?.steps !== undefined && state.sync.steps.length > 0 ? (
