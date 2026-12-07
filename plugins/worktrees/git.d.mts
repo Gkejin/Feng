@@ -112,7 +112,7 @@ export function diffChanges(
   targetBranch: string,
   worktreeBranch: string,
 ): Promise<DiffChanges>;
-/** 真合并：并回失败且主仓已进入合并（MERGE_HEAD 在）时先 git merge --abort 收场，再抛出带「已中止合并」的错。 */
+/** 真合并：并回失败且主仓已进入合并（MERGE_HEAD 在）时先 git merge --abort 收场；收场成功抛带「已中止合并」的错，收场也失败则错误说明主仓可能仍停在半合并并附中止失败原因。 */
 export function mergeWorktree(options: {
   readonly repoPath: string;
   readonly targetBranch: string;

@@ -486,15 +486,21 @@ export async function mergeWorktree(options) {
       .then((result) => result.code === 0)
       .catch(() => false);
     if (mergeStarted) {
+      let abortSucceeded = true;
+      let abortReason = '';
       try {
         await runGit(['merge', '--abort'], { cwd: repoPath });
-      } catch {
-        // 收场失败不盖住并回失败本身。
+      } catch (abortError) {
+        abortSucceeded = false;
+        const abortMessage = abortError instanceof Error ? abortError.message : String(abortError);
+        abortReason = abortMessage.split(/\r?\n/, 1)[0];
       }
-      throw new Error(
-        `${mergeError instanceof Error ? mergeError.message : String(mergeError)}\n已中止合并`,
-        { cause: mergeError },
-      );
+      // 收场失败也要报出来，但不盖住并回失败本身（原错放在前面）。
+      const mergeMessage = mergeError instanceof Error ? mergeError.message : String(mergeError);
+      const outcome = abortSucceeded
+        ? '已中止合并'
+        : `中止合并也没成功，主仓可能还停在半合并：${abortReason}`;
+      throw new Error(`${mergeMessage}\n${outcome}`, { cause: mergeError });
     }
     throw mergeError;
   }

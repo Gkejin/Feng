@@ -17,6 +17,7 @@ interface GitCall {
 
 const FAIL_STDERR = 'CONFLICT (content): merge conflict in src/app.ts';
 const ABORT_STDERR = 'abort failed';
+const ABORT_ERROR_FIRST_LINE = 'git 命令失败';
 
 const noopFs = {
   mkdir: () => Promise.resolve(),
@@ -52,7 +53,9 @@ function makeRunner(options: { mergeHead?: boolean; abortCode?: number | null })
       return fail(FAIL_STDERR);
     }
     if (args.includes('--abort')) {
-      return options.abortCode === null ? ok('') : fail(ABORT_STDERR);
+      return options.abortCode === undefined || options.abortCode === null
+        ? ok('')
+        : fail(ABORT_STDERR);
     }
     return ok('');
   };
@@ -86,6 +89,7 @@ describe('merge 失败时中止半合并', () => {
     const { error, calls } = await runMergeAndCapture(runner);
 
     expect((error as Error | undefined)?.message).toContain('已中止合并');
+    expect((error as Error | undefined)?.message).not.toContain('中止合并也没成功');
     expect((error as Error | undefined)?.message).toContain(FAIL_STDERR);
 
     const abortCalls = calls.filter((call) => call.args.includes('--abort'));
@@ -111,13 +115,15 @@ describe('merge 失败时中止半合并', () => {
     expect(calls.some((call) => call.args.includes('--abort'))).toBe(false);
   });
 
-  it('merge --abort 自己也失败时，抛出的还是并回的原错', async () => {
+  it('merge --abort 自己也失败时，错误说明主仓可能还停在半合并并附中止失败原因', async () => {
     const runner = makeRunner({ mergeHead: true, abortCode: 1 });
     const { error, calls } = await runMergeAndCapture(runner);
+    const message = (error as Error | undefined)?.message;
 
-    expect((error as Error | undefined)?.message).toContain(FAIL_STDERR);
-    expect((error as Error | undefined)?.message).not.toContain(ABORT_STDERR);
-    expect((error as Error | undefined)?.message).toContain('已中止合并');
+    expect(message).toContain(FAIL_STDERR);
+    expect(message).toContain('中止合并也没成功');
+    expect(message).not.toContain('已中止合并');
+    expect(message).toContain(`中止合并也没成功，主仓可能还停在半合并：${ABORT_ERROR_FIRST_LINE}`);
     expect(calls.filter((call) => call.args.includes('--abort'))).toHaveLength(1);
   });
 });
