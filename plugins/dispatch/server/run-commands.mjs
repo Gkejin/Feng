@@ -47,6 +47,12 @@ const TITLE_PLACEHOLDERS = new Set([
 const TITLE_HINT = '标题写清要做什么';
 
 /**
+ * 没点名又拿不到派活方案时的缺省成员：和派活规则自己的缺省一致
+ * （plugins/dispatch-rules/plan.mjs 的 CHAT_DEFAULT_TARGET_FALLBACK）。
+ */
+const DEFAULT_MEMBER_ID = 'feng';
+
+/**
  * 标题过不过关：过关回空串，没过回一句给人看的提示（都含「标题写清要做什么」）。
  * 只看标题本身不看正文——排队、执行中、任务中心都只显示标题，正文再细也救不回来。
  */
@@ -190,6 +196,10 @@ export function createRunCommands(shared) {
     const text = str(record['text']);
     const rulePlan = planOf(record, text);
     const requestedMemberId = str(record['memberId']);
+
+    if (rulePlan === null && requestedMemberId === '') {
+      shared.notices.emitNotice('dispatch_rules_missing', '派活规则没开，这件没点名，照默认派给风');
+    }
     const ruleMemberId = rulePlan === null ? '' : rulePlan.memberId;
     let failureReason = '';
     if (rulePlan !== null && ruleMemberId === '') {
@@ -242,7 +252,7 @@ export function createRunCommands(shared) {
       requestedMemberId !== ''
         ? requestedMemberId
         : rulePlan === null
-          ? 'fake-member'
+          ? DEFAULT_MEMBER_ID
           : ruleMemberId;
     // 命令带着会话进程号：成员进程已经起来了，登记连同创建时刻当场写，报卡死的事件紧跟着来也认得出；
     // 后面中心那步收不收这件纸面活，都不影响这条会话的进程要能被整棵结束。
@@ -831,17 +841,18 @@ export function createRunCommands(shared) {
       return;
     } else if (op === 'handoff') {
       const taskId = str(record['taskId']);
+      const handoffMemberId = str(record['memberId'], DEFAULT_MEMBER_ID);
       shared.state.pendingHandoffs.set(taskId, {
         taskId,
         sessionId: str(record['sessionId'], `m9-handoff-${taskId}`),
-        memberId: str(record['memberId'], 'fake-member'),
+        memberId: handoffMemberId,
         logFile: record['logFile'],
         pidFile: record['pidFile'],
         title: str(record['title'], '接着上一位做'),
         basePort: record['basePort'],
         baseToken: record['baseToken'],
       });
-      shared.emitTaskBoard('handoff', { taskId, memberId: str(record['memberId'], 'fake-member') });
+      shared.emitTaskBoard('handoff', { taskId, memberId: handoffMemberId });
     } else if (op === 'pause') {
       beginPause(shared.state);
       shared.emitAcp('pause-all');

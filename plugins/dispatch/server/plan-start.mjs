@@ -28,6 +28,12 @@ import { recordDispatchFailure, setMcpServers, upsertRunningSession } from '../s
 import { isRecord, str } from './util.mjs';
 
 /**
+ * 没点名时的缺省成员：和派活规则自己的缺省一致
+ * （plugins/dispatch-rules/plan.mjs 的 CHAT_DEFAULT_TARGET_FALLBACK）。
+ */
+const DEFAULT_MEMBER_ID = 'feng';
+
+/**
  * 建派活计划与启动这一块：调度名额、额度闸门、起会话和派活规则服务都在里面。
  * shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），
  * 见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。
@@ -79,7 +85,7 @@ export function createPlanStart(shared) {
 
   /** 到上限就留排队并提示；提示里的数字来自设置，文案不写死 2。 */
   async function tryDispatch(config, prompt) {
-    const memberId = str(config.memberId, 'fake-member');
+    const memberId = str(config.memberId, DEFAULT_MEMBER_ID);
     const duty = dutyOf(config);
     if (duty[memberId] === false) {
       shared.state.deferredDispatches.delete(config.taskId);
@@ -491,7 +497,7 @@ export function createPlanStart(shared) {
       blocked['fieldBlocked'] = true;
       throw blocked;
     }
-    const memberId = str(config.memberId, 'fake-member');
+    const memberId = str(config.memberId, DEFAULT_MEMBER_ID);
     // 成员自己拉起会话的（Marvis）：先把等回话的耳朵挂上再发话，免得回帧比监听先到。
     const startAck = memberNeedsStartAck(memberId)
       ? waitMemberStartAck(str(config.sessionId))

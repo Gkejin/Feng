@@ -49,6 +49,12 @@ import { createStateEmit } from './state-emit.mjs';
 import { isRecord, str } from './util.mjs';
 import { createWorktrees } from './worktrees.mjs';
 
+/**
+ * 没点名时的缺省成员：和派活规则自己的缺省一致
+ * （plugins/dispatch-rules/plan.mjs 的 CHAT_DEFAULT_TARGET_FALLBACK）。
+ */
+const DEFAULT_MEMBER_ID = 'feng';
+
 export {
   MEMBERS_READ_PROJECT_RULES,
   cardWithRules,
@@ -1123,7 +1129,7 @@ export default async function apply(ctx, resources) {
               resultSessionId === '' || str(record['requesterConversationId']) !== ''
                 ? record
                 : { ...record, requesterConversationId: resultSessionId };
-            const memberId = str(forwarded['memberId'], 'fake-member');
+            const memberId = str(forwarded['memberId'], DEFAULT_MEMBER_ID);
             if (shared.membersHealth.quotaBlocked(memberId)) {
               return { ok: false, reason: 'quota' };
             }
