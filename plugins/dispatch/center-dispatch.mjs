@@ -1,4 +1,4 @@
-import { heavyModeOf } from './heavy.mjs';
+import { heavyModeOf, inFengRepo } from './heavy.mjs';
 
 /**
  * 任务中心派活：有能领的活、有空位的成员，就替成员领一件、给它备好工作目录、起会话；
@@ -367,18 +367,60 @@ export function pick(task, runningModes) {
 }
 
 /**
- * 独占件进队到现在的等待毫秒数：按任务中心的 createdAt（publish 时刻）算。
+ * 独占件回到队里到现在的等待毫秒数：按 updatedAt（最近一次回到队里的时刻）算，没写才退回 createdAt。
  * 时间缺失或不可信返回 0，不触发防饿死，免得误伤。
  */
-function waitMsSinceQueued(task, now) {
-  const created = Number(task?.createdAt);
-  if (!Number.isFinite(created) || created <= 0 || created > now) return 0;
-  return now - created;
+export function waitMsSinceQueued(task, now) {
+  const at = Number(task?.updatedAt) || Number(task?.createdAt);
+  if (!Number.isFinite(at) || at <= 0 || at > now) return 0;
+  return now - at;
+}
+
+/**
+ * 这件活会不会和独占件抢：只读件、副本/副本写件（在副本里改）、不在 Feng 仓库里的件都不抢，
+ * 和派满风的 isSafe 同一套判法；其余（在 Feng 里改源码的轻活）会抢。
+ */
+export function isSafeTask(task) {
+  const mode = exclusiveModeOf(task);
+  return task?.readOnly === true || mode === '副本' || mode === '副本写' || !inFengRepo(task);
+}
+
+const EXCL_DRAIN_MAX_MS = 15 * 60_000;
+const EXCL_DRAIN_REST_MS = 30 * 60_000;
+
+/**
+ * 这一轮要不要为独占件停派轻活，纯函数（改 drain 进度）：等满 30 分钟才停；同一件连着停满 15 分钟还没起来，
+ * 就歇 30 分钟照常派，歇完再停；换一件从头算。返回 { due, rest }：due 为真这一轮停派，rest 为真表示刚开始歇。
+ */
+export function drainDecision(drain, exclId, wantDrain, now) {
+  if (!wantDrain || !exclId) {
+    drain.id = null;
+    drain.since = 0;
+    drain.restUntil = 0;
+    return { due: false, rest: false };
+  }
+  if (drain.id !== exclId) {
+    drain.id = exclId;
+    drain.since = now;
+    drain.restUntil = 0;
+  }
+  if (drain.restUntil !== 0) {
+    if (now < drain.restUntil) return { due: false, rest: false };
+    drain.since = now; // 歇完了，重新停派
+    drain.restUntil = 0;
+  }
+  if (now - drain.since >= EXCL_DRAIN_MAX_MS) {
+    drain.restUntil = now + EXCL_DRAIN_REST_MS;
+    return { due: false, rest: true };
+  }
+  return { due: true, rest: false };
 }
 
 export function createCenterDispatcher(deps) {
   /** 会话编号 → 这个会话在做的任务、谁、这一轮的回复、已经提醒过的版本和退回。 */
   const sessions = new Map();
+  /** 防饿死停派轻活的进度：为哪件停、从什么时候停、歇到什么时候（drainDecision 改）。 */
+  const exclDrain = { id: null, since: 0, restUntil: 0 };
   /** 领了、还在备工作目录和起会话的任务：这时还没进 sessions，别当成丢了会话的。 */
   const starting = new Set();
   /** 正在并回去的任务。 */
@@ -1335,12 +1377,14 @@ export function createCenterDispatcher(deps) {
           continue;
         }
         // 重活互斥：在跑的会话里有独占件就谁都别起；轮到独占件等交回、不插队；重活一次一件。
-        const runningModes = [...sessions.values(), ...drafts.values()].map((entry) => {
-          const running = view.tasks.find((item) => item.id === entry.taskId);
-          return running === undefined ? null : exclusiveModeOf(running);
-        });
-        // 防饿死：最早那件「自动派能派」的独占件排队超过 30 分钟还没起，就从这一拍起不再派新轻活，
-        // 一律记「等独占件」，等在跑的交回先把它起起来。依赖没过、写范围被占、端到端锁在跑、
+        const runningTasks = [...sessions.values(), ...drafts.values()].map((entry) =>
+          view.tasks.find((item) => item.id === entry.taskId),
+        );
+        const runningModes = runningTasks.map((task) =>
+          task === undefined ? null : exclusiveModeOf(task),
+        );
+        // 防饿死：最早那件「自动派能派」的独占件回到队里超过 30 分钟还没起，就从这一拍起不再派会和它抢的轻活，
+        // 等在跑的会和它抢的件交回再起它；只读件、副本件、别的仓库的件照派。依赖没过、写范围被占、
         // 以及上一步跳过的（主脑自领、点名风）都不算在等，别挡别的件。
         const now = deps.now();
         let starving = null;
@@ -1357,6 +1401,20 @@ export function createCenterDispatcher(deps) {
             starvingMs = waited;
           }
         }
+        // 停派也有上限：为同一件连着停满 15 分钟就歇 30 分钟照常派，歇完再停；换一件从头算（见 drainDecision）。
+        // 端到端件在跑时独占件本来起不来，这一轮不算在等，停派进度也清掉。
+        const e2eBusy = runningModes.some((mode) => mode !== null && mode !== undefined);
+        const drainNow = drainDecision(
+          exclDrain,
+          starving?.id ?? null,
+          starving !== null && !e2eBusy,
+          now,
+        );
+        const draining = starving !== null && drainNow.due;
+        // 在跑的件里没有会抢的就起独占件；查不到任务的按会抢算。
+        const blockingRunning = runningTasks.filter(
+          (task) => task === undefined || !isSafeTask(task),
+        );
         for (const task of view.tasks) {
           if (task.status !== 'open') continue;
           if (task.needsSplit === true) continue;
@@ -1382,13 +1440,25 @@ export function createCenterDispatcher(deps) {
             noteSkip(task.id, pinnedReason);
             continue;
           }
-          // 防饿死：独占件等超时了，新轻活一件也不插队，跳过原因写明在等谁、等了多久。
-          if (starving !== null && task.id !== starving.id && heavyModeOf(task) === null) {
-            const minutes = Math.floor(starvingMs / 60_000);
-            noteSkip(task.id, `等独占件：${starving.id} 已等 ${minutes} 分钟`);
-            continue;
+          // 防饿死：独占件等满 30 分钟，这一轮只挡会和它抢的件（在 Feng 里改源码的轻活），
+          // 以及会占住端到端锁的副本/副本写件；只读件、别的仓库的件照派。原因写明在等谁、等了多久。
+          if (draining && task.id !== starving.id) {
+            if (exclusiveModeOf(task) !== null || !isSafeTask(task)) {
+              const minutes = Math.floor(starvingMs / 60_000);
+              noteSkip(task.id, `等独占件：${starving.id} 已等 ${minutes} 分钟`);
+              continue;
+            }
           }
-          const decision = pick(task, runningModes);
+          // 等满 30 分钟的独占件自己不截断整轮：在跑的没有会抢的就起它（在跑的只读件、副本件不挡），
+          // 否则记一笔跳过、继续扫后面的只读件和别的仓库的件；歇着的时候照这个规矩等。
+          let decision = pick(task, runningModes);
+          if (starving !== null && task.id === starving.id) {
+            const mayStart =
+              blockingRunning.length === 0 && (draining || runningTasks.length === 0);
+            decision = mayStart
+              ? { reason: '', stop: false }
+              : { reason: '独占件排最后：等在跑的交回再起', stop: false };
+          }
           if (decision.reason !== '') {
             noteSkip(task.id, decision.reason);
             if (decision.stop) break;

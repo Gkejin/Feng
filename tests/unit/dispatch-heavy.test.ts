@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { heavyModeOf } from '../../plugins/dispatch/heavy.mjs';
-import { createCenterDispatcher } from '../../plugins/dispatch/center-dispatch.mjs';
+import {
+  createCenterDispatcher,
+  drainDecision,
+  waitMsSinceQueued,
+} from '../../plugins/dispatch/center-dispatch.mjs';
 import { createCenterService } from '../../plugins/task-board/center-service.mjs';
 
 const FENG = 'D:/repo/开源项目/Feng';
@@ -309,6 +313,107 @@ describe('派活重活互斥（端到端行为）', () => {
     expect(env.skipped.some((s) => s.taskId === second && s.reason === '重活一次一件')).toBe(true);
   });
 
+  it('独占件等满 30 分钟：只读件、别的仓库的件照派，Feng 里的轻活不派', async () => {
+    const T0 = 1_000_000_000;
+    let now = T0;
+    const env = setup(() => now);
+    const holder = publish(env, '普通件甲', ['改 src/a.ts'], ['src/a.ts']);
+    await env.dispatcher.tick();
+    expect(env.started.some((item) => String(item.config['sessionId']).includes(holder))).toBe(
+      true,
+    );
+    now = T0 - 31 * 60_000;
+    const heavyId = publish(env, '跑整套端到端', ['npx playwright test tests/e2e'], ['src/h.ts']);
+    now = T0;
+    const readOnlyId = publish(env, '只读摸底', ['看 src/r.ts'], ['src/r.ts'], { readOnly: true });
+    const otherRepoId = publish(env, '记忆仓库调研', ['看 README'], ['README.md'], {
+      repoPath: 'D:/记忆/ai-memory',
+    });
+    const lightId = publish(env, '普通轻活', ['改 src/b.ts'], ['src/b.ts']);
+    await env.dispatcher.tick();
+    // 只读件和别的仓库的件都派出去；Feng 里改源码的轻活留给独占件。
+    for (const id of [readOnlyId, otherRepoId]) {
+      expect(env.started.some((item) => String(item.config['sessionId']).includes(id))).toBe(true);
+    }
+    expect(env.started.some((item) => String(item.config['sessionId']).includes(lightId))).toBe(
+      false,
+    );
+    expect(
+      env.skipped.some(
+        (s) => s.taskId === lightId && s.reason === `等独占件：${heavyId} 已等 31 分钟`,
+      ),
+    ).toBe(true);
+  });
+
+  it('独占件等满 30 分钟、在跑的只有只读件时就起它', async () => {
+    const T0 = 1_000_000_000;
+    let now = T0;
+    const env = setup(() => now);
+    publish(env, '只读摸底', ['看 src/r.ts'], ['src/r.ts'], { readOnly: true });
+    await env.dispatcher.tick();
+    expect(env.started).toHaveLength(1);
+    now = T0 - 31 * 60_000;
+    const heavyId = publish(env, '跑整套端到端', ['npx playwright test tests/e2e'], ['src/h.ts']);
+    now = T0;
+    await env.dispatcher.tick();
+    // 只读件不抢独占件，在跑也不挡：独占件这一轮就起来。
+    expect(env.started).toHaveLength(2);
+    expect(String(env.started[1]!.config['sessionId'])).toContain(heavyId);
+  });
+
+  it('停派满 15 分钟歇 30 分钟照常派，歇满再停；换一件独占件从头算', async () => {
+    const M = 60_000;
+    const T0 = 1_000_000_000;
+    let now = T0;
+    const env = setup(() => now);
+    const holder = publish(env, '普通件甲', ['改 src/a.ts'], ['src/a.ts']);
+    await env.dispatcher.tick();
+    expect(env.started.some((item) => String(item.config['sessionId']).includes(holder))).toBe(
+      true,
+    );
+    now = T0 - 31 * M;
+    const heavyId = publish(env, '跑整套端到端', ['npx playwright test tests/e2e'], ['src/h.ts']);
+    now = T0;
+    const second = publish(env, '普通件乙', ['改 src/b.ts'], ['src/b.ts']);
+    await env.dispatcher.tick();
+    expect(env.skipped.some((s) => s.taskId === second && s.reason.includes('等独占件'))).toBe(
+      true,
+    );
+
+    // 停派 14 分钟照停；满 15 分钟起歇这一轮，乙照常派。
+    now = T0 + 14 * M;
+    await env.dispatcher.tick();
+    expect(env.started.some((item) => String(item.config['sessionId']).includes(second))).toBe(
+      false,
+    );
+    now = T0 + 15 * M;
+    await env.dispatcher.tick();
+    expect(env.started.some((item) => String(item.config['sessionId']).includes(second))).toBe(
+      true,
+    );
+
+    // 歇着的时候丙照派。
+    const third = publish(env, '普通件丙', ['改 src/c.ts'], ['src/c.ts']);
+    await env.dispatcher.tick();
+    expect(env.started.some((item) => String(item.config['sessionId']).includes(third))).toBe(true);
+
+    // 歇到 30 分钟换另一件独占件：进度从头算，正在歇也立刻改回停派。
+    expect(env.center.cancel(scheduler, { taskId: heavyId, reason: '换件' }).ok).toBe(true);
+    now = T0 - 10 * M;
+    const otherHeavy = publish(env, '出测试版', ['npx pnpm 出测试版'], ['src/o.ts']);
+    now = T0 + 30 * M;
+    const fourth = publish(env, '普通件丁', ['改 src/d.ts'], ['src/d.ts']);
+    await env.dispatcher.tick();
+    expect(env.started.some((item) => String(item.config['sessionId']).includes(fourth))).toBe(
+      false,
+    );
+    expect(
+      env.skipped.some(
+        (s) => s.taskId === fourth && s.reason === `等独占件：${otherHeavy} 已等 40 分钟`,
+      ),
+    ).toBe(true);
+  });
+
   it('重活依赖没过时不挡别的件：轻活照派、不记「等独占件」', async () => {
     const T0 = 1_000_000_000;
     let now = T0;
@@ -324,5 +429,68 @@ describe('派活重活互斥（端到端行为）', () => {
     const sessionIds = env.started.map((item) => String(item.config['sessionId']));
     expect(sessionIds.some((id) => id.includes(lightId))).toBe(true);
     expect(env.skipped.some((s) => s.reason.includes('等独占件'))).toBe(false);
+  });
+
+  it('独占件回到队里后从这一刻重算等待：不触发防饿死、按有会话在跑等', async () => {
+    const M = 60_000;
+    const T0 = 1_000_000_000;
+    let now = T0;
+    const env = setup(() => now);
+    const readOnlyId = publish(env, '只读摸底', ['看 src/r.ts'], ['src/r.ts'], { readOnly: true });
+    await env.dispatcher.tick();
+    expect(env.started.some((item) => String(item.config['sessionId']).includes(readOnlyId))).toBe(
+      true,
+    );
+    now = T0 - 31 * M;
+    const heavyId = publish(env, '跑整套端到端', ['npx playwright test tests/e2e'], ['src/h.ts']);
+    now = T0;
+    await env.dispatcher.tick();
+    // 只读件不抢：等满 30 分钟的独占件这一轮就起来。
+    expect(env.started.some((item) => String(item.config['sessionId']).includes(heavyId))).toBe(
+      true,
+    );
+    // 交回放回队里：updatedAt 是这一刻，等待从这一刻重算，不再算 31 分钟。
+    expect(env.center.requeue({ role: 'dispatcher' }, { taskId: heavyId }).ok).toBe(true);
+    const heavySession = env.started
+      .map((item) => item.config['sessionId'])
+      .find((id) => String(id).includes(heavyId));
+    env.dispatcher.sessions.delete(String(heavySession));
+    await env.dispatcher.tick();
+    // 等待重算后不触发防饿死：独占件按「有会话在跑」等，也不把别的件记成「等独占件」。
+    expect(env.skipped.some((s) => s.taskId === heavyId && s.reason === '等在跑的交回再跑')).toBe(
+      true,
+    );
+    expect(env.skipped.some((s) => s.reason.includes('等独占件'))).toBe(false);
+  });
+});
+
+describe('独占件等待与停派进度', () => {
+  const M = 60_000;
+  const T0 = 1_000_000_000;
+
+  it('等待按 updatedAt 算，没写才退回 createdAt；时间不可信按 0', () => {
+    expect(waitMsSinceQueued({ createdAt: T0 - 40 * M, updatedAt: T0 - 5 * M }, T0)).toBe(5 * M);
+    expect(waitMsSinceQueued({ createdAt: T0 - 40 * M }, T0)).toBe(40 * M);
+    expect(waitMsSinceQueued({ createdAt: T0 - 40 * M, updatedAt: T0 + M }, T0)).toBe(0);
+    expect(waitMsSinceQueued({}, T0)).toBe(0);
+  });
+
+  it('drainDecision：停满 15 分钟歇 30 分钟，歇满再停，换一件从头算', () => {
+    const drain = { id: '' as string | null, since: 0, restUntil: 0 };
+    const check = (at: number, id: string | null, want = true) =>
+      drainDecision(drain, id, want, T0 + at);
+    expect(check(0, 'A')).toEqual({ due: true, rest: false });
+    expect(check(14 * M, 'A')).toEqual({ due: true, rest: false });
+    expect(check(15 * M, 'A')).toEqual({ due: false, rest: true });
+    expect(check(20 * M, 'A')).toEqual({ due: false, rest: false });
+    expect(check(45 * M, 'A')).toEqual({ due: true, rest: false });
+    expect(drain).toMatchObject({ id: 'A', since: T0 + 45 * M, restUntil: 0 });
+    // 换一件：哪怕正在歇，也按新件从这一刻重新停。
+    const drain2 = { id: 'A', since: T0, restUntil: T0 + 45 * M };
+    expect(drainDecision(drain2, 'B', true, T0 + 20 * M)).toEqual({ due: true, rest: false });
+    expect(drain2).toEqual({ id: 'B', since: T0 + 20 * M, restUntil: 0 });
+    // 不用停了：进度清干净。
+    expect(drainDecision(drain2, 'B', false, T0 + 21 * M)).toEqual({ due: false, rest: false });
+    expect(drain2).toEqual({ id: null, since: 0, restUntil: 0 });
   });
 });

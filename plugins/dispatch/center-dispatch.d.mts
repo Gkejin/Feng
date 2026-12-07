@@ -1,3 +1,14 @@
+/** 独占件回到队里到现在的等待毫秒数：按 updatedAt 算，没写退回 createdAt；时间不可信返回 0。 */
+export function waitMsSinceQueued(task: unknown, now: number): number;
+/** 这件活会不会和独占件抢：只读件、副本/副本写件、不在 Feng 仓库里的件都不抢。 */
+export function isSafeTask(task: unknown): boolean;
+/** 这一轮要不要为独占件停派轻活，纯函数（改 drain 进度）：连停满 15 分钟就歇 30 分钟照常派，歇完再停。 */
+export function drainDecision(
+  drain: { id: string | null; since: number; restUntil: number },
+  exclId: string | null,
+  wantDrain: boolean,
+  now: number,
+): { due: boolean; rest: boolean };
 /** 空交回怎么处理：回复空且没改动时，放回重派一次、同版本第二次记卡住；判不准的照旧交回。 */
 export function emptyReturnDecision(
   reply: unknown,

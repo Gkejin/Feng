@@ -9,7 +9,7 @@
  */
 
 /** 这件活是不是在 Feng 仓库里干：repoPath 没写按 Feng 算。 */
-const inFengRepo = (task) =>
+export const inFengRepo = (task) =>
   String(task?.repoPath || '开源项目/Feng')
     .replace(/\\/g, '/')
     .includes('开源项目/Feng');
