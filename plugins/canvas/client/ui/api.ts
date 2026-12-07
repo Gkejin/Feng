@@ -7,6 +7,13 @@ import type { PluginHost } from '@host';
 const STATE_EVENT = 'canvas/state';
 /** 后端一直不回就当失败：读写本机文件，正常一两百毫秒内就回。 */
 const REPLY_TIMEOUT_MS = 15_000;
+/** 导入、导出要等人在系统窗口里选文件或文件夹，人慢慢选也不算没响应。 */
+const PICKER_TIMEOUT_MS = 10 * 60_000;
+
+/** 一条命令最多等多久回执：导入、导出按人选文件的工夫算，别的按读写本机文件算。 */
+export function replyTimeoutOf(op: string): number {
+  return op === 'canvas.import' || op === 'canvas.export' ? PICKER_TIMEOUT_MS : REPLY_TIMEOUT_MS;
+}
 
 export interface CanvasSummary {
   readonly name: string;
@@ -204,7 +211,7 @@ export function ask(
     });
     const timer = setTimeout(
       () => finish({ ok: false, error: errorText('timeout') }),
-      REPLY_TIMEOUT_MS,
+      replyTimeoutOf(op),
     );
     host.backend.command({ ...fields, op, requestId }).catch((error: unknown) => {
       host.log.error(`画布命令 ${op} 没发出去`, error);
