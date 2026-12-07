@@ -173,6 +173,8 @@ export function setGroupRoles(
 export const BUTLER_GROUP_ID: string;
 /** 群名最长多少字。 */
 export const GROUP_NAME_LIMIT: number;
+/** 消息正文最长多少字，超了截断并注明原长。 */
+export const MESSAGE_TEXT_LIMIT: number;
 /** 群里还在回话的会话编号。 */
 export function runningSessionsInGroup(state: GroupState, groupId: string): string[];
 /** 删群：只摘掉群本身，把群里的会话编号交回给调用方走删会话路径；管家群、有会话在跑时回错误码。 */

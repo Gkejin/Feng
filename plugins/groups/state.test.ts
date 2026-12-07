@@ -88,7 +88,7 @@ describe('删会话连它的临时状态一起清', () => {
 
     expect(state.sideQuestions.has('s-a')).toBe(false);
     expect(state.sideQuestions.has('s-b')).toBe(true);
-    expect(state.previews.sources.map((source) => source.name)).toEqual(['乙的预览']);
+    expect(state.previews.sources.map((source) => source['name'])).toEqual(['乙的预览']);
   });
 });
 

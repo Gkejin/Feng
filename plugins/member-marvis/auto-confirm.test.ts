@@ -17,6 +17,7 @@ class OfflineElement {
   clicks = 0;
   onClick: Any = null;
   id: string;
+  tagName: string;
   text: string;
   style = { cssText: '' };
 
@@ -26,6 +27,7 @@ class OfflineElement {
     attributes: Record<string, string> = {},
     parent: Any = null,
   ) {
+    this.tagName = tagName;
     this.id = attributes['id'] ?? '';
     this.text = text;
     this.attributes = attributes;
@@ -163,7 +165,7 @@ function setupConfirmCard(body: Any, opts: Any = {}) {
   return { sidebar, card, label, yes, cancel };
 }
 
-function makeDriver(dataDir: string, page: Any, hooks: Any = {}) {
+function makeDriver(dataDir: string, page: Any, hooks: Any = {}): Any {
   class FakeWebSocket {
     onopen: Any = null;
     onmessage: Any = null;
@@ -227,7 +229,7 @@ function makeDriver(dataDir: string, page: Any, hooks: Any = {}) {
           ),
       })) as Any,
     WebSocket: FakeWebSocket as Any,
-    dataDir,
+    ...({ dataDir } as Any),
     // 等跑完那一组按小间隔轮询，单测不用真等 30 秒。
     pollMs: hooks.pollMs,
     pollAttempts: hooks.pollAttempts,

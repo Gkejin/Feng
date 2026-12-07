@@ -130,18 +130,18 @@ describe('会话环境事件', () => {
     try {
       await harness.driver.handle({ op: 'start' });
       expect(envEvents(harness.emitted)).toHaveLength(1);
-      expect(envEvents(harness.emitted)[0].payload).toMatchObject({
+      expect(envEvents(harness.emitted)[0]?.payload).toMatchObject({
         sessionId: 'env-session',
         memberId: 'fake-member',
         cwd: process.cwd(),
         model: 'sonnet',
         permissionMode: 'auto',
       });
-      expect(typeof envEvents(harness.emitted)[0].payload['at']).toBe('number');
+      expect(typeof envEvents(harness.emitted)[0]?.payload['at']).toBe('number');
 
       await harness.driver.handle({ op: 'set-read-only', value: true });
       expect(envEvents(harness.emitted)).toHaveLength(2);
-      expect(envEvents(harness.emitted)[1].payload).toMatchObject({
+      expect(envEvents(harness.emitted)[1]?.payload).toMatchObject({
         sessionId: 'env-session',
         permissionMode: 'ask',
       });
@@ -158,7 +158,7 @@ describe('会话环境事件', () => {
     try {
       await harness.driver.handle({ op: 'start' });
       expect(envEvents(harness.emitted)).toHaveLength(1);
-      expect(envEvents(harness.emitted)[0].payload).toMatchObject({
+      expect(envEvents(harness.emitted)[0]?.payload).toMatchObject({
         cwd: process.cwd(),
         model: 'haiku',
         permissionMode: 'auto',
@@ -219,7 +219,7 @@ describe('失效会话命令静默跳过', () => {
       await flush();
       const events = attentionEvents(harness.emitted);
       expect(events).toHaveLength(1);
-      expect(events[0].payload).toMatchObject({ reason: 'aborted', title: 'ACP 命令失败' });
+      expect(events[0]?.payload).toMatchObject({ reason: 'aborted', title: 'ACP 命令失败' });
     } finally {
       await harness.driver.dispose();
     }
