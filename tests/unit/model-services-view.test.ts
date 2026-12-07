@@ -3,7 +3,11 @@
  * 其余照常返回，整页 list 不抛错。
  */
 import { describe, expect, it } from 'vitest';
-import { MODEL_SERVICES_SETTING_KEY, serializeModelServices } from '@feng/contracts';
+import {
+  KNOWLEDGE_CHAT_SETTING_KEY,
+  MODEL_SERVICES_SETTING_KEY,
+  serializeModelServices,
+} from '@feng/contracts';
 
 const serverUrl = new URL('../../plugins/model-services/server/index.mjs', import.meta.url).href;
 const { default: applyPlugin } = (await import(serverUrl)) as {
@@ -116,5 +120,51 @@ describe('模型服务清单查密钥状态', () => {
     const view = await listView();
     expect(view['services']).toHaveLength(3);
     expect(view['problems']).toEqual([]);
+  });
+
+  it('免密服务直接标 optional，不查密钥状态，并带出知识库对话模型', async () => {
+    const local = {
+      id: 'local',
+      name: '本机模型',
+      type: 'openai-compatible' as const,
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      models: ['qwen3:8b'],
+      secretRef: 0,
+      enabled: true,
+    };
+    let statusCalls = 0;
+    let provided: Service | undefined;
+    await applyPlugin(
+      {},
+      {
+        settingsService: {
+          all: () => ({
+            values: {
+              [MODEL_SERVICES_SETTING_KEY]: serializeModelServices([local]),
+              [KNOWLEDGE_CHAT_SETTING_KEY]: 'feng',
+            },
+            origins: {},
+            changedDefaults: [],
+            problems: [],
+          }),
+          setMany: () => ({ applied: [], rejected: [] }),
+        },
+        provide(_name: string, value: Service) {
+          provided = value;
+          return { dispose: () => undefined };
+        },
+        askHost: () => {
+          statusCalls += 1;
+          throw new Error('免密服务不该查密钥状态');
+        },
+      },
+    );
+    if (provided === undefined) throw new Error('插件没有提供模型服务');
+
+    const view = await provided.list();
+    expect(statusCalls).toBe(0);
+    expect(view['keys']).toEqual({ local: { state: 'optional', maskedTail: '' } });
+    expect(view['problems']).toEqual([]);
+    expect(view['knowledgeChatModel']).toBe('feng');
   });
 });

@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  embeddingRequest,
+  KNOWLEDGE_CHAT_REUSE_FENG,
+  KNOWLEDGE_CHAT_SETTING_KEY,
   KNOWLEDGE_EMBEDDING_SETTING_KEY,
   MODEL_SERVICES_SETTING_KEY,
+  modelListRequest,
   parseModelServices,
 } from '@feng/contracts';
 
@@ -368,5 +372,110 @@ describe('model-services 插件后端', () => {
     await expect(
       harness.host.askHost('modelServicesSecret', { op: 'status', serviceId: 'svc-none' }),
     ).rejects.toThrow('没有这项模型服务');
+  });
+
+  it('本机和局域网免密服务可并存，清单里都留着且不查密钥状态', async () => {
+    const harness = await makeHarness();
+    const first = await harness.command({
+      op: 'save',
+      service: {
+        name: 'Ollama',
+        type: 'openai-compatible',
+        baseUrl: 'http://127.0.0.1:11434/v1',
+        models: ['qwen3:8b'],
+        enabled: true,
+      },
+      noKey: true,
+    });
+    expect(first['ok']).toBe(true);
+    const firstView = first['result'] as Record<string, unknown>;
+    const firstRows = firstView['services'] as Record<string, unknown>[];
+    expect(firstRows).toHaveLength(1);
+    expect(firstRows[0]).toMatchObject({ id: 'ollama', secretRef: 0 });
+
+    const second = await harness.service.save({
+      name: 'LM Studio',
+      type: 'openai-compatible',
+      baseUrl: 'http://192.168.1.8:1234/v1',
+      models: ['local-model'],
+      enabled: true,
+      noKey: true,
+    });
+    const rows = second['services'] as Record<string, unknown>[];
+    expect(rows.map((row) => row['id'])).toEqual(['ollama', 'lm-studio']);
+    expect(rows.map((row) => row['secretRef'])).toEqual([0, 0]);
+    expect(second['keys']).toEqual({
+      ollama: { state: 'optional', maskedTail: '' },
+      'lm-studio': { state: 'optional', maskedTail: '' },
+    });
+    expect(harness.host.calls.filter((call) => call.op === 'status')).toEqual([]);
+    const parsed = parseModelServices(harness.settings.values[MODEL_SERVICES_SETTING_KEY]);
+    expect(parsed.problems).toEqual([]);
+    expect(parsed.services.map((service) => service.secretRef)).toEqual([0, 0]);
+  });
+
+  it('空密钥时模型列表和嵌入请求都不带鉴权头', () => {
+    const models = modelListRequest('openai-compatible', 'http://127.0.0.1:11434/v1', '   ');
+    expect(models.url).toBe('http://127.0.0.1:11434/v1/models');
+    expect('Authorization' in models.headers).toBe(false);
+
+    const anthropic = modelListRequest('anthropic', 'http://192.168.1.8:9999', '');
+    expect('x-api-key' in anthropic.headers).toBe(false);
+    expect(anthropic.headers['anthropic-version']).toBe('2023-06-01');
+
+    const embedding = embeddingRequest('http://192.168.1.8:1234/v1', '', 'bge-small', ['一句']);
+    expect('Authorization' in embedding.headers).toBe(false);
+    expect(embedding.headers['content-type']).toBe('application/json');
+    expect(JSON.parse(embedding.body)).toMatchObject({ model: 'bge-small', input: ['一句'] });
+  });
+
+  it('知识库主力对话模型能填 feng 或选用已启用服务的模型', async () => {
+    const harness = await makeHarness();
+    const saved = await harness.service.save({
+      name: 'Anthropic',
+      type: 'anthropic',
+      baseUrl: 'https://api.anthropic.com',
+      models: ['claude-sonnet'],
+      enabled: true,
+    });
+    const id = String((saved['services'] as Record<string, unknown>[])[0]?.['id']);
+    const choice = `${id}/claude-sonnet`;
+
+    const reused = await harness.service.choose('knowledgeChat', KNOWLEDGE_CHAT_REUSE_FENG);
+    expect(reused['knowledgeChatModel']).toBe(KNOWLEDGE_CHAT_REUSE_FENG);
+    expect(harness.settings.values[KNOWLEDGE_CHAT_SETTING_KEY]).toBe(KNOWLEDGE_CHAT_REUSE_FENG);
+
+    const chosen = await harness.service.choose('knowledgeChat', choice);
+    expect(chosen['knowledgeChatModel']).toBe(choice);
+    expect(harness.settings.values[KNOWLEDGE_CHAT_SETTING_KEY]).toBe(choice);
+
+    const cleared = await harness.service.choose('knowledgeChat', '');
+    expect(cleared['knowledgeChatModel']).toBe('');
+    expect(harness.settings.values[KNOWLEDGE_CHAT_SETTING_KEY]).toBe('');
+  });
+
+  it('删服务时清空指向它的知识库问答与嵌入选择', async () => {
+    const harness = await makeHarness();
+    const saved = await harness.service.save({
+      name: 'Local',
+      type: 'openai-compatible',
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      models: ['local-chat'],
+      enabled: true,
+      noKey: true,
+    });
+    const id = String((saved['services'] as Record<string, unknown>[])[0]?.['id']);
+    const choice = `${id}/local-chat`;
+    await harness.service.choose('knowledgeChat', choice);
+    await harness.service.choose('knowledge', choice);
+    expect(harness.settings.values[KNOWLEDGE_CHAT_SETTING_KEY]).toBe(choice);
+    expect(harness.settings.values[KNOWLEDGE_EMBEDDING_SETTING_KEY]).toBe(choice);
+
+    const removed = await harness.service.remove(id);
+    expect(removed['services']).toEqual([]);
+    expect(harness.settings.values[KNOWLEDGE_CHAT_SETTING_KEY]).toBe('');
+    expect(harness.settings.values[KNOWLEDGE_EMBEDDING_SETTING_KEY]).toBe('');
+    expect(removed['knowledgeChatModel']).toBe('');
+    expect(removed['knowledgeModel']).toBe('');
   });
 });

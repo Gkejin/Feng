@@ -8,6 +8,8 @@ import {
   askHost,
   BUTLER_MODEL_SETTING_KEY,
   FENG_MODEL_SETTING_KEY,
+  KNOWLEDGE_CHAT_REUSE_FENG,
+  KNOWLEDGE_CHAT_SETTING_KEY,
   KNOWLEDGE_EMBEDDING_SETTING_KEY,
   MODEL_SERVICES_SETTING_KEY,
   modelListRequest,
@@ -116,6 +118,11 @@ async function buildView(deps) {
   const problems = [...listedProblems];
   const keys = {};
   for (const service of services) {
+    if (service.secretRef === 0) {
+      // 免密服务没有密钥可查：直接记 optional，也不惊动本体代办。
+      keys[service.id] = { state: 'optional', maskedTail: '' };
+      continue;
+    }
     try {
       const status = await deps.secretStatus(service.id);
       keys[service.id] = { state: status.state, maskedTail: status.maskedTail };
@@ -131,6 +138,7 @@ async function buildView(deps) {
     keys,
     butlerModel: textOf(values, BUTLER_MODEL_SETTING_KEY),
     fengModel: textOf(values, FENG_MODEL_SETTING_KEY),
+    knowledgeChatModel: textOf(values, KNOWLEDGE_CHAT_SETTING_KEY),
     knowledgeModel: textOf(values, KNOWLEDGE_EMBEDDING_SETTING_KEY),
   };
 }
@@ -159,6 +167,7 @@ async function saveService(deps, payload) {
     throw new Error('可选模型要是文字列表');
   }
   if (typeof enabled !== 'boolean') throw new Error('启用开关要是布尔值');
+  const noKey = payload['noKey'] === true || input['noKey'] === true;
 
   const rawId = input['id'];
   const id = typeof rawId === 'string' && rawId !== '' ? rawId : null;
@@ -183,13 +192,23 @@ async function saveService(deps, payload) {
             type,
             baseUrl,
             models,
-            // 密钥编号由后端分配：新建比已有的都大一，改的沿用原编号，界面传不了。
-            secretRef: nextSecretRef(current),
+            // 密钥编号由后端分配：免密服务固定 0（不占密钥编号），其余比已有的都大一。
+            secretRef: noKey ? 0 : nextSecretRef(current),
             enabled,
           },
         ]
       : current.map((item) =>
-          item.id === id ? { ...item, name, type, baseUrl, models, enabled } : item,
+          item.id === id
+            ? {
+                ...item,
+                name,
+                type,
+                baseUrl,
+                models,
+                enabled,
+                secretRef: noKey ? 0 : item.secretRef,
+              }
+            : item,
         );
   const parsed = parseModelServices(next);
   if (parsed.problems.length > 0) {
@@ -215,6 +234,12 @@ async function removeService(deps, payload) {
   }
   if (choiceTargetsService(values[FENG_MODEL_SETTING_KEY], service.id)) {
     patch[FENG_MODEL_SETTING_KEY] = '';
+  }
+  if (choiceTargetsService(values[KNOWLEDGE_CHAT_SETTING_KEY], service.id)) {
+    patch[KNOWLEDGE_CHAT_SETTING_KEY] = '';
+  }
+  if (choiceTargetsService(values[KNOWLEDGE_EMBEDDING_SETTING_KEY], service.id)) {
+    patch[KNOWLEDGE_EMBEDDING_SETTING_KEY] = '';
   }
   await deps.patchSettings(patch);
   return buildView(deps);
@@ -254,15 +279,36 @@ async function testService(deps, payload) {
 
 async function chooseModel(deps, payload) {
   const target = payload['target'];
-  if (target !== 'butler' && target !== 'feng' && target !== 'knowledge') {
-    throw new Error('选用目标只能是管家、风或知识问答');
+  if (
+    target !== 'butler' &&
+    target !== 'feng' &&
+    target !== 'knowledge' &&
+    target !== 'knowledgeChat'
+  ) {
+    throw new Error('选用目标只能是管家、风、知识问答或知识库主力对话模型');
   }
   const choice = payload['choice'];
   if (typeof choice !== 'string') {
     throw new Error('选用内容要是文字');
   }
   const { values } = await deps.getSettings();
-  const resolved = choice === '' ? null : resolveModelChoice(readServices(values), choice);
+  const services = readServices(values);
+
+  if (target === 'knowledgeChat') {
+    // feng 是复用风当前模型的暗号；空串回到默认，其余按服务编号/模型名认。
+    const value = choice.trim();
+    const resolved =
+      value === '' || value === KNOWLEDGE_CHAT_REUSE_FENG
+        ? null
+        : resolveModelChoice(services, value);
+    if (value !== '' && value !== KNOWLEDGE_CHAT_REUSE_FENG && resolved === null) {
+      throw new Error('这个选用认不出来：填 feng 或选清单里已启用服务的模型');
+    }
+    await deps.patchSettings({ [KNOWLEDGE_CHAT_SETTING_KEY]: value });
+    return buildView(deps);
+  }
+
+  const resolved = choice === '' ? null : resolveModelChoice(services, choice);
   if (choice !== '' && resolved === null) {
     throw new Error('这个选用认不出来：要选清单里已启用服务的模型');
   }

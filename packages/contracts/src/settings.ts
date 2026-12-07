@@ -442,13 +442,21 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     description: '风用的模型，空着走路由组',
   },
   {
+    key: 'knowledge.chatModel',
+    group: '模型服务',
+    kind: 'string',
+    defaultValue: 'feng',
+    aliases: ['知识库主力对话模型', '知识库对话模型', '问答模型'],
+    description: '知识库问答与扩词对话模型',
+  },
+  {
     key: 'knowledge.embeddingModel',
     advanced: true,
     group: '模型服务',
     kind: 'string',
     defaultValue: '',
     aliases: ['按意思找的模型', '嵌入模型', '向量模型'],
-    description: '按意思找用的模型，空着只按词',
+    description: '按意思找用的可选模型，空着只按词',
   },
   {
     key: 'knowledge.directory',

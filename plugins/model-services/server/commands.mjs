@@ -62,7 +62,11 @@ export async function handleModelServicesCommand(ctx, service, payload) {
     if (op === 'list') {
       result = await service.list();
     } else if (op === 'save') {
-      result = await service.save(record['service']);
+      const draft = record['service'];
+      // 免密标记跟服务资料一起交给后端；明文密钥仍不进插件命令。
+      result = await service.save(
+        isRecord(draft) && record['noKey'] === true ? { ...draft, noKey: true } : draft,
+      );
     } else if (op === 'remove') {
       result = await service.remove(record['id']);
     } else if (op === 'clearKey') {

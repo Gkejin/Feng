@@ -25,7 +25,8 @@ export const MODEL_SERVICE_TYPE_INFO: Readonly<Record<ModelServiceType, ModelSer
   'openai-compatible': {
     label: 'OpenAI 兼容',
     baseUrl: 'https://api.openai.com/v1',
-    keyHint: '服务商给的 API 密钥；地址填到 /v1 为止',
+    keyHint:
+      '服务商给的 API 密钥；地址填到 /v1 为止。也支持云端密钥，本机或局域网免密服务留空或任填',
   },
 };
 
@@ -48,6 +49,10 @@ export const MODEL_SERVICES_SETTING_KEY = 'models.services';
 export const BUTLER_MODEL_SETTING_KEY = 'butler.model';
 /** 风这个成员用哪个模型：「服务编号/模型名」，空串是默认的 Magpie 路由组。 */
 export const FENG_MODEL_SETTING_KEY = 'feng.model';
+/** 知识库问答扩词重排与问答用的对话模型：填 feng 复用风当前模型，也可填「服务编号/模型名」。 */
+export const KNOWLEDGE_CHAT_SETTING_KEY = 'knowledge.chatModel';
+/** 知识库主力对话模型复用风当前模型时填这个值。 */
+export const KNOWLEDGE_CHAT_REUSE_FENG = 'feng';
 /** 知识问答按意思找用哪个嵌入模型：只认 OpenAI 兼容服务，空串是只按词找。 */
 export const KNOWLEDGE_EMBEDDING_SETTING_KEY = 'knowledge.embeddingModel';
 
@@ -122,16 +127,17 @@ export function parseModelServices(raw: unknown): {
       problems.push(`${label}的地址要以 http:// 或 https:// 开头，已跳过`);
       return;
     }
-    if (typeof secretRef !== 'number' || !Number.isInteger(secretRef) || secretRef < 1) {
+    if (typeof secretRef !== 'number' || !Number.isInteger(secretRef) || secretRef < 0) {
       problems.push(`${label}的密钥编号坏了，已跳过`);
       return;
     }
-    if (ids.has(id) || refs.has(secretRef)) {
+    // 0 是免密服务：不占密钥编号，也不参与重复编号校验。
+    if (ids.has(id) || (secretRef !== 0 && refs.has(secretRef))) {
       problems.push(`${label}和前面的服务重复，已跳过`);
       return;
     }
     ids.add(id);
-    refs.add(secretRef);
+    if (secretRef !== 0) refs.add(secretRef);
     const models = Array.isArray(item['models'])
       ? [...new Set(item['models'].map(text).filter((model) => model !== ''))]
       : [];
@@ -196,7 +202,7 @@ export function resolveModelChoice(
 
 /**
  * 测连通、取模型列表用的请求：只列模型，从不发提示词，不花额度。
- * Anthropic 用 x-api-key 加版本头；OpenAI 兼容用 Bearer。
+ * Anthropic 用 x-api-key 加版本头；OpenAI 兼容用 Bearer；密钥留空时不发鉴权头，给本机或局域网免密服务用。
  */
 export function modelListRequest(
   type: ModelServiceType,
@@ -204,13 +210,20 @@ export function modelListRequest(
   apiKey: string,
 ): { readonly url: string; readonly headers: Readonly<Record<string, string>> } {
   const base = normalizeBaseUrl(type, baseUrl);
+  const key = apiKey.trim();
   if (type === 'anthropic') {
     return {
       url: `${base}/v1/models?limit=100`,
-      headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
+      headers: {
+        ...(key === '' ? {} : { 'x-api-key': key }),
+        'anthropic-version': '2023-06-01',
+      },
     };
   }
-  return { url: `${base}/models`, headers: { Authorization: `Bearer ${apiKey}` } };
+  return {
+    url: `${base}/models`,
+    headers: key === '' ? {} : { Authorization: `Bearer ${key}` },
+  };
 }
 
 /** 从模型列表接口的返回里取模型名；两家的返回都是 { data: [{ id }] }。 */
@@ -250,9 +263,13 @@ export function embeddingRequest(
   readonly headers: Readonly<Record<string, string>>;
   readonly body: string;
 } {
+  const key = apiKey.trim();
   return {
     url: `${normalizeBaseUrl('openai-compatible', baseUrl)}/embeddings`,
-    headers: { Authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+    headers: {
+      ...(key === '' ? {} : { Authorization: `Bearer ${key}` }),
+      'content-type': 'application/json',
+    },
     body: JSON.stringify({ model, input: inputs, encoding_format: 'float' }),
   };
 }

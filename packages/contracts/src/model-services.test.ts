@@ -38,12 +38,24 @@ describe('模型服务清单', () => {
       { ...ANTHROPIC, id: 'Bad Id' },
       { ...ANTHROPIC, id: 'x', type: 'gemini' },
       { ...ANTHROPIC, id: 'y', baseUrl: 'ftp://a' },
-      { ...ANTHROPIC, id: 'z', secretRef: 0 },
+      { ...ANTHROPIC, id: 'z', secretRef: -1 },
       { ...ANTHROPIC, secretRef: 9 },
       'oops',
     ]);
     expect(services.map((item) => item.id)).toEqual(['anthropic']);
     expect(problems).toHaveLength(6);
+  });
+
+  it('免密服务 secretRef 0 照常放行，不参与重复编号校验', () => {
+    const { services, problems } = parseModelServices([
+      { ...ANTHROPIC, id: 'local', secretRef: 0 },
+      { ...ANTHROPIC, id: 'lan', secretRef: 0 },
+      { ...ANTHROPIC, id: 'cloud', secretRef: 9 },
+      { ...ANTHROPIC, id: 'dupe', secretRef: 9 },
+    ]);
+    expect(problems).toEqual(['第 4 条服务和前面的服务重复，已跳过']);
+    expect(services.map((item) => item.id)).toEqual(['local', 'lan', 'cloud']);
+    expect(services.map((item) => item.secretRef)).toEqual([0, 0, 9]);
   });
 
   it('空文本、坏 JSON、不是列表都当空清单', () => {

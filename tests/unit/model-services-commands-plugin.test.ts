@@ -104,6 +104,20 @@ describe('模型服务插件命令事件', () => {
     expect(state['ok']).toBe(true);
   });
 
+  it('save 的免密标记随服务资料一起转成消息', async () => {
+    const h = makeHarness();
+    const input = { name: 'Ollama', type: 'openai-compatible', enabled: true };
+    const state = await handleModelServicesCommand(h.ctx, h.service, {
+      op: 'save',
+      service: input,
+      noKey: true,
+    });
+    const forwarded = { ...input, noKey: true };
+    expect(h.calls[0]?.args).toEqual([forwarded]);
+    expect(isRecord(state['result']) && state['result']['args']).toEqual([forwarded]);
+    expect(state['ok']).toBe(true);
+  });
+
   it('remove / clearKey / test 把服务编号转给服务', async () => {
     for (const op of ['remove', 'clearKey', 'test']) {
       const h = makeHarness();
