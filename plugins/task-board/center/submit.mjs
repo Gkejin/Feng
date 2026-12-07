@@ -110,14 +110,25 @@ function draftsOf(value) {
  */
 const COMMIT_IN_TEXT = /(?:^|[^0-9a-z._/-])([0-9a-f]{7,40})(?![0-9a-z._/-])/giu;
 
+// 纯数字的 7 位以上串（「耗时 1800000 毫秒」、Unix 毫秒时间戳等）也长得像提交号，
+// 拿去仓库核不到就把整件交回误退了；只有同一行明写「提交」或 commit 才算明说的提交号。
+const COMMIT_WORD_IN_LINE = /提交|commit/iu;
+const ONLY_DIGITS = /^[0-9]+$/u;
+
 /** 从几段文字里挑出提交号，重复的只留一个（大小写算同一个）；验收失联件时也用这一套认 note。 */
 export function commitsIn(...texts) {
   const found = new Set();
   for (const text of texts) {
     if (typeof text !== 'string' || text === '') continue;
-    for (const hit of text.matchAll(COMMIT_IN_TEXT)) {
-      const hash = hit[1] === undefined ? '' : hit[1];
-      if (hash !== '') found.add(hash.toLowerCase());
+    // 逐行扫：纯数字命中要看它那一行有没有「提交」／commit，跨行不算明说。
+    for (const line of text.split(/\r?\n/u)) {
+      const namesCommit = COMMIT_WORD_IN_LINE.test(line);
+      for (const hit of line.matchAll(COMMIT_IN_TEXT)) {
+        const hash = hit[1] === undefined ? '' : hit[1];
+        if (hash === '') continue;
+        if (!namesCommit && ONLY_DIGITS.test(hash)) continue;
+        found.add(hash.toLowerCase());
+      }
     }
   }
   return [...found];
