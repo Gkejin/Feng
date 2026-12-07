@@ -19,6 +19,14 @@ export const MINE_SECTION = '派活固定规矩';
  */
 export const FENG_RULES_MEMORY_HASH = `#/memory/feng/${encodeURIComponent(MINE_SECTION)}`;
 
+/**
+ * 设置那一行点了做什么：记忆管理插件在设置的 plugins.disabled 里（关着），就在设置里就地弹出同一块；
+ * 否则照旧去记忆页。值不是数组、空数组都按插件开着算。不替用户打开插件。
+ */
+export function fengRulesEntry(disabled: unknown): 'memory' | 'inline' {
+  return Array.isArray(disabled) && disabled.includes('memory') ? 'inline' : 'memory';
+}
+
 /** 记忆页左栏「预览整份」那一项的值：不是哪一段，是风新开对话时的整份。和记忆插件里同名常量对得上。 */
 export const PREVIEW_SECTION = '整份';
 
@@ -173,3 +181,11 @@ export function sectionView(
   if (found === undefined) return { kind: 'unknown' };
   return { kind: 'builtIn', text: normalizeRules(found.text), note: found.note ?? '' };
 }
+
+/** 记忆管理插件关着时，设置里弹窗上面那一排：三段加预览整份，跟记忆页左栏那一组同样几项。 */
+export const FENG_PROMPT_TABS: readonly { readonly section: string; readonly label: string }[] = [
+  { section: '风的工作方式', label: '风的工作方式' },
+  { section: MINE_SECTION, label: MINE_SECTION },
+  { section: '指挥规矩', label: '指挥规矩' },
+  { section: PREVIEW_SECTION, label: '预览整份' },
+];

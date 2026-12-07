@@ -1,13 +1,16 @@
-import { messageOf } from '@host';
+import { Dialog, DialogCloseX, messageOf } from '@host';
 import { parseMemberFengStateEvent } from '@feng/contracts';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   changedStamp,
   changeText,
+  FENG_PROMPT_TABS,
   FENG_RULES_MEMORY_HASH,
+  fengRulesEntry,
   fengRulesFrom,
   lineChange,
   lineDiff,
+  MINE_SECTION,
   mergedRules,
   normalizeRules,
   sectionView,
@@ -19,11 +22,13 @@ type Ready = Extract<FengRulesState, { kind: 'ready' }>;
 type Write = (payload: Record<string, unknown>) => Promise<string>;
 
 /**
- * 这份组件也经 @host 给记忆插件用，插件那份类型检查看不到外壳的全局声明，所以只按用到的两个口子写形状。
+ * 这份组件也经 @host 给记忆插件用，插件那份类型检查看不到外壳的全局声明，所以只按用到的几个口子写形状。
  */
 interface FengPromptApi {
   memberFengCommand(payload: Record<string, unknown>): Promise<unknown>;
   onPluginEvent(callback: (event: unknown) => void): () => void;
+  getSettings(): Promise<{ readonly values: Readonly<Record<string, unknown>> }>;
+  onSettingsChange(callback: () => void): () => void;
 }
 
 function fengApi(): FengPromptApi {
@@ -92,21 +97,45 @@ function useFengRules(): { readonly state: FengRulesState; readonly write: Write
   return { state, write };
 }
 
+/** 记忆管理插件关没关：照设置的 plugins.disabled 定，设置变了跟着变（读法同 FengMagpie）。 */
+function useEntry(): 'memory' | 'inline' {
+  const [entry, setEntry] = useState<'memory' | 'inline'>('memory');
+  useEffect(() => {
+    const api = fengApi();
+    const read = (): void => {
+      void api
+        .getSettings()
+        .then((view) => setEntry(fengRulesEntry(view.values['plugins.disabled'])))
+        .catch(() => undefined);
+    };
+    read();
+    return api.onSettingsChange(() => read());
+  }, []);
+  return entry;
+}
+
 /**
  * 设置「成员 > 风」那一行：风的系统提示词搬进了记忆管理（记忆页参考包第 5 节），这里只留一句和「去记忆管理」。
  * 点了经记忆页的深链打开记忆页、选中「派活固定规矩」；设置搜「系统提示词」「风的规矩」照旧落到这一行。
+ * 记忆管理插件关着时深链没人接，按钮改叫「看和改」，在设置里弹出同一块，不替用户打开插件。
  */
 export function FengRules({ highlighted }: { readonly highlighted: boolean }) {
   const labelId = useId();
+  const entry = useEntry();
+  const [open, setOpen] = useState(false);
   return (
     <div
       className={'settings-group-row settings-field' + (highlighted ? ' is-flash' : '')}
       data-settings-key="dispatch.feng.rules"
+      data-entry={entry}
     >
       <div className="settings-field-text">
         <span className="settings-field-label" id={labelId}>
           风的系统提示词在记忆管理里看和改
         </span>
+        {entry === 'inline' ? (
+          <p className="settings-field-description">记忆管理插件关着，在这里看和改</p>
+        ) : null}
       </div>
       <div className="settings-field-control">
         <button
@@ -115,13 +144,59 @@ export function FengRules({ highlighted }: { readonly highlighted: boolean }) {
           aria-describedby={labelId}
           data-testid="feng-rules-to-memory"
           onClick={() => {
+            if (entry === 'inline') {
+              setOpen(true);
+              return;
+            }
             window.location.hash = FENG_RULES_MEMORY_HASH;
           }}
         >
-          去记忆管理
+          {entry === 'inline' ? '看和改' : '去记忆管理'}
         </button>
       </div>
+      {open ? <FengPromptDialog onClose={() => setOpen(false)} /> : null}
     </div>
+  );
+}
+
+/** 记忆管理插件关着时的弹窗：上面一排切三段和预览整份，下面是记忆页里同一块，先开「派活固定规矩」。 */
+function FengPromptDialog({ onClose }: { readonly onClose: () => void }) {
+  const [section, setSection] = useState(MINE_SECTION);
+  return (
+    <Dialog.Root
+      open
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Overlay className="dialog-overlay" />
+        <Dialog.Content
+          className="dialog feng-rules-dialog"
+          aria-describedby={undefined}
+          data-testid="feng-rules-dialog"
+          // 光标交给编辑块自己落在「你加的规矩」末尾，弹窗不抢
+          onOpenAutoFocus={(event) => event.preventDefault()}
+        >
+          <Dialog.Title className="dialog-title">风的系统提示词</Dialog.Title>
+          <DialogCloseX />
+          <div className="feng-prompt-tabs" role="group" aria-label="看哪一段">
+            {FENG_PROMPT_TABS.map((tab) => (
+              <button
+                key={tab.section}
+                type="button"
+                className="link-btn"
+                aria-pressed={section === tab.section}
+                onClick={() => setSection(tab.section)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+          <FengPromptPane key={section} section={section} />
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 

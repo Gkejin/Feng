@@ -3,6 +3,7 @@ import type { FengPromptSection } from '@feng/contracts';
 import {
   changedStamp,
   changeText,
+  fengRulesEntry,
   fengRulesFrom,
   lineChange,
   lineDiff,
@@ -120,5 +121,14 @@ describe('风的固定规矩：设置页那一块', () => {
       text: ['先想清楚', '中文报告', '只派活', '可用技能：甲'].join('\n\n'),
     });
     expect(sectionView(state, '没有这段')).toEqual({ kind: 'unknown' });
+  });
+
+  it('记忆管理插件关着才就地弹出，开着照旧去记忆页；不是数组、空数组都算开着', () => {
+    expect(fengRulesEntry(['memory'])).toBe('inline');
+    expect(fengRulesEntry(['magpie-agent', 'memory'])).toBe('inline');
+    expect(fengRulesEntry(['magpie-agent'])).toBe('memory');
+    expect(fengRulesEntry([])).toBe('memory');
+    expect(fengRulesEntry(undefined)).toBe('memory');
+    expect(fengRulesEntry('memory')).toBe('memory');
   });
 });

@@ -19,6 +19,27 @@
   overflow-y: auto;
 }
 
+/* 记忆管理插件关着时设置里的弹窗：宽 720（窄时左右留 24），高 = 窗口高 - 96、最高 760；里面那块自己滚 */
+.dialog.feng-rules-dialog {
+  width: min(720px, calc(100vw - 48px));
+  height: min(760px, calc(100vh - 96px));
+}
+
+.feng-rules-dialog .feng-prompt-pane {
+  padding: 0;
+}
+
+.feng-prompt-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.feng-prompt-tabs [aria-pressed='true'] {
+  color: var(--c-fg);
+  font-weight: var(--font-weight-medium);
+}
+
 /* 只读的一段和整份预览：不限高，跟着整块滚 */
 .feng-rules-preview.is-full {
   max-height: none;
