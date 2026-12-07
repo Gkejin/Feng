@@ -2,8 +2,9 @@
  * 辅助蜂群会话清理插件后端：脚本只出计划、维护清单；真删在同一条串行队列里按成员调 deleteSessions。
  */
 import { CLEANUP_PROCESS_TIMEOUT_MS, createProcessExecutor } from '../exec.mjs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { execPath } from 'node:process';
-import { join } from 'node:path';
 import process from 'node:process';
 
 export { createProcessExecutor };
@@ -12,6 +13,8 @@ export const PLUGIN_ID = 'session-cleanup';
 export const SESSION_CLEANUP_COMMAND_EVENT = 'session-cleanup/command';
 export const SESSION_CLEANUP_STATE_EVENT = 'session-cleanup/state';
 export const DISPATCH_SESSION_RECORD_EVENT = 'dispatch/session-record';
+/** 群会话彻底删掉的事件名，和 @feng/contracts 一致；不引包，免得插件依赖多一条。 */
+export const GROUPS_SESSION_DELETED_EVENT = 'groups/session-deleted';
 export const SCRIPT_NOT_SET_MESSAGE = '还没设置清理脚本的位置';
 export const CLEANUP_TIMEOUT_MS = CLEANUP_PROCESS_TIMEOUT_MS;
 export const AUTO_CLEANUP_FIRST_DELAY_MS = 10 * 60 * 1000;
@@ -25,6 +28,40 @@ const MEMBER_SERVICE = {
   marvis: 'member-marvis:service',
 };
 const MEMBER_LABEL = { feng: '风', antigravity: 'Antigravity', marvis: 'Marvis' };
+
+// 清理清单的位置和脚本一致：PAI_CLEAN_REGISTRY 优先，没设时是系统临时目录里那一份。
+const REGISTRY_FILE_NAME = '派子代理会话目录.json';
+
+function cleanupRegistryPath() {
+  const fromEnv = asString(process.env.PAI_CLEAN_REGISTRY ?? '');
+  return fromEnv !== '' ? fromEnv : join(tmpdir(), REGISTRY_FILE_NAME);
+}
+
+/** 在清理清单里找这个群会话派出去的条目号；没登记的、坏行、别的群的、没写 groupSessionId 的都不收。 */
+export async function collectGroupSessionIds(ctx, groupSessionId) {
+  const file = cleanupRegistryPath();
+  const scoped = typeof ctx?.fs === 'function' ? ctx.fs({ readonlyAllow: [dirname(file)] }) : null;
+  if (scoped === null || typeof scoped.readText !== 'function') return [];
+  let text;
+  try {
+    text = await scoped.readText(file);
+  } catch {
+    return [];
+  }
+  let registry;
+  try {
+    registry = JSON.parse(text);
+  } catch {
+    return [];
+  }
+  if (!isRecord(registry)) return [];
+  const ids = [];
+  for (const [id, entry] of Object.entries(registry)) {
+    if (id === '' || !isRecord(entry)) continue;
+    if (entry['groupSessionId'] === groupSessionId) ids.push(id);
+  }
+  return ids;
+}
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -339,6 +376,21 @@ export async function registerDispatchSession(ctx, resources, payload, dependenc
   return argv;
 }
 
+/** 群会话彻底删掉：拿清单里属于它的条目号，走 cleanSome 的真删路径，和手工挑几条同一串行队列。 */
+export async function handleGroupSessionDeleted(ctx, resources, payload, dependencies = {}) {
+  if (!isRecord(payload) || payload['type'] !== GROUPS_SESSION_DELETED_EVENT) return undefined;
+  const sessionId = asString(payload['sessionId']);
+  if (sessionId === '') return undefined;
+  const sessionIds = await collectGroupSessionIds(ctx, sessionId);
+  if (sessionIds.length === 0) return undefined;
+  return handleSessionCleanupCommand(
+    ctx,
+    resources,
+    { op: 'cleanSome', sessionIds, confirm: true },
+    dependencies,
+  );
+}
+
 export default function apply(ctx, resources, dependencies = {}) {
   const boundDependencies = {
     ...dependencies,
@@ -359,10 +411,14 @@ export default function apply(ctx, resources, dependencies = {}) {
   const stopSessionRecord = ctx.on(DISPATCH_SESSION_RECORD_EVENT, (payload) =>
     enqueue(() => registerDispatchSession(ctx, resources, payload, boundDependencies)),
   );
+  const stopGroupDeleted = ctx.on(GROUPS_SESSION_DELETED_EVENT, (payload) =>
+    enqueue(() => handleGroupSessionDeleted(ctx, resources, payload, boundDependencies)),
+  );
   ctx.effect(
     () => () => {
       if (typeof stopCommand === 'function') stopCommand();
       if (typeof stopSessionRecord === 'function') stopSessionRecord();
+      if (typeof stopGroupDeleted === 'function') stopGroupDeleted();
     },
     'session-cleanup:command',
   );
