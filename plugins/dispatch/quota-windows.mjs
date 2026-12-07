@@ -141,18 +141,22 @@ export function mergeQuotaWindow(data, event) {
 
   const resetAt = num(record['resetAt']);
   const source = str(record['source']);
+  const previous = cleanWindow(row[window]);
+  const nextResetAt = resetAt !== null && resetAt > 0 ? resetAt : null;
   const incoming = {
-    resetAt: resetAt !== null && resetAt > 0 ? resetAt : null,
+    resetAt: nextResetAt,
     source: SOURCES.has(source) ? source : 'auto_error',
     observedAt: now,
     remainingPercent:
       num(record['remainingPercent']) ??
       (num(record['usedPercent']) === null ? null : 100 - num(record['usedPercent'])),
-    exhaustedAt: num(record['exhaustedAt']),
+    // 同一窗口的普通观察不带耗尽时刻，沿用已记的；换到别的新窗口才从头算。
+    exhaustedAt:
+      num(record['exhaustedAt']) ??
+      (previous !== null && nextResetAt === previous.resetAt ? previous.exhaustedAt : null),
   };
 
   // 换号疑点只在 unknown 那一行判断：剩余忽然比上次多、或新重置时刻比还没到的旧时刻更早。
-  const previous = cleanWindow(row[window]);
   if (account === 'unknown' && previous !== null) {
     const grew =
       incoming.remainingPercent !== null &&

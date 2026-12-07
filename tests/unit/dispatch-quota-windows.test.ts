@@ -189,6 +189,63 @@ describe('额度窗口按账号落盘', () => {
     expect(after['feng']!['unknown']!['five_hour']).toMatchObject({ exhausted: false });
   });
 
+  it('同一重置时刻的普通观察不清已用完，换到更晚的新窗口才清', () => {
+    const resetAt = T0 + 60_000;
+    let data = mergeQuotaWindow(
+      {},
+      {
+        memberId: 'claude',
+        account: 'acct-A',
+        window: 'five_hour',
+        resetAt,
+        source: 'auto_error',
+        usedPercent: 100,
+        now: T0,
+      },
+    );
+    // 照 recordQuotaFailure 的写法记下耗尽。
+    data = mergeQuotaWindow(data, {
+      memberId: 'claude',
+      account: 'acct-A',
+      window: 'five_hour',
+      resetAt,
+      source: 'auto_error',
+      now: T0 + 1000,
+      exhaustedAt: T0 + 1000,
+    });
+    const view = () =>
+      quotaView(data, T0 + 3000) as Record<
+        string,
+        Record<string, Record<string, { exhausted: boolean }>>
+      >;
+
+    // 同一窗口又来一条不带 exhaustedAt 的状态观察，仍判已用完。
+    data = mergeQuotaWindow(data, {
+      memberId: 'claude',
+      account: 'acct-A',
+      window: 'five_hour',
+      resetAt,
+      source: 'auto_status',
+      usedPercent: 100,
+      now: T0 + 2000,
+    });
+    expect(entryOf(data, 'claude', 'acct-A', 'five_hour').exhaustedAt).toBe(T0 + 1000);
+    expect(view()['claude']!['acct-A']!['five_hour']!.exhausted).toBe(true);
+
+    // 重置时刻换成更晚的新窗口，才把耗尽清掉。
+    data = mergeQuotaWindow(data, {
+      memberId: 'claude',
+      account: 'acct-A',
+      window: 'five_hour',
+      resetAt: resetAt + 3_600_000,
+      source: 'auto_status',
+      usedPercent: 5,
+      now: T0 + 4000,
+    });
+    expect(entryOf(data, 'claude', 'acct-A', 'five_hour').exhaustedAt).toBeNull();
+    expect(view()['claude']!['acct-A']!['five_hour']!.exhausted).toBe(false);
+  });
+
   it('unknown 行：剩余反涨或重置时刻提前都标可能换号，读到真实账号清回', () => {
     let data = mergeQuotaWindow(
       {},
