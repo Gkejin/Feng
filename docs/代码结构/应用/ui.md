@@ -197,7 +197,8 @@
 | `formatSwitchTime(at)` | 函数 | epoch 毫秒 → 'MM-DD HH:mm'（本地时区，两位补零）；非法值不制造假时间。 |
 | `formatConfigTime(iso)` | 函数 | ISO 字符串 → 'MM-DD HH:mm'；非法或空串返回 ''。 |
 | `skippedSummary(count)` | 函数 | 右栏汇总句：0 条 → '插件都启动了'；n 条 → '{n} 个，清单在下面'。 |
-| `isSafeModeLayout(view)` | 函数 | 安全模式才出安全三栏；上次可用配置档保留正常三栏，只多一条横幅。 |
+| `openFileFailureText(buttonLabel, reason)` | 函数 | 打开出错的文件没成时那句：叫人再点的按钮名照眼前那个按钮写（停下页和详情里叫法不同）。 |
+| `isSafeModeLayout(view)` | 函数 |  |
 | `toDbRestoreView(status)` | 函数 | 这次开库从备份恢复过、还没点「知道了」时给备份恢复那条；和退档各算各的，两件同时发生两条都出。 |
 | `toRecoveryViews(status)` | 函数 | 主界面要出的恢复横幅，从上到下：备份恢复、退档或后台停下；都没有时是空数组。 |
 | `toRecoveryView(status)` | 函数 | 退档（上次可用配置、安全模式）或后台停下的那条；正常档在跑时返回 null。不管备份恢复：那条由 toDbRestoreView 另算，免得把安全模式和它的「回到正常启动」一起吞掉。 |

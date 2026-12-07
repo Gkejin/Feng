@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { messageOf } from '@host';
 import { CommandFailureBanner, type CommandFailureView } from '../status/CommandFailureBanner';
-import { dismissDbRestore, type RecoveryView } from './recovery-state';
+import { dismissDbRestore, openFileFailureText, type RecoveryView } from './recovery-state';
 import './recovery.css';
 
 export function RecoveryBanner({
@@ -76,11 +76,12 @@ export function RecoveryBanner({
     );
   };
 
-  const openFailureFile = (): void => {
+  // 按钮在停下页叫「打开出错的文件」、在详情里叫「打开这个文件」：没打开时照点的那个按钮名叫人再点。
+  const openFailureFile = (buttonLabel: string): void => {
     if (failure === null || failure.file === '') return;
     setActionError('');
     void window.fengApp.previewOpen({ path: failure.file }).catch((error: unknown) => {
-      setActionError(`没能打开这个文件：${messageOf(error)}。再点一次「打开这个文件」试试`);
+      setActionError(openFileFailureText(buttonLabel, messageOf(error)));
     });
   };
 
@@ -122,7 +123,7 @@ export function RecoveryBanner({
               type="button"
               className="link-btn"
               title={location}
-              onClick={() => openFailureFile()}
+              onClick={() => openFailureFile('打开出错的文件')}
             >
               打开出错的文件
             </button>
@@ -207,7 +208,11 @@ export function RecoveryBanner({
           {location !== '' && (
             <p>
               出错文件：{location}
-              <button type="button" className="link-btn" onClick={openFailureFile}>
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => openFailureFile('打开这个文件')}
+              >
                 打开这个文件
               </button>
             </p>

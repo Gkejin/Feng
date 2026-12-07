@@ -5,6 +5,7 @@ import {
   formatConfigTime,
   formatSwitchTime,
   isSafeModeLayout,
+  openFileFailureText,
   skippedSummary,
   toDbRestoreView,
   toRecoveryView,
@@ -185,5 +186,16 @@ describe('退档文案格式化', () => {
     expect(formatConfigTime(new Date(2026, 10, 20, 14, 3).toISOString())).toBe('11-20 14:03');
     expect(formatConfigTime('')).toBe('');
     expect(formatConfigTime('not-a-date')).toBe('');
+  });
+});
+
+describe('打开出错文件没成', () => {
+  it('叫人再点的按钮名跟眼前那个按钮一样：停下页叫「打开出错的文件」，详情里叫「打开这个文件」', () => {
+    expect(openFileFailureText('打开出错的文件', '找不到这个文件或文件夹')).toBe(
+      '没能打开这个文件：找不到这个文件或文件夹。再点一次「打开出错的文件」试试',
+    );
+    expect(openFileFailureText('打开这个文件', '没有权限打开它')).toBe(
+      '没能打开这个文件：没有权限打开它。再点一次「打开这个文件」试试',
+    );
   });
 });

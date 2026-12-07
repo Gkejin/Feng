@@ -57,6 +57,11 @@ export function skippedSummary(count: number): string {
 }
 
 /** 安全模式才出安全三栏；上次可用配置档保留正常三栏，只多一条横幅。 */
+/** 打开出错的文件没成时那句：叫人再点的按钮名照眼前那个按钮写（停下页和详情里叫法不同）。 */
+export function openFileFailureText(buttonLabel: string, reason: string): string {
+  return `没能打开这个文件：${reason}。再点一次「${buttonLabel}」试试`;
+}
+
 export function isSafeModeLayout(view: RecoveryView | null): boolean {
   return view !== null && view.kind === 'safe';
 }
