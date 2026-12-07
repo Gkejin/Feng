@@ -106,9 +106,18 @@ export function parseSessionRegistry(text) {
       ? data['sessions']
       : [];
   const entries = [];
+  const indexBySessionId = new Map();
   for (const row of rows) {
     const record = normalizeSessionEntry(row);
-    if (record !== null) entries.push(record);
+    if (record === null) continue;
+    const index = indexBySessionId.get(record.sessionId);
+    if (index === undefined) {
+      indexBySessionId.set(record.sessionId, entries.length);
+      entries.push(record);
+    } else {
+      // 同一会话号在文件里出现多条：只留最后一条的内容，免得对账把同一会话处理两遍。
+      entries[index] = record;
+    }
   }
   return entries;
 }
