@@ -1,6 +1,7 @@
 import { mkdir, open, readFile, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { parseShellCommand, type ShellStatement } from './shell-words.ts';
 
 /**
  * 吃处理器的命令识别与跨进程并发名额。
@@ -32,12 +33,12 @@ function isHeavyScriptName(name: string): boolean {
   return HEAVY_SCRIPTS.has(root);
 }
 
-function isHeavySegment(segment: string): boolean {
-  const tokens = segment.trim().split(/\s+/).filter(Boolean).map(cleanToken);
+function isHeavyStatement(statement: ShellStatement): boolean {
+  const tokens = statement.words.map(cleanToken);
   // 跳过 FOO=bar 这类前置环境变量。
   while (tokens.length > 0 && /^[^=]+=/.test(tokens[0] ?? '')) tokens.shift();
   if (tokens.length === 0) return false;
-  const first = tokens[0] ?? '';
+  const first = cleanToken(statement.words[0] ?? '');
   if (HEAVY_BINARIES.has(first)) return true;
   // pnpm / npm / npx / yarn 这类入口：后面跟的脚本名或可执行文件才算重活。
   if (first === 'pnpm' || first === 'npm' || first === 'npx' || first === 'yarn') {
@@ -50,9 +51,13 @@ function isHeavySegment(segment: string): boolean {
   return false;
 }
 
-/** vitest/playwright/tsc/eslint，以及 pnpm、npm 跑 test/verify/typecheck/lint/build 这类脚本。 */
+/** vitest/playwright/tsc/eslint，以及 pnpm、npm 跑 test/verify/typecheck/lint/build 这类脚本。
+ * 折语句、分词并递归展开套壳后对每一句判：bash -c、sh -c、powershell -Command、cmd /c
+ * 里包着的命令照样算重活；看不透的写法按重活处理，宁可排队、上看门狗。 */
 export function isHeavyCommand(command: string): boolean {
-  return command.split(/[\n;&|]+/).some((segment) => isHeavySegment(segment));
+  const parse = parseShellCommand(command);
+  if (parse.ambiguous) return true;
+  return parse.statements.some((statement) => isHeavyStatement(statement));
 }
 
 export function heavySlots(env: NodeJS.ProcessEnv = process.env): number {

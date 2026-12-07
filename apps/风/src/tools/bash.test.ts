@@ -264,6 +264,10 @@ describe('重活识别', () => {
     expect(isHeavyCommand('pnpm --filter x run typecheck')).toBe(true);
     expect(isHeavyCommand('npm run build:ui')).toBe(true);
     expect(isHeavyCommand('./node_modules/.bin/eslint .')).toBe(true);
+    expect(isHeavyCommand('bash -c "pnpm test"')).toBe(true);
+    expect(isHeavyCommand("sh -c 'npx vitest run'")).toBe(true);
+    expect(isHeavyCommand('powershell -Command "pnpm test"')).toBe(true);
+    expect(isHeavyCommand('cmd /c "pnpm verify"')).toBe(true);
     expect(isHeavyCommand('git status --short')).toBe(false);
     expect(isHeavyCommand('echo pnpm test')).toBe(false);
   });
