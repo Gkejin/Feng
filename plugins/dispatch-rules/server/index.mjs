@@ -295,9 +295,11 @@ export default async function apply(ctx, resources) {
       return clone(rules);
     },
     set(data) {
-      rules = normalizeRules(data);
-      save(rules);
-      return clone(rules);
+      const next = normalizeRules(data);
+      // 先落盘再换内存里的规则：写盘失败时内存还停在上一份存好的规则上。
+      save(next);
+      rules = next;
+      return clone(next);
     },
     plan(request, running) {
       return planDispatch(rules, request, running);
@@ -324,6 +326,12 @@ export default async function apply(ctx, resources) {
     return skipped.map((item) => `${item.id}：${item.reason}`);
   }
 
+  /** 存规则出错的原因照原样回给界面，不替用户猜；服务端没带原因就说明没带。 */
+  function errorReason(error) {
+    const message = error instanceof Error ? error.message : error;
+    return typeof message === 'string' && message.trim() !== '' ? message : '服务端没有给出原因';
+  }
+
   function handleCommand(payload) {
     const record = isRecord(payload) ? payload : {};
     const op = record['op'];
@@ -332,7 +340,13 @@ export default async function apply(ctx, resources) {
       return;
     }
     if (op === 'set') {
-      const next = service.set(record['data']);
+      let next;
+      try {
+        next = service.set(record['data']);
+      } catch (error) {
+        emitState({ op, error: errorReason(error) });
+        return;
+      }
       emitState({
         op,
         rules: next,
