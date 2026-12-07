@@ -202,6 +202,8 @@ export function createDirectBridge({ dataDir }) {
         throw new Error('任务中心存档不存在：' + dbFile);
       }
       const store = openStore(dbFile, STORE_MIGRATIONS_DIR);
+      // 服务提到 try 外：finally 里要在关库前 dispose 它，停掉异步核真/自动验收。
+      let service = null;
       try {
         const tc = createTaskCenterStore(store);
         // 先整份验一遍读得出来：表不在、某行坏到读不了都算异常，交给调用方退回待写。
@@ -215,9 +217,11 @@ export function createDirectBridge({ dataDir }) {
         const wrapped = {
           load: () => tc.load(),
           recentEvents: (limit, taskId) => tc.recentEvents(limit, taskId),
-          save: (tasks, meta, events) => tc.save(tasks, meta, events, saveLedgerId),
+          // 透传 expected：直写也走行版本条件写，库里别处先改过这件就不让盖。
+          save: (tasks, meta, events, _requestId, expected) =>
+            tc.save(tasks, meta, events, saveLedgerId, expected),
         };
-        const service = createCenterService({ store: wrapped });
+        service = createCenterService({ store: wrapped, backgroundTasks: false });
         // 台账里有过这个请求：上次已经直写成了，这次只认结果、不再跑一遍动作（免得重放记两遍）。
         const alreadyApplied = ledgerId !== undefined && tc.isApplied(ledgerId);
         // 风关着的时候在线那个定时 sweep 不在跑：开库先按当前时间（Date.now）扫一遍到期的租约，
@@ -281,6 +285,8 @@ export function createDirectBridge({ dataDir }) {
           },
         };
       } finally {
+        // 关库前先停掉后台任务：核真/自动验收还在跑的话别在已关的库上继续写。
+        service?.dispose();
         store.close();
       }
     },

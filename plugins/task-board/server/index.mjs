@@ -646,6 +646,8 @@ export default async function apply(ctx, resources) {
       stopSessionDeleted?.();
       disarmWatch();
       stopProvide?.dispose?.();
+      // 插件卸载/进程收尾：停掉异步核真和自动验收，别在库关掉后还去碰它。
+      center.dispose();
     };
   }, 'task-board:events');
 

@@ -58,14 +58,20 @@ interface ServiceLike {
 /** 真库外面套一层：设了错 save 就抛（按盘满/只读/停写守卫拒写的样子），别的照旧。 */
 function flakyStore(real: RealStore) {
   let failure: Error | null = null;
+  let saveCalls = 0;
   return {
     heal() {
       failure = null;
+    },
+    /** 至今 save 被调了几次：核真/自动验收该不该再写库就看它涨没涨。 */
+    saveCalls() {
+      return saveCalls;
     },
     load: () => real.load(),
     recentEvents: (limit: number) => real.recentEvents(limit),
     isApplied: (requestId: string) => real.isApplied(requestId),
     save: (...args: Parameters<RealStore['save']>): ReturnType<RealStore['save']> => {
+      saveCalls += 1;
       if (failure !== null) throw failure;
       return real.save(...args);
     },
@@ -313,6 +319,158 @@ describe('插件把写盘失败变成 ok:false 回执，并照发一次状态', 
       expect(statusOf(stored, taskId)).toBe('open');
     } finally {
       h.stop();
+      h.db.close();
+    }
+  });
+});
+
+const dispatcher = { role: 'dispatcher' } as const;
+
+interface ExecResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+}
+
+/** 假 git：每问一次都走 setImmediate 回非零，checkCommits 按「核不了」清待核放行；
+ *  让出宏任务，真出了死循环也让 vitest 的看门狗有机会报超时。 */
+const rejectingExec = {
+  run: () =>
+    new Promise<ExecResult>((resolve) => {
+      setImmediate(() => resolve({ code: 1, stdout: '', stderr: '核不了', timedOut: false }));
+    }),
+};
+
+interface TaskView {
+  id: string;
+  status: string;
+  commitCheck?: { pending?: boolean } | null;
+}
+interface CheckService {
+  publish(
+    actor: unknown,
+    input: unknown,
+    requestId?: string,
+  ): { ok: boolean; error: string; task?: { id: string } };
+  claim(actor: unknown, input: unknown, requestId?: string): { ok: boolean; error: string };
+  submit(
+    actor: unknown,
+    input: unknown,
+    requestId?: string,
+  ): { ok: boolean; error: string; commitCheck?: Promise<{ ok: boolean }[]> };
+  sweep(requestId?: string): {
+    ok: boolean;
+    error: string;
+    commitCheck: Promise<{ ok: boolean }[]>;
+    autoAccept: Promise<unknown>;
+  };
+  view(): { tasks: TaskView[]; events: unknown[] };
+  dispose(): void;
+}
+
+describe('任务中心异步核真：写盘失败有限次就收手，dispose 后不再碰库', () => {
+  /** 真库 + 会抛错的 save + 假 git 执行器的服务实例。 */
+  function checkHarness() {
+    const db = openStore(tempDb(), migrationsDir);
+    const real = createTaskCenterStore(db);
+    const store = flakyStore(real);
+    const service = createCenterService({ store, exec: rejectingExec }) as unknown as CheckService;
+    const published = service.publish(scheduler, validInput('待核的活'));
+    if (!published.ok || published.task === undefined) {
+      throw new Error(`垫底任务没发出来：${published.error}`);
+    }
+    const taskId = published.task.id;
+    if (!service.claim(dispatcher, { memberId: 'feng', sessionId: 'feng-s1' }).ok) {
+      throw new Error('成员没领走垫底任务');
+    }
+    return { db, real, store, service, taskId };
+  }
+
+  it('submitted 待核 + save 一直抛错：sweep().commitCheck 只试一次就结束，任务还是待核', async () => {
+    const h = checkHarness();
+    try {
+      const submitted = h.service.submit(dispatcher, {
+        taskId: h.taskId,
+        changedFiles: ['src/a.ts'],
+        commit: 'abc1234',
+      });
+      expect(submitted.ok).toBe(true);
+      // 交回当场挂着待核，异步核真已排队、正等 git。
+      expect(
+        h.service.view().tasks.find((task: TaskView) => task.id === h.taskId)?.commitCheck?.pending,
+      ).toBe(true);
+      // 先让 sweep 自己的写盘（该轮没什么可写）跑完，再让核真写结果时开始写盘失败。
+      const swept = h.service.sweep();
+      const savesBefore = h.store.saveCalls();
+      h.store.failNext(diskFullError());
+
+      // 带着一件待核的活扫盘：死循环会一直等不到这个 promise 算完（看门狗报超时）。
+      const results = await swept.commitCheck;
+
+      // 核真写不进库就停手：一条结果都不回，绝不在同一件上无限重试。
+      expect(results).toEqual([]);
+      // 核真对这次任务最多只试一次写库，不会把 results 撑大。
+      expect(h.store.saveCalls() - savesBefore).toBeLessThanOrEqual(1);
+      // 写盘失败退回：任务仍是待核，库里也没被改。
+      const after = h.service.view().tasks.find((task: TaskView) => task.id === h.taskId);
+      expect(after?.status).toBe('submitted');
+      expect(after?.commitCheck?.pending).toBe(true);
+      const stored = h.real.load().tasks as { id?: unknown; status?: unknown }[];
+      expect(statusOf(stored, h.taskId)).toBe('submitted');
+    } finally {
+      h.service.dispose();
+      h.db.close();
+    }
+  });
+
+  it('核真途中 dispose：等着的核真不再调 store.save，任务停在待核', async () => {
+    const h = checkHarness();
+    try {
+      const submitted = h.service.submit(dispatcher, {
+        taskId: h.taskId,
+        changedFiles: ['src/a.ts'],
+        commit: 'abc1234',
+      });
+      expect(submitted.ok).toBe(true);
+      // 核真正在等 git 时插件卸载/关库：置 disposed。
+      const savesBefore = h.store.saveCalls();
+      h.service.dispose();
+
+      const results = await submitted.commitCheck!;
+
+      // 核真回来看到 disposed 直接收手：不回结果、不再写库。
+      expect(results).toEqual([]);
+      expect(h.store.saveCalls()).toBe(savesBefore);
+      expect(
+        h.service.view().tasks.find((task: TaskView) => task.id === h.taskId)?.commitCheck?.pending,
+      ).toBe(true);
+    } finally {
+      h.db.close();
+    }
+  });
+
+  it('dispose 后 sweep 不再起异步核真/自动验收，也不写库', async () => {
+    const h = checkHarness();
+    try {
+      const submitted = h.service.submit(dispatcher, {
+        taskId: h.taskId,
+        changedFiles: ['src/a.ts'],
+        commit: 'abc1234',
+      });
+      expect(submitted.ok).toBe(true);
+      // 等这一轮核真（还没失败）跑完，任务放行成待验收。
+      await submitted.commitCheck;
+      h.service.dispose();
+
+      const savesBefore = h.store.saveCalls();
+      const swept = h.service.sweep();
+      // 收尾后交回的核真/自动验收都是立刻算完的空 Promise，不再碰库。
+      expect(await swept.commitCheck).toEqual([]);
+      await swept.autoAccept;
+      // sweep 自己的写盘不算，核真/自动验收没再多写一次。
+      expect(h.store.saveCalls() - savesBefore).toBeLessThanOrEqual(1);
+    } finally {
       h.db.close();
     }
   });

@@ -24,6 +24,8 @@ export interface CenterService {
   note(actor: Actor, input: unknown): ActionResult;
   sweep(): ActionResult;
   touchScheduler(actor: Actor): void;
+  /** 服务收尾：置 disposed，异步核真/自动验收不再碰库；插件卸载时调。 */
+  dispose(): void;
   commanderTake(actor: Actor, input: unknown): ActionResult;
   commanderRelease(actor: Actor, input: unknown): ActionResult;
   commanderBeat(actor: Actor, input: unknown): ActionResult;
@@ -51,4 +53,6 @@ export function createCenterService(options?: {
   now?: () => number;
   onChange?: (view: CenterView, result: ActionResult) => void;
   exec?: ExecCapability | null;
+  /** 是否启用异步核真/自动验收等后台任务，默认 true；关库直写桥传 false。 */
+  backgroundTasks?: boolean;
 }): CenterService;

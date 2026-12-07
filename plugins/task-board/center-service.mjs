@@ -152,6 +152,7 @@ export function createCenterService({
   now = Date.now,
   onChange = () => undefined,
   exec = null,
+  backgroundTasks = true,
 } = {}) {
   /** 异步核提交号的 git 能力：基座注入的受控执行器，不在这里起进程。 */
   const runGit = runGitWith(exec);
@@ -160,6 +161,8 @@ export function createCenterService({
   /** 存档出的毛病，给界面看；整份读不出来时任务中心不接任何改动，免得空的盖掉存档里的。 */
   let storeProblem = '';
   let storeBroken = false;
+  /** 服务收尾标志：dispose 后异步核真/自动验收不再碰库。 */
+  let disposed = false;
   let center;
   /** 同一请求的重放回执：带 requestId 的请求只应用一次，重复的回上次结果，不重跑、不重复记事件。 */
   const appliedResults = new Map();
@@ -366,12 +369,19 @@ export function createCenterService({
   }
 
   async function runCommitChecks() {
+    if (disposed || !backgroundTasks) return [];
     const results = [];
+    /** 本轮已试过的任务：写盘失败回滚后待核标记仍在原处，不能再选同一件重来。 */
+    const tried = new Set();
     for (;;) {
       const picked = [...center.tasks.values()].find(
-        (task) => task.status === STATUS.submitted && task.commitCheck?.pending === true,
+        (task) =>
+          task.status === STATUS.submitted &&
+          task.commitCheck?.pending === true &&
+          !tried.has(task.id),
       );
       if (picked === undefined) break;
+      tried.add(picked.id);
       const pending = picked.commitCheck;
       let check;
       try {
@@ -385,11 +395,19 @@ export function createCenterService({
         // 执行器出意外按核不了处理：清掉待核放行，不误拒。
         check = { reason: '', verified: false, files: [] };
       }
-      results.push(
-        commit(undefined, () =>
-          commitChecked(center, { role: 'scheduler' }, { taskId: picked.id, check }, now()),
-        ),
+      if (disposed) break;
+      const result = commit(undefined, () =>
+        commitChecked(center, { role: 'scheduler' }, { taskId: picked.id, check }, now()),
       );
+      // 写盘没成（save 抛错或冲突重试耗尽）：回滚把待核标记留在了原处，再选就是同一件、
+      // 再写还是失败——就此停下，绝不无限重选同一任务、绝不撑大结果。
+      // 退回复审（ok:false, returned:true）是核完的正常结果，带事件，照旧收进 results。
+      const wrote =
+        result.ok !== false ||
+        result.returned === true ||
+        (Array.isArray(result.events) && result.events.length > 0);
+      if (!wrote) break;
+      results.push(result);
     }
     return results;
   }
@@ -400,6 +418,7 @@ export function createCenterService({
    * 串行，一次只验一件；出任何错都按「没验过」留给主会话，不把异常抛给调用方。
    */
   async function autoAcceptOnce() {
+    if (disposed || !backgroundTasks) return;
     if (autoAcceptRunning) return;
     // 待核提交号的件先不自动验：核完、没退回的件才跑。
     const picked = [...center.tasks.values()].find(
@@ -412,6 +431,7 @@ export function createCenterService({
     autoAcceptRunning = true;
     try {
       await acceptOrLeaveToScheduler(picked);
+      if (disposed || !backgroundTasks) return;
     } finally {
       // 验收和写盘都做完才放开：下一轮 sweep 别在中间插进来重跑同一件。
       autoAcceptRunning = false;
@@ -420,6 +440,7 @@ export function createCenterService({
 
   /** 跑一件的验收命令，按结果自动通过或留给主会话。 */
   async function acceptOrLeaveToScheduler(picked) {
+    if (disposed || !backgroundTasks) return;
     let verdict = { pass: false, output: '' };
     try {
       const runVerify = await loadVerifyRunner();
@@ -430,6 +451,7 @@ export function createCenterService({
         output: `验收命令没跑起来：${error instanceof Error ? error.message : String(error)}`,
       };
     }
+    if (disposed || !backgroundTasks) return;
     if (verdict.pass === true) {
       commit(undefined, () =>
         accept(
@@ -531,6 +553,10 @@ export function createCenterService({
     );
     // 交回后异步核提交号：把核对 promise 挂在回执上，要等核完再断言的调用方 await 它。
     if (name === 'submit' && result.ok !== false) {
+      // 关库或服务已 dispose：不启异步核真，给调用方一个立刻算完的空核真。
+      if (!backgroundTasks || disposed) {
+        return { ...result, commitCheck: Promise.resolve([]) };
+      }
       return { ...result, commitCheck: commitCheckOnce() };
     }
     return result;
@@ -538,6 +564,10 @@ export function createCenterService({
 
   const service = {
     view,
+    /** 服务收尾：置 disposed，异步核真/自动验收不再碰库；插件卸载时调。 */
+    dispose() {
+      disposed = true;
+    },
     /** 重读库、重建内存中心：命令发现任务不在内存里时先调这个。 */
     reload,
     /**
@@ -588,12 +618,20 @@ export function createCenterService({
         return { ok: false, error: storeProblem, events: [], changed: [], autoAccept: null };
       }
       const result = commit(requestId, () => sweep(center, now()));
+      // 关库或服务已 dispose：不启异步核真/自动验收，给调用方立刻算完的空核真。
+      if (!backgroundTasks || disposed) {
+        return { ...result, commitCheck: Promise.resolve([]), autoAccept: Promise.resolve() };
+      }
       // 先把交回的提交号异步核完，核过、没退回的件才做自动验收。
       // 核完补跑一轮 sweep：头一轮 sweep 时提交号还没核完，机器自动通过的判断等核完才作数、
       // 才按抽样挑件（autoAcceptCount 只在核完这一轮加）。sweep 照旧同步返回（看门狗、开库都这么用）。
       const commitCheck = commitCheckOnce();
       const autoAccept = commitCheck.then((checked) => {
-        if (checked.length > 0) commit(undefined, () => sweep(center, now()));
+        if (disposed) return;
+        // 有一件核完且没退回才补跑 sweep、再做自动验收；全都没成（写盘失败退回待核）不动。
+        if (checked.some((item) => item?.ok !== false)) {
+          commit(undefined, () => sweep(center, now()));
+        }
         return autoAcceptOnce();
       });
       return { ...result, commitCheck, autoAccept };

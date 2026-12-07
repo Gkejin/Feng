@@ -338,3 +338,109 @@ describe('风没开时的任务中心直写', () => {
     expect(isApplied(root, 'r-prune-guarded')).toBe(true);
   });
 });
+
+/** 把某一件直接改成「submitted + 待核」：模拟交回后异步核真还没跑、风就关了。 */
+function seedPendingTask(root: string, taskId: string): void {
+  const store = openStore(join(root, '设置', 'settings.db'), migrationsDir);
+  try {
+    const tc = createTaskCenterStore(store);
+    const loaded = tc.load();
+    const task = (loaded.tasks as Center[]).find((item) => item['id'] === taskId);
+    if (task === undefined) throw new Error(`库里没有任务 ${taskId}`);
+    task['status'] = 'submitted';
+    task['commitCheck'] = { pending: true, hashes: [] };
+    tc.save([task as unknown as { id: string; updatedAt: number }], loaded.meta);
+  } finally {
+    store.close();
+  }
+}
+
+function idOfTitle(reply: CenterReply, title: string): string {
+  const tasks = reply.states['task-board/state'].state.center['tasks'] as Center[];
+  const id = tasks.find((task) => task['title'] === title)?.['id'];
+  return typeof id === 'string' ? id : '';
+}
+
+describe('直写桥关库后：残留异步核真不碰已关的库', () => {
+  it('库里有 submitted 且待核的任务时，直写 state/publish 后不会冒出未处理异常、任务还是待核', async () => {
+    const root = tempDataDir();
+    realSettingsDir(root);
+    const bridge = createDirectBridge({ dataDir: root });
+    const seeded = await send(bridge, publishCommand('r-pending-seed'));
+    const taskId = idOfTitle(seeded, '新活');
+    expect(taskId).toBeTruthy();
+    // 交回挂着待核、异步核真还没跑：正好撞上「风关着直写→开库→关库」这条路。
+    seedPendingTask(root, taskId);
+
+    const rejections: unknown[] = [];
+    const onRejection = (reason: unknown) => {
+      rejections.push(reason);
+    };
+    process.on('unhandledRejection', onRejection);
+    try {
+      await send(bridge, stateCommand);
+      await send(bridge, publishCommand('r-pending-after'));
+      // 核真若在关库后接着跑，写库会抛 database is not open：留时间让这条未处理异常冒出来。
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    } finally {
+      process.off('unhandledRejection', onRejection);
+    }
+
+    expect(rejections).toEqual([]);
+    // 待核那件原样留着，没被关库后的残留写入动到。
+    const kept = readTasks(root).find((task) => task['id'] === taskId);
+    expect(kept?.['status']).toBe('submitted');
+    expect(kept?.['commitCheck']).toEqual({ pending: true, hashes: [] });
+  });
+});
+
+describe('直写桥的 save 带行版本：别处先改过就不拿旧内容盖', () => {
+  it('行版本对不上时 save 回冲突、库里还是别处那份，不静默覆盖', async () => {
+    const root = tempDataDir();
+    realSettingsDir(root);
+    const bridge = createDirectBridge({ dataDir: root });
+    const reply = await send(bridge, publishCommand('r-cas-seed'));
+    const taskId = idOfTitle(reply, '新活');
+    expect(taskId).toBeTruthy();
+
+    const store = openStore(join(root, '设置', 'settings.db'), migrationsDir);
+    try {
+      // 按直写桥拿到任务时的样子取行版本（load 里每行的 rev，save 用它做条件写）。
+      const loaded = createTaskCenterStore(store).load();
+      const staleRev = (loaded.taskRevs as Record<string, number>)[taskId];
+      expect(staleRev).toBeDefined();
+      const task = (loaded.tasks as Center[]).find((item) => item['id'] === taskId);
+      if (task === undefined) throw new Error('库里没有这件');
+      // 只带任务的行版本做条件写：行版本对不上就回冲突。
+      const expected = { tasks: { [taskId]: staleRev! } };
+
+      // 别处先改过这件：标题改了、行版本跟着往前走。用当前版本写才写得进。
+      const changed = { ...task, title: '别处改过的标题' };
+      expect(
+        createTaskCenterStore(store).save(
+          [changed as unknown as { id: string; updatedAt: number }],
+          loaded.meta,
+          [],
+          undefined,
+          expected,
+        ),
+      ).toEqual({ ok: true });
+
+      // 拿旧内容、旧版本再写一次：直写桥做了行版本条件写，回冲突而不是把别处的改动盖掉。
+      const stale = createTaskCenterStore(store).save(
+        [{ ...task, title: '旧内容硬写' } as unknown as { id: string; updatedAt: number }],
+        loaded.meta,
+        [],
+        undefined,
+        expected,
+      );
+      expect(stale.ok).toBe(false);
+      expect((stale as { conflicts?: string[] }).conflicts).toContain(taskId);
+      // 库里还是别处改过的那份。
+      const after = createTaskCenterStore(store).load().tasks as Center[];
+      expect(after.find((item) => item['id'] === taskId)?.['title']).toBe('别处改过的标题');
+    } finally {
+      store.close();
+    }
+  });
+});
