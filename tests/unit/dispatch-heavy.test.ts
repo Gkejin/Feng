@@ -58,6 +58,37 @@ describe('heavyModeOf', () => {
     expect(heavyModeOf(task({ title: '跑端到端', heavy: false }))).toBeNull();
     expect(heavyModeOf(task({ title: '随便', heavy: '副本' }))).toBe('副本');
   });
+
+  it('只在补充里引用 .spec.ts 文件名或行号、没有要跑的命令不算重活', () => {
+    expect(
+      heavyModeOf(
+        task({
+          notes: '出处见 tests/e2e/登录.spec.ts:42 行',
+          steps: ['参考 foo.spec.ts 第 12 行'],
+        }),
+      ),
+    ).toBeNull();
+    expect(heavyModeOf(task({ notes: '见 tests/e2e/a.spec.ts', title: '改个东西' }))).toBeNull();
+  });
+
+  it('卡上 heavy:false 优先：碰提交钩子文件也按普通件', () => {
+    expect(
+      heavyModeOf(
+        task({ heavy: false, title: '跑端到端', writeScope: ['config/lint-staged.config.mjs'] }),
+      ),
+    ).toBeNull();
+  });
+
+  it('只改 tests/e2e/ 的改写件判副本写', () => {
+    expect(
+      heavyModeOf(
+        task({
+          writeScope: ['tests/e2e/a.spec.ts', 'tests/e2e/b.spec.ts'],
+          steps: ['改端到端用例'],
+        }),
+      ),
+    ).toBe('副本写');
+  });
 });
 
 describe('派活重活互斥（端到端行为）', () => {
@@ -238,6 +269,44 @@ describe('派活重活互斥（端到端行为）', () => {
     await env.dispatcher.tick();
     expect(env.started).toHaveLength(0);
     expect(env.skipped.some((s) => s.taskId === id && s.reason.includes('派满风'))).toBe(true);
+  });
+
+  it('heavy:false 的件碰提交钩子文件也独占不了：有轻活在跑照样起', async () => {
+    const env = setup();
+    publish(env, '普通件', ['改 src/a.ts'], ['src/a.ts']);
+    await env.dispatcher.tick();
+    expect(env.started).toHaveLength(1);
+    const id = publish(
+      env,
+      '跑端到端',
+      ['npx playwright test'],
+      ['config/lint-staged.config.mjs'],
+      { heavy: false },
+    );
+    await env.dispatcher.tick();
+    expect(env.started.some((item) => String(item.config['sessionId']).includes(id))).toBe(true);
+    expect(env.skipped).toHaveLength(0);
+  });
+
+  it('只改 tests/e2e/ 的副本写件：有轻活在跑照样能起（不独占）', async () => {
+    const env = setup();
+    publish(env, '普通件', ['改 src/a.ts'], ['src/a.ts']);
+    await env.dispatcher.tick();
+    expect(env.started).toHaveLength(1);
+    const id = publish(env, '改端到端用例', ['改 a.spec.ts'], ['tests/e2e/a.spec.ts']);
+    await env.dispatcher.tick();
+    expect(env.started.some((item) => String(item.config['sessionId']).includes(id))).toBe(true);
+    expect(env.skipped).toHaveLength(0);
+  });
+
+  it('两件副本写不同时起：第二件记「重活一次一件」', async () => {
+    const env = setup();
+    const first = publish(env, '改端到端用例甲', ['改 a.spec.ts'], ['tests/e2e/a.spec.ts']);
+    const second = publish(env, '改端到端用例乙', ['改 b.spec.ts'], ['tests/e2e/b.spec.ts']);
+    await env.dispatcher.tick();
+    expect(env.started).toHaveLength(1);
+    expect(String(env.started[0]!.config['sessionId'])).toContain(first);
+    expect(env.skipped.some((s) => s.taskId === second && s.reason === '重活一次一件')).toBe(true);
   });
 
   it('重活依赖没过时不挡别的件：轻活照派、不记「等独占件」', async () => {

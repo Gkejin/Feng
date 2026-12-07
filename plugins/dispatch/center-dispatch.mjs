@@ -292,15 +292,17 @@ export function touchesHookFile(task) {
   return scope.some((path) => COMMIT_HOOK_FILES.includes(String(path).replace(/\\/g, '/')));
 }
 
-/** 互斥上这件算哪个档：写范围碰到提交钩子文件的直接算独占，其余照 heavy.mjs 的重活规则认。 */
+/** 互斥上这件算哪个档：heavy:false 一律普通件（写范围碰到提交钩子文件也不独占），排在钩子那条前面；其余写范围碰到提交钩子文件的算独占，再照 heavy.mjs 的重活规则认。 */
 function exclusiveModeOf(task) {
+  if (task?.heavy === false) return null;
   return touchesHookFile(task) ? '独占' : heavyModeOf(task);
 }
 
 /**
  * 派活这一件前先看重活互斥：独占件在跑时一件都不起；轮到独占件而还有会话在跑就跳过、也不插队起后面的件；
  * 写范围碰到提交钩子文件的件也算独占（见 COMMIT_HOOK_FILES），同样的规矩；
- * 重活（独占和副本）同一时间只跑一件。reason 空串表示能派，stop 表示连后面的件一起停下。
+ * 重活（独占、副本和副本写）同一时间只跑一件；副本写不独占，不用等在跑的都交回、也不挡轻活。
+ * reason 空串表示能派，stop 表示连后面的件一起停下。
  * runningModes：在跑的会话各自的重活模式（'独占'|'副本'|null）。
  */
 /**
@@ -313,7 +315,10 @@ export function pick(task, runningModes) {
   const modes = Array.isArray(runningModes) ? runningModes : [];
   if (modes.includes('独占')) return { reason: '独占件在跑', stop: true };
   if (mode === '独占' && modes.length > 0) return { reason: '等在跑的交回再跑', stop: true };
-  if (mode !== null && modes.some((item) => item === '独占' || item === '副本')) {
+  if (
+    mode !== null &&
+    modes.some((item) => item === '独占' || item === '副本' || item === '副本写')
+  ) {
     return { reason: '重活一次一件', stop: false };
   }
   return { reason: '', stop: false };
