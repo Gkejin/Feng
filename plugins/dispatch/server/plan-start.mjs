@@ -329,12 +329,17 @@ export function createPlanStart(shared) {
     }
   }
 
-  /** startAndPrompt 拼卡首规矩用的范围：中心里找得到这件就按中心的只读/写范围，找不到按 config 带上算，再没有就当有写范围。 */
+  /**
+   * startAndPrompt 拼卡首规矩用的范围：中心里找得到这件就按中心的只读/写范围，找不到按 config 带上算，再没有就当有写范围。
+   * center 表示这件挂在任务中心上：卡首不加「只用 git commit … 提交」那句，受影响单测那句写成「交回前」，
+   * 由任务中心验收后自己提交并回（卡尾 RULES 第 2 条写的是不要提交）；经 dispatch_task 直派、没挂中心的照旧加提交那句。
+   */
   function cardRuleScopeOf(config) {
     const found = centerCardTaskOf(config);
     const centerWriteScope =
       isRecord(found) && Array.isArray(found['writeScope']) ? found['writeScope'] : null;
     return {
+      center: isRecord(found),
       readOnly: (isRecord(found) && found['readOnly'] === true) || config.readOnly === true,
       writeScope:
         centerWriteScope ?? (Array.isArray(config.writeScope) ? config.writeScope : ['*']),
@@ -497,6 +502,7 @@ export function createPlanStart(shared) {
       exists: (path) => shared.ctx.fs({ readonlyAllow: [config.cwd] }).exists(path),
       readOnly: scope.readOnly,
       writeScope: scope.writeScope,
+      center: scope.center,
     });
     // 起会话前核一次入口文件：连接器没装好或被删了就不挂，别让成员带个起不来的 MCP。
     if (str(config?.['mcpRole']) !== 'executor') await refreshGeminiEntry();

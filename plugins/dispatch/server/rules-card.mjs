@@ -71,6 +71,15 @@ const INTENT_CHECK =
 /** 改了源码的件提交前跑受影响的单测（vitest related 加按路径载入的测试），带坏范围外的单测不改不提交。 */
 const RELATED_TESTS =
   '改了源码的，提交前再跑一遍受影响的单测：npx vitest related <改过的源文件> --run --config config/vitest.config.ts --maxWorkers=2；用 new URL 动态载入的插件它认不出，再用 grep -rlF "<改过的源文件路径>" tests/unit 找出按路径载入它的测试一起跑。这次改动带坏的 0 个才提交（失败的用例读了你改的函数、字段或文案）；别人没提交的改动带来的不算。带坏的测试在写范围里就照新行为改；在写范围外的不改、这次也不提交，停下交回写清是哪个文件哪几例、它断言的是什么。';
+/**
+ * 挂任务中心上的件用的那一句：这类件在工作副本里做、由任务中心验收后自己提交并回，
+ * 卡首不说「提交前」「才提交」（卡尾 center-dispatch.mjs 的 RULES 第 2 条写的是不要提交）。
+ * 只把这两处换成「交回前」「才交回」，别的措辞和直派件一致。
+ */
+const RELATED_TESTS_ON_RETURN = RELATED_TESTS.replace(
+  '提交前再跑一遍受影响的单测',
+  '交回前再跑一遍受影响的单测',
+).replace('0 个才提交', '0 个才交回');
 /** 所有件都带：临时脚本放系统临时目录交回前删；脚本和测试不放后台跑。 */
 const TEMP_AND_NO_BACKGROUND =
   '自己建的临时脚本和临时文件放系统临时目录，交回前删掉，交回里不留「要不要删」；脚本和测试不放后台跑（不用 nohup、start、末尾 &），不调大 Node 堆上限；一条命令跑超过 8 分钟或卡里停下条件写的时限，停掉它并交回写卡在哪。';
@@ -86,22 +95,27 @@ const TEMP_AND_NO_BACKGROUND =
  * 不写本机脚本路径），只有测试代码自己建的临时目录由测试收尾时自己删；单测只跑改动碰到的文件，
  * 不跑整个 tests/unit，不跑全量端到端。
  * 只读件（writeScope 空或 readOnly）不加提交那句，改带只读件规矩和判错前对规格那两句；
- * 有写范围的件加「有意行为先别改、停下交回」和「提交前跑受影响单测」那两句；
+ * 有写范围的件加「有意行为先别改、停下交回」和「跑受影响单测」那两句；
+ * 挂在任务中心上的件（center 为真）由任务中心验收后自己提交并回，卡首不加提交那句，
+ * 受影响单测那句写成「交回前」；经 dispatch_task 直派、没挂中心的照旧加提交那句。
  * 所有件都带临时脚本清理和不放后台跑那句。Marvis 另加「先读 AGENTS.md」（现有那句）。
- * task：{ cwd?, exists?, writeScope?, readOnly? }；cwd/exists 给 Marvis 那句用，缺了就不加。
+ * task：{ cwd?, exists?, writeScope?, readOnly?, center? }；cwd/exists 给 Marvis 那句用，缺了就不加。
  */
 export async function cardWithRules(memberId, card, task) {
   const readOnly =
     task?.readOnly === true || (Array.isArray(task?.writeScope) && task.writeScope.length === 0);
+  // 挂在任务中心上的件：在工作副本里做、由任务中心验收后自己提交并回，卡首不加提交那句
+  const center = task?.center === true;
   const head = ['交回第一行写「状态：做完」或「状态：没做完：原因」，做完写提交号。'];
   if (readOnly) {
     head.push(READONLY_CARD, READONLY_INTENT);
   } else {
-    head.push(
-      `只用 git commit -m "<说明>" -- <文件> 提交、不 git add；碰到 .git/index.lock 被占，先看有没有 git 进程在跑（tasklist | findstr /i git）：没有 git 进程、锁文件修改时间又超过 ${STALE_INDEX_LOCK_MINUTES} 分钟，就是死掉的 git 留下的死锁，先把锁送回收站再照原样提交（${recycleIndexLockCommand()}）；有 git 进程在跑才照旧每 15 秒重试一次、最多等 10 分钟，不删锁。`,
-      INTENT_CHECK,
-      RELATED_TESTS,
-    );
+    if (!center) {
+      head.push(
+        `只用 git commit -m "<说明>" -- <文件> 提交、不 git add；碰到 .git/index.lock 被占，先看有没有 git 进程在跑（tasklist | findstr /i git）：没有 git 进程、锁文件修改时间又超过 ${STALE_INDEX_LOCK_MINUTES} 分钟，就是死掉的 git 留下的死锁，先把锁送回收站再照原样提交（${recycleIndexLockCommand()}）；有 git 进程在跑才照旧每 15 秒重试一次、最多等 10 分钟，不删锁。`,
+      );
+    }
+    head.push(INTENT_CHECK, center ? RELATED_TESTS_ON_RETURN : RELATED_TESTS);
   }
   head.push('不启动、不操作浏览器（Chrome、Edge），浏览器没开就在交回写卡住。');
   head.push(

@@ -10,6 +10,7 @@ const mod = (await import(dispatchUrl)) as unknown as {
       exists?: (path: string) => Promise<boolean>;
       writeScope?: string[];
       readOnly?: boolean;
+      center?: boolean;
     },
   ) => Promise<string>;
 };
@@ -98,6 +99,45 @@ describe('派活卡首统一规矩', () => {
       '自己建的临时脚本和临时文件放系统临时目录，交回前删掉，交回里不留「要不要删」',
     ]) {
       expect(writeText.split(phrase).length - 1).toBe(1);
+    }
+  });
+
+  it('挂中心的改写件不带提交那句，related 那句写成交回前', async () => {
+    const text = await cardWithRules('feng', card, {
+      writeScope: ['README.md'],
+      center: true,
+    });
+    expect(text).not.toContain('git commit -m "<说明>" -- <文件>');
+    expect(text).not.toContain('只用 git commit');
+    expect(text).not.toContain('不 git add');
+    expect(text).toContain('改了源码的，交回前再跑一遍受影响的单测：npx vitest related');
+    expect(text).not.toContain('提交前再跑一遍受影响的单测');
+    expect(text).not.toContain('0 个才提交');
+    expect(text).toContain(
+      '要改的行为如果规格、docs 里的说明、现有单测或注释写明是有意这样的，先别改，停下交回写清冲突',
+    );
+    expect(text).toContain('把 README 里的错字改掉');
+  });
+
+  it('经 dispatch_task 直派、没挂中心的改写件照旧加提交那句', async () => {
+    const text = await cardWithRules('feng', card, { writeScope: ['README.md'] });
+    expect(text).toContain('git commit -m "<说明>" -- <文件>');
+    expect(text).toContain('不 git add');
+    expect(text).toContain('改了源码的，提交前再跑一遍受影响的单测：npx vitest related');
+    expect(text).not.toContain('交回前再跑一遍受影响的单测');
+  });
+
+  it('中心件卡首的 related 和有意行为两句各只出现一次', async () => {
+    const text = await cardWithRules('feng', card, {
+      writeScope: ['README.md'],
+      center: true,
+    });
+    for (const phrase of [
+      '改了源码的，交回前再跑一遍受影响的单测：npx vitest related',
+      '要改的行为如果规格、docs 里的说明、现有单测或注释写明是有意这样的',
+      '自己建的临时脚本和临时文件放系统临时目录，交回前删掉，交回里不留「要不要删」',
+    ]) {
+      expect(text.split(phrase).length - 1).toBe(1);
     }
   });
 
