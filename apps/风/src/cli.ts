@@ -1644,7 +1644,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     return true;
   };
 
-  // 上下文压力重试共用这一套逻辑：先压掉一部分历史再重发，两次都不行才带着原因结束，不直接放弃。
+  // 上下文压力重试共用这一套逻辑：先压掉一部分历史再重发，连续两次都不行才带着原因结束，不直接放弃。
+  // 计数按连续次数算：一轮正常收尾（这一轮不是 length 截断）就清零，一件长活里前后多次截断、每次压缩都恢复了的不会攒到第三次停。
   const maxLengthCompactions = 2;
   let lengthCompactions = 0;
   // 收到一次「上下文超长」报错后，重发若仍超长：同一轮只给一次压缩机会，再失败就报原错误。
@@ -2056,6 +2057,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
         await promptAgent();
         continue;
       }
+      // 这一轮不是 length 截断：主循环认定这轮正常收尾，length 截断的连续计数清零，下回再截断重新给满两次机会。
+      lengthCompactions = 0;
       // 流里被判正文复读、请求被中断：转成重发，不计入空回复，也不算完成。
       if (isRepeatInterrupt(last)) {
         if (!(await handleRepeatInterrupt())) {

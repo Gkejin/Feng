@@ -357,6 +357,49 @@ describe('length 截断自动续写（不按窗口压缩）', () => {
     // 每轮先自动续写 MAX_LENGTH_CONTINUATIONS 次，仍为空才走一次兜底压缩；共三轮。
     expect(mainCalls).toBe(3 * (MAX_LENGTH_CONTINUATIONS + 1));
   });
+
+  it('三次 length 截断后都恢复正常回复时，第三次仍压缩重试而不中止', async () => {
+    const history = largeHistory();
+    const { sessionsDir, sessionId } = seedSession(history);
+    let mainCalls = 0;
+    const streamFn: StreamFn = (_model, context) => {
+      if (isSummaryRequest(context)) {
+        return streamOf(assistantMessage([{ type: 'text', text: SUMMARY_TEXT }]));
+      }
+      mainCalls += 1;
+      // 每轮 length 截断先自动续写满 MAX_LENGTH_CONTINUATIONS 次（4 次请求），仍为空才压缩。
+      const lengthRound = mainCalls <= 14 && mainCalls % 5 !== 0;
+      if (lengthRound) return streamOf(assistantMessage([], 'length'));
+      // 前两轮压缩后只回打算、没交结果，外层会催两次接着干；第三轮回正式结果收尾。
+      if (mainCalls === 5 || mainCalls === 10) {
+        return streamOf(assistantMessage([{ type: 'text', text: '我先看看下一步怎么处理' }]));
+      }
+      return streamOf(
+        assistantMessage([{ type: 'text', text: '全部做完，测试通过，改动已提交。' }]),
+      );
+    };
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '接着干', session: sessionId, mode: 'classic' },
+      { settings, streamFn, sessionsDir, log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(0);
+    const events = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+    const emptyCompactions = events.filter(
+      (event) => event.type === 'compaction' && event.reason === 'length-empty',
+    );
+    // 三轮都是「length → 压缩 → 正常回复」，每次压缩后计数清零，所以三轮都压了，没在第三次中止。
+    expect(emptyCompactions).toHaveLength(3);
+    expect(events.some((event) => event.type === 'error')).toBe(false);
+    const final = events
+      .filter((event) => event.type === 'message_end')
+      .map((event) => event.message as AssistantMessage)
+      .filter((message) => message.role === 'assistant')
+      .at(-1);
+    expect(JSON.stringify(final?.content)).toContain('全部做完，测试通过');
+    expect(mainCalls).toBe(3 * (MAX_LENGTH_CONTINUATIONS + 1) + 3);
+  });
 });
 
 describe('触发只看这一次真要发出去的上下文', () => {
