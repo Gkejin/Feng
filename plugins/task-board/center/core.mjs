@@ -40,13 +40,16 @@ function stableStringify(value) {
 }
 
 /**
- * 领取时记下的内容指纹：标题、目标、步骤、怎么验、写范围、只读、仓库，键顺序固定、数组原样。
+ * 领取时记下的内容指纹：标题、目标、补充、什么情况停下、步骤、怎么验、写范围、只读、仓库，键顺序固定、数组原样。
+ * 补充和停下条件写进卡里会改成员的做法，所以一样算进指纹。
  * 交回时任务版本变了（改过又改回去）但指纹和领取时一样，就照当前版本收下，不让成员白做一次。
  */
 export function contentFingerprint(task) {
   const content = {
     title: str(task?.title),
     goal: str(task?.goal),
+    notes: str(task?.notes),
+    stopWhen: str(task?.stopWhen),
     steps: Array.isArray(task?.steps) ? task.steps.map((item) => str(item)) : [],
     verify: str(task?.verify),
     writeScope: Array.isArray(task?.writeScope) ? task.writeScope.map((item) => str(item)) : [],

@@ -116,6 +116,72 @@ describe('任务中心：开工后改卡和改了又改回去的交回', () => {
     });
   });
 
+  it('开工后只改补充，交回照旧按新版退回', () => {
+    const center = createCenter();
+    const id = published(center);
+    claimIt(center, id);
+    expect(center.tasks.get(id)!.claim!.fingerprint).not.toBe('');
+
+    expect(
+      edit(
+        center,
+        scheduler,
+        { taskId: id, changes: { notes: '别碰 src/login/Button.tsx' }, note: '补一句别碰的地方' },
+        NOW + 10,
+      ).error,
+    ).toBe('');
+    expect(center.tasks.get(id)?.version).toBe(2);
+
+    const stale = submit(
+      center,
+      dispatcher,
+      { taskId: id, changedFiles: ['src/login/a.ts'] },
+      NOW + 20,
+    );
+    expect(stale.ok).toBe(false);
+    expect(stale.returned).toBe(true);
+    expect(stale.error).toContain('照新版本补做再交');
+    expect(stale.error).toContain('补一句别碰的地方');
+    expect(stale.events.map((item) => item.kind)).toContain('returned_stale');
+    expect(center.tasks.get(id)).toMatchObject({ status: 'claimed', version: 2 });
+
+    // 什么情况停下交回（stopWhen）一样改成员的做法，也在指纹里：只改它，交回同样按新版退回。
+    const id2 = published(center, {
+      title: '第二件',
+      writeScope: ['src/other'],
+      steps: ['改 src/other/A.ts', '跑单测'],
+    });
+    const claimed2 = claim(
+      center,
+      dispatcher,
+      { taskId: id2, memberId: 'feng2', sessionId: 'feng-s2' },
+      NOW + 30,
+    );
+    expect(claimed2.error).toBe('');
+    expect(
+      edit(
+        center,
+        scheduler,
+        {
+          taskId: id2,
+          changes: { stopWhen: '装不上依赖就停下报卡住' },
+          note: '补一句什么情况停下',
+        },
+        NOW + 30,
+      ).error,
+    ).toBe('');
+    const stale2 = submit(
+      center,
+      dispatcher,
+      { taskId: id2, changedFiles: ['src/login/b.ts'] },
+      NOW + 40,
+    );
+    expect(stale2.ok).toBe(false);
+    expect(stale2.returned).toBe(true);
+    expect(stale2.error).toContain('照新版本补做再交');
+    expect(stale2.events.map((item) => item.kind)).toContain('returned_stale');
+  });
+
   it('真改了步骤：交回照旧按新版本退回', () => {
     const center = createCenter();
     const id = published(center);
