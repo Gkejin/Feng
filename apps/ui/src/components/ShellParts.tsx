@@ -15,6 +15,7 @@ import { ActivityInbox } from './inbox/ActivityInbox';
 import { watchTitleBarColors } from './title-bar-colors';
 import './inbox/activity.css';
 import { UsageStatus } from './status/UsageCard';
+import { moreClosesOnKey } from './status/more-keys';
 import { UpdateNotice } from './update/UpdateNotice';
 import { PreviewPane } from './preview/PreviewPane';
 import {
@@ -24,7 +25,7 @@ import {
   DispatchReadOnlyState,
   type DispatchPauseActions,
 } from './status/DispatchPause';
-import { useOverlayLayer } from './preview/overlay-layers';
+import { isOverlayOpen, useOverlayLayer } from './preview/overlay-layers';
 import { usePreview } from './preview/store';
 import { useRecoveryView } from './recovery/recovery-state';
 import {
@@ -253,10 +254,14 @@ function StatusMore({
   dispatchPause: DispatchPauseActions;
 }) {
   const [open, setOpen] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setOpen(false);
+      if (!moreClosesOnKey(event.key, isOverlayOpen())) return;
+      setOpen(false);
+      // 里面那组按钮收起就拆掉了，焦点还给「更多」，不掉到页面最外层。
+      toggle.current?.focus();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -264,6 +269,7 @@ function StatusMore({
   return (
     <span className="statusbar-more-anchor">
       <button
+        ref={toggle}
         type="button"
         className="link-btn statusbar-more-toggle"
         aria-expanded={open}
