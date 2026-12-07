@@ -247,6 +247,116 @@ function sourceFiles(dir) {
   return found;
 }
 
+/** `packages/contracts/src` 里导出的字符串常量：常量名 → 字面值（事件名）。 */
+function contractEventNames(repoRoot) {
+  const names = new Map();
+  const dir = join(repoRoot, 'packages/contracts/src');
+  if (!existsSync(dir)) return names;
+  for (const file of sourceFiles(dir)) {
+    const text = readFileSync(file, 'utf8');
+    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(file));
+    for (const statement of source.statements) {
+      if (!ts.isVariableStatement(statement) || !isExported(statement)) continue;
+      for (const declaration of statement.declarationList.declarations) {
+        const init = declaration.initializer;
+        if (!ts.isIdentifier(declaration.name)) continue;
+        if (init !== undefined && ts.isStringLiteralLike(init)) {
+          names.set(declaration.name.text, init.text);
+        }
+      }
+    }
+  }
+  return names;
+}
+
+/** 同一文件里 `const X = '事件名'`：插件多半在本文件把事件名写成常量。 */
+function localStringConsts(source) {
+  const names = new Map();
+  const walk = (node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+      const init = node.initializer;
+      if (init !== undefined && ts.isStringLiteralLike(init)) names.set(node.name.text, init.text);
+    }
+    ts.forEachChild(node, walk);
+  };
+  walk(source);
+  return names;
+}
+
+/** 一行上面紧挨着的注释，取第一句；没有注释返回空串。 */
+function commentAbove(lines, index) {
+  const picked = [];
+  let at = index - 1;
+  const last = (lines[at] ?? '').trim();
+  if (!last.startsWith('//') && last.endsWith('*/')) {
+    while (at >= 0) {
+      const line = lines[at].trim();
+      picked.unshift(line);
+      if (line.startsWith('/*')) break;
+      at -= 1;
+    }
+  } else {
+    while (at >= 0 && lines[at].trim().startsWith('//')) {
+      picked.unshift(lines[at].trim());
+      at -= 1;
+    }
+  }
+  return firstSentence(commentSummary(picked.join('\n')));
+}
+
+/**
+ * 一份文件里 ctx.emit / ctx.on 的第一个参数：事件名（常量换成字面值）、行号、
+ * 那一行上面紧挨着的注释第一句。
+ */
+export function eventRefs(file, text, contractNames = new Map()) {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(file));
+  const locals = localStringConsts(source);
+  const lines = text.split(/\r?\n/u);
+  const refs = [];
+  const visit = (node) => {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const method = node.expression.name.text;
+      const arg = node.arguments[0];
+      if (
+        (method === 'emit' || method === 'on') &&
+        node.expression.expression.getText(source) === 'ctx' &&
+        arg !== undefined &&
+        (ts.isStringLiteralLike(arg) || ts.isIdentifier(arg))
+      ) {
+        const literal = ts.isStringLiteralLike(arg);
+        const written = arg.getText(source);
+        const start = node.getStart(source);
+        const line = source.getLineAndCharacterOfPosition(start).line;
+        refs.push({
+          kind: method,
+          name: literal ? arg.text : (locals.get(written) ?? contractNames.get(written) ?? written),
+          line: line + 1,
+          doc: commentAbove(lines, line),
+        });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return refs;
+}
+
+/** 插件的事件写在这两种文件里：server/ 下的源码、插件根目录的 .mjs。 */
+function eventFile(path) {
+  return path.startsWith('server/') || (!path.includes('/') && path.endsWith('.mjs'));
+}
+
+/** 同一个事件发或订很多次：只列第一次出现的那一行。 */
+function uniqueEvents(refs) {
+  const seen = new Set();
+  return refs.filter((ref) => {
+    const key = `${ref.kind}:${ref.name}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 /** README 里第一段正文（标题和空行之后那段）。 */
 function readmeSummary(path) {
   if (!existsSync(path)) return '';
@@ -346,17 +456,23 @@ function readmeSection(repoRoot, title) {
 }
 
 /** 扫一个单元：清单、说明、每个源码文件的开头说明和导出。 */
-function readUnit(repoRoot, group, name) {
+function readUnit(repoRoot, group, name, contractNames) {
   const root = join(repoRoot, group.dir, name);
   const pkg = readJson(join(root, 'package.json'));
   if (pkg === null) return null;
   const readme = join(root, 'README.md');
-  const files = sourceFiles(root)
-    .map((file) => {
-      const text = readFileSync(file, 'utf8');
-      return { path: posix(relative(root, file)), ...describeSource(file, text) };
-    })
+  const found = sourceFiles(root)
+    .map((file) => ({ file, path: posix(relative(root, file)) }))
     .sort((a, b) => a.path.localeCompare(b.path, 'en'));
+  const files = [];
+  const events = [];
+  for (const { file, path } of found) {
+    const text = readFileSync(file, 'utf8');
+    files.push({ path, ...describeSource(file, text) });
+    if (group.dir === 'plugins' && eventFile(path)) {
+      for (const ref of eventRefs(path, text, contractNames)) events.push({ ...ref, file: path });
+    }
+  }
   const manifest = pkg.fengApp ?? null;
   const description =
     (typeof pkg.description === 'string' ? pkg.description : '') ||
@@ -372,11 +488,13 @@ function readUnit(repoRoot, group, name) {
     description,
     manifest,
     files,
+    events: uniqueEvents(events),
   };
 }
 
 export function readUnits(repoRoot) {
   const units = [];
+  const contractNames = contractEventNames(repoRoot);
   for (const group of GROUPS) {
     const dir = join(repoRoot, group.dir);
     if (!existsSync(dir)) continue;
@@ -385,7 +503,7 @@ export function readUnits(repoRoot) {
       .map((entry) => entry.name)
       .sort((a, b) => a.localeCompare(b, 'en'));
     for (const name of names) {
-      const unit = readUnit(repoRoot, group, name);
+      const unit = readUnit(repoRoot, group, name, contractNames);
       if (unit !== null) units.push(unit);
     }
   }
@@ -403,6 +521,22 @@ function list(value) {
 
 function pageName(unit) {
   return `${unit.name}.md`;
+}
+
+/** 事件一节里的一组：事件名、文件:行，有紧挨着的注释就带上第一句。 */
+function eventItems(unit, kind) {
+  const refs = unit.events.filter((ref) => ref.kind === kind);
+  if (refs.length === 0) return ['无。', ''];
+  const lines = [];
+  for (const ref of refs) {
+    const where = `\`${cell(ref.file)}:${ref.line}\``;
+    const name = `\`${cell(ref.name)}\``;
+    lines.push(
+      ref.doc === '' ? `- ${name}（${where}）` : `- ${name}（${where}）：${cell(ref.doc)}`,
+    );
+  }
+  lines.push('');
+  return lines;
 }
 
 function unitPage(unit) {
@@ -429,6 +563,11 @@ function unitPage(unit) {
       `| 派活命令 | ${list(manifest.dispatchCommands)} |`,
       '',
     );
+  }
+  if (unit.group.dir === 'plugins') {
+    lines.push('## 事件', '');
+    lines.push('发出的事件（`ctx.emit`）：', '', ...eventItems(unit, 'emit'));
+    lines.push('订阅的事件（`ctx.on`）：', '', ...eventItems(unit, 'on'));
   }
   lines.push('## 文件', '');
   if (unit.files.length === 0) lines.push('没有源码文件。', '');

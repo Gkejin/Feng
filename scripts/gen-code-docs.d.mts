@@ -7,6 +7,13 @@ export function describeSource(
   file: string,
   text: string,
 ): { summary: string; exports: { name: string; kind: string; doc: string }[] };
+/** 一份文件里 ctx.emit / ctx.on 的事件名（常量换成字面值）、行号、上面紧挨着的注释第一句。 */
+export function eventRefs(
+  file: string,
+  text: string,
+  contractNames?: Map<string, string>,
+): { kind: string; name: string; line: number; doc: string }[];
+
 /** 读取指定二级标题的可见正文；忽略代码围栏和 HTML 注释。 */
 export function readmeSectionText(text: string, title: string): string;
 /** 要生成的全部页面：相对 docs/代码结构/ 的路径 → 正文。 */

@@ -188,6 +188,37 @@ describe('代码结构文档：从代码生成', () => {
     expect(missingReadmeSections(root)).toEqual([]);
   });
 
+  it('插件页列出 emit 和 on 的事件名、位置与紧挨着的注释第一句，常量换成字面值', () => {
+    const root = tempRepo();
+    write(
+      root,
+      'packages/contracts/src/events.ts',
+      "export const DEMO_SESSION_DELETED_EVENT = 'demo/session-deleted';\nexport const DEMO_PING_EVENT = 'demo/ping';\n",
+    );
+    write(
+      root,
+      'plugins/demo/server/index.mjs',
+      [
+        "import { DEMO_PING_EVENT, DEMO_SESSION_DELETED_EVENT } from '../../../packages/contracts/src/events.ts';",
+        '',
+        '// 会话彻底删了就清自己那份缓存，别留残影。第二条不该进地图。',
+        'ctx.on(DEMO_SESSION_DELETED_EVENT, () => cache.clear());',
+        '',
+        '// 清完缓存通知别人。第二句也不该进地图。',
+        'ctx.emit(DEMO_PING_EVENT, { ok: true });',
+        '',
+      ].join('\n'),
+    );
+    const page = renderDocs(root).get('插件/demo.md') ?? '';
+    expect(page).toContain('## 事件');
+    expect(page).toContain(
+      '- `demo/session-deleted`（`server/index.mjs:4`）：会话彻底删了就清自己那份缓存，别留残影。',
+    );
+    expect(page).toContain('- `demo/ping`（`server/index.mjs:7`）：清完缓存通知别人。');
+    expect(page).not.toContain('第二条不该进地图');
+    expect(page).not.toContain('DEMO_SESSION_DELETED_EVENT');
+  });
+
   it('改了代码没重新生成、删了单元留着旧页、少了页，检查都报出来', () => {
     const root = tempRepo();
     expect(staleDocs(root)).toEqual(['缺 README.md', '缺 插件/demo.md']);
