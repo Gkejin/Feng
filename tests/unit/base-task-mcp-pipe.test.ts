@@ -15,6 +15,7 @@ import {
   TASK_MCP_PUSH_DISPATCH_NOTICE,
   TASK_MCP_PUSH_TASK_CHANGED,
   taskMcpPipeName,
+  STARTUP_STAGE_FILE_NAME,
   type BaseRuntimeAddress,
   type PluginManifest,
 } from '@feng/contracts';
@@ -246,7 +247,7 @@ describe('基座自己开的任务中心管道', () => {
       }
     }, 120_000);
 
-    it('管道由基座开：MCP 客户端连上列出任务；同名管道被别的数据文件夹占着时以 0 退出并记一行', async () => {
+    it('管道由基座开：MCP 客户端连上列出任务；同名管道被别的数据文件夹占着时以 1 退出并写失败记录', async () => {
       const pipePath = testPipePath();
       const tmp = makeTempDir();
       const first = spawnStandaloneBase({
@@ -281,8 +282,15 @@ describe('基座自己开的任务中心管道', () => {
         env: { FENG_MCP_PIPE: pipePath },
       });
       children.push(second);
-      expect(await second.exited).toBe(0);
+      // 这一趟不能悄悄当成功退掉：以 1 退出，并在自己的数据文件夹里留下失败记录，
+      // 壳读得到「为什么退」，不会只报「卡在装插件」。
+      expect(await second.exited).toBe(1);
       expect(second.text()).toContain('已有后台在用这个管道');
+      const secondFailure = JSON.parse(
+        readFileSync(join(tmp, '数据乙', STARTUP_STAGE_FILE_NAME), 'utf8'),
+      ) as { stage: string; message: string };
+      expect(secondFailure.stage).toBe('装插件');
+      expect(secondFailure.message).toContain('MCP 管道已被另一个数据文件夹的基座占用');
       // 第一个照旧服务，管道没被抢走。
       const again = await connectPipeBridge(pipePath, null, address.token);
       try {
