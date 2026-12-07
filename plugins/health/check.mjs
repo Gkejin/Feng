@@ -27,6 +27,8 @@ export const LEVEL_SUGGESTED = 'suggested';
 export const LEVEL_OPTIONAL = 'optional';
 
 const GIT_INSTALL_PAGE = 'https://git-for-windows.github.io/';
+/** 管家用的模型连不上时的修法：模型从哪来就在哪看，Magpie 和自建服务都在这里改。 */
+const BUTLER_MODEL_FIX = '去设置 > 模型服务看看';
 const GIT_REGISTRY_KEYS = ['HKLM\\Software\\GitForWindows', 'HKCU\\Software\\GitForWindows'];
 
 /**
@@ -550,11 +552,50 @@ async function checkDataDir(dependencies) {
   };
 }
 
-function checkButlerModel() {
-  const detail = '管家没有提供当前模型查询接口';
-  const check = makeItem('installed', STATUS_UNKNOWN, detail);
-  const row = buildRow('model', '管家的模型', [check]);
-  return { ...row, line: '管家用的模型现在还查不了，不影响派活' };
+/**
+ * 管家的模型那一行：管家走本机 Magpie 时探 Magpie 地址，改用自建模型服务时测那条服务连不连得上，
+ * 都得实测，不能恒报「查不了」。探针由服务注入（派活插件报 Magpie 地址并探活，模型服务插件测自建服务）；
+ * 连得上记「正常」并写连的是哪，连不上记「有问题」并写原因和修法，探针本身不给出结论记「查不了」。
+ */
+async function checkButlerModel(dependencies) {
+  const probe =
+    typeof dependencies?.probeButlerModel === 'function' ? dependencies.probeButlerModel : null;
+  if (probe === null) {
+    const check = makeItem(
+      'installed',
+      STATUS_UNKNOWN,
+      '体检没拿到管家模型的连通探针（派活或模型服务），管家用的模型连没连上没查到',
+    );
+    return {
+      ...buildRow('model', '管家的模型', [check]),
+      line: '管家的模型这次没查：没拿到连通探针',
+    };
+  }
+  let result;
+  try {
+    result = await probe();
+  } catch (error) {
+    result = { ok: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+  const ok = result?.ok === true;
+  const unavailable = result?.unavailable === true;
+  const where =
+    typeof result?.where === 'string' && result.where.trim() !== '' ? result.where.trim() : '';
+  const reason = String(result?.reason ?? result?.detail ?? '管家用的模型连不上');
+  const row = buildRow('model', '管家的模型', [
+    ok
+      ? makeItem('installed', STATUS_OK, where === '' ? '连得上' : `连的是${where}`)
+      : unavailable
+        ? makeItem('installed', STATUS_UNKNOWN, reason)
+        : makeItem('installed', STATUS_PROBLEM, reason, { fix: BUTLER_MODEL_FIX }),
+  ]);
+  if (ok) {
+    return { ...row, line: where === '' ? '管家的模型连得上' : `管家的模型连得上，连的是${where}` };
+  }
+  if (unavailable) {
+    return { ...row, line: `管家的模型这次没查：${reason}` };
+  }
+  return { ...row, line: `管家的模型连不上：${reason}。修法：${BUTLER_MODEL_FIX}` };
 }
 
 /**
@@ -707,6 +748,6 @@ export async function runHealthCheck(dependencies) {
     addRow(await checkMember(plan, HEALTH_TARGETS[plan.id], dependencies));
   }
   addRow(await checkGit(dependencies));
-  addRow(checkButlerModel());
+  addRow(await checkButlerModel(dependencies));
   return { checkedAt: now(), rows, skipped, durationMs: now() - startedAt };
 }

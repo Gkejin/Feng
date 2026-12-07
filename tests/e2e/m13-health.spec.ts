@@ -29,7 +29,26 @@ function row(id: string, label: string, level: string, status: string, line: str
   };
 }
 
-function allNormalReport() {
+/** 真机上管家走本机 Magpie 和改走自建模型服务，连上的结果不一样；这份假报告两种都认。 */
+function butlerModelRow(connected: boolean) {
+  return connected
+    ? row(
+        'model',
+        '管家的模型',
+        'optional',
+        '正常',
+        '管家的模型连得上，连的是本机 Magpie（http://127.0.0.1:3425）',
+      )
+    : row(
+        'model',
+        '管家的模型',
+        'optional',
+        '有问题',
+        '管家的模型连不上：模型服务「我的服务」连不上：密钥不对。修法：去设置 > 模型服务看看',
+      );
+}
+
+function allNormalReport(butlerConnected = true) {
   const checkedAt = new Date(2026, 0, 1, 8, 41).getTime();
   return {
     checkedAt,
@@ -49,7 +68,7 @@ function allNormalReport() {
       row('feng', '风', 'suggested', '正常', '风能接活'),
       row('marvis', 'Marvis', 'suggested', '查不了', 'Marvis 装了；登没登录要在它自己的窗口里看'),
       row('git', 'Git', 'suggested', '正常', 'Git 装了，工作副本能用'),
-      row('model', '管家的模型', 'optional', '查不了', '管家用的模型现在还查不了，不影响派活'),
+      butlerModelRow(butlerConnected),
     ],
     skipped: [],
   };

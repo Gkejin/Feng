@@ -22,7 +22,7 @@ import {
   upsertRunningSession,
 } from '../state.mjs';
 import { wireCenterDispatcher } from '../center-wiring.mjs';
-import { resetMagpieProbe } from '../magpie-probe.mjs';
+import { probeMagpie, resetMagpieProbe } from '../magpie-probe.mjs';
 import {
   LOG_DIR as SELF_RELEASE_LOG_DIR,
   RELEASE_TIMEOUT_MS,
@@ -1100,6 +1100,28 @@ export default async function apply(ctx, resources) {
               ...(isRecord(payload) ? payload : {}),
               mcpRole: 'scheduler',
             });
+          },
+          /**
+           * 体检问管家用的模型连没连上：走本机 Magpie 时报地址并探活（up 是连没连上），
+           * 管家改用自建模型服务时回 magpie: false，由体检去模型服务插件测那条服务。
+           * 判断「走不走 Magpie」照 members-health.mjs 给风成员判活的那一套：地址、模型选用两边比对。
+           */
+          async probeButlerModel() {
+            const address = shared.membersHealth.magpieAddressFor(FENG_MEMBER_ID, {
+              groupId: BUTLER_GROUP_ID,
+            });
+            if (address === '') return { magpie: false };
+            const probe =
+              typeof shared.resources?.magpieProbe === 'function'
+                ? shared.resources.magpieProbe
+                : probeMagpie;
+            let up;
+            try {
+              up = (await probe(address)) === true;
+            } catch {
+              up = false;
+            }
+            return { magpie: true, address, up };
           },
           /** 任务中心右栏逐成员名额（只读）：随取随算，插件卸载时随服务一起撤掉。 */
           memberCapacity() {

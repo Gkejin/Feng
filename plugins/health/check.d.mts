@@ -60,6 +60,18 @@ export interface AppProbeResult {
   readonly unavailable?: boolean;
 }
 
+export interface ButlerModelProbeResult {
+  readonly ok: boolean;
+  /** 连上的是哪一个：本机 Magpie 的地址，或自建的模型服务。 */
+  readonly where?: string;
+  /** 连不上的原因，给用户看的一句话。 */
+  readonly reason?: string;
+  /** 探针的原始说明，reason 没给时用它。 */
+  readonly detail?: string;
+  /** 探针本身不可用（拿不到服务、管家没选用服务），不代表连不上。 */
+  readonly unavailable?: boolean;
+}
+
 export interface HealthDependency {
   readonly members: readonly HealthMemberInput[];
   readonly executor: CommandExecutor;
@@ -71,6 +83,8 @@ export interface HealthDependency {
   readonly probeDataDir?: () => DataDirProbeResult | Promise<DataDirProbeResult>;
   /** 应用本体界面连通探针；不注入时那一行写「这次没查」。 */
   readonly probeApp?: () => AppProbeResult | Promise<AppProbeResult>;
+  /** 管家模型连通探针（Magpie 地址或自建的模型服务）；不注入时那一行明确报「这次没查」。 */
+  readonly probeButlerModel?: () => ButlerModelProbeResult | Promise<ButlerModelProbeResult>;
 
   /** 每查完一行回调一次：done 为已查行数，total 为本次总行数。 */
   readonly onRow?: (row: HealthRow, done: number, total: number) => void;

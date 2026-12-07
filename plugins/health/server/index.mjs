@@ -21,6 +21,9 @@ import {
 import { createDataDirProbe } from '../data-dir.mjs';
 
 const PLUGIN_ID = 'health';
+/** 管家模型的两条探活路都经服务拿，体检插件不 import 别家文件。 */
+const DISPATCH_SERVICE = 'dispatch:service';
+const MODEL_SERVICES_SERVICE = 'model-services:service';
 const MEMBER_REGISTRY_COMMAND_EVENT = 'member-registry/command';
 const MEMBER_REGISTRY_STATE_EVENT = 'member-registry/state';
 
@@ -179,6 +182,112 @@ function createAppProbe(ctx) {
   };
 }
 
+/** 可选服务：直接取属性会抛就走 reflect，取不到返回 null，由调用方如实报「查不了」。 */
+function optionalService(ctx, name) {
+  try {
+    const direct = ctx?.[name];
+    if (direct !== undefined && direct !== null) return direct;
+  } catch {
+    // 没 inject 时直接取会抛，继续走 reflect。
+  }
+  try {
+    const value =
+      typeof ctx?.reflect?.get === 'function' ? ctx.reflect.get(name, false) : undefined;
+    return value === undefined || value === null ? null : value;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 管家的模型连通探针：先问派活插件管家走不走本机 Magpie，走了探那个地址；
+ * 没走 Magpie 就用模型服务插件的 list/test 测管家选用的那条自建服务。
+ * 两个服务都拿不到（或模型服务没给测连通的口子、管家没选用服务）只报「查不了」，
+ * 连不上报原因，交给 checkButlerModel 写修法。
+ */
+function createButlerModelProbe(ctx) {
+  return async () => {
+    const dispatch = optionalService(ctx, DISPATCH_SERVICE);
+    const models = optionalService(ctx, MODEL_SERVICES_SERVICE);
+    if (dispatch === null && models === null) {
+      return {
+        ok: false,
+        unavailable: true,
+        detail: '派活和模型服务都没给检查口子，管家用的模型连没连上没查到',
+      };
+    }
+    if (dispatch !== null && typeof dispatch.probeButlerModel === 'function') {
+      let magpie;
+      try {
+        magpie = await dispatch.probeButlerModel();
+      } catch (error) {
+        return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+      }
+      if (magpie?.magpie === true) {
+        const address = typeof magpie.address === 'string' ? magpie.address : '';
+        const where = address === '' ? '本机 Magpie' : `本机 Magpie（${address}）`;
+        return magpie.up === true
+          ? { ok: true, where, detail: `${where} 连得上` }
+          : { ok: false, reason: `${where} 连不上，管家这会儿派不出活` };
+      }
+    }
+    if (models === null || typeof models.list !== 'function' || typeof models.test !== 'function') {
+      return {
+        ok: false,
+        unavailable: true,
+        detail: '模型服务没给测连通的口子，管家用的模型连没连上没查到',
+      };
+    }
+    let view;
+    try {
+      view = await models.list();
+    } catch (error) {
+      return {
+        ok: false,
+        unavailable: true,
+        detail: error instanceof Error ? error.message : String(error),
+      };
+    }
+    const choice = typeof view?.butlerModel === 'string' ? view.butlerModel.trim() : '';
+    const services = Array.isArray(view?.services) ? view.services : [];
+    const slash = choice.indexOf('/');
+    const serviceId = slash < 0 ? choice : choice.slice(0, slash);
+    const service =
+      serviceId === ''
+        ? null
+        : (services.find((item) => item?.id === serviceId && item.enabled !== false) ?? null);
+    if (service === null) {
+      return {
+        ok: false,
+        unavailable: true,
+        detail: '管家没选用可用的模型服务，连没连上没查到',
+      };
+    }
+    const name = typeof service.name === 'string' && service.name !== '' ? service.name : serviceId;
+    const where = `模型服务「${name}」`;
+    try {
+      const tested = await models.test(
+        slash < 0 ? { id: serviceId } : { id: serviceId, model: choice.slice(slash + 1) },
+      );
+      if (tested?.ok === true) {
+        return { ok: true, where, detail: `${where} 连得上` };
+      }
+      return {
+        ok: false,
+        reason:
+          typeof tested?.reason === 'string' && tested.reason !== ''
+            ? `${where}连不上：${tested.reason}`
+            : `${where}连不上`,
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        reason: `${where}连不上：${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+  };
+}
+
 export default function apply(ctx, resources) {
   let members = [];
   const stopRoster = ctx.on(MEMBER_REGISTRY_STATE_EVENT, (payload) => {
@@ -226,6 +335,7 @@ export default function apply(ctx, resources) {
         members: [...members],
         probeApp: overrides.probeApp ?? createAppProbe(ctx),
         probeDataDir: overrides.probeDataDir ?? createDataDirProbe(ctx, resources),
+        probeButlerModel: overrides.probeButlerModel ?? createButlerModelProbe(ctx),
         onRow: emitProgress,
       };
       const report = await runHealthCheck(dependencies);

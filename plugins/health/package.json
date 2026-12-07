@@ -16,7 +16,9 @@
     ],
     "requires": [],
     "optional": [
-      "settings:service"
+      "settings:service",
+      "dispatch:service",
+      "model-services:service"
     ],
     "slots": [],
     "permissions": [],
