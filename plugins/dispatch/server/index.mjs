@@ -12,8 +12,11 @@ import {
 } from '@feng/contracts';
 import { join } from 'node:path';
 import {
+  SESSION_REGISTRY_FILE,
+  closeSessionRegistry,
   createDispatchState,
   endPause,
+  serializeSessionRegistry,
   setReadOnly,
   setQueuedTasks,
   upsertRunningSession,
@@ -193,6 +196,86 @@ export default async function apply(ctx, resources) {
   shared.worktrees = createWorktrees(shared);
   // 会话登记、进程判活、对账、失联这一块在 server/sessions.mjs。
   shared.sessions = createSessions(shared);
+
+  /** 派活会话登记的文件路径：和 sessions 块读写的同一份。 */
+  const registryPath = join(pluginDataDir, SESSION_REGISTRY_FILE);
+  /** 登记写回文件：和 sessions 块一样经 ctx.fs 原子写，写不进去也不影响内存里的名额。 */
+  function persistRegistry() {
+    const fs = typeof ctx.fs === 'function' ? ctx.fs() : null;
+    if (fs === null || typeof fs.writeTextAtomic !== 'function') return;
+    try {
+      void Promise.resolve(
+        fs.writeTextAtomic(registryPath, serializeSessionRegistry(shared.sessions.entries())),
+      ).catch(() => undefined);
+    } catch {
+      // 写盘失败不影响名额：内存里已经收口。
+    }
+  }
+  /** 进程判活：单测注入 pidIsAlive，生产用进程表；认不出的按不在处理。 */
+  const isPidAlive =
+    isRecord(resources) && typeof resources['pidIsAlive'] === 'function'
+      ? resources['pidIsAlive']
+      : (pid) => {
+          if (!Number.isInteger(pid) || pid <= 0) return false;
+          try {
+            process.kill(pid, 0);
+            return true;
+          } catch (error) {
+            return error?.code === 'EPERM';
+          }
+        };
+  /**
+   * 把符合条件的会话登记当场标 closed、在跑表一起收掉让出名额。
+   * 只认会话编号，逐条收口；返回被关的 { sessionId, memberId } 给调用方补派。
+   */
+  function closeRegistrySessions(match) {
+    const closed = [];
+    for (const entry of [...shared.sessions.entries()]) {
+      if (!isRecord(entry)) continue;
+      if (entry.status === 'closed' || entry.status === 'idle') continue;
+      if (match(entry) !== true) continue;
+      const sessionId = str(entry['sessionId']);
+      if (sessionId === '') continue;
+      const memberId = str(entry['memberId']);
+      if (closeSessionRegistry(shared.sessions.entries(), sessionId) !== true) continue;
+      upsertRunningSession(state, { sessionId, memberId, status: 'closed' });
+      shared.sessions.forgetSessionAlive(sessionId);
+      closed.push({ sessionId, memberId });
+    }
+    if (closed.length > 0) {
+      persistRegistry();
+      // 装载对账时自更新那块还没接好：那时只落登记，状态等接线完再发。
+      if (isRecord(shared.selfRelease)) shared.stateEmit.emitState();
+    }
+    return closed;
+  }
+  /**
+   * 任务中心把一件判失联、卡住或放回队里：同任务编号的派活会话跟着标 closed，
+   * 名额当场空出；随后按成员把被挡下的活按顺序补派出去。
+   * 事件在任务中心状态帧里，和通知、hung 收口读的是同一份 events。
+   */
+  function closeReleasedSessions(centerView) {
+    const events = Array.isArray(centerView?.events) ? centerView.events : [];
+    const RELEASE_EVENTS = new Set(['lost', 'stuck', 'requeued']);
+    const taskIds = new Set();
+    for (const item of events) {
+      if (!isRecord(item) || !RELEASE_EVENTS.has(str(item['kind']))) continue;
+      const id = str(item['taskId']);
+      if (id !== '') taskIds.add(id);
+    }
+    if (taskIds.size === 0) return;
+    const matches = (entry) => {
+      const taskId = str(entry['taskId']);
+      if (taskIds.has(taskId)) return true;
+      // 兼容会话号直接按 m9-<任务号> 起的旧登记。
+      const sessionId = str(entry['sessionId']);
+      return sessionId.startsWith('m9-') && taskIds.has(sessionId.slice(3));
+    };
+    const closed = closeRegistrySessions(matches);
+    for (const memberId of new Set(closed.map((item) => item.memberId))) {
+      if (memberId !== '') void shared.planStart.drainDeferred(memberId);
+    }
+  }
   // 任务中心镜像与同步这一块在 server/mirror.mjs。
   shared.mirror = createMirror(shared);
   // 通知与推送这一块在 server/notices.mjs。
@@ -216,6 +299,14 @@ export default async function apply(ctx, resources) {
   shared.armSessionScan = armSessionScan;
   // 起来先对一次账：读回会话登记，认领还活着的成员会话，没进程的问成员判活。
   await shared.sessions.restore();
+  // 重启对账：经 dispatch_task 派出的会话（m9-<任务号>）没标关、又没有活进程的登记一律标 closed，
+  // 别留着空占名额。成员自己起、按会话号问成员判活的那类（pid 0 的如 Marvis）照旧走问活，不动它们。
+  closeRegistrySessions((entry) => {
+    const sessionId = str(entry['sessionId']);
+    if (!sessionId.startsWith('m9-')) return false;
+    const pid = Number(entry['pid']);
+    return !(pid > 0) || isPidAlive(pid) !== true;
+  });
   const selfRelease = createSelfRelease({
     run: (repo, logFile) => {
       if (typeof resources?.exec?.run !== 'function') {
@@ -740,6 +831,8 @@ export default async function apply(ctx, resources) {
       const board = isRecord(record['state']) ? record['state'] : {};
       if (isRecord(board['center'])) {
         shared.sessions.handleHungEvents(board['center']);
+        // 失联、卡住、放回队里：同任务编号的会话当场标关、名额空出。
+        closeReleasedSessions(board['center']);
         // 失联、卡住、没进展、疑似卡死：事件一出现就推给派活方，不等下一拍。
         shared.notices.notifyBoardEvents(board['center']);
         // 成员起不来、会话崩、换人：失败每多一条就推一条，派活方不用干等到交回。
@@ -763,6 +856,19 @@ export default async function apply(ctx, resources) {
       }
       const queuedBefore = new Set(state.queuedTasks);
       setQueuedTasks(state, tasks);
+      // 同一件重复派只留最新一条：按任务编号去重，队列顺序保持第一次出现的先后。
+      state.queuedTasks = [...new Set(state.queuedTasks)];
+      // 任务中心里已通过、作废、放回队里的活不再排着等派：按中心的在册状态撤掉待派记录。
+      const centerTasks = Array.isArray(board['center']?.tasks) ? board['center'].tasks : [];
+      for (const [taskId] of [...state.deferredDispatches]) {
+        const row = centerTasks.find((item) => isRecord(item) && str(item['id']) === taskId);
+        const status = str(row?.['status']);
+        if (status === '' || (!DONE_STATUSES.has(status) && !RELEASED.has(status))) continue;
+        state.deferredDispatches.delete(taskId);
+        for (const record of state.dispatchRecords) {
+          if (record.taskId === taskId) record.queued = false;
+        }
+      }
       // 队列里来了新活：被挡下的派活（名额满、Magpie 连不上）马上再试一次，不等定时器。
       if (
         state.deferredDispatches.size > 0 &&
