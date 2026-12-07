@@ -84,6 +84,7 @@ import { acquireSingleInstance, requireInstanceLock } from './single-instance';
 import { withExternalPaths } from './settings-external-paths';
 import { reportStoreFault } from './store-fault';
 import { createRateLimiter } from './rate-limit';
+import { createStopRequest } from './stop-request';
 import {
   buildRuntimeAddress,
   removeRuntimeAddress,
@@ -99,7 +100,7 @@ import {
   shouldCrashForTest,
   summarizeStartModeReason,
 } from './start-mode';
-import { startBaseServer, type BaseServerOptions } from './http';
+import { startBaseServer } from './http';
 import { startTaskMcpPipe, type BaseTaskMcpPipe } from './task-mcp-pipe';
 import { pluginClientEntries } from './plugins-routes';
 import { watchParentPortForShutdown, type ParentPortLike } from './parent-port-shutdown';
@@ -235,6 +236,8 @@ async function main(): Promise<void> {
   const userPluginsDir = join(dirs.settings, USER_PLUGINS_DIR_NAME);
   mkdirSync(userPluginsDir, { recursive: true });
   const userPluginsHolder: { current: UserPluginManager | null } = { current: null };
+  // HTTP /shutdown 和信号共用同一个请求入口：关停流程没装好时先记一次，装好再补跑。
+  const stopRequest = createStopRequest();
   markStartupStage('启动基座');
   const started = await startBaseServer(
     token,
@@ -270,11 +273,11 @@ async function main(): Promise<void> {
       avatar: avatarStore,
       butlerSecretVault,
       fengModelLaunch,
-      onShutdown: () => shutdownHolder.current?.(),
+      onShutdown: () => {
+        stopRequest.request();
+      },
     },
   );
-  // 钩子稍后才有 shutdown：先把这个可变槽交给 HTTP 层，收到 POST /shutdown 时它已填好。
-  const shutdownHolder: { current: BaseServerOptions['onShutdown'] } = { current: undefined };
   const kernel: Kernel = await createKernel();
   const kernelServices = createKernelServices();
   kernel.ctx.provide(WORKTREES_STORE_SERVICE, createWorktreeStore(store));
@@ -577,17 +580,11 @@ async function main(): Promise<void> {
     'base:startup',
     `基座启动用时 ${String(Math.round(performance.now() - bootStartedAt))}ms：${laps.join('，')}；装得最慢的插件：${slowest}`,
   );
-  // 地址文件一写出去，外面（窗口壳、命令行、测试）就能找到基座并发信号让它退；可关停流程要等
-  // 用户插件装完才建得起来，中间这几十毫秒里发来的信号没人接，会丢，进程就赖着不退。
-  // 所以先把信号接住，等关停流程装好再补跑一遍。
-  let pendingStop = false;
-  let stopNow: (() => void) | null = null;
+  // 地址文件一写出去，外面（窗口壳、命令行、测试）就能找到基座并发信号让它退；HTTP /shutdown
+  // 也从握手后就能进来。可关停流程要等用户插件装完才建得起来，中间发来的关停请求先记下，
+  // 等入口接好再补跑一次，免得进程赖着不退。
   process.once('SIGTERM', () => {
-    if (stopNow === null) {
-      pendingStop = true;
-      return;
-    }
-    stopNow();
+    stopRequest.request();
   });
   // 任务中心管道归基座：MCP 连的就是这条管道，单独跑还是外壳带起都由基座开，
   // 命令经基座内部的插件通道转给任务中心插件，外壳不再另开一份。
@@ -729,7 +726,6 @@ async function main(): Promise<void> {
       store.close();
     },
   );
-  shutdownHolder.current = shutdown;
   const gracefulStop = (): void => {
     void shutdown().catch((error: unknown) => {
       log.error('base:shutdown', error);
@@ -740,13 +736,12 @@ async function main(): Promise<void> {
   const parentPort = (process as NodeJS.Process & { parentPort?: ParentPortLike | null })
     .parentPort;
   if (parentPort !== undefined && parentPort !== null) {
-    watchParentPortForShutdown(parentPort, gracefulStop);
+    watchParentPortForShutdown(parentPort, () => {
+      stopRequest.request();
+    });
   }
-  // 关停流程到这儿才算装好：把之前接住的信号补跑一遍，免得那一趟白等。
-  stopNow = gracefulStop;
-  if (pendingStop) {
-    gracefulStop();
-  }
+  // 关停流程到这儿才算装好：补跑之前接住的 HTTP /shutdown 或信号，只跑一次。
+  stopRequest.attach(gracefulStop);
 }
 
 void main().catch((error: unknown) => {
