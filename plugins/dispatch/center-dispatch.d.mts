@@ -1,3 +1,10 @@
+/** 空交回怎么处理：回复空且没改动时，放回重派一次、同版本第二次记卡住；判不准的照旧交回。 */
+export function emptyReturnDecision(
+  reply: unknown,
+  changedFiles: unknown,
+  retriedVersion: unknown,
+  taskVersion: unknown,
+): { action: string; reason?: string; version?: number };
 export function classifyFailure(title: unknown, body: unknown): string;
 export function stuckReasonOf(reply: unknown): string;
 export function executorPrompt(card: string, continued?: boolean): string;

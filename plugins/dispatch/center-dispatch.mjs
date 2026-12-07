@@ -48,6 +48,22 @@ export function stuckReasonOf(reply) {
   return '';
 }
 
+/**
+ * 空交回怎么处理（和派满风 emptyReturnPlan 一个规矩）：回复去掉空白是空的、也没有改动文件才算空交回；
+ * 只读件没改动文件是常态，按回复是不是空的判；回复不空、只缺「状态：」行不算空交回。
+ * 同一版本已经放回过一次就记卡住，否则放回重派一次（version 供调度器记「这版放回过」的记号）。
+ */
+export function emptyReturnDecision(reply, changedFiles, retriedVersion, taskVersion) {
+  const empty = String(reply ?? '').trim() === '';
+  const noFile = !Array.isArray(changedFiles) || changedFiles.length === 0;
+  if (!empty || !noFile) return { action: '交回' };
+  const version = Number(taskVersion ?? 0);
+  if (Number.isFinite(version) && Number(retriedVersion) === version) {
+    return { action: '卡住', reason: '同一版本两次交回都是空的' };
+  }
+  return { action: '放回', reason: '没交回也没改动，放回重派一次', version };
+}
+
 const RULES = [
   '规矩：',
   '1. 只改上面写的文件或目录，路径都相对仓库根；不在范围外新建文件，不切到别的目录或仓库去改，不装依赖，测试和临时文件写到系统临时目录。',
@@ -359,6 +375,8 @@ export function createCenterDispatcher(deps) {
   const startCooldowns = new Map();
   /** `任务|原因` → 上次写日志的时间：同一个原因连着来时只写第一行。 */
   const startFailLogged = new Map();
+  /** 空交回已经自动放回过一次的件：任务号 → 当时版本号；同一版本再空就记卡住，通过/作废/改版时清掉。 */
+  const emptyReturnRetried = new Map();
 
   function service() {
     const center = deps.center();
@@ -1207,6 +1225,13 @@ export function createCenterDispatcher(deps) {
         for (const taskId of [...fengPinLogged]) {
           if (!liveIds.has(taskId)) fengPinLogged.delete(taskId);
         }
+        // 空交回的记号：件没了（通过、作废、并回）或改了版就清掉，改版后重新从第一次算。
+        for (const [taskId, seenVersion] of [...emptyReturnRetried]) {
+          const live = center.view().tasks.find((task) => task.id === taskId);
+          if (live === undefined || Number(live.version ?? 0) !== seenVersion) {
+            emptyReturnRetried.delete(taskId);
+          }
+        }
         renewPaused(center);
         reclaimLost(center, center.view());
         if (deps.paused()) return;
@@ -1494,6 +1519,25 @@ export function createCenterDispatcher(deps) {
       release(sessionId, entry);
       return;
     }
+    // 空交回：成员说了一轮，回复去掉空白是空的、也没改动文件——同一版本第一次放回重派、
+    // 第二次记卡住（和派满风 emptyReturnPlan 一个规矩）。只读件没改动是常态，按回复空不空判；
+    // 回复不空、只缺「状态：」行的不算空交回，照旧交。放回和记卡住都放掉会话。
+    const decision = emptyReturnDecision(
+      entry.reply,
+      changes.changedFiles,
+      emptyReturnRetried.get(entry.taskId),
+      task.version,
+    );
+    if (decision.action !== '交回') {
+      if (decision.action === '卡住') {
+        center.stuck(DISPATCHER, { taskId: entry.taskId, reason: decision.reason });
+      } else {
+        center.requeue(DISPATCHER, { taskId: entry.taskId, reason: decision.reason });
+        emptyReturnRetried.set(entry.taskId, decision.version);
+      }
+      release(sessionId, entry);
+      return;
+    }
     // 方案并行稿：整合出的方案就是交付，放得长些；几家的原稿跟着交上去，任务详情里并排看。
     const proposal = Array.isArray(entry.drafts);
     const summary =
@@ -1508,6 +1552,8 @@ export function createCenterDispatcher(deps) {
       diffs: changes.diffs,
       ...(proposal ? { drafts: entry.drafts } : {}),
     });
+    // 这轮照常交上去了：之前的「这版放回过」记号作废，下一轮要是真空交回从头算。
+    emptyReturnRetried.delete(entry.taskId);
     if (result.returned) {
       entry.version = result.task?.version ?? entry.version;
       entry.busy = true;
