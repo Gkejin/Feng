@@ -9,6 +9,7 @@
  * 本文件只依赖 node 内建与 contracts，便于宿主进程（plugins/plugin-host/main.ts）
  * 直接以 .ts 引入，避免依赖构建产物。
  */
+import { execFile } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import {
@@ -38,6 +39,7 @@ export { AppError } from '@feng/contracts';
 
 /** 能力边界错误码表：与宿主 RPC 错误码分开，界面按码取文案。 */
 export const CAP_ERROR_FS_OUT_OF_SCOPE = 'CAPABILITY_FS_OUT_OF_SCOPE';
+export const CAP_ERROR_FS_TRASH_UNAVAILABLE = 'CAPABILITY_FS_TRASH_UNAVAILABLE';
 export const CAP_ERROR_DB_OUT_OF_SCOPE = 'CAPABILITY_DB_OUT_OF_SCOPE';
 export const CAP_ERROR_DB_UNAVAILABLE = 'CAPABILITY_DB_UNAVAILABLE';
 export const CAP_ERROR_NET_NOT_ALLOWED = 'CAPABILITY_NET_NOT_ALLOWED';
@@ -48,6 +50,7 @@ export const CAP_FS_READ_LIMIT_BYTES = 64 * 1024 * 1024;
 
 export const CAPABILITY_ERROR_CODES: readonly string[] = [
   CAP_ERROR_FS_OUT_OF_SCOPE,
+  CAP_ERROR_FS_TRASH_UNAVAILABLE,
   CAP_ERROR_DB_OUT_OF_SCOPE,
   CAP_ERROR_DB_UNAVAILABLE,
   CAP_ERROR_NET_NOT_ALLOWED,
@@ -207,6 +210,11 @@ export interface ScopedFs {
     path: string,
     options?: { readonly recursive?: boolean; readonly force?: boolean },
   ): Promise<void>;
+  /**
+   * 删进系统回收站，用户能自己还原；范围检查与 remove 同一套（越界、只读根都拒）。
+   * 回收站用不了时抛错写明原因，文件原样保留，不悄悄永久删除。
+   */
+  trash(path: string): Promise<void>;
   /** 作用域内改名并原子覆盖目标；两端都必须可写（只读声明不算），跨盘拒绝。 */
   rename(from: string, to: string): Promise<void>;
   /** 在插件私有目录内链到只读白名单目录；不覆盖已有路径。 */
@@ -246,6 +254,52 @@ export interface PluginCapabilities {
   readonly net: (scope?: NetScope) => ScopedNet;
 }
 
+/** 送回收站的实现签名；可注入，测试用假的，真实现见 trashToRecycleBin。 */
+export type TrashFn = (path: string) => Promise<void>;
+
+/**
+ * 默认回收站实现（基座进程与插件宿主进程共用同一份口径）：
+ * Windows 调 PowerShell 的 Microsoft.VisualBasic.FileIO.FileSystem，把文件/目录
+ * 经 SendToRecycleBin 送进系统回收站，用户能自己还原。
+ * 非 Windows 没有系统回收站、或 PowerShell 送不进去时抛 AppError 写明原因，
+ * 文件原样保留，绝不悄悄永久删除。
+ */
+export async function trashToRecycleBin(path: string): Promise<void> {
+  if (process.platform !== 'win32') {
+    throw new AppError(
+      CAP_ERROR_FS_TRASH_UNAVAILABLE,
+      `回收站只在 Windows 上可用，当前平台（${process.platform}）不能 trash：${path}`,
+    );
+  }
+  const info = await lstat(path);
+  const isDirectory = info.isDirectory();
+  const escaped = path.replace(/'/g, "''");
+  const method = isDirectory ? 'DeleteDirectory' : 'DeleteFile';
+  const script = [
+    'Add-Type -AssemblyName Microsoft.VisualBasic',
+    `[Microsoft.VisualBasic.FileIO.FileSystem]::${method}('${escaped}','OnlyErrorDialogs','SendToRecycleBin')`,
+  ].join('\n');
+  await new Promise<void>((resolvePromise, rejectPromise) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', script],
+      { windowsHide: true },
+      (error, _stdout, stderr) => {
+        if (error) {
+          rejectPromise(
+            new AppError(
+              CAP_ERROR_FS_TRASH_UNAVAILABLE,
+              `回收站不可用，文件保留：${path}（${error.message}${stderr.trim() ? `；${stderr.trim()}` : ''}）`,
+            ),
+          );
+          return;
+        }
+        resolvePromise();
+      },
+    );
+  });
+}
+
 export interface CapabilityOptions {
   readonly pluginDir: string;
   readonly dataDir: string;
@@ -253,6 +307,8 @@ export interface CapabilityOptions {
   readonly allow?: readonly string[];
   /** 清单 fengApp.readonlyPaths 展开后的绝对路径，只读。 */
   readonly readonlyAllow?: readonly string[];
+  /** 送回收站的实现（可注入，测试用假）；未注入时用 trashToRecycleBin。 */
+  readonly trash?: TrashFn;
   /** 可选数据库后端；未注入时表句柄只做前缀校验，不假装能读写。 */
   readonly db?: DbBackend;
 }
@@ -265,6 +321,7 @@ export function createPluginCapabilities(
   const roots: readonly string[] = [options.dataDir, options.pluginDir, ...(options.allow ?? [])];
   const readonlyRoots: readonly string[] = options.readonlyAllow ?? [];
   const ownPrefix = `${pluginId}_`;
+  const trashFn = options.trash ?? trashToRecycleBin;
 
   return {
     fs(scope) {
@@ -470,6 +527,10 @@ export function createPluginCapabilities(
             recursive: options?.recursive ?? true,
             force: options?.force ?? false,
           });
+        },
+        async trash(path: string): Promise<void> {
+          const target = resolveWrite(path);
+          await trashFn(target);
         },
         async rename(from: string, to: string): Promise<void> {
           const source = resolveWrite(from);

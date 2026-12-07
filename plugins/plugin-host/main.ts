@@ -7,7 +7,7 @@
  * 必须回基座的（ctx.emit 的广播、ctx.provide 的服务注册）转成 host/event / host/request
  * 消息，只传可结构化克隆的数据。
  */
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import {
   access,
@@ -58,6 +58,7 @@ class AppError extends Error {
 }
 
 const CAP_FS = 'CAPABILITY_FS_OUT_OF_SCOPE';
+const CAP_FS_TRASH = 'CAPABILITY_FS_TRASH_UNAVAILABLE';
 const CAP_DB = 'CAPABILITY_DB_OUT_OF_SCOPE';
 const CAP_DB_OFF = 'CAPABILITY_DB_UNAVAILABLE';
 const CAP_NET = 'CAPABILITY_NET_NOT_ALLOWED';
@@ -100,6 +101,49 @@ function assertCapabilityPath(
     );
   }
   return resolved;
+}
+
+/**
+ * 默认回收站实现（与基座 capabilities.ts 同一份口径）：
+ * Windows 调 PowerShell 的 Microsoft.VisualBasic.FileIO.FileSystem，把文件/目录
+ * 经 SendToRecycleBin 送进系统回收站，用户能自己还原。
+ * 非 Windows 没有系统回收站、或 PowerShell 送不进去时抛 AppError 写明原因，
+ * 文件原样保留，绝不悄悄永久删除。
+ */
+async function trashToRecycleBin(path: string): Promise<void> {
+  if (process.platform !== 'win32') {
+    throw new AppError(
+      CAP_FS_TRASH,
+      `回收站只在 Windows 上可用，当前平台（${process.platform}）不能 trash：${path}`,
+    );
+  }
+  const info = await lstat(path);
+  const isDirectory = info.isDirectory();
+  const escaped = path.replace(/'/g, "''");
+  const method = isDirectory ? 'DeleteDirectory' : 'DeleteFile';
+  const script = [
+    'Add-Type -AssemblyName Microsoft.VisualBasic',
+    `[Microsoft.VisualBasic.FileIO.FileSystem]::${method}('${escaped}','OnlyErrorDialogs','SendToRecycleBin')`,
+  ].join('\n');
+  await new Promise<void>((resolvePromise, rejectPromise) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', script],
+      { windowsHide: true },
+      (error, _stdout, stderr) => {
+        if (error) {
+          rejectPromise(
+            new AppError(
+              CAP_FS_TRASH,
+              `回收站不可用，文件保留：${path}（${error.message}${stderr.trim() ? `；${stderr.trim()}` : ''}）`,
+            ),
+          );
+          return;
+        }
+        resolvePromise();
+      },
+    );
+  });
 }
 
 function createPluginCapabilities(
@@ -216,6 +260,10 @@ function createPluginCapabilities(
             recursive: options?.recursive ?? true,
             force: options?.force ?? false,
           });
+        },
+        async trash(path: string): Promise<void> {
+          const target = resolveWrite(path);
+          await trashToRecycleBin(target);
         },
         async rename(from: string, to: string): Promise<void> {
           const source = resolveWrite(from);

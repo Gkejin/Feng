@@ -14,7 +14,7 @@ import {
 } from 'node:fs';
 import { realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { AppError, type PluginManifestLike } from '@feng/contracts';
 import {
@@ -22,6 +22,7 @@ import {
   CAP_ERROR_DB_OUT_OF_SCOPE,
   CAP_ERROR_FORBIDDEN_IMPORT,
   CAP_ERROR_FS_OUT_OF_SCOPE,
+  CAP_ERROR_FS_TRASH_UNAVAILABLE,
   CAP_ERROR_NET_NOT_ALLOWED,
   CAP_FS_READ_LIMIT_BYTES,
   createPluginCapabilities,
@@ -116,7 +117,97 @@ describe('作用域文件接口新增四方法', () => {
   });
 });
 
-describe('M4-安1 三种越权探针：装载阶段失败，不静默降级', () => {
+describe('作用域文件接口：trash 送回收站', () => {
+  it('作用域内正常路径调到回收站函数，传的是解析后的绝对路径，文件没被永久删除', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'assistant-fs-trash-'));
+    const pluginDir = join(root, 'plugin');
+    const dataDir = join(root, 'data');
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(join(dataDir, 'record.txt'), 'keep');
+    const trashed: string[] = [];
+    const trash = (path: string): Promise<void> => {
+      trashed.push(path);
+      return Promise.resolve();
+    };
+    const fs = createPluginCapabilities('p', { pluginDir, dataDir, trash }).fs();
+
+    await fs.trash('record.txt');
+
+    // 交给回收站的是 resolveWrite 解析出来的绝对路径，不是原样字符串。
+    expect(trashed).toEqual([resolve(dataDir, 'record.txt')]);
+    // 假回收站没真删：文件原样留在盘上，说明 trash 只把路径交出去，不当永久删除。
+    expect(readFileSync(join(dataDir, 'record.txt'), 'utf8')).toBe('keep');
+  });
+
+  it('越界路径按 remove 同一套拒绝，不调回收站函数、外部文件不动', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'assistant-fs-trash-deny-'));
+    const pluginDir = join(root, 'plugin');
+    const dataDir = join(root, 'data');
+    const outside = join(root, 'outside');
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(outside, 'secret.txt'), 'secret');
+    const trashed: string[] = [];
+    const trash = (path: string): Promise<void> => {
+      trashed.push(path);
+      return Promise.resolve();
+    };
+    const fs = createPluginCapabilities('p', { pluginDir, dataDir, trash }).fs();
+
+    await expect(fs.trash(join(outside, 'secret.txt'))).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+    // 越界在碰回收站之前就拒掉，绝不用「送回收站」把外部文件挪走。
+    expect(trashed).toEqual([]);
+    expect(readFileSync(join(outside, 'secret.txt'), 'utf8')).toBe('secret');
+  });
+
+  it('回收站函数抛错时 trash 抛错、文件原样保留', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'assistant-fs-trash-fail-'));
+    const pluginDir = join(root, 'plugin');
+    const dataDir = join(root, 'data');
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(join(dataDir, 'keep.txt'), 'keep');
+    const trash = (): Promise<void> =>
+      Promise.reject(new AppError(CAP_ERROR_FS_TRASH_UNAVAILABLE, '回收站不可用，文件保留'));
+    const fs = createPluginCapabilities('p', { pluginDir, dataDir, trash }).fs();
+
+    await expect(fs.trash('keep.txt')).rejects.toMatchObject({
+      code: CAP_ERROR_FS_TRASH_UNAVAILABLE,
+    });
+    // 回收站失败不降级成永久删除：文件还在。
+    expect(readFileSync(join(dataDir, 'keep.txt'), 'utf8')).toBe('keep');
+  });
+
+  it('只读根里的路径同样按越界拒绝（与 remove 同一套），不调回收站', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'assistant-fs-trash-readonly-'));
+    const pluginDir = join(root, 'plugin');
+    const dataDir = join(root, 'data');
+    const declared = join(root, 'declared');
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(declared, { recursive: true });
+    writeFileSync(join(declared, 'asset.bin'), 'asset');
+    const trashed: string[] = [];
+    const trash = (path: string): Promise<void> => {
+      trashed.push(path);
+      return Promise.resolve();
+    };
+    const fs = createPluginCapabilities('p', {
+      pluginDir,
+      dataDir,
+      readonlyAllow: [declared],
+      trash,
+    }).fs();
+
+    await expect(fs.trash(join(declared, 'asset.bin'))).rejects.toMatchObject({
+      code: CAP_ERROR_FS_OUT_OF_SCOPE,
+    });
+    expect(trashed).toEqual([]);
+    expect(readFileSync(join(declared, 'asset.bin'), 'utf8')).toBe('asset');
+  });
+});
+
+describe('M4-安 1 三种越权探针：装载阶段失败，不静默降级', () => {
   it('读隔壁插件目录：ctx.fs 越界，AppError 带插件名与原因', async () => {
     const { host, manifest } = makeProbe('读隔壁插件目录', 'read-neighbor');
     await host.start(manifest);
@@ -151,7 +242,7 @@ describe('M4-安1 三种越权探针：装载阶段失败，不静默降级', ()
   });
 });
 
-describe('M4-安1 scope 能力收窄', () => {
+describe('M4-安 1 scope 能力收窄', () => {
   it('ctx.fs 相对路径落在私有目录，绝对路径越界被拒', async () => {
     const root = mkdtempSync(join(tmpdir(), 'assistant-fs-'));
     const pluginDir = join(root, 'plugin');
