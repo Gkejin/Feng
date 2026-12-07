@@ -74,7 +74,8 @@ export function SessionCleanupPanel() {
       </div>
       <p className="s04-note">
         只列风和 Marvis
-        干活留下的对话，别的对话不列也不碰；清理掉的对话移到电脑的回收站，误删了能从那里还原。
+        干活留下的对话，别的对话不列也不碰；清理掉的文件和临时项移到电脑的回收站，能从那里还原；Marvis
+        对话由 Marvis 自己删，删了不能还原。
       </p>
       <div className="settings-group-fields">
         {state.sessions.map((row) => (
