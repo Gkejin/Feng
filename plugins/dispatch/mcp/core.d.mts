@@ -4,7 +4,7 @@ export declare const SCHEDULER_TOOL_NAMES: readonly string[];
 export declare const COMMANDER_TOOL_NAMES: readonly string[];
 export declare const EXECUTOR_TOOL_NAMES: readonly string[];
 export declare const KNOWLEDGE_TOOL_NAMES: readonly string[];
-/** 管家群里的风才有的六个管家工具。 */
+/** 管家群里的风才有的工具：六个管家工具加资料库的搜笔记、读原文。 */
 export declare const BUTLER_TOOL_NAMES: readonly string[];
 export declare const TOOL_NAMES: readonly string[];
 

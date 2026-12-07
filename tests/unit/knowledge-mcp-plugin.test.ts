@@ -13,6 +13,7 @@ interface KnowledgeMcpDeps {
     question: string,
     limit: number,
     filters?: Record<string, unknown>,
+    options?: Record<string, unknown>,
   ) => Promise<Record<string, unknown>>;
   validate: (directory: string, node: string) => Promise<string>;
   readFile: () => Promise<string>;
@@ -38,16 +39,18 @@ const GRAPH: KnowledgeGraph = {
 
 function deps(overrides: Partial<KnowledgeMcpDeps> = {}) {
   const asked: { question: string; limit: number; filters?: Record<string, unknown> }[] = [];
+  const optionCalls: Record<string, unknown>[] = [];
   const validated: string[] = [];
   const value: KnowledgeMcpDeps = {
     directory: () => Promise.resolve(DIR),
     graph: () => Promise.resolve(GRAPH),
-    search: (_directory, question, limit, filters) => {
+    search: (_directory, question, limit, filters, options) => {
       asked.push({
         question,
         limit,
         ...(filters === undefined || Object.keys(filters).length === 0 ? {} : { filters }),
       });
+      if (options !== undefined) optionCalls.push(options);
       return Promise.resolve({
         passages: [
           {
@@ -76,7 +79,7 @@ function deps(overrides: Partial<KnowledgeMcpDeps> = {}) {
     platform: 'win32',
     ...overrides,
   };
-  return { value, asked, validated };
+  return { value, asked, validated, optionCalls };
 }
 
 describe('各家 AI 搜索笔记', () => {
@@ -92,6 +95,37 @@ describe('各家 AI 搜索笔记', () => {
       expect.objectContaining({ file: '记忆/界面.md', heading: '按钮', startLine: 2, endLine: 3 }),
     ]);
     expect(JSON.stringify(result)).not.toContain(SECRET);
+  });
+
+  it('统一索引的模式翻成中文；smart 请求把开关传给检索', async () => {
+    const record: Record<string, unknown> = {};
+    const fake = deps({
+      search: (_directory, _question, _limit, _filters, options) => {
+        record['options'] = options ?? {};
+        return Promise.resolve({ passages: [], mode: 'chat' });
+      },
+    });
+    const result = await handleKnowledgeMcp(
+      { type: 'knowledge', op: 'search', question: '按钮', smart: true },
+      fake.value,
+    );
+    expect(record['options']).toEqual({ smart: true });
+    expect(result['mode']).toBe('索引加对话模型扩词重排');
+
+    for (const [mode, label] of [
+      ['literal', '字面与标题索引'],
+      ['vector', '含可选向量混合'],
+      ['chat+vector', '含可选向量混合'],
+    ] as const) {
+      const one = deps({
+        search: () => Promise.resolve({ passages: [], mode }),
+      });
+      const answer = await handleKnowledgeMcp(
+        { type: 'knowledge', op: 'search', question: '按钮' },
+        one.value,
+      );
+      expect(answer['mode']).toBe(label);
+    }
   });
 
   it('目录、标题、标签筛选转给检索，结果带目录、标题路径和标签', async () => {

@@ -1,0 +1,293 @@
+/**
+ * 知识库主力对话模型：解析 knowledge.chatModel、按需扩词、挑段重排、问答。
+ * 只认设置里的服务编号/模型名或 'feng'（复用风当前模型），密钥只从外面注入，
+ * 不发网络之外的请求、不碰文件；模型失败、超时一律回退，绝不把错误抛给搜索。
+ */
+import {
+  KNOWLEDGE_CHAT_REUSE_FENG,
+  normalizeBaseUrl,
+  parseModelServices,
+  resolveModelChoice,
+} from '@feng/contracts';
+
+/** 一次扩词、挑段或问答最多等这么久，超时就退回字面结果。 */
+export const CHAT_TIMEOUT_MS = 20_000;
+/** 扩词和挑段给的候选关键词条数。 */
+export const EXPAND_MIN = 3;
+export const EXPAND_MAX = 6;
+/** 字面命中少于这个数才按需找对话模型补搜（smart 请求不受这个门槛限制）。 */
+export const LITERAL_HIT_THRESHOLD = 3;
+/** 回包 mode 的机器值；文案由知识库接口层翻译成中文。 */
+export const MODE_LITERAL = 'literal';
+export const MODE_CHAT = 'chat';
+export const MODE_VECTOR = 'vector';
+export const MODE_CHAT_VECTOR = 'chat+vector';
+
+const EXPAND_INSTRUCTIONS =
+  '你是检索助手。把用户的口语提问拆成 3 到 6 个互不相干的检索关键词，' +
+  '每个都要是能在资料里直接找到的名词或短语，不要解释、不要编号、不要问句。只回 JSON 数组，例如 ["关键词一","关键词二"]。';
+const RERANK_INSTRUCTIONS =
+  '你是检索助手。下面每段资料前有编号，按和用户问题的相关程度挑出最相关的前几段，' +
+  '按相关度从高到低只回这些编号组成的 JSON 数组，例如 [3,1]；一段都不相关就回 []。不要解释。';
+const ANSWER_INSTRUCTIONS =
+  '只按给出的资料回答用户的问题，回答里引到的地方标出段号；资料里没有就说没有，不要猜、不要用外部知识。';
+
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function text(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+/** 打码：把密钥原文换成星号，错误和发给界面的文字都不回显明文。 */
+export function redactSecrets(value, secrets = []) {
+  let result = typeof value === 'string' ? value : String(value ?? '');
+  for (const secret of Array.isArray(secrets) ? secrets : []) {
+    const raw = text(secret);
+    if (raw.length >= 4 && result.includes(raw)) result = result.split(raw).join('***');
+  }
+  return result;
+}
+
+/**
+ * 风当前模型的两种来路：基座的 fengLaunch（带明文密钥、只留内存），
+ * 或数据文件夹「设置/风/设置.json」里的模型段。缺接口、地址或模型名都当没配。
+ */
+function parseFengConfig(value) {
+  if (!isRecord(value)) return null;
+  let api;
+  let baseUrl;
+  let model;
+  let apiKey;
+  if (isRecord(value['模型'])) {
+    const fromFile = value['模型'];
+    api = text(fromFile['接口']);
+    baseUrl = text(fromFile['地址']);
+    model = text(fromFile['模型名']);
+    apiKey = typeof fromFile['密钥'] === 'string' ? fromFile['密钥'].trim() : '';
+  } else {
+    api = text(value['api']);
+    baseUrl = text(value['baseUrl']);
+    model = text(value['model']);
+    apiKey = typeof value['apiKey'] === 'string' ? value['apiKey'].trim() : '';
+  }
+  if (api !== 'anthropic-messages' && api !== 'openai-completions') return null;
+  if (baseUrl === '' || model === '') return null;
+  return {
+    api,
+    baseUrl: normalizeBaseUrl(
+      api === 'anthropic-messages' ? 'anthropic' : 'openai-compatible',
+      baseUrl,
+    ),
+    model,
+    apiKey,
+    secretRef: 0,
+  };
+}
+
+/**
+ * 解析主力对话模型。空串是不启用；'feng' 复用风当前模型；
+ * 其余按「服务编号/模型名」在模型服务清单里找，密钥编号交给外面解。
+ */
+export function resolveChatTarget(rawChoice, deps = {}) {
+  const raw = text(rawChoice);
+  if (raw === '') return null;
+  if (raw === KNOWLEDGE_CHAT_REUSE_FENG) return parseFengConfig(deps.fengConfig);
+  let services = Array.isArray(deps.services) ? deps.services : [];
+  if (typeof deps.services === 'string') services = parseModelServices(deps.services).services;
+  const chosen = resolveModelChoice(services, raw);
+  if (chosen === null) return null;
+  const type = chosen.service.type;
+  return {
+    api: type === 'anthropic' ? 'anthropic-messages' : 'openai-completions',
+    baseUrl: normalizeBaseUrl(type, chosen.service.baseUrl),
+    model: chosen.model,
+    apiKey: '',
+    secretRef: chosen.service.secretRef,
+  };
+}
+
+/** 两家的对话接口各拼一份请求；本机、局域网免密服务不带鉴权头。 */
+export function chatRequest(target, instructions, userText) {
+  const apiKey = text(target?.apiKey);
+  if (target?.api === 'anthropic-messages') {
+    return {
+      url: target.baseUrl + '/v1/messages',
+      headers: {
+        'content-type': 'application/json',
+        'anthropic-version': '2023-06-01',
+        ...(apiKey === '' ? {} : { 'x-api-key': apiKey }),
+      },
+      body: JSON.stringify({
+        model: target.model,
+        max_tokens: 1024,
+        system: instructions,
+        messages: [{ role: 'user', content: userText }],
+      }),
+    };
+  }
+  return {
+    url: target.baseUrl + '/chat/completions',
+    headers: {
+      'content-type': 'application/json',
+      ...(apiKey === '' ? {} : { Authorization: 'Bearer ' + apiKey }),
+    },
+    body: JSON.stringify({
+      model: target.model,
+      max_tokens: 1024,
+      messages: [
+        { role: 'system', content: instructions },
+        { role: 'user', content: userText },
+      ],
+    }),
+  };
+}
+
+/** 取回模型回的第一段文字：Anthropic 的 content 块，OpenAI 兼容的 choices。 */
+export function chatTextFrom(body) {
+  if (!isRecord(body)) return null;
+  if (Array.isArray(body['content'])) {
+    const block = body['content'].find((item) => isRecord(item) && item['type'] === 'text');
+    if (isRecord(block) && typeof block['text'] === 'string') return block['text'];
+  }
+  const choices = body['choices'];
+  if (Array.isArray(choices) && isRecord(choices[0]) && isRecord(choices[0]['message'])) {
+    const content = choices[0]['message']['content'];
+    if (typeof content === 'string') return content;
+  }
+  return null;
+}
+
+/** 受控调用：带超时与打码；失败只回 null，不带服务商原文、不带密钥。 */
+async function callChat(target, instructions, userText, options = {}) {
+  if (!isRecord(target) || text(target.baseUrl) === '' || text(target.model) === '') return null;
+  const fetchImpl = typeof options.fetch === 'function' ? options.fetch : globalThis.fetch;
+  if (typeof fetchImpl !== 'function') return null;
+  const secrets = [target.apiKey];
+  const scrub = (value) => redactSecrets(value, secrets);
+  const request = chatRequest(target, instructions, scrub(userText));
+  const timeoutMs =
+    typeof options.timeoutMs === 'number' &&
+    Number.isFinite(options.timeoutMs) &&
+    options.timeoutMs > 0
+      ? options.timeoutMs
+      : CHAT_TIMEOUT_MS;
+  const controller = new globalThis.AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetchImpl(request.url, {
+      method: 'POST',
+      headers: request.headers,
+      body: request.body,
+      signal: controller.signal,
+    });
+    if (!response || response.ok !== true) return null;
+    const body = await response.json();
+    const reply = chatTextFrom(body);
+    return reply === null ? null : scrub(reply);
+  } catch {
+    return null;
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
+/** 从模型回话里抠出 JSON 数组；没写数组就按顿号、逗号、换行拆。 */
+function listFrom(reply) {
+  const raw = String(reply ?? '').trim();
+  const start = raw.indexOf('[');
+  const end = raw.lastIndexOf(']');
+  if (start >= 0 && end > start) {
+    try {
+      const parsed = JSON.parse(raw.slice(start, end + 1));
+      if (Array.isArray(parsed)) return parsed;
+    } catch {
+      // 后面按分隔符再试一次。
+    }
+  }
+  const stripped = raw.replace(/^\s*[-*]\s*/gmu, '').replace(/\s+/gu, ' ');
+  if (stripped === '') return [];
+  return stripped
+    .split(/[,，、\n]+/u)
+    .map((part) => part.trim())
+    .filter((part) => part !== '');
+}
+
+/** 口语提问拆成检索关键词；模型出错、超时、回得不是数组都回 null，调用方照字面结果走。 */
+export async function expandQuery(question, target, options = {}) {
+  const reply = await callChat(
+    target,
+    EXPAND_INSTRUCTIONS,
+    '用户的问题：' + String(question ?? ''),
+    options,
+  );
+  if (reply === null) return null;
+  const terms = [];
+  for (const item of listFrom(reply)) {
+    const value = text(item);
+    if (value === '' || terms.includes(value)) continue;
+    terms.push(value.slice(0, 80));
+    if (terms.length >= EXPAND_MAX) break;
+  }
+  return terms.length > 0 ? terms : null;
+}
+
+/**
+ * 挑最相关的前 N 段。失败、超时、编号不认都回原序，并标 ok:false；
+ * 绝不因为模型抽风让搜索报错，也不会把密钥回给调用方。
+ */
+export async function rerankPassages(passages, question, target, options = {}) {
+  const list = Array.isArray(passages) ? passages : [];
+  const asked = Number(options.topN);
+  const topN = Number.isFinite(asked) && asked > 0 ? Math.trunc(asked) : list.length;
+  const fallback = list.slice(0, topN);
+  if (list.length === 0) return { ok: false, passages: fallback };
+  const secrets = [target?.apiKey];
+  const lines = list
+    .map(
+      (passage, index) =>
+        index + 1 + '. ' + redactSecrets(String(passage?.text ?? ''), secrets).slice(0, 400),
+    )
+    .join('\n');
+  const reply = await callChat(
+    target,
+    RERANK_INSTRUCTIONS,
+    '用户的问题：' +
+      String(question ?? '') +
+      '\n备选段落：\n' +
+      lines +
+      '\n只要前 ' +
+      topN +
+      ' 段的编号。',
+    options,
+  );
+  if (reply === null) return { ok: false, passages: fallback };
+  const picked = [];
+  for (const item of listFrom(reply)) {
+    const index = Number(String(item).replace(/[^0-9]/gu, ''));
+    if (!Number.isInteger(index) || index < 1 || index > list.length || picked.includes(index))
+      continue;
+    picked.push(index);
+    if (picked.length >= topN) break;
+  }
+  if (picked.length === 0) return { ok: false, passages: fallback };
+  return { ok: true, passages: picked.map((index) => list[index - 1]) };
+}
+
+/** 问答与扩词、挑段用同一位模型；给它的原文由调用方先打码。 */
+export async function answerQuestion(question, passages, target, options = {}) {
+  if (!isRecord(target)) return { ok: false, answer: '', reason: '还没配知识库用的对话模型' };
+  const list = Array.isArray(passages) ? passages : [];
+  const context = list
+    .map((passage, index) => '[' + (index + 1) + '] ' + String(passage?.text ?? ''))
+    .join('\n\n');
+  const reply = await callChat(
+    target,
+    ANSWER_INSTRUCTIONS,
+    '用户的问题：' + String(question ?? '') + '\n\n资料段落：\n' + context,
+    options,
+  );
+  if (reply === null) return { ok: false, answer: '', reason: '模型没回或超时，先看检索到的原文' };
+  return { ok: true, answer: reply };
+}

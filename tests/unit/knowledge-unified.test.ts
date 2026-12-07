@@ -48,6 +48,7 @@ interface Passage {
 interface McpResult {
   passages: Passage[];
   text: string;
+  mode: string;
 }
 interface Service {
   mcp: (command: Record<string, unknown>) => Promise<McpResult>;
@@ -139,10 +140,11 @@ afterAll(() => {
 });
 
 describe('知识库统一入口', () => {
-  it('三个范围各搜得到一条', async () => {
+  it('三个范围各搜得到一条，默认回包写明走的是字面与标题索引', async () => {
     for (const 标记 of ['记忆星标甲', '结构星标乙', '机制星标丙']) {
       const 结果 = await mcp({ type: 'knowledge', op: 'search', question: 标记, limit: 5 });
       expect(结果.passages.some((passage) => passage.text.includes(标记))).toBe(true);
+      expect(结果.mode).toBe('字面与标题索引');
     }
   });
 

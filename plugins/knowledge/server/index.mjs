@@ -10,8 +10,12 @@ import { fileURLToPath } from 'node:url';
 import {
   askHost,
   BUTLER_SECRET_SERVICE,
+  FENG_MODEL_SETTING_KEY,
+  KNOWLEDGE_CHAT_REUSE_FENG,
+  KNOWLEDGE_CHAT_SETTING_KEY,
   KNOWLEDGE_EMBEDDING_SETTING_KEY,
   MODEL_SERVICES_SETTING_KEY,
+  normalizeBaseUrl,
   parseModelServices,
   resolveModelChoice,
 } from '@feng/contracts';
@@ -27,6 +31,17 @@ import {
 import { passageKey, createKnowledgeIndexer, mergeByRank } from './knowledge-embeddings.mjs';
 import { handleKnowledgeMcp } from './knowledge-mcp.mjs';
 import { KNOWLEDGE_COMMAND_EVENT, handleKnowledgeCommand } from './commands.mjs';
+import {
+  LITERAL_HIT_THRESHOLD,
+  MODE_CHAT,
+  MODE_CHAT_VECTOR,
+  MODE_LITERAL,
+  MODE_VECTOR,
+  answerQuestion,
+  expandQuery,
+  rerankPassages,
+  resolveChatTarget,
+} from './knowledge-chat.mjs';
 
 /** 扫描图留 30 秒：笔记改了，最多半分钟后资料库和各家 AI 就查得到新的。 */
 const KNOWLEDGE_GRAPH_TTL_MS = 30_000;
@@ -39,6 +54,10 @@ const SEARCH_DEFAULT = 5;
 const KNOWLEDGE_LOG_MAX_BYTES = 5 * 1024 * 1024;
 /** 日志写失败时发一条提醒，经事件送给界面；不拖累搜索结果。 */
 const KNOWLEDGE_LOG_ERROR_EVENT = 'knowledge/log-error';
+/** 知识库主力对话模型一次请求最多等这么久；超时就退回字面结果。 */
+const KNOWLEDGE_CHAT_TIMEOUT_MS = 20_000;
+/** 扩词后送去挑段的最大候选段数。 */
+const KNOWLEDGE_RERANK_CANDIDATES = 12;
 /** apps/知识库 的仓库根：只用于开发时找随包的默认范围配置。 */
 const KNOWLEDGE_BASE_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 /**
@@ -191,6 +210,74 @@ export default function apply(ctx, resources) {
       throw new Error('管家密钥服务不可用');
     }
     return service.reveal({ secretRef });
+  }
+
+  /** 注入或默认的 fetch：单测用它挡掉真实网络。 */
+  function chatFetch() {
+    const injected = resources?.chatFetch;
+    return typeof injected === 'function' ? injected : globalThis.fetch;
+  }
+
+  /** 注入或默认的模型请求超时。 */
+  function chatTimeoutMs() {
+    const injected = resources?.chatTimeoutMs;
+    return typeof injected === 'number' && Number.isFinite(injected) && injected > 0
+      ? injected
+      : KNOWLEDGE_CHAT_TIMEOUT_MS;
+  }
+
+  /**
+   * 复用风当前模型：先照 model-services 的 fengLaunch 口径读「feng.model」找服务和模型，
+   * 密钥由管家密钥服务解出（不新挂基座服务）；没选就退回读数据文件夹「设置/风/设置.json」。
+   */
+  async function fengChatConfig(values) {
+    const { services } = parseModelServices(values[MODEL_SERVICES_SETTING_KEY]);
+    const chosen = resolveModelChoice(services, values[FENG_MODEL_SETTING_KEY]);
+    if (chosen !== null) {
+      const type = chosen.service.type;
+      const target = {
+        api: type === 'anthropic' ? 'anthropic-messages' : 'openai-completions',
+        baseUrl: normalizeBaseUrl(type, chosen.service.baseUrl),
+        model: chosen.model,
+        apiKey: '',
+        secretRef: chosen.service.secretRef,
+      };
+      if (target.secretRef > 0) {
+        const revealed = await revealSecret(target.secretRef);
+        if (!isRecord(revealed) || revealed.ok !== true) return null;
+        target.apiKey = revealed.plaintext;
+      }
+      return target;
+    }
+    const dataDir = typeof resources?.dataDir === 'string' ? resources.dataDir.trim() : '';
+    if (dataDir === '') return null;
+    try {
+      const file = join(resolve(dataDir, '..', '..', '..'), '设置', '风', '设置.json');
+      const raw = await openFs({ readonlyAllow: [file] }).readText(file);
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * 这次搜索要用的主力对话模型。空串不启用；'feng' 复用风当前模型；
+   * 服务编号/模型名走模型服务清单，密钥由管家密钥服务解出明文。
+   * 任何一步配不上都回 null，搜索照旧走字面与标题索引。
+   */
+  async function chatTargetOf(values) {
+    const raw = textOf(values, KNOWLEDGE_CHAT_SETTING_KEY);
+    if (raw === '') return null;
+    const { services } = parseModelServices(values[MODEL_SERVICES_SETTING_KEY]);
+    const fengConfig = raw === KNOWLEDGE_CHAT_REUSE_FENG ? await fengChatConfig(values) : null;
+    const target = resolveChatTarget(raw, { services, fengConfig });
+    if (target === null) return null;
+    if (target.secretRef > 0) {
+      const revealed = await revealSecret(target.secretRef);
+      if (!isRecord(revealed) || revealed.ok !== true) return null;
+      return { ...target, apiKey: revealed.plaintext };
+    }
+    return target;
   }
 
   // 向量文件落在插件数据目录：经 ctx.fs() 默认可写作用域，不直接碰 fs。
@@ -525,28 +612,83 @@ export default function apply(ctx, resources) {
     return { nodes, links: [] };
   }
 
-  /** 一次搜索先查 apps/知识库 的索引（三个范围都在里面），查不到再退回扫资料文件夹。 */
-  async function findPassages(directory, question, values, limit, filters) {
-    const indexed = await indexedPassages(question, limit, filters);
+  /** 一次搜索先走毫秒级 SQLite 字面加标题索引；命中太少或带 smart 时按需扩词重排，向量仍是选填。 */
+  async function findPassages(directory, question, values, limit, filters, options = {}) {
+    const wanted = limit ?? SEARCH_DEFAULT;
+    const candidateLimit = Math.max(wanted, LITERAL_HIT_THRESHOLD);
+    const indexed = await indexedPassages(question, candidateLimit, filters);
+    const chatTarget = await chatTargetOf(values);
     const semanticOn = semanticChoice(values) !== null;
-    if (!semanticOn) {
-      if (indexed !== null && indexed.length > 0) {
-        return { passages: indexed, semantic: { state: 'off' } };
+    const needChat =
+      chatTarget !== null &&
+      indexed !== null &&
+      (options.smart === true || indexed.length < LITERAL_HIT_THRESHOLD);
+    let passages = [];
+    let usedChat = false;
+    if (needChat) {
+      try {
+        const terms = await expandQuery(question, chatTarget, {
+          fetch: chatFetch(),
+          timeoutMs: chatTimeoutMs(),
+        });
+        const pool = [...indexed];
+        if (Array.isArray(terms) && terms.length > 0) {
+          const extra = await indexedPassages(terms.join(' '), candidateLimit, filters);
+          if (extra !== null) {
+            const seen = new Set(pool.map((item) => `${item.path}:${item.startLine}`));
+            for (const item of extra) {
+              const key = `${item.path}:${item.startLine}`;
+              if (!seen.has(key)) {
+                seen.add(key);
+                pool.push(item);
+              }
+            }
+          }
+        }
+        const ranked = await rerankPassages(
+          pool.slice(0, KNOWLEDGE_RERANK_CANDIDATES),
+          question,
+          chatTarget,
+          {
+            fetch: chatFetch(),
+            timeoutMs: chatTimeoutMs(),
+            topN: wanted,
+          },
+        );
+        if (ranked.ok) {
+          passages = ranked.passages;
+          usedChat = true;
+        }
+      } catch {
+        // 模型那半绝不往外抛；这里兜底，命中照字面结果来。
       }
-      const graph = await getKnowledgeGraph(directory);
-      const keyword = searchPassages(question, { graph, limit: 20 });
-      return { passages: keyword.slice(0, limit), semantic: { state: 'off' } };
     }
-    // 选了按意思找的模型：字面命中和语义命中两路都算，状态照搬语义那一路。
+    if (passages.length === 0) passages = (indexed ?? []).slice(0, wanted);
+    if (!semanticOn) {
+      if (passages.length === 0) {
+        const graph = await getKnowledgeGraph(directory);
+        passages = searchPassages(question, { graph, limit: 20, ...(filters ?? {}) }).slice(
+          0,
+          wanted,
+        );
+      }
+      return { passages, semantic: { state: 'off' }, mode: usedChat ? MODE_CHAT : MODE_LITERAL };
+    }
+    // 选了向量模型：字面（或扩词后的）和语义两路按倒数排名合并，状态照语义那一路。
     const graph = await getKnowledgeGraph(directory);
-    const keyword = searchPassages(question, { graph, limit: 20 });
-    const literal = indexed !== null && indexed.length > 0 ? indexed : keyword;
+    const keyword = searchPassages(question, { graph, limit: 20, ...(filters ?? {}) });
+    const base =
+      passages.length > 0 ? passages : indexed !== null && indexed.length > 0 ? indexed : keyword;
     const semantic = await semanticPassages(question, graph, values);
-    const passages = mergeByRank(
-      [literal, semantic.passages],
+    const merged = mergeByRank(
+      [base, semantic.passages],
       (passage) => `${passage.path}:${passage.startLine}`,
-    ).slice(0, limit);
-    return { passages, semantic: semantic.status };
+    ).slice(0, wanted);
+    return {
+      passages: merged,
+      semantic: semantic.status,
+      mode: usedChat ? MODE_CHAT_VECTOR : MODE_VECTOR,
+    };
   }
 
   /** 记一笔在途请求：卸载后只标记，不再写缓存。 */
@@ -560,17 +702,17 @@ export default function apply(ctx, resources) {
     }
   }
 
-  async function search(directory, question, limit = SEARCH_DEFAULT) {
+  async function search(directory, question, limit = SEARCH_DEFAULT, options = {}) {
     return tracked(async () => {
       const { values } = await getSettings();
-      return findPassages(directory, question, values, limit);
+      return findPassages(directory, question, values, limit, undefined, options);
     });
   }
 
-  async function passages(directory, question, limit = SEARCH_DEFAULT) {
+  async function passages(directory, question, limit = SEARCH_DEFAULT, options = {}) {
     return tracked(async () => {
       const { values } = await getSettings();
-      return findPassages(directory, question, values, limit);
+      return findPassages(directory, question, values, limit, undefined, options);
     });
   }
 
@@ -672,8 +814,8 @@ export default function apply(ctx, resources) {
         return typeof value === 'string' && isAbsolute(value) ? value : null;
       },
       graph: mcpGraph,
-      search: async (directory, question, limit, filters) =>
-        findPassages(directory, question, (await getSettings()).values, limit, filters),
+      search: async (directory, question, limit, filters, options) =>
+        findPassages(directory, question, (await getSettings()).values, limit, filters, options),
       validate: async (directory, node) => {
         const { roots } = await knowledgeScope();
         const scoped = adaptFs(openFs({ readonlyAllow: roots }));
@@ -718,7 +860,25 @@ export default function apply(ctx, resources) {
     });
   }
 
-  const service = { search, passages, recommend, graph, images, mcp };
+  /** 问答与扩词、挑段共用同一位主力对话模型；原文先经 @feng/redact 打码再发。 */
+  async function ask(question, passages) {
+    return tracked(async () => {
+      const { values } = await getSettings();
+      const target = await chatTargetOf(values);
+      if (target === null) {
+        return { ok: false, answer: '', reason: '还没配知识库问答用的主力对话模型' };
+      }
+      const clean = Array.isArray(passages)
+        ? passages.map((item) => ({ text: redact(String(item?.text ?? '')) }))
+        : [];
+      return answerQuestion(question, clean, target, {
+        fetch: chatFetch(),
+        timeoutMs: chatTimeoutMs(),
+      });
+    });
+  }
+
+  const service = { search, passages, recommend, graph, images, mcp, ask };
   const analyzeImage = hostImageAnalyzer(ctx, resources);
 
   const stopProvide =

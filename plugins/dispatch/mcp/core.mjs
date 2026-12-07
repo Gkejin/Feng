@@ -65,7 +65,7 @@ export const EXECUTOR_TOOL_NAMES = Object.freeze([
 ]);
 /**
  * 管家群里的风才有的：读日志、跑体检、看成员收发、读设置，改设置和开关插件要用户在确认卡上批。
- * 名字对到管家插件的六个工具（BUTLER-001 到 006）。
+ * 名字对到管家插件的六个工具（BUTLER-001 到 006）；管家也能用资料库的搜笔记、读原文。
  */
 const BUTLER_TOOLS = Object.freeze({
   butler_read_logs: 'BUTLER-001',
@@ -75,7 +75,10 @@ const BUTLER_TOOLS = Object.freeze({
   butler_change_setting: 'BUTLER-005',
   butler_toggle_plugin: 'BUTLER-006',
 });
-export const BUTLER_TOOL_NAMES = Object.freeze(Object.keys(BUTLER_TOOLS));
+export const BUTLER_TOOL_NAMES = Object.freeze([
+  ...Object.keys(BUTLER_TOOLS),
+  ...KNOWLEDGE_TOOL_NAMES,
+]);
 /** 管家工具结果最多等这么久：体检要跑一会儿。 */
 const BUTLER_WAIT_MS = 20_000;
 const BUTLER_POLL_MS = 200;
@@ -887,7 +890,8 @@ export function checkToolArgs(name, args) {
 
 export function toolNamesFor(role, options = {}) {
   const base = role === 'executor' ? EXECUTOR_TOOL_NAMES : TOOL_NAMES;
-  return options.butler === true ? [...base, ...BUTLER_TOOL_NAMES] : base;
+  // 主脑名单本来就含资料库两件；管家名单也含它们，合起来要去重。
+  return options.butler === true ? [...new Set([...base, ...BUTLER_TOOL_NAMES])] : base;
 }
 
 /** 管家状态里按请求编号认领这一次的工具结果。 */
@@ -1980,10 +1984,7 @@ export function createMcpServer(options = {}) {
         return ok(id, toolResult({ error: `参数不对：${argProblem}` }, true));
       }
       try {
-        if (BUTLER_TOOL_NAMES.includes(name)) {
-          const { value, isError } = await callButler(name, args);
-          return ok(id, toolResult(value, isError));
-        }
+        // 资料库两件同时列在管家名单里，先按知识库那条线走，别误发给管家插件。
         if (KNOWLEDGE_TOOL_NAMES.includes(name)) {
           if (knowledge === null) {
             return ok(id, toolResult({ error: '这里连不上风，查不了知识库' }, true));
@@ -1991,6 +1992,10 @@ export function createMcpServer(options = {}) {
           const built = knowledgeCommandFor(name, args);
           if (built.error !== undefined) return ok(id, toolResult({ error: built.error }, true));
           return ok(id, toolResult(await knowledge(built.command)));
+        }
+        if (BUTLER_TOOL_NAMES.includes(name)) {
+          const { value, isError } = await callButler(name, args);
+          return ok(id, toolResult(value, isError));
         }
         if (name in CENTER_ACTIONS) {
           const who = typeof args['who'] === 'string' ? args['who'].trim() : '';

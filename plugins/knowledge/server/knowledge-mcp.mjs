@@ -5,6 +5,7 @@ import {
   mergeKnowledgePassages,
   searchPassages,
 } from './knowledge-search.mjs';
+import { MODE_CHAT, MODE_CHAT_VECTOR, MODE_LITERAL, MODE_VECTOR } from './knowledge-chat.mjs';
 /**
  * 给各家 AI 的搜索笔记、读原文：经本机管道来，外壳按设置里的知识目录答。
  * 只读不写；返回的原文先打码，笔记里写着的密钥、令牌不会跟着发给模型服务商。
@@ -31,6 +32,16 @@ function samePath(left, right, platform) {
     ? left.toLocaleLowerCase() === right.toLocaleLowerCase()
     : left === right;
 }
+/** 统一索引的三种说法：字面与标题、对话模型扩词重排、可选向量混合。 */
+const MODE_LABELS = Object.freeze({
+  [MODE_LITERAL]: '字面与标题索引',
+  [MODE_CHAT]: '索引加对话模型扩词重排',
+  [MODE_VECTOR]: '含可选向量混合',
+  [MODE_CHAT_VECTOR]: '含可选向量混合',
+});
+function modeLabel(mode) {
+  return MODE_LABELS[mode] ?? mode;
+}
 export async function handleKnowledgeMcp(command, deps) {
   const directory = await deps.directory();
   if (directory === null) {
@@ -43,7 +54,9 @@ export async function handleKnowledgeMcp(command, deps) {
       ...(command.heading === undefined ? {} : { heading: command.heading }),
       ...(command.tags === undefined ? {} : { tags: command.tags }),
     });
-    const found = await deps.search(directory, command.question, limit, filters);
+    const found = await deps.search(directory, command.question, limit, filters, {
+      smart: command.smart === true,
+    });
     let passages = found.passages ?? [];
     const graph = await deps.graph(directory);
     if (Object.keys(filters).length > 0) {
@@ -51,7 +64,10 @@ export async function handleKnowledgeMcp(command, deps) {
       const keyword = searchPassages(command.question, { graph, limit: 20, ...filters });
       passages = mergeKnowledgePassages([passages, keyword], filters).slice(0, limit);
     }
-    let mode = modeOf(found.semantic);
+    let mode =
+      typeof found.mode === 'string' && found.mode !== ''
+        ? modeLabel(found.mode)
+        : modeOf(found.semantic);
     const skipped = graph.skipped;
     if (skipped && skipped.count > 0) {
       mode += `；有 ${skipped.count} 篇没进搜索：${skipped.reasons.join('、')}`;

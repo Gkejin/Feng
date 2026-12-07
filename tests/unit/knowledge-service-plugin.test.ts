@@ -24,6 +24,7 @@ interface KnowledgeService {
     directory: string,
     question: string,
     limit?: number,
+    options?: Record<string, unknown>,
   ): Promise<{ passages: { path: string; text: string }[]; semantic: unknown }>;
   passages(directory: string, question: string, limit?: number): Promise<unknown>;
   recommend(path: string, options?: Record<string, unknown>): Promise<unknown>;
@@ -36,6 +37,7 @@ interface KnowledgeService {
     options?: Record<string, unknown>,
   ): Promise<unknown>;
   mcp(command: Record<string, unknown>): Promise<unknown>;
+  ask(question: string, passages: { text: string }[]): Promise<unknown>;
 }
 
 interface Applied {
@@ -206,6 +208,19 @@ describe('资料库插件服务适配层', () => {
     expect(images[0]?.['width']).toBeUndefined();
     expect(images[0]?.['height']).toBeUndefined();
     expect(images[0]?.['color']).toBeUndefined();
+  });
+
+  it('没配主力对话模型时 ask 直说原因，search 带 smart 也照常按字面返回', async () => {
+    const knowledgeDir = makeTempDir('knowledge-dir-');
+    const dataDir = makeTempDir('knowledge-data-');
+    mkdirSync(knowledgeDir, { recursive: true });
+    writeFileSync(join(knowledgeDir, '界面.md'), '# 界面\n\n按钮左对齐\n');
+    const { service } = await applyPlugin(knowledgeDir, dataDir);
+    const answer = await service.ask('按钮怎么对齐', [{ text: '按钮左对齐' }]);
+    expect(answer).toMatchObject({ ok: false });
+    expect(String((answer as { reason?: string }).reason)).toContain('主力对话模型');
+    const found = await service.search(knowledgeDir, '按钮怎么对齐', 5, { smart: true });
+    expect(found.passages.length).toBeGreaterThan(0);
   });
 
   it('dispose 后定时器为 0', async () => {
