@@ -11,7 +11,6 @@ import {
   EMPTY_APPROVALS_STORE,
   EMPTY_TIMELINE,
   EMPTY_WORKSPACE,
-  messageOf,
   pendingCards,
   requestOpenInbox,
   shownSessionId,
@@ -31,6 +30,7 @@ import {
   type WorkspaceService,
 } from '@host';
 import { applyEvent } from './reducer';
+import { sendFailureText } from './send-failure';
 
 export type GroupDialog = 'new' | 'settings' | null;
 
@@ -232,7 +232,7 @@ export function startGroups(host: PluginHost): Disposer {
         return true;
       } catch (error: unknown) {
         store.setState({
-          sendError: `没能发出这条消息：${messageOf(error)}。消息还在输入框里，再点「发送」试试`,
+          sendError: sendFailureText('send', error),
         });
         return false;
       }
@@ -259,7 +259,7 @@ export function startGroups(host: PluginHost): Disposer {
         return true;
       } catch (error: unknown) {
         store.setState({
-          sendError: `没能把这条排进队：${messageOf(error)}。消息还在输入框里，再发一次试试`,
+          sendError: sendFailureText('enqueue', error),
         });
         return false;
       }

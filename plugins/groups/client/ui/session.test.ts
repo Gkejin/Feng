@@ -197,3 +197,24 @@ describe('群插件界面：往前翻页没要到', () => {
     expect(store.getState().timelines['s-a']?.loadingOlder).toBe(false);
   });
 });
+
+describe('群插件界面：发话没成', () => {
+  it('提示说人话：后台没连上不贴错误码，消息留在输入框里', async () => {
+    const { host, push, workspace } = fakeHost();
+    (host.backend as { command: (payload: Record<string, unknown>) => Promise<unknown> }).command =
+      (payload) =>
+        payload['op'] === 'send'
+          ? Promise.reject(
+              new Error(
+                "Error invoking remote method 'feng:groups-command': AppError: [BASE_DISCONNECTED] 基座连接已关闭，插件命令没发出去。",
+              ),
+            )
+          : Promise.resolve(undefined);
+    stop = startGroups(host);
+    push('groups/state', state('g-a', [{ id: 's-a', groupId: 'g-a', title: '甲', updatedAt: 1 }]));
+    expect(await workspace().send('你好')).toBe(false);
+    expect(workspace().store.getState().sendError).toBe(
+      '没能发出这条消息：风的后台没连上，稍等一下。消息还在输入框里，再点「发送」试试',
+    );
+  });
+});
