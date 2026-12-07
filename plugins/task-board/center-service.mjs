@@ -36,7 +36,9 @@ import {
   taskCard,
   touchScheduler,
   viewCenter,
+  commitChecked,
 } from './center.mjs';
+import { checkCommits, runGitWith } from './server/commit-check.mjs';
 
 /** 界面上看最近多少条事件；存档里全都留着。 */
 export const RECENT_EVENT_LIMIT = 200;
@@ -56,6 +58,7 @@ const ACTIONS = {
   heartbeat,
   attachWorktree,
   submit,
+  commitChecked,
   stuck,
   accept,
   reject,
@@ -73,6 +76,10 @@ const ACTIONS = {
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function str(value) {
+  return typeof value === 'string' ? value : '';
 }
 
 /**
@@ -143,7 +150,10 @@ export function createCenterService({
   store = null,
   now = Date.now,
   onChange = () => undefined,
+  exec = null,
 } = {}) {
+  /** 异步核提交号的 git 能力：基座注入的受控执行器，不在这里起进程。 */
+  const runGit = runGitWith(exec);
   let loaded = { meta: null, tasks: [], skipped: [] };
   let recent = [];
   /** 存档出的毛病，给界面看；整份读不出来时任务中心不接任何改动，免得空的盖掉存档里的。 */
@@ -343,6 +353,46 @@ export function createCenterService({
     return first.length > 160 ? `${first.slice(0, 160)}…` : first;
   }
 
+  /** 异步核提交号：和自动验收一样串行，一次只核一件；起进程走基座执行器，不卡事件循环。 */
+  let commitChecking = null;
+  function commitCheckOnce() {
+    if (commitChecking === null) {
+      commitChecking = runCommitChecks().finally(() => {
+        commitChecking = null;
+      });
+    }
+    return commitChecking;
+  }
+
+  async function runCommitChecks() {
+    const results = [];
+    for (;;) {
+      const picked = [...center.tasks.values()].find(
+        (task) => task.status === STATUS.submitted && task.commitCheck?.pending === true,
+      );
+      if (picked === undefined) break;
+      const pending = picked.commitCheck;
+      let check;
+      try {
+        check = await checkCommits(
+          picked,
+          Array.isArray(pending?.hashes) ? pending.hashes : [],
+          str(picked.submission?.summary),
+          runGit,
+        );
+      } catch {
+        // 执行器出意外按核不了处理：清掉待核放行，不误拒。
+        check = { reason: '', verified: false, files: [] };
+      }
+      results.push(
+        commit(undefined, () =>
+          commitChecked(center, { role: 'scheduler' }, { taskId: picked.id, check }, now()),
+        ),
+      );
+    }
+    return results;
+  }
+
   /**
    * 机器自动通过：sweep 挑中的那件，在它的工作副本里重跑验收命令，跑过就以调度身份通过，
    * 备注写「机器核过自动通过」和验收输出；没跑或没过就留给主会话，不再自动试。
@@ -350,8 +400,12 @@ export function createCenterService({
    */
   async function autoAcceptOnce() {
     if (autoAcceptRunning) return;
+    // 待核提交号的件先不自动验：核完、没退回的件才跑。
     const picked = [...center.tasks.values()].find(
-      (task) => task.status === STATUS.submitted && Number.isFinite(task.autoAcceptAt),
+      (task) =>
+        task.status === STATUS.submitted &&
+        Number.isFinite(task.autoAcceptAt) &&
+        task.commitCheck?.pending !== true,
     );
     if (picked === undefined) return;
     autoAcceptRunning = true;
@@ -442,7 +496,7 @@ export function createCenterService({
       delete cleanInput['__commanderBeatWho'];
     }
     const forceSave = beatWho !== '' || META_ONLY_ACTIONS.has(name);
-    return commit(
+    const result = commit(
       requestId,
       () => {
         if (beatWho !== '') commanderBeat(center, actor, { who: beatWho }, now());
@@ -450,6 +504,11 @@ export function createCenterService({
       },
       forceSave,
     );
+    // 交回后异步核提交号：把核对 promise 挂在回执上，要等核完再断言的调用方 await 它。
+    if (name === 'submit' && result.ok !== false) {
+      return { ...result, commitCheck: commitCheckOnce() };
+    }
+    return result;
   }
 
   const service = {
@@ -504,10 +563,15 @@ export function createCenterService({
         return { ok: false, error: storeProblem, events: [], changed: [], autoAccept: null };
       }
       const result = commit(requestId, () => sweep(center, now()));
-      // 自动验收串行跟在后面：sweep 照旧同步返回（看门狗、开库都这么用），
-      // 验收命令跑完再改状态；要等的调用方 await 这个 promise。
-      const autoAccept = autoAcceptOnce();
-      return { ...result, autoAccept };
+      // 先把交回的提交号异步核完，核过、没退回的件才做自动验收。
+      // 核完补跑一轮 sweep：头一轮 sweep 时提交号还没核完，机器自动通过的判断等核完才作数、
+      // 才按抽样挑件（autoAcceptCount 只在核完这一轮加）。sweep 照旧同步返回（看门狗、开库都这么用）。
+      const commitCheck = commitCheckOnce();
+      const autoAccept = commitCheck.then((checked) => {
+        if (checked.length > 0) commit(undefined, () => sweep(center, now()));
+        return autoAcceptOnce();
+      });
+      return { ...result, commitCheck, autoAccept };
     },
     /** 只查不写的动作（列板、翻已结束的页、按编号查）也算主脑露面：和状态机里记在场一个口径，界面不误标「主脑不在」。 */
     touchScheduler(actor) {

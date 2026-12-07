@@ -1,5 +1,20 @@
+export interface ExecCapability {
+  run(
+    command: string,
+    args: readonly string[],
+    options?: { readonly cwd?: string; readonly timeoutMs?: number },
+  ): Promise<{
+    code: number | null;
+    stdout: string;
+    stderr: string;
+    timedOut: boolean;
+  }>;
+}
 export function usageSessionId(record: {
   readonly sessionId?: unknown;
   readonly conversationId?: unknown;
 }): string;
-export default function apply(ctx: unknown, resources?: unknown): Promise<unknown> | unknown;
+export default function apply(
+  ctx: unknown,
+  resources?: { exec?: ExecCapability | null } & Record<string, unknown>,
+): Promise<unknown> | unknown;

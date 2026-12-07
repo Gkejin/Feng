@@ -1,6 +1,5 @@
 /** 交回和机器校验：核交回里写的提交号、收交付产物和差异、判能不能机器自动通过、转待验收。 */
 
-import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 
 import { diffText, safeRelativePath } from '@feng/contracts';
@@ -105,9 +104,6 @@ function draftsOf(value) {
     .slice(0, DRAFT_COUNT_LIMIT);
 }
 
-/** 核提交号的 git 命令最多等这么久；超时和起不来一样，算核不了。 */
-const GIT_CHECK_TIMEOUT_MS = 20_000;
-
 /**
  * 交回里出现的提交号：7 位以上十六进制，前后不粘别的字母数字和路径符号，
  * 免得把 src/a1234567.ts 这种文件名当成提交号。
@@ -125,91 +121,6 @@ export function commitsIn(...texts) {
     }
   }
   return [...found];
-}
-
-/**
- * 在目录里跑一条只读 git 命令：带 windowsHide，别在用户桌面上闪黑框。
- * git 起不来（没装、超时）返回 null，调用方按核不了处理，不当成提交号不存在。
- */
-function gitIn(dir, args) {
-  const result = spawnSync('git', ['-C', dir, ...args], {
-    encoding: 'utf8',
-    windowsHide: true,
-    timeout: GIT_CHECK_TIMEOUT_MS,
-    maxBuffer: 8 * 1024 * 1024,
-  });
-  if (result.error !== undefined || typeof result.status !== 'number') return null;
-  return { ok: result.status === 0, out: String(result.stdout ?? '').trim() };
-}
-
-/**
- * 交回核真：提交号得在任务仓库里真实存在，提交改的文件也得在这件的写范围里
- * （12-06 t1180 交回贴了个不存在的 a3f9c21、目录也不存在，任务中心照收成待验收）。
- * 返回 { reason, verified, files }：reason 是退回原因，verified 表示确实核过，files 是提交改动文件及 A/M/D 状态。
- * 核不了时 reason 空、verified 假，照旧放行（仓库位置不是能读的工作副本时）。
- */
-function commitCheck(task, hashes, summary) {
-  const result = { reason: '', verified: false, files: [] };
-  const dir = str(task.workspace?.path) || str(task.repoPath);
-  if (dir === '') return result;
-  // 顺便问出仓库根到这层目录的前缀：git show 报的是仓库根相对的路径。
-  // 问不出来（没克隆、路径瞎写、git 起不来）就是核不了：照旧放行，不自作主张拦。
-  const probe = gitIn(dir, ['rev-parse', '--show-prefix']);
-  if (probe === null || !probe.ok) return result;
-  result.verified = true;
-  if (hashes.length === 0) {
-    // 要改文件的件在能核的仓库里写着做完，却一个提交号都没贴：没编号无从核改动，退回重交。
-    if (!task.readOnly && summary.includes('做完')) {
-      result.reason = '交回写了做完，却没写提交号：贴 git log -1 原文重交';
-    }
-    return result;
-  }
-  const prefix = probe.out === '' ? '' : `${probe.out.replace(/\/+$/u, '')}/`;
-  const outside = [];
-  for (const hash of hashes) {
-    const typed = gitIn(dir, ['cat-file', '-t', hash]);
-    if (typed === null) {
-      result.verified = false;
-      return result;
-    }
-    if (!typed.ok || typed.out === '') {
-      result.reason = `提交号 ${hash} 在仓库里不存在，贴 git log -1 原文重交`;
-      return result;
-    }
-    // 只读件不改文件，核到存在就够了；要改文件的件还得看改动在不在写范围里。
-    if (task.readOnly) continue;
-    const shown = gitIn(dir, ['show', '--name-status', '--pretty=format:', hash]);
-    if (shown === null) {
-      result.verified = false;
-      return result;
-    }
-    if (!shown.ok) {
-      result.reason = `提交号 ${hash} 改了哪些文件读不出来，贴 git log -1 原文重交`;
-      return result;
-    }
-    const files = shown.out
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => line !== '')
-      .map((line) => {
-        const [status, ...rest] = line.split('\t');
-        const raw = rest[rest.length - 1] ?? '';
-        const path = prefix !== '' && raw.startsWith(prefix) ? raw.slice(prefix.length) : raw;
-        return { status: str(status).trim(), path };
-      })
-      .filter((file) => file.path !== '');
-    result.files.push(...files);
-    outside.push(
-      ...outOfScope(
-        task,
-        files.map((file) => file.path),
-      ).map((file) => `${hash} 改了 ${file}`),
-    );
-  }
-  if (outside.length > 0) {
-    result.reason = `提交号改的文件在写范围以外：${outside.join('、')}。改回去再交，确实要改就报卡住让调度改范围`;
-  }
-  return result;
 }
 
 /**
@@ -272,25 +183,13 @@ export function submit(center, actor, input, now) {
   }
   closeSegment(task, now);
   const summary = str(record.summary);
-  // 核真：提交号得真存在、改的文件得在写范围里；正文里写的提交号一样核（交回或正文里出现的都算）。
-  const check = commitCheck(
-    task,
-    commitsIn(
-      str(record.commit),
-      summary,
-      ...Object.values(record).filter((value) => typeof value === 'string'),
-    ),
+  // 提交号先照收，核真挪到服务层异步跑：同步跑 git 会把基座事件循环卡住，别的会话心跳和开工登记跟着超时。
+  // 这里只把交回和正文里出现的提交号记下来标成待核，等异步核完再决定退不退回。
+  const pendingHashes = commitsIn(
+    str(record.commit),
     summary,
+    ...Object.values(record).filter((value) => typeof value === 'string'),
   );
-  if (check.reason !== '') {
-    task.updatedAt = now;
-    return {
-      ...done(task, [event(task.id, actor, 'returned_commit', check.reason, now)]),
-      ok: false,
-      returned: true,
-      error: check.reason,
-    };
-  }
   // 只读件不拿整仓的未提交改动判越界：共享工作区里别的进程写的文件也会出现在 git status 里（t1159）。
   // 只认交回明确报上来的本会话写过的文件；既没报会话清单、又没有提交号能证明是这件单独做的，就当没改文件。
   const reportedFiles = strings(record.changedFiles);
@@ -373,8 +272,8 @@ export function submit(center, actor, input, now) {
   task.doneBySelf = false;
   const drafts = draftsOf(record.drafts);
   task.submission = {
-    // 核真结果一并存下：sweep 挑自动通过时照这份复判，不再重跑 git 核真。
-    check,
+    // 核真留到异步：待核时按核不了算，不触发机器自动通过；核完由 commitChecked 写真实结果。
+    check: { verified: false, reason: '', files: [] },
     at: now,
     version: task.version,
     summary,
@@ -387,9 +286,61 @@ export function submit(center, actor, input, now) {
     memberId: late === null ? task.claim.memberId : str(task.lastMemberId),
     ...(drafts.length > 0 ? { drafts } : {}),
   };
+  // 待核提交号：服务层扫到这份标记就用基座执行器异步核，核完调 commitChecked 清掉。
+  task.commitCheck = { pending: true, hashes: pendingHashes };
   task.updatedAt = now;
   const what = summary === '' ? '交了' : `交了：${summary}`;
   return done(task, [
     event(task.id, actor, 'submitted', late === null ? what : `失联后补交：${what}`, now),
   ]);
+}
+
+/**
+ * 异步核提交号的回调：服务层用基座执行器核完后调这里，决定退回还是放行。
+ * 有退回原因就照原来的文案退回原人原会话（和 reject 一样回到在做）；
+ * 核过或核不了都清掉待核标记，核过的结果（含 files）存进交回，machineEligible 按这份判自动通过。
+ */
+export function commitChecked(center, actor, input, now) {
+  const denied = checkRole(center, actor, ['scheduler', 'system']);
+  if (denied !== '') return fail(denied);
+  const record = isRecord(input) ? input : {};
+  const task = center.tasks.get(str(record.taskId));
+  if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
+  // 核的这阵子里这件可能已经被验掉或改掉了：不再动它。
+  if (task.status !== STATUS.submitted || task.commitCheck?.pending !== true) {
+    return { ok: true, error: '', events: [], changed: [] };
+  }
+  const raw = isRecord(record.check) ? record.check : {};
+  const check = {
+    reason: str(raw.reason),
+    verified: raw.verified === true,
+    files: Array.isArray(raw.files) ? raw.files : [],
+  };
+  task.commitCheck = null;
+  if (check.reason !== '') {
+    // 照现在的文案退回：回到原人原会话接着改，租约从现在重算（和 reject 同一套）。
+    task.status = STATUS.claimed;
+    task.segmentStartedAt = now;
+    if (task.claim != null) {
+      task.claim.leaseUntil = now + LEASE_MS;
+      markRealActivity(task.claim, now);
+    }
+    task.updatedAt = now;
+    return {
+      ...done(task, [event(task.id, actor, 'returned_commit', check.reason, now)]),
+      ok: false,
+      returned: true,
+      error: check.reason,
+    };
+  }
+  // 核过的照 submit 用 check.files 的做法记改动文件、清掉待核；核不了的清掉待核放行，
+  // 按 submit 已同步核过的写范围放行，机器自动通过照旧跑，留给验收命令判。
+  if (task.submission != null) {
+    task.submission.check =
+      check.verified === true ? check : { verified: true, reason: '', files: [] };
+    // 清掉交回那轮 sweep 在待核窗口先记的「留给主助手」，核完这轮按抽样重新挑。
+    task.autoAcceptTriedAt = null;
+  }
+  task.updatedAt = now;
+  return done(task, []);
 }

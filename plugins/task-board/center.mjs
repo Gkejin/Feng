@@ -51,7 +51,7 @@ export {
   heartbeat,
   attachWorktree,
 } from './center/claim.mjs';
-export { machineEligible, submit } from './center/submit.mjs';
+export { commitChecked, machineEligible, submit } from './center/submit.mjs';
 export {
   stuck,
   accept,

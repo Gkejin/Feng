@@ -1,15 +1,9 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import {
-  claim,
-  createCenter,
-  publish,
-  submit,
-  type Center,
-} from '../../plugins/task-board/center.mjs';
+import { createCenterService } from '../../plugins/task-board/center-service.mjs';
 
 import * as centerModule from '../../plugins/task-board/center.mjs';
 
@@ -21,6 +15,49 @@ type MachineEligible = (
 ) => { ok: boolean; reason: string };
 const machineEligible = (centerModule as unknown as { machineEligible: MachineEligible })
   .machineEligible;
+
+interface ExecResult {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+}
+interface ExecCapability {
+  run(
+    command: string,
+    args: readonly string[],
+    options?: { readonly cwd?: string; readonly timeoutMs?: number },
+  ): Promise<ExecResult>;
+}
+interface CheckResult {
+  reason: string;
+  verified: boolean;
+  files: { status: string; path: string }[];
+}
+interface ResultLike {
+  ok: boolean;
+  error: string;
+  returned?: boolean;
+  task?: { id: string; status: string };
+  commitCheck?: Promise<ResultLike[]>;
+}
+interface TaskView {
+  id: string;
+  status: string;
+  commitCheck?: { pending: boolean; hashes: string[] } | null;
+  submission?: {
+    commit?: string;
+    branch?: string;
+    changedFiles?: string[];
+    check?: CheckResult;
+  } | null;
+}
+interface ServiceLike {
+  publish(actor: unknown, input: unknown): ResultLike;
+  claim(actor: unknown, input: unknown): ResultLike;
+  submit(actor: unknown, input: unknown): ResultLike;
+  view(): { tasks: TaskView[]; events: { kind: string; text: string }[] };
+}
 
 const scheduler = { role: 'scheduler', memberId: 'main-brain' } as const;
 const dispatcher = { role: 'dispatcher' } as const;
@@ -40,6 +77,55 @@ function git(cwd: string, ...args: string[]): string {
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   }).trim();
+}
+
+/** 单测照真实基座形态绑一个真起子进程的受控执行器：核提交号的 git 经它异步跑。 */
+const realExec: ExecCapability = {
+  run(command, args, options = {}) {
+    return new Promise<ExecResult>((resolve) => {
+      let child;
+      try {
+        child = spawn(command, [...args], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      } catch (error) {
+        resolve({ code: -1, stdout: '', stderr: String(error), timedOut: false });
+        return;
+      }
+      let stdout = '';
+      let stderr = '';
+      let timedOut = false;
+      let settled = false;
+      const timer = setTimeout(
+        () => {
+          timedOut = true;
+          child.kill();
+        },
+        typeof options.timeoutMs === 'number' ? options.timeoutMs : 10 * 60 * 1000,
+      );
+      const finish = (code: number | null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({ code, stdout, stderr, timedOut });
+      };
+      child.stdout?.on('data', (chunk) => {
+        stdout += String(chunk);
+      });
+      child.stderr?.on('data', (chunk) => {
+        stderr += String(chunk);
+      });
+      child.on('error', (error) => {
+        stderr += String(error);
+        finish(-1);
+      });
+      child.on('close', (code) => {
+        finish(typeof code === 'number' ? code : -1);
+      });
+    });
+  },
+};
+
+function newService(exec: ExecCapability = realExec): ServiceLike {
+  return createCenterService({ exec, now: () => NOW });
 }
 
 // 核提交号要真问 git：当场建一个工作副本，假仓库骗不过。
@@ -78,120 +164,175 @@ function leaf(extra: Record<string, unknown> = {}) {
 }
 
 /** 发一件再让成员领走，返回任务号。 */
-function claimed(center: Center, extra: Record<string, unknown> = {}): string {
-  const published = publish(center, scheduler, leaf(extra), NOW);
+function claimed(service: ServiceLike, extra: Record<string, unknown> = {}): string {
+  const published = service.publish(scheduler, leaf(extra));
   expect(published.error).toBe('');
   const id = published.task!.id;
-  expect(claim(center, dispatcher, { memberId: 'feng', sessionId: 'feng-s1' }, NOW).error).toBe('');
+  expect(service.claim(dispatcher, { memberId: 'feng', sessionId: 'feng-s1' }).error).toBe('');
   return id;
 }
 
-describe('任务中心：交回核真（提交号得真存在、改动得在写范围里）', () => {
-  it('假提交号拒收，报「在仓库里不存在、贴 git log -1 原文重交」，还留在进行中', () => {
-    const center = createCenter();
-    const id = claimed(center);
-    const result = submit(
-      center,
-      dispatcher,
-      { taskId: id, changedFiles: ['src/login/a.ts'], commit: 'a3f9c21' },
-      NOW,
-    );
-    expect(result.ok).toBe(false);
-    expect(result.returned).toBe(true);
-    expect(result.error).toContain('提交号 a3f9c21 在仓库里不存在');
-    expect(result.error).toContain('贴 git log -1 原文重交');
-    expect(center.tasks.get(id)?.status).toBe('claimed');
+function taskOf(service: ServiceLike, id: string): TaskView {
+  const task = service.view().tasks.find((item) => item.id === id);
+  expect(task).toBeDefined();
+  return task!;
+}
+
+describe('任务中心：交回照收、异步核完提交号再决定退回', () => {
+  it('不存在的提交号：交回当场照收转待验收，异步核完才退回、文案照旧', async () => {
+    const service = newService();
+    const id = claimed(service);
+    const submitted = service.submit(dispatcher, {
+      taskId: id,
+      changedFiles: ['src/login/a.ts'],
+      commit: 'a3f9c21',
+    });
+    // 交回当场先照收，挂着待核，不同步跑 git。
+    expect(submitted.ok).toBe(true);
+    expect(submitted.error).toBe('');
+    expect(taskOf(service, id).status).toBe('submitted');
+    expect(taskOf(service, id).commitCheck).toMatchObject({ pending: true, hashes: ['a3f9c21'] });
+    // 等异步核完。
+    const [rejected] = await submitted.commitCheck!;
+    expect(rejected?.ok).toBe(false);
+    expect(rejected?.returned).toBe(true);
+    expect(rejected?.error).toContain('提交号 a3f9c21 在仓库里不存在');
+    expect(rejected?.error).toContain('贴 git log -1 原文重交');
+    expect(taskOf(service, id).status).toBe('claimed');
+    expect(taskOf(service, id).commitCheck?.pending).not.toBe(true);
   });
 
-  it('正文里写的提交号一样核：交回摘要贴的假号也拒收', () => {
-    const center = createCenter();
-    const id = claimed(center);
-    const result = submit(
-      center,
-      dispatcher,
-      { taskId: id, changedFiles: ['src/login/a.ts'], summary: '改好了，提交 a3f9c21' },
-      NOW,
-    );
-    expect(result.ok).toBe(false);
-    expect(result.error).toContain('提交号 a3f9c21 在仓库里不存在');
-    expect(center.tasks.get(id)?.status).toBe('claimed');
+  it('正文里写的提交号一样核：交回摘要贴的假号核完退回', async () => {
+    const service = newService();
+    const id = claimed(service);
+    const submitted = service.submit(dispatcher, {
+      taskId: id,
+      changedFiles: ['src/login/a.ts'],
+      summary: '改好了，提交 a3f9c21',
+    });
+    const [rejected] = await submitted.commitCheck!;
+    expect(rejected?.error).toContain('提交号 a3f9c21 在仓库里不存在');
+    expect(taskOf(service, id).status).toBe('claimed');
   });
 
-  it('真提交号、改动都在写范围里：放行转待验收，提交号照存', () => {
-    const center = createCenter();
-    const id = claimed(center);
-    const result = submit(
-      center,
-      dispatcher,
-      { taskId: id, changedFiles: ['src/login/a.ts'], commit: insideHash, branch: 'feat/login' },
-      NOW,
-    );
-    expect(result.error).toBe('');
-    expect(result.ok).toBe(true);
-    expect(center.tasks.get(id)?.status).toBe('submitted');
-    expect(center.tasks.get(id)?.submission).toMatchObject({
+  it('真提交号、改动都在写范围里：核完照收转待验收，提交号与核出的改动文件照存', async () => {
+    const service = newService();
+    const id = claimed(service);
+    const submitted = service.submit(dispatcher, {
+      taskId: id,
+      changedFiles: ['src/login/a.ts'],
+      commit: insideHash,
+      branch: 'feat/login',
+    });
+    await submitted.commitCheck!;
+    const task = taskOf(service, id);
+    expect(task.status).toBe('submitted');
+    expect(task.submission).toMatchObject({
       commit: insideHash,
       branch: 'feat/login',
       changedFiles: ['src/login/a.ts'],
     });
+    expect(task.submission?.check).toMatchObject({ verified: true, reason: '' });
+    expect(task.submission?.check?.files.map((file) => file.path)).toContain('src/login/a.ts');
+    expect(task.commitCheck?.pending).not.toBe(true);
   });
 
-  it('提交号真、但改了写范围以外的文件：拒收并点名是哪个提交改了哪个文件', () => {
-    const center = createCenter();
-    const id = claimed(center);
-    const result = submit(
-      center,
-      dispatcher,
-      { taskId: id, changedFiles: ['docs/说明.md'], commit: outsideHash },
-      NOW,
-    );
-    expect(result.ok).toBe(false);
-    expect(result.returned).toBe(true);
-    expect(result.error).toContain('写范围以外');
-    expect(result.error).toContain(`${outsideHash} 改了 docs/说明.md`);
-    expect(center.tasks.get(id)?.status).toBe('claimed');
+  it('提交号真、但改了写范围以外的文件：核完退回并点名哪个提交改了哪个文件', async () => {
+    const service = newService();
+    const id = claimed(service);
+    const submitted = service.submit(dispatcher, {
+      taskId: id,
+      changedFiles: ['src/login/a.ts'],
+      commit: outsideHash,
+    });
+    const [rejected] = await submitted.commitCheck!;
+    expect(rejected?.ok).toBe(false);
+    expect(rejected?.returned).toBe(true);
+    expect(rejected?.error).toContain('写范围以外');
+    expect(rejected?.error).toContain(outsideHash + ' 改了 docs/说明.md');
+    expect(taskOf(service, id).status).toBe('claimed');
   });
 
-  it('要改文件的件写着做完却一个提交号都没有：拒收让贴原文', () => {
-    const center = createCenter();
-    const id = claimed(center);
-    const result = submit(
-      center,
-      dispatcher,
-      { taskId: id, changedFiles: ['src/login/a.ts'], summary: '做完了，都好了' },
-      NOW,
-    );
-    expect(result.ok).toBe(false);
-    expect(result.error).toContain('没写提交号');
-    expect(result.error).toContain('贴 git log -1 原文重交');
-    expect(center.tasks.get(id)?.status).toBe('claimed');
+  it('要改文件的件写着做完却一个提交号都没有：核完退回让贴原文', async () => {
+    const service = newService();
+    const id = claimed(service);
+    const submitted = service.submit(dispatcher, {
+      taskId: id,
+      changedFiles: ['src/login/a.ts'],
+      summary: '做完了，都好了',
+    });
+    const [rejected] = await submitted.commitCheck!;
+    expect(rejected?.error).toContain('没写提交号');
+    expect(rejected?.error).toContain('贴 git log -1 原文重交');
+    expect(taskOf(service, id).status).toBe('claimed');
   });
 
-  it('只读件没写提交号照收：这类活本来就不改文件', () => {
-    const center = createCenter();
-    const id = claimed(center, { readOnly: true, writeScope: [] });
-    const result = submit(
-      center,
-      dispatcher,
-      { taskId: id, changedFiles: [], summary: '看过了，都好了' },
-      NOW,
-    );
-    expect(result.error).toBe('');
-    expect(result.ok).toBe(true);
-    expect(center.tasks.get(id)?.status).toBe('submitted');
+  it('只读件没写提交号照收：这类活本来就不改文件', async () => {
+    const service = newService();
+    const id = claimed(service, { readOnly: true, writeScope: [] });
+    const submitted = service.submit(dispatcher, {
+      taskId: id,
+      changedFiles: [],
+      summary: '看过了，都好了',
+    });
+    await submitted.commitCheck!;
+    const task = taskOf(service, id);
+    expect(task.status).toBe('submitted');
+    expect(task.submission?.check?.verified).toBe(true);
+    expect(task.submission?.check?.files).toEqual([]);
   });
 
-  it('仓库位置不是能读的工作副本时核不了：照旧放行，不误拒', () => {
-    const center = createCenter();
-    const id = claimed(center, { repoPath: join(root, '不存在的仓库') });
-    const result = submit(
-      center,
-      dispatcher,
-      { taskId: id, changedFiles: ['src/login/a.ts'], commit: 'a3f9c21' },
-      NOW,
-    );
-    expect(result.error).toBe('');
-    expect(result.ok).toBe(true);
+  it('仓库位置不是能读的工作副本时核不了：核完放行，不误拒', async () => {
+    const service = newService();
+    const id = claimed(service, { repoPath: join(root, '不存在的仓库') });
+    const submitted = service.submit(dispatcher, {
+      taskId: id,
+      changedFiles: ['src/login/a.ts'],
+      commit: 'a3f9c21',
+    });
+    const [result] = await submitted.commitCheck!;
+    expect(result?.ok).toBe(true);
+    expect(result?.returned).not.toBe(true);
+    const task = taskOf(service, id);
+    expect(task.status).toBe('submitted');
+    expect(task.commitCheck?.pending).not.toBe(true);
+  });
+
+  it('核对期间 setTimeout(0) 先回调：核确实异步跑，不卡基座事件循环', async () => {
+    const slowExec: ExecCapability = {
+      run(_command, args) {
+        return new Promise<ExecResult>((resolve) => {
+          setTimeout(() => {
+            const stdout =
+              args[2] === 'cat-file' ? 'commit' : args[2] === 'show' ? 'M\tsrc/login/a.ts' : '';
+            resolve({ code: 0, stdout, stderr: '', timedOut: false });
+          }, 50);
+        });
+      },
+    };
+    const service = newService(slowExec);
+    const id = claimed(service);
+    const order: string[] = [];
+    const submitted = service.submit(dispatcher, {
+      taskId: id,
+      changedFiles: ['src/login/a.ts'],
+      commit: 'aaaaaaa',
+    });
+    // 交回当场还挂着待核，核对往后排。
+    expect(taskOf(service, id).commitCheck?.pending).toBe(true);
+    const checking = submitted.commitCheck!.then(() => {
+      order.push('done');
+    });
+    const timer = new Promise<void>((resolve) => {
+      setTimeout(() => {
+        order.push('timer');
+        resolve();
+      }, 0);
+    });
+    await Promise.all([checking, timer]);
+    expect(order[0]).toBe('timer');
+    expect(taskOf(service, id).commitCheck?.pending).not.toBe(true);
+    expect(taskOf(service, id).submission?.check?.verified).toBe(true);
   });
 });
 

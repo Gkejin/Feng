@@ -120,10 +120,18 @@ export interface CenterTask {
     memberId: string;
     /** 方案并行稿整合前几家的原稿；不是并行稿的没有这一项。 */
     drafts?: { memberId: string; ok: boolean; text: string }[];
+    /** 异步核提交号的结果：verified 表示核过，files 是提交改动文件及状态。 */
+    check?: {
+      reason: string;
+      verified: boolean;
+      files: { status: string; path: string }[];
+    };
   } | null;
   review: { at: number; verdict: 'accepted' | 'rejected'; note: string; output: string } | null;
   /** 待验收超时催验的发出时刻；有它就不重复催，改需求重交时清空。 */
   reviewNudgedAt?: number | null;
+  /** 交回后待异步核提交号：hashes 是要核的提交号，服务层核完调 commitChecked 清掉。 */
+  commitCheck?: { pending: boolean; hashes: string[] } | null;
   stuckReason: string;
   cancelReason: string;
   createdAt: number;
@@ -266,6 +274,12 @@ export function attachWorktree(
   now: number,
 ): ActionResult;
 export function submit(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
+export function commitChecked(
+  center: Center,
+  actor: Actor,
+  input: unknown,
+  now: number,
+): ActionResult;
 export function stuck(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
 export function accept(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
 export function startBySelf(

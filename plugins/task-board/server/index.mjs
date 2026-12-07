@@ -189,6 +189,7 @@ export default async function apply(ctx, resources) {
   }
   const center = createCenterService({
     store: storeOf(ctx),
+    exec: resources?.exec ?? null,
     onChange: () => {
       emitState();
       void queueDiary();
