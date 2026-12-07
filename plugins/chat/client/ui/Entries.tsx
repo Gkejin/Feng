@@ -28,6 +28,7 @@ import {
 import type { AppEntry, AskEntry, Block, TurnEntry, UserEntry } from './grouping';
 import { contextHint } from './context-hint';
 import { noticeAction } from './notice';
+import { resendTextOf } from './resend';
 import { showNotice } from './session-tools';
 import { useWorkspace, useWorkspaceService } from './workspace';
 
@@ -120,11 +121,18 @@ function compactionText(summary: string): string {
   return summary === '' || summary === COMPACTION_FALLBACK ? head : `${head}：${summary}`;
 }
 
+const NO_ITEMS: readonly TimelineItem[] = [];
+
 function Notice({ item }: { item: TimelineItem }) {
   const host = useHost();
+  const ws = useWorkspaceService();
+  const items = useWorkspace((data) => data.timelines[item.sessionId]?.items ?? NO_ITEMS);
   const body = item.role === 'compaction' ? compactionText(item.text.trim()) : item.text;
   // 挡活提示直达那个成员的上限或休息时段；成员出错带了设置位置的直达那一节。
   const action = noticeAction(item);
+  // 成员没回话（出错、程序退出）：把它没回的那句原话再发一遍；发出后这一行的按钮灰掉，只记在界面里。
+  const resend = resendTextOf(items, item);
+  const [resent, setResent] = useState<'idle' | 'sending' | 'sent'>('idle');
   return (
     <div className="entry-notice" data-kind={item.role}>
       <span>{body}</span>
@@ -135,6 +143,23 @@ function Notice({ item }: { item: TimelineItem }) {
           onClick={() => host.navigation.request('settings', { targetId: action.targetId })}
         >
           {action.label}
+        </button>
+      )}
+      {resend === null ? null : (
+        <button
+          type="button"
+          className="link-btn"
+          data-kind="notice-resend"
+          disabled={resent !== 'idle'}
+          onClick={() => {
+            setResent('sending');
+            void ws
+              .send(resend)
+              .then((sent) => setResent(sent ? 'sent' : 'idle'))
+              .catch(() => setResent('idle'));
+          }}
+        >
+          {resent === 'sent' ? '已重发' : '重发这句'}
         </button>
       )}
     </div>
