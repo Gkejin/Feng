@@ -538,6 +538,13 @@
 | `NoticeBarProps` | 接口 | 窗口内共用提示条：状态、失败、重试和关闭都只在这一处定义。 |
 | `NoticeBar({…})` | 函数 |  |
 
+### `src/components/status/palette-keys.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `PaletteKey` | 类型 | 命令面板搜索框里的按键怎么处理：上下键换选中项、回车执行、Tab 不出框。输入法正在拼字时这几个键都是给输入法选字、上屏用的，面板一概不接。 |
+| `paletteKey(key, composing)` | 函数 | 按下的键对应面板要做的事；不归面板管的回 null。 |
+
 ### `src/components/status/quota-view.ts`
 
 | 导出 | 种类 | 说明 |

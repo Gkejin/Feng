@@ -4,6 +4,7 @@
  */
 import { Dialog } from '@host';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { paletteKey } from './palette-keys';
 import './command-palette.css';
 
 /**
@@ -137,12 +138,14 @@ export function CommandPalette({
     if (asking !== null) {
       return;
     }
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    // 输入法拼字时回车是上屏、上下键是选字，不当成面板的执行和换选中项。
+    const action = paletteKey(event.key, event.nativeEvent.isComposing);
+    if (action === 'down' || action === 'up') {
       event.preventDefault();
       if (matches.length === 0) {
         return;
       }
-      const step = event.key === 'ArrowDown' ? 1 : -1;
+      const step = action === 'down' ? 1 : -1;
       setActive((index) => {
         for (let offset = 1; offset <= matches.length; offset += 1) {
           const next = (index + step * offset + matches.length * 2) % matches.length;
@@ -152,12 +155,12 @@ export function CommandPalette({
       });
       return;
     }
-    if (event.key === 'Enter') {
+    if (action === 'run') {
       event.preventDefault();
       runAt(current);
       return;
     }
-    if (event.key === 'Tab') {
+    if (action === 'stay') {
       // 框里只有输入框一个停点：Tab 在这里不出框，背后的界面已经 inert。
       event.preventDefault();
     }
