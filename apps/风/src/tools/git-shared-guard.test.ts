@@ -17,6 +17,23 @@ describe('checkSharedWorkspaceGitCommand', () => {
     ['带 -c 前缀', 'git -c core.hooksPath=/dev/null checkout -- .'],
     ['git.exe', 'git.exe reset HEAD -- a.ts'],
     ['大写', 'GIT RESET --hard'],
+    ['bash -c 套壳', 'bash -c "git reset --hard"'],
+    ['sh -c 套壳', 'sh -c "git reset --hard"'],
+    ['powershell -Command 套壳', 'powershell -NoProfile -Command "git reset --hard"'],
+    ['pwsh -c 套壳', 'pwsh -c "git checkout -- ."'],
+    ['cmd /c 套壳', 'cmd /c "git clean -fd"'],
+    ['双引号包子命令', 'git "reset" --hard'],
+    ['单引号包子命令', "git 'reset' --hard"],
+    ['引号里的全路径 git.exe', '"C:/Program Files/Git/bin/git.exe" reset --hard'],
+    ['-c 定义别名', 'git -c alias.zz=reset zz --hard'],
+    ['--no-pager 全局选项', 'git --no-pager reset --hard'],
+    ['反斜杠续行', 'git \\\nreset --hard'],
+    ['反引号续行', 'git `\nreset --hard'],
+    ['^ 续行', 'git ^\nreset --hard'],
+    ['第一行单独的 git stash', 'git stash\nlist'],
+    ['分号后还原', 'git status; git reset'],
+    ['&& 后还原', 'git status && git clean -fd'],
+    ['env 套壳', 'env FOO=1 git reset --hard'],
   ])('拦下 %s', (_label, command) => {
     expect(checkSharedWorkspaceGitCommand(command).verdict).toBe('block');
   });
@@ -29,14 +46,27 @@ describe('checkSharedWorkspaceGitCommand', () => {
     'git commit -m "msg" -- a.ts',
     'git提交.cjs --repo x --message m -- a.ts',
     'echo "git reset"',
+    'echo git reset --hard',
     'grep -n "git checkout" src/a.ts',
+    'grep -n "git reset" src/a.ts',
     'node --version',
+    'git status; git log -1',
+    'git stash list',
+    'git stash show -p',
+    'echo "$(git status)"',
   ])('普通命令不受影响：%s', (command) => {
     expect(checkSharedWorkspaceGitCommand(command).verdict).toBe('allow');
   });
 
   it.each(['git stash list', 'git stash show', 'git stash show -p', 'git stash list --format=%s'])(
     '只读 stash 放行：%s',
+    (command) => {
+      expect(checkSharedWorkspaceGitCommand(command).verdict).toBe('allow');
+    },
+  );
+
+  it.each(['git -c alias.zz=stash zz list', 'git --no-pager stash show'])(
+    '只读 stash 的变体放行：%s',
     (command) => {
       expect(checkSharedWorkspaceGitCommand(command).verdict).toBe('allow');
     },
