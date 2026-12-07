@@ -29,6 +29,15 @@
 | --- | --- | --- |
 | `DialogCloseX()` | 函数 | 弹窗右上角的 ×：几张独立弹窗（资料库、定时任务、撤回中心）统一这样关，Esc 也能关（挑刺 2026-12-01 第 18 条）。名字就叫「关闭」，读屏和测试按名字都找得到。 |
 
+### `src/components/health/action-failure.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `HealthActionKind` | 类型 |  |
+| `actionFailureReason(result)` | 函数 | 外壳回执是 { ok, reason? }：ok 为 false 且带原因才算要说的失败。 |
+| `actionFailureText(kind, reason)` | 函数 |  |
+| `runHealthAction(kind, call)` | 函数 | 调外壳的一个动作，回那一行该写的话；入口不在、抛错、回执没成都算没成。 |
+
 ### `src/components/health/HealthCard.tsx`
 
 | 导出 | 种类 | 说明 |

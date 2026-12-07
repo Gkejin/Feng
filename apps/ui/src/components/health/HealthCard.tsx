@@ -14,6 +14,7 @@ import {
   toneOf,
   type HealthTone,
 } from './store';
+import { runHealthAction, type HealthActionKind } from './action-failure';
 import './health.css';
 
 const LEVEL_TEXT: Readonly<Record<HealthLevel, string>> = {
@@ -36,22 +37,6 @@ function ToneIcon({ tone }: { readonly tone: HealthTone }) {
   return <Icon name="circleMinus" />;
 }
 
-function openLogs(): void {
-  const bridge = (
-    window as unknown as {
-      readonly fengApp?: { readonly openLogsFolder?: () => unknown };
-    }
-  ).fengApp;
-  if (bridge?.openLogsFolder === undefined) return;
-  try {
-    void Promise.resolve(bridge.openLogsFolder()).catch((error) => {
-      console.error(error);
-    });
-  } catch (error) {
-    console.error(error);
-  }
-}
-
 function rawText(state: HealthUiState): string {
   const report = state.report;
   if (report === null) return state.error === '' ? '还没有体检结果' : state.error;
@@ -70,23 +55,21 @@ function rawText(state: HealthUiState): string {
   return lines.join('\n');
 }
 
-/** 壳给的两件事：拉起那家官方登录（关掉后壳会自己重查）、选个文件夹换数据目录。 */
+/** 壳给的三件事：拉起那家官方登录（关掉后壳会自己重查）、选个文件夹换数据目录、打开日志文件夹。 */
 interface HealthBridge {
   readonly openMemberLogin?: (memberId: string) => unknown;
   readonly chooseDataRoot?: () => unknown;
+  readonly openLogsFolder?: () => unknown;
 }
 
-function callBridge(pick: (bridge: HealthBridge) => (() => unknown) | undefined): void {
+/** 调壳的一个动作；没成时把那一句交给 onFailure，成了交空串把上次那句收掉。 */
+function callBridge(
+  kind: HealthActionKind,
+  pick: (bridge: HealthBridge) => (() => unknown) | undefined,
+  onFailure: (text: string) => void,
+): void {
   const bridge = (window as unknown as { readonly fengApp?: HealthBridge }).fengApp;
-  const call = bridge === undefined ? undefined : pick(bridge);
-  if (call === undefined) return;
-  try {
-    void Promise.resolve(call()).catch((error: unknown) => {
-      console.error(error);
-    });
-  } catch (error) {
-    console.error(error);
-  }
+  void runHealthAction(kind, bridge === undefined ? undefined : pick(bridge)).then(onFailure);
 }
 
 function HealthRowLine({
@@ -99,13 +82,14 @@ function HealthRowLine({
   const tone = toneOf(row);
   const action = nextAction(row);
   const [help, setHelp] = useState(false);
+  const [failure, setFailure] = useState('');
   const run = (): void => {
     if (action?.kind === 'login') {
-      callBridge((bridge) => bridge.openMemberLogin?.bind(bridge, row.id));
+      callBridge('login', (bridge) => bridge.openMemberLogin?.bind(bridge, row.id), setFailure);
     } else if (action?.kind === 'install') {
       setHelp((open) => !open);
     } else if (action?.kind === 'path') {
-      callBridge((bridge) => bridge.chooseDataRoot?.bind(bridge));
+      callBridge('path', (bridge) => bridge.chooseDataRoot?.bind(bridge), setFailure);
     } else {
       onRecheck();
     }
@@ -134,6 +118,11 @@ function HealthRowLine({
       {help ? (
         <p className="health-row-help" role="status">
           {row.fix ?? '装好以后点「重新检查」。'}
+        </p>
+      ) : null}
+      {failure !== '' ? (
+        <p className="health-row-help" role="alert" data-kind="health-action-failure">
+          {failure}
         </p>
       ) : null}
     </div>
@@ -175,6 +164,7 @@ export function HealthCard({
 }) {
   const report = state.report;
   const rows = report === null ? [] : sortRows(report.rows);
+  const [logsFailure, setLogsFailure] = useState('');
   let summary = '还没体检，点「重新检查」开始';
   if (state.phase === 'failed') {
     summary = failedText(state.error) + '。点「重新检查」再试，或点「问风怎么处理」';
@@ -231,10 +221,17 @@ export function HealthCard({
             type="button"
             className="link-btn"
             data-kind="health-open-logs"
-            onClick={openLogs}
+            onClick={() =>
+              callBridge('logs', (bridge) => bridge.openLogsFolder?.bind(bridge), setLogsFailure)
+            }
           >
             打开日志文件夹
           </button>
+          {logsFailure !== '' ? (
+            <p className="health-row-help" role="alert" data-kind="health-action-failure">
+              {logsFailure}
+            </p>
+          ) : null}
         </details>
         {hasProblem ? (
           <span className="health-footer-actions">

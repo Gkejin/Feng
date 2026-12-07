@@ -122,6 +122,10 @@
   color: var(--c-fg-muted);
   overflow-wrap: anywhere;
 }
+/* 技术细节里「打开日志文件夹」没成那句：跟按钮左边对齐，不缩进 */
+.health-raw .health-row-help {
+  padding-left: 0;
+}
 
 .health-row-skeleton .health-row-line,
 .health-empty {
