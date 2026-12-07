@@ -236,4 +236,36 @@ describe('预览：打开没成要说', () => {
       filePath: 'C:/a/x.png',
     });
   });
+
+  it('先开甲再开乙，甲的回话晚到：不把窗格换回甲；关上以后晚到的回话也不把窗格再打开', async () => {
+    const replies: ((view: Record<string, unknown>) => void)[] = [];
+    host.window = {
+      fengApp: {
+        previewOpen: () =>
+          new Promise((resolve) => {
+            replies.push(resolve);
+          }),
+        previewHide: () => Promise.resolve({ status: 'idle', visible: false, url: '' }),
+      },
+    };
+    const reply = (path: string) => ({
+      status: 'ready',
+      visible: true,
+      url: 'preview://local/x',
+      source: sourceOf(path),
+      failure: null,
+    });
+    openPreview('C:/a/甲.png');
+    openPreview('C:/a/乙.png');
+    replies[1]?.(reply('C:/a/乙.png'));
+    replies[0]?.(reply('C:/a/甲.png'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(previewState().source?.path).toBe('C:/a/乙.png');
+
+    openPreview('C:/a/丙.png');
+    closePreview();
+    replies[2]?.(reply('C:/a/丙.png'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(previewState().open).toBe(false);
+  });
 });

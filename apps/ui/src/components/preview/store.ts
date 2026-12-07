@@ -228,6 +228,25 @@ export function isLocalAppUrl(raw: string): boolean {
 }
 
 /**
+ * 界面发出的打开、刷新、关上按先后编号：只认最后发出的那一下的回话。
+ * 先开甲再开乙、或开了又关，甲晚到的回话不能把窗格换回甲、也不能把关上的窗格再打开；
+ * 主进程主动推来的状态（onPreviewState）不受这个限制，它本来就是最新的。
+ */
+let requestSeq = 0;
+
+/** 发一下打开或刷新：回话（成或不成）只在它还是最后一下时才落地。 */
+function sendOpen(send: () => Promise<PreviewStateViewLike>): void {
+  const seq = ++requestSeq;
+  void send()
+    .then((view) => {
+      if (seq === requestSeq) applyPreviewState(view);
+    })
+    .catch((error: unknown) => {
+      if (seq === requestSeq) failOpen(error);
+    });
+}
+
+/**
  * 主进程那边打开、刷新直接出错（没回状态）：不一直停在「正在打开…」，改成打不开并照原话写原因，
  * 窗格里的「重试」「改用系统默认程序打开」照常能用。
  */
@@ -257,10 +276,7 @@ export function openPreview(filePath: string): boolean {
   }
   const source: PreviewSource = { path: filePath, name: previewNameOf(filePath), kind };
   store.setState({ open: true, status: 'loading', source, failure: null, visible: false });
-  void api
-    .previewOpen({ path: filePath })
-    .then((view) => applyPreviewState(view))
-    .catch(failOpen);
+  sendOpen(() => api.previewOpen({ path: filePath }));
   return true;
 }
 
@@ -281,16 +297,15 @@ export function openPreviewUrl(raw: string): string {
   // 头上先写带端口的 host，和主进程回来的名字一样，不闪一下。
   const source: PreviewSource = { path: target, name: new URL(target).host, kind: 'app' };
   store.setState({ open: true, status: 'loading', source, failure: null, visible: false });
-  void api
-    .previewOpen({ url: target })
-    .then((view) => applyPreviewState(view))
-    .catch(failOpen);
+  sendOpen(() => api.previewOpen({ url: target }));
   return '';
 }
 
 /** 关上预览：原生视图只是藏起来，再打开还是同一个实例。 */
 export function closePreview(): void {
   const api = bridge();
+  // 关上也算一下：之前发出去、还没回话的打开，回来了也不再落地。
+  requestSeq += 1;
   store.setState({ open: false, status: 'idle', source: null, failure: null, visible: false });
   void api?.previewHide().catch(() => undefined);
 }
@@ -302,10 +317,7 @@ export function refreshPreview(): void {
     return;
   }
   store.setState({ status: 'loading', failure: null, visible: false });
-  void api
-    .previewRefresh()
-    .then((view) => applyPreviewState(view))
-    .catch(failOpen);
+  sendOpen(() => api.previewRefresh());
 }
 
 /** 只认完整路径（盘符开头或网络共享）：成员给的相对路径不知道相对谁，不拿去开。和主进程同一条规则。 */
@@ -389,5 +401,6 @@ export function previewState(): PreviewState {
 
 export function resetPreview(): void {
   lastRecorded = '';
+  requestSeq += 1;
   store.setState(EMPTY);
 }
