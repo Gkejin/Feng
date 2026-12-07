@@ -1308,6 +1308,7 @@ export * from './member-marvis.js';
 export * from './host-bridge.js';
 export * from './feng-prompt.js';
 export * from './dispatch-quota.js';
+export * from './dispatch-session.js';
 export * from './portable.js';
 export * from './local-address.js';
 export * from './task-delivery.js';

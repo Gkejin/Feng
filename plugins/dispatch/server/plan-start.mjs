@@ -2,6 +2,7 @@
 import {
   ACP_STATE_EVENT,
   BUTLER_GROUP_ID,
+  DISPATCH_SESSION_RECORD_EVENT,
   DISPATCH_RULES_SERVICE,
   EXTRA_SKILL_DIRS_ENV,
   FENG_MODEL_LAUNCH_SERVICE,
@@ -542,6 +543,18 @@ export function createPlanStart(shared) {
       ...shared.withDraftMode(shared.launchOverridesFor(config, memberId), config, memberId),
     });
     shared.sessions.noteSessionStarted(config);
+    // 会话清理插件据此把帮手会话记进清理清单；只报这一拍，不改下面发话和等回话的流程。
+    shared.ctx.emit(DISPATCH_SESSION_RECORD_EVENT, {
+      type: DISPATCH_SESSION_RECORD_EVENT,
+      pluginId: shared.PLUGIN_ID,
+      memberId,
+      sessionId: str(config.sessionId),
+      // 群会话号只从 config 带过来；任务中心派的活没带，就写空串。
+      groupSessionId: str(config.conversationId),
+      taskId: str(config.taskId),
+      cwd: typeof config.cwd === 'string' ? config.cwd : '',
+      at: Date.now(),
+    });
     // 同一条成员会话只在头一件活带规则和记忆：后面接着在这条会话里做的，成员早读过，不再塞一遍。
     const firstText = sessionsGivenMemory.has(config.sessionId)
       ? null
