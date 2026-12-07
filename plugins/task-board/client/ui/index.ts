@@ -1,6 +1,7 @@
 import { definePlugin } from '@host';
 import { DecisionSlot } from './DecisionCard';
 import { OutputsSection } from './OutputsSection';
+import { TaskProgressSlot } from './TaskProgress';
 import { startTaskBoard } from './session';
 import { TaskBoard, useWaitingBadge } from './TaskBoard';
 import './task-board.css';
@@ -31,6 +32,8 @@ export default definePlugin({
     },
     // 右栏「输出文件」：数据在任务中心的交付里，所以由本插件贡献，不让本体去读插件内部。
     { slot: 'region.right', component: OutputsSection, order: 30 },
+    // 时间线末尾先看本段对话交代的任务进度，再看等你定。
+    { slot: 'timeline.decision', component: TaskProgressSlot, order: -10 },
     { slot: 'timeline.decision', component: DecisionSlot },
   ],
 });

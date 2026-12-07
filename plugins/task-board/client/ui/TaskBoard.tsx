@@ -10,6 +10,7 @@ import {
   pendingPlans,
   useHost,
   useMemberLook,
+  useFocusTarget,
   useService,
   useStore,
   WORKSPACE,
@@ -280,6 +281,21 @@ export function TaskBoard() {
     const task = oldTaskOf(decision.taskId);
     return nameOf(task === undefined ? '' : task.memberId || (task.memberIds[0] ?? ''));
   }
+
+  // 群聊状态条点过来的「task:编号」：展开那一件并滚到它（整页已由状态条打开）。
+  const [focusTask, focusDone] = useFocusTarget('task:');
+  useEffect(() => {
+    if (focusTask === '' || !board.loaded) return;
+    focusDone();
+    setOpen({ id: focusTask, section: 'hidden', index: 0 });
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        boardRef.current
+          ?.querySelector(`[data-task-id="${focusTask}"]`)
+          ?.scrollIntoView({ block: 'nearest' });
+      });
+    });
+  }, [focusTask, focusDone, board.loaded]);
 
   function onCreated(id: string, title: string): void {
     setComposing(false);

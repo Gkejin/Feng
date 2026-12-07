@@ -104,6 +104,8 @@ export interface CenterTaskItem {
   readonly progressAt: number;
   readonly progressBy: string;
   readonly lastMemberId: string;
+  /** 交代这件的那段对话的编号（派活方经 task_publish 登记时带的）；不是在对话里登记的、老存档为空串。 */
+  readonly sourceConversationId?: string;
   readonly attempt: number;
   readonly submissionSummary: string;
   /** 交回时任务仓库的提交号和分支（风命令行带上的）；只读件、读不到 git 的为空。只在详细里给主助手核对。 */
@@ -426,6 +428,7 @@ function parseCenterTask(value: unknown): CenterTaskItem | null {
     progressBy: str(progress['by']),
     leaseLeftMs: typeof lease === 'number' && Number.isFinite(lease) ? lease : null,
     lastMemberId: str(record['lastMemberId']),
+    sourceConversationId: str(record['sourceConversationId']),
     attempt: num(record['attempt']),
     submissionSummary: str(submission['summary']),
     submissionCommit: str(submission['commit']),

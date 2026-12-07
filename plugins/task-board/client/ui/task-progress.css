@@ -1,0 +1,75 @@
+/* 群聊时间线末尾的任务状态条：一件一行，跟「等你定」卡同一列对齐（.decision-row 的第二列）。
+   颜色只表一件事：只有卡住、失联这一行换警示色；排队中用淡字。 */
+.tp-list {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.tp-row,
+.tp-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-3);
+  min-width: 0;
+}
+
+.tp-main {
+  display: grid;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: var(--space-1) 0;
+  border: 0;
+  background: none;
+  color: var(--c-fg);
+  font: inherit;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.tp-main:hover .tp-text {
+  text-decoration: underline;
+}
+
+/* 窄栏只有一行，超了省略；完整的字在悬停提示里 */
+.tp-text,
+.tp-sub {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.tp-sub {
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.tp-row[data-faint='true'] .tp-main {
+  color: var(--c-fg-muted);
+}
+
+.tp-row[data-warn='true'] > .tp-main,
+.tp-group[data-warn='true'] > .tp-main {
+  color: var(--c-warning-fg);
+}
+
+.tp-session {
+  flex: none;
+  font-size: var(--text-caption);
+}
+
+.tp-children {
+  display: grid;
+  flex-basis: 100%;
+  gap: var(--space-1);
+  padding-left: var(--space-4);
+}
+
+.tp-more {
+  justify-self: start;
+  font-size: var(--text-caption);
+}
