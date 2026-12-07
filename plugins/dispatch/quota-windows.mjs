@@ -243,6 +243,28 @@ export function quotaView(data, now = Date.now()) {
   return result;
 }
 
+/**
+ * 当前账号在这份视图里记着的耗尽状态：认得出账号就只看它那行，认不出（unknown）看 unknown 那行。
+ * 返回 { exhausted, resetAt }：任一一档 exhausted 为真就算用完；
+ * resetAt 是用完的那几档里最早的重置时刻，没用完就没有。
+ */
+export function quotaExhaustedOf(view, memberId, account) {
+  const rows = isRecord(view?.[memberId]) ? view[memberId] : null;
+  if (rows === null) return { exhausted: false };
+  const key = typeof account === 'string' && account !== '' ? account : 'unknown';
+  const row = isRecord(rows[key]) ? rows[key] : null;
+  if (row === null) return { exhausted: false };
+  let earliest = null;
+  for (const window of QUOTA_WINDOWS) {
+    const item = row[window];
+    if (!isRecord(item) || item['exhausted'] !== true) continue;
+    const resetAt = num(item['resetAt']);
+    if (resetAt === null) continue;
+    if (earliest === null || resetAt < earliest) earliest = resetAt;
+  }
+  return earliest === null ? { exhausted: false } : { exhausted: true, resetAt: earliest };
+}
+
 /** 把一份数据交给派活插件：load/save/merge 都在同一个实例上，关闭前 save 一次。 */
 export function createQuotaWindows(dataDir) {
   let data = loadQuotaWindows(dataDir);

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { wireCenterDispatcher } from '../../plugins/dispatch/center-wiring.mjs';
 import { preflightDispatch, type DispatchRequest } from '../../plugins/dispatch-rules/plan.mjs';
 import { createCenterService } from '../../plugins/task-board/center-service.mjs';
+import { clockText } from '../../plugins/dispatch/concurrency.mjs';
 
 const scheduler = { role: 'scheduler', memberId: 'main-brain' } as const;
 const noop = () => undefined;
@@ -64,7 +65,10 @@ const RULES = {
 };
 
 function setup() {
-  const center = createCenterService({ now: () => 1_000 });
+  let clock = 1_000;
+  const center = createCenterService({ now: () => clock });
+  /** 窗口记录：exhausted 按 clock 现算，拨过重置时刻就自动不算用完。 */
+  const windows = new Map<string, { resetAt: number; exhaustedAt: number }>();
   const handlers: Record<string, ((payload: unknown) => void) | undefined> = {};
   const started: string[] = [];
   const skipped: SkipEntry[] = [];
@@ -96,6 +100,26 @@ function setup() {
     resting: () => false,
     labelOf: (memberId: string) => memberId,
     paused: () => false,
+    // 额度窗口视图：测试里没有登录信息，currentAccount 落 unknown 那行。
+    quotaView: () =>
+      Object.fromEntries(
+        [...windows].map(([id, row]) => [
+          id,
+          {
+            unknown: {
+              five_hour: {
+                resetAt: row.resetAt,
+                exhaustedAt: row.exhaustedAt,
+                exhausted: clock < row.resetAt,
+                source: 'auto_error',
+                observedAt: row.exhaustedAt,
+                remainingPercent: 0,
+              },
+            },
+          },
+        ]),
+      ),
+    currentAccount: () => null,
     freemem: () => PLENTY_BYTES,
     log: noop,
     recordSkipped: (entry: SkipEntry) => skipped.push(entry),
@@ -131,7 +155,16 @@ function setup() {
     return result.task!.id;
   };
 
-  return { center, dispatcher, publish, reportQuota, started, skipped };
+  /** 把成员那一档记成耗尽，重置时刻还没到就挡派。 */
+  const exhaustWindow = (rows: { id: string; resetAt: number }[]) => {
+    for (const { id, resetAt } of rows) windows.set(id, { resetAt, exhaustedAt: clock });
+  };
+  /** 把时钟拨到某个时刻：过了重置时刻，视图里 exhausted 自动为假。 */
+  const advanceTo = (value: number) => {
+    clock = value;
+  };
+
+  return { center, dispatcher, publish, reportQuota, exhaustWindow, advanceTo, started, skipped };
 }
 
 describe('任务中心派活照成员额度收名额', () => {
@@ -168,5 +201,62 @@ describe('任务中心派活照成员额度收名额', () => {
     });
     expect(String(raw[0]?.detail)).toContain('额度用完');
     expect(env.skipped[0]).toEqual(raw[0]);
+  });
+
+  it('额度窗口记着用完：容量记 0，不点名的活跳过它，只派给另一个', async () => {
+    const env = setup();
+    const resetAt = Date.now() + 60_000;
+    env.exhaustWindow([{ id: 'a', resetAt }]);
+
+    env.publish('改丙');
+
+    await env.dispatcher.tick();
+
+    expect(env.started).toEqual(['b']);
+    expect(env.dispatcher.skipped()).toEqual([]);
+  });
+
+  it('两个成员窗口都用完：不起会话，排队原因带最早的重置时刻', async () => {
+    const env = setup();
+    const resetA = Date.now() + 60_000;
+    const resetB = Date.now() + 120_000;
+    env.exhaustWindow([
+      { id: 'a', resetAt: resetA },
+      { id: 'b', resetAt: resetB },
+    ]);
+    const taskId = env.publish('改丁');
+
+    await env.dispatcher.tick();
+
+    expect(env.started).toEqual([]);
+    const raw = env.dispatcher.skipped();
+    expect(raw).toHaveLength(1);
+    expect(raw[0]).toMatchObject({
+      taskId,
+      reason: '额度用完',
+      code: 'no_member',
+      quotaResetAt: resetA,
+    });
+    expect(String(raw[0]?.detail)).toContain(clockText(resetA));
+  });
+
+  it('过了重置时刻：窗口不再挡，照常派给原成员', async () => {
+    const resetAt = Date.now() + 1_000;
+    const before = setup();
+    before.exhaustWindow([{ id: 'a', resetAt }]);
+    before.publish('改戊-未到点');
+
+    await before.dispatcher.tick();
+
+    expect(before.started).toEqual(['b']);
+
+    const after = setup();
+    after.exhaustWindow([{ id: 'a', resetAt }]);
+    after.advanceTo(resetAt + 1);
+    after.publish('改戊-已过点');
+
+    await after.dispatcher.tick();
+
+    expect(after.started).toEqual(['a']);
   });
 });

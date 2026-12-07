@@ -37,6 +37,8 @@ import { FENG_MEMBER_ID, registerFengMember } from '../../member-feng/register.m
 import { TASK_BOARD_HANDOFF_EVENT, validateDecision } from '../../task-board/state.mjs';
 import { createCenterFollowup } from './center-followup.mjs';
 import { createMembersHealth, quotaView } from './members-health.mjs';
+import { currentAccount } from '../quota-account.mjs';
+import { quotaExhaustedOf } from '../quota-windows.mjs';
 import { createMirror } from './mirror.mjs';
 import { createNotices } from './notices.mjs';
 import { createPlanStart } from './plan-start.mjs';
@@ -165,6 +167,14 @@ export default async function apply(ctx, resources) {
   };
   // 成员、Magpie、额度、健康这一块在 server/members-health.mjs：成员叫法、Magpie 探活、额度记账和体检名额都在里面。
   shared.membersHealth = createMembersHealth(shared);
+  // 额度用完的窗口也挡派：体检报有问题或当前账号那行记着耗尽（没到重置时刻）都不派。
+  // quotaView 现算 exhausted，过了重置时刻自动放行；体检那条路照旧。
+  const healthQuotaBlocked = shared.membersHealth.quotaBlocked;
+  shared.membersHealth.quotaBlocked = (memberId) => {
+    if (healthQuotaBlocked(memberId)) return true;
+    const digest = currentAccount(memberId, process.env);
+    return quotaExhaustedOf(quotaView(), memberId, digest ?? 'unknown').exhausted === true;
+  };
   // 状态发射与节流这一块在 server/state-emit.mjs：派活状态发给界面、停摆进出补发、跑一轮中心派活都在里面。
   shared.stateEmit = createStateEmit(shared);
   /** 从 resources 取毫秒数：没给、不是有限数或负数就照默认。 */
@@ -537,6 +547,9 @@ export default async function apply(ctx, resources) {
     duty: shared.planStart.centerDuty,
     resting: (memberId) => shared.planStart.restingUntil(memberId) !== null,
     labelOf: shared.membersHealth.memberLabel,
+    // 任务中心也认额度窗口：quotaView 现算 exhausted，重置时刻一到自动放行。
+    quotaView,
+    currentAccount: (memberId) => currentAccount(memberId, process.env),
     paused: () => state.paused,
     // 没派成的件和原因进派活状态；emitState 按 dispatcher.skipped() 报最新的 50 条。
     recordSkipped: (entry) => {
