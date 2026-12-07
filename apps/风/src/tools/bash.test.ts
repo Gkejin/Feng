@@ -11,8 +11,7 @@ import {
   createLocalShellOperations,
   DEFAULT_TIMEOUT_SECONDS,
 } from './bash.ts';
-import { OutputAccumulator } from './output-accumulator.ts';
-import { SHELL_MAX_BYTES, SHELL_MAX_LINES } from './truncate.ts';
+import { formatSize, SHELL_MAX_BYTES, SHELL_MAX_LINES } from './truncate.ts';
 import { MAX_TIMEOUT_MS } from '../ptc/types.ts';
 import {
   DEFAULT_HEAVY_SILENT_MINUTES,
@@ -173,20 +172,37 @@ describe('超时提示与整组结束', () => {
 });
 
 describe('给模型的输出上限', () => {
-  it('shell 上限是 400 行 / 16KB，超了留头尾', () => {
+  it('shell 上限是 400 行 / 16KB，超了留头尾，提示里的上限和真实上限一致', async () => {
     expect(SHELL_MAX_LINES).toBe(400);
     expect(SHELL_MAX_BYTES).toBe(16 * 1024);
 
-    const output = new OutputAccumulator({ maxLines: SHELL_MAX_LINES, maxBytes: SHELL_MAX_BYTES });
-    for (let i = 1; i <= 500; i += 1) output.append(Buffer.from(`line-${i}\n`));
-    output.finish();
-    const snapshot = output.snapshot();
+    // 假执行后端产出 500 行，走工具本身，确保截断参数真的传进累加器。
+    const ops: BashOperations = {
+      exec: (_command, _cwd, options) => {
+        for (let i = 1; i <= 500; i += 1) options.onData(Buffer.from(`line-${i}\n`));
+        return Promise.resolve({ exitCode: 0 });
+      },
+    };
+    const tool = createBashToolDefinition(cwd, { operations: ops });
+    const result = await tool.execute(
+      'call-shell-limit',
+      { command: 'emit-500-lines' },
+      undefined,
+      undefined,
+    );
+    const truncation = result.details?.truncation;
+    expect(truncation?.truncated).toBe(true);
+    expect(truncation?.outputLines).toBeLessThanOrEqual(SHELL_MAX_LINES);
+    expect(truncation?.maxLines).toBe(400);
+    expect(truncation?.maxBytes).toBe(16384);
+    expect(truncation?.outputBytes).toBeLessThanOrEqual(SHELL_MAX_BYTES);
 
-    expect(snapshot.truncation.truncated).toBe(true);
-    expect(snapshot.content).toContain('line-1\n');
-    expect(snapshot.content).toContain('line-500');
-    expect(snapshot.content).toContain('[... middle omitted ...]');
-    expect(Buffer.byteLength(snapshot.content, 'utf-8')).toBeLessThanOrEqual(SHELL_MAX_BYTES);
+    const omissionMarker = '[' + '... middle omitted ...' + ']';
+    const text = result.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+    expect(text).toContain('line-1\n');
+    expect(text).toContain('line-500');
+    expect(text).toContain(omissionMarker);
+    expect(text).toContain(`${SHELL_MAX_LINES} lines / ${formatSize(SHELL_MAX_BYTES)}`);
   });
 });
 

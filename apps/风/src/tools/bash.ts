@@ -372,7 +372,11 @@ export function createShellToolDefinition(
         process.platform === 'win32'
           ? rewriteNulRedirectsToDevNull(spawnContext.command)
           : spawnContext.command;
-      const output = new OutputAccumulator({ tempFilePrefix: config.tempFilePrefix });
+      const output = new OutputAccumulator({
+        maxLines: SHELL_MAX_LINES,
+        maxBytes: SHELL_MAX_BYTES,
+        tempFilePrefix: config.tempFilePrefix,
+      });
       let acceptingOutput = true;
       let updateTimer: NodeJS.Timeout | undefined;
       let updateDirty = false;
@@ -452,7 +456,7 @@ export function createShellToolDefinition(
             const lastLineSize = formatSize(output.getLastLineBytes());
             text += `\n\n[Showing head and tail, including the last ${formatSize(truncation.outputBytes)} of line ${truncation.totalLines} (line is ${lastLineSize}). Full output: ${snapshot.fullOutputPath}]`;
           } else {
-            text += `\n\n[Showing head and tail of ${truncation.totalLines} lines (${formatSize(SHELL_MAX_BYTES)} limit). Full output: ${snapshot.fullOutputPath}]`;
+            text += `\n\n[Showing head and tail of ${truncation.totalLines} lines (${SHELL_MAX_LINES} lines / ${formatSize(SHELL_MAX_BYTES)} limit). Full output: ${snapshot.fullOutputPath}]`;
           }
         }
         return { text, details };
