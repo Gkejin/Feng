@@ -70,3 +70,32 @@ describe('右栏环境：群状态里的 env', () => {
     expect(activityState().env).toEqual({});
   });
 });
+
+describe('压缩次数：群状态每次推全部历史，按记录编号去重', () => {
+  const push = (ids: readonly string[]) =>
+    applyActivityEvent('groups/state', {
+      state: {
+        usage: {
+          context: ids.map((id, index) => ({ id, memberId: 'zip-member', at: 1000 + index })),
+        },
+      },
+    });
+
+  it('同一份记录推三遍还是两次，新记一条才加一', () => {
+    push(['c-1', 'c-2']);
+    push(['c-1', 'c-2']);
+    push(['c-1', 'c-2']);
+    expect(activityState().compacts['zip-member']).toBe(2);
+    push(['c-1', 'c-2', 'c-3']);
+    expect(activityState().compacts['zip-member']).toBe(3);
+    expect(activityState().lastCompactAt['zip-member']).toBe(1002);
+  });
+
+  it('单独推来的压缩事件带同一编号，跟群状态里那条只算一次', () => {
+    applyActivityEvent('context/compacted', { memberId: 'zip-two', compactionId: 'k-1', at: 5 });
+    applyActivityEvent('groups/state', {
+      state: { usage: { context: [{ id: 'k-1', memberId: 'zip-two', at: 5 }] } },
+    });
+    expect(activityState().compacts['zip-two']).toBe(1);
+  });
+});

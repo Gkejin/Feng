@@ -6,6 +6,7 @@
 import type { PluginHost } from '../define';
 import { formatUsageCost } from '../../../../../packages/usage/src/index.mjs';
 import { asDict, count, list, text } from './read';
+import { tallyCompactions, type CompactionRecord, type CompactionTally } from './compaction-tally';
 import { createStore, useStore, type StoreApi } from './store';
 
 export type InboxKind = 'waiting_reply' | 'new_reply' | 'progress';
@@ -164,6 +165,8 @@ export interface ActivityState {
   readonly usage: Readonly<Record<string, UsageRow>>;
   readonly compacts: Readonly<Record<string, number>>;
   readonly lastCompactAt: Readonly<Record<string, number>>;
+  /** 已经算进压缩次数的「成员|记录编号」，群状态重推同一批时不再加。 */
+  readonly compactSeen: ReadonlySet<string>;
   readonly noUsage: ReadonlySet<string>;
   readonly env: Readonly<Record<string, MemberEnv>>;
   /** 按账号的额度行：外壳把额度窗口和当前账号并进群状态，界面直接读这一份。 */
@@ -182,6 +185,7 @@ const EMPTY: ActivityState = {
   quotaRows: [],
   compacts: {},
   lastCompactAt: {},
+  compactSeen: new Set<string>(),
   noUsage: new Set<string>(),
   undo: [],
   names: {},
@@ -195,6 +199,24 @@ const store: StoreApi<ActivityState> = createStore<ActivityState>(() => EMPTY);
  * 一个成员的一条用量：报了 token 数就记数、移出「没报」；没报就记进「没报」，只报了钱也把钱留下。
  * 群状态里后端记下的用量和测试事件都走这一段，e2e 摆出来的样子线上也真会出现。
  */
+function compactTally(): CompactionTally {
+  const state = store.getState();
+  return {
+    compacts: state.compacts,
+    lastCompactAt: state.lastCompactAt,
+    seen: state.compactSeen,
+  };
+}
+
+/** 群状态里的压缩记录编号在 id，单独推来的压缩事件可能写在 compactionId。 */
+function compactionRecord(record: Record<string, unknown>): CompactionRecord {
+  return {
+    memberId: text(record['memberId']),
+    id: text(record['id'], text(record['compactionId'])),
+    at: count(record['at'], Date.now()),
+  };
+}
+
 function applyUsage(
   memberId: string,
   record: Record<string, unknown>,
@@ -273,15 +295,10 @@ export function applyActivityEvent(type: string, event: Record<string, unknown>)
     for (const [memberId, raw] of Object.entries(asDict(view['byMember']))) {
       applyUsage(memberId, asDict(raw), usage, noUsage);
     }
-    const compacts = { ...store.getState().compacts };
-    const lastCompactAt = { ...store.getState().lastCompactAt };
-    for (const raw of list(view['context'])) {
-      const record = asDict(raw);
-      const memberId = text(record['memberId']);
-      if (memberId === '') continue;
-      compacts[memberId] = (store.getState().compacts[memberId] ?? 0) + 1;
-      lastCompactAt[memberId] = count(record['at'], Date.now());
-    }
+    const tally = tallyCompactions(
+      compactTally(),
+      list(view['context']).map((raw) => compactionRecord(asDict(raw))),
+    );
     const env: Record<string, MemberEnv> = {};
     for (const [memberId, raw] of Object.entries(asDict(state['env']))) {
       const record = asDict(raw);
@@ -302,8 +319,9 @@ export function applyActivityEvent(type: string, event: Record<string, unknown>)
       noUsage,
       names,
       groupNames,
-      compacts,
-      lastCompactAt,
+      compacts: tally.compacts,
+      lastCompactAt: tally.lastCompactAt,
+      compactSeen: tally.seen,
       quotaRows,
     });
     return;
@@ -324,13 +342,12 @@ export function applyActivityEvent(type: string, event: Record<string, unknown>)
     return;
   }
   if (type === 'context/compacted') {
-    const memberId = text(event['memberId']);
-    if (memberId === '') return;
-    const compacts = { ...store.getState().compacts };
-    const lastCompactAt = { ...store.getState().lastCompactAt };
-    compacts[memberId] = (store.getState().compacts[memberId] ?? 0) + 1;
-    lastCompactAt[memberId] = count(event['at'], Date.now());
-    store.setState({ compacts, lastCompactAt });
+    const tally = tallyCompactions(compactTally(), [compactionRecord(event)]);
+    store.setState({
+      compacts: tally.compacts,
+      lastCompactAt: tally.lastCompactAt,
+      compactSeen: tally.seen,
+    });
   }
 }
 
