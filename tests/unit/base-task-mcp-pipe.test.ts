@@ -532,7 +532,7 @@ describe('管道推送帧', () => {
     expect(parseTaskMcpDispatchNoticePayload(payload)).toEqual(payload);
   });
 
-  it('派活通知载荷反例：缺 taskId 回 null', () => {
+  it('派活通知载荷正例：缺 taskId 按空串收下', () => {
     expect(
       parseTaskMcpDispatchNoticePayload({
         kind: 'task_center',
@@ -540,7 +540,13 @@ describe('管道推送帧', () => {
         message: '派活通知',
         at: 1700000000000,
       }),
-    ).toBeNull();
+    ).toEqual({
+      kind: 'task_center',
+      status: 'info',
+      message: '派活通知',
+      taskId: '',
+      at: 1700000000000,
+    });
   });
 
   it('派活通知载荷反例：表外 kind 回 null', () => {

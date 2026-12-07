@@ -501,7 +501,7 @@ export interface TaskMcpDispatchNoticePayload {
   readonly at: number;
 }
 
-/** 解析派活通知载荷：缺字段、表外种类都回 null，坏载荷不叫醒等的人。 */
+/** 解析派活通知载荷：表外种类、缺了的必填项都回 null，taskId 可缺省按空串收下，坏载荷不叫醒等的人。 */
 export function parseTaskMcpDispatchNoticePayload(
   value: unknown,
 ): TaskMcpDispatchNoticePayload | null {
@@ -515,9 +515,15 @@ export function parseTaskMcpDispatchNoticePayload(
   if (typeof kind !== 'string' || !kinds.includes(kind)) return null;
   if (typeof status !== 'string' || status === '') return null;
   if (typeof message !== 'string' || message === '') return null;
-  if (typeof taskId !== 'string' || taskId === '') return null;
+  if (taskId !== undefined && typeof taskId !== 'string') return null;
   if (typeof at !== 'number' || !Number.isFinite(at)) return null;
-  return { kind: kind as DispatchNoticeKind, status, message, taskId, at };
+  return {
+    kind: kind as DispatchNoticeKind,
+    status,
+    message,
+    taskId: typeof taskId === 'string' ? taskId : '',
+    at,
+  };
 }
 
 /**
