@@ -45,6 +45,8 @@ export interface WorktreeUndoItem {
   readonly tool?: string;
   /** 不可撤回动作固定为 false；普通写入记录是否可撤仍由 state/窗口/副本状态共同决定。 */
   readonly undoable?: boolean;
+  /** 等撤回批准期间的审批卡编号；没在等时不写，界面「去批准」据此定位，不靠编号前缀猜。 */
+  readonly pendingApprovalId?: string;
 }
 
 /** 开工或受控工具调用前的 git tree 检查点；选中它会把后续步骤一起撤回去。 */
@@ -61,6 +63,8 @@ export interface WorktreeCheckpointItem {
   readonly createdAt: number;
   readonly deadline: number;
   readonly undoneAt: number | null;
+  /** 等回到恢复点批准期间的审批卡编号；没在等时不写，界面「去批准」据此定位。 */
+  readonly pendingApprovalId?: string;
 }
 
 /** 撤销检查点前的预览：文件清单、审批闸门和预览后版本校验值。 */
@@ -116,6 +120,22 @@ export type WorktreeCheckpointAnchor =
   | { readonly id: string; readonly label: string; readonly createdAt: number }
   | { readonly reason: string };
 
+/** 撤回结果：跟 notice 一样只随那一次状态发，不存库；界面按 resultId 去重，同一个结果只提示一次。 */
+export type WorktreeUndoResultKind = 'done' | 'denied' | 'failed';
+
+export interface WorktreeUndoResult {
+  /** 每个结果一个新编号；界面按它去重，同一个结果只提示一次。 */
+  readonly resultId: string;
+  /** done（撤回了）、denied（审批没通过，含超时和成员不等了）、failed（别的原因没撤成）。 */
+  readonly kind: WorktreeUndoResultKind;
+  /** 受影响的撤回记录或恢复点条目编号。 */
+  readonly entryId: string;
+  /** 受影响文件的相对路径；恢复点为恢复点标签，记录不存在时为空串。 */
+  readonly relativePath: string;
+  /** 给人看的一句话：done 为空串，denied/failed 用各分支现有提示里的说法。 */
+  readonly reason: string;
+}
+
 export interface WorktreesStateView {
   readonly rows: readonly WorktreeRecord[];
   readonly op: string;
@@ -129,6 +149,8 @@ export interface WorktreesStateView {
   readonly undoPreview?: WorktreeUndoPreview;
   /** 一次操作的结果说明，跟 merge 分开，免得把普通提示伪装成合并预演。 */
   readonly notice?: string;
+  /** 一次撤回结果，跟 notice 分开：notice 照旧发，undoResult 给界面结构化去重和定位。 */
+  readonly undoResult?: WorktreeUndoResult;
   /** 找 at 之前最近的恢复点：找到给出编号、标签和打点时间，找不到说为什么没有。 */
   readonly checkpointBefore?: WorktreeCheckpointAnchor;
   /**
@@ -229,6 +251,19 @@ function isWorktreeUndoState(value: unknown): value is WorktreeUndoState {
   return value === 'available' || value === 'merged' || value === 'undone' || value === 'stale';
 }
 
+function isWorktreeUndoResult(value: unknown): value is WorktreeUndoResult {
+  if (!isRecord(value)) {
+    return false;
+  }
+  return (
+    isNonEmptyString(value['resultId']) &&
+    (value['kind'] === 'done' || value['kind'] === 'denied' || value['kind'] === 'failed') &&
+    isNonEmptyString(value['entryId']) &&
+    typeof value['relativePath'] === 'string' &&
+    typeof value['reason'] === 'string'
+  );
+}
+
 function isWorktreeUndoItem(value: unknown): value is WorktreeUndoItem {
   if (!isRecord(value)) {
     return false;
@@ -254,7 +289,8 @@ function isWorktreeUndoItem(value: unknown): value is WorktreeUndoItem {
     typeof value['deadline'] === 'number' &&
     isNullableNumber(value['undoneAt']) &&
     (value['tool'] === undefined || typeof value['tool'] === 'string') &&
-    (value['undoable'] === undefined || typeof value['undoable'] === 'boolean')
+    (value['undoable'] === undefined || typeof value['undoable'] === 'boolean') &&
+    (value['pendingApprovalId'] === undefined || isNonEmptyString(value['pendingApprovalId']))
   );
 }
 
@@ -274,7 +310,8 @@ function isWorktreeCheckpointItem(value: unknown): value is WorktreeCheckpointIt
     typeof value['reason'] === 'string' &&
     typeof value['createdAt'] === 'number' &&
     typeof value['deadline'] === 'number' &&
-    isNullableNumber(value['undoneAt'])
+    isNullableNumber(value['undoneAt']) &&
+    (value['pendingApprovalId'] === undefined || isNonEmptyString(value['pendingApprovalId']))
   );
 }
 
@@ -354,6 +391,7 @@ export function parseWorktreesStateEvent(value: unknown): WorktreesStateEvent | 
     checkpointForMessage,
     undoTotal,
     undoOffset,
+    undoResult,
   } = state;
   if (
     !Array.isArray(rows) ||
@@ -368,7 +406,8 @@ export function parseWorktreesStateEvent(value: unknown): WorktreesStateEvent | 
     (undoPreview !== undefined && !isWorktreeUndoPreview(undoPreview)) ||
     (notice !== undefined && typeof notice !== 'string') ||
     (checkpointBefore !== undefined && !isWorktreeCheckpointAnchor(checkpointBefore)) ||
-    (checkpointForMessage !== undefined && !isWorktreeCheckpointAnchor(checkpointForMessage))
+    (checkpointForMessage !== undefined && !isWorktreeCheckpointAnchor(checkpointForMessage)) ||
+    (undoResult !== undefined && !isWorktreeUndoResult(undoResult))
   ) {
     return null;
   }
@@ -386,6 +425,7 @@ export function parseWorktreesStateEvent(value: unknown): WorktreesStateEvent | 
       ...(notice === undefined ? {} : { notice }),
       ...(checkpointBefore === undefined ? {} : { checkpointBefore }),
       ...(checkpointForMessage === undefined ? {} : { checkpointForMessage }),
+      ...(undoResult === undefined ? {} : { undoResult }),
       ...(isNonNegativeInteger(undoTotal) ? { undoTotal } : {}),
       ...(isNonNegativeInteger(undoOffset) ? { undoOffset } : {}),
     },

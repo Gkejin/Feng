@@ -298,6 +298,8 @@ export default async function apply(ctx, resources) {
 
   const pendingDisclosures = new Map();
   const pendingUndoApprovals = new Map();
+  /** 撤回记录/恢复点条目编号 → 当前在等的审批卡编号；有结果（批、拒、超时、卸载）就删，发状态时给对应条目带上。 */
+  const pendingEntryApprovals = new Map();
   const pendingActionApprovals = new Map();
   const undoApprovalTimeoutMs = durationFromResources(
     resources,
@@ -404,6 +406,7 @@ export default async function apply(ctx, resources) {
     checkpointBefore = null,
     checkpointForMessage = null,
     undoPage = null,
+    undoResult = null,
   ) => {
     const undoOffset = undoPage === null ? 0 : undoPage.offset;
     // 恢复点借同一张 undo 表存，但不算写入记录：排除后再分页，
@@ -417,6 +420,26 @@ export default async function apply(ctx, resources) {
     const undoTotal = store.countUndo(undefined, { excludeRelativePath: CHECKPOINT_RECORD_MARKER });
     // 恢复点照旧单独取最新一页，回到恢复点那条路不受翻页影响。
     const checkpointEntries = store.listUndo(undefined, { limit: UNDO_PAGE_SIZE, offset: 0 });
+    // 等撤回批准期间，给在等的记录/恢复点条目标上当前审批卡编号；有结果就删，这条就不再带。
+    const attachPendingApproval = (item) => {
+      if (item === null || item === undefined) {
+        return item;
+      }
+      const pending = pendingEntryApprovals.get(item.id);
+      return pending === undefined ? item : { ...item, pendingApprovalId: pending };
+    };
+    // undoResult 跟 notice 一样只随这一次状态发一次，不存库；resultId 每个结果一个新值。
+    const undoResultOut =
+      undoResult === null
+        ? null
+        : {
+            resultId:
+              typeof undoResult['resultId'] === 'string' ? undoResult['resultId'] : newUndoId(),
+            kind: undoResult['kind'],
+            entryId: undoResult['entryId'],
+            relativePath: undoResult['relativePath'],
+            reason: undoResult['reason'],
+          };
     ctx.emit(WORKTREES_STATE_EVENT, {
       type: WORKTREES_STATE_EVENT,
       pluginId: PLUGIN_ID,
@@ -426,14 +449,18 @@ export default async function apply(ctx, resources) {
         errors: [...errors],
         ...(merge === null ? {} : { merge }),
         ...(pathResolution === null ? {} : { pathResolution }),
-        undoHistory: undoEntries.map(toUndoItem),
-        checkpoints: checkpointEntries.map(toCheckpointItem).filter((item) => item !== null),
+        undoHistory: undoEntries.map(toUndoItem).map(attachPendingApproval),
+        checkpoints: checkpointEntries
+          .map(toCheckpointItem)
+          .map(attachPendingApproval)
+          .filter((item) => item !== null),
         undoTotal,
         undoOffset,
         ...(undoPreview === null ? {} : { undoPreview }),
         ...(checkpointBefore === null ? {} : { checkpointBefore }),
         ...(checkpointForMessage === null ? {} : { checkpointForMessage }),
         ...(notice === '' ? {} : { notice }),
+        ...(undoResultOut === null ? {} : { undoResult: undoResultOut }),
       },
     });
   };
@@ -442,7 +469,7 @@ export default async function apply(ctx, resources) {
    * 等撤回审批：超时按不批结掉并提醒；审批、超时、卸载谁先到算谁，resolve 幂等。
    * 超时和卸载各发一条提醒，普通拒绝的提醒留给调用方的「审批没通过」分支。
    */
-  const waitUndoApproval = (approvalId, noticeOp) =>
+  const waitUndoApproval = (approvalId, noticeOp, pendingEntryId, denyEntry, denyRelativePath) =>
     new Promise((resolveDecision) => {
       let settled = false;
       let timer = null;
@@ -451,9 +478,28 @@ export default async function apply(ctx, resources) {
         settled = true;
         if (timer !== null) timer.dispose();
         pendingUndoApprovals.delete(approvalId);
+        if (pendingEntryId !== undefined) pendingEntryApprovals.delete(pendingEntryId);
         resolveDecision(decision);
         if (notice !== undefined && notice !== '') {
-          emitState(noticeOp, [], null, null, notice);
+          emitState(
+            noticeOp,
+            [],
+            null,
+            null,
+            notice,
+            null,
+            null,
+            null,
+            null,
+            denyEntry === undefined
+              ? null
+              : {
+                  kind: 'denied',
+                  entryId: denyEntry,
+                  relativePath: denyRelativePath,
+                  reason: decision.reason,
+                },
+          );
         }
       };
       pendingUndoApprovals.set(approvalId, settle);
@@ -875,6 +921,9 @@ export default async function apply(ctx, resources) {
     }
     const checkpoint = toCheckpointItem(entry);
     const approvalId = `wt-checkpoint-${entry.id}-${newUndoId()}`;
+    pendingEntryApprovals.set(entry.id, approvalId);
+    // 等批准期间刷一次状态，恢复点条目这才会带上 pendingApprovalId；有结果后各分支的状态就不再带。
+    emitState('undoApprovalPending', [], null, null, '', null, null, null, null, null);
     ctx.emit(APPROVAL_COMMAND_EVENT, {
       type: APPROVAL_COMMAND_EVENT,
       pluginId: PLUGIN_ID,
@@ -884,7 +933,8 @@ export default async function apply(ctx, resources) {
       approvalId,
       card: buildCheckpointApprovalCard(checkpoint, row, approvalId, preview.paths),
     });
-    const decision = await waitUndoApproval(approvalId, 'undoCheckpoint');
+    const decision = await waitUndoApproval(approvalId, 'undoCheckpoint', entry.id);
+    pendingEntryApprovals.delete(entry.id);
     if (!decision.allowed) {
       audit(entry.taskId, approvalId, 'path', {
         action: 'worktree_checkpoint_undo_denied',
@@ -1564,12 +1614,33 @@ export default async function apply(ctx, resources) {
     const id = str(payload['id']);
     const entry = id === '' ? null : store.getUndo(id);
     if (entry === null) {
-      emitState('undoWrite', ['找不到这条撤回记录']);
+      emitState('undoWrite', ['找不到这条撤回记录'], null, null, '', null, null, null, null, {
+        kind: 'failed',
+        entryId: id,
+        relativePath: '',
+        reason: '找不到这条撤回记录',
+      });
       return;
     }
     const row = store.getById(entry.worktreeId);
     if (row === null) {
-      emitState('undoWrite', ['工作副本已删除，这条记录没法撤回']);
+      emitState(
+        'undoWrite',
+        ['工作副本已删除，这条记录没法撤回'],
+        null,
+        null,
+        '',
+        null,
+        null,
+        null,
+        null,
+        {
+          kind: 'failed',
+          entryId: entry.id,
+          relativePath: entry.relativePath,
+          reason: '工作副本已删除，这条记录没法撤回',
+        },
+      );
       return;
     }
     const validate = async () =>
@@ -1584,7 +1655,23 @@ export default async function apply(ctx, resources) {
       // 上次已经把文件写回去了，只是记录没标上：这次不动文件，只补标记录。
       const marked = markUndoneWithRetry(store, entry.id);
       if (marked === null) {
-        emitState('undoWrite', ['文件早就回退好了，但撤回记录还是没补标上，请重试']);
+        emitState(
+          'undoWrite',
+          ['文件早就回退好了，但撤回记录还是没补标上，请重试'],
+          null,
+          null,
+          '',
+          null,
+          null,
+          null,
+          null,
+          {
+            kind: 'failed',
+            entryId: entry.id,
+            relativePath: entry.relativePath,
+            reason: '文件早就回退好了，但撤回记录还是没补标上，请重试',
+          },
+        );
         return;
       }
       audit(entry.taskId, `wt-undo-${entry.id}`, 'path', {
@@ -1595,15 +1682,39 @@ export default async function apply(ctx, resources) {
         beforeHash: entry.beforeHash,
         afterHash: entry.afterHash,
       });
-      emitState('undoWrite', [], null, null, '这条早就撤回了，记录补标好了');
+      emitState(
+        'undoWrite',
+        [],
+        null,
+        null,
+        '这条早就撤回了，记录补标好了',
+        null,
+        null,
+        null,
+        null,
+        {
+          kind: 'failed',
+          entryId: entry.id,
+          relativePath: entry.relativePath,
+          reason: '这条早就撤回了，记录补标好了',
+        },
+      );
       return;
     }
     if (!checked.ok) {
-      emitState('undoWrite', [checked.reason]);
+      emitState('undoWrite', [checked.reason], null, null, '', null, null, null, null, {
+        kind: 'failed',
+        entryId: entry.id,
+        relativePath: entry.relativePath,
+        reason: checked.reason,
+      });
       return;
     }
     if (entry.risk === 'danger') {
       const approvalId = `wt-undo-${entry.id}-${newUndoId()}`;
+      pendingEntryApprovals.set(entry.id, approvalId);
+      // 等批准期间刷一次状态，撤回记录这才会带上 pendingApprovalId；有结果后各分支的状态就不再带。
+      emitState('undoApprovalPending', [], null, null, '', null, null, null, null, null);
       ctx.emit(APPROVAL_COMMAND_EVENT, {
         type: APPROVAL_COMMAND_EVENT,
         pluginId: PLUGIN_ID,
@@ -1613,7 +1724,14 @@ export default async function apply(ctx, resources) {
         approvalId,
         card: buildUndoApprovalCard(entry, row, approvalId),
       });
-      const decision = await waitUndoApproval(approvalId, 'undoWrite');
+      const decision = await waitUndoApproval(
+        approvalId,
+        'undoWrite',
+        entry.id,
+        entry.id,
+        entry.relativePath,
+      );
+      pendingEntryApprovals.delete(entry.id);
       if (!decision.allowed) {
         audit(entry.taskId, approvalId, 'path', {
           action: 'worktree_undo_denied',
@@ -1621,16 +1739,37 @@ export default async function apply(ctx, resources) {
           path: entry.path,
           reason: decision.reason,
         });
-        // 超时和卸载已由 settle 发过提醒，这里只补普通拒绝的提醒。
+        // 超时和卸载的提醒连同 denied 结果由 settle 一起发，这里只补普通拒绝的提醒。
         if (decision.timedOut !== true && decision.unloaded !== true) {
-          emitState('undoWrite', [], null, null, '没能撤回：审批没通过，文件保持原样');
+          emitState(
+            'undoWrite',
+            [],
+            null,
+            null,
+            '没能撤回：审批没通过，文件保持原样',
+            null,
+            null,
+            null,
+            null,
+            {
+              kind: 'denied',
+              entryId: entry.id,
+              relativePath: entry.relativePath,
+              reason: '审批没通过，文件保持原样',
+            },
+          );
         }
         return;
       }
       // 批准到执行之间用户可能又改了文件，执行前再核一次，不能拿旧哈希覆盖新内容。
       checked = await validate();
       if (!checked.ok) {
-        emitState('undoWrite', [checked.reason]);
+        emitState('undoWrite', [checked.reason], null, null, '', null, null, null, null, {
+          kind: 'failed',
+          entryId: entry.id,
+          relativePath: entry.relativePath,
+          reason: checked.reason,
+        });
         return;
       }
     }
@@ -1648,6 +1787,16 @@ export default async function apply(ctx, resources) {
         null,
         null,
         `文件已回退，但这条撤回记录没改过来：${entry.relativePath}，请重试`,
+        null,
+        null,
+        null,
+        null,
+        {
+          kind: 'failed',
+          entryId: entry.id,
+          relativePath: entry.relativePath,
+          reason: `文件已回退，但这条撤回记录没改过来：${entry.relativePath}，请重试`,
+        },
       );
       return;
     }
@@ -1659,7 +1808,18 @@ export default async function apply(ctx, resources) {
       beforeHash: entry.beforeHash,
       afterHash: entry.afterHash,
     });
-    emitState('undoWrite', [], null, null, `已撤回：${entry.relativePath}`);
+    emitState(
+      'undoWrite',
+      [],
+      null,
+      null,
+      `已撤回：${entry.relativePath}`,
+      null,
+      null,
+      null,
+      null,
+      { kind: 'done', entryId: entry.id, relativePath: entry.relativePath, reason: '' },
+    );
   };
 
   /** 越界披露才用无作用域的受控文件句柄；副本内的写入一律走 ctx.fs(scope)。 */
