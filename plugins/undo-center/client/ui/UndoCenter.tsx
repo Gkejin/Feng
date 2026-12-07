@@ -316,15 +316,15 @@ export function UndoCenter() {
     ...worktreeUndo.map((item) => item.memberId),
     ...worktreeCheckpoints.map((item) => item.memberId),
   ]);
+  const worktreeActive = (worktreeId: string): boolean =>
+    worktreeRows.some((row) => row.id === worktreeId && row.status === 'active');
   const undoable = (item: WorktreeUndoItem): boolean =>
     item.undoable !== false &&
     item.state === 'available' &&
     now < item.deadline &&
-    worktreeRows.some((row) => row.id === item.worktreeId && row.status === 'active');
+    worktreeActive(item.worktreeId);
   const checkpointUndoable = (item: WorktreeCheckpointItem): boolean =>
-    item.state === 'available' &&
-    now < item.deadline &&
-    worktreeRows.some((row) => row.id === item.worktreeId && row.status === 'active');
+    item.state === 'available' && now < item.deadline && worktreeActive(item.worktreeId);
 
   return (
     <section className="undo-center" data-testid="undo-center">
@@ -432,7 +432,7 @@ export function UndoCenter() {
                   </>
                 )}
                 <span className={canUndo ? 'undo-risk' : 'undo-muted'}>
-                  {undoStateLabel(item, expired)}
+                  {undoStateLabel(item, expired, worktreeActive(item.worktreeId))}
                   {canUndo ? `，${time(item.deadline)} 前有效` : ''}
                 </span>
               </div>
@@ -511,7 +511,7 @@ export function UndoCenter() {
                   {taskText(item.taskId)} · {time(item.createdAt)}
                 </span>
                 <span className={canUndo ? 'undo-risk' : 'undo-muted'}>
-                  {checkpointStateLabel(item, expired)}
+                  {checkpointStateLabel(item, expired, worktreeActive(item.worktreeId))}
                 </span>
               </div>
               <div className="undo-actions">

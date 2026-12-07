@@ -83,3 +83,17 @@ describe('撤回中心检查点的状态说明', () => {
     expect(checkpointStateLabel(checkpoint({}), false)).toBe('可回到这个点 · 需审批');
   });
 });
+
+describe('工作副本已经不在用时说清不能撤', () => {
+  it('记录还标着可撤，但工作副本收起了：不写「可撤回」，写为什么撤不了', () => {
+    expect(undoStateLabel(write({}), false, false)).toBe('工作副本已不在用 · 不能在这里撤回');
+    expect(checkpointStateLabel(checkpoint({}), false, false)).toBe(
+      '工作副本已不在用 · 不能在这里撤回',
+    );
+    // 已经撤过、并回的照原来的说法，不被这一句盖掉。
+    expect(undoStateLabel(write({ state: 'undone' }), false, false)).toBe('已撤回');
+    expect(checkpointStateLabel(checkpoint({ state: 'merged' }), false, false)).toBe(
+      '已并回原项目 · 不能在这里撤回',
+    );
+  });
+});
