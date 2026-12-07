@@ -386,7 +386,8 @@ export function searchSessions(state, keyword) {
 
 export function archiveSession(state, sessionId) {
   const session = state.sessions.find((item) => item.id === sessionId);
-  if (session === undefined) {
+  // 成员还在回话时不归档：跟 trashSession 一样返回 null，免得徽标还挂着回话却找不到会话。
+  if (session === undefined || isRunningIn(state, sessionId)) {
     return null;
   }
   session.archived = true;
@@ -457,6 +458,10 @@ export function restoreSession(state, sessionId) {
   const session = state.sessions.find((item) => item.id === sessionId);
   if (session === undefined) {
     return null;
+  }
+  // 本来就没归档：原样返回，别把 updatedAt 顶成当前时间、把会话顶到列表最前。
+  if (session.archived !== true) {
+    return session;
   }
   session.archived = false;
   session.updatedAt = Date.now();

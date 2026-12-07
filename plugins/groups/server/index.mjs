@@ -653,9 +653,9 @@ export default async function apply(ctx, resources) {
     return true;
   }
 
-  function busyNotice() {
+  function busyNotice(text = '这个会话里还有成员在回话，等它说完再删') {
     state.noticeSeq += 1;
-    state.memberNotice = { id: state.noticeSeq, text: '这个会话里还有成员在回话，等它说完再删' };
+    state.memberNotice = { id: state.noticeSeq, text };
   }
 
   /** 群管理命令没办成时说给人听的话：错误码在 state.mjs，文案在这里。 */
@@ -820,7 +820,14 @@ export default async function apply(ctx, resources) {
         });
         return;
       } else if (op === 'archiveSession') {
-        archiveSession(state, str(record['sessionId']));
+        const targetId = str(record['sessionId']);
+        // null 有两种：会话不存在、成员还在回话。只有会话还在才归到「在回话」，照删会话拒绝的写法说明原因。
+        if (
+          archiveSession(state, targetId) === null &&
+          state.sessions.some((item) => item.id === targetId)
+        ) {
+          busyNotice('这个对话还有成员在回话，等回完或先停下再归档');
+        }
       } else if (op === 'trashSession') {
         if (trashSession(state, str(record['sessionId'])) === null) busyNotice();
       } else if (op === 'untrashSession') {
