@@ -33,6 +33,14 @@ export function frameAttributes(declaration: IframePanelDeclaration): FrameAttri
   };
 }
 
+/**
+ * 传话桥认的是哪一个画面：等太久显示出错时画面已经拆掉，空串表示没有可接的；
+ * 点「重开」换上的是新画面（新的 contentWindow），桥得跟着重接，不然新画面发来的话全被当成来路不明拒掉。
+ */
+export function bridgeEpoch(blank: boolean, attempt: number): string {
+  return blank ? '' : `frame-${String(attempt)}`;
+}
+
 /** 一个落点面板 = 一个独立 origin 的 iframe；宿主能力不进这个文档。 */
 export function PluginFrame({
   declaration,
@@ -82,7 +90,10 @@ export function PluginFrame({
     })(theme, packageId, overrides);
   }, [declaration.pluginId, theme, packageId, overrides, attempt, sendToFrame]);
 
+  // 画面换了（等太久后点「重开」）就重接传话桥：桥只认接上那一刻的那个画面。
+  const epoch = bridgeEpoch(blank, attempt);
   useEffect(() => {
+    if (epoch === '') return undefined;
     const bridge = createPluginBridge({
       pluginId: declaration.pluginId,
       contentWindow: frameRef.current?.contentWindow,
@@ -105,7 +116,7 @@ export function PluginFrame({
       window.removeEventListener('message', onMessage);
       bridge.close();
     };
-  }, [declaration.pluginId, attributes.maxHeight, sendToFrame]);
+  }, [declaration.pluginId, attributes.maxHeight, sendToFrame, epoch]);
 
   const retainer = useRef<ReturnType<typeof createHiddenPanelRetainer> | null>(null);
   retainer.current ??= createHiddenPanelRetainer({

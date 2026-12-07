@@ -114,6 +114,7 @@
 | `PLUGIN_FRAME_TIMEOUT_MS` | 常量 |  |
 | `FrameAttributes` | 接口 |  |
 | `frameAttributes(declaration)` | 函数 |  |
+| `bridgeEpoch(blank, attempt)` | 函数 | 传话桥认的是哪一个画面：等太久显示出错时画面已经拆掉，空串表示没有可接的；点「重开」换上的是新画面（新的 contentWindow），桥得跟着重接，不然新画面发来的话全被当成来路不明拒掉。 |
 | `PluginFrame({…})` | 函数 | 一个落点面板 = 一个独立 origin 的 iframe；宿主能力不进这个文档。 |
 
 ### `src/components/preview/overlay-layers.ts`
