@@ -51,24 +51,8 @@ export function remainingText(slot: QuotaWindow | undefined, now: number): strin
   return `剩 ${remainingPercent(slot)}%`;
 }
 
-function pad(value: number): string {
-  return String(value).padStart(2, '0');
-}
-
-/** 重置：1 小时内写「47 分后重置」，24 小时内写「2 小时 13 分后重置」，再远写「12 月 11 日 17:31 重置」。 */
-export function resetText(resetAt: number | undefined, now: number): string {
-  if (resetAt === undefined || !Number.isFinite(resetAt) || resetAt <= 0) return '重置时刻未知';
-  const left = resetAt - now;
-  if (left <= 0) return '应已重置，等确认';
-  if (left < HOUR) return `${Math.max(1, Math.ceil(left / MINUTE))} 分后重置`;
-  if (left < DAY) {
-    const hours = Math.floor(left / HOUR);
-    const minutes = Math.floor((left % HOUR) / MINUTE);
-    return minutes === 0 ? `${hours} 小时后重置` : `${hours} 小时 ${minutes} 分后重置`;
-  }
-  const at = new Date(resetAt);
-  return `${at.getMonth() + 1} 月 ${at.getDate()} 日 ${pad(at.getHours())}:${pad(at.getMinutes())} 重置`;
-}
+/** 重置时刻的写法挪进了宿主工具，额度卡片和任务中心共用一份。 */
+export { resetText } from '../../host/kit/format';
 
 const SOURCE_TEXT: Readonly<Record<QuotaWindow['source'], string>> = {
   auto_error: '报错带回',

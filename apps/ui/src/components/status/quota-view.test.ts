@@ -4,7 +4,6 @@ import {
   quotaLevel,
   quotaMembers,
   remainingText,
-  resetText,
   sourceText,
   usageTriggerLabel,
   visibleAccounts,
@@ -68,14 +67,6 @@ describe('订阅额度：每档四种状态', () => {
 });
 
 describe('订阅额度：重置和来源的写法', () => {
-  it('一小时内、一天内、更远、已到点各一种', () => {
-    expect(resetText(NOW + 47 * MINUTE, NOW)).toBe('47 分后重置');
-    expect(resetText(NOW + 2 * HOUR + 13 * MINUTE, NOW)).toBe('2 小时 13 分后重置');
-    expect(resetText(new Date(2026, 11, 11, 17, 31).getTime(), NOW)).toBe('12 月 11 日 17:31 重置');
-    expect(resetText(NOW - MINUTE, NOW)).toBe('应已重置，等确认');
-    expect(resetText(undefined, NOW)).toBe('重置时刻未知');
-  });
-
   it('来源取两档里最近看到的那档', () => {
     const value = row({
       five_hour: slot({ source: 'auto_error', observedAt: NOW - 30 * MINUTE }),

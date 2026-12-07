@@ -186,3 +186,25 @@ export function baseName(path: string): string {
   const parts = path.split(/[\\/]+/).filter((part) => part !== '');
   return parts.at(-1) ?? path;
 }
+
+const RESET_MINUTE = 60_000;
+const RESET_HOUR = 60 * RESET_MINUTE;
+const RESET_DAY = 24 * RESET_HOUR;
+
+/**
+ * 额度重置时刻：1 小时内写「47 分后重置」，24 小时内写「2 小时 13 分后重置」，再远写「12 月 11 日 17:31 重置」；
+ * 没给或给错写「重置时刻未知」，已过点写「应已重置，等确认」。额度卡片和任务中心共用。
+ */
+export function resetText(resetAt: number | undefined, now: number): string {
+  if (resetAt === undefined || !Number.isFinite(resetAt) || resetAt <= 0) return '重置时刻未知';
+  const left = resetAt - now;
+  if (left <= 0) return '应已重置，等确认';
+  if (left < RESET_HOUR) return `${Math.max(1, Math.ceil(left / RESET_MINUTE))} 分后重置`;
+  if (left < RESET_DAY) {
+    const hours = Math.floor(left / RESET_HOUR);
+    const minutes = Math.floor((left % RESET_HOUR) / RESET_MINUTE);
+    return minutes === 0 ? `${hours} 小时后重置` : `${hours} 小时 ${minutes} 分后重置`;
+  }
+  const at = new Date(resetAt);
+  return `${at.getMonth() + 1} 月 ${at.getDate()} 日 ${pad(at.getHours())}:${pad(at.getMinutes())} 重置`;
+}

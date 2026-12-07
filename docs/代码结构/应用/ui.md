@@ -551,7 +551,7 @@
 | `quotaLevel(slot, now)` | 函数 | 一档算哪种：剩 0 或标了用完且没到重置是用完；没给剩余是未知；剩余不超过 20% 是快用完。 |
 | `remainingPercent(slot)` | 函数 | 剩余整数百分比：有余量却不到 1% 也写 1，免得「剩 0%」却不算用完。 |
 | `remainingText(slot, now)` | 函数 | 剩余列的字：「剩 40%」「用完」「未知」。 |
-| `resetText(resetAt, now)` | 函数 | 重置：1 小时内写「47 分后重置」，24 小时内写「2 小时 13 分后重置」，再远写「12 月 11 日 17:31 重置」。 |
+| `resetText` | 转出 | 从 ../../host/kit/format |
 | `sourceText(row, now)` | 函数 | 来源小字：取两档里最近看到的那一档，「报错带回 · 3 分钟前看到」。 |
 | `accountText(row)` | 函数 | 账号怎么称呼：打码邮箱优先，认不出写账号前 12 位。 |
 | `rowExhausted(row, now)` | 函数 | 这个号有没有哪一档用完了。 |
@@ -796,7 +796,7 @@
 | `REGISTRY_MEMBERS、RegistryMember` | 转出 | 从 ../components/settings/member-registry |
 | `asDict、count、list、text、Dict` | 转出 | 从 ./kit/read |
 | `createStore、useStore、StoreApi` | 转出 | 从 ./kit/store |
-| `baseName、clock、dayLabel、elapsed、memberDisplayName、messageOf、nextRunLabel、sealText、senderNameParts、shortName、shortPath` | 转出 | 从 ./kit/format |
+| `baseName、clock、dayLabel、elapsed、memberDisplayName、messageOf、nextRunLabel、resetText、sealText、senderNameParts、shortName、shortPath` | 转出 | 从 ./kit/format |
 | `Icon、TOOL_ICONS` | 转出 | 从 ./kit/icons |
 | `Markdown` | 转出 | 从 ./kit/Markdown |
 | `RevealContext、useDisclosure` | 转出 | 从 ./kit/reveal |
@@ -892,6 +892,7 @@
 | `elapsed(ms)` | 函数 | 用时：12 秒、2 分 14 秒、1 小时 5 分。 |
 | `shortPath(path)` | 函数 | 路径太长时留最后三段，前面用「…/」代替；完整路径放提示和读屏文案里。 |
 | `baseName(path)` | 函数 | 路径的最后一段：工作副本、文件名只显示名字。 |
+| `resetText(resetAt, now)` | 函数 | 额度重置时刻：1 小时内写「47 分后重置」，24 小时内写「2 小时 13 分后重置」，再远写「12 月 11 日 17:31 重置」；没给或给错写「重置时刻未知」，已过点写「应已重置，等确认」。额度卡片和任务中心共用。 |
 
 ### `src/host/kit/icons.tsx`
 

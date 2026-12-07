@@ -6,6 +6,7 @@ import {
   elapsed,
   memberColor,
   messageOf,
+  resetText,
   sealText,
   senderNameParts,
   shortName,
@@ -99,5 +100,21 @@ describe('messageOf', () => {
   });
   it('认不出的英文原样留着，方便照原文报问题', () => {
     expect(messageOf('something odd')).toBe('something odd');
+  });
+});
+
+describe('额度重置时刻', () => {
+  const NOW = new Date(2026, 11, 7, 10, 0).getTime();
+  const MINUTE = 60_000;
+  const HOUR = 60 * MINUTE;
+
+  it('一小时内、一天内、更远、已到点、不知道各一种', () => {
+    expect(resetText(NOW + 47 * MINUTE, NOW)).toBe('47 分后重置');
+    expect(resetText(NOW + 2 * HOUR + 13 * MINUTE, NOW)).toBe('2 小时 13 分后重置');
+    expect(resetText(NOW + 2 * HOUR, NOW)).toBe('2 小时后重置');
+    expect(resetText(new Date(2026, 11, 11, 17, 31).getTime(), NOW)).toBe('12 月 11 日 17:31 重置');
+    expect(resetText(NOW - MINUTE, NOW)).toBe('应已重置，等确认');
+    expect(resetText(undefined, NOW)).toBe('重置时刻未知');
+    expect(resetText(0, NOW)).toBe('重置时刻未知');
   });
 });

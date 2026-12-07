@@ -119,6 +119,7 @@ export {
   memberDisplayName,
   messageOf,
   nextRunLabel,
+  resetText,
   sealText,
   senderNameParts,
   shortName,
