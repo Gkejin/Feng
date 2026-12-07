@@ -117,6 +117,14 @@ export function isLoginStartArg(arg: string): boolean {
 }
 
 /**
+ * 用户点出来的重开（换数据目录再试一次）要带给新进程的参数：自启那两个参数去掉，其余原样、顺序不变。
+ * --数据目录= 这类参数必须留着，否则新进程会跳回默认目录。
+ */
+export function relaunchArgs(argv: readonly string[]): string[] {
+  return argv.filter((arg) => !isLoginStartArg(arg));
+}
+
+/**
  * 这次启动要不要建窗口：带后台标记就只把后台连上或拉起来，窗口等用户要的时候再建。
  * 不带标记（手动打开、开始菜单、固定到任务栏）照旧建窗口。
  */

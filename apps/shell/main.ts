@@ -168,6 +168,7 @@ import {
   LOGIN_ITEM_DEFAULTED_KEY,
   loginItemTarget,
   readLoginItem,
+  relaunchArgs,
   startedAtLogin,
   writeLoginItem,
 } from './src/login-item';
@@ -3185,7 +3186,9 @@ function relaunchWith(extraArgs: readonly string[] | null): void {
   // 传 null 表示原样带回这次启动的全部参数：换过数据目录的用户点「再试一次」，
   // 不能把 --数据目录= 丢掉，否则会跳回默认目录。
   if (extraArgs === null) {
-    app.relaunch();
+    // 自启那两个参数不带过去：开机自启后点「再试一次」，重开出来要照常开窗口，
+    // 不能又变成只进托盘、看起来像应用没了。
+    app.relaunch({ args: relaunchArgs(process.argv.slice(1)) });
     app.exit(0);
     return;
   }

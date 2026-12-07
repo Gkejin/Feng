@@ -8,6 +8,7 @@ import {
   isLoginStartArg,
   loginItemTarget,
   readLoginItem,
+  relaunchArgs,
   startedAtLogin,
   startedInBackground,
   writeLoginItem,
@@ -115,6 +116,25 @@ describe('开机只起后台，不开窗口', () => {
     expect(isLoginStartArg(LOGIN_START_ARG)).toBe(true);
     expect(isLoginStartArg(LOGIN_BACKGROUND_ARG)).toBe(true);
     expect(isLoginStartArg('--数据目录=D:\\风\\数据')).toBe(false);
+  });
+
+  it('用户点出来的重开：自启那两个参数去掉，数据目录和其他参数原样按顺序留着', () => {
+    expect(
+      relaunchArgs([
+        '--开机启动',
+        '--数据目录=D:\\风\\我的数据',
+        '--background',
+        '--日志级别=debug',
+      ]),
+    ).toEqual(['--数据目录=D:\\风\\我的数据', '--日志级别=debug']);
+    // 没带自启参数时一个都不动。
+    expect(relaunchArgs(['--数据目录=D:\\风\\我的数据', '--日志级别=debug'])).toEqual([
+      '--数据目录=D:\\风\\我的数据',
+      '--日志级别=debug',
+    ]);
+    expect(relaunchArgs([])).toEqual([]);
+    // 外壳「再试一次」重开走的就是它，不再原样带回 process.argv 让新进程只进托盘。
+    expect(mainSource).toContain('app.relaunch({ args: relaunchArgs(process.argv.slice(1)) })');
   });
 });
 
