@@ -431,6 +431,8 @@ function updateKind(sessionUpdate) {
       return 'plan';
     case 'usage_update':
       return 'usage';
+    case 'quota':
+      return 'quota';
     case 'compaction_update':
     case 'compaction_summary_chunk':
       return 'compaction';
@@ -872,6 +874,8 @@ export function createAcpDriver(ctx, resources, options = {}) {
       round: session.round,
       kind,
       text,
+      // Claude 等成员报的额度重置时刻要按派活认的字段交出去：只看 text 里的 JSON 取不到。
+      ...(kind === 'quota' ? { quota: record } : {}),
     });
     if (kind === 'message' && text !== '') {
       session.conversation.push({ role: 'agent', text });
