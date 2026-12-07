@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { parseShellCommand, shellCommandWord, type ShellStatement } from './shell-words.ts';
 
 /**
  * 命令执行前的批量结束进程防护。
@@ -8,6 +9,9 @@ import { spawnSync } from 'node:child_process';
  * 按名字 / 命令行 / 通配结束进程会把无关任务一起杀掉。
  * 这里只允许「明确进程号 + 该进程号确属本会话拉起的子孙进程」这一种结束方式，
  * 其余一律在真正 spawn 之前挡回去。
+ *
+ * 命令先按 shell-words 拆语句、引号感知分词、递归展开套壳，再看每条语句里的
+ * 结束进程意图；带不带路径、& 前缀、%变量% 路径、.Kill() 方法、tskill 同判。
  */
 
 /** 拦下时回给模型的一句话。 */
@@ -19,62 +23,140 @@ export type KillCheck =
 const block = (reason: string): KillCheck => ({ verdict: 'block', reason });
 const allow: KillCheck = { verdict: 'allow' };
 
-/**
- * 「命令位置」的前缀：行首、空白，或 ; & | ( 反引号、$( 之后。
- * 只有作为独立 shell 词出现的结束进程命令才被识别，
- * 文件名里的 kill（如 dispatch-hung-kill.test.ts）不会被当成结束进程命令。
- * 全用非捕获组与零宽断言，保证后面的捕获组仍是进程号列表。
- */
-const COMMAND_WORD_PREFIX = '(?:^|[\\s;&|(\\x60]|\\$\\()[ \\t]*(?<![-/\\\\._])';
+/** 归一化后的结束进程词。路径、.exe 后缀、大小写都已由 shellCommandWord 去掉。 */
+type KillCommand =
+  'taskkill' | 'stop-process' | 'kill' | 'pkill' | 'killall' | 'tskill' | 'kill-port';
 
-/** 拼出「命令位置的结束进程词」；尾部词边界避免 kill 命中 killall 的前缀。 */
-const commandWord = (word: string): string => COMMAND_WORD_PREFIX + word + '\\b';
-
-/**
- * 「按名字 / 命令行 / 通配 / 先筛再杀」的写法——无论目标是哪个进程都拦。
- * 只在同一行内匹配，避免跨语句误判；管道符那条专门覆盖先筛后杀。
- */
-const BULK_KILL_PATTERNS: readonly RegExp[] = [
-  // taskkill 按镜像名或过滤器批量结束
-  new RegExp(commandWord('taskkill') + '[^\\r\\n]*?\\/(?:IM|FI)\\b', 'i'),
-  // PowerShell 按进程名结束（含常见缩写）
-  new RegExp(commandWord('Stop-Process') + '[^\\r\\n]*?\\b-(?:Name|ProcessName|n)\\b', 'i'),
-  // 按名字匹配的 Unix 命令
-  new RegExp(commandWord('pkill'), 'i'),
-  new RegExp(commandWord('killall'), 'i'),
-  // wmic process ... delete
-  /\bwmic\b[^\r\n]*\bprocess\b[^\r\n]*\bdelete\b/i,
-  // 管道里先筛再结束进程（即使参数写成 -Id，目标也是筛出来的，不属明确进程号）
-  /\|[^\r\n]*?(?<![-/\\._])\b(?:Stop-Process|taskkill|pkill|killall|kill)\b/i,
-  // 给 kill 传信号而非明确进程号（kill -9 / kill -TERM / kill -- -1）
-  new RegExp(commandWord('kill') + '[^\\r\\n]*?\\s-+\\d', 'i'),
+const KILL_COMMANDS: readonly KillCommand[] = [
+  'taskkill',
+  'stop-process',
+  'kill',
+  'pkill',
+  'killall',
+  'tskill',
+  'kill-port',
 ];
 
-/**
- * 明确进程号的写法。匹配整段调用（到分号 / 管道 / 换行为止），
- * 第一个捕获组是进程号列表，便于在校验通过后把这段从命令里抹掉。
- */
-const EXPLICIT_PID_PATTERNS: readonly RegExp[] = [
-  new RegExp(
-    commandWord('Stop-Process') + '[^\\r\\n|;&]*?\\s-Id\\s*:?\\s*([\\d][\\d,\\s]*)[^\\r\\n|;&]*',
-    'gi',
-  ),
-  new RegExp(
-    commandWord('taskkill') + '[^\\r\\n|;&]*?\\/PID\\s+([\\d][\\d,\\s]*)[^\\r\\n|;&]*',
-    'gi',
-  ),
-  new RegExp(commandWord('kill') + '[^\\r\\n|;&]*?\\s+([\\d][\\d\\s]*)', 'gi'),
-];
+/** 按名字 / 端口结束（没有可核对的进程号），一律拦。 */
+const BULK_KILL_COMMANDS: ReadonlySet<KillCommand> = new Set<KillCommand>([
+  'pkill',
+  'killall',
+  'tskill',
+  'kill-port',
+]);
 
-/** 抹掉明确进程号调用后，命令里若还残留结束进程的意图，就说明有没识别到的写法。 */
-const KILL_INTENT_PATTERN = new RegExp(
-  commandWord('(?:Stop-Process|taskkill|pkill|killall|kill)') + '|\\bwmic\\b[^\\r\\n]*\\bdelete\\b',
-  'i',
-);
+/** Stop-Process 除 -Id 外允许的明确参数；其余写法按拿不准处理。 */
+const SAFE_STOP_PROCESS_FLAGS: ReadonlySet<string> = new Set([
+  'force',
+  'passthru',
+  'whatif',
+  'verbose',
+  'debug',
+]);
 
-/** 从匹配到的捕获组里取全部进程号。 */
+type KillScan =
+  | { readonly kind: 'blocked'; readonly reason: string }
+  | { readonly kind: 'pids'; readonly pids: readonly number[] };
+
+const blockedKill = (reason: string): KillScan => ({ kind: 'blocked', reason });
+
+/** 从词里认出结束进程命令：命令词取路径最后一段，未加引号的盘符路径也要认。 */
+function killCommandOf(word: string): KillCommand | null {
+  const name = shellCommandWord(word);
+  for (const command of KILL_COMMANDS) {
+    if (
+      name === command ||
+      name === `${command}.exe` ||
+      name.endsWith(`.${command}`) ||
+      name.endsWith(`${command}.exe`)
+    ) {
+      return command;
+    }
+  }
+  return null;
+}
+
+/** 从匹配到的进程号文本里取全部数字。 */
 function extractPids(captured: string): number[] {
   return captured.match(/\d+/g)?.map((digit) => Number(digit)) ?? [];
+}
+
+/**
+ * 判一条语句里的结束进程意图：返回进程号交给调用方查归属，或给出拦下的理由。
+ * 语句没有任何结束进程动作时返回 null。
+ */
+function scanKillStatement(statement: ShellStatement): KillScan | null {
+  const { words } = statement;
+  const pids: number[] = [];
+  for (let index = 0; index < words.length; index += 1) {
+    const word = words[index] ?? '';
+    const name = shellCommandWord(word);
+    const command = killCommandOf(word);
+    if (command === null) continue;
+    // (.Kill()) / $_.Kill() 这类进程对象方法拿不到可核对的进程号。
+    if (/\.kill$/i.test(name)) {
+      return blockedKill('按进程对象方法结束进程，拿不到明确进程号');
+    }
+    const args = words.slice(index + 1).filter((arg) => arg !== '{' && arg !== '}');
+    if (BULK_KILL_COMMANDS.has(command)) {
+      return blockedKill('按名字或端口结束进程');
+    }
+    if (command === 'taskkill') {
+      let hasPid = false;
+      for (let argIndex = 0; argIndex < args.length; argIndex += 1) {
+        const arg = args[argIndex] ?? '';
+        const lower = arg.toLowerCase();
+        if (
+          lower === '/im' ||
+          lower.startsWith('/im:') ||
+          lower === '/fi' ||
+          lower.startsWith('/fi:')
+        ) {
+          return blockedKill('taskkill 按镜像名或过滤器批量结束进程');
+        }
+        if (lower === '/pid' || lower.startsWith('/pid:')) {
+          hasPid = true;
+          const value = lower.startsWith('/pid:') ? arg.slice(5) : (args[argIndex + 1] ?? '');
+          const found = extractPids(value);
+          if (found.length === 0) return blockedKill('taskkill 的进程号拿不准');
+          pids.push(...found);
+          if (!lower.startsWith('/pid:')) argIndex += 1;
+        }
+      }
+      if (!hasPid) return blockedKill('taskkill 没给出明确进程号');
+      continue;
+    }
+    if (command === 'stop-process') {
+      let hasId = false;
+      for (let argIndex = 0; argIndex < args.length; argIndex += 1) {
+        const flag = (args[argIndex] ?? '').toLowerCase().replace(/^-+/, '');
+        if (flag === 'n' || 'name'.startsWith(flag) || 'processname'.startsWith(flag)) {
+          return blockedKill('Stop-Process 按进程名批量结束进程');
+        }
+        if (flag === 'id') {
+          hasId = true;
+          const value = (args[argIndex + 1] ?? '').replace(/^:/, '');
+          const found = extractPids(value);
+          if (found.length === 0) return blockedKill('Stop-Process 的进程号拿不准');
+          pids.push(...found);
+          argIndex += 1;
+          continue;
+        }
+        if (!SAFE_STOP_PROCESS_FLAGS.has(flag)) {
+          return blockedKill('Stop-Process 的写法拿不准');
+        }
+      }
+      if (!hasId) return blockedKill('Stop-Process 没给出明确进程号');
+      continue;
+    }
+    // kill 只接受一串明确进程号；信号、变量、管道筛出来的目标都不算。
+    if (args.length === 0) return blockedKill('kill 没给出明确进程号');
+    for (const arg of args) {
+      if (!/^\d+$/.test(arg)) return blockedKill('kill 的目标不是明确进程号');
+      pids.push(Number(arg));
+    }
+  }
+  return pids.length > 0 ? { kind: 'pids', pids } : null;
 }
 
 /**
@@ -157,7 +239,7 @@ export function isOwnDescendantPid(pid: number): boolean {
 
 /**
  * 执行前检查一条命令。
- * 批量 / 按名 / 通配 / 先筛再杀 → block；
+ * 拆语句和套壳后：按名字 / 通配 / 先筛再杀 → block；
  * 只含明确进程号且全部是自己子孙 → allow；
  * 含结束进程意图但识别不出安全写法 → block；普通命令 → allow。
  */
@@ -165,24 +247,25 @@ export function checkProcessKillCommand(
   command: string,
   isOwnDescendant: (pid: number) => boolean = isOwnDescendantPid,
 ): KillCheck {
-  if (BULK_KILL_PATTERNS.some((pattern) => pattern.test(command))) {
-    return block('按名字、命令行或通配批量结束进程');
+  // 反斜杠统一按 Windows 路径分隔符处理再交给 shell-words：
+  // 它的双引号分支对 \\X 有转义语义，会让 C:\\Windows 这类路径的命令词变形，
+  // 换成 / 后路径最后一段（.exe 名）照样认得出，判定不受影响，真正执行的命令不变。
+  const parsed = parseShellCommand(command.replace(/\\/g, '/'));
+  if (parsed.ambiguous) {
+    return block('命令写法看不出真正跑的是什么，按结束进程处理');
   }
-
   const pids: number[] = [];
-  let remaining = command;
-  for (const pattern of EXPLICIT_PID_PATTERNS) {
-    remaining = remaining.replace(pattern, (_match, captured: string) => {
-      pids.push(...extractPids(captured));
-      return '';
-    });
-  }
-
-  if (KILL_INTENT_PATTERN.test(remaining)) {
-    return block('结束进程的写法无法确认只作用于明确进程号');
+  for (const statement of parsed.statements) {
+    const words = statement.words.map((word) => word.toLowerCase());
+    if (statement.command === 'wmic' && words.includes('process') && words.includes('delete')) {
+      return block('wmic 按条件批量结束进程');
+    }
+    const verdict = scanKillStatement(statement);
+    if (verdict === null) continue;
+    if (verdict.kind === 'blocked') return block(verdict.reason);
+    pids.push(...verdict.pids);
   }
   if (pids.length === 0) return allow;
-
   if (!pids.every((pid) => isOwnDescendant(pid))) {
     return block('目标进程不是本次会话拉起的子孙进程');
   }

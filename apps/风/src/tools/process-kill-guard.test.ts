@@ -70,6 +70,36 @@ describe('checkProcessKillCommand', () => {
     expect(checkProcessKillCommand('kill -9 1234', isOwn).verdict).toBe('block');
     expect(checkProcessKillCommand('xargs kill', isOwn).verdict).toBe('block');
   });
+
+  it.each([
+    ['引号里全路径的 taskkill /IM', '"C:\\Windows\\System32\\taskkill.exe" /IM node.exe'],
+    ['& 加引号全路径的 taskkill /IM', '& "C:\\Windows\\System32\\taskkill.exe" /IM node.exe'],
+    ['%SystemRoot% 路径的 taskkill /IM', '%SystemRoot%\\System32\\taskkill.exe /IM node.exe'],
+    ['powershell -Command 里 Stop-Process -Name', 'powershell -Command "Stop-Process -Name node"'],
+    ['powershell -c 里 taskkill /IM', 'powershell -c "taskkill /IM node.exe"'],
+    ['cmd /c 里 taskkill /IM', 'cmd /c taskkill /IM node.exe'],
+    ['(Get-Process node).Kill()', '(Get-Process node).Kill()'],
+    ['ForEach-Object 里 $_.Kill()', 'Get-Process -Name node | ForEach-Object { $_.Kill() }'],
+    ['tskill 进程号', 'tskill 1234'],
+    ['npx kill-port 端口', 'npx kill-port 3000'],
+    [
+      '带路径的 taskkill /PID 别人进程号',
+      `C:\\Windows\\System32\\taskkill.exe /PID ${OWN_PID + 1} /F`,
+    ],
+    [
+      '& 加引号路径的 taskkill /PID 别人进程号',
+      `& "C:\\Windows\\System32\\taskkill.exe" /PID ${OWN_PID + 1} /F`,
+    ],
+  ])('拦下带路径、套壳、方法、tskill 的写法：%s', (_label, command) => {
+    expect(checkProcessKillCommand(command, isOwn).verdict).toBe('block');
+  });
+
+  it.each([
+    ['带路径的 taskkill /PID 自己进程号', `C:\\Windows\\System32\\taskkill.exe /PID ${OWN_PID} /F`],
+    ['不带前缀的 Stop-Process -Id 自己进程号', `Stop-Process -Id ${OWN_PID} -Force`],
+  ])('明确进程号且是本会话子进程时放行：%s', (_label, command) => {
+    expect(checkProcessKillCommand(command, isOwn).verdict).toBe('allow');
+  });
 });
 
 describe('isOwnDescendantPid', () => {
