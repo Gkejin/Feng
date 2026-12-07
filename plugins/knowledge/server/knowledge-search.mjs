@@ -20,7 +20,8 @@ const SVG_MAX_BYTES = 1024 * 1024;
 const THUMBNAIL_MAX_EDGE = 96;
 function inside(root, candidate) {
   const path = relative(root, candidate);
-  return path !== '' && path !== '..' && !path.startsWith(`..${sep}`);
+  // 跨盘时 relative 回的是绝对路径（例如 D:\secret.md），不能当成在根目录里面。
+  return !isAbsolute(path) && path !== '' && path !== '..' && !path.startsWith(`..${sep}`);
 }
 function portable(path) {
   return path.split(sep).join('/');
