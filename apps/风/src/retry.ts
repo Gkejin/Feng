@@ -6,8 +6,22 @@ export const EMPTY_REPLY_NUDGE =
   '你上一条回复是空的，活还没做完。接着按任务卡做完，最后把要交回的内容写出来。';
 export const REASONING_BUDGET_NUDGE =
   '上一轮你把输出额度全花在思考上了，没给出结果；这次少想，直接调用工具一步一步看，看一段写一段结论。';
+/** 半截正文后中途断了：催一句接着说完，别从头重来、也别把半截当收工。 */
+export const CONTINUE_NUDGE =
+  '上一条回复被上游掐断在半截，接着说完，别从头重来，也别把已经写好的重复一遍。';
 
-export type FailureKind = 'reasoning-budget' | 'empty-reply' | 'error' | 'aborted';
+/** 上游要等超过这么久（毫秒）就不等，按现有卡住流程交回，免得到这儿空等下去。 */
+export const MAX_RATE_LIMIT_WAIT_MS = 60_000;
+
+export type FailureKind =
+  | 'reasoning-budget'
+  | 'empty-reply'
+  | 'error'
+  | 'aborted'
+  /** 限流（429）或服务端出错（5xx）：要按 retry-after 等一等再重发。 */
+  | 'rate-limited'
+  /** 中途断了：上游回 error，但已经吐出半截正文。 */
+  | 'interrupted';
 export type TurnKind = FailureKind | 'progress' | undefined;
 
 /**
@@ -21,14 +35,17 @@ export interface TurnCounters {
   emptyRetries: number;
   nudges: number;
   total: number;
+  /** 限流、服务端出错时先等再重发的次数，不占空回复的重试名额。 */
+  waitRetries?: number;
   emptyRetryLimit?: number;
   nudgeLimit?: number;
   timeoutNudgeLimit?: number;
   totalLimit?: number;
+  waitRetryLimit?: number;
 }
 
 export type TurnAction =
-  | { kind: 'retry'; reason: 'empty-reply' }
+  | { kind: 'retry'; reason: 'empty-reply' | 'rate-limited'; waitMs?: number }
   | { kind: 'nudge'; reason: FailureKind; text: string }
   | { kind: 'progress' }
   | { kind: 'give-up'; reason: 'total-limit' | 'nudge-limit' | 'error' };
@@ -59,6 +76,62 @@ export function isReasoningBudgetError(message: AgentMessage | undefined): boole
   );
 }
 
+/** 正文（非 thinking、非工具调用）已经吐出来一段：中途断了时靠它判「有半截正文」。 */
+export function hasPartialText(message: AgentMessage | undefined): boolean {
+  const turn = asTurn(message);
+  const parts = Array.isArray(turn?.content)
+    ? (turn.content as { type?: string; text?: string }[])
+    : [];
+  return parts.some(
+    (part) => part.type === 'text' && cleanReportText(part.text ?? '').trim().length > 0,
+  );
+}
+
+/** 看门狗掐断的那条消息：watchdog.ts 的 timeoutMessage 统一带这个 errorMessage。 */
+function isIdleTimeout(turn: AssistantTurn): boolean {
+  return (turn.errorMessage ?? '').toLowerCase().includes('idle timeout');
+}
+
+/** 上游报的是限流（429）或服务端出错（5xx）：这类要等一等再重试，不能当空回复原样重发。 */
+export function isRateLimitedError(message: AgentMessage | undefined): boolean {
+  const turn = asTurn(message);
+  if (turn?.stopReason !== 'error') return false;
+  const text = turn.errorMessage ?? '';
+  if (/\b(?:429|5\d\d)\b/u.test(text) === false) {
+    return /rate.?limit|too many requests|overloaded|service unavailable|temporarily unavailable/i.test(
+      text,
+    );
+  }
+  return true;
+}
+
+/** 上游给的等待时长：retry-after 头、或「Server requested 12s retry delay」这类原文。 */
+export function retryAfterMsOf(message: AgentMessage | undefined): number | undefined {
+  const text = asTurn(message)?.errorMessage ?? '';
+  const toMs = (value: number, unit: string | undefined): number =>
+    unit !== undefined && /^(?:ms|毫秒)$/i.test(unit) ? value : value * 1000;
+
+  const millis = /retry[-_ ]?after[-_ ]?ms["']?\s*[:=]\s*(\d+(?:\.\d+)?)/i.exec(text);
+  if (millis) return Number.parseFloat(millis[1] ?? '');
+  const seconds = /retry[-_ ]?after["']?\s*[:=]\s*(\d+(?:\.\d+)?)\s*(ms|s|秒|毫秒)?/i.exec(text);
+  if (seconds) return toMs(Number.parseFloat(seconds[1] ?? ''), seconds[2]);
+  const requested = /server requested\s*(\d+(?:\.\d+)?)\s*(ms|s|秒|毫秒)\s*retry delay/i.exec(text);
+  if (requested) return toMs(Number.parseFloat(requested[1] ?? ''), requested[2]);
+  const again =
+    /(?:try again|retry|重试)[^\d]{0,24}(\d+(?:\.\d+)?)\s*(ms|s|seconds?|秒|毫秒)/i.exec(text);
+  if (again) return toMs(Number.parseFloat(again[1] ?? ''), again[2]);
+  return undefined;
+}
+
+/**
+ * 这次失败要等多久再重发：优先按上游给的 retry-after，没给就按已经等过的次数退避。
+ * 超过 MAX_RATE_LIMIT_WAIT_MS 的返回 undefined：这种不等，按现有卡住流程交回。
+ */
+export function retryWaitMsOf(message: AgentMessage | undefined, attempt = 0): number | undefined {
+  const waitMs = retryAfterMsOf(message) ?? Math.min(1000 * 2 ** attempt, MAX_RATE_LIMIT_WAIT_MS);
+  return waitMs > MAX_RATE_LIMIT_WAIT_MS ? undefined : waitMs;
+}
+
 /** 有非空文字或工具调用才算有进展；thinking 不算。 */
 export function hasAssistantOutput(message: AgentMessage | undefined): boolean {
   const turn = asTurn(message);
@@ -77,10 +150,18 @@ export function hasAssistantOutput(message: AgentMessage | undefined): boolean {
 export function classifyTurn(message: AgentMessage | undefined): TurnKind {
   const turn = asTurn(message);
   if (!turn) return undefined;
+  // 已经吐出半截正文：中途断了要催一句接着说完，看门狗掐断的算超时；
+  // 用户或外层主动停的不催，照旧当有进展收尾。
+  if (hasPartialText(message)) {
+    if (turn.stopReason === 'aborted') return isIdleTimeout(turn) ? 'aborted' : 'progress';
+    if (turn.stopReason === 'error') return 'interrupted';
+  }
   if (hasAssistantOutput(turn as AgentMessage)) return 'progress';
   if (isReasoningBudgetError(message)) return 'reasoning-budget';
   // 任务卡：没有文字也没有工具调用时，不管 stopReason 是 stop 还是 error，都先按空回复处理。
   if (turn.stopReason === 'aborted') return 'aborted';
+  // 唯一的例外：上游回 429 或 5xx，先按 retry-after 等一等再重试，不原样白烧额度。
+  if (isRateLimitedError(message)) return 'rate-limited';
   return 'empty-reply';
 }
 
@@ -89,18 +170,39 @@ export function resetConsecutive(counters: TurnCounters): void {
   counters.consecutive = 0;
   counters.emptyRetries = 0;
   counters.nudges = 0;
+  counters.waitRetries = 0;
 }
 
-function countRetry(counters: TurnCounters, action: 'empty' | 'nudge'): void {
+function countRetry(counters: TurnCounters, action: 'empty' | 'nudge' | 'wait'): void {
   counters.total += 1;
   counters.consecutive += 1;
   if (action === 'empty') counters.emptyRetries += 1;
+  else if (action === 'wait') counters.waitRetries = (counters.waitRetries ?? 0) + 1;
   else counters.nudges += 1;
+}
+
+/** 空回复：先原样重来两次，再催，催满就交回。 */
+function planEmptyReply(
+  counters: TurnCounters,
+  emptyRetryLimit: number,
+  nudgeLimit: number,
+): TurnAction {
+  if (counters.emptyRetries < emptyRetryLimit) {
+    countRetry(counters, 'empty');
+    return { kind: 'retry', reason: 'empty-reply' };
+  }
+  if (counters.nudges >= nudgeLimit) return { kind: 'give-up', reason: 'nudge-limit' };
+  const text = nudgeFor('empty-reply');
+  if (!text) return { kind: 'give-up', reason: 'error' };
+  countRetry(counters, 'nudge');
+  return { kind: 'nudge', reason: 'empty-reply', text };
 }
 
 /**
  * 决定一条失败消息之后怎么办：
- * 空回复先原样重来两次，再催；思考超额度/超时沿用上一轮的催促话术。
+ * 空回复先原样重来两次，再催；思考超额度/超时沿用上一轮的催促话术；
+ * 限流、服务端出错按 retry-after 先等再重发，等太久就退回空回复那套处理；
+ * 中途断了（有半截正文）催一句接着说完，计入催促次数。
  * 所有次数都记在同一个 counters 里，有进展就清零连续部分。
  */
 export function planTurn(message: AgentMessage | undefined, counters: TurnCounters): TurnAction {
@@ -114,20 +216,32 @@ export function planTurn(message: AgentMessage | undefined, counters: TurnCounte
   const nudgeLimit = counters.nudgeLimit ?? 2;
   const timeoutNudgeLimit = counters.timeoutNudgeLimit ?? 1;
   const totalLimit = counters.totalLimit ?? 12;
+  const waitRetryLimit = counters.waitRetryLimit ?? 2;
 
   if (counters.total >= totalLimit) return { kind: 'give-up', reason: 'total-limit' };
 
-  if (kind === 'empty-reply') {
-    if (counters.emptyRetries < emptyRetryLimit) {
-      countRetry(counters, 'empty');
-      return { kind: 'retry', reason: 'empty-reply' };
+  // 限流、服务端出错：先按 retry-after 等一等再重发，不占空回复的重试名额。
+  // 上游要等超过 60 秒、或已经等满次数，就退回空回复那套处理，别在这儿一直空等。
+  if (kind === 'rate-limited') {
+    const waited = counters.waitRetries ?? 0;
+    const waitMs = retryWaitMsOf(message, waited);
+    if (waitMs !== undefined && waited < waitRetryLimit) {
+      countRetry(counters, 'wait');
+      return { kind: 'retry', reason: 'rate-limited', waitMs };
     }
+    return planEmptyReply(counters, emptyRetryLimit, nudgeLimit);
+  }
+
+  // 中途断了、已经吐出半截正文：催一句接着说完，计入现有的催促次数上限。
+  if (kind === 'interrupted') {
     if (counters.nudges >= nudgeLimit) return { kind: 'give-up', reason: 'nudge-limit' };
     const text = nudgeFor(kind);
     if (!text) return { kind: 'give-up', reason: 'error' };
     countRetry(counters, 'nudge');
     return { kind: 'nudge', reason: kind, text };
   }
+
+  if (kind === 'empty-reply') return planEmptyReply(counters, emptyRetryLimit, nudgeLimit);
 
   if (kind === 'aborted') {
     if (counters.nudges >= timeoutNudgeLimit) return { kind: 'give-up', reason: 'nudge-limit' };
@@ -151,5 +265,6 @@ export function planTurn(message: AgentMessage | undefined, counters: TurnCounte
 export function nudgeFor(kind: FailureKind): string | undefined {
   if (kind === 'reasoning-budget' || kind === 'aborted') return REASONING_BUDGET_NUDGE;
   if (kind === 'empty-reply') return EMPTY_REPLY_NUDGE;
+  if (kind === 'interrupted') return CONTINUE_NUDGE;
   return undefined;
 }

@@ -173,6 +173,8 @@ export interface CliDeps {
   timeoutMs?: number;
   setTimeoutFn?: typeof globalThis.setTimeout;
   clearTimeoutFn?: typeof globalThis.clearTimeout;
+  /** 等 retry-after 时睡觉的函数；测试注入假的，免得真等几十秒。 */
+  sleepFn?: (ms: number) => Promise<void>;
   /** 报平安的 30 秒计时器；测试里注入手动计时，不注入就用全局 setInterval。 */
   setIntervalFn?: typeof globalThis.setInterval;
   clearIntervalFn?: typeof globalThis.clearInterval;
@@ -728,6 +730,11 @@ const REPORT_NUDGE = '没做完不写状态行，直接调工具接着做，做�
 /** 没写状态行最多催几次，催满就照常收尾记卡住。 */
 const STATUS_LINE_NUDGE_LIMIT = 2;
 
+/** 上游回 429/5xx 时交给 pi 按 retry-after 退避重试几次，不再立刻原样重发白烧额度。 */
+export const MODEL_MAX_RETRIES = 2;
+/** 单次等待上限：上游要等更久就直接报错，按现在的卡住流程交回。 */
+export const MODEL_MAX_RETRY_DELAY_MS = 60_000;
+
 /** 工具调用写成正文时的追问文案；同一轮最多追问两次。 */
 const TEXT_TOOL_CALL_NUDGE = '工具调用写成了正文，没有执行，请直接调用工具。';
 
@@ -1249,6 +1256,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     consecutive: 0,
     emptyRetries: 0,
     nudges: 0,
+    waitRetries: 0,
     total: 0,
     emptyRetryLimit: 2,
     nudgeLimit: 2,
@@ -1256,7 +1264,17 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     totalLimit: 12,
   };
 
-  const sessionStream = withSessionAffinity(deps.streamFn ?? streamSimple, sessionId);
+  // 上游回 429/5xx：先让 pi 按 retry-after 退避重试（等待超过 60 秒的直接报错）。
+  // 以前没传 maxRetries（pi 默认 0），一遇限流就立刻原样重发；现在等不了的交回下面的失败流程。
+  const retryingStream: StreamFn = (model, context, options) =>
+    (deps.streamFn ?? streamSimple)(model, context, {
+      ...options,
+      maxRetries: MODEL_MAX_RETRIES,
+      maxRetryDelayMs: MODEL_MAX_RETRY_DELAY_MS,
+    });
+  const sessionStream = withSessionAffinity(retryingStream, sessionId);
+  const sleepFn =
+    deps.sleepFn ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const watchdoggedStream = withIdleWatchdog(sessionStream, {
     timeoutMs: deps.timeoutMs ?? DEFAULT_WATCHDOG_MS,
     ...(deps.setTimeoutFn ? { setTimeoutFn: deps.setTimeoutFn } : {}),
@@ -1565,7 +1583,10 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     if (event.type === 'message_end') {
       // done / error 没有 message_update，助手消息的 end 也是首个内容事件。
       if (message?.role === 'assistant') noteFirstContentEvent();
-      if (hasAssistantOutput(message)) resetConsecutive(counters);
+      // 半截正文后中途断了、或看门狗掐断：不算有进展，别把催促次数清零，否则会一直催下去。
+      if (message?.role === 'assistant' && classifyTurn(message) === 'progress') {
+        resetConsecutive(counters);
+      }
       // 每条消息（用户、助手、工具结果）完成就落盘，进程被杀也不丢已写的。
       sessionWriter.sync(agent.state.messages);
     }
@@ -1579,11 +1600,14 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     }
   });
 
-  // 空回复先从会话里删掉再原样重来；只有连续两次还是空才催。
+  // 没有正文的空回复、限流报错：先从会话里删掉再原样重来；只有连续两次还是空才催。
   const removeTrailingEmptyReply = () => {
     const all = agent.state.messages;
     const last = all.at(-1);
-    if (last?.role === 'assistant' && classifyTurn(last) === 'empty-reply') {
+    if (
+      last?.role === 'assistant' &&
+      (classifyTurn(last) === 'empty-reply' || classifyTurn(last) === 'rate-limited')
+    ) {
       agent.state.messages = all.slice(0, -1);
       sessionWriter.sync(agent.state.messages);
     }
@@ -2040,8 +2064,12 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
         }
         continue;
       }
+      // 中途断了、或看门狗超时但已吐出半截正文：不当成正常收尾，交给 planTurn 催一句接着说完。
+      const turnKind = last?.role === 'assistant' ? classifyTurn(last) : undefined;
+      const halfDone =
+        turnKind === 'interrupted' || (turnKind === 'aborted' && hasAssistantOutput(last));
       // 收尾复核：正文和思考整段拿出来再看一遍，模型把复读句直接写成正文时也拦得住。
-      if (last?.role === 'assistant' && hasAssistantOutput(last)) {
+      if (last?.role === 'assistant' && hasAssistantOutput(last) && !halfDone) {
         const repeat = repeatOfMessage(last);
         if (repeat) {
           lastRepeatHit = repeat;
@@ -2158,9 +2186,23 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       }
 
       if (action.kind === 'retry') {
-        log(JSON.stringify({ type: 'retry', reason: '空回复，去掉后原样重试' }));
-        removeTrailingEmptyReply();
-        // 去掉空回复后，上下文末尾是原任务或工具结果，continue 即原样再请求一次。
+        if (action.reason === 'rate-limited') {
+          // 429 / 5xx：按 retry-after 先等够再发，不再立刻原样重发白烧额度。
+          const waitMs = action.waitMs ?? 0;
+          log(
+            JSON.stringify({
+              type: 'retry',
+              reason: '限流或服务端出错，按 retry-after 等一等再重试',
+              等待毫秒: waitMs,
+            }),
+          );
+          removeTrailingEmptyReply();
+          if (waitMs > 0) await sleepFn(waitMs);
+        } else {
+          log(JSON.stringify({ type: 'retry', reason: '空回复，去掉后原样重试' }));
+          removeTrailingEmptyReply();
+        }
+        // 去掉失败消息后，上下文末尾是原任务或工具结果，continue 即再请求一次。
         await promptAgent();
         continue;
       }
@@ -2170,7 +2212,9 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
           ? '上一轮思考用光了输出额度'
           : action.reason === 'aborted'
             ? '请求超时，没有收到任何流事件'
-            : '上一条是空回复';
+            : action.reason === 'interrupted'
+              ? '回复中途断了，已吐出半截正文'
+              : '上一条是空回复';
       const nudgeText =
         action.reason === 'empty-reply' || action.reason === 'reasoning-budget'
           ? EMPTY_FINAL_NUDGE

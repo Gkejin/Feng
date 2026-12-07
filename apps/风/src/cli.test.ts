@@ -628,6 +628,90 @@ describe('空回复处理', () => {
   });
 });
 
+describe('限流与服务端出错', () => {
+  it('429 空错误不当空回复：按 retry-after 等过再发，流函数收到 pi 的重试次数', async () => {
+    const order: string[] = [];
+    const optionsSeen: { maxRetries?: number; maxRetryDelayMs?: number }[] = [];
+    let calls = 0;
+    const streamFn: StreamFn = (_model, _context, options) => {
+      calls += 1;
+      order.push(`请求${calls}`);
+      optionsSeen.push({
+        maxRetries: options?.maxRetries,
+        maxRetryDelayMs: options?.maxRetryDelayMs,
+      });
+      return calls === 1
+        ? streamOf(
+            message({
+              stopReason: 'error',
+              errorMessage: '429 Too Many Requests; retry-after: 3',
+              content: [{ type: 'thinking', thinking: 'x' }],
+            }),
+            'error',
+          )
+        : streamOf(
+            message({ content: [{ type: 'text', text: '状态：做完\n改好了，测试通过。' }] }),
+          );
+    };
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '读文件' },
+      {
+        settings,
+        streamFn,
+        sessionsDir: tempSessionsDir(),
+        log: (line) => lines.push(line),
+        sleepFn: (ms) => {
+          order.push(`等${ms}`);
+          return Promise.resolve();
+        },
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(calls).toBe(2);
+    expect(order).toEqual(['请求1', '等3000', '请求2']);
+    expect(optionsSeen[0]).toEqual({ maxRetries: 2, maxRetryDelayMs: 60_000 });
+    const events = lines.map(parseLog);
+    expect(events.filter((event) => event.type === 'retry').map((event) => event.reason)).toEqual([
+      '限流或服务端出错，按 retry-after 等一等再重试',
+    ]);
+    expect(events.filter((event) => event.type === 'nudge')).toHaveLength(0);
+  });
+
+  it('上游回 error 但已吐出半截正文：催一句接着说完，不把半截当收工', async () => {
+    const contexts: MessageParam[][] = [];
+    let calls = 0;
+    const streamFn: StreamFn = (_model, context) => {
+      calls += 1;
+      contexts.push(context.messages ?? []);
+      return calls === 1
+        ? streamOf(
+            message({
+              stopReason: 'error',
+              errorMessage: 'upstream closed the stream',
+              content: [{ type: 'text', text: '前半截正文' }],
+            }),
+            'error',
+          )
+        : streamOf(
+            message({ content: [{ type: 'text', text: '状态：做完\n后半截写完，已提交。' }] }),
+          );
+    };
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '读文件' },
+      { settings, streamFn, sessionsDir: tempSessionsDir(), log: (line) => lines.push(line) },
+    );
+
+    expect(code).toBe(0);
+    expect(calls).toBe(2);
+    const nudges = lines.map(parseLog).filter(isNudgeEvent);
+    expect(nudges.map((event) => event.reason)).toEqual(['回复中途断了，已吐出半截正文']);
+    expect(JSON.stringify(contexts[1])).toContain('接着说完');
+  });
+});
+
 describe('看门狗', () => {
   it('首个事件超时就中止当前请求并重发，重发成功就收工', async () => {
     let calls = 0;
