@@ -357,15 +357,17 @@ export function nextWatchDeadline(center, now) {
       const waiting = doing !== null && now <= doing.at;
       if (claim.bySelf !== true && doing === null) {
         keep(realActivityAt(claim) + REAL_ACTIVITY_LOST_MS);
-        if (claim?.bySelf !== true && claim?.sessionTracked === true) {
-          const signalAt = Number.isFinite(claim?.sessionActivityAt)
-            ? claim.sessionActivityAt
-            : realActivityAt(claim);
-          const limit = VIDEO_MODEL_HINT.test(`${str(claim?.model)} ${str(task.pinnedMember)}`)
-            ? VIDEO_SESSION_IDLE_STUCK_MS
-            : SESSION_IDLE_STUCK_MS;
-          if (Number.isFinite(signalAt)) keep(signalAt + limit);
-        }
+      }
+      // 成员会话按模型动静判活：哪怕正在等长命令，也照挂「最后一条模型动静 + 3 分钟」，
+      // 和 sweep 判卡住一个口径，真卡住时别拖到长命令声明的时限才醒。
+      if (claim.bySelf !== true && claim.sessionTracked === true) {
+        const signalAt = Number.isFinite(claim.sessionActivityAt)
+          ? claim.sessionActivityAt
+          : realActivityAt(claim);
+        const limit = VIDEO_MODEL_HINT.test(`${str(claim.model)} ${str(task.pinnedMember)}`)
+          ? VIDEO_SESSION_IDLE_STUCK_MS
+          : SESSION_IDLE_STUCK_MS;
+        if (Number.isFinite(signalAt)) keep(signalAt + limit);
       }
       if (doing !== null) keep(doing.at);
       if (!waiting) keep(claim.leaseUntil);

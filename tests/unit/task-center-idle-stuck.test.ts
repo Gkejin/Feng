@@ -106,6 +106,32 @@ describe('任务中心：按会话动静判卡住', () => {
     expect(result.changed).toContain(taskId);
   });
 
+  it('心跳带着长命令时也按 3 分钟挂唤醒点：到点 sweep 判卡住，不拖到长命令的时限', () => {
+    const { center, taskId } = claimed();
+    // 会话标了按模型动静判活，同时正在等一条自己声明 10 分钟的长命令。
+    heartbeat(
+      center,
+      dispatcher,
+      { taskId, sessionTracked: true, doing: '跑长命令', doingTimeoutMs: 10 * MIN },
+      NOW,
+    );
+    // 唤醒点取最早的一个：最后一次模型动静 + 3 分钟，而不是长命令的 10 分钟。
+    expect(nextWatchDeadline(center, NOW)).toBe(NOW + 3 * MIN);
+    // 到那一刻之前不误杀。
+    expect(
+      sweep(center, NOW + 3 * MIN).events.filter((item) => item.kind === 'no_progress'),
+    ).toHaveLength(0);
+    expect(center.tasks.get(taskId)!.status).toBe('claimed');
+    // 到点就判卡住、通知派活方，长命令声明的 10 分钟还没到也一样。
+    const stuck = sweep(center, NOW + 3 * MIN + 1);
+    expect(center.tasks.get(taskId)!.status).toBe('stuck');
+    expect(center.tasks.get(taskId)!.stuckReason).toContain('模型请求、思考或输出');
+    expect(
+      stuck.events.some((item) => item.kind === 'no_progress' && item.text.includes('模型请求')),
+    ).toBe(true);
+    expect(stuck.changed).toContain(taskId);
+  });
+
   it('生成类成员放到 5 分钟', () => {
     expect(VIDEO_SESSION_IDLE_STUCK_MS).toBe(5 * MIN);
     const { center, taskId } = claimed('video');
