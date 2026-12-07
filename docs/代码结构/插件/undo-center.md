@@ -49,6 +49,20 @@
 | `undoStateLabel(item, expired, worktreeActive)` | 函数 | 撤回中心每一条写入记录的状态说明。普通写入一离开「可撤」状态 undoable 就是 false：先按状态说清是并回了、撤过了还是失效了，都不是才笼统写「不可撤回」。2026-11-30 查到先看 undoable 时，合并、撤过的条目全写成了「不可撤回」。动作一律叫「撤回」，跟插件名字定稿「撤回中心」一致；写入记录现在都是危险档，撤回要先过审批。 |
 | `checkpointStateLabel(item, expired, worktreeActive)` | 函数 | 检查点的状态说明：回到这个点会连同它之后的步骤一起撤回。 |
 
+### `client/ui/undo-focus.ts`
+
+右栏「改动文件」点了某一行，撤回中心打开后怎么把那一条摆到眼前：看得见就定位；被当前筛选筛掉就换成它那个任务、其余筛选清掉再定位；列表里没有（后端一页只推最近 200 条）就在列表上方说一句；列表还没读到先等。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `UndoFilters` | 接口 | 右栏「改动文件」点了某一行，撤回中心打开后怎么把那一条摆到眼前：看得见就定位；被当前筛选筛掉就换成它那个任务、其余筛选清掉再定位；列表里没有（后端一页只推最近 200 条）就在列表上方说一句；列表还没读到先等。 |
+| `EMPTY_FILTERS` | 常量 |  |
+| `NOT_IN_RECENT` | 常量 |  |
+| `FilterableUndo` | 接口 |  |
+| `matchesFilters(item, filters)` | 函数 | 一条改动在这组筛选下看不看得见：跟撤回中心列表的筛法一致。 |
+| `UndoFocusPlan` | 类型 |  |
+| `undoFocusPlan(id, items, filters, loaded)` | 函数 |  |
+
 ### `client/ui/UndoCenter.tsx`
 
 | 导出 | 种类 | 说明 |

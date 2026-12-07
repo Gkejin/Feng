@@ -67,16 +67,15 @@ export function ChangesSection() {
 
   const changes = visibleChanges(items);
   // 撤回中心是能单独关的插件：关着时命令没人接，右栏只说一句，不报错也不弹窗。
-  const open = () => {
-    setNotice(
-      runtime.runCommand('undo-center.open')
-        ? ''
-        : '没能打开撤回中心：撤回中心插件关着。到设置「插件」里打开它后再试',
-    );
+  // 点某一行时带上它的编号：撤回中心打开后接「undo:编号」，把那一条摆到眼前。
+  const open = (item?: WorktreeUndoItem) => {
+    const opened = runtime.runCommand('undo-center.open');
+    if (opened && item !== undefined) runtime.store.setState({ focus: `undo:${item.id}` });
+    setNotice(opened ? '' : '没能打开撤回中心：撤回中心插件关着。到设置「插件」里打开它后再试');
   };
-  /** 一行的读屏名和悬停提示：去撤回中心看哪个文件，带上增删几行。 */
+  /** 一行的读屏名和悬停提示：哪个文件、在撤回中心看这处改动、撤回要先批准，带上增删几行。 */
   const nameOf = (item: WorktreeUndoItem): string => {
-    const head = `在撤回中心看 ${item.label} 的改动`;
+    const head = `${item.label}：在撤回中心看这处改动，撤回要先批准`;
     if (item.added === undefined && item.removed === undefined) return head;
     return head + `（加 ${item.added ?? 0} 行，删 ${item.removed ?? 0} 行）`;
   };
@@ -98,7 +97,7 @@ export function ChangesSection() {
                 className="side-change"
                 title={nameOf(item)}
                 aria-label={nameOf(item)}
-                onClick={open}
+                onClick={() => open(item)}
               >
                 <span className="side-change-label">{item.label}</span>
                 <LineCount item={item} />
@@ -107,7 +106,7 @@ export function ChangesSection() {
           ))}
           {changes.length > CHANGES_SHOWN && (
             <li>
-              <button type="button" className="side-more" onClick={open}>
+              <button type="button" className="side-more" onClick={() => open()}>
                 在撤回中心看全部 {changes.length} 个文件
               </button>
             </li>

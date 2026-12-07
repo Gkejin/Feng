@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   parseMemoryStateEvent,
   parseWorktreesStateEvent,
@@ -17,6 +17,7 @@ import {
   messageOf,
   onPluginEvent,
   serviceRef,
+  useFocusTarget,
   useMemberLook,
   useService,
   useStore,
@@ -26,6 +27,7 @@ import {
 } from '@host';
 import { msUntilNextDeadline } from './undo-clock';
 import { checkpointStateLabel, undoStateLabel } from './undo-copy';
+import { matchesFilters, NOT_IN_RECENT, undoFocusPlan } from './undo-focus';
 import './undo-center.css';
 
 /** 任务中心那份账里没结束的件带标题：撤回中心只借它把任务编号换成标题，查不到就不露编号。 */
@@ -36,6 +38,8 @@ const TASK_BOARD = serviceRef<{ readonly store: StoreApi<CenterTitles> }>('task-
 const EMPTY_TASK_BOARD = createStore<CenterTitles>(() => ({ center: { tasks: [] } }));
 
 /** 记忆页、撤回中心自己做的改动记成这几个操作者，显示成「我」（同记忆管理页）。 */
+/** 定位到的那一条闪一下多久，跟设置搜索命中闪一下同长。 */
+const FLASH_MS = 1500;
 const SELF_ACTORS = new Set(['memory-page', 'undo-center']);
 
 /** 工作副本后端回的报错按是哪一步说清：别的插件的操作出错也会传到这里，统一写「没能…」。 */
@@ -304,19 +308,58 @@ export function UndoCenter() {
     return () => window.clearTimeout(timer);
   });
 
+  // 右栏「改动文件」点过来的「undo:编号」：那一条看得见就滚到眼前、闪一下、焦点落在「撤回…」上；
+  // 被筛掉就换成它那个任务再定位；不在最近 200 条里就在列表上方说一句。
+  const [focusId, focusDone] = useFocusTarget('undo:');
+  const [focusMissing, setFocusMissing] = useState(false);
+  const [flashId, setFlashId] = useState('');
+  const undoList = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    if (focusId === '') return undefined;
+    const plan = undoFocusPlan(
+      focusId,
+      worktreeUndo,
+      { task: taskFilter, member: memberFilter, from: fromFilter, to: toFilter },
+      loaded,
+    );
+    if (plan.kind === 'wait') return undefined;
+    if (plan.kind === 'refilter') {
+      setTaskFilter(plan.filters.task);
+      setMemberFilter(plan.filters.member);
+      setFromFilter(plan.filters.from);
+      setToFilter(plan.filters.to);
+      return undefined;
+    }
+    focusDone();
+    setFocusMissing(plan.kind === 'missing');
+    if (plan.kind === 'missing') return undefined;
+    const frame = window.requestAnimationFrame(() => {
+      const row = undoList.current?.querySelector<HTMLElement>(
+        `[data-undo-id="${CSS.escape(focusId)}"]`,
+      );
+      if (row === null || row === undefined) return;
+      row.scrollIntoView({ block: 'center' });
+      (row.querySelector<HTMLElement>('.undo-actions button') ?? row).focus({
+        preventScroll: true,
+      });
+      setFlashId(focusId);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusId, focusDone, worktreeUndo, taskFilter, memberFilter, fromFilter, toFilter, loaded]);
+  useEffect(() => {
+    if (flashId === '') return undefined;
+    const timer = window.setTimeout(() => setFlashId(''), FLASH_MS);
+    return () => window.clearTimeout(timer);
+  }, [flashId]);
+
   const archived = data.sessions.filter((session) => session.archived);
   const now = Date.now();
-  const fromTime = fromFilter === '' ? 0 : new Date(fromFilter).getTime();
-  const toTime = toFilter === '' ? Number.POSITIVE_INFINITY : new Date(toFilter).getTime();
+  const filters = { task: taskFilter, member: memberFilter, from: fromFilter, to: toFilter };
   const matches = (item: {
     readonly taskId: string;
     readonly memberId: string;
     readonly createdAt: number;
-  }): boolean =>
-    (taskFilter === '' || item.taskId === taskFilter) &&
-    (memberFilter === '' || item.memberId === memberFilter) &&
-    item.createdAt >= fromTime &&
-    item.createdAt <= toTime;
+  }): boolean => matchesFilters({ id: '', ...item }, filters);
   const filteredUndo = worktreeUndo.filter(matches);
   const filteredCheckpoints = worktreeCheckpoints.filter(matches);
   const taskOptions = unique([
@@ -413,7 +456,14 @@ export function UndoCenter() {
       {filteredUndo.length === 0 ? (
         <p className="undo-empty">{loaded ? '没有符合筛选条件的工作副本改动。' : '正在读…'}</p>
       ) : null}
-      <ul className="undo-list worktree-undo-list">
+      {focusMissing ? (
+        <p className="undo-notice" role="status" data-testid="undo-focus-missing">
+          {moreUndoText(undoTotal, worktreeUndo.length) === ''
+            ? NOT_IN_RECENT
+            : `${NOT_IN_RECENT}，点列表下面「再看更早的」往前找`}
+        </p>
+      ) : null}
+      <ul className="undo-list worktree-undo-list" ref={undoList}>
         {filteredUndo.map((item) => {
           const expired = item.state === 'available' && now >= item.deadline;
           const canUndo = undoable(item);
@@ -421,6 +471,9 @@ export function UndoCenter() {
             <li
               key={item.id}
               data-testid="worktree-undo-item"
+              data-undo-id={item.id}
+              tabIndex={-1}
+              className={flashId === item.id ? 'is-flash' : undefined}
               data-state={item.state}
               data-can-undo={canUndo ? 'yes' : 'no'}
             >

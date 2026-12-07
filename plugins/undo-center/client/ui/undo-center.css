@@ -163,3 +163,20 @@
 .undo-checkpoint-preview .ctl {
   justify-self: start;
 }
+
+/* 右栏点过来定位到的那一条闪一下：跟设置搜索命中同一套底色和左边竖线，淡出 */
+.worktree-undo-list li {
+  transition: background-color 0.5s var(--ease-exit);
+}
+
+.worktree-undo-list li.is-flash {
+  background-color: var(--c-info-soft);
+  box-shadow: inset 3px 0 0 var(--c-info);
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .worktree-undo-list li {
+    transition: none;
+  }
+}
