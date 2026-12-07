@@ -98,6 +98,40 @@ describe('schedule 插件调度表 createScheduleTable', () => {
     expect(table.due(t4)).toEqual([]);
   });
 
+  it('skip 只错过一次且节拍没试派过：due 为空，锚点挪到 now', () => {
+    const table = createScheduleTable({ now: t0 });
+    const lastRun = new Date('2026-11-17T18:00:00.000Z');
+    const added = table.add(
+      minuteTask({ id: 'slept-skip', cron: '0 18 * * *', timezone: 'UTC', catchUp: 'skip' }),
+      lastRun,
+    );
+    table.markRun(added.id, lastRun);
+    const now = new Date('2026-11-19T12:00:00.000Z');
+
+    expect(table.due(now)).toEqual([]);
+    const entry = table.list()[0];
+    expect(entry?.anchorAt).toBe(now.toISOString());
+    expect(entry?.lastRun).toBe(lastRun.toISOString());
+    expect(entry?.nextRun).toBe('2026-11-19T18:00:00.000Z');
+  });
+
+  it('skip 到点时试派过、迟到 10 分钟：照旧留在 due 里重试', () => {
+    const table = createScheduleTable({ now: t0 });
+    const lastRun = new Date('2026-11-17T18:00:00.000Z');
+    const planned = new Date('2026-11-18T18:00:00.000Z');
+    const added = table.add(
+      minuteTask({ id: 'busy-skip', cron: '0 18 * * *', timezone: 'UTC', catchUp: 'skip' }),
+      lastRun,
+    );
+    table.markRun(added.id, lastRun);
+    const now = new Date('2026-11-18T18:10:00.000Z');
+
+    const due = table.due(now, new Map([[added.id, planned.getTime()]]));
+    expect(due.map((entry) => entry.id)).toEqual([added.id]);
+    expect(due[0]?.nextRun).toBe(planned.toISOString());
+    expect(table.list()[0]?.anchorAt).toBe(null);
+  });
+
   it('anchorAt 参与下一次运行时间推算，且能随存档重建', () => {
     const original = createScheduleTable({ now: t0 });
     const added = original.add(minuteTask({ id: 'anchored' }), t0);

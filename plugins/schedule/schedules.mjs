@@ -2,6 +2,13 @@
 
 import { missedRuns, nextRuns } from './schedule.mjs';
 
+// 节拍按下一次到点算，不再 30 秒轮询：挂起一支递归 setTimeout，
+// 间隔取「离最近一条到点还有多少毫秒」和 60 秒里小的那个；没有条目、全部暂停时 60 秒。
+export const SCHEDULE_TICK_MAX_MS = 60_000;
+// 已经到点却没派成的（成员忙）会一直停在 overdue，
+// 按 0 毫秒重排会原地打转，这种情况回落到 30 秒节拍重试；有未确认的派活则等到超时时刻再醒。
+export const SCHEDULE_TICK_RETRY_MS = 30_000;
+
 const SESSION_MODES = new Set(['new', 'resume']);
 const CATCH_UP_POLICIES = new Set(['skip', 'latest']);
 
@@ -249,7 +256,7 @@ export function createScheduleTable(options = {}) {
       return [...entries.values()].map(viewOf);
     },
 
-    due(now) {
+    due(now, attemptedAt) {
       const current = normalizeDate(now, 'now');
       const limit = current.getTime();
       /** @type {any[]} */
@@ -283,6 +290,18 @@ export function createScheduleTable(options = {}) {
             entry.anchorAt = current.toISOString();
           }
           // latest：锚点不动，让 catch-up 按 missed[0] 补最近一次。
+          continue;
+        }
+        // skip 档只差一次到点，但迟到超过一个节拍窗口（最长节拍加一次重试），这一拍又没试派过：
+        // 说明是电脑睡着或风没开时错过的，skip 就是不补——锚点挪到当下，不进 due，
+        // 免得节拍把这一次当迟到派出去、补跑再按错过派一次。
+        // 节拍试派过的（成员忙、没回确认）照旧留在 due 里重试；latest 走上面的补跑。
+        if (
+          entry.catchUp === 'skip' &&
+          limit - Date.parse(nextRun) > SCHEDULE_TICK_MAX_MS + SCHEDULE_TICK_RETRY_MS &&
+          (attemptedAt === undefined || attemptedAt.get(entry.id) !== Date.parse(nextRun))
+        ) {
+          entry.anchorAt = current.toISOString();
           continue;
         }
         result.push({ ...entry, nextRun });

@@ -11,19 +11,17 @@ import {
   TASK_BOARD_COMMAND_EVENT,
   TASK_BOARD_STATE_EVENT,
 } from '@feng/contracts';
-import { createScheduleTable } from '../schedules.mjs';
+import {
+  createScheduleTable,
+  SCHEDULE_TICK_MAX_MS,
+  SCHEDULE_TICK_RETRY_MS,
+} from '../schedules.mjs';
 
 const PLUGIN_ID = 'schedule';
 // 定时/补跑派活后先记「已派未确认」，等任务清单回一帧含该任务的状态；
 // 等不到确认就按计划时刻记成已派、发提醒，不再重派同一件。
 const BOARD_ACK_TIMEOUT_MS = 15_000;
 const BOARD_ACK_MAX_PENDING = 64;
-// 节拍按下一次到点算，不再 30 秒轮询：挂起一支递归 setTimeout，
-// 间隔取「离最近一条到点还有多少毫秒」和 60 秒里小的那个；没有条目、全部暂停时 60 秒。
-const SCHEDULE_TICK_MAX_MS = 60_000;
-// 已经到点却没派成的（成员忙）会一直停在 overdue，
-// 按 0 毫秒重排会原地打转，这种情况回落到 30 秒节拍重试；有未确认的派活则等到超时时刻再醒。
-const SCHEDULE_TICK_RETRY_MS = 30_000;
 // 电脑连着醒来两次只补一次。
 const CATCH_UP_THROTTLE_MS = 30_000;
 
@@ -63,6 +61,8 @@ export default async function apply(ctx, resources) {
   const deferredNotices = new Map();
   /** 派出即登记的「已派未确认」：确认或超时都按计划时刻记账，期间不再重派。 */
   const awaitingBoardAck = new Map();
+  /** 节拍试派过哪一次：条目 id → 计划时刻毫秒。只在内存里，进程重启即清空。 */
+  const tickAttemptedAt = new Map();
   let scheduleTable;
 
   /** 服务都经基座现取：插件开关、热加载之后同一个 ctx 上的服务可能换过。 */
@@ -306,6 +306,11 @@ export default async function apply(ctx, resources) {
       return;
     }
     const payload = buildScheduledDispatchPayload(entry, at);
+    // 同一个 taskId 还在等确认：另一路（节拍或补跑）已经派过这一次，别再派一遍；
+    // 确认后按计划时刻记 lastRun，另一路自然也算不出这一次。
+    if (awaitingBoardAck.has(payload['taskId'])) {
+      return;
+    }
     // 先登记再接派活：任务清单可能在派活调用内同步回帧，晚登记会漏掉这次确认。
     rememberBoardAck(payload['taskId'], entry.id, at);
     let result;
@@ -381,12 +386,16 @@ export default async function apply(ctx, resources) {
       const now = new Date();
       // skip 档在 due() 里挪了锚点也要落盘，否则下次醒来又会算一次错过。
       const before = JSON.stringify(scheduleTable.toJSON());
-      for (const entry of scheduleTable.due(now)) {
+      for (const entry of scheduleTable.due(now, tickAttemptedAt)) {
         // 已派出、还在等确认的条目直接跳过，不重复派同一件。
         if (hasPendingAck(entry.id)) {
           continue;
         }
         const plannedAt = Date.parse(str(entry['nextRun']));
+        if (Number.isFinite(plannedAt)) {
+          // 记下这次是节拍试派的，due() 据此区分「正常迟到重试」和「睡过错过」。
+          tickAttemptedAt.set(entry.id, plannedAt);
+        }
         await dispatchScheduledEntry(entry, Number.isFinite(plannedAt) ? new Date(plannedAt) : now);
         changed = true;
       }
@@ -523,6 +532,7 @@ export default async function apply(ctx, resources) {
             }
           }
           deferredNotices.delete(id);
+          tickAttemptedAt.delete(id);
           rescheduleScheduleTick();
         }
       } else if (op !== 'schedule-list') {

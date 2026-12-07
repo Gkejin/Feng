@@ -32,6 +32,16 @@ function wakeRecord(id: string, catchUp: 'skip' | 'latest'): ScheduleRecord {
   };
 }
 
+function onceADayRecord(id: string, catchUp: 'skip' | 'latest'): ScheduleRecord {
+  return {
+    ...wakeRecord(id, catchUp),
+    cron: '0 18 * * *',
+    createdAt: '2026-11-17T00:00:00.000Z',
+    // 17 日 18:00 跑过，到 19 日中午只错过 18 日 18:00 一次。
+    lastRun: '2026-11-17T18:00:00.000Z',
+  };
+}
+
 interface TimerHandle {
   fn: () => void | Promise<void>;
   disposed: boolean;
@@ -210,5 +220,28 @@ describe('睡眠醒来：同一次错过只由 schedule-catch-up 补一次', () 
     harness.releasePut();
     await catchUp;
     harness.unload();
+  });
+
+  it('只错过一次：先节拍后补跑、先补跑后节拍，都只派一条', async () => {
+    const now = new Date('2026-11-19T12:00:00.000Z');
+    const missedAt = Date.parse('2026-11-18T18:00:00.000Z');
+
+    const tickFirst = await makeHarness([onceADayRecord('once-tick-first', 'latest')]);
+    vi.setSystemTime(now);
+    await tickFirst.tick();
+    expect(tickFirst.payloads).toHaveLength(1);
+    await tickFirst.command('schedule-catch-up');
+    expect(tickFirst.payloads).toHaveLength(1);
+    expect(tickFirst.payloads[0]?.['taskId']).toBe(`sched-once-tick-first-${missedAt}`);
+    tickFirst.unload();
+
+    const catchUpFirst = await makeHarness([onceADayRecord('once-catchup-first', 'latest')]);
+    vi.setSystemTime(now);
+    await catchUpFirst.command('schedule-catch-up');
+    expect(catchUpFirst.payloads).toHaveLength(1);
+    await catchUpFirst.tick();
+    expect(catchUpFirst.payloads).toHaveLength(1);
+    expect(catchUpFirst.payloads[0]?.['taskId']).toBe(`sched-once-catchup-first-${missedAt}`);
+    catchUpFirst.unload();
   });
 });

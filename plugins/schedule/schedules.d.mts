@@ -1,3 +1,8 @@
+/** 节拍最长间隔：没有更近的到点时 60 秒看一眼。 */
+export declare const SCHEDULE_TICK_MAX_MS: number;
+/** 已到点却没派成（成员忙）时的重试间隔，回落到 30 秒节拍。 */
+export declare const SCHEDULE_TICK_RETRY_MS: number;
+
 export type SessionMode = 'new' | 'resume';
 export type CatchUpPolicy = 'skip' | 'latest';
 
@@ -73,8 +78,13 @@ export interface ScheduleTable {
    * 到点该派的条目。按条目的 catchUp 算错过：只有一次到点没派成时照常重试；
    * 睡过/关机错过的（两次以上已过去）不在节拍里派——skip 挪锚点跳过，
    * latest 留着锚点交给 schedule-catch-up 补最近一次。
+   *
+   * attemptedAt 记节拍试派过哪一次（条目 id → 计划时刻的毫秒数），只在内存里，
+   * 进程重启即清空。skip 条目只差一次到点，但迟到超过一个节拍窗口
+   * （SCHEDULE_TICK_MAX_MS + SCHEDULE_TICK_RETRY_MS），且这一次没被节拍试派过，
+   * 也算睡过错过：锚点挪到 now、不进返回值；试派过的（成员忙、没回确认）照旧留在返回值里重试。
    */
-  due(now: Date | string): ScheduleEntryView[];
+  due(now: Date | string, attemptedAt?: ReadonlyMap<string, number>): ScheduleEntryView[];
   missedOnStartup(now: Date | string): MissedRunRecord[];
   markRun(id: string, at: Date | string): ScheduleEntryView;
   toJSON(): ScheduleEntry[];
