@@ -1,5 +1,5 @@
 // 会话存取单测：边跑边写、进程中断后续接、残缺结尾修复。
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +9,13 @@ import {
   type AssistantMessageEventStream,
 } from '@earendil-works/pi-ai';
 import { runCli, type Settings } from './cli.ts';
-import { createSessionWriter, readSession, sessionFile } from './session-store.ts';
+import {
+  archiveFile,
+  createSessionWriter,
+  readSession,
+  searchArchive,
+  sessionFile,
+} from './session-store.ts';
 import type { AgentEvent, AgentMessage, StreamFn } from '@feng/agent-core';
 
 type LogEvent = { type: 'session'; id: string; cwd: string; tools: string[] } | AgentEvent;
@@ -257,5 +263,49 @@ describe('残缺结尾续接', () => {
     expect(
       saved.filter((message) => JSON.stringify(message) === JSON.stringify(originalTask)),
     ).toHaveLength(1);
+  });
+});
+
+describe('压缩归档与整份重写', () => {
+  it('压缩后条数没变时，被压掉的原话照样进归档', async () => {
+    const sessionsDir = tempSessionsDir();
+    const sessionId = 'archive-same-count';
+    const file = sessionFile(sessionsDir, sessionId);
+    const original = userMessage('原始任务：把归档里这句话留住', 1);
+    const reply = assistant({ timestamp: 2 });
+    const writer = createSessionWriter(file, []);
+    writer.sync([original, reply]);
+
+    // 压缩：早期原话被摘要顶掉，条数和压缩前一样（2 → 2）。
+    const summary = userMessage('[上下文摘要] 较早的对话已压缩，摘要如下。', 3);
+    writer.sync([summary, reply]);
+
+    expect(readSession(file)).toEqual([summary, reply]);
+    expect(existsSync(archiveFile(file))).toBe(true);
+    expect(readFileSync(archiveFile(file), 'utf8')).toContain('把归档里这句话留住');
+    const hits = await searchArchive(sessionId, '把归档里这句话留住', 5, sessionsDir);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.snippet).toContain('把归档里这句话留住');
+  });
+
+  it('整份重写后不留 .tmp，主记录是重写后的内容', () => {
+    const file = sessionFile(tempSessionsDir(), 'rewrite-no-tmp');
+    const writer = createSessionWriter(file, [userMessage('原来这句话', 1)]);
+    writer.sync([userMessage('改过的话', 1), assistant({ timestamp: 2 })]);
+
+    expect(existsSync(file + '.tmp')).toBe(false);
+    expect(readSession(file).map((message) => message.role)).toEqual(['user', 'assistant']);
+    expect(readFileSync(file, 'utf8')).not.toContain('原来这句话');
+  });
+
+  it('留着 .tmp 时 readSession 读的是主文件，并清掉 .tmp', () => {
+    const file = sessionFile(tempSessionsDir(), 'leftover-tmp');
+    const message = userMessage('主记录里的完整消息', 1);
+    writeFileSync(file, JSON.stringify(message) + '\n');
+    writeFileSync(file + '.tmp', JSON.stringify(userMessage('重写半截', 2)));
+
+    expect(readSession(file)).toEqual([message]);
+    expect(existsSync(file + '.tmp')).toBe(false);
+    expect(readFileSync(file, 'utf8')).toContain('主记录里的完整消息');
   });
 });

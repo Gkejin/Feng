@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -65,6 +66,9 @@ export function readSession(file: string): AgentMessage[] {
       if (index !== lastNonEmpty) throw error;
     }
   });
+  // 清掉整份重写被中途杀掉留下的 .tmp，免得越积越多；主记录读出来不受影响。
+  const tmp = file + '.tmp';
+  if (existsSync(tmp)) unlinkSync(tmp);
   return messages;
 }
 
@@ -93,10 +97,10 @@ export function createSessionWriter(file: string, initial: AgentMessage[]) {
           appendFileSync(file, `${JSON.stringify(messages[i])}\n`);
         }
       } else {
-        // 压缩会少掉一批消息并冒出一条新摘要：整份重写前，先把被压掉的原文追加进归档。
-        // 归档只追加，不跟着主记录重写；空回复重试、复读打断这些删尾巴的重写不算压缩，不归档。
+        // 压缩会冒出一条新摘要，被压掉的原文（条数可能变少，也可能被摘要顶掉一条后条数不变）
+        // 要在整份重写前先追加进归档。归档只追加，不跟着主记录重写；空回复重试、复读打断
+        // 这些删尾巴的重写没有新摘要，不算压缩，不归档。
         if (
-          messages.length < persisted.length &&
           messages.some(
             (message) =>
               message.role === 'user' &&
@@ -127,8 +131,11 @@ export function createSessionWriter(file: string, initial: AgentMessage[]) {
             appendFileSync(archiveFile(file), encode(dropped));
           }
         }
-        // 有删除或改写：整份重写，避免残留已撤销的消息。
-        writeFileSync(file, encode(messages));
+        // 有删除或改写：整份重写，避免残留已撤销的消息。先写同目录的 .tmp 再改名，
+        // 进程被杀也只会留下可清的 .tmp，不会把主记录写成半份。
+        const tmp = file + '.tmp';
+        writeFileSync(tmp, encode(messages));
+        renameSync(tmp, file);
       }
       persisted = messages.slice();
     },
