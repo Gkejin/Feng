@@ -5,6 +5,7 @@
  */
 import { parseLocalAppUrl, previewAddressProblem, typedPreviewAddress } from '@feng/contracts';
 import { createStore, useStore, type StoreApi } from '../../host/kit/store';
+import { messageOf } from '../../host/kit/format';
 
 export type PreviewKind = 'html' | 'image' | 'pdf' | 'app';
 
@@ -227,6 +228,24 @@ export function isLocalAppUrl(raw: string): boolean {
 }
 
 /**
+ * 主进程那边打开、刷新直接出错（没回状态）：不一直停在「正在打开…」，改成打不开并照原话写原因，
+ * 窗格里的「重试」「改用系统默认程序打开」照常能用。
+ */
+function failOpen(error: unknown): void {
+  const source = store.getState().source;
+  store.setState({
+    status: 'failed',
+    visible: false,
+    failure: {
+      reason: 'load-failed',
+      title: '打不开这个文件',
+      message: messageOf(error),
+      filePath: source?.kind === 'app' ? '' : (source?.path ?? ''),
+    },
+  });
+}
+
+/**
  * 从一个本机路径打开预览：能预览的类型才开，返回 false 时调用方照旧交默认程序。
  * 换源只换这一个窗格的来源，不新建窗格、不新建原生视图。
  */
@@ -241,7 +260,7 @@ export function openPreview(filePath: string): boolean {
   void api
     .previewOpen({ path: filePath })
     .then((view) => applyPreviewState(view))
-    .catch(() => undefined);
+    .catch(failOpen);
   return true;
 }
 
@@ -265,7 +284,7 @@ export function openPreviewUrl(raw: string): string {
   void api
     .previewOpen({ url: target })
     .then((view) => applyPreviewState(view))
-    .catch(() => undefined);
+    .catch(failOpen);
   return '';
 }
 
@@ -286,7 +305,7 @@ export function refreshPreview(): void {
   void api
     .previewRefresh()
     .then((view) => applyPreviewState(view))
-    .catch(() => undefined);
+    .catch(failOpen);
 }
 
 /** 只认完整路径（盘符开头或网络共享）：成员给的相对路径不知道相对谁，不拿去开。和主进程同一条规则。 */

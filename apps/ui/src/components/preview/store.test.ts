@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   applyPreviewState,
   closePreview,
@@ -212,5 +212,28 @@ describe('本机应用地址入口', () => {
       failure: null,
     });
     expect(previewState().source?.kind).toBe('app');
+  });
+});
+
+describe('预览：打开没成要说', () => {
+  const host = globalThis as { window?: unknown };
+  afterEach(() => {
+    delete host.window;
+    resetPreview();
+  });
+
+  it('主进程那边打开直接出错：不一直停在「正在打开…」，改成打不开并写原因', async () => {
+    host.window = {
+      fengApp: { previewOpen: () => Promise.reject(new Error('预览窗口没建起来')) },
+    };
+    expect(openPreview('C:/a/x.png')).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(previewState().status).toBe('failed');
+    expect(previewState().failure).toEqual({
+      reason: 'load-failed',
+      title: '打不开这个文件',
+      message: '预览窗口没建起来',
+      filePath: 'C:/a/x.png',
+    });
   });
 });
