@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   cleanableCount,
+  cleanableIdsOf,
   cleanedText,
   groupKept,
   isExecutionCli,
@@ -48,6 +49,23 @@ describe('清理帮手对话：按程序汇总', () => {
     expect(
       cleanableCount([row('风', 1), row('风', 1, '在跑'), row('marvis', 1), row('claude', 1)]),
     ).toBe(2);
+  });
+});
+
+describe('清理帮手对话：某一家的「全部删除」', () => {
+  it('只带这一家状态是「可清理」的会话号，大小写不分，别家和 Claude 的不带', () => {
+    const sessions = [
+      { id: 'f1', cli: '风', bytes: 1, status: '可清理' },
+      { id: 'f2', cli: '风', bytes: 1, status: '在跑' },
+      { id: 'a1', cli: 'Antigravity', bytes: 1, status: '可清理' },
+      { id: 'm1', cli: 'marvis', bytes: 1, status: '可清理' },
+      { id: 'f3', cli: ' 风 ', bytes: 1, status: '可清理' },
+      { id: 'c1', cli: 'claude', bytes: 1, status: '可清理' },
+    ];
+    expect(cleanableIdsOf(sessions, '风')).toEqual(['f1', 'f3']);
+    expect(cleanableIdsOf(sessions, 'antigravity')).toEqual(['a1']);
+    expect(cleanableIdsOf(sessions, 'Marvis')).toEqual(['m1']);
+    expect(cleanableIdsOf(sessions, 'claude')).toEqual([]);
   });
 });
 

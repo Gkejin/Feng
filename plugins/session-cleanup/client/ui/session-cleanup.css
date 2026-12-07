@@ -130,12 +130,19 @@
 /* 汇总：一家一行，左边程序名，右边条数和大小。 */
 .s04-summary-row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
 }
 
-/* 「全部清掉」靠左，没有可清的时旁边一句灰字。 */
+/* 每家一行右边：条数大小，再一个只删这一家的「全部删除」。 */
+.s04-summary-end {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* 「全部删除（N 条）」靠左，没有可删的时旁边一句灰字。 */
 .s04-clean-all-bar {
   justify-content: flex-start;
 }

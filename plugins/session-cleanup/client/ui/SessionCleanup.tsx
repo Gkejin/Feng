@@ -1,4 +1,11 @@
-import { cleanAll, cleanSelected, setSelectedAll, toggleSelected, useCleanup } from './session';
+import {
+  cleanAll,
+  cleanCli,
+  cleanSelected,
+  setSelectedAll,
+  toggleSelected,
+  useCleanup,
+} from './session';
 import type { CleanupSession } from './session';
 import {
   cleanableCount,
@@ -42,7 +49,8 @@ function formatSize(bytes: number): string {
 }
 
 /**
- * 设置页里的「清理帮手对话」（参考包第 2 节）：先按程序各一行汇总，一个「全部清掉」点一次就清干净；
+ * 设置页里的「清理帮手对话」（参考包第 2 节）：先按程序各一行汇总，每行一个「全部删除」只删这一家的，
+ * 下面一个「全部删除（N 条）」删全部成员的，点一次就清干净；
  * 清完按程序说能不能还原，留下的按原因数条数。原来一条一行的表收进默认收起的「按条挑」。
  * Claude 和你自己跟风聊的对话根本不进这里。
  */
@@ -70,7 +78,19 @@ export function SessionCleanupPanel() {
               data-cli={row.cli}
             >
               <span className="s04-row-name">{row.label}</span>
-              <span className="s04-row-size">{summaryText(row)}</span>
+              <span className="s04-summary-end">
+                <span className="s04-row-size">{summaryText(row)}</span>
+                <button
+                  type="button"
+                  className="s04-btn is-danger"
+                  data-testid="s04-clean-cli"
+                  aria-label={`删除${row.label}的全部帮手对话`}
+                  disabled={row.cleanable === 0 || state.cleaning}
+                  onClick={() => void cleanCli(row.cli)}
+                >
+                  全部删除
+                </button>
+              </span>
             </div>
           ))}
         </div>
@@ -83,7 +103,7 @@ export function SessionCleanupPanel() {
           disabled={total === 0 || state.cleaning}
           onClick={() => void cleanAll()}
         >
-          {state.cleaning ? '正在清理…' : `全部清掉（${String(total)} 条）`}
+          {state.cleaning ? '正在清理…' : `全部删除（${String(total)} 条）`}
         </button>
         {/* 列表读不到时只报读不到：没读到不等于没有 */}
         {!state.loading && !state.cleaning && total === 0 && state.error === '' ? (

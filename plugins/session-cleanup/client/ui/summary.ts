@@ -63,9 +63,21 @@ export function summarize(sessions: readonly SessionLike[]): readonly SummaryRow
   });
 }
 
-/** 「全部清掉（N 条）」的 N：三家可清理的加起来。 */
+/** 「全部删除（N 条）」的 N：三家可清理的加起来。 */
 export function cleanableCount(sessions: readonly SessionLike[]): number {
   return summarize(sessions).reduce((sum, row) => sum + row.cleanable, 0);
+}
+
+/** 汇总那行「全部删除」带的会话号：这一家状态是「可清理」的，Claude 和别家的一个不带。 */
+export function cleanableIdsOf(
+  sessions: readonly (SessionLike & { readonly id: string })[],
+  cli: string,
+): readonly string[] {
+  const key = keyOf(cli);
+  if (!isExecutionCli(key)) return [];
+  return sessions
+    .filter((row) => keyOf(row.cli) === key && row.status === CLEANABLE)
+    .map((row) => row.id);
 }
 
 /** 大小：不到 1 MB 写 KB，100 MB 以上写整数，1024 MB 起写 GB。 */

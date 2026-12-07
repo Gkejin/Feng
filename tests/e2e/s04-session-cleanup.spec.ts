@@ -10,7 +10,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { launchApp, reviewShots } from './helpers/appWindow';
 
 const CLEAN_SCRIPT = join(
@@ -21,16 +21,29 @@ const CLEAN_SCRIPT = join(
   '清理辅助蜂群会话.cjs',
 );
 
-/**
- * 回收站换成临时目录（清理脚本认 PAI_CLEAN_TRASH）：e2e 不往真回收站里塞东西，
- * 测试的东西不混进用户的回收站。
- */
+/** 临时回收站里有没有这一份：按名字开头认。 */
 function trashHas(trash: string, name: string): boolean {
   return existsSync(trash) && readdirSync(trash).some((entry) => entry.startsWith(name));
 }
 
-test('S04：清理帮手对话只列风与 Marvis，单选和批量都进回收站', async () => {
-  test.setTimeout(300_000);
+interface Fixture {
+  readonly root: string;
+  readonly fengDir: string;
+  readonly home: string;
+  readonly trash: string;
+  /** 三条风的对话：前两条 8 天前，第三条 3 小时前（清理时按规则留下）。 */
+  readonly names: readonly string[];
+  readonly chatName: string;
+  readonly chatFile: string;
+  readonly claudeName: string;
+  readonly env: Record<string, string>;
+}
+
+/**
+ * 一份临时的清理现场：三条登记过的风对话、一条没登记的风群聊、一条 Claude 对话、一条 Marvis 对话（假 Marvis 脚本答话）；
+ * 回收站换成临时目录（清理脚本认 PAI_CLEAN_TRASH），不往真回收站里塞东西。
+ */
+function makeFixture(): Fixture {
   const stamp = String(Date.now());
   const root = mkdtempSync(join(tmpdir(), 's04-cleanup-'));
   const fengDir = join(root, 'feng');
@@ -50,7 +63,7 @@ test('S04：清理帮手对话只列风与 Marvis，单选和批量都进回收�
   ];
   // 群里跟风聊天留下的会话没登记，不进清理集合；也改到 8 天前，验它不会被清掉
   const chatName = 's04-feng-chat-' + stamp + '.jsonl';
-  // 清理脚本只删 7 天以前的对话：前两条改到 8 天前，第三条留在 3 小时前，验「选了却留着」写原因
+  // 清理脚本只删 7 天以前的对话：前两条改到 8 天前，第三条留在 3 小时前，验「留下」写原因
   for (const [index, name] of names.entries()) {
     const file = join(fengDir, name);
     writeFileSync(file, JSON.stringify({ at: '2026-01-01 00:00' }) + '\n');
@@ -87,37 +100,78 @@ test('S04：清理帮手对话只列风与 Marvis，单选和批量都进回收�
 `,
   );
   writeFileSync(join(root, 'queue.json'), '[]');
+  return {
+    root,
+    fengDir,
+    home,
+    trash,
+    names,
+    chatName,
+    chatFile,
+    claudeName,
+    env: {
+      PAI_CLEAN_HOME: home,
+      PAI_CLEAN_FENG: fengDir,
+      PAI_CLEAN_REGISTRY: registry,
+      PAI_CLEAN_MARVIS: marvisScript,
+      PAI_CLEAN_MARVIS_USER: marvisUser,
+      PAI_CLEAN_LEDGER_ROOT: ledger,
+      PAI_CLEAN_QUEUE: join(root, 'queue.json'),
+      PAI_CLEAN_RECEIPTS: receipts,
+      PAI_CLEAN_TEMP: temp,
+      PAI_CLEAN_SCRIPT: CLEAN_SCRIPT,
+      PAI_CLEAN_TRASH: trash,
+    },
+  };
+}
 
-  let electronApp: Awaited<ReturnType<typeof launchApp>>['electronApp'] | undefined;
+type Launched = Awaited<ReturnType<typeof launchApp>>;
+
+/** 起应用、给插件指好清理脚本、开设置：停在「清理帮手对话」那一组，汇总里风和 Marvis 各一行。 */
+async function openCleanup(fixture: Fixture): Promise<Launched> {
+  const launched = await launchApp({ env: fixture.env });
+  const page = launched.page;
+  const pluginData = join(launched.dataDir ?? fixture.root, 'session-cleanup');
+  mkdirSync(pluginData, { recursive: true });
+  writeFileSync(join(pluginData, '设置.json'), JSON.stringify({ script: CLEAN_SCRIPT }));
+  await page.keyboard.press('Control+Comma');
+  await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
+  await expect(page.getByTestId('s04-session-cleanup')).toBeVisible();
+  await expect(page.getByTestId('s04-summary-row')).toHaveCount(2);
+  return launched;
+}
+
+function summaryRow(page: Page, cli: string) {
+  return page.locator(`[data-testid="s04-summary-row"][data-cli="${cli}"]`);
+}
+
+test('S04：清理帮手对话按程序汇总，按条挑里单选和批量都进回收站', async () => {
+  test.setTimeout(300_000);
+  const fixture = makeFixture();
+  const { names, fengDir, trash, home, chatFile, chatName, claudeName } = fixture;
+  let electronApp: Launched['electronApp'] | undefined;
   try {
-    const launched = await launchApp({
-      env: {
-        PAI_CLEAN_HOME: home,
-        PAI_CLEAN_FENG: fengDir,
-        PAI_CLEAN_REGISTRY: registry,
-        PAI_CLEAN_MARVIS: marvisScript,
-        PAI_CLEAN_MARVIS_USER: marvisUser,
-        PAI_CLEAN_LEDGER_ROOT: ledger,
-        PAI_CLEAN_QUEUE: join(root, 'queue.json'),
-        PAI_CLEAN_RECEIPTS: receipts,
-        PAI_CLEAN_TEMP: temp,
-        PAI_CLEAN_SCRIPT: CLEAN_SCRIPT,
-        PAI_CLEAN_TRASH: trash,
-      },
-    });
+    const launched = await openCleanup(fixture);
     electronApp = launched.electronApp;
     const page = launched.page;
-    const pluginData = join(launched.dataDir ?? root, 'session-cleanup');
-    mkdirSync(pluginData, { recursive: true });
-    writeFileSync(join(pluginData, '设置.json'), JSON.stringify({ script: CLEAN_SCRIPT }));
-
-    await page.keyboard.press('Control+Comma');
-    await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
     const section = page.getByTestId('s04-session-cleanup');
-    await expect(section).toBeVisible();
+
+    // 汇总：风三条、Marvis 一条；Claude 的对话和没登记的风群聊根本不进来。
+    await expect(summaryRow(page, '风')).toContainText('风');
+    await expect(summaryRow(page, '风')).toContainText(/3 条/);
+    await expect(summaryRow(page, 'marvis')).toContainText(/1 条/);
+    await expect(summaryRow(page, 'claude')).toHaveCount(0);
+    await expect(page.getByTestId('s04-clean-all')).toHaveText(/^全部删除（\d+ 条）$/);
+    await expect(
+      summaryRow(page, '风').getByRole('button', { name: '删除风的全部帮手对话' }),
+    ).toBeEnabled();
+
+    // 按条挑默认收起，点开才是一条一行的表。
+    const pick = page.getByTestId('s04-pick');
+    await expect(page.getByTestId('s04-session-row').first()).toBeHidden();
+    await pick.locator('summary').click();
     await expect(page.getByTestId('s04-session-row')).toHaveCount(4);
     await expect(page.getByTestId('s04-count')).toHaveText('共 4 条');
-    // Claude 的对话和没登记的风群聊会话根本不进列表，也就不会被选中、被清理。
     await expect(section.getByText(claudeName)).toHaveCount(0);
     await expect(section.getByText(chatName.replace('.jsonl', ''))).toHaveCount(0);
     await expect(section.getByTestId('s04-session-cli').filter({ hasText: 'Marvis' })).toHaveCount(
@@ -127,9 +181,9 @@ test('S04：清理帮手对话只列风与 Marvis，单选和批量都进回收�
     const when = page.getByTestId('s04-session-time').first();
     await expect(when).toHaveText(/^(今天 \d{2}:\d{2}|\d{2}-\d{2} \d{2}:\d{2})$/);
     await expect(when).not.toContainText('T');
-    // 大小只写 KB / MB，0 写「空」。
+    // 大小只写 KB / MB
     await expect(page.getByTestId('s04-session-size').first()).toHaveText(
-      /^(\d+ KB|\d+(\.\d)? MB|空)$/,
+      /^(\d+ KB|\d+(\.\d)? MB)$/,
     );
 
     // 截图开关只认 CAPTURE_UI_SHOTS：平时跑用例不拍；拍的话浅深两色 × 1280、1024 各一张
@@ -140,9 +194,10 @@ test('S04：清理帮手对话只列风与 Marvis，单选和批量都进回收�
         screen: 'S04',
         subject: '辅助蜂群对话-' + stage,
         arrange: async () => {
-          await page
-            .getByTestId('s04-session-cleanup')
-            .evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'nearest' }));
+          if (!(await pick.evaluate((el) => (el as HTMLDetailsElement).open))) {
+            await pick.locator('summary').click();
+          }
+          await section.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'nearest' }));
         },
       });
     await shots('列表');
@@ -154,7 +209,7 @@ test('S04：清理帮手对话只列风与 Marvis，单选和批量都进回收�
     await expect(page.getByTestId('s04-clean-selected')).toHaveText('清理选中的 1 条');
     await page.getByTestId('s04-clean-selected').click();
     await expect(page.getByTestId('s04-cleaned')).toHaveText(
-      '清理了 1 条：文件移到了电脑的回收站，能从那里还原；Marvis 对话由 Marvis 自己删，不能还原',
+      '清掉了 1 条：风的进了回收站，能从那里还原',
     );
     await expect.poll(() => existsSync(join(fengDir, names[0]!))).toBe(false);
     await expect.poll(() => trashHas(trash, names[0]!)).toBe(true);
@@ -162,30 +217,92 @@ test('S04：清理帮手对话只列风与 Marvis，单选和批量都进回收�
     await expect(page.getByTestId('s04-count')).toHaveText('共 3 条');
     await expect(section.getByText(claudeName)).toHaveCount(0);
 
-    // 批量：全选剩下三条；8 天前的风对话和 Marvis 对话清掉，3 小时前的那条留着并写原因；Claude 的原文件还在。
+    // 批量：全选剩下三条；8 天前的风对话和 Marvis 对话清掉，3 小时前的那条留着，按原因数条数；Claude 的原文件还在。
     await expect(page.getByTestId('s04-clean-selected')).toHaveText('清理选中的');
     await page.getByTestId('s04-select-all').click();
     await expect(page.getByTestId('s04-clean-selected')).toHaveText('清理选中的 3 条');
     await shots('选中几条');
     await page.getByTestId('s04-clean-selected').click();
     await expect(page.getByTestId('s04-cleaned')).toHaveText(
-      '清理了 2 条：文件移到了电脑的回收站，能从那里还原；Marvis 对话由 Marvis 自己删，不能还原',
+      '清掉了 2 条：风的进了回收站，能从那里还原；Marvis 的由它自己删，不能还原',
     );
     await expect.poll(() => existsSync(join(fengDir, names[1]!))).toBe(false);
     await expect.poll(() => trashHas(trash, names[1]!)).toBe(true);
     const kept = page.getByTestId('s04-kept');
-    await expect(kept).toContainText('有 1 条按清理规则留下了：');
-    await expect(kept).toContainText(/「风」.+的对话：不到 7 天/);
+    await expect(kept).toHaveText(/^留下 1 条：.+ 1 条$/);
     await expect(kept).not.toContainText(names[2]!.replace('.jsonl', ''));
     expect(existsSync(join(fengDir, names[2]!))).toBe(true);
-    // 没登记的风群聊会话既没进列表，也没被自动清理碰到
+    // 没登记的风群聊会话既没进列表，也没被清理碰到
     expect(existsSync(chatFile)).toBe(true);
     expect(trashHas(trash, chatName)).toBe(false);
     await expect.poll(() => existsSync(join(home, '.claude', claudeName))).toBe(true);
     await shots('清理后');
   } finally {
     if (electronApp) await electronApp.close();
-    rmSync(root, { recursive: true, force: true });
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('S04：点「全部删除（N 条）」一次删干净全部成员的，留下的写原因，Claude 的不碰', async () => {
+  test.setTimeout(300_000);
+  const fixture = makeFixture();
+  const { names, fengDir, trash, home, claudeName } = fixture;
+  let electronApp: Launched['electronApp'] | undefined;
+  try {
+    const launched = await openCleanup(fixture);
+    electronApp = launched.electronApp;
+    const page = launched.page;
+    const cleanAll = page.getByTestId('s04-clean-all');
+    await expect(cleanAll).toBeEnabled();
+    await cleanAll.click();
+
+    // 一次点完：先演示再真删，不弹确认框；风的两条旧对话进回收站，Marvis 那条由它自己删。
+    await expect(page.getByTestId('s04-cleaned')).toHaveText(
+      '清掉了 3 条：风的进了回收站，能从那里还原；Marvis 的由它自己删，不能还原',
+    );
+    await expect.poll(() => trashHas(trash, names[0]!)).toBe(true);
+    await expect.poll(() => trashHas(trash, names[1]!)).toBe(true);
+    expect(existsSync(join(fengDir, names[0]!))).toBe(false);
+    expect(existsSync(join(fengDir, names[1]!))).toBe(false);
+    // 3 小时前那条按规则留下，按原因数条数
+    await expect(page.getByTestId('s04-kept')).toHaveText(/^留下 1 条：.+ 1 条$/);
+    expect(existsSync(join(fengDir, names[2]!))).toBe(true);
+    // 汇总跟着刷新：Marvis 那行没了，风只剩一条
+    await expect(summaryRow(page, 'marvis')).toHaveCount(0);
+    await expect(summaryRow(page, '风')).toContainText(/1 条/);
+    await expect.poll(() => existsSync(join(home, '.claude', claudeName))).toBe(true);
+  } finally {
+    if (electronApp) await electronApp.close();
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('S04：点某一家那行的「全部删除」只删这一家的，别家的还在', async () => {
+  test.setTimeout(300_000);
+  const fixture = makeFixture();
+  const { names, fengDir, trash } = fixture;
+  let electronApp: Launched['electronApp'] | undefined;
+  try {
+    const launched = await openCleanup(fixture);
+    electronApp = launched.electronApp;
+    const page = launched.page;
+    await summaryRow(page, '风').getByRole('button', { name: '删除风的全部帮手对话' }).click();
+
+    // 只清到风的：结果行不提 Marvis；Marvis 那行和它的对话照旧在。
+    await expect(page.getByTestId('s04-cleaned')).toHaveText(
+      '清掉了 2 条：风的进了回收站，能从那里还原',
+    );
+    await expect.poll(() => trashHas(trash, names[0]!)).toBe(true);
+    await expect.poll(() => trashHas(trash, names[1]!)).toBe(true);
+    expect(existsSync(join(fengDir, names[2]!))).toBe(true);
+    await expect(page.getByTestId('s04-kept')).toHaveText(/^留下 1 条：.+ 1 条$/);
+    await expect(summaryRow(page, 'marvis')).toContainText(/1 条/);
+    await expect(
+      summaryRow(page, 'marvis').getByRole('button', { name: '删除Marvis的全部帮手对话' }),
+    ).toBeEnabled();
+  } finally {
+    if (electronApp) await electronApp.close();
+    rmSync(fixture.root, { recursive: true, force: true });
   }
 });
 

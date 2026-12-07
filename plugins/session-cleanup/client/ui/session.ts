@@ -10,7 +10,7 @@ import {
   type StoreApi,
   messageOf,
 } from '@host';
-import { isExecutionCli } from './summary';
+import { cleanableIdsOf, cliLabel, isExecutionCli } from './summary';
 
 export interface CleanupSession {
   readonly id: string;
@@ -39,6 +39,8 @@ export interface CleanupKept {
 export interface CleanupState {
   readonly loading: boolean;
   readonly cleaning: boolean;
+  /** 出错时让人再点哪个：「全部删除」「清理选中的」或某一家那行的「全部删除」。 */
+  readonly retry: string;
   /** 没做成的原因，组底红字照写；空串就是没出错。 */
   readonly error: string;
   readonly sessions: readonly CleanupSession[];
@@ -50,6 +52,7 @@ export interface CleanupState {
 const EMPTY: CleanupState = {
   loading: false,
   cleaning: false,
+  retry: '「清理选中的」',
   error: '',
   sessions: [],
   selected: [],
@@ -153,18 +156,14 @@ export function startSessionCleanup(host: PluginHost): Disposer {
     const ok = event['ok'] === true;
     const op = asText(event['op']);
     if (!ok) {
+      const retry = storeRef?.getState().retry ?? '「清理选中的」';
       const prefix =
         op === 'list'
           ? '没能读到帮手对话列表：'
           : op === 'cleanAll'
-            ? '没能清理帮手对话：'
+            ? '没能删除帮手对话：'
             : '没能清理选中的帮手对话：';
-      const next =
-        op === 'list'
-          ? '。重启风再试'
-          : op === 'cleanAll'
-            ? '。再点一次「全部清掉」试试'
-            : '。再点一次「清理选中的」试试';
+      const next = op === 'list' ? '。重启风再试' : `。再点一次${retry}试试`;
       patch({
         cleaning: false,
         loading: false,
@@ -225,34 +224,44 @@ export function setSelectedAll(selected: boolean): void {
   }));
 }
 
-/** 后端一遍演示、一遍真删；点一次按钮就走完两步。 */
-export async function cleanSelected(ids: readonly string[]): Promise<void> {
+/** 后端一遍演示、一遍真删；点一次按钮就走完两步。retry 是出错时让人再点的那个按钮。 */
+export async function cleanSelected(
+  ids: readonly string[],
+  retry = '「清理选中的」',
+): Promise<void> {
   if (hostRef === null || ids.length === 0) return;
-  patch({ cleaning: true, error: '', lastDeleted: [], lastKept: [] });
+  patch({ cleaning: true, retry, error: '', lastDeleted: [], lastKept: [] });
   try {
     await hostRef.backend.command({ op: 'cleanSome', sessionIds: [...ids] });
     await hostRef.backend.command({ op: 'cleanSome', sessionIds: [...ids], confirm: true });
   } catch (error) {
     patch({
       cleaning: false,
-      error: '没能清理选中的帮手对话：风的后台暂时没连上。稍后再点一次「清理选中的」试试',
+      error: `没能清理选中的帮手对话：风的后台暂时没连上。稍后再点一次${retry}试试`,
     });
     hostRef.log.error('清理没发出去', error);
   }
 }
 
-/** 「全部清掉」：后端 cleanAll 先演示一遍、再带 confirm 真删，点一次按钮就走完两步，不弹确认框。 */
+/** 汇总某一行的「全部删除」：只删这一家可清理的，走 cleanSome，和「清理选中的」一个做法。 */
+export async function cleanCli(cli: string): Promise<void> {
+  if (storeRef === null) return;
+  const ids = cleanableIdsOf(storeRef.getState().sessions, cli);
+  await cleanSelected(ids, `「${cliLabel(cli)}」那行的「全部删除」`);
+}
+
+/** 「全部删除」：后端 cleanAll 先演示一遍、再带 confirm 真删，点一次按钮就走完两步，不弹确认框。 */
 export async function cleanAll(): Promise<void> {
   if (hostRef === null) return;
-  patch({ cleaning: true, error: '', lastDeleted: [], lastKept: [] });
+  patch({ cleaning: true, retry: '「全部删除」', error: '', lastDeleted: [], lastKept: [] });
   try {
     await hostRef.backend.command({ op: 'cleanAll' });
     await hostRef.backend.command({ op: 'cleanAll', confirm: true });
   } catch (error) {
     patch({
       cleaning: false,
-      error: '没能清理帮手对话：风的后台暂时没连上。稍后再点一次「全部清掉」试试',
+      error: '没能删除帮手对话：风的后台暂时没连上。稍后再点一次「全部删除」试试',
     });
-    hostRef.log.error('全部清掉没发出去', error);
+    hostRef.log.error('全部删除没发出去', error);
   }
 }
