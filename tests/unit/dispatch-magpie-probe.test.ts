@@ -23,7 +23,8 @@ const probeModule = (await import('../../plugins/dispatch/magpie-probe.mjs')) as
 const { MAGPIE_PROBE_CACHE_MS, magpieAddressIn, magpieEndpoint, probeMagpie } = probeModule;
 
 const WORKTREE_PATH = fileURLToPath(new URL('../../plugins', import.meta.url));
-const DOWN_NOTICE = 'Magpie 连不上，风成员先不派';
+const DOWN_NOTICE =
+  'Magpie 连不上，风的活先排着：去设置 > 模型服务看看地址，连上后一分钟内自动接着派';
 const SETTINGS_WITH_MAGPIE = JSON.stringify({
   模型: { 服务: 'magpie', 接口: 'anthropic-messages', 地址: 'http://127.0.0.1:3425' },
 });

@@ -87,6 +87,8 @@ export function createPlanStart(shared) {
   /** 到上限就留排队并提示；提示里的数字来自设置，文案不写死 2。 */
   async function tryDispatch(config, prompt) {
     const memberId = str(config.memberId, DEFAULT_MEMBER_ID);
+    // 每轮先清掉「Magpie 挡的」记号：只有真被 Magpie 挡下才重新记上，派出去或被别的原因挡都不算。
+    config['magpieBlocked'] = false;
     const duty = dutyOf(config);
     if (duty[memberId] === false) {
       shared.state.deferredDispatches.delete(config.taskId);
@@ -148,7 +150,9 @@ export function createPlanStart(shared) {
     // 先取地址（同步）：不走 Magpie 的成员一个 await 都不多花，派活照旧顺手。
     const magpieAddress = shared.membersHealth.magpieAddressFor(memberId, config);
     if (magpieAddress !== '' && (await shared.membersHealth.magpieDown(magpieAddress))) {
+      config['magpieBlocked'] = true;
       shared.state.deferredDispatches.set(config.taskId, { config, prompt });
+      shared.membersHealth.scheduleMagpieRetry?.();
       return false;
     }
     shared.state.deferredDispatches.delete(config.taskId);

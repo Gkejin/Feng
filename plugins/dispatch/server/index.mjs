@@ -888,7 +888,7 @@ export default async function apply(ctx, resources) {
           if (record.taskId === taskId) record.queued = false;
         }
       }
-      // 队列里来了新活：被挡下的派活（名额满、Magpie 连不上）马上再试一次，不等定时器。
+      // 队列里来了新活：被挡下的派活（名额满、Magpie 连不上）马上再试一次，不等 Magpie 那支 60 秒补派定时器。
       if (
         state.deferredDispatches.size > 0 &&
         tasks.some(
@@ -1087,7 +1087,7 @@ export default async function apply(ctx, resources) {
       shared.sessions.dispose();
       clearSessionScan();
       stopService?.();
-      // 体检额度重置的补派定时器卸载前先收，别让它在收尾途中又派活。
+      // 体检额度重置和 Magpie 连不上挡下的补派定时器卸载前先收，别让它们在收尾途中又派活。
       shared.membersHealth.disposeQuotaReset?.();
       shared.membersHealth.dispose();
     };

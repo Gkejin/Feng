@@ -41,10 +41,12 @@ afterEach(() => {
 });
 
 /** 起一份最小派活外壳：体检行从 health/report 进，提供名额快照服务，队列从 dispatch/state 读。 */
-async function makeHarness() {
+async function makeHarness(options: { magpieUp?: () => boolean } = {}) {
   const listeners = new Map<string, Listener[]>();
   const events: { event: string; payload: Rpc }[] = [];
   const provided: unknown[] = [];
+  const magpieUp = options.magpieUp;
+  let probeCalls = 0;
   const ctx: Rpc = {
     emit(event: string, payload: Rpc): void {
       events.push({ event, payload });
@@ -63,7 +65,13 @@ async function makeHarness() {
       run();
       return () => undefined;
     },
-    fs: () => ({ exists: () => true, readText: () => '' }),
+    fs: () => ({
+      exists: () => true,
+      readText: (path: string) =>
+        String(path).includes('设置.json') && magpieUp !== undefined
+          ? JSON.stringify({ 模型: { 地址: 'http://127.0.0.1:3425' } })
+          : '',
+    }),
     'settings:service': { all: () => ({ values: {} }) },
     'dispatch-rules:service': {
       plan: () => ({
@@ -87,6 +95,14 @@ async function makeHarness() {
       setTimeout: () => ({ dispose: () => undefined }),
       clearTimeout: () => undefined,
     },
+    ...(magpieUp === undefined
+      ? {}
+      : {
+          magpieProbe: () => {
+            probeCalls += 1;
+            return Promise.resolve(magpieUp?.() === true);
+          },
+        }),
     provide(name: string, service: unknown) {
       expect(name).toBe('service');
       provided.push(service);
@@ -106,6 +122,8 @@ async function makeHarness() {
   const service = provided[0] as SnapshotService;
 
   return {
+    /** 这一轮探了 Magpie 几次。 */
+    probeCount: () => probeCalls,
     /** 体检报 feng 的额度；resetAt 省略就是不带重置时刻，status 可改成「正常」。 */
     async health(resetAt?: number, status = '有问题') {
       await send('health/report', {
@@ -191,5 +209,57 @@ describe('体检额度重置到点自动补派排队件', () => {
     expect(h.started()).toEqual(['m9-new-report']);
     expect(h.queued()).toEqual([]);
     expect(h.capacity()?.reason).not.toBe('quota');
+  });
+});
+
+describe('Magpie 连不上挡下的件每分钟再探一次', () => {
+  it('探活连不上先排队，改成连得上后走 60 秒自动补派、队列清空', async () => {
+    let up = false;
+    const h = await makeHarness({ magpieUp: () => up });
+
+    await h.dispatch('magpie-1');
+    expect(h.queued()).toEqual(['magpie-1']);
+    expect(h.started()).toEqual([]);
+    expect(h.probeCount()).toBeGreaterThan(0);
+
+    up = true;
+    await vi.advanceTimersByTimeAsync(60_000);
+    await flush();
+
+    expect(h.started()).toEqual(['m9-magpie-1']);
+    expect(h.queued()).toEqual([]);
+  });
+
+  it('多件都因 Magpie 连不上排队时，连上后按原顺序补派', async () => {
+    let up = false;
+    const h = await makeHarness({ magpieUp: () => up });
+
+    await h.dispatch('magpie-a');
+    await h.dispatch('magpie-b');
+    expect(h.queued()).toEqual(['magpie-a', 'magpie-b']);
+    expect(h.started()).toEqual([]);
+
+    up = true;
+    await vi.advanceTimersByTimeAsync(60_000);
+    await flush();
+
+    expect(h.started()).toEqual(['m9-magpie-a', 'm9-magpie-b']);
+    expect(h.queued()).toEqual([]);
+  });
+
+  it('队里只有额度挡的件时，不走 Magpie 补派定时器、不探 Magpie', async () => {
+    const h = await makeHarness({ magpieUp: () => true });
+
+    await h.health();
+    await h.dispatch('quota-only');
+    expect(h.queued()).toEqual(['quota-only']);
+    expect(h.probeCount()).toBe(0);
+
+    await vi.advanceTimersByTimeAsync(3 * 60_000);
+    await flush();
+
+    expect(h.probeCount()).toBe(0);
+    expect(h.started()).toEqual([]);
+    expect(h.queued()).toEqual(['quota-only']);
   });
 });

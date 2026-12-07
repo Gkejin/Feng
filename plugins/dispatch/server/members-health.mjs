@@ -10,7 +10,8 @@ import { MAGPIE_PROBE_CACHE_MS, magpieAddressIn, probeMagpie } from '../magpie-p
 import { isRecord, str } from './util.mjs';
 
 /** Magpie 探活失败时记的那一句：只在状态变了时记一次，不每轮刷屏。 */
-const MAGPIE_DOWN_NOTICE = 'Magpie 连不上，风成员先不派';
+const MAGPIE_DOWN_NOTICE =
+  'Magpie 连不上，风的活先排着：去设置 > 模型服务看看地址，连上后一分钟内自动接着派';
 
 /** 体检报的额度重置时刻到点后多等这么久再放行，免得踩在重置边界上。 */
 const QUOTA_RESET_GRACE_MS = 60_000;
@@ -289,6 +290,47 @@ export function createMembersHealth(shared) {
     }
     return true;
   }
+
+  /** Magpie 连不上挡下的件：队里还有这类件时每 60 秒借 drainDeferred 再探一次，连上就按原顺序补派。 */
+  const MAGPIE_RETRY_MS = 60_000;
+  /** 只挂一支 Magpie 补派定时器，到点收掉再按队里剩下的件重新挂。 */
+  let magpieRetryTimer = null;
+
+  function clearMagpieRetryTimer() {
+    if (magpieRetryTimer === null) return;
+    globalThis.clearTimeout(magpieRetryTimer);
+    magpieRetryTimer = null;
+  }
+
+  /** 还因 Magpie 连不上排着的件属于哪些成员。 */
+  function magpieBlockedMembers() {
+    const members = new Set();
+    for (const item of shared.state.deferredDispatches.values()) {
+      if (!isRecord(item)) continue;
+      const config = item['config'];
+      if (!isRecord(config) || config['magpieBlocked'] !== true) continue;
+      const memberId = str(config['memberId']);
+      if (memberId !== '') members.add(memberId);
+    }
+    return members;
+  }
+
+  /** 队里有 Magpie 挡的件才挂 60 秒定时器；到点补派后仍挡着就接着挂，没这类件就停。 */
+  function scheduleMagpieRetry() {
+    clearMagpieRetryTimer();
+    const members = magpieBlockedMembers();
+    if (members.size === 0) return;
+    const timer = globalThis.setTimeout(() => {
+      magpieRetryTimer = null;
+      void (async () => {
+        for (const memberId of members) await shared.drainDeferred(memberId);
+        scheduleMagpieRetry();
+        shared.emitState();
+      })();
+    }, MAGPIE_RETRY_MS);
+    timer.unref?.();
+    magpieRetryTimer = timer;
+  }
   /** 成员显示名：注册表登记的名字优先；风、Marvis 没登记时也叫得出名字。 */
   function memberLabel(memberId) {
     const label = shared.registry()?.get?.(memberId)?.label;
@@ -433,12 +475,14 @@ export function createMembersHealth(shared) {
   /** 插件卸载：额度窗口不带着走，重开时照数据目录重新读盘；补派定时器也一并收掉。 */
   function dispose() {
     clearQuotaResetTimer();
+    clearMagpieRetryTimer();
     activeQuotaStore = null;
   }
 
-  /** 只收体检额度重置的补派定时器，给卸载流程单独接一处。 */
+  /** 只收体检额度重置和 Magpie 连不上的补派定时器，给卸载流程单独接一处。 */
   function disposeQuotaReset() {
     clearQuotaResetTimer();
+    clearMagpieRetryTimer();
   }
 
   return {
@@ -450,6 +494,7 @@ export function createMembersHealth(shared) {
     // Magpie：风走本机 Magpie 时才探活。
     magpieAddressFor,
     magpieDown,
+    scheduleMagpieRetry,
     // 成员：叫法、在跑数、名额快照与空着原因。
     memberLabel,
     hasRunningSessionFor,
