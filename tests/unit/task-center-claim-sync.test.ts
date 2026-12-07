@@ -388,7 +388,12 @@ describe('风命令行领活认自己那条回执', () => {
     const code = await runWithTask(bridge, log);
 
     expect(code).toBe(0);
-    expect(bridge.sent.map((item) => item.action)).toEqual(['startBySelf', 'submit']);
+    const sentActions = bridge.sent.map((item) => item.action);
+    // 执行阶段夹零或多条 heartbeat 心跳；去掉后仍严格是领活 → 交回，首尾不变，全走同一条桥。
+    const nonHeartbeat = sentActions.filter((a) => a !== 'heartbeat');
+    expect(nonHeartbeat).toEqual(['startBySelf', 'submit']);
+    expect(sentActions[0]).toBe('startBySelf');
+    expect(sentActions[sentActions.length - 1]).toBe('submit');
   });
 
   it('任务库这会儿忙：等半拍重发同一条领活，第二次领上了照常开工', async () => {

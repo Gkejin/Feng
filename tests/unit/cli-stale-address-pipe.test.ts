@@ -208,10 +208,15 @@ describe('命令行带 --task-id：基座地址过期时仍走管道', () => {
       expect(code).toBe(0);
       expect(directOpened).toBe(false);
       expect(directCalls).toEqual([]);
-      const actions = backend.seen
+      const centerActions = backend.seen
         .filter((item) => item.command.payload?.op === 'center')
         .map((item) => item.command.payload?.action);
-      expect(actions).toEqual(['startBySelf', 'submit']);
+      // 执行阶段夹零或多条 heartbeat 心跳；去掉心跳后仍严格是领活 → 交回。
+      const nonHeartbeat = centerActions.filter((a) => a !== 'heartbeat');
+      expect(nonHeartbeat).toEqual(['startBySelf', 'submit']);
+      // 心跳只夹在中间，首尾仍是领活与交回；全部走空令牌这条通道（见下）。
+      expect(centerActions[0]).toBe('startBySelf');
+      expect(centerActions[centerActions.length - 1]).toBe('submit');
       // 探通用的是空令牌，后续命令也全走这条空令牌连接；旧令牌一条都没发。
       expect(backend.seen.every((item) => item.token === '')).toBe(true);
       expect(backend.seen[0]?.command.payload?.op).toBe('state');

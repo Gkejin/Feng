@@ -114,7 +114,7 @@ describe('审批卡记下谁批的（纯状态）', () => {
     });
     expect(auto.status).toBe('auto');
     expect(auto.decidedBy).toBe('自动放行');
-    expect(state.viewState(session).queue[0].decidedBy).toBe('自动放行');
+    expect(state.viewState(session).queue[0]!.decidedBy).toBe('自动放行');
   });
 
   it('撤回、失效不写', () => {
@@ -128,7 +128,7 @@ describe('审批卡记下谁批的（纯状态）', () => {
     const decided = pending('ap-then-close');
     state.approveCard(decided.session, 'ap-then-close', '', '管家');
     expect(state.withdrawCard(decided.session, 'ap-then-close')).toBe(null);
-    expect(state.viewState(decided.session).queue[0].decidedBy).toBe('管家');
+    expect(state.viewState(decided.session).queue[0]!.decidedBy).toBe('管家');
   });
 });
 
