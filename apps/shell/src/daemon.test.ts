@@ -17,6 +17,7 @@ import {
   bundleRootOf,
   consumeHandshakeMessage,
   forwardBaseStderr,
+  ADOPTED_BASE_PROBE_MS,
   DETACHED_BASE_START_TIMEOUT_MS,
   FENG_DATA_DIR_ENV_KEY,
   MAX_RESTART_ATTEMPTS,
@@ -842,6 +843,103 @@ describe('基座地址文件', () => {
       // 连上的后台也归 stop 管：托盘「退出风（含后台）」要连它一起停。
       expect(retire).toHaveBeenCalledWith(process.pid, { port: 52134, token: 'file-token' });
     } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('接管来的基座死了：探活按退避重拉，状态经 restarting 回 running', async () => {
+    vi.useFakeTimers();
+    const { root, dirs } = tempDirs();
+    try {
+      writeAddress(dirs.cache, liveAddress());
+      const relaunched = createFakeUtility(7502);
+      const forkBase = vi.fn(() => relaunched.child);
+      const statuses: string[] = [];
+      let alive = true;
+      const daemon = startSupervisedBase(
+        '/repo/apps/shell/dist',
+        dirs,
+        undefined,
+        forkBase,
+        (status) => statuses.push(status),
+        false,
+        {
+          hooks: { programRoot: 'E:\\风' },
+          retire: vi.fn(() => Promise.resolve(true)),
+          alive: () => alive,
+        },
+      );
+
+      expect(forkBase).not.toHaveBeenCalled();
+      expect(daemon.getState().status).toBe('running');
+      await vi.advanceTimersByTimeAsync(ADOPTED_BASE_PROBE_MS);
+      expect(forkBase).not.toHaveBeenCalled();
+
+      alive = false;
+      await vi.advanceTimersByTimeAsync(ADOPTED_BASE_PROBE_MS);
+      expect(daemon.getState().status).toBe('restarting');
+      expect(forkBase).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(RETRY_BASE_MS);
+      expect(forkBase).toHaveBeenCalledTimes(1);
+      expect(daemon.getState().pid).toBe(7502);
+      expect(daemon.getState().status).toBe('restarting');
+
+      relaunched.child.emit('message', handshakeMessage(52135));
+      expect(daemon.getState()).toEqual({
+        pid: 7502,
+        handshake: {
+          type: HANDSHAKE_MESSAGE_TYPE,
+          version: '0.1.0',
+          port: 52135,
+          token: 'abc',
+        },
+        status: 'running',
+      });
+      expect(statuses).toContain('restarting');
+      daemon.stop();
+    } finally {
+      vi.useRealTimers();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('stop 后不再探活接管来的基座', async () => {
+    vi.useFakeTimers();
+    const { root, dirs } = tempDirs();
+    try {
+      writeAddress(dirs.cache, liveAddress());
+      const forkBase = vi.fn(() => createFakeUtility(7503).child);
+      const setProbeTimer = vi.fn((handler: () => void, ms: number) => setInterval(handler, ms));
+      const clearProbeTimer = vi.fn((timer: NodeJS.Timeout) => clearInterval(timer));
+      let alive = false;
+      const daemon = startSupervisedBase(
+        '/repo/apps/shell/dist',
+        dirs,
+        undefined,
+        forkBase,
+        undefined,
+        false,
+        {
+          hooks: { programRoot: 'E:\\风' },
+          retire: vi.fn(() => Promise.resolve(true)),
+          alive: () => alive,
+          setProbeTimer,
+          clearProbeTimer,
+        },
+      );
+
+      expect(setProbeTimer).toHaveBeenCalledTimes(1);
+      const probe = setProbeTimer.mock.results[0]?.value as NodeJS.Timeout;
+      daemon.stop();
+      expect(clearProbeTimer).toHaveBeenCalledWith(probe);
+
+      alive = true;
+      await vi.advanceTimersByTimeAsync(ADOPTED_BASE_PROBE_MS * 5);
+      expect(forkBase).not.toHaveBeenCalled();
+      expect(daemon.getState().status).toBe('stopped');
+    } finally {
+      vi.useRealTimers();
       rmSync(root, { recursive: true, force: true });
     }
   });

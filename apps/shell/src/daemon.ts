@@ -627,6 +627,8 @@ export const RETRY_BASE_MS = 500;
 export const RETRY_MAX_MS = 3000;
 export const MAX_RESTART_ATTEMPTS = 5;
 export const SHUTDOWN_TIMEOUT_MS = 3000;
+/** 接管外部基座后按这个间隔探活：它没有子进程 exit 可挂，只能自己看 pid 还在不在。 */
+export const ADOPTED_BASE_PROBE_MS = 1000;
 
 /**
  * 先经 parentPort 请基座优雅关闭，等不到退出再强杀。
@@ -690,6 +692,18 @@ export interface SupervisedDaemonOptions {
   ) => Promise<RunningBaseAddress>;
   readonly addressTimeoutMs?: number;
   readonly addressPollMs?: number;
+  /** 探接管来的基座是否还活着；只给单测换成假的。 */
+  readonly alive?: (pid: number) => boolean;
+  /** 探活定时器；只给单测换成假的，平时就是 setInterval/clearInterval。 */
+  readonly setProbeTimer?: (handler: () => void, ms: number) => NodeJS.Timeout;
+  readonly clearProbeTimer?: (timer: NodeJS.Timeout) => void;
+}
+
+/** 接管来的基座：没有 UtilityProcess 可挂 exit，死活只能靠探活。 */
+interface AdoptedBase {
+  readonly pid: number;
+  readonly handshake: Handshake;
+  readonly child?: ChildProcess;
 }
 
 export function startSupervisedBase(
@@ -707,8 +721,14 @@ export function startSupervisedBase(
   });
   // 不传 forkBase 是生产路径：窗口自己起后台一律脱离窗口。传了才走旧的 utilityProcess 通路（单测兼容）。
   const detached = forkBase === undefined;
+  const alive = options.alive ?? isBaseProcessAlive;
+  const startProbeTimer =
+    options.setProbeTimer ?? ((handler: () => void, ms: number) => setInterval(handler, ms));
+  const stopProbeTimer =
+    options.clearProbeTimer ?? ((timer: NodeJS.Timeout) => clearInterval(timer));
   let current: { child: UtilityProcess; getState: () => DaemonState } | null = null;
   let retryTimer: NodeJS.Timeout | null = null;
+  let adoptedProbeTimer: NodeJS.Timeout | null = null;
   let attempt = 0;
   let stopped = false;
   /** 停下原因：重拉耗尽可以再来，手动停（含退出）不能再拉。 */
@@ -717,11 +737,7 @@ export function startSupervisedBase(
   /** 壳主动 restart 引发的退出不算降档失败，只按退避把基座拉回来。 */
   let restartPending = false;
   /** 连上的后台：外面起的、或自己 detached 起的；窗口退了都不停它。 */
-  let adopted: {
-    readonly pid: number;
-    readonly handshake: Handshake;
-    readonly child?: ChildProcess;
-  } | null = null;
+  let adopted: AdoptedBase | null = null;
   /** 只有第一趟先找已在跑的后台；之后重新拉起都是壳自己要换基座，不能又连回旧的那个。 */
   let firstLaunch = true;
   const retire =
@@ -735,6 +751,13 @@ export function startSupervisedBase(
     }
     status = next;
     onStatus?.(next);
+  };
+
+  const clearAdoptedProbe = (): void => {
+    if (adoptedProbeTimer !== null) {
+      stopProbeTimer(adoptedProbeTimer);
+      adoptedProbeTimer = null;
+    }
   };
 
   /**
@@ -792,12 +815,26 @@ export function startSupervisedBase(
       return;
     }
     current = null;
+    handleBaseGone(daemon.getState());
+  }
+
+  /** 接管来的基座没有子进程 exit 可挂：探活发现它没了也走同一条退避重拉。 */
+  function handleAdoptedExit(target: AdoptedBase): void {
+    if (stopped || adopted !== target) {
+      return;
+    }
+    clearAdoptedProbe();
+    adopted = null;
+    handleBaseGone({ pid: target.pid, handshake: target.handshake, status: 'running' });
+  }
+
+  function handleBaseGone(state: DaemonState): void {
     if (restartPending) {
       restartPending = false;
       scheduleRelaunch();
       return;
     }
-    if (daemon.getState().handshake === null) {
+    if (state.handshake === null) {
       recordFailureAndRetry();
       return;
     }
@@ -806,6 +843,20 @@ export function startSupervisedBase(
       return;
     }
     scheduleRelaunch();
+  }
+
+  /** 接管成功后起探活；基座死了就清掉定时器并走现成退出处理。 */
+  function watchAdoptedBase(target: AdoptedBase): void {
+    clearAdoptedProbe();
+    adoptedProbeTimer = startProbeTimer(() => {
+      if (stopped || adopted !== target) {
+        return;
+      }
+      if (alive(target.pid)) {
+        return;
+      }
+      handleAdoptedExit(target);
+    }, ADOPTED_BASE_PROBE_MS);
   }
 
   /** 照旧 fork 一个基座，挂上握手和退出处理。 */
@@ -869,6 +920,7 @@ export function startSupervisedBase(
             return;
           }
           adopted = null;
+          clearAdoptedProbe();
           if (attempt >= MAX_RESTART_ATTEMPTS) {
             stopWithFailure();
             return;
@@ -911,12 +963,17 @@ export function startSupervisedBase(
       ...(address.lastGoodAt !== undefined ? { lastGoodAt: address.lastGoodAt } : {}),
       ...(address.storeRecovery !== undefined ? { storeRecovery: address.storeRecovery } : {}),
     };
+    clearAdoptedProbe();
     adopted = {
       pid: address.pid,
       handshake,
       ...(child === undefined ? {} : { child }),
     };
     handleHandshake(handshake);
+    const target = adopted;
+    if (!stopped && target !== null) {
+      watchAdoptedBase(target);
+    }
   }
 
   /** 外面起的基座要先请它退出，否则新基座会撞上同数据文件夹的单实例锁。 */
@@ -924,6 +981,7 @@ export function startSupervisedBase(
     if (adopted === null) {
       return;
     }
+    clearAdoptedProbe();
     const pid = adopted.pid;
     const address = { port: adopted.handshake.port, token: adopted.handshake.token };
     adopted = null;
@@ -984,6 +1042,7 @@ export function startSupervisedBase(
       stopped = true;
       stopReason = 'manual';
       setStatus('stopped');
+      clearAdoptedProbe();
       if (retryTimer !== null) {
         clearTimeout(retryTimer);
         retryTimer = null;
@@ -1053,6 +1112,7 @@ export function startSupervisedBase(
       // 与 restart 共用一套软关停与退避重拉，不再开第二条重新加载通路。
       stopped = false;
       stopReason = null;
+      clearAdoptedProbe();
       if (retryTimer !== null) {
         clearTimeout(retryTimer);
         retryTimer = null;
