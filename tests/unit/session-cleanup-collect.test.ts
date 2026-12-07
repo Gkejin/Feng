@@ -14,6 +14,8 @@ interface CleanupSession {
   lastMs: number;
   status: string;
   task?: string;
+  queued?: boolean;
+  marvis?: boolean;
 }
 
 interface CleanupPlanItem {
@@ -43,7 +45,6 @@ interface PlanOptions {
   force: boolean;
   dryRun: boolean;
   json: boolean;
-  交回后分钟: number;
 }
 
 interface RunResult {
@@ -60,7 +61,6 @@ interface CleanupModule {
   plan(
     sessions: CleanupSession[],
     options: PlanOptions,
-    handbacks?: Map<string, unknown>,
     allHandbacks?: Map<string, unknown>,
     now?: number,
   ): CleanupPlanItem[];
@@ -82,7 +82,6 @@ const cleanOptions = (): PlanOptions => ({
   force: true,
   dryRun: true,
   json: true,
-  交回后分钟: 0,
 });
 
 const roots: string[] = [];
@@ -130,7 +129,7 @@ function old(path: string, days = 8): void {
 
 function collectAndPlan(cfg: CleanupCfg, options = cleanOptions()) {
   const sessions = cleanup.collect(cfg, { readMarvis: () => ({ ok: true, convs: [] }) });
-  return { sessions, items: cleanup.plan(sessions, options, new Map(), new Map(), Date.now()) };
+  return { sessions, items: cleanup.plan(sessions, options, new Map(), Date.now()) };
 }
 
 afterEach(() => {
@@ -257,7 +256,93 @@ describe('清理辅助蜂群会话：只收登过记的派活会话', () => {
   });
 });
 
-describe('清理辅助蜂群会话：Marvis 对话按最后时间守 7 天', () => {
+describe('清理辅助蜂群会话：一次清掉所有不在用的会话', () => {
+  const now = Date.now();
+  const base = (
+    id: string,
+    lastMs: number,
+    extra: Record<string, unknown> = {},
+  ): CleanupSession => ({
+    id,
+    cli: '风',
+    paths: ['C:/临时/会话.jsonl'],
+    bytes: 1,
+    lastMs,
+    status: '可清理',
+    ...extra,
+  });
+
+  it('7 天内和交回不到 6 小时的风会话都照删，点名删和全部清一个口径', () => {
+    const sessions = [base('sess-7d', now - 3 * 86400000), base('sess-6h', now - 2 * 3600000)];
+    const all = new Map<string, unknown>([
+      ['sess-6h', { atMs: now - 2 * 3600000, 等回答: false, 来源: '风' }],
+    ]);
+
+    const items = cleanup.plan(sessions, cleanOptions(), all, now);
+    const byId = cleanup.plan(
+      sessions,
+      { ...cleanOptions(), ids: ['sess-7d', 'sess-6h'] },
+      all,
+      now,
+    );
+
+    expect(items.map((i) => [i.id, i.action])).toEqual([
+      ['sess-7d', 'delete'],
+      ['sess-6h', 'delete'],
+    ]);
+    expect(byId.every((i) => i.action === 'delete')).toBe(true);
+  });
+
+  it('15 分钟内动过的、待派接着用的、等回答不满 24 小时的留着并写明原因', () => {
+    const sessions = [
+      base('sess-run', now - 5 * 60000, { status: '在跑' }),
+      base('sess-queue', now - 10 * 86400000, { queued: true, status: '在用' }),
+      base('sess-ask', now - 10 * 86400000),
+      base('sess-ask-old', now - 25 * 3600000),
+    ];
+    const all = new Map<string, unknown>([
+      ['sess-ask', { atMs: now - 2 * 3600000, 等回答: true, 来源: '风' }],
+      ['sess-ask-old', { atMs: now - 25 * 3600000, 等回答: true, 来源: '风' }],
+    ]);
+
+    const items = cleanup.plan(sessions, cleanOptions(), all, now);
+    const byId = new Map(items.map((i) => [i.id, i]));
+
+    expect(byId.get('sess-run')?.action).toBe('skip');
+    expect(byId.get('sess-run')?.reason).toContain('最近 15 分钟有改动');
+    expect(byId.get('sess-queue')?.action).toBe('skip');
+    expect(byId.get('sess-queue')?.reason).toContain('接着用');
+    expect(byId.get('sess-ask')?.action).toBe('skip');
+    expect(byId.get('sess-ask')?.reason).toContain('等回答');
+    expect(byId.get('sess-ask-old')?.action).toBe('delete');
+    expect(byId.get('sess-ask-old')?.reason).toContain('24 小时');
+  });
+
+  it('Claude 会话由用户自己删，Marvis 在跑和读不到界面的不删', () => {
+    const sessions = [
+      { ...base('sess-claude', now - 10 * 86400000), cli: 'claude', status: '用户自己删' },
+      { ...base('marvis-run', now - 10 * 86400000), cli: 'Marvis', marvis: true, status: '在跑' },
+      {
+        ...base('marvis-blind', now - 10 * 86400000),
+        cli: 'Marvis',
+        marvis: true,
+        status: '读不到界面',
+      },
+    ];
+
+    const items = cleanup.plan(sessions, cleanOptions(), new Map(), now);
+    const byId = new Map(items.map((i) => [i.id, i]));
+
+    expect(byId.get('sess-claude')?.action).toBe('skip');
+    expect(byId.get('sess-claude')?.reason).toContain('用户自己删');
+    expect(byId.get('marvis-run')?.action).toBe('skip');
+    expect(byId.get('marvis-run')?.reason).toContain('还在跑');
+    expect(byId.get('marvis-blind')?.action).toBe('skip');
+    expect(byId.get('marvis-blind')?.reason).toContain('读不到');
+  });
+});
+
+describe('清理辅助蜂群会话：Marvis 对话不再按最后时间留', () => {
   function marvisPlan(time?: number, withWorkspace = false) {
     const id = 'marvis-清理测试';
     const { cfg, register } = fixture();
@@ -270,19 +355,19 @@ describe('清理辅助蜂群会话：Marvis 对话按最后时间守 7 天', () 
     const conv: Record<string, unknown> = { key: id, status: 'completed' };
     if (time !== undefined) conv['time'] = time;
     const sessions = cleanup.collect(cfg, { readMarvis: () => ({ ok: true, convs: [conv] }) });
-    const items = cleanup.plan(sessions, cleanOptions(), new Map(), new Map(), Date.now());
+    const items = cleanup.plan(sessions, cleanOptions(), new Map(), Date.now());
     return { sessions, items, id };
   }
 
-  it('假界面里刚做完的 Marvis 对话：不到 7 天，留着', () => {
+  it('假界面里刚做完的 Marvis 对话：不在用就照删', () => {
     const { sessions, items, id } = marvisPlan(Date.now());
     expect(sessions.find((s) => s.id === id)?.lastMs).toBeGreaterThan(0);
     const picked = items.find((i) => i.id === id);
-    expect(picked?.action).toBe('skip');
-    expect(picked?.reason).toContain('不到 7 天');
+    expect(picked?.action).toBe('delete');
+    expect(picked?.reason).toBe('');
   });
 
-  it('8 天前的 Marvis 对话照旧清', () => {
+  it('8 天前的 Marvis 对话照删', () => {
     const { sessions, items, id } = marvisPlan(Date.now() - 8 * 24 * 60 * 60 * 1000);
     expect(sessions.find((s) => s.id === id)?.status).toBe('可清理');
     expect(items.find((i) => i.id === id)?.action).toBe('delete');
@@ -298,7 +383,7 @@ describe('清理辅助蜂群会话：Marvis 对话按最后时间守 7 天', () 
     expect(picked?.reason).toContain('拿不到');
   });
 
-  it('侧栏没给时间时，用 Marvis 工作目录里文件的时间守 7 天', () => {
+  it('侧栏没给时间时用工作目录文件时间判断，刚做完的也照删', () => {
     const id = 'marvis-按目录时间';
     const { cfg, register } = fixture();
     register(id, 'Marvis');
@@ -311,14 +396,13 @@ describe('清理辅助蜂群会话：Marvis 对话按最后时间守 7 天', () 
       const sessions = cleanup.collect(cfg, { readMarvis: () => ({ ok: true, convs: [conv] }) });
       return {
         sessions,
-        items: cleanup.plan(sessions, cleanOptions(), new Map(), new Map(), Date.now()),
+        items: cleanup.plan(sessions, cleanOptions(), new Map(), Date.now()),
       };
     };
 
     const fresh = runPlan();
     expect(fresh.sessions.find((s) => s.id === id)?.lastMs).toBeGreaterThan(0);
-    expect(fresh.items.find((i) => i.id === id)?.action).toBe('skip');
-    expect(fresh.items.find((i) => i.id === id)?.reason).toContain('不到 7 天');
+    expect(fresh.items.find((i) => i.id === id)?.action).toBe('delete');
 
     old(work, 8);
     const aged = runPlan();
@@ -351,7 +435,6 @@ describe('清理辅助蜂群会话：部分失败与同时只跑一份', () => {
     dryRun: false,
     json: false,
     force: false,
-    交回后分钟: 0,
   });
 
   it('第 2 批失败：第 1 批从登记表移除、没删的留着，输出列出失败路径并说明只做完一部分', () => {

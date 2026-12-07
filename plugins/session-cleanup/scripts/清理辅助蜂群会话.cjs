@@ -5,14 +5,14 @@
 // 只认登记过的派活会话；风的家 sessions 下没登记的群聊会话不碰，用户自己开的会话一律不碰。
 // h- 开头的是编号不安全时哈希过的群聊会话（plugins/member-feng/agent/acp-agent.mjs:110），一律不收。
 // Marvis 对话走它自己的界面删除；侧栏在跑、交接回执还指着、界面读不到都不删。
-// Marvis 对话的最后时间取侧栏里带的时间或它 workspace 目录里最新文件的修改时间，按这个时间守 7 天；拿不到时间证据的留着。
+// Marvis 对话的最后时间取侧栏里带的时间或它 workspace 目录里最新文件的修改时间，按这个时间判断；拿不到时间证据的留着。
 // 台账只认固定位置：<台账根目录>\<项目名>\交接\<批次名>\台账.md，不递归别处。
-// --交回后分钟：交回不到 N 分钟的会话先留着，给主会话验收和排返工续用；风的编号取简报.txt 里的 session_id，Marvis 取运行信息.json 里的对话编号，交回时间取简报.txt 的修改时间。
-// 待派卡 --resume 指着的会话不删（给的是回执目录时从它的简报.txt 读 session_id）；其余只删 7 天以前的。
+// 回执还写着「等回答」且不满 24 小时的会话留着；风的编号取简报.txt 里的 session_id，Marvis 取运行信息.json 里的对话编号，交回时间取简报.txt 的修改时间。
+// 待派卡 --resume 指着的会话不删（给的是回执目录时从它的简报.txt 读 session_id）；其余不在用的会话照删。
 // 用法：
 //   node 清理辅助蜂群会话.cjs --list
-//   node 清理辅助蜂群会话.cjs --clean [--交回后分钟 <N>] [--dry-run] [--json]
-//   node 清理辅助蜂群会话.cjs <会话编号> [更多会话编号] [--force] [--交回后分钟 <N>] [--dry-run] [--json]
+//   node 清理辅助蜂群会话.cjs --clean [--dry-run] [--json]
+//   node 清理辅助蜂群会话.cjs <会话编号> [更多会话编号] [--force] [--dry-run] [--json]
 //   node 清理辅助蜂群会话.cjs --selftest
 
 const fs = require('fs');
@@ -21,12 +21,8 @@ const path = require('path');
 const cp = require('child_process');
 
 const FRESH_MS = 15 * 60 * 1000;
-// 风会话交回后 6 小时内不删：交回后常驻还要验收、排返工续用，两小时就要续也可能发生（W36）。
-const FENG_HANDBACK_KEEP_MS = 6 * 60 * 60 * 1000;
-// 回执还写着「等回答」的 Marvis 对话不删（没被回答也没被停掉，删了就无法 --answer 接手）；超过 24 小时照删并在计划里写明。
+// 回执还写着「等回答」的会话不删（没被回答也没被停掉，删了就无法 --answer 接手）；超过 24 小时照删并在计划里写明。
 const ASK_HANDBACK_KEEP_MS = 24 * 60 * 60 * 1000;
-// 其余会话只删 7 天以前的：待派卡没指着的也留够一周，免得把还要续用的旧会话清掉（2026-11-24 W56c 事故）。
-const SESSION_DELETE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const HOME_DIRS = {
   codebuddy: '.codebuddy',
   qoderclicn: '.qoder-cn',
@@ -103,7 +99,7 @@ function cfgFromEnv() {
     queueFile:
       process.env.PAI_CLEAN_QUEUE ||
       path.resolve(__dirname, '..', '..', '..', '交接', '派活队列', '待派.json'),
-    // 派活队列回执：交回不到 --交回后分钟 的会话先留着验收、排返工
+    // 派活队列回执：等回答且不满 24 小时的会话留着
     receiptRoot:
       process.env.PAI_CLEAN_RECEIPTS ||
       path.resolve(__dirname, '..', '..', '..', '交接', '派活队列', '回执'),
@@ -129,7 +125,6 @@ function parseArgs(argv) {
     json: false,
     force: false,
     selftest: false,
-    交回后分钟: 0,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -140,11 +135,7 @@ function parseArgs(argv) {
     else if (a === '--json') o.json = true;
     else if (a === '--force') o.force = true;
     else if (a === '--selftest') o.selftest = true;
-    else if (a === '--交回后分钟') {
-      const n = Number(argv[++i]);
-      if (!Number.isFinite(n) || n <= 0) throw new Error('--交回后分钟 要正数分钟');
-      o.交回后分钟 = n;
-    } else if (a.startsWith('--')) throw new Error(`不认识的选项：${a}`);
+    else if (a.startsWith('--')) throw new Error(`不认识的选项：${a}`);
     else o.ids.push(a);
   }
   if (!o.list && !o.clean && !o.listResearch && !o.ids.length && !o.selftest) o.list = true;
@@ -153,10 +144,9 @@ function parseArgs(argv) {
 
 function usage() {
   return [
-    '用法：node 清理辅助蜂群会话.cjs [--list | --clean | <会话编号>...] [--force] [--交回后分钟 N] [--dry-run] [--json]',
+    '用法：node 清理辅助蜂群会话.cjs [--list | --clean | <会话编号>...] [--force] [--dry-run] [--json]',
     '  --list       列出所有会话及临时目录命中项及状态',
-    '  --clean      删掉所有「可清理」的会话，顺带清 %TEMP% 里按前缀认出来的东西',
-    '  --交回后分钟 <N>  交回不到 N 分钟的会话先不删，留着验收和排返工续用',
+    '  --clean      删掉所有不在用的会话，顺带清 %TEMP% 里按前缀认出来的东西',
     '  --list-research  列出临时目录里调研抓取的网页副本和截图（不动，只列）',
     '  <会话编号>   只删指定会话；在跑的不删，在用的要加 --force',
     '  --force      允许删「在用」的会话（不影响「在跑」）',
@@ -389,7 +379,7 @@ function convKeyFromInfo(dir) {
   }
 }
 
-// 所有回执的会话保护信息，不受 --交回后分钟 过滤：等回答 24 小时、风 6 小时这两条要靠它。
+// 所有回执的会话保护信息：等回答不满 24 小时这条要靠它。
 // 等回答只看简报首行还写不写着「状态：等回答」：被 --answer 回答或被 --stop 停掉后首行会改写，就不再算等回答。
 function allHandbackInfo(cfg) {
   const out = new Map();
@@ -428,16 +418,6 @@ function allHandbackInfo(cfg) {
     const conv = convKeyFromInfo(dir);
     if (sid) out.set(sid, { atMs, 等回答, 来源: '风', 回执: dir });
     if (conv) out.set(conv, { atMs, 等回答, 来源: 'Marvis', 回执: dir });
-  }
-  return out;
-}
-
-// 交回不到 minutes 分钟的会话（兼容原有 --交回后分钟 语义：Marvis 普通交回仍按它保护）。
-function recentHandbackIds(cfg, minutes, now = Date.now()) {
-  const out = new Map();
-  if (!(minutes > 0)) return out;
-  for (const [id, info] of allHandbackInfo(cfg, now)) {
-    if (now - info.atMs < minutes * 60000) out.set(id, info.atMs);
   }
   return out;
 }
@@ -775,22 +755,17 @@ function collect(cfg, deps = {}) {
 }
 
 // 明确指定的会话：在跑一律不删；在用只有 --force 才放行；找不到文件的没东西可删。
-// 交回不到 N 分钟的也不删：留着给主会话验收、排返工续用，这条不受 --force 影响。
-// 另外两条硬保护：回执还写着「等回答」的对话不删（超 24 小时照删，并在原因里写明）；风会话交回 6 小时内不删。
-// 待派队列里还要接着用的（s.queued），连 --force 也不删。
-// 其余只删 7 天以前的：文件最后改动不到 7 天就留着，这条也不受 --force 影响。
-function plan(sessions, o, handbacks = new Map(), allHandbacks = new Map(), now = Date.now()) {
-  // 保留原因：优先等回答、风 6 小时，其次原来的「交回不到 N 分钟」；没命中就用原来的 handbacks 口径，保持旧调用兼容。
+// 留下的只有：最近 15 分钟有改动（在跑）、待派队列还要接着用、回执写着等回答且不满 24 小时、Claude 用户自己删、Marvis 在跑或界面读不到。
+// 等回答超过 24 小时照删，并在原因里写明。
+function plan(sessions, o, allHandbacks = new Map(), now = Date.now()) {
+  // 保留原因：只有等回答不满 24 小时这条；读不到时间由各分支单独挡住。
   const holdReason = (s) => {
     const info = allHandbacks.get(s.id);
-    if (!info) return handbacks.has(s.id) ? `交回不到 ${o.交回后分钟} 分钟，留着验收或返工` : '';
+    if (!info) return '';
     const age = now - info.atMs;
-    if (info.等回答 && age < ASK_HANDBACK_KEEP_MS) return '回执还写着等回答，没被回答或停掉，不删';
-    if (info.来源 === '风' && age < Math.max(FENG_HANDBACK_KEEP_MS, (o.交回后分钟 || 0) * 60000))
-      return '风会话交回不到 6 小时，留着续用';
-    if (info.来源 === 'Marvis' && age < (o.交回后分钟 || 0) * 60000)
-      return `交回不到 ${o.交回后分钟} 分钟，留着验收或返工`;
-    return '';
+    return info.等回答 && age < ASK_HANDBACK_KEEP_MS
+      ? '回执还写着等回答，没被回答或停掉，不删'
+      : '';
   };
   // 等回答超过 24 小时照删，把原因写进计划（emitPlan 会输出，就是日志）。
   const deleteLog = (s) => {
@@ -798,11 +773,6 @@ function plan(sessions, o, handbacks = new Map(), allHandbacks = new Map(), now 
     return info && info.等回答 && now - info.atMs >= ASK_HANDBACK_KEEP_MS
       ? '等回答已超 24 小时，照删'
       : '';
-  };
-  // 7 天门槛：s.lastMs 是会话路径里最新文件的改动时刻；读不到时间一律留着，免得误删正在用的。
-  const tooNew = (s) => {
-    if (!s.lastMs && s.paths && s.paths.length) return '时间读不到，留着';
-    return s.lastMs && now - s.lastMs < SESSION_DELETE_AGE_MS ? '不到 7 天，留着续用' : '';
   };
   const byId = new Map(sessions.map((s) => [s.id, s]));
   const picked = [];
@@ -839,7 +809,6 @@ function plan(sessions, o, handbacks = new Map(), allHandbacks = new Map(), now 
         else if (holdReason(s)) picked.push({ ...s, action: 'skip', reason: holdReason(s) });
         else if (!s.lastMs)
           picked.push({ ...s, action: 'skip', reason: '拿不到这个 Marvis 对话的最后时间，留着' });
-        else if (tooNew(s)) picked.push({ ...s, action: 'skip', reason: tooNew(s) });
         else picked.push({ ...s, action: 'delete', reason: deleteLog(s) });
       } else if (s.status === '用户自己删')
         picked.push({ ...s, action: 'skip', reason: 'Claude 的会话由用户自己删' });
@@ -851,8 +820,8 @@ function plan(sessions, o, handbacks = new Map(), allHandbacks = new Map(), now 
         picked.push({ ...s, action: 'skip', reason: '台账或待派队列标着在用，要删就加 --force' });
       else if (!s.paths.length)
         picked.push({ ...s, action: 'skip', reason: '按名字找不到会话文件' });
+      else if (!s.lastMs) picked.push({ ...s, action: 'skip', reason: '时间读不到，留着' });
       else if (holdReason(s)) picked.push({ ...s, action: 'skip', reason: holdReason(s) });
-      else if (tooNew(s)) picked.push({ ...s, action: 'skip', reason: tooNew(s) });
       else picked.push({ ...s, action: 'delete', reason: deleteLog(s) });
     }
   } else {
@@ -860,15 +829,24 @@ function plan(sessions, o, handbacks = new Map(), allHandbacks = new Map(), now 
       const noTime = !s.lastMs && s.paths && s.paths.length;
       const cleanable = s.status === '可清理' || s.status === '侧栏下面' || !!noTime;
       if (noTime) picked.push({ ...s, action: 'skip', reason: '时间读不到，留着' });
-      // Marvis 没有时间证据的也留着，但排在「等回答」「队列在用」后面，先写更具体的原因。
-      else if (!cleanable && !(s.marvis && !s.lastMs))
-        picked.push({ ...s, action: 'skip', reason: `状态是${s.status}` });
+      // 队列要接着用的先写具体原因；Marvis 没有时间证据的排在「等回答」后面。
       else if (s.queued)
         picked.push({ ...s, action: 'skip', reason: '待派队列里还要接着用，不删' });
-      else if (holdReason(s)) picked.push({ ...s, action: 'skip', reason: holdReason(s) });
+      else if (!cleanable && !(s.marvis && !s.lastMs)) {
+        const reason =
+          s.status === '在跑'
+            ? s.marvis
+              ? '侧栏显示还在跑或等确认，不删'
+              : '最近 15 分钟有改动，还在跑'
+            : s.status === '读不到界面'
+              ? 'Marvis 界面读不到，不猜它跑没跑'
+              : s.status === '用户自己删'
+                ? 'Claude 的会话由用户自己删'
+                : `状态是${s.status}`;
+        picked.push({ ...s, action: 'skip', reason });
+      } else if (holdReason(s)) picked.push({ ...s, action: 'skip', reason: holdReason(s) });
       else if (s.marvis && !s.lastMs)
         picked.push({ ...s, action: 'skip', reason: '拿不到这个 Marvis 对话的最后时间，留着' });
-      else if (tooNew(s)) picked.push({ ...s, action: 'skip', reason: tooNew(s) });
       else picked.push({ ...s, action: 'delete', reason: deleteLog(s) });
     }
   }
@@ -1439,7 +1417,6 @@ function applyOutcomeMap(result) {
 function runUnlocked(cfg, o, out, deps = {}) {
   const sessions = collect(cfg, deps);
   const now = Date.now();
-  const handbacks = recentHandbackIds(cfg, o.交回后分钟, now);
   const allHandbacks = allHandbackInfo(cfg, now);
   // 临时目录扫描：--clean / --list 都认一遍（--list 只列不删）
   const scanned = scanTemp(cfg);
@@ -1459,7 +1436,7 @@ function runUnlocked(cfg, o, out, deps = {}) {
       partial: false,
     };
   }
-  const items = plan(sessions, o, handbacks, allHandbacks, now);
+  const items = plan(sessions, o, allHandbacks, now);
   emitPlan(items, out, o.json);
   emitTemp(temp, out, o.json);
   if (o.dryRun)
@@ -1716,7 +1693,7 @@ function selftest() {
     old(file('MarvisUser/u1/workspace/marvis-hidden/产物.txt'));
     old(file('MarvisUser/u1/workspace/marvis-ask-old/产物.txt'));
     old(file('MarvisUser/u1/workspace/marvis-pending-old/产物.txt'));
-    // 刚做完的对话：侧栏里有、工作目录里文件是新的，7 天内不能删
+    // 刚做完的对话：侧栏里有、工作目录里文件是新的，现在也照删
     file('MarvisUser/u1/workspace/marvis-live/产物.txt');
     for (const p of [
       usedPath,
@@ -2012,31 +1989,23 @@ function selftest() {
 
     const sessions = collect(cfg, deps);
     const status = Object.fromEntries(sessions.map((s) => [s.id, s.status]));
-    ok(
-      '交回清单按简报编号和对话编号认，时间取简报修改时间',
-      recentHandbackIds(cfg, 30).has('sess-fresh') &&
-        recentHandbackIds(cfg, 30).has('marvis-fresh') &&
-        !recentHandbackIds(cfg, 30).has('sess-oldhand'),
-    );
-    ok(
-      '简报还没写出来时用运行信息的结束时间兜底，交回久的照删',
-      recentHandbackIds(cfg, 30).has('marvis-pending') &&
-        !recentHandbackIds(cfg, 30).has('marvis-pending-old'),
-    );
-    const heldPlan = plan(
-      sessions,
-      { ids: [], clean: true, force: false, 交回后分钟: 30 },
-      recentHandbackIds(cfg, 30),
-    );
-    const openPlan = plan(sessions, { ids: [], clean: true, force: false }, new Map());
     const held = (items, id) => items.find((i) => i.id === id);
     const allInfo = allHandbackInfo(cfg);
-    const askPlan = plan(
-      sessions,
-      { ids: [], clean: true, force: false, 交回后分钟: 0 },
-      new Map(),
-      allInfo,
+    ok(
+      '回执按简报编号和对话编号认，时间取简报修改时间',
+      allInfo.get('sess-fresh')?.来源 === '风' &&
+        allInfo.get('marvis-fresh')?.来源 === 'Marvis' &&
+        allInfo.get('sess-oldhand')?.来源 === '风' &&
+        allInfo.get('sess-oldhand')?.等回答 === false,
     );
+    ok(
+      '简报还没写出来时用运行信息的结束时间兜底',
+      allInfo.has('marvis-pending') &&
+        !!allInfo.get('marvis-pending')?.atMs &&
+        !!allInfo.get('marvis-pending-old')?.atMs,
+    );
+    const askPlan = plan(sessions, { ids: [], clean: true, force: false }, allInfo);
+    const openPlan = plan(sessions, { ids: [], clean: true, force: false }, new Map());
     ok(
       '等回答状态从简报首行认出，风和 Marvis 分开记',
       allInfo.get('marvis-ask').等回答 === true &&
@@ -2052,15 +2021,13 @@ function selftest() {
         held(askPlan, 'marvis-ask-old').reason.includes('24 小时'),
     );
     ok(
-      '风会话交回 6 小时内不删，超过 6 小时照删',
-      held(askPlan, 'sess-wind-new').action === 'skip' &&
-        held(askPlan, 'sess-wind-new').reason.includes('6 小时') &&
+      '风会话交回不到 6 小时也照删，不再按交回时间留',
+      held(askPlan, 'sess-wind-new').action === 'delete' &&
         held(askPlan, 'sess-wind-old').action === 'delete',
     );
     const forceQueued = plan(
       sessions,
       { ids: ['sess-queued', 'marvis-queued'], clean: false, force: true },
-      new Map(),
       allInfo,
     );
     ok(
@@ -2070,7 +2037,6 @@ function selftest() {
     const dirQueued = plan(
       sessions,
       { ids: ['sess-queued-dir'], clean: false, force: true },
-      new Map(),
       allInfo,
     );
     ok(
@@ -2078,29 +2044,25 @@ function selftest() {
       dirQueued[0].action === 'skip' && dirQueued[0].reason.includes('接着用'),
     );
     ok(
-      '7 天以内的会话不删，7 天以前的照删',
-      held(askPlan, 'sess-three-days').action === 'skip' &&
-        held(askPlan, 'sess-three-days').reason.includes('7 天') &&
+      '7 天以内但不在用的会话也照删',
+      held(askPlan, 'sess-three-days').action === 'delete' &&
         held(askPlan, 'sess-wind-week').action === 'delete',
     );
     ok(
-      '交回不到 30 分钟的风和 Marvis 会话先留着，交回久的照删',
-      held(heldPlan, 'sess-fresh').action === 'skip' &&
-        held(heldPlan, 'sess-fresh').reason.includes('交回不到') &&
-        held(heldPlan, 'marvis-fresh').action === 'skip' &&
-        held(heldPlan, 'marvis-pending').action === 'skip' &&
-        held(heldPlan, 'sess-oldhand').action === 'delete' &&
-        held(heldPlan, 'marvis-pending-old').action === 'delete' &&
+      '刚交回但没在等回答的风会话照删，拿不到时间的 Marvis 仍留着',
+      held(askPlan, 'sess-fresh').action === 'delete' &&
+        held(askPlan, 'sess-oldhand').action === 'delete' &&
+        held(askPlan, 'marvis-fresh').action === 'skip' &&
+        held(askPlan, 'marvis-fresh').reason.includes('拿不到') &&
+        held(askPlan, 'marvis-pending').action === 'skip' &&
+        held(askPlan, 'marvis-pending-old').action === 'delete' &&
         held(openPlan, 'sess-fresh').action === 'delete',
     );
-    const heldById = plan(
-      sessions,
-      { ids: ['sess-fresh', 'marvis-fresh'], force: true, 交回后分钟: 30 },
-      recentHandbackIds(cfg, 30),
-    );
+    const heldById = plan(sessions, { ids: ['sess-fresh', 'marvis-fresh'], force: true }, allInfo);
     ok(
-      '指定编号加 --force 也留着刚交回的会话',
-      heldById.every((i) => i.action === 'skip'),
+      '指定编号加 --force 也照删刚交回但没等回答的风会话',
+      heldById.find((i) => i.id === 'sess-fresh').action === 'delete' &&
+        heldById.find((i) => i.id === 'marvis-fresh').reason.includes('拿不到'),
     );
     ok(
       '状态判得对',
@@ -2130,9 +2092,8 @@ function selftest() {
       status['marvis-hidden'] === '侧栏下面' && status['marvis-queued'] === '在用',
     );
     ok(
-      'Marvis 按最后时间守 7 天，刚做完的留着；拿不到时间证据的也留着写明原因',
-      held(askPlan, 'marvis-live').action === 'skip' &&
-        held(askPlan, 'marvis-live').reason.includes('7 天') &&
+      'Marvis 刚做完的也照删，拿不到时间证据的留着写明原因',
+      held(askPlan, 'marvis-live').action === 'delete' &&
         held(askPlan, 'marvis-clean').action === 'delete' &&
         held(askPlan, 'marvis-no-time').action === 'skip' &&
         held(askPlan, 'marvis-no-time').reason.includes('拿不到') &&
@@ -2175,7 +2136,6 @@ function selftest() {
         dryRun: true,
         json: false,
         force: false,
-        交回后分钟: 30,
       },
       () => {},
       deps,
@@ -2185,8 +2145,8 @@ function selftest() {
       snapshot() === before && marvisDeleted.length === 0,
     );
     ok(
-      '--dry-run 也把刚交回的会话列成留',
-      heldDry.items.find((i) => i.id === 'sess-fresh').action === 'skip',
+      '--dry-run 也把不在用的会话列成删',
+      heldDry.items.find((i) => i.id === 'sess-fresh').action === 'delete',
     );
 
     const removed = run(
@@ -2198,7 +2158,6 @@ function selftest() {
         dryRun: false,
         json: false,
         force: false,
-        交回后分钟: 30,
       },
       () => {},
       deps,
@@ -2208,28 +2167,36 @@ function selftest() {
       removed.deletedIds.includes('sess-clean') &&
         removed.deletedIds.includes('sess-pi') &&
         !removed.deletedIds.includes('sess-claude-clean') &&
-        !removed.deletedIds.includes('sess-fresh') &&
+        removed.deletedIds.includes('sess-fresh') &&
         removed.deletedIds.includes('sess-oldhand') &&
+        removed.deletedIds.includes('sess-wind-new') &&
+        removed.deletedIds.includes('sess-three-days') &&
         !fs.existsSync(cleanPath) &&
         !fs.existsSync(piPath) &&
         fs.existsSync(claudePath) &&
-        fs.existsSync(freshPath) &&
+        !fs.existsSync(freshPath) &&
         !fs.existsSync(oldHandPath) &&
-        fs.existsSync(windNewPath) &&
+        !fs.existsSync(windNewPath) &&
         !fs.existsSync(windOldPath) &&
+        !fs.existsSync(threeDayPath) &&
         fs.existsSync(configPath) &&
         fs.existsSync(runPath) &&
         fs.existsSync(usedPath) &&
         fs.existsSync(queuedPath) &&
         fs.existsSync(queuedDirPath) &&
-        fs.existsSync(threeDayPath) &&
         fs.existsSync(chatOnlyPath) &&
         fs.existsSync(hashedPath),
     );
     ok(
       'Marvis 只删登记且可清理的，等回答没超时的不删、超时的照删',
       JSON.stringify(marvisDeleted) ===
-        JSON.stringify(['marvis-ask-old', 'marvis-clean', 'marvis-pending-old', 'marvis-hidden']),
+        JSON.stringify([
+          'marvis-ask-old',
+          'marvis-clean',
+          'marvis-live',
+          'marvis-pending-old',
+          'marvis-hidden',
+        ]),
     );
     ok('删 Marvis 对话不留副本', !fs.readdirSync(cfg.trash).some((n) => n.includes('副本')));
 
@@ -2278,8 +2245,10 @@ function selftest() {
         !registry['sess-missing'] &&
         registry['sess-run'] &&
         registry['sess-used'] &&
-        registry['sess-fresh'] &&
-        !registry['sess-oldhand'],
+        !registry['sess-fresh'] &&
+        !registry['sess-oldhand'] &&
+        !registry['sess-wind-new'] &&
+        !registry['sess-three-days'],
     );
     ok(
       'Marvis 删掉和已不在的从登记表里没了，在用在跑的还在',
@@ -2291,6 +2260,7 @@ function selftest() {
         registry['marvis-queued'] &&
         registry['marvis-fresh'] &&
         registry['marvis-pending'] &&
+        !registry['marvis-live'] &&
         !registry['marvis-pending-old'] &&
         registry['marvis-ask'] &&
         !registry['marvis-ask-old'],
@@ -2320,7 +2290,7 @@ function selftest() {
     return 1;
   }
   console.log(
-    '自测通过：36 项（状态、台账、Marvis 假界面、dry-run、删除与登记，临时目录的前缀/豁免/分批/回收站，交回后分钟的简报编号、对话编号、简报未写时按运行信息兜底和旧交回照删，等回答不删/超时照删、风会话 6 小时、队列续用加 --force 也不删、待派 --resume 回执目录按简报编号保护、7 天门槛含 Marvis 和无时间证据留着、没登记的群聊不收）',
+    '自测通过：36 项（状态、台账、Marvis 假界面、dry-run、删除与登记，临时目录的前缀/豁免/分批/回收站，回执简报编号与对话编号、简报未写时按运行信息兜底，等回答不满 24 小时才留、超时照删，6 小时内交回和 7 天内的会话照删、队列续用加 --force 也不删、待派 --resume 回执目录按简报编号保护、无时间证据留着、没登记的群聊不收）',
   );
   console.log('自测按前缀造项排名（留得最多在前）：' + selftestPrefixRank.join('，'));
   return 0;
@@ -2333,12 +2303,9 @@ module.exports = {
   selftest,
   scanTemp,
   tempSummary,
-  recentHandbackIds,
   allHandbackInfo,
   TEMP_CLEAN_CONFIG,
-  FENG_HANDBACK_KEEP_MS,
   ASK_HANDBACK_KEEP_MS,
-  SESSION_DELETE_AGE_MS,
 };
 
 function emitSummary(res, o, out) {
