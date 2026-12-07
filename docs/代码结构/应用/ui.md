@@ -77,6 +77,14 @@
 | --- | --- | --- |
 | `ActivityInbox({…})` | 函数 |  |
 
+### `src/components/inbox/inbox-view.ts`
+
+通知浮层的判断：条目上按哪些键跳过去。
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `jumpsOnKey(key, onItemItself)` | 函数 | 条目上按回车或空格跳过去；只认条目自己有焦点的时候。焦点在条目里的「看过了」按钮上时，这两个键是按那个按钮，不能冒泡上来变成跳转。 |
+
 ### `src/components/inbox/index.ts`
 
 | 导出 | 种类 | 说明 |

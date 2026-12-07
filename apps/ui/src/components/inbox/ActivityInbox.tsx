@@ -12,6 +12,7 @@ import {
 } from '../../host/kit/activity-store';
 import { memberDisplayName, Popover } from '@host';
 import { useEffect, useMemo, useState } from 'react';
+import { jumpsOnKey } from './inbox-view';
 
 const TABS = [
   { kind: 'waiting_reply' as const, label: '等你回复' },
@@ -182,7 +183,8 @@ export function ActivityInbox({ onJump }: { readonly onJump: (item: ActivityItem
                   tabIndex={0}
                   onClick={() => jump(item)}
                   onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
+                    // 焦点在里面的「看过了」上时这两个键是按那个按钮，不跳。
+                    if (jumpsOnKey(event.key, event.target === event.currentTarget)) {
                       event.preventDefault();
                       jump(item);
                     }
