@@ -311,7 +311,7 @@ export async function runFengAcpAgent(io = {}) {
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
       });
-      const proc = spawn(process.execPath, args, options);
+      const proc = spawn(process.execPath, args, { ...options, windowsHide: true });
       const turn = {
         proc,
         state: createTurnState(),

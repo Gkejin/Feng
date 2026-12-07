@@ -94,7 +94,7 @@ function spawnClaude(executable, args, cwd, env) {
     windowsHide: true,
   });
   if (/\.(?:c|m)?js$/iu.test(executable)) {
-    return spawn(process.execPath, [executable, ...args], options);
+    return spawn(process.execPath, [executable, ...args], { ...options, windowsHide: true });
   }
   return crossSpawn(executable, args, options);
 }
