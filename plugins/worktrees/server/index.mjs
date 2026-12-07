@@ -406,9 +406,17 @@ export default async function apply(ctx, resources) {
     undoPage = null,
   ) => {
     const undoOffset = undoPage === null ? 0 : undoPage.offset;
-    const undoEntries = store.listUndo(undefined, { limit: UNDO_PAGE_SIZE, offset: undoOffset });
+    // 恢复点借同一张 undo 表存，但不算写入记录：排除后再分页，
+    // 界面按已显示条数当 offset 翻页才对得上，总数也才和「还有 N 条」一致。
+    const undoEntries = store.listUndo(undefined, {
+      limit: UNDO_PAGE_SIZE,
+      offset: undoOffset,
+      excludeRelativePath: CHECKPOINT_RECORD_MARKER,
+    });
     // 总数单独查：这一页只有 UNDO_PAGE_SIZE 条，界面据此写「还有 N 条」。
-    const undoTotal = store.countUndo();
+    const undoTotal = store.countUndo(undefined, { excludeRelativePath: CHECKPOINT_RECORD_MARKER });
+    // 恢复点照旧单独取最新一页，回到恢复点那条路不受翻页影响。
+    const checkpointEntries = store.listUndo(undefined, { limit: UNDO_PAGE_SIZE, offset: 0 });
     ctx.emit(WORKTREES_STATE_EVENT, {
       type: WORKTREES_STATE_EVENT,
       pluginId: PLUGIN_ID,
@@ -418,8 +426,8 @@ export default async function apply(ctx, resources) {
         errors: [...errors],
         ...(merge === null ? {} : { merge }),
         ...(pathResolution === null ? {} : { pathResolution }),
-        undoHistory: undoEntries.filter((entry) => !isCheckpointRecord(entry)).map(toUndoItem),
-        checkpoints: undoEntries.map(toCheckpointItem).filter((item) => item !== null),
+        undoHistory: undoEntries.map(toUndoItem),
+        checkpoints: checkpointEntries.map(toCheckpointItem).filter((item) => item !== null),
         undoTotal,
         undoOffset,
         ...(undoPreview === null ? {} : { undoPreview }),

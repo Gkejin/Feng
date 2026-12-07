@@ -39,12 +39,19 @@ export const UNDO_PAGE_SIZE: number;
 export interface WorktreeUndoPageQuery {
   readonly limit?: number;
   readonly offset?: number;
+  /** 跳过 relative_path 等于这个标记的条目（撤回中心用它排除恢复点）。 */
+  readonly excludeRelativePath?: string;
+}
+
+/** 撤回记录计数的口径：和分页一样能排除恢复点。 */
+export interface WorktreeUndoCountQuery {
+  readonly excludeRelativePath?: string;
 }
 
 /** 插件从 store 服务读撤回记录的两个口：分页读一页、单独求总数。 */
 export interface WorktreesUndoReadStore {
   listUndo(worktreeId?: string, page?: WorktreeUndoPageQuery): readonly unknown[];
-  countUndo(worktreeId?: string): number;
+  countUndo(worktreeId?: string, options?: WorktreeUndoCountQuery): number;
 }
 
 /** 翻更早撤回记录的命令：offset 是要跳过的条数，不认负数。 */

@@ -33,6 +33,16 @@ export interface WorktreeUndoStateUpdate {
 export interface WorktreeUndoPage {
   readonly limit?: number;
   readonly offset?: number;
+  /**
+   * 只读写入记录：跳过 relative_path 等于这个标记的条目（插件借同一张表存的恢复点）。
+   * 撤回中心按界面已显示的条数当偏移翻页，排除后偏移才和已显示条数对得上。
+   */
+  readonly excludeRelativePath?: string;
+}
+
+/** 撤回记录计数的口径：和分页一样能排除恢复点这类借同一张表存的条目。 */
+export interface WorktreeUndoCount {
+  readonly excludeRelativePath?: string;
 }
 
 export interface WorktreeMergeUpdate {
@@ -60,7 +70,7 @@ export interface WorktreeStore {
     page?: WorktreeUndoPage,
   ) => readonly WorktreeUndoRecord[];
   /** 撤回记录总数：界面据此写「还有 N 条」，分页时不必把整表读出来。 */
-  readonly countUndo: (worktreeId?: string) => number;
+  readonly countUndo: (worktreeId?: string, options?: WorktreeUndoCount) => number;
   readonly getUndo: (id: string) => WorktreeUndoRecord | null;
   readonly updateUndo: (id: string, update: WorktreeUndoStateUpdate) => WorktreeUndoRecord | null;
   /** 合并/删副本时把仍可撤销的条目标成失效，不让他们换了状态还能假装能撤。 */
@@ -233,6 +243,21 @@ export function createWorktreeStore(store: Store): WorktreeStore {
   const countUndoByWorktree = db.prepare(
     'SELECT COUNT(*) AS total FROM worktree_undo_entries WHERE worktree_id = ?',
   );
+  // 撤回中心只数写入记录：排除恢复点（relative_path 是哨兵）后再分页和计数，偏移才对得齐。
+  const selectUndoAllWithoutPath = db.prepare(
+    `SELECT ${undoFields} FROM worktree_undo_entries WHERE relative_path <> ?
+     ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+  );
+  const selectUndoByWorktreeWithoutPath = db.prepare(
+    `SELECT ${undoFields} FROM worktree_undo_entries WHERE worktree_id = ? AND relative_path <> ?
+     ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+  );
+  const countUndoAllWithoutPath = db.prepare(
+    'SELECT COUNT(*) AS total FROM worktree_undo_entries WHERE relative_path <> ?',
+  );
+  const countUndoByWorktreeWithoutPath = db.prepare(
+    'SELECT COUNT(*) AS total FROM worktree_undo_entries WHERE worktree_id = ? AND relative_path <> ?',
+  );
   const insertUndoRow = db.prepare(
     `INSERT INTO worktree_undo_entries (
       id, worktree_id, task_id, member_id, path, relative_path, kind, risk, state, reason,
@@ -354,12 +379,33 @@ export function createWorktreeStore(store: Store): WorktreeStore {
     },
     listUndo: (worktreeId, page) => {
       const { limit, offset } = pageWindow(page);
+      const excludeRelativePath = page?.excludeRelativePath;
+      if (excludeRelativePath === undefined) {
+        return worktreeId === undefined
+          ? listUndoRows(selectUndoAll, limit, offset)
+          : listUndoRows(selectUndoByWorktree, worktreeId, limit, offset);
+      }
       return worktreeId === undefined
-        ? listUndoRows(selectUndoAll, limit, offset)
-        : listUndoRows(selectUndoByWorktree, worktreeId, limit, offset);
+        ? listUndoRows(selectUndoAllWithoutPath, excludeRelativePath, limit, offset)
+        : listUndoRows(
+            selectUndoByWorktreeWithoutPath,
+            worktreeId,
+            excludeRelativePath,
+            limit,
+            offset,
+          );
     },
-    countUndo: (worktreeId) =>
-      worktreeId === undefined ? countOf(countUndoAll) : countOf(countUndoByWorktree, worktreeId),
+    countUndo: (worktreeId, options) => {
+      const excludeRelativePath = options?.excludeRelativePath;
+      if (excludeRelativePath === undefined) {
+        return worktreeId === undefined
+          ? countOf(countUndoAll)
+          : countOf(countUndoByWorktree, worktreeId);
+      }
+      return worktreeId === undefined
+        ? countOf(countUndoAllWithoutPath, excludeRelativePath)
+        : countOf(countUndoByWorktreeWithoutPath, worktreeId, excludeRelativePath);
+    },
     getUndo: (id) => firstUndo(selectUndoById, id),
     updateUndo: (id, update) => {
       const result = updateUndoState.run(
