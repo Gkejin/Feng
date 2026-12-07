@@ -259,29 +259,38 @@ function storeOf(ctx) {
   return isRecord(service) ? service : null;
 }
 
-function loadRules(store) {
+/** 存档里的原始规则；可能缺省或写坏，交给 normalizeRules 逐条跳过。名册不在这里。 */
+function loadRuleData(store) {
   if (store === null || typeof store.get !== 'function') {
-    return normalizeRules(defaultDispatchRules());
+    return defaultDispatchRules();
   }
   try {
     const stored = store.get();
     if (isRecord(stored) && isRecord(stored['data'])) {
       const data = stored['data'];
-      return normalizeRules(
-        data['proposalRules'] === undefined
-          ? { ...data, proposalRules: defaultDispatchRules().proposalRules }
-          : data,
-      );
+      return data['proposalRules'] === undefined
+        ? { ...data, proposalRules: defaultDispatchRules().proposalRules }
+        : data;
     }
   } catch {
     // 存档坏了就按默认规则起步，不让插件因此起不来。
   }
-  return normalizeRules(defaultDispatchRules());
+  return defaultDispatchRules();
 }
 
 export default async function apply(ctx, resources) {
   const store = storeOf(ctx);
-  let rules = loadRules(store);
+  let ruleData = loadRuleData(store);
+  // 外壳交来的成员名册只放内存：不写进规则库，插件重载后外壳照状态里的指纹再交一次。
+  let roster = null;
+
+  function currentRules() {
+    return normalizeRules(ruleData, roster);
+  }
+
+  function rosterStamp() {
+    return roster !== null && typeof roster['stamp'] === 'string' ? roster['stamp'] : null;
+  }
 
   function save(next) {
     if (store === null || typeof store.set !== 'function') {
@@ -292,20 +301,26 @@ export default async function apply(ctx, resources) {
 
   const service = {
     get() {
-      return clone(rules);
+      return clone(currentRules());
     },
     set(data) {
-      const next = normalizeRules(data);
+      const next = normalizeRules(data, roster);
+      // 存档只写规则本身：名册补进来的成员不落盘，去掉名册后照样按原规则跑。
+      const stored = normalizeRules(data);
+      if (isRecord(data) && data['chatDefaultTarget'] !== undefined) {
+        // 用户选的是名册里的帮手时，存档保留他选的编号，别退回默认值。
+        stored.chatDefaultTarget = data['chatDefaultTarget'];
+      }
       // 先落盘再换内存里的规则：写盘失败时内存还停在上一份存好的规则上。
-      save(next);
-      rules = next;
+      save(stored);
+      ruleData = data;
       return clone(next);
     },
     plan(request, running) {
-      return planDispatch(rules, request, running);
+      return planDispatch(ruleData, request, running, roster);
     },
     preflight(request, running) {
-      return preflightDispatch(rules, request, running);
+      return preflightDispatch(ruleData, request, running, roster);
     },
   };
 
@@ -318,7 +333,8 @@ export default async function apply(ctx, resources) {
     ctx.emit(STATE_EVENT, {
       type: STATE_EVENT,
       pluginId: PLUGIN_ID,
-      state,
+      // 报回收到哪一份名册：外壳对不上就再交一次，插件重载后也能自己恢复。
+      state: { ...state, rosterStamp: rosterStamp() },
     });
   }
 
@@ -336,7 +352,23 @@ export default async function apply(ctx, resources) {
     const record = isRecord(payload) ? payload : {};
     const op = record['op'];
     if (op === 'get') {
-      emitState({ op, rules: service.get(), skipped: clone(rules.skipped) });
+      const current = currentRules();
+      emitState({ op, rules: clone(current), skipped: clone(current.skipped) });
+      return;
+    }
+    if (op === 'roster') {
+      const members = record['members'];
+      const removed = record['removed'];
+      roster =
+        isRecord(members) && Array.isArray(removed)
+          ? {
+              members,
+              removed: removed.filter((id) => typeof id === 'string' && id !== ''),
+              stamp: typeof record['stamp'] === 'string' ? record['stamp'] : null,
+            }
+          : null;
+      const current = currentRules();
+      emitState({ op: 'get', rules: clone(current), skipped: clone(current.skipped) });
       return;
     }
     if (op === 'set') {
@@ -371,7 +403,7 @@ export default async function apply(ctx, resources) {
         })
       : null;
 
-  emitState({ op: 'get', rules: service.get(), skipped: clone(rules.skipped) });
+  emitState({ op: 'get', rules: service.get(), skipped: clone(currentRules().skipped) });
 
   return () => {
     stopCommand?.();

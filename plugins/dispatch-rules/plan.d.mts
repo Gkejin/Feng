@@ -76,6 +76,8 @@ export interface NormalizedRules {
   defaultMemberOrder: string[];
   /** 主会话成员编号；只认成员列表里的编号或 'butler'（风的管家），填错退回 'butler'。 */
   mainSession: string;
+  /** 没点名时默认发给谁；名册补进来的帮手也能被选中。 */
+  chatDefaultTarget: string;
   skipped: SkippedRuleEntry[];
 }
 
@@ -126,18 +128,41 @@ export interface DispatchPreflight {
   readonly plan: DispatchPlan;
 }
 
+export interface DispatchRoster {
+  /** 成员编号 → 名额上限；null 或没写时按 1 件。 */
+  members?: Readonly<Record<string, number | null>>;
+  /** 移出辅助蜂群的编号：不派活，也不出现在名单里。 */
+  removed?: readonly string[];
+  /** 名册指纹；外壳按它对不上就再交一次。 */
+  stamp?: string | null;
+}
+
+/** 名册并进规则名单后的两块内容。 */
+export interface MergedMembers {
+  members: DispatchMemberRule[];
+  defaultMemberOrder: string[];
+}
+
+/** 名册有、规则没配的按默认补进名单；移出的从名单和默认先后里去掉；规则里写了的成员不动。 */
+export declare function mergeRoster(rules: unknown, roster?: DispatchRoster | null): MergedMembers;
+
 export declare function preflightDispatch(
   rules: unknown,
   request?: DispatchRequest | null,
   running?: Record<string, unknown> | null,
+  roster?: DispatchRoster | null,
 ): DispatchPreflight;
 
 /** 校验设置数据的六块内容并补默认值；版本固定为 1。 */
-export declare function normalizeRules(data: unknown): NormalizedRules;
+export declare function normalizeRules(
+  data: unknown,
+  roster?: DispatchRoster | null,
+): NormalizedRules;
 
 /** 按标签、派活规则、在跑数算派活方案，并给出每步的中文理由。 */
 export declare function planDispatch(
   rules: unknown,
   request?: DispatchRequest | null,
   running?: Record<string, unknown> | null,
+  roster?: DispatchRoster | null,
 ): DispatchPlan;

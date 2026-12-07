@@ -79,6 +79,7 @@ import {
   BUTLER_SECRET_TTL_MS,
   BUTLER_COMMAND_EVENT,
   DISPATCH_RULES_COMMAND_EVENT,
+  DISPATCH_RULES_STATE_EVENT,
   MEMBER_FENG_COMMAND_EVENT,
   MEMBER_MARVIS_COMMAND_EVENT,
   HOST_BUTLER_ASK_CHANNEL,
@@ -291,6 +292,7 @@ import {
   patchDispatchMember,
   readDispatchConfig,
   readDispatchQuota,
+  readRemovedExecutions,
 } from './src/dispatch-config';
 import {
   createHealthCheckRunner,
@@ -724,6 +726,8 @@ let lastQuotaPush: { stamp: string | null; at: number } | null = null;
 const QUOTA_REPUSH_MS = 10_000;
 
 function pushDispatchQuota(): void {
+  // 名册跟名额同一份配置：名额指纹一变，名册也照这一轮交过去。
+  pushDispatchRoster();
   if (baseEvents === null || quotaPushInFlight) return;
   const quota = currentDispatchQuota();
   const stamp = quota?.stamp ?? null;
@@ -753,6 +757,49 @@ function pushDispatchQuota(): void {
 function syncDispatchQuota(state: DispatchStateView): void {
   if ((state.quotaStamp ?? null) !== (currentDispatchQuota()?.stamp ?? null)) {
     pushDispatchQuota();
+  }
+}
+
+/** 把「设置 > 成员」的名册交给分工规则：名册里的新帮手按默认补进名单，移出的不派。 */
+let rosterPushInFlight = false;
+let lastRosterPush: { stamp: string | null; at: number } | null = null;
+
+function pushDispatchRoster(): void {
+  if (baseEvents === null || rosterPushInFlight) return;
+  const quota = currentDispatchQuota();
+  const stamp = quota?.stamp ?? null;
+  if (
+    lastRosterPush !== null &&
+    lastRosterPush.stamp === stamp &&
+    Date.now() - lastRosterPush.at < QUOTA_REPUSH_MS
+  ) {
+    return;
+  }
+  rosterPushInFlight = true;
+  lastRosterPush = { stamp, at: Date.now() };
+  const members: Record<string, number | null> = {};
+  for (const [memberId, entry] of Object.entries(quota?.members ?? {})) {
+    members[memberId] = entry.limit;
+  }
+  const removed = [...readRemovedExecutions(dispatchConfigFile())];
+  void sendM7PluginCommand('dispatch-rules', DISPATCH_RULES_COMMAND_EVENT, {
+    op: 'roster',
+    members,
+    removed,
+    stamp,
+  })
+    .catch((error: unknown) => {
+      console.warn('成员名册没交给分工规则：', error);
+    })
+    .finally(() => {
+      rosterPushInFlight = false;
+    });
+}
+
+/** 分工规则报来的名册指纹和配置对不上（刚装好、重载过），就再交一次。 */
+function syncDispatchRoster(state: { readonly rosterStamp?: string | null }): void {
+  if ((state.rosterStamp ?? null) !== (currentDispatchQuota()?.stamp ?? null)) {
+    pushDispatchRoster();
   }
 }
 
@@ -1324,6 +1371,9 @@ function onShellEvent(event: PluginEvent): void {
     syncDispatchQuota(state);
     recordDebug('dispatchStates', state);
     sendToWindow(HOST_DISPATCH_STATE_CHANNEL, state);
+  }
+  if (event.type === DISPATCH_RULES_STATE_EVENT) {
+    syncDispatchRoster(event.state as { readonly rosterStamp?: string | null });
   }
   if (event.type === SCHEDULE_STATE_EVENT) {
     latestSchedules = event.state.schedules;

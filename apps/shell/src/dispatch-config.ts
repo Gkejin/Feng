@@ -149,7 +149,8 @@ function defaultDuty(): Record<string, boolean> {
   return Object.fromEntries(MEMBER_REGISTRY_KEYS.map((key) => [key, true]));
 }
 
-function removedExecutionOf(root: Record<string, unknown>): ReadonlySet<string> {
+/** 派活配置里「移出辅助蜂群」的编号；推名册和读名额都按这里挡。 */
+export function removedExecutionOf(root: Record<string, unknown>): ReadonlySet<string> {
   const registry = root['成员注册表'];
   if (typeof registry !== 'object' || registry === null || Array.isArray(registry))
     return new Set();
@@ -159,6 +160,17 @@ function removedExecutionOf(root: Record<string, unknown>): ReadonlySet<string> 
       ? list.filter((entry): entry is string => typeof entry === 'string' && entry !== '')
       : [],
   );
+}
+
+/** 从派活配置里读「移出辅助蜂群」；文件不在或读坏了给空集，不让外壳因此起不来。 */
+export function readRemovedExecutions(filePath: string): ReadonlySet<string> {
+  try {
+    const data: unknown = JSON.parse(readFileSync(filePath, 'utf8'));
+    if (typeof data !== 'object' || data === null || Array.isArray(data)) return new Set();
+    return removedExecutionOf(data as Record<string, unknown>);
+  } catch {
+    return new Set();
+  }
 }
 
 function dutyOf(root: Record<string, unknown>): Record<string, boolean> {

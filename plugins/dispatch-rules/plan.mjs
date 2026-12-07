@@ -130,6 +130,46 @@ function normalizeMember(raw, index, skipped) {
   };
 }
 
+/** 把外壳交来的成员名册并进规则名单：名册有、规则没配的按默认补一条；移出的从名单和默认先后里去掉。
+ * 规则里已写了的成员原样保留，一个字段都不改。返回名单和默认先后两样，供归一化和派活共用。 */
+export function mergeRoster(rules, roster) {
+  const source = isRecord(rules) ? rules : {};
+  const removed = new Set(
+    Array.isArray(roster?.removed) ? roster.removed.filter((id) => typeof id === 'string') : [],
+  );
+  const members = (Array.isArray(source.members) ? source.members : []).filter(
+    (member) => isRecord(member) && !removed.has(member.memberId),
+  );
+  const added = [];
+  const quotas = isRecord(roster?.members) ? roster.members : {};
+  for (const [memberId, limit] of Object.entries(quotas)) {
+    if (removed.has(memberId) || members.some((member) => member.memberId === memberId)) continue;
+    const maxConcurrent = Number.isInteger(limit) && limit >= 1 ? limit : 1;
+    members.push({
+      memberId,
+      tier: defaultMemberTier(memberId),
+      enabled: true,
+      strengths: '',
+      tags: [],
+      maxConcurrent,
+      allowSameVendorSubSessions: false,
+      defaultModel: null,
+      defaultEffort: null,
+      keepSession: true,
+      modelSelectable: true,
+    });
+    added.push(memberId);
+  }
+  const baseOrder = Array.isArray(source.defaultMemberOrder)
+    ? source.defaultMemberOrder.filter((id) => !removed.has(id))
+    : members.map((member) => member.memberId);
+  const defaultMemberOrder = [...baseOrder];
+  for (const id of added) {
+    if (!defaultMemberOrder.includes(id)) defaultMemberOrder.push(id);
+  }
+  return { members, defaultMemberOrder };
+}
+
 function normalizeMainSession(raw, members, skipped) {
   if (raw === undefined) return MAIN_SESSION_FALLBACK;
   const value = nonEmptyString(raw);
@@ -310,7 +350,7 @@ function normalizeArrayBlock(raw, label, normalizer, skipped) {
 }
 
 /** 把设置里的六块数据校验、补默认值；不合法条目逐条跳过并记入 skipped。 */
-export function normalizeRules(data) {
+export function normalizeRules(data, roster = null) {
   const skipped = [];
   if (!isRecord(data)) {
     return {
@@ -340,6 +380,14 @@ export function normalizeRules(data) {
     normalizeMember,
     skipped,
   );
+  // 名册里的新帮手按默认补进名单，移出的从名单和默认先后里去掉；规则里写了的成员不动。
+  const orderRaw = pick(data, 'defaultMemberOrder', 'defaultOrder', '默认先后');
+  const parsedOrder = stringArray(orderRaw);
+  const merged = mergeRoster(
+    { members, ...(parsedOrder === null ? {} : { defaultMemberOrder: parsedOrder }) },
+    roster,
+  );
+  const mergedMembers = merged.members;
   const assignmentRules = normalizeArrayBlock(
     pick(data, 'assignmentRules', 'dispatchRules', 'rules', '派给谁的规则'),
     '派给谁的规则',
@@ -347,13 +395,13 @@ export function normalizeRules(data) {
     skipped,
   );
   const mainMemberIds = new Set(
-    members.filter((member) => member.tier === 'main').map((member) => member.memberId),
+    mergedMembers.filter((member) => member.tier === 'main').map((member) => member.memberId),
   );
   const proposalRulesRaw = pick(data, 'proposalRules', '方案出稿规则');
-  const mainSession = normalizeMainSession(pick(data, 'mainSession'), members, skipped);
+  const mainSession = normalizeMainSession(pick(data, 'mainSession'), mergedMembers, skipped);
   const chatDefaultTarget = normalizeChatDefaultTarget(
     pick(data, 'chatDefaultTarget'),
-    members,
+    mergedMembers,
     skipped,
   );
   const proposalRules = normalizeArrayBlock(
@@ -369,18 +417,15 @@ export function normalizeRules(data) {
     skipped,
   );
   const limits = normalizeLimits(pick(data, 'limits', '派活上限'), skipped);
-  const orderRaw = pick(data, 'defaultMemberOrder', 'defaultOrder', '默认先后');
-  const defaultMemberOrder = stringArray(orderRaw) ?? members.map((member) => member.memberId);
-
   return {
     version: VERSION,
     taskTags,
-    members,
+    members: mergedMembers,
     assignmentRules,
     proposalRules,
     modelRoutes,
     limits,
-    defaultMemberOrder,
+    defaultMemberOrder: merged.defaultMemberOrder,
     mainSession,
     chatDefaultTarget,
     skipped,
@@ -400,8 +445,8 @@ function freeSlots(member, running, capacities = {}) {
 }
 
 /** 按四步算派活方案：打标签、挑成员、挑模型、交出理由。 */
-export function planDispatch(rules, request, running) {
-  const normalized = normalizeRules(rules);
+export function planDispatch(rules, request, running, roster = null) {
+  const normalized = normalizeRules(rules, roster);
   const req = isRecord(request) ? request : {};
   const reasons = [];
   const text = typeof req.text === 'string' ? req.text : '';
@@ -747,8 +792,8 @@ function swarmCardLimits(req, limits) {
 }
 
 /** 派活前把规则损坏、没有成员、并发已满、总并发超限和蜂群卡过重一次说清。 */
-export function preflightDispatch(rules, request, running) {
-  const normalized = normalizeRules(rules);
+export function preflightDispatch(rules, request, running, roster = null) {
+  const normalized = normalizeRules(rules, roster);
   const plan = planDispatch(normalized, request, running);
   const problems = normalized.skipped.map((entry) => `${entry.id}：${entry.reason}`);
   const blockers = [];
