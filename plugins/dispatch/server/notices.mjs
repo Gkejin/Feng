@@ -21,6 +21,15 @@ export function createNotices(shared) {
     });
   }
 
+  /**
+   * 不带任务编号的通知发给哪段对话：这件的派活方，查不到退到最近 24 小时里派过活的那段对话；
+   * 都没有回空串，调用方就不发（不报错）。带任务编号的走 requesterConversationOf，不退。
+   */
+  function untaskedNoticeConversationOf(taskId) {
+    const conversationId = shared.mirror.requesterConversationOf(taskId);
+    return conversationId !== '' ? conversationId : shared.mirror.recentRequesterConversationOf();
+  }
+
   /** 任务中心这几种事要立刻跟派活方说：失联、卡住、没进展、疑似卡死。 */
   const BOARD_EVENT_LABELS = {
     lost: '失联了',
@@ -89,17 +98,17 @@ export function createNotices(shared) {
     return snapshot;
   }
 
-  /** 空位补上了活：立刻跟派活方说一句；查不到派活方的发一条通知。 */
+  /**
+   * 空位补上了活：立刻跟派活方说一句；这件的派活方查不到就发给最近 24 小时里派过活的那段对话，
+   * 都没有就不发（不报错）。
+   */
   function notifySlotFilled(before) {
     for (const [taskId, row] of claimedSnapshot()) {
       if (before.has(taskId)) continue;
       const text = `空位补位：${shared.memberLabel(row.memberId)}接下了「${row.title}」`;
-      const conversationId = shared.mirror.requesterConversationOf(taskId);
-      if (conversationId !== '') {
-        shared.mirror.notifyRequester({ requesterConversationId: conversationId }, text);
-        continue;
-      }
-      emitNotice('slot_filled', text);
+      const conversationId = untaskedNoticeConversationOf(taskId);
+      if (conversationId === '') continue;
+      shared.mirror.notifyRequester({ requesterConversationId: conversationId }, text);
     }
   }
 
@@ -180,9 +189,14 @@ export function createNotices(shared) {
     seenTaskFailures = seenNow;
   }
 
-  /** 队列见底：这一轮有空位却一件也派不出，叫醒派活方补卡；文案由派活那边按卡因汇总好。 */
+  /**
+   * 队列见底：这一轮有空位却一件也派不出，叫醒派活方补卡；文案由派活那边按卡因汇总好。
+   * 这条没有任务编号可认：发给最近 24 小时里派过活的那段对话，没有这样的对话就不发（不报错）。
+   */
   function notifyQueueLow(text) {
-    emitNotice('queue_low', text);
+    const conversationId = shared.mirror.recentRequesterConversationOf();
+    if (conversationId === '') return;
+    shared.mirror.notifyRequester({ requesterConversationId: conversationId }, text);
   }
 
   return {

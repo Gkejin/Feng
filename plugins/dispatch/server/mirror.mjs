@@ -22,6 +22,27 @@ export function createMirror(shared) {
   /** 已经记过「派出后一帧都没有」的会话：同一会话只记一次日志。 */
   const noFrameRenewNotes = new Set();
 
+  /**
+   * 最近一次派活方对话和登记时刻：空位补位、队列见底这类不带任务编号的通知查不到那件的派活方时，
+   * 退到这段对话发，风当主会话时就在自己的对话里看得见；超过 24 小时的不算。
+   */
+  const RECENT_REQUESTER_LIMIT_MS = 24 * 60 * 60_000;
+  let recentRequesterConversationId = '';
+  let recentRequesterAt = 0;
+
+  /** 登记派活方时顺手记下这一段：没带派活方会话的派活不覆盖上一次。 */
+  function rememberRequester(conversationId) {
+    if (conversationId === '') return;
+    recentRequesterConversationId = conversationId;
+    recentRequesterAt = Date.now();
+  }
+
+  /** 最近 24 小时里派过活的那段对话：没派过活或已经过期都回空串，调用方据此不发。 */
+  function recentRequesterConversationOf(now = Date.now()) {
+    if (recentRequesterConversationId === '') return '';
+    return now - recentRequesterAt > RECENT_REQUESTER_LIMIT_MS ? '' : recentRequesterConversationId;
+  }
+
   /** 某一步没挂上任务中心：落一条事件进事件表（事后查得到），再发一句提示，不静默吞掉。 */
   function noteCenterStep(center, taskId, title, kind, text) {
     if (center !== null && typeof center['note'] === 'function') {
@@ -63,6 +84,7 @@ export function createMirror(shared) {
       return { ok: false, error: reason };
     }
     const task = isRecord(started['task']) ? started['task'] : {};
+    const requesterConversationId = str(record['requesterConversationId']);
     const mirror = {
       taskId,
       memberId,
@@ -71,9 +93,11 @@ export function createMirror(shared) {
       source: 'claim',
       startedAt: Date.now(),
       renewedAt: Date.now(),
-      requesterConversationId: str(record['requesterConversationId']),
+      requesterConversationId,
     };
     shared.centerMirror.set(sessionId, mirror);
+    // 登记派活方时顺手记下：不带任务编号的通知查不到派活方时退到这段对话发。
+    rememberRequester(requesterConversationId);
     // 真领下来的才登记会话：退回「自己在做」的那件没有成员会话，交回由派活这一侧写回中心。
     if (claimed?.ok === true)
       shared.sessions.rememberCenterSession(task, sessionId, taskId, memberId, true);
@@ -130,6 +154,7 @@ export function createMirror(shared) {
       // 中心没收这件（缺改哪些文件、缺怎么验这类）就当场回失败，不照样起会话。
       return { ok: false, error: `任务中心不让接：${reason}` };
     }
+    const requesterConversationId = str(record['requesterConversationId']);
     const mirror = {
       taskId,
       memberId,
@@ -138,9 +163,11 @@ export function createMirror(shared) {
       source: 'publish',
       startedAt: Date.now(),
       renewedAt: 0,
-      requesterConversationId: str(record['requesterConversationId']),
+      requesterConversationId,
     };
     shared.centerMirror.set(sessionId, mirror);
+    // 登记派活方时顺手记下：不带任务编号的通知查不到派活方时退到这段对话发。
+    rememberRequester(requesterConversationId);
     return mirror;
   }
 
@@ -272,5 +299,6 @@ export function createMirror(shared) {
     syncCenterMirrorsOnFrame,
     notifyRequester,
     requesterConversationOf,
+    recentRequesterConversationOf,
   };
 }
