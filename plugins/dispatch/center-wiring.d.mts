@@ -43,6 +43,9 @@ export function freeSlotsOf(
  * queueFreeSlots() 由接线处按各成员 freeSlotsOf 求和后传给调度器算空位数。
  * 设置 dispatch.builtinTakesFengPins 每拍现读后传给调度器的 takeFengPins，读不到按关。
  */
-export function wireCenterDispatcher(
-  deps: Record<string, unknown>,
-): ReturnType<typeof import('./center-dispatch.mjs').createCenterDispatcher>;
+export function wireCenterDispatcher(deps: Record<string, unknown>): ReturnType<
+  typeof import('./center-dispatch.mjs').createCenterDispatcher
+> & {
+  /** 已报在跑的会话号快照；会话收口后不再含它。 */
+  reportedSessionIds(): Set<string>;
+};

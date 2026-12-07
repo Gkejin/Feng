@@ -18,6 +18,8 @@ const WORKTREES_STORE_SERVICE = 'worktrees:store';
 const MEMBER_REGISTRY_SERVICE = 'member-registry:registry';
 /** ACP 会话状态回帧：只经这个事件报「在跑 / 已关」，不碰 ACP 插件的内部数据。 */
 const ACP_STATE_EVENT = 'acp/state';
+/** 派活状态：收口后的会话在这里落成 closed，接线处据此忘掉「已报在跑」。 */
+const DISPATCH_STATE_EVENT = 'dispatch/state';
 /** 体检报告事件：额度检查报异常的成员，任务中心派活也按没名额处理。 */
 const HEALTH_REPORT_EVENT = 'health/report';
 /** 工作副本的任务号前面加这一段，和普通派活建的工作副本分开。 */
@@ -254,6 +256,26 @@ export function wireCenterDispatcher(deps) {
   const timer = resources?.timer;
   /** ACP 按会话号报过在跑的会话：名额按会话号比对，已经算进运行计数的不再按「没见到在跑」扣一遍。 */
   const reportedRunning = new Set();
+  /** 会话收口就忘掉：名额回到实际在跑的口径，旧会话号不再替新的一轮挡住扣减。 */
+  function forgetReportedRunning(sessionId) {
+    if (typeof sessionId !== 'string' || sessionId === '') return;
+    reportedRunning.delete(sessionId);
+  }
+  // 起会话失败的两条路都直接给 ACP 发 close、不走 dispatcher.close，但都会把会话标成 closed
+  // 再发 dispatch/state。统一从派活状态里认收口：关掉的会话号不再算「已报在跑」，
+  // 同一会话号再派时 freeSlots 按实数扣，不因旧号残留少扣名额。
+  const stopReportedCleanup =
+    typeof ctx?.on === 'function'
+      ? ctx.on(DISPATCH_STATE_EVENT, (payload) => {
+          const state = isRecord(payload?.state) ? payload.state : {};
+          const running = Array.isArray(state.runningSessions) ? state.runningSessions : [];
+          for (const item of running) {
+            if (!isRecord(item)) continue;
+            const status = item['status'];
+            if (status === 'closed' || status === 'idle') forgetReportedRunning(item['sessionId']);
+          }
+        })
+      : null;
   /** 体检报的额度异常：重报一次体检就整表替换；额度窗口另算，不写在这张表里。 */
   const healthQuotaIssues = new Map();
   /** 上一轮挑人时被额度挡住的详情：排队原因据此改写，派成了就清掉。 */
@@ -915,8 +937,7 @@ export function wireCenterDispatcher(deps) {
     // 运行计数和名额当场让出来，不留在「在跑」里占着。
     close: ({ memberId, sessionId }) => {
       deps.emitAcp('close', { sessionId, memberId });
-      if (typeof sessionId !== 'string' || sessionId === '') return;
-      reportedRunning.delete(sessionId);
+      forgetReportedRunning(sessionId);
       if (typeof ctx.emit === 'function') {
         ctx.emit(ACP_STATE_EVENT, { sessionId, memberId, status: 'closed' });
       }
@@ -1008,5 +1029,9 @@ export function wireCenterDispatcher(deps) {
   dispatcher.skipped = () => rawSkipped().map(quotaSkipOf);
   /** 体检监听随派活接线一起收掉，热卸载时不留事件占用。 */
   dispatcher.stopQuotaReport = typeof stopQuotaReport === 'function' ? stopQuotaReport : undefined;
+  dispatcher.stopReportedCleanup =
+    typeof stopReportedCleanup === 'function' ? stopReportedCleanup : undefined;
+  /** 测试与诊断用：只拷一份已报在跑的会话号，不把集合本身交出去。 */
+  dispatcher.reportedSessionIds = () => new Set(reportedRunning);
   return dispatcher;
 }
