@@ -119,8 +119,8 @@ describe('群用量按对话各记一份', () => {
       string,
       Record<string, Record<string, unknown>>
     >;
-    expect(bySession['fake-a']['s-1']['used']).toBe(150);
-    expect(bySession['fake-a']['s-2']['used']).toBe(200);
+    expect(bySession['fake-a']?.['s-1']?.['used']).toBe(150);
+    expect(bySession['fake-a']?.['s-2']?.['used']).toBe(200);
   });
 
   it('同一成员在两段对话各收一次环境，按会话两份、成员最新一份给状态栏', () => {
