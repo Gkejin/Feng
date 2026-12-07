@@ -54,6 +54,17 @@ interface State {
   error?: string;
 }
 
+interface DeleteResult {
+  id: string;
+  ok: boolean;
+  error: string;
+  missing?: boolean;
+}
+
+interface FengService {
+  deleteSessions(items: unknown[]): Promise<DeleteResult[]>;
+}
+
 const dirs: string[] = [];
 let savedHome: string | undefined;
 
@@ -73,6 +84,8 @@ async function makeHarness(dataDir: string, extra: Record<string, unknown> = {})
   const listeners = new Map<string, ((payload: unknown) => unknown)[]>();
   const states: State[] = [];
   const allowed: string[][] = [];
+  const trashed: string[] = [];
+  const removed: string[] = [];
   let provided: unknown = null;
   const ctx = {
     fs(scope?: { allow?: string[] }) {
@@ -104,10 +117,18 @@ async function makeHarness(dataDir: string, extra: Record<string, unknown> = {})
           return Promise.resolve();
         },
         remove: (path: string, options?: { recursive?: boolean; force?: boolean }) => {
+          removed.push(check(path));
           rmSync(check(path), {
             recursive: options?.recursive ?? true,
             force: options?.force ?? false,
           });
+          return Promise.resolve();
+        },
+        trash: (path: string) => {
+          const target = check(path);
+          trashed.push(target);
+          // 假回收站把文件从原位挪走：真回收站也不留原文件。
+          rmSync(target, { recursive: false, force: false });
           return Promise.resolve();
         },
       };
@@ -154,6 +175,8 @@ async function makeHarness(dataDir: string, extra: Record<string, unknown> = {})
     emitEvent,
     states,
     allowed,
+    trashed,
+    removed,
     provided: () => provided,
     dispose,
     listeners,
@@ -500,7 +523,7 @@ describe('风成员插件：会话彻底删掉后风自己的记录跟着删', (
     };
   }
 
-  it('会话彻底删掉后，风自己那份记录一起删掉，别的会话的记录不动', async () => {
+  it('会话彻底删掉后，风自己那份记录进回收站，别的会话的记录不动，不永久删', async () => {
     mkdirSync(sessionsDir(), { recursive: true });
     writeFileSync(record(SESSION_ID), '{"type":"session"}\n', 'utf8');
     writeFileSync(record('m9-t901'), '{"type":"session"}\n', 'utf8');
@@ -510,6 +533,8 @@ describe('风成员插件：会话彻底删掉后风自己的记录跟着删', (
 
     expect(existsSync(record(SESSION_ID))).toBe(false);
     expect(existsSync(record('m9-t901'))).toBe(true);
+    expect(harness.trashed).toEqual([record(SESSION_ID)]);
+    expect(harness.removed).toEqual([]);
   });
 
   it('编号里带文件名不能用的字：按接会话时同一套规则算出的文件名删', async () => {
@@ -557,5 +582,65 @@ describe('风成员插件：会话彻底删掉后风自己的记录跟着删', (
     await harness.emitEvent(GROUPS_SESSION_DELETED_EVENT, deletedEvent(SESSION_ID));
 
     expect(existsSync(record(SESSION_ID))).toBe(true);
+  });
+
+  it('服务按会话号删：逐条回结果，文件进回收站', async () => {
+    mkdirSync(sessionsDir(), { recursive: true });
+    writeFileSync(record(SESSION_ID), '{"type":"session"}\n', 'utf8');
+    writeFileSync(record('m9-t901'), '{"type":"session"}\n', 'utf8');
+    const harness = await makeHarness(dataDir);
+    const service = harness.provided() as FengService;
+
+    const results = await service.deleteSessions([{ sessionId: SESSION_ID }]);
+
+    expect(results).toEqual([{ id: SESSION_ID, ok: true, error: '' }]);
+    expect(existsSync(record(SESSION_ID))).toBe(false);
+    expect(existsSync(record('m9-t901'))).toBe(true);
+    expect(harness.trashed).toEqual([record(SESSION_ID)]);
+    expect(harness.removed).toEqual([]);
+  });
+
+  it('服务按 sessions/ 下的绝对路径删：逐条回结果，文件进回收站', async () => {
+    mkdirSync(sessionsDir(), { recursive: true });
+    const target = record('m9-t902');
+    writeFileSync(target, '{"type":"session"}\n', 'utf8');
+    const harness = await makeHarness(dataDir);
+    const service = harness.provided() as FengService;
+
+    const results = await service.deleteSessions([{ path: target }]);
+
+    expect(results).toEqual([{ id: target, ok: true, error: '' }]);
+    expect(existsSync(target)).toBe(false);
+    expect(harness.trashed).toEqual([target]);
+    expect(harness.removed).toEqual([]);
+  });
+
+  it('服务拒绝 sessions/ 外的路径：文件不动，逐条回原因', async () => {
+    const outsideDir = join(home, 'sessions-备份');
+    mkdirSync(outsideDir, { recursive: true });
+    const outside = join(outsideDir, 'm9-t903.jsonl');
+    writeFileSync(outside, '{"type":"session"}\n', 'utf8');
+    const harness = await makeHarness(dataDir);
+    const service = harness.provided() as FengService;
+
+    const results = await service.deleteSessions([{ path: outside }]);
+
+    expect(results).toEqual([
+      { id: outside, ok: false, error: `不在风的会话目录 sessions/ 下：${outside}` },
+    ]);
+    expect(existsSync(outside)).toBe(true);
+    expect(harness.trashed).toEqual([]);
+    expect(harness.removed).toEqual([]);
+  });
+
+  it('服务要删的文件本来就不在：算成功并标 missing，不碰回收站', async () => {
+    const harness = await makeHarness(dataDir);
+    const service = harness.provided() as FengService;
+
+    const results = await service.deleteSessions([{ sessionId: 'm9-没这个文件' }]);
+
+    expect(results).toEqual([{ id: 'm9-没这个文件', ok: true, error: '', missing: true }]);
+    expect(harness.trashed).toEqual([]);
+    expect(harness.removed).toEqual([]);
   });
 });

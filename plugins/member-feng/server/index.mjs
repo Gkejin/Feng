@@ -4,7 +4,7 @@
  * 每段被替换前的正文存在插件数据目录，能对比、能回到上一版；清单配了默认的段能恢复默认。
  * MCP 服务器的开关写回风根目录的 MCP服务器.json，风下一次起来（下一次派活）就照新的接。
  */
-import { join } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   GROUPS_SESSION_DELETED_EVENT,
@@ -42,25 +42,81 @@ function fengSessionFile(home, sessionId) {
   return join(home, 'sessions', `${fengSessionIdOf(sessionId)}.jsonl`);
 }
 
-/**
- * 群会话彻底删掉后，风自己那份会话记录一起删；删没删掉都行——文件本来就不在当没事。
- * 文件读写一律经注入的 openFs，只放行 sessions 这一个目录（同 system-prompt.mjs）。
- */
-async function removeFengSessionFile(openFs, home, sessionId) {
-  if (
-    typeof home !== 'string' ||
-    home === '' ||
-    typeof sessionId !== 'string' ||
-    sessionId === ''
-  ) {
-    return false;
+function textOf(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+/** 一条要删的会话：给会话号就照 fengSessionFile 算文件，给绝对路径就原样用；显式 id 只作回执名。 */
+function sessionItemOf(item) {
+  if (typeof item === 'string') {
+    const value = item.trim();
+    return isAbsolute(value)
+      ? { id: value, sessionId: '', path: value }
+      : { id: value, sessionId: value, path: '' };
   }
-  const dir = join(home, 'sessions');
-  const file = fengSessionFile(home, sessionId);
-  const fs = openFs([dir]);
-  if (!(await fs.exists(file))) return false;
-  await fs.remove(file, { force: true });
-  return true;
+  if (!isRecord(item)) return { id: '', sessionId: '', path: '' };
+  const explicit = textOf(item['id']);
+  const givenPath = textOf(item['path']) || textOf(item['sessionPath']) || textOf(item['filePath']);
+  const path = givenPath !== '' ? givenPath : isAbsolute(explicit) ? explicit : '';
+  const sessionId =
+    textOf(item['sessionId']) || textOf(item['groupSessionId']) || (path === '' ? explicit : '');
+  return { id: explicit || path || sessionId, sessionId, path };
+}
+
+/** 只认 sessions/ 里的文件，且不能是这个目录本身；前后缀相近的兄弟目录不放行。 */
+function inSessionsDir(home, file) {
+  if (!isAbsolute(file)) return false;
+  const rel = relative(resolve(home, 'sessions'), resolve(file));
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+/**
+ * 把风的会话记录逐条送进回收站，用户能自己还原；文件本来就不在算成功并标 missing。
+ * 文件读写一律经注入的 openFs，只放行 sessions 这一个目录（同 system-prompt.mjs）；
+ * 不在这个目录里的路径一律拒绝，不碰。每条回 { id, ok, error }，一条失败不挡别的。
+ */
+async function deleteFengSessions(openFs, home, items) {
+  const list = Array.isArray(items) ? items : [items];
+  const results = [];
+  const validHome = typeof home === 'string' && home !== '';
+  const dir = validHome ? join(home, 'sessions') : '';
+  let fs;
+  for (const item of list) {
+    const resolved = sessionItemOf(item);
+    if (!validHome) {
+      results.push({ id: resolved.id, ok: false, error: '风的根目录未设置' });
+      continue;
+    }
+    let file;
+    if (resolved.path !== '') {
+      if (!inSessionsDir(home, resolved.path)) {
+        results.push({
+          id: resolved.id,
+          ok: false,
+          error: `不在风的会话目录 sessions/ 下：${resolved.path}`,
+        });
+        continue;
+      }
+      file = resolve(resolved.path);
+    } else if (resolved.sessionId !== '') {
+      file = fengSessionFile(home, resolved.sessionId);
+    } else {
+      results.push({ id: resolved.id, ok: false, error: '缺少会话号或会话文件路径' });
+      continue;
+    }
+    try {
+      fs ??= openFs([dir]);
+      if (!(await fs.exists(file))) {
+        results.push({ id: resolved.id, ok: true, error: '', missing: true });
+        continue;
+      }
+      await fs.trash(file);
+      results.push({ id: resolved.id, ok: true, error: '' });
+    } catch (error) {
+      results.push({ id: resolved.id, ok: false, error: messageOf(error) });
+    }
+  }
+  return results;
 }
 
 /**
@@ -106,6 +162,9 @@ export function createMemberFengService({ home, dataDir, openFs, extraSkillDirs 
     },
     setMcpServerEnabled(name, enabled) {
       return serial(() => setMcpServerEnabled(openFs, home, name, enabled));
+    },
+    deleteSessions(items) {
+      return deleteFengSessions(openFs, home, items);
     },
   };
 }
@@ -193,14 +252,16 @@ export default async function apply(ctx, resources) {
       : null;
 
   /**
-   * 会话被彻底删掉（不是进「最近删除」）时，风自己那份记录一起删。
+   * 会话被彻底删掉（不是进「最近删除」）时，风自己那份记录一起送进回收站。
    * 别的插件各清各的，这里只管风的家目录；删不掉就留着，不挡删会话本身，也不回给界面报错。
    */
   async function forgetSession(payload) {
     const deleted = parseGroupsSessionDeletedEvent(payload);
     if (deleted === null) return;
     try {
-      await removeFengSessionFile((allow) => ctx.fs({ allow }), home, deleted.sessionId);
+      await deleteFengSessions((allow) => ctx.fs({ allow }), home, [
+        { sessionId: deleted.sessionId },
+      ]);
     } catch {
       // 文件被占用、目录不在：记不下来就算了，会话已经删掉。
     }
