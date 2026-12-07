@@ -51,6 +51,7 @@ import {
   type SkippedFile,
 } from './paste';
 import { TEXT_NODE_SIZE, TextNode, type TextFlowNode } from './TextNode';
+import { cancelsOnKey } from './name-keys';
 
 const NODE_TYPES = { text: TextNode, image: ImageNode };
 const SAVE_DELAY_MS = 800;
@@ -281,7 +282,8 @@ function NewCanvasForm({
           setError('');
         }}
         onKeyDown={(event) => {
-          if (event.key === 'Escape') onCancel();
+          // 输入法拼字时的 Esc 是取消拼字，不收起起名框。
+          if (cancelsOnKey(event.key, event.nativeEvent.isComposing)) onCancel();
         }}
       />
       {error === '' ? null : (
