@@ -271,3 +271,15 @@ export function summaryText(counts: SummaryCounts): string {
   ].filter((part) => part !== '');
   return parts.length === 0 ? '没有在办的事' : parts.join(' · ');
 }
+
+/**
+ * 待验收行和已完成展开第一句接的那一截：改了几个文件，不点开就看得出。
+ * 报了改动写「改了 N 个文件」（多也写全数）；一个没改时只读件写「没改文件」，
+ * 不是只读的写「没报改了什么」，不写「改了 0 个文件」；已取消的不写，回空串。
+ */
+export function changedCountText(task: CenterTaskItem): string {
+  if (task.status === 'cancelled') return '';
+  const count = task.changedFiles.length;
+  if (count > 0) return `改了 ${String(count)} 个文件`;
+  return task.readOnly ? '没改文件' : '没报改了什么';
+}

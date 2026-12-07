@@ -9,7 +9,7 @@ import {
   requeueTask,
   type CenterActionResult,
 } from './center-actions';
-import { doerOf, type SectionKey } from './center-view';
+import { changedCountText, doerOf, type SectionKey } from './center-view';
 
 /** 点开一件只看最近几条动静，全部记录在存档里。 */
 const RECENT_EVENTS = 5;
@@ -39,14 +39,16 @@ function leadOf(
   if (section === 'review') {
     if (task.status === 'accepted') return '验收通过了，正在把改动合进去';
     const at = task.submittedAt > 0 ? `${dayLabel(task.submittedAt, now)} ` : '';
-    return `${nameOf(doerOf(task))} ${at}交回，等主助手验收`;
+    return `${nameOf(doerOf(task))} ${at}交回，等主助手验收 · ${changedCountText(task)}`;
   }
   if (section === 'finished') {
     if (task.status === 'cancelled') {
       return task.cancelReason === '' ? '已取消' : `已取消：${task.cancelReason}`;
     }
     const at = task.finishedAt > 0 ? dayLabel(task.finishedAt, now) : '';
-    return ['已完成', at, nameOf(doerOf(task))].filter((part) => part !== '').join(' · ');
+    return ['已完成', at, nameOf(doerOf(task)), changedCountText(task)]
+      .filter((part) => part !== '')
+      .join(' · ');
   }
   // 合不进去的原始报错多是 git 原文，收在「详细要求和改动」里；这里只说谁在管。
   if (section === 'stuck' && task.mergeStatus === 'blocked') return '改动没合进去，主助手在处理';

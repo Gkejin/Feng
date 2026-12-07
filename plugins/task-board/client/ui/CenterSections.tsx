@@ -2,7 +2,14 @@ import { useState } from 'react';
 import { dayLabel, type ApprovalCard, type PlanCardData } from '@host';
 import type { CenterData, CenterTaskItem, DecisionItem, TaskItem } from './session';
 import { PlainRow, Preview, SectionHead, TaskRow, type RowKit } from './CenterRows';
-import { doerOf, queueReason, spanText, stuckMeta, type QueueContext } from './center-view';
+import {
+  changedCountText,
+  doerOf,
+  queueReason,
+  spanText,
+  stuckMeta,
+  type QueueContext,
+} from './center-view';
 
 /** 等你处理：审批、计划、决策、要本人出面的件；只收真要本人出面的。 */
 export function WaitingSection({
@@ -201,7 +208,7 @@ export function ReviewSection({
   const metaOf = (task: CenterTaskItem): string => {
     if (task.status === 'accepted') return '验收通过，正在把改动合进去';
     const at = task.submittedAt > 0 ? `${dayLabel(task.submittedAt, kit.now)} ` : '';
-    return `${nameOf(doerOf(task))} ${at}交回`;
+    return `${nameOf(doerOf(task))} ${at}交回 · ${changedCountText(task)}`;
   };
   return (
     <section className="tc-section" aria-label="待验收">

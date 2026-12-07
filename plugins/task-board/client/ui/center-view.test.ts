@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { CenterTaskItem } from './session';
 import {
   appendFinishedPage,
+  changedCountText,
   STOP_WAIT_MS,
   STOPPED_TEXT,
   doerName,
@@ -478,5 +479,30 @@ describe('已结束翻页接上一页', () => {
     const page1 = [makeTask({ id: 'a' }), makeTask({ id: 'b' })];
     const page2 = [makeTask({ id: 'b' }), makeTask({ id: 'c' })];
     expect(appendFinishedPage(page1, page2).map((item) => item.id)).toEqual(['a', 'b', 'c']);
+  });
+});
+
+describe('待验收、已结束行写改了几个文件', () => {
+  it('报了改动写「改了 N 个文件」，超过 20 个也写全数', () => {
+    const files = (count: number) => Array.from({ length: count }, (_, i) => `src/f${i}.ts`);
+    expect(changedCountText(makeTask({ status: 'submitted', changedFiles: files(3) }))).toBe(
+      '改了 3 个文件',
+    );
+    expect(changedCountText(makeTask({ status: 'done', changedFiles: files(25) }))).toBe(
+      '改了 25 个文件',
+    );
+  });
+
+  it('一个没改：只读件写「没改文件」，不是只读的写「没报改了什么」，不写「改了 0 个文件」', () => {
+    expect(changedCountText(makeTask({ status: 'done', readOnly: true, changedFiles: [] }))).toBe(
+      '没改文件',
+    );
+    expect(changedCountText(makeTask({ status: 'submitted', changedFiles: [] }))).toBe(
+      '没报改了什么',
+    );
+  });
+
+  it('已取消的不写文件数', () => {
+    expect(changedCountText(makeTask({ status: 'cancelled', changedFiles: ['a.ts'] }))).toBe('');
   });
 });
