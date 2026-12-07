@@ -219,6 +219,12 @@
 | `DesignPanelProps` | 接口 |  |
 | `DesignPanel({…})` | 函数 | 边看边改：贴在窗口一侧的浮动面板，不挡另一侧，也不拦别的页面，开着就能去各页看效果。每一下改动马上存进设置、用到整个窗口和插件面板；「取消改动」回到打开面板前，「完成」留下。 |
 
+### `src/components/settings/dispatch-draft.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `draftAfterRulesChange(draft, base, incoming)` | 函数 | 分工规则「看和改」开着时后端又推来一份规则（重连、别处要了一次）该怎么办：草稿还和打开时那份一样（没动过）就换成新推来的；改过就留着改到一半的，不被冲掉。 |
+
 ### `src/components/settings/DispatchMembers.tsx`
 
 | 导出 | 种类 | 说明 |

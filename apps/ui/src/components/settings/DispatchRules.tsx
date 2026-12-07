@@ -1,6 +1,7 @@
 import { Dialog, messageOf } from '@host';
 import { parseDispatchRulesStateEvent } from '@feng/contracts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { draftAfterRulesChange } from './dispatch-draft';
 import { REGISTRY_MEMBERS } from './member-registry';
 import './dispatch-rules.css';
 
@@ -374,8 +375,22 @@ export function DispatchRules() {
   const [testText, setTestText] = useState('');
   const [testMember, setTestMember] = useState('');
 
+  // 打开时草稿取存好的那份；开着时后端又推来规则，没动过的跟着换，改到一半的不冲掉。
+  const base = useRef<Rules>(EMPTY_RULES);
+  const wasOpen = useRef(false);
   useEffect(() => {
-    if (open) setDraft(state.rules);
+    if (!open) {
+      wasOpen.current = false;
+      return;
+    }
+    const incoming = state.rules;
+    const previous = base.current;
+    const reopened = !wasOpen.current;
+    setDraft((current) =>
+      reopened ? incoming : draftAfterRulesChange(current, previous, incoming),
+    );
+    base.current = incoming;
+    wasOpen.current = true;
   }, [open, state.rules]);
 
   const members = useMemo(
