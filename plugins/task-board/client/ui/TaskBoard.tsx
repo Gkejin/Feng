@@ -221,7 +221,7 @@ export function TaskBoard() {
   // 只算任务中心的件和旧派活记录：和成员聊天不是任务，不进这里。
   const runningCount = lists.running.length + oldRunning.length;
   const queuedCount = lists.queued.length + oldQueued.length;
-  const blocked = blockedText(board.capacity, nameOf);
+  const blocked = blockedText(board.capacity, nameOf, now);
   const stalled = stallText(stall, now);
   const why =
     runningCount > 0 || queuedCount === 0

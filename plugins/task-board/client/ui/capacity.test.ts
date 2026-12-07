@@ -3,7 +3,15 @@
  * 这些字符串就是用户看到的话，改一个字都要在这里有对应的一例。
  */
 import { describe, expect, it } from 'vitest';
-import { blockedText, idleReason, laneRoom, laneRoomSpoken, parseCapacity } from './capacity';
+import {
+  blockedText,
+  heldText,
+  idleParts,
+  idleReason,
+  laneRoom,
+  laneRoomSpoken,
+  parseCapacity,
+} from './capacity';
 
 describe('拆派活给的名额', () => {
   it('不是数组时整份为空', () => {
@@ -183,5 +191,67 @@ describe('没开动那句话', () => {
   it('没有要说的回空串', () => {
     expect(blockedText([], (id) => id)).toBe('');
     expect(blockedText([{ id: 'm1', limit: 1, running: 1, reason: '' }], (id) => id)).toBe('');
+  });
+});
+
+describe('额度用完接上几点重置', () => {
+  const NOW = new Date(2026, 11, 7, 10, 0).getTime();
+  const MINUTE = 60_000;
+  const HOUR = 60 * MINUTE;
+  const quota = (resetAt?: number) => ({
+    id: 'Antigravity',
+    limit: 2,
+    running: 0,
+    reason: 'quota',
+    ...(resetAt === undefined ? {} : { resetAt }),
+  });
+
+  it('派活带来的 resetAt 只在额度用完时读，别的原因带了也不要', () => {
+    expect(
+      parseCapacity([
+        { id: 'm1', limit: 2, running: 0, reason: 'quota', resetAt: NOW + HOUR },
+        { id: 'm2', limit: 2, running: 0, reason: 'rest', resetAt: NOW + HOUR },
+        { id: 'm3', limit: 2, running: 0, reason: 'quota', resetAt: '明天' },
+      ]),
+    ).toEqual([
+      { id: 'm1', limit: 2, running: 0, reason: 'quota', resetAt: NOW + HOUR },
+      { id: 'm2', limit: 2, running: 0, reason: 'rest' },
+      { id: 'm3', limit: 2, running: 0, reason: 'quota' },
+    ]);
+  });
+
+  it('几小时几分后、几分后、日期时刻、不知道四种写法', () => {
+    expect(idleReason(quota(NOW + 2 * HOUR + 13 * MINUTE), NOW)).toBe(
+      '额度用完 · 2 小时 13 分后重置',
+    );
+    expect(idleReason(quota(NOW + 47 * MINUTE), NOW)).toBe('额度用完 · 47 分后重置');
+    expect(idleReason(quota(new Date(2026, 11, 11, 17, 31).getTime()), NOW)).toBe(
+      '额度用完 · 12 月 11 日 17:31 重置',
+    );
+    expect(idleReason(quota(0), NOW)).toBe('额度用完 · 重置时刻未知');
+  });
+
+  it('没有 resetAt 只写额度用完', () => {
+    expect(idleReason(quota(), NOW)).toBe('额度用完');
+    expect(laneRoom(quota(), 0, NOW)).toBe('额度用完');
+  });
+
+  it('组头、读屏和没开动那句都接上', () => {
+    const value = quota(NOW + 47 * MINUTE);
+    expect(laneRoom(value, 0, NOW)).toBe('额度用完 · 47 分后重置');
+    expect(laneRoomSpoken(value, 0, NOW)).toBe('额度用完 · 47 分后重置');
+    expect(blockedText([value], (id) => id, NOW)).toBe('Antigravity 额度用完 · 47 分后重置');
+  });
+
+  it('组尾照参考包的样子：原因、名字，再接重置时刻', () => {
+    const at = new Date(2026, 11, 11, 17, 31).getTime();
+    expect(idleParts(quota(at), NOW)).toEqual({
+      reason: '额度用完',
+      reset: '12 月 11 日 17:31 重置',
+    });
+    expect(heldText('额度用完', '12 月 11 日 17:31 重置', 'Antigravity')).toBe(
+      '额度用完：Antigravity · 12 月 11 日 17:31 重置',
+    );
+    expect(heldText('在休息', '', '风')).toBe('在休息：风');
   });
 });

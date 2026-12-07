@@ -4,7 +4,7 @@ import type { CenterTaskItem, TaskItem } from './session';
 import { PlainRow, SectionHead, TaskRow, type RowKit } from './CenterRows';
 import { oldRunningText } from './CenterSections';
 import { doerName, doerOf, padLatin, runningMeta } from './center-view';
-import { idleReason, laneRoom, laneRoomSpoken, type MemberCapacity } from './capacity';
+import { heldText, idleParts, laneRoom, laneRoomSpoken, type MemberCapacity } from './capacity';
 
 interface Lane {
   readonly name: string;
@@ -90,16 +90,23 @@ export function RunningSection({
   const capOfLane = (lane: Lane): MemberCapacity | undefined =>
     capacity.find((item) => nameOf(item.id) === lane.name);
   // 没活又派不出去的（额度用完、在休息、内存不够）不算空着，按原因各写一截。
-  const held = new Map<string, MemberOption[]>();
+  // 额度用完的按几点重置再分：重置时刻相同的才写在一截里。
+  const held = new Map<string, { reason: string; reset: string; items: MemberOption[] }>();
   const open: MemberOption[] = [];
   for (const member of free) {
-    const reason = idleReason(capOf(member.id));
-    if (reason === '') open.push(member);
-    else held.set(reason, [...(held.get(reason) ?? []), member]);
+    const { reason, reset } = idleParts(capOf(member.id), kit.now);
+    if (reason === '') {
+      open.push(member);
+      continue;
+    }
+    const key = `${reason}|${reset}`;
+    const group = held.get(key) ?? { reason, reset, items: [] };
+    group.items.push(member);
+    held.set(key, group);
   }
   const idleText = [
     open.length > 0 ? `空着：${listOf(open)}` : '',
-    ...[...held].map(([reason, items]) => `${reason}：${listOf(items)}`),
+    ...[...held.values()].map((group) => heldText(group.reason, group.reset, listOf(group.items))),
     paused.length > 0 ? `暂停着：${listOf(paused)}` : '',
     off.length > 0 ? `没开：${listOf(off)}` : '',
   ]
@@ -115,8 +122,8 @@ export function RunningSection({
       {/* 一个成员一张卡：整页里按宽度排成几列，几个成员并行一眼看全。 */}
       <div className="tc-lanes">
         {ordered.map((lane) => {
-          const room = laneRoom(capOfLane(lane), lane.rows.length);
-          const spoken = laneRoomSpoken(capOfLane(lane), lane.rows.length);
+          const room = laneRoom(capOfLane(lane), lane.rows.length, kit.now);
+          const spoken = laneRoomSpoken(capOfLane(lane), lane.rows.length, kit.now);
           return (
             <div
               key={lane.name}
