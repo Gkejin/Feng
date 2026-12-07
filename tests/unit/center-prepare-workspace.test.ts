@@ -1,12 +1,25 @@
 /* global setTimeout */
-import { describe, expect, it } from 'vitest';
+import { mkdirSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createCenterService } from '../../plugins/task-board/center-service.mjs';
 import { wireCenterDispatcher } from '../../plugins/dispatch/center-wiring.mjs';
 
 const SCHEDULER = { role: 'scheduler', memberId: 'main-brain' } as const;
 const DISPATCHER = { role: 'dispatcher' } as const;
 const NOW = 1_000;
-const WORKTREE = 'D:/设置/插件数据/worktrees/工作副本/center-t1';
+let tempRoot = '';
+let WORKTREE = '';
+
+beforeEach(async () => {
+  tempRoot = await mkdtemp(join(tmpdir(), 'center-prepare-workspace-'));
+  WORKTREE = join(tempRoot, 'center-t1');
+});
+afterEach(async () => {
+  await rm(tempRoot, { recursive: true, force: true });
+});
 
 interface Prepared {
   ok: boolean;
@@ -68,6 +81,8 @@ function harness(center: unknown = null) {
     emitWorktree: (op: string, payload: Record<string, unknown>) => {
       emits.push(op);
       if (op !== 'create' || rows.some((row) => row.taskId === payload['taskId'])) return;
+      // 照工作副本插件 create 的副作用真建出目录，复用判断才看得见副本还在。
+      mkdirSync(WORKTREE, { recursive: true });
       rows.push({
         taskId: String(payload['taskId']),
         repoPath: String(payload['repoPath']),

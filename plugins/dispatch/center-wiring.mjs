@@ -368,7 +368,6 @@ export function wireCenterDispatcher(deps) {
     }
   }
 
-  /** 相对某个提交改过、提交了的文件（改名两头都算）。 */
   /** 同一个目录在 Windows 上可能大小写、斜杠写法不同，比之前先规范一下（照工作副本插件的比法）。 */
   function samePath(left, right) {
     if (left === '' || right === '') return false;
@@ -383,30 +382,19 @@ export function wireCenterDispatcher(deps) {
     const store = ctx[WORKTREES_STORE_SERVICE];
     if (store === null || typeof store !== 'object') return null;
     try {
-      if (typeof store.list === 'function') {
-        const rows = store.list();
-        if (Array.isArray(rows)) {
-          return (
-            rows.find(
-              (item) => isRecord(item) && samePath(String(item['worktreePath'] ?? ''), path),
-            ) ?? null
-          );
-        }
-      }
-      if (typeof store.getById === 'function') {
-        const row = store.getById(path);
-        if (isRecord(row)) return row;
-      }
-      if (typeof store.getByTask === 'function') {
-        const row = store.getByTask(path);
-        if (isRecord(row)) return row;
-      }
+      if (typeof store.list !== 'function') return null;
+      const rows = store.list();
+      if (!Array.isArray(rows)) return null;
+      return (
+        rows.find((item) => isRecord(item) && samePath(String(item['worktreePath'] ?? ''), path)) ??
+        null
+      );
     } catch {
       return null;
     }
-    return null;
   }
 
+  /** 相对某个提交改过、提交了的文件（改名两头都算）。 */
   async function committedSince(base, path) {
     if (base === '') return [];
     return nulSplit(
