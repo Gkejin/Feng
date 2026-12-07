@@ -35,7 +35,10 @@ function emittedKinds(): string[] {
  * 插件已经在用、契约那张表还没登记的种类：登记在这，写明该加在哪一行。
  * 界面上的提示要等契约加上才收得到（表外的种类在壳里被丢掉），所以这份名单只留空着等补的。
  */
-const PENDING_KINDS: Record<string, string> = {};
+const PENDING_KINDS: Record<string, string> = {
+  // 队列见底：见底提醒经 createNotices 发，等契约 m9.ts 的 DISPATCH_NOTICE_KINDS 加一行 'queue_low'。
+  queue_low: '加在 packages/contracts/src/m9.ts 的 DISPATCH_NOTICE_KINDS',
+};
 
 describe('派活通知种类对账', () => {
   it('插件发出的每一种通知，契约都认，不会在壳里被丢掉', () => {

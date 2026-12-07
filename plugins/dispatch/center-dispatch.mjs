@@ -458,6 +458,12 @@ export function createCenterDispatcher(deps) {
   let stall = null;
   /** 当前轮统计：{ hasWork, dispatched, counts }；noteSkip 往 counts 记，每轮开头重置。 */
   let round = null;
+  /**
+   * 队列见底提醒的去重：同样的「空位数 + 卡因」这么久只发一次，派出一件或情况变了就允许再发。
+   * 做法照派满风的 lowWaterDue（10 分钟一段）。
+   */
+  const QUEUE_LOW_WINDOW_MS = 10 * 60_000;
+  const queueLowNotified = { text: '', at: 0 };
   let ticking = false;
   let again = false;
   /** 派不成的件：任务号 → { count, until, version, pinned, failures, reason, precheck }，冷却窗口内不再派。 */
@@ -661,6 +667,45 @@ export function createCenterDispatcher(deps) {
   }
 
   /**
+   * 队列见底：这一轮有空位、却一件也派不出去，按没派的原因汇总后叫醒派活方补卡。
+   * 空位数经 deps.queueFreeSlots() 取（接线处用 freeSlotsOf 那套算），文案和派满风的 lowWaterLine 一致；
+   * 同一句 10 分钟内只发一次，派出一件或空位数、卡因变了再发。
+   */
+  function noteQueueLow(current) {
+    if (typeof deps.notifyQueueLow !== 'function') return;
+    if (current.dispatched > 0) {
+      queueLowNotified.text = '';
+      queueLowNotified.at = 0;
+      return;
+    }
+    const free = typeof deps.queueFreeSlots === 'function' ? Number(deps.queueFreeSlots()) : 0;
+    if (!Number.isFinite(free) || free <= 0) {
+      queueLowNotified.text = '';
+      queueLowNotified.at = 0;
+      return;
+    }
+    const buckets = { 等前一件: 0, 写范围撞车: 0, 独占件留空: 0, 其他: 0 };
+    for (const [reason, count] of current.counts) {
+      const r = String(reason);
+      if (/依赖|等前一件/u.test(r)) buckets.等前一件 += count;
+      else if (r === 'scope_clash' || /写范围|占着/u.test(r)) buckets.写范围撞车 += count;
+      else if (/独占/u.test(r)) buckets.独占件留空 += count;
+      else buckets.其他 += count;
+    }
+    const causes =
+      Object.entries(buckets)
+        .filter(([, n]) => n > 0)
+        .map(([k, n]) => `${k} ${n}`)
+        .join('、') || '没有排着的活';
+    const text = `队列见底：空 ${free} 个位，能派 0 件，卡在：${causes}`;
+    const now = deps.now();
+    if (queueLowNotified.text === text && now - queueLowNotified.at < QUEUE_LOW_WINDOW_MS) return;
+    queueLowNotified.text = text;
+    queueLowNotified.at = now;
+    deps.notifyQueueLow(text);
+  }
+
+  /**
    * 这一轮收尾：按「有没有能派的件、派出几件、跳过原因」更新停摆窗口和停摆状态。
    * 连着三轮有件却 0 派出就停摆，reason 取这几轮跳过原因里最多的那条；派出一件就解除。
    */
@@ -668,6 +713,7 @@ export function createCenterDispatcher(deps) {
     if (round === null) return;
     const current = round;
     round = null;
+    noteQueueLow(current);
     if (current.dispatched > 0) {
       // 派出一件就清掉：窗口和停摆都解除。
       stallWindow.length = 0;

@@ -37,6 +37,11 @@ export function freeSlotsOf(
     readonly quotaBlocked?: (memberId: string) => boolean;
   },
 ): number;
+/**
+ * 把任务中心派活接到派活插件上。deps 里除既有能力外，队列见底经 createNotices 落到
+ * server/notices.mjs 的 emitNotice（种类 queue_low）：notifyQueueLow(text) 发给派活方，
+ * queueFreeSlots() 由接线处按各成员 freeSlotsOf 求和后传给调度器算空位数。
+ */
 export function wireCenterDispatcher(
   deps: Record<string, unknown>,
 ): ReturnType<typeof import('./center-dispatch.mjs').createCenterDispatcher>;

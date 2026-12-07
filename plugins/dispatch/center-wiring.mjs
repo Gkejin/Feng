@@ -4,6 +4,7 @@
  * 拼成 createCenterDispatcher 要的那几样。只经服务和事件，不读别的插件的内部数据。
  */
 import { createCenterDispatcher } from './center-dispatch.mjs';
+import { createNotices } from './server/notices.mjs';
 import { collectDelivery, statusSummaryOf } from './delivery.mjs';
 import { memberFitDuty } from './member-fit.mjs';
 import { clockText } from './concurrency.mjs';
@@ -749,7 +750,31 @@ export function wireCenterDispatcher(deps) {
     }
   }
 
+  // 队列见底的提醒走通知块（server/notices.mjs）的同一个 emitNotice，种类 queue_low 在那登记；
+  // 这里只借它发事件，其余通知仍由本体那份 shared.notices 发。
+  const queueLowNotices = createNotices({
+    ctx: deps.ctx,
+    DISPATCH_NOTICE_EVENT: 'dispatch/notice',
+    PLUGIN_ID: 'dispatch',
+  });
   const dispatcher = createCenterDispatcher({
+    // 队列见底：这一轮有空位却一件也派不出时叫醒派活方补卡；空位数按各成员 freeSlotsOf 求和。
+    queueFreeSlots: () => {
+      const rules = deps.dispatchRulesService?.();
+      const members = Array.isArray(rules?.get?.()?.members) ? rules.get().members : [];
+      const blocked = quotaIssues();
+      let total = 0;
+      for (const member of members) {
+        const memberId = isRecord(member) ? String(member['memberId'] ?? '') : '';
+        if (memberId === '') continue;
+        total += freeSlotsOf(memberId, { ...deps, quotaBlocked: (id) => blocked.has(id) });
+      }
+      return total;
+    },
+    notifyQueueLow: (text) => {
+      if (typeof deps.ctx?.emit !== 'function') return;
+      queueLowNotices.notifyQueueLow(String(text));
+    },
     // 派活交回只按任务编号写，失联后的补交只认同一个会话（4801a32）：
     // 在这一层按任务号找回会话，带上会话号再交给任务中心。
     center: () => {

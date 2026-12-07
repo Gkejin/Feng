@@ -25,6 +25,11 @@ export function integratePrompt(
   card: string,
   drafts: readonly { readonly label: string; readonly ok: boolean; readonly text: string }[],
 ): string;
+/**
+ * 中心派活调度器。deps 里除原有能力外，队列见底用这两个：
+ * - queueFreeSlots(): number：这一轮还剩多少个空位（各成员 freeSlotsOf 求和，接线处算）。
+ * - notifyQueueLow(text): void：有空位却一件也派不出时叫醒派活方补卡，文案照派满风 lowWaterLine。
+ */
 export function createCenterDispatcher(deps: Record<string, unknown>): {
   tick(): Promise<void>;
   onUpdate(payload: Record<string, unknown>): void;

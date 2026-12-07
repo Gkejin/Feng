@@ -180,8 +180,14 @@ export function createNotices(shared) {
     seenTaskFailures = seenNow;
   }
 
+  /** 队列见底：这一轮有空位却一件也派不出，叫醒派活方补卡；文案由派活那边按卡因汇总好。 */
+  function notifyQueueLow(text) {
+    emitNotice('queue_low', text);
+  }
+
   return {
     emitNotice,
+    notifyQueueLow,
     notifyBoardEvents,
     claimedSnapshot,
     notifySlotFilled,
