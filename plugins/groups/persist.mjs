@@ -40,7 +40,15 @@ const EXTRA_KINDS = Object.freeze({
   queue: (state) => queueEntries(state),
   draft: (state) => draftEntries(state),
   inbox: (state) => state.inbox.filter((entry) => !entry.read).map((entry) => [entry.id, entry]),
-  usage: (state) => state.usage.map((row) => [`${row.day}|${row.memberId}`, row]),
+  /**
+   * 用量按「日期|成员|对话」各存一份：同一成员同一天在两段对话里的用量是两行，
+   * 只按「日期|成员」存的话后一段会盖掉前一段，重启后只剩一份。
+   */
+  usage: (state) =>
+    state.usage.map((row) => [
+      `${row.day}|${row.memberId}|${typeof row['sessionId'] === 'string' ? row['sessionId'] : ''}`,
+      row,
+    ]),
   compaction: (state) => state.context.map((row) => [row.id, row]),
   /** 会话种类（侧边会话标 side）：会话表没有这一列，按会话编号各存一份。 */
   sessionKind: (state) =>
@@ -217,7 +225,14 @@ function restoreExtras(state, extras) {
         state.inbox.push({ ...payload, read: false });
       }
     } else if (extra.kind === 'usage') {
-      if (isRecord(payload)) state.usage.push({ ...payload });
+      // 旧格式（编号「日期|成员」）存的内容可能不带对话号：跟 recordUsage 一样补成空串，
+      // 免得读回的行和之后新记的行在同一对话里认不成同一行。编号不同，下次落盘会删掉旧那条。
+      if (isRecord(payload)) {
+        state.usage.push({
+          ...payload,
+          sessionId: typeof payload['sessionId'] === 'string' ? payload['sessionId'] : '',
+        });
+      }
     } else if (extra.kind === 'compaction') {
       if (isRecord(payload)) compactions.push({ ...payload });
     } else if (extra.kind === 'sessionKind') {
