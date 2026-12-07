@@ -59,6 +59,7 @@ import {
   viewState,
 } from '../state.mjs';
 import {
+  appendMemberError,
   applyMemberUpdate,
   approvalItem,
   finishMemberTurn,
@@ -67,6 +68,7 @@ import {
   runningMembers,
   sendMessage,
 } from '../timeline.mjs';
+import { memberErrorText } from '../member-error-text.mjs';
 import { editQueued, enqueue, moveQueued, putBack, queueView, takeQueued } from '../queue.mjs';
 import { clearDraft, draftKey, draftOf, setDraft } from '../drafts.mjs';
 import { withForkContext, withRewindContext } from '../fork-context.mjs';
@@ -1251,6 +1253,23 @@ export default async function apply(ctx, resources) {
         const wasRunning = runningMembers(state, session.id).includes(memberId);
         const finished = finishMemberTurn(state, { ...record, conversationId: session.id });
         emitTimeline(session.id, finished.items);
+        // 出错（不是用户点停止）时时间线里也留一行：收件箱照旧，人在对话里就能看见原因和下一步。
+        const title = str(record['title']);
+        if (reason === 'aborted' && (title === '成员出错了' || title === '成员已退出')) {
+          const note = memberErrorText({
+            memberLabel: memberLabelOf(state, memberId),
+            title,
+            body: str(record['body']),
+          });
+          const line = appendMemberError(state, {
+            sessionId: session.id,
+            groupId: session.groupId,
+            memberId,
+            text: note.text,
+            model: note.model,
+          });
+          emitTimeline(session.id, [line]);
+        }
         // 成员号不在「在回话」里：多半是它没接上就停了（起不来、进程没了）。按会话把在回话清干净，
         // 否则这个会话会一直以为有人在回话，新发的话全排进队里，对话就卡在排队。
         if (reason === 'aborted' && !wasRunning) {

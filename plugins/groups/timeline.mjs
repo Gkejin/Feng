@@ -506,3 +506,27 @@ export function approvalItem(state, approvalId) {
   }
   return findLast(state, (item) => item.role === 'tool_call' && item.detail?.approvalId === id);
 }
+
+/**
+ * 成员这一轮出错：在时间线里留一行说清原因和下一步，收件箱另由服务照旧记。
+ * model 类的错多带 settingTarget，界面据此给「去设置 > 模型服务」的按钮。
+ */
+export function appendMemberError(state, input) {
+  const record = isRecord(input) ? input : {};
+  const memberId = str(record['memberId']);
+  const detail = { memberId };
+  if (record['model'] === true) {
+    detail.settingTarget = 'models.services';
+  }
+  const message = appendMessage(state, {
+    sessionId: str(record['sessionId']),
+    groupId: str(record['groupId']),
+    text: str(record['text']),
+    memberId,
+    role: 'member_error',
+    at: number(record['at'], Date.now()),
+    detail,
+  });
+  message.updatedAt = message.at;
+  return message;
+}

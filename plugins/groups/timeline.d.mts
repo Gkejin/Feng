@@ -39,3 +39,4 @@ export function sendMessage(
   | { error: string }
   | null;
 export function approvalItem(state: GroupState, approvalId: unknown): TimelineItem | null;
+export function appendMemberError(state: GroupState, input?: unknown): TimelineItem;
