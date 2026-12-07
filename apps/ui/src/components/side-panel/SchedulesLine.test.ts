@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ScheduleView } from '@feng/contracts';
-import { nextSchedule } from './SchedulesLine';
+import { nextSchedule, scheduleLineText } from './SchedulesLine';
 
 // 调度表里的条目：只写这一行用得上的几列，其余按存档的默认值补齐。
 function schedule(
@@ -67,5 +67,23 @@ describe('右栏末尾的定时一行', () => {
         schedule('d', '2026-12-04T01:00:00.000Z', { paused: true }),
       ]),
     ).toMatchObject({ active: 3, text: '任务 a' });
+  });
+});
+
+describe('下次定时那行：时刻已经过去时写明错过了', () => {
+  const at = new Date(2026, 11, 7, 8, 0).getTime();
+
+  it('还没到点照常写时刻', () => {
+    const now = new Date(2026, 11, 7, 7, 0).getTime();
+    expect(scheduleLineText({ active: 1, text: '整理日报', at }, now)).toBe(
+      '下次定时：今天 08:00 整理日报',
+    );
+  });
+
+  it('已经过了点写「错过了，等补跑」', () => {
+    const now = new Date(2026, 11, 7, 10, 0).getTime();
+    expect(scheduleLineText({ active: 1, text: '整理日报', at }, now)).toBe(
+      '下次定时：今天 08:00（错过了，等补跑） 整理日报',
+    );
   });
 });

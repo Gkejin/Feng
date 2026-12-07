@@ -23,6 +23,18 @@ export function nextSchedule(schedules: readonly ScheduleView[]): NextSchedule |
   return best === null ? null : { active: running.length, ...best };
 }
 
+/** 到点后一分钟内调度器多半正在发，不算错过。 */
+const MISSED_GRACE_MS = 60_000;
+
+/**
+ * 「下次定时」那行字：时刻已经过去（错过了点、调度器还没把下一次往后推）时，
+ * 在时刻后面写明「错过了，等补跑」，不把过去的时刻当成接下来要发生的事。
+ */
+export function scheduleLineText(next: NextSchedule, now: number): string {
+  const missed = next.at + MISSED_GRACE_MS < now ? '（错过了，等补跑）' : '';
+  return `下次定时：${nextRunLabel(next.at, now)}${missed} ${next.text}`;
+}
+
 /**
  * 右栏第五组「后台任务」的末行：定时任务下一次什么时候跑、跑什么；点开定时任务中心。
  * 没有在用的定时任务就不占位置：这一行只回答「接下来会自动发生什么」。
@@ -46,7 +58,7 @@ export function SchedulesLine() {
 
   const next = nextSchedule(schedules);
   if (next === null) return null;
-  const line = `下次定时：${nextRunLabel(next.at, now)} ${next.text}`;
+  const line = scheduleLineText(next, now);
   return (
     <div className="side-tail" data-kind="side-schedules">
       <button
