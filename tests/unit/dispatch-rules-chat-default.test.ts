@@ -4,7 +4,9 @@ import { describe, expect, it, vi } from 'vitest';
 // 直接调用组件函数拿元素树，就能查下拉选项、警示和存盘失败后的回退。
 const hooks = vi.hoisted(() => {
   const states: unknown[] = [];
+  const ids: string[] = [];
   let cursor = 0;
+  let idCursor = 0;
 
   function useState<T>(initial: T): [T, (next: T | ((prev: T) => T)) => void] {
     const index = cursor++;
@@ -19,6 +21,13 @@ const hooks = vi.hoisted(() => {
 
   function useRef<T>(initial: T): { current: T } {
     return { current: initial };
+  }
+
+  // useId 只给弹窗里的控件发稳定的 id：单独记账，不占 useState 的序号，免得后面的状态错位。
+  function useId(): string {
+    const index = idCursor++;
+    if (!(index in ids)) ids[index] = `feng-test-id-${String(index)}`;
+    return ids[index]!;
   }
 
   function useMemo<T>(factory: () => T): T {
@@ -36,16 +45,19 @@ const hooks = vi.hoisted(() => {
   return {
     useState,
     useRef,
+    useId,
     useMemo,
     useCallback,
     useEffect,
     beginRender(): void {
       cursor = 0;
+      idCursor = 0;
     },
     reset(values: readonly unknown[]): void {
       states.length = 0;
       states.push(...values);
       cursor = 0;
+      idCursor = 0;
     },
   };
 });
