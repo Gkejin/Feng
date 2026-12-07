@@ -8,6 +8,7 @@ import {
   type ModelServiceType,
 } from '@feng/contracts';
 import { Dialog, messageOf } from '@host';
+import { modelChoicesOf } from './useModelChoices';
 import './model-services.css';
 
 /**
@@ -154,14 +155,7 @@ export function ModelServices() {
     }
   }
 
-  const choices = view.services
-    .filter((service) => service.enabled)
-    .flatMap((service) =>
-      service.models.map((model) => ({
-        value: modelChoice(service.id, model),
-        label: `${service.name} · ${model}`,
-      })),
-    );
+  const choices = modelChoicesOf(view.services);
   // 算向量只有 OpenAI 兼容接口有，Anthropic 的模型不进这个下拉。
   const embeddingChoices = view.services
     .filter((service) => service.enabled && service.type === 'openai-compatible')

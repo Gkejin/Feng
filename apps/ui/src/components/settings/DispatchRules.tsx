@@ -3,6 +3,7 @@ import { parseDispatchRulesStateEvent } from '@feng/contracts';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { draftAfterRulesChange } from './dispatch-draft';
 import { REGISTRY_MEMBERS } from './member-registry';
+import { CUSTOM_MODEL, modelValueState, selectValueOf, useModelChoices } from './useModelChoices';
 import './dispatch-rules.css';
 
 interface TaskTag {
@@ -233,6 +234,8 @@ function toBackend(rules: Rules): Record<string, unknown> {
       ...route,
       when: { memberId: memberId || null, tags },
       effort: route.effort || null,
+      // 「加一个备用模型」加出来还没选的那格不存
+      fallbacks: route.fallbacks.filter((model) => model !== ''),
     })),
   };
 }
@@ -367,11 +370,74 @@ function ChatDefaultTargetRow({ state }: { readonly state: ReturnType<typeof use
   );
 }
 
+/**
+ * 分工规则里选模型的下拉：选项跟模型服务同一份（「服务名 · 模型」），第一项是空值，
+ * 最后一项「自己填…」展开输入框，填命令行成员自己认的模型名（opus、sonnet 这类）。
+ * 原值是模型服务里已经停掉的模型时写停用提示、下拉落回空值；存的照旧是原来那串字。
+ */
+function ModelSelect({
+  value,
+  emptyLabel,
+  label,
+  models,
+  onChange,
+}: {
+  readonly value: string;
+  readonly emptyLabel: string;
+  /** 不在 label 里时给下拉的读屏名字。 */
+  readonly label?: string;
+  readonly models: ReturnType<typeof useModelChoices>;
+  readonly onChange: (value: string) => void;
+}) {
+  const state = modelValueState(value, models.choices, models.services);
+  // 选了「自己填…」但还没填字时，原值是空的：靠这一份记着把输入框留着。
+  const [typing, setTyping] = useState(false);
+  const custom = state === 'custom' || typing;
+  return (
+    <>
+      <select
+        aria-label={label}
+        value={custom ? CUSTOM_MODEL : selectValueOf(value, state)}
+        onChange={(event) => {
+          const next = event.target.value;
+          if (next === CUSTOM_MODEL) {
+            setTyping(true);
+            if (state !== 'custom') onChange('');
+            return;
+          }
+          setTyping(false);
+          onChange(next);
+        }}
+      >
+        <option value="">{emptyLabel}</option>
+        {models.choices.map((choice) => (
+          <option key={choice.value} value={choice.value}>
+            {choice.label}
+          </option>
+        ))}
+        <option value={CUSTOM_MODEL}>自己填…</option>
+      </select>
+      {custom ? (
+        <input
+          aria-label="自己填的模型名"
+          value={value}
+          placeholder="成员自己认的模型名，比如 opus"
+          onChange={(event) => onChange(event.target.value.trim())}
+        />
+      ) : null}
+      {state === 'stale' ? (
+        <span className="settings-field-description">选的模型已经停用或删掉了，现在用默认</span>
+      ) : null}
+    </>
+  );
+}
+
 /** 分工规则「允许接活」下面那句：成员卡上的「在岗」也管派活，两处都开才有人接。 */
 export const ENABLED_CROSS_NOTE = '成员卡上的「在岗」也管派活';
 
 export function DispatchRules() {
   const enabledNoteId = useId();
+  const models = useModelChoices();
   const state = useDispatchRules();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<Rules>(EMPTY_RULES);
@@ -544,16 +610,15 @@ export function DispatchRules() {
                           <div className="dispatch-rule-grid">
                             <label>
                               默认模型
-                              <input
+                              <ModelSelect
                                 value={member.defaultModel}
-                                placeholder="交给成员默认"
-                                onChange={(event) =>
+                                emptyLabel="交给成员默认"
+                                models={models}
+                                onChange={(next) =>
                                   setDraft((current) => ({
                                     ...current,
                                     members: current.members.map((item, at) =>
-                                      at === index
-                                        ? { ...item, defaultModel: event.target.value }
-                                        : item,
+                                      at === index ? { ...item, defaultModel: next } : item,
                                     ),
                                   }))
                                 }
@@ -953,13 +1018,15 @@ export function DispatchRules() {
                     <div className="dispatch-rule-grid">
                       <label>
                         模型
-                        <input
+                        <ModelSelect
                           value={route.model}
-                          onChange={(event) =>
+                          emptyLabel="不指定"
+                          models={models}
+                          onChange={(next) =>
                             setDraft((current) => ({
                               ...current,
                               modelRoutes: current.modelRoutes.map((item, at) =>
-                                at === index ? { ...item, model: event.target.value } : item,
+                                at === index ? { ...item, model: next } : item,
                               ),
                             }))
                           }
@@ -980,28 +1047,70 @@ export function DispatchRules() {
                         />
                       </label>
                     </div>
-                    <label>
-                      备用模型
-                      <input
-                        value={route.fallbacks.join('、')}
-                        onChange={(event) =>
+                    <fieldset>
+                      <legend>备用模型</legend>
+                      {route.fallbacks.map((fallback, slot) => (
+                        // 备用模型按先后试，同一个名字可能填两遍：按位置区分
+                        <div key={slot}>
+                          <ModelSelect
+                            value={fallback}
+                            emptyLabel="不指定"
+                            label={`第 ${String(slot + 1)} 个备用模型`}
+                            models={models}
+                            onChange={(next) =>
+                              setDraft((current) => ({
+                                ...current,
+                                modelRoutes: current.modelRoutes.map((item, at) =>
+                                  at === index
+                                    ? {
+                                        ...item,
+                                        fallbacks: item.fallbacks.map((entry, place) =>
+                                          place === slot ? next : entry,
+                                        ),
+                                      }
+                                    : item,
+                                ),
+                              }))
+                            }
+                          />
+                          <button
+                            type="button"
+                            className="link-btn"
+                            onClick={() =>
+                              setDraft((current) => ({
+                                ...current,
+                                modelRoutes: current.modelRoutes.map((item, at) =>
+                                  at === index
+                                    ? {
+                                        ...item,
+                                        fallbacks: item.fallbacks.filter(
+                                          (_entry, place) => place !== slot,
+                                        ),
+                                      }
+                                    : item,
+                                ),
+                              }))
+                            }
+                          >
+                            去掉
+                          </button>
+                        </div>
+                      ))}
+                      <button
+                        type="button"
+                        className="link-btn"
+                        onClick={() =>
                           setDraft((current) => ({
                             ...current,
                             modelRoutes: current.modelRoutes.map((item, at) =>
-                              at === index
-                                ? {
-                                    ...item,
-                                    fallbacks: event.target.value
-                                      .split(/[、,]/)
-                                      .map((model) => model.trim())
-                                      .filter(Boolean),
-                                  }
-                                : item,
+                              at === index ? { ...item, fallbacks: [...item.fallbacks, ''] } : item,
                             ),
                           }))
                         }
-                      />
-                    </label>
+                      >
+                        加一个备用模型
+                      </button>
+                    </fieldset>
                     <button
                       type="button"
                       className="link-btn"

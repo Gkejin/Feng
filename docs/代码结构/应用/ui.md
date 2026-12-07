@@ -413,6 +413,18 @@
 | `ThemeSettingsProps` | 接口 |  |
 | `ThemeSettings({…})` | 函数 | 外观组保留三段式字段外壳；主题包用卡片展示每套介绍，明暗仍存旧 theme 值。 |
 
+### `src/components/settings/useModelChoices.ts`
+
+| 导出 | 种类 | 说明 |
+| --- | --- | --- |
+| `ModelChoice` | 接口 |  |
+| `CUSTOM_MODEL` | 常量 | 下拉里「自己填…」那一项的值；真存下去的是输入框里填的名字。 |
+| `modelChoicesOf(services)` | 函数 |  |
+| `ModelValueState` | 类型 | 原值落在哪一种：空着；在清单里；是模型服务里的模型、但那个服务关了或模型去掉了（停用）；别的都当成员自己认的模型名（自己填），照原样显示、不报停用。 |
+| `modelValueState(value, choices, services)` | 函数 |  |
+| `selectValueOf(value, state)` | 函数 | 下拉该选中哪一项：停用的落回空值那项（跟模型服务里的下拉一样，现在用默认）。 |
+| `useModelChoices()` | 函数 | 取一次模型服务清单；读不到时清单为空，原因放 problem。 |
+
 ### `src/components/settings/UserPlugins.tsx`
 
 | 导出 | 种类 | 说明 |
