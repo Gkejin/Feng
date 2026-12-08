@@ -62,6 +62,42 @@ describe('S29c 单成员这一轮暂停', () => {
     );
   });
 
+  it('暂停成员后最后一次状态页仍指向当前群会话且不为空', async () => {
+    const { ctx, of } = harness();
+    await groupsServer.default(ctx, {});
+    ctx.emit('groups/command', {
+      op: 'createGroup',
+      id: 'g',
+      name: '单成员群',
+      members: ['claude'],
+    });
+    ctx.emit('groups/command', { op: 'createSession', id: 'c', groupId: 'g', appTitle: '会话' });
+    ctx.emit('groups/command', {
+      op: 'send',
+      sessionId: 'c',
+      memberIds: ['claude'],
+      text: '先说一句',
+    });
+
+    ctx.emit('acp/pause', { paused: true, members: [] });
+
+    const lastState = of('groups/state').at(-1)?.payload['state'] as
+      Record<string, unknown> | undefined;
+    expect(lastState?.['sessionId']).toBe('c');
+    const page = lastState?.['page'] as {
+      messages: readonly { readonly sessionId: string }[];
+      summary: { readonly count: number; readonly total: number };
+    };
+    expect(page.summary.count).toBeGreaterThan(0);
+    expect(page.messages.length).toBeGreaterThan(0);
+    expect(page.messages.every((message) => message.sessionId === 'c')).toBe(true);
+    const sessions = lastState?.['sessions'] as readonly {
+      readonly id: string;
+      readonly groupId: string;
+    }[];
+    expect(sessions.find((session) => session.id === lastState?.['sessionId'])?.groupId).toBe('g');
+  });
+
   it('只取消目标成员，其他成员继续；暂停期间新消息不发给目标成员', async () => {
     const { ctx, of } = harness();
     await groupsServer.default(ctx, {});

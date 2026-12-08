@@ -256,7 +256,18 @@ export default async function apply(ctx, resources) {
     ctx.emit(GROUPS_STATE_EVENT, payload);
   }
 
-  function emitState(sessionId = state.activeGroupId) {
+  /** 没点名会话的状态事件按当前群最近一个可见会话推，别拿群号去分页出空页。 */
+  function recentSessionId(groupId = state.activeGroupId) {
+    let recent = null;
+    for (const session of state.sessions) {
+      if (session.groupId !== groupId || session.archived === true) continue;
+      if (typeof session.deletedAt === 'number') continue;
+      if (recent === null || session.updatedAt >= recent.updatedAt) recent = session;
+    }
+    return recent?.id ?? '';
+  }
+
+  function emitState(sessionId = recentSessionId()) {
     emitGroupsState({
       type: GROUPS_STATE_EVENT,
       pluginId: PLUGIN_ID,
