@@ -12,6 +12,7 @@ import { decide, editThenResubmit } from './session';
 import { EDIT_CHOICES, hasSubmissionFields, splitPaths, type EditChoice } from './fields';
 import { QuestionForm } from './QuestionForm';
 import { initialAnswers, submittedAnswers, type AnswerValue } from './question-answers';
+import { slipConfirm, slipNotes } from './slip-confirm';
 import { questionAnswers } from '@feng/contracts';
 
 const COMMAND_LINES = 3;
@@ -32,7 +33,7 @@ interface PendingEdit {
 /**
  * 审批签条：成员要做的那一步停在这里等你定。一屏给齐五样——为什么、不批会怎样和替代做法、原始命令、
  * 动哪些路径、在哪个工作副本、能不能撤。默认焦点不放在「允许」上；回车只落安全动作，
- * Alt+A / Alt+R 才允许 / 不允许；不可逆的删除先就地复述路径再让你点一次。
+ * Alt+A / Alt+R 才允许 / 不允许；不可撤的删除、推送、改配置先就地复述后果再让你点一次。
  */
 export function ApprovalSlip({
   card,
@@ -52,7 +53,7 @@ export function ApprovalSlip({
   const [lastChoice, setLastChoice] = useState<boolean | null>(null);
   const [allLines, setAllLines] = useState(false);
   const [allMerged, setAllMerged] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [choice, setChoice] = useState<EditChoice | ''>('');
   const [pathValue, setPathValue] = useState('');
@@ -78,7 +79,7 @@ export function ApprovalSlip({
     setLastChoice(null);
     setAllLines(false);
     setAllMerged(false);
-    setConfirmDelete(false);
+    setConfirmOpen(false);
     setEditOpen(false);
     setChoice('');
     setEditError('');
@@ -93,10 +94,10 @@ export function ApprovalSlip({
   }, [approvalId, card]);
 
   useEffect(() => {
-    if (confirmDelete) {
+    if (confirmOpen) {
       stayRef.current?.focus();
     }
-  }, [confirmDelete]);
+  }, [confirmOpen]);
 
   if (card === null) {
     const gone = status === 'expired' || status === 'withdrawn';
@@ -121,6 +122,8 @@ export function ApprovalSlip({
   const asking = card.category === 'question';
   const fields = asking ? (card.questionFields ?? []) : [];
   const irreversible = !card.reversible;
+  // 删除、推送、改配置不可撤时，批准前先就地复述后果再点一次；别的卡直接批。
+  const confirm = slipConfirm(card, shortPath);
   const complete = hasSubmissionFields(card);
   const merged = card.merged ?? 1;
   const mergedItems = card.mergedItems ?? [{ command: card.command, paths: card.paths }];
@@ -167,7 +170,7 @@ export function ApprovalSlip({
     setBusy(true);
     setError('');
     setLastChoice(allowed);
-    setConfirmDelete(false);
+    setConfirmOpen(false);
     try {
       await decide(card, allowed, allowed ? '' : reason, filled);
     } catch (failure: unknown) {
@@ -206,8 +209,8 @@ export function ApprovalSlip({
     }`;
     if (event.altKey && APPROVAL_KEYS.approve.includes(combo)) {
       event.preventDefault();
-      if (isDelete && irreversible) {
-        setConfirmDelete(true);
+      if (confirm !== null) {
+        setConfirmOpen(true);
         setError('');
       } else {
         void submit(true);
@@ -269,7 +272,7 @@ export function ApprovalSlip({
       await editThenResubmit(card, edit.patch, `改一下再来：${edit.detail}`);
       setEditOpen(false);
       setChoice('');
-      setConfirmDelete(false);
+      setConfirmOpen(false);
     } catch (failure: unknown) {
       setEditError(`没能发出修改要求：${messageOf(failure)}`);
     } finally {
@@ -308,9 +311,12 @@ export function ApprovalSlip({
         {!settled && card.readOnlyExited === true && (
           <p className="slip-note">已经允许改文件了，这一步还要你批准</p>
         )}
-        {!settled && (card.ifNot !== '' || card.alternative !== '') && (
-          <p className="slip-note">{card.ifNot !== '' ? card.ifNot : card.alternative}</p>
-        )}
+        {!settled &&
+          slipNotes(card).map((note) => (
+            <p key={note} className="slip-note">
+              {note}
+            </p>
+          ))}
         {fields.length > 0 && !settled && (
           <QuestionForm
             fields={fields}
@@ -403,8 +409,8 @@ export function ApprovalSlip({
               aria-keyshortcuts={approveKey === '' ? undefined : approveKey}
               disabled={busy}
               onClick={() => {
-                if (isDelete && irreversible) {
-                  setConfirmDelete(true);
+                if (confirm !== null) {
+                  setConfirmOpen(true);
                   setError('');
                   return;
                 }
@@ -570,21 +576,17 @@ export function ApprovalSlip({
             )}
           </div>
         )}
-        {confirmDelete && (
-          <div className="slip-confirm" role="group" aria-label="删除确认">
-            <span title={card.paths.join('\n')}>
-              {card.paths.length > 0
-                ? `删了就找不回来：${card.paths.map(shortPath).join('、')}`
-                : '删了就找不回来，确定要删吗？'}
-            </span>
+        {confirmOpen && confirm !== null && (
+          <div className="slip-confirm" role="group" aria-label={confirm.label}>
+            <span title={card.paths.join('\n')}>{confirm.text}</span>
             <button
               type="button"
               className="btn btn-danger"
-              title="确认删除"
+              title={confirm.actionTitle}
               disabled={busy}
               onClick={() => void submit(true)}
             >
-              删除
+              {confirm.action}
             </button>
             <button
               type="button"
@@ -592,9 +594,9 @@ export function ApprovalSlip({
               data-safe-action="true"
               ref={stayRef}
               disabled={busy}
-              onClick={() => setConfirmDelete(false)}
+              onClick={() => setConfirmOpen(false)}
             >
-              先不删
+              {confirm.stay}
             </button>
           </div>
         )}
