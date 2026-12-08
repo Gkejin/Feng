@@ -63,11 +63,12 @@ function memberName(id: string): string {
   return REGISTRY_MEMBERS.find((member) => member.id === id)?.name ?? '未知成员';
 }
 
-function nextRunText(entry: ScheduleView): string {
+/** now 由定时任务中心每分钟重算一次：开着过了午夜，「今天」「明天」跟着变。 */
+function nextRunText(entry: ScheduleView, now: number): string {
   if (entry.paused) return '已暂停';
   const at = entry.nextRun === null ? Number.NaN : Date.parse(entry.nextRun);
   if (Number.isNaN(at)) return '排不出下一次，检查一下时间设置';
-  return `下一次 ${nextRunLabel(at, Date.now())}`;
+  return `下一次 ${nextRunLabel(at, now)}`;
 }
 
 /** 列表里的时间：认得出的写人话，认不出的写「自定义时间」，原来的写法放悬停。 */
@@ -92,6 +93,12 @@ export function ScheduleCenter() {
   } | null>(null);
   const formId = useId();
   const host = useHost();
+  // 「下一次 今天 18:30」「上次跑 昨天 09:00」跟着时间走：开着时一分钟重算一次，跟右栏那一行一样。
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
   // 等结果的那条命令和它的半分钟上限；清单和提示推来时拿它对。
   const pending = useRef<PendingCommand | null>(null);
   const pendingTimer = useRef<number | null>(null);
@@ -274,8 +281,8 @@ export function ScheduleCenter() {
             />
             <p className="field-hint" aria-live="polite">
               {understood
-                ? `${human}，按这台电脑的时间`
-                : '高级写法：依次写分、时、日、月、星期，比如「30 8 * * 1-5」是工作日 08:30；保存时会核对写法，按这台电脑的时间'}
+                ? `${human}，按这台电脑的时区 ${LOCAL_TIMEZONE}`
+                : `高级写法：依次写分、时、日、月、星期，比如「30 8 * * 1-5」是工作日 08:30；保存时会核对写法，按这台电脑的时区 ${LOCAL_TIMEZONE}`}
             </p>
           </fieldset>
           <fieldset className="field">
@@ -357,9 +364,9 @@ export function ScheduleCenter() {
                 <div className="schedule-main">
                   <p className="schedule-title">{name}</p>
                   <span className="schedule-meta">
-                    <span title={when.raw === '' ? undefined : when.raw}>{when.text}</span> · 派给{' '}
-                    {memberName(entry.memberId)} · {nextRunText(entry)} ·{' '}
-                    {lastRunText(entry.lastRun, Date.now())}
+                    <span title={when.raw === '' ? undefined : when.raw}>{when.text}</span>
+                    {/* 每条标出按哪个时区算的：存的时候记下的那个，老存档没记就是这台电脑的。 */}
+                    {`（${entry.timezone || LOCAL_TIMEZONE}） · 派给 ${memberName(entry.memberId)} · ${nextRunText(entry, now)} · ${lastRunText(entry.lastRun, now)}`}
                   </span>
                   {rowProblem?.id === entry.id ? (
                     <p className="field-error" role="alert" data-testid="schedule-row-problem">

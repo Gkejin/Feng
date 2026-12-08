@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ScheduleView } from '@feng/contracts';
-import { nextSchedule, scheduleLineText } from './SchedulesLine';
+import { ALL_PAUSED_TEXT, nextSchedule, scheduleLine, scheduleLineText } from './SchedulesLine';
 
 // 调度表里的条目：只写这一行用得上的几列，其余按存档的默认值补齐。
 function schedule(
@@ -85,5 +85,51 @@ describe('下次定时那行：时刻已经过去时写明错过了', () => {
     expect(scheduleLineText({ active: 1, text: '整理日报', at }, now)).toBe(
       '下次定时：今天 08:00（错过了，等补跑） 整理日报',
     );
+  });
+});
+
+describe('右栏那一行写什么：全暂停了留一行入口', () => {
+  const now = new Date(2026, 11, 7, 7, 0).getTime();
+  const at = new Date(2026, 11, 7, 8, 0).toISOString();
+
+  it('有条目但全暂停了：写「定时任务都暂停了」，不写条数，点开照旧管理', () => {
+    expect(
+      scheduleLine(
+        [schedule('a', at, { paused: true }), schedule('b', null, { paused: true })],
+        now,
+      ),
+    ).toEqual({
+      text: ALL_PAUSED_TEXT,
+      title: '定时任务都暂停了（点开管理定时任务）',
+      active: 0,
+    });
+    expect(ALL_PAUSED_TEXT).toBe('定时任务都暂停了');
+  });
+
+  it('一条都没有就不占位置', () => {
+    expect(scheduleLine([], now)).toBeNull();
+  });
+
+  it('有在跑的但都算不出下一次：不算全暂停，照旧不占位置', () => {
+    expect(
+      scheduleLine([schedule('a', null), schedule('b', '不是时间', { paused: true })], now),
+    ).toBeNull();
+  });
+
+  it('有算得出下一次的：写最先到点那条，悬停写它做什么，条数只数没暂停的', () => {
+    expect(
+      scheduleLine(
+        [
+          schedule('a', at, { text: '整理日报' }),
+          schedule('b', null),
+          schedule('c', at, { paused: true }),
+        ],
+        now,
+      ),
+    ).toEqual({
+      text: '下次定时：今天 08:00 整理日报',
+      title: '整理日报（点开管理定时任务）',
+      active: 2,
+    });
   });
 });

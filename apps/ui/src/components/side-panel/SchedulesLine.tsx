@@ -35,9 +35,42 @@ export function scheduleLineText(next: NextSchedule, now: number): string {
   return `下次定时：${nextRunLabel(next.at, now)}${missed} ${next.text}`;
 }
 
+/** 定时任务都暂停了时留的那一行字。 */
+export const ALL_PAUSED_TEXT = '定时任务都暂停了';
+
+export interface ScheduleLineView {
+  readonly text: string;
+  /** 悬停提示。 */
+  readonly title: string;
+  /** 没暂停的条数：多于一条时行尾写「共 N 个」。 */
+  readonly active: number;
+}
+
+/**
+ * 右栏那一行写什么：有算得出下一次的，写最先到点的那条；有条目但全暂停了，写「定时任务都暂停了」，
+ * 不整行消失，点开照旧管理；一条都没有、或没暂停的都算不出下一次，不占位置（null）。
+ */
+export function scheduleLine(
+  schedules: readonly ScheduleView[],
+  now: number,
+): ScheduleLineView | null {
+  const next = nextSchedule(schedules);
+  if (next !== null) {
+    return {
+      text: scheduleLineText(next, now),
+      title: `${next.text}（点开管理定时任务）`,
+      active: next.active,
+    };
+  }
+  if (schedules.length > 0 && schedules.every((entry) => entry.paused)) {
+    return { text: ALL_PAUSED_TEXT, title: `${ALL_PAUSED_TEXT}（点开管理定时任务）`, active: 0 };
+  }
+  return null;
+}
+
 /**
  * 右栏第五组「后台任务」的末行：定时任务下一次什么时候跑、跑什么；点开定时任务中心。
- * 没有在用的定时任务就不占位置：这一行只回答「接下来会自动发生什么」。
+ * 一条定时任务都没有就不占位置；全暂停了留一行「定时任务都暂停了」当入口，免得找不到在哪接着开。
  * 规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。
  */
 export function SchedulesLine() {
@@ -56,20 +89,19 @@ export function SchedulesLine() {
     };
   }, []);
 
-  const next = nextSchedule(schedules);
-  if (next === null) return null;
-  const line = scheduleLineText(next, now);
+  const line = scheduleLine(schedules, now);
+  if (line === null) return null;
   return (
     <div className="side-tail" data-kind="side-schedules">
       <button
         type="button"
         className="side-change"
-        title={`${next.text}（点开管理定时任务）`}
-        aria-label={`${line}，点开管理定时任务`}
+        title={line.title}
+        aria-label={`${line.text}，点开管理定时任务`}
         onClick={() => runtime.runCommand('schedule.open')}
       >
-        <span className="side-change-label">{line}</span>
-        {next.active > 1 && <span className="side-output-task">共 {next.active} 个</span>}
+        <span className="side-change-label">{line.text}</span>
+        {line.active > 1 && <span className="side-output-task">共 {line.active} 个</span>}
       </button>
     </div>
   );
