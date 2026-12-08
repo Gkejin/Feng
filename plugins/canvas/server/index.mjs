@@ -103,6 +103,18 @@ export default function apply(ctx, resources) {
 
   async function runSave(name, canvas) {
     const existing = await loadCanvas(scopedFs, root, name);
+    // 带了读时的版本（baseUpdatedAt）：和磁盘上当前的 updatedAt 不一样，说明别处刚存过，别整份盖掉，回冲突并附磁盘最新内容。
+    if (
+      canvas.baseUpdatedAt !== undefined &&
+      existing.ok &&
+      timestamp(canvas.baseUpdatedAt) !== timestamp(existing.canvas.updatedAt)
+    ) {
+      return {
+        ok: false,
+        conflict: true,
+        canvas: { nodes: existing.canvas.nodes, edges: existing.canvas.edges },
+      };
+    }
     const merged = {
       nodes: canvas.nodes,
       edges: canvas.edges,
@@ -166,7 +178,10 @@ export default function apply(ctx, resources) {
         if (typeof record['name'] !== 'string' || !isRecord(record['canvas'])) {
           return { ok: false, error: '参数不对' };
         }
-        return enqueueSave(record['name'], record['canvas']);
+        // baseUpdatedAt 是客户端读到这张画布时的 updatedAt，随 canvas 传进排队，runSave 里做版本比对。
+        const canvas = { ...record['canvas'] };
+        if (record['baseUpdatedAt'] !== undefined) canvas.baseUpdatedAt = record['baseUpdatedAt'];
+        return enqueueSave(record['name'], canvas);
       }
       case 'canvas.import': {
         if (typeof record['name'] !== 'string' || !canvasNameValid(record['name'])) {

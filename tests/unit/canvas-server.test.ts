@@ -24,6 +24,7 @@ interface Reply {
   op: string;
   ok: boolean;
   error?: string;
+  conflict?: boolean;
   canceled?: boolean;
   files?: { relative: string; width?: number; height?: number }[];
   skipped?: { name: string; reason: string }[];
@@ -335,6 +336,88 @@ describe('canvas server 命令路由', () => {
       nodes: { id: string }[];
     };
     expect(saved.nodes[0]!.id).toBe('b');
+  });
+
+  it('save 带过期的 baseUpdatedAt 回冲突，不盖掉磁盘上刚存的内容', async () => {
+    const h = setup();
+    await h.send('cf0', 'canvas.create', { name: '丁' });
+    const file = canvasPaths(ROOT, '丁').file;
+    const readDisk = async () =>
+      JSON.parse(await h.fs.readText(file)) as {
+        updatedAt: string;
+        nodes: { id: string }[];
+      };
+    const baseline = (await readDisk()).updatedAt;
+    const first = {
+      nodes: [{ id: 'n1', type: 'text', position: { x: 0, y: 0 }, data: {} }],
+      edges: [],
+    };
+    // 第一次：基线对得上磁盘当前版本，正常存。
+    expect(
+      await h.send('cf1', 'canvas.save', { name: '丁', canvas: first, baseUpdatedAt: baseline }),
+    ).toMatchObject({ ok: true, op: 'canvas.save', requestId: 'cf1' });
+    // 模拟别处在两次保存之间又存过一次：磁盘版本已推进。
+    const disk = await readDisk();
+    disk.updatedAt = '2099-01-01T00:00:00.000Z';
+    await h.fs.writeText(file, JSON.stringify(disk, null, 2));
+    const second = {
+      nodes: [{ id: 'n2', type: 'text', position: { x: 5, y: 5 }, data: {} }],
+      edges: [],
+    };
+    const reply = await h.send('cf2', 'canvas.save', {
+      name: '丁',
+      canvas: second,
+      baseUpdatedAt: baseline,
+    });
+    expect(reply).toMatchObject({
+      ok: false,
+      conflict: true,
+      op: 'canvas.save',
+      requestId: 'cf2',
+    });
+    // 冲突回执带磁盘上的最新内容（第一次存的 nodes），第二次没写进去。
+    expect(reply.canvas).toEqual({ nodes: first.nodes, edges: first.edges });
+    expect((await readDisk()).nodes.map((node) => node.id)).toEqual(['n1']);
+  });
+
+  it('save 不带 baseUpdatedAt 照旧整份覆盖', async () => {
+    const h = setup();
+    await h.send('ov0', 'canvas.create', { name: '戊' });
+    const file = canvasPaths(ROOT, '戊').file;
+    const first = {
+      nodes: [{ id: 'n1', type: 'text', position: { x: 0, y: 0 }, data: {} }],
+      edges: [],
+    };
+    await h.send('ov1', 'canvas.save', { name: '戊', canvas: first });
+    const second = {
+      nodes: [{ id: 'n2', type: 'text', position: { x: 1, y: 1 }, data: {} }],
+      edges: [],
+    };
+    expect(await h.send('ov2', 'canvas.save', { name: '戊', canvas: second })).toMatchObject({
+      ok: true,
+    });
+    const saved = JSON.parse(await h.fs.readText(file)) as { nodes: { id: string }[] };
+    expect(saved.nodes.map((node) => node.id)).toEqual(['n2']);
+  });
+
+  it('save 带对得上的 baseUpdatedAt 正常存', async () => {
+    const h = setup();
+    await h.send('ok0', 'canvas.create', { name: '己' });
+    const file = canvasPaths(ROOT, '己').file;
+    const baseline = (JSON.parse(await h.fs.readText(file)) as { updatedAt: string }).updatedAt;
+    const canvas = {
+      nodes: [{ id: 'n1', type: 'text', position: { x: 2, y: 2 }, data: {} }],
+      edges: [],
+    };
+    const reply = await h.send('ok1', 'canvas.save', {
+      name: '己',
+      canvas,
+      baseUpdatedAt: baseline,
+    });
+    expect(reply).toMatchObject({ ok: true, op: 'canvas.save', requestId: 'ok1' });
+    expect(reply.conflict).toBeUndefined();
+    const saved = JSON.parse(await h.fs.readText(file)) as { nodes: { id: string }[] };
+    expect(saved.nodes.map((node) => node.id)).toEqual(['n1']);
   });
 
   it('未知 op 回日常中文，不露英文错误码', async () => {
