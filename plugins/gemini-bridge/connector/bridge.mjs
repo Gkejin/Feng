@@ -172,6 +172,22 @@ export async function createBridge(options) {
     throw listenError;
   }
   server.on('error', () => undefined);
+  // 普通 HTTP 请求（含根路径 /）不是 WebSocket 端点：以前这里没处理器，fetch 一问就永远挂着。
+  // 立刻回一个非 200 和原因，别让探测干等扩展握手到超时。
+  server.on('request', (_req, res) => {
+    const body =
+      NOT_CONNECTED_ERROR +
+      '\n这个地址只接受 WebSocket 连接（' +
+      BRIDGE_PATH +
+      '、' +
+      CLIENT_PATH +
+      '），请用 MCP 走连接器。';
+    res.writeHead(503, {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Content-Length': Buffer.byteLength(body),
+    });
+    res.end(body);
+  });
   try {
     if (writePairing) {
       // 先把扩展代码刷到稳定目录，再写配对文件：两者都在换版碰不到的地方。

@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { get as httpGet } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -82,7 +83,7 @@ function connect(url, headers) {
 
 async function nextFrame(ws, timeoutMs = 3000) {
   const box = boxes.get(ws);
-  if (box === undefined) throw new Error('连接没有收件箱');
+  if (box === undefined) throw new Error('连接没有通知');
   const deadline = Date.now() + timeoutMs;
   while (Date.now() <= deadline) {
     const frame = box.frames.shift();
@@ -134,6 +135,26 @@ describe('Gemini 连接器：本机代问入口', () => {
       data: { status: 'done', answer: '代问的回答', links: [] },
     });
     expect(done.data.file).toContain('代问一句');
+  });
+
+  it('扩展没连上时 GET / 在 1 秒内回非 200 和原因，不挂起', async () => {
+    const ctx = await makeBridge();
+    const startedAt = Date.now();
+    const result = await new Promise((resolve, reject) => {
+      const req = httpGet('http://127.0.0.1:' + ctx.port + '/', (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          body += chunk;
+        });
+        res.on('end', () => resolve({ status: res.statusCode, body }));
+      });
+      req.setTimeout(1000, () => req.destroy(new Error('GET / 一秒没回')));
+      req.on('error', reject);
+    });
+    expect(result.status).toBeGreaterThanOrEqual(400);
+    expect(Date.now() - startedAt).toBeLessThan(1000);
+    expect(result.body).toContain(NOT_CONNECTED_ERROR);
   });
 
   it('扩展没连上时 ask 回现有的 NOT_CONNECTED_ERROR', async () => {
