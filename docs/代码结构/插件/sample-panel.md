@@ -21,18 +21,31 @@
 | 插槽 | `sidebar` |
 | 派活命令 | 无 |
 
+## 事件
+
+发出的事件（`ctx.emit`）：
+
+- `notify/test`（`server/index.mjs:43`）
+- `member/activity`（`server/index.mjs:53`）
+
+订阅的事件（`ctx.on`）：
+
+- `sample/ping`（`server/index.mjs:21`）
+- `sample/notify`（`server/index.mjs:41`）
+- `sample/member-activity`（`server/index.mjs:51`）
+
 ## 文件
 
 ### `client/index.mjs`
 
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `panel` | 常量 |  |
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `panel` | 常量 | 1 |  |
 
 ### `client/main.js`
 
 ### `server/index.mjs`
 
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `default(ctx, resources)` | 函数 | 示例插件服务端：所有外部资源都走内核下发的 resources 入口，卸载时由内核逆序收回（定时器、端口、文件句柄、界面元素、服务名）。 |
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `default(ctx, resources)` | 函数 | 7 | 示例插件服务端：所有外部资源都走内核下发的 resources 入口，卸载时由内核逆序收回（定时器、端口、文件句柄、界面元素、服务名）。 |

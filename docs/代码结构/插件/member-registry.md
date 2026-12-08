@@ -21,28 +21,40 @@
 | 插槽 | 无 |
 | 派活命令 | 无 |
 
+## 事件
+
+发出的事件（`ctx.emit`）：
+
+- `member-registry/state`（`server/index.mjs:70`）
+- `member-registry/command-result`（`server/index.mjs:91`）
+
+订阅的事件（`ctx.on`）：
+
+- `member-registry/command`（`server/index.mjs:76`）
+
 ## 文件
 
 ### `client/index.mjs`
 
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `mount()` | 函数 | M6 注册表不做界面：客户端入口留空，后续成员管理面板从这里挂。 |
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `mount()` | 函数 | 2 | M6 注册表不做界面：客户端入口留空，后续成员管理面板从这里挂。 |
 
 ### `registry.mjs`
 
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `configureClaudeExecutable(value)` | 函数 | 插件入口把查到的本机 claude 路径注入进来；空值按未注入处理。 |
-| `configureClaudeFromWhere(stdout)` | 函数 | `where claude` 的原样输出交进来，挑能直接起的那个（先 .exe 再 .cmd）。 |
-| `fakeMemberLaunch()` | 函数 |  |
-| `createRegistry()` | 函数 |  |
-| `defaultRegistry()` | 函数 | 默认注册表：两个真成员（只登记，不启动）+ M5 假成员（标成只给测试用）。 |
-| `sharedRegistry` | 常量 | 进程内共享实例：acp-driver 与 render-run 进程内取同一份注册表。 |
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `configureClaudeExecutable(value)` | 函数 | 18 | 插件入口把查到的本机 claude 路径注入进来；空值按未注入处理。 |
+| `configureClaudeFromWhere(stdout)` | 函数 | 23 | `where claude` 的原样输出交进来，挑能直接起的那个（先 .exe 再 .cmd）。 |
+| `fakeMemberLaunch()` | 函数 | 27 |  |
+| `createRegistry()` | 函数 | 47 |  |
+| `defaultRegistry()` | 函数 | 184 | 默认注册表：两个真成员（只登记，不启动）+ M5 假成员（标成只给测试用）。 |
+| `sharedRegistry` | 常量 | 242 | 进程内共享实例：acp-driver 与 render-run 进程内取同一份注册表。 |
 
 ### `server/index.mjs`
 
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `visibleMembers(registry, env)` | 函数 | 报出去的名单：只给测试用的假成员只在端到端换假成员时才报，正式用的人建群时看不到。 |
-| `default(ctx, resources)` | 函数 |  |
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `validateRegistration(memberId, definition)` | 函数 | 21 | 校验经消息登记的自定义成员：编号、command、args 类型不对或想盖内置成员，都退回并写清原因。 |
+| `visibleMembers(registry, env)` | 函数 | 58 | 报出去的名单：只给测试用的假成员只在端到端换假成员时才报，正式用的人建群时看不到。 |
+| `default(ctx, resources)` | 函数 | 65 |  |

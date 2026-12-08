@@ -21,118 +21,137 @@
 | 插槽 | 无 |
 | 派活命令 | 无 |
 
+## 事件
+
+发出的事件（`ctx.emit`）：
+
+- `render-run/state`（`server/index.mjs:111`）
+- `acp/command`（`server/index.mjs:138`）
+- `groups/command`（`server/index.mjs:195`）
+- `dispatch/command`（`server/index.mjs:225`）
+
+订阅的事件（`ctx.on`）：
+
+- `event`（`server/index.mjs:173`）
+- `member/update`（`server/index.mjs:334`）
+- `usage/updated`（`server/index.mjs:352`）
+- `context/compacted`（`server/index.mjs:373`）
+- `member/attention`（`server/index.mjs:392`）
+- `acp/state`（`server/index.mjs:405`）：驱动把轮次、对话放在事件的 state 里；以前读顶层，两项永远是 0 和空
+- `render-run/command`（`server/index.mjs:426`）
+
 ## 文件
 
 ### `client/index.mjs`
 
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `mount()` | 函数 | iframe 入口留空：执行条是进程内界面插件，在 client/ui/。 |
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `mount()` | 函数 | 2 | iframe 入口留空：执行条是进程内界面插件，在 client/ui/。 |
 
 ### `client/ui/ExecutionBar.tsx`
 
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `DetailSwitch()` | 函数 | 对话头右侧的全局详略开关：三段按钮，当前那段高亮，只动折叠默认值。 |
-| `ExecutionBar({…})` | 函数 | 成员执行条：折叠时一行（状态点、谁、在干什么、第几步、用时、停止），展开后三层—— 计划、每一步、每一步的原始证据（默认收起，没成的那步自动打开）。「第几步」只在还在做或等批准时出现；做完、停下、没成的结果由摘要那句话说清。 |
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `DetailSwitch()` | 函数 | 459 | 对话头右侧的全局详略开关：三段按钮，当前那段高亮，只动折叠默认值。 |
+| `ExecutionBar({…})` | 函数 | 489 | 成员执行条：折叠时一行（状态点、谁、在干什么、第几步、用时、停止），展开后三层—— 计划、每一步、每一步的原始证据（默认收起，没成的那步自动打开）。「第几步」只在还在做或等批准时出现；做完、停下、没成的结果由摘要那句话说清。 |
 
 ### `client/ui/index.ts`
 
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `default` | 默认导出 | 执行条：成员一轮里的工具调用和计划折成一行，展开看每一步和证据。跟着基座的 render-run 插件开关。 |
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `default` | 默认导出 | 8 | 执行条：成员一轮里的工具调用和计划折成一行，展开看每一步和证据。跟着基座的 render-run 插件开关。 |
 
 ### `client/ui/rerun-sender.ts`
 
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `RerunSender` | 接口 |  |
-| `rerunSender(command)` | 函数 |  |
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `RerunSender` | 接口 | 8 |  |
+| `rerunSender(command)` | 函数 | 18 |  |
 
 ### `client/ui/restore-gate.ts`
 
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `restoreGate()` | 函数 | 「回到这句之前」确认按钮背后的一道闸：还原会收起对话、退回文件，上一次还没回话时再点不发，免得连点退两次；回话了（成或不成）才放开。 |
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `restoreGate()` | 函数 | 5 | 「回到这句之前」确认按钮背后的一道闸：还原会收起对话、退回文件，上一次还没回话时再点不发，免得连点退两次；回话了（成或不成）才放开。 |
 
 ### `client/ui/S19.tsx`
 
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `FileState` | 类型 | 文件那项的状况：正在查、能退（恢复点的时间）、退不了（后果行就是原因）。 |
-| `fileStateOf(option, askedAt, memberId, askError)` | 函数 | 菜单打开时问回来的结果写成文件那项的后果（规格 01 第 82 行）：还没问到这一次的结果算正在查；没等到回应写「没能查到恢复点」并说下一步，别的原因后面接「文件退不了」。 |
-| `choicesFor(file, count)` | 函数 | 三项的后果按查到的恢复点照实写；count 是从这句起要收起的条数（含这句）。 |
-| `fileNote(state, messageId, modes)` | 函数 | 退文件那一行：等批准时说在等，退完照结果说；退文件的方式不在 modes 里就不说。退成的时间用这句话的时间：恢复点就钉在这句话上。 |
-| `RewoundNotice({…})` | 函数 | 收起那一行上面：文件和对话都还原时，退文件在等批准、退成了还是没退成。 |
-| `UserActions({…})` | 函数 | 你说的话右上角：回到这句之前、改了重发、从这句分出新对话。还原菜单选中后要给一次明确确认。每句话都有这三个同名按钮，读屏名后面带上这句的时间分清是哪句；悬停提示不带。菜单一打开就问这句能不能退文件，问到之前文件两项不能点；有成员在回话时三项都不能点。 |
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `FileState` | 类型 | 10 | 文件那项的状况：正在查、能退（恢复点的时间）、退不了（后果行就是原因）。 |
+| `fileStateOf(option, askedAt, memberId, askError)` | 函数 | 21 | 菜单打开时问回来的结果写成文件那项的后果（规格 01 第 82 行）：还没问到这一次的结果算正在查；没等到回应写「没能查到恢复点」并说下一步，别的原因后面接「文件退不了」。 |
+| `choicesFor(file, count)` | 函数 | 61 | 三项的后果按查到的恢复点照实写；count 是从这句起要收起的条数（含这句）。 |
+| `fileNote(state, messageId, modes)` | 函数 | 107 | 退文件那一行：等批准时说在等，退完照结果说；退文件的方式不在 modes 里就不说。退成的时间用这句话的时间：恢复点就钉在这句话上。 |
+| `RewoundNotice({…})` | 函数 | 126 | 收起那一行上面：文件和对话都还原时，退文件在等批准、退成了还是没退成。 |
+| `UserActions({…})` | 函数 | 141 | 你说的话右上角：回到这句之前、改了重发、从这句分出新对话。还原菜单选中后要给一次明确确认。每句话都有这三个同名按钮，读屏名后面带上这句的时间分清是哪句；悬停提示不带。菜单一打开就问这句能不能退文件，问到之前文件两项不能点；有成员在回话时三项都不能点。 |
 
 ### `client/ui/session.ts`
 
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `DeterminacyData` | 接口 |  |
-| `EMPTY_DETERMINACY` | 常量 |  |
-| `DETERMINACY` | 常量 |  |
-| `FileResult` | 接口 | 退文件那一路的结果：没退成时 reason 是派活回的原话（「没能退回文件：…」）。 |
-| `RestoreItem` | 接口 | 还原过的一次：从哪句话起、按什么方式；只收起对话时 file 为空。 |
-| `RestoringItem` | 接口 | 正在还原的那次：退文件要等批准，等的时候界面照实说在等。 |
-| `RestoreOption` | 接口 | 菜单打开时问回来的：这句能不能退文件。retry 是没等到回应，关掉菜单再问一次。 |
-| `S19Data` | 接口 |  |
-| `EMPTY_S19` | 常量 |  |
-| `useDeterminacy()` | 函数 |  |
-| `useS19()` | 函数 |  |
-| `DetailLevel` | 类型 | 全局详略开关：只改折叠默认值，不改信息本身；默认「标准」。 |
-| `DETAIL_LABELS` | 常量 |  |
-| `DETAIL_HINTS` | 常量 | 鼠标停上去看的说明：三个词本身说不清管的是什么（挑刺 2026-12-01 第 11 条）。 |
-| `DETAIL_ORDER` | 常量 |  |
-| `useDetail()` | 函数 |  |
-| `setDetail(level)` | 函数 |  |
-| `startRenderRun(host)` | 函数 | 装上：建仓库、接状态事件、向后端要一次快照，提供窄服务。卸下就丢掉。 |
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `DeterminacyData` | 接口 | 17 |  |
+| `EMPTY_DETERMINACY` | 常量 | 23 |  |
+| `DETERMINACY` | 常量 | 25 |  |
+| `FileResult` | 接口 | 30 | 退文件那一路的结果：没退成时 reason 是派活回的原话（「没能退回文件：…」）。 |
+| `RestoreItem` | 接口 | 36 | 还原过的一次：从哪句话起、按什么方式；只收起对话时 file 为空。 |
+| `RestoringItem` | 接口 | 44 | 正在还原的那次：退文件要等批准，等的时候界面照实说在等。 |
+| `RestoreOption` | 接口 | 50 | 菜单打开时问回来的：这句能不能退文件。retry 是没等到回应，关掉菜单再问一次。 |
+| `S19Data` | 接口 | 58 |  |
+| `EMPTY_S19` | 常量 | 65 |  |
+| `useDeterminacy()` | 函数 | 86 |  |
+| `useS19()` | 函数 | 90 |  |
+| `DetailLevel` | 类型 | 179 | 全局详略开关：只改折叠默认值，不改信息本身；默认「标准」。 |
+| `DETAIL_LABELS` | 常量 | 180 |  |
+| `DETAIL_HINTS` | 常量 | 186 | 鼠标停上去看的说明：三个词本身说不清管的是什么（挑刺 2026-12-01 第 11 条）。 |
+| `DETAIL_ORDER` | 常量 | 191 |  |
+| `useDetail()` | 函数 | 194 |  |
+| `setDetail(level)` | 函数 | 198 |  |
+| `startRenderRun(host)` | 函数 | 203 | 装上：建仓库、接状态事件、向后端要一次快照，提供窄服务。卸下就丢掉。 |
 
 ### `client/ui/work.ts`
 
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `StepStatus` | 类型 |  |
-| `StepApproval` | 类型 |  |
-| `StepView` | 接口 |  |
-| `StepRow` | 类型 | 展开区的一行：要么普通一步，要么连续读同一目录并成的一组。 |
-| `groupSteps(steps)` | 函数 | 连着读同一个目录至少三步才并组；其它顺序照原样留着。 |
-| `STEP_VERBS` | 常量 | 执行条每一步的动词：照规范只用短动词，协议里的字眼不上界面。 |
-| `stepOf(item)` | 函数 |  |
-| `PlanEntry` | 接口 |  |
-| `planOf(item)` | 函数 |  |
-| `Determinacy` | 类型 |  |
-| `DETERMINACY_WORDS` | 常量 | 三档确定性标记只有字，不加颜色、底色、边框，也不做成按钮。 |
-| `summaryWithDeterminacy(view, level, backendSummary)` | 函数 | 拿不准时摘要只陈述后端给的事实；其余档位保留执行条自己算出的摘要。 |
-| `planStateText(status, done)` | 函数 | 做完那一轮里没动的计划项写「没做」，不写「排队」；成员给了认不出的状态写「状态没取到」，不露英文。 |
-| `PLAN_STATE_WORDS` | 常量 | ACP 规范只有前三个；有的成员会给失败、取消，照 4.7 的主态词说。 |
-| `stepStateText(step)` | 函数 | 单个词的状态标签统一用 4.7 的六个主态词；整句摘要与提示仍说口语。 |
-| `WorkStatus` | 类型 |  |
-| `WorkView` | 接口 |  |
-| `orderSteps(steps)` | 函数 | 失败的那一步排到最上面，其余保持原先后；失败永不折叠，先让人看见。 |
-| `describeWork(block, live)` | 函数 | 执行条的一行摘要和状态；live 表示这个成员这一轮还在回话。 |
-| `failedStepSummary(step)` | 函数 | 交给管家的那段话：哪一步、命令和输出最后 20 行；先打码，令牌和密码不进对话。 |
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `StepStatus` | 类型 | 5 |  |
+| `StepApproval` | 类型 | 6 |  |
+| `StepView` | 接口 | 9 |  |
+| `StepRow` | 类型 | 25 | 展开区的一行：要么普通一步，要么连续读同一目录并成的一组。 |
+| `groupSteps(steps)` | 函数 | 36 | 连着读同一个目录至少三步才并组；其它顺序照原样留着。 |
+| `STEP_VERBS` | 常量 | 70 | 执行条每一步的动词：照规范只用短动词，协议里的字眼不上界面。 |
+| `stepOf(item)` | 函数 | 139 |  |
+| `PlanEntry` | 接口 | 164 |  |
+| `planOf(item)` | 函数 | 169 |  |
+| `Determinacy` | 类型 | 187 |  |
+| `DETERMINACY_WORDS` | 常量 | 190 | 三档确定性标记只有字，不加颜色、底色、边框，也不做成按钮。 |
+| `summaryWithDeterminacy(view, level, backendSummary)` | 函数 | 197 | 拿不准时摘要只陈述后端给的事实；其余档位保留执行条自己算出的摘要。 |
+| `planStateText(status, done)` | 函数 | 206 | 做完那一轮里没动的计划项写「没做」，不写「排队」；成员给了认不出的状态写「状态没取到」，不露英文。 |
+| `PLAN_STATE_WORDS` | 常量 | 214 | ACP 规范只有前三个；有的成员会给失败、取消，照 4.7 的主态词说。 |
+| `stepStateText(step)` | 函数 | 224 | 单个词的状态标签统一用 4.7 的六个主态词；整句摘要与提示仍说口语。 |
+| `WorkStatus` | 类型 | 259 |  |
+| `WorkView` | 接口 | 261 |  |
+| `orderSteps(steps)` | 函数 | 279 | 失败的那一步排到最上面，其余保持原先后；失败永不折叠，先让人看见。 |
+| `describeWork(block, live)` | 函数 | 288 | 执行条的一行摘要和状态；live 表示这个成员这一轮还在回话。 |
+| `failedStepSummary(step)` | 函数 | 363 | 交给管家的那段话：哪一步、命令和输出最后 20 行；先打码，令牌和密码不进对话。 |
 
 ### `server/index.mjs`
 
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `default(ctx, resources)` | 函数 |  |
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `default(ctx, resources)` | 函数 | 67 |  |
 
 ### `state.mjs`
 
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `UPDATE_KINDS` | 常量 |  |
-| `DETERMINACY_LEVELS` | 常量 |  |
-| `RESTORE_MODES` | 常量 |  |
-| `createRunState()` | 函数 | 执行条数据：新建一份空运行状态。 |
-| `extractCitations(text, options)` | 函数 | M19：只认 `[记忆:块编号]`、可选 `#L行` / `#L起-止`；坏标号原样留在正文里。 |
-| `projectUpdate(state, update, options)` | 函数 | 七类事件到执行条数据的整理。每类产出一条形状稳定的 bar： { kind, title, body, raw, collapsed, determinacy }。 |
-| `groupedBars(state)` | 函数 | 七类整理后每类都能在状态里找到对应 bar（验收用）。 |
-| `setDeterminacy(state, level, summary)` | 函数 | 三档确定性标记 + 摘要口径：「拿不准」只说事实，不写界面上没有的确认动作。 |
-| `clearDeterminacy(state)` | 函数 | 等批准、等回答、停下了：这一轮还没有交回结果，标记清掉，不把「在等」说成「拿不准」。 |
-| `editResend(state, stepId, newText)` | 函数 | 编辑重发：记录一条“改后重发”，把原文与改文都留在步骤里。 |
-| `recordStep(state, step)` | 函数 | 记录一个执行步骤（含失败步），供按步重跑定位。 |
-| `rerunStep(state, stepId, patch, executor)` | 函数 | 按步重跑：只对目标步调用一次注入的 executor（假成员），不动整轮。返回调用次数，测试断言失败步改参数后只多一次该步调用。 |
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `UPDATE_KINDS` | 常量 | 10 |  |
+| `DETERMINACY_LEVELS` | 常量 | 20 |  |
+| `RESTORE_MODES` | 常量 | 22 |  |
+| `createRunState()` | 函数 | 29 | 执行条数据：新建一份空运行状态。 |
+| `extractCitations(text, options)` | 函数 | 40 | M19：只认 `[记忆:块编号]`、可选 `#L行` / `#L起-止`；坏标号原样留在正文里。 |
+| `projectUpdate(state, update, options)` | 函数 | 102 | 七类事件到执行条数据的整理。每类产出一条形状稳定的 bar： { kind, title, body, raw, collapsed, determinacy }。 |
+| `groupedBars(state)` | 函数 | 161 | 七类整理后每类都能在状态里找到对应 bar（验收用）。 |
+| `setDeterminacy(state, level, summary)` | 函数 | 170 | 三档确定性标记 + 摘要口径：「拿不准」只说事实，不写界面上没有的确认动作。 |
+| `clearDeterminacy(state)` | 函数 | 185 | 等批准、等回答、停下了：这一轮还没有交回结果，标记清掉，不把「在等」说成「拿不准」。 |
+| `editResend(state, stepId, newText)` | 函数 | 192 | 编辑重发：记录一条“改后重发”，把原文与改文都留在步骤里。 |
+| `recordStep(state, step)` | 函数 | 207 | 记录一个执行步骤（含失败步），供按步重跑定位。 |
+| `rerunStep(state, stepId, patch, executor)` | 函数 | 223 | 按步重跑：只对目标步调用一次注入的 executor（假成员），不动整轮。返回调用次数，测试断言失败步改参数后只多一次该步调用。 |

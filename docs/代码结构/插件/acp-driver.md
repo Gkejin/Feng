@@ -21,31 +21,47 @@
 | 插槽 | 无 |
 | 派活命令 | 无 |
 
+## 事件
+
+发出的事件（`ctx.emit`）：
+
+- `event`（`driver.mjs:503`）
+- `acp/read-only`（`driver.mjs:1342`）
+- `acp/pause`（`driver.mjs:1473`）
+- `acp/traffic`（`server/index.mjs:57`）
+- `acp-driver/traffic`（`server/index.mjs:70`）
+
+订阅的事件（`ctx.on`）：
+
+- `approvals/decision`（`driver.mjs:2385`）
+- `groups/session-deleted`（`driver.mjs:2387`）：会话彻底删掉：先停掉它下面在跑的成员（session/cancel 并结束进程），再删文件夹。
+- `commandEvent`（`driver.mjs:2390`）
+
 ## 文件
 
 ### `client/index.mjs`
 
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `mount()` | 函数 | M5 不做界面：客户端入口留空，前端阶段从这里挂成员列表与执行条。 |
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `mount()` | 函数 | 2 | M5 不做界面：客户端入口留空，前端阶段从这里挂成员列表与执行条。 |
 
 ### `driver.mjs`
 
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `defaultAgentArgs()` | 函数 |  |
-| `defaultSessionCwd(dataDir)` | 函数 | 没指定工作目录的会话站在哪：成员进程是外部程序，站在「程序」文件夹里会让启动器换版改名被挡，所以只认数据文件夹，拿不到就用系统临时目录，任何情况下都不回落到 process.cwd()。 |
-| `createAcpDriver(ctx, resources, options)` | 函数 |  |
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `defaultAgentArgs()` | 函数 | 79 |  |
+| `defaultSessionCwd(dataDir)` | 函数 | 87 | 没指定工作目录的会话站在哪：成员进程是外部程序，站在「程序」文件夹里会让启动器换版改名被挡，所以只认数据文件夹，拿不到就用系统临时目录，任何情况下都不回落到 process.cwd()。 |
+| `createAcpDriver(ctx, resources, options)` | 函数 | 447 |  |
 
 ### `server/index.mjs`
 
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `default(ctx, resources, options)` | 函数 |  |
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `default(ctx, resources, options)` | 函数 | 25 |  |
 
 ### `traffic.mjs`
 
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `DEFAULT_TRAFFIC_LIMIT` | 常量 |  |
-| `createTrafficRecorder(options)` | 函数 | 创建每会话一个环形缓冲的流量记录器。 options.limit 默认 500；options.onFrame 收到的是打过码的帧副本，抛错会被吞掉。 |
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `DEFAULT_TRAFFIC_LIMIT` | 常量 | 5 |  |
+| `createTrafficRecorder(options)` | 函数 | 139 | 创建每会话一个环形缓冲的流量记录器。 options.limit 默认 500；options.onFrame 收到的是打过码的帧副本，抛错会被吞掉。 |

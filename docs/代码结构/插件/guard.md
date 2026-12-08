@@ -21,28 +21,41 @@
 | 插槽 | 无 |
 | 派活命令 | 无 |
 
+## 事件
+
+发出的事件（`ctx.emit`）：
+
+- `audit/entry`（`server/index.mjs:26`）
+- `guard/hit`（`server/index.mjs:103`）
+- `approvals/command`（`server/index.mjs:109`）
+
+订阅的事件（`ctx.on`）：
+
+- `member/update`（`server/index.mjs:89`）
+- `guard/command`（`server/index.mjs:117`）
+
 ## 文件
 
 ### `client/index.mjs`
 
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `mount()` | 函数 | M7 闸门后端阶段不做界面，客户端入口留空。 |
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `mount()` | 函数 | 2 | M7 闸门后端阶段不做界面，客户端入口留空。 |
 
 ### `rules.mjs`
 
 M7 统一危险动作闸门规则表：白名单 + 删除硬清单（一律改走回收站）+ 文件 denylist + 外发闸门。纯函数，不执行任何命令、不读用户目录；e2e 用 M5 假成员的事件串驱动。
 
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `GUARD_CATEGORIES` | 常量 | M7 统一危险动作闸门规则表：白名单 + 删除硬清单（一律改走回收站）+ 文件 denylist + 外发闸门。纯函数，不执行任何命令、不读用户目录；e2e 用 M5 假成员的事件串驱动。 |
-| `normalizeAction(input)` | 函数 |  |
-| `evaluateAction(input, options)` | 函数 | 闸门总开关：关掉时五类动作全部放行，用来证明确实是闸门在起作用。 |
-| `parseMemberUpdate(payload)` | 函数 | 从 ACP session/update 的 tool_call 事件里提取动作。假成员把 toolCallId/title/command/paths 都放在 update 对象里，驱动归一后是 JSON 文本。 |
-| `buildHit(action, decision, id)` | 函数 | 构造 guard/hit 事件里的 hit 对象。 |
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `GUARD_CATEGORIES` | 常量 | 6 | M7 统一危险动作闸门规则表：白名单 + 删除硬清单（一律改走回收站）+ 文件 denylist + 外发闸门。纯函数，不执行任何命令、不读用户目录；e2e 用 M5 假成员的事件串驱动。 |
+| `normalizeAction(input)` | 函数 | 23 |  |
+| `evaluateAction(input, options)` | 函数 | 70 | 闸门总开关：关掉时五类动作全部放行，用来证明确实是闸门在起作用。 |
+| `parseMemberUpdate(payload)` | 函数 | 113 | 从 ACP session/update 的 tool_call 事件里提取动作。假成员把 toolCallId/title/command/paths 都放在 update 对象里，驱动归一后是 JSON 文本。 |
+| `buildHit(action, decision, id)` | 函数 | 144 | 构造 guard/hit 事件里的 hit 对象。 |
 
 ### `server/index.mjs`
 
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `default(ctx)` | 函数 |  |
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `default(ctx)` | 函数 | 80 |  |

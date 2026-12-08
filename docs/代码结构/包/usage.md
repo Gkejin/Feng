@@ -10,7 +10,7 @@
 
 ### `src/index.mjs`
 
-| 导出 | 种类 | 说明 |
-| --- | --- | --- |
-| `localDayKey(value)` | 函数 |  |
-| `formatUsageCost(cost, currency)` | 函数 |  |
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `localDayKey(value)` | 函数 | 9 |  |
+| `formatUsageCost(cost, currency)` | 函数 | 18 |  |
