@@ -16,7 +16,7 @@
 | 后端入口 | `server/index.mjs` |
 | 前端入口 | `client/index.mjs` |
 | 提供的服务 | `service` |
-| 要用的服务 | `settings:service` |
+| 要用的服务 | `settings:service`、`member-registry:registry` |
 | 权限 | 无 |
 | 插槽 | 无 |
 | 派活命令 | 无 |
@@ -31,10 +31,10 @@
 订阅的事件（`ctx.on`）：
 
 - `groups/session-deleted`（`index.mjs:355`）
-- `acp/command`（`server/index.mjs:248`）
-- `approvals/decision`（`server/index.mjs:265`）
-- `member-marvis/command`（`server/index.mjs:280`）
-- `plugin/loaded`（`server/index.mjs:314`）
+- `acp/command`（`server/index.mjs:252`）
+- `approvals/decision`（`server/index.mjs:269`）
+- `member-marvis/command`（`server/index.mjs:284`）
+- `plugin/loaded`（`server/index.mjs:316`）
 
 ## 文件
 
